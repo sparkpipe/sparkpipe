@@ -21,12 +21,15 @@
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="site.css?v=91e4a0e1">
+<link rel="stylesheet" href="site.css?v=91e4a0e2">
 <style>
 .policy { padding-block: 48px 64px; display: grid; gap: 28px; }
 .policy h1 { font-size: clamp(36px, 6vw, 64px); }
 .policy h2 { font-size: clamp(22px, 2.6vw, 30px); margin-top: 12px; }
 .policy section { display: grid; gap: 12px; max-width: 92ch; }
+.policy section#models, .policy section#next-models { max-width: none; }
+.policy section#models table { font-size: 13.5px; }
+.policy section#models th, .policy section#models td { padding: 9px 9px; }
 .policy p, .policy li { color: var(--steel); font: 400 16px/1.6 var(--text); max-width: 76ch; }
 .policy ul { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
 .policy b { color: var(--ink); font-weight: 650; }
@@ -46,27 +49,29 @@
 <header class="nav">
   <div class="wrap">
     <a class="brand" href="index-ko.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">플릿 목록</span></a>
-    <nav class="nav-links" aria-label="섹션">
-      <a href="#fleets">플릿</a>
-      <a href="#base-image">기본 이미지</a>
-      <a href="#models">모델</a>
-      <a href="#speculation">추측 디코딩</a>
-      <a href="#prefill">긴 프롬프트</a>
-      <a href="rais-ko.html">RAIS v1.1</a>
+    <nav class="nav-links" aria-label="주 메뉴">
+      <a href="fleets-ko.html#models">모델</a>
+      <a href="fleets-ko.html" aria-current="page">플릿</a>
+      <a href="rais-ko.html">RAIS</a>
+      <a href="index-ko.html#prices">가격</a>
       <a href="availability-ko.html">예약 현황</a>
-      <a href="terms-ko.html">약관</a>
-      <a href="index-ko.html">홈</a>
+      <a href="console-ko.html">콘솔</a>
+      <a href="status-ko.html">상태</a>
+      <a href="market.html" hreflang="en">내 계정</a>
     </nav>
     <div class="nav-actions">
       <div class="lang" role="group" aria-label="언어 / Language"><a href="fleets.html?lang=en" hreflang="en" lang="en">EN</a><a href="fleets-ko.html?lang=ko" hreflang="ko" aria-current="true">한국어</a></div>
     </div>
   </div>
 </header>
+<nav class="subnav" aria-label="페이지 내 이동">
+  <div class="wrap"><span class="subnav-label">플릿 목록</span><a href="#models" class="hi">지원 모델 & 체크포인트</a><a href="#next-models">준비 중 31종</a><a href="#fleets">플릿</a><a href="#base-image">기본 이미지</a><a href="#precision">정밀도</a><a href="#speculation">추측 디코딩</a><a href="#prefill">긴 프롬프트</a><a href="#limits">하드웨어 한계</a><a href="#licenses">라이선스</a></div>
+</nav>
 
 <main id="main" class="wrap policy">
   <section>
     <h1>플릿 목록</h1>
-    <p class="effective">2026년 12월 4일 갱신</p>
+    <p class="effective">2026년 12월 16일 갱신</p>
     <p>이 페이지는 <a href="agreement-ko.html">SparkPipe 고객 계약</a>이 가리키는 플릿 목록입니다. 각 플릿의 장비, 요율과 고객 저장공간, 어느 플릿이 시간 플릿인지와 쌍 구성, 그리고 모든 플릿에 두는 기본 이미지를 기재합니다. 또한 소프트웨어 목록에 있는 저희 추론 엔진이 실행하는 오픈소스 모델을 게시합니다(제7.1조). 모든 플릿은 저희가 서울에서 직접 운영하는 장비로 이루어져 있습니다. 플릿의 요율은 그 플릿을 1시간 쓰는 데 드는 시간 크레딧(HC) 수이며, 그 플릿의 1주는 <span data-week="hc">144</span> HC에 요율을 곱한 값입니다. 플릿은 32포트 100 Gb/s 스위치를 공유하는 쌍으로 구성됩니다. 각 쌍의 A 반쪽은 주 단위로 고정합니다. B 반쪽은 시간 단위로 예약하는 시간 플릿이며, A 반쪽의 보유자는 A 반쪽을 보유한 주 중 B 반쪽이 비어 있는 주에는 B 반쪽도 고정하여 그 쌍을 Spark 32대, 4 TB 메모리의 한 클러스터로 쓸 수 있습니다. 가동 중인 플릿의 최소 4분의 1은 항상 시간 예약용으로 남습니다: 모두 가동 중일 때 <span data-fleets="all">8</span>개 중 <span data-hourfleet="free">2</span>개. 아무도 보유하지 않은 다른 플릿도 현재 주의 끝까지 시간 단위로 예약할 수 있습니다. 각 계정은 시간 플릿에서 주 최대 <span data-hourfleet="hours">24</span>시간을 보유할 수 있습니다. 모든 플릿에는 그 플릿을 보유한 고객이 쓰는 <span data-storage>56 TB</span>의 고객 저장공간이 있습니다. 저희는 플릿에 인공지능 모델이나 이를 실행하는 것을 목적으로 하는 소프트웨어 없이 기본 이미지만 두며, 설치할 것은 고객이 고릅니다. 영문판(<a href="fleets.html" hreflang="en">fleets.html</a>)과 같은 내용이며, 서로 다르면 국문판이 우선합니다.</p>
   </section>
 
@@ -105,41 +110,52 @@
 
   <section id="models">
     <h2>저희 엔진이 실행하는 모델</h2>
-    <p>소프트웨어 목록에 있는 SparkPipe 추론 엔진이 실행하는 오픈소스 모델입니다(고객 계약 제7.1조). 고객은 보유한 플릿에 소프트웨어 목록에서 엔진을 설치하고, 고른 모델을 그 배포자로부터 그 라이선스에 따라 고객 저장공간으로 받습니다. 소프트웨어를 설치하는 시간과 모델을 적재하는 시간은 예약에 포함됩니다(제14.3조). 예약을 할 때 여기에 <b>게시</b>된 모델은 그 예약 동안 소프트웨어 목록의 소프트웨어로 실행할 수 있으며, 그 밖의 모델은 게시되어 있는 동안 실행할 수 있습니다. 게시되지 않은 모델을 고객이 직접 고객 저장공간에 추가하면, 그 모델은 고객이 보유한 플릿에서 그 고객만 쓸 수 있습니다(제7.6조). 엔진은 플릿의 메모리에 들어가는 만큼 여러 모델을 동시에 적재합니다. 적재되지 않은 모델에 대한 요청은 그 모델을 적재하는 동안(아래 실측 모델 기준 4.8~32.0초) 기다립니다. 모두 들어가지 않을 때에만 다른 모델을 내리며, 내린 모델의 캐시는 그 모델이 다시 적재될 때를 위해 보관합니다. <b>핵심</b> 모델은 계속 성능을 개선하며, <b>검증</b> 모델은 릴리스 검증을 통과해 표의 속도로 실행됩니다. <b>검증 중</b> 모델은 실행할 수 있고 채팅 점검을 통과했으며, 출력 토큰을 배포자의 참조 구현과 비교하는 중입니다.</p>
+    <p>소프트웨어 목록에 있는 SparkPipe 추론 엔진이 실행하는 오픈소스 모델입니다(고객 계약 제7.1조). 고객은 보유한 플릿에 소프트웨어 목록에서 엔진을 설치하고, 고른 모델을 그 배포자로부터 그 라이선스에 따라 고객 저장공간으로 받습니다. 소프트웨어를 설치하는 시간과 모델을 적재하는 시간은 예약에 포함됩니다(제14.3조). 예약을 할 때 여기에 <b>게시</b>된 모델은 그 예약 동안 소프트웨어 목록의 소프트웨어로 실행할 수 있으며, 그 밖의 모델은 게시되어 있는 동안 실행할 수 있습니다. 게시되지 않은 모델을 고객이 직접 고객 저장공간에 추가하면, 그 모델은 고객이 보유한 플릿에서 그 고객만 쓸 수 있습니다(제7.6조). 엔진은 플릿의 메모리에 들어가는 만큼 여러 모델을 동시에 적재합니다. 적재되지 않은 모델에 대한 요청은 그 모델을 적재하는 동안(아래 실측 모델 기준 4.8~32.0초) 기다립니다. 모두 들어가지 않을 때에만 다른 모델을 내리며, 내린 모델의 캐시는 그 모델이 다시 적재될 때를 위해 보관합니다. <b>핵심</b> 모델은 계속 성능을 개선하며, <b>검증</b> 모델은 릴리스 검증을 통과해 표의 속도로 실행됩니다. <b>검증 중</b> 모델은 실행할 수 있고 채팅 점검을 통과했으며, 출력 토큰을 배포자의 참조 구현과 비교하는 중입니다. 배포자가 날짜 스탬프로 체크포인트를 구분하는 모델(예: <span class="mono">DeepSeek-V4.1-Flash-1214</span>, <span class="mono">1017</span> 호환)은 <b>체크포인트</b> 열에 정확한 날짜 스탬프를 표시합니다.</p>
+    <div class="models-toolbar" role="search" aria-label="지원 모델 검색">
+      <input id="models-search" class="models-search" type="search" placeholder="모델명, ID, 배포자, 체크포인트 날짜 검색 (예: 1214, deepseek, kimi, qwen)…" autocomplete="off">
+      <div class="models-pills" role="group" aria-label="분류 필터">
+        <button type="button" class="models-pill" data-model-track="all" aria-pressed="true">전체</button>
+        <button type="button" class="models-pill" data-model-track="core" aria-pressed="false">핵심</button>
+        <button type="button" class="models-pill" data-model-track="qualified" aria-pressed="false">검증</button>
+        <button type="button" class="models-pill" data-model-track="verifying" aria-pressed="false">검증 중</button>
+        <button type="button" class="models-pill" data-model-track="staging" aria-pressed="false">준비 중 ↓</button>
+      </div>
+      <span id="models-filter-status" class="models-count"></span>
+    </div>
     <div class="scroll" tabindex="0" role="region" aria-label="저희 엔진이 실행하는 모델">
     <!-- DRY:MODELS:START -->
     <table>
-      <tr><th>모델</th><th>배포자</th><th>라이선스</th><th class="num">컨텍스트 창</th><th class="num">디코드, 단일 요청</th><th class="num">프리필, 7K 프롬프트</th><th class="num">RAIS</th><th>분류</th><th>게시 여부</th></tr>
-      <tr><td><b>Kimi K3.1 Pro</b><br><span class="mono">kimi-k3.1-pro</span></td><td>Moonshot AI</td><td><a href="https://huggingface.co/moonshotai/Kimi-K3.1-Pro">Kimi K3 License</a></td><td class="num">1M</td><td class="num">13.1 tok/s</td><td class="num">556 tok/s</td><td class="num"><a href="rais-ko.html?model=kimi-k3.1-pro#scorecard">59.28</a></td><td>핵심</td><td>게시</td></tr>
-      <tr><td><b>Kimi K3</b><br><span class="mono">kimi-k3</span></td><td>Moonshot AI</td><td><a href="https://huggingface.co/moonshotai/Kimi-K3">Kimi K3 License</a></td><td class="num">1M</td><td class="num">16.5 tok/s</td><td class="num">770 tok/s</td><td class="num"><a href="rais-ko.html?model=kimi-k3#scorecard">57.96</a></td><td>핵심</td><td>게시</td></tr>
-      <tr><td><b>GLM 5.3</b><br><span class="mono">glm-5.3</span></td><td>Z.AI</td><td><a href="https://huggingface.co/zai-org/GLM-5.3">GLM-5.3 License</a></td><td class="num">1M</td><td class="num">24.2 tok/s</td><td class="num">1,139 tok/s</td><td class="num"><a href="rais-ko.html?model=glm-5.3#scorecard">40.74</a></td><td>핵심</td><td>게시</td></tr>
-      <tr><td><b>GLM 5.3 Flash</b><br><span class="mono">glm-5.3-flash</span></td><td>Z.AI</td><td><a href="https://huggingface.co/zai-org/GLM-5.3-Flash">MIT</a></td><td class="num">128K</td><td class="num">53.7 tok/s</td><td class="num">2,840 tok/s</td><td class="num"><a href="rais-ko.html?model=glm-5.3-flash#scorecard">49.69</a></td><td>핵심</td><td>게시</td></tr>
-      <tr><td><b>DeepSeek V4.1 Flash</b><br><span class="mono">deepseek-v4.1-flash</span></td><td>DeepSeek</td><td><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash">MIT</a></td><td class="num">1M</td><td class="num">56.1 tok/s</td><td class="num">12,014 tok/s</td><td class="num"><a href="rais-ko.html?model=deepseek-v4.1-flash#scorecard">56.36</a></td><td>핵심</td><td>게시</td></tr>
-      <tr><td><b>K-EXAONE 2.0</b><br><span class="mono">k-exaone-2.0</span></td><td>LG AI연구원</td><td><a href="https://huggingface.co/LGAI-EXAONE/K-EXAONE-2.0-750B-A37B">Apache 2.0</a></td><td class="num">256K</td><td class="num">27.6 tok/s ¹</td><td class="num">966 tok/s</td><td class="num"><a href="rais-ko.html?model=k-exaone-2.0#scorecard">63.99</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>A.X K2</b><br><span class="mono">a.x-k2</span></td><td>SK텔레콤</td><td><a href="https://huggingface.co/skt/A.X-K2">Apache 2.0</a></td><td class="num">256K</td><td class="num">33.3 tok/s ¹</td><td class="num">1,352 tok/s</td><td class="num"><a href="rais-ko.html?model=a.x-k2#scorecard">46.50</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Solar Open 2</b><br><span class="mono">solar-open-2</span></td><td>업스테이지</td><td><a href="https://huggingface.co/upstage/Solar-Open2-250B">Upstage Solar License</a></td><td class="num">256K</td><td class="num">62.0 tok/s ¹</td><td class="num">3,026 tok/s</td><td class="num"><a href="rais-ko.html?model=solar-open-2#scorecard">58.67</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Motif 3</b><br><span class="mono">motif-3</span></td><td>모티프테크놀로지스</td><td><a href="https://huggingface.co/Motif-Technologies/Motif-3">MIT</a></td><td class="num">256K</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td>검증 중</td><td>게시</td></tr>
-      <tr><td><b>Inkling 2 Mini</b><br><span class="mono">inkling-2-mini</span></td><td>Thinking Machines</td><td><a href="https://huggingface.co/thinkingmachines/Inkling-2-Mini">Apache 2.0</a></td><td class="num">1M</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td>검증 중</td><td>게시</td></tr>
-      <tr><td><b>MiMo V2.6 Pro</b><br><span class="mono">mimo-v2.6-pro</span></td><td>Xiaomi</td><td><a href="https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL">MIT</a></td><td class="num">32K</td><td class="num">30.0 tok/s</td><td class="num">1,048 tok/s</td><td class="num"><a href="rais-ko.html?model=mimo-v2.6-pro#scorecard">48.57</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>MiMo V2.6 Flash</b><br><span class="mono">mimo-v2.6-flash</span></td><td>Xiaomi</td><td><a href="https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL">MIT</a></td><td class="num">32K</td><td class="num">60.0 tok/s</td><td class="num">2,614 tok/s</td><td class="num"><a href="rais-ko.html?model=mimo-v2.6-flash#scorecard">42.04</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Gemma 4 31B</b><br><span class="mono">gemma-4-31b</span></td><td>Google</td><td><a href="https://huggingface.co/google/gemma-4-31B-it">Apache 2.0</a></td><td class="num">32K</td><td class="num">35.8 tok/s</td><td class="num">1,816 tok/s</td><td class="num"><a href="rais-ko.html?model=gemma-4-31b#scorecard">51.46</a></td><td>검증</td><td>게시, 텍스트만</td></tr>
-      <tr><td><b>Gemma 4 26B A4B</b><br><span class="mono">gemma-4-26b-a4b</span></td><td>Google</td><td><a href="https://huggingface.co/google/gemma-4-26B-A4B-it">Apache 2.0</a></td><td class="num">256K</td><td class="num">97.3 tok/s</td><td class="num">5,203 tok/s</td><td class="num"><a href="rais-ko.html?model=gemma-4-26b-a4b#scorecard">42.68</a></td><td>검증</td><td>게시, 텍스트만</td></tr>
-      <tr><td><b>Ling 3.0 Flash</b><br><span class="mono">ling-3.0-flash</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.0-flash">MIT</a></td><td class="num">256K</td><td class="num">78.8 tok/s</td><td class="num">6,507 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.0-flash#scorecard">51.20</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Ling 3.0 Flash Finance</b><br><span class="mono">ling-3.0-flash-fin</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.0-flash-Fin">MIT</a></td><td class="num">256K</td><td class="num">85.8 tok/s</td><td class="num">7,255 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.0-flash-fin#scorecard">51.07</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Ling 3.1 Flash</b><br><span class="mono">ling-3.1-flash</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.1-flash-1019">MIT</a></td><td class="num">256K</td><td class="num">38.2 tok/s</td><td class="num">2,486 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.1-flash#scorecard">48.20</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Ling 3.2 Air</b><br><span class="mono">ling-3.2-air</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.2-air">MIT</a></td><td class="num">256K</td><td class="num">112.4 tok/s</td><td class="num">7,766 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.2-air#scorecard">44.40</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Sage S2.1 Flash</b><br><span class="mono">sage-s2.1-flash</span></td><td>InternLM</td><td><a href="https://huggingface.co/internlm/Sage-S2.1-Flash-FP8">Apache 2.0</a></td><td class="num">128K</td><td class="num">68.3 tok/s</td><td class="num">3,059 tok/s</td><td class="num"><a href="rais-ko.html?model=sage-s2.1-flash#scorecard">53.30</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Laguna S 2.1</b><br><span class="mono">laguna-s-2.1</span></td><td>Poolside</td><td><a href="https://huggingface.co/poolside/Laguna-S-2.1">OpenMDW 1.1</a></td><td class="num">32K</td><td class="num">49.6 tok/s</td><td class="num">3,244 tok/s</td><td class="num"><a href="rais-ko.html?model=laguna-s-2.1#scorecard">47.29</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Muse Glimmer 30B</b><br><span class="mono">muse-glimmer-30b</span></td><td>meta-models</td><td><a href="https://huggingface.co/meta-models/Muse-Glimmer-30B">Apache 2.0</a></td><td class="num">128K</td><td class="num">41.1 tok/s</td><td class="num">2,317 tok/s</td><td class="num"><a href="rais-ko.html?model=muse-glimmer-30b#scorecard">56.12</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Hunyuan Hy4 Preview</b><br><span class="mono">hy4-preview</span></td><td>Tencent</td><td><a href="https://huggingface.co/tencent/Hy4-preview-FP8">Apache 2.0</a></td><td class="num">32K</td><td class="num">16.3 tok/s</td><td class="num">1,068 tok/s</td><td class="num"><a href="rais-ko.html?model=hy4-preview#scorecard">45.54</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Hunyuan Hy4 FP8</b><br><span class="mono">hy4-fp8</span></td><td>Tencent</td><td><a href="https://huggingface.co/tencent/Hy4-FP8">Apache 2.0</a></td><td class="num">1M</td><td class="num">15.4 tok/s</td><td class="num">1,185 tok/s</td><td class="num"><a href="rais-ko.html?model=hy4-fp8#scorecard">44.16</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Qwen 3.8 27B</b><br><span class="mono">qwen3.8-27b</span></td><td>Qwen</td><td><a href="https://huggingface.co/Qwen/Qwen3.8-27B">Apache 2.0</a></td><td class="num">256K</td><td class="num">43.7 tok/s</td><td class="num">2,427 tok/s</td><td class="num"><a href="rais-ko.html?model=qwen3.8-27b#scorecard">53.37</a></td><td>검증</td><td>게시</td></tr>
-      <tr><td><b>Qwen 3.8 Flash</b><br><span class="mono">qwen3.8-flash</span></td><td>Qwen</td><td><a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen Community License 1.0</a></td><td class="num">256K</td><td class="num">48.9 tok/s</td><td class="num">3,466 tok/s</td><td class="num"><a href="rais-ko.html?model=qwen3.8-flash#scorecard">35.22</a></td><td>검증</td><td>게시하지 않음</td></tr>
-      <tr><td><b>Qwen 3.8 Max</b><br><span class="mono">qwen3.8-max</span></td><td>Qwen</td><td><a href="https://huggingface.co/Qwen/Qwen3.8-Max">Qwen3.8-Max License</a></td><td class="num">32K</td><td class="num">14.2 tok/s</td><td class="num">789 tok/s</td><td class="num"><a href="rais-ko.html?model=qwen3.8-max#scorecard">60.25</a></td><td>검증</td><td>게시</td></tr>
+      <tr><th>모델</th><th>체크포인트</th><th>배포자</th><th>라이선스</th><th class="num">컨텍스트 창</th><th class="num">디코드, 단일 요청</th><th class="num">프리필, 7K 프롬프트</th><th class="num">RAIS</th><th>분류</th><th>게시 여부</th></tr>
+      <tr><td><b>Kimi K3.1 Pro</b><br><span class="mono">kimi-k3.1-pro</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Kimi-K3.1-Pro</span></td><td>Moonshot AI</td><td><a href="https://huggingface.co/moonshotai/Kimi-K3.1-Pro">Kimi K3 License</a></td><td class="num">1M</td><td class="num">13.1 tok/s</td><td class="num">556 tok/s</td><td class="num"><a href="rais-ko.html?model=kimi-k3.1-pro#scorecard">59.28</a></td><td>핵심</td><td>게시</td></tr>
+      <tr><td><b>Kimi K3</b><br><span class="mono">kimi-k3</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Kimi-K3</span></td><td>Moonshot AI</td><td><a href="https://huggingface.co/moonshotai/Kimi-K3">Kimi K3 License</a></td><td class="num">1M</td><td class="num">16.5 tok/s</td><td class="num">770 tok/s</td><td class="num"><a href="rais-ko.html?model=kimi-k3#scorecard">57.96</a></td><td>핵심</td><td>게시</td></tr>
+      <tr><td><b>GLM 5.3</b><br><span class="mono">glm-5.3</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">GLM-5.3</span></td><td>Z.AI</td><td><a href="https://huggingface.co/zai-org/GLM-5.3">GLM-5.3 License</a></td><td class="num">1M</td><td class="num">24.2 tok/s</td><td class="num">1,139 tok/s</td><td class="num"><a href="rais-ko.html?model=glm-5.3#scorecard">40.74</a></td><td>핵심</td><td>게시</td></tr>
+      <tr><td><b>GLM 5.3 Flash</b><br><span class="mono">glm-5.3-flash</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">GLM-5.3-Flash</span></td><td>Z.AI</td><td><a href="https://huggingface.co/zai-org/GLM-5.3-Flash">MIT</a></td><td class="num">128K</td><td class="num">53.7 tok/s</td><td class="num">2,840 tok/s</td><td class="num"><a href="rais-ko.html?model=glm-5.3-flash#scorecard">49.69</a></td><td>핵심</td><td>게시</td></tr>
+      <tr><td><b>DeepSeek V4.1 Flash</b><br><span class="mono">deepseek-v4.1-flash</span></td><td class="ckpt-cell"><span class="ckpt-badge">1214</span> <span class="mono ckpt-repo">DeepSeek-V4.1-Flash-1214</span><br><span class="ckpt-compat">호환: 1017</span></td><td>DeepSeek</td><td><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214">MIT</a></td><td class="num">1M</td><td class="num">56.1 tok/s</td><td class="num">12,014 tok/s</td><td class="num"><a href="rais-ko.html?model=deepseek-v4.1-flash#scorecard">56.36</a></td><td>핵심</td><td>게시</td></tr>
+      <tr><td><b>K-EXAONE 2.0</b><br><span class="mono">k-exaone-2.0</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">K-EXAONE-2.0-750B-A37B</span></td><td>LG AI연구원</td><td><a href="https://huggingface.co/LGAI-EXAONE/K-EXAONE-2.0-750B-A37B">Apache 2.0</a></td><td class="num">256K</td><td class="num">27.6 tok/s ¹</td><td class="num">966 tok/s</td><td class="num"><a href="rais-ko.html?model=k-exaone-2.0#scorecard">63.99</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>A.X K2</b><br><span class="mono">a.x-k2</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">A.X-K2</span></td><td>SK텔레콤</td><td><a href="https://huggingface.co/skt/A.X-K2">Apache 2.0</a></td><td class="num">256K</td><td class="num">33.3 tok/s ¹</td><td class="num">1,352 tok/s</td><td class="num"><a href="rais-ko.html?model=a.x-k2#scorecard">46.50</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Solar Open 2</b><br><span class="mono">solar-open-2</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Solar-Open2-250B</span></td><td>업스테이지</td><td><a href="https://huggingface.co/upstage/Solar-Open2-250B">Upstage Solar License</a></td><td class="num">256K</td><td class="num">62.0 tok/s ¹</td><td class="num">3,026 tok/s</td><td class="num"><a href="rais-ko.html?model=solar-open-2#scorecard">58.67</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Motif 3</b><br><span class="mono">motif-3</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Motif-3</span></td><td>모티프테크놀로지스</td><td><a href="https://huggingface.co/Motif-Technologies/Motif-3">MIT</a></td><td class="num">256K</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td>검증 중</td><td>게시</td></tr>
+      <tr><td><b>Inkling 2 Mini</b><br><span class="mono">inkling-2-mini</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Inkling-2-Mini</span></td><td>Thinking Machines</td><td><a href="https://huggingface.co/thinkingmachines/Inkling-2-Mini">Apache 2.0</a></td><td class="num">1M</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td>검증 중</td><td>게시</td></tr>
+      <tr><td><b>MiMo V2.6 Pro</b><br><span class="mono">mimo-v2.6-pro</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">MiMo-V2.6-Pro-RL</span></td><td>Xiaomi</td><td><a href="https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL">MIT</a></td><td class="num">32K</td><td class="num">30.0 tok/s</td><td class="num">1,048 tok/s</td><td class="num"><a href="rais-ko.html?model=mimo-v2.6-pro#scorecard">48.57</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>MiMo V2.6 Flash</b><br><span class="mono">mimo-v2.6-flash</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">MiMo-V2.6-Flash-RL</span></td><td>Xiaomi</td><td><a href="https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL">MIT</a></td><td class="num">32K</td><td class="num">60.0 tok/s</td><td class="num">2,614 tok/s</td><td class="num"><a href="rais-ko.html?model=mimo-v2.6-flash#scorecard">42.04</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Gemma 4 31B</b><br><span class="mono">gemma-4-31b</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">gemma-4-31B-it</span></td><td>Google</td><td><a href="https://huggingface.co/google/gemma-4-31B-it">Apache 2.0</a></td><td class="num">32K</td><td class="num">35.8 tok/s</td><td class="num">1,816 tok/s</td><td class="num"><a href="rais-ko.html?model=gemma-4-31b#scorecard">51.46</a></td><td>검증</td><td>게시, 텍스트만</td></tr>
+      <tr><td><b>Gemma 4 26B A4B</b><br><span class="mono">gemma-4-26b-a4b</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">gemma-4-26B-A4B-it</span></td><td>Google</td><td><a href="https://huggingface.co/google/gemma-4-26B-A4B-it">Apache 2.0</a></td><td class="num">256K</td><td class="num">97.3 tok/s</td><td class="num">5,203 tok/s</td><td class="num"><a href="rais-ko.html?model=gemma-4-26b-a4b#scorecard">42.68</a></td><td>검증</td><td>게시, 텍스트만</td></tr>
+      <tr><td><b>Ling 3.0 Flash</b><br><span class="mono">ling-3.0-flash</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Ling-3.0-flash</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.0-flash">MIT</a></td><td class="num">256K</td><td class="num">78.8 tok/s</td><td class="num">6,507 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.0-flash#scorecard">51.20</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Ling 3.0 Flash Finance</b><br><span class="mono">ling-3.0-flash-fin</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Ling-3.0-flash-Fin</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.0-flash-Fin">MIT</a></td><td class="num">256K</td><td class="num">85.8 tok/s</td><td class="num">7,255 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.0-flash-fin#scorecard">51.07</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Ling 3.1 Flash</b><br><span class="mono">ling-3.1-flash</span></td><td class="ckpt-cell"><span class="ckpt-badge">1019</span> <span class="mono ckpt-repo">Ling-3.1-flash-1019</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.1-flash-1019">MIT</a></td><td class="num">256K</td><td class="num">38.2 tok/s</td><td class="num">2,486 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.1-flash#scorecard">48.20</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Ling 3.2 Air</b><br><span class="mono">ling-3.2-air</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Ling-3.2-air</span></td><td>inclusionAI</td><td><a href="https://huggingface.co/inclusionAI/Ling-3.2-air">MIT</a></td><td class="num">256K</td><td class="num">112.4 tok/s</td><td class="num">7,766 tok/s</td><td class="num"><a href="rais-ko.html?model=ling-3.2-air#scorecard">44.40</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Sage S2.1 Flash</b><br><span class="mono">sage-s2.1-flash</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Sage-S2.1-Flash-FP8</span></td><td>InternLM</td><td><a href="https://huggingface.co/internlm/Sage-S2.1-Flash-FP8">Apache 2.0</a></td><td class="num">128K</td><td class="num">68.3 tok/s</td><td class="num">3,059 tok/s</td><td class="num"><a href="rais-ko.html?model=sage-s2.1-flash#scorecard">53.30</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Laguna S 2.1</b><br><span class="mono">laguna-s-2.1</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Laguna-S-2.1</span></td><td>Poolside</td><td><a href="https://huggingface.co/poolside/Laguna-S-2.1">OpenMDW 1.1</a></td><td class="num">32K</td><td class="num">49.6 tok/s</td><td class="num">3,244 tok/s</td><td class="num"><a href="rais-ko.html?model=laguna-s-2.1#scorecard">47.29</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Muse Glimmer 30B</b><br><span class="mono">muse-glimmer-30b</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Muse-Glimmer-30B</span></td><td>meta-models</td><td><a href="https://huggingface.co/meta-models/Muse-Glimmer-30B">Apache 2.0</a></td><td class="num">128K</td><td class="num">41.1 tok/s</td><td class="num">2,317 tok/s</td><td class="num"><a href="rais-ko.html?model=muse-glimmer-30b#scorecard">56.12</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Hunyuan Hy4 Preview</b><br><span class="mono">hy4-preview</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Hy4-preview-FP8</span></td><td>Tencent</td><td><a href="https://huggingface.co/tencent/Hy4-preview-FP8">Apache 2.0</a></td><td class="num">32K</td><td class="num">16.3 tok/s</td><td class="num">1,068 tok/s</td><td class="num"><a href="rais-ko.html?model=hy4-preview#scorecard">45.54</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Hunyuan Hy4 FP8</b><br><span class="mono">hy4-fp8</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Hy4-FP8</span></td><td>Tencent</td><td><a href="https://huggingface.co/tencent/Hy4-FP8">Apache 2.0</a></td><td class="num">1M</td><td class="num">15.4 tok/s</td><td class="num">1,185 tok/s</td><td class="num"><a href="rais-ko.html?model=hy4-fp8#scorecard">44.16</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Qwen 3.8 27B</b><br><span class="mono">qwen3.8-27b</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Qwen3.8-27B</span></td><td>Qwen</td><td><a href="https://huggingface.co/Qwen/Qwen3.8-27B">Apache 2.0</a></td><td class="num">256K</td><td class="num">43.7 tok/s</td><td class="num">2,427 tok/s</td><td class="num"><a href="rais-ko.html?model=qwen3.8-27b#scorecard">53.37</a></td><td>검증</td><td>게시</td></tr>
+      <tr><td><b>Qwen 3.8 Flash</b><br><span class="mono">qwen3.8-flash</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Qwen3.8-Flash-Next</span></td><td>Qwen</td><td><a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen Community License 1.0</a></td><td class="num">256K</td><td class="num">48.9 tok/s</td><td class="num">3,466 tok/s</td><td class="num"><a href="rais-ko.html?model=qwen3.8-flash#scorecard">35.22</a></td><td>검증</td><td>게시하지 않음</td></tr>
+      <tr><td><b>Qwen 3.8 Max</b><br><span class="mono">qwen3.8-max</span></td><td class="ckpt-cell"><span class="mono ckpt-repo">Qwen3.8-Max</span></td><td>Qwen</td><td><a href="https://huggingface.co/Qwen/Qwen3.8-Max">Qwen3.8-Max License</a></td><td class="num">32K</td><td class="num">14.2 tok/s</td><td class="num">789 tok/s</td><td class="num"><a href="rais-ko.html?model=qwen3.8-max#scorecard">60.25</a></td><td>검증</td><td>게시</td></tr>
     </table>
     <!-- DRY:MODELS:END -->
     </div>
-    <p>컨텍스트 창은 저희 엔진 기준입니다. 디코드는 추측 디코딩을 끈(<span class="mono">spec=OFF</span>) 짧은 컨텍스트 단일 요청이고 프리필은 캐시 없는 약 6,000~8,000토큰 프롬프트이며, 다른 작업을 하지 않는 16대 Spark 플릿에서 인증된 VALID RAIS v1.1 스윕으로 측정했습니다: 15종은 Wave-9(<span class="mono">wave9-f86338362</span>), K-EXAONE 2.0·Gemma 4 31B·Gemma 4 26B A4B·Laguna S 2.1은 Wave-7H(<span class="mono">wave7h-b33686ea2</span>), Hunyuan Hy4 FP8·Ling 3.0 Flash Finance·Ling 3.1 Flash·Ling 3.2 Air·Sage S2.1 Flash는 Wave-6(<span class="mono">wave6-ededce093</span>) 기준입니다. 순수 C11 + <span class="mono">skl2</span> Zero-NVIDIA NVRM 스택에서는 릴리스 <span class="mono">9c7c0aded</span>(Wave-5U)가 <b>19/19</b> 표준 바스켓 모델 전부를 <span class="mono">VALID</span>(<b>49.16</b> RAIS, 100% 커버리지, 엄격 <b>49.16</b>로 Wave-9 CUDA 엄격 46.15 대비 +3.01 상회, 16/19 비트 불변, 오류·VA 폴트 0, NVIDIA 유저스페이스 라이브러리 0; <span class="mono">gemma-4-31b</span> 46.2·<span class="mono">ling-3.0-flash</span> 49.8·<span class="mono">mimo-v2.6-pro</span> 44.0·<span class="mono">solar-open-2</span> 56.2가 Wave-9/7H CUDA 추월; Wave-5S <b>49.06</b>·Wave-5J.1 <b>48.79</b>·Wave-5H <b>48.49</b>·Wave-5G <b>48.50</b> VALID)로 인증했습니다. Motif 3와 순수 <span class="mono">skl2</span> NVFP4+MXFP8 스테이지로 추가된 Inkling 2 Mini는 전체 플릿 스윕 영수증이 커밋될 때까지 –로 표시합니다. 추측 디코딩 속도는 아래 절에 별도로 보고합니다. GLM 5.3은 FP8 빌드로 1M(위 표), BF16 가중치로 768K 컨텍스트를 지원합니다. 방법과 근거: <a href="https://github.com/sparkpipe/sparkpipe/blob/main/PERFORMANCE_STATUS.md">PERFORMANCE_STATUS.md</a>(영문) 및 <a href="rais-ko.html">RAIS v1.1 스코어카드</a>.</p>
+    <p>컨텍스트 창은 저희 엔진 기준입니다. 디코드는 추측 디코딩을 끈(<span class="mono">spec=OFF</span>) 짧은 컨텍스트 단일 요청이고 프리필은 캐시 없는 약 6,000~8,000토큰 프롬프트이며, 다른 작업을 하지 않는 16대 Spark 플릿에서 인증된 VALID RAIS 스윕으로 측정했습니다. 순수 C11 + <span class="mono">skl2</span> Zero-NVIDIA NVRM 스택에서는 릴리스 <span class="mono">73c53668c</span>(Wave-7B)가 <b>19/19</b> 표준 바스켓 모델 전부를 <span class="mono">VALID</span>(<b>51.66</b> RAIS, 100% 커버리지, 엄격 <b>51.66</b>로 Wave-9 CUDA 엄격 46.15 대비 +5.51 상회, <b>19/19</b> 비트 불변, 오류·VA 폴트 0, NVIDIA 유저스페이스 라이브러리 0; <span class="mono">deepseek-v4.1-flash</span>(<span class="mono">1214</span>) 56.36을 포함한 10종이 CUDA 추월)로 인증했습니다. Motif 3와 순수 <span class="mono">skl2</span> NVFP4+MXFP8 스테이지로 추가된 Inkling 2 Mini는 전체 플릿 스윕 영수증이 커밋될 때까지 –로 표시합니다. 추측 디코딩 속도는 아래 절에 별도로 보고합니다. GLM 5.3은 FP8 빌드로 1M(위 표), BF16 가중치로 768K 컨텍스트를 지원합니다. 방법과 근거: <a href="https://github.com/sparkpipe/sparkpipe/blob/main/PERFORMANCE_STATUS.md">PERFORMANCE_STATUS.md</a>(영문) 및 <a href="rais-ko.html#scorecard">56종 RAIS 스코어카드</a>.</p>
     <p>¹ 추측 디코딩을 켜면 약 3,800토큰 파일에서 함수 하나의 이름만 바꿔 전체를 다시 쓰는 요청이 K-EXAONE 2.0에서 190.9 tok/s, A.X K2에서 298.0 tok/s, Solar Open 2에서 513.7 tok/s로 처리되며(프롬프트 프리필 포함), 출력은 추측 디코딩 없이 디코딩한 결과와 같습니다(2026-10-26).</p>
     <p>Qwen 3.8 Max는 공개된 FP8 정밀도(2.5TB)로는 플릿 하나의 메모리 2TB보다 크므로, 저희 엔진은 플릿 하나에 담기고 저희 정확도 A/B 검증을 통과하는 4비트 빌드(AMD MXFP4, Red Hat 또는 RadixArk의 NVFP4) 중 하나로 실행합니다.</p>
     <p>Qwen 3.8 Flash는 게시하지 않습니다. 그 라이선스는 모든 모델 서비스 사업에 Qwen과의 별도 계약을 요구합니다. 저희는 이 모델을 회사 내부에서만 씁니다.</p>
@@ -211,7 +227,7 @@
       <tr><td><b>DeepSeek V4.1 Flash</b></td><td class="num">14%</td><td class="num">100%</td></tr>
     </table>
     </div>
-    <p>각 비율은 RAIS v1.1 참조 루프라인 산식(<span class="mono">100 × T_floor / T_actual</span>, 연산·통신 중첩으로 직렬 하한을 넘으면 DeepSeek V4.1 Flash의 8K 프리필처럼 100% 상한 적용)으로 직접 계산됩니다. Ling 3.2 Air, Ling 3.0 Flash, Gemma 4 26B A4B, DeepSeek V4.1 Flash 같은 소형 활성 MoE 모델은 Spark 16대에 나뉘면 토큰당 읽는 가중치 바이트가 매우 작아 단일 요청에서는 DRAM 대역폭보다 레이어당 집합통신 홉 지연이 지배하며, 배치 확장과 추측 검증에서 크게 가속됩니다. 5개 축 전체의 루프라인 및 운영 물리 분해와 최신 인증 점수 — 단일 DGX Spark Zero-NVIDIA NVRM + skl2 <b>90.12 / 100 VALID</b>(CUDA 13.0 82.58 대비 +7.54 우위), 4× DGX Spark TP4 <b>68.45 VALID</b>(외부 vLLM SOTA 65.91 상회), 16× DGX Spark 순수 C11 + Zero-NVIDIA NVRM + skl2 Wave-5U <b>49.16 VALID</b>(릴리스 <span class="mono">9c7c0aded</span>, 19/19 VALID·100% 커버리지·엄격 49.16; 기존 Wave-9 CUDA 13.0 참조 <b>52.15 VALID</b> 15/19·가중치 88.5%·엄격 46.15) — 는 <a href="rais-ko.html">RAIS v1.1 스코어카드</a>에서 확인할 수 있습니다.</p>
+    <p>각 비율은 RAIS 참조 루프라인 산식(<span class="mono">100 × T_floor / T_actual</span>, 연산·통신 중첩으로 직렬 하한을 넘으면 DeepSeek V4.1 Flash의 8K 프리필처럼 100% 상한 적용)으로 직접 계산됩니다. Ling 3.2 Air, Ling 3.0 Flash, Gemma 4 26B A4B, DeepSeek V4.1 Flash 같은 소형 활성 MoE 모델은 Spark 16대에 나뉘면 토큰당 읽는 가중치 바이트가 매우 작아 단일 요청에서는 DRAM 대역폭보다 레이어당 집합통신 홉 지연이 지배하며, 배치 확장과 추측 검증에서 크게 가속됩니다. 5개 축 전체의 루프라인 및 운영 물리 분해와 최신 인증 점수 — 단일 DGX Spark Zero-NVIDIA NVRM + skl2 <b>90.12 / 100 VALID</b>(CUDA 13.0 82.58 대비 +7.54 우위), 4× DGX Spark TP4 <b>68.45 VALID</b>(외부 vLLM SOTA 65.91 상회), 16× DGX Spark 순수 C11 + Zero-NVIDIA NVRM + skl2 Wave-7B <b>51.66 VALID</b>(릴리스 <span class="mono">73c53668c</span>, 19/19 VALID·100% 커버리지·엄격 51.66 vs 기존 Wave-9 CUDA 엄격 46.15) — 는 <a href="rais-ko.html#scorecard">56종 RAIS 스코어카드</a>에서 확인할 수 있습니다.</p>
   </section>
 
   <section id="speculation">
@@ -270,7 +286,7 @@
       <tr><td><b>Ling 3.2 Flash</b></td><td>BF16 / NVFP4 72L Ling VL MoE</td><td>컨텍스트 조회</td><td>계열 드라이버 준비 · 가중치 보유</td></tr>
       <tr><td><b>DaisyRose-27B</b></td><td>FP8 / BF16 Qwen3.8 하이브리드 계열</td><td>DSpine + 조회</td><td>드라이버 + 패커 준비 · 가중치 보유</td></tr>
       <tr><td><b>Intern-S2-397B</b></td><td>BF16 60L Qwen3.8 MoE 계열</td><td>1레이어 MTP</td><td>드라이버 + 패커 준비 · 가중치 보유</td></tr>
-      <tr><td><b>DeepSeek V4 Pro</b></td><td>FP8 + MXFP4/NVFP4 61L CSA/HCA + 384E MoE</td><td>3레이어 DSpark</td><td>가중치 보유 · 검증 준비</td></tr>
+      <tr><td><b>DeepSeek V4 Pro</b> <span class="ckpt-badge">0813</span></td><td>FP8 + MXFP4/NVFP4 61L CSA/HCA + 384E MoE</td><td>3레이어 DSpark</td><td>가중치 보유 · 검증 준비</td></tr>
       <tr><td><b>DeepSeek-Prover-V2 671B</b></td><td>FP8 61L MLA + 256E MoE</td><td>1레이어 MTP</td><td>가중치 보유 · 검증 준비</td></tr>
       <tr><td><b>DeepSeek-Prover-V2 7B</b></td><td>BF16 30L 밀집</td><td>컨텍스트 조회</td><td>가중치 보유 · 검증 준비</td></tr>
       <tr><td><b>Gemma 4 12B</b></td><td>BF16 48L 밀집 SWA + 글로벌</td><td>컨텍스트 조회</td><td>계열 드라이버 준비 · 가중치 보유</td></tr>
@@ -310,11 +326,21 @@
 
 <footer class="foot">
   <div class="wrap">
-    <a class="maker" href="https://hyor.io/index-ko.html"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
-    <nav aria-label="바닥글"><a href="index-ko.html">홈</a><a href="fleets-ko.html">플릿 목록</a><a href="rais-ko.html">RAIS v1.1</a><a href="availability-ko.html">예약 현황</a><a href="market.html" hreflang="en">내 계정 (영문)</a><a href="buy.html" hreflang="en">시간 크레딧 구매 (영문)</a><a href="terms-ko.html">약관</a><a href="privacy-ko.html">개인정보처리방침</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
+    <div class="foot-top">
+      <div class="foot-brand">
+        <a class="maker" href="https://hyor.io/index-ko.html"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
+        <span class="foot-note">서울 전용 순수 C + skl2 플릿 · <a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></span>
+      </div>
+      <div class="foot-cols">
+        <div class="foot-col"><h4>제품</h4><a href="index-ko.html">홈</a><a href="fleets-ko.html#models">모델 &amp; 체크포인트</a><a href="fleets-ko.html">플릿 목록</a><a href="index-ko.html#prices">가격</a><a href="compare-ko.html">비용 비교</a><a href="catalogue-ko.html">소프트웨어 목록</a></div>
+        <div class="foot-col"><h4>실시간 &amp; 벤치마크</h4><a href="rais-ko.html">RAIS 스코어카드</a><a href="console-ko.html">데이터센터 콘솔</a><a href="status-ko.html">SLA 상태</a><a href="availability-ko.html">예약 현황</a></div>
+        <div class="foot-col"><h4>계정 &amp; 약관</h4><a href="market.html" hreflang="en">내 계정</a><a href="buy.html" hreflang="en">예약 / HC 구매</a><a href="security-ko.html">보안</a><a href="terms-ko.html">약관 목록</a><a href="privacy-ko.html">개인정보처리방침</a><a href="dpa-ko.html">DPA</a><a href="agreement-ko.html">고객 계약</a></div>
+      </div>
+    </div>
   </div>
 </footer>
-<script src="pricing.js?v=3"></script>
+<script src="pricing.js?v=4"></script>
 <script src="prices.js?v=4"></script>
+<script src="models-filter.js?v=1"></script>
 </body>
 </html>

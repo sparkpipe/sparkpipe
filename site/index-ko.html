@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&family=Noto+Sans+KR:wght@400..800&display=swap">
-<link rel="stylesheet" href="site.css?v=91e4a0e1">
+<link rel="stylesheet" href="site.css?v=91e4a0e2">
 <style>
 h1 { max-width: 14em; }
 .company div { grid-template-columns: 200px minmax(0, 1fr); }
@@ -50,30 +50,33 @@ h1 { max-width: 14em; }
 <header class="nav">
   <div class="wrap">
     <a class="brand" href="index-ko.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">나만의 플릿</span></a>
-    <nav class="nav-links" aria-label="섹션">
-      <a href="#why">왜</a>
-      <a href="#fleet">내 플릿</a>
-      <a href="#functions">기능</a>
-      <a href="#prices">가격</a>
+    <nav class="nav-links" aria-label="주 메뉴">
+      <a href="fleets-ko.html#models">모델</a>
+      <a href="fleets-ko.html">플릿</a>
       <a href="rais-ko.html">RAIS</a>
+      <a href="index-ko.html#prices">가격</a>
       <a href="availability-ko.html">예약 현황</a>
-      <a href="#setup">설정</a>
+      <a href="console-ko.html">콘솔</a>
+      <a href="status-ko.html">상태</a>
       <a href="market.html" hreflang="en">내 계정</a>
     </nav>
     <div class="nav-actions">
       <div class="lang" role="group" aria-label="언어 / Language"><a href="index.html?lang=en" hreflang="en" lang="en">EN</a><a href="index-ko.html?lang=ko" hreflang="ko" aria-current="true">한국어</a></div>
-      <a class="btn small" href="#how">데모 하루</a>
       <a class="btn small solid" href="buy.html" hreflang="en">주 예약</a>
     </div>
   </div>
 </header>
+<nav class="subnav" aria-label="페이지 내 이동">
+  <div class="wrap"><span class="subnav-label">이 페이지</span><a href="#why">왜 플릿인가</a><a href="#fleet">내 플릿</a><a href="#functions">기능</a><a href="#models">내 모델</a><a href="#prices">가격</a><a href="#setup">설정</a><a href="#speed">속도</a><a href="#technology">기술</a><a href="fleets-ko.html#models" class="hi">전체 26종 모델 →</a></div>
+</nav>
 
 <main id="main">
-<aside class="rais-banner" aria-label="RAIS v1.1 벤치마크 공개 안내">
+<aside class="rais-banner" aria-label="RAIS 벤치마크 공개 안내">
   <div class="wrap rais-banner-inner">
-    <span class="rais-badge">RAIS v1.1 · 순수 C11 + skl2</span>
-    <p class="rais-banner-copy">5개 축 루프라인·운영 물리 공개 벤치마크. 최신 인증 RAIS v1.1: <b>단일 DGX Spark</b> Zero-NVIDIA NVRM + skl2 <b class="num">90.12</b> VALID(CUDA 13.0 <span class="num">82.58</span> 대비 +7.54 우위), <b>4× DGX Spark TP4</b> <b class="num">68.45</b> VALID(vLLM SOTA <span class="num">65.91</span> 상회), <b>16× DGX Spark</b> 순수 C11 + Zero-NVIDIA NVRM + skl2 Wave-5S <b class="num">49.06</b> VALID(<b>19/19 VALID</b>, 100% 커버리지, 엄격 <b class="num">49.06</b> vs Wave-9 CUDA 참조 <b class="num">52.15</b> 15/19·엄격 <span class="num">46.15</span> · <span class="mono">gemma-4-31b</span> <b class="num">46.2</b> · <span class="mono">ling-3.0-flash</span> <b class="num">49.8</b> · <span class="mono">mimo-v2.6-pro</span> <b class="num">44.0</b> · <span class="mono">solar-open-2</span> <b class="num">56.2</b> CUDA 추월), <b>Apple M5 Ultra</b> Metal 4.0 <b class="num">34.45</b> VALID(+88.7%).</p>
-    <a class="btn small solid rais-banner-cta" href="rais-ko.html">RAIS v1.1 보기</a>
+    <span class="rais-badge">RAIS · 순수 C11 + skl2</span>
+    <p class="rais-banner-copy">최신 인증 순수 C11 + Zero-NVIDIA NVRM + skl2: <b>16× DGX Spark Wave-7B</b> <b class="num">51.66</b> VALID(<b>19/19 VALID</b>, 100% 비트 불변, <span class="mono">DeepSeek-V4.1-Flash-1214</span> <b class="num">56.36</b> 포함 10종 CUDA 추월 · <span class="mono">k-exaone-2.0</span> <b class="num">63.99</b> · <span class="mono">qwen3.8-max</span> <b class="num">60.25</b> · <span class="mono">kimi-k3.1-pro</span> <b class="num">59.28</b>), <b>단일 Spark</b> <b class="num">90.12</b> VALID, <b>4× TP4</b> <b class="num">68.45</b> VALID, <b>56종 모델</b> 카탈로그.</p>
+    <a class="btn small solid rais-banner-cta" href="fleets-ko.html#models">지원 모델 &amp; 체크포인트</a>
+    <a class="btn small rais-banner-cta" href="rais-ko.html#scorecard">RAIS 스코어카드</a>
   </div>
 </aside>
 <section class="wrap hero">
@@ -85,9 +88,10 @@ h1 { max-width: 14em; }
       <p class="price-line num">주 <b data-week="usd">$2,160</b> · 6일 가격에 7일 · 시간당 약 <span data-week="effective">$12.86</span> · VAT 별도 · 더 많은 주 예약 시 최대 <span data-off="max">20%</span> 할인</p>
       <div class="actions">
         <a class="btn solid" href="buy.html" hreflang="en">플릿 1주 예약</a>
+        <a class="btn" href="fleets-ko.html#models">지원 모델 &amp; 체크포인트</a>
         <a class="btn" href="#how">데모 하루 체험 · <span data-hour="day">8</span> HC</a>
       </div>
-      <p class="more"><a href="#why">API의 하루와 플릿의 하루</a> · <a href="compare-ko.html">내 세션 로그로 확인</a></p>
+      <p class="more"><a href="rais-ko.html#scorecard">56종 RAIS 스코어카드</a> · <a href="console-ko.html">실시간 DC 콘솔</a> · <a href="compare-ko.html">내 세션 로그로 확인</a> · <a href="#why">API vs 플릿 비교</a></p>
       <p class="note"><span data-start="weeks">2027년 1월 4일</span> 출시 예정이며, 그 전에는 사전 예약이나 실서비스 운영을 하지 않습니다. 지금도 모든 단계를 돈 없이 <a href="market.html?sandbox" hreflang="en">샌드박스</a>에서 체험할 수 있습니다. 하루에 프롬프트 몇 개만 보낸다면 월 $20 요금제가 더 맞습니다. SparkPipe는 코딩 에이전트와 하루 종일 일하는 엔지니어, 그리고 자체 모델을 가진 팀에게 플릿 전체를 빌려 드립니다. 가정용 소비자가 아니라 기업, 전문가와 독립 개발자를 위한 것입니다.</p>
     </div>
     <figure class="screen">
@@ -114,7 +118,7 @@ h1 { max-width: 14em; }
     <div><strong data-week="usd">$2,160</strong><span>플릿 전체 1주: <span data-week="hc">144</span> HC, 6일 가격에 7일, 시간당 약 <span data-week="effective">$12.86</span>, 부가가치세 별도</span></div>
     <div><strong data-storage>56 TB</strong><span>설치한 소프트웨어와 그 캐시, 저장소와 모델을 위한 플릿의 고객 저장공간으로, 플릿을 보유하는 동안 주에서 주로 남습니다</span></div>
     <div><strong>기능</strong><span>저희 엔진과 함께 설치되며, 고객이 시작하거나 실행 시각을 정하면 저장소를 가져오고, 캐시를 갱신하고, 고객의 코드로 드래프트 모델을 학습시키고, 그날의 변경을 리뷰하고 테스트합니다</span></div>
-    <div><strong><span data-models="count">25</span> <em>+ 고객 모델</em></strong><span>저희 엔진이 실행하는 오픈 모델: Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash부터 국산 K-EXAONE 2.0, A.X K2, Solar Open 2, Motif 3까지, 정밀도 변형과 고객에게만 표시되는 고객 자신의 모델. 고른 모델만 설치합니다</span></div>
+    <div><strong><span data-models="count">25</span> <em>+ 고객 모델</em></strong><span>Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash(<span class="mono">1214</span>), 국산 K-EXAONE 2.0, A.X K2, Solar Open 2, Motif 3 등 오픈 모델과 고객 자체 모델 · <a href="fleets-ko.html#models">전체 모델 &amp; 체크포인트 보기 →</a></span></div>
   </div>
 </section>
 
@@ -386,8 +390,17 @@ curl $OPENAI_BASE_URL/chat/completions \
 </main>
 <footer class="foot">
   <div class="wrap">
-    <a class="maker" href="https://hyor.io/index-ko.html"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
-    <nav aria-label="바닥글"><a href="buy.html" hreflang="en">HC 구매 (영문)</a><a href="market.html" hreflang="en">내 계정 (영문)</a><a href="fleets-ko.html">플릿 목록</a><a href="console-ko.html">DC 콘솔</a><a href="rais-ko.html">RAIS v1.1</a><a href="availability-ko.html">예약 현황</a><a href="terms-ko.html">약관</a><a href="security-ko.html">보안</a><a href="privacy-ko.html">개인정보처리방침</a><a href="compare-ko.html">비용 확인</a><a href="index.html?lang=en" hreflang="en">English</a><a href="https://github.com/sparkpipe/sparkpipe">GitHub</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
+    <div class="foot-top">
+      <div class="foot-brand">
+        <a class="maker" href="https://hyor.io/index-ko.html"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
+        <span class="foot-note">서울 전용 순수 C + skl2 플릿 · <a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></span>
+      </div>
+      <div class="foot-cols">
+        <div class="foot-col"><h4>제품</h4><a href="index-ko.html">홈</a><a href="fleets-ko.html#models">모델 &amp; 체크포인트</a><a href="fleets-ko.html">플릿 목록</a><a href="index-ko.html#prices">가격</a><a href="compare-ko.html">비용 비교</a><a href="catalogue-ko.html">소프트웨어 목록</a></div>
+        <div class="foot-col"><h4>실시간 &amp; 벤치마크</h4><a href="rais-ko.html">RAIS 스코어카드</a><a href="console-ko.html">데이터센터 콘솔</a><a href="status-ko.html">SLA 상태</a><a href="availability-ko.html">예약 현황</a></div>
+        <div class="foot-col"><h4>계정 &amp; 약관</h4><a href="market.html" hreflang="en">내 계정</a><a href="buy.html" hreflang="en">예약 / HC 구매</a><a href="security-ko.html">보안</a><a href="terms-ko.html">약관 목록</a><a href="privacy-ko.html">개인정보처리방침</a><a href="dpa-ko.html">DPA</a><a href="agreement-ko.html">고객 계약</a></div>
+      </div>
+    </div>
   </div>
 </footer>
 <script src="pricing.js?v=3"></script>
