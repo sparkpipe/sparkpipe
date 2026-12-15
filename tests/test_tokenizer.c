@@ -1484,6 +1484,49 @@ static void SparkTestRightDigitIdeographSequencePretokenizes(void)
     printf("PASS ERNIE 5.5 right-aligned 3-digit ideograph sequence matches expected pieces and round-trips compiled\n");
 }
 
+
+static void SparkTestMistral4TekkenCasedRightDigitsPretokenizes(void)
+{
+    static const uint32_t expected_4[2] = { 1u, 11u };
+    static const uint32_t expected_5[2] = { 10u, 12u };
+    static const uint32_t expected_7[3] = { 1u, 11u, 13u };
+    SparkTokenizer tokenizer, reloaded;
+    SparkTokenizerHuggingFaceJsonConfiguration configuration;
+    SparkTokenizerCompiledFileConfiguration compiled_configuration;
+    uint32_t piece_ends[16], piece_count = 0u;
+    FILE *file = fopen("build/test_tokenizer_mistral4_tekken.json", "wb");
+    assert(file != 0);
+    assert(fputs("{\"version\":\"1.0\",\"truncation\":null,\"padding\":null,\"normalizer\":null,"
+        "\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":["
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+|[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*|\\\\p{N}{1,3}(?=(?:\\\\p{N}{3})*(?!\\\\p{N}))|\\\\p{N}{1,2}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n/]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":false}]},"
+        "\"added_tokens\":[],\"model\":{\"type\":\"BPE\",\"vocab\":{\"<unk>\":0,\"1\":1,\"2\":2,\"3\":3,\"4\":4,\"5\":5,\"6\":6,\"7\":7,\"23\":8,\"45\":9,\"12\":10,\"234\":11,\"345\":12,\"567\":13,\"34\":14,\"56\":15},"
+        "\"merges\":[\"1 2\",\"2 3\",\"3 4\",\"4 5\",\"5 6\",\"23 4\",\"34 5\",\"56 7\"]}}", file) >= 0);
+    assert(fclose(file) == 0);
+    SparkTokenizerReset(&tokenizer);
+    memset(&configuration, 0, sizeof(configuration));
+    configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    configuration.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    configuration.tokenizer_json_path = "build/test_tokenizer_mistral4_tekken.json";
+    assert(SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) == SPARK_STATUS_OK);
+    SparkTestDigitIdeographEncode(&tokenizer, "1234", expected_4, 2u);
+    SparkTestDigitIdeographEncode(&tokenizer, "12345", expected_5, 2u);
+    SparkTestDigitIdeographEncode(&tokenizer, "1234567", expected_7, 3u);
+    assert(SparkTokenizerSplitUtf8(&tokenizer, "don't1234567", 12u, piece_ends, 16u, &piece_count) == SPARK_STATUS_OK);
+    assert(piece_count == 5u && piece_ends[0] == 3u && piece_ends[1] == 5u && piece_ends[2] == 6u && piece_ends[3] == 9u && piece_ends[4] == 12u);
+    memset(&compiled_configuration, 0, sizeof(compiled_configuration));
+    compiled_configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    compiled_configuration.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
+    compiled_configuration.compiled_tokenizer_path = "build/test_tokenizer_mistral4_tekken.compiled";
+    assert(SparkTokenizerSaveCompiledFile(&tokenizer, &compiled_configuration) == SPARK_STATUS_OK);
+    SparkTokenizerReset(&reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&reloaded, &compiled_configuration) == SPARK_STATUS_OK);
+    SparkTestDigitIdeographEncode(&reloaded, "1234567", expected_7, 3u);
+    SparkTokenizerDestroy(&reloaded);
+    SparkTokenizerDestroy(&tokenizer);
+    printf("PASS Mistral 4 Tekken cased right-aligned 3-digit split matches expected pieces and round-trips compiled\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1512,5 +1555,6 @@ int main(void)
     SparkTestCasedSingleDigitAndInvertedRemovedSplit();
     SparkTestMetaspaceNonSpecialAddedTokenDecodes();
     SparkTestRightDigitIdeographSequencePretokenizes();
+    SparkTestMistral4TekkenCasedRightDigitsPretokenizes();
     return 0;
 }
