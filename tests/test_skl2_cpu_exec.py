@@ -695,6 +695,7 @@ def main():
     checked += _test_wave39_delta_decode1_gdn16_mimo_ldsm_moe_bf16_ping_and_k3_expanded()
     checked += _test_wave40_nvfp4_w1w3_batched_idx_topk_conv_unroll_and_vec128_latent()
     checked += _test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
+    checked += _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -6073,6 +6074,142 @@ def _test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route():
 
     print("  PASS wave41 branchless mimo_sigmoid + 40w lds128 glm52_idx + 16w multi_mxfp8 + 32w head_cert + 16w k3/hy4/motif MLA prefill + sh_attn_decode CPU-exec")
     return 10
+
+
+def _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv():
+    _, w42fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["qwen_hc_up_mix_mma_32", "qwen_hc_up_mix_mma_128"]),
+        ("skl2/kernels/moe_mma.skl2", ["glm52_moe_mma_w1_act_nvfp4_m16", "glm52_moe_mma_w1_act_nvfp4_m64"]),
+        ("skl2/kernels/indexer.skl2", ["glm52_index_q_exact_skip_fp8_128", "hy4_index_q_exact_skip_mxfp8_128"]),
+        ("skl2/kernels/attention.skl2", [
+            "qwen_local_prefill_attn_4_256_direct",
+            "qwen_local_prefill_attn_gen_256",
+            "g4_local_prefill_attn_128_q4",
+            "g4_local_prefill_attn_256_q4",
+            "g4_local_prefill_attn_512_q2_c",
+        ]),
+    ])
+
+    # 1. qwen_hc_up_mix_mma_128 (16 warps/SM) vs qwen_hc_up_mix_mma_32 across 2 K-tiles (low_rank=128) and partial rows=35:
+    rows_hc, streams_hc, width_hc, lr_hc = 35, 4, 128, 128
+    up_vals = [v for s in (0.25, 0.5, -0.25, 1.0) for _ in range(width_hc * lr_hc) for v in (s,)]
+    up_b, up_p = make_bf16_buf(up_vals)
+    low_b, low_p = make_bf16_buf([0.5] * (rows_hc * lr_hc))
+    norm_in = [float(((r + s) % 5) - 2) for r in range(rows_hc) for s in range(streams_hc) for _ in range(width_hc)]
+    n32_b, n32_p = make_bf16_buf(list(norm_in))
+    n128_b, n128_p = make_bf16_buf(list(norm_in))
+    m32_b, m32_p = make_bf16_buf([-99.0] * (rows_hc * width_hc))
+    m128_b, m128_p = make_bf16_buf([-99.0] * (rows_hc * width_hc))
+    w42fns["qwen_hc_up_mix_mma_32"](4, 1, 1, 0, up_p, low_p, n32_p, m32_p, rows_hc, streams_hc, width_hc, lr_hc)
+    w42fns["qwen_hc_up_mix_mma_128"](2, 1, 1, 0, up_p, low_p, n128_p, m128_p, rows_hc, streams_hc, width_hc, lr_hc)
+    assert_close("w42_qwen_hc_up_mix_128_normed", read_bf16_buf(n128_b), read_bf16_buf(n32_b), atol=1e-2, rtol=1e-2)
+    assert_close("w42_qwen_hc_up_mix_128_mixed", read_bf16_buf(m128_b), read_bf16_buf(m32_b), atol=1e-2, rtol=1e-2)
+
+    # 2. glm52_moe_mma_w1_act_nvfp4_m64 (16 warps/SM) vs glm52_moe_mma_w1_act_nvfp4_m16 (hidden=256, 20 routed rows):
+    hid_m, exp_m, rows_m = 256, 1, 20
+    w1_b, w1_p = make_u8_buf([0x22] * (exp_m * 256 * (hid_m // 2)))
+    s1_raw = bytearray(struct.pack("<f", 0.5) + bytes([0x38] * (exp_m * 256 * (hid_m // 16))))
+    s1_b = (ctypes.c_ubyte * len(s1_raw)).from_buffer(s1_raw)
+    s1_p = ctypes.addressof(s1_b)
+    act_m_b, act_m_p = make_bf16_buf([0.25 if (i & 1) == 0 else 0.125 for i in range(rows_m * hid_m)])
+    gro_b, gro_p = make_u32_buf([0, rows_m])
+    rsrc_b, rsrc_p = make_u32_buf(list(range(rows_m - 1, -1, -1)))
+    tp16_b, tp16_p = make_u32_buf([0, 4])
+    tp64_b, tp64_p = make_u32_buf([0, 2])
+    out16_b, out16_p = make_bf16_buf([-77.0] * (rows_m * 128))
+    out64_b, out64_p = make_bf16_buf([-77.0] * (rows_m * 128))
+    w42fns["glm52_moe_mma_w1_act_nvfp4_m16"](4, 1, 1, 49152, w1_p, s1_p, act_m_p, gro_p, tp16_p, rsrc_p, out16_p, hid_m, exp_m)
+    w42fns["glm52_moe_mma_w1_act_nvfp4_m64"](2, 1, 1, 49152, w1_p, s1_p, act_m_p, gro_p, tp64_p, rsrc_p, out64_p, hid_m, exp_m)
+    assert_close("w42_glm52_moe_mma_w1_m64_vs_m16", read_bf16_buf(out64_b), read_bf16_buf(out16_b), atol=1e-2, rtol=1e-2)
+
+    # 3. glm52_index_q_exact_skip_fp8_128 & hy4_index_q_exact_skip_mxfp8_128 (24 warps/SM, odd n_dim=5 + skipped row):
+    rows_ix, hid_ix, nd_ix = 4, 128, 5
+    w_ix_b, w_ix_p = make_u8_buf([0x38] * (nd_ix * hid_ix))
+    sc_fp8_raw = bytearray(struct.pack("<5f", 1.0, 0.5, 2.0, -1.0, 1.5))
+    sc_fp8_b = (ctypes.c_ubyte * len(sc_fp8_raw)).from_buffer(sc_fp8_raw)
+    sc_mx_b, sc_mx_p = make_u8_buf([127] * 4 + [126] * 4 + [128] * 4 + [127] * 4 + [128] * 4)
+    act_ix_b, act_ix_p = make_bf16_buf([0.25] * (rows_ix * hid_ix))
+    sor_ix_b, sor_ix_p = make_u32_buf([0, 0, 0, 0])
+    ctx_ix_b, ctx_ix_p = make_u32_buf([32])
+    pos_ix_b, pos_ix_p = make_u32_buf([5, 1, 8, 6])
+    out_g_b, out_g_p = make_bf16_buf([-9.0] * (rows_ix * nd_ix))
+    out_h_b, out_h_p = make_bf16_buf([-9.0] * (rows_ix * nd_ix))
+    w42fns["glm52_index_q_exact_skip_fp8_128"](1, 1, 1, 0, w_ix_p, ctypes.addressof(sc_fp8_b), act_ix_p, out_g_p, sor_ix_p, ctx_ix_p, pos_ix_p, rows_ix, hid_ix, nd_ix, 3)
+    w42fns["hy4_index_q_exact_skip_mxfp8_128"](1, 1, 1, 0, w_ix_p, sc_mx_p, act_ix_p, out_h_p, sor_ix_p, ctx_ix_p, pos_ix_p, rows_ix, hid_ix, nd_ix, 3)
+    got_g, got_h = read_bf16_buf(out_g_b), read_bf16_buf(out_h_b)
+    assert got_g[nd_ix : 2 * nd_ix] == [-9.0] * nd_ix and got_h[nd_ix : 2 * nd_ix] == [-9.0] * nd_ix
+    for r in (0, 2, 3):
+        assert_close(f"w42_glm52_idx_fp8_r{r}", got_g[r * nd_ix : (r + 1) * nd_ix], [32.0, 16.0, 64.0, -32.0, 48.0], atol=1e-2, rtol=1e-2)
+        assert_close(f"w42_hy4_idx_mxfp8_r{r}", got_h[r * nd_ix : (r + 1) * nd_ix], [32.0, 16.0, 64.0, 32.0, 64.0], atol=1e-2, rtol=1e-2)
+
+    # 4. qwen_local_prefill_attn_gen_256 (12 warps/SM) vs qwen_local_prefill_attn_4_256_direct (paged KV + gate):
+    rows_qp = 5
+    q_qp_b, q_qp_p = make_bf16_buf([0.125] * (rows_qp * 2 * 256))
+    kv_qp_b, kv_qp_p = make_bf16_buf(([0.125] * (4 * 256) + [1.5] * (4 * 256)) * 8)
+    kvc_qp_b, kvc_qp_p = make_bf16_buf(([0.125] * 256 + [1.5] * 256) * (4 * rows_qp))
+    pt_qp_b, pt_qp_p = make_u32_buf([0])
+    err_qp_b, err_qp_p = make_u32_buf([0] * 8)
+    kv_view_qp = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", kv_view_qp, 0, kv_qp_p, pt_qp_p, 8, 1, 1, 0, err_qp_p, 1, 0, 1)
+    sor_qp_b, sor_qp_p = make_u32_buf([0] * rows_qp)
+    gate_qp_b, gate_qp_p = make_bf16_buf([0.0] * (rows_qp * 4 * 256))
+    pos_qp_b, pos_qp_p = make_u32_buf([2, 3, 4, 5, 6])
+    plan_qp = (ctypes.c_ubyte * 1804)()
+    struct.pack_into("<II", plan_qp, 0, 1, 2)
+    struct.pack_into("<I", plan_qp, 12, 0)
+    struct.pack_into("<I", plan_qp, 268, 0)
+    struct.pack_into("<I", plan_qp, 524, rows_qp)
+    struct.pack_into("<I", plan_qp, 780, 2)
+    struct.pack_into("<I", plan_qp, 1036, 0)
+    bm_qp_b, bm_qp_p = make_u32_buf([0xFFFFFFFF] * 8)
+    odir_b, odir_p = make_bf16_buf([-99.0] * (rows_qp * 2 * 256))
+    ogen_b, ogen_p = make_bf16_buf([-99.0] * (rows_qp * 2 * 256))
+    w42fns["qwen_local_prefill_attn_4_256_direct"](
+        2, 1, 1, 49152, q_qp_p, kv_qp_p, kvc_qp_p, ctypes.byref(kv_view_qp), sor_qp_p, gate_qp_p, 4 * 256, pos_qp_p,
+        ctypes.byref(plan_qp), rows_qp, 2, 0, 2, 0, 0, 2 * 256, 0.0625, bm_qp_p, 1, 4, 16, odir_p,
+    )
+    w42fns["qwen_local_prefill_attn_gen_256"](
+        2, 1, 1, 49152, q_qp_p, kv_qp_p, kvc_qp_p, ctypes.byref(kv_view_qp), sor_qp_p, gate_qp_p, 4 * 256, pos_qp_p,
+        ctypes.byref(plan_qp), rows_qp, 2, 0, 2, 0, 0, 2 * 256, 0.0625, bm_qp_p, 1, 4, 16, ogen_p, 4, 6,
+    )
+    assert_close("w42_qwen_local_prefill_gen_vs_direct", read_bf16_buf(ogen_b), read_bf16_buf(odir_b), atol=1e-2, rtol=1e-2)
+    assert_close("w42_qwen_local_prefill_gen_val", read_bf16_buf(ogen_b), [0.75] * (rows_qp * 2 * 256), atol=2e-2, rtol=2e-2)
+
+    # 5. Q-streamed g4_local_prefill_attn_{128_q4, 256_q4, 512_q2_c} (12-16 warps/SM, prior + cur KV + partial tail rows):
+    for kname, hd, chunked, smem_b in (
+        ("g4_local_prefill_attn_128_q4", 128, 0, 49152),
+        ("g4_local_prefill_attn_256_q4", 256, 0, 65536),
+        ("g4_local_prefill_attn_512_q2_c", 512, 1, 81920),
+    ):
+        rows_g4, prior_g4 = 5, 3
+        q_g4_b, q_g4_p = make_bf16_buf([0.0625] * (rows_g4 * hd))
+        kvp_b, kvp_p = make_bf16_buf(([0.0] * hd + [2.0] * hd) * prior_g4)
+        kvc_b, kvc_p = make_bf16_buf(([0.0] * hd + [2.0] * hd) * rows_g4)
+        pos_g4_b, pos_g4_p = make_u32_buf([prior_g4 + r for r in range(rows_g4)])
+        plan_g4 = (ctypes.c_ubyte * 2572)()
+        struct.pack_into("<II", plan_g4, 0, 1, prior_g4)
+        struct.pack_into("<I", plan_g4, 268, 0)
+        struct.pack_into("<I", plan_g4, 524, rows_g4)
+        struct.pack_into("<I", plan_g4, 1036, 0)
+        struct.pack_into("<I", plan_g4, 1548, 0)
+        struct.pack_into("<I", plan_g4, 1804, prior_g4)
+        gl_b, gl_p = make_bf16_buf([0.0] * (rows_g4 * hd))
+        mout_b, mout_p = make_bf16_buf([-55.0] * (rows_g4 * hd))
+        part_b, part_p = make_f32_buf([-55.0] * (rows_g4 * (hd + 2)))
+        w42fns[kname](
+            1, 1, 1, smem_b, q_g4_p, kvp_p, kvc_p, pos_g4_p, ctypes.byref(plan_g4),
+            rows_g4, 1, 0, 1, 0, 0, 0.0625, gl_p, hd, 0, mout_p, 4, 1, part_p,
+        )
+        if chunked == 0:
+            assert_close(f"w42_{kname}", read_bf16_buf(mout_b), [2.0] * (rows_g4 * hd), atol=2e-2, rtol=2e-2)
+        else:
+            for r in range(rows_g4):
+                base_r = r * (hd + 2)
+                rsum_r = part_b[base_r + 1]
+                assert_close(f"w42_{kname}_r{r}", [part_b[base_r + 2 + c] / rsum_r for c in range(hd)], [2.0] * hd, atol=2e-2, rtol=2e-2)
+
+    print("  PASS wave42 16w qwen_hc_up_mix_128 + 16w glm52_moe_w1_m64 + 24w glm52/hy4_idx_fp8 + 12w qwen_local_prefill_gen + 12/16w Q-streamed g4_local_prefill_{128,256,512} CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":
