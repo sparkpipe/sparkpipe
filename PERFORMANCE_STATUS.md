@@ -215,6 +215,25 @@ At B8, K3's model drafts change nothing measurable (62.5-64.8 against
   990,881-token Kimi K3 prompt prefills from cold in 16.2 minutes (971.6 s).
 - Qwen 3.8 Flash is internal only, by its license.
 
+### Pure C11 + Zero-NVIDIA NVRM + `skl2` 16× GB10 Fleet RAIS v1.2 All-Weights Basket (release `73c53668c`, 31/56 VALID)
+
+Expanding the canonical basket to all **56 weight-backed models** (`v1.2-all-weights`, where unrun models score `0.0` in Strict Fleet RAIS) and sweeping the 12 newly wired `16x-gb10-1x100g` lanes at single commit `73c53668c` lifts **Strict Fleet RAIS from `19.60` (`19/56`, `37.57%` weight) to `28.78` (`31/56`, `58.01%` weight, `+9.18` / `+46.8%`)** with **Covered Mean `49.62`** (`Base R 40.64`, `P1 36.23`, `P2 69.43`, `P3 40.35`, `P4 45.35`, `P5 65.64`, `30/31` batch-invariant, `0` serving errors). Receipt: [`qualification/releases/wave7b-v12-73c53668c/rais-fleet-16x-gb10-1x100g.jsonl`](qualification/releases/wave7b-v12-73c53668c/rais-fleet-16x-gb10-1x100g.jsonl).
+
+| Newly Certified Model (`73c53668c`) | Swap in | B1 Decode | B1 Spec | B8 Agg | 8K Prefill | Usable KV / rank | Batch-Inv | **RAIS v1.2** |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |
+| `sage-s2.1-flash` | 8.0 s | 58.9 tok/s | 84.3 tok/s | 179.4 tok/s | 2,922 tok/s | 83.0 GiB | True | **55.06** |
+| `amazon-ergo` | 100.8 s | 19.6 tok/s | 28.5 tok/s | 68.6 tok/s | 784 tok/s | 72.2 GiB | True | **53.03** |
+| `ling-3.1-flash` | 9.3 s | 32.5 tok/s | 52.1 tok/s | 105.8 tok/s | 1,618 tok/s | 66.1 GiB | True | **48.60** |
+| `ling-3.0-flash-fin` | 6.0 s | 73.6 tok/s | 98.7 tok/s | 262.1 tok/s | 5,252 tok/s | 86.1 GiB | True | **48.52** |
+| `muse-spark` | 8.4 s | 24.2 tok/s | 39.8 tok/s | 87.7 tok/s | 773 tok/s | 77.8 GiB | False | **47.11** |
+| `ling-3.2-air` | 4.0 s | 94.1 tok/s | 142.3 tok/s | 353.4 tok/s | 5,327 tok/s | 96.2 GiB | True | **43.96** |
+| `step-5-preview` | 9.9 s | 27.3 tok/s | 35.4 tok/s | 97.4 tok/s | 613 tok/s | 71.4 GiB | True | **42.73** |
+| `minimax-m3.1-flash` | 64.5 s | 37.1 tok/s | 53.6 tok/s | 101.9 tok/s | 1,300 tok/s | 95.2 GiB | True | **39.24** |
+| `nemotron-3.5-super-vl` | 3.4 s | 65.5 tok/s | 95.9 tok/s | 289.8 tok/s | 402 tok/s | 32.0 GiB | True | **37.55** |
+| `qwen4-35b-a3b` | 3.1 s | 91.6 tok/s | 132.1 tok/s | 425.5 tok/s | 5,133 tok/s | 105.9 GiB | True | **34.75** |
+| `nemotron-3-nano-omni` | 2.9 s | 109.0 tok/s | 146.6 tok/s | 432.1 tok/s | 902 tok/s | 24.0 GiB | True | **34.75** |
+| `raon-1-mini` | 2.7 s | 127.1 tok/s | 184.7 tok/s | 492.3 tok/s | 3,385 tok/s | 107.8 GiB | True | **34.03** |
+
 ### Pure C11 + Zero-NVIDIA NVRM + `skl2` 16× GB10 Fleet RAIS v1.1 (release `73c53668c`, 19/19 VALID)
 
 Full 19/19 single-commit `VALID` fleet certification running 100% pure C11 + `skl2` directly over the Linux open GPU kernel module (`NVRM`) with **zero NVIDIA user-space libraries** (`0` `libcuda`, `libcudart`, `cuBLAS`, `NCCL`, or `nvcc`), `0` serving errors, and `0` GPU VA faults:
