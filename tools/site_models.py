@@ -273,9 +273,9 @@ def replace_marker_block(text, start_marker, end_marker, replacement):
 
 
 def refresh_rais_scorecard(rais_data, history_snaps):
-    out_obj = dict(rais_data)
     if not history_snaps:
-        return out_obj
+        return dict(rais_data)
+    out_obj = dict(rais_data, history=history_snaps)
     latest = history_snaps[-1]
     rec_rel = latest.get("receipt")
     rec_path = ROOT / rec_rel if rec_rel else None

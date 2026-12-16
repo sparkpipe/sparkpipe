@@ -76,6 +76,12 @@ class TestDryRaisScore(unittest.TestCase):
         self.assertEqual(rep_plus1["valid_models"], 20)
         self.assertGreater(rep_plus1["fleet_rais_strict"] - rep_v12["fleet_rais_strict"], 1.5)
 
+        w7b_v12 = ROOT / "qualification" / "releases" / "wave7b-v12-73c53668c" / "rais-fleet-16x-gb10-1x100g.jsonl"
+        rep_sweep = rais_score.score_fleet(rais_score.load_jsonl(w7b_v12), "16x-gb10-1x100g", expected_commit="73c53668c", strict_provenance=True, require_commit=True)
+        self.assertEqual(rep_sweep["valid_models"], 31)
+        self.assertEqual(rep_sweep["total_models"], 56)
+        self.assertEqual(rep_sweep["fleet_rais_strict"], 28.78)
+
     def test_gate_and_provenance_failures_remain_invalid(self) -> None:
         w7b = ROOT / "qualification" / "releases" / "wave7b-73c53668c" / "rais-fleet-16x-gb10-1x100g.jsonl"
         records = rais_score.load_jsonl(w7b)
