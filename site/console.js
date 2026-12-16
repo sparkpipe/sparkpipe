@@ -20,7 +20,7 @@
       dmetric: 'dmetric 효용 점수',
       dmetricSub: (pot) => `긴급 조치 시 ${pot.toFixed(1)} · 클릭하여 세부 보기`,
       compute: '가동 GPU / 노드',
-      computeSub: (s) => `운영 ${s.gpus_active}/${s.gpus_total} · Dev ${s.sparks_dev} · M5UE ${s.m5ue_active}/${s.m5ue_target}`,
+      computeSub: (s) => `운영 ${s.gpus_active}/${s.gpus_total}${s.sparks_adhoc ? ` · Ad-Hoc ${s.sparks_adhoc}` : ''} · Dev ${s.sparks_dev} · M5UE ${s.m5ue_active}/${s.m5ue_target}`,
       fabric: '100G RoCEv2 패브릭',
       fabricSub: (s) => `듀얼 레일 ${s.roce_100g_healthy}/${s.roce_100g_total} (${s.roce_100g_healthy * 2}/${s.roce_100g_total * 2} 포트)`,
       thermal: '열 · 전력',
@@ -102,7 +102,7 @@
       dmetric: 'dmetric utility score',
       dmetricSub: (pot) => `${pot.toFixed(1)} after urgent fix · click for D1–D5`,
       compute: 'Active Compute',
-      computeSub: (s) => `Prod ${s.gpus_active}/${s.gpus_total} · Dev ${s.sparks_dev} · M5UE ${s.m5ue_active}/${s.m5ue_target}`,
+      computeSub: (s) => `Prod ${s.gpus_active}/${s.gpus_total}${s.sparks_adhoc ? ` · Ad-Hoc ${s.sparks_adhoc}` : ''} · Dev ${s.sparks_dev} · M5UE ${s.m5ue_active}/${s.m5ue_target}`,
       fabric: '100G RoCEv2 Fabric',
       fabricSub: (s) => `Dual-rail ${s.roce_100g_healthy}/${s.roce_100g_total} (${s.roce_100g_healthy * 2}/${s.roce_100g_total * 2} ports)`,
       thermal: 'Thermal & Power',
@@ -189,7 +189,9 @@
     switchId: null,
     focusPortIdx: null,
     selectedCableId: null,
-    showPlannedCables: true,
+    showPlannedCables: false,
+    showCableLabels: false,
+    showCables: true,
     cableFilter: 'all',
     portFilter: 'all',
     sortBy: 'slot',
@@ -624,6 +626,16 @@
     renderStage(activeData());
     $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const openModels = () => {
+    state.level = 'models'; state.modelId = null; state.fleetId = null; state.nodeId = null; state.switchId = null;
+    renderStage(activeData());
+    $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const openModel = (modelId) => {
+    state.level = 'model'; state.modelId = modelId; state.fleetId = null; state.nodeId = null; state.switchId = null;
+    renderStage(activeData());
+    $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const renderCommandBar = (data) => {
     const pill = $('dc-live-pill'); const meta = $('dc-meta');
@@ -675,11 +687,16 @@
     const usbDegraded = s.ceph_osds_total && s.ceph_usb20g_ok != null && s.ceph_usb20g_ok < s.ceph_osds_total;
     const cephBarCls = totalSsdErr > 0 || (ceph && ceph.used_pct >= 85) ? 'crit' : (usbDegraded || (ceph && ceph.used_pct >= 75) ? 'warn' : 'info');
 
+    const mcpKpi = makeKpi(T.kpis.mcp, `${s.resident_models_count} models`, T.kpis.mcpSub(s.resident_models_count), 100, 'info');
+    mcpKpi.style.cursor = 'pointer';
+    mcpKpi.title = KO ? '클릭하여 모델별 추론 통계 및 차트 보기' : 'Click for per-model inference stats & charts';
+    mcpKpi.addEventListener('click', openModels);
+
     wrap.append(
       makeKpi(T.kpis.compute, `${s.gpus_active}/${s.gpus_total}`, T.kpis.computeSub(s), gpuPct, gpuPct < 90 ? 'warn' : ''),
       makeKpi(T.kpis.fabric, `${s.roce_100g_healthy}/${s.roce_100g_total}`, T.kpis.fabricSub(s), fabricPct, fabricPct < 100 ? 'warn' : ''),
       makeKpi(T.kpis.thermal, `${s.temp_max_c.toFixed(0)}°C max`, T.kpis.thermalSub(s, budget), (100 * s.power_kw) / budget, s.throttled_gpus > 0 ? 'warn' : 'info'),
-      makeKpi(T.kpis.mcp, `${s.resident_models_count} models`, T.kpis.mcpSub(s.resident_models_count), 100, 'info'),
+      mcpKpi,
       makeKpi(T.kpis.ceph, ceph ? `${ceph.avail_tb.toFixed(1)} TB free` : `${s.ceph_osds_up}/${s.ceph_osds_total}`, T.kpis.cephSub(s, ceph), cephPct, cephBarCls)
     );
 
@@ -696,6 +713,139 @@
       box.append(head, bar, el('div', d.detail, 'dc-dim-desc'));
       panel.append(box);
     });
+
+    renderFleetTelemetry(data);
+  };
+
+  const renderFleetTelemetry = (data) => {
+    const fu = data.fleet_utilization;
+    const inf = data.inference;
+    if (!fu && !inf) return;
+    let sec = $('dc-fleet-telemetry');
+    if (!sec) {
+      sec = document.createElement('section');
+      sec.id = 'dc-fleet-telemetry';
+      sec.style.cssText = 'margin:14px 0 18px;padding:14px 16px;border-radius:12px;border:1px solid var(--border,rgba(255,255,255,.1));background:var(--card,rgba(255,255,255,.03));';
+      const anchor = $('dc-dmetric-panel') || $('dc-kpis');
+      if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(sec, anchor.nextSibling);
+      else return;
+    }
+    sec.replaceChildren();
+    const hdr = el('div');
+    hdr.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;';
+    const title = el('div', KO ? '전체 플릿 통합 이용률 & 추론 텔레메트리 (80× Sparks · 스위치 대역폭 분리)' : 'Aggregated Fleet Utilization & Inference Telemetry (80× Sparks · Switch Fabric Separate)');
+    title.style.cssText = 'font-weight:700;font-size:13px;letter-spacing:.02em;';
+    const govLink = document.createElement('a');
+    govLink.href = 'https://github.com/sparkpipe/datacenter/blob/main/operations/MODEL_GOVERNANCE.md';
+    govLink.target = '_blank';
+    govLink.rel = 'noopener';
+    govLink.textContent = KO ? '모델 요청 / 거버넌스 규칙 ↗' : 'Model Request & Governance Rules ↗';
+    govLink.style.cssText = 'font-size:11px;color:var(--info,#60a5fa);text-decoration:none;';
+    hdr.append(title, govLink);
+    sec.append(hdr);
+
+    const grid = el('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin-bottom:12px;';
+    const addTile = (lbl, val, sub) => {
+      const c = el('div');
+      c.style.cssText = 'padding:9px 11px;border-radius:8px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07);';
+      const l = el('div', lbl); l.style.cssText = 'font-size:10px;opacity:.7;text-transform:uppercase;letter-spacing:.04em;';
+      const v = el('div', val); v.style.cssText = 'font-size:17px;font-weight:700;margin:2px 0;';
+      const sb = el('div', sub); sb.style.cssText = 'font-size:11px;opacity:.75;';
+      c.append(l, v, sb);
+      grid.append(c);
+    };
+    const swb = (fu && fu.switch_bw) || {};
+    if (fu) {
+      addTile(
+        KO ? '80-Spark 평균 온도 / 전력' : '80-Spark Temp & Power',
+        fu.temp_avg_c != null ? `${fu.temp_avg_c.toFixed(1)}°C avg` : '—',
+        `${fu.temp_min_c ?? '—'}–${fu.temp_max_c ?? '—'}°C · ${fu.power_kw != null ? fu.power_kw.toFixed(2) + ' kW' : '—'} (${fu.sparks_reachable}/${fu.sparks_total})`
+      );
+      addTile(
+        KO ? '80-Spark GPU / CPU 사용률' : '80-Spark GPU / CPU Util',
+        `${fu.gpu_util_avg_pct != null ? fu.gpu_util_avg_pct.toFixed(1) + '%' : '—'} GPU`,
+        `max ${fu.gpu_util_max_pct != null ? fu.gpu_util_max_pct.toFixed(0) + '%' : '—'} · CPU ${fu.cpu_util_avg_pct != null ? fu.cpu_util_avg_pct.toFixed(1) + '%' : '—'} avg (max ${fu.cpu_util_max_pct != null ? fu.cpu_util_max_pct.toFixed(0) + '%' : '—'})`
+      );
+      addTile(
+        KO ? '스위치 100G RoCE 대역폭' : 'Switch 100G RoCE BW',
+        `${(swb.roce_100g_total_gbps || 0).toFixed(1)} Gbps`,
+        `RX ${(swb.roce_100g_rx_gbps || 0).toFixed(1)}G / TX ${(swb.roce_100g_tx_gbps || 0).toFixed(1)}G (${swb.switches_reporting || 0} switches)`
+      );
+      addTile(
+        KO ? '10G LAN 패브릭 대역폭' : '10G LAN Fabric BW',
+        `${(swb.mgmt_10g_total_gbps || 0).toFixed(2)} Gbps`,
+        `RX ${(swb.mgmt_10g_rx_gbps || 0).toFixed(2)}G / TX ${(swb.mgmt_10g_tx_gbps || 0).toFixed(2)}G · Host NIC ${((fu.host_nic_rx_gbps || 0) + (fu.host_nic_tx_gbps || 0)).toFixed(1)}G`
+      );
+    }
+    if (inf) {
+      addTile(
+        KO ? 'Prefill 속도' : 'Prefill Throughput',
+        `${(inf.prefill_tok_s || 0).toFixed(0)} tok/s`,
+        `${(inf.prefill_tokens_recent || 0).toLocaleString()} prefill toks · TTFT ${inf.avg_ttft_ms != null ? (inf.avg_ttft_ms / 1000).toFixed(2) + 's' : '—'}`
+      );
+      addTile(
+        KO ? 'Decode 속도 & 토큰' : 'Decode Throughput & Tokens',
+        `${(inf.decode_tok_s || 0).toFixed(1)} tok/s`,
+        `${(inf.decode_tokens_recent || 0).toLocaleString()} decode toks · ${inf.served_total || 0} req (${inf.live_requests_total || 0} live)`
+      );
+      addTile(
+        KO ? 'KV 캐시 적중률' : 'KV Cache Hit / Miss',
+        inf.kv_hit_rate_pct != null ? `${inf.kv_hit_rate_pct.toFixed(1)}% hit` : '—',
+        `${(inf.kv_hits || 0).toLocaleString()} hit / ${(inf.kv_misses || 0).toLocaleString()} miss · fill ${(inf.kv_fill_pct || 0).toFixed(1)}%`
+      );
+      addTile(
+        KO ? '추측 디코딩 (draftd)' : 'Speculative Decode (draftd)',
+        inf.spec_accept_rate_pct != null ? `${inf.spec_accept_rate_pct.toFixed(1)}% accept` : '—',
+        `${(inf.spec_accepted_tokens || 0).toLocaleString()}/${(inf.spec_draft_tokens || 0).toLocaleString()} drafts · ${inf.draftd_active || 0} active`
+      );
+    }
+    sec.append(grid);
+
+    if (fu && Array.isArray(fu.per_fleet) && fu.per_fleet.length) {
+      const tblWrap = el('div');
+      tblWrap.style.cssText = 'overflow-x:auto;';
+      const tbl = document.createElement('table');
+      tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:11.5px;';
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      (KO
+        ? ['플릿', '워크로드', '노드', '평균/최고 온도', '평균/최고 GPU%', '평균 CPU%', '전력', '100G RoCE']
+        : ['Fleet', 'Workload', 'Nodes', 'Avg / Max Temp', 'Avg / Max GPU%', 'Avg CPU%', 'Power', '100G RoCE']
+      ).forEach((h) => {
+        const th = el('th', h);
+        th.style.cssText = 'text-align:left;padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.12);opacity:.75;font-weight:600;';
+        hr.append(th);
+      });
+      thead.append(hr);
+      tbl.append(thead);
+      const tbody = document.createElement('tbody');
+      fu.per_fleet.forEach((pf) => {
+        const tr = document.createElement('tr');
+        tr.style.cursor = 'pointer';
+        tr.addEventListener('mouseenter', () => { tr.style.background = 'rgba(56,189,248,.08)'; });
+        tr.addEventListener('mouseleave', () => { tr.style.background = ''; });
+        tr.addEventListener('click', () => openFleet(pf.id));
+        [
+          pf.name,
+          pf.model,
+          `${pf.reachable}/${pf.nodes}`,
+          pf.avg_temp_c != null ? `${pf.avg_temp_c.toFixed(1)}°C / ${pf.max_temp_c}°C` : '—',
+          pf.avg_gpu_pct != null ? `${pf.avg_gpu_pct.toFixed(1)}% / ${pf.max_gpu_pct.toFixed(0)}%` : '—',
+          pf.avg_cpu_pct != null ? `${pf.avg_cpu_pct.toFixed(1)}%` : '—',
+          pf.power_kw != null ? `${pf.power_kw.toFixed(2)} kW` : '—',
+          `${pf.roce_up}/${pf.nodes}`,
+        ].forEach((val) => {
+          const td = el('td', val);
+          td.style.cssText = 'padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.06);';
+          tr.append(td);
+        });
+        tbody.append(tr);
+      });
+      tbl.append(tbody);
+      tblWrap.append(tbl);
+      sec.append(tblWrap);
+    }
   };
 
   const renderActions = (data) => {
@@ -855,15 +1005,20 @@
     const modeTabs = $('dc-mode-tabs');
     if (modeTabs) {
       modeTabs.replaceChildren();
-      const bF = el('button', T.floorplan, 'dc-tab' + (state.level !== 'switches' && state.level !== 'switch' ? ' active' : ''));
+      const inSw = state.level === 'switches' || state.level === 'switch';
+      const inMod = state.level === 'models' || state.level === 'model';
+      const bF = el('button', T.floorplan, 'dc-tab' + (!inSw && !inMod ? ' active' : ''));
       bF.type = 'button'; bF.addEventListener('click', openFloor);
-      const bS = el('button', T.swFloorplan, 'dc-tab' + (state.level === 'switches' || state.level === 'switch' ? ' active' : ''));
+      const bS = el('button', T.swFloorplan, 'dc-tab' + (inSw ? ' active' : ''));
       bS.type = 'button'; bS.addEventListener('click', openSwitchMap);
-      modeTabs.append(bF, bS);
+      const bM = el('button', KO ? '모델 · 추론 통계' : 'Models & Inference', 'dc-tab' + (inMod ? ' active' : ''));
+      bM.type = 'button'; bM.addEventListener('click', openModels);
+      modeTabs.append(bF, bS, bM);
     }
 
     const leg = $('dc-legend');
     leg.replaceChildren();
+
     if (state.level === 'switches') {
       [['#38bdf8', '100G Inter-Switch'], ['#f59e0b', '1G Out-of-Band mgmt0'], ['#22c55e', '1G WAN / Control LAN'], ['#64748b', 'Planned Cable']].forEach(([col, txt]) => {
         const s = el('span'); const sw = el('i', '', 'dc-sw'); sw.style.background = col;
@@ -881,6 +1036,23 @@
     const b1 = el('button', T.floorplan, 'dc-crumb' + (state.level === 'floor' ? ' current' : ''));
     b1.type = 'button'; b1.addEventListener('click', openFloor);
     crumbs.append(b1);
+
+    if (state.level === 'models') {
+      crumbs.append(el('span', '›', 'dc-crumb-sep'));
+      const bm = el('button', KO ? '모델 · 추론 통계' : 'Models & Inference', 'dc-crumb current');
+      bm.type = 'button'; crumbs.append(bm);
+      return;
+    }
+
+    if (state.level === 'model') {
+      crumbs.append(el('span', '›', 'dc-crumb-sep'));
+      const bAll = el('button', KO ? '모델 · 추론 통계' : 'Models & Inference', 'dc-crumb');
+      bAll.type = 'button'; bAll.addEventListener('click', openModels);
+      crumbs.append(bAll, el('span', '›', 'dc-crumb-sep'));
+      const bm = el('button', state.modelId || 'Model', 'dc-crumb current');
+      bm.type = 'button'; crumbs.append(bm);
+      return;
+    }
 
     if (state.level === 'switches') {
       crumbs.append(el('span', '›', 'dc-crumb-sep'));
@@ -952,7 +1124,14 @@
         const fOdd1 = byCoord.get(cOdd1) || null, fOdd2 = byCoord.get(cOdd2) || null;
         const fEv1  = byCoord.get(cEv1)  || null, fEv2  = byCoord.get(cEv2)  || null;
         const pop = [fOdd1, fOdd2, fEv1, fEv2].filter(Boolean);
-        const podSwitches = switches.filter((sw) => { const loc = switchPhysicalLoc(sw); return loc && loc.aisle === aisle && loc.table === tbl; });
+        const podSwitches = switches.filter((sw) => {
+          if (sw.aisle === 'corridor') return false;
+          if ((sw.aisle === 0 || sw.aisle === 1) && typeof sw.table === 'number') {
+            return sw.aisle === aisle && sw.table === tbl;
+          }
+          const loc = switchPhysicalLoc(sw);
+          return loc && loc.aisle === aisle && loc.table === tbl;
+        });
         const hasIssue = pop.some((f) => f.status === 'degraded' || f.status === 'down');
         const gActive = pop.reduce((a, f) => a + f.gpus_active, 0);
         const gTotal = pop.reduce((a, f) => a + f.gpus_total, 0);
@@ -988,24 +1167,61 @@
         oddLabels.append(makeFleetPill(fOdd1, cOdd1), makeFleetPill(fOdd2, cOdd2));
         pod.append(oddLabels, renderPiTriadRow(buildSideBays(fOdd1, fOdd2), 'l1'));
 
-        // MIDDLE: ONLY real switches physically located at this table's coordinates!
+        // MIDDLE: ONLY real switches physically located under this table,
+        // laid out in the exact 6 physical subsections: Col 4 (Odd/Top) & Col 3 (Even/Bottom) × Left / Center / Right!
         if (podSwitches.length) {
-          const leftSw = podSwitches.filter((sw) => switchPhysicalLoc(sw).halfIdx === 0);
-          const rightSw = podSwitches.filter((sw) => switchPhysicalLoc(sw).halfIdx === 1);
+          const zoneOf = (sw) => {
+            if (typeof sw.zone === 'number' && sw.zone >= 0 && sw.zone <= 2) return sw.zone;
+            if (typeof sw.pos_along_table === 'number') {
+              return sw.pos_along_table < 0.34 ? 0 : sw.pos_along_table > 0.66 ? 2 : 1;
+            }
+            return switchPhysicalLoc(sw).halfIdx === 0 ? 0 : 2;
+          };
+          const rowOf = (sw) => {
+            if (sw.depth_side === 'odd') return 0;
+            if (sw.depth_side === 'even') return 1;
+            return switchPhysicalLoc(sw).isOdd ? 0 : 1;
+          };
+          const grid = [[[], [], []], [[], [], []]]; // [0=Odd/Col4, 1=Even/Col3][0=L, 1=C, 2=R]
+          podSwitches.forEach((sw) => grid[rowOf(sw)][zoneOf(sw)].push(sw));
+          grid.forEach((r) => r.forEach((grp) => grp.sort((a, b) => (a.stack_order ?? 9) - (b.stack_order ?? 9))));
+
           const bay = el('div', undefined, 'dc-sw-bay');
-          [leftSw, rightSw].forEach((grp) => {
-            const slot = el('div', undefined, 'dc-sw-slot');
-            grp.forEach((sw) => {
-              const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
-              p.type = 'button';
-              const pt = sw.status !== 'unconnected' ? ` ${sw.ports_up}/${sw.ports_total}` : '';
-              p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} @${sw.under_coord}${pt}`));
-              p.title = `${sw.id} (${sw.model}) · ${sw.physical_pos || sw.under_coord} · BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)} — click for connector faceplate`;
-              p.addEventListener('click', (e) => { e.stopPropagation(); openSwitch(sw.id, null); });
-              slot.append(p);
-            });
-            bay.append(slot);
-          });
+          bay.style.gridTemplateColumns = '1fr 1fr 1fr';
+          bay.style.gridTemplateRows = 'auto auto';
+          bay.style.gap = '4px';
+          const rowTag = aisle === 0 ? ['Col 4', 'Col 3'] : ['Col 1', 'Col 2'];
+          const zTag = ['L', 'C', 'R'];
+          for (let r = 0; r < 2; r++) {
+            for (let z = 0; z < 3; z++) {
+              const slot = el('div', undefined, 'dc-sw-slot');
+              slot.style.flexDirection = 'column';
+              slot.style.alignItems = z === 0 ? 'flex-start' : z === 2 ? 'flex-end' : 'center';
+              slot.style.justifyContent = 'center';
+              slot.style.minHeight = '24px';
+              slot.style.padding = '2px 3px';
+              slot.style.border = '1px dashed rgba(148,163,184,0.14)';
+              slot.style.borderRadius = '3px';
+              const grp = grid[r][z];
+              if (grp.length) {
+                grp.forEach((sw) => {
+                  const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
+                  p.type = 'button';
+                  const pt = sw.status !== 'unconnected' ? ` ${sw.ports_up}/${sw.ports_total}` : '';
+                  p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id}${pt}`));
+                  p.title = `${sw.id} (${sw.model}) · ${sw.physical_pos || sw.under_coord} · BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)} — click for connector faceplate`;
+                  p.addEventListener('click', (e) => { e.stopPropagation(); openSwitch(sw.id, null); });
+                  slot.append(p);
+                });
+              } else {
+                const emptyLbl = el('span', `${rowTag[r]} ${zTag[z]}`);
+                emptyLbl.style.font = '600 8px/1 var(--mono)';
+                emptyLbl.style.color = 'rgba(100,116,139,0.45)';
+                slot.append(emptyLbl);
+              }
+              bay.append(slot);
+            }
+          }
           pod.append(bay);
         }
 
@@ -1017,24 +1233,128 @@
         row.append(pod);
       }
       block.append(row);
-      floor.append(block);
-    });
 
-    const coreSwitches = switches.filter((sw) => !switchPhysicalLoc(sw));
-    if (coreSwitches.length) {
-      const sb = el('div', undefined, 'dc-spine-bar');
-      sb.append(el('span', T.swSpine, 'dc-spine-title'));
-      const sl = el('div', undefined, 'dc-spine-list');
-      coreSwitches.forEach((sw) => {
-        const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
-        p.type = 'button';
-        p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} (${sw.model} · ${sw.ports_up}/${sw.ports_total} UP · BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)})`));
-        p.addEventListener('click', () => openSwitch(sw.id, null));
-        sl.append(p);
-      });
-      sb.append(sl);
-      floor.append(sb);
-    }
+      // Physically render Left-Side Overflow 9232C Ad-Hoc Pool (cisco1b · 29 live Sparks + 1 open port) inside Aisle 1
+      if (aisle === 1) {
+        const ovFleet = (data.fleets || []).find((f) => f.id === 'adhoc-overflow' || f.pool === 'sparks-adhoc-overflow');
+        const ovSw = switches.find((s) => s.id === 'cisco1b');
+        if (ovFleet && (ovFleet.nodes || []).length) {
+          const ovCard = el('section', undefined, 'dc-pod-card' + (ovFleet.status === 'degraded' ? ' has-issue' : ''));
+          ovCard.style.marginTop = '10px';
+          ovCard.style.padding = '10px 12px';
+
+          const ovHead = el('div');
+          ovHead.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;';
+          const ovLeft = el('div');
+          ovLeft.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;';
+          const ovTitle = el('span', KO ? 'Aisle 1 (좌측) · Overflow 9232C Ad-Hoc 풀' : 'Aisle 1 (Left Side) · Overflow 9232C Ad-Hoc Pool');
+          ovTitle.style.cssText = 'font-weight:700;font-size:12.5px;';
+          ovLeft.append(ovTitle);
+          if (ovSw) {
+            const swPill = el('button', undefined, `dc-sw-pill ${ovSw.status || 'connected'}`);
+            swPill.type = 'button';
+            swPill.append(el('i', '', 'dc-sw-dot'), el('span', `cisco1b ${ovSw.ports_up}/${ovSw.ports_total} UP`));
+            swPill.title = `${ovSw.id} (${ovSw.model}) · ${ovSw.physical_pos || 'Left-Side Overflow 9232C'} — click for faceplate`;
+            swPill.addEventListener('click', (e) => { e.stopPropagation(); openSwitch('cisco1b', null); });
+            ovLeft.append(swPill);
+          }
+          ovLeft.append(
+            el('span', `${ovFleet.gpus_active}/${ovFleet.gpus_total} ${T.status[ovFleet.status] || ovFleet.status}`, `dc-badge ${ovFleet.status}`),
+            el('span', `100G ${ovFleet.roce_healthy}/${ovFleet.roce_total}`, 'dc-chip'),
+            ovFleet.temp_min_c != null ? el('span', `${ovFleet.temp_min_c}–${ovFleet.temp_max_c}°C`, 'dc-chip') : el('span', '', 'dc-chip'),
+            ovFleet.power_kw != null ? el('span', `${ovFleet.power_kw.toFixed(2)} kW`, 'dc-chip') : el('span', '', 'dc-chip')
+          );
+          const ovBtn = el('button', KO ? '전체 29대 상세 →' : `All ${ovFleet.gpus_total} nodes ▸`, 'dc-btn');
+          ovBtn.type = 'button';
+          ovBtn.addEventListener('click', () => openFleet(ovFleet.id));
+          ovHead.append(ovLeft, ovBtn);
+          ovCard.append(ovHead);
+
+          const ovGrid = el('div');
+          ovGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:5px;';
+          (ovFleet.nodes || []).forEach((n) => {
+            const c = nodeColorClass(n, state.metric, false);
+            const cls = ['dc-triad-slot'];
+            if (c) cls.push(c);
+            const btn = el('button', undefined, cls.join(' '));
+            btn.type = 'button';
+            btn.style.cssText = 'width:100%;height:auto;min-height:36px;padding:4px 5px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;';
+            const idSpan = el('span', shortNode(n.id));
+            idSpan.style.cssText = 'font:700 10.5px/1.1 var(--mono);';
+            const tSpan = el('span', n.temp_c != null ? `${n.temp_c}°` : '—', 'dc-triad-sub');
+            tSpan.style.cssText = 'font:600 9px/1.1 var(--mono);opacity:.88;';
+            const roleShort = (n.role || '').replace('deepseek-v4.1-flash', 'dsv41').replace('ling-3.0-flash-fin', 'ling-fin').replace('ling-3.0-flash', 'ling3').replace('ling-3.2-air', 'ling32').replace('qwen3.8-27b-fp8', 'q27-fp8').replace('qwen3.8-27b-bf16', 'q27-bf16').replace('daisyrose-27b-fp8', 'daisy27').replace('muse-glimmer-30b', 'glimmer').replace('gemma-4-26b-a4b', 'gemma4').replace('raon-1-nano + q27-fp8', 'raon+q27').replace('raon-1-mini', 'raon-m').replace('idle / spare (TP1 ready)', 'spare').split(' (')[0];
+            const rSpan = el('span', roleShort.slice(0, 10));
+            rSpan.style.cssText = 'font:500 8px/1 var(--mono);opacity:.78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;';
+            btn.append(idSpan, tSpan, rSpan);
+            btn.title = `${n.id} · ${n.role} · ${n.status} · ${n.temp_c ?? '—'}°C · ${n.power_w ? n.power_w + 'W' : '—'} · 100G ${n.link_100g} — click for single-node charts`;
+            btn.addEventListener('click', (e) => { e.stopPropagation(); openNode(ovFleet.id, n.id); });
+            ovGrid.append(btn);
+          });
+          // Show the 30th open overflow switch port so 29/30 physical capacity is visually clear
+          const openBtn = el('div', undefined, 'dc-triad-slot empty');
+          openBtn.style.cssText = 'width:100%;min-height:36px;padding:4px 5px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:.5;border:1px dashed rgba(148,163,184,.35);';
+          openBtn.title = 'cisco1b Eth1/32 · Open overflow Spark slot (#30)';
+          const opId = el('span', '#30'); opId.style.cssText = 'font:600 9.5px/1.1 var(--mono);';
+          const opSub = el('span', 'open'); opSub.style.cssText = 'font:500 8px/1 var(--mono);opacity:.75;';
+          openBtn.append(opId, opSub);
+          ovGrid.append(openBtn);
+
+          ovCard.append(ovGrid);
+          ovCard.append(el('div', KO ? 'cisco1b (좌측 9232C) ↔ 듀얼 100G 스파인 업링크 (cisco18 Eth1/1 · cisco15 Eth1/4) · 클릭하여 개별 Spark 시계열 차트 보기' : 'Connected via cisco1b (Left-Side 9232C) ↔ dual 100G spine uplinks (cisco18 Eth1/1 · cisco15 Eth1/4) · Click any Spark for 4 live charts', 'dc-l2-sub'));
+          block.append(ovCard);
+        }
+      }
+
+      floor.append(block);
+
+      // Physically render the Center Corridor (Perpendicular Spine Pair + Spine-Attached Ad-Hoc Sparks + 48p OOB) BETWEEN Aisle 0 and Aisle 1
+      if (aisle === 0) {
+        const coreSwitches = switches
+          .filter((sw) => !switchPhysicalLoc(sw) || sw.aisle === 'corridor')
+          .sort((a, b) => (a.corridor_x ?? 1) - (b.corridor_x ?? 1) || (a.stack_order ?? 9) - (b.stack_order ?? 9));
+        const spineFleet = (data.fleets || []).find((f) => f.id === 'adhoc-spine' || f.pool === 'sparks-adhoc-spine');
+        if (coreSwitches.length || spineFleet) {
+          const sb = el('div', undefined, 'dc-spine-bar');
+          sb.append(el('span', `${T.swSpine} · Perpendicular 9232C Spine Pair + 2× Spine Ad-Hoc Sparks + 48p OOB @ Table 2–3 Midpoint`, 'dc-spine-title'));
+          const sl = el('div', undefined, 'dc-spine-list');
+          coreSwitches.forEach((sw) => {
+            const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
+            p.type = 'button';
+            const pt = sw.status !== 'unconnected' ? ` ${sw.ports_up}/${sw.ports_total} UP` : ' staged';
+            p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} (${(sw.model || '').replace('Nexus ', '')} ·${pt})`));
+            p.title = `${sw.id} · ${sw.physical_pos || 'Center Corridor'} · BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`;
+            p.addEventListener('click', () => openSwitch(sw.id, null));
+            sl.append(p);
+          });
+          if (spineFleet && (spineFleet.nodes || []).length) {
+            const spGroup = el('button', undefined, `dc-fleet-pill${spineFleet.status === 'degraded' ? ' degraded' : ''}`);
+            spGroup.type = 'button';
+            spGroup.style.cssText = 'padding:4px 9px;font-size:11px;display:inline-flex;align-items:center;gap:6px;';
+            spGroup.append(el('span', KO ? '스파인 Ad-Hoc' : 'Spine Ad-Hoc'), el('span', `${spineFleet.gpus_active}/${spineFleet.gpus_total}`, 'dc-coord'));
+            spGroup.title = 'Click for Spine-Attached Ad-Hoc Sparks fleet table';
+            spGroup.addEventListener('click', () => openFleet(spineFleet.id));
+            sl.append(spGroup);
+            (spineFleet.nodes || []).forEach((n) => {
+              const c = nodeColorClass(n, state.metric, false);
+              const np = el('button', undefined, `dc-triad-slot${c ? ' ' + c : ''}`);
+              np.type = 'button';
+              np.style.cssText = 'width:auto;height:auto;padding:4px 9px;border-radius:6px;display:inline-flex;align-items:center;gap:6px;font:700 11px/1.1 var(--mono);';
+              const modelTag = (n.role || '').split(' (')[0];
+              np.append(
+                el('span', n.id),
+                el('span', `${n.temp_c != null ? n.temp_c + '°C' : '—'} · ${modelTag}`, 'dc-triad-sub')
+              );
+              np.title = `${n.id} · ${n.role} · ${n.status} · ${n.temp_c ?? '—'}°C · 100G ${n.link_100g} — click for single-node charts`;
+              np.addEventListener('click', () => openNode(spineFleet.id, n.id));
+              sl.append(np);
+            });
+          }
+          sb.append(sl);
+          floor.append(sb);
+        }
+      }
+    });
 
     // Non-aisle pools (M5 Ultra, Workstations, Fleet 0 Dev)
     const side = el('div', undefined, 'dc-side-pools');
@@ -1131,6 +1451,10 @@
 
     // STRICTLY switches physically located under this table (no pulling in switches from other tables!)
     const hereSwitches = switches.filter((sw) => {
+      if (sw.aisle === 'corridor') return false;
+      if ((sw.aisle === 0 || sw.aisle === 1) && typeof sw.table === 'number') {
+        return sw.aisle === state.aisle && sw.table === state.table;
+      }
       const loc = switchPhysicalLoc(sw);
       return loc && loc.aisle === state.aisle && loc.table === state.table;
     });
@@ -1802,6 +2126,7 @@
       }
       if (/router|wan/i.test(raw)) return { id: 'ext-wan', label: 'Router / WAN', port: 'WAN', portIdx: null, isExt: true };
       if (/control\s*lan/i.test(raw)) return { id: 'ext-lan', label: 'Control LAN', port: 'LAN', portIdx: null, isExt: true };
+      if (/oob\s*switch|48p/i.test(raw)) return { id: 'ext-oob', label: '48p 100M OOB', port: 'Gig0/1', portIdx: null, isExt: true };
       return null;
     };
 
@@ -1839,7 +2164,7 @@
       });
     });
 
-    // Planned / pending inter-switch cables (target L3 OSPF/ECMP + 2x100G LACP fabric plan)
+    // Planned / pending inter-switch cables (only truly un-cabled future links)
     const addPlanned = (key, aId, aPort, bId, bPort, speed, note, force = false) => {
       if (!swMap.has(aId) || !swMap.has(bId)) return;
       if (!force) {
@@ -1854,13 +2179,8 @@
         bwRx: 0, bwTx: 0, note,
       });
     };
-    addPlanned('c15-c4-2', 'c15', 'Eth1/51', 'c4', 'Eth1/54', '100G', '2nd 100G LACP trunk → upgrades c15 ↔ c4 to 200 Gbps (leaves 2×100G open on c15 after c15↔d15)', true);
-    addPlanned('d15-d4-2', 'd15', 'Eth1/50', 'd4', 'Eth1/50', '100G', '2nd 100G LACP trunk → upgrades d15 ↔ d4 to 200 Gbps (leaves 2×100G open on d15 after c15↔d15)', true);
-    addPlanned('c15-d15', 'c15', 'Eth1/52–53', 'd15', 'Eth1/51–52', '200G', 'Planned 2×100G L3 OSPF/ECMP direct table-half link (covers 16×10G Ceph ceiling; requires L3 migration so STP does not block)', true);
-    addPlanned('c4-d4', 'c4', 'Eth1/51', 'd4', 'Eth1/51', '100G', 'Planned 4th-row L3 ECMP peer link under 0.d (gives 200 Gbps c4↔d4 via direct + a4 ECMP)', true);
-    addPlanned('b4-a4', 'b4', 'Eth1/53–54', 'a4', 'Eth1/51,54', '200G', 'Planned 2×100G stack trunk under 1.d (uses a4 6th QSFP28 port)', false);
-    addPlanned('ciscoa-spine', 'ciscoa', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 5m QSFP28 spine cable (ciscoa @ 0.1 ↔ spine-9236c)', false);
-    addPlanned('cisco8-spine', 'cisco8', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 5m QSFP28 spine cable (cisco8 @ 0.3 ↔ spine-9236c)', false);
+    addPlanned('ciscoa-spine', 'ciscoa', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 3m QSFP28 spine cable (ciscoa @ Table 1 ↔ incoming 9336C spine)', false);
+    addPlanned('cisco8-spine', 'cisco8', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 3m QSFP28 spine cable (cisco8 @ Table 1 ↔ incoming 9336C spine)', false);
     return cables;
   };
 
@@ -1868,24 +2188,47 @@
     const byCoord = new Map();
     (data.fleets || []).forEach((f) => { const c = fleetCoord(f); if (c) byCoord.set(c, f); });
     const allCables = extractSwitchCables(switches);
-    const visibleCables = state.showPlannedCables ? allCables : allCables.filter((c) => !c.planned);
+    const filteredCables = state.showPlannedCables ? allCables : allCables.filter((c) => !c.planned);
+    // Bundle parallel physical cables between the same switch pair on the SVG so LACP pairs don't double clutter
+    const bundleMap = new Map();
+    filteredCables.forEach((c) => {
+      const bk = [c.aId, c.bId].sort().join('--') + '|' + (c.planned ? 'p' : c.status === 'down' ? 'd' : 'u');
+      if (!bundleMap.has(bk)) {
+        bundleMap.set(bk, { ...c, count: 1, portsA: [c.aPort], portsB: [c.bPort] });
+      } else {
+        const b = bundleMap.get(bk);
+        b.count += 1;
+        b.portsA.push(c.aPort);
+        b.portsB.push(c.bPort);
+        b.bwRx = Math.max(b.bwRx, c.bwRx || 0);
+        b.bwTx = Math.max(b.bwTx, c.bwTx || 0);
+        if (b.speed === '100G') b.speed = `${b.count * 100}G`;
+      }
+    });
+    const visibleCables = state.showCables ? Array.from(bundleMap.values()) : [];
 
     const wrap = el('div', undefined, 'dc-sw-map-wrap');
 
-    // Toolbar
+    // Toolbar with clean Cable / Label / Planned toggles
     const tb = el('div', undefined, 'dc-sw-map-toolbar');
     const tbL = el('div');
     tbL.append(el('div', T.swMapTitle, 'dc-spine-title'), el('div', T.swMapSub, 'dc-l2-sub'));
     const tbR = el('div', undefined, 'dc-tabs');
+    const cabBtn = el('button', state.showCables ? 'Cables: On' : 'Cables: Off', 'dc-btn' + (state.showCables ? ' active' : ''));
+    cabBtn.type = 'button';
+    cabBtn.addEventListener('click', () => { state.showCables = !state.showCables; renderStage(activeData()); });
+    const lblBtn = el('button', state.showCableLabels ? 'Labels: On' : 'Labels: Hover', 'dc-btn' + (state.showCableLabels ? ' active' : ''));
+    lblBtn.type = 'button';
+    lblBtn.addEventListener('click', () => { state.showCableLabels = !state.showCableLabels; renderStage(activeData()); });
     const planBtn = el('button', T.showPlanned, 'dc-btn' + (state.showPlannedCables ? ' active' : ''));
     planBtn.type = 'button';
     planBtn.addEventListener('click', () => { state.showPlannedCables = !state.showPlannedCables; renderStage(activeData()); });
-    tbR.append(planBtn);
+    tbR.append(cabBtn, lblBtn, planBtn);
     tb.append(tbL, tbR);
     wrap.append(tb);
 
-    // Physical SVG room geometry (Aisle 0 TOP, Spine Corridor MIDDLE, Aisle 1 BOTTOM, External Uplinks RIGHT)
-    const W = 1380, H = 640;
+    // Spacious physical SVG room geometry: Aisle 0 TOP, wide Spine/Corridor MIDDLE (182px!), Aisle 1 BOTTOM
+    const W = 1380, H = 770;
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('class', 'dc-sw-svg');
@@ -1900,136 +2243,231 @@
       return n;
     };
 
-    const colX = [20, 326, 632, 938]; // 4 table columns, width 292 each
-    const colW = 292;
-    const aisleY = { 0: 26, 1: 380 };
-    const aisleH = 236;
+    // Scoped SVG hover styling so cable labels stay hidden until hover/click unless toggled ON
+    addSvg('style', {}, svg,
+      `.dc-svg-cable path.cable-vis { opacity: 0.36; transition: opacity .15s, stroke-width .15s; }
+       .dc-svg-cable .cable-lbl { opacity: ${state.showCableLabels ? 0.92 : 0}; pointer-events: none; transition: opacity .15s; }
+       .dc-svg-cable:hover path.cable-vis, .dc-svg-cable.hl path.cable-vis, .dc-svg-cable.selected path.cable-vis { opacity: 0.96; }
+       .dc-svg-cable:hover .cable-lbl, .dc-svg-cable.hl .cable-lbl, .dc-svg-cable.selected .cable-lbl { opacity: 1; }
+       .dc-svg-cable.dimmed path.cable-vis { opacity: 0.08; }
+       .dc-svg-cable.dimmed .cable-lbl { opacity: 0; }`
+    );
 
-    // Draw Aisle backgrounds + ghosted physical coordinate slots (Odd Top, Even Bottom)
+    const colX = [20, 326, 632, 938]; // 4 clearly separated tables, width 292 each
+    const colW = 292;
+    const aisleY = { 0: 16, 1: 494 };
+    const aisleH = 264;
+    const tblNames = ['TABLE 1 · WINDOW', 'TABLE 2', 'TABLE 3', 'TABLE 4 · WALL'];
+
+    // Draw Aisle backgrounds + high-contrast Tables + 6 under-table zones (Col 4/3 × L/C/R)
     [0, 1].forEach((aisle) => {
       const ay = aisleY[aisle];
-      addSvg('rect', { x: 10, y: ay, width: 1230, height: aisleH, rx: 8, fill: '#0d121b', stroke: '#1f2937', 'stroke-width': 1 });
-      addSvg('text', { x: 22, y: ay + 18, fill: '#94a3b8', 'font-size': 11, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, `AISLE ${aisle}  (TOP ODD ${aisle}.1–${aisle}.f  /  BOTTOM EVEN ${aisle}.0–${aisle}.e)`);
+      addSvg('rect', { x: 10, y: ay, width: 1230, height: aisleH, rx: 8, fill: '#0b1019', stroke: '#253247', 'stroke-width': 1.2 });
+      const colNames = aisle === 0 ? 'TOP = COL 4 (Odd / Wall)   ·   BOTTOM = COL 3 (Even / Corridor)' : 'TOP = COL 1 (Odd)   ·   BOTTOM = COL 2 (Even)';
+      addSvg('text', { x: 22, y: ay + 17, fill: '#cbd5e1', 'font-size': 11, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, `AISLE ${aisle}   —   ${colNames}`);
 
       for (let t = 0; t < 4; t++) {
         const cx = colX[t];
         const base = t * 4;
-        addSvg('rect', { x: cx, y: ay + 28, width: colW, height: aisleH - 38, rx: 6, fill: '#090d14', stroke: '#1b2433', 'stroke-width': 1, 'stroke-dasharray': '4 3' });
+        // Distinct, clearly visible table outline + header strip
+        addSvg('rect', { x: cx, y: ay + 25, width: colW, height: aisleH - 33, rx: 7, fill: '#101929', stroke: '#3b5274', 'stroke-width': 1.7 });
+        addSvg('rect', { x: cx + 1, y: ay + 26, width: colW - 2, height: 18, rx: 5, fill: '#17253b' });
+        addSvg('text', { x: cx + 9, y: ay + 38.5, fill: '#e2e8f0', 'font-size': 9.8, 'font-weight': 800, 'font-family': 'JetBrains Mono, monospace' }, svg, tblNames[t]);
+        addSvg('text', { x: cx + colW - 8, y: ay + 38.5, 'text-anchor': 'end', fill: '#94a3b8', 'font-size': 8.5, 'font-weight': 600, 'font-family': 'JetBrains Mono, monospace' }, svg, `${aisle}.${HEX[base]}–${aisle}.${HEX[base + 3]}`);
 
-        // 4 ghosted coordinate sub-cells: Top Odd (base+1, base+3), Bottom Even (base, base+2)
-        const cells = [
-          { h: base + 1, x: cx + 8,   y: ay + 36,  w: 134, ht: 88 },
-          { h: base + 3, x: cx + 150, y: ay + 36,  w: 134, ht: 88 },
-          { h: base,     x: cx + 8,   y: ay + 132, w: 134, ht: 88 },
-          { h: base + 2, x: cx + 150, y: ay + 132, w: 134, ht: 88 },
+        // Two depth bands inside each table: Top = Col 4 (Odd) [ay+48..146], Bottom = Col 3 (Even) [ay+152..250]
+        const rowDefs = [
+          { y: ay + 48, h: 98, hL: base + 1, hR: base + 3, colLbl: aisle === 0 ? 'COL 4' : 'COL 1' },
+          { y: ay + 152, h: 98, hL: base,     hR: base + 2, colLbl: aisle === 0 ? 'COL 3' : 'COL 2' },
         ];
-        cells.forEach((c) => {
-          const coord = `${aisle}.${HEX[c.h]}`;
-          const fl = byCoord.get(coord);
-          addSvg('rect', { x: c.x, y: c.y, width: c.w, height: c.ht, rx: 4, fill: fl ? 'rgba(30,41,59,.35)' : 'transparent', stroke: fl ? '#293548' : '#161e2b', 'stroke-width': 1 });
-          addSvg('text', { x: c.x + 6, y: c.y + 13, fill: fl ? '#64748b' : '#334155', 'font-size': 9.5, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, fl ? `${fl.name} · ${coord}` : coord);
+        rowDefs.forEach((rd) => {
+          const flL = byCoord.get(`${aisle}.${HEX[rd.hL]}`);
+          const flR = byCoord.get(`${aisle}.${HEX[rd.hR]}`);
+          addSvg('rect', { x: cx + 6, y: rd.y, width: colW - 12, height: rd.h, rx: 4, fill: (flL || flR) ? 'rgba(30,41,59,.38)' : 'rgba(15,23,42,.35)', stroke: '#293a54', 'stroke-width': 1 });
+          addSvg('text', { x: cx + 11, y: rd.y + 11, fill: flL ? '#93c5fd' : '#475569', 'font-size': 8.3, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, flL ? `${flL.name} (${aisle}.${HEX[rd.hL]})` : `${rd.colLbl} · ${aisle}.${HEX[rd.hL]}`);
+          addSvg('text', { x: cx + colW - 11, y: rd.y + 11, 'text-anchor': 'end', fill: flR ? '#93c5fd' : '#475569', 'font-size': 8.3, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, flR ? `${flR.name} (${aisle}.${HEX[rd.hR]})` : `${aisle}.${HEX[rd.hR]}`);
+          // Crisp 3-zone vertical dividers (Left | Center | Right)
+          [cx + 99, cx + 193].forEach((zx) => {
+            addSvg('line', { x1: zx, y1: rd.y + 15, x2: zx, y2: rd.y + rd.h - 4, stroke: '#26354d', 'stroke-width': 1, 'stroke-dasharray': '3 3' });
+          });
         });
       }
     });
 
-    // Center Spine & Cable Routing Corridor
-    addSvg('rect', { x: 10, y: 274, width: 1230, height: 94, rx: 6, fill: '#080b11', stroke: '#1e293b', 'stroke-width': 1, 'stroke-dasharray': '6 4' });
-    addSvg('text', { x: 22, y: 292, fill: '#64748b', 'font-size': 10, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, 'CENTER CORRIDOR & 100G SPINE ZONE');
+    // Wide Center Corridor with Perpendicular 9232C Spine Pair + 2× Spine Ad-Hoc Sparks centered at Table 2–3 midpoint (x = 625)!
+    addSvg('rect', { x: 10, y: 296, width: 1230, height: 182, rx: 8, fill: '#090e17', stroke: '#334155', 'stroke-width': 1.4, 'stroke-dasharray': '6 4' });
+    addSvg('text', { x: 22, y: 314, fill: '#94a3b8', 'font-size': 10.5, 'font-weight': 800, 'font-family': 'JetBrains Mono, monospace' }, svg, 'CENTER CORRIDOR   —   PERPENDICULAR 9232C SPINE PAIR + 2× SPINE AD-HOC SPARKS AT TABLE 2–3 MIDPOINT');
+    // Subtle midpoint alignment line right between Table 2 (right=618) and Table 3 (left=632) -> x=625
+    addSvg('line', { x1: 625, y1: 296, x2: 625, y2: 478, stroke: '#1e293b', 'stroke-width': 1, 'stroke-dasharray': '3 4' });
+    // Midpoint Spine Bay centered around x=625 (x=370..940)
+    addSvg('rect', { x: 370, y: 324, width: 570, height: 142, rx: 6, fill: 'rgba(15,23,42,.60)', stroke: '#38bdf8', 'stroke-opacity': 0.35, 'stroke-width': 1.2 });
+    addSvg('text', { x: 382, y: 340, fill: '#7dd3fc', 'font-size': 9.5, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, 'MIDPOINT SPINE STAND (2×9232C + 2× SPINE AD-HOC SPARKS + 48p OOB)');
 
-    // External Uplinks panel on far right (beside Root a4)
-    addSvg('rect', { x: 1252, y: 380, width: 118, height: 236, rx: 8, fill: '#0d121b', stroke: '#1f2937', 'stroke-width': 1 });
-    addSvg('text', { x: 1262, y: 398, fill: '#94a3b8', 'font-size': 10, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, 'EXTERNAL');
+    // External Uplinks panel on far right (aligned with Aisle 1 Root a4)
+    addSvg('rect', { x: 1252, y: 494, width: 118, height: 260, rx: 8, fill: '#0d1422', stroke: '#2b3b55', 'stroke-width': 1.3 });
+    addSvg('text', { x: 1264, y: 514, fill: '#cbd5e1', 'font-size': 10, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, svg, 'EXTERNAL');
 
-    // Compute exact bounding boxes for every switch at its physical coordinate!
+    // Compute exact physical bounding boxes inside the spacious 6-zone grid & wide Center Corridor!
     const pos = {};
-    const bySlot = new Map();
+    const byStack = new Map();
     switches.forEach((sw) => {
-      const k = (sw.under_coord || 'spine').toLowerCase();
-      if (!bySlot.has(k)) bySlot.set(k, []);
-      bySlot.get(k).push(sw);
+      const sk = sw.stack_group
+        ? `sg:${sw.stack_group}`
+        : (sw.aisle === 'corridor' || !parseCoord(sw.under_coord))
+          ? `cor:${sw.id}`
+          : `uc:${(sw.under_coord || '').toLowerCase()}:${sw.zone ?? sw.pos_along_table ?? ''}`;
+      if (!byStack.has(sk)) byStack.set(sk, []);
+      byStack.get(sk).push(sw);
     });
+    byStack.forEach((grp) => grp.sort((a, b) => (a.stack_order ?? 0) - (b.stack_order ?? 0)));
 
     switches.forEach((sw) => {
-      const k = (sw.under_coord || 'spine').toLowerCase();
-      const group = bySlot.get(k) || [sw];
+      const pc = parseCoord(sw.under_coord);
+      const sk = sw.stack_group
+        ? `sg:${sw.stack_group}`
+        : (sw.aisle === 'corridor' || !pc)
+          ? `cor:${sw.id}`
+          : `uc:${(sw.under_coord || '').toLowerCase()}:${sw.zone ?? sw.pos_along_table ?? ''}`;
+      const group = byStack.get(sk) || [sw];
       const gIdx = group.indexOf(sw);
-      const pc = parseCoord(k);
-      if (!pc) {
-        // Spine
-        pos[sw.id] = { x: 140, y: 300, w: 220, h: 56, sw };
+      const nStack = group.length;
+
+      if (sw.aisle === 'corridor' || !pc) {
+        // Perpendicular 9232C spine pair centered cleanly inside the midpoint stand (x=384..574)
+        const sh = nStack > 1 ? 48 : 64;
+        pos[sw.id] = { x: 384, y: 354 + gIdx * (sh + 8), w: 190, h: sh, sw };
         return;
       }
-      const cx = colX[pc.table - 1];
-      const cellX = pc.halfIdx === 0 ? cx + 8 : cx + 150;
-      const cellY = aisleY[pc.aisle] + (pc.isOdd ? 36 : 132);
-      if (group.length === 1) {
-        pos[sw.id] = { x: cellX + 4, y: cellY + 18, w: 126, h: 64, sw };
+
+      // Physically located in one of the 6 under-table zones: (Col 4 Odd Top | Col 3 Even Bottom) × (Left | Center | Right)
+      const tbl = (typeof sw.table === 'number' && sw.table >= 1 && sw.table <= 4) ? sw.table : pc.table;
+      const aisle = (sw.aisle === 0 || sw.aisle === 1) ? sw.aisle : pc.aisle;
+      const cx = colX[tbl - 1];
+      const zIdx = (typeof sw.zone === 'number' && sw.zone >= 0 && sw.zone <= 2)
+        ? sw.zone
+        : (typeof sw.pos_along_table === 'number' ? (sw.pos_along_table < 0.34 ? 0 : sw.pos_along_table > 0.66 ? 2 : 1) : (pc.halfIdx === 0 ? 0 : 2));
+      const zoneX = [cx + 8, cx + 102, cx + 196];
+      const swW = 88;
+      const x = zoneX[zIdx];
+      const depth = sw.depth_side || (pc.isOdd ? 'odd' : 'even');
+      const ay = aisleY[aisle];
+      // Usable interior below the fleet label: Odd = [ay+62..ay+144] (82px), Even = [ay+166..ay+248] (82px)
+      const bandTop = depth === 'even' ? ay + 165 : ay + 61;
+
+      if (nStack === 1) {
+        const sh = 56;
+        pos[sw.id] = { x, y: bandTop + 12, w: swW, h: sh, sw };
+      } else if (nStack === 2) {
+        const sh = 35;
+        pos[sw.id] = { x, y: bandTop + 4 + gIdx * (sh + 4), w: swW, h: sh, sw };
       } else {
-        // Two stacked switches in the same physical coordinate (e.g. c15+d15 @ 0.4, c4+d4 @ 0.d, a4+b4 @ 1.d)
-        const sh = 32;
-        pos[sw.id] = { x: cellX + 4, y: cellY + 17 + gIdx * (sh + 4), w: 126, h: sh, sw };
+        // 3-high stack strictly inside its 82px zone (3×24 + 2×3 = 78px)
+        const sh = 24;
+        pos[sw.id] = { x, y: bandTop + 2 + gIdx * (sh + 3), w: swW, h: sh, sw };
       }
     });
 
-    // External node positions
-    pos['ext-wan'] = { x: 1260, y: 418, w: 102, h: 36, ext: true, label: 'Router / WAN', sub: '1G Uplink' };
-    pos['ext-lan'] = { x: 1260, y: 472, w: 102, h: 36, ext: true, label: 'Control LAN', sub: '1G Mgmt' };
+    // External, OOB & Physically Attached Ad-Hoc Spark Nodes (2 Spine Sparks beside cisco18/cisco15 + 29 Overflow Sparks beside cisco1b)
+    const spineFleet = (data.fleets || []).find((f) => f.id === 'adhoc-spine' || f.pool === 'sparks-adhoc-spine');
+    const ovFleet = (data.fleets || []).find((f) => f.id === 'adhoc-overflow' || f.pool === 'sparks-adhoc-overflow');
+    const sp54 = spineFleet && (spineFleet.nodes || []).find((n) => n.id === 'spark54');
+    const sp64 = spineFleet && (spineFleet.nodes || []).find((n) => n.id === 'spark64');
+    pos['adhoc-sp54'] = {
+      x: 616, y: 354, w: 146, h: 48, adhocNode: true, fleetId: 'adhoc-spine', nodeId: 'spark54',
+      label: 'spark54 (Spine #1)',
+      sub: sp54 ? `${sp54.temp_c ?? '—'}°C · inkling-2-mini` : 'cisco18 Eth1/3 · TP1',
+      ok: !sp54 || sp54.status === 'healthy',
+    };
+    pos['adhoc-sp64'] = {
+      x: 616, y: 410, w: 146, h: 48, adhocNode: true, fleetId: 'adhoc-spine', nodeId: 'spark64',
+      label: 'spark64 (Spine #2)',
+      sub: sp64 ? `${sp64.temp_c ?? '—'}°C · qwen3.8-27b` : 'cisco15 Eth1/5 · TP1',
+      ok: !sp64 || sp64.status === 'healthy',
+    };
+    pos['adhoc-ov'] = {
+      x: colX[1] + 196, y: aisleY[1] + 177, w: 88, h: 56, adhocPool: true, fleetId: 'adhoc-overflow',
+      label: ovFleet ? `${ovFleet.gpus_active}/${ovFleet.gpus_total} Ad-Hoc` : '29× Ad-Hoc',
+      sub: ovFleet && ovFleet.temp_min_c != null ? `${ovFleet.temp_min_c}–${ovFleet.temp_max_c}°C` : 'cisco1b pool',
+      sub2: '100G Overflow',
+      ok: !ovFleet || ovFleet.status === 'healthy',
+    };
+    pos['ext-oob'] = { x: 786, y: 374, w: 140, h: 52, ext: true, label: '48p 100M OOB', sub: 'Atop Midpoint Spine' };
+    pos['ext-wan'] = { x: 1260, y: 540, w: 102, h: 42, ext: true, label: 'Router / WAN', sub: '1G Uplink' };
+    pos['ext-lan'] = { x: 1260, y: 600, w: 102, h: 42, ext: true, label: 'Control LAN', sub: '1G Mgmt' };
 
     const cableLayer = addSvg('g', { id: 'dc-svg-cables' });
     const nodeLayer = addSvg('g', { id: 'dc-svg-nodes' });
 
-    // Clean orthogonal/elbow cable router so every cable has a clear lane and readable label
+    // Direct physical 100G links from Spine/Overflow switches to their attached Ad-Hoc Sparks
+    const drawAdhocLink = (fromId, toId, tagTxt) => {
+      const A = pos[fromId], B = pos[toId];
+      if (!A || !B) return;
+      const x1 = A.x + A.w, y1 = A.y + A.h / 2;
+      const x2 = B.x, y2 = B.y + B.h / 2;
+      addSvg('line', { x1, y1, x2, y2, stroke: '#38bdf8', 'stroke-width': 2.0, opacity: 0.78 }, cableLayer);
+      if (tagTxt) {
+        addSvg('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 4, 'text-anchor': 'middle', fill: '#7dd3fc', 'font-size': 7.5, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, cableLayer, tagTxt);
+      }
+    };
+    drawAdhocLink('cisco18', 'adhoc-sp54', '100G');
+    drawAdhocLink('cisco15', 'adhoc-sp64', '100G');
+    drawAdhocLink('cisco1b', 'adhoc-ov', '29×');
+
     const cableColor = (c) => {
       if (c.planned) return '#64748b';
-      if (c.status === 'down' || c.status === 'broken') return '#ef4444';
+      if (c.status === 'down' || c.status === 'broken') return '#f59e0b';
       if (c.kind === '100g') return '#38bdf8';
-      if (c.kind === 'mgmt') return '#f59e0b';
+      if (c.kind === 'mgmt') return '#a78bfa';
       return '#22c55e';
     };
 
-    const routeCable = (c, idx) => {
+    const routeCable = (c) => {
       const A = pos[c.aId], B = pos[c.bId];
       if (!A || !B) return null;
       const aCx = A.x + A.w / 2, aCy = A.y + A.h / 2;
       const bCx = B.x + B.w / 2, bCy = B.y + B.h / 2;
 
-      // Specific clean lanes for each physical link class so parallel cables never overlap
       let d = '', lx = (aCx + bCx) / 2, ly = (aCy + bCy) / 2;
-      if (c.bId === 'ext-wan' || c.bId === 'ext-lan') {
-        const yOut = c.bId === 'ext-wan' ? A.y + 12 : A.y + 24;
-        const midX = 1170 + (c.bId === 'ext-wan' ? 0 : 18);
+      if (c.bId === 'ext-oob') {
+        // Aisle 1 Root a4 -> 48p OOB on midpoint stand
+        const midY = 486;
+        d = `M ${aCx - 16} ${A.y} L ${aCx - 16} ${midY} L ${bCx} ${midY} L ${bCx} ${B.y + B.h}`;
+        lx = (aCx + bCx) / 2; ly = midY - 6;
+      } else if (c.bId === 'ext-wan' || c.bId === 'ext-lan') {
+        const yOut = c.bId === 'ext-wan' ? A.y + 10 : A.y + 24;
+        const midX = c.bId === 'ext-wan' ? 1236 : 1244;
         d = `M ${A.x + A.w} ${yOut} L ${midX} ${yOut} L ${midX} ${bCy} L ${B.x} ${bCy}`;
-        lx = 1176; ly = bCy - 10;
+        lx = 1130; ly = yOut - 6;
       } else if (c.planned && (c.aId === 'ciscoa' || c.aId === 'cisco8') && c.bId === 'spine-9236c') {
-        const bx = c.aId === 'ciscoa' ? B.x + 55 : B.x + 165;
-        const midY = c.aId === 'ciscoa' ? 276 : 284;
+        const bx = c.aId === 'ciscoa' ? B.x + 50 : B.x + B.w - 50;
+        const midY = c.aId === 'ciscoa' ? 286 : 292;
         d = `M ${aCx} ${A.y + A.h} L ${aCx} ${midY} L ${bx} ${midY} L ${bx} ${B.y}`;
-        lx = c.aId === 'ciscoa' ? 98 : 272; ly = 248;
-      } else if (c.planned && ((c.aId === 'b4' && c.bId === 'a4') || (c.aId === 'c15' && c.bId === 'd15') || (c.aId === 'c4' && c.bId === 'd4'))) {
-        const xLoop = A.x - 16;
-        d = `M ${A.x} ${aCy} L ${xLoop} ${aCy} L ${xLoop} ${bCy} L ${B.x} ${bCy}`;
-        lx = xLoop - 62; ly = (aCy + bCy) / 2;
-      } else if (c.kind === 'mgmt') {
-        // Out-of-band 1G mgmt0 from d4 (@0.d) to ciscoa (@0.1) & cisco8 (@0.3) along clean top corridor
-        const laneY = c.bId === 'ciscoa' ? 34 : 46;
-        const exitX = A.x + (c.bId === 'ciscoa' ? 28 : 54);
-        d = `M ${exitX} ${A.y} L ${exitX} ${laneY} L ${bCx} ${laneY} L ${bCx} ${B.y}`;
-        lx = c.bId === 'ciscoa' ? 520 : 660; ly = laneY - 5;
-      } else if (Math.abs(aCx - bCx) < 20) {
-        // Cross-aisle vertical 100G trunk (c4 -> a4, d4 -> a4)
+        lx = (aCx + bx) / 2; ly = midY - 5;
+      } else if (Math.abs(aCx - bCx) < 25 && Math.abs(aCy - bCy) < 120) {
+        // Vertically stacked pair in same table zone (c15↔d15, c4↔d4, ciscof↔cisco2, a4↔b4)
+        const dir = (c.aId === 'c4' || c.bId === 'c4' || c.aId === 'a4' || c.bId === 'a4') ? 1 : -1;
+        const xLoop = dir < 0 ? Math.min(A.x, B.x) - 12 : Math.max(A.x + A.w, B.x + B.w) + 12;
+        const ax = dir < 0 ? A.x : A.x + A.w;
+        const bx = dir < 0 ? B.x : B.x + B.w;
+        d = `M ${ax} ${aCy} L ${xLoop} ${aCy} L ${xLoop} ${bCy} L ${bx} ${bCy}`;
+        lx = xLoop + (dir < 0 ? -36 : 38); ly = (aCy + bCy) / 2;
+      } else if (Math.abs(aCx - bCx) < 25) {
+        // Direct cross-corridor vertical trunks (c4 ↔ a4, d4 ↔ a4 right across the corridor at Table 3 Right!)
+        const topBox = A.y < B.y ? A : B;
+        const botBox = A.y < B.y ? B : A;
         const isC4 = c.aId === 'c4' || c.bId === 'c4';
-        const laneX = isC4 ? A.x + A.w + 30 : A.x + A.w + 78;
-        const y1 = aCy, y2 = isC4 ? B.y + 11 : B.y + 24;
-        d = `M ${A.x + A.w} ${y1} L ${laneX} ${y1} L ${laneX} ${y2} L ${B.x + B.w} ${y2}`;
-        lx = laneX + (isC4 ? -2 : 4); ly = isC4 ? 304 : 334;
+        const laneX = topBox.x + topBox.w + (isC4 ? 14 : 26);
+        d = `M ${topBox.x + topBox.w} ${topBox.y + topBox.h / 2} L ${laneX} ${topBox.y + topBox.h / 2} L ${laneX} ${botBox.y + (isC4 ? 10 : 24)} L ${botBox.x + botBox.w} ${botBox.y + (isC4 ? 10 : 24)}`;
+        lx = laneX + 26; ly = isC4 ? 360 : 410;
       } else {
-        // Horizontal intra-aisle 100G trunk (c15 -> c4, d15 -> d4, plus planned 2nd LACP cable offset cleanly)
-        const isTop = c.aId === 'c15' || c.bId === 'c15';
-        const offY = c.planned ? (isTop ? -9 : 9) : 0;
-        const midX = isTop ? (c.planned ? 804 : 820) : (c.planned ? 886 : 870);
-        d = `M ${A.x + A.w} ${aCy + offY} L ${midX} ${aCy + offY} L ${midX} ${bCy + offY} L ${B.x} ${bCy + offY}`;
-        lx = isTop ? (c.planned ? 610 : 720) : (c.planned ? 610 : 720);
-        ly = isTop ? (c.planned ? aCy - 18 : aCy - 4) : (c.planned ? aCy + 26 : aCy + 12);
+        // Inter-table 100G/200G trunks routed neatly through the table gap corridor
+        const leftBox = A.x < B.x ? A : B;
+        const rightBox = A.x < B.x ? B : A;
+        const yL = leftBox.y + leftBox.h / 2;
+        const yR = rightBox.y + rightBox.h / 2;
+        const midX = (leftBox.x + leftBox.w + rightBox.x) / 2;
+        d = `M ${leftBox.x + leftBox.w} ${yL} L ${midX} ${yL} L ${midX} ${yR} L ${rightBox.x} ${yR}`;
+        lx = midX; ly = (yL + yR) / 2 - 6;
       }
       return { d, lx, ly };
     };
@@ -2037,29 +2475,27 @@
     const cableGroups = [];
     const swGroups = new Map();
 
-    visibleCables.forEach((c, idx) => {
-      const r = routeCable(c, idx);
+    visibleCables.forEach((c) => {
+      const r = routeCable(c);
       if (!r) return;
       const g = addSvg('g', { class: 'dc-svg-cable' + (state.selectedCableId === c.id ? ' selected' : ''), 'data-cable-id': c.id }, cableLayer);
       // Wide invisible hit path for effortless clicking
-      addSvg('path', { d: r.d, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }, g);
+      addSvg('path', { d: r.d, fill: 'none', stroke: 'transparent', 'stroke-width': 12 }, g);
       const col = cableColor(c);
       addSvg('path', {
-        d: r.d, fill: 'none', stroke: col, 'stroke-width': c.kind === '100g' ? 3 : 2,
-        'stroke-dasharray': c.planned ? '6 5' : 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        d: r.d, fill: 'none', stroke: col, 'stroke-width': c.count > 1 ? 2.4 : 1.7,
+        'stroke-dasharray': c.planned ? '5 5' : c.status === 'down' ? '3 3' : 'none',
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round',
         class: 'cable-vis',
       }, g);
 
-      const fmtP = (p) => {
-        if (!p || /^(uplink|pending|wan|lan|link)$/i.test(p)) return '';
-        if (/^Eth1\//i.test(p)) return ':' + p.slice(5);
-        return ':' + p;
-      };
-      const bShort = c.bId === 'spine-9236c' ? 'spine' : c.bId === 'ext-wan' ? 'WAN' : c.bId === 'ext-lan' ? 'LAN' : c.bLabel.split(' ')[0];
-      const lblTxt = `${c.speed} ${c.aId}${fmtP(c.aPort)}↔${bShort}${fmtP(c.bPort)}`;
-      const pillW = Math.max(76, lblTxt.length * 5.6 + 12);
-      addSvg('rect', { x: r.lx - pillW / 2, y: r.ly - 8, width: pillW, height: 15, rx: 3, fill: '#0b0f17', stroke: col, 'stroke-width': 0.9, opacity: 0.95 }, g);
-      addSvg('text', { x: r.lx, y: r.ly + 2.5, 'text-anchor': 'middle', fill: col, 'font-size': 8.5, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, g, lblTxt);
+      const bShort = c.bId === 'spine-9236c' ? 'spine' : c.bId === 'ext-wan' ? 'WAN' : c.bId === 'ext-lan' ? 'LAN' : c.bId === 'ext-oob' ? 'OOB' : c.bLabel.split(' ')[0];
+      const tag = c.count > 1 ? `${c.speed} (${c.count}×)` : c.speed;
+      const lblTxt = `${tag} ${c.aId}↔${bShort}`;
+      const pillW = Math.max(72, lblTxt.length * 5.4 + 10);
+      const lg = addSvg('g', { class: 'cable-lbl' }, g);
+      addSvg('rect', { x: r.lx - pillW / 2, y: r.ly - 8, width: pillW, height: 15, rx: 3, fill: '#0b0f17', stroke: col, 'stroke-width': 0.9 }, lg);
+      addSvg('text', { x: r.lx, y: r.ly + 2.5, 'text-anchor': 'middle', fill: col, 'font-size': 8.2, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, lg, lblTxt);
 
       g.addEventListener('click', () => {
         state.selectedCableId = state.selectedCableId === c.id ? null : c.id;
@@ -2071,7 +2507,8 @@
     const setHoverSwitch = (swId) => {
       cableGroups.forEach(({ g, c }) => {
         const hit = !swId || c.aId === swId || c.bId === swId;
-        g.classList.toggle('dimmed', !hit);
+        g.classList.toggle('dimmed', !!swId && !hit);
+        g.classList.toggle('hl', !!swId && hit);
       });
       swGroups.forEach((g, id) => {
         if (!swId) { g.classList.remove('dimmed'); return; }
@@ -2083,7 +2520,19 @@
     // Render Switch Nodes & External Nodes
     Object.entries(pos).forEach(([id, box]) => {
       const g = addSvg('g', { class: 'dc-svg-sw', 'data-sw-id': id }, nodeLayer);
-      if (box.ext) {
+      if (box.adhocNode || box.adhocPool) {
+        const stCol = box.ok ? '#38bdf8' : '#f59e0b';
+        addSvg('rect', { x: box.x, y: box.y, width: box.w, height: box.h, rx: 5, fill: '#0b1829', stroke: stCol, 'stroke-width': 1.5, class: 'sw-box' }, g);
+        addSvg('circle', { cx: box.x + 9, cy: box.y + 13, r: 3, fill: box.ok ? '#22c55e' : '#f59e0b' }, g);
+        addSvg('text', { x: box.x + 16, y: box.y + 16, fill: '#f8fafc', 'font-size': box.adhocPool ? 9.0 : 9.6, 'font-weight': 800, 'font-family': 'JetBrains Mono, monospace' }, g, box.label);
+        addSvg('text', { x: box.x + 8, y: box.y + 31, fill: '#7dd3fc', 'font-size': 8.2, 'font-family': 'JetBrains Mono, monospace' }, g, box.sub);
+        if (box.sub2) addSvg('text', { x: box.x + 8, y: box.y + 44, fill: '#94a3b8', 'font-size': 7.8, 'font-family': 'JetBrains Mono, monospace' }, g, box.sub2);
+        g.style.cursor = 'pointer';
+        g.addEventListener('click', () => {
+          if (box.adhocNode) openNode(box.fleetId, box.nodeId);
+          else openFleet(box.fleetId);
+        });
+      } else if (box.ext) {
         addSvg('rect', { x: box.x, y: box.y, width: box.w, height: box.h, rx: 5, fill: '#0f172a', stroke: '#22c55e', 'stroke-width': 1.3, class: 'sw-box' }, g);
         addSvg('text', { x: box.x + 8, y: box.y + 15, fill: '#e2e8f0', 'font-size': 10, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, g, box.label);
         addSvg('text', { x: box.x + 8, y: box.y + 28, fill: '#86efac', 'font-size': 8.5, 'font-family': 'JetBrains Mono, monospace' }, g, box.sub);
@@ -2096,17 +2545,24 @@
           fill, stroke: stCol, 'stroke-width': sw.status === 'unconnected' ? 1.1 : 1.6,
           'stroke-dasharray': sw.status === 'unconnected' ? '4 3' : 'none', class: 'sw-box',
         }, g);
-        addSvg('circle', { cx: box.x + 11, cy: box.y + 13, r: 3.5, fill: stCol }, g);
-        addSvg('text', { x: box.x + 20, y: box.y + 16, fill: '#f8fafc', 'font-size': 11, 'font-weight': 800, 'font-family': 'JetBrains Mono, monospace' }, g, sw.id);
-        const modShort = (sw.model || '').replace('Nexus ', '');
-        addSvg('text', { x: box.x + box.w - 6, y: box.y + 15, 'text-anchor': 'end', fill: '#94a3b8', 'font-size': 8.5, 'font-family': 'JetBrains Mono, monospace' }, g, modShort);
-        if (box.h >= 50) {
-          const swT = (sw.temp_intake_c != null && sw.temp_max_c != null) ? `${sw.temp_intake_c}°/${sw.temp_max_c}°C` : (sw.temp_c != null ? `${sw.temp_c}°C` : sw.status);
-          addSvg('text', { x: box.x + 10, y: box.y + 33, fill: '#cbd5e1', 'font-size': 9.2, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP · ${swT}`);
-          addSvg('text', { x: box.x + 10, y: box.y + 48, fill: '#7dd3fc', 'font-size': 9, 'font-family': 'JetBrains Mono, monospace' }, g, `BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`);
+        const modShort = (sw.model || '').replace('Nexus ', '').replace('TC-EX', '').replace('-FX2', '');
+        if (box.h < 28) {
+          addSvg('circle', { cx: box.x + 7, cy: box.y + 9, r: 2.8, fill: stCol }, g);
+          addSvg('text', { x: box.x + 13, y: box.y + 11.5, fill: '#f8fafc', 'font-size': 9.0, 'font-weight': 800, 'font-family': 'JetBrains Mono, monospace' }, g, sw.id);
+          addSvg('text', { x: box.x + box.w - 4, y: box.y + 11, 'text-anchor': 'end', fill: '#94a3b8', 'font-size': 7.0, 'font-family': 'JetBrains Mono, monospace' }, g, modShort);
+          addSvg('text', { x: box.x + 7, y: box.y + 20.5, fill: '#cbd5e1', 'font-size': 7.4, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP`);
         } else {
-          const swT = (sw.temp_intake_c != null && sw.temp_max_c != null) ? ` · ${sw.temp_intake_c}°/${sw.temp_max_c}°C` : '';
-          addSvg('text', { x: box.x + 10, y: box.y + 27, fill: '#cbd5e1', 'font-size': 8.5, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP${swT}`);
+          addSvg('circle', { cx: box.x + 10, cy: box.y + 12, r: 3.3, fill: stCol }, g);
+          addSvg('text', { x: box.x + 18, y: box.y + 15, fill: '#f8fafc', 'font-size': box.w < 100 ? 10 : 11, 'font-weight': 800, 'font-family': 'JetBrains Mono, monospace' }, g, sw.id);
+          addSvg('text', { x: box.x + box.w - 5, y: box.y + 14, 'text-anchor': 'end', fill: '#94a3b8', 'font-size': 7.8, 'font-family': 'JetBrains Mono, monospace' }, g, modShort);
+          if (box.h >= 50) {
+            const swT = (sw.temp_intake_c != null && sw.temp_max_c != null) ? `${sw.temp_intake_c}°/${sw.temp_max_c}°C` : (sw.temp_c != null ? `${sw.temp_c}°C` : sw.status);
+            addSvg('text', { x: box.x + 8, y: box.y + 32, fill: '#cbd5e1', 'font-size': 8.6, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP · ${swT}`);
+            addSvg('text', { x: box.x + 8, y: box.y + 46, fill: '#7dd3fc', 'font-size': 8.4, 'font-family': 'JetBrains Mono, monospace' }, g, `BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`);
+          } else {
+            const swT = (sw.temp_intake_c != null && sw.temp_max_c != null) ? ` · ${sw.temp_intake_c}°/${sw.temp_max_c}°C` : '';
+            addSvg('text', { x: box.x + 8, y: box.y + 26, fill: '#cbd5e1', 'font-size': 8.0, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP${swT}`);
+          }
         }
         g.addEventListener('mouseenter', () => setHoverSwitch(sw.id));
         g.addEventListener('mouseleave', () => setHoverSwitch(null));
@@ -2202,12 +2658,269 @@
     return wrap;
   };
 
+  const fmtIdle = (sec) => {
+    if (sec === null || sec === undefined) return '—';
+    if (sec < 60) return `${sec.toFixed(0)}s`;
+    if (sec < 3600) return `${(sec / 60).toFixed(0)}m`;
+    if (sec < 86400) return `${(sec / 3600).toFixed(1)}h`;
+    return `${(sec / 86400).toFixed(1)}d`;
+  };
+
+  /* HIGH-LEVEL MODELS & INFERENCE OVERVIEW PAGE (with fleet-wide charts + clickable model table) */
+  const renderModelsView = (data) => {
+    const view = el('div', undefined, 'dc-node-view');
+    const inf = data.inference || {};
+    const fu = data.fleet_utilization || {};
+    const swb = fu.switch_bw || {};
+    const models = inf.per_model || [];
+    const ts = state.history.timestamps && state.history.timestamps.length ? state.history.timestamps : [data.generated_at];
+    const agg = state.history.fleet_agg || {};
+
+    const hdr = el('div', undefined, 'dc-l3-header');
+    const top = el('div', undefined, 'dc-l3-top');
+    const left = el('div');
+    const h2 = el('h2');
+    h2.append(
+      el('span', KO ? '모델별 추론 통계 & 전체 플릿 차트' : 'Models & Inference Overview'),
+      el('span', `${models.length} ${KO ? '상시 모델' : 'resident models'}`, 'dc-badge healthy')
+    );
+    left.append(h2, el('div', KO ? '모델을 클릭하면 해당 모델의 시계열 차트, KV 캐시, 추측 디코딩, 레플리카 상세 페이지로 이동합니다.' : 'Click any model row to inspect per-model time-series charts, KV cache hit/miss, speculative decoding, and replica status.', 'dc-l2-sub'));
+    const navRight = el('div', undefined, 'dc-tabs');
+    const reqLink = document.createElement('a');
+    reqLink.href = 'https://github.com/sparkpipe/datacenter/issues/new?template=model-request.yml';
+    reqLink.target = '_blank'; reqLink.rel = 'noopener';
+    reqLink.className = 'dc-btn'; reqLink.textContent = KO ? '+ 모델 요청 ↗' : '+ Request Model ↗';
+    navRight.append(reqLink);
+    top.append(left, navRight);
+    hdr.append(top);
+
+    const kpis = el('div', undefined, 'dc-l3-kpis');
+    [
+      [KO ? '총 처리 요청' : 'Total Served', `${(inf.served_total || 0).toLocaleString()} (${inf.live_requests_total || 0} live)`],
+      [KO ? '통합 Prefill' : 'Agg Prefill', `${(inf.prefill_tok_s || 0).toFixed(0)} tok/s`],
+      [KO ? '통합 Decode' : 'Agg Decode', `${(inf.decode_tok_s || 0).toFixed(1)} tok/s (${(inf.decode_tokens_recent || 0).toLocaleString()} toks)`],
+      [KO ? 'KV 적중률 / 사용' : 'KV Hit / Fill', `${inf.kv_hit_rate_pct != null ? inf.kv_hit_rate_pct.toFixed(1) + '%' : '—'} · ${(inf.kv_fill_pct || 0).toFixed(1)}% fill`],
+      [KO ? '추측 디코딩 (draftd)' : 'Spec Accept', inf.spec_accept_rate_pct != null ? `${inf.spec_accept_rate_pct.toFixed(1)}% (${inf.draftd_active || 0} active)` : '—'],
+      [KO ? '80-Spark 온도 / GPU' : '80-Spark Temp / GPU', `${fu.temp_avg_c != null ? fu.temp_avg_c.toFixed(1) + '°C' : '—'} · ${fu.gpu_util_avg_pct != null ? fu.gpu_util_avg_pct.toFixed(1) + '%' : '—'} GPU`],
+      [KO ? '스위치 100G RoCE' : 'Switch RoCE BW', `${(swb.roce_100g_total_gbps || 0).toFixed(1)} Gbps`],
+      [KO ? '10G LAN 대역폭' : '10G LAN BW', `${(swb.mgmt_10g_total_gbps || 0).toFixed(2)} Gbps`],
+    ].forEach(([k, v]) => { const b = el('div', undefined, 'dc-stat'); b.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(b); });
+    hdr.append(kpis);
+    view.append(hdr);
+
+    // 4 Fleet-Wide Aggregated Time-Series Charts
+    const charts = el('div', undefined, 'dc-charts-grid');
+    charts.append(
+      buildTimeSeriesChart(KO ? '80-Spark 평균 온도 (°C) & 전력 (kW)' : '80-Spark Avg Temp (°C) & Power (kW)', '', [
+        { values: agg.temp_avg || [fu.temp_avg_c ?? 0], color: '#f59e0b', fill: true, prefix: 'Temp ', unit: '°C', dec: 1 },
+        { values: agg.power_kw || [fu.power_kw ?? 0], color: '#a78bfa', fill: false, prefix: 'Pwr ', unit: 'kW', dec: 2 },
+      ], ts, 0, 75),
+      buildTimeSeriesChart(KO ? '80-Spark 평균 GPU (%) & CPU (%)' : '80-Spark Avg GPU (%) & CPU (%)', '%', [
+        { values: agg.gpu_avg || [fu.gpu_util_avg_pct ?? 0], color: '#22c55e', fill: true, prefix: 'GPU ', unit: '%', dec: 1 },
+        { values: agg.cpu_avg || [fu.cpu_util_avg_pct ?? 0], color: '#38bdf8', fill: false, prefix: 'CPU ', unit: '%', dec: 1 },
+      ], ts, 0, 100),
+      buildTimeSeriesChart(KO ? '통합 Prefill / Decode (tok/s)' : 'Aggregate Prefill & Decode (tok/s)', '', [
+        { values: agg.prefill_tok_s || [inf.prefill_tok_s ?? 0], color: '#38bdf8', fill: true, prefix: 'Prefill ', unit: ' t/s', dec: 0 },
+        { values: agg.decode_tok_s || [inf.decode_tok_s ?? 0], color: '#22c55e', fill: false, prefix: 'Decode ', unit: ' t/s', dec: 1 },
+      ], ts, 0, 100),
+      buildTimeSeriesChart(KO ? '스위치 대역폭 — 100G RoCE vs 10G LAN (Gbps)' : 'Switch Fabric BW — 100G RoCE vs 10G LAN (Gbps)', 'G', [
+        { values: agg.sw_roce_gbps || [swb.roce_100g_total_gbps ?? 0], color: '#22c55e', fill: true, prefix: 'RoCE ', unit: 'G', dec: 1 },
+        { values: agg.sw_mgmt_gbps || [swb.mgmt_10g_total_gbps ?? 0], color: '#f59e0b', fill: false, prefix: 'LAN ', unit: 'G', dec: 2 },
+      ], ts, 0, 10)
+    );
+    view.append(charts);
+
+    // Clickable High-Level Per-Model Numerical Summary Table
+    const card = el('section', undefined, 'dc-disk-card');
+    card.style.marginTop = '14px';
+    card.append(el('div', KO ? '상시 서빙 모델 목록 (행 클릭 → 모델 상세 차트 & 통계)' : 'Resident Models Summary (click any model for full charts & breakdown)', 'dc-spine-title'));
+    const tblWrap = el('div'); tblWrap.style.overflowX = 'auto';
+    const tbl = document.createElement('table');
+    tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px;';
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    (KO
+      ? ['모델', '스펙 (Quant · TP · Ctx)', '풀 / GPU', '상태', '처리 요청', '진행 중', '유휴', 'Prefill', 'Decode', 'KV 적중 / 사용', '추측 채택률', '평균 TTFT']
+      : ['Model', 'Spec (Quant · TP · Ctx)', 'Pool / GPUs', 'Status', 'Served', 'Live', 'Idle', 'Prefill', 'Decode', 'KV Hit / Fill', 'Spec Accept', 'Avg TTFT']
+    ).forEach((h) => {
+      const th = el('th', h);
+      th.style.cssText = 'text-align:left;padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.14);opacity:.78;font-weight:600;white-space:nowrap;';
+      hr.append(th);
+    });
+    thead.append(hr);
+    tbl.append(thead);
+    const tbody = document.createElement('tbody');
+    models.forEach((m) => {
+      const tr = document.createElement('tr');
+      tr.style.cssText = 'cursor:pointer;transition:background .12s;';
+      tr.addEventListener('mouseenter', () => { tr.style.background = 'rgba(56,189,248,.09)'; });
+      tr.addEventListener('mouseleave', () => { tr.style.background = ''; });
+      tr.addEventListener('click', () => openModel(m.model));
+
+      const specTxt = `${m.quant || '—'} · ${m.topology || '—'} · ${m.context || '—'}${m.draftd ? ' · draftd' : ''}`;
+      const poolTxt = `${(m.pools || []).join('+')} (${m.gpus}G × ${m.replicas}r)`;
+      const kvTxt = m.kv_hit_rate_pct != null
+        ? `${m.kv_hit_rate_pct.toFixed(1)}%` + (m.kv_fill_pct != null ? ` / ${m.kv_fill_pct.toFixed(0)}%` : '')
+        : (m.kv_fill_pct != null ? `— / ${m.kv_fill_pct.toFixed(0)}%` : '—');
+      const cells = [
+        m.model,
+        specTxt,
+        poolTxt,
+        `${m.healthy_replicas}/${m.replicas} ${(m.status || 'healthy').toUpperCase()}`,
+        (m.served || 0).toLocaleString(),
+        String(m.live_requests || 0),
+        fmtIdle(m.idle_s),
+        m.prefill_tok_s != null ? `${m.prefill_tok_s.toFixed(0)} t/s` : '—',
+        m.decode_tok_s != null ? `${m.decode_tok_s.toFixed(1)} t/s` : '—',
+        kvTxt,
+        m.spec_accept_rate_pct != null ? `${m.spec_accept_rate_pct.toFixed(1)}%` : '—',
+        m.avg_ttft_ms != null ? `${(m.avg_ttft_ms / 1000).toFixed(2)}s` : '—',
+      ];
+      cells.forEach((val, ci) => {
+        const td = el('td', val);
+        td.style.cssText = 'padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.07);white-space:nowrap;' + (ci === 0 ? 'font-weight:700;color:var(--info,#38bdf8);' : '');
+        tr.append(td);
+      });
+      tbody.append(tr);
+    });
+    tbl.append(tbody);
+    tblWrap.append(tbl);
+    card.append(tblWrap);
+    view.append(card);
+    return view;
+  };
+
+  /* DEDICATED SINGLE-MODEL DRILLDOWN VIEW WITH 4 LIVE TIME-SERIES CHARTS */
+  const renderModelDetailView = (data) => {
+    const inf = data.inference || {};
+    const models = inf.per_model || [];
+    const idx = models.findIndex((x) => x.model === state.modelId);
+    const m = idx >= 0 ? models[idx] : models[0];
+    if (!m) return el('div', T.emptySlot, 'dc-empty');
+
+    const view = el('div', undefined, 'dc-node-view');
+    const hdr = el('div', undefined, 'dc-l3-header');
+    const top = el('div', undefined, 'dc-l3-top');
+    const left = el('div');
+    const h2 = el('h2');
+    h2.append(
+      el('span', m.model),
+      el('span', `${m.quant || '—'} · ${m.topology || '—'} · ${m.context || '—'}`, 'dc-coord'),
+      el('span', T.status[m.status] || m.status, `dc-badge ${m.status}`)
+    );
+    if (m.draftd) h2.append(el('span', 'draftd ON', 'dc-badge healthy'));
+    left.append(h2, el('div', `${(m.pools || []).join(' + ')} · ${m.gpus} GPUs · ${m.healthy_replicas}/${m.replicas} replicas healthy`, 'dc-l2-sub'));
+
+    const navRight = el('div', undefined, 'dc-tabs');
+    if (idx > 0) {
+      const prev = el('button', `← ${models[idx - 1].model}`, 'dc-btn');
+      prev.type = 'button'; prev.addEventListener('click', () => openModel(models[idx - 1].model));
+      navRight.append(prev);
+    }
+    if (idx < models.length - 1) {
+      const next = el('button', `${models[idx + 1].model} →`, 'dc-btn');
+      next.type = 'button'; next.addEventListener('click', () => openModel(models[idx + 1].model));
+      navRight.append(next);
+    }
+    const backBtn = el('button', KO ? '전체 모델 목록 →' : 'All Models →', 'dc-btn');
+    backBtn.type = 'button'; backBtn.addEventListener('click', openModels);
+    navRight.append(backBtn);
+    top.append(left, navRight);
+    hdr.append(top);
+
+    const kpis = el('div', undefined, 'dc-l3-kpis');
+    [
+      [KO ? '총 처리 요청' : 'Served Requests', `${(m.served || 0).toLocaleString()} (${m.live_requests || 0} live)`],
+      [KO ? '마지막 요청 경과' : 'Idle Time', fmtIdle(m.idle_s)],
+      [KO ? 'Prefill 속도' : 'Prefill Throughput', m.prefill_tok_s != null ? `${m.prefill_tok_s.toFixed(1)} tok/s (${(m.prefill_tokens_recent || 0).toLocaleString()} toks)` : '—'],
+      [KO ? 'Decode 속도 & 토큰' : 'Decode Throughput', m.decode_tok_s != null ? `${m.decode_tok_s.toFixed(1)} tok/s (${(m.decode_tokens_recent || 0).toLocaleString()} toks)` : '—'],
+      [KO ? 'KV 적중 / 미스' : 'KV Cache Hit / Miss', m.kv_hit_rate_pct != null ? `${m.kv_hit_rate_pct.toFixed(1)}% (${(m.kv_hits || 0).toLocaleString()} / ${(m.kv_misses || 0).toLocaleString()})` : '—'],
+      [KO ? 'KV 캐시 용량' : 'KV Cache Fill', m.kv_max_tokens ? `${(m.kv_fill_pct || 0).toFixed(1)}% (${(m.kv_resident_tokens / 1000).toFixed(0)}K / ${(m.kv_max_tokens / 1000).toFixed(0)}K tok)` : '—'],
+      [KO ? '추측 디코딩 채택률' : 'Speculative Accept', m.spec_accept_rate_pct != null ? `${m.spec_accept_rate_pct.toFixed(1)}% (${(m.spec_accepted_tokens || 0).toLocaleString()}/${(m.spec_draft_tokens || 0).toLocaleString()})` : (m.draftd ? 'Warming' : 'OFF')],
+      [KO ? '평균 TTFT' : 'Avg TTFT', m.avg_ttft_ms != null ? `${(m.avg_ttft_ms / 1000).toFixed(2)} s` : '—'],
+    ].forEach(([k, v]) => { const b = el('div', undefined, 'dc-stat'); b.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(b); });
+    hdr.append(kpis);
+    view.append(hdr);
+
+    // 4 Per-Model 60-Sample Live Time-Series Charts
+    const mh = (state.history.models && state.history.models[m.model]) || {
+      prefill: m.prefill_tok_s != null ? [m.prefill_tok_s] : [],
+      decode: m.decode_tok_s != null ? [m.decode_tok_s] : [],
+      kv_hit: m.kv_hit_rate_pct != null ? [m.kv_hit_rate_pct] : [],
+      kv_fill: m.kv_fill_pct != null ? [m.kv_fill_pct] : [],
+      spec_acc: m.spec_accept_rate_pct != null ? [m.spec_accept_rate_pct] : [],
+      rpm: [0],
+      live: [m.live_requests || 0],
+    };
+    const ts = state.history.timestamps && state.history.timestamps.length ? state.history.timestamps : [data.generated_at];
+
+    const charts = el('div', undefined, 'dc-charts-grid');
+    charts.append(
+      buildTimeSeriesChart(KO ? 'Prefill 속도 (tok/s)' : 'Prefill Throughput (tok/s)', ' t/s', [
+        { values: mh.prefill, color: '#38bdf8', fill: true, prefix: 'Prefill ', unit: ' t/s', dec: 0 },
+      ], ts, 0, 100),
+      buildTimeSeriesChart(KO ? 'Decode 속도 (tok/s)' : 'Decode Throughput (tok/s)', ' t/s', [
+        { values: mh.decode, color: '#22c55e', fill: true, prefix: 'Decode ', unit: ' t/s', dec: 1 },
+      ], ts, 0, 20),
+      buildTimeSeriesChart(KO ? 'KV 캐시 적중률 & 사용률 (%)' : 'KV Cache Hit Rate & Fill (%)', '%', [
+        { values: mh.kv_hit, color: '#22c55e', fill: true, prefix: 'Hit ', unit: '%', dec: 1 },
+        { values: mh.kv_fill, color: '#f59e0b', fill: false, prefix: 'Fill ', unit: '%', dec: 1 },
+      ], ts, 0, 100),
+      buildTimeSeriesChart(KO ? '추측 채택률 (%) & 분당 요청수 (req/m)' : 'Spec Accept (%) & Request Rate (req/m)', '', [
+        { values: mh.spec_acc, color: '#a78bfa', fill: true, prefix: 'Spec ', unit: '%', dec: 1 },
+        { values: mh.rpm, color: '#38bdf8', fill: false, prefix: 'RPM ', unit: '/m', dec: 0 },
+      ], ts, 0, 100)
+    );
+    view.append(charts);
+
+    // Backing Replicas Table (sanitized — no IPs/ports)
+    if (Array.isArray(m.replica_list) && m.replica_list.length) {
+      const rCard = el('section', undefined, 'dc-disk-card');
+      rCard.style.marginTop = '14px';
+      rCard.append(el('div', KO ? '백엔드 레플리카 상태' : 'Serving Replicas Status', 'dc-spine-title'));
+      const tbl = document.createElement('table');
+      tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px;';
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      (KO ? ['레플리카', '풀', '상태', '처리 요청', '진행 중', '유휴', 'KV 상주 / 최대 토큰'] : ['Replica', 'Pool', 'Status', 'Served', 'Live', 'Idle', 'KV Resident / Max Tokens']).forEach((h) => {
+        const th = el('th', h);
+        th.style.cssText = 'text-align:left;padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.12);opacity:.75;font-weight:600;';
+        hr.append(th);
+      });
+      thead.append(hr); tbl.append(thead);
+      const tbody = document.createElement('tbody');
+      m.replica_list.forEach((rep) => {
+        const tr = document.createElement('tr');
+        [
+          `#${rep.idx}`,
+          rep.pool,
+          (rep.status || 'healthy').toUpperCase(),
+          (rep.served || 0).toLocaleString(),
+          String(rep.live_requests || 0),
+          fmtIdle(rep.idle_s),
+          rep.kv_max_tokens ? `${(rep.kv_resident_tokens / 1000).toFixed(0)}K / ${(rep.kv_max_tokens / 1000).toFixed(0)}K` : '—',
+        ].forEach((val) => {
+          const td = el('td', val);
+          td.style.cssText = 'padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.06);';
+          tr.append(td);
+        });
+        tbody.append(tr);
+      });
+      tbl.append(tbody); rCard.append(tbl);
+      view.append(rCard);
+    }
+
+    return view;
+  };
+
   const renderStage = (data) => {
     const switches = realSwitches(data);
     renderCrumbsAndLegend(data, switches);
     const stage = $('dc-stage');
     stage.replaceChildren();
-    if (state.level === 'switches') stage.append(renderSwitchFloorplan(data, switches));
+    if (state.level === 'models') stage.append(renderModelsView(data));
+    else if (state.level === 'model') stage.append(renderModelDetailView(data));
+    else if (state.level === 'switches') stage.append(renderSwitchFloorplan(data, switches));
     else if (state.level === 'table') stage.append(renderTableView(data, switches));
     else if (state.level === 'fleet') stage.append(renderFleetView(data, switches));
     else if (state.level === 'node') stage.append(renderSingleNodeView(data, switches));
@@ -2230,6 +2943,9 @@
     if (!q) return;
     const data = activeData();
     if (!data) return;
+    const infModels = (data.inference && data.inference.per_model) || [];
+    const md = infModels.find((m) => m.model.toLowerCase() === q || m.model.toLowerCase().includes(q));
+    if (md) { openModel(md.model); return; }
     const sw = realSwitches(data).find((s) => s.id.toLowerCase() === q || s.id.toLowerCase().includes(q));
     if (sw) { openSwitch(sw.id, null); return; }
     for (const f of data.fleets || []) {
