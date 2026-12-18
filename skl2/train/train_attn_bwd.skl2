@@ -121,3 +121,200 @@ macro gdn_load_kgv(k_f32, v_f32, g_f32, bt, dv_dim, i, j, out_kt, out_vt, out_gt
     }
     preexit();
 }
+
+macro spectree_mask_ok(mode, t_q, t_k, prefix_len, m_lo, m_hi, out_ok) {
+    out_ok = 0;
+    reg u32 jr = t_k - prefix_len; reg u32 w = (jr < 32) ? m_lo : m_hi;
+    if (mode == 0 && t_k <= prefix_len + t_q) { out_ok = 1; }
+    if (mode != 0 && t_k < prefix_len) { out_ok = 1; }
+    if (mode != 0 && t_k >= prefix_len && jr < 64) { out_ok = (w >> (jr & 31)) & 1; }
+}
+
+macro spectree_bounds(mode, tree_mask, t_q, prefix_len, kv_len, m_lo, m_hi, k_lim) {
+    m_lo = 0; m_hi = 0;
+    if (mode != 0) {
+        m_lo = ldg32_persist(ptr_add(tree_mask, t_q << 1, 4));
+        m_hi = ldg32_persist(ptr_add(tree_mask, (t_q << 1) + 1, 4));
+    }
+    k_lim = (mode == 0 && prefix_len + t_q + 1 < kv_len) ? (prefix_len + t_q + 1) : kv_len;
+}
+
+macro gqa_stage_kv32(k_ptr, v_ptr, s_k, s_v, b, kv_len, kv_heads, h_kv, kt, cta_k_lim, wid, lane) {
+    for (reg u32 r = wid; r < 32; r += 8) {
+        reg u32 tk_l = kt + r;
+        reg f32 lk0 = 0.0f; reg f32 lk1 = 0.0f; reg f32 lv0 = 0.0f; reg f32 lv1 = 0.0f;
+        if (tk_l < cta_k_lim) {
+            reg u64 kv_off = (mul_wide_u32(b * kv_len + tk_l, kv_heads) + u32_to_u64(h_kv)) * 64 + u32_to_u64(lane);
+            lk0 = u32_as_f32(ldg32_stream(ptr_add(k_ptr, kv_off, 4)));
+            lk1 = u32_as_f32(ldg32_stream(ptr_add(k_ptr, kv_off + 32, 4)));
+            lv0 = u32_as_f32(ldg32_stream(ptr_add(v_ptr, kv_off, 4)));
+            lv1 = u32_as_f32(ldg32_stream(ptr_add(v_ptr, kv_off + 32, 4)));
+        }
+        sts32(s_k, (r << 6) + lane, lk0); sts32(s_k, (r << 6) + 32 + lane, lk1);
+        sts32(s_v, (r << 6) + lane, lv0); sts32(s_v, (r << 6) + 32 + lane, lv1);
+    }
+    barrier();
+}
+
+macro gqa_q_jstep(IS_BWD, s_k, s_v, j, lane, q0, q1, do0, do1, lse, d_sum, scale, m_cur, l_cur, a0, a1) {
+    reg f32 k0 = lds32(s_k, (j << 6) + lane); reg f32 k1 = lds32(s_k, (j << 6) + 32 + lane);
+    reg f32 v0 = lds32(s_v, (j << 6) + lane); reg f32 v1 = lds32(s_v, (j << 6) + 32 + lane);
+    reg f32 qk = warp_sum(fma(q0, k0, q1 * k1));
+    if constexpr (IS_BWD == 0) {
+        reg f32 sc = qk * scale; reg f32 m_new = maxf(m_cur, sc);
+        reg f32 al = 0.0f; reg f32 pe = 0.0f;
+        exp_train_f32(m_cur - m_new, al); exp_train_f32(sc - m_new, pe);
+        l_cur = fma(l_cur, al, pe); a0 = fma(a0, al, pe * v0); a1 = fma(a1, al, pe * v1); m_cur = m_new;
+    } else {
+        reg f32 dp = warp_sum(fma(do0, v0, do1 * v1));
+        reg f32 pe = 0.0f; exp_train_f32(fma(qk, scale, -lse), pe);
+        reg f32 ds = (pe * (dp - d_sum)) * scale;
+        a0 = fma(ds, k0, a0); a1 = fma(ds, k1, a1);
+    }
+}
+
+@pdl @concept(train_attn) template kernel[256, 72] gqa_spectree_q_tpl<IS_BWD>(
+    global f32* q_f32, global f32* k_f32, global f32* v_f32, global u32* tree_mask,
+    global f32* o_f32, global f32* lse_f32,
+    if (IS_BWD == 1) global f32* do_f32,
+    if (IS_BWD == 1) global f32* dq_f32,
+    if (IS_BWD == 1) global f32* ddelta_f32,
+    u32 q_len, u32 kv_len, u32 heads, u32 kv_heads, u32 gqa_shift, u32 prefix_len, u32 mode, f32 scale) {
+    shared f32 s_k[2048]; shared f32 s_v[2048];
+    acqbulk();
+    reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 qb = ctaid_x() << 3; reg u32 t_q = qb + wid;
+    reg u32 h = ctaid_y(); reg u32 b = ctaid_z();
+    if (qb >= q_len || h >= heads || kv_heads == 0) { preexit(); return; }
+    reg u64 qh_idx = mul_wide_u32(b * q_len + t_q, heads) + u32_to_u64(h);
+    reg u64 q_off = qh_idx * 64 + u32_to_u64(lane);
+    reg f32 q0 = 0.0f; reg f32 q1 = 0.0f; reg f32 do0 = 0.0f; reg f32 do1 = 0.0f;
+    reg f32 lse = 0.0f; reg f32 d_sum = 0.0f; reg u32 m_lo = 0; reg u32 m_hi = 0; reg u32 k_lim = 0;
+    if (t_q < q_len) {
+        q0 = u32_as_f32(ldg32_persist(ptr_add(q_f32, q_off, 4)));
+        q1 = u32_as_f32(ldg32_persist(ptr_add(q_f32, q_off + 32, 4)));
+        spectree_bounds(mode, tree_mask, t_q, prefix_len, kv_len, m_lo, m_hi, k_lim);
+        if constexpr (IS_BWD == 1) {
+            reg f32 o0 = u32_as_f32(ldg32_persist(ptr_add(o_f32, q_off, 4)));
+            reg f32 o1 = u32_as_f32(ldg32_persist(ptr_add(o_f32, q_off + 32, 4)));
+            do0 = u32_as_f32(ldg32_persist(ptr_add(do_f32, q_off, 4)));
+            do1 = u32_as_f32(ldg32_persist(ptr_add(do_f32, q_off + 32, 4)));
+            lse = u32_as_f32(ldg32_persist(ptr_add(lse_f32, qh_idx, 4)));
+            d_sum = warp_sum(fma(o0, do0, o1 * do1));
+            if (lane == 0) { stg32(ptr_add(ddelta_f32, qh_idx, 4), f32_as_u32(d_sum)); }
+        }
+    }
+    reg u32 cta_k = (mode == 0 && prefix_len + qb + 8 < kv_len) ? (prefix_len + qb + 8) : kv_len;
+    reg f32 m_cur = -1.0e30f; reg f32 l_cur = 0.0f; reg f32 a0 = 0.0f; reg f32 a1 = 0.0f;
+    for (reg u32 kt = 0; kt < cta_k; kt += 32) {
+        gqa_stage_kv32(k_f32, v_f32, s_k, s_v, b, kv_len, kv_heads, h >> gqa_shift, kt, cta_k, wid, lane);
+        reg u32 j_end = (kt < k_lim) ? (((k_lim - kt) < 32) ? (k_lim - kt) : 32) : 0;
+        for (reg u32 j = 0; j < j_end; j += 1) {
+            reg u32 ok = 0; spectree_mask_ok(mode, t_q, kt + j, prefix_len, m_lo, m_hi, ok);
+            if (ok != 0) { gqa_q_jstep(IS_BWD, s_k, s_v, j, lane, q0, q1, do0, do1, lse, d_sum, scale, m_cur, l_cur, a0, a1); }
+        }
+        barrier();
+    }
+    if (t_q < q_len) {
+        if constexpr (IS_BWD == 0) {
+            reg f32 inv_l = 0.0f; rcp_nr2_f32(maxf(l_cur, 1.0e-38f), inv_l);
+            stg32(ptr_add(o_f32, q_off, 4), f32_as_u32(a0 * inv_l));
+            stg32(ptr_add(o_f32, q_off + 32, 4), f32_as_u32(a1 * inv_l));
+            if (lane == 0) {
+                reg f32 lnl = 0.0f; log_train_f32(l_cur, lnl);
+                stg32(ptr_add(lse_f32, qh_idx, 4), f32_as_u32(m_cur + lnl));
+            }
+        } else {
+            stg32(ptr_add(dq_f32, q_off, 4), f32_as_u32(a0));
+            stg32(ptr_add(dq_f32, q_off + 32, 4), f32_as_u32(a1));
+        }
+    }
+    preexit();
+}
+instantiate gqa_spectree_q_tpl<0> as gqa_spectree_fwd;
+instantiate gqa_spectree_q_tpl<1> as gqa_spectree_bwd_dq;
+
+macro gqa_stage_qdo32(q_ptr, do_ptr, lse_ptr, dd_ptr, tree_mask, s_q, s_do, s_lse, s_dd, s_mlo, s_mhi,
+    b, q_len, heads, h, qt, mode, wid, lane) {
+    for (reg u32 r = wid; r < 32; r += 8) {
+        reg u32 tq_l = qt + r;
+        reg f32 lq0 = 0.0f; reg f32 lq1 = 0.0f; reg f32 ldo0 = 0.0f; reg f32 ldo1 = 0.0f;
+        if (tq_l < q_len) {
+            reg u64 qh = mul_wide_u32(b * q_len + tq_l, heads) + u32_to_u64(h);
+            reg u64 qo = qh * 64 + u32_to_u64(lane);
+            lq0 = u32_as_f32(ldg32_stream(ptr_add(q_ptr, qo, 4)));
+            lq1 = u32_as_f32(ldg32_stream(ptr_add(q_ptr, qo + 32, 4)));
+            ldo0 = u32_as_f32(ldg32_stream(ptr_add(do_ptr, qo, 4)));
+            ldo1 = u32_as_f32(ldg32_stream(ptr_add(do_ptr, qo + 32, 4)));
+            if (lane == 0) {
+                sts32(s_lse, r, u32_as_f32(ldg32_persist(ptr_add(lse_ptr, qh, 4))));
+                sts32(s_dd, r, u32_as_f32(ldg32_persist(ptr_add(dd_ptr, qh, 4))));
+                reg u32 ml = 0; reg u32 mh = 0;
+                if (mode != 0) {
+                    ml = ldg32_persist(ptr_add(tree_mask, tq_l << 1, 4));
+                    mh = ldg32_persist(ptr_add(tree_mask, (tq_l << 1) + 1, 4));
+                }
+                sts32(s_mlo, r, ml); sts32(s_mhi, r, mh);
+            }
+        }
+        sts32(s_q, (r << 6) + lane, lq0); sts32(s_q, (r << 6) + 32 + lane, lq1);
+        sts32(s_do, (r << 6) + lane, ldo0); sts32(s_do, (r << 6) + 32 + lane, ldo1);
+    }
+    barrier();
+}
+
+@pdl @concept(train_attn) kernel[256, 72] gqa_spectree_bwd_dkv(
+    global f32* q_f32, global f32* k_f32, global f32* v_f32, global f32* do_f32,
+    global f32* lse_f32, global f32* ddelta_f32, global u32* tree_mask,
+    global f32* dk_f32, global f32* dv_f32, u32 q_len, u32 kv_len,
+    u32 heads, u32 kv_heads, u32 gqa_shift, u32 prefix_len, u32 mode, f32 scale) {
+    shared f32 s_q[2048]; shared f32 s_do[2048];
+    shared f32 s_lse[32]; shared f32 s_dd[32]; shared u32 s_mlo[32]; shared u32 s_mhi[32];
+    acqbulk();
+    reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 tk_b = ctaid_x() << 3; reg u32 t_k = tk_b + wid;
+    reg u32 h_kv = ctaid_y(); reg u32 b = ctaid_z();
+    if (tk_b >= kv_len || h_kv >= kv_heads) { preexit(); return; }
+    reg u64 kv_off = (mul_wide_u32(b * kv_len + t_k, kv_heads) + u32_to_u64(h_kv)) * 64 + u32_to_u64(lane);
+    reg f32 k0 = 0.0f; reg f32 k1 = 0.0f; reg f32 v0 = 0.0f; reg f32 v1 = 0.0f;
+    if (t_k < kv_len) {
+        k0 = u32_as_f32(ldg32_persist(ptr_add(k_f32, kv_off, 4)));
+        k1 = u32_as_f32(ldg32_persist(ptr_add(k_f32, kv_off + 32, 4)));
+        v0 = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off, 4)));
+        v1 = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off + 32, 4)));
+    }
+    reg u32 h_beg = h_kv << gqa_shift; reg u32 h_nx = (h_kv + 1) << gqa_shift;
+    reg u32 h_end = (h_nx < heads) ? h_nx : heads;
+    reg u32 q_start = (mode == 0 && tk_b > prefix_len) ? (tk_b - prefix_len) : 0;
+    reg f32 dk0 = 0.0f; reg f32 dk1 = 0.0f; reg f32 dv0 = 0.0f; reg f32 dv1 = 0.0f;
+    for (reg u32 h = h_beg; h < h_end; h += 1) {
+        for (reg u32 qt = q_start; qt < q_len; qt += 32) {
+            gqa_stage_qdo32(q_f32, do_f32, lse_f32, ddelta_f32, tree_mask, s_q, s_do, s_lse, s_dd, s_mlo, s_mhi, b, q_len, heads, h, qt, mode, wid, lane);
+            reg u32 j_beg = (mode == 0 && t_k > prefix_len + qt) ? (t_k - prefix_len - qt) : 0;
+            reg u32 q_rem = ((q_len - qt) < 32) ? (q_len - qt) : 32;
+            reg u32 j_lim = (t_k < kv_len) ? q_rem : 0;
+            for (reg u32 j = j_beg; j < j_lim; j += 1) {
+                reg u32 m_lo = lds32(s_mlo, j); reg u32 m_hi = lds32(s_mhi, j);
+                reg u32 ok = 0; spectree_mask_ok(mode, qt + j, t_k, prefix_len, m_lo, m_hi, ok);
+                if (ok != 0) {
+                    reg f32 q0 = lds32(s_q, (j << 6) + lane); reg f32 q1 = lds32(s_q, (j << 6) + 32 + lane);
+                    reg f32 do0 = lds32(s_do, (j << 6) + lane); reg f32 do1 = lds32(s_do, (j << 6) + 32 + lane);
+                    reg f32 qk = warp_sum(fma(q0, k0, q1 * k1));
+                    reg f32 dp = warp_sum(fma(do0, v0, do1 * v1));
+                    reg f32 pe = 0.0f; exp_train_f32(fma(qk, scale, -lds32(s_lse, j)), pe);
+                    reg f32 ds = (pe * (dp - lds32(s_dd, j))) * scale;
+                    dv0 = fma(pe, do0, dv0); dv1 = fma(pe, do1, dv1);
+                    dk0 = fma(ds, q0, dk0); dk1 = fma(ds, q1, dk1);
+                }
+            }
+            barrier();
+        }
+    }
+    if (t_k < kv_len) {
+        stg32(ptr_add(dk_f32, kv_off, 4), f32_as_u32(dk0));
+        stg32(ptr_add(dk_f32, kv_off + 32, 4), f32_as_u32(dk1));
+        stg32(ptr_add(dv_f32, kv_off, 4), f32_as_u32(dv0));
+        stg32(ptr_add(dv_f32, kv_off + 32, 4), f32_as_u32(dv1));
+    }
+    preexit();
+}

@@ -8895,6 +8895,12 @@ kernel[32, 64] k_c13_isa_probe(
         "flash_mla_fwd_train", "flash_mla_bwd_dkv_dq", "recurrent_gdn_kda_bwd",
         "mxfp8_transpose_quant_k128", "grouped_moe_bwd_dx_mxfp8", "grouped_moe_bwd_dw_splitk",
         "mesh_allreduce_sum_f32", "mesh_reduce_scatter_sum_f32",
+        "embed_ktok_engram_fwd", "embed_ktok_engram_bwd",
+        "grad_norm_sq_f32", "adamw_step_bf16_shadow",
+        "gqa_spectree_fwd", "gqa_spectree_bwd_dq", "gqa_spectree_bwd_dkv",
+        "bf16_pack_pad64", "f32_trans_pack_pad64_bf16", "bf16_trans_pad64", "qmma_nt_bf16_f32",
+        "graft_gemm_fp8_e4m3_nt_fwd", "graft_gemm_int4_group_nt_fwd",
+        "ar_pack_f32_to_bf16_sys", "ar_accum_bf16_sys", "ar_unpack_bf16_sys_to_f32",
     }
     with tempfile.TemporaryDirectory() as td:
         for arch in ("sm_121a", "sm_120a"):
@@ -8902,8 +8908,12 @@ kernel[32, 64] k_c13_isa_probe(
             man_tr = pathlib.Path(td) / f"train_{arch}.json"
             r_tr = run_skl2c(["--arch", arch, *[str(p) for p in train_files], "-o", str(cub_tr), "--manifest", str(man_tr)])
             assert r_tr.returncode == 0, (arch, r_tr.stderr)
-            got_k = {s[len(".text."):] for s, _ in cubin_code(cub_tr.read_bytes())}
+            tr_secs = cubin_code(cub_tr.read_bytes())
+            got_k = {s[len(".text."):] for s, _ in tr_secs}
             assert got_k == expected_train_kernels, (arch, got_k ^ expected_train_kernels)
+            for sname, ins in tr_secs:
+                self_movs = [idx for idx, (lo, _) in enumerate(ins) if (lo & 0xFFF) == 0x202 and ((lo >> 16) & 0xFF) == ((lo >> 32) & 0xFF)]
+                assert not self_movs, (arch, sname, self_movs[:8])
         bridge_o = pathlib.Path(td) / "bridge.o"
         rc_b = subprocess.run(
             ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
@@ -9514,7 +9524,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
                     f"slot-2 .reuse mismatched Rc at {idx6}->{j6}: {hex(hi6 & 0xFF)} vs {hex(nhi6 & 0xFF)}"
                 )
 
-    # 3. Verify all 16 typed C11 launchers in skl2/train/spark_megatron_skl2_bridge.{h,c} against skl2c --manifest ABI.
+    # 3. Verify all 32 typed C11 launchers in skl2/train/spark_megatron_skl2_bridge.{h,c} against skl2c --manifest ABI.
     train_files = sorted((SKL2_DIR / "train").glob("train_*.skl2"))
     with tempfile.TemporaryDirectory(prefix="skl2-w20-tr-") as td:
         tdp = pathlib.Path(td)
@@ -9531,7 +9541,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             elif len(toks) >= 10 and toks[0] == "param":
                 end_b = int(toks[9]) + int(toks[7])
                 k_pbytes[toks[1]] = max(k_pbytes.get(toks[1], 0), end_b)
-        assert len(k_threads) == 16 and len(k_pbytes) == 16, (sorted(k_threads), sorted(k_pbytes))
+        assert len(k_threads) == 32 and len(k_pbytes) == 32, (sorted(k_threads), sorted(k_pbytes))
 
         harness_c = tdp / "bridge_abi_test.c"
         harness_bin = tdp / "bridge_abi_test"
@@ -9545,7 +9555,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             'struct SparkDeviceKernel { char name[64]; };\n'
             'struct SparkDeviceQueue { int q; };\n'
             'static struct SparkDeviceLibrary g_lib = { 1 };\n'
-            'static struct SparkDeviceKernel g_kerns[32];\n'
+            'static struct SparkDeviceKernel g_kerns[64];\n'
             'static uint32_t g_kern_n = 0u;\n'
             'SparkStatus SparkDeviceLibraryLoad(SparkDeviceLibrary **lib, const char *path, const char *owner) {\n'
             '    (void)owner; if (!lib || !path || !path[0]) return SPARK_STATUS_INVALID_ARGUMENT;\n'
@@ -9553,7 +9563,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             '}\n'
             'SparkStatus SparkDeviceLibraryUnload(SparkDeviceLibrary *lib) { assert(lib == &g_lib); return SPARK_STATUS_OK; }\n'
             'SparkStatus SparkDeviceKernelCreate(SparkDeviceKernel **k, SparkDeviceLibrary *lib, const char *name) {\n'
-            '    assert(lib == &g_lib && g_kern_n < 32u);\n'
+            '    assert(lib == &g_lib && g_kern_n < 64u);\n'
             '    snprintf(g_kerns[g_kern_n].name, sizeof(g_kerns[g_kern_n].name), "%s", name);\n'
             '    *k = &g_kerns[g_kern_n++]; return SPARK_STATUS_OK;\n'
             '}\n'
@@ -9598,6 +9608,31 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             '    SparkDeviceAddress peers[2] = { 0x1000u, 0x2000u };\n'
             '    assert(Skl2TrainLaunchDeterministicAllreduceF32(&br, &q, peers, 2u, 0x3000u, 512u) == SPARK_STATUS_OK);\n'
             '    assert(Skl2TrainLaunchDeterministicReduceScatterF32(&br, &q, peers, 2u, 1u, 0x3000u, 256u) == SPARK_STATUS_OK);\n'
+            '    Skl2EmbedKtokEngramArgs ek = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 16u, 512u, 255u, 4095u, 0.5f, 0.25f };\n'
+            '    assert(Skl2TrainLaunchEmbedKtokEngramFwd(&br, &q, &ek) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchEmbedKtokEngramBwd(&br, &q, &ek) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchGradNormSqF32(&br, &q, 0x1000u, 0x2000u, 2048u) == SPARK_STATUS_OK);\n'
+            '    Skl2AdamwBf16ShadowArgs abf = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 2048u, 1e-4f, 0.9f, 0.95f, 1.1f, 1.05f, 1e-8f, 0.01f, 1.0f };\n'
+            '    assert(Skl2TrainLaunchAdamwBf16Shadow(&br, &q, &abf) == SPARK_STATUS_OK);\n'
+            '    Skl2GqaSpectreeArgs gs = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 0x7000u, 0x8000u, 0x9000u, 0xA000u, 0xB000u, 2u, 16u, 24u, 8u, 2u, 2u, 8u, 1u, 0.125f };\n'
+            '    assert(Skl2TrainLaunchGqaSpectreeFwd(&br, &q, &gs) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchGqaSpectreeBwdDq(&br, &q, &gs) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchGqaSpectreeBwdDkv(&br, &q, &gs) == SPARK_STATUS_OK);\n'
+            '    Skl2GqaSpectreeArgs gs_bad = gs; gs_bad.tree_mask = 0u;\n'
+            '    assert(Skl2TrainLaunchGqaSpectreeFwd(&br, &q, &gs_bad) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(Skl2TrainLaunchBf16PackPad64(&br, &q, 0x1000u, 0x2000u, 32u, 96u, 64u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchF32TransPad64Bf16(&br, &q, 0x1000u, 0x2000u, 96u, 32u, 64u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchBf16TransPad64(&br, &q, 0x1000u, 0x2000u, 96u, 32u, 64u) == SPARK_STATUS_OK);\n'
+            '    Skl2QmmaBf16GemmArgs qm = { 0x1000u, 0x2000u, 0x3000u, 64u, 64u, 128u, 1.0f, 0.0f };\n'
+            '    assert(Skl2TrainLaunchQmmaNtBf16F32(&br, &q, &qm) == SPARK_STATUS_OK);\n'
+            '    Skl2QmmaBf16GemmArgs qm_bad = qm; qm_bad.k_pad64 = 96u;\n'
+            '    assert(Skl2TrainLaunchQmmaNtBf16F32(&br, &q, &qm_bad) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Skl2GraftGemmArgs gf = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 32u, 64u, 128u, 5u, 0u, 8.0f, 1.0f, 0.0f };\n'
+            '    assert(Skl2TrainLaunchGraftGemmFp8NtFwd(&br, &q, &gf) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchGraftGemmInt4NtFwd(&br, &q, &gf) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchArPackF32ToBf16Sys(&br, &q, 0x1000u, 0x2000u, 1000u, 1024u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchArAccumBf16Sys(&br, &q, 0x1000u, 0x2000u, 128u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchArUnpackBf16SysToF32(&br, &q, 0x1000u, 0x2000u, 1000u, 0.25f) == SPARK_STATUS_OK);\n'
             '    Skl2TrainBridgeClose(&br);\n'
             '    return 0;\n'
             '}\n',
@@ -9611,7 +9646,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             "-o", str(harness_bin),
         ], cwd=str(ROOT), check=True)
         out_tr = subprocess.run([str(harness_bin)], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.strip().splitlines()
-        assert len(out_tr) == 16, out_tr
+        assert len(out_tr) == 32, out_tr
         seen_tr = set()
         for line in out_tr:
             kn, bx, gx, gy, gz, cbytes = line.split()
@@ -9621,7 +9656,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             assert int(gx) > 0 and int(gy) > 0 and int(gz) > 0, line
             if kn == "mxfp8_transpose_quant_k128":
                 assert (int(gx), int(gy)) == (3, 2), f"transpose grid must map cols->x (3), rows->y (2): {line}"
-        assert len(seen_tr) == 16, seen_tr
+        assert len(seen_tr) == 32, seen_tr
 
 
 def test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions():

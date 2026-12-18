@@ -698,6 +698,7 @@ def main():
     checked += _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
     checked += _test_wave43_idx_unroll_skinny_r16_sparse_union_and_norm_rope()
     checked += _test_wave44_qstream_d41_mla_48warp_conv_split_and_24warp_gdn32()
+    checked += _test_centralized_kllm_train_enhancements()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -6597,6 +6598,243 @@ def _test_wave44_qstream_d41_mla_48warp_conv_split_and_24warp_gdn32():
 
     print("  PASS wave44 48w conv_split/swish_f32 (83 rows) + 24w gdn_chunk_32 (64 rows) + Q-streamed g5n/hy4/draft_k31 + 24w/16w d41_attend_{tree,qt1,qt2} paged CPU-exec")
     return 15
+
+
+def _test_centralized_kllm_train_enhancements():
+    _, tfns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/train/train_elem_bwd.skl2", ["embed_ktok_engram_fwd", "embed_ktok_engram_bwd"]),
+        ("skl2/train/train_optim.skl2", ["grad_norm_sq_f32", "adamw_step_bf16_shadow"]),
+        ("skl2/train/train_attn_bwd.skl2", ["gqa_spectree_fwd", "gqa_spectree_bwd_dq", "gqa_spectree_bwd_dkv"]),
+        ("skl2/train/train_gemm_bwd.skl2", [
+            "bf16_pack_pad64", "f32_trans_pack_pad64_bf16", "bf16_trans_pad64",
+            "qmma_nt_bf16_f32", "graft_gemm_fp8_e4m3_nt_fwd", "graft_gemm_int4_group_nt_fwd",
+        ]),
+        ("skl2/train/train_collective.skl2", ["ar_pack_f32_to_bf16_sys", "ar_accum_bf16_sys", "ar_unpack_bf16_sys_to_f32"]),
+    ])
+    rng = random.Random(20261218)
+    eps_fd = 1e-4
+
+    # 1. embed_ktok_engram_fwd + embed_ktok_engram_bwd vs central finite differences.
+    nr, dm, kh_mask, e_mask = 3, 8, 3, 7
+    k_sc, e_sc = 0.5, 0.25
+    toks = [1, 3, 1]
+    meta = [5, 2, 7, 11, 0, 3, 1, 6, 5, 1, 2, 11]
+    wtok = [rng.uniform(-1.0, 1.0) for _ in range(5 * dm)]
+    wktok = [rng.uniform(-1.0, 1.0) for _ in range(12 * dm)]
+    weng = [rng.uniform(-1.0, 1.0) for _ in range(8 * dm)]
+    dx_em = [rng.uniform(-0.8, 0.8) for _ in range(nr * dm)]
+    tok_b, tok_p = make_u32_buf(toks)
+    met_b, met_p = make_u32_buf(meta)
+    wt_b, wt_p = make_f32_buf(wtok)
+    wk_b, wk_p = make_f32_buf(wktok)
+    we_b, we_p = make_f32_buf(weng)
+    ox_b, ox_p = make_f32_buf([0.0] * (nr * dm))
+    dx_b, dx_p = make_f32_buf(dx_em)
+    dwt_b, dwt_p = make_f32_buf([0.0] * len(wtok))
+    dwk_b, dwk_p = make_f32_buf([0.0] * len(wktok))
+    dwe_b, dwe_p = make_f32_buf([0.0] * len(weng))
+    tfns["embed_ktok_engram_fwd"](nr, 1, 1, 0, tok_p, met_p, wt_p, wk_p, we_p, ox_p, nr, dm, kh_mask, e_mask, k_sc, e_sc)
+    tfns["embed_ktok_engram_bwd"](nr, 1, 1, 0, tok_p, met_p, dx_p, dwt_p, dwk_p, dwe_p, nr, dm, kh_mask, e_mask, k_sc, e_sc)
+
+    def _emb_row(wt_v, wk_v, we_v, r):
+        half = kh_mask + 1
+        b1 = meta[4 * r] & kh_mask
+        b2 = half + (meta[4 * r + 1] & kh_mask)
+        bf = (half << 1) + (meta[4 * r + 2] & kh_mask)
+        beh = meta[4 * r + 3] & e_mask
+        return [
+            wt_v[toks[r] * dm + c]
+            + k_sc * (wk_v[b1 * dm + c] + wk_v[b2 * dm + c] + wk_v[bf * dm + c])
+            + e_sc * we_v[beh * dm + c]
+            for c in range(dm)
+        ]
+
+    exp_ox = [v for r in range(nr) for v in _emb_row(wtok, wktok, weng, r)]
+    assert_close("embed_ktok_engram_fwd", list(ox_b), exp_ox, atol=1e-6, rtol=1e-6)
+
+    def _emb_obj(wt_v, wk_v, we_v):
+        return sum(v * dx_em[i] for i, v in enumerate(x for r in range(nr) for x in _emb_row(wt_v, wk_v, we_v, r)))
+
+    fd_wt = [(_emb_obj(wtok[:i] + [wtok[i] + eps_fd] + wtok[i + 1:], wktok, weng) - _emb_obj(wtok[:i] + [wtok[i] - eps_fd] + wtok[i + 1:], wktok, weng)) / (2 * eps_fd) for i in range(len(wtok))]
+    fd_wk = [(_emb_obj(wtok, wktok[:i] + [wktok[i] + eps_fd] + wktok[i + 1:], weng) - _emb_obj(wtok, wktok[:i] + [wktok[i] - eps_fd] + wktok[i + 1:], weng)) / (2 * eps_fd) for i in range(len(wktok))]
+    fd_we = [(_emb_obj(wtok, wktok, weng[:i] + [weng[i] + eps_fd] + weng[i + 1:]) - _emb_obj(wtok, wktok, weng[:i] + [weng[i] - eps_fd] + weng[i + 1:])) / (2 * eps_fd) for i in range(len(weng))]
+    assert_close("embed_ktok_engram_bwd_dwt", list(dwt_b), fd_wt, atol=1e-4, rtol=1e-4)
+    assert_close("embed_ktok_engram_bwd_dwk", list(dwk_b), fd_wk, atol=1e-4, rtol=1e-4)
+    assert_close("embed_ktok_engram_bwd_dwe", list(dwe_b), fd_we, atol=1e-4, rtol=1e-4)
+
+    # 2. grad_norm_sq_f32 (2 blocks + odd tail) & adamw_step_bf16_shadow (vectorized + tail + zero-grad + BF16 shadow).
+    gn_n = 1031
+    gn_vals = [rng.uniform(-0.7, 0.7) for _ in range(gn_n)]
+    gn_b, gn_p = make_f32_buf(gn_vals)
+    gsq_b, gsq_p = make_f32_buf([0.0])
+    tfns["grad_norm_sq_f32"]((gn_n + 1023) >> 10, 1, 1, 0, gn_p, gsq_p, gn_n)
+    assert_close("grad_norm_sq_f32", [gsq_b[0]], [sum(v * v for v in gn_vals)], atol=1e-3, rtol=1e-4)
+
+    aw_n = 39
+    aw_w0 = [rng.uniform(-1.5, 1.5) for _ in range(aw_n)]
+    aw_g0 = [rng.uniform(-0.5, 0.5) for _ in range(aw_n)]
+    aw_m0 = [rng.uniform(-0.1, 0.1) for _ in range(aw_n)]
+    aw_v0 = [rng.uniform(0.01, 0.2) for _ in range(aw_n)]
+    lr, b1, b2, bc1i, bc2i, aeps, wd, gsc = 1e-2, 0.9, 0.95, 10.0, 20.0, 1e-8, 0.1, 0.5
+    wb, wp = make_f32_buf(aw_w0); gb, gp = make_f32_buf(aw_g0)
+    mb, mp = make_f32_buf(aw_m0); vb, vp = make_f32_buf(aw_v0)
+    sh_b, sh_p = make_bf16_buf([0.0] * (aw_n + 1))
+    tfns["adamw_step_bf16_shadow"](1, 1, 1, 0, wp, gp, mp, vp, sh_p, aw_n, lr, b1, b2, bc1i, bc2i, aeps, wd, gsc)
+    exp_aw = []
+    for i in range(aw_n):
+        gi = aw_g0[i] * gsc
+        mn = b1 * aw_m0[i] + (1.0 - b1) * gi
+        vn = b2 * aw_v0[i] + (1.0 - b2) * gi * gi
+        exp_aw.append(aw_w0[i] * (1.0 - lr * wd) - lr * (mn * bc1i) / (math.sqrt(vn * bc2i) + aeps))
+    assert_close("adamw_bf16_master", list(wb), exp_aw, atol=1e-5, rtol=1e-5)
+    assert list(gb) == [0.0] * aw_n
+    assert_close("adamw_bf16_shadow", read_bf16_buf(sh_b)[:aw_n], [bf16_u16_to_f32(f32_to_bf16_u16(v)) for v in exp_aw], atol=1e-6, rtol=1e-6)
+
+    # 3. gqa_spectree_fwd + gqa_spectree_bwd_dq + gqa_spectree_bwd_dkv (mode=1 64-bit SpecTree DAG, batch=2, GQA 4/2).
+    bsz, ql, kvl, nh, nkvh, gsh, plen, hd = 2, 4, 6, 4, 2, 1, 2, 64
+    asc = 1.0 / math.sqrt(hd)
+    # SpecTree on suffix [2..5]: node 0->[bit0], node 1->[bit0,bit1], node 2->[bit0,bit2] (branch!), node 3->[bit0,bit2,bit3].
+    tmasks = [0b0001, 0, 0b0011, 0, 0b0101, 0, 0b1101, 0]
+    sq_v = [rng.uniform(-0.5, 0.5) for _ in range(bsz * ql * nh * hd)]
+    sk_v = [rng.uniform(-0.5, 0.5) for _ in range(bsz * kvl * nkvh * hd)]
+    sv_v = [rng.uniform(-0.5, 0.5) for _ in range(bsz * kvl * nkvh * hd)]
+    sdo_v = [rng.uniform(-0.5, 0.5) for _ in range(bsz * ql * nh * hd)]
+    sq_b, sq_p = make_f32_buf(sq_v); sk_b, sk_p = make_f32_buf(sk_v); sv_b, sv_p = make_f32_buf(sv_v)
+    sdo_b, sdo_p = make_f32_buf(sdo_v); tm_b, tm_p = make_u32_buf(tmasks)
+    so_b, so_p = make_f32_buf([0.0] * len(sq_v))
+    slse_b, slse_p = make_f32_buf([0.0] * (bsz * ql * nh))
+    sdd_b, sdd_p = make_f32_buf([0.0] * (bsz * ql * nh))
+    sdq_b, sdq_p = make_f32_buf([0.0] * len(sq_v))
+    sdk_b, sdk_p = make_f32_buf([0.0] * len(sk_v))
+    sdv_b, sdv_p = make_f32_buf([0.0] * len(sv_v))
+    tfns["gqa_spectree_fwd"](1, nh, bsz, 0, sq_p, sk_p, sv_p, tm_p, so_p, slse_p, ql, kvl, nh, nkvh, gsh, plen, 1, asc)
+    tfns["gqa_spectree_bwd_dq"](1, nh, bsz, 0, sq_p, sk_p, sv_p, tm_p, so_p, slse_p, sdo_p, sdq_p, sdd_p, ql, kvl, nh, nkvh, gsh, plen, 1, asc)
+    tfns["gqa_spectree_bwd_dkv"](1, nkvh, bsz, 0, sq_p, sk_p, sv_p, sdo_p, slse_p, sdd_p, tm_p, sdk_p, sdv_p, ql, kvl, nh, nkvh, gsh, plen, 1, asc)
+
+    def _st_allowed(tq, tk):
+        return tk < plen or (((tmasks[2 * tq] >> (tk - plen)) & 1) != 0)
+
+    def _st_obj(qv, kv, vv):
+        tot = 0.0
+        for b in range(bsz):
+            for tq in range(ql):
+                ks = [tk for tk in range(kvl) if _st_allowed(tq, tk)]
+                for h in range(nh):
+                    kvh = h >> gsh
+                    qbase = ((b * ql + tq) * nh + h) * hd
+                    scs = [sum(qv[qbase + d] * kv[((b * kvl + tk) * nkvh + kvh) * hd + d] for d in range(hd)) * asc for tk in ks]
+                    mx = max(scs)
+                    ex = [math.exp(s - mx) for s in scs]
+                    sm = sum(ex)
+                    for d in range(hd):
+                        od = sum(ex[idx] * vv[((b * kvl + tk) * nkvh + kvh) * hd + d] for idx, tk in enumerate(ks)) / sm
+                        tot += od * sdo_v[qbase + d]
+        return tot
+
+    for ic in (0, 79, 257, 513, len(sq_v) - 1):
+        fd = (_st_obj(sq_v[:ic] + [sq_v[ic] + eps_fd] + sq_v[ic + 1:], sk_v, sv_v) - _st_obj(sq_v[:ic] + [sq_v[ic] - eps_fd] + sq_v[ic + 1:], sk_v, sv_v)) / (2 * eps_fd)
+        assert abs(sdq_b[ic] - fd) < 3e-4, (ic, sdq_b[ic], fd)
+    for ic in (0, 65, 193, 411, len(sk_v) - 1):
+        fdk = (_st_obj(sq_v, sk_v[:ic] + [sk_v[ic] + eps_fd] + sk_v[ic + 1:], sv_v) - _st_obj(sq_v, sk_v[:ic] + [sk_v[ic] - eps_fd] + sk_v[ic + 1:], sv_v)) / (2 * eps_fd)
+        fdv = (_st_obj(sq_v, sk_v, sv_v[:ic] + [sv_v[ic] + eps_fd] + sv_v[ic + 1:]) - _st_obj(sq_v, sk_v, sv_v[:ic] + [sv_v[ic] - eps_fd] + sv_v[ic + 1:])) / (2 * eps_fd)
+        assert abs(sdk_b[ic] - fdk) < 3e-4 and abs(sdv_b[ic] - fdv) < 3e-4, (ic, sdk_b[ic], fdk, sdv_b[ic], fdv)
+
+    # 4. bf16_pack_pad64 + f32_trans_pack_pad64_bf16 + bf16_trans_pad64 + qmma_nt_bf16_f32 (HMMA16816 2-stage pipeline).
+    qm, qn, qk_raw, qk_pad = 19, 21, 70, 128
+    qa_f = [0.25 * ((r * 3 + k) % 7 - 3) for r in range(qm) for k in range(qk_raw)]
+    qb_t_f = [0.25 * ((k * 5 + n) % 5 - 2) for k in range(qk_raw) for n in range(qn)]
+    qa_fb, qa_fp = make_f32_buf(qa_f)
+    qbt_fb, qbt_fp = make_f32_buf(qb_t_f)
+    qbt_bfb, qbt_bfp = make_bf16_buf(qb_t_f)
+    ap_b, ap_p = make_u32_buf([0xDEADBEEF] * (qm * (qk_pad >> 1)))
+    bp1_b, bp1_p = make_u32_buf([0xDEADBEEF] * (qn * (qk_pad >> 1)))
+    bp2_b, bp2_p = make_u32_buf([0xDEADBEEF] * (qn * (qk_pad >> 1)))
+    tfns["bf16_pack_pad64"](1, qm, 1, 0, qa_fp, ap_p, qm, qk_raw, qk_pad >> 1)
+    tfns["f32_trans_pack_pad64_bf16"](1, 4, 1, 0, qbt_fp, bp1_p, qk_raw, qn, qk_pad >> 1)
+    tfns["bf16_trans_pad64"](1, 4, 1, 0, qbt_bfp, bp2_p, qk_raw, qn, qk_pad >> 1)
+    assert list(bp1_b) == list(bp2_b)
+    qc_init = [0.5 * ((i % 9) - 4) for i in range(qm * qn)]
+    qc_b, qc_p = make_f32_buf(qc_init)
+    tfns["qmma_nt_bf16_f32"](1, 1, 1, 0, ap_p, bp1_p, qc_p, qm, qn, qk_pad, 1.25, 0.5)
+    exp_qc = [
+        1.25 * sum(qa_f[r * qk_raw + k] * qb_t_f[k * qn + n] for k in range(qk_raw)) + 0.5 * qc_init[r * qn + n]
+        for r in range(qm) for n in range(qn)
+    ]
+    assert_close("qmma_nt_bf16_f32", list(qc_b), exp_qc, atol=1e-5, rtol=1e-5)
+
+    # 5. graft_gemm_fp8_e4m3_nt_fwd (tail K=38, BF16 X) & graft_gemm_int4_group_nt_fwd (signed INT4, K=40).
+    gm, gn, gk8 = 7, 19, 38
+    gx_vals = [0.5 * ((r + k) % 5 - 2) for r in range(gm) for k in range(gk8)]
+    gx_bfb, gx_bfp = make_bf16_buf(gx_vals)
+    kw8 = (gk8 + 3) >> 2
+    kb8 = (gk8 + 15) >> 4
+    gw8_words = []
+    gw8_f = [[0.0] * gk8 for _ in range(gn)]
+    for col in range(gn):
+        for w_i in range(kw8):
+            word = 0
+            for b_i in range(4):
+                kk = w_i * 4 + b_i
+                val = 0.5 * (((col + kk) % 5) - 2) if kk < gk8 else 1.5
+                code = f32_to_e4m3_u8(val)
+                word |= code << (8 * b_i)
+                if kk < gk8:
+                    gw8_f[col][kk] = e4m3_u8_to_f32(code)
+            gw8_words.append(word)
+    gsc8 = [0.25 + 0.25 * ((col + blk) & 3) for col in range(gn) for blk in range(kb8)]
+    gw8_b, gw8_p = make_u32_buf(gw8_words)
+    gsc8_b, gsc8_p = make_f32_buf(gsc8)
+    gy8_b, gy8_p = make_f32_buf([2.0] * (gm * gn))
+    tfns["graft_gemm_fp8_e4m3_nt_fwd"](2, 1, 1, 0, gx_bfp, gw8_p, gsc8_p, gy8_p, gm, gn, gk8, 4, 1, 1.5, -0.5)
+    exp_gy8 = [
+        1.5 * sum(gx_vals[r * gk8 + k] * gw8_f[c][k] * gsc8[c * kb8 + (k >> 4)] for k in range(gk8)) - 1.0
+        for r in range(gm) for c in range(gn)
+    ]
+    assert_close("graft_gemm_fp8_e4m3_nt_fwd", list(gy8_b), exp_gy8, atol=1e-5, rtol=1e-5)
+
+    gk4 = 40
+    kw4, kg4 = (gk4 + 7) >> 3, (gk4 + 31) >> 5
+    gx4 = [0.25 * ((r * 2 + k) % 7 - 3) for r in range(gm) for k in range(gk4)]
+    gw4_words = []
+    gw4_sint = [[0] * gk4 for _ in range(gn)]
+    for col in range(gn):
+        for w_i in range(kw4):
+            word = 0
+            for j in range(8):
+                kk = w_i * 8 + j
+                sv = ((col * 3 + kk) % 15) - 7
+                gw4_sint[col][kk] = sv
+                word |= (sv & 0xF) << (4 * j)
+            gw4_words.append(word)
+    gsc4 = [0.125 * (1 + ((col + grp) & 3)) for col in range(gn) for grp in range(kg4)]
+    gx4_b, gx4_p = make_f32_buf(gx4)
+    gw4_b, gw4_p = make_u32_buf(gw4_words)
+    gsc4_b, gsc4_p = make_f32_buf(gsc4)
+    gy4_b, gy4_p = make_f32_buf([4.0] * (gm * gn))
+    tfns["graft_gemm_int4_group_nt_fwd"](2, 1, 1, 0, gx4_p, gw4_p, gsc4_p, gy4_p, gm, gn, gk4, 1, 0.0, 0.5, 0.25)
+    exp_gy4 = [
+        0.5 * sum(gx4[r * gk4 + k] * gw4_sint[c][k] * gsc4[c * kg4 + (k >> 5)] for k in range(gk4)) + 1.0
+        for r in range(gm) for c in range(gn)
+    ]
+    assert_close("graft_gemm_int4_group_nt_fwd", list(gy4_b), exp_gy4, atol=1e-5, rtol=1e-5)
+
+    # 6. ar_pack_f32_to_bf16_sys -> ar_accum_bf16_sys -> ar_unpack_bf16_sys_to_f32 (odd n_elem=37, pad_elem=40).
+    ar_n, ar_pad = 37, 40
+    r0_f = [0.25 * ((i % 11) - 5) for i in range(ar_n)]
+    r1_f = [0.5 * ((i % 7) - 3) for i in range(ar_n)]
+    r0_fb, r0_fp = make_f32_buf(r0_f); r1_fb, r1_fp = make_f32_buf(r1_f)
+    b0_b, b0_p = make_bf16_buf([-99.0] * ar_pad); b1_b, b1_p = make_bf16_buf([-88.0] * ar_pad)
+    out_ar_b, out_ar_p = make_f32_buf([-77.0] * (ar_n + 3))
+    tfns["ar_pack_f32_to_bf16_sys"](1, 1, 1, 0, r0_fp, b0_p, ar_n, ar_pad)
+    tfns["ar_pack_f32_to_bf16_sys"](1, 1, 1, 0, r1_fp, b1_p, ar_n, ar_pad)
+    assert read_bf16_buf(b0_b)[ar_n:] == [0.0] * (ar_pad - ar_n)
+    tfns["ar_accum_bf16_sys"](1, 1, 1, 0, b0_p, b1_p, ar_pad >> 3)
+    tfns["ar_unpack_bf16_sys_to_f32"](1, 1, 1, 0, b0_p, out_ar_p, ar_n, 0.5)
+    assert_close("ar_bf16_sys_ring", list(out_ar_b)[:ar_n], [0.5 * (r0_f[i] + r1_f[i]) for i in range(ar_n)], atol=1e-6, rtol=1e-6)
+    assert list(out_ar_b)[ar_n:] == [-77.0] * 3
+
+    print("  PASS centralized kLLM skl2/train enhancements (embed kTOK/Engram, grad_norm_sq, AdamW BF16 shadow, SpecTree GQA fwd/bwd, BF16 QMMA + FP8/INT4 graft GEMMs, sys BF16 AllReduce) CPU-exec")
+    return 16
 
 
 if __name__ == "__main__":
