@@ -36,3 +36,63 @@ macro det_rank_order_sum_f32(peer_srcs, elem_idx, deg, out_sum) {
     }
     preexit();
 }
+
+@pdl @concept(train_collective) kernel[256, 48] ar_pack_f32_to_bf16_sys(
+    global f32* src_f32, global u16* dst_bf16, u32 n_elem, u32 pad_elem) {
+    acqbulk();
+    reg u32 n_quads = (pad_elem + 3) >> 2;
+    reg u32 stride = grid_x() * 256;
+    for (reg u32 q = ctaid_x() * 256 + tid_x(); q < n_quads; q += stride) {
+        reg u32 base = q << 2; reg f32 fv[4];
+        unroll (k = 0..4) { fv[k] = 0.0f; }
+        if (base + 4 <= n_elem && (src_f32[0] & 15) == 0) {
+            reg u32x4 v = ldg128_stream(ptr_add(src_f32, q, 16));
+            unroll (k = 0..4) { fv[k] = u32_as_f32(v[k]); }
+        } else {
+            unroll (k = 0..4) {
+                if (base + k < n_elem) { fv[k] = u32_as_f32(ldg32_stream(ptr_add(src_f32, base + k, 4))); }
+            }
+        }
+        stg64_sys(ptr_add(dst_bf16, q, 8), pack_u32x2(pack_bf16x2(fv[0], fv[1]), pack_bf16x2(fv[2], fv[3])));
+    }
+    membar_sys();
+    preexit();
+}
+
+@pdl @concept(train_collective) kernel[256, 48] ar_accum_bf16_sys(
+    global u32* acc_bf16x2, global u32* peer_bf16x2, u32 n_octs) {
+    acqbulk();
+    reg u32 stride = grid_x() * 256;
+    for (reg u32 i = ctaid_x() * 256 + tid_x(); i < n_octs; i += stride) {
+        reg u64 pa = ptr_add(acc_bf16x2, i, 16); reg u64 pb = ptr_add(peer_bf16x2, i, 16);
+        reg u32x4 a = ldg128_sys(pa); reg u32x4 b = ldg128_sys(pb);
+        reg u32 r[4];
+        unroll (k = 0..4) { r[k] = pack_bf16x2(bf16_lo(a[k]) + bf16_lo(b[k]), bf16_hi(a[k]) + bf16_hi(b[k])); }
+        stg128_sys(pa, pack_u32x4(r[0], r[1], r[2], r[3]));
+    }
+    membar_sys();
+    preexit();
+}
+
+@pdl @concept(train_collective) kernel[256, 48] ar_unpack_bf16_sys_to_f32(
+    global u16* src_bf16, global f32* dst_f32, u32 n_elem, f32 scale) {
+    acqbulk();
+    reg u32 n_quads = (n_elem + 3) >> 2;
+    reg u32 stride = grid_x() * 256;
+    for (reg u32 q = ctaid_x() * 256 + tid_x(); q < n_quads; q += stride) {
+        reg u32 base = q << 2;
+        reg u32 p0 = ldg32_sys(ptr_add(src_bf16, q << 1, 4));
+        reg u32 p1 = ldg32_sys(ptr_add(src_bf16, (q << 1) + 1, 4));
+        reg f32 fv[4];
+        fv[0] = bf16_lo(p0) * scale; fv[1] = bf16_hi(p0) * scale;
+        fv[2] = bf16_lo(p1) * scale; fv[3] = bf16_hi(p1) * scale;
+        if (base + 4 <= n_elem && (dst_f32[0] & 15) == 0) {
+            stg128(ptr_add(dst_f32, q, 16), pack_u32x4(f32_as_u32(fv[0]), f32_as_u32(fv[1]), f32_as_u32(fv[2]), f32_as_u32(fv[3])));
+        } else {
+            unroll (k = 0..4) {
+                if (base + k < n_elem) { stg32(ptr_add(dst_f32, base + k, 4), f32_as_u32(fv[k])); }
+            }
+        }
+    }
+    preexit();
+}

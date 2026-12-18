@@ -1,0 +1,2 @@
++460
+Reconcile CEILING headroom after #2877: inference (166439) + skl2 (34092) + tools (41834) = 242365 vs CEILING 241905; skl2_train grows to 1773 (still within SKL2_TRAIN_CEILING 1800).
