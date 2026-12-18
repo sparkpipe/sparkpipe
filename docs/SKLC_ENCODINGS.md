@@ -260,7 +260,7 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
 ## 5. Encoding & Scheduler Timing Provenance (`sm_121a` / `sm_120a`)
 
 ### 5.1 Encoding Provenance
-Every 128-bit instruction encoding in `skl2/compiler_c/sklc_isa_sm121.c` and ELF metadata record in `skl2/compiler_c/sklc_elf.c` was derived from NVIDIA CUDA 13.0 (`nvcc` / `ptxas` V13.0.88) `sm_121a` and `sm_120a` reference kernels, validated in `tests/test_skl2c.py` and `tests/test_skl2_cpu_exec.py` across all 1,535 inference kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`) and 16 `kLLM 0.1` training kernels (`skl2/train/*.skl2`) with 0 local-memory spills (`stack_bytes == 0`). Live GB10 `nvdisasm` + `nvrm` execution qualification of the newly added `skl2c-1.3` training/TMA/mbarrier/FP-atomic/FP4-pack opcodes is tracked in `TECHDEBT.md`.
+Every 128-bit instruction encoding in `skl2/compiler_c/sklc_isa_sm121.c` and ELF metadata record in `skl2/compiler_c/sklc_elf.c` was derived from NVIDIA CUDA 13.0 (`nvcc` / `ptxas` V13.0.88) `sm_121a` and `sm_120a` reference kernels, validated in `tests/test_skl2c.py` and `tests/test_skl2_cpu_exec.py` across all 1,535 inference kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`) and 32 centralized `kLLM 0.1` training kernels (`skl2/train/*.skl2`) with 0 local-memory spills (`stack_bytes == 0`). Live GB10 `nvdisasm` + `nvrm` execution qualification of the newly added `skl2c-1.3` training/TMA/mbarrier/FP-atomic/FP4-pack opcodes is tracked in `TECHDEBT.md`.
 
 ### 5.2 Scheduler Fixed-Latency Timing Provenance & Hardware Cliff Verification
 `skl2/compiler_c/sklc_codegen.c` uses a two-layer synchronization model for Blackwell (`sm_121a` / `sm_120a`):
@@ -286,7 +286,7 @@ python3 tests/test_skl2c.py
 
 ## 6. Disassembly Verification (`sm_121a`)
 
-The original 1,205 inference kernels were verified on GB10 (`sm_121a`, CUDA 13.0 `cuobjdump` and `nvdisasm`) with 0 unknown/illegal opcodes; the expanded C11 compiler (`./build/skl2c`) now compiles 1,535 inference kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`) plus 16 `kLLM 0.1` training kernels (`skl2/train/*.skl2`).
+The original 1,205 inference kernels were verified on GB10 (`sm_121a`, CUDA 13.0 `cuobjdump` and `nvdisasm`) with 0 unknown/illegal opcodes; the expanded C11 compiler (`./build/skl2c`) now compiles 1,535 inference kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`) plus 32 centralized `kLLM 0.1` training kernels (`skl2/train/*.skl2`).
 
 To reproduce disassembly verification on any Blackwell host with CUDA 13.0 tools:
 

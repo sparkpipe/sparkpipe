@@ -97,3 +97,64 @@ import "train_stdlib.skl2";
     }
     preexit();
 }
+
+macro ktok_engram_buckets(ktok_meta, row, k_half_mask, e_mask, b1, b2, bf, beh) {
+    reg u32 base = row << 2;
+    reg u32 half = k_half_mask + 1;
+    b1 = ldg32_persist(ptr_add(ktok_meta, base, 4)) & k_half_mask;
+    b2 = half + (ldg32_persist(ptr_add(ktok_meta, base + 1, 4)) & k_half_mask);
+    bf = (half << 1) + (ldg32_persist(ptr_add(ktok_meta, base + 2, 4)) & k_half_mask);
+    beh = ldg32_persist(ptr_add(ktok_meta, base + 3, 4)) & e_mask;
+}
+
+@pdl @concept(train_elem) kernel[256, 48] embed_ktok_engram_fwd(
+    global u32* tok_ids, global u32* ktok_meta, global f32* w_tok, global f32* w_ktok,
+    global f32* w_engram, global f32* out_x, u32 n_rows, u32 d_model,
+    u32 k_half_mask, u32 e_mask, f32 ktok_scale, f32 engram_scale) {
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 col = ctaid_y() * 256 + tid_x();
+    if (row < n_rows && col < d_model) {
+        reg u32 tok = ldg32_persist(ptr_add(tok_ids, row, 4));
+        reg u64 c64 = u32_to_u64(col);
+        reg f32 val = u32_as_f32(ldg32_persist(ptr_add(w_tok, mul_wide_u32(tok, d_model) + c64, 4)));
+        reg u32 b1 = 0; reg u32 b2 = 0; reg u32 bf = 0; reg u32 beh = 0;
+        ktok_engram_buckets(ktok_meta, row, k_half_mask, e_mask, b1, b2, bf, beh);
+        if (ktok_scale != 0.0f) {
+            reg f32 kv = u32_as_f32(ldg32_persist(ptr_add(w_ktok, mul_wide_u32(b1, d_model) + c64, 4)))
+                + u32_as_f32(ldg32_persist(ptr_add(w_ktok, mul_wide_u32(b2, d_model) + c64, 4)))
+                + u32_as_f32(ldg32_persist(ptr_add(w_ktok, mul_wide_u32(bf, d_model) + c64, 4)));
+            val = fma(kv, ktok_scale, val);
+        }
+        if (engram_scale != 0.0f) {
+            val = fma(u32_as_f32(ldg32_persist(ptr_add(w_engram, mul_wide_u32(beh, d_model) + c64, 4))), engram_scale, val);
+        }
+        stg32(ptr_add(out_x, mul_wide_u32(row, d_model) + c64, 4), f32_as_u32(val));
+    }
+    preexit();
+}
+
+@pdl @concept(train_elem) kernel[256, 48] embed_ktok_engram_bwd(
+    global u32* tok_ids, global u32* ktok_meta, global f32* d_x, global f32* dw_tok,
+    global f32* dw_ktok, global f32* dw_engram, u32 n_rows, u32 d_model,
+    u32 k_half_mask, u32 e_mask, f32 ktok_scale, f32 engram_scale) {
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 col = ctaid_y() * 256 + tid_x();
+    if (row < n_rows && col < d_model) {
+        reg u64 c64 = u32_to_u64(col);
+        reg f32 g = u32_as_f32(ldg32_stream(ptr_add(d_x, mul_wide_u32(row, d_model) + c64, 4)));
+        reg u32 tok = ldg32_persist(ptr_add(tok_ids, row, 4));
+        redg_add_f32(ptr_add(dw_tok, mul_wide_u32(tok, d_model) + c64, 4), g);
+        reg u32 b1 = 0; reg u32 b2 = 0; reg u32 bf = 0; reg u32 beh = 0;
+        ktok_engram_buckets(ktok_meta, row, k_half_mask, e_mask, b1, b2, bf, beh);
+        if (ktok_scale != 0.0f) {
+            reg f32 gk = g * ktok_scale;
+            redg_add_f32(ptr_add(dw_ktok, mul_wide_u32(b1, d_model) + c64, 4), gk);
+            redg_add_f32(ptr_add(dw_ktok, mul_wide_u32(b2, d_model) + c64, 4), gk);
+            redg_add_f32(ptr_add(dw_ktok, mul_wide_u32(bf, d_model) + c64, 4), gk);
+        }
+        if (engram_scale != 0.0f) {
+            redg_add_f32(ptr_add(dw_engram, mul_wide_u32(beh, d_model) + c64, 4), g * engram_scale);
+        }
+    }
+    preexit();
+}

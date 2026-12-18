@@ -59,3 +59,78 @@ macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
     else if (repack_mode == 2) { adamw_repack_mxfp4_warp(w_new, live_codes, live_scales, blk, lane); }
     preexit();
 }
+
+@pdl @concept(train_optim) kernel[256, 32] grad_norm_sq_f32(
+    global f32* grad_f32, global f32* out_sq_f32, u32 numel) {
+    shared f32 s_red[8];
+    acqbulk();
+    reg u32 q = ctaid_x() * 256 + tid_x(); reg u32 base = q << 2;
+    reg f32 gsq = 0.0f;
+    if (base + 4 <= numel && (grad_f32[0] & 15) == 0) {
+        reg u32x4 gv = ldg128_stream(ptr_add(grad_f32, q, 16));
+        reg f32 g0 = u32_as_f32(gv[0]); reg f32 g1 = u32_as_f32(gv[1]);
+        reg f32 g2 = u32_as_f32(gv[2]); reg f32 g3 = u32_as_f32(gv[3]);
+        gsq = fma(g0, g0, fma(g1, g1, fma(g2, g2, g3 * g3)));
+    } else {
+        for (reg u32 k = 0; k < 4; k += 1) {
+            if (base + k < numel) {
+                reg f32 gk = u32_as_f32(ldg32_stream(ptr_add(grad_f32, base + k, 4)));
+                gsq = fma(gk, gk, gsq);
+            }
+        }
+    }
+    reg f32 bsum = 0.0f;
+    block_reduce_sum_exact(gsq, s_red, warp_id(), lane_id(), bsum);
+    if (tid_x() == 0) { redg_add_f32(out_sq_f32, bsum); }
+    preexit();
+}
+
+macro adamw_one_elem(w_in, g_in, m_in, v_in, lr, beta1, beta2, bc1_inv, bc2_inv, eps, wd, g_sc, w_out, m_out, v_out) {
+    reg f32 g = g_in * g_sc;
+    m_out = fma(beta1, m_in, (1.0f - beta1) * g);
+    v_out = fma(beta2, v_in, (1.0f - beta2) * (g * g));
+    reg f32 sv = 0.0f; sqrt_train_f32(v_out * bc2_inv, sv);
+    reg f32 inv_d = 0.0f; rcp_nr2_f32(sv + eps, inv_d);
+    w_out = fma(w_in, 1.0f - lr * wd, -(lr * (m_out * bc1_inv) * inv_d));
+}
+
+@pdl @concept(train_optim) kernel[256, 72] adamw_step_bf16_shadow(
+    global f32* master_w, global f32* grad_f32, global f32* exp_avg, global f32* exp_avg_sq,
+    global u32* live_bf16x2, u32 numel, f32 lr, f32 beta1, f32 beta2,
+    f32 bc1_inv, f32 bc2_inv, f32 eps, f32 weight_decay, f32 grad_scale) {
+    acqbulk();
+    reg u32 q = ctaid_x() * 256 + tid_x(); reg u32 base = q << 2;
+    if (base >= numel) { preexit(); return; }
+    reg u32 has_bf16 = ((live_bf16x2[0] | live_bf16x2[1]) != 0) ? 1 : 0;
+    if (base + 4 <= numel && ((master_w[0] | grad_f32[0] | exp_avg[0] | exp_avg_sq[0]) & 15) == 0) {
+        reg u64 pp = ptr_add(master_w, q, 16); reg u64 gp = ptr_add(grad_f32, q, 16);
+        reg u64 mp = ptr_add(exp_avg, q, 16); reg u64 vp = ptr_add(exp_avg_sq, q, 16);
+        reg u32x4 wv = ldg128_stream(pp); reg u32x4 gv = ldg128_stream(gp);
+        reg u32x4 mv = ldg128_stream(mp); reg u32x4 vv = ldg128_stream(vp);
+        reg f32 w0 = 0.0f; reg f32 m0 = 0.0f; reg f32 v0 = 0.0f;
+        reg f32 w1 = 0.0f; reg f32 m1 = 0.0f; reg f32 v1 = 0.0f;
+        reg f32 w2 = 0.0f; reg f32 m2 = 0.0f; reg f32 v2 = 0.0f;
+        reg f32 w3 = 0.0f; reg f32 m3 = 0.0f; reg f32 v3 = 0.0f;
+        adamw_one_elem(u32_as_f32(wv[0]), u32_as_f32(gv[0]), u32_as_f32(mv[0]), u32_as_f32(vv[0]), lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale, w0, m0, v0);
+        adamw_one_elem(u32_as_f32(wv[1]), u32_as_f32(gv[1]), u32_as_f32(mv[1]), u32_as_f32(vv[1]), lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale, w1, m1, v1);
+        adamw_one_elem(u32_as_f32(wv[2]), u32_as_f32(gv[2]), u32_as_f32(mv[2]), u32_as_f32(vv[2]), lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale, w2, m2, v2);
+        adamw_one_elem(u32_as_f32(wv[3]), u32_as_f32(gv[3]), u32_as_f32(mv[3]), u32_as_f32(vv[3]), lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale, w3, m3, v3);
+        stg128(mp, pack_u32x4(f32_as_u32(m0), f32_as_u32(m1), f32_as_u32(m2), f32_as_u32(m3)));
+        stg128(vp, pack_u32x4(f32_as_u32(v0), f32_as_u32(v1), f32_as_u32(v2), f32_as_u32(v3)));
+        stg128(gp, pack_u32x4(0, 0, 0, 0));
+        stg128(pp, pack_u32x4(f32_as_u32(w0), f32_as_u32(w1), f32_as_u32(w2), f32_as_u32(w3)));
+        if (has_bf16 != 0) { stg64(ptr_add(live_bf16x2, q, 8), pack_u32x2(pack_bf16x2(w0, w1), pack_bf16x2(w2, w3))); }
+    } else {
+        reg u32 k_lim = ((numel - base) < 4) ? (numel - base) : 4;
+        for (reg u32 k = 0; k < k_lim; k += 1) {
+            reg u32 idx = base + k;
+            reg u64 pp = ptr_add(master_w, idx, 4); reg u64 gp = ptr_add(grad_f32, idx, 4);
+            reg u64 mp = ptr_add(exp_avg, idx, 4); reg u64 vp = ptr_add(exp_avg_sq, idx, 4);
+            reg f32 wo = 0.0f; reg f32 mo = 0.0f; reg f32 vo = 0.0f;
+            adamw_one_elem(u32_as_f32(ldg32_stream(pp)), u32_as_f32(ldg32_stream(gp)), u32_as_f32(ldg32_stream(mp)), u32_as_f32(ldg32_stream(vp)), lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale, wo, mo, vo);
+            stg32(mp, f32_as_u32(mo)); stg32(vp, f32_as_u32(vo)); stg32(gp, 0); stg32(pp, f32_as_u32(wo));
+            if (has_bf16 != 0) { stg16(ptr_add(live_bf16x2, idx, 2), f32_to_bf16(wo)); }
+        }
+    }
+    preexit();
+}

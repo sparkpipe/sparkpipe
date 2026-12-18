@@ -1,3 +1,4 @@
+import "../stdlib/mma.skl2";
 import "train_stdlib.skl2";
 
 @pdl @concept(train_gemm) kernel[256, 64] mxfp8_transpose_quant_k128(
@@ -135,3 +136,187 @@ macro qmma_emit_16x8_f32(USE_REDG, out_ptr, r0, r_lim, k0, k_dim, lane, acc) {
     qmma_emit_16x8_f32(1, dw_e, n0, n_dim, k0, k_dim, lane, acc);
     preexit();
 }
+
+macro train_store_ab_one(c_ptr, row, col, ld_c, max_r, max_c, val, alpha, beta) {
+    if (row < max_r && col < max_c) {
+        reg u64 p = ptr_add(c_ptr, mul_wide_u32(row, ld_c) + u32_to_u64(col), 4);
+        reg f32 res = val * alpha;
+        if (beta != 0.0f) { res = fma(u32_as_f32(ldg32_stream(p)), beta, res); }
+        stg32(p, f32_as_u32(res));
+    }
+}
+
+macro train_store_ab_pair(c_ptr, row, c0, ld_c, max_r, max_c, v0, v1, alpha, beta) {
+    if (row < max_r) {
+        reg u64 p = ptr_add(c_ptr, mul_wide_u32(row, ld_c) + u32_to_u64(c0), 4);
+        if ((p[0] & 7) == 0 && (c0 + 1) < max_c) {
+            reg f32 r0 = v0 * alpha; reg f32 r1 = v1 * alpha;
+            if (beta != 0.0f) {
+                reg u32x2 old = ldg64_stream(p);
+                r0 = fma(u32_as_f32(old[0]), beta, r0); r1 = fma(u32_as_f32(old[1]), beta, r1);
+            }
+            stg64(p, pack_u32x2(f32_as_u32(r0), f32_as_u32(r1)));
+        } else {
+            train_store_ab_one(c_ptr, row, c0, ld_c, max_r, max_c, v0, alpha, beta);
+            train_store_ab_one(c_ptr, row, c0 + 1, ld_c, max_r, max_c, v1, alpha, beta);
+        }
+    }
+}
+
+@pdl @concept(train_gemm) kernel[128, 48] bf16_pack_pad64(
+    global f32* src_f32, global u32* dst_bf16x2, u32 rows, u32 k_dim, u32 k_pad_pairs) {
+    acqbulk();
+    reg u32 col4 = (ctaid_x() * 128 + tid_x()) << 2;
+    if (col4 < (k_pad_pairs << 1)) {
+        for (reg u32 r = ctaid_y(); r < rows; r += grid_y()) {
+            reg f32 f0 = 0.0f; reg f32 f1 = 0.0f; reg f32 f2 = 0.0f; reg f32 f3 = 0.0f;
+            reg u64 sp = ptr_add(src_f32, mul_wide_u32(r, k_dim) + u32_to_u64(col4), 4);
+            if (col4 + 4 <= k_dim && (sp[0] & 15) == 0) {
+                reg u32x4 v = ldg128_stream(sp);
+                f0 = u32_as_f32(v[0]); f1 = u32_as_f32(v[1]); f2 = u32_as_f32(v[2]); f3 = u32_as_f32(v[3]);
+            } else {
+                if (col4 < k_dim) { f0 = u32_as_f32(ldg32_stream(sp)); }
+                if (col4 + 1 < k_dim) { f1 = u32_as_f32(ldg32_stream(ptr_add(sp, 1, 4))); }
+                if (col4 + 2 < k_dim) { f2 = u32_as_f32(ldg32_stream(ptr_add(sp, 2, 4))); }
+                if (col4 + 3 < k_dim) { f3 = u32_as_f32(ldg32_stream(ptr_add(sp, 3, 4))); }
+            }
+            reg u64 dp = ptr_add(dst_bf16x2, mul_wide_u32(r, k_pad_pairs) + u32_to_u64(col4 >> 1), 4);
+            stg64(dp, pack_u32x2(pack_bf16x2(f0, f1), pack_bf16x2(f2, f3)));
+        }
+    }
+    preexit();
+}
+
+@pdl @concept(train_gemm) template kernel[256, 48] bf16_trans_pad64_tpl<IS_BF16>(
+    global u32* src_ptr, global u32* dst_bf16x2, u32 src_rows_k, u32 src_cols_r, u32 k_pad_pairs) {
+    shared u32 s_tile[1056];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 tx = tid & 31; reg u32 ty = tid >> 5;
+    reg u32 bc = ctaid_x() << 5; reg u32 bk = ctaid_y() << 5;
+    if (bc < src_cols_r && (bk >> 1) < k_pad_pairs) {
+        unroll (q = 0..4) {
+            reg u32 rk = ty + (q << 3); reg u32 v = 0;
+            if (bk + rk < src_rows_k && bc + tx < src_cols_r) {
+                reg u64 idx = mul_wide_u32(bk + rk, src_cols_r) + u32_to_u64(bc + tx);
+                if constexpr (IS_BF16 == 1) { v = ldg16_stream(ptr_add(src_ptr, idx, 2)); }
+                else { v = f32_to_bf16(u32_as_f32(ldg32_stream(ptr_add(src_ptr, idx, 4)))); }
+            }
+            sts32(s_tile, rk * 33 + tx, v);
+        }
+        barrier();
+        reg u32 kw = tid & 15; reg u32 rg = tid >> 4;
+        unroll (h = 0..2) {
+            reg u32 r = rg + (h << 4);
+            if (bc + r < src_cols_r && (bk >> 1) + kw < k_pad_pairs) {
+                reg u32 v0 = lds32(s_tile, (kw << 1) * 33 + r);
+                reg u32 v1 = lds32(s_tile, ((kw << 1) + 1) * 33 + r);
+                reg u64 dp = ptr_add(dst_bf16x2, mul_wide_u32(bc + r, k_pad_pairs) + u32_to_u64((bk >> 1) + kw), 4);
+                stg32(dp, (v0 & 0xFFFF) | (v1 << 16));
+            }
+        }
+    }
+    preexit();
+}
+instantiate bf16_trans_pad64_tpl<0> as f32_trans_pack_pad64_bf16;
+instantiate bf16_trans_pad64_tpl<1> as bf16_trans_pad64;
+
+@pdl @concept(train_gemm) kernel[128, 128] qmma_nt_bf16_f32(
+    global u32* a_bf16, global u32* b_bf16, global f32* c_f32,
+    u32 m_dim, u32 n_dim, u32 k_pad64, f32 alpha, f32 beta) {
+    shared u32 smem[8192];
+    acqbulk();
+    reg u32 row0 = ctaid_x() << 6; reg u32 col0 = ctaid_y() << 6;
+    if (row0 >= m_dim || col0 >= n_dim || (k_pad64 & 63) != 0 || k_pad64 == 0) { preexit(); return; }
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 wm_r0 = (wid >> 1) << 5; reg u32 wn_n0 = (wid & 1) << 5;
+    reg f32x4 acc_g[8]; reg f32x4 acc_u[1];
+    acc_u[0] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    unroll (z = 0..8) { acc_g[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    qmma_setup_and_run(2, 0, 64, 64, 128, 2, 0, smem, a_bf16, b_bf16, row0, col0, m_dim, k_pad64, n_dim, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
+    reg u32 gid = lane >> 2; reg u32 tg = lane & 3;
+    unroll (i = 0..2) {
+        unroll (j = 0..4) {
+            reg u32 r0 = row0 + wm_r0 + (i << 4) + gid;
+            reg u32 c0 = col0 + wn_n0 + (j << 3) + (tg << 1);
+            reg f32x4 dv = acc_g[(i << 2) + j];
+            train_store_ab_pair(c_f32, r0, c0, n_dim, m_dim, n_dim, dv[0], dv[1], alpha, beta);
+            train_store_ab_pair(c_f32, r0 + 8, c0, n_dim, m_dim, n_dim, dv[2], dv[3], alpha, beta);
+        }
+    }
+    preexit();
+}
+
+macro graft_load_x_tile32(x_ptr, s_a, bm, kt, m_dim, k_dim, x_is_bf16, tid) {
+    reg u32 kc = tid & 31; reg u32 rb = tid >> 5;
+    unroll (step = 0..4) {
+        reg u32 rl = rb + (step << 3); reg f32 xv = 0.0f;
+        if (bm + rl < m_dim && kt + kc < k_dim) {
+            reg u64 idx = mul_wide_u32(bm + rl, k_dim) + u32_to_u64(kt + kc);
+            if (x_is_bf16 == 0) { xv = u32_as_f32(ldg32_stream(ptr_add(x_ptr, idx, 4))); }
+            else { xv = bf16_to_f32(ldg16_stream(ptr_add(x_ptr, idx, 2))); }
+        }
+        sts32(s_a, rl * 33 + kc, xv);
+    }
+    barrier();
+}
+
+macro graft_fp8_tile(w_ptr, scale_ptr, s_a, col, k_words, k_blocks, block_shift, k_dim, kt, p_lim, ra0, acc0, acc1) {
+    for (reg u32 p = 0; p < p_lim; p += 1) {
+        reg u32 kk = p << 2; reg u32 kb = kt + kk;
+        reg u32 pk = ldg32_persist(ptr_add(w_ptr, mul_wide_u32(col, k_words) + u32_to_u64(kb >> 2), 4));
+        if (kb + 4 > k_dim) { pk = pk & ((1 << ((k_dim - kb) << 3)) - 1); }
+        reg f32 sb = u32_as_f32(ldg32_persist(ptr_add(scale_ptr, mul_wide_u32(col, k_blocks) + u32_to_u64(kb >> block_shift), 4)));
+        reg f32x4 dq = cvt_e4m3x4_f32x4(pk); reg u32 r0 = ra0 * 33 + kk;
+        acc0 = fma(lds32(s_a, r0), dq[0] * sb, fma(lds32(s_a, r0 + 1), dq[1] * sb, fma(lds32(s_a, r0 + 2), dq[2] * sb, fma(lds32(s_a, r0 + 3), dq[3] * sb, acc0))));
+        acc1 = fma(lds32(s_a, r0 + 33), dq[0] * sb, fma(lds32(s_a, r0 + 34), dq[1] * sb, fma(lds32(s_a, r0 + 35), dq[2] * sb, fma(lds32(s_a, r0 + 36), dq[3] * sb, acc1))));
+    }
+}
+
+macro graft_int4_tile(w_ptr, scale_ptr, s_a, col, k_words, k_groups, kt, p_lim, xor_m, eff_zp, ra0, acc0, acc1) {
+    reg f32 sb = 0.0f;
+    if (p_lim > 0) { sb = u32_as_f32(ldg32_persist(ptr_add(scale_ptr, mul_wide_u32(col, k_groups) + u32_to_u64(kt >> 5), 4))); }
+    for (reg u32 p = 0; p < p_lim; p += 1) {
+        reg u32 kk = p << 3; reg u32 kb = kt + kk;
+        reg u32 pk = ldg32_persist(ptr_add(w_ptr, mul_wide_u32(col, k_words) + u32_to_u64(kb >> 3), 4));
+        reg u32 r0 = ra0 * 33 + kk;
+        unroll (j = 0..8) {
+            reg f32 wv = (u32_to_f32(((pk >> (j << 2)) & 15) ^ xor_m) - eff_zp) * sb;
+            acc0 = fma(lds32(s_a, r0 + j), wv, acc0);
+            acc1 = fma(lds32(s_a, r0 + 33 + j), wv, acc1);
+        }
+    }
+}
+
+@pdl @concept(train_gemm) template kernel[256, 64] graft_gemm_nt_tpl<IS_INT4>(
+    global u32* x_ptr, global u32* w_ptr, global f32* scale_ptr, global f32* y_ptr,
+    u32 m_dim, u32 n_dim, u32 k_dim,
+    if (IS_INT4 == 0) u32 block_shift,
+    if (IS_INT4 == 0) u32 x_is_bf16,
+    if (IS_INT4 == 1) u32 is_signed,
+    if (IS_INT4 == 1) f32 zero_point,
+    f32 alpha, f32 beta) {
+    shared f32 s_a[1056];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 ra0 = (tid >> 4) << 1;
+    reg u32 bm = ctaid_y() << 5; reg u32 col = (ctaid_x() << 4) + (tid & 15);
+    if (bm >= m_dim || (ctaid_x() << 4) >= n_dim) { preexit(); return; }
+    reg f32 acc0 = 0.0f; reg f32 acc1 = 0.0f;
+    for (reg u32 kt = 0; kt < k_dim; kt += 32) {
+        reg u32 k_tile = ((k_dim - kt) < 32) ? (k_dim - kt) : 32;
+        if constexpr (IS_INT4 == 0) {
+            graft_load_x_tile32(x_ptr, s_a, bm, kt, m_dim, k_dim, x_is_bf16, tid);
+            reg u32 p_lim = (col < n_dim) ? ((k_tile + 3) >> 2) : 0;
+            graft_fp8_tile(w_ptr, scale_ptr, s_a, col, (k_dim + 3) >> 2, (k_dim + ((1 << block_shift) - 1)) >> block_shift, block_shift, k_dim, kt, p_lim, ra0, acc0, acc1);
+        } else {
+            graft_load_x_tile32(x_ptr, s_a, bm, kt, m_dim, k_dim, 0, tid);
+            reg u32 p_lim = (col < n_dim) ? ((k_tile + 7) >> 3) : 0;
+            graft_int4_tile(w_ptr, scale_ptr, s_a, col, (k_dim + 7) >> 3, (k_dim + 31) >> 5, kt, p_lim, (is_signed != 0) ? 8 : 0, (is_signed != 0) ? 8.0f : zero_point, ra0, acc0, acc1);
+        }
+        barrier();
+    }
+    train_store_ab_one(y_ptr, bm + ra0, col, n_dim, m_dim, n_dim, acc0, alpha, beta);
+    train_store_ab_one(y_ptr, bm + ra0 + 1, col, n_dim, m_dim, n_dim, acc1, alpha, beta);
+    preexit();
+}
+instantiate graft_gemm_nt_tpl<0> as graft_gemm_fp8_e4m3_nt_fwd;
+instantiate graft_gemm_nt_tpl<1> as graft_gemm_int4_group_nt_fwd;
