@@ -1782,11 +1782,14 @@ CEILING = 381715
 # Wave 44 promotes 12 MLA/d41 attention kernels to 24/16 SM121 warps via Q-streaming,
 # all 6 causal/GDN/KDA conv split kernels to 48 warps/SM (<=40 regs), and
 # qwen_gdn_scalar_chunk_128_128_32_pdl to 24 warps/SM (<=80 regs) (-87 skl2).
+# Toss Payments v2 Billing (MID bill_sinde77x4): tools/sparkpipe_pay.py (+173) adds
+# TOSS_BILLING_CLIENT_KEY/SECRET_KEY/TEST_VERIFY config, mode-0600 billing.json storage,
+# /v1/billing/authorizations/issue + /v1/billing/{billingKey} charge, and card CRUD routes.
 CEILING = 235602
 INFERENCE_CEILING = 161308
 SKL2_CEILING = 32828
 SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 41466
+TOOLS_CEILING = 41639
 
 
 ROOT = Path(__file__).resolve().parent.parent

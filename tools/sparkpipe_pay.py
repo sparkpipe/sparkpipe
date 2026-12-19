@@ -76,6 +76,7 @@ EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s.]{2,}$")
 CODE = re.compile(r"^\d{6}$")
 ORDER_PATH = re.compile(r"^/order/(SP[A-Z2-7]{16})$")
 TOSS_PATH = re.compile(r"^/toss/(success|fail)/(SP[A-Z2-7]{16})$")
+TOSS_BILLING_PATH = re.compile(r"^/toss/billing/(success|fail)/(SP[A-Z2-7]{16}|register)$")
 FLEET_PATH = re.compile(r"^/market/fleets/([A-Za-z0-9_-]{1,32})/(holders|install)$")
 SITE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}){0,7}")
 BRN = re.compile(r"^\d{3}-\d{2}-\d{5}$")
@@ -404,6 +405,13 @@ class Config:
         if (self.toss_client or self.toss_secret) and not (self.toss_client.startswith(mode) and self.toss_secret.startswith(mode)):
             raise ValueError(f"TOSS_CLIENT_KEY and TOSS_SECRET_KEY must both be Toss Payments {mode[:-1]} keys " + ("in the sandbox" if self.sandbox else "outside the sandbox"))
         self.toss = bool(self.toss_client and self.toss_secret)
+        self.toss_billing_client = env.get("TOSS_BILLING_CLIENT_KEY", "").strip()
+        self.toss_billing_secret = env.get("TOSS_BILLING_SECRET_KEY", "").strip()
+        self.toss_billing_test = self.sandbox or env.get("TOSS_BILLING_TEST_VERIFY") == "1"
+        bmode = "test_" if self.toss_billing_test else "live_"
+        if (self.toss_billing_client or self.toss_billing_secret) and not (self.toss_billing_client.startswith(bmode + "ck_") and self.toss_billing_secret.startswith(bmode + "sk_")):
+            raise ValueError(f"TOSS_BILLING_CLIENT_KEY and TOSS_BILLING_SECRET_KEY must both be Toss Payments billing {bmode[:-1]} keys")
+        self.toss_billing = bool(self.toss_billing_client and self.toss_billing_secret)
         self.pool_upstream = env.get("SPARKPIPE_POOL_UPSTREAM", "").rstrip("/")
         self.pool_key = read_secret(env.get("SPARKPIPE_POOL_KEY_FILE")).decode()
         self.internal_key = read_secret(env.get("SPARKPIPE_INTERNAL_KEY_FILE")).decode()
@@ -515,8 +523,8 @@ class Declined(Exception):
         self.status = status
 
 
-def toss_call(cfg, method, path, body=None, idempotency=None):
-    token = base64.b64encode((cfg.toss_secret + ":").encode()).decode()
+def toss_call(cfg, method, path, body=None, idempotency=None, secret=None):
+    token = base64.b64encode(((secret or cfg.toss_secret) + ":").encode()).decode()
     headers = {"Authorization": "Basic " + token, "Content-Type": "application/json"}
     if idempotency:
         headers["Idempotency-Key"] = idempotency
@@ -534,8 +542,8 @@ def toss_call(cfg, method, path, body=None, idempotency=None):
         raise Declined(str(found.get("code") or "HTTP_" + str(error.code))[:100], str(found.get("message") or "")[:300], error.code) from None
 
 
-def toss_payment(cfg, key):
-    return toss_call(cfg, "GET", "/v1/payments/" + urllib.parse.quote(key, safe=""))
+def toss_payment(cfg, key, secret=None):
+    return toss_call(cfg, "GET", "/v1/payments/" + urllib.parse.quote(key, safe=""), secret=secret)
 
 
 def send_mail(cfg, to, subject, text):
@@ -1341,6 +1349,7 @@ class App:
         self.notices = Journal(cfg.path("notices"), NOTICE_DAYS)
         self.hooks = Records(cfg.path("webhooks.json"))
         self.sessions = Records(cfg.path("sessions.json"))
+        self.billing = Records(cfg.path("billing.json"))
         self.guard = Guard()
         self.notifier = Notifier(self)
         self.uptime = Uptime(self)
@@ -1994,7 +2003,7 @@ class App:
         with self.book.lock:
             record = self.book.accounts[account]
             mine = [o for o in reversed(list(self.book.orders.values())) if o["account"] == account] if role == "owner" else []
-            return {
+            found = {
                 "email": self.own_email(account, member),
                 "company": record["company"],
                 "member": member,
@@ -2005,6 +2014,9 @@ class App:
                 "locked": market.text_hc(self.book.market.locked(account)),
                 "orders": [self.shown(o) for o in mine[:50]],
             }
+            if role == "owner" and self.cfg.toss_billing:
+                found["billingCard"] = self.billing_view(account)
+            return found
 
     def credit_terms(self, pricing, body, currency, rate=None):
         offer = pricing["hc"]
@@ -2272,12 +2284,51 @@ class App:
         ]))
         return data
 
+    def toss_secret(self, order=None):
+        return self.cfg.toss_billing_secret if (order and order.get("billing")) or not self.cfg.toss_secret else self.cfg.toss_secret
+
+    def customer_key(self, account):
+        return "sp_" + account
+
+    def billing_view(self, account):
+        saved = self.billing.get(account)
+        if not saved or bool(saved.get("test")) != self.cfg.toss_billing_test:
+            return None
+        return {"company": saved.get("cardCompany") or "", "number": saved.get("cardNumber") or "", "cardType": saved.get("cardType") or "", "savedAt": saved.get("savedAt") or "", "test": bool(saved.get("test"))}
+
     def toss_config(self):
-        return {"enabled": self.cfg.toss, "clientKey": self.cfg.toss_client or None, "variantKey": self.cfg.toss_variant, "test": self.cfg.sandbox}
+        found = {"enabled": self.cfg.toss or self.cfg.toss_billing, "clientKey": self.cfg.toss_client or None, "variantKey": self.cfg.toss_variant, "test": self.cfg.sandbox or (self.cfg.toss_billing and not self.cfg.toss and self.cfg.toss_billing_test)}
+        if self.cfg.toss_billing:
+            found.update(billing=True, billingClientKey=self.cfg.toss_billing_client, billingTest=self.cfg.toss_billing_test)
+        return found
+
+    def toss_billing_state(self, account):
+        return {"enabled": self.cfg.toss_billing, "test": self.cfg.toss_billing_test, "card": self.billing_view(account) if self.cfg.toss_billing else None}
+
+    def toss_billing_auth(self, account):
+        if not self.cfg.toss_billing:
+            raise Refusal("Toss Payments billing is not enabled.", 503, "cards_closed")
+        record = self.book.accounts[account]
+        base = self.cfg.public + self.cfg.prefix + "/toss/billing/"
+        found = {"clientKey": self.cfg.toss_billing_client, "test": self.cfg.toss_billing_test, "customerKey": self.customer_key(account), "customerName": record["company"][:100], "successUrl": base + "success/register", "failUrl": base + "fail/register"}
+        if len(record["email"]) <= 100:
+            found["customerEmail"] = record["email"]
+        return found
+
+    def toss_billing_delete(self, account):
+        dropped = self.billing.drop(account)
+        if dropped:
+            self.audit(account, account, "billing.removed", {})
+        return {"removed": bool(dropped)}
 
     def toss_order(self, body, account, ip, agent):
-        if not self.cfg.toss:
+        if not (self.cfg.toss or self.cfg.toss_billing):
             raise Refusal("Card and bank payments are not open yet. Pay in USDC or USDT, or write to hyor@sparkpipe.ai.", 503, "cards_closed")
+        billing = self.cfg.toss_billing and (body.get("mode") == "billing" or not self.cfg.toss)
+        use_saved = bool(billing and body.get("useSavedCard"))
+        saved = self.billing.get(account) if use_saved else None
+        if use_saved and (not saved or bool(saved.get("test")) != self.cfg.toss_billing_test):
+            raise Refusal("No saved card on file. Register a card to continue.", 404, "no_card")
         brn = optional_text(body.get("brn"), 20)
         if brn and not BRN.match(brn):
             raise Refusal("Give the Korean business registration number as 123-45-67890, or leave it empty.")
@@ -2286,9 +2337,112 @@ class App:
             record = self.book.accounts[account]
             quote = self.priced(pricing, body, account, KRW, ip, agent)
             quote.update(order=new_id("SP"), account=account, email=record["email"], company=record["company"], processor="toss", brn=brn, expires=market.stamp(now + timedelta(seconds=TOSS_SECONDS)))
+            if billing:
+                quote["billing"] = True
             self.book.append("order", dict(quote, ip=ip, agent=agent))
-        log(f"order {quote['order']}: Toss Payments for {quote['total']} KRW")
+        log(f"order {quote['order']}: Toss Payments{' billing' if billing else ''} for {quote['total']} KRW")
+        if use_saved:
+            self.toss_billing_charge(quote["order"], saved)
+            return {"order": quote["order"], "processor": "toss", "mode": "billing", "charged": True, "state": self.book.orders[quote["order"]]["state"]}
+        if billing:
+            return {"order": quote["order"], "processor": "toss", "mode": "billing", "toss": self.toss_billing_request(quote)}
         return {"order": quote["order"], "processor": "toss", "toss": self.toss_request(quote)}
+
+    def toss_billing_request(self, quote):
+        base = self.cfg.public + self.cfg.prefix + "/toss/billing/"
+        found = {
+            "mode": "billing", "clientKey": self.cfg.toss_billing_client, "test": self.cfg.toss_billing_test, "customerKey": self.customer_key(quote["account"]),
+            "orderId": quote["order"], "orderName": f"SparkPipe hour-credits, {quote['hc']} HC"[:100], "amount": int(quote["total"]), "currency": KRW,
+            "customerName": quote["company"][:100], "successUrl": base + "success/" + quote["order"], "failUrl": base + "fail/" + quote["order"],
+        }
+        if len(quote["email"]) <= 100:
+            found["customerEmail"] = quote["email"]
+        return found
+
+    def toss_billing_save(self, account, issued):
+        card = issued.get("card") or {}
+        record = {
+            "billingKey": str(issued["billingKey"]), "customerKey": self.customer_key(account),
+            "cardCompany": str(issued.get("cardCompany") or card.get("issuerCode") or "")[:60],
+            "cardNumber": str(issued.get("cardNumber") or card.get("number") or "")[:40],
+            "cardType": str(card.get("cardType") or "")[:30],
+            "savedAt": market.stamp(clock()), "test": self.cfg.toss_billing_test,
+        }
+        self.billing.put(account, record)
+        self.audit(account, account, "billing.saved", {"company": record["cardCompany"], "number": record["cardNumber"]})
+        return record
+
+    def toss_billing_charge(self, order_id, card):
+        with self.book.lock:
+            order = self.book.orders.get(order_id)
+            if not order or order["issued"] or order["state"] != "created":
+                return
+        payload = {"customerKey": card["customerKey"], "amount": int(order["total"]), "orderId": order_id, "orderName": f"SparkPipe hour-credits, {order['hc']} HC"[:100], "customerName": order["company"][:100]}
+        if len(order["email"]) <= 100:
+            payload["customerEmail"] = order["email"]
+        try:
+            remote = toss_call(self.cfg, "POST", "/v1/billing/" + urllib.parse.quote(card["billingKey"], safe=""), payload, "billing-" + order_id, secret=self.cfg.toss_billing_secret)
+        except Declined as error:
+            log(f"order {order_id}: billing charge refused: {error.code}")
+            with self.book.lock:
+                cur = self.book.orders[order_id]
+                if cur["state"] == "created" and not cur["issued"]:
+                    self.book.append("toss_state", {"order": order_id, "state": "failed", "reason": error.code})
+            return
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            log(f"order {order_id}: billing charge: {error}")
+            return
+        key = str(remote.get("paymentKey") or "")
+        if not TOSS_KEY.match(key):
+            return
+        with self.book.lock:
+            cur = self.book.orders[order_id]
+            if not cur.get("payment_key"):
+                self.book.append("toss_payment", {"order": order_id, "paymentKey": key})
+        self.toss_apply(order_id, remote)
+
+    def toss_billing_success(self, target, query, headers):
+        auth_key, ckey = query.get("authKey", [""])[0], query.get("customerKey", [""])[0]
+        reg_back = f"{self.cfg.public}/account.html?{'sandbox&' if self.cfg.sandbox else ''}billing="
+        if target == "register":
+            actor = self.actor(headers)
+            if not (self.cfg.toss_billing and actor and actor[2] == "owner" and TOSS_KEY.match(auth_key) and ckey == self.customer_key(actor[0])):
+                return reg_back + "failed"
+            try:
+                issued = toss_call(self.cfg, "POST", "/v1/billing/authorizations/issue", {"authKey": auth_key, "customerKey": ckey}, secret=self.cfg.toss_billing_secret)
+            except (Declined, urllib.error.URLError, OSError, ValueError) as error:
+                log(f"billing register {actor[0]}: {error}")
+                return reg_back + "failed"
+            if not isinstance(issued, dict) or not issued.get("billingKey"):
+                return reg_back + "failed"
+            self.toss_billing_save(actor[0], issued)
+            return reg_back + "saved"
+        with self.book.lock:
+            order = self.book.orders.get(target)
+            if not (self.cfg.toss_billing and order and order.get("processor") == "toss" and order.get("billing") and not order["issued"] and order["state"] == "created" and not order.get("payment_key") and TOSS_KEY.match(auth_key) and ckey == self.customer_key(order["account"])):
+                return self.back(target)
+        try:
+            issued = toss_call(self.cfg, "POST", "/v1/billing/authorizations/issue", {"authKey": auth_key, "customerKey": ckey}, secret=self.cfg.toss_billing_secret)
+        except Declined as error:
+            log(f"order {target}: billing issue refused: {error.code}")
+            with self.book.lock:
+                cur = self.book.orders[target]
+                if cur["state"] == "created" and not cur["issued"]:
+                    self.book.append("toss_state", {"order": target, "state": "failed", "reason": error.code})
+            return self.back(target)
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            log(f"order {target}: billing issue: {error}")
+            return self.back(target)
+        if not isinstance(issued, dict) or not issued.get("billingKey"):
+            return self.back(target)
+        card = self.toss_billing_save(order["account"], issued)
+        self.toss_billing_charge(target, card)
+        return self.back(target)
+
+    def toss_billing_fail(self, target, query):
+        if target == "register":
+            return f"{self.cfg.public}/account.html?{'sandbox&' if self.cfg.sandbox else ''}billing=failed"
+        return self.toss_fail(target, query)
 
     def toss_request(self, quote):
         base = self.cfg.public + self.cfg.prefix + "/toss/"
@@ -2424,7 +2578,7 @@ class App:
     def toss_refuse(self, order, status):
         order_id, state = order["order"], "cancelled"
         try:
-            toss_call(self.cfg, "POST", "/v1/payments/" + urllib.parse.quote(order["payment_key"], safe="") + "/cancel", {"cancelReason": "The amount differs from the order."}, "mismatch-" + order_id)
+            toss_call(self.cfg, "POST", "/v1/payments/" + urllib.parse.quote(order["payment_key"], safe="") + "/cancel", {"cancelReason": "The amount differs from the order."}, "mismatch-" + order_id, secret=self.toss_secret(order))
         except (Declined, urllib.error.URLError, OSError, ValueError) as error:
             log(f"order {order_id}: cancelling a payment that does not match its order: {error}")
             state = "mismatch"
@@ -2437,17 +2591,18 @@ class App:
         order = self.book.orders.get(order_id)
         if not order or order.get("processor") != "toss":
             return
+        secret = self.toss_secret(order)
         if order.get("payment_key"):
-            self.toss_apply(order_id, toss_payment(self.cfg, order["payment_key"]))
+            self.toss_apply(order_id, toss_payment(self.cfg, order["payment_key"], secret=secret))
         with self.book.lock:
             if order["issued"] or order["state"] not in TOSS_OPEN or clock() < self.book.expiry(order):
                 return
         if order["state"] == "waiting":
             try:
-                remote = toss_call(self.cfg, "POST", "/v1/payments/" + urllib.parse.quote(order["payment_key"], safe="") + "/cancel", {"cancelReason": "The deposit deadline passed unpaid."}, "expire-" + order_id)
+                remote = toss_call(self.cfg, "POST", "/v1/payments/" + urllib.parse.quote(order["payment_key"], safe="") + "/cancel", {"cancelReason": "The deposit deadline passed unpaid."}, "expire-" + order_id, secret=secret)
             except Declined as error:
                 log(f"order {order_id}: cancelling the unpaid virtual account: {error}")
-                remote = toss_payment(self.cfg, order["payment_key"])
+                remote = toss_payment(self.cfg, order["payment_key"], secret=secret)
             if remote.get("status") == "DONE":
                 self.toss_apply(order_id, remote)
                 return
@@ -2467,7 +2622,7 @@ class App:
         if clause not in REFUND_CLAUSES or not reason:
             raise Refusal("Name the clause of the Customer Agreement that allows the refund (" + ", ".join(REFUND_CLAUSES) + ") and the reason.")
         currency, unit, shown = (order.get("currency", "USD"), CENT, text_money) if manual else (KRW, WON, text_won)
-        remote = None if manual else toss_payment(self.cfg, order["payment_key"])
+        remote = None if manual else toss_payment(self.cfg, order["payment_key"], secret=self.toss_secret(order))
         if remote is not None and remote.get("orderId") != order_id:
             raise Refusal(f"Toss Payments does not report {order_id} for this payment key.")
         balance = Decimal(order["received"]) - Decimal(order.get("refunded") or "0") if manual else Decimal(str(remote.get("balanceAmount") or 0))
@@ -2496,7 +2651,7 @@ class App:
                 body["cancelAmount"] = int(amount)
             if account:
                 body["refundReceiveAccount"] = account
-            after = toss_call(self.cfg, "POST", "/v1/payments/" + urllib.parse.quote(order["payment_key"], safe="") + "/cancel", body, f"refund-{order_id}-{int(balance)}")
+            after = toss_call(self.cfg, "POST", "/v1/payments/" + urllib.parse.quote(order["payment_key"], safe="") + "/cancel", body, f"refund-{order_id}-{int(balance)}", secret=self.toss_secret(order))
             rest = Decimal(str(after.get("balanceAmount")))
             if rest != balance - amount:
                 raise Refusal(f"Toss Payments left {amount_text(rest, KRW)} of this payment instead of {amount_text(balance - amount, KRW)}; check it in the console before recording anything.", 502)
@@ -2663,7 +2818,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.get(parts)
         if method == "POST" or (method == "PUT" and parts.path == "/market/auto-extend"):
             return self.post(parts.path)
+        if method == "DELETE" and parts.path == "/toss/billing":
+            return self.delete_billing()
         self.reply(404, {"error": "Not found."})
+
+    def delete_billing(self):
+        if self.cross_site():
+            return self.reply(403, {"error": "Cross-site requests are refused."})
+        try:
+            account = self.server.app.need_owner(self.headers, ("owner",), "Removing a saved card")
+            self.reply(200, self.server.app.toss_billing_delete(account))
+        except Refusal as error:
+            self.refuse(error)
 
     def get(self, parts):
         app = self.server.app
@@ -2679,6 +2845,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/market/ledger": lambda: app.ledger(app.need_role(self.headers, ("owner", "admin"), "The ledger export")),
             "/status": app.market.status_page,
             "/toss/config": app.toss_config,
+            "/toss/billing": lambda: app.toss_billing_state(app.need_owner(self.headers, ("owner",), "Saved card")),
             "/swift/config": app.swift_config,
         }
         try:
@@ -2687,6 +2854,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply_text(app.market.availability_text())
             if path in routes:
                 return self.reply(200, routes[path]())
+            match = TOSS_BILLING_PATH.match(path)
+            if match:
+                return self.redirect(app.toss_billing_success(match.group(2), query, self.headers) if match.group(1) == "success" else app.toss_billing_fail(match.group(2), query))
             match = TOSS_PATH.match(path)
             if match:
                 return self.redirect((app.toss_success if match.group(1) == "success" else app.toss_fail)(match.group(2), query))
@@ -2743,6 +2913,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, summary, cookie=token)
             if path == "/signout":
                 return self.reply(200, app.sign_out(self.headers), cookie=None if credential(self.headers).startswith(BEARER) else "")
+            if path == "/toss/billing/auth":
+                account = app.need_owner(self.headers, ("owner",), "Registering a card")
+                return self.reply(200, app.toss_billing_auth(account))
             if path == "/order":
                 account = app.need_owner(self.headers, ("owner",), "Buying HC")
                 found = app.order(body, account, self.client_ip(), self.agent())
