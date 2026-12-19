@@ -3,7 +3,7 @@
   const API = SANDBOX ? '/pay/sandbox/api' : '/pay/api';
   const call = async (path, body, method) => {
     const options = body === undefined
-      ? { cache: 'no-store', credentials: 'same-origin' }
+      ? { method: method || 'GET', cache: 'no-store', credentials: 'same-origin' }
       : { method: method || 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
     let response;
     try { response = await fetch(API + path, options); } catch (_) { throw new Error('Could not reach sparkpipe.ai. Check your connection and try again.'); }
@@ -79,8 +79,9 @@
     const why = o.state === 'timedout' ? 'The payment was not completed in time.' : o.state === 'cancelled' ? 'The payment was cancelled.' : 'Toss Payments did not complete the payment' + (o.reason && o.reason !== 'amount' ? ' (' + o.reason + ')' : '') + '.';
     return { title: 'Not paid.', text: why + ' Nothing was charged and nothing was issued.', kind: o.state === 'failed' ? 'error' : undefined, step: 0, retry: true };
   };
-  const TOSS = { config: null, widgets: null, box: null, parts: null, agreed: null, chain: Promise.resolve() };
+  const TOSS = { config: null, widgets: null, box: null, parts: null, agreed: null, mode: null, chain: Promise.resolve() };
   const tossConfig = () => TOSS.config || (TOSS.config = call('/toss/config').catch(() => ({ enabled: false })));
+  const tossIsBilling = (config) => Boolean(config && config.billing && !config.clientKey);
   let swiftConfigured = null;
   const swiftConfig = () => swiftConfigured || (swiftConfigured = call('/swift/config').catch(() => ({ enabled: false })));
   const tossSdk = () => new Promise((resolve, reject) => {
@@ -93,9 +94,60 @@
     setTimeout(() => (window.TossPayments ? resolve(window.TossPayments) : fail()), 15000);
   });
   let mounts = 0;
-  const tossMount = (methods, agreement, amount) => (TOSS.chain = TOSS.chain.catch(() => {}).then(async () => {
+  const renderBillingBox = (methods, agreement, config, savedCard) => {
+    agreement.replaceChildren();
+    const nodes = [];
+    if (config.billingTest) {
+      const badge = document.createElement('span');
+      badge.className = 'billing-badge';
+      badge.textContent = 'Test mode · Toss Payments verification';
+      nodes.push(badge);
+    }
+    if (savedCard && savedCard.number) {
+      const tiles = document.createElement('div');
+      tiles.className = 'tiles methods';
+      tiles.setAttribute('role', 'radiogroup');
+      tiles.setAttribute('aria-label', 'Billing card');
+      const cardTile = (value, title, note, checked) => {
+        const label = document.createElement('label');
+        label.className = 'tile method';
+        const b = document.createElement('b');
+        b.textContent = title;
+        const span = document.createElement('span');
+        span.textContent = note;
+        label.append(radio('billing-card', value, checked), b, span);
+        return label;
+      };
+      const label = (savedCard.company ? savedCard.company + ' · ' : '') + savedCard.number;
+      tiles.append(
+        cardTile('saved', 'Saved card', label, true),
+        cardTile('new', 'Register a new card', 'Open Toss Payments card window', false),
+      );
+      nodes.push(tiles);
+    } else {
+      const box = document.createElement('div');
+      box.className = 'billing-note';
+      const b = document.createElement('b');
+      b.textContent = 'Card · Toss Payments Billing';
+      const p = document.createElement('p');
+      p.textContent = 'Register your card once in Toss Payments\u2019 secure window to pay this order in won. Your card is saved for one-click orders and weekly billing, and can be removed anytime in your account.';
+      box.append(b, p);
+      nodes.push(box);
+    }
+    methods.replaceChildren(...nodes);
+  };
+  const tossMount = (methods, agreement, amount, savedCard) => (TOSS.chain = TOSS.chain.catch(() => {}).then(async () => {
     const config = await tossConfig();
     if (!config.enabled) throw new Error('Card and bank payments are not open yet. Pay in USDC or USDT.');
+    if (tossIsBilling(config)) {
+      TOSS.mode = 'billing';
+      TOSS.box = methods;
+      TOSS.agreed = true;
+      renderBillingBox(methods, agreement, config, savedCard);
+      tossSdk().catch(() => {});
+      return;
+    }
+    TOSS.mode = 'widget';
     const Toss = await tossSdk();
     if (!TOSS.widgets) TOSS.widgets = Toss(config.clientKey).widgets({ customerKey: Toss.ANONYMOUS });
     await TOSS.widgets.setAmount({ currency: 'KRW', value: amount });
@@ -112,13 +164,33 @@
     TOSS.parts[1].on('agreementStatusChange', (status) => { TOSS.agreed = status.agreedRequiredTerms; });
     TOSS.box = methods;
   }));
-  const tossAmount = (amount) => (TOSS.widgets ? (TOSS.chain = TOSS.chain.catch(() => {}).then(() => TOSS.widgets.setAmount({ currency: 'KRW', value: amount }))) : Promise.resolve());
+  const tossAmount = (amount) => (TOSS.widgets && TOSS.mode !== 'billing' ? (TOSS.chain = TOSS.chain.catch(() => {}).then(() => TOSS.widgets.setAmount({ currency: 'KRW', value: amount }))) : Promise.resolve());
   const tossReady = () => {
+    if (TOSS.mode === 'billing') {
+      if (!TOSS.box) throw new Error('The card payment form has not loaded yet. Wait a moment and try again.');
+      return;
+    }
     if (!TOSS.widgets || !TOSS.box) throw new Error('The card and bank payment form has not loaded yet. Wait a moment and try again.');
     if (TOSS.agreed === false) throw new Error('Accept the Toss Payments terms below the payment methods to continue.');
   };
+  const tossBillingAuth = async (request) => {
+    const Toss = await tossSdk();
+    const payment = Toss(request.clientKey).payment({ customerKey: request.customerKey });
+    const asked = { method: 'CARD', successUrl: request.successUrl, failUrl: request.failUrl, customerName: request.customerName };
+    if (request.customerEmail) asked.customerEmail = request.customerEmail;
+    try {
+      await payment.requestBillingAuth(asked);
+    } catch (error) {
+      if (request.failUrl && /\/SP[A-Z2-7]{16}$/.test(request.failUrl)) {
+        const code = error && /^[A-Z0-9_]{1,100}$/.test(error.code || '') ? error.code : 'PAY_PROCESS_CANCELED';
+        await fetch(request.failUrl + '?code=' + code, { credentials: 'same-origin', redirect: 'manual' }).catch(() => {});
+      }
+      throw error;
+    }
+  };
   const tossPay = async (request) => {
     await TOSS.chain;
+    if (request && request.mode === 'billing') return tossBillingAuth(request);
     await TOSS.widgets.setAmount({ currency: 'KRW', value: request.amount });
     const asked = { orderId: request.orderId, orderName: request.orderName, successUrl: request.successUrl, failUrl: request.failUrl, customerName: request.customerName };
     if (request.customerEmail) asked.customerEmail = request.customerEmail;
@@ -215,8 +287,9 @@
     return {
       offer: (value, on) => { offered[value].hidden = !on; if (on && !tiles.querySelector('input:checked')) offered[value].querySelector('input').checked = true; },
       choose: (value) => { const input = tiles.querySelector('input[value="' + value + '"]'); if (input) input.checked = true; onChange(value); },
+      title: (value, text) => { tiles.querySelector('input[value="' + value + '"]').parentElement.querySelector('b').textContent = text; },
       note: (value, text) => { tiles.querySelector('input[value="' + value + '"]').parentElement.querySelector('span').textContent = text; },
     };
   };
-  window.SP = { call, me, usd, krw, priced, vatOf, whole, say, COINS, STATES, METHODS, coinOf, coinName, paidWith, stateOf, tossStatus, swiftStatus, bankRows, coinPicker, methodPicker, chosen, store, codeFlow, tossConfig, swiftConfig, tossMount, tossAmount, tossReady, tossPay, sandbox: SANDBOX };
+  window.SP = { call, me, usd, krw, priced, vatOf, whole, say, COINS, STATES, METHODS, coinOf, coinName, paidWith, stateOf, tossStatus, swiftStatus, bankRows, coinPicker, methodPicker, chosen, store, codeFlow, tossConfig, swiftConfig, tossMount, tossAmount, tossReady, tossBillingAuth, tossPay, sandbox: SANDBOX };
 })();

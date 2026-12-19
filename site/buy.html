@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
 <link rel="stylesheet" href="site.css?v=91e4a0e2">
-<link rel="stylesheet" href="checkout.css?v=3">
+<link rel="stylesheet" href="checkout.css?v=4">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -110,7 +110,7 @@
           <div class="toss-box" id="toss-box" hidden>
             <div id="toss-methods"></div>
             <div id="toss-agreement"></div>
-            <label>Korean business registration number, for an electronic tax invoice (세금계산서) on a bank transfer or virtual account; optional<input id="brn" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="123-45-67890"></label>
+            <label id="brn-row">Korean business registration number, for an electronic tax invoice (세금계산서) on a bank transfer or virtual account; optional<input id="brn" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="123-45-67890"></label>
           </div>
           <div id="coin-box"><p>What will you pay with?</p><div id="coins"></div></div>
           <div id="swift-box" hidden>
@@ -186,7 +186,7 @@
 <script src="https://js.tosspayments.com/v2/standard" id="toss-sdk" async></script>
 <script src="pricing.js?v=3"></script>
 <script src="prices.js?v=4"></script>
-<script src="checkout.js?v=4"></script>
+<script src="checkout.js?v=6"></script>
 <script>
 (() => {
   const P = window.SP_PRICING, SP = window.SP, H = P.hc, B = P.bookings;
@@ -199,7 +199,7 @@
   ];
   const saved = SP.store.get('sparkpipe-cart') || {};
   const asked = Math.floor(Number(new URLSearchParams(location.search).get('hc')));
-  const S = { hc: asked >= H.min ? asked : saved.hc || B.weekHC, coin: saved.coin || 'USDC.ERC20', method: saved.method || 'toss', cards: false, swift: false, me: null, step: 1 };
+  const S = { hc: asked >= H.min ? asked : saved.hc || B.weekHC, coin: saved.coin || 'USDC.ERC20', method: saved.method || 'toss', cards: false, billingOnly: false, swift: false, me: null, step: 1 };
   const nice = (day) => new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const tier = (count) => H.prices.filter((t) => count >= t.from).pop() || H.prices[0];
   const currency = () => (S.method === 'toss' && S.cards ? 'KRW' : 'USD');
@@ -212,7 +212,8 @@
     return { net: n, vat, total: cur === 'KRW' ? n + vat : Math.round((n + vat) * 100) / 100 };
   };
   const keep = () => SP.store.set('sparkpipe-cart', { hc: S.hc, coin: S.coin, method: S.method });
-  const way = () => (currency() === 'KRW' ? 'by card or bank transfer' : swift() ? 'by SWIFT' : 'in ' + SP.coinOf(S.coin));
+  const useSavedCard = () => Boolean(S.billingOnly && S.me && S.me.billingCard && SP.chosen($('f-3'), 'billing-card') !== 'new');
+  const way = () => (currency() === 'KRW' ? (S.billingOnly ? (useSavedCard() ? 'with saved card' : 'by card') : 'by card or bank transfer') : swift() ? 'by SWIFT' : 'in ' + SP.coinOf(S.coin));
   const percent = (n) => Math.round(n * 1000) / 10 + '%';
   const count = (n) => n.toLocaleString('en-US') + ' HC';
 
@@ -266,13 +267,15 @@
     const toss = currency() === 'KRW', bank = swift();
     $('t-3').textContent = S.cards || S.swift ? 'Pay' : 'Pay in USDC or USDT';
     $('toss-box').hidden = !toss;
+    $('brn-row').hidden = S.billingOnly;
     $('coin-box').hidden = toss || bank;
     $('swift-box').hidden = !bank;
     $('hint-toss').hidden = !toss;
+    if (S.billingOnly) $('hint-toss').textContent = 'Pay in won with a Korean or overseas card (Visa, Mastercard, JCB) through Toss Payments Billing. Register your card once in Toss Payments\u2019 secure window; your HC is issued as soon as the charge completes, and the card slip is your VAT document. Remove or replace your saved card anytime on your account page.';
     $('hint-coin').hidden = toss || bank;
     $('hint-swift').hidden = !bank;
     renderSummary();
-    if (toss && S.step === 3) SP.tossMount($('toss-methods'), $('toss-agreement'), money('KRW').total).catch((error) => SP.say($('m-3'), error.message, 'error'));
+    if (toss && S.step === 3) SP.tossMount($('toss-methods'), $('toss-agreement'), money('KRW').total, S.me && S.me.billingCard).then(() => renderSummary()).catch((error) => SP.say($('m-3'), error.message, 'error'));
   };
 
   const go = (step) => {
@@ -364,11 +367,12 @@
       if (bank && !$('declare').checked) throw new Error('A USD bank transfer (SWIFT) is for a company with no place of business in Korea, paying from its own account outside Korea. Confirm both, or choose another way to pay.');
       if (!$('reaccept').hidden && !$('accept-again').checked) throw new Error('Accept the current Customer Agreement and Data Processing Agreement to continue.');
       const brn = $('brn').value.trim();
-      if (toss && brn && !/^\d{3}-\d{2}-\d{5}$/.test(brn)) throw new Error('Give the Korean business registration number as 123-45-67890, or leave it empty.');
+      if (toss && !S.billingOnly && brn && !/^\d{3}-\d{2}-\d{5}$/.test(brn)) throw new Error('Give the Korean business registration number as 123-45-67890, or leave it empty.');
       if (toss) SP.tossReady();
-      $('pay').textContent = toss ? 'Opening the payment…' : 'Creating your invoice…';
+      const savedCard = toss && useSavedCard();
+      $('pay').textContent = toss ? (savedCard ? 'Charging your saved card…' : 'Opening the payment…') : 'Creating your invoice…';
       const accept = $('accept-again').checked || undefined;
-      const body = toss ? { product: 'credits', hc: whole(S.hc), processor: 'toss', brn: brn || undefined, accept }
+      const body = toss ? { product: 'credits', hc: whole(S.hc), processor: 'toss', mode: S.billingOnly ? 'billing' : undefined, useSavedCard: savedCard || undefined, brn: !S.billingOnly && brn ? brn : undefined, accept }
         : bank ? { product: 'credits', hc: whole(S.hc), processor: 'swift', declare: true, accept } : { product: 'credits', hc: whole(S.hc), coin, accept };
       let placed;
       try {
@@ -382,7 +386,7 @@
         throw error;
       }
       SP.store.set('sparkpipe-cart', null);
-      if (bank) {
+      if (bank || placed.charged) {
         window.location.assign('account.html?' + (SP.sandbox ? 'sandbox&' : '') + 'order=' + encodeURIComponent(placed.order));
         return;
       }
@@ -395,12 +399,15 @@
     });
   });
 
+  $('f-3').addEventListener('change', (event) => { if (event.target.name === 'billing-card') renderSummary(); });
   S.picker = SP.methodPicker($('pay-box'), 'method', (value) => { S.method = value; keep(); renderMethod(); });
   SP.coinPicker($('coins'), 'coin', S.coin, (id) => { S.coin = id; keep(); renderSummary(); });
   Promise.all([SP.tossConfig(), SP.swiftConfig()]).then(([toss, bank]) => {
     const wanted = S.method;
     S.cards = Boolean(toss.enabled);
+    S.billingOnly = Boolean(toss.billing && !toss.clientKey);
     S.swift = Boolean(bank.enabled);
+    if (S.billingOnly) S.picker.title('toss', 'Card (Toss Payments Billing)');
     S.picker.offer('toss', S.cards);
     S.picker.offer('swift', S.swift);
     S.picker.choose(wanted === 'swift' && S.swift ? 'swift' : wanted === 'toss' && S.cards ? 'toss' : 'coin');

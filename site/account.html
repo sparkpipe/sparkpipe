@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
 <link rel="stylesheet" href="site.css?v=91e4a0e2">
-<link rel="stylesheet" href="checkout.css?v=3">
+<link rel="stylesheet" href="checkout.css?v=4">
 <style>
 .installs { display: grid; gap: 18px; }
 .install { padding-top: 18px; border-top: 1px solid var(--rule); }
@@ -118,6 +118,21 @@
 
 
 
+    <section class="card" id="billing-card" hidden>
+      <p class="label">Billing card · Toss Payments</p>
+      <h2>Saved card</h2>
+      <span class="billing-badge" id="billing-test-badge" hidden>Test mode · Toss Payments verification</span>
+      <p class="hint">Register a card with Toss Payments Billing for one-click HC purchases and weekly billing. Your card is stored by Toss Payments; we keep only the billing key and masked card number. Remove or replace it at any time.</p>
+      <div class="billing-card-row" id="billing-card-row">
+        <div class="billing-card-meta"><b id="billing-card-num">No card saved yet</b><span id="billing-card-sub">Register a card to pay by card in one click.</span></div>
+        <div class="actions">
+          <button class="btn solid" type="button" id="billing-add">Register a card</button>
+          <button class="btn" type="button" id="billing-remove" hidden>Remove card</button>
+        </div>
+      </div>
+      <p class="flash" id="m-billing" hidden></p>
+    </section>
+
     <section class="card" id="transfers" hidden>
       <p class="label">USD bank transfers (SWIFT) to make</p>
       <p class="hint">Send each amount by SWIFT from your company's own account outside Korea, with its payment reference in the payment details and charges OUR, so that the whole amount arrives. Your HC is issued once the whole amount reaches our account. VAT is 0% on these transfers.</p>
@@ -158,7 +173,7 @@
 <script src="pricing.js?v=3"></script>
 <script src="prices.js?v=4"></script>
 <script src="catalogue.js?v=1"></script>
-<script src="checkout.js?v=5"></script>
+<script src="checkout.js?v=6"></script>
 <script>
 (() => {
   const P = window.SP_PRICING, SP = window.SP, CATALOGUE = (window.SP_CATALOGUE || { items: [] }).items;
@@ -258,7 +273,40 @@
     }
   };
 
-  let installs = [], installsFor = null;
+  let installs = [], installsFor = null, billingInfo = null;
+  let billingParam = new URLSearchParams(window.location.search).get('billing');
+
+  const renderBilling = () => {
+    const show = Boolean(me && me.role === 'owner' && billingInfo && billingInfo.enabled);
+    $('billing-card').hidden = !show;
+    if (!show) return;
+    $('billing-test-badge').hidden = !billingInfo.test;
+    const card = billingInfo.card;
+    if (card && card.number) {
+      $('billing-card-num').textContent = (card.company ? card.company + ' · ' : '') + card.number;
+      $('billing-card-sub').textContent = (card.cardType ? card.cardType + ' · ' : '') + 'Saved ' + nice(card.savedAt);
+      $('billing-add').textContent = 'Replace card';
+      $('billing-remove').hidden = false;
+    } else {
+      $('billing-card-num').textContent = 'No card saved yet';
+      $('billing-card-sub').textContent = 'Register a card to pay by card in one click.';
+      $('billing-add').textContent = 'Register a card';
+      $('billing-remove').hidden = true;
+    }
+    if (billingParam === 'saved') { SP.say($('m-billing'), 'Card saved for Toss Payments billing.', 'ok'); billingParam = null; }
+    else if (billingParam === 'failed') { SP.say($('m-billing'), 'Card registration was not completed. Nothing was changed.', 'error'); billingParam = null; }
+  };
+
+  const loadBilling = async () => {
+    if (!me || me.role !== 'owner') { billingInfo = null; renderBilling(); return; }
+    try {
+      billingInfo = await SP.call('/toss/billing');
+      renderBilling();
+    } catch (_) {
+      billingInfo = null;
+      renderBilling();
+    }
+  };
   const make = (tag, text, cls) => { const node = document.createElement(tag); if (text) node.textContent = text; if (cls) node.className = cls; return node; };
   const kstTime = (text) => {
     const ms = Date.parse(text && text.length === 17 ? text.replace('Z', ':00Z') : text || '');
@@ -409,6 +457,7 @@
       return row([cell(o.order), cell(what(o)), cell(SP.priced(o.total, o.currency), 'figure'), cell(SP.paidWith(o)), cell(state), cell(action)]);
     }));
     if (installsFor !== me.member) loadInstalls();
+    loadBilling();
   };
 
   const load = async (follow) => {
@@ -444,7 +493,34 @@
   });
   $('resend').addEventListener('click', async () => { try { await flow.send(flow.email()); SP.say($('m-code'), 'A code is on its way again. Any code we sent in the last 10 minutes still works.', 'ok'); } catch (error) { SP.say($('m-code'), error.message, 'error'); } });
   $('change').addEventListener('click', () => { $('f-code').hidden = true; $('f-email').hidden = false; $('email').focus(); });
-  $('signout').addEventListener('click', async () => { await SP.call('/signout', {}).catch(() => {}); me = null; load(false); });
+  $('signout').addEventListener('click', async () => { await SP.call('/signout', {}).catch(() => {}); me = null; billingInfo = null; load(false); });
+  $('billing-add').addEventListener('click', async () => {
+    const btn = $('billing-add');
+    btn.disabled = true;
+    SP.say($('m-billing'), '');
+    try {
+      const req = await SP.call('/toss/billing/auth', {});
+      await SP.tossBillingAuth(req);
+    } catch (error) {
+      SP.say($('m-billing'), (error && error.message) || 'Toss Payments card registration did not open.', 'error');
+      btn.disabled = false;
+    }
+  });
+  $('billing-remove').addEventListener('click', async () => {
+    const btn = $('billing-remove');
+    btn.disabled = true;
+    SP.say($('m-billing'), '');
+    try {
+      await SP.call('/toss/billing', undefined, 'DELETE');
+      billingInfo = await SP.call('/toss/billing');
+      renderBilling();
+      SP.say($('m-billing'), 'Saved card removed.', 'ok');
+    } catch (error) {
+      SP.say($('m-billing'), (error && error.message) || 'Could not remove the saved card.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   load(true).catch((error) => { $('signin').hidden = false; SP.say($('m-email'), error.message, 'error'); });
 })();

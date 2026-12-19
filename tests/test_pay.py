@@ -33,6 +33,8 @@ SECRET = b"test-client-secret"
 CLIENT = "test-client-id"
 TOSS_LIVE = ("live_gck_fake_client", "live_gsk_fake_secret")
 TOSS_TEST = ("test_gck_fake_client", "test_gsk_fake_secret")
+TOSS_BILL_LIVE = ("live_ck_fake_billing_client", "live_sk_fake_billing_secret")
+TOSS_BILL_TEST = ("test_ck_fake_billing_client", "test_sk_fake_billing_secret")
 HC_LADDER = [{"from": 1, "usd": 20, "krw": 26000}, {"from": 144, "usd": 15, "krw": 19500}]
 TEST_FLEETS = [{"id": "F1", "name": "Fleet 1", "kind": "16 Sparks", "state": "serving", "rate": 1, "hourFleet": True, "storageTB": 4},
                {"id": "F3", "name": "Fleet 3", "kind": "16 Sparks", "state": "building", "rate": 1, "hourFleet": False, "storageTB": 4}]
@@ -177,6 +179,40 @@ class FakeToss(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         idem = self.headers.get("Idempotency-Key")
+        if self.path == "/v1/billing/authorizations/issue":
+            self.server.calls.append(("POST", "billing-issue", body, idem))
+            if not self.authorised():
+                return self.answer(401, {"code": "UNAUTHORIZED_KEY", "message": "key"})
+            if body.get("authKey") == "auth-decline":
+                return self.answer(400, {"code": "INVALID_BILLING_AUTH", "message": "declined"})
+            bkey = "bkey_" + body["authKey"]
+            card = getattr(self.server, "billing_card", None) or {"cardCompany": "현대", "cardNumber": "433012******1234", "card": {"cardType": "신용"}}
+            self.server.billing[bkey] = body["customerKey"]
+            return self.answer(200, dict(card, billingKey=bkey, customerKey=body["customerKey"]))
+        if self.path.startswith("/v1/billing/"):
+            bkey = urllib.parse.unquote(self.path.split("/")[3])
+            self.server.calls.append(("POST", "billing-charge:" + bkey, body, idem))
+            if not self.authorised():
+                return self.answer(401, {"code": "UNAUTHORIZED_KEY", "message": "key"})
+            if idem in self.server.done:
+                return self.answer(*self.server.done[idem])
+            if self.server.billing.get(bkey) != body.get("customerKey"):
+                result = (404, {"code": "NOT_FOUND_BILLING", "message": "none"})
+            elif getattr(self.server, "billing_decline", None):
+                result = (400, {"code": self.server.billing_decline, "message": "declined"})
+            else:
+                pkey = "pay-bill-" + body["orderId"]
+                found = {
+                    "paymentKey": pkey, "orderId": body["orderId"], "status": "DONE",
+                    "totalAmount": body["amount"], "balanceAmount": body["amount"], "currency": "KRW",
+                    "method": "카드", "approvedAt": "2026-11-02T12:00:00+09:00",
+                    "receipt": {"url": f"https://dashboard.tosspayments.com/receipt/{pkey}"},
+                }
+                self.server.payments[pkey] = found
+                result = (200, self.view(pkey))
+            if idem:
+                self.server.done[idem] = result
+            return self.answer(*result)
         key = body.get("paymentKey") if self.path == "/v1/payments/confirm" else urllib.parse.unquote(self.path.split("/")[3])
         self.server.calls.append(("POST", key, body, idem))
         if not self.authorised():
@@ -867,7 +903,7 @@ def part_payment_flow(failures, cfg, app, fake, buyer, mailbox):
         failures.append("we are not told of a part payment that settled")
 
 
-def toss_env(work, fake, mailbox, keys, name="data", sandbox=False):
+def toss_env(work, fake, mailbox, keys, name="data", sandbox=False, billing_keys=None, billing_verify=False):
     env = {
         "SPARKPIPE_GATEWAY_CAPACITY": "100000", "SPARKPIPE_PAY_DATA": str(work / name), "SPARKPIPE_PAY_SITE": str(work / "site"),
         "COINPAYMENTS_API": "http://127.0.0.1:9/api/v2", "COINPAYMENTS_CLIENT_ID": CLIENT, "COINPAYMENTS_CLIENT_SECRET_FILE": str(work / "secret"),
@@ -875,17 +911,22 @@ def toss_env(work, fake, mailbox, keys, name="data", sandbox=False):
     }
     if keys:
         env.update(TOSS_CLIENT_KEY=keys[0], TOSS_SECRET_KEY=keys[1])
+    if billing_keys:
+        env.update(TOSS_BILLING_CLIENT_KEY=billing_keys[0], TOSS_BILLING_SECRET_KEY=billing_keys[1])
+    if billing_verify:
+        env["TOSS_BILLING_TEST_VERIFY"] = "1"
     if sandbox:
         env.update(SPARKPIPE_PAY_SANDBOX="1", SPARKPIPE_PAY_PREFIX="/pay/sandbox/api")
     return env
 
 
-def redirected(port, path):
+def redirected(port, path, headers=None):
     class Stop(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers or {})
     try:
-        urllib.request.build_opener(Stop).open(f"http://127.0.0.1:{port}{path}", timeout=20)
+        urllib.request.build_opener(Stop).open(req, timeout=20)
         return None
     except urllib.error.HTTPError as error:
         return error.code, error.headers.get("Location")
@@ -946,9 +987,117 @@ def check_toss_sandbox(failures, work, fake, mailbox):
         server.shutdown()
 
 
+def check_toss_billing(failures, work, fake, mailbox):
+    for bkeys, sandbox, verify in (
+        (TOSS_BILL_TEST, False, False),
+        (TOSS_BILL_LIVE, True, False),
+        (TOSS_BILL_LIVE, False, True),
+        (TOSS_TEST, False, True),
+        (TOSS_LIVE, False, False),
+        ((TOSS_BILL_LIVE[0], ""), False, False),
+        (("", TOSS_BILL_TEST[1]), False, True),
+    ):
+        try:
+            sp.Config(toss_env(work, fake, mailbox, None, "bill-bad", sandbox=sandbox, billing_keys=bkeys, billing_verify=verify))
+            failures.append(f"invalid Toss billing keys {bkeys} accepted (sandbox={sandbox}, verify={verify})")
+        except ValueError as error:
+            if "test_" in str(error) or "live_" in str(error) or "fake" in str(error):
+                failures.append(f"Toss billing key error leaks key text: {error}")
+
+    fake.secret = TOSS_BILL_TEST[1]
+    fake.billing = {}
+    fake.billing_decline = None
+    fake.billing_card = {"cardCompany": "현대", "cardNumber": "433012******1234", "card": {"cardType": "신용"}}
+    cfg = sp.Config(toss_env(work, fake, mailbox, None, "billing", sandbox=False, billing_keys=TOSS_BILL_TEST, billing_verify=True))
+    server, buyer = started(cfg)
+    port = server.server_address[1]
+    try:
+        config = buyer("GET", "/toss/config")[1]
+        if config != {"enabled": True, "clientKey": None, "variantKey": "DEFAULT", "test": True, "billing": True, "billingClientKey": TOSS_BILL_TEST[0], "billingTest": True}:
+            failures.append(f"unexpected Toss billing config: {config}")
+        sign_in(buyer, mailbox, "bill@acme.example", company="Bill Co", accept=True)
+        account = server.app.book.emails["bill@acme.example"]
+        ckey = "sp_" + account
+        if buyer("GET", "/toss/billing")[1] != {"enabled": True, "test": True, "card": None}:
+            failures.append("billing state before card save is not empty")
+        if buyer("POST", "/order", {"product": "credits", "hc": 5, "processor": "toss", "mode": "billing", "useSavedCard": True})[0] != 404:
+            failures.append("useSavedCard order succeeds without a saved card")
+
+        status, placed = buyer("POST", "/order", {"product": "credits", "hc": 5, "processor": "toss"})
+        req = placed.get("toss", {})
+        order = placed.get("order")
+        if status != 200 or placed.get("mode") != "billing" or req.get("mode") != "billing" or req.get("clientKey") != TOSS_BILL_TEST[0] or req.get("customerKey") != ckey or req.get("amount") != 143000 or req.get("successUrl") != f"https://sparkpipe.ai/pay/api/toss/billing/success/{order}":
+            failures.append(f"billing order response wrong: {status} {placed}")
+            return
+        hop = redirected(port, f"/toss/billing/success/{order}?" + urllib.parse.urlencode({"authKey": "auth-ok-1", "customerKey": ckey}))
+        if hop != (303, f"https://sparkpipe.ai/account.html?order={order}"):
+            failures.append(f"billing success redirect wrong: {hop}")
+        shown = buyer("GET", f"/order/{order}")[1]
+        if (shown["state"], shown["issued"], shown["issuedHC"]) != ("completed", True, "5"):
+            failures.append(f"billing order did not settle and issue HC: {shown}")
+
+        bfile = Path(cfg.data) / "billing.json"
+        if not bfile.exists() or (bfile.stat().st_mode & 0o777) != 0o600:
+            failures.append("billing.json missing or not mode 0600")
+        ledger_raw = (Path(cfg.data) / "ledger.jsonl").read_text(encoding="utf-8")
+        if "bkey_auth-ok-1" in ledger_raw:
+            failures.append("raw billingKey leaked into ledger.jsonl")
+        bstate = buyer("GET", "/toss/billing")[1]
+        acct = buyer("GET", "/account")[1]
+        if "billingKey" in json.dumps(bstate) or "billingKey" in json.dumps(acct):
+            failures.append("raw billingKey leaked into API response")
+        if (bstate.get("card") or {}).get("number") != "433012******1234" or (acct.get("billingCard") or {}).get("company") != "현대":
+            failures.append(f"masked billing card missing from API: {bstate} {acct.get('billingCard')}")
+
+        # One-click order with saved card
+        status2, placed2 = buyer("POST", "/order", {"product": "credits", "hc": 2, "processor": "toss", "mode": "billing", "useSavedCard": True})
+        if status2 != 200 or not placed2.get("charged") or placed2.get("state") != "completed":
+            failures.append(f"saved-card one-click order failed: {status2} {placed2}")
+        if Decimal(buyer("GET", "/account")[1]["hc"]) != Decimal("7"):
+            failures.append(f"HC balance after two billing orders wrong: {buyer('GET', '/account')[1]['hc']}")
+
+        # Refund a billing-paid order using billing secret key
+        server.app.refund(placed2["order"], "10.4", "all", "Customer refund test")
+        if Decimal(buyer("GET", "/account")[1]["hc"]) != Decimal("5"):
+            failures.append("refund of billing-paid order did not debit HC")
+
+        # Standalone card replacement requires owner session
+        auth_st, auth_req = buyer("POST", "/toss/billing/auth", {})
+        if auth_st != 200 or auth_req.get("successUrl") != "https://sparkpipe.ai/pay/api/toss/billing/success/register":
+            failures.append(f"standalone billing auth failed: {auth_st} {auth_req}")
+        if redirected(port, "/toss/billing/success/register?" + urllib.parse.urlencode({"authKey": "auth-anon", "customerKey": ckey})) != (303, "https://sparkpipe.ai/account.html?billing=failed"):
+            failures.append("anonymous standalone billing register was not refused")
+        fake.billing_card = {"cardCompany": "신한", "cardNumber": "510011******9999", "card": {"cardType": "체크"}}
+        hop_reg = redirected(port, "/toss/billing/success/register?" + urllib.parse.urlencode({"authKey": "auth-ok-2", "customerKey": ckey}), headers={"Cookie": buyer.cookie})
+        if hop_reg != (303, "https://sparkpipe.ai/account.html?billing=saved") or (buyer("GET", "/toss/billing")[1].get("card") or {}).get("number") != "510011******9999":
+            failures.append(f"standalone card replacement failed: {hop_reg}")
+
+        # Billing decline marks order failed and issues no HC
+        fake.billing_decline = "REJECT_CARD_COMPANY"
+        status3, placed3 = buyer("POST", "/order", {"product": "credits", "hc": 1, "processor": "toss", "mode": "billing", "useSavedCard": True})
+        fake.billing_decline = None
+        if status3 != 200 or placed3.get("state") != "failed" or buyer("GET", f"/order/{placed3['order']}")[1]["issued"]:
+            failures.append(f"declined billing charge not marked failed: {status3} {placed3}")
+
+        # Fail redirect cancels unpaid billing order
+        status4, placed4 = buyer("POST", "/order", {"product": "credits", "hc": 1, "processor": "toss"})
+        hop_fail = redirected(port, f"/toss/billing/fail/{placed4['order']}?code=PAY_PROCESS_CANCELED")
+        if hop_fail != (303, f"https://sparkpipe.ai/account.html?order={placed4['order']}") or buyer("GET", f"/order/{placed4['order']}")[1]["state"] != "cancelled":
+            failures.append(f"billing fail redirect did not cancel order: {hop_fail}")
+
+        # Cross-site DELETE refused, same-site DELETE removes card
+        if buyer("DELETE", "/toss/billing", headers={"Origin": "https://evil.example"})[0] != 403:
+            failures.append("cross-site DELETE /toss/billing not refused")
+        del_st, del_body = buyer("DELETE", "/toss/billing")
+        if del_st != 200 or not del_body.get("removed") or buyer("GET", "/toss/billing")[1]["card"] is not None:
+            failures.append(f"DELETE /toss/billing did not remove card: {del_st} {del_body}")
+    finally:
+        server.shutdown()
+
+
 def check_toss(failures):
     work = Path(tempfile.mkdtemp(prefix="sparkpipe-toss-"))
-    fake = serve(FakeToss, payments={}, calls=[], done={}, secret=TOSS_LIVE[1])
+    fake = serve(FakeToss, payments={}, billing={}, calls=[], done={}, secret=TOSS_LIVE[1])
     mailbox = serve(FakeSMTP, mail=[])
     begin = NOW[0]
     try:
@@ -968,6 +1117,8 @@ def check_toss(failures):
         NOW[0] = begin
         fake.secret = TOSS_TEST[1]
         check_toss_sandbox(failures, work, fake, mailbox)
+        NOW[0] = begin
+        check_toss_billing(failures, work, fake, mailbox)
     finally:
         NOW[0] = begin
         fake.shutdown()
