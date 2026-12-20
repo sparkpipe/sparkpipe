@@ -18,7 +18,6 @@
 #define SPARK_STAGE_KV_STAGED_MAP_MIN_BYTES (1024u * 1024u)
 #define SPARK_STAGE_KV_STAGED_BOUNCE_SLOTS 2u
 #define SPARK_STAGE_KV_STATE_TRIM_MIN_BYTES (1024u * 1024u)
-#define SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES 16u
 #define SPARK_STAGE_KV_COPY_THREADS 8u
 
 static const char *const SparkStageKvLockSiteNames[SPARK_STAGE_KV_LOCK_SITE_COUNT] =
@@ -27,6 +26,7 @@ static const char *const SparkStageKvLockSiteNames[SPARK_STAGE_KV_LOCK_SITE_COUN
 };
 
 extern SparkStatus SparkKvPageStoreSample(const SparkKvPageStore *store,SparkKvPageStore *sample);
+extern uint32_t SparkKvPageCacheHasEntry(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
 static void SparkStageKvBindingCleanup(SparkStageKvBinding *binding,uint32_t save_on_close);
 
 static SparkStatus SparkStageKvBindingLock(SparkStageKvBinding *binding,uint64_t *start_ns)
@@ -444,13 +444,17 @@ static SparkStageKvRestoreSlot *SparkStageKvBindingRestoreFree(SparkStageKvBindi
 static uint32_t SparkStageKvSnapshotCanRestore(const SparkStageKvBinding *binding,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	SparkKvSnapshotKey key;
-	if ( binding->page_cache.snapshot == 0 || binding->page_cache.snapshot->store == 0 || identity == 0 || token_count == 0u )
-		return(0u);
+	if ( binding->page_cache.snapshot == 0 || binding->page_cache.snapshot->store == 0 || identity == 0 || token_count == 0u ) return(0u);
 	memset(&key,0,sizeof(key));
 	memcpy(key.layout_sha256,binding->page_cache.snapshot->layout_sha256,sizeof(key.layout_sha256));
 	memcpy(key.identity_sha256,identity->sha256,sizeof(key.identity_sha256));
 	key.token_count = token_count;
-	key.file_kind = binding->page_cache.state_store != 0 ? SPARK_KV_SNAPSHOT_FILE_STATE : SPARK_KV_SNAPSHOT_FILE_PAGES;
+	if ( binding->page_cache.state_store != 0 ) {
+		key.file_kind = SPARK_KV_SNAPSHOT_FILE_STATE;
+		if ( SparkKvSnapshotStored(binding->page_cache.snapshot->store,&key) == 0u ) return(0u);
+		if ( SparkKvPageCacheHasEntry(&binding->page_cache,identity,token_count) != 0u ) return(1u);
+	}
+	key.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;
 	return(SparkKvSnapshotStored(binding->page_cache.snapshot->store,&key));
 }
 
@@ -539,21 +543,18 @@ static SparkStatus SparkStageKvBindingProbe(SparkStageKvBinding *binding,const S
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkStageKvBindingRestoreGate(SparkStageKvBinding *binding,const SparkModelDriverAdmissionRequest *request)
+static SparkStatus SparkStageKvBindingRestoreGate(SparkStageKvBinding *binding,const SparkModelDriverAdmissionRequest *request,uint64_t *restore_held_out)
 {
 	uint64_t held = 0u;
-	uint32_t lane,index,waiting = 0u;
+	uint32_t lane,waiting = 0u;
+	*restore_held_out = 0u;
 	if ( request->admission_flags != SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE || binding->page_cache.snapshot == 0 || binding->restore_started == 0u )
 		return(SPARK_STATUS_OK);
 	for (lane=0u; lane<request->cache_lane_count; lane++)
 		if ( binding->transactions.lanes[request->cache_lanes[lane].resident_sequence_slot].phase == SPARK_KV_LANE_TRANSACTION_EMPTY )
 			waiting += SparkStageKvBindingRestoreWanted(binding,&request->cache_lanes[lane],&held);
-	if ( waiting == 0u ) {
-		for (index=0u; index<SPARK_STAGE_KV_RESTORE_SLOTS; index++)
-			if ( (held & (UINT64_C(1) << index)) != 0u && binding->restores[index].state == SPARK_STAGE_KV_RESTORE_DONE )
-				binding->restores[index].state = SPARK_STAGE_KV_RESTORE_FREE;
-		return(SPARK_STATUS_OK);
-	}
+	*restore_held_out = held;
+	if ( waiting == 0u ) return(SPARK_STATUS_OK);
 	binding->restore_pending_answers++;
 	return(SPARK_STATUS_PENDING);
 }
@@ -1830,7 +1831,7 @@ SparkStatus SparkStageKvBindingAdmit(SparkStageKvBinding *binding,const SparkMod
 	SparkDeviceBuffer doomed[SPARK_STAGE_KV_RESTORE_SLOTS + SPARK_STAGE_KV_STAGED_BOUNCE_SLOTS];
 	SparkStatus status;
 	uint32_t lane,doomed_count = 0u;
-	uint64_t held;
+	uint64_t held,restore_held = 0u;
 	if ( binding == 0 || request == 0 || decision == 0 || binding->mutex_initialized == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( request->admission_flags == SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_HINT )
@@ -1840,13 +1841,17 @@ SparkStatus SparkStageKvBindingAdmit(SparkStageKvBinding *binding,const SparkMod
 	status = SparkStageKvBindingLock(binding,&held);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = binding->control_generation != 0u && binding->control_generation != request->control_generation ?
-		SPARK_STATUS_VALIDATION_FAILED : SparkStageKvBindingRestoreGate(binding,request);
+		SPARK_STATUS_VALIDATION_FAILED : SparkStageKvBindingRestoreGate(binding,request,&restore_held);
 	if ( status == SPARK_STATUS_OK && (request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u && binding->recurrent.lane_bytes != 0u )
 		SparkStageKvCommitStaged(binding,request,&held);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvLaneTransactionsAdmit(&binding->transactions,request);
 	if ( status == SPARK_STATUS_OK && binding->recurrent.lane_bytes != 0u )
 		status = SparkStageKvBindingRecurrentAdmit(binding,request,&held);
+	if ( restore_held != 0u && status != SPARK_STATUS_PENDING && status != SPARK_STATUS_BUSY && status != SPARK_STATUS_EVICT_DENIED )
+		for (lane=0u; lane<SPARK_STAGE_KV_RESTORE_SLOTS; lane++)
+			if ( (restore_held & (UINT64_C(1) << lane)) != 0u && binding->restores[lane].state == SPARK_STAGE_KV_RESTORE_DONE )
+				binding->restores[lane].state = SPARK_STAGE_KV_RESTORE_FREE;
 	if ( status == SPARK_STATUS_OK ) binding->control_generation = request->control_generation;
 	if ( status == SPARK_STATUS_OK && (request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u ) {
 		for (lane=0u; lane<request->cache_lane_count; lane++)
@@ -2148,7 +2153,10 @@ static uint32_t SparkStageKvActiveBoundCount(const SparkStageKvBinding *binding)
 
 static uint32_t SparkStageKvStateStoreKeepLimit(const SparkStageKvBinding *binding)
 {
-	return(SparkStageKvActiveBoundCount(binding) > SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES ? SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS : SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS);
+	uint32_t bound = SparkStageKvActiveBoundCount(binding),keep = SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS;
+	if ( bound + SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS > keep ) keep = bound + SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS;
+	if ( binding->state_slot_count > 2u && keep > binding->state_slot_count - 2u ) keep = binding->state_slot_count - 2u;
+	return(keep);
 }
 
 static void SparkStageKvTrimStateStoreLocked(SparkStageKvBinding *binding,uint32_t keep_limit)
@@ -2889,7 +2897,7 @@ SparkStatus SparkStageKvBindingRecurrentCapture(SparkStageKvBinding *binding,con
 		direct_acquired = status == SPARK_STATUS_OK ? 1u : 0u;
 	}
 	if ( status == SPARK_STATUS_OK && bounce_count != 0u ) {
-		if ( SparkStageKvActiveBoundCount(binding) > SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES ) { SparkStageKvTrimStateStoreLocked(binding,SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS); }
+		SparkStageKvTrimStateStoreLocked(binding,SparkStageKvStateStoreKeepLimit(binding));
 		for (index=0u; index<bounce_count; index++) { binding->lane_state_in_use[bounce_slots[index]]++; }
 		bounce_acquired = 1u;
 		bounce_need = bounce_count < SPARK_STAGE_KV_STAGED_BOUNCE_SLOTS ? bounce_count : SPARK_STAGE_KV_STAGED_BOUNCE_SLOTS;

@@ -2721,16 +2721,21 @@ SparkStatus SparkKvPageCacheRestoreBegin(SparkKvPageCache *cache,SparkKvPageCach
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	job->identity = *identity;
 	job->token_count = token_count;
-	job->page_count = 0u;
-	job->next_page = 0u;
+	job->page_count = job->next_page = job->imported_pages = job->read_errors = 0u;
 	job->parent = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	job->need = SPARK_KV_PAGE_CACHE_RESTORE_DONE;
-	job->imported_pages = 0u;
-	job->read_errors = 0u;
 	job->start_ns = SparkMonotonicNs();
 	existing = SparkKvPageCacheFindEntryConst(cache,identity,token_count);
-	if ( existing != SPARK_KV_PAGE_CACHE_NO_INDEX && ((cache->entries[existing].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) == 0u || cache->state_store == 0) )
-		return(SPARK_STATUS_OK);
+	if ( existing != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
+		if ( (cache->entries[existing].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) == 0u || cache->state_store == 0 ) return(SPARK_STATUS_OK);
+		SparkKvPageCacheReference(cache,existing);
+		memset(&job->links[0],0,sizeof(job->links[0]));
+		job->links[0].token_count = token_count;
+		job->links[0].identity = *identity;
+		job->parent = existing;
+		job->page_count = job->next_page = 1u;
+		job->need = SPARK_KV_PAGE_CACHE_RESTORE_NEED_STATE;
+	}
 	return(SPARK_STATUS_PENDING);
 }
 
@@ -2868,6 +2873,11 @@ SparkStatus SparkKvPageCacheImportShared(SparkKvPageCache *cache,const SparkMode
 	return(SPARK_STATUS_OK);
 }
 
+uint32_t SparkKvPageCacheHasEntry(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+{
+	return(SparkKvPageCacheFindEntryConst(cache,identity,token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX ? 1u : 0u);
+}
+
 uint32_t SparkKvPageCachePrefixReady(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	uint32_t existing = SparkKvPageCacheFindEntryConst(cache,identity,token_count);
@@ -2936,6 +2946,7 @@ SparkStatus SparkKvPageCacheRestoreReadChain(const SparkKvPageCache *cache,Spark
 	SparkKvSnapshotKey key,parent;
 	uint32_t depth = 0u,index;
 	SparkStatus status = SPARK_STATUS_OK;
+	if ( job->need == SPARK_KV_PAGE_CACHE_RESTORE_NEED_STATE && job->parent != SPARK_KV_PAGE_CACHE_NO_INDEX ) return(SPARK_STATUS_OK);
 	SparkKvPageCacheSnapshotKey(cache,&job->identity,job->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 	for (;;) {
 		if ( depth >= cache->snapshot->page_capacity ) {
