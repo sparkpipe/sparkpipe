@@ -19,6 +19,7 @@ extern "C" {
 #define SPARK_MODEL_BATCH_PRIORITY_BACKGROUND 0u
 #define SPARK_MODEL_BATCH_PRIORITY_INTERACTIVE 2u
 #define SPARK_MODEL_BATCH_ENGINE_INTERACTIVE_RESERVE_SEQUENCES 2u
+#define SPARK_MODEL_BATCH_ENGINE_DEFAULT_CONCURRENT_PREFILL_ROWS 256u
 #define SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS (SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT + 1u)
 
 #define SPARK_MODEL_BATCH_EVENT_REQUEST_ACCEPTED 1u
@@ -84,7 +85,7 @@ typedef struct SparkModelBatchEngineConfiguration {
 	const char *prefix_index_path;
 	const char *const *peer_prefix_index_paths;
 	uint32_t peer_prefix_index_count;
-	uint32_t reserved0;
+	uint32_t max_concurrent_prefill_rows;
 	SparkModelBatchEventFunction event_function;
 	void *event_context;
 	SparkModelPipelineStageCompletionFunction stage_completion_function;

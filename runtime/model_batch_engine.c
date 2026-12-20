@@ -196,7 +196,7 @@ struct SparkModelBatchEngine {
 	uint64_t peer_prefix_next_import_ns, peer_prefix_import_count, peer_prefix_imported_record_count, next_status_ns;
 	uint32_t next_work_kind, work_kind_bypass_counts[5], cache_block_token_count, prefix_cache_entry_capacity, prefix_cache_binding_capacity, kv_logical_page_capacity;
 	uint32_t kv_physical_page_capacity, reserved_block_stride, shared_block_count, demand_block_epoch, inflight_kv_page_count, reserved_kv_page_count;
-	uint32_t selected_kv_page_count;
+	uint32_t selected_kv_page_count, max_concurrent_prefill_rows, active_prefill_budget;
 	uint64_t cache_publication_epoch, next_submission_id, submitted_request_count, completed_request_count, cancelled_request_count, emitted_token_count;
 	uint64_t rejected_submission_count_by_status[SPARK_MODEL_BATCH_ENGINE_STATUS_COUNTER_COUNT], rejected_lane_count, prefix_hit_count, prefix_miss_count;
 	uint64_t restore_hint_count, restore_hint_dropped_count;
@@ -1305,7 +1305,7 @@ static SparkStatus SparkModelBatchValidateConfiguration(const SparkModelBatchEng
 			if ( configuration->deployment->eos_token_ids[left] == configuration->deployment->eos_token_ids[right] ) SPARK_FAIL(SPARK_STATUS_DUPLICATE);
 	}
 	if ( configuration->peer_prefix_index_count > SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX || (configuration->peer_prefix_index_count != 0u && configuration->peer_prefix_index_paths == 0) ||
-		configuration->reserved0 != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		configuration->max_concurrent_prefill_rows > configuration->max_prefill_rows_per_submission ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		for (left=0u;
 		left<configuration->peer_prefix_index_count; left++) {
 		if ( SparkModelBatchValidateIndexPath(configuration->peer_prefix_index_paths[left]) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -1535,6 +1535,14 @@ static SparkStatus SparkModelBatchInitialize(const SparkModelBatchEngineConfigur
 	engine->adapter_descriptor = SparkModelPipelineClientGetAdapterDescriptor(engine->pipeline);
 	if ( engine->adapter_descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	engine->cache_block_token_count = engine->adapter_descriptor->cache_block_token_count;
+	if ( engine->cache_block_token_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	engine->max_concurrent_prefill_rows = configuration->max_concurrent_prefill_rows != 0u ?
+		configuration->max_concurrent_prefill_rows : SPARK_MODEL_BATCH_ENGINE_DEFAULT_CONCURRENT_PREFILL_ROWS;
+	if ( engine->max_concurrent_prefill_rows < engine->cache_block_token_count )
+		engine->max_concurrent_prefill_rows = engine->cache_block_token_count;
+	if ( engine->max_concurrent_prefill_rows > engine->max_prefill_rows )
+		engine->max_concurrent_prefill_rows = engine->max_prefill_rows;
+	engine->active_prefill_budget = engine->max_prefill_rows;
 	engine->verify_capable = (engine->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) != 0u ? 1u : 0u;
 	engine->tree_capable = engine->verify_capable != 0u && (engine->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY) != 0u &&
 		engine->adapter_descriptor->tree_slot_grain != 0u ? 1u : 0u;
@@ -1802,12 +1810,35 @@ static uint32_t SparkModelBatchDeferring(const SparkModelBatchRequestState *requ
 	return(request->defer_end > request->computed_prompt_token_count ? 1u : 0u);
 }
 
+static uint32_t SparkModelBatchHasActiveDecode(const SparkModelBatchEngine *engine) {
+	uint32_t index,state;
+	if ( engine->decode_barrier_closed != 0u )
+		return(0u);
+	for (index=0u; index<engine->request_capacity; index++) {
+		state = engine->requests[index].state;
+		if ( state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE ||
+			state == SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT ||
+			state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PUBLISH ||
+			state == SPARK_MODEL_BATCH_REQUEST_PUBLISH_INFLIGHT )
+			return(1u);
+	}
+	return(0u);
+}
+
+static uint32_t SparkModelBatchEffectivePrefillRows(const SparkModelBatchEngine *engine, const SparkModelBatchRequestState *request) {
+	if ( (request == 0 || SparkModelBatchDeferring(request) == 0u) &&
+		SparkModelBatchHasActiveDecode(engine) != 0u )
+		return(engine->max_concurrent_prefill_rows);
+	return(engine->max_prefill_rows);
+}
+
 static uint32_t SparkModelBatchPrefillSpan(const SparkModelBatchEngine *engine, const SparkModelBatchRequestState *request) {
-	uint32_t block_remaining,limit,remaining,span;
+	uint32_t block_remaining,limit,max_rows,remaining,span;
 	remaining = request->prompt_token_count - request->computed_prompt_token_count;
 	block_remaining = engine->cache_block_token_count -
 		(request->computed_prompt_token_count % engine->cache_block_token_count);
-	limit = request->prefill_span_limit != 0u && request->prefill_span_limit < engine->max_prefill_rows ? request->prefill_span_limit : engine->max_prefill_rows;
+	max_rows = SparkModelBatchEffectivePrefillRows(engine,request);
+	limit = request->prefill_span_limit != 0u && request->prefill_span_limit < max_rows ? request->prefill_span_limit : max_rows;
 	span = block_remaining;
 	if ( limit > block_remaining ) span += (limit - block_remaining) / engine->cache_block_token_count * engine->cache_block_token_count;
 	span = remaining < span ? remaining : span;
@@ -2010,7 +2041,7 @@ static uint32_t SparkModelBatchSelectRequestPass(SparkModelBatchEngine *engine,
 		if ( selected != 0u && SparkModelBatchRequestIsIsolated(request,work_kind) != 0u ) continue;
 		if ( prefill_span_budget != 0 && SparkModelBatchCanonicalPrefillSpan(engine,request) > *prefill_span_budget ) continue;
 		if ( prefill_span_budget != 0 && selected != 0u &&
-			engine->max_prefill_rows - *prefill_span_budget + SparkModelBatchCanonicalPrefillSpan(engine,request) > engine->max_shared_prefill_rows ) continue;
+			engine->active_prefill_budget - *prefill_span_budget + SparkModelBatchCanonicalPrefillSpan(engine,request) > engine->max_shared_prefill_rows ) continue;
 		if ( (uint64_t)(selected + 1u) * (request->sampling.logprobs > stride ? request->sampling.logprobs : stride) > SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES )
 			continue;
 		resident_bound = request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ? 1u : 0u;
@@ -2093,7 +2124,9 @@ static uint32_t SparkModelBatchSelectRequests(SparkModelBatchEngine *engine, uin
 	maximum_by_kind[SPARK_MODEL_SERVING_WORK_KIND_RELEASE] = SparkModelBatchMaximumLaneCount(engine,SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
 	maximum_by_kind[SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH] = SparkModelBatchMaximumLaneCount(engine,SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH);
 	lane_limit = SparkModelBatchSchedulerPlanMixedLaneCount(queued_by_kind,maximum_by_kind,inflight_by_kind,work_kind,SparkModelBatchDispatchCapacity(engine));
-	prefill_span_budget = engine->max_prefill_rows; SparkModelBatchOrderRequests(engine,state);
+	prefill_span_budget = SparkModelBatchEffectivePrefillRows(engine,0);
+	engine->active_prefill_budget = prefill_span_budget;
+	SparkModelBatchOrderRequests(engine,state);
 	selected = SparkModelBatchSelectClass(engine,cache_demand_pointer,state,work_kind,lane_limit,1u,0u,
 		work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ? &prefill_span_budget : 0);
 		if ( SparkModelBatchBackgroundYields(engine,work_kind) == 0u )
