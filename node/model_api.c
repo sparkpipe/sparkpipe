@@ -2128,23 +2128,21 @@ static int api_failf(const char *format, ...)
 	return 1;
 }
 
-static int api_parse_concurrent_prefill_rows(uint32_t max_rows, uint32_t *out_rows)
+static uint32_t api_parse_concurrent_prefill_rows(uint32_t max_rows)
 {
 	const char *conc_env = getenv("SPARKPIPE_CONCURRENT_PREFILL_ROWS");
 	char *conc_end = 0;
 	unsigned long long conc_raw;
-	*out_rows = 0u;
 	if (conc_env == 0 || conc_env[0] == '\0')
-		return 1;
+		return 0u;
 	conc_raw = strtoull(conc_env, &conc_end, 10);
 	if (conc_end == conc_env || *conc_end != '\0')
 	{
 		fprintf(stderr, "model_api: invalid SPARKPIPE_CONCURRENT_PREFILL_ROWS=%s\n", conc_env);
-		return 0;
+		exit(1);
 	}
-	*out_rows = (conc_raw == 0ULL || conc_raw >= (unsigned long long)max_rows) ?
+	return (conc_raw == 0ULL || conc_raw >= (unsigned long long)max_rows) ?
 		max_rows : (uint32_t)conc_raw;
-	return 1;
 }
 
 int main(int argc, char **argv)
@@ -2224,8 +2222,7 @@ int main(int argc, char **argv)
 	S.context_limit = cfg.max_context_tokens;
 	api_logf("api_context_limit max_context_tokens=%u deployment_max_sequence_positions=%u", cfg.max_context_tokens, dep.max_sequence_positions);
 	cfg.max_prefill_rows_per_submission = dep.runtime_limits.max_input_row_count;
-	if (!api_parse_concurrent_prefill_rows(cfg.max_prefill_rows_per_submission, &cfg.max_concurrent_prefill_rows))
-		return 1;
+	cfg.max_concurrent_prefill_rows = api_parse_concurrent_prefill_rows(cfg.max_prefill_rows_per_submission);
 	ApiOutputVocabulary = dep.runtime_limits.output_vocabulary;
 	api_logf("api_prefill_rows max_prefill_rows_per_submission=%u max_concurrent_prefill_rows=%u deployment_max_input_row_count=%u max_shared_input_row_count=%u", cfg.max_prefill_rows_per_submission, cfg.max_concurrent_prefill_rows, dep.runtime_limits.max_input_row_count, dep.max_shared_input_row_count != 0u ? dep.max_shared_input_row_count : dep.runtime_limits.max_input_row_count);
 	cfg.connect_timeout_ms = 30000;
