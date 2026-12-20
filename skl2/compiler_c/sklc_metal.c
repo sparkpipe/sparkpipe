@@ -727,19 +727,21 @@ static int msl_try_elide_decl(MslCompiler *mc, const Skl2StmtList *stmts, const 
     const Skl2Expr *init = sk != NULL ? st->e2 : st->e1;
     if (sk == NULL && st->kind != STMT_DECL) return 0;
     Skl2MetaVal lmv; int is_lane = init != NULL && (init->kind == EXPR_FIELD || (init->kind == EXPR_INDEX && skl2_try_eval_meta(mc->a, init->b, &mc->consts, &lmv) && lmv.kind == META_INT)) && init->a->kind == EXPR_IDENT && !skl2_map_has(&mc->smem, init->a->sval);
-    int pure = init == NULL || is_lane || msl_is_pure(mc, init) || msl_is_imm_expr(init), mrd = 0, aliased = 0;
+    int pure = init == NULL || is_lane || msl_is_pure(mc, init) || msl_is_imm_expr(init), mrd = 0;
     if (!pure) { int ds = 0; if (!allow_mem || !msl_is_pure_ex(mc, init, 2)) return 0; skl2_walk_expr(init, msl_sync_expr_cb, &ds); if (ds) return 0; mrd = 1; }
     MslRefCnt rc = { name, 0, 0 }; Skl2StmtList tail = { stmts->items + i + 1u, stmts->len - i - 1u, 0u };
     (void)skl2_walk_stmts(&tail, msl_ref_stmt_cb, &rc);
     if (rc.count == 0) return pure;
     if (init == NULL) return 0; if (rc.written) return pure ? msl_try_ssa_elide(mc, stmts, sink, dead, i, name, vt, init) : 0;
-    int ok = msl_is_imm_expr(init); size_t uk = stmts->len - 1u; const char *bn = (!ok && init->kind == EXPR_IDENT) ? init->sval : ((!ok && is_lane) ? init->a->sval : NULL);
+    static const char *const kBop[] = { "+", "-", "<<", ">>", "&", "|", "^", "*" };
+    int ok = msl_is_imm_expr(init), is_bin = 0, is_immb = 0; size_t uk = stmts->len - 1u; const char *bn = (!ok && init->kind == EXPR_IDENT) ? init->sval : ((!ok && is_lane) ? init->a->sval : NULL);
+    if (!ok && bn == NULL && init->kind == EXPR_BIN && (strcmp(vt, "u32") == 0 || strcmp(vt, "i32") == 0) && skl2_str_in_list(init->op, kBop, 8u)) { Skl2MetaVal ma, mb; int ia = msl_is_imm_expr(init->a) || skl2_try_eval_meta(mc->a, init->a, &mc->consts, &ma), ib = msl_is_imm_expr(init->b) || skl2_try_eval_meta(mc->a, init->b, &mc->consts, &mb); if (ia && ib) { ok = 1; is_immb = 1; uk = i; } else if ((ia || ib) && rc.count <= 4) { const Skl2Expr *v = ia ? init->b : init->a; if (v->kind == EXPR_IDENT) { bn = v->sval; is_bin = 1; } } }
     if (bn != NULL) {
         const MslVar *sv = msl_lookup_var(mc, bn);
-        if (!is_lane && sv == NULL) ok = 1;
+        if (!is_lane && !is_bin && (sv == NULL || (sv->ssa == 3 && strcmp(sv->vtype, vt) == 0))) { ok = 1; is_immb = sv != NULL; uk = i; }
         else if (sv != NULL && !sv->ssa && msl_is_simple_id(sv->cname) && (!is_lane ? strcmp(sv->vtype, vt) == 0 : (strcmp(sv->vtype, "u64") != 0 && msl_type_regs(sv->vtype) >= 2u && strcmp(msl_vec_elem(sv->vtype), vt) == 0))) {
             size_t lu = msl_last_use(stmts, i, name); MslRefCnt sr = { bn, 0, 0 }; Skl2StmtList win = { stmts->items + i + 1u, lu > i ? lu - i : 0u, 0u };
-            (void)skl2_walk_stmts(&win, msl_ref_stmt_cb, &sr); if (lu > i && !sr.written) { ok = 1; uk = lu; aliased = 1; }
+            (void)skl2_walk_stmts(&win, msl_ref_stmt_cb, &sr); if (lu > i && !sr.written) { ok = 1; uk = lu; }
         }
     }
     const char *rhs = ok || rc.count == 1 ? msl_cast(mc->a, msl_emit_expr(mc, init), vt) : NULL;
@@ -761,7 +763,7 @@ static int msl_try_elide_decl(MslCompiler *mc, const Skl2StmtList *stmts, const 
     }
     if (!ok) return 0; if (mrd) msl_flush_stg(mc);
     if (dead != NULL && dead[i] > 0u && uk > i) { dead[uk] += dead[i]; dead[i] = 0u; }
-    MslVar *mv = (MslVar *)skl2_arena_alloc(mc->a, sizeof(MslVar)); *mv = (MslVar){ vt, rhs, msl_is_uni_expr(mc, init), aliased ? 2 : 0 };
+    MslVar *mv = (MslVar *)skl2_arena_alloc(mc->a, sizeof(MslVar)); *mv = (MslVar){ vt, rhs, msl_is_uni_expr(mc, init), msl_is_imm_expr(init) ? 0 : (is_immb ? 3 : 2) };
     skl2_map_set(&mc->scopes[mc->scope_depth - 1u].vars, name, mv); return 1;
 }
 static int msl_is_early_ret(MslCompiler *mc, const Skl2Stmt *st) {
