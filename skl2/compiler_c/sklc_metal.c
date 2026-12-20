@@ -507,17 +507,17 @@ static MslVal msl_emit_expr(MslCompiler *mc, const Skl2Expr *e) {
     skl2_fail(mc->err, "E_SYNTAX", mc->kdef->file, mc->line, "unsupported expression kind in Metal codegen");
     return (MslVal){ "0u", "u32" };
 }
+static int msl_is_pure_call(const char *s, int rd) {
+    static const char *const kOk[] = { "ptr_add", "smem_base", "param_u32", "param_u64", "param_f32", "ctaid_x", "ctaid_y", "ctaid_z", "tid_x", "lane_id", "warp_id", "ntid_x", "ntid_y", "grid_x", "grid_y", "dyn_smem_base", "f32_as_u32", "u32_as_f32", "u32_to_f32", "i32_to_f32", "u32_to_u64", "i32_to_u64", "u64_lo", "u64_hi", "u64_pack", "mul_wide_u32", "bf16_lo", "bf16_hi", "bf16_to_f32", "f32_to_bf16", "pack_bf16x2", "pack_u16x2", "pack_u32x2", "pack_u32x4", "pack_f32x4", "lo_u32x2", "hi_u32x2", "hmul2_bf16", "fma", "fabsf", "rcp", "rsqrt", "exp2_ftz", "lg2_ftz", "expf_fast", "silu", "maxf", "minf", "max_u32", "min_u32", "max_i32", "min_i32", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits", "cvt_e2m1x2_f32x2", "cvt_e4m3x4_f32x4", "cvt_e4m3x4_bf16x4", "cvt_f32x4_e2m1x4", "cvt_f32x2_e4m3x2", "cvt_f32x2_e2m1x2", "cvt_e2m1x4_f32x4", "cvt_e4m3x2_bf16x2", "prmt_i", "popc", "brev", "ctz", "bswap32", "bswap64", "const_p2" };
+    return skl2_str_in_list(s, kOk, sizeof(kOk) / sizeof(kOk[0])) || (rd >= 1 && (strncmp(s, "lds", 3u) == 0 || strncmp(s, "dyn_lds", 7u) == 0)) || (rd >= 2 && strncmp(s, "ldg", 3u) == 0 && s[3] >= '0' && s[3] <= '9');
+}
 static int msl_is_pure_ex(const Skl2Expr *e, int rd) {
     if (e == NULL || e->kind == EXPR_INT || e->kind == EXPR_FLOAT || e->kind == EXPR_IDENT) return 1;
     if (e->kind == EXPR_UN || e->kind == EXPR_FIELD) return msl_is_pure_ex(e->a, rd);
     if (e->kind == EXPR_BIN || (rd && e->kind == EXPR_INDEX)) return (e->kind == EXPR_INDEX || (strcmp(e->op, "/") != 0 && strcmp(e->op, "%") != 0)) && msl_is_pure_ex(e->a, rd) && msl_is_pure_ex(e->b, rd);
     if (e->kind == EXPR_TERNARY) return msl_is_pure_ex(e->a, rd) && msl_is_pure_ex(e->b, rd) && msl_is_pure_ex(e->c, rd);
-    if (e->kind == EXPR_CALL && e->sval != NULL) {
-        static const char *const kOk[] = { "ptr_add", "smem_base", "param_u32", "param_u64", "param_f32", "ctaid_x", "ctaid_y", "ctaid_z", "tid_x", "lane_id", "warp_id", "ntid_x", "ntid_y", "grid_x", "grid_y", "dyn_smem_base", "f32_as_u32", "u32_as_f32", "u32_to_f32", "i32_to_f32", "u32_to_u64", "i32_to_u64", "u64_lo", "u64_hi", "u64_pack", "mul_wide_u32", "bf16_lo", "bf16_hi", "bf16_to_f32", "f32_to_bf16", "pack_bf16x2", "pack_u16x2", "pack_u32x2", "pack_u32x4", "pack_f32x4", "lo_u32x2", "hi_u32x2", "hmul2_bf16", "fma", "fabsf", "rcp", "rsqrt", "exp2_ftz", "lg2_ftz", "expf_fast", "silu", "maxf", "minf", "max_u32", "min_u32", "max_i32", "min_i32", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits", "cvt_e2m1x2_f32x2", "cvt_e4m3x4_f32x4", "cvt_e4m3x4_bf16x4", "cvt_f32x4_e2m1x4", "cvt_f32x2_e4m3x2", "cvt_f32x2_e2m1x2", "cvt_e2m1x4_f32x4", "cvt_e4m3x2_bf16x2", "prmt_i", "popc", "brev", "ctz", "bswap32", "bswap64", "const_p2" };
-        if (!skl2_str_in_list(e->sval, kOk, sizeof(kOk) / sizeof(kOk[0])) && (!rd || (strncmp(e->sval, "lds", 3u) != 0 && strncmp(e->sval, "dyn_lds", 7u) != 0))) return 0;
-        for (size_t i = 0u; i < e->arg_count; ++i) if (!msl_is_pure_ex(e->args[i], rd)) return 0;
-        return 1;
-    } return 0;
+    if (e->kind == EXPR_CALL && e->sval != NULL && msl_is_pure_call(e->sval, rd)) { for (size_t i = 0u; i < e->arg_count; ++i) if (!msl_is_pure_ex(e->args[i], rd)) return 0; return 1; }
+    return 0;
 }
 static int msl_is_pure(const Skl2Expr *e) { return msl_is_pure_ex(e, 0); }
 static int msl_is_zero_str(const char *s) {
@@ -649,14 +649,14 @@ static int msl_is_uni_expr_ex(const MslCompiler *mc, const Skl2Expr *e, const ch
     if (e->kind == EXPR_TERNARY) return msl_is_uni_expr_ex(mc, e->a, self, iv, unk_ok) && msl_is_uni_expr_ex(mc, e->b, self, iv, unk_ok) && msl_is_uni_expr_ex(mc, e->c, self, iv, unk_ok);
     if (e->kind != EXPR_CALL || e->sval == NULL || strcmp(e->sval, "tid_x") == 0 || strcmp(e->sval, "lane_id") == 0) return 0;
     if (strcmp(e->sval, "warp_sum") == 0 || strcmp(e->sval, "warp_max") == 0 || strcmp(e->sval, "ballot") == 0 || ((strcmp(e->sval, "shfl_idx") == 0 || strcmp(e->sval, "shfl_idx_u64") == 0) && e->arg_count == 2u && msl_is_uni_expr_ex(mc, e->args[1], self, iv, unk_ok))) return 1;
-    if (!msl_is_pure_ex(e, 1) && strncmp(e->sval, "ldg", 3u) != 0) return 0;
+    if (!msl_is_pure_call(e->sval, 2)) return 0;
     for (size_t i = 0u; i < e->arg_count; ++i) if (!msl_is_uni_expr_ex(mc, e->args[i], self, iv, unk_ok)) return 0;
     return 1;
 }
 static int msl_is_uni_expr(const MslCompiler *mc, const Skl2Expr *e) { return msl_is_uni_expr_ex(mc, e, NULL, NULL, 0); }
 typedef struct MslUniChk { const MslCompiler *mc; const char *self; int unk_ok, ok; } MslUniChk;
 static void msl_uni_expr_cb(const Skl2Expr *e, void *ctx) { MslUniChk *uc = (MslUniChk *)ctx; if (uc->ok && !msl_is_uni_expr_ex(uc->mc, e, uc->self, NULL, uc->unk_ok)) uc->ok = 0; }
-static int msl_uni_stmt_cb(const Skl2Stmt *st, void *ctx) { MslUniChk *uc = (MslUniChk *)ctx; skl2_walk_stmt_exprs(st, 0, msl_uni_expr_cb, uc); return !uc->ok; }
+static int msl_uni_stmt_cb(const Skl2Stmt *st, void *ctx) { if (st->kind == STMT_EXPR || st->kind == STMT_SHARED) return 0; MslUniChk *uc = (MslUniChk *)ctx; skl2_walk_stmt_exprs(st, 0, msl_uni_expr_cb, uc); return !uc->ok; }
 static int msl_writes_uni(const MslCompiler *mc, const Skl2StmtList *sl, const char *nm, const char *iv, int cuni, int in_lp) {
     for (size_t k = 0u; k < sl->len; ++k) {
         const Skl2Stmt *s = sl->items[k]; if (s->kind == STMT_DECL && strcmp(s->name, nm) == 0) break;
