@@ -1786,8 +1786,10 @@ CEILING = 381715
 # TOSS_BILLING_CLIENT_KEY/SECRET_KEY/TEST_VERIFY config, mode-0600 billing.json storage,
 # /v1/billing/authorizations/issue + /v1/billing/{billingKey} charge, and card CRUD routes.
 # Adaptive concurrent prefill chunking under active decode (#2871, +55 inference lines).
+# Concurrent verify across prefill continuations, multi-prefill decode fairness,
+# O(1) state-only KV restore, and active-bound KDA state keep-limit scaling (#2871; +33 inference lines).
 CEILING = 235657
-INFERENCE_CEILING = 161363
+INFERENCE_CEILING = 161396
 SKL2_CEILING = 32828
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 41639

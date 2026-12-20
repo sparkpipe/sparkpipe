@@ -3350,6 +3350,60 @@ static void TestScenarioResumeSuperseded(const SparkModelResidentDeployment *dep
 	}
 	CHECK(resumed != 0u && state.error_events[6] + state.error_events[7] + state.error_events[8] == 0u,"superseded resume: the states at 4 and 8 lie four or more block-aligned states back on the chain, so the engine stops offering them, as the ranks drop them; the stride state at 12 and the newer 20 still resume");
 	SparkModelBatchEngineDestroy(engine);
+	{
+		static const uint32_t early_blocks[3] = {1u,2u,4u};
+		const uint64_t base_ns = TestNowNs() + UINT64_C(600000000000);
+		SparkModelResidentDeployment bounded = *deployment;
+		SparkModelBatchSubmitRequest req = {0};
+		SparkModelBatchRequestHandle handle = 0u;
+		uint32_t long_chat[36],long_probe[36];
+		for (index=0u; index<36u; index++)
+			long_chat[index] = long_probe[index] = 1500u + index;
+		long_probe[18] = 9u;
+		bounded.runtime_limits.kv_physical_page_capacity = 10u;
+		MockResidentClientReset();
+		memset(&state,0,sizeof(state));
+		engine = TestConnectRows(&bounded,&state,runtime_root,10u);
+		if ( engine != 0 )
+		{
+			MockResidentClientSetAutoTokens(1u);
+			MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
+			for (turn=0u; turn<3u; turn++)
+			{
+				TestSubmitPrompt(engine,1u + turn,1320u + turn,1u,long_chat,4u * early_blocks[turn] + 1u);
+				TestDriveUntilTerminal(engine,&state,1u + turn,800u);
+			}
+			req.abi_version = SPARK_MODEL_BATCH_ENGINE_ABI_VERSION;
+			req.descriptor_bytes = sizeof(req);
+			req.priority = SPARK_MODEL_BATCH_PRIORITY_INTERACTIVE;
+			req.top_p = 1.0f;
+			req.output_token_budget = 1u;
+			req.prompt_token_ids = long_chat;
+			req.request_id = 4u;
+			req.sequence_id = 1323u;
+			req.prompt_token_count = 21u;
+			req.deadline_ns = base_ns + 1u;
+			CHECK(SparkModelBatchEngineSubmit(engine,&req,&handle) == SPARK_STATUS_OK,"superseded queued refresh: submit turn 4");
+			TestSubmitPrompt(engine,7u,1326u,1u,long_probe,36u);
+			(void)SparkModelBatchEngineProgress(engine,1u);
+			req.request_id = 5u;
+			req.sequence_id = 1324u;
+			req.prompt_token_count = 29u;
+			req.deadline_ns = base_ns + 2u;
+			CHECK(SparkModelBatchEngineSubmit(engine,&req,&handle) == SPARK_STATUS_OK,"superseded queued refresh: submit turn 5");
+			req.request_id = 6u;
+			req.sequence_id = 1325u;
+			req.prompt_token_count = 33u;
+			req.deadline_ns = base_ns + 3u;
+			CHECK(SparkModelBatchEngineSubmit(engine,&req,&handle) == SPARK_STATUS_OK,"superseded queued refresh: submit turn 6");
+			CHECK(TestWaitFirstRequestLane(engine,7u,&lane) != 0u && lane.cache_prefix_token_count == 12u,
+				"superseded queued refresh: an unbound queued request whose matched resume point was superseded refreshes to the surviving checkpoint before dispatch");
+			TestDriveUntilTerminal(engine,&state,7u,1200u);
+			CHECK(state.completed_events[7] == 1u && state.error_events[7] == 0u && state.cached_tokens[7] == 12u && state.stale_recomputes[7] == 0u,
+				"superseded queued refresh: the refreshed request completes from the surviving checkpoint with zero stale recomputes");
+			SparkModelBatchEngineDestroy(engine);
+		}
+	}
 }
 
 static void TestScenarioLookupVerify(const SparkModelResidentDeployment *deployment,const SparkModelResidentDeployment *plain_deployment,const char *runtime_root);
@@ -3885,16 +3939,25 @@ static uint32_t TestPendingSubmissions(void)
 	return(pending);
 }
 
+static uint32_t TestDraftWaiting(SparkModelBatchEngine *engine)
+{
+	SparkModelResidentClientPollDescriptor descriptors[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
+	uint32_t count = 0u;
+	if ( SparkModelBatchEngineGetPollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) != SPARK_STATUS_OK )
+		return(0u);
+	return(count == TEST_RANKS + 1u && descriptors[TEST_RANKS].fd >= 0 && descriptors[TEST_RANKS].events != 0u ? 1u : 0u);
+}
+
 static uint32_t TestModelDraftFrameAt(const SparkModelResidentDeployment *deployment,const char *runtime_root,const uint32_t *script,uint32_t trigger,uint32_t prefill_waits,
 	TestBatchState *state)
 {
 	SparkModelResidentDeployment drafted = *deployment;
 	static char host[] = "127.0.0.1";
-	static uint32_t other[100];
+	static uint32_t other[192];
 	SparkModelBatchEngine *engine;
 	TestDraftServer server;
-	uint32_t steps,first,stride,position = 0u,rows = 0u;
-	for (steps=0u; steps<100u; steps++)
+	uint32_t steps,first,stride,mark = 0u,waves = 0u,mid = 0u,position = 0u,rows = 0u;
+	for (steps=0u; steps<192u; steps++)
 		other[steps] = 7000u + steps;
 	CHECK(TestDraftStart(&server,TEST_DRAFT_CORRECT,script,256u) != 0u,"model drafts yield: a stub draft server listens");
 	drafted.draft_server.host = host;
@@ -3905,7 +3968,7 @@ static uint32_t TestModelDraftFrameAt(const SparkModelResidentDeployment *deploy
 	drafted.draft_server.min_confidence = 0.05f;
 	MockResidentClientReset();
 	memset(state,0,sizeof(*state));
-	engine = TestConnectFlags(&drafted,state,runtime_root,32u,8u,0u);
+	engine = prefill_waits == 2u ? TestConnectPrefillCap(&drafted,state,runtime_root,128u,32u) : TestConnectFlags(&drafted,state,runtime_root,32u,8u,0u);
 	if ( engine == 0 )
 	{
 		TestDraftStop(&server);
@@ -3923,22 +3986,60 @@ static uint32_t TestModelDraftFrameAt(const SparkModelResidentDeployment *deploy
 		(void)MockResidentClientDriveAll();
 		usleep(1000);
 	}
+	if ( prefill_waits == 2u )
+	{
+		mark = TestLaneLogCount();
+		TestSubmitPrompt(engine,2u,901u,2u,other,192u);
+		(void)SparkModelBatchEngineProgress(engine,1u);
+		for (steps=0u; steps<200u && TestPendingSubmissions() != 0u; steps++)
+		{
+			(void)MockResidentClientDriveAll();
+			usleep(1000);
+		}
+	}
 	first = TestVerifyFrameCount();
 	(void)MockResidentClientTakeMaxTokensPerSequence();
 	(void)MockResidentClientTakeVerifyMaxStride();
-	if ( prefill_waits != 0u )
+	if ( prefill_waits == 1u )
 	{
 		TestSubmitPrompt(engine,2u,901u,2u,other,100u);
 		TestSubmitPrompt(engine,3u,902u,2u,other + 50u,50u);
 	}
-	(void)SparkModelBatchEngineProgress(engine,8u);
+	if ( prefill_waits == 2u )
+	{
+		(void)SparkModelBatchEngineProgress(engine,1u);
+		if ( TestVerifyFrameCount() == first && TestDraftWaiting(engine) != 0u )
+		{
+			SparkModelResidentClientPollDescriptor descriptors[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
+			uint32_t count = 0u;
+			for (steps=0u; steps<200u && TestPendingSubmissions() != 0u; steps++)
+			{
+				(void)MockResidentClientDriveAll();
+				usleep(1000);
+			}
+			if ( SparkModelBatchEngineGetPollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) == SPARK_STATUS_OK &&
+				count == TEST_RANKS + 1u && descriptors[TEST_RANKS].fd >= 0 )
+			{
+				struct pollfd pfd = { descriptors[TEST_RANKS].fd, POLLIN, 0 };
+				(void)poll(&pfd,1,50);
+			}
+			(void)SparkModelBatchEngineProgress(engine,1u);
+		}
+	}
+	else
+		(void)SparkModelBatchEngineProgress(engine,8u);
 	rows = MockResidentClientTakeMaxTokensPerSequence();
 	stride = MockResidentClientTakeVerifyMaxStride();
 	if ( stride > rows )
 		rows = stride;
 	if ( TestVerifyFrameCount() > first )
 		(void)MockResidentClientVerifyFrame(first,&position,&rows);
-	TestDriveUntilTerminal(engine,state,prefill_waits != 0u ? 3u : 1u,4000u);
+	TestDriveUntilTerminal(engine,state,prefill_waits == 1u ? 3u : prefill_waits == 2u ? 2u : 1u,4000u);
+	if ( prefill_waits == 2u )
+	{
+		TestCountInterleavedDecodeBetweenPrefills(1u,2u,mark,&waves,&mid);
+		CHECK(waves == 6u && mid >= 1u,"model drafts yield: one 192-token cold prefill chunks into six 32-row waves and interleaves speculative decode");
+	}
 	MockResidentClientSetStepDelay(0u);
 	MockResidentClientSetVerifyRowCost(1u);
 	SparkModelBatchEngineDestroy(engine);
@@ -3948,7 +4049,7 @@ static uint32_t TestModelDraftFrameAt(const SparkModelResidentDeployment *deploy
 
 static void TestScenarioModelDraftsYieldToPrefill(const SparkModelResidentDeployment *deployment,const char *runtime_root)
 {
-	uint32_t script[256],index,trigger,alone = 0u,waiting = 0u;
+	uint32_t script[256],pure_script[256],index,trigger,alone = 0u,waiting = 0u,continuing = 0u,pure_continuing = 0u;
 	TestBatchState state;
 	for (index=0u; index<40u; index++)
 		script[index] = 1000u + (index * 7u) % 97u;
@@ -3958,6 +4059,8 @@ static void TestScenarioModelDraftsYieldToPrefill(const SparkModelResidentDeploy
 		script[index] = script[index - 40u];
 	for (index=80u; index<256u; index++)
 		script[index] = 3000u + (index * 37u + index * index * 11u) % 4093u;
+	for (index=0u; index<256u; index++)
+		pure_script[index] = 3000u + (index * 37u + index * index * 11u) % 4093u;
 	for (trigger=8u; trigger<16u && alone <= 3u; trigger++)
 		alone = TestModelDraftFrameAt(deployment,runtime_root,script,trigger,0u,&state);
 	trigger--;
@@ -3968,16 +4071,14 @@ static void TestScenarioModelDraftsYieldToPrefill(const SparkModelResidentDeploy
 		"model drafts yield: the decode planned while a second prefill waits behind the first one's chunk stays within twice a single step's cost");
 	CHECK(state.completed_events[1] == 1u && state.completed_events[2] == 1u && state.completed_events[3] == 1u && TestScriptedOutputMatches(&state,1u,script,44u,60u) != 0u,
 		"model drafts yield: every request completes and the drafted stream stays exact");
-}
-
-
-static uint32_t TestDraftWaiting(SparkModelBatchEngine *engine)
-{
-	SparkModelResidentClientPollDescriptor descriptors[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
-	uint32_t count = 0u;
-	if ( SparkModelBatchEngineGetPollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) != SPARK_STATUS_OK )
-		return(0u);
-	return(count == TEST_RANKS + 1u && descriptors[TEST_RANKS].fd >= 0 && descriptors[TEST_RANKS].events != 0u ? 1u : 0u);
+	continuing = TestModelDraftFrameAt(deployment,runtime_root,script,trigger,2u,&state);
+	CHECK(continuing > 3u && continuing == alone && state.completed_events[1] == 1u && state.completed_events[2] == 1u &&
+		TestScriptedOutputMatches(&state,1u,script,44u,60u) != 0u,
+		"model drafts yield: continuation chunks 2..N of one in-progress prefill keep full verify stride matching alone");
+	pure_continuing = TestModelDraftFrameAt(deployment,runtime_root,pure_script,15u,2u,&state);
+	CHECK(pure_continuing > 3u && state.completed_events[1] == 1u && state.completed_events[2] == 1u &&
+		TestScriptedOutputMatches(&state,1u,pure_script,44u,60u) != 0u,
+		"model drafts yield: pure neural model drafts achieve multi-row verify stride (> 3) across continuation chunks 2..N of one cold prefill");
 }
 
 static uint32_t TestLanesLogged(uint32_t work_kind,uint64_t sequence_id)
