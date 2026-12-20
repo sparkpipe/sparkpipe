@@ -9531,7 +9531,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             elif len(toks) >= 10 and toks[0] == "param":
                 end_b = int(toks[9]) + int(toks[7])
                 k_pbytes[toks[1]] = max(k_pbytes.get(toks[1], 0), end_b)
-        assert len(k_threads) == 16 and len(k_pbytes) == 16, (sorted(k_threads), sorted(k_pbytes))
+        assert len(k_threads) == 24 and len(k_pbytes) == 24, (sorted(k_threads), sorted(k_pbytes))
 
         harness_c = tdp / "bridge_abi_test.c"
         harness_bin = tdp / "bridge_abi_test"
@@ -9598,6 +9598,16 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             '    SparkDeviceAddress peers[2] = { 0x1000u, 0x2000u };\n'
             '    assert(Skl2TrainLaunchDeterministicAllreduceF32(&br, &q, peers, 2u, 0x3000u, 512u) == SPARK_STATUS_OK);\n'
             '    assert(Skl2TrainLaunchDeterministicReduceScatterF32(&br, &q, peers, 2u, 1u, 0x3000u, 256u) == SPARK_STATUS_OK);\n'
+            '    Skl2TiledGemmF32Args tg = { 0x1000u, 0x2000u, 0x3000u, 64u, 96u, 128u, 1.0f, 0.0f };\n'
+            '    assert(Skl2TrainLaunchTiledGemmF32(&br, &q, 0u, 1u, &tg) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchTiledGemmF32(&br, &q, 0u, 0u, &tg) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchTiledGemmF32(&br, &q, 1u, 0u, &tg) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchPackPad64F32ToBf16(&br, &q, 0x1000u, 0x2000u, 32u, 96u, 64u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchTransposePad64Bf16(&br, &q, 0x1000u, 0x2000u, 96u, 32u, 64u) == SPARK_STATUS_OK);\n'
+            '    Skl2TokenEmbedBwdArgs eb = { 0x1000u, 0x2000u, 0x3000u, 16u, 512u, 32000u };\n'
+            '    assert(Skl2TrainLaunchTokenEmbedBwdF32(&br, &q, &eb) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchGradNormSqF32(&br, &q, 0x1000u, 0x2000u, 4096u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchVecAxpbyF32(&br, &q, 0x1000u, 0x2000u, 0x3000u, 4096u, 1.0f, 0.5f) == SPARK_STATUS_OK);\n'
             '    Skl2TrainBridgeClose(&br);\n'
             '    return 0;\n'
             '}\n',
@@ -9611,7 +9621,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             "-o", str(harness_bin),
         ], cwd=str(ROOT), check=True)
         out_tr = subprocess.run([str(harness_bin)], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.strip().splitlines()
-        assert len(out_tr) == 16, out_tr
+        assert len(out_tr) == 24, out_tr
         seen_tr = set()
         for line in out_tr:
             kn, bx, gx, gy, gz, cbytes = line.split()
@@ -9621,7 +9631,7 @@ kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst
             assert int(gx) > 0 and int(gy) > 0 and int(gz) > 0, line
             if kn == "mxfp8_transpose_quant_k128":
                 assert (int(gx), int(gy)) == (3, 2), f"transpose grid must map cols->x (3), rows->y (2): {line}"
-        assert len(seen_tr) == 16, seen_tr
+        assert len(seen_tr) == 24, seen_tr
 
 
 def test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions():

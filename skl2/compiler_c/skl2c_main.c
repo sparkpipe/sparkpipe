@@ -73,7 +73,8 @@ int main(int argc, char **argv) {
         else if (strcmp(arg, "--stats") == 0) stats_flag = 1;
         else if (arg[0] == '-') { fprintf(stderr, "skl2c: unknown or incomplete option: %s\n", arg); skl2_arena_free(&arena); return 2; }
         else skl2_vec_push(&inputs, (void *)arg); }
-    if (!sklc_arch_info(arch, NULL, &arch, NULL)) { fprintf(stderr, "skl2c: invalid --arch: %s\n", arch); skl2_arena_free(&arena); return 2; }
+    uint32_t sm_num = 121u;
+    if (!sklc_arch_info(arch, NULL, &arch, &sm_num)) { fprintf(stderr, "skl2c: invalid --arch: %s\n", arch); skl2_arena_free(&arena); return 2; }
     if (!skl2_is_c_ident(prefix)) { fprintf(stderr, "skl2c: invalid --prefix (must be C identifier): %s\n", prefix); skl2_arena_free(&arena); return 2; }
     err.has_jmp = 1;
     if (setjmp(err.jmp) != 0) { fprintf(stderr, "%s:%d: error[%s]: %s\n", err.file, err.line, err.code, err.msg); skl2_arena_free(&arena); return 1; }
@@ -196,8 +197,9 @@ int main(int argc, char **argv) {
             skl2_vec_free(&inputs); skl2_vec_free(&only_list); skl2_vec_free(&rename_list);
             skl2_vec_free(&model_list); skl2_vec_free(&prim_list); skl2_arena_free(&arena); return 0; } }
     if (prog->kernel_count == 0u) skl2_fail(&err, "E_EMPTY", "<cli>", 1, "no kernels selected to compile");
-    size_t img_count = 0u; Skl2KernelImage **images = sklc_compile_program(&arena, &err, prog, 1, &img_count);
-    Skl2Buf cubin; skl2_buf_init(&cubin); sklc_build_cubin(&err, images, img_count, arch, &cubin);
+    size_t img_count = 0u; Skl2Buf cubin; skl2_buf_init(&cubin); Skl2KernelImage **images = NULL;
+    if (sm_num == 0u) images = sklc_compile_metal(&arena, &err, prog, &img_count, &cubin);
+    else { images = sklc_compile_program_arch(&arena, &err, prog, 1, sm_num, &img_count); sklc_build_cubin(&err, images, img_count, arch, &cubin); }
     if (output != NULL) write_if_changed(output, cubin.data, cubin.len);
     if (emit_c_header != NULL) {
         Skl2Buf ch; skl2_buf_init(&ch); skl2_emit_c_header(&arena, &err, images, img_count, model_plan, arch, unit, &ch);

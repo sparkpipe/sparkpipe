@@ -59,3 +59,42 @@ macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
     else if (repack_mode == 2) { adamw_repack_mxfp4_warp(w_new, live_codes, live_scales, blk, lane); }
     preexit();
 }
+
+@pdl @concept(train_optim) kernel[256, 32] grad_norm_sq_f32(
+    global f32* grad_f32, global f32* out_sq_f32, u32 count) {
+    shared f32 s_red[8];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 q = ctaid_x() * 256 + tid;
+    reg u32 base = q << 2;
+    reg f32 gsq = 0.0f;
+    if (base + 4 <= count && (grad_f32[0] & 15) == 0) {
+        reg u32x4 gv = ldg128_stream(ptr_add(grad_f32, q, 16));
+        reg f32 g0 = u32_as_f32(gv[0]); reg f32 g1 = u32_as_f32(gv[1]);
+        reg f32 g2 = u32_as_f32(gv[2]); reg f32 g3 = u32_as_f32(gv[3]);
+        gsq = fma(g0, g0, fma(g1, g1, fma(g2, g2, g3 * g3)));
+    } else {
+        for (reg u32 k = 0; k < 4; k += 1) {
+            if (base + k < count) {
+                reg f32 gk = u32_as_f32(ldg32_stream(ptr_add(grad_f32, base + k, 4)));
+                gsq = fma(gk, gk, gsq);
+            }
+        }
+    }
+    reg f32 bsum = 0.0f;
+    block_reduce_sum_exact(gsq, s_red, warp_id(), lane_id(), bsum);
+    if (tid == 0) { redg_add_f32(out_sq_f32, bsum); }
+    preexit();
+}
+
+@pdl @concept(train_optim) kernel[256, 32] vec_axpby_f32(
+    global f32* x_f32, global f32* y_f32, global f32* z_f32,
+    u32 count, f32 alpha, f32 beta) {
+    acqbulk();
+    reg u32 idx = ctaid_x() * 256 + tid_x();
+    if (idx < count) {
+        reg f32 res = u32_as_f32(ldg32_stream(ptr_add(x_f32, idx, 4))) * alpha;
+        if (beta != 0.0f) { res = fma(u32_as_f32(ldg32_stream(ptr_add(y_f32, idx, 4))), beta, res); }
+        stg32(ptr_add(z_f32, idx, 4), f32_as_u32(res));
+    }
+    preexit();
+}

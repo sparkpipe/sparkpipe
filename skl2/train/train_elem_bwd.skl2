@@ -97,3 +97,18 @@ import "train_stdlib.skl2";
     }
     preexit();
 }
+
+@pdl @concept(train_elem) kernel[256, 48] token_embed_bwd_atomic_f32(
+    global u32* tok_ids, global f32* dy_f32, global f32* dw_tok_f32,
+    u32 rows, u32 dim, u32 vocab) {
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 col = ctaid_y() * 256 + tid_x();
+    if (row < rows && col < dim) {
+        reg u32 tok = ldg32_persist(ptr_add(tok_ids, row, 4));
+        if (tok < vocab) {
+            reg f32 g = u32_as_f32(ldg32_stream(ptr_add(dy_f32, mul_wide_u32(row, dim) + u32_to_u64(col), 4)));
+            redg_add_f32(ptr_add(dw_tok_f32, mul_wide_u32(tok, dim) + u32_to_u64(col), 4), g);
+        }
+    }
+    preexit();
+}

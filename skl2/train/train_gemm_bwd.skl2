@@ -135,3 +135,104 @@ macro qmma_emit_16x8_f32(USE_REDG, out_ptr, r0, r_lim, k0, k_dim, lane, acc) {
     qmma_emit_16x8_f32(1, dw_e, n0, n_dim, k0, k_dim, lane, acc);
     preexit();
 }
+
+macro train_gemm_load_elem(IS_TRANS, mat_ptr, row, col, ld_main, ld_alt, max_r, max_c, out_v) {
+    out_v = 0.0f;
+    if (row < max_r && col < max_c) {
+        reg u64 idx = (IS_TRANS == 0) ? (mul_wide_u32(row, ld_main) + u32_to_u64(col)) : (mul_wide_u32(col, ld_alt) + u32_to_u64(row));
+        out_v = u32_as_f32(ldg32_stream(ptr_add(mat_ptr, idx, 4)));
+    }
+}
+
+macro train_gemm_store_elem(c_ptr, row, col, ld_c, max_r, max_c, acc, alpha, beta) {
+    if (row < max_r && col < max_c) {
+        reg u64 p = ptr_add(c_ptr, mul_wide_u32(row, ld_c) + u32_to_u64(col), 4);
+        reg f32 res = acc * alpha;
+        if (beta != 0.0f) { res = fma(u32_as_f32(ldg32_stream(p)), beta, res); }
+        stg32(p, f32_as_u32(res));
+    }
+}
+
+@pdl @concept(train_gemm) template kernel[256, 64] tiled_gemm_f32_tpl<TRANS_A, TRANS_B>(
+    global f32* a_f32, global f32* b_f32, global f32* c_f32,
+    u32 m_dim, u32 n_dim, u32 k_dim, f32 alpha, f32 beta) {
+    shared f32 s_a[544]; shared f32 s_b[528];
+    acqbulk();
+    reg u32 bm = ctaid_y() << 5; reg u32 bn = ctaid_x() << 5;
+    if (bm >= m_dim || bn >= n_dim) { preexit(); return; }
+    reg u32 tid = tid_x(); reg u32 ty = tid >> 4; reg u32 tx = tid & 15;
+    reg u32 ra0 = ty << 1; reg u32 ra1 = ra0 + 1; reg u32 cb0 = tx << 1; reg u32 cb1 = cb0 + 1;
+    reg f32 acc00 = 0.0f; reg f32 acc01 = 0.0f; reg f32 acc10 = 0.0f; reg f32 acc11 = 0.0f;
+    for (reg u32 kt = 0; kt < k_dim; kt += 16) {
+        reg f32 va0 = 0.0f; reg f32 va1 = 0.0f; reg f32 vb0 = 0.0f; reg f32 vb1 = 0.0f;
+        train_gemm_load_elem(TRANS_A, a_f32, bm + ra0, kt + tx, k_dim, m_dim, m_dim, k_dim, va0);
+        train_gemm_load_elem(TRANS_A, a_f32, bm + ra1, kt + tx, k_dim, m_dim, m_dim, k_dim, va1);
+        train_gemm_load_elem(TRANS_B, b_f32, kt + ty, bn + cb0, n_dim, k_dim, k_dim, n_dim, vb0);
+        train_gemm_load_elem(TRANS_B, b_f32, kt + ty, bn + cb1, n_dim, k_dim, k_dim, n_dim, vb1);
+        sts32(s_a, ra0 * 17 + tx, va0); sts32(s_a, ra1 * 17 + tx, va1);
+        sts32(s_b, ty * 33 + cb0, vb0); sts32(s_b, ty * 33 + cb1, vb1);
+        barrier();
+        unroll (kk = 0..16) {
+            reg f32 a0 = lds32(s_a, ra0 * 17 + kk); reg f32 a1 = lds32(s_a, ra1 * 17 + kk);
+            reg f32 b0 = lds32(s_b, kk * 33 + cb0); reg f32 b1 = lds32(s_b, kk * 33 + cb1);
+            acc00 = fma(a0, b0, acc00); acc01 = fma(a0, b1, acc01);
+            acc10 = fma(a1, b0, acc10); acc11 = fma(a1, b1, acc11);
+        }
+        barrier();
+    }
+    train_gemm_store_elem(c_f32, bm + ra0, bn + cb0, n_dim, m_dim, n_dim, acc00, alpha, beta);
+    train_gemm_store_elem(c_f32, bm + ra0, bn + cb1, n_dim, m_dim, n_dim, acc01, alpha, beta);
+    train_gemm_store_elem(c_f32, bm + ra1, bn + cb0, n_dim, m_dim, n_dim, acc10, alpha, beta);
+    train_gemm_store_elem(c_f32, bm + ra1, bn + cb1, n_dim, m_dim, n_dim, acc11, alpha, beta);
+    preexit();
+}
+instantiate tiled_gemm_f32_tpl<0, 1> as tiled_gemm_f32_nt;
+instantiate tiled_gemm_f32_tpl<0, 0> as tiled_gemm_f32_nn;
+instantiate tiled_gemm_f32_tpl<1, 0> as tiled_gemm_f32_tn;
+
+@pdl @concept(train_gemm) kernel[128, 48] pack_pad64_f32_to_bf16(
+    global f32* src_f32, global u32* dst_bf16x2, u32 rows, u32 k_dim, u32 k_pad_pairs) {
+    acqbulk();
+    reg u32 col4 = (ctaid_x() * 128 + tid_x()) << 2;
+    reg u32 k_pad = k_pad_pairs << 1;
+    if (col4 >= k_pad) { preexit(); return; }
+    for (reg u32 r = ctaid_y(); r < rows; r += grid_y()) {
+        reg f32 f0 = 0.0f; reg f32 f1 = 0.0f; reg f32 f2 = 0.0f; reg f32 f3 = 0.0f;
+        reg u64 base = mul_wide_u32(r, k_dim) + u32_to_u64(col4);
+        if (col4 < k_dim) { f0 = u32_as_f32(ldg32_stream(ptr_add(src_f32, base, 4))); }
+        if (col4 + 1 < k_dim) { f1 = u32_as_f32(ldg32_stream(ptr_add(src_f32, base + 1, 4))); }
+        if (col4 + 2 < k_dim) { f2 = u32_as_f32(ldg32_stream(ptr_add(src_f32, base + 2, 4))); }
+        if (col4 + 3 < k_dim) { f3 = u32_as_f32(ldg32_stream(ptr_add(src_f32, base + 3, 4))); }
+        stg64(ptr_add(dst_bf16x2, mul_wide_u32(r, k_pad_pairs) + u32_to_u64(col4 >> 1), 4),
+              pack_u32x2(pack_bf16x2(f0, f1), pack_bf16x2(f2, f3)));
+    }
+    preexit();
+}
+
+@pdl @concept(train_gemm) kernel[256, 48] transpose_pad64_bf16(
+    global u16* src_bf16, global u32* dst_bf16x2, u32 src_rows_k, u32 src_cols_r, u32 k_pad_pairs) {
+    shared u32 s_tile[1056];
+    acqbulk();
+    reg u32 bc = ctaid_x() << 5; reg u32 bk = ctaid_y() << 5;
+    if (bc >= src_cols_r || bk >= (k_pad_pairs << 1)) { preexit(); return; }
+    reg u32 tid = tid_x(); reg u32 tx = tid & 31; reg u32 ty = tid >> 5;
+    unroll (q = 0..4) {
+        reg u32 rk = ty + (q << 3); reg u32 v = 0;
+        if (bk + rk < src_rows_k && bc + tx < src_cols_r) {
+            v = ldg16_stream(ptr_add(src_bf16, mul_wide_u32(bk + rk, src_cols_r) + u32_to_u64(bc + tx), 2));
+        }
+        sts32(s_tile, rk * 33 + tx, v);
+    }
+    barrier();
+    reg u32 kw = tid & 15; reg u32 rg = tid >> 4;
+    unroll (h = 0..2) {
+        reg u32 r = rg + (h << 4);
+        if (bc + r < src_cols_r) {
+            reg u32 v0 = lds32(s_tile, (kw << 1) * 33 + r);
+            reg u32 v1 = lds32(s_tile, ((kw << 1) + 1) * 33 + r);
+            stg32(ptr_add(dst_bf16x2, mul_wide_u32(bc + r, k_pad_pairs) + u32_to_u64((bk >> 1) + kw), 4),
+                  (v0 & 0xFFFF) | (v1 << 16));
+        }
+    }
+    preexit();
+}

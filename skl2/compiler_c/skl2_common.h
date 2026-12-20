@@ -188,6 +188,8 @@ void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *imag
 void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out);
 void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out);
 Skl2KernelImage **sklc_compile_program(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog, int strict_reg_budget, size_t *out_count);
+Skl2KernelImage **sklc_compile_program_arch(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog, int strict_reg_budget, uint32_t sm_num, size_t *out_count);
+Skl2KernelImage **sklc_compile_metal(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog, size_t *out_count, Skl2Buf *out_msl);
 void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const char *arch, Skl2Buf *out_cubin);
 void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len, const char *source_label, const uint8_t *source_bytes, size_t source_len, const char *arch, Skl2Buf *out_manifest);
 void sklc_nvrm_short_name(const char *name, char out[65]);

@@ -1,6 +1,7 @@
 #import <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
 
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 
 #include "runtime/device/device_backend.h"
+#include "sparkpipe/spark_skl2_bundle.h"
 
 typedef enum MetalMemoryKind
 {
@@ -101,6 +103,7 @@ typedef struct MetalQueue
 	void *spans;
 	uint32_t open_operations;
 	uint64_t open_sequence;
+	uint64_t res_epoch;
 	uint64_t callbacks_queued;
 	uint64_t callbacks_run;
 	struct MetalQueue *next_queue;
@@ -113,6 +116,11 @@ static uint64_t metal_page_bytes;
 static uint64_t metal_segmented_next = METAL_SEGMENTED_ADDRESS_BASE;
 static pthread_mutex_t metal_queues_mutex = PTHREAD_MUTEX_INITIALIZER;
 static MetalQueue *metal_queues;
+static pthread_mutex_t metal_res_mutex = PTHREAD_MUTEX_INITIALIZER;
+static MetalAllocation **metal_res_allocs;
+static size_t metal_res_count;
+static size_t metal_res_cap;
+static uint64_t metal_res_epoch = 1u;
 
 static uint64_t MetalNowNs(void)
 {
@@ -199,6 +207,83 @@ SparkStatus SparkDeviceBackendShutdown(void)
 static id<MTLBuffer> MetalBuffer(const MetalAllocation *metal)
 {
 	return((__bridge id<MTLBuffer>)metal->buffer);
+}
+
+static void MetalTrackAdd(MetalAllocation *metal)
+{
+	if ( metal == 0 || metal->buffer == 0 )
+		return;
+	pthread_mutex_lock(&metal_res_mutex);
+	if ( metal_res_count >= metal_res_cap )
+	{
+		size_t next_cap = metal_res_cap != 0u ? metal_res_cap * 2u : 64u;
+		MetalAllocation **grown = (MetalAllocation **)realloc(metal_res_allocs,next_cap * sizeof(*grown));
+		if ( grown != 0 )
+		{
+			metal_res_allocs = grown;
+			metal_res_cap = next_cap;
+		}
+	}
+	if ( metal_res_count < metal_res_cap )
+	{
+		metal_res_allocs[metal_res_count++] = metal;
+		metal_res_epoch++;
+	}
+	pthread_mutex_unlock(&metal_res_mutex);
+}
+
+static void MetalTrackRemove(MetalAllocation *metal)
+{
+	size_t i;
+	if ( metal == 0 || metal->buffer == 0 )
+		return;
+	pthread_mutex_lock(&metal_res_mutex);
+	for ( i = 0u; i < metal_res_count; i++ )
+	{
+		if ( metal_res_allocs[i] == metal )
+		{
+			metal_res_allocs[i] = metal_res_allocs[--metal_res_count];
+			metal_res_epoch++;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&metal_res_mutex);
+}
+
+static void MetalEnsureResident(MetalQueue *queue, id<MTLComputeCommandEncoder> encoder)
+{
+	id<MTLBuffer> stack_bufs[128];
+	id<MTLBuffer> __strong *heap_bufs = 0;
+	id<MTLBuffer> __strong *bufs = stack_bufs;
+	size_t i, count = 0u;
+	uint64_t epoch;
+	pthread_mutex_lock(&metal_res_mutex);
+	epoch = metal_res_epoch;
+	if ( queue->res_epoch != epoch && metal_res_count != 0u )
+	{
+		if ( metal_res_count > 128u )
+		{
+			heap_bufs = (id<MTLBuffer> __strong *)calloc(metal_res_count,sizeof(*heap_bufs));
+			if ( heap_bufs != 0 )
+				bufs = heap_bufs;
+		}
+		if ( metal_res_count <= 128u || heap_bufs != 0 )
+		{
+			for ( i = 0u; i < metal_res_count; i++ )
+				if ( metal_res_allocs[i]->buffer != 0 )
+					bufs[count++] = (__bridge id<MTLBuffer>)metal_res_allocs[i]->buffer;
+		}
+	}
+	pthread_mutex_unlock(&metal_res_mutex);
+	if ( count != 0u )
+		[encoder useResources:bufs count:count usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+	if ( heap_bufs != 0 )
+	{
+		for ( i = 0u; i < count; i++ )
+			heap_bufs[i] = nil;
+		free((void *)heap_bufs);
+	}
+	queue->res_epoch = epoch;
 }
 
 static void MetalReleaseRecord(MetalAllocation *metal)
@@ -325,6 +410,7 @@ SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation)
 			allocation->host = private_space != 0u ? 0 : buffer.contents;
 			allocation->device = (SparkDeviceAddress)buffer.gpuAddress;
 			allocation->backend = metal;
+			MetalTrackAdd(metal);
 		}
 	}
 	return(SPARK_STATUS_OK);
@@ -364,6 +450,7 @@ SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *allocation, void *
 	allocation->host = host;
 	allocation->device = (SparkDeviceAddress)MetalBuffer(metal).gpuAddress + metal->offset;
 	allocation->backend = metal;
+	MetalTrackAdd(metal);
 	return(SPARK_STATUS_OK);
 }
 
@@ -407,7 +494,10 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd,
 		metal_segmented_next += (metal->memory_bytes + (1ull << 30) - 1u) / (1ull << 30) * (1ull << 30) + (1ull << 30);
 	}
 	else
+	{
 		allocation->device = (SparkDeviceAddress)MetalBuffer(metal).gpuAddress + metal->offset;
+		MetalTrackAdd(metal);
+	}
 	allocation->backend = metal;
 	return(SPARK_STATUS_OK);
 }
@@ -415,7 +505,10 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd,
 void SparkDeviceBackendRelease(SparkDeviceAllocation *allocation)
 {
 	if ( allocation->backend != 0 )
+	{
+		MetalTrackRemove((MetalAllocation *)allocation->backend);
 		MetalReleaseRecord((MetalAllocation *)allocation->backend);
+	}
 	allocation->backend = 0;
 }
 
@@ -603,6 +696,7 @@ static void MetalEndCompute(MetalQueue *queue)
 		MetalReleaseObject(&queue->compute);
 	}
 	queue->last_pipeline = 0;
+	queue->res_epoch = 0u;
 }
 
 static SparkStatus MetalCommit(MetalQueue *queue, const MetalMark *mark, const char *operation)
@@ -991,17 +1085,85 @@ SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *event, uint64_t timeou
 	return(status);
 }
 
+static int MetalHasSuffix(const char *path, const char *suffix)
+{
+	size_t plen = strlen(path), slen = strlen(suffix);
+	return(plen >= slen && strcmp(path + plen - slen,suffix) == 0);
+}
+
+static SparkStatus MetalCompileSource(SparkDeviceLibrary *library, NSString *source)
+{
+	NSError *error = nil;
+	MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+	id<MTLLibrary> loaded;
+	opts.languageVersion = MTLLanguageVersion3_1;
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+	if ( @available(macOS 15.0, *) )
+		{ opts.languageVersion = MTLLanguageVersion3_2; opts.mathMode = MTLMathModeSafe; }
+	else
+#endif
+	{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+	}
+	loaded = source != nil ? [metal_device newLibraryWithSource:source options:opts error:&error] : nil;
+	if ( loaded == nil )
+		return(SparkDeviceRecordError(SPARK_STATUS_PARSE_ERROR,"library_load",library->owner,error != nil ? (int32_t)error.code : 0,
+			error != nil ? error.localizedDescription.UTF8String : "cannot compile Metal source library"));
+	library->backend = (__bridge_retained void *)loaded;
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus MetalLoadSkl2Bundle(SparkDeviceLibrary *library, const char *path)
+{
+	SparkSkl2Bundle bundle;
+	SparkStatus st = SparkSkl2BundleOpen(path,&bundle);
+	NSString *source;
+	if ( st != SPARK_STATUS_OK )
+		return(SparkDeviceRecordError(st,"library_load",library->owner,0,"invalid SKL2BIN bundle"));
+	if ( strcmp(bundle.header.arch,"metal") != 0 )
+	{
+		SparkSkl2BundleClose(&bundle);
+		return(SparkDeviceRecordError(SPARK_STATUS_TARGET_MISMATCH,"library_load",library->owner,0,"SKL2BIN bundle arch is not metal"));
+	}
+	source = [[NSString alloc] initWithBytes:bundle.cubin length:(NSUInteger)bundle.cubin_bytes encoding:NSUTF8StringEncoding];
+	SparkSkl2BundleClose(&bundle);
+	return(MetalCompileSource(library,source));
+}
+
 SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *library, const char *path)
 {
 	@autoreleasepool
 	{
-		NSError *error = nil;
-		NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
-		id<MTLLibrary> loaded = url != nil ? [metal_device newLibraryWithURL:url error:&error] : nil;
-		if ( loaded == nil )
-			return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"library_load",library->owner,error != nil ? (int32_t)error.code : 0,
-				error != nil ? error.localizedDescription.UTF8String : "cannot read the Metal library"));
-		library->backend = (__bridge_retained void *)loaded;
+		uint8_t magic[SPARK_SKL2_BUNDLE_MAGIC_LEN] = { 0 };
+		static const uint8_t kMagic[SPARK_SKL2_BUNDLE_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
+		FILE *probe = fopen(path,"rb");
+		size_t got = 0u;
+		if ( probe == 0 )
+			return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"library_load",library->owner,errno,"cannot open the Metal library"));
+		got = fread(magic,1u,sizeof(magic),probe);
+		fclose(probe);
+		if ( got == sizeof(magic) && memcmp(magic,kMagic,sizeof(kMagic)) == 0 )
+			return(MetalLoadSkl2Bundle(library,path));
+		if ( MetalHasSuffix(path,".metal") || MetalHasSuffix(path,".msl") )
+		{
+			NSError *serr = nil;
+			NSString *src = [NSString stringWithContentsOfFile:[NSString stringWithUTF8String:path] encoding:NSUTF8StringEncoding error:&serr];
+			if ( src == nil )
+				return(SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"library_load",library->owner,serr != nil ? (int32_t)serr.code : 0,"cannot read Metal source"));
+			return(MetalCompileSource(library,src));
+		}
+		{
+			NSError *error = nil;
+			NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+			id<MTLLibrary> loaded = url != nil ? [metal_device newLibraryWithURL:url error:&error] : nil;
+			if ( loaded == nil )
+				return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"library_load",library->owner,error != nil ? (int32_t)error.code : 0,
+					error != nil ? error.localizedDescription.UTF8String : "cannot read the Metal library"));
+			library->backend = (__bridge_retained void *)loaded;
+		}
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -1011,12 +1173,40 @@ void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library)
 	MetalReleaseObject(&library->backend);
 }
 
+static void MetalFormatShortName(const char *name, char out[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
+{
+	size_t len = strlen(name), blen = len, idx = 2u, end, cnt;
+	const char *base = name;
+	char hex[SPARK_SHA256_HEX_BYTES];
+	if ( len > 2u && name[0] == '_' && name[1] == 'Z' )
+	{
+		if ( idx < len && name[idx] == 'N' ) { idx++; while ( idx < len && strchr("rVKRO",name[idx]) != 0 ) idx++; }
+		while ( idx < len )
+		{
+			if ( name[idx] == 'L' ) { idx++; continue; }
+			if ( !isdigit((unsigned char)name[idx]) ) break;
+			end = idx; while ( end < len && isdigit((unsigned char)name[end]) ) end++;
+			cnt = (size_t)strtoull(name + idx,0,10);
+			if ( cnt == 0u || len - end < cnt ) break;
+			base = name + end; blen = cnt; idx = end + cnt;
+		}
+	}
+	(void)SparkSha256Bytes(name,len,hex);
+	snprintf(out,SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u,"%.*s_%.12s",(int)(blen < 51u ? blen : 51u),base,hex);
+}
+
 SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
 {
-	(void)library;
-	(void)name;
-	(void)short_name;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_create",0,0,"the Metal backend takes kernel names of at most 64 bytes"));
+	@autoreleasepool
+	{
+		id<MTLLibrary> loaded = (__bridge id<MTLLibrary>)library->backend;
+		id<MTLFunction> fn;
+		MetalFormatShortName(name,short_name);
+		fn = [loaded newFunctionWithName:[NSString stringWithUTF8String:short_name]];
+		if ( fn != nil )
+			return(SPARK_STATUS_OK);
+	}
+	return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"kernel_create",name,0,"the Metal library has no shortened function of that name"));
 }
 
 SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char *name)
@@ -1069,6 +1259,8 @@ SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkD
 			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_launch",kernel->name,0,"cannot create a Metal compute encoder");
 		else
 		{
+			if ( launch->binding_count == 0u )
+				MetalEnsureResident(metal,encoder);
 			if ( metal->last_pipeline != kernel->backend )
 			{
 				[encoder setComputePipelineState:(__bridge id<MTLComputePipelineState>)kernel->backend];
@@ -1090,8 +1282,7 @@ SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkD
 		}
 		if ( status == SPARK_STATUS_OK && encoder != nil )
 		{
-			if ( launch->shared_bytes != 0u )
-				[encoder setThreadgroupMemoryLength:(launch->shared_bytes + 15u) / 16u * 16u atIndex:0];
+			[encoder setThreadgroupMemoryLength:((launch->shared_bytes != 0u ? launch->shared_bytes : 16u) + 15u) / 16u * 16u atIndex:0];
 			[encoder dispatchThreadgroups:MTLSizeMake(launch->groups.x,launch->groups.y,launch->groups.z)
 				threadsPerThreadgroup:MTLSizeMake(launch->threads.x,launch->threads.y,launch->threads.z)];
 			status = MetalCounted(metal,queue->submitted,"kernel_launch");

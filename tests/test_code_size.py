@@ -1761,11 +1761,15 @@ CEILING = 381715
 # Wave 40 (cmetric 96.57 -> 96.77): 24-warp pipeline(2) moe_nvfp4_skinny_w1w3_batched_l{8,16,32}
 # (80 regs via nvfp4_dot16_lowreg), unified 16-pass idx_merge_topk + lds128 radix16_hist_reduce,
 # 2x/4x unrolled causal_conv_{tiled,serial}, 128-bit sh_attn_latent_partial, and ureg sh_gqa_*_p (-12 skl2).
-CEILING = 234716
-INFERENCE_CEILING = 161308
-SKL2_CEILING = 32943
+# Unified skl2 Apple Metal 3.1 backend (sklc_metal.c + --arch metal SKL2BIN in
+# device_metal.m + Makefile Darwin target), Blackwell --arch sm120 GDDR7/cluster
+# scheduling, model-neutral 24-kernel skl2/train unification, and comparable
+# Apple-reference mmetric wrapper (+1 inference, +1057 skl2, +9 tools; exact).
+CEILING = 235783
+INFERENCE_CEILING = 161309
+SKL2_CEILING = 34000
 SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 40469
+TOOLS_CEILING = 40478
 
 
 ROOT = Path(__file__).resolve().parent.parent
