@@ -833,6 +833,16 @@ static int msl_try_coalesce_stg32(MslCompiler *mc, const Skl2Expr *e, int ind) {
     mc->stg_addr[mc->stg_n] = ac; mc->stg_val[mc->stg_n++] = vc; if (mc->stg_n == 4) msl_flush_stg(mc);
     return 1;
 }
+static const char *msl_fold_decl_if(MslCompiler *mc, const Skl2StmtList *stmts, size_t *ip, const char *nm, const char *vt, const Skl2Expr *ie) {
+    if (ie == NULL || !msl_is_pure(mc, ie) || *ip + 1u >= stmts->len) return NULL;
+    const Skl2Stmt *nx = stmts->items[*ip + 1u], *cs[4]; int nc = 0; Skl2MetaVal cv;
+    while ((nx->kind == STMT_IF || nx->kind == STMT_IF_CONSTEXPR) && nx->else_body.len == 0u && nx->body.len == 1u && nc < 4 && !skl2_try_eval_meta(mc->a, nx->e1, &mc->consts, &cv)) { cs[nc++] = nx; nx = nx->body.items[0]; }
+    if (nc == 0 || nx->kind != STMT_ASSIGN || strcmp(nx->op, "=") != 0 || nx->e1->kind != EXPR_IDENT || strcmp(nx->e1->sval, nm) != 0 || !msl_is_pure_ex(mc, nx->e2, 2)) return NULL;
+    MslRefCnt rc = { nm, 0, 0 }; for (int j = 0; j < nc; ++j) { if (!msl_is_pure_ex(mc, cs[j]->e1, 2)) return NULL; skl2_walk_expr(cs[j]->e1, msl_ref_expr_cb, &rc); }
+    skl2_walk_expr(nx->e2, msl_ref_expr_cb, &rc); if (rc.count > 0) return NULL;
+    const char *cc = msl_emit_cond(mc, cs[0]->e1); for (int j = 1; j < nc; ++j) cc = skl2_arena_sprintf(mc->a, "(%s && %s)", cc, msl_emit_cond(mc, cs[j]->e1));
+    (*ip)++; return skl2_arena_sprintf(mc->a, "(%s ? %s : %s)", cc, msl_cast(mc->a, msl_emit_expr(mc, nx->e2), vt), msl_cast(mc->a, msl_emit_expr(mc, ie), vt));
+}
 static void msl_emit_stmts(MslCompiler *mc, const Skl2StmtList *stmts, int ind) {
     const Skl2Stmt **sink = stmts->len > 1u ? msl_compute_sinks(mc, stmts) : NULL;
     uint32_t *dead = stmts->len > 1u ? (uint32_t *)skl2_arena_alloc(mc->a, stmts->len * sizeof(uint32_t)) : NULL; if (dead != NULL) memset(dead, 0, stmts->len * sizeof(uint32_t));
@@ -845,8 +855,9 @@ static void msl_emit_stmts(MslCompiler *mc, const Skl2StmtList *stmts, int ind) 
                 const char *ct = msl_ctype((sink != NULL && sink[i] != NULL) ? sink[i]->vtype : st->vtype); skl2_buf_printf(&mc->body, "%*s%s ", ind, "", ct);
                 for (int first = 1;; first = 0) {
                     const Skl2Stmt *sk = sink != NULL ? sink[i] : NULL; const char *nm = sk != NULL ? sk->name : st->name, *vt = sk != NULL ? sk->vtype : st->vtype;
-                    const Skl2Expr *ie = sk != NULL ? st->e2 : st->e1; int uni = msl_decl_uni(mc, stmts, i, nm, ie); const char *rhs = ie == NULL ? "{}" : (strcmp(vt, "u64") == 0 ? msl_u64_side(mc, ie, msl_emit_expr(mc, ie), 1) : msl_cast(mc->a, msl_emit_expr(mc, ie), vt));
-                    if (dead != NULL && dead[i] > 0u) { msl_release_dead(mc, dead, i, i); dead[i] = 0u; } const char *cn = msl_bind_var(mc, nm, vt, uni); if (!uni && dead != NULL) dead[msl_last_use(stmts, i, nm)] += msl_type_regs(vt);
+                    const Skl2Expr *ie = sk != NULL ? st->e2 : st->e1; int uni = msl_decl_uni(mc, stmts, i, nm, ie); size_t di = i;
+                    const char *rhs = msl_fold_decl_if(mc, stmts, &i, nm, vt, ie); if (rhs == NULL) rhs = ie == NULL ? "{}" : (strcmp(vt, "u64") == 0 ? msl_u64_side(mc, ie, msl_emit_expr(mc, ie), 1) : msl_cast(mc->a, msl_emit_expr(mc, ie), vt));
+                    if (dead != NULL) { msl_release_dead(mc, dead, di, i); for (size_t k = di; k <= i; ++k) dead[k] = 0u; } const char *cn = msl_bind_var(mc, nm, vt, uni); if (!uni && dead != NULL) dead[msl_last_use(stmts, i, nm)] += msl_type_regs(vt);
                     if (msl_is_zero_str(rhs)) skl2_map_set(&mc->zero_vars, cn, (void *)1); skl2_buf_printf(&mc->body, "%s%s = %s", first ? "" : ", ", cn, rhs);
                     while (i + 1u < stmts->len && ((sink != NULL && sink[i + 1u] == stmts->items[i + 1u]) || ((stmts->items[i + 1u]->kind == STMT_DECL || (sink != NULL && sink[i + 1u] != NULL)) && msl_try_elide_decl(mc, stmts, sink, dead, i + 1u, 0)))) ++i;
                     if (i + 1u >= stmts->len) break;
