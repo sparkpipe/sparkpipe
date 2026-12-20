@@ -1589,6 +1589,123 @@ static void TestScenarioChainBoundWhilePrefillWaits(const SparkModelResidentDepl
 	SparkModelBatchEngineDestroy(engine);
 }
 
+static SparkModelBatchEngine *TestConnectPrefillCap(
+	const SparkModelResidentDeployment *deployment,
+	TestBatchState *state,
+	const char *runtime_root,
+	uint32_t max_rows,
+	uint32_t concurrent_rows)
+{
+	SparkModelBatchEngineConfiguration configuration;
+	SparkModelBatchEngine *engine = 0;
+	TestConfigure(&configuration,deployment,state,runtime_root,max_rows,8u,0u);
+	configuration.max_concurrent_prefill_rows = concurrent_rows;
+	CHECK(SparkModelBatchEngineConnect(&configuration,&engine) == SPARK_STATUS_OK,"concurrent prefill cap: connect");
+	return(engine);
+}
+
+static void TestCountInterleavedDecodeBetweenPrefills(
+	uint64_t decode_id,
+	uint64_t prefill_id,
+	uint32_t from,
+	uint32_t *out_prefill_waves,
+	uint32_t *out_mid_decodes)
+{
+	SparkModelServingLane lane;
+	uint32_t index,first_p = UINT32_MAX,last_p = 0u,waves = 0u,mid = 0u;
+	for (index=from; MockResidentClientLaneLog(index,&lane) != 0u; index++)
+	{
+		if ( lane.request_id == prefill_id && MockResidentClientLaneWorkKind(index) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
+		{
+			if ( first_p == UINT32_MAX )
+				first_p = index;
+			last_p = index;
+			waves++;
+		}
+	}
+	for (index=first_p != UINT32_MAX ? first_p + 1u : 0u; first_p != UINT32_MAX && index<last_p; index++)
+		if ( MockResidentClientLaneLog(index,&lane) != 0u && lane.request_id == decode_id &&
+			MockResidentClientLaneWorkKind(index) == SPARK_MODEL_SERVING_WORK_KIND_DECODE )
+			mid++;
+	*out_prefill_waves = waves;
+	*out_mid_decodes = mid;
+}
+
+static void TestConcurrentPrefillSoloFullWave(
+	const SparkModelResidentDeployment *deployment,
+	const char *runtime_root,
+	const uint32_t *prompt128)
+{
+	TestBatchState state = {0};
+	SparkModelBatchEngine *engine;
+	MockResidentClientReset();
+	engine = TestConnectPrefillCap(deployment,&state,runtime_root,128u,32u);
+	if ( engine == 0 )
+		return;
+	MockResidentClientSetAutoTokens(1u);
+	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
+	TestSubmitPrompt(engine,1u,980u,1u,prompt128,128u);
+	TestDriveUntilTerminal(engine,&state,1u,400u);
+	CHECK(state.completed_events[1] == 1u && TestLaneKindCount(1u,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,0u,TestLaneLogCount()) == 1u,
+		"concurrent prefill cap: with zero active decode streams, a 128-token prompt uses the full 128-row prefill budget in one wave");
+	SparkModelBatchEngineDestroy(engine);
+}
+
+static void TestConcurrentPrefillInterleavesDecode(
+	const SparkModelResidentDeployment *deployment,
+	const char *runtime_root,
+	const uint32_t *short_prompt,
+	const uint32_t *cold_prompt,
+	uint32_t cold_tokens,
+	uint32_t max_rows,
+	uint32_t concurrent_rows,
+	uint32_t expected_waves)
+{
+	TestBatchState state = {0};
+	SparkModelBatchEngine *engine;
+	uint32_t steps,mark,waves = 0u,mid = 0u;
+	MockResidentClientReset();
+	engine = TestConnectPrefillCap(deployment,&state,runtime_root,max_rows,concurrent_rows);
+	if ( engine == 0 )
+		return;
+	MockResidentClientSetAutoTokens(1u);
+	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
+	TestSubmitPrompt(engine,1u,981u + concurrent_rows,20u,short_prompt,8u);
+	for (steps=0u; steps<200u && state.token_events[1] < 1u; steps++)
+		TestDrive(engine,1u);
+	mark = TestLaneLogCount();
+	TestSubmitPrompt(engine,2u,982u + concurrent_rows,2u,cold_prompt,cold_tokens);
+	TestDriveUntilTerminal(engine,&state,2u,800u);
+	TestCountInterleavedDecodeBetweenPrefills(1u,2u,mark,&waves,&mid);
+	CHECK(state.completed_events[1] == 1u && state.completed_events[2] == 1u && waves == expected_waves && mid >= 1u,
+		"concurrent prefill cap: while an active decode stream runs, cold prefill chunks at concurrent limit and interleaves decode");
+	SparkModelBatchEngineDestroy(engine);
+}
+
+static void TestScenarioConcurrentPrefillYieldsToDecode(const SparkModelResidentDeployment *deployment,const char *runtime_root)
+{
+	SparkModelBatchEngineConfiguration bad_cfg;
+	TestBatchState state = {0};
+	SparkModelBatchEngine *engine = 0;
+	uint32_t solo_prompt[128],short_prompt[8],cold_prompt[128],block_prompt[16],index;
+	for (index=0u; index<128u; index++)
+	{
+		solo_prompt[index] = 1000u + index;
+		cold_prompt[index] = 2000u + index;
+	}
+	for (index=0u; index<16u; index++)
+		block_prompt[index] = 3000u + index;
+	for (index=0u; index<8u; index++)
+		short_prompt[index] = 4000u + index;
+	TestConcurrentPrefillSoloFullWave(deployment,runtime_root,solo_prompt);
+	TestConcurrentPrefillInterleavesDecode(deployment,runtime_root,short_prompt,cold_prompt,128u,128u,32u,4u);
+	TestConcurrentPrefillInterleavesDecode(deployment,runtime_root,short_prompt,block_prompt,16u,64u,2u,4u);
+	TestConfigure(&bad_cfg,deployment,&state,runtime_root,128u,8u,0u);
+	bad_cfg.max_concurrent_prefill_rows = 129u;
+	CHECK(SparkModelBatchEngineConnect(&bad_cfg,&engine) == SPARK_STATUS_INVALID_ARGUMENT && engine == 0,
+		"concurrent prefill cap: max_concurrent_prefill_rows above max_prefill_rows_per_submission is rejected");
+}
+
 static void TestScenarioChainTimeBound(const SparkModelResidentDeployment *deployment,const char *runtime_root)
 {
 	TestBatchState state = {0};
@@ -5425,6 +5542,7 @@ int main(void)
 	TestScenarioInteractiveFirst(&deployment,runtime_root);
 	TestScenarioBackgroundNeverStreams(&deployment,runtime_root);
 	TestScenarioCancelBetweenWavesFreesSequence(&deployment,runtime_root);
+	TestScenarioConcurrentPrefillYieldsToDecode(&deployment,runtime_root);
 	TestScenarioChainTimeBound(&deployment,runtime_root);
 	TestScenarioDecodeAfterPrefill(&deployment,runtime_root);
 	TestScenarioPartialCopyCapacity(&deployment,runtime_root);

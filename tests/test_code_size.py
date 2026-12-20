@@ -1785,8 +1785,9 @@ CEILING = 381715
 # Toss Payments v2 Billing (MID bill_sinde77x4): tools/sparkpipe_pay.py (+173) adds
 # TOSS_BILLING_CLIENT_KEY/SECRET_KEY/TEST_VERIFY config, mode-0600 billing.json storage,
 # /v1/billing/authorizations/issue + /v1/billing/{billingKey} charge, and card CRUD routes.
-CEILING = 235602
-INFERENCE_CEILING = 161308
+# Adaptive concurrent prefill chunking under active decode (#2871, +55 inference lines).
+CEILING = 235657
+INFERENCE_CEILING = 161363
 SKL2_CEILING = 32828
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 41639
