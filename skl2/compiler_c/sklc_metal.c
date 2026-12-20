@@ -679,8 +679,8 @@ static void msl_emit_if(MslCompiler *mc, const Skl2Stmt *st, int ind) {
 typedef struct MslRefCnt { const char *name; int count, written; } MslRefCnt;
 static void msl_ref_expr_cb(const Skl2Expr *e, void *ctx) { MslRefCnt *rc = (MslRefCnt *)ctx; if (e->kind == EXPR_IDENT && e->sval != NULL && strcmp(e->sval, rc->name) == 0) rc->count++; }
 static int msl_ref_stmt_cb(const Skl2Stmt *st, void *ctx) {
-    MslRefCnt *rc = (MslRefCnt *)ctx;
-    if (st->kind == STMT_ASSIGN && st->e1 != NULL) { const Skl2Expr *t = st->e1; while (t->kind == EXPR_FIELD || t->kind == EXPR_INDEX) t = t->a; if (t->kind == EXPR_IDENT && strcmp(t->sval, rc->name) == 0) rc->written = 1; }
+    MslRefCnt *rc = (MslRefCnt *)ctx; const Skl2Stmt *as = st->kind == STMT_ASSIGN ? st : st->step;
+    if (as != NULL && as->kind == STMT_ASSIGN && as->e1 != NULL) { const Skl2Expr *t = as->e1; while (t->kind == EXPR_FIELD || t->kind == EXPR_INDEX) t = t->a; if (t->kind == EXPR_IDENT && strcmp(t->sval, rc->name) == 0) rc->written = 1; }
     skl2_walk_stmt_exprs(st, 0, msl_ref_expr_cb, rc); return 0;
 }
 static int msl_is_imm_expr(const Skl2Expr *e) {
@@ -1004,16 +1004,16 @@ static Skl2KernelImage *msl_compile_one(Skl2Arena *a, Skl2Err *err, const Skl2Lo
     size_t body_len = mc.body.len; skl2_buf_push_u8(&mc.body, '\0'); const char *bs = (const char *)mc.body.data; char sn[65]; sklc_nvrm_short_name(kdef->name, sn);
     skl2_buf_printf(out_msl, "[[max_total_threads_per_threadgroup(%u)]]\nkernel void %s(constant uchar *_kparams [[buffer(0)]], threadgroup uchar *_sm_dy [[threadgroup(0)]],\n  uint3 _gid [[threadgroup_position_in_grid]], uint3 _ngroups [[threadgroups_per_grid]],\n  uint3 _ntid [[threads_per_threadgroup]], uint _tid [[thread_index_in_threadgroup]],\n  uint _lane [[thread_index_in_simdgroup]], uint _wid [[simdgroup_index_in_threadgroup]]) {\n  alignas(16) threadgroup uchar _sm_st[%uu]; const uint _dbase = %uu;\n  (void)_kparams; (void)_sm_dy; (void)_sm_st; (void)_dbase; (void)_gid; (void)_ngroups; (void)_ntid; (void)_tid; (void)_lane; (void)_wid;\n", kdef->block, sn, mc.dyn_base > 0u ? mc.dyn_base : 16u, mc.dyn_base);
     static const char *const kParamCts[] = { "ulong", "uint", "int", "float", "skl2_u32x2", "skl2_f32x2", "skl2_u32x4", "skl2_f32x4", "skl2_u32x8" }; uint32_t pregs = 0u;
-    for (size_t ci = 0u; ci < sizeof(kParamCts) / sizeof(kParamCts[0]); ++ci) {
-        int any = 0;
+    for (size_t ci = 0u; ci < sizeof(kParamCts) / sizeof(kParamCts[0]); ++ci) for (int ro = 1, any = 0; ro >= 0; --ro, any = 0) {
         for (size_t i = 0u; i < kdef->param_count; ++i) {
             const Skl2LoweredParam *p = &kdef->params[i]; if (p->is_blob || strcmp(msl_ctype(p->is_ptr ? "u64" : p->type), kParamCts[ci]) != 0) continue;
             char pn[128]; snprintf(pn, sizeof(pn), "v_%s", p->name); if (!msl_body_uses_id(bs, pn)) continue;
-            pregs += msl_type_regs(p->is_ptr ? "u64" : p->type);
-            if (!any) { skl2_buf_printf(out_msl, "  %s ", kParamCts[ci]); any = 1; } else skl2_buf_puts(out_msl, ", ");
+            MslRefCnt pr = { p->name, 0, 0 }; (void)skl2_walk_stmts(&kdef->body, msl_ref_stmt_cb, &pr); if ((!pr.written && pmeta[i].bytes >= 4u) != ro) continue;
+            if (!ro) pregs += msl_type_regs(p->is_ptr ? "u64" : p->type);
+            if (!any) { skl2_buf_printf(out_msl, ro ? "  constant %s " : "  %s ", kParamCts[ci]); any = 1; } else skl2_buf_puts(out_msl, ", ");
             if (pmeta[i].bytes == 1u) skl2_buf_printf(out_msl, "%s = uint(_kparams[%uu])", pn, pmeta[i].offset);
             else if (pmeta[i].bytes == 2u) skl2_buf_printf(out_msl, "%s = uint(*(constant ushort *)(_kparams + %uu))", pn, pmeta[i].offset);
-            else skl2_buf_printf(out_msl, "%s = *(constant %s *)(_kparams + %uu)", pn, kParamCts[ci], pmeta[i].offset);
+            else skl2_buf_printf(out_msl, ro ? "&%s = *(constant %s *)(_kparams + %uu)" : "%s = *(constant %s *)(_kparams + %uu)", pn, kParamCts[ci], pmeta[i].offset);
         }
         if (any) skl2_buf_puts(out_msl, ";\n");
     }
