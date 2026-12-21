@@ -2288,7 +2288,7 @@ class App:
         return self.cfg.toss_billing_secret if (order and order.get("billing")) or not self.cfg.toss_secret else self.cfg.toss_secret
 
     def customer_key(self, account):
-        return "sp_" + account
+        return "sparkpipe_1_" + account
 
     def billing_view(self, account):
         saved = self.billing.get(account)

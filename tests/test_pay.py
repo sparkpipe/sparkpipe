@@ -1017,7 +1017,9 @@ def check_toss_billing(failures, work, fake, mailbox):
             failures.append(f"unexpected Toss billing config: {config}")
         sign_in(buyer, mailbox, "bill@acme.example", company="Bill Co", accept=True)
         account = server.app.book.emails["bill@acme.example"]
-        ckey = "sp_" + account
+        ckey = "sparkpipe_1_" + account
+        if not (22 <= len(ckey) <= 255) or not re.match(r"^[A-Za-z0-9-_=.@]+$", ckey):
+            failures.append(f"billing customerKey fails Toss v2 format/length (>=22): {ckey}")
         if buyer("GET", "/toss/billing")[1] != {"enabled": True, "test": True, "card": None}:
             failures.append("billing state before card save is not empty")
         if buyer("POST", "/order", {"product": "credits", "hc": 5, "processor": "toss", "mode": "billing", "useSavedCard": True})[0] != 404:
