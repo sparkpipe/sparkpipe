@@ -252,6 +252,21 @@ static SparkStatus QdBindBf16Expert(QdState *state, const SparkStageRunnerDevice
 	return status;
 }
 
+static SparkStatus QdBindExpert(QdState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, const char *name, uint64_t rows,
+	uint64_t columns, SparkDeviceExpertMatrix *bound)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const QdVariant *v = state->v;
+	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	SparkNamedPackEntry entry;
+	snprintf(key, sizeof(key), "layers.%u.%s", index, name);
+	if ( SparkNamedPackEntryLoad(&s->pack, key, &entry) == SPARK_STATUS_OK && strcmp(entry.kind, "fp8_e4m3") == 0 )
+		return SparkDeviceStageBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+			v->local_experts, v->top_k, (uint64_t)v->local_experts * rows * columns,
+			(uint64_t)v->local_experts * rows * ((columns + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K) * sizeof(float), bound);
+	return (v->expert_bf16 != 0u ? QdBindBf16Expert : QdBindNvfp4)(state, weights, index, name, rows, columns, bound);
+}
+
 static SparkStatus QdBindMoe(QdState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, QdLayer *layer)
 {
 	const QdVariant *v = state->v;
@@ -261,9 +276,9 @@ static SparkStatus QdBindMoe(QdState *state, const SparkStageRunnerDeviceWeights
 		{ "moe_shared_gate_up", "bf16", 2u * shared * hidden * 2u, &layer->shared_gate_up }, { "moe_shared_down", "bf16", hidden * shared * 2u, &layer->shared_down }
 	};
 	SparkStatus status = QdBindTensors(&state->base.stage, weights, index, items, QD_COUNT(items));
-	SPARK_TRY(status, (v->expert_bf16 != 0u ? QdBindBf16Expert : QdBindNvfp4)(state, weights, index, "moe_w1", v->moe_inter, hidden, &layer->gate));
-	SPARK_TRY(status, (v->expert_bf16 != 0u ? QdBindBf16Expert : QdBindNvfp4)(state, weights, index, "moe_w3", v->moe_inter, hidden, &layer->up));
-	SPARK_TRY(status, (v->expert_bf16 != 0u ? QdBindBf16Expert : QdBindNvfp4)(state, weights, index, "moe_w2", hidden, v->moe_inter, &layer->down));
+	SPARK_TRY(status, QdBindExpert(state, weights, index, "moe_w1", v->moe_inter, hidden, &layer->gate));
+	SPARK_TRY(status, QdBindExpert(state, weights, index, "moe_w3", v->moe_inter, hidden, &layer->up));
+	SPARK_TRY(status, QdBindExpert(state, weights, index, "moe_w2", hidden, v->moe_inter, &layer->down));
 	return status;
 }
 

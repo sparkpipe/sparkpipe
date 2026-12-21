@@ -42,7 +42,7 @@ static bool SpKeyeParseConfig(const char *source_dir, SpKeyeCfg *c)
     if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) return false;
     root = SparkJsonGetRootToken(&doc);
     tok = SparkJsonFindObjectMember(&doc, root, "model_type");
-    if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK || strcmp(mtype, "KeyeVL") != 0)
+    if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK || (strcmp(mtype, "KeyeVL") != 0 && strcmp(mtype, "deepseek_v3") != 0))
     {
         free(mtype);
         SparkJsonDocumentDestroy(&doc);

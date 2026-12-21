@@ -286,7 +286,7 @@ static const SparkDeviceStageSpec raon1_device_spec = { sizeof(Raon1State), 0u, 
 static SparkStatus Raon1BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&raon1_device_spec, m, w, g); }
 
-#define RAON1_MINI_V(tp) { "sparkpipe_raon1_mini_device", (tp), 2560u, 25u, 40u, 40u, 576u, 12032u, 1088u, 1088u, 128u, 6u, 1u, 0u, 0u }
+#define RAON1_MINI_V(tp) { "sparkpipe_raon1_mini_device", (tp), 2560u, 25u, 40u, 40u, 576u, 12032u, 1152u, 1152u, 128u, 6u, 1u, 0u, 0u }
 #define RAON1_NANO_V(tp) { "sparkpipe_raon1_nano_device", (tp), 1536u, 24u, 16u, 32u, 512u, 6144u, 0u, 0u, 0u, 0u, 24u, 1u, 256u }
 
 static const Raon1Variant raon1_mini_variants[4] = { RAON1_MINI_V(1u), RAON1_MINI_V(2u), RAON1_MINI_V(4u), RAON1_MINI_V(8u) };

@@ -176,10 +176,7 @@ static inline SparkNormParams SparkDeviceStageNormParams(uint32_t rows, uint32_t
 
 static inline SparkStatus SparkDeviceStageHyperExpand(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor hidden, SparkTensor streams,
 	uint32_t rows, uint32_t stream_count, uint32_t width)
-{
-	SparkHyperParams p = { .rows = rows, .streams = stream_count, .width = width };
-	return SparkOpsHyperExpand(stage->ops, queue, hidden, streams, &p);
-}
+{ SparkHyperParams p = { .rows = rows, .streams = stream_count, .width = width }; return SparkOpsHyperExpand(stage->ops, queue, hidden, streams, &p); }
 
 static inline SparkStatus SparkDeviceStageRouteSigmoid(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor normed, SparkTensor router,
 	SparkTensor bias, SparkTensor logits, SparkDeviceExpertsScratch *scratch, uint32_t rows, uint32_t hidden, uint32_t experts,
@@ -189,18 +186,21 @@ static inline SparkStatus SparkDeviceStageRouteSigmoid(SparkDeviceStage *stage, 
 	SparkRouteParams route = { .rows = rows, .experts = experts, .top_k = top_k, .width = combine_width,
 		.logit_stride = experts, .scale = scale, .tree_sum = tree_sum, .groups = groups, .topk_groups = topk_groups, .score = score,
 		.local_experts = local_experts, .first_expert = stage->tp_rank * local_experts };
-	SparkStatus status = SparkDeviceStageLinearF32(stage, queue, normed, router, logits, rows, hidden, experts);
+	const uint64_t r_elems = (uint64_t)experts * hidden;
+	SparkTensor rw = router;
+	SparkStatus status = SPARK_STATUS_OK;
+	if ( router.bytes == r_elems * sizeof(float) && scratch->gate_up.bytes >= r_elems * sizeof(uint16_t) )
+	{ rw = SparkTensorSlice(scratch->gate_up, 0u, r_elems * sizeof(uint16_t)); status = SparkOpsRankSumF32(stage->ops, queue, router, rw, 1u, r_elems); }
+	SPARK_TRY(status, SparkDeviceStageLinearF32(stage, queue, normed, rw, logits, rows, hidden, experts));
 	SPARK_TRY(status, SparkOpsRouteSigmoid(stage->ops, queue, logits, bias, scratch->experts, scratch->weights, &route));
-	if ( status == SPARK_STATUS_OK && tp_degree > 1u && local_experts != experts )
-		status = SparkOpsRouteLocal(stage->ops, queue, scratch->experts, &route);
+	if ( status == SPARK_STATUS_OK && tp_degree > 1u && local_experts != experts ) status = SparkOpsRouteLocal(stage->ops, queue, scratch->experts, &route);
 	if ( out_route != 0 ) *out_route = route;
 	return status;
 }
 
 static inline SparkStatus SparkDeviceStageKeepRelocateOnly(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 {
-	SparkDeviceStage *stage = (SparkDeviceStage *)model;
-	SparkDeviceKeepTensors keep;
+	SparkDeviceStage *stage = (SparkDeviceStage *)model; SparkDeviceKeepTensors keep;
 	SparkStatus status = SparkDeviceStageKeepTables(stage, step, kept, &keep);
 	if ( status == SPARK_STATUS_OK && step->tree != 0u ) status = SparkDeviceStageKeepRelocate(stage, queue, step, &keep);
 	return status;
