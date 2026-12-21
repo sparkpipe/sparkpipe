@@ -68,10 +68,26 @@ SPECS = {
         tied=1, layer_scalar=1, out_gate=0, moe=1, experts=128, top_k=8, moe_inter=704,
     ),
     "muse-glimmer-30b": dict(
-        hidden=6656, layers=52, vocab=202048, inter=26624,
-        s_heads=32, f_heads=32, s_kv=8, s_dim=128, f_kv=4, f_dim=256,
+        hidden=6656, layers=52, vocab=202048, inter=19968,
+        s_heads=32, f_heads=32, s_kv=2, s_dim=128, f_kv=2, f_dim=128,
         period=4, phase=3, window=2048, kiv=0, qk_norm=0, pre_norm=0,
         tied=0, layer_scalar=0, out_gate=1, moe=0,
+    ),
+    "laguna-s-2.1": dict(
+        hidden=3072, layers=48, vocab=100352, inter=12288,
+        s_heads=48, f_heads=48, s_kv=8, s_dim=128, f_kv=8, f_dim=128,
+        period=4, phase=0, window=512, kiv=0, qk_norm=1, pre_norm=1,
+        tied=0, layer_scalar=0, out_gate=0, head_gate=1, moe=1,
+        sigmoid_router=1, first_moe=1, experts=256, top_k=10, moe_inter=1024,
+        shared_inter=1024, moe_split="ep",
+    ),
+    "k-exaone-2.0": dict(
+        hidden=6144, layers=78, vocab=153600, inter=18432,
+        s_heads=64, f_heads=64, s_kv=8, s_dim=128, f_kv=8, f_dim=128,
+        period=4, phase=1, window=1024, kiv=0, qk_norm=1, pre_norm=1,
+        tied=0, layer_scalar=0, out_gate=0, head_gate=0, moe=1,
+        sigmoid_router=1, first_moe=2, experts=256, top_k=8, moe_inter=2048,
+        shared_inter=2048, moe_split="tp",
     ),
 }
 
@@ -310,20 +326,73 @@ def pack_rank(store, spec, tp, rank, out_path):
         loc_q = q_out // tp
         w.add(f"layers.{i}.attn_out", "bf16", [H, loc_q], store.bf16_col_slice(lp + "self_attn.o_proj.weight", H, q_out, rank * loc_q, loc_q))
 
-        if spec["out_gate"]:
+        if spec.get("out_gate"):
             gk = store.find([lp + "self_attn.gate_proj.weight", lp + "self_attn.g_proj.weight"])
             w.add(f"layers.{i}.attn_gate", "bf16", [loc_q, H], store.bf16_row_slice(gk, rank * loc_q, loc_q, H))
+
+        if spec.get("head_gate"):
+            loc_h = heads // tp
+            gk = store.find([lp + "self_attn.g_proj.weight", lp + "self_attn.gate_proj.weight"])
+            w.add(f"layers.{i}.attn_gate", "bf16", [loc_h, H], store.bf16_row_slice(gk, rank * loc_h, loc_h, H))
 
         if spec["qk_norm"]:
             w.add(f"layers.{i}.attn_q_norm", "f32", [hdim], store.to_f32_bytes(lp + "self_attn.q_norm.weight"))
             w.add(f"layers.{i}.attn_k_norm", "f32", [hdim], store.to_f32_bytes(lp + "self_attn.k_norm.weight"))
 
-        gate_s = store.bf16_row_slice(lp + "mlp.gate_proj.weight", rank * ffn_r, ffn_r, H)
-        up_s = store.bf16_row_slice(lp + "mlp.up_proj.weight", rank * ffn_r, ffn_r, H)
-        w.add(f"layers.{i}.ffn_gate_up", "bf16", [2 * ffn_r, H], gate_s + up_s)
-        w.add(f"layers.{i}.ffn_down", "bf16", [H, ffn_r], store.bf16_col_slice(lp + "mlp.down_proj.weight", H, inter, rank * ffn_r, ffn_r))
+        first_moe = spec.get("first_moe", 0)
+        is_moe_layer = bool(spec["moe"]) and i >= first_moe
+        if is_moe_layer and spec.get("sigmoid_router"):
+            sh_inter = spec["shared_inter"]
+            sh_r = sh_inter // tp
+            gp = store.find([lp + "mlp.shared_expert.gate_proj.weight", lp + "mlp.shared_experts.gate_proj.weight"])
+            up = store.find([lp + "mlp.shared_expert.up_proj.weight", lp + "mlp.shared_experts.up_proj.weight"])
+            dp = store.find([lp + "mlp.shared_expert.down_proj.weight", lp + "mlp.shared_experts.down_proj.weight"])
+            gate_s = store.bf16_row_slice(gp, rank * sh_r, sh_r, H)
+            up_s = store.bf16_row_slice(up, rank * sh_r, sh_r, H)
+            w.add(f"layers.{i}.ffn_gate_up", "bf16", [2 * sh_r, H], gate_s + up_s)
+            w.add(f"layers.{i}.ffn_down", "bf16", [H, sh_r], store.bf16_col_slice(dp, H, sh_inter, rank * sh_r, sh_r))
+        else:
+            gate_s = store.bf16_row_slice(lp + "mlp.gate_proj.weight", rank * ffn_r, ffn_r, H)
+            up_s = store.bf16_row_slice(lp + "mlp.up_proj.weight", rank * ffn_r, ffn_r, H)
+            w.add(f"layers.{i}.ffn_gate_up", "bf16", [2 * ffn_r, H], gate_s + up_s)
+            w.add(f"layers.{i}.ffn_down", "bf16", [H, ffn_r], store.bf16_col_slice(lp + "mlp.down_proj.weight", H, inter, rank * ffn_r, ffn_r))
 
-        if spec["moe"]:
+        if is_moe_layer and spec.get("sigmoid_router"):
+            E = spec["experts"]
+            MI = spec["moe_inter"]
+            w.add(f"layers.{i}.router_proj", "bf16", [E, H], store.to_bf16_bytes(lp + "mlp.gate.weight"))
+            bk = store.find([lp + "mlp.e_score_correction_bias", lp + "mlp.gate.e_score_correction_bias"])
+            w.add(f"layers.{i}.expert_bias", "f32", [E], store.to_f32_bytes(bk) if bk else b"\x00" * (E * 4))
+            if spec.get("moe_split") == "tp":
+                loc_e = E
+                loc_mi = MI // tp
+                w1 = bytearray(loc_e * loc_mi * H * 2)
+                w3 = bytearray(loc_e * loc_mi * H * 2)
+                w2 = bytearray(loc_e * H * loc_mi * 2)
+                eb = loc_mi * H * 2
+                for e in range(E):
+                    ep = f"{lp}mlp.experts.{e}."
+                    w1[e * eb:(e + 1) * eb] = store.bf16_row_slice(ep + "gate_proj.weight", rank * loc_mi, loc_mi, H)
+                    w3[e * eb:(e + 1) * eb] = store.bf16_row_slice(ep + "up_proj.weight", rank * loc_mi, loc_mi, H)
+                    w2[e * eb:(e + 1) * eb] = store.bf16_col_slice(ep + "down_proj.weight", H, MI, rank * loc_mi, loc_mi)
+                w.add(f"layers.{i}.moe_w1", "bf16", [loc_e, loc_mi, H], bytes(w1))
+                w.add(f"layers.{i}.moe_w3", "bf16", [loc_e, loc_mi, H], bytes(w3))
+                w.add(f"layers.{i}.moe_w2", "bf16", [loc_e, H, loc_mi], bytes(w2))
+            else:
+                loc_e = E // tp
+                eb = MI * H * 2
+                w1 = bytearray(loc_e * eb)
+                w3 = bytearray(loc_e * eb)
+                w2 = bytearray(loc_e * eb)
+                for le in range(loc_e):
+                    ep = f"{lp}mlp.experts.{rank * loc_e + le}."
+                    w1[le * eb:(le + 1) * eb] = store.to_bf16_bytes(ep + "gate_proj.weight")
+                    w3[le * eb:(le + 1) * eb] = store.to_bf16_bytes(ep + "up_proj.weight")
+                    w2[le * eb:(le + 1) * eb] = store.to_bf16_bytes(ep + "down_proj.weight")
+                w.add(f"layers.{i}.moe_w1", "bf16", [loc_e, MI, H], bytes(w1))
+                w.add(f"layers.{i}.moe_w3", "bf16", [loc_e, MI, H], bytes(w3))
+                w.add(f"layers.{i}.moe_w2", "bf16", [loc_e, H, MI], bytes(w2))
+        elif is_moe_layer:
             E = spec["experts"]
             loc_e = E // tp
             MI = spec["moe_inter"]
