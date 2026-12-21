@@ -326,6 +326,7 @@ static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *ste
 	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ )
 		if ( Glm5NextIsKda(i) )
 			status = SparkDeviceChannelDeltaKeep(s, q, &state->delta_shape, &keep, &state->layers[i].delta, state->layers[i].recurrent_index, &state->delta);
+	SPARK_TRY(status, SparkDeviceStageKeepIndexKv(s, q, step, kept, kMlaLayers, SparkIndexerSlotPitch(&state->index_shape, 1u)));
 	return status;
 }
 

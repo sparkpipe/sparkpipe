@@ -86,12 +86,7 @@ static uint32_t Mm3ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 }
 
 static SparkStatus Mm3AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
-{
-	Mm3State *s = (Mm3State *)raw;
-	(void)request;
-	SparkDeviceAttentionRopePrepare(&s->attn_shape, &s->rope);
-	return SPARK_STATUS_OK;
-}
+{ (void)request; SparkDeviceAttentionRopePrepare(&((Mm3State *)raw)->attn_shape, &((Mm3State *)raw)->rope); return SPARK_STATUS_OK; }
 
 static SparkStatus Mm3BindNvfp4(Mm3State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i, const char *name,
 	uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
@@ -173,10 +168,9 @@ static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const
 	const uint32_t rows = frame->t.rows, qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim;
 	SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame->t, i);
 	SparkHeadRopeParams qr = state->rope.query, kr = state->rope.key;
-	qr.rows = kr.rows = rows;
-	qr.input_stride = qr.output_stride = qw;
-	kr.input_stride = kr.output_stride = kvw;
-	qr.input_offset = kr.input_offset = 0u;
+	qr.rows = kr.rows = rows; qr.input_stride = qr.output_stride = qw; kr.input_stride = kr.output_stride = kvw;
+	qr.input_offset = kr.input_offset = qr.has_weight = kr.has_weight = 0u; qr.plain = kr.plain = 1u;
+	const SparkNormParams qn = SparkDeviceStageNormParams(rows * state->local_heads, kHeadDim, kEps), kn = SparkDeviceStageNormParams(rows * state->local_kv, kHeadDim, kEps);
 	const SparkKvParams kvp = { .rows = rows, .kv_heads = state->local_kv, .head_dimension = kHeadDim, .page_slots = paged.page_slots,
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = kvw, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
@@ -185,8 +179,10 @@ static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->q, state->q_buf, qw, rows, kHidden, qw);
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->k, state->k_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->v, state->v_buf, kvw, rows, kHidden, kvw));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->q_buf, l->q_norm, frame->t.positions, state->q_buf, &qr));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->k_buf, l->k_norm, frame->t.positions, state->k_buf, &kr));
+	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->q_buf, l->q_norm, state->q_buf, &qn));
+	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->k_buf, l->k_norm, state->k_buf, &kn));
+	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->q_buf, state->q_buf, frame->t.positions, state->q_buf, &qr));
+	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->k_buf, state->k_buf, frame->t.positions, state->k_buf, &kr));
 	paged.kv_heads = state->local_kv;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->k_buf, state->v_buf, &kvp));
 	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->q_buf, state->q_buf, 0, state->records, state->attn_out,
