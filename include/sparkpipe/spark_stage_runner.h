@@ -93,6 +93,7 @@ typedef struct SparkStageRunnerConfiguration {
 	void (*layer_collective_override)(void *context, SparkDeviceQueue *stream, uint32_t layer, uint32_t phase);
 	void *layer_collective_context;
 	uint32_t linear_weight_codec;
+	uint32_t expert_weight_codec;
 	uint32_t max_shared_row_count;
 	uint32_t head_row_capacity;
 	uint32_t output_vocabulary;

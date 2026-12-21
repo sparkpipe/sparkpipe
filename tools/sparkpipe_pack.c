@@ -19,6 +19,7 @@
 #include "sparkpipe/spark_named_pack.h"
 #include "sparkpipe/spark_sha256.h"
 #include "sparkpipe/spark_status.h"
+#include "sparkpipe/spark_weight_codec.h"
 
 #define SP_PACK_HDR_SIZE 16u
 #define SP_ST_PREFIX_SIZE 8u
@@ -1600,298 +1601,185 @@ static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32
     return SpWriterFinalizeWithConfig(w, cfg, codec);
 }
 
-static bool SpPackTensorSlice(
-    SpRankWriter *w,
-    const char *name,
-    const float *vals,
-    uint32_t rows,
-    uint32_t cols,
-    bool is_2d,
-    SpCodec codec)
+static bool SpPackTensorSlice(SpRankWriter *w, const char *name, const float *vals, uint32_t rows, uint32_t cols, bool is_2d, SpCodec codec)
 {
-    uint32_t shape[2];
-    uint32_t shape_count = is_2d ? 2u : 1u;
-    size_t count = (size_t)rows * (size_t)cols;
-
-    if (is_2d)
-    {
-        shape[0] = rows;
-        shape[1] = cols;
-    }
-    else
-    {
-        shape[0] = cols;
-    }
-
-    if (!is_2d || codec == SP_CODEC_BF16)
-    {
+    uint32_t shape[2] = { is_2d ? rows : cols, cols }, nd = is_2d ? 2u : 1u, r, g, c;
+    size_t count = (size_t)rows * (size_t)cols, i;
+    char sn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    if (!is_2d || codec == SP_CODEC_BF16) {
         uint16_t *out = (uint16_t *)malloc(count * sizeof(*out));
-        size_t i;
-        bool ok;
-        if (out == 0)
-        {
-            return false;
-        }
-        for (i = 0u; i < count; ++i)
-        {
-            out[i] = SpF32ToBf16(vals[i]);
-        }
-        ok = SpWriterAppendEntry(w, name, "bf16", shape, shape_count, out, count * sizeof(*out), false, 0.0f);
-        free(out);
-        return ok;
+        bool ok = out != 0;
+        for (i = 0u; ok && i < count; ++i) out[i] = SpF32ToBf16(vals[i]);
+        ok = ok && SpWriterAppendEntry(w, name, "bf16", shape, nd, out, count * sizeof(*out), false, 0.0f);
+        free(out); return ok;
     }
-
-    if (codec == SP_CODEC_FP8_E4M3)
-    {
-        uint32_t groups = (cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-        uint8_t *q = (uint8_t *)malloc(count * sizeof(*q));
-        float *scales = (float *)malloc((size_t)rows * (size_t)groups * sizeof(*scales));
-        uint32_t r;
-        uint32_t g;
-        char scale_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-        uint32_t sshape[2];
-        bool ok;
-
-        if (q == 0 || scales == 0)
-        {
-            free(q);
-            free(scales);
-            return false;
+    snprintf(sn, sizeof(sn), "%s.scale", name);
+    if (codec == SP_CODEC_FP8_E4M3) {
+        uint32_t grps = (cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP, ss[2] = { rows, grps };
+        uint8_t *q = (uint8_t *)malloc(count); float *sc = (float *)malloc((size_t)rows * grps * sizeof(*sc));
+        bool ok = q != 0 && sc != 0;
+        for (r = 0u; ok && r < rows; ++r) for (g = 0u; g < grps; ++g) {
+            uint32_t c0 = g * SP_FP8_E4M3_GROUP, c1 = c0 + SP_FP8_E4M3_GROUP > cols ? cols : c0 + SP_FP8_E4M3_GROUP;
+            float amax = 0.0f, s, inv;
+            for (c = c0; c < c1; ++c) { float a = fabsf(vals[(size_t)r * cols + c]); if (a > amax) amax = a; }
+            s = amax > 0.0f ? (amax / SP_FP8_E4M3_MAX) : 1.0f; inv = 1.0f / s; sc[(size_t)r * grps + g] = s;
+            for (c = c0; c < c1; ++c) q[(size_t)r * cols + c] = SpF32ToFp8E4M3(vals[(size_t)r * cols + c] * inv);
         }
-        for (r = 0u; r < rows; ++r)
-        {
-            for (g = 0u; g < groups; ++g)
-            {
-                uint32_t c0 = g * SP_FP8_E4M3_GROUP;
-                uint32_t c1 = c0 + SP_FP8_E4M3_GROUP;
-                uint32_t c;
-                float amax = 0.0f;
-                float scale;
-                float inv;
-                if (c1 > cols) c1 = cols;
-                for (c = c0; c < c1; ++c)
-                {
-                    float a = fabsf(vals[(size_t)r * (size_t)cols + (size_t)c]);
-                    if (a > amax) amax = a;
-                }
-                scale = amax > 0.0f ? (amax / SP_FP8_E4M3_MAX) : 1.0f;
-                inv = 1.0f / scale;
-                scales[(size_t)r * (size_t)groups + (size_t)g] = scale;
-                for (c = c0; c < c1; ++c)
-                {
-                    q[(size_t)r * (size_t)cols + (size_t)c] = SpF32ToFp8E4M3(vals[(size_t)r * (size_t)cols + (size_t)c] * inv);
-                }
+        ok = ok && SpWriterAppendEntry(w, name, "fp8_e4m3", shape, 2u, q, count, false, 0.0f) &&
+             SpWriterAppendEntry(w, sn, "f32", ss, 2u, sc, (size_t)rows * grps * sizeof(*sc), false, 0.0f);
+        free(q); free(sc); return ok;
+    }
+    if (codec == SP_CODEC_MXFP8 || codec == SP_CODEC_MXFP4) {
+        const bool is4 = codec == SP_CODEC_MXFP4;
+        uint32_t pc = is4 ? ((cols + 1u) / 2u) : cols, grps = (cols + SP_MX_GROUP - 1u) / SP_MX_GROUP;
+        uint32_t ps[2] = { rows, pc }, ss[2] = { rows, grps };
+        uint8_t *q = (uint8_t *)calloc((size_t)rows * pc, 1u), *sc = (uint8_t *)malloc((size_t)rows * grps);
+        bool ok = q != 0 && sc != 0;
+        for (r = 0u; ok && r < rows; ++r) for (g = 0u; g < grps; ++g) {
+            uint32_t c0 = g * SP_MX_GROUP, c1 = c0 + SP_MX_GROUP > cols ? cols : c0 + SP_MX_GROUP;
+            float amax = 0.0f, inv; uint8_t ue;
+            for (c = c0; c < c1; ++c) { float a = fabsf(vals[(size_t)r * cols + c]); if (a > amax) amax = a; }
+            ue = SpF32ToUe8m0(amax > 0.0f ? (amax / (is4 ? SP_FP4_E2M1_MAX : SP_FP8_E4M3_MAX)) : 1.0f);
+            sc[(size_t)r * grps + g] = ue; inv = 1.0f / SpUe8m0ToF32(ue);
+            for (c = c0; c < c1; ++c) {
+                if (is4) { uint8_t nib = SpF32ToFp4E2M1(vals[(size_t)r * cols + c] * inv); q[(size_t)r * pc + (c / 2u)] |= (c & 1u) ? (uint8_t)(nib << 4u) : nib; }
+                else q[(size_t)r * cols + c] = SpF32ToFp8E4M3(vals[(size_t)r * cols + c] * inv);
             }
         }
-        snprintf(scale_name, sizeof(scale_name), "%s.scale", name);
-        sshape[0] = rows;
-        sshape[1] = groups;
-        ok = SpWriterAppendEntry(w, name, "fp8_e4m3", shape, 2u, q, count * sizeof(*q), false, 0.0f) &&
-             SpWriterAppendEntry(w, scale_name, "f32", sshape, 2u, scales,
-                 (size_t)rows * (size_t)groups * sizeof(*scales), false, 0.0f);
-        free(q);
-        free(scales);
-        return ok;
+        ok = ok && SpWriterAppendEntry(w, name, is4 ? "mxfp4" : "mxfp8", ps, 2u, q, (size_t)rows * pc, false, 0.0f) &&
+             SpWriterAppendEntry(w, sn, "ue8m0", ss, 2u, sc, (size_t)rows * grps, false, 0.0f);
+        free(q); free(sc); return ok;
     }
-
-    if (codec == SP_CODEC_MXFP8)
     {
-        uint32_t groups = (cols + SP_MX_GROUP - 1u) / SP_MX_GROUP;
-        uint8_t *q = (uint8_t *)malloc(count * sizeof(*q));
-        uint8_t *scales = (uint8_t *)malloc((size_t)rows * (size_t)groups * sizeof(*scales));
-        uint32_t r;
-        uint32_t g;
-        char scale_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-        uint32_t sshape[2];
-        bool ok;
-
-        if (q == 0 || scales == 0)
-        {
-            free(q);
-            free(scales);
-            return false;
+        uint32_t pc = (cols + 1u) / 2u, grps = (cols + SP_NVFP4_GROUP - 1u) / SP_NVFP4_GROUP, ps[2] = { rows, pc }, ss[2] = { rows, grps };
+        uint8_t *q = (uint8_t *)calloc((size_t)rows * pc, 1u), *sc = (uint8_t *)malloc((size_t)rows * grps);
+        float gamax = 0.0f, gs; bool ok = q != 0 && sc != 0;
+        for (i = 0u; ok && i < count; ++i) { float a = fabsf(vals[i]); if (a > gamax) gamax = a; }
+        gs = gamax > 0.0f ? (gamax / (SP_FP4_E2M1_MAX * SP_FP8_E4M3_MAX)) : 1.0f;
+        for (r = 0u; ok && r < rows; ++r) for (g = 0u; g < grps; ++g) {
+            uint32_t c0 = g * SP_NVFP4_GROUP, c1 = c0 + SP_NVFP4_GROUP > cols ? cols : c0 + SP_NVFP4_GROUP;
+            float amax = 0.0f, eff, inv; uint8_t f8;
+            for (c = c0; c < c1; ++c) { float a = fabsf(vals[(size_t)r * cols + c]); if (a > amax) amax = a; }
+            f8 = SpF32ToFp8E4M3(amax > 0.0f ? (amax / (SP_FP4_E2M1_MAX * gs)) : 1.0f);
+            sc[(size_t)r * grps + g] = f8; eff = SpFp8E4M3ToF32(f8) * gs; inv = eff > 0.0f ? (1.0f / eff) : 1.0f;
+            for (c = c0; c < c1; ++c) { uint8_t nib = SpF32ToFp4E2M1(vals[(size_t)r * cols + c] * inv); q[(size_t)r * pc + (c / 2u)] |= (c & 1u) ? (uint8_t)(nib << 4u) : nib; }
         }
-        for (r = 0u; r < rows; ++r)
-        {
-            for (g = 0u; g < groups; ++g)
-            {
-                uint32_t c0 = g * SP_MX_GROUP;
-                uint32_t c1 = c0 + SP_MX_GROUP;
-                uint32_t c;
-                float amax = 0.0f;
-                uint8_t ue;
-                float inv;
-                if (c1 > cols) c1 = cols;
-                for (c = c0; c < c1; ++c)
-                {
-                    float a = fabsf(vals[(size_t)r * (size_t)cols + (size_t)c]);
-                    if (a > amax) amax = a;
-                }
-                ue = SpF32ToUe8m0(amax > 0.0f ? (amax / SP_FP8_E4M3_MAX) : 1.0f);
-                scales[(size_t)r * (size_t)groups + (size_t)g] = ue;
-                inv = 1.0f / SpUe8m0ToF32(ue);
-                for (c = c0; c < c1; ++c)
-                {
-                    q[(size_t)r * (size_t)cols + (size_t)c] = SpF32ToFp8E4M3(vals[(size_t)r * (size_t)cols + (size_t)c] * inv);
-                }
+        ok = ok && SpWriterAppendEntry(w, name, "nvfp4", ps, 2u, q, (size_t)rows * pc, true, gs) &&
+             SpWriterAppendEntry(w, sn, "fp8_e4m3", ss, 2u, sc, (size_t)rows * grps, false, 0.0f);
+        free(q); free(sc); return ok;
+    }
+}
+
+static bool SpParseDtypeFlag(const char *s, uint32_t *out, bool allow_auto)
+{
+    if (allow_auto && strcmp(s, "auto") == 0) { *out = SPARK_WEIGHT_CODEC_NONE; return true; }
+    if (strcmp(s, "bf16") == 0) { *out = SPARK_WEIGHT_CODEC_BF16; return true; }
+    if (strcmp(s, "fp8") == 0 || strcmp(s, "fp8_e4m3") == 0) { *out = SPARK_WEIGHT_CODEC_FP8_E4M3; return true; }
+    if (strcmp(s, "nvfp4") == 0 || strcmp(s, "nvfp4_e2m1") == 0) { *out = SPARK_WEIGHT_CODEC_NVFP4_E2M1; return true; }
+    return false;
+}
+
+static bool SpEmitQuantFp8(SpRankWriter *w, const char *dst, const float *vals, uint32_t groups, uint32_t rows, uint32_t cols, bool nem_fmt)
+{
+    const size_t gr_elems = (size_t)rows * cols, tot = (size_t)groups * gr_elems;
+    const uint32_t sc_c = (cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+    const size_t sc_cnt = nem_fmt ? (size_t)groups : (size_t)groups * rows * sc_c;
+    uint8_t *q = (uint8_t *)malloc(tot); float *sc = (float *)malloc(sc_cnt * sizeof(float));
+    uint32_t wsh[3] = { groups > 1u ? groups : rows, groups > 1u ? rows : cols, cols };
+    uint32_t ssh[3] = { nem_fmt ? groups : (groups > 1u ? groups : rows), groups > 1u ? rows : sc_c, sc_c };
+    char sn[SP_NAME_CAP]; bool ok = q != 0 && sc != 0;
+    snprintf(sn, sizeof(sn), "%s.scale", dst);
+    if (ok && nem_fmt) {
+        for (uint32_t e = 0u; e < groups; ++e) {
+            const float *ve = vals + (size_t)e * gr_elems; uint8_t *qe = q + (size_t)e * gr_elems;
+            float amax = 0.0f, s, inv;
+            for (size_t k = 0u; k < gr_elems; ++k) { float a = fabsf(ve[k]); if (a > amax) amax = a; }
+            s = amax > 0.0f ? (amax / SP_FP8_E4M3_MAX) : 1.0f; inv = 1.0f / s; sc[e] = s;
+            for (size_t k = 0u; k < gr_elems; ++k) qe[k] = SpF32ToFp8E4M3(ve[k] * inv);
+        }
+    } else if (ok) {
+        for (uint32_t e = 0u; e < groups; ++e) for (uint32_t r = 0u; r < rows; ++r) {
+            const float *vr = vals + ((size_t)e * rows + r) * cols; uint8_t *qr = q + ((size_t)e * rows + r) * cols;
+            float *sr = sc + ((size_t)e * rows + r) * sc_c;
+            for (uint32_t b = 0u; b < sc_c; ++b) {
+                uint32_t c0 = b * SP_FP8_E4M3_GROUP, c1 = c0 + SP_FP8_E4M3_GROUP > cols ? cols : c0 + SP_FP8_E4M3_GROUP;
+                float amax = 0.0f, s, inv;
+                for (uint32_t c = c0; c < c1; ++c) { float a = fabsf(vr[c]); if (a > amax) amax = a; }
+                s = amax > 0.0f ? (amax / SP_FP8_E4M3_MAX) : 1.0f; inv = 1.0f / s; sr[b] = s;
+                for (uint32_t c = c0; c < c1; ++c) qr[c] = SpF32ToFp8E4M3(vr[c] * inv);
             }
         }
-        snprintf(scale_name, sizeof(scale_name), "%s.scale", name);
-        sshape[0] = rows;
-        sshape[1] = groups;
-        ok = SpWriterAppendEntry(w, name, "mxfp8", shape, 2u, q, count * sizeof(*q), false, 0.0f) &&
-             SpWriterAppendEntry(w, scale_name, "ue8m0", sshape, 2u, scales,
-                 (size_t)rows * (size_t)groups * sizeof(*scales), false, 0.0f);
-        free(q);
-        free(scales);
-        return ok;
     }
+    ok = ok && SpWriterAppendEntry(w, dst, "fp8_e4m3", wsh, groups > 1u ? 3u : 2u, q, tot, false, 0.0f) &&
+         SpWriterAppendEntry(w, sn, "f32", ssh, nem_fmt ? 1u : (groups > 1u ? 3u : 2u), sc, sc_cnt * sizeof(float), false, 0.0f);
+    free(q); free(sc); return ok;
+}
 
-    if (codec == SP_CODEC_MXFP4)
-    {
-        uint32_t packed_cols = (cols + 1u) / 2u;
-        uint32_t groups = (cols + SP_MX_GROUP - 1u) / SP_MX_GROUP;
-        uint8_t *q = (uint8_t *)calloc((size_t)rows * (size_t)packed_cols, sizeof(*q));
-        uint8_t *scales = (uint8_t *)malloc((size_t)rows * (size_t)groups * sizeof(*scales));
-        uint32_t r;
-        uint32_t g;
-        char scale_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-        uint32_t sshape[2];
-        uint32_t pshape[2];
-        bool ok;
-
-        if (q == 0 || scales == 0)
-        {
-            free(q);
-            free(scales);
-            return false;
-        }
-        for (r = 0u; r < rows; ++r)
-        {
-            for (g = 0u; g < groups; ++g)
-            {
-                uint32_t c0 = g * SP_MX_GROUP;
-                uint32_t c1 = c0 + SP_MX_GROUP;
-                uint32_t c;
-                float amax = 0.0f;
-                uint8_t ue;
-                float inv;
-                if (c1 > cols) c1 = cols;
-                for (c = c0; c < c1; ++c)
-                {
-                    float a = fabsf(vals[(size_t)r * (size_t)cols + (size_t)c]);
-                    if (a > amax) amax = a;
-                }
-                ue = SpF32ToUe8m0(amax > 0.0f ? (amax / SP_FP4_E2M1_MAX) : 1.0f);
-                scales[(size_t)r * (size_t)groups + (size_t)g] = ue;
-                inv = 1.0f / SpUe8m0ToF32(ue);
-                for (c = c0; c < c1; ++c)
-                {
-                    uint8_t nib = SpF32ToFp4E2M1(vals[(size_t)r * (size_t)cols + (size_t)c] * inv);
-                    size_t dst_idx = (size_t)r * (size_t)packed_cols + (size_t)(c / 2u);
-                    if ((c & 1u) == 0u)
-                    {
-                        q[dst_idx] |= nib;
-                    }
-                    else
-                    {
-                        q[dst_idx] |= (uint8_t)(nib << 4u);
-                    }
-                }
+static bool SpEmitQuantNvfp4(SpRankWriter *w, const char *dst, const float *vals, uint32_t groups, uint32_t rows, uint32_t cols, bool nem_fmt)
+{
+    if ((cols % SP_NVFP4_GROUP) != 0u) return false;
+    const uint32_t pc = cols / 2u, gc = cols / SP_NVFP4_GROUP;
+    const size_t w_sz = (size_t)groups * rows * pc, s_sz = (size_t)groups * sizeof(float) + (size_t)groups * rows * gc;
+    uint8_t *q = (uint8_t *)calloc(w_sz, 1u), *sb = (uint8_t *)malloc(s_sz);
+    char sn[SP_NAME_CAP]; bool ok = q != 0 && sb != 0;
+    snprintf(sn, sizeof(sn), "%s.scale", dst);
+    for (uint32_t e = 0u; ok && e < groups; ++e) {
+        const float *ve = vals + (size_t)e * rows * cols;
+        float gamax = 0.0f, gs;
+        for (size_t k = 0u; k < (size_t)rows * cols; ++k) { float a = fabsf(ve[k]); if (a > gamax) gamax = a; }
+        gs = gamax > 0.0f ? (gamax / (SP_FP4_E2M1_MAX * SP_FP8_E4M3_MAX)) : 1.0f;
+        memcpy(sb + (size_t)e * sizeof(float), &gs, sizeof(gs));
+        for (uint32_t r = 0u; r < rows; ++r) {
+            const float *vr = ve + (size_t)r * cols;
+            uint8_t *qr = q + ((size_t)e * rows + r) * pc;
+            uint8_t *sr = sb + (size_t)groups * sizeof(float) + ((size_t)e * rows + r) * gc;
+            for (uint32_t b = 0u; b < gc; ++b) {
+                uint32_t c0 = b * SP_NVFP4_GROUP, c1 = c0 + SP_NVFP4_GROUP;
+                float amax = 0.0f, eff, inv; uint8_t f8;
+                for (uint32_t c = c0; c < c1; ++c) { float a = fabsf(vr[c]); if (a > amax) amax = a; }
+                f8 = SpF32ToFp8E4M3(amax > 0.0f ? (amax / (SP_FP4_E2M1_MAX * gs)) : 0.0f);
+                sr[b] = f8; eff = SpFp8E4M3ToF32(f8) * gs; inv = eff > 0.0f ? (1.0f / eff) : 0.0f;
+                for (uint32_t c = c0; c < c1; ++c) { uint8_t nib = SpF32ToFp4E2M1(vr[c] * inv); qr[c / 2u] |= (c & 1u) ? (uint8_t)(nib << 4u) : nib; }
             }
         }
-        snprintf(scale_name, sizeof(scale_name), "%s.scale", name);
-        pshape[0] = rows;
-        pshape[1] = packed_cols;
-        sshape[0] = rows;
-        sshape[1] = groups;
-        ok = SpWriterAppendEntry(w, name, "mxfp4", pshape, 2u, q,
-                 (size_t)rows * (size_t)packed_cols * sizeof(*q), false, 0.0f) &&
-             SpWriterAppendEntry(w, scale_name, "ue8m0", sshape, 2u, scales,
-                 (size_t)rows * (size_t)groups * sizeof(*scales), false, 0.0f);
-        free(q);
-        free(scales);
-        return ok;
     }
-
-    {
-        uint32_t packed_cols = (cols + 1u) / 2u;
-        uint32_t groups = (cols + SP_NVFP4_GROUP - 1u) / SP_NVFP4_GROUP;
-        uint8_t *q = (uint8_t *)calloc((size_t)rows * (size_t)packed_cols, sizeof(*q));
-        uint8_t *scales = (uint8_t *)malloc((size_t)rows * (size_t)groups * sizeof(*scales));
-        size_t i;
-        float global_amax = 0.0f;
-        float global_scale;
-        uint32_t r;
-        uint32_t g;
-        char scale_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-        uint32_t sshape[2];
-        uint32_t pshape[2];
-        bool ok;
-
-        if (q == 0 || scales == 0)
-        {
-            free(q);
-            free(scales);
-            return false;
-        }
-        for (i = 0u; i < count; ++i)
-        {
-            float a = fabsf(vals[i]);
-            if (a > global_amax) global_amax = a;
-        }
-        global_scale = global_amax > 0.0f ? (global_amax / (SP_FP4_E2M1_MAX * SP_FP8_E4M3_MAX)) : 1.0f;
-        for (r = 0u; r < rows; ++r)
-        {
-            for (g = 0u; g < groups; ++g)
-            {
-                uint32_t c0 = g * SP_NVFP4_GROUP;
-                uint32_t c1 = c0 + SP_NVFP4_GROUP;
-                uint32_t c;
-                float amax = 0.0f;
-                float raw_s;
-                uint8_t fp8_s;
-                float eff_s;
-                float inv;
-                if (c1 > cols) c1 = cols;
-                for (c = c0; c < c1; ++c)
-                {
-                    float a = fabsf(vals[(size_t)r * (size_t)cols + (size_t)c]);
-                    if (a > amax) amax = a;
-                }
-                raw_s = amax > 0.0f ? (amax / (SP_FP4_E2M1_MAX * global_scale)) : 1.0f;
-                fp8_s = SpF32ToFp8E4M3(raw_s);
-                scales[(size_t)r * (size_t)groups + (size_t)g] = fp8_s;
-                eff_s = SpFp8E4M3ToF32(fp8_s) * global_scale;
-                inv = eff_s > 0.0f ? (1.0f / eff_s) : 1.0f;
-                for (c = c0; c < c1; ++c)
-                {
-                    uint8_t nib = SpF32ToFp4E2M1(vals[(size_t)r * (size_t)cols + (size_t)c] * inv);
-                    size_t dst_idx = (size_t)r * (size_t)packed_cols + (size_t)(c / 2u);
-                    if ((c & 1u) == 0u)
-                    {
-                        q[dst_idx] |= nib;
-                    }
-                    else
-                    {
-                        q[dst_idx] |= (uint8_t)(nib << 4u);
-                    }
-                }
-            }
-        }
-        snprintf(scale_name, sizeof(scale_name), "%s.scale", name);
-        pshape[0] = rows;
-        pshape[1] = packed_cols;
-        sshape[0] = rows;
-        sshape[1] = groups;
-        ok = SpWriterAppendEntry(w, name, "nvfp4", pshape, 2u, q,
-                 (size_t)rows * (size_t)packed_cols * sizeof(*q), true, global_scale) &&
-             SpWriterAppendEntry(w, scale_name, "fp8_e4m3", sshape, 2u, scales,
-                 (size_t)rows * (size_t)groups * sizeof(*scales), false, 0.0f);
-        free(q);
-        free(scales);
-        return ok;
+    if (ok && nem_fmt) {
+        uint32_t wsh[3] = { groups > 1u ? groups : rows, groups > 1u ? rows : pc, pc }, ssh[1] = { (uint32_t)s_sz };
+        ok = SpWriterAppendEntry(w, dst, "nvfp4", wsh, groups > 1u ? 3u : 2u, q, w_sz, false, 0.0f) &&
+             SpWriterAppendEntry(w, sn, "u8", ssh, 1u, sb, s_sz, false, 0.0f);
+    } else if (ok) {
+        uint32_t wsh[2] = { groups * rows, cols }, ssh[3] = { groups, rows, gc };
+        ok = SpWriterAppendEntry(w, dst, "nvfp4_e2m1", wsh, 2u, q, w_sz, false, 0.0f) &&
+             SpWriterAppendEntry(w, sn, "ue4m3_f32_global", ssh, 3u, sb, s_sz, false, 0.0f);
     }
+    free(q); free(sb); return ok;
+}
+
+static bool SpEmitQuantF32(SpRankWriter *w, const char *dst, const float *vals, uint32_t groups, uint32_t rows, uint32_t cols, uint32_t codec, bool nem_fmt)
+{
+    if (codec == SPARK_WEIGHT_CODEC_FP8_E4M3) return SpEmitQuantFp8(w, dst, vals, groups, rows, cols, nem_fmt);
+    if (codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) return SpEmitQuantNvfp4(w, dst, vals, groups, rows, cols, nem_fmt);
+    const size_t tot = (size_t)groups * rows * cols;
+    uint16_t *bf = (uint16_t *)malloc(tot * sizeof(uint16_t));
+    uint32_t sh[3] = { groups > 1u ? groups : rows, groups > 1u ? rows : cols, cols };
+    bool ok = bf != 0;
+    for (size_t k = 0u; ok && k < tot; ++k) bf[k] = SpF32ToBf16(vals[k]);
+    ok = ok && SpWriterAppendEntry(w, dst, "bf16", sh, groups > 1u ? 3u : 2u, bf, tot * sizeof(uint16_t), false, 0.0f);
+    free(bf); return ok;
+}
+
+static bool SpEmitQuantBf16(SpRankWriter *w, const char *dst, const uint16_t *bf, uint32_t groups, uint32_t rows, uint32_t cols, uint32_t codec, bool nem_fmt)
+{
+    const size_t tot = (size_t)groups * rows * cols;
+    if (codec == SPARK_WEIGHT_CODEC_BF16) {
+        uint32_t sh[3] = { groups > 1u ? groups : rows, groups > 1u ? rows : cols, cols };
+        return SpWriterAppendEntry(w, dst, "bf16", sh, groups > 1u ? 3u : 2u, bf, tot * sizeof(uint16_t), false, 0.0f);
+    }
+    float *fv = (float *)malloc(tot * sizeof(float));
+    bool ok = fv != 0;
+    for (size_t k = 0u; ok && k < tot; ++k) fv[k] = SpBf16ToF32(bf[k]);
+    ok = ok && SpEmitQuantF32(w, dst, fv, groups, rows, cols, codec, nem_fmt);
+    free(fv); return ok;
 }
 
 static bool SpMakeDirs(const char *path)
@@ -2442,226 +2330,90 @@ static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const 
 
 static int SpCmdPack(int argc, char **argv)
 {
-    const char *contract_path = 0;
-    const char *source_dir = 0;
-    const char *out_dir = 0;
-    const char *pack_name = "stagepack";
-    const char *codec_arg = 0;
-    uint32_t tp = 1u;
+    const char *contract_path = 0, *source_dir = 0, *out_dir = 0, *pack_name = "stagepack", *codec_arg = 0;
+    uint32_t tp = 1u, r;
     int i;
     SpContract contract;
     SpCheckpoint ckpt;
     SpCodec codec = SP_CODEC_BF16;
     SpRankWriter *writers = 0;
-    uint32_t r;
     size_t ti;
     bool ok = true;
-
     for (i = 0; i < argc; ++i)
     {
-        if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc)
-        {
-            contract_path = argv[++i];
-        }
-        else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc)
-        {
-            source_dir = argv[++i];
-        }
-        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc)
-        {
-            out_dir = argv[++i];
-        }
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc)
-        {
-            if (!SpParseArgU32(argv[++i], &tp) || tp < 1u || tp > SP_MAX_TP_DEGREE)
-            {
-                fprintf(stderr, "sparkpipe_pack pack: invalid --tp value\n");
-                return 2;
-            }
-        }
-        else if (strcmp(argv[i], "--codec") == 0 && i + 1 < argc)
-        {
-            codec_arg = argv[++i];
-        }
-        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc)
-        {
-            pack_name = argv[++i];
-        }
-        else
-        {
-            fprintf(stderr, "sparkpipe_pack pack: unexpected argument %s\n", argv[i]);
-            return 2;
-        }
+        if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc) contract_path = argv[++i];
+        else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) { if (!SpParseArgU32(argv[++i], &tp) || tp < 1u || tp > SP_MAX_TP_DEGREE) { fprintf(stderr, "sparkpipe_pack pack: invalid --tp value\n"); return 2; } }
+        else if (strcmp(argv[i], "--codec") == 0 && i + 1 < argc) codec_arg = argv[++i];
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
+        else { fprintf(stderr, "sparkpipe_pack pack: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (source_dir != 0 && out_dir != 0 && SpIsSafeName(pack_name) && SpNemIsNemotronConfig(source_dir))
-    {
         return SpPackNemotronRun(source_dir, out_dir, pack_name, tp, -1);
-    }
     if (source_dir != 0 && out_dir != 0 && contract_path == 0 && SpNsigIsSourceDir(source_dir))
     {
-        if (!SpIsSafeName(pack_name))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name);
-            return 2;
-        }
+        if (!SpIsSafeName(pack_name)) { fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name); return 2; }
         return SpPackNemotronSigma(source_dir, out_dir, pack_name);
     }
     if (contract_path == 0 || source_dir == 0 || out_dir == 0)
-    {
-        fprintf(stderr, "usage: sparkpipe_pack pack --contract <json> --source <dir> --out <dir> --tp <N> [--codec <bf16|fp8_e4m3|mxfp8|mxfp4|nvfp4>] [--name <prefix>]\n");
-        return 2;
-    }
-    if (!SpIsSafeName(pack_name))
-    {
-        fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name);
-        return 2;
-    }
-    if (!SpContractLoad(contract_path, &contract))
-    {
-        return 1;
-    }
+    { fprintf(stderr, "usage: sparkpipe_pack pack --contract <json> --source <dir> --out <dir> --tp <N> [--codec <bf16|fp8_e4m3|mxfp8|mxfp4|nvfp4>] [--name <prefix>]\n"); return 2; }
+    if (!SpIsSafeName(pack_name)) { fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name); return 2; }
+    if (!SpContractLoad(contract_path, &contract)) return 1;
     if (codec_arg != 0)
     {
-        if (!SpParseCodec(codec_arg, &codec))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: unknown codec %s\n", codec_arg);
-            SpContractDestroy(&contract);
-            return 2;
-        }
+        if (!SpParseCodec(codec_arg, &codec)) { fprintf(stderr, "sparkpipe_pack pack: unknown codec %s\n", codec_arg); SpContractDestroy(&contract); return 2; }
     }
-    else if (contract.has_default_codec)
-    {
-        codec = contract.default_codec;
-    }
-    if (!SpCheckpointLoad(source_dir, &ckpt))
-    {
-        SpContractDestroy(&contract);
-        return 1;
-    }
-    if (!SpMakeDirs(out_dir))
-    {
-        fprintf(stderr, "sparkpipe_pack pack: failed to create output dir %s\n", out_dir);
-        SpCheckpointDestroy(&ckpt);
-        SpContractDestroy(&contract);
-        return 1;
-    }
-
+    else if (contract.has_default_codec) codec = contract.default_codec;
+    if (!SpCheckpointLoad(source_dir, &ckpt)) { SpContractDestroy(&contract); return 1; }
+    if (!SpMakeDirs(out_dir)) { fprintf(stderr, "sparkpipe_pack pack: failed to create output dir %s\n", out_dir); SpCheckpointDestroy(&ckpt); SpContractDestroy(&contract); return 1; }
     writers = (SpRankWriter *)calloc(tp, sizeof(*writers));
-    if (writers == 0)
-    {
-        SpCheckpointDestroy(&ckpt);
-        SpContractDestroy(&contract);
-        return 1;
-    }
+    if (writers == 0) { SpCheckpointDestroy(&ckpt); SpContractDestroy(&contract); return 1; }
     for (r = 0u; r < tp; ++r)
     {
         writers[r].rank = r;
-        snprintf(writers[r].final_path, sizeof(writers[r].final_path),
-            "%s/%s.tp%u.rank%02u.pack", out_dir, pack_name, tp, r);
-        snprintf(writers[r].payload_path, sizeof(writers[r].payload_path),
-            "%s/%s.tp%u.rank%02u.pack.payload", out_dir, pack_name, tp, r);
+        snprintf(writers[r].final_path, sizeof(writers[r].final_path), "%s/%s.tp%u.rank%02u.pack", out_dir, pack_name, tp, r);
+        snprintf(writers[r].payload_path, sizeof(writers[r].payload_path), "%s/%s.tp%u.rank%02u.pack.payload", out_dir, pack_name, tp, r);
         writers[r].payload_fp = fopen(writers[r].payload_path, "wb");
-        if (writers[r].payload_fp == 0)
-        {
-            fprintf(stderr, "sparkpipe_pack pack: failed to create %s\n", writers[r].payload_path);
-            ok = false;
-            break;
-        }
+        if (writers[r].payload_fp == 0) { fprintf(stderr, "sparkpipe_pack pack: failed to create %s\n", writers[r].payload_path); ok = false; break; }
     }
-
     for (ti = 0u; ok && ti < ckpt.tensor_count; ++ti)
     {
         const SpTensorMeta *tm = &ckpt.tensors[ti];
         const uint8_t *raw = ckpt.shards[tm->shard_index].base + tm->data_begin;
-        uint64_t total_elems = 1u;
-        uint32_t d;
-        uint32_t rows = 1u;
-        uint32_t cols = 1u;
+        uint64_t total_elems = 1u, width = (uint64_t)SpSrcDtypeWidth(tm->dtype), span_bytes = tm->data_end - tm->data_begin;
+        uint32_t d, rows = 1u, cols = 1u;
         bool is_2d = false;
         SpShardMode mode;
-        uint64_t width = (uint64_t)SpSrcDtypeWidth(tm->dtype);
-        uint64_t span_bytes = tm->data_end - tm->data_begin;
-
-        if (width == 0u || (!contract.is_step5 && !SpIsFloatDtype(tm->dtype)))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: unsupported dtype for tensor %s\n", tm->name);
-            ok = false;
-            break;
-        }
+        if (width == 0u || (!contract.is_step5 && !SpIsFloatDtype(tm->dtype))) { fprintf(stderr, "sparkpipe_pack pack: unsupported dtype for tensor %s\n", tm->name); ok = false; break; }
         for (d = 0u; d < tm->ndim; ++d)
         {
-            if (tm->shape[d] > 0u && total_elems > UINT64_MAX / tm->shape[d])
-            {
-                fprintf(stderr, "sparkpipe_pack pack: shape overflow for tensor %s\n", tm->name);
-                ok = false;
-                break;
-            }
+            if (tm->shape[d] > 0u && total_elems > UINT64_MAX / tm->shape[d]) { fprintf(stderr, "sparkpipe_pack pack: shape overflow for tensor %s\n", tm->name); ok = false; break; }
             total_elems *= tm->shape[d];
         }
         if (!ok) break;
-        if (total_elems > UINT64_MAX / width || total_elems * width != span_bytes ||
-            (!contract.is_step5 && total_elems > (uint64_t)(SIZE_MAX / sizeof(float))))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: byte size mismatch for tensor %s\n", tm->name);
-            ok = false;
-            break;
-        }
-        if (contract.is_step5)
-        {
-            ok = SpStep5WriteTensor(writers, tp, tm, raw, total_elems);
-            continue;
-        }
+        if (total_elems > UINT64_MAX / width || total_elems * width != span_bytes || (!contract.is_step5 && total_elems > (uint64_t)(SIZE_MAX / sizeof(float))))
+        { fprintf(stderr, "sparkpipe_pack pack: byte size mismatch for tensor %s\n", tm->name); ok = false; break; }
+        if (contract.is_step5) { ok = SpStep5WriteTensor(writers, tp, tm, raw, total_elems); continue; }
         if (tm->ndim == 2u)
         {
-            if (tm->shape[0] > UINT32_MAX || tm->shape[1] > UINT32_MAX)
-            {
-                fprintf(stderr, "sparkpipe_pack pack: 2D shape exceeds u32 for tensor %s\n", tm->name);
-                ok = false;
-                break;
-            }
-            rows = (uint32_t)tm->shape[0];
-            cols = (uint32_t)tm->shape[1];
-            is_2d = true;
+            if (tm->shape[0] > UINT32_MAX || tm->shape[1] > UINT32_MAX) { fprintf(stderr, "sparkpipe_pack pack: 2D shape exceeds u32 for tensor %s\n", tm->name); ok = false; break; }
+            rows = (uint32_t)tm->shape[0]; cols = (uint32_t)tm->shape[1]; is_2d = true;
         }
         else
         {
-            if (total_elems > UINT32_MAX)
-            {
-                fprintf(stderr, "sparkpipe_pack pack: 1D shape exceeds u32 for tensor %s\n", tm->name);
-                ok = false;
-                break;
-            }
-            rows = 1u;
-            cols = (uint32_t)total_elems;
-            is_2d = false;
+            if (total_elems > UINT32_MAX) { fprintf(stderr, "sparkpipe_pack pack: 1D shape exceeds u32 for tensor %s\n", tm->name); ok = false; break; }
+            rows = 1u; cols = (uint32_t)total_elems; is_2d = false;
         }
         mode = SpClassifyShard(&contract, tm, tp);
-        if (mode == SP_SHARD_ROW && (rows % tp) != 0u)
-        {
-            mode = SP_SHARD_REPLICATED;
-        }
-        if (mode == SP_SHARD_COL && (cols % tp) != 0u)
-        {
-            mode = SP_SHARD_REPLICATED;
-        }
-
+        if ((mode == SP_SHARD_ROW && (rows % tp) != 0u) || (mode == SP_SHARD_COL && (cols % tp) != 0u)) mode = SP_SHARD_REPLICATED;
         if (mode == SP_SHARD_REPLICATED)
         {
             float *vals = (float *)malloc((size_t)total_elems * sizeof(*vals));
             size_t k;
-            if (vals == 0)
-            {
-                ok = false;
-                break;
-            }
-            for (k = 0u; k < (size_t)total_elems; ++k)
-            {
-                vals[k] = SpLoadElementF32(raw, tm->dtype, k);
-            }
-            for (r = 0u; ok && r < tp; ++r)
-            {
-                ok = SpPackTensorSlice(&writers[r], tm->name, vals, rows, cols, is_2d, codec);
-            }
+            if (vals == 0) { ok = false; break; }
+            for (k = 0u; k < (size_t)total_elems; ++k) vals[k] = SpLoadElementF32(raw, tm->dtype, k);
+            for (r = 0u; ok && r < tp; ++r) ok = SpPackTensorSlice(&writers[r], tm->name, vals, rows, cols, is_2d, codec);
             free(vals);
         }
         else if (mode == SP_SHARD_ROW)
@@ -2669,19 +2421,11 @@ static int SpCmdPack(int argc, char **argv)
             uint32_t shard_rows = rows / tp;
             size_t slice_elems = (size_t)shard_rows * (size_t)cols;
             float *slice = (float *)malloc(slice_elems * sizeof(*slice));
-            if (slice == 0)
-            {
-                ok = false;
-                break;
-            }
+            if (slice == 0) { ok = false; break; }
             for (r = 0u; ok && r < tp; ++r)
             {
-                size_t base_elem = (size_t)r * slice_elems;
-                size_t k;
-                for (k = 0u; k < slice_elems; ++k)
-                {
-                    slice[k] = SpLoadElementF32(raw, tm->dtype, base_elem + k);
-                }
+                size_t base_elem = (size_t)r * slice_elems, k;
+                for (k = 0u; k < slice_elems; ++k) slice[k] = SpLoadElementF32(raw, tm->dtype, base_elem + k);
                 ok = SpPackTensorSlice(&writers[r], tm->name, slice, shard_rows, cols, true, codec);
             }
             free(slice);
@@ -2691,50 +2435,25 @@ static int SpCmdPack(int argc, char **argv)
             uint32_t shard_cols = cols / tp;
             size_t slice_elems = (size_t)rows * (size_t)shard_cols;
             float *slice = (float *)malloc(slice_elems * sizeof(*slice));
-            if (slice == 0)
-            {
-                ok = false;
-                break;
-            }
+            if (slice == 0) { ok = false; break; }
             for (r = 0u; ok && r < tp; ++r)
             {
-                uint32_t row;
-                uint32_t col;
-                uint32_t col0 = r * shard_cols;
+                uint32_t row, col, col0 = r * shard_cols;
                 for (row = 0u; row < rows; ++row)
-                {
                     for (col = 0u; col < shard_cols; ++col)
-                    {
-                        size_t src_idx = (size_t)row * (size_t)cols + (size_t)(col0 + col);
-                        slice[(size_t)row * (size_t)shard_cols + (size_t)col] = SpLoadElementF32(raw, tm->dtype, src_idx);
-                    }
-                }
+                        slice[(size_t)row * (size_t)shard_cols + (size_t)col] = SpLoadElementF32(raw, tm->dtype, (size_t)row * (size_t)cols + (size_t)(col0 + col));
                 ok = SpPackTensorSlice(&writers[r], tm->name, slice, rows, shard_cols, true, codec);
             }
             free(slice);
         }
     }
-
     for (r = 0u; r < tp; ++r)
     {
-        if (ok)
-        {
-            ok = SpWriterFinalize(&writers[r], &contract, tp, codec);
-            if (ok)
-            {
-                printf("WROTE %s tensors=%zu\n", writers[r].final_path, writers[r].entry_count);
-            }
-        }
-        else if (writers[r].payload_fp != 0)
-        {
-            (void)fclose(writers[r].payload_fp);
-            (void)unlink(writers[r].payload_path);
-        }
+        if (ok) { ok = SpWriterFinalize(&writers[r], &contract, tp, codec); if (ok) printf("WROTE %s tensors=%zu\n", writers[r].final_path, writers[r].entry_count); }
+        else if (writers[r].payload_fp != 0) { (void)fclose(writers[r].payload_fp); (void)unlink(writers[r].payload_path); }
         free(writers[r].entries);
     }
-    free(writers);
-    SpCheckpointDestroy(&ckpt);
-    SpContractDestroy(&contract);
+    free(writers); SpCheckpointDestroy(&ckpt); SpContractDestroy(&contract);
     return ok ? 0 : 1;
 }
 
@@ -3357,13 +3076,14 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
 #include "sparkpipe_pack_beam.h"
 #include "sparkpipe_pack_keye_vl.h"
 #include "sparkpipe_pack_qwen4.h"
+#include "sparkpipe_pack_gemma4.h"
 #include "sparkpipe_pack_ling.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-qwen38|pack-ling|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-qwen38|pack-gemma4|pack-ling|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3377,6 +3097,7 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0) return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-dflash2") == 0) return SpCmdPackDflash2(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-qwen4") == 0 || strcmp(argv[1], "pack-qwen38") == 0) return SpCmdPackQwen4(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-gemma4") == 0) return SpCmdPackGemma4(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-ling") == 0) return SpCmdPackLing(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron") == 0) return SpCmdPackNemotron(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron-sigma") == 0) return SpCmdPackNemotronSigma(argc - 2, argv + 2);

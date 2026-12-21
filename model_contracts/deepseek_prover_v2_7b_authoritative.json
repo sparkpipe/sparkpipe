@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "lane": "gemma4",
+  "model_id": "deepseek-ai/DeepSeek-Prover-V2-7B",
+  "architecture": "LlamaForCausalLM (dense pre-norm SwiGLU, 30L MHA 32Q/32KV d=128, YaRN 16x)",
+  "model": {
+    "hidden_dimension": 4096,
+    "layer_count": 30,
+    "vocabulary_size": 102400,
+    "maximum_context_tokens": 65536,
+    "query_head_count": 32,
+    "kv_head_count": 32,
+    "head_dimension": 128,
+    "dense_intermediate_dimension": 11008,
+    "hidden_activation": "silu",
+    "rms_norm_epsilon": 1e-06,
+    "rope_theta": 10000.0,
+    "yarn_factor": 16.0,
+    "yarn_original_max_position_embeddings": 4096,
+    "yarn_beta_fast": 32.0,
+    "yarn_beta_slow": 1.0,
+    "tie_word_embeddings": false
+  },
+  "precision": {
+    "source": "bf16 unquantized",
+    "weights": "bf16",
+    "kv_cache": "bf16",
+    "activations": "bf16"
+  }
+}

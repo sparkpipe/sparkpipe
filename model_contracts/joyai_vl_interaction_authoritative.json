@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "lane": "gemma4",
+  "model_id": "jd-opensource/JoyAI-VL-Interaction",
+  "architecture": "Qwen3VLForConditionalGeneration (text_config; dense pre-norm SwiGLU, 36L GQA 32Q/8KV d=128, QK-norm)",
+  "model": {
+    "hidden_dimension": 4096,
+    "layer_count": 36,
+    "vocabulary_size": 151936,
+    "maximum_context_tokens": 262144,
+    "query_head_count": 32,
+    "kv_head_count": 8,
+    "head_dimension": 128,
+    "dense_intermediate_dimension": 12288,
+    "hidden_activation": "silu",
+    "rms_norm_epsilon": 1e-06,
+    "rope_theta": 5000000.0,
+    "qk_norm": true,
+    "tie_word_embeddings": false
+  },
+  "precision": {
+    "source": "bf16 unquantized",
+    "weights": "bf16",
+    "kv_cache": "bf16",
+    "activations": "bf16"
+  }
+}

@@ -40,28 +40,22 @@ static void Gc4Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkSt
 		GIGACHAT4_VARIANT_FULL_LAYERS, SPARK_GIGACHAT4_TP16_STAGE_INDEX_DIM, 2u);
 }
 
+#if defined(GIGACHAT4_EXPERT_CODEC)
+enum { GC4_EC = GIGACHAT4_EXPERT_CODEC };
+#else
+enum { GC4_EC = GIGACHAT4_WEIGHT_CODEC };
+#endif
+
 static const SparkStageServingModel GigaChat4Tp16StageServing =
 {
-	.adapter_id = GIGACHAT4_ADAPTER_ID,
-	.model_id = GIGACHAT4_MODEL_ID,
-	.model_revision = GIGACHAT4_MODEL_REVISION,
-	.program = GIGACHAT4_PROGRAM,
-	.contract_sha256 = GIGACHAT4_CONTRACT_SHA256,
-	.module_tag = GIGACHAT4_MODULE_TAG,
-	.runner_model = GIGACHAT4_VARIANT_RUNNER,
-	.tp_degree = GIGACHAT4_TP_DEGREE,
-	.layer_count = GIGACHAT4_VARIANT_LAYERS,
-	.hidden = GIGACHAT4_VARIANT_HIDDEN,
-	.linear_weight_codec = GIGACHAT4_WEIGHT_CODEC,
-	.expert_weight_codec = GIGACHAT4_WEIGHT_CODEC,
-	.max_rows = 16384u,
-	.verify_rows = 256u,
-	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = 0u,
-	.cache_block_token_count = SPARK_GIGACHAT4_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Gc4Tp16ServingKvLayout,
-	.collective_sequences = Gc4Tp16ServingCollectiveSequences,
+	.adapter_id = GIGACHAT4_ADAPTER_ID, .model_id = GIGACHAT4_MODEL_ID, .model_revision = GIGACHAT4_MODEL_REVISION,
+	.program = GIGACHAT4_PROGRAM, .contract_sha256 = GIGACHAT4_CONTRACT_SHA256, .module_tag = GIGACHAT4_MODULE_TAG,
+	.runner_model = GIGACHAT4_VARIANT_RUNNER, .tp_degree = GIGACHAT4_TP_DEGREE,
+	.layer_count = GIGACHAT4_VARIANT_LAYERS, .hidden = GIGACHAT4_VARIANT_HIDDEN,
+	.linear_weight_codec = GIGACHAT4_WEIGHT_CODEC, .expert_weight_codec = GC4_EC,
+	.max_rows = 16384u, .verify_rows = 256u, .speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
+	.tree_slot_grain = 0u, .cache_block_token_count = SPARK_GIGACHAT4_TP16_STAGE_PAGE_SLOTS,
+	.cache_checkpoint_token_count = 16384u, .kv_layout = Gc4Tp16ServingKvLayout, .collective_sequences = Gc4Tp16ServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(GigaChat4Tp16StageServing)

@@ -88,7 +88,7 @@ typedef struct Gc4Layer
 typedef struct Gc4State
 {
 	CudaStagePackStateC pack;
-	uint32_t is_fp8, local_heads, local_experts, expert_first, dense_rows, shared_rows;
+	uint32_t is_fp8, expert_codec, local_heads, local_experts, expert_first, dense_rows, shared_rows;
 	uint32_t gdn_heads, gdn_qk, gdn_v, gdn_channels, context_capacity, local_capacity, bitmap_words, indexing_units_max, collective_capacity;
 	uint64_t gdn_state_bytes, gdn_window_bytes, partial_stride, tap_stride;
 	const float *inv_freq;
@@ -392,9 +392,9 @@ static inline int32_t Gc4ExpertProj(const Gc4State *s, const LmLocalExpertRoutes
 	uint32_t is_down, uint32_t in_dim, uint32_t out_dim, uint32_t exact, SparkGpuStream stream, bool force_stream)
 {
 	const Gc4Variant *v = Gc4Var(s);
-	const LmWeightFormat fmt = w->scale != 0 ? LM_FMT_FP8 : LM_FMT_BF16;
-	const LmScaleTensor sc = w->scale != 0 ? LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_F32, s->local_experts, out_dim, in_dim, 1u, GC4_FP8_BLOCK) : LmScaleTensorNone();
-	if ( exact == 0u && (force_stream || routes->rows >= 32u) )
+	const LmWeightFormat fmt = LmWeightCodecFormatC(s->expert_codec);
+	const LmScaleTensor sc = LmWeightCodecScaleTensorC(s->expert_codec, w->scale, s->local_experts, out_dim, in_dim);
+	if ( exact == 0u && LmFormatInfo(fmt).stream_supported != 0u && (force_stream || routes->rows >= 32u) )
 	{
 		const uint32_t exp_loc = (uint32_t)(((uint64_t)routes->routes * s->local_experts + v->experts - 1u) / v->experts);
 		const int32_t st = LmStreamGemmGroupedC(fmt, w->weight, sc, src, dst, routes->group_row_offset,
@@ -551,13 +551,16 @@ static inline SparkStatus Gc4TapPlan(void *model, const SparkStageRunnerTapPlan 
 
 static inline uint32_t Gc4Accepts(const SparkStageRunnerConfiguration *cfg)
 {
-	return (cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16) ? 1u : 0u;
+	const uint32_t lc = cfg->linear_weight_codec, ec = cfg->expert_weight_codec != 0u ? cfg->expert_weight_codec : lc;
+	return ((lc == SPARK_WEIGHT_CODEC_FP8_E4M3 || lc == SPARK_WEIGHT_CODEC_BF16) &&
+		(ec == SPARK_WEIGHT_CODEC_BF16 || ec == SPARK_WEIGHT_CODEC_FP8_E4M3 || ec == SPARK_WEIGHT_CODEC_NVFP4_E2M1)) ? 1u : 0u;
 }
 
 static inline SparkStatus Gc4Prepare(void *model, const SparkStageRunnerConfiguration *cfg)
 {
 	Gc4State *s = (Gc4State *)model;
 	s->is_fp8 = cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
+	s->expert_codec = cfg->expert_weight_codec != 0u ? cfg->expert_weight_codec : cfg->linear_weight_codec;
 	s->context_capacity = cfg->kv_pages_per_sequence * GC4_PAGE_SLOTS;
 	s->collective_capacity = cfg->device_collective != 0 ? cfg->device_collective->max_active_sequence_count : 0u;
 	return SPARK_STATUS_OK;
@@ -696,6 +699,16 @@ static inline void Gc4AddLinearTensor(const Gc4State *s, CudaStageTensors *t, co
 	else { w->scale = 0; CudaStageTensorsAdd(t, name, "bf16", rows * cols * sizeof(uint16_t), &w->weight, check_rows); }
 }
 
+static inline void Gc4AddExpertTensor(const Gc4State *s, CudaStageTensors *t, const char *name, uint64_t rows, uint32_t cols, Gc4Weight *w)
+{
+	const uint32_t c = s->expert_codec;
+	if ( c == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ) {
+		CudaStageTensorsAdd(t, name, "nvfp4_e2m1", SparkWeightCodecPayloadBytes(c, (uint64_t)s->local_experts * rows, cols), &w->weight, 0u);
+		CudaStageTensorsAddScaled(t, name, ".scale", "ue4m3_f32_global", SparkWeightCodecScaleBytes(c, s->local_experts, rows, cols), &w->scale, 0u);
+	} else if ( c == SPARK_WEIGHT_CODEC_FP8_E4M3 ) CudaStageTensorsAddFp8Block(t, name, (uint64_t)s->local_experts * rows, cols, GC4_FP8_BLOCK, &w->weight, &w->scale, 0u);
+	else { w->scale = 0; CudaStageTensorsAdd(t, name, "bf16", (uint64_t)s->local_experts * rows * cols * sizeof(uint16_t), &w->weight, 0u); }
+}
+
 static inline SparkStatus Gc4GlobalTensors(void *model, CudaStageTensors *t)
 {
 	Gc4State *s = (Gc4State *)model;
@@ -752,9 +765,9 @@ static inline SparkStatus Gc4LayerTensors(void *model, uint32_t index, CudaStage
 		CudaStageTensorsAdd(t, "router_bias", "f32", (uint64_t)v->experts * sizeof(float), (const void **)&L->router_bias, 0u);
 		CudaStageTensorsAdd(t, "shared_gate_up", "bf16", (uint64_t)2u * s->shared_rows * H * b2, (const void **)&L->shared_gu, 0u);
 		CudaStageTensorsAdd(t, "shared_down", "bf16", H * s->shared_rows * b2, (const void **)&L->shared_down, 0u);
-		Gc4AddLinearTensor(s, t, "moe_w1", (uint64_t)s->local_experts * v->moe_inter, v->hidden, &L->moe_w1, 0u);
-		Gc4AddLinearTensor(s, t, "moe_w3", (uint64_t)s->local_experts * v->moe_inter, v->hidden, &L->moe_w3, 0u);
-		Gc4AddLinearTensor(s, t, "moe_w2", (uint64_t)s->local_experts * v->hidden, v->moe_inter, &L->moe_w2, 0u);
+		Gc4AddExpertTensor(s, t, "moe_w1", v->moe_inter, v->hidden, &L->moe_w1);
+		Gc4AddExpertTensor(s, t, "moe_w3", v->moe_inter, v->hidden, &L->moe_w3);
+		Gc4AddExpertTensor(s, t, "moe_w2", v->hidden, v->moe_inter, &L->moe_w2);
 	}
 	return SPARK_STATUS_OK;
 }

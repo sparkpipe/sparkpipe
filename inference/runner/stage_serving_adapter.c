@@ -653,7 +653,7 @@ static SparkStatus StageServingLoadConfiguration(SparkStageServingState *state, 
 	status = StageServingParse(state, configuration, &doc, SparkJsonGetRootToken(&doc));
 	SparkJsonDocumentDestroy(&doc);
 	if ( status != SPARK_STATUS_OK ) return status;
-	config->rank_pack_path = state->pack_path; config->linear_weight_codec = StageServingDescriptor.linear_weight_codec;
+	config->rank_pack_path = state->pack_path; config->linear_weight_codec = StageServingDescriptor.linear_weight_codec; config->expert_weight_codec = StageServingDescriptor.expert_weight_codec;
 	config->stray_working_set_path = state->stray_working_set_path; config->execution_stream = configuration->execution_stream;
 	config->multiprocessors = SPARK_STAGE_SERVING_MULTIPROCESSORS;
 	if ( config->tp_degree > 1u && state->device_collective_present == 0 )
