@@ -667,7 +667,7 @@ static const CudaStageKvViewDesc kInk2Kv[] = {
 };
 
 static const SparkGpuStageSpec kInk2Spec = {
-	INK2_TAG, INK2_REPORT_TAG, 0, INK2_TP, INK2_HIDDEN, INK2_VOCAB, INK2_LAYERS, INK2_EPSILON, 256u, 0u, 1u, (uint32_t)sizeof(Inkling2State),
+	INK2_TAG, INK2_REPORT_TAG, 0, INK2_TP, INK2_HIDDEN, INK2_VOCAB, INK2_LAYERS, INK2_EPSILON, SPARK_NAMED_PACK_ALIGNMENT, 0u, 1u, (uint32_t)sizeof(Inkling2State),
 	SPARK_STATUS_UNSUPPORTED, kInk2Kv, (uint32_t)CUDA_STAGE_ARRAY_LEN(kInk2Kv),
 	Ink2Accepts, 0, Ink2ConfigFn, 0, Ink2PlanFn, Ink2HeadFn, Ink2GlobalTensorsFn, Ink2LayerTensorsFn, 0, 0, 0, 0, 0, Ink2RecurrentPartsFn,
 	Ink2ReportFieldsFn, 0, 0, 0, 0, 0
