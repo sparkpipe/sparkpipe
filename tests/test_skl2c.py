@@ -11423,7 +11423,98 @@ def test_wave44_qstream_24_16warp_mla_d41_48warp_conv_and_24warp_gdn32():
                 assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
 
 
+def test_ur_overflow_conditional_s2r_ldc_gumbel_and_stage_regressions():
+    from cmetric_lib import parse_cubin_text_sections
+
+    p32 = ", ".join(f"u32 q{i}" for i in range(60))
+    u32_xor = " ^ ".join(f"q{i}" for i in range(60))
+    src = f"""
+kernel[256, 80] k_ur_overflow_s2r_ldc({p32}, global u32* out, u32 p_tail) {{
+    ureg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 s = 0;
+    for (reg u32 it = 0; it < 2; it += 1) {{
+        s = s ^ ({u32_xor});
+    }}
+    if ((wid | lane) == 0) {{
+        reg u32 v = ctaid_y() + p_tail + s;
+        for (reg u32 k = 0; k < 4; k += 1) {{
+            stg32(ptr_add(out, k, 4), v + k);
+        }}
+    }}
+    barrier();
+    stg32(ptr_add(out, tid_x() + 4, 4), ctaid_y() + p_tail);
+}}
+"""
+    secs, _ = compile_src(src)
+    ins = dict(secs)[".text.k_ur_overflow_s2r_ldc"]
+    bssy_idx = [idx for idx, (lo, _) in enumerate(ins) if (lo & 0xFFFF) == 0x7945]
+    assert bssy_idx, "expected BSSY in k_ur_overflow_s2r_ldc"
+    first_bssy = bssy_idx[0]
+    s2r_cy = [idx for idx, (lo, hi) in enumerate(ins) if (lo & 0xFFFF) == 0x7919 and ((hi >> 8) & 0xFF) == 0x26]
+    assert s2r_cy and s2r_cy[0] < first_bssy, f"SR_CTAID.Y S2R must precede first BSSY ({first_bssy}), got {s2r_cy}"
+    ldc_tail = [idx for idx, (lo, _) in enumerate(ins) if (lo & 0xFFFF) == 0x7B82 and ((lo >> 38) & 0xFFFC) == 0x478]
+    assert ldc_tail and ldc_tail[0] < first_bssy, f"UR-overflow p_tail LDC must precede first BSSY ({first_bssy}), got {ldc_tail}"
+
+    with tempfile.TemporaryDirectory(prefix="skl2-ur-s2r-") as td:
+        p = pathlib.Path(td)
+        co = p / "attn.cubin"
+        rk = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/attention.skl2"), "-o", str(co)])
+        assert rk.returncode == 0, rk.stderr
+        d41_ins = dict(parse_cubin_text_sections(co.read_bytes()))["d41_attend_qt2_table_256"]
+        d41_bssy = next(idx for idx, (lo, _) in enumerate(d41_ins) if (lo & 0xFFFF) == 0x7945)
+        d41_cy = [idx for idx, (lo, hi) in enumerate(d41_ins) if (lo & 0xFFFF) == 0x7919 and ((hi >> 8) & 0xFF) == 0x26]
+        assert d41_cy and d41_cy[0] < d41_bssy, f"d41_attend_qt2_table_256 SR_CTAID.Y S2R must precede BSSY ({d41_bssy}), got {d41_cy}"
+
+        m64 = 0xFFFFFFFFFFFFFFFF
+
+        def sm64(v):
+            z = (v + 0x9E3779B97F4A7C15) & m64
+            z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & m64
+            z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & m64
+            return (z ^ (z >> 31)) & m64
+
+        def inv_sm64(h):
+            z = (h ^ (h >> 31) ^ (h >> 62)) & m64
+            z = (z * pow(0x94D049BB133111EB, -1, 1 << 64)) & m64
+            z = (z ^ (z >> 27) ^ (z >> 54)) & m64
+            z = (z * pow(0xBF58476D1CE4E5B9, -1, 1 << 64)) & m64
+            z = (z ^ (z >> 30) ^ (z >> 60)) & m64
+            return (z - 0x9E3779B97F4A7C15) & m64
+
+        witness_seed = inv_sm64(0xFFFFFFFF00000000) ^ sm64(1)
+        probe_c = p / "gumbel_probe.c"
+        probe_bin = p / "gumbel_probe"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <math.h>\n"
+            "#include <stdint.h>\n"
+            '#include "inference/kernels/kernel_math.h"\n'
+            "int main(void) {\n"
+            "    assert(SPARK_MATH_GUMBEL_UNIFORM_BITS == 23u);\n"
+            "    const uint32_t max_i = (UINT32_C(1) << SPARK_MATH_GUMBEL_UNIFORM_BITS) - 1u;\n"
+            "    const float max_u = ((float)max_i + 0.5f) / (float)(1u << SPARK_MATH_GUMBEL_UNIFORM_BITS);\n"
+            "    assert(max_u < 1.0f);\n"
+            f"    const float wg = SparkMathGumbelNoise(UINT64_C(0x{witness_seed:016x}), 0u, 1u);\n"
+            "    assert(isfinite(wg) && wg > 16.0f && wg < 20.0f);\n"
+            "    for (uint32_t t = 0u; t < 4096u; ++t) {\n"
+            "        const float g = SparkMathGumbelNoise(UINT64_C(0xDEADBEEFCAFEBABE), 17u, t);\n"
+            "        assert(isfinite(g));\n"
+            "    }\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{ROOT}", str(probe_c), "-lm", "-o", str(probe_bin)],
+            cwd=str(ROOT),
+            check=True,
+        )
+        subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_ur_overflow_conditional_s2r_ldc_gumbel_and_stage_regressions()
     test_wave44_qstream_24_16warp_mla_d41_48warp_conv_and_24warp_gdn32()
     test_wave43_idx_unroll_16w_mxfp_small_32w_skinny_multi_delta_and_attn()
     test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()

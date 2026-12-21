@@ -753,6 +753,62 @@ static void TestChatTemplates(void)
 	free(glm);
 	free(gemma);
 	free(glm52);
+
+	{
+		char *dsv41 = TestReadText("model-families/dsv41_flash/chat_template.json");
+		char *ink2 = TestReadText("model-families/inkling2/chat_template.json");
+		char *step5 = TestReadText("model-families/step5/chat_template.json");
+		char *ergo = TestReadText("model-families/ergo/chat_template.json");
+		char *mm3 = TestReadText("model-families/minimax_m3/chat_template.json");
+		char *motif = TestReadText("model-families/motif/chat_template.json");
+
+		assert(TestLoadWithChatTemplate(dsv41,&deployment) == SPARK_STATUS_OK);
+		TestRender(&deployment,user_hi,false,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<\xef\xbd\x9c" "begin\xe2\x96\x81of\xe2\x96\x81sentence\xef\xbd\x9c><\xef\xbd\x9cUser\xef\xbd\x9c>hi<\xef\xbd\x9c" "Assistant\xef\xbd\x9c></think>");
+		TestRender(&deployment,user_hi,true,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<\xef\xbd\x9c" "begin\xe2\x96\x81of\xe2\x96\x81sentence\xef\xbd\x9c><\xef\xbd\x9cSystem\xef\xbd\x9c>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<\xef\xbd\x9cUser\xef\xbd\x9c>hi<\xef\xbd\x9c" "Assistant\xef\xbd\x9c><think>");
+		TestRender(&deployment,system_history,false,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<\xef\xbd\x9c" "begin\xe2\x96\x81of\xe2\x96\x81sentence\xef\xbd\x9c><\xef\xbd\x9cSystem\xef\xbd\x9c>Be terse.<\xef\xbd\x9cUser\xef\xbd\x9c>hi<\xef\xbd\x9c" "Assistant\xef\xbd\x9c></think>ok<\xef\xbd\x9c" "end\xe2\x96\x81of\xe2\x96\x81sentence\xef\xbd\x9c><\xef\xbd\x9cUser\xef\xbd\x9c>bye<\xef\xbd\x9c" "Assistant\xef\xbd\x9c></think>");
+		TestRender(&deployment,system_history,true,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<\xef\xbd\x9c" "begin\xe2\x96\x81of\xe2\x96\x81sentence\xef\xbd\x9c><\xef\xbd\x9cSystem\xef\xbd\x9c>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\nBe terse.<\xef\xbd\x9cUser\xef\xbd\x9c>hi<\xef\xbd\x9c" "Assistant\xef\xbd\x9c></think>ok<\xef\xbd\x9c" "end\xe2\x96\x81of\xe2\x96\x81sentence\xef\xbd\x9c><\xef\xbd\x9cUser\xef\xbd\x9c>bye<\xef\xbd\x9c" "Assistant\xef\xbd\x9c><think>");
+		SparkModelResidentDeploymentDestroy(&deployment);
+
+		assert(TestLoadWithChatTemplate(ink2,&deployment) == SPARK_STATUS_OK);
+		TestRender(&deployment,system_history,true,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<|message_system|><|content_text|>Be terse.<|end_message|><|message_user|><|content_text|>hi<|end_message|><|message_model|><|content_text|>ok<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>bye<|end_message|><|message_model|><|content_thinking|>");
+		SparkModelResidentDeploymentDestroy(&deployment);
+
+		assert(TestLoadWithChatTemplate(step5,&deployment) == SPARK_STATUS_OK);
+		TestRender(&deployment,system_history,false,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<|im_start|>system\nBe terse.<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\nok<|im_end|>\n<|im_start|>user\nbye<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n");
+		SparkModelResidentDeploymentDestroy(&deployment);
+
+		assert(TestLoadWithChatTemplate(ergo,&deployment) == SPARK_STATUS_OK);
+		TestRender(&deployment,system_history,false,SPARK_CHAT_TEMPLATE_RENDERED,
+			"System<ctrl0>Be terse.<ctrl100>\nUser<ctrl0>hi<ctrl100>\nAssistant<ctrl0><ctrl1><ctrl2>ok<ctrl100>\nUser<ctrl0>bye<ctrl100>\nAssistant<ctrl0><ctrl1><ctrl2>");
+		SparkModelResidentDeploymentDestroy(&deployment);
+
+		assert(TestLoadWithChatTemplate(mm3,&deployment) == SPARK_STATUS_OK);
+		TestRender(&deployment,user_hi,true,SPARK_CHAT_TEMPLATE_RENDERED,
+			"]~!b[]~b]system\nYou are a helpful assistant.[e~[\n]~b]user\nhi[e~[\n]~b]ai\n<mm:think>\n");
+		TestRender(&deployment,system_history,false,SPARK_CHAT_TEMPLATE_RENDERED,
+			"]~!b[]~b]system\nBe terse.[e~[\n]~b]user\nhi[e~[\n]~b]ai\nok[e~[\n]~b]user\nbye[e~[\n]~b]ai\n<mm:think>\n\n</mm:think>\n\n");
+		SparkModelResidentDeploymentDestroy(&deployment);
+
+		assert(TestLoadWithChatTemplate(motif,&deployment) == SPARK_STATUS_OK);
+		TestRender(&deployment,user_hi,false,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<|beginoftext|><|startofturn|><|user|>hi<|endofturn|><|startofturn|><|assistant|><think></think>");
+		TestRender(&deployment,user_hi,true,SPARK_CHAT_TEMPLATE_RENDERED,
+			"<|beginoftext|><|startofturn|><|user|>hi<|endofturn|><|startofturn|><|assistant|><think>");
+		SparkModelResidentDeploymentDestroy(&deployment);
+
+		free(dsv41);
+		free(ink2);
+		free(step5);
+		free(ergo);
+		free(mm3);
+		free(motif);
+	}
 	printf("test_model_resident_deployment: chat_template declarations OK (absent is refused, GLM, GLM-5.2, Gemma and K3 families render their publisher shapes (K3 closes the assistant response with its declared assistant_suffix, Laguna closes every role with its own suffix), undeclared roles and thinking are refused, stop markers resolve to exactly one special token or one declared control marker)\n");
 }
 

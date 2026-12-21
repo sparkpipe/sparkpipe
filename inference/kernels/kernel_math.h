@@ -194,7 +194,7 @@ SPARK_MATH_FN float SparkMathDifferentialGate(float signal, float noise, float l
 
 #define SPARK_MATH_SAMPLE_MASS_ONE 4294967296.0f
 #define SPARK_MATH_SAMPLE_MASS_FLOOR (-30.0f)
-#define SPARK_MATH_GUMBEL_UNIFORM_BITS 24u
+#define SPARK_MATH_GUMBEL_UNIFORM_BITS 23u
 
 SPARK_MATH_FN SparkMathU32 SparkMathSampleOrdered(float value)
 { const SparkMathU32 bits = SPARK_MATH_AS_BITS(value); return value != value ? 0u : bits ^ ((bits & 0x80000000u) != 0u ? 0xffffffffu : 0x80000000u); }

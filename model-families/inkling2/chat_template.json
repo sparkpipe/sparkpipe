@@ -8,8 +8,10 @@
   "observation": null,
   "assistant": "<|message_model|><|content_text|>",
   "assistant_thinking": "<|message_model|><|content_text|>",
-  "assistant_suffix": "<|content_model_end_sampling|>",
-  "turn_suffix": "<|end_message|>",
+  "system_turn_suffix": "<|end_message|>",
+  "user_suffix": "<|end_message|>",
+  "assistant_suffix": "<|end_message|><|content_model_end_sampling|>",
+  "turn_suffix": "",
   "generation": "<|message_model|><|content_text|>",
   "generation_thinking": "<|message_model|><|content_thinking|>",
   "stop_markers": [

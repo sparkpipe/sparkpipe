@@ -486,7 +486,7 @@
 }
 @export macro gumbel_noise_f32(seed, pos, tok, out_g) {
     reg u64 h0_ = 0; splitmix64_step(u64_pack(tok, pos), h0_); reg u64 bits_ = 0; splitmix64_step(seed ^ h0_, bits_);
-    reg f32 u_ = (u32_to_f32(u64_hi(bits_) >> 8) + 0.5f) * 5.9604644775390625e-8f; reg f32 lu_ = 0.0f; log_exact_f32(u_, lu_);
+    reg f32 u_ = (u32_to_f32(u64_hi(bits_) >> 9) + 0.5f) * 1.1920928955078125e-7f; reg f32 lu_ = 0.0f; log_exact_f32(u_, lu_);
     reg f32 llu_ = 0.0f; log_exact_f32(0.0f - lu_, llu_); out_g = 0.0f - llu_;
 }
 @export macro bf16_key16(raw16, out_k) { reg u32 _s_raw16 = raw16; reg u32 mask_ = ((_s_raw16 & 0x8000) != 0) ? 0xFFFF : 0x8000; out_k = (_s_raw16 & 0xFFFF) ^ mask_; }

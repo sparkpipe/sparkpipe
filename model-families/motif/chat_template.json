@@ -1,7 +1,7 @@
 {
  "prefix": "<|beginoftext|>",
- "thinking_prefix": "<|beginoftext|>",
- "plain_prefix": "<|beginoftext|>",
+ "thinking_prefix": "",
+ "plain_prefix": "",
  "system": "<|startofturn|><|system|>",
  "system_thinking": "<|startofturn|><|system|>",
  "user": "<|startofturn|><|user|>",

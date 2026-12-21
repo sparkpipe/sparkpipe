@@ -698,6 +698,7 @@ def main():
     checked += _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
     checked += _test_wave43_idx_unroll_skinny_r16_sparse_union_and_norm_rope()
     checked += _test_wave44_qstream_d41_mla_48warp_conv_split_and_24warp_gdn32()
+    checked += _test_gumbel_23bit_and_d41_whole_block_max_pin()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -6597,6 +6598,70 @@ def _test_wave44_qstream_d41_mla_48warp_conv_split_and_24warp_gdn32():
 
     print("  PASS wave44 48w conv_split/swish_f32 (83 rows) + 24w gdn_chunk_32 (64 rows) + Q-streamed g5n/hy4/draft_k31 + 24w/16w d41_attend_{tree,qt1,qt2} paged CPU-exec")
     return 15
+
+
+def _test_gumbel_23bit_and_d41_whole_block_max_pin():
+    _, fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/head.skl2", ["sample_rows_pdl_1", "sample_rows_pdl_256"]),
+        ("skl2/kernels/stage_mem.skl2", ["d41_whole_block_max_256"]),
+    ])
+    m64 = 0xFFFFFFFFFFFFFFFF
+
+    def sm64(v):
+        z = (v + 0x9E3779B97F4A7C15) & m64
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & m64
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & m64
+        return (z ^ (z >> 31)) & m64
+
+    def inv_sm64(h):
+        z = (h ^ (h >> 31) ^ (h >> 62)) & m64
+        z = (z * pow(0x94D049BB133111EB, -1, 1 << 64)) & m64
+        z = (z ^ (z >> 27) ^ (z >> 54)) & m64
+        z = (z * pow(0xBF58476D1CE4E5B9, -1, 1 << 64)) & m64
+        z = (z ^ (z >> 30) ^ (z >> 60)) & m64
+        return (z - 0x9E3779B97F4A7C15) & m64
+
+    target_bits = 0xFFFFFFFF00000000
+    seed = inv_sm64(target_bits) ^ sm64(1)
+    assert sm64(seed ^ sm64(1)) == target_bits
+    lg_b, lg_p = make_f32_buf([100.0, -100.0])
+    rl_b = (ctypes.c_uint64 * 3).from_buffer_copy(struct.pack("<QffII", seed, 1.0, 0.0, 0, 0))
+    rl_p = ctypes.addressof(rl_b)
+    pos_b, pos_p = make_u32_buf([0])
+    tok1_b, tok1_p = make_u32_buf([99])
+    tok256_b, tok256_p = make_u32_buf([99])
+    lgo1_b, lgo1_p = make_f32_buf([-999.0])
+    lgo256_b, lgo256_p = make_f32_buf([-999.0])
+    fns["sample_rows_pdl_1"](1, 1, 1, 0, lg_p, 2, 2, 2, 2, rl_p, pos_p, 0, 0, 0, tok1_p, lgo1_p, 0, 1)
+    fns["sample_rows_pdl_256"](1, 1, 1, 0, lg_p, 2, 2, 2, 2, rl_p, pos_p, 0, 0, 0, tok256_p, lgo256_p, 0, 1)
+    assert tok1_b[0] == 0 and tok256_b[0] == 0, (tok1_b[0], tok256_b[0])
+    assert lgo1_b[0] == 100.0 and lgo256_b[0] == 100.0, (lgo1_b[0], lgo256_b[0])
+
+    seq_b, seq_p = make_u32_buf([0])
+    raw_fast = (ctypes.c_ubyte * ((2056 + 8) * 4))()
+    fast_p = (ctypes.addressof(raw_fast) + 15) & ~15
+    fast_arr = (ctypes.c_float * 2056).from_address(fast_p)
+    for i in range(2056):
+        fast_arr[i] = 10.0 if i < 8 else (-5.0 if i < 2048 else (-50.0 if i < 2051 else 999.0))
+    len_fast_b, len_fast_p = make_u32_buf([2051])
+    blk_fast_b, blk_fast_p = make_f32_buf([-123.0] * 260)
+    fns["d41_whole_block_max_256"](2, 1, 1, 8192, fast_p, 2056, seq_p, len_fast_p, 0, blk_fast_p, 260, 8, 2048)
+    assert blk_fast_b[0] == 10.0, blk_fast_b[0]
+    assert all(v == -5.0 for v in list(blk_fast_b)[1:256])
+    assert math.isinf(blk_fast_b[256]) and blk_fast_b[256] > 0, blk_fast_b[256]
+    assert all(math.isinf(v) and v < 0 for v in list(blk_fast_b)[257:260]), list(blk_fast_b)[256:260]
+
+    slow_vals = [10.0] * 16 + [-5.0] * 16 + [-50.0] * 3 + [999.0] * 13
+    slow_b, slow_p = make_f32_buf(slow_vals)
+    len_slow_b, len_slow_p = make_u32_buf([35])
+    blk_slow_b, blk_slow_p = make_f32_buf([-123.0] * 4)
+    fns["d41_whole_block_max_256"](1, 1, 1, 8192, slow_p, 48, seq_p, len_slow_p, 0, blk_slow_p, 4, 16, 16)
+    assert blk_slow_b[0] == 10.0 and blk_slow_b[1] == -5.0, list(blk_slow_b)
+    assert math.isinf(blk_slow_b[2]) and blk_slow_b[2] > 0, list(blk_slow_b)
+    assert math.isinf(blk_slow_b[3]) and blk_slow_b[3] < 0, list(blk_slow_b)
+
+    print("  PASS gumbel_noise_f32 23-bit upper-tail finiteness + d41_whole_block_max_256 fast/slow partial-block +inf pin CPU-exec")
+    return 3
 
 
 if __name__ == "__main__":
