@@ -267,7 +267,7 @@ static inline void SparkRouteProbabilities(constant SparkRouteParams &p, device 
 static inline void SparkRouteWeights(constant SparkRouteParams &p, threadgroup const float *probability, threadgroup const uint *chosen,
 	device const float *expert_scale, device uint *experts, device float *weights, uint row)
 {
-	const uint width = p.top_k <= 1u ? 1u : p.top_k <= 2u ? 2u : p.top_k <= 4u ? 4u : p.top_k <= 8u ? 8u : 16u;
+	const uint width = p.top_k <= 1u ? 1u : p.top_k <= 2u ? 2u : p.top_k <= 4u ? 4u : p.top_k <= 8u ? 8u : p.top_k <= 16u ? 16u : 32u;
 	float tree[SPARK_ROUTE_MAX_TOP_K];
 	for ( uint k = 0u; k < width; k++ )
 		tree[k] = k < p.top_k ? probability[chosen[k]] : 0.0f;

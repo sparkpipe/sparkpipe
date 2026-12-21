@@ -570,7 +570,7 @@ SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTe
 	{
 		const uint32_t left = params->rows - done;
 		chunk = *params;
-		chunk.rows = left >= SPARK_OPS_GEMV_PASS_ROWS ? SPARK_OPS_GEMV_PASS_ROWS : left >= 4u ? 4u : left >= 2u ? 2u : 1u;
+		chunk.rows = params->row_exact != 0u ? (left >= 2u ? 2u : 1u) : left >= SPARK_OPS_GEMV_PASS_ROWS ? SPARK_OPS_GEMV_PASS_ROWS : left >= 4u ? 4u : left >= 2u ? 2u : 1u;
 		bindings[0] = OpsBind(SparkTensorSlice(x,(uint64_t)done * params->input_stride * sizeof(uint16_t),OpsRowsBytes(chunk.rows,params->input_stride,K,2u)),OPS_R);
 		bindings[2] = OpsBind(SparkTensorSlice(y,(uint64_t)done * params->output_stride * element,OpsRowsBytes(chunk.rows,params->output_stride,N,element)),OPS_W);
 		const uint32_t outputs = SPARK_GEMV_ROW_OUTPUTS(chunk.rows);
@@ -613,7 +613,7 @@ SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 	{
 		const uint32_t left = params->rows - done;
 		chunk = *params;
-		chunk.rows = left >= SPARK_OPS_GEMV_PASS_ROWS ? SPARK_OPS_GEMV_PASS_ROWS : left >= 4u ? 4u : left >= 2u ? 2u : 1u;
+		chunk.rows = params->row_exact != 0u ? (left >= 2u ? 2u : 1u) : left >= SPARK_OPS_GEMV_PASS_ROWS ? SPARK_OPS_GEMV_PASS_ROWS : left >= 4u ? 4u : left >= 2u ? 2u : 1u;
 		bindings[0] = OpsBind(SparkTensorSlice(x,(uint64_t)done * params->input_stride * sizeof(uint16_t),OpsRowsBytes(chunk.rows,params->input_stride,K,2u)),OPS_R);
 		bindings[3] = OpsBind(SparkTensorSlice(y,(uint64_t)done * params->output_stride * sizeof(uint16_t),OpsRowsBytes(chunk.rows,params->output_stride,N,2u)),OPS_W);
 		const uint32_t outputs = SPARK_GEMV_ROW_OUTPUTS(chunk.rows), slot = chunk.rows == 8u ? 3u : chunk.rows == 4u ? 2u : chunk.rows == 2u ? 1u : 0u;

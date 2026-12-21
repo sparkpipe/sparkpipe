@@ -220,10 +220,10 @@ static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDevi
 	.full_kv_heads = pfx##_FULL_KV_HEADS, .full_dim = pfx##_FULL_DIM, .key_is_value = 1u, .window = 1024u, .sliding_theta = 10000.0f, .full_theta = 1000000.0f, \
 	.full_rope_dim = pfx##_FULL_DIM, .full_rope_pairs = 64u, .full_rope_scale = 1.0f, .embed_scale = (emb), .logit_softcap = 30.0f, .norm_epsilon = 1e-6f, \
 	.post_epsilon = 1e-6f, .value_norm = 1u, .attention_scale = 1.0f, .gelu_mlp = 1u, .tied_head = 1u, .layer_scalar = 1u
-#define GEMMA4_DENSE_CUSTOM(tag_s, tp, H, L, h, skvh, fkvh, win, emb) \
+#define GEMMA4_DENSE_CUSTOM(tag_s, tp, H, L, h, skvh, fkvh, kiv, win, emb) \
 	.tag = (tag_s), .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, .hidden = (H), .layers = (L), .vocab = 262144u, .period = 6u, \
 	.phase = 5u, .sliding_heads = (h), .full_heads = (h), .sliding_kv_heads = (skvh), .sliding_dim = 256u, .full_kv_heads = (fkvh), .full_dim = 512u, \
-	.key_is_value = 1u, .window = (win), .sliding_theta = 10000.0f, .full_theta = 1000000.0f, .full_rope_dim = 512u, .full_rope_pairs = 64u, \
+	.key_is_value = (kiv), .window = (win), .sliding_theta = 10000.0f, .full_theta = 1000000.0f, .full_rope_dim = 512u, .full_rope_pairs = 64u, \
 	.full_rope_scale = 1.0f, .embed_scale = (emb), .logit_softcap = 30.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .value_norm = 1u, \
 	.attention_scale = 1.0f, .gelu_mlp = 1u, .tied_head = 1u, .layer_scalar = 1u
 #define GEMMA_MOE_PRE_BASE(tag_s, tp, pfx) \
@@ -233,15 +233,15 @@ static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDevi
 #define GEMMA4_26B_VARIANT(tp) { GEMMA4_BASE("sparkpipe_gemma4_26b_device", tp, SPARK_PROJECTION_GEMV, SPARK_GEMMA4_26B_STAGE, 16u, 53.0f), \
 	.moe = 1u, .experts = 128u, .local_experts = 128u / (tp), .top_k = 8u, .moe_inter = 704u }
 #define GEMMA4_31B_VARIANT(tp) { GEMMA4_BASE("sparkpipe_gemma4_31b_device", tp, SPARK_PROJECTION_ROW_TILES, SPARK_GEMMA4_31B_STAGE, 32u, 73.5f) }
-#define GEMMA4_12B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_12b_device", tp, 3840u, 48u, 16u, 8u, 2u, 1024u, 61.96773353931867f) }
-#define GEMMA4_E4B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_e4b_device", tp, 2560u, 42u, 8u, 4u, 2u, 512u, 50.59644256269407f) }
+#define GEMMA4_12B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_12b_device", tp, 3840u, 48u, 16u, 8u, 1u, 1u, 1024u, 61.96773353931867f) }
+#define GEMMA4_E4B_VARIANT(tp) { GEMMA4_DENSE_CUSTOM("sparkpipe_gemma4_e4b_device", tp, 2560u, 42u, 8u, 2u, 2u, 0u, 512u, 50.59644256269407f) }
 #define DSV2_PROVER_7B_VARIANT(tp) { .tag = "sparkpipe_dsv2_prover_7b_device", .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, \
 	.hidden = 4096u, .layers = 30u, .vocab = 102400u, .period = 1u, .phase = 0u, .sliding_heads = 32u, .full_heads = 32u, .sliding_kv_heads = 32u, \
-	.sliding_dim = 128u, .full_kv_heads = 32u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 100000.0f, .full_theta = 100000.0f, \
+	.sliding_dim = 128u, .full_kv_heads = 32u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 10000.0f, .full_theta = 10000.0f, \
 	.full_rope_scale = 1.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .qk_plain = 1u, .attention_scale = 0.08838834764831845f, .pre_norm = 1u }
 #define JOYAI_VL_VARIANT(tp) { .tag = "sparkpipe_joyai_vl_device", .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, \
 	.hidden = 4096u, .layers = 36u, .vocab = 151936u, .period = 1u, .phase = 0u, .sliding_heads = 32u, .full_heads = 32u, .sliding_kv_heads = 8u, \
-	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 1000000.0f, .full_theta = 1000000.0f, \
+	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 5000000.0f, .full_theta = 5000000.0f, \
 	.full_rope_scale = 1.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, .pre_norm = 1u }
 #define AION_23B_VARIANT(tp) { .tag = "sparkpipe_aion_23b_device", .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, \
 	.hidden = 2048u, .layers = 28u, .vocab = 151936u, .period = 4u, .phase = 3u, .sliding_heads = 24u, .full_heads = 24u, .sliding_kv_heads = 8u, \

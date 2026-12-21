@@ -248,8 +248,8 @@ static const SparkDeviceStageSpec ink2_device_spec = { sizeof(Ink2State), 1u, In
 static SparkStatus Ink2BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&ink2_device_spec, m, w, g); }
 
-#define INK2_SMALL_V(tp) { "sparkpipe_inkling2_small_device", (tp), 4608u, 48u, 48u, 8u, 384u, 8u, 1536u, 1u }
-#define INK2_MINI_V(tp) { "sparkpipe_inkling2_mini_device", (tp), 2304u, 24u, 24u, 8u, 128u, 8u, 1024u, 2u }
+#define INK2_SMALL_V(tp) { "sparkpipe_inkling2_small_device", (tp), 4608u, 48u, 48u, 8u, 384u, 8u, 2304u, 1u }
+#define INK2_MINI_V(tp) { "sparkpipe_inkling2_mini_device", (tp), 2304u, 24u, 24u, 8u, 128u, 8u, 1152u, 2u }
 
 static const Ink2Variant ink2_small_variants[4] = { INK2_SMALL_V(1u), INK2_SMALL_V(2u), INK2_SMALL_V(4u), INK2_SMALL_V(8u) };
 static const Ink2Variant ink2_mini_variants[4] = { INK2_MINI_V(1u), INK2_MINI_V(2u), INK2_MINI_V(4u), INK2_MINI_V(8u) };

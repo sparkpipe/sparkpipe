@@ -222,7 +222,7 @@ static bool SpNemLoadConfig(const char *source_dir, SpNemCfg *c)
     if (tsl >= 0 && SparkJsonTokenIsType(&doc, tsl, SPARK_JSON_TOKEN_ARRAY) && SparkJsonGetArrayElementCount(&doc, tsl) >= 2u)
     {
         jok = (SparkJsonGetFloat(&doc, SparkJsonGetArrayElement(&doc, tsl, 0u), &c->dt_min) == SPARK_STATUS_OK && isfinite(c->dt_min)) && jok;
-        jok = (SparkJsonGetFloat(&doc, SparkJsonGetArrayElement(&doc, tsl, 1u), &c->dt_max) == SPARK_STATUS_OK && isfinite(c->dt_max)) && jok;
+        if (SparkJsonGetFloat(&doc, SparkJsonGetArrayElement(&doc, tsl, 1u), &c->dt_max) != SPARK_STATUS_OK || !isfinite(c->dt_max)) c->dt_max = 1.0e30f;
     }
     jok = SpR1JsonU32(&doc, obj, "mtp_num_hidden_layers", &c->mtp_layers) && jok;
     jok = SpR1JsonU32(&doc, obj, "num_nextn_predict_layers", &c->mtp_layers) && jok;
@@ -407,36 +407,34 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
     return ok;
 }
 
+static bool SpNemEmitFp8Scale(SpRankWriter *w, const char *ds, uint32_t lr, uint32_t lc, float sc) {
+    uint32_t sbk = (lc + 127u) / 128u, sh[2] = { lr, sbk };
+    size_t n = (size_t)lr * sbk, k;
+    float *sb = (float *)malloc(n * sizeof(float));
+    if (sb == 0) return false;
+    for (k = 0u; k < n; ++k) sb[k] = sc;
+    bool ok = SpWriterAppendEntry(w, ds, "f32", sh, 2u, sb, n * sizeof(float), false, 0.0f);
+    free(sb); return ok;
+}
 static bool SpNemEmitFp8Linear(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
-    const SpTensorMeta *tw, const char *src_base, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads)
-{
+    const SpTensorMeta *tw, const char *src_base, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads) {
     char skey[512], ds[192];
     const SpTensorMeta *ts;
     float sc = 1.0f;
-    uint32_t sh1[1] = { 1u }, r;
+    uint32_t r, lr = rows, lc = cols;
     snprintf(skey, sizeof(skey), "%s.weight_scale", src_base);
     snprintf(ds, sizeof(ds), "%s.scale", dst_name);
     ts = SpNemFindOpt(ckpt, skey);
     if (ts != 0 && !SpLoadScalarF32(ckpt, ts, &sc)) return false;
-    if (mode == 0u)
-    {
-        if (!SpMm3EmitRep(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", rows, cols, 1u)) return false;
-    }
-    else if (mode == 1u)
-    {
-        if (!SpMm3EmitRow(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", rows, cols, 1u)) return false;
-    }
-    else if (mode == 2u)
-    {
-        if (!SpMm3EmitCol(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", rows, cols, 1u)) return false;
-    }
-    else
-    {
+    if (mode == 0u) { if (!SpMm3EmitRep(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", rows, cols, 1u)) return false; }
+    else if (mode == 1u) { lr = rows / tp; if (!SpMm3EmitRow(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", rows, cols, 1u)) return false; }
+    else if (mode == 2u) { lc = cols / tp; if (!SpMm3EmitCol(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", rows, cols, 1u)) return false; }
+    else {
         if (kv_heads == 0u || (rows % kv_heads) != 0u || ((kv_heads % tp) != 0u && (tp % kv_heads) != 0u) ||
             !SpMm3EmitKv(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", kv_heads, rows / kv_heads, cols, 1u)) return false;
+        lr = (tp <= kv_heads ? (kv_heads / tp) : 1u) * (rows / kv_heads);
     }
-    for (r = 0u; r < tp; ++r)
-        if (!SpWriterAppendEntry(&writers[r], ds, "f32", sh1, 1u, &sc, sizeof(sc), false, 0.0f)) return false;
+    for (r = 0u; r < tp; ++r) if (!SpNemEmitFp8Scale(&writers[r], ds, lr, lc, sc)) return false;
     return true;
 }
 
@@ -460,7 +458,7 @@ static bool SpNemEmitNvfp4Linear(SpRankWriter *writers, uint32_t tp, const SpChe
         snprintf(n_s2, sizeof(n_s2), "%s.weight_global_scale", src_base);
         tg = SpNemFind(ckpt, n_s2);
     }
-    if (ts == 0 || tg == 0 || ts->dtype != SP_DTYPE_U8) return false;
+    if (ts == 0 || tg == 0 || (ts->dtype != SP_DTYPE_U8 && ts->dtype != SP_DTYPE_F8_E4M3)) return false;
     rw = SpMm3Raw(ckpt, tw, (uint64_t)rows * (cols / 2u));
     rs = SpMm3Raw(ckpt, ts, (uint64_t)rows * (cols / 16u));
     if (rw == 0 || rs == 0 || !SpLoadScalarF32(ckpt, tg, &s2)) return false;
@@ -592,12 +590,11 @@ static bool SpNemEmitMambaInProj(SpRankWriter *writers, uint32_t tp, const SpChe
         if (ok && is_fp8)
         {
             float sc = 1.0f;
-            uint32_t sh1[1] = { 1u };
             snprintf(skey, sizeof(skey), "%s.weight_scale", src_base);
             snprintf(ds, sizeof(ds), "%s.scale", dst_name);
             ts = SpNemFindOpt(ckpt, skey);
             if (ts != 0 && !SpLoadScalarF32(ckpt, ts, &sc)) { ok = false; break; }
-            ok = SpWriterAppendEntry(&writers[r], ds, "f32", sh1, 1u, &sc, sizeof(sc), false, 0.0f);
+            ok = SpNemEmitFp8Scale(&writers[r], ds, loc_rows, H, sc);
         }
     }
     free(buf);
@@ -687,7 +684,7 @@ static bool SpNemEmitMoeGroup(SpRankWriter *writers, uint32_t tp, const SpCheckp
                 tg = SpNemFindOpt(ckpt, ng);
                 if (tg == 0) { snprintf(ng, sizeof(ng), "%sexperts.%u.%s.weight_global_scale", src_pfx, e, proj_tag); tg = SpNemFind(ckpt, ng); }
                 rw = (tw && tw->dtype == SP_DTYPE_U8) ? SpMm3Raw(ckpt, tw, one_w) : 0;
-                rs = (ts && ts->dtype == SP_DTYPE_U8) ? SpMm3Raw(ckpt, ts, one_s) : 0;
+                rs = (ts && (ts->dtype == SP_DTYPE_U8 || ts->dtype == SP_DTYPE_F8_E4M3)) ? SpMm3Raw(ckpt, ts, one_s) : 0;
                 if (!rw || !rs || !SpLoadScalarF32(ckpt, tg, &s2)) { ok = false; break; }
                 if (strstr(tg->name, "weight_global_scale") != 0 && s2 != 0.0f) s2 = 1.0f / s2;
                 memcpy(wb + (size_t)le * one_w, rw, one_w);
