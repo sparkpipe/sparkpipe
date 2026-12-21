@@ -120,11 +120,13 @@ static uint32_t LingDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices
 		{ rows * query * 2u, &state->gqa.gate }, { rows * query * 2u, &state->gqa.gated },
 		{ rows * fused * 2u, &state->gqa.qkv_local }, { rows * fused * 2u, &state->gqa.qkv_gathered }
 	};
+	const uint64_t kda_w = (uint64_t)LingDeviceKdaRankHeads(v) * v->kda_dim;
+	const uint64_t dequant_r = SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax(3u * kda_w, SparkDeviceStageMax(heads * LingDeviceQkDim(v), hidden)));
 	const SparkDeviceStageSlice plan[] = {
 		{ rows * hidden * 2u, &state->normed }, { rows * hidden * 2u, &state->partial },
 		{ rows * hidden * pb, &state->partial_f32 }, { rows * hidden * pb, &state->shared_out },
-		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act }
-	};
+		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
+		{ dequant_r * SparkDeviceStageMax(hidden, v->q_lora) * sizeof(uint16_t), &state->base.stage.dequant } };
 	uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
 	count = SparkDeviceStageAppendChannelDeltaScratch(&state->base.stage, &state->delta_shape, LingDeviceKdaLayers(v),
 		SparkDeviceStageMax(v->kda_rank, 64u), &state->delta, slices, count);
@@ -138,23 +140,17 @@ static uint32_t LingDeviceRecurrentPools(const void *raw, SparkDeviceStageRecurr
 	pools[1] = (SparkDeviceStageRecurrentPlan){ LingDeviceKdaLayers(state->v), SparkDeviceChannelDeltaWindowBytes(&state->delta_shape) };
 	return SPARK_DEVICE_GATED_DELTA_POOLS;
 }
-
 static SparkStatus LingDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
-	LingDeviceState *state = (LingDeviceState *)raw;
-	const LingDeviceVariant *v = state->v;
-	(void)request;
-	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
-		{ "experts", v->experts }, { "local_experts", v->local_experts }, { "top_k", v->top_k }, { "shared_rows", v->shared_rows }
-	};
+	LingDeviceState *state = (LingDeviceState *)raw; const LingDeviceVariant *v = state->v; (void)request;
+	const SparkDeviceStageConfigValue config[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab },
+		{ "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) }, { "experts", v->experts }, { "local_experts", v->local_experts },
+		{ "top_k", v->top_k }, { "shared_rows", v->shared_rows } };
 	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(&state->base.stage, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks ffn_rows");
 	return SparkDeviceStageExpectConfig(&state->base.stage, config, sizeof(config) / sizeof(config[0]));
 }
-
 static SparkStatus LingDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
-	LingDeviceState *state = (LingDeviceState *)raw;
-	(void)request;
+	LingDeviceState *state = (LingDeviceState *)raw; (void)request;
 	if ( LingDeviceIsGqa(state->v) ) SparkDeviceAttentionRopePrepare(&state->gqa_shape, &state->gqa_rope);
 	else SparkDeviceLatentAttentionRopePrepare(&state->attention_shape, LingDeviceMlaRankHeads(state->v), &state->rope);
 	return SPARK_STATUS_OK;

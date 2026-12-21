@@ -370,13 +370,13 @@ def pack_rank(store, spec, tp, rank, out_path):
                 emit_linear(w, store, lp + "post_attention_layernorm.W_down", f"layers.{i}.post_gate_down", ng, H, 0, ng, 0, H)
                 emit_linear(w, store, lp + "post_attention_layernorm.W_up", f"layers.{i}.post_gate_up", H, ng, 0, H, 0, ng)
 
-        emit_linear(w, store, lp + "self_attn.q_a_proj", f"layers.{i}.q_a", spec["q_lora"], H, 0, spec["q_lora"], 0, H)
-        w.add(f"layers.{i}.q_norm", "f32", [spec["q_lora"]], store.to_f32_bytes(lp + "self_attn.q_a_layernorm.weight"))
-        emit_linear(w, store, lp + "self_attn.q_b_proj", f"layers.{i}.q_b", spec["heads"] * qhead, qin, h0 * qhead, lh * qhead, 0, qin)
-        emit_linear(w, store, lp + "self_attn.kv_a_proj_with_mqa", f"layers.{i}.kv_a", slot, H, 0, slot, 0, H)
-        w.add(f"layers.{i}.kv_norm", "f32", [spec["latent"]], store.to_f32_bytes(lp + "self_attn.kv_a_layernorm.weight"))
-        store.emit_mla_kv_b(w, lp + "self_attn.kv_b_proj", f"layers.{i}.uk", f"layers.{i}.uv", spec["heads"], h0, lh, spec["nope"], spec["v_dim"], spec["latent"])
-        emit_linear(w, store, lp + "self_attn.o_proj", f"layers.{i}.out", H, spec["heads"] * spec["v_dim"], 0, H, h0 * spec["v_dim"], lh * spec["v_dim"])
+        emit_linear(w, store, lp + "self_attn.q_a_proj", f"layers.{i}.mla_q_a", spec["q_lora"], H, 0, spec["q_lora"], 0, H)
+        w.add(f"layers.{i}.mla_q_norm", "f32", [spec["q_lora"]], store.to_f32_bytes(lp + "self_attn.q_a_layernorm.weight"))
+        emit_linear(w, store, lp + "self_attn.q_b_proj", f"layers.{i}.mla_q_b", spec["heads"] * qhead, qin, h0 * qhead, lh * qhead, 0, qin)
+        emit_linear(w, store, lp + "self_attn.kv_a_proj_with_mqa", f"layers.{i}.mla_kv_a", slot, H, 0, slot, 0, H)
+        w.add(f"layers.{i}.mla_kv_norm", "f32", [spec["latent"]], store.to_f32_bytes(lp + "self_attn.kv_a_layernorm.weight"))
+        store.emit_mla_kv_b(w, lp + "self_attn.kv_b_proj", f"layers.{i}.mla_uk", f"layers.{i}.mla_uv", spec["heads"], h0, lh, spec["nope"], spec["v_dim"], spec["latent"])
+        emit_linear(w, store, lp + "self_attn.o_proj", f"layers.{i}.mla_out", H, spec["heads"] * spec["v_dim"], 0, H, h0 * spec["v_dim"], lh * spec["v_dim"])
 
         if spec["has_indexer"](i):
             iq = spec["index_heads"] * spec["index_dim"]

@@ -270,6 +270,15 @@ typedef struct SparkDeviceExpertsShape
 	uint32_t output_f32;
 } SparkDeviceExpertsShape;
 
+typedef struct SparkDeviceExpertMatrix
+{
+	uint32_t codec;
+	uint32_t scale_group;
+	SparkTensor values;
+	SparkTensor scale;
+	SparkTensor global;
+} SparkDeviceExpertMatrix;
+
 typedef struct SparkDeviceExpertsWeights
 {
 	SparkTensor router;
@@ -277,9 +286,9 @@ typedef struct SparkDeviceExpertsWeights
 	SparkTensor expert_scale;
 	SparkTensor bias;
 	SparkTensor input_norm;
-	SparkTensor gate;
-	SparkTensor up;
-	SparkTensor down;
+	SparkDeviceExpertMatrix gate;
+	SparkDeviceExpertMatrix up;
+	SparkDeviceExpertMatrix down;
 } SparkDeviceExpertsWeights;
 
 typedef struct SparkDeviceExpertsScratch
@@ -306,15 +315,6 @@ typedef struct SparkDeviceLowRankGateScratch
 	SparkTensor bottleneck;
 	SparkTensor gate;
 } SparkDeviceLowRankGateScratch;
-
-typedef struct SparkDeviceExpertMatrix
-{
-	uint32_t codec;
-	uint32_t scale_group;
-	SparkTensor values;
-	SparkTensor scale;
-	SparkTensor global;
-} SparkDeviceExpertMatrix;
 
 typedef struct SparkDeviceRoutedFfnShape
 {
