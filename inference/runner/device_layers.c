@@ -284,10 +284,10 @@ SparkStatus SparkDeviceAttentionBind(SparkDeviceStage *stage, const SparkStageRu
 	DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,out,hidden,SparkDeviceAttentionOutputWidth(shape) / degree,&bound->out));
 	if ( shape->gate_projection != 0u ) DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,gate,SparkDeviceAttentionQueryWidth(shape) / degree,hidden,&bound->gate));
 	if ( shape->head_gate != 0u ) DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,gate,SparkDeviceAttentionHeadGateRows(shape,degree),hidden,&bound->gate));
-	if ( shape->qk_weightless == 0u && shape->qk_plain == 0u )
-	{
-		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,q_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->q_norm));
-		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,k_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->k_norm));
+	if ( shape->qk_weightless == 0u && shape->qk_plain == 0u ) {
+		char kq[64]; SparkNamedPackEntry e; snprintf(kq,sizeof(kq),"layers.%u.%s",layer,q_norm); const int fb = SparkNamedPackEntryLoad(&stage->pack,kq,&e) != SPARK_STATUS_OK;
+		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,fb ? "q_norm" : q_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->q_norm));
+		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,fb ? "k_norm" : k_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->k_norm));
 	}
 	if ( shape->sinks != 0u ) DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"sinks","f32",(uint64_t)shape->heads * 4u,&bound->sinks));
 	DL_OK(SparkDeviceStageNoteKvRead(stage,shape->window,((uint64_t)SparkDeviceAttentionKvWidth(shape) + SparkDeviceAttentionValueWidth(shape)) * sizeof(uint16_t)));
@@ -484,7 +484,8 @@ SparkStatus SparkDeviceLatentAttentionProject(SparkDeviceStage *stage, SparkDevi
 	else
 		status = SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->query,scratch->query,heads * qhead,rows,hidden,heads * qhead);
 	DL_OK(SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->kv,scratch->kv,slot,rows,hidden,slot));
-	if ( shape->head_gate != 0u ) DL_OK(SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->gate,scratch->gate,gate_width,rows,hidden,gate_width));
+	if ( shape->head_gate != 0u ) DL_OK(SparkDeviceLinearWeight(stage,queue,shape->gate_query_lora != 0u ? scratch->query_lora : normed,
+		shape->gate_query_lora != 0u ? query_input : hidden,&weights->gate,scratch->gate,gate_width,rows,shape->gate_query_lora != 0u ? query_input : hidden,gate_width));
 	if ( shape->differential != 0u )
 	{
 		DL_OK(SparkDeviceLinearWeight(stage,queue,scratch->query_lora,query_input,&weights->gate,scratch->gate,out_width,rows,shape->query_lora,out_width));
@@ -535,7 +536,7 @@ static SparkStatus LatentRunPrepare(SparkDeviceStage *stage, const SparkDeviceLa
 	run->query = SparkTensorSlice(scratch->packed,(uint64_t)first_row * query_row,(uint64_t)rows * query_row);
 	run->output = SparkTensorSlice(scratch->latent,(uint64_t)first_row * output_row,(uint64_t)rows * output_row);
 	SparkDeviceLatentAttentionParams(stage,shape,rows,&run->attention);
-	run->sinks = shape->sinks != 0u ? SparkTensorSlice(weights->sinks,(uint64_t)run->attention.first_head * sizeof(float),(uint64_t)heads * sizeof(float)) : weights->sinks;
+	run->sinks = shape->sinks != 0u && weights->sinks.bytes > (uint64_t)heads * sizeof(float) ? SparkTensorSlice(weights->sinks,(uint64_t)run->attention.first_head * sizeof(float),(uint64_t)heads * sizeof(float)) : weights->sinks;
 	return(SPARK_STATUS_OK);
 }
 

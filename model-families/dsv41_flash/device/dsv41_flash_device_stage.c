@@ -558,7 +558,7 @@ static SparkStatus D41Attend(D41State *s, const SparkDeviceFrame *f, uint32_t i)
 	const SparkAttentionParams base = { .rows = rows, .heads = v->heads, .kv_heads = 1u, .head_dimension = DD_HEAD_DIM,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
 		.query_stride = v->query_width, .output_stride = v->query_width, .scale = 1.0f / sqrtf((float)DD_HEAD_DIM),
-		.has_sinks = 1u, .window = SPARK_DSV41_FLASH_MODEL_SLIDING_WINDOW };
+		.row_exact = s->base.stage.step_exact, .has_sinks = 1u, .window = SPARK_DSV41_FLASH_MODEL_SLIDING_WINDOW };
 	if ( ratio == 0u )
 		return SparkOpsAttention(s->base.stage.ops, f->queue, &paged, s->query, s->query, &l->sinks, s->records, s->attended,
 			&base, f->t.host_positions, f->t.host_sequence_of_row);

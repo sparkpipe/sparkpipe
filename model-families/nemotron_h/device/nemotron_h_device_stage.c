@@ -239,7 +239,7 @@ static SparkStatus NemHAttnStep(NemHState *state, const SparkDeviceFrame *frame,
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = kvw, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_attn_heads, .kv_heads = state->local_kv_heads,
 		.head_dimension = v->head_dim, .page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .scale = 1.0f / sqrtf((float)v->head_dim) };
+		.query_stride = qw, .output_stride = qw, .scale = 1.0f / sqrtf((float)v->head_dim), .row_exact = s->step_exact };
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, v->hidden, &l->q_proj, state->q_buf, qw, rows, v->hidden, qw);
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, v->hidden, &l->k_proj, state->k_buf, kvw, rows, v->hidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, v->hidden, &l->v_proj, state->v_buf, kvw, rows, v->hidden, kvw));

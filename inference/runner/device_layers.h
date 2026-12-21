@@ -126,7 +126,7 @@ typedef struct SparkDeviceLatentAttentionShape
 	uint32_t rope_rounding;
 	uint32_t window;
 	uint32_t differential;
-	uint32_t norm_a_name;
+	uint32_t norm_a_name, gate_query_lora;
 } SparkDeviceLatentAttentionShape;
 
 typedef struct SparkDeviceLatentAttentionRope

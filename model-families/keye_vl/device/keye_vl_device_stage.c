@@ -42,7 +42,7 @@ static void KeyeVlShapes(void *raw)
 {
 	KeyeVlState *state = (KeyeVlState *)raw;
 	state->base.shape = (SparkDeviceStageShape){ .tag = "sparkpipe_keye_vl_device", .hidden = kHidden, .vocab = kVocab,
-		.layers = KV_LAYERS, .kv_layers = KV_LAYERS, .kv_heads = 1u, .kv_head_dimension = kSlot, .pack_alignment = KV_ALIGNMENT,
+		.layers = KV_LAYERS, .kv_layers = KV_LAYERS, .kv_heads = 1u, .kv_head_dimension = (kSlot + kLatent) / 2u, .pack_alignment = KV_ALIGNMENT,
 		.epsilon = kEpsilon, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
 	state->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kNope, .rope = kRope, .latent = kLatent,
 		.value_dimension = kValueDim, .rope_theta = SPARK_KEYE_VL_MODEL_ROPE_THETA, .epsilon = kEpsilon, .scale = SPARK_KEYE_VL_MODEL_MLA_QK_SCALE,

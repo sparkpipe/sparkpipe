@@ -198,7 +198,7 @@ static SparkStatus Step5Attn(Step5DeviceState *state, const SparkDeviceFrame *fr
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = kvw, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .scale = kQkScale, .window = csa ? 0u : kWindow };
+		.query_stride = qw, .output_stride = qw, .scale = kQkScale, .row_exact = s->step_exact, .window = csa ? 0u : kWindow };
 	const SparkHeadGateParams gp = { .rows = rows, .heads = state->local_heads, .head_dimension = kHeadDim,
 		.gate_stride = state->local_heads, .gate_head_stride = 1u, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->q_proj, state->q_buf, qw, rows, kHidden, qw);

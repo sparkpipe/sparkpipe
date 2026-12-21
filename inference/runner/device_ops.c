@@ -849,7 +849,7 @@ SparkStatus SparkOpsAttention(SparkDeviceOps *ops, SparkDeviceQueue *queue, cons
 	}
 	if ( (uint64_t)longest > (uint64_t)params->pages_per_sequence * params->page_slots )
 		return(OpsRefuse("attention","every row's position must lie inside its sequence's pages"));
-	decode = widest <= OPS_DECODE_ROWS_PER_SEQUENCE || params->row_exact != 0u ? 1u : 0u;
+	decode = widest <= OPS_DECODE_ROWS_PER_SEQUENCE || params->row_exact != 0u || paged->tree != 0u ? 1u : 0u;
 	if ( paged->tree != 0u && (decode == 0u || paged->fork_positions.range.buffer == 0 || paged->slot_offsets.range.buffer == 0) )
 		return(OpsRefuse("attention","a tree frame takes the decode kernel with its fork positions and slot offsets"));
 	launch.tree = paged->tree;

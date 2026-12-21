@@ -177,7 +177,7 @@ static SparkStatus Ink2Attn(Ink2State *state, const SparkDeviceFrame *frame, con
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = INK2_HEAD_DIM,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
 		.query_stride = qw, .output_stride = qw, .gate_stride = qw, .scale = 1.0f / sqrtf((float)INK2_HEAD_DIM),
-		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .window = l->is_full != 0u ? 0u : INK2_WINDOW };
+		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .row_exact = s->step_exact, .window = l->is_full != 0u ? 0u : INK2_WINDOW };
 	SparkStatus st = SPARK_STATUS_OK;
 	if ( l->is_full != 0u )
 	{
