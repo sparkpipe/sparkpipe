@@ -17,7 +17,8 @@ typedef uchar SparkMathU8;
 #define SPARK_MATH_LOG_FAST(x) metal::log(x)
 #define SPARK_MATH_COS_FAST(x) metal::cos(x)
 #define SPARK_MATH_SIN_FAST(x) metal::sin(x)
-#define SPARK_MATH_TANH(x) metal::tanh(x)
+static inline float SparkMetalTanh(float x) { return x > 20.0f ? 1.0f : (x < -20.0f ? -1.0f : metal::tanh(x)); }
+#define SPARK_MATH_TANH(x) SparkMetalTanh(x)
 #define SPARK_MATH_LDEXP(x, e) metal::ldexp(x, e)
 #define SPARK_MATH_SQRT(x) metal::sqrt(x)
 #define SPARK_MATH_RSQRT(x) metal::rsqrt(x)
