@@ -50,7 +50,7 @@ typedef struct GemmaConfig
 	uint32_t embed_alias_first, embed_alias_count, embed_alias_row;
 	uint32_t key_is_value, embed_norm, output_gate, untied_head, moe;
 	uint32_t head_gate, norm_round_first, qk_norm_weighted, value_norm;
-	uint32_t full_rope, gelu_mlp, layer_scalar, pre_norm, sigmoid_router, router_float, layer_table;
+	uint32_t full_rope, gelu_mlp, layer_scalar, pre_norm, sigmoid_router, router_float, layer_table, skip_qk_norm;
 	float sliding_theta, full_theta, embed_scale, logit_softcap, logit_scale;
 	float norm_epsilon, post_epsilon, query_multiply, attention_scale;
 	float routed_scale, full_rope_scale, yarn_factor, yarn_original, yarn_beta_fast, yarn_beta_slow;
@@ -376,7 +376,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 	const uint32_t rows = step->rows, degree = base->tp_degree, local_rows = fused / degree, width = qw / degree;
 	const uint32_t exact = step->commit == 0u ? 1u : 0u, local_v = local_rows >> 3u;
 	const uint32_t prep_flags = (c->qk_norm_weighted != 0u ? 1u : 0u) | (c->norm_round_first != 0u ? 2u : 0u) |
-		(c->value_norm != 0u ? 4u : 0u) | ((full && c->key_is_value != 0u) ? 8u : 0u) | ((!full || c->full_rope != 0u) ? 16u : 0u);
+		(c->value_norm != 0u ? 4u : 0u) | ((full && c->key_is_value != 0u) ? 8u : 0u) | ((!full || c->full_rope != 0u) ? 16u : 0u) | (c->skip_qk_norm != 0u ? 32u : 0u);
 	const bool prefill_wave = CudaStagePrefillWave(step);
 	const uint64_t units = ((uint64_t)rows * LmGqaShardRecordFloats(heads, hd, degree) * sizeof(float) + c->hidden * sizeof(uint16_t) - 1u) / (c->hidden * sizeof(uint16_t));
 	const uint64_t stride = units * c->hidden * sizeof(uint16_t) / sizeof(float);
@@ -995,14 +995,18 @@ static inline void GemmaLaneSharedCopy(void *to, const void *from)
 
 static inline void GemmaInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *spec, const GemmaConfig *c)
 {
-	const uint32_t fl = GemmaCountFull(c), sb = 2u * GemmaSlidingKv(c) * 2u, fb = 2u * GemmaFullKv(c) * 2u;
+	const uint32_t fl = GemmaCountFull(c), sl = c->layers - fl, sb = 2u * GemmaSlidingKv(c) * 2u, fb = 2u * GemmaFullKv(c) * 2u;
 	memset(kv, 0, 2u * sizeof(kv[0]));
-	kv[0].pool = 0u; kv[0].layers = c->layers - fl; kv[0].page_slots = c->page_slots; kv[0].page_bytes = c->page_slots * sb; kv[0].slot_bytes = sb; kv[0].views_offset = offsetof(GemmaState, sliding_views);
-	kv[1].pool = 1u; kv[1].layers = fl; kv[1].page_slots = c->page_slots; kv[1].page_bytes = c->page_slots * fb; kv[1].slot_bytes = fb; kv[1].views_offset = offsetof(GemmaState, full_views);
+	if ( sl != 0u ) {
+		kv[0].pool = 0u; kv[0].layers = sl; kv[0].page_slots = c->page_slots; kv[0].page_bytes = c->page_slots * sb; kv[0].slot_bytes = sb; kv[0].views_offset = offsetof(GemmaState, sliding_views);
+		kv[1].pool = 1u; kv[1].layers = fl; kv[1].page_slots = c->page_slots; kv[1].page_bytes = c->page_slots * fb; kv[1].slot_bytes = fb; kv[1].views_offset = offsetof(GemmaState, full_views);
+	} else {
+		kv[0].pool = 0u; kv[0].layers = fl; kv[0].page_slots = c->page_slots; kv[0].page_bytes = c->page_slots * fb; kv[0].slot_bytes = fb; kv[0].views_offset = offsetof(GemmaState, full_views);
+	}
 	memset(spec, 0, sizeof(*spec));
 	spec->tag = c->tag; spec->report_tag = c->report_tag; spec->cfg = c; spec->tp_degree = c->tp_degree; spec->hidden = c->hidden; spec->vocab = c->vocab;
 	spec->layers = c->layers; spec->epsilon = c->norm_epsilon; spec->pack_alignment = GEMMA_PACK_ALIGNMENT; spec->has_lanes = 1u; spec->has_pack = 1u;
-	spec->state_bytes = (uint32_t)sizeof(GemmaState); spec->kv = kv; spec->kv_count = 2u; spec->accepts = GemmaAccepts; spec->prepare = GemmaPrepare;
+	spec->state_bytes = (uint32_t)sizeof(GemmaState); spec->kv = kv; spec->kv_count = sl != 0u ? 2u : 1u; spec->accepts = GemmaAccepts; spec->prepare = GemmaPrepare;
 	spec->config = GemmaConfigFn; spec->shape = GemmaShapeFn; spec->plan = GemmaPlan; spec->head = GemmaHeadFn; spec->layer_tensors = GemmaLayerTensorsFn;
 	spec->layer_bound = GemmaLayerBoundFn; spec->arrange = GemmaArrangeFn; spec->upload = GemmaUploadFn; spec->report_fields = GemmaReportFieldsFn;
 	spec->lane_shared_copy = GemmaLaneSharedCopy;

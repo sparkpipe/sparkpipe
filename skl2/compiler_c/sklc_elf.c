@@ -111,7 +111,7 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     uint32_t nvinfo_idx = add_sec(&secs, &slen, &scap, &shstr, ".nv.info", ELF_SHT_CUDA_INFO, 0u, NULL, 0u, symtab_idx, 0u, 4u, 0u, 0u);
     nvinfo_byte(&compat, 0x09u, 1u); nvinfo_byte(&compat, 0x02u, 1u); nvinfo_byte(&compat, 0x05u, 5u);
     nvinfo_hword(&compat, 0x07u, 0x0101u); nvinfo_byte(&compat, 0x03u, 0u); nvinfo_byte(&compat, 0x06u, 1u);
-    uint64_t z8 = 0u; nvinfo_val(&compat, 0x0Bu, &z8, (uint16_t)sizeof(z8));
+    uint64_t z8 = sm_num == 120u ? 0x50ull : 0ull; nvinfo_val(&compat, 0x0Bu, &z8, (uint16_t)sizeof(z8));
     secs[cuinfo_idx - 1u].info = add_sec(&secs, &slen, &scap, &shstr, ".nv.compat", ELF_SHT_CUDA_COMPAT, 0u, compat.data, compat.len, 0u, 0u, 4u, 0u, 0u);
     skl2_buf_free(&tkb); skl2_buf_free(&cub); skl2_buf_free(&compat);
     Skl2Buf sym_locals, sym_globals, nvinfo_global;

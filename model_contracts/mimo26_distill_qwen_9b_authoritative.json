@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "lane": "qwen38",
+  "model_id": "XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B",
+  "architecture": "Qwen3_5ForConditionalGeneration (text_config, GatedDeltaNet + GQA 3:1 dense hybrid, untied lm_head)",
+  "model": {
+    "hidden_dimension": 4096,
+    "layer_count": 32,
+    "vocabulary_size": 248320,
+    "dense_intermediate_dimension": 12288,
+    "rms_norm_epsilon": 1e-06,
+    "maximum_context_tokens": 262144,
+    "tied_embeddings": false
+  },
+  "hybrid_attention": {
+    "period": 4,
+    "full_phase": 3,
+    "gdn_layer_count": 24,
+    "full_layer_count": 8
+  },
+  "gdn": {
+    "key_head_count": 16,
+    "value_head_count": 32,
+    "key_dimension": 128,
+    "value_dimension": 128,
+    "short_conv_kernel": 4,
+    "state_element_type": "fp32"
+  },
+  "attention": {
+    "query_head_count": 16,
+    "kv_head_count": 4,
+    "head_dimension": 256,
+    "rope_dimension": 64,
+    "rope_theta": 10000000.0,
+    "output_gate": true
+  },
+  "precision": {
+    "weight_format": "bf16",
+    "activation_format": "bf16",
+    "accumulator_format": "fp32"
+  },
+  "cache": {
+    "kv_element_bits": 16,
+    "kv_page_slots": 64
+  }
+}

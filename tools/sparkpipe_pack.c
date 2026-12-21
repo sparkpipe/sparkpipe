@@ -2442,226 +2442,90 @@ static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const 
 
 static int SpCmdPack(int argc, char **argv)
 {
-    const char *contract_path = 0;
-    const char *source_dir = 0;
-    const char *out_dir = 0;
-    const char *pack_name = "stagepack";
-    const char *codec_arg = 0;
-    uint32_t tp = 1u;
+    const char *contract_path = 0, *source_dir = 0, *out_dir = 0, *pack_name = "stagepack", *codec_arg = 0;
+    uint32_t tp = 1u, r;
     int i;
     SpContract contract;
     SpCheckpoint ckpt;
     SpCodec codec = SP_CODEC_BF16;
     SpRankWriter *writers = 0;
-    uint32_t r;
     size_t ti;
     bool ok = true;
-
     for (i = 0; i < argc; ++i)
     {
-        if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc)
-        {
-            contract_path = argv[++i];
-        }
-        else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc)
-        {
-            source_dir = argv[++i];
-        }
-        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc)
-        {
-            out_dir = argv[++i];
-        }
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc)
-        {
-            if (!SpParseArgU32(argv[++i], &tp) || tp < 1u || tp > SP_MAX_TP_DEGREE)
-            {
-                fprintf(stderr, "sparkpipe_pack pack: invalid --tp value\n");
-                return 2;
-            }
-        }
-        else if (strcmp(argv[i], "--codec") == 0 && i + 1 < argc)
-        {
-            codec_arg = argv[++i];
-        }
-        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc)
-        {
-            pack_name = argv[++i];
-        }
-        else
-        {
-            fprintf(stderr, "sparkpipe_pack pack: unexpected argument %s\n", argv[i]);
-            return 2;
-        }
+        if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc) contract_path = argv[++i];
+        else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) { if (!SpParseArgU32(argv[++i], &tp) || tp < 1u || tp > SP_MAX_TP_DEGREE) { fprintf(stderr, "sparkpipe_pack pack: invalid --tp value\n"); return 2; } }
+        else if (strcmp(argv[i], "--codec") == 0 && i + 1 < argc) codec_arg = argv[++i];
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
+        else { fprintf(stderr, "sparkpipe_pack pack: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (source_dir != 0 && out_dir != 0 && SpIsSafeName(pack_name) && SpNemIsNemotronConfig(source_dir))
-    {
         return SpPackNemotronRun(source_dir, out_dir, pack_name, tp, -1);
-    }
     if (source_dir != 0 && out_dir != 0 && contract_path == 0 && SpNsigIsSourceDir(source_dir))
     {
-        if (!SpIsSafeName(pack_name))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name);
-            return 2;
-        }
+        if (!SpIsSafeName(pack_name)) { fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name); return 2; }
         return SpPackNemotronSigma(source_dir, out_dir, pack_name);
     }
     if (contract_path == 0 || source_dir == 0 || out_dir == 0)
-    {
-        fprintf(stderr, "usage: sparkpipe_pack pack --contract <json> --source <dir> --out <dir> --tp <N> [--codec <bf16|fp8_e4m3|mxfp8|mxfp4|nvfp4>] [--name <prefix>]\n");
-        return 2;
-    }
-    if (!SpIsSafeName(pack_name))
-    {
-        fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name);
-        return 2;
-    }
-    if (!SpContractLoad(contract_path, &contract))
-    {
-        return 1;
-    }
+    { fprintf(stderr, "usage: sparkpipe_pack pack --contract <json> --source <dir> --out <dir> --tp <N> [--codec <bf16|fp8_e4m3|mxfp8|mxfp4|nvfp4>] [--name <prefix>]\n"); return 2; }
+    if (!SpIsSafeName(pack_name)) { fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name); return 2; }
+    if (!SpContractLoad(contract_path, &contract)) return 1;
     if (codec_arg != 0)
     {
-        if (!SpParseCodec(codec_arg, &codec))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: unknown codec %s\n", codec_arg);
-            SpContractDestroy(&contract);
-            return 2;
-        }
+        if (!SpParseCodec(codec_arg, &codec)) { fprintf(stderr, "sparkpipe_pack pack: unknown codec %s\n", codec_arg); SpContractDestroy(&contract); return 2; }
     }
-    else if (contract.has_default_codec)
-    {
-        codec = contract.default_codec;
-    }
-    if (!SpCheckpointLoad(source_dir, &ckpt))
-    {
-        SpContractDestroy(&contract);
-        return 1;
-    }
-    if (!SpMakeDirs(out_dir))
-    {
-        fprintf(stderr, "sparkpipe_pack pack: failed to create output dir %s\n", out_dir);
-        SpCheckpointDestroy(&ckpt);
-        SpContractDestroy(&contract);
-        return 1;
-    }
-
+    else if (contract.has_default_codec) codec = contract.default_codec;
+    if (!SpCheckpointLoad(source_dir, &ckpt)) { SpContractDestroy(&contract); return 1; }
+    if (!SpMakeDirs(out_dir)) { fprintf(stderr, "sparkpipe_pack pack: failed to create output dir %s\n", out_dir); SpCheckpointDestroy(&ckpt); SpContractDestroy(&contract); return 1; }
     writers = (SpRankWriter *)calloc(tp, sizeof(*writers));
-    if (writers == 0)
-    {
-        SpCheckpointDestroy(&ckpt);
-        SpContractDestroy(&contract);
-        return 1;
-    }
+    if (writers == 0) { SpCheckpointDestroy(&ckpt); SpContractDestroy(&contract); return 1; }
     for (r = 0u; r < tp; ++r)
     {
         writers[r].rank = r;
-        snprintf(writers[r].final_path, sizeof(writers[r].final_path),
-            "%s/%s.tp%u.rank%02u.pack", out_dir, pack_name, tp, r);
-        snprintf(writers[r].payload_path, sizeof(writers[r].payload_path),
-            "%s/%s.tp%u.rank%02u.pack.payload", out_dir, pack_name, tp, r);
+        snprintf(writers[r].final_path, sizeof(writers[r].final_path), "%s/%s.tp%u.rank%02u.pack", out_dir, pack_name, tp, r);
+        snprintf(writers[r].payload_path, sizeof(writers[r].payload_path), "%s/%s.tp%u.rank%02u.pack.payload", out_dir, pack_name, tp, r);
         writers[r].payload_fp = fopen(writers[r].payload_path, "wb");
-        if (writers[r].payload_fp == 0)
-        {
-            fprintf(stderr, "sparkpipe_pack pack: failed to create %s\n", writers[r].payload_path);
-            ok = false;
-            break;
-        }
+        if (writers[r].payload_fp == 0) { fprintf(stderr, "sparkpipe_pack pack: failed to create %s\n", writers[r].payload_path); ok = false; break; }
     }
-
     for (ti = 0u; ok && ti < ckpt.tensor_count; ++ti)
     {
         const SpTensorMeta *tm = &ckpt.tensors[ti];
         const uint8_t *raw = ckpt.shards[tm->shard_index].base + tm->data_begin;
-        uint64_t total_elems = 1u;
-        uint32_t d;
-        uint32_t rows = 1u;
-        uint32_t cols = 1u;
+        uint64_t total_elems = 1u, width = (uint64_t)SpSrcDtypeWidth(tm->dtype), span_bytes = tm->data_end - tm->data_begin;
+        uint32_t d, rows = 1u, cols = 1u;
         bool is_2d = false;
         SpShardMode mode;
-        uint64_t width = (uint64_t)SpSrcDtypeWidth(tm->dtype);
-        uint64_t span_bytes = tm->data_end - tm->data_begin;
-
-        if (width == 0u || (!contract.is_step5 && !SpIsFloatDtype(tm->dtype)))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: unsupported dtype for tensor %s\n", tm->name);
-            ok = false;
-            break;
-        }
+        if (width == 0u || (!contract.is_step5 && !SpIsFloatDtype(tm->dtype))) { fprintf(stderr, "sparkpipe_pack pack: unsupported dtype for tensor %s\n", tm->name); ok = false; break; }
         for (d = 0u; d < tm->ndim; ++d)
         {
-            if (tm->shape[d] > 0u && total_elems > UINT64_MAX / tm->shape[d])
-            {
-                fprintf(stderr, "sparkpipe_pack pack: shape overflow for tensor %s\n", tm->name);
-                ok = false;
-                break;
-            }
+            if (tm->shape[d] > 0u && total_elems > UINT64_MAX / tm->shape[d]) { fprintf(stderr, "sparkpipe_pack pack: shape overflow for tensor %s\n", tm->name); ok = false; break; }
             total_elems *= tm->shape[d];
         }
         if (!ok) break;
-        if (total_elems > UINT64_MAX / width || total_elems * width != span_bytes ||
-            (!contract.is_step5 && total_elems > (uint64_t)(SIZE_MAX / sizeof(float))))
-        {
-            fprintf(stderr, "sparkpipe_pack pack: byte size mismatch for tensor %s\n", tm->name);
-            ok = false;
-            break;
-        }
-        if (contract.is_step5)
-        {
-            ok = SpStep5WriteTensor(writers, tp, tm, raw, total_elems);
-            continue;
-        }
+        if (total_elems > UINT64_MAX / width || total_elems * width != span_bytes || (!contract.is_step5 && total_elems > (uint64_t)(SIZE_MAX / sizeof(float))))
+        { fprintf(stderr, "sparkpipe_pack pack: byte size mismatch for tensor %s\n", tm->name); ok = false; break; }
+        if (contract.is_step5) { ok = SpStep5WriteTensor(writers, tp, tm, raw, total_elems); continue; }
         if (tm->ndim == 2u)
         {
-            if (tm->shape[0] > UINT32_MAX || tm->shape[1] > UINT32_MAX)
-            {
-                fprintf(stderr, "sparkpipe_pack pack: 2D shape exceeds u32 for tensor %s\n", tm->name);
-                ok = false;
-                break;
-            }
-            rows = (uint32_t)tm->shape[0];
-            cols = (uint32_t)tm->shape[1];
-            is_2d = true;
+            if (tm->shape[0] > UINT32_MAX || tm->shape[1] > UINT32_MAX) { fprintf(stderr, "sparkpipe_pack pack: 2D shape exceeds u32 for tensor %s\n", tm->name); ok = false; break; }
+            rows = (uint32_t)tm->shape[0]; cols = (uint32_t)tm->shape[1]; is_2d = true;
         }
         else
         {
-            if (total_elems > UINT32_MAX)
-            {
-                fprintf(stderr, "sparkpipe_pack pack: 1D shape exceeds u32 for tensor %s\n", tm->name);
-                ok = false;
-                break;
-            }
-            rows = 1u;
-            cols = (uint32_t)total_elems;
-            is_2d = false;
+            if (total_elems > UINT32_MAX) { fprintf(stderr, "sparkpipe_pack pack: 1D shape exceeds u32 for tensor %s\n", tm->name); ok = false; break; }
+            rows = 1u; cols = (uint32_t)total_elems; is_2d = false;
         }
         mode = SpClassifyShard(&contract, tm, tp);
-        if (mode == SP_SHARD_ROW && (rows % tp) != 0u)
-        {
-            mode = SP_SHARD_REPLICATED;
-        }
-        if (mode == SP_SHARD_COL && (cols % tp) != 0u)
-        {
-            mode = SP_SHARD_REPLICATED;
-        }
-
+        if ((mode == SP_SHARD_ROW && (rows % tp) != 0u) || (mode == SP_SHARD_COL && (cols % tp) != 0u)) mode = SP_SHARD_REPLICATED;
         if (mode == SP_SHARD_REPLICATED)
         {
             float *vals = (float *)malloc((size_t)total_elems * sizeof(*vals));
             size_t k;
-            if (vals == 0)
-            {
-                ok = false;
-                break;
-            }
-            for (k = 0u; k < (size_t)total_elems; ++k)
-            {
-                vals[k] = SpLoadElementF32(raw, tm->dtype, k);
-            }
-            for (r = 0u; ok && r < tp; ++r)
-            {
-                ok = SpPackTensorSlice(&writers[r], tm->name, vals, rows, cols, is_2d, codec);
-            }
+            if (vals == 0) { ok = false; break; }
+            for (k = 0u; k < (size_t)total_elems; ++k) vals[k] = SpLoadElementF32(raw, tm->dtype, k);
+            for (r = 0u; ok && r < tp; ++r) ok = SpPackTensorSlice(&writers[r], tm->name, vals, rows, cols, is_2d, codec);
             free(vals);
         }
         else if (mode == SP_SHARD_ROW)
@@ -2669,19 +2533,11 @@ static int SpCmdPack(int argc, char **argv)
             uint32_t shard_rows = rows / tp;
             size_t slice_elems = (size_t)shard_rows * (size_t)cols;
             float *slice = (float *)malloc(slice_elems * sizeof(*slice));
-            if (slice == 0)
-            {
-                ok = false;
-                break;
-            }
+            if (slice == 0) { ok = false; break; }
             for (r = 0u; ok && r < tp; ++r)
             {
-                size_t base_elem = (size_t)r * slice_elems;
-                size_t k;
-                for (k = 0u; k < slice_elems; ++k)
-                {
-                    slice[k] = SpLoadElementF32(raw, tm->dtype, base_elem + k);
-                }
+                size_t base_elem = (size_t)r * slice_elems, k;
+                for (k = 0u; k < slice_elems; ++k) slice[k] = SpLoadElementF32(raw, tm->dtype, base_elem + k);
                 ok = SpPackTensorSlice(&writers[r], tm->name, slice, shard_rows, cols, true, codec);
             }
             free(slice);
@@ -2691,50 +2547,25 @@ static int SpCmdPack(int argc, char **argv)
             uint32_t shard_cols = cols / tp;
             size_t slice_elems = (size_t)rows * (size_t)shard_cols;
             float *slice = (float *)malloc(slice_elems * sizeof(*slice));
-            if (slice == 0)
-            {
-                ok = false;
-                break;
-            }
+            if (slice == 0) { ok = false; break; }
             for (r = 0u; ok && r < tp; ++r)
             {
-                uint32_t row;
-                uint32_t col;
-                uint32_t col0 = r * shard_cols;
+                uint32_t row, col, col0 = r * shard_cols;
                 for (row = 0u; row < rows; ++row)
-                {
                     for (col = 0u; col < shard_cols; ++col)
-                    {
-                        size_t src_idx = (size_t)row * (size_t)cols + (size_t)(col0 + col);
-                        slice[(size_t)row * (size_t)shard_cols + (size_t)col] = SpLoadElementF32(raw, tm->dtype, src_idx);
-                    }
-                }
+                        slice[(size_t)row * (size_t)shard_cols + (size_t)col] = SpLoadElementF32(raw, tm->dtype, (size_t)row * (size_t)cols + (size_t)(col0 + col));
                 ok = SpPackTensorSlice(&writers[r], tm->name, slice, rows, shard_cols, true, codec);
             }
             free(slice);
         }
     }
-
     for (r = 0u; r < tp; ++r)
     {
-        if (ok)
-        {
-            ok = SpWriterFinalize(&writers[r], &contract, tp, codec);
-            if (ok)
-            {
-                printf("WROTE %s tensors=%zu\n", writers[r].final_path, writers[r].entry_count);
-            }
-        }
-        else if (writers[r].payload_fp != 0)
-        {
-            (void)fclose(writers[r].payload_fp);
-            (void)unlink(writers[r].payload_path);
-        }
+        if (ok) { ok = SpWriterFinalize(&writers[r], &contract, tp, codec); if (ok) printf("WROTE %s tensors=%zu\n", writers[r].final_path, writers[r].entry_count); }
+        else if (writers[r].payload_fp != 0) { (void)fclose(writers[r].payload_fp); (void)unlink(writers[r].payload_path); }
         free(writers[r].entries);
     }
-    free(writers);
-    SpCheckpointDestroy(&ckpt);
-    SpContractDestroy(&contract);
+    free(writers); SpCheckpointDestroy(&ckpt); SpContractDestroy(&contract);
     return ok ? 0 : 1;
 }
 
@@ -3357,13 +3188,14 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
 #include "sparkpipe_pack_beam.h"
 #include "sparkpipe_pack_keye_vl.h"
 #include "sparkpipe_pack_qwen4.h"
+#include "sparkpipe_pack_gemma4.h"
 #include "sparkpipe_pack_ling.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-qwen38|pack-ling|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-qwen38|pack-gemma4|pack-ling|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3377,6 +3209,7 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0) return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-dflash2") == 0) return SpCmdPackDflash2(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-qwen4") == 0 || strcmp(argv[1], "pack-qwen38") == 0) return SpCmdPackQwen4(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-gemma4") == 0) return SpCmdPackGemma4(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-ling") == 0) return SpCmdPackLing(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron") == 0) return SpCmdPackNemotron(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron-sigma") == 0) return SpCmdPackNemotronSigma(argc - 2, argv + 2);

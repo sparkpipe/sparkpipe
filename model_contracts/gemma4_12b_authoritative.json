@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "lane": "gemma4",
+  "model_id": "google/gemma-4-12B-it",
+  "architecture": "Gemma4ForCausalLM (text_config; dense SWA + global K=V attention, tied embeddings)",
+  "model": {
+    "hidden_dimension": 3840,
+    "layer_count": 48,
+    "vocabulary_size": 262144,
+    "maximum_context_tokens": 262144,
+    "sliding_query_head_count": 16,
+    "sliding_kv_head_count": 8,
+    "sliding_head_dimension": 256,
+    "full_query_head_count": 16,
+    "full_kv_head_count": 1,
+    "full_head_dimension": 512,
+    "attention_k_eq_v": true,
+    "sliding_window_tokens": 1024,
+    "full_layer_period": 6,
+    "full_layer_phase": 5,
+    "sliding_rope_theta": 10000.0,
+    "full_rope_base": 1000000.0,
+    "full_rotated_pair_count": 64,
+    "qk_scale": 1.0,
+    "rms_norm_epsilon": 1e-06,
+    "embed_scale": 62.0,
+    "dense_intermediate_dimension": 15360,
+    "hidden_activation": "gelu_pytorch_tanh",
+    "final_logit_softcapping": 30.0,
+    "tie_word_embeddings": true
+  },
+  "precision": {
+    "source": "bf16 unquantized",
+    "weights": "bf16",
+    "kv_cache": "bf16",
+    "activations": "bf16"
+  }
+}

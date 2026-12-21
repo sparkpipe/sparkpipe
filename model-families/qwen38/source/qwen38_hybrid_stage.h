@@ -1214,7 +1214,7 @@ static inline SparkStatus QwenHeadFn(void *m, SparkStageRunnerModelGeometry *g)
 	QwenHybridState *s = (QwenHybridState *)m;
 	const QwenHybridConfig *c = QwenCfg(s);
 	g->tree_verify = QwenTreeVerify(c) ? 1u : 0u; g->graph_ignores_gather = 0u; g->head_prenormed = QwenIsHyper(c) ? 1u : 0u; g->sparse_context_threshold = QwenIsIndexer(c) ? c->index_budget : 0u;
-	return CudaStageHeadRangesC(c->tag, &s->pack.pack, g, false, QwenIsHyper(c));
+	return CudaStageHeadRangesC(c->tag, &s->pack.pack, g, c->tied_head != 0u, QwenIsHyper(c));
 }
 
 static inline void QwenLinearTensors(const QwenHybridState *s, CudaStageTensors *t, const char *nm, const uint8_t **f, const float **sf, uint64_t r, uint64_t col)
