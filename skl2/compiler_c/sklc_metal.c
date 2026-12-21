@@ -1135,7 +1135,7 @@ static void msl_emit_stmts(MslCtx *mc, const Skl2StmtList *stmts, const char *in
             if (had) skl2_map_set(&mc->consts, st->name, old);
             else skl2_map_del(&mc->consts, st->name);
         } else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) {
-            char sub2[128];
+            char sub2[136];
             snprintf(sub2, sizeof(sub2), "%s    ", sub);
             skl2_buf_printf(mc->out, "%s{\n", ind);
             msl_push_scope(mc);
