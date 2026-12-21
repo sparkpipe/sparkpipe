@@ -23,7 +23,7 @@
 #define TB5_POLL_TIMEOUT_MS 30000
 #define TB5_RDMA_PING_MS 1000ull
 #define TB5_RDMA_FRAME 4096u
-#define TB5_RDMA_SLOT (1u << 19)
+#define TB5_RDMA_SLOT (1u << 18)
 #define TB5_RDMA_DEPTH 4u
 #define TB5_RDMA_RQ_SLOTS (2u * TB5_RDMA_DEPTH)
 #define TB5_RDMA_RECV_TAG 0x10000ull
@@ -49,7 +49,7 @@ typedef struct Tb5VerbsApi { void *handle; void *fn[19]; uint32_t ok; } Tb5Verbs
 #define TB5_FN(api, idx, type) ((type)(uintptr_t)(api)->fn[idx])
 
 typedef struct Tb5RdmaPeer {
-	void *ctx, *pd, *cq, *qp;
+	void *ctx, *pd, *scq, *rcq, *qp;
 	Tb5IbvMr *send_mr[TB5_RDMA_DEPTH], *recv_mr[TB5_RDMA_RQ_SLOTS];
 	uint8_t *send_buf[TB5_RDMA_DEPTH], *recv_buf[TB5_RDMA_RQ_SLOTS];
 	uint32_t active, slot, qp_type, is_tb;
@@ -263,7 +263,8 @@ static void Tb5DestroyRdmaPeer(const Tb5VerbsApi *api, Tb5RdmaPeer *rp)
 	}
 	if ( api->ok != 0u ) {
 		if ( rp->qp != 0 ) (void)TB5_FN(api, 13, int (*)(void *))(rp->qp);
-		if ( rp->cq != 0 ) (void)TB5_FN(api, 10, int (*)(void *))(rp->cq);
+		if ( rp->scq != 0 ) (void)TB5_FN(api, 10, int (*)(void *))(rp->scq);
+		if ( rp->rcq != 0 ) (void)TB5_FN(api, 10, int (*)(void *))(rp->rcq);
 		if ( rp->pd != 0 ) (void)TB5_FN(api, 6, int (*)(void *))(rp->pd);
 		if ( rp->ctx != 0 ) (void)TB5_FN(api, 4, int (*)(void *))(rp->ctx);
 	}
@@ -277,7 +278,7 @@ static int Tb5PostRecv(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t slot)
 }
 static int Tb5PostSendSlot(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t slot, uint32_t len)
 {
-	const uint32_t wlen = rp->is_tb != 0u ? ((len + TB5_RDMA_FRAME - 1u) & ~(TB5_RDMA_FRAME - 1u)) : len;
+	const uint32_t wlen = rp->is_tb != 0u ? TB5_RDMA_SLOT : len;
 	Tb5IbvSge ss = { (uint64_t)(uintptr_t)rp->send_buf[slot], wlen > 0u ? wlen : TB5_RDMA_FRAME, rp->send_mr[slot]->lkey };
 	Tb5IbvSendWr swr = { slot, 0, &ss, 1, 2, 2u, 0u, { 0 } }, *bad = 0;
 	return(Tb5CallPostSend(a, rp->qp, &swr, &bad));
@@ -295,7 +296,7 @@ static void Tb5SelectGid(const Tb5VerbsApi *a, void *ibv_ctx, int tbl_len, uint3
 		if ( TB5_FN(a, 15, int (*)(void *, uint8_t, int, Tb5IbvGid *))(ibv_ctx, 1u, g, &cand) != 0 ) continue;
 		for ( int b = 0; b < 10; b++ ) if ( cand.raw[b] != 0u ) z = 0u;
 		if ( z != 0u && cand.raw[10] == 0xffu && cand.raw[11] == 0xffu ) {
-			*out_gid = cand; *out_idx = is_tb != 0u ? 1u : (uint8_t)g; break;
+			*out_gid = cand; *out_idx = (uint8_t)g; break;
 		}
 	}
 	if ( sg_env != 0 && sg_env[0] != '\0' ) *out_idx = (uint8_t)atoi(sg_env);
@@ -356,6 +357,7 @@ static int Tb5AllocRdmaSlots(const Tb5VerbsApi *a, Tb5RdmaPeer *rp)
 	for ( uint32_t s = 0u; s < TB5_RDMA_RQ_SLOTS; s++ ) {
 		void *p = 0;
 		if ( posix_memalign(&p, 16384u, TB5_RDMA_SLOT) != 0 ) return(0);
+		memset(p, 0, sizeof(uint32_t));
 		rp->recv_buf[s] = (uint8_t *)p;
 		if ( (rp->recv_mr[s] = TB5_FN(a, 7, Tb5IbvMr *(*)(void *, void *, size_t, int))(rp->pd, p, TB5_RDMA_SLOT, 7)) == 0 ) return(0);
 	}
@@ -376,9 +378,10 @@ static int Tb5InitPeerVerbs(Tb5Context *ctx, uint32_t peer, uint32_t psn, Tb5Rdm
 	if ( list != 0 ) TB5_FN(a, 1, void (*)(void **))(list);
 	if ( rp->ctx == 0 ) return(0);
 	rp->pd = TB5_FN(a, 5, void *(*)(void *))(rp->ctx);
-	rp->cq = TB5_FN(a, 9, void *(*)(void *, int, void *, void *, int))(rp->ctx, 64, 0, 0, 0);
-	if ( rp->pd == 0 || rp->cq == 0 || !Tb5AllocRdmaSlots(a, rp) ) return(0);
-	Tb5IbvQpInitAttr qia = { .qp_context = rp->ctx, .send_cq = rp->cq, .recv_cq = rp->cq, .cap = { 32u, 32u, 1u, 1u, 0u }, .qp_type = 3 };
+	rp->scq = TB5_FN(a, 9, void *(*)(void *, int, void *, void *, int))(rp->ctx, 64, 0, 0, 0);
+	rp->rcq = TB5_FN(a, 9, void *(*)(void *, int, void *, void *, int))(rp->ctx, 64, 0, 0, 0);
+	if ( rp->pd == 0 || rp->scq == 0 || rp->rcq == 0 || !Tb5AllocRdmaSlots(a, rp) ) return(0);
+	Tb5IbvQpInitAttr qia = { .qp_context = rp->ctx, .send_cq = rp->scq, .recv_cq = rp->rcq, .cap = { 32u, 32u, 1u, 1u, 0u }, .qp_type = 3 };
 	rp->qp = TB5_FN(a, 11, void *(*)(void *, Tb5IbvQpInitAttr *))(rp->pd, &qia); rp->qp_type = 3u;
 	if ( rp->qp == 0 ) { qia.qp_type = 2; rp->qp = TB5_FN(a, 11, void *(*)(void *, Tb5IbvQpInitAttr *))(rp->pd, &qia); rp->qp_type = 2u; }
 	if ( rp->qp == 0 ) return(0);
@@ -388,20 +391,26 @@ static int Tb5InitPeerVerbs(Tb5Context *ctx, uint32_t peer, uint32_t psn, Tb5Rdm
 	rp->is_tb = pa.link_layer == 100u ? 1u : 0u;
 	Tb5SelectGid(a, rp->ctx, pa.gid_tbl_len, rp->is_tb, &gid, &rp->sgid_idx);
 	const char *mtu_env = getenv("SPARK_TB5_MTU");
-	const int mtu = (mtu_env != 0 && atoi(mtu_env) >= 1 && atoi(mtu_env) <= 5) ? atoi(mtu_env) : (rp->is_tb != 0u ? 3 : (pa.active_mtu > 0 ? pa.active_mtu : 5));
+	const int mtu = (mtu_env != 0 && atoi(mtu_env) >= 1 && atoi(mtu_env) <= 5) ? atoi(mtu_env) : (pa.active_mtu > 0 ? pa.active_mtu : 5);
 	*loc = (Tb5RdmaWire){ .magic = htonl(TB5_RDMA_MAGIC), .qpn = htonl(((const Tb5IbvQpHdr *)rp->qp)->qp_num),
 		.psn = htonl(psn), .lid = htons(pa.lid), .mtu = (uint8_t)mtu, .ok = 1u };
 	memcpy(loc->gid, gid.raw, sizeof(loc->gid));
 	return(1);
 }
-static SparkStatus Tb5PollPeerCq(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t *sd, uint32_t *rd)
+static SparkStatus Tb5PollPeerCq(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t max_s, uint32_t max_r, uint32_t *sd, uint32_t *rd)
 {
-	Tb5IbvWc wcs[2u * TB5_RDMA_DEPTH];
-	const int n = Tb5CallPollCq(a, rp->cq, (int)(2u * TB5_RDMA_DEPTH), wcs);
-	if ( n < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	for ( int i = 0; i < n; i++ ) {
-		if ( wcs[i].status != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		if ( (wcs[i].wr_id & TB5_RDMA_RECV_TAG) != 0u ) (*rd)++; else (*sd)++;
+	Tb5IbvWc wcs[TB5_RDMA_DEPTH];
+	if ( *sd < max_s ) {
+		const uint32_t want = max_s - *sd < TB5_RDMA_DEPTH ? max_s - *sd : TB5_RDMA_DEPTH;
+		const int n = Tb5CallPollCq(a, rp->scq, (int)want, wcs);
+		if ( n < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		for ( int i = 0; i < n; i++ ) { if ( wcs[i].status != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR); (*sd)++; }
+	}
+	if ( *rd < max_r ) {
+		const uint32_t want = max_r - *rd < TB5_RDMA_DEPTH ? max_r - *rd : TB5_RDMA_DEPTH;
+		const int n = Tb5CallPollCq(a, rp->rcq, (int)want, wcs);
+		if ( n < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		for ( int i = 0; i < n; i++ ) { if ( wcs[i].status != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR); (*rd)++; }
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -409,10 +418,10 @@ static int Tb5VerifyRdmaPing(const Tb5VerbsApi *a, Tb5RdmaPeer *rp)
 {
 	uint32_t sd = 0u, rd = 0u, magic = htonl(TB5_RDMA_MAGIC);
 	const uint64_t deadline = Tb5NowMs() + TB5_RDMA_PING_MS;
-	memcpy(rp->send_buf[0], &magic, sizeof(magic)); memset(rp->recv_buf[0], 0, sizeof(magic));
+	memcpy(rp->send_buf[0], &magic, sizeof(magic));
 	if ( Tb5PostSendSlot(a, rp, 0u, sizeof(magic)) != 0 ) return(0);
 	while ( (sd < 1u || rd < 1u) && Tb5NowMs() < deadline )
-		if ( Tb5PollPeerCq(a, rp, &sd, &rd) != SPARK_STATUS_OK ) return(0);
+		if ( Tb5PollPeerCq(a, rp, 1u, 1u, &sd, &rd) != SPARK_STATUS_OK ) return(0);
 	if ( sd < 1u || rd < 1u || memcmp(rp->recv_buf[0], &magic, sizeof(magic)) != 0 || Tb5PostRecv(a, rp, 0u) != 0 ) return(0);
 	rp->slot = 1u;
 	return(1);
@@ -547,7 +556,7 @@ static SparkStatus Tb5RdmaWave(Tb5Context *ctx, const uint8_t *in_base, uint8_t 
 			Tb5RdmaPeer *rp = &ctx->rdma[p];
 			const uint32_t ps = sd[p], pr = rd[p];
 			if ( ps >= chunks && pr >= chunks ) continue;
-			if ( Tb5PollPeerCq(a, rp, &sd[p], &rd[p]) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+			if ( Tb5PollPeerCq(a, rp, chunks, chunks, &sd[p], &rd[p]) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			rem -= (sd[p] - ps) + (rd[p] - pr);
 			for ( uint32_t c = pr; c < rd[p]; c++ ) {
 				const uint32_t sl = (rp->slot + c) % TB5_RDMA_RQ_SLOTS;

@@ -355,7 +355,7 @@ static SparkStatus NemHStep(void *model, const SparkStageRunnerStep *step, Spark
 	return st;
 }
 
-static const SparkDeviceStageSpec nemh_device_spec = { sizeof(NemHState), 1u, NemHPreInit, NemHShapes, NemHConfigure,
+static const SparkDeviceStageSpec nemh_device_spec = { sizeof(NemHState), 0u, NemHPreInit, NemHShapes, NemHConfigure,
 	NemHRecurrentPools, NemHScratchSlices, NemHAfterReserve, NemHBindWeights, 0, 0 };
 static SparkStatus NemHBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&nemh_device_spec, m, w, g); }

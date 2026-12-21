@@ -59,7 +59,7 @@ static void Raon1Shapes(void *raw)
 	s->mla_layers = v->layers == 25u ? 7u : 6u;
 	s->rda_layers = v->layers - s->mla_layers;
 	s->base.shape = (SparkDeviceStageShape){ .tag = v->tag, .hidden = v->hidden, .vocab = R1_VOCAB, .layers = v->layers,
-		.kv_layers = v->layers, .kv_heads = 1u, .kv_head_dimension = R1_SLOT, .pack_alignment = R1_ALIGN, .epsilon = 1.0e-5f,
+		.kv_layers = v->layers, .kv_heads = 1u, .kv_head_dimension = R1_SLOT, .pack_alignment = R1_ALIGN, .epsilon = v->layers == 24u ? 1.0e-6f : 1.0e-5f,
 		.tied_head = v->tied_head, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
 	s->mla_shape = (SparkDeviceLatentAttentionShape){ .heads = v->mla_heads, .nope = R1_QK_NOPE, .rope = R1_QK_ROPE, .latent = R1_KV_LORA,
 		.value_dimension = R1_V_DIM, .rope_theta = 10000.0, .epsilon = 1.0e-6f, .scale = 1.0f / sqrtf((float)R1_QK_DIM),
@@ -281,13 +281,13 @@ static SparkStatus Raon1KeepRows(void *model, const SparkStageRunnerStep *step, 
 	return st;
 }
 
-static const SparkDeviceStageSpec raon1_device_spec = { sizeof(Raon1State), 1u, Raon1PreInit, Raon1Shapes, Raon1Configure,
+static const SparkDeviceStageSpec raon1_device_spec = { sizeof(Raon1State), 0u, Raon1PreInit, Raon1Shapes, Raon1Configure,
 	Raon1RecurrentPools, Raon1ScratchSlices, Raon1AfterReserve, Raon1BindWeights, 0, 0 };
 static SparkStatus Raon1BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&raon1_device_spec, m, w, g); }
 
-#define RAON1_MINI_V(tp) { "sparkpipe_raon1_mini_device", (tp), 2560u, 25u, 40u, 40u, 1536u, 6912u, 1024u, 1024u, 128u, 6u, 1u, 0u, 0u }
-#define RAON1_NANO_V(tp) { "sparkpipe_raon1_nano_device", (tp), 1536u, 24u, 32u, 32u, 1024u, 6144u, 0u, 0u, 0u, 0u, 24u, 1u, 256u }
+#define RAON1_MINI_V(tp) { "sparkpipe_raon1_mini_device", (tp), 2560u, 25u, 40u, 40u, 576u, 12032u, 1088u, 1088u, 128u, 6u, 1u, 0u, 0u }
+#define RAON1_NANO_V(tp) { "sparkpipe_raon1_nano_device", (tp), 1536u, 24u, 16u, 32u, 512u, 6144u, 0u, 0u, 0u, 0u, 24u, 1u, 256u }
 
 static const Raon1Variant raon1_mini_variants[4] = { RAON1_MINI_V(1u), RAON1_MINI_V(2u), RAON1_MINI_V(4u), RAON1_MINI_V(8u) };
 static const Raon1Variant raon1_nano_variants[4] = { RAON1_NANO_V(1u), RAON1_NANO_V(2u), RAON1_NANO_V(4u), RAON1_NANO_V(8u) };

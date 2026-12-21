@@ -456,7 +456,7 @@ static SparkStatus Gc4Keep(void *model, const SparkStageRunnerStep *step, const 
 	return status;
 }
 
-static const SparkDeviceStageSpec gc4_device_spec = { sizeof(Gc4DeviceState), 1u, Gc4PreInit, Gc4Shapes, Gc4Configure,
+static const SparkDeviceStageSpec gc4_device_spec = { sizeof(Gc4DeviceState), 0u, Gc4PreInit, Gc4Shapes, Gc4Configure,
 	Gc4RecurrentPools, Gc4ScratchSlices, Gc4AfterReserve, Gc4BindWeights, 0, 0 };
 static SparkStatus Gc4BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&gc4_device_spec, m, w, g); }
