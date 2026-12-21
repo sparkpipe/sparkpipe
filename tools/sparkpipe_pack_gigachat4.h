@@ -208,14 +208,41 @@ static bool SpGc4EmitGdnMisc(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
     return ok;
 }
 
-static bool SpGc4EmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t l, const char *part, const char *dst,
-    uint32_t exp0, uint32_t local_e, uint32_t out_d, uint32_t in_d, bool is_fp8)
+static bool SpGc4EmitExpertsQ(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t l, const char *part, const char *dst,
+    uint32_t exp0, uint32_t local_e, uint32_t out_d, uint32_t in_d, bool is_fp8, uint32_t exp_codec)
 {
     char wn[SP_NAME_CAP], sn[SP_NAME_CAP], dsc[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     const uint32_t sc_c = (in_d + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
     uint32_t sh_w[3] = { local_e, out_d, in_d }, sh_s[3] = { local_e, out_d, sc_c }, e;
     bool ok = true;
     snprintf(dsc, sizeof(dsc), "%s.scale", dst);
+    if (exp_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1)
+    {
+        float *fv = (float *)malloc((size_t)local_e * out_d * in_d * sizeof(float));
+        ok = fv != 0;
+        if (ok && is_fp8) {
+            uint8_t *wb = (uint8_t *)malloc((size_t)out_d * in_d); float *sb = (float *)malloc((size_t)out_d * sc_c * sizeof(float));
+            ok = wb != 0 && sb != 0;
+            for (e = 0u; ok && e < local_e; ++e) {
+                snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, part);
+                snprintf(sn, sizeof(sn), "model.layers.%u.mlp.experts.%u.%s.weight_scale_inv", l, exp0 + e, part);
+                ok = SpE55CopyFp8Slice(ckpt, wn, sn, out_d, in_d, 0u, out_d, 0u, in_d, wb, sb);
+                for (uint32_t r = 0u; ok && r < out_d; ++r) for (uint32_t col = 0u; col < in_d; ++col)
+                    fv[((size_t)e * out_d + r) * in_d + col] = SpFp8E4M3ToF32(wb[(size_t)r * in_d + col]) * sb[(size_t)r * sc_c + (col / SP_FP8_E4M3_GROUP)];
+            }
+            free(wb); free(sb);
+        } else if (ok) {
+            uint16_t *bb = (uint16_t *)malloc((size_t)out_d * in_d * sizeof(uint16_t)); ok = bb != 0;
+            for (e = 0u; ok && e < local_e; ++e) {
+                snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, part);
+                ok = SpR1CopyBf16Rows(ckpt, wn, out_d, in_d, 0u, out_d, bb);
+                for (size_t k = 0u; ok && k < (size_t)out_d * in_d; ++k) fv[(size_t)e * out_d * in_d + k] = SpBf16ToF32(bb[k]);
+            }
+            free(bb);
+        }
+        ok = ok && SpEmitQuantF32(w, dst, fv, local_e, out_d, in_d, SPARK_WEIGHT_CODEC_NVFP4_E2M1, false);
+        free(fv); return ok;
+    }
     if (is_fp8)
     {
         uint8_t *wb = (uint8_t *)malloc((size_t)local_e * out_d * in_d);
@@ -225,29 +252,26 @@ static bool SpGc4EmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t
         {
             snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, part);
             snprintf(sn, sizeof(sn), "model.layers.%u.mlp.experts.%u.%s.weight_scale_inv", l, exp0 + e, part);
-            ok = SpE55CopyFp8Slice(ckpt, wn, sn, out_d, in_d, 0u, out_d, 0u, in_d,
-                wb + (size_t)e * out_d * in_d, sb + (size_t)e * out_d * sc_c);
+            ok = SpE55CopyFp8Slice(ckpt, wn, sn, out_d, in_d, 0u, out_d, 0u, in_d, wb + (size_t)e * out_d * in_d, sb + (size_t)e * out_d * sc_c);
         }
         ok = ok && SpWriterAppendEntry(w, dst, "fp8_e4m3", sh_w, 3u, wb, (size_t)local_e * out_d * in_d, false, 0.0f) &&
              SpWriterAppendEntry(w, dsc, "f32", sh_s, 3u, sb, (size_t)local_e * out_d * sc_c * sizeof(float), false, 0.0f);
-        free(wb); free(sb);
-        return ok;
+        free(wb); free(sb); return ok;
     }
     {
         uint16_t *bb = (uint16_t *)malloc((size_t)local_e * out_d * in_d * sizeof(uint16_t));
         ok = (bb != 0);
-        for (e = 0u; ok && e < local_e; ++e)
-        {
-            snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, part);
-            ok = SpR1CopyBf16Rows(ckpt, wn, out_d, in_d, 0u, out_d, bb + (size_t)e * out_d * in_d);
-        }
+        for (e = 0u; ok && e < local_e; ++e) { snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, part); ok = SpR1CopyBf16Rows(ckpt, wn, out_d, in_d, 0u, out_d, bb + (size_t)e * out_d * in_d); }
         ok = ok && SpWriterAppendEntry(w, dst, "bf16", sh_w, 3u, bb, (size_t)local_e * out_d * in_d * sizeof(uint16_t), false, 0.0f);
-        free(bb);
-        return ok;
+        free(bb); return ok;
     }
 }
 
-static bool SpGc4EmitLayer(SpRankWriter *w, const SpCheckpoint *ckpt, const SpGc4Cfg *c, uint32_t l, uint32_t rank, uint32_t tp, bool is_fp8)
+static bool SpGc4EmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t l, const char *part, const char *dst,
+    uint32_t exp0, uint32_t local_e, uint32_t out_d, uint32_t in_d, bool is_fp8)
+{ return SpGc4EmitExpertsQ(w, ckpt, l, part, dst, exp0, local_e, out_d, in_d, is_fp8, is_fp8 ? SPARK_WEIGHT_CODEC_FP8_E4M3 : SPARK_WEIGHT_CODEC_BF16); }
+
+static bool SpGc4EmitLayer(SpRankWriter *w, const SpCheckpoint *ckpt, const SpGc4Cfg *c, uint32_t l, uint32_t rank, uint32_t tp, bool is_fp8, uint32_t exp_codec)
 {
     const uint32_t H = c->hidden, lh = c->heads / tp, h0 = rank * lh, qk = c->qk_nope + c->qk_rope, slot = c->kv_lora + c->qk_rope;
     const uint32_t le = c->experts / tp, exp0 = rank * le, d_rows = c->dense_inter / tp, sh_rows = c->moe_inter / tp;
@@ -313,22 +337,20 @@ static bool SpGc4EmitLayer(SpRankWriter *w, const SpCheckpoint *ckpt, const SpGc
         ok = ok && SpGc4EmitBf16GateUp(w, ckpt, s1, s2, d1, c->moe_inter, H, rank * sh_rows, sh_rows);
         snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts.down_proj.weight", l); snprintf(d1, sizeof(d1), "layers.%u.shared_down", l);
         ok = ok && SpR1EmitBf16Cols(w, ckpt, s1, d1, H, c->moe_inter, rank * sh_rows, sh_rows);
-        snprintf(d1, sizeof(d1), "layers.%u.moe_w1", l); ok = ok && SpGc4EmitExperts(w, ckpt, l, "gate_proj", d1, exp0, le, c->moe_inter, H, is_fp8);
-        snprintf(d1, sizeof(d1), "layers.%u.moe_w3", l); ok = ok && SpGc4EmitExperts(w, ckpt, l, "up_proj", d1, exp0, le, c->moe_inter, H, is_fp8);
-        snprintf(d1, sizeof(d1), "layers.%u.moe_w2", l); ok = ok && SpGc4EmitExperts(w, ckpt, l, "down_proj", d1, exp0, le, H, c->moe_inter, is_fp8);
+        snprintf(d1, sizeof(d1), "layers.%u.moe_w1", l); ok = ok && SpGc4EmitExpertsQ(w, ckpt, l, "gate_proj", d1, exp0, le, c->moe_inter, H, is_fp8, exp_codec);
+        snprintf(d1, sizeof(d1), "layers.%u.moe_w3", l); ok = ok && SpGc4EmitExpertsQ(w, ckpt, l, "up_proj", d1, exp0, le, c->moe_inter, H, is_fp8, exp_codec);
+        snprintf(d1, sizeof(d1), "layers.%u.moe_w2", l); ok = ok && SpGc4EmitExpertsQ(w, ckpt, l, "down_proj", d1, exp0, le, H, c->moe_inter, is_fp8, exp_codec);
     }
     return ok;
 }
 
-static bool SpGc4PackRank(const SpCheckpoint *ckpt, const SpGc4Cfg *c, const char *out_dir, const char *pack_name, uint32_t tp, uint32_t rank, bool is_fp8)
+static bool SpGc4PackRank(const SpCheckpoint *ckpt, const SpGc4Cfg *c, const char *out_dir, const char *pack_name, uint32_t tp, uint32_t rank, bool is_fp8, uint32_t exp_codec)
 {
     const uint32_t vr = c->vocab / tp, le = c->experts / tp, full_l = c->layers / SPARK_GIGACHAT4_MODEL_FULL_PERIOD, gdn_l = c->layers - full_l;
-    SpRankWriter w;
-    char cfg[1024];
-    uint32_t l;
-    bool ok;
+    const char *tag = exp_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? (is_fp8 ? "fp8_nvfp4" : "bf16_nvfp4") : (is_fp8 ? "fp8" : "bf16");
+    SpRankWriter w; char cfg[1024]; uint32_t l; bool ok;
     memset(&w, 0, sizeof(w));
-    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp", out_dir, pack_name, is_fp8 ? "fp8" : "bf16", tp, rank);
+    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp", out_dir, pack_name, tag, tp, rank);
     snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
     w.payload_fp = fopen(w.payload_path, "wb");
     if (w.payload_fp == 0) return false;
@@ -336,7 +358,7 @@ static bool SpGc4PackRank(const SpCheckpoint *ckpt, const SpGc4Cfg *c, const cha
          SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed", c->vocab, c->hidden, rank * vr, vr, false) &&
          SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head", c->vocab, c->hidden, rank * vr, vr, false) &&
          SpGc4EmitNorm(&w, ckpt, "model.norm", "final_norm", c->hidden);
-    for (l = 0u; ok && l < c->layers; ++l) ok = SpGc4EmitLayer(&w, ckpt, c, l, rank, tp, is_fp8);
+    for (l = 0u; ok && l < c->layers; ++l) ok = SpGc4EmitLayer(&w, ckpt, c, l, rank, tp, is_fp8, exp_codec);
     snprintf(cfg, sizeof(cfg),
         "{\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"full_layers\":%u,\"gdn_layers\":%u,"
         "\"dense_layers\":%u,\"vocab_rows\":%u,\"dense_rows\":%u,\"shared_rows\":%u,\"experts\":%u,"
@@ -345,55 +367,43 @@ static bool SpGc4PackRank(const SpCheckpoint *ckpt, const SpGc4Cfg *c, const cha
         c->moe_inter / tp, c->experts, le, rank * le, c->top_k, c->moe_inter, is_fp8 ? 1u : 0u);
     if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
     if (!ok) SpWriterCleanupPayload(&w);
-    if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8" : "bf16");
-    free(w.entries);
-    return ok;
+    if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, tag);
+    free(w.entries); return ok;
 }
 
 static int SpCmdPackGigaChat4(int argc, char **argv)
 {
     const char *source_dir = 0, *out_dir = 0, *pack_name = "gigachat4";
-    uint32_t tp = 16u, r, r_beg, r_end;
+    uint32_t tp = 16u, exp_codec = 0u, r, r_beg, r_end;
     int32_t only_rank = -1;
-    int i;
-    SpGc4Cfg c;
-    SpCheckpoint ckpt;
+    SpGc4Cfg c; SpCheckpoint ckpt;
     bool is_fp8 = false, ok = true, aok = true;
     memset(&ckpt, 0, sizeof(ckpt));
-    for (i = 0; i < argc; ++i)
+    for (int i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
         else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
         else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
+        else if (strcmp(argv[i], "--expert-dtype") == 0 && i + 1 < argc) aok = aok && SpParseDtypeFlag(argv[++i], &exp_codec, true);
         else { fprintf(stderr, "sparkpipe_pack pack-gigachat4: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
         (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp)
-    {
-        fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name gigachat4]\n");
-        return 2;
-    }
+    { fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name gigachat4] [--expert-dtype auto|bf16|fp8|nvfp4]\n"); return 2; }
     if (!SpGc4ParseConfig(source_dir, &c)) return 1;
     if ((c.vocab % tp) != 0u || (c.dense_layers < c.layers && (c.experts % tp) != 0u) ||
         (c.heads % tp) != 0u || (c.dense_inter % tp) != 0u || (c.dense_layers < c.layers && (c.moe_inter % tp) != 0u) ||
         (c.gdn_k_heads % tp) != 0u || (c.gdn_v_heads % tp) != 0u)
-    {
-        fprintf(stderr, "sparkpipe_pack pack-gigachat4: invalid tp=%u rank=%d for GigaChat4 geometry\n", tp, only_rank);
-        return 1;
-    }
+    { fprintf(stderr, "sparkpipe_pack pack-gigachat4: invalid tp=%u rank=%d for GigaChat4 geometry\n", tp, only_rank); return 1; }
     if (!SpCheckpointLoad(source_dir, &ckpt)) return 1;
-    {
-        const SpTensorMeta *probe = SpFindTensor(&ckpt, "model.layers.0.self_attn.in_proj_qkvz.weight");
-        if (probe != 0 && probe->dtype == SP_DTYPE_F8_E4M3) is_fp8 = true;
-    }
+    { const SpTensorMeta *probe = SpFindTensor(&ckpt, "model.layers.0.self_attn.in_proj_qkvz.weight"); if (probe != 0 && probe->dtype == SP_DTYPE_F8_E4M3) is_fp8 = true; }
+    if (exp_codec == 0u) exp_codec = is_fp8 ? SPARK_WEIGHT_CODEC_FP8_E4M3 : SPARK_WEIGHT_CODEC_BF16;
     if (!SpMakeDirs(out_dir)) { SpCheckpointDestroy(&ckpt); return 1; }
-    r_beg = only_rank >= 0 ? (uint32_t)only_rank : 0u;
-    r_end = only_rank >= 0 ? (uint32_t)only_rank + 1u : tp;
-    for (r = r_beg; ok && r < r_end; ++r) ok = SpGc4PackRank(&ckpt, &c, out_dir, pack_name, tp, r, is_fp8);
-    SpCheckpointDestroy(&ckpt);
-    return ok ? 0 : 1;
+    r_beg = only_rank >= 0 ? (uint32_t)only_rank : 0u; r_end = only_rank >= 0 ? (uint32_t)only_rank + 1u : tp;
+    for (r = r_beg; ok && r < r_end; ++r) ok = SpGc4PackRank(&ckpt, &c, out_dir, pack_name, tp, r, is_fp8, exp_codec);
+    SpCheckpointDestroy(&ckpt); return ok ? 0 : 1;
 }
 
 static int SpCmdPackGigaChat4Mtp(int argc, char **argv)

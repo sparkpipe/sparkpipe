@@ -18,9 +18,8 @@ typedef struct SpNemCfg
     char norm_f_name[SP_NAME_CAP];
     char head_base[128];
     char mtp_pfx[96];
-    bool head_is_embed;
-    bool has_fp8;
-    bool has_nvfp4;
+    uint32_t req_codec;
+    bool head_is_embed, has_fp8, has_nvfp4;
 } SpNemCfg;
 
 #define SpNemFindOpt SpFindTensor
@@ -344,68 +343,47 @@ static bool SpNemEmitConverted1D(SpRankWriter *writers, uint32_t tp, const SpChe
     return ok;
 }
 
-static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
-    const SpTensorMeta *tm, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads)
+static bool SpNemEmitBf16TensorQ(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
+    const SpTensorMeta *tm, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads, uint32_t codec)
 {
     const uint64_t total_elems = (uint64_t)rows * cols;
     const uint8_t *raw = (tm != 0 && tm->ndim == 2u && tm->shape[0] == rows && tm->shape[1] == cols) ? SpTensorTypedRaw(ckpt, tm, total_elems, false) : 0;
-    uint16_t *bf = 0;
-    const uint8_t *src_bytes;
-    uint32_t r, row;
-    bool ok = true;
+    uint16_t *bf = 0; const uint16_t *sb; uint32_t r, row; bool ok = true;
     if (raw == 0 || tp == 0u) return false;
-    if (tm->dtype == SP_DTYPE_BF16) src_bytes = raw;
-    else
-    {
+    if (tm->dtype == SP_DTYPE_BF16) sb = (const uint16_t *)raw;
+    else {
         bf = (uint16_t *)malloc((size_t)total_elems * sizeof(uint16_t));
         if (bf == 0) return false;
         for (uint64_t k = 0u; k < total_elems; ++k) bf[k] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)k));
-        src_bytes = (const uint8_t *)bf;
+        sb = bf;
     }
-    if (mode == 0u)
-    {
-        uint32_t sh[2] = { rows, cols };
-        for (r = 0u; ok && r < tp; ++r)
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src_bytes, (size_t)total_elems * sizeof(uint16_t), false, 0.0f);
-    }
-    else if (mode == 1u)
-    {
-        const uint32_t sr = rows / tp;
-        uint32_t sh[2] = { sr, cols };
-        ok = (rows % tp) == 0u;
-        for (r = 0u; ok && r < tp; ++r)
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src_bytes + (size_t)r * sr * cols * sizeof(uint16_t), (size_t)sr * cols * sizeof(uint16_t), false, 0.0f);
-    }
-    else if (mode == 2u)
-    {
-        const uint32_t sc = cols / tp;
-        uint8_t *tmp = (uint8_t *)malloc((size_t)rows * sc * sizeof(uint16_t));
-        uint32_t sh[2] = { rows, sc };
+    if (mode == 0u) {
+        for (r = 0u; ok && r < tp; ++r) ok = SpEmitQuantBf16(&writers[r], dst_name, sb, 1u, rows, cols, codec, true);
+    } else if (mode == 1u) {
+        const uint32_t sr = rows / tp; ok = (rows % tp) == 0u;
+        for (r = 0u; ok && r < tp; ++r) ok = SpEmitQuantBf16(&writers[r], dst_name, sb + (size_t)r * sr * cols, 1u, sr, cols, codec, true);
+    } else if (mode == 2u) {
+        const uint32_t sc = cols / tp; uint16_t *tmp = (uint16_t *)malloc((size_t)rows * sc * sizeof(uint16_t));
         ok = (cols % tp) == 0u && tmp != 0;
-        for (r = 0u; ok && r < tp; ++r)
-        {
-            for (row = 0u; row < rows; ++row)
-                memcpy(tmp + (size_t)row * sc * sizeof(uint16_t), src_bytes + ((size_t)row * cols + (size_t)r * sc) * sizeof(uint16_t), (size_t)sc * sizeof(uint16_t));
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, tmp, (size_t)rows * sc * sizeof(uint16_t), false, 0.0f);
+        for (r = 0u; ok && r < tp; ++r) {
+            for (row = 0u; row < rows; ++row) memcpy(tmp + (size_t)row * sc, sb + (size_t)row * cols + (size_t)r * sc, (size_t)sc * sizeof(uint16_t));
+            ok = SpEmitQuantBf16(&writers[r], dst_name, tmp, 1u, rows, sc, codec, true);
         }
         free(tmp);
-    }
-    else
-    {
+    } else {
         if (kv_heads == 0u || (rows % kv_heads) != 0u || ((kv_heads % tp) != 0u && (tp % kv_heads) != 0u)) { free(bf); return false; }
-        const uint32_t hd = rows / kv_heads;
-        const uint32_t lkv = tp <= kv_heads ? (kv_heads / tp) : 1u;
-        const uint32_t rg = tp <= kv_heads ? 1u : (tp / kv_heads);
-        uint32_t sh[2] = { lkv * hd, cols };
-        for (r = 0u; ok && r < tp; ++r)
-        {
+        const uint32_t hd = rows / kv_heads, lkv = tp <= kv_heads ? (kv_heads / tp) : 1u, rg = tp <= kv_heads ? 1u : (tp / kv_heads);
+        for (r = 0u; ok && r < tp; ++r) {
             const uint32_t h0 = tp <= kv_heads ? r * lkv : r / rg;
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src_bytes + (size_t)h0 * hd * cols * sizeof(uint16_t), (size_t)lkv * hd * cols * sizeof(uint16_t), false, 0.0f);
+            ok = SpEmitQuantBf16(&writers[r], dst_name, sb + (size_t)h0 * hd * cols, 1u, lkv * hd, cols, codec, true);
         }
     }
-    free(bf);
-    return ok;
+    free(bf); return ok;
 }
+
+static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
+    const SpTensorMeta *tm, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads)
+{ return SpNemEmitBf16TensorQ(writers, tp, ckpt, tm, dst_name, mode, rows, cols, kv_heads, SPARK_WEIGHT_CODEC_BF16); }
 
 static bool SpNemEmitFp8Scale(SpRankWriter *w, const char *ds, uint32_t lr, uint32_t lc, float sc) {
     uint32_t sbk = (lc + 127u) / 128u, sh[2] = { lr, sbk };
@@ -529,7 +507,12 @@ static bool SpNemEmitLinearAuto(SpRankWriter *writers, uint32_t tp, const SpChec
         c->has_fp8 = true;
         return SpNemEmitFp8Linear(writers, tp, ckpt, tw, src_base, dst_name, mode, rows, cols, kv_heads);
     }
-    return SpNemEmitBf16Tensor(writers, tp, ckpt, tw, dst_name, mode, rows, cols, kv_heads);
+    const size_t dl = strlen(dst_name);
+    const bool is_gate = dl >= 8u && strcmp(dst_name + dl - 8u, "moe.gate") == 0;
+    const uint32_t qcodec = (!is_gate && c->req_codec != 0u) ? c->req_codec : SPARK_WEIGHT_CODEC_BF16;
+    if (qcodec == SPARK_WEIGHT_CODEC_FP8_E4M3) c->has_fp8 = true;
+    else if (qcodec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) c->has_nvfp4 = true;
+    return SpNemEmitBf16TensorQ(writers, tp, ckpt, tw, dst_name, mode, rows, cols, kv_heads, qcodec);
 }
 
 static bool SpNemEmitMambaInProj(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
@@ -586,7 +569,13 @@ static bool SpNemEmitMambaInProj(SpRankWriter *writers, uint32_t tp, const SpChe
             }
             dst_off += elems;
         }
-        ok = SpWriterAppendEntry(&writers[r], dst_name, kind, sh, 2u, buf, (size_t)loc_rows * H * elem_b, false, 0.0f);
+        if (is_fp8) ok = SpWriterAppendEntry(&writers[r], dst_name, kind, sh, 2u, buf, (size_t)loc_rows * H * elem_b, false, 0.0f);
+        else {
+            const uint32_t qcodec = c->req_codec != 0u ? c->req_codec : SPARK_WEIGHT_CODEC_BF16;
+            if (qcodec == SPARK_WEIGHT_CODEC_FP8_E4M3) c->has_fp8 = true;
+            else if (qcodec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) c->has_nvfp4 = true;
+            ok = SpEmitQuantBf16(&writers[r], dst_name, (const uint16_t *)buf, 1u, loc_rows, H, qcodec, true);
+        }
         if (ok && is_fp8)
         {
             float sc = 1.0f;
@@ -731,27 +720,26 @@ static bool SpNemEmitMoeGroup(SpRankWriter *writers, uint32_t tp, const SpCheckp
     }
     {
         const size_t one_e = (size_t)out_dim * in_dim, tot_e = (size_t)local_e * one_e;
+        const uint32_t qcodec = c->req_codec != 0u ? c->req_codec : SPARK_WEIGHT_CODEC_BF16;
         uint16_t *wb = (uint16_t *)malloc(tot_e * sizeof(uint16_t));
-        uint32_t wsh[3] = { local_e, out_dim, in_dim };
         if (wb == 0) return false;
+        if (qcodec == SPARK_WEIGHT_CODEC_FP8_E4M3) c->has_fp8 = true;
+        else if (qcodec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) c->has_nvfp4 = true;
         for (r = 0u; ok && r < tp; ++r)
         {
             for (le = 0u; ok && le < local_e; ++le)
             {
                 const uint32_t e = r * local_e + le;
-                char nw[512];
-                const SpTensorMeta *tw = 0;
-                const uint8_t *rw;
+                char nw[512]; const SpTensorMeta *tw = 0; const uint8_t *rw;
                 snprintf(nw, sizeof(nw), "%sexperts.%u.%s.weight", src_pfx, e, proj_tag);
                 rw = SpNeedFloatRaw(ckpt, nw, one_e, &tw);
                 if (rw == 0) { ok = false; break; }
                 if (tw->dtype == SP_DTYPE_BF16) memcpy(wb + (size_t)le * one_e, rw, one_e * sizeof(uint16_t));
                 else for (size_t k = 0u; k < one_e; ++k) wb[(size_t)le * one_e + k] = SpF32ToBf16(SpLoadElementF32(rw, tw->dtype, k));
             }
-            if (ok) ok = SpWriterAppendEntry(&writers[r], dw, "bf16", wsh, 3u, wb, tot_e * sizeof(uint16_t), false, 0.0f);
+            if (ok) ok = SpEmitQuantBf16(&writers[r], dw, wb, local_e, out_dim, in_dim, qcodec, true);
         }
-        free(wb);
-        return ok;
+        free(wb); return ok;
     }
 }
 
@@ -953,7 +941,7 @@ static bool SpNemFinalizeRank(SpRankWriter *w, const SpNemCfg *c, uint32_t tp, u
     }
 }
 
-static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank)
+static int SpPackNemotronRunQ(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank, uint32_t req_codec)
 {
     SpNemCfg cfg;
     SpCheckpoint ckpt;
@@ -962,6 +950,7 @@ static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const 
     uint32_t r, l;
     bool ok = true;
     if (!SpNemLoadConfig(source_dir, &cfg)) return 1;
+    cfg.req_codec = req_codec;
     if (tp == 0u || (cfg.vocab % tp) != 0u) return 1;
     if (!SpCheckpointLoad(source_dir, &ckpt)) return 1;
     if (!SpNemDiscoverPrefixes(&ckpt, &cfg) || (cfg.mtp_layers > 0u && cfg.mtp_sublayers == 0u) || !SpMakeDirs(out_dir))
@@ -1010,7 +999,7 @@ static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const 
 static int SpCmdPackNemotron(int argc, char **argv)
 {
     const char *source_dir = 0, *out_dir = 0, *pack_name = "nemotron_h";
-    uint32_t tp = 1u;
+    uint32_t tp = 1u, req_codec = 0u;
     int32_t only_rank = -1;
     int i;
     bool aok = true;
@@ -1021,13 +1010,17 @@ static int SpCmdPackNemotron(int argc, char **argv)
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
         else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
         else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
+        else if (strcmp(argv[i], "--dtype") == 0 && i + 1 < argc) aok = aok && SpParseDtypeFlag(argv[++i], &req_codec, true);
         else { fprintf(stderr, "sparkpipe_pack pack-nemotron: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
         (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp)
     {
-        fprintf(stderr, "usage: sparkpipe_pack pack-nemotron --source <dir> --out <dir> --tp <1|2|4|8|16> [--rank R] [--name <prefix>]\n");
+        fprintf(stderr, "usage: sparkpipe_pack pack-nemotron --source <dir> --out <dir> --tp <1|2|4|8|16> [--rank R] [--name <prefix>] [--dtype auto|bf16|fp8|nvfp4]\n");
         return 2;
     }
-    return SpPackNemotronRun(source_dir, out_dir, pack_name, tp, only_rank);
+    return SpPackNemotronRunQ(source_dir, out_dir, pack_name, tp, only_rank, req_codec);
 }
+
+static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank)
+{ return SpPackNemotronRunQ(source_dir, out_dir, pack_name, tp, only_rank, 0u); }

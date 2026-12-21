@@ -7,7 +7,7 @@ typedef struct SpQwen4Cfg
     uint32_t gdn_key_heads, gdn_value_heads, gdn_key_dim, gdn_value_dim, dense_inter;
     uint32_t experts, top_k, moe_inter, shared_inter, hc_streams, hc_lowrank;
     uint32_t index_heads, index_dim, index_budget, index_ratio;
-    uint32_t ple_layer, ple_eos, ple_shards, ple_shard_rows, ple_head_dim, ple_conv;
+    uint32_t ple_layer, ple_eos, ple_shards, ple_shard_rows, ple_head_dim, ple_conv, lin_codec;
     bool has_hc, has_moe, is_fp8, has_indexer, has_ple, ple_fp8, nvfp4_experts, fp8_experts, fused_experts;
 } SpQwen4Cfg;
 
@@ -164,6 +164,7 @@ static bool SpQ4LoadCfg(const char *source_dir, const SpCheckpoint *ckpt, SpQwen
         tm = SpQ4Find(ckpt, probe);
         if (tm == 0) return false;
         c->is_fp8 = (tm->dtype == SP_DTYPE_F8_E4M3);
+        c->lin_codec = c->is_fp8 ? SPARK_WEIGHT_CODEC_FP8_E4M3 : SPARK_WEIGHT_CODEC_BF16;
     }
     return true;
 }
@@ -192,21 +193,22 @@ static bool SpQ4EmitRaw2(SpRankWriter *w, const SpCheckpoint *ckpt, const char *
     return raw != 0 && SpWriterAppendEntry(w, dst, kind, shape, d1 != 0u ? 2u : 1u, raw, (size_t)bytes, false, 0.0f);
 }
 
-static bool SpQ4EmitBf16ColPad(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
-    uint32_t rows, uint32_t tot_cols, uint32_t col0, uint32_t real_cols, uint32_t dst_cols)
+static bool SpQ4EmitBf16ColPadQ(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
+    uint32_t rows, uint32_t tot_cols, uint32_t col0, uint32_t real_cols, uint32_t dst_cols, uint32_t codec)
 {
     const uint8_t *sp = SpQ4TypedRaw(ckpt, src, SP_DTYPE_BF16, (uint64_t)rows * tot_cols * sizeof(uint16_t));
-    uint16_t *dp;
-    uint32_t r, shape[2] = { rows, dst_cols };
-    bool ok;
+    uint16_t *dp; uint32_t r; bool ok;
     if (sp == 0 || col0 > tot_cols || real_cols > tot_cols - col0 || real_cols > dst_cols ||
         (dp = (uint16_t *)calloc((size_t)rows * dst_cols, sizeof(uint16_t))) == 0) return false;
     for (r = 0u; r < rows; ++r)
         memcpy(dp + (size_t)r * dst_cols, sp + ((size_t)r * tot_cols + col0) * sizeof(uint16_t), (size_t)real_cols * sizeof(uint16_t));
-    ok = SpWriterAppendEntry(w, dst, "bf16", shape, 2u, dp, (size_t)rows * dst_cols * sizeof(uint16_t), false, 0.0f);
-    free(dp);
-    return ok;
+    ok = SpEmitQuantBf16(w, dst, dp, 1u, rows, dst_cols, codec, false);
+    free(dp); return ok;
 }
+
+static bool SpQ4EmitBf16ColPad(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
+    uint32_t rows, uint32_t tot_cols, uint32_t col0, uint32_t real_cols, uint32_t dst_cols)
+{ return SpQ4EmitBf16ColPadQ(w, ckpt, src, dst, rows, tot_cols, col0, real_cols, dst_cols, SPARK_WEIGHT_CODEC_BF16); }
 
 static bool SpQ4EmitAttnQkv(SpRankWriter *w, const SpCheckpoint *ckpt, const SpQwen4Cfg *c, uint32_t l, uint32_t rank, uint32_t tp)
 {
@@ -276,7 +278,11 @@ static bool SpQ4EmitAttnQkv(SpRankWriter *w, const SpCheckpoint *ckpt, const SpQ
             const uint32_t lo = r0 > q_r + kv_r ? r0 - (q_r + kv_r) : 0u;
             chunks[nc] = rv + (size_t)lo * rb; sizes[nc++] = (size_t)(r1 - (q_r + kv_r) - lo) * rb;
         }
-        return SpWriterAppendChunks(w, dst, "bf16", sh, 2u, chunks, sizes, nc);
+        if (c->lin_codec == SPARK_WEIGHT_CODEC_BF16 || c->has_moe) return SpWriterAppendChunks(w, dst, "bf16", sh, 2u, chunks, sizes, nc);
+        uint16_t *bf = (uint16_t *)malloc((size_t)loc * rb); size_t off = 0u; bool ok = bf != 0;
+        for (size_t ci = 0u; ok && ci < nc; ++ci) { memcpy((uint8_t *)bf + off, chunks[ci], sizes[ci]); off += sizes[ci]; }
+        ok = ok && SpEmitQuantBf16(w, dst, bf, 1u, loc, H, c->lin_codec, false);
+        free(bf); return ok;
     }
 }
 
@@ -330,9 +336,15 @@ static bool SpQ4EmitGdn(SpRankWriter *w, const SpCheckpoint *ckpt, const SpQwen4
         chunks[2] = rqkv + (size_t)(2u * tot_qk + rank * gv) * rb; sizes[2] = (size_t)gv * rb;
         chunks[3] = rz + (size_t)(rank * gv) * rb; sizes[3] = (size_t)gv * rb;
         snprintf(d, sizeof(d), "layers.%u.gdn_qkvz", l); sh[0] = ch + gv; sh[1] = H;
-        if (!SpWriterAppendChunks(w, d, "bf16", sh, 2u, chunks, sizes, 4u)) return false;
+        if (c->lin_codec == SPARK_WEIGHT_CODEC_BF16 || c->has_moe) { if (!SpWriterAppendChunks(w, d, "bf16", sh, 2u, chunks, sizes, 4u)) return false; }
+        else {
+            uint16_t *bf = (uint16_t *)malloc((size_t)(ch + gv) * rb); size_t off = 0u; bool ok = bf != 0;
+            for (size_t ci = 0u; ok && ci < 4u; ++ci) { memcpy((uint8_t *)bf + off, chunks[ci], sizes[ci]); off += sizes[ci]; }
+            ok = ok && SpEmitQuantBf16(w, d, bf, 1u, ch + gv, H, c->lin_codec, false);
+            free(bf); if (!ok) return false;
+        }
         snprintf(s0, sizeof(s0), "%slayers.%u.linear_attn.out_proj.weight", c->pfx, l); snprintf(d, sizeof(d), "layers.%u.gdn_out", l);
-        if (!SpQ4EmitBf16ColPad(w, ckpt, s0, d, H, tot_v, rank * gv, gv, gv)) return false;
+        if (!SpQ4EmitBf16ColPadQ(w, ckpt, s0, d, H, tot_v, rank * gv, gv, gv, c->has_moe ? SPARK_WEIGHT_CODEC_BF16 : c->lin_codec)) return false;
     }
 
     snprintf(s0, sizeof(s0), "%slayers.%u.linear_attn.in_proj_b.weight", c->pfx, l);
@@ -588,18 +600,15 @@ static bool SpQ4EmitDense(SpRankWriter *w, const SpCheckpoint *ckpt, const SpQwe
     }
     {
         uint16_t *bgu = (uint16_t *)calloc((size_t)2u * pad * H, sizeof(uint16_t));
-        uint32_t sh_gu[2] = { 2u * pad, H };
         bool ok = (bgu != 0);
         snprintf(sg, sizeof(sg), "%slayers.%u.mlp.gate_proj.weight", c->pfx, l);
         snprintf(su, sizeof(su), "%slayers.%u.mlp.up_proj.weight", c->pfx, l);
         snprintf(sd, sizeof(sd), "%slayers.%u.mlp.down_proj.weight", c->pfx, l);
-        ok = ok &&
-             SpR1CopyBf16Rows(ckpt, sg, tot, H, r0, real, bgu) &&
+        ok = ok && SpR1CopyBf16Rows(ckpt, sg, tot, H, r0, real, bgu) &&
              SpR1CopyBf16Rows(ckpt, su, tot, H, r0, real, bgu + (size_t)pad * H) &&
-             SpWriterAppendEntry(w, dgu, "bf16", sh_gu, 2u, bgu, (size_t)2u * pad * H * sizeof(uint16_t), false, 0.0f) &&
-             SpQ4EmitBf16ColPad(w, ckpt, sd, ddn, H, tot, r0, real, pad);
-        free(bgu);
-        return ok;
+             SpEmitQuantBf16(w, dgu, bgu, 1u, 2u * pad, H, c->lin_codec, false) &&
+             SpQ4EmitBf16ColPadQ(w, ckpt, sd, ddn, H, tot, r0, real, pad, c->lin_codec);
+        free(bgu); return ok;
     }
 }
 
@@ -675,7 +684,7 @@ static bool SpQ4PackRank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const ch
             else
             {
                 snprintf(s, sizeof(s), "%slayers.%u.self_attn.o_proj.weight", c->pfx, l);
-                ok = ok && SpQ4EmitBf16ColPad(&w, ckpt, s, d, H, qw, rank * ql, ql, ql);
+                ok = ok && SpQ4EmitBf16ColPadQ(&w, ckpt, s, d, H, qw, rank * ql, ql, ql, c->has_moe ? SPARK_WEIGHT_CODEC_BF16 : c->lin_codec);
             }
             snprintf(s, sizeof(s), "%slayers.%u.self_attn.q_norm.weight", c->pfx, l); snprintf(d, sizeof(d), "layers.%u.attn_q_norm", l);
             ok = ok && SpQ4EmitF32(&w, ckpt, s, d, 0u, c->head_dim, 1.0f);
@@ -708,8 +717,9 @@ static bool SpQ4PackRank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const ch
             "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,\"vocab_first\":%u,\"vocab_rows\":%u,"
             "\"full_period\":%u,\"full_phase\":%u,\"ffn_rows\":%u",
             tp, rank, H, c->layers, c->vocab, rank * vr, vr, c->full_period, c->full_phase, ffn_pad);
-    if (ok) {
-        const char *cn = c->has_moe ? (c->nvfp4_experts ? "nvfp4_e2m1" : c->fp8_experts ? "fp8_e4m3" : "bf16") : (c->is_fp8 ? "fp8_e4m3" : "bf16");
+    if (ok)
+    {
+        const char *cn = c->has_moe ? (c->nvfp4_experts ? "nvfp4_e2m1" : c->fp8_experts ? "fp8_e4m3" : "bf16") : (c->lin_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? "nvfp4_e2m1" : (c->lin_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? "fp8_e4m3" : "bf16"));
         ok = SpWriterFinalizeJson(&w, cfg, cn);
         if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, cn);
     }
@@ -721,23 +731,32 @@ static bool SpQ4PackRank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const ch
 static int SpCmdPackQwen4(int argc, char **argv)
 {
     const char *source_dir = 0, *out_dir = 0, *pack_name = "qwen4_35b";
-    uint32_t tp = 16u; int32_t single_rank = -1;
-    SpCheckpoint ckpt; SpQwen4Cfg cfg; bool ok = true, aok = true;
-    for (int i = 0; i < argc; ++i) {
+    uint32_t tp = 16u, req_dtype = 0u;
+    int32_t single_rank = -1;
+    int i;
+    SpCheckpoint ckpt;
+    SpQwen4Cfg cfg;
+    bool ok = true, aok = true;
+    for (i = 0; i < argc; ++i)
+    {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
         else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
         else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &single_rank);
+        else if (strcmp(argv[i], "--dtype") == 0 && i + 1 < argc) aok = aok && SpParseDtypeFlag(argv[++i], &req_dtype, true);
         else { fprintf(stderr, "sparkpipe_pack pack-qwen4: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
-        (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || single_rank >= (int32_t)tp) {
-        fprintf(stderr, "usage: sparkpipe_pack pack-qwen4 --source <dir> --out <dir> [--tp 16] [--rank R] [--name <prefix>]\n");
+        (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || single_rank >= (int32_t)tp)
+    {
+        fprintf(stderr, "usage: sparkpipe_pack pack-qwen4 --source <dir> --out <dir> [--tp 16] [--rank R] [--name <prefix>] [--dtype auto|bf16|fp8|nvfp4]\n");
         return 2;
     }
     if (!SpCheckpointLoad(source_dir, &ckpt)) return 1;
     if (!SpQ4LoadCfg(source_dir, &ckpt, &cfg) || !SpMakeDirs(out_dir)) { SpCheckpointDestroy(&ckpt); return 1; }
+    if (req_dtype != 0u && !cfg.has_moe && !cfg.is_fp8) cfg.lin_codec = req_dtype;
+    if (req_dtype != 0u && cfg.is_fp8 && req_dtype != SPARK_WEIGHT_CODEC_FP8_E4M3) { fprintf(stderr, "sparkpipe_pack pack-qwen4: fp8 source cannot repack to dtype %u\n", req_dtype); SpCheckpointDestroy(&ckpt); return 1; }
     if ((cfg.vocab % tp) != 0u || ((cfg.heads * cfg.head_dim) % tp) != 0u ||
         (cfg.gdn_key_heads % tp) != 0u || (cfg.gdn_value_heads % tp) != 0u ||
         (cfg.has_moe ? ((cfg.experts % tp) != 0u || (cfg.shared_inter % tp) != 0u) : ((cfg.dense_inter % SP_FP8_E4M3_GROUP) != 0u))) {

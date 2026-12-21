@@ -83,7 +83,7 @@ typedef struct QwenHybridLayer
 {
 	const uint8_t *mix_weight, *out_weight, *ffn_gate_up, *ffn_down;
 	const uint8_t *moe_w1, *moe_w1_scale, *moe_w3, *moe_w3_scale, *moe_w2, *moe_w2_scale;
-	const float *mix_scale, *out_scale, *ffn_gate_up_scale, *ffn_down_scale;
+	const void *mix_scale, *out_scale, *ffn_gate_up_scale, *ffn_down_scale;
 	const float *gdn_a_log, *gdn_dt_bias, *q_norm, *k_norm, *input_norm, *post_norm, *hc_norm[2], *index_q_norm, *index_k_norm;
 	const uint16_t *gdn_ba, *gdn_conv, *gdn_norm, *moe_router, *moe_shared_gate_up, *moe_shared_down, *moe_shared_gate, *hc_down[2], *hc_up[2], *hc_inject[2], *index_qk;
 	uint32_t recurrent_index, kv_index;
@@ -93,7 +93,7 @@ typedef struct QwenHybridState
 {
 	CudaStagePackStateC pack;
 	const char *linear_kind;
-	uint32_t linear_bytes, ffn_rows, expert_first, gdn_heads, gdn_qk, gdn_v, gdn_channels, attn_rows, attn_width;
+	uint32_t linear_codec, linear_bytes, ffn_rows, expert_first, gdn_heads, gdn_qk, gdn_v, gdn_channels, attn_rows, attn_width;
 	uint64_t gdn_state_bytes, gdn_window_bytes, record_stride, tap_stride, ple_window_bytes;
 	QwenHybridLayer layers[QH_MAX_LAYERS];
 	FILE *dump;
@@ -213,10 +213,12 @@ static inline int32_t QwenProject(LmWeightFormat fmt, const void *w, const float
 	return LmLinearDispatchC(fmt, w, sc, src, dst, 0, rows, K, N, force_stream, exact, sms, s);
 }
 
-static inline int32_t QwenLinear(const QwenHybridState *s, const uint8_t *w, const float *sc, const uint16_t *src, uint16_t *dst,
+static inline int32_t QwenLinear(const QwenHybridState *s, const uint8_t *w, const void *sc, const uint16_t *src, uint16_t *dst,
 	uint32_t rows, uint32_t K, uint32_t N, uint32_t exact, uint32_t sms, SparkGpuStream st, bool force_stream)
 {
-	return QwenProject(s->linear_bytes == 1u ? LM_FMT_FP8 : LM_FMT_BF16, w, s->linear_bytes == 1u ? sc : 0, src, dst, rows, K, N, exact, sms, st, force_stream);
+	if ( s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 )
+		return LmLinearDispatchC(LM_FMT_NVFP4, w, LmWeightCodecScaleTensorC(s->linear_codec, sc, 1u, N, K), src, dst, 0, rows, K, N, force_stream, exact, sms, st);
+	return QwenProject(s->linear_bytes == 1u ? LM_FMT_FP8 : LM_FMT_BF16, w, s->linear_bytes == 1u ? (const float *)sc : 0, src, dst, rows, K, N, exact, sms, st, force_stream);
 }
 
 static inline SparkStatus QwenGdnRecur(QwenHybridState *state, const QwenHybridLayer *layer, const SparkStageRunnerStep *step, const uint16_t *qkv,
@@ -276,10 +278,11 @@ static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame 
 	SparkGpuStream stream = frame->stream;
 	const uint32_t rows = step->rows, heads = state->gdn_heads, exact = QwenExact(step), sms = step->multiprocessors, qkvz_w = state->gdn_channels + state->gdn_v;
 	const uint64_t replay = (uint64_t)layer->recurrent_index * c->verify_rows, ba_w = (uint64_t)heads + heads;
-	const bool prefill = CudaStagePrefillWave(step), fused_qkvz = (prefill || rows >= LM_SKINNY_ROWS_WIDE) && exact == 0u && step->tree == 0u;
+	const bool prefill = CudaStagePrefillWave(step), nv4 = state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
+	const bool fused_qkvz = (nv4 || ((prefill || rows >= LM_SKINNY_ROWS_WIDE) && exact == 0u)) && step->tree == 0u;
 	uint16_t *qkv_dst = step->commit == 0u ? state->replay_qkv + replay * state->gdn_channels : state->qkv;
 	uint16_t *ba_dst = step->commit == 0u ? state->replay_ba + replay * ba_w : state->ba;
-	if ( !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
+	if ( !nv4 && !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
 	{
 		if ( state->linear_bytes == 2u )
 		{
@@ -292,9 +295,10 @@ static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame 
 		}
 		else
 		{
+			const float *ms = (const float *)layer->mix_scale;
 			const LmSkinnyDenseTarget t[2] = {
-				{ layer->mix_weight, qkv_dst, 0, state->gdn_channels, state->gdn_channels, 0u, LmScaleTensorBuild(layer->mix_scale, LM_SCALE_ENCODING_F32, 1u, state->gdn_channels, c->hidden, 1u, QH_SCALE_K) },
-				{ layer->mix_weight + (uint64_t)state->gdn_channels * c->hidden, state->z, 0, state->gdn_v, state->gdn_v, 0u, LmScaleTensorBuild(layer->mix_scale + (uint64_t)state->gdn_channels * (c->hidden / QH_SCALE_K), LM_SCALE_ENCODING_F32, 1u, state->gdn_v, c->hidden, 1u, QH_SCALE_K) }
+				{ layer->mix_weight, qkv_dst, 0, state->gdn_channels, state->gdn_channels, 0u, LmScaleTensorBuild(ms, LM_SCALE_ENCODING_F32, 1u, state->gdn_channels, c->hidden, 1u, QH_SCALE_K) },
+				{ layer->mix_weight + (uint64_t)state->gdn_channels * c->hidden, state->z, 0, state->gdn_v, state->gdn_v, 0u, LmScaleTensorBuild(ms + (uint64_t)state->gdn_channels * (c->hidden / QH_SCALE_K), LM_SCALE_ENCODING_F32, 1u, state->gdn_v, c->hidden, 1u, QH_SCALE_K) }
 			};
 			if ( LmSkinnyDenseMultiC(LM_FMT_FP8, t, 2u, state->normed, rows, c->hidden, stream, exact, 0u, LM_SKINNY_MULTI_MAX, 0, 0, 0, 0u) != LM_LAUNCH_OK ||
 				QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, false) != LM_LAUNCH_OK )
@@ -303,13 +307,20 @@ static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame 
 	}
 	else if ( fused_qkvz )
 	{
-		if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, state->gdn_qkvz, rows, c->hidden, qkvz_w, 0u, sms, stream, prefill) != LM_LAUNCH_OK ||
-			QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, 0u, sms, stream, prefill) != LM_LAUNCH_OK )
+		if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, state->gdn_qkvz, rows, c->hidden, qkvz_w, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
+			QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, prefill) != LM_LAUNCH_OK )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	}
+	else if ( nv4 )
+	{
+		if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, state->gdn_qkvz, rows, c->hidden, qkvz_w, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
+			LmSplit2RowsLaunch(state->gdn_qkvz, qkv_dst, state->z, rows, state->gdn_channels, state->gdn_v, stream) != SPARK_GPU_SUCCESS ||
+			QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, prefill) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( QwenLinear(state, layer->mix_weight, layer->mix_scale, state->normed, qkv_dst, rows, c->hidden, state->gdn_channels, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
 		QwenLinear(state, layer->mix_weight + (uint64_t)state->gdn_channels * c->hidden * state->linear_bytes,
-			layer->mix_scale ? layer->mix_scale + (uint64_t)state->gdn_channels * (c->hidden / QH_SCALE_K) : 0, state->normed, state->z, rows, c->hidden, state->gdn_v, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
+			layer->mix_scale ? (const float *)layer->mix_scale + (uint64_t)state->gdn_channels * (c->hidden / QH_SCALE_K) : 0, state->normed, state->z, rows, c->hidden, state->gdn_v, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
 		QwenProject(LM_FMT_BF16, layer->gdn_ba, 0, state->normed, ba_dst, rows, c->hidden, 2u * heads, exact, sms, stream, prefill) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	CudaStageRowState(base, layer->recurrent_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
@@ -1096,7 +1107,10 @@ static inline uint64_t QwenPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 	else { const CudaStageSlice fd[] = { { (void **)&s->gate_up, rows * 2u * s->ffn_rows * 2u }, { (void **)&s->intermediate, rows * s->ffn_rows * 2u } }; b = CUDA_STAGE_PLACE(fd, sb); if ( b > scr ) scr = b; }
 	const CudaStageSlice gq[] = { { (void **)&s->qkv, rows * s->gdn_channels * 2u }, { (void **)&s->z, rows * s->gdn_v * 2u } };
 	const CudaStageSlice gqz[] = { { (void **)&s->gdn_qkvz, rows * (s->gdn_channels + s->gdn_v) * 2u } };
-	const uint64_t ga = CUDA_STAGE_PLACE(gq, sb), gb = CUDA_STAGE_PLACE(gqz, sb), gh = ((ga > gb ? ga : gb) + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
+	const uint64_t ga = CUDA_STAGE_PLACE(gq, sb), gq_al = (ga + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
+	const bool sep_qz = s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
+	const uint64_t gb = CUDA_STAGE_PLACE(gqz, sep_qz ? (sb ? sb + gq_al : 0) : sb);
+	const uint64_t gh = ((sep_qz ? gq_al + gb : (ga > gb ? ga : gb)) + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
 	const CudaStageSlice gr[] = {
 		{ (void **)&s->ba, rows * 2u * s->gdn_heads * 2u }, { (void **)&s->value, rows * s->gdn_v * 2u },
 		{ (void **)&s->query_heads, rows * s->gdn_heads * QH_KEY_DIM * 2u }, { (void **)&s->key_heads, rows * s->gdn_heads * QH_KEY_DIM * 2u },
@@ -1202,7 +1216,9 @@ static inline SparkStatus QwenPrepareFn(void *model, const SparkStageRunnerConfi
 		fprintf(stderr, "%s: this rank dumps every layer's residual and sublayer output to %s (debug; graphs off)\n", c->tag, getenv(c->dump_env));
 	}
 #endif
+	s->linear_codec = cf->linear_weight_codec;
 	if ( cf->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 && !c->moe ) { s->linear_bytes = 1u; s->linear_kind = "fp8_e4m3"; }
+	else if ( cf->linear_weight_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && !c->moe ) { s->linear_bytes = 0u; s->linear_kind = "nvfp4_e2m1"; }
 	else if ( cf->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16 ) { s->linear_bytes = 2u; s->linear_kind = "bf16"; }
 	else { fprintf(stderr, "%s: linear weight codec %u is not supported by this model\n", c->tag, cf->linear_weight_codec); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
 	s->max_positions = cf->kv_pages_per_sequence * c->page_slots;
@@ -1217,11 +1233,12 @@ static inline SparkStatus QwenHeadFn(void *m, SparkStageRunnerModelGeometry *g)
 	return CudaStageHeadRangesC(c->tag, &s->pack.pack, g, c->tied_head != 0u, QwenIsHyper(c));
 }
 
-static inline void QwenLinearTensors(const QwenHybridState *s, CudaStageTensors *t, const char *nm, const uint8_t **f, const float **sf, uint64_t r, uint64_t col)
+static inline void QwenLinearTensors(const QwenHybridState *s, CudaStageTensors *t, const char *nm, const uint8_t **f, const void **sf, uint64_t r, uint64_t col)
 {
-	CudaStageTensorsAdd(t, nm, s->linear_kind, r * col * s->linear_bytes, (const void **)f, 0u);
+	const uint32_t c = s->linear_codec;
+	CudaStageTensorsAdd(t, nm, s->linear_kind, SparkWeightCodecPayloadBytes(c, r, col), (const void **)f, 0u);
 	*sf = 0;
-	if ( s->linear_bytes == 1u ) CudaStageTensorsAddScaled(t, nm, ".scale", "f32", r * ((col + QH_SCALE_K - 1u) / QH_SCALE_K) * 4u, (const void **)sf, 0u);
+	if ( c != SPARK_WEIGHT_CODEC_BF16 ) CudaStageTensorsAddScaled(t, nm, ".scale", c == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? "ue4m3_f32_global" : "f32", SparkWeightCodecScaleBytes(c, 1u, r, col), sf, 0u);
 }
 
 static inline void QwenExpertTensors(const QwenHybridConfig *c, CudaStageTensors *t, const char *nm, const uint8_t **f, const uint8_t **sf, uint64_t r, uint64_t col)
