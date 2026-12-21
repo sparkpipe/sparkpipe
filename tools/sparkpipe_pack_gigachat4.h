@@ -211,7 +211,7 @@ static bool SpGc4EmitGdnMisc(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
 static bool SpGc4EmitExpertsQ(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t l, const char *part, const char *dst,
     uint32_t exp0, uint32_t local_e, uint32_t out_d, uint32_t in_d, bool is_fp8, uint32_t exp_codec)
 {
-    char wn[SP_NAME_CAP], sn[SP_NAME_CAP], dsc[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    char wn[SP_NAME_CAP], sn[SP_NAME_CAP], dsc[SP_NAME_CAP];
     const uint32_t sc_c = (in_d + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
     uint32_t sh_w[3] = { local_e, out_d, in_d }, sh_s[3] = { local_e, out_d, sc_c }, e;
     bool ok = true;

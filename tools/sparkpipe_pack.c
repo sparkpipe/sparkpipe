@@ -1687,7 +1687,7 @@ static bool SpEmitQuantFp8(SpRankWriter *w, const char *dst, const float *vals, 
     uint8_t *q = (uint8_t *)malloc(tot); float *sc = (float *)malloc(sc_cnt * sizeof(float));
     uint32_t wsh[3] = { groups > 1u ? groups : rows, groups > 1u ? rows : cols, cols };
     uint32_t ssh[3] = { nem_fmt ? groups : (groups > 1u ? groups : rows), groups > 1u ? rows : sc_c, sc_c };
-    char sn[SPARK_NAMED_PACK_MAX_NAME_BYTES]; bool ok = q != 0 && sc != 0;
+    char sn[SP_NAME_CAP]; bool ok = q != 0 && sc != 0;
     snprintf(sn, sizeof(sn), "%s.scale", dst);
     if (ok && nem_fmt) {
         for (uint32_t e = 0u; e < groups; ++e) {
@@ -1721,7 +1721,7 @@ static bool SpEmitQuantNvfp4(SpRankWriter *w, const char *dst, const float *vals
     const uint32_t pc = cols / 2u, gc = cols / SP_NVFP4_GROUP;
     const size_t w_sz = (size_t)groups * rows * pc, s_sz = (size_t)groups * sizeof(float) + (size_t)groups * rows * gc;
     uint8_t *q = (uint8_t *)calloc(w_sz, 1u), *sb = (uint8_t *)malloc(s_sz);
-    char sn[SPARK_NAMED_PACK_MAX_NAME_BYTES]; bool ok = q != 0 && sb != 0;
+    char sn[SP_NAME_CAP]; bool ok = q != 0 && sb != 0;
     snprintf(sn, sizeof(sn), "%s.scale", dst);
     for (uint32_t e = 0u; ok && e < groups; ++e) {
         const float *ve = vals + (size_t)e * rows * cols;
