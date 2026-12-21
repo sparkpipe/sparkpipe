@@ -411,6 +411,9 @@ SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
+	tests/test_metal_all56_stages.py \
+	tests/test_metal_to_rais_jsonl.py \
+	tests/test_tb5_rdma_wave.py \
 	tests/test_stray_fixture_processes.py \
 	tests/test_fixture_reaping.py \
 	tests/test_child_guard_inherited_signals.py \

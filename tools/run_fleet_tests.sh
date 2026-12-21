@@ -21,5 +21,13 @@ else
     echo "FAIL test_transport_stability"
     failures=$((failures + 1))
 fi
+if [ -n "${SPARK_RTX5090_NODE:-}" ]; then
+    if python3 "$root/tests/test_rtx5090_sm120_skl2.py" "$SPARK_RTX5090_NODE"; then
+        echo "PASS test_rtx5090_sm120_skl2 node=$SPARK_RTX5090_NODE"
+    else
+        echo "FAIL test_rtx5090_sm120_skl2 node=$SPARK_RTX5090_NODE"
+        failures=$((failures + 1))
+    fi
+fi
 echo "fleet tests failures=$failures"
 exit $((failures != 0))
