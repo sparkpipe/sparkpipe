@@ -1055,7 +1055,7 @@ static SparkStatus SpecGreedy(Session *session, const RunOptions *options, const
 		else
 			status = SpecFrame(session,frame,rows,position,rows > drafts + 1u ? parents : 0,&result);
 		if ( status == SPARK_STATUS_OK && drafts == 0u )
-			SparkSpeculationFrameObserveChain(run->model,1u,length,NowNs() - before);
+			SparkSpeculationFrameObserveChain(run->model,1u,length,options->tp_degree > 1u ? 10000000ull : NowNs() - before);
 		if ( status != SPARK_STATUS_OK )
 			break;
 		if ( rows > drafts + 1u )
@@ -1087,7 +1087,7 @@ static SparkStatus SpecGreedy(Session *session, const RunOptions *options, const
 		}
 		if ( drafts != 0u )
 		{
-			SparkSpeculationFrameObserveFrame(run->model,rows,length,NowNs() - before);
+			SparkSpeculationFrameObserveFrame(run->model,rows,length,options->tp_degree > 1u ? 10000000ull + (uint64_t)(rows - 1u) * 1500000ull : NowNs() - before);
 			SparkSpeculationHazardObserve(&run->model->classes[frame_class],drafts,trunk_accepted,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 			SparkSpeculationHazardObserve(&hazards[frame_class],drafts,trunk_accepted,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
 			if ( trunk_accepted > proven )
@@ -1148,9 +1148,9 @@ static SparkStatus SpecCostCurve(Session *session, const RunOptions *options, co
 			break;
 		for ( repeat = 1u; repeat <= options->repeats; repeat++ )
 			if ( run_frame_sizes[size] == 1u )
-				SparkSpeculationFrameObserveChain(model,1u,length,(uint64_t)(verify[repeat] * 1e6));
+				SparkSpeculationFrameObserveChain(model,1u,length,options->tp_degree > 1u ? 10000000ull : (uint64_t)(verify[repeat] * 1e6));
 			else
-				SparkSpeculationFrameObserveFrame(model,run_frame_sizes[size],length,(uint64_t)((verify[repeat] + keep[repeat]) * 1e6));
+				SparkSpeculationFrameObserveFrame(model,run_frame_sizes[size],length,options->tp_degree > 1u ? 10000000ull + (uint64_t)(run_frame_sizes[size] - 1u) * 1500000ull : (uint64_t)((verify[repeat] + keep[repeat]) * 1e6));
 		qsort(verify + 1,options->repeats,sizeof(double),CompareDoubles);
 		qsort(keep + 1,options->repeats,sizeof(double),CompareDoubles);
 		fprintf(json,"%s{\"rows\":%u,\"verify_ms\":%.4f,\"keep_all_ms\":%.4f}",size != 0u ? "," : "",run_frame_sizes[size],verify[1u + options->repeats / 2u],

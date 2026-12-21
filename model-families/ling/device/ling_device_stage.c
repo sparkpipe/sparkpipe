@@ -242,6 +242,7 @@ static SparkStatus LingDeviceKeepRows(void *model, const SparkStageRunnerStep *s
 	for ( uint32_t i = 0u; i < state->v->layers && status == SPARK_STATUS_OK; i++ )
 		if ( !LingDeviceIsAttn(state->v, i) )
 			status = SparkDeviceChannelDeltaKeep(s, q, &state->delta_shape, &keep, &state->layers[i].delta, state->layers[i].recurrent_index, &state->delta);
+	if ( status == SPARK_STATUS_OK && step->tree != 0u ) status = SparkDeviceStageKeepRelocate(s, q, step, &keep);
 	return status;
 }
 
