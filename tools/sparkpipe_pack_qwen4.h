@@ -24,8 +24,11 @@ static const uint8_t *SpQ4TypedRaw(const SpCheckpoint *ckpt, const char *name, S
 static bool SpQ4JsonU32(const SparkJsonDocument *doc, int32_t obj, const char *key, uint32_t *out, uint32_t def, bool req)
 {
     const int32_t tok = obj >= 0 ? SparkJsonFindObjectMember(doc, obj, key) : -1;
+    const bool is_null = tok >= 0 && doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE &&
+        (size_t)(doc->tokens[tok].end - doc->tokens[tok].start) == sizeof("null") - 1u &&
+        memcmp(doc->text + doc->tokens[tok].start, "null", sizeof("null") - 1u) == 0;
     uint64_t u = 0u;
-    if (tok >= 0)
+    if (tok >= 0 && !is_null)
     {
         if (SparkJsonGetUInt64(doc, tok, &u) != SPARK_STATUS_OK || u > UINT32_MAX) return false;
         *out = (uint32_t)u;
