@@ -149,8 +149,45 @@ static inline void SparkDeltaNormalize(constant SparkDeltaParams &p, device cons
 {
 	const uint D = p.key_dimension;
 	device const ushort *row_mix = mix + (ulong)row * p.mix_stride;
+	device const ushort *q_in = row_mix + p.query_offset + head * D;
+	device const ushort *k_in = row_mix + p.key_offset + head * D;
 	device float *q_out = query + ((ulong)row * p.key_heads + head) * D;
 	device float *k_out = key + ((ulong)row * p.key_heads + head) * D;
+	if ( (D & 7u) == 0u && (D >> 3u) <= 32u && threads >= 32u && (((ulong)q_in | (ulong)k_in | (ulong)q_out | (ulong)k_out) & 15ul) == 0ul )
+	{
+		const uint chunks = D >> 3u;
+		if ( simd == 0u )
+		{
+			float4 ql = 0.0f, qh = 0.0f, kl = 0.0f, kh = 0.0f;
+			if ( lane < chunks )
+			{
+				SparkUnpack8(((device const uint4 *)q_in)[lane], ql, qh);
+				SparkUnpack8(((device const uint4 *)k_in)[lane], kl, kh);
+			}
+			if ( p.prenorm_epsilon != 0.0f )
+			{
+				const float2 s0 = simd_sum(float2(dot(ql, ql) + dot(qh, qh), dot(kl, kl) + dot(kh, kh)));
+				const float q_first = rsqrt(s0.x + p.prenorm_epsilon), k_first = rsqrt(s0.y + p.prenorm_epsilon);
+				if ( lane < chunks )
+				{
+					ql = SparkRoundBf16x4(ql * q_first);
+					qh = SparkRoundBf16x4(qh * q_first);
+					kl = SparkRoundBf16x4(kl * k_first);
+					kh = SparkRoundBf16x4(kh * k_first);
+				}
+			}
+			const float2 s1 = simd_sum(float2(dot(ql, ql) + dot(qh, qh), dot(kl, kl) + dot(kh, kh)));
+			const float q_scale = rsqrt(s1.x + p.epsilon) * rsqrt(float(D)), k_scale = rsqrt(s1.y + p.epsilon);
+			if ( lane < chunks )
+			{
+				((device float4 *)q_out)[2u * lane] = ql * q_scale;
+				((device float4 *)q_out)[2u * lane + 1u] = qh * q_scale;
+				((device float4 *)k_out)[2u * lane] = kl * k_scale;
+				((device float4 *)k_out)[2u * lane + 1u] = kh * k_scale;
+			}
+		}
+		return;
+	}
 	if ( D <= threads )
 	{
 		float q = tid < D ? SparkMathBf16ToFloat(row_mix[p.query_offset + head * D + tid]) : 0.0f;
@@ -234,9 +271,32 @@ kernel void spark_channel_delta_prepare(constant SparkDeltaParams &p [[buffer(0)
 	const uint head = group.x, row = group.y, D = p.key_dimension;
 	SparkDeltaNormalize(p, mix, query, key, head, row, tid, group_size.x, scratch, lane, simd, simds);
 	const float ls = log_scale[head];
-	for ( uint i = tid; i < D; i += group_size.x )
-		decay[((ulong)row * p.key_heads + head) * D + i] = SparkMathBoundedDecay(SparkMathBf16ToFloat(decay_logits[(ulong)row * p.gate_stride + head * D + i]),
-			bias[head * D + i], ls, p.minimum_log_decay);
+	device const ushort *dl = decay_logits + (ulong)row * p.gate_stride + head * D;
+	device const float *bh = bias + head * D;
+	device float *dh = decay + ((ulong)row * p.key_heads + head) * D;
+	if ( (D & 7u) == 0u && (((ulong)dl | (ulong)bh | (ulong)dh) & 15ul) == 0ul )
+	{
+		const uint chunks = D >> 3u;
+		for ( uint c = tid; c < chunks; c += group_size.x )
+		{
+			float4 xl, xh;
+			SparkUnpack8(((device const uint4 *)dl)[c], xl, xh);
+			const float4 bl = ((device const float4 *)bh)[2u * c], b_hi = ((device const float4 *)bh)[2u * c + 1u];
+			((device float4 *)dh)[2u * c] = float4(
+				SparkMathBoundedDecay(xl.x, bl.x, ls, p.minimum_log_decay),
+				SparkMathBoundedDecay(xl.y, bl.y, ls, p.minimum_log_decay),
+				SparkMathBoundedDecay(xl.z, bl.z, ls, p.minimum_log_decay),
+				SparkMathBoundedDecay(xl.w, bl.w, ls, p.minimum_log_decay));
+			((device float4 *)dh)[2u * c + 1u] = float4(
+				SparkMathBoundedDecay(xh.x, b_hi.x, ls, p.minimum_log_decay),
+				SparkMathBoundedDecay(xh.y, b_hi.y, ls, p.minimum_log_decay),
+				SparkMathBoundedDecay(xh.z, b_hi.z, ls, p.minimum_log_decay),
+				SparkMathBoundedDecay(xh.w, b_hi.w, ls, p.minimum_log_decay));
+		}
+	}
+	else
+		for ( uint i = tid; i < D; i += group_size.x )
+			dh[i] = SparkMathBoundedDecay(SparkMathBf16ToFloat(dl[i]), bh[i], ls, p.minimum_log_decay);
 	if ( tid == 0u )
 	{
 		const float strength = SparkMathSigmoidFast(SparkMathBf16ToFloat(beta_logits[(ulong)row * p.beta_stride + head]));
@@ -336,29 +396,24 @@ kernel void spark_gated_delta_rule(constant SparkDeltaParams &p [[buffer(0)]], d
 				cell[2] *= dc;
 				cell[3] *= dc;
 			}
-			const float p0 = simd_sum(dot(cell[0], k));
-			const float p1 = simd_sum(dot(cell[1], k));
-			const float p2 = simd_sum(dot(cell[2], k));
-			const float p3 = simd_sum(dot(cell[3], k));
-			cell[0] = fma(float4(strength * (vals.x - p0)), k, cell[0]);
-			cell[1] = fma(float4(strength * (vals.y - p1)), k, cell[1]);
-			cell[2] = fma(float4(strength * (vals.z - p2)), k, cell[2]);
-			cell[3] = fma(float4(strength * (vals.w - p3)), k, cell[3]);
-			const float r0 = simd_sum(dot(cell[0], q));
-			const float r1 = simd_sum(dot(cell[1], q));
-			const float r2 = simd_sum(dot(cell[2], q));
-			const float r3 = simd_sum(dot(cell[3], q));
+			const float4 pred = simd_sum(float4(dot(cell[0], k), dot(cell[1], k), dot(cell[2], k), dot(cell[3], k)));
+			const float4 delta = float4(strength) * (vals - pred);
+			cell[0] = fma(float4(delta.x), k, cell[0]);
+			cell[1] = fma(float4(delta.y), k, cell[1]);
+			cell[2] = fma(float4(delta.z), k, cell[2]);
+			cell[3] = fma(float4(delta.w), k, cell[3]);
+			const float4 out4 = simd_sum(float4(dot(cell[0], q), dot(cell[1], q), dot(cell[2], q), dot(cell[3], q)));
 			if ( lane == 0u )
 			{
 				device ushort *dst = output + (ulong)row * p.output_stride + head * V + simd_col;
 				if ( ((ulong)dst & 7ul) == 0ul )
-					*(device uint2 *)dst = SparkPack4(float4(r0, r1, r2, r3));
+					*(device uint2 *)dst = SparkPack4(out4);
 				else
 				{
-					dst[0] = SparkMathFloatToBf16(r0);
-					dst[1] = SparkMathFloatToBf16(r1);
-					dst[2] = SparkMathFloatToBf16(r2);
-					dst[3] = SparkMathFloatToBf16(r3);
+					dst[0] = SparkMathFloatToBf16(out4.x);
+					dst[1] = SparkMathFloatToBf16(out4.y);
+					dst[2] = SparkMathFloatToBf16(out4.z);
+					dst[3] = SparkMathFloatToBf16(out4.w);
 				}
 			}
 		}

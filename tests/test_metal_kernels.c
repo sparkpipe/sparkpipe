@@ -2518,7 +2518,7 @@ static void TestNgram(uint32_t mapped)
 		if ( !Run(mapped != 0u ? SparkOpsNgramGatherE8m0(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params) :
 			SparkOpsNgramGatherFp8(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params),"ngram_gather_fp8") )
 			break;
-		if ( !Run(mapped != 0u ? SparkOpsNgramHistoryMapped(&ops,queue,Whole(&tokens),Whole(&token_map),&sequences,Whole(&history),&params) :
+		if ( !Run(mapped != 0u ? SparkOpsNgramHistoryMapped(&ops,queue,Whole(&tokens),0,Whole(&token_map),&sequences,Whole(&history),&params) :
 			SparkOpsNgramHistory(&ops,queue,Whole(&tokens),0,&sequences,Whole(&history),&params),"ngram_history") )
 			break;
 		tv[6] = tokens_init[6];

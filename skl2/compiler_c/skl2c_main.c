@@ -196,8 +196,9 @@ int main(int argc, char **argv) {
             skl2_vec_free(&inputs); skl2_vec_free(&only_list); skl2_vec_free(&rename_list);
             skl2_vec_free(&model_list); skl2_vec_free(&prim_list); skl2_arena_free(&arena); return 0; } }
     if (prog->kernel_count == 0u) skl2_fail(&err, "E_EMPTY", "<cli>", 1, "no kernels selected to compile");
-    size_t img_count = 0u; Skl2KernelImage **images = sklc_compile_program(&arena, &err, prog, 1, &img_count);
-    Skl2Buf cubin; skl2_buf_init(&cubin); sklc_build_cubin(&err, images, img_count, arch, &cubin);
+    size_t img_count = 0u; Skl2Buf cubin; skl2_buf_init(&cubin); Skl2KernelImage **images = NULL;
+    if (strcmp(arch, "metal4.0") == 0) images = sklc_compile_metal_program(&arena, &err, prog, &cubin, &img_count);
+    else { images = sklc_compile_program(&arena, &err, prog, 1, &img_count); sklc_build_cubin(&err, images, img_count, arch, &cubin); }
     if (output != NULL) write_if_changed(output, cubin.data, cubin.len);
     if (emit_c_header != NULL) {
         Skl2Buf ch; skl2_buf_init(&ch); skl2_emit_c_header(&arena, &err, images, img_count, model_plan, arch, unit, &ch);

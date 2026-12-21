@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 const SparkStageRunnerModelInterface *SparkGlm53FlashDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkSage21FlashDeviceStageModelAt(uint32_t tp_degree);
 
 #ifdef __cplusplus
 }

@@ -12,9 +12,14 @@ const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkGemma4_26bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkGemma4_12bDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkGemma4_E4bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkLagunaDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkKexaone2DeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkDeepSeekProverV2_7bDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkJoyAiVlInteractionDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkAion10Instruct23bDeviceStageModelAt(uint32_t tp_degree);
 
 #ifdef __cplusplus
 }

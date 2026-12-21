@@ -15,6 +15,29 @@ static_assert(SPARK_INDEXER_TOPK_THREADS <= 32u * 32u, "one scan slot per simdgr
 #define SPARK_INDEXER_TOPK_STATE 5u
 #define SPARK_INDEXER_SCORE_TILE 32u
 
+static inline uint4 SparkIndexerLoadKeyChunk(device const ushort *slot)
+{
+	if ( ((ulong)slot & 15ul) == 0ul )
+		return *(device const uint4 *)slot;
+	const uint w0 = uint(slot[0]) | (uint(slot[1]) << 16u);
+	const uint w1 = uint(slot[2]) | (uint(slot[3]) << 16u);
+	const uint w2 = uint(slot[4]) | (uint(slot[5]) << 16u);
+	const uint w3 = uint(slot[6]) | (uint(slot[7]) << 16u);
+	return uint4(w0, w1, w2, w3);
+}
+
+static inline void SparkTopkHistAdd(threadgroup atomic_uint *histogram, bool active, uint bucket, uint lane)
+{
+	const uint first = simd_broadcast_first(bucket);
+	if ( simd_all(active) && simd_all(bucket == first) )
+	{
+		if ( lane == 0u )
+			atomic_fetch_add_explicit(&histogram[first], 32u, memory_order_relaxed);
+	}
+	else if ( active )
+		atomic_fetch_add_explicit(&histogram[bucket], 1u, memory_order_relaxed);
+}
+
 static inline float2 SparkIndexerGroupSum2(float2 value, threadgroup float2 *scratch, uint lane, uint simd, uint simds)
 {
 	value = simd_sum(value);
@@ -60,12 +83,64 @@ kernel void spark_indexer_store_keys(constant SparkIndexerParams &p [[buffer(0)]
 	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
 	threadgroup float2 scratch[32];
-	threadgroup float normed[SPARK_INDEXER_KERNEL_MAX_DIM];
+	threadgroup float4 normed_v[SPARK_INDEXER_KERNEL_MAX_DIM / 4u]; threadgroup float *normed = (threadgroup float *)normed_v;
 	if ( row >= p.rows || store_positions[row] == SPARK_INDEXER_KERNEL_NONE )
 		return;
 	const uint position = store_positions[row], D = p.head_dimension;
 	device const ushort *x = keys + (ulong)row * p.key_stride;
-	if ( D <= threads )
+	if ( (D & 7u) == 0u && D <= 256u && threads >= 32u && ((ulong)x & 15ul) == 0ul &&
+		(p.has_weight == 0u || ((ulong)norm_weight & 15ul) == 0ul) && (p.has_bias == 0u || ((ulong)norm_bias & 15ul) == 0ul) )
+	{
+		if ( simd == 0u )
+		{
+			const uint base = lane * 8u;
+			const bool active = base < D;
+			float4 vl = float4(0.0f), vh = float4(0.0f);
+			if ( active )
+				SparkUnpack8(*(device const uint4 *)(x + base), vl, vh);
+			if ( p.key_norm != SPARK_INDEXER_NORM_KERNEL_NONE )
+			{
+				const float sum_x = active ? (vl.x + vl.y + vl.z + vl.w + vh.x + vh.y + vh.z + vh.w) : 0.0f;
+				const float sum_xx = active ? (dot(vl, vl) + dot(vh, vh)) : 0.0f;
+				const float2 totals = simd_sum(float2(sum_x, sum_xx));
+				const float count = float(D);
+				const float mean = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? totals.x / count : 0.0f;
+				const float inverse = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? SparkMathLayerNormInverse(totals.x, totals.y, count, p.key_norm_epsilon) :
+					SparkMathRmsScale(totals.y, count, p.key_norm_epsilon);
+				if ( active )
+				{
+					const float4 wl = p.has_weight != 0u ? *(device const float4 *)(norm_weight + base) : float4(1.0f);
+					const float4 wh = p.has_weight != 0u ? *(device const float4 *)(norm_weight + base + 4u) : float4(1.0f);
+					if ( p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER )
+					{
+						const float4 bl = p.has_bias != 0u ? *(device const float4 *)(norm_bias + base) : float4(0.0f);
+						const float4 bh = p.has_bias != 0u ? *(device const float4 *)(norm_bias + base + 4u) : float4(0.0f);
+						vl = float4(SparkMathRoundBf16(SparkMathLayerNormValue(vl.x, mean, inverse, wl.x, bl.x)),
+							SparkMathRoundBf16(SparkMathLayerNormValue(vl.y, mean, inverse, wl.y, bl.y)),
+							SparkMathRoundBf16(SparkMathLayerNormValue(vl.z, mean, inverse, wl.z, bl.z)),
+							SparkMathRoundBf16(SparkMathLayerNormValue(vl.w, mean, inverse, wl.w, bl.w)));
+						vh = float4(SparkMathRoundBf16(SparkMathLayerNormValue(vh.x, mean, inverse, wh.x, bh.x)),
+							SparkMathRoundBf16(SparkMathLayerNormValue(vh.y, mean, inverse, wh.y, bh.y)),
+							SparkMathRoundBf16(SparkMathLayerNormValue(vh.z, mean, inverse, wh.z, bh.z)),
+							SparkMathRoundBf16(SparkMathLayerNormValue(vh.w, mean, inverse, wh.w, bh.w)));
+					}
+					else
+					{
+						vl = float4(SparkMathRoundBf16(vl.x * inverse * wl.x), SparkMathRoundBf16(vl.y * inverse * wl.y),
+							SparkMathRoundBf16(vl.z * inverse * wl.z), SparkMathRoundBf16(vl.w * inverse * wl.w));
+						vh = float4(SparkMathRoundBf16(vh.x * inverse * wh.x), SparkMathRoundBf16(vh.y * inverse * wh.y),
+							SparkMathRoundBf16(vh.z * inverse * wh.z), SparkMathRoundBf16(vh.w * inverse * wh.w));
+					}
+				}
+			}
+			if ( active )
+			{
+				*(threadgroup float4 *)(normed + base) = vl;
+				*(threadgroup float4 *)(normed + base + 4u) = vh;
+			}
+		}
+	}
+	else if ( D <= threads )
 	{
 		const float value = tid < D ? SparkMathBf16ToFloat(x[tid]) : 0.0f;
 		if ( p.key_norm != SPARK_INDEXER_NORM_KERNEL_NONE )
@@ -170,15 +245,23 @@ kernel void spark_indexer_score(constant SparkIndexerParams &p [[buffer(0)]], de
 	} smem;
 	for ( uint h = tid; h < p.heads; h += SPARK_INDEXER_SCORE_THREADS )
 		shared_weight[h] = SparkIndexerWeight(p, head_weight, row, h);
-	if ( p.head_dimension == 128u && p.heads <= 64u )
+	if ( (p.head_dimension == 128u || p.head_dimension == 64u) && p.heads <= 64u )
 	{
-		constexpr auto desc = matmul2d_descriptor(64, int(SPARK_INDEXER_SCORE_TILE), 128, false, true, false);
-		matmul2d<desc, execution_simdgroups<SPARK_INDEXER_SCORE_SIMDS>> operation;
-		tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> q_tensor(query + (ulong)row * p.query_stride,
+		const bool hd128 = p.head_dimension == 128u;
+		constexpr auto desc128 = matmul2d_descriptor(64, int(SPARK_INDEXER_SCORE_TILE), 128, false, true, false);
+		constexpr auto desc64 = matmul2d_descriptor(64, int(SPARK_INDEXER_SCORE_TILE), 64, false, true, false);
+		matmul2d<desc128, execution_simdgroups<SPARK_INDEXER_SCORE_SIMDS>> op128;
+		matmul2d<desc64, execution_simdgroups<SPARK_INDEXER_SCORE_SIMDS>> op64;
+		tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> q128(query + (ulong)row * p.query_stride,
 			dextents<int32_t, 2>(128, int(p.heads)), array<int32_t, 2>{ 1, 128 });
-		tensor<threadgroup bfloat, dextents<int32_t, 2>, tensor_inline> k_tensor((threadgroup bfloat *)smem.fast.tile_keys,
+		tensor<threadgroup bfloat, dextents<int32_t, 2>, tensor_inline> k128((threadgroup bfloat *)smem.fast.tile_keys,
 			dextents<int32_t, 2>(128, int(SPARK_INDEXER_SCORE_TILE)), array<int32_t, 2>{ 1, 128 });
+		tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> q64(query + (ulong)row * p.query_stride,
+			dextents<int32_t, 2>(64, int(p.heads)), array<int32_t, 2>{ 1, 64 });
+		tensor<threadgroup bfloat, dextents<int32_t, 2>, tensor_inline> k64((threadgroup bfloat *)smem.fast.tile_keys,
+			dextents<int32_t, 2>(64, int(SPARK_INDEXER_SCORE_TILE)), array<int32_t, 2>{ 1, 64 });
 		const uint tiles = p.heads / 16u, groups = SPARK_INDEXER_KERNEL_HEAD_GROUPS;
+		const uint load_iters = hd128 ? 2u : 1u, key_shift = hd128 ? 4u : 3u, chunk_mask = hd128 ? 15u : 7u;
 		for ( uint tile_base = 0u; tile_base < SPARK_INDEXER_SCORE_BLOCK_POSITIONS; tile_base += SPARK_INDEXER_SCORE_TILE )
 		{
 			const uint pos_base = first + tile_base;
@@ -190,43 +273,43 @@ kernel void spark_indexer_score(constant SparkIndexerParams &p [[buffer(0)]], de
 					scores[(ulong)row * p.score_stride + pos_base + tid] = -INFINITY;
 				continue;
 			}
-			for ( uint j = 0u; j < 2u; j++ )
+			for ( uint j = 0u; j < load_iters; j++ )
 			{
 				const uint elem = tid + j * SPARK_INDEXER_SCORE_THREADS;
-				const uint k_local = elem >> 4u, chunk = elem & 15u;
+				const uint k_local = elem >> key_shift, chunk = elem & chunk_mask;
 				const uint position = pos_base + k_local;
 				ulong slot_offset = 0ul;
 				const bool ok = position < bound && position < p.score_stride &&
 					SparkIndexerSlot(p, page_table, sequence, position, error, row, slot_offset);
 				if ( chunk == 0u )
 					smem.fast.tile_valid[k_local] = ok ? 1u : 0u;
-				if ( ok )
-				{
-					device const ushort *slot = pool + slot_offset + chunk * 8u;
-					if ( ((ulong)slot & 15ul) == 0ul )
-						smem.fast.tile_keys[elem] = *(device const uint4 *)slot;
-					else
-					{
-						const uint w0 = uint(slot[0]) | (uint(slot[1]) << 16u);
-						const uint w1 = uint(slot[2]) | (uint(slot[3]) << 16u);
-						const uint w2 = uint(slot[4]) | (uint(slot[5]) << 16u);
-						const uint w3 = uint(slot[6]) | (uint(slot[7]) << 16u);
-						smem.fast.tile_keys[elem] = uint4(w0, w1, w2, w3);
-					}
-				}
-				else
-					smem.fast.tile_keys[elem] = uint4(0u);
+				smem.fast.tile_keys[elem] = ok ? SparkIndexerLoadKeyChunk(pool + slot_offset + chunk * 8u) : uint4(0u);
 			}
 			threadgroup_barrier(mem_flags::mem_threadgroup);
-			auto dots = operation.template get_destination_cooperative_tensor<decltype(q_tensor), decltype(k_tensor), float>();
-			operation.run(q_tensor, k_tensor, dots);
-			for ( uint16_t i = 0; i < dots.get_capacity(); ++i )
-				if ( dots.is_valid_element(i) )
-				{
-					const auto idx = dots.get_multidimensional_index(i);
-					if ( idx[1] < int(p.heads) )
-						smem.fast.tile_relu[idx[0]][idx[1]] = fmax(dots[i], 0.0f);
-				}
+			if ( hd128 )
+			{
+				auto dots = op128.template get_destination_cooperative_tensor<decltype(q128), decltype(k128), float>();
+				op128.run(q128, k128, dots);
+				for ( uint16_t i = 0; i < dots.get_capacity(); ++i )
+					if ( dots.is_valid_element(i) )
+					{
+						const auto idx = dots.get_multidimensional_index(i);
+						if ( idx[1] < int(p.heads) )
+							smem.fast.tile_relu[idx[0]][idx[1]] = fmax(dots[i], 0.0f);
+					}
+			}
+			else
+			{
+				auto dots = op64.template get_destination_cooperative_tensor<decltype(q64), decltype(k64), float>();
+				op64.run(q64, k64, dots);
+				for ( uint16_t i = 0; i < dots.get_capacity(); ++i )
+					if ( dots.is_valid_element(i) )
+					{
+						const auto idx = dots.get_multidimensional_index(i);
+						if ( idx[1] < int(p.heads) )
+							smem.fast.tile_relu[idx[0]][idx[1]] = fmax(dots[i], 0.0f);
+					}
+			}
 			threadgroup_barrier(mem_flags::mem_threadgroup);
 			if ( p.weight_scale != 0.0f )
 			{
@@ -300,6 +383,8 @@ kernel void spark_indexer_score(constant SparkIndexerParams &p [[buffer(0)]], de
 	for ( uint i = tid; i < width; i += SPARK_INDEXER_SCORE_THREADS )
 		smem.slow.shared_query[i] = q_row[i];
 	threadgroup_barrier(mem_flags::mem_threadgroup);
+	const bool slow_vec8 = (p.head_dimension & 7u) == 0u && ((ulong)smem.slow.shared_key[simd] & 15ul) == 0ul &&
+		((ulong)smem.slow.shared_query & 15ul) == 0ul;
 	for ( uint offset = simd; offset < SPARK_INDEXER_SCORE_BLOCK_POSITIONS; offset += SPARK_INDEXER_SCORE_SIMDS )
 	{
 		const uint position = first + offset;
@@ -310,17 +395,40 @@ kernel void spark_indexer_score(constant SparkIndexerParams &p [[buffer(0)]], de
 		if ( position < bound && SparkIndexerSlot(p, page_table, sequence, position, error, row, slot_offset) )
 		{
 			device const ushort *slot = pool + slot_offset;
+			threadgroup float *sk = smem.slow.shared_key[simd];
 			simdgroup_barrier(mem_flags::mem_threadgroup);
-			for ( uint d = lane; d < p.head_dimension; d += 32u )
-				smem.slow.shared_key[simd][d] = SparkMathBf16ToFloat(slot[d]);
+			if ( slow_vec8 && ((ulong)slot & 15ul) == 0ul )
+			{
+				for ( uint d = lane * 8u; d < p.head_dimension; d += 256u )
+				{
+					float4 kl, kh;
+					SparkUnpack8(*(device const uint4 *)(slot + d), kl, kh);
+					*(threadgroup float4 *)(sk + d) = kl;
+					*(threadgroup float4 *)(sk + d + 4u) = kh;
+				}
+			}
+			else
+				for ( uint d = lane; d < p.head_dimension; d += 32u )
+					sk[d] = SparkMathBf16ToFloat(slot[d]);
 			simdgroup_barrier(mem_flags::mem_threadgroup);
 			for ( uint h = lane; h < p.heads; h += 32u )
 			{
 				threadgroup const ushort *q = smem.slow.shared_query + h * p.head_dimension;
-				float dot = 0.0f;
-				for ( uint d = 0u; d < p.head_dimension; d++ )
-					dot = fma(SparkMathBf16ToFloat(q[d]), smem.slow.shared_key[simd][d], dot);
-				smem.slow.shared_relu[simd][h] = fmax(dot, 0.0f);
+				float acc = 0.0f;
+				if ( slow_vec8 )
+				{
+					for ( uint d = 0u; d < p.head_dimension; d += 8u )
+					{
+						float4 ql, qh;
+						SparkUnpack8(*(threadgroup const uint4 *)(q + d), ql, qh);
+						acc += dot(ql, *(threadgroup const float4 *)(sk + d)) +
+							dot(qh, *(threadgroup const float4 *)(sk + d + 4u));
+					}
+				}
+				else
+					for ( uint d = 0u; d < p.head_dimension; d++ )
+						acc = fma(SparkMathBf16ToFloat(q[d]), sk[d], acc);
+				smem.slow.shared_relu[simd][h] = fmax(acc, 0.0f);
 			}
 			simdgroup_barrier(mem_flags::mem_threadgroup);
 			if ( p.weight_scale != 0.0f )
@@ -532,11 +640,38 @@ kernel void spark_indexer_topk(constant SparkIndexerParams &p [[buffer(0)]], dev
 			atomic_store_explicit(&histogram[i], 0u, memory_order_relaxed);
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		const uint prefix = state[SPARK_INDEXER_TOPK_PREFIX], mask = state[SPARK_INDEXER_TOPK_MASK];
-		for ( uint i = tid; i < n; i += threads )
+		const uint bmask = SPARK_INDEXER_TOPK_BUCKETS - 1u;
+		if ( ((ulong)row_scores & 15ul) == 0ul )
 		{
-			const uint key = SparkMathTopkKey(row_scores[i]);
-			if ( (key & mask) == prefix )
-				atomic_fetch_add_explicit(&histogram[(key >> shift) & (SPARK_INDEXER_TOPK_BUCKETS - 1u)], 1u, memory_order_relaxed);
+			const uint n4 = n & ~3u;
+			for ( uint base = 0u; base < n4; base += threads * 4u )
+			{
+				const uint idx = base + tid * 4u;
+				const bool valid = idx < n4;
+				const float4 v = valid ? *(device const float4 *)(row_scores + idx) : float4(0.0f);
+				const uint r0 = SparkMathTopkKey(v.x), r1 = SparkMathTopkKey(v.y);
+				const uint r2 = SparkMathTopkKey(v.z), r3 = SparkMathTopkKey(v.w);
+				SparkTopkHistAdd(histogram, valid && (r0 & mask) == prefix, (r0 >> shift) & bmask, lane);
+				SparkTopkHistAdd(histogram, valid && (r1 & mask) == prefix, (r1 >> shift) & bmask, lane);
+				SparkTopkHistAdd(histogram, valid && (r2 & mask) == prefix, (r2 >> shift) & bmask, lane);
+				SparkTopkHistAdd(histogram, valid && (r3 & mask) == prefix, (r3 >> shift) & bmask, lane);
+			}
+			if ( n4 + tid < n )
+			{
+				const uint key = SparkMathTopkKey(row_scores[n4 + tid]);
+				if ( (key & mask) == prefix )
+					atomic_fetch_add_explicit(&histogram[(key >> shift) & bmask], 1u, memory_order_relaxed);
+			}
+		}
+		else
+		{
+			for ( uint base = 0u; base < n; base += threads )
+			{
+				const uint idx = base + tid;
+				const bool valid = idx < n;
+				const uint key = valid ? SparkMathTopkKey(row_scores[idx]) : 0u;
+				SparkTopkHistAdd(histogram, valid && (key & mask) == prefix, (key >> shift) & bmask, lane);
+			}
 		}
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		if ( tid == 0u )

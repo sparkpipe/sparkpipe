@@ -13,9 +13,16 @@ kernel void spark_ngram_hash(constant SparkNgramParams &p [[buffer(0)]], device 
 {
 	if ( row >= p.rows )
 		return;
-	uint lane = 0u;
-	while ( lane + 1u < p.sequences && row_begin[lane + 1u] <= row )
-		lane++;
+	uint lo = 0u, hi = p.sequences;
+	while ( lo + 1u < hi )
+	{
+		const uint mid = (lo + hi) >> 1u;
+		if ( row_begin[mid] <= row )
+			lo = mid;
+		else
+			hi = mid;
+	}
+	const uint lane = lo;
 	const uint begin = row_begin[lane], position = positions[row], into_wave = row - begin;
 	device const int *carried = history + (ulong)state_index[lane] * p.history_stride;
 	long tokens[SPARK_NGRAM_MAX_ORDERS + 1u];
@@ -62,6 +69,49 @@ kernel void spark_ngram_gather_fp8(constant SparkNgramParams &p [[buffer(0)]], d
 	const ulong local = owned ? ulong(id - long(p.first_row)) : 0ul;
 	constexpr bool block_scaled = is_same<S, uchar>::value;
 	const float factor = block_scaled ? 0.0f : float(scale[0]);
+	if ( (p.head_dimension & 7u) == 0u && ((ulong)target & 15ul) == 0ul && ((ulong)(payload + local * p.head_dimension) & 7ul) == 0ul )
+	{
+		device uint4 *dst = (device uint4 *)target;
+		const uint chunks = p.head_dimension >> 3u;
+		if ( !owned )
+		{
+			for ( uint ch = tid; ch < chunks; ch += group_size.x )
+				dst[ch] = uint4(0u);
+			return;
+		}
+		device const uchar4 *src = (device const uchar4 *)(payload + local * p.head_dimension);
+		const ulong scale_base = local * (p.head_dimension / SPARK_MXFP8_GROUP);
+		for ( uint ch = tid; ch < chunks; ch += group_size.x )
+		{
+			const float block = block_scaled ? SparkMathUe8m0ToFloat(uchar(scale[scale_base + ((ch << 3u) / SPARK_MXFP8_GROUP)])) : factor;
+			const uchar4 q0 = src[ch * 2u], q1 = src[ch * 2u + 1u];
+			const float4 lo = float4(SparkMathE4m3ToFloat(q0.x), SparkMathE4m3ToFloat(q0.y), SparkMathE4m3ToFloat(q0.z), SparkMathE4m3ToFloat(q0.w)) * block;
+			const float4 hi = float4(SparkMathE4m3ToFloat(q1.x), SparkMathE4m3ToFloat(q1.y), SparkMathE4m3ToFloat(q1.z), SparkMathE4m3ToFloat(q1.w)) * block;
+			dst[ch] = SparkPack8(lo, hi);
+		}
+		return;
+	}
+	if ( (p.head_dimension & 3u) == 0u && ((ulong)target & 7ul) == 0ul && ((ulong)(payload + local * p.head_dimension) & 3ul) == 0ul )
+	{
+		device uint2 *dst = (device uint2 *)target;
+		const uint chunks = p.head_dimension >> 2u;
+		if ( !owned )
+		{
+			for ( uint ch = tid; ch < chunks; ch += group_size.x )
+				dst[ch] = uint2(0u);
+			return;
+		}
+		device const uchar4 *src = (device const uchar4 *)(payload + local * p.head_dimension);
+		const ulong scale_base = local * (p.head_dimension / SPARK_MXFP8_GROUP);
+		for ( uint ch = tid; ch < chunks; ch += group_size.x )
+		{
+			const float block = block_scaled ? SparkMathUe8m0ToFloat(uchar(scale[scale_base + ((ch << 2u) / SPARK_MXFP8_GROUP)])) : factor;
+			const uchar4 q = src[ch];
+			dst[ch] = SparkPack4(float4(SparkMathE4m3ToFloat(q.x), SparkMathE4m3ToFloat(q.y),
+				SparkMathE4m3ToFloat(q.z), SparkMathE4m3ToFloat(q.w)) * block);
+		}
+		return;
+	}
 	for ( uint c = tid; c < p.head_dimension; c += group_size.x )
 	{
 		const float block = block_scaled ? SparkMathUe8m0ToFloat(uchar(scale[local * (p.head_dimension / SPARK_MXFP8_GROUP) + c / SPARK_MXFP8_GROUP])) : factor;

@@ -182,6 +182,7 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_ATTENTION_DECODE_GQA4,
 	SPARK_OPS_ATTENTION_DECODE_GQA6,
 	SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
+	SPARK_OPS_ATTENTION_DECODE_GQA4_WIDE, SPARK_OPS_ATTENTION_DECODE_GQA4_LATENT, SPARK_OPS_ATTENTION_DECODE_GATHER_GQA4_LATENT,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -367,6 +368,8 @@ SparkStatus SparkOpsStreamKeyGate(SparkDeviceOps *ops, SparkDeviceQueue *queue, 
 	SparkTensor key_weight, const SparkGateParams *params);
 SparkStatus SparkOpsKvCompress(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor kv, SparkTensor score, SparkTensor state, const SparkOpsSequences *sequences,
 	SparkTensor positions, SparkTensor pooled, const SparkCompressParams *params);
+SparkStatus SparkOpsKvCompressSave(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor kv, SparkTensor score, SparkTensor state, const SparkOpsSequences *sequences,
+	SparkTensor positions, const SparkTensor *row_map, const SparkCompressParams *params);
 SparkStatus SparkOpsCompressedPositions(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor positions, SparkTensor store, SparkTensor rope, SparkTensor last,
 	const SparkCompressParams *params);
 SparkStatus SparkOpsAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, const SparkOpsPaged *extra, SparkTensor query,
@@ -377,8 +380,8 @@ SparkStatus SparkOpsNgramHashMapped(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	const SparkNgramParams *params);
 SparkStatus SparkOpsNgramGatherE8m0(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor ids, SparkTensor payload, SparkTensor scale, SparkTensor embed,
 	const SparkNgramParams *params);
-SparkStatus SparkOpsNgramHistoryMapped(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor token_ids, SparkTensor token_map, const SparkOpsSequences *sequences,
-	SparkTensor history, const SparkNgramParams *params);
+SparkStatus SparkOpsNgramHistoryMapped(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor token_ids, const SparkTensor *row_map, SparkTensor token_map,
+	const SparkOpsSequences *sequences, SparkTensor history, const SparkNgramParams *params);
 SparkStatus SparkOpsIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor keys, const SparkTensor *gates, const SparkTensor *norm_weight,
 	const SparkTensor *norm_bias, SparkTensor sequence_of_row, SparkTensor rope_positions, SparkTensor store_positions, SparkTensor page_table,
 	SparkTensor pool, const SparkIndexerParams *params);

@@ -419,13 +419,13 @@ SparkStatus SparkDeviceLatentAttentionBind(SparkDeviceStage *stage, const SparkS
 	if ( shape->query_lora != 0u )
 	{
 		DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,LatentName(name,sizeof(name),shape,"q_a"),shape->query_lora,hidden,&bound->query_down));
-		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,"q_norm"),shape->norm_bf16 != 0u ? "bf16" : "f32",(uint64_t)shape->query_lora * (shape->norm_bf16 != 0u ? 2u : 4u),&bound->query_norm));
+		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,shape->norm_a_name != 0u ? "q_a_norm" : "q_norm"),shape->norm_bf16 != 0u ? "bf16" : "f32",(uint64_t)shape->query_lora * (shape->norm_bf16 != 0u ? 2u : 4u),&bound->query_norm));
 		DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,LatentName(name,sizeof(name),shape,"q_b"),(uint64_t)heads * qhead,query_input,&bound->query));
 	}
 	else
 		DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,LatentName(name,sizeof(name),shape,"q"),(uint64_t)heads * qhead,hidden,&bound->query));
 	DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,LatentName(name,sizeof(name),shape,"kv_a"),slot,hidden,&bound->kv));
-	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,"kv_norm"),shape->norm_bf16 != 0u ? "bf16" : "f32",(uint64_t)shape->latent * (shape->norm_bf16 != 0u ? 2u : 4u),&bound->kv_norm));
+	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,shape->norm_a_name != 0u ? "kv_a_norm" : "kv_norm"),shape->norm_bf16 != 0u ? "bf16" : "f32",(uint64_t)shape->latent * (shape->norm_bf16 != 0u ? 2u : 4u),&bound->kv_norm));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,"uk"),"bf16",(uint64_t)heads * shape->latent * shape->nope * 2u,&bound->key_up));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,"uv"),"bf16",(uint64_t)heads * shape->value_dimension * shape->latent * 2u,&bound->value_up));
 	if ( shape->head_gate != 0u ) DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,LatentName(name,sizeof(name),shape,"gate"),gate_rows,hidden,&bound->gate));

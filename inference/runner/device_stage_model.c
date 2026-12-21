@@ -119,7 +119,7 @@ SparkStatus SparkDeviceStageEntry(SparkDeviceStage *stage, const char *name, con
 SparkStatus SparkDeviceStageGeometry(SparkDeviceStage *stage, SparkStageRunnerModelGeometry *geometry)
 {
 	const SparkDeviceStageShape *shape = stage->shape;
-	const uint32_t slice = shape->vocab / stage->tp_degree;
+	const uint32_t slice = SparkCeilDivU32(shape->vocab,stage->tp_degree);
 	const uint64_t table_bytes = (uint64_t)slice * shape->hidden * 2u;
 	uint32_t embed_rows = 0u, head_rows = 0u;
 	SparkStatus status;
@@ -143,7 +143,7 @@ SparkStatus SparkDeviceStageGeometry(SparkDeviceStage *stage, SparkStageRunnerMo
 	if ( shape->embed_alias_count != 0u && (shape->embed_alias_first >= shape->vocab || shape->embed_alias_count > shape->vocab - shape->embed_alias_first ||
 		shape->embed_alias_row >= shape->vocab || shape->embed_alias_row - shape->embed_alias_first < shape->embed_alias_count) )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"the embedding alias must name tokens and a row of the vocabulary, the row outside the aliased tokens"));
-	if ( shape->vocab % stage->tp_degree != 0u || embed_rows != slice || head_rows != slice || geometry->embed_bytes != table_bytes ||
+	if ( slice == 0u || embed_rows != slice || head_rows != slice || geometry->embed_bytes != table_bytes ||
 		geometry->head_bytes != table_bytes || geometry->head_norm_bytes != (shape->prenormed_head != 0u ? 0u : (uint64_t)shape->hidden * 4u) )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"the pack's embedding, head or head norm has the wrong shape"));
 	geometry->embed_rows = embed_rows; geometry->head_rows = head_rows;

@@ -11,21 +11,21 @@ kernel void spark_rmsnorm_residual(constant SparkNormParams &p [[buffer(0)]], de
 	device ushort *y = output + (ulong)row * p.output_stride;
 	const ulong mask = (ulong)x | (ulong)y | (p.has_addend != 0u ? (ulong)a : 0ul) | (p.weightless == 0u ? (ulong)weight : 0ul);
 	const uint vec = (mask & 15ul) == 0ul ? p.dimension / 8u : 0u, tail = vec * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
+	float4 cl[4], ch[4];
 	float total = 0.0f;
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			SparkUnpack8(((device const uint4 *)x)[tid], cl, ch);
+			SparkUnpack8(((device const uint4 *)x)[v], cl[j], ch[j]);
 			if ( p.has_addend != 0u )
 			{
 				float4 al, ah;
-				SparkUnpack8(((device const uint4 *)a)[tid], al, ah);
-				cl = SparkResidualSum4(cl, al);
-				ch = SparkResidualSum4(ch, ah);
+				SparkUnpack8(((device const uint4 *)a)[v], al, ah);
+				cl[j] = SparkResidualSum4(cl[j], al);
+				ch[j] = SparkResidualSum4(ch[j], ah);
 			}
-			total = dot(cl, cl) + dot(ch, ch);
+			total += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
 		}
 	}
 	else
@@ -53,20 +53,20 @@ kernel void spark_rmsnorm_residual(constant SparkNormParams &p [[buffer(0)]], de
 	}
 	total = SparkGroupSum(total, scratch, lane, simd, simds);
 	const float scale = SparkMathRmsScale(total, float(p.dimension), p.epsilon);
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
 			if ( p.has_addend != 0u && p.write_sum != 0u )
-				((device uint4 *)x)[tid] = SparkPack8(cl, ch);
-			float4 ol = cl * scale, oh = ch * scale;
+				((device uint4 *)x)[v] = SparkPack8(cl[j], ch[j]);
+			float4 ol = cl[j] * scale, oh = ch[j] * scale;
 			if ( p.weightless == 0u )
 			{
-				const float4 wl = ((device const float4 *)weight)[2u * tid], wh = ((device const float4 *)weight)[2u * tid + 1u];
+				const float4 wl = ((device const float4 *)weight)[2u * v], wh = ((device const float4 *)weight)[2u * v + 1u];
 				ol = p.round_first != 0u ? SparkNormGainRounded4(ol, wl) : ol * wl;
 				oh = p.round_first != 0u ? SparkNormGainRounded4(oh, wh) : oh * wh;
 			}
-			((device uint4 *)y)[tid] = SparkPack8(ol, oh);
+			((device uint4 *)y)[v] = SparkPack8(ol, oh);
 		}
 	}
 	else
@@ -116,14 +116,14 @@ kernel void spark_rmsnorm_bf16(constant SparkNormParams &p [[buffer(0)]], device
 	device const ushort *x = input + (ulong)row * p.input_stride;
 	device ushort *y = output + (ulong)row * p.output_stride;
 	const uint vec = (((ulong)x | (ulong)weight | (ulong)y) & 15ul) == 0ul ? p.dimension / 8u : 0u, tail = vec * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
+	float4 cl[4], ch[4];
 	float total = 0.0f;
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			SparkUnpack8(((device const uint4 *)x)[tid], cl, ch);
-			total = dot(cl, cl) + dot(ch, ch);
+			SparkUnpack8(((device const uint4 *)x)[v], cl[j], ch[j]);
+			total += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
 		}
 	}
 	else
@@ -142,13 +142,13 @@ kernel void spark_rmsnorm_bf16(constant SparkNormParams &p [[buffer(0)]], device
 	}
 	total = SparkGroupSum(total, scratch, lane, simd, simds);
 	const float scale = SparkMathRmsScale(total, float(p.dimension), p.epsilon);
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
 			float4 wl, wh;
-			SparkUnpack8(((device const uint4 *)weight)[tid], wl, wh);
-			((device uint4 *)y)[tid] = SparkPack8(SparkNormGainRounded4(cl * scale, wl), SparkNormGainRounded4(ch * scale, wh));
+			SparkUnpack8(((device const uint4 *)weight)[v], wl, wh);
+			((device uint4 *)y)[v] = SparkPack8(SparkNormGainRounded4(cl[j] * scale, wl), SparkNormGainRounded4(ch[j] * scale, wh));
 		}
 	}
 	else
@@ -199,6 +199,31 @@ kernel void spark_rmsnorm_gate(constant SparkGatedNormParams &p [[buffer(0)]], d
 	device const ushort *x = input + (ulong)row * p.input_stride + head * p.head_dimension;
 	device const ushort *g = gate + (ulong)row * p.gate_stride + p.gate_offset + head * p.head_dimension;
 	device ushort *y = output + (ulong)row * p.output_stride + head * p.head_dimension;
+	if ( p.head_dimension <= 256u && (p.head_dimension & 7u) == 0u && threads >= 32u && (((ulong)x | (ulong)g | (ulong)weight | (ulong)y) & 15ul) == 0ul )
+	{
+		const uint chunks = p.head_dimension >> 3u;
+		if ( simd == 0u )
+		{
+			float4 cl = 0.0f, ch = 0.0f;
+			if ( lane < chunks )
+				SparkUnpack8(((device const uint4 *)x)[lane], cl, ch);
+			const float scale = SparkMathRmsScale(simd_sum(dot(cl, cl) + dot(ch, ch)), float(p.head_dimension), p.epsilon);
+			if ( lane < chunks )
+			{
+				float4 gl, gh, wl, wh;
+				SparkUnpack8(((device const uint4 *)g)[lane], gl, gh);
+				if ( p.weight_f32 != 0u )
+				{
+					wl = ((device const float4 *)weight)[2u * lane];
+					wh = ((device const float4 *)weight)[2u * lane + 1u];
+				}
+				else
+					SparkUnpack8(((device const uint4 *)weight)[lane], wl, wh);
+				((device uint4 *)y)[lane] = SparkPack8(SparkGate4(cl, gl, wl, scale, p), SparkGate4(ch, gh, wh, scale, p));
+			}
+		}
+		return;
+	}
 	const uint vec = p.head_dimension >= 256u && (((ulong)x | (ulong)g | (ulong)weight | (ulong)y) & 15ul) == 0ul ? p.head_dimension / 8u : 0u, tail = vec * 8u;
 	float4 cl = 0.0f, ch = 0.0f;
 	float cached = 0.0f, total = 0.0f;
@@ -314,79 +339,165 @@ kernel void spark_head_rmsnorm_rope(constant SparkHeadRopeParams &p [[buffer(0)]
 	const uint head = group.x, row = group.y, half_rope = p.rope_dimension / 2u;
 	device const ushort *x = input + (ulong)row * p.input_stride + p.input_offset + head * p.input_head_stride;
 	device ushort *y = output + (ulong)row * p.output_stride + head * (p.output_head_stride != 0u ? p.output_head_stride : p.head_dimension);
-	const ulong mask_x = (ulong)x | (p.has_weight != 0u ? (ulong)weight : 0ul);
-	const uint vec_x = p.head_dimension >= 256u && (mask_x & 15ul) == 0ul ? p.head_dimension / 8u : 0u, tail_x = vec_x * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
-	float tail_v = 0.0f;
-	if ( vec_x != 0u )
+	if ( p.plain != 0u && p.has_weight == 0u && p.multiply == 0.0f )
 	{
-		if ( tid < vec_x )
-			SparkUnpack8(((device const uint4 *)x)[tid], cl, ch);
-		if ( tail_x + tid < p.head_dimension )
-			tail_v = SparkMathBf16ToFloat(x[tail_x + tid]);
+		const float position = float(positions[row]);
+		const bool pack_in = p.interleaved != 0u && ((ulong)x & 3ul) == 0ul;
+		const bool pack_out = p.interleaved != 0u && ((ulong)y & 3ul) == 0ul;
+		for ( uint i = tid; i < half_rope; i += threads )
+		{
+			const uint lo = p.interleaved != 0u ? 2u * i : i;
+			const uint hi = p.interleaved != 0u ? 2u * i + 1u : i + half_rope;
+			float a, b;
+			if ( pack_in )
+			{
+				const float2 ab = float2(as_type<bfloat2>(*(device const uint *)(x + lo)));
+				a = ab.x;
+				b = ab.y;
+			}
+			else
+			{
+				a = SparkMathBf16ToFloat(x[lo]);
+				b = SparkMathBf16ToFloat(x[hi]);
+			}
+			const float angle = position * p.inverse_frequency[i];
+			const float cosine = SparkMathRopeCos(angle, p.scale), sine = SparkMathRopeSin(angle, p.scale);
+			const float c = p.rope_rounding == SPARK_ROPE_ROUNDING_BF16_TRIG ? SparkMathRoundBf16(cosine) : cosine;
+			const float s = p.rope_rounding == SPARK_ROPE_ROUNDING_BF16_TRIG ? SparkMathRoundBf16(sine) : sine;
+			const float out_lo = p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS ? SparkMathRopeRoundedTerm(a, -b, c, s) : SparkMathRopeLow(a, b, c, s);
+			const float out_hi = p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS ? SparkMathRopeRoundedTerm(b, a, c, s) : SparkMathRopeHigh(a, b, c, s);
+			if ( pack_out )
+				*(device uint *)(y + lo) = SparkPack2(out_lo, out_hi);
+			else
+			{
+				y[lo] = SparkMathFloatToBf16(out_lo);
+				y[hi] = SparkMathFloatToBf16(out_hi);
+			}
+		}
+		if ( y != x )
+			for ( uint i = p.rope_dimension + tid; i < p.head_dimension; i += threads )
+				y[i] = x[i];
+		return;
 	}
-	else if ( tid < p.head_dimension )
-		tail_v = SparkMathBf16ToFloat(x[tid]);
-	float scale = 1.0f;
-	if ( p.plain == 0u )
+	const ulong mask_x = (ulong)x | (p.has_weight != 0u ? (ulong)weight : 0ul);
+	if ( p.head_dimension <= 256u && (p.head_dimension & 7u) == 0u && threads >= 32u && (mask_x & 15ul) == 0ul )
 	{
-		float total = 0.0f;
+		const uint chunks = p.head_dimension >> 3u;
+		if ( simd == 0u )
+		{
+			float4 cl = 0.0f, ch = 0.0f;
+			if ( lane < chunks )
+				SparkUnpack8(((device const uint4 *)x)[lane], cl, ch);
+			float scale = 1.0f;
+			if ( p.plain == 0u )
+			{
+				const float total = simd_sum(dot(cl, cl) + dot(ch, ch));
+				scale = SparkMathRmsScale(total, float(p.head_dimension), p.epsilon);
+			}
+			if ( lane < chunks )
+			{
+				float4 ol = cl * scale, oh = ch * scale;
+				if ( p.has_weight != 0u )
+				{
+					const float4 wl = ((device const float4 *)weight)[2u * lane], wh = ((device const float4 *)weight)[2u * lane + 1u];
+					ol = p.round_first != 0u ? SparkNormGainRounded4(ol, wl) : ol * wl;
+					oh = p.round_first != 0u ? SparkNormGainRounded4(oh, wh) : oh * wh;
+				}
+				ol = SparkRoundBf16x4(ol);
+				oh = SparkRoundBf16x4(oh);
+				if ( p.multiply != 0.0f )
+				{
+					ol = SparkRoundBf16x4(ol * p.multiply);
+					oh = SparkRoundBf16x4(oh * p.multiply);
+				}
+				const uint base = lane * 8u;
+				normed[base] = ol.x;
+				normed[base + 1u] = ol.y;
+				normed[base + 2u] = ol.z;
+				normed[base + 3u] = ol.w;
+				normed[base + 4u] = oh.x;
+				normed[base + 5u] = oh.y;
+				normed[base + 6u] = oh.z;
+				normed[base + 7u] = oh.w;
+			}
+		}
+	}
+	else
+	{
+		const uint vec_x = p.head_dimension >= 256u && (mask_x & 15ul) == 0ul ? p.head_dimension / 8u : 0u, tail_x = vec_x * 8u;
+		float4 cl = 0.0f, ch = 0.0f;
+		float tail_v = 0.0f;
 		if ( vec_x != 0u )
 		{
 			if ( tid < vec_x )
-				total = dot(cl, cl) + dot(ch, ch);
+				SparkUnpack8(((device const uint4 *)x)[tid], cl, ch);
 			if ( tail_x + tid < p.head_dimension )
-				total += tail_v * tail_v;
+				tail_v = SparkMathBf16ToFloat(x[tail_x + tid]);
 		}
 		else if ( tid < p.head_dimension )
-			total = tail_v * tail_v;
-		total = SparkGroupSum(total, scratch, lane, simd, simds);
-		scale = SparkMathRmsScale(total, float(p.head_dimension), p.epsilon);
-	}
-	if ( vec_x != 0u )
-	{
-		if ( tid < vec_x )
+			tail_v = SparkMathBf16ToFloat(x[tid]);
+		float scale = 1.0f;
+		if ( p.plain == 0u )
 		{
-			float4 ol = cl * scale, oh = ch * scale;
-			if ( p.has_weight != 0u )
+			float total = 0.0f;
+			if ( vec_x != 0u )
 			{
-				const float4 wl = ((device const float4 *)weight)[2u * tid], wh = ((device const float4 *)weight)[2u * tid + 1u];
-				ol = p.round_first != 0u ? SparkNormGainRounded4(ol, wl) : ol * wl;
-				oh = p.round_first != 0u ? SparkNormGainRounded4(oh, wh) : oh * wh;
+				if ( tid < vec_x )
+					total = dot(cl, cl) + dot(ch, ch);
+				if ( tail_x + tid < p.head_dimension )
+					total += tail_v * tail_v;
 			}
-			ol = SparkRoundBf16x4(ol);
-			oh = SparkRoundBf16x4(oh);
-			if ( p.multiply != 0.0f )
-			{
-				ol = SparkRoundBf16x4(ol * p.multiply);
-				oh = SparkRoundBf16x4(oh * p.multiply);
-			}
-			const uint base = tid * 8u;
-			normed[base] = ol.x;
-			normed[base + 1u] = ol.y;
-			normed[base + 2u] = ol.z;
-			normed[base + 3u] = ol.w;
-			normed[base + 4u] = oh.x;
-			normed[base + 5u] = oh.y;
-			normed[base + 6u] = oh.z;
-			normed[base + 7u] = oh.w;
+			else if ( tid < p.head_dimension )
+				total = tail_v * tail_v;
+			total = SparkGroupSum(total, scratch, lane, simd, simds);
+			scale = SparkMathRmsScale(total, float(p.head_dimension), p.epsilon);
 		}
-		if ( tail_x + tid < p.head_dimension )
+		if ( vec_x != 0u )
 		{
-			const uint i = tail_x + tid;
+			if ( tid < vec_x )
+			{
+				float4 ol = cl * scale, oh = ch * scale;
+				if ( p.has_weight != 0u )
+				{
+					const float4 wl = ((device const float4 *)weight)[2u * tid], wh = ((device const float4 *)weight)[2u * tid + 1u];
+					ol = p.round_first != 0u ? SparkNormGainRounded4(ol, wl) : ol * wl;
+					oh = p.round_first != 0u ? SparkNormGainRounded4(oh, wh) : oh * wh;
+				}
+				ol = SparkRoundBf16x4(ol);
+				oh = SparkRoundBf16x4(oh);
+				if ( p.multiply != 0.0f )
+				{
+					ol = SparkRoundBf16x4(ol * p.multiply);
+					oh = SparkRoundBf16x4(oh * p.multiply);
+				}
+				const uint base = tid * 8u;
+				normed[base] = ol.x;
+				normed[base + 1u] = ol.y;
+				normed[base + 2u] = ol.z;
+				normed[base + 3u] = ol.w;
+				normed[base + 4u] = oh.x;
+				normed[base + 5u] = oh.y;
+				normed[base + 6u] = oh.z;
+				normed[base + 7u] = oh.w;
+			}
+			if ( tail_x + tid < p.head_dimension )
+			{
+				const uint i = tail_x + tid;
+				const float scaled = tail_v * scale;
+				const float value = SparkMathRoundBf16(p.has_weight == 0u ? scaled : p.round_first != 0u ? SparkMathNormGainRounded(scaled, weight[i]) : scaled * weight[i]);
+				normed[i] = p.multiply != 0.0f ? SparkMathRoundBf16(value * p.multiply) : value;
+			}
+		}
+		else if ( tid < p.head_dimension )
+		{
 			const float scaled = tail_v * scale;
-			const float value = SparkMathRoundBf16(p.has_weight == 0u ? scaled : p.round_first != 0u ? SparkMathNormGainRounded(scaled, weight[i]) : scaled * weight[i]);
-			normed[i] = p.multiply != 0.0f ? SparkMathRoundBf16(value * p.multiply) : value;
+			const float value = SparkMathRoundBf16(p.has_weight == 0u ? scaled : p.round_first != 0u ? SparkMathNormGainRounded(scaled, weight[tid]) : scaled * weight[tid]);
+			normed[tid] = p.multiply != 0.0f ? SparkMathRoundBf16(value * p.multiply) : value;
 		}
-	}
-	else if ( tid < p.head_dimension )
-	{
-		const float scaled = tail_v * scale;
-		const float value = SparkMathRoundBf16(p.has_weight == 0u ? scaled : p.round_first != 0u ? SparkMathNormGainRounded(scaled, weight[tid]) : scaled * weight[tid]);
-		normed[tid] = p.multiply != 0.0f ? SparkMathRoundBf16(value * p.multiply) : value;
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	const float position = float(positions[row]);
+	const bool pack_out = p.interleaved != 0u && ((ulong)y & 3ul) == 0ul;
 	for ( uint i = tid; i < half_rope; i += threads )
 	{
 		const uint lo = p.interleaved != 0u ? 2u * i : i;
@@ -396,15 +507,14 @@ kernel void spark_head_rmsnorm_rope(constant SparkHeadRopeParams &p [[buffer(0)]
 		const float cosine = SparkMathRopeCos(angle, p.scale), sine = SparkMathRopeSin(angle, p.scale);
 		const float c = p.rope_rounding == SPARK_ROPE_ROUNDING_BF16_TRIG ? SparkMathRoundBf16(cosine) : cosine;
 		const float s = p.rope_rounding == SPARK_ROPE_ROUNDING_BF16_TRIG ? SparkMathRoundBf16(sine) : sine;
-		if ( p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS )
-		{
-			y[lo] = SparkMathFloatToBf16(SparkMathRopeRoundedTerm(a, -b, c, s));
-			y[hi] = SparkMathFloatToBf16(SparkMathRopeRoundedTerm(b, a, c, s));
-		}
+		const float out_lo = p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS ? SparkMathRopeRoundedTerm(a, -b, c, s) : SparkMathRopeLow(a, b, c, s);
+		const float out_hi = p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS ? SparkMathRopeRoundedTerm(b, a, c, s) : SparkMathRopeHigh(a, b, c, s);
+		if ( pack_out )
+			*(device uint *)(y + lo) = SparkPack2(out_lo, out_hi);
 		else
 		{
-			y[lo] = SparkMathFloatToBf16(SparkMathRopeLow(a, b, c, s));
-			y[hi] = SparkMathFloatToBf16(SparkMathRopeHigh(a, b, c, s));
+			y[lo] = SparkMathFloatToBf16(out_lo);
+			y[hi] = SparkMathFloatToBf16(out_hi);
 		}
 	}
 	for ( uint i = p.rope_dimension + tid; i < p.head_dimension; i += threads )
@@ -442,58 +552,68 @@ kernel void spark_rmsnorm_branches(constant SparkBranchNormParams &p [[buffer(0)
 	device const ushort *a = first + (ulong)row * p.branch_stride;
 	device const ushort *b = second + (ulong)row * p.branch_stride;
 	const ulong mask = (ulong)h | (ulong)a | (ulong)output_weight | (p.branches == 2u ? (ulong)b | (ulong)first_weight | (ulong)second_weight : 0ul);
-	if ( (mask & 15ul) == 0ul && (p.dimension & 7u) == 0u )
+	const uint vec = p.dimension / 8u;
+	if ( (mask & 15ul) == 0ul && (p.dimension & 7u) == 0u && vec <= 4u * threads )
 	{
-		const uint vec = p.dimension / 8u;
-		float4 al = 0.0f, ah = 0.0f;
-		if ( tid < vec )
-			SparkUnpack8(((device const uint4 *)a)[tid], al, ah);
-		const float scale_a = SparkMathRmsScale(SparkGroupSum(tid < vec ? dot(al, al) + dot(ah, ah) : 0.0f, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
+		float4 al[4], ah[4];
+		float sum_a = 0.0f;
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
+		{
+			SparkUnpack8(((device const uint4 *)a)[v], al[j], ah[j]);
+			sum_a += dot(al[j], al[j]) + dot(ah[j], ah[j]);
+		}
+		const float scale_a = SparkMathRmsScale(SparkGroupSum(sum_a, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
 		const float gain = p.has_scalar != 0u ? scalar[0] : 1.0f;
 		if ( p.branches == 2u )
 		{
-			float4 bl = 0.0f, bh = 0.0f;
-			if ( tid < vec )
-				SparkUnpack8(((device const uint4 *)b)[tid], bl, bh);
-			const float scale_b = SparkMathRmsScale(SparkGroupSum(tid < vec ? dot(bl, bl) + dot(bh, bh) : 0.0f, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
-			float4 cl = 0.0f, ch = 0.0f;
-			if ( tid < vec )
+			float4 bl[4], bh[4];
+			float sum_b = 0.0f;
+			for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 			{
-				const float4 w1l = ((device const float4 *)first_weight)[2u * tid], w1h = ((device const float4 *)first_weight)[2u * tid + 1u];
-				const float4 w2l = ((device const float4 *)second_weight)[2u * tid], w2h = ((device const float4 *)second_weight)[2u * tid + 1u];
-				cl = SparkRoundBf16x4(SparkRoundBf16x4(al * scale_a * w1l) + SparkRoundBf16x4(bl * scale_b * w2l));
-				ch = SparkRoundBf16x4(SparkRoundBf16x4(ah * scale_a * w1h) + SparkRoundBf16x4(bh * scale_b * w2h));
+				SparkUnpack8(((device const uint4 *)b)[v], bl[j], bh[j]);
+				sum_b += dot(bl[j], bl[j]) + dot(bh[j], bh[j]);
 			}
-			const float scale = SparkMathRmsScale(SparkGroupSum(tid < vec ? dot(cl, cl) + dot(ch, ch) : 0.0f, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
-			if ( tid < vec )
+			const float scale_b = SparkMathRmsScale(SparkGroupSum(sum_b, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
+			float4 cl[4], ch[4];
+			float sum_c = 0.0f;
+			for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
+			{
+				const float4 w1l = ((device const float4 *)first_weight)[2u * v], w1h = ((device const float4 *)first_weight)[2u * v + 1u];
+				const float4 w2l = ((device const float4 *)second_weight)[2u * v], w2h = ((device const float4 *)second_weight)[2u * v + 1u];
+				cl[j] = SparkRoundBf16x4(SparkRoundBf16x4(al[j] * scale_a * w1l) + SparkRoundBf16x4(bl[j] * scale_b * w2l));
+				ch[j] = SparkRoundBf16x4(SparkRoundBf16x4(ah[j] * scale_a * w1h) + SparkRoundBf16x4(bh[j] * scale_b * w2h));
+				sum_c += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
+			}
+			const float scale = SparkMathRmsScale(SparkGroupSum(sum_c, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
+			for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 			{
 				float4 hl, hh;
-				SparkUnpack8(((device const uint4 *)h)[tid], hl, hh);
-				const float4 wol = ((device const float4 *)output_weight)[2u * tid], woh = ((device const float4 *)output_weight)[2u * tid + 1u];
-				float4 ol = SparkRoundBf16x4(hl + SparkRoundBf16x4(cl * scale * wol));
-				float4 oh = SparkRoundBf16x4(hh + SparkRoundBf16x4(ch * scale * woh));
+				SparkUnpack8(((device const uint4 *)h)[v], hl, hh);
+				const float4 wol = ((device const float4 *)output_weight)[2u * v], woh = ((device const float4 *)output_weight)[2u * v + 1u];
+				float4 ol = SparkRoundBf16x4(hl + SparkRoundBf16x4(cl[j] * scale * wol));
+				float4 oh = SparkRoundBf16x4(hh + SparkRoundBf16x4(ch[j] * scale * woh));
 				if ( p.has_scalar != 0u )
 				{
 					ol *= gain;
 					oh *= gain;
 				}
-				((device uint4 *)h)[tid] = SparkPack8(ol, oh);
+				((device uint4 *)h)[v] = SparkPack8(ol, oh);
 			}
 			return;
 		}
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
 			float4 hl, hh;
-			SparkUnpack8(((device const uint4 *)h)[tid], hl, hh);
-			const float4 wol = ((device const float4 *)output_weight)[2u * tid], woh = ((device const float4 *)output_weight)[2u * tid + 1u];
-			float4 ol = SparkRoundBf16x4(hl + SparkRoundBf16x4(al * scale_a * wol));
-			float4 oh = SparkRoundBf16x4(hh + SparkRoundBf16x4(ah * scale_a * woh));
+			SparkUnpack8(((device const uint4 *)h)[v], hl, hh);
+			const float4 wol = ((device const float4 *)output_weight)[2u * v], woh = ((device const float4 *)output_weight)[2u * v + 1u];
+			float4 ol = SparkRoundBf16x4(hl + SparkRoundBf16x4(al[j] * scale_a * wol));
+			float4 oh = SparkRoundBf16x4(hh + SparkRoundBf16x4(ah[j] * scale_a * woh));
 			if ( p.has_scalar != 0u )
 			{
 				ol *= gain;
 				oh *= gain;
 			}
-			((device uint4 *)h)[tid] = SparkPack8(ol, oh);
+			((device uint4 *)h)[v] = SparkPack8(ol, oh);
 		}
 		return;
 	}
@@ -536,14 +656,14 @@ kernel void spark_rmsnorm_scaled(constant SparkBranchNormParams &p [[buffer(0)]]
 	device const ushort *x = input + (ulong)row * p.branch_stride;
 	device ushort *y = output + (ulong)row * p.hidden_stride;
 	const uint vec = (((ulong)x | (ulong)scale | (ulong)y) & 15ul) == 0ul ? p.dimension / 8u : 0u, tail = vec * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
+	float4 cl[4], ch[4];
 	float total = 0.0f;
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			SparkUnpack8(((device const uint4 *)x)[tid], cl, ch);
-			total = dot(cl, cl) + dot(ch, ch);
+			SparkUnpack8(((device const uint4 *)x)[v], cl[j], ch[j]);
+			total += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
 		}
 	}
 	else
@@ -561,14 +681,14 @@ kernel void spark_rmsnorm_scaled(constant SparkBranchNormParams &p [[buffer(0)]]
 		total += value * value;
 	}
 	const float inverse = SparkMathRmsScale(SparkGroupSum(total, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			const float4 sl = ((device const float4 *)scale)[2u * tid], sh = ((device const float4 *)scale)[2u * tid + 1u];
-			const float4 ol = SparkRoundBf16x4(SparkRoundBf16x4(cl * inverse) * sl) * p.output_scale;
-			const float4 oh = SparkRoundBf16x4(SparkRoundBf16x4(ch * inverse) * sh) * p.output_scale;
-			((device uint4 *)y)[tid] = SparkPack8(ol, oh);
+			const float4 sl = ((device const float4 *)scale)[2u * v], sh = ((device const float4 *)scale)[2u * v + 1u];
+			const float4 ol = SparkRoundBf16x4(SparkRoundBf16x4(cl[j] * inverse) * sl) * p.output_scale;
+			const float4 oh = SparkRoundBf16x4(SparkRoundBf16x4(ch[j] * inverse) * sh) * p.output_scale;
+			((device uint4 *)y)[v] = SparkPack8(ol, oh);
 		}
 	}
 	else
@@ -605,14 +725,14 @@ kernel void spark_attnres_score(constant SparkAttnResParams &p [[buffer(0)]], de
 	const uint row = group.x, source = group.y, threads = group_size.x;
 	device const ushort *values = SparkAttnResSource(p, bank, partial, source, row);
 	const uint vec = (((ulong)values | (ulong)weight) & 15ul) == 0ul ? p.dimension / 8u : 0u, tail = vec * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
+	float4 cl[4], ch[4];
 	float square = 0.0f, acc = 0.0f;
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			SparkUnpack8(((device const uint4 *)values)[tid], cl, ch);
-			square = dot(cl, cl) + dot(ch, ch);
+			SparkUnpack8(((device const uint4 *)values)[v], cl[j], ch[j]);
+			square += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
 		}
 	}
 	else
@@ -631,13 +751,13 @@ kernel void spark_attnres_score(constant SparkAttnResParams &p [[buffer(0)]], de
 	}
 	square = SparkGroupSum(square, scratch, lane, simd, simds);
 	const float inverse = SparkMathRmsScale(square, float(p.dimension), p.epsilon);
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
 			float4 wl, wh;
-			SparkUnpack8(((device const uint4 *)weight)[tid], wl, wh);
-			acc = dot(cl * inverse, wl) + dot(ch * inverse, wh);
+			SparkUnpack8(((device const uint4 *)weight)[v], wl, wh);
+			acc += dot(cl[j] * inverse, wl) + dot(ch[j] * inverse, wh);
 		}
 	}
 	else
@@ -662,42 +782,7 @@ kernel void spark_attnres_mix(constant SparkAttnResParams &p [[buffer(0)]], devi
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
 	threadgroup float weights[SPARK_ATTNRES_MAX_SOURCES];
-	const uint row = group.y;
-	if ( (((ulong)bank | (ulong)partial | (ulong)output) & 15ul) == 0ul && (p.dimension & 7u) == 0u && group_size.x == 256u )
-	{
-		if ( tid >= 32u )
-			return;
-		if ( tid == 0u )
-		{
-			device const float *score = scores + (ulong)row * p.score_stride;
-			float running_max = -INFINITY, running_sum = 0.0f;
-			for ( uint source = 0u; source < p.sources; source++ )
-				running_max = max(running_max, score[source]);
-			for ( uint source = 0u; source < p.sources; source++ )
-			{
-				weights[source] = SPARK_MATH_EXP_FAST(score[source] - running_max);
-				running_sum += weights[source];
-			}
-			for ( uint source = 0u; source < p.sources; source++ )
-				weights[source] /= running_sum;
-		}
-		simdgroup_barrier(mem_flags::mem_threadgroup);
-		const uint v = group.x * 32u + tid;
-		if ( v * 8u >= p.dimension )
-			return;
-		float4 tl = 0.0f, th = 0.0f;
-		for ( uint source = 0u; source < p.sources; source++ )
-		{
-			float4 sl, sh;
-			SparkUnpack8(((device const uint4 *)SparkAttnResSource(p, bank, partial, source, row))[v], sl, sh);
-			const float w = weights[source];
-			tl = fma(w, sl, tl);
-			th = fma(w, sh, th);
-		}
-		((device uint4 *)(output + (ulong)row * p.dimension))[v] = SparkPack8(tl, th);
-		return;
-	}
-	const uint index = group.x * group_size.x + tid;
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u;
 	if ( tid == 0u )
 	{
 		device const float *score = scores + (ulong)row * p.score_stride;
@@ -715,8 +800,26 @@ kernel void spark_attnres_mix(constant SparkAttnResParams &p [[buffer(0)]], devi
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( index >= p.dimension )
 		return;
-	float total = 0.0f;
-	for ( uint source = 0u; source < p.sources; source++ )
-		total = fma(weights[source], SparkMathBf16ToFloat(SparkAttnResSource(p, bank, partial, source, row)[index]), total);
-	output[(ulong)row * p.dimension + index] = SparkMathFloatToBf16(total);
+	if ( index + 8u <= p.dimension && (p.dimension & 7u) == 0u && (((ulong)bank | (ulong)partial | (ulong)output) & 15ul) == 0ul )
+	{
+		const uint v = index >> 3u;
+		float4 tl = 0.0f, th = 0.0f;
+		for ( uint source = 0u; source < p.sources; source++ )
+		{
+			float4 sl, sh;
+			SparkUnpack8(((device const uint4 *)SparkAttnResSource(p, bank, partial, source, row))[v], sl, sh);
+			const float w = weights[source];
+			tl = fma(w, sl, tl);
+			th = fma(w, sh, th);
+		}
+		((device uint4 *)(output + (ulong)row * p.dimension))[v] = SparkPack8(tl, th);
+		return;
+	}
+	for ( uint k = 0u; k < 8u && index + k < p.dimension; k++ )
+	{
+		float total = 0.0f;
+		for ( uint source = 0u; source < p.sources; source++ )
+			total = fma(weights[source], SparkMathBf16ToFloat(SparkAttnResSource(p, bank, partial, source, row)[index + k]), total);
+		output[(ulong)row * p.dimension + index + k] = SparkMathFloatToBf16(total);
+	}
 }

@@ -1788,11 +1788,13 @@ CEILING = 381715
 # Adaptive concurrent prefill chunking under active decode (#2871, +55 inference lines).
 # Concurrent verify across prefill continuations, multi-prefill decode fairness,
 # O(1) state-only KV restore, and active-bound KDA state keep-limit scaling (#2871; +33 inference lines).
-CEILING = 235657
-INFERENCE_CEILING = 161396
-SKL2_CEILING = 32828
+# RAIS v1.2 Apple Metal 4.0 port (sklc_metal.c + 56/56 model device stages across TP=1,2,4,8) +
+# zero-copy unified-memory /30 chord + dynamic ibverbs RDMA device_collective_tb5 & tb5_allreduce_bench.
+CEILING = 241905
+INFERENCE_CEILING = 166445
+SKL2_CEILING = 34095
 SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 41639
+TOOLS_CEILING = 41837
 
 
 ROOT = Path(__file__).resolve().parent.parent

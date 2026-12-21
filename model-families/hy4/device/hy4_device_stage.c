@@ -110,7 +110,7 @@ static SparkStatus HyDeviceConfigure(void *raw, const SparkStageRunnerModelOpen 
 	HyDeviceState *state = (HyDeviceState *)raw;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", kHidden }, { "layers", HD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", kVocab / state->tp_degree },
+		{ "hidden", kHidden }, { "layers", HD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) },
 		{ "experts", kExperts }, { "local_experts", HyDeviceLocalExperts(state) }, { "top_k", kTopK }
 	};
 	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn_rows) != SPARK_STATUS_OK ||
@@ -280,6 +280,6 @@ static const SparkDeviceStageSpec hy_device_spec = { sizeof(HyDeviceState), 1u, 
 	HyDeviceScratchSlices, HyDeviceAfterReserve, HyDeviceBindWeights, 0, 0 };
 static SparkStatus HyDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
 { return SparkDeviceStageModelBindDevice(&hy_device_spec, model, weights, geometry); }
-static const uint32_t hy_tp_degrees[4] = { 1u, 2u, 4u, 8u };
+static const uint32_t hy_tp_degrees[4] = { 1u, 2u, 4u, 8u  };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkHy4DeviceStageModelAt, Hy, hy4, "sparkpipe_hy4_device", "hy4-preview",
 	&hy_device_spec, hy_tp_degrees, SparkDeviceStageClose, HyDeviceStep, HyDeviceKeepRows, HyDeviceBindDevice)

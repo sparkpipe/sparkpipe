@@ -109,6 +109,82 @@ static inline float SparkE2m1Fma8(uint word, float4 x0, float4 x1, float acc)
 	return fma(kSparkE2m1[word >> 28u], x1.w, acc);
 }
 
+template <uint R>
+static inline void SparkSimdSumRows(thread const float (&acc)[R], thread float (&out)[R])
+{
+	if constexpr ( R == 1u )
+		out[0] = simd_sum(acc[0]);
+	else if constexpr ( R == 2u )
+	{
+		const float2 t = simd_sum(float2(acc[0], acc[1]));
+		out[0] = t.x;
+		out[1] = t.y;
+	}
+	else if constexpr ( R == 4u )
+	{
+		const float4 t = simd_sum(float4(acc[0], acc[1], acc[2], acc[3]));
+		out[0] = t.x;
+		out[1] = t.y;
+		out[2] = t.z;
+		out[3] = t.w;
+	}
+	else if constexpr ( R == 8u )
+	{
+		const float4 t0 = simd_sum(float4(acc[0], acc[1], acc[2], acc[3]));
+		const float4 t1 = simd_sum(float4(acc[4], acc[5], acc[6], acc[7]));
+		out[0] = t0.x;
+		out[1] = t0.y;
+		out[2] = t0.z;
+		out[3] = t0.w;
+		out[4] = t1.x;
+		out[5] = t1.y;
+		out[6] = t1.z;
+		out[7] = t1.w;
+	}
+	else
+		for ( uint r = 0u; r < R; r++ )
+			out[r] = simd_sum(acc[r]);
+}
+
+template <uint R, uint O>
+static inline void SparkSimdSumCoop(thread const float (&acc)[O][R], threadgroup float *partial, uint simd, uint lane)
+{
+	if constexpr ( R == 1u && O == 4u )
+	{
+		const float4 t = simd_sum(float4(acc[0][0], acc[1][0], acc[2][0], acc[3][0]));
+		if ( lane == 0u )
+		{
+			partial[simd * 4u + 0u] = t.x;
+			partial[simd * 4u + 1u] = t.y;
+			partial[simd * 4u + 2u] = t.z;
+			partial[simd * 4u + 3u] = t.w;
+		}
+		return;
+	}
+	if constexpr ( R == 2u && O == 2u )
+	{
+		const float4 t = simd_sum(float4(acc[0][0], acc[0][1], acc[1][0], acc[1][1]));
+		if ( lane == 0u )
+		{
+			partial[simd * 4u + 0u] = t.x;
+			partial[simd * 4u + 1u] = t.y;
+			partial[simd * 4u + 2u] = t.z;
+			partial[simd * 4u + 3u] = t.w;
+		}
+		return;
+	}
+#pragma clang loop unroll(full)
+	for ( uint i = 0u; i < O; i++ )
+	{
+		float totals[R];
+		SparkSimdSumRows<R>(acc[i], totals);
+		if ( lane == 0u )
+#pragma clang loop unroll(full)
+			for ( uint r = 0u; r < R; r++ )
+				partial[(simd * O + i) * R + r] = totals[r];
+	}
+}
+
 template <uint R, bool F32>
 static inline void SparkGemvSimdRow(constant SparkGemvParams &p, device const ushort *x, device const ushort *w, device void *out, uint out_row, uint lane)
 {
@@ -117,12 +193,14 @@ static inline void SparkGemvSimdRow(constant SparkGemvParams &p, device const us
 		return;
 	device const ushort *row = w + (ulong)out_row * K;
 	float acc[R];
+#pragma clang loop unroll(full)
 	for ( uint r = 0u; r < R; r++ )
 		acc[r] = 0.0f;
 	for ( uint k = lane * 8u; k < K; k += 256u )
 	{
 		float4 wl, wh;
 		SparkUnpack8(*(device const uint4 *)(row + k), wl, wh);
+#pragma clang loop unroll(full)
 		for ( uint r = 0u; r < R; r++ )
 		{
 			float4 xl, xh;
@@ -130,18 +208,18 @@ static inline void SparkGemvSimdRow(constant SparkGemvParams &p, device const us
 			acc[r] += dot(wl, xl) + dot(wh, xh);
 		}
 	}
-	for ( uint r = 0u; r < R; r++ )
-	{
-		const float total = simd_sum(acc[r]);
-		if ( lane == 0u )
+	float totals[R];
+	SparkSimdSumRows<R>(acc, totals);
+	if ( lane == 0u )
+#pragma clang loop unroll(full)
+		for ( uint r = 0u; r < R; r++ )
 		{
 			const ulong at = (ulong)r * p.output_stride + out_row;
 			if ( F32 )
-				((device float *)out)[at] = total;
+				((device float *)out)[at] = totals[r];
 			else
-				((device ushort *)out)[at] = SparkMathFloatToBf16(total);
+				((device ushort *)out)[at] = SparkMathFloatToBf16(totals[r]);
 		}
-	}
 }
 
 template <uint R, uint O, bool F32>
@@ -170,13 +248,7 @@ static inline void SparkGemvCoopRows(constant SparkGemvParams &p, device const u
 				acc[i][r] += dot(wl, xl[r]) + dot(wh, xh[r]);
 		}
 	}
-	for ( uint i = 0u; i < O; i++ )
-		for ( uint r = 0u; r < R; r++ )
-		{
-			const float total = simd_sum(acc[i][r]);
-			if ( lane == 0u )
-				partial[(simd * O + i) * R + r] = total;
-		}
+	SparkSimdSumCoop<R, O>(acc, partial, simd, lane);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( simd != 0u || lane >= O * R )
 		return;
@@ -210,6 +282,12 @@ kernel void spark_gemv(constant SparkGemvParams &p [[buffer(0)]], device const u
 		SparkGemvCoopRows<R, O, F32>(p, x, w, out, group * O, lane, simd, partial);
 		return;
 	}
+	if constexpr ( O > 1u )
+	{
+		threadgroup float partial[SPARK_GEMV_SIMDS * O * R];
+		SparkGemvCoopRows<R, O, F32>(p, x, w, out, group * O, lane, simd, partial);
+		return;
+	}
 	constexpr uint SIMDS_PER_ROW = SPARK_GEMV_SIMDS / O;
 	constexpr uint STEP = SIMDS_PER_ROW * 256u;
 	threadgroup float partial[SPARK_GEMV_SIMDS * R];
@@ -233,12 +311,12 @@ kernel void spark_gemv(constant SparkGemvParams &p [[buffer(0)]], device const u
 				acc[r] += dot(wl, xl) + dot(wh, xh);
 			}
 		}
-		for ( uint r = 0u; r < R; r++ )
-		{
-			const float total = simd_sum(acc[r]);
-			if ( lane == 0u )
-				partial[simd * R + r] = total;
-		}
+		float totals[R];
+		SparkSimdSumRows<R>(acc, totals);
+		if ( lane == 0u )
+#pragma clang loop unroll(full)
+			for ( uint r = 0u; r < R; r++ )
+				partial[simd * R + r] = totals[r];
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( sub_simd != 0u || lane >= R || out_row >= N )
@@ -279,53 +357,55 @@ static inline void SparkFp8SimdRow(constant SparkGemvParams &p, device const ush
 			acc[r] = fma(block, (dot(w0, x0) + dot(w1, x1)) + (dot(w2, x2) + dot(w3, x3)), acc[r]);
 		}
 	}
-	for ( uint r = 0u; r < R; r++ )
-	{
-		const float total = simd_sum(acc[r]);
-		if ( lane == 0u )
-			out[(ulong)r * p.output_stride + out_row] = SparkMathFloatToBf16(total);
-	}
+	float totals[R];
+	SparkSimdSumRows<R>(acc, totals);
+	if ( lane == 0u )
+#pragma clang loop unroll(full)
+		for ( uint r = 0u; r < R; r++ )
+			out[(ulong)r * p.output_stride + out_row] = SparkMathFloatToBf16(totals[r]);
 }
 
-template <uint O, bool MX>
-static inline void SparkFp8CoopR1(constant SparkGemvParams &p, device const ushort *x, device const uchar *w, device const uchar *scale,
+template <uint R, uint O, bool MX>
+static inline void SparkFp8Coop(constant SparkGemvParams &p, device const ushort *x, device const uchar *w, device const uchar *scale,
 	device ushort *out, uint first, uint lane, uint simd, threadgroup float *partial)
 {
 	const uint K = p.input_dimension, N = p.output_dimension;
-	float acc[O];
+	float acc[O][R];
 	ulong rows[O];
 	for ( uint i = 0u; i < O; i++ )
 	{
 		rows[i] = min(first + i, N - 1u);
-		acc[i] = 0.0f;
+		for ( uint r = 0u; r < R; r++ )
+			acc[i][r] = 0.0f;
 	}
 	for ( uint k = (simd * 32u + lane) * SPARK_FP8_CHUNK; k < K; k += SPARK_GEMV_SIMDS * 32u * SPARK_FP8_CHUNK )
 	{
-		float4 x0, x1, x2, x3;
-		SparkUnpack8(*(device const uint4 *)(x + k), x0, x1);
-		SparkUnpack8(*(device const uint4 *)(x + k + 8u), x2, x3);
+		float4 x0[R], x1[R], x2[R], x3[R];
+		for ( uint r = 0u; r < R; r++ )
+		{
+			device const ushort *xr = x + (ulong)r * p.input_stride + k;
+			SparkUnpack8(*(device const uint4 *)xr, x0[r], x1[r]);
+			SparkUnpack8(*(device const uint4 *)(xr + 8u), x2[r], x3[r]);
+		}
 		for ( uint i = 0u; i < O; i++ )
 		{
 			const float block = SparkFp8Block<MX>(p, scale, rows[i], k);
 			const uint4 bits = *(device const uint4 *)(w + rows[i] * K + k);
 			const float4 w0 = SparkFp8Word(bits.x), w1 = SparkFp8Word(bits.y), w2 = SparkFp8Word(bits.z), w3 = SparkFp8Word(bits.w);
-			acc[i] = fma(block, (dot(w0, x0) + dot(w1, x1)) + (dot(w2, x2) + dot(w3, x3)), acc[i]);
+			for ( uint r = 0u; r < R; r++ )
+				acc[i][r] = fma(block, (dot(w0, x0[r]) + dot(w1, x1[r])) + (dot(w2, x2[r]) + dot(w3, x3[r])), acc[i][r]);
 		}
 	}
-	for ( uint i = 0u; i < O; i++ )
-	{
-		const float total = simd_sum(acc[i]);
-		if ( lane == 0u )
-			partial[simd * O + i] = total;
-	}
+	SparkSimdSumCoop<R, O>(acc, partial, simd, lane);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	if ( simd != 0u || lane >= O )
+	if ( simd != 0u || lane >= O * R )
 		return;
-	float total = partial[lane];
+	const uint i = lane / R, r = lane % R;
+	float total = partial[i * R + r];
 	for ( uint s = 1u; s < SPARK_GEMV_SIMDS; s++ )
-		total += partial[s * O + lane];
-	if ( first + lane < N )
-		out[first + lane] = SparkMathFloatToBf16(total);
+		total += partial[(s * O + i) * R + r];
+	if ( first + i < N )
+		out[(ulong)r * p.output_stride + first + i] = SparkMathFloatToBf16(total);
 }
 
 template <uint R, uint O, bool MX>
@@ -333,20 +413,15 @@ kernel void spark_gemv_fp8(constant SparkGemvParams &p [[buffer(0)]], device con
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], uint group [[threadgroup_position_in_grid]],
 	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]])
 {
-	if constexpr ( R == 1u && O == SPARK_GEMV_SIMDS )
+	if constexpr ( O == SPARK_GEMV_SIMDS )
 	{
 		if ( p.input_dimension <= 2048u )
 		{
-			SparkFp8SimdRow<1u, MX>(p, x, w, scale, out, group * O + simd, lane);
+			SparkFp8SimdRow<R, MX>(p, x, w, scale, out, group * O + simd, lane);
 			return;
 		}
-		threadgroup float partial[SPARK_GEMV_SIMDS * O];
-		SparkFp8CoopR1<O, MX>(p, x, w, scale, out, group * O, lane, simd, partial);
-		return;
-	}
-	if constexpr ( O == SPARK_GEMV_SIMDS )
-	{
-		SparkFp8SimdRow<R, MX>(p, x, w, scale, out, group * O + simd, lane);
+		threadgroup float partial[SPARK_GEMV_SIMDS * O * R];
+		SparkFp8Coop<R, O, MX>(p, x, w, scale, out, group * O, lane, simd, partial);
 		return;
 	}
 	if constexpr ( R > 2u && O > 1u )
@@ -384,13 +459,7 @@ kernel void spark_gemv_fp8(constant SparkGemvParams &p [[buffer(0)]], device con
 					acc[i][r] = fma(block[i], (dot(w0[i], x0) + dot(w1[i], x1)) + (dot(w2[i], x2) + dot(w3[i], x3)), acc[i][r]);
 			}
 		}
-		for ( uint i = 0u; i < O; i++ )
-			for ( uint r = 0u; r < R; r++ )
-			{
-				const float total = simd_sum(acc[i][r]);
-				if ( lane == 0u )
-					partial[(simd * O + i) * R + r] = total;
-			}
+		SparkSimdSumCoop<R, O>(acc, partial, simd, lane);
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		if ( simd != 0u || lane >= O * R )
 			return;
@@ -427,12 +496,12 @@ kernel void spark_gemv_fp8(constant SparkGemvParams &p [[buffer(0)]], device con
 				acc[r] = fma(block, (dot(w0, x0) + dot(w1, x1)) + (dot(w2, x2) + dot(w3, x3)), acc[r]);
 			}
 		}
-		for ( uint r = 0u; r < R; r++ )
-		{
-			const float total = simd_sum(acc[r]);
-			if ( lane == 0u )
-				partial[simd * R + r] = total;
-		}
+		float totals[R];
+		SparkSimdSumRows<R>(acc, totals);
+		if ( lane == 0u )
+#pragma clang loop unroll(full)
+			for ( uint r = 0u; r < R; r++ )
+				partial[simd * R + r] = totals[r];
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( sub_simd != 0u || lane >= R || out_row >= N )
@@ -467,7 +536,7 @@ kernel void spark_gemv_fp8_routed(constant SparkGemvParams &p [[buffer(0)]], dev
 		return;
 	}
 	threadgroup float partial[SPARK_GEMV_SIMDS * SPARK_GEMV_OUTPUTS];
-	SparkFp8CoopR1<SPARK_GEMV_OUTPUTS, MX>(p, xr, wr, sr, yr, first, lane, simd, partial);
+	SparkFp8Coop<1u, SPARK_GEMV_OUTPUTS, MX>(p, xr, wr, sr, yr, first, lane, simd, partial);
 }
 
 template [[host_name("spark_gemv_fp8_routed")]] kernel void spark_gemv_fp8_routed<false>(constant SparkGemvParams &p [[buffer(0)]],
@@ -508,39 +577,88 @@ kernel void spark_gemv_mxfp4_routed(constant SparkGemvParams &p [[buffer(0)]], d
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], device const uint *experts [[buffer(5)]],
 	uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]])
 {
-	const uint K = p.input_dimension, N = p.output_dimension, route = group.y, out_row = group.x * SPARK_GEMV_OUTPUTS + simd;
-	if ( out_row >= N )
-		return;
+	const uint K = p.input_dimension, N = p.output_dimension, route = group.y, first = group.x * SPARK_GEMV_OUTPUTS;
 	if ( experts[route] == SPARK_ROUTE_SKIP )
 	{
-		if ( lane == 0u )
-			out[(ulong)route * p.output_stride + out_row] = 0u;
+		if ( simd == 0u && lane < SPARK_GEMV_OUTPUTS && first + lane < N )
+			out[(ulong)route * p.output_stride + first + lane] = 0u;
 		return;
 	}
-	const ulong neuron = (ulong)experts[route] * N + out_row;
 	device const ushort *row = x + (ulong)(route / p.route_divisor) * p.input_stride;
-	device const uchar *weights = w + neuron * (K / 2u);
-	device const uchar *scales = scale + neuron * (K / SPARK_MXFP4_GROUP);
-	float acc = 0.0f;
-	for ( uint k = lane * SPARK_MXFP4_GROUP; k < K; k += 32u * SPARK_MXFP4_GROUP )
+	const ulong expert_base = (ulong)experts[route] * N;
+	if ( K < 2048u )
 	{
-		const uint4 bits = *(device const uint4 *)(weights + k / 2u);
-		const float sc = SparkMathUe8m0ToFloat(scales[k / SPARK_MXFP4_GROUP]);
-		device const ushort *xr = row + k;
-		float4 x0, x1;
-		SparkUnpack8(*(device const uint4 *)xr, x0, x1);
-		float sum0 = SparkE2m1Dot8(bits.x, x0, x1);
-		SparkUnpack8(*(device const uint4 *)(xr + 8u), x0, x1);
-		sum0 += SparkE2m1Dot8(bits.y, x0, x1);
-		SparkUnpack8(*(device const uint4 *)(xr + 16u), x0, x1);
-		float sum1 = SparkE2m1Dot8(bits.z, x0, x1);
-		SparkUnpack8(*(device const uint4 *)(xr + 24u), x0, x1);
-		sum1 += SparkE2m1Dot8(bits.w, x0, x1);
-		acc = fma(sc, sum0 + sum1, acc);
+		const uint out_row = first + simd;
+		if ( out_row >= N )
+			return;
+		const ulong neuron = expert_base + out_row;
+		device const uchar *weights = w + neuron * (K / 2u);
+		device const uchar *scales = scale + neuron * (K / SPARK_MXFP4_GROUP);
+		float acc = 0.0f;
+		for ( uint k = lane * SPARK_MXFP4_GROUP; k < K; k += 32u * SPARK_MXFP4_GROUP )
+		{
+			const uint4 bits = *(device const uint4 *)(weights + k / 2u);
+			const float sc = SparkMathUe8m0ToFloat(scales[k / SPARK_MXFP4_GROUP]);
+			device const ushort *xr = row + k;
+			float4 x0, x1;
+			SparkUnpack8(*(device const uint4 *)xr, x0, x1);
+			float sum0 = SparkE2m1Fma8(bits.x, x0, x1, 0.0f);
+			SparkUnpack8(*(device const uint4 *)(xr + 8u), x0, x1);
+			sum0 = SparkE2m1Fma8(bits.y, x0, x1, sum0);
+			SparkUnpack8(*(device const uint4 *)(xr + 16u), x0, x1);
+			float sum1 = SparkE2m1Fma8(bits.z, x0, x1, 0.0f);
+			SparkUnpack8(*(device const uint4 *)(xr + 24u), x0, x1);
+			sum1 = SparkE2m1Fma8(bits.w, x0, x1, sum1);
+			acc = fma(sc, sum0 + sum1, acc);
+		}
+		const float total = simd_sum(acc);
+		if ( lane == 0u )
+			out[(ulong)route * p.output_stride + out_row] = SparkMathFloatToBf16(total);
+		return;
 	}
-	const float total = simd_sum(acc);
+	threadgroup float partial[SPARK_GEMV_SIMDS * SPARK_GEMV_OUTPUTS];
+	device const uchar *wrows[SPARK_GEMV_OUTPUTS], *srows[SPARK_GEMV_OUTPUTS];
+	float acc[SPARK_GEMV_OUTPUTS];
+	for ( uint i = 0u; i < SPARK_GEMV_OUTPUTS; i++ )
+	{
+		const ulong neuron = expert_base + min(first + i, N - 1u);
+		wrows[i] = w + neuron * (K / 2u);
+		srows[i] = scale + neuron * (K / SPARK_MXFP4_GROUP);
+		acc[i] = 0.0f;
+	}
+	for ( uint k = (simd * 32u + lane) * SPARK_MXFP4_GROUP; k < K; k += SPARK_GEMV_SIMDS * 32u * SPARK_MXFP4_GROUP )
+	{
+		device const ushort *xr = row + k;
+		float4 x00, x01, x10, x11, x20, x21, x30, x31;
+		SparkUnpack8(*(device const uint4 *)xr, x00, x01);
+		SparkUnpack8(*(device const uint4 *)(xr + 8u), x10, x11);
+		SparkUnpack8(*(device const uint4 *)(xr + 16u), x20, x21);
+		SparkUnpack8(*(device const uint4 *)(xr + 24u), x30, x31);
+		for ( uint i = 0u; i < SPARK_GEMV_OUTPUTS; i++ )
+		{
+			const uint4 bits = *(device const uint4 *)(wrows[i] + k / 2u);
+			const float sc = SparkMathUe8m0ToFloat(srows[i][k / SPARK_MXFP4_GROUP]);
+			const float sum0 = SparkE2m1Fma8(bits.y, x10, x11, SparkE2m1Fma8(bits.x, x00, x01, 0.0f));
+			const float sum1 = SparkE2m1Fma8(bits.w, x30, x31, SparkE2m1Fma8(bits.z, x20, x21, 0.0f));
+			acc[i] = fma(sc, sum0 + sum1, acc[i]);
+		}
+	}
+	const float4 t4 = simd_sum(float4(acc[0], acc[1], acc[2], acc[3]));
 	if ( lane == 0u )
-		out[(ulong)route * p.output_stride + out_row] = SparkMathFloatToBf16(total);
+	{
+		partial[simd * 4u + 0u] = t4.x;
+		partial[simd * 4u + 1u] = t4.y;
+		partial[simd * 4u + 2u] = t4.z;
+		partial[simd * 4u + 3u] = t4.w;
+	}
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	if ( simd != 0u || lane >= SPARK_GEMV_OUTPUTS )
+		return;
+	float total = partial[lane];
+	for ( uint s = 1u; s < SPARK_GEMV_SIMDS; s++ )
+		total += partial[s * SPARK_GEMV_OUTPUTS + lane];
+	if ( first + lane < N )
+		out[(ulong)route * p.output_stride + first + lane] = SparkMathFloatToBf16(total);
 }
 
 template <bool F32>

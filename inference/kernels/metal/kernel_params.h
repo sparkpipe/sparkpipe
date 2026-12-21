@@ -436,7 +436,7 @@ typedef struct SparkCompressParams
 	uint32_t ratio;
 	uint32_t state_stride;
 	uint32_t commit;
-	uint32_t pad[2];
+	uint32_t mapped, pad;
 } SparkCompressParams;
 
 typedef struct SparkGateParams

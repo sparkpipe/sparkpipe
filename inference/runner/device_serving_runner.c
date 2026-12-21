@@ -14,7 +14,8 @@ typedef struct DeviceServing
 {
 	SparkDeviceStageRunner *device;
 	const SparkStageRunnerModelInterface *model;
-	uint32_t max_rows, head_rows;
+	SparkDeviceCollective collective;
+	uint32_t max_rows, head_rows, has_collective;
 	SparkDeviceBuffer scratch;
 	uint32_t *lane_slots, *row_of, *tokens, *positions, *slots, *heads, *head_of, *output_tokens;
 	float *output_scores;
@@ -39,27 +40,63 @@ static SparkStatus ServingScratch(DeviceServing *serving)
 	return(SPARK_STATUS_OK);
 }
 
+static SparkStatus ServingOpenCollective(DeviceServing *serving, uint32_t tp_degree, uint32_t tp_rank)
+{
+	const char *hosts_env = getenv("SPARK_TB5_HOSTS"), *port_env = getenv("SPARK_TB5_BASE_PORT");
+	const char *ptrs[SPARK_DEVICE_COLLECTIVE_MAX_RANKS];
+	char copy[1024];
+	uint32_t count = 0u;
+	unsigned port = 19700u;
+	if ( tp_degree <= 1u || hosts_env == 0 || hosts_env[0] == '\0' ) return(SPARK_STATUS_OK);
+	if ( strlen(hosts_env) >= sizeof(copy) ) return(ServingRefuse(SPARK_STATUS_INVALID_ARGUMENT,"SPARK_TB5_HOSTS exceeds 1023 bytes"));
+	memcpy(copy,hosts_env,strlen(hosts_env) + 1u);
+	for ( char *p = copy; *p != '\0' && count < SPARK_DEVICE_COLLECTIVE_MAX_RANKS; )
+	{
+		char *comma = strchr(p,',');
+		if ( comma != 0 ) *comma = '\0';
+		ptrs[count++] = p;
+		if ( comma == 0 ) break;
+		p = comma + 1;
+	}
+	if ( count != tp_degree ) return(ServingRefuse(SPARK_STATUS_INVALID_ARGUMENT,"SPARK_TB5_HOSTS must name one host per TP rank"));
+	if ( port_env != 0 && port_env[0] != '\0' ) port = (unsigned)strtoul(port_env,0,10);
+	if ( port == 0u || port > 65500u ) return(ServingRefuse(SPARK_STATUS_INVALID_ARGUMENT,"SPARK_TB5_BASE_PORT out of range"));
+	const SparkStatus status = SparkDeviceCollectiveTb5Create(&serving->collective,tp_degree,tp_rank,ptrs,(uint16_t)port);
+	if ( status == SPARK_STATUS_OK ) serving->has_collective = 1u;
+	return(status);
+}
+
 SparkStatus SparkStageRunnerInitialize(SparkStageRunner *runner, const SparkStageRunnerConfiguration *c, const SparkStageRunnerModelInterface *model)
 {
 	DeviceServing *serving;
 	SparkStatus status;
+	const uint32_t tp_degree = c != 0 && c->tp_degree > 1u ? c->tp_degree : 1u;
+	const uint32_t tp_rank = tp_degree > 1u ? c->tp_rank : 0u;
 	if ( runner == 0 || c == 0 || model == 0 || c->abi_version != SPARK_STAGE_RUNNER_ABI_VERSION || c->rank_pack_path == 0 ||
 		c->max_input_row_count == 0u || c->resident_sequence_capacity == 0u || c->kv_pages_per_sequence == 0u )
 		return(ServingRefuse(SPARK_STATUS_INVALID_ARGUMENT,"a device stage serves one pack with rows, resident sequences and KV pages"));
-	if ( c->tp_degree > 1u || c->stage_count > 1u )
-		return(ServingRefuse(SPARK_STATUS_UNSUPPORTED,"a device stage serves the whole model on one device"));
+	if ( c->stage_count > 1u || tp_degree > SPARK_DEVICE_COLLECTIVE_MAX_RANKS || tp_rank >= tp_degree )
+		return(ServingRefuse(SPARK_STATUS_UNSUPPORTED,"a device stage serves one pipeline stage within the collective rank limit"));
 	if ( (serving = (DeviceServing *)calloc(1u,sizeof(*serving))) == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	status = ServingOpenCollective(serving,tp_degree,tp_rank);
 	const SparkDeviceStageRunnerConfig config = { .pack_path = c->rank_pack_path, .model = model, .max_rows = c->max_input_row_count,
 		.sequences = c->resident_sequence_capacity, .max_context = c->kv_pages_per_sequence * SPARK_DEVICE_RUNNER_PAGE_SLOTS,
 		.head_rows = c->head_row_capacity != 0u ? c->head_row_capacity : c->max_input_row_count,
 		.state_budget_bytes = c->state_budget_bytes, .linear_weight_codec = c->linear_weight_codec,
-		.output_vocabulary = c->output_vocabulary, .external_kv = 1u };
+		.output_vocabulary = c->output_vocabulary, .external_kv = 1u, .tp_degree = tp_degree, .tp_rank = tp_rank,
+		.collective = serving->has_collective != 0u ? &serving->collective : 0 };
 	serving->model = model; serving->max_rows = config.max_rows; serving->head_rows = config.head_rows;
-	status = SparkDeviceStageRunnerOpen(&serving->device,&config);
+	if ( status == SPARK_STATUS_OK ) status = SparkDeviceStageRunnerOpen(&serving->device,&config);
 	if ( status == SPARK_STATUS_OK ) status = ServingScratch(serving);
-	if ( status != SPARK_STATUS_OK ) { if ( serving->device != 0 ) SparkDeviceStageRunnerClose(serving->device); free(serving); return(status); }
+	if ( status != SPARK_STATUS_OK )
+	{
+		if ( serving->device != 0 ) SparkDeviceStageRunnerClose(serving->device);
+		if ( serving->has_collective != 0u ) SparkDeviceCollectiveTb5Destroy(&serving->collective);
+		free(serving); return(status);
+	}
 	*runner = (SparkStageRunner){ .abi_version = SPARK_STAGE_RUNNER_ABI_VERSION, .descriptor_bytes = SPARK_STAGE_RUNNER_BYTES,
-		.flags = SparkStageRunnerImplementationFlags(), .stage_count = 1u, .tp_degree = 1u, .owns_embedding = 1u, .owns_final_head = 1u, .private_state = serving };
+		.flags = SparkStageRunnerImplementationFlags(), .stage_count = 1u, .tp_degree = tp_degree, .tp_rank = tp_rank,
+		.owns_embedding = 1u, .owns_final_head = 1u, .private_state = serving };
 	return(SPARK_STATUS_OK);
 }
 
@@ -237,6 +274,7 @@ void SparkStageRunnerDestroy(SparkStageRunner *runner)
 	if ( serving->scratch.handle != 0u ) (void)SparkDeviceFree(&serving->scratch);
 	free(serving->rules);
 	if ( serving->device != 0 ) SparkDeviceStageRunnerClose(serving->device);
+	if ( serving->has_collective != 0u ) SparkDeviceCollectiveTb5Destroy(&serving->collective);
 	free(serving);
 	runner->private_state = 0;
 }

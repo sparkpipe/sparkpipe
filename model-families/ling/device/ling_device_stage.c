@@ -12,7 +12,7 @@ typedef struct LingDeviceVariant {
 	const char *tag, *name;
 	uint32_t tp_degree, projection, hidden, layers, vocab, period, phase, dense_layers, kda_heads, kda_dim, kda_rank, conv;
 	float kda_lower_bound;
-	uint32_t attention, mla_heads, nope, rope, value_dim, latent;
+	uint32_t attention, mla_heads, nope, rope, value_dim, latent, q_lora;
 	float rope_theta;
 	uint32_t gqa_heads, gqa_kv_heads, gqa_head_dim, experts, local_experts, top_k, groups, topk_groups, moe_inter, shared_rows;
 	float route_scale, norm_epsilon;
@@ -51,6 +51,8 @@ typedef struct LingDeviceState {
 
 static float Ling3RoutedLimit(uint32_t layer) { return layer >= 35u ? 4.0f : 0.0f; }
 static float Ling3SharedLimit(uint32_t layer) { return layer >= 40u ? 7.0f : layer >= 34u ? 5.0f : 0.0f; }
+static float Ling31RoutedLimit(uint32_t layer) { return layer >= 65u ? 10.0f : 0.0f; }
+static float Ling31SharedLimit(uint32_t layer) { return layer >= 64u ? 10.0f : 0.0f; }
 static float LingZeroLimit(uint32_t layer) { (void)layer; return 0.0f; }
 static bool LingDeviceIsGqa(const LingDeviceVariant *v) { return v->attention == LING_ATTENTION_GQA; }
 static bool LingDeviceIsAttn(const LingDeviceVariant *v, uint32_t i) { return i % v->period == v->phase; }
@@ -81,7 +83,7 @@ static void LingDeviceShapes(void *raw) {
 	state->attention_shape = (SparkDeviceLatentAttentionShape){
 		.heads = v->mla_heads, .nope = v->nope, .rope = v->rope, .latent = v->latent, .value_dimension = v->value_dim,
 		.rope_theta = v->rope_theta, .rope_rounding = SPARK_ROPE_ROUNDING_TERMS, .epsilon = v->norm_epsilon,
-		.scale = LingDeviceQkDim(v) != 0u ? 1.0f / sqrtf((float)LingDeviceQkDim(v)) : 0.0f, .head_gate = 1u
+		.scale = LingDeviceQkDim(v) != 0u ? 1.0f / sqrtf((float)LingDeviceQkDim(v)) : 0.0f, .head_gate = 1u, .query_lora = v->q_lora
 	};
 	state->gqa_shape = (SparkDeviceAttentionShape){
 		.heads = v->gqa_heads, .kv_heads = v->gqa_kv_heads, .head_dimension = v->gqa_head_dim, .epsilon = v->norm_epsilon,
@@ -105,6 +107,7 @@ static uint32_t LingDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices
 	const uint64_t fused = SparkDeviceAttentionFusedWidth(&state->gqa_shape), query = SparkDeviceAttentionQueryWidth(&state->gqa_shape);
 	const uint64_t kv = SparkDeviceAttentionKvWidth(&state->gqa_shape);
 	const SparkDeviceStageSlice latent[] = {
+		{ rows * v->q_lora * 2u, &state->attention.query_lora },
 		{ rows * heads * LingDeviceQkDim(v) * 2u, &state->attention.query }, { rows * slot * 2u, &state->attention.kv },
 		{ rows * heads * 2u, &state->attention.gate }, { rows * heads * slot * 2u, &state->attention.packed },
 		{ SparkOpsAttentionScratchBytes(state->base.stage.max_rows, LingDeviceMlaRankHeads(v), v->latent, state->base.stage.max_positions), &state->attention.records },
@@ -141,7 +144,7 @@ static SparkStatus LingDeviceConfigure(void *raw, const SparkStageRunnerModelOpe
 	const LingDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", v->vocab / v->tp_degree },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
 		{ "experts", v->experts }, { "local_experts", v->local_experts }, { "top_k", v->top_k }, { "shared_rows", v->shared_rows }
 	};
 	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
@@ -253,22 +256,27 @@ static SparkStatus LingDeviceBindDevice(void *model, const SparkStageRunnerDevic
 
 #define LING3_VARIANT(tag_s, name_s, tp) \
 	{ (tag_s), (name_s), (tp), SPARK_PROJECTION_GEMV, SPARK_LING3_STAGE_HIDDEN, SPARK_LING3_STAGE_LAYERS, 157184u, SPARK_LING3_STAGE_PERIOD, 5u, 2u, \
-	  32u, 128u, 0u, 4u, -5.0f, LING_ATTENTION_MLA, 32u, 128u, SPARK_LING3_STAGE_ROPE, 128u, SPARK_LING3_STAGE_LATENT, 6000000.0f, 0u, 0u, 0u, \
+	  32u, 128u, 0u, 4u, -5.0f, LING_ATTENTION_MLA, 32u, 128u, SPARK_LING3_STAGE_ROPE, 128u, SPARK_LING3_STAGE_LATENT, 0u, 6000000.0f, 0u, 0u, 0u, \
 	  512u, 512u / (tp), 8u, 8u, 4u, 768u, (768u / (tp) + 63u) / 64u * 64u, 2.5f, LG_EPSILON, 1u, 0u, 0u, 1u, 1u, 1u, 0u, Ling3RoutedLimit, Ling3SharedLimit }
+#define LING31_VARIANT(tag_s, name_s, tp) \
+	{ (tag_s), (name_s), (tp), SPARK_PROJECTION_GEMV, 4096u, 72u, 157184u, 8u, 7u, 4u, \
+	  64u, 128u, 0u, 4u, -5.0f, LING_ATTENTION_MLA, 64u, 128u, 64u, 128u, 512u, 1536u, 6000000.0f, 0u, 0u, 0u, \
+	  512u, 512u / (tp), 8u, 8u, 4u, 1280u, (1280u / (tp) + 63u) / 64u * 64u, 2.5f, LG_EPSILON, 1u, 0u, 0u, 1u, 1u, 1u, 0u, Ling31RoutedLimit, Ling31SharedLimit }
 #define SOLAR_VARIANT(tp) \
 	{ "sparkpipe_solar_open2_device", "solar-open-2", (tp), SPARK_PROJECTION_GEMV, SPARK_SOLAR_OPEN2_TP16_STAGE_HIDDEN, \
 	  SPARK_SOLAR_OPEN2_TP16_STAGE_LAYERS, 196608u, SPARK_SOLAR_OPEN2_TP16_STAGE_PERIOD, 0u, 0u, 64u, 128u, 128u, 4u, -5.0f, LING_ATTENTION_GQA, \
-	  0u, 0u, 0u, 0u, 0u, 0.0f, SPARK_SOLAR_OPEN2_TP16_STAGE_HEADS, SPARK_SOLAR_OPEN2_TP16_STAGE_KV_HEADS, SPARK_SOLAR_OPEN2_TP16_STAGE_HEAD_DIM, \
+	  0u, 0u, 0u, 0u, 0u, 0u, 0.0f, SPARK_SOLAR_OPEN2_TP16_STAGE_HEADS, SPARK_SOLAR_OPEN2_TP16_STAGE_KV_HEADS, SPARK_SOLAR_OPEN2_TP16_STAGE_HEAD_DIM, \
 	  320u, 320u, 8u, 1u, 1u, 1280u / (tp), (1280u / (tp) + 63u) / 64u * 64u, 1.0f, 1e-5f, 1u, 1u, 1u, 1u, 1u, 1u, 1u, LingZeroLimit, LingZeroLimit }
-#define LING_MODEL(fn_name, id, tag_s, name_s, v1, v2, v4, v8) \
-	static const LingDeviceVariant ling_##id##_variants[4] = { v1, v2, v4, v8 }; \
+#define LING_MODEL(fn_name, id, tag_s, name_s, V) \
+	static const LingDeviceVariant ling_##id##_variants[4] = { V(tag_s, name_s, 1u), V(tag_s, name_s, 2u), V(tag_s, name_s, 4u), V(tag_s, name_s, 8u) }; \
 	SPARK_DEVICE_STAGE_DEFINE_TP4(fn_name, Ling, id, tag_s, name_s, &ling_device_spec, ling_##id##_variants, SparkDeviceStageClose, LingDeviceStep, LingDeviceKeepRows, LingDeviceBindDevice)
 
-LING_MODEL(SparkLing3FlashDeviceStageModelAt, flash, "sparkpipe_ling3_device", "ling-3.0-flash",
-	LING3_VARIANT("sparkpipe_ling3_device", "ling-3.0-flash", 1u), LING3_VARIANT("sparkpipe_ling3_device", "ling-3.0-flash", 2u),
-	LING3_VARIANT("sparkpipe_ling3_device", "ling-3.0-flash", 4u), LING3_VARIANT("sparkpipe_ling3_device", "ling-3.0-flash", 8u))
-LING_MODEL(SparkLing3FinDeviceStageModelAt, fin, "sparkpipe_ling3_fin_device", "ling-3.0-flash-fin",
-	LING3_VARIANT("sparkpipe_ling3_fin_device", "ling-3.0-flash-fin", 1u), LING3_VARIANT("sparkpipe_ling3_fin_device", "ling-3.0-flash-fin", 2u),
-	LING3_VARIANT("sparkpipe_ling3_fin_device", "ling-3.0-flash-fin", 4u), LING3_VARIANT("sparkpipe_ling3_fin_device", "ling-3.0-flash-fin", 8u))
-LING_MODEL(SparkSolarOpen2DeviceStageModelAt, solar, "sparkpipe_solar_open2_device", "solar-open-2",
-	SOLAR_VARIANT(1u), SOLAR_VARIANT(2u), SOLAR_VARIANT(4u), SOLAR_VARIANT(8u))
+LING_MODEL(SparkLing3FlashDeviceStageModelAt, flash, "sparkpipe_ling3_device", "ling-3.0-flash", LING3_VARIANT)
+LING_MODEL(SparkLing3FinDeviceStageModelAt, fin, "sparkpipe_ling3_fin_device", "ling-3.0-flash-fin", LING3_VARIANT)
+LING_MODEL(SparkLing31FlashDeviceStageModelAt, ling31, "sparkpipe_ling31_device", "ling-3.1-flash", LING31_VARIANT)
+LING_MODEL(SparkLing32FlashDeviceStageModelAt, ling32, "sparkpipe_ling32_device", "ling-3.2-flash", LING31_VARIANT)
+LING_MODEL(SparkLingSante31FlashDeviceStageModelAt, sante31, "sparkpipe_lingsante31_flash_device", "lingsante-3.1-flash", LING31_VARIANT)
+LING_MODEL(SparkLing32AirDeviceStageModelAt, air32, "sparkpipe_ling32_air_device", "ling-3.2-air", LING3_VARIANT)
+LING_MODEL(SparkLingSante31AirVlDeviceStageModelAt, sante31_air, "sparkpipe_lingsante31_air_vl_device", "lingsante-3.1-air-vl", LING3_VARIANT)
+static const LingDeviceVariant ling_solar_variants[4] = { SOLAR_VARIANT(1u), SOLAR_VARIANT(2u), SOLAR_VARIANT(4u), SOLAR_VARIANT(8u)  };
+SPARK_DEVICE_STAGE_DEFINE_TP4(SparkSolarOpen2DeviceStageModelAt, Ling, solar, "sparkpipe_solar_open2_device", "solar-open-2", &ling_device_spec, ling_solar_variants, SparkDeviceStageClose, LingDeviceStep, LingDeviceKeepRows, LingDeviceBindDevice)
