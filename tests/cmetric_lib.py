@@ -320,6 +320,7 @@ def score_kernel_sass(
     cat: str,
     meta: dict,
     raw_insns: list[tuple[int, int]],
+    arch: str = "sm121",
 ) -> dict:
     n = len(raw_insns)
     if n == 0:
@@ -417,7 +418,9 @@ def score_kernel_sass(
                     sb_issue_cyc[sb] = -1
                     sb_is_mem[sb] = False
 
-        if kind in ("LDG", "LDG256", "LDS", "LDSM", "LDGSTS"):
+        if kind == "LDG" and ((lo >> 16) & 0xFF) == 0xFF:
+            mem_wait_dists.append(72)
+        elif kind in ("LDG", "LDG256", "LDS", "LDSM", "LDGSTS"):
             mem_loads += int(wt)
             if kind in ("LDG256", "LDGSTS", "LDSM"):
                 wide_mem_loads += int(wt)
@@ -487,8 +490,9 @@ def score_kernel_sass(
         aspect_mem = 0.80
     else:
         avg_dist = (sum(mem_wait_dists) / len(mem_wait_dists)) if mem_wait_dists else 24.0
-        #GB10 SMEM ~28 cyc, L2 ~120 cyc, LPDDR5X ~360 cyc: saturating curve over [8..140] cycles.
-        dist_score = min(1.0, math.log1p(max(0.0, avg_dist)) / math.log1p(120.0))
+        # SM121 LPDDR5X L2 ~120 cyc vs SM120 GDDR7 higher-clock L2/DRAM ~144 cyc.
+        target_dist = 144.0 if arch == "sm120" else 120.0
+        dist_score = min(1.0, math.log1p(max(0.0, avg_dist)) / math.log1p(target_dist))
         sb_score = min(1.0, (len(distinct_wr_sbs) + (2 if depbar_nonzero > 0 else 0)) / 4.0)
         vec_score = wide_mem_loads / max(1, mem_loads)
         if ldgsts_count > 0 and depbar_nonzero == 0:
@@ -575,16 +579,17 @@ def _file_digest(paths: list[pathlib.Path]) -> str:
     return h.hexdigest()
 
 
-def compile_and_load_all(skl2c_bin: pathlib.Path, cache_dir: pathlib.Path) -> tuple[dict[str, tuple[str, dict, list]], dict]:
+def compile_and_load_all(skl2c_bin: pathlib.Path, cache_dir: pathlib.Path, arch: str = "sm121") -> tuple[dict[str, tuple[str, dict, list]], dict]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     bin_sha = hashlib.sha256(skl2c_bin.read_bytes()).hexdigest()[:16]
     stdlib_files = sorted((ROOT / "skl2" / "stdlib").glob("*.skl2"))
     std_sha = _file_digest(stdlib_files)[:16]
     kernel_files = sorted((ROOT / "skl2" / "kernels").glob("*.skl2"))
+    arch_pfx = "" if arch == "sm121" else f"{arch}_"
 
     def build_one(kfile: pathlib.Path) -> tuple[str, str, bytes]:
         f_sha = hashlib.sha256(kfile.read_bytes()).hexdigest()[:16]
-        key = f"{kfile.stem}_{bin_sha}_{std_sha}_{f_sha}"
+        key = f"{arch_pfx}{kfile.stem}_{bin_sha}_{std_sha}_{f_sha}"
         cb_path = cache_dir / f"{key}.cubin"
         mf_path = cache_dir / f"{key}.manifest"
         if not (cb_path.exists() and mf_path.exists()):
@@ -592,7 +597,7 @@ def compile_and_load_all(skl2c_bin: pathlib.Path, cache_dir: pathlib.Path) -> tu
                 t_cb = pathlib.Path(td) / "out.cubin"
                 t_mf = pathlib.Path(td) / "out.manifest"
                 subprocess.run(
-                    [str(skl2c_bin), "--arch", "sm121", str(kfile), "-o", str(t_cb), "--manifest", str(t_mf)],
+                    [str(skl2c_bin), "--arch", arch, str(kfile), "-o", str(t_cb), "--manifest", str(t_mf)],
                     cwd=ROOT,
                     check=True,
                 )
@@ -656,12 +661,12 @@ def _match_patterns(kname: str, pats: list[str]) -> bool:
     return matched
 
 
-def compute_cmetric_report(root: pathlib.Path = ROOT) -> dict:
+def compute_cmetric_report(root: pathlib.Path = ROOT, arch: str = "sm121") -> dict:
     skl2c_bin = root / "build" / "skl2c"
     if not skl2c_bin.exists():
         subprocess.run(["make", "-s", "build/skl2c"], cwd=root, check=True)
     cache_dir = root / "build" / "cmetric_cache"
-    all_kernels, _model_plan = compile_and_load_all(skl2c_bin, cache_dir)
+    all_kernels, _model_plan = compile_and_load_all(skl2c_bin, cache_dir, arch=arch)
     model_pats, _std_pats = _parse_bundle_selects(root)
 
     # Map each kernel to the sum of RAIS fleet model weights selecting it via bundle_select.
@@ -680,7 +685,7 @@ def compute_cmetric_report(root: pathlib.Path = ROOT) -> dict:
     cat_buckets: dict[str, list[tuple[float, dict]]] = {c: [] for c in CATEGORY_WEIGHTS}
     for kname, (stem, meta, insns) in all_kernels.items():
         cat = classify_kernel(kname, stem)
-        rec = score_kernel_sass(kname, cat, meta, insns)
+        rec = score_kernel_sass(kname, cat, meta, insns, arch=arch)
         rec["file"] = f"{stem}.skl2"
         # Weight hot-loop kernels higher than tiny setup/epilogue helpers within the same category.
         loop_factor = 1.0 + 0.12 * math.sqrt(max(0, rec["loop_insns"]))
@@ -721,7 +726,9 @@ def compute_cmetric_report(root: pathlib.Path = ROOT) -> dict:
             opportunities.append((delta_to_110, eff_share, r))
     opportunities.sort(key=lambda t: t[0], reverse=True)
 
+    occ_key = f"{arch}_occupancy"
     return {
+        "arch": arch,
         "cmetric": round(blended_cmetric, 2),
         "target_cuda_parity": 100.0,
         "target_skl2_goal": 110.0,
@@ -729,7 +736,7 @@ def compute_cmetric_report(root: pathlib.Path = ROOT) -> dict:
         "aspects_cmetric": {
             "cycle_efficiency": round(blended_aspects[0], 2),
             "memory_overlap": round(blended_aspects[1], 2),
-            "sm121_occupancy": round(blended_aspects[2], 2),
+            occ_key: round(blended_aspects[2], 2),
             "tensor_core_and_udp": round(blended_aspects[3], 2),
             "sync_and_pdl": round(blended_aspects[4], 2),
         },
@@ -757,17 +764,18 @@ def compute_cmetric_report(root: pathlib.Path = ROOT) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Compute inference-weighted SKL2 CUDA-parity metric (cmetric: 100 = CUDA).")
+    ap.add_argument("--arch", default="sm121", choices=("sm120", "sm121"), help="Target Blackwell architecture (sm120 or sm121)")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
     ap.add_argument("--top", type=int, default=15, help="Number of highest-ROI kernel opportunities to display")
     args = ap.parse_args(argv)
 
-    rep = compute_cmetric_report(ROOT)
+    rep = compute_cmetric_report(ROOT, arch=args.arch)
     if args.json:
         print(json.dumps(rep, indent=2))
         return 0
 
     print(f"SKL2 Balanced CUDA-Parity Metric (cmetric): {rep['cmetric']:.2f}  [100.0 = CUDA Wave-9 52.15 RAIS | 110.0 = +10% target]")
-    print(f"Compiled SM121 Kernels Scored: {rep['kernel_count']}")
+    print(f"Compiled {args.arch.upper()} Kernels Scored: {rep['kernel_count']}")
     print("\nAspect Breakdown (100 = CUDA):")
     for k, v in rep["aspects_cmetric"].items():
         print(f"  {k:24s}: {v:6.2f}")

@@ -2813,6 +2813,7 @@ static int op_base_stall(const CodeOp *op) { return op->kind == OP_LDGDEPBAR ? 1
 static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allow_reuse, const CodeOp *term, int post_phys, uint32_t sm_num) {
     if (n <= 2u) { for (size_t i = 0u; i < n; ++i) { out[i] = block[i]; } return; }
     typedef struct Edge { size_t to; int lat; struct Edge *next; } Edge;
+    int gddr7_pp = (sm_num == 120u && post_phys);
     size_t max_edges = n * (n - 1u) / 2u, eused = 0u, rlen = 0u, out_n = 0u, *ready = (size_t *)skl2_xmalloc(n * sizeof(size_t));
     Edge **adj = (Edge **)skl2_xcalloc(n, sizeof(Edge *)), *epool = (Edge *)skl2_xmalloc((max_edges > 0u ? max_edges : 1u) * sizeof(Edge));
     int *indeg = (int *)skl2_xcalloc(n, sizeof(int)), *earliest = (int *)skl2_xcalloc(n, sizeof(int)), *height = (int *)skl2_xmalloc(n * sizeof(int));
@@ -2821,7 +2822,7 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allo
         for (size_t j = i + 1u; j < n; ++j) {
             const CodeOp *oj = block[j]; int lat = 0;
             if (rset_intersects(&oi->writes, &oj->reads) || rset_intersects(&oi->writes, &oj->mem_addr_reads) || (oi->uwrites & oj->ureads) != 0u) {
-                if (oi->var_lat) lat = (oi->kind == OP_LDG || oi->kind == OP_LDG256) ? (sm_num == 120u ? 44 : 36) : (!rset_empty(&oi->mem_addr_reads) ? 20 : 14);
+                if (oi->var_lat) lat = (oi->kind == OP_LDG || oi->kind == OP_LDG256) ? (gddr7_pp ? 124 : (sm_num == 120u ? 52 : 36)) : (!rset_empty(&oi->mem_addr_reads) ? (gddr7_pp ? 42 : 20) : (gddr7_pp ? 18 : 14));
                 else if (rset_intersects(&oj->mem_addr_reads, &oi->writes)) lat = (int)oi->fixed_lat + 1;
                 else if ((oi->pipe == PIPE_FP32 && oj->pipe == PIPE_FP32) || (op_is_int32_pipe(oi) && op_is_int32_pipe(oj))) lat = 4;
                 else if (oj->pipe == PIPE_MMA && oi->pipe != PIPE_MMA) lat = (int)oi->fixed_lat + 3;
@@ -2840,8 +2841,8 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allo
             if (lat > 0) { Edge *e = &epool[eused++]; e->to = j; e->lat = lat; e->next = adj[i]; adj[i] = e; indeg[j]++; } } }
     for (size_t i = n; i > 0u; --i) {
         const CodeOp *oi = block[i - 1u]; int is_ls = oi->kind == OP_LDGSTS128 || oi->kind == OP_LDGSTS32;
-        int vh = (oi->kind == OP_LDG || oi->kind == OP_LDG256) ? (sm_num == 120u ? 40 : 32) : (!rset_empty(&oi->mem_addr_reads) ? 18 : 10);
-        int h = is_ls ? 24 : (post_phys ? (oi->pwrites != 0u ? 13 : (oi->is_store ? 1 : (oi->var_lat ? vh : (int)oi->fixed_lat))) : 1);
+        int vh = (oi->kind == OP_LDG || oi->kind == OP_LDG256) ? (gddr7_pp ? 104 : (sm_num == 120u ? 46 : 32)) : (!rset_empty(&oi->mem_addr_reads) ? (gddr7_pp ? 34 : 18) : (gddr7_pp ? 14 : 10));
+        int h = is_ls ? (gddr7_pp ? 44 : 24) : (post_phys ? (oi->pwrites != 0u ? 13 : (oi->is_store ? 1 : (oi->var_lat ? vh : (int)oi->fixed_lat))) : 1);
         if (term != NULL && ((oi->pwrites & term->preads) != 0u || (oi->uwrites & term->ureads) != 0ull || (term->kind == OP_BSSY && oi->pwrites != 0u))) { h = imax(h, post_phys ? 26 : (term->kind == OP_BSSY ? 10 : 14)); }
         if (post_phys && term != NULL && (rset_intersects(&oi->writes, &term->reads) || rset_intersects(&oi->writes, &term->mem_addr_reads))) { h = imax(h, (int)oi->fixed_lat + 2); }
         for (Edge *e = adj[i - 1u]; e != NULL; e = e->next) { h = imax(h, e->lat + height[e->to]); }
@@ -5253,11 +5254,11 @@ static void opt_hoist_phys_slack(KernelCompiler *kc) {
         skl2_xfree(is_pre); skl2_xfree(bmu); skl2_xfree(depth); skl2_xfree(idom); skl2_xfree(u_ok); skl2_xfree(buwr); skl2_xfree(dom); skl2_xfree(ilp); skl2_xfree(av); skl2_xfree(bt); cfg_free_liveness(&cl2);
         if (dcm_n == 0u) break;
         insert_ops_at(kc, d_pos, dcms, dcm_n); any_h = 1; }
-    for (int wp = 0; wp < 6; ++wp) { static const size_t kWS[6] = { 0u, 640u, 640u, 260u, 260u, 88u }; CfgLive cl3; kc_build_live1(kc, &cl3);
+    for (int wp = 0, wmax = kc->sm_num == 120u ? 9 : 6; wp < wmax; ++wp) { static const size_t kWS[9] = { 0u, 640u, 640u, 260u, 260u, 88u, 88u, 38u, 38u }; CfgLive cl3; kc_build_live1(kc, &cl3);
       for (size_t rb = cl3.nb; rb > 0u; --rb) {
           size_t b = rb - 1u, s0 = (b == 0u && ins_pos > cl3.bb_s[0]) ? ins_pos : cl3.bb_s[b], be = cl3.bb_e[b]; while (s0 < be && kc->ops[s0]->kind == OP_LABEL) s0++;
           if (s0 + 2u >= be) continue;
-          size_t nb_op = be - s0, step = kWS[wp] == 0u ? nb_op : kWS[wp], sh = (wp == 2 || wp == 4) ? (step >> 1u) : 0u; if (wp > 0 && nb_op <= step + sh + 16u) continue;
+          size_t nb_op = be - s0, step = kWS[wp] == 0u ? nb_op : kWS[wp], sh = (wp == 2 || wp == 4 || wp == 6 || wp == 8) ? (step >> 1u) : 0u; if (wp > 0 && nb_op <= step + sh + 8u) continue;
           RegSet *lv = (RegSet *)skl2_xcalloc(nb_op + 1u, sizeof(RegSet)); lv[nb_op] = cl3.lout[b];
           for (size_t k = nb_op; k > 0u; --k) { const CodeOp *op = kc->ops[s0 + k - 1u]; RegSet c = lv[k]; if (op->pred == ISA_PT) rset_sub(&c, &op->writes); else rset_or(&c, &op->writes); rset_or(&c, &op->reads); rset_or(&c, &op->mem_addr_reads); lv[k - 1u] = c; }
           for (size_t we = be - sh, ws = 0u; we > s0 + 2u; we = ws) {
@@ -5279,7 +5280,7 @@ static void opt_unalias_loads(KernelCompiler *kc) {
         for (uint32_t r = 0u; r < cap; ++r) if (!rset_has(&bt, r)) rset_add(&avail, r);
         for (size_t i = cl.bb_s[b]; !rset_empty(&avail) && i < cl.bb_e[b]; ++i) {
             CodeOp *op = kc->ops[i]; OpGprSlot osl[6]; size_t osn = op_gpr_operands(op, osl); uint32_t rd = op->a, w = (osn >= 1u && osl[0].is_wr && *osl[0].reg == rd) ? osl[0].width : 0u;
-            int pure_wr = (w == 1u || w == 2u || w == 4u) && rd + w <= 255u && (rd & (w - 1u)) == 0u && !rset_intersects(&op->reads, &op->writes) && !rset_intersects(&op->mem_addr_reads, &op->writes), any_sw = 0;
+            int pure_wr = (w == 1u || w == 2u || w == 4u || (kc->sm_num == 120u && w == 8u)) && rd + w <= 255u && (rd & (w - 1u)) == 0u && !rset_intersects(&op->reads, &op->writes) && !rset_intersects(&op->mem_addr_reads, &op->writes), any_sw = 0;
             for (size_t s = 1u; pure_wr && s < osn; ++s) if (osl[s].is_wr) pure_wr = 0;
             for (uint32_t c = 0u; pure_wr && c < w; ++c) { if (!rset_has(&op->writes, rd + c)) pure_wr = 0; if (rset_has(&sw, rd + c)) any_sw = 1; }
             if (pure_wr && any_sw && (uint32_t)(__builtin_popcountll(op->writes.w[0]) + __builtin_popcountll(op->writes.w[1]) + __builtin_popcountll(op->writes.w[2]) + __builtin_popcountll(op->writes.w[3])) == w && op->var_lat && op->pred == ISA_PT && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->pwrites == 0u && op->uwrites == 0u) {
