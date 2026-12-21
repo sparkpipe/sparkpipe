@@ -24,22 +24,39 @@ for _b in range(256):
     else:
         FP8_LUT[_b] = _s * (1.0 + _m / 8.0) * (2.0 ** (_e - 7))
 
-SPECS = {
-    "glm-5.3": dict(
-        hidden=6144, layers=78, first_routed=3, vocab=154880, heads=64,
-        latent=512, rope=64, nope=192, v_dim=256, q_lora=2048, q_concat=0, q_gate=0,
-        experts=256, top_k=8, moe_inter=2048, dense_inter=12288,
-        index_heads=32, index_dim=128, norm_gate_rank=0,
-        has_indexer=lambda i: (i < 3 or (i >= 6 and (i - 6) % 4 == 0)),
-    ),
-    "a.x-k2": dict(
-        hidden=6144, layers=61, first_routed=1, vocab=163840, heads=64,
-        latent=512, rope=64, nope=128, v_dim=128, q_lora=1536, q_concat=1, q_gate=128,
-        experts=256, top_k=8, moe_inter=2048, dense_inter=18432,
-        index_heads=64, index_dim=128, norm_gate_rank=128,
-        has_indexer=lambda i: True,
-    ),
-}
+def load_source_cfg(src_dir):
+    with open(os.path.join(src_dir, "config.json"), "r", encoding="utf-8") as fp:
+        raw = json.load(fp)
+    return raw.get("text_config", raw)
+
+
+def make_spec(model_name, src_dir):
+    cfg = load_source_cfg(src_dir)
+    if model_name == "glm-5.3":
+        return dict(
+            hidden=int(cfg["hidden_size"]), layers=int(cfg["num_hidden_layers"]),
+            first_routed=int(cfg.get("first_k_dense_replace", 3)), vocab=int(cfg["vocab_size"]),
+            heads=int(cfg["num_attention_heads"]), latent=int(cfg["kv_lora_rank"]),
+            rope=int(cfg["qk_rope_head_dim"]), nope=int(cfg["qk_nope_head_dim"]),
+            v_dim=int(cfg["v_head_dim"]), q_lora=int(cfg["q_lora_rank"]),
+            q_concat=0, q_gate=0, experts=int(cfg["n_routed_experts"]),
+            top_k=int(cfg["num_experts_per_tok"]), moe_inter=int(cfg["moe_intermediate_size"]),
+            dense_inter=int(cfg["intermediate_size"]),
+            index_heads=int(cfg.get("index_n_heads", 32)), index_dim=int(cfg.get("index_head_dim", 128)),
+            norm_gate_rank=0, has_indexer=lambda i: (i < 3 or (i >= 6 and (i - 6) % 4 == 0)),
+        )
+    return dict(
+        hidden=int(cfg["hidden_size"]), layers=int(cfg["num_hidden_layers"]),
+        first_routed=int(cfg.get("first_k_dense_replace", 1)), vocab=int(cfg["vocab_size"]),
+        heads=int(cfg["num_attention_heads"]), latent=int(cfg["kv_lora_rank"]),
+        rope=int(cfg["qk_rope_head_dim"]), nope=int(cfg["qk_nope_head_dim"]),
+        v_dim=int(cfg["v_head_dim"]), q_lora=int(cfg["q_lora_rank"]),
+        q_concat=1, q_gate=128, experts=int(cfg["n_routed_experts"]),
+        top_k=int(cfg["num_experts_per_tok"]), moe_inter=int(cfg["moe_intermediate_size"]),
+        dense_inter=int(cfg["intermediate_size"]),
+        index_heads=int(cfg.get("index_n_heads", 64)), index_dim=int(cfg.get("index_head_dim", 128)),
+        norm_gate_rank=128, has_indexer=lambda i: True,
+    )
 
 
 def f32_to_bf16_u16(val):
@@ -390,7 +407,7 @@ def pack_rank(store, spec, tp, rank, out_path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True, choices=sorted(SPECS.keys()))
+    ap.add_argument("--model", required=True, choices=("glm-5.3", "a.x-k2"))
     ap.add_argument("--source", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--tp", type=int, default=4)
@@ -399,11 +416,12 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     name = args.name or args.model.replace("-", "_").replace(".", "")
+    spec = make_spec(args.model, args.source)
     store = Store(args.source)
     try:
         ranks = [args.rank] if args.rank >= 0 else list(range(args.tp))
         for r in ranks:
-            pack_rank(store, SPECS[args.model], args.tp, r, os.path.join(args.out, f"{name}.tp{args.tp}.rank{r:02d}.pack"))
+            pack_rank(store, spec, args.tp, r, os.path.join(args.out, f"{name}.tp{args.tp}.rank{r:02d}.pack"))
     finally:
         store.close()
 

@@ -221,7 +221,7 @@ static SparkStatus NemHMambaStep(NemHState *state, const SparkDeviceFrame *frame
 	np.input_stride = loc_r;
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, v->hidden, &l->m_in, state->m_proj, loc_r, rows, v->hidden, loc_r);
 	if ( st == SPARK_STATUS_OK && frame->t.sequences.commit == 0u )
-		st = SparkDeviceCopy(frame->queue, NemHKeepSlab(state, l->mamba_slot, loc_r).range, state->m_proj.range, (uint64_t)rows * loc_r * 2u);
+		st = SparkDeviceCopy(frame->queue, NemHKeepSlab(state, l->mamba_slot, loc_r).range, state->m_proj.range, (uint64_t)rows * loc_r * sizeof(uint16_t));
 	SPARK_TRY(st, SparkOpsCausalConv(s->ops, frame->queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &frame->t.sequences,
 		SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u), l->conv_w, state->m_conv, &cp));
 	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->m_conv, l->m_norm, state->m_out, &np));

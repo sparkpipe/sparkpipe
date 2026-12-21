@@ -4,21 +4,23 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pack_glm52 import PackWriter, Store, emit_experts_fp8_tp, emit_gate_up, emit_linear
+from pack_glm52 import PackWriter, Store, emit_experts_fp8_tp, emit_gate_up, emit_linear, load_source_cfg
 
 
-def pack_rank(store, tp, rank, out_path):
-    H = 4096
-    L = 45
-    V = 154880
+def pack_rank(store, cfg, tp, rank, out_path):
+    H = int(cfg["hidden_size"])
+    L = int(cfg["num_hidden_layers"])
+    V = int(cfg["vocab_size"])
+    dense_inter = int(cfg["intermediate_size"])
+    moe_inter = int(cfg["moe_intermediate_size"])
+    E = int(cfg["n_routed_experts"])
     vr = (V + tp - 1) // tp
     kda_h = 64 // tp
     kda_w = kda_h * 128
     mla_h = 64 // tp
     h0 = rank * mla_h
-    ffn_r = 12288 // tp
-    moe_r = 2048 // tp
-    E = 288
+    ffn_r = dense_inter // tp
+    moe_r = moe_inter // tp
     pfx = "model.language_model." if store.has("model.language_model.embed_tokens.weight") else "model."
     w = PackWriter(out_path)
 
@@ -82,8 +84,8 @@ def pack_rank(store, tp, rank, out_path):
             w.add(f"layers.{i}.index_ape", "f32", [4, 128], store.to_f32_bytes(lp + "self_attn.indexer.index_kpool_compress_ape"))
 
         if i < 3:
-            emit_gate_up(w, store, lp + "mlp.gate_proj", lp + "mlp.up_proj", f"layers.{i}.ffn_gate_up", 12288, H, rank * ffn_r, ffn_r)
-            emit_linear(w, store, lp + "mlp.down_proj", f"layers.{i}.ffn_down", H, 12288, 0, H, rank * ffn_r, ffn_r)
+            emit_gate_up(w, store, lp + "mlp.gate_proj", lp + "mlp.up_proj", f"layers.{i}.ffn_gate_up", dense_inter, H, rank * ffn_r, ffn_r)
+            emit_linear(w, store, lp + "mlp.down_proj", f"layers.{i}.ffn_down", H, dense_inter, 0, H, rank * ffn_r, ffn_r)
         else:
             w.add(f"layers.{i}.router", "bf16", [E, H], store.to_bf16_bytes(lp + "mlp.gate.weight"))
             w.add(f"layers.{i}.router_bias", "f32", [E], store.to_f32_bytes(lp + "mlp.gate.e_score_correction_bias"))
@@ -110,10 +112,11 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     store = Store(args.source)
+    cfg = load_source_cfg(args.source)
     try:
         ranks = [args.rank] if args.rank >= 0 else list(range(args.tp))
         for r in ranks:
-            pack_rank(store, args.tp, r, os.path.join(args.out, f"{args.name}.tp{args.tp}.rank{r:02d}.pack"))
+            pack_rank(store, cfg, args.tp, r, os.path.join(args.out, f"{args.name}.tp{args.tp}.rank{r:02d}.pack"))
     finally:
         store.close()
 
