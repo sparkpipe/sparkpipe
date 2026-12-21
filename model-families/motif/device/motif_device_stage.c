@@ -2,7 +2,6 @@
 #include "inference/runner/device_stage_c.h"
 #include "sparkpipe/spark_motif_device_stage.h"
 #include "sparkpipe/spark_motif_family.h"
-#include "sparkpipe/spark_motif3_tp16_stage_model.h"
 
 #define MOTIF_LAYERS SPARK_MOTIF_MODEL_LAYER_COUNT
 #define MOTIF_STREAMS SPARK_MOTIF_MODEL_HC_STREAMS
@@ -89,7 +88,7 @@ static uint32_t MotifDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slice
 
 static SparkStatus MotifDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
 	MotifDeviceState *s = (MotifDeviceState *)raw; (void)request;
-	const SparkDeviceStageConfigValue config[] = { { "hidden", kHidden }, { "layers", MOTIF_LAYERS }, { "vocab_rows", kVocab / s->tp },
+	const SparkDeviceStageConfigValue config[] = { { "hidden", kHidden }, { "layers", MOTIF_LAYERS }, { "vocab_rows", SparkCeilDivU32(kVocab, s->tp) },
 		{ "head_groups", MotifDeviceGroups(s->tp) }, { "experts", kExperts }, { "local_experts", MotifDeviceLocalExperts(s->tp) } };
 	return SparkDeviceStageExpectConfig(&s->base.stage, config, sizeof(config) / sizeof(config[0]));
 }
@@ -220,6 +219,6 @@ static const SparkDeviceStageSpec motif_device_spec = { sizeof(MotifDeviceState)
 	MotifDeviceScratchSlices, MotifDeviceAfterReserve, MotifDeviceBindWeights, 0, 0 };
 static SparkStatus MotifDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
 { return SparkDeviceStageModelBindDevice(&motif_device_spec, model, weights, geometry); }
-static const uint32_t motif3_tps[4] = { 1u, 2u, 4u, 8u };
+static const uint32_t motif3_tps[4] = { 1u, 2u, 4u, 8u  };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkMotif3DeviceStageModelAt, Motif, motif3, "sparkpipe_motif3_device", "motif-3",
 	&motif_device_spec, motif3_tps, SparkDeviceStageClose, MotifDeviceStep, SparkDeviceStageKeepRelocateOnly, MotifDeviceBindDevice)

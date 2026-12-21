@@ -49,9 +49,11 @@ static void push_phdr(Skl2Buf *b, uint32_t ptype, uint32_t pflags, uint64_t poff
     skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, filesz); skl2_buf_push_u64(b, memsz); skl2_buf_push_u64(b, palign); }
 int sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm) {
     static const struct { const char *a, *b, *c, *d, *canon; uint32_t flags, sm; } kArch[] = {
-        { "sm121", "sm121a", "sm_121", "sm_121a", "sm_121a", 0x06007902u, 121u }, { "sm120", "sm120a", "sm_120", "sm_120a", "sm_120a", 0x06007802u, 120u } };
+        { "sm121", "sm121a", "sm_121", "sm_121a", "sm_121a", 0x06007902u, 121u },
+        { "sm120", "sm120a", "sm_120", "sm_120a", "sm_120a", 0x06007802u, 120u },
+        { "metal", "metal4", "metal4.0", "metal.apple10", "metal4.0", 0u, 40u } };
     if (arch == NULL) return 0;
-    for (size_t i = 0u; i < 2u; ++i)
+    for (size_t i = 0u; i < 3u; ++i)
         if (strcmp(arch, kArch[i].a) == 0 || strcmp(arch, kArch[i].b) == 0 || strcmp(arch, kArch[i].c) == 0 || strcmp(arch, kArch[i].d) == 0) {
             if (out_flags != NULL) *out_flags = kArch[i].flags;
             if (out_canon != NULL) *out_canon = kArch[i].canon;

@@ -20,7 +20,7 @@
 #define SPARK_KERNEL_SEQUENCE_NONE 0xffffffffu
 #define SPARK_BRANCH_NORM_MAX_DIMENSION 7680u
 #define SPARK_ROUTE_MAX_EXPERTS 1024u
-#define SPARK_ROUTE_MAX_TOP_K 16u
+#define SPARK_ROUTE_MAX_TOP_K 32u
 #define SPARK_ROUTE_MAX_GROUPS 32u
 #define SPARK_ROUTE_SKIP 0xffffffffu
 #define SPARK_GATED_SILU 0u
@@ -436,7 +436,7 @@ typedef struct SparkCompressParams
 	uint32_t ratio;
 	uint32_t state_stride;
 	uint32_t commit;
-	uint32_t pad[2];
+	uint32_t mapped, pad;
 } SparkCompressParams;
 
 typedef struct SparkGateParams

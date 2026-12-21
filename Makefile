@@ -85,6 +85,7 @@ METAL_KERNEL_UNITS := inference/kernels/metal/norm.metal inference/kernels/metal
 	inference/kernels/metal/sample.metal inference/kernels/metal/indexer.metal
 METAL_KERNEL_INCLUDES := inference/kernels/metal/common.metal inference/kernels/metal/kernel_params.h inference/kernels/kernel_math.h
 METAL_KERNEL_LIBRARY := $(DEVICE_RUNTIME_DIR)/sparkpipe_kernels.metallib
+METAL_SKL2_BUNDLES := $(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin $(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin
 METAL_TEST_KERNEL_LIBRARY := build/metal/test_device_kernels.metallib
 METAL_FLAGS := -std=metal4.0 -O3 -fno-fast-math -Wall -Werror -I.
 METAL_TEST_FLAGS := -std=metal3.2 -O3 -fno-fast-math -Wall -Werror -I.
@@ -537,7 +538,7 @@ ifneq ($(UNAME_S),Darwin)
 TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
-TEST_NAMES += test_device_serving_runner
+TEST_NAMES += test_device_serving_runner test_device_collective_tb5
 TEST_NAMES += test_skl2_bundle test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
@@ -684,6 +685,7 @@ PYTHON_TESTS := \
 	tests/test_pack_window_loopback.py \
 	tests/test_sklc.py \
 	tests/test_skl2c.py \
+	tests/test_skl2_metal.py \
 	tests/test_skl2_cpu_exec.py \
 	tests/test_u32_divmod.py \
 	tests/test_glm_row_shard_host.py \
@@ -1479,9 +1481,9 @@ test-nvrm-gpu: nvrm-gpu-present $(NVRM_GPU_TEST_BINARIES) build/nvrm_first_light
 test-nvrm: $(NVRM_TEST_BINARIES)
 	@set -e; for test_binary in $(NVRM_TEST_BINARIES); do echo "RUN $$test_binary"; ./$$test_binary; done
 
-$(DEVICE_METAL_LIBRARY): $(DEVICE_CORE_SOURCES) runtime/device/metal/device_metal.m $(DEVICE_HEADERS) | build
+$(DEVICE_METAL_LIBRARY): $(DEVICE_CORE_SOURCES) src/spark_sha256.c runtime/device/metal/device_metal.m $(DEVICE_HEADERS) | build
 	@mkdir -p $(dir $@)
-	@if [ "$(UNAME_S)" = Darwin ] && xcrun --find metal >/dev/null 2>&1; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fobjc-arc -fPIC $(SHARED_LIBRARY_FLAGS) $(DEVICE_LIBRARY_NAME_FLAGS) $(DEVICE_CORE_SOURCES) runtime/device/metal/device_metal.m -framework Metal -framework Foundation -framework IOKit -framework CoreGraphics $(LDLIBS) -o $@; else echo "SKIP $(notdir $@) (no Metal toolchain on this host)"; fi
+	@if [ "$(UNAME_S)" = Darwin ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fobjc-arc -fPIC $(SHARED_LIBRARY_FLAGS) $(DEVICE_LIBRARY_NAME_FLAGS) $(DEVICE_CORE_SOURCES) src/spark_sha256.c runtime/device/metal/device_metal.m -framework Metal -framework Foundation -framework IOKit -framework CoreGraphics $(LDLIBS) -o $@; else echo "SKIP $(notdir $@) (not Darwin)"; fi
 
 ifneq ($(METAL_TOOLCHAIN),)
 build/metal/%.air: %.metal $(METAL_KERNEL_INCLUDES) | build
@@ -1518,7 +1520,7 @@ build/test_metal_bf16_convert: tests/test_metal_bf16_convert.c $(DEVICE_METAL_LI
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f build/metal/test_bf16_kernels.metallib ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_BF16_TEST_LIBRARY='"build/metal/test_bf16_kernels.metallib"' $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@; else echo "SKIP test_metal_bf16_convert (no Metal device or kernel library)"; fi
 
 build/test_device_contract_metal: tests/test_device_contract.c $(DEVICE_METAL_LIBRARY) $(METAL_TEST_KERNEL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_DEVICE_TEST_LIBRARY='"$(METAL_TEST_KERNEL_LIBRARY)"' $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@; else echo "SKIP test_device_contract_metal (no Metal device library)"; fi
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_TEST_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_DEVICE_TEST_LIBRARY='"$(METAL_TEST_KERNEL_LIBRARY)"' $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@; else echo "SKIP test_device_contract_metal (no Metal device or kernel library)"; fi
 
 DEVICE_OPS_SOURCES := inference/runner/device_ops.c inference/runner/device_indexer.c
 DEVICE_OPS_HEADERS := inference/runner/device_ops.h inference/runner/device_indexer.h inference/kernels/metal/kernel_params.h
@@ -1527,10 +1529,14 @@ DEVICE_OPS_HEADERS := inference/runner/device_ops.h inference/runner/device_inde
 test-metal-kernels: build/test_metal_kernels
 	python3 tests/test_metal_kernels.py
 
-build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
+$(DEVICE_RUNTIME_DIR)/NormSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | $(DEVICE_RUNTIME_DIR)
+	build/skl2c --arch metal4.0 --primitive std.norm_rope@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
+$(DEVICE_RUNTIME_DIR)/LinearSkl2.skl2bin: build/skl2c skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(DEVICE_RUNTIME_DIR)
+	build/skl2c --arch metal4.0 --primitive std.linear@latest --emit-bundle $@ $(filter skl2/%.skl2,$^)
+build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_KERNEL_LIBRARY='"$(METAL_KERNEL_LIBRARY)"' tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP test_metal_kernels (no Metal device or kernel library)"; fi
 
-DEVICE_RUNNER_SOURCES := inference/runner/device_stage_runner.c inference/runner/device_stage_model.c inference/runner/device_layers.c inference/runner/device_collective.c inference/runner/device_collective_tcp.c $(DEVICE_OPS_SOURCES) runtime/named_pack.c runtime/json.c runtime/filesystem.c src/spark_sha256.c
+DEVICE_RUNNER_SOURCES := inference/runner/device_stage_runner.c inference/runner/device_stage_model.c inference/runner/device_layers.c inference/runner/device_collective.c inference/runner/device_collective_tcp.c inference/runner/device_collective_tb5.c $(DEVICE_OPS_SOURCES) runtime/named_pack.c runtime/json.c runtime/filesystem.c src/spark_sha256.c
 DEVICE_RUNNER_INCLUDE_FLAGS := -Imodel-families/common/include
 DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_c.h inference/runner/device_layers.h inference/runner/device_collective.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h
 DEVICE_SERVING_SOURCES := inference/runner/stage_serving_adapter.c inference/runner/device_serving_runner.c runtime/stage_kv_binding.c runtime/kv_device_copy.c \
@@ -1665,8 +1671,50 @@ $(MOTIF_DEVICE_OBJECT): $(MOTIF_DEVICE_SOURCES) $(MOTIF_DEVICE_HEADERS) $(DEVICE
 	@mkdir -p $(dir $@)
 	$(CC) $(CORE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(MOTIF_DEVICE_SOURCES) -o $@
 
-build/metal_stage_run: tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP metal_stage_run (no Metal device or kernel library)"; fi
+KEYE_VL_DEVICE_SOURCES := model-families/keye_vl/device/keye_vl_device_stage.c
+KEYE_VL_DEVICE_HEADERS := model-families/keye_vl/include/sparkpipe/spark_keye_vl_device_stage.h model-families/keye_vl/include/sparkpipe/spark_keye_vl_model.h
+KEYE_VL_DEVICE_INCLUDE_FLAGS := -Imodel-families/keye_vl/include
+KEYE_VL_DEVICE_OBJECT := build/metal/keye_vl_device_stage.o
+
+$(KEYE_VL_DEVICE_OBJECT): $(KEYE_VL_DEVICE_SOURCES) $(KEYE_VL_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_INCLUDE_FLAGS) $(KEYE_VL_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(KEYE_VL_DEVICE_SOURCES) -o $@
+
+GIGACHAT4_DEVICE_SOURCES := model-families/gigachat4/device/gigachat4_device_stage.c
+GIGACHAT4_DEVICE_HEADERS := model-families/gigachat4/include/sparkpipe/spark_gigachat4_device_stage.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h
+GIGACHAT4_DEVICE_INCLUDE_FLAGS := -Imodel-families/gigachat4/include
+GIGACHAT4_DEVICE_OBJECT := build/metal/gigachat4_device_stage.o
+
+$(GIGACHAT4_DEVICE_OBJECT): $(GIGACHAT4_DEVICE_SOURCES) $(GIGACHAT4_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_INCLUDE_FLAGS) $(GIGACHAT4_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(GIGACHAT4_DEVICE_SOURCES) -o $@
+
+HY4_FLASH_DEVICE_OBJECT := build/metal/hy4_flash_device_stage.o
+$(HY4_FLASH_DEVICE_OBJECT): model-families/hy4/device/hy4_flash_device_stage.c $(HY4_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $< -o $@
+
+DSV4_PRO_DEVICE_OBJECT := build/metal/dsv4_pro_device_stage.o
+$(DSV4_PRO_DEVICE_OBJECT): model-families/dsv41_flash/device/dsv4_pro_device_stage.c $(DSV41_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $< -o $@
+
+NEW_METAL_FAMILIES := beam mistral4 ergo muse_spark minimax_m3 step5 ernie55 raon1 nemotron_h inkling2 longcat
+NEW_METAL_DEVICE_INCLUDE_FLAGS := $(foreach fam,$(NEW_METAL_FAMILIES),-Imodel-families/$(fam)/include)
+NEW_METAL_DEVICE_OBJECTS := $(foreach fam,$(NEW_METAL_FAMILIES),build/metal/$(fam)_device_stage.o)
+
+define NEW_METAL_DEVICE_RULE
+build/metal/$(1)_device_stage.o: model-families/$(1)/device/$(1)_device_stage.c model-families/$(1)/include/sparkpipe/spark_$(1)_device_stage.h $$(DEVICE_RUNNER_HEADERS) | build
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(CORE_INCLUDE_FLAGS) -Imodel-families/$(1)/include $$(DEVICE_RUNNER_INCLUDE_FLAGS) $$(CFLAGS) -fPIC -c $$< -o $$@
+endef
+$(foreach fam,$(NEW_METAL_FAMILIES),$(eval $(call NEW_METAL_DEVICE_RULE,$(fam))))
+
+ALL_METAL_DEVICE_OBJECTS := $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(HY4_FLASH_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(DSV4_PRO_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(KEYE_VL_DEVICE_OBJECT) $(GIGACHAT4_DEVICE_OBJECT) $(NEW_METAL_DEVICE_OBJECTS)
+ALL_METAL_DEVICE_INCLUDE_FLAGS := $(QWEN38_DEVICE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(KEYE_VL_DEVICE_INCLUDE_FLAGS) $(GIGACHAT4_DEVICE_INCLUDE_FLAGS) $(NEW_METAL_DEVICE_INCLUDE_FLAGS)
+
+build/metal_stage_run: tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(ALL_METAL_DEVICE_OBJECTS) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(ALL_METAL_DEVICE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(ALL_METAL_DEVICE_OBJECTS) $(DEVICE_RUNNER_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP metal_stage_run (no Metal device library)"; fi
 
 build/test_device_contract: tests/test_device_contract.c $(DEVICE_HOST_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_DEVICE_TEST_LIBRARY='"$(METAL_TEST_KERNEL_LIBRARY)"' $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_host $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
@@ -1674,8 +1722,14 @@ build/test_device_contract: tests/test_device_contract.c $(DEVICE_HOST_LIBRARY) 
 build/test_device_shared_memory: tests/test_device_shared_memory.c $(DEVICE_HOST_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_host $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
 
-build/test_device_serving_runner: tests/test_device_serving_runner.c inference/runner/device_serving_runner.c $(DEVICE_RUNNER_HEADERS) $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_serving_runner.c inference/runner/device_serving_runner.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+build/test_device_serving_runner: tests/test_device_serving_runner.c inference/runner/device_serving_runner.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_RUNNER_HEADERS) $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_serving_runner.c inference/runner/device_serving_runner.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/test_device_collective_tb5: tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/tb5_allreduce_bench: tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(if $(filter Darwin,$(UNAME_S)),$(DEVICE_METAL_LIBRARY),$(DEVICE_HOST_SOURCES)) $(DEVICE_HEADERS) | build
+	@if [ "$(UNAME_S)" = Darwin ] && [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDFLAGS) $(LDLIBS) -o $@; else $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@; fi
 
 build/test_device_instance_a.$(SHARED_LIBRARY_EXT) build/test_device_instance_b.$(SHARED_LIBRARY_EXT): tests/device_instance_module.c $(DEVICE_HOST_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_host $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@

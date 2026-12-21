@@ -61,6 +61,7 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 	auto origin_right = right.slice(0, n0);
 	auto total = operation.template get_destination_cooperative_tensor<decltype(origin_left), decltype(origin_right), float>();
 	auto partial = operation.template get_destination_cooperative_tensor<decltype(origin_left), decltype(origin_right), float>();
+	#pragma clang loop unroll(full)
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 			total[i] = 0.0f;
@@ -76,10 +77,12 @@ kernel void spark_gemm_fp8_blocks(constant SparkGemvParams &p [[buffer(0)]], dev
 		auto tile_right = right.slice(k0, n0);
 		operation.run(tile_left, tile_right, partial);
 		threadgroup_barrier(mem_flags::mem_threadgroup);
+		#pragma clang loop unroll(full)
 		for ( uint16_t i = 0; i < partial.get_capacity(); ++i )
 			if ( partial.is_valid_element(i) )
 				total[i] = fma(partial[i], tile_scale[buf][partial.get_multidimensional_index(i)[0]], total[i]);
 	}
+	#pragma clang loop unroll(full)
 	for ( uint16_t i = 0; i < total.get_capacity(); ++i )
 		if ( total.is_valid_element(i) )
 		{
@@ -195,46 +198,52 @@ template [[host_name("spark_gemm_rows64")]] kernel void spark_gemm_rows<64>(cons
 kernel void spark_gemm_reduce(constant SparkGemvParams &p [[buffer(0)]], device const float *partial [[buffer(1)]], device void *out [[buffer(2)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint n0 = (group.x * group_size.x + tid) * 4u, m = group.y;
+	const uint n0 = (group.x * group_size.x + tid) * 8u, m = group.y;
 	if ( n0 >= p.output_dimension )
 		return;
 	const ulong row_stride = (ulong)p.rows * p.output_dimension;
 	const ulong base = (ulong)m * p.output_dimension + n0;
-	if ( n0 + 4u <= p.output_dimension && (p.output_dimension & 3u) == 0u )
+	if ( n0 + 8u <= p.output_dimension && (p.output_dimension & 7u) == 0u )
 	{
-		float4 total = float4(0.0f);
+		float4 lo = float4(0.0f), hi = float4(0.0f);
+		#pragma clang loop unroll_count(4)
 		for ( uint split = 0u; split < p.splits; split++ )
-			total += *(device const float4 *)(partial + (ulong)split * row_stride + base);
+		{
+			device const float4 *src = (device const float4 *)(partial + (ulong)split * row_stride + base);
+			lo += src[0];
+			hi += src[1];
+		}
 		const ulong at = (ulong)m * p.output_stride + n0;
 		if ( p.output_f32 != 0u )
 		{
 			device float *dst = (device float *)out + at;
 			if ( ((ulong)dst & 15ul) == 0ul )
-				*(device float4 *)dst = total;
+			{
+				((device float4 *)dst)[0] = lo;
+				((device float4 *)dst)[1] = hi;
+			}
 			else
 			{
-				dst[0] = total.x;
-				dst[1] = total.y;
-				dst[2] = total.z;
-				dst[3] = total.w;
+				dst[0] = lo.x; dst[1] = lo.y; dst[2] = lo.z; dst[3] = lo.w;
+				dst[4] = hi.x; dst[5] = hi.y; dst[6] = hi.z; dst[7] = hi.w;
 			}
 		}
 		else
 		{
 			device ushort *dst = (device ushort *)out + at;
-			if ( ((ulong)dst & 7ul) == 0ul )
-				*(device uint2 *)dst = SparkPack4(total);
+			if ( ((ulong)dst & 15ul) == 0ul )
+				*(device uint4 *)dst = SparkPack8(lo, hi);
 			else
 			{
-				dst[0] = SparkMathFloatToBf16(total.x);
-				dst[1] = SparkMathFloatToBf16(total.y);
-				dst[2] = SparkMathFloatToBf16(total.z);
-				dst[3] = SparkMathFloatToBf16(total.w);
+				dst[0] = SparkMathFloatToBf16(lo.x); dst[1] = SparkMathFloatToBf16(lo.y);
+				dst[2] = SparkMathFloatToBf16(lo.z); dst[3] = SparkMathFloatToBf16(lo.w);
+				dst[4] = SparkMathFloatToBf16(hi.x); dst[5] = SparkMathFloatToBf16(hi.y);
+				dst[6] = SparkMathFloatToBf16(hi.z); dst[7] = SparkMathFloatToBf16(hi.w);
 			}
 		}
 		return;
 	}
-	for ( uint k = 0u; k < 4u && n0 + k < p.output_dimension; k++ )
+	for ( uint k = 0u; k < 8u && n0 + k < p.output_dimension; k++ )
 	{
 		float total = 0.0f;
 		for ( uint split = 0u; split < p.splits; split++ )

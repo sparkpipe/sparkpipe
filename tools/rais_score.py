@@ -713,7 +713,7 @@ def score_fleet(
                 "bottleneck": roi["bottleneck"],
             })
 
-    if hw.ranks >= 8 or weights_override is not None or len(by_canonical) > 1:
+    if hw.ranks >= 7 or weights_override is not None or len(by_canonical) > 1:
         for missing_m in missing_models:
             w = float(weights[missing_m])
             fleet_roi.append({
@@ -730,7 +730,7 @@ def score_fleet(
     idx_score = round((strict_sum if missing_models else raw_covered) / div, 2)
     unique_badges = list(dict.fromkeys(m["stack_badge"] for m in per_model if m.get("stack_badge")))
     provenance = evaluate_provenance(records, expected_commit=expected_commit, strict_provenance=strict_provenance, require_commit=require_commit)
-    full_req = hw.ranks >= 8 or weights_override is not None
+    full_req = hw.ranks >= 7 or weights_override is not None
     hard_invalid = bool(any_invalid or not provenance["valid"] or (require_full_basket and full_req and missing_models))
     valid_basket = sum(1 for k in expected_models if k in by_canonical and by_canonical[k]["status"] == "VALID")
     valid_models = valid_basket if any(k in by_canonical for k in expected_models) else sum(1 for m in per_model if m["status"] == "VALID")

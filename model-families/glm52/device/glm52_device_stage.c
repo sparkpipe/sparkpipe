@@ -117,7 +117,7 @@ static SparkStatus Glm52DeviceConfigure(void *raw, const SparkStageRunnerModelOp
 	SparkDeviceStage *s = &state->base.stage;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", v->vocab / v->tp_degree }, { "experts", v->experts },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) }, { "experts", v->experts },
 		{ "local_experts", v->experts }, { "top_k", v->top_k }, { "ffn_rows", Glm52DeviceDenseRows(v) }, { "shared_rows", Glm52DeviceMoeRows(v) }, { "moe_rows", Glm52DeviceMoeRows(v) }
 	};
 	if ( state->base.shape.index_page_bytes == 0u ) return SparkDeviceStageRefuse(s, SPARK_STATUS_UNSUPPORTED, "the indexer's key cache needs a page size");
@@ -327,8 +327,8 @@ static SparkStatus Glm52DeviceBindDevice(void *m, const SparkStageRunnerDeviceWe
 	  SPARK_AXK2_TP16_STAGE_ROPE, 128u, 128u, 1536u, 2048u, 256u, 8u, 2048u, 18432u, 128u, 1u, 16u, 8u, 4u, 131072u, 64u, \
 	  SPARK_AXK2_TP16_STAGE_INDEX_DIM, 1u, 1e-06f, 1000000.0f, 0.0825202391f, 2.5f, 2.0f, 32.0f, 1.0f, 1e-06f, 0.0883883476f, Axk2HasIndexer }
 
-static const Glm52DeviceVariant glm53_full_variants[4] = { GLM53_FULL_VARIANT(1u), GLM53_FULL_VARIANT(2u), GLM53_FULL_VARIANT(4u), GLM53_FULL_VARIANT(8u) };
-static const Glm52DeviceVariant axk2_variants[4] = { AXK2_VARIANT(1u), AXK2_VARIANT(2u), AXK2_VARIANT(4u), AXK2_VARIANT(8u) };
+static const Glm52DeviceVariant glm53_full_variants[4] = { GLM53_FULL_VARIANT(1u), GLM53_FULL_VARIANT(2u), GLM53_FULL_VARIANT(4u), GLM53_FULL_VARIANT(8u)  };
+static const Glm52DeviceVariant axk2_variants[4] = { AXK2_VARIANT(1u), AXK2_VARIANT(2u), AXK2_VARIANT(4u), AXK2_VARIANT(8u)  };
 
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkGlm53FullDeviceStageModelAt, Glm52, glm53, "sparkpipe_glm53_full_device", "glm-5.3-full", &glm52_device_spec, glm53_full_variants, SparkDeviceStageClose, Glm52DeviceStep, Glm52DeviceKeepRows, Glm52DeviceBindDevice)
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkAxk2DeviceStageModelAt, Glm52, axk2, "sparkpipe_axk2_device", "ax-k2", &glm52_device_spec, axk2_variants, SparkDeviceStageClose, Glm52DeviceStep, Glm52DeviceKeepRows, Glm52DeviceBindDevice)

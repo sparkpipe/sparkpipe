@@ -1,5 +1,7 @@
 #include "inference/kernels/metal/common.metal"
 
+static_assert(SPARK_SAMPLE_THREADS <= 32u * 32u, "one reduction slot per simdgroup");
+
 #define SPARK_SAMPLE_DIGIT_BITS 8u
 #define SPARK_SAMPLE_DIGITS (1u << SPARK_SAMPLE_DIGIT_BITS)
 #define SPARK_SAMPLE_PASSES (64u / SPARK_SAMPLE_DIGIT_BITS)
@@ -17,66 +19,88 @@ struct SparkSampleScratch
 	threadgroup uint *unique_weighted;
 	threadgroup atomic_uint *picked_count;
 	uint tid;
+	uint lane;
+	uint simd;
+	uint simds;
 };
+
+static inline ulong SparkSimdShuffleXorU64(ulong value, ushort mask)
+{
+	const uint2 bits = as_type<uint2>(value);
+	return as_type<ulong>(uint2(simd_shuffle_xor(bits.x, mask), simd_shuffle_xor(bits.y, mask)));
+}
+
+static inline ulong SparkSimdMaxU64(ulong value)
+{
+	for ( ushort mask = 16u; mask > 0u; mask >>= 1u )
+	{
+		const ulong other = SparkSimdShuffleXorU64(value, mask);
+		value = other > value ? other : value;
+	}
+	return value;
+}
+
+static inline ulong SparkSimdSumU64(ulong value)
+{
+	for ( ushort mask = 16u; mask > 0u; mask >>= 1u )
+		value += SparkSimdShuffleXorU64(value, mask);
+	return value;
+}
 
 static inline float SparkSampleMax(thread const SparkSampleScratch &s, float value)
 {
-	s.values[s.tid] = value;
+	value = simd_max(value);
+	if ( s.lane == 0u )
+		s.values[s.simd] = value;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride )
-			s.values[s.tid] = fmax(s.values[s.tid],s.values[s.tid + stride]);
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const float result = s.values[0];
+	const float result = simd_max(s.lane < s.simds ? s.values[s.lane] : -INFINITY);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	return result;
 }
 
 static inline float SparkSampleSum(thread const SparkSampleScratch &s, float value)
 {
-	s.values[s.tid] = value;
+	value = simd_sum(value);
+	if ( s.lane == 0u )
+		s.values[s.simd] = value;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride )
-			s.values[s.tid] += s.values[s.tid + stride];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const float result = s.values[0];
+	const float result = simd_sum(s.lane < s.simds ? s.values[s.lane] : 0.0f);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	return result;
 }
 
 static inline ulong SparkSampleMaxKey(thread const SparkSampleScratch &s, ulong key)
 {
-	s.keys[s.tid] = key;
+	key = SparkSimdMaxU64(key);
+	if ( s.lane == 0u )
+		s.keys[s.simd] = key;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride && s.keys[s.tid + stride] > s.keys[s.tid] )
-			s.keys[s.tid] = s.keys[s.tid + stride];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const ulong result = s.keys[0];
+	const ulong result = SparkSimdMaxU64(s.lane < s.simds ? s.keys[s.lane] : 0ul);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	return result;
 }
 
 static inline ulong SparkSampleSumKey(thread const SparkSampleScratch &s, ulong value)
 {
-	s.keys[s.tid] = value;
+	value = SparkSimdSumU64(value);
+	if ( s.lane == 0u )
+		s.keys[s.simd] = value;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride )
-			s.keys[s.tid] += s.keys[s.tid + stride];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const ulong result = s.keys[0];
+	const ulong result = SparkSimdSumU64(s.lane < s.simds ? s.keys[s.lane] : 0ul);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	return result;
+}
+
+static inline ulong SparkSampleBest4(ulong best, float4 x, uint base)
+{
+	const ulong a = SparkMathSampleKey(x.x, base);
+	const ulong b = SparkMathSampleKey(x.y, base + 1u);
+	const ulong c = SparkMathSampleKey(x.z, base + 2u);
+	const ulong d = SparkMathSampleKey(x.w, base + 3u);
+	best = a > best ? a : best;
+	best = b > best ? b : best;
+	best = c > best ? c : best;
+	return d > best ? d : best;
 }
 
 static inline void SparkSampleCount(thread const SparkSampleScratch &s, uint digit, ulong weight)
@@ -94,9 +118,49 @@ static inline ulong SparkSampleCounted(thread const SparkSampleScratch &s, uint 
 		(ulong)atomic_load_explicit(&s.low[digit],memory_order_relaxed));
 }
 
+static inline void SparkSampleSelectVisit(thread const SparkSampleScratch &s, float logit, uint token, ulong floor_key, uint pass, uint shift,
+	ulong prefix, bool by_mass, float maximum, float inverse_temperature, thread uint &matches, thread ulong &match_key, thread uint &match_weighted)
+{
+	const ulong key = SparkMathSampleKey(logit,token);
+	if ( key < floor_key || (pass != 0u && (key >> (shift + SPARK_SAMPLE_DIGIT_BITS)) != (prefix >> (shift + SPARK_SAMPLE_DIGIT_BITS))) )
+		return;
+	const ulong weight = by_mass ? SparkMathSampleMass(logit,maximum,inverse_temperature) : 1ul;
+	matches++;
+	match_key = key;
+	match_weighted = weight != 0ul ? 1u : 0u;
+	if ( weight != 0ul )
+		SparkSampleCount(s,(uint)((key >> shift) & (SPARK_SAMPLE_DIGITS - 1u)),weight);
+}
+
+static inline void SparkSamplePickLogprob(thread const SparkSampleScratch &s, float logit, uint token, ulong threshold, uint count)
+{
+	const ulong key = SparkMathSampleKey(logit,token);
+	if ( key >= threshold )
+	{
+		const uint slot = atomic_fetch_add_explicit(s.picked_count,1u,memory_order_relaxed);
+		if ( slot < count )
+			s.picked[slot] = key;
+	}
+}
+
+static inline ulong SparkSampleMassItem(float logit, uint token, ulong floor_key, float maximum, float inverse_temperature)
+{
+	return SparkMathSampleKey(logit, token) >= floor_key ? SparkMathSampleMass(logit, maximum, inverse_temperature) : 0ul;
+}
+
+static inline ulong SparkSampleGumbelItem(ulong best, float logit, uint token, ulong floor_key, float inverse_temperature, ulong seed, uint position)
+{
+	if ( SparkMathSampleKey(logit, token) < floor_key )
+		return best;
+	const ulong key = SparkMathSampleKey(fma(logit, inverse_temperature, SparkMathGumbelNoise(seed, position, token)), token);
+	return key > best ? key : best;
+}
+
 static inline ulong SparkSampleSelect(thread const SparkSampleScratch &s, device const float *logits, uint vocabulary, ulong floor_key,
 	ulong target, bool by_mass, float maximum, float inverse_temperature)
 {
+	const bool vec4 = ((ulong)logits & 15ul) == 0ul;
+	const uint n4 = vocabulary & ~3u;
 	ulong prefix = 0ul, above = 0ul;
 	for ( uint pass = 0u; pass < SPARK_SAMPLE_PASSES; pass++ )
 	{
@@ -111,19 +175,22 @@ static inline ulong SparkSampleSelect(thread const SparkSampleScratch &s, device
 		if ( s.tid == 0u )
 			atomic_store_explicit(s.unique_count,0u,memory_order_relaxed);
 		threadgroup_barrier(mem_flags::mem_threadgroup);
-		for ( uint token = s.tid; token < vocabulary; token += SPARK_SAMPLE_THREADS )
+		if ( vec4 )
 		{
-			const float logit = logits[token];
-			const ulong key = SparkMathSampleKey(logit,token);
-			if ( key < floor_key || (pass != 0u && (key >> (shift + SPARK_SAMPLE_DIGIT_BITS)) != (prefix >> (shift + SPARK_SAMPLE_DIGIT_BITS))) )
-				continue;
-			const ulong weight = by_mass ? SparkMathSampleMass(logit,maximum,inverse_temperature) : 1ul;
-			matches++;
-			match_key = key;
-			match_weighted = weight != 0ul ? 1u : 0u;
-			if ( weight != 0ul )
-				SparkSampleCount(s,(uint)((key >> shift) & (SPARK_SAMPLE_DIGITS - 1u)),weight);
+			for ( uint token = s.tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
+			{
+				const float4 x = *(device const float4 *)(logits + token);
+				SparkSampleSelectVisit(s,x.x,token,floor_key,pass,shift,prefix,by_mass,maximum,inverse_temperature,matches,match_key,match_weighted);
+				SparkSampleSelectVisit(s,x.y,token + 1u,floor_key,pass,shift,prefix,by_mass,maximum,inverse_temperature,matches,match_key,match_weighted);
+				SparkSampleSelectVisit(s,x.z,token + 2u,floor_key,pass,shift,prefix,by_mass,maximum,inverse_temperature,matches,match_key,match_weighted);
+				SparkSampleSelectVisit(s,x.w,token + 3u,floor_key,pass,shift,prefix,by_mass,maximum,inverse_temperature,matches,match_key,match_weighted);
+			}
+			if ( n4 + s.tid < vocabulary )
+				SparkSampleSelectVisit(s,logits[n4 + s.tid],n4 + s.tid,floor_key,pass,shift,prefix,by_mass,maximum,inverse_temperature,matches,match_key,match_weighted);
 		}
+		else
+			for ( uint token = s.tid; token < vocabulary; token += SPARK_SAMPLE_THREADS )
+				SparkSampleSelectVisit(s,logits[token],token,floor_key,pass,shift,prefix,by_mass,maximum,inverse_temperature,matches,match_key,match_weighted);
 		if ( matches != 0u )
 			atomic_fetch_add_explicit(s.unique_count,matches,memory_order_relaxed);
 		if ( matches == 1u )
@@ -198,19 +265,27 @@ static inline void SparkSampleTopLogprobs(thread const SparkSampleScratch &s, de
 	device SparkSampleLogprob *out)
 {
 	const ulong threshold = SparkSampleSelect(s,logits,vocabulary,0ul,count,false,0.0f,0.0f);
+	const bool vec4 = ((ulong)logits & 15ul) == 0ul;
+	const uint n4 = vocabulary & ~3u;
 	if ( s.tid == 0u )
 		atomic_store_explicit(s.picked_count,0u,memory_order_relaxed);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint token = s.tid; token < vocabulary; token += SPARK_SAMPLE_THREADS )
+	if ( vec4 )
 	{
-		const ulong key = SparkMathSampleKey(logits[token],token);
-		if ( key >= threshold )
+		for ( uint token = s.tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
 		{
-			const uint slot = atomic_fetch_add_explicit(s.picked_count,1u,memory_order_relaxed);
-			if ( slot < count )
-				s.picked[slot] = key;
+			const float4 x = *(device const float4 *)(logits + token);
+			SparkSamplePickLogprob(s,x.x,token,threshold,count);
+			SparkSamplePickLogprob(s,x.y,token + 1u,threshold,count);
+			SparkSamplePickLogprob(s,x.z,token + 2u,threshold,count);
+			SparkSamplePickLogprob(s,x.w,token + 3u,threshold,count);
 		}
+		if ( n4 + s.tid < vocabulary )
+			SparkSamplePickLogprob(s,logits[n4 + s.tid],n4 + s.tid,threshold,count);
 	}
+	else
+		for ( uint token = s.tid; token < vocabulary; token += SPARK_SAMPLE_THREADS )
+			SparkSamplePickLogprob(s,logits[token],token,threshold,count);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( s.tid == 0u )
 	{
@@ -235,10 +310,11 @@ static inline void SparkSampleTopLogprobs(thread const SparkSampleScratch &s, de
 
 kernel void spark_sample_rows(constant SparkSampleParams &p [[buffer(0)]], device const float *logits [[buffer(1)]],
 	device const SparkSampleRow *rows [[buffer(2)]], device uint *tokens [[buffer(3)]], device float *chosen_logits [[buffer(4)]],
-	device SparkSampleLogprob *logprobs [[buffer(5)]], uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]])
+	device SparkSampleLogprob *logprobs [[buffer(5)]], uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
-	threadgroup float values[SPARK_SAMPLE_THREADS];
-	threadgroup ulong keys[SPARK_SAMPLE_THREADS];
+	threadgroup float values[32];
+	threadgroup ulong keys[32];
 	threadgroup atomic_uint low[SPARK_SAMPLE_DIGITS];
 	threadgroup atomic_uint high[SPARK_SAMPLE_DIGITS];
 	threadgroup ulong choice[2];
@@ -247,58 +323,137 @@ kernel void spark_sample_rows(constant SparkSampleParams &p [[buffer(0)]], devic
 	threadgroup atomic_uint unique_count[1];
 	threadgroup uint unique_weighted[1];
 	threadgroup atomic_uint picked_count[1];
-	const SparkSampleScratch s = { values, keys, low, high, choice, picked, unique_key, unique_count, unique_weighted, picked_count, tid };
+	const SparkSampleScratch s = { values, keys, low, high, choice, picked, unique_key, unique_count, unique_weighted, picked_count, tid, lane, simd, simds };
 	if ( row >= p.rows )
 		return;
 	const SparkSampleRow rule = rows[row];
 	device const float *v = logits + (ulong)rule.head_row * p.logit_stride;
 	device SparkSampleLogprob *out = logprobs + (ulong)row * SPARK_SAMPLE_MAX_LOGPROBS;
-	float maximum = -INFINITY, lse;
+	const bool vec4 = ((ulong)v & 15ul) == 0ul;
+	const uint n4 = p.vocabulary & ~3u;
+	float maximum = -INFINITY, lse = -INFINITY;
 	ulong best = 0ul;
-	for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
-		maximum = fmax(maximum,v[token]);
-	maximum = SparkSampleMax(s,maximum);
-	lse = maximum;
+	if ( rule.inverse_temperature == 0.0f )
+	{
+		if ( vec4 )
+		{
+			float4 m4 = float4(-INFINITY);
+			for ( uint token = tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
+			{
+				const float4 x = *(device const float4 *)(v + token);
+				best = SparkSampleBest4(best, x, token);
+				if ( rule.logprobs != 0u )
+					m4 = fmax(m4, x);
+			}
+			if ( rule.logprobs != 0u )
+				maximum = fmax(fmax(m4.x, m4.y), fmax(m4.z, m4.w));
+			if ( n4 + tid < p.vocabulary )
+			{
+				const float logit = v[n4 + tid];
+				const ulong key = SparkMathSampleKey(logit, n4 + tid);
+				best = key > best ? key : best;
+				if ( rule.logprobs != 0u )
+					maximum = fmax(maximum, logit);
+			}
+		}
+		else
+			for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+			{
+				const float logit = v[token];
+				const ulong key = SparkMathSampleKey(logit, token);
+				best = key > best ? key : best;
+				if ( rule.logprobs != 0u )
+					maximum = fmax(maximum, logit);
+			}
+		if ( rule.logprobs != 0u )
+		{
+			maximum = SparkSampleMax(s, maximum);
+			lse = maximum;
+		}
+	}
+	else
+	{
+		if ( vec4 )
+		{
+			float4 m4 = float4(-INFINITY);
+			for ( uint token = tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
+				m4 = fmax(m4, *(device const float4 *)(v + token));
+			maximum = fmax(fmax(m4.x, m4.y), fmax(m4.z, m4.w));
+			if ( n4 + tid < p.vocabulary )
+				maximum = fmax(maximum, v[n4 + tid]);
+		}
+		else
+			for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+				maximum = fmax(maximum, v[token]);
+		maximum = SparkSampleMax(s, maximum);
+		lse = maximum;
+	}
 	if ( rule.logprobs != 0u )
 	{
 		float sum = 0.0f;
-		for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
-			sum += SPARK_MATH_EXP(v[token] - maximum);
-		lse = maximum + SPARK_MATH_LOG(SparkSampleSum(s,sum));
-	}
-	if ( rule.inverse_temperature == 0.0f )
-		for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+		if ( vec4 )
 		{
-			const ulong key = SparkMathSampleKey(v[token],token);
-			best = key > best ? key : best;
+			for ( uint token = tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
+			{
+				const float4 x = *(device const float4 *)(v + token) - maximum;
+				sum += SPARK_MATH_EXP(x.x) + SPARK_MATH_EXP(x.y) + SPARK_MATH_EXP(x.z) + SPARK_MATH_EXP(x.w);
+			}
+			if ( n4 + tid < p.vocabulary )
+				sum += SPARK_MATH_EXP(v[n4 + tid] - maximum);
 		}
-	else
+		else
+			for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+				sum += SPARK_MATH_EXP(v[token] - maximum);
+		lse = maximum + SPARK_MATH_LOG(SparkSampleSum(s, sum));
+	}
+	if ( rule.inverse_temperature != 0.0f )
 	{
 		ulong floor_key = 0ul;
 		if ( rule.top_k != 0u && rule.top_k < p.vocabulary )
-			floor_key = SparkSampleSelect(s,v,p.vocabulary,0ul,rule.top_k,false,0.0f,0.0f);
+			floor_key = SparkSampleSelect(s, v, p.vocabulary, 0ul, rule.top_k, false, 0.0f, 0.0f);
 		if ( rule.nucleus != 0.0f )
 		{
 			ulong total = 0ul;
-			for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
-				if ( SparkMathSampleKey(v[token],token) >= floor_key )
-					total += SparkMathSampleMass(v[token],maximum,rule.inverse_temperature);
-			total = SparkSampleSumKey(s,total);
-			ulong target = SparkSampleNucleusTarget(total,rule.nucleus);
+			if ( vec4 )
+			{
+				for ( uint token = tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
+				{
+					const float4 x = *(device const float4 *)(v + token);
+					total += SparkSampleMassItem(x.x, token, floor_key, maximum, rule.inverse_temperature) +
+						SparkSampleMassItem(x.y, token + 1u, floor_key, maximum, rule.inverse_temperature) +
+						SparkSampleMassItem(x.z, token + 2u, floor_key, maximum, rule.inverse_temperature) +
+						SparkSampleMassItem(x.w, token + 3u, floor_key, maximum, rule.inverse_temperature);
+				}
+				if ( n4 + tid < p.vocabulary )
+					total += SparkSampleMassItem(v[n4 + tid], n4 + tid, floor_key, maximum, rule.inverse_temperature);
+			}
+			else
+				for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+					total += SparkSampleMassItem(v[token], token, floor_key, maximum, rule.inverse_temperature);
+			total = SparkSampleSumKey(s, total);
+			ulong target = SparkSampleNucleusTarget(total, rule.nucleus);
 			target = target != 0ul ? target : 1ul;
-			const ulong key = SparkSampleSelect(s,v,p.vocabulary,floor_key,target,true,maximum,rule.inverse_temperature);
+			const ulong key = SparkSampleSelect(s, v, p.vocabulary, floor_key, target, true, maximum, rule.inverse_temperature);
 			floor_key = key > floor_key ? key : floor_key;
 		}
-		for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+		if ( vec4 )
 		{
-			const float logit = v[token];
-			if ( SparkMathSampleKey(logit,token) < floor_key )
-				continue;
-			const ulong key = SparkMathSampleKey(fma(logit,rule.inverse_temperature,SparkMathGumbelNoise(rule.seed,rule.position,token)),token);
-			best = key > best ? key : best;
+			for ( uint token = tid * 4u; token < n4; token += SPARK_SAMPLE_THREADS * 4u )
+			{
+				const float4 x = *(device const float4 *)(v + token);
+				best = SparkSampleGumbelItem(best, x.x, token, floor_key, rule.inverse_temperature, rule.seed, rule.position);
+				best = SparkSampleGumbelItem(best, x.y, token + 1u, floor_key, rule.inverse_temperature, rule.seed, rule.position);
+				best = SparkSampleGumbelItem(best, x.z, token + 2u, floor_key, rule.inverse_temperature, rule.seed, rule.position);
+				best = SparkSampleGumbelItem(best, x.w, token + 3u, floor_key, rule.inverse_temperature, rule.seed, rule.position);
+			}
+			if ( n4 + tid < p.vocabulary )
+				best = SparkSampleGumbelItem(best, v[n4 + tid], n4 + tid, floor_key, rule.inverse_temperature, rule.seed, rule.position);
 		}
+		else
+			for ( uint token = tid; token < p.vocabulary; token += SPARK_SAMPLE_THREADS )
+				best = SparkSampleGumbelItem(best, v[token], token, floor_key, rule.inverse_temperature, rule.seed, rule.position);
 	}
-	best = SparkSampleMaxKey(s,best);
+	best = SparkSampleMaxKey(s, best);
 	const uint chosen = SparkMathSampleKeyToken(best);
 	if ( tid == 0u )
 	{
@@ -312,5 +467,5 @@ kernel void spark_sample_rows(constant SparkSampleParams &p [[buffer(0)]], devic
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( rule.logprobs > 1u )
-		SparkSampleTopLogprobs(s,v,p.vocabulary,rule.logprobs - 1u,lse,out + 1u);
+		SparkSampleTopLogprobs(s, v, p.vocabulary, rule.logprobs - 1u, lse, out + 1u);
 }

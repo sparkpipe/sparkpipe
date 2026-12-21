@@ -421,7 +421,9 @@ static bool SpE55EmitTargetLayer(SpRankWriter *w, const SpCheckpoint *ckpt, cons
     ok = ok && SpInk2EmitBf16RowSlice(w, ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
     if (is_dsa == 0u)
     {
-        const uint32_t grp = rank / 2u, half = rank % 2u, o_sl = c->o_lora / 2u, o_w = c->o_groups * c->o_lora, grp_in = (c->heads * c->hca_dim) / c->o_groups;
+        const uint32_t o_w = c->o_groups * c->o_lora, o_sl = o_w / tp, o_off = rank * o_sl, grp_in = (c->heads * c->hca_dim) / c->o_groups;
+        const uint32_t grp = tp > c->o_groups ? (rank / 2u) : (rank * (c->o_groups / tp));
+        const uint32_t wo_r = tp > c->o_groups ? c->o_lora : o_sl, wo_c0 = tp > c->o_groups ? ((rank % 2u) * (grp_in / 2u)) : 0u, wo_nc = tp > c->o_groups ? (grp_in / 2u) : grp_in;
         snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_down_proj", lpfx); snprintf(d1, sizeof(d1), "layers.%u.q_a", l);
         ok = ok && SpE55EmitFp8(w, ckpt, s1, d1, c->q_lora, H, 0u, c->q_lora, 0u, H);
         snprintf(s1, sizeof(s1), "%s.self_attn.q_layernorm.weight", lpfx); snprintf(d1, sizeof(d1), "layers.%u.q_a_norm", l);
@@ -444,11 +446,11 @@ static bool SpE55EmitTargetLayer(SpRankWriter *w, const SpCheckpoint *ckpt, cons
         ok = ok && SpR1EmitBf16Rows(w, ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
         snprintf(s1, sizeof(s1), "%s.self_attn.linear_o_group_proj", lpfx); snprintf(s2, sizeof(s2), "%s.self_attn.linear_o_group_proj_scale_inv", lpfx);
         snprintf(d1, sizeof(d1), "layers.%u.wo_a", l);
-        ok = ok && SpE55EmitFp8Raw(w, ckpt, s1, s2, d1, o_w, grp_in, grp * c->o_lora, c->o_lora, half * (grp_in / 2u), grp_in / 2u);
+        ok = ok && SpE55EmitFp8Raw(w, ckpt, s1, s2, d1, o_w, grp_in, grp * c->o_lora, wo_r, wo_c0, wo_nc);
         snprintf(s1, sizeof(s1), "%s.self_attn.gate_proj", lpfx); snprintf(d1, sizeof(d1), "layers.%u.o_gate", l);
-        ok = ok && SpE55EmitFp8(w, ckpt, s1, d1, o_w, c->q_lora, grp * c->o_lora + half * o_sl, o_sl, 0u, c->q_lora);
+        ok = ok && SpE55EmitFp8(w, ckpt, s1, d1, o_w, c->q_lora, o_off, o_sl, 0u, c->q_lora);
         snprintf(s1, sizeof(s1), "%s.self_attn.o_proj", lpfx); snprintf(d1, sizeof(d1), "layers.%u.wo_b", l);
-        ok = ok && SpE55EmitFp8(w, ckpt, s1, d1, H, o_w, 0u, H, grp * c->o_lora + half * o_sl, o_sl);
+        ok = ok && SpE55EmitFp8(w, ckpt, s1, d1, H, o_w, 0u, H, o_off, o_sl);
     }
     else
     {
@@ -564,15 +566,13 @@ static int SpCmdPackErnie55(int argc, char **argv)
         else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-ernie55: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (!aok || source_dir == 0 || out_dir == 0 || tp != 16u || only_rank >= (int32_t)tp || !SpIsSafeName(pack_name))
-    {
-        fprintf(stderr, "usage: sparkpipe_pack pack-ernie55 --source <dir> --out <dir> [--tp 16] [--rank R] [--name ernie55_flash]\n");
+    if (!aok || source_dir == 0 || out_dir == 0 || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp || !SpIsSafeName(pack_name)) {
+        fprintf(stderr, "usage: sparkpipe_pack pack-ernie55 --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name ernie55_flash]\n");
         return 2;
     }
     if (!SpE55ParseConfig(source_dir, &cfg)) return 1;
-    if (cfg.o_groups != tp / 2u || (cfg.vocab % tp) != 0u || (cfg.experts % tp) != 0u ||
-        (cfg.heads % tp) != 0u || (cfg.dense_inter % tp) != 0u || (cfg.shared_inter % tp) != 0u || (cfg.moe_latent % tp) != 0u)
-    {
+    if ((tp > cfg.o_groups ? (cfg.o_groups != tp / 2u) : (cfg.o_groups % tp) != 0u) || (cfg.vocab % tp) != 0u || (cfg.experts % tp) != 0u ||
+        (cfg.heads % tp) != 0u || (cfg.dense_inter % tp) != 0u || (cfg.shared_inter % tp) != 0u || (cfg.moe_latent % tp) != 0u) {
         fprintf(stderr, "sparkpipe_pack pack-ernie55: invalid tp=%u rank=%d for ERNIE 5.5 geometry\n", tp, only_rank);
         return 1;
     }

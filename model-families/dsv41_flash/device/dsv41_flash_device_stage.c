@@ -76,7 +76,7 @@ typedef struct D41State
 	SparkTensor streams, pre, post, comb, mixed, normed, quantized, partial, shared_out, router_logits;
 	SparkTensor q_latent, q_normed, query, kv, attended, records, wo_a_out, compressed_kv, compressed_score, pooled, latent;
 	SparkTensor index_key, index_query, index_weights, index_scores, selected, candidate_blocks, candidates;
-	SparkTensor store[2], rope[2], last[2], engram_embed, engram_local, engram_lanes, engram_gathered;
+	SparkTensor store[2], rope[2], last[2], keep_kv, keep_score, engram_embed, engram_local, engram_lanes, engram_gathered;
 	SparkDeviceFfnScratch ffn;
 	SparkDeviceExpertsScratch experts;
 	SparkDeviceBuffer engram_ids, engram_payload, engram_scale, engram_local_ids, pre_init;
@@ -137,23 +137,18 @@ static void D41Shapes(void *raw)
 	}
 }
 
-static uint32_t D41ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
-{
-	D41State *s = (D41State *)raw;
-	const D41Variant *v = s->v;
+static uint32_t D41ScratchSlices(void *raw, SparkDeviceStageSlice *slices) {
+	D41State *s = (D41State *)raw; const D41Variant *v = s->v;
 	const uint32_t max_pos = s->base.stage.max_positions, pos = max_pos < DD_DENSE_KEYS ? max_pos : DD_DENSE_KEYS;
 	const uint32_t dense = max_pos < DD_CANDIDATE_KEYS ? max_pos : DD_CANDIDATE_KEYS, stride = SparkIndexerScoreStride(max_pos);
 	const uint64_t r = s->base.stage.max_rows, h = DD_HIDDEN, t = r * sizeof(uint32_t), parts = 2u * (((uint64_t)pos + 127u) / 128u);
-	const uint64_t rec = SparkDeviceStageMax(SparkOpsAttentionScratchBytes(s->base.stage.max_rows, v->heads, DD_HEAD_DIM, pos),
-		r * v->heads * parts * (DD_HEAD_DIM + 2u) * sizeof(float));
+	const uint64_t kv_keep = (uint64_t)(DD_CACHES - 1u) * s->base.stage.verify_rows * DD_HEAD_DIM * sizeof(float);
+	const uint64_t rec = SparkDeviceStageMax(SparkOpsAttentionScratchBytes(s->base.stage.max_rows, v->heads, DD_HEAD_DIM, pos), r * v->heads * parts * (DD_HEAD_DIM + 2u) * sizeof(float));
 	const uint64_t sf = SparkDeviceStageMax(r * SparkIndexerScoreStride(dense), (uint64_t)stride);
 	const uint64_t bf = SparkDeviceStageMax(sf / DD_CANDIDATE_BLOCK + r * SPARK_INDEXER_SCORE_ALIGN, (uint64_t)SparkIndexerBlockStride(stride, DD_CANDIDATE_BLOCK));
-	const uint64_t dequant = SparkDeviceStageMax(SparkDeviceStageMax(SparkDeviceStageMax((uint64_t)DD_Q_LORA * DD_HIDDEN,
-		(uint64_t)v->query_width * DD_Q_LORA), (uint64_t)DD_INDEX_WIDTH * DD_Q_LORA),
-		SparkDeviceStageMax((uint64_t)DD_HIDDEN * v->output_width,
-		SparkDeviceStageMax((uint64_t)2u * v->shared_rows * DD_HIDDEN, (uint64_t)v->engram_kv_local * DD_ENGRAM_EMBED)));
-	const SparkDeviceStageSlice plan[] =
-	{
+	const uint64_t dequant = SparkDeviceStageMax(SparkDeviceStageMax(SparkDeviceStageMax((uint64_t)DD_Q_LORA * DD_HIDDEN, (uint64_t)v->query_width * DD_Q_LORA), (uint64_t)DD_INDEX_WIDTH * DD_Q_LORA),
+		SparkDeviceStageMax((uint64_t)DD_HIDDEN * v->output_width, SparkDeviceStageMax((uint64_t)2u * v->shared_rows * DD_HIDDEN, (uint64_t)v->engram_kv_local * DD_ENGRAM_EMBED)));
+	const SparkDeviceStageSlice plan[] = {
 		{ r * DD_RESIDUAL * 2u, &s->streams }, { r * DD_STREAMS * sizeof(float), &s->pre }, { r * DD_STREAMS * sizeof(float), &s->post },
 		{ r * DD_STREAMS * DD_STREAMS * sizeof(float), &s->comb }, { r * h * 2u, &s->mixed }, { r * h * 2u, &s->normed },
 		{ r * h * 2u, &s->quantized }, { r * h * 2u, &s->partial }, { r * h * 2u, &s->shared_out },
@@ -165,19 +160,16 @@ static uint32_t D41ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ sf * sizeof(float), &s->index_scores }, { SparkIndexerSelectedBytes(s->base.stage.max_rows, DD_DENSE_KEYS), &s->selected },
 		{ bf * sizeof(float), &s->candidate_blocks }, { SparkIndexerSelectedBytes(s->base.stage.max_rows, DD_CANDIDATE_BLOCKS), &s->candidates },
 		{ t, &s->store[0] }, { t, &s->store[1] }, { t, &s->rope[0] }, { t, &s->rope[1] }, { t, &s->last[0] }, { t, &s->last[1] },
-		{ r * DD_ENGRAM_EMBED * 2u, &s->engram_embed }, { r * v->engram_kv_local * 2u, &s->engram_local },
+		{ kv_keep, &s->keep_kv }, { kv_keep, &s->keep_score }, { r * DD_ENGRAM_EMBED * 2u, &s->engram_embed }, { r * v->engram_kv_local * 2u, &s->engram_local },
 		{ (uint64_t)v->tp_degree * r * v->engram_kv_local * 2u, &s->engram_lanes }, { r * DD_ENGRAM_KV * 2u, &s->engram_gathered },
 		{ r * 2u * v->shared_rows * 2u, &s->ffn.gate_up }, { r * v->shared_rows * 2u, &s->ffn.act }, { dequant * 2u, &s->base.stage.dequant }
 	};
 	return SparkDeviceStageAppendRoutedScratch(&s->experts, r * DD_TOP_K, DD_MOE_INTER, h, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
-static uint32_t D41RecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
-{
-	(void)raw;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ DD_CACHES - 1u, 2u * DD_HEAD_DIM * sizeof(float) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ 1u, (DD_ORDERS + 1u) * sizeof(int32_t) };
-	return 2u;
+static uint32_t D41RecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools) {
+	(void)raw; pools[0] = (SparkDeviceStageRecurrentPlan){ DD_CACHES - 1u, 2u * DD_HEAD_DIM * sizeof(float) };
+	pools[1] = (SparkDeviceStageRecurrentPlan){ 1u, (DD_ORDERS + 1u) * sizeof(int32_t) }; return 2u;
 }
 
 static SparkStatus D41Configure(void *raw, const SparkStageRunnerModelOpen *request)
@@ -185,7 +177,7 @@ static SparkStatus D41Configure(void *raw, const SparkStageRunnerModelOpen *requ
 	D41State *s = (D41State *)raw;
 	const D41Variant *v = s->v;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", DD_HIDDEN }, { "layers", DD_LAYERS }, { "vocab", DD_VOCAB },
-		{ "vocab_rows", DD_VOCAB / v->tp_degree }, { "heads", v->heads }, { "experts", DD_EXPERTS }, { "local_experts", v->local_experts },
+		{ "vocab_rows", SparkCeilDivU32(DD_VOCAB, v->tp_degree) }, { "heads", v->heads }, { "experts", DD_EXPERTS }, { "local_experts", v->local_experts },
 		{ "top_k", DD_TOP_K }, { "shared_rows", v->shared_rows } };
 	SparkStatus status = SparkDeviceStageExpectConfig(&s->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));
 	(void)request;
@@ -239,8 +231,7 @@ static SparkStatus D41AfterReserve(void *raw, const SparkStageRunnerModelOpen *r
 	return SPARK_STATUS_OK;
 }
 
-static void D41Close(void *model)
-{
+static void D41Close(void *model) {
 	D41State *s = (D41State *)model;
 	if ( s == 0 ) return;
 	if ( s->engram_calls != 0 || s->engram_ids.handle != 0u ) (void)SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER);
@@ -249,9 +240,7 @@ static void D41Close(void *model)
 	if ( s->engram_open != 0u ) SparkNamedPackClose(&s->engram_pack);
 	SparkDeviceBuffer *bufs[] = { &s->engram_ids, &s->engram_payload, &s->engram_scale, &s->engram_local_ids, &s->pre_init };
 	for ( uint32_t i = 0u; i < 5u; i++ ) if ( bufs[i]->handle != 0u ) (void)SparkDeviceFree(bufs[i]);
-	free(s->engram_calls);
-	free(s->host_last);
-	SparkDeviceStageClose(model);
+	free(s->engram_calls); free(s->host_last); SparkDeviceStageClose(model);
 }
 
 static SparkStatus D41BindTensors(SparkDeviceStage *st, const SparkStageRunnerDeviceWeights *w, uint32_t l, const D41TensorBind *b, uint32_t n)
@@ -340,52 +329,37 @@ static SparkStatus D41BindWeights(void *raw, const SparkStageRunnerDeviceWeights
 	return SPARK_STATUS_OK;
 }
 
-static SparkHcParams D41HcParams(const SparkDeviceFrame *f)
-{
+static SparkHcParams D41HcParams(const SparkDeviceFrame *f) {
 	return (SparkHcParams){ .rows = f->t.rows, .streams = DD_STREAMS, .width = DD_HIDDEN, .mixes = SPARK_HC_COMB_MIXES,
-		.norm_epsilon = DD_EPSILON, .hc_epsilon = SPARK_DSV41_FLASH_MODEL_HC_EPS, .post_magnitude = 2.0f,
-		.iterations = SPARK_DSV41_FLASH_MODEL_HC_SINKHORN_ITERATIONS };
+		.norm_epsilon = DD_EPSILON, .hc_epsilon = SPARK_DSV41_FLASH_MODEL_HC_EPS, .post_magnitude = 2.0f, .iterations = SPARK_DSV41_FLASH_MODEL_HC_SINKHORN_ITERATIONS };
 }
-static SparkNgramParams D41NgramParams(const D41State *s, const SparkDeviceFrame *f)
-{
+static SparkNgramParams D41NgramParams(const D41State *s, const SparkDeviceFrame *f) {
 	return (SparkNgramParams){ .rows = f->t.rows, .sequences = f->t.sequences.sequences, .orders = DD_ORDERS, .heads = DD_ENGRAM_HEADS,
 		.pad_token = (int32_t)s->engram_pad, .block_token = -1, .block_from = 0u, .history_stride = DD_ORDERS + 1u, .head_dimension = DD_ENGRAM_DIM,
 		.commit = f->t.sequences.commit, .table_rows = (uint64_t)f->t.rows * DD_ENGRAM_COLUMNS };
 }
-static SparkStatus D41Linear(D41State *s, const SparkDeviceFrame *f, SparkTensor x, uint32_t xs, const SparkDeviceWeight *w,
-	SparkTensor y, uint32_t ys, uint32_t in, uint32_t out)
+static SparkStatus D41Linear(D41State *s, const SparkDeviceFrame *f, SparkTensor x, uint32_t xs, const SparkDeviceWeight *w, SparkTensor y, uint32_t ys, uint32_t in, uint32_t out)
 { return SparkDeviceLinearWeight(&s->base.stage, f->queue, x, xs, w, y, ys, f->t.rows, in, out); }
 static SparkStatus D41Norm(D41State *s, const SparkDeviceFrame *f, SparkTensor in, SparkTensor w, SparkTensor out, uint32_t width)
 { const SparkNormParams p = SparkDeviceStageNormParams(f->t.rows, width, DD_EPSILON); return SparkOpsRmsNormResidual(s->base.stage.ops, f->queue, in, 0, w, out, &p); }
 static SparkStatus D41Qdq(D41State *s, const SparkDeviceFrame *f, SparkTensor in, SparkTensor out, uint32_t w, uint32_t fmt)
 { const SparkQdqParams p = { .rows = f->t.rows, .width = w, .input_stride = w, .output_stride = w, .format = fmt }; return SparkOpsBlockQdq(s->base.stage.ops, f->queue, in, out, &p); }
-static SparkTensor D41SliceRows(SparkTensor t, uint32_t first, uint32_t count, uint64_t row_bytes)
-{ return SparkTensorSlice(t, (uint64_t)first * row_bytes, (uint64_t)count * row_bytes); }
-static SparkTensor D41EngramSlice(const SparkDeviceBuffer *b, uint32_t which, uint64_t per_row, uint64_t max_rows, uint32_t rows)
-{ return SparkTensorAt(b, (uint64_t)which * max_rows * per_row, (uint64_t)rows * per_row); }
-
-static SparkStatus D41Tail(D41State *s, const SparkDeviceFrame *f, const SparkHeadRopeParams *base, SparkTensor rows, SparkTensor pos)
-{
-	SparkHeadRopeParams p = *base;
-	const uint64_t off = (uint64_t)base->input_offset * sizeof(uint16_t);
-	p.rows = f->t.rows;
+static SparkTensor D41SliceRows(SparkTensor t, uint32_t first, uint32_t count, uint64_t row_bytes) { return SparkTensorSlice(t, (uint64_t)first * row_bytes, (uint64_t)count * row_bytes); }
+static SparkTensor D41EngramSlice(const SparkDeviceBuffer *b, uint32_t which, uint64_t per_row, uint64_t max_rows, uint32_t rows) { return SparkTensorAt(b, (uint64_t)which * max_rows * per_row, (uint64_t)rows * per_row); }
+static SparkTensor D41KeepSlice(const D41State *s, SparkTensor t, uint32_t c) { const uint64_t b = (uint64_t)s->base.stage.verify_rows * DD_HEAD_DIM * sizeof(float); return SparkTensorSlice(t, (uint64_t)c * b, b); }
+static SparkStatus D41Tail(D41State *s, const SparkDeviceFrame *f, const SparkHeadRopeParams *base, SparkTensor rows, SparkTensor pos) {
+	SparkHeadRopeParams p = *base; const uint64_t off = (uint64_t)base->input_offset * sizeof(uint16_t); p.rows = f->t.rows;
 	return SparkOpsHeadRmsNormRope(s->base.stage.ops, f->queue, rows, pos, pos, SparkTensorSlice(rows, off, rows.bytes - off), &p);
 }
-
-static SparkStatus D41Store(D41State *s, const SparkDeviceFrame *f, uint32_t kv_layer, SparkTensor rows, SparkTensor pos, uint32_t skip)
-{
+static SparkStatus D41Store(D41State *s, const SparkDeviceFrame *f, uint32_t kv_layer, SparkTensor rows, SparkTensor pos, uint32_t skip) {
 	SparkOpsPaged paged = SparkDeviceStagePaged(&s->base.stage, &f->t, kv_layer);
 	const SparkKvParams p = { .rows = f->t.rows, .kv_heads = 1u, .head_dimension = DD_HEAD_DIM, .key_stride = DD_HEAD_DIM, .value_stride = DD_HEAD_DIM,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages, .skip = skip };
-	paged.positions = pos;
-	return SparkOpsKvStore(s->base.stage.ops, f->queue, &paged, rows, rows, &p);
+	paged.positions = pos; return SparkOpsKvStore(s->base.stage.ops, f->queue, &paged, rows, rows, &p);
 }
-
-static SparkStatus D41CheckEngramError(D41State *s)
-{
-	if ( atomic_exchange_explicit(&s->engram_error, 0u, memory_order_acq_rel) != 0u )
-		return SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_INTERNAL_ERROR, "an engram hash left its module's table");
-	return SPARK_STATUS_OK;
+static SparkStatus D41CheckEngramError(D41State *s) {
+	return atomic_exchange_explicit(&s->engram_error, 0u, memory_order_acq_rel) != 0u ?
+		SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_INTERNAL_ERROR, "an engram hash left its module's table") : SPARK_STATUS_OK;
 }
 
 static void D41EngramFetch(void *raw)
@@ -503,27 +477,23 @@ static SparkStatus D41IndexCache(D41State *s, uint32_t cache, const SparkIndexer
 		SPARK_STATUS_OK;
 }
 
-static SparkStatus D41Compress(D41State *s, const SparkDeviceFrame *f, uint32_t i)
-{
+static SparkStatus D41Compress(D41State *s, const SparkDeviceFrame *f, uint32_t i) {
 	const D41Layer *l = &s->layers[i];
-	const uint32_t ratio = D41Ratio(i), cache_id = D41CacheIndex(i), slot = D41RatioSlot(ratio);
-	const SparkCompressParams p = { .rows = f->t.rows, .sequences = f->t.sequences.sequences, .width = DD_HEAD_DIM, .ratio = ratio,
-		.state_stride = 2u * DD_HEAD_DIM, .commit = f->t.sequences.commit };
+	const uint32_t ratio = D41Ratio(i), cache_id = D41CacheIndex(i), slot = D41RatioSlot(ratio), keep = ratio == 2u && f->t.sequences.commit == 0u;
+	const SparkTensor ckv = keep ? D41KeepSlice(s, s->keep_kv, cache_id) : s->compressed_kv, csc = keep ? D41KeepSlice(s, s->keep_score, cache_id) : s->compressed_score;
+	const SparkCompressParams p = { .rows = f->t.rows, .sequences = f->t.sequences.sequences, .width = DD_HEAD_DIM, .ratio = ratio, .state_stride = 2u * DD_HEAD_DIM, .commit = f->t.sequences.commit };
 	const SparkIndexerShape shape = D41IndexShape(ratio);
 	SparkIndexerCache cache;
-	SparkStatus status = SparkDeviceStageLinearF32(&s->base.stage, f->queue, s->normed, l->c_kv, s->compressed_kv, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
-	if ( status == SPARK_STATUS_OK && ratio == 2u )
-		status = SparkDeviceStageLinearF32(&s->base.stage, f->queue, s->normed, l->c_gate, s->compressed_score, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
-	SPARK_TRY(status, SparkOpsKvCompress(s->base.stage.ops, f->queue, s->compressed_kv, s->compressed_score,
-		ratio == 2u ? SparkDeviceStageRecurrent(&s->base.stage, 0u, cache_id) : s->compressed_kv, &f->t.sequences, f->t.positions, s->pooled, &p));
+	SparkStatus status = SparkDeviceStageLinearF32(&s->base.stage, f->queue, s->normed, l->c_kv, ckv, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
+	if ( status == SPARK_STATUS_OK && ratio == 2u ) status = SparkDeviceStageLinearF32(&s->base.stage, f->queue, s->normed, l->c_gate, csc, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
+	SPARK_TRY(status, SparkOpsKvCompress(s->base.stage.ops, f->queue, ckv, csc, ratio == 2u ? SparkDeviceStageRecurrent(&s->base.stage, 0u, cache_id) : ckv, &f->t.sequences, f->t.positions, s->pooled, &p));
 	SPARK_TRY(status, D41Norm(s, f, s->pooled, l->c_norm, s->latent, DD_HEAD_DIM));
 	SPARK_TRY(status, SparkDeviceLinear(&s->base.stage, f->queue, s->latent, DD_HEAD_DIM, l->idx_k, s->index_key, DD_INDEX_DIM, f->t.rows, DD_HEAD_DIM, DD_INDEX_DIM));
 	SPARK_TRY(status, D41Norm(s, f, s->index_key, l->idx_k_norm, s->index_key, DD_INDEX_DIM));
 	SPARK_TRY(status, D41Tail(s, f, &s->index_key_rope, s->index_key, s->rope[slot]));
 	SPARK_TRY(status, D41Qdq(s, f, s->index_key, s->index_key, DD_INDEX_DIM, SPARK_QDQ_FP4_POW2));
 	SPARK_TRY(status, D41IndexCache(s, cache_id, &shape, &cache));
-	SPARK_TRY(status, SparkIndexerStoreKeys(s->base.stage.ops, f->queue, &cache, s->index_key, 0, 0, 0, f->t.sequence_of_row, s->rope[slot],
-		s->store[slot], &shape, f->t.rows));
+	SPARK_TRY(status, SparkIndexerStoreKeys(s->base.stage.ops, f->queue, &cache, s->index_key, 0, 0, 0, f->t.sequence_of_row, s->rope[slot], s->store[slot], &shape, f->t.rows));
 	SPARK_TRY(status, D41Tail(s, f, &s->key_rope[1], s->latent, s->rope[slot]));
 	SPARK_TRY(status, D41Qdq(s, f, s->latent, s->latent, DD_HEAD_DIM, SPARK_QDQ_FP4));
 	SPARK_TRY(status, D41Store(s, f, DD_LAYERS + cache_id, s->latent, s->store[slot], 1u));
@@ -588,7 +558,7 @@ static SparkStatus D41Attend(D41State *s, const SparkDeviceFrame *f, uint32_t i)
 	const SparkAttentionParams base = { .rows = rows, .heads = v->heads, .kv_heads = 1u, .head_dimension = DD_HEAD_DIM,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
 		.query_stride = v->query_width, .output_stride = v->query_width, .scale = 1.0f / sqrtf((float)DD_HEAD_DIM),
-		.has_sinks = 1u, .window = SPARK_DSV41_FLASH_MODEL_SLIDING_WINDOW };
+		.row_exact = s->base.stage.step_exact, .has_sinks = 1u, .window = SPARK_DSV41_FLASH_MODEL_SLIDING_WINDOW };
 	if ( ratio == 0u )
 		return SparkOpsAttention(s->base.stage.ops, f->queue, &paged, s->query, s->query, &l->sinks, s->records, s->attended,
 			&base, f->t.host_positions, f->t.host_sequence_of_row);
@@ -686,32 +656,38 @@ static SparkStatus D41Moe(void *raw, void *raw_frame, uint32_t i)
 	return status;
 }
 
-static SparkStatus D41End(void *raw, void *raw_frame, SparkStatus status)
-{
+static SparkStatus D41End(void *raw, void *raw_frame, SparkStatus status) {
 	D41State *s = (D41State *)raw; const SparkDeviceFrame *f = (const SparkDeviceFrame *)raw_frame;
 	if ( status != SPARK_STATUS_OK ) return status;
 	const SparkHcParams p = D41HcParams(f); const SparkNgramParams h = D41NgramParams(s, f);
 	status = SparkOpsHcCollapse(s->base.stage.ops, f->queue, s->streams, s->pre, s->mixed, &p);
 	SPARK_TRY(status, D41Norm(s, f, s->mixed, s->final_norm, f->t.hidden, DD_HIDDEN));
-	SPARK_TRY(status, SparkOpsNgramHistoryMapped(s->base.stage.ops, f->queue, f->t.token_ids, s->token_map, &f->t.sequences,
-		SparkDeviceStageRecurrent(&s->base.stage, 1u, 0u), &h));
+	SPARK_TRY(status, SparkOpsNgramHistoryMapped(s->base.stage.ops, f->queue, f->t.token_ids, 0, s->token_map, &f->t.sequences, SparkDeviceStageRecurrent(&s->base.stage, 1u, 0u), &h));
 	SPARK_TRY(status, D41CheckEngramError(s));
+	return status;
+}
+
+static SparkStatus D41KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue) {
+	D41State *s = (D41State *)model; SparkDeviceStage *st = &s->base.stage;
+	SparkDeviceStepTensors frame; SparkDeviceKeepTensors keep;
+	SparkStatus status = SparkDeviceStageStepTables(st, step, &frame);
+	SPARK_TRY(status, SparkDeviceStageKeepTables(st, step, kept, &keep));
+	if ( status != SPARK_STATUS_OK || keep.rows == 0u ) return status;
+	const SparkCompressParams cp = { .rows = keep.rows, .sequences = keep.sequences.sequences, .width = DD_HEAD_DIM, .ratio = 2u, .state_stride = 2u * DD_HEAD_DIM, .commit = 1u };
+	const SparkNgramParams np = { .rows = keep.rows, .sequences = keep.sequences.sequences, .orders = DD_ORDERS, .heads = DD_ENGRAM_HEADS,
+		.pad_token = (int32_t)s->engram_pad, .block_token = -1, .history_stride = DD_ORDERS + 1u, .head_dimension = DD_ENGRAM_DIM, .commit = 1u };
+	for ( uint32_t c = 0u; c < DD_CACHES - 1u && status == SPARK_STATUS_OK; c++ )
+		status = SparkOpsKvCompressSave(st->ops, queue, D41KeepSlice(s, s->keep_kv, c), D41KeepSlice(s, s->keep_score, c), SparkDeviceStageRecurrent(st, 0u, c), &keep.sequences, frame.positions, &keep.kept_rows, &cp);
+	SPARK_TRY(status, SparkOpsNgramHistoryMapped(st->ops, queue, frame.token_ids, &keep.kept_rows, s->token_map, &keep.sequences, SparkDeviceStageRecurrent(st, 1u, 0u), &np));
 	return status;
 }
 
 static const D41ScheduleOps d41_schedule = { 0u, D41Begin, 0, 0, D41LayerRows, D41HasRows, D41Engram, D41HyperMix, D41CollapseNorm,
 	D41Attention, D41AttentionReduce, D41HyperPost, D41Moe, D41Tap, D41Finish, D41LayerEnd, D41End };
 static SparkStatus D41Step(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) { SparkDeviceFrame f; return D41ScheduleRun(&d41_schedule, model, step, queue, &f); }
-
-static const SparkDeviceStageSpec d41_spec = { sizeof(D41State), 0u, D41PreInit, D41Shapes, D41Configure, D41RecurrentPools, D41ScratchSlices,
-	D41AfterReserve, D41BindWeights, 0, 0 };
-static SparkStatus D41BindDevice(void *model, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&d41_spec, model, w, g); }
-
+static const SparkDeviceStageSpec d41_spec = { sizeof(D41State), 0u, D41PreInit, D41Shapes, D41Configure, D41RecurrentPools, D41ScratchSlices, D41AfterReserve, D41BindWeights, 0, 0 };
+static SparkStatus D41BindDevice(void *model, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g) { return SparkDeviceStageModelBindDevice(&d41_spec, model, w, g); }
 #define DD_VARIANT(tp) { (tp), SPARK_DSV41_FLASH_MODEL_ATTENTION_HEAD_COUNT / (tp), (SPARK_DSV41_FLASH_MODEL_ATTENTION_HEAD_COUNT / (tp)) * DD_HEAD_DIM, \
-	SPARK_DSV41_FLASH_MODEL_OUTPUT_GROUP_COUNT / (tp), (SPARK_DSV41_FLASH_MODEL_OUTPUT_GROUP_COUNT / (tp)) * DD_O_LORA, \
-	DD_EXPERTS / (tp), DD_MOE_INTER / (tp), DD_ENGRAM_KV / (tp) }
+	SPARK_DSV41_FLASH_MODEL_OUTPUT_GROUP_COUNT / (tp), (SPARK_DSV41_FLASH_MODEL_OUTPUT_GROUP_COUNT / (tp)) * DD_O_LORA, DD_EXPERTS / (tp), DD_MOE_INTER / (tp), DD_ENGRAM_KV / (tp) }
 static const D41Variant d41_variants[4] = { DD_VARIANT(1u), DD_VARIANT(2u), DD_VARIANT(4u), DD_VARIANT(8u) };
-
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDsv41FlashDeviceStageModelAt, D41, flash, DD_TAG, "deepseek-v4.1-flash", &d41_spec, d41_variants,
-	D41Close, D41Step, 0, D41BindDevice)
+SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDsv41FlashDeviceStageModelAt, D41, flash, DD_TAG, "deepseek-v4.1-flash", &d41_spec, d41_variants, D41Close, D41Step, D41KeepRows, D41BindDevice)

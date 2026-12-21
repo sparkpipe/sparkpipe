@@ -122,7 +122,7 @@ static SparkStatus Glm5NextConfigure(void *raw, const SparkStageRunnerModelOpen 
 	Glm5NextState *s = (Glm5NextState *)raw;
 	const uint32_t moe = Glm5NextMoeRows(s);
 	(void)request;
-	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", GD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", kVocab / s->tp_degree },
+	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", GD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", SparkCeilDivU32(kVocab, s->tp_degree) },
 		{ "experts", kExperts }, { "local_experts", kExperts }, { "top_k", kTopK }, { "ffn_rows", Glm5NextDenseRows(s) }, { "shared_rows", moe }, { "moe_rows", moe } };
 	return SparkDeviceStageExpectConfig(&s->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));
 }
@@ -326,6 +326,7 @@ static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *ste
 	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ )
 		if ( Glm5NextIsKda(i) )
 			status = SparkDeviceChannelDeltaKeep(s, q, &state->delta_shape, &keep, &state->layers[i].delta, state->layers[i].recurrent_index, &state->delta);
+	SPARK_TRY(status, SparkDeviceStageKeepIndexKv(s, q, step, kept, kMlaLayers, SparkIndexerSlotPitch(&state->index_shape, 1u)));
 	return status;
 }
 
@@ -334,5 +335,6 @@ static const SparkDeviceStageSpec glm5_next_device_spec = { sizeof(Glm5NextState
 static SparkStatus Glm5NextBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&glm5_next_device_spec, m, w, g); }
 
-static const uint32_t glm5_next_tp_degrees[4] = { 1u, 2u, 4u, 8u };
+static const uint32_t glm5_next_tp_degrees[4] = { 1u, 2u, 4u, 8u  };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkGlm53FlashDeviceStageModelAt, Glm5Next, flash, "sparkpipe_glm53_flash_device", "glm-5.3-flash", &glm5_next_device_spec, glm5_next_tp_degrees, SparkDeviceStageClose, Glm5NextStep, Glm5NextKeepRows, Glm5NextBindDevice)
+SPARK_DEVICE_STAGE_DEFINE_TP4(SparkSage21FlashDeviceStageModelAt, Glm5Next, sage21, "sparkpipe_sage21_flash_device", "sage-s2.1-flash", &glm5_next_device_spec, glm5_next_tp_degrees, SparkDeviceStageClose, Glm5NextStep, Glm5NextKeepRows, Glm5NextBindDevice)

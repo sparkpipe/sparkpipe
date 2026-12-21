@@ -1,25 +1,31 @@
 #include "inference/kernels/metal/common.metal"
 
+static inline float3 SparkHyperGroupSum3(float3 value, threadgroup float3 *scratch, uint lane, uint simd, uint simds)
+{
+	value = simd_sum(value);
+	if ( lane == 0u )
+		scratch[simd] = value;
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	const float3 total = simd_sum(lane < simds ? scratch[lane] : float3(0.0f));
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	return total;
+}
+
 kernel void spark_hyper_expand(constant SparkHyperParams &p [[buffer(0)]], device const ushort *hidden [[buffer(1)]],
 	device ushort *streams [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
 	uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)hidden | (ulong)streams) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u, total = p.streams * p.width;
+	if ( index >= total )
+		return;
+	if ( index + 8u <= total && (p.width & 7u) == 0u && (((ulong)hidden | (ulong)streams) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= p.streams * wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		((device uint4 *)streams)[(ulong)row * p.streams * wvec + v] = ((device const uint4 *)hidden)[(ulong)row * wvec + v % wvec];
 		return;
 	}
-	const uint index = group.x * group_size.x + tid;
-	if ( index >= p.streams * p.width )
-		return;
-	streams[(ulong)row * p.streams * p.width + index] = hidden[(ulong)row * p.width + index % p.width];
+	for ( uint k = 0u; k < 8u && index + k < total; k++ )
+		streams[(ulong)row * total + index + k] = hidden[(ulong)row * p.width + (index + k) % p.width];
 }
 
 kernel void spark_group_rmsnorm(constant SparkHyperParams &p [[buffer(0)]], device const ushort *input [[buffer(1)]],
@@ -34,14 +40,14 @@ kernel void spark_group_rmsnorm(constant SparkHyperParams &p [[buffer(0)]], devi
 	device const float *gain = weight + (ulong)stream * p.width;
 	device ushort *y = output + base;
 	const uint vec = (((ulong)x | (ulong)gain | (ulong)y) & 15ul) == 0ul ? p.width / 8u : 0u, tail = vec * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
+	float4 cl[4], ch[4];
 	float total = 0.0f;
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			SparkUnpack8(((device const uint4 *)x)[tid], cl, ch);
-			total = dot(cl, cl) + dot(ch, ch);
+			SparkUnpack8(((device const uint4 *)x)[v], cl[j], ch[j]);
+			total += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
 		}
 	}
 	else
@@ -60,12 +66,12 @@ kernel void spark_group_rmsnorm(constant SparkHyperParams &p [[buffer(0)]], devi
 	}
 	total = SparkGroupSum(total, scratch, lane, simd, simds);
 	const float scale = SparkMathRmsScale(total, float(p.width), p.epsilon);
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
-			const float4 gl = ((device const float4 *)gain)[2u * tid], gh = ((device const float4 *)gain)[2u * tid + 1u];
-			((device uint4 *)y)[tid] = SparkPack8(cl * scale * gl, ch * scale * gh);
+			const float4 gl = ((device const float4 *)gain)[2u * v], gh = ((device const float4 *)gain)[2u * v + 1u];
+			((device uint4 *)y)[v] = SparkPack8(cl[j] * scale * gl, ch[j] * scale * gh);
 		}
 	}
 	else
@@ -90,26 +96,22 @@ static inline float4 SparkHyperGate4(float4 v, float divisor)
 kernel void spark_hyper_gate(constant SparkHyperParams &p [[buffer(0)]], device ushort *values [[buffer(1)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( ((ulong)values & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u;
+	if ( index >= p.width )
+		return;
+	if ( index + 8u <= p.width && (p.width & 7u) == 0u && ((ulong)values & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= wvec )
-			return;
-		const ulong at = (ulong)row * wvec + v;
+		const ulong at = (ulong)row * (p.width >> 3u) + (index >> 3u);
 		float4 xl, xh;
 		SparkUnpack8(((device const uint4 *)values)[at], xl, xh);
 		((device uint4 *)values)[at] = SparkPack8(SparkHyperGate4(xl, p.divisor), SparkHyperGate4(xh, p.divisor));
 		return;
 	}
-	const uint index = group.x * group_size.x + tid;
-	if ( index >= p.width )
-		return;
-	const ulong at = (ulong)row * p.width + index;
-	values[at] = SparkMathFloatToBf16(SparkMathHyperGate(SparkMathBf16ToFloat(values[at]), p.divisor));
+	for ( uint k = 0u; k < 8u && index + k < p.width; k++ )
+	{
+		const ulong at = (ulong)row * p.width + index + k;
+		values[at] = SparkMathFloatToBf16(SparkMathHyperGate(SparkMathBf16ToFloat(values[at]), p.divisor));
+	}
 }
 
 static inline float4 SparkHyperMixTerm4(float4 u, float4 n)
@@ -122,15 +124,12 @@ kernel void spark_hyper_mix(constant SparkHyperParams &p [[buffer(0)]], device c
 	device const ushort *normed [[buffer(2)]], device ushort *mixed [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)up | (ulong)normed | (ulong)mixed) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u;
+	if ( index >= p.width )
+		return;
+	if ( index + 8u <= p.width && (p.width & 7u) == 0u && (((ulong)up | (ulong)normed | (ulong)mixed) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		const ulong base = (ulong)row * p.streams * wvec;
 		float4 tl = 0.0f, th = 0.0f;
 		for ( uint stream = 0u; stream < p.streams; stream++ )
@@ -146,18 +145,18 @@ kernel void spark_hyper_mix(constant SparkHyperParams &p [[buffer(0)]], device c
 		((device uint4 *)mixed)[(ulong)row * wvec + v] = SparkPack8(tl / inv, th / inv);
 		return;
 	}
-	const uint element = group.x * group_size.x + tid;
-	if ( element >= p.width )
-		return;
 	const ulong base = (ulong)row * p.streams * p.width;
-	float total = 0.0f;
-	for ( uint stream = 0u; stream < p.streams; stream++ )
+	for ( uint k = 0u; k < 8u && index + k < p.width; k++ )
 	{
-		const ulong at = base + (ulong)stream * p.width + element;
-		const float gate = SparkMathHyperMixGate(SparkMathBf16ToFloat(up[at]));
-		total += SparkMathHyperMixTerm(gate, SparkMathBf16ToFloat(normed[at]));
+		float total = 0.0f;
+		for ( uint stream = 0u; stream < p.streams; stream++ )
+		{
+			const ulong at = base + (ulong)stream * p.width + index + k;
+			const float gate = SparkMathHyperMixGate(SparkMathBf16ToFloat(up[at]));
+			total += SparkMathHyperMixTerm(gate, SparkMathBf16ToFloat(normed[at]));
+		}
+		mixed[(ulong)row * p.width + index + k] = SparkMathFloatToBf16(total / float(p.streams));
 	}
-	mixed[(ulong)row * p.width + element] = SparkMathFloatToBf16(total / float(p.streams));
 }
 
 kernel void spark_hyper_inject_weights(constant SparkHyperParams &p [[buffer(0)]], device const ushort *normed [[buffer(1)]],
@@ -165,7 +164,7 @@ kernel void spark_hyper_inject_weights(constant SparkHyperParams &p [[buffer(0)]
 	uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
 	uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
-	threadgroup float scratch[32];
+	threadgroup float scratch[SPARK_HYPER_MAX_STREAMS * 32u];
 	const uint total_width = p.streams * p.width;
 	device const ushort *source = normed + (ulong)row * total_width;
 	float sums[SPARK_HYPER_MAX_STREAMS];
@@ -189,11 +188,46 @@ kernel void spark_hyper_inject_weights(constant SparkHyperParams &p [[buffer(0)]
 		for ( uint stream = 0u; stream < p.streams; stream++ )
 			sums[stream] = fma(value, SparkMathBf16ToFloat(weight[(ulong)stream * total_width + i]), sums[stream]);
 	}
+	if ( p.streams == 4u )
+	{
+		const float4 v = simd_sum(float4(sums[0], sums[1], sums[2], sums[3]));
+		if ( lane == 0u )
+		{
+			scratch[0u * 32u + simd] = v.x;
+			scratch[1u * 32u + simd] = v.y;
+			scratch[2u * 32u + simd] = v.z;
+			scratch[3u * 32u + simd] = v.w;
+		}
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+		if ( simd == 0u )
+		{
+			const float4 s = simd_sum(lane < simds ? float4(scratch[0u * 32u + lane], scratch[1u * 32u + lane],
+				scratch[2u * 32u + lane], scratch[3u * 32u + lane]) : float4(0.0f));
+			if ( lane == 0u )
+			{
+				inject[(ulong)row * 4u + 0u] = SparkMathHyperInjectWeight(SparkMathRoundBf16(s.x), 4.0f);
+				inject[(ulong)row * 4u + 1u] = SparkMathHyperInjectWeight(SparkMathRoundBf16(s.y), 4.0f);
+				inject[(ulong)row * 4u + 2u] = SparkMathHyperInjectWeight(SparkMathRoundBf16(s.z), 4.0f);
+				inject[(ulong)row * 4u + 3u] = SparkMathHyperInjectWeight(SparkMathRoundBf16(s.w), 4.0f);
+			}
+		}
+		return;
+	}
 	for ( uint stream = 0u; stream < p.streams; stream++ )
 	{
-		const float logit = SparkMathRoundBf16(SparkGroupSum(sums[stream], scratch, lane, simd, simds));
-		if ( tid == 0u )
-			inject[(ulong)row * p.streams + stream] = SparkMathHyperInjectWeight(logit, float(p.streams));
+		const float value = simd_sum(sums[stream]);
+		if ( lane == 0u )
+			scratch[stream * 32u + simd] = value;
+	}
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	if ( simd == 0u )
+	{
+		for ( uint stream = 0u; stream < p.streams; stream++ )
+		{
+			const float logit = SparkMathRoundBf16(simd_sum(lane < simds ? scratch[stream * 32u + lane] : 0.0f));
+			if ( lane == 0u )
+				inject[(ulong)row * p.streams + stream] = SparkMathHyperInjectWeight(logit, float(p.streams));
+		}
 	}
 }
 
@@ -201,15 +235,12 @@ kernel void spark_hyper_inject(constant SparkHyperParams &p [[buffer(0)]], devic
 	device const ushort *output [[buffer(2)]], device const float *inject [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)streams | (ulong)output) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u, total = p.streams * p.width;
+	if ( index >= total )
+		return;
+	if ( index + 8u <= total && (p.width & 7u) == 0u && (((ulong)streams | (ulong)output) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= p.streams * wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		const ulong at = (ulong)row * p.streams * wvec + v;
 		const float w = inject[(ulong)row * p.streams + v / wvec];
 		float4 ol, oh, sl, sh;
@@ -218,13 +249,14 @@ kernel void spark_hyper_inject(constant SparkHyperParams &p [[buffer(0)]], devic
 		((device uint4 *)streams)[at] = SparkPack8(sl + SparkRoundBf16x4(ol * w), sh + SparkRoundBf16x4(oh * w));
 		return;
 	}
-	const uint index = group.x * group_size.x + tid;
-	if ( index >= p.streams * p.width )
-		return;
-	const ulong at = (ulong)row * p.streams * p.width + index;
-	const float injected = SparkMathHyperInjected(SparkMathBf16ToFloat(output[(ulong)row * p.width + index % p.width]),
-		inject[(ulong)row * p.streams + index / p.width]);
-	streams[at] = SparkMathFloatToBf16(SparkMathBf16ToFloat(streams[at]) + injected);
+	for ( uint k = 0u; k < 8u && index + k < total; k++ )
+	{
+		const uint idx = index + k;
+		const ulong at = (ulong)row * total + idx;
+		const float injected = SparkMathHyperInjected(SparkMathBf16ToFloat(output[(ulong)row * p.width + idx % p.width]),
+			inject[(ulong)row * p.streams + idx / p.width]);
+		streams[at] = SparkMathFloatToBf16(SparkMathBf16ToFloat(streams[at]) + injected);
+	}
 }
 
 kernel void spark_hyper_key_gate(constant SparkHyperParams &p [[buffer(0)]], device const ushort *key [[buffer(1)]],
@@ -265,16 +297,12 @@ kernel void spark_hyper_add(constant SparkHyperParams &p [[buffer(0)]], device u
 	device const ushort *gated [[buffer(2)]], device const ushort *conv [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)streams | (ulong)gated | (ulong)conv) & 15ul) == 0ul && ((p.streams * p.width) & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u, total = p.streams * p.width;
+	if ( index >= total )
+		return;
+	if ( index + 8u <= total && (total & 7u) == 0u && (((ulong)streams | (ulong)gated | (ulong)conv) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, total_vec = p.streams * p.width / 8u;
-		if ( v >= total_vec )
-			return;
-		const ulong at = (ulong)row * total_vec + v;
+		const ulong at = (ulong)row * (total >> 3u) + (index >> 3u);
 		float4 sl, sh, gl, gh, cl, ch;
 		SparkUnpack8(((device const uint4 *)streams)[at], sl, sh);
 		SparkUnpack8(((device const uint4 *)gated)[at], gl, gh);
@@ -282,12 +310,12 @@ kernel void spark_hyper_add(constant SparkHyperParams &p [[buffer(0)]], device u
 		((device uint4 *)streams)[at] = SparkPack8(sl + SparkRoundBf16x4(gl + cl), sh + SparkRoundBf16x4(gh + ch));
 		return;
 	}
-	const uint index = group.x * group_size.x + tid;
-	if ( index >= p.streams * p.width )
-		return;
-	const ulong at = (ulong)row * p.streams * p.width + index;
-	const float added = SparkMathHyperAddend(SparkMathBf16ToFloat(gated[at]), SparkMathBf16ToFloat(conv[at]));
-	streams[at] = SparkMathFloatToBf16(SparkMathBf16ToFloat(streams[at]) + added);
+	for ( uint k = 0u; k < 8u && index + k < total; k++ )
+	{
+		const ulong at = (ulong)row * total + index + k;
+		const float added = SparkMathHyperAddend(SparkMathBf16ToFloat(gated[at]), SparkMathBf16ToFloat(conv[at]));
+		streams[at] = SparkMathFloatToBf16(SparkMathBf16ToFloat(streams[at]) + added);
+	}
 }
 
 template <uint MIXES>
@@ -297,35 +325,78 @@ static inline void SparkHcTotals(device const ushort *source, device const float
 	float acc[MIXES + 1u];
 	for ( uint m = 0u; m <= MIXES; m++ )
 		acc[m] = 0.0f;
-	const uint vec = ((ulong)source & 7ul) == 0ul && ((ulong)fn & 15ul) == 0ul && (flat & 3u) == 0u ? flat / 4u : 0u, tail = vec * 4u;
-	for ( uint v = tid; v < vec; v += threads )
+	if ( (((ulong)source | (ulong)fn) & 15ul) == 0ul && (flat & 7u) == 0u )
 	{
-		const float4 x = SparkUnpack4(((device const uint2 *)source)[v]);
-		for ( uint m = 0u; m < MIXES; m++ )
-			acc[m] += dot(x, ((device const float4 *)fn)[(ulong)m * vec + v]);
-		acc[MIXES] += dot(x, x);
+		const uint vec8 = flat / 8u;
+		const ulong fstride = (ulong)vec8 * 2ul;
+		device const float4 *fn4 = (device const float4 *)fn;
+		for ( uint v = tid; v < vec8; v += threads )
+		{
+			float4 xl, xh;
+			SparkUnpack8(((device const uint4 *)source)[v], xl, xh);
+			for ( uint m = 0u; m < MIXES; m++ )
+			{
+				const ulong at = (ulong)m * fstride + (ulong)v * 2ul;
+				acc[m] += dot(xl, fn4[at]) + dot(xh, fn4[at + 1ul]);
+			}
+			acc[MIXES] += dot(xl, xl) + dot(xh, xh);
+		}
 	}
-	for ( uint k = tail + tid; k < flat; k += threads )
+	else
 	{
-		const float x = SparkMathBf16ToFloat(source[k]);
-		for ( uint m = 0u; m < MIXES; m++ )
-			acc[m] = fma(x, fn[(ulong)m * flat + k], acc[m]);
-		acc[MIXES] = fma(x, x, acc[MIXES]);
+		const uint vec = ((ulong)source & 7ul) == 0ul && ((ulong)fn & 15ul) == 0ul && (flat & 3u) == 0u ? flat / 4u : 0u, tail = vec * 4u;
+		for ( uint v = tid; v < vec; v += threads )
+		{
+			const float4 x = SparkUnpack4(((device const uint2 *)source)[v]);
+			for ( uint m = 0u; m < MIXES; m++ )
+				acc[m] += dot(x, ((device const float4 *)fn)[(ulong)m * vec + v]);
+			acc[MIXES] += dot(x, x);
+		}
+		for ( uint k = tail + tid; k < flat; k += threads )
+		{
+			const float x = SparkMathBf16ToFloat(source[k]);
+			for ( uint m = 0u; m < MIXES; m++ )
+				acc[m] = fma(x, fn[(ulong)m * flat + k], acc[m]);
+			acc[MIXES] = fma(x, x, acc[MIXES]);
+		}
 	}
-	for ( uint m = 0u; m <= MIXES; m++ )
+	for ( uint m = 0u; m + 3u < MIXES; m += 4u )
+	{
+		const float4 v = simd_sum(float4(acc[m], acc[m + 1u], acc[m + 2u], acc[m + 3u]));
+		if ( lane == 0u )
+		{
+			reduction[m * 32u + simd] = v.x;
+			reduction[(m + 1u) * 32u + simd] = v.y;
+			reduction[(m + 2u) * 32u + simd] = v.z;
+			reduction[(m + 3u) * 32u + simd] = v.w;
+		}
+	}
+	for ( uint m = MIXES & ~3u; m <= MIXES; m++ )
 	{
 		const float value = simd_sum(acc[m]);
 		if ( lane == 0u )
 			reduction[m * 32u + simd] = value;
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	if ( tid == 0u )
+	if ( simd == 0u )
 	{
-		for ( uint m = 0u; m <= MIXES; m++ )
+		for ( uint m = 0u; m + 3u < MIXES; m += 4u )
 		{
-			total[m] = 0.0f;
-			for ( uint w = 0u; w < simds; w++ )
-				total[m] += reduction[m * 32u + w];
+			const float4 v = simd_sum(lane < simds ? float4(reduction[m * 32u + lane], reduction[(m + 1u) * 32u + lane],
+				reduction[(m + 2u) * 32u + lane], reduction[(m + 3u) * 32u + lane]) : float4(0.0f));
+			if ( lane == 0u )
+			{
+				total[m] = v.x;
+				total[m + 1u] = v.y;
+				total[m + 2u] = v.z;
+				total[m + 3u] = v.w;
+			}
+		}
+		for ( uint m = MIXES & ~3u; m <= MIXES; m++ )
+		{
+			const float sum = simd_sum(lane < simds ? reduction[m * 32u + lane] : 0.0f);
+			if ( lane == 0u )
+				total[m] = sum;
 		}
 	}
 }
@@ -397,15 +468,12 @@ kernel void spark_hc_post(constant SparkHcParams &p [[buffer(0)]], device ushort
 	device const ushort *output [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
 	uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)streams | (ulong)output) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u, total = p.streams * p.width;
+	if ( index >= total )
+		return;
+	if ( index + 8u <= total && (p.width & 7u) == 0u && (((ulong)streams | (ulong)output) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= p.streams * wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		const ulong at = (ulong)row * p.streams * wvec + v;
 		const float gain = post[(ulong)row * p.streams + v / wvec];
 		float4 ol, oh, sl, sh;
@@ -414,12 +482,13 @@ kernel void spark_hc_post(constant SparkHcParams &p [[buffer(0)]], device ushort
 		((device uint4 *)streams)[at] = SparkPack8(fma(gain, ol, sl), fma(gain, oh, sh));
 		return;
 	}
-	const uint index = group.x * group_size.x + tid;
-	if ( index >= p.streams * p.width )
-		return;
-	const ulong at = (ulong)row * p.streams * p.width + index;
-	streams[at] = SparkMathFloatToBf16(fma(post[(ulong)row * p.streams + index / p.width], SparkMathBf16ToFloat(output[(ulong)row * p.width + index % p.width]),
-		SparkMathBf16ToFloat(streams[at])));
+	for ( uint k = 0u; k < 8u && index + k < total; k++ )
+	{
+		const uint idx = index + k;
+		const ulong at = (ulong)row * total + idx;
+		streams[at] = SparkMathFloatToBf16(fma(post[(ulong)row * p.streams + idx / p.width],
+			SparkMathBf16ToFloat(output[(ulong)row * p.width + idx % p.width]), SparkMathBf16ToFloat(streams[at])));
+	}
 }
 
 template <bool LAGGED>
@@ -562,15 +631,12 @@ kernel void spark_hc_post_comb(constant SparkHcParams &p [[buffer(0)]], device u
 	device const float *comb [[buffer(3)]], device const ushort *output [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)streams | (ulong)output) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u;
+	if ( index >= p.width )
+		return;
+	if ( index + 8u <= p.width && (p.width & 7u) == 0u && (((ulong)streams | (ulong)output) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		device uint4 *row_streams = (device uint4 *)streams + (ulong)row * SPARK_HC_MAX_STREAMS * wvec;
 		float4 ol, oh;
 		SparkUnpack8(((device const uint4 *)output)[(ulong)row * wvec + v], ol, oh);
@@ -598,27 +664,28 @@ kernel void spark_hc_post_comb(constant SparkHcParams &p [[buffer(0)]], device u
 		}
 		return;
 	}
-	const uint d = group.x * group_size.x + tid;
-	if ( d >= p.width )
-		return;
 	device ushort *row_streams = streams + (ulong)row * SPARK_HC_MAX_STREAMS * p.width;
-	const float out = SparkMathBf16ToFloat(output[(ulong)row * p.width + d]);
-	float residual[SPARK_HC_MAX_STREAMS];
-	for ( uint s = 0u; s < SPARK_HC_MAX_STREAMS; s++ )
-		residual[s] = SparkMathBf16ToFloat(row_streams[s * p.width + d]);
-	for ( uint t = 0u; t < SPARK_HC_MAX_STREAMS; t++ )
+	for ( uint k = 0u; k < 8u && index + k < p.width; k++ )
 	{
-		float value = 0.0f;
+		const uint d = index + k;
+		const float out = SparkMathBf16ToFloat(output[(ulong)row * p.width + d]);
+		float residual[SPARK_HC_MAX_STREAMS];
 		for ( uint s = 0u; s < SPARK_HC_MAX_STREAMS; s++ )
+			residual[s] = SparkMathBf16ToFloat(row_streams[s * p.width + d]);
+		for ( uint t = 0u; t < SPARK_HC_MAX_STREAMS; t++ )
 		{
-			const float weight = comb[((ulong)row * SPARK_HC_MAX_STREAMS + s) * SPARK_HC_MAX_STREAMS + t];
-			value = fma(ROUNDED ? SparkMathRoundBf16(weight) : weight, residual[s], value);
+			float value = 0.0f;
+			for ( uint s = 0u; s < SPARK_HC_MAX_STREAMS; s++ )
+			{
+				const float weight = comb[((ulong)row * SPARK_HC_MAX_STREAMS + s) * SPARK_HC_MAX_STREAMS + t];
+				value = fma(ROUNDED ? SparkMathRoundBf16(weight) : weight, residual[s], value);
+			}
+			const float gain = post[(ulong)row * SPARK_HC_MAX_STREAMS + t];
+			if ( ROUNDED )
+				row_streams[t * p.width + d] = SparkMathFloatToBf16(SparkMathRoundBf16(SparkMathRoundBf16(gain) * out) + SparkMathRoundBf16(value));
+			else
+				row_streams[t * p.width + d] = SparkMathFloatToBf16(fma(gain, out, value));
 		}
-		const float gain = post[(ulong)row * SPARK_HC_MAX_STREAMS + t];
-		if ( ROUNDED )
-			row_streams[t * p.width + d] = SparkMathFloatToBf16(SparkMathRoundBf16(SparkMathRoundBf16(gain) * out) + SparkMathRoundBf16(value));
-		else
-			row_streams[t * p.width + d] = SparkMathFloatToBf16(fma(gain, out, value));
 	}
 }
 
@@ -633,15 +700,12 @@ SPARK_HC_POST_COMB_INSTANCE("spark_hc_post_comb_f32", false)
 kernel void spark_stream_mean(constant SparkHcParams &p [[buffer(0)]], device const ushort *streams [[buffer(1)]], device ushort *output [[buffer(2)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)streams | (ulong)output) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u;
+	if ( index >= p.width )
+		return;
+	if ( index + 8u <= p.width && (p.width & 7u) == 0u && (((ulong)streams | (ulong)output) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		device const uint4 *source = (device const uint4 *)streams + (ulong)row * p.streams * wvec + v;
 		float4 tl = 0.0f, th = 0.0f;
 		for ( uint s = 0u; s < p.streams; s++ )
@@ -655,29 +719,27 @@ kernel void spark_stream_mean(constant SparkHcParams &p [[buffer(0)]], device co
 		((device uint4 *)output)[(ulong)row * wvec + v] = SparkPack8(tl / inv, th / inv);
 		return;
 	}
-	const uint d = group.x * group_size.x + tid;
-	if ( d >= p.width )
-		return;
-	device const ushort *source = streams + (ulong)row * p.streams * p.width + d;
-	float total = 0.0f;
-	for ( uint s = 0u; s < p.streams; s++ )
-		total += SparkMathBf16ToFloat(source[(ulong)s * p.width]);
-	output[(ulong)row * p.width + d] = SparkMathFloatToBf16(total / float(p.streams));
+	for ( uint k = 0u; k < 8u && index + k < p.width; k++ )
+	{
+		const uint d = index + k;
+		device const ushort *source = streams + (ulong)row * p.streams * p.width + d;
+		float total = 0.0f;
+		for ( uint s = 0u; s < p.streams; s++ )
+			total += SparkMathBf16ToFloat(source[(ulong)s * p.width]);
+		output[(ulong)row * p.width + d] = SparkMathFloatToBf16(total / float(p.streams));
+	}
 }
 
 kernel void spark_hc_collapse(constant SparkHcParams &p [[buffer(0)]], device const ushort *streams [[buffer(1)]], device const float *pre [[buffer(2)]],
 	device ushort *output [[buffer(3)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
 	uint2 group_size [[threads_per_threadgroup]])
 {
-	const uint row = group.y;
-	if ( (((ulong)streams | (ulong)output) & 15ul) == 0ul && (p.width & 7u) == 0u && (group_size.x & 7u) == 0u )
+	const uint row = group.y, index = (group.x * group_size.x + tid) * 8u;
+	if ( index >= p.width )
+		return;
+	if ( index + 8u <= p.width && (p.width & 7u) == 0u && (((ulong)streams | (ulong)output) & 15ul) == 0ul )
 	{
-		const uint vec_threads = group_size.x / 8u;
-		if ( tid >= vec_threads )
-			return;
-		const uint v = group.x * vec_threads + tid, wvec = p.width / 8u;
-		if ( v >= wvec )
-			return;
+		const uint v = index >> 3u, wvec = p.width >> 3u;
 		device const uint4 *source = (device const uint4 *)streams + (ulong)row * p.streams * wvec + v;
 		float4 tl = 0.0f, th = 0.0f;
 		for ( uint s = 0u; s < p.streams; s++ )
@@ -691,14 +753,15 @@ kernel void spark_hc_collapse(constant SparkHcParams &p [[buffer(0)]], device co
 		((device uint4 *)output)[(ulong)row * wvec + v] = SparkPack8(tl, th);
 		return;
 	}
-	const uint d = group.x * group_size.x + tid;
-	if ( d >= p.width )
-		return;
-	device const ushort *source = streams + (ulong)row * p.streams * p.width + d;
-	float total = 0.0f;
-	for ( uint s = 0u; s < p.streams; s++ )
-		total = fma(pre[(ulong)row * p.streams + s], SparkMathBf16ToFloat(source[(ulong)s * p.width]), total);
-	output[(ulong)row * p.width + d] = SparkMathFloatToBf16(total);
+	for ( uint k = 0u; k < 8u && index + k < p.width; k++ )
+	{
+		const uint d = index + k;
+		device const ushort *source = streams + (ulong)row * p.streams * p.width + d;
+		float total = 0.0f;
+		for ( uint s = 0u; s < p.streams; s++ )
+			total = fma(pre[(ulong)row * p.streams + s], SparkMathBf16ToFloat(source[(ulong)s * p.width]), total);
+		output[(ulong)row * p.width + d] = SparkMathFloatToBf16(total);
+	}
 }
 
 kernel void spark_stream_key_gate(constant SparkGateParams &p [[buffer(0)]], device ushort *streams [[buffer(1)]], device const ushort *kv [[buffer(2)]],
@@ -706,27 +769,27 @@ kernel void spark_stream_key_gate(constant SparkGateParams &p [[buffer(0)]], dev
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
 	uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
-	threadgroup float scratch[32];
+	threadgroup float3 scratch[32];
 	const uint threads = group_size.x, stream = group.x, row = group.y;
 	device ushort *h = streams + ((ulong)row * p.streams + stream) * p.width;
 	device const ushort *row_kv = kv + (ulong)row * (p.streams + 1u) * p.width;
 	device const ushort *key = row_kv + (ulong)stream * p.width, *value = row_kv + (ulong)p.streams * p.width;
 	device const ushort *qw = query_weight + (ulong)stream * p.width, *kw = key_weight + (ulong)stream * p.width;
 	const uint vec = (((ulong)h | (ulong)key | (ulong)value | (ulong)qw | (ulong)kw) & 15ul) == 0ul ? p.width / 8u : 0u, tail = vec * 8u;
-	float4 cl = 0.0f, ch = 0.0f;
+	float4 cl[4], ch[4];
 	float h_square = 0.0f, key_square = 0.0f, acc = 0.0f;
-	if ( vec <= threads )
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
 			float4 kl, kh, qwl, qwh, kwl, kwh;
-			SparkUnpack8(((device const uint4 *)h)[tid], cl, ch);
-			SparkUnpack8(((device const uint4 *)key)[tid], kl, kh);
-			SparkUnpack8(((device const uint4 *)qw)[tid], qwl, qwh);
-			SparkUnpack8(((device const uint4 *)kw)[tid], kwl, kwh);
-			h_square = dot(cl, cl) + dot(ch, ch);
-			key_square = dot(kl, kl) + dot(kh, kh);
-			acc = dot(cl * (qwl * kwl), kl) + dot(ch * (qwh * kwh), kh);
+			SparkUnpack8(((device const uint4 *)h)[v], cl[j], ch[j]);
+			SparkUnpack8(((device const uint4 *)key)[v], kl, kh);
+			SparkUnpack8(((device const uint4 *)qw)[v], qwl, qwh);
+			SparkUnpack8(((device const uint4 *)kw)[v], kwl, kwh);
+			h_square += dot(cl[j], cl[j]) + dot(ch[j], ch[j]);
+			key_square += dot(kl, kl) + dot(kh, kh);
+			acc += dot(cl[j] * (qwl * kwl), kl) + dot(ch[j] * (qwh * kwh), kh);
 		}
 	}
 	else
@@ -751,17 +814,15 @@ kernel void spark_stream_key_gate(constant SparkGateParams &p [[buffer(0)]], dev
 		key_square = fma(k, k, key_square);
 		acc = fma(x * weight, k, acc);
 	}
-	h_square = SparkGroupSum(h_square, scratch, lane, simd, simds);
-	key_square = SparkGroupSum(key_square, scratch, lane, simd, simds);
-	acc = SparkGroupSum(acc, scratch, lane, simd, simds);
-	const float gate = SparkMathSignedSqrtGate(acc, h_square, key_square, p.width, p.epsilon, p.floor);
-	if ( vec <= threads )
+	const float3 totals = SparkHyperGroupSum3(float3(h_square, key_square, acc), scratch, lane, simd, simds);
+	const float gate = SparkMathSignedSqrtGate(totals.z, totals.x, totals.y, p.width, p.epsilon, p.floor);
+	if ( vec <= 4u * threads )
 	{
-		if ( tid < vec )
+		for ( uint j = 0u, v = tid; j < 4u && v < vec; j++, v += threads )
 		{
 			float4 vl, vh;
-			SparkUnpack8(((device const uint4 *)value)[tid], vl, vh);
-			((device uint4 *)h)[tid] = SparkPack8(fma(gate, vl, cl), fma(gate, vh, ch));
+			SparkUnpack8(((device const uint4 *)value)[v], vl, vh);
+			((device uint4 *)h)[v] = SparkPack8(fma(gate, vl, cl[j]), fma(gate, vh, ch[j]));
 		}
 	}
 	else

@@ -250,7 +250,7 @@ static SparkStatus RunnerKvCreate(SparkDeviceStageRunner *runner, uint64_t *tota
 
 static SparkStatus RunnerBuffers(SparkDeviceStageRunner *runner, uint64_t *total)
 {
-	const uint64_t hidden = runner->geometry.hidden, vocab = runner->geometry.vocab, head = runner->config.head_rows;
+	const uint64_t hidden = runner->geometry.hidden, vocab = (uint64_t)runner->tp_degree * runner->vocab_slice, head = runner->config.head_rows;
 	const uint32_t tp = runner->tp_degree > 1u ? 1u : 0u;
 	const struct { SparkDeviceBuffer *buf; SparkDeviceSpace space; uint64_t bytes; const char *name; uint32_t need; } plan[] = {
 		{ &runner->hidden,SPARK_DEVICE_SPACE_SHARED_COHERENT,(uint64_t)runner->config.max_rows * hidden * sizeof(uint16_t),"runner hidden rows",1u },
@@ -320,9 +320,9 @@ static SparkStatus RunnerOpenRank(SparkDeviceStageRunner **out, const SparkDevic
 	if ( status == SPARK_STATUS_OK ) status = SparkDeviceOpsAcquireLane(&runner->ops,runner->tp_rank);
 	if ( status == SPARK_STATUS_OK ) status = RunnerMapPack(runner);
 	if ( status == SPARK_STATUS_OK ) status = RunnerOpenModel(runner);
-	if ( status == SPARK_STATUS_OK && (runner->geometry.vocab % runner->tp_degree != 0u || runner->geometry.embed_rows != runner->geometry.vocab / runner->tp_degree) )
+	runner->vocab_slice = SparkCeilDivU32(runner->geometry.vocab,runner->tp_degree);
+	if ( status == SPARK_STATUS_OK && (runner->vocab_slice == 0u || runner->geometry.embed_rows != runner->vocab_slice) )
 		status = RunnerFail(SPARK_STATUS_SCHEMA_ERROR,"each rank holds an equal slice of the vocabulary");
-	runner->vocab_slice = runner->geometry.vocab / runner->tp_degree;
 	if ( status == SPARK_STATUS_OK && config->output_vocabulary > runner->geometry.vocab )
 	{
 		fprintf(stderr,"device stage runner: output vocabulary %u exceeds the model vocabulary %u\n",config->output_vocabulary,runner->geometry.vocab);
@@ -600,12 +600,12 @@ static SparkTensor RunnerTable(const SparkDeviceStageRunner *runner, uint32_t in
 static SparkStatus RunnerHead(SparkDeviceStageRunner *runner, const SparkDeviceStageRunnerBatch *batch)
 {
 	const SparkStageRunnerModelGeometry *g = &runner->geometry;
-	const uint32_t rows = batch->head_rows;
+	const uint32_t rows = batch->head_rows, logit_stride = runner->tp_degree * runner->vocab_slice;
 	const SparkNormParams norm = { .rows = rows, .dimension = g->hidden, .input_stride = g->hidden, .output_stride = g->hidden,
 		.epsilon = g->rms_epsilon, .round_first = g->head_norm_round_first };
 	const SparkGemvParams head = { .rows = rows, .input_dimension = g->hidden, .output_dimension = runner->vocab_slice, .input_stride = g->hidden,
 		.output_stride = runner->vocab_slice, .output_f32 = 1u, .projection = ((const SparkDeviceStage *)runner->model)->shape->projection, .row_exact = batch->verify };
-	const SparkLogprobParams logprob = { .rows = rows, .vocabulary = runner->config.output_vocabulary, .logit_stride = g->vocab };
+	const SparkLogprobParams logprob = { .rows = rows, .vocabulary = runner->config.output_vocabulary, .logit_stride = logit_stride };
 	SparkStatus status = SparkOpsGather(runner->ops,runner->queue,SparkTensorAt(&runner->hidden,0u,(uint64_t)batch->rows * g->hidden * 2u),RunnerTable(runner,7u,rows),
 		SparkTensorAt(&runner->head_hidden,0u,(uint64_t)rows * g->hidden * 2u),rows,g->hidden,batch->rows);
 	if ( status == SPARK_STATUS_OK && g->head_prenormed == 0u )
@@ -618,12 +618,12 @@ static SparkStatus RunnerHead(SparkDeviceStageRunner *runner, const SparkDeviceS
 		status = RunnerRound(runner,runner->queue,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,SPARK_STAGE_RUNNER_ROUND_ALL,rows,2u * runner->vocab_slice,
 			(const void *)(uintptr_t)runner->logits_local.device,(void *)(uintptr_t)runner->logits_gathered.device);
 	if ( status == SPARK_STATUS_OK && runner->tp_degree > 1u )
-		status = SparkOpsRankRows(runner->ops,runner->queue,SparkTensorAt(&runner->logits_gathered,0u,(uint64_t)rows * g->vocab * 4u),
-			SparkTensorAt(&runner->logits,0u,(uint64_t)rows * g->vocab * 4u),runner->tp_degree,rows,2u * runner->vocab_slice);
+		status = SparkOpsRankRows(runner->ops,runner->queue,SparkTensorAt(&runner->logits_gathered,0u,(uint64_t)rows * logit_stride * 4u),
+			SparkTensorAt(&runner->logits,0u,(uint64_t)rows * logit_stride * 4u),runner->tp_degree,rows,2u * runner->vocab_slice);
 	if ( status == SPARK_STATUS_OK && (g->logit_softcap != 0.0f || g->logit_scale != 0.0f) )
-		status = SparkOpsSoftcap(runner->ops,runner->queue,SparkTensorAt(&runner->logits,0u,(uint64_t)rows * g->vocab * sizeof(float)),(uint64_t)rows * g->vocab,g->logit_softcap,g->logit_scale);
+		status = SparkOpsSoftcap(runner->ops,runner->queue,SparkTensorAt(&runner->logits,0u,(uint64_t)rows * logit_stride * sizeof(float)),(uint64_t)rows * logit_stride,g->logit_softcap,g->logit_scale);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkOpsLogprob(runner->ops,runner->queue,SparkTensorAt(&runner->logits,0u,(uint64_t)rows * g->vocab * 4u),RunnerTable(runner,8u,rows),
+		status = SparkOpsLogprob(runner->ops,runner->queue,SparkTensorAt(&runner->logits,0u,(uint64_t)rows * logit_stride * 4u),RunnerTable(runner,8u,rows),
 			SparkTensorAt(&runner->logprob,0u,(uint64_t)rows * 16u),SparkTensorAt(&runner->argmax,0u,(uint64_t)rows * 4u),&logprob);
 	return(status);
 }
@@ -680,7 +680,7 @@ SparkStatus SparkDeviceStageRunnerStep(SparkDeviceStageRunner *runner, const Spa
 	for ( row = 0u; batch->verify == 0u && row < batch->rows; row++ )
 		runner->next_position[batch->sequence_of_row[row]] = batch->positions[row] + 1u;
 	*result = (SparkDeviceStageRunnerResult){ .argmax = (const uint32_t *)runner->argmax.host, .logprob = (const float *)runner->logprob.host,
-		.logits = (const float *)runner->logits.host, .logit_stride = g->vocab, .step_ns = SparkMonotonicNs() - start };
+		.logits = (const float *)runner->logits.host, .logit_stride = runner->tp_degree * runner->vocab_slice, .step_ns = SparkMonotonicNs() - start };
 	return(SPARK_STATUS_OK);
 }
 
@@ -774,8 +774,9 @@ SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_
 		if ( rules[row].head_row >= runner->head_rows_written )
 			return(RunnerFail(SPARK_STATUS_INVALID_ARGUMENT,"a sampled row names a head row the last step did not compute"));
 	memcpy(runner->sample_rows.host,rules,(size_t)rows * sizeof(*rules));
-	const SparkSampleParams params = { .rows = rows, .vocabulary = runner->config.output_vocabulary, .logit_stride = runner->geometry.vocab, .logit_rows = runner->head_rows_written };
-	status = SparkOpsSampleRows(runner->ops,runner->queue,SparkTensorAt(&runner->logits,0u,(uint64_t)runner->head_rows_written * runner->geometry.vocab * 4u),
+	const uint32_t logit_stride = runner->tp_degree * runner->vocab_slice;
+	const SparkSampleParams params = { .rows = rows, .vocabulary = runner->config.output_vocabulary, .logit_stride = logit_stride, .logit_rows = runner->head_rows_written };
+	status = SparkOpsSampleRows(runner->ops,runner->queue,SparkTensorAt(&runner->logits,0u,(uint64_t)runner->head_rows_written * logit_stride * 4u),
 		SparkTensorAt(&runner->sample_rows,0u,(uint64_t)rows * sizeof(SparkSampleRow)),SparkTensorAt(&runner->sample_tokens,0u,(uint64_t)rows * 4u),
 		SparkTensorAt(&runner->sample_logits,0u,(uint64_t)rows * 4u),SparkTensorAt(&runner->sample_logprobs,0u,(uint64_t)rows * SPARK_SAMPLE_MAX_LOGPROBS * sizeof(SparkSampleLogprob)),&params);
 	if ( status == SPARK_STATUS_OK ) status = SparkDeviceQueueWait(runner->queue,SPARK_DEVICE_WAIT_FOREVER);

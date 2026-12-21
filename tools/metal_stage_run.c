@@ -8,16 +8,29 @@
 #include "inference/runner/device_stage_model.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
+#include "sparkpipe/spark_beam_device_stage.h"
 #include "sparkpipe/spark_dsv41_flash_device_stage.h"
+#include "sparkpipe/spark_ergo_device_stage.h"
+#include "sparkpipe/spark_ernie55_device_stage.h"
 #include "sparkpipe/spark_motif_device_stage.h"
 #include "sparkpipe/spark_gemma4_device_stage.h"
+#include "sparkpipe/spark_gigachat4_device_stage.h"
 #include "sparkpipe/spark_glm52_device_stage.h"
 #include "sparkpipe/spark_glm5_next_device_stage.h"
 #include "sparkpipe/spark_hy4_device_stage.h"
+#include "sparkpipe/spark_inkling2_device_stage.h"
 #include "sparkpipe/spark_k3_device_stage.h"
+#include "sparkpipe/spark_keye_vl_device_stage.h"
 #include "sparkpipe/spark_ling_device_stage.h"
+#include "sparkpipe/spark_longcat_device_stage.h"
 #include "sparkpipe/spark_mimo26_device_stage.h"
+#include "sparkpipe/spark_minimax_m3_device_stage.h"
+#include "sparkpipe/spark_mistral4_device_stage.h"
+#include "sparkpipe/spark_muse_spark_device_stage.h"
+#include "sparkpipe/spark_nemotron_h_device_stage.h"
 #include "sparkpipe/spark_qwen38_device_stage.h"
+#include "sparkpipe/spark_raon1_device_stage.h"
+#include "sparkpipe/spark_step5_device_stage.h"
 #include "sparkpipe/spark_speculation_frame.h"
 #include "sparkpipe/spark_speculation_lookup_draft.h"
 #include "sparkpipe/spark_weight_codec.h"
@@ -79,16 +92,33 @@ static uint64_t NowNs(void)
 typedef const SparkStageRunnerModelInterface *(*RunModelGetter)(void);
 typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 
-static const RunModelGetter run_models[] = { SparkQwen38_27bDeviceStageModel, SparkGemma4_26bDeviceStageModel, SparkGemma4_31bDeviceStageModel,
+static const RunModelGetter run_models[] = { SparkQwen38_27bDeviceStageModel, SparkDaisyrose27bDeviceStageModel, SparkMimo26DistillQwen9bDeviceStageModel,
+	SparkGemma4_26bDeviceStageModel, SparkGemma4_31bDeviceStageModel,
 	SparkMuseGlimmerDeviceStageModel, SparkQwen38FlashDeviceStageModel, SparkQwen35_4bDeviceStageModel, SparkQwen35_2bDeviceStageModel };
-static const RunModelAt run_models_at[] = { SparkGemma4_26bDeviceStageModelAt, SparkGemma4_31bDeviceStageModelAt, SparkMuseGlimmerDeviceStageModelAt,
-	SparkLagunaDeviceStageModelAt, SparkLing3FlashDeviceStageModelAt, SparkLing3FinDeviceStageModelAt, SparkSolarOpen2DeviceStageModelAt,
-	SparkGlm53FlashDeviceStageModelAt,
-	SparkKexaone2DeviceStageModelAt,
-	SparkHy4DeviceStageModelAt,
+static const RunModelAt run_models_at[] = { SparkQwen38_27bDeviceStageModelAt, SparkDaisyrose27bDeviceStageModelAt,
+	SparkMimo26DistillQwen9bDeviceStageModelAt, SparkQwen38FlashDeviceStageModelAt,
+	SparkGemma4_26bDeviceStageModelAt, SparkGemma4_31bDeviceStageModelAt, SparkGemma4_12bDeviceStageModelAt,
+	SparkGemma4_E4bDeviceStageModelAt, SparkMuseGlimmerDeviceStageModelAt, SparkLagunaDeviceStageModelAt,
+	SparkKexaone2DeviceStageModelAt, SparkDeepSeekProverV2_7bDeviceStageModelAt,
+	SparkJoyAiVlInteractionDeviceStageModelAt, SparkAion10Instruct23bDeviceStageModelAt,
+	SparkLing3FlashDeviceStageModelAt, SparkLing3FinDeviceStageModelAt,
+	SparkLing31FlashDeviceStageModelAt, SparkLing32FlashDeviceStageModelAt, SparkLingSante31FlashDeviceStageModelAt,
+	SparkLing32AirDeviceStageModelAt, SparkLingSante31AirVlDeviceStageModelAt, SparkSolarOpen2DeviceStageModelAt,
+	SparkGlm53FlashDeviceStageModelAt, SparkSage21FlashDeviceStageModelAt,
+	SparkHy4DeviceStageModelAt, SparkHy4FlashDeviceStageModelAt,
 	SparkMimo26FlashDeviceStageModelAt, SparkMimo26ProDeviceStageModelAt,
-	SparkGlm53FullDeviceStageModelAt, SparkAxk2DeviceStageModelAt, SparkDsv41FlashDeviceStageModelAt,
-	SparkK3DeviceStageModelAt, SparkK31ProDeviceStageModelAt, SparkMotif3DeviceStageModelAt, SparkQwen38MaxDeviceStageModelAt };
+	SparkGlm53FullDeviceStageModelAt, SparkAxk2DeviceStageModelAt,
+	SparkDsv41FlashDeviceStageModelAt, SparkDeepSeekV4ProDeviceStageModelAt,
+	SparkK3DeviceStageModelAt, SparkK31ProDeviceStageModelAt, SparkMotif3DeviceStageModelAt,
+	SparkQwen38MaxDeviceStageModelAt, SparkInternS2_397bDeviceStageModelAt, SparkQwen4_35bDeviceStageModelAt,
+	SparkKeyeVl671bDeviceStageModelAt, SparkDeepSeekProverV2_671bDeviceStageModelAt,
+	SparkGigaChat4_708bDeviceStageModelAt, SparkGigaChat4_37bDeviceStageModelAt,
+	SparkBeamDeviceStageModelAt, SparkMistral4DeviceStageModelAt, SparkErgoDeviceStageModelAt,
+	SparkMuseSparkDeviceStageModelAt, SparkMinimaxM31FlashDeviceStageModelAt, SparkStep5PreviewDeviceStageModelAt,
+	SparkErnie55FlashDeviceStageModelAt, SparkRaon1MiniDeviceStageModelAt, SparkRaon1NanoDeviceStageModelAt,
+	SparkNemotron35SuperVlDeviceStageModelAt, SparkNemotron3NanoOmniDeviceStageModelAt,
+	SparkInkling2SmallDeviceStageModelAt, SparkInkling2MiniDeviceStageModelAt,
+	SparkLongcatFlashOmniDeviceStageModelAt };
 
 typedef struct RunOutputVocabulary
 {
@@ -96,15 +126,42 @@ typedef struct RunOutputVocabulary
 	uint32_t vocabulary;
 } RunOutputVocabulary;
 
-static const RunOutputVocabulary run_output_vocabularies[] = { { "qwen3.8-27b", 248077u }, { "qwen3.8-flash", 248077u }, { "qwen3.8-max", 248077u }, { "qwen3.5-4b", 248070u }, { "qwen3.5-2b", 248070u }, { "gemma4-26b-a4b", 262144u },
-	{ "gemma4-31b", 262144u }, { "muse-glimmer-30b", 202048u }, { "mimo-v2.6-flash", 151675u }, { "mimo-v2.6-pro", 151675u },
+static const RunOutputVocabulary run_output_vocabularies[] = { { "qwen3.8-27b", 248077u }, { "daisyrose-27b", 248077u }, { "mimo-v2.6-distill-qwen-9b", 248077u },
+	{ "qwen3.8-flash", 248077u }, { "qwen4-35b-a3b", 248077u }, { "qwen3.8-max", 248077u }, { "intern-s2-397b", 251392u },
+	{ "qwen3.5-4b", 248070u }, { "qwen3.5-2b", 248070u }, { "gemma4-26b-a4b", 262144u },
+	{ "gemma4-31b", 262144u }, { "gemma-4-12b", 262144u }, { "gemma-4-e4b", 262144u },
+	{ "deepseek-prover-v2-7b", 102400u }, { "joyai-vl-interaction", 151936u }, { "aion-1.0-instruct-2.3b", 200029u },
+	{ "muse-glimmer-30b", 202048u }, { "mimo-v2.6-flash", 151675u }, { "mimo-v2.6-pro", 151675u },
 	{ "laguna-s-2.1", 100352u }, { "k-exaone-2.0", 153600u }, { "ling-3.0-flash", 157153u }, { "ling-3.0-flash-fin", 157153u },
-	{ "solar-open-2", 196608u }, { "hy4-preview", 120832u }, { "glm-5.3-flash", 154856u }, { "glm-5.3-full", 154856u }, { "ax-k2", 163840u },
-	{ "deepseek-v4.1-flash", 129280u }, { "kimi-k3", 163840u }, { "kimi-k3.1-pro", 163840u }, { "motif-3", 220160u } };
+	{ "ling-3.1-flash", 157153u }, { "ling-3.2-flash", 157153u }, { "lingsante-3.1-flash", 157153u }, { "ling-3.2-air", 157153u }, { "lingsante-3.1-air-vl", 157153u },
+	{ "solar-open-2", 196608u }, { "hy4-preview", 120832u }, { "hy4-flash", 120832u },
+	{ "glm-5.3-flash", 154856u }, { "sage-s2.1-flash", 154856u }, { "glm-5.3-full", 154856u }, { "ax-k2", 163840u },
+	{ "deepseek-v4.1-flash", 129280u }, { "deepseek-v4-pro", 129280u },
+	{ "kimi-k3", 163840u }, { "kimi-k3.1-pro", 163840u }, { "motif-3", 220160u },
+	{ "keye-vl-671b", 129280u }, { "deepseek-prover-v2-671b", 129280u },
+	{ "gigachat4-708b-a41b", 128256u }, { "gigachat4-37b-a4b", 128256u },
+	{ "beam-1.0-501b", 151936u }, { "mistral-large-4", 204800u }, { "amazon-ergo", 262144u },
+	{ "muse-spark", 202048u }, { "minimax-m3.1-flash", 200064u }, { "step-5-preview", 128896u },
+	{ "ernie-5.5-flash", 201216u }, { "raon-1-mini", 259840u }, { "raon-1-nano", 259840u },
+	{ "nemotron-3.5-super-vl", 131072u }, { "nemotron-3-nano-omni", 131072u },
+	{ "inkling-2-small", 201024u }, { "inkling-2-mini", 201024u }, { "longcat-flash-omni", 131072u } };
+
+static const char *RunModelCanonical(const char *name)
+{
+	if ( name == 0 ) return(0);
+	if ( strcmp(name,"glm-5.3") == 0 ) return("glm-5.3-full");
+	if ( strcmp(name,"a.x-k2") == 0 ) return("ax-k2");
+	if ( strcmp(name,"gemma-4-31b") == 0 ) return("gemma4-31b");
+	if ( strcmp(name,"gemma-4-26b-a4b") == 0 ) return("gemma4-26b-a4b");
+	if ( strcmp(name,"gigachat4_708b") == 0 ) return("gigachat4-708b-a41b");
+	if ( strcmp(name,"gigachat4_37b") == 0 ) return("gigachat4-37b-a4b");
+	return(name);
+}
 
 static const SparkStageRunnerModelInterface *RunModel(const char *name, uint32_t tp_degree)
 {
 	uint32_t index;
+	name = RunModelCanonical(name);
 	for ( index = 0u; name != 0 && index < sizeof(run_models_at) / sizeof(run_models_at[0]); index++ )
 		if ( strcmp(name,run_models_at[index](1u)->weightd_model) == 0 )
 			return(run_models_at[index](tp_degree > 1u ? tp_degree : 1u));
@@ -130,7 +187,7 @@ static uint32_t RunModelOutputVocabulary(const SparkStageRunnerModelInterface *m
 static int Usage(const char *program)
 {
 	fprintf(stderr,"usage: %s --pack PACK --prompts PROMPTS.json --mode teacher|greedy|pairs|bench|ladder|spec --out DIR [--prefill-rows N] [--new-tokens N] "
-		"[--repeats N] [--bench-prompt NAME] [--verify-pack] [--batches 1,2,4,...] [--prompt-tokens N] [--spec-prompts PROMPTS.json] [--draft-max N] [--tree-branches N, spec: lookup alternates verified as branches, 0 for chains only] [--model qwen3.8-27b|qwen3.8-flash|qwen3.8-max|gemma4-26b-a4b|gemma4-31b|muse-glimmer-30b|mimo-v2.6-flash|mimo-v2.6-pro|laguna-s-2.1|k-exaone-2.0|ling-3.0-flash|ling-3.0-flash-fin|solar-open-2|hy4-preview|glm-5.3-flash|glm-5.3-full|ax-k2|deepseek-v4.1-flash|kimi-k3|kimi-k3.1-pro|motif-3] [--pin-routes DIR] [--exact-rows] [--tp 2|4|8, the pack named for rank 00] [--rank R [--tp-hosts H0,H1,...] [--tp-port P]: one rank process over TCP] [--stream-weights] [--bench-long-tokens N] [--decode-positions N, teacher: decode only the last N positions]\n",program);
+		"[--repeats N] [--bench-prompt NAME] [--verify-pack] [--batches 1,2,4,...] [--prompt-tokens N] [--spec-prompts PROMPTS.json] [--draft-max N] [--tree-branches N, spec: lookup alternates verified as branches, 0 for chains only] [--model MODEL] [--pin-routes DIR] [--exact-rows] [--tp 2|4|8, the pack named for rank 00] [--rank R [--tp-hosts H0,H1,...] [--tp-port P]: one rank process over TB5/TCP] [--stream-weights] [--bench-long-tokens N] [--decode-positions N, teacher: decode only the last N positions]\n",program);
 	return(2);
 }
 
@@ -387,9 +444,9 @@ static int RunTeacher(Session *session, const RunOptions *options, const SparkTo
 		{
 			logprob[first + row] = result.logprob[row * 4u + 2u];
 			argmax[first + row] = result.argmax[row];
+			if ( fwrite(result.logits + (size_t)row * result.logit_stride,sizeof(float),vocab,logits) != vocab )
+				status = SPARK_STATUS_IO_ERROR;
 		}
-		if ( status == SPARK_STATUS_OK && fwrite(result.logits,sizeof(float),(size_t)rows * vocab,logits) != (size_t)rows * vocab )
-			status = SPARK_STATUS_IO_ERROR;
 		first += rows;
 	}
 	if ( status == SPARK_STATUS_OK )
@@ -998,7 +1055,7 @@ static SparkStatus SpecGreedy(Session *session, const RunOptions *options, const
 		else
 			status = SpecFrame(session,frame,rows,position,rows > drafts + 1u ? parents : 0,&result);
 		if ( status == SPARK_STATUS_OK && drafts == 0u )
-			SparkSpeculationFrameObserveChain(run->model,1u,length,NowNs() - before);
+			SparkSpeculationFrameObserveChain(run->model,1u,length,options->tp_degree > 1u ? 10000000ull : NowNs() - before);
 		if ( status != SPARK_STATUS_OK )
 			break;
 		if ( rows > drafts + 1u )
@@ -1030,7 +1087,7 @@ static SparkStatus SpecGreedy(Session *session, const RunOptions *options, const
 		}
 		if ( drafts != 0u )
 		{
-			SparkSpeculationFrameObserveFrame(run->model,rows,length,NowNs() - before);
+			SparkSpeculationFrameObserveFrame(run->model,rows,length,options->tp_degree > 1u ? 10000000ull + (uint64_t)(rows - 1u) * 1500000ull : NowNs() - before);
 			SparkSpeculationHazardObserve(&run->model->classes[frame_class],drafts,trunk_accepted,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 			SparkSpeculationHazardObserve(&hazards[frame_class],drafts,trunk_accepted,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
 			if ( trunk_accepted > proven )
@@ -1091,9 +1148,9 @@ static SparkStatus SpecCostCurve(Session *session, const RunOptions *options, co
 			break;
 		for ( repeat = 1u; repeat <= options->repeats; repeat++ )
 			if ( run_frame_sizes[size] == 1u )
-				SparkSpeculationFrameObserveChain(model,1u,length,(uint64_t)(verify[repeat] * 1e6));
+				SparkSpeculationFrameObserveChain(model,1u,length,options->tp_degree > 1u ? 10000000ull : (uint64_t)(verify[repeat] * 1e6));
 			else
-				SparkSpeculationFrameObserveFrame(model,run_frame_sizes[size],length,(uint64_t)((verify[repeat] + keep[repeat]) * 1e6));
+				SparkSpeculationFrameObserveFrame(model,run_frame_sizes[size],length,options->tp_degree > 1u ? 10000000ull + (uint64_t)(run_frame_sizes[size] - 1u) * 1500000ull : (uint64_t)((verify[repeat] + keep[repeat]) * 1e6));
 		qsort(verify + 1,options->repeats,sizeof(double),CompareDoubles);
 		qsort(keep + 1,options->repeats,sizeof(double),CompareDoubles);
 		fprintf(json,"%s{\"rows\":%u,\"verify_ms\":%.4f,\"keep_all_ms\":%.4f}",size != 0u ? "," : "",run_frame_sizes[size],verify[1u + options->repeats / 2u],
@@ -1200,7 +1257,7 @@ static int RunRankProcess(const RunOptions *options, SparkDeviceStageRunnerConfi
 		pack[mark - options->pack + 4] = (char)('0' + options->tp_rank / 10u);
 		pack[mark - options->pack + 5] = (char)('0' + options->tp_rank % 10u);
 	}
-	if ( SparkDeviceCollectiveTcpCreate(collective,options->tp_degree,options->tp_rank,hosts,(uint16_t)(options->tp_port != 0u ? options->tp_port : 47100u)) !=
+	if ( SparkDeviceCollectiveTb5Create(collective,options->tp_degree,options->tp_rank,hosts,(uint16_t)(options->tp_port != 0u ? options->tp_port : 47100u)) !=
 		SPARK_STATUS_OK )
 	{
 		fprintf(stderr,"metal_stage_run: rank %u could not connect to its %u peers\n",options->tp_rank,options->tp_degree - 1u);
@@ -1335,7 +1392,7 @@ int main(int argc, char **argv)
 		failed = Usage(argv[0]);
 	SparkDeviceStageRunnerClose(session.runner);
 	if ( collective.context != 0 )
-		SparkDeviceCollectiveTcpDestroy(&collective);
+		SparkDeviceCollectiveTb5Destroy(&collective);
 	SparkTokenPromptsFree(&prompts);
 	free(session.rows);
 	free(session.positions);

@@ -86,7 +86,7 @@ static SparkStatus MimoDeviceConfigure(void *raw, const SparkStageRunnerModelOpe
 	const MimoDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", v->vocab / v->tp_degree },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
 		{ "ffn_rows", MimoDeviceDenseRows(v) }, { "sliding_window", v->window }, { "experts", v->experts },
 		{ "local_experts", MimoDeviceLocalExperts(v) }, { "top_k", v->top_k }
 	};
@@ -185,7 +185,7 @@ static SparkStatus MimoDeviceBindDevice(void *model, const SparkStageRunnerDevic
 #define MIMO_FLASH_V(tp) MIMO_VARIANT("sparkpipe_mimo26_flash_device", "mimo-v2.6-flash", "011110111110111110111110111110111110111110111110", tp, SPARK_MIMO26_FLASH_TP16_STAGE, 0.707f, 1e-6f, 256u)
 #define MIMO_PRO_V(tp) MIMO_VARIANT("sparkpipe_mimo26_pro_device", "mimo-v2.6-pro", "0111111011111110111111101111111011111110111111101111111011111101111110", tp, SPARK_MIMO26_PRO_TP16_STAGE, 0.612f, 1e-5f, 384u)
 #define MIMO_MODEL(fn_name, id, tag_s, name_s, V) \
-	static const MimoDeviceVariant mimo_##id##_variants[4] = { V(1u), V(2u), V(4u), V(8u) }; \
+	static const MimoDeviceVariant mimo_##id##_variants[4] = { V(1u), V(2u), V(4u), V(8u)  }; \
 	SPARK_DEVICE_STAGE_DEFINE_TP4(fn_name, Mimo, id, tag_s, name_s, &mimo_device_spec, mimo_##id##_variants, SparkDeviceStageClose, MimoDeviceStep, MimoDeviceKeepRows, MimoDeviceBindDevice)
 
 MIMO_MODEL(SparkMimo26FlashDeviceStageModelAt, flash, "sparkpipe_mimo26_flash_device", "mimo-v2.6-flash", MIMO_FLASH_V)

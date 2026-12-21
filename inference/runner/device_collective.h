@@ -25,6 +25,9 @@ void SparkDeviceCollectiveLocalDestroy(SparkDeviceCollective *collective);
 SparkStatus SparkDeviceCollectiveTcpCreate(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts,
 	uint16_t base_port);
 void SparkDeviceCollectiveTcpDestroy(SparkDeviceCollective *collective);
+SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts,
+	uint16_t base_port);
+void SparkDeviceCollectiveTb5Destroy(SparkDeviceCollective *collective);
 
 #ifdef __cplusplus
 }
