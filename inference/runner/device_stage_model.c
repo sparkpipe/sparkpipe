@@ -176,25 +176,22 @@ SparkStatus SparkDeviceStageLayerWeight(SparkDeviceStage *stage, const SparkStag
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES], scale_key[SPARK_NAMED_PACK_MAX_NAME_BYTES + 8u];
 	SparkNamedPackEntry entry;
 	SparkStatus status;
-	memset(weight,0,sizeof(*weight));
-	snprintf(key,sizeof(key),"layers.%u.%s",layer,name);
-	if ( SparkNamedPackEntryLoad(&stage->pack,key,&entry) == SPARK_STATUS_OK && strcmp(entry.kind,"fp8") == 0 )
-	{
-		if ( columns % SPARK_MXFP8_GROUP != 0u )
-			return(SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"an MXFP8 weight's inputs are whole groups of 32"));
-		snprintf(scale_key,sizeof(scale_key),"%s_scale",key);
-		weight->scale_group = SPARK_MXFP8_GROUP;
+	memset(weight,0,sizeof(*weight)); snprintf(key,sizeof(key),"layers.%u.%s",layer,name);
+	if ( SparkNamedPackEntryLoad(&stage->pack,key,&entry) == SPARK_STATUS_OK && strcmp(entry.kind,"fp8") == 0 ) {
+		if ( columns % SPARK_MXFP8_GROUP != 0u ) return(SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"an MXFP8 weight's inputs are whole groups of 32"));
+		snprintf(scale_key,sizeof(scale_key),"%s_scale",key); weight->scale_group = SPARK_MXFP8_GROUP;
 		status = SparkDeviceStageTensor(stage,weights,key,"fp8",rows * columns,&weight->values);
-		if ( status == SPARK_STATUS_OK ) status = SparkDeviceStageTensor(stage,weights,scale_key,"u8",rows * (columns / SPARK_MXFP8_GROUP),&weight->scale);
-		return(status);
+		return(status == SPARK_STATUS_OK ? SparkDeviceStageTensor(stage,weights,scale_key,"u8",rows * (columns / SPARK_MXFP8_GROUP),&weight->scale) : status);
 	}
 	if ( SparkNamedPackEntryLoad(&stage->pack,key,&entry) != SPARK_STATUS_OK || strcmp(entry.kind,"fp8_e4m3") != 0 )
 		return(SparkDeviceStageTensor(stage,weights,key,"bf16",rows * columns * 2u,&weight->values));
 	snprintf(scale_key,sizeof(scale_key),"%s.scale",key);
 	status = SparkDeviceStageTensor(stage,weights,key,"fp8_e4m3",rows * columns,&weight->values);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkDeviceStageTensor(stage,weights,scale_key,"f32",rows * ((columns + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K) * sizeof(float),&weight->scale);
-	return(status);
+	if ( status == SPARK_STATUS_OK && SparkNamedPackEntryLoad(&stage->pack,scale_key,&entry) == SPARK_STATUS_OK && strcmp(entry.kind,"u8") == 0 ) {
+		if ( columns % SPARK_MXFP8_GROUP != 0u ) return(SparkDeviceStageRefuse(stage,SPARK_STATUS_SCHEMA_ERROR,"an MXFP8 weight's inputs are whole groups of 32"));
+		weight->scale_group = SPARK_MXFP8_GROUP; return(SparkDeviceStageTensor(stage,weights,scale_key,"u8",rows * (columns / SPARK_MXFP8_GROUP),&weight->scale));
+	}
+	return(status == SPARK_STATUS_OK ? SparkDeviceStageTensor(stage,weights,scale_key,"f32",rows * ((columns + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K) * sizeof(float),&weight->scale) : status);
 }
 
 SparkStatus SparkDeviceStageLayerTensor(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, const char *name,

@@ -62,7 +62,7 @@ static void Ernie55Shapes(void *raw)
 		.index_page_bytes = SparkIndexerCacheBytes(&s->index_shape, 1u, SPARK_DEVICE_RUNNER_PAGE_SLOTS) };
 	s->dsa_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kMlaNope, .rope = kRope, .latent = kKvLora,
 		.value_dimension = kMlaV, .rope_theta = SPARK_ERNIE55_MODEL_ROPE_THETA, .epsilon = kEps, .scale = 1.0f / sqrtf((float)kMlaQk),
-		.head_gate = SPARK_LATENT_GATE_ELEMENT, .query_lora = kQLora, .norm_bf16 = 1u, .sinks = 1u, .tensor_prefix = "", .norm_a_name = 1u };
+		.head_gate = SPARK_LATENT_GATE_ELEMENT, .query_lora = kQLora, .norm_bf16 = 1u, .sinks = 1u, .tensor_prefix = "", .norm_a_name = 1u, .gate_query_lora = 1u };
 }
 
 static SparkStatus Ernie55Configure(void *raw, const SparkStageRunnerModelOpen *request)
@@ -109,18 +109,14 @@ static uint32_t Ernie55ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kMoeLatent, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
-static SparkStatus Ernie55AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
-{
-	Ernie55State *s = (Ernie55State *)raw;
-	(void)request;
+static SparkStatus Ernie55AfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
+	Ernie55State *s = (Ernie55State *)raw; (void)request;
 	SparkDeviceLatentAttentionRopePrepare(&s->dsa_shape, s->local_heads, &s->dsa_rope);
-	s->hca_q_rope = s->dsa_rope.key;
-	s->hca_q_rope.heads = s->local_heads;
+	s->hca_q_rope = s->dsa_rope.key; s->hca_q_rope.heads = s->local_heads;
 	s->hca_q_rope.input_stride = s->hca_q_rope.output_stride = s->local_heads * kHcaDim;
 	s->hca_q_rope.input_offset = kHcaDim - kRope;
 	s->hca_q_rope.input_head_stride = s->hca_q_rope.output_head_stride = kHcaDim;
-	s->hca_k_rope = s->hca_q_rope;
-	s->hca_k_rope.heads = 1u;
+	s->hca_k_rope = s->hca_q_rope; s->hca_k_rope.heads = 1u;
 	s->hca_k_rope.input_stride = s->hca_k_rope.output_stride = kHcaDim;
 	return SPARK_STATUS_OK;
 }
@@ -136,17 +132,14 @@ static SparkStatus Ernie55BindExpert(Ernie55State *state, const SparkStageRunner
 		(uint64_t)state->local_experts * (rows / E55_FP8_BLOCK) * (cols / E55_FP8_BLOCK) * sizeof(float), m);
 }
 
-static SparkStatus Ernie55BindLayer(Ernie55State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i)
-{
-	SparkDeviceStage *s = &state->base.stage;
-	Ernie55Layer *l = &state->layers[i];
+static SparkStatus Ernie55BindLayer(Ernie55State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i) {
+	SparkDeviceStage *s = &state->base.stage; Ernie55Layer *l = &state->layers[i];
 	const uint32_t lh = state->local_heads, is_dsa = SparkErnie55IsDsa(i);
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm);
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
 	SPARK_TRY(st, SparkDeviceStageBindLayerHyper(s, w, i, "attn_hc", "_", kHcMix, kHcFlat, 3u, &l->hyper[0]));
 	SPARK_TRY(st, SparkDeviceStageBindLayerHyper(s, w, i, "ffn_hc", "_", kHcMix, kHcFlat, 3u, &l->hyper[1]));
-	if ( is_dsa != 0u )
-	{
+	if ( is_dsa != 0u ) {
 		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "q_a", kQLora, kHidden, &l->dsa_attn.query_down));
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "q_a_norm", "bf16", (uint64_t)kQLora * 2u, &l->dsa_attn.query_norm));
 		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "q_b", (uint64_t)lh * kMlaQk, kQLora, &l->dsa_attn.query));
@@ -157,9 +150,7 @@ static SparkStatus Ernie55BindLayer(Ernie55State *state, const SparkStageRunnerD
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_sink", "f32", (uint64_t)lh * sizeof(float), &l->dsa_attn.sinks));
 		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "o_gate", (uint64_t)lh * kMlaV, kQLora, &l->dsa_attn.gate));
 		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "wo_b", kHidden, (uint64_t)lh * kMlaV, &l->dsa_attn.out));
-	}
-	else
-	{
+	} else {
 		const uint32_t o_cols = (SPARK_ERNIE55_MODEL_O_WIDTH) / state->tp_degree;
 		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "q_a", kQLora, kHidden, &l->q_a));
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "q_a_norm", "bf16", (uint64_t)kQLora * 2u, &l->q_a_norm));
@@ -183,11 +174,8 @@ static SparkStatus Ernie55BindLayer(Ernie55State *state, const SparkStageRunnerD
 	SPARK_TRY(st, Ernie55BindExpert(state, w, i, "moe_w2", kMoeLatent, kMoeInter, &l->down));
 	return st;
 }
-
-static SparkStatus Ernie55BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
-{
-	Ernie55State *state = (Ernie55State *)raw;
-	SparkDeviceStage *s = &state->base.stage;
+static SparkStatus Ernie55BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w) {
+	Ernie55State *state = (Ernie55State *)raw; SparkDeviceStage *s = &state->base.stage;
 	SparkStatus st = SparkDeviceStageTensor(s, w, "hca_inv_freq", "f32", (uint64_t)(kRope / 2u) * sizeof(float), &state->hca_inv_freq);
 	SPARK_TRY(st, SparkDeviceStageTensor(s, w, "dsa_inv_freq", "f32", (uint64_t)(kRope / 2u) * sizeof(float), &state->dsa_inv_freq));
 	SPARK_TRY(st, SparkDeviceStageBindHyper(s, w, "mhc_contract", "_", kHcMult, kHcFlat, 1u, &state->head_hc));
@@ -207,7 +195,7 @@ static SparkStatus Ernie55HcaAttn(Ernie55State *state, const SparkDeviceFrame *f
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kHcaDim, .value_stride = kHcaDim, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = lh, .kv_heads = 1u, .head_dimension = kHcaDim, .page_slots = paged.page_slots,
 		.pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages, .query_stride = qw, .output_stride = qw,
-		.scale = 1.0f / sqrtf((float)kHcaDim), .has_sinks = 1u, .window = SPARK_ERNIE55_MODEL_SLIDING_WINDOW };
+		.scale = 1.0f / sqrtf((float)kHcaDim), .row_exact = s->step_exact, .has_sinks = 1u, .window = SPARK_ERNIE55_MODEL_SLIDING_WINDOW };
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->q_a, state->q_lora, kQLora, rows, kHidden, kQLora);
 	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->q_lora, l->q_a_norm, state->q_lora, &qn));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->q_lora, kQLora, &l->q_b, state->hca_q, qw, rows, kQLora, qw));
@@ -280,17 +268,31 @@ static SparkStatus Ernie55Step(void *model, const SparkStageRunnerStep *step, Sp
 		SPARK_TRY(st, SparkOpsHcPostComb(s->ops, frame.queue, state->streams, state->post, state->comb, state->partial, &hcp));
 		if ( st == SPARK_STATUS_OK ) { SparkDeviceStageLayerDone(s, i); st = SparkDeviceStageDumpRows(s, frame.queue, &frame.t, state->streams, kHcFlat, i); }
 	}
-	if ( st == SPARK_STATUS_OK )
-	{
-		SparkHcParams head_p = hcp;
-		head_p.mixes = kHcMult;
+	if ( st == SPARK_STATUS_OK ) {
+		SparkHcParams head_p = hcp; head_p.mixes = kHcMult;
 		st = SparkOpsHcMix(s->ops, frame.queue, state->streams, state->head_hc.fn, state->head_hc.base, state->head_hc.scale, state->post, frame.t.hidden, &head_p);
 	}
 	return st;
 }
 
-static SparkStatus Ernie55KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ return SparkDeviceStageKeepIndexKv(&((Ernie55State *)model)->base.stage, queue, step, kept, SPARK_ERNIE55_MODEL_DSA_LAYERS, kIdxDim); }
+static SparkStatus Ernie55KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue) {
+	SparkDeviceStage *s = &((Ernie55State *)model)->base.stage; SparkDeviceKeepTensors keep; SparkDeviceStepTensors frame;
+	SparkStatus st = SparkDeviceStageKeepTables(s, step, kept, &keep);
+	if ( st != SPARK_STATUS_OK || step->tree == 0u || keep.moves == 0u ) return st;
+	SPARK_TRY(st, SparkDeviceStageStepTables(s, step, &frame));
+	for ( uint32_t i = 0u; i < E55_LAYERS && st == SPARK_STATUS_OK; i++ ) {
+		SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame, i); const uint32_t dsa = SparkErnie55IsDsa(i);
+		SparkKvParams mv = { keep.moves, 1u, dsa ? kSlot : kHcaDim, paged.page_slots, paged.pages_per_sequence, 0u, 0u, 0u, paged.pool_pages, dsa ? kKvLora : kHcaDim, 0u, 0u };
+		paged.kv_heads = 1u; st = SparkOpsKvMove(s->ops, queue, &paged, keep.move_sources, keep.move_destinations, &mv);
+	}
+	for ( uint32_t i = 0u; i < SPARK_ERNIE55_MODEL_DSA_LAYERS && st == SPARK_STATUS_OK; i++ ) {
+		SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame, 0u);
+		SparkKvParams mv = { keep.moves, 1u, kIdxDim / 2u, paged.page_slots, paged.pages_per_sequence, 0u, 0u, 0u, paged.pool_pages, kIdxDim / 2u, 0u, 0u };
+		paged.pool = SparkDeviceStageIndexCache(s, i).pool; paged.kv_heads = 1u;
+		st = SparkOpsKvMove(s->ops, queue, &paged, keep.move_sources, keep.move_destinations, &mv);
+	}
+	return st;
+}
 
 static const SparkDeviceStageSpec ernie55_device_spec = { sizeof(Ernie55State), 1u, Ernie55PreInit, Ernie55Shapes, Ernie55Configure,
 	0, Ernie55ScratchSlices, Ernie55AfterReserve, Ernie55BindWeights, 0, 0 };

@@ -164,7 +164,7 @@ static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceF
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
 		.query_stride = qw, .output_stride = qw, .gate_stride = qkvgw, .scale = kAttnScale, .output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16,
-		.window = full ? 0u : kWindow };
+		.row_exact = s->step_exact, .window = full ? 0u : kWindow };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->qkv_gate, state->qkvg, qkvgw, rows, kHidden, qkvgw);
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->query, &qr));
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->key, &kr));

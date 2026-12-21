@@ -181,7 +181,7 @@ static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = kvw, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .scale = 1.0f / sqrtf((float)kHeadDim) };
+		.query_stride = qw, .output_stride = qw, .scale = 1.0f / sqrtf((float)kHeadDim), .row_exact = s->step_exact };
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->q, state->q_buf, qw, rows, kHidden, qw);
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->k, state->k_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->v, state->v_buf, kvw, rows, kHidden, kvw));

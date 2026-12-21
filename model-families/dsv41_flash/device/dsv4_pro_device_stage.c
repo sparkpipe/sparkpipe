@@ -43,7 +43,7 @@ static void D4ProShapes(void *raw)
 	s->shared_rows = kMoeInter / s->tp_degree;
 	s->local_experts = kExperts / s->tp_degree;
 	s->base.shape = (SparkDeviceStageShape){ .tag = "sparkpipe_dsv4_pro_device", .hidden = kHidden, .vocab = kVocab,
-		.layers = D4P_LAYERS, .kv_layers = D4P_LAYERS, .kv_heads = 1u, .kv_head_dimension = kSlot, .pack_alignment = D4P_ALIGN,
+		.layers = D4P_LAYERS, .kv_layers = D4P_LAYERS, .kv_heads = 1u, .kv_head_dimension = (kSlot + kLatent) / 2u, .pack_alignment = D4P_ALIGN,
 		.epsilon = kEps, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
 	s->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kNope, .rope = kRope, .latent = kLatent,
 		.value_dimension = kValueDim, .rope_theta = 10000.0, .epsilon = kEps, .scale = 0.1352337788608801f, .query_lora = kQLora,

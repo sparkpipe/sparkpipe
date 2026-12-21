@@ -75,7 +75,7 @@ SPECS = {
     ),
     "laguna-s-2.1": dict(
         hidden=3072, layers=48, vocab=100352, inter=12288,
-        s_heads=48, f_heads=48, s_kv=8, s_dim=128, f_kv=8, f_dim=128,
+        s_heads=80, s_src_heads=72, f_heads=48, s_kv=8, s_dim=128, f_kv=8, f_dim=128,
         period=4, phase=0, window=512, kiv=0, qk_norm=1, pre_norm=1,
         tied=0, layer_scalar=0, out_gate=0, head_gate=1, moe=1,
         sigmoid_router=1, first_moe=1, experts=256, top_k=10, moe_inter=1024,
@@ -310,6 +310,14 @@ def pack_rank(store, spec, tp, rank, out_path):
             w.add(f"layers.{i}.layer_scalar", "f32", [1], sc)
 
         q_w = store.to_bf16_bytes(lp + "self_attn.q_proj.weight")
+        src_heads = heads if is_full else spec.get("s_src_heads", heads)
+        if src_heads != heads:
+            sg, dg = src_heads // kv_heads, heads // kv_heads
+            hb = hdim * H * 2
+            pad_q = bytearray(heads * hb)
+            for g in range(kv_heads):
+                pad_q[g * dg * hb:(g * dg + sg) * hb] = q_w[g * sg * hb:(g + 1) * sg * hb]
+            q_w = bytes(pad_q)
         k_w = store.to_bf16_bytes(lp + "self_attn.k_proj.weight")
         if kiv:
             fused = q_w + k_w
@@ -324,7 +332,21 @@ def pack_rank(store, spec, tp, rank, out_path):
 
         q_out = heads * hdim
         loc_q = q_out // tp
-        w.add(f"layers.{i}.attn_out", "bf16", [H, loc_q], store.bf16_col_slice(lp + "self_attn.o_proj.weight", H, q_out, rank * loc_q, loc_q))
+        if src_heads != heads:
+            o_raw = store.to_bf16_bytes(lp + "self_attn.o_proj.weight")
+            sg, dg = src_heads // kv_heads, heads // kv_heads
+            src_row_b, dst_row_b, g_src_b, g_dst_b = src_heads * hdim * 2, q_out * 2, sg * hdim * 2, dg * hdim * 2
+            c0b, ncb = rank * loc_q * 2, loc_q * 2
+            o_out = bytearray(H * ncb)
+            for r in range(H):
+                full_r = bytearray(dst_row_b)
+                sr = r * src_row_b
+                for g in range(kv_heads):
+                    full_r[g * g_dst_b:g * g_dst_b + g_src_b] = o_raw[sr + g * g_src_b:sr + (g + 1) * g_src_b]
+                o_out[r * ncb:(r + 1) * ncb] = full_r[c0b:c0b + ncb]
+            w.add(f"layers.{i}.attn_out", "bf16", [H, loc_q], bytes(o_out))
+        else:
+            w.add(f"layers.{i}.attn_out", "bf16", [H, loc_q], store.bf16_col_slice(lp + "self_attn.o_proj.weight", H, q_out, rank * loc_q, loc_q))
 
         if spec.get("out_gate"):
             gk = store.find([lp + "self_attn.gate_proj.weight", lp + "self_attn.g_proj.weight"])
@@ -333,7 +355,15 @@ def pack_rank(store, spec, tp, rank, out_path):
         if spec.get("head_gate"):
             loc_h = heads // tp
             gk = store.find([lp + "self_attn.g_proj.weight", lp + "self_attn.gate_proj.weight"])
-            w.add(f"layers.{i}.attn_gate", "bf16", [loc_h, H], store.bf16_row_slice(gk, rank * loc_h, loc_h, H))
+            if src_heads != heads:
+                g_raw = store.to_bf16_bytes(gk)
+                sg, dg = src_heads // kv_heads, heads // kv_heads
+                pad_g = bytearray(heads * rb)
+                for g in range(kv_heads):
+                    pad_g[g * dg * rb:(g * dg + sg) * rb] = g_raw[g * sg * rb:(g + 1) * sg * rb]
+                w.add(f"layers.{i}.attn_gate", "bf16", [loc_h, H], bytes(pad_g[rank * loc_h * rb:(rank + 1) * loc_h * rb]))
+            else:
+                w.add(f"layers.{i}.attn_gate", "bf16", [loc_h, H], store.bf16_row_slice(gk, rank * loc_h, loc_h, H))
 
         if spec["qk_norm"]:
             w.add(f"layers.{i}.attn_q_norm", "f32", [hdim], store.to_f32_bytes(lp + "self_attn.q_norm.weight"))
