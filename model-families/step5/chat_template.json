@@ -8,7 +8,7 @@
   "observation": "<|im_start|>tool\n",
   "assistant": "<|im_start|>assistant\n",
   "assistant_thinking": "<|im_start|>assistant\n",
-  "assistant_suffix": "<|im_end|>\n",
+  "assistant_suffix": "",
   "turn_suffix": "<|im_end|>\n",
   "generation": "<|im_start|>assistant\n<think>\n</think>\n",
   "generation_thinking": "<|im_start|>assistant\n<think>\n",

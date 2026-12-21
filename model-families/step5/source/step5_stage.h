@@ -400,7 +400,7 @@ static inline SparkStatus Step5MtpDraftImpl(void *model, const SparkStep5MtpDraf
 		}
 		if ( SparkGpuMemcpyAsync(s->mtp_tok_u32, &s->h_mtp_tok, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
 			SparkGpuMemcpyAsync(s->mtp_pos_u32, &s->h_mtp_pos, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
-			SparkGpuMemcpyAsync(s->mtp_ctx_u32, &s->h_mtp_ctx, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) { st = SPARK_STATUS_INTERNAL_ERROR; break; }
+			SparkGpuMemcpyAsync(s->mtp_ctx_u32 + req->sequence_slot, &s->h_mtp_ctx, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) { st = SPARK_STATUS_INTERNAL_ERROR; break; }
 		if ( (st = Step5RunMtpLayer(s, m, 1u, prev_h, s->mtp_tok_u32, s->mtp_seq_u32, s->mtp_pos_u32, s->mtp_ctx_u32, req->multiprocessors, stream)) != SPARK_STATUS_OK ) break;
 		if ( Step5Skl2_step5_rmsnorm_f32_to_bf16(1u, 1u, 1u, 0u, 1u, stream, s->mtp_h_f32, M->head_norm, s->norm_bf16, 1u, STEP5_HIDDEN, STEP5_EPSILON, 1u) != SPARK_GPU_SUCCESS ||
 			Step5LinearF32(M->head_output, s->norm_bf16, s->mtp_logits_f32, 1u, STEP5_HIDDEN, STEP5_LOCAL_VOCAB, req->multiprocessors, stream) != SPARK_STATUS_OK ||
@@ -525,7 +525,7 @@ static inline uint64_t Step5PlanFn(void *model, uint8_t *base, uint32_t lane)
 		{ (void **)&s->mtp_logits_f32, mtp_log_b }, { (void **)&s->mtp_val_f32, s->mtp_layers > 0u ? b4 : 0u },
 		{ (void **)&s->mtp_maxloc_u64, s->mtp_layers > 0u ? sizeof(uint64_t) : 0u },
 		{ (void **)&s->mtp_tok_u32, s->mtp_layers > 0u ? sizeof(uint32_t) : 0u }, { (void **)&s->mtp_seq_u32, s->mtp_layers > 0u ? sizeof(uint32_t) : 0u },
-		{ (void **)&s->mtp_pos_u32, s->mtp_layers > 0u ? sizeof(uint32_t) : 0u }, { (void **)&s->mtp_ctx_u32, s->mtp_layers > 0u ? sizeof(uint32_t) : 0u }
+		{ (void **)&s->mtp_pos_u32, s->mtp_layers > 0u ? sizeof(uint32_t) : 0u }, { (void **)&s->mtp_ctx_u32, s->mtp_layers > 0u ? slots * sizeof(uint32_t) : 0u }
 	};
 	return CUDA_STAGE_PLACE(plan, base);
 }

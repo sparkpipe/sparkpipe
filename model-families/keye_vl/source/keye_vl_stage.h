@@ -383,7 +383,7 @@ static inline uint64_t KeyePlan(void *model, uint8_t *base_ptr, uint32_t lane)
 		{ (void **)&s->kv, rows * KEYE_SLOT * b2 }, { (void **)&s->gathered, gathered_sz },
 		{ (void **)&s->latent, rows * s->local_heads * KEYE_KV_LORA * b2 },
 		{ (void **)&s->value, rows * s->local_heads * KEYE_V_DIM * b2 },
-		{ (void **)&s->gather_seq, sizeof(uint32_t) }, { (void **)&s->gather_offset, sizeof(uint32_t) }, { (void **)&s->gather_context, sizeof(uint32_t) },
+		{ (void **)&s->gather_seq, sizeof(uint32_t) }, { (void **)&s->gather_offset, (uint64_t)st->slots * sizeof(uint32_t) }, { (void **)&s->gather_context, (uint64_t)st->slots * sizeof(uint32_t) },
 		{ (void **)&s->send, s->comm_bytes }, { (void **)&s->received, s->comm_bytes },
 		{ (void **)&s->gate_up, rows * 2u * s->dense_rows * b2 }, { (void **)&s->inter, rows * s->dense_rows * b2 },
 		{ (void **)&s->router_f32, rows * KEYE_EXPERTS * sizeof(float) },
