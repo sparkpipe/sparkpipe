@@ -231,11 +231,12 @@ static SparkStatus NemHMambaStep(NemHState *state, const SparkDeviceFrame *frame
 	const uint32_t loc_r = 2u * d_in + 2u * state->local_groups * v->ssm_state + state->local_mamba_heads;
 	const SparkConvParams cp = { .channels = loc_c, .row_stride = loc_r, .sequences = frame->t.sequences.sequences, .kernel_taps = v->conv_taps,
 		.commit = frame->t.sequences.commit };
-	const SparkNormParams np = SparkDeviceStageNormParams(rows, d_in, state->eps);
+	SparkNormParams np = SparkDeviceStageNormParams(rows, d_in, state->eps);
+	np.input_stride = loc_r;
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, v->hidden, &l->m_in, state->m_proj, loc_r, rows, v->hidden, loc_r);
 	SPARK_TRY(st, SparkOpsCausalConv(s->ops, frame->queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &frame->t.sequences,
 		SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u), l->conv_w, state->m_conv, &cp));
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, SparkTensorSlice(state->m_conv, 0u, (uint64_t)rows * d_in * 2u), l->m_norm, state->m_out, &np));
+	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->m_conv, l->m_norm, state->m_out, &np));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->m_out, d_in, &l->m_out, state->partial, v->hidden, rows, d_in, v->hidden));
 	return st;
 }

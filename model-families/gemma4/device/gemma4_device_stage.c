@@ -47,6 +47,7 @@ typedef struct GemmaDeviceState {
 } GemmaDeviceState;
 
 static uint32_t Kexaone2LayerWindow(uint32_t i) { return i == 0u ? 0u : i == 1u ? SPARK_KEXAONE2_TP16_STAGE_WIDE_WINDOW : i % 4u == 1u ? 0u : SPARK_KEXAONE2_TP16_STAGE_WINDOW; }
+static uint32_t AionLayerWindow(uint32_t i) { return i < 28u && ((0x1A21Cu >> i) & 1u) != 0u ? 0u : 2048u; }
 static float Kexaone2SwigluLimit(uint32_t i) { return i >= 62u ? 7.0f : INFINITY; }
 static bool GemmaDeviceFull(const GemmaDeviceVariant *v, uint32_t i) { return v->layer_window != 0 ? v->layer_window(i) == 0u : i % v->period == v->phase; }
 static uint32_t GemmaDeviceWindow(const GemmaDeviceVariant *v, uint32_t i) { return v->layer_window != 0 ? v->layer_window(i) : GemmaDeviceFull(v, i) ? 0u : v->window; }
@@ -244,10 +245,10 @@ static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDevi
 	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .sliding_theta = 5000000.0f, .full_theta = 5000000.0f, \
 	.full_rope_scale = 1.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, .pre_norm = 1u }
 #define AION_23B_VARIANT(tp) { .tag = "sparkpipe_aion_23b_device", .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, \
-	.hidden = 2048u, .layers = 28u, .vocab = 151936u, .period = 4u, .phase = 3u, .sliding_heads = 24u, .full_heads = 24u, .sliding_kv_heads = 8u, \
-	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .window = 2048u, .sliding_theta = 1000000.0f, \
-	.full_theta = 1000000.0f, .full_rope_scale = 1.0f, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, \
-	.tied_head = 1u, .pre_norm = 1u }
+	.hidden = 2048u, .layers = 28u, .vocab = 200029u, .period = 4u, .phase = 3u, .sliding_heads = 24u, .full_heads = 24u, .sliding_kv_heads = 8u, \
+	.sliding_dim = 128u, .full_kv_heads = 8u, .full_dim = 128u, .full_rope_dim = 128u, .window = 2048u, .sliding_theta = 32000.0f, \
+	.full_theta = 32000.0f, .full_rope_scale = 1.0f, .yarn_factor = 16.0f, .yarn_original = 2048.0f, .yarn_beta_fast = 32.0f, .yarn_beta_slow = 1.0f, \
+	.norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .attention_scale = 0.08838834764831845f, .tied_head = 1u, .pre_norm = 1u, .layer_window = AionLayerWindow }
 #define MUSE_GLIMMER_VARIANT(tp) { .tag = "sparkpipe_muse_glimmer_device", .tp_degree = (tp), .projection = SPARK_PROJECTION_ROW_TILES, \
 	.hidden = SPARK_MUSE_TP16_STAGE_HIDDEN, .layers = SPARK_MUSE_TP16_STAGE_LAYERS, .vocab = 202048u, .period = SPARK_MUSE_TP16_STAGE_PERIOD, .phase = 3u, \
 	.sliding_heads = 32u, .full_heads = 32u, .sliding_kv_heads = SPARK_MUSE_TP16_STAGE_SLIDING_KV_HEADS, .sliding_dim = SPARK_MUSE_TP16_STAGE_SLIDING_DIM, \

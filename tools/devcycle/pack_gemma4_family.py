@@ -26,7 +26,7 @@ SPECS = {
         tied=0, layer_scalar=0, out_gate=0, moe=0,
     ),
     "aion-1.0-instruct-2.3b": dict(
-        hidden=2048, layers=28, vocab=151936, inter=8192,
+        hidden=2048, layers=28, vocab=200029, inter=8192,
         s_heads=24, f_heads=24, s_kv=8, s_dim=128, f_kv=8, f_dim=128,
         period=4, phase=3, window=2048, kiv=0, qk_norm=1, pre_norm=1,
         tied=1, layer_scalar=0, out_gate=0, moe=0,
@@ -311,7 +311,8 @@ def pack_rank(store, spec, tp, rank, out_path):
         w.add(f"layers.{i}.attn_out", "bf16", [H, loc_q], store.bf16_col_slice(lp + "self_attn.o_proj.weight", H, q_out, rank * loc_q, loc_q))
 
         if spec["out_gate"]:
-            w.add(f"layers.{i}.attn_gate", "bf16", [loc_q, H], store.bf16_row_slice(lp + "self_attn.g_proj.weight", rank * loc_q, loc_q, H))
+            gk = store.find([lp + "self_attn.gate_proj.weight", lp + "self_attn.g_proj.weight"])
+            w.add(f"layers.{i}.attn_gate", "bf16", [loc_q, H], store.bf16_row_slice(gk, rank * loc_q, loc_q, H))
 
         if spec["qk_norm"]:
             w.add(f"layers.{i}.attn_q_norm", "f32", [hdim], store.to_f32_bytes(lp + "self_attn.q_norm.weight"))
