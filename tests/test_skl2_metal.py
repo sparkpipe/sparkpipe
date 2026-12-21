@@ -210,7 +210,7 @@ int main() {{
     std::memcpy(pbuf + 20 + 4, &extra, 4);
     std::vector<uint8_t> spill(32768, 0);
     for (uint32_t t = 0; t < 64; ++t) {{
-        {short_fn}(pbuf, spill.data(), {{0,0,0}}, {{1,1,1}}, t, 64, t & 31u, t >> 5u);
+        {short_fn}(pbuf, spill.data(), {{0,0,0}}, {{1,1,1}}, t, {{64,1,1}}, t & 31u, t >> 5u);
     }}
     for (uint32_t t = 0; t < 64; ++t) {{
         uint32_t want = ((t * 3u + 7u) + 19u) ^ 0x55AAu;

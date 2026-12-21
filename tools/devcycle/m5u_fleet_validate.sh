@@ -175,10 +175,12 @@ spec = r.MODEL_SPECS[slug]
 wt_gib = spec.total_weight_bytes / float(1 << 30)
 
 if req_tp == "auto":
-    if wt_gib <= 150.0:
+    if wt_gib <= 165.0:
         tp = 1
-    elif wt_gib <= 340.0 and fleet_count >= 2:
+    elif wt_gib <= 350.0 and fleet_count >= 2:
         tp = 2
+    elif wt_gib > 760.0 and fleet_count >= 8:
+        tp = 8
     elif fleet_count >= 4:
         tp = 4
     else:
@@ -190,7 +192,7 @@ else:
     if tp > fleet_count:
         tp = 4 if fleet_count >= 4 else (2 if fleet_count >= 2 else 1)
 
-stream = 1 if (wt_gib / float(tp)) > 180.0 else 0
+stream = 1 if (wt_gib / float(tp)) > 190.0 else 0
 root = os.environ["SPARKPIPE_ROOT"]
 qual_root = os.environ["QUAL_ROOT"]
 prompt_dir = os.path.join(qual_root, ".prompts")
@@ -215,10 +217,10 @@ if not os.path.isfile(gate_src):
     if not os.path.isfile(gate_src):
         base_toks = [((i * 131 + 17) % 32000) + 10 for i in range(1024)]
         payload = {"prompts": [
-            {"name": "prose", "tokens": base_toks[:256]},
-            {"name": "code", "tokens": base_toks[128:640]},
-            {"name": "design", "tokens": base_toks[:512]},
-            {"name": "rules", "tokens": base_toks[:768]},
+            {"name": "prose", "prompt_token_ids": base_toks[:256]},
+            {"name": "code", "prompt_token_ids": base_toks[128:640]},
+            {"name": "design", "prompt_token_ids": base_toks[:512]},
+            {"name": "rules", "prompt_token_ids": base_toks[:768]},
         ]}
         with open(gate_src, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
@@ -228,7 +230,7 @@ if not os.path.isfile(spec_src):
     if not os.path.isfile(spec_src):
         base_toks = [((i * 73 + 29) % 32000) + 10 for i in range(512)]
         rep_toks = (base_toks[:64] * 6)[:384]
-        payload = {"prompts": [{"name": "rewrite", "tokens": rep_toks}, {"name": "prose", "tokens": base_toks[:128]}]}
+        payload = {"prompts": [{"name": "rewrite", "prompt_token_ids": rep_toks}, {"name": "prose", "prompt_token_ids": base_toks[:128]}]}
         with open(spec_src, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
 
@@ -319,7 +321,7 @@ bundle(units, 'build/runtime_libs/sparkpipe_kernels.metallib')
 bundle(['tests/device_contract_kernels.metal'], 'build/metal/test_device_kernels.metallib')
 bundle(['tests/bf16_convert_kernels.metal'], 'build/metal/test_bf16_kernels.metallib')
 PY
-cd \"\$HOME/${REMOTE_SUBDIR}\" && make -j8 build/metal_stage_run build/tb5_allreduce_bench build/test_metal_kernels build/test_device_contract_metal build/test_metal_bf16_convert"
+cd \"\$HOME/${REMOTE_SUBDIR}\" && make -j8 build/runtime_libs/NormSkl2.skl2bin build/runtime_libs/LinearSkl2.skl2bin build/metal_stage_run build/tb5_allreduce_bench build/test_metal_kernels build/test_device_contract_metal build/test_metal_bf16_convert"
 
 	for (( idx = 1; idx < FLEET_COUNT; idx++ )); do
 		local peer="${HOST_ARR[$idx]}"
@@ -347,7 +349,7 @@ run_hardware_gates() {
 	done
 	printf 'running Metal 4.0 kernel + device contract + SKL2 gates on %s ...\n' "${primary}"
 	m5u_ssh "${primary}" \
-		"cd \"\$HOME/${REMOTE_SUBDIR}\" && ./build/test_metal_bf16_convert && ./build/test_device_contract_metal && ./build/test_metal_kernels && ./build/skl2c --arch metal4.0 --primitive std.norm_rope@latest --emit-bundle build/metal/NormSkl2_m5u.skl2bin skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 && ls -lh build/metal/NormSkl2_m5u.skl2bin" \
+		"cd \"\$HOME/${REMOTE_SUBDIR}\" && ./build/test_metal_bf16_convert && ./build/test_device_contract_metal && SPARK_SKL2_METAL_STATS=1 ./build/test_metal_kernels && ls -lh build/runtime_libs/NormSkl2.skl2bin build/runtime_libs/LinearSkl2.skl2bin" \
 		> "${kg_log}" 2>&1 || true
 	printf 'running TB5 K7 RDMA collective benchmarks (TP=2, TP=4, TP=7) ...\n'
 	: > "${tb5_log}"

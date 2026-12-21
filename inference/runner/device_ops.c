@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "inference/runner/device_ops.h"
@@ -14,9 +15,17 @@ _Static_assert(SPARK_SAMPLE_MAX_LOGPROBS == SPARK_SAMPLING_MAX_LOGPROBS && SPARK
 #define OPS_GEMM_ROWS 128u
 #define OPS_GEMM_OUTPUTS 64u
 #define OPS_LIBRARY_NAME "sparkpipe_kernels.metallib"
+#define OPS_SKL2_SEG_BASE 0x6000000000000000ull
 #define OPS_R SPARK_DEVICE_BIND_READ
 #define OPS_W SPARK_DEVICE_BIND_WRITE
 #define OPS_RW (SPARK_DEVICE_BIND_READ | SPARK_DEVICE_BIND_WRITE)
+static const char *const ops_skl2_files[2] = { "NormSkl2.skl2bin", "LinearSkl2.skl2bin" };
+static const struct { uint32_t lib; const char *name; } ops_skl2_specs[SPARK_OPS_SKL2_COUNT] = {
+	{ 0u, "fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8" }, { 0u, "fused_residual_rmsnorm_f32_round_pdl_bf16x8" },
+	{ 0u, "bf16_rmsnorm_pdl_bf16x8" }, { 0u, "lm_silu_mul_pdl_bf16x8" }, { 1u, "std_linear_skinny_dense_bf16" },
+	{ 1u, "std_linear_skinny_dense_fp8" }, { 1u, "std_linear_skinny_dense_fp8_r1" }, { 1u, "std_linear_skinny_dense_mxfp8" },
+	{ 1u, "std_linear_skinny_dense_mxfp8_r1" }, { 1u, "std_linear_skinny_grouped_bf16" }, { 1u, "std_linear_skinny_grouped_fp8" },
+	{ 1u, "std_linear_skinny_grouped_mxfp8" } };
 
 static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] =
 {
@@ -150,6 +159,39 @@ static SparkStatus OpsLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 	return(status);
 }
 
+static uint32_t OpsSkl2Direct(SparkTensor t)
+{ return(t.range.buffer != 0 && t.range.buffer->device != 0u && t.range.buffer->device < OPS_SKL2_SEG_BASE ? 1u : 0u); }
+static uint64_t OpsSkl2Addr(SparkTensor t) { return(t.range.buffer->device + t.range.offset); }
+static SparkStatus OpsSkl2Launch(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsSkl2Kernel kid, uint32_t gx, uint32_t gy, uint32_t gz,
+	uint32_t threads, const void *const *vals, uint32_t count)
+{
+	SparkDeviceKernel *k = ops->skl2_kernels[kid];
+	SparkDeviceKernelInfo info;
+	SparkDeviceLaunch launch;
+	uint8_t buf[512];
+	if ( k == 0 || SparkDeviceKernelGetInfo(k,&info) != SPARK_STATUS_OK || info.parameter_count != count || info.parameter_bytes > sizeof(buf) )
+		return(SPARK_STATUS_UNSUPPORTED);
+	memset(buf,0,sizeof(buf));
+	for ( uint32_t i = 0u; i < count; i++ ) memcpy(buf + info.parameters[i].offset,vals[i],info.parameters[i].bytes);
+	memset(&launch,0,sizeof(launch));
+	launch.groups.x = gx; launch.groups.y = gy; launch.groups.z = gz; launch.threads.x = threads; launch.threads.y = launch.threads.z = 1u;
+	launch.constants = buf; launch.constant_bytes = info.parameter_bytes;
+	const SparkStatus status = SparkDeviceKernelLaunch(queue,k,&launch);
+	if ( status == SPARK_STATUS_OK ) ops->skl2_launches++;
+	return(status);
+}
+static void OpsSkl2Open(SparkDeviceOps *ops, const char *library_path)
+{
+	const char *env = getenv("SPARK_METAL_NO_SKL2"), *slash = strrchr(library_path,'/');
+	char path[PATH_MAX];
+	if ( (env != 0 && strcmp(env,"1") == 0) || slash == 0 ) return;
+	for ( uint32_t i = 0u; i < 2u; i++ )
+		if ( snprintf(path,sizeof(path),"%.*s/%s",(int)(slash - library_path),library_path,ops_skl2_files[i]) < (int)sizeof(path) )
+			(void)SparkDeviceLibraryLoad(&ops->skl2_libs[i],path,"device ops skl2");
+	for ( uint32_t i = 0u; i < SPARK_OPS_SKL2_COUNT; i++ )
+		if ( ops->skl2_libs[ops_skl2_specs[i].lib] != 0 )
+			(void)SparkDeviceKernelCreate(&ops->skl2_kernels[i],ops->skl2_libs[ops_skl2_specs[i].lib],ops_skl2_specs[i].name);
+}
 SparkStatus SparkDeviceOpsOpen(SparkDeviceOps *ops, const char *library_path)
 {
 	SparkStatus status;
@@ -158,32 +200,22 @@ SparkStatus SparkDeviceOpsOpen(SparkDeviceOps *ops, const char *library_path)
 	status = SparkDeviceLibraryLoad(&ops->library,library_path,"device ops");
 	for ( index = 0u; status == SPARK_STATUS_OK && index < SPARK_OPS_KERNEL_COUNT; index++ )
 		status = SparkDeviceKernelCreate(&ops->kernels[index],ops->library,ops_kernel_names[index]);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkDeviceAllocate(&ops->error,SPARK_DEVICE_SPACE_SHARED_COHERENT,16u,"device ops error word");
-	if ( status == SPARK_STATUS_OK )
-		status = SparkDeviceAllocate(&ops->partial,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,SPARK_OPS_PARTIAL_BYTES,"device ops split partials");
-	if ( status == SPARK_STATUS_OK )
-		ops->compute_units = SparkDeviceGetProperties() != 0 ? SparkDeviceGetProperties()->compute_units : 0u;
-	if ( status != SPARK_STATUS_OK )
-	{
-		fprintf(stderr,"device_ops: cannot open %s: %s %s\n",library_path,SparkDeviceLastError()->operation,SparkDeviceLastError()->text);
-		SparkDeviceOpsClose(ops);
-	}
+	if ( status == SPARK_STATUS_OK ) status = SparkDeviceAllocate(&ops->error,SPARK_DEVICE_SPACE_SHARED_COHERENT,16u,"device ops error word");
+	if ( status == SPARK_STATUS_OK ) status = SparkDeviceAllocate(&ops->partial,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,SPARK_OPS_PARTIAL_BYTES,"device ops split partials");
+	if ( status == SPARK_STATUS_OK ) { ops->compute_units = SparkDeviceGetProperties() != 0 ? SparkDeviceGetProperties()->compute_units : 0u; OpsSkl2Open(ops,library_path); }
+	if ( status != SPARK_STATUS_OK ) { fprintf(stderr,"device_ops: cannot open %s: %s %s\n",library_path,SparkDeviceLastError()->operation,SparkDeviceLastError()->text); SparkDeviceOpsClose(ops); }
 	return(status);
 }
-
 void SparkDeviceOpsClose(SparkDeviceOps *ops)
 {
-	uint32_t index;
-	if ( ops->error.handle != 0u )
-		(void)SparkDeviceFree(&ops->error);
-	if ( ops->partial.handle != 0u )
-		(void)SparkDeviceFree(&ops->partial);
-	for ( index = 0u; index < SPARK_OPS_KERNEL_COUNT; index++ )
-		if ( ops->kernels[index] != 0 )
-			(void)SparkDeviceKernelDestroy(ops->kernels[index]);
-	if ( ops->library != 0 )
-		(void)SparkDeviceLibraryUnload(ops->library);
+	if ( ops->skl2_launches != 0u && getenv("SPARK_SKL2_METAL_STATS") != 0 )
+		fprintf(stderr,"skl2_metal: dispatched %llu skl2 kernel launches\n",(unsigned long long)ops->skl2_launches);
+	if ( ops->error.handle != 0u ) (void)SparkDeviceFree(&ops->error);
+	if ( ops->partial.handle != 0u ) (void)SparkDeviceFree(&ops->partial);
+	for ( uint32_t i = 0u; i < SPARK_OPS_SKL2_COUNT; i++ ) if ( ops->skl2_kernels[i] != 0 ) (void)SparkDeviceKernelDestroy(ops->skl2_kernels[i]);
+	for ( uint32_t i = 0u; i < 2u; i++ ) if ( ops->skl2_libs[i] != 0 ) (void)SparkDeviceLibraryUnload(ops->skl2_libs[i]);
+	for ( uint32_t i = 0u; i < SPARK_OPS_KERNEL_COUNT; i++ ) if ( ops->kernels[i] != 0 ) (void)SparkDeviceKernelDestroy(ops->kernels[i]);
+	if ( ops->library != 0 ) (void)SparkDeviceLibraryUnload(ops->library);
 	memset(ops,0,sizeof(*ops));
 }
 
@@ -256,7 +288,9 @@ SparkStatus SparkDeviceOpsAcquireLane(SparkDeviceOps **ops, uint32_t lane)
 	{
 		memset(instance,0,sizeof(*instance));
 		instance->library = ops_shared.library;
+		memcpy(instance->skl2_libs,ops_shared.skl2_libs,sizeof(instance->skl2_libs));
 		memcpy(instance->kernels,ops_shared.kernels,sizeof(instance->kernels));
+		memcpy(instance->skl2_kernels,ops_shared.skl2_kernels,sizeof(instance->skl2_kernels));
 		instance->compute_units = ops_shared.compute_units;
 		instance->lane = lane;
 		status = SparkDeviceAllocate(&instance->error,SPARK_DEVICE_SPACE_SHARED_COHERENT,16u,"device ops lane error word");
@@ -395,6 +429,15 @@ SparkStatus SparkOpsRmsNormResidual(SparkDeviceOps *ops, SparkDeviceQueue *queue
 		{addend != 0 ? "addend" : 0,addend != 0 ? *addend : hidden,OpsRowsBytes(params->rows,params->input_stride,params->dimension,2u)},
 		{params->weightless == 0u ? "weight" : 0,weight,(uint64_t)params->dimension * 4u},
 		{"output",output,OpsRowsBytes(params->rows,params->output_stride,params->dimension,2u)});
+	const SparkOpsSkl2Kernel sk = params->round_first != 0u ? SPARK_OPS_SKL2_RMS_F32_RND : SPARK_OPS_SKL2_RMS_F32;
+	if ( ops->skl2_kernels[sk] != 0 && params->weightless == 0u && params->input_stride == params->output_stride &&
+		OpsSkl2Direct(hidden) && OpsSkl2Direct(weight) && OpsSkl2Direct(output) && (addend == 0 || OpsSkl2Direct(*addend)) )
+	{
+		const uint64_t a_in = OpsSkl2Addr(hidden), a_res = addend != 0 ? OpsSkl2Addr(*addend) : 0u, a_wt = OpsSkl2Addr(weight);
+		const uint64_t a_ro = params->write_sum != 0u ? a_in : 0u, a_out = OpsSkl2Addr(output);
+		const void *vals[8] = { &a_in,&a_res,&a_wt,&a_ro,&a_out,&params->dimension,&params->input_stride,&params->epsilon };
+		return(OpsSkl2Launch(ops,queue,sk,params->rows,1u,1u,256u,vals,8u));
+	}
 	const SparkDeviceBinding bindings[4] = {
 		OpsBind(hidden,params->write_sum != 0u ? OPS_RW : OPS_R),
 		OpsBind(addend != 0 ? *addend : hidden,OPS_R),
@@ -476,6 +519,29 @@ static SparkStatus OpsLinearRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, c
 	return(OpsLaunch(ops,queue,SPARK_OPS_GEMM_REDUCE,((N + 7u) / 8u + 255u) / 256u,params->rows,1u,256u,&launch,sizeof(launch),staged,2u));
 }
 
+static SparkStatus OpsSkl2Linear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsSkl2Kernel kid, SparkTensor x, SparkTensor w,
+	const SparkTensor *scale, SparkTensor y, const SparkTensor *experts, const SparkGemvParams *params)
+{
+	const uint32_t K = params->input_dimension, N = params->output_dimension, routed = experts != 0 ? 1u : 0u, z32 = 0u;
+	const uint32_t chunks = scale != 0 ? K >> 4 : K >> 3;
+	const uint64_t z64 = 0u, aw = OpsSkl2Addr(w), ax = OpsSkl2Addr(x), ay = OpsSkl2Addr(y), asc = scale != 0 ? OpsSkl2Addr(*scale) : 0u;
+	const uint64_t ob = params->output_f32 == 0u ? ay : 0u, of = params->output_f32 != 0u ? ay : 0u, ar = routed != 0u ? OpsSkl2Addr(*experts) : 0u;
+	const uint64_t wgc64 = (uint64_t)N * chunks, sgs64 = (uint64_t)N * params->scale_stride;
+	if ( ops->skl2_kernels[kid] == 0 || params->input_stride != K || !OpsSkl2Direct(x) || !OpsSkl2Direct(w) || !OpsSkl2Direct(y) ||
+		(scale != 0 && !OpsSkl2Direct(*scale)) || (routed != 0u && (!OpsSkl2Direct(*experts) || wgc64 > UINT32_MAX || sgs64 > UINT32_MAX)) ||
+		(aw & 15u) != 0u || (ax & 15u) != 0u )
+		return(SPARK_STATUS_UNSUPPORTED);
+	if ( routed == 0u )
+	{
+		const uint32_t r1 = kid == SPARK_OPS_SKL2_DENSE_FP8_R1 || kid == SPARK_OPS_SKL2_DENSE_MXFP8_R1 ? 1u : 4u;
+		const void *vals[16] = { &aw,&ax,&ob,&of,&asc,&z64,&z64,&z64,&z64,&z32,&params->rows,&K,&N,&params->output_stride,&z32,&params->scale_stride };
+		return(OpsSkl2Launch(ops,queue,kid,(N + 7u) / 8u,(params->rows + r1 - 1u) / r1,1u,256u,vals,16u));
+	}
+	const uint32_t wgc = (uint32_t)wgc64, sgs = (uint32_t)sgs64;
+	const void *vals[18] = { &aw,&ax,&ob,&of,&asc,&z64,&ar,&z64,&wgc,&z32,&params->rows,&params->route_divisor,&K,&N,&params->output_stride,&z32,&sgs,&params->scale_stride };
+	return(OpsSkl2Launch(ops,queue,kid,(N + 7u) / 8u,params->rows,1u,256u,vals,18u));
+}
+
 SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor y, const SparkGemvParams *params)
 {
 	const uint32_t K = params->input_dimension, N = params->output_dimension;
@@ -498,6 +564,8 @@ SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTe
 			(params->rows + OPS_GEMM_ROWS - 1u) / OPS_GEMM_ROWS,1u,128u,params,sizeof(*params),bindings,3u));
 	if ( gemv == 0u )
 		return(OpsLinearRows(ops,queue,bindings,params));
+	if ( OpsSkl2Linear(ops,queue,SPARK_OPS_SKL2_DENSE_BF16,x,w,0,y,0,params) == SPARK_STATUS_OK )
+		return(SPARK_STATUS_OK);
 	for ( done = 0u; status == SPARK_STATUS_OK && done < params->rows; done += chunk.rows )
 	{
 		const uint32_t left = params->rows - done;
@@ -538,6 +606,9 @@ SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 			(params->rows + (mx != 0u ? OPS_GEMM_ROWS : 64u) - 1u) / (mx != 0u ? OPS_GEMM_ROWS : 64u),1u,128u,params,sizeof(*params),bindings,4u));
 	}
 	bindings[1] = OpsBind(w,OPS_R); bindings[2] = OpsBind(scale,OPS_R);
+	if ( OpsSkl2Linear(ops,queue,mx != 0u ? (params->rows == 1u ? SPARK_OPS_SKL2_DENSE_MXFP8_R1 : SPARK_OPS_SKL2_DENSE_MXFP8) :
+		(params->rows == 1u ? SPARK_OPS_SKL2_DENSE_FP8_R1 : SPARK_OPS_SKL2_DENSE_FP8),x,w,&scale,y,0,params) == SPARK_STATUS_OK )
+		return(SPARK_STATUS_OK);
 	for ( done = 0u; status == SPARK_STATUS_OK && done < params->rows; done += chunk.rows )
 	{
 		const uint32_t left = params->rows - done;
@@ -1109,6 +1180,14 @@ SparkStatus SparkOpsGatedMul(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 		return(OpsRefuse("gated_mul","rows, an input stride that holds the gate and up halves, a known activation and its positive limit are required"));
 	OPS_CHECK("gated_mul",{"input",input,OpsRowsBytes(params->rows,params->input_stride,2u * params->dimension,2u)},
 		{"output",output,OpsRowsBytes(params->rows,params->output_stride,params->dimension,2u)});
+	if ( activation == SPARK_GATED_SILU && params->input_stride == 2u * params->dimension && params->output_stride == params->dimension &&
+		ops->skl2_kernels[SPARK_OPS_SKL2_SWIGLU] != 0 && OpsSkl2Direct(input) && OpsSkl2Direct(output) )
+	{
+		const uint64_t ai = OpsSkl2Addr(input), ao = OpsSkl2Addr(output);
+		const uint8_t gf = 1u;
+		const void *vals[4] = { &ai,&ao,&params->dimension,&gf };
+		return(OpsSkl2Launch(ops,queue,SPARK_OPS_SKL2_SWIGLU,params->rows,1u,1u,256u,vals,4u));
+	}
 	const SparkDeviceBinding bindings[2] = { OpsBind(input,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,activation == SPARK_GATED_GELU_TANH ? SPARK_OPS_GELU_TANH_MUL : activation == SPARK_GATED_SILU_ROUNDED ? SPARK_OPS_SILU_ROUNDED_MUL :
 		activation == SPARK_GATED_SILU_CLAMP ? SPARK_OPS_SILU_CLAMP_MUL : activation == SPARK_GATED_SILU_GATE_LIMIT ? SPARK_OPS_SILU_GATE_LIMIT_MUL :
@@ -1283,6 +1362,13 @@ SparkStatus SparkOpsRmsNormBf16(SparkDeviceOps *ops, SparkDeviceQueue *queue, Sp
 		return(OpsRefuse("rmsnorm_bf16","rows and a dimension, and no residual, are required"));
 	OPS_CHECK("rmsnorm_bf16",{"input",input,OpsRowsBytes(params->rows,params->input_stride,params->dimension,2u)},
 		{"weight",weight,(uint64_t)params->dimension * sizeof(uint16_t)},{"output",output,OpsRowsBytes(params->rows,params->output_stride,params->dimension,2u)});
+	if ( ops->skl2_kernels[SPARK_OPS_SKL2_RMS_BF16] != 0 && params->input_stride == params->output_stride &&
+		OpsSkl2Direct(input) && OpsSkl2Direct(weight) && OpsSkl2Direct(output) )
+	{
+		const uint64_t a_in = OpsSkl2Addr(input), a_wt = OpsSkl2Addr(weight), a_out = OpsSkl2Addr(output);
+		const void *vals[6] = { &a_in,&a_wt,&a_out,&params->dimension,&params->input_stride,&params->epsilon };
+		return(OpsSkl2Launch(ops,queue,SPARK_OPS_SKL2_RMS_BF16,params->rows,1u,1u,256u,vals,6u));
+	}
 	const SparkDeviceBinding bindings[3] = { OpsBind(input,OPS_R),OpsBind(weight,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_RMSNORM_BF16,params->rows,1u,1u,OpsThreads(params->dimension,1024u),params,sizeof(*params),bindings,3u));
 }
@@ -1589,6 +1675,8 @@ SparkStatus SparkOpsLinearRouted(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 		return(OpsRefuse("linear_routed","routes, an input width that is a multiple of 8 and a source row per route divisor are required"));
 	OPS_CHECK("linear_routed",{"input",x,OpsRowsBytes(sources,params->input_stride,K,2u)},{"weight",w,(uint64_t)expert_count * N * K * sizeof(uint16_t)},
 		{"output",y,OpsRowsBytes(params->rows,params->output_stride,N,params->output_f32 != 0u ? 4u : 2u)},{"experts",experts,(uint64_t)params->rows * sizeof(uint32_t)});
+	if ( OpsSkl2Linear(ops,queue,SPARK_OPS_SKL2_GRP_BF16,x,w,0,y,&experts,params) == SPARK_STATUS_OK )
+		return(SPARK_STATUS_OK);
 	const SparkDeviceBinding bindings[4] = { OpsBind(x,OPS_R),OpsBind(w,OPS_R),OpsBind(y,OPS_W),OpsBind(experts,OPS_R) };
 	return(OpsLaunch(ops,queue,params->output_f32 != 0u ? SPARK_OPS_GEMV_ROUTED_F32 : SPARK_OPS_GEMV_ROUTED,(N + SPARK_GEMV_OUTPUTS - 1u) / SPARK_GEMV_OUTPUTS,
 		params->rows,1u,128u,params,sizeof(*params),bindings,4u));
@@ -1608,6 +1696,8 @@ SparkStatus SparkOpsLinearRoutedFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue
 		{"scale",scale,(uint64_t)expert_count * N * (K / group) * (mx != 0u ? 1u : sizeof(float))},{"output",y,OpsRowsBytes(params->rows,params->output_stride,N,2u)},
 		{"experts",experts,(uint64_t)params->rows * sizeof(uint32_t)});
 	launch = *params; launch.scale_stride = K / group;
+	if ( OpsSkl2Linear(ops,queue,mx != 0u ? SPARK_OPS_SKL2_GRP_MXFP8 : SPARK_OPS_SKL2_GRP_FP8,x,w,&scale,y,&experts,&launch) == SPARK_STATUS_OK )
+		return(SPARK_STATUS_OK);
 	const SparkDeviceBinding bindings[5] = { OpsBind(x,OPS_R),OpsBind(w,OPS_R),OpsBind(scale,OPS_R),OpsBind(y,OPS_W),OpsBind(experts,OPS_R) };
 	return(OpsLaunch(ops,queue,mx != 0u ? SPARK_OPS_GEMV_MXFP8_ROUTED : SPARK_OPS_GEMV_FP8_ROUTED,(N + SPARK_GEMV_OUTPUTS - 1u) / SPARK_GEMV_OUTPUTS,
 		params->rows,1u,128u,&launch,sizeof(launch),bindings,5u));

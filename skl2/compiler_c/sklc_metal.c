@@ -1222,11 +1222,10 @@ static void msl_emit_kernel(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *p
         need_comma = 1;
     }
     if (need_comma) skl2_buf_puts(out, ", ");
-    skl2_buf_puts(out,
-        "uint3 _gid [[threadgroup_position_in_grid]], uint3 _ngr [[threadgroups_per_grid]], "
-        "uint _tid [[thread_index_in_threadgroup]], uint _ntid [[threads_per_threadgroup]], "
-        "uint _lane [[thread_index_in_simdgroup]], uint _wid [[simdgroup_index_in_threadgroup]]) {\n");
-    skl2_buf_puts(out, "    (void)_gid; (void)_ngr; (void)_tid; (void)_ntid; (void)_lane; (void)_wid;\n");
+    skl2_buf_puts(out, "uint3 _gid [[threadgroup_position_in_grid]], uint3 _ngr [[threadgroups_per_grid]], "
+        "uint _tid [[thread_index_in_threadgroup]], uint3 _ntid3 [[threads_per_threadgroup]], "
+        "uint _lane [[thread_index_in_simdgroup]], uint _wid [[simdgroup_index_in_threadgroup]]) {\n"
+        "    const uint _ntid = _ntid3.x; (void)_gid; (void)_ngr; (void)_tid; (void)_ntid; (void)_lane; (void)_wid;\n");
     if (!mc.uses_dyn_smem) skl2_buf_puts(out, "    threadgroup uchar *_smem_d = nullptr;\n");
     if (use_spill) {
         skl2_buf_puts(out, "    threadgroup uchar *_smem_s = nullptr;\n");
