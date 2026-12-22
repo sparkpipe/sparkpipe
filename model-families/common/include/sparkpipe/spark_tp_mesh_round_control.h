@@ -1,4 +1,5 @@
 #pragma once
+#include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -79,20 +80,21 @@ static inline uint32_t SparkTpMeshRecordPrint(FILE *out, uint32_t rank, const vo
         hits = w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_HITS],
         poisons = w[SPARK_TP_MESH_ROUND_CONTROL_WORD_GUARD_POISONS];
     if ( phase == SPARK_TP_MESH_FAULT_NONE && hits == 0u && poisons == 0u ) return 0u;
-    if ( phase ==
-        SPARK_TP_MESH_FAULT_SHIP_ACK ) fprintf(
-        out,"MESH-ROUNDLOOP-TIMEOUT rank=%u phase=ship-ack want=%llu got=%llu\n",rank,(
-        unsigned long long)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_WANT],(
-        unsigned long long)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_SEEN]);
-    else if ( phase ==
-        SPARK_TP_MESH_FAULT_PEER_WAIT ) fprintf(
-        out,"MESH-ROUNDLOOP-TIMEOUT rank=%u phase=peer-wait peer=%u want=%u got=%u\n",rank,(
-        uint32_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_PEER],(
-        uint32_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_WANT],(
-        uint32_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_SEEN]);
-    if ( hits > 1u ) fprintf(out,"MESH-ROUNDLOOP-TIMEOUT rank=%u hits=%llu\n",rank,(unsigned long long)hits);
-    if ( poisons != 0u ) fprintf(out,"MESH-GUARD-POISON rank=%u\n",rank);
-    if ( poisons > 1u ) fprintf(out,"MESH-GUARD-POISON rank=%u hits=%llu\n",rank,(unsigned long long)poisons);
+    if ( phase == SPARK_TP_MESH_FAULT_SHIP_ACK )
+        fprintf(out, "MESH-ROUNDLOOP-TIMEOUT rank=%u phase=ship-ack want=%" PRIu64 " got=%" PRIu64 "\n",
+            rank, (uint64_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_WANT],
+            (uint64_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_SEEN]);
+    else if ( phase == SPARK_TP_MESH_FAULT_PEER_WAIT )
+        fprintf(out, "MESH-ROUNDLOOP-TIMEOUT rank=%u phase=peer-wait peer=%u want=%u got=%u\n",
+            rank, (uint32_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_PEER],
+            (uint32_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_WANT],
+            (uint32_t)w[SPARK_TP_MESH_ROUND_CONTROL_WORD_FAULT_SEEN]);
+    if ( hits > 1u )
+        fprintf(out, "MESH-ROUNDLOOP-TIMEOUT rank=%u hits=%" PRIu64 "\n", rank, (uint64_t)hits);
+    if ( poisons != 0u )
+        fprintf(out, "MESH-GUARD-POISON rank=%u\n", rank);
+    if ( poisons > 1u )
+        fprintf(out, "MESH-GUARD-POISON rank=%u hits=%" PRIu64 "\n", rank, (uint64_t)poisons);
     return 1u;
 }
 static inline uint32_t SparkTpMeshTreeLevels(uint32_t d) {
