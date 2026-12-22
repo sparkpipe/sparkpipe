@@ -1513,3 +1513,16 @@ kernel void spark_differential_gate(constant SparkDifferentialGateParams &p [[bu
 		output[(ulong)row * p.output_stride + el] = SparkMathFloatToBf16(SparkMathDifferentialGate(signal, noise, weight, opened));
 	}
 }
+kernel void spark_pos_head_scale(constant SparkPosHeadScaleParams &p [[buffer(0)]], device ushort *values [[buffer(1)]],
+	device const float *scale [[buffer(2)]], device const float *bias [[buffer(3)]], device const uint *positions [[buffer(4)]],
+	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
+{
+	const uint row = group.y, head = group.x, D = p.head_dimension;
+	if ( row >= p.rows || head >= p.heads ) return;
+	const uint pos = positions[row];
+	if ( pos == 0xffffffffu ) return;
+	const float fac = fma(scale[head], log(float(pos + 1u)), p.has_bias != 0u ? bias[head] : 1.0f);
+	device ushort *base = values + (ulong)row * p.row_stride + (ulong)head * D;
+	for ( uint i = tid; i < D; i += group_size.x )
+		base[i] = SparkMathFloatToBf16(SparkMathBf16ToFloat(base[i]) * fac);
+}

@@ -72,7 +72,7 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_INDEXER_BLOCK_MAX, SPARK_OPS_INDEXER_CANDIDATE_MASK, SPARK_OPS_GEMM_ROWS64,
 	SPARK_OPS_ATTENTION_DECODE_GQA4, SPARK_OPS_ATTENTION_DECODE_GQA6, SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
 	SPARK_OPS_ATTENTION_DECODE_GQA4_WIDE, SPARK_OPS_ATTENTION_DECODE_GQA4_LATENT, SPARK_OPS_ATTENTION_DECODE_GATHER_GQA4_LATENT,
-	SPARK_OPS_SSM_SCAN, SPARK_OPS_SSM_NORM_GATE,
+	SPARK_OPS_SSM_SCAN, SPARK_OPS_SSM_NORM_GATE, SPARK_OPS_POS_HEAD_SCALE, SPARK_OPS_LAYERNORM_BF16,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -163,6 +163,12 @@ SparkStatus SparkOpsSsmScan(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkT
 	SparkTensor d_skip, SparkTensor dt_bias, SparkTensor out_y, const SparkSsmParams *params);
 SparkStatus SparkOpsSsmNormGate(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor y, SparkTensor proj,
 	SparkTensor weight, SparkTensor output, const SparkSsmParams *params);
+SparkStatus SparkOpsLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, uint32_t gx, uint32_t gy, uint32_t gz,
+	uint32_t threads, const void *params, uint32_t params_bytes, const SparkDeviceBinding *bindings, uint32_t count);
+SparkStatus SparkOpsHeadScale(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor values, SparkTensor scale,
+	const SparkTensor *bias, SparkTensor positions, const SparkPosHeadScaleParams *params);
+SparkStatus SparkOpsLayerNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor weight,
+	const SparkTensor *bias, SparkTensor output, const SparkNormParams *params);
 SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,
 	SparkTensor mix, SparkTensor gates, SparkTensor log_scale, SparkTensor bias, SparkTensor scratch, SparkTensor output,
 	const SparkDeltaParams *params);

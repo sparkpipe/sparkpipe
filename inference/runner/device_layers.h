@@ -148,6 +148,8 @@ typedef struct SparkDeviceLatentAttentionWeights
 	SparkDeviceWeight gate;
 	SparkDeviceWeight out;
 	SparkDeviceWeight lambda;
+	SparkTensor query_pos_scale;
+	SparkTensor query_pos_bias;
 } SparkDeviceLatentAttentionWeights;
 
 typedef struct SparkDeviceLatentAttentionScratch

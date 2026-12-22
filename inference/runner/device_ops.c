@@ -75,7 +75,7 @@ static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] =
 	"spark_indexer_block_max","spark_indexer_candidate_mask","spark_gemm_rows64",
 	"spark_attention_decode_gqa4_d256","spark_attention_decode_gqa6_d256","spark_attention_decode_gqa4_d128",
 	"spark_attention_decode_gqa4_d512","spark_attention_decode_gqa4_d576v512","spark_attention_decode_gather_gqa4_d576v512",
-	"spark_ssm_scan","spark_ssm_norm_gate"
+	"spark_ssm_scan","spark_ssm_norm_gate","spark_pos_head_scale","spark_layernorm_bf16"
 };
 typedef struct OpsNeedSpec
 {
@@ -149,6 +149,11 @@ static SparkStatus OpsLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 	if ( status != SPARK_STATUS_OK )
 		fprintf(stderr,"device_ops: %s launch failed: %s\n",ops_kernel_names[kernel],SparkDeviceLastError()->text);
 	return status;
+}
+SparkStatus SparkOpsLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, uint32_t gx, uint32_t gy, uint32_t gz,
+	uint32_t threads, const void *params, uint32_t params_bytes, const SparkDeviceBinding *bindings, uint32_t count)
+{
+	return OpsLaunch(ops,queue,kernel,gx,gy,gz,threads,params,params_bytes,bindings,count);
 }
 static uint32_t OpsSkl2Direct(SparkTensor t)
 { return t.range.buffer != 0 && t.range.buffer->device != 0u && t.range.buffer->device < OPS_SKL2_SEG_BASE ? 1u : 0u; }

@@ -286,3 +286,64 @@ SparkStatus SparkIndexerApplyCandidates(SparkDeviceOps *ops, SparkDeviceQueue *q
 	params.topk = candidate_blocks;
 	return(SparkOpsIndexerCandidateMask(ops,queue,scores,row_positions,candidates,&params));
 }
+
+static SparkDeviceBinding IndexerBind(SparkTensor t, uint32_t access)
+{
+	SparkDeviceBinding b = { t.range, t.bytes, access };
+	return b;
+}
+
+static uint32_t IndexerThreads(uint32_t width, uint32_t limit)
+{
+	const uint32_t n = (width + 31u) & ~31u;
+	return n > limit ? limit : n;
+}
+
+static uint64_t IndexerRowBytes(uint32_t rows, uint32_t stride, uint32_t width)
+{
+	return ((uint64_t)(rows - 1u) * stride + width) * 2u;
+}
+
+SparkStatus SparkOpsHeadScale(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor values, SparkTensor scale,
+	const SparkTensor *bias, SparkTensor positions, const SparkPosHeadScaleParams *params)
+{
+	SparkPosHeadScaleParams launch = *params;
+	const uint64_t w = (uint64_t)params->heads * params->head_dimension;
+	const uint64_t vbytes = IndexerRowBytes(params->rows,params->row_stride,(uint32_t)w);
+	const uint64_t hbytes = (uint64_t)params->heads * 4u;
+	if ( params->rows == 0u || params->heads == 0u || params->head_dimension == 0u || params->row_stride < w )
+		return IndexerRefuse("head_scale","rows, heads, head dimension and stride");
+	if ( values.bytes < vbytes || scale.bytes < hbytes || positions.bytes < (uint64_t)params->rows * 4u ||
+		(bias != 0 && bias->bytes < hbytes) )
+		return IndexerRefuse("head_scale","valid buffers");
+	launch.has_bias = bias != 0 ? 1u : 0u;
+	const SparkDeviceBinding b[4] = {
+		IndexerBind(values,SPARK_DEVICE_BIND_READ | SPARK_DEVICE_BIND_WRITE),
+		IndexerBind(scale,SPARK_DEVICE_BIND_READ),
+		IndexerBind(bias != 0 ? *bias : scale,SPARK_DEVICE_BIND_READ),
+		IndexerBind(positions,SPARK_DEVICE_BIND_READ)
+	};
+	return SparkOpsLaunch(ops,queue,SPARK_OPS_POS_HEAD_SCALE,params->heads,params->rows,1u,
+		IndexerThreads(params->head_dimension,256u),&launch,sizeof(launch),b,4u);
+}
+
+SparkStatus SparkOpsLayerNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor weight,
+	const SparkTensor *bias, SparkTensor output, const SparkNormParams *params)
+{
+	SparkNormParams launch = *params;
+	const uint64_t ibytes = IndexerRowBytes(params->rows,params->input_stride,params->dimension);
+	const uint64_t obytes = IndexerRowBytes(params->rows,params->output_stride,params->dimension);
+	const uint64_t wbytes = (uint64_t)params->dimension * 2u;
+	if ( params->rows == 0u || params->dimension == 0u )
+		return IndexerRefuse("layernorm_bf16","rows and dimension");
+	if ( input.bytes < ibytes || weight.bytes < wbytes || output.bytes < obytes || (bias != 0 && bias->bytes < wbytes) )
+		return IndexerRefuse("layernorm_bf16","valid buffers");
+	launch.has_addend = bias != 0 ? 1u : 0u;
+	const SparkDeviceBinding b[4] = {
+		IndexerBind(input,SPARK_DEVICE_BIND_READ), IndexerBind(weight,SPARK_DEVICE_BIND_READ),
+		IndexerBind(bias != 0 ? *bias : weight,SPARK_DEVICE_BIND_READ),
+		IndexerBind(output,SPARK_DEVICE_BIND_WRITE)
+	};
+	return SparkOpsLaunch(ops,queue,SPARK_OPS_LAYERNORM_BF16,params->rows,1u,1u,
+		IndexerThreads(params->dimension,1024u),&launch,sizeof(launch),b,4u);
+}
