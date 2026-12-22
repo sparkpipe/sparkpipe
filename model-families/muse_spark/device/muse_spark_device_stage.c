@@ -149,6 +149,18 @@ static SparkStatus MuseSparkBindWeights(void *raw, const SparkStageRunnerDeviceW
 	return st;
 }
 
+static SparkStatus MuseAttnGate(MuseSparkDeviceState *m, const SparkDeviceFrame *f, uint32_t w, uint32_t g, uint64_t o)
+{
+	SparkDeviceStage *s = &m->base.stage;
+	const SparkHeadRopeParams on = { .rows = f->t.rows, .heads = m->local_heads, .head_dimension = kHeadDim,
+		.input_stride = w, .input_head_stride = kHeadDim, .output_stride = w, .epsilon = kEps };
+	const SparkHeadGateParams gp = { .rows = f->t.rows, .heads = m->local_heads, .head_dimension = kHeadDim,
+		.gate_stride = g, .gate_head_stride = kHeadDim, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
+	const SparkTensor gt = SparkTensorSlice(m->qkvg, o, m->qkvg.bytes - o);
+	SparkStatus st = SparkOpsHeadRmsNormRope(s->ops, f->queue, m->attn_out, m->attn_out, f->t.positions, m->attn_out, &on);
+	SPARK_TRY(st, SparkOpsHeadGate(s->ops, f->queue, m->attn_out, gt, &gp));
+	return st;
+}
 static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceFrame *frame, const MuseSparkDeviceLayer *l, uint32_t i)
 {
 	SparkDeviceStage *s = &state->base.stage;
@@ -163,8 +175,7 @@ static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceF
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = qkvgw, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .gate_stride = qkvgw, .gate_head_stride = kHeadDim, .scale = kAttnScale,
-		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .row_exact = s->step_exact, .window = full ? 0u : kWindow };
+		.query_stride = qw, .output_stride = qw, .scale = kAttnScale, .row_exact = s->step_exact, .window = full ? 0u : kWindow };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->qkv_gate, state->qkvg, qkvgw, rows, kHidden, qkvgw);
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->query, &qr));
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->key, &kr));
@@ -172,9 +183,9 @@ static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceF
 	const uint64_t voff = (uint64_t)(qw + kvw) * 2u, goff = (uint64_t)(qw + 2u * kvw) * 2u;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->key,
 		SparkTensorSlice(state->qkvg, voff, state->qkvg.bytes - voff), &kvp));
-	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->query,
-		SparkTensorSlice(state->qkvg, goff, state->qkvg.bytes - goff),
+	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->query, state->query,
 		0, state->records, state->attn_out, &ap, frame->t.host_positions, frame->t.host_sequence_of_row));
+	SPARK_TRY(st, MuseAttnGate(state, frame, qw, qkvgw, goff));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->attn_out, qw, l->o_proj, state->partial, kHidden, rows, qw, kHidden));
 	SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame->queue, state->partial, rows));
 	return st;
@@ -194,7 +205,10 @@ static SparkStatus MuseSparkMoe(MuseSparkDeviceState *state, const SparkDeviceFr
 	if ( st == SPARK_STATUS_OK && state->tp_degree > 1u )
 		st = SparkDeviceStageGatherRows(s, frame->queue, state->pre_local, state->pre_lanes, pre_src = state->moe_in, rows, state->pre_cols);
 	SPARK_TRY(st, SparkOpsRmsNormResidual(s->ops, frame->queue, pre_src, 0, l->pre_expert_norm, state->moe_in, &pre_n));
+	const SparkNormParams pn = SparkDeviceStageNormParams(rows * kTopK, kMoeHidden, kPostEps);
 	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->w1, &l->w3, &l->w2, &state->experts, state->moe_in));
+	SPARK_TRY(st, SparkOpsRmsNormResidual(s->ops, frame->queue, state->experts.out, 0,
+		l->post_expert_norm, state->experts.out, &pn));
 	SPARK_TRY(st, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights, state->moe_acc, &route));
 	SPARK_TRY(st, SparkDeviceStageAllReduceWidth(s, frame->queue, state->moe_acc, rows, kMoeHidden));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->moe_acc, kMoeHidden, l->post_exp_proj, state->post_local, state->post_cols, rows, kMoeHidden, state->post_cols));

@@ -1742,6 +1742,67 @@ static void TestHeadGate(uint32_t rows, uint32_t heads, uint32_t activation)
 	SparkDeviceFree(&logits);
 }
 
+static void TestHeadGateBiased(uint32_t rows, uint32_t heads, uint32_t activation)
+{
+	enum { DIM = 128u };
+	const uint32_t stride = heads * DIM;
+	SparkDeviceBuffer values, logits, bias;
+	uint16_t *v = (uint16_t *)Shared(&values,(uint64_t)rows * heads * DIM * 2u,"biased gate values");
+	uint16_t *g = (uint16_t *)Shared(&logits,(uint64_t)rows * stride * 2u,"biased gate logits");
+	float *b = (float *)Shared(&bias,(uint64_t)heads * 4u,"biased gate bias");
+	uint16_t *original = (uint16_t *)malloc((size_t)rows * heads * DIM * 2u);
+	SparkHeadGateParams params;
+	Check clean, corrupted;
+	char shape[64];
+	uint32_t pass, row, head, i;
+	FillBf16(original,(uint64_t)rows * heads * DIM,2.0);
+	for ( i = 0u; i < rows * stride; i++ )
+		g[i] = ToBf16((float)(Normal() * 4.0));
+	for ( head = 0u; head < heads; head++ )
+		b[head] = (float)(-1.5 + 0.7 * (double)head);
+	memset(&params,0,sizeof(params));
+	params.rows = rows;
+	params.heads = heads;
+	params.head_dimension = DIM;
+	params.gate_stride = stride;
+	params.gate_head_stride = DIM;
+	params.activation = activation;
+	for ( pass = 0u; pass < 2u; pass++ )
+	{
+		Check *check = pass == 0u ? &clean : &corrupted;
+		const float saved = b[heads - 1u];
+		memset(check,0,sizeof(*check));
+		memcpy(v,original,(size_t)rows * heads * DIM * 2u);
+		if ( pass == 1u )
+			b[heads - 1u] = saved + 5.0f;
+		{
+			SparkTensor bt = Whole(&bias);
+			if ( !Run(SparkOpsHeadGateBiased(&ops,queue,Whole(&values),Whole(&logits),&bt,&params),"head_gate_biased") )
+				break;
+		}
+		b[heads - 1u] = saved;
+		for ( row = 0u; row < rows; row++ )
+			for ( head = 0u; head < heads; head++ )
+				for ( i = 0u; i < DIM; i++ )
+				{
+					const uint64_t at = ((uint64_t)row * heads + head) * DIM + i;
+					const double shifted = RoundBf16((double)Bf16(g[at]) + (double)b[head]);
+					const double raw = Sigmoid(shifted);
+					const double gate = activation == SPARK_HEAD_GATE_SIGMOID_BF16 ? RoundBf16(raw) : raw;
+					const double gate_slack = activation == SPARK_HEAD_GATE_SIGMOID_BF16 ? FlipSlack(raw,4.0 * FUNCTION_ERROR) : 4.0 * FUNCTION_ERROR * raw;
+					const double expected = RoundBf16(Bf16(original[at]) * gate);
+					Observe(check,Bf16(v[at]),expected,fabs(expected) * UNIT_BF16 + fabs(Bf16(original[at])) * gate_slack * (1.0 + UNIT_BF16) + 1e-30);
+				}
+	}
+	snprintf(shape,sizeof(shape),"rows %u, %u heads x 128, bias",rows,heads);
+	Report(activation == SPARK_HEAD_GATE_SIGMOID_BF16 ? "head_gate_biased_bf16" : "head_gate_biased",shape,&clean,&corrupted,
+		"bf16(v sigmoid(bf16(g + b[h]))) per element: u|y| + |v| gate slack");
+	free(original);
+	SparkDeviceFree(&values);
+	SparkDeviceFree(&logits);
+	SparkDeviceFree(&bias);
+}
+
 static void TestHeadGateElements(uint32_t rows, uint32_t heads, uint32_t self)
 {
 	enum { DIM = 128u, HEAD_STRIDE = 320u, OFFSET = 192u };
@@ -3541,6 +3602,41 @@ static void TestBranchNorms(uint32_t rows, uint32_t branches)
 		}
 		snprintf(shape,sizeof(shape),"rows %u x 2816, weightless norm, scale, 1/sqrt(2816)",rows);
 		Report("rmsnorm_scaled",shape,&clean,&corrupted,"u (|y| + 2|gained| c) + |w| c flip slack of the normed rounding");
+	}
+	if ( branches == 1u )
+	{
+		SparkBranchNormParams depth = params;
+		depth.output_scale = 0.5f;
+		for ( pass = 0u; pass < 2u; pass++ )
+		{
+			Check *check = pass == 0u ? &clean : &corrupted;
+			const uint64_t poke = (uint64_t)(rows - 1u) * DIM + 1500u;
+			const uint16_t keep = a[poke];
+			memset(check,0,sizeof(*check));
+			memcpy(h,saved,(uint64_t)rows * DIM * sizeof(uint16_t));
+			if ( pass == 1u )
+				a[poke] = ToBf16(Bf16(keep) + 8.0f);
+			if ( !Run(SparkOpsRmsNormBranches(&ops,queue,Whole(&hidden),Whole(&first),0,0,0,wo,0,&depth),"rmsnorm_branches_scaled") )
+				break;
+			a[poke] = keep;
+			for ( row = 0u; row < rows; row++ )
+			{
+				double sa = 0.0;
+				for ( i = 0u; i < DIM; i++ )
+					sa += (double)Bf16(a[row * DIM + i]) * Bf16(a[row * DIM + i]);
+				sa = 1.0 / sqrt(sa / DIM + 1e-6);
+				for ( i = 0u; i < DIM; i++ )
+				{
+					const double x = Bf16(a[row * DIM + i]) * sa * wv[2u * DIM + i];
+					const double normed = RoundBf16(x);
+					const double y = RoundBf16(Bf16(saved[row * DIM + i]) + normed * depth.output_scale);
+					const double slack = FlipSlack(x,Gamma(DIM) + FUNCTION_ERROR + 3.0 * UNIT_F32) * depth.output_scale;
+					Observe(check,Bf16(h[row * DIM + i]),y,UNIT_BF16 * (fabs(y) + fabs(normed) * depth.output_scale) + slack);
+				}
+			}
+		}
+		snprintf(shape,sizeof(shape),"rows %u, 1 branch x 2816, output_scale=0.5",rows);
+		Report("rmsnorm_branches_scaled",shape,&clean,&corrupted,"u(|y| + 0.5|normed|) + 0.5 flip slack");
 	}
 	free(saved);
 	SparkDeviceFree(&hidden);
@@ -7600,6 +7696,12 @@ int main(int argc, char **argv)
 	TestHeadGate(3u,10u,SPARK_HEAD_GATE_SOFTPLUS);
 	TestHeadGate(17u,5u,SPARK_HEAD_GATE_SOFTPLUS);
 	TestHeadGate(5u,4u,SPARK_HEAD_GATE_SIGMOID_BF16);
+	{
+		const uint64_t rng_saved = rng_state;
+		TestHeadGateBiased(5u,4u,SPARK_HEAD_GATE_SIGMOID_BF16);
+		TestHeadGateBiased(3u,8u,SPARK_HEAD_GATE_SIGMOID);
+		rng_state = rng_saved;
+	}
 	TestHeadGateElements(3u,8u,0u);
 	TestHeadGateElements(5u,1u,1u);
 	TestLinearRoutedSkip(3u);

@@ -1,5 +1,4 @@
 #include "inference/kernels/metal/common.metal"
-
 kernel void spark_gather_rows(constant SparkGatherParams &p [[buffer(0)]], device const ushort *table [[buffer(1)]],
 	device const uint *ids [[buffer(2)]], device ushort *output [[buffer(3)]], device atomic_uint *error [[buffer(4)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
@@ -29,7 +28,6 @@ kernel void spark_gather_rows(constant SparkGatherParams &p [[buffer(0)]], devic
 		for ( uint k = 0u; k < 8u && base + k < p.width; k++ )
 			output[(ulong)row * p.width + base + k] = table[(ulong)id * p.width + base + k];
 }
-
 kernel void spark_add_rows(constant SparkSiluMulParams &p [[buffer(0)]], device ushort *hidden [[buffer(1)]],
 	device const ushort *addend [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
 	uint2 group_size [[threads_per_threadgroup]])
@@ -51,7 +49,6 @@ kernel void spark_add_rows(constant SparkSiluMulParams &p [[buffer(0)]], device 
 	for ( uint k = 0u; k < 8u && index + k < p.dimension; k++ )
 		h[k] = SparkMathFloatToBf16(SparkMathBf16ToFloat(h[k]) + SparkMathBf16ToFloat(a[k]));
 }
-
 template <uint ACTIVATION>
 static inline float SparkGatedActivate(float gate, float up, float limit, float up_limit)
 {
@@ -62,14 +59,12 @@ static inline float SparkGatedActivate(float gate, float up, float limit, float 
 		ACTIVATION == SPARK_GATED_SILU_GATE_LIMIT ? SparkMathGateLimitedGlu(gate, up, limit) :
 		ACTIVATION == SPARK_GATED_SITU ? SparkMathSitu(gate, up, limit, up_limit) : SparkMathSilu(gate) * up;
 }
-
 template <uint ACTIVATION>
 static inline float4 SparkGatedActivate4(float4 g, float4 u, float limit, float up_limit)
 {
 	return float4(SparkGatedActivate<ACTIVATION>(g.x, u.x, limit, up_limit), SparkGatedActivate<ACTIVATION>(g.y, u.y, limit, up_limit),
 		SparkGatedActivate<ACTIVATION>(g.z, u.z, limit, up_limit), SparkGatedActivate<ACTIVATION>(g.w, u.w, limit, up_limit));
 }
-
 template <uint ACTIVATION>
 kernel void spark_gated_mul(constant SparkSiluMulParams &p [[buffer(0)]], device const ushort *input [[buffer(1)]],
 	device ushort *output [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
@@ -92,7 +87,6 @@ kernel void spark_gated_mul(constant SparkSiluMulParams &p [[buffer(0)]], device
 	for ( uint k = 0u; k < 8u && index + k < p.dimension; k++ )
 		dst[k] = SparkMathFloatToBf16(SparkGatedActivate<ACTIVATION>(SparkMathBf16ToFloat(g_ptr[k]), SparkMathBf16ToFloat(u_ptr[k]), p.limit, p.up_limit));
 }
-
 template [[host_name("spark_silu_mul")]] kernel void spark_gated_mul<SPARK_GATED_SILU>(constant SparkSiluMulParams &p [[buffer(0)]],
 	device const ushort *input [[buffer(1)]], device ushort *output [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]]);
@@ -114,7 +108,6 @@ template [[host_name("spark_silu_gate_limit_mul")]] kernel void spark_gated_mul<
 template [[host_name("spark_situ_mul")]] kernel void spark_gated_mul<SPARK_GATED_SITU>(constant SparkSiluMulParams &p [[buffer(0)]],
 	device const ushort *input [[buffer(1)]], device ushort *output [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]]);
-
 template <uint ACTIVATION>
 static inline float SparkGatedRoutedActivate(float gate, float up, float weight, float limit)
 {
@@ -497,10 +490,12 @@ static inline float SparkHeadGateActivation(uint activation, float logit)
 }
 
 kernel void spark_head_gate(constant SparkHeadGateParams &p [[buffer(0)]], device ushort *values [[buffer(1)]],
-	device const ushort *logits [[buffer(2)]], uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+	device const ushort *logits [[buffer(2)]], device const float *bias [[buffer(3)]],
+	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
 	uint2 group_size [[threads_per_threadgroup]])
 {
 	const uint head = group.x, row = group.y, D = p.head_dimension;
+	const float b = p.has_bias != 0u ? bias[head] : 0.0f;
 	device ushort *base = values + ((ulong)row * p.heads + head) * D;
 	if ( p.gate_head_stride != 0u )
 	{
@@ -514,14 +509,13 @@ kernel void spark_head_gate(constant SparkHeadGateParams &p [[buffer(0)]], devic
 				SparkUnpack8(((device const uint4 *)base)[c], vl, vh);
 				if ( p.activation == SPARK_HEAD_GATE_RELU )
 				{
-					vl = max(vl, float4(0.0f));
-					vh = max(vh, float4(0.0f));
-					vl *= vl;
-					vh *= vh;
+					vl = max(vl, float4(0.0f)); vh = max(vh, float4(0.0f));
+					vl *= vl; vh *= vh;
 				}
 				else
 				{
 					SparkUnpack8(((device const uint4 *)gates)[c], gl, gh);
+					if ( p.has_bias != 0u ) { gl = SparkRoundBf16x4(gl + b); gh = SparkRoundBf16x4(gh + b); }
 					vl *= float4(SparkHeadGateActivation(p.activation, gl.x), SparkHeadGateActivation(p.activation, gl.y),
 						SparkHeadGateActivation(p.activation, gl.z), SparkHeadGateActivation(p.activation, gl.w));
 					vh *= float4(SparkHeadGateActivation(p.activation, gh.x), SparkHeadGateActivation(p.activation, gh.y),
@@ -540,11 +534,15 @@ kernel void spark_head_gate(constant SparkHeadGateParams &p [[buffer(0)]], devic
 				base[index] = SparkMathFloatToBf16(r * r);
 			}
 			else
-				base[index] = SparkMathFloatToBf16(v * SparkHeadGateActivation(p.activation, SparkMathBf16ToFloat(gates[index])));
+			{
+				const float g = p.has_bias != 0u ? SparkMathRoundBf16(SparkMathBf16ToFloat(gates[index]) + b) : SparkMathBf16ToFloat(gates[index]);
+				base[index] = SparkMathFloatToBf16(v * SparkHeadGateActivation(p.activation, g));
+			}
 		}
 		return;
 	}
-	const float gate = SparkHeadGateActivation(p.activation, SparkMathBf16ToFloat(logits[(ulong)row * p.gate_stride + head]));
+	const float raw_g = SparkMathBf16ToFloat(logits[(ulong)row * p.gate_stride + head]);
+	const float gate = SparkHeadGateActivation(p.activation, p.has_bias != 0u ? SparkMathRoundBf16(raw_g + b) : raw_g);
 	if ( (D & 7u) == 0u && ((ulong)base & 15ul) == 0ul )
 	{
 		const uint chunks = D >> 3u;
