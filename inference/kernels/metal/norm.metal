@@ -887,28 +887,27 @@ kernel void spark_rmsnorm_affine(constant SparkAffineNormParams &p [[buffer(0)]]
 	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
 	threadgroup float scratch[32];
-	const bool in_f32 = (p.flags & SPARK_AFFINE_NORM_INPUT_F32) != 0u;
-	const bool pre = (p.flags & SPARK_AFFINE_NORM_PRE_SCALE) != 0u;
-	const bool has_w = (p.flags & SPARK_AFFINE_NORM_HAS_WEIGHT) != 0u;
-	const bool mix = (p.flags & SPARK_AFFINE_NORM_MIX_F32) != 0u;
-	const bool out_f32 = (p.flags & SPARK_AFFINE_NORM_OUT_F32) != 0u;
+	const bool in_f32 = (p.flags & SPARK_AFFINE_NORM_INPUT_F32) != 0u, pre = (p.flags & SPARK_AFFINE_NORM_PRE_SCALE) != 0u;
+	const bool has_w = (p.flags & SPARK_AFFINE_NORM_HAS_WEIGHT) != 0u, mix = (p.flags & SPARK_AFFINE_NORM_MIX_F32) != 0u;
+	const bool out_f32 = (p.flags & SPARK_AFFINE_NORM_OUT_F32) != 0u, no_norm = (p.flags & SPARK_AFFINE_NORM_NO_NORM) != 0u;
+	const bool add_out = (p.flags & SPARK_AFFINE_NORM_ADD_OUT) != 0u;
 	device const float *xf = (device const float *)input + (ulong)row * p.input_stride;
 	device const ushort *xb = (device const ushort *)input + (ulong)row * p.input_stride;
 	device float *yf = (device float *)output + (ulong)row * p.output_stride;
 	device ushort *yb = (device ushort *)output + (ulong)row * p.output_stride;
 	float sq = 0.0f;
-	for ( uint i = tid; i < p.dimension; i += threads )
-	{
+	for ( uint i = tid; !no_norm && i < p.dimension; i += threads ) {
 		float v = in_f32 ? xf[i] : SparkMathBf16ToFloat(xb[i]);
 		if ( pre && has_w ) v *= p.gain_offset + weight[i];
 		sq = fma(v, v, sq);
 	}
-	const float inv = SparkMathRmsScale(SparkGroupSum(sq, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
+	const float inv = no_norm ? 1.0f : SparkMathRmsScale(SparkGroupSum(sq, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
 	for ( uint i = tid; i < p.dimension; i += threads )
 	{
 		float v = (in_f32 ? xf[i] : SparkMathBf16ToFloat(xb[i])) * inv;
 		if ( has_w ) v *= p.gain_offset + weight[i];
 		if ( mix ) yf[i] = fma(res_ab[i], yf[i], res_ab[p.dimension + i] * v);
+		else if ( add_out ) yf[i] += v;
 		else if ( out_f32 ) yf[i] = v;
 		else yb[i] = SparkMathFloatToBf16(v);
 	}

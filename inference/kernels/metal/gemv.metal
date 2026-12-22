@@ -90,13 +90,6 @@ static inline uint2 SparkFp8Bf16Word(uint word)
 		uint(kSparkE4m3Bf16[(word >> 16u) & 0xffu]) | (uint(kSparkE4m3Bf16[word >> 24u]) << 16u));
 }
 
-static inline float SparkE2m1Dot8(uint word, float4 x0, float4 x1)
-{
-	const float4 w0 = float4(kSparkE2m1[word & 15u], kSparkE2m1[(word >> 4u) & 15u], kSparkE2m1[(word >> 8u) & 15u], kSparkE2m1[(word >> 12u) & 15u]);
-	const float4 w1 = float4(kSparkE2m1[(word >> 16u) & 15u], kSparkE2m1[(word >> 20u) & 15u], kSparkE2m1[(word >> 24u) & 15u], kSparkE2m1[word >> 28u]);
-	return dot(w0, x0) + dot(w1, x1);
-}
-
 static inline float SparkE2m1Fma8(uint word, float4 x0, float4 x1, float acc)
 {
 	acc = fma(kSparkE2m1[word & 15u], x0.x, acc);
