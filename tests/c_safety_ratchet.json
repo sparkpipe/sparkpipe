@@ -241,8 +241,8 @@
       "hot_heap_allocs": 0
     },
     "ring/transport/draft_bridge.c": {
-      "bare_int_types": 14,
-      "hot_heap_allocs": 13
+      "bare_int_types": 2,
+      "hot_heap_allocs": 0
     },
     "ring/transport/tp_device_collective.c": {
       "bare_int_types": 106,
@@ -414,10 +414,6 @@
     },
     "skl2/compiler_c/sklc_metal.c": {
       "bare_int_types": 12,
-      "hot_heap_allocs": 0
-    },
-    "skl2/train/spark_megatron_skl2_bridge.c": {
-      "bare_int_types": 2,
       "hot_heap_allocs": 0
     },
     "src/spark_driver_loader.c": {

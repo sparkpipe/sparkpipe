@@ -1881,15 +1881,6 @@
       "max_line_chars": 401,
       "packed_lines": 390
     },
-    "ring/transport/draft_bridge.c": {
-      "tokens": 6217,
-      "lines": 928,
-      "max_func_tokens": 863,
-      "max_func_lines": 106,
-      "long_lines": 15,
-      "max_line_chars": 200,
-      "packed_lines": 10
-    },
     "ring/transport/tp_device_collective.c": {
       "tokens": 18884,
       "lines": 2469,
@@ -2451,11 +2442,11 @@
     "skl2/train/spark_megatron_skl2_bridge.c": {
       "tokens": 6257,
       "lines": 321,
-      "max_func_tokens": 259,
+      "max_func_tokens": 222,
       "max_func_lines": 9,
-      "long_lines": 116,
-      "max_line_chars": 368,
-      "packed_lines": 35
+      "long_lines": 0,
+      "max_line_chars": 116,
+      "packed_lines": 30
     },
     "skl2/train/spark_megatron_skl2_bridge.h": {
       "tokens": 1409,

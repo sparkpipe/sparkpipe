@@ -1111,13 +1111,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "ring/transport/draft_bridge.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 5,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "ring/transport/hidden_transport.c": {
       "long_func_names": 10,
       "max_func_name_chars": 51,
@@ -1639,7 +1632,7 @@
     "skl2/train/spark_megatron_skl2_bridge.c": {
       "long_func_names": 1,
       "max_func_name_chars": 44,
-      "wordy_func_names": 34,
+      "wordy_func_names": 33,
       "max_func_name_words": 12,
       "sibling_collisions": 1
     },
