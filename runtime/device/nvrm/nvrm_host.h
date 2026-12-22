@@ -3,8 +3,8 @@
 #include <pthread.h>
 #include <stdint.h>
 
-#include "sparkpipe/spark_status.h"
 #include "runtime/device/nvrm/nvrm_gpu.h"
+#include "sparkpipe/spark_status.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,7 +15,9 @@ extern "C" {
 typedef void (*SparkNvrmHostFunction)(void *context);
 
 typedef enum SparkNvrmHostKind {
-	SPARK_NVRM_HOST_CALL = 1, SPARK_NVRM_HOST_COPY = 2, SPARK_NVRM_HOST_FILL = 3
+	SPARK_NVRM_HOST_CALL = 1,
+	SPARK_NVRM_HOST_COPY = 2,
+	SPARK_NVRM_HOST_FILL = 3
 } SparkNvrmHostKind;
 
 typedef struct SparkNvrmHostItem {
@@ -42,9 +44,17 @@ typedef struct SparkNvrmHostWorker {
 	uint32_t stopping;
 } SparkNvrmHostWorker;
 
-SparkStatus SparkNvrmHostOpen(SparkNvrmGpu *gpu, SparkNvrmHostWorker *worker, const char *owner);
+SparkStatus SparkNvrmHostOpen(
+	SparkNvrmGpu *gpu,
+	SparkNvrmHostWorker *worker,
+	const char *owner);
 void SparkNvrmHostClose(SparkNvrmGpu *gpu, SparkNvrmHostWorker *worker);
-SparkStatus SparkNvrmHostWork(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, SparkNvrmHostWorker *worker, const SparkNvrmHostItem *item, uint64_t *value,
+SparkStatus SparkNvrmHostWork(
+	SparkNvrmGpu *gpu,
+	SparkNvrmChannel *channel,
+	SparkNvrmHostWorker *worker,
+	const SparkNvrmHostItem *item,
+	uint64_t *value,
 	const char *owner);
 void SparkNvrmHostQueue(SparkNvrmHostWorker *worker, const SparkNvrmHostItem *item);
 uint64_t SparkNvrmHostGate(const SparkNvrmHostWorker *worker, uint32_t done);
