@@ -117,7 +117,7 @@ static uint8_t *buf_alloc(size_t bytes)
 	return (uint8_t *)malloc(bytes);
 }
 
-static uint8_t *reply_realloc(uint8_t *ptr, size_t bytes)
+static uint8_t *reply_alloc_grow(uint8_t *ptr, size_t bytes)
 {
 	return (uint8_t *)realloc(ptr, bytes);
 }
@@ -268,7 +268,7 @@ static SparkStatus ensure_reply_space(SparkDraftServer *srv,
 	}
 	const uint64_t needed = srv->reply_bytes + record_bytes;
 	uint8_t *grown = needed >= srv->reply_bytes
-		? reply_realloc(srv->reply, (size_t)needed) : 0;
+		? reply_alloc_grow(srv->reply, (size_t)needed) : 0;
 	if (grown != 0) {
 		srv->reply = grown;
 		srv->reply_capacity = needed;
@@ -490,6 +490,38 @@ static void drain_rx_buf(SparkDraftServer *srv, uint8_t *dst, uint64_t want,
 	}
 }
 
+static int32_t ds_recv_chunk(SparkDraftServer *srv, uint8_t *dst,
+	uint64_t want, uint64_t *got, uint32_t *received_any)
+{
+	srv->rx_head = 0u;
+	srv->rx_tail = 0u;
+	const uint64_t need = want - *got;
+	const int32_t direct = need >= DRAFT_SERVER_RX_BUFFER_BYTES || srv->rx_buffer == 0;
+	const ssize_t part = direct
+		? recv(srv->socket_fd, dst + *got, (size_t)need, 0)
+		: recv(srv->socket_fd, srv->rx_buffer, DRAFT_SERVER_RX_BUFFER_BYTES, 0);
+	if (part > 0) {
+		*received_any = 1u;
+		if (srv->deadline_ns == 0u) {
+			srv->deadline_ns = next_deadline(srv);
+		}
+		if (direct) {
+			*got += (uint64_t)part;
+		} else {
+			srv->rx_tail = (uint64_t)part;
+		}
+		return 1;
+	}
+	if (part < 0 && errno == EINTR) {
+		return 1;
+	}
+	if (part < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+		return 0;
+	}
+	drop_client(srv);
+	return -1;
+}
+
 static uint32_t receive_bytes(SparkDraftServer *srv, uint8_t *dst,
 	uint64_t want, uint64_t *got)
 {
@@ -499,37 +531,13 @@ static uint32_t receive_bytes(SparkDraftServer *srv, uint8_t *dst,
 			drain_rx_buf(srv, dst, want, got);
 			continue;
 		}
-		srv->rx_head = 0u;
-		srv->rx_tail = 0u;
-		const uint64_t need = want - *got;
-		const int32_t direct = need >= DRAFT_SERVER_RX_BUFFER_BYTES ||
-			srv->rx_buffer == 0;
-		const ssize_t part = direct
-			? recv(srv->socket_fd, dst + *got, (size_t)need, 0)
-			: recv(srv->socket_fd, srv->rx_buffer, DRAFT_SERVER_RX_BUFFER_BYTES, 0);
-		if (part > 0) {
-			received_any = 1u;
-			if (srv->deadline_ns == 0u) {
-				srv->deadline_ns = next_deadline(srv);
-			}
-			if (direct) {
-				*got += (uint64_t)part;
-			} else {
-				srv->rx_tail = (uint64_t)part;
-			}
-			continue;
-		}
-		if (part < 0 && errno == EINTR) {
-			continue;
-		}
-		if (part < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-			if (received_any != 0u) {
+		const int32_t rc = ds_recv_chunk(srv, dst, want, got, &received_any);
+		if (rc <= 0) {
+			if (rc == 0 && received_any != 0u) {
 				set_quickack(srv->socket_fd);
 			}
 			return 0u;
 		}
-		drop_client(srv);
-		return 0u;
 	}
 	if (received_any != 0u) {
 		set_quickack(srv->socket_fd);
@@ -632,6 +640,45 @@ static SparkStatus bind_listener(SparkDraftServer *srv,
 	return SPARK_STATUS_OK;
 }
 
+static int32_t ds_init_buffers(SparkDraftServer *srv, const SparkDraftServerConfig *config)
+{
+	srv->body_capacity = (uint64_t)config->max_committed_tokens * sizeof(uint32_t) +
+		(uint64_t)config->max_tap_rows * config->tap_row_bytes;
+	srv->reply_capacity = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES +
+		(uint64_t)config->max_nodes * SPARK_DRAFT_BRIDGE_NODE_RECORD_BYTES +
+		SPARK_DRAFT_BRIDGE_RESPONSE_FOOTER_BYTES;
+	srv->body = buf_alloc((size_t)srv->body_capacity);
+	srv->rx_buffer = buf_alloc(DRAFT_SERVER_RX_BUFFER_BYTES);
+	srv->reply = buf_alloc((size_t)srv->reply_capacity);
+	return srv->body != 0 && srv->rx_buffer != 0 && srv->reply != 0;
+}
+
+static SparkStatus ds_open_listener(SparkDraftServer *srv, const SparkDraftServerConfig *config)
+{
+	struct addrinfo hints;
+	struct addrinfo *addresses = 0;
+	char port_text[8];
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_flags = AI_PASSIVE | AI_NUMERICSERV;
+	(void)snprintf(port_text, sizeof(port_text), "%" PRIu32, config->port);
+	if (getaddrinfo(config->host, port_text, &hints, &addresses) != 0 || addresses == 0) {
+		if (addresses != 0) {
+			freeaddrinfo(addresses);
+		}
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	const SparkStatus st = bind_listener(srv, config, addresses);
+	freeaddrinfo(addresses);
+	if (st != SPARK_STATUS_OK) {
+		fprintf(stderr, "sparkpipe_draft_server: cannot listen on %s:%" PRIu32
+			": %s\n", config->host, config->port, strerror(errno));
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	return SPARK_STATUS_OK;
+}
+
 SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config,
 	SparkDraftServer **server_out)
 {
@@ -653,39 +700,15 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config,
 	srv->io_timeout_ms = config->io_timeout_ms;
 	srv->listen_fd = DRAFT_SERVER_CLOSED;
 	srv->socket_fd = DRAFT_SERVER_CLOSED;
-	srv->body_capacity = (uint64_t)config->max_committed_tokens * sizeof(uint32_t) +
-		(uint64_t)config->max_tap_rows * config->tap_row_bytes;
-	srv->reply_capacity = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES +
-		(uint64_t)config->max_nodes * SPARK_DRAFT_BRIDGE_NODE_RECORD_BYTES +
-		SPARK_DRAFT_BRIDGE_RESPONSE_FOOTER_BYTES;
-	srv->body = buf_alloc((size_t)srv->body_capacity);
-	srv->rx_buffer = buf_alloc(DRAFT_SERVER_RX_BUFFER_BYTES);
-	srv->reply = buf_alloc((size_t)srv->reply_capacity);
-	struct addrinfo hints;
-	struct addrinfo *addresses = 0;
-	char port_text[8];
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_UNSPEC;
-	hints.ai_socktype = SOCK_STREAM;
-	hints.ai_flags = AI_PASSIVE | AI_NUMERICSERV;
-	(void)snprintf(port_text, sizeof(port_text), "%" PRIu32, config->port);
-	if (srv->body == 0 || srv->rx_buffer == 0 || srv->reply == 0 ||
-		getaddrinfo(config->host, port_text, &hints, &addresses) != 0 ||
-		addresses == 0) {
-		if (addresses != 0) {
-			freeaddrinfo(addresses);
-		}
+	if (!ds_init_buffers(srv, config)) {
 		SparkDraftServerDestroy(srv);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	if (bind_listener(srv, config, addresses) != SPARK_STATUS_OK) {
-		fprintf(stderr, "sparkpipe_draft_server: cannot listen on %s:%" PRIu32
-			": %s\n", config->host, config->port, strerror(errno));
-		freeaddrinfo(addresses);
+	const SparkStatus st = ds_open_listener(srv, config);
+	if (st != SPARK_STATUS_OK) {
 		SparkDraftServerDestroy(srv);
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		return st;
 	}
-	freeaddrinfo(addresses);
 	*server_out = srv;
 	return SPARK_STATUS_OK;
 }
@@ -709,7 +732,7 @@ uint32_t SparkDraftServerPort(const SparkDraftServer *server)
 	return server != 0 ? server->port : 0u;
 }
 
-uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int *fds,
+uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int32_t *fds,
 	uint32_t *events, uint64_t *deadline_ns)
 {
 	uint32_t count = 0u;
