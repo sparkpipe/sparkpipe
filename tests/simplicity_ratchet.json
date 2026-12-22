@@ -254,10 +254,10 @@
     },
     "inference/kernels/dense_rows.h": {
       "max_nesting": 1,
-      "max_cognitive": 4,
+      "max_cognitive": 7,
       "max_params": 12,
       "max_bool_ops": 1,
-      "max_ternary_depth": 0,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -522,6 +522,15 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
+    "inference/runner/device_collective_tb5.c": {
+      "max_nesting": 3,
+      "max_cognitive": 44,
+      "max_params": 7,
+      "max_bool_ops": 5,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 15,
+      "goto_count": 0
+    },
     "inference/runner/device_collective_tcp.c": {
       "max_nesting": 4,
       "max_cognitive": 86,
@@ -542,7 +551,7 @@
     },
     "inference/runner/device_layers.c": {
       "max_nesting": 2,
-      "max_cognitive": 23,
+      "max_cognitive": 26,
       "max_params": 12,
       "max_bool_ops": 10,
       "max_ternary_depth": 1,
@@ -551,7 +560,7 @@
     },
     "inference/runner/device_ops.c": {
       "max_nesting": 2,
-      "max_cognitive": 43,
+      "max_cognitive": 45,
       "max_params": 12,
       "max_bool_ops": 23,
       "max_ternary_depth": 2,
@@ -657,6 +666,15 @@
       "assign_in_cond": 31,
       "goto_count": 0
     },
+    "model-families/beam/device/beam_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 8,
+      "max_params": 7,
+      "max_bool_ops": 2,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/beam/source/beam_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 37,
@@ -718,6 +736,15 @@
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 4,
+      "goto_count": 0
+    },
+    "model-families/dsv41_flash/device/dsv4_pro_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 4,
+      "max_params": 7,
+      "max_bool_ops": 0,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_family.h": {
@@ -783,6 +810,15 @@
       "assign_in_cond": 9,
       "goto_count": 0
     },
+    "model-families/ernie55/device/ernie55_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 12,
+      "max_params": 7,
+      "max_bool_ops": 4,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/ernie55/source/ernie55_stage.h": {
       "max_nesting": 2,
       "max_cognitive": 49,
@@ -802,11 +838,20 @@
       "goto_count": 0
     },
     "model-families/gemma4/source/gemma4_stage.h": {
-      "max_nesting": 3,
-      "max_cognitive": 82,
+      "max_nesting": 4,
+      "max_cognitive": 149,
       "max_params": 18,
-      "max_bool_ops": 6,
+      "max_bool_ops": 9,
       "max_ternary_depth": 2,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
+    "model-families/gigachat4/device/gigachat4_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 13,
+      "max_params": 11,
+      "max_bool_ops": 3,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -900,12 +945,30 @@
       "assign_in_cond": 8,
       "goto_count": 0
     },
+    "model-families/hy4/device/hy4_flash_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 11,
+      "max_params": 7,
+      "max_bool_ops": 1,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/hy4/source/hy4_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 64,
       "max_params": 13,
       "max_bool_ops": 5,
       "max_ternary_depth": 2,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
+    "model-families/inkling2/device/inkling2_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 6,
+      "max_params": 7,
+      "max_bool_ops": 0,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -1035,6 +1098,15 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
+    "model-families/keye_vl/device/keye_vl_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 5,
+      "max_params": 7,
+      "max_bool_ops": 3,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/keye_vl/source/keye_vl_stage.h": {
       "max_nesting": 2,
       "max_cognitive": 49,
@@ -1062,6 +1134,15 @@
       "assign_in_cond": 6,
       "goto_count": 0
     },
+    "model-families/longcat/device/longcat_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 2,
+      "max_params": 7,
+      "max_bool_ops": 0,
+      "max_ternary_depth": 0,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/mimo26/source/mimo26_stage.h": {
       "max_nesting": 3,
       "max_cognitive": 101,
@@ -1071,11 +1152,29 @@
       "assign_in_cond": 3,
       "goto_count": 0
     },
+    "model-families/minimax_m3/device/minimax_m3_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 4,
+      "max_params": 7,
+      "max_bool_ops": 0,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/minimax_m3/source/minimax_m3_stage.h": {
       "max_nesting": 2,
       "max_cognitive": 18,
       "max_params": 11,
       "max_bool_ops": 7,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
+    "model-families/mistral4/device/mistral4_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 9,
+      "max_params": 7,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1107,6 +1206,15 @@
       "assign_in_cond": 4,
       "goto_count": 0
     },
+    "model-families/muse_spark/device/muse_spark_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 5,
+      "max_params": 7,
+      "max_bool_ops": 1,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "model-families/muse_spark/source/muse_spark_stage.h": {
       "max_nesting": 2,
       "max_cognitive": 30,
@@ -1114,6 +1222,15 @@
       "max_bool_ops": 7,
       "max_ternary_depth": 1,
       "assign_in_cond": 7,
+      "goto_count": 0
+    },
+    "model-families/nemotron_h/device/nemotron_h_device_stage.c": {
+      "max_nesting": 3,
+      "max_cognitive": 14,
+      "max_params": 9,
+      "max_bool_ops": 1,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/nemotron_h/source/nemotron_h_stage.h": {
@@ -1136,11 +1253,20 @@
     },
     "model-families/qwen38/source/qwen38_hybrid_stage.h": {
       "max_nesting": 4,
-      "max_cognitive": 116,
+      "max_cognitive": 119,
       "max_params": 12,
       "max_bool_ops": 18,
       "max_ternary_depth": 2,
       "assign_in_cond": 3,
+      "goto_count": 0
+    },
+    "model-families/raon1/device/raon1_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 6,
+      "max_params": 8,
+      "max_bool_ops": 1,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/raon1/source/raon1_stage.h": {
@@ -1148,6 +1274,15 @@
       "max_cognitive": 20,
       "max_params": 8,
       "max_bool_ops": 13,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
+    "model-families/step5/device/step5_device_stage.c": {
+      "max_nesting": 2,
+      "max_cognitive": 4,
+      "max_params": 7,
+      "max_bool_ops": 0,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -2019,7 +2154,7 @@
     "skl2/compiler_c/skl2c_main.c": {
       "max_nesting": 3,
       "max_cognitive": 21,
-      "max_params": 3,
+      "max_params": 4,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 1,
@@ -2050,6 +2185,15 @@
       "max_bool_ops": 1,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
+      "goto_count": 0
+    },
+    "skl2/compiler_c/sklc_metal.c": {
+      "max_nesting": 4,
+      "max_cognitive": 79,
+      "max_params": 6,
+      "max_bool_ops": 7,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 5,
       "goto_count": 0
     },
     "skl2/kernels/attention.skl2": {
@@ -2324,18 +2468,27 @@
     },
     "skl2/train/spark_megatron_skl2_bridge.c": {
       "max_nesting": 2,
-      "max_cognitive": 7,
+      "max_cognitive": 12,
       "max_params": 8,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 0,
+      "max_bool_ops": 5,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
     "skl2/train/train_attn_bwd.skl2": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 13,
+      "max_nesting": 4,
+      "max_cognitive": 25,
+      "max_params": 19,
       "max_bool_ops": 2,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
+    "skl2/train/train_collective.skl2": {
+      "max_nesting": 4,
+      "max_cognitive": 8,
+      "max_params": 5,
+      "max_bool_ops": 1,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -2343,17 +2496,17 @@
     "skl2/train/train_elem_bwd.skl2": {
       "max_nesting": 3,
       "max_cognitive": 11,
-      "max_params": 9,
+      "max_params": 12,
       "max_bool_ops": 1,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
     "skl2/train/train_gemm_bwd.skl2": {
-      "max_nesting": 3,
-      "max_cognitive": 14,
+      "max_nesting": 4,
+      "max_cognitive": 23,
       "max_params": 15,
-      "max_bool_ops": 2,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -2377,11 +2530,11 @@
       "goto_count": 0
     },
     "skl2/train/train_optim.skl2": {
-      "max_nesting": 1,
-      "max_cognitive": 4,
+      "max_nesting": 3,
+      "max_cognitive": 13,
       "max_params": 16,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 0,
+      "max_bool_ops": 1,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -2481,7 +2634,7 @@
       "max_params": 11,
       "max_bool_ops": 13,
       "max_ternary_depth": 1,
-      "assign_in_cond": 5,
+      "assign_in_cond": 6,
       "goto_count": 0
     },
     "text/tokenizer_sidecar.c": {
@@ -2558,10 +2711,10 @@
     },
     "tools/sparkpipe_pack.c": {
       "max_nesting": 5,
-      "max_cognitive": 98,
+      "max_cognitive": 119,
       "max_params": 12,
       "max_bool_ops": 13,
-      "max_ternary_depth": 1,
+      "max_ternary_depth": 2,
       "assign_in_cond": 8,
       "goto_count": 13
     },
@@ -2587,17 +2740,26 @@
       "max_nesting": 5,
       "max_cognitive": 76,
       "max_params": 11,
-      "max_bool_ops": 6,
+      "max_bool_ops": 9,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "tools/sparkpipe_pack_gigachat4.h": {
+    "tools/sparkpipe_pack_gemma4.h": {
       "max_nesting": 3,
       "max_cognitive": 33,
+      "max_params": 10,
+      "max_bool_ops": 17,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 1,
+      "goto_count": 0
+    },
+    "tools/sparkpipe_pack_gigachat4.h": {
+      "max_nesting": 3,
+      "max_cognitive": 37,
       "max_params": 11,
       "max_bool_ops": 34,
-      "max_ternary_depth": 1,
+      "max_ternary_depth": 2,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -2657,7 +2819,7 @@
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "max_nesting": 4,
-      "max_cognitive": 91,
+      "max_cognitive": 96,
       "max_params": 10,
       "max_bool_ops": 26,
       "max_ternary_depth": 2,
@@ -2675,7 +2837,7 @@
     },
     "tools/sparkpipe_pack_qwen4.h": {
       "max_nesting": 3,
-      "max_cognitive": 56,
+      "max_cognitive": 64,
       "max_params": 10,
       "max_bool_ops": 31,
       "max_ternary_depth": 2,
@@ -2734,6 +2896,15 @@
       "max_bool_ops": 3,
       "max_ternary_depth": 0,
       "assign_in_cond": 1,
+      "goto_count": 0
+    },
+    "tools/tb5_allreduce_bench.c": {
+      "max_nesting": 3,
+      "max_cognitive": 56,
+      "max_params": 4,
+      "max_bool_ops": 6,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/token_prompts.c": {

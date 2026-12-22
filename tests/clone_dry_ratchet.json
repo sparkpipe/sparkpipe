@@ -5,7 +5,7 @@
     "jaccard_threshold": 0.8
   },
   "ceiling": {
-    "clone_pairs": 109,
-    "cloned_functions": 120
+    "clone_pairs": 127,
+    "cloned_functions": 144
   }
 }

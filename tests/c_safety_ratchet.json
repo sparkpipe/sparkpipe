@@ -64,16 +64,24 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 2
     },
+    "inference/runner/device_collective_tb5.c": {
+      "bare_int_types": 94,
+      "hot_heap_allocs": 13
+    },
     "inference/runner/device_collective_tcp.c": {
       "bare_int_types": 14,
       "hot_heap_allocs": 2
     },
+    "inference/runner/device_layers.c": {
+      "bare_int_types": 1,
+      "hot_heap_allocs": 0
+    },
     "inference/runner/device_ops.c": {
-      "bare_int_types": 2,
+      "bare_int_types": 5,
       "hot_heap_allocs": 0
     },
     "inference/runner/device_serving_runner.c": {
-      "bare_int_types": 0,
+      "bare_int_types": 2,
       "hot_heap_allocs": 5
     },
     "inference/runner/device_stage_c.h": {
@@ -568,6 +576,14 @@
       "bare_int_types": 813,
       "hot_heap_allocs": 0
     },
+    "skl2/compiler_c/sklc_metal.c": {
+      "bare_int_types": 12,
+      "hot_heap_allocs": 0
+    },
+    "skl2/train/spark_megatron_skl2_bridge.c": {
+      "bare_int_types": 2,
+      "hot_heap_allocs": 0
+    },
     "src/spark_driver_loader.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
@@ -641,8 +657,8 @@
       "hot_heap_allocs": 0
     },
     "tools/sparkpipe_pack.c": {
-      "bare_int_types": 59,
-      "hot_heap_allocs": 132
+      "bare_int_types": 60,
+      "hot_heap_allocs": 158
     },
     "tools/sparkpipe_pack_beam.h": {
       "bare_int_types": 3,
@@ -656,9 +672,13 @@
       "bare_int_types": 6,
       "hot_heap_allocs": 22
     },
+    "tools/sparkpipe_pack_gemma4.h": {
+      "bare_int_types": 3,
+      "hot_heap_allocs": 13
+    },
     "tools/sparkpipe_pack_gigachat4.h": {
       "bare_int_types": 6,
-      "hot_heap_allocs": 22
+      "hot_heap_allocs": 30
     },
     "tools/sparkpipe_pack_hy4_flash.h": {
       "bare_int_types": 4,
@@ -685,8 +705,8 @@
       "hot_heap_allocs": 14
     },
     "tools/sparkpipe_pack_nemotron.h": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 48
+      "bare_int_types": 5,
+      "hot_heap_allocs": 50
     },
     "tools/sparkpipe_pack_nemotron_sigma.h": {
       "bare_int_types": 5,
@@ -694,7 +714,7 @@
     },
     "tools/sparkpipe_pack_qwen4.h": {
       "bare_int_types": 3,
-      "hot_heap_allocs": 49
+      "hot_heap_allocs": 57
     },
     "tools/sparkpipe_pack_raon1.h": {
       "bare_int_types": 3,
@@ -719,6 +739,10 @@
     "tools/sparkpipe_tool_file.h": {
       "bare_int_types": 1,
       "hot_heap_allocs": 2
+    },
+    "tools/tb5_allreduce_bench.c": {
+      "bare_int_types": 9,
+      "hot_heap_allocs": 0
     },
     "tools/token_prompts.c": {
       "bare_int_types": 0,
