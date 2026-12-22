@@ -3,48 +3,50 @@
  "control_socket": "/srv/workspace/sparkpipe/draftd-engine/run/draftd.sock",
  "lanes": [
   {
-   "name": "kimi-k3.1-pro",
-   "host": "127.0.0.1",
-   "draft_port": 7722,
-   "target_model": "kimi-k3.1-pro",
-   "taps": {
-    "host": "10.10.250.2",
-    "port": 7721,
-    "model_tag": "k31_stage",
-    "hidden": 7168,
-    "entries": "o75,o79,o83,o87,o91"
-   },
-   "drafter": {
-    "kind": "engine",
-    "module": "/srv/workspace/sparkpipe/draftd-engine/modules/k31_dspark_draft_stage.so",
-    "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/k31dspark.bf16.tp1.rank0.sp",
-    "model": "k31dspark",
-    "revision": "6a2ef20a05ef",
-    "context_bytes": 12884901888,
-    "wait_ms": 30
-   }
+    "name": "kimi-k3.1-pro",
+    "host": "127.0.0.1",
+    "draft_port": 7722,
+    "target_model": "kimi-k3.1-pro",
+    "taps": {
+      "host": "10.10.250.2",
+      "port": 7721,
+      "model_tag": "k31_stage",
+      "hidden": 7168,
+      "entries": "o75,o79,o83,o87,o91",
+      "window": 128
+    },
+    "drafter": {
+      "kind": "engine",
+      "module": "/srv/workspace/sparkpipe/draftd-engine/modules/k31_dspark_draft_stage.so",
+      "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/k31dspark.bf16.tp1.rank0.sp",
+      "model": "k31dspark",
+      "revision": "6a2ef20a05ef",
+      "context_bytes": 12884901888,
+      "wait_ms": 12
+    }
   },
   {
-   "name": "qwen3.8-27b",
-   "host": "127.0.0.1",
-   "draft_port": 7732,
-   "target_model": "qwen3.8-27b",
-   "taps": {
-    "host": "10.10.250.2",
-    "port": 7731,
-    "model_tag": "qwen38_27b_stage",
-    "hidden": 5120,
-    "entries": "o1,o16,o31,o46,o61"
-   },
-   "drafter": {
-    "kind": "engine",
-    "module": "/srv/workspace/sparkpipe/draftd-engine/modules/qwen38_dspine_draft_stage.so",
-    "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/qwen27bdspine.bf16.tp1.rank0.sp",
-    "model": "qwen27bdspine",
-    "revision": "ac90f1df842e",
-    "context_bytes": 8589934592,
-    "wait_ms": 30
-   }
+    "name": "qwen3.8-27b",
+    "host": "127.0.0.1",
+    "draft_port": 7732,
+    "target_model": "qwen3.8-27b",
+    "taps": {
+      "host": "10.10.250.2",
+      "port": 7731,
+      "model_tag": "qwen38_27b_stage",
+      "hidden": 5120,
+      "entries": "o1,o16,o31,o46,o61",
+      "window": 128
+    },
+    "drafter": {
+      "kind": "engine",
+      "module": "/srv/workspace/sparkpipe/draftd-engine/modules/qwen38_dspine_draft_stage.so",
+      "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/qwen27bdspine.bf16.tp1.rank0.sp",
+      "model": "qwen27bdspine",
+      "revision": "ac90f1df842e",
+      "context_bytes": 8589934592,
+      "wait_ms": 30
+    }
   },
   {
    "name": "deepseek-v4.1-flash",
@@ -91,26 +93,27 @@
    }
   },
   {
-   "name": "qwen3.8-max",
-   "host": "127.0.0.1",
-   "draft_port": 7752,
-   "target_model": "qwen3.8-max",
-   "taps": {
-    "host": "10.10.250.2",
-    "port": 7751,
-    "model_tag": "qwen38_max_stage",
-    "hidden": 8192,
-    "entries": "o4,o20,o36,o56,o72,o88"
-   },
-   "drafter": {
-    "kind": "engine",
-    "module": "/srv/workspace/sparkpipe/draftd-engine/modules/qwen38_max_dspark_draft_stage.so",
-    "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/qwen38maxdspark.bf16.tp1.rank0.sp",
-    "model": "qwen38maxdspark",
-    "revision": "faaee89a1b84",
-    "context_bytes": 6442450944,
-    "wait_ms": 30
-   }
+    "name": "qwen3.8-max",
+    "host": "127.0.0.1",
+    "draft_port": 7752,
+    "target_model": "qwen3.8-max",
+    "taps": {
+      "host": "10.10.250.2",
+      "port": 7751,
+      "model_tag": "qwen38_max_stage",
+      "hidden": 8192,
+      "entries": "o4,o20,o36,o56,o72,o88",
+      "window": 128
+    },
+    "drafter": {
+      "kind": "engine",
+      "module": "/srv/workspace/sparkpipe/draftd-engine/modules/qwen38_max_dspark_draft_stage.so",
+      "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/qwen38maxdspark.bf16.tp1.rank0.sp",
+      "model": "qwen38maxdspark",
+      "revision": "faaee89a1b84",
+      "context_bytes": 6442450944,
+      "wait_ms": 30
+    }
   },
   {
    "name": "glm-5.3-flash",
@@ -223,26 +226,27 @@
    }
   },
   {
-   "name": "qwen3.8-27b-fp8",
-   "host": "127.0.0.1",
-   "draft_port": 7812,
-   "target_model": "qwen3.8-27b-fp8",
-   "taps": {
-    "host": "10.10.250.2",
-    "port": 7811,
-    "model_tag": "qwen38_27b_fp8_stage",
-    "hidden": 5120,
-    "entries": "o1,o16,o31,o46,o61"
-   },
-   "drafter": {
-    "kind": "engine",
-    "module": "/srv/workspace/sparkpipe/draftd-engine/modules/qwen38_dspine_draft_stage.so",
-    "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/qwen27bdspine.bf16.tp1.rank0.sp",
-    "model": "qwen27bdspine",
-    "revision": "ac90f1df842e",
-    "context_bytes": 8589934592,
-    "wait_ms": 30
-   }
+    "name": "qwen3.8-27b-fp8",
+    "host": "127.0.0.1",
+    "draft_port": 7812,
+    "target_model": "qwen3.8-27b-fp8",
+    "taps": {
+      "host": "10.10.250.2",
+      "port": 7811,
+      "model_tag": "qwen38_27b_fp8_stage",
+      "hidden": 5120,
+      "entries": "o1,o16,o31,o46,o61",
+      "window": 128
+    },
+    "drafter": {
+      "kind": "engine",
+      "module": "/srv/workspace/sparkpipe/draftd-engine/modules/qwen38_dspine_draft_stage.so",
+      "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/qwen27bdspine.bf16.tp1.rank0.sp",
+      "model": "qwen27bdspine",
+      "revision": "ac90f1df842e",
+      "context_bytes": 8589934592,
+      "wait_ms": 30
+    }
   }
  ]
 }

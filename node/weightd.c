@@ -218,7 +218,7 @@ static int32_t wd_latch_bind(uint16_t port)
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port);
     if (bind(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0 ||
-        listen(fd, 1) != 0) {
+        listen(fd,64) != 0) {
         (void)close(fd);
         return -1;
     }

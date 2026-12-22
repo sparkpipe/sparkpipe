@@ -171,7 +171,7 @@ static SparkStatus TcpMove(TcpCollective *tcp, uint64_t stride, uint64_t bytes)
 			polls[count].revents = 0;
 			map[count++] = peer;
 		}
-		if ( poll(polls,count,-1) < 0 )
+		if ( poll(polls,count,2000) < 0 )
 		{
 			if ( errno == EINTR )
 				continue;

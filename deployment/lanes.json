@@ -352,7 +352,8 @@
       "taps": {
         "entries": "o1,o16,o31,o46,o61,final",
         "rank": 15,
-        "stream": "10.10.250.2:7731"
+        "stream": "10.10.250.2:7731",
+        "window": 128
       }
     },
     "qwen3.8-27b-fp8": {
@@ -404,7 +405,8 @@
       "taps": {
         "entries": "o1,o16,o31,o46,o61,final",
         "rank": 15,
-        "stream": "10.10.250.2:7811"
+        "stream": "10.10.250.2:7811",
+        "window": 128
       }
     },
     "deepseek-v4.1-flash": {
@@ -499,7 +501,8 @@
       "taps": {
         "entries": "o4,o20,o36,o56,o72,o88",
         "rank": 15,
-        "stream": "10.10.250.2:7751"
+        "stream": "10.10.250.2:7751",
+        "window": 128
       }
     },
     "qwen3.8-flash": {
