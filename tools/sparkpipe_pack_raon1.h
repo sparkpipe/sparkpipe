@@ -55,6 +55,17 @@ typedef struct R1ExpertSpec {
 	bool is_down;
 } R1ExpertSpec;
 
+typedef struct R1ExpBuf {
+	uint8_t *wb;
+	uint8_t *sb;
+	uint32_t out_r;
+	uint32_t in_c;
+	uint32_t src_r;
+	uint32_t src_c;
+	uint32_t sc_p;
+	uint32_t src_sp;
+} R1ExpBuf;
+
 typedef struct R1PackArgs {
 	const char *source_dir;
 	const char *out_dir;
@@ -68,7 +79,7 @@ static void *r1_alloc(size_t bytes)
 	return malloc(bytes);
 }
 
-static void *r1_calloc(size_t count, size_t size)
+static void *r1_alloc_zero(size_t count, size_t size)
 {
 	return calloc(count, size);
 }
@@ -181,8 +192,10 @@ static bool r1_cfg_valid(const SpR1Cfg *c)
 	if (c->rms_eps <= 0.0f || c->mla_eps <= 0.0f || c->mhc_eps <= 0.0f) {
 		return false;
 	}
-	if (c->rda_heads == 0u || c->rda_heads > UINT32_MAX / 384u ||
-		c->mla_heads == 0u || c->mla_heads > UINT32_MAX / 256u) {
+	if (c->rda_heads == 0u || c->rda_heads > UINT32_MAX / 384u) {
+		return false;
+	}
+	if (c->mla_heads == 0u || c->mla_heads > UINT32_MAX / 256u) {
 		return false;
 	}
 	if (c->ple_dim == 0u) {
@@ -275,7 +288,7 @@ static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
 	char sn[SP_NAME_CAP];
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	const uint32_t cols = 4u * ctx->cfg->hidden;
-	uint16_t *phi = (uint16_t *)r1_calloc((size_t)18u * cols, sizeof(uint16_t));
+	uint16_t *phi = (uint16_t *)r1_alloc_zero((size_t)18u * cols, sizeof(uint16_t));
 	if (phi == 0) {
 		return false;
 	}
@@ -333,7 +346,7 @@ static bool r1_emit_cat_rows(const R1Ctx *ctx, const R1CatSpec *sp)
 	return ok;
 }
 
-static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
+static bool r1_emit_rda_qkv(const R1Ctx *ctx, uint32_t l)
 {
 	const SpR1Cfg *c = ctx->cfg;
 	const uint32_t lh = (c->rda_heads + ctx->tp - 1u) / ctx->tp;
@@ -369,7 +382,20 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.rda_w_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.bw", l);
 	const R1CatSpec bw = { qkv_s, 2u, dn, c->rda_heads, h, h0, lh };
-	ok = ok && r1_emit_cat_rows(ctx, &bw);
+	return ok && r1_emit_cat_rows(ctx, &bw);
+}
+
+static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
+{
+	const SpR1Cfg *c = ctx->cfg;
+	const uint32_t lh = (c->rda_heads + ctx->tp - 1u) / ctx->tp;
+	const uint32_t h0 = ctx->rank * lh;
+	const uint32_t proj = c->rda_heads * 128u;
+	const uint32_t lp = lh * 128u;
+	const uint32_t h = c->hidden;
+	char s0[SP_NAME_CAP];
+	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	bool ok = r1_emit_rda_qkv(ctx, l);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.g_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.g", l);
 	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, proj, h,
@@ -395,8 +421,8 @@ static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_b_proj.weight", l);
 	uint16_t *kvb = (uint16_t *)r1_alloc((size_t)lh * 256u * 512u * sizeof(uint16_t));
-	uint16_t *kt = (uint16_t *)r1_calloc((size_t)lh * 512u * 128u, sizeof(uint16_t));
-	uint16_t *vv = (uint16_t *)r1_calloc((size_t)lh * 128u * 512u, sizeof(uint16_t));
+	uint16_t *kt = (uint16_t *)r1_alloc_zero((size_t)lh * 512u * 128u, sizeof(uint16_t));
+	uint16_t *vv = (uint16_t *)r1_alloc_zero((size_t)lh * 128u * 512u, sizeof(uint16_t));
 	bool ok = kvb != 0 && kt != 0 && vv != 0;
 	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u,
 		h0 * 256u, lh * 256u, kvb);
@@ -464,7 +490,7 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 		c->mla_heads * 128u, h0 * 128u, lh * 128u);
 }
 
-static bool r1_mxfp8_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts,
+static bool r1_fp_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts,
 	uint64_t w_bytes, uint64_t s_bytes)
 {
 	if (tw == 0 || ts == 0 || tw->dtype != SP_DTYPE_F8_E4M3 ||
@@ -475,64 +501,118 @@ static bool r1_mxfp8_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts,
 		(ts->data_end - ts->data_begin) == s_bytes;
 }
 
+static bool r1_copy_expert(const R1Ctx *ctx, uint32_t l, const R1ExpertSpec *sp,
+	const R1ExpBuf *eb, uint32_t ei)
+{
+	const uint32_t e0 = ctx->rank * (ctx->cfg->experts / ctx->tp);
+	char sw[SP_NAME_CAP];
+	char ss[SP_NAME_CAP];
+	snprintf(sw, sizeof(sw), "model.layers.%u.moe.experts.%u.%s.weight",
+		l, e0 + ei, sp->proj_name);
+	snprintf(ss, sizeof(ss),
+		"model.layers.%u.moe.experts.%u.%s.weight_scale_inv",
+		l, e0 + ei, sp->proj_name);
+	const SpTensorMeta *tw = SpR1Need(ctx->ckpt, sw);
+	const SpTensorMeta *ts = SpR1Need(ctx->ckpt, ss);
+	if (!r1_fp_meta_ok(tw, ts, (uint64_t)eb->src_r * eb->src_c,
+		(uint64_t)eb->src_r * eb->src_sp)) {
+		fprintf(stderr, "sparkpipe_pack pack-raon1: bad MXFP8 expert %s\n", sw);
+		return false;
+	}
+	const uint8_t *rw = ctx->ckpt->shards[tw->shard_index].base + tw->data_begin;
+	const uint8_t *rs = ctx->ckpt->shards[ts->shard_index].base + ts->data_begin;
+	for (uint32_t r = 0u; r < eb->src_r; ++r) {
+		memcpy(eb->wb + ((size_t)ei * eb->out_r + r) * eb->in_c,
+			rw + (size_t)r * eb->src_c, eb->src_c);
+		memcpy(eb->sb + ((size_t)ei * eb->out_r + r) * eb->sc_p,
+			rs + (size_t)r * eb->src_sp, eb->src_sp);
+	}
+	return true;
+}
+
 static bool r1_emit_experts(const R1Ctx *ctx, uint32_t l,
 	const R1ExpertSpec *sp)
 {
 	const SpR1Cfg *c = ctx->cfg;
 	const uint32_t le = c->experts / ctx->tp;
-	const uint32_t e0 = ctx->rank * le;
-	const uint32_t out_r = sp->is_down ? c->hidden : c->moe_inter;
-	const uint32_t in_c = sp->is_down ? c->moe_inter : c->hidden;
-	const uint32_t src_r = sp->is_down ? c->hidden : c->src_moe_inter;
-	const uint32_t src_c = sp->is_down ? c->src_moe_inter : c->hidden;
-	const uint32_t sc_p = in_c / 32u;
-	const uint32_t src_sp = src_c / 32u;
-	const size_t w_tot = (size_t)le * out_r * in_c;
-	const size_t s_tot = (size_t)le * out_r * sc_p;
-	uint8_t *wb = (uint8_t *)r1_calloc(w_tot, 1u);
-	uint8_t *sb = (uint8_t *)r1_alloc(s_tot);
-	if (wb == 0 || sb == 0) {
-		r1_free(wb);
-		r1_free(sb);
+	R1ExpBuf eb;
+	eb.out_r = sp->is_down ? c->hidden : c->moe_inter;
+	eb.in_c = sp->is_down ? c->moe_inter : c->hidden;
+	eb.src_r = sp->is_down ? c->hidden : c->src_moe_inter;
+	eb.src_c = sp->is_down ? c->src_moe_inter : c->hidden;
+	eb.sc_p = eb.in_c / 32u;
+	eb.src_sp = eb.src_c / 32u;
+	const size_t w_tot = (size_t)le * eb.out_r * eb.in_c;
+	const size_t s_tot = (size_t)le * eb.out_r * eb.sc_p;
+	eb.wb = (uint8_t *)r1_alloc_zero(w_tot, 1u);
+	eb.sb = (uint8_t *)r1_alloc(s_tot);
+	if (eb.wb == 0 || eb.sb == 0) {
+		r1_free(eb.wb);
+		r1_free(eb.sb);
 		return false;
 	}
-	memset(sb, 0x7Fu, s_tot);
+	memset(eb.sb, 0x7Fu, s_tot);
 	bool ok = true;
 	for (uint32_t ei = 0u; ok && ei < le; ++ei) {
-		char sw[SP_NAME_CAP];
-		char ss[SP_NAME_CAP];
-		snprintf(sw, sizeof(sw), "model.layers.%u.moe.experts.%u.%s.weight",
-			l, e0 + ei, sp->proj_name);
-		snprintf(ss, sizeof(ss),
-			"model.layers.%u.moe.experts.%u.%s.weight_scale_inv",
-			l, e0 + ei, sp->proj_name);
-		const SpTensorMeta *tw = SpR1Need(ctx->ckpt, sw);
-		const SpTensorMeta *ts = SpR1Need(ctx->ckpt, ss);
-		if (!r1_mxfp8_meta_ok(tw, ts, (uint64_t)src_r * src_c,
-			(uint64_t)src_r * src_sp)) {
-			fprintf(stderr, "sparkpipe_pack pack-raon1: bad MXFP8 expert %s\n", sw);
-			ok = false;
-			break;
-		}
-		const uint8_t *rw = ctx->ckpt->shards[tw->shard_index].base + tw->data_begin;
-		const uint8_t *rs = ctx->ckpt->shards[ts->shard_index].base + ts->data_begin;
-		for (uint32_t r = 0u; r < src_r; ++r) {
-			memcpy(wb + ((size_t)ei * out_r + r) * in_c, rw + (size_t)r * src_c, src_c);
-			memcpy(sb + ((size_t)ei * out_r + r) * sc_p, rs + (size_t)r * src_sp, src_sp);
-		}
+		ok = r1_copy_expert(ctx, l, sp, &eb, ei);
 	}
-	uint32_t sh_w[3] = { le, out_r, in_c };
-	uint32_t sh_s[3] = { le, out_r, sc_p };
+	uint32_t sh_w[3] = { le, eb.out_r, eb.in_c };
+	uint32_t sh_s[3] = { le, eb.out_r, eb.sc_p };
 	char dnw[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	char dns[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(dnw, sizeof(dnw), "layers.%u.moe.%s", l, sp->dst_w);
 	snprintf(dns, sizeof(dns), "layers.%u.moe.%s", l, sp->dst_s);
-	ok = ok && SpWriterAppendEntry(ctx->w, dnw, "fp8_e4m3", sh_w, 3u, wb,
+	ok = ok && SpWriterAppendEntry(ctx->w, dnw, "fp8_e4m3", sh_w, 3u, eb.wb,
 		w_tot, false, 0.0f);
-	ok = ok && SpWriterAppendEntry(ctx->w, dns, "u8", sh_s, 3u, sb,
+	ok = ok && SpWriterAppendEntry(ctx->w, dns, "u8", sh_s, 3u, eb.sb,
 		s_tot, false, 0.0f);
-	r1_free(wb);
-	r1_free(sb);
+	r1_free(eb.wb);
+	r1_free(eb.sb);
+	return ok;
+}
+
+static bool r1_emit_moe_ffn(const R1Ctx *ctx, uint32_t l)
+{
+	const SpR1Cfg *c = ctx->cfg;
+	const uint32_t h = c->hidden;
+	const uint32_t lsi = c->shared_inter / ctx->tp;
+	char sn[SP_NAME_CAP];
+	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	snprintf(sn, sizeof(sn), "model.layers.%u.moe.gate.weight", l);
+	snprintf(dn, sizeof(dn), "layers.%u.moe.router", l);
+	bool ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts * h, 0u,
+		c->experts, h);
+	snprintf(sn, sizeof(sn), "model.layers.%u.moe.gate.e_score_correction_bias", l);
+	snprintf(dn, sizeof(dn), "layers.%u.moe.bias", l);
+	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts, 0u,
+		c->experts, 0u);
+	snprintf(sn, sizeof(sn),
+		"model.layers.%u.moe.shared_experts.gate_proj.weight", l);
+	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_gate", l);
+	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
+		h, ctx->rank * lsi, lsi, false);
+	snprintf(sn, sizeof(sn),
+		"model.layers.%u.moe.shared_experts.up_proj.weight", l);
+	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_up", l);
+	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
+		h, ctx->rank * lsi, lsi, false);
+	snprintf(sn, sizeof(sn),
+		"model.layers.%u.moe.shared_experts.down_proj.weight", l);
+	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_down", l);
+	ok = ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
+		c->src_shared_inter, ctx->rank * lsi, lsi);
+	const R1ExpertSpec e1 = { "gate_proj", "w1", "s1", false };
+	const R1ExpertSpec e3 = { "up_proj", "w3", "s3", false };
+	const R1ExpertSpec e2 = { "down_proj", "w2", "s2", true };
+	ok = ok && r1_emit_experts(ctx, l, &e1);
+	ok = ok && r1_emit_experts(ctx, l, &e3);
+	ok = ok && r1_emit_experts(ctx, l, &e2);
+	if (ok && ((c->steer_mask >> l) & 1u) != 0u) {
+		snprintf(sn, sizeof(sn),
+			"model.layers.%u.moe.reasoning_effort_steering", l);
+		snprintf(dn, sizeof(dn), "layers.%u.moe.steer", l);
+		ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
+	}
 	return ok;
 }
 
@@ -543,42 +623,7 @@ static bool r1_emit_ffn(const R1Ctx *ctx, uint32_t l)
 	char sn[SP_NAME_CAP];
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	if (c->experts > 0u && l >= c->first_moe_layer) {
-		const uint32_t lsi = c->shared_inter / ctx->tp;
-		snprintf(sn, sizeof(sn), "model.layers.%u.moe.gate.weight", l);
-		snprintf(dn, sizeof(dn), "layers.%u.moe.router", l);
-		bool ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts * h, 0u,
-			c->experts, h);
-		snprintf(sn, sizeof(sn), "model.layers.%u.moe.gate.e_score_correction_bias", l);
-		snprintf(dn, sizeof(dn), "layers.%u.moe.bias", l);
-		ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts, 0u,
-			c->experts, 0u);
-		snprintf(sn, sizeof(sn),
-			"model.layers.%u.moe.shared_experts.gate_proj.weight", l);
-		snprintf(dn, sizeof(dn), "layers.%u.moe.sh_gate", l);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
-			h, ctx->rank * lsi, lsi, false);
-		snprintf(sn, sizeof(sn),
-			"model.layers.%u.moe.shared_experts.up_proj.weight", l);
-		snprintf(dn, sizeof(dn), "layers.%u.moe.sh_up", l);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
-			h, ctx->rank * lsi, lsi, false);
-		snprintf(sn, sizeof(sn),
-			"model.layers.%u.moe.shared_experts.down_proj.weight", l);
-		snprintf(dn, sizeof(dn), "layers.%u.moe.sh_down", l);
-		ok = ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
-			c->src_shared_inter, ctx->rank * lsi, lsi);
-		const R1ExpertSpec e1 = { "gate_proj", "w1", "s1", false };
-		const R1ExpertSpec e3 = { "up_proj", "w3", "s3", false };
-		const R1ExpertSpec e2 = { "down_proj", "w2", "s2", true };
-		ok = ok && r1_emit_experts(ctx, l, &e1) &&
-			r1_emit_experts(ctx, l, &e3) && r1_emit_experts(ctx, l, &e2);
-		if (ok && ((c->steer_mask >> l) & 1u) != 0u) {
-			snprintf(sn, sizeof(sn),
-				"model.layers.%u.moe.reasoning_effort_steering", l);
-			snprintf(dn, sizeof(dn), "layers.%u.moe.steer", l);
-			ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
-		}
-		return ok;
+		return r1_emit_moe_ffn(ctx, l);
 	}
 	const uint32_t ldi = c->dense_inter / ctx->tp;
 	snprintf(sn, sizeof(sn), "model.layers.%u.mlp.gate_proj.weight", l);
@@ -630,48 +675,39 @@ static bool r1_emit_layer(const R1Ctx *ctx, uint32_t l)
 	return ok;
 }
 
-static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
-	const R1PackArgs *args, uint32_t rank)
+static bool r1_emit_rank_head(const R1Ctx *ctx)
 {
-	SpRankWriter w;
-	char cfg_json[1024];
-	const uint32_t tp = args->tp;
-	const uint32_t lv = c->vocab / tp;
+	const SpR1Cfg *c = ctx->cfg;
+	const uint32_t lv = c->vocab / ctx->tp;
 	const uint32_t h = c->hidden;
-	const uint32_t lrda = (c->rda_heads + tp - 1u) / tp;
-	const uint32_t lmla = (c->mla_heads + tp - 1u) / tp;
-	memset(&w, 0, sizeof(w));
-	w.rank = rank;
-	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.tp%u.rank%02u.pack",
-		args->out_dir, args->pack_name, tp, rank);
-	snprintf(w.payload_path, sizeof(w.payload_path),
-		"%s/%s.tp%u.rank%02u.pack.payload",
-		args->out_dir, args->pack_name, tp, rank);
-	w.payload_fp = fopen(w.payload_path, "wb");
-	bool ok = w.payload_fp != 0;
-	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
-		c->vocab, h, rank * lv, lv, false);
+	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "model.embed_tokens.weight",
+		"embed", c->vocab, h, ctx->rank * lv, lv, false);
 	if (ok && c->is_tied == 0u) {
-		ok = SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
-			c->vocab, h, rank * lv, lv, false);
+		ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "lm_head.weight", "head",
+			c->vocab, h, ctx->rank * lv, lv, false);
 	}
-	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "model.norm.weight", "head_norm",
-		h, 1u, 0u, h, true);
+	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "model.norm.weight",
+		"head_norm", h, 1u, 0u, h, true);
 	if (ok && c->ple_dim > 0u) {
 		const uint32_t pw = c->layers * c->ple_dim;
-		ok = SpR1EmitBf16Rows(&w, ckpt, "model.per_layer_inputs.table",
-			"ple.table", c->vocab, pw, rank * lv, lv, false) &&
-			SpR1EmitBf16Rows(&w, ckpt,
-				"model.per_layer_inputs.embedding_projection",
-				"ple.emb_proj", pw, h, 0u, pw, false) &&
-			SpR1EmitBf16Rows(&w, ckpt,
-				"model.per_layer_inputs.projection_norm.weight",
-				"ple.proj_norm", c->ple_dim, 1u, 0u, c->ple_dim, true);
+		ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "model.per_layer_inputs.table",
+			"ple.table", c->vocab, pw, ctx->rank * lv, lv, false);
+		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt,
+			"model.per_layer_inputs.embedding_projection",
+			"ple.emb_proj", pw, h, 0u, pw, false);
+		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt,
+			"model.per_layer_inputs.projection_norm.weight",
+			"ple.proj_norm", c->ple_dim, 1u, 0u, c->ple_dim, true);
 	}
-	const R1Ctx ctx = { &w, ckpt, c, rank, tp };
-	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
-		ok = r1_emit_layer(&ctx, l);
-	}
+	return ok;
+}
+
+static bool r1_finish_rank(SpRankWriter *w, const SpR1Cfg *c, uint32_t tp,
+	uint32_t rank, bool ok)
+{
+	char cfg_json[1024];
+	const uint32_t lrda = (c->rda_heads + tp - 1u) / tp;
+	const uint32_t lmla = (c->mla_heads + tp - 1u) / tp;
 	snprintf(cfg_json, sizeof(cfg_json),
 		"\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,"
 		"\"rda_heads\":%u,\"mla_heads\":%u,\"local_rda_heads\":%u,"
@@ -689,17 +725,62 @@ static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
 		r1_f32_bits(c->rms_eps), r1_f32_bits(c->mla_eps), r1_f32_bits(c->mhc_eps),
 		r1_f32_bits(c->route_scale), r1_f32_bits(c->effort_alpha));
 	if (ok) {
-		ok = SpWriterFinalizeJson(&w, cfg_json,
+		ok = SpWriterFinalizeJson(w, cfg_json,
 			c->experts > 0u ? "bf16_mxfp8" : "bf16");
 		if (ok) {
-			printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
+			printf("WROTE %s tensors=%zu\n", w->final_path, w->entry_count);
 		}
 	}
 	if (!ok) {
-		SpWriterCleanupPayload(&w);
+		SpWriterCleanupPayload(w);
 	}
-	r1_free(w.entries);
+	r1_free(w->entries);
 	return ok;
+}
+
+static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
+	const R1PackArgs *args, uint32_t rank)
+{
+	SpRankWriter w;
+	const uint32_t tp = args->tp;
+	memset(&w, 0, sizeof(w));
+	w.rank = rank;
+	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.tp%u.rank%02u.pack",
+		args->out_dir, args->pack_name, tp, rank);
+	snprintf(w.payload_path, sizeof(w.payload_path),
+		"%s/%s.tp%u.rank%02u.pack.payload",
+		args->out_dir, args->pack_name, tp, rank);
+	w.payload_fp = fopen(w.payload_path, "wb");
+	const R1Ctx ctx = { &w, ckpt, c, rank, tp };
+	bool ok = w.payload_fp != 0 && r1_emit_rank_head(&ctx);
+	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
+		ok = r1_emit_layer(&ctx, l);
+	}
+	return r1_finish_rank(&w, c, tp, rank, ok);
+}
+
+static bool r1_apply_cli_flag(const char *flag, const char *val, R1PackArgs *a)
+{
+	if (strcmp(flag, "--source") == 0) {
+		a->source_dir = val;
+		return true;
+	}
+	if (strcmp(flag, "--out") == 0) {
+		a->out_dir = val;
+		return true;
+	}
+	if (strcmp(flag, "--name") == 0) {
+		a->pack_name = val;
+		return true;
+	}
+	if (strcmp(flag, "--tp") == 0) {
+		return SpParseArgU32(val, &a->tp);
+	}
+	if (strcmp(flag, "--rank") == 0) {
+		return SpParseRankArg(val, &a->only_rank);
+	}
+	fprintf(stderr, "sparkpipe_pack pack-raon1: unexpected argument %s\n", flag);
+	return false;
 }
 
 static bool r1_parse_cli(int32_t argc, char **argv, R1PackArgs *a)
@@ -709,32 +790,19 @@ static bool r1_parse_cli(int32_t argc, char **argv, R1PackArgs *a)
 	a->pack_name = 0;
 	a->tp = 16u;
 	a->only_rank = -1;
-	bool aok = true;
-	for (int32_t i = 0; i < argc; ++i) {
+	for (int32_t i = 0; i < argc; i += 2) {
 		if (i + 1 >= argc) {
 			fprintf(stderr, "sparkpipe_pack pack-raon1: unexpected argument %s\n",
 				argv[i]);
 			return false;
 		}
-		if (strcmp(argv[i], "--source") == 0) {
-			a->source_dir = argv[++i];
-		} else if (strcmp(argv[i], "--out") == 0) {
-			a->out_dir = argv[++i];
-		} else if (strcmp(argv[i], "--name") == 0) {
-			a->pack_name = argv[++i];
-		} else if (strcmp(argv[i], "--tp") == 0) {
-			aok = aok && SpParseArgU32(argv[++i], &a->tp);
-		} else if (strcmp(argv[i], "--rank") == 0) {
-			aok = aok && SpParseRankArg(argv[++i], &a->only_rank);
-		} else {
-			fprintf(stderr, "sparkpipe_pack pack-raon1: unexpected argument %s\n",
-				argv[i]);
+		if (!r1_apply_cli_flag(argv[i], argv[i + 1], a)) {
 			return false;
 		}
 	}
-	const bool tp_ok = a->tp == 1u || a->tp == 2u || a->tp == 4u ||
-		a->tp == 8u || a->tp == 16u;
-	if (!aok || a->source_dir == 0 || a->out_dir == 0 || !tp_ok ||
+	const bool tp_ok = a->tp >= 1u && a->tp <= 16u &&
+		(a->tp & (a->tp - 1u)) == 0u;
+	if (a->source_dir == 0 || a->out_dir == 0 || !tp_ok ||
 		a->only_rank >= (int32_t)a->tp) {
 		fprintf(stderr, "usage: sparkpipe_pack pack-raon1 --source <dir> "
 			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");
