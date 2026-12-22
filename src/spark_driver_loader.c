@@ -2,6 +2,8 @@
 #include "sparkpipe/spark_error_site.h"
 
 #include <dlfcn.h>
+#include <inttypes.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "spark_filesystem.h"
@@ -29,138 +31,194 @@
      SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_SHELL_TRANSPORT | \
      SPARK_MODEL_DRIVER_PROGRAM_FLAG_BULK_PREFILL)
 
+typedef struct {
+    char *buf;
+    uint32_t cap;
+} DlErr;
+
 void SparkLoadedModelDriverReset(SparkLoadedModelDriver *driver)
 {
-    if (driver == 0) return;
+    if (driver == 0) {
+        return;
+    }
     driver->dynamic_library = 0;
     driver->interface = 0;
 }
 
-static int SparkLoadedModelDriverTextIsValid(const char *text)
+static bool dl_text_valid(const char *text)
 {
     return text != 0 && text[0] != '\0';
 }
 
-static SparkStatus SparkValidateLoadedModelDriverProgram(const SparkModelDriverProgramDescriptor *program,
-    uint32_t program_index, char *error_buffer, uint32_t error_buffer_bytes)
+static bool dl_prog_header_ok(const SparkModelDriverProgramDescriptor *p)
+{
+    if (p->program_id == 0u || !dl_text_valid(p->name) || p->submit == 0) {
+        return false;
+    }
+    if (p->max_inflight == 0u || p->reserved != 0u || p->profile == 0) {
+        return false;
+    }
+    return (p->flags & ~SPARK_MODEL_DRIVER_KNOWN_PROGRAM_FLAGS) == 0u;
+}
+
+static bool dl_prog_profile_ok(const SparkModelDriverProgramDescriptor *p)
+{
+    const SparkModelDriverProgramProfile *prof = p->profile;
+    uint32_t expected_flags =
+        p->flags & ~SPARK_MODEL_DRIVER_PROGRAM_FLAG_EXTERNAL_COMPLETION;
+
+    if (prof->descriptor_bytes < sizeof(*prof) || prof->reserved != 0u) {
+        return false;
+    }
+    if (prof->max_inflight != p->max_inflight || prof->profile_flags != expected_flags) {
+        return false;
+    }
+    return (prof->profile_flags & ~SPARK_MODEL_DRIVER_KNOWN_PROGRAM_FLAGS) == 0u;
+}
+
+static SparkStatus dl_validate_prog(const SparkModelDriverProgramDescriptor *program,
+    uint32_t index, const DlErr *err)
 {
     const SparkModelDriverProgramProfile *profile;
-    uint32_t profile_program_flags;
 
-    if (program->program_id == 0u || !SparkLoadedModelDriverTextIsValid(program->name) ||
-        program->submit == 0 || program->max_inflight == 0u || program->reserved != 0u || program->profile == 0 ||
-        (program->flags & ~SPARK_MODEL_DRIVER_KNOWN_PROGRAM_FLAGS) != 0u) {
-        SparkSetError(error_buffer, error_buffer_bytes, "driver program descriptor %u is invalid", program_index);
+    if (!dl_prog_header_ok(program)) {
+        SparkSetError(err->buf, err->cap, "driver program descriptor %" PRIu32 " is invalid", index);
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
-
+    if (!dl_prog_profile_ok(program)) {
+        SparkSetError(err->buf, err->cap,
+            "driver program profile %" PRIu32 " is inconsistent with its descriptor", index);
+        SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+    }
     profile = program->profile;
-    profile_program_flags = program->flags & ~SPARK_MODEL_DRIVER_PROGRAM_FLAG_EXTERNAL_COMPLETION;
-    if (profile->descriptor_bytes < sizeof(*profile) || profile->reserved != 0u ||
-        profile->max_inflight != program->max_inflight || profile->profile_flags != profile_program_flags ||
-        (profile->profile_flags & ~SPARK_MODEL_DRIVER_KNOWN_PROGRAM_FLAGS) != 0u) {
-        SparkSetError(error_buffer, error_buffer_bytes, "driver program profile %u is inconsistent with its descriptor",
-            program_index);
-        SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    }
     if ((program->flags & SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_HOST_STAGING) != 0u &&
         profile->host_staging_bytes_per_submit_ceiling != 0u) {
-        SparkSetError(error_buffer,
-            error_buffer_bytes, "driver program '%s' claims no host staging but reports a nonzero staging ceiling",
+        SparkSetError(err->buf, err->cap,
+            "driver program '%s' claims no host staging but reports a nonzero staging ceiling",
             program->name);
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
     if ((program->flags & SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_DEVICE_MEMCPY) != 0u &&
         profile->device_memcpy_bytes_per_submit_ceiling != 0u) {
-        SparkSetError(error_buffer,
-            error_buffer_bytes, "driver program '%s' claims no device memcpy but reports a nonzero memcpy ceiling",
+        SparkSetError(err->buf, err->cap,
+            "driver program '%s' claims no device memcpy but reports a nonzero memcpy ceiling",
             program->name);
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
-    if ((program->flags & SPARK_MODEL_DRIVER_PROGRAM_FLAG_VALIDATED_LATENCY) != 0u && profile->validated_latency_ns == 0u) {
-        SparkSetError(error_buffer,
-            error_buffer_bytes, "driver program '%s' claims validated latency without a validated latency value",
+    if ((program->flags & SPARK_MODEL_DRIVER_PROGRAM_FLAG_VALIDATED_LATENCY) != 0u &&
+        profile->validated_latency_ns == 0u) {
+        SparkSetError(err->buf, err->cap,
+            "driver program '%s' claims validated latency without a validated latency value",
             program->name);
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
     if ((program->flags & SPARK_MODEL_DRIVER_PROGRAM_FLAG_PRIVATE_QUEUE_PRESSURE) != 0u &&
         profile->private_queue_count == 0u) {
-        SparkSetError(error_buffer,
-            error_buffer_bytes, "driver program '%s' claims private queue pressure without private queues", program->name);
+        SparkSetError(err->buf, err->cap,
+            "driver program '%s' claims private queue pressure without private queues",
+            program->name);
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkValidateLoadedModelDriverInterface(const SparkModelDriverInterface *interface,
-    const char *expected_target, char *error_buffer, uint32_t error_buffer_bytes)
+static bool dl_iface_ok(const SparkModelDriverInterface *iface)
 {
-    const SparkModelDriverDescriptor *descriptor;
-    uint32_t program_index;
+    if (iface == 0 || iface->abi_version != SPARK_MODEL_DRIVER_ABI_VERSION) {
+        return false;
+    }
+    if (iface->interface_bytes < sizeof(*iface) || iface->descriptor == 0) {
+        return false;
+    }
+    if (iface->create == 0 || iface->destroy == 0) {
+        return false;
+    }
+    return iface->admit != 0 && iface->snapshot != 0;
+}
 
-    if (interface == 0 || interface->abi_version != SPARK_MODEL_DRIVER_ABI_VERSION ||
-        interface->interface_bytes < sizeof(*interface) || interface->descriptor == 0 ||
-        interface->create == 0 || interface->destroy == 0 || interface->admit == 0 || interface->snapshot == 0) {
-        SparkSetError(error_buffer, error_buffer_bytes, "model driver interface ABI is invalid");
+static bool dl_desc_ok(const SparkModelDriverDescriptor *desc)
+{
+    if (desc->abi_version != SPARK_MODEL_DRIVER_ABI_VERSION ||
+        desc->descriptor_bytes < sizeof(*desc)) {
+        return false;
+    }
+    if (!dl_text_valid(desc->model_id) || !dl_text_valid(desc->model_revision) ||
+        !dl_text_valid(desc->stage_name) || !dl_text_valid(desc->target)) {
+        return false;
+    }
+    if (!SparkSha256HexIsValid(desc->model_description_sha256) ||
+        !SparkSha256HexIsValid(desc->compiled_program_sha256)) {
+        return false;
+    }
+    return desc->program_count != 0u && desc->module_instance_count != 0u && desc->programs != 0;
+}
+
+static bool dl_has_dup_prog(const SparkModelDriverDescriptor *desc, uint32_t idx)
+{
+    const SparkModelDriverProgramDescriptor *cur = &desc->programs[idx];
+    uint32_t prev;
+
+    for (prev = 0u; prev < idx; ++prev) {
+        const SparkModelDriverProgramDescriptor *other = &desc->programs[prev];
+        if (other->program_id == cur->program_id || strcmp(other->name, cur->name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static SparkStatus dl_validate_iface(const SparkModelDriverInterface *iface,
+    const char *expected_target, const DlErr *err)
+{
+    const SparkModelDriverDescriptor *desc;
+    uint32_t i;
+
+    if (!dl_iface_ok(iface)) {
+        SparkSetError(err->buf, err->cap, "model driver interface ABI is invalid");
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
-
-    descriptor = interface->descriptor;
-    if (descriptor->abi_version != SPARK_MODEL_DRIVER_ABI_VERSION || descriptor->descriptor_bytes < sizeof(*descriptor) ||
-        !SparkLoadedModelDriverTextIsValid(descriptor->model_id) ||
-        !SparkLoadedModelDriverTextIsValid(descriptor->model_revision) ||
-        !SparkLoadedModelDriverTextIsValid(descriptor->stage_name) ||
-        !SparkLoadedModelDriverTextIsValid(descriptor->target) ||
-        !SparkSha256HexIsValid(descriptor->model_description_sha256) ||
-        !SparkSha256HexIsValid(descriptor->compiled_program_sha256) || descriptor->program_count == 0u ||
-        descriptor->module_instance_count == 0u || descriptor->programs == 0) {
-        SparkSetError(error_buffer, error_buffer_bytes, "model driver descriptor ABI is invalid");
+    desc = iface->descriptor;
+    if (!dl_desc_ok(desc)) {
+        SparkSetError(err->buf, err->cap, "model driver descriptor ABI is invalid");
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
     }
-    if (expected_target != 0 && expected_target[0] != '\0' && strcmp(descriptor->target, expected_target) != 0) {
-        SparkSetError(error_buffer, error_buffer_bytes, "driver target '%s' does not match node target '%s'",
-            descriptor->target, expected_target);
+    if (expected_target != 0 && expected_target[0] != '\0' &&
+        strcmp(desc->target, expected_target) != 0) {
+        SparkSetError(err->buf, err->cap, "driver target '%s' does not match node target '%s'",
+            desc->target, expected_target);
         SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
     }
-
-    for (program_index = 0u; program_index < descriptor->program_count; ++program_index) {
-        const SparkModelDriverProgramDescriptor *program;
-        uint32_t previous_program_index;
-        SparkStatus status;
-
-        program = &descriptor->programs[program_index];
-        status = SparkValidateLoadedModelDriverProgram(program, program_index, error_buffer, error_buffer_bytes);
-        if (status != SPARK_STATUS_OK) return status;
-        for (previous_program_index = 0u;
-             previous_program_index < program_index;
-             ++previous_program_index) {
-            const SparkModelDriverProgramDescriptor *previous_program;
-
-            previous_program = &descriptor->programs[previous_program_index];
-            if (previous_program->program_id == program->program_id || strcmp(previous_program->name, program->name) == 0) {
-                SparkSetError(error_buffer, error_buffer_bytes, "driver contains duplicate program descriptors");
-                SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-            }
+    for (i = 0u; i < desc->program_count; ++i) {
+        SparkStatus status = dl_validate_prog(&desc->programs[i], i, err);
+        if (status != SPARK_STATUS_OK) {
+            return status;
+        }
+        if (dl_has_dup_prog(desc, i)) {
+            SparkSetError(err->buf, err->cap, "driver contains duplicate program descriptors");
+            SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
         }
     }
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_target, SparkLoadedModelDriver *driver,
-    char *error_buffer, uint32_t error_buffer_bytes)
+SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_target,
+    SparkLoadedModelDriver *driver, char *error_buffer, uint32_t error_buffer_bytes)
 {
     void *dynamic_library;
     SparkModelDriverGetInterfaceFunction get_interface;
     const SparkModelDriverInterface *interface;
     const char *dynamic_error;
+    DlErr err = {error_buffer, error_buffer_bytes};
     SparkStatus status;
 
-    if (driver_path == 0 || driver_path[0] == '\0' || driver == 0)
+    if (driver_path == 0 || driver_path[0] == '\0' || driver == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (error_buffer != 0 && error_buffer_bytes != 0u)
+    }
+    if (error_buffer != 0 && error_buffer_bytes != 0u) {
         error_buffer[0] = '\0';
+    }
     if (driver->dynamic_library != 0 || driver->interface != 0) {
-        SparkSetError(error_buffer, error_buffer_bytes, "model driver destination must be reset before loading");
+        SparkSetError(err.buf, err.cap, "model driver destination must be reset before loading");
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
 
@@ -168,8 +226,8 @@ SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_t
     dynamic_library = dlopen(driver_path, RTLD_NOW | RTLD_LOCAL);
     if (dynamic_library == 0) {
         dynamic_error = dlerror();
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot load model driver '%s': %s",
-            driver_path, dynamic_error != 0 ? dynamic_error : "unknown loader error");
+        SparkSetError(err.buf, err.cap, "cannot load model driver '%s': %s", driver_path,
+            dynamic_error != 0 ? dynamic_error : "unknown loader error");
         SPARK_FAIL(SPARK_STATUS_DRIVER_LOAD_ERROR);
     }
 
@@ -177,14 +235,14 @@ SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_t
     *(void **)(&get_interface) = dlsym(dynamic_library, SPARK_MODEL_DRIVER_INTERFACE_SYMBOL);
     dynamic_error = dlerror();
     if (dynamic_error != 0 || get_interface == 0) {
-        SparkSetError(error_buffer, error_buffer_bytes, "driver '%s' does not export %s",
-            driver_path, SPARK_MODEL_DRIVER_INTERFACE_SYMBOL);
+        SparkSetError(err.buf, err.cap, "driver '%s' does not export %s", driver_path,
+            SPARK_MODEL_DRIVER_INTERFACE_SYMBOL);
         dlclose(dynamic_library);
         SPARK_FAIL(SPARK_STATUS_DRIVER_LOAD_ERROR);
     }
 
     interface = get_interface();
-    status = SparkValidateLoadedModelDriverInterface(interface, expected_target, error_buffer, error_buffer_bytes);
+    status = dl_validate_iface(interface, expected_target, &err);
     if (status != SPARK_STATUS_OK) {
         dlclose(dynamic_library);
         return status;
@@ -197,26 +255,29 @@ SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_t
 
 void SparkUnloadModelDriver(SparkLoadedModelDriver *driver)
 {
-    if (driver == 0) return;
-    if (driver->dynamic_library != 0)
+    if (driver == 0) {
+        return;
+    }
+    if (driver->dynamic_library != 0) {
         dlclose(driver->dynamic_library);
+    }
     SparkLoadedModelDriverReset(driver);
 }
 
-const SparkModelDriverProgramDescriptor *SparkFindLoadedModelDriverProgram(const SparkLoadedModelDriver *driver,
-    const char *program_name)
+const SparkModelDriverProgramDescriptor *SparkFindLoadedModelDriverProgram(
+    const SparkLoadedModelDriver *driver, const char *program_name)
 {
-    uint32_t program_index;
+    uint32_t i;
 
-    if (driver == 0 || driver->interface == 0 || driver->interface->descriptor == 0 || program_name == 0)
+    if (driver == 0 || driver->interface == 0 || driver->interface->descriptor == 0 ||
+        program_name == 0) {
         return 0;
-    for (program_index = 0u;
-         program_index < driver->interface->descriptor->program_count;
-         ++program_index) {
-        const SparkModelDriverProgramDescriptor *program;
-
-        program = &driver->interface->descriptor->programs[program_index];
-        if (strcmp(program->name, program_name) == 0) return program;
+    }
+    for (i = 0u; i < driver->interface->descriptor->program_count; ++i) {
+        const SparkModelDriverProgramDescriptor *program = &driver->interface->descriptor->programs[i];
+        if (strcmp(program->name, program_name) == 0) {
+            return program;
+        }
     }
     return 0;
 }
