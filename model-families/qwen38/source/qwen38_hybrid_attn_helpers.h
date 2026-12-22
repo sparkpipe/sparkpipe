@@ -266,6 +266,17 @@ static inline SparkStatus QwenPrefillPrep(const QwenAttnCtx *a, uint16_t *kv_cur
 	const uint32_t grid = (a->rank_heads + 2u * c->kv_heads + a->warps - 1u) / a->warps;
 	const uint32_t flags = (c->rank_heads ? 1u : 0u) | (kv_only ? 2u : 0u) | (c->rope_rounded_terms ? 4u : 0u);
 	CudaStageRowState(a->base, a->layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
+	if ( a->deg == 1u && !kv_only )
+	{
+		if ( QwenSkl2_qwen_prep_loc_tp1(grid, a->rows, 1u, 0u, 1u, a->stream, st->attn_local, st->attn_gathered,
+			a->layer->q_norm, a->layer->k_norm, a->step->positions, a->step->sequence_of_row, a->view,
+			st->attn_query, st->merged_gate, kv_cur, a->rows, st->attn_rows, a->base->tp_rank, st->attn_width,
+			a->q_first, a->rank_heads, a->kv_first, a->local_kvh, c->heads, c->kv_heads, 1u, flags) != SPARK_GPU_SUCCESS )
+		{
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		}
+		return SPARK_STATUS_OK;
+	}
 	if ( QwenSkl2_qwen_attn_prep_local_gen(grid, a->rows, 1u, 0u, 1u, a->stream, st->attn_local, st->attn_gathered,
 		a->layer->q_norm, a->layer->k_norm, a->step->positions, a->step->sequence_of_row, a->view,
 		st->attn_query, st->merged_gate, kv_cur, a->rows, st->attn_rows, a->base->tp_rank, st->attn_width,
@@ -288,6 +299,18 @@ static inline SparkStatus QwenPrefillLaunch(QwenAttnCtx *a, uint16_t *kv_cur, ui
 	const uint32_t flags = masked | (gl ? 2u : 0u) | (a->direct_paged ? 4u : 0u);
 	const uint16_t *gate = gl ? st->attn_local : st->merged_gate;
 	const uint32_t gstride = gl ? st->attn_rows : st->attn_width;
+	if ( c->kv_heads == 4u && flags == 6u )
+	{
+		if ( QwenSkl2_qwen_local_prefill_attn_4_256_direct(gx, gy, a->plan.count, 41088u, 1u, a->stream,
+			st->attn_query, kv_prior, kv_cur, a->view, a->step->sequence_of_row, gate, gstride,
+			a->step->positions, &a->plan, a->rows, a->rank_heads, a->q_first, a->group, a->kv_first,
+			a->elem_first, st->attn_width, 1.0f / sqrtf((float)c->head_dim),
+			0, 0u, c->index_ratio, a->idx_blocks, st->merged) != SPARK_GPU_SUCCESS )
+		{
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		}
+		return SPARK_STATUS_OK;
+	}
 	if ( QwenSkl2_qwen_local_prefill_attn_gen_256(gx, gy, a->plan.count, 41088u, 1u, a->stream,
 		st->attn_query, kv_prior, kv_cur, a->view, a->step->sequence_of_row, gate, gstride,
 		a->step->positions, &a->plan, a->rows, a->rank_heads, a->q_first, a->group, a->kv_first,
@@ -376,6 +399,17 @@ static inline SparkStatus QwenDecodePrep(const QwenAttnCtx *a, bool qkv_ng)
 	const uint32_t flags = (c->rank_heads ? 1u : 0u) | (qkv_ng ? 2u : 0u) | (c->rope_rounded_terms ? 4u : 0u);
 	const uint32_t *slot_ptr = a->step->tree ? a->step->slots : a->step->positions;
 	CudaStageRowState(a->base, a->layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
+	if ( a->deg == 1u && !qkv_ng )
+	{
+		if ( QwenSkl2_qwen_prep_tp1_gen(grid, a->rows, 1u, 0u, 1u, a->stream, st->attn_gathered,
+			a->layer->q_norm, a->layer->k_norm, a->step->positions, slot_ptr, a->step->sequence_of_row,
+			a->view, st->attn_query, st->merged_gate, a->rows, st->attn_rows, a->base->tp_rank,
+			st->attn_width, c->heads, c->kv_heads, 1u, flags) != SPARK_GPU_SUCCESS )
+		{
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		}
+		return SPARK_STATUS_OK;
+	}
 	if ( QwenSkl2_qwen_hybrid_attn_prep_gen(grid, a->rows, 1u, 0u, 1u, a->stream, st->attn_gathered,
 		a->layer->q_norm, a->layer->k_norm, a->step->positions, slot_ptr, a->step->sequence_of_row,
 		a->view, st->attn_query, st->merged_gate, a->rows, st->attn_rows, a->base->tp_rank,

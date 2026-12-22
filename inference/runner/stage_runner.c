@@ -27,7 +27,7 @@
 #include "inference/kernels/weight_prefetch.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
-
+#include "inference/runner/stage_runner_sms.h"
 #define STAGE_RUNNER_SAMPLE_THREADS 1024u
 #define STAGE_RUNNER_DISTRIBUTION_HEAD_ROWS 4u
 #define STAGE_RUNNER_DISTRIBUTION_HEAD_TILE 128u
@@ -904,14 +904,14 @@ SparkStatus SparkStageRunnerInitialize(SparkStageRunner *runner, const SparkStag
 	runner->flags = (configuration->flags & ~SPARK_STAGE_RUNNER_FLAG_OWN_PACK) | SparkStageRunnerImplementationFlags();
 	runner->stage_index = configuration->stage_index; runner->stage_count = configuration->stage_count;
 	runner->tp_degree = configuration->tp_degree; runner->tp_rank = configuration->tp_rank;
-	runner->owns_embedding = configuration->stage_index == 0u ? 1u : 0u;
-	runner->owns_final_head = configuration->stage_index + 1u == configuration->stage_count ? 1u : 0u;
+	runner->owns_embedding = (uint32_t)(configuration->stage_index == 0u);
+	runner->owns_final_head = (uint32_t)(configuration->stage_index + 1u == configuration->stage_count);
 	runner->private_state = state; runner->stats.abi_version = SPARK_STAGE_RUNNER_ABI_VERSION;
 	runner->stats.descriptor_bytes = (uint32_t)sizeof(SparkStageRunnerStats);
 	state->model_interface = model; state->tp_rank = configuration->tp_rank; state->tp_degree = configuration->tp_degree;
 	state->stream = (SparkGpuStream)configuration->execution_stream; state->max_rows = configuration->max_input_row_count;
-	state->head_capacity = configuration->head_row_capacity != 0u && configuration->head_row_capacity < state->max_rows ? configuration->head_row_capacity : state->max_rows;
-	state->max_context = configuration->resident_sequence_capacity; state->multiprocessors = configuration->multiprocessors;
+	state->head_capacity = StageRunnerHeadCap(configuration->head_row_capacity, state->max_rows);
+	state->max_context = configuration->resident_sequence_capacity; state->multiprocessors = StageRunnerSms(configuration->multiprocessors);
 	state->sequence_capacity = configuration->max_active_sequence_count;
 	state->services.context = state; state->services.round = StageRunnerRoundService; state->services.published = StageRunnerPublishedService;
 	state->services.fail = StageRunnerFailService; state->services.expert_weights = StageRunnerExpertWeightsService;

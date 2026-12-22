@@ -39,17 +39,16 @@ macro sq_wave_store_vec(HAS_RES, sv, partial_ptr, hidden_ptr, has_res, has_out, 
     unroll (k = 0..4) { reg f32 v0 = bf16_lo(sv[k]); reg f32 v1 = bf16_hi(sv[k]); sts32(sq_wave, tid8 + k * 2, v0 * v0); sts32(sq_wave, tid8 + k * 2 + 1, v1 * v1); }
 }
 macro scale_store_5120(sv, weight_f32, normed_bf16, w_idx, o_idx, scale) { bf16x8_scale_weight(1, 0, 0, sv, weight_f32, w_idx, scale); stg128(ptr_add(normed_bf16, o_idx, 16), sv); }
-@concept(norm_rope) @pdl template kernel[BLOCK, 64] rmsnorm_5120_pdl<HAS_RES>(global u32* hidden_bf16, global u32* partial_bf16, global u32* weight_f32, global u32* normed_bf16, f32 epsilon) {
-    shared f32 sq_wave[2048]; shared f32 reduction[8]; acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg u32 base_v = row * 640; reg u32 tid8 = tid << 3; reg f32 total = 0.0f; reg u32x4 sv[2];
-    unroll (w = 0..2) { sv[w] = ldg128_stream(ptr_add(hidden_bf16, base_v + (w << 8) + tid, 16)); sq_wave_store_vec(HAS_RES, sv[w], partial_bf16, hidden_bf16, 1, 1, base_v + (w << 8) + tid, tid8, sq_wave); barrier(); unroll (s = 0..8) { total = total + lds32(sq_wave, s * BLOCK + tid); } barrier(); }
-    reg u32x4 s2 = pack_u32x4(0, 0, 0, 0); if (tid < 128) { s2 = ldg128_stream(ptr_add(hidden_bf16, base_v + 512 + tid, 16)); sq_wave_store_vec(HAS_RES, s2, partial_bf16, hidden_bf16, 1, 1, base_v + 512 + tid, tid8, sq_wave); }
-    barrier(); unroll (s = 0..4) { total = total + lds32(sq_wave, s * BLOCK + tid); }
-    reg f32 b = 0.0f; reg f32 scale = 0.0f; block_reduce_sum_exact(total, reduction, wid, lane, b); rsqrt_exact_div(b, 5120.0f, epsilon, scale);
-    unroll (w = 0..2) { scale_store_5120(sv[w], weight_f32, normed_bf16, (w << 8) + tid, base_v + (w << 8) + tid, scale); }
-    if (tid < 128) { scale_store_5120(s2, weight_f32, normed_bf16, 512 + tid, base_v + 512 + tid, scale); } preexit();
+@concept(norm_rope) @pdl template kernel[BLOCK, 64] rmsnorm_fixed_pdl<WT, HAS_RES>(global u32* hidden_bf16, global u32* partial_bf16, global u32* weight_f32, global u32* normed_bf16, f32 epsilon) {
+    shared f32 sq_wave[2048]; shared f32 reduction[8]; acqbulk(); reg u32 tid = tid_x(); reg u32 bv = ctaid_x() * (WT * 320) + tid; reg f32 total = 0.0f; reg u32x4 sv[WT];
+    unroll (w = 0..WT) { reg u32 vo = bv + (w << 8); sv[w] = ldg128_stream(ptr_add(hidden_bf16, vo, 16)); sq_wave_store_vec(HAS_RES, sv[w], partial_bf16, hidden_bf16, 1, 1, vo, tid << 3, sq_wave); barrier(); unroll (s = 0..8) { total = total + lds32(sq_wave, s * BLOCK + tid); } barrier(); }
+    reg u32 bt = bv + (WT << 8); reg u32x4 s2 = pack_u32x4(0, 0, 0, 0); if (tid < (WT << 6)) { s2 = ldg128_stream(ptr_add(hidden_bf16, bt, 16)); sq_wave_store_vec(HAS_RES, s2, partial_bf16, hidden_bf16, 1, 1, bt, tid << 3, sq_wave); }
+    barrier(); unroll (s = 0..(WT << 1)) { total = total + lds32(sq_wave, s * BLOCK + tid); }
+    reg f32 b = 0.0f; block_reduce_sum_exact(total, reduction, warp_id(), lane_id(), b); rsqrt_exact_div(b, u32_to_f32(WT * 2560), epsilon, b);
+    unroll (w = 0..WT) { scale_store_5120(sv[w], weight_f32, normed_bf16, (w << 8) + tid, bv + (w << 8), b); }
+    if (tid < (WT << 6)) { scale_store_5120(s2, weight_f32, normed_bf16, (WT << 8) + tid, bt, b); } preexit();
 }
-instantiate rmsnorm_5120_pdl<0> as rmsnorm_pdl_exact_5120_bf16x8; instantiate rmsnorm_5120_pdl<1> as fused_residual_rmsnorm_pdl_exact_5120_bf16x8;
+instantiate rmsnorm_fixed_pdl<2, 0> as rmsnorm_pdl_exact_5120_bf16x8; instantiate rmsnorm_fixed_pdl<2, 1> as fused_residual_rmsnorm_pdl_exact_5120_bf16x8;
 macro rms_bf16_apply_scalar(W_F32, ROUND_MID, CENTERED, val, weight_ptr, col, scale, out_u16) {
     reg f32 x = val * scale; if constexpr (ROUND_MID == 1) { x = bf16_lo(f32_to_bf16(x)); }
     reg f32 w = (W_F32 == 1) ? u32_as_f32(ldg32_persist(ptr_add(weight_ptr, col, 4))) : bf16_lo(ldg16_persist(ptr_add(weight_ptr, col, 2)));

@@ -837,10 +837,10 @@ $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(SKL2_COMPILER_DEPS) | b
 $(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.allreduce@latest --prefix AllReduceSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_HEAD_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2 | build
+$(SKL2_HEAD_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/head_screen.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.head@latest --prefix HeadSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
+$(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/skinny_swiglu.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.linear@latest --prefix LinearSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 $(SKL2_ROUTE_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2 | build
@@ -861,10 +861,10 @@ $(SKL2_BUNDLE_DIR):
 $(SKL2_BUNDLE_DIR)/AllReduceSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.allreduce@latest --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_BUNDLE_DIR)/HeadSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+$(SKL2_BUNDLE_DIR)/HeadSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/head_screen.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.head@latest --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_BUNDLE_DIR)/LinearSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+$(SKL2_BUNDLE_DIR)/LinearSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/skinny_swiglu.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.linear@latest --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 $(SKL2_BUNDLE_DIR)/RouteSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2 | $(SKL2_BUNDLE_DIR)
@@ -879,7 +879,7 @@ $(SKL2_BUNDLE_DIR)/AttnSharedSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/con
 $(SKL2_BUNDLE_DIR)/K3Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model kimi_k31_pro --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_BUNDLE_DIR)/QwenSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+$(SKL2_BUNDLE_DIR)/QwenSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/attn_tp1.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/norm_fast.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model qwen38_27b --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 $(SKL2_BUNDLE_DIR)/D41Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/mxfp_gemm.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/route_quant.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
@@ -1648,7 +1648,7 @@ $(K31_PRO_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k
 	$(call adapter_module,-DSPARK_K3_SERVING_INDEXER=1 -DK31_PRO_CONTRACT_SHA256=\"$(K31_PRO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c $(STAGE_RUNNER_OBJECT) modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK) -libverbs)
 
 SKL2_QWEN38_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_qwen38_embedded.h
-$(SKL2_QWEN38_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
+$(SKL2_QWEN38_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/attn_tp1.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/norm_fast.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model qwen38_27b --prefix QwenSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_DSV41_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_dsv41_embedded.h

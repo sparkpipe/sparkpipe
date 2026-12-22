@@ -34,7 +34,7 @@
 #include "sparkpipe/spark_gemma4_family.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_gemma4_embedded.h"
-
+#include "gemma4_pref_helpers.h"
 #define GM_THREADS 256u
 #define GM_PREFILL_MAX_SEQS 64u
 #define GM_MAX_LAYERS 96u
@@ -327,10 +327,8 @@ static inline SparkStatus GemmaLaunchLocalPrefill(const GemmaState *state, const
 	}
 	const bool split_k = max_chunks > 1u && (uint64_t)max_chunks * GemmaBaseC(state)->max_rows * rank_heads * (hd + 2u) * sizeof(float) <= buf_cap_bytes;
 	const uint32_t gate_mode = !fuse_gate ? 0u : (c->output_gate != 0u ? 1u : (c->head_gate != 0u ? 2u : 0u));
-	const uint32_t big_qw = GemmaLocalPrefillQWarps(hd, 0u), half_qw = big_qw > 1u ? (big_qw / 2u) : 1u, z_mult = plan->count * (split_k ? max_chunks : 1u);
-	uint32_t q_warps = big_qw;
-	if ( hd == 256u && max_seq_rows >= 64u && rank_heads * ((max_seq_rows + 63u) / 64u) * z_mult >= step->multiprocessors ) q_warps = 4u;
-	else if ( half_qw < big_qw && rank_heads * ((max_seq_rows + big_qw * 16u - 1u) / (big_qw * 16u)) * z_mult < step->multiprocessors ) q_warps = half_qw;
+	const uint32_t big_qw = GemmaLocalPrefillQWarps(hd, 0u), z_mult = plan->count * (split_k ? max_chunks : 1u);
+	const uint32_t q_warps = GemmaPrefQWarps(hd, max_seq_rows, rank_heads * z_mult, big_qw, step->multiprocessors);
 	const uint32_t v_warps = hd <= 128u ? 1u : (hd / 128u), kv_tile = GemmaLocalPrefillKvTile(hd);
 	const uint32_t sh = 2u * kv_tile * hd * 2u + (v_warps > 1u ? q_warps * v_warps * (kv_tile / 2u) * 32u * 4u : 0u);
 	const uint32_t q_blocks = (max_seq_rows + q_warps * 16u - 1u) / (q_warps * 16u);

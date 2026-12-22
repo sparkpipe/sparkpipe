@@ -1,0 +1,31 @@
+@pdl @concept(linear) kernel[BLOCK256, 64] std_linear_swiglu_bf16(
+    global u8* weight, global u16* act, global u16* out_bf16,
+    u32 in_dim, u32 ffn_rows
+) {
+    acqbulk();
+    reg u32 lane = lane_id();
+    reg u32 col = (ctaid_x() << 3) + warp_id();
+    if (col < ffn_rows) {
+        reg f32 ag = 0.0f;
+        reg f32 au = 0.0f;
+        reg u32 chunks = in_dim >> 3;
+        reg u64 wg = ptr_add(weight, col, chunks << 4);
+        reg u64 wu = ptr_add(weight, ffn_rows + col, chunks << 4);
+        pipeline(3) for (reg u32 c = lane; c < chunks; c += 32) {
+            reg u32x4 av = ldg128_persist(ptr_add(act, c, 16));
+            reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
+            reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
+            bf16_dot8_acc(ag, v0, av);
+            bf16_dot8_acc(au, v1, av);
+        }
+        ag = warp_sum(ag);
+        au = warp_sum(au);
+        if (lane == 0) {
+            reg f32 sv = 0.0f;
+            silu_exact_f32(bf16_lo(f32_to_bf16(ag)), sv);
+            reg f32 y = sv * bf16_lo(f32_to_bf16(au));
+            stg16(ptr_add(out_bf16, col, 2), f32_to_bf16(y));
+        }
+    }
+    preexit();
+}

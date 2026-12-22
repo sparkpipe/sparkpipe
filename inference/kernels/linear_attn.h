@@ -48,8 +48,31 @@ static inline SparkGpuError LmDeltaRuleLaunchC(uint32_t vd, uint32_t rows, uint8
 {
 	if ( seq == 0u || kh == 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	if ( cmt != 0u && src == 0 && (uint64_t)rows >= (uint64_t)seq * (LM_DELTA_CHUNK * 8u) && sl == 0 && ss == 0 ) return LmDeltaRuleChunkLaunchC(vd, sp, sb, si, srb, src, q, k, v, fg, wg, o, kh, vhk, seq, cmt, sri, sm);
-	if ( rows == seq && src == 0 && sl == 0 && ss == 0 && vd == 4u * LM_WARP_LANES && (uint64_t)seq * kh >= 48u )
-		return AttnSharedSkl2_delta_rule_decode1_256_128_128_4_pdl(seq, kh, 1u, 0u, 1u, sm, sp, sb, si, srb, q, k, v, fg, wg, o, kh, vhk, seq, cmt, sri);
+	if ( sl == 0 && ss == 0 && vd == 4u * LM_WARP_LANES ) {
+		struct {
+			uint8_t *sp;
+			const uint32_t *si;
+			const uint32_t *srb;
+			const uint32_t *src;
+			const uint16_t *q;
+			const uint16_t *k;
+			const uint16_t *v;
+			const float *fg;
+			const float *wg;
+			uint16_t *o;
+			const uint32_t *sri;
+			uint32_t sb;
+			uint32_t pad0;
+			uint32_t kh;
+			uint32_t vhk;
+			uint32_t seq;
+			uint32_t cmt;
+			uint32_t pad1;
+			uint32_t pad2;
+		} d = { sp, si, srb, src, q, k, v, fg, wg, o, sri, sb, 0u, kh, vhk, seq, cmt, 0u, 0u };
+		const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 128u, 8u) };
+		return AttnSharedSkl2LaunchArgs(ATTNSHAREDSKL2_sh_delta_reg_128, seq, kh, 4u, 128u, 1u, 0u, sm, ga, 1u);
+	}
 	return LmDeltaRuleColumnLaunchC(vd, sp, sb, si, srb, src, q, k, v, fg, wg, o, kh, vhk, seq, cmt, sri, sm, sl, ss, sn);
 }
 

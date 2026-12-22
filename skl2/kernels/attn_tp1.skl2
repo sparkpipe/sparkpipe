@@ -1,0 +1,2 @@
+instantiate qwen_attn_prep_tpl<0, 2> as qwen_prep_tp1_gen;
+instantiate qwen_attn_prep_tpl<1, 2> as qwen_prep_loc_tp1;

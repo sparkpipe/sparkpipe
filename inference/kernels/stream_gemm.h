@@ -82,12 +82,23 @@ static inline int32_t LmStreamGemmMulti128LaunchC(LmWeightFormat fmt, const LmSt
 	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, (rows + 127u) / 128u, ma->tp[ma->cnt], 1u, 256u, 1u, fmt == LM_FMT_FP8 ? 98304u : 101376u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
+static inline int32_t LmMultiTileC(
+	uint32_t tm, uint32_t mtm, uint32_t nt64, const LmStreamMulti128Args *ma,
+	const uint16_t *act, uint32_t rows, uint32_t k, SparkGpuStream s)
+{
+	const uint32_t kid = tm == 32u ? LINEARSKL2_std_gemm_multi_fp8_32x64 : LINEARSKL2_std_gemm_multi_fp8_64x64;
+	const uint32_t smem = tm == 32u ? 32768u : 49152u;
+	const SparkGpuArg ga[4] = { SparkGpuArgBuf(ma, 136u, 8u), SparkGpuArgP(act), SparkGpuArgU32(rows), SparkGpuArgU32(k) };
+	return LinearSkl2LaunchArgs(kid, mtm, nt64, 1u, 256u, 1u, smem, s, ga, 4u) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
 static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGemmArguments *a, uint32_t mps, SparkGpuStream s)
 {
 	const uint64_t mt = ((uint64_t)a->rows + 127u) / 128u, nt = ((uint64_t)a->output_dimension + 127u) / 128u, tiles = mt * nt;
 	const uint32_t big128 = (a->rows > 96u && tiles * 2u >= mps) ? 1u : 0u;
 	if ( a->group_row_offset != 0 || a->output_column_offset != 0u || a->output_row_stride != a->output_dimension ||
-		(fmt != LM_FMT_MXFP8 && (fmt != LM_FMT_FP8 || a->rows <= 16u) && !big128) || tiles > 0x7FFFFFFFull ) return LM_LAUNCH_ERR_SHAPE;
+		(fmt != LM_FMT_MXFP8 && (fmt != LM_FMT_FP8 || a->rows <= 4u) && !big128) || tiles > 0x7FFFFFFFull ) return LM_LAUNCH_ERR_SHAPE;
 	if ( (fmt == LM_FMT_BF16 || fmt == LM_FMT_BF16_B32) && (a->input_dimension & 63u) == 0u && ((a->output_bf16 != 0 && a->output_f32 == 0) || (a->output_bf16 == 0 && a->output_f32 != 0 && (a->output_dimension & 1u) == 0u)) ) {
 		const SparkGpuArg ga[6] = { SparkGpuArgP(a->weight), SparkGpuArgP(a->activation), SparkGpuArgP(a->output_f32 != 0 ? (const void *)a->output_f32 : (const void *)a->output_bf16), SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension), SparkGpuArgU32(a->output_dimension) };
 		return LinearSkl2LaunchArgs(a->output_f32 != 0 ? LINEARSKL2_std_gemm_bf16_f32_128x128 : LINEARSKL2_std_gemm_bf16_128x128, (uint32_t)tiles, 1u, 1u, 256u, 1u, 98304u, s, ga, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
@@ -95,10 +106,10 @@ static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGem
 	if ( a->output_bf16 != 0 && a->output_f32 == 0 && (fmt == LM_FMT_FP8 || fmt == LM_FMT_MXFP8) && (a->input_dimension & 127u) == 0u && a->scale.row_group_stride_entries == a->input_dimension / (fmt == LM_FMT_FP8 ? 128u : 32u) && ((uintptr_t)a->scale.data & 3u) == 0u ) {
 		LmStreamMulti128Args ma; memset(&ma, 0, sizeof(ma)); ma.w[0] = a->weight; ma.sc[0] = a->scale.data; ma.out[0] = a->output_bf16; ma.n[0] = a->output_dimension; ma.cnt = 1u;
 		if ( (fmt == LM_FMT_MXFP8 || big128) && nt <= 65535u && mt <= 65535u ) { ma.tp[1] = (uint32_t)nt; return LmStreamGemmMulti128LaunchC(fmt, &ma, a->activation, a->rows, a->input_dimension, s); }
-		const uint64_t nt64 = ((uint64_t)a->output_dimension + 63u) / 64u; const uint32_t tm = (a->rows <= 48u || nt64 * ((a->rows + 63u) / 64u) < (uint64_t)mps * 2u) ? 32u : 64u, mtm = (a->rows + tm - 1u) / tm;
-		if ( fmt == LM_FMT_FP8 && a->rows > 16u && nt64 <= 65535u && mtm <= 65535u ) {
-			ma.tp[1] = (uint32_t)nt64; const SparkGpuArg ga[4] = { SparkGpuArgBuf(&ma, 136u, 8u), SparkGpuArgP(a->activation), SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension) };
-			return LinearSkl2LaunchArgs(tm == 32u ? LINEARSKL2_std_gemm_multi_fp8_32x64 : LINEARSKL2_std_gemm_multi_fp8_64x64, mtm, (uint32_t)nt64, 1u, 256u, 1u, 49152u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		const uint64_t nt64 = ((uint64_t)a->output_dimension + 63u) / 64u; const uint32_t tm = (a->rows <= 48u || nt64 * ((a->rows + 63u) / 64u) < 96u) ? 32u : 64u, mtm = (a->rows + tm - 1u) / tm;
+		if ( fmt == LM_FMT_FP8 && a->rows > 4u && nt64 <= 65535u && mtm <= 65535u ) {
+			ma.tp[1] = (uint32_t)nt64;
+			return LmMultiTileC(tm, mtm, (uint32_t)nt64, &ma, a->activation, a->rows, a->input_dimension, s);
 		}
 	}
 	if ( (fmt == LM_FMT_MXFP8 || big128) && nt <= 65535u && mt <= 65535u && ((fmt == LM_FMT_FP8 && (a->input_dimension & 63u) == 0u) || (fmt == LM_FMT_MXFP8 && (a->input_dimension & 127u) == 0u)) && (a->output_dimension & 1u) == 0u ) {

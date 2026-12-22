@@ -747,7 +747,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_hd = run_skl2c(["--arch", "sm_121a", "--primitive", "std.head@latest", "--prefix", "HeadTest", "--emit-header", str(hd_hdr)])
         assert res_hd.returncode == 0, res_hd.stderr
         hdtxt = hd_hdr.read_text(encoding="utf-8")
-        for tok in ("HEADTEST_head_certified_fp8_score_mma_64x64", "HEADTEST_sample_rows_pdl_256", "HEADTEST_stage_softcap_pdl_f32", "HEADTEST_stage_embedding_lookup_pdl_bf16x8", "kHeadTestNames[26]"):
+        for tok in ("HEADTEST_head_certified_fp8_score_mma_64x64", "HEADTEST_sample_rows_pdl_256", "HEADTEST_stage_softcap_pdl_f32", "HEADTEST_stage_embedding_lookup_pdl_bf16x8", "kHeadTestNames[28]"):
             assert tok in hdtxt, f"missing {tok!r} in std.head@latest embedded header"
         cc_hd = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(hd_hdr)], capture_output=True, text=True, check=False)
         assert cc_hd.returncode == 0, cc_hd.stderr
@@ -781,7 +781,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_lin = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearTest", "--emit-header", str(lin_hdr)])
         assert res_lin.returncode == 0, res_lin.stderr
         lintxt = lin_hdr.read_text(encoding="utf-8")
-        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16_r1", "LINEARTEST_std_linear_skinny_dense_fp8_r1", "LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_r1", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_gemm_bf16_128x128", "LINEARTEST_std_gemm_bf16_f32_128x128", "LINEARTEST_std_gemm_fp8_128x128", "LINEARTEST_std_gemm_mxfp4_128x128", "LINEARTEST_std_gemm_nvfp4_128x128", "LINEARTEST_std_gemm_b32_bf16_128", "LINEARTEST_std_gemm_b32_mxfp4_128", "LINEARTEST_std_gemm_b32_nvfp4_128", "LINEARTEST_std_gemm_multi_fp8_32x64", "LINEARTEST_std_gemm_multi_fp8_64x64", "LINEARTEST_std_gemm_multi_fp8_128x128", "LINEARTEST_std_gemm_multi_mxfp8_128x128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "LINEARTEST_std_gemm_grp_fp8_128x128", "LINEARTEST_std_gemm_grp_fp8_64x128", "LINEARTEST_std_gemm_grp_fp8_32x128", "kLinearTestNames[71]"):
+        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16_r1", "LINEARTEST_std_linear_skinny_dense_fp8_r1", "LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_r1", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_gemm_bf16_128x128", "LINEARTEST_std_gemm_bf16_f32_128x128", "LINEARTEST_std_gemm_fp8_128x128", "LINEARTEST_std_gemm_mxfp4_128x128", "LINEARTEST_std_gemm_nvfp4_128x128", "LINEARTEST_std_gemm_b32_bf16_128", "LINEARTEST_std_gemm_b32_mxfp4_128", "LINEARTEST_std_gemm_b32_nvfp4_128", "LINEARTEST_std_gemm_multi_fp8_32x64", "LINEARTEST_std_gemm_multi_fp8_64x64", "LINEARTEST_std_gemm_multi_fp8_128x128", "LINEARTEST_std_gemm_multi_mxfp8_128x128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "LINEARTEST_std_gemm_grp_fp8_128x128", "LINEARTEST_std_gemm_grp_fp8_64x128", "LINEARTEST_std_gemm_grp_fp8_32x128", "kLinearTestNames[72]"):
             assert tok in lintxt, f"missing {tok!r} in std.linear@latest embedded header"
         cc_lin = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(lin_hdr)], capture_output=True, text=True, check=False)
         assert cc_lin.returncode == 0, cc_lin.stderr
@@ -797,7 +797,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_att = run_skl2c(["--arch", "sm_121a", "--primitive", "std.attention@latest", "--primitive", "std.recurrent@latest", "--prefix", "AttnSharedTest", "--emit-header", str(att_hdr)])
         assert res_att.returncode == 0, res_att.stderr
         att_txt = att_hdr.read_text(encoding="utf-8")
-        for tok in ("ATTNSHAREDTEST_sh_kv_shard_store_256", "ATTNSHAREDTEST_sh_attn_decode_256", "ATTNSHAREDTEST_sh_gqa_shard_tiled_128_128_d", "ATTNSHAREDTEST_sh_delta_rule_column_128", "ATTNSHAREDTEST_sh_causal_conv_tiled_4_swish_f32", "ATTNSHAREDTEST_sh_causal_conv_3s_serial_4_swish_bf16", "ATTNSHAREDTEST_sh_causal_conv_3s_serial_4_swish_f32", "kAttnSharedTestNames[46]"):
+        for tok in ("ATTNSHAREDTEST_sh_kv_shard_store_256", "ATTNSHAREDTEST_sh_attn_decode_256", "ATTNSHAREDTEST_sh_gqa_shard_tiled_128_128_d", "ATTNSHAREDTEST_sh_delta_rule_column_128", "ATTNSHAREDTEST_sh_causal_conv_tiled_4_swish_f32", "ATTNSHAREDTEST_sh_causal_conv_3s_serial_4_swish_bf16", "ATTNSHAREDTEST_sh_causal_conv_3s_serial_4_swish_f32", "kAttnSharedTestNames[47]"):
             assert tok in att_txt, f"missing {tok!r} in std.attention+std.recurrent embedded header"
         cc_att = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(att_hdr)], capture_output=True, text=True, check=False)
         assert cc_att.returncode == 0, cc_att.stderr
