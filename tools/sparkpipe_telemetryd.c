@@ -195,13 +195,16 @@ static SpThermalSample ReadThermal(void)
 {
 	SpThermalSample therm;
 	DIR *dir = opendir("/sys/class/thermal");
-	struct dirent *ent;
 	double sum = 0.0;
 	memset(&therm, 0, sizeof(therm));
 	if (dir == NULL) {
 		return therm;
 	}
-	while ((ent = readdir(dir)) != NULL) {
+	for (;;) {
+		struct dirent *ent = readdir(dir);
+		if (ent == NULL) {
+			break;
+		}
 		SampleThermalZone(ent->d_name, &therm, &sum);
 	}
 	closedir(dir);
@@ -325,6 +328,30 @@ static int32_t ParseCliOption(int32_t argc, char **argv, int32_t *idx, SpTelConf
 	return -1;
 }
 
+static int32_t ParseTimingOption(int32_t argc, char **argv, int32_t *idx, SpTelConfig *cfg)
+{
+	const char *flag = argv[*idx];
+	if (strcmp(flag, "--interval") == 0 && *idx + 1 < argc) {
+		if (!ParseSecArg(argv[++(*idx)], false, 86400.0, &cfg->interval_sec)) {
+			fprintf(stderr, "sparkpipe_telemetryd: invalid --interval '%s'\n", argv[*idx]);
+			PrintUsage(stderr);
+			return 2;
+		}
+		return 1;
+	}
+	if (strcmp(flag, "--duration") == 0 && *idx + 1 < argc) {
+		if (!ParseSecArg(argv[++(*idx)], true, 315360000.0, &cfg->duration_sec)) {
+			fprintf(stderr, "sparkpipe_telemetryd: invalid --duration '%s'\n", argv[*idx]);
+			PrintUsage(stderr);
+			return 2;
+		}
+		return 1;
+	}
+	fprintf(stderr, "sparkpipe_telemetryd: unknown option %s\n", flag);
+	PrintUsage(stderr);
+	return 2;
+}
+
 static int32_t ParseCliArgs(int32_t argc, char **argv, SpTelConfig *cfg)
 {
 	int32_t idx;
@@ -336,29 +363,12 @@ static int32_t ParseCliArgs(int32_t argc, char **argv, SpTelConfig *cfg)
 	cfg->node[sizeof(cfg->node) - 1u] = '\0';
 	snprintf(cfg->out_dir, sizeof(cfg->out_dir), "-");
 	for (idx = 1; idx < argc; idx++) {
-		int32_t basic = ParseCliOption(argc, argv, &idx, cfg);
-		if (basic >= 0) {
-			if (basic == 0) {
-				return 0;
-			}
-			continue;
+		int32_t rc = ParseCliOption(argc, argv, &idx, cfg);
+		if (rc < 0) {
+			rc = ParseTimingOption(argc, argv, &idx, cfg);
 		}
-		if (strcmp(argv[idx], "--interval") == 0 && idx + 1 < argc) {
-			if (!ParseSecArg(argv[++idx], false, 86400.0, &cfg->interval_sec)) {
-				fprintf(stderr, "sparkpipe_telemetryd: invalid --interval '%s'\n", argv[idx]);
-				PrintUsage(stderr);
-				return 2;
-			}
-		} else if (strcmp(argv[idx], "--duration") == 0 && idx + 1 < argc) {
-			if (!ParseSecArg(argv[++idx], true, 315360000.0, &cfg->duration_sec)) {
-				fprintf(stderr, "sparkpipe_telemetryd: invalid --duration '%s'\n", argv[idx]);
-				PrintUsage(stderr);
-				return 2;
-			}
-		} else {
-			fprintf(stderr, "sparkpipe_telemetryd: unknown option %s\n", argv[idx]);
-			PrintUsage(stderr);
-			return 2;
+		if (rc != 1) {
+			return rc;
 		}
 	}
 	if (!IsValidNodeName(cfg->node)) {

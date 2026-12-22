@@ -344,11 +344,30 @@ static bool SparkSegmentIsInvalid(const char *segment, uint32_t length)
     return length == 2u && segment[0] == '.' && segment[1] == '.';
 }
 
+static bool SparkAdvanceSegment(const char **cursor_io)
+{
+    const char *cursor = *cursor_io;
+    uint32_t length = 0u;
+    while (cursor[length] != '\0' && cursor[length] != '/') {
+        ++length;
+    }
+    if (SparkSegmentIsInvalid(cursor, length)) {
+        return false;
+    }
+    cursor += length;
+    if (cursor[0] == '/') {
+        ++cursor;
+        if (cursor[0] == '\0') {
+            return false;
+        }
+    }
+    *cursor_io = cursor;
+    return true;
+}
+
 bool SparkPathIsNormalized(const char *path, bool absolute)
 {
     const char *cursor;
-    const char *segment;
-    uint32_t length;
     if (path == 0 || path[0] == '\0' || ((path[0] == '/') != absolute)) {
         return false;
     }
@@ -357,18 +376,8 @@ bool SparkPathIsNormalized(const char *path, bool absolute)
         return true;
     }
     while (cursor[0] != '\0') {
-        segment = cursor;
-        for (length = 0u; cursor[0] != '\0' && cursor[0] != '/'; ++cursor) {
-            ++length;
-        }
-        if (SparkSegmentIsInvalid(segment, length)) {
+        if (!SparkAdvanceSegment(&cursor)) {
             return false;
-        }
-        if (cursor[0] == '/') {
-            ++cursor;
-            if (cursor[0] == '\0') {
-                return false;
-            }
         }
     }
     return true;
