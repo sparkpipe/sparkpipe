@@ -90,7 +90,8 @@ __attribute__((error("SparkGpu launch argument count mismatch"))) void SparkGpuA
 #endif
 SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
     const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
-	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz, uint32_t dependent,
+    uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
+        uint32_t dependent,
     size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count);
 void *SparkGpuContextZeroBuffer(const void *key, size_t bytes);
 #ifdef __cplusplus

@@ -267,7 +267,8 @@ typedef int32_t (*SparkTpMeshPublishFunction)(SparkDeviceQueue *stream,volatile 
     void *error_word,uint32_t peer_mask);
 typedef int32_t (*SparkTpMeshTreeFunction)(SparkDeviceQueue *stream,void *band,uint64_t slot_bytes,
     uint64_t slots_per_rank,volatile void *entry,
-    const volatile void *shipped,const volatile void *cancel,void *round_control,uint32_t rank,uint32_t degree,const void *local,
+    const volatile void *shipped,const volatile void *cancel,void *round_control,uint32_t rank,uint32_t degree,
+        const void *local,
     void *output,void *scratch,uint64_t elements,uint32_t operation,uint32_t rounds,uint64_t timeout_ns);
 typedef int32_t (*SparkTpMeshHardwarePrepareFunction)(void *host,void **device);
 #define SPARK_TP_MESH_STAGE_ALL 0u
@@ -277,8 +278,10 @@ typedef int32_t (*SparkTpMeshHardwarePrepareFunction)(void *host,void **device);
 
 typedef int32_t (*SparkTpMeshHardwareFunction)(SparkDeviceQueue *stream,void *band,uint64_t slot_bytes,
     uint64_t slots_per_rank,volatile void *entry,
-    void *gate,void *round_control,uint32_t rank,uint32_t degree,const void *local,void *output,void *scratch,uint64_t elements,
-    uint32_t operation,uint32_t rounds,uint32_t logical_rows,uint32_t slice_routes,void *staging,uint64_t timeout_ns,uint32_t stage);
+    void *gate,void *round_control,uint32_t rank,uint32_t degree,const void *local,void *output,void *scratch,
+        uint64_t elements,
+    uint32_t operation,uint32_t rounds,uint32_t logical_rows,uint32_t slice_routes,void *staging,uint64_t timeout_ns,
+        uint32_t stage);
 typedef int32_t (*SparkTpMeshSeqPadFunction)(SparkDeviceQueue *stream,void *seq_cell);
 typedef int32_t (*SparkTpMeshGuardFunction)(SparkDeviceQueue *stream,volatile void *error_word,void *output);
 typedef int32_t (*SparkTpMeshWaitFunction)(SparkDeviceQueue *stream,volatile void *band_base,uint64_t slot_bytes,
@@ -287,7 +290,8 @@ typedef int32_t (*SparkTpMeshWaitFunction)(SparkDeviceQueue *stream,volatile voi
     volatile void *cancel_cell,const void *cancel_expected,void *arrival_ring);
 typedef int32_t (*SparkTpMeshRoundLoopFunction)(SparkDeviceQueue *stream,volatile void *band_base,
     uint64_t slot_bytes,uint64_t slots_per_rank,
-    volatile void *entry,void *shipped_cell,volatile void *cancel_cell,void *round_control,uint32_t rank,uint32_t degree,
+    volatile void *entry,void *shipped_cell,volatile void *cancel_cell,void *round_control,uint32_t rank,
+        uint32_t degree,
     const void *local_device,void *full_device,uint64_t bytes);
 
 typedef struct SparkTpMeshLaunchers {

@@ -20,7 +20,12 @@ static inline int32_t SparkStatePoolInitialize(SparkStatePool *pool, uint8_t *ba
     uint32_t slot_count, uint64_t slot_bytes)
 {
 	uint32_t slot;
-	if (pool == 0 || base == 0 || next_free == 0 || slot_count == 0u || slot_bytes == 0u) return(-30801);
+	if (pool == 0 || base == 0 || next_free == 0) {
+		return(-30801);
+	}
+	if (slot_count == 0u || slot_bytes == 0u) {
+		return(-30801);
+	}
 	pool->base = base;
 	pool->next_free = next_free;
 	pool->slot_bytes = slot_bytes;

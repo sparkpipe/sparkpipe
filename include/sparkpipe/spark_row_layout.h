@@ -60,7 +60,8 @@ static inline SparkStatus SparkRowLayoutValidateRoundMajor(uint32_t row_count,
 {
 	uint32_t lane,ordinal,previous_ordinal,previous_wave,row,wave;
 	SparkStatus status;
-	if ( row_count < lane_count || lane_count == 0u || row_lane_ids == 0 || ordinal_function == 0 || occurrence_counts == 0 ||
+    if ( row_count < lane_count || lane_count == 0u || row_lane_ids == 0 || ordinal_function == 0 ||
+        occurrence_counts == 0 ||
     last_rows == 0 )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	for (lane=0u; lane<lane_count; lane++) {
@@ -129,7 +130,8 @@ static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(uint32_t first_row,
 	while ( first_row + count < row_count && count < maximum_rows ) {
 		round = SparkRowLayoutRoundMajorWaveRowCount(first_row +
     count,row_count,row_lane_ids,ordinal_function,ordinal_context);
-		if ( round == 0u || count + round > maximum_rows || SparkRowLayoutRoundRegime(regime_function,regime_context,first_row +
+        if ( round == 0u || count + round > maximum_rows || SparkRowLayoutRoundRegime(regime_function,regime_context,
+            first_row +
     count,round) != regime )
 			break;
 		count += round;

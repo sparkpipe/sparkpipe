@@ -79,13 +79,15 @@ void SparkKvLedgerPublish(SparkKvLedger *ledger,uint32_t slot,uint64_t bytes,uin
 SparkStatus SparkKvLedgerRecord(
     SparkKvLedger *ledger,const char *directory,uint64_t bytes,uint64_t oldest_used_seconds);
 SparkStatus SparkKvLedgerReserve(
-    SparkKvLedger *ledger,uint32_t slot,uint64_t own_bytes,uint64_t incoming_bytes,uint64_t own_oldest_seconds,SparkKvLedgerVictim *victim);
+    SparkKvLedger *ledger,uint32_t slot,uint64_t own_bytes,uint64_t incoming_bytes,uint64_t own_oldest_seconds,
+        SparkKvLedgerVictim *victim);
 void SparkKvLedgerRequest(SparkKvLedger *ledger,const SparkKvLedgerVictim *victim);
 uint64_t SparkKvLedgerTakeRequest(SparkKvLedger *ledger,uint32_t slot,uint64_t *others_oldest_seconds);
 SparkStatus SparkKvLedgerSample(SparkKvLedger *ledger,SparkKvLedgerUsage *usage);
 void SparkKvLedgerForgetMissing(SparkKvLedger *ledger);
 SparkStatus SparkKvLedgerMakeRoom(
-    SparkKvLedger *ledger,uint32_t slot,uint64_t incoming_bytes,uint64_t wait_ns,SparkKvLedgerEvictOwn evict_own,void *context,
+    SparkKvLedger *ledger,uint32_t slot,uint64_t incoming_bytes,uint64_t wait_ns,SparkKvLedgerEvictOwn evict_own,
+        void *context,
 	uint64_t (*own_bytes)(void *context),uint64_t (*own_oldest)(void *context));
 uint64_t SparkKvLedgerProcessStart(uint32_t pid);
 

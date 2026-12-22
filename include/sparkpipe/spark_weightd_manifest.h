@@ -75,7 +75,8 @@ const SparkWeightdRangeGroup *SparkWeightdManifestFind(
 SparkStatus SparkWeightdManifestSpineSlice(
     const SparkWeightdManifest *manifest,uint64_t offset,uint64_t bytes,uint64_t *compact_offset);
 SparkStatus SparkWeightdManifestLayerChunks(
-    const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint32_t first_layer,uint32_t layer_count,uint64_t *chunks);
+    const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint32_t first_layer,uint32_t layer_count,
+        uint64_t *chunks);
 SparkStatus SparkWeightdManifestPoolBytes(
     const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint64_t *bytes_out);
 SparkStatus SparkWeightdManifestPoolPlan(

@@ -723,32 +723,33 @@ SparkStatus SparkModelResidentClientCanQueueDecision(const SparkModelResidentCli
 	return(SparkModelResidentIpcInitializeDecision(&decision, client->next_message_id,decision_kind,&submission));
 }
 
-SparkStatus SparkModelResidentClientCommit(SparkModelResidentClient *client, uint64_t submission_id)
+static SparkStatus SparkResidentClientDecide(
+	SparkModelResidentClient *client,
+	uint64_t submission_id,
+	uint32_t decision_kind)
 {
 	SparkModelResidentClientPending *pending;
 	SparkStatus status;
 	if ( client == 0 || client->connected == 0u || submission_id == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	pending = SparkModelResidentClientFindPending(client,submission_id);
-	if ( pending == 0 || pending->requires_decision == 0u || pending->prepared == 0u || pending->committed != 0u || pending->decision_kind != 0u )
+	pending = SparkModelResidentClientFindPending(client, submission_id);
+	if ( pending == 0 || pending->requires_decision == 0u || pending->prepared == 0u ||
+		pending->committed != 0u || pending->decision_kind != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelResidentClientQueueDecision(client,pending,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SPARK_STATUS_OK);
+	status = SparkModelResidentClientQueueDecision(client, pending, decision_kind);
+	if ( status != SPARK_STATUS_OK )
+		SPARK_RETURN(status);
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkModelResidentClientCommit(SparkModelResidentClient *client, uint64_t submission_id)
+{
+	return SparkResidentClientDecide(client, submission_id, SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT);
 }
 
 SparkStatus SparkModelResidentClientAbort(SparkModelResidentClient *client, uint64_t submission_id)
 {
-	SparkModelResidentClientPending *pending;
-	SparkStatus status;
-	if ( client == 0 || client->connected == 0u || submission_id == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	pending = SparkModelResidentClientFindPending(client,submission_id);
-	if ( pending == 0 || pending->requires_decision == 0u || pending->prepared == 0u || pending->committed != 0u || pending->decision_kind != 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelResidentClientQueueDecision(client,pending,SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SPARK_STATUS_OK);
+	return SparkResidentClientDecide(client, submission_id, SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT);
 }
 
 static SparkStatus SparkModelResidentClientFlush(SparkModelResidentClient *client)

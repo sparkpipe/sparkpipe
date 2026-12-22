@@ -53,16 +53,20 @@ typedef struct SparkWeightdKvSharedMapping {
 
 SparkStatus SparkWeightdKvPoolGranularity(uint64_t *bytes);
 SparkStatus SparkWeightdKvPoolMap(
-    const char *socket,const SparkWeightdKvPoolRequest *request,const uint64_t *chunk_offsets,uint64_t timeout_nanoseconds,SparkWeightdKvPoolMapping *mapping);
+    const char *socket,const SparkWeightdKvPoolRequest *request,const uint64_t *chunk_offsets,
+        uint64_t timeout_nanoseconds,SparkWeightdKvPoolMapping *mapping);
 SparkStatus SparkWeightdKvPoolGrow(
-    SparkWeightdKvPoolMapping *mapping,uint32_t target_chunks,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds);
+    SparkWeightdKvPoolMapping *mapping,uint32_t target_chunks,SparkWeightdKvPoolState *state,
+        uint64_t timeout_nanoseconds);
 SparkStatus SparkWeightdKvPoolShrink(
-    SparkWeightdKvPoolMapping *mapping,uint32_t target_chunks,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds);
+    SparkWeightdKvPoolMapping *mapping,uint32_t target_chunks,SparkWeightdKvPoolState *state,
+        uint64_t timeout_nanoseconds);
 SparkStatus SparkWeightdKvPoolStatus(
     SparkWeightdKvPoolMapping *mapping,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds);
 void SparkWeightdKvPoolUnmap(SparkWeightdKvPoolMapping *mapping);
 SparkStatus SparkWeightdKvSharedAttach(
-    const char *socket,const SparkWeightdKvSharedRequest *request,uint64_t timeout_nanoseconds,SparkWeightdKvSharedMapping *mapping);
+    const char *socket,const SparkWeightdKvSharedRequest *request,uint64_t timeout_nanoseconds,
+        SparkWeightdKvSharedMapping *mapping);
 SparkStatus SparkWeightdKvSharedMapChunks(
     SparkWeightdKvSharedMapping *mapping,void *device_base,const uint64_t *chunk_offsets,uint64_t timeout_nanoseconds);
 void SparkWeightdKvSharedUnmap(SparkWeightdKvSharedMapping *mapping);

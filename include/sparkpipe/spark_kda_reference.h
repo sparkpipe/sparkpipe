@@ -3,7 +3,8 @@
 #include <stdint.h>
 
 static inline void SparkKdaReferenceHead(
-    float *state,const float *query,const float *key,const float *value,const float *retention,float beta,uint32_t key_count,uint32_t value_count,float *output)
+    float *state,const float *query,const float *key,const float *value,const float *retention,float beta,
+        uint32_t key_count,uint32_t value_count,float *output)
 {
 	uint32_t k,v;
 	float prediction,correction,total;

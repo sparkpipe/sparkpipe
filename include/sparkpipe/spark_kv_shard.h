@@ -30,7 +30,8 @@ SparkKvShardExchangePlan;
 static inline uint32_t SparkKvShardValid(SparkKvShard shard,uint32_t page_slots)
 {
 	uint32_t span;
-	if ( shard.degree == 0u || shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.rank >= shard.degree || shard.grain == 0u ||
+    if ( shard.degree == 0u || shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.rank >= shard.degree || shard.grain ==
+        0u ||
     page_slots == 0u )
 		return(0u);
 	if ( shard.grain > page_slots / shard.degree ) return(0u);

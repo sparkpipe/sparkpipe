@@ -67,7 +67,8 @@ static inline SparkStatus SparkExpertPlanesDescribe(uint32_t tensor_kind, uint32
 		block = (scale_bytes - globals) / group_count;
 		SparkExpertPlaneSet(out,tensor_kind,SPARK_EXPERT_PLANE_SCALE,scale_offset + globals,block,block);
 		SparkExpertPlaneSet(
-    out,tensor_kind,SPARK_EXPERT_PLANE_GLOBAL,scale_offset,SPARK_EXPERT_PLANE_GLOBAL_BYTES,SPARK_EXPERT_PLANE_GLOBAL_BYTES);
+    out,tensor_kind,SPARK_EXPERT_PLANE_GLOBAL,scale_offset,SPARK_EXPERT_PLANE_GLOBAL_BYTES,
+        SPARK_EXPERT_PLANE_GLOBAL_BYTES);
 		return(SPARK_STATUS_OK);
 	}
 	if ( scale_bytes == 0u || (scale_bytes % group_count) != 0u || scale_offset > UINT64_MAX - scale_bytes )

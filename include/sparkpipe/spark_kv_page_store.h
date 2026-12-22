@@ -54,7 +54,8 @@ static inline SparkStatus SparkKvPageStoreCopyLayered(const SparkKvLayeredPageLa
 	if ( layout == 0 || host_address == 0 || copy_function == 0 || (direction != SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST &&
     direction != SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE) )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( layout->device_base == 0u || layout->device_bytes == 0u || layout->layer_count == 0u || layout->page_count == 0u ||
+    if ( layout->device_base == 0u || layout->device_bytes == 0u || layout->layer_count == 0u || layout->page_count ==
+        0u ||
     physical_page >= layout->page_count || layout->layer_page_bytes == 0u )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( layout->layer_page_bytes > UINT64_MAX / layout->page_count ||

@@ -11,19 +11,18 @@ int main(void)
     char *text = (char *)malloc(capacity);
     char *normalized = 0;
     uint32_t normalized_bytes = 0u;
-    size_t chunk;
-    if (text == 0)
-    {
+    if (text == 0) {
         return 1;
     }
-    while ((chunk = fread(text + length, 1u, capacity - length, stdin)) > 0u)
-    {
+    for (;;) {
+        size_t chunk = fread(text + length, 1u, capacity - length, stdin);
+        if (chunk == 0u) {
+            break;
+        }
         length += chunk;
-        if (length == capacity)
-        {
+        if (length == capacity) {
             char *grown = (char *)realloc(text, capacity + capacity);
-            if (grown == 0)
-            {
+            if (grown == 0) {
                 free(text);
                 return 1;
             }
@@ -31,8 +30,9 @@ int main(void)
             capacity += capacity;
         }
     }
-    if (length > UINT32_MAX || SparkTokenizerNormalizeNfcUtf8(text, (uint32_t)length, &normalized, &normalized_bytes) != SPARK_STATUS_OK)
-    {
+    if (length > UINT32_MAX ||
+        SparkTokenizerNormalizeNfcUtf8(text, (uint32_t)length, &normalized, &normalized_bytes) !=
+            SPARK_STATUS_OK) {
         fprintf(stderr, "sparkpipe_nfc: input is not valid UTF-8\n");
         free(text);
         return 2;

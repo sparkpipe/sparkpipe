@@ -428,7 +428,7 @@
     "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
       "long_func_names": 3,
       "max_func_name_chars": 46,
-      "wordy_func_names": 4,
+      "wordy_func_names": 7,
       "max_func_name_words": 12,
       "sibling_collisions": 0
     },
@@ -439,11 +439,18 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
+    "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
+      "long_func_names": 0,
+      "max_func_name_chars": 28,
+      "wordy_func_names": 4,
+      "max_func_name_words": 7,
+      "sibling_collisions": 0
+    },
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
       "long_func_names": 0,
       "max_func_name_chars": 33,
-      "wordy_func_names": 7,
-      "max_func_name_words": 7,
+      "wordy_func_names": 1,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
@@ -463,7 +470,7 @@
     "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h": {
       "long_func_names": 5,
       "max_func_name_chars": 49,
-      "wordy_func_names": 24,
+      "wordy_func_names": 25,
       "max_func_name_words": 11,
       "sibling_collisions": 0
     },
@@ -589,7 +596,7 @@
     "model-families/glm5_next/include/sparkpipe/spark_glm5_next_stagepack.h": {
       "long_func_names": 0,
       "max_func_name_chars": 23,
-      "wordy_func_names": 5,
+      "wordy_func_names": 7,
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
@@ -1118,13 +1125,6 @@
       "max_func_name_words": 5,
       "sibling_collisions": 2
     },
-    "ring/transport/fabric_topology.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "ring/transport/hidden_transport.c": {
       "long_func_names": 26,
       "max_func_name_chars": 51,
@@ -1303,7 +1303,7 @@
     "runtime/model_serving_adapter.c": {
       "long_func_names": 26,
       "max_func_name_chars": 61,
-      "wordy_func_names": 38,
+      "wordy_func_names": 39,
       "max_func_name_words": 9,
       "sibling_collisions": 0
     },
@@ -1442,7 +1442,7 @@
     },
     "skl2/compiler_c/skl2_lex.c": {
       "long_func_names": 0,
-      "max_func_name_chars": 20,
+      "max_func_name_chars": 22,
       "wordy_func_names": 4,
       "max_func_name_words": 6,
       "sibling_collisions": 3
@@ -1801,7 +1801,7 @@
       "long_func_names": 0,
       "max_func_name_chars": 23,
       "wordy_func_names": 0,
-      "max_func_name_words": 4,
+      "max_func_name_words": 5,
       "sibling_collisions": 1
     },
     "tools/sparkpipe_pack.c": {

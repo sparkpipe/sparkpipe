@@ -48,10 +48,13 @@ static inline uint64_t SparkK3KvShardPartialStride(uint32_t rows,uint32_t degree
 
 static inline uint32_t SparkK3KvShardFits(uint32_t degree,uint32_t rows)
 {
-	if ( degree < 2u || degree > SPARK_KV_SHARD_MAX_DEGREE || rows == 0u ||
-		SPARK_K3_MODEL_MLA_HEAD_COUNT % degree != 0u ||
-		SparkKvShardValid(SparkK3KvShardContext(0u,degree),SPARK_K3_KV_PAGE_SLOTS) == 0u )
+	if ( degree < 2u || degree > SPARK_KV_SHARD_MAX_DEGREE || rows == 0u ) {
 		return(0u);
+	}
+	if ( SPARK_K3_MODEL_MLA_HEAD_COUNT % degree != 0u ||
+		SparkKvShardValid(SparkK3KvShardContext(0u,degree),SPARK_K3_KV_PAGE_SLOTS) == 0u ) {
+		return(0u);
+	}
 	return(1u);
 }
 

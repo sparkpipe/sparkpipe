@@ -302,16 +302,19 @@ SparkStatus SparkKvPageCacheSaveDrain(SparkKvPageCache *cache);
 uint32_t SparkKvPageCacheSavePending(const SparkKvPageCache *cache);
 void SparkKvPageCacheSaveCancelAll(SparkKvPageCache *cache);
 SparkStatus SparkKvPageCacheMarkAllUnsaved(
-    SparkKvPageCache *cache,SparkKvPageCacheSaveOrder *order,uint32_t order_capacity,uint32_t *marked_out,uint32_t *deferred_out,uint32_t *ineligible_out);
+    SparkKvPageCache *cache,SparkKvPageCacheSaveOrder *order,uint32_t order_capacity,uint32_t *marked_out,
+        uint32_t *deferred_out,uint32_t *ineligible_out);
 SparkStatus SparkKvPageCacheCountUnsaved(const SparkKvPageCache *cache,uint32_t *unsaved_out,uint32_t *ineligible_out);
 SparkStatus SparkKvPageCacheRestorePrefix(
     SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
 SparkStatus SparkKvPageCacheRestoreBegin(
-    SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
+    SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,const SparkModelDriverCacheIdentity *identity,
+        uint32_t token_count);
 uint32_t SparkKvPageCachePrefixReady(
     const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
 void SparkKvPageCacheProbePrefix(
-    const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,SparkModelDriverCacheProbe *probe);
+    const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,
+        SparkModelDriverCacheProbe *probe);
 SparkStatus SparkKvPageCacheRestoreReadChain(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
 SparkStatus SparkKvPageCacheRestoreAdvance(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
 SparkStatus SparkKvPageCacheRestoreRead(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
@@ -395,7 +398,8 @@ typedef struct SparkKvLaneTransactions {
 
 static inline uint32_t SparkKvLaneTransactionPrefixRestorePending(const SparkKvLaneTransaction *owner)
 {
-	return(owner != 0 && (owner->mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE) != 0u && (owner->lane.flags &
+    return(owner != 0 && (owner->mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE) != 0u &&
+        (owner->lane.flags &
     SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) != 0u && owner->lane.sequence_position != 0u);
 }
 
@@ -406,7 +410,8 @@ SparkStatus SparkKvLaneTransactionsReset(SparkKvLaneTransactions *transactions);
 SparkStatus SparkKvLaneTransactionsFinish(SparkKvLaneTransactions *transactions,
 	const uint32_t *resident_slots, uint32_t lane_count, SparkStatus execution_status, uint32_t extra_tokens);
 SparkStatus SparkKvLaneTransactionsFinishVerify(
-    SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,const uint64_t *kept_contexts);
+    SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,
+        SparkStatus execution_status,const uint64_t *kept_contexts);
 
 #ifdef __cplusplus
 }

@@ -487,7 +487,8 @@ static int parse_hex4(const char *s, size_t rem, uint32_t *out) {
     if (rem < 4u) return -1;
     for (size_t k = 0u; k < 4u; ++k) {
         unsigned char ch = (unsigned char)s[k];
-        uint32_t d = (ch >= '0' && ch <= '9') ? (uint32_t)(ch - '0') : (ch >= 'a' && ch <= 'f') ? (10u + (uint32_t)(ch - 'a')) : (ch >= 'A' && ch <= 'F') ? (10u + (uint32_t)(ch - 'A')) : 16u;
+        uint32_t d = (ch >= '0' && ch <= '9') ? (uint32_t)(ch - '0') : (ch >= 'a' && ch <= 'f') ? (10u + (uint32_t)(ch -
+            'a')) : (ch >= 'A' && ch <= 'F') ? (10u + (uint32_t)(ch - 'A')) : 16u;
         if (d > 15u) return -1;
         v = (v << 4u) | d;
     }
@@ -495,55 +496,133 @@ static int parse_hex4(const char *s, size_t rem, uint32_t *out) {
     return 0;
 }
 
-static int parse_json_string_token(const char *s, size_t len, size_t *pos, char *out, size_t cap, bool allow_trunc) {
-    size_t i = *pos, w = 0u;
+static size_t encode_utf8_cp(uint32_t cp, char mb[4]) {
+    if (cp < 0x80u) {
+        mb[0] = (char)cp;
+        return 1u;
+    }
+    if (cp < 0x800u) {
+        mb[0] = (char)(0xC0u | (cp >> 6u));
+        mb[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2u;
+    }
+    if (cp < 0x10000u) {
+        mb[0] = (char)(0xE0u | (cp >> 12u));
+        mb[1] = (char)(0x80u | ((cp >> 6u) & 0x3Fu));
+        mb[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3u;
+    }
+    mb[0] = (char)(0xF0u | (cp >> 18u));
+    mb[1] = (char)(0x80u | ((cp >> 12u) & 0x3Fu));
+    mb[2] = (char)(0x80u | ((cp >> 6u) & 0x3Fu));
+    mb[3] = (char)(0x80u | (cp & 0x3Fu));
+    return 4u;
+}
+
+static int parse_json_unicode_esc(const char *s, size_t len, size_t *idx, char mb[4], size_t *mlen) {
+    uint32_t cp = 0u;
+    uint32_t lo = 0u;
+    size_t i = *idx;
+    if (parse_hex4(s + i, len - i, &cp) != 0) {
+        return -1;
+    }
+    i += 4u;
+    if (cp >= 0xD800u && cp <= 0xDBFFu) {
+        if (len - i < 6u || s[i] != '\\' || s[i + 1u] != 'u' ||
+            parse_hex4(s + i + 2u, len - i - 2u, &lo) != 0 ||
+            lo < 0xDC00u || lo > 0xDFFFu) {
+            return -1;
+        }
+        i += 6u;
+        cp = 0x10000u + (((cp - 0xD800u) << 10u) | (lo - 0xDC00u));
+    } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+        return -1;
+    }
+    if (cp == 0u) {
+        return -1;
+    }
+    *mlen = encode_utf8_cp(cp, mb);
+    *idx = i;
+    return 0;
+}
+
+static int parse_json_esc(const char *s, size_t len, size_t *idx, char mb[4], size_t *mlen) {
+    char esc;
+    if (*idx >= len) {
+        return -1;
+    }
+    esc = s[(*idx)++];
+    if (esc == 'u') {
+        return parse_json_unicode_esc(s, len, idx, mb, mlen);
+    }
+    *mlen = 1u;
+    switch (esc) {
+        case '"': mb[0] = '"';
+            return 0;
+        case '\\': mb[0] = '\\';
+            return 0;
+        case '/': mb[0] = '/';
+            return 0;
+        case 'b': mb[0] = '\b';
+            return 0;
+        case 'f': mb[0] = '\f';
+            return 0;
+        case 'n': mb[0] = '\n';
+            return 0;
+        case 'r': mb[0] = '\r';
+            return 0;
+        case 't': mb[0] = '\t';
+            return 0;
+        default: return -1;
+    }
+}
+
+static int parse_json_string_token(
+    const char *s,
+    size_t len,
+    size_t *pos,
+    char *out,
+    size_t cap,
+    bool allow_trunc)
+{
+    size_t i = *pos;
+    size_t w = 0u;
     bool trunc = false;
-    if (i >= len || s[i] != '"') return -1;
+    if (i >= len || s[i] != '"') {
+        return -1;
+    }
     i++;
     while (i < len) {
         unsigned char uc = (unsigned char)s[i++];
         char mb[4];
         size_t mlen = 1u;
         if (uc == '"') {
-            if (out && cap > 0u) out[trunc ? 0u : w] = '\0';
+            if (out && cap > 0u) {
+                out[trunc ? 0u : w] = '\0';
+            }
             *pos = i;
             return 0;
         }
-        if (uc < 0x20u) return -1;
+        if (uc < 0x20u) {
+            return -1;
+        }
         if (uc == '\\') {
-            if (i >= len) return -1;
-            char esc = s[i++];
-            if (esc == 'u') {
-                uint32_t cp = 0u, lo = 0u;
-                if (parse_hex4(s + i, len - i, &cp) != 0) return -1;
-                i += 4u;
-                if (cp >= 0xD800u && cp <= 0xDBFFu) {
-                    if (len - i < 6u || s[i] != '\\' || s[i + 1u] != 'u' || parse_hex4(s + i + 2u, len - i - 2u, &lo) != 0 || lo < 0xDC00u || lo > 0xDFFFu) return -1;
-                    i += 6u;
-                    cp = 0x10000u + (((cp - 0xD800u) << 10u) | (lo - 0xDC00u));
-                } else if (cp >= 0xDC00u && cp <= 0xDFFFu) return -1;
-                if (cp == 0u) return -1;
-                if (cp < 0x80u) mb[0] = (char)cp;
-                else if (cp < 0x800u) { mb[0] = (char)(0xC0u | (cp >> 6u)); mb[1] = (char)(0x80u | (cp & 0x3Fu)); mlen = 2u; }
-                else if (cp < 0x10000u) { mb[0] = (char)(0xE0u | (cp >> 12u)); mb[1] = (char)(0x80u | ((cp >> 6u) & 0x3Fu)); mb[2] = (char)(0x80u | (cp & 0x3Fu)); mlen = 3u; }
-                else { mb[0] = (char)(0xF0u | (cp >> 18u)); mb[1] = (char)(0x80u | ((cp >> 12u) & 0x3Fu)); mb[2] = (char)(0x80u | ((cp >> 6u) & 0x3Fu)); mb[3] = (char)(0x80u | (cp & 0x3Fu)); mlen = 4u; }
-            } else {
-                switch (esc) {
-                    case '"': mb[0] = '"'; break;
-                    case '\\': mb[0] = '\\'; break;
-                    case '/': mb[0] = '/'; break;
-                    case 'b': mb[0] = '\b'; break;
-                    case 'f': mb[0] = '\f'; break;
-                    case 'n': mb[0] = '\n'; break;
-                    case 'r': mb[0] = '\r'; break;
-                    case 't': mb[0] = '\t'; break;
-                    default: return -1;
-                }
+            if (parse_json_esc(s, len, &i, mb, &mlen) != 0) {
+                return -1;
             }
-        } else mb[0] = (char)uc;
+        } else {
+            mb[0] = (char)uc;
+        }
         if (out && !trunc) {
-            if (w + mlen >= cap) { if (!allow_trunc) return -1; trunc = true; }
-            else { memcpy(out + w, mb, mlen); w += mlen; }
+            if (w + mlen >= cap) {
+                if (!allow_trunc) {
+                    return -1;
+                }
+                trunc = true;
+            } else {
+                memcpy(out + w, mb, mlen);
+                w += mlen;
+            }
         }
     }
     return -1;
@@ -568,13 +647,19 @@ static int cmd_pack_path(const char *json_path) {
     }
     rewind(fp);
     buf = (char *)malloc((size_t)fsize + 1);
-    if (!buf) { fclose(fp); return 1; }
+    if (!buf) {
+        fclose(fp);
+        return 1;
+    }
     nread = fread(buf, sizeof(char), (size_t)fsize, fp);
     fclose(fp);
     buf[nread] = '\0';
 
     while (pos < nread) {
-        if (buf[pos] != '"') { pos++; continue; }
+        if (buf[pos] != '"') {
+            pos++;
+            continue;
+        }
         if (parse_json_string_token(buf, nread, &pos, key, sizeof(key), true) != 0) {
             free(buf);
             fprintf(stderr, "sparkpipe_cli: malformed JSON string in %s\n", json_path);
@@ -636,8 +721,14 @@ static void sp_sha256_transform(sp_sha256_t *ctx, const uint8_t block[SP_SKL2_SH
         uint32_t s1 = sp_rotr32(w[i - 2u], 17u) ^ sp_rotr32(w[i - 2u], 19u) ^ (w[i - 2u] >> 10u);
         w[i] = w[i - 16u] + s0 + w[i - 7u] + s1;
     }
-    a = ctx->state[0]; b = ctx->state[1]; c = ctx->state[2]; d = ctx->state[3];
-    e = ctx->state[4]; f = ctx->state[5]; g = ctx->state[6]; h = ctx->state[7];
+    a = ctx->state[0];
+        b = ctx->state[1];
+        c = ctx->state[2];
+        d = ctx->state[3];
+    e = ctx->state[4];
+        f = ctx->state[5];
+        g = ctx->state[6];
+        h = ctx->state[7];
     for (uint32_t i = 0u; i < 64u; ++i) {
         uint32_t s1 = sp_rotr32(e, 6u) ^ sp_rotr32(e, 11u) ^ sp_rotr32(e, 25u);
         uint32_t ch = (e & f) ^ ((~e) & g);
@@ -645,11 +736,23 @@ static void sp_sha256_transform(sp_sha256_t *ctx, const uint8_t block[SP_SKL2_SH
         uint32_t s0 = sp_rotr32(a, 2u) ^ sp_rotr32(a, 13u) ^ sp_rotr32(a, 22u);
         uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
         uint32_t t2 = s0 + maj;
-        h = g; g = f; f = e; e = d + t1;
-        d = c; c = b; b = a; a = t1 + t2;
+        h = g;
+            g = f;
+            f = e;
+            e = d + t1;
+        d = c;
+            c = b;
+            b = a;
+            a = t1 + t2;
     }
-    ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
-    ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
+    ctx->state[0] += a;
+        ctx->state[1] += b;
+        ctx->state[2] += c;
+        ctx->state[3] += d;
+    ctx->state[4] += e;
+        ctx->state[5] += f;
+        ctx->state[6] += g;
+        ctx->state[7] += h;
 }
 
 static void sp_sha256_compute(const uint8_t *data, size_t len, uint8_t digest[SP_SKL2_SHA256_BYTES]) {
@@ -702,110 +805,143 @@ static uint64_t sp_read_le64(const uint8_t *p) {
     return v;
 }
 
-static int cmd_verify_bundle(const char *path) {
-    static const uint8_t expected_magic[SP_SKL2_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
+static uint8_t *sp_read_bundle_bytes(const char *path, size_t *len_out) {
     FILE *fp = fopen(path, "rb");
     long fsize;
     size_t n;
     uint8_t *raw;
-    sp_skl2_header_t hdr;
-    size_t off = 0u;
-    uint64_t rem;
-    uint64_t kt;
-    uint64_t mb;
-    uint64_t cb;
-    uint8_t digest[SP_SKL2_SHA256_BYTES];
-    const char *kt_ptr;
-    size_t cursor = 0u;
-
     if (!fp) {
         fprintf(stderr, "sparkpipe_cli: cannot open %s: %s\n", path, strerror(errno));
-        return 1;
+        return NULL;
     }
     if (fseek(fp, 0, SEEK_END) != 0 || (fsize = ftell(fp)) < 0 || fsize > SP_CLI_MAX_BUNDLE) {
         fclose(fp);
         fprintf(stderr, "sparkpipe_cli: invalid bundle size for %s\n", path);
-        return 1;
+        return NULL;
     }
     rewind(fp);
     n = (size_t)fsize;
     if (n < sizeof(sp_skl2_header_t)) {
         fclose(fp);
-        fprintf(stderr, "FAIL %s: truncated header (%zu < %zu)\n", path, n, sizeof(sp_skl2_header_t));
-        return 1;
+        fprintf(stderr, "FAIL %s: truncated header (%zu < %zu)\n",
+            path, n, sizeof(sp_skl2_header_t));
+        return NULL;
     }
     raw = (uint8_t *)malloc(n);
-    if (!raw) {
-        fclose(fp);
-        return 1;
-    }
-    if (fread(raw, sizeof(uint8_t), n, fp) != n) {
+    if (!raw || fread(raw, sizeof(uint8_t), n, fp) != n) {
         free(raw);
         fclose(fp);
         fprintf(stderr, "sparkpipe_cli: read failed for %s\n", path);
-        return 1;
+        return NULL;
     }
     fclose(fp);
+    *len_out = n;
+    return raw;
+}
 
-    memset(&hdr, 0, sizeof(hdr));
-    memcpy(hdr.magic, raw + off, sizeof(hdr.magic)); off += sizeof(hdr.magic);
-    hdr.version = sp_read_le32(raw + off); off += sizeof(uint32_t);
-    hdr.header_bytes = sp_read_le32(raw + off); off += sizeof(uint32_t);
-    memcpy(hdr.arch, raw + off, sizeof(hdr.arch)); off += sizeof(hdr.arch);
-    memcpy(hdr.primitive_name, raw + off, sizeof(hdr.primitive_name)); off += sizeof(hdr.primitive_name);
-    memcpy(hdr.primitive_version, raw + off, sizeof(hdr.primitive_version)); off += sizeof(hdr.primitive_version);
-    size_t sha_off = off;
-    memcpy(hdr.sha256, raw + off, sizeof(hdr.sha256)); off += sizeof(hdr.sha256);
-    hdr.kernel_count = sp_read_le32(raw + off); off += sizeof(uint32_t);
-    hdr.kernel_table_bytes = sp_read_le32(raw + off); off += sizeof(uint32_t);
-    hdr.manifest_bytes = sp_read_le64(raw + off); off += sizeof(uint64_t);
-    hdr.cubin_bytes = sp_read_le64(raw + off);
-    if (memcmp(hdr.magic, expected_magic, sizeof(expected_magic)) != 0) {
-        free(raw); fprintf(stderr, "FAIL %s: bad magic\n", path); return 1;
+static size_t sp_unpack_skl2_hdr(const uint8_t *raw, sp_skl2_header_t *hdr) {
+    size_t off = 0u;
+    size_t sha_off;
+    memset(hdr, 0, sizeof(*hdr));
+    memcpy(hdr->magic, raw + off, sizeof(hdr->magic));
+    off += sizeof(hdr->magic);
+    hdr->version = sp_read_le32(raw + off);
+    off += sizeof(uint32_t);
+    hdr->header_bytes = sp_read_le32(raw + off);
+    off += sizeof(uint32_t);
+    memcpy(hdr->arch, raw + off, sizeof(hdr->arch));
+    off += sizeof(hdr->arch);
+    memcpy(hdr->primitive_name, raw + off, sizeof(hdr->primitive_name));
+    off += sizeof(hdr->primitive_name);
+    memcpy(hdr->primitive_version, raw + off, sizeof(hdr->primitive_version));
+    off += sizeof(hdr->primitive_version);
+    sha_off = off;
+    memcpy(hdr->sha256, raw + off, sizeof(hdr->sha256));
+    off += sizeof(hdr->sha256);
+    hdr->kernel_count = sp_read_le32(raw + off);
+    off += sizeof(uint32_t);
+    hdr->kernel_table_bytes = sp_read_le32(raw + off);
+    off += sizeof(uint32_t);
+    hdr->manifest_bytes = sp_read_le64(raw + off);
+    off += sizeof(uint64_t);
+    hdr->cubin_bytes = sp_read_le64(raw + off);
+    return sha_off;
+}
+
+static int sp_validate_skl2_hdr(const char *path, const uint8_t *raw, size_t n, const sp_skl2_header_t *hdr) {
+    static const uint8_t expected_magic[SP_SKL2_MAGIC_LEN] = {'S', 'K', 'L', '2', 'B', 'I', 'N', '\0'};
+    uint64_t rem;
+    uint64_t kt = (uint64_t)hdr->kernel_table_bytes;
+    uint64_t mb = hdr->manifest_bytes;
+    uint64_t cb = hdr->cubin_bytes;
+    const char *kt_ptr;
+    size_t cursor = 0u;
+    if (memcmp(hdr->magic, expected_magic, sizeof(expected_magic)) != 0 ||
+        hdr->version != (uint32_t)SP_SKL2_VERSION ||
+        hdr->header_bytes != (uint32_t)sizeof(sp_skl2_header_t)) {
+        fprintf(stderr, "FAIL %s: bad header magic/version/bytes\n", path);
+        return 1;
     }
-    if (hdr.version != (uint32_t)SP_SKL2_VERSION) {
-        free(raw); fprintf(stderr, "FAIL %s: unsupported version %u\n", path, hdr.version); return 1;
+    if (memchr(hdr->arch, '\0', sizeof(hdr->arch)) == NULL ||
+        memchr(hdr->primitive_name, '\0', sizeof(hdr->primitive_name)) == NULL ||
+        memchr(hdr->primitive_version, '\0', sizeof(hdr->primitive_version)) == NULL ||
+        hdr->kernel_count == 0u || hdr->kernel_count > (uint32_t)SP_SKL2_MAX_KERNELS) {
+        fprintf(stderr, "FAIL %s: invalid header strings or kernel_count\n", path);
+        return 1;
     }
-    if (hdr.header_bytes != (uint32_t)sizeof(sp_skl2_header_t)) {
-        free(raw); fprintf(stderr, "FAIL %s: bad header_bytes %u\n", path, hdr.header_bytes); return 1;
-    }
-    if (memchr(hdr.arch, '\0', sizeof(hdr.arch)) == NULL ||
-        memchr(hdr.primitive_name, '\0', sizeof(hdr.primitive_name)) == NULL ||
-        memchr(hdr.primitive_version, '\0', sizeof(hdr.primitive_version)) == NULL) {
-        free(raw); fprintf(stderr, "FAIL %s: unterminated header string\n", path); return 1;
-    }
-    if (hdr.kernel_count == 0u || hdr.kernel_count > (uint32_t)SP_SKL2_MAX_KERNELS) {
-        free(raw); fprintf(stderr, "FAIL %s: invalid kernel_count %u\n", path, hdr.kernel_count); return 1;
-    }
-    rem = (uint64_t)n - (uint64_t)hdr.header_bytes;
-    kt = (uint64_t)hdr.kernel_table_bytes; mb = hdr.manifest_bytes; cb = hdr.cubin_bytes;
+    rem = (uint64_t)n - (uint64_t)hdr->header_bytes;
     if (kt > rem || mb > rem - kt || cb != rem - kt - mb || mb < 2u || cb == 0u) {
-        free(raw); fprintf(stderr, "FAIL %s: payload section bounds mismatch\n", path); return 1;
+        fprintf(stderr, "FAIL %s: payload section bounds mismatch\n", path);
+        return 1;
     }
-    const uint8_t *mp = raw + hdr.header_bytes + (size_t)kt;
-    if (memchr(mp, '\0', (size_t)mb) != mp + (size_t)mb - 1u) {
-        free(raw); fprintf(stderr, "FAIL %s: manifest not NUL-terminated\n", path); return 1;
+    if (memchr(raw + hdr->header_bytes + (size_t)kt, '\0', (size_t)mb) !=
+        raw + hdr->header_bytes + (size_t)kt + (size_t)mb - 1u) {
+        fprintf(stderr, "FAIL %s: manifest not NUL-terminated\n", path);
+        return 1;
     }
-    kt_ptr = (const char *)(raw + hdr.header_bytes);
-    for (uint32_t i = 0u; i < hdr.kernel_count; ++i) {
-        const void *nul = cursor < (size_t)kt ? memchr(kt_ptr + cursor, '\0', (size_t)kt - cursor) : NULL;
+    kt_ptr = (const char *)(raw + hdr->header_bytes);
+    for (uint32_t i = 0u; i < hdr->kernel_count; ++i) {
+        const void *nul = cursor < (size_t)kt
+            ? memchr(kt_ptr + cursor, '\0', (size_t)kt - cursor) : NULL;
         if (nul == NULL || (const char *)nul == kt_ptr + cursor) {
-            free(raw); fprintf(stderr, "FAIL %s: malformed kernel name table\n", path); return 1;
+            fprintf(stderr, "FAIL %s: malformed kernel name table\n", path);
+            return 1;
         }
         cursor = (size_t)((const char *)nul - kt_ptr) + 1u;
     }
     if (cursor != (size_t)kt) {
-        free(raw); fprintf(stderr, "FAIL %s: trailing bytes in kernel name table\n", path); return 1;
+        fprintf(stderr, "FAIL %s: trailing bytes in kernel name table\n", path);
+        return 1;
+    }
+    return 0;
+}
+
+static int cmd_verify_bundle(const char *path) {
+    size_t n = 0u;
+    uint8_t *raw = sp_read_bundle_bytes(path, &n);
+    sp_skl2_header_t hdr;
+    size_t sha_off;
+    uint8_t digest[SP_SKL2_SHA256_BYTES];
+    if (!raw) {
+        return 1;
+    }
+    sha_off = sp_unpack_skl2_hdr(raw, &hdr);
+    if (sp_validate_skl2_hdr(path, raw, n, &hdr) != 0) {
+        free(raw);
+        return 1;
     }
     memset(raw + sha_off, 0, sizeof(hdr.sha256));
     sp_sha256_compute(raw, n, digest);
-    if (memcmp(digest, hdr.sha256, sizeof(digest)) != 0) {
-        free(raw); fprintf(stderr, "FAIL %s: SHA-256 mismatch\n", path); return 1;
-    }
     free(raw);
-    printf("PASS %s: version=%u arch=%s primitive=%s@%s kernels=%u manifest=%lluB cubin=%lluB sha256=",
-           path, hdr.version, hdr.arch, hdr.primitive_name, hdr.primitive_version,
-           hdr.kernel_count, (unsigned long long)(mb - 1u), (unsigned long long)cb);
+    if (memcmp(digest, hdr.sha256, sizeof(digest)) != 0) {
+        fprintf(stderr, "FAIL %s: SHA-256 mismatch\n", path);
+        return 1;
+    }
+    printf("PASS %s: version=%u arch=%s primitive=%s@%s kernels=%u "
+        "manifest=%lluB cubin=%lluB sha256=",
+        path, hdr.version, hdr.arch, hdr.primitive_name, hdr.primitive_version,
+        hdr.kernel_count, (unsigned long long)(hdr.manifest_bytes - 1u),
+        (unsigned long long)hdr.cubin_bytes);
     for (size_t i = 0u; i < sizeof(digest); ++i) {
         printf("%02x", (unsigned)digest[i]);
     }
@@ -819,7 +955,8 @@ static void print_usage(FILE *fp) {
         "  sparkpipe_cli status <url> [--metrics] [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
         "  sparkpipe_cli swap <hub_url> <model_id> [--force] [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
         "  sparkpipe_cli models <url> [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
-        "  sparkpipe_cli reload-kernels <url> [--dir <bundle_dir>] [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
+        "  sparkpipe_cli reload-kernels <url> [--dir <bundle_dir>] [--token <tok> | --token-file <path>] [--timeout <s"
+            "ec>]\n"
         "  sparkpipe_cli verify-bundle <file.skl2bin>\n"
         "  sparkpipe_cli pack-path <adapter.json>\n");
 }

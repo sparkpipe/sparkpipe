@@ -210,114 +210,128 @@ static bool SaIsDigitSep(const char *buf, size_t tick_pos)
     return start < tick_pos && isdigit((unsigned char)buf[start]) != 0;
 }
 
-static size_t SaCheckDirectiveLine(const char *line, size_t len, const char *rel, size_t line_no, bool check_includes)
+static bool sa_term_boundary(const char *s, size_t rem, size_t off)
+{
+    return off == rem || (!SaIsIdentChar((unsigned char)s[off]) && s[off] != '.');
+}
+
+static bool sa_is_forbidden_if_expr(const char *s, size_t rem)
+{
+    size_t r = 0u;
+    if (rem == 0u) {
+        return false;
+    }
+    if (s[0] == '0') {
+        while (r < rem && s[r] == '0') {
+            r += 1u;
+        }
+        while (r < rem && (s[r] == 'u' || s[r] == 'U' || s[r] == 'l' || s[r] == 'L')) {
+            r += 1u;
+        }
+        return sa_term_boundary(s, rem, r);
+    }
+    if (SaPrefixAt(s, rem, "false")) {
+        return sa_term_boundary(s, rem, strlen("false"));
+    }
+    if (SaPrefixAt(s, rem, "!1")) {
+        return sa_term_boundary(s, rem, strlen("!1"));
+    }
+    return false;
+}
+
+static bool sa_kw_at(const char *s, size_t rem, const char *kw)
+{
+    size_t klen = strlen(kw);
+    return SaPrefixAt(s, rem, kw) && (klen == rem || !SaIsIdentChar((unsigned char)s[klen]));
+}
+
+static size_t sa_check_include_target(const char *s, size_t rem, const char *rel, size_t line_no)
+{
+    size_t q = 0u;
+    size_t end;
+    char target[SA_PATH_CAP];
+    size_t tlen;
+    while (q < rem && (s[q] == ' ' || s[q] == '\t')) {
+        q += 1u;
+    }
+    if (q >= rem || s[q] != '"') {
+        return 0u;
+    }
+    end = q + 1u;
+    while (end < rem && s[end] != '"') {
+        end += 1u;
+    }
+    tlen = end - (q + 1u);
+    if (end >= rem || tlen >= sizeof(target)) {
+        return 0u;
+    }
+    memcpy(target, s + q + 1u, tlen);
+    target[tlen] = '\0';
+    if (!SaHasAnySuffix(target, SA_SOURCE_SUFFIXES,
+            sizeof(SA_SOURCE_SUFFIXES) / sizeof(SA_SOURCE_SUFFIXES[0]))) {
+        printf("FAIL %s:%zu: include of non-source file %s\n", rel, line_no, target);
+        return 1u;
+    }
+    return 0u;
+}
+
+static size_t SaCheckDirectiveLine(
+    const char *line,
+    size_t len,
+    const char *rel,
+    size_t line_no,
+    bool check_includes)
 {
     size_t p = 0u;
-    size_t fails = 0u;
-    while (p < len && (line[p] == ' ' || line[p] == '\t')) p += 1u;
-    if (p >= len || line[p] != '#')
-    {
+    const char *s;
+    size_t rem;
+    while (p < len && (line[p] == ' ' || line[p] == '\t')) {
+        p += 1u;
+    }
+    if (p >= len || line[p] != '#') {
         return 0u;
     }
     p += 1u;
-    while (p < len && (line[p] == ' ' || line[p] == '\t')) p += 1u;
-    if (p >= len)
-    {
+    while (p < len && (line[p] == ' ' || line[p] == '\t')) {
+        p += 1u;
+    }
+    if (p >= len) {
         return 0u;
     }
-    if ((SaPrefixAt(line + p, len - p, "if") && (p + strlen("if") == len || line[p + strlen("if")] == ' ' || line[p + strlen("if")] == '\t' || line[p + strlen("if")] == '(')) ||
-        (SaPrefixAt(line + p, len - p, "elif") && (p + strlen("elif") == len || line[p + strlen("elif")] == ' ' || line[p + strlen("elif")] == '\t' || line[p + strlen("elif")] == '(')))
-    {
-        size_t q = p + (line[p] == 'i' ? strlen("if") : strlen("elif"));
-        while (q < len && (line[q] == ' ' || line[q] == '\t' || line[q] == '(')) q += 1u;
-        if (q < len)
-        {
-            size_t r = q;
-            bool forbidden = false;
-            if (line[r] == '0')
-            {
-                while (r < len && line[r] == '0') r += 1u;
-                while (r < len && (line[r] == 'u' || line[r] == 'U' || line[r] == 'l' || line[r] == 'L')) r += 1u;
-                if (r == len || (!SaIsIdentChar((unsigned char)line[r]) && line[r] != '.'))
-                {
-                    forbidden = true;
-                }
-            }
-            else if (SaPrefixAt(line + r, len - r, "false"))
-            {
-                r += strlen("false");
-                if (r == len || (!SaIsIdentChar((unsigned char)line[r]) && line[r] != '.'))
-                {
-                    forbidden = true;
-                }
-            }
-            else if (SaPrefixAt(line + r, len - r, "!1"))
-            {
-                r += strlen("!1");
-                if (r == len || (!SaIsIdentChar((unsigned char)line[r]) && line[r] != '.'))
-                {
-                    forbidden = true;
-                }
-            }
-            if (forbidden)
-            {
-                printf("FAIL %s:%zu: forbidden directive\n", rel, line_no);
-                fails += 1u;
-            }
+    s = line + p;
+    rem = len - p;
+    if ((SaPrefixAt(s, rem, "if") && (rem == 2u || s[2] == ' ' || s[2] == '\t' || s[2] == '(')) ||
+        (SaPrefixAt(s, rem, "elif") && (rem == 4u || s[4] == ' ' || s[4] == '\t' || s[4] == '('))) {
+        size_t q = s[0] == 'i' ? 2u : 4u;
+        while (q < rem && (s[q] == ' ' || s[q] == '\t' || s[q] == '(')) {
+            q += 1u;
         }
+        if (q < rem && sa_is_forbidden_if_expr(s + q, rem - q)) {
+            printf("FAIL %s:%zu: forbidden directive\n", rel, line_no);
+            return 1u;
+        }
+        return 0u;
     }
-    else if (SaPrefixAt(line + p, len - p, "warning") && (p + strlen("warning") == len || !SaIsIdentChar((unsigned char)line[p + strlen("warning")])))
-    {
-        printf("FAIL %s:%zu: forbidden directive #warning\n", rel, line_no);
-        fails += 1u;
+    if (sa_kw_at(s, rem, "warning") || sa_kw_at(s, rem, "ident") || sa_kw_at(s, rem, "sccs")) {
+        printf("FAIL %s:%zu: forbidden directive #%.7s\n", rel, line_no, s);
+        return 1u;
     }
-    else if (SaPrefixAt(line + p, len - p, "ident") && (p + strlen("ident") == len || !SaIsIdentChar((unsigned char)line[p + strlen("ident")])))
-    {
-        printf("FAIL %s:%zu: forbidden directive #ident\n", rel, line_no);
-        fails += 1u;
-    }
-    else if (SaPrefixAt(line + p, len - p, "sccs") && (p + strlen("sccs") == len || !SaIsIdentChar((unsigned char)line[p + strlen("sccs")])))
-    {
-        printf("FAIL %s:%zu: forbidden directive #sccs\n", rel, line_no);
-        fails += 1u;
-    }
-    else if (SaPrefixAt(line + p, len - p, "pragma") && (p + strlen("pragma") < len && (line[p + strlen("pragma")] == ' ' || line[p + strlen("pragma")] == '\t')))
-    {
-        size_t q = p + strlen("pragma");
-        while (q < len && (line[q] == ' ' || line[q] == '\t')) q += 1u;
-        if ((SaPrefixAt(line + q, len - q, "message") && (q + strlen("message") == len || !SaIsIdentChar((unsigned char)line[q + strlen("message")]))) ||
-            (SaPrefixAt(line + q, len - q, "comment") && (q + strlen("comment") == len || !SaIsIdentChar((unsigned char)line[q + strlen("comment")]))))
-        {
+    if (SaPrefixAt(s, rem, "pragma") && rem > 6u && (s[6] == ' ' || s[6] == '\t')) {
+        size_t q = 6u;
+        while (q < rem && (s[q] == ' ' || s[q] == '\t')) {
+            q += 1u;
+        }
+        if (sa_kw_at(s + q, rem - q, "message") || sa_kw_at(s + q, rem - q, "comment")) {
             printf("FAIL %s:%zu: forbidden directive #pragma\n", rel, line_no);
-            fails += 1u;
+            return 1u;
         }
+        return 0u;
     }
-    else if (check_includes && SaPrefixAt(line + p, len - p, "include") && (p + strlen("include") < len && (line[p + strlen("include")] == ' ' || line[p + strlen("include")] == '\t')))
-    {
-        size_t q = p + strlen("include");
-        while (q < len && (line[q] == ' ' || line[q] == '\t')) q += 1u;
-        if (q < len && line[q] == '"')
-        {
-            size_t end = q + 1u;
-            while (end < len && line[end] != '"') end += 1u;
-            if (end < len)
-            {
-                char target[SA_PATH_CAP];
-                size_t tlen = end - (q + 1u);
-                if (tlen < sizeof(target))
-                {
-                    memcpy(target, line + q + 1u, tlen);
-                    target[tlen] = '\0';
-                    if (!SaHasAnySuffix(target, SA_SOURCE_SUFFIXES, sizeof(SA_SOURCE_SUFFIXES) / sizeof(SA_SOURCE_SUFFIXES[0])))
-                    {
-                        printf("FAIL %s:%zu: include of non-source file %s\n", rel, line_no, target);
-                        fails += 1u;
-                    }
-                }
-            }
-        }
+    if (check_includes && SaPrefixAt(s, rem, "include") && rem > 7u &&
+        (s[7] == ' ' || s[7] == '\t')) {
+        return sa_check_include_target(s + 7u, rem - 7u, rel, line_no);
     }
-    return fails;
+    return 0u;
 }
 
 #include "sparkpipe_audit_scan_helpers.h"
@@ -384,7 +398,8 @@ static bool SaIsShellShebang(const char *raw, size_t raw_len)
             else if (SaPrefixAt(raw + p, rem, "dash")) sh_len = strlen("dash");
             else if (SaPrefixAt(raw + p, rem, "zsh")) sh_len = strlen("zsh");
             else if (SaPrefixAt(raw + p, rem, "sh")) sh_len = strlen("sh");
-            if (sh_len > 0u && (p + sh_len == end || raw[p + sh_len] == ' ' || raw[p + sh_len] == '\t' || raw[p + sh_len] == '\r'))
+            if (sh_len > 0u && (p + sh_len == end || raw[p + sh_len] == ' ' || raw[p + sh_len] == '\t' || raw[p +
+                sh_len] == '\r'))
             {
                 return true;
             }
@@ -393,7 +408,8 @@ static bool SaIsShellShebang(const char *raw, size_t raw_len)
     return false;
 }
 
-static bool SaExtractHeredocTag(const char *line, size_t len, bool *strip_tabs, char *tag, size_t tag_cap, bool *is_source_target)
+static bool SaExtractHeredocTag(const char *line, size_t len, bool *strip_tabs, char *tag, size_t tag_cap,
+    bool *is_source_target)
 {
     const char *redir = strstr(line, "<<");
     const char *gt;
@@ -520,14 +536,16 @@ static size_t SaScanShell(const char *rel, const char *raw, size_t raw_len)
 
 static bool SaJoinPath(char *dst, size_t cap, const char *a, const char *b, size_t *fails)
 {
-    int n = (a[0] == '\0') ? snprintf(dst, cap, "%s", b) : (b[0] == '\0' ? snprintf(dst, cap, "%s", a) : snprintf(dst, cap, "%s/%s", a, b));
+    int n = (a[0] == '\0') ? snprintf(dst, cap, "%s", b) : (b[0] == '\0' ? snprintf(dst, cap, "%s", a) : snprintf(dst,
+        cap, "%s/%s", a, b));
     if (n >= 0 && (size_t)n < cap) return true;
     printf("FAIL path overflow: %.64s/%.64s\n", a, b);
     if (fails != 0) *fails += 1u;
     return false;
 }
 
-static void SaWalkComments(const char *root, const char *rel_dir, size_t *source_count, size_t *shell_count, size_t *make_count, size_t *total_fails)
+static void SaWalkComments(const char *root, const char *rel_dir, size_t *source_count, size_t *shell_count,
+    size_t *make_count, size_t *total_fails)
 {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
@@ -556,8 +574,10 @@ static void SaWalkComments(const char *root, const char *rel_dir, size_t *source
         else if (S_ISREG(st.st_mode))
         {
             const char *base = ent->d_name;
-            bool is_make = (strcmp(base, "Makefile") == 0 || strcmp(base, "GNUmakefile") == 0 || SaEndsWith(rel, ".mk"));
-            bool is_src = SaHasAnySuffix(rel, SA_SOURCE_SUFFIXES, sizeof(SA_SOURCE_SUFFIXES) / sizeof(SA_SOURCE_SUFFIXES[0]));
+            bool is_make = (strcmp(base, "Makefile") == 0 || strcmp(base, "GNUmakefile") == 0 || SaEndsWith(rel,
+                ".mk"));
+            bool is_src = SaHasAnySuffix(rel, SA_SOURCE_SUFFIXES,
+                sizeof(SA_SOURCE_SUFFIXES) / sizeof(SA_SOURCE_SUFFIXES[0]));
             bool is_sh_ext = SaEndsWith(rel, ".sh") || SaEndsWith(rel, ".bash");
             bool has_dot = strchr(base, '.') != 0;
             SaBuf buf;
@@ -612,7 +632,8 @@ static bool SaMatchGuardLine(const char *line, size_t len, char *macro_out, size
     if (p >= len || line[p] != '#') return false;
     p += 1u;
     while (p < len && isspace((unsigned char)line[p])) p += 1u;
-    if (SaPrefixAt(line + p, len - p, "ifndef") && p + strlen("ifndef") < len && isspace((unsigned char)line[p + strlen("ifndef")]))
+    if (SaPrefixAt(line + p, len - p,
+        "ifndef") && p + strlen("ifndef") < len && isspace((unsigned char)line[p + strlen("ifndef")]))
     {
         p += strlen("ifndef");
         while (p < len && isspace((unsigned char)line[p])) p += 1u;
@@ -661,7 +682,8 @@ static bool SaMatchDefineLine(const char *line, size_t len, char *macro_out, siz
     if (p >= len || line[p] != '#') return false;
     p += 1u;
     while (p < len && isspace((unsigned char)line[p])) p += 1u;
-    if (!SaPrefixAt(line + p, len - p, "define") || p + strlen("define") >= len || !isspace((unsigned char)line[p + strlen("define")])) return false;
+    if (!SaPrefixAt(line + p, len - p,
+        "define") || p + strlen("define") >= len || !isspace((unsigned char)line[p + strlen("define")])) return false;
     p += strlen("define");
     while (p < len && isspace((unsigned char)line[p])) p += 1u;
     while (p < len && SaIsIdentChar((unsigned char)line[p]))
@@ -701,7 +723,8 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
             SaWalkDefaults(root, child_rel, files_checked, fails);
         }
         else if (S_ISREG(st.st_mode) &&
-                 SaHasAnySuffix(ent->d_name, SA_DEFAULT_SUFFIXES, sizeof(SA_DEFAULT_SUFFIXES) / sizeof(SA_DEFAULT_SUFFIXES[0])))
+                 SaHasAnySuffix(ent->d_name, SA_DEFAULT_SUFFIXES,
+                     sizeof(SA_DEFAULT_SUFFIXES) / sizeof(SA_DEFAULT_SUFFIXES[0])))
         {
             SaBuf buf;
             if (SaReadFile(child_full, &buf))
@@ -767,7 +790,10 @@ static uint64_t SaCountFileLines(const char *path, size_t *fails)
     uint64_t lines = 0u;
     bool non_empty = false;
     uint8_t last = '\n';
-    if (fd < 0) { if (fails != 0) *fails += 1u; return 0u; }
+    if (fd < 0) {
+        if (fails != 0) *fails += 1u;
+        return 0u;
+    }
     for (;;)
     {
         ssize_t n = read(fd, chunk, sizeof(chunk));
@@ -816,12 +842,14 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
         }
         else if (S_ISREG(st.st_mode) &&
                  (strcmp(ent->d_name, "Makefile") == 0 ||
-                  SaHasAnySuffix(ent->d_name, SA_SIZE_SUFFIXES, sizeof(SA_SIZE_SUFFIXES) / sizeof(SA_SIZE_SUFFIXES[0]))))
+                  SaHasAnySuffix(ent->d_name, SA_SIZE_SUFFIXES,
+                      sizeof(SA_SIZE_SUFFIXES) / sizeof(SA_SIZE_SUFFIXES[0]))))
         {
             uint64_t n = SaCountFileLines(child_full, fails);
             if (strncmp(child_rel, "skl2/", strlen("skl2/")) == 0) counts->skl2 += n;
             else if (strncmp(child_rel, "tools/", strlen("tools/")) == 0) counts->tools += n;
-            else if (strncmp(child_rel, "runtime/device/nvrm/vendor/", strlen("runtime/device/nvrm/vendor/")) == 0) counts->vendor += n;
+            else if (strncmp(child_rel, "runtime/device/nvrm/vendor/",
+                strlen("runtime/device/nvrm/vendor/")) == 0) counts->vendor += n;
             else counts->inference += n;
         }
     }
@@ -1024,11 +1052,18 @@ static int SaCountCharDiff(const char *s, size_t len, char open_ch, char close_c
     {
         if (in_str)
         {
-            if (s[i] == '\\' && i + 1u < len) { i += 1u; continue; }
+            if (s[i] == '\\' && i + 1u < len) {
+                i += 1u;
+                continue;
+            }
             if (s[i] == q) in_str = false;
             continue;
         }
-        if (s[i] == '"' || s[i] == '\'') { in_str = true; q = s[i]; continue; }
+        if (s[i] == '"' || s[i] == '\'') {
+            in_str = true;
+            q = s[i];
+            continue;
+        }
         if (s[i] == open_ch) net += 1;
         else if (s[i] == close_ch) net -= 1;
     }
@@ -1066,7 +1101,8 @@ static void SaExtractFuncsFromFile(const char *rel, const char *full, SaFunc **f
     sa_free_buf(stripped);
 }
 
-static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, size_t *fn_count, size_t *fn_cap, size_t *files_scanned, size_t *fails)
+static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, size_t *fn_count, size_t *fn_cap,
+    size_t *files_scanned, size_t *fails)
 {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
@@ -1081,7 +1117,8 @@ static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, siz
         char child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (strcmp(ent->d_name, "vendor") == 0 || strcmp(ent->d_name, "tests") == 0 || strcmp(ent->d_name, "build") == 0) continue;
+        if (strcmp(ent->d_name, "vendor") == 0 || strcmp(ent->d_name, "tests") == 0 || strcmp(ent->d_name,
+            "build") == 0) continue;
         if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails) ||
             !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
         if (lstat(child_full, &st) != 0) continue;
@@ -1170,7 +1207,8 @@ static void SaWinTableInsert(SaWinBucket **table, size_t *cap, size_t *used, uin
     (*table)[idx].count += 1u;
 }
 
-static void SaPairTableInsert(SaPairBucket **table, size_t *cap, size_t *used, uint64_t key, uint32_t a_off, uint32_t b_off)
+static void SaPairTableInsert(SaPairBucket **table, size_t *cap, size_t *used, uint64_t key, uint32_t a_off,
+    uint32_t b_off)
 {
     size_t mask;
     size_t idx;
@@ -1292,7 +1330,8 @@ static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fai
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (rel_dir[0] == '\0' &&
-            SaInList(ent->d_name, SA_PURITY_SKIP_DIRS, sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0]))) continue;
+            SaInList(ent->d_name, SA_PURITY_SKIP_DIRS,
+                sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0]))) continue;
         if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, "__pycache__") == 0) continue;
         if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails) ||
             !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
@@ -1455,7 +1494,8 @@ static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *h
     DIR *dir;
     struct dirent *ent;
 
-    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") == 0 || !SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
+    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") == 0 || !SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir,
+        fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -1584,7 +1624,8 @@ static int SaCmdPurity(const char *root)
         printf("FAIL purity: %zu violations (%zu headers checked)\n", fails, headers_checked);
         return 1;
     }
-    printf("PASS purity: 0 C++/CUDA files, 0 non-extern-C __cplusplus blocks, no runtime/device/cuda, clean Makefile (%zu headers checked)\n",
+    printf("PASS purity: 0 C++/CUDA files, 0 non-extern-C __cplusplus blocks, no runtime/device/cuda, clean Makefile ("
+        "%zu headers checked)\n",
            headers_checked);
     return 0;
 }
@@ -1598,7 +1639,8 @@ int main(int argc, char **argv)
 
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_audit <comments|defaults|size|dup|purity|all> [root] [--min-lines N] [--json]\n");
+        fprintf(stderr,
+            "usage: sparkpipe_audit <comments|defaults|size|dup|purity|all> [root] [--min-lines N] [--json]\n");
         return 2;
     }
     for (i = 2; i < argc; ++i)
