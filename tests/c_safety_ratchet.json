@@ -236,10 +236,6 @@
       "bare_int_types": 87,
       "hot_heap_allocs": 18
     },
-    "node/weightd.c": {
-      "bare_int_types": 17,
-      "hot_heap_allocs": 0
-    },
     "node/weightd_mesh.c": {
       "bare_int_types": 137,
       "hot_heap_allocs": 0
@@ -300,18 +296,6 @@
       "bare_int_types": 17,
       "hot_heap_allocs": 6
     },
-    "runtime/device/nvrm/nvrm_launch.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 6
-    },
-    "runtime/device/nvrm/nvrm_manifest.c": {
-      "bare_int_types": 10,
-      "hot_heap_allocs": 3
-    },
-    "runtime/device/nvrm/nvrm_pages.c": {
-      "bare_int_types": 16,
-      "hot_heap_allocs": 5
-    },
     "runtime/device/nvrm/nvrm_qmd.c": {
       "bare_int_types": 2,
       "hot_heap_allocs": 0
@@ -319,10 +303,6 @@
     "runtime/device/nvrm/nvrm_register.c": {
       "bare_int_types": 32,
       "hot_heap_allocs": 26
-    },
-    "runtime/device/nvrm/nvrm_submit.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "bare_int_types": 43,

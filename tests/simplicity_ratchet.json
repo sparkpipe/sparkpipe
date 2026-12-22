@@ -677,7 +677,7 @@
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
       "max_nesting": 3,
-      "max_cognitive": 20,
+      "max_cognitive": 14,
       "max_params": 12,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
@@ -1404,15 +1404,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "node/weightd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 16,
-      "max_params": 4,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "node/weightd_mesh.c": {
       "max_nesting": 4,
       "max_cognitive": 59,
@@ -1567,28 +1558,10 @@
       "goto_count": 0
     },
     "runtime/device/nvrm/nvrm_launch.c": {
-      "max_nesting": 3,
-      "max_cognitive": 19,
+      "max_nesting": 2,
+      "max_cognitive": 11,
       "max_params": 7,
       "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_manifest.c": {
-      "max_nesting": 2,
-      "max_cognitive": 16,
-      "max_params": 6,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 2,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_pages.c": {
-      "max_nesting": 3,
-      "max_cognitive": 20,
-      "max_params": 6,
-      "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1626,7 +1599,7 @@
       "max_params": 7,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
-      "assign_in_cond": 3,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
