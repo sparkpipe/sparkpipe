@@ -67,7 +67,7 @@
     "model": "dsv41dspark",
     "revision": "1214",
     "context_bytes": 1073741824,
-    "wait_ms": 30
+    "wait_ms": 12
    }
   },
   {
@@ -156,7 +156,7 @@
     "model": "kexaone2dspark",
     "revision": "e42409dbd652",
     "context_bytes": 8589934592,
-    "wait_ms": 30
+    "wait_ms": 12
    }
   },
   {
@@ -178,7 +178,7 @@
     "model": "axk2dspark",
     "revision": "0b278334dfce",
     "context_bytes": 4294967296,
-    "wait_ms": 30
+    "wait_ms": 12
    }
   },
   {
