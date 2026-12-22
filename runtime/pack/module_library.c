@@ -629,7 +629,6 @@ typedef struct SparkPublishCtx {
 
 static SparkStatus SparkPublishPreparePaths(SparkPublishCtx *ctx)
 {
-    SparkStatus status;
     const SparkModulePublishRequest *request = ctx->request;
     SparkModulePublishReport *report = ctx->report;
 
