@@ -1233,11 +1233,10 @@ static int RunRankProcess(const RunOptions *options, SparkDeviceStageRunnerConfi
 {
 	char hosts_text[4096];
 	const char *hosts[SPARK_DEVICE_COLLECTIVE_MAX_RANKS];
-	const char *mark = strstr(options->pack,"rank00");
 	char *cursor = hosts_text;
 	uint32_t index;
 	if ( options->tp_degree < 2u || options->tp_rank >= options->tp_degree || options->tp_degree > SPARK_DEVICE_COLLECTIVE_MAX_RANKS ||
-		strlen(options->pack) >= pack_bytes )
+		strlen(options->pack) + 2u >= pack_bytes )
 	{
 		fprintf(stderr,"metal_stage_run: --rank needs --tp N with the rank below N\n");
 		return(1);
@@ -1251,12 +1250,7 @@ static int RunRankProcess(const RunOptions *options, SparkDeviceStageRunnerConfi
 			*comma = 0;
 		cursor = comma != 0 ? comma + 1 : 0;
 	}
-	memcpy(pack,options->pack,strlen(options->pack) + 1u);
-	if ( mark != 0 )
-	{
-		pack[mark - options->pack + 4] = (char)('0' + options->tp_rank / 10u);
-		pack[mark - options->pack + 5] = (char)('0' + options->tp_rank % 10u);
-	}
+	(void)SparkDeviceRankPath(options->pack,options->tp_rank,pack,pack_bytes);
 	if ( SparkDeviceCollectiveTb5Create(collective,options->tp_degree,options->tp_rank,hosts,(uint16_t)(options->tp_port != 0u ? options->tp_port : 47100u)) !=
 		SPARK_STATUS_OK )
 	{

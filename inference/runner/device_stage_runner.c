@@ -402,15 +402,15 @@ static SparkStatus RunnerGroupDispatch(RunnerGroup *group, uint32_t command)
 
 static SparkStatus RunnerGroupOpen(SparkDeviceStageRunner **out, const SparkDeviceStageRunnerConfig *config)
 {
-	const char *mark = strstr(config->pack_path,"rank00");
+	char probe[sizeof(((RunnerGroup *)0)->paths[0])];
 	SparkDeviceStageRunner *leader;
 	RunnerGroup *group;
 	uint32_t rank;
 	SparkStatus status;
 	*out = 0;
-	if ( mark == 0 || strlen(config->pack_path) >= sizeof(((RunnerGroup *)0)->paths[0]) )
+	if ( SparkDeviceRankPath(config->pack_path,0u,probe,sizeof(probe)) == 0u )
 	{
-		fprintf(stderr,"device_stage_runner: a TP%u group names rank 00's pack; the path holds rank00 where each rank's number goes\n",config->tp_degree);
+		fprintf(stderr,"device_stage_runner: TP%u group path needs rank00 or rank0\n",config->tp_degree);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	leader = (SparkDeviceStageRunner *)calloc(1u,sizeof(*leader));
@@ -426,9 +426,7 @@ static SparkStatus RunnerGroupOpen(SparkDeviceStageRunner **out, const SparkDevi
 	{
 		SparkDeviceStageRunnerConfig member = *config;
 		char *path = group->paths[rank];
-		memcpy(path,config->pack_path,strlen(config->pack_path) + 1u);
-		path[mark - config->pack_path + 4] = (char)('0' + rank / 10u);
-		path[mark - config->pack_path + 5] = (char)('0' + rank % 10u);
+		(void)SparkDeviceRankPath(config->pack_path,rank,path,sizeof(group->paths[rank]));
 		member.pack_path = path; member.tp_rank = rank; member.collective = &group->collective;
 		status = RunnerOpenRank(&group->ranks[rank],&member,0u);
 		if ( status != SPARK_STATUS_OK )

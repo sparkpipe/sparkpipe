@@ -2,6 +2,7 @@
 #define SPARKPIPE_INFERENCE_RUNNER_DEVICE_STAGE_RUNNER_H
 
 #include <stdint.h>
+#include <string.h>
 
 #include "inference/kernels/metal/kernel_params.h"
 #include "inference/runner/device_collective.h"
@@ -99,6 +100,31 @@ const SparkStageRunnerModelGeometry *SparkDeviceStageRunnerGeometry(const SparkD
 SparkStatus SparkDeviceStageRunnerInfoGet(const SparkDeviceStageRunner *runner, SparkDeviceStageRunnerInfo *info);
 void *SparkDeviceStageRunnerModel(const SparkDeviceStageRunner *runner);
 void SparkDeviceStageRunnerClose(SparkDeviceStageRunner *runner);
+
+static inline uint32_t SparkDeviceRankPath(const char *src, uint32_t rank, char *dst, size_t cap)
+{
+	const char *m2 = strstr(src, "rank00"), *m1 = m2 == 0 ? strstr(src, "rank0") : 0;
+	const size_t len = strlen(src);
+	if ( len + 2u >= cap ) return 0u;
+	if ( m2 != 0 )
+	{
+		memcpy(dst, src, len + 1u);
+		dst[m2 - src + 4] = (char)('0' + rank / 10u);
+		dst[m2 - src + 5] = (char)('0' + rank % 10u);
+		return 1u;
+	}
+	if ( m1 != 0 )
+	{
+		const size_t pre = (size_t)(m1 - src) + 4u, wide = rank >= 10u ? 1u : 0u;
+		memcpy(dst, src, pre);
+		if ( wide != 0u ) dst[pre] = (char)('0' + rank / 10u);
+		dst[pre + wide] = (char)('0' + rank % 10u);
+		memcpy(dst + pre + wide + 1u, m1 + 5, len - (pre + 1u) + 1u);
+		return 1u;
+	}
+	memcpy(dst, src, len + 1u);
+	return 0u;
+}
 
 #ifdef __cplusplus
 }
