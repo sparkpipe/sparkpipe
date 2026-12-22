@@ -254,11 +254,11 @@ static SparkStatus D41BindLayer(D41State *s, const SparkStageRunnerDeviceWeights
 	SparkDeviceStage *st = &s->base.stage;
 	D41Layer *l = &s->layers[i];
 	const D41TensorBind t[] = {
-		{ "attn_norm", "f32", DD_HIDDEN * sizeof(float), &l->norm[D41_ATTENTION_PART] },
-		{ "ffn_norm", "f32", DD_HIDDEN * sizeof(float), &l->norm[D41_FFN_PART] },
-		{ "q_norm", "f32", DD_Q_LORA * sizeof(float), &l->q_norm }, { "kv_norm", "f32", DD_HEAD_DIM * sizeof(float), &l->kv_norm },
-		{ "sinks", "f32", (uint64_t)v->heads * sizeof(float), &l->sinks },
-		{ "router", "bf16", (uint64_t)DD_EXPERTS * DD_HIDDEN * 2u, &l->router }, { "router_bias", "f32", DD_EXPERTS * sizeof(float), &l->router_bias } };
+		{ "attn_norm", "f32", DD_HIDDEN * 4u, &l->norm[D41_ATTENTION_PART] },
+		{ "ffn_norm", "f32", DD_HIDDEN * 4u, &l->norm[D41_FFN_PART] },
+		{ "q_norm", "f32", DD_Q_LORA * 4u, &l->q_norm }, { "kv_norm", "f32", DD_HEAD_DIM * 4u, &l->kv_norm },
+		{ "sinks", "f32", (uint64_t)v->heads * 4u, &l->sinks },
+		{ "router", "bf16", (uint64_t)DD_EXPERTS * DD_HIDDEN * 2u, &l->router }, { "router_bias", "f32", DD_EXPERTS * 4u, &l->router_bias } };
 	const D41WeightBind wb[] = {
 		{ "q_a", DD_Q_LORA, DD_HIDDEN, &l->q_a }, { "q_b", v->query_width, DD_Q_LORA, &l->q_b }, { "kv", DD_HEAD_DIM, DD_HIDDEN, &l->kv },
 		{ "o_a", v->output_width, DD_GROUP_INPUT, &l->o_a }, { "o_b", DD_HIDDEN, v->output_width, &l->o_b },
@@ -270,8 +270,8 @@ static SparkStatus D41BindLayer(D41State *s, const SparkStageRunnerDeviceWeights
 	if ( status == SPARK_STATUS_OK && D41KvSource(i) != 0u )
 	{
 		const D41TensorBind ct[] = { { "c_kv", "bf16", (uint64_t)DD_HEAD_DIM * DD_HIDDEN * 2u, &l->c_kv },
-			{ "c_norm", "f32", DD_HEAD_DIM * sizeof(float), &l->c_norm },
-			{ "idx_k", "bf16", (uint64_t)DD_INDEX_DIM * DD_HEAD_DIM * 2u, &l->idx_k }, { "idx_k_norm", "f32", DD_INDEX_DIM * sizeof(float), &l->idx_k_norm } };
+			{ "c_norm", "f32", DD_HEAD_DIM * 4u, &l->c_norm },
+			{ "idx_k", "bf16", (uint64_t)DD_INDEX_DIM * DD_HEAD_DIM * 2u, &l->idx_k }, { "idx_k_norm", "f32", DD_INDEX_DIM * 4u, &l->idx_k_norm } };
 		status = D41BindTensors(st, w, i, ct, 4u);
 		if ( status == SPARK_STATUS_OK && D41Ratio(i) == 2u )
 			status = SparkDeviceStageLayerTensor(st, w, i, "c_gate", "bf16", (uint64_t)DD_HEAD_DIM * DD_HIDDEN * 2u, &l->c_gate);
@@ -579,9 +579,9 @@ static SparkStatus D41Attend(D41State *s, const SparkDeviceFrame *f, uint32_t i)
 		const uint32_t n = (uint64_t)(rows - first) < fit ? rows - first : (uint32_t)fit;
 		SparkOpsPaged win = paged, comp = extra;
 		SparkAttentionParams p = base;
-		win.sequence_of_row = comp.sequence_of_row = D41SliceRows(f->t.sequence_of_row, first, n, sizeof(uint32_t));
-		win.positions = win.slots = D41SliceRows(f->t.positions, first, n, sizeof(uint32_t));
-		comp.positions = D41SliceRows(extra.positions, first, n, sizeof(uint32_t));
+		win.sequence_of_row = comp.sequence_of_row = D41SliceRows(f->t.sequence_of_row, first, n, 4u);
+		win.positions = win.slots = D41SliceRows(f->t.positions, first, n, 4u);
+		comp.positions = D41SliceRows(extra.positions, first, n, 4u);
 		p.rows = n;
 		status = SparkIndexerAttentionExtra(s->base.stage.ops, f->queue, &win, &comp, D41SliceRows(s->query, first, n, qrow), &l->sinks,
 			D41SliceRows(s->selected, first, n, srow), DD_DENSE_KEYS, s->records, D41SliceRows(s->attended, first, n, qrow), &p, f->t.host_positions + first);
@@ -613,13 +613,14 @@ static SparkStatus D41Attention(void *raw, void *raw_frame, uint32_t i)
 	for ( uint32_t g = 0u; g < v->groups && status == SPARK_STATUS_OK; g++ )
 	{
 		SparkDeviceWeight part = l->o_a;
-		const uint64_t vals = (uint64_t)DD_O_LORA * DD_GROUP_INPUT, scales = vals / SPARK_MXFP8_GROUP;
+		const uint64_t e = (uint64_t)DD_O_LORA * DD_GROUP_INPUT, fp8 = l->o_a.scale.bytes != 0u;
+		const uint64_t vals = fp8 ? e : e * 2u, sg = l->o_a.scale_group;
+		const uint64_t scales = sg ? e / sg : e / SPARK_FP8_SCALE_K * 4u;
 		part.values = SparkTensorSlice(l->o_a.values, g * vals, vals);
-		part.scale = SparkTensorSlice(l->o_a.scale, g * scales, scales);
-		status = D41Linear(s, f, SparkTensorSlice(s->attended, (uint64_t)g * DD_GROUP_INPUT * sizeof(uint16_t),
-			s->attended.bytes - (uint64_t)g * DD_GROUP_INPUT * sizeof(uint16_t)), v->query_width, &part,
-			SparkTensorSlice(s->wo_a_out, (uint64_t)g * DD_O_LORA * sizeof(uint16_t), s->wo_a_out.bytes - (uint64_t)g * DD_O_LORA * sizeof(uint16_t)),
-			v->output_width, DD_GROUP_INPUT, DD_O_LORA);
+		if ( fp8 ) part.scale = SparkTensorSlice(l->o_a.scale, g * scales, scales);
+		const uint64_t ao = (uint64_t)g * DD_GROUP_INPUT * 2u, wo = (uint64_t)g * DD_O_LORA * 2u;
+		status = D41Linear(s, f, SparkTensorSlice(s->attended, ao, s->attended.bytes - ao), v->query_width,
+			&part, SparkTensorSlice(s->wo_a_out, wo, s->wo_a_out.bytes - wo), v->output_width, DD_GROUP_INPUT, DD_O_LORA);
 	}
 	SPARK_TRY(status, D41Qdq(s, f, s->wo_a_out, s->wo_a_out, v->output_width, SPARK_QDQ_FP8));
 	SPARK_TRY(status, D41Linear(s, f, s->wo_a_out, v->output_width, &l->o_b, s->partial, DD_HIDDEN, v->output_width, DD_HIDDEN));

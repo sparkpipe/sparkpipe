@@ -178,7 +178,7 @@ static SparkStatus Step5SplitMlp(Step5DeviceState *state, const SparkDeviceFrame
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, g, state->gate_buf, 2u * inter, rows, kHidden, inter);
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, u,
 		SparkTensorSlice(state->gate_buf, (uint64_t)inter * 2u, state->gate_buf.bytes - (uint64_t)inter * 2u), 2u * inter, rows, kHidden, inter));
-	SPARK_TRY(st, SparkOpsGatedMul(s->ops, frame->queue, state->gate_buf, state->act_buf, &sp, SPARK_GATED_SILU_GATE_LIMIT));
+	SPARK_TRY(st, SparkOpsGatedMul(s->ops, frame->queue, state->gate_buf, state->act_buf, &sp, SPARK_GATED_SILU_CLAMP));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->act_buf, inter, d, out, kHidden, rows, inter, kHidden));
 	return st;
 }
@@ -200,7 +200,7 @@ static SparkStatus Step5Attn(Step5DeviceState *state, const SparkDeviceFrame *fr
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
 		.query_stride = qw, .output_stride = qw, .scale = kQkScale, .row_exact = s->step_exact, .window = csa ? 0u : kWindow };
 	const SparkHeadGateParams gp = { .rows = rows, .heads = state->local_heads, .head_dimension = kHeadDim,
-		.gate_stride = state->local_heads, .gate_head_stride = 1u, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
+		.gate_stride = state->local_heads, .gate_head_stride = 0u, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->q_proj, state->q_buf, qw, rows, kHidden, qw);
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->k_proj, state->k_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->v_proj, state->v_buf, kvw, rows, kHidden, kvw));
@@ -220,7 +220,7 @@ static SparkStatus Step5Moe(Step5DeviceState *state, const SparkDeviceFrame *fra
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows;
-	const SparkDeviceRoutedFfnShape ffn = { state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU_GATE_LIMIT, 1u, kSwigluLimit, 0.0f, 0u };
+	const SparkDeviceRoutedFfnShape ffn = { state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU_CLAMP, 1u, kSwigluLimit, 0.0f, 0u };
 	SparkRouteParams route;
 	SparkStatus st = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->moe_gate, l->moe_bias, state->router_logits,
 		&state->experts, rows, kHidden, kExperts, state->local_experts, kTopK, state->tp_degree, kRouteScale, 1u, 0u, 0u, 0u, kHidden, &route);

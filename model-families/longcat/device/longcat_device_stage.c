@@ -73,7 +73,10 @@ static uint32_t LongcatScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * heads * kSlot * 2u, &state->attention.packed },
 		{ SparkOpsAttentionScratchBytes(s->max_rows, lh, kLatent, s->max_positions), &state->attention.records },
 		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u, &state->attention.value },
-		{ rows * 2u * state->dense_rows * 2u, &state->ffn_scratch.gate_up }, { rows * state->dense_rows * 2u, &state->ffn_scratch.act }
+		{ rows * 2u * state->dense_rows * 2u, &state->ffn_scratch.gate_up },
+		{ rows * state->dense_rows * 2u, &state->ffn_scratch.act },
+		{ SparkDeviceStageMax(2u * state->dense_rows,
+			SparkDeviceStageMax(heads * kQkDim, kHidden)) * kHidden * 2u, &s->dequant }
 	};
 	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
@@ -90,6 +93,9 @@ static SparkStatus LongcatBindExpert(LongcatState *state, const SparkStageRunner
 	const char *name, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
 {
 	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t le = state->local_experts;
+	if ( SparkDeviceStageBindExpertFp8(s, w, i, name, le, kTopK, rows, cols, SPARK_FP8_SCALE_K, m) == SPARK_STATUS_OK )
+		return SPARK_STATUS_OK;
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)state->local_experts * rows * cols * 2u, &m->values);
 	m->codec = SPARK_WEIGHT_CODEC_BF16;
 	m->scale = (SparkTensor){ 0 };
@@ -126,7 +132,7 @@ static SparkStatus LongcatMoe(LongcatState *state, const SparkDeviceFrame *frame
 	const SparkDeviceRoutedFfnShape ffn = { state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU, 1u, 0.0f, 0.0f, 0u };
 	SparkRouteParams route;
 	SparkStatus st = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router, l->router_bias, state->router_logits,
-		&state->experts, rows, kHidden, kTotalExperts, state->local_experts, kTopK, 2u, 1.0f, 1u, 0u, 0u, 0u, kHidden, &route);
+		&state->experts, rows, kHidden, kTotalExperts, state->local_experts, kTopK, state->tp_degree, 1.0f, 1u, 0u, 0u, 0u, kHidden, &route);
 	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts, state->normed));
 	SPARK_TRY(st, SparkDeviceGatedFfn(s, frame->queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame->t, &l->dense, &state->ffn_scratch, state->normed, state->dense_out));
 	SPARK_TRY(st, SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->dense_out, state->partial, &route));

@@ -163,16 +163,17 @@ static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceF
 		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = qkvgw, .pool_pages = paged.pool_pages };
 	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
 		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .gate_stride = qkvgw, .scale = kAttnScale, .output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16,
-		.row_exact = s->step_exact, .window = full ? 0u : kWindow };
+		.query_stride = qw, .output_stride = qw, .gate_stride = qkvgw, .gate_head_stride = kHeadDim, .scale = kAttnScale,
+		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .row_exact = s->step_exact, .window = full ? 0u : kWindow };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->qkv_gate, state->qkvg, qkvgw, rows, kHidden, qkvgw);
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->query, &qr));
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->key, &kr));
 	paged.kv_heads = state->local_kv;
+	const uint64_t voff = (uint64_t)(qw + kvw) * 2u, goff = (uint64_t)(qw + 2u * kvw) * 2u;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->key,
-		SparkTensorSlice(state->qkvg, (uint64_t)(qw + kvw) * 2u, state->qkvg.bytes - (uint64_t)(qw + kvw) * 2u), &kvp));
+		SparkTensorSlice(state->qkvg, voff, state->qkvg.bytes - voff), &kvp));
 	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->query,
-		SparkTensorSlice(state->qkvg, (uint64_t)(qw + 2u * kvw) * 2u, state->qkvg.bytes - (uint64_t)(qw + 2u * kvw) * 2u),
+		SparkTensorSlice(state->qkvg, goff, state->qkvg.bytes - goff),
 		0, state->records, state->attn_out, &ap, frame->t.host_positions, frame->t.host_sequence_of_row));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->attn_out, qw, l->o_proj, state->partial, kHidden, rows, qw, kHidden));
 	SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame->queue, state->partial, rows));

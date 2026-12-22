@@ -7743,7 +7743,9 @@ int main(int argc, char **argv)
 			muse_full = { 32u, 2u, 128u, 4608u, 4352u, 0u, SPARK_ATTENTION_GATE_SIGMOID_BF16, 0.08838834764831845f, 1u, 0u, 0u },
 			mimo_sliding = { 16u, 4u, 192u, 512u, 0u, 128u, 0u, 0.07216878364870322f, 0u, 128u, 1u },
 			mimo_full = { 16u, 4u, 192u, 512u, 0u, 0u, 0u, 0.07216878364870322f, 0u, 128u, 0u },
-			latent = { 8u, 1u, 576u, 512u, 0u, 0u, 0u, 0.07216878364870322f, 0u, 512u, 0u };
+			latent = { 8u, 1u, 576u, 512u, 0u, 0u, 0u, 0.07216878364870322f, 0u, 512u, 0u },
+			tiny64 = { 16u, 2u, 64u, 1280u, 1152u, 0u, SPARK_ATTENTION_GATE_SIGMOID_BF16, 0.125f, 1u, 0u, 0u },
+			mid192 = { 8u, 1u, 192u, 1920u, 1728u, 0u, 0u, 0.07216878364870322f, 0u, 0u, 0u };
 		att = sliding;
 		TestAttention(2048u,1u,0u);
 		TestAttention(2048u,64u,1u);
@@ -7763,6 +7765,12 @@ int main(int argc, char **argv)
 		TestAttention(1000u,4u,0u);
 		TestAttention(300u,40u,1u);
 		att = latent;
+		TestAttention(1000u,2u,0u);
+		TestAttention(300u,40u,1u);
+		att = tiny64;
+		TestAttention(1000u,2u,0u);
+		TestAttention(300u,40u,1u);
+		att = mid192;
 		TestAttention(1000u,2u,0u);
 		TestAttention(300u,40u,1u);
 		att = qwen;
