@@ -19,13 +19,30 @@ typedef struct SparkRopePlan {
     SparkRopePlanDomain sliding;
 } SparkRopePlan;
 
+static inline uint32_t spark_rope_pos_finite(float x, float min_exclusive)
+{
+    return (isfinite(x) != 0 && x > min_exclusive) ? 1u : 0u;
+}
+
+static inline uint32_t spark_rope_domain_valid(const SparkRopePlanDomain *d)
+{
+    if (d == 0 || d->rotary_dimension < 2u) {
+        return 0u;
+    }
+    if (spark_rope_pos_finite(d->theta, 1.0f) == 0u ||
+        spark_rope_pos_finite(d->yarn_factor, 1.0f) == 0u) {
+        return 0u;
+    }
+    if (spark_rope_pos_finite(d->original_positions, 0.0f) == 0u) {
+        return 0u;
+    }
+    return (spark_rope_pos_finite(d->beta_fast, 0.0f) != 0u &&
+        spark_rope_pos_finite(d->beta_slow, 0.0f) != 0u) ? 1u : 0u;
+}
+
 static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain *d, float *inv)
 {
-    if (d == 0 || inv == 0 || d->rotary_dimension < 2u || !isfinite(d->theta) ||
-        d->theta <= 1.0f || !isfinite(d->yarn_factor) || d->yarn_factor <= 1.0f ||
-        !isfinite(d->original_positions) || d->original_positions <= 0.0f ||
-        !isfinite(d->beta_fast) || d->beta_fast <= 0.0f ||
-        !isfinite(d->beta_slow) || d->beta_slow <= 0.0f) {
+    if (inv == 0 || spark_rope_domain_valid(d) == 0u) {
         return;
     }
     const float denom = 2.0f * logf(d->theta);
@@ -44,6 +61,39 @@ static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain 
     }
 }
 
+static inline double spark_rope_clamp_d(double val, double hi)
+{
+    if (val <= 0.0) {
+        return 0.0;
+    }
+    return val < hi ? val : hi;
+}
+
+static inline float spark_rope_clamp01_f(float val)
+{
+    if (val <= 0.0f) {
+        return 0.0f;
+    }
+    return val < 1.0f ? val : 1.0f;
+}
+
+static inline uint32_t spark_rope_ramp_args_ok(
+    uint32_t rope,
+    float theta,
+    float factor,
+    float beta_fast,
+    float beta_slow)
+{
+    if (rope < 2u || spark_rope_pos_finite(theta, 1.0f) == 0u) {
+        return 0u;
+    }
+    if (spark_rope_pos_finite(factor, 0.0f) == 0u) {
+        return 0u;
+    }
+    return (spark_rope_pos_finite(beta_fast, 0.0f) != 0u &&
+        spark_rope_pos_finite(beta_slow, 0.0f) != 0u) ? 1u : 0u;
+}
+
 static inline void SparkRopeYarnRampTable(
     float *table,
     uint32_t rope,
@@ -56,9 +106,8 @@ static inline void SparkRopeYarnRampTable(
     if (table == 0) {
         return;
     }
-    if (rope < 2u || !isfinite(theta) || theta <= 1.0f || !isfinite(factor) ||
-        factor <= 0.0f || !isfinite(beta_fast) || beta_fast <= 0.0f ||
-        !isfinite(beta_slow) || beta_slow <= 0.0f || original_positions == 0u) {
+    if (original_positions == 0u ||
+        spark_rope_ramp_args_ok(rope, theta, factor, beta_fast, beta_slow) == 0u) {
         for (uint32_t i = 0u; i < rope / 2u; ++i) {
             table[i] = 0.0f;
         }
@@ -70,8 +119,8 @@ static inline void SparkRopeYarnRampTable(
         log((double)original_positions / ((double)beta_fast * pi2)) / denom);
     double hi = ceil((double)rope *
         log((double)original_positions / ((double)beta_slow * pi2)) / denom);
-    lo = lo > 0.0 ? (lo < (double)(rope - 1u) ? lo : (double)(rope - 1u)) : 0.0;
-    hi = hi > 0.0 ? (hi < (double)(rope - 1u) ? hi : (double)(rope - 1u)) : 0.0;
+    lo = spark_rope_clamp_d(lo, (double)(rope - 1u));
+    hi = spark_rope_clamp_d(hi, (double)(rope - 1u));
     if (hi <= lo) {
         hi = lo + 0.001;
     }
@@ -79,8 +128,7 @@ static inline void SparkRopeYarnRampTable(
         const float freq = powf(theta, (float)(2u * i) / (float)rope);
         const float ext = 1.0f / freq;
         const float interp = 1.0f / (factor * freq);
-        float r = ((float)i - (float)lo) / ((float)hi - (float)lo);
-        r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
+        const float r = spark_rope_clamp01_f(((float)i - (float)lo) / ((float)hi - (float)lo));
         const float ef = 1.0f - r;
         table[i] = interp * (1.0f - ef) + ext * ef;
     }
@@ -90,8 +138,10 @@ static inline uint32_t SparkRopePlanYarnTableIsValid(
     const SparkRopePlanDomain *d,
     const float *inv)
 {
-    if (d == 0 || inv == 0 || d->rotary_dimension < 2u ||
-        !isfinite(d->theta) || d->theta <= 1.0f || inv[0] != 1.0f) {
+    if (d == 0 || inv == 0 || d->rotary_dimension < 2u) {
+        return 0u;
+    }
+    if (spark_rope_pos_finite(d->theta, 1.0f) == 0u || inv[0] != 1.0f) {
         return 0u;
     }
     for (uint32_t i = 1u; i < d->rotary_dimension / 2u; ++i) {

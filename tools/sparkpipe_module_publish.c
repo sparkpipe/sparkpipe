@@ -101,7 +101,7 @@ int main(int argument_count, char **arguments)
 
     parse_rc = spark_parse_args((int32_t)argument_count, arguments, &request, validator_arguments);
     if (parse_rc != 0) {
-        return (int)parse_rc;
+        return parse_rc;
     }
     status = SparkPublishValidatedModule(&request, &report, error_buffer, sizeof(error_buffer));
     if (status != SPARK_STATUS_OK) {

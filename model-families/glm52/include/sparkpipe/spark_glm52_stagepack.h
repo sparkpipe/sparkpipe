@@ -196,6 +196,19 @@ static inline uint32_t SparkGlm52StagePackKindIsLinear(uint32_t tensor_kind)
     }
 }
 
+static inline uint32_t sg52_norm_gate_ok(
+    const SparkGlm52StagePackGeometry *g,
+    uint32_t kind,
+    uint32_t is_dense_layer)
+{
+    uint32_t post_gate = (kind == SPARK_GLM52_STAGEPACK_TENSOR_POST_NORM_GATE_DOWN ||
+        kind == SPARK_GLM52_STAGEPACK_TENSOR_POST_NORM_GATE_UP) ? 1u : 0u;
+    if (g->norm_gate_rank == 0u) {
+        return 0u;
+    }
+    return (post_gate != 0u && is_dense_layer != 0u) ? 0u : 1u;
+}
+
 static inline int32_t sg52_check_layer(
     const SparkGlm52StagePackGeometry *g,
     uint32_t kind,
@@ -210,12 +223,9 @@ static inline int32_t sg52_check_layer(
     if (SparkGlm52StagePackKindIsIndexer(kind) != 0u && g->has_indexer(layer) == 0u) {
         return -3;
     }
-    if (SparkGlm52StagePackKindIsNormGate(kind) != 0u) {
-        uint32_t post_gate = (kind == SPARK_GLM52_STAGEPACK_TENSOR_POST_NORM_GATE_DOWN ||
-            kind == SPARK_GLM52_STAGEPACK_TENSOR_POST_NORM_GATE_UP) ? 1u : 0u;
-        if (g->norm_gate_rank == 0u || (post_gate != 0u && is_dense_layer != 0u)) {
-            return -9;
-        }
+    if (SparkGlm52StagePackKindIsNormGate(kind) != 0u &&
+        sg52_norm_gate_ok(g, kind, is_dense_layer) == 0u) {
+        return -9;
     }
     if (SparkGlm52StagePackKindIsDense(kind) != is_dense_layer &&
         (SparkGlm52StagePackKindIsDense(kind) != 0u ||

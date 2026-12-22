@@ -256,14 +256,6 @@
       "bare_int_types": 6,
       "hot_heap_allocs": 7
     },
-    "ring/transport/rdma.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 4
-    },
-    "ring/transport/rdma_control.c": {
-      "bare_int_types": 10,
-      "hot_heap_allocs": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "bare_int_types": 106,
       "hot_heap_allocs": 12
@@ -277,7 +269,7 @@
       "hot_heap_allocs": 4
     },
     "runtime/chat_template.c": {
-      "bare_int_types": 2,
+      "bare_int_types": 0,
       "hot_heap_allocs": 5
     },
     "runtime/device/device.c": {
@@ -473,7 +465,7 @@
       "hot_heap_allocs": 51
     },
     "runtime/spark_weightd_attach.c": {
-      "bare_int_types": 2,
+      "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
     "runtime/spark_weightd_direct.c": {
@@ -481,7 +473,7 @@
       "hot_heap_allocs": 7
     },
     "runtime/spark_weightd_kv_pool.c": {
-      "bare_int_types": 15,
+      "bare_int_types": 0,
       "hot_heap_allocs": 8
     },
     "runtime/spark_weightd_lazy_pack.c": {
@@ -497,7 +489,7 @@
       "hot_heap_allocs": 9
     },
     "runtime/spark_weightd_manifest.c": {
-      "bare_int_types": 12,
+      "bare_int_types": 0,
       "hot_heap_allocs": 9
     },
     "runtime/spark_weightd_map.c": {
@@ -509,7 +501,7 @@
       "hot_heap_allocs": 2
     },
     "runtime/spark_weightd_spine.c": {
-      "bare_int_types": 2,
+      "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
     "runtime/spark_weightd_worker.c": {
@@ -519,10 +511,6 @@
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
       "hot_heap_allocs": 124
-    },
-    "runtime/stage_module_claims.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 0
     },
     "skl2/compiler_c/skl2_common.h": {
       "bare_int_types": 46,
@@ -604,10 +592,6 @@
       "bare_int_types": 28,
       "hot_heap_allocs": 67
     },
-    "tools/nvrm_first_light.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
-    },
     "tools/sparkpipe_audit.c": {
       "bare_int_types": 65,
       "hot_heap_allocs": 13
@@ -615,14 +599,6 @@
     "tools/sparkpipe_cli.c": {
       "bare_int_types": 58,
       "hot_heap_allocs": 24
-    },
-    "tools/sparkpipe_model_compile.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
-    "tools/sparkpipe_module_publish.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
@@ -633,7 +609,7 @@
       "hot_heap_allocs": 17
     },
     "tools/sparkpipe_pack_dflash2.h": {
-      "bare_int_types": 3,
+      "bare_int_types": 0,
       "hot_heap_allocs": 6
     },
     "tools/sparkpipe_pack_ernie55.h": {
@@ -677,8 +653,8 @@
       "hot_heap_allocs": 50
     },
     "tools/sparkpipe_pack_nemotron_sigma.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 11
+      "bare_int_types": 0,
+      "hot_heap_allocs": 9
     },
     "tools/sparkpipe_pack_qwen4.h": {
       "bare_int_types": 3,
@@ -708,25 +684,13 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
-    "tools/tb5_allreduce_bench.c": {
-      "bare_int_types": 9,
-      "hot_heap_allocs": 0
-    },
     "tools/token_prompts.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 6
     },
-    "tools/weightd_receipt.c": {
-      "bare_int_types": 19,
-      "hot_heap_allocs": 0
-    },
     "tools/weightd_warm.c": {
       "bare_int_types": 28,
       "hot_heap_allocs": 7
-    },
-    "tools/weightdctl.c": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 0
     }
   }
 }
