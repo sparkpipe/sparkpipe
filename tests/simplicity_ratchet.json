@@ -1388,9 +1388,9 @@
     },
     "node/model_batch.c": {
       "max_nesting": 2,
-      "max_cognitive": 44,
-      "max_params": 7,
-      "max_bool_ops": 5,
+      "max_cognitive": 17,
+      "max_params": 5,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1541,9 +1541,9 @@
     },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "max_nesting": 1,
-      "max_cognitive": 17,
-      "max_params": 10,
-      "max_bool_ops": 5,
+      "max_cognitive": 15,
+      "max_params": 8,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

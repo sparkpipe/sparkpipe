@@ -1092,9 +1092,9 @@
     },
     "node/model_batch.c": {
       "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 11,
-      "max_func_name_words": 6,
+      "max_func_name_chars": 19,
+      "wordy_func_names": 0,
+      "max_func_name_words": 4,
       "sibling_collisions": 1
     },
     "node/model_residentd.c": {

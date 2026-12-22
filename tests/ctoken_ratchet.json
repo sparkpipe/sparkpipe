@@ -1863,15 +1863,6 @@
       "max_line_chars": 2676,
       "packed_lines": 43
     },
-    "node/model_batch.c": {
-      "tokens": 5311,
-      "lines": 642,
-      "max_func_tokens": 933,
-      "max_func_lines": 108,
-      "long_lines": 32,
-      "max_line_chars": 715,
-      "packed_lines": 0
-    },
     "node/model_residentd.c": {
       "tokens": 24981,
       "lines": 2349,
@@ -1965,10 +1956,10 @@
     "runtime/device/nvrm/nvrm_gpu.c": {
       "tokens": 6215,
       "lines": 695,
-      "max_func_tokens": 458,
+      "max_func_tokens": 456,
       "max_func_lines": 40,
-      "long_lines": 44,
-      "max_line_chars": 172,
+      "long_lines": 0,
+      "max_line_chars": 79,
       "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_register.c": {
