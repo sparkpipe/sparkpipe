@@ -1890,15 +1890,6 @@
       "max_line_chars": 200,
       "packed_lines": 10
     },
-    "ring/transport/draft_server.c": {
-      "tokens": 4838,
-      "lines": 644,
-      "max_func_tokens": 727,
-      "max_func_lines": 63,
-      "long_lines": 23,
-      "max_line_chars": 161,
-      "packed_lines": 7
-    },
     "ring/transport/hidden_transport.c": {
       "tokens": 5020,
       "lines": 809,
@@ -2763,15 +2754,6 @@
       "max_line_chars": 447,
       "packed_lines": 116
     },
-    "tools/sparkpipe_pack_beam.h": {
-      "tokens": 4724,
-      "lines": 359,
-      "max_func_tokens": 1295,
-      "max_func_lines": 73,
-      "long_lines": 28,
-      "max_line_chars": 238,
-      "packed_lines": 20
-    },
     "tools/sparkpipe_pack_ernie55.h": {
       "tokens": 11805,
       "lines": 700,
@@ -2820,11 +2802,11 @@
     "tools/sparkpipe_pack_ling.h": {
       "tokens": 6139,
       "lines": 393,
-      "max_func_tokens": 1843,
-      "max_func_lines": 94,
-      "long_lines": 43,
-      "max_line_chars": 152,
-      "packed_lines": 41
+      "max_func_tokens": 744,
+      "max_func_lines": 62,
+      "long_lines": 0,
+      "max_line_chars": 94,
+      "packed_lines": 0
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
       "tokens": 3893,

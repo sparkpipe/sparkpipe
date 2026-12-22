@@ -1424,9 +1424,9 @@
     },
     "ring/transport/draft_server.c": {
       "max_nesting": 3,
-      "max_cognitive": 35,
-      "max_params": 8,
-      "max_bool_ops": 16,
+      "max_cognitive": 24,
+      "max_params": 5,
+      "max_bool_ops": 4,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -2387,9 +2387,9 @@
     },
     "tools/sparkpipe_pack_beam.h": {
       "max_nesting": 3,
-      "max_cognitive": 38,
-      "max_params": 10,
-      "max_bool_ops": 9,
+      "max_cognitive": 15,
+      "max_params": 5,
+      "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -2450,11 +2450,11 @@
     },
     "tools/sparkpipe_pack_ling.h": {
       "max_nesting": 2,
-      "max_cognitive": 31,
-      "max_params": 10,
-      "max_bool_ops": 9,
+      "max_cognitive": 14,
+      "max_params": 5,
+      "max_bool_ops": 5,
       "max_ternary_depth": 1,
-      "assign_in_cond": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/sparkpipe_pack_minimax_m3.h": {

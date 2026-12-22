@@ -245,8 +245,8 @@
       "hot_heap_allocs": 13
     },
     "ring/transport/draft_server.c": {
-      "bare_int_types": 12,
-      "hot_heap_allocs": 9
+      "bare_int_types": 1,
+      "hot_heap_allocs": 1
     },
     "ring/transport/hidden_transport.c": {
       "bare_int_types": 6,
@@ -492,10 +492,6 @@
       "bare_int_types": 60,
       "hot_heap_allocs": 158
     },
-    "tools/sparkpipe_pack_beam.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 17
-    },
     "tools/sparkpipe_pack_dflash2.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 6
@@ -525,8 +521,8 @@
       "hot_heap_allocs": 2
     },
     "tools/sparkpipe_pack_ling.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 23
+      "bare_int_types": 0,
+      "hot_heap_allocs": 1
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
       "bare_int_types": 0,
