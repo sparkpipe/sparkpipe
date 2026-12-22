@@ -140,7 +140,7 @@ int main(int argument_count, char **arguments)
     ModelCompileCli cli;
     int32_t parse_rc = parse_compile_cli((int32_t)argument_count, arguments, &cli);
     if (parse_rc != 0) {
-        return (int)parse_rc;
+        return parse_rc;
     }
-    return (int)run_compile_dispatch(&cli);
+    return run_compile_dispatch(&cli);
 }
