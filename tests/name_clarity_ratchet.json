@@ -1786,8 +1786,8 @@
     "tools/sparkpipe_pack_gigachat4.h": {
       "long_func_names": 0,
       "max_func_name_chars": 21,
-      "wordy_func_names": 7,
-      "max_func_name_words": 8,
+      "wordy_func_names": 2,
+      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_hy4_flash.h": {
@@ -1828,8 +1828,8 @@
     "tools/sparkpipe_pack_mistral4.h": {
       "long_func_names": 0,
       "max_func_name_chars": 23,
-      "wordy_func_names": 6,
-      "max_func_name_words": 8,
+      "wordy_func_names": 4,
+      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {
@@ -1848,9 +1848,9 @@
     },
     "tools/sparkpipe_pack_raon1.h": {
       "long_func_names": 0,
-      "max_func_name_chars": 20,
-      "wordy_func_names": 5,
-      "max_func_name_words": 7,
+      "max_func_name_chars": 17,
+      "wordy_func_names": 1,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     }
   }

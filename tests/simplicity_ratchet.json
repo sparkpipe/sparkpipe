@@ -2413,11 +2413,11 @@
       "goto_count": 0
     },
     "tools/sparkpipe_pack_gigachat4.h": {
-      "max_nesting": 3,
-      "max_cognitive": 37,
-      "max_params": 11,
-      "max_bool_ops": 34,
-      "max_ternary_depth": 2,
+      "max_nesting": 2,
+      "max_cognitive": 17,
+      "max_params": 4,
+      "max_bool_ops": 5,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -2468,11 +2468,11 @@
     },
     "tools/sparkpipe_pack_mistral4.h": {
       "max_nesting": 3,
-      "max_cognitive": 29,
-      "max_params": 10,
-      "max_bool_ops": 9,
+      "max_cognitive": 21,
+      "max_params": 5,
+      "max_bool_ops": 5,
       "max_ternary_depth": 1,
-      "assign_in_cond": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {
@@ -2495,9 +2495,9 @@
     },
     "tools/sparkpipe_pack_raon1.h": {
       "max_nesting": 2,
-      "max_cognitive": 36,
-      "max_params": 10,
-      "max_bool_ops": 8,
+      "max_cognitive": 12,
+      "max_params": 4,
+      "max_bool_ops": 4,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

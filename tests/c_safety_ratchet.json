@@ -504,10 +504,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 13
     },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "bare_int_types": 6,
-      "hot_heap_allocs": 30
-    },
     "tools/sparkpipe_pack_hy4_flash.h": {
       "bare_int_types": 4,
       "hot_heap_allocs": 24
@@ -528,10 +524,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 9
     },
-    "tools/sparkpipe_pack_mistral4.h": {
-      "bare_int_types": 6,
-      "hot_heap_allocs": 14
-    },
     "tools/sparkpipe_pack_nemotron.h": {
       "bare_int_types": 5,
       "hot_heap_allocs": 50
@@ -545,8 +537,8 @@
       "hot_heap_allocs": 57
     },
     "tools/sparkpipe_pack_raon1.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 21
+      "bare_int_types": 0,
+      "hot_heap_allocs": 1
     },
     "tools/sparkpipe_registrar.c": {
       "bare_int_types": 122,
