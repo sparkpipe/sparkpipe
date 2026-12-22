@@ -225,8 +225,24 @@ static inline SparkStatus SparkDeviceStageKeepAttentionKv(SparkDeviceStage *stag
 	return status;
 }
 
-static inline SparkStatus SparkDeviceStageKeepIndexKv(SparkDeviceStage *stage, void *queue, const SparkStageRunnerStep *step,
-	const uint32_t *kept, uint32_t index_layers, uint32_t index_dim)
+static inline SparkStatus SparkStageKeepIndex(SparkDeviceStage *stage, void *queue,
+	const SparkDeviceStepTensors *frame, const SparkDeviceKeepTensors *keep, uint32_t index_layers, uint32_t index_dim)
+{
+	SparkStatus status = SPARK_STATUS_OK;
+	for ( uint32_t index = 0u; index < index_layers && status == SPARK_STATUS_OK; index++ )
+	{
+		SparkOpsPaged paged = SparkDeviceStagePaged(stage, frame, 0u);
+		SparkKvParams move = { keep->moves, 1u, index_dim / 2u, paged.page_slots, paged.pages_per_sequence,
+			0u, 0u, 0u, paged.pool_pages, index_dim / 2u, 0u, 0u };
+		paged.pool = SparkDeviceStageIndexCache(stage, index).pool;
+		paged.kv_heads = 1u;
+		status = SparkOpsKvMove(stage->ops, (SparkDeviceQueue *)queue, &paged,
+			keep->move_sources, keep->move_destinations, &move);
+	}
+	return status;
+}
+static inline SparkStatus SparkDeviceStageKeepIndexKv(SparkDeviceStage *stage, void *queue,
+	const SparkStageRunnerStep *step, const uint32_t *kept, uint32_t index_layers, uint32_t index_dim)
 {
 	SparkDeviceKeepTensors keep;
 	SparkDeviceStepTensors frame;
@@ -234,15 +250,8 @@ static inline SparkStatus SparkDeviceStageKeepIndexKv(SparkDeviceStage *stage, v
 	if ( status != SPARK_STATUS_OK || step->tree == 0u || keep.moves == 0u ) return status;
 	status = SparkDeviceStageKeepRelocate(stage, (SparkDeviceQueue *)queue, step, &keep);
 	SPARK_TRY(status, SparkDeviceStageStepTables(stage, step, &frame));
-	for ( uint32_t index = 0u; index < index_layers && status == SPARK_STATUS_OK; index++ )
-	{
-		SparkOpsPaged paged = SparkDeviceStagePaged(stage, &frame, 0u);
-		SparkKvParams move = { keep.moves, 1u, index_dim / 2u, paged.page_slots, paged.pages_per_sequence, 0u, 0u, 0u, paged.pool_pages, index_dim / 2u, 0u, 0u };
-		paged.pool = SparkDeviceStageIndexCache(stage, index).pool;
-		paged.kv_heads = 1u;
-		status = SparkOpsKvMove(stage->ops, (SparkDeviceQueue *)queue, &paged, keep.move_sources, keep.move_destinations, &move);
-	}
-	return status;
+	return status == SPARK_STATUS_OK
+		? SparkStageKeepIndex(stage, queue, &frame, &keep, index_layers, index_dim) : status;
 }
 
 static inline SparkStatus SparkDeviceStageBeginFrame(SparkDeviceStage *stage, const SparkStageRunnerStep *step, void *queue, SparkDeviceFrame *frame)

@@ -139,31 +139,29 @@ static inline float SparkDotKeyCoalesced(device const ushort *base, uint lane, t
 }
 
 template <uint DV>
-static inline void SparkAccumValueCoalesced(device const ushort *base, uint lane, float vw, thread float4 *acc4)
+static inline void SparkAccumValueCoalesced(device const ushort *base, uint lane, float vw, thread float4 *acc4, thread float2 &acc2)
 {
 	constexpr uint VFULL8 = DV / 256u;
+	constexpr uint VREM = DV % 256u;
 	const float4 vw4 = float4(vw);
 	if constexpr ( VFULL8 == 2u )
 	{
-		const uint4 r0 = *(device const uint4 *)(base + lane * 8u);
-		const uint4 r1 = *(device const uint4 *)(base + 256u + lane * 8u);
 		float4 v0l, v0h, v1l, v1h;
-		SparkUnpack8(r0, v0l, v0h);
-		SparkUnpack8(r1, v1l, v1h);
-		acc4[0] = fma(vw4, v0l, acc4[0]);
-		acc4[1] = fma(vw4, v0h, acc4[1]);
-		acc4[2] = fma(vw4, v1l, acc4[2]);
-		acc4[3] = fma(vw4, v1h, acc4[3]);
+		SparkUnpack8(*(device const uint4 *)(base + lane * 8u), v0l, v0h);
+		SparkUnpack8(*(device const uint4 *)(base + 256u + lane * 8u), v1l, v1h);
+		acc4[0] = fma(vw4, v0l, acc4[0]); acc4[1] = fma(vw4, v0h, acc4[1]);
+		acc4[2] = fma(vw4, v1l, acc4[2]); acc4[3] = fma(vw4, v1h, acc4[3]);
 	}
 	else if constexpr ( VFULL8 == 1u )
 	{
 		float4 vl, vh;
 		SparkUnpack8(*(device const uint4 *)(base + lane * 8u), vl, vh);
-		acc4[0] = fma(vw4, vl, acc4[0]);
-		acc4[1] = fma(vw4, vh, acc4[1]);
+		acc4[0] = fma(vw4, vl, acc4[0]); acc4[1] = fma(vw4, vh, acc4[1]);
 	}
-	else
-		acc4[0] = fma(vw4, SparkUnpack4(*(device const uint2 *)(base + lane * 4u)), acc4[0]);
+	if constexpr ( VREM >= 128u )
+		acc4[VFULL8 * 2u] = fma(vw4, SparkUnpack4(*(device const uint2 *)(base + VFULL8 * 256u + lane * 4u)), acc4[VFULL8 * 2u]);
+	if constexpr ( (VREM % 128u) == 64u )
+		acc2 = fma(float2(vw), float2(as_type<bfloat2>(*(device const uint *)(base + VFULL8 * 256u + (VREM >= 128u ? 128u : 0u) + lane * 2u))), acc2);
 }
 
 template <uint D, uint DV, bool EXTRA = false, bool GATHER = false>
@@ -176,7 +174,7 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 {
 	constexpr uint QFULL8 = D / 256u, QREM = D % 256u;
 	constexpr uint Q4 = QFULL8 * 2u + (QREM >= 128u ? 1u : 0u);
-	constexpr uint VFULL8 = DV / 256u, V4 = VFULL8 * 2u + (DV == 128u ? 1u : 0u);
+	constexpr uint VFULL8 = DV / 256u, VREM = DV % 256u, V4 = VFULL8 * 2u + (VREM >= 128u ? 1u : 0u);
 	constexpr uint HALF_SIMDS = SPARK_ATTENTION_SIMDS / 2u;
 	threadgroup float shared_score[SPARK_ATTENTION_DECODE_PARTITION_KEYS];
 	threadgroup uint shared_slot[SPARK_ATTENTION_DECODE_PARTITION_KEYS];
@@ -195,12 +193,13 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 	const ulong slot_stride = (ulong)p.kv_heads * (D + DV);
 	const uint fork_pos = !GATHER && p.tree != 0u ? row_keys[row] : 0u;
 	const uint slot_off = !GATHER && p.tree != 0u ? slot_offsets[row] : 0u;
-	float4 q4[Q4], acc4[V4];
-	float2 q2;
+	float4 q4[Q4 > 0u ? Q4 : 1u], acc4[V4 > 0u ? V4 : 1u];
+	float2 q2, acc2 = float2(0.0f);
 	float local_max = -INFINITY;
 	SparkLoadQueryCoalesced<D>(query + (ulong)row * p.query_stride + head * D, lane, q4, q2);
-	for ( uint d = 0u; d < V4; d++ )
-		acc4[d] = float4(0.0f);
+	if constexpr ( V4 > 0u )
+		for ( uint d = 0u; d < V4; d++ )
+			acc4[d] = float4(0.0f);
 	uint cached_page_idx = 0xffffffffu, cached_page = 0u;
 	for ( uint key = begin + simd; key < end; key += SPARK_ATTENTION_SIMDS )
 	{
@@ -263,7 +262,7 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 		const float value_weight = shared_score[key - begin];
 		if ( value_weight == 0.0f )
 			continue;
-		SparkAccumValueCoalesced<DV>(pool + (ulong)shared_slot[key - begin] * slot_stride + v_head_off, lane, value_weight, acc4);
+		SparkAccumValueCoalesced<DV>(pool + (ulong)shared_slot[key - begin] * slot_stride + v_head_off, lane, value_weight, acc4, acc2);
 	}
 	if ( simd >= HALF_SIMDS )
 	{
@@ -274,8 +273,10 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 				*(threadgroup float4 *)(shared_out[s_idx] + c * 256u + lane * 8u) = acc4[2u * c];
 				*(threadgroup float4 *)(shared_out[s_idx] + c * 256u + lane * 8u + 4u) = acc4[2u * c + 1u];
 			}
-		else
-			*(threadgroup float4 *)(shared_out[s_idx] + lane * 4u) = acc4[0];
+		if constexpr ( VREM >= 128u )
+			*(threadgroup float4 *)(shared_out[s_idx] + VFULL8 * 256u + lane * 4u) = acc4[VFULL8 * 2u];
+		if constexpr ( (VREM % 128u) == 64u )
+			*(threadgroup float2 *)(shared_out[s_idx] + VFULL8 * 256u + (VREM >= 128u ? 128u : 0u) + lane * 2u) = acc2;
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( simd < HALF_SIMDS )
@@ -288,8 +289,12 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 				*(threadgroup float4 *)(shared_out[simd] + c * 256u + lane * 8u + 4u) = acc4[2u * c + 1u] +
 					*(threadgroup const float4 *)(shared_out[simd] + c * 256u + lane * 8u + 4u);
 			}
-		else
-			*(threadgroup float4 *)(shared_out[simd] + lane * 4u) = acc4[0] + *(threadgroup const float4 *)(shared_out[simd] + lane * 4u);
+		if constexpr ( VREM >= 128u )
+			*(threadgroup float4 *)(shared_out[simd] + VFULL8 * 256u + lane * 4u) = acc4[VFULL8 * 2u] +
+				*(threadgroup const float4 *)(shared_out[simd] + VFULL8 * 256u + lane * 4u);
+		if constexpr ( (VREM % 128u) == 64u )
+			*(threadgroup float2 *)(shared_out[simd] + VFULL8 * 256u + (VREM >= 128u ? 128u : 0u) + lane * 2u) = acc2 +
+				*(threadgroup const float2 *)(shared_out[simd] + VFULL8 * 256u + (VREM >= 128u ? 128u : 0u) + lane * 2u);
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( simd >= HALF_SIMDS )
@@ -300,25 +305,31 @@ kernel void spark_attention_decode(constant SparkAttentionParams &p [[buffer(0)]
 		record[0] = partition_max;
 		record[1] = (shared_sum[0] + shared_sum[1]) + (shared_sum[2] + shared_sum[3]);
 	}
-	constexpr uint PER_SIMD = DV / HALF_SIMDS;
-	constexpr uint CHUNKS_PER_LANE = PER_SIMD / 32u;
-	const uint base_d = simd * PER_SIMD + lane * CHUNKS_PER_LANE;
-	device float *dst = record + 2u + base_d;
-	if constexpr ( CHUNKS_PER_LANE == 4u )
+	if constexpr ( (DV % 128u) == 0u )
 	{
-		float4 sum4 = (*(threadgroup const float4 *)(shared_out[0] + base_d) + *(threadgroup const float4 *)(shared_out[1] + base_d)) +
-			(*(threadgroup const float4 *)(shared_out[2] + base_d) + *(threadgroup const float4 *)(shared_out[3] + base_d));
-		*(device float2 *)dst = sum4.xy;
-		*(device float2 *)(dst + 2u) = sum4.zw;
-	}
-	else if constexpr ( CHUNKS_PER_LANE == 2u )
-	{
-		float2 sum2 = (*(threadgroup const float2 *)(shared_out[0] + base_d) + *(threadgroup const float2 *)(shared_out[1] + base_d)) +
-			(*(threadgroup const float2 *)(shared_out[2] + base_d) + *(threadgroup const float2 *)(shared_out[3] + base_d));
-		*(device float2 *)dst = sum2;
+		constexpr uint PER_SIMD = DV / HALF_SIMDS;
+		constexpr uint CHUNKS_PER_LANE = PER_SIMD / 32u;
+		const uint base_d = simd * PER_SIMD + lane * CHUNKS_PER_LANE;
+		device float *dst = record + 2u + base_d;
+		if constexpr ( CHUNKS_PER_LANE == 4u )
+		{
+			float4 sum4 = (*(threadgroup const float4 *)(shared_out[0] + base_d) + *(threadgroup const float4 *)(shared_out[1] + base_d)) +
+				(*(threadgroup const float4 *)(shared_out[2] + base_d) + *(threadgroup const float4 *)(shared_out[3] + base_d));
+			*(device float2 *)dst = sum4.xy;
+			*(device float2 *)(dst + 2u) = sum4.zw;
+		}
+		else if constexpr ( CHUNKS_PER_LANE == 2u )
+		{
+			float2 sum2 = (*(threadgroup const float2 *)(shared_out[0] + base_d) + *(threadgroup const float2 *)(shared_out[1] + base_d)) +
+				(*(threadgroup const float2 *)(shared_out[2] + base_d) + *(threadgroup const float2 *)(shared_out[3] + base_d));
+			*(device float2 *)dst = sum2;
+		}
+		else
+			dst[0] = (shared_out[0][base_d] + shared_out[1][base_d]) + (shared_out[2][base_d] + shared_out[3][base_d]);
 	}
 	else
-		dst[0] = (shared_out[0][base_d] + shared_out[1][base_d]) + (shared_out[2][base_d] + shared_out[3][base_d]);
+		for ( uint d = tid; d < DV; d += HALF_SIMDS * 32u )
+			record[2u + d] = (shared_out[0][d] + shared_out[1][d]) + (shared_out[2][d] + shared_out[3][d]);
 }
 
 template <uint D, uint DV, uint G, bool GATHER = false>
@@ -943,6 +954,8 @@ SPARK_ATTENTION_INSTANCES("512", 512, 512)
 SPARK_ATTENTION_INSTANCES("128", 128, 128)
 SPARK_ATTENTION_INSTANCES("192v128", 192, 128)
 SPARK_ATTENTION_INSTANCES("576v512", 576, 512)
+SPARK_ATTENTION_INSTANCES("64", 64, 64)
+SPARK_ATTENTION_INSTANCES("192", 192, 192)
 #define SPARK_ATTENTION_GQA_INSTANCE(name, dk, dv, g, gather) \
 	template [[host_name(name)]] kernel void spark_attention_decode_gqa<dk, dv, g, gather>(constant SparkAttentionParams &p [[buffer(0)]], \
 		device const ushort *query [[buffer(1)]], device const ushort *pool [[buffer(2)]], device const uint *page_table [[buffer(3)]], \
@@ -962,6 +975,8 @@ SPARK_ATTENTION_GATHER_INSTANCES("512", 512, 512)
 SPARK_ATTENTION_GATHER_INSTANCES("128", 128, 128)
 SPARK_ATTENTION_GATHER_INSTANCES("192v128", 192, 128)
 SPARK_ATTENTION_GATHER_INSTANCES("576v512", 576, 512)
+SPARK_ATTENTION_GATHER_INSTANCES("64", 64, 64)
+SPARK_ATTENTION_GATHER_INSTANCES("192", 192, 192)
 
 template [[host_name("spark_attention_decode_extra_d512")]] kernel void spark_attention_decode<512, 512, true>(constant SparkAttentionParams &p [[buffer(0)]],
 	device const ushort *query [[buffer(1)]], device const ushort *pool [[buffer(2)]], device const uint *page_table [[buffer(3)]],

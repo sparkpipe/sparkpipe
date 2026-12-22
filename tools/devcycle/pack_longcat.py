@@ -50,11 +50,27 @@ def pack_rank(store, tp, rank, out_path):
             ("up_proj", "moe_w3", MI, H),
             ("down_proj", "moe_w2", H, MI),
         ):
-            eb = rows_e * cols_e * 2
-            buf = bytearray(loc_e * eb)
-            for le in range(loc_e):
-                buf[le * eb:(le + 1) * eb] = store.to_bf16_bytes(f"{lp}mlp.experts.{e0 + le}.{tag}.weight")
-            w.add(f"layers.{i}.{out_name}", "bf16", [loc_e, rows_e, cols_e], bytes(buf))
+            first_ep = f"{lp}mlp.experts.{e0}.{tag}"
+            dt, _, _ = store.info(first_ep + ".weight")
+            skey0 = first_ep + ".weight_scale_inv" if store.has(first_ep + ".weight_scale_inv") else first_ep + ".weight_scale"
+            if dt == "F8_E4M3" and store.has(skey0):
+                sc_nc = cols_e // 128
+                wb = bytearray(loc_e * rows_e * cols_e)
+                sb = bytearray(loc_e * rows_e * sc_nc * 4)
+                for le in range(loc_e):
+                    ep = f"{lp}mlp.experts.{e0 + le}.{tag}"
+                    sk = ep + ".weight_scale_inv" if store.has(ep + ".weight_scale_inv") else ep + ".weight_scale"
+                    ew, es, _ = store.fp8_slice(ep + ".weight", sk, rows_e, cols_e, 0, rows_e, 0, cols_e)
+                    wb[le * rows_e * cols_e:(le + 1) * rows_e * cols_e] = ew
+                    sb[le * rows_e * sc_nc * 4:(le + 1) * rows_e * sc_nc * 4] = es
+                w.add(f"layers.{i}.{out_name}", "fp8", [loc_e, rows_e, cols_e], bytes(wb))
+                w.add(f"layers.{i}.{out_name}_scale", "f32", [loc_e, rows_e, sc_nc], bytes(sb))
+            else:
+                eb = rows_e * cols_e * 2
+                buf = bytearray(loc_e * eb)
+                for le in range(loc_e):
+                    buf[le * eb:(le + 1) * eb] = store.to_bf16_bytes(f"{lp}mlp.experts.{e0 + le}.{tag}.weight")
+                w.add(f"layers.{i}.{out_name}", "bf16", [loc_e, rows_e, cols_e], bytes(buf))
 
     w.finalize({
         "tp_degree": tp, "tp_rank": rank, "hidden": H, "layers": L, "vocab": V,

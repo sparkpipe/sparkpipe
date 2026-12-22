@@ -55,7 +55,7 @@ def make_spec(model_name, src_dir):
         top_k=int(cfg["num_experts_per_tok"]), moe_inter=int(cfg["moe_intermediate_size"]),
         dense_inter=int(cfg["intermediate_size"]),
         index_heads=int(cfg.get("index_n_heads", 64)), index_dim=int(cfg.get("index_head_dim", 128)),
-        norm_gate_rank=128, has_indexer=lambda i: True,
+        norm_gate_rank=int(cfg.get("norm_gate_rank", 16)), has_indexer=lambda i: True,
     )
 
 

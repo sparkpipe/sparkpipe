@@ -9,41 +9,37 @@
 
 #define DL_OK(call) do { if ( status == SPARK_STATUS_OK ) status = (call); } while ( 0 )
 
-uint32_t SparkDeviceGatedDeltaQk(const SparkDeviceGatedDeltaShape *s) { return(s->key_heads * s->key_dimension); }
-uint32_t SparkDeviceGatedDeltaValues(const SparkDeviceGatedDeltaShape *s) { return(s->value_heads * s->value_dimension); }
-uint32_t SparkDeviceGatedDeltaChannels(const SparkDeviceGatedDeltaShape *s) { return(2u * SparkDeviceGatedDeltaQk(s) + SparkDeviceGatedDeltaValues(s)); }
-uint32_t SparkDeviceGatedDeltaMix(const SparkDeviceGatedDeltaShape *s) { return(SparkDeviceGatedDeltaChannels(s) + SparkDeviceGatedDeltaValues(s)); }
-uint32_t SparkDeviceGatedDeltaGates(const SparkDeviceGatedDeltaShape *s) { return(2u * s->value_heads); }
-uint64_t SparkDeviceGatedDeltaStateBytes(const SparkDeviceGatedDeltaShape *s) { return((uint64_t)s->value_heads * s->key_dimension * s->value_dimension * 4u); }
-uint64_t SparkDeviceGatedDeltaWindowBytes(const SparkDeviceGatedDeltaShape *s) { return((uint64_t)SparkDeviceGatedDeltaChannels(s) * s->conv_taps * 2u); }
+uint32_t SparkDeviceGatedDeltaQk(const SparkDeviceGatedDeltaShape *s) { return s->key_heads * s->key_dimension; }
+uint32_t SparkDeviceGatedDeltaValues(const SparkDeviceGatedDeltaShape *s) { return s->value_heads * s->value_dimension; }
+uint32_t SparkDeviceGatedDeltaChannels(const SparkDeviceGatedDeltaShape *s) { return 2u * SparkDeviceGatedDeltaQk(s) + SparkDeviceGatedDeltaValues(s); }
+uint32_t SparkDeviceGatedDeltaMix(const SparkDeviceGatedDeltaShape *s) { return SparkDeviceGatedDeltaChannels(s) + SparkDeviceGatedDeltaValues(s); }
+uint32_t SparkDeviceGatedDeltaGates(const SparkDeviceGatedDeltaShape *s) { return 2u * s->value_heads; }
+uint64_t SparkDeviceGatedDeltaStateBytes(const SparkDeviceGatedDeltaShape *s) { return (uint64_t)s->value_heads * s->key_dimension * s->value_dimension * 4u; }
+uint64_t SparkDeviceGatedDeltaWindowBytes(const SparkDeviceGatedDeltaShape *s) { return (uint64_t)SparkDeviceGatedDeltaChannels(s) * s->conv_taps * 2u; }
 uint64_t SparkDeviceGatedDeltaKeepBytes(const SparkDeviceGatedDeltaShape *s, uint32_t rows, uint32_t layers)
-{ return((uint64_t)layers * rows * (SparkDeviceGatedDeltaMix(s) + SparkDeviceGatedDeltaGates(s)) * sizeof(uint16_t)); }
+{ return (uint64_t)layers * rows * (SparkDeviceGatedDeltaMix(s) + SparkDeviceGatedDeltaGates(s)) * 2u; }
 uint64_t SparkDeviceGatedDeltaSnapshotBytes(const SparkDeviceGatedDeltaShape *s)
-{ return((uint64_t)SPARK_DELTA_SNAPSHOT_MAX * s->value_heads * s->key_dimension * s->value_dimension * sizeof(float)); }
-
+{ return (uint64_t)SPARK_DELTA_SNAPSHOT_MAX * s->value_heads * s->key_dimension * s->value_dimension * 4u; }
 static SparkTensor GatedDeltaKeepSlab(const SparkDeviceStage *stage, const SparkDeviceGatedDeltaShape *shape, const SparkDeviceGatedDeltaScratch *scratch,
 	uint32_t recurrent_layer, uint32_t gates)
 {
-	const uint64_t mix_bytes = (uint64_t)stage->verify_rows * SparkDeviceGatedDeltaMix(shape) * sizeof(uint16_t);
-	const uint64_t gate_bytes = (uint64_t)stage->verify_rows * SparkDeviceGatedDeltaGates(shape) * sizeof(uint16_t);
-	return(SparkTensorSlice(scratch->keep,(uint64_t)recurrent_layer * (mix_bytes + gate_bytes) + (gates != 0u ? mix_bytes : 0u),gates != 0u ? gate_bytes : mix_bytes));
+	const uint64_t mix_bytes = (uint64_t)stage->verify_rows * SparkDeviceGatedDeltaMix(shape) * 2u;
+	const uint64_t gate_bytes = (uint64_t)stage->verify_rows * SparkDeviceGatedDeltaGates(shape) * 2u;
+	return SparkTensorSlice(scratch->keep,(uint64_t)recurrent_layer * (mix_bytes + gate_bytes) + (gates != 0u ? mix_bytes : 0u),gates != 0u ? gate_bytes : mix_bytes);
 }
-
 static SparkDeltaParams GatedDeltaParams(const SparkDeviceGatedDeltaShape *shape, uint32_t rows, const SparkOpsSequences *sequences)
 {
 	const uint32_t qk = SparkDeviceGatedDeltaQk(shape);
-	return((SparkDeltaParams){ .rows = rows, .sequences = sequences->sequences, .key_heads = shape->key_heads, .value_heads = shape->value_heads,
+	return (SparkDeltaParams){ .rows = rows, .sequences = sequences->sequences, .key_heads = shape->key_heads, .value_heads = shape->value_heads,
 		.key_dimension = shape->key_dimension, .value_dimension = shape->value_dimension, .mix_stride = SparkDeviceGatedDeltaMix(shape),
 		.key_offset = qk, .value_offset = 2u * qk, .gate_stride = SparkDeviceGatedDeltaGates(shape), .decay_offset = shape->value_heads,
-		.output_stride = SparkDeviceGatedDeltaValues(shape), .commit = sequences->commit, .epsilon = shape->epsilon, .tree = sequences->tree });
+		.output_stride = SparkDeviceGatedDeltaValues(shape), .commit = sequences->commit, .epsilon = shape->epsilon, .tree = sequences->tree };
 }
-
 static SparkConvParams GatedDeltaConvParams(const SparkDeviceGatedDeltaShape *shape, const SparkOpsSequences *sequences)
 {
-	return((SparkConvParams){ .channels = SparkDeviceGatedDeltaChannels(shape), .row_stride = SparkDeviceGatedDeltaMix(shape),
-		.sequences = sequences->sequences, .kernel_taps = shape->conv_taps, .commit = sequences->commit, .tree = sequences->tree });
+	return (SparkConvParams){ .channels = SparkDeviceGatedDeltaChannels(shape), .row_stride = SparkDeviceGatedDeltaMix(shape),
+		.sequences = sequences->sequences, .kernel_taps = shape->conv_taps, .commit = sequences->commit, .tree = sequences->tree };
 }
-
 SparkStatus SparkDeviceGatedDeltaBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceGatedDeltaShape *shape, SparkDeviceGatedDeltaWeights *bound)
 {
@@ -55,7 +51,7 @@ SparkStatus SparkDeviceGatedDeltaBind(SparkDeviceStage *stage, const SparkStageR
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"gdn_a_log","f32",(uint64_t)shape->value_heads * 4u,&bound->log_scale));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"gdn_dt_bias","f32",(uint64_t)shape->value_heads * 4u,&bound->bias));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"gdn_norm","bf16",(uint64_t)shape->value_dimension * 2u,&bound->norm));
-	return(status);
+	return status;
 }
 
 SparkStatus SparkDeviceGatedDelta(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceGatedDeltaShape *shape,
@@ -123,7 +119,6 @@ static SparkConvParams ChannelDeltaConvParams(const SparkDeviceChannelDeltaShape
 	return((SparkConvParams){ .channels = channels, .row_stride = channels, .sequences = sequences->sequences, .kernel_taps = shape->conv_taps,
 		.commit = sequences->commit, .weight_f32 = shape->conv_f32, .swish_once = shape->conv_swish_once });
 }
-
 static SparkDeltaParams ChannelDeltaParams(const SparkDeviceChannelDeltaShape *shape, uint32_t rows, const SparkOpsSequences *sequences)
 {
 	const uint32_t width = SparkDeviceChannelDeltaWidth(shape);
@@ -133,7 +128,6 @@ static SparkDeltaParams ChannelDeltaParams(const SparkDeviceChannelDeltaShape *s
 		.epsilon = shape->l2_epsilon != 0.0f ? shape->l2_epsilon : shape->epsilon, .minimum_log_decay = shape->minimum_log_decay,
 		.beta_mode = shape->beta_mode, .prenorm_epsilon = shape->prenorm_epsilon });
 }
-
 SparkStatus SparkDeviceChannelDeltaBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceChannelDeltaShape *shape, SparkDeviceChannelDeltaWeights *bound)
 {
@@ -149,9 +143,8 @@ SparkStatus SparkDeviceChannelDeltaBind(SparkDeviceStage *stage, const SparkStag
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"kda_dt_bias","f32",width * 4u,&bound->bias));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"kda_norm",shape->norm_f32 != 0u ? "f32" : "bf16",(uint64_t)shape->dimension * (shape->norm_f32 != 0u ? 4u : 2u),&bound->norm));
 	DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,"kda_out",hidden,width,&bound->out));
-	return(status);
+	return status;
 }
-
 static SparkStatus LinearOut(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor x, uint32_t x_stride, const SparkDeviceWeight *w, SparkTensor y,
 	uint32_t y_stride, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension, uint32_t output_f32)
 {
@@ -161,9 +154,8 @@ static SparkStatus LinearOut(SparkDeviceStage *stage, SparkDeviceQueue *queue, S
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"an FP32 partial needs a BF16 projection"));
 	const SparkGemvParams params = { .rows = rows, .input_dimension = input_dimension, .output_dimension = output_dimension,
 		.input_stride = x_stride, .output_stride = y_stride, .projection = stage->shape->projection, .row_exact = stage->step_exact, .output_f32 = 1u };
-	return(SparkOpsLinear(stage->ops,queue,x,w->values,y,&params));
+	return SparkOpsLinear(stage->ops,queue,x,w->values,y,&params);
 }
-
 SparkStatus SparkDeviceChannelDelta(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceChannelDeltaShape *shape,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceChannelDeltaWeights *weights, uint32_t recurrent_layer,
 	const SparkDeviceChannelDeltaScratch *scratch, SparkTensor normed, SparkTensor output)
@@ -203,9 +195,8 @@ SparkStatus SparkDeviceChannelDelta(SparkDeviceStage *stage, SparkDeviceQueue *q
 	DL_OK(SparkOpsChannelDelta(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_STATE_POOL,recurrent_layer),&tensors->sequences,scratch->qkv,scratch->decay,scratch->beta,weights->log_scale,weights->bias,scratch->delta,scratch->core,&delta));
 	DL_OK(SparkOpsRmsNormGate(stage->ops,queue,scratch->core,scratch->gate,weights->norm,scratch->gated,&gate));
 	DL_OK(LinearOut(stage,queue,scratch->gated,width,&weights->out,output,hidden,rows,width,hidden,shape->output_f32));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceChannelDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceChannelDeltaShape *shape,
 	const SparkDeviceKeepTensors *keep, const SparkDeviceChannelDeltaWeights *weights, uint32_t recurrent_layer,
 	const SparkDeviceChannelDeltaScratch *scratch)
@@ -220,10 +211,9 @@ SparkStatus SparkDeviceChannelDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueu
 	DL_OK(SparkOpsGather(stage->ops,queue,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,2u),keep->kept_rows,scratch->beta,keep->rows,shape->heads,keep->frame_rows));
 	DL_OK(SparkOpsCausalConv(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_WINDOW_POOL,recurrent_layer),&keep->sequences,scratch->qkv,weights->conv,scratch->qkv,&conv));
 	DL_OK(SparkOpsChannelDelta(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_STATE_POOL,recurrent_layer),&keep->sequences,scratch->qkv,scratch->decay,scratch->beta,weights->log_scale,weights->bias,scratch->delta,scratch->core,&delta));
-	return(status);
+	return status;
 }
-
-static uint32_t AttentionValueDimension(const SparkDeviceAttentionShape *s) { return(s->value_dimension != 0u ? s->value_dimension : s->head_dimension); }
+static uint32_t AttentionValueDimension(const SparkDeviceAttentionShape *s) { return s->value_dimension != 0u ? s->value_dimension : s->head_dimension; }
 uint32_t SparkDeviceAttentionQueryWidth(const SparkDeviceAttentionShape *s) { return(s->heads * s->head_dimension); }
 uint32_t SparkDeviceAttentionKvWidth(const SparkDeviceAttentionShape *s) { return(s->kv_heads * s->head_dimension); }
 uint32_t SparkDeviceAttentionValueWidth(const SparkDeviceAttentionShape *s) { return(s->kv_heads * AttentionValueDimension(s)); }
@@ -232,8 +222,7 @@ uint32_t SparkDeviceAttentionHeadGateRows(const SparkDeviceAttentionShape *s, ui
 static uint32_t AttentionKeyOffset(const SparkDeviceAttentionShape *s) { return((s->output_gate != 0u && s->gate_projection == 0u ? 2u : 1u) * SparkDeviceAttentionQueryWidth(s)); }
 static uint32_t AttentionValueOffset(const SparkDeviceAttentionShape *s) { return(AttentionKeyOffset(s) + (s->key_is_value != 0u ? 0u : SparkDeviceAttentionKvWidth(s))); }
 uint32_t SparkDeviceAttentionFusedWidth(const SparkDeviceAttentionShape *s)
-{ return(AttentionKeyOffset(s) + SparkDeviceAttentionKvWidth(s) + (s->key_is_value != 0u ? 0u : SparkDeviceAttentionValueWidth(s))); }
-
+{ return AttentionKeyOffset(s) + SparkDeviceAttentionKvWidth(s) + (s->key_is_value != 0u ? 0u : SparkDeviceAttentionValueWidth(s)); }
 static void AttentionRopeParams(const SparkDeviceAttentionShape *shape, SparkHeadRopeParams *params, uint32_t heads, uint32_t head_dimension,
 	uint32_t input_offset, uint32_t head_stride, uint32_t rotate, uint32_t weighted, uint32_t plain, float multiply)
 {
@@ -253,7 +242,6 @@ static void AttentionRopeParams(const SparkDeviceAttentionShape *shape, SparkHea
 		SparkRopePlanBuildYarnInvFrequency(&yarn,params->inverse_frequency);
 	}
 }
-
 void SparkDeviceAttentionRopePrepare(const SparkDeviceAttentionShape *shape, SparkDeviceAttentionRope *rope)
 {
 	const uint32_t query_head_stride = (shape->output_gate != 0u && shape->gate_projection == 0u ? 2u : 1u) * shape->head_dimension;
@@ -483,7 +471,8 @@ SparkStatus SparkDeviceLatentAttentionProject(SparkDeviceStage *stage, SparkDevi
 	}
 	else
 		status = SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->query,scratch->query,heads * qhead,rows,hidden,heads * qhead);
-	DL_OK(SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->kv,scratch->kv,slot,rows,hidden,slot));
+	if ( weights->kv.values.bytes != 0u )
+		DL_OK(SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->kv,scratch->kv,slot,rows,hidden,slot));
 	if ( shape->head_gate != 0u ) DL_OK(SparkDeviceLinearWeight(stage,queue,shape->gate_query_lora != 0u ? scratch->query_lora : normed,
 		shape->gate_query_lora != 0u ? query_input : hidden,&weights->gate,scratch->gate,gate_width,rows,shape->gate_query_lora != 0u ? query_input : hidden,gate_width));
 	if ( shape->differential != 0u )
@@ -496,18 +485,21 @@ SparkStatus SparkDeviceLatentAttentionProject(SparkDeviceStage *stage, SparkDevi
 	if ( shape->rope != 0u )
 		DL_OK(SparkOpsHeadRmsNormRope(stage->ops,queue,scratch->query,scratch->query,tensors->positions,
 			SparkTensorSlice(scratch->packed,(uint64_t)shape->latent * sizeof(uint16_t),scratch->packed.bytes - (uint64_t)shape->latent * sizeof(uint16_t)),&query));
-	const SparkNormParams kvn = { .rows = rows, .dimension = shape->latent, .input_stride = slot, .output_stride = slot,
-		.epsilon = shape->epsilon, .round_first = stage->shape->norm_round_first };
-	DL_OK(shape->norm_bf16 != 0u ? SparkOpsRmsNormBf16(stage->ops,queue,scratch->kv,weights->kv_norm,scratch->kv,&kvn) :
-		SparkOpsRmsNormResidual(stage->ops,queue,scratch->kv,0,weights->kv_norm,scratch->kv,&kvn));
-	if ( shape->rope != 0u )
-		DL_OK(SparkOpsHeadRmsNormRope(stage->ops,queue,scratch->kv,scratch->kv,tensors->positions,
-			SparkTensorSlice(scratch->kv,(uint64_t)shape->latent * sizeof(uint16_t),scratch->kv.bytes - (uint64_t)shape->latent * sizeof(uint16_t)),&key));
-	paged.kv_heads = 1u;
-	const SparkKvParams store = { .rows = rows, .kv_heads = 1u, .head_dimension = slot, .value_dimension = shape->latent,
-		.page_slots = SPARK_DEVICE_RUNNER_PAGE_SLOTS, .pages_per_sequence = stage->pages_per_sequence, .key_stride = slot, .value_stride = slot, .pool_pages = stage->pool_pages };
-	DL_OK(SparkOpsKvStore(stage->ops,queue,&paged,scratch->kv,scratch->kv,&store));
-	return(status);
+	if ( weights->kv.values.bytes != 0u )
+	{
+		const SparkNormParams kvn = { .rows = rows, .dimension = shape->latent, .input_stride = slot, .output_stride = slot,
+			.epsilon = shape->epsilon, .round_first = stage->shape->norm_round_first };
+		DL_OK(shape->norm_bf16 != 0u ? SparkOpsRmsNormBf16(stage->ops,queue,scratch->kv,weights->kv_norm,scratch->kv,&kvn) :
+			SparkOpsRmsNormResidual(stage->ops,queue,scratch->kv,0,weights->kv_norm,scratch->kv,&kvn));
+		if ( shape->rope != 0u )
+			DL_OK(SparkOpsHeadRmsNormRope(stage->ops,queue,scratch->kv,scratch->kv,tensors->positions,
+				SparkTensorSlice(scratch->kv,(uint64_t)shape->latent * sizeof(uint16_t),scratch->kv.bytes - (uint64_t)shape->latent * sizeof(uint16_t)),&key));
+		paged.kv_heads = 1u;
+		const SparkKvParams store = { .rows = rows, .kv_heads = 1u, .head_dimension = slot, .value_dimension = shape->latent,
+			.page_slots = SPARK_DEVICE_RUNNER_PAGE_SLOTS, .pages_per_sequence = stage->pages_per_sequence, .key_stride = slot, .value_stride = slot, .pool_pages = stage->pool_pages };
+		DL_OK(SparkOpsKvStore(stage->ops,queue,&paged,scratch->kv,scratch->kv,&store));
+	}
+	return status;
 }
 
 void SparkDeviceLatentAttentionParams(const SparkDeviceStage *stage, const SparkDeviceLatentAttentionShape *shape, uint32_t rows, SparkAttentionParams *attention)
@@ -613,14 +605,12 @@ SparkStatus SparkDeviceLatentAttentionSelected(SparkDeviceStage *stage, SparkDev
 	else
 		DL_OK(SparkDeviceLatentAttentionAttend(stage,queue,shape,tensors,weights,kv_layer,scratch,0u,tensors->rows));
 	DL_OK(SparkDeviceLatentAttentionOutput(stage,queue,shape,tensors,weights,scratch,output));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceLatentAttention(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceLatentAttentionShape *shape,
 	const SparkDeviceLatentAttentionRope *rope, const SparkDeviceStepTensors *tensors, const SparkDeviceLatentAttentionWeights *weights, uint32_t kv_layer,
 	const SparkDeviceLatentAttentionScratch *scratch, SparkTensor normed, SparkTensor output)
-{ return(SparkDeviceLatentAttentionSelected(stage,queue,shape,rope,tensors,weights,kv_layer,scratch,0,normed,output)); }
-
+{ return SparkDeviceLatentAttentionSelected(stage,queue,shape,rope,tensors,weights,kv_layer,scratch,0,normed,output); }
 SparkStatus SparkDeviceLowRankGateBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, const char *prefix,
 	uint32_t rank, SparkDeviceLowRankGateWeights *bound)
 {
@@ -630,9 +620,8 @@ SparkStatus SparkDeviceLowRankGateBind(SparkDeviceStage *stage, const SparkStage
 	status = SparkDeviceStageLayerWeight(stage,weights,layer,name,rank,stage->shape->hidden,&bound->down);
 	snprintf(name,sizeof(name),"%s_up",prefix);
 	DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,name,stage->shape->hidden,rank,&bound->up));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceLowRankGate(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t rows, uint32_t rank, const SparkDeviceLowRankGateWeights *weights,
 	const SparkDeviceLowRankGateScratch *scratch, SparkTensor values)
 {
@@ -643,21 +632,18 @@ SparkStatus SparkDeviceLowRankGate(SparkDeviceStage *stage, SparkDeviceQueue *qu
 	DL_OK(SparkDeviceLinearWeight(stage,queue,scratch->bottleneck,rank,&weights->up,scratch->gate,hidden,rows,rank,hidden));
 	gate.head_dimension = gate.gate_stride = gate.gate_head_stride = hidden;
 	DL_OK(SparkOpsHeadGate(stage->ops,queue,values,scratch->gate,&gate));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceFfnBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, uint32_t ffn, SparkDeviceFfnWeights *bound)
-{ return(SparkDeviceFfnBindNamed(stage,weights,layer,"ffn_gate_up","ffn_down",ffn,bound)); }
-
+{ return SparkDeviceFfnBindNamed(stage,weights,layer,"ffn_gate_up","ffn_down",ffn,bound); }
 SparkStatus SparkDeviceFfnBindNamed(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, const char *gate_up,
 	const char *down, uint32_t ffn, SparkDeviceFfnWeights *bound)
 {
 	const uint64_t hidden = stage->shape->hidden;
 	SparkStatus status = SparkDeviceStageLayerWeight(stage,weights,layer,gate_up,2u * (uint64_t)ffn,hidden,&bound->gate_up);
 	DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,down,hidden,ffn,&bound->down));
-	return(status);
+	return status;
 }
-
 static SparkStatus GatedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit, float up_limit,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch, SparkTensor normed, SparkTensor output, uint32_t output_f32)
 {
@@ -666,21 +652,17 @@ static SparkStatus GatedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, ui
 	SparkStatus status = SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->gate_up,scratch->gate_up,2u * ffn,rows,hidden,2u * ffn);
 	DL_OK(SparkOpsGatedMul(stage->ops,queue,scratch->gate_up,scratch->act,&silu,activation));
 	DL_OK(LinearOut(stage,queue,scratch->act,ffn,&weights->down,output,hidden,rows,ffn,hidden,output_f32));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceGatedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit, const SparkDeviceStepTensors *tensors,
 	const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch, SparkTensor normed, SparkTensor output)
-{ return(GatedFfn(stage,queue,ffn,activation,limit,0.0f,tensors,weights,scratch,normed,output,0u)); }
-
+{ return GatedFfn(stage,queue,ffn,activation,limit,0.0f,tensors,weights,scratch,normed,output,0u); }
 SparkStatus SparkDeviceGatedFfnF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch, SparkTensor normed, SparkTensor output)
-{ return(GatedFfn(stage,queue,ffn,activation,limit,0.0f,tensors,weights,scratch,normed,output,1u)); }
-
+{ return GatedFfn(stage,queue,ffn,activation,limit,0.0f,tensors,weights,scratch,normed,output,1u); }
 SparkStatus SparkDeviceGatedFfnLimits(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit, float up_limit,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch, SparkTensor normed, SparkTensor output)
-{ return(GatedFfn(stage,queue,ffn,activation,limit,up_limit,tensors,weights,scratch,normed,output,0u)); }
-
+{ return GatedFfn(stage,queue,ffn,activation,limit,up_limit,tensors,weights,scratch,normed,output,0u); }
 uint64_t SparkDeviceExpertsScratchBytes(const SparkDeviceStage *stage, const SparkDeviceExpertsShape *shape, uint32_t part)
 {
 	const uint64_t rows = stage->max_rows, routes = rows * shape->top_k, hidden = stage->shape->hidden;
@@ -688,9 +670,8 @@ uint64_t SparkDeviceExpertsScratchBytes(const SparkDeviceStage *stage, const Spa
 	const uint64_t bytes[] = { rows * hidden * sizeof(uint16_t), rows * shape->experts * sizeof(float), routes * sizeof(uint32_t),
 		routes * sizeof(float), rows * hidden * sizeof(uint16_t), routes * 2u * shape->intermediate * sizeof(uint16_t),
 		routes * shape->intermediate * sizeof(uint16_t), routes * hidden * element, (routes + 1u) * hidden * element };
-	return(part < sizeof(bytes) / sizeof(bytes[0]) ? bytes[part] : 0u);
+	return part < sizeof(bytes) / sizeof(bytes[0]) ? bytes[part] : 0u;
 }
-
 static SparkStatus ExpertsBindMatrix(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, const char *name,
 	uint32_t local, uint32_t top_k, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *out) {
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES], sc[SPARK_NAMED_PACK_MAX_NAME_BYTES]; SparkNamedPackEntry e;
@@ -705,9 +686,8 @@ static SparkStatus ExpertsBindMatrix(SparkDeviceStage *stage, const SparkStageRu
 	status = SparkDeviceStageLayerTensor(stage, weights, layer, name, vk, vb, &out->values);
 	if ( sk != 0 ) DL_OK(SparkDeviceStageLayerTensor(stage, weights, layer, sc, sk, sb, &out->scale));
 	if ( status == SPARK_STATUS_OK ) SparkDeviceStageNoteRouted(stage, vb + sb, local, top_k);
-	return(status);
+	return status;
 }
-
 static SparkStatus ExpertsLocalBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceExpertsShape *shape, SparkDeviceExpertsWeights *bound) {
 	const uint32_t local = shape->tensor_parallel != 0u ? shape->experts : shape->experts / stage->tp_degree;
@@ -715,20 +695,17 @@ static SparkStatus ExpertsLocalBind(SparkDeviceStage *stage, const SparkStageRun
 	SparkStatus status = ExpertsBindMatrix(stage, weights, layer, "moe_w1", local, shape->top_k, shape->intermediate, hidden, &bound->gate);
 	DL_OK(ExpertsBindMatrix(stage, weights, layer, "moe_w3", local, shape->top_k, shape->intermediate, hidden, &bound->up));
 	DL_OK(ExpertsBindMatrix(stage, weights, layer, "moe_w2", local, shape->top_k, hidden, shape->intermediate, &bound->down));
-	return(status);
+	return status;
 }
-
 static SparkStatus ExpertsBoundsCheck(SparkDeviceStage *stage, uint32_t experts, uint32_t top_k, uint32_t intermediate, uint32_t check_tp)
 {
 	if ( experts == 0u || top_k == 0u || top_k > SPARK_ROUTE_MAX_TOP_K || experts > SPARK_ROUTE_MAX_EXPERTS || intermediate % 8u != 0u ||
 		(check_tp != 0u && experts % stage->tp_degree != 0u) )
-		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"device experts need at most 512 experts split evenly over the ranks, a top-k of at most 16 and an 8-aligned width"));
-	return(SPARK_STATUS_OK);
+		return SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"device experts need at most 512 experts split evenly over the ranks, a top-k of at most 16 and an 8-aligned width");
+	return SPARK_STATUS_OK;
 }
-
 static SparkStatus ExpertsShapeCheck(SparkDeviceStage *stage, const SparkDeviceExpertsShape *shape)
-{ return(ExpertsBoundsCheck(stage,shape->experts,shape->top_k,shape->intermediate,1u)); }
-
+{ return ExpertsBoundsCheck(stage,shape->experts,shape->top_k,shape->intermediate,1u); }
 SparkStatus SparkDeviceExpertsBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceExpertsShape *shape, SparkDeviceExpertsWeights *bound)
 {
@@ -739,15 +716,13 @@ SparkStatus SparkDeviceExpertsBind(SparkDeviceStage *stage, const SparkStageRunn
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"expert_scale","f32",(uint64_t)shape->experts * sizeof(float),&bound->expert_scale));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"pre_ff_norm_2","f32",hidden * sizeof(float),&bound->input_norm));
 	DL_OK(ExpertsLocalBind(stage,weights,layer,shape,bound));
-	return(status);
+	return status;
 }
-
 static SparkGemvParams ExpertsRouted(uint32_t routes, uint32_t divisor, uint32_t input_dimension, uint32_t input_stride, uint32_t output_dimension, uint32_t output_stride)
 {
-	return((SparkGemvParams){ .rows = routes, .input_dimension = input_dimension, .output_dimension = output_dimension,
-		.input_stride = input_stride, .output_stride = output_stride, .route_divisor = divisor });
+	return (SparkGemvParams){ .rows = routes, .input_dimension = input_dimension, .output_dimension = output_dimension,
+		.input_stride = input_stride, .output_stride = output_stride, .route_divisor = divisor };
 }
-
 static SparkStatus ExpertsOverride(SparkDeviceStage *stage, const SparkDeviceExpertsShape *shape, const SparkDeviceStepTensors *tensors, uint32_t layer, SparkTensor *pinned)
 {
 	const uint64_t count = (uint64_t)tensors->rows * shape->top_k, bytes = count * sizeof(uint32_t);
@@ -755,25 +730,23 @@ static SparkStatus ExpertsOverride(SparkDeviceStage *stage, const SparkDeviceExp
 	uint64_t index, other;
 	SparkStatus status;
 	if ( tensors->route_override_width != shape->top_k || layer >= stage->shape->layers )
-		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"a route override names top-k experts for every layer of the stage"));
+		return SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"a route override names top-k experts for every layer of the stage");
 	*pinned = SparkTensorSlice(tensors->route_override,(uint64_t)layer * bytes,bytes);
 	status = SparkDeviceHostOf(pinned->range,bytes,(void **)&experts);
 	if ( status != SPARK_STATUS_OK )
-		return(SparkDeviceStageRefuse(stage,status,"a route override must be host-visible device memory"));
+		return SparkDeviceStageRefuse(stage,status,"a route override must be host-visible device memory");
 	for ( index = 0u; index < count; index++ )
 	{
 		if ( experts[index] >= shape->experts )
-			return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"a route override names an expert outside the layer"));
+			return SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"a route override names an expert outside the layer");
 		for ( other = index - index % shape->top_k; other < index; other++ )
 			if ( experts[other] == experts[index] )
-				return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"a route override names an expert twice in one row"));
+				return SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"a route override names an expert twice in one row");
 	}
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
 static uint64_t ExpertsZerosAt(const SparkDeviceStage *stage)
-{ return((uint64_t)stage->max_rows * SPARK_ROUTE_MAX_TOP_K * 5u * sizeof(uint32_t) + (SPARK_ROUTE_MAX_EXPERTS + 1u) * sizeof(uint32_t)); }
-
+{ return (uint64_t)stage->max_rows * SPARK_ROUTE_MAX_TOP_K * 5u * sizeof(uint32_t) + (SPARK_ROUTE_MAX_EXPERTS + 1u) * sizeof(uint32_t); }
 static SparkStatus ExpertsSort(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t rows, uint32_t top_k, uint32_t local, uint32_t width,
 	const SparkDeviceExpertsScratch *scratch, SparkTensor input, uint32_t **offsets_out, uint32_t *total_out)
 {
@@ -814,9 +787,8 @@ static SparkStatus ExpertsSort(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	if ( total != 0u )
 		status = SparkOpsGather(stage->ops,queue,input,SparkTensorAt(&stage->route_tables,2u * table,(uint64_t)total * sizeof(uint32_t)),scratch->sorted,total,width,rows);
 	*offsets_out = offsets; *total_out = total;
-	return(status);
+	return status;
 }
-
 static SparkStatus RoutedLinear(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceExpertMatrix *matrix, SparkTensor x, SparkTensor y,
 	SparkTensor experts, uint32_t count, const SparkGemvParams *params) {
 	if ( matrix->codec == SPARK_WEIGHT_CODEC_MXFP4_E2M1 ) return(SparkOpsLinearRoutedMxfp4(stage->ops,queue,x,matrix->values,matrix->scale,y,experts,count,params));
@@ -891,11 +863,9 @@ static SparkStatus ExpertsRoutedFfn(SparkDeviceStage *stage, SparkDeviceQueue *q
 	DL_OK(shape->weight_after_down != 0u ? SparkOpsGatedMul(stage->ops,queue,scratch->gate_up,scratch->act,&gated,shape->activation) :
 		SparkOpsGatedMulRouted(stage->ops,queue,scratch->gate_up,scratch->weights,scratch->act,&gated,shape->activation));
 	DL_OK(RoutedLinear(stage,queue,&weights->down,scratch->act,scratch->out,scratch->experts,route->local_experts,&down));
-	return(status);
+	return status;
 }
-
-static uint32_t RoutedWidth(const SparkDeviceStage *stage, const SparkDeviceRoutedFfnShape *shape) { return(shape->width != 0u ? shape->width : stage->shape->hidden); }
-
+static uint32_t RoutedWidth(const SparkDeviceStage *stage, const SparkDeviceRoutedFfnShape *shape) { return shape->width != 0u ? shape->width : stage->shape->hidden; }
 static SparkStatus RoutedGated(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceRoutedFfnShape *shape, uint32_t act_qdq,
 	SparkTensor gate_up, SparkTensor weights, SparkTensor act, uint32_t rows)
 {
@@ -960,9 +930,8 @@ static SparkStatus RoutedFfnGrouped(SparkDeviceStage *stage, SparkDeviceQueue *q
 			SparkTensorAt(&stage->route_tables,ExpertsZerosAt(stage),(uint64_t)count * sizeof(uint32_t)),1u,&params);
 	}
 	DL_OK(SparkOpsGather(stage->ops,queue,scratch->sorted,SparkTensorAt(&stage->route_tables,4u * table,table),scratch->out,routes,hidden,total + 1u));
-	return(status);
+	return status;
 }
-
 static SparkStatus RoutedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceRoutedFfnShape *shape, uint32_t act_qdq, uint32_t rows,
 	const SparkDeviceExpertMatrix *gate, const SparkDeviceExpertMatrix *up, const SparkDeviceExpertMatrix *down, const SparkDeviceRoutedPoly *poly,
 	const SparkDeviceExpertsScratch *scratch, SparkTensor input)
@@ -971,43 +940,39 @@ static SparkStatus RoutedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, c
 	const SparkGemvParams first = ExpertsRouted(routes,shape->top_k,hidden,hidden,up != 0 ? inter : 2u * inter,2u * inter);
 	const SparkGemvParams second = ExpertsRouted(routes,1u,inter,inter,hidden,hidden);
 	SparkStatus status = ExpertsBoundsCheck(stage,shape->experts,shape->top_k,shape->intermediate,0u);
-	if ( status != SPARK_STATUS_OK ) return(status);
-	if ( rows > stage->max_rows ) return(SparkDeviceStageRefuse(stage,SPARK_STATUS_CAPACITY_EXCEEDED,"routed FFN rows exceed stage max_rows"));
+	if ( status != SPARK_STATUS_OK ) return status;
+	if ( rows > stage->max_rows ) return SparkDeviceStageRefuse(stage,SPARK_STATUS_CAPACITY_EXCEEDED,"routed FFN rows exceed stage max_rows");
 	if ( scratch->sorted.bytes != 0u && ((rows > SPARK_OPS_DECODE_MAX_ROWS && stage->step_exact == 0u) || SparkDeviceSegmented(gate->values.range) != 0u) )
-		return(RoutedFfnGrouped(stage,queue,shape,act_qdq,rows,gate,up,down,poly,scratch,input));
+		return RoutedFfnGrouped(stage,queue,shape,act_qdq,rows,gate,up,down,poly,scratch,input);
 	status = RoutedLinear(stage,queue,gate,input,scratch->gate_up,scratch->experts,shape->experts,&first);
 	if ( up != 0 )
 		DL_OK(RoutedLinear(stage,queue,up,input,SparkTensorSlice(scratch->gate_up,(uint64_t)inter * sizeof(uint16_t),scratch->gate_up.bytes - (uint64_t)inter * sizeof(uint16_t)),scratch->experts,shape->experts,&first));
 	DL_OK(poly != 0 ? RoutedPoly(stage,queue,shape,poly,poly->params,&scratch->experts,shape->experts,scratch->gate_up,scratch->act,routes) :
 		RoutedGated(stage,queue,shape,act_qdq,scratch->gate_up,scratch->weights,scratch->act,routes));
 	DL_OK(RoutedLinear(stage,queue,down,scratch->act,scratch->out,scratch->experts,shape->experts,&second));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceRoutedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceRoutedFfnShape *shape, uint32_t rows,
 	const SparkDeviceExpertMatrix *gate, const SparkDeviceExpertMatrix *up, const SparkDeviceExpertMatrix *down, const SparkDeviceExpertsScratch *scratch, SparkTensor input)
-{ return(RoutedFfn(stage,queue,shape,0u,rows,gate,up,down,0,scratch,input)); }
-
+{ return RoutedFfn(stage,queue,shape,0u,rows,gate,up,down,0,scratch,input); }
 SparkStatus SparkDeviceRoutedFfnPoly(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceRoutedFfnShape *shape, uint32_t rows,
 	const SparkDeviceExpertMatrix *gate, const SparkDeviceExpertMatrix *up, const SparkDeviceExpertMatrix *down, const SparkDeviceRoutedPoly *poly,
 	const SparkDeviceExpertsScratch *scratch, SparkTensor input)
 {
 	if ( poly == 0 || shape->weighted != 0u || poly->params.bytes < (uint64_t)shape->experts * 4u * sizeof(float) )
-		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"device PolyNorm experts need four parameters per local expert and the route weight after the down projection"));
-	return(RoutedFfn(stage,queue,shape,0u,rows,gate,up,down,poly,scratch,input));
+		return SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"device PolyNorm experts need four parameters per local expert and the route weight after the down projection");
+	return RoutedFfn(stage,queue,shape,0u,rows,gate,up,down,poly,scratch,input);
 }
-
 SparkStatus SparkDeviceRoutedFfnQdq(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceRoutedFfnShape *shape, uint32_t rows,
 	const SparkDeviceExpertMatrix *gate, const SparkDeviceExpertMatrix *up, const SparkDeviceExpertMatrix *down, const SparkDeviceExpertsScratch *scratch, SparkTensor input)
-{ return(RoutedFfn(stage,queue,shape,1u,rows,gate,up,down,0,scratch,input)); }
-
+{ return RoutedFfn(stage,queue,shape,1u,rows,gate,up,down,0,scratch,input); }
 SparkStatus SparkDeviceExperts(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceExpertsShape *shape, const SparkDeviceStepTensors *tensors,
 	uint32_t layer, const SparkDeviceExpertsWeights *weights, const SparkDeviceExpertsScratch *scratch, SparkTensor output)
 {
 	SparkTensor pinned;
 	const uint32_t hidden = stage->shape->hidden, rows = tensors->rows;
 	if ( shape->output_f32 != 0u )
-		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"softmax-routed experts combine BF16 outputs"));
+		return SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"softmax-routed experts combine BF16 outputs");
 	const SparkBranchNormParams routed = { .rows = rows, .dimension = hidden, .branch_stride = hidden, .hidden_stride = hidden,
 		.epsilon = shape->epsilon, .output_scale = (float)(1.0 / sqrt((double)hidden)) };
 	SparkRouteParams route = { .rows = rows, .experts = shape->experts, .top_k = shape->top_k, .width = hidden, .logit_stride = shape->experts };
@@ -1021,9 +986,8 @@ SparkStatus SparkDeviceExperts(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	DL_OK(ExpertsRoutedFfn(stage,queue,shape,rows,weights,scratch,scratch->normed,&route));
 	DL_OK(shape->weight_after_down != 0u ? SparkOpsRouteCombineWeighted(stage->ops,queue,scratch->out,scratch->weights,output,&route) :
 		SparkOpsRouteCombine(stage->ops,queue,scratch->out,output,&route));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceSigmoidExpertsBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceExpertsShape *shape, SparkDeviceExpertsWeights *bound)
 {
@@ -1032,9 +996,8 @@ SparkStatus SparkDeviceSigmoidExpertsBind(SparkDeviceStage *stage, const SparkSt
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,shape->router != 0 ? shape->router : "router_proj","bf16",(uint64_t)shape->experts * hidden * sizeof(uint16_t),&bound->router));
 	DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"expert_bias","f32",(uint64_t)shape->experts * sizeof(float),&bound->bias));
 	DL_OK(ExpertsLocalBind(stage,weights,layer,shape,bound));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceSigmoidExperts(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceExpertsShape *shape,
 	const SparkDeviceStepTensors *tensors, uint32_t layer, const SparkDeviceExpertsWeights *weights, const SparkDeviceExpertsScratch *scratch, SparkTensor normed,
 	SparkTensor shared, SparkTensor output)
@@ -1051,46 +1014,42 @@ SparkStatus SparkDeviceSigmoidExperts(SparkDeviceStage *stage, SparkDeviceQueue 
 		SparkOpsRouteSigmoid(stage->ops,queue,scratch->logits,weights->bias,scratch->experts,scratch->weights,&route));
 	DL_OK(ExpertsRoutedFfn(stage,queue,shape,rows,weights,scratch,normed,&route));
 	if ( status == SPARK_STATUS_OK && shape->output_f32 != 0u )
-		return(shape->weight_after_down != 0u ? SparkOpsRouteCombineWeightedSharedF32(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
-			SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"FP32 expert partials take the route weight after the down projection"));
+		return shape->weight_after_down != 0u ? SparkOpsRouteCombineWeightedSharedF32(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
+			SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"FP32 expert partials take the route weight after the down projection");
 	DL_OK(shape->weight_after_down != 0u ? SparkOpsRouteCombineWeightedShared(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
 		SparkOpsRouteCombineShared(stage->ops,queue,scratch->out,shared,output,&route));
-	return(status);
+	return status;
 }
-
 SparkStatus SparkDeviceBranchNorm(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceStepTensors *tensors, SparkTensor first,
 	const SparkTensor *second, const SparkTensor *first_weight, const SparkTensor *second_weight, SparkTensor output_weight, const SparkTensor *scalar)
 {
 	const SparkBranchNormParams params = { .rows = tensors->rows, .dimension = stage->shape->hidden, .branch_stride = stage->shape->hidden,
 		.hidden_stride = stage->shape->hidden, .branches = second != 0 ? 2u : 1u, .has_scalar = scalar != 0 ? 1u : 0u,
 		.epsilon = stage->shape->post_epsilon != 0.0f ? stage->shape->post_epsilon : stage->shape->epsilon };
-	return(SparkOpsRmsNormBranches(stage->ops,queue,tensors->hidden,first,second,first_weight,second_weight,output_weight,scalar,&params));
+	return SparkOpsRmsNormBranches(stage->ops,queue,tensors->hidden,first,second,first_weight,second_weight,output_weight,scalar,&params);
 }
-
 SparkStatus SparkDeviceResidualNorm(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceStepTensors *tensors,
 	const SparkTensor *addend, SparkTensor weight, SparkTensor normed)
 {
 	const SparkNormParams params = { .rows = tensors->rows, .dimension = stage->shape->hidden, .input_stride = stage->shape->hidden,
 		.output_stride = stage->shape->hidden, .has_addend = addend != 0 ? 1u : 0u, .write_sum = addend != 0 ? 1u : 0u,
 		.epsilon = stage->shape->epsilon, .round_first = stage->shape->norm_round_first };
-	return(SparkOpsRmsNormResidual(stage->ops,queue,tensors->hidden,addend,weight,normed,&params));
+	return SparkOpsRmsNormResidual(stage->ops,queue,tensors->hidden,addend,weight,normed,&params);
 }
-
 SparkStatus SparkDeviceLinear(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor x, uint32_t x_stride, SparkTensor w, SparkTensor y,
 	uint32_t y_stride, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension)
 {
 	const SparkGemvParams params = { .rows = rows, .input_dimension = input_dimension, .output_dimension = output_dimension,
 		.input_stride = x_stride, .output_stride = y_stride, .projection = stage->shape->projection, .row_exact = stage->step_exact };
-	return(SparkOpsLinear(stage->ops,queue,x,w,y,&params));
+	return SparkOpsLinear(stage->ops,queue,x,w,y,&params);
 }
-
 SparkStatus SparkDeviceLinearWeight(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor x, uint32_t x_stride, const SparkDeviceWeight *w,
 	SparkTensor y, uint32_t y_stride, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension)
 {
 	if ( w->scale.bytes == 0u )
-		return(SparkDeviceLinear(stage,queue,x,x_stride,w->values,y,y_stride,rows,input_dimension,output_dimension));
+		return SparkDeviceLinear(stage,queue,x,x_stride,w->values,y,y_stride,rows,input_dimension,output_dimension);
 	const SparkGemvParams params = { .rows = rows, .input_dimension = input_dimension, .output_dimension = output_dimension,
 		.input_stride = x_stride, .output_stride = y_stride, .projection = stage->shape->projection, .row_exact = stage->step_exact,
 		.scale_group = w->scale_group, .scale_stride = w->scale_group != 0u ? input_dimension / w->scale_group : (input_dimension + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K };
-	return(SparkOpsLinearFp8(stage->ops,queue,x,w->values,w->scale,stage->dequant,y,&params));
+	return SparkOpsLinearFp8(stage->ops,queue,x,w->values,w->scale,stage->dequant,y,&params);
 }
