@@ -37,8 +37,8 @@
  "drop_kv": "$HOME/sparkdata/swap/weightd_warm /tmp/spark_weightd.sock --drop-kv {label}",
  "ready_seconds": 300,
  "api_seconds": 120,
- "drain_seconds": 600,
- "drain_quiet_seconds": 15,
+ "drain_seconds": 2,
+ "drain_quiet_seconds": 0.05,
  "node_seconds": 240,
  "memory_probe": "awk '/MemAvailable/ {print $2 * 1024}' /proc/meminfo",
  "memory_margin_bytes": 6442450944,
@@ -165,7 +165,8 @@
    "api_stop": "systemctl --user stop kv-qwen38-27b-api 2>/dev/null; systemctl --user reset-failed kv-qwen38-27b-api 2>/dev/null; true",
    "health": "http://127.0.0.1:8461/health",
    "hub_start": "cd /srv/workspace/sparkpipe/draftd-q27-dspine && env DRAFTD_UNIT=sparkpipe-draftd-q27 DRAFTD_LOG=/srv/workspace/sparkpipe/logs/draftd-q27.log DRAFTD_DRAFTER=/srv/workspace/sparkpipe/drafter-weights/qwen3.8-27b-dspine-b16-ac90f1df842e DRAFTD_TARGET_SHARD=/srv/workspace/sparkpipe/drafter-weights/qwen3.8-27b/head-e3ccfb68dc41.safetensors DRAFTD_TAP_HOST=10.10.250.2 DRAFTD_TAP_PORT=7731 DRAFTD_DRAFT_PORT=7732 DRAFTD_WINDOW=8176 DRAFTD_CONTEXT_BYTES=8589934592 DRAFTD_RESTART=on-failure DRAFTD_TARGET_EMBED=model.language_model.embed_tokens.weight DRAFTD_TARGET_HEAD=lm_head.weight DRAFTD_TARGET_NORM=model.language_model.norm.weight DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-27b DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh start /srv/workspace/sparkpipe/draftd-q27-dspine",
-   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-q27-dspine && env DRAFTD_UNIT=sparkpipe-draftd-q27 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-27b DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop"
+   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-q27-dspine && env DRAFTD_UNIT=sparkpipe-draftd-q27 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-27b DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop",
+   "warm_with_engines": true
   },
   {
    "id": "qwen3.8-27b-fp8",
@@ -179,7 +180,8 @@
    "api_stop": "systemctl --user stop kv-qwen38-27b-fp8-api 2>/dev/null; systemctl --user reset-failed kv-qwen38-27b-fp8-api 2>/dev/null; true",
    "health": "http://127.0.0.1:8482/health",
    "hub_start": "cd /srv/workspace/sparkpipe/draftd-q27-dspine && env DRAFTD_UNIT=sparkpipe-draftd-q27-fp8 DRAFTD_LOG=/srv/workspace/sparkpipe/logs/draftd-q27-fp8.log DRAFTD_DRAFTER=/srv/workspace/sparkpipe/drafter-weights/qwen3.8-27b-dspine-b16-ac90f1df842e DRAFTD_TARGET_SHARD=/srv/workspace/sparkpipe/drafter-weights/qwen3.8-27b/head-e3ccfb68dc41.safetensors DRAFTD_TAP_HOST=10.10.250.2 DRAFTD_TAP_PORT=7811 DRAFTD_DRAFT_PORT=7812 DRAFTD_WINDOW=8176 DRAFTD_CONTEXT_BYTES=8589934592 DRAFTD_RESTART=on-failure DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-27b-fp8 DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub DRAFTD_TARGET_EMBED=model.language_model.embed_tokens.weight DRAFTD_TARGET_HEAD=lm_head.weight DRAFTD_TARGET_NORM=model.language_model.norm.weight bash hub_draftd.sh start /srv/workspace/sparkpipe/draftd-q27-dspine",
-   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-q27-dspine && env DRAFTD_UNIT=sparkpipe-draftd-q27-fp8 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-27b-fp8 DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop"
+   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-q27-dspine && env DRAFTD_UNIT=sparkpipe-draftd-q27-fp8 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-27b-fp8 DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop",
+   "warm_with_engines": true
   },
   {
    "id": "deepseek-v4.1-flash",
@@ -193,7 +195,8 @@
    "api_stop": "systemctl --user stop kv-dsv41-flash-rows16-api 2>/dev/null; systemctl --user reset-failed kv-dsv41-flash-rows16-api 2>/dev/null; true",
    "health": "http://127.0.0.1:8463/health",
    "hub_start": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-dsv41 DRAFTD_LOG=/srv/workspace/sparkpipe/logs/draftd-dsv41.log DRAFTD_DRAFTER=dspark:/srv/workspace/sparkpipe/drafter-weights/deepseek-v4.1-flash-1017 DRAFTD_TARGET_SHARD='' DRAFTD_TAP_HOST=10.10.250.2 DRAFTD_TAP_PORT=7711 DRAFTD_DRAFT_PORT=7712 DRAFTD_WINDOW=4096 DRAFTD_CONTEXT_BYTES=8589934592 DRAFTD_RESTART=no DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=deepseek-v4.1-flash DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh start /srv/workspace/sparkpipe/draftd-760a73b19",
-   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-dsv41 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=deepseek-v4.1-flash DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop"
+   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-dsv41 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=deepseek-v4.1-flash DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop",
+   "warm_with_engines": true
   },
   {
    "id": "qwen3.8-max",
@@ -207,7 +210,8 @@
    "api_stop": "systemctl --user stop kv-qwen38-max-api 2>/dev/null; systemctl --user reset-failed kv-qwen38-max-api 2>/dev/null; true",
    "health": "http://127.0.0.1:8464/health",
    "hub_start": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-q38max DRAFTD_LOG=/srv/workspace/sparkpipe/logs/draftd-q38max.log DRAFTD_DRAFTER=/srv/workspace/sparkpipe/drafter-weights/qwen3.8-max-dspark-radixark DRAFTD_TARGET_SHARD='' DRAFTD_TAP_HOST=10.10.250.2 DRAFTD_TAP_PORT=7751 DRAFTD_DRAFT_PORT=7752 DRAFTD_WINDOW=8185 DRAFTD_CONTEXT_BYTES=6442450944 DRAFTD_RESTART=on-failure DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-max DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh start /srv/workspace/sparkpipe/draftd-760a73b19",
-   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-q38max DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-max DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop"
+   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-q38max DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=qwen3.8-max DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop",
+   "warm_with_engines": true
   },
   {
    "id": "qwen3.8-flash",
@@ -219,7 +223,8 @@
    "node_stop": "$HOME/stage-lanes/qwen38_flash/lane1/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-qwen38-flash-api 2>/dev/null; systemctl --user is-active -q kv-qwen38-flash-api || systemd-run --user --unit=kv-qwen38-flash-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/qwen38_flash-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/qwen38_flash-kv-api/runtime --port 8465 >> /srv/workspace/sparkpipe/logs/qwen38_flash-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-qwen38-flash-api 2>/dev/null; systemctl --user reset-failed kv-qwen38-flash-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8465/health"
+   "health": "http://127.0.0.1:8465/health",
+   "warm_with_engines": true
   },
   {
    "id": "gemma-4-31b",
@@ -231,7 +236,8 @@
    "node_stop": "$HOME/stage-lanes/gemma4_31b/lane2/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-gemma4-31b-api 2>/dev/null; systemctl --user is-active -q kv-gemma4-31b-api || systemd-run --user --unit=kv-gemma4-31b-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/gemma4_31b-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/gemma4_31b-kv-api/runtime --port 8466 >> /srv/workspace/sparkpipe/logs/gemma4_31b-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-gemma4-31b-api 2>/dev/null; systemctl --user reset-failed kv-gemma4-31b-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8466/health"
+   "health": "http://127.0.0.1:8466/health",
+   "warm_with_engines": true
   },
   {
    "id": "gemma-4-26b-a4b",
@@ -243,7 +249,8 @@
    "node_stop": "$HOME/stage-lanes/gemma4_26b/lane0/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-gemma4-26b-api 2>/dev/null; systemctl --user is-active -q kv-gemma4-26b-api || systemd-run --user --unit=kv-gemma4-26b-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/gemma4_26b-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/gemma4_26b-kv-api/runtime --port 8467 >> /srv/workspace/sparkpipe/logs/gemma4_26b-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-gemma4-26b-api 2>/dev/null; systemctl --user reset-failed kv-gemma4-26b-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8467/health"
+   "health": "http://127.0.0.1:8467/health",
+   "warm_with_engines": true
   },
   {
    "id": "ling-3.0-flash",
@@ -255,7 +262,8 @@
    "node_stop": "$HOME/stage-lanes/ling3_flash/lane2/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-ling3-flash-api 2>/dev/null; systemctl --user is-active -q kv-ling3-flash-api || systemd-run --user --unit=kv-ling3-flash-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/ling3_flash-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/ling3_flash-kv-api/runtime --port 8468 >> /srv/workspace/sparkpipe/logs/ling3_flash-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-ling3-flash-api 2>/dev/null; systemctl --user reset-failed kv-ling3-flash-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8468/health"
+   "health": "http://127.0.0.1:8468/health",
+   "warm_with_engines": true
   },
   {
    "id": "ling-3.2-air",
@@ -267,7 +275,8 @@
    "node_stop": "$HOME/stage-lanes/ling32_air/lane2/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-ling32-air-api 2>/dev/null; systemctl --user is-active -q kv-ling32-air-api || systemd-run --user --unit=kv-ling32-air-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/ling32_air-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/ling32_air-kv-api/runtime --port 8491 >> /srv/workspace/sparkpipe/logs/ling32_air-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-ling32-air-api 2>/dev/null; systemctl --user reset-failed kv-ling32-air-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8491/health"
+   "health": "http://127.0.0.1:8491/health",
+   "warm_with_engines": true
   },
   {
    "id": "ling-3.1-flash",
@@ -279,7 +288,8 @@
    "node_stop": "$HOME/stage-lanes/ling31_flash/lane2/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-ling31-flash-api 2>/dev/null; systemctl --user is-active -q kv-ling31-flash-api || systemd-run --user --unit=kv-ling31-flash-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/ling31_flash-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/ling31_flash-kv-api/runtime --port 8493 >> /srv/workspace/sparkpipe/logs/ling31_flash-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-ling31-flash-api 2>/dev/null; systemctl --user reset-failed kv-ling31-flash-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8493/health"
+   "health": "http://127.0.0.1:8493/health",
+   "warm_with_engines": true
   },
   {
    "id": "hy4-preview",
@@ -291,7 +301,8 @@
    "node_stop": "$HOME/stage-lanes/hy4/lane0/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-hy4-api 2>/dev/null; systemctl --user is-active -q kv-hy4-api || systemd-run --user --unit=kv-hy4-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/hy4-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/hy4-kv-api/runtime --port 8470 >> /srv/workspace/sparkpipe/logs/hy4-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-hy4-api 2>/dev/null; systemctl --user reset-failed kv-hy4-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8470/health"
+   "health": "http://127.0.0.1:8470/health",
+   "warm_with_engines": true
   },
   {
    "id": "hy4-fp8",
@@ -303,7 +314,8 @@
    "node_stop": "$HOME/stage-lanes/hy4_fp8/lane0/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-hy4-fp8-api 2>/dev/null; systemctl --user is-active -q kv-hy4-fp8-api || systemd-run --user --unit=kv-hy4-fp8-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/hy4_fp8-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/hy4_fp8-kv-api/runtime --port 8494 >> /srv/workspace/sparkpipe/logs/hy4_fp8-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-hy4-fp8-api 2>/dev/null; systemctl --user reset-failed kv-hy4-fp8-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8494/health"
+   "health": "http://127.0.0.1:8494/health",
+   "warm_with_engines": true
   },
   {
    "id": "muse-glimmer-30b",
@@ -315,7 +327,8 @@
    "node_stop": "$HOME/stage-lanes/muse_glimmer/lane1/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-muse-glimmer-api 2>/dev/null; systemctl --user is-active -q kv-muse-glimmer-api || systemd-run --user --unit=kv-muse-glimmer-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/muse_glimmer-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/muse_glimmer-kv-api/runtime --port 8471 >> /srv/workspace/sparkpipe/logs/muse_glimmer-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-muse-glimmer-api 2>/dev/null; systemctl --user reset-failed kv-muse-glimmer-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8471/health"
+   "health": "http://127.0.0.1:8471/health",
+   "warm_with_engines": true
   },
   {
    "id": "ling-3.0-flash-fin",
@@ -327,7 +340,8 @@
    "node_stop": "$HOME/stage-lanes/ling3_fin/lane2/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-ling3-fin-api 2>/dev/null; systemctl --user is-active -q kv-ling3-fin-api || systemd-run --user --unit=kv-ling3-fin-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/ling3_fin-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/ling3_fin-kv-api/runtime --port 8469 >> /srv/workspace/sparkpipe/logs/ling3_fin-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-ling3-fin-api 2>/dev/null; systemctl --user reset-failed kv-ling3-fin-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8469/health"
+   "health": "http://127.0.0.1:8469/health",
+   "warm_with_engines": true
   },
   {
    "id": "laguna-s-2.1",
@@ -339,7 +353,8 @@
    "node_stop": "$HOME/stage-lanes/laguna/lane2/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-laguna-api 2>/dev/null; systemctl --user is-active -q kv-laguna-api || systemd-run --user --unit=kv-laguna-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/laguna-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/laguna-kv-api/runtime --port 8472 >> /srv/workspace/sparkpipe/logs/laguna-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-laguna-api 2>/dev/null; systemctl --user reset-failed kv-laguna-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8472/health"
+   "health": "http://127.0.0.1:8472/health",
+   "warm_with_engines": true
   },
   {
    "id": "mimo-v2.6-flash",
@@ -351,7 +366,8 @@
    "node_stop": "$HOME/stage-lanes/mimo26_flash/lane1/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-mimo26-flash-api 2>/dev/null; systemctl --user is-active -q kv-mimo26-flash-api || systemd-run --user --unit=kv-mimo26-flash-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/mimo26_flash-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/mimo26_flash-kv-api/runtime --port 8473 >> /srv/workspace/sparkpipe/logs/mimo26_flash-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-mimo26-flash-api 2>/dev/null; systemctl --user reset-failed kv-mimo26-flash-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8473/health"
+   "health": "http://127.0.0.1:8473/health",
+   "warm_with_engines": true
   },
   {
    "id": "mimo-v2.6-pro",
@@ -363,7 +379,8 @@
    "node_stop": "$HOME/stage-lanes/mimo26_pro/lane1/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-mimo26-pro-api 2>/dev/null; systemctl --user is-active -q kv-mimo26-pro-api || systemd-run --user --unit=kv-mimo26-pro-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/mimo26_pro-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/mimo26_pro-kv-api/runtime --port 8474 >> /srv/workspace/sparkpipe/logs/mimo26_pro-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-mimo26-pro-api 2>/dev/null; systemctl --user reset-failed kv-mimo26-pro-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8474/health"
+   "health": "http://127.0.0.1:8474/health",
+   "warm_with_engines": true
   },
   {
    "id": "k-exaone-2.0",
@@ -377,7 +394,8 @@
    "api_stop": "systemctl --user stop kv-kexaone2-api 2>/dev/null; systemctl --user reset-failed kv-kexaone2-api 2>/dev/null; true",
    "health": "http://127.0.0.1:8477/health",
    "hub_start": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-kexaone2 DRAFTD_LOG=/srv/workspace/sparkpipe/logs/draftd-kexaone2.log DRAFTD_DRAFTER=/srv/workspace/sparkpipe/drafter-weights/k-exaone-2.0-dspark-official DRAFTD_TARGET_SHARD='' DRAFTD_TAP_HOST=10.10.250.2 DRAFTD_TAP_PORT=7771 DRAFTD_DRAFT_PORT=7772 DRAFTD_WINDOW=4096 DRAFTD_CONTEXT_BYTES=8589934592 DRAFTD_RESTART=on-failure DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=k-exaone-2.0 DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh start /srv/workspace/sparkpipe/draftd-760a73b19",
-   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-kexaone2 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=k-exaone-2.0 DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop"
+   "hub_stop": "cd /srv/workspace/sparkpipe/draftd-760a73b19 && env DRAFTD_UNIT=sparkpipe-draftd-kexaone2 DRAFTD_SERVER=engine DRAFTD_ENGINE_ROOT=/srv/workspace/sparkpipe/draftd-engine DRAFTD_ENGINE_LANE=k-exaone-2.0 DRAFTD_ENGINE_UNIT=sparkpipe-draftd-engine DRAFTD_WEIGHTD_UNIT=sparkpipe-weightd-hub bash hub_draftd.sh stop",
+   "warm_with_engines": true
   },
   {
    "id": "a.x-k2",
@@ -405,7 +423,10 @@
    "node_stop": "$HOME/stage-lanes/solar_open2/lane1/root/lane.sh stop",
    "api_start": "systemctl --user reset-failed kv-solar-open2-api 2>/dev/null; systemctl --user is-active -q kv-solar-open2-api || systemd-run --user --unit=kv-solar-open2-api -p MemoryMax=4G -p MemorySwapMax=0 --working-directory=$HOME/solar_open2-kv-api bash -c 'mkdir -p /srv/workspace/sparkpipe/logs && exec ./bin/sparkpipe_model_api --deployment model_resident.json --runtime-root $HOME/solar_open2-kv-api/runtime --port 8479 >> /srv/workspace/sparkpipe/logs/solar_open2-kv-api.log 2>&1' >/dev/null",
    "api_stop": "systemctl --user stop kv-solar-open2-api 2>/dev/null; systemctl --user reset-failed kv-solar-open2-api 2>/dev/null; true",
-   "health": "http://127.0.0.1:8479/health"
+   "health": "http://127.0.0.1:8479/health",
+   "warm_with_engines": true
   }
- ]
+ ],
+ "fan_concurrency": 16,
+ "poll_interval_seconds": 0.12
 }
