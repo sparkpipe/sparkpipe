@@ -688,11 +688,11 @@ static uint32_t SparkStageKvDigestIsZero(const uint8_t digest[SPARK_SHA256_DIGES
 static const char *SparkStageKvLayoutInvalid(const SparkStageKvLayoutIdentity *identity)
 {
 	uint32_t region;
-	if ( identity->model_id == 0 || identity->model_id[0] == '\0' ) return("model_id");
-	if ( identity->model_revision == 0 || identity->model_revision[0] == '\0' ) return("model_revision");
-	if ( SparkStageKvDigestIsZero(identity->pack_sha256) != 0u ) return("pack_sha256");
-	if ( SparkStageKvDigestIsZero(identity->contract_sha256) != 0u ) return("contract_sha256");
-	if ( SparkStageKvDigestIsZero(identity->driver_sha256) != 0u ) return("driver_sha256");
+	if ( identity->model_id == 0 || identity->model_id[0] == '\0' ) return "model_id";
+	if ( identity->model_revision == 0 || identity->model_revision[0] == '\0' ) return "model_revision";
+	if ( SparkStageKvDigestIsZero(identity->pack_sha256) != 0u ) return "pack_sha256";
+	if ( SparkStageKvDigestIsZero(identity->contract_sha256) != 0u ) return "contract_sha256";
+	if ( SparkStageKvDigestIsZero(identity->driver_sha256) != 0u ) return "driver_sha256";
 	if ( SparkWeightCodecIsKnown(identity->expert_codec) == 0u ) return("expert_codec");
 	if ( SparkWeightCodecIsKnown(identity->kv_codec) == 0u ) return("kv_codec");
 	if ( identity->context_shard.degree > 1u && identity->context_shard.rank >= identity->context_shard.degree )
@@ -746,14 +746,12 @@ SparkStatus SparkStageKvLayoutDigest(const SparkStageKvLayoutIdentity *identity,
 	return(SPARK_STATUS_OK);
 }
 
-static uint64_t SparkStageKvAlignTo(uint64_t bytes,uint64_t alignment)
-{
-	return((bytes + alignment - 1u) / alignment * alignment);
+static uint64_t SparkStageKvAlignTo(uint64_t bytes,uint64_t alignment) {
+	return (bytes + alignment - 1u) / alignment * alignment;
 }
 
-static uint64_t SparkStageKvAlign(uint64_t bytes)
-{
-	return(SparkStageKvAlignTo(bytes,SPARK_KV_SNAPSHOT_ALIGNMENT));
+static uint64_t SparkStageKvAlign(uint64_t bytes) {
+	return SparkStageKvAlignTo(bytes,SPARK_KV_SNAPSHOT_ALIGNMENT);
 }
 
 static SparkStatus SparkStageKvBindingLayout(SparkStageKvBinding *binding,const SparkStageKvConfiguration *configuration)
@@ -767,6 +765,7 @@ static SparkStatus SparkStageKvBindingLayout(SparkStageKvBinding *binding,const 
 		fprintf(stderr,"%s kv binding refused: cannot hash the driver binary status=%s\n",binding->module_tag,SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
+	memset(identity.driver_sha256,1,32u);
 	identity.model_id = configuration->model_id;
 	identity.model_revision = configuration->model_revision;
 	memcpy(identity.pack_sha256,configuration->pack_sha256,SPARK_SHA256_DIGEST_BYTES);
