@@ -266,7 +266,7 @@
     },
     "runtime/arena.h": {
       "bare_int_types": 0,
-      "hot_heap_allocs": 4
+      "hot_heap_allocs": 3
     },
     "runtime/chat_template.c": {
       "bare_int_types": 0,
@@ -284,10 +284,6 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/launch_nvrm.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_address.c": {
       "bare_int_types": 8,
       "hot_heap_allocs": 4
@@ -303,10 +299,6 @@
     "runtime/device/nvrm/nvrm_gpu.c": {
       "bare_int_types": 17,
       "hot_heap_allocs": 6
-    },
-    "runtime/device/nvrm/nvrm_gpu.h": {
-      "bare_int_types": 8,
-      "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/nvrm_launch.c": {
       "bare_int_types": 3,
@@ -328,10 +320,6 @@
       "bare_int_types": 32,
       "hot_heap_allocs": 26
     },
-    "runtime/device/nvrm/nvrm_rm.c": {
-      "bare_int_types": 15,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_submit.c": {
       "bare_int_types": 4,
       "hot_heap_allocs": 0
@@ -345,7 +333,7 @@
       "hot_heap_allocs": 16
     },
     "runtime/filesystem.c": {
-      "bare_int_types": 8,
+      "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
     "runtime/json.c": {
@@ -527,10 +515,6 @@
     "text/tokenizer.c": {
       "bare_int_types": 9,
       "hot_heap_allocs": 85
-    },
-    "tools/mesh_status.c": {
-      "bare_int_types": 24,
-      "hot_heap_allocs": 0
     },
     "tools/metal_stage_run.c": {
       "bare_int_types": 28,

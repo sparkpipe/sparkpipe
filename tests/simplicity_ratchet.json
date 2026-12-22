@@ -1458,15 +1458,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "ring/transport/rdma_control.c": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 4,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "max_nesting": 3,
       "max_cognitive": 39,
@@ -1482,15 +1473,6 @@
       "max_params": 9,
       "max_bool_ops": 13,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/arena.h": {
-      "max_nesting": 2,
-      "max_cognitive": 24,
-      "max_params": 3,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -1555,15 +1537,6 @@
       "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 6,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_channel.c": {
-      "max_nesting": 2,
-      "max_cognitive": 11,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/device/nvrm/nvrm_copy.c": {
@@ -1651,7 +1624,7 @@
       "max_nesting": 2,
       "max_cognitive": 10,
       "max_params": 8,
-      "max_bool_ops": 5,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1685,11 +1658,11 @@
     },
     "runtime/filesystem.c": {
       "max_nesting": 2,
-      "max_cognitive": 29,
+      "max_cognitive": 16,
       "max_params": 4,
-      "max_bool_ops": 6,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
-      "assign_in_cond": 2,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/gemm.h": {
@@ -2426,15 +2399,6 @@
       "max_cognitive": 30,
       "max_params": 9,
       "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "tools/mesh_status.c": {
-      "max_nesting": 3,
-      "max_cognitive": 25,
-      "max_params": 5,
-      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

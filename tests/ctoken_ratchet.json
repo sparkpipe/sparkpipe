@@ -1944,15 +1944,6 @@
       "max_line_chars": 226,
       "packed_lines": 0
     },
-    "runtime/arena.h": {
-      "tokens": 1565,
-      "lines": 229,
-      "max_func_tokens": 702,
-      "max_func_lines": 92,
-      "long_lines": 0,
-      "max_line_chars": 120,
-      "packed_lines": 0
-    },
     "runtime/device/device.c": {
       "tokens": 18403,
       "lines": 2296,
@@ -1980,15 +1971,6 @@
       "max_line_chars": 219,
       "packed_lines": 11
     },
-    "runtime/device/nvrm/launch_nvrm.h": {
-      "tokens": 2213,
-      "lines": 167,
-      "max_func_tokens": 266,
-      "max_func_lines": 16,
-      "long_lines": 24,
-      "max_line_chars": 212,
-      "packed_lines": 12
-    },
     "runtime/device/nvrm/nvrm_address.c": {
       "tokens": 2413,
       "lines": 280,
@@ -2007,15 +1989,6 @@
       "max_line_chars": 143,
       "packed_lines": 18
     },
-    "runtime/device/nvrm/nvrm_channel.c": {
-      "tokens": 2882,
-      "lines": 312,
-      "max_func_tokens": 402,
-      "max_func_lines": 34,
-      "long_lines": 21,
-      "max_line_chars": 159,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_cubin.c": {
       "tokens": 4809,
       "lines": 541,
@@ -2032,15 +2005,6 @@
       "max_func_lines": 40,
       "long_lines": 44,
       "max_line_chars": 172,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_gpu.h": {
-      "tokens": 1806,
-      "lines": 263,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 18,
-      "max_line_chars": 155,
       "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_launch.c": {
@@ -2088,15 +2052,6 @@
       "max_line_chars": 175,
       "packed_lines": 30
     },
-    "runtime/device/nvrm/nvrm_rm.c": {
-      "tokens": 2036,
-      "lines": 249,
-      "max_func_tokens": 332,
-      "max_func_lines": 25,
-      "long_lines": 12,
-      "max_line_chars": 164,
-      "packed_lines": 1
-    },
     "runtime/device/nvrm/nvrm_submit.c": {
       "tokens": 3646,
       "lines": 465,
@@ -2132,15 +2087,6 @@
       "long_lines": 15,
       "max_line_chars": 153,
       "packed_lines": 3
-    },
-    "runtime/filesystem.c": {
-      "tokens": 2475,
-      "lines": 343,
-      "max_func_tokens": 278,
-      "max_func_lines": 33,
-      "long_lines": 3,
-      "max_line_chars": 131,
-      "packed_lines": 0
     },
     "runtime/gemm.h": {
       "tokens": 2559,
