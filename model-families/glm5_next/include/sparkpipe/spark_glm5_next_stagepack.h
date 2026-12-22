@@ -154,22 +154,9 @@ static inline uint32_t g5n_is_dsa_kind(uint32_t kind)
         kind == GLM5_NEXT_T_INDEX_COMPRESS_GATE) ? 1u : 0u;
 }
 
-static inline uint32_t Glm5NextPackKindAllowed(uint32_t kind, uint32_t layer)
+static inline uint32_t g5n_kind_allowed_layer(uint32_t kind, uint32_t layer, uint32_t mtp)
 {
-    const uint32_t mtp = layer == SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX ? 1u : 0u;
-    const uint32_t dense = layer < SPARK_GLM5_NEXT_MODEL_FIRST_ROUTED_LAYER ? 1u : 0u;
-    if (kind <= GLM5_NEXT_T_LM_HEAD) {
-        return layer == GLM5_NEXT_PACK_GLOBAL_LAYER ? 1u : 0u;
-    }
-    if (layer > SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX) {
-        return 0u;
-    }
-    if (g5n_is_dsa_kind(kind) != 0u) {
-        return (mtp != 0u || Glm5NextPackLayerIsDsa(layer) != 0u) ? 1u : 0u;
-    }
-    if (kind >= GLM5_NEXT_T_KDA_QKV_BETA && kind <= GLM5_NEXT_T_KDA_OUT) {
-        return Glm5NextPackLayerIsKda(layer);
-    }
+    uint32_t dense = layer < SPARK_GLM5_NEXT_MODEL_FIRST_ROUTED_LAYER ? 1u : 0u;
     if (kind >= GLM5_NEXT_T_HC_ATTN_FN && kind <= GLM5_NEXT_T_HC_FFN_SCALE) {
         return mtp == 0u ? 1u : 0u;
     }
@@ -183,6 +170,24 @@ static inline uint32_t Glm5NextPackKindAllowed(uint32_t kind, uint32_t layer)
         return dense == 0u ? 1u : 0u;
     }
     return 1u;
+}
+
+static inline uint32_t Glm5NextPackKindAllowed(uint32_t kind, uint32_t layer)
+{
+    const uint32_t mtp = layer == SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX ? 1u : 0u;
+    if (kind <= GLM5_NEXT_T_LM_HEAD) {
+        return layer == GLM5_NEXT_PACK_GLOBAL_LAYER ? 1u : 0u;
+    }
+    if (layer > SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX) {
+        return 0u;
+    }
+    if (g5n_is_dsa_kind(kind) != 0u) {
+        return (mtp != 0u || Glm5NextPackLayerIsDsa(layer) != 0u) ? 1u : 0u;
+    }
+    if (kind >= GLM5_NEXT_T_KDA_QKV_BETA && kind <= GLM5_NEXT_T_KDA_OUT) {
+        return Glm5NextPackLayerIsKda(layer);
+    }
+    return g5n_kind_allowed_layer(kind, layer, mtp);
 }
 
 static const uint32_t g5n_shape_table[GLM5_NEXT_T_COUNT][5] = {
@@ -327,8 +332,10 @@ static inline int32_t g5n_check_bounds(
     uint64_t scale,
     uint64_t file_bytes)
 {
-    if (payload == 0u || e->payload_bytes != payload || e->scale_bytes != scale ||
-        e->payload_offset % GLM5_NEXT_PACK_ALIGNMENT != 0u ||
+    if (payload == 0u || e->payload_bytes != payload || e->scale_bytes != scale) {
+        return -4;
+    }
+    if (e->payload_offset % GLM5_NEXT_PACK_ALIGNMENT != 0u ||
         e->payload_offset > file_bytes ||
         e->payload_bytes > file_bytes - e->payload_offset) {
         return -4;
@@ -344,6 +351,29 @@ static inline int32_t g5n_check_bounds(
     return 0;
 }
 
+static inline uint32_t g5n_expected_codec(uint32_t payload_type, uint32_t expert_codec)
+{
+    if (payload_type == GLM5_NEXT_PAYLOAD_PACKED) {
+        return expert_codec;
+    }
+    return payload_type == GLM5_NEXT_PAYLOAD_BF16
+        ? SPARK_WEIGHT_CODEC_BF16 : SPARK_WEIGHT_CODEC_NONE;
+}
+
+static inline uint64_t g5n_expected_payload(
+    const Glm5NextPackShape *s,
+    uint32_t codec)
+{
+    uint64_t elems = (uint64_t)s->groups * s->rows * s->columns;
+    if (s->payload_type == GLM5_NEXT_PAYLOAD_BF16) {
+        return elems * 2u;
+    }
+    if (s->payload_type == GLM5_NEXT_PAYLOAD_PACKED) {
+        return SparkWeightCodecPayloadBytes(codec, (uint64_t)s->groups * s->rows, s->columns);
+    }
+    return elems * 4u;
+}
+
 static inline int32_t Glm5NextPackEntryCheck(
     const Glm5NextPackEntry *entry,
     uint32_t expert_codec,
@@ -353,7 +383,6 @@ static inline int32_t Glm5NextPackEntryCheck(
     Glm5NextPackShape s;
     uint32_t codec;
     uint32_t enc;
-    uint64_t elems;
     uint64_t payload;
     uint64_t scale;
     if (tp_degree == 0u || Glm5NextPackShapeOf(entry->tensor_kind, &s) == 0u ||
@@ -363,23 +392,19 @@ static inline int32_t Glm5NextPackEntryCheck(
     if (g5n_apply_split(&s, tp_degree) != 0) {
         return -2;
     }
-    codec = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED ? expert_codec :
-        (s.payload_type == GLM5_NEXT_PAYLOAD_BF16 ? SPARK_WEIGHT_CODEC_BF16 :
-         SPARK_WEIGHT_CODEC_NONE);
-    enc = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED ?
-        SparkWeightCodecScaleEncoding(expert_codec) : SPARK_WEIGHT_SCALE_ENCODING_NONE;
+    codec = g5n_expected_codec(s.payload_type, expert_codec);
+    enc = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED
+        ? SparkWeightCodecScaleEncoding(expert_codec) : SPARK_WEIGHT_SCALE_ENCODING_NONE;
     if (entry->payload_type != s.payload_type || entry->weight_codec != codec ||
-        entry->scale_encoding != enc || entry->group_count != s.groups ||
-        entry->rows != s.rows || entry->columns != s.columns) {
+        entry->scale_encoding != enc) {
         return -3;
     }
-    elems = (uint64_t)s.groups * s.rows * s.columns;
-    payload = s.payload_type == GLM5_NEXT_PAYLOAD_BF16 ? elems * 2u :
-        (s.payload_type == GLM5_NEXT_PAYLOAD_PACKED ?
-         SparkWeightCodecPayloadBytes(codec, (uint64_t)s.groups * s.rows, s.columns) :
-         elems * 4u);
-    scale = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED ?
-        SparkWeightCodecScaleBytes(codec, s.groups, s.rows, s.columns) : 0u;
+    if (entry->group_count != s.groups || entry->rows != s.rows || entry->columns != s.columns) {
+        return -3;
+    }
+    payload = g5n_expected_payload(&s, codec);
+    scale = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED
+        ? SparkWeightCodecScaleBytes(codec, s.groups, s.rows, s.columns) : 0u;
     return g5n_check_bounds(entry, payload, scale, file_bytes);
 }
 
