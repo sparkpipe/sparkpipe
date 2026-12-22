@@ -110,7 +110,7 @@
       "rows": 4096,
       "context_tokens": 131072,
       "context_reason": "131,072 positions: the index score gather kernel holds no longer context",
-      "kv_logical_pages": 630784,
+      "kv_logical_pages": 725376,
       "state_budget_bytes": 68719476736,
       "memory_max": "24G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
@@ -119,9 +119,9 @@
         "host": "127.0.0.1",
         "port": 7762,
         "target_model": "glm-5.3-flash",
-        "depth": 5,
-        "wait_ms": 4,
-        "min_confidence": 0.16
+        "depth": 4,
+        "wait_ms": 5,
+        "min_confidence": 0.1
       },
       "draftd": {
         "unit": "sparkpipe-draftd-glm53f",
@@ -158,7 +158,7 @@
       "rows": 4096,
       "context_tokens": 131072,
       "context_reason": "131,072 positions: the index score gather kernel holds no longer context",
-      "kv_logical_pages": 630784,
+      "kv_logical_pages": 725376,
       "state_budget_bytes": 68719476736,
       "memory_max": "24G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
@@ -167,9 +167,9 @@
         "host": "127.0.0.1",
         "port": 7802,
         "target_model": "glm-5.3-flash-fp8",
-        "depth": 5,
-        "wait_ms": 4,
-        "min_confidence": 0.16
+        "depth": 4,
+        "wait_ms": 5,
+        "min_confidence": 0.1
       },
       "draftd": {
         "unit": "sparkpipe-draftd-glm53f-fp8",
@@ -267,15 +267,15 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 1048576,
-      "kv_logical_pages": 2789184,
+      "kv_logical_pages": 3207552,
       "state_budget_bytes": 15032385536,
       "draft_server": {
         "host": "127.0.0.1",
         "port": 7722,
         "target_model": "kimi-k3.1-pro",
-        "depth": 4,
-        "wait_ms": 4,
-        "min_confidence": 0.18
+        "depth": 3,
+        "wait_ms": 7,
+        "min_confidence": 0.12
       },
       "draftd": {
         "unit": "sparkpipe-draftd-k31",
@@ -468,7 +468,7 @@
       "rows": 2048,
       "context_tokens": 32768,
       "context_reason": "32,768 positions: at 262,144 the engine starts and its short output is unchanged (gate maxctx-20261023T172335Z), but a 250K-token prefill did not finish within 3 hours on the 10-14 build",
-      "kv_logical_pages": 170368,
+      "kv_logical_pages": 195904,
       "state_budget_bytes": 27917287424,
       "memory_max": "16G",
       "tokenizer_sha256": "9b79d0392771e25eebe35ddf6fca7eccbd14f0cf6bc44f2fa6a9ae7380231c7e",
@@ -478,9 +478,9 @@
         "host": "127.0.0.1",
         "port": 7752,
         "target_model": "qwen3.8-max",
-        "depth": 5,
-        "wait_ms": 5,
-        "min_confidence": 0.14
+        "depth": 4,
+        "wait_ms": 6,
+        "min_confidence": 0.11
       },
       "draftd": {
         "unit": "sparkpipe-draftd-q38max",
@@ -734,10 +734,10 @@
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/kexaone2/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
-      "sequences": 32,
+      "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 622592,
+      "kv_logical_pages": 715968,
       "state_budget_bytes": 20401094656,
       "memory_max": "24G",
       "tokenizer_sha256": "f0bbfdc01fe00c3c5ee17aeff418f6e7f271deae5f5c5badc5c0cf7294aa1714",
@@ -746,9 +746,9 @@
         "host": "127.0.0.1",
         "port": 7772,
         "target_model": "k-exaone-2.0",
-        "depth": 5,
-        "wait_ms": 5,
-        "min_confidence": 0.16
+        "depth": 4,
+        "wait_ms": 6,
+        "min_confidence": 0.11
       },
       "draftd": {
         "unit": "sparkpipe-draftd-kexaone2",
