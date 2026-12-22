@@ -22,7 +22,7 @@
       "model": "k31dspark",
       "revision": "6a2ef20a05ef",
       "context_bytes": 12884901888,
-      "wait_ms": 12
+      "wait_ms": 18
     }
   },
   {
@@ -89,7 +89,7 @@
     "model": "glm53dspark",
     "revision": "198b3ced9d2d",
     "context_bytes": 8589934592,
-    "wait_ms": 30
+    "wait_ms": 14
    }
   },
   {
@@ -134,7 +134,7 @@
     "model": "glm53flashdflash2",
     "revision": "6cc6c481eee9",
     "context_bytes": 8589934592,
-    "wait_ms": 30
+    "wait_ms": 14
    }
   },
   {
@@ -200,7 +200,7 @@
     "model": "glm53dspark",
     "revision": "198b3ced9d2d",
     "context_bytes": 8589934592,
-    "wait_ms": 30
+    "wait_ms": 14
    }
   },
   {
@@ -222,7 +222,7 @@
     "model": "glm53flashdflash2",
     "revision": "6cc6c481eee9",
     "context_bytes": 8589934592,
-    "wait_ms": 30
+    "wait_ms": 14
    }
   },
   {
