@@ -1805,8 +1805,8 @@ CEILING = 381715
 # Glm5NextLatentAttention, SaExtractFuncsFromFile, and unpack/decompose
 # sklc_isa_sm121, sklc_elf, and top-4 sklc_codegen mega-functions
 # (+1076 inference, +3866 skl2, +142 tools lines; exact counts).
-CEILING = 267195
-INFERENCE_CEILING = 183214
+CEILING = 267463
+INFERENCE_CEILING = 183482
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 45195

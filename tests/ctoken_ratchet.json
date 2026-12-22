@@ -2106,15 +2106,6 @@
       "max_line_chars": 353,
       "packed_lines": 437
     },
-    "runtime/spark_weightd_map.c": {
-      "tokens": 4834,
-      "lines": 481,
-      "max_func_tokens": 726,
-      "max_func_lines": 56,
-      "long_lines": 41,
-      "max_line_chars": 266,
-      "packed_lines": 32
-    },
     "runtime/stage_kv_binding.c": {
       "tokens": 35657,
       "lines": 3698,

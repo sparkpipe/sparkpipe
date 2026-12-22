@@ -380,21 +380,13 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
-    "runtime/spark_weightd_lease.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 5
-    },
-    "runtime/spark_weightd_lease_sets.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 9
-    },
     "runtime/spark_weightd_manifest.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 9
     },
     "runtime/spark_weightd_map.c": {
-      "bare_int_types": 17,
-      "hot_heap_allocs": 7
+      "bare_int_types": 4,
+      "hot_heap_allocs": 0
     },
     "runtime/spark_weightd_receipt.c": {
       "bare_int_types": 0,

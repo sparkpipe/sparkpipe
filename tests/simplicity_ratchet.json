@@ -1765,7 +1765,7 @@
       "goto_count": 0
     },
     "runtime/spark_weightd_lease.c": {
-      "max_nesting": 3,
+      "max_nesting": 2,
       "max_cognitive": 10,
       "max_params": 7,
       "max_bool_ops": 2,
@@ -1783,12 +1783,12 @@
       "goto_count": 0
     },
     "runtime/spark_weightd_map.c": {
-      "max_nesting": 3,
-      "max_cognitive": 37,
+      "max_nesting": 2,
+      "max_cognitive": 22,
       "max_params": 6,
-      "max_bool_ops": 9,
+      "max_bool_ops": 4,
       "max_ternary_depth": 1,
-      "assign_in_cond": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/spark_weightd_receipt.c": {
