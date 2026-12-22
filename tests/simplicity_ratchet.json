@@ -1512,15 +1512,6 @@
       "assign_in_cond": 14,
       "goto_count": 0
     },
-    "runtime/device/embedded_manifest_args.h": {
-      "max_nesting": 3,
-      "max_cognitive": 18,
-      "max_params": 5,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/device/host/device_host.c": {
       "max_nesting": 3,
       "max_cognitive": 17,
@@ -1607,15 +1598,6 @@
       "max_cognitive": 8,
       "max_params": 6,
       "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_image.c": {
-      "max_nesting": 3,
-      "max_cognitive": 21,
-      "max_params": 5,
-      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

@@ -1962,15 +1962,6 @@
       "max_line_chars": 209,
       "packed_lines": 2
     },
-    "runtime/device/device_backend.h": {
-      "tokens": 1329,
-      "lines": 226,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 13,
-      "max_line_chars": 154,
-      "packed_lines": 0
-    },
     "runtime/device/host/device_host.c": {
       "tokens": 7051,
       "lines": 941,
@@ -2016,15 +2007,6 @@
       "max_line_chars": 143,
       "packed_lines": 18
     },
-    "runtime/device/nvrm/nvrm_bundle.h": {
-      "tokens": 441,
-      "lines": 73,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 4,
-      "max_line_chars": 161,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_channel.c": {
       "tokens": 2882,
       "lines": 312,
@@ -2032,15 +2014,6 @@
       "max_func_lines": 34,
       "long_lines": 21,
       "max_line_chars": 159,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_copy.c": {
-      "tokens": 1043,
-      "lines": 123,
-      "max_func_tokens": 229,
-      "max_func_lines": 24,
-      "long_lines": 10,
-      "max_line_chars": 146,
       "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_cubin.c": {
@@ -2051,15 +2024,6 @@
       "long_lines": 19,
       "max_line_chars": 153,
       "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_fault.c": {
-      "tokens": 559,
-      "lines": 69,
-      "max_func_tokens": 163,
-      "max_func_lines": 14,
-      "long_lines": 3,
-      "max_line_chars": 150,
-      "packed_lines": 1
     },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "tokens": 6215,
@@ -2079,15 +2043,6 @@
       "max_line_chars": 155,
       "packed_lines": 0
     },
-    "runtime/device/nvrm/nvrm_image.c": {
-      "tokens": 794,
-      "lines": 102,
-      "max_func_tokens": 262,
-      "max_func_lines": 31,
-      "long_lines": 5,
-      "max_line_chars": 144,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_launch.c": {
       "tokens": 4402,
       "lines": 482,
@@ -2095,15 +2050,6 @@
       "max_func_lines": 44,
       "long_lines": 32,
       "max_line_chars": 161,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_launch.h": {
-      "tokens": 428,
-      "lines": 80,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 4,
-      "max_line_chars": 152,
       "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_manifest.c": {
@@ -2114,42 +2060,6 @@
       "long_lines": 27,
       "max_line_chars": 165,
       "packed_lines": 10
-    },
-    "runtime/device/nvrm/nvrm_manifest.h": {
-      "tokens": 215,
-      "lines": 55,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 155,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_names.c": {
-      "tokens": 362,
-      "lines": 52,
-      "max_func_tokens": 173,
-      "max_func_lines": 25,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_occupancy.c": {
-      "tokens": 262,
-      "lines": 29,
-      "max_func_tokens": 185,
-      "max_func_lines": 17,
-      "long_lines": 3,
-      "max_line_chars": 141,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_occupancy.h": {
-      "tokens": 91,
-      "lines": 30,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 140,
-      "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_pages.c": {
       "tokens": 1850,
@@ -2169,15 +2079,6 @@
       "max_line_chars": 152,
       "packed_lines": 0
     },
-    "runtime/device/nvrm/nvrm_qmd.h": {
-      "tokens": 309,
-      "lines": 67,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 139,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_register.c": {
       "tokens": 9695,
       "lines": 1047,
@@ -2187,15 +2088,6 @@
       "max_line_chars": 175,
       "packed_lines": 30
     },
-    "runtime/device/nvrm/nvrm_register.h": {
-      "tokens": 622,
-      "lines": 63,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 9,
-      "max_line_chars": 152,
-      "packed_lines": 1
-    },
     "runtime/device/nvrm/nvrm_rm.c": {
       "tokens": 2036,
       "lines": 249,
@@ -2204,24 +2096,6 @@
       "long_lines": 12,
       "max_line_chars": 164,
       "packed_lines": 1
-    },
-    "runtime/device/nvrm/nvrm_rm.h": {
-      "tokens": 357,
-      "lines": 41,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 3,
-      "max_line_chars": 136,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_share.c": {
-      "tokens": 680,
-      "lines": 81,
-      "max_func_tokens": 241,
-      "max_func_lines": 22,
-      "long_lines": 5,
-      "max_line_chars": 151,
-      "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_submit.c": {
       "tokens": 3646,
@@ -2249,15 +2123,6 @@
       "long_lines": 54,
       "max_line_chars": 162,
       "packed_lines": 12
-    },
-    "runtime/device/nvrm/spark_gpu_nvrm.h": {
-      "tokens": 1235,
-      "lines": 174,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 12,
-      "max_line_chars": 239,
-      "packed_lines": 1
     },
     "runtime/device/program.c": {
       "tokens": 2820,

@@ -276,10 +276,6 @@
       "bare_int_types": 6,
       "hot_heap_allocs": 32
     },
-    "runtime/device/device_backend.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/host/device_host.c": {
       "bare_int_types": 22,
       "hot_heap_allocs": 15
@@ -300,17 +296,9 @@
       "bare_int_types": 7,
       "hot_heap_allocs": 15
     },
-    "runtime/device/nvrm/nvrm_bundle.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_cubin.c": {
       "bare_int_types": 2,
       "hot_heap_allocs": 8
-    },
-    "runtime/device/nvrm/nvrm_fault.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "bare_int_types": 17,
@@ -328,14 +316,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 3
     },
-    "runtime/device/nvrm/nvrm_names.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_occupancy.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_pages.c": {
       "bare_int_types": 16,
       "hot_heap_allocs": 5
@@ -344,28 +324,12 @@
       "bare_int_types": 2,
       "hot_heap_allocs": 0
     },
-    "runtime/device/nvrm/nvrm_qmd.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_register.c": {
       "bare_int_types": 32,
       "hot_heap_allocs": 26
     },
-    "runtime/device/nvrm/nvrm_register.h": {
-      "bare_int_types": 17,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_rm.c": {
       "bare_int_types": 15,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_rm.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_share.c": {
-      "bare_int_types": 3,
       "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/nvrm_submit.c": {
@@ -375,10 +339,6 @@
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "bare_int_types": 43,
       "hot_heap_allocs": 24
-    },
-    "runtime/device/nvrm/spark_gpu_nvrm.h": {
-      "bare_int_types": 44,
-      "hot_heap_allocs": 0
     },
     "runtime/device/program.c": {
       "bare_int_types": 1,
