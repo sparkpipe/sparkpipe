@@ -28,7 +28,7 @@ static int32_t spark_split_read_all(char **text_out, size_t *length_out)
         }
         length += chunk;
         if (length == capacity) {
-            char *grown = (char *)realloc(text, capacity * 2u);
+            char *grown = (char *)realloc(text, capacity + capacity);
             if (grown == 0) {
                 free(text);
                 return 0;

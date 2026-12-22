@@ -648,6 +648,15 @@
       "max_line_chars": 331,
       "packed_lines": 7
     },
+    "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
+      "tokens": 9330,
+      "lines": 965,
+      "max_func_tokens": 595,
+      "max_func_lines": 54,
+      "long_lines": 7,
+      "max_line_chars": 122,
+      "packed_lines": 0
+    },
     "model-families/common/validation/spark_gdn_reference.c": {
       "tokens": 5304,
       "lines": 507,
@@ -1900,8 +1909,8 @@
       "packed_lines": 10
     },
     "ring/transport/draft_server.c": {
-      "tokens": 4631,
-      "lines": 579,
+      "tokens": 4838,
+      "lines": 644,
       "max_func_tokens": 727,
       "max_func_lines": 63,
       "long_lines": 23,
@@ -2378,7 +2387,7 @@
     },
     "runtime/model_pipeline_client.c": {
       "tokens": 8020,
-      "lines": 1102,
+      "lines": 1119,
       "max_func_tokens": 544,
       "max_func_lines": 48,
       "long_lines": 29,
@@ -2387,7 +2396,7 @@
     },
     "runtime/model_resident_client.c": {
       "tokens": 8192,
-      "lines": 1124,
+      "lines": 1125,
       "max_func_tokens": 468,
       "max_func_lines": 65,
       "long_lines": 40,
@@ -2395,10 +2404,10 @@
       "packed_lines": 0
     },
     "runtime/model_resident_deployment.c": {
-      "tokens": 7405,
-      "lines": 858,
+      "tokens": 7838,
+      "lines": 997,
       "max_func_tokens": 666,
-      "max_func_lines": 53,
+      "max_func_lines": 59,
       "long_lines": 39,
       "max_line_chars": 283,
       "packed_lines": 2
@@ -2407,14 +2416,14 @@
       "tokens": 10151,
       "lines": 1125,
       "max_func_tokens": 566,
-      "max_func_lines": 51,
+      "max_func_lines": 60,
       "long_lines": 113,
       "max_line_chars": 1264,
       "packed_lines": 0
     },
     "runtime/model_serving_adapter.c": {
-      "tokens": 8114,
-      "lines": 860,
+      "tokens": 8126,
+      "lines": 1117,
       "max_func_tokens": 474,
       "max_func_lines": 53,
       "long_lines": 2,
@@ -2449,8 +2458,8 @@
       "packed_lines": 0
     },
     "runtime/pack/module_library.c": {
-      "tokens": 5597,
-      "lines": 846,
+      "tokens": 6001,
+      "lines": 926,
       "max_func_tokens": 1004,
       "max_func_lines": 151,
       "long_lines": 7,
@@ -2602,8 +2611,8 @@
       "packed_lines": 50
     },
     "skl2/compiler_c/skl2_lex.c": {
-      "tokens": 6421,
-      "lines": 315,
+      "tokens": 7321,
+      "lines": 462,
       "max_func_tokens": 578,
       "max_func_lines": 37,
       "long_lines": 26,
@@ -3224,7 +3233,7 @@
     },
     "tools/sparkpipe_audit.c": {
       "tokens": 12559,
-      "lines": 1638,
+      "lines": 1680,
       "max_func_tokens": 559,
       "max_func_lines": 49,
       "long_lines": 0,
@@ -3232,10 +3241,10 @@
       "packed_lines": 0
     },
     "tools/sparkpipe_cli.c": {
-      "tokens": 8239,
-      "lines": 1017,
+      "tokens": 8425,
+      "lines": 1154,
       "max_func_tokens": 958,
-      "max_func_lines": 110,
+      "max_func_lines": 144,
       "long_lines": 0,
       "max_line_chars": 120,
       "packed_lines": 0
@@ -3394,8 +3403,8 @@
       "packed_lines": 13
     },
     "tools/sparkpipe_registrar.c": {
-      "tokens": 7148,
-      "lines": 812,
+      "tokens": 7325,
+      "lines": 896,
       "max_func_tokens": 820,
       "max_func_lines": 85,
       "long_lines": 7,
@@ -3439,8 +3448,8 @@
       "packed_lines": 0
     },
     "tools/weightd_warm.c": {
-      "tokens": 3903,
-      "lines": 538,
+      "tokens": 4936,
+      "lines": 730,
       "max_func_tokens": 323,
       "max_func_lines": 44,
       "long_lines": 7,
