@@ -2782,22 +2782,22 @@
       "packed_lines": 0
     },
     "tools/sparkpipe_pack_hy4_flash.h": {
-      "tokens": 9577,
+      "tokens": 6902,
       "lines": 620,
-      "max_func_tokens": 3068,
-      "max_func_lines": 139,
-      "long_lines": 72,
-      "max_line_chars": 202,
-      "packed_lines": 54
+      "max_func_tokens": 767,
+      "max_func_lines": 46,
+      "long_lines": 0,
+      "max_line_chars": 120,
+      "packed_lines": 0
     },
     "tools/sparkpipe_pack_inkling2.h": {
       "tokens": 6882,
       "lines": 483,
-      "max_func_tokens": 1898,
-      "max_func_lines": 127,
-      "long_lines": 12,
-      "max_line_chars": 145,
-      "packed_lines": 20
+      "max_func_tokens": 767,
+      "max_func_lines": 66,
+      "long_lines": 0,
+      "max_line_chars": 81,
+      "packed_lines": 0
     },
     "tools/sparkpipe_pack_ling.h": {
       "tokens": 6139,
@@ -2806,15 +2806,6 @@
       "max_func_lines": 62,
       "long_lines": 0,
       "max_line_chars": 94,
-      "packed_lines": 0
-    },
-    "tools/sparkpipe_pack_minimax_m3.h": {
-      "tokens": 3893,
-      "lines": 288,
-      "max_func_tokens": 547,
-      "max_func_lines": 51,
-      "long_lines": 0,
-      "max_line_chars": 98,
       "packed_lines": 0
     },
     "tools/sparkpipe_pack_mistral4.h": {

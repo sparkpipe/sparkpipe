@@ -1792,16 +1792,9 @@
     },
     "tools/sparkpipe_pack_hy4_flash.h": {
       "long_func_names": 0,
-      "max_func_name_chars": 21,
-      "wordy_func_names": 11,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 24,
-      "wordy_func_names": 4,
-      "max_func_name_words": 8,
+      "max_func_name_chars": 20,
+      "wordy_func_names": 1,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_keye_vl.h": {
@@ -1821,7 +1814,7 @@
     "tools/sparkpipe_pack_minimax_m3.h": {
       "long_func_names": 0,
       "max_func_name_chars": 25,
-      "wordy_func_names": 3,
+      "wordy_func_names": 2,
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },

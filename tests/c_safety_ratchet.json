@@ -505,12 +505,8 @@
       "hot_heap_allocs": 13
     },
     "tools/sparkpipe_pack_hy4_flash.h": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 24
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 17
+      "bare_int_types": 0,
+      "hot_heap_allocs": 1
     },
     "tools/sparkpipe_pack_keye_vl.h": {
       "bare_int_types": 0,
@@ -519,10 +515,6 @@
     "tools/sparkpipe_pack_ling.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 1
-    },
-    "tools/sparkpipe_pack_minimax_m3.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 9
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "bare_int_types": 5,

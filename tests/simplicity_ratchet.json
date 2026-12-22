@@ -2421,22 +2421,13 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "tools/sparkpipe_pack_hy4_flash.h": {
-      "max_nesting": 6,
-      "max_cognitive": 59,
-      "max_params": 10,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "tools/sparkpipe_pack_inkling2.h": {
       "max_nesting": 2,
-      "max_cognitive": 32,
-      "max_params": 8,
-      "max_bool_ops": 11,
+      "max_cognitive": 15,
+      "max_params": 6,
+      "max_bool_ops": 7,
       "max_ternary_depth": 1,
-      "assign_in_cond": 2,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/sparkpipe_pack_keye_vl.h": {
@@ -2459,7 +2450,7 @@
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
       "max_nesting": 3,
-      "max_cognitive": 14,
+      "max_cognitive": 12,
       "max_params": 5,
       "max_bool_ops": 4,
       "max_ternary_depth": 1,
