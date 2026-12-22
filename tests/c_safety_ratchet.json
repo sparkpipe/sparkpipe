@@ -244,10 +244,6 @@
       "bare_int_types": 14,
       "hot_heap_allocs": 13
     },
-    "ring/transport/draft_server.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 1
-    },
     "ring/transport/hidden_transport.c": {
       "bare_int_types": 6,
       "hot_heap_allocs": 7
@@ -499,10 +495,6 @@
     "tools/sparkpipe_pack_ernie55.h": {
       "bare_int_types": 6,
       "hot_heap_allocs": 2
-    },
-    "tools/sparkpipe_pack_gemma4.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 13
     },
     "tools/sparkpipe_pack_hy4_flash.h": {
       "bare_int_types": 0,

@@ -2766,8 +2766,8 @@
     "tools/sparkpipe_pack_gemma4.h": {
       "tokens": 4702,
       "lines": 241,
-      "max_func_tokens": 582,
-      "max_func_lines": 54,
+      "max_func_tokens": 512,
+      "max_func_lines": 36,
       "long_lines": 0,
       "max_line_chars": 103,
       "packed_lines": 0
@@ -2811,8 +2811,8 @@
     "tools/sparkpipe_pack_mistral4.h": {
       "tokens": 7204,
       "lines": 459,
-      "max_func_tokens": 739,
-      "max_func_lines": 52,
+      "max_func_tokens": 571,
+      "max_func_lines": 34,
       "long_lines": 0,
       "max_line_chars": 89,
       "packed_lines": 0
