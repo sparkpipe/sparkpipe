@@ -188,7 +188,7 @@ class PoolState:
 
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    daemon_threads = True
+    request_queue_size = 512; daemon_threads = True
 
 
 HOP_HEADERS = frozenset({
