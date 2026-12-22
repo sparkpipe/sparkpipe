@@ -270,7 +270,7 @@
         "target_model": "kimi-k3.1-pro",
         "depth": 7,
         "wait_ms": 30,
-        "min_confidence": 0.0
+        "min_confidence": 0.08
       },
       "draftd": {
         "unit": "sparkpipe-draftd-k31",
@@ -291,7 +291,7 @@
         }
       },
       "taps": {
-        "entries": "o75,o79,o83,o87,o91,final",
+        "entries": "o75,o79,o83,o87,o91",
         "rank": 15,
         "stream": "10.10.250.2:7721"
       },
