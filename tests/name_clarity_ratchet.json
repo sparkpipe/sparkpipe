@@ -1132,17 +1132,10 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "ring/transport/rdma.c": {
-      "long_func_names": 6,
-      "max_func_name_chars": 44,
-      "wordy_func_names": 20,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "ring/transport/rdma_control.c": {
       "long_func_names": 8,
       "max_func_name_chars": 52,
-      "wordy_func_names": 9,
+      "wordy_func_names": 8,
       "max_func_name_words": 9,
       "sibling_collisions": 0
     },

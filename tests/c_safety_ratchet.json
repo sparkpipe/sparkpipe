@@ -256,14 +256,6 @@
       "bare_int_types": 6,
       "hot_heap_allocs": 7
     },
-    "ring/transport/rdma.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 4
-    },
-    "ring/transport/rdma_control.c": {
-      "bare_int_types": 10,
-      "hot_heap_allocs": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "bare_int_types": 106,
       "hot_heap_allocs": 12
@@ -509,7 +501,7 @@
       "hot_heap_allocs": 2
     },
     "runtime/spark_weightd_spine.c": {
-      "bare_int_types": 2,
+      "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
     "runtime/spark_weightd_worker.c": {

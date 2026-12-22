@@ -79,65 +79,60 @@ static int32_t parse_compile_cli(int32_t argc, char **argv, ModelCompileCli *cli
     return 0;
 }
 
-static int32_t run_compile_stage(const ModelCompileCli *cli)
+static int32_t run_compile_dispatch(const ModelCompileCli *cli)
 {
-    SparkDriverCompileRequest req;
-    SparkDriverCompileReport rep;
     char error_buffer[1024];
-    SparkStatus status;
-    memset(&req, 0, sizeof(req));
-    memset(&rep, 0, sizeof(rep));
-    req.model_description_path = cli->model_path;
-    req.stage_name = cli->stage_name;
-    req.module_library_root = cli->library_root;
-    req.output_directory = cli->output_dir;
-    req.compiler_path = cli->compiler_path;
-    req.sparkpipe_include_directory = cli->include_dir;
-    req.extra_compiler_arguments = cli->extra_args;
-    req.extra_compiler_argument_count = cli->extra_count;
-    status = SparkCompileModelDriver(&req, &rep, error_buffer, sizeof(error_buffer));
-    if (status != SPARK_STATUS_OK) {
-        fprintf(stderr, "model driver compile failed: %s: %s\n",
-            SparkStatusToString(status), error_buffer);
-        return 1;
+    if (cli->stage_name != 0) {
+        SparkDriverCompileRequest req = {
+            .model_description_path = cli->model_path,
+            .stage_name = cli->stage_name,
+            .module_library_root = cli->library_root,
+            .output_directory = cli->output_dir,
+            .compiler_path = cli->compiler_path,
+            .sparkpipe_include_directory = cli->include_dir,
+            .extra_compiler_arguments = cli->extra_args,
+            .extra_compiler_argument_count = cli->extra_count
+        };
+        SparkDriverCompileReport rep = {0};
+        SparkStatus st = SparkCompileModelDriver(&req, &rep, error_buffer, sizeof(error_buffer));
+        if (st != SPARK_STATUS_OK) {
+            fprintf(stderr, "model driver compile failed: %s: %s\n",
+                SparkStatusToString(st), error_buffer);
+            return 1;
+        }
+        printf(
+            "driver=%s manifest=%s programs=%" PRIu32 " operations=%" PRIu32
+            " unique_link_units=%" PRIu32 " model_sha256=%s compiled_program_sha256=%s driver_sha256=%s\n",
+            rep.driver_path, rep.manifest_path, rep.program_count, rep.operation_count,
+            rep.unique_link_unit_count, rep.model_description_sha256,
+            rep.compiled_program_sha256, rep.driver_sha256);
+        return 0;
     }
-    printf(
-        "driver=%s manifest=%s programs=%" PRIu32 " operations=%" PRIu32
-        " unique_link_units=%" PRIu32 " model_sha256=%s compiled_program_sha256=%s driver_sha256=%s\n",
-        rep.driver_path, rep.manifest_path, rep.program_count, rep.operation_count,
-        rep.unique_link_unit_count, rep.model_description_sha256,
-        rep.compiled_program_sha256, rep.driver_sha256);
-    return 0;
-}
-
-static int32_t run_compile_package(const ModelCompileCli *cli)
-{
-    SparkModelPackageCompileRequest req;
-    SparkModelPackageCompileReport rep;
-    char error_buffer[1024];
-    SparkStatus status;
-    memset(&req, 0, sizeof(req));
-    memset(&rep, 0, sizeof(rep));
-    req.model_description_path = cli->model_path;
-    req.module_library_root = cli->library_root;
-    req.output_directory = cli->output_dir;
-    req.compiler_path = cli->compiler_path;
-    req.sparkpipe_include_directory = cli->include_dir;
-    req.extra_compiler_arguments = cli->extra_args;
-    req.extra_compiler_argument_count = cli->extra_count;
-    status = SparkCompileModelPackage(&req, &rep, error_buffer, sizeof(error_buffer));
-    if (status != SPARK_STATUS_OK) {
-        fprintf(stderr, "model package compile failed: %s: %s\n",
-            SparkStatusToString(status), error_buffer);
-        return 1;
+    {
+        SparkModelPackageCompileRequest req = {
+            .model_description_path = cli->model_path,
+            .module_library_root = cli->library_root,
+            .output_directory = cli->output_dir,
+            .compiler_path = cli->compiler_path,
+            .sparkpipe_include_directory = cli->include_dir,
+            .extra_compiler_arguments = cli->extra_args,
+            .extra_compiler_argument_count = cli->extra_count
+        };
+        SparkModelPackageCompileReport rep = {0};
+        SparkStatus st = SparkCompileModelPackage(&req, &rep, error_buffer, sizeof(error_buffer));
+        if (st != SPARK_STATUS_OK) {
+            fprintf(stderr, "model package compile failed: %s: %s\n",
+                SparkStatusToString(st), error_buffer);
+            return 1;
+        }
+        printf(
+            "package_manifest=%s stages=%" PRIu32 " programs=%" PRIu32 " operations=%" PRIu32
+            " collected_link_units=%" PRIu32 " model_sha256=%s package_manifest_sha256=%s\n",
+            rep.package_manifest_path, rep.stage_count, rep.total_program_count,
+            rep.total_operation_count, rep.total_collected_link_unit_count,
+            rep.model_description_sha256, rep.package_manifest_sha256);
+        return 0;
     }
-    printf(
-        "package_manifest=%s stages=%" PRIu32 " programs=%" PRIu32 " operations=%" PRIu32
-        " collected_link_units=%" PRIu32 " model_sha256=%s package_manifest_sha256=%s\n",
-        rep.package_manifest_path, rep.stage_count, rep.total_program_count,
-        rep.total_operation_count, rep.total_collected_link_unit_count,
-        rep.model_description_sha256, rep.package_manifest_sha256);
-    return 0;
 }
 
 int main(int argument_count, char **arguments)
@@ -147,7 +142,5 @@ int main(int argument_count, char **arguments)
     if (parse_rc != 0) {
         return (int)parse_rc;
     }
-    return cli.stage_name != 0
-        ? (int)run_compile_stage(&cli)
-        : (int)run_compile_package(&cli);
+    return (int)run_compile_dispatch(&cli);
 }

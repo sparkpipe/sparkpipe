@@ -1926,24 +1926,6 @@
       "max_line_chars": 125,
       "packed_lines": 0
     },
-    "ring/transport/rdma.c": {
-      "tokens": 1436,
-      "lines": 171,
-      "max_func_tokens": 178,
-      "max_func_lines": 19,
-      "long_lines": 14,
-      "max_line_chars": 281,
-      "packed_lines": 12
-    },
-    "ring/transport/rdma_control.c": {
-      "tokens": 1179,
-      "lines": 176,
-      "max_func_tokens": 255,
-      "max_func_lines": 25,
-      "long_lines": 3,
-      "max_line_chars": 123,
-      "packed_lines": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "tokens": 18884,
       "lines": 2469,
@@ -2573,15 +2555,6 @@
       "long_lines": 45,
       "max_line_chars": 181,
       "packed_lines": 39
-    },
-    "runtime/spark_weightd_spine.c": {
-      "tokens": 1924,
-      "lines": 168,
-      "max_func_tokens": 303,
-      "max_func_lines": 28,
-      "long_lines": 21,
-      "max_line_chars": 276,
-      "packed_lines": 12
     },
     "runtime/stage_kv_binding.c": {
       "tokens": 35657,
@@ -3247,15 +3220,6 @@
       "max_func_lines": 144,
       "long_lines": 0,
       "max_line_chars": 120,
-      "packed_lines": 0
-    },
-    "tools/sparkpipe_model_compile.c": {
-      "tokens": 625,
-      "lines": 140,
-      "max_func_tokens": 537,
-      "max_func_lines": 123,
-      "long_lines": 0,
-      "max_line_chars": 113,
       "packed_lines": 0
     },
     "tools/sparkpipe_pack.c": {
