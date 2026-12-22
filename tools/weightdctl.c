@@ -105,7 +105,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "reclaim") == 0) {
-        return (int)run_reclaim();
+        return run_reclaim();
     }
     if (argc != 5 || (strcmp(argv[1], "load") != 0 && strcmp(argv[1], "unload") != 0)) {
         fprintf(stderr,
@@ -113,5 +113,5 @@ int main(int argc, char **argv)
             "       %s status\n", argv[0], argv[0]);
         return 2;
     }
-    return (int)run_attach(argv[1], argv[2], argv[3], argv[4]);
+    return run_attach(argv[1], argv[2], argv[3], argv[4]);
 }
