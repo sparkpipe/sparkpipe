@@ -64,7 +64,7 @@ typedef struct Tb5PeerTransfer {
 } Tb5PeerTransfer;
 
 typedef struct Tb5Context {
-	uint32_t degree, rank, missing_u, missing_v, relay_count, rdma_active, force_tcp;
+	uint32_t degree, rank, missing_u, missing_v, relay_count, rdma_active, rdma_quad, force_tcp;
 	uint32_t relays[SPARK_DEVICE_COLLECTIVE_MAX_RANKS];
 	int relay_index, fds[SPARK_DEVICE_COLLECTIVE_MAX_RANKS], abort_pipe[2];
 	char peer_ips[SPARK_DEVICE_COLLECTIVE_MAX_RANKS][64], fallback_ips[SPARK_DEVICE_COLLECTIVE_MAX_RANKS][64], rdma_devs[SPARK_DEVICE_COLLECTIVE_MAX_RANKS][32];
@@ -76,33 +76,28 @@ typedef struct Tb5Context {
 	uint64_t relay_cap;
 } Tb5Context;
 
-static uint64_t Tb5NowMs(void)
-{
+static uint64_t Tb5NowMs(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return((uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull);
 }
-static void Tb5CopyStr(char *dst, size_t cap, const char *src)
-{
+static void Tb5CopyStr(char *dst, size_t cap, const char *src) {
 	size_t n = strlen(src);
 	if ( n >= cap ) n = cap - 1u;
 	memcpy(dst, src, n); dst[n] = '\0';
 }
-static uint32_t Tb5IsMissingEdge(const Tb5Context *ctx, uint32_t a, uint32_t b)
-{
+static uint32_t Tb5IsMissingEdge(const Tb5Context *ctx, uint32_t a, uint32_t b) {
 	if ( ctx->missing_u == UINT32_MAX || ctx->missing_v == UINT32_MAX ) return(0u);
 	return((a == ctx->missing_u && b == ctx->missing_v) || (a == ctx->missing_v && b == ctx->missing_u) ? 1u : 0u);
 }
-static const char *Tb5BracketEnd(const char *s, char open_c, char close_c)
-{
+static const char *Tb5BracketEnd(const char *s, char open_c, char close_c) {
 	const char *p = s != 0 ? strchr(s, open_c) : 0;
 	int depth = 1;
 	if ( p == 0 ) return(0);
 	while ( *++p != '\0' && depth > 0 ) depth += (*p == open_c ? 1 : 0) - (*p == close_c ? 1 : 0);
 	return(depth == 0 ? p : 0);
 }
-static void Tb5JsonField(const char *s, const char *end, const char *key, char *out, size_t cap)
-{
+static void Tb5JsonField(const char *s, const char *end, const char *key, char *out, size_t cap) {
 	char pat[32];
 	const char *hit, *colon, *q;
 	size_t i = 0u;
@@ -116,8 +111,7 @@ static void Tb5JsonField(const char *s, const char *end, const char *key, char *
 	for ( q++; q < end && *q != '"'; q++ ) if ( i + 1u < cap ) out[i++] = *q;
 	out[i] = '\0';
 }
-static uint32_t Tb5ParseNodeMap(const char *json, char nodes[SPARK_DEVICE_COLLECTIVE_MAX_RANKS][2][64])
-{
+static uint32_t Tb5ParseNodeMap(const char *json, char nodes[SPARK_DEVICE_COLLECTIVE_MAX_RANKS][2][64]) {
 	uint32_t count = 0u;
 	const char *p = strstr(json, "\"nodes\""), *end = Tb5BracketEnd(p, '[', ']');
 	while ( p != 0 && end != 0 && (p = strchr(p, '{')) != 0 && p < end && count < SPARK_DEVICE_COLLECTIVE_MAX_RANKS ) {
@@ -236,23 +230,19 @@ static void Tb5ProbeVerbs(Tb5VerbsApi *api)
 		(void)dlclose(h); memset(api, 0, sizeof(*api));
 	}
 }
-static int Tb5CallPostSend(const Tb5VerbsApi *a, void *qp, Tb5IbvSendWr *wr, Tb5IbvSendWr **bad)
-{
+static int Tb5CallPostSend(const Tb5VerbsApi *a, void *qp, Tb5IbvSendWr *wr, Tb5IbvSendWr **bad) {
 	void *fn = a->fn[16] != 0 ? a->fn[16] : ((const Tb5IbvQpHdr *)qp)->context->ops[25];
 	return(((int (*)(void *, Tb5IbvSendWr *, Tb5IbvSendWr **))(uintptr_t)fn)(qp, wr, bad));
 }
-static int Tb5CallPostRecv(const Tb5VerbsApi *a, void *qp, Tb5IbvRecvWr *wr, Tb5IbvRecvWr **bad)
-{
+static int Tb5CallPostRecv(const Tb5VerbsApi *a, void *qp, Tb5IbvRecvWr *wr, Tb5IbvRecvWr **bad) {
 	void *fn = a->fn[17] != 0 ? a->fn[17] : ((const Tb5IbvQpHdr *)qp)->context->ops[26];
 	return(((int (*)(void *, Tb5IbvRecvWr *, Tb5IbvRecvWr **))(uintptr_t)fn)(qp, wr, bad));
 }
-static int Tb5CallPollCq(const Tb5VerbsApi *a, void *cq, int num, Tb5IbvWc *wc)
-{
+static int Tb5CallPollCq(const Tb5VerbsApi *a, void *cq, int num, Tb5IbvWc *wc) {
 	void *fn = a->fn[18] != 0 ? a->fn[18] : ((const Tb5IbvCqHdr *)cq)->context->ops[11];
 	return(((int (*)(void *, int, Tb5IbvWc *))(uintptr_t)fn)(cq, num, wc));
 }
-static void Tb5DestroyRdmaPeer(const Tb5VerbsApi *api, Tb5RdmaPeer *rp)
-{
+static void Tb5DestroyRdmaPeer(const Tb5VerbsApi *api, Tb5RdmaPeer *rp) {
 	for ( uint32_t c = 0u; c < TB5_RDMA_DEPTH; c++ ) {
 		if ( api->ok != 0u && rp->send_mr[c] != 0 ) (void)TB5_FN(api, 8, int (*)(void *))(rp->send_mr[c]);
 		free(rp->send_buf[c]);
@@ -270,21 +260,18 @@ static void Tb5DestroyRdmaPeer(const Tb5VerbsApi *api, Tb5RdmaPeer *rp)
 	}
 	memset(rp, 0, sizeof(*rp));
 }
-static int Tb5PostRecv(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t slot)
-{
+static int Tb5PostRecv(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t slot) {
 	Tb5IbvSge rs = { (uint64_t)(uintptr_t)rp->recv_buf[slot], TB5_RDMA_SLOT, rp->recv_mr[slot]->lkey };
 	Tb5IbvRecvWr rwr = { TB5_RDMA_RECV_TAG | slot, 0, &rs, 1 }, *bad = 0;
 	return(Tb5CallPostRecv(a, rp->qp, &rwr, &bad));
 }
-static int Tb5PostSendSlot(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t slot, uint32_t len)
-{
+static int Tb5PostSendSlot(const Tb5VerbsApi *a, Tb5RdmaPeer *rp, uint32_t slot, uint32_t len) {
 	const uint32_t wlen = rp->is_tb != 0u ? TB5_RDMA_SLOT : len;
 	Tb5IbvSge ss = { (uint64_t)(uintptr_t)rp->send_buf[slot], wlen > 0u ? wlen : TB5_RDMA_FRAME, rp->send_mr[slot]->lkey };
 	Tb5IbvSendWr swr = { slot, 0, &ss, 1, 2, 2u, 0u, { 0 } }, *bad = 0;
 	return(Tb5CallPostSend(a, rp->qp, &swr, &bad));
 }
-static void Tb5SelectGid(const Tb5VerbsApi *a, void *ibv_ctx, int tbl_len, uint32_t is_tb, Tb5IbvGid *out_gid, uint8_t *out_idx)
-{
+static void Tb5SelectGid(const Tb5VerbsApi *a, void *ibv_ctx, int tbl_len, uint32_t is_tb, Tb5IbvGid *out_gid, uint8_t *out_idx) {
 	const char *sg_env = getenv("SPARK_TB5_SGID_INDEX");
 	int limit = tbl_len > 0 && tbl_len < 16 ? tbl_len : 8;
 	*out_idx = is_tb != 0u ? 1u : 0u;
@@ -301,8 +288,7 @@ static void Tb5SelectGid(const Tb5VerbsApi *a, void *ibv_ctx, int tbl_len, uint3
 	}
 	if ( sg_env != 0 && sg_env[0] != '\0' ) *out_idx = (uint8_t)atoi(sg_env);
 }
-static void Tb5TuneSocket(int fd)
-{
+static void Tb5TuneSocket(int fd) {
 	const int one = 1, buf = TB5_SOCK_BUF_BYTES;
 	const struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
 	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, (socklen_t)sizeof(one));
@@ -314,13 +300,11 @@ static void Tb5TuneSocket(int fd)
 	(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof(one));
 #endif
 }
-static int Tb5SetNonBlock(int fd, uint32_t enable)
-{
+static int Tb5SetNonBlock(int fd, uint32_t enable) {
 	const int flags = fcntl(fd, F_GETFL, 0);
 	return(flags < 0 ? -1 : fcntl(fd, F_SETFL, enable != 0u ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)));
 }
-static int Tb5WriteExact(int fd, const void *buf, size_t len)
-{
+static int Tb5WriteExact(int fd, const void *buf, size_t len) {
 	const uint8_t *p = (const uint8_t *)buf;
 	while ( len != 0u ) {
 		const ssize_t n = send(fd, p, len, 0);
@@ -330,8 +314,7 @@ static int Tb5WriteExact(int fd, const void *buf, size_t len)
 	}
 	return(0);
 }
-static int Tb5ReadExact(int fd, void *buf, size_t len)
-{
+static int Tb5ReadExact(int fd, void *buf, size_t len) {
 	uint8_t *p = (uint8_t *)buf;
 	while ( len != 0u ) {
 		const ssize_t n = recv(fd, p, len, 0);
@@ -341,13 +324,11 @@ static int Tb5ReadExact(int fd, void *buf, size_t len)
 	}
 	return(0);
 }
-static int Tb5ExchangeBytes(int fd, uint32_t lower, const void *out, void *in, size_t len)
-{
+static int Tb5ExchangeBytes(int fd, uint32_t lower, const void *out, void *in, size_t len) {
 	return(lower != 0u ? (Tb5WriteExact(fd, out, len) == 0 && Tb5ReadExact(fd, in, len) == 0)
 		: (Tb5ReadExact(fd, in, len) == 0 && Tb5WriteExact(fd, out, len) == 0));
 }
-static int Tb5AllocRdmaSlots(const Tb5VerbsApi *a, Tb5RdmaPeer *rp)
-{
+static int Tb5AllocRdmaSlots(const Tb5VerbsApi *a, Tb5RdmaPeer *rp) {
 	for ( uint32_t c = 0u; c < TB5_RDMA_DEPTH; c++ ) {
 		void *p = 0;
 		if ( posix_memalign(&p, 16384u, TB5_RDMA_SLOT) != 0 ) return(0);
@@ -494,6 +475,9 @@ static int Tb5ConnectPeer(const char *host, const char *fallback, uint16_t port,
 	if ( Tb5WriteExact(fd, &my_rank, sizeof(my_rank)) != 0 ) { (void)close(fd); return(-1); }
 	return(fd);
 }
+static SparkStatus Tb5ConnectMesh(Tb5Context *ctx, uint16_t base_port);
+#include "inference/runner/device_collective_tb5_quad.h"
+
 static SparkStatus Tb5ConnectMesh(Tb5Context *ctx, uint16_t base_port)
 {
 	uint32_t expected_accepts = 0u, active_edges = 0u, rdma_edges = 0u;
@@ -527,25 +511,30 @@ static SparkStatus Tb5ConnectMesh(Tb5Context *ctx, uint16_t base_port)
 			if ( ctx->rdma[peer].active != 0u ) rdma_edges++;
 		}
 	}
+	const uint32_t qbase = ctx->rank & ~3u, partner = ctx->rank ^ 4u;
 	ctx->rdma_active = (active_edges != 0u && rdma_edges == active_edges && ctx->missing_u == UINT32_MAX) ? 1u : 0u;
+	ctx->rdma_quad = (ctx->rdma_active == 0u && Tb5ProbeQuadConsensus(ctx) != 0u) ? 1u : 0u;
 	for ( uint32_t peer = 0u; peer < ctx->degree; peer++ ) {
-		if ( ctx->rdma_active == 0u ) Tb5DestroyRdmaPeer(&ctx->verbs, &ctx->rdma[peer]);
+		const uint32_t keep_q = ctx->rdma_quad != 0u && ((peer >= qbase && peer < qbase + 4u) || peer == partner);
+		if ( ctx->rdma_active == 0u && keep_q == 0u ) Tb5DestroyRdmaPeer(&ctx->verbs, &ctx->rdma[peer]);
 		if ( ctx->fds[peer] >= 0 && Tb5SetNonBlock(ctx->fds[peer], 1u) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	return(SPARK_STATUS_OK);
 }
-static SparkStatus Tb5RdmaWave(Tb5Context *ctx, const uint8_t *in_base, uint8_t *out_base, uint64_t stride, uint64_t bytes, uint64_t base_off, uint32_t chunks)
+static SparkStatus Tb5RdmaWave(Tb5Context *ctx, const Tb5RdmaOp *op, uint64_t base_off, uint32_t chunks)
 {
 	const Tb5VerbsApi *a = &ctx->verbs;
 	uint32_t sd[SPARK_DEVICE_COLLECTIVE_MAX_RANKS] = { 0 }, rd[SPARK_DEVICE_COLLECTIVE_MAX_RANKS] = { 0 }, rem = 0u;
 	const uint64_t deadline = Tb5NowMs() + (uint64_t)TB5_POLL_TIMEOUT_MS;
 	for ( uint32_t p = 0u; p < ctx->degree; p++ ) {
 		Tb5RdmaPeer *rp = &ctx->rdma[p];
-		if ( p == ctx->rank || ctx->fds[p] < 0 ) { sd[p] = chunks; rd[p] = chunks; continue; }
+		if ( p == ctx->rank || ctx->fds[p] < 0 || (op->mask & (1u << p)) == 0u ) {
+			sd[p] = chunks; rd[p] = chunks; continue;
+		}
 		for ( uint32_t c = 0u; c < chunks; c++ ) {
 			const uint64_t off = base_off + (uint64_t)c * TB5_RDMA_SLOT;
-			const size_t len = (size_t)(bytes - off < TB5_RDMA_SLOT ? bytes - off : TB5_RDMA_SLOT);
-			memcpy(rp->send_buf[c], in_base + (stride != 0u ? (uint64_t)p * stride : 0u) + off, len);
+			const size_t len = (size_t)(op->bytes - off < TB5_RDMA_SLOT ? op->bytes - off : TB5_RDMA_SLOT);
+			memcpy(rp->send_buf[c], op->in_base + (op->stride != 0u ? (uint64_t)p * op->stride : 0u) + off, len);
 			if ( Tb5PostSendSlot(a, rp, c, (uint32_t)len) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 		rem += 2u * chunks;
@@ -556,23 +545,17 @@ static SparkStatus Tb5RdmaWave(Tb5Context *ctx, const uint8_t *in_base, uint8_t 
 			Tb5RdmaPeer *rp = &ctx->rdma[p];
 			const uint32_t ps = sd[p], pr = rd[p];
 			if ( ps >= chunks && pr >= chunks ) continue;
-			if ( Tb5PollPeerCq(a, rp, chunks, chunks, &sd[p], &rd[p]) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+			if ( Tb5PollPeerCq(a, rp, chunks, chunks, &sd[p], &rd[p]) != SPARK_STATUS_OK )
+				SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			rem -= (sd[p] - ps) + (rd[p] - pr);
-			for ( uint32_t c = pr; c < rd[p]; c++ ) {
-				const uint32_t sl = (rp->slot + c) % TB5_RDMA_RQ_SLOTS;
-				const uint64_t off = base_off + (uint64_t)c * TB5_RDMA_SLOT;
-				const size_t len = (size_t)(bytes - off < TB5_RDMA_SLOT ? bytes - off : TB5_RDMA_SLOT);
-				memcpy(out_base + (uint64_t)p * bytes + off, rp->recv_buf[sl], len);
-				if ( Tb5PostRecv(a, rp, sl) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-			}
+			for ( uint32_t c = pr; c < rd[p]; c++ )
+				if ( Tb5RdmaDrainRecv(a, rp, op, p, base_off + (uint64_t)c * TB5_RDMA_SLOT) != SPARK_STATUS_OK )
+					SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 	}
-	for ( uint32_t p = 0u; p < ctx->degree; p++ )
-		if ( p != ctx->rank && ctx->fds[p] >= 0 ) ctx->rdma[p].slot = (ctx->rdma[p].slot + chunks) % TB5_RDMA_RQ_SLOTS;
 	return(SPARK_STATUS_OK);
 }
-static SparkStatus Tb5StepSend(int fd, Tb5PeerTransfer *t)
-{
+static SparkStatus Tb5StepSend(int fd, Tb5PeerTransfer *t) {
 	const uint64_t total = t->send_a_len + t->send_b_len;
 	while ( t->sent < total ) {
 		const uint8_t *ptr = t->sent < t->send_a_len ? (t->send_a + t->sent) : (t->send_b + (t->sent - t->send_a_len));
@@ -585,8 +568,7 @@ static SparkStatus Tb5StepSend(int fd, Tb5PeerTransfer *t)
 	}
 	return(SPARK_STATUS_OK);
 }
-static SparkStatus Tb5StepRecv(int fd, Tb5PeerTransfer *t)
-{
+static SparkStatus Tb5StepRecv(int fd, Tb5PeerTransfer *t) {
 	const uint64_t total = t->recv_a_len + t->recv_b_len;
 	while ( t->recvd < total ) {
 		uint8_t *ptr = t->recvd < t->recv_a_len ? (t->recv_a + t->recvd) : (t->recv_b + (t->recvd - t->recv_a_len));
@@ -599,8 +581,7 @@ static SparkStatus Tb5StepRecv(int fd, Tb5PeerTransfer *t)
 	}
 	return(SPARK_STATUS_OK);
 }
-static uint32_t Tb5BuildPoll(const Tb5Context *ctx, const Tb5PeerTransfer *xfers, struct pollfd *pfds, uint32_t *peer_map)
-{
+static uint32_t Tb5BuildPoll(const Tb5Context *ctx, const Tb5PeerTransfer *xfers, struct pollfd *pfds, uint32_t *peer_map) {
 	uint32_t nfds = 0u;
 	pfds[nfds++] = (struct pollfd){ .fd = ctx->abort_pipe[0], .events = POLLIN };
 	for ( uint32_t p = 0u; p < ctx->degree; p++ ) {
@@ -612,8 +593,7 @@ static uint32_t Tb5BuildPoll(const Tb5Context *ctx, const Tb5PeerTransfer *xfers
 	}
 	return(nfds);
 }
-static SparkStatus Tb5PollRound(Tb5Context *ctx, Tb5PeerTransfer *xfers)
-{
+static SparkStatus Tb5PollRound(Tb5Context *ctx, Tb5PeerTransfer *xfers) {
 	struct pollfd pfds[SPARK_DEVICE_COLLECTIVE_MAX_RANKS + 1u];
 	uint32_t peer_map[SPARK_DEVICE_COLLECTIVE_MAX_RANKS + 1u];
 	for ( ;; ) {
@@ -634,8 +614,7 @@ static SparkStatus Tb5PollRound(Tb5Context *ctx, Tb5PeerTransfer *xfers)
 		}
 	}
 }
-static SparkStatus Tb5EnsureBuffers(Tb5Context *ctx, uint64_t in_bytes, uint64_t out_bytes, uint64_t relay_bytes, uint32_t need_stage)
-{
+static SparkStatus Tb5EnsureBuffers(Tb5Context *ctx, uint64_t in_bytes, uint64_t out_bytes, uint64_t relay_bytes, uint32_t need_stage) {
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( need_stage != 0u && ctx->stage_in.bytes < in_bytes ) {
 		if ( ctx->stage_in.handle != 0u ) (void)SparkDeviceFree(&ctx->stage_in);
@@ -654,17 +633,15 @@ static SparkStatus Tb5EnsureBuffers(Tb5Context *ctx, uint64_t in_bytes, uint64_t
 	}
 	return(status);
 }
-static void Tb5StripeBounds(uint64_t bytes, uint32_t relay_count, uint32_t k, uint64_t *off, uint64_t *len)
-{
+static void Tb5StripeBounds(uint64_t bytes, uint32_t relay_count, uint32_t k, uint64_t *off, uint64_t *len) {
 	*off = (bytes * k) / relay_count; *len = (bytes * (k + 1u)) / relay_count - *off;
 }
-static void Tb5PreparePhase1(const Tb5Context *ctx, const uint8_t *in_base, uint8_t *out_base, uint64_t source_stride, uint64_t bytes, Tb5PeerTransfer *xfers)
-{
+static void Tb5PreparePhase1(const Tb5Context *ctx, const uint8_t *in_base, uint8_t *out_base, uint64_t source_stride, uint64_t bytes, Tb5PeerTransfer *xfers) {
 	memset(xfers, 0, sizeof(*xfers) * ctx->degree);
 	for ( uint32_t p = 0u; p < ctx->degree; p++ ) {
 		if ( ctx->fds[p] < 0 ) continue;
-		xfers[p].send_a = in_base + (source_stride != 0u ? (uint64_t)p * source_stride : 0u); xfers[p].send_a_len = bytes;
-		xfers[p].recv_a = out_base + (uint64_t)p * bytes; xfers[p].recv_a_len = bytes;
+		xfers[p] = (Tb5PeerTransfer){ .send_a = in_base + (source_stride != 0u ? (uint64_t)p * source_stride : 0u),
+			.send_a_len = bytes, .recv_a = out_base + (uint64_t)p * bytes, .recv_a_len = bytes };
 	}
 	if ( ctx->missing_u == UINT32_MAX || ctx->relay_count == 0u ) return;
 	if ( ctx->rank == ctx->missing_u || ctx->rank == ctx->missing_v ) {
@@ -682,8 +659,7 @@ static void Tb5PreparePhase1(const Tb5Context *ctx, const uint8_t *in_base, uint
 		xfers[ctx->missing_v].recv_b = ctx->relay_v; xfers[ctx->missing_v].recv_b_len = len;
 	}
 }
-static void Tb5PreparePhase2(const Tb5Context *ctx, uint8_t *out_base, uint64_t bytes, Tb5PeerTransfer *xfers)
-{
+static void Tb5PreparePhase2(const Tb5Context *ctx, uint8_t *out_base, uint64_t bytes, Tb5PeerTransfer *xfers) {
 	memset(xfers, 0, sizeof(*xfers) * ctx->degree);
 	if ( ctx->rank == ctx->missing_u || ctx->rank == ctx->missing_v ) {
 		const uint32_t source = ctx->rank == ctx->missing_u ? ctx->missing_v : ctx->missing_u;
@@ -722,13 +698,11 @@ static SparkStatus Tb5Exchange(void *context, uint32_t rank, SparkDeviceQueue *q
 	uint8_t *out_base = zero_copy != 0u ? (uint8_t *)direct_out : (uint8_t *)ctx->stage_out.host;
 	memcpy(out_base + (uint64_t)rank * bytes, in_base + (source_stride != 0u ? (uint64_t)rank * source_stride : 0u), (size_t)bytes);
 	if ( ctx->rdma_active != 0u ) {
-		const uint64_t step = (uint64_t)TB5_RDMA_DEPTH * TB5_RDMA_SLOT;
-		for ( uint64_t off = 0u; off < bytes && status == SPARK_STATUS_OK; off += step ) {
-			const uint64_t rem = bytes - off;
-			const uint32_t chunks = rem >= step ? TB5_RDMA_DEPTH : (uint32_t)((rem + TB5_RDMA_SLOT - 1u) / TB5_RDMA_SLOT);
-			status = Tb5RdmaWave(ctx, in_base, out_base, source_stride, bytes, off, chunks);
-		}
-	} else {
+		const Tb5RdmaOp all_op = { ~(1u << rank), 0u, in_base, out_base, source_stride, bytes };
+		status = Tb5RdmaMasked(ctx, &all_op);
+	} else if ( ctx->degree == 8u && source_stride == 0u && ctx->missing_u == UINT32_MAX )
+		status = Tb5ExchangeQuad(ctx, in_base, out_base, bytes, xfers);
+	else {
 		Tb5PreparePhase1(ctx, in_base, out_base, source_stride, bytes, xfers);
 		status = Tb5PollRound(ctx, xfers);
 		if ( status == SPARK_STATUS_OK && ctx->missing_u != UINT32_MAX && ctx->relay_count != 0u ) {
@@ -740,16 +714,14 @@ static SparkStatus Tb5Exchange(void *context, uint32_t rank, SparkDeviceQueue *q
 		status = SparkDeviceCopy(queue, lanes, (SparkDeviceRange){ &ctx->stage_out, 0u }, out_bytes);
 	return(status);
 }
-static void Tb5Abort(void *context)
-{
+static void Tb5Abort(void *context) {
 	Tb5Context *ctx = (Tb5Context *)context;
 	const uint8_t byte = 1u;
 	if ( ctx == 0 ) return;
 	atomic_store(&ctx->aborted, 1u);
 	if ( ctx->abort_pipe[1] >= 0 ) (void)write(ctx->abort_pipe[1], &byte, 1u);
 }
-SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts, uint16_t base_port)
-{
+SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts, uint16_t base_port) {
 	Tb5Context *ctx;
 	SparkStatus status;
 	if ( collective == 0 || hosts == 0 || degree < 2u || degree > SPARK_DEVICE_COLLECTIVE_MAX_RANKS || rank >= degree || base_port == 0u )
@@ -769,8 +741,7 @@ SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, ui
 	*collective = (SparkDeviceCollective){ .context = ctx, .degree = degree, .exchange = Tb5Exchange, .abort = Tb5Abort };
 	return(SPARK_STATUS_OK);
 }
-void SparkDeviceCollectiveTb5Destroy(SparkDeviceCollective *collective)
-{
+void SparkDeviceCollectiveTb5Destroy(SparkDeviceCollective *collective) {
 	Tb5Context *ctx;
 	if ( collective == 0 || collective->context == 0 ) return;
 	ctx = (Tb5Context *)collective->context;

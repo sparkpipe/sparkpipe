@@ -10,7 +10,6 @@
 
 _Static_assert(SPARK_SAMPLE_MAX_LOGPROBS == SPARK_SAMPLING_MAX_LOGPROBS && SPARK_SAMPLE_NO_TOKEN == SPARK_SAMPLING_NO_TOKEN &&
 	sizeof(SparkSampleLogprob) == sizeof(SparkSamplingLogprob),"the Metal sampler writes the sampling ABI's logprob rows");
-
 #define OPS_DECODE_ROWS_PER_SEQUENCE 8u
 #define OPS_GEMM_ROWS 128u
 #define OPS_GEMM_OUTPUTS 64u
@@ -26,7 +25,6 @@ static const struct { uint32_t lib; const char *name; } ops_skl2_specs[SPARK_OPS
 	{ 1u, "std_linear_skinny_dense_fp8" }, { 1u, "std_linear_skinny_dense_fp8_r1" }, { 1u, "std_linear_skinny_dense_mxfp8" },
 	{ 1u, "std_linear_skinny_dense_mxfp8_r1" }, { 1u, "std_linear_skinny_grouped_bf16" }, { 1u, "std_linear_skinny_grouped_fp8" },
 	{ 1u, "std_linear_skinny_grouped_mxfp8" } };
-
 static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] =
 {
 	"spark_gather_rows","spark_rmsnorm_residual","spark_rmsnorm_gate","spark_head_rmsnorm_rope",
@@ -65,20 +63,17 @@ static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] =
 	"spark_attention_decode_gqa4_d256","spark_attention_decode_gqa6_d256","spark_attention_decode_gqa4_d128",
 	"spark_attention_decode_gqa4_d512","spark_attention_decode_gqa4_d576v512","spark_attention_decode_gather_gqa4_d576v512"
 };
-
 typedef struct OpsNeedSpec
 {
 	const char *name;
 	SparkTensor tensor;
 	uint64_t bytes;
 } OpsNeedSpec;
-
 static SparkStatus OpsRefuse(const char *operation, const char *reason)
 {
 	fprintf(stderr,"device_ops: %s refused: %s\n",operation,reason);
 	return(SPARK_STATUS_INVALID_ARGUMENT);
 }
-
 static SparkStatus OpsNeed(const char *operation, const char *name, SparkTensor tensor, uint64_t bytes)
 {
 	if ( tensor.range.buffer == 0 || tensor.bytes < bytes || bytes == 0u )
@@ -89,7 +84,6 @@ static SparkStatus OpsNeed(const char *operation, const char *name, SparkTensor 
 	}
 	return(SPARK_STATUS_OK);
 }
-
 static SparkStatus OpsNeeds(const char *operation, const OpsNeedSpec *specs, uint32_t count)
 {
 	uint32_t i;
@@ -102,16 +96,13 @@ static SparkStatus OpsNeeds(const char *operation, const OpsNeedSpec *specs, uin
 		}
 	return(SPARK_STATUS_OK);
 }
-
 #define OPS_CHECK(op, ...) do { const OpsNeedSpec _ns[] = { __VA_ARGS__ }; \
 	const SparkStatus _st = OpsNeeds((op),_ns,(uint32_t)(sizeof(_ns) / sizeof(_ns[0]))); \
 	if ( _st != SPARK_STATUS_OK ) return(_st); } while ( 0 )
-
 static uint64_t OpsRowsBytes(uint32_t rows, uint32_t stride, uint32_t width, uint32_t element)
 {
 	return(((uint64_t)(rows - 1u) * stride + width) * element);
 }
-
 SparkTensor SparkTensorAt(const SparkDeviceBuffer *buffer, uint64_t offset, uint64_t bytes)
 {
 	SparkTensor tensor;
@@ -120,7 +111,6 @@ SparkTensor SparkTensorAt(const SparkDeviceBuffer *buffer, uint64_t offset, uint
 	tensor.bytes = bytes;
 	return(tensor);
 }
-
 SparkTensor SparkTensorSlice(SparkTensor tensor, uint64_t offset, uint64_t bytes)
 {
 	SparkTensor slice = tensor;
@@ -128,7 +118,6 @@ SparkTensor SparkTensorSlice(SparkTensor tensor, uint64_t offset, uint64_t bytes
 	slice.bytes = offset <= tensor.bytes && bytes <= tensor.bytes - offset ? bytes : 0u;
 	return(slice);
 }
-
 static SparkDeviceBinding OpsBind(SparkTensor tensor, uint32_t access)
 {
 	SparkDeviceBinding binding;
@@ -137,7 +126,6 @@ static SparkDeviceBinding OpsBind(SparkTensor tensor, uint32_t access)
 	binding.access = access;
 	return(binding);
 }
-
 static SparkStatus OpsLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, uint32_t gx, uint32_t gy, uint32_t gz,
 	uint32_t threads, const void *params, uint32_t params_bytes, const SparkDeviceBinding *bindings, uint32_t count)
 {
@@ -158,7 +146,6 @@ static SparkStatus OpsLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 		fprintf(stderr,"device_ops: %s launch failed: %s\n",ops_kernel_names[kernel],SparkDeviceLastError()->text);
 	return(status);
 }
-
 static uint32_t OpsSkl2Direct(SparkTensor t)
 { return(t.range.buffer != 0 && t.range.buffer->device != 0u && t.range.buffer->device < OPS_SKL2_SEG_BASE ? 1u : 0u); }
 static uint64_t OpsSkl2Addr(SparkTensor t) { return(t.range.buffer->device + t.range.offset); }
@@ -218,13 +205,11 @@ void SparkDeviceOpsClose(SparkDeviceOps *ops)
 	if ( ops->library != 0 ) (void)SparkDeviceLibraryUnload(ops->library);
 	memset(ops,0,sizeof(*ops));
 }
-
 static pthread_mutex_t ops_shared_mutex = PTHREAD_MUTEX_INITIALIZER;
 static SparkDeviceOps ops_shared;
 static uint32_t ops_shared_users;
 static SparkDeviceOps ops_lanes[SPARK_OPS_MAX_LANES];
 static uint32_t ops_lane_users[SPARK_OPS_MAX_LANES];
-
 static SparkStatus OpsSharedAcquireLocked(void)
 {
 	char path[PATH_MAX];
@@ -247,13 +232,11 @@ static SparkStatus OpsSharedAcquireLocked(void)
 		ops_shared_users++;
 	return(status);
 }
-
 static void OpsSharedReleaseLocked(void)
 {
 	if ( ops_shared_users != 0u && --ops_shared_users == 0u )
 		SparkDeviceOpsClose(&ops_shared);
 }
-
 static void OpsLaneFree(SparkDeviceOps *lane)
 {
 	if ( lane->error.handle != 0u )
@@ -262,12 +245,10 @@ static void OpsLaneFree(SparkDeviceOps *lane)
 		(void)SparkDeviceFree(&lane->partial);
 	memset(lane,0,sizeof(*lane));
 }
-
 SparkStatus SparkDeviceOpsAcquire(SparkDeviceOps **ops)
 {
 	return(SparkDeviceOpsAcquireLane(ops,0u));
 }
-
 SparkStatus SparkDeviceOpsAcquireLane(SparkDeviceOps **ops, uint32_t lane)
 {
 	SparkDeviceOps *instance = lane < SPARK_OPS_MAX_LANES ? &ops_lanes[lane] : 0;
@@ -310,7 +291,6 @@ SparkStatus SparkDeviceOpsAcquireLane(SparkDeviceOps **ops, uint32_t lane)
 	pthread_mutex_unlock(&ops_shared_mutex);
 	return(status);
 }
-
 void SparkDeviceOpsRelease(SparkDeviceOps *ops)
 {
 	pthread_mutex_lock(&ops_shared_mutex);
@@ -321,43 +301,35 @@ void SparkDeviceOpsRelease(SparkDeviceOps *ops)
 		OpsSharedReleaseLocked();
 	pthread_mutex_unlock(&ops_shared_mutex);
 }
-
 SparkStatus SparkDeviceOpsTakeError(SparkDeviceOps *ops, uint32_t *error)
 {
 	uint32_t *word = (uint32_t *)ops->error.host;
 	*error = __atomic_exchange_n(word,0u,__ATOMIC_SEQ_CST);
 	return(*error == 0u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR);
 }
-
 static SparkTensor OpsErrorWord(SparkDeviceOps *ops) { return(SparkTensorAt(&ops->error,0u,4u)); }
-
 static uint32_t OpsThreads(uint32_t width, uint32_t limit)
 {
 	const uint32_t threads = (width + 31u) / 32u * 32u;
 	return(threads > limit ? limit : threads);
 }
-
 static SparkStatus OpsGather(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor table, SparkTensor ids, SparkTensor output,
 	uint32_t rows, uint32_t width, uint32_t table_rows, uint32_t first_row, uint32_t sliced)
 {
-	SparkGatherParams params;
-	if ( rows == 0u || width == 0u || width % 8u != 0u )
-		return(OpsRefuse("gather","rows and a width that is a multiple of 8 are required"));
+	const SparkGatherParams params = { .rows = rows, .width = width, .table_rows = table_rows,
+		.first_row = first_row, .sliced = sliced };
+	if ( rows == 0u || width == 0u )
+		return(OpsRefuse("gather","rows and width are required"));
 	OPS_CHECK("gather",{"table",table,(uint64_t)table_rows * width * 2u},{"ids",ids,(uint64_t)rows * 4u},{"output",output,(uint64_t)rows * width * 2u});
-	memset(&params,0,sizeof(params));
-	params.rows = rows; params.width = width; params.table_rows = table_rows; params.first_row = first_row; params.sliced = sliced;
 	const SparkDeviceBinding bindings[4] = { OpsBind(table,OPS_R),OpsBind(ids,OPS_R),OpsBind(output,OPS_W),OpsBind(OpsErrorWord(ops),OPS_RW) };
-	return(OpsLaunch(ops,queue,SPARK_OPS_GATHER,(width / 8u + 255u) / 256u,rows,1u,256u,&params,sizeof(params),bindings,4u));
+	return(OpsLaunch(ops,queue,SPARK_OPS_GATHER,(width + 2047u) / 2048u,rows,1u,256u,&params,sizeof(params),bindings,4u));
 }
-
 SparkStatus SparkOpsGather(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor table, SparkTensor ids, SparkTensor output,
 	uint32_t rows, uint32_t width, uint32_t table_rows)
 { return(OpsGather(ops,queue,table,ids,output,rows,width,table_rows,0u,0u)); }
-
 SparkStatus SparkOpsGatherSlice(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor table, SparkTensor ids, SparkTensor output,
 	uint32_t rows, uint32_t width, uint32_t table_rows, uint32_t first_row)
 { return(OpsGather(ops,queue,table,ids,output,rows,width,table_rows,first_row,1u)); }
-
 SparkStatus SparkOpsRouteLocal(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor experts, const SparkRouteParams *params)
 {
 	const uint64_t routes = (uint64_t)params->rows * params->top_k;
@@ -367,7 +339,6 @@ SparkStatus SparkOpsRouteLocal(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spa
 	const SparkDeviceBinding binding = OpsBind(experts,OPS_RW);
 	return(OpsLaunch(ops,queue,SPARK_OPS_ROUTE_LOCAL,(uint32_t)((routes + 255u) / 256u),1u,1u,256u,params,sizeof(*params),&binding,1u));
 }
-
 static SparkStatus OpsRankCombine(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, const char *operation, SparkTensor lanes,
 	SparkTensor full, uint32_t ranks, uint64_t elements, uint32_t lane_bytes, uint32_t full_bytes)
 {
@@ -380,16 +351,12 @@ static SparkStatus OpsRankCombine(SparkDeviceOps *ops, SparkDeviceQueue *queue, 
 	const SparkDeviceBinding bindings[2] = { OpsBind(lanes,OPS_R),OpsBind(full,OPS_W) };
 	return(OpsLaunch(ops,queue,kernel,(uint32_t)(((elements + 16u / lane_bytes - 1u) / (16u / lane_bytes) + 255u) / 256u),1u,1u,256u,&params,sizeof(params),bindings,2u));
 }
-
 SparkStatus SparkOpsRankSumBf16(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
 { return(OpsRankCombine(ops,queue,SPARK_OPS_RANK_SUM_BF16,"rank_sum_bf16",lanes,full,ranks,elements,2u,2u)); }
-
 SparkStatus SparkOpsRankSumF32(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
 { return(OpsRankCombine(ops,queue,SPARK_OPS_RANK_SUM_F32,"rank_sum_f32",lanes,full,ranks,elements,(uint32_t)sizeof(float),(uint32_t)sizeof(uint16_t))); }
-
 SparkStatus SparkOpsRankMaxU64(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
 { return(OpsRankCombine(ops,queue,SPARK_OPS_RANK_MAX_U64,"rank_max_u64",lanes,full,ranks,elements,8u,8u)); }
-
 SparkStatus SparkOpsRankRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor gathered, SparkTensor rows, uint32_t ranks, uint32_t row_count,
 	uint32_t width)
 {
@@ -403,34 +370,34 @@ SparkStatus SparkOpsRankRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 	const SparkDeviceBinding bindings[2] = { OpsBind(gathered,OPS_R),OpsBind(rows,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_RANK_ROWS,(((ranks * width + 7u) / 8u) + 255u) / 256u,row_count,1u,256u,&params,sizeof(params),bindings,2u));
 }
-
 SparkStatus SparkOpsHeadGate(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor values, SparkTensor logits, const SparkHeadGateParams *params)
 {
 	const uint64_t gate_width = params->gate_head_stride != 0u ? (uint64_t)(params->heads - 1u) * params->gate_head_stride + params->gate_offset +
 		params->head_dimension : params->heads;
 	if ( params->rows == 0u || params->heads == 0u || params->head_dimension == 0u || params->gate_stride < gate_width ||
 		(params->gate_head_stride != 0u && params->gate_head_stride < params->head_dimension) ||
-		(params->activation != SPARK_HEAD_GATE_SOFTPLUS && params->activation != SPARK_HEAD_GATE_SIGMOID_BF16 && params->activation != SPARK_HEAD_GATE_SIGMOID) )
+		params->activation > SPARK_HEAD_GATE_RELU )
 		return(OpsRefuse("head_gate","rows, heads, a head width, a gate row holding every head's gate and a known activation are required"));
 	OPS_CHECK("head_gate",{"values",values,(uint64_t)params->rows * params->heads * params->head_dimension * sizeof(uint16_t)},
 		{"logits",logits,OpsRowsBytes(params->rows,params->gate_stride,(uint32_t)gate_width,2u)});
 	const SparkDeviceBinding bindings[2] = { OpsBind(values,OPS_RW),OpsBind(logits,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_HEAD_GATE,params->heads,params->rows,1u,OpsThreads((params->head_dimension + 7u) / 8u,256u),params,sizeof(*params),bindings,2u));
 }
-
 SparkStatus SparkOpsRmsNormResidual(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor hidden, const SparkTensor *addend,
 	SparkTensor weight, SparkTensor output, const SparkNormParams *params)
 {
 	if ( params->rows == 0u || params->dimension == 0u || (addend != 0) != (params->has_addend != 0u) ||
 		(params->write_sum != 0u && params->has_addend == 0u) )
 		return(OpsRefuse("rmsnorm_residual","rows, a dimension and a residual whenever the sum is written are required"));
+	const uint32_t wl = params->weightless;
+	const uint64_t rb = OpsRowsBytes(params->rows,params->input_stride,params->dimension,2u);
 	OPS_CHECK("rmsnorm_residual",
-		{"hidden",hidden,OpsRowsBytes(params->rows,params->input_stride,params->dimension,2u)},
-		{addend != 0 ? "addend" : 0,addend != 0 ? *addend : hidden,OpsRowsBytes(params->rows,params->input_stride,params->dimension,2u)},
-		{params->weightless == 0u ? "weight" : 0,weight,(uint64_t)params->dimension * 4u},
+		{"hidden",hidden,rb},
+		{addend != 0 ? "addend" : 0,addend != 0 ? *addend : hidden,wl == 2u ? (uint64_t)params->rows * 4u : rb},
+		{wl != 1u ? "weight" : 0,weight,(uint64_t)(wl == 2u ? params->write_sum : 1u) * params->dimension * 4u},
 		{"output",output,OpsRowsBytes(params->rows,params->output_stride,params->dimension,2u)});
 	const SparkOpsSkl2Kernel sk = params->round_first != 0u ? SPARK_OPS_SKL2_RMS_F32_RND : SPARK_OPS_SKL2_RMS_F32;
-	if ( ops->skl2_kernels[sk] != 0 && params->weightless == 0u && params->input_stride == params->output_stride &&
+	if ( ops->skl2_kernels[sk] != 0 && wl == 0u && params->input_stride == params->output_stride &&
 		OpsSkl2Direct(hidden) && OpsSkl2Direct(weight) && OpsSkl2Direct(output) && (addend == 0 || OpsSkl2Direct(*addend)) )
 	{
 		const uint64_t a_in = OpsSkl2Addr(hidden), a_res = addend != 0 ? OpsSkl2Addr(*addend) : 0u, a_wt = OpsSkl2Addr(weight);
@@ -438,15 +405,10 @@ SparkStatus SparkOpsRmsNormResidual(SparkDeviceOps *ops, SparkDeviceQueue *queue
 		const void *vals[8] = { &a_in,&a_res,&a_wt,&a_ro,&a_out,&params->dimension,&params->input_stride,&params->epsilon };
 		return(OpsSkl2Launch(ops,queue,sk,params->rows,1u,1u,256u,vals,8u));
 	}
-	const SparkDeviceBinding bindings[4] = {
-		OpsBind(hidden,params->write_sum != 0u ? OPS_RW : OPS_R),
-		OpsBind(addend != 0 ? *addend : hidden,OPS_R),
-		OpsBind(params->weightless != 0u ? hidden : weight,OPS_R),
-		OpsBind(output,OPS_W)
-	};
+	const SparkDeviceBinding bindings[4] = { OpsBind(hidden,params->write_sum != 0u && wl != 2u ? OPS_RW : OPS_R),
+		OpsBind(addend != 0 ? *addend : hidden,OPS_R),OpsBind(wl == 1u ? hidden : weight,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_RMSNORM_RESIDUAL,params->rows,1u,1u,OpsThreads(params->dimension,1024u),params,sizeof(*params),bindings,4u));
 }
-
 SparkStatus SparkOpsRmsNormGate(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor gate, SparkTensor weight,
 	SparkTensor output, const SparkGatedNormParams *params)
 {
@@ -461,7 +423,6 @@ SparkStatus SparkOpsRmsNormGate(SparkDeviceOps *ops, SparkDeviceQueue *queue, Sp
 	const SparkDeviceBinding bindings[4] = { OpsBind(input,OPS_R),OpsBind(gate,OPS_R),OpsBind(weight,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_RMSNORM_GATE,params->heads,params->rows,1u,OpsThreads(params->head_dimension,1024u),params,sizeof(*params),bindings,4u));
 }
-
 SparkStatus SparkOpsHeadRmsNormRope(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor weight, SparkTensor positions,
 	SparkTensor output, const SparkHeadRopeParams *params)
 {
@@ -480,13 +441,11 @@ SparkStatus SparkOpsHeadRmsNormRope(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	const SparkDeviceBinding bindings[4] = { OpsBind(input,OPS_R),OpsBind(params->has_weight != 0u ? weight : positions,OPS_R),OpsBind(positions,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_HEAD_RMSNORM_ROPE,params->heads,params->rows,1u,OpsThreads(params->head_dimension,1024u),&launch,sizeof(launch),bindings,4u));
 }
-
 static SparkOpsKernel OpsGemvKernel(const SparkGemvParams *params, uint32_t rows)
 {
 	const uint32_t slot = rows == 8u ? 3u : rows == 4u ? 2u : rows == 2u ? 1u : 0u;
 	return((SparkOpsKernel)((params->output_f32 != 0u ? SPARK_OPS_GEMV_F32_R1 : SPARK_OPS_GEMV_R1) + slot));
 }
-
 static SparkStatus OpsLinearRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkDeviceBinding *bindings, const SparkGemvParams *params)
 {
 	const uint32_t K = params->input_dimension, N = params->output_dimension, depth = SPARK_GEMM_ROWS_DEPTH;
@@ -518,7 +477,6 @@ static SparkStatus OpsLinearRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, c
 	staged[1] = bindings[2];
 	return(OpsLaunch(ops,queue,SPARK_OPS_GEMM_REDUCE,((N + 7u) / 8u + 255u) / 256u,params->rows,1u,256u,&launch,sizeof(launch),staged,2u));
 }
-
 static SparkStatus OpsSkl2Linear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsSkl2Kernel kid, SparkTensor x, SparkTensor w,
 	const SparkTensor *scale, SparkTensor y, const SparkTensor *experts, const SparkGemvParams *params)
 {
@@ -541,7 +499,6 @@ static SparkStatus OpsSkl2Linear(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 	const void *vals[18] = { &aw,&ax,&ob,&of,&asc,&z64,&ar,&z64,&wgc,&z32,&params->rows,&params->route_divisor,&K,&N,&params->output_stride,&z32,&sgs,&params->scale_stride };
 	return(OpsSkl2Launch(ops,queue,kid,(N + 7u) / 8u,params->rows,1u,256u,vals,18u));
 }
-
 SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor y, const SparkGemvParams *params)
 {
 	const uint32_t K = params->input_dimension, N = params->output_dimension;
@@ -578,7 +535,6 @@ SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTe
 	}
 	return(status);
 }
-
 SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor scale, SparkTensor dequant,
 	SparkTensor y, const SparkGemvParams *params)
 {
@@ -621,7 +577,6 @@ SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 	}
 	return(status);
 }
-
 SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences,
 	SparkTensor input, SparkTensor weight, SparkTensor output, const SparkConvParams *params)
 {
@@ -641,10 +596,8 @@ SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spa
 		OpsBind(input,OPS_R),OpsBind(weight,OPS_R),OpsBind(output,OPS_W),OpsBind(params->tree != 0u ? sequences->parent_rows : sequences->row_begin,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_CAUSAL_CONV,(params->channels + 63u) / 64u,params->sequences,1u,64u,params,sizeof(*params),bindings,7u));
 }
-
 uint64_t SparkOpsDeltaScratchBytes(uint32_t rows, uint32_t key_heads, uint32_t value_heads, uint32_t key_dimension)
 { return(((uint64_t)rows * key_heads * key_dimension * 2u + (uint64_t)rows * value_heads * 2u) * 4u); }
-
 SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,
 	SparkTensor mix, SparkTensor gates, SparkTensor log_scale, SparkTensor bias, SparkTensor scratch, SparkTensor output,
 	const SparkDeltaParams *params)
@@ -680,10 +633,8 @@ SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spa
 		OpsBind(params->tree != 0u ? sequences->snapshots : state,OPS_RW) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_DELTA_RULE,(params->value_dimension + 15u) / 16u,params->value_heads,params->sequences,128u,params,sizeof(*params),rule,12u));
 }
-
 uint64_t SparkOpsChannelDeltaScratchBytes(uint32_t rows, uint32_t heads, uint32_t key_dimension)
 { return(((uint64_t)rows * heads * key_dimension * 3u + (uint64_t)rows * heads) * 4u); }
-
 SparkStatus SparkOpsChannelDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,
 	SparkTensor mix, SparkTensor decay_logits, SparkTensor beta_logits, SparkTensor log_scale, SparkTensor bias, SparkTensor scratch, SparkTensor output,
 	const SparkDeltaParams *params)
@@ -713,7 +664,6 @@ SparkStatus SparkOpsChannelDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 		OpsBind(query,OPS_R),OpsBind(key,OPS_R),OpsBind(decay,OPS_R),OpsBind(beta,OPS_R),OpsBind(mix,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_DELTA_RULE,(params->value_dimension + 15u) / 16u,params->value_heads,params->sequences,128u,&launch,sizeof(launch),rule,9u));
 }
-
 SparkStatus SparkOpsKvStore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, SparkTensor key, SparkTensor value,
 	const SparkKvParams *params)
 {
@@ -730,7 +680,6 @@ SparkStatus SparkOpsKvStore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const 
 	return(OpsLaunch(ops,queue,params->skip != 0u ? SPARK_OPS_KV_STORE_SKIP : SPARK_OPS_KV_STORE,params->rows,params->kv_heads,1u,
 		OpsThreads((params->head_dimension + 7u) / 8u,256u),params,sizeof(*params),bindings,7u));
 }
-
 SparkStatus SparkOpsKvMove(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, SparkTensor sources, SparkTensor destinations,
 	const SparkKvParams *params)
 {
@@ -742,16 +691,13 @@ SparkStatus SparkOpsKvMove(SparkDeviceOps *ops, SparkDeviceQueue *queue, const S
 		OpsBind(paged->page_table,OPS_R),OpsBind(paged->pool,OPS_RW),OpsBind(OpsErrorWord(ops),OPS_RW) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_KV_MOVE,params->rows,params->kv_heads,1u,OpsThreads((params->head_dimension + 7u) / 8u,256u),params,sizeof(*params),bindings,6u));
 }
-
 static uint32_t OpsAttentionWidth(const SparkAttentionParams *params)
 {
 	return(params->head_dimension == SPARK_OPS_ATTENTION_WIDE_HEAD_DIM ? 1u : params->head_dimension == SPARK_OPS_ATTENTION_NARROW_HEAD_DIM ? 2u :
 		params->head_dimension == SPARK_OPS_ATTENTION_SPLIT_KEY_DIM ? 3u : params->head_dimension == SPARK_OPS_ATTENTION_LATENT_KEY_DIM ? 4u : 0u);
 }
-
 static uint32_t OpsAttentionValueDimension(const SparkAttentionParams *params)
 { return(params->value_dimension != 0u ? params->value_dimension : params->head_dimension); }
-
 static uint32_t OpsAttentionShapeKnown(const SparkAttentionParams *params)
 {
 	const uint32_t key = params->head_dimension, value = OpsAttentionValueDimension(params);
@@ -761,7 +707,6 @@ static uint32_t OpsAttentionShapeKnown(const SparkAttentionParams *params)
 		return(value == SPARK_OPS_ATTENTION_LATENT_VALUE_DIM ? 1u : 0u);
 	return(value == key && (key == SPARK_OPS_ATTENTION_HEAD_DIM || key == SPARK_OPS_ATTENTION_WIDE_HEAD_DIM || key == SPARK_OPS_ATTENTION_NARROW_HEAD_DIM) ? 1u : 0u);
 }
-
 static uint32_t OpsAttentionFillsDevice(const SparkDeviceOps *ops, const SparkAttentionParams *params, const uint32_t *host_sequence_of_row)
 {
 	const uint32_t block_rows = SPARK_ATTENTION_BLOCK_ROWS(params->head_dimension);
@@ -775,7 +720,6 @@ static uint32_t OpsAttentionFillsDevice(const SparkDeviceOps *ops, const SparkAt
 	}
 	return(blocks * params->heads * 5u >= (uint64_t)ops->compute_units * 8u ? 1u : 0u);
 }
-
 static SparkStatus OpsAttentionPrefill(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkDeviceBinding *bindings,
 	const SparkAttentionParams *params, const uint32_t *host_sequence_of_row)
 {
@@ -793,21 +737,18 @@ static SparkStatus OpsAttentionPrefill(SparkDeviceOps *ops, SparkDeviceQueue *qu
 	}
 	return(status);
 }
-
 static uint32_t OpsAttentionWindowPartitions(uint32_t longest, uint32_t window)
 {
 	const uint32_t all = (longest + SPARK_ATTENTION_DECODE_PARTITION_KEYS - 1u) / SPARK_ATTENTION_DECODE_PARTITION_KEYS;
 	const uint32_t spanned = (uint32_t)(((uint64_t)window + 2u * SPARK_ATTENTION_DECODE_PARTITION_KEYS - 2u) / SPARK_ATTENTION_DECODE_PARTITION_KEYS);
 	return(window != 0u && spanned < all ? spanned : all);
 }
-
 uint64_t SparkOpsAttentionScratchBytes(uint32_t rows, uint32_t heads, uint32_t head_dimension, uint32_t positions)
 {
 	const uint64_t decode = (uint64_t)rows * ((positions + SPARK_ATTENTION_DECODE_PARTITION_KEYS - 1u) / SPARK_ATTENTION_DECODE_PARTITION_KEYS);
 	const uint64_t prefill = (uint64_t)rows * ((positions + SPARK_ATTENTION_PREFILL_PARTITION_KEYS - 1u) / SPARK_ATTENTION_PREFILL_PARTITION_KEYS);
 	return((decode > prefill ? decode : prefill) * heads * (head_dimension + 2u) * sizeof(float));
 }
-
 static SparkOpsKernel OpsAttentionDecodeKernel(const SparkAttentionParams *p, uint32_t g, uint32_t gather, uint32_t *heads)
 {
 	const uint32_t d = p->head_dimension, vd = OpsAttentionValueDimension(p), a4 = g % 4u == 0u && p->first_head % 4u == 0u && p->heads % 4u == 0u;
@@ -817,7 +758,6 @@ static SparkOpsKernel OpsAttentionDecodeKernel(const SparkAttentionParams *p, ui
 	{ *heads = p->heads / 4u; return(d == SPARK_OPS_ATTENTION_HEAD_DIM ? SPARK_OPS_ATTENTION_DECODE_GQA4 : d == SPARK_OPS_ATTENTION_NARROW_HEAD_DIM ? SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW : SPARK_OPS_ATTENTION_DECODE_GQA4_WIDE); }
 	*heads = p->heads; return((SparkOpsKernel)((gather ? SPARK_OPS_ATTENTION_DECODE_GATHER : SPARK_OPS_ATTENTION_DECODE) + OpsAttentionWidth(p)));
 }
-
 static SparkStatus OpsAttentionCombineLaunch(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, const SparkOpsPaged *paged,
 	const SparkOpsPaged *extra, SparkTensor partial, SparkTensor gate_or_query, SparkTensor output, const SparkTensor *sinks, const SparkAttentionParams *launch)
 {
@@ -825,7 +765,6 @@ static SparkStatus OpsAttentionCombineLaunch(SparkDeviceOps *ops, SparkDeviceQue
 		OpsBind(output,OPS_W),OpsBind(sinks != 0 ? *sinks : partial,OPS_R),OpsBind(extra != 0 ? extra->positions : paged->positions,OPS_R) };
 	return(OpsLaunch(ops,queue,kernel,launch->heads,launch->rows,1u,256u,launch,sizeof(*launch),bindings,extra != 0 ? 6u : 5u));
 }
-
 SparkStatus SparkOpsAttention(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, SparkTensor query, SparkTensor gate,
 	const SparkTensor *sinks, SparkTensor partial, SparkTensor output, const SparkAttentionParams *params, const uint32_t *host_positions,
 	const uint32_t *host_sequence_of_row)
@@ -881,7 +820,6 @@ SparkStatus SparkOpsAttention(SparkDeviceOps *ops, SparkDeviceQueue *queue, cons
 	return(OpsAttentionCombineLaunch(ops,queue,(SparkOpsKernel)(SPARK_OPS_ATTENTION_COMBINE + OpsAttentionWidth(params)),paged,0,partial,
 		params->output_gate != 0u ? gate : query,output,sinks,&launch));
 }
-
 static SparkStatus OpsAttentionExtraRun(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, const SparkOpsPaged *extra,
 	SparkTensor query, const SparkTensor *sinks, const SparkTensor *selected, SparkTensor partial, SparkTensor output, const SparkAttentionParams *params,
 	const uint32_t *host_positions, const uint32_t *host_extra_positions)
@@ -945,38 +883,31 @@ static SparkStatus OpsAttentionExtraRun(SparkDeviceOps *ops, SparkDeviceQueue *q
 		return(status);
 	return(OpsAttentionCombineLaunch(ops,queue,SPARK_OPS_ATTENTION_COMBINE_EXTRA,paged,extra,partial,query,output,sinks,&launch));
 }
-
 SparkStatus SparkOpsAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, const SparkOpsPaged *extra, SparkTensor query,
 	const SparkTensor *sinks, SparkTensor partial, SparkTensor output, const SparkAttentionParams *params, const uint32_t *host_positions,
 	const uint32_t *host_extra_positions)
 { return(OpsAttentionExtraRun(ops,queue,paged,extra,query,sinks,0,partial,output,params,host_positions,host_extra_positions)); }
-
 uint64_t SparkOpsAttentionExtraGatherScratchBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window, uint32_t gather_keys)
 {
 	const uint64_t partitions = OpsAttentionWindowPartitions(positions,window) + (gather_keys + SPARK_ATTENTION_DECODE_PARTITION_KEYS - 1u) / SPARK_ATTENTION_DECODE_PARTITION_KEYS;
 	return((uint64_t)rows * heads * partitions * (SPARK_OPS_ATTENTION_WIDE_HEAD_DIM + 2u) * sizeof(float));
 }
-
 SparkStatus SparkOpsAttentionExtraGather(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, const SparkOpsPaged *extra,
 	SparkTensor query, const SparkTensor *sinks, SparkTensor selected, SparkTensor partial, SparkTensor output, const SparkAttentionParams *params,
 	const uint32_t *host_positions)
 { return(OpsAttentionExtraRun(ops,queue,paged,extra,query,sinks,&selected,partial,output,params,host_positions,0)); }
-
 static uint32_t OpsIndexerPagesKnown(const SparkIndexerParams *params, uint32_t width)
 {
 	return(params->page_slots != 0u && params->pages_per_sequence != 0u && params->pool_pages != 0u && params->slot_pitch >= width &&
 		(uint64_t)params->page_pitch >= (uint64_t)(params->page_slots - 1u) * params->slot_pitch + width ? 1u : 0u);
 }
-
 static uint64_t OpsIndexerWeightBytes(const SparkIndexerParams *params)
 {
 	const uint32_t element = params->weight_f32 != 0u ? 4u : 2u;
 	return(params->weight_stride == 0u ? (uint64_t)params->heads * element : OpsRowsBytes(params->rows,params->weight_stride,params->heads,element));
 }
-
 static uint64_t OpsIndexerPoolBytes(const SparkIndexerParams *params)
 { return((uint64_t)params->pool_pages * params->page_pitch * sizeof(uint16_t)); }
-
 SparkStatus SparkOpsIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor keys, const SparkTensor *gates, const SparkTensor *norm_weight,
 	const SparkTensor *norm_bias, SparkTensor sequence_of_row, SparkTensor rope_positions, SparkTensor store_positions, SparkTensor page_table,
 	SparkTensor pool, const SparkIndexerParams *params)
@@ -1006,7 +937,6 @@ SparkStatus SparkOpsIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queu
 		OpsBind(gates != 0 ? *gates : keys,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_STORE_KEYS,params->rows,1u,1u,OpsThreads(params->head_dimension,256u),params,sizeof(*params),bindings,10u));
 }
-
 SparkStatus SparkOpsIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor pool,
 	SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *params)
 {
@@ -1030,7 +960,6 @@ SparkStatus SparkOpsIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_SCORE,(params->score_stride + SPARK_INDEXER_SCORE_BLOCK_POSITIONS - 1u) / SPARK_INDEXER_SCORE_BLOCK_POSITIONS,
 		params->rows,1u,SPARK_INDEXER_SCORE_THREADS,params,sizeof(*params),bindings,8u));
 }
-
 SparkStatus SparkOpsIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor ape,
 	SparkTensor pool, SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *params)
 {
@@ -1051,7 +980,6 @@ SparkStatus SparkOpsIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *qu
 		OpsBind(sequence_of_row,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(scores,OPS_W),OpsBind(OpsErrorWord(ops),OPS_RW),OpsBind(ape,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_SCORE_POOLED,params->score_stride,params->rows,1u,OpsThreads(params->head_dimension,256u),params,sizeof(*params),bindings,9u));
 }
-
 SparkStatus SparkOpsIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools, SparkTensor row_positions,
 	SparkTensor selected, const SparkIndexerParams *params)
 {
@@ -1063,7 +991,6 @@ SparkStatus SparkOpsIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *qu
 	const SparkDeviceBinding bindings[3] = { OpsBind(selected_pools,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(selected,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_EXPAND_POOLS,params->rows,1u,1u,256u,params,sizeof(*params),bindings,3u));
 }
-
 SparkStatus SparkOpsIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences, SparkTensor keys,
 	SparkTensor pooled, const SparkIndexerParams *params)
 {
@@ -1081,7 +1008,6 @@ SparkStatus SparkOpsIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	const SparkDeviceBinding bindings[5] = { OpsBind(window,OPS_RW),OpsBind(sequences->state_index,OPS_R),OpsBind(sequences->row_begin,OPS_R),OpsBind(keys,OPS_R),OpsBind(pooled,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_POOL_KEYS,(params->head_dimension + 255u) / 256u,sequences->sequences,1u,OpsThreads(params->head_dimension,256u),&launch,sizeof(launch),bindings,5u));
 }
-
 SparkStatus SparkOpsIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor selected, const SparkIndexerParams *params)
 {
 	if ( params->rows == 0u || params->score_stride == 0u || params->topk == 0u || params->topk > SPARK_INDEXER_KERNEL_MAX_TOPK )
@@ -1091,7 +1017,6 @@ SparkStatus SparkOpsIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, Sp
 	const SparkDeviceBinding bindings[2] = { OpsBind(scores,OPS_R),OpsBind(selected,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_TOPK,params->rows,1u,1u,SPARK_INDEXER_TOPK_THREADS,params,sizeof(*params),bindings,2u));
 }
-
 SparkStatus SparkOpsIndexerBlockMax(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor row_positions, SparkTensor blocks,
 	const SparkIndexerParams *params)
 {
@@ -1103,7 +1028,6 @@ SparkStatus SparkOpsIndexerBlockMax(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	const SparkDeviceBinding bindings[3] = { OpsBind(scores,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(blocks,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_BLOCK_MAX,params->rows,1u,1u,256u,params,sizeof(*params),bindings,3u));
 }
-
 SparkStatus SparkOpsIndexerCandidateMask(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor row_positions, SparkTensor candidates,
 	const SparkIndexerParams *params)
 {
@@ -1114,13 +1038,11 @@ SparkStatus SparkOpsIndexerCandidateMask(SparkDeviceOps *ops, SparkDeviceQueue *
 	const SparkDeviceBinding bindings[3] = { OpsBind(scores,OPS_RW),OpsBind(row_positions,OPS_R),OpsBind(candidates,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_INDEXER_CANDIDATE_MASK,params->rows,1u,1u,256u,params,sizeof(*params),bindings,3u));
 }
-
 uint64_t SparkOpsAttentionGatherScratchBytes(uint32_t rows, uint32_t heads, uint32_t value_dimension, uint32_t gather_keys)
 {
 	const uint64_t partitions = (gather_keys + SPARK_ATTENTION_DECODE_PARTITION_KEYS - 1u) / SPARK_ATTENTION_DECODE_PARTITION_KEYS;
 	return((uint64_t)rows * heads * partitions * (value_dimension + 2u) * sizeof(float));
 }
-
 SparkStatus SparkOpsAttentionGather(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, SparkTensor query, SparkTensor gate,
 	const SparkTensor *sinks, SparkTensor selected, SparkTensor partial, SparkTensor output, const SparkAttentionParams *params)
 {
@@ -1156,7 +1078,6 @@ SparkStatus SparkOpsAttentionGather(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	return(OpsAttentionCombineLaunch(ops,queue,(SparkOpsKernel)(SPARK_OPS_ATTENTION_COMBINE_GATHER + OpsAttentionWidth(params)),paged,0,partial,
 		params->output_gate != 0u ? gate : query,output,sinks,&launch));
 }
-
 SparkStatus SparkOpsAddRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor hidden, SparkTensor addend, uint32_t rows,
 	uint32_t dimension, uint32_t hidden_stride, uint32_t addend_stride)
 {
@@ -1168,7 +1089,6 @@ SparkStatus SparkOpsAddRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkT
 	const SparkDeviceBinding bindings[2] = { OpsBind(hidden,OPS_RW),OpsBind(addend,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_ADD_ROWS,((dimension + 7u) / 8u + 255u) / 256u,rows,1u,256u,&params,sizeof(params),bindings,2u));
 }
-
 SparkStatus SparkOpsGatedMul(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor output, const SparkSiluMulParams *params,
 	uint32_t activation)
 {
@@ -1194,7 +1114,6 @@ SparkStatus SparkOpsGatedMul(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 		activation == SPARK_GATED_SITU ? SPARK_OPS_SITU_MUL : activation == SPARK_GATED_SILU_ROUNDED_CLAMP ? SPARK_OPS_SILU_ROUNDED_CLAMP_MUL : SPARK_OPS_SILU_MUL,
 		((params->dimension + 7u) / 8u + 255u) / 256u,params->rows,1u,256u,params,sizeof(*params),bindings,2u));
 }
-
 SparkStatus SparkOpsGatedMulRouted(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor weights, SparkTensor output,
 	const SparkSiluMulParams *params, uint32_t activation)
 {
@@ -1209,7 +1128,6 @@ SparkStatus SparkOpsGatedMulRouted(SparkDeviceOps *ops, SparkDeviceQueue *queue,
 		activation == SPARK_GATED_SILU_GATE_LIMIT ? SPARK_OPS_SILU_GATE_LIMIT_MUL_ROUTED : SPARK_OPS_SILU_MUL_ROUTED,
 		((params->dimension + 7u) / 8u + 255u) / 256u,params->rows,1u,256u,params,sizeof(*params),bindings,3u));
 }
-
 SparkStatus SparkOpsRmsNormBranches(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor hidden, SparkTensor first, const SparkTensor *second,
 	const SparkTensor *first_weight, const SparkTensor *second_weight, SparkTensor output_weight, const SparkTensor *scalar, const SparkBranchNormParams *params)
 {
@@ -1225,13 +1143,12 @@ SparkStatus SparkOpsRmsNormBranches(SparkDeviceOps *ops, SparkDeviceQueue *queue
 		{first_weight != 0 ? "first weight" : 0,first_weight != 0 ? *first_weight : output_weight,weight_bytes},
 		{second_weight != 0 ? "second weight" : 0,second_weight != 0 ? *second_weight : output_weight,weight_bytes},
 		{"output weight",output_weight,weight_bytes},
-		{scalar != 0 ? "scalar" : 0,scalar != 0 ? *scalar : output_weight,sizeof(float)});
+		{scalar != 0 ? "scalar" : 0,scalar != 0 ? *scalar : output_weight,params->has_scalar == 2u ? weight_bytes : 4u});
 	const SparkDeviceBinding bindings[7] = { OpsBind(hidden,OPS_RW),OpsBind(first,OPS_R),OpsBind(second != 0 ? *second : first,OPS_R),
 		OpsBind(first_weight != 0 ? *first_weight : output_weight,OPS_R),OpsBind(second_weight != 0 ? *second_weight : output_weight,OPS_R),
 		OpsBind(output_weight,OPS_R),OpsBind(scalar != 0 ? *scalar : output_weight,OPS_R) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_RMSNORM_BRANCHES,params->rows,1u,1u,OpsThreads(params->dimension,1024u),params,sizeof(*params),bindings,7u));
 }
-
 SparkStatus SparkOpsRmsNormScaled(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor scale, SparkTensor output,
 	const SparkBranchNormParams *params)
 {
@@ -1242,7 +1159,6 @@ SparkStatus SparkOpsRmsNormScaled(SparkDeviceOps *ops, SparkDeviceQueue *queue, 
 	const SparkDeviceBinding bindings[3] = { OpsBind(input,OPS_R),OpsBind(scale,OPS_R),OpsBind(output,OPS_W) };
 	return(OpsLaunch(ops,queue,SPARK_OPS_RMSNORM_SCALED,params->rows,1u,1u,OpsThreads(params->dimension,1024u),params,sizeof(*params),bindings,3u));
 }
-
 static SparkStatus OpsScale(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, SparkTensor values, uint64_t count, uint32_t element,
 	float scale, float multiply, const char *operation)
 {
@@ -1255,13 +1171,10 @@ static SparkStatus OpsScale(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkO
 	const SparkDeviceBinding binding = OpsBind(values,OPS_RW);
 	return(OpsLaunch(ops,queue,kernel,(uint32_t)(((count + (element == 2u ? 7u : 3u)) / (element == 2u ? 8u : 4u) + 255u) / 256u),1u,1u,256u,&params,sizeof(params),&binding,1u));
 }
-
 SparkStatus SparkOpsScaleRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor values, uint64_t count, float scale)
 { return(OpsScale(ops,queue,SPARK_OPS_SCALE_ROWS,values,count,(uint32_t)sizeof(uint16_t),scale,0.0f,"scale_rows")); }
-
 SparkStatus SparkOpsSoftcap(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor values, uint64_t count, float cap, float multiply)
 { return(OpsScale(ops,queue,SPARK_OPS_SOFTCAP_ROWS,values,count,(uint32_t)sizeof(float),cap,multiply,"softcap")); }
-
 SparkStatus SparkOpsRouteTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor logits, SparkTensor expert_scale, const SparkTensor *pinned,
 	SparkTensor experts, SparkTensor weights, const SparkRouteParams *params)
 {
@@ -1278,7 +1191,6 @@ SparkStatus SparkOpsRouteTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 	bindings[pinned != 0 ? 5u : 4u] = OpsBind(OpsErrorWord(ops),OPS_RW);
 	return(OpsLaunch(ops,queue,pinned != 0 ? SPARK_OPS_ROUTE_PINNED : SPARK_OPS_ROUTE_TOPK,params->rows,1u,1u,OpsThreads(params->experts,256u),params,sizeof(*params),bindings,pinned != 0 ? 6u : 5u));
 }
-
 static SparkStatus OpsRouteCombine(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkOpsKernel kernel, const char *operation, SparkTensor expert_out,
 	const SparkTensor *weights, const SparkTensor *shared, SparkTensor output, uint32_t elem_bytes, const SparkRouteParams *params)
 {
@@ -1297,19 +1209,14 @@ static SparkStatus OpsRouteCombine(SparkDeviceOps *ops, SparkDeviceQueue *queue,
 	bindings[n++] = OpsBind(output,OPS_W);
 	return(OpsLaunch(ops,queue,kernel,((params->width + 16u / elem_bytes - 1u) / (16u / elem_bytes) + 255u) / 256u,params->rows,1u,256u,params,sizeof(*params),bindings,n));
 }
-
 SparkStatus SparkOpsRouteCombineWeighted(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor weights, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_WEIGHTED,"route_combine_weighted",expert_out,&weights,0,output,(uint32_t)sizeof(uint16_t),params)); }
-
 SparkStatus SparkOpsRouteCombineWeightedShared(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor weights, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_WEIGHTED_SHARED,"route_combine_weighted_shared",expert_out,&weights,&shared,output,(uint32_t)sizeof(uint16_t),params)); }
-
 SparkStatus SparkOpsRouteCombineWeightedSharedF32(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor weights, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_WEIGHTED_SHARED_F32,"route_combine_weighted_shared_f32",expert_out,&weights,&shared,output,(uint32_t)sizeof(float),params)); }
-
 SparkStatus SparkOpsRouteCombineShared(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_SHARED,"route_combine_shared",expert_out,0,&shared,output,(uint32_t)sizeof(uint16_t),params)); }
-
 SparkStatus SparkOpsRouteCombine(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE,"route_combine",expert_out,0,0,output,(uint32_t)sizeof(uint16_t),params)); }
 

@@ -5,12 +5,17 @@ kernel void spark_gather_rows(constant SparkGatherParams &p [[buffer(0)]], devic
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
 	const uint threads = group_size.x;
-	const uint row = group.y, chunk = group.x * threads + tid, id = ids[row] - p.first_row;
-	if ( chunk * 8u >= p.width )
+	const uint row = group.y, chunk = group.x * threads + tid, id = ids[row] - p.first_row, base = chunk * 8u;
+	if ( base >= p.width )
 		return;
+	const bool aligned = (p.width & 7u) == 0u && base + 8u <= p.width;
 	if ( id >= p.table_rows && p.sliced != 0u )
 	{
-		*(device uint4 *)(output + (ulong)row * p.width + chunk * 8u) = uint4(0u);
+		if ( aligned )
+			*(device uint4 *)(output + (ulong)row * p.width + base) = uint4(0u);
+		else
+			for ( uint k = 0u; k < 8u && base + k < p.width; k++ )
+				output[(ulong)row * p.width + base + k] = 0u;
 		return;
 	}
 	if ( id >= p.table_rows )
@@ -18,7 +23,11 @@ kernel void spark_gather_rows(constant SparkGatherParams &p [[buffer(0)]], devic
 		atomic_store_explicit(error, 1u + row, memory_order_relaxed);
 		return;
 	}
-	*(device uint4 *)(output + (ulong)row * p.width + chunk * 8u) = *(device const uint4 *)(table + (ulong)id * p.width + chunk * 8u);
+	if ( aligned )
+		*(device uint4 *)(output + (ulong)row * p.width + base) = *(device const uint4 *)(table + (ulong)id * p.width + base);
+	else
+		for ( uint k = 0u; k < 8u && base + k < p.width; k++ )
+			output[(ulong)row * p.width + base + k] = table[(ulong)id * p.width + base + k];
 }
 
 kernel void spark_add_rows(constant SparkSiluMulParams &p [[buffer(0)]], device ushort *hidden [[buffer(1)]],
@@ -503,17 +512,36 @@ kernel void spark_head_gate(constant SparkHeadGateParams &p [[buffer(0)]], devic
 			{
 				float4 vl, vh, gl, gh;
 				SparkUnpack8(((device const uint4 *)base)[c], vl, vh);
-				SparkUnpack8(((device const uint4 *)gates)[c], gl, gh);
-				vl *= float4(SparkHeadGateActivation(p.activation, gl.x), SparkHeadGateActivation(p.activation, gl.y),
-					SparkHeadGateActivation(p.activation, gl.z), SparkHeadGateActivation(p.activation, gl.w));
-				vh *= float4(SparkHeadGateActivation(p.activation, gh.x), SparkHeadGateActivation(p.activation, gh.y),
-					SparkHeadGateActivation(p.activation, gh.z), SparkHeadGateActivation(p.activation, gh.w));
+				if ( p.activation == SPARK_HEAD_GATE_RELU )
+				{
+					vl = max(vl, float4(0.0f));
+					vh = max(vh, float4(0.0f));
+					vl *= vl;
+					vh *= vh;
+				}
+				else
+				{
+					SparkUnpack8(((device const uint4 *)gates)[c], gl, gh);
+					vl *= float4(SparkHeadGateActivation(p.activation, gl.x), SparkHeadGateActivation(p.activation, gl.y),
+						SparkHeadGateActivation(p.activation, gl.z), SparkHeadGateActivation(p.activation, gl.w));
+					vh *= float4(SparkHeadGateActivation(p.activation, gh.x), SparkHeadGateActivation(p.activation, gh.y),
+						SparkHeadGateActivation(p.activation, gh.z), SparkHeadGateActivation(p.activation, gh.w));
+				}
 				((device uint4 *)base)[c] = SparkPack8(vl, vh);
 			}
 			return;
 		}
 		for ( uint index = tid; index < D; index += group_size.x )
-			base[index] = SparkMathFloatToBf16(SparkMathBf16ToFloat(base[index]) * SparkHeadGateActivation(p.activation, SparkMathBf16ToFloat(gates[index])));
+		{
+			const float v = SparkMathBf16ToFloat(base[index]);
+			if ( p.activation == SPARK_HEAD_GATE_RELU )
+			{
+				const float r = max(v, 0.0f);
+				base[index] = SparkMathFloatToBf16(r * r);
+			}
+			else
+				base[index] = SparkMathFloatToBf16(v * SparkHeadGateActivation(p.activation, SparkMathBf16ToFloat(gates[index])));
+		}
 		return;
 	}
 	const float gate = SparkHeadGateActivation(p.activation, SparkMathBf16ToFloat(logits[(ulong)row * p.gate_stride + head]));
