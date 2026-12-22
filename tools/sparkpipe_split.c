@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,29 +6,35 @@
 
 #include "sparkpipe/spark_tokenizer.h"
 
-static int SparkSplitReadAll(char **text_out, size_t *length_out)
+typedef struct SplitCtx {
+    SparkTokenizer *tokenizer;
+    uint32_t *ends;
+    uint32_t capacity;
+    int32_t encode;
+} SplitCtx;
+
+static int32_t spark_split_read_all(char **text_out, size_t *length_out)
 {
     size_t capacity = 1u << 20;
     size_t length = 0u;
-    size_t chunk;
     char *text = (char *)malloc(capacity);
-    if (text == 0)
-    {
+    if (text == 0) {
         return 0;
     }
-    while ((chunk = fread(text + length, 1u, capacity - length, stdin)) > 0u)
-    {
+    for (;;) {
+        size_t chunk = fread(text + length, 1u, capacity - length, stdin);
+        if (chunk == 0u) {
+            break;
+        }
         length += chunk;
-        if (length == capacity)
-        {
-            char *grown = (char *)realloc(text, capacity + capacity);
-            if (grown == 0)
-            {
+        if (length == capacity) {
+            char *grown = (char *)realloc(text, capacity * 2u);
+            if (grown == 0) {
                 free(text);
                 return 0;
             }
             text = grown;
-            capacity += capacity;
+            capacity *= 2u;
         }
     }
     *text_out = text;
@@ -35,17 +42,45 @@ static int SparkSplitReadAll(char **text_out, size_t *length_out)
     return 1;
 }
 
+static void spark_split_emit_record(
+    const SplitCtx *ctx,
+    const char *record_ptr,
+    uint32_t record_len)
+{
+    uint32_t count = 0u;
+    SparkStatus status;
+    if (ctx->encode != 0) {
+        SparkTokenizerEncoding encoding;
+        SparkTokenizerEncodingReset(&encoding);
+        encoding.token_capacity = ctx->capacity;
+        encoding.token_ids = ctx->ends;
+        status = SparkTokenizerEncodeUtf8(ctx->tokenizer, record_ptr, record_len, 0u, &encoding);
+        count = encoding.token_count;
+    } else {
+        status = SparkTokenizerSplitUtf8(
+            ctx->tokenizer, record_ptr, record_len, ctx->ends, ctx->capacity, &count);
+    }
+    if (status != SPARK_STATUS_OK) {
+        printf("error %" PRId32 "\n", (int32_t)status);
+        return;
+    }
+    for (uint32_t index = 0u; index < count; ++index) {
+        printf(index == 0u ? "%" PRIu32 : " %" PRIu32, ctx->ends[index]);
+    }
+    printf("\n");
+}
+
 int main(int argc, char **argv)
 {
     SparkTokenizer tokenizer;
     SparkTokenizerHuggingFaceJsonConfiguration configuration;
+    SplitCtx ctx;
     char *text = 0;
     size_t length = 0u;
     size_t record = 0u;
     uint32_t *ends;
-    int encode = argc == 3 && strcmp(argv[2], "--encode") == 0;
-    if (argc != 2 && !encode)
-    {
+    int32_t encode = (argc == 3 && strcmp(argv[2], "--encode") == 0) ? 1 : 0;
+    if (argc != 2 && encode == 0) {
         fprintf(stderr, "usage: %s TOKENIZER_JSON [--encode] < NUL-separated records\n", argv[0]);
         return 2;
     }
@@ -54,50 +89,28 @@ int main(int argc, char **argv)
     configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
     configuration.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
     configuration.tokenizer_json_path = argv[1];
-    if (SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) != SPARK_STATUS_OK || !SparkSplitReadAll(&text, &length))
-    {
+    if (SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) != SPARK_STATUS_OK ||
+        spark_split_read_all(&text, &length) == 0) {
         fprintf(stderr, "sparkpipe_split: cannot load %s or read input\n", argv[1]);
         return 1;
     }
     ends = (uint32_t *)malloc((length + 1u) * sizeof(uint32_t));
-    if (ends == 0 || length > UINT32_MAX)
-    {
+    if (ends == 0 || length > UINT32_MAX) {
+        free(ends);
+        free(text);
+        SparkTokenizerDestroy(&tokenizer);
         return 1;
     }
-    while (record < length)
-    {
+    ctx.tokenizer = &tokenizer;
+    ctx.ends = ends;
+    ctx.capacity = (uint32_t)length + 1u;
+    ctx.encode = encode;
+    while (record < length) {
         size_t stop = record;
-        uint32_t count = 0u;
-        SparkStatus status;
-        while (stop < length && text[stop] != '\0')
-        {
+        while (stop < length && text[stop] != '\0') {
             stop += 1u;
         }
-        if (encode)
-        {
-            SparkTokenizerEncoding encoding;
-            SparkTokenizerEncodingReset(&encoding);
-            encoding.token_capacity = (uint32_t)length + 1u;
-            encoding.token_ids = ends;
-            status = SparkTokenizerEncodeUtf8(&tokenizer, text + record, (uint32_t)(stop - record), 0u, &encoding);
-            count = encoding.token_count;
-        }
-        else
-        {
-            status = SparkTokenizerSplitUtf8(&tokenizer, text + record, (uint32_t)(stop - record), ends, (uint32_t)length + 1u, &count);
-        }
-        if (status != SPARK_STATUS_OK)
-        {
-            printf("error %d\n", (int)status);
-        }
-        else
-        {
-            for (uint32_t index = 0u; index < count; ++index)
-            {
-                printf(index == 0u ? "%u" : " %u", ends[index]);
-            }
-            printf("\n");
-        }
+        spark_split_emit_record(&ctx, text + record, (uint32_t)(stop - record));
         record = stop + 1u;
     }
     free(ends);
