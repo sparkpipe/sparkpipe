@@ -15,7 +15,7 @@
       "sequences": 64,
       "rows": 4096,
       "context_tokens": 1048576,
-      "kv_logical_pages": 1660224,
+      "kv_logical_pages": 1909248,
       "state_budget_bytes": 20401094656,
       "memory_max": "28G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
@@ -24,9 +24,9 @@
         "host": "127.0.0.1",
         "port": 7742,
         "target_model": "glm-5.3",
-        "depth": 5,
-        "wait_ms": 5,
-        "min_confidence": 0.15
+        "depth": 3,
+        "wait_ms": 8,
+        "min_confidence": 0.08
       },
       "draftd": {
         "unit": "sparkpipe-draftd-glm53",
@@ -62,7 +62,7 @@
       "sequences": 64,
       "rows": 4096,
       "context_tokens": 1048576,
-      "kv_logical_pages": 2822400,
+      "kv_logical_pages": 3245696,
       "state_budget_bytes": 36507222016,
       "memory_max": "28G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
@@ -71,9 +71,9 @@
         "host": "127.0.0.1",
         "port": 7792,
         "target_model": "glm-5.3-fp8",
-        "depth": 5,
-        "wait_ms": 5,
-        "min_confidence": 0.15
+        "depth": 3,
+        "wait_ms": 8,
+        "min_confidence": 0.08
       },
       "draftd": {
         "unit": "sparkpipe-draftd-glm53-fp8",
