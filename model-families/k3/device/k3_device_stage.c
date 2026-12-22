@@ -317,7 +317,7 @@ static SparkStatus K3DeviceRoutedMlp(K3DeviceContext *c)
 		v->latent_slice, c->t.rows, K3_HIDDEN, v->latent_slice));
 	status = K3DeviceNote(c, status);
 	if ( status == SPARK_STATUS_OK && v->tp_degree > 1u && c->status == SPARK_STATUS_OK )
-		K3DeviceNote(c, SparkDeviceStageGatherRows(st, c->queue, s->latent_local, s->latent_lanes, s->latent, c->t.rows, v->latent_slice));
+		status = K3DeviceNote(c, SparkDeviceStageGatherRows(st, c->queue, s->latent_local, s->latent_lanes, s->latent, c->t.rows, v->latent_slice));
 	if ( status == SPARK_STATUS_OK )
 	{
 		const SparkDeviceRoutedFfnShape ffn = { .experts = K3_EXPERTS, .top_k = K3_TOP_K, .intermediate = v->moe_rows,
@@ -332,8 +332,10 @@ static SparkStatus K3DeviceRoutedMlp(K3DeviceContext *c)
 	}
 	if ( status == SPARK_STATUS_OK && v->tp_degree > 1u )
 	{
-		if ( c->status == SPARK_STATUS_OK ) K3DeviceNote(c, SparkDeviceStageAllReduceWidth(st, c->queue, s->latent_out, c->t.rows, K3_ROUTED_EXPERT_HIDDEN));
-		status = K3DeviceNote(c, K3DeviceLatentUp(c));
+		if ( c->status == SPARK_STATUS_OK )
+			status = K3DeviceNote(c, SparkDeviceStageAllReduceWidth(st, c->queue, s->latent_out, c->t.rows, K3_ROUTED_EXPERT_HIDDEN));
+		if ( status == SPARK_STATUS_OK )
+			status = K3DeviceNote(c, K3DeviceLatentUp(c));
 	}
 	return status;
 }
