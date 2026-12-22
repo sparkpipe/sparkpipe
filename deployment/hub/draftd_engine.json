@@ -22,7 +22,7 @@
       "model": "k31dspark",
       "revision": "6a2ef20a05ef",
       "context_bytes": 12884901888,
-      "wait_ms": 18
+      "wait_ms": 9
     }
   },
   {
@@ -45,7 +45,7 @@
       "model": "qwen27bdspine",
       "revision": "ac90f1df842e",
       "context_bytes": 8589934592,
-      "wait_ms": 30
+      "wait_ms": 9
     }
   },
   {
@@ -89,7 +89,7 @@
     "model": "glm53dspark",
     "revision": "198b3ced9d2d",
     "context_bytes": 8589934592,
-    "wait_ms": 14
+    "wait_ms": 6
    }
   },
   {
@@ -112,7 +112,7 @@
       "model": "qwen38maxdspark",
       "revision": "faaee89a1b84",
       "context_bytes": 6442450944,
-      "wait_ms": 30
+      "wait_ms": 9
     }
   },
   {
@@ -134,7 +134,7 @@
     "model": "glm53flashdflash2",
     "revision": "6cc6c481eee9",
     "context_bytes": 8589934592,
-    "wait_ms": 14
+    "wait_ms": 6
    }
   },
   {
@@ -200,7 +200,7 @@
     "model": "glm53dspark",
     "revision": "198b3ced9d2d",
     "context_bytes": 8589934592,
-    "wait_ms": 14
+    "wait_ms": 6
    }
   },
   {
@@ -222,7 +222,7 @@
     "model": "glm53flashdflash2",
     "revision": "6cc6c481eee9",
     "context_bytes": 8589934592,
-    "wait_ms": 14
+    "wait_ms": 6
    }
   },
   {
@@ -245,7 +245,7 @@
       "model": "qwen27bdspine",
       "revision": "ac90f1df842e",
       "context_bytes": 8589934592,
-      "wait_ms": 18
+      "wait_ms": 9
     }
   }
  ]
