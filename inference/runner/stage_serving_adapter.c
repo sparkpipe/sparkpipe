@@ -39,7 +39,8 @@
 #define STAGE_SERVING_TAP_RECONNECT_MS 50
 #define STAGE_SERVING_TAP_RETRY_NS 5000000000ull
 #define STAGE_SERVING_TAP_SEND_TIMEOUT_MS 200
-#define STAGE_SERVING_TAP_SEND_BUFFER_BYTES (64 << 10)
+#define STAGE_SERVING_TAP_SEND_BUFFER_BYTES (64 << 20)
+#define STAGE_SERVING_TAP_ASYNC_THRESHOLD_BYTES (64u << 10)
 #define STAGE_SERVING_TAP_STREAM_ROWS 2048u
 #define STAGE_SERVING_VERIFY_BUCKETS 4u
 #define STAGE_SERVING_PROGRAM_ID 1u
@@ -396,7 +397,7 @@ static int StageServingTapWait(SparkStageServingState *s)
 static int StageServingTapFlush(SparkStageServingState *state)
 {
 	if ( state->tap_socket < 0 || state->tap_buffered == 0u ) { state->tap_buffered = 0u; return 0; }
-	if ( state->tap_thread_live == 0u || state->tap_buffered < STAGE_SERVING_TAP_SEND_BUFFER_BYTES )
+	if ( state->tap_thread_live == 0u || state->tap_buffered < STAGE_SERVING_TAP_ASYNC_THRESHOLD_BYTES )
 	{ const int rc = StageServingTapWait(state) != 0 ? -1 : StageServingTapSend(state->tap_socket, state->tap_buffer, state->tap_buffered); state->tap_buffered = 0u; return rc; }
 	pthread_mutex_lock(&state->tap_lock);
 	while ( state->tap_async_bytes != 0u ) pthread_cond_wait(&state->tap_cond, &state->tap_lock);
