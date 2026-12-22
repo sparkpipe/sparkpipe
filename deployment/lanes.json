@@ -230,8 +230,8 @@
       "taps": {
         "entries": "o19,o37,o66,o78,o90",
         "rank": 15,
-        "stream": "10.10.250.2:7701"
-      },
+        "stream": "10.10.250.2:7701",
+      "window": 128},
       "tokenizer_sha256": "58578ae8cb9f99f2b928afd7af00c6ac87d8262a01484fb7a51b7dc608742ad9",
       "text_prompt_prefix_token_ids": [],
       "draft_server": {
@@ -444,7 +444,7 @@
         "drafter": "dspark:/srv/workspace/sparkpipe/drafter-weights/deepseek-v4.1-flash-1214",
         "window": 4096,
         "context_bytes": 8589934592,
-        "restart": "no",
+        "restart": "unless-stopped",
         "log": "/srv/workspace/sparkpipe/logs/draftd-dsv41.log",
         "lifecycle": "model",
         "server": "engine",
@@ -769,8 +769,8 @@
       "taps": {
         "entries": "o2,o20,o38,o56,o74",
         "rank": 15,
-        "stream": "10.10.250.2:7771"
-      }
+        "stream": "10.10.250.2:7771",
+      "window": 128}
     },
     "a.x-k2": {
       "launcher": "stage_lane",
@@ -815,8 +815,8 @@
       "taps": {
         "entries": "o2,o30,o58",
         "rank": 15,
-        "stream": "10.10.250.2:7781"
-      }
+        "stream": "10.10.250.2:7781",
+      "window": 128}
     },
     "solar-open-2": {
       "launcher": "stage_lane",
