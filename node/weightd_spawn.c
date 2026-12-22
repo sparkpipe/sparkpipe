@@ -57,7 +57,9 @@ static int32_t SparkWeightdFindDigest(DIR *directory,const char *root,char diges
 	uint32_t found = 0u;
 	int32_t bytes,status;
 	errno = 0;
-	while ( (entry = readdir(directory)) != 0 ) {
+	for (;;) {
+		entry = readdir(directory);
+		if ( entry == 0 ) break;
 		bytes = (int32_t)strlen(entry->d_name);
 		if ( bytes <= 7 || strcmp(entry->d_name + bytes - 7,".sha256") != 0 ) continue;
 		if ( found != 0u ) return(-5);
