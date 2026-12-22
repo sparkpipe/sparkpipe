@@ -38,7 +38,8 @@ static inline SparkNumericalMetrics SparkNumericalMeasureF32(const float *actual
 static inline uint32_t SparkNumericalMetricsWithin(
     const SparkNumericalMetrics *metrics,double maximum_relative_l2,double minimum_cosine)
 {
-	if ( metrics == 0 || isfinite(maximum_relative_l2) == 0 || isfinite(minimum_cosine) == 0 || maximum_relative_l2 < 0.0 ||
+    if ( metrics == 0 || isfinite(maximum_relative_l2) == 0 || isfinite(minimum_cosine) == 0 ||
+        maximum_relative_l2 < 0.0 ||
     minimum_cosine < -1.0 || minimum_cosine > 1.0 )
 		return(0u);
 	return(isfinite(metrics->relative_l2) != 0 && isfinite(metrics->cosine) != 0 && isfinite(metrics->max_absolute) != 0 &&

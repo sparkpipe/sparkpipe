@@ -5,7 +5,8 @@
 #define SPARK_TP_CHAIN_MAX_GENERATION (UINT64_MAX >> 16u)
 
 static inline SparkStatus SparkTpChainOrdinal(
-    uint64_t chain_id,uint32_t lane_count,uint32_t credits_per_lane,uint32_t operation_capacity,uint32_t operation_index,uint64_t *ordinal)
+    uint64_t chain_id,uint32_t lane_count,uint32_t credits_per_lane,uint32_t operation_capacity,
+        uint32_t operation_index,uint64_t *ordinal)
 {
 	uint64_t epoch,generation,credits,lane;
 	if ( ordinal == 0 || chain_id == 0u || lane_count == 0u || credits_per_lane == 0u || operation_capacity == 0u )

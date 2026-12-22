@@ -161,7 +161,8 @@ static inline uint32_t SparkTpMeshScatterPairFirst(uint64_t n, uint32_t d,
     uint64_t hb) { return d >= 4u && (d & 1u) == 0u && SparkTpMeshScatterPipelined(n,d,hb) != 0u ? 1u : 0u; }
 static inline uint32_t SparkTpMeshGatherPairFirst(uint64_t n, uint32_t d, uint64_t sb,
     uint64_t hb) { return d >= 4u && (d & 1u) == 0u && n % d == 0u && (n / d) % 4u == 0u &&
-    SparkTpMeshDirectPipelined(n,d,SPARK_TP_MESH_OPERATION_ALL_GATHER,sb) != 0u && SparkTpMeshPipelineChunks(n / d,hb) >=
+    SparkTpMeshDirectPipelined(n,d,SPARK_TP_MESH_OPERATION_ALL_GATHER,sb) != 0u && SparkTpMeshPipelineChunks(n / d,
+        hb) >=
     3u ? 1u : 0u; }
 static inline uint32_t SparkTpMeshAllReducePairFirst(uint64_t n, uint32_t d, uint64_t sb,
     uint64_t hb) { return d != 0u && n % (4u * (uint64_t)d) == 0u && SparkTpMeshScatterPairFirst(n,d,hb) != 0u &&

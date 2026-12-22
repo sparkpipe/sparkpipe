@@ -41,7 +41,8 @@ typedef struct SparkWeightdLazyPackOptions {
 } SparkWeightdLazyPackOptions;
 
 SparkStatus SparkWeightdLazyPackCreate(
-    const char *socket,const SparkWeightdLazyAttachRequest *request,const SparkWeightdLazyPackOptions *options,SparkWeightdLazyPack **out);
+    const char *socket,const SparkWeightdLazyAttachRequest *request,const SparkWeightdLazyPackOptions *options,
+        SparkWeightdLazyPack **out);
 SparkStatus SparkWeightdLazyPackDestroy(SparkWeightdLazyPack *pack);
 SparkStatus SparkWeightdLazyPackUnmap(SparkWeightdLazyPack *pack);
 SparkStatus SparkWeightdLazyPackDetach(SparkWeightdLazyPack *pack,uint64_t timeout_nanoseconds);

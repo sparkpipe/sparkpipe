@@ -128,7 +128,8 @@ static inline SparkStatus SparkGlm5NextMtpPackPath(
 }
 
 static inline uint32_t SparkGlm5NextVerifyFrameClass(
-    uint32_t decode_single_greedy_shape,uint32_t sampled,uint32_t experts_warm,uint32_t graph_path_enabled,uint32_t graph_disabled,uint32_t b1_capture_failed,uint32_t verify_captured)
+    uint32_t decode_single_greedy_shape,uint32_t sampled,uint32_t experts_warm,uint32_t graph_path_enabled,
+        uint32_t graph_disabled,uint32_t b1_capture_failed,uint32_t verify_captured)
 {
 	if ( decode_single_greedy_shape == 0u )
 		return(SPARK_GLM5_NEXT_VERIFY_FRAME_PLAIN_SHAPE);
@@ -156,7 +157,8 @@ static inline uint32_t SparkGlm5NextVerifyRowsFit(
 		return(0u);
 	regime = SparkGlm5NextGraphRegime(position + 1u,split_threshold);
 	fit = 1u;
-	while ( fit < rows && position + fit < max_positions && SparkGlm5NextGraphRegime(position + fit + 1u,split_threshold) ==
+    while ( fit < rows && position + fit < max_positions && SparkGlm5NextGraphRegime(position + fit + 1u,
+        split_threshold) ==
     regime )
 		fit++;
 	return(fit);
@@ -173,7 +175,8 @@ static inline SparkStatus SparkGlm5NextVerifyRowsAgree(
 }
 
 static inline uint32_t SparkGlm5NextVerifyDepth(
-    uint32_t budget,uint32_t produced,uint32_t rows_max,uint32_t position,uint32_t split_threshold,uint32_t max_positions)
+    uint32_t budget,uint32_t produced,uint32_t rows_max,uint32_t position,uint32_t split_threshold,
+        uint32_t max_positions)
 {
 	uint32_t depth,fit;
 	if ( rows_max < SPARK_GLM5_NEXT_VERIFY_ROWS_MIN || produced >= budget || budget - produced < 2u )
@@ -186,7 +189,8 @@ static inline uint32_t SparkGlm5NextVerifyDepth(
 }
 
 static inline SparkStatus SparkGlm5NextVerifyWaveCheck(
-    uint32_t rows,uint32_t rows_max,uint32_t first_row,uint32_t active_sequences,uint32_t sampled,const uint32_t *resident_slots,const uint32_t *positions,uint32_t split_threshold,uint32_t max_positions)
+    uint32_t rows,uint32_t rows_max,uint32_t first_row,uint32_t active_sequences,uint32_t sampled,
+        const uint32_t *resident_slots,const uint32_t *positions,uint32_t split_threshold,uint32_t max_positions)
 {
 	if ( rows_max == 0u || sampled != 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);

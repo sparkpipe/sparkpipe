@@ -15,7 +15,8 @@ static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain 
 {
 	if ( d == 0 || inv == 0 || d->rotary_dimension < 2u || !isfinite(d->theta) || d->theta <= 1.0f ||
     !isfinite(d->yarn_factor) || d->yarn_factor <= 1.0f ||
-		!isfinite(d->original_positions) || d->original_positions <= 0.0f || !isfinite(d->beta_fast) || d->beta_fast <= 0.0f ||
+        !isfinite(d->original_positions) || d->original_positions <= 0.0f || !isfinite(d->beta_fast) || d->beta_fast <=
+            0.0f ||
     !isfinite(d->beta_slow) || d->beta_slow <= 0.0f ) return;
 	const float denom = 2.0f * logf(d->theta), rdim = (float)d->rotary_dimension;
 	const float lo = floorf(fmaxf(fminf(rdim * logf(d->original_positions / (d->beta_fast * 6.283185307179586f)) / denom,

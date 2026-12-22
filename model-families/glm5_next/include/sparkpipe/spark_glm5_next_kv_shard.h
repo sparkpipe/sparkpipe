@@ -104,7 +104,8 @@ SPARK_GLM5_NEXT_KV_SHARD_FN uint64_t SparkGlm5NextKvShardPartialStrideCapacity(u
 
 SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t SparkGlm5NextKvShardFits(uint32_t degree,uint32_t rows)
 {
-	if ( degree < 2u || degree > SPARK_KV_SHARD_MAX_DEGREE || rows == 0u || SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT % degree !=
+    if ( degree < 2u || degree > SPARK_KV_SHARD_MAX_DEGREE || rows == 0u ||
+        SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT % degree !=
     0u ||
 		SparkKvShardValid(SparkGlm5NextKvShardLatent(0u,degree),SPARK_GLM5_NEXT_MODEL_KV_PAGE_SLOTS) == 0u ||
 		SparkKvShardValid(SparkGlm5NextKvShardIndex(0u,degree),SPARK_GLM5_NEXT_MODEL_KV_PAGE_SLOTS) == 0u )
@@ -135,7 +136,8 @@ SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t SparkGlm5NextKvShardGatherCapacity(uint32_t
 }
 
 SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t SparkGlm5NextKvShardPlanRounds(
-    uint32_t rows,uint32_t degree,uint32_t capacity,uint64_t gather_keys,uint64_t slot_bytes,SparkGlm5NextKvShardRoundPlan *plan)
+    uint32_t rows,uint32_t degree,uint32_t capacity,uint64_t gather_keys,uint64_t slot_bytes,
+        SparkGlm5NextKvShardRoundPlan *plan)
 {
 	uint64_t query_elements,partial_elements,gather_elements;
 	if ( plan == 0 || rows == 0u || degree < 2u || SparkGlm5NextKvShardFits(degree,capacity) == 0u || rows > capacity )

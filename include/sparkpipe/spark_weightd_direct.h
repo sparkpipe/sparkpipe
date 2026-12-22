@@ -34,7 +34,8 @@ void SparkWeightdDirectDestroy(SparkWeightdDirect *direct);
 int32_t SparkWeightdDirectOpen(const char *path,uint32_t *is_direct);
 int32_t SparkWeightdDirectReopen(int32_t fd,uint32_t *is_direct);
 SparkStatus SparkWeightdDirectStream(
-    SparkWeightdDirect *direct,int32_t fd,uint32_t is_direct,const SparkWeightdDirectSpan *spans,uint32_t span_count,SparkWeightdDirectSink sink,void *context,SparkWeightdDirectStats *stats);
+    SparkWeightdDirect *direct,int32_t fd,uint32_t is_direct,const SparkWeightdDirectSpan *spans,uint32_t span_count,
+        SparkWeightdDirectSink sink,void *context,SparkWeightdDirectStats *stats);
 
 #ifdef __cplusplus
 }

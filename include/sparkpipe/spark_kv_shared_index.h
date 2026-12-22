@@ -63,7 +63,8 @@ static inline uint64_t SparkKvSharedIndexBytes(uint32_t slot_count)
 }
 
 static inline SparkStatus SparkKvSharedIndexFormat(
-    void *memory,uint64_t bytes,uint32_t slot_count,uint64_t page_bytes,const uint8_t layout_sha256[SPARK_KV_SHARED_INDEX_LAYOUT_BYTES])
+    void *memory,uint64_t bytes,uint32_t slot_count,uint64_t page_bytes,
+        const uint8_t layout_sha256[SPARK_KV_SHARED_INDEX_LAYOUT_BYTES])
 {
 	SparkKvSharedIndexHeader *header = (SparkKvSharedIndexHeader *)memory;
 	SparkKvSharedIndexSlot *slots;
@@ -89,7 +90,8 @@ static inline SparkStatus SparkKvSharedIndexFormat(
 }
 
 static inline SparkStatus SparkKvSharedIndexAttach(
-    SparkKvSharedIndex *index,void *memory,uint64_t bytes,uint32_t holder,uint64_t page_bytes,const uint8_t layout_sha256[SPARK_KV_SHARED_INDEX_LAYOUT_BYTES])
+    SparkKvSharedIndex *index,void *memory,uint64_t bytes,uint32_t holder,uint64_t page_bytes,
+        const uint8_t layout_sha256[SPARK_KV_SHARED_INDEX_LAYOUT_BYTES])
 {
 	SparkKvSharedIndexHeader *header = (SparkKvSharedIndexHeader *)memory;
 	if ( index == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -100,7 +102,8 @@ static inline SparkStatus SparkKvSharedIndexAttach(
     header->slot_count == 0u ||
 		bytes < SparkKvSharedIndexBytes(header->slot_count) )
 		return(SPARK_STATUS_SCHEMA_ERROR);
-	if ( header->page_bytes != page_bytes || memcmp(header->layout_sha256,layout_sha256,SPARK_KV_SHARED_INDEX_LAYOUT_BYTES) !=
+    if ( header->page_bytes != page_bytes || memcmp(header->layout_sha256,layout_sha256,
+        SPARK_KV_SHARED_INDEX_LAYOUT_BYTES) !=
     0 )
 		return(SPARK_STATUS_VALIDATION_FAILED);
 	index->header = header;

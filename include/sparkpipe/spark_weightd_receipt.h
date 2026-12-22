@@ -46,15 +46,18 @@ int32_t SparkWeightdPackStatSame(const struct stat *before,const struct stat *af
 
 SparkStatus SparkWeightdPackDigestRead(const char *pack_path,char hex[65]);
 SparkStatus SparkWeightdReceiptLocate(
-    const char *pack_path,const struct stat *pack,char primary[SPARK_WEIGHTD_RECEIPT_PATH_BYTES],char fallback[SPARK_WEIGHTD_RECEIPT_PATH_BYTES]);
+    const char *pack_path,const struct stat *pack,char primary[SPARK_WEIGHTD_RECEIPT_PATH_BYTES],
+        char fallback[SPARK_WEIGHTD_RECEIPT_PATH_BYTES]);
 SparkStatus SparkWeightdReceiptLoad(const char *receipt_path,SparkWeightdReceipt *out);
 SparkStatus SparkWeightdReceiptCheck(
     const char *pack_path,int32_t fd,const char *sha256_hex,const char *ck128_hex,const char **reason);
 SparkStatus SparkWeightdReceiptRecord(
-    const char *pack_path,int32_t fd,const struct stat *verified,const char *sha256_hex,const char *ck128_hex,const char *role);
+    const char *pack_path,int32_t fd,const struct stat *verified,const char *sha256_hex,const char *ck128_hex,
+        const char *role);
 
 SparkStatus SparkWeightdPackStream(
-    const char *pack_path,int32_t fd,uint64_t bytes,SparkWeightdStreamSink sink,void *context,SparkWeightdStreamStats *stats);
+    const char *pack_path,int32_t fd,uint64_t bytes,SparkWeightdStreamSink sink,void *context,
+        SparkWeightdStreamStats *stats);
 
 #ifdef __cplusplus
 }

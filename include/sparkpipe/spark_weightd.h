@@ -1,40 +1,29 @@
 #pragma once
-
 #include <signal.h>
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
 #include "sparkpipe/spark_status.h"
 #include "sparkpipe/spark_weightd_lease.h"
-
 #ifdef __cplusplus
 extern "C" {
 #endif
-
 #define SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS UINT64_C(10000000000)
-
 #define SPARK_WEIGHTD_IPC_ABI_VERSION 17u
 #define SPARK_WEIGHTD_IPC_MAGIC UINT32_C(0x57444953)
-
 #define SPARK_WEIGHTD_ID_BYTES 64u
 #define SPARK_WEIGHTD_REVISION_BYTES 128u
 #define SPARK_WEIGHTD_SHA256_HEX_BYTES 65u
 #define SPARK_WEIGHTD_PATH_BYTES 1024u
 #define SPARK_WEIGHTD_SOCKET_PATH_BYTES 108u
-
 #define SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX 8192u
-
 #define SPARK_WEIGHTD_ARENA_COUNT_MAX 16u
 #define SPARK_WEIGHTD_MANIFEST_DAEMON_BYTES_MAX (512ull * 1024ull * 1024ull)
 #define SPARK_WEIGHTD_CONNECTION_COUNT_MAX 128u
 #define SPARK_WEIGHTD_ATTACHES_PER_CONNECTION_MAX 8u
-
 #define SPARK_WEIGHTD_DEVICE_BYTES_MAX_DEFAULT (110ull * 1024ull * 1024ull * 1024ull)
-
 #define SPARK_WEIGHTD_SERVER_POLL_TIMEOUT_MS 20u
-
 #define SPARK_WEIGHTD_IPC_KIND_HELLO 1u
 #define SPARK_WEIGHTD_IPC_KIND_HELLO_ACK 2u
 #define SPARK_WEIGHTD_IPC_KIND_ATTACH 3u
@@ -97,7 +86,6 @@ extern "C" {
 #define SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP_RESULT 60u
 #define SPARK_WEIGHTD_IPC_KIND_HOLD 61u
 #define SPARK_WEIGHTD_IPC_KIND_HOLD_RESULT 62u
-
 #include "sparkpipe/spark_weightd_mesh_lanes.h"
 #define SPARK_WEIGHTD_MESH_STATUS_LANES 16u
 #define SPARK_WEIGHTD_MESH_HOST_PAGE_BYTES (64u * 1024u)
@@ -109,7 +97,6 @@ extern "C" {
     (SPARK_WEIGHTD_MESH_SLOT_ROWS * SPARK_WEIGHTD_MESH_ROW_BYTES_MAX + SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES)
 #define SPARK_WEIGHTD_MESH_RANKS_PER_BAND 16u
 #define SPARK_WEIGHTD_MESH_RANKS SPARK_WEIGHTD_MESH_RANKS_PER_BAND
-
 static inline uint32_t SparkWeightdMeshSecondRailPeers(uint32_t local_rank, uint32_t rank_mask)
 {
     uint32_t peers = 0u, rank;
@@ -118,7 +105,6 @@ static inline uint32_t SparkWeightdMeshSecondRailPeers(uint32_t local_rank, uint
             peers |= 1u << (rank < local_rank ? rank : rank - 1u);
     return peers;
 }
-
 static inline uint32_t SparkWeightdMeshSchedulePeer(uint32_t local_rank, uint32_t degree, uint32_t step)
 {
     if (local_rank >= degree || degree < 2u || step == 0u || step >= degree) return local_rank;
@@ -171,7 +157,6 @@ static inline uint32_t SparkWeightdMeshSchedulePeer(uint32_t local_rank, uint32_
     (SPARK_WEIGHTD_MESH_WAIT_OFFSET + \
      ((uint64_t)(band) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + (rank)) * \
         SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES)
-
 typedef struct SparkWeightdMeshWaitRequest {
     uint64_t request_id;
     uint64_t kind;
@@ -187,7 +172,6 @@ typedef struct SparkWeightdMeshWaitRequest {
     uint64_t capabilities;
     uint64_t reserved[4];
 } SparkWeightdMeshWaitRequest;
-
 #define SPARK_WEIGHTD_MESH_CAPABILITY_SLICE_ROUTES 1u
 #define SPARK_WEIGHTD_MESH_CAPABILITY_PEER_ROUTES 2u
 #define SPARK_WEIGHTD_MESH_CAPABILITY_HALF_SLOTS 4u
@@ -228,7 +212,6 @@ typedef struct SparkWeightdMeshWaitRequest {
     ((SPARK_WEIGHTD_MESH_DOORBELL_ALT_OFFSET - SPARK_WEIGHTD_MESH_DOORBELL_OFFSET) / 8u)
 #define SPARK_WEIGHTD_MESH_DOORBELL_CELL_WORDS(sequence) \
     (((sequence) & 1u) != 0u ? SPARK_WEIGHTD_MESH_DOORBELL_ALT_WORDS : UINT64_C(0))
-
 #define SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES \
     ((uint64_t)SPARK_WEIGHTD_MESH_SLOT_ROWS * SPARK_WEIGHTD_MESH_ROW_BYTES_MAX)
 #define SPARK_WEIGHTD_MESH_STAGING_BAND_BYTES \
@@ -240,7 +223,6 @@ typedef struct SparkWeightdMeshWaitRequest {
      (uint64_t)(peer) * SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES)
 #define SPARK_WEIGHTD_MESH_STAGING_HALF_OFFSET(slot) \
     (((uint64_t)(slot) & 1u) * SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES)
-
 typedef struct SparkWeightdMeshRouteFields {
     uint64_t peer_mask:32;
     uint64_t slice_bytes:24;
@@ -251,30 +233,25 @@ typedef struct SparkWeightdMeshRouteFields {
     uint64_t compact_tail:1;
     uint64_t reserved:1;
 } SparkWeightdMeshRouteFields;
-
 typedef union SparkWeightdMeshRoute {
     uint64_t word;
     SparkWeightdMeshRouteFields fields;
 } SparkWeightdMeshRoute;
-
 #define SPARK_WEIGHTD_MESH_PAIR_FIRST_BYTES(group,pair) (((uint64_t)(pair) << 32u) | (uint64_t)(group))
-
 static inline uint64_t SparkWeightdMeshPairFirstGroupBytes(uint64_t bytes)
 {
     return(bytes & 0xffffffffu);
 }
-
 static inline uint64_t SparkWeightdMeshPairFirstPairBytes(uint64_t bytes)
 {
     return(bytes >> 32u);
 }
-
 static inline uint64_t SparkWeightdMeshPairFirstArea(uint32_t band,uint32_t sender,uint64_t slot,uint32_t half)
 {
     return(((uint64_t)band * SPARK_WEIGHTD_MESH_SLOTS_PER_BAND + (uint64_t)sender * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK +
-        (slot & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u))) * SPARK_WEIGHTD_MESH_SLOT_BYTES + SPARK_WEIGHTD_MESH_HALF_OFFSET(half));
+        (slot & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u))) * SPARK_WEIGHTD_MESH_SLOT_BYTES +
+            SPARK_WEIGHTD_MESH_HALF_OFFSET(half));
 }
-
 static inline uint32_t SparkWeightdMeshRouteValid(SparkWeightdMeshRoute route)
 {
     if ( route.fields.compact_tail != 0u )
@@ -282,21 +259,27 @@ static inline uint32_t SparkWeightdMeshRouteValid(SparkWeightdMeshRoute route)
             route.fields.half == SPARK_WEIGHTD_MESH_ROUTE_HALF_WHOLE &&
             (route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL ? route.fields.slice_bytes == 0u :
              route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER && route.fields.slice_bytes != 0u &&
-                (route.fields.slice_bytes & 7u) == 0u && route.fields.slice_bytes + 8u <= SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
+                (route.fields.slice_bytes & 7u) == 0u && route.fields.slice_bytes + 8u <=
+                    SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
     if ( route.fields.pair_first != 0u )
-        return route.fields.reserved == 0u && route.fields.pair == 0u && route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER &&
+        return route.fields.reserved == 0u && route.fields.pair == 0u && route.fields.mode ==
+            SPARK_WEIGHTD_MESH_ROUTE_PEER &&
             route.fields.slice_bytes == 0u && route.fields.half != SPARK_WEIGHTD_MESH_ROUTE_HALF_WHOLE &&
             route.fields.half <= SPARK_WEIGHTD_MESH_ROUTE_HALF_UPPER;
-    if ( route.fields.pair != 0u && (route.fields.mode != SPARK_WEIGHTD_MESH_ROUTE_FULL || route.fields.half != SPARK_WEIGHTD_MESH_ROUTE_HALF_WHOLE) )
+    if ( route.fields.pair != 0u && (route.fields.mode != SPARK_WEIGHTD_MESH_ROUTE_FULL || route.fields.half !=
+        SPARK_WEIGHTD_MESH_ROUTE_HALF_WHOLE) )
         return 0u;
     if ( route.fields.half != SPARK_WEIGHTD_MESH_ROUTE_HALF_WHOLE )
         return route.fields.reserved == 0u && route.fields.half <= SPARK_WEIGHTD_MESH_ROUTE_HALF_UPPER &&
             (route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL ? route.fields.slice_bytes == 0u :
-             route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER && route.fields.slice_bytes != 0u && (route.fields.slice_bytes & 7u) == 0u &&
+             route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER && route.fields.slice_bytes != 0u &&
+                 (route.fields.slice_bytes & 7u) == 0u &&
                 route.fields.slice_bytes <= SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES);
-    return route.fields.reserved == 0u && (route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL ? route.fields.slice_bytes == 0u : route.fields.slice_bytes != 0u && (route.fields.slice_bytes & 7u) == 0u && (route.fields.mode != SPARK_WEIGHTD_MESH_ROUTE_PEER || route.fields.slice_bytes <= SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES));
+    return route.fields.reserved == 0u && (route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL ?
+        route.fields.slice_bytes == 0u : route.fields.slice_bytes != 0u && (route.fields.slice_bytes & 7u) == 0u &&
+        (route.fields.mode != SPARK_WEIGHTD_MESH_ROUTE_PEER || route.fields.slice_bytes <=
+        SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES));
 }
-
 static inline uint32_t SparkWeightdMeshRouteFits(SparkWeightdMeshRoute route,uint64_t bytes)
 {
     if ( SparkWeightdMeshRouteValid(route) == 0u || bytes == 0u ) return 0u;
@@ -308,11 +291,13 @@ static inline uint32_t SparkWeightdMeshRouteFits(SparkWeightdMeshRoute route,uin
             SparkWeightdMeshPairFirstPairBytes(bytes) <= SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES &&
             (bytes & UINT64_C(0x0000000700000007)) == 0u ? 1u : 0u;
     if ( route.fields.half != SPARK_WEIGHTD_MESH_ROUTE_HALF_WHOLE )
-        return route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER ? bytes == route.fields.slice_bytes : bytes <= SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES ? 1u : 0u;
-    return route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER ? bytes == route.fields.slice_bytes : bytes <= SPARK_WEIGHTD_MESH_SLOT_BYTES - 16u;
+        return route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER ? bytes == route.fields.slice_bytes : bytes <=
+            SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES ? 1u : 0u;
+    return route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER ? bytes == route.fields.slice_bytes : bytes <=
+        SPARK_WEIGHTD_MESH_SLOT_BYTES - 16u;
 }
-
-static inline uint64_t SparkWeightdMeshRouteSpan(SparkWeightdMeshRoute route,uint32_t peer,uint32_t local,uint64_t bytes,uint64_t *length)
+static inline uint64_t SparkWeightdMeshRouteSpan(SparkWeightdMeshRoute route,uint32_t peer,uint32_t local,
+    uint64_t bytes,uint64_t *length)
 {
     uint64_t begin;
     if ( route.fields.pair != 0u && peer != (local ^ 1u) ) {
@@ -331,17 +316,21 @@ static inline uint64_t SparkWeightdMeshRouteSpan(SparkWeightdMeshRoute route,uin
         *length = bytes < route.fields.slice_bytes ? bytes : route.fields.slice_bytes;
         return(0u);
     }
-    begin = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL ? 0u : (uint64_t)(route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_SCATTER ? peer : local) * route.fields.slice_bytes;
+    begin = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL ? 0u : (uint64_t)(route.fields.mode ==
+        SPARK_WEIGHTD_MESH_ROUTE_SCATTER ? peer : local) * route.fields.slice_bytes;
     begin = begin < bytes ? begin : bytes;
-    *length = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL || bytes - begin < route.fields.slice_bytes ? bytes - begin : route.fields.slice_bytes;
+    *length = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL || bytes - begin < route.fields.slice_bytes ? bytes -
+        begin : route.fields.slice_bytes;
     return(begin);
 }
 static_assert(sizeof(SparkWeightdMeshWaitRequest) == SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES &&
     offsetof(SparkWeightdMeshWaitRequest,ready) == 64u, "mesh wait request and ready occupy distinct cache lines");
 static_assert(sizeof(SparkWeightdMeshRoute) == sizeof(uint64_t),"mesh route is one doorbell word");
-static_assert(SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES <= SPARK_WEIGHTD_MESH_SLOT_BYTES - SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES &&
+static_assert(SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES <= SPARK_WEIGHTD_MESH_SLOT_BYTES -
+    SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES &&
     SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES < (UINT64_C(1) << 24u),"a peer route fills at most one receive slot payload");
-static_assert(SPARK_WEIGHTD_MESH_STAGING_BYTES <= UINT64_C(512) * 1024u * 1024u,"per-peer staging stays inside its node memory budget");
+static_assert(SPARK_WEIGHTD_MESH_STAGING_BYTES <= UINT64_C(512) * 1024u * 1024u,
+    "per-peer staging stays inside its node memory budget");
 static_assert(SPARK_WEIGHTD_MESH_WAIT_OFFSET % SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES == 0u &&
     SPARK_WEIGHTD_MESH_WAIT_OFFSET - SPARK_WEIGHTD_MESH_DOORBELL_OFFSET +
     (uint64_t)SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS * SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES <=
@@ -362,11 +351,11 @@ static_assert(SPARK_WEIGHTD_MESH_DOORBELL_ALT_OFFSET - SPARK_WEIGHTD_MESH_DOORBE
     SPARK_WEIGHTD_MESH_DOORBELL_BYTES && SPARK_WEIGHTD_MESH_DOORBELL_ALT_OFFSET % 8u == 0u,
     "alternate doorbell cells fit the doorbell page");
 static_assert((SPARK_WEIGHTD_MESH_SLOTS_PER_RANK & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u)) == 0u &&
-    SPARK_WEIGHTD_MESH_SLOTS_PER_RANK >= 4u,"a rank's slot ring is a power of two deep enough for three pipelined pieces in flight");
+    SPARK_WEIGHTD_MESH_SLOTS_PER_RANK >= 4u,
+        "a rank's slot ring is a power of two deep enough for three pipelined pieces in flight");
 static_assert(SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES % 16u == 0u &&
     2u * SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES <= SPARK_WEIGHTD_MESH_SLOT_BYTES - 16u,
     "half-slot payloads end below both half tails");
-
 static inline uint32_t SparkWeightdMeshRewireNeeded(uint64_t record_boot_ns,
     uint64_t wired_boot_ns,uint32_t send_qp_in_rts,uint32_t recv_qp_in_rts)
 {
@@ -374,9 +363,7 @@ static inline uint32_t SparkWeightdMeshRewireNeeded(uint64_t record_boot_ns,
 	if ( send_qp_in_rts == 0u || recv_qp_in_rts == 0u ) return(1u);
 	return(0u);
 }
-
 #define SPARK_WEIGHTD_EXPERT_COUNT_MAX 40960u
-
 #define SPARK_WEIGHTD_EXPERT_BYTES_MAX (64ull * 1024ull * 1024ull)
 #define SPARK_WEIGHTD_EXPERT_MANIFEST_MAGIC UINT32_C(0x58504557)
 #define SPARK_WEIGHTD_EXPERT_MANIFEST_VERSION 1u
@@ -586,7 +573,8 @@ typedef struct SparkWeightdIpcLeaseSlotsResult {
     uint32_t slot_indices[SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX];
 } SparkWeightdIpcLeaseSlotsResult;
 
-static_assert(sizeof(SparkWeightdIpcLeaseSlotsResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"lease slot batch exceeds IPC frame");
+static_assert(sizeof(SparkWeightdIpcLeaseSlotsResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,
+    "lease slot batch exceeds IPC frame");
 
 typedef struct SparkWeightdIpcEpochExport {
     SparkWeightdIpcHeader header;
@@ -807,15 +795,18 @@ typedef struct SparkWeightdIpcMeshStatusResult {
 static_assert(sizeof(SparkWeightdIpcMeshStatus) == 32u && sizeof(SparkWeightdMeshPeerStatus) == 64u &&
     sizeof(SparkWeightdMeshLaneStatus) == 48u && sizeof(SparkWeightdIpcMeshStatusResult) == 4096u &&
     SPARK_WEIGHTD_MESH_MAX_LANES <= SPARK_WEIGHTD_MESH_STATUS_LANES &&
-    sizeof(SparkWeightdIpcMeshStatusResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"mesh status frame sizes are fixed for layout 1");
+    sizeof(SparkWeightdIpcMeshStatusResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,
+        "mesh status frame sizes are fixed for layout 1");
 static_assert(offsetof(SparkWeightdIpcMeshStatusResult,status) == 24u &&
     offsetof(SparkWeightdIpcMeshStatusResult,layout) == 28u &&
     offsetof(SparkWeightdIpcMeshStatusResult,layout_compat) == 32u &&
-    offsetof(SparkWeightdIpcMeshStatusResult,mesh_state) == 36u && offsetof(SparkWeightdIpcMeshStatusResult,pid) == 40u &&
+    offsetof(SparkWeightdIpcMeshStatusResult,mesh_state) == 36u && offsetof(SparkWeightdIpcMeshStatusResult,
+        pid) == 40u &&
     offsetof(SparkWeightdIpcMeshStatusResult,daemon_generation) == 64u &&
     offsetof(SparkWeightdIpcMeshStatusResult,boot_ns) == 72u &&
     offsetof(SparkWeightdIpcMeshStatusResult,mesh_generation) == 80u &&
-    offsetof(SparkWeightdIpcMeshStatusResult,counters) == 104u && offsetof(SparkWeightdIpcMeshStatusResult,peers) == 200u &&
+    offsetof(SparkWeightdIpcMeshStatusResult,counters) == 104u && offsetof(SparkWeightdIpcMeshStatusResult,
+        peers) == 200u &&
     offsetof(SparkWeightdIpcMeshStatusResult,lanes) == 1224u &&
     offsetof(SparkWeightdIpcMeshStatusResult,reserved_tail) == 1992u,"mesh status layout 1 offsets are fixed");
 
@@ -878,7 +869,8 @@ typedef struct SparkWeightdIpcExportLeaseResult {
 	uint32_t chunk_indices[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
 } SparkWeightdIpcExportLeaseResult;
 
-static_assert(sizeof(SparkWeightdIpcAcquire) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"working set request exceeds IPC frame");
+static_assert(sizeof(SparkWeightdIpcAcquire) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,
+    "working set request exceeds IPC frame");
 
 typedef struct SparkWeightdIpcKvPoolAttach {
     SparkWeightdIpcHeader header;
@@ -981,7 +973,8 @@ typedef struct SparkWeightdIpcKvSharedAttachResult {
 static_assert(sizeof(SparkWeightdIpcKvPoolAttach) == 152u && sizeof(SparkWeightdIpcKvPoolAttachResult) == 96u &&
     sizeof(SparkWeightdIpcKvPoolResize) == 40u && sizeof(SparkWeightdIpcKvPoolResizeResult) == 48u &&
     sizeof(SparkWeightdIpcKvPoolExport) == 40u && sizeof(SparkWeightdIpcKvPoolExportResult) == 40u &&
-    sizeof(SparkWeightdIpcKvPoolStatus) == 32u && sizeof(SparkWeightdIpcKvPoolStatusResult) == 64u,"kv pool frames are fixed for ABI 14");
+    sizeof(SparkWeightdIpcKvPoolStatus) == 32u && sizeof(SparkWeightdIpcKvPoolStatusResult) == 64u,
+        "kv pool frames are fixed for ABI 14");
 
 #define SPARK_WEIGHTD_HELD_PACK_COUNT_MAX 8u
 
@@ -1003,7 +996,8 @@ typedef struct SparkWeightdIpcHoldResult {
     uint32_t fd_staged;
 } SparkWeightdIpcHoldResult;
 
-static_assert(sizeof(SparkWeightdIpcHold) == 1344u && sizeof(SparkWeightdIpcHoldResult) == 72u,"hold frames are fixed for ABI 17");
+static_assert(sizeof(SparkWeightdIpcHold) == 1344u && sizeof(SparkWeightdIpcHoldResult) == 72u,
+    "hold frames are fixed for ABI 17");
 
 #define SPARK_WEIGHTD_IPC_HEADER_BYTES ((uint32_t)sizeof(SparkWeightdIpcHeader))
 #define SPARK_WEIGHTD_IPC_HELLO_BYTES ((uint32_t)sizeof(SparkWeightdIpcHello))
@@ -1172,7 +1166,8 @@ SparkStatus SparkWeightdClientAttach(SparkWeightdClient *client, const SparkWeig
 SparkStatus SparkWeightdClientAttachLazy(SparkWeightdClient *client, const SparkWeightdLazyAttachRequest *request,
     SparkWeightdLazyAttachResult *result, uint64_t timeout_nanoseconds);
 
-SparkStatus SparkWeightdClientEnsure(SparkWeightdClient *client, uint64_t arena_generation, uint32_t layer, uint32_t expert,
+SparkStatus SparkWeightdClientEnsure(SparkWeightdClient *client, uint64_t arena_generation, uint32_t layer,
+    uint32_t expert,
     SparkWeightdEnsureResult *result, uint64_t timeout_nanoseconds);
 
 typedef struct SparkWeightdResidency {
@@ -1202,8 +1197,10 @@ typedef struct SparkWeightdWorkingSetResult {
 	uint64_t resident_bytes;
 } SparkWeightdWorkingSetResult;
 
-SparkStatus SparkWeightdClientAcquire(SparkWeightdClient *client,uint64_t arena_generation,const SparkWeightdExpertKey *keys,uint32_t count,SparkWeightdWorkingSetResult *result,uint64_t timeout_nanoseconds);
-SparkStatus SparkWeightdClientRelease(SparkWeightdClient *client,uint64_t arena_generation,uint64_t lease_identifier,SparkWeightdWorkingSetResult *result,uint64_t timeout_nanoseconds);
+SparkStatus SparkWeightdClientAcquire(SparkWeightdClient *client,uint64_t arena_generation,
+    const SparkWeightdExpertKey *keys,uint32_t count,SparkWeightdWorkingSetResult *result,uint64_t timeout_nanoseconds);
+SparkStatus SparkWeightdClientRelease(SparkWeightdClient *client,uint64_t arena_generation,uint64_t lease_identifier,
+    SparkWeightdWorkingSetResult *result,uint64_t timeout_nanoseconds);
 
 typedef struct SparkWeightdExportBatch {
     SparkStatus status;
@@ -1219,7 +1216,8 @@ typedef struct SparkWeightdExportBatch {
     uint32_t chunk_indices[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
 } SparkWeightdExportBatch;
 
-SparkStatus SparkWeightdClientExportLeaseBatch(SparkWeightdClient *client,uint64_t arena_generation,uint64_t lease_identifier,uint32_t batch_offset,SparkWeightdExportBatch *batch,uint64_t timeout_nanoseconds);
+SparkStatus SparkWeightdClientExportLeaseBatch(SparkWeightdClient *client,uint64_t arena_generation,
+    uint64_t lease_identifier,uint32_t batch_offset,SparkWeightdExportBatch *batch,uint64_t timeout_nanoseconds);
 
 SparkStatus SparkWeightdClientExportBatch(SparkWeightdClient *client, uint64_t arena_generation,
     uint32_t batch_offset, SparkWeightdExportBatch *batch, uint64_t timeout_nanoseconds);
@@ -1233,7 +1231,8 @@ typedef struct SparkWeightdSlotBatch {
     int32_t fds[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
 } SparkWeightdSlotBatch;
 
-SparkStatus SparkWeightdClientSlotExportBatch(SparkWeightdClient *client,uint64_t arena_generation,uint32_t slot_offset,SparkWeightdSlotBatch *batch,uint64_t timeout_nanoseconds);
+SparkStatus SparkWeightdClientSlotExportBatch(SparkWeightdClient *client,uint64_t arena_generation,uint32_t slot_offset,
+    SparkWeightdSlotBatch *batch,uint64_t timeout_nanoseconds);
 
 typedef struct SparkWeightdLeaseSlotBatch {
     SparkStatus status;
@@ -1244,7 +1243,8 @@ typedef struct SparkWeightdLeaseSlotBatch {
     uint32_t slot_indices[SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX];
 } SparkWeightdLeaseSlotBatch;
 
-SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_t arena_generation,uint64_t lease_identifier,uint32_t batch_offset,SparkWeightdLeaseSlotBatch *batch,uint64_t timeout_nanoseconds);
+SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_t arena_generation,
+    uint64_t lease_identifier,uint32_t batch_offset,SparkWeightdLeaseSlotBatch *batch,uint64_t timeout_nanoseconds);
 
 SparkStatus SparkWeightdClientDetach(SparkWeightdClient *client, uint64_t arena_generation,
     SparkWeightdDetachResult *result, uint64_t timeout_nanoseconds);
