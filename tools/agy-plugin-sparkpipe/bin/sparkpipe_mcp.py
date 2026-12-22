@@ -1142,7 +1142,7 @@ def run_selftest() -> int:
             self.wfile.flush()
 
     class ThreadedServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
-        daemon_threads = True
+        request_queue_size = 512; daemon_threads = True
 
     with tempfile.TemporaryDirectory() as tmpd:
         global STATE_DIR, CONFIG_PATH, KEYS_DIR, SESSIONS_DIR
