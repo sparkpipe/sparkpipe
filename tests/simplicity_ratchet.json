@@ -686,7 +686,7 @@
     },
     "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
       "max_nesting": 2,
-      "max_cognitive": 30,
+      "max_cognitive": 11,
       "max_params": 15,
       "max_bool_ops": 13,
       "max_ternary_depth": 1,
@@ -866,9 +866,9 @@
     },
     "model-families/glm52/include/sparkpipe/spark_glm52_stagepack.h": {
       "max_nesting": 2,
-      "max_cognitive": 45,
+      "max_cognitive": 17,
       "max_params": 7,
-      "max_bool_ops": 4,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1910,7 +1910,7 @@
     },
     "runtime/model_serving_adapter.c": {
       "max_nesting": 3,
-      "max_cognitive": 56,
+      "max_cognitive": 32,
       "max_params": 7,
       "max_bool_ops": 15,
       "max_ternary_depth": 1,
@@ -2684,7 +2684,7 @@
     },
     "tools/sparkpipe_cli.c": {
       "max_nesting": 6,
-      "max_cognitive": 63,
+      "max_cognitive": 60,
       "max_params": 9,
       "max_bool_ops": 5,
       "max_ternary_depth": 1,

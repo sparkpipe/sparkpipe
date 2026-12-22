@@ -642,7 +642,7 @@
     },
     "tools/sparkpipe_cli.c": {
       "bare_int_types": 55,
-      "hot_heap_allocs": 33
+      "hot_heap_allocs": 24
     },
     "tools/sparkpipe_driver_inspect.c": {
       "bare_int_types": 5,

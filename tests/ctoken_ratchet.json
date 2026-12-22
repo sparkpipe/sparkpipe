@@ -90,256 +90,13 @@
       "max_line_chars": 193,
       "packed_lines": 0
     },
-    "include/sparkpipe/spark_expert_planes.h": {
-      "tokens": 829,
-      "lines": 115,
-      "max_func_tokens": 261,
-      "max_func_lines": 29,
-      "long_lines": 1,
-      "max_line_chars": 124,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_expert_working_set.h": {
-      "tokens": 232,
-      "lines": 46,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 163,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_gpu.h": {
-      "tokens": 926,
-      "lines": 40,
-      "max_func_tokens": 48,
-      "max_func_lines": 1,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kda_reference.h": {
-      "tokens": 235,
-      "lines": 24,
-      "max_func_tokens": 185,
-      "max_func_lines": 20,
-      "long_lines": 1,
-      "max_line_chars": 160,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kv_ledger.h": {
-      "tokens": 465,
-      "lines": 91,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 140,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kv_page_cache.h": {
-      "tokens": 1861,
-      "lines": 397,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 5,
-      "max_line_chars": 155,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kv_page_store.h": {
-      "tokens": 828,
-      "lines": 142,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kv_shard.h": {
-      "tokens": 1440,
-      "lines": 188,
-      "max_func_tokens": 202,
-      "max_func_lines": 19,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kv_shared_index.h": {
-      "tokens": 2255,
-      "lines": 280,
-      "max_func_tokens": 195,
-      "max_func_lines": 20,
-      "long_lines": 3,
-      "max_line_chars": 158,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_kv_snapshot.h": {
-      "tokens": 863,
-      "lines": 162,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 5,
-      "max_line_chars": 220,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_numerical_metrics.h": {
-      "tokens": 373,
-      "lines": 42,
-      "max_func_tokens": 227,
-      "max_func_lines": 24,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_prefix_index_file.h": {
-      "tokens": 353,
-      "lines": 66,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 5,
-      "max_line_chars": 220,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_row_layout.h": {
-      "tokens": 1674,
-      "lines": 214,
-      "max_func_tokens": 232,
-      "max_func_lines": 27,
-      "long_lines": 2,
-      "max_line_chars": 123,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_speculation_lookup_draft.h": {
-      "tokens": 305,
-      "lines": 54,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 5,
-      "max_line_chars": 153,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_stage_kv_binding.h": {
-      "tokens": 1746,
-      "lines": 411,
-      "max_func_tokens": 17,
-      "max_func_lines": 4,
-      "long_lines": 6,
-      "max_line_chars": 297,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_state_span.h": {
-      "tokens": 235,
-      "lines": 29,
-      "max_func_tokens": 182,
-      "max_func_lines": 15,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_tp_chain_ordinal.h": {
-      "tokens": 247,
-      "lines": 30,
-      "max_func_tokens": 156,
-      "max_func_lines": 16,
-      "long_lines": 1,
-      "max_line_chars": 139,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_tp_device_collective.h": {
-      "tokens": 2006,
-      "lines": 417,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 4,
-      "max_line_chars": 133,
-      "packed_lines": 0
-    },
     "include/sparkpipe/spark_weightd.h": {
       "tokens": 6165,
       "lines": 1374,
       "max_func_tokens": 0,
       "max_func_lines": 0,
-      "long_lines": 27,
-      "max_line_chars": 327,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_direct.h": {
-      "tokens": 188,
-      "lines": 39,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 191,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_kv_pool.h": {
-      "tokens": 318,
-      "lines": 68,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 4,
-      "max_line_chars": 159,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_lazy_pack.h": {
-      "tokens": 232,
-      "lines": 50,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 139,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_lease.h": {
-      "tokens": 220,
-      "lines": 44,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 149,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_lease_sets.h": {
-      "tokens": 203,
-      "lines": 25,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 161,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_manifest.h": {
-      "tokens": 378,
-      "lines": 79,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_pacer.h": {
-      "tokens": 114,
-      "lines": 30,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 128,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_receipt.h": {
-      "tokens": 337,
-      "lines": 57,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 3,
-      "max_line_chars": 146,
-      "packed_lines": 0
-    },
-    "include/sparkpipe/spark_weightd_spine.h": {
-      "tokens": 147,
-      "lines": 18,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 202,
+      "long_lines": 0,
+      "max_line_chars": 120,
       "packed_lines": 0
     },
     "inference/kernels/attn.h": {
@@ -903,10 +660,10 @@
     "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
       "tokens": 1667,
       "lines": 151,
-      "max_func_tokens": 827,
+      "max_func_tokens": 536,
       "max_func_lines": 64,
-      "long_lines": 15,
-      "max_line_chars": 304,
+      "long_lines": 0,
+      "max_line_chars": 94,
       "packed_lines": 0
     },
     "model-families/common/include/sparkpipe/spark_rope_plan.h": {
@@ -914,8 +671,8 @@
       "lines": 53,
       "max_func_tokens": 368,
       "max_func_lines": 20,
-      "long_lines": 1,
-      "max_line_chars": 121,
+      "long_lines": 0,
+      "max_line_chars": 119,
       "packed_lines": 1
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
@@ -926,24 +683,6 @@
       "long_lines": 162,
       "max_line_chars": 426,
       "packed_lines": 18
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_register.h": {
-      "tokens": 107,
-      "lines": 15,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
-      "tokens": 1648,
-      "lines": 120,
-      "max_func_tokens": 179,
-      "max_func_lines": 11,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
     },
     "model-families/common/validation/spark_gdn_reference.c": {
       "tokens": 5304,
@@ -1107,15 +846,6 @@
       "max_line_chars": 249,
       "packed_lines": 3
     },
-    "model-families/glm52/include/sparkpipe/spark_glm52_stagepack.h": {
-      "tokens": 1760,
-      "lines": 310,
-      "max_func_tokens": 953,
-      "max_func_lines": 88,
-      "long_lines": 26,
-      "max_line_chars": 238,
-      "packed_lines": 22
-    },
     "model-families/glm52/source/glm52_row_shard.h": {
       "tokens": 314,
       "lines": 42,
@@ -1151,33 +881,6 @@
       "long_lines": 81,
       "max_line_chars": 280,
       "packed_lines": 3
-    },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_kv_shard.h": {
-      "tokens": 988,
-      "lines": 142,
-      "max_func_tokens": 245,
-      "max_func_lines": 17,
-      "long_lines": 2,
-      "max_line_chars": 129,
-      "packed_lines": 0
-    },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_stagepack.h": {
-      "tokens": 1715,
-      "lines": 281,
-      "max_func_tokens": 760,
-      "max_func_lines": 70,
-      "long_lines": 9,
-      "max_line_chars": 170,
-      "packed_lines": 0
-    },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_verify_regime.h": {
-      "tokens": 1281,
-      "lines": 200,
-      "max_func_tokens": 283,
-      "max_func_lines": 47,
-      "long_lines": 4,
-      "max_line_chars": 203,
-      "packed_lines": 0
     },
     "model-families/glm5_next/source/glm5_next_stage.h": {
       "tokens": 20794,
@@ -1656,15 +1359,6 @@
       "max_line_chars": 144,
       "packed_lines": 0
     },
-    "modules/gemma4_26b_resident_decode_stage/include/sparkpipe/spark_gemma4_26b_stage_model.h": {
-      "tokens": 96,
-      "lines": 32,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
     "modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_model.c": {
       "tokens": 249,
       "lines": 22,
@@ -1682,15 +1376,6 @@
       "long_lines": 8,
       "max_line_chars": 162,
       "packed_lines": 1
-    },
-    "modules/gemma4_31b_resident_decode_stage/include/sparkpipe/spark_gemma4_31b_stage_model.h": {
-      "tokens": 96,
-      "lines": 32,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
     },
     "modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_model.c": {
       "tokens": 699,
@@ -1800,15 +1485,6 @@
       "max_line_chars": 168,
       "packed_lines": 0
     },
-    "modules/inkling2_mini_resident_decode_stage/include/sparkpipe/spark_inkling2_mini_stage_model.h": {
-      "tokens": 57,
-      "lines": 25,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
-    },
     "modules/inkling2_mini_resident_decode_stage/source/spark_inkling2_mini_stage_model.c": {
       "tokens": 122,
       "lines": 31,
@@ -1861,15 +1537,6 @@
       "max_func_lines": 53,
       "long_lines": 4,
       "max_line_chars": 134,
-      "packed_lines": 0
-    },
-    "modules/kexaone2_tp16_resident_decode_stage/include/sparkpipe/spark_kexaone2_tp16_stage_model.h": {
-      "tokens": 76,
-      "lines": 30,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 121,
       "packed_lines": 0
     },
     "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.c": {
@@ -2096,15 +1763,6 @@
       "long_lines": 89,
       "max_line_chars": 586,
       "packed_lines": 24
-    },
-    "modules/qwen38_flash_resident_decode_stage/include/sparkpipe/spark_qwen38_flash_stage_model.h": {
-      "tokens": 72,
-      "lines": 30,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 121,
-      "packed_lines": 0
     },
     "modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_model.c": {
       "tokens": 272,
@@ -2847,10 +2505,10 @@
     "runtime/model_serving_adapter.c": {
       "tokens": 8114,
       "lines": 860,
-      "max_func_tokens": 1177,
-      "max_func_lines": 69,
-      "long_lines": 87,
-      "max_line_chars": 924,
+      "max_func_tokens": 474,
+      "max_func_lines": 53,
+      "long_lines": 2,
+      "max_line_chars": 223,
       "packed_lines": 0
     },
     "runtime/named_pack.c": {
@@ -3720,11 +3378,11 @@
     "tools/sparkpipe_cli.c": {
       "tokens": 8239,
       "lines": 1017,
-      "max_func_tokens": 1192,
+      "max_func_tokens": 958,
       "max_func_lines": 110,
-      "long_lines": 6,
-      "max_line_chars": 203,
-      "packed_lines": 42
+      "long_lines": 0,
+      "max_line_chars": 120,
+      "packed_lines": 0
     },
     "tools/sparkpipe_driver_inspect.c": {
       "tokens": 408,
