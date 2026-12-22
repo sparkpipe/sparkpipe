@@ -206,8 +206,8 @@
       "rows": 4096,
       "context_tokens": 131072,
       "context_reason": "131,072 positions: the index score gather kernel holds no longer context",
-      "kv_logical_pages": 622592,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 76352,
+      "state_budget_bytes": 8589934592,
       "memory_max": "24G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
       "text_prompt_prefix_token_ids": []
@@ -225,13 +225,14 @@
       "rows": 2048,
       "shared_rows": 1024,
       "context_tokens": 1048576,
-      "kv_logical_pages": 1992256,
-      "state_budget_bytes": 21474836480,
+      "kv_logical_pages": 733120,
+      "state_budget_bytes": 8589934592,
       "taps": {
         "entries": "o19,o37,o66,o78,o90",
         "rank": 15,
         "stream": "10.10.250.2:7701",
-      "window": 128},
+        "window": 128
+      },
       "tokenizer_sha256": "58578ae8cb9f99f2b928afd7af00c6ac87d8262a01484fb7a51b7dc608742ad9",
       "text_prompt_prefix_token_ids": [],
       "draft_server": {
@@ -532,8 +533,8 @@
       "rows": 2048,
       "context_tokens": 32768,
       "context_reason": "32,768 positions: one 262,144-position sequence needs 13.75 GiB of KV per rank, over the 8 GiB weightd reserve, until weightd lends KV what the weights leave (PR #1541)",
-      "kv_logical_pages": 373504,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 45760,
+      "state_budget_bytes": 8589934592,
       "memory_max": "16G",
       "tokenizer_sha256": "b5a7b6b3508a56324312737509f38f001ef8f54f728aaf54e054e9de0d022914",
       "text_prompt_prefix_token_ids": [
@@ -568,8 +569,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 2988416,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 366528,
+      "state_budget_bytes": 8589934592,
       "memory_max": "16G",
       "tokenizer_sha256": "2b9bbfb072e09cc4e4ae7e92711e661878e2b705c7d325acf7a0d7d51ed3a996",
       "text_prompt_prefix_token_ids": []
@@ -584,8 +585,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 2988416,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 366528,
+      "state_budget_bytes": 8589934592,
       "memory_max": "16G",
       "tokenizer_sha256": "61a0b76d87e5356517cd83813a19ab8e05e0b88606b3aa43a96e0b2c03068f19",
       "text_prompt_prefix_token_ids": []
@@ -600,8 +601,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 2988416,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 366528,
+      "state_budget_bytes": 8589934592,
       "memory_max": "24G",
       "tokenizer_sha256": "2b9bbfb072e09cc4e4ae7e92711e661878e2b705c7d325acf7a0d7d51ed3a996",
       "text_prompt_prefix_token_ids": []
@@ -649,8 +650,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 131072,
-      "kv_logical_pages": 1494208,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 183232,
+      "state_budget_bytes": 8589934592,
       "memory_max": "16G",
       "tokenizer_sha256": "56c2ca763f0e60b4d8895e1a1122bc0aed8a039e1ca45dca7c7e739cb8bc14b4",
       "text_prompt_prefix_token_ids": [
@@ -667,8 +668,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 2988416,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 366528,
+      "state_budget_bytes": 8589934592,
       "memory_max": "16G",
       "tokenizer_sha256": "2b9bbfb072e09cc4e4ae7e92711e661878e2b705c7d325acf7a0d7d51ed3a996",
       "text_prompt_prefix_token_ids": []
@@ -684,8 +685,8 @@
       "rows": 2048,
       "context_tokens": 32768,
       "context_reason": "32,768 positions: one 1,048,576-position sequence needs 12.0 GiB of KV per rank, over the 8 GiB weightd reserve (PR #1541), and the lane's 10-14 API caps prompts at 260,000",
-      "kv_logical_pages": 373504,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 45760,
+      "state_budget_bytes": 8589934592,
       "memory_max": "24G",
       "tokenizer_sha256": "c4422d45792ae0e0673d48f022a3186b0d675175d3ce55826130958452bc905b",
       "text_prompt_prefix_token_ids": [
@@ -770,7 +771,8 @@
         "entries": "o2,o20,o38,o56,o74",
         "rank": 15,
         "stream": "10.10.250.2:7771",
-      "window": 128}
+        "window": 128
+      }
     },
     "a.x-k2": {
       "launcher": "stage_lane",
@@ -782,8 +784,8 @@
       "sequences": 64,
       "rows": 4096,
       "context_tokens": 262144,
-      "kv_logical_pages": 1245184,
-      "state_budget_bytes": 64424509440,
+      "kv_logical_pages": 152704,
+      "state_budget_bytes": 8589934592,
       "memory_max": "28G",
       "tokenizer_sha256": "899c0b89971cd5c2a944361bf7193db7616eb6d761c982800d80afbaaacf0fd4",
       "text_prompt_prefix_token_ids": [],
@@ -816,7 +818,8 @@
         "entries": "o2,o30,o58",
         "rank": 15,
         "stream": "10.10.250.2:7781",
-      "window": 128}
+        "window": 128
+      }
     },
     "solar-open-2": {
       "launcher": "stage_lane",
