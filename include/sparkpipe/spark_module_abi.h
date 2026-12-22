@@ -47,14 +47,16 @@ typedef struct SparkFirmwareModuleHostServices {
     uint64_t reserved[1];
 } SparkFirmwareModuleHostServices;
 
-static inline SparkStatus SparkFirmwareModuleValidateInitialization(const SparkFirmwareModuleConfiguration *configuration,
+static inline SparkStatus SparkFirmwareModuleValidateInitialization(
+    const SparkFirmwareModuleConfiguration *configuration,
     const SparkFirmwareModuleHostServices *host_services, void **module_state)
 {
     if (configuration == 0 || host_services == 0 || module_state == 0) return SPARK_STATUS_INVALID_ARGUMENT;
     *module_state = 0;
     if (configuration->abi_version != SPARK_FIRMWARE_MODULE_ABI_VERSION ||
         configuration->descriptor_bytes < sizeof(*configuration) || configuration->reserved0 != 0u ||
-        configuration->reserved1 != 0u || host_services->abi_version != SPARK_FIRMWARE_MODULE_HOST_SERVICES_ABI_VERSION ||
+        configuration->reserved1 != 0u || host_services->abi_version !=
+            SPARK_FIRMWARE_MODULE_HOST_SERVICES_ABI_VERSION ||
         host_services->descriptor_bytes < sizeof(*host_services) || host_services->reserved[0] != 0u) {
         return SPARK_STATUS_ABI_MISMATCH;
     }

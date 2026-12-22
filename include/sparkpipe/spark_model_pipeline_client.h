@@ -94,17 +94,22 @@ uint32_t SparkModelPipelineClientAllRanksReady(const SparkModelPipelineClient *p
 uint64_t SparkModelPipelineClientSessionFingerprint(const SparkModelPipelineClient *pipeline);
 uint64_t SparkModelPipelineClientSubmissionFloor(const SparkModelPipelineClient *pipeline);
 SparkStatus SparkModelPipelineClientRecover(SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline, uint32_t maximum_message_count_per_rank);
+SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
+    uint32_t maximum_message_count_per_rank);
 uint64_t SparkModelPipelineClientNextProgressNs(const SparkModelPipelineClient *pipeline);
 SparkStatus SparkModelPipelineClientGetPollDescriptors(const SparkModelPipelineClient *pipeline,
 	SparkModelResidentClientPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
-SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipeline, SparkModelPipelineClientView *view);
+SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipeline,
+    SparkModelPipelineClientView *view);
 const SparkModelServingAdapterDescriptor *SparkModelPipelineClientGetAdapterDescriptor(
 	const SparkModelPipelineClient *pipeline);
 SparkStatus SparkModelPipelineClientRequestStatus(SparkModelPipelineClient *pipeline);
-SparkStatus SparkModelPipelineClientCacheHint(SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelPipelineClientCacheProbe(SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelPipelineClientGetRankCacheProbe(const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report);
+SparkStatus SparkModelPipelineClientCacheHint(
+    SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
+SparkStatus SparkModelPipelineClientCacheProbe(
+    SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
+SparkStatus SparkModelPipelineClientGetRankCacheProbe(
+    const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report);
 SparkStatus SparkModelPipelineClientGetRankStatus(const SparkModelPipelineClient *pipeline,
 	uint32_t rank_index, SparkModelResidentStatusReport *report);
 

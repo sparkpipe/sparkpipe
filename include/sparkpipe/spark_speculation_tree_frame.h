@@ -31,11 +31,14 @@ typedef struct SparkSpeculationTreeLayout {
 	SparkSpeculationTreeRow row[SPARK_SPECULATION_TREE_FRAME_MAX_ROWS];
 } SparkSpeculationTreeLayout;
 
-SparkStatus SparkSpeculationTreeLayoutBuild(const uint32_t *parent_rows,const uint32_t *token_ids,uint32_t rows,uint32_t anchor_position,uint32_t slot_grain,
+SparkStatus SparkSpeculationTreeLayoutBuild(
+    const uint32_t *parent_rows,const uint32_t *token_ids,uint32_t rows,uint32_t anchor_position,uint32_t slot_grain,
 	SparkSpeculationTreeLayout *layout);
-SparkStatus SparkSpeculationTreeLayoutMatches(const SparkSpeculationTreeLayout *layout,const uint64_t *positions,const uint32_t *slots,uint32_t rows);
+SparkStatus SparkSpeculationTreeLayoutMatches(
+    const SparkSpeculationTreeLayout *layout,const uint64_t *positions,const uint32_t *slots,uint32_t rows);
 uint32_t SparkSpeculationTreeIsChain(const uint32_t *parent_rows,uint32_t rows);
-uint32_t SparkSpeculationTreeResolvePath(const uint32_t *parent_rows,const uint32_t *input_token_ids,const uint32_t *output_token_ids,uint32_t rows,
+uint32_t SparkSpeculationTreeResolvePath(
+    const uint32_t *parent_rows,const uint32_t *input_token_ids,const uint32_t *output_token_ids,uint32_t rows,
 	uint32_t *path_rows);
 
 #ifdef __cplusplus

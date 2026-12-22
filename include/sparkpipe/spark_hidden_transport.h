@@ -209,9 +209,12 @@ typedef SparkStatus (*SparkHiddenTransportReleasePersistentReceiveFunction)(void
 typedef SparkStatus (*SparkHiddenTransportInitializeFunction)(const SparkHiddenTransportEndpoint *endpoint,
     void **transport_state);
 typedef void (*SparkHiddenTransportDestroyFunction)(void *transport_state);
-typedef SparkStatus (*SparkHiddenTransportPostReceiveFunction)(void *transport_state, SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportSendFunction)(void *transport_state, const SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportPollFunction)(void *transport_state, SparkHiddenTransportCompletion *completion);
+typedef SparkStatus (*SparkHiddenTransportPostReceiveFunction)(void *transport_state,
+    SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportSendFunction)(void *transport_state,
+    const SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportPollFunction)(void *transport_state,
+    SparkHiddenTransportCompletion *completion);
 typedef SparkStatus (*SparkHiddenTransportPostReceiveBatchFunction)(void *transport_state,
     SparkHiddenTransportPacket *packets, uint32_t packet_count);
 typedef SparkStatus (*SparkHiddenTransportSendBatchFunction)(void *transport_state,
@@ -225,7 +228,8 @@ typedef SparkStatus (*SparkHiddenTransportSetFixedRemoteFunction)(void *transpor
     uint64_t remote_address, uint64_t remote_bytes, uint32_t remote_rkey);
 typedef SparkStatus (*SparkHiddenTransportSetFixedLocalFunction)(void *transport_state,
     void *local_buffer, uint64_t local_bytes);
-typedef SparkStatus (*SparkHiddenTransportCancelFunction)(void *transport_state, const SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportCancelFunction)(void *transport_state,
+    const SparkHiddenTransportPacket *packet);
 
 typedef struct SparkHiddenTransportInterface {
     uint32_t abi_version;
@@ -309,7 +313,8 @@ SparkStatus SparkHiddenTransportPersistentRingGetInterface(SparkHiddenTransportI
 SparkStatus SparkHiddenTransportPersistentRingGetStatistics(SparkHiddenTransportSession *session,
     SparkHiddenTransportPersistentRingStatistics *statistics);
 void SparkHiddenTransportInitializeSparkHostRdmaEndpoint(SparkHiddenTransportEndpoint *endpoint,
-    uint32_t hidden_dimension, uint32_t max_active_sequence_count, uint64_t validated_latency_ns, const char *route_name);
+    uint32_t hidden_dimension, uint32_t max_active_sequence_count, uint64_t validated_latency_ns,
+        const char *route_name);
 SparkStatus SparkHiddenTransportValidateSparkHostRdmaEndpoint(const SparkHiddenTransportEndpoint *endpoint);
 SparkStatus SparkHiddenTransportSparkHostRdmaVerbsPreflight(const SparkHiddenTransportEndpoint *endpoint,
     const char *infiniband_sysfs_path);

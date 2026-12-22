@@ -1060,140 +1060,66 @@ static void SparkWeightdFillAttachLazyResult(const SparkWeightdServer *server, S
 
 static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWeightdArena *arena,int32_t fd);
 static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server, SparkWeightdArena *arena,uint32_t first_chunk,uint32_t last_chunk);
+#include "spark_weightd_attach_helpers.h"
+
 static void SparkWeightdServerAttachLazy(SparkWeightdServer *server, SparkWeightdConnection *connection,
     const SparkWeightdIpcAttachLazy *request, SparkWeightdIpcAttachLazyResult *result, uint32_t share_only) {
-    SparkWeightdIdentity identity = request->identity;
+    WdAttachCtx ctx;
     SparkWeightdArena *arena;
-    SparkWeightdExpertEntry *entries = 0;
-    SparkWeightdManifest manifest;
-    struct stat pack_stat;
-    uint32_t expert_count = 0u, slot;
-    int32_t pack_fd;
     SparkStatus status;
-    result->resident_bytes = server->resident_bytes; result->arena_count = server->arena_count; status = SparkWeightdIdentityPrepare(&identity);
-    if (status != SPARK_STATUS_OK) { result->status = (uint32_t)status; return; }
-    if (SparkWeightdStringBounded(request->pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK ||
-        request->expert_pool_bytes == 0ull || request->expert_pool_bytes == UINT64_MAX ||
-        request->expert_pool_bytes > server->config.device_bytes_max - server->config.kv_reserve_bytes) { result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-        return;
-    }
-    if (stat(request->pack_path, &pack_stat) != 0 || pack_stat.st_size < 0 || (uint64_t)pack_stat.st_size != identity.arena_bytes) {
-        result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-        return;
-    }
-    status = SparkWeightdExpertManifestLoad(request->pack_path, identity.arena_bytes, &manifest, &entries, &expert_count);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.server = server;
+    ctx.connection = connection;
+    ctx.request = request;
+    ctx.result = result;
+    ctx.identity = request->identity;
+    ctx.share_only = share_only;
+    ctx.pack_fd = -1;
+    result->resident_bytes = server->resident_bytes;
+    result->arena_count = server->arena_count;
+    status = SparkWeightdIdentityPrepare(&ctx.identity);
     if (status != SPARK_STATUS_OK) {
-        fprintf(stderr,"weightd lazy attach rejected: %s.experts status=%s; generate the model-specific expert manifest before loading\n",
-            request->pack_path,SparkStatusToString(status));
-            result->status = (uint32_t)status; return;
+        result->status = (uint32_t)status;
+        return;
     }
-    arena = SparkWeightdServerFindArena(server, &identity);
+    status = wd_attach_validate(&ctx);
+    if (status != SPARK_STATUS_OK) {
+        result->status = (uint32_t)status;
+        return;
+    }
+    status = SparkWeightdExpertManifestLoad(request->pack_path, ctx.identity.arena_bytes,
+        &ctx.manifest, &ctx.entries, &ctx.expert_count);
+    if (status != SPARK_STATUS_OK) {
+        fprintf(stderr,
+            "weightd lazy attach rejected: %s.experts status=%s; "
+            "generate the model-specific expert manifest before loading\n",
+            request->pack_path, SparkStatusToString(status));
+        result->status = (uint32_t)status;
+        return;
+    }
+    arena = SparkWeightdServerFindArena(server, &ctx.identity);
     if (arena == 0 && share_only != 0u) {
-        fprintf(stderr,"weightd shared attach refused: no resident arena for model=%s revision=%s pack_sha256=%s; a share-only lane never loads its own copy\n",
-            identity.model,identity.revision,identity.pack_sha256);
-            free(entries); SparkWeightdManifestDestroy(&manifest);
+        fprintf(stderr,
+            "weightd shared attach refused: no resident arena for model=%s revision=%s pack_sha256=%s; "
+            "a share-only lane never loads its own copy\n",
+            ctx.identity.model, ctx.identity.revision, ctx.identity.pack_sha256);
+        wd_attach_free_tmp(&ctx);
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return;
     }
-    if (arena != 0 && share_only == 0u && arena->lazy != 0u && request->expert_pool_bytes != arena->expert_pool_bytes &&
-        arena->refcount == 0u && SparkWeightdArenaHasLeases(arena) == 0u) {
-        fprintf(stderr,"weightd lazy attach replacing unreferenced arena: model=%s gen=%llu pool %llu -> %llu\n",
-            identity.model,(unsigned long long)arena->generation, (unsigned long long)arena->expert_pool_bytes,(unsigned long long)request->expert_pool_bytes);
-        SparkWeightdServerFreeArenaSlot(server,(uint32_t)(arena - server->arenas)); arena = 0;
+    if (wd_attach_can_replace(arena, request->expert_pool_bytes, share_only) != 0u) {
+        fprintf(stderr,
+            "weightd lazy attach replacing unreferenced arena: model=%s gen=%llu pool %llu -> %llu\n",
+            ctx.identity.model, (unsigned long long)arena->generation,
+            (unsigned long long)arena->expert_pool_bytes, (unsigned long long)request->expert_pool_bytes);
+        SparkWeightdServerFreeArenaSlot(server, (uint32_t)(arena - server->arenas));
+        arena = 0;
     }
     if (arena != 0) {
-        free(entries);
-        status = arena->lazy != 0u && arena->manifest.range_count == manifest.range_count && memcmp(arena->manifest.ranges,manifest.ranges,(manifest.range_count * sizeof(*manifest.ranges))) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_HASH_MISMATCH;
-        SparkWeightdManifestDestroy(&manifest);
-        if ( status != SPARK_STATUS_OK ) { result->status = status; return; }
-        if (request->expert_pool_bytes != arena->expert_pool_bytes) {
-            fprintf(stderr,"weightd lazy attach rejected: model=%s pack_sha256=%s matches arena generation %llu but expert_pool_bytes %llu != the arena's %llu\n",
-                identity.model,identity.pack_sha256,(unsigned long long)arena->generation,
-                (unsigned long long)request->expert_pool_bytes,(unsigned long long)arena->expert_pool_bytes);
-            result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-            return;
-        }
-        slot = (uint32_t)(arena - server->arenas); status = SparkWeightdServerAttachRegister(server, connection, slot);
-        if (status == SPARK_STATUS_OK && arena->slot_handles != 0 && arena->live_slot_count < arena->slot_count) {
-            uint64_t generation = arena->generation;
-            uint32_t index;
-            SparkWeightdServerReclaimCold(server, (uint64_t)(arena->slot_count - arena->live_slot_count) * arena->chunk_bytes);
-            for (index = 0u; index < server->arena_count; index++)
-                if (server->arenas[index].generation == generation) slot = index;
-            arena = &server->arenas[slot]; status = SparkWeightdSlotsFill(server, arena);
-            if (status != SPARK_STATUS_OK) SparkWeightdServerDetachRelease(server, connection, connection->attach_count - 1u);
-        }
-        result->status = (uint32_t)status;
-        if (status == SPARK_STATUS_OK && share_only != 0u)
-            fprintf(stderr,"weightd shared attach model=%s pack_sha256=%s generation=%llu refcount=%u pool=%llu\n",
-                identity.model,identity.pack_sha256,(unsigned long long)arena->generation, arena->refcount,(unsigned long long)arena->expert_pool_bytes);
-        if (status == SPARK_STATUS_OK) SparkWeightdFillAttachLazyResult(server,connection,&server->arenas[slot],0u,result);
+        wd_attach_reuse_arena(&ctx, arena);
         return;
     }
-    pack_fd = open(request->pack_path, O_RDONLY | O_CLOEXEC);
-    status = pack_fd < 0 || fstat(pack_fd, &pack_stat) != 0 || S_ISREG(pack_stat.st_mode) == 0 || (uint64_t)pack_stat.st_size != identity.arena_bytes
-        ? SPARK_STATUS_IO_ERROR
-        : (request->expert_pool_bytes > identity.arena_bytes ? SPARK_STATUS_OK
-            : SparkWeightdPackVerifiedLoad(server, request->pack_path, pack_fd, &identity, 0, 0, 0, 0, &pack_stat, 0));
-            if (status != SPARK_STATUS_OK) {
-        if (pack_fd >= 0) (void)close(pack_fd);
-        free(entries); SparkWeightdManifestDestroy(&manifest); result->status = (uint32_t)status;
-        return;
-    }
-    SparkWeightdServerReclaimCold(server, request->expert_pool_bytes); SparkWeightdServerReclaimArenaSlot(server);
-    if (server->arena_count >= SPARK_WEIGHTD_ARENA_COUNT_MAX) {
-        fprintf(stderr,"weightd lazy attach refused: model=%s finds all %u arenas held by attached or leased packs\n", identity.model,SPARK_WEIGHTD_ARENA_COUNT_MAX);
-        (void)close(pack_fd); free(entries); SparkWeightdManifestDestroy(&manifest); result->status = (uint32_t)SPARK_STATUS_CAPACITY_EXCEEDED;
-        result->resident_bytes = server->resident_bytes; result->arena_count = server->arena_count;
-        return;
-    }
-    slot = server->arena_count; memset(&server->arenas[slot], 0, sizeof(server->arenas[slot])); server->arenas[slot].identity = identity;
-    if (SparkWeightdVmmReserve(identity.arena_bytes, &server->arenas[slot]) != SPARK_STATUS_OK) {
-        (void)close(pack_fd); memset(&server->arenas[slot], 0, sizeof(server->arenas[slot])); free(entries); SparkWeightdManifestDestroy(&manifest);
-        result->status = (uint32_t)SPARK_STATUS_CAPACITY_EXCEEDED;
-        return;
-    }
-    server->arenas[slot].lazy = 1u; server->arenas[slot].expert_pool_bytes = request->expert_pool_bytes; server->arenas[slot].experts = entries;
-    server->arenas[slot].manifest = manifest; server->arenas[slot].expert_count = expert_count; server->arenas[slot].pack_stat = pack_stat;
-    memcpy(server->arenas[slot].pack_path, request->pack_path, strlen(request->pack_path) + 1u); server->next_arena_generation++;
-    server->arenas[slot].generation = server->next_arena_generation; server->arena_count++; arena = &server->arenas[slot];
-    status = SparkWeightdLoadRecordedWorkingSet(arena);
-    if ( status != SPARK_STATUS_OK ) {
-        (void)close(pack_fd); SparkWeightdServerFreeArenaSlot(server,slot); result->status = (uint32_t)status; result->arena_count = server->arena_count;
-        return;
-    }
-    arena->needed_chunks = calloc(arena->chunk_count,1u); arena->created_chunks = calloc(arena->chunk_count,1u);
-    status = SparkWeightdLeaseTableCreate(&arena->manifest,&arena->leases);
-    if ( status != SPARK_STATUS_OK || arena->needed_chunks == 0 || arena->created_chunks == 0 ) {
-        (void)close(pack_fd); SparkWeightdServerFreeArenaSlot(server,slot); result->status = SPARK_STATUS_CAPACITY_EXCEEDED;
-        return;
-    } {
-        struct stat preloaded;
-        uint32_t fused_spine = 0u;
-        status = SparkWeightdPremapPool(server,arena);
-        if (status == SPARK_STATUS_OK && arena->pool_export_handle != 0)
-            status = SparkWeightdPackVerifiedLoad(server, request->pack_path, pack_fd,
-                &identity, 0, &arena->manifest, (uint8_t *)arena->device_base, 0, &pack_stat, &fused_spine);
-        if (status == SPARK_STATUS_OK && arena->pool_export_handle != 0 && fused_spine == 0u) status = SparkWeightdPreloadSpine(server,arena,pack_fd);
-        if (status == SPARK_STATUS_OK && (fstat(pack_fd,&preloaded) != 0 || SparkWeightdPackStatSame(&pack_stat,&preloaded) == 0))
-            status = SPARK_STATUS_HASH_MISMATCH;
-        (void)close(pack_fd);
-        if (status != SPARK_STATUS_OK) {
-            SparkWeightdServerFreeArenaSlot(server,slot); result->status = (uint32_t)status; result->resident_bytes = server->resident_bytes;
-            result->arena_count = server->arena_count;
-            return;
-        }
-    }
-    arena->preload_chunk_bytes = arena->pool_committed_bytes; status = SparkWeightdServerAttachRegister(server, connection, slot);
-    if (status != SPARK_STATUS_OK) {
-        SparkWeightdServerFreeArenaSlot(server, slot); result->status = (uint32_t)status; result->resident_bytes = server->resident_bytes;
-        result->arena_count = server->arena_count;
-        return;
-    }
-    SparkWeightdFillAttachLazyResult(server,connection,&server->arenas[slot],1u,result);
-    printf("weightd lazy-attach model=%s experts=%u arena=%llu pool=%llu\n", identity.model, expert_count,
-        (unsigned long long)identity.arena_bytes, (unsigned long long)request->expert_pool_bytes);
-        fflush(stdout);
+    wd_attach_load_new(&ctx);
 }
 
 static SparkStatus SparkWeightdSpinePaceServer(void *context,uint64_t bytes) {

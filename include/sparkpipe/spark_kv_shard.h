@@ -30,7 +30,8 @@ SparkKvShardExchangePlan;
 static inline uint32_t SparkKvShardValid(SparkKvShard shard,uint32_t page_slots)
 {
 	uint32_t span;
-	if ( shard.degree == 0u || shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.rank >= shard.degree || shard.grain == 0u || page_slots == 0u )
+	if ( shard.degree == 0u || shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.rank >= shard.degree || shard.grain == 0u ||
+    page_slots == 0u )
 		return(0u);
 	if ( shard.grain > page_slots / shard.degree ) return(0u);
 	span = shard.grain * shard.degree;
@@ -102,7 +103,8 @@ typedef struct SparkKvShardSectionLayout {
 }
 SparkKvShardSectionLayout;
 
-static inline SparkKvShardSectionLayout SparkKvShardSectionLayoutBuild(uint64_t keys,uint64_t slot_bytes,uint64_t unit_bytes,uint32_t align_units,uint32_t cap_units)
+static inline SparkKvShardSectionLayout SparkKvShardSectionLayoutBuild(
+    uint64_t keys,uint64_t slot_bytes,uint64_t unit_bytes,uint32_t align_units,uint32_t cap_units)
 {
 	SparkKvShardSectionLayout layout = {keys,slot_bytes,0u,0u,0u};
 	uint64_t units,cap,per;
@@ -122,39 +124,66 @@ static inline SparkKvShardSectionLayout SparkKvShardSectionLayoutBuild(uint64_t 
 static inline uint64_t SparkKvShardSectionSlot(SparkKvShard shard,SparkKvShardSectionLayout layout,uint32_t position)
 {
 	uint64_t byte = (uint64_t)SparkKvShardLocalIndex(shard,position) * layout.slot_bytes;
-	return(((byte / layout.chunk_bytes) * shard.degree + SparkKvShardOwner(shard,position)) * (layout.chunk_bytes / layout.slot_bytes) +
+	return(((byte / layout.chunk_bytes) * shard.degree + SparkKvShardOwner(shard,position)) *
+    (layout.chunk_bytes / layout.slot_bytes) +
 		byte % layout.chunk_bytes / layout.slot_bytes);
 }
 
-static inline uint32_t SparkKvShardGatherPlan(SparkKvShard shard,
-	const uint32_t *row_sequence, const uint32_t *row_position, uint32_t rows, uint32_t *list,
-	uint32_t *key_offset, uint32_t *key_context, uint64_t *total_keys, uint32_t *most_keys)
+static inline uint32_t sks_row_first(const uint32_t *row_sequence, uint32_t row)
 {
-	uint32_t row,other,context,keys,first,count = 0u,most = 0u;
-	uint64_t total = 0u;
-	for (row=0u; row<rows; row++) {
-		first = 1u;
-		for (other=0u; other<row && first != 0u; other++)
-			if ( row_sequence[other] == row_sequence[row] )
-				first = 0u;
-		if ( first == 0u ) continue;
-		context = 0u;
-		for (other=row; other<rows; other++)
-			if ( row_sequence[other] == row_sequence[row] && row_position[other] + 1u > context )
-				context = row_position[other] + 1u;
-		keys = SparkKvShardGatherKeys(shard,context);
-		if ( list != 0 && key_offset != 0 && key_context != 0 ) {
-			list[count] = row_sequence[row];
-			key_offset[row_sequence[row]] = (uint32_t)total;
-			key_context[row_sequence[row]] = context;
-		}
-		total += keys;
-		most = keys > most ? keys : most;
-		count++;
-	}
-	*total_keys = total;
-	*most_keys = most;
-	return(count);
+    uint32_t other;
+    uint32_t seq = row_sequence[row];
+    for (other = 0u; other < row; other++) {
+        if (row_sequence[other] == seq) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+static inline uint32_t sks_row_ctx(
+    const uint32_t *row_sequence, const uint32_t *row_position, uint32_t row, uint32_t rows)
+{
+    uint32_t other;
+    uint32_t seq = row_sequence[row];
+    uint32_t context = 0u;
+    for (other = row; other < rows; other++) {
+        if (row_sequence[other] == seq && row_position[other] + 1u > context) {
+            context = row_position[other] + 1u;
+        }
+    }
+    return context;
+}
+
+static inline uint32_t SparkKvShardGatherPlan(SparkKvShard shard,
+    const uint32_t *row_sequence, const uint32_t *row_position, uint32_t rows, uint32_t *list,
+    uint32_t *key_offset, uint32_t *key_context, uint64_t *total_keys, uint32_t *most_keys)
+{
+    uint32_t row;
+    uint32_t count = 0u;
+    uint32_t most = 0u;
+    uint64_t total = 0u;
+    for (row = 0u; row < rows; row++) {
+        uint32_t seq = row_sequence[row];
+        uint32_t context;
+        uint32_t keys;
+        if (sks_row_first(row_sequence, row) == 0u) {
+            continue;
+        }
+        context = sks_row_ctx(row_sequence, row_position, row, rows);
+        keys = SparkKvShardGatherKeys(shard, context);
+        if (list != 0 && key_offset != 0 && key_context != 0) {
+            list[count] = seq;
+            key_offset[seq] = (uint32_t)total;
+            key_context[seq] = context;
+        }
+        total += keys;
+        most = keys > most ? keys : most;
+        count++;
+    }
+    *total_keys = total;
+    *most_keys = most;
+    return count;
 }
 
 static inline uint64_t SparkKvShardExchangeCostNs(uint64_t rounds,uint64_t wire_bytes)
@@ -171,7 +200,8 @@ static inline uint32_t SparkKvShardExchangePlanBuild(uint32_t rows, uint32_t hea
 	uint32_t value_width, uint32_t degree, uint64_t slot_payload_bytes, SparkKvShardExchangePlan *plan)
 {
 	uint64_t slice;
-	if ( plan == 0 || rows == 0u || heads_per_rank == 0u || query_width == 0u || value_width == 0u || degree < 2u || degree > SPARK_KV_SHARD_MAX_DEGREE )
+	if ( plan == 0 || rows == 0u || heads_per_rank == 0u || query_width == 0u || value_width == 0u || degree < 2u ||
+    degree > SPARK_KV_SHARD_MAX_DEGREE )
 		return(0u);
 	slice = (slot_payload_bytes / degree) / SPARK_KV_SHARD_SLICE_ALIGN * SPARK_KV_SHARD_SLICE_ALIGN;
 	if ( slice == 0u ) return(0u);

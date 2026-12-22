@@ -58,12 +58,15 @@ typedef struct SparkPackWindow {
 	SparkWeightStreamBlock last_rotation;
 } SparkPackWindow;
 
-uint64_t SparkPackWindowRegionBytes(uint32_t ranks, uint32_t dense_buffers, uint64_t dense_capacity, uint32_t expert_slots, uint64_t expert_capacity);
+uint64_t SparkPackWindowRegionBytes(uint32_t ranks, uint32_t dense_buffers, uint64_t dense_capacity,
+    uint32_t expert_slots, uint64_t expert_capacity);
 SparkStatus SparkPackWindowInitialize(SparkPackWindow *window, const SparkPackWindowConfig *config);
 uint64_t SparkPackWindowDenseBytes(const SparkPackWindowLayer *layer);
-SparkStatus SparkPackWindowDense(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t buffer, uint32_t tag, uint8_t **rank_base);
+SparkStatus SparkPackWindowDense(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t buffer,
+    uint32_t tag, uint8_t **rank_base);
 void SparkPackWindowUseStage(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t stage);
-SparkStatus SparkPackWindowExpertStep(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t step, uint32_t slot, uint32_t tag, uint32_t *source,
+SparkStatus SparkPackWindowExpertStep(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t step,
+    uint32_t slot, uint32_t tag, uint32_t *source,
 	const uint8_t **block);
 
 #ifdef __cplusplus

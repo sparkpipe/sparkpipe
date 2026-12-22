@@ -11,7 +11,8 @@ typedef enum SparkStatus {
     SPARK_STATUS_OK = 0, SPARK_STATUS_INVALID_ARGUMENT, SPARK_STATUS_CAPACITY_EXCEEDED, SPARK_STATUS_NOT_FOUND,
     SPARK_STATUS_IO_ERROR, SPARK_STATUS_PARSE_ERROR, SPARK_STATUS_SCHEMA_ERROR, SPARK_STATUS_HASH_MISMATCH,
     SPARK_STATUS_MODULE_NOT_VALIDATED, SPARK_STATUS_VALIDATION_FAILED,
-    SPARK_STATUS_ABI_MISMATCH, SPARK_STATUS_TARGET_MISMATCH, SPARK_STATUS_COMPILER_ERROR, SPARK_STATUS_DRIVER_LOAD_ERROR,
+    SPARK_STATUS_ABI_MISMATCH, SPARK_STATUS_TARGET_MISMATCH, SPARK_STATUS_COMPILER_ERROR,
+        SPARK_STATUS_DRIVER_LOAD_ERROR,
     SPARK_STATUS_ROUTE_NOT_FOUND, SPARK_STATUS_BUSY, SPARK_STATUS_DUPLICATE, SPARK_STATUS_INTERNAL_ERROR,
     SPARK_STATUS_PENDING, SPARK_STATUS_UNSUPPORTED, SPARK_STATUS_NO_LANE, SPARK_STATUS_EVICT_DENIED
 } SparkStatus;
@@ -24,7 +25,8 @@ const char *SparkStatusToString(SparkStatus status);
 }
 #endif
 
-static inline SparkStatus SparkReportError(char *error_buffer, uint32_t error_buffer_bytes, SparkStatus status, const char *message)
+static inline SparkStatus SparkReportError(char *error_buffer, uint32_t error_buffer_bytes, SparkStatus status,
+    const char *message)
 {
 	if ( error_buffer != 0 && error_buffer_bytes != 0u ) {
 		if ( message == 0 )

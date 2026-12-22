@@ -320,234 +320,26 @@ static size_t SaCheckDirectiveLine(const char *line, size_t len, const char *rel
     return fails;
 }
 
-static size_t SaScanSourceBuffer(const char *rel, const char *raw, size_t raw_len, size_t line_base, bool full_checks)
-{
-    char *spliced = (char *)malloc(raw_len + 1u);
-    size_t *line_map = (size_t *)malloc((raw_len + 1u) * sizeof(*line_map));
-    char *blanked = full_checks ? (char *)malloc(raw_len + 1u) : 0;
-    size_t slen = 0u;
-    size_t i = 0u;
-    size_t cur_line = line_base;
-    size_t fails = 0u;
-    size_t pos = 0u;
-    size_t blen = 0u;
+#include "sparkpipe_audit_scan_helpers.h"
 
-    if (spliced == 0 || line_map == 0 || (full_checks && blanked == 0))
-    {
-        free(spliced);
-        free(line_map);
-        free(blanked);
+static size_t SaScanSourceBuffer(
+    const char *rel, const char *raw, size_t raw_len, size_t line_base, bool full_checks) {
+    SaScanCtx ctx = { rel, 0, 0u, 0, 0, 0u, 0u, 0u };
+
+    if (!sa_scan_alloc_bufs(&ctx, raw_len, full_checks)) {
         return 1u;
     }
-
-    while (i < raw_len)
-    {
-        if (raw[i] == '\r' && i + 1u < raw_len && raw[i + 1u] == '\n')
-        {
-            i += 1u;
-            continue;
-        }
-        if (raw[i] == '\\' && i + 1u < raw_len && raw[i + 1u] == '\n')
-        {
-            cur_line += 1u;
-            i += 2u;
-            continue;
-        }
-        spliced[slen] = raw[i];
-        line_map[slen] = cur_line;
-        if (raw[i] == '\n')
-        {
-            cur_line += 1u;
-        }
-        slen += 1u;
-        i += 1u;
-    }
-    spliced[slen] = '\0';
-    line_map[slen] = cur_line;
-
-    while (pos < slen)
-    {
-        char ch = spliced[pos];
-        if (ch == '/' && pos + 1u < slen && spliced[pos + 1u] == '/')
-        {
-            printf("FAIL %s:%zu: comment\n", rel, line_map[pos]);
-            fails += 1u;
-            if (blanked != 0) blanked[blen++] = ' ';
-            pos += 2u;
-            while (pos < slen && spliced[pos] != '\n') pos += 1u;
-            continue;
-        }
-        if (ch == '/' && pos + 1u < slen && spliced[pos + 1u] == '*')
-        {
-            size_t start_line = line_map[pos];
-            bool closed = false;
-            pos += 2u;
-            if (blanked != 0) blanked[blen++] = ' ';
-            while (pos + 1u < slen)
-            {
-                if (spliced[pos] == '\n' && blanked != 0) blanked[blen++] = '\n';
-                if (spliced[pos] == '*' && spliced[pos + 1u] == '/')
-                {
-                    pos += 2u;
-                    closed = true;
-                    break;
-                }
-                pos += 1u;
-            }
-            if (!closed)
-            {
-                printf("FAIL %s:%zu: unterminated block comment\n", rel, start_line);
-                fails += 1u;
-                break;
-            }
-            printf("FAIL %s:%zu: comment\n", rel, start_line);
-            fails += 1u;
-            continue;
-        }
-        if (ch == '"')
-        {
-            if (SaIsRawPrefix(spliced, pos))
-            {
-                size_t dstart = pos + 1u;
-                size_t dend = dstart;
-                char delim[24];
-                size_t dlen;
-                bool found_end = false;
-                while (dend < slen && spliced[dend] != '(' && spliced[dend] != ')' &&
-                       spliced[dend] != '\\' && spliced[dend] != '"' && !isspace((unsigned char)spliced[dend]))
-                {
-                    dend += 1u;
-                }
-                dlen = dend - dstart;
-                if (dend >= slen || spliced[dend] != '(' || dlen > 16u)
-                {
-                    printf("FAIL %s:%zu: invalid raw string literal\n", rel, line_map[pos]);
-                    fails += 1u;
-                    break;
-                }
-                delim[0] = ')';
-                if (dlen > 0u) memcpy(delim + 1u, spliced + dstart, dlen);
-                delim[1u + dlen] = '"';
-                delim[2u + dlen] = '\0';
-                if (blanked != 0)
-                {
-                    while (pos <= dend) blanked[blen++] = spliced[pos++];
-                }
-                else
-                {
-                    pos = dend + 1u;
-                }
-                while (pos + dlen + 1u < slen)
-                {
-                    if (memcmp(spliced + pos, delim, dlen + 2u) == 0)
-                    {
-                        size_t k;
-                        for (k = 0u; k < dlen + 2u; ++k)
-                        {
-                            if (blanked != 0) blanked[blen++] = spliced[pos];
-                            pos += 1u;
-                        }
-                        found_end = true;
-                        break;
-                    }
-                    if (blanked != 0) blanked[blen++] = spliced[pos];
-                    pos += 1u;
-                }
-                if (!found_end)
-                {
-                    printf("FAIL %s:%zu: unterminated raw string literal\n", rel, line_map[dstart - 1u]);
-                    fails += 1u;
-                    break;
-                }
-                continue;
-            }
-            if (blanked != 0) blanked[blen++] = spliced[pos];
-            pos += 1u;
-            while (pos < slen && spliced[pos] != '"' && spliced[pos] != '\n')
-            {
-                if (spliced[pos] == '\\' && pos + 1u < slen && spliced[pos + 1u] != '\n')
-                {
-                    if (blanked != 0)
-                    {
-                        blanked[blen++] = spliced[pos];
-                        blanked[blen++] = spliced[pos + 1u];
-                    }
-                    pos += 2u;
-                    continue;
-                }
-                if (blanked != 0) blanked[blen++] = spliced[pos];
-                pos += 1u;
-            }
-            if (pos >= slen || spliced[pos] != '"')
-            {
-                printf("FAIL %s:%zu: unterminated string literal\n", rel, line_map[pos > 0u ? pos - 1u : 0u]);
-                fails += 1u;
-                break;
-            }
-            if (blanked != 0) blanked[blen++] = spliced[pos];
-            pos += 1u;
-            continue;
-        }
-        if (ch == '\'')
-        {
-            if (SaIsDigitSep(spliced, pos))
-            {
-                if (blanked != 0) blanked[blen++] = spliced[pos];
-                pos += 1u;
-                continue;
-            }
-            if (blanked != 0) blanked[blen++] = spliced[pos];
-            pos += 1u;
-            while (pos < slen && spliced[pos] != '\'' && spliced[pos] != '\n')
-            {
-                if (spliced[pos] == '\\' && pos + 1u < slen && spliced[pos + 1u] != '\n')
-                {
-                    if (blanked != 0)
-                    {
-                        blanked[blen++] = spliced[pos];
-                        blanked[blen++] = spliced[pos + 1u];
-                    }
-                    pos += 2u;
-                    continue;
-                }
-                if (blanked != 0) blanked[blen++] = spliced[pos];
-                pos += 1u;
-            }
-            if (pos >= slen || spliced[pos] != '\'')
-            {
-                printf("FAIL %s:%zu: unterminated character literal\n", rel, line_map[pos > 0u ? pos - 1u : 0u]);
-                fails += 1u;
-                break;
-            }
-            if (blanked != 0) blanked[blen++] = spliced[pos];
-            pos += 1u;
-            continue;
-        }
-        if (blanked != 0) blanked[blen++] = ch;
-        pos += 1u;
-    }
-
-    if (full_checks && blanked != 0)
-    {
-        size_t lstart = 0u;
-        size_t lno = line_base;
-        size_t j;
-        blanked[blen] = '\0';
-        for (j = 0u; j <= blen; ++j)
-        {
-            if (j == blen || blanked[j] == '\n')
-            {
-                fails += SaCheckDirectiveLine(blanked + lstart, j - lstart, rel, lno, true);
-                lstart = j + 1u;
-                lno += 1u;
-            }
+    sa_scan_splice(raw, raw_len, line_base, &ctx, (char *)ctx.src);
+    while (ctx.pos < ctx.slen) {
+        if (!sa_scan_step(&ctx)) {
+            break;
         }
     }
-
-    free(spliced);
-    free(line_map);
-    free(blanked);
-    return fails;
+    if (full_checks && ctx.blk != 0) {
+        sa_scan_directives(&ctx, line_base);
+    }
+    sa_scan_free_bufs(&ctx);
+    return ctx.fails;
 }
 
 static size_t SaScanMakefile(const char *rel, const char *raw, size_t raw_len)
@@ -1243,158 +1035,35 @@ static int SaCountCharDiff(const char *s, size_t len, char open_ch, char close_c
     return net;
 }
 
+#include "sparkpipe_audit_func_helpers.h"
+
 static void SaExtractFuncsFromFile(const char *rel, const char *full, SaFunc **funcs, size_t *fn_count, size_t *fn_cap)
 {
     SaBuf buf;
+    SaExtractState st;
     char *stripped;
-    size_t i = 0u;
-    bool in_block = false;
     size_t pos = 0u;
-    int depth = 0;
-    int paren = 0;
-    bool in_sig = false;
-    uint32_t start_line = 0u;
-    char sig_name[SA_IDENT_CAP];
-    SaNormLine *body = 0;
-    uint32_t body_len = 0u;
-    uint32_t body_cap = 0u;
-    uint32_t line_idx = 0u;
 
-    if (!SaReadFile(full, &buf)) return;
-    stripped = (char *)malloc(buf.len + 1u);
-    if (stripped == 0) { free(buf.data); return; }
-
-    while (i < buf.len)
+    if (!SaReadFile(full, &buf))
     {
-        if (in_block)
-        {
-            if (buf.data[i] == '\n') stripped[pos++] = '\n';
-            if (i + 1u < buf.len && buf.data[i] == '*' && buf.data[i + 1u] == '/')
-            {
-                in_block = false;
-                i += 2u;
-            }
-            else i += 1u;
-            continue;
-        }
-        if (i + 1u < buf.len && buf.data[i] == '/' && buf.data[i + 1u] == '*')
-        {
-            in_block = true;
-            i += 2u;
-            continue;
-        }
-        if (i + 1u < buf.len && buf.data[i] == '/' && buf.data[i + 1u] == '/')
-        {
-            while (i < buf.len && buf.data[i] != '\n') i += 1u;
-            continue;
-        }
-        stripped[pos++] = buf.data[i++];
+        return;
     }
-    stripped[pos] = '\0';
-    free(buf.data);
-
-    i = 0u;
-    sig_name[0] = '\0';
-    while (i < pos)
+    stripped = sa_alloc_strip_buf(&buf, &pos);
+    sa_free_buf(buf.data);
+    if (stripped == 0)
     {
-        size_t ls = i;
-        size_t le;
-        size_t t;
-        while (i < pos && stripped[i] != '\n') i += 1u;
-        le = i;
-        if (i < pos && stripped[i] == '\n') i += 1u;
-        t = ls;
-        while (t < le && isspace((unsigned char)stripped[t])) t += 1u;
-
-        if (depth == 0 && !in_sig)
-        {
-            if (t < le && stripped[t] != '#' && stripped[t] != '}' && stripped[t] != '{' && stripped[t] != ')' &&
-                memchr(stripped + t, '(', le - t) != 0 &&
-                SaExtractSigName(stripped + t, le - t, sig_name, sizeof(sig_name)))
-            {
-                in_sig = true;
-                body_len = 0u;
-                paren = SaCountCharDiff(stripped + t, le - t, '(', ')');
-                if (paren <= 0)
-                {
-                    if (memchr(stripped + t, '{', le - t) != 0)
-                    {
-                        start_line = line_idx;
-                        depth = SaCountCharDiff(stripped + t, le - t, '{', '}');
-                        if (depth <= 0)
-                        {
-                            in_sig = false;
-                            depth = 0;
-                        }
-                    }
-                    else if (memchr(stripped + t, ';', le - t) != 0)
-                    {
-                        in_sig = false;
-                    }
-                }
-            }
-        }
-        else if (depth > 0)
-        {
-            if (body_len == body_cap)
-            {
-                uint32_t nc = body_cap == 0u ? 64u : body_cap * 2u;
-                SaNormLine *grown = (SaNormLine *)realloc(body, (size_t)nc * sizeof(*grown));
-                if (grown != 0) { body = grown; body_cap = nc; }
-            }
-            if (body_len < body_cap)
-            {
-                body[body_len++] = SaNormalizeCodeLine(stripped + ls, le - ls);
-            }
-            depth += SaCountCharDiff(stripped + ls, le - ls, '{', '}');
-            if (depth <= 0)
-            {
-                if (body_len >= SA_DUP_WINDOW)
-                {
-                    if (*fn_count == *fn_cap)
-                    {
-                        size_t nc = *fn_cap == 0u ? 256u : *fn_cap * 2u;
-                        SaFunc *grown = (SaFunc *)realloc(*funcs, nc * sizeof(*grown));
-                        if (grown != 0) { *funcs = grown; *fn_cap = nc; }
-                    }
-                    if (*fn_count < *fn_cap)
-                    {
-                        SaFunc *f = &(*funcs)[(*fn_count)++];
-                        f->file = SaDupStr(rel, strlen(rel));
-                        f->name = SaDupStr(sig_name, strlen(sig_name));
-                        f->start_line = start_line;
-                        f->end_line = line_idx;
-                        f->lines = (SaNormLine *)malloc((size_t)body_len * sizeof(*f->lines));
-                        if (f->lines != 0) memcpy(f->lines, body, (size_t)body_len * sizeof(*f->lines));
-                        f->line_count = f->lines != 0 ? body_len : 0u;
-                    }
-                }
-                body_len = 0u;
-                in_sig = false;
-                depth = 0;
-            }
-        }
-        else
-        {
-            paren += SaCountCharDiff(stripped + t, le - t, '(', ')');
-            if (paren <= 0)
-            {
-                if (memchr(stripped + t, '{', le - t) != 0)
-                {
-                    start_line = line_idx;
-                    depth = SaCountCharDiff(stripped + t, le - t, '{', '}');
-                    if (depth <= 0) { in_sig = false; depth = 0; }
-                }
-                else if (memchr(stripped + t, ';', le - t) != 0 || memchr(stripped + t, '}', le - t) != 0)
-                {
-                    in_sig = false;
-                }
-            }
-        }
-        line_idx += 1u;
+        return;
     }
-    free(body);
-    free(stripped);
+    memset(&st, 0, sizeof(st));
+    st.rel = rel;
+    st.funcs = funcs;
+    st.fn_count = fn_count;
+    st.fn_cap = fn_cap;
+    st.stripped = stripped;
+    st.pos = pos;
+    sa_scan_lines(&st);
+    sa_free_buf(st.body);
+    sa_free_buf(stripped);
 }
 
 static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, size_t *fn_count, size_t *fn_cap, size_t *files_scanned, size_t *fails)
@@ -1571,230 +1240,40 @@ static void SaPrintJsonString(const char *s)
     putchar('"');
 }
 
-static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
-{
-    SaFunc *funcs = 0;
-    size_t fn_count = 0u;
-    size_t fn_cap = 0u;
-    size_t files_scanned = 0u;
-    size_t r;
-    SaWinBucket *wtab = 0;
-    size_t wcap = 0u;
-    size_t wused = 0u;
-    SaPairBucket *ptab = 0;
-    size_t pcap = 0u;
-    size_t pused = 0u;
-    SaDupHit *hits = 0;
-    size_t hit_count = 0u;
-    size_t hit_cap = 0u;
-    size_t fails = 0u;
-    size_t i;
+#include "sparkpipe_audit_dup_helpers.h"
 
-    for (r = 0u; r < sizeof(SA_DUP_ROOTS) / sizeof(SA_DUP_ROOTS[0]); ++r)
-    {
-        SaWalkDup(root, SA_DUP_ROOTS[r], &funcs, &fn_count, &fn_cap, &files_scanned, &fails);
+static int32_t SaCmdDup(const char *root, uint32_t min_lines, bool json_mode) {
+    SaDupCtx ctx;
+    size_t root_count = sizeof(SA_DUP_ROOTS) / sizeof(SA_DUP_ROOTS[0]);
+    size_t idx;
+
+    memset(&ctx, 0, sizeof(ctx));
+    for (idx = 0u; idx < root_count; ++idx) {
+        SaWalkDup(
+            root, SA_DUP_ROOTS[idx],
+            &ctx.funcs, &ctx.fn_count, &ctx.fn_cap, &ctx.files, &ctx.fails);
     }
-
-    for (i = 0u; i < fn_count; ++i)
-    {
-        uint32_t off;
-        if (funcs[i].line_count < SA_DUP_WINDOW) continue;
-        for (off = 0u; off + SA_DUP_WINDOW <= funcs[i].line_count; ++off)
-        {
-            uint64_t wh[SA_DUP_WINDOW];
-            uint32_t k;
-            uint32_t info = 0u;
-            for (k = 0u; k < SA_DUP_WINDOW; ++k)
-            {
-                wh[k] = funcs[i].lines[off + k].hash;
-                if (funcs[i].lines[off + k].informative) info += 1u;
-            }
-            if (info >= 3u)
-            {
-                uint64_t h = SaFnv1a(wh, sizeof(wh));
-                SaWinTableInsert(&wtab, &wcap, &wused, h, (uint32_t)i, off);
-            }
-        }
+    for (idx = 0u; idx < ctx.fn_count; ++idx) {
+        sa_dup_win_fn(&ctx, (uint32_t)idx);
     }
-
-    for (i = 0u; i < wcap; ++i)
-    {
-        uint32_t a;
-        uint32_t b;
-        if (wtab[i].hash == 0u || wtab[i].count < 2u || wtab[i].count > SA_DUP_MAX_OCC) continue;
-        for (a = 0u; a < wtab[i].count; ++a)
-        {
-            for (b = a + 1u; b < wtab[i].count; ++b)
-            {
-                uint32_t fa = wtab[i].occ[a].fn_idx;
-                uint32_t fb = wtab[i].occ[b].fn_idx;
-                uint32_t oa = wtab[i].occ[a].offset;
-                uint32_t ob = wtab[i].occ[b].offset;
-                uint64_t key;
-                if (fa == fb) continue;
-                if (fa > fb)
-                {
-                    uint32_t t = fa; fa = fb; fb = t;
-                    t = oa; oa = ob; ob = t;
-                }
-                key = (((uint64_t)(fa + 1u)) << 32u) | (uint64_t)(fb + 1u);
-                SaPairTableInsert(&ptab, &pcap, &pused, key, oa, ob);
-            }
-        }
+    for (idx = 0u; idx < ctx.wcap; ++idx) {
+        sa_dup_pair_bucket(&ctx, &ctx.wtab[idx]);
     }
-
-    for (i = 0u; i < wcap; ++i) free(wtab[i].occ);
-    free(wtab);
-
-    for (i = 0u; i < pcap; ++i)
-    {
-        uint32_t fa;
-        uint32_t fb;
-        uint32_t s;
-        uint32_t run_a0 = 0u;
-        uint32_t run_b0 = 0u;
-        uint32_t prev_a = 0u;
-        uint32_t prev_b = 0u;
-        uint32_t matched = 0u;
-        bool in_run = false;
-
-        if (ptab[i].key == 0u || (uint64_t)ptab[i].count * SA_DUP_WINDOW < min_lines) continue;
-        fa = (uint32_t)(ptab[i].key >> 32u) - 1u;
-        fb = (uint32_t)(ptab[i].key & 0xffffffffu) - 1u;
-        qsort(ptab[i].seeds, ptab[i].count, sizeof(*ptab[i].seeds), SaCmpSeed);
-
-        for (s = 0u; s < ptab[i].count; ++s)
-        {
-            uint32_t oa = ptab[i].seeds[s].a_off;
-            uint32_t ob = ptab[i].seeds[s].b_off;
-            uint32_t k;
-            uint32_t step = 0u;
-            for (k = 0u; k < SA_DUP_WINDOW; ++k)
-            {
-                if (funcs[fa].lines[oa + k].informative &&
-                    funcs[fa].lines[oa + k].hash == funcs[fb].lines[ob + k].hash)
-                {
-                    step += 1u;
-                }
-            }
-            if (!in_run)
-            {
-                in_run = true;
-                run_a0 = prev_a = oa;
-                run_b0 = prev_b = ob;
-                matched = step;
-                continue;
-            }
-            if (oa > prev_a && ob > prev_b && (oa - prev_a) == (ob - prev_b) && (oa - prev_a) <= SA_DUP_MAX_GAP)
-            {
-                uint32_t delta = oa - prev_a;
-                uint32_t overlap = delta < SA_DUP_WINDOW ? (SA_DUP_WINDOW - delta) : 0u;
-                if (step > overlap) matched += (step - overlap);
-                prev_a = oa;
-                prev_b = ob;
-                continue;
-            }
-            if (matched >= min_lines)
-            {
-                if (hit_count == hit_cap)
-                {
-                    size_t nc = hit_cap == 0u ? 64u : hit_cap * 2u;
-                    SaDupHit *grown = (SaDupHit *)realloc(hits, nc * sizeof(*grown));
-                    if (grown != 0) { hits = grown; hit_cap = nc; }
-                }
-                if (hit_count < hit_cap)
-                {
-                    SaDupHit *h = &hits[hit_count++];
-                    h->fn_a = fa;
-                    h->fn_b = fb;
-                    h->a_start = funcs[fa].start_line + run_a0 + 1u;
-                    h->a_end = funcs[fa].start_line + prev_a + SA_DUP_WINDOW + 1u;
-                    if (h->a_end > funcs[fa].end_line + 1u) h->a_end = funcs[fa].end_line + 1u;
-                    h->b_start = funcs[fb].start_line + run_b0 + 1u;
-                    h->b_end = funcs[fb].start_line + prev_b + SA_DUP_WINDOW + 1u;
-                    if (h->b_end > funcs[fb].end_line + 1u) h->b_end = funcs[fb].end_line + 1u;
-                    h->matched = matched;
-                }
-            }
-            run_a0 = prev_a = oa;
-            run_b0 = prev_b = ob;
-            matched = step;
-        }
-        if (in_run && matched >= min_lines)
-        {
-            if (hit_count == hit_cap)
-            {
-                size_t nc = hit_cap == 0u ? 64u : hit_cap * 2u;
-                SaDupHit *grown = (SaDupHit *)realloc(hits, nc * sizeof(*grown));
-                if (grown != 0) { hits = grown; hit_cap = nc; }
-            }
-            if (hit_count < hit_cap)
-            {
-                SaDupHit *h = &hits[hit_count++];
-                h->fn_a = fa;
-                h->fn_b = fb;
-                h->a_start = funcs[fa].start_line + run_a0 + 1u;
-                h->a_end = funcs[fa].start_line + prev_a + SA_DUP_WINDOW + 1u;
-                if (h->a_end > funcs[fa].end_line + 1u) h->a_end = funcs[fa].end_line + 1u;
-                h->b_start = funcs[fb].start_line + run_b0 + 1u;
-                h->b_end = funcs[fb].start_line + prev_b + SA_DUP_WINDOW + 1u;
-                if (h->b_end > funcs[fb].end_line + 1u) h->b_end = funcs[fb].end_line + 1u;
-                h->matched = matched;
-            }
-        }
+    sa_dup_free_wins(&ctx);
+    for (idx = 0u; idx < ctx.pcap; ++idx) {
+        sa_dup_scan_seeds(&ctx, &ctx.ptab[idx], min_lines);
     }
-
-    for (i = 0u; i < pcap; ++i) free(ptab[i].seeds);
-    free(ptab);
-
-    if (hit_count > 1u)
-    {
-        qsort(hits, hit_count, sizeof(*hits), SaCmpHit);
+    sa_dup_free_pairs(&ctx);
+    if (ctx.hit_count > 1u) {
+        qsort(ctx.hits, ctx.hit_count, sizeof(*ctx.hits), SaCmpHit);
     }
-
-    if (json_mode)
-    {
-        printf("{\"files\":%zu,\"functions\":%zu,\"min_lines\":%u,\"hits\":[", files_scanned, fn_count, min_lines);
-        for (i = 0u; i < hit_count; ++i)
-        {
-            const SaDupHit *h = &hits[i];
-            printf("%s{\"matched_lines\":%u,\"a\":{\"file\":", i == 0u ? "" : ",", h->matched);
-            SaPrintJsonString(funcs[h->fn_a].file);
-            printf(",\"function\":");
-            SaPrintJsonString(funcs[h->fn_a].name);
-            printf(",\"lines\":[%u,%u]},\"b\":{\"file\":", h->a_start, h->a_end);
-            SaPrintJsonString(funcs[h->fn_b].file);
-            printf(",\"function\":");
-            SaPrintJsonString(funcs[h->fn_b].name);
-            printf(",\"lines\":[%u,%u]}}", h->b_start, h->b_end);
-        }
-        printf("]}\n");
+    if (json_mode) {
+        sa_dup_print_json(&ctx, min_lines);
+    } else {
+        sa_dup_print_md(&ctx, min_lines);
     }
-    else
-    {
-        printf("# Duplicate-code scan (sparkpipe_audit dup)\n\n");
-        printf("- files scanned: %zu, functions parsed: %zu, threshold >= %u matched lines, hits: %zu\n\n",
-            files_scanned, fn_count, min_lines, hit_count);
-        printf("| # | matched | A | B |\n|---|---------|---|---|\n");
-        for (i = 0u; i < hit_count; ++i)
-        {
-            const SaDupHit *h = &hits[i];
-            printf("| %zu | %u | `%s:%s:%u-%u` | `%s:%s:%u-%u` |\n",
-                i + 1u, h->matched,
-                funcs[h->fn_a].file, funcs[h->fn_a].name, h->a_start, h->a_end,
-                funcs[h->fn_b].file, funcs[h->fn_b].name, h->b_start, h->b_end);
-        }
-    }
-
-    free(hits);
-    for (i = 0u; i < fn_count; ++i)
-    {
-        free(funcs[i].file);
-        free(funcs[i].name);
-        free(funcs[i].lines);
-    }
-    free(funcs);
-    return fails > 0u ? 1 : 0;
+    sa_dup_free_all(&ctx);
+    return ctx.fails > 0u ? 1 : 0;
 }
 
 static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fails)

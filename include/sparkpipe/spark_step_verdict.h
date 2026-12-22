@@ -25,7 +25,8 @@ static inline SparkStepVerdict SparkStepVerdictClassify(const uint32_t *tokens,u
 
 static inline const char *SparkStepVerdictName(SparkStepVerdict verdict)
 {
-	static const char *const names[SPARK_STEP_VERDICT_COUNT] = {"commit","rollback-local","rollback-remote","mixed","poison-lost"};
+	static const char *const names[SPARK_STEP_VERDICT_COUNT] =
+    {"commit","rollback-local","rollback-remote","mixed","poison-lost"};
 	return((uint32_t)verdict < SPARK_STEP_VERDICT_COUNT ? names[verdict] : "invalid");
 }
 

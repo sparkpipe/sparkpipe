@@ -109,7 +109,8 @@ static inline SparkStatus D41ScheduleLayerC(const D41ScheduleOps *ops, void *sta
 	return status;
 }
 
-static inline SparkStatus D41ScheduleRun(const D41ScheduleOps *ops, void *state, const SparkStageRunnerStep *step, void *queue, void *frame)
+static inline SparkStatus D41ScheduleRun(const D41ScheduleOps *ops, void *state, const SparkStageRunnerStep *step,
+    void *queue, void *frame)
 {
 	SparkStatus status = ops->begin(state, step, queue, frame);
 	if ( status != SPARK_STATUS_OK )

@@ -485,48 +485,113 @@ uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int *fds, uint3
 	return count;
 }
 
+static void ds_flush_reply(SparkDraftServer *server)
+{
+    if (server->socket_fd != DRAFT_SERVER_CLOSED && server->reply_sent < server->reply_bytes) {
+        DraftServerSend(server);
+    }
+}
+
+static uint32_t ds_check_timeout(SparkDraftServer *server)
+{
+    if (server->deadline_ns == 0u || SparkMonotonicNs() <= server->deadline_ns) {
+        return 0u;
+    }
+    fprintf(stderr,
+        "sparkpipe_draft_server: port %u dropped a connection that stalled for %u ms inside an exchange\n",
+        server->port,
+        server->io_timeout_ms);
+    DraftServerDrop(server);
+    return 1u;
+}
+
+static uint32_t ds_zero_copy_body(SparkDraftServer *server)
+{
+    const uintptr_t align_mask = (uintptr_t)(sizeof(uint32_t) - 1u);
+    if (server->body_got != 0u || server->rx_buffer == 0) {
+        return 0u;
+    }
+    if (server->rx_tail - server->rx_head < server->body_expected) {
+        return 0u;
+    }
+    if ((((uintptr_t)(server->rx_buffer + server->rx_head)) & align_mask) != 0u) {
+        return 0u;
+    }
+    server->body_view = server->rx_buffer + server->rx_head;
+    server->rx_head += server->body_expected;
+    server->body_got = server->body_expected;
+    return 1u;
+}
+
+static uint32_t ds_step_header(SparkDraftServer *server, SparkStatus *status_out)
+{
+    if (DraftServerReceive(server, server->header, sizeof(server->header), &server->header_got) == 0u) {
+        ds_flush_reply(server);
+        *status_out = SPARK_STATUS_PENDING;
+        return 0u;
+    }
+    DraftServerHeaderDone(server);
+    return 1u;
+}
+
+static uint32_t ds_step_body(SparkDraftServer *server, SparkDraftServerRequest *request_out,
+    SparkStatus *status_out)
+{
+    if (ds_zero_copy_body(server) == 0u) {
+        if (DraftServerReceive(server, server->body, server->body_expected, &server->body_got) == 0u) {
+            ds_flush_reply(server);
+            *status_out = SPARK_STATUS_PENDING;
+            return 0u;
+        }
+        server->body_view = server->body;
+    }
+    if (DraftServerBodyDone(server, request_out) != 0u) {
+        *status_out = SPARK_STATUS_OK;
+        return 0u;
+    }
+    return 1u;
+}
+
+static uint32_t ds_step_phase(SparkDraftServer *server, SparkDraftServerRequest *request_out,
+    SparkStatus *status_out)
+{
+    const uint32_t phase = server->phase;
+    if (server->socket_fd == DRAFT_SERVER_CLOSED || phase == DRAFT_SERVER_PHASE_ANSWER) {
+        *status_out = SPARK_STATUS_PENDING;
+        return 0u;
+    }
+    if (ds_check_timeout(server) != 0u) {
+        *status_out = SPARK_STATUS_PENDING;
+        return 0u;
+    }
+    if (phase == DRAFT_SERVER_PHASE_HEADER) {
+        return ds_step_header(server, status_out);
+    }
+    if (phase == DRAFT_SERVER_PHASE_BODY) {
+        return ds_step_body(server, request_out, status_out);
+    }
+    if (phase == DRAFT_SERVER_PHASE_SEND) {
+        DraftServerSend(server);
+        if (server->phase == DRAFT_SERVER_PHASE_SEND) {
+            *status_out = SPARK_STATUS_PENDING;
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
 SparkStatus SparkDraftServerAdvance(SparkDraftServer *server, SparkDraftServerRequest *request_out)
 {
-	if ( server == 0 || request_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( DraftServerCanAccept(server) ) DraftServerAccept(server);
-	for ( ;; ) {
-		const uint32_t phase = server->phase;
-		if ( server->socket_fd == DRAFT_SERVER_CLOSED || phase == DRAFT_SERVER_PHASE_ANSWER )
-			return SPARK_STATUS_PENDING;
-		if ( server->deadline_ns != 0u && SparkMonotonicNs() > server->deadline_ns ) {
-			fprintf(stderr, "sparkpipe_draft_server: port %u dropped a connection that stalled for %u ms inside an exchange\n", server->port,
-				server->io_timeout_ms);
-			DraftServerDrop(server);
-			return SPARK_STATUS_PENDING;
-		}
-		if ( phase == DRAFT_SERVER_PHASE_HEADER ) {
-			if ( DraftServerReceive(server, server->header, sizeof(server->header), &server->header_got) == 0u ) {
-				if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->reply_sent < server->reply_bytes )
-					DraftServerSend(server);
-				return SPARK_STATUS_PENDING;
-			}
-			DraftServerHeaderDone(server);
-		} else if ( phase == DRAFT_SERVER_PHASE_BODY ) {
-			if ( server->body_got == 0u && server->rx_buffer != 0 &&
-				server->rx_tail - server->rx_head >= server->body_expected &&
-				(((uintptr_t)(server->rx_buffer + server->rx_head)) & (sizeof(uint32_t) - 1u)) == 0u ) {
-				server->body_view = server->rx_buffer + server->rx_head;
-				server->rx_head += server->body_expected;
-				server->body_got = server->body_expected;
-			} else {
-				if ( DraftServerReceive(server, server->body, server->body_expected, &server->body_got) == 0u ) {
-					if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->reply_sent < server->reply_bytes )
-						DraftServerSend(server);
-					return SPARK_STATUS_PENDING;
-				}
-				server->body_view = server->body;
-			}
-			if ( DraftServerBodyDone(server, request_out) != 0u ) return SPARK_STATUS_OK;
-		} else if ( phase == DRAFT_SERVER_PHASE_SEND ) {
-			DraftServerSend(server);
-			if ( server->phase == DRAFT_SERVER_PHASE_SEND ) return SPARK_STATUS_PENDING;
-		}
-	}
+    SparkStatus status = SPARK_STATUS_PENDING;
+    if (server == 0 || request_out == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (DraftServerCanAccept(server)) {
+        DraftServerAccept(server);
+    }
+    while (ds_step_phase(server, request_out, &status) != 0u) {
+    }
+    return status;
 }
 
 void SparkDraftServerBeginBatch(SparkDraftServer *server)

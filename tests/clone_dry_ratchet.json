@@ -1,0 +1,11 @@
+{
+  "limits": {
+    "min_clone_tokens": 80,
+    "shingle_k": 12,
+    "jaccard_threshold": 0.8
+  },
+  "ceiling": {
+    "clone_pairs": 127,
+    "cloned_functions": 144
+  }
+}

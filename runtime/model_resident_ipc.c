@@ -479,56 +479,30 @@ static uint32_t SparkModelResidentIpcPrepareSubmit(SparkModelResidentIpcSubmit *
 	return offset + submission->lane_count * SPARK_MODEL_SERVING_LANE_BYTES;
 }
 
+#include "model_resident_ipc_helpers.h"
+
 static SparkStatus SparkModelResidentIpcEncodeSubmissionKind(const SparkModelServingSubmission *submission,
 	uint64_t message_id, uint32_t message_kind, uint64_t client_generation, void *message_buffer,
 	uint32_t message_capacity, uint32_t *message_bytes_out)
 {
 	SparkModelResidentIpcSubmit *wire;
-	uint8_t *bytes;
-	uint32_t message_bytes,offset;
-	SparkStatus status;
-	if ( submission == 0 || message_id == 0u || message_buffer == 0 || message_bytes_out == 0 || (message_kind != SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE && message_kind != SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE) || ((message_kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE) != (client_generation != 0u)) || submission->lanes == 0 || submission->hidden_input_address != 0 || submission->hidden_input_bytes != 0u || submission->boundary_sideband_input_address != 0 || submission->boundary_sideband_input_bytes != 0u || submission->hidden_output_address != 0 || submission->hidden_output_bytes != 0u || submission->boundary_sideband_output_address != 0 || submission->boundary_sideband_output_bytes != 0u || (submission->row_count != 0u && (submission->token_ids == 0 || submission->row_lane_indices == 0 || submission->row_positions == 0 || submission->row_sequence_ids == 0)) || (submission->model_extension_bytes != 0u && submission->model_extension == 0) || (submission->cache_block_identity_count != 0u) != (submission->cache_block_identities != 0) || ((submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u) != (submission->row_parent_rows != 0) || ((submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u) != (submission->row_slots != 0) )
+	uint32_t msg_bytes, off, tree_rows;
+	SparkStatus st;
+	if (message_buffer == 0 || message_bytes_out == 0 ||
+		smr_ipc_valid_sub(submission, message_id, message_kind, client_generation) == 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelResidentIpcCalculateSubmitBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,
-		(submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ? submission->row_count : 0u,&message_bytes);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	if ( message_capacity < message_bytes ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	tree_rows = (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ? submission->row_count : 0u;
+	st = SparkModelResidentIpcCalculateSubmitBytes(submission->lane_count, submission->row_count,
+		submission->cache_block_identity_count, submission->model_extension_bytes, tree_rows, &msg_bytes);
+	if (st != SPARK_STATUS_OK) SPARK_RETURN(st);
+	if (message_capacity < msg_bytes) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	wire = (SparkModelResidentIpcSubmit *)message_buffer;
-	bytes = (uint8_t *)message_buffer;
-	offset = SparkModelResidentIpcPrepareSubmit(wire, submission, message_kind, message_bytes, message_id, client_generation);
-	wire->token_ids_offset = offset;
-	if ( submission->row_count != 0u )
-		memcpy(bytes + offset,submission->token_ids,submission->row_count * sizeof(uint32_t));
-	offset += submission->row_count * sizeof(uint32_t);
-	wire->row_lane_indices_offset = offset;
-	if ( submission->row_count != 0u )
-		memcpy(bytes + offset,submission->row_lane_indices,submission->row_count * sizeof(uint32_t));
-	offset += submission->row_count * sizeof(uint32_t);
-	wire->row_positions_offset = offset;
-	if ( submission->row_count != 0u )
-		memcpy(bytes + offset,submission->row_positions,submission->row_count * sizeof(uint64_t));
-	offset += submission->row_count * sizeof(uint64_t);
-	wire->row_sequence_ids_offset = offset;
-	if ( submission->row_count != 0u )
-		memcpy(bytes + offset,submission->row_sequence_ids,submission->row_count * sizeof(uint64_t));
-	offset += submission->row_count * sizeof(uint64_t);
-	wire->row_parent_rows_offset = offset;
-	if ( wire->tree_row_count != 0u )
-		memcpy(bytes + offset,submission->row_parent_rows,wire->tree_row_count * sizeof(uint32_t));
-	offset += wire->tree_row_count * sizeof(uint32_t);
-	wire->row_slots_offset = offset;
-	if ( wire->tree_row_count != 0u )
-		memcpy(bytes + offset,submission->row_slots,wire->tree_row_count * sizeof(uint32_t));
-	offset += wire->tree_row_count * sizeof(uint32_t);
-	wire->cache_block_identities_offset = offset;
-	if ( submission->cache_block_identity_count != 0u )
-		memcpy(bytes + offset,submission->cache_block_identities,submission->cache_block_identity_count * sizeof(SparkModelServingCacheIdentity));
-	offset += submission->cache_block_identity_count * sizeof(SparkModelServingCacheIdentity);
-	wire->model_extension_offset = offset;
-	if ( submission->model_extension_bytes != 0u )
-		memcpy(bytes + offset,submission->model_extension,submission->model_extension_bytes);
-	*message_bytes_out = message_bytes;
-	return(SPARK_STATUS_OK);
+	off = SparkModelResidentIpcPrepareSubmit(
+		wire, submission, message_kind, msg_bytes, message_id, client_generation);
+	smr_ipc_write_payload(wire, submission, (uint8_t *)message_buffer, off);
+	*message_bytes_out = msg_bytes;
+	return SPARK_STATUS_OK;
 }
 
 void SparkModelResidentIpcContinueTokenOf(const SparkModelServingLane *lane, SparkModelResidentIpcContinueToken *token)
@@ -846,8 +820,7 @@ static SparkStatus SparkModelResidentIpcValidateSpanLayout(const SparkModelResid
 }
 
 SparkStatus SparkModelResidentIpcExpandSpans(const void *message_buffer, uint32_t message_bytes, void *expanded_buffer,
-	uint32_t expanded_capacity, uint32_t *expanded_bytes_out)
-{
+	uint32_t expanded_capacity, uint32_t *expanded_bytes_out) {
 	const SparkModelResidentIpcSubmit *wire;
 	const SparkModelServingLane *lanes;
 	const uint32_t *lane_rows;

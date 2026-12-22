@@ -89,7 +89,8 @@ SparkStatus SparkDraftBridgeFlushBatch(SparkDraftBridge *bridge);
 SparkStatus SparkDraftBridgeReply(SparkDraftBridge *bridge, SparkDraftBridgeNode *nodes_out, uint32_t *node_count_out,
     SparkDraftBridgeProposalInfo *info_out);
 void SparkDraftBridgeCancel(SparkDraftBridge *bridge);
-uint32_t SparkDraftBridgePoll(const SparkDraftBridge *bridge, int *fd_out, uint32_t *events_out, uint64_t *deadline_ns_out);
+uint32_t SparkDraftBridgePoll(const SparkDraftBridge *bridge, int32_t *fd_out, uint32_t *events_out,
+    uint64_t *deadline_ns_out);
 
 #ifdef __cplusplus
 }

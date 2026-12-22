@@ -22,7 +22,8 @@ typedef struct SparkWeightdPacer {
 	void *context;
 } SparkWeightdPacer;
 
-SparkStatus SparkWeightdPacerInitialize(SparkWeightdPacer *pacer,uint64_t bytes_per_second,SparkWeightdPacerClock clock,SparkWeightdPacerSleep sleep,void *context);
+SparkStatus SparkWeightdPacerInitialize(
+    SparkWeightdPacer *pacer,uint64_t bytes_per_second,SparkWeightdPacerClock clock,SparkWeightdPacerSleep sleep,void *context);
 SparkStatus SparkWeightdPacerTake(SparkWeightdPacer *pacer,uint64_t bytes,uint32_t serving);
 
 #ifdef __cplusplus

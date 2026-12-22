@@ -99,6 +99,12 @@ ENGINE_PATHS = (
 FAST_TESTS = (
     "tests/test_ci_lanes.py",
     "tests/test_code_size.py",
+    "tests/test_ctoken_limits.py",
+    "tests/test_simplicity.py",
+    "tests/test_name_clarity.py",
+    "tests/test_clone_dry.py",
+    "tests/test_layering.py",
+    "tests/test_c_safety_style.py",
     "tests/test_complexity_ceiling.py",
     "tests/test_memory_contracts.py",
     "tests/test_no_build_defaults.py",

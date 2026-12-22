@@ -20,7 +20,8 @@ typedef struct SparkWeightdDirectStats {
 	uint32_t readers;
 } SparkWeightdDirectStats;
 
-typedef SparkStatus (*SparkWeightdDirectSink)(void *context,uint32_t span_index,uint64_t span_offset,const uint8_t *data,uint64_t bytes);
+typedef SparkStatus (*SparkWeightdDirectSink)(
+    void *context,uint32_t span_index,uint64_t span_offset,const uint8_t *data,uint64_t bytes);
 
 typedef struct SparkWeightdDirect SparkWeightdDirect;
 
@@ -32,7 +33,8 @@ SparkStatus SparkWeightdDirectCreate(uint64_t block_bytes,uint32_t readers,Spark
 void SparkWeightdDirectDestroy(SparkWeightdDirect *direct);
 int32_t SparkWeightdDirectOpen(const char *path,uint32_t *is_direct);
 int32_t SparkWeightdDirectReopen(int32_t fd,uint32_t *is_direct);
-SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint32_t is_direct,const SparkWeightdDirectSpan *spans,uint32_t span_count,SparkWeightdDirectSink sink,void *context,SparkWeightdDirectStats *stats);
+SparkStatus SparkWeightdDirectStream(
+    SparkWeightdDirect *direct,int32_t fd,uint32_t is_direct,const SparkWeightdDirectSpan *spans,uint32_t span_count,SparkWeightdDirectSink sink,void *context,SparkWeightdDirectStats *stats);
 
 #ifdef __cplusplus
 }

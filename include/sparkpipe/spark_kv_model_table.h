@@ -31,7 +31,8 @@ typedef struct SparkKvModelTable {
 
 SparkStatus SparkKvModelTableValidate(const SparkKvModelTable *table);
 
-SparkStatus SparkKvBackendInitialize(const SparkKvModelTable *table, SparkKvCacheArena *arena, SparkKvPageCache *page_cache,
+SparkStatus SparkKvBackendInitialize(const SparkKvModelTable *table, SparkKvCacheArena *arena,
+    SparkKvPageCache *page_cache,
     SparkKvPageStore *page_store);
 
 #ifdef __cplusplus

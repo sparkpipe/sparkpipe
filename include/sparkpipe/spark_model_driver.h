@@ -143,7 +143,8 @@ typedef struct SparkModelDriverCompletion {
     uint64_t host_staging_bytes;
 } SparkModelDriverCompletion;
 
-typedef void (*SparkModelDriverCompletionFunction)(void *completion_context, const SparkModelDriverCompletion *completion);
+typedef void (*SparkModelDriverCompletionFunction)(void *completion_context,
+    const SparkModelDriverCompletion *completion);
 typedef void (*SparkModelDriverWakeFunction)(void *wake_context);
 
 typedef struct SparkModelDriverFrame {
@@ -366,7 +367,8 @@ typedef struct SparkModelDriverInterface {
     const SparkModelDriverDescriptor *descriptor;
     SparkStatus (*create)(const SparkModelDriverCreateRequest *request, void **driver_instance);
     void (*destroy)(void *driver_instance);
-    SparkStatus (*admit)(void *driver_instance, const SparkModelDriverAdmissionRequest *request, SparkModelDriverAdmissionDecision *decision);
+    SparkStatus (*admit)(void *driver_instance, const SparkModelDriverAdmissionRequest *request,
+        SparkModelDriverAdmissionDecision *decision);
     SparkStatus (*snapshot)(void *driver_instance, uint32_t program_id, SparkModelDriverRuntimeSnapshot *snapshot);
 } SparkModelDriverInterface;
 

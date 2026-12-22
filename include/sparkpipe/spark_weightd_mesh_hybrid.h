@@ -97,7 +97,8 @@ static_assert(sizeof(SparkWeightdMeshHybridTrigger) == 64u, "hybrid trigger occu
 static_assert(offsetof(SparkWeightdMeshHybridCtrl,cpu_mode) == 256u &&
     offsetof(SparkWeightdMeshHybridCtrl,gpu_busy) == 320u && offsetof(SparkWeightdMeshHybridCtrl,trigger) == 384u &&
     offsetof(SparkWeightdMeshHybridCtrl,gpu_pi) == 512u && offsetof(SparkWeightdMeshHybridCtrl,cpu_sq_limit) == 640u &&
-    offsetof(SparkWeightdMeshHybridCtrl,peers) == 768u && offsetof(SparkWeightdMeshHybridCtrl,cpu_issued_seq) == 1792u &&
+    offsetof(SparkWeightdMeshHybridCtrl,peers) == 768u && offsetof(SparkWeightdMeshHybridCtrl,cpu_issued_seq) ==
+        1792u &&
     sizeof(SparkWeightdMeshHybridCtrl) == 1856u,
     "hybrid control block keeps CPU, GPU, trigger, credit, and peer lines isolated");
 

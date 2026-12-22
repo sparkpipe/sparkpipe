@@ -48,7 +48,8 @@ typedef struct SparkDrafterModuleInterface {
 	const char *name;
 	SparkStatus (*open)(const SparkDrafterModuleLane *lane, void **state, SparkDrafterModuleBind *bind);
 	SparkStatus (*ingest)(void *state, const SparkTapStreamReaderFrame *frame);
-	SparkStatus (*propose)(void *state, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes, uint32_t capacity,
+	SparkStatus (*propose)(void *state, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes,
+    uint32_t capacity,
 		uint32_t *count);
 	SparkStatus (*close)(void *state);
 } SparkDrafterModuleInterface;

@@ -647,58 +647,197 @@ static uint32_t SparkModelResidentDeploymentEndpointsEqual(const SparkModelResid
 	return(left->tcp_port == right->tcp_port && strcmp(left->tcp_host,right->tcp_host) == 0 ? 1u : 0u);
 }
 
+static uint32_t SparkDeploymentHostIsWildcard(const char *host)
+{
+	if ( strcmp(host, "0.0.0.0") == 0 )
+		return(1u);
+	if ( strcmp(host, "::") == 0 )
+		return(1u);
+	if ( strcmp(host, "*") == 0 )
+		return(1u);
+	return(0u);
+}
+
+static SparkStatus SparkDeploymentValidatePaths(const SparkModelResidentDeployment *deployment)
+{
+	if ( !SparkPathIsNormalized(deployment->adapter_shared_object_path, false) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( !SparkPathIsNormalized(deployment->driver_shared_object_path, false) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( SparkModelResidentDeploymentHasText(deployment->driver_program_name) == 0u )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( !SparkPathIsNormalized(deployment->transport_shared_object_path, false) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( SparkModelResidentDeploymentHasText(deployment->transport_mode) == 0u )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( deployment->tokenizer_asset_path != 0 && !SparkPathIsNormalized(deployment->tokenizer_asset_path, false) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( deployment->tokenizer_vocabulary_size != 0u &&
+		deployment->runtime_limits.output_vocabulary != deployment->tokenizer_vocabulary_size )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SparkDeploymentValidateKvLimits(const SparkModelResidentDeployment *deployment)
+{
+	if ( (deployment->runtime_limits.kv_logical_page_capacity == 0u) !=
+		(deployment->runtime_limits.kv_physical_page_capacity == 0u) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->runtime_limits.kv_physical_page_capacity != 0u ) {
+		if ( deployment->runtime_limits.kv_physical_page_capacity <
+			deployment->runtime_limits.max_active_sequence_count )
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( deployment->runtime_limits.kv_logical_page_capacity <
+			deployment->runtime_limits.resident_sequence_capacity )
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( deployment->runtime_limits.kv_physical_page_capacity >
+			deployment->runtime_limits.kv_logical_page_capacity )
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SparkDeploymentValidateLimits(const SparkModelResidentDeployment *deployment)
+{
+	SparkStatus status;
+	if ( deployment->runtime_limits.max_inflight_submission_count == 0u ||
+		deployment->runtime_limits.max_inflight_submission_count >
+		SPARK_MODEL_SERVING_ADAPTER_MAX_INFLIGHT_SUBMISSION_COUNT )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->runtime_limits.max_active_sequence_count == 0u ||
+		deployment->runtime_limits.max_active_sequence_count >
+		SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->runtime_limits.max_input_row_count < deployment->runtime_limits.max_active_sequence_count ||
+		deployment->runtime_limits.max_input_row_count > SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->runtime_limits.resident_sequence_capacity <
+		deployment->runtime_limits.max_active_sequence_count ||
+		deployment->runtime_limits.resident_sequence_capacity >
+		SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->max_shared_input_row_count > deployment->runtime_limits.max_input_row_count )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	status = SparkDeploymentValidateKvLimits(deployment);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	if ( deployment->max_sequence_positions == 1u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( strcmp(deployment->transport_mode, "host-rdma") != 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->transport_control_port_base == 0u ||
+		deployment->transport_control_port_base > UINT16_MAX - (deployment->node_count - 1u) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SparkDeploymentValidateNodePaths(const SparkModelResidentDeploymentNode *node)
+{
+	if ( !SparkPathIsNormalized(node->runtime_root, true) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( SparkModelResidentDeploymentHasText(node->node_target) == 0u )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( SparkModelResidentDeploymentHasText(node->transport_host) == 0u )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( !SparkPathIsNormalized(node->adapter_configuration_path, false) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( node->kv_backing_directory == 0 || !SparkPathIsNormalized(node->kv_backing_directory, true) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( node->kv_partition == 0 || !SparkPathIsNormalized(node->kv_partition, true) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( node->kv_snapshot_directory != 0 && !SparkPathIsNormalized(node->kv_snapshot_directory, true) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( SparkModelResidentEndpointValidate(&node->control_endpoint) != SPARK_STATUS_OK )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SparkDeploymentValidateNodeUnique(
+	const SparkModelResidentDeployment *deployment,
+	uint32_t index)
+{
+	const SparkModelResidentDeploymentNode *node;
+	const SparkModelResidentDeploymentNode *other;
+	uint32_t previous;
+	node = &deployment->nodes[index];
+	for (previous = 0u; previous < index; previous++) {
+		other = &deployment->nodes[previous];
+		if ( strcmp(node->transport_host, other->transport_host) == 0 )
+			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+		if ( SparkModelResidentDeploymentEndpointsEqual(&node->control_endpoint, &other->control_endpoint) != 0u )
+			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	}
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SparkDeploymentValidateNode(
+	const SparkModelResidentDeployment *deployment,
+	uint32_t index,
+	uint8_t *ranks,
+	uint8_t *stages)
+{
+	const SparkModelResidentDeploymentNode *node;
+	SparkStatus status;
+	node = &deployment->nodes[index];
+	if ( node->rank_index >= deployment->node_count || node->stage_index >= deployment->node_count )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( ranks[node->rank_index] != 0u || stages[node->stage_index] != 0u )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	status = SparkDeploymentValidateNodePaths(node);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	if ( SparkDeploymentHostIsWildcard(node->transport_host) != 0u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( node->control_endpoint.kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_TCP &&
+		SparkDeploymentHostIsWildcard(node->control_endpoint.tcp_host) != 0u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	status = SparkDeploymentValidateNodeUnique(deployment, index);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	ranks[node->rank_index] = 1u;
+	stages[node->stage_index] = 1u;
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SparkDeploymentValidateNodes(
+	const SparkModelResidentDeployment *deployment,
+	uint8_t *ranks,
+	uint8_t *stages)
+{
+	uint32_t index;
+	SparkStatus status;
+	for (index = 0u; index < deployment->node_count; index++) {
+		status = SparkDeploymentValidateNode(deployment, index, ranks, stages);
+		if ( status != SPARK_STATUS_OK )
+			return(status);
+	}
+	return(SPARK_STATUS_OK);
+}
+
 static SparkStatus SparkModelResidentDeploymentValidateStructure(const SparkModelResidentDeployment *deployment)
 {
 	uint8_t ranks[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
 	uint8_t stages[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
-	uint32_t index,previous;
-	if ( deployment == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( deployment->abi_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_ABI_VERSION || deployment->descriptor_bytes != SPARK_MODEL_RESIDENT_DEPLOYMENT_BYTES )
+	SparkStatus status;
+	if ( deployment == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( deployment->abi_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_ABI_VERSION ||
+		deployment->descriptor_bytes != SPARK_MODEL_RESIDENT_DEPLOYMENT_BYTES )
 		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-	if ( deployment->schema_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_SCHEMA_VERSION || deployment->node_count == 0u || deployment->node_count > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT || deployment->coordinator_rank_index >= deployment->node_count )
+	if ( deployment->schema_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_SCHEMA_VERSION ||
+		deployment->node_count == 0u ||
+		deployment->node_count > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT ||
+		deployment->coordinator_rank_index >= deployment->node_count )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( !SparkPathIsNormalized(deployment->adapter_shared_object_path,false) || !SparkPathIsNormalized(deployment->driver_shared_object_path,false) || SparkModelResidentDeploymentHasText(deployment->driver_program_name) == 0u || !SparkPathIsNormalized(deployment->transport_shared_object_path,false) || SparkModelResidentDeploymentHasText(deployment->transport_mode) == 0u )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( deployment->tokenizer_asset_path != 0 && !SparkPathIsNormalized(deployment->tokenizer_asset_path,false) )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( deployment->tokenizer_vocabulary_size != 0u && deployment->runtime_limits.output_vocabulary != deployment->tokenizer_vocabulary_size )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	memset(ranks,0,sizeof(ranks));
-	memset(stages,0,sizeof(stages));
-	if ( deployment->runtime_limits.max_inflight_submission_count == 0u || deployment->runtime_limits.max_inflight_submission_count > SPARK_MODEL_SERVING_ADAPTER_MAX_INFLIGHT_SUBMISSION_COUNT || deployment->runtime_limits.max_active_sequence_count == 0u || deployment->runtime_limits.max_active_sequence_count > SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT || deployment->runtime_limits.max_input_row_count < deployment->runtime_limits.max_active_sequence_count || deployment->runtime_limits.max_input_row_count > SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT || deployment->runtime_limits.resident_sequence_capacity < deployment->runtime_limits.max_active_sequence_count || deployment->runtime_limits.resident_sequence_capacity > SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( deployment->max_shared_input_row_count > deployment->runtime_limits.max_input_row_count )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( (deployment->runtime_limits.kv_logical_page_capacity == 0u) !=
-		(deployment->runtime_limits.kv_physical_page_capacity == 0u) ||
-		(deployment->runtime_limits.kv_physical_page_capacity != 0u &&
-		 (deployment->runtime_limits.kv_physical_page_capacity <
-		  deployment->runtime_limits.max_active_sequence_count || deployment->runtime_limits.kv_logical_page_capacity <
-		  deployment->runtime_limits.resident_sequence_capacity || deployment->runtime_limits.kv_physical_page_capacity >
-		  deployment->runtime_limits.kv_logical_page_capacity)) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( deployment->max_sequence_positions == 1u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( strcmp(deployment->transport_mode,"host-rdma") != 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( deployment->transport_control_port_base == 0u || deployment->transport_control_port_base > UINT16_MAX - (deployment->node_count - 1u) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (index=0u; index<deployment->node_count; index++) {
-		const SparkModelResidentDeploymentNode *node;
-		node = &deployment->nodes[index];
-		if ( node->rank_index >= deployment->node_count || node->stage_index >= deployment->node_count || ranks[node->rank_index] != 0u || stages[node->stage_index] != 0u )
-			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		if ( !SparkPathIsNormalized(node->runtime_root,true) || SparkModelResidentDeploymentHasText(node->node_target) == 0u || SparkModelResidentDeploymentHasText(node->transport_host) == 0u || !SparkPathIsNormalized(node->adapter_configuration_path,false) || node->kv_backing_directory == 0 || !SparkPathIsNormalized(node->kv_backing_directory,true) || node->kv_partition == 0 || !SparkPathIsNormalized(node->kv_partition,true) || (node->kv_snapshot_directory != 0 && !SparkPathIsNormalized(node->kv_snapshot_directory,true)) || SparkModelResidentEndpointValidate(&node->control_endpoint) != SPARK_STATUS_OK )
-			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		if ( strcmp(node->transport_host,"0.0.0.0") == 0 || strcmp(node->transport_host,"::") == 0 || strcmp(node->transport_host,"*") == 0 )
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		if ( node->control_endpoint.kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_TCP && (strcmp(node->control_endpoint.tcp_host,"0.0.0.0") == 0 || strcmp(node->control_endpoint.tcp_host,"::") == 0 || strcmp(node->control_endpoint.tcp_host,"*") == 0) )
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		for (previous=0u; previous<index; previous++)
-			if ( strcmp(node->transport_host,deployment->nodes[previous].transport_host) == 0 || SparkModelResidentDeploymentEndpointsEqual(&node->control_endpoint,&deployment->nodes[previous].control_endpoint) != 0u )
-				SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		ranks[node->rank_index] = 1u;
-		stages[node->stage_index] = 1u;
-	}
-	return(SPARK_STATUS_OK);
+	status = SparkDeploymentValidatePaths(deployment);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	memset(ranks, 0, sizeof(ranks));
+	memset(stages, 0, sizeof(stages));
+	status = SparkDeploymentValidateLimits(deployment);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	return(SparkDeploymentValidateNodes(deployment, ranks, stages));
 }
 
 void SparkModelResidentDeploymentReset(SparkModelResidentDeployment *deployment)

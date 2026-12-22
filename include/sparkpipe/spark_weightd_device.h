@@ -28,7 +28,8 @@ static inline SparkStatus SparkWeightdDeviceWrite(void *device,const void *host,
 	if ( device == 0 || host == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( bytes == 0u ) return(SPARK_STATUS_OK);
 	if ( SparkDeviceResolve((SparkDeviceAddress)(uintptr_t)device,bytes,&range) != SPARK_STATUS_OK ) {
-		status = SparkDeviceAdopt(&view,(SparkDeviceAddress)(uintptr_t)device,0,bytes,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,"weightd write");
+		status = SparkDeviceAdopt(&view,(SparkDeviceAddress)(
+    uintptr_t)device,0,bytes,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,"weightd write");
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		adopted = 1u;
 	}

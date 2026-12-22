@@ -611,9 +611,11 @@ static bool SparkModuleRecordMatchesRequest(const SparkModuleArtifact *artifact,
                    : "") == 0 && artifact->validated;
 }
 
-SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request,
-    SparkModulePublishReport *report, char *error_buffer, uint32_t error_buffer_bytes)
-{
+typedef struct SparkPublishCtx {
+    const SparkModulePublishRequest *request;
+    SparkModulePublishReport *report;
+    char *error_buffer;
+    uint32_t error_buffer_bytes;
     char identity_key[SPARK_SHA256_HEX_BYTES];
     char validation_key[SPARK_SHA256_HEX_BYTES];
     char link_units_directory[SPARK_MODULE_PATH_BYTES];
@@ -622,9 +624,153 @@ SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request
     char relative_link_unit_path[SPARK_MODULE_PATH_BYTES];
     char immutable_record_name[SPARK_MODULE_PATH_BYTES];
     char active_record_name[SPARK_MODULE_PATH_BYTES];
+    const char *link_unit_extension;
+} SparkPublishCtx;
+
+static SparkStatus SparkPublishPreparePaths(SparkPublishCtx *ctx)
+{
+    SparkStatus status;
+    const SparkModulePublishRequest *request = ctx->request;
+    SparkModulePublishReport *report = ctx->report;
+
+    if (SparkJoinPath(request->library_root, "link_units", ctx->link_units_directory,
+            sizeof(ctx->link_units_directory)) != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (SparkJoinPath(request->library_root, "records", ctx->records_directory,
+            sizeof(ctx->records_directory)) != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (SparkJoinPath(request->library_root, "active", ctx->active_directory,
+            sizeof(ctx->active_directory)) != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (SparkCreateDirectories(ctx->link_units_directory) != SPARK_STATUS_OK ||
+        SparkCreateDirectories(ctx->records_directory) != SPARK_STATUS_OK ||
+        SparkCreateDirectories(ctx->active_directory) != SPARK_STATUS_OK) {
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "cannot create module library directories under '%s'", request->library_root);
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
+    if (snprintf(ctx->relative_link_unit_path, sizeof(ctx->relative_link_unit_path),
+            "link_units/%s.%s", report->artifact_sha256, ctx->link_unit_extension) >=
+        (int)sizeof(ctx->relative_link_unit_path)) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (SparkJoinPath(request->library_root, ctx->relative_link_unit_path,
+            report->stored_link_unit_path, sizeof(report->stored_link_unit_path)) != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (snprintf(ctx->immutable_record_name, sizeof(ctx->immutable_record_name),
+            "%s-%s.json", ctx->identity_key, ctx->validation_key) >=
+        (int)sizeof(ctx->immutable_record_name)) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (SparkJoinPath(ctx->records_directory, ctx->immutable_record_name,
+            report->immutable_record_path, sizeof(report->immutable_record_path)) != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (snprintf(ctx->active_record_name, sizeof(ctx->active_record_name),
+            "%s.json", ctx->identity_key) >= (int)sizeof(ctx->active_record_name)) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    if (SparkJoinPath(ctx->active_directory, ctx->active_record_name,
+            report->active_record_path, sizeof(report->active_record_path)) != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus SparkPublishVerifyStoredUnit(SparkPublishCtx *ctx)
+{
+    char stored_hash[SPARK_SHA256_HEX_BYTES];
+    SparkModuleLinkUnitKind stored_kind;
+    SparkStatus status;
+    SparkModulePublishReport *report = ctx->report;
+
+    status = SparkSha256File(report->stored_link_unit_path, stored_hash);
+    if (status != SPARK_STATUS_OK || strcmp(stored_hash, report->artifact_sha256) != 0) {
+        unlink(report->stored_link_unit_path);
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "stored module link-unit hash does not match its content address");
+        SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
+    }
+    status = SparkModuleDetectLinkUnitKind(report->stored_link_unit_path, &stored_kind,
+        ctx->error_buffer, ctx->error_buffer_bytes);
+    if (status != SPARK_STATUS_OK || stored_kind != report->link_unit_kind) {
+        unlink(report->stored_link_unit_path);
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "stored module link-unit kind mismatch");
+        SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus SparkPublishVerifyPostValidation(SparkPublishCtx *ctx)
+{
+    char validated_hash[SPARK_SHA256_HEX_BYTES];
+    char validator_hash_after[SPARK_SHA256_HEX_BYTES];
+    SparkModuleLinkUnitKind validated_kind;
+    SparkStatus status;
+    SparkModulePublishReport *report = ctx->report;
+    const SparkModulePublishRequest *request = ctx->request;
+
+    status = SparkSha256File(report->stored_link_unit_path, validated_hash);
+    if (status != SPARK_STATUS_OK || strcmp(validated_hash, report->artifact_sha256) != 0) {
+        unlink(report->stored_link_unit_path);
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "validator modified the content-addressed module link unit");
+        SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
+    }
+    status = SparkModuleDetectLinkUnitKind(report->stored_link_unit_path, &validated_kind,
+        ctx->error_buffer, ctx->error_buffer_bytes);
+    if (status != SPARK_STATUS_OK || validated_kind != report->link_unit_kind) {
+        unlink(report->stored_link_unit_path);
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "validator changed the module link-unit kind");
+        SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
+    }
+    status = SparkSha256File(request->validator_path, validator_hash_after);
+    if (status != SPARK_STATUS_OK || strcmp(validator_hash_after, report->validator_sha256) != 0) {
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "validator executable changed during module publication");
+        SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus SparkPublishWriteRecords(SparkPublishCtx *ctx)
+{
     char *record_text;
     size_t record_bytes;
-    const char *link_unit_extension;
+    SparkStatus status;
+    SparkModulePublishReport *report = ctx->report;
+    const SparkModulePublishRequest *request = ctx->request;
+
+    status = SparkModuleFormatRecord(request, report->link_unit_kind, report->artifact_sha256,
+        report->validator_sha256, ctx->relative_link_unit_path, &record_text, &record_bytes);
+    if (status != SPARK_STATUS_OK) return status;
+    if (!SparkPathExists(report->immutable_record_path)) {
+        status = SparkWriteEntireFileAtomically(report->immutable_record_path, record_text, record_bytes);
+        if (status != SPARK_STATUS_OK) {
+            free(record_text);
+            SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+                "cannot write immutable module record");
+            return status;
+        }
+    }
+    status = SparkWriteEntireFileAtomically(report->active_record_path, record_text, record_bytes);
+    free(record_text);
+    if (status != SPARK_STATUS_OK)
+        SparkSetError(ctx->error_buffer, ctx->error_buffer_bytes,
+            "cannot activate validated module record");
+    return status;
+}
+
+SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request,
+    SparkModulePublishReport *report, char *error_buffer, uint32_t error_buffer_bytes)
+{
+    SparkPublishCtx ctx;
     SparkModuleArtifact existing_artifact;
     SparkStatus status;
 
@@ -632,146 +778,80 @@ SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request
     memset(report, 0, sizeof(*report));
     if (error_buffer != 0 && error_buffer_bytes != 0u)
         error_buffer[0] = '\0';
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.request = request;
+    ctx.report = report;
+    ctx.error_buffer = error_buffer;
+    ctx.error_buffer_bytes = error_buffer_bytes;
+
     status = SparkModuleValidatePublishRequest(request, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
-    status = SparkModuleDetectLinkUnitKind(request->link_unit_path, &report->link_unit_kind, error_buffer,
-        error_buffer_bytes);
+    status = SparkModuleDetectLinkUnitKind(request->link_unit_path, &report->link_unit_kind,
+        error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
-    link_unit_extension = SparkModuleLinkUnitExtension(report->link_unit_kind);
-    if (link_unit_extension == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    ctx.link_unit_extension = SparkModuleLinkUnitExtension(report->link_unit_kind);
+    if (ctx.link_unit_extension == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     status = SparkSha256File(request->link_unit_path, report->artifact_sha256);
     if (status != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot hash module link unit '%s'", request->link_unit_path);
+        SparkSetError(error_buffer, error_buffer_bytes,
+            "cannot hash module link unit '%s'", request->link_unit_path);
         return status;
     }
     status = SparkSha256File(request->validator_path, report->validator_sha256);
     if (status != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot hash validator executable '%s'", request->validator_path);
+        SparkSetError(error_buffer, error_buffer_bytes,
+            "cannot hash validator executable '%s'", request->validator_path);
         return status;
     }
-    status = SparkModuleComputeIdentityKey(request->module_id, request->target, identity_key);
+    status = SparkModuleComputeIdentityKey(request->module_id, request->target, ctx.identity_key);
     if (status != SPARK_STATUS_OK) return status;
-    status = SparkModuleComputeValidationKey(request, report->link_unit_kind, report->artifact_sha256,
-        report->validator_sha256, validation_key);
+    status = SparkModuleComputeValidationKey(request, report->link_unit_kind,
+        report->artifact_sha256, report->validator_sha256, ctx.validation_key);
     if (status != SPARK_STATUS_OK) return status;
 
-    if (SparkJoinPath(request->library_root, "link_units", link_units_directory,
-            sizeof(link_units_directory)) != SPARK_STATUS_OK || SparkJoinPath(request->library_root, "records",
-            records_directory, sizeof(records_directory)) != SPARK_STATUS_OK || SparkJoinPath(request->library_root,
-            "active", active_directory, sizeof(active_directory)) != SPARK_STATUS_OK) {
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
-    if (SparkCreateDirectories(link_units_directory) != SPARK_STATUS_OK ||
-        SparkCreateDirectories(records_directory) != SPARK_STATUS_OK ||
-        SparkCreateDirectories(active_directory) != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot create module library directories under '%s'",
-            request->library_root);
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-
-    if (snprintf(relative_link_unit_path, sizeof(relative_link_unit_path), "link_units/%s.%s",
-            report->artifact_sha256, link_unit_extension) >= (int)sizeof(relative_link_unit_path) ||
-        SparkJoinPath(request->library_root, relative_link_unit_path, report->stored_link_unit_path,
-            sizeof(report->stored_link_unit_path)) != SPARK_STATUS_OK || snprintf(
-            immutable_record_name, sizeof(immutable_record_name), "%s-%s.json", identity_key,
-            validation_key) >= (int)sizeof(immutable_record_name) || SparkJoinPath(records_directory, immutable_record_name,
-            report->immutable_record_path, sizeof(report->immutable_record_path)) != SPARK_STATUS_OK ||
-        snprintf(active_record_name, sizeof(active_record_name), "%s.json",
-            identity_key) >= (int)sizeof(active_record_name) || SparkJoinPath(active_directory, active_record_name,
-            report->active_record_path, sizeof(report->active_record_path)) != SPARK_STATUS_OK) {
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
+    status = SparkPublishPreparePaths(&ctx);
+    if (status != SPARK_STATUS_OK) return status;
 
     if (!SparkPathExists(report->stored_link_unit_path)) {
         status = SparkCopyFile(request->link_unit_path, report->stored_link_unit_path);
         if (status != SPARK_STATUS_OK) {
-            SparkSetError(error_buffer, error_buffer_bytes, "cannot store module link unit '%s'",
-                report->stored_link_unit_path);
+            SparkSetError(error_buffer, error_buffer_bytes,
+                "cannot store module link unit '%s'", report->stored_link_unit_path);
             return status;
         }
     }
-    {
-        char stored_hash[SPARK_SHA256_HEX_BYTES];
-        SparkModuleLinkUnitKind stored_kind;
-
-        status = SparkSha256File(report->stored_link_unit_path, stored_hash);
-        if (status != SPARK_STATUS_OK || strcmp(stored_hash, report->artifact_sha256) != 0) {
-            unlink(report->stored_link_unit_path);
-            SparkSetError(error_buffer,
-                error_buffer_bytes, "stored module link-unit hash does not match its content address");
-            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-        }
-        status = SparkModuleDetectLinkUnitKind(report->stored_link_unit_path, &stored_kind, error_buffer,
-            error_buffer_bytes);
-        if (status != SPARK_STATUS_OK || stored_kind != report->link_unit_kind) {
-            unlink(report->stored_link_unit_path);
-            SparkSetError(error_buffer, error_buffer_bytes, "stored module link-unit kind mismatch");
-            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-        }
-    }
+    status = SparkPublishVerifyStoredUnit(&ctx);
+    if (status != SPARK_STATUS_OK) return status;
 
     SparkModuleArtifactReset(&existing_artifact);
     if (SparkPathExists(report->immutable_record_path)) {
-        status = SparkLoadModuleArtifactRecord(report->immutable_record_path, &existing_artifact, error_buffer,
-            error_buffer_bytes);
+        status = SparkLoadModuleArtifactRecord(report->immutable_record_path, &existing_artifact,
+            error_buffer, error_buffer_bytes);
         if (status != SPARK_STATUS_OK) return status;
         if (!SparkModuleRecordMatchesRequest(&existing_artifact, request, report->link_unit_kind,
                 report->artifact_sha256, report->validator_sha256)) {
-            SparkSetError(error_buffer,
-                error_buffer_bytes, "existing immutable module record does not match the requested artifact contract");
+            SparkSetError(error_buffer, error_buffer_bytes,
+                "existing immutable module record does not match the requested artifact contract");
             SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
         }
         report->validation_reused = true;
     } else {
-        status = SparkModuleRunValidator(request, report->stored_link_unit_path, error_buffer, error_buffer_bytes);
+        status = SparkModuleRunValidator(request, report->stored_link_unit_path,
+            error_buffer, error_buffer_bytes);
         if (status != SPARK_STATUS_OK) return status;
         report->validation_reused = false;
     }
-    {
-        char validated_hash[SPARK_SHA256_HEX_BYTES];
-        char validator_hash_after_validation[SPARK_SHA256_HEX_BYTES];
-        SparkModuleLinkUnitKind validated_kind;
 
-        status = SparkSha256File(report->stored_link_unit_path, validated_hash);
-        if (status != SPARK_STATUS_OK || strcmp(validated_hash, report->artifact_sha256) != 0) {
-            unlink(report->stored_link_unit_path);
-            SparkSetError(error_buffer, error_buffer_bytes, "validator modified the content-addressed module link unit");
-            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-        }
-        status = SparkModuleDetectLinkUnitKind(report->stored_link_unit_path, &validated_kind, error_buffer,
-            error_buffer_bytes);
-        if (status != SPARK_STATUS_OK || validated_kind != report->link_unit_kind) {
-            unlink(report->stored_link_unit_path);
-            SparkSetError(error_buffer, error_buffer_bytes, "validator changed the module link-unit kind");
-            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-        }
-        status = SparkSha256File(request->validator_path, validator_hash_after_validation);
-        if (status != SPARK_STATUS_OK || strcmp(validator_hash_after_validation, report->validator_sha256) != 0) {
-            SparkSetError(error_buffer, error_buffer_bytes, "validator executable changed during module publication");
-            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-        }
-    }
+    status = SparkPublishVerifyPostValidation(&ctx);
+    if (status != SPARK_STATUS_OK) return status;
+
     if (chmod(report->stored_link_unit_path, S_IRUSR | S_IRGRP | S_IROTH) != 0) {
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot make validated module link unit read-only");
+        SparkSetError(error_buffer, error_buffer_bytes,
+            "cannot make validated module link unit read-only");
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
 
-    status = SparkModuleFormatRecord(request, report->link_unit_kind, report->artifact_sha256,
-        report->validator_sha256, relative_link_unit_path, &record_text, &record_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    if (!SparkPathExists(report->immutable_record_path)) {
-        status = SparkWriteEntireFileAtomically(report->immutable_record_path, record_text, record_bytes);
-        if (status != SPARK_STATUS_OK) {
-            free(record_text);
-            SparkSetError(error_buffer, error_buffer_bytes, "cannot write immutable module record");
-            return status;
-        }
-    }
-    status = SparkWriteEntireFileAtomically(report->active_record_path, record_text, record_bytes);
-    free(record_text);
-    if (status != SPARK_STATUS_OK)
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot activate validated module record");
-    return status;
+    return SparkPublishWriteRecords(&ctx);
 }
 
 SparkStatus SparkResolveValidatedModule(const char *library_root, const char *module_id, const char *target,

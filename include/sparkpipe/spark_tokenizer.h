@@ -236,7 +236,8 @@ SparkStatus SparkTokenizerSaveCompiledFile(const SparkTokenizer *tokenizer,
 SparkStatus SparkTokenizerEncodeUtf8(const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
     uint32_t encode_flags, SparkTokenizerEncoding *encoding);
 
-SparkStatus SparkTokenizerEncodeUtf8WithWorkspace(const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
+SparkStatus SparkTokenizerEncodeUtf8WithWorkspace(const SparkTokenizer *tokenizer, const char *text,
+    uint32_t text_bytes,
     uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding);
 
 SparkStatus SparkTokenizerEncodeBatchUtf8(const SparkTokenizer *tokenizer,
@@ -246,7 +247,8 @@ SparkStatus SparkTokenizerEncodeBatchUtf8(const SparkTokenizer *tokenizer,
 SparkStatus SparkTokenizerEncodeBatchUtf8Configured(const SparkTokenizer *tokenizer,
     const SparkTokenizerBatchEncodeConfiguration *configuration);
 
-SparkStatus SparkTokenizerDecodeTokenIds(const SparkTokenizer *tokenizer, const uint32_t *token_ids, uint32_t token_count,
+SparkStatus SparkTokenizerDecodeTokenIds(const SparkTokenizer *tokenizer, const uint32_t *token_ids,
+    uint32_t token_count,
     uint32_t decode_flags, char *text, uint32_t text_capacity, uint32_t *text_bytes_out);
 
 #ifdef __cplusplus

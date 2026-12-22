@@ -588,225 +588,309 @@ static void fail_loud(long long elapsed, int go_wait) {
     fflush(stdout);
 }
 
-int main(int argc, char **argv) {
+static void verify_cleanslate_proc(void) {
+    if (cfg.deployment_cwd[0] == '\0') {
+        return;
+    }
+    DIR *procd = opendir("/proc");
+    if (procd == NULL) {
+        log_line("fatal rank=%d /proc_unavailable cleanslate cannot be "
+                 "verified; refusing to run", cfg.rank);
+        exit(2);
+    }
+    closedir(procd);
+}
+
+static void init_registrar(int32_t argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     parse_args(argc, argv);
     memset(&st, 0, sizeof(st));
     st.listen_fd = -1;
-    for (int i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) st.conns[i].fd = -1;
-
-    open_listen();
-    int cleanslate_enabled = (cfg.deployment_cwd[0] != '\0');
-    if (cleanslate_enabled) {
-        DIR *procd = opendir("/proc");
-        if (procd == NULL) {
-            log_line("fatal rank=%d /proc_unavailable cleanslate cannot be "
-                     "verified; refusing to run", cfg.rank);
-            exit(2);
-        }
-        closedir(procd);
+    for (int32_t i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
+        st.conns[i].fd = -1;
     }
+    open_listen();
+    verify_cleanslate_proc();
     st.my_view = (uint64_t)1 << cfg.rank;
     char members_text[1024];
     format_set(cfg.expected_mask, members_text, sizeof(members_text));
+    const char *cs = cfg.deployment_cwd[0] != '\0' ? "enabled" : "disabled";
     log_line("start rank=%d host=%s port=%d leader=%d expected=%s "
              "deployment_cwd=%s daemon=%s cleanslate=%s announce_ms=%lld "
              "timeout_ms=%lld term_wait_ms=%lld",
              cfg.rank, cfg.hosts[cfg.rank], cfg.ports[cfg.rank],
              cfg.leader_rank, members_text, cfg.deployment_cwd,
-             cfg.daemon_name, cleanslate_enabled ? "enabled" : "disabled",
+             cfg.daemon_name, cs,
              cfg.announce_ms, cfg.timeout_ms, cfg.term_wait_ms);
+}
 
-    long long t0 = now_ms();
-    long long next_announce = 0;
-    long long last_stale_scan = -1000000;
+static int32_t has_live_client_conn(int32_t rank) {
+    for (int32_t i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
+        conn *c = &st.conns[i];
+        if (c->fd >= 0 && c->is_client && c->peer == rank) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void dial_missing_peers(int64_t now) {
+    for (int32_t r = 0; r < cfg.member_count; r++) {
+        if (!cfg.is_expected[r] || r == cfg.rank) {
+            continue;
+        }
+        if (has_live_client_conn(r)) {
+            continue;
+        }
+        conn *c = conn_slot();
+        if (c == NULL) {
+            continue;
+        }
+        (void)dial_peer(r, now + 750, c);
+    }
+}
+
+static int32_t handle_three_levels_met(int64_t now) {
+    const char *cs = cfg.deployment_cwd[0] != '\0' ? "enabled" : "disabled";
+    if (cfg.rank == cfg.leader_rank) {
+        char text[512];
+        format_set(cfg.expected_mask, text, sizeof(text));
+        log_line("GO rank=%d leader=%d levels=3/3 cleanslate=%s "
+                 "expected=%s", cfg.rank, cfg.leader_rank, cs, text);
+        go_relay(now);
+        log_line("exit rank=%d status=0", cfg.rank);
+        return 0;
+    }
+    if (!st.ready_logged) {
+        st.ready_logged = 1;
+        log_line("ready rank=%d levels=3/3 cleanslate=%s waiting_go "
+                 "leader=%d", cfg.rank, cs, cfg.leader_rank);
+    }
+    return -1;
+}
+
+static int32_t check_ready_or_exit(int64_t now, int64_t elapsed) {
+    if (!st.go_received && three_levels_met()) {
+        int32_t done = handle_three_levels_met(now);
+        if (done >= 0) {
+            return done;
+        }
+    }
+    if (st.go_received) {
+        log_line("GO rank=%d by=%d", cfg.rank, st.go_from);
+        go_relay(now);
+        log_line("exit rank=%d status=0", cfg.rank);
+        return 0;
+    }
+    if (elapsed >= cfg.timeout_ms) {
+        fail_loud(elapsed, st.ready_logged);
+        log_line("exit rank=%d status=1", cfg.rank);
+        return 1;
+    }
+    return -1;
+}
+
+static int32_t build_poll_set(struct pollfd *pfds, conn **mapping, int64_t now) {
+    int32_t n = 0;
+    pfds[n].fd = st.listen_fd;
+    pfds[n].events = POLLIN;
+    pfds[n].revents = 0;
+    n++;
+    for (int32_t i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
+        conn *c = &st.conns[i];
+        if (c->fd < 0) {
+            continue;
+        }
+        if (now >= c->deadline_ms) {
+            conn_close(c);
+            continue;
+        }
+        int16_t events = POLLIN;
+        if (c->is_client && !c->sent_announce) {
+            events = POLLOUT;
+        }
+        pfds[n].fd = c->fd;
+        pfds[n].events = (int16_t)(events | POLLHUP | POLLERR | POLLNVAL);
+        pfds[n].revents = 0;
+        mapping[n] = c;
+        n++;
+    }
+    return n;
+}
+
+static void client_send_announce(conn *c) {
+    int32_t err = 0;
+    socklen_t elen = (socklen_t)sizeof(err);
+    getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &elen);
+    if (err != 0) {
+        conn_close(c);
+        return;
+    }
+    char msg[SPARK_REGISTRAR_MSG_MAX];
+    compose_announce(msg, sizeof(msg));
+    if (write_all_fd(c->fd, msg, strlen(msg), now_ms() + 300) != 0) {
+        conn_close(c);
+        return;
+    }
+    c->sent_announce = 1;
+    c->len = 0;
+    c->deadline_ms = now_ms() + 750;
+}
+
+static void finish_conn_line(conn *c, int32_t is_server) {
+    parse_line(c->buf);
+    if (is_server) {
+        char reply[SPARK_REGISTRAR_MSG_MAX];
+        compose_announce(reply, sizeof(reply));
+        (void)write_all_fd(c->fd, reply, strlen(reply), now_ms() + 300);
+    }
+    conn_close(c);
+}
+
+static void read_conn_line(conn *c, int32_t is_server) {
+    char chunk[SPARK_REGISTRAR_MSG_MAX];
+    ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1);
+    if (r < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+            return;
+        }
+        conn_close(c);
+        return;
+    }
+    if (r == 0) {
+        if (!is_server && c->len > 0) {
+            c->buf[c->len] = '\0';
+            parse_line(c->buf);
+        }
+        conn_close(c);
+        return;
+    }
+    ssize_t space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
+    if (r > space) {
+        r = space;
+    }
+    memcpy(c->buf + c->len, chunk, (size_t)r);
+    c->len += (size_t)r;
+    c->buf[c->len] = '\0';
+    char *nl = strchr(c->buf, '\n');
+    if (nl != NULL) {
+        *nl = '\0';
+        finish_conn_line(c, is_server);
+    } else if (c->len >= sizeof(c->buf) - 1) {
+        conn_close(c);
+    }
+}
+
+static void handle_client_event(conn *c, int16_t re) {
+    if ((re & POLLOUT) != 0 && !c->sent_announce) {
+        client_send_announce(c);
+        return;
+    }
+    if ((re & POLLIN) != 0 && c->sent_announce) {
+        read_conn_line(c, 0);
+        return;
+    }
+    if ((re & POLLHUP) != 0) {
+        if (c->sent_announce && c->len > 0) {
+            c->buf[c->len] = '\0';
+            parse_line(c->buf);
+        }
+        conn_close(c);
+    }
+}
+
+static void handle_server_event(conn *c, int16_t re) {
+    if ((re & POLLIN) != 0) {
+        read_conn_line(c, 1);
+        return;
+    }
+    if ((re & POLLHUP) != 0) {
+        conn_close(c);
+    }
+}
+
+static void handle_conn_event(conn *c, int16_t re) {
+    if (c->fd < 0) {
+        return;
+    }
+    if ((re & (POLLERR | POLLNVAL)) != 0) {
+        conn_close(c);
+        return;
+    }
+    if (c->is_client) {
+        handle_client_event(c, re);
+        return;
+    }
+    handle_server_event(c, re);
+}
+
+static void accept_new_conns(void) {
+    for (;;) {
+        int32_t fd = (int32_t)accept(st.listen_fd, NULL, NULL);
+        if (fd < 0) {
+            break;
+        }
+        set_nonblocking(fd);
+        int32_t one = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, (socklen_t)sizeof(one));
+        conn *c = conn_slot();
+        if (c == NULL) {
+            close(fd);
+            continue;
+        }
+        c->fd = fd;
+        c->peer = -1;
+        c->is_client = 0;
+        c->sent_announce = 0;
+        c->len = 0;
+        c->deadline_ms = now_ms() + 1000;
+    }
+}
+
+static void poll_step(int64_t now, int64_t next_announce) {
+    struct pollfd pfds[SPARK_REGISTRAR_MAX_CONNS + 1];
+    conn *mapping[SPARK_REGISTRAR_MAX_CONNS + 1];
+    int32_t n = build_poll_set(pfds, mapping, now);
+    int64_t wait = next_announce - now;
+    if (wait > 50) {
+        wait = 50;
+    }
+    if (wait < 0) {
+        wait = 0;
+    }
+    int32_t rc = (int32_t)poll(pfds, (nfds_t)n, (int32_t)wait);
+    if (rc < 0 && errno != EINTR) {
+        log_line("poll_error errno=%d", errno);
+    }
+    for (int32_t i = 1; i < n; i++) {
+        handle_conn_event(mapping[i], (int16_t)pfds[i].revents);
+    }
+    if ((pfds[0].revents & POLLIN) != 0) {
+        accept_new_conns();
+    }
+}
+
+int main(int argc, char **argv) {
+    init_registrar((int32_t)argc, argv);
+    int64_t t0 = now_ms();
+    int64_t next_announce = 0;
+    int64_t last_stale_scan = -1000000;
 
     for (;;) {
-        long long now = now_ms();
-        long long elapsed = now - t0;
-
+        int64_t now = now_ms();
+        int64_t elapsed = now - t0;
         if (now - last_stale_scan >= cfg.announce_ms) {
             stale_scan(now);
             last_stale_scan = now;
         }
         if (now >= next_announce) {
             next_announce = now + cfg.announce_ms;
-            for (int r = 0; r < cfg.member_count; r++) {
-                if (!cfg.is_expected[r] || r == cfg.rank) continue;
-                int live = 0;
-                for (int i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++)
-                    if (st.conns[i].fd >= 0 && st.conns[i].is_client &&
-                        st.conns[i].peer == r)
-                        live = 1;
-                if (live) continue;
-                conn *c = conn_slot();
-                if (c == NULL) continue;
-                if (dial_peer(r, now + 750, c) != 0) continue;
-            }
+            dial_missing_peers(now);
         }
-
-        if (!st.go_received && three_levels_met()) {
-            if (cfg.rank == cfg.leader_rank) {
-                char text[512];
-                format_set(cfg.expected_mask, text, sizeof(text));
-                log_line("GO rank=%d leader=%d levels=3/3 cleanslate=%s "
-                         "expected=%s", cfg.rank, cfg.leader_rank,
-                         cfg.deployment_cwd[0] ? "enabled" : "disabled", text);
-                go_relay(now);
-                log_line("exit rank=%d status=0", cfg.rank);
-                return 0;
-            }
-            if (!st.ready_logged) {
-                st.ready_logged = 1;
-                log_line("ready rank=%d levels=3/3 cleanslate=%s waiting_go "
-                         "leader=%d", cfg.rank,
-                         cfg.deployment_cwd[0] ? "enabled" : "disabled",
-                         cfg.leader_rank);
-            }
+        int32_t exit_code = check_ready_or_exit(now, elapsed);
+        if (exit_code >= 0) {
+            return exit_code;
         }
-        if (st.go_received) {
-            log_line("GO rank=%d by=%d", cfg.rank, st.go_from);
-            go_relay(now);
-            log_line("exit rank=%d status=0", cfg.rank);
-            return 0;
-        }
-
-        if (elapsed >= cfg.timeout_ms) {
-            fail_loud(elapsed, st.ready_logged);
-            log_line("exit rank=%d status=1", cfg.rank);
-            return 1;
-        }
-
-        struct pollfd pfds[SPARK_REGISTRAR_MAX_CONNS + 1];
-        conn *mapping[SPARK_REGISTRAR_MAX_CONNS + 1];
-        int n = 0;
-        pfds[n].fd = st.listen_fd;
-        pfds[n].events = POLLIN;
-        pfds[n].revents = 0;
-        n++;
-        for (int i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
-            conn *c = &st.conns[i];
-            if (c->fd < 0) continue;
-            if (now >= c->deadline_ms) { conn_close(c); continue; }
-            short events = POLLIN;
-            if (c->is_client && !c->sent_announce) events = POLLOUT;
-            pfds[n].fd = c->fd;
-            pfds[n].events = (short)(events | POLLHUP | POLLERR | POLLNVAL);
-            pfds[n].revents = 0;
-            mapping[n] = c;
-            n++;
-        }
-
-        long long wait = next_announce - now;
-        if (wait > 50) wait = 50;
-        if (wait < 0) wait = 0;
-        int rc = poll(pfds, (nfds_t)n, (int)wait);
-        if (rc < 0 && errno != EINTR) { log_line("poll_error errno=%d", errno); }
-
-        for (int i = 1; i < n; i++) {
-            conn *c = mapping[i];
-            if (c->fd < 0) continue;
-            short re = pfds[i].revents;
-            if (re & (POLLERR | POLLNVAL)) { conn_close(c); continue; }
-            if (c->is_client) {
-                if ((re & POLLOUT) && !c->sent_announce) {
-                    int err = 0;
-                    socklen_t elen = sizeof(err);
-                    getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &elen);
-                    if (err != 0) { conn_close(c); continue; }
-                    char msg[SPARK_REGISTRAR_MSG_MAX];
-                    compose_announce(msg, sizeof(msg));
-                    if (write_all_fd(c->fd, msg, strlen(msg), now_ms() + 300) != 0) {
-                        conn_close(c);
-                        continue;
-                    }
-                    c->sent_announce = 1;
-                    c->len = 0;
-                    c->deadline_ms = now_ms() + 750;
-                } else if ((re & POLLIN) && c->sent_announce) {
-                    char chunk[SPARK_REGISTRAR_MSG_MAX];
-                    ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1);
-                    if (r < 0) {
-                        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
-                        conn_close(c);
-                        continue;
-                    }
-                    if (r == 0) {
-                        if (c->len > 0) {
-                            c->buf[c->len] = '\0';
-                            parse_line(c->buf);
-                        }
-                        conn_close(c);
-                        continue;
-                    }
-                    ssize_t space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
-                    if (r > space) r = space;
-                    memcpy(c->buf + c->len, chunk, (size_t)r);
-                    c->len += (size_t)r;
-                    c->buf[c->len] = '\0';
-                    char *nl = strchr(c->buf, '\n');
-                    if (nl != NULL) {
-                        *nl = '\0';
-                        parse_line(c->buf);
-                        conn_close(c);
-                    } else if (c->len >= sizeof(c->buf) - 1) {
-                        conn_close(c);
-                    }
-                } else if (re & POLLHUP) {
-                    if (c->sent_announce && c->len > 0) {
-                        c->buf[c->len] = '\0';
-                        parse_line(c->buf);
-                    }
-                    conn_close(c);
-                }
-            } else {
-                if (re & POLLIN) {
-                    char chunk[SPARK_REGISTRAR_MSG_MAX];
-                    ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1);
-                    if (r < 0) {
-                        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
-                        conn_close(c);
-                        continue;
-                    }
-                    if (r == 0) { conn_close(c); continue; }
-                    ssize_t space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
-                    if (r > space) r = space;
-                    memcpy(c->buf + c->len, chunk, (size_t)r);
-                    c->len += (size_t)r;
-                    c->buf[c->len] = '\0';
-                    char *nl = strchr(c->buf, '\n');
-                    if (nl != NULL) {
-                        *nl = '\0';
-                        parse_line(c->buf);
-                        char reply[SPARK_REGISTRAR_MSG_MAX];
-                        compose_announce(reply, sizeof(reply));
-                        (void)write_all_fd(c->fd, reply, strlen(reply), now_ms() + 300);
-                        conn_close(c);
-                    } else if (c->len >= sizeof(c->buf) - 1) {
-                        conn_close(c);
-                    }
-                } else if (re & POLLHUP) {
-                    conn_close(c);
-                }
-            }
-        }
-
-        if (pfds[0].revents & POLLIN) {
-            for (;;) {
-                int fd = accept(st.listen_fd, NULL, NULL);
-                if (fd < 0) break;
-                set_nonblocking(fd);
-                int one = 1;
-                setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-                conn *c = conn_slot();
-                if (c == NULL) { close(fd); continue; }
-                c->fd = fd;
-                c->peer = -1;
-                c->is_client = 0;
-                c->sent_announce = 0;
-                c->len = 0;
-                c->deadline_ms = now_ms() + 1000;
-            }
-        }
+        poll_step(now, next_announce);
     }
 }

@@ -276,7 +276,8 @@ SparkStatus SparkModelResidentIpcInitializeSubmitResult(SparkModelResidentIpcSub
 	uint64_t message_id, uint64_t submission_id, SparkStatus status);
 SparkStatus SparkModelResidentIpcValidateSubmitResult(const SparkModelResidentIpcSubmitResult *result,
 	uint32_t message_bytes, uint64_t message_id, uint64_t submission_id);
-SparkStatus SparkModelResidentIpcInitializeStatusRequest(SparkModelResidentIpcStatusRequest *request, uint64_t message_id);
+SparkStatus SparkModelResidentIpcInitializeStatusRequest(SparkModelResidentIpcStatusRequest *request,
+    uint64_t message_id);
 SparkStatus SparkModelResidentIpcInitializeCacheProbe(SparkModelResidentIpcCacheProbe *probe,
 	uint64_t message_id, const SparkModelServingCacheIdentity *identity, uint32_t token_count);
 SparkStatus SparkModelResidentIpcValidateCacheProbe(const void *message, uint32_t message_bytes);
@@ -295,7 +296,8 @@ SparkStatus SparkModelResidentIpcValidateStatusReport(const SparkModelResidentIp
 	uint32_t message_bytes, uint64_t message_id, uint32_t rank_index, uint32_t stage_index);
 SparkStatus SparkModelResidentIpcInitializeDecision(SparkModelResidentIpcDecision *decision,
 	uint64_t message_id, uint32_t decision_kind, const SparkModelServingSubmission *submission);
-SparkStatus SparkModelResidentIpcValidateDecision(const SparkModelResidentIpcDecision *decision, uint32_t message_bytes);
+SparkStatus SparkModelResidentIpcValidateDecision(const SparkModelResidentIpcDecision *decision,
+    uint32_t message_bytes);
 SparkStatus SparkModelResidentIpcInitializeDecisionResult(SparkModelResidentIpcDecisionResult *result,
 	const SparkModelResidentIpcDecision *decision, SparkStatus status);
 SparkStatus SparkModelResidentIpcValidateDecisionResult(const SparkModelResidentIpcDecisionResult *result,

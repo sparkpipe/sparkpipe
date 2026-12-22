@@ -61,7 +61,8 @@ typedef struct SparkKvDeviceCopier {
 	uint64_t busy_count;
 } SparkKvDeviceCopier;
 
-SparkStatus SparkKvDeviceCopierInitialize(SparkKvDeviceCopier *copier, const SparkKvDeviceCopyConfiguration *configuration);
+SparkStatus SparkKvDeviceCopierInitialize(SparkKvDeviceCopier *copier,
+    const SparkKvDeviceCopyConfiguration *configuration);
 SparkStatus SparkKvDeviceCopierCopyPage(void *context, uint32_t source_logical_page, uint32_t destination_logical_page);
 SparkStatus SparkKvDeviceCopierRetire(void *context, uint32_t require_all);
 uint32_t SparkKvDeviceCopierDestinationPins(void *context, uint32_t logical_page);

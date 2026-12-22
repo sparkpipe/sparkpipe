@@ -27,7 +27,8 @@ typedef struct SparkWeightdLazyPack {
 	uint8_t pack_sha256[SPARK_SHA256_DIGEST_BYTES];
 } SparkWeightdLazyPack;
 
-SparkStatus SparkWeightdLazyPackSlice(const SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,const void **pointer);
+SparkStatus SparkWeightdLazyPackSlice(
+    const SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,const void **pointer);
 SparkStatus SparkWeightdLazyPackPrivateSlice(SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,void **pointer);
 typedef SparkStatus (*SparkWeightdManifestCheck)(const SparkWeightdManifest *manifest,void *context);
 
@@ -39,7 +40,8 @@ typedef struct SparkWeightdLazyPackOptions {
 	void *manifest_check_context;
 } SparkWeightdLazyPackOptions;
 
-SparkStatus SparkWeightdLazyPackCreate(const char *socket,const SparkWeightdLazyAttachRequest *request,const SparkWeightdLazyPackOptions *options,SparkWeightdLazyPack **out);
+SparkStatus SparkWeightdLazyPackCreate(
+    const char *socket,const SparkWeightdLazyAttachRequest *request,const SparkWeightdLazyPackOptions *options,SparkWeightdLazyPack **out);
 SparkStatus SparkWeightdLazyPackDestroy(SparkWeightdLazyPack *pack);
 SparkStatus SparkWeightdLazyPackUnmap(SparkWeightdLazyPack *pack);
 SparkStatus SparkWeightdLazyPackDetach(SparkWeightdLazyPack *pack,uint64_t timeout_nanoseconds);

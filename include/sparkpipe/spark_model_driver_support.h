@@ -58,7 +58,8 @@ static inline uint32_t SparkModelDriverCacheLaneIsValid(const SparkModelDriverCa
     if (lane == 0 || lane->sequence_id == 0u || lane->request_generation == 0u || lane->step_generation == 0u ||
         lane->resident_sequence_slot == SPARK_MODEL_DRIVER_INVALID_DISPATCH_SLOT ||
         (lane->block_identity_count != 0u) != (lane->block_identities != 0) || (lane->block_identity_count != 0u &&
-         (lane->flags & (SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH | SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY)) == 0u) ||
+         (lane->flags & (SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH | SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY)) ==
+             0u) ||
         ((lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS) != 0u &&
          (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH) == 0u) ||
         ((lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STAGED) != 0u &&
@@ -146,7 +147,8 @@ static inline uint32_t SparkModelDriverAdmissionRequestIsValid(const SparkModelD
                 ((request->cache_lanes[index].flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY) != 0u))
             return 0u;
         if (publishing != 0u &&
-            ((request->cache_lanes[index].flags & ~(SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS | SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STAGED)) != SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH ||
+            ((request->cache_lanes[index].flags & ~(SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS |
+                SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STAGED)) != SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH ||
              request->cache_lanes[index].publish_token_count != request->cache_lanes[index].context_token_count ||
              request->cache_lanes[index].sequence_position != request->cache_lanes[index].context_token_count))
             return 0u;
@@ -252,7 +254,8 @@ static inline SparkStatus SparkModelDriverApplyAdmissionDecision(const SparkMode
     return SPARK_STATUS_OK;
 }
 
-static inline void SparkModelDriverInitializeRuntimeSnapshot(SparkModelDriverRuntimeSnapshot *snapshot, uint32_t program_id)
+static inline void SparkModelDriverInitializeRuntimeSnapshot(SparkModelDriverRuntimeSnapshot *snapshot,
+    uint32_t program_id)
 {
     if (snapshot == 0) return;
     memset(snapshot, 0, sizeof(*snapshot));

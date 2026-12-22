@@ -430,6 +430,12 @@ PYTHON_TESTS := \
 	tests/test_fleet_agent_compaction.py \
 	tests/test_ling_contract_freeze.py \
 	tests/test_code_size.py \
+	tests/test_ctoken_limits.py \
+	tests/test_simplicity.py \
+	tests/test_name_clarity.py \
+	tests/test_clone_dry.py \
+	tests/test_layering.py \
+	tests/test_c_safety_style.py \
 	tests/test_complexity_ceiling.py \
 	tests/test_config_coverage.py \
 	tests/test_cuda_performance_contracts.py \

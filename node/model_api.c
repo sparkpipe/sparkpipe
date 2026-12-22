@@ -2145,182 +2145,46 @@ static uint32_t api_parse_concurrent_prefill_rows(uint32_t max_rows)
 		max_rows : (uint32_t)conc_raw;
 }
 
+#include "model_api_cli_helpers.h"
+
 int main(int argc, char **argv)
 {
-	const char *dep_path = 0, *root = 0, *port_s = "8080", *quant_arm_path = 0;
-	const char *peer_roots[SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX];
-	static char peer_index_storage[SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX][4200];
 	static const char *peer_indexes[SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX];
-	uint32_t peer_count = 0u, peer;
+	ApiCliArgs a;
 	SparkModelResidentDeployment dep;
 	SparkModelBatchEngineConfiguration cfg;
 	pthread_t bringup;
-	int srv, i;
-	for (i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], "--deployment") && i + 1 < argc)
-			dep_path = argv[++i];
-		else if (!strcmp(argv[i], "--runtime-root") && i + 1 < argc)
-			root = argv[++i];
-		else if (!strcmp(argv[i], "--peer-runtime-root") && i + 1 < argc) {
-			if (peer_count == SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX)
-				return api_failf("model_api: more than %u --peer-runtime-root values\n", SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX);
-			peer_roots[peer_count++] = argv[++i];
-		} else if (!strcmp(argv[i], "--port") && i + 1 < argc)
-			port_s = argv[++i];
-		else if (!strcmp(argv[i], "--quant-arm") && i + 1 < argc)
-			quant_arm_path = argv[++i];
-		else if (!strcmp(argv[i], "--prefix-checkpoint-interval") && i + 1 < argc) {
-			char *end = 0;
-			unsigned long long value = strtoull(argv[++i], &end, 10);
-			if (end == 0 || *end != '\0' || value > API_MAX_PROMPT_TOKENS)
-				return api_failf("model_api: invalid --prefix-checkpoint-interval\n");
-			S.prefix_checkpoint_interval = (uint32_t)value;
-		}
-	}
-	if (dep_path == 0 || root == 0)
-		return api_failf("usage: %s --deployment PATH --runtime-root PATH [--peer-runtime-root PATH]... [--port N] [--quant-arm ARM_JSON] [--prefix-checkpoint-interval TOKENS]\n", argv[0]);
-	if (quant_arm_path != 0) {
-		char quant_arm_error[512];
-		if (SparkQuantArmLoadFile(quant_arm_path, &QuantArm, quant_arm_error, (uint32_t)sizeof(quant_arm_error)) != SPARK_STATUS_OK)
-			return api_failf("model_api: --quant-arm %s REFUSED: %s\n", quant_arm_path, quant_arm_error);
-		HaveQuantArm = 1;
-	}
-	(void)snprintf(ApiBootTag, sizeof(ApiBootTag), "%d", (int)getpid());
-	(void)snprintf(ApiBootId, sizeof(ApiBootId), "%d-%lld", (int)getpid(), (long long)time(0));
-	api_init_binary_sha256(argc > 0 ? argv[0] : 0);
-	{
-		static char resolved_root[4096], index_path[4200];
-		if (realpath(root, resolved_root) == 0)
-			return api_failf("model_api: --runtime-root %s cannot be resolved errno=%d\n", root, errno);
-		root = resolved_root;
-		(void)snprintf(index_path, sizeof(index_path), "%s/prefix_index.spi", resolved_root);
-		S.prefix_index_path = index_path;
-		for (peer = 0u; peer < peer_count; peer++) {
-			char resolved_peer[4096];
-			if (realpath(peer_roots[peer], resolved_peer) == 0)
-				return api_failf("model_api: --peer-runtime-root %s cannot be resolved errno=%d\n", peer_roots[peer], errno);
-			(void)snprintf(peer_index_storage[peer], sizeof(peer_index_storage[peer]), "%s/prefix_index.spi", resolved_peer);
-			peer_indexes[peer] = peer_index_storage[peer];
-		}
-	}
-	api_logf("api_start pid=%d deployment=%s runtime_root=%s", (int)getpid(), dep_path, root);
-	S.runtime_root = root;
+	int32_t srv;
+	if (api_parse_cli_args(&a, (int32_t)argc, argv) != 0) return 1;
+	if (api_load_quant_arm(a.quant_arm_path) != 0) return 1;
+	api_init_boot((int32_t)argc, argv);
+	if (api_resolve_roots(&a, peer_indexes) != 0) return 1;
+	S.runtime_root = a.root;
 	S.seq_saved_ms = 0u;
 	SparkModelResidentDeploymentReset(&dep);
-	if (SparkModelResidentDeploymentLoad(dep_path, &dep) != SPARK_STATUS_OK)
+	if (SparkModelResidentDeploymentLoad(a.dep_path, &dep) != SPARK_STATUS_OK)
 		return api_failf("model_api: deployment load failed\n");
-	memset(&cfg, 0, sizeof(cfg));
-	cfg.abi_version = SPARK_MODEL_BATCH_ENGINE_ABI_VERSION;
-	cfg.descriptor_bytes = (uint32_t)sizeof(cfg);
-	cfg.deployment = &dep;
-	cfg.runtime_root = root;
-	cfg.prefix_index_path = S.prefix_index_path;
-	cfg.peer_prefix_index_paths = peer_count != 0u ? peer_indexes : 0;
-	cfg.peer_prefix_index_count = peer_count;
-	cfg.request_capacity = 128;
-	cfg.max_context_tokens = api_context_limit(&dep);
-	S.context_limit = cfg.max_context_tokens;
-	api_logf("api_context_limit max_context_tokens=%u deployment_max_sequence_positions=%u", cfg.max_context_tokens, dep.max_sequence_positions);
-	cfg.max_prefill_rows_per_submission = dep.runtime_limits.max_input_row_count;
-	cfg.max_concurrent_prefill_rows = api_parse_concurrent_prefill_rows(cfg.max_prefill_rows_per_submission);
-	ApiOutputVocabulary = dep.runtime_limits.output_vocabulary;
-	api_logf("api_prefill_rows max_prefill_rows_per_submission=%u max_concurrent_prefill_rows=%u deployment_max_input_row_count=%u max_shared_input_row_count=%u", cfg.max_prefill_rows_per_submission, cfg.max_concurrent_prefill_rows, dep.runtime_limits.max_input_row_count, dep.max_shared_input_row_count != 0u ? dep.max_shared_input_row_count : dep.runtime_limits.max_input_row_count);
-	cfg.connect_timeout_ms = 30000;
-	cfg.maximum_messages_per_rank_per_progress = 8;
-	cfg.inflight_budget_ns = dep.request_inflight_budget_ms != 0u ? (uint64_t)dep.request_inflight_budget_ms * UINT64_C(1000000) :
-		SPARK_MODEL_BATCH_ENGINE_DEFAULT_INFLIGHT_BUDGET_NS;
-	cfg.event_function = api_event;
-	cfg.event_context = 0;
-	if ( dep.eos_token_count == 0u || dep.eos_token_count > SPARK_MODEL_BATCH_ENGINE_MAX_STOP_TOKEN_COUNT )
+	api_init_engine_cfg(&cfg, &dep, &a, peer_indexes);
+	if (dep.eos_token_count == 0u || dep.eos_token_count > SPARK_MODEL_BATCH_ENGINE_MAX_STOP_TOKEN_COUNT)
 		return api_failf("model_api: required model EOS metadata missing or invalid\n");
-	if (dep.tokenizer_asset_path != 0) {
-		char asset_path[SPARK_MODEL_RESIDENT_DEPLOYMENT_PATH_BYTES];
-		SparkTokenizerSidecarConfiguration sidecar_configuration;
-		if (SparkResolveRuntimePath(root, dep.tokenizer_asset_path, asset_path, (uint32_t)sizeof(asset_path)) != SPARK_STATUS_OK)
-			return api_failf("model_api: tokenizer asset path %s is not a valid runtime-root-relative path\n", dep.tokenizer_asset_path);
-		memset(&sidecar_configuration, 0, sizeof(sidecar_configuration));
-		sidecar_configuration.abi_version = SPARK_TOKENIZER_SIDECAR_ABI_VERSION;
-		sidecar_configuration.descriptor_bytes = SPARK_TOKENIZER_SIDECAR_CONFIGURATION_DESCRIPTOR_BYTES;
-		sidecar_configuration.asset_path = asset_path;
-		sidecar_configuration.format = SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO;
-		if (SparkTokenizerSidecarLoad(&Sidecar, &sidecar_configuration) != SPARK_STATUS_OK)
-			return api_failf("model_api: tokenizer sidecar load FAILED for %s (deployment promised text serving); refusing to start\n", asset_path);
-		{
-			char actual_sha256[SPARK_SHA256_HEX_BYTES];
-			uint32_t mismatch = 0u;
-			if ((uint64_t)Sidecar.tokenizer.maximum_token_id + 1u != dep.tokenizer_vocabulary_size)
-				mismatch |= 1u;
-			if (SparkSha256File(asset_path, actual_sha256) != SPARK_STATUS_OK || strcmp(actual_sha256, dep.tokenizer_asset_sha256) != 0)
-				mismatch |= 2u;
-			if (mismatch != 0u)
-				return api_failf("model_api: tokenizer asset %s does not match the deployment (%s%s): declared vocab=%u sha256=%s, actual vocab=%llu; refusing to start\n",
-					asset_path, (mismatch & 1u) != 0u ? "vocabulary_size " : "", (mismatch & 2u) != 0u ? "sha256" : "",
-					dep.tokenizer_vocabulary_size, dep.tokenizer_asset_sha256, (unsigned long long)Sidecar.tokenizer.maximum_token_id + 1ull);
-		}
-		HaveSidecar = 1;
-		TextPromptPrefixCount = dep.tokenizer_text_prompt_prefix_count;
-		memcpy(TextPromptPrefix, dep.tokenizer_text_prompt_prefix_ids, (size_t)TextPromptPrefixCount * sizeof(uint32_t));
-		fprintf(stderr, "model_api: tokenizer sidecar ready format=%u vocab=%llu asset=%s text_prompt_prefix_tokens=%u\n", Sidecar.format,
-			(unsigned long long)Sidecar.tokenizer.maximum_token_id + 1ull, asset_path, TextPromptPrefixCount);
-	} else
-		fprintf(stderr, "model_api: no tokenizer in deployment; text prompts will be rejected (prompt_token_ids accepted)\n");
-	if (dep.chat_template.declared != 0u) {
-		const char *unresolved = 0;
-		if (!HaveSidecar || SparkChatTemplateResolveStops(&dep.chat_template, Sidecar.tokenizer.special_tokens, Sidecar.tokenizer.special_token_count,
-				ChatStopTokens, &ChatStopTokenCount, &unresolved) != SPARK_STATUS_OK)
-			return api_failf("model_api: chat_template declared but %s%s%s; refusing to start\n",
-				HaveSidecar ? "stop marker " : "the deployment has no tokenizer", unresolved != 0 ? unresolved : "",
-				unresolved != 0 ? " is not exactly one special token of the tokenizer, or a declared control marker" : "");
-		ChatTemplate = &dep.chat_template;
-		fprintf(stderr, "model_api: chat_template declared stop_markers=%u\n", ChatStopTokenCount);
-	} else
-		fprintf(stderr, "model_api: no chat_template in deployment; messages requests will be rejected (prompt and prompt_token_ids accepted)\n");
+	if (api_load_sidecar(&dep, a.root) != 0 || api_init_chat_template(&dep) != 0) return 1;
 	signal(SIGPIPE, SIG_IGN);
-	fprintf(stderr, "model_api: open files limit %llu\n", (unsigned long long)api_raise_open_files());
+	fprintf(stderr, "model_api: open files limit %" PRIu64 "\n", (uint64_t)api_raise_open_files());
 	signal(SIGALRM, api_stop_bound_signal);
 	signal(SIGTERM, api_term_signal);
 	signal(SIGINT, api_term_signal);
 	pthread_mutex_init(&S.queue_mutex, 0);
-	if ( pipe(S.wake_fds) != 0 || fcntl(S.wake_fds[0],F_SETFL,O_NONBLOCK) < 0 ||
-	     fcntl(S.wake_fds[1],F_SETFL,O_NONBLOCK) < 0 || fcntl(S.wake_fds[0],F_SETFD,FD_CLOEXEC) < 0 ||
-	     fcntl(S.wake_fds[1],F_SETFD,FD_CLOEXEC) < 0 ) {
-		api_logf("worker wake pipe failed errno=%d",errno);
+	if (api_init_wake_pipe() != 0) return 1;
+	srv = api_open_listener(a.port_s);
+	if (srv < 0) return 1;
+	api_logf("model_api listening port=%s boot_pid=%" PRId32, a.port_s, (int32_t)getpid());
+	ApiEngineConfiguration = cfg;
+	S.bringup_started_ms = api_now_ms();
+	if (pthread_create(&bringup, 0, api_bringup, 0) != 0) {
+		api_logf("engine bringup thread create failed");
 		return 1;
 	}
-	{
-		struct sockaddr_in addr;
-		char *port_end = 0;
-		unsigned long port_value;
-		int on = 1;
-		errno = 0; port_value = strtoul(port_s, &port_end, 10);
-		if (errno != 0 || port_end == port_s || *port_end != '\0' || port_value < 1ul || port_value > 65535ul)
-			return api_failf("model_api: invalid --port %s (expected 1..65535)\n", port_s);
-		if ((srv = socket(AF_INET, SOCK_STREAM, 0)) < 0)
-			return api_failf("model_api: socket failed: %s\n", strerror(errno));
-		(void)setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-		memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons((uint16_t)port_value);
-		if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(srv, SOMAXCONN) != 0) {
-			fprintf(stderr, "model_api: listen %s: %s\n", port_s, strerror(errno)); close(srv); return 1;
-		}
-	}
-	api_logf("model_api listening port=%s boot_pid=%d; engines come up in the background, /health answers 503 until every rank is ready", port_s, (int)getpid());
-	ApiEngineConfiguration = cfg; S.bringup_started_ms = api_now_ms();
-	if ( pthread_create(&bringup,0,api_bringup,0) != 0 ) { api_logf("engine bringup thread create failed"); return 1; }
-	for (;;) {
-		int cfd = api_accept(srv);
-		uint64_t served, next_id;
-		pthread_t t;
-		if (__atomic_add_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL) > API_MAX_CONNECTIONS) {
-			(void)__atomic_sub_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL);
-			send_response(cfd, 503, "{\"error\":\"too many connections\"}"); close(cfd); continue;
-		}
-		ApiSessionsAccepted++;
-		served = __atomic_load_n(&S.served, __ATOMIC_ACQUIRE); next_id = __atomic_load_n(&S.next_id, __ATOMIC_ACQUIRE);
-		api_logf("session_accepted n=%u fd=%d queued_behind=%llu served=%llu", ApiSessionsAccepted, cfd,
-			(unsigned long long)(next_id >= served ? next_id - served : 0u), (unsigned long long)served);
-		if (pthread_create(&t, 0, api_connection, (void *)(intptr_t)cfd) == 0) pthread_detach(t);
-		else { (void)__atomic_sub_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL); close(cfd); }
-	}
+	api_serve_loop(srv);
 	S.running = 0;
 	(void)SparkModelBatchEngineDestroy(S.engine);
 	return 0;

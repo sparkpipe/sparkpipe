@@ -52,7 +52,8 @@ SparkStatus SparkAdmissionRequestFromFrame(uint32_t program_id,
     uint32_t admission_flags, SparkModelDriverAdmissionRequest *request);
 
 SparkStatus SparkAdmissionEvaluate(const SparkModelDriverInterface *driver_interface,
-    void *driver_instance, const SparkModelDriverAdmissionRequest *request, SparkModelDriverAdmissionDecision *decision);
+    void *driver_instance, const SparkModelDriverAdmissionRequest *request,
+        SparkModelDriverAdmissionDecision *decision);
 
 SparkStatus SparkAdmissionEvaluateAndApply(const SparkModelDriverInterface *driver_interface,
     void *driver_instance, const SparkModelDriverAdmissionRequest *request,

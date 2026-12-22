@@ -75,9 +75,11 @@ typedef struct SparkModelDescription {
 
 void SparkModelDescriptionReset(SparkModelDescription *description);
 void SparkModelDescriptionDestroy(SparkModelDescription *description);
-SparkStatus SparkLoadModelDescription(const char *path, SparkModelDescription *description, char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkLoadModelDescription(const char *path, SparkModelDescription *description, char *error_buffer,
+    uint32_t error_buffer_bytes);
 const SparkModelStageDescription *SparkFindModelStage(const SparkModelDescription *description, const char *stage_name);
-const SparkModelProgramDescription *SparkFindModelProgram(const SparkModelStageDescription *stage, const char *program_name);
+const SparkModelProgramDescription *SparkFindModelProgram(const SparkModelStageDescription *stage,
+    const char *program_name);
 const char *SparkModelProgramCompletionModeToString(SparkModelProgramCompletionMode completion_mode);
 
 #ifdef __cplusplus

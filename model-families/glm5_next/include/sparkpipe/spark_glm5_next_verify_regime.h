@@ -51,7 +51,8 @@ static inline SparkStatus SparkGlm5NextVerifyRowsParse(const char *text,uint32_t
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkGlm5NextVerifyDrafterParse(const char *text,uint32_t rows,uint32_t *kind_out,const char **path_out)
+static inline SparkStatus SparkGlm5NextVerifyDrafterParse(
+    const char *text,uint32_t rows,uint32_t *kind_out,const char **path_out)
 {
 	*kind_out = SPARK_GLM5_NEXT_VERIFY_DRAFTER_NONE;
 	*path_out = 0;
@@ -78,19 +79,22 @@ static inline SparkStatus SparkGlm5NextVerifyDrafterParse(const char *text,uint3
 		*kind_out = SPARK_GLM5_NEXT_VERIFY_DRAFTER_MTP_LOOKUP;
 		return(SPARK_STATUS_OK);
 	}
-	if ( strncmp(text,SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX,sizeof(SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX) - 1u) == 0 && text[sizeof(SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX) - 1u] != '\0' )
+	if ( strncmp(text,SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX,sizeof(SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX) - 1u) == 0 &&
+    text[sizeof(SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX) - 1u] != '\0' )
 	{
 		*kind_out = SPARK_GLM5_NEXT_VERIFY_DRAFTER_ORACLE;
 		*path_out = text + sizeof(SPARK_GLM5_NEXT_VERIFY_ORACLE_PREFIX) - 1u;
 		return(SPARK_STATUS_OK);
 	}
-	if ( strncmp(text,SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX,sizeof(SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX) - 1u) == 0 && text[sizeof(SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX) - 1u] != '\0' )
+	if ( strncmp(text,SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX,sizeof(SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX) - 1u) == 0 &&
+    text[sizeof(SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX) - 1u] != '\0' )
 	{
 		*kind_out = SPARK_GLM5_NEXT_VERIFY_DRAFTER_ADVERSARY;
 		*path_out = text + sizeof(SPARK_GLM5_NEXT_VERIFY_ADVERSARY_PREFIX) - 1u;
 		return(SPARK_STATUS_OK);
 	}
-	if ( strncmp(text,SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX,sizeof(SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX) - 1u) == 0 && text[sizeof(SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX) - 1u] != '\0' )
+	if ( strncmp(text,SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX,sizeof(SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX) - 1u) == 0 &&
+    text[sizeof(SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX) - 1u] != '\0' )
 	{
 		*kind_out = SPARK_GLM5_NEXT_VERIFY_DRAFTER_RECORDED;
 		*path_out = text + sizeof(SPARK_GLM5_NEXT_VERIFY_RECORDED_PREFIX) - 1u;
@@ -109,18 +113,22 @@ static inline uint32_t SparkGlm5NextVerifyDrafterUsesLookup(uint32_t kind)
 	return(kind == SPARK_GLM5_NEXT_VERIFY_DRAFTER_LOOKUP || kind == SPARK_GLM5_NEXT_VERIFY_DRAFTER_MTP_LOOKUP ? 1u : 0u);
 }
 
-static inline SparkStatus SparkGlm5NextMtpPackPath(const char *directory,uint32_t tp_degree,uint32_t tp_rank,char *path,uint32_t path_bytes)
+static inline SparkStatus SparkGlm5NextMtpPackPath(
+    const char *directory,uint32_t tp_degree,uint32_t tp_rank,char *path,uint32_t path_bytes)
 {
 	int written;
-	if ( directory == 0 || directory[0] == '\0' || path == 0 || path_bytes == 0u || tp_degree == 0u || tp_rank >= tp_degree )
+	if ( directory == 0 || directory[0] == '\0' || path == 0 || path_bytes == 0u || tp_degree == 0u || tp_rank >=
+    tp_degree )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	written = snprintf(path,path_bytes,"%s/" SPARK_GLM5_NEXT_VERIFY_MTP_PACK_PREFIX "%u.rank%u.g5nsp",directory,tp_degree,tp_rank);
+	written = snprintf(
+    path,path_bytes,"%s/" SPARK_GLM5_NEXT_VERIFY_MTP_PACK_PREFIX "%u.rank%u.g5nsp",directory,tp_degree,tp_rank);
 	if ( written < 0 || (uint32_t)written >= path_bytes )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return(SPARK_STATUS_OK);
 }
 
-static inline uint32_t SparkGlm5NextVerifyFrameClass(uint32_t decode_single_greedy_shape,uint32_t sampled,uint32_t experts_warm,uint32_t graph_path_enabled,uint32_t graph_disabled,uint32_t b1_capture_failed,uint32_t verify_captured)
+static inline uint32_t SparkGlm5NextVerifyFrameClass(
+    uint32_t decode_single_greedy_shape,uint32_t sampled,uint32_t experts_warm,uint32_t graph_path_enabled,uint32_t graph_disabled,uint32_t b1_capture_failed,uint32_t verify_captured)
 {
 	if ( decode_single_greedy_shape == 0u )
 		return(SPARK_GLM5_NEXT_VERIFY_FRAME_PLAIN_SHAPE);
@@ -140,19 +148,22 @@ static inline uint32_t SparkGlm5NextVerifyTableIndex(uint32_t rows)
 	return(rows - SPARK_GLM5_NEXT_VERIFY_ROWS_MIN);
 }
 
-static inline uint32_t SparkGlm5NextVerifyRowsFit(uint32_t position,uint32_t rows,uint32_t split_threshold,uint32_t max_positions)
+static inline uint32_t SparkGlm5NextVerifyRowsFit(
+    uint32_t position,uint32_t rows,uint32_t split_threshold,uint32_t max_positions)
 {
 	uint32_t regime,fit;
 	if ( rows == 0u || position >= max_positions )
 		return(0u);
 	regime = SparkGlm5NextGraphRegime(position + 1u,split_threshold);
 	fit = 1u;
-	while ( fit < rows && position + fit < max_positions && SparkGlm5NextGraphRegime(position + fit + 1u,split_threshold) == regime )
+	while ( fit < rows && position + fit < max_positions && SparkGlm5NextGraphRegime(position + fit + 1u,split_threshold) ==
+    regime )
 		fit++;
 	return(fit);
 }
 
-static inline SparkStatus SparkGlm5NextVerifyRowsAgree(uint32_t rows,const uint32_t *resident_slots,const uint32_t *positions)
+static inline SparkStatus SparkGlm5NextVerifyRowsAgree(
+    uint32_t rows,const uint32_t *resident_slots,const uint32_t *positions)
 {
 	uint32_t row;
 	for (row=1u; row<rows; row++)
@@ -161,7 +172,8 @@ static inline SparkStatus SparkGlm5NextVerifyRowsAgree(uint32_t rows,const uint3
 	return(SPARK_STATUS_OK);
 }
 
-static inline uint32_t SparkGlm5NextVerifyDepth(uint32_t budget,uint32_t produced,uint32_t rows_max,uint32_t position,uint32_t split_threshold,uint32_t max_positions)
+static inline uint32_t SparkGlm5NextVerifyDepth(
+    uint32_t budget,uint32_t produced,uint32_t rows_max,uint32_t position,uint32_t split_threshold,uint32_t max_positions)
 {
 	uint32_t depth,fit;
 	if ( rows_max < SPARK_GLM5_NEXT_VERIFY_ROWS_MIN || produced >= budget || budget - produced < 2u )
@@ -173,7 +185,8 @@ static inline uint32_t SparkGlm5NextVerifyDepth(uint32_t budget,uint32_t produce
 	return(fit == 0u ? 0u : fit - 1u);
 }
 
-static inline SparkStatus SparkGlm5NextVerifyWaveCheck(uint32_t rows,uint32_t rows_max,uint32_t first_row,uint32_t active_sequences,uint32_t sampled,const uint32_t *resident_slots,const uint32_t *positions,uint32_t split_threshold,uint32_t max_positions)
+static inline SparkStatus SparkGlm5NextVerifyWaveCheck(
+    uint32_t rows,uint32_t rows_max,uint32_t first_row,uint32_t active_sequences,uint32_t sampled,const uint32_t *resident_slots,const uint32_t *positions,uint32_t split_threshold,uint32_t max_positions)
 {
 	if ( rows_max == 0u || sampled != 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
@@ -186,7 +199,8 @@ static inline SparkStatus SparkGlm5NextVerifyWaveCheck(uint32_t rows,uint32_t ro
 	return(SPARK_STATUS_OK);
 }
 
-static inline uint32_t SparkGlm5NextVerifyCaptureBound(uint32_t regime,uint32_t rows,uint32_t context,uint32_t split_threshold,uint32_t max_positions)
+static inline uint32_t SparkGlm5NextVerifyCaptureBound(
+    uint32_t regime,uint32_t rows,uint32_t context,uint32_t split_threshold,uint32_t max_positions)
 {
 	uint32_t bound;
 	if ( regime != SPARK_GLM5_NEXT_GRAPH_REGIME_SELECTED )

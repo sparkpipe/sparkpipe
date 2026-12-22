@@ -298,244 +298,44 @@ static inline SparkStatus HyProjectAttnIn(HyState *state, const HyLayer *layer, 
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, const HyLayer *layer, uint32_t index)
-{
-	const HyConfig *g = HyCfg(state);
-	const CudaStageState *base = HyBaseC(state);
-	const SparkStageRunnerStep *step = frame->step;
-	SparkGpuStream stream = frame->stream;
-	const uint32_t rows = step->rows, degree = base->tp_degree, exact = step->commit == 0u ? 1u : 0u;
-	const uint32_t rank_heads = HyLayerRankHeads(g, index), qk_dim = HyQkDim(g), slot = HySlot(g), idx_w = HyIndexWidth(g);
-	const uint32_t kv_slot_b = HyKvSlotBytes(g), kv_page_b = kv_slot_b * g->page_slots, idx_slot_b = HyIndexSlotBytes(g);
-	const bool prefill_unified = CudaStagePrefillUnified(step), has_idx = HyIndexerLayer(index), is_swa = HyLayerIsSwa(g, index);
-	const bool is_compressed = g->index_kpool > 1u && has_idx;
-	const bool host_dense = !is_swa && ((step->gather_context != 0u && step->gather_context <= g->index_topk) || (step->context != 0u && step->context <= g->index_topk)), run_idx = has_idx && !host_dense;
-	const uint64_t unit_bytes = (uint64_t)g->hidden * sizeof(uint16_t), record_unit = unit_bytes / sizeof(float);
-	const uint64_t partial_stride = ((uint64_t)rows * rank_heads * HyRecord(g) + record_unit - 1u) / record_unit * record_unit;
-	const LmKvShardView *view = &state->kv_views[index];
-	SparkStatus status;
-	if ( base->kv_attached == 0u || partial_stride > state->partial_stride ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (status = HyProjectAttnIn(state, layer, step, stream, rank_heads, has_idx, host_dense)) != SPARK_STATUS_OK ) return status;
-	const float log2_theta = log2f(HyLayerRopeTheta(g, index)), qk_scale = (float)(1.0 / sqrt((double)qk_dim));
-	if ( Hy4Skl2_bf16_rmsnorm_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, state->q_resid, layer->q_norm, state->q_resid, g->q_lora, g->q_lora, g->epsilon) != SPARK_GPU_SUCCESS ||
-		HyLinear(&layer->q_b, state->q_resid, state->q, rows, g->q_lora, rank_heads * qk_dim, step, stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( run_idx )
-	{
-		if ( !prefill_unified && (rows <= 8u || exact != 0u) )
-		{
-			const uint32_t gx = (idx_w + 7u) / 8u, gy = (rows + 7u) / 8u;
-			const SparkGpuError err = layer->index_q.codec == HY_CODEC_BF16
-				? Hy4Skl2_g5n_index_q_exact_skip_128(gx, gy, 1u, 0u, 1u, stream, layer->index_q.weight, state->q_resid, state->index_q, step->sequence_of_row, step->context_length, step->positions, rows, g->q_lora, idx_w, g->index_topk)
-				: (layer->index_q.codec == HY_CODEC_FP8_BLOCK128
-					? Hy4Skl2_glm52_index_q_exact_skip_fp8_128(gx, gy, 1u, 0u, 1u, stream, layer->index_q.weight, layer->index_q.scale, state->q_resid, state->index_q, step->sequence_of_row, step->context_length, step->positions, rows, g->q_lora, idx_w, g->index_topk)
-					: Hy4Skl2_hy4_index_q_exact_skip_mxfp8_128(gx, gy, 1u, 0u, 1u, stream, layer->index_q.weight, layer->index_q.scale, state->q_resid, state->index_q, step->sequence_of_row, step->context_length, step->positions, rows, g->q_lora, idx_w, g->index_topk));
-			if ( err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( !prefill_unified && exact == 0u && rows <= 64u )
-		{
-			const uint32_t gx = idx_w / 64u, gy = (rows + 15u) / 16u;
-			const SparkGpuError err = layer->index_q.codec == HY_CODEC_BF16
-				? Hy4Skl2_hy4_index_q_mma_skip_bf16_256(gx, gy, 1u, 0u, 1u, stream, layer->index_q.weight, state->q_resid, state->index_q, step->sequence_of_row, step->context_length, step->positions, rows, g->q_lora, idx_w, g->index_topk)
-				: (layer->index_q.codec == HY_CODEC_FP8_BLOCK128
-					? Hy4Skl2_hy4_index_q_mma_skip_fp8_256(gx, gy, 1u, 0u, 1u, stream, layer->index_q.weight, layer->index_q.scale, state->q_resid, state->index_q, step->sequence_of_row, step->context_length, step->positions, rows, g->q_lora, idx_w, g->index_topk)
-					: Hy4Skl2_hy4_index_q_mma_skip_mxfp8_256(gx, gy, 1u, 0u, 1u, stream, layer->index_q.weight, layer->index_q.scale, state->q_resid, state->index_q, step->sequence_of_row, step->context_length, step->positions, rows, g->q_lora, idx_w, g->index_topk));
-			if ( err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( HyLinear(&layer->index_q, state->q_resid, state->index_q, rows, g->q_lora, idx_w, step, stream, 0u) != LM_LAUNCH_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	if ( rows == 1u && !prefill_unified )
-	{
-		if ( Hy4Skl2_glm52_kv_b_key_rope_b1_32(g->latent / 16u, rank_heads, 1u, 0u, 1u, stream, state->q, layer->uk, step->positions, 0, state->query, g->nope, g->latent, qk_dim, 0u, 3u, log2_theta) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( LmPerHeadProjectChainLaunchC(g->nope, g->latent, qk_dim, 0u, slot, state->q, layer->uk, state->query, rank_heads, rows, stream, exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS ||
-		(rank_heads == 4u
-			? Hy4Skl2_glm52_prefill_extract_rope_256((rows + 1u) / 2u, 1u, 1u, 0u, 1u, stream, state->q, state->query, step->positions, 0, rows, qk_dim, g->nope, slot, g->latent, log2_theta, 6u)
-			: Hy4Skl2_hy4_flash_extract_rope_32(rows, rank_heads, 1u, 0u, 1u, stream, state->q, state->query, step->positions, rows, rank_heads, qk_dim, g->nope, slot, g->latent, log2_theta)) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const uint32_t gather_ctx = step->gather_context != 0u && step->gather_context <= state->context_capacity ? step->gather_context : 0u;
-	const uint32_t old_ctx = gather_ctx > rows ? gather_ctx - rows : 0u;
-	const uint64_t comm_min = (uint64_t)degree * state->partial_stride * sizeof(float);
-	const uint64_t cand_min = (((uint64_t)base->max_rows + degree - 1u) / degree) * degree * g->index_topk * LM_INDEX_SHARD_CANDIDATE_BYTES;
-	const uint64_t send_cap_bytes = comm_min > cand_min ? comm_min : cand_min;
-	const uint32_t sparse_blocks = (rows + 3u) / 4u, union_cap = 4u * g->index_topk;
-	const uint64_t union_entries = (uint64_t)sparse_blocks * union_cap;
-	const uint64_t pos_bytes = ((union_entries * sizeof(uint32_t) + 127u) / 128u) * 128u, mask_bytes = ((union_entries + 127u) / 128u) * 128u;
-	const bool union_fits = !is_swa && rank_heads == 4u && (pos_bytes + mask_bytes + (uint64_t)sparse_blocks * sizeof(uint32_t) <= send_cap_bytes);
-	const uint32_t prior_ctx = (!host_dense && !union_fits) || is_swa || rank_heads != 4u ? gather_ctx : old_ctx;
-	const uint32_t prior_local_keys = prior_ctx != 0u ? SparkKvShardGatherKeys(view->shard, prior_ctx) : 0u;
-	const uint32_t kv_pack_units = prior_local_keys != 0u ? (uint32_t)(((uint64_t)prior_local_keys * kv_slot_b + unit_bytes - 1u) / unit_bytes) : 0u;
-	const uint64_t kv_rank_stride = (uint64_t)kv_pack_units * unit_bytes;
-	const uint32_t select_slice = (rows + degree - 1u) / degree;
-	const uint32_t idx_keep = gather_ctx != 0u ? (SparkKvShardGatherKeys(view->shard, gather_ctx) < g->index_topk ? SparkKvShardGatherKeys(view->shard, gather_ctx) : g->index_topk) : 0u;
-	const bool use_kv_gather = prefill_unified && gather_ctx >= rows && kv_pack_units <= state->indexing_units_max && (state->collective_capacity == 0u || kv_pack_units <= state->collective_capacity) &&
-		kv_rank_stride <= send_cap_bytes && (host_dense || is_swa || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
-	const uint32_t *store_pos = step->tree != 0u ? step->slots : step->positions;
-	CudaStageRowState(base, index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-	if ( Hy4Skl2_hy4_kv_prep_store_256(rows, 1u, 1u, 0u, 1u, stream, state->kv, layer->kv_norm, step->positions, store_pos, step->sequence_of_row, view, (uint32_t)(use_kv_gather ? 1u : 0u), g->epsilon, log2_theta) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( is_compressed )
-	{
-		const LmKvShardView *tok_view = &state->index_views[layer->index_slot], *grp_view = &state->index_views[g->index_layers + layer->index_slot];
-		if ( Hy4Skl2_hy4_flash_index_tok_store_128(host_dense ? rows : g->index_heads + 1u, host_dense ? 1u : rows, 1u, 0u, 1u, stream, state->index_q, state->index_k, layer->index_tok_norm, state->index_weights, step->positions, store_pos, step->sequence_of_row, step->context_length, tok_view, (uint32_t)(host_dense ? 1u : 0u), g->index_heads, g->index_topk, (float)(1.0 / sqrt((double)g->index_heads) / sqrt((double)g->index_dim)), g->epsilon, log2_theta) != SPARK_GPU_SUCCESS ||
-			Hy4Skl2_hy4_flash_index_pool_group_128(rows, 1u, 1u, 0u, 1u, stream, layer->index_k_val, layer->index_k_gate, layer->index_ape, layer->index_k_norm, step->positions, store_pos, step->sequence_of_row, tok_view, grp_view, g->epsilon, log2_theta) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( has_idx && Hy4Skl2_hy4_index_prep_store_128(host_dense ? rows : g->index_heads + 1u, host_dense ? 1u : rows, 1u, 0u, 1u, stream, state->index_q, state->index_k, layer->index_k_norm, layer->index_k_bias, state->index_weights, step->positions, store_pos, step->sequence_of_row, step->context_length, &state->index_views[layer->index_slot], (uint32_t)(host_dense ? 1u : 0u), g->index_heads, g->index_topk, (float)(1.0 / sqrt((double)g->index_heads) / sqrt((double)g->index_dim)), g->index_norm_epsilon, log2_theta) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	CudaStageRowState(base, index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-	const uint32_t sel_limit = is_swa ? g->sliding_window : g->index_topk;
-	if ( is_swa && Hy4Skl2_hy4_flash_window_list_256(rows, 1u, 1u, 0u, 1u, stream, step->positions, state->selected, rows, g->sliding_window) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( use_kv_gather )
-	{
-		if ( run_idx )
-		{
-			const LmKvShardView *idx_view = &state->index_views[layer->index_slot];
-			const uint32_t local_keys = SparkKvShardGatherKeys(idx_view->shard, gather_ctx);
-			const uint32_t group_recall = is_compressed ? (g->index_topk / g->index_kpool - 1u) : g->index_topk;
-			const SparkKvShard sel_shard = is_compressed ? (SparkKvShard){ degree, base->tp_rank, 1u } : idx_view->shard;
-			const uint32_t local_units = is_compressed ? (local_keys + g->index_kpool - 1u) / g->index_kpool : local_keys;
-			const uint32_t score_stride = local_units > 0u && local_units <= state->local_capacity ? local_units : state->local_capacity;
-			const uint32_t keep = score_stride < group_recall ? score_stride : group_recall;
-			uint8_t *cand_local = (uint8_t *)state->received;
-			const uint32_t *sel_ctx = is_compressed ? state->group_ctx : step->context_length, *sel_pos = is_compressed ? state->group_pos : step->positions;
-			uint32_t *merge_dst = is_compressed ? state->recalled_groups : state->selected;
-			if ( is_compressed )
-			{
-				const uint32_t bn = rows > base->slots ? rows : base->slots, gb = (score_stride + 7u) / 8u;
-				if ( Hy4Skl2_hy4_flash_group_bounds_256((bn + 255u) / 256u, 1u, 1u, 0u, 1u, stream, step->positions, step->context_length, state->group_pos, state->group_ctx, rows, base->slots) != SPARK_GPU_SUCCESS ||
-					Hy4Skl2_hy4_flash_index_score_groups_256(gb < 64u ? gb : 64u, rows, 1u, 0u, 1u, stream, state->index_q, state->index_weights, &state->index_views[g->index_layers + layer->index_slot], step->sequence_of_row, step->context_length, step->positions, rows, score_stride, score_stride, state->index_scores, 0, 0, g->index_topk) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			}
-			else if ( LmWeightedSparseScoreLaunchC(g->page_slots, idx_slot_b, g->index_heads, g->index_dim, 0u, 1u, 0, *idx_view, state->index_q, state->index_weights, step->sequence_of_row, step->context_length, step->positions, rows, score_stride, 1.0f, state->index_scores, stream, 0, 0, g->index_topk) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( LmIndexSelectLocalLaunchC(sel_shard, state->index_scores, score_stride, step->sequence_of_row, sel_ctx, sel_pos, keep, group_recall, rows, cand_local, HyBase(state)->kv_error, stream) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( degree > 1u )
-			{
-				const uint32_t padded_rows = select_slice * degree, own_first = base->tp_rank * select_slice;
-				const uint32_t own_rows = own_first < rows ? (rows - own_first < select_slice ? rows - own_first : select_slice) : 0u;
-				if ( padded_rows > rows && Hy4Skl2_g5n_pad_candidates_256((uint32_t)(((uint64_t)(padded_rows - rows) * keep + HY_THREADS - 1u) / HY_THREADS), 1u, 1u, 0u, 1u, stream, cand_local, rows, padded_rows, keep) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 2u * select_slice, 2u * keep, state->received, state->send)) != SPARK_STATUS_OK ) return status;
-				if ( (status = HyMergeChunked(state, sel_shard, state->send, (uint64_t)select_slice * keep, keep, step, sel_ctx, sel_pos, group_recall, own_first, own_rows, state->split_positions, stream)) != SPARK_STATUS_OK ) return status;
-				if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * group_recall, state->split_positions, merge_dst)) != SPARK_STATUS_OK ) return status;
-			}
-			else if ( (status = HyMergeChunked(state, sel_shard, cand_local, (uint64_t)rows * keep, keep, step, sel_ctx, sel_pos, group_recall, 0u, rows, merge_dst, stream)) != SPARK_STATUS_OK ) return status;
-			if ( is_compressed && Hy4Skl2_hy4_flash_expand_groups_256(rows, 1u, 1u, 0u, 1u, stream, state->recalled_groups, step->sequence_of_row, step->context_length, step->positions, state->selected, rows, group_recall, g->index_topk) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		LmKvShardGatherAllView all_view;
-		memset(&all_view, 0, sizeof(all_view));
-		if ( prior_ctx != 0u )
-		{
-			if ( Hy4Skl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream, step->sequence_of_row, prior_ctx, state->gather_seq, state->gather_offset, state->gather_context) != SPARK_GPU_SUCCESS ||
-				LmKvShardGatherPackRangeLaunchC(*view, state->gather_seq, state->gather_offset, state->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, prior_local_keys, (uint8_t *)state->send, g->page_slots, kv_page_b, kv_slot_b, stream) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, state->send, state->gathered)) != SPARK_STATUS_OK ) return status;
-			if ( LmKvShardGatherAllViewInitC(&all_view, g->page_slots, 1u, view->pages, view->shard, (const uint8_t *)state->gathered, kv_rank_stride, state->gather_offset, state->gather_context) != 0 )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		const float *rank_sinks = layer->sinks + (uint64_t)base->tp_rank * rank_heads;
-		const uint32_t prefill_shared = LmPrefillAttnSharedBytesC(slot, LM_PREFILL_ATTN_QUERIES);
-		if ( host_dense && rank_heads == 4u )
-		{
-			if ( Hy4Skl2_hy4_gather_prefill_dense_256((rows + 3u) / 4u, 1u, 1u, prefill_shared, 1u, stream, state->query, &all_view, state->kv, old_ctx, step->sequence_of_row, step->positions, rank_sinks, qk_scale, state->latent, rows, 0, 0, 0, 0u) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( union_fits )
-		{
-			uint8_t *ubase = (uint8_t *)state->received;
-			uint32_t *u_pos = (uint32_t *)ubase, *u_cnt = (uint32_t *)(ubase + pos_bytes + mask_bytes);
-			uint8_t *u_mask = ubase + pos_bytes;
-			if ( (has_idx && (Hy4Skl2_k3_fill_dense_selected_256(rows, 1u, 1u, 0u, 1u, stream, step->sequence_of_row, step->context_length, step->positions, state->selected, g->index_topk) != SPARK_GPU_SUCCESS ||
-					LmPrefillSparseUnionLaunchC(4u, g->index_topk, sparse_blocks, state->selected, step->positions, rows, 0, union_cap, u_pos, u_mask, u_cnt, stream) != SPARK_GPU_SUCCESS)) ||
-				Hy4Skl2_hy4_gather_prefill_sparse_256(sparse_blocks, 1u, 1u, prefill_shared, 1u, stream, state->query, &all_view, state->kv, old_ctx, step->sequence_of_row, step->positions, rank_sinks, qk_scale, state->latent, rows, u_pos, u_mask, u_cnt, union_cap) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else if ( (!host_dense && Hy4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, all_view.shard.degree, all_view.shard.rank, all_view.shard.grain, state->selected, step->sequence_of_row, step->context_length, step->positions, sel_limit, state->split_positions, state->split_offsets) != SPARK_GPU_SUCCESS) ||
-			LmLatentShardAttendHeadsLaunchC(g->page_slots, kv_page_b, kv_slot_b, g->latent, g->rope, LmKvShardGatherAllToAnyView(all_view), state->query, (uint64_t)rows * rank_heads * slot, rank_heads, rank_heads, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : state->selected, sel_limit, sel_limit, qk_scale, state->send, (uint64_t)rows * rank_heads * HyRecord(g), rank_heads, 1u, rows, stream, host_dense ? 0 : state->split_positions, host_dense ? 0 : state->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
-			LmLatentShardMergeLaunchC(g->latent, state->send, (uint64_t)rows * rank_heads * HyRecord(g), 1u, rank_heads, state->latent, rows, stream, rank_sinks) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else
-	{
-		uint64_t query_stride = (uint64_t)rows * rank_heads * slot;
-		if ( run_idx )
-		{
-			const LmKvShardView *idx_view = &state->index_views[layer->index_slot];
-			const uint32_t ctx = step->gather_context != 0u && step->gather_context <= state->context_capacity ? step->gather_context : state->context_capacity;
-			const uint32_t local_keys = SparkKvShardGatherKeys(idx_view->shard, ctx);
-			const uint32_t group_recall = is_compressed ? (g->index_topk / g->index_kpool - 1u) : g->index_topk;
-			const SparkKvShard sel_shard = is_compressed ? (SparkKvShard){ degree, base->tp_rank, 1u } : idx_view->shard;
-			const uint32_t local_units = is_compressed ? (local_keys + g->index_kpool - 1u) / g->index_kpool : local_keys;
-			const uint32_t score_stride = local_units > 0u && local_units <= state->local_capacity ? local_units : state->local_capacity;
-			const uint32_t keep = score_stride < group_recall ? score_stride : group_recall;
-			const uint64_t cand_offset = query_stride * sizeof(uint16_t);
-			const uint32_t gather_units = (uint32_t)((cand_offset + (uint64_t)rows * keep * LM_INDEX_SHARD_CANDIDATE_BYTES + unit_bytes - 1u) / unit_bytes);
-			const uint32_t *forks = step->tree != 0u ? step->fork_positions : 0, *offs = step->tree != 0u ? step->slot_offsets : 0;
-			const uint32_t *sel_ctx = is_compressed ? state->group_ctx : step->context_length, *sel_pos = is_compressed ? state->group_pos : step->positions;
-			uint32_t *merge_dst = is_compressed ? state->recalled_groups : state->selected;
-			if ( is_compressed )
-			{
-				const uint32_t bn = rows > base->slots ? rows : base->slots, gb = (score_stride + 7u) / 8u;
-				if ( Hy4Skl2_hy4_flash_group_bounds_256((bn + 255u) / 256u, 1u, 1u, 0u, 1u, stream, step->positions, step->context_length, state->group_pos, state->group_ctx, rows, base->slots) != SPARK_GPU_SUCCESS ||
-					Hy4Skl2_hy4_flash_index_score_groups_256(gb < 64u ? gb : 64u, rows, 1u, 0u, 1u, stream, state->index_q, state->index_weights, &state->index_views[g->index_layers + layer->index_slot], step->sequence_of_row, step->context_length, step->positions, rows, score_stride, score_stride, state->index_scores, forks, offs, g->index_topk) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			}
-			else
-			{
-				const uint32_t raw_bx = rows <= 8u
-					? (score_stride + LM_INDEX_SCORE_WARPS * LM_INDEX_SCORE_TILE_POSITIONS - 1u) / (LM_INDEX_SCORE_WARPS * LM_INDEX_SCORE_TILE_POSITIONS)
-					: (score_stride + LM_INDEX_SCORE_TILE_POSITIONS - 1u) / LM_INDEX_SCORE_TILE_POSITIONS;
-				const SparkGpuError score_err = rows <= 8u
-					? Hy4Skl2_glm52_index_score_skip_h32_r1(raw_bx < 48u ? raw_bx : 48u, rows, 1u, 0u, 1u, stream, state->index_q, state->index_weights, idx_view, step->sequence_of_row, step->context_length, step->positions, rows, score_stride, 1.0f, state->index_scores, forks, offs, g->index_topk)
-					: Hy4Skl2_glm52_index_score_skip_h32_r8(raw_bx < 48u ? raw_bx : 48u, (rows + LM_INDEX_SCORE_WARPS - 1u) / LM_INDEX_SCORE_WARPS, 1u, 0u, 1u, stream, state->index_q, state->index_weights, idx_view, step->sequence_of_row, step->context_length, step->positions, rows, score_stride, 1.0f, state->index_scores, forks, offs, g->index_topk);
-				if ( score_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			}
-			if ( LmIndexSelectLocalLaunchC(sel_shard, state->index_scores, score_stride, step->sequence_of_row, sel_ctx, sel_pos, keep, group_recall, rows, (uint8_t *)state->query + cand_offset, HyBase(state)->kv_error, stream) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, state->query, state->gathered)) != SPARK_STATUS_OK ) return status;
-			query_stride = (uint64_t)gather_units * g->hidden;
-			if ( (status = HyMergeChunked(state, sel_shard, (const uint8_t *)state->gathered + cand_offset, (uint64_t)gather_units * (unit_bytes / LM_INDEX_SHARD_CANDIDATE_BYTES), keep, step, sel_ctx, sel_pos, group_recall, 0u, rows, merge_dst, stream)) != SPARK_STATUS_OK ) return status;
-			if ( is_compressed && Hy4Skl2_hy4_flash_expand_groups_256(rows, 1u, 1u, 0u, 1u, stream, state->recalled_groups, step->sequence_of_row, step->context_length, step->positions, state->selected, rows, group_recall, g->index_topk) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( Hy4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, view->shard.degree, view->shard.rank, view->shard.grain, state->selected, step->sequence_of_row, step->context_length, step->positions, g->index_topk, state->split_positions, state->split_offsets) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		else
-		{
-			if ( is_swa && Hy4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, view->shard.degree, view->shard.rank, view->shard.grain, state->selected, step->sequence_of_row, step->context_length, step->positions, g->sliding_window, state->split_positions, state->split_offsets) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, rank_heads * slot, state->query, state->gathered)) != SPARK_STATUS_OK ) return status;
-		}
-		if ( LmLatentShardAttendHeadsLaunchC(g->page_slots, kv_page_b, kv_slot_b, g->latent, g->rope, LmKvShardToAnyView(*view), state->gathered, query_stride, rank_heads, rank_heads * degree, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : state->selected, sel_limit, sel_limit, qk_scale, state->send, partial_stride, rank_heads, 1u, rows, stream, host_dense ? 0 : state->split_positions, host_dense ? 0 : state->split_offsets, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, state->send, state->received)) != SPARK_STATUS_OK ) return status;
-		if ( LmLatentShardMergeLaunchC(g->latent, state->received, partial_stride, degree, rank_heads, state->latent, rows, stream, layer->sinks + (uint64_t)base->tp_rank * rank_heads) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	SparkGpuError uv_err = SPARK_GPU_SUCCESS;
-	if ( rows == 1u && !prefill_unified )
-		uv_err = Hy4Skl2_glm52_kv_b_value_b1_gate_32(g->value_dim / 16u, rank_heads, 1u, 0u, 1u, stream, state->latent, layer->uv, state->gate, state->value, g->latent, g->value_dim, g->value_dim, 0u, 2u);
-	else if ( !prefill_unified && rows <= LM_PROJECT_CHAIN_ROWS )
-		uv_err = rows == 2u ? Hy4Skl2_glm52_kv_b_value_chain_r2(g->value_dim / 16u, rank_heads, 1u, 0u, 1u, stream, state->latent, layer->uv, state->gate, state->value, rank_heads, rows, g->latent, g->value_dim, g->value_dim, 0u, 2u)
-			: (rows <= 4u ? Hy4Skl2_glm52_kv_b_value_chain_r4(g->value_dim / 16u, rank_heads, 1u, 0u, 1u, stream, state->latent, layer->uv, state->gate, state->value, rank_heads, rows, g->latent, g->value_dim, g->value_dim, 0u, 2u)
-			: Hy4Skl2_glm52_kv_b_value_chain_r8(g->value_dim / 16u, rank_heads, 1u, 0u, 1u, stream, state->latent, layer->uv, state->gate, state->value, rank_heads, rows, g->latent, g->value_dim, g->value_dim, 0u, 2u));
-	else if ( exact == 0u )
-		uv_err = Hy4Skl2_glm52_kv_b_value_mma_gate_128(g->value_dim / LM_PROJECT_MMA_OUTPUTS, rank_heads, (rows + LM_PROJECT_MMA_ROWS - 1u) / LM_PROJECT_MMA_ROWS, 0u, 1u, stream, state->latent, layer->uv, state->gate, state->value, rank_heads, rows, g->latent, g->value_dim, g->value_dim, 0u, 2u);
-	else
-	{
-		if ( LmPerHeadProjectChainLaunchC(g->latent, g->value_dim, g->latent, 0u, g->value_dim, state->latent, layer->uv, state->value, rank_heads, rows, stream, exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		uv_err = Hy4Skl2_ling_output_gate_256(rows, 1u, 1u, 0u, 1u, stream, state->value, state->gate, rank_heads * g->value_dim);
-	}
-	if ( uv_err != SPARK_GPU_SUCCESS || HyLinear(&layer->out, state->value, state->partial, rows, rank_heads * g->value_dim, g->hidden, step, stream, 0u) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
+#include "hy4_stage_attn_helpers.h"
+
+static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, const HyLayer *layer, uint32_t index) {
+    HyAttnCtx ctx;
+    HyAttnCtxInit(&ctx, state, frame, layer, index);
+    if (ctx.base->kv_attached == 0u || ctx.partial_stride > state->partial_stride) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    SparkStatus status = HyProjectAttnIn(
+        state, layer, ctx.step, ctx.stream, ctx.rank_heads, ctx.has_idx, ctx.host_dense);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = HyAttnProjectQ(&ctx);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = HyAttnRunIndexQ(&ctx);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = HyAttnQueryRope(&ctx);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = HyAttnKvStore(&ctx);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    if (ctx.use_kv_gather) {
+        status = HyAttnGatherPrefill(&ctx);
+    } else {
+        status = HyAttnShardAttend(&ctx);
+    }
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    return HyAttnValueOut(&ctx);
 }
 
 static inline SparkStatus HyDense(HyState *state, const HyFrame *frame, const HyLayer *layer)

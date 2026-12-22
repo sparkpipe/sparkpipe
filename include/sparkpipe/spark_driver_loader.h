@@ -14,9 +14,11 @@ typedef struct SparkLoadedModelDriver {
 } SparkLoadedModelDriver;
 
 void SparkLoadedModelDriverReset(SparkLoadedModelDriver *driver);
-SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_target, SparkLoadedModelDriver *driver, char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkLoadModelDriver(const char *driver_path, const char *expected_target, SparkLoadedModelDriver *driver,
+    char *error_buffer, uint32_t error_buffer_bytes);
 void SparkUnloadModelDriver(SparkLoadedModelDriver *driver);
-const SparkModelDriverProgramDescriptor *SparkFindLoadedModelDriverProgram(const SparkLoadedModelDriver *driver, const char *program_name);
+const SparkModelDriverProgramDescriptor *SparkFindLoadedModelDriverProgram(const SparkLoadedModelDriver *driver,
+    const char *program_name);
 
 #ifdef __cplusplus
 }

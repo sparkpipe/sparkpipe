@@ -512,139 +512,54 @@ static inline int32_t K3StreamedMlaSparseC(uint32_t heads, K3LayerBuffers *b, co
 	return st;
 }
 
+#include "streamed_mla_helpers.h"
+
 static inline int32_t K3StreamedMlaNodeC(uint32_t heads, K3LayerBuffers *b, const K3LayerWeights *shards, uint32_t shard_count,
 	const K3StreamedMlaExchange *x, uint16_t *partial, const K3StreamedJoin *join, uint32_t boundary, uint32_t rows, uint32_t mps, SparkGpuStream s)
 {
-	const uint64_t key_pitch = (uint64_t)heads * (K3_MHA_QK + K3_V_HEAD_DIM), ve = (uint64_t)heads * K3_V_HEAD_DIM;
-	const uint64_t record = LmGqaShardRecordFloats(heads, K3_V_HEAD_DIM, 1u);
-	uint16_t *const own_value = b->value_bf16;
-	const uint32_t *const own_row_offset = b->dense_row_offset;
-	uint32_t *const own_tile_prefix = b->dense_tile_prefix;
-	if ( shards == 0 || x == 0 || x->collective == 0 || x->nodes == 0u || x->node >= x->nodes || shard_count * heads != K3_MLA_HEADS || shard_count % x->nodes != 0u ||
-		partial == 0 || join == 0 || join->weight == 0 || join->activation == 0 || join->weight_capacity < (uint64_t)K3_HIDDEN * K3_MLA_HEADS * K3_V_HEAD_DIM ||
-		join->activation_capacity < (uint64_t)rows * K3_MLA_HEADS * K3_V_HEAD_DIM || b->tp_sharded == 0u || b->kv_shard.degree != 1u || rows == 0u || (uint64_t)rows * x->nodes != x->pass_rows ||
-		x->pass_tokens == 0u || x->pass_tokens > x->pass_rows || x->q_latents == 0 || x->latent_keys == 0 || x->query == 0 || x->expanded == 0 || x->partials == 0 ||
-		x->merged == 0 || x->value_send == 0 || x->values == 0 || x->pass_positions == 0 || x->pass_sequence_of_row == 0 || x->pass_row_offset == 0 || x->pass_tile_prefix == 0 ||
-		x->key_offset == 0 || x->key_context == 0 || shards[x->node].mla_kv_b_key_full_weight == 0 || shards[x->node].mla_kv_b_value_full_weight == 0 )
-		return LM_LAUNCH_ERR_SHAPE;
-	const uint32_t groups = shard_count / x->nodes, indexed = shards[0].mla_index_key_weight != 0 ? 1u : 0u;
-	const uint64_t key_count = (uint64_t)x->first_key + x->pass_tokens, stride = (uint64_t)x->pass_rows * record;
-	const uint64_t block = x->key_block != 0u && x->key_block < key_count ? x->key_block : key_count, blocks = (key_count + block - 1u) / block;
-	const uint32_t sparse = indexed != 0u && key_count > K3_INDEX_TOPK ? 1u : 0u;
-	if ( (uint64_t)x->first_key + x->pass_rows > x->key_capacity || (x->expanded_keys != 0u && block > x->expanded_keys) || (blocks > 1u && x->running == 0) )
-		return LM_LAUNCH_ERR_SHAPE;
-	for ( uint32_t a = 0u; a < x->nodes; a++ )
-		for ( uint32_t n = 0u; n < x->nodes; n++ ) if ( K3StreamedMlaHelp(x, a, n) > rows ) return LM_LAUNCH_ERR_SHAPE;
-	K3BindLayer(&shards[0], b);
-	int32_t st = K3LayerMlaDownC(b, rows, mps, s);
-	if ( st == LM_LAUNCH_OK ) st = K3RmsNorm(b->latent_bf16, b->mla_q_norm_weight, b->latent_bf16, rows, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON, s);
-	if ( st == LM_LAUNCH_OK ) st = K3RmsNorm(b->kv_slot_bf16, b->mla_kv_a_norm_weight, b->kv_slot_bf16, rows, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON, s);
-	if ( st != LM_LAUNCH_OK ) return st;
-	x->collective(x->context, (void *)(uintptr_t)s, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, K3_Q_LORA_RANK, b->latent_bf16, x->q_latents);
-	x->collective(x->context, (void *)(uintptr_t)s, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, K3_GLOBAL_KV_SLOT_BYTES / 2u, b->kv_slot_bf16,
-		x->latent_keys + (uint64_t)x->first_key * K3_GLOBAL_KV_SLOT_BYTES);
-	const LmPassKeys pkeys = { x->store, x->store_sequence_of_row, x->pass_positions, x->pass_tokens, x->first_key, x->older_sequence, x->older_offset,
-		x->older_context, x->older_send, x->older_receive, x->older_capacity, x->collective, x->context };
-	st = LmPassKeysGatherC(K3_GLOBAL_KV_SLOT_BYTES, K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, &pkeys, x->latent_keys, s);
-	if ( st == LM_LAUNCH_OK && indexed != 0u ) st = K3StreamedMlaIndexKeysC(b, x, rows, mps, s);
-	if ( st == LM_LAUNCH_OK && sparse != 0u ) st = K3StreamedMlaIndexSelectC(b, x, rows, (uint32_t)key_count, mps, s);
-	if ( st != LM_LAUNCH_OK ) return st;
-	if ( sparse != 0u )
-	{
-		if ( x->own_marks != 0 && SparkGpuEventRecord(x->own_marks[0], s) != SPARK_GPU_SUCCESS ) return LM_LAUNCH_ERR_LAUNCH;
-		st = K3StreamedMlaSparseC(heads, b, shards, shard_count, x, rows, (uint32_t)key_count, mps, s);
-		if ( st == LM_LAUNCH_OK && x->own_marks != 0 && SparkGpuEventRecord(x->own_marks[1], s) != SPARK_GPU_SUCCESS ) st = LM_LAUNCH_ERR_LAUNCH;
-		if ( st != LM_LAUNCH_OK ) return st;
-	}
-	b->dense_row_offset = x->pass_row_offset; b->dense_tile_prefix = x->pass_tile_prefix;
-	for ( uint32_t sh = x->node; sparse == 0u && sh < shard_count && st == LM_LAUNCH_OK; sh += x->nodes )
-	{
-		K3BindLayer(&shards[sh], b); b->tp_rank = sh;
-		if ( sh == x->node && x->own_marks != 0 && SparkGpuEventRecord(x->own_marks[0], s) != SPARK_GPU_SUCCESS ) st = LM_LAUNCH_ERR_LAUNCH;
-		if ( st == LM_LAUNCH_OK ) st = K3ProjectC(b, x->q_latents, b->mla_q_b_weight, 0, x->query, x->pass_rows, K3_Q_LORA_RANK, heads * K3_MHA_QK, mps, s);
-		for ( uint64_t kf = 0u; kf < key_count && st == LM_LAUNCH_OK; kf += block )
-		{
-			const uint32_t keys = (uint32_t)(key_count - kf < block ? key_count - kf : block);
-			st = K3StreamedExpandLatent(x->latent_keys + kf * K3_GLOBAL_KV_SLOT_BYTES, keys, &shards[x->node], sh, heads, x->expanded, s);
-			for ( uint32_t n = 0u; n < x->nodes && st == LM_LAUNCH_OK; n++ )
-			{
-				const uint64_t first = (uint64_t)n * rows, count = x->help != 0 ? rows - K3StreamedMlaHelp(x, x->node, n) : x->pass_rows;
-				if ( count != 0u && K3AttentionBlockPartialLaunch(x->query + first * heads * K3_MHA_QK, heads, x->pass_positions + first, (uint32_t)count,
-						(const uint16_t *)x->expanded, key_pitch, (uint32_t)kf, keys, K3_MLA_QK_SCALE, x->partials + first * record, stride, s) != SPARK_GPU_SUCCESS )
-					st = LM_LAUNCH_ERR_LAUNCH;
-				if ( x->help == 0 ) break;
-			}
-			if ( st == LM_LAUNCH_OK && blocks > 1u && K3Skl2_k3_streamed_fold_records_256(x->pass_rows, 1u, 1u, 0u, 1u, s,
-				x->running, x->partials, heads, x->pass_rows, kf == 0u ? 1u : 0u, (uint32_t)K3_V_HEAD_DIM, (uint32_t)record) != SPARK_GPU_SUCCESS )
-				st = LM_LAUNCH_ERR_LAUNCH;
-		}
-		if ( st != LM_LAUNCH_OK ) break;
-		if ( LmGqaShardMergeLaunchC(K3_V_HEAD_DIM, blocks > 1u ? x->running : x->partials, stride, 1u, heads, 0u, x->merged, x->pass_rows, s, 0) != SPARK_GPU_SUCCESS ||
-			SparkGpuMemcpy2DAsync(x->value_send + (uint64_t)(sh / x->nodes) * rows * ve, (size_t)groups * rows * ve * sizeof(uint16_t), x->merged,
-				(size_t)rows * ve * sizeof(uint16_t), (size_t)rows * ve * sizeof(uint16_t), x->nodes, SPARK_GPU_COPY_DEVICE_TO_DEVICE, s) != SPARK_GPU_SUCCESS )
-			st = LM_LAUNCH_ERR_LAUNCH;
-		if ( st == LM_LAUNCH_OK && sh + x->nodes >= shard_count && x->own_marks != 0 && SparkGpuEventRecord(x->own_marks[1], s) != SPARK_GPU_SUCCESS )
-			st = LM_LAUNCH_ERR_LAUNCH;
-	}
-	b->dense_row_offset = own_row_offset; b->dense_tile_prefix = own_tile_prefix;
-	if ( st != LM_LAUNCH_OK ) return st;
+	K3MlaNodeCtx c;
+	int32_t st;
 	uint64_t staged = 0u;
-	for ( uint32_t n = 0u; n < x->nodes && st == LM_LAUNCH_OK; n++ )
+	uint32_t n;
+	memset(&c, 0, sizeof(c));
+	c.heads = heads;
+	c.b = b;
+	c.shards = shards;
+	c.shard_count = shard_count;
+	c.x = x;
+	c.partial = partial;
+	c.join = join;
+	c.boundary = boundary;
+	c.rows = rows;
+	c.mps = mps;
+	c.s = s;
+	if ( K3MlaPtrsOk(&c) != LM_LAUNCH_OK ) return LM_LAUNCH_ERR_SHAPE;
+	c.key_pitch = (uint64_t)heads * (K3_MHA_QK + K3_V_HEAD_DIM);
+	c.ve = (uint64_t)heads * K3_V_HEAD_DIM;
+	c.record = LmGqaShardRecordFloats(heads, K3_V_HEAD_DIM, 1u);
+	c.groups = shard_count / x->nodes;
+	c.indexed = shards[0].mla_index_key_weight != 0 ? 1u : 0u;
+	c.key_count = (uint64_t)x->first_key + x->pass_tokens;
+	c.stride = (uint64_t)x->pass_rows * c.record;
+	c.block = x->key_block != 0u && x->key_block < c.key_count ? x->key_block : c.key_count;
+	c.blocks = (c.key_count + c.block - 1u) / c.block;
+	c.sparse = c.indexed != 0u && c.key_count > K3_INDEX_TOPK ? 1u : 0u;
+	if ( K3MlaShapeOk(&c) != LM_LAUNCH_OK ) return LM_LAUNCH_ERR_SHAPE;
+	st = K3MlaPrep(&c);
+	if ( st != LM_LAUNCH_OK ) return st;
+	st = K3MlaOwn(&c);
+	if ( st != LM_LAUNCH_OK ) return st;
+	for ( n = 0u; n < x->nodes && st == LM_LAUNCH_OK; n++ )
 	{
-		const uint32_t help = sparse != 0u ? 0u : K3StreamedMlaHelp(x, n, x->node);
-		const uint64_t first = (uint64_t)x->node * rows + rows - help, take_keys = first + help + x->first_key < key_count ? first + help + x->first_key : key_count;
-		const uint64_t take_stride = (uint64_t)help * record;
-		for ( uint32_t sh = n; help != 0u && sh < shard_count && st == LM_LAUNCH_OK; sh += x->nodes )
-		{
-			if ( x->help_values == 0 || staged + help > x->help_capacity ) { st = LM_LAUNCH_ERR_SHAPE; break; }
-			K3BindLayer(&shards[sh], b); b->tp_rank = sh;
-			st = K3ProjectC(b, x->q_latents + (uint64_t)x->node * rows * K3_Q_LORA_RANK, b->mla_q_b_weight, 0, x->query, rows, K3_Q_LORA_RANK, heads * K3_MHA_QK, mps, s);
-			for ( uint64_t kf = 0u; kf < take_keys && st == LM_LAUNCH_OK; kf += block )
-			{
-				const uint32_t keys = (uint32_t)(take_keys - kf < block ? take_keys - kf : block);
-				st = K3StreamedExpandLatent(x->latent_keys + kf * K3_GLOBAL_KV_SLOT_BYTES, keys, &shards[x->node], sh, heads, x->expanded, s);
-				if ( st == LM_LAUNCH_OK && K3AttentionBlockPartialLaunch(x->query + (uint64_t)(rows - help) * heads * K3_MHA_QK, heads, x->pass_positions + first, help,
-						(const uint16_t *)x->expanded, key_pitch, (uint32_t)kf, keys, K3_MLA_QK_SCALE, x->partials, take_stride, s) != SPARK_GPU_SUCCESS )
-					st = LM_LAUNCH_ERR_LAUNCH;
-				if ( st == LM_LAUNCH_OK && blocks > 1u && K3Skl2_k3_streamed_fold_records_256(help, 1u, 1u, 0u, 1u, s,
-					x->running, x->partials, heads, help, kf == 0u ? 1u : 0u, (uint32_t)K3_V_HEAD_DIM, (uint32_t)record) != SPARK_GPU_SUCCESS )
-					st = LM_LAUNCH_ERR_LAUNCH;
-			}
-			if ( st == LM_LAUNCH_OK && LmGqaShardMergeLaunchC(K3_V_HEAD_DIM, blocks > 1u ? x->running : x->partials, take_stride, 1u, heads, 0u,
-					x->help_values + staged * ve, help, s, 0) != SPARK_GPU_SUCCESS )
-				st = LM_LAUNCH_ERR_LAUNCH;
-			staged += help;
-		}
+		const uint32_t help = c.sparse != 0u ? 0u : K3StreamedMlaHelp(x, n, x->node);
+		uint32_t sh;
+		for ( sh = n; help != 0u && sh < shard_count && st == LM_LAUNCH_OK; sh += x->nodes )
+			st = K3MlaHelp(&c, sh, help, &staged);
 	}
 	if ( st != LM_LAUNCH_OK ) return st;
-	x->collective(x->context, (void *)(uintptr_t)s, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, groups * rows, (uint32_t)ve, x->value_send, x->values);
-	staged = 0u;
-	for ( uint32_t n = 0u; n < x->nodes && st == LM_LAUNCH_OK; n++ )
-	{
-		const uint32_t help = sparse != 0u ? 0u : K3StreamedMlaHelp(x, n, x->node);
-		for ( uint32_t sh = n; help != 0u && sh < shard_count && st == LM_LAUNCH_OK; sh += x->nodes, staged += help )
-			if ( SparkGpuMemcpyAsync(x->values + (((uint64_t)(sh % x->nodes) * groups + sh / x->nodes) * rows + rows - help) * ve,
-					x->help_values + staged * ve, (size_t)help * ve * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, s) != SPARK_GPU_SUCCESS )
-				st = LM_LAUNCH_ERR_LAUNCH;
-	}
-	for ( uint32_t n = 0u; sparse != 0u && n < x->nodes && st == LM_LAUNCH_OK; n++ )
-		if ( SparkGpuMemcpy2DAsync(x->value_send + (uint64_t)n * (rows / x->nodes) * ve, (size_t)rows * ve * sizeof(uint16_t),
-				x->values + (uint64_t)n * shard_count * (rows / x->nodes) * ve, (size_t)(rows / x->nodes) * ve * sizeof(uint16_t),
-				(size_t)(rows / x->nodes) * ve * sizeof(uint16_t), shard_count, SPARK_GPU_COPY_DEVICE_TO_DEVICE, s) != SPARK_GPU_SUCCESS )
-			st = LM_LAUNCH_ERR_LAUNCH;
+	st = K3MlaUnpack(&c);
 	if ( st != LM_LAUNCH_OK ) return st;
-	b->shard_mha = 1u;
-	for ( uint32_t sh = 0u; sh < shard_count && st == LM_LAUNCH_OK; sh++ )
-	{
-		K3BindLayer(&shards[sh], b); b->tp_rank = sh;
-		b->value_bf16 = sparse != 0u ? x->value_send + (uint64_t)sh * rows * ve : x->values + ((uint64_t)(sh % x->nodes) * groups + sh / x->nodes) * rows * ve;
-		st = K3LayerMlaGatedC(b, rows, 0u, mps, s);
-		if ( st == LM_LAUNCH_OK ) st = K3StreamedJoinColumns(join->activation, K3_MLA_HEADS * K3_V_HEAD_DIM, sh * (uint32_t)ve, b->value_bf16, (uint32_t)ve, rows, s);
-		if ( st == LM_LAUNCH_OK ) st = K3StreamedJoinColumns(join->weight, K3_MLA_HEADS * K3_V_HEAD_DIM, sh * (uint32_t)ve, b->mla_out_weight, (uint32_t)ve, K3_HIDDEN, s);
-	}
-	b->shard_mha = 0u; b->value_bf16 = own_value;
-	if ( st == LM_LAUNCH_OK ) st = K3ProjectC(b, join->activation, join->weight, 0, partial, rows, K3_MLA_HEADS * K3_V_HEAD_DIM, K3_HIDDEN, mps, s);
-	return st != LM_LAUNCH_OK ? st : K3StreamedCommitPartial(b, partial, rows, boundary, s);
+	return K3MlaJoin(&c);
 }
 
 static inline int32_t K3StreamedLayerAttentionC(uint32_t heads, K3LayerBuffers *b, const K3LayerWeights *shards, const K3StreamedKdaState *states,

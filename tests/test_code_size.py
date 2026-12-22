@@ -1790,11 +1790,26 @@ CEILING = 381715
 # O(1) state-only KV restore, and active-bound KDA state keep-limit scaling (#2871; +33 inference lines).
 # RAIS v1.2 Apple Metal 4.0 port (sklc_metal.c + 56/56 model device stages across TP=1,2,4,8) +
 # zero-copy unified-memory /30 chord + dynamic ibverbs RDMA device_collective_tb5 & tb5_allreduce_bench.
-CEILING = 241905
-INFERENCE_CEILING = 166445
-SKL2_CEILING = 34095
+# Style cleanup wave 1: unpack 8 packed uniform ALU DRY clones from
+# skl2/compiler_c/sklc_codegen.c into skl2/compiler_c/sklc_emit_uniform.h
+# (-830 C tokens, -15 DRY clone pairs, +60 physical lines), lane-worktree
+# orchestration in tools/spark_style_refactor.py (+16 physical lines), plus
+# Wave 1 merged decompositions (skl2_lex.c +152L, module_library.c +80L).
+# Style cleanup wave 5: decompose Glm5NextMoeExpertsC, GlmMoeExpertsC,
+# M4Attention, and QwenAttention into clean per-family helper headers
+# (+1686 inference lines; exact counts).
+# Style cleanup wave 6: decompose D41Attention, GigaChat4Attention,
+# GemmaAttention, and K3MlaHelp into clean per-family helper headers
+# (+1286 inference lines; exact counts).
+# Style cleanup wave 7 + sklc: decompose QwenMoe, GemmaMlp,
+# Glm5NextLatentAttention, SaExtractFuncsFromFile, and unpack/decompose
+# sklc_isa_sm121, sklc_elf, and top-4 sklc_codegen mega-functions
+# (+1076 inference, +3866 skl2, +142 tools lines; exact counts).
+CEILING = 255788
+INFERENCE_CEILING = 173508
+SKL2_CEILING = 39057
 SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 41837
+TOOLS_CEILING = 43250
 
 
 ROOT = Path(__file__).resolve().parent.parent

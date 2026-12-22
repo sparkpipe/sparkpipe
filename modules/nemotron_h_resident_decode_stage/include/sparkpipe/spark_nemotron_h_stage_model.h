@@ -19,10 +19,12 @@ extern "C" {
 #define SPARK_NEMOTRON_H_STAGE_DEFAULT_ATTN_LAYERS 8u
 #define SPARK_NEMOTRON_H_STAGE_DEFAULT_VOCAB 131072u
 #define SPARK_NEMOTRON_H_STAGE_DEFAULT_KV_HEADS 2u
-#define SPARK_NEMOTRON_H_STAGE_LOCAL_KV_HEADS (SPARK_NEMOTRON_H_STAGE_TP_DEGREE <= 2u ? (SPARK_NEMOTRON_H_STAGE_DEFAULT_KV_HEADS / SPARK_NEMOTRON_H_STAGE_TP_DEGREE) : 1u)
+#define SPARK_NEMOTRON_H_STAGE_LOCAL_KV_HEADS (SPARK_NEMOTRON_H_STAGE_TP_DEGREE <= 2u ? \
+    (SPARK_NEMOTRON_H_STAGE_DEFAULT_KV_HEADS / SPARK_NEMOTRON_H_STAGE_TP_DEGREE) : 1u)
 #define SPARK_NEMOTRON_H_STAGE_HEAD_DIM 128u
 #define SPARK_NEMOTRON_H_STAGE_PAGE_SLOTS 64u
-#define SPARK_NEMOTRON_H_STAGE_SLOT_BYTES (SPARK_NEMOTRON_H_STAGE_LOCAL_KV_HEADS * SPARK_NEMOTRON_H_STAGE_HEAD_DIM * 2u * 2u)
+#define SPARK_NEMOTRON_H_STAGE_SLOT_BYTES (SPARK_NEMOTRON_H_STAGE_LOCAL_KV_HEADS * SPARK_NEMOTRON_H_STAGE_HEAD_DIM * \
+    2u * 2u)
 #define SPARK_NEMOTRON_H_STAGE_MAX_MTP_LAYERS 8u
 
 typedef struct SparkNemotronHMtpDraftRequest {
@@ -47,8 +49,10 @@ typedef struct SparkNemotronHMtpVerifyResult {
 } SparkNemotronHMtpVerifyResult;
 
 const SparkStageRunnerModelInterface *SparkNemotronHStageModel(void);
-SparkStatus SparkNemotronHMtpDraft(void *model, const SparkNemotronHMtpDraftRequest *request, SparkNemotronHMtpDraftResult *result, void *queue);
-SparkStatus SparkNemotronHMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position, const uint32_t *draft_tokens,
+SparkStatus SparkNemotronHMtpDraft(void *model, const SparkNemotronHMtpDraftRequest *request,
+    SparkNemotronHMtpDraftResult *result, void *queue);
+SparkStatus SparkNemotronHMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position,
+    const uint32_t *draft_tokens,
 	const uint32_t *target_tokens, uint32_t draft_count, SparkNemotronHMtpVerifyResult *result);
 SparkStatus SparkNemotronHMtpReset(void *model, uint32_t sequence_slot, void *queue);
 

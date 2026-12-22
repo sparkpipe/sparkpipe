@@ -33,7 +33,8 @@ typedef struct SparkStageRunnerServices {
 	void (*fail)(void *context, SparkStatus status);
 	SparkStatus (*expert_weights)(void *context, uint32_t layer, const uint32_t *group_row_offset_device,
 		uint32_t routed_rows, const void **w1, const void **w2);
-	SparkStatus (*expert_weights_ahead)(void *context, uint32_t layer, uint32_t routed_rows, const void **w1, const void **w2);
+	SparkStatus (*expert_weights_ahead)(void *context, uint32_t layer, uint32_t routed_rows, const void **w1,
+    const void **w2);
 	void (*layer_done)(void *context, uint32_t layer);
 	void (*row_state)(void *context, uint32_t layer, uint32_t phase);
 } SparkStageRunnerServices;
@@ -153,19 +154,25 @@ struct SparkStageRunnerModelInterface {
 	SparkStatus (*bind)(void *model, struct SparkWeightdLazyPack *lazy_pack, SparkStageRunnerModelGeometry *geometry);
 	void (*close)(void *model);
 	SparkStatus (*step)(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *stream);
-	SparkStatus (*sideband)(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, SparkDeviceQueue *stream);
+	SparkStatus (*sideband)(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes,
+    uint32_t rows, SparkDeviceQueue *stream);
 	SparkStatus (*attach_kv)(void *model, const SparkStageRunnerKv *kv);
-	SparkStatus (*recurrent_copy)(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *stream);
+	SparkStatus (*recurrent_copy)(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes,
+    SparkDeviceQueue *stream);
 	SparkStatus (*reset_slot)(void *model, uint32_t slot, SparkDeviceQueue *stream);
 	const void *(*probe_buffers)(void *model);
 	void (*report)(void *model, uint32_t rank);
 	uint32_t (*graph_key)(void *model, const SparkStageRunnerStep *step);
-	SparkStatus (*lane)(void *model, uint32_t lane, const SparkStageRunnerStep *step, const SparkStageRunnerServices *services, void **lane_model);
-	SparkStatus (*keep_rows)(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream);
+	SparkStatus (*lane)(void *model, uint32_t lane, const SparkStageRunnerStep *step,
+    const SparkStageRunnerServices *services, void **lane_model);
+	SparkStatus (*keep_rows)(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,
+    SparkDeviceQueue *stream);
 	SparkStatus (*tap_plan)(void *model, const SparkStageRunnerTapPlan *plan);
-	SparkStatus (*bind_device)(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry);
+	SparkStatus (*bind_device)(void *model, const SparkStageRunnerDeviceWeights *weights,
+    SparkStageRunnerModelGeometry *geometry);
 	SparkStatus (*check)(void *model);
-	SparkStatus (*streamed_prefill)(void *model, const SparkStageRunnerStreamedPrefill *request, const SparkStageRunnerServices *services);
+	SparkStatus (*streamed_prefill)(void *model, const SparkStageRunnerStreamedPrefill *request,
+    const SparkStageRunnerServices *services);
 	SparkStatus (*begin)(void *model, const SparkStageRunnerStep *step, void *frame, void *queue);
 	SparkStatus (*wave)(void *model, void *frame, void *queue, uint32_t *more);
 	SparkStatus (*layer)(void *model, void *frame, uint32_t index, void *queue);
