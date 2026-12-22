@@ -1310,8 +1310,8 @@
     "runtime/pack/model_description.c": {
       "long_func_names": 0,
       "max_func_name_chars": 39,
-      "wordy_func_names": 8,
-      "max_func_name_words": 8,
+      "wordy_func_names": 1,
+      "max_func_name_words": 7,
       "sibling_collisions": 1
     },
     "runtime/pack/module_library.c": {
@@ -1823,13 +1823,6 @@
       "max_func_name_chars": 21,
       "wordy_func_names": 7,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_raon1.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 17,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
       "sibling_collisions": 0
     }
   }

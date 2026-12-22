@@ -336,10 +336,6 @@
       "bare_int_types": 31,
       "hot_heap_allocs": 57
     },
-    "runtime/pack/model_description.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 22
-    },
     "runtime/pack/module_library.c": {
       "bare_int_types": 8,
       "hot_heap_allocs": 55
@@ -492,10 +488,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 6
     },
-    "tools/sparkpipe_pack_ernie55.h": {
-      "bare_int_types": 6,
-      "hot_heap_allocs": 2
-    },
     "tools/sparkpipe_pack_hy4_flash.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 1
@@ -514,10 +506,6 @@
     },
     "tools/sparkpipe_pack_qwen4.h": {
       "bare_int_types": 3,
-      "hot_heap_allocs": 1
-    },
-    "tools/sparkpipe_pack_raon1.h": {
-      "bare_int_types": 0,
       "hot_heap_allocs": 1
     },
     "tools/sparkpipe_registrar.c": {

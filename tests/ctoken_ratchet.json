@@ -2052,15 +2052,6 @@
       "max_line_chars": 237,
       "packed_lines": 7
     },
-    "runtime/pack/model_description.c": {
-      "tokens": 4485,
-      "lines": 676,
-      "max_func_tokens": 775,
-      "max_func_lines": 130,
-      "long_lines": 45,
-      "max_line_chars": 223,
-      "packed_lines": 0
-    },
     "runtime/pack/module_library.c": {
       "tokens": 6001,
       "lines": 926,
@@ -2755,10 +2746,10 @@
       "packed_lines": 116
     },
     "tools/sparkpipe_pack_ernie55.h": {
-      "tokens": 7886,
+      "tokens": 7642,
       "lines": 611,
-      "max_func_tokens": 1097,
-      "max_func_lines": 66,
+      "max_func_tokens": 482,
+      "max_func_lines": 31,
       "long_lines": 0,
       "max_line_chars": 119,
       "packed_lines": 0
@@ -2838,8 +2829,8 @@
     "tools/sparkpipe_pack_raon1.h": {
       "tokens": 6723,
       "lines": 469,
-      "max_func_tokens": 764,
-      "max_func_lines": 54,
+      "max_func_tokens": 606,
+      "max_func_lines": 44,
       "long_lines": 0,
       "max_line_chars": 83,
       "packed_lines": 0

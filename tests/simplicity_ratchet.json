@@ -1683,15 +1683,6 @@
       "assign_in_cond": 1,
       "goto_count": 24
     },
-    "runtime/pack/model_description.c": {
-      "max_nesting": 3,
-      "max_cognitive": 52,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 16
-    },
     "runtime/pack/module_library.c": {
       "max_nesting": 2,
       "max_cognitive": 52,
@@ -2385,15 +2376,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "tools/sparkpipe_pack_ernie55.h": {
-      "max_nesting": 3,
-      "max_cognitive": 19,
-      "max_params": 4,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "tools/sparkpipe_pack_gigachat4.h": {
       "max_nesting": 2,
       "max_cognitive": 17,
@@ -2444,15 +2426,6 @@
       "max_cognitive": 30,
       "max_params": 5,
       "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_pack_raon1.h": {
-      "max_nesting": 2,
-      "max_cognitive": 12,
-      "max_params": 4,
-      "max_bool_ops": 4,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
