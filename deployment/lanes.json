@@ -206,8 +206,8 @@
       "rows": 4096,
       "context_tokens": 131072,
       "context_reason": "131,072 positions: the index score gather kernel holds no longer context",
-      "kv_logical_pages": 131072,
-      "state_budget_bytes": 12884901888,
+      "kv_logical_pages": 622592,
+      "state_budget_bytes": 64424509440,
       "memory_max": "24G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
       "text_prompt_prefix_token_ids": []
@@ -225,8 +225,8 @@
       "rows": 2048,
       "shared_rows": 1024,
       "context_tokens": 1048576,
-      "kv_logical_pages": 524288,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 1992256,
+      "state_budget_bytes": 21474836480,
       "taps": {
         "entries": "o19,o37,o66,o78,o90",
         "rank": 15,
@@ -238,9 +238,9 @@
         "host": "127.0.0.1",
         "port": 7702,
         "target_model": "kimi-k3",
-        "depth": 7,
-        "wait_ms": 30,
-        "min_confidence": 0.05
+        "depth": 5,
+        "wait_ms": 8,
+        "min_confidence": 0.15
       },
       "draftd": {
         "unit": "sparkpipe-draftd",
@@ -313,8 +313,8 @@
       "sequences": 64,
       "rows": 1024,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 2988416,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "9b79d0392771e25eebe35ddf6fca7eccbd14f0cf6bc44f2fa6a9ae7380231c7e",
       "text_prompt_prefix_token_ids": [],
@@ -322,9 +322,9 @@
         "host": "127.0.0.1",
         "port": 7732,
         "target_model": "qwen3.8-27b",
-        "depth": 15,
-        "wait_ms": 30,
-        "min_confidence": 0.0
+        "depth": 5,
+        "wait_ms": 8,
+        "min_confidence": 0.15
       },
       "draftd": {
         "unit": "sparkpipe-draftd-q27",
@@ -365,8 +365,8 @@
       "sequences": 64,
       "rows": 1024,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 2988416,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "9b79d0392771e25eebe35ddf6fca7eccbd14f0cf6bc44f2fa6a9ae7380231c7e",
       "text_prompt_prefix_token_ids": [],
@@ -374,9 +374,9 @@
         "host": "127.0.0.1",
         "port": 7812,
         "target_model": "qwen3.8-27b-fp8",
-        "depth": 15,
-        "wait_ms": 30,
-        "min_confidence": 0.0
+        "depth": 5,
+        "wait_ms": 8,
+        "min_confidence": 0.15
       },
       "draftd": {
         "unit": "sparkpipe-draftd-q27-fp8",
@@ -529,8 +529,8 @@
       "rows": 2048,
       "context_tokens": 32768,
       "context_reason": "32,768 positions: one 262,144-position sequence needs 13.75 GiB of KV per rank, over the 8 GiB weightd reserve, until weightd lends KV what the weights leave (PR #1541)",
-      "kv_logical_pages": 32768,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 373504,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "b5a7b6b3508a56324312737509f38f001ef8f54f728aaf54e054e9de0d022914",
       "text_prompt_prefix_token_ids": [
@@ -565,8 +565,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 2988416,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "2b9bbfb072e09cc4e4ae7e92711e661878e2b705c7d325acf7a0d7d51ed3a996",
       "text_prompt_prefix_token_ids": []
@@ -581,8 +581,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 2988416,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "61a0b76d87e5356517cd83813a19ab8e05e0b88606b3aa43a96e0b2c03068f19",
       "text_prompt_prefix_token_ids": []
@@ -597,8 +597,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 2988416,
+      "state_budget_bytes": 64424509440,
       "memory_max": "24G",
       "tokenizer_sha256": "2b9bbfb072e09cc4e4ae7e92711e661878e2b705c7d325acf7a0d7d51ed3a996",
       "text_prompt_prefix_token_ids": []
@@ -630,8 +630,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 1048576,
-      "kv_logical_pages": 1048576,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 10957568,
+      "state_budget_bytes": 59055800320,
       "memory_max": "32G",
       "tokenizer_sha256": "eea9f8a95bddf290af9e7c5fdbfeb25ec4ce2212d3a3aadebfe110fa909c6e05",
       "text_prompt_prefix_token_ids": []
@@ -646,8 +646,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 131072,
-      "kv_logical_pages": 131072,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 1494208,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "56c2ca763f0e60b4d8895e1a1122bc0aed8a039e1ca45dca7c7e739cb8bc14b4",
       "text_prompt_prefix_token_ids": [
@@ -664,8 +664,8 @@
       "sequences": 64,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 2988416,
+      "state_budget_bytes": 64424509440,
       "memory_max": "16G",
       "tokenizer_sha256": "2b9bbfb072e09cc4e4ae7e92711e661878e2b705c7d325acf7a0d7d51ed3a996",
       "text_prompt_prefix_token_ids": []
@@ -681,8 +681,8 @@
       "rows": 2048,
       "context_tokens": 32768,
       "context_reason": "32,768 positions: one 1,048,576-position sequence needs 12.0 GiB of KV per rank, over the 8 GiB weightd reserve (PR #1541), and the lane's 10-14 API caps prompts at 260,000",
-      "kv_logical_pages": 32768,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 373504,
+      "state_budget_bytes": 64424509440,
       "memory_max": "24G",
       "tokenizer_sha256": "c4422d45792ae0e0673d48f022a3186b0d675175d3ce55826130958452bc905b",
       "text_prompt_prefix_token_ids": [
@@ -779,8 +779,8 @@
       "sequences": 64,
       "rows": 4096,
       "context_tokens": 262144,
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 12884901888,
+      "kv_logical_pages": 1245184,
+      "state_budget_bytes": 64424509440,
       "memory_max": "28G",
       "tokenizer_sha256": "899c0b89971cd5c2a944361bf7193db7616eb6d761c982800d80afbaaacf0fd4",
       "text_prompt_prefix_token_ids": [],
@@ -789,8 +789,8 @@
         "port": 7782,
         "target_model": "a.x-k2",
         "depth": 5,
-        "wait_ms": 30,
-        "min_confidence": 0.05
+        "wait_ms": 8,
+        "min_confidence": 0.15
       },
       "draftd": {
         "unit": "sparkpipe-draftd-axk2",
