@@ -702,15 +702,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
-      "max_nesting": 3,
-      "max_cognitive": 64,
-      "max_params": 18,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
       "max_nesting": 0,
       "max_cognitive": 7,
@@ -1485,15 +1476,6 @@
       "assign_in_cond": 4,
       "goto_count": 3
     },
-    "node/weightd_spawn.c": {
-      "max_nesting": 1,
-      "max_cognitive": 13,
-      "max_params": 3,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
     "ring/transport/draft_bridge.c": {
       "max_nesting": 3,
       "max_cognitive": 39,
@@ -1512,15 +1494,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "ring/transport/fabric_topology.c": {
-      "max_nesting": 2,
-      "max_cognitive": 11,
-      "max_params": 3,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/hidden_transport.c": {
       "max_nesting": 2,
       "max_cognitive": 26,
@@ -1531,12 +1504,12 @@
       "goto_count": 0
     },
     "ring/transport/pack_window.c": {
-      "max_nesting": 2,
+      "max_nesting": 1,
       "max_cognitive": 10,
       "max_params": 7,
-      "max_bool_ops": 16,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
-      "assign_in_cond": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "ring/transport/rdma.c": {
@@ -1881,30 +1854,12 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/model_resident_endpoint.c": {
-      "max_nesting": 0,
-      "max_cognitive": 11,
-      "max_params": 1,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/model_resident_ipc.c": {
       "max_nesting": 2,
       "max_cognitive": 16,
       "max_params": 10,
       "max_bool_ops": 22,
       "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/model_resident_socket.h": {
-      "max_nesting": 0,
-      "max_cognitive": 2,
-      "max_params": 1,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
     },

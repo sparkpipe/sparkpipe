@@ -35,17 +35,14 @@
 #define SPARK_TP_MESH_PIECE_COMBINE_GATHER 1u
 #define SPARK_TP_MESH_PIECE_COMBINE_SUM 2u
 #define SPARK_TP_MESH_SHIP_GUARD (SPARK_TP_MESH_PUBLISH_SHIP | SPARK_TP_MESH_PUBLISH_GUARD)
-
 typedef struct SparkTpGrid {
     uint32_t x;
     uint32_t y;
     uint32_t z;
 } SparkTpGrid;
-
 typedef struct SparkTpRankSources {
     const void *pointer[16u];
 } SparkTpRankSources;
-
 typedef struct SparkTpHwCtx {
     SparkGpuStream stream;
     uint8_t *band;
@@ -59,7 +56,6 @@ typedef struct SparkTpHwCtx {
     uint32_t rank;
     uint32_t degree;
 } SparkTpHwCtx;
-
 typedef struct SparkTpCombineSpec {
     void *out;
     uint64_t loc_e;
@@ -77,23 +73,19 @@ typedef struct SparkTpCombineSpec {
     uint64_t nroute;
     uint64_t npmask;
 } SparkTpCombineSpec;
-
 static inline SparkTpGrid SparkTpGrid3(uint32_t x, uint32_t y, uint32_t z)
 {
     SparkTpGrid g = {x, y, z};
     return g;
 }
-
 static inline uint64_t SparkTpMin64(uint64_t a, uint64_t b)
 {
     return a < b ? a : b;
 }
-
 static inline uint32_t SparkTpPeerMask(uint32_t degree, uint32_t rank)
 {
     return ((1u << degree) - 1u) & ~(1u << rank);
 }
-
 static inline uint32_t SparkTpMeshMultiprocessors(void)
 {
     static _Atomic int32_t mps = 0;
@@ -109,7 +101,6 @@ static inline uint32_t SparkTpMeshMultiprocessors(void)
     }
     return cached > 0 ? (uint32_t)cached : 1u;
 }
-
 static inline uint32_t SparkTpMeshDirectBlocks(uint64_t elems, uint32_t peers)
 {
     uint64_t need = (elems / 8u + SPARK_TP_MESH_DIRECT_THREADS - 1u) / SPARK_TP_MESH_DIRECT_THREADS;
@@ -117,12 +108,10 @@ static inline uint32_t SparkTpMeshDirectBlocks(uint64_t elems, uint32_t peers)
     lim = lim != 0u ? lim : 1u;
     return (uint32_t)(need == 0u ? 1u : SparkTpMin64(need, lim));
 }
-
 static inline uint32_t SparkTpMeshPieceBlocks(uint64_t elems, uint32_t peers)
 {
     return SparkTpMeshDirectBlocks(elems, peers);
 }
-
 static inline uint32_t SparkTpMeshCopyBlocks(uint64_t elems, uint32_t peers)
 {
     uint64_t need = (elems + SPARK_TP_MESH_THREADS - 1u) / SPARK_TP_MESH_THREADS;
@@ -130,7 +119,6 @@ static inline uint32_t SparkTpMeshCopyBlocks(uint64_t elems, uint32_t peers)
     lim = lim != 0u ? lim : 1u;
     return (uint32_t)(need == 0u ? 1u : SparkTpMin64(need, lim));
 }
-
 static inline uint32_t SparkTpMeshCombineFused(uint32_t op, uint64_t count, uint64_t span, uint32_t degree)
 {
     if (op == SPARK_TP_MESH_OPERATION_ALL_GATHER || op == SPARK_TP_MESH_OPERATION_SLICE_GATHER) {
@@ -139,7 +127,6 @@ static inline uint32_t SparkTpMeshCombineFused(uint32_t op, uint64_t count, uint
     }
     return span <= SPARK_TP_MESH_EARLY_ELEMENTS ? 1u : 0u;
 }
-
 static inline SparkTpGrid SparkTpMeshFusedGrid(uint32_t op, uint64_t span, uint32_t degree)
 {
     if (op == SPARK_TP_MESH_OPERATION_ALL_GATHER || op == SPARK_TP_MESH_OPERATION_SLICE_GATHER) {
@@ -149,7 +136,6 @@ static inline SparkTpGrid SparkTpMeshFusedGrid(uint32_t op, uint64_t span, uint3
     uint64_t need = (span / 8u + SPARK_TP_MESH_THREADS - 1u) / SPARK_TP_MESH_THREADS;
     return SparkTpGrid3((uint32_t)(need == 0u ? 1u : SparkTpMin64(need, SPARK_TP_MESH_EARLY_BLOCKS)), 1u, 1u);
 }
-
 static inline SparkGpuError SparkTpMeshLaunchPublishGate(
     SparkGpuStream stream,
     SparkWeightdMeshWaitRequest *gate,
@@ -162,7 +148,6 @@ static inline SparkGpuError SparkTpMeshLaunchPublishGate(
         SG_U32(2u), SG_P(gate), SG_P(control), SG_U64(0ull), SG_U64(0ull),
         SG_U64(0ull), SG_U32(mode), SG_U64(timeout_ns));
 }
-
 static inline SparkGpuError SparkTpHwPublishSingle(
     const SparkTpHwCtx *c,
     const void *source,
@@ -184,7 +169,6 @@ static inline SparkGpuError SparkTpHwPublishSingle(
         SG_U64(doorbell_bytes), SG_U64(route), SG_U32(phase_offset), SG_U32(advance),
         SG_P(gate), SG_U32(mode), SG_U64(peer_mask), SG_U64(timeout_ns));
 }
-
 static inline SparkGpuError SparkTpHwRsagStage(
     const SparkTpHwCtx *c,
     SparkTpGrid g,
@@ -201,7 +185,6 @@ static inline SparkGpuError SparkTpHwRsagStage(
         SG_P(c->ctrl), SG_P((uint16_t *)c->staging), SG_U64(s_elems), SG_P(local), SG_U32(c->rank),
         SG_U64(count), SG_U64(slice), SG_U64(0ull), SG_U64(doorbell_bytes), SG_U64(route));
 }
-
 static inline SparkGpuError SparkTpHwPieceArrive(
     const SparkTpHwCtx *c,
     uint32_t arrive_lag,
@@ -215,7 +198,6 @@ static inline SparkGpuError SparkTpHwPieceArrive(
         SG_P(c->ctrl), SG_U32(c->rank), SG_U32(c->degree), SG_U64(c->timeout_ns),
         SG_U32(arrive_lag), SG_U32(ring_publish), SG_U64(doorbell_bytes), SG_U64(route));
 }
-
 static inline SparkGpuError SparkTpHwArrivalView(const SparkTpHwCtx *c, uint32_t view)
 {
     uint32_t resume = 0u;
@@ -226,12 +208,10 @@ static inline SparkGpuError SparkTpHwArrivalView(const SparkTpHwCtx *c, uint32_t
         SG_U32(c->rank), SG_U32(c->degree), SG_U64(c->timeout_ns),
         SG_P(prefetch), SG_U32(resume), SG_U32(view));
 }
-
 static inline SparkGpuError SparkTpHwArrival(const SparkTpHwCtx *c)
 {
     return SparkTpHwArrivalView(c, 0u);
 }
-
 static inline SparkGpuError SparkTpHwWaitGate(
     const SparkTpHwCtx *c,
     uint64_t kind,
@@ -243,7 +223,6 @@ static inline SparkGpuError SparkTpHwWaitGate(
         SG_U32(1u), SG_P(c->req), SG_P(c->ctrl), SG_U64(kind), SG_U64(peer_mask),
         SG_U64(phase_offset), SG_U32(0u), SG_U64(c->timeout_ns));
 }
-
 static inline SparkGpuError SparkTpHwPublish(
     const SparkTpHwCtx *c,
     const void *src,
@@ -274,7 +253,6 @@ static inline SparkGpuError SparkTpHwPublish(
         SG_U64(route), SG_U32(1u), SG_U32(1u), SG_P(c->req), SG_U32(wide_mode),
         SG_U64(pmask), SG_U64(c->timeout_ns));
 }
-
 static inline SparkGpuError SparkTpHwDirect128(
     const SparkTpHwCtx *c,
     int32_t pdl,
@@ -288,7 +266,6 @@ static inline SparkGpuError SparkTpHwDirect128(
         SG_U32(s->op), SG_U64(s->first), SG_U64(s->span), SG_U32(s->last), SG_U64(s->pfirst),
         SG_U32(s->skip), SG_U32(c->rank));
 }
-
 static inline SparkGpuError SparkTpHwLaunchUnfused(const SparkTpHwCtx *c, const SparkTpCombineSpec *s)
 {
     const uint32_t ag = s->op == SPARK_TP_MESH_OPERATION_ALL_GATHER;
@@ -310,7 +287,6 @@ static inline SparkGpuError SparkTpHwLaunchUnfused(const SparkTpHwCtx *c, const 
              : SparkTpGrid3(SparkTpMeshDirectBlocks(s->span, 1u), 1u, 1u);
     return SparkTpHwDirect128(c, work <= SPARK_TP_MESH_DEPENDENT_ELEMENTS ? 1 : 0, g, s);
 }
-
 static inline SparkGpuError SparkTpHwCombineSpec(const SparkTpHwCtx *c, const SparkTpCombineSpec *s)
 {
     if (SparkTpMeshCombineFused(s->op, s->count, s->span, c->degree) != 0u) {
@@ -337,7 +313,6 @@ static inline SparkGpuError SparkTpHwCombineSpec(const SparkTpHwCtx *c, const Sp
     }
     return st;
 }
-
 static inline SparkGpuError SparkTpHwDirectChunk(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -365,7 +340,6 @@ static inline SparkGpuError SparkTpHwDirectChunk(
     };
     return SparkTpHwCombineSpec(c, &s);
 }
-
 static inline SparkGpuError SparkTpHwRsagPublish(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -395,7 +369,6 @@ static inline SparkGpuError SparkTpHwRsagPublish(
     SparkTpGrid g = SparkTpGrid3(SparkTpMeshCopyBlocks(slice, c->degree), c->degree, 1u);
     return SparkTpHwRsagStage(c, g, s_elems, (const uint16_t *)local + begin, count, slice, r.fields.slice_bytes, r.word);
 }
-
 static inline SparkGpuError SparkTpHwRsagChunk(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -443,7 +416,6 @@ static inline SparkGpuError SparkTpHwRsagChunk(
     };
     return SparkTpHwCombineSpec(c, &s2);
 }
-
 typedef struct SparkTpPipeStep {
     const uint8_t *local;
     void *out;
@@ -456,7 +428,6 @@ typedef struct SparkTpPipeStep {
     uint64_t last_db;
     uint64_t last_r;
 } SparkTpPipeStep;
-
 static inline SparkGpuError SparkTpHwPipePublish(const SparkTpHwCtx *c, SparkTpPipeStep *p, uint64_t launch, uint32_t hc)
 {
     const uint64_t begin = launch * p->width;
@@ -482,7 +453,6 @@ static inline SparkGpuError SparkTpHwPipePublish(const SparkTpHwCtx *c, SparkTpP
         SG_U64(p->elems), SG_U64(count), SG_U64(p->last_r), SG_U64(p->last_db),
         SG_U32(c->rank), SG_U32(p->publish), SG_U32(hc == 0u ? 1u : 0u));
 }
-
 static inline SparkGpuError SparkTpHwPipeCombine(
     const SparkTpHwCtx *c,
     const SparkTpPipeStep *p,
@@ -514,7 +484,6 @@ static inline SparkGpuError SparkTpHwPipeCombine(
         SG_P((uint16_t *)p->out), SG_U64(p->elems), SG_U64(cb), SG_U64(cc),
         SG_U32(c->degree), SG_U32(p->combine), SG_U32(clag), SG_U32(clast));
 }
-
 static inline SparkGpuError SparkTpHwPipelineRound(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -557,7 +526,6 @@ static inline SparkGpuError SparkTpHwPipelineRound(
         fmode, step.route.fields.peer_mask, c->timeout_ns);
     return st != SPARK_GPU_SUCCESS ? st : SparkTpHwArrivalView(c, SPARK_TP_MESH_VIEW_HALF);
 }
-
 static inline SparkGpuError SparkTpHwPfPublish(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -612,7 +580,6 @@ static inline SparkGpuError SparkTpHwPfPublish(
     return SparkTpHwPublishSingle(
         c, local, 0u, 0u, db, r.word, 1u, 1u, c->req, pmode, r.fields.peer_mask, c->timeout_ns);
 }
-
 typedef struct SparkTpPfStep {
     const uint8_t *local;
     void *out;
@@ -622,7 +589,6 @@ typedef struct SparkTpPfStep {
     uint64_t rounds;
     uint32_t gather;
 } SparkTpPfStep;
-
 static inline SparkGpuError SparkTpHwPfWork(
     const SparkTpHwCtx *c,
     const SparkTpPfStep *p,
@@ -663,7 +629,6 @@ static inline SparkGpuError SparkTpHwPfWork(
     }
     return st;
 }
-
 static inline uint32_t SparkTpHwPfArgsValid(const SparkTpHwCtx *c, uint64_t chunks, uint64_t total, uint32_t gather)
 {
     if (c->slot_bytes != SPARK_WEIGHTD_MESH_SLOT_BYTES || c->slots_per_rank != SPARK_WEIGHTD_MESH_SLOTS_PER_RANK)
@@ -672,7 +637,6 @@ static inline uint32_t SparkTpHwPfArgsValid(const SparkTpHwCtx *c, uint64_t chun
         return 0u;
     return ((c->degree & 1u) == 0u && (!gather || total % 4u == 0u)) ? 1u : 0u;
 }
-
 static inline SparkGpuError SparkTpHwPfRound(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -714,7 +678,6 @@ static inline SparkGpuError SparkTpHwPfRound(
     }
     return st != SPARK_GPU_SUCCESS ? st : published == rounds ? SPARK_GPU_SUCCESS : SPARK_GPU_ERROR_INVALID_VALUE;
 }
-
 static inline SparkGpuError SparkTpHwScatterChunk(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -751,7 +714,6 @@ static inline SparkGpuError SparkTpHwScatterChunk(
         return st;
     return SparkTpHwDirect128(c, 1, SparkTpGrid3(SparkTpMeshDirectBlocks(cnt, 1u), 1u, 1u), &s);
 }
-
 static inline SparkGpuError SparkTpHwScatterRound(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -778,7 +740,6 @@ static inline SparkGpuError SparkTpHwScatterRound(
     }
     return st;
 }
-
 static inline SparkGpuError SparkTpHwPairGather(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -807,7 +768,6 @@ static inline SparkGpuError SparkTpHwPairGather(
     }
     return st;
 }
-
 static inline SparkGpuError SparkTpHwDirectRound(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -843,7 +803,6 @@ static inline SparkGpuError SparkTpHwDirectRound(
     }
     return st;
 }
-
 static inline SparkGpuError SparkTpHwA2aPeer(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -891,7 +850,6 @@ static inline SparkGpuError SparkTpHwA2aPeer(
     }
     return st;
 }
-
 static inline SparkGpuError SparkTpHwAllToAllRound(
     const SparkTpHwCtx *c,
     const uint8_t *local,
@@ -940,7 +898,6 @@ static inline SparkGpuError SparkTpHwAllToAllRound(
     }
     return st;
 }
-
 typedef struct SparkTpTreeSpec {
     const void *local;
     void *output;
@@ -952,7 +909,6 @@ typedef struct SparkTpTreeSpec {
     uint32_t levels;
     uint32_t width;
 } SparkTpTreeSpec;
-
 static inline SparkGpuError SparkTpHwTreePhases(
     const SparkTpHwCtx *c,
     const SparkTpTreeSpec *t,
@@ -983,7 +939,6 @@ static inline SparkGpuError SparkTpHwTreePhases(
     }
     return st;
 }
-
 static inline SparkGpuError SparkTpHwTreeRound(const SparkTpHwCtx *c, const SparkTpTreeSpec *t)
 {
     for (uint64_t beg = 0u; beg < t->elements; beg += t->cap) {

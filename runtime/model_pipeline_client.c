@@ -1028,24 +1028,41 @@ SparkStatus SparkModelPipelineClientRequestStatus(SparkModelPipelineClient *pipe
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelPipelineClientCacheHint(SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
+typedef SparkStatus (*SparkPipelineCacheOp)(
+	SparkModelResidentClient *client,
+	const SparkModelServingCacheIdentity *identity,
+	uint32_t token_count);
+
+static SparkStatus SparkPipelineSendCacheOp(
+	SparkModelPipelineClient *pipeline,
+	const SparkModelServingCacheIdentity *identity,
+	uint32_t token_count,
+	SparkPipelineCacheOp op)
 {
-	uint32_t rank,sent = 0u;
-	if ( pipeline == 0 || identity == 0 || token_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (rank=0u; rank<pipeline->rank_count; rank++)
-		sent += SparkModelResidentClientCacheHint(pipeline->clients[rank],identity,token_count) == SPARK_STATUS_OK ? 1u : 0u;
-	if ( sent != pipeline->rank_count ) SPARK_FAIL(SPARK_STATUS_BUSY);
-	return(SPARK_STATUS_OK);
+	uint32_t sent = 0u;
+	if ( pipeline == 0 || identity == 0 || token_count == 0u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for ( uint32_t rank = 0u; rank < pipeline->rank_count; rank++ )
+		sent += op(pipeline->clients[rank], identity, token_count) == SPARK_STATUS_OK ? 1u : 0u;
+	if ( sent != pipeline->rank_count )
+		SPARK_FAIL(SPARK_STATUS_BUSY);
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkModelPipelineClientCacheProbe(SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkModelPipelineClientCacheHint(
+	SparkModelPipelineClient *pipeline,
+	const SparkModelServingCacheIdentity *identity,
+	uint32_t token_count)
 {
-	uint32_t rank,sent = 0u;
-	if ( pipeline == 0 || identity == 0 || token_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (rank=0u; rank<pipeline->rank_count; rank++)
-		sent += SparkModelResidentClientCacheProbe(pipeline->clients[rank],identity,token_count) == SPARK_STATUS_OK ? 1u : 0u;
-	if ( sent != pipeline->rank_count ) SPARK_FAIL(SPARK_STATUS_BUSY);
-	return(SPARK_STATUS_OK);
+	return SparkPipelineSendCacheOp(pipeline, identity, token_count, SparkModelResidentClientCacheHint);
+}
+
+SparkStatus SparkModelPipelineClientCacheProbe(
+	SparkModelPipelineClient *pipeline,
+	const SparkModelServingCacheIdentity *identity,
+	uint32_t token_count)
+{
+	return SparkPipelineSendCacheOp(pipeline, identity, token_count, SparkModelResidentClientCacheProbe);
 }
 
 SparkStatus SparkModelPipelineClientGetRankCacheProbe(const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report)

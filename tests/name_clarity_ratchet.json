@@ -442,8 +442,8 @@
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
       "long_func_names": 0,
       "max_func_name_chars": 33,
-      "wordy_func_names": 7,
-      "max_func_name_words": 7,
+      "wordy_func_names": 1,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
@@ -1117,13 +1117,6 @@
       "wordy_func_names": 0,
       "max_func_name_words": 5,
       "sibling_collisions": 2
-    },
-    "ring/transport/fabric_topology.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
     },
     "ring/transport/hidden_transport.c": {
       "long_func_names": 26,

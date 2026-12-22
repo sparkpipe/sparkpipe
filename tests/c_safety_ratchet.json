@@ -120,14 +120,6 @@
       "bare_int_types": 26,
       "hot_heap_allocs": 21
     },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 0
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
-    },
     "model-families/dsv41_flash/device/dsv41_flash_device_stage.c": {
       "bare_int_types": 4,
       "hot_heap_allocs": 4
@@ -144,10 +136,6 @@
       "bare_int_types": 7,
       "hot_heap_allocs": 3
     },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_verify_regime.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "model-families/glm5_next/source/glm5_next_stage.h": {
       "bare_int_types": 2,
       "hot_heap_allocs": 10
@@ -156,12 +144,8 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 0
     },
-    "model-families/k3/include/sparkpipe/spark_k3_resident_decode_stage_cuda.h": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 0
-    },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
-      "bare_int_types": 8,
+      "bare_int_types": 7,
       "hot_heap_allocs": 17
     },
     "model-families/k3/source/k3_stage.h": {
@@ -452,10 +436,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 41
     },
-    "runtime/model_resident_socket.h": {
-      "bare_int_types": 8,
-      "hot_heap_allocs": 0
-    },
     "runtime/model_serving_adapter.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
@@ -523,14 +503,6 @@
     "runtime/spark_weightd_map.c": {
       "bare_int_types": 17,
       "hot_heap_allocs": 7
-    },
-    "runtime/spark_weightd_memory.c": {
-      "bare_int_types": 9,
-      "hot_heap_allocs": 0
-    },
-    "runtime/spark_weightd_pacer.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 0
     },
     "runtime/spark_weightd_receipt.c": {
       "bare_int_types": 16,

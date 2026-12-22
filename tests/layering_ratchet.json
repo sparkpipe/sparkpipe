@@ -29,9 +29,6 @@
     "modules/raon1_mini_dflash2_draft_stage/source/spark_raon1_mini_dflash2_module.c",
     "modules/raon1_resident_decode_stage/source/spark_raon1_stage_model.c",
     "modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_model.c",
-    "ring/transport/tp_device_collective_absent.c",
-    "runtime/device/nvrm/nvrm_status.c",
-    "runtime/model_resident_endpoint.c",
-    "runtime/spark_weightd_pacer.c"
+    "runtime/device/nvrm/nvrm_status.c"
   ]
 }
