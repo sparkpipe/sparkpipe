@@ -2,9 +2,15 @@
 import argparse
 import os
 import sys
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pack_glm52 import PackWriter, Store
+
+
+def zc_f32_bytes(store, key):
+    arr = np.frombuffer(store.to_f32_bytes(key), dtype=np.float32) + np.float32(1.0)
+    return arr.tobytes()
 
 
 def pack_rank(store, tp, rank, out_path):
@@ -35,19 +41,19 @@ def pack_rank(store, tp, rank, out_path):
 
     w.add("embed", "bf16", [vr, H], store.bf16_slice("model.embed_tokens.weight", V, H, rank * vr, vr, 0, H))
     w.add("head", "bf16", [vr, H], store.bf16_slice("lm_head.weight", V, H, rank * vr, vr, 0, H))
-    w.add("head_norm", "f32", [H], store.to_f32_bytes("model.norm.weight"))
+    w.add("head_norm", "f32", [H], zc_f32_bytes(store, "model.norm.weight"))
 
     for i in range(L):
         lp = f"model.layers.{i}."
-        w.add(f"layers.{i}.attn_norm", "f32", [H], store.to_f32_bytes(lp + "input_layernorm.weight"))
-        w.add(f"layers.{i}.mlp_norm", "f32", [H], store.to_f32_bytes(lp + "post_attention_layernorm.weight"))
+        w.add(f"layers.{i}.attn_norm", "f32", [H], zc_f32_bytes(store, lp + "input_layernorm.weight"))
+        w.add(f"layers.{i}.mlp_norm", "f32", [H], zc_f32_bytes(store, lp + "post_attention_layernorm.weight"))
         w.add(f"layers.{i}.attn.q_proj", "bf16", [qw, H], store.bf16_slice(lp + "self_attn.q_proj.weight", heads * hd, H, q_r0, qw, 0, H))
         w.add(f"layers.{i}.attn.k_proj", "bf16", [kvw, H], store.bf16_slice(lp + "self_attn.k_proj.weight", kv_heads * hd, H, kv_r0, kvw, 0, H))
         w.add(f"layers.{i}.attn.v_proj", "bf16", [kvw, H], store.bf16_slice(lp + "self_attn.v_proj.weight", kv_heads * hd, H, kv_r0, kvw, 0, H))
         w.add(f"layers.{i}.attn.g_proj", "bf16", [lh, H], store.bf16_slice(lp + "self_attn.g_proj.weight", heads, H, rank * lh, lh, 0, H))
         w.add(f"layers.{i}.attn.o_proj", "bf16", [H, qw], store.bf16_slice(lp + "self_attn.o_proj.weight", H, heads * hd, 0, H, q_r0, qw))
-        w.add(f"layers.{i}.attn.q_norm", "f32", [hd], store.to_f32_bytes(lp + "self_attn.q_norm.weight"))
-        w.add(f"layers.{i}.attn.k_norm", "f32", [hd], store.to_f32_bytes(lp + "self_attn.k_norm.weight"))
+        w.add(f"layers.{i}.attn.q_norm", "f32", [hd], zc_f32_bytes(store, lp + "self_attn.q_norm.weight"))
+        w.add(f"layers.{i}.attn.k_norm", "f32", [hd], zc_f32_bytes(store, lp + "self_attn.k_norm.weight"))
 
         if i % 4 == 3:
             ss = store.to_f32_bytes(lp + "self_attn.ssmax_s")
@@ -87,7 +93,9 @@ def pack_rank(store, tp, rank, out_path):
                     w.add(f"layers.{i}.{dst_n}", "fp8_e4m3", [le, erows, ecols], raw)
                     sb = (erows // 128) * (ecols // 128) * 4
                     sraw = store.read_slice_bytes(sk, e0 * sb, le * sb)
-                    w.add(f"layers.{i}.{dst_n}.scale", "f32", [le, erows // 128, ecols // 128], sraw)
+                    s2d = np.frombuffer(sraw, dtype=np.float32).reshape(le, erows // 128, ecols // 128)
+                    srow = np.repeat(s2d, 128, axis=1).astype(np.float32, copy=False)
+                    w.add(f"layers.{i}.{dst_n}.scale", "f32", [le, erows, ecols // 128], srow.tobytes())
                 else:
                     eb = erows * ecols * 2
                     raw = store.read_slice_bytes(wk, e0 * eb, le * eb)

@@ -3647,6 +3647,119 @@ static void TestBranchNorms(uint32_t rows, uint32_t branches)
 	SparkDeviceFree(&routed);
 }
 
+static void TestSsmScanAndNormGate(void)
+{
+	enum { SEQS = 2u, ROWS = 5u, HEADS = 4u, HDIM = 8u, NSTATE = 64u, GROUPS = 2u, DIN = HEADS * HDIM,
+		LOC_C = DIN + 2u * GROUPS * NSTATE, PROJ_R = 2u * DIN + 2u * GROUPS * NSTATE + HEADS };
+	SparkDeviceBuffer st_buf, idx_buf, beg_buf, xbc_buf, proj_buf, a_buf, d_buf, dt_buf, y_buf, nw_buf, out_buf, cw_buf, cb_buf, win_buf;
+	float *st = (float *)Shared(&st_buf,(uint64_t)SEQS * HEADS * HDIM * NSTATE * 4u,"ssm state");
+	uint32_t *idx = (uint32_t *)Shared(&idx_buf,SEQS * 4u,"ssm idx");
+	uint32_t *beg = (uint32_t *)Shared(&beg_buf,(SEQS + 1u) * 4u,"ssm beg");
+	(void)Shared(&xbc_buf,(uint64_t)ROWS * PROJ_R * 2u,"ssm xbc");
+	uint16_t *proj = (uint16_t *)Shared(&proj_buf,(uint64_t)ROWS * PROJ_R * 2u,"ssm proj");
+	float *al = (float *)Shared(&a_buf,HEADS * 4u,"ssm alog");
+	float *dv = (float *)Shared(&d_buf,HEADS * 4u,"ssm dskip");
+	float *dtb = (float *)Shared(&dt_buf,HEADS * 4u,"ssm dtb");
+	(void)Shared(&y_buf,(uint64_t)ROWS * DIN * 4u,"ssm y");
+	uint16_t *nw = (uint16_t *)Shared(&nw_buf,DIN * 2u,"ssm nw");
+	uint16_t *ov = (uint16_t *)Shared(&out_buf,(uint64_t)ROWS * DIN * 2u,"ssm out");
+	uint16_t *cw = (uint16_t *)Shared(&cw_buf,(uint64_t)LOC_C * 4u * 2u,"ssm cw");
+	uint16_t *cb = (uint16_t *)Shared(&cb_buf,(uint64_t)LOC_C * 2u,"ssm cb");
+	uint16_t *win = (uint16_t *)Shared(&win_buf,(uint64_t)SEQS * LOC_C * 4u * 2u,"ssm win");
+	SparkOpsSequences seq;
+	SparkConvParams cp;
+	SparkSsmParams sp;
+	Check clean, corrupted;
+	uint32_t pass, s, r, h, d, k, g, c;
+	idx[0] = 0u; idx[1] = 1u; beg[0] = 0u; beg[1] = 3u; beg[2] = ROWS;
+	FillBf16(proj,(uint64_t)ROWS * PROJ_R,0.5);
+	FillBf16(cw,(uint64_t)LOC_C * 4u,0.5);
+	FillBf16(cb,(uint64_t)LOC_C,0.25);
+	FillBf16(nw,DIN,1.0);
+	for ( h = 0u; h < HEADS; h++ ) { al[h] = -0.4f - 0.1f * (float)h; dv[h] = 0.7f + 0.1f * (float)h; dtb[h] = -0.3f + 0.2f * (float)h; }
+	memset(&seq,0,sizeof(seq)); seq.state_index = Whole(&idx_buf); seq.row_begin = Whole(&beg_buf); seq.sequences = SEQS; seq.commit = 1u;
+	memset(&cp,0,sizeof(cp)); cp.channels = LOC_C; cp.row_stride = PROJ_R; cp.sequences = SEQS; cp.kernel_taps = 4u; cp.commit = 1u; cp.swish_once = 1u;
+	memset(&sp,0,sizeof(sp)); sp.rows = ROWS; sp.sequences = SEQS; sp.heads = HEADS; sp.head_dimension = HDIM; sp.state_dimension = NSTATE;
+	sp.groups = GROUPS; sp.conv_stride = PROJ_R; sp.proj_stride = PROJ_R; sp.dt_offset = DIN + LOC_C; sp.commit = 1u;
+	sp.dt_min = 0.0f; sp.dt_max = 1.0e30f; sp.epsilon = 1e-5f;
+	for ( pass = 0u; pass < 2u; pass++ )
+	{
+		Check *check = pass == 0u ? &clean : &corrupted;
+		const uint16_t keep_b = cb[0];
+		double ref_st[SEQS * HEADS * HDIM * NSTATE], ref_y[ROWS * DIN], ref_xbc[ROWS * LOC_C];
+		memset(check,0,sizeof(*check));
+		memset(st,0,(size_t)SEQS * HEADS * HDIM * NSTATE * 4u);
+		memset(win,0,(size_t)SEQS * LOC_C * 4u * 2u);
+		memset(ref_st,0,sizeof(ref_st));
+		if ( pass == 1u ) cb[0] = ToBf16(Bf16(keep_b) + 4.0f);
+		{
+			SparkTensor cbt = Whole(&cb_buf), pin = SparkTensorSlice(Whole(&proj_buf),(uint64_t)DIN * 2u,Whole(&proj_buf).bytes - (uint64_t)DIN * 2u);
+			if ( !Run(SparkOpsCausalConvBiased(&ops,queue,Whole(&win_buf),&seq,pin,Whole(&cw_buf),&cbt,Whole(&xbc_buf),&cp),"ssm_conv") ) break;
+		}
+		if ( !Run(SparkOpsSsmScan(&ops,queue,Whole(&st_buf),&seq,Whole(&xbc_buf),Whole(&proj_buf),Whole(&a_buf),Whole(&d_buf),Whole(&dt_buf),Whole(&y_buf),&sp),"ssm_scan") ) break;
+		if ( !Run(SparkOpsSsmNormGate(&ops,queue,Whole(&y_buf),Whole(&proj_buf),Whole(&nw_buf),Whole(&out_buf),&sp),"ssm_norm_gate") ) break;
+		cb[0] = keep_b;
+		for ( s = 0u; s < SEQS; s++ )
+			for ( c = 0u; c < LOC_C; c++ )
+			{
+				double taps[4] = { 0.0, 0.0, 0.0, 0.0 };
+				for ( r = beg[s]; r < beg[s + 1u]; r++ )
+				{
+					double sum = Bf16(cb[c]);
+					taps[0] = taps[1]; taps[1] = taps[2]; taps[2] = taps[3]; taps[3] = Bf16(proj[(uint64_t)r * PROJ_R + DIN + c]);
+					for ( k = 0u; k < 4u; k++ ) sum += taps[k] * Bf16(cw[c * 4u + k]);
+					ref_xbc[(uint64_t)r * LOC_C + c] = RoundBf16(sum * Sigmoid(sum));
+				}
+			}
+		for ( s = 0u; s < SEQS; s++ )
+			for ( h = 0u; h < HEADS; h++ )
+			{
+				const uint32_t grp = h / (HEADS / GROUPS), bo = DIN + grp * NSTATE, co = DIN + (GROUPS + grp) * NSTATE;
+				const double a_neg = -exp((double)al[h]);
+				for ( r = beg[s]; r < beg[s + 1u]; r++ )
+				{
+					const double z = (double)Bf16(proj[(uint64_t)r * PROJ_R + DIN + LOC_C + h]) + (double)dtb[h];
+					const double dt = z > 20.0 ? z : log1p(exp(z)), dA = exp(dt * a_neg);
+					for ( d = 0u; d < HDIM; d++ )
+					{
+						const double xv = ref_xbc[(uint64_t)r * LOC_C + h * HDIM + d];
+						double acc = 0.0;
+						for ( k = 0u; k < NSTATE; k++ )
+						{
+							const uint64_t si = (((uint64_t)s * HEADS + h) * HDIM + d) * NSTATE + k;
+							ref_st[si] = ref_st[si] * dA + dt * xv * ref_xbc[(uint64_t)r * LOC_C + bo + k];
+							acc += ref_st[si] * ref_xbc[(uint64_t)r * LOC_C + co + k];
+						}
+						ref_y[(uint64_t)r * DIN + h * HDIM + d] = (double)dv[h] * xv + acc;
+					}
+				}
+			}
+		for ( r = 0u; r < ROWS; r++ )
+			for ( g = 0u; g < GROUPS; g++ )
+			{
+				const uint32_t gsz = DIN / GROUPS, gb = g * gsz;
+				double sq = 0.0, yg[DIN];
+				for ( c = 0u; c < gsz; c++ )
+				{
+					const double zv = Bf16(proj[(uint64_t)r * PROJ_R + gb + c]);
+					yg[c] = ref_y[(uint64_t)r * DIN + gb + c] * (zv * Sigmoid(zv));
+					sq += yg[c] * yg[c];
+				}
+				const double inv = 1.0 / sqrt(sq / gsz + 1e-5);
+				for ( c = 0u; c < gsz; c++ )
+				{
+					const double expected = (yg[c] * inv) * Bf16(nw[gb + c]);
+					Observe(check,Bf16(ov[(uint64_t)r * DIN + gb + c]),expected,fabs(expected) * (2.0 * UNIT_BF16) + 2e-3);
+				}
+			}
+	}
+	Report("ssm_scan_norm_gate","2 seqs, 5 rows, 4 heads x 8, d_state 64, conv bias",&clean,&corrupted,"conv1d+bias+silu -> ssm scan -> silu-gated group rmsnorm");
+	SparkDeviceFree(&st_buf); SparkDeviceFree(&idx_buf); SparkDeviceFree(&beg_buf); SparkDeviceFree(&xbc_buf);
+	SparkDeviceFree(&proj_buf); SparkDeviceFree(&a_buf); SparkDeviceFree(&d_buf); SparkDeviceFree(&dt_buf);
+	SparkDeviceFree(&y_buf); SparkDeviceFree(&nw_buf); SparkDeviceFree(&out_buf); SparkDeviceFree(&cw_buf);
+	SparkDeviceFree(&cb_buf); SparkDeviceFree(&win_buf);
+}
+
 static void ConvReference(const uint16_t *input, const uint16_t *weight, double *window, uint32_t channels, uint32_t stride, uint32_t first,
 	uint32_t count, double *out)
 {
@@ -7830,6 +7943,7 @@ int main(int argc, char **argv)
 	{
 		const uint64_t rng_saved = rng_state;
 		TestGatedDeltaTree();
+		TestSsmScanAndNormGate();
 		rng_state = rng_saved;
 	}
 	TestChannelDelta();

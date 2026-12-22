@@ -223,6 +223,7 @@ typedef struct SparkConvParams
 	uint32_t weight_f32;
 	uint32_t tree;
 	uint32_t swish_once;
+	uint32_t has_bias;
 } SparkConvParams;
 
 typedef struct SparkDeltaParams
@@ -257,6 +258,13 @@ typedef struct SparkDeltaParams
 #define SPARK_DELTA_BETA_SIGMOID 0u
 #define SPARK_DELTA_BETA_DOUBLED 1u
 #define SPARK_DELTA_BETA_ROUNDED 2u
+
+typedef struct SparkSsmParams
+{
+	uint32_t rows, sequences, heads, head_dimension, state_dimension, groups;
+	uint32_t conv_stride, proj_stride, dt_offset, commit, tree;
+	float dt_min, dt_max, epsilon;
+} SparkSsmParams;
 
 typedef struct SparkKvParams
 {

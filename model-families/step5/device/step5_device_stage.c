@@ -109,7 +109,7 @@ static SparkStatus Step5BindExpert(Step5DeviceState *state, const SparkStageRunn
 	const uint32_t le = state->local_experts;
 	if ( Step5IsFp8Moe(i) )
 		return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
-			le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * (rows / S5_FP8_BLOCK) * (cols / S5_FP8_BLOCK) * sizeof(float), m);
+			le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * rows * (cols / S5_FP8_BLOCK) * sizeof(float), m);
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u, &m->values);
 	m->codec = SPARK_WEIGHT_CODEC_BF16;
 	m->scale = (SparkTensor){ 0 };

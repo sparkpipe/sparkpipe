@@ -268,6 +268,12 @@ static inline SparkStatus SparkDeviceStageAddRmsNorm(SparkDeviceStage *stage, co
 
 static inline SparkStatus SparkDeviceStageAddRows(SparkDeviceStage *stage, const SparkDeviceFrame *frame, SparkTensor partial)
 { return SparkOpsAddRows(stage->ops, frame->queue, frame->t.hidden, partial, frame->t.rows, stage->shape->hidden, stage->shape->hidden, stage->shape->hidden); }
+static inline SparkStatus SparkStageRelu2(SparkDeviceStage *s, SparkDeviceQueue *q, SparkTensor buf, uint32_t rows, uint32_t dim)
+{
+	const SparkHeadGateParams p = { .rows = rows, .heads = 1u, .head_dimension = dim,
+		.gate_stride = dim, .gate_head_stride = dim, .activation = SPARK_HEAD_GATE_RELU };
+	return SparkOpsHeadGate(s->ops, q, buf, buf, &p);
+}
 
 static inline SparkStatus SparkDeviceStageLayerDoneDump(SparkDeviceStage *stage, const SparkDeviceFrame *frame, uint32_t index)
 {
