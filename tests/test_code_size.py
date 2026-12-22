@@ -1805,8 +1805,10 @@ CEILING = 381715
 # Glm5NextLatentAttention, SaExtractFuncsFromFile, and unpack/decompose
 # sklc_isa_sm121, sklc_elf, and top-4 sklc_codegen mega-functions
 # (+1076 inference, +3866 skl2, +142 tools lines; exact counts).
-CEILING = 261298
-INFERENCE_CEILING = 178581
+# Wave 15 Metal SSM bring-up: spark_ssm_scan + spark_ssm_norm_gate + biased
+# causal conv + Nemotron-H ReLU^2/SSM wiring (+83 inference lines; exact).
+CEILING = 261381
+INFERENCE_CEILING = 178664
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 43931

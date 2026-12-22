@@ -72,6 +72,7 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_INDEXER_BLOCK_MAX, SPARK_OPS_INDEXER_CANDIDATE_MASK, SPARK_OPS_GEMM_ROWS64,
 	SPARK_OPS_ATTENTION_DECODE_GQA4, SPARK_OPS_ATTENTION_DECODE_GQA6, SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
 	SPARK_OPS_ATTENTION_DECODE_GQA4_WIDE, SPARK_OPS_ATTENTION_DECODE_GQA4_LATENT, SPARK_OPS_ATTENTION_DECODE_GATHER_GQA4_LATENT,
+	SPARK_OPS_SSM_SCAN, SPARK_OPS_SSM_NORM_GATE,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -151,8 +152,17 @@ SparkStatus SparkOpsHeadRmsNormRope(SparkDeviceOps *ops, SparkDeviceQueue *queue
 SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor y, const SparkGemvParams *params);
 SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor scale, SparkTensor dequant,
 	SparkTensor y, const SparkGemvParams *params);
-SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences,
-	SparkTensor input, SparkTensor weight, SparkTensor output, const SparkConvParams *params);
+SparkStatus SparkOpsCausalConvBiased(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window,
+	const SparkOpsSequences *sequences, SparkTensor input, SparkTensor weight, const SparkTensor *bias,
+	SparkTensor output, const SparkConvParams *params);
+SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window,
+	const SparkOpsSequences *sequences, SparkTensor input, SparkTensor weight, SparkTensor output,
+	const SparkConvParams *params);
+SparkStatus SparkOpsSsmScan(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state,
+	const SparkOpsSequences *sequences, SparkTensor xbc, SparkTensor proj, SparkTensor a_log,
+	SparkTensor d_skip, SparkTensor dt_bias, SparkTensor out_y, const SparkSsmParams *params);
+SparkStatus SparkOpsSsmNormGate(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor y, SparkTensor proj,
+	SparkTensor weight, SparkTensor output, const SparkSsmParams *params);
 SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,
 	SparkTensor mix, SparkTensor gates, SparkTensor log_scale, SparkTensor bias, SparkTensor scratch, SparkTensor output,
 	const SparkDeltaParams *params);

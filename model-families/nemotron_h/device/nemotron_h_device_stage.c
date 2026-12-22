@@ -28,11 +28,11 @@ typedef struct NemHState
 	const NemHVariant *v;
 	uint32_t local_mamba_heads, local_groups, local_attn_heads, local_kv_heads, dense_rows, share_rows, local_experts;
 	uint32_t mamba_layers, attn_layers, use_rope, rotary_dim;
-	float eps, rope_theta, routed_scale;
+	float eps, rope_theta, routed_scale, dt_min, dt_max;
 	uint8_t block_types[NH_MAX_LAYERS];
 	SparkDeviceAttentionShape attn_shape;
 	SparkDeviceAttentionRope rope;
-	SparkTensor head_norm, normed, partial, shared_out, m_proj, m_conv, m_out, q_buf, k_buf, v_buf, attn_out, records;
+	SparkTensor head_norm, normed, partial, shared_out, m_proj, m_conv, m_y, m_snap, m_out, q_buf, k_buf, v_buf, attn_out, records;
 	SparkTensor dense_act, moe_lat, router_logits, zero_route, m_keep;
 	NemHLayer layers[NH_MAX_LAYERS];
 	SparkDeviceExpertsScratch experts;
@@ -45,7 +45,7 @@ static void NemHShapes(void *raw) {
 	s->local_mamba_heads = v->mamba_heads / tp; s->local_groups = tp <= v->n_groups ? (v->n_groups / tp) : 1u;
 	s->local_attn_heads = v->attn_heads / tp; s->local_kv_heads = tp <= v->kv_heads ? (v->kv_heads / tp) : 1u;
 	s->dense_rows = v->dense_inter / tp; s->share_rows = v->share_inter / tp; s->local_experts = v->experts / tp;
-	s->mamba_layers = v->mamba_layers; s->attn_layers = v->attn_layers; s->eps = 1.0e-5f; s->rope_theta = 500000.0f; s->routed_scale = 1.0f;
+	s->mamba_layers = v->mamba_layers; s->attn_layers = v->attn_layers; s->eps = 1.0e-5f; s->rope_theta = 500000.0f; s->routed_scale = 1.0f; s->dt_min = 0.0f; s->dt_max = 1.0e30f;
 	s->base.shape = (SparkDeviceStageShape){ .tag = v->tag, .hidden = v->hidden, .vocab = NH_VOCAB, .layers = v->layers,
 		.kv_layers = v->attn_layers, .kv_heads = s->local_kv_heads, .kv_head_dimension = v->head_dim, .pack_alignment = NH_ALIGN,
 		.epsilon = s->eps, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
@@ -62,6 +62,11 @@ static uint32_t NemHRecurrentPools(const void *raw, SparkDeviceStageRecurrentPla
 	return 2u;
 }
 
+static void NemHReadF32(const SparkNamedPack *pack, const char *key, float *out)
+{
+	uint32_t bits = 0u;
+	if ( SparkNamedPackConfigU32(pack, key, &bits) == SPARK_STATUS_OK ) memcpy(out, &bits, sizeof(*out));
+}
 static SparkStatus NemHConfigure(void *raw, const SparkStageRunnerModelOpen *request)
 {
 	NemHState *state = (NemHState *)raw;
@@ -88,6 +93,9 @@ static SparkStatus NemHConfigure(void *raw, const SparkStageRunnerModelOpen *req
 	}
 	if ( m_cnt != 0u ) state->mamba_layers = m_cnt;
 	if ( a_cnt != 0u ) { state->attn_layers = a_cnt; state->base.shape.kv_layers = a_cnt; }
+	NemHReadF32(&s->pack, "routed_scaling_bits", &state->routed_scale);
+	NemHReadF32(&s->pack, "dt_min_bits", &state->dt_min);
+	NemHReadF32(&s->pack, "dt_max_bits", &state->dt_max);
 	return SPARK_STATUS_OK;
 }
 
@@ -102,7 +110,8 @@ static uint32_t NemHScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	const uint64_t ffn = SparkDeviceStageMax(state->dense_rows, state->share_rows), edim = v->moe_latent != 0u ? v->moe_latent : v->hidden;
 	const SparkDeviceStageSlice plan[] = {
 		{ rows * v->hidden * 2u, &state->normed }, { rows * v->hidden * 2u, &state->partial }, { rows * v->hidden * 2u, &state->shared_out },
-		{ rows * m_rows * 2u, &state->m_proj }, { rows * m_rows * 2u, &state->m_conv }, { rows * d_in * 2u, &state->m_out },
+		{ rows * m_rows * 2u, &state->m_proj }, { rows * m_rows * 2u, &state->m_conv }, { rows * d_in * 4u, &state->m_y },
+		{ (uint64_t)SPARK_DELTA_SNAPSHOT_MAX * d_in * v->ssm_state * 4u, &state->m_snap }, { rows * d_in * 2u, &state->m_out },
 		{ rows * qw * 2u, &state->q_buf }, { rows * kvw * 2u, &state->k_buf }, { rows * kvw * 2u, &state->v_buf },
 		{ rows * qw * 2u, &state->attn_out }, { SparkOpsAttentionScratchBytes(s->max_rows, state->local_attn_heads, v->head_dim, s->max_positions), &state->records },
 		{ rows * SparkDeviceStageMax(ffn, (uint64_t)1u) * 2u, &state->dense_act }, { rows * edim * 2u, &state->moe_lat },
@@ -208,6 +217,16 @@ static SparkStatus NemHBindWeights(void *raw, const SparkStageRunnerDeviceWeight
 	return st;
 }
 
+static SparkSsmParams NemHSsmParams(const NemHState *state, uint32_t rows, const SparkOpsSequences *seq)
+{
+	const NemHVariant *v = state->v;
+	const uint32_t d_in = state->local_mamba_heads * v->mamba_dim, loc_c = d_in + 2u * state->local_groups * v->ssm_state;
+	const uint32_t loc_r = 2u * d_in + 2u * state->local_groups * v->ssm_state + state->local_mamba_heads;
+	return (SparkSsmParams){ .rows = rows, .sequences = seq->sequences, .heads = state->local_mamba_heads,
+		.head_dimension = v->mamba_dim, .state_dimension = v->ssm_state, .groups = state->local_groups,
+		.conv_stride = loc_r, .proj_stride = loc_r, .dt_offset = d_in + loc_c, .commit = seq->commit,
+		.tree = seq->tree, .dt_min = state->dt_min, .dt_max = state->dt_max, .epsilon = state->eps };
+}
 static SparkStatus NemHMambaStep(NemHState *state, const SparkDeviceFrame *frame, const NemHLayer *l)
 {
 	SparkDeviceStage *s = &state->base.stage;
@@ -215,16 +234,21 @@ static SparkStatus NemHMambaStep(NemHState *state, const SparkDeviceFrame *frame
 	const uint32_t rows = frame->t.rows, d_in = state->local_mamba_heads * v->mamba_dim;
 	const uint32_t loc_c = d_in + 2u * state->local_groups * v->ssm_state;
 	const uint32_t loc_r = 2u * d_in + 2u * state->local_groups * v->ssm_state + state->local_mamba_heads;
-	const SparkConvParams cp = { .channels = loc_c, .row_stride = loc_r, .sequences = frame->t.sequences.sequences, .kernel_taps = v->conv_taps,
-		.commit = frame->t.sequences.commit, .tree = frame->t.sequences.tree };
-	SparkNormParams np = SparkDeviceStageNormParams(rows, d_in, state->eps);
-	np.input_stride = loc_r;
+	SparkOpsSequences seq = frame->t.sequences;
+	if ( seq.tree != 0u ) seq.snapshots = state->m_snap;
+	const SparkConvParams cp = { .channels = loc_c, .row_stride = loc_r, .sequences = seq.sequences,
+		.kernel_taps = v->conv_taps, .commit = seq.commit, .tree = seq.tree, .swish_once = 1u };
+	const SparkSsmParams sp = NemHSsmParams(state, rows, &seq);
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, v->hidden, &l->m_in, state->m_proj, loc_r, rows, v->hidden, loc_r);
-	if ( st == SPARK_STATUS_OK && frame->t.sequences.commit == 0u )
-		st = SparkDeviceCopy(frame->queue, NemHKeepSlab(state, l->mamba_slot, loc_r).range, state->m_proj.range, (uint64_t)rows * loc_r * sizeof(uint16_t));
-	SPARK_TRY(st, SparkOpsCausalConv(s->ops, frame->queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &frame->t.sequences,
-		SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u), l->conv_w, state->m_conv, &cp));
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->m_conv, l->m_norm, state->m_out, &np));
+	if ( st == SPARK_STATUS_OK && seq.commit == 0u )
+		st = SparkDeviceCopy(frame->queue, NemHKeepSlab(state, l->mamba_slot, loc_r).range,
+			state->m_proj.range, (uint64_t)rows * loc_r * sizeof(uint16_t));
+	SPARK_TRY(st, SparkOpsCausalConvBiased(s->ops, frame->queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &seq,
+		SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u),
+		l->conv_w, l->conv_b.bytes != 0u ? &l->conv_b : 0, state->m_conv, &cp));
+	SPARK_TRY(st, SparkOpsSsmScan(s->ops, frame->queue, SparkDeviceStageRecurrent(s, 0u, l->mamba_slot), &seq,
+		state->m_conv, state->m_proj, l->a_log, l->d_vec, l->dt_bias, state->m_y, &sp));
+	SPARK_TRY(st, SparkOpsSsmNormGate(s->ops, frame->queue, state->m_y, state->m_proj, l->m_norm, state->m_out, &sp));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->m_out, d_in, &l->m_out, state->partial, v->hidden, rows, d_in, v->hidden));
 	return st;
 }
@@ -281,10 +305,12 @@ static SparkStatus NemHMoeStep(NemHState *state, const SparkDeviceFrame *frame, 
 		if ( l->moe_up.codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ) {
 			st = SparkOpsLinearRoutedNvfp4(s->ops, frame->queue, moe_in, l->moe_up.values, l->moe_up.scale, l->moe_up.global,
 				state->experts.act, state->experts.experts, state->local_experts, &up_p);
+			SPARK_TRY(st, SparkStageRelu2(s, frame->queue, state->experts.act, routes, v->moe_inter));
 			SPARK_TRY(st, SparkOpsLinearRoutedNvfp4(s->ops, frame->queue, state->experts.act, l->moe_down.values, l->moe_down.scale, l->moe_down.global,
 				state->experts.out, state->experts.experts, state->local_experts, &dn_p));
 		} else {
 			st = SparkOpsLinearRouted(s->ops, frame->queue, moe_in, l->moe_up.values, state->experts.act, state->experts.experts, state->local_experts, &up_p);
+			SPARK_TRY(st, SparkStageRelu2(s, frame->queue, state->experts.act, routes, v->moe_inter));
 			SPARK_TRY(st, SparkOpsLinearRouted(s->ops, frame->queue, state->experts.act, l->moe_down.values, state->experts.out, state->experts.experts, state->local_experts, &dn_p));
 		}
 	}
@@ -296,6 +322,7 @@ static SparkStatus NemHMoeStep(NemHState *state, const SparkDeviceFrame *frame, 
 	}
 	if ( st == SPARK_STATUS_OK && state->share_rows != 0u ) {
 		st = NemHShareLinear(state, frame->queue, state->normed, &l->sh_up, state->dense_act, rows, v->hidden, state->share_rows);
+		SPARK_TRY(st, SparkStageRelu2(s, frame->queue, state->dense_act, rows, state->share_rows));
 		SPARK_TRY(st, NemHShareLinear(state, frame->queue, state->dense_act, &l->sh_down, state->shared_out, rows, state->share_rows, v->hidden));
 		if ( v->moe_latent != 0u && v->tp_degree > 1u ) SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame->queue, state->shared_out, rows));
 		SPARK_TRY(st, SparkOpsAddRows(s->ops, frame->queue, state->partial, state->shared_out, rows, v->hidden, v->hidden, v->hidden));
@@ -324,6 +351,7 @@ static SparkStatus NemHStep(void *model, const SparkStageRunnerStep *step, Spark
 			else if ( l->block_type == 2u )
 			{
 				st = SparkDeviceLinearWeight(s, frame.queue, state->normed, v->hidden, &l->mlp_up, state->dense_act, state->dense_rows, frame.t.rows, v->hidden, state->dense_rows);
+				SPARK_TRY(st, SparkStageRelu2(s, frame.queue, state->dense_act, frame.t.rows, state->dense_rows));
 				SPARK_TRY(st, SparkDeviceLinearWeight(s, frame.queue, state->dense_act, state->dense_rows, &l->mlp_down, state->partial, v->hidden, frame.t.rows, state->dense_rows, v->hidden));
 			}
 			else st = NemHMoeStep(state, &frame, l);
@@ -344,13 +372,18 @@ static SparkStatus NemHKeepRows(void *model, const SparkStageRunnerStep *step, c
 	SparkDeviceKeepTensors keep;
 	SparkStatus st = SparkDeviceStageKeepRelocateOnly(model, step, kept, queue);
 	SPARK_TRY(st, SparkDeviceStageKeepTables(s, step, kept, &keep));
-	const SparkConvParams cp = { .channels = loc_c, .row_stride = loc_r, .sequences = keep.sequences.sequences, .kernel_taps = v->conv_taps, .commit = keep.sequences.commit, .tree = keep.sequences.tree };
+	const SparkConvParams cp = { .channels = loc_c, .row_stride = loc_r, .sequences = keep.sequences.sequences,
+		.kernel_taps = v->conv_taps, .commit = keep.sequences.commit, .tree = keep.sequences.tree, .swish_once = 1u };
+	const SparkSsmParams sp = NemHSsmParams(state, keep.rows, &keep.sequences);
 	for ( uint32_t i = 0u; i < v->layers && st == SPARK_STATUS_OK && keep.rows != 0u; i++ )
 		if ( state->layers[i].block_type == 0u ) {
 			const NemHLayer *l = &state->layers[i];
 			st = SparkOpsGather(s->ops, queue, NemHKeepSlab(state, l->mamba_slot, loc_r), keep.kept_rows, state->m_proj, keep.rows, loc_r, keep.frame_rows);
-			SPARK_TRY(st, SparkOpsCausalConv(s->ops, queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &keep.sequences,
-				SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u), l->conv_w, state->m_conv, &cp));
+			SPARK_TRY(st, SparkOpsCausalConvBiased(s->ops, queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &keep.sequences,
+				SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u),
+				l->conv_w, l->conv_b.bytes != 0u ? &l->conv_b : 0, state->m_conv, &cp));
+			SPARK_TRY(st, SparkOpsSsmScan(s->ops, queue, SparkDeviceStageRecurrent(s, 0u, l->mamba_slot), &keep.sequences,
+				state->m_conv, state->m_proj, l->a_log, l->d_vec, l->dt_bias, state->m_y, &sp));
 		}
 	return st;
 }

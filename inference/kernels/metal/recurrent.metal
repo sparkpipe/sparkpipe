@@ -19,6 +19,7 @@ static inline float2 SparkGroupSum2(float2 value, threadgroup float2 *scratch, u
 kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], device ushort *window [[buffer(1)]],
 	device const uint *state_index [[buffer(2)]], device const uint *row_begin [[buffer(3)]], device const ushort *input [[buffer(4)]],
 	device const ushort *weight [[buffer(5)]], device ushort *output [[buffer(6)]], device const uint *parent_rows [[buffer(7)]],
+	device const ushort *bias [[buffer(8)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
 {
 	const uint threads = group_size.x;
@@ -26,6 +27,7 @@ kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], de
 	const uint dilation = p.dilation != 0u ? p.dilation : 1u, span = SPARK_CONV_SPAN(taps_count, dilation);
 	if ( channel >= p.channels || sequence >= p.sequences || taps_count > SPARK_CONV_TAPS_MAX || span > SPARK_CONV_SPAN_MAX )
 		return;
+	const float cb = p.has_bias != 0u ? SparkMathBf16ToFloat(bias[channel]) : 0.0f;
 	device ushort *slot = window + ((ulong)state_index[sequence] * p.channels + channel) * span;
 	const uint begin = row_begin[sequence], end = row_begin[sequence + 1u];
 	if ( p.tree == 0u && dilation == 1u && taps_count == 4u )
@@ -56,10 +58,10 @@ kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], de
 			const float n1 = SparkMathBf16ToFloat(input[r1]);
 			const float n2 = SparkMathBf16ToFloat(input[r2]);
 			const float n3 = SparkMathBf16ToFloat(input[r3]);
-			float s0 = ((t.y * w.x + t.z * w.y) + t.w * w.z) + n0 * w.w;
-			float s1 = ((t.z * w.x + t.w * w.y) + n0 * w.z) + n1 * w.w;
-			float s2 = ((t.w * w.x + n0 * w.y) + n1 * w.z) + n2 * w.w;
-			float s3 = ((n0 * w.x + n1 * w.y) + n2 * w.z) + n3 * w.w;
+			float s0 = (((t.y * w.x + t.z * w.y) + t.w * w.z) + n0 * w.w) + cb;
+			float s1 = (((t.z * w.x + t.w * w.y) + n0 * w.z) + n1 * w.w) + cb;
+			float s2 = (((t.w * w.x + n0 * w.y) + n1 * w.z) + n2 * w.w) + cb;
+			float s3 = (((n0 * w.x + n1 * w.y) + n2 * w.z) + n3 * w.w) + cb;
 			if ( round_sum )
 			{
 				s0 = SparkMathRoundBf16(s0);
@@ -77,7 +79,7 @@ kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], de
 		{
 			const float next = SparkMathBf16ToFloat(input[(ulong)row * p.row_stride + channel]);
 			t = float4(t.y, t.z, t.w, next);
-			float total = ((t.x * w.x + t.y * w.y) + t.z * w.z) + t.w * w.w;
+			float total = (((t.x * w.x + t.y * w.y) + t.z * w.z) + t.w * w.w) + cb;
 			if ( round_sum )
 				total = SparkMathRoundBf16(total);
 			output[(ulong)row * p.row_stride + channel] = SparkMathFloatToBf16(SparkMathSwishFast(total));
@@ -104,7 +106,7 @@ kernel void spark_causal_conv_silu(constant SparkConvParams &p [[buffer(0)]], de
 		weights[tap] = p.weight_f32 != 0u ? ((device const float *)weight)[channel * taps_count + tap] : SparkMathBf16ToFloat(weight[channel * taps_count + tap]);
 	for ( uint row = begin; row < end; row++ )
 	{
-		float total = 0.0f;
+		float total = cb;
 		if ( p.tree != 0u )
 		{
 			uint ancestor = row, missing = span;
@@ -427,4 +429,106 @@ kernel void spark_gated_delta_rule(constant SparkDeltaParams &p [[buffer(0)]], d
 	}
 	if ( p.commit != 0u )
 		SparkDeltaStoreState(s_base, col0, V, tid, lane, simd, st, cell);
+}
+
+static inline void SparkSsmLoad4(device const float *ptr, uint n, uint lane, thread float4 &h)
+{
+	h = float4(lane < n ? ptr[lane] : 0.0f, lane + 32u < n ? ptr[lane + 32u] : 0.0f,
+		lane + 64u < n ? ptr[lane + 64u] : 0.0f, lane + 96u < n ? ptr[lane + 96u] : 0.0f);
+}
+
+static inline void SparkSsmStore4(device float *ptr, uint n, uint lane, float4 h)
+{
+	if ( lane < n ) ptr[lane] = h.x;
+	if ( lane + 32u < n ) ptr[lane + 32u] = h.y;
+	if ( lane + 64u < n ) ptr[lane + 64u] = h.z;
+	if ( lane + 96u < n ) ptr[lane + 96u] = h.w;
+}
+
+static inline float4 SparkSsmLoadBf16x4(device const ushort *ptr, uint n, uint lane)
+{
+	return float4(lane < n ? SparkMathBf16ToFloat(ptr[lane]) : 0.0f,
+		lane + 32u < n ? SparkMathBf16ToFloat(ptr[lane + 32u]) : 0.0f,
+		lane + 64u < n ? SparkMathBf16ToFloat(ptr[lane + 64u]) : 0.0f,
+		lane + 96u < n ? SparkMathBf16ToFloat(ptr[lane + 96u]) : 0.0f);
+}
+
+kernel void spark_ssm_scan(constant SparkSsmParams &p [[buffer(0)]], device float *state [[buffer(1)]],
+	device const uint *state_index [[buffer(2)]], device const uint *row_begin [[buffer(3)]],
+	device const ushort *xbc [[buffer(4)]], device const ushort *proj [[buffer(5)]],
+	device const float *a_log [[buffer(6)]], device const float *d_skip [[buffer(7)]],
+	device const float *dt_bias [[buffer(8)]], device float *out_y [[buffer(9)]],
+	device const uint *state_loads [[buffer(10)]], device const uint *state_saves [[buffer(11)]],
+	device float *snapshots [[buffer(12)]],
+	uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]])
+{
+	const uint head = group.x, seq = group.y;
+	if ( head >= p.heads || seq >= p.sequences || p.state_dimension > 128u ) return;
+	const uint begin = row_begin[seq], end = row_begin[seq + 1u];
+	if ( begin >= end ) return;
+	const uint D = p.head_dimension, N = p.state_dimension, d_inner = p.heads * D;
+	const uint grp = head / (p.heads / p.groups), b_off = d_inner + grp * N, c_off = d_inner + (p.groups + grp) * N;
+	const float a_neg = -SPARK_MATH_EXP(a_log[head]), ds = d_skip[head], dtb = dt_bias[head];
+	const ulong hd_ds = (ulong)D * N, base_slot = ((ulong)state_index[seq] * p.heads + head) * hd_ds;
+	for ( uint d = simd; d < D; d += 4u )
+	{
+		device float *st_row = state + base_slot + (ulong)d * N;
+		float4 h;
+		SparkSsmLoad4(st_row, N, lane, h);
+		for ( uint row = begin; row < end; row++ )
+		{
+			if ( p.tree != 0u && state_loads[row] != 0u )
+			{
+				const ulong sbase = ((ulong)(state_loads[row] - 1u) * p.heads + head) * hd_ds + (ulong)d * N;
+				SparkSsmLoad4(snapshots + sbase, N, lane, h);
+			}
+			device const ushort *xr = xbc + (ulong)row * p.conv_stride;
+			const float xv = SparkMathBf16ToFloat(xr[head * D + d]);
+			const float dtr = SparkMathBf16ToFloat(proj[(ulong)row * p.proj_stride + p.dt_offset + head]);
+			const float dt = clamp(SparkMathSoftplus(dtr + dtb), p.dt_min, p.dt_max);
+			const float dA = SPARK_MATH_EXP(dt * a_neg), dtx = dt * xv;
+			const float4 bv = SparkSsmLoadBf16x4(xr + b_off, N, lane);
+			const float4 cv = SparkSsmLoadBf16x4(xr + c_off, N, lane);
+			h = fma(h, float4(dA), float4(dtx) * bv);
+			const float yv = simd_sum(dot(h, cv));
+			if ( lane == 0u )
+				out_y[(ulong)row * d_inner + head * D + d] = fma(ds, xv, yv);
+			if ( p.tree != 0u && state_saves[row] != 0u )
+				for ( uint br = 0u; br < SPARK_DELTA_SNAPSHOT_MAX; br++ )
+					if ( ((state_saves[row] >> br) & 1u) != 0u )
+					{
+						const ulong sbase = ((ulong)br * p.heads + head) * hd_ds + (ulong)d * N;
+						SparkSsmStore4(snapshots + sbase, N, lane, h);
+					}
+		}
+		if ( p.commit != 0u )
+			SparkSsmStore4(st_row, N, lane, h);
+	}
+}
+
+kernel void spark_ssm_norm_gate(constant SparkSsmParams &p [[buffer(0)]], device const float *y [[buffer(1)]],
+	device const ushort *proj [[buffer(2)]], device const ushort *weight [[buffer(3)]], device ushort *output [[buffer(4)]],
+	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]],
+	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
+{
+	threadgroup float scratch[32];
+	const uint row = group.x, grp = group.y, threads = group_size.x;
+	if ( row >= p.rows || grp >= p.groups ) return;
+	const uint d_inner = p.heads * p.head_dimension, gsz = d_inner / p.groups, gbase = grp * gsz;
+	device const float *yr = y + (ulong)row * d_inner + gbase;
+	device const ushort *zr = proj + (ulong)row * p.proj_stride + gbase;
+	device const ushort *wr = weight + gbase;
+	device ushort *dst = output + (ulong)row * d_inner + gbase;
+	float sq = 0.0f;
+	for ( uint c = tid; c < gsz; c += threads )
+	{
+		const float yg = yr[c] * SparkMathSilu(SparkMathBf16ToFloat(zr[c]));
+		sq = fma(yg, yg, sq);
+	}
+	const float inv = SparkMathRmsScale(SparkGroupSum(sq, scratch, lane, simd, simds), float(gsz), p.epsilon);
+	for ( uint c = tid; c < gsz; c += threads )
+	{
+		const float yg = yr[c] * SparkMathSilu(SparkMathBf16ToFloat(zr[c]));
+		dst[c] = SparkMathFloatToBf16((yg * inv) * SparkMathBf16ToFloat(wr[c]));
+	}
 }
