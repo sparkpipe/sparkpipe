@@ -90,15 +90,6 @@
       "max_line_chars": 193,
       "packed_lines": 0
     },
-    "include/sparkpipe/spark_weightd.h": {
-      "tokens": 6165,
-      "lines": 1374,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 0,
-      "max_line_chars": 120,
-      "packed_lines": 0
-    },
     "inference/kernels/attn.h": {
       "tokens": 465,
       "lines": 62,
@@ -657,24 +648,6 @@
       "max_line_chars": 331,
       "packed_lines": 7
     },
-    "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
-      "tokens": 1667,
-      "lines": 151,
-      "max_func_tokens": 536,
-      "max_func_lines": 64,
-      "long_lines": 0,
-      "max_line_chars": 94,
-      "packed_lines": 0
-    },
-    "model-families/common/include/sparkpipe/spark_rope_plan.h": {
-      "tokens": 871,
-      "lines": 53,
-      "max_func_tokens": 368,
-      "max_func_lines": 20,
-      "long_lines": 0,
-      "max_line_chars": 119,
-      "packed_lines": 1
-    },
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
       "tokens": 11226,
       "lines": 697,
@@ -714,10 +687,10 @@
     "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h": {
       "tokens": 3679,
       "lines": 582,
-      "max_func_tokens": 701,
-      "max_func_lines": 107,
-      "long_lines": 59,
-      "max_line_chars": 180,
+      "max_func_tokens": 332,
+      "max_func_lines": 50,
+      "long_lines": 1,
+      "max_line_chars": 123,
       "packed_lines": 0
     },
     "model-families/dsv41_flash/source/dsv41_flash_attend.h": {
@@ -3367,13 +3340,13 @@
       "packed_lines": 0
     },
     "tools/sparkpipe_audit.c": {
-      "tokens": 12748,
+      "tokens": 12559,
       "lines": 1638,
-      "max_func_tokens": 1146,
-      "max_func_lines": 109,
-      "long_lines": 28,
-      "max_line_chars": 185,
-      "packed_lines": 3
+      "max_func_tokens": 559,
+      "max_func_lines": 49,
+      "long_lines": 0,
+      "max_line_chars": 120,
+      "packed_lines": 0
     },
     "tools/sparkpipe_cli.c": {
       "tokens": 8239,

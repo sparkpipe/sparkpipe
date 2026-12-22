@@ -686,7 +686,7 @@
     },
     "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
       "max_nesting": 2,
-      "max_cognitive": 11,
+      "max_cognitive": 7,
       "max_params": 15,
       "max_bool_ops": 13,
       "max_ternary_depth": 1,
@@ -758,7 +758,7 @@
     },
     "model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h": {
       "max_nesting": 2,
-      "max_cognitive": 35,
+      "max_cognitive": 14,
       "max_params": 5,
       "max_bool_ops": 8,
       "max_ternary_depth": 1,
@@ -2675,7 +2675,7 @@
     },
     "tools/sparkpipe_audit.c": {
       "max_nesting": 5,
-      "max_cognitive": 107,
+      "max_cognitive": 57,
       "max_params": 7,
       "max_bool_ops": 9,
       "max_ternary_depth": 1,
