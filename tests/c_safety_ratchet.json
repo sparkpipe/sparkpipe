@@ -280,24 +280,12 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/nvrm_address.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 4
-    },
-    "runtime/device/nvrm/nvrm_bundle.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 15
-    },
-    "runtime/device/nvrm/nvrm_cubin.c": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 8
-    },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "bare_int_types": 17,
       "hot_heap_allocs": 6
     },
     "runtime/device/nvrm/nvrm_qmd.c": {
-      "bare_int_types": 2,
+      "bare_int_types": 1,
       "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/nvrm_register.c": {

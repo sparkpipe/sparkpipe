@@ -1514,11 +1514,11 @@
     },
     "runtime/device/nvrm/nvrm_bundle.c": {
       "max_nesting": 3,
-      "max_cognitive": 31,
+      "max_cognitive": 17,
       "max_params": 9,
-      "max_bool_ops": 5,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
-      "assign_in_cond": 6,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/device/nvrm/nvrm_copy.c": {
@@ -1532,7 +1532,7 @@
     },
     "runtime/device/nvrm/nvrm_cubin.c": {
       "max_nesting": 2,
-      "max_cognitive": 23,
+      "max_cognitive": 13,
       "max_params": 5,
       "max_bool_ops": 4,
       "max_ternary_depth": 1,
@@ -1568,9 +1568,9 @@
     },
     "runtime/device/nvrm/nvrm_qmd.c": {
       "max_nesting": 2,
-      "max_cognitive": 25,
+      "max_cognitive": 14,
       "max_params": 12,
-      "max_bool_ops": 7,
+      "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

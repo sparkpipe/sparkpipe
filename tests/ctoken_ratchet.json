@@ -1962,24 +1962,6 @@
       "max_line_chars": 219,
       "packed_lines": 11
     },
-    "runtime/device/nvrm/nvrm_bundle.c": {
-      "tokens": 4353,
-      "lines": 484,
-      "max_func_tokens": 546,
-      "max_func_lines": 49,
-      "long_lines": 15,
-      "max_line_chars": 143,
-      "packed_lines": 18
-    },
-    "runtime/device/nvrm/nvrm_cubin.c": {
-      "tokens": 4809,
-      "lines": 541,
-      "max_func_tokens": 369,
-      "max_func_lines": 32,
-      "long_lines": 19,
-      "max_line_chars": 153,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "tokens": 6215,
       "lines": 695,
@@ -1987,15 +1969,6 @@
       "max_func_lines": 40,
       "long_lines": 44,
       "max_line_chars": 172,
-      "packed_lines": 0
-    },
-    "runtime/device/nvrm/nvrm_qmd.c": {
-      "tokens": 4762,
-      "lines": 482,
-      "max_func_tokens": 642,
-      "max_func_lines": 64,
-      "long_lines": 28,
-      "max_line_chars": 152,
       "packed_lines": 0
     },
     "runtime/device/nvrm/nvrm_register.c": {
