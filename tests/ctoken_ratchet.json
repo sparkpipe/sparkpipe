@@ -516,11 +516,11 @@
     "inference/runner/device_serving_runner.c": {
       "tokens": 4220,
       "lines": 337,
-      "max_func_tokens": 877,
+      "max_func_tokens": 529,
       "max_func_lines": 56,
-      "long_lines": 64,
-      "max_line_chars": 265,
-      "packed_lines": 26
+      "long_lines": 3,
+      "max_line_chars": 130,
+      "packed_lines": 0
     },
     "inference/runner/device_stage_c.h": {
       "tokens": 4065,
@@ -2528,15 +2528,6 @@
       "long_lines": 0,
       "max_line_chars": 94,
       "packed_lines": 1
-    },
-    "src/spark_driver_loader.c": {
-      "tokens": 1251,
-      "lines": 222,
-      "max_func_tokens": 362,
-      "max_func_lines": 53,
-      "long_lines": 4,
-      "max_line_chars": 124,
-      "packed_lines": 0
     },
     "src/spark_filesystem.h": {
       "tokens": 249,

@@ -80,10 +80,6 @@
       "bare_int_types": 5,
       "hot_heap_allocs": 0
     },
-    "inference/runner/device_serving_runner.c": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 5
-    },
     "inference/runner/device_stage_c.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 1
@@ -414,10 +410,6 @@
     },
     "skl2/compiler_c/sklc_metal.c": {
       "bare_int_types": 12,
-      "hot_heap_allocs": 0
-    },
-    "src/spark_driver_loader.c": {
-      "bare_int_types": 1,
       "hot_heap_allocs": 0
     },
     "src/spark_filesystem.h": {

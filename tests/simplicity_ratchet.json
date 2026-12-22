@@ -542,11 +542,11 @@
     },
     "inference/runner/device_serving_runner.c": {
       "max_nesting": 2,
-      "max_cognitive": 36,
+      "max_cognitive": 15,
       "max_params": 6,
-      "max_bool_ops": 11,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
-      "assign_in_cond": 2,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "inference/runner/device_stage_c.h": {
@@ -2228,15 +2228,6 @@
       "max_cognitive": 2,
       "max_params": 8,
       "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "src/spark_driver_loader.c": {
-      "max_nesting": 3,
-      "max_cognitive": 15,
-      "max_params": 5,
-      "max_bool_ops": 10,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

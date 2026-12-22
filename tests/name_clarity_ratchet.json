@@ -1687,9 +1687,9 @@
     },
     "src/spark_driver_loader.c": {
       "long_func_names": 0,
-      "max_func_name_chars": 39,
-      "wordy_func_names": 4,
-      "max_func_name_words": 7,
+      "max_func_name_chars": 33,
+      "wordy_func_names": 1,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "src/spark_orchestrator.c": {
