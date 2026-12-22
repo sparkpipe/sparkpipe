@@ -161,7 +161,7 @@ static SparkStatus KvAwaitMinimum(const SparkWeightdKvPoolRequest *request,
 				" bytes within %" PRIu64 " ms; kv_reserve=%" PRIu64
 				" kv_committed=%" PRIu64 "\n",
 				request->label, mapping->chunk_count, minimum,
-				request->chunk_bytes, timeout_nanoseconds / 1000000ull,
+				request->chunk_bytes, (uint64_t)(timeout_nanoseconds / 1000000ull),
 				mapping->kv_reserve_bytes, state.kv_committed_bytes);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
