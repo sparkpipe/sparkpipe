@@ -855,3 +855,29 @@ kernel void spark_attnres_mix(constant SparkAttnResParams &p [[buffer(0)]], devi
 		output[(ulong)row * p.dimension + index + k] = SparkMathFloatToBf16(total);
 	}
 }
+kernel void spark_layernorm_bf16(constant SparkNormParams &p [[buffer(0)]], device const ushort *input [[buffer(1)]],
+	device const ushort *weight [[buffer(2)]], device const ushort *bias [[buffer(3)]], device ushort *output [[buffer(4)]],
+	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]],
+	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
+{
+	threadgroup float scratch[32];
+	device const ushort *x = input + (ulong)row * p.input_stride;
+	device ushort *y = output + (ulong)row * p.output_stride;
+	float sum = 0.0f, sq = 0.0f;
+	for ( uint i = tid; i < p.dimension; i += threads )
+		sum += SparkMathBf16ToFloat(x[i]);
+	const float mean = SparkGroupSum(sum, scratch, lane, simd, simds) / float(p.dimension);
+	for ( uint i = tid; i < p.dimension; i += threads )
+	{
+		const float d = SparkMathBf16ToFloat(x[i]) - mean;
+		sq = fma(d, d, sq);
+	}
+	const float inv = SparkMathRmsScale(SparkGroupSum(sq, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
+	for ( uint i = tid; i < p.dimension; i += threads )
+	{
+		const float n = (SparkMathBf16ToFloat(x[i]) - mean) * inv;
+		const float w = SparkMathBf16ToFloat(weight[i]);
+		const float b = p.has_addend != 0u ? SparkMathBf16ToFloat(bias[i]) : 0.0f;
+		y[i] = SparkMathFloatToBf16(fma(n, w, b));
+	}
+}

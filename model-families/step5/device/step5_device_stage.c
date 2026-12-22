@@ -206,6 +206,12 @@ static SparkStatus Step5Attn(Step5DeviceState *state, const SparkDeviceFrame *fr
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->v_proj, state->v_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->g_proj, state->g_buf, state->local_heads, rows, kHidden, state->local_heads));
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->q_buf, l->q_norm, frame->t.positions, state->q_buf, &qr));
+	if ( st == SPARK_STATUS_OK && csa )
+	{
+		const SparkPosHeadScaleParams sp = { .rows = rows, .heads = state->local_heads,
+			.head_dimension = kHeadDim, .row_stride = qw };
+		st = SparkOpsHeadScale(s->ops, frame->queue, state->q_buf, l->ssmax_s, 0, frame->t.positions, &sp);
+	}
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->k_buf, l->k_norm, frame->t.positions, state->k_buf, &kr));
 	paged.kv_heads = state->local_kv;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->k_buf, state->v_buf, &kvp));

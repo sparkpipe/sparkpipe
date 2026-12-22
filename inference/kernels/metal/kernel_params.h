@@ -266,6 +266,11 @@ typedef struct SparkSsmParams
 	float dt_min, dt_max, epsilon;
 } SparkSsmParams;
 
+typedef struct SparkPosHeadScaleParams
+{
+	uint32_t rows, heads, head_dimension, row_stride, has_bias, pad0, pad1, pad2;
+} SparkPosHeadScaleParams;
+
 typedef struct SparkKvParams
 {
 	uint32_t rows;

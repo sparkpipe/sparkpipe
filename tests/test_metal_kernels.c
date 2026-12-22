@@ -3647,6 +3647,85 @@ static void TestBranchNorms(uint32_t rows, uint32_t branches)
 	SparkDeviceFree(&routed);
 }
 
+static void TestPosHeadScaleAndLayerNorm(void)
+{
+	enum { ROWS = 4u, HEADS = 4u, HDIM = 32u, DIM = HEADS * HDIM };
+	SparkDeviceBuffer val_b, sc_b, bi_b, pos_b, in_b, w_b, b_b, out_b;
+	uint16_t *v = (uint16_t *)Shared(&val_b,(uint64_t)ROWS * DIM * 2u,"phs val");
+	float *sc = (float *)Shared(&sc_b,HEADS * 4u,"phs sc");
+	float *bi = (float *)Shared(&bi_b,HEADS * 4u,"phs bi");
+	uint32_t *pos = (uint32_t *)Shared(&pos_b,ROWS * 4u,"phs pos");
+	uint16_t *in = (uint16_t *)Shared(&in_b,(uint64_t)ROWS * DIM * 2u,"ln in");
+	uint16_t *w = (uint16_t *)Shared(&w_b,DIM * 2u,"ln w");
+	uint16_t *b = (uint16_t *)Shared(&b_b,DIM * 2u,"ln b");
+	uint16_t *out = (uint16_t *)Shared(&out_b,(uint64_t)ROWS * DIM * 2u,"ln out");
+	uint16_t *orig = (uint16_t *)malloc((size_t)ROWS * DIM * 2u);
+	SparkPosHeadScaleParams sp = { ROWS, HEADS, HDIM, DIM, 0u, 0u, 0u, 0u };
+	SparkNormParams np = { ROWS, DIM, DIM, DIM, 0u, 0u, 1e-5f, 0u, 0u };
+	Check clean, corrupted;
+	uint32_t pass, r, h, i;
+	FillBf16(orig,(uint64_t)ROWS * DIM,2.0);
+	FillBf16(in,(uint64_t)ROWS * DIM,2.0);
+	FillBf16(w,DIM,1.0);
+	FillBf16(b,DIM,0.5);
+	for ( h = 0u; h < HEADS; h++ ) { sc[h] = 0.25f + 0.1f * (float)h; bi[h] = 0.8f + 0.15f * (float)h; }
+	pos[0] = 0u; pos[1] = 17u; pos[2] = 511u; pos[3] = 4095u;
+	for ( pass = 0u; pass < 2u; pass++ )
+	{
+		Check *check = pass == 0u ? &clean : &corrupted;
+		const float keep_s = sc[HEADS - 1u];
+		memset(check,0,sizeof(*check));
+		memcpy(v,orig,(size_t)ROWS * DIM * 2u);
+		if ( pass == 1u ) sc[HEADS - 1u] = keep_s + 3.0f;
+		{
+			SparkTensor bt = Whole(&bi_b);
+			if ( !Run(SparkOpsHeadScale(&ops,queue,Whole(&val_b),Whole(&sc_b),&bt,Whole(&pos_b),&sp),"pos_head_scale") ) break;
+		}
+		sc[HEADS - 1u] = keep_s;
+		for ( r = 0u; r < ROWS; r++ )
+			for ( h = 0u; h < HEADS; h++ )
+			{
+				const double fac = (double)sc[h] * log((double)(pos[r] + 1u)) + (double)bi[h];
+				for ( i = 0u; i < HDIM; i++ )
+				{
+					const uint64_t at = (uint64_t)r * DIM + h * HDIM + i;
+					const double expected = (double)Bf16(orig[at]) * fac;
+					Observe(check,Bf16(v[at]),expected,fabs(expected) * (2.0 * UNIT_BF16) + 1e-5);
+				}
+			}
+	}
+	Report("pos_head_scale","4 rows, 4 heads x 32, log(pos+1) scale + bias",&clean,&corrupted,"bf16(v * (s*log(pos+1) + b))");
+	for ( pass = 0u; pass < 2u; pass++ )
+	{
+		Check *check = pass == 0u ? &clean : &corrupted;
+		const uint16_t keep_b = b[DIM - 1u];
+		memset(check,0,sizeof(*check));
+		if ( pass == 1u ) b[DIM - 1u] = ToBf16(Bf16(keep_b) + 4.0f);
+		{
+			SparkTensor bt = Whole(&b_b);
+			if ( !Run(SparkOpsLayerNorm(&ops,queue,Whole(&in_b),Whole(&w_b),&bt,Whole(&out_b),&np),"layernorm_bf16") ) break;
+		}
+		b[DIM - 1u] = keep_b;
+		for ( r = 0u; r < ROWS; r++ )
+		{
+			double sum = 0.0, sq = 0.0;
+			for ( i = 0u; i < DIM; i++ ) sum += Bf16(in[r * DIM + i]);
+			const double mean = sum / DIM;
+			for ( i = 0u; i < DIM; i++ ) { const double d = Bf16(in[r * DIM + i]) - mean; sq += d * d; }
+			const double inv = 1.0 / sqrt(sq / DIM + 1e-5);
+			for ( i = 0u; i < DIM; i++ )
+			{
+				const double expected = ((Bf16(in[r * DIM + i]) - mean) * inv) * Bf16(w[i]) + Bf16(b[i]);
+				Observe(check,Bf16(out[r * DIM + i]),expected,fabs(expected) * (2.0 * UNIT_BF16) + 2e-3);
+			}
+		}
+	}
+	Report("layernorm_bf16","4 rows x 128, bf16 weight + bias",&clean,&corrupted,"bf16(((x-mean)*rsqrt(var+eps))*w + b)");
+	free(orig);
+	SparkDeviceFree(&val_b); SparkDeviceFree(&sc_b); SparkDeviceFree(&bi_b); SparkDeviceFree(&pos_b);
+	SparkDeviceFree(&in_b); SparkDeviceFree(&w_b); SparkDeviceFree(&b_b); SparkDeviceFree(&out_b);
+}
+
 static void TestSsmScanAndNormGate(void)
 {
 	enum { SEQS = 2u, ROWS = 5u, HEADS = 4u, HDIM = 8u, NSTATE = 64u, GROUPS = 2u, DIN = HEADS * HDIM,
@@ -7944,6 +8023,7 @@ int main(int argc, char **argv)
 		const uint64_t rng_saved = rng_state;
 		TestGatedDeltaTree();
 		TestSsmScanAndNormGate();
+		TestPosHeadScaleAndLayerNorm();
 		rng_state = rng_saved;
 	}
 	TestChannelDelta();

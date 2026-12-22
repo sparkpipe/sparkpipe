@@ -1807,8 +1807,10 @@ CEILING = 381715
 # (+1076 inference, +3866 skl2, +142 tools lines; exact counts).
 # Wave 15 Metal SSM bring-up: spark_ssm_scan + spark_ssm_norm_gate + biased
 # causal conv + Nemotron-H ReLU^2/SSM wiring (+83 inference lines; exact).
-CEILING = 261381
-INFERENCE_CEILING = 178664
+# Wave 16 Metal SSMAX + BF16 LayerNorm + Mistral-4 DSA indexer + Step-5 CSA
+# log-position scaling (+191 inference lines; exact).
+CEILING = 261572
+INFERENCE_CEILING = 178855
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 43931
