@@ -120,6 +120,43 @@ static inline uint32_t EmbeddedParseParam(
 	return 1u;
 }
 
+static inline uint32_t EmbeddedCheckValid(
+	const char *const *names,
+	uint32_t kernel_count,
+	const SparkEmbeddedKernelLayout *layouts)
+{
+	uint32_t i;
+	for (i = 0u; i < kernel_count; i++) {
+		if (layouts[i].valid == 0u) {
+			fprintf(
+				stderr,
+				"sparkpipe cuda launch: %s: kernel missing from embedded manifest\n",
+				names[i] != 0 ? names[i] : "<null>");
+			return 0u;
+		}
+	}
+	return 1u;
+}
+
+static inline uint32_t EmbeddedParseLine(
+	const char *line,
+	const char *const *names,
+	uint32_t kernel_count,
+	SparkEmbeddedKernelLayout *layouts,
+	int32_t *cur)
+{
+	if (strncmp(line, "kernel ", sizeof("kernel ") - 1u) == 0) {
+		*cur = EmbeddedMatchKernel(
+			line + (sizeof("kernel ") - 1u), names, kernel_count, layouts);
+		return 1u;
+	}
+	if (strncmp(line, "param ", sizeof("param ") - 1u) == 0 && *cur >= 0) {
+		return EmbeddedParseParam(
+			line + (sizeof("param ") - 1u), names[*cur], &layouts[*cur]);
+	}
+	return 1u;
+}
+
 static inline uint32_t SparkEmbeddedManifestParse(
 	const char *manifest,
 	uint64_t manifest_bytes,
@@ -130,7 +167,6 @@ static inline uint32_t SparkEmbeddedManifestParse(
 	const char *cursor;
 	const char *end;
 	int32_t cur = -1;
-	uint32_t i;
 	if (layouts == 0 || kernel_count == 0u) {
 		return 0u;
 	}
@@ -143,26 +179,11 @@ static inline uint32_t SparkEmbeddedManifestParse(
 	while (cursor < end) {
 		char line[512];
 		cursor = EmbeddedNextLine(cursor, end, line, sizeof(line));
-		if (strncmp(line, "kernel ", sizeof("kernel ") - 1u) == 0) {
-			cur = EmbeddedMatchKernel(
-				line + (sizeof("kernel ") - 1u), names, kernel_count, layouts);
-		} else if (strncmp(line, "param ", sizeof("param ") - 1u) == 0 && cur >= 0) {
-			if (EmbeddedParseParam(
-					line + (sizeof("param ") - 1u), names[cur], &layouts[cur]) == 0u) {
-				return 0u;
-			}
-		}
-	}
-	for (i = 0u; i < kernel_count; i++) {
-		if (layouts[i].valid == 0u) {
-			fprintf(
-				stderr,
-				"sparkpipe cuda launch: %s: kernel missing from embedded manifest\n",
-				names[i] != 0 ? names[i] : "<null>");
+		if (EmbeddedParseLine(line, names, kernel_count, layouts, &cur) == 0u) {
 			return 0u;
 		}
 	}
-	return 1u;
+	return EmbeddedCheckValid(names, kernel_count, layouts);
 }
 
 static inline uint32_t SparkEmbeddedArgsValidate(
