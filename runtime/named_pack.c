@@ -16,7 +16,7 @@ struct SparkNamedPackPrivate {
 	SparkJsonDocument document;
 };
 
-static uint64_t PackReadU64(const uint8_t *p)
+static uint64_t PackLoadQword(const uint8_t *p)
 {
 	uint64_t value = 0u;
 	for (uint32_t index = 0u; index < 8u; index++) {
@@ -25,7 +25,7 @@ static uint64_t PackReadU64(const uint8_t *p)
 	return value;
 }
 
-static uint32_t PackReadU32(const uint8_t *p)
+static uint32_t PackLoadDword(const uint8_t *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) |
 		((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
@@ -103,9 +103,9 @@ static SparkStatus PackReadManifest(const char *path, SparkNamedPack *pack, uint
 		return SPARK_STATUS_IO_ERROR;
 	}
 	pack->file_bytes = (uint64_t)stat_buffer.st_size;
-	pack->magic = PackReadU32(header);
-	pack->version = PackReadU32(header + 4u);
-	uint64_t manifest_bytes = PackReadU64(header + 8u);
+	pack->magic = PackLoadDword(header);
+	pack->version = PackLoadDword(header + 4u);
+	uint64_t manifest_bytes = PackLoadQword(header + 8u);
 	if (!PackHeaderValid(pack, magic, version, manifest_bytes)) {
 		(void)close(fd);
 		return SPARK_STATUS_VALIDATION_FAILED;

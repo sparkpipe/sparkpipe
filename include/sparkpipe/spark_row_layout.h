@@ -317,12 +317,12 @@ static inline uint32_t SparkRowLayoutPackedSpanWaveRowCount(
 	return count;
 }
 
-static inline int spark_row_group_args_ok(
+static inline uint32_t spark_row_group_args_ok(
 	uint32_t rc, uint32_t lc, const uint32_t *ids,
 	SparkRowLayoutLaneOrdinalFunction fn, uint32_t *rb, uint32_t *ri, uint32_t *cur) {
-	if (rc < lc || lc == 0u || ids == 0) { return 0; }
-	if (fn == 0 || rb == 0) { return 0; }
-	return (ri != 0 && cur != 0) ? 1 : 0;
+	if (rc < lc || lc == 0u || ids == 0) { return 0u; }
+	if (fn == 0 || rb == 0) { return 0u; }
+	return (ri != 0 && cur != 0) ? 1u : 0u;
 }
 static inline SparkStatus SparkRowLayoutGroupRows(
 	uint32_t row_count, uint32_t lane_count, const uint32_t *row_lane_ids,
@@ -330,7 +330,7 @@ static inline SparkStatus SparkRowLayoutGroupRows(
 	uint32_t *row_begin, uint32_t *row_indices, uint32_t *cursor) {
 	uint32_t row, lane;
 	if (spark_row_group_args_ok(row_count, lane_count, row_lane_ids,
-		ordinal_function, row_begin, row_indices, cursor) == 0) {
+		ordinal_function, row_begin, row_indices, cursor) == 0u) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	for (lane = 0u; lane <= lane_count; lane++) {
