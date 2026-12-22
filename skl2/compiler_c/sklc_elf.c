@@ -819,7 +819,7 @@ void sklc_nvrm_short_name(const char *name, char out[65])
     size_t plen = blen < 51u ? blen : 51u;
     memcpy(out, base, plen);
     out[plen] = '_';
-    memcpy(out + plen + 1u, hex, 12u);
+    memcpy(out + plen + 1u, hex, sizeof(char[12]));
     out[plen + 13u] = '\0';
 }
 
