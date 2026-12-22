@@ -1890,15 +1890,6 @@
       "max_line_chars": 200,
       "packed_lines": 10
     },
-    "ring/transport/hidden_transport.c": {
-      "tokens": 5020,
-      "lines": 809,
-      "max_func_tokens": 523,
-      "max_func_lines": 72,
-      "long_lines": 20,
-      "max_line_chars": 125,
-      "packed_lines": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "tokens": 18884,
       "lines": 2469,
@@ -2051,15 +2042,6 @@
       "long_lines": 162,
       "max_line_chars": 237,
       "packed_lines": 7
-    },
-    "runtime/pack/module_library.c": {
-      "tokens": 6001,
-      "lines": 926,
-      "max_func_tokens": 1004,
-      "max_func_lines": 151,
-      "long_lines": 7,
-      "max_line_chars": 125,
-      "packed_lines": 0
     },
     "runtime/pipeline_runtime.c": {
       "tokens": 4368,

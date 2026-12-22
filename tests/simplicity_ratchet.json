@@ -1424,9 +1424,9 @@
     },
     "ring/transport/hidden_transport.c": {
       "max_nesting": 2,
-      "max_cognitive": 26,
-      "max_params": 7,
-      "max_bool_ops": 10,
+      "max_cognitive": 16,
+      "max_params": 5,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1685,12 +1685,12 @@
     },
     "runtime/pack/module_library.c": {
       "max_nesting": 2,
-      "max_cognitive": 52,
-      "max_params": 8,
-      "max_bool_ops": 8,
+      "max_cognitive": 14,
+      "max_params": 6,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 20
+      "goto_count": 0
     },
     "runtime/pipeline_runtime.c": {
       "max_nesting": 1,

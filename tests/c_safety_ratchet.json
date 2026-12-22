@@ -244,10 +244,6 @@
       "bare_int_types": 14,
       "hot_heap_allocs": 13
     },
-    "ring/transport/hidden_transport.c": {
-      "bare_int_types": 6,
-      "hot_heap_allocs": 7
-    },
     "ring/transport/tp_device_collective.c": {
       "bare_int_types": 106,
       "hot_heap_allocs": 12
@@ -335,10 +331,6 @@
     "runtime/pack/driver_compiler.c": {
       "bare_int_types": 31,
       "hot_heap_allocs": 57
-    },
-    "runtime/pack/module_library.c": {
-      "bare_int_types": 8,
-      "hot_heap_allocs": 55
     },
     "runtime/prefix_index_file.c": {
       "bare_int_types": 0,

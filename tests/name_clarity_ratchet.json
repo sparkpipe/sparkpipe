@@ -1119,9 +1119,9 @@
       "sibling_collisions": 0
     },
     "ring/transport/hidden_transport.c": {
-      "long_func_names": 26,
+      "long_func_names": 10,
       "max_func_name_chars": 51,
-      "wordy_func_names": 39,
+      "wordy_func_names": 15,
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
@@ -1316,8 +1316,8 @@
     },
     "runtime/pack/module_library.c": {
       "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 4,
+      "max_func_name_chars": 31,
+      "wordy_func_names": 1,
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
