@@ -1809,8 +1809,10 @@ CEILING = 381715
 # causal conv + Nemotron-H ReLU^2/SSM wiring (+83 inference lines; exact).
 # Wave 16 Metal SSMAX + BF16 LayerNorm + Mistral-4 DSA indexer + Step-5 CSA
 # log-position scaling (+191 inference lines; exact).
-CEILING = 261572
-INFERENCE_CEILING = 178855
+# Wave 17 Metal affine RMSNorm residual mix + Muse-Spark exact F32 stream and
+# zero-centered (1+w) norms (+66 inference lines; exact).
+CEILING = 261638
+INFERENCE_CEILING = 178921
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 43931

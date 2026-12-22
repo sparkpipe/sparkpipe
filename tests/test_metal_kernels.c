@@ -3726,6 +3726,65 @@ static void TestPosHeadScaleAndLayerNorm(void)
 	SparkDeviceFree(&in_b); SparkDeviceFree(&w_b); SparkDeviceFree(&b_b); SparkDeviceFree(&out_b);
 }
 
+static void TestAffineNorm(void)
+{
+	enum { ROWS = 3u, DIM = 128u };
+	SparkDeviceBuffer in_b, w_b, ab_b, st_b, out_b;
+	uint16_t *in = (uint16_t *)Shared(&in_b,(uint64_t)ROWS * DIM * 2u,"an in");
+	float *w = (float *)Shared(&w_b,(uint64_t)DIM * 4u,"an w");
+	float *ab = (float *)Shared(&ab_b,(uint64_t)2u * DIM * 4u,"an ab");
+	float *st = (float *)Shared(&st_b,(uint64_t)ROWS * DIM * 4u,"an st");
+	uint16_t *out = (uint16_t *)Shared(&out_b,(uint64_t)ROWS * DIM * 2u,"an out");
+	float *orig = (float *)malloc((uint64_t)ROWS * DIM * sizeof(float));
+	SparkAffineNormParams mix_p = { .rows = ROWS, .dimension = DIM, .input_stride = DIM, .output_stride = DIM,
+		.epsilon = 1e-8f, .gain_offset = 1.0f,
+		.flags = SPARK_AFFINE_NORM_PRE_SCALE | SPARK_AFFINE_NORM_HAS_WEIGHT | SPARK_AFFINE_NORM_MIX_F32 };
+	SparkAffineNormParams pre_p = { .rows = ROWS, .dimension = DIM, .input_stride = DIM, .output_stride = DIM,
+		.epsilon = 1e-5f, .gain_offset = 1.0f,
+		.flags = SPARK_AFFINE_NORM_INPUT_F32 | SPARK_AFFINE_NORM_HAS_WEIGHT };
+	Check clean, corrupted;
+	uint32_t pass, r, i;
+	FillBf16(in,(uint64_t)ROWS * DIM,0.8);
+	for ( i = 0u; i < DIM; i++ ) w[i] = (float)(Uniform() * 0.3);
+	for ( i = 0u; i < 2u * DIM; i++ ) ab[i] = (float)(Uniform() * 0.5);
+	for ( i = 0u; i < ROWS * DIM; i++ ) orig[i] = (float)(Uniform() * 0.8);
+	for ( pass = 0u; pass < 2u; pass++ )
+	{
+		Check *check = pass == 0u ? &clean : &corrupted;
+		const float keep_w = w[0];
+		memset(check,0,sizeof(*check));
+		memcpy(st,orig,(uint64_t)ROWS * DIM * sizeof(float));
+		if ( pass == 1u ) w[0] = keep_w + 5.0f;
+		{
+			SparkTensor wt = Whole(&w_b), abt = Whole(&ab_b);
+			if ( !Run(SparkOpsAffineNorm(&ops,queue,Whole(&in_b),&wt,&abt,Whole(&st_b),&mix_p),"affine_mix") ) break;
+			if ( !Run(SparkOpsAffineNorm(&ops,queue,Whole(&st_b),&wt,0,Whole(&out_b),&pre_p),"affine_pre") ) break;
+		}
+		w[0] = keep_w;
+		for ( r = 0u; r < ROWS; r++ )
+		{
+			double sq = 0.0, sq2 = 0.0, row_s[DIM];
+			for ( i = 0u; i < DIM; i++ ) { const double v = Bf16(in[r * DIM + i]) * (1.0 + w[i]); sq += v * v; }
+			const double inv = 1.0 / sqrt(sq / DIM + 1e-8);
+			for ( i = 0u; i < DIM; i++ )
+			{
+				const double v = Bf16(in[r * DIM + i]) * (1.0 + w[i]) * inv;
+				row_s[i] = (double)ab[i] * orig[r * DIM + i] + (double)ab[DIM + i] * v;
+				sq2 += row_s[i] * row_s[i];
+			}
+			const double inv2 = 1.0 / sqrt(sq2 / DIM + 1e-5);
+			for ( i = 0u; i < DIM; i++ )
+			{
+				const double expected = row_s[i] * inv2 * (1.0 + w[i]);
+				Observe(check,Bf16(out[r * DIM + i]),expected,fabs(expected) * (2.0 * UNIT_BF16) + 2e-3);
+			}
+		}
+	}
+	Report("rmsnorm_affine","3 rows x 128, pre-scale mix_f32 + f32->bf16 zero-centered",&clean,&corrupted,"affine residual stream + zero-centered norm");
+	free(orig);
+	SparkDeviceFree(&in_b); SparkDeviceFree(&w_b); SparkDeviceFree(&ab_b); SparkDeviceFree(&st_b); SparkDeviceFree(&out_b);
+}
+
 static void TestSsmScanAndNormGate(void)
 {
 	enum { SEQS = 2u, ROWS = 5u, HEADS = 4u, HDIM = 8u, NSTATE = 64u, GROUPS = 2u, DIN = HEADS * HDIM,
@@ -8024,6 +8083,7 @@ int main(int argc, char **argv)
 		TestGatedDeltaTree();
 		TestSsmScanAndNormGate();
 		TestPosHeadScaleAndLayerNorm();
+		TestAffineNorm();
 		rng_state = rng_saved;
 	}
 	TestChannelDelta();
