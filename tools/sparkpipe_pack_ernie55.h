@@ -10,13 +10,16 @@ typedef struct ErCli {
     int32_t only_rank;
 } ErCli;
 
-static bool er_emit_moe_shared(const ErCtx *ctx, const char *lpfx, uint32_t out_l) {
+static void er_free_entries(SpRankWriter *w) {
+    free(w->entries);
+    w->entries = NULL;
+}
+
+static bool er_emit_moe_router(const ErCtx *ctx, const char *lpfx, uint32_t out_l) {
     const SpE55Cfg *c = ctx->cfg;
     const uint32_t H = c->hidden;
-    const uint32_t sr = c->shared_inter / ctx->tp;
     const uint32_t lr = c->moe_latent / ctx->tp;
     char s1[SP_NAME_CAP];
-    char s2[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = true;
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.gate", lpfx);
@@ -39,18 +42,31 @@ static bool er_emit_moe_shared(const ErCtx *ctx, const char *lpfx, uint32_t out_
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.fc2_latent_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.fc2_latent", out_l);
     ErSlice sl_fc2 = { H, c->moe_latent, 0u, H, ctx->rank * lr, lr };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_fc2);
+    return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_fc2);
+}
+
+static bool er_emit_moe_shared(const ErCtx *ctx, const char *lpfx, uint32_t out_l) {
+    const SpE55Cfg *c = ctx->cfg;
+    const uint32_t H = c->hidden;
+    const uint32_t sr = c->shared_inter / ctx->tp;
+    char s1[SP_NAME_CAP];
+    char s2[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    if (!er_emit_moe_router(ctx, lpfx, out_l)) {
+        return false;
+    }
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.shared_experts.w1", lpfx);
     snprintf(s2, sizeof(s2), "%s.block_sparse_moe.shared_experts.w3", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.shared_gate_up", out_l);
     ErNames gu_nm = { s1, s2, d1 };
     ErSlice sl_gu = { c->shared_inter, H, ctx->rank * sr, sr, 0u, H };
-    ok = ok && er_alloc_gate_up(ctx->w, ctx->ckpt, &gu_nm, &sl_gu);
+    if (!er_alloc_gate_up(ctx->w, ctx->ckpt, &gu_nm, &sl_gu)) {
+        return false;
+    }
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.shared_experts.w2", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.shared_down", out_l);
     ErSlice sl_dn = { H, c->shared_inter, 0u, H, ctx->rank * sr, sr };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_dn);
-    return ok;
+    return er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_dn);
 }
 
 static bool er_emit_moe(const ErCtx *ctx, const char *lpfx, uint32_t out_l) {
@@ -92,25 +108,15 @@ static bool er_emit_hca_comp(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->swa * c->hca_dim, 0u, c->swa * c->hca_dim, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.norm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
-    return ok;
+    return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
 }
 
-static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
+static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
     const uint32_t H = c->hidden;
     const uint32_t lh = c->heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
-    const uint32_t o_w = c->o_groups * c->o_lora;
-    const uint32_t o_sl = o_w / ctx->tp;
-    const uint32_t o_off = ctx->rank * o_sl;
-    const uint32_t grp_in = (c->heads * c->hca_dim) / c->o_groups;
-    const uint32_t grp = ctx->tp > c->o_groups ? (ctx->rank / 2u) : (ctx->rank * (c->o_groups / ctx->tp));
-    const uint32_t wo_r = ctx->tp > c->o_groups ? c->o_lora : o_sl;
-    const uint32_t wo_c0 = ctx->tp > c->o_groups ? ((ctx->rank % 2u) * (grp_in / 2u)) : 0u;
-    const uint32_t wo_nc = ctx->tp > c->o_groups ? (grp_in / 2u) : grp_in;
     char s1[SP_NAME_CAP];
-    char s2[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = true;
     snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_down_proj", lpfx);
@@ -133,8 +139,24 @@ static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.attn_sink", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_sink", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
-    ok = ok && er_emit_hca_comp(ctx, lpfx, l);
+    return ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
+}
+
+static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
+    const SpE55Cfg *c = ctx->cfg;
+    const uint32_t H = c->hidden;
+    const uint32_t o_w = c->o_groups * c->o_lora;
+    const uint32_t o_sl = o_w / ctx->tp;
+    const uint32_t o_off = ctx->rank * o_sl;
+    const uint32_t grp_in = (c->heads * c->hca_dim) / c->o_groups;
+    const uint32_t grp = ctx->tp > c->o_groups ? (ctx->rank / 2u) : (ctx->rank * (c->o_groups / ctx->tp));
+    const uint32_t wo_r = ctx->tp > c->o_groups ? c->o_lora : o_sl;
+    const uint32_t wo_c0 = ctx->tp > c->o_groups ? ((ctx->rank % 2u) * (grp_in / 2u)) : 0u;
+    const uint32_t wo_nc = ctx->tp > c->o_groups ? (grp_in / 2u) : grp_in;
+    char s1[SP_NAME_CAP];
+    char s2[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    bool ok = er_emit_hca_qkv(ctx, lpfx, l) && er_emit_hca_comp(ctx, lpfx, l);
     snprintf(s1, sizeof(s1), "%s.self_attn.linear_o_group_proj", lpfx);
     snprintf(s2, sizeof(s2), "%s.self_attn.linear_o_group_proj_scale_inv", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.wo_a", l);
@@ -183,7 +205,7 @@ static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) 
     return ok;
 }
 
-static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
+static bool er_emit_dsa_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
     const uint32_t H = c->hidden;
     const uint32_t lh = c->heads / ctx->tp;
@@ -192,7 +214,6 @@ static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const uint32_t slot = c->kv_lora + c->rope_dim;
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = true;
     snprintf(s1, sizeof(s1), "%s.self_attn.q_a_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.q_a", l);
@@ -211,7 +232,18 @@ static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && er_alloc_dsa_kva(ctx->w, ctx->ckpt, s1, d1, kv_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.kv_a_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.kv_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
+    return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
+}
+
+static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
+    const SpE55Cfg *c = ctx->cfg;
+    const uint32_t H = c->hidden;
+    const uint32_t lh = c->heads / ctx->tp;
+    const uint32_t h0 = ctx->rank * lh;
+    char s1[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    bool ok = er_emit_dsa_qkv(ctx, lpfx, l);
     snprintf(s1, sizeof(s1), "%s.self_attn.kv_b_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.uk", l);
     snprintf(d2, sizeof(d2), "layers.%u.uv", l);
@@ -230,18 +262,15 @@ static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     return ok && er_emit_dsa_indexer(ctx, lpfx, l);
 }
 
-static bool er_emit_layer(const ErCtx *ctx, uint32_t l) {
+static bool er_emit_layer_base(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
     const uint32_t H = c->hidden;
     const uint32_t lh = c->heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
     const uint32_t hc_flat = c->hc_mult * H;
-    char lpfx[64];
     char s1[SP_NAME_CAP];
-    char s2[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = true;
-    snprintf(lpfx, sizeof(lpfx), "model.layers.%u", l);
     snprintf(s1, sizeof(s1), "%s.input_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
     ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
@@ -259,66 +288,79 @@ static bool er_emit_layer(const ErCtx *ctx, uint32_t l) {
     ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
     snprintf(s1, sizeof(s1), "%s.self_attn.vha_postmix_V", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.vha_v", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
-    ok = ok && (SparkErnie55IsDsa(l) == 0u ? er_emit_hca_attn(ctx, lpfx, l) : er_emit_dsa_attn(ctx, lpfx, l));
-    if (l == 0u) {
-        const uint32_t dr = c->dense_inter / ctx->tp;
-        snprintf(s1, sizeof(s1), "%s.mlp.gate_proj", lpfx);
-        snprintf(s2, sizeof(s2), "%s.mlp.up_proj", lpfx);
-        snprintf(d1, sizeof(d1), "layers.%u.ffn_gate_up", l);
-        ErNames gu_nm = { s1, s2, d1 };
-        ErSlice sl_gu = { c->dense_inter, H, ctx->rank * dr, dr, 0u, H };
-        ok = ok && er_alloc_gate_up(ctx->w, ctx->ckpt, &gu_nm, &sl_gu);
-        snprintf(s1, sizeof(s1), "%s.mlp.down_proj", lpfx);
-        snprintf(d1, sizeof(d1), "layers.%u.ffn_down", l);
-        ErSlice sl_dn = { H, c->dense_inter, 0u, H, ctx->rank * dr, dr };
-        return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_dn);
-    }
-    return ok && er_emit_moe(ctx, lpfx, l);
+    return ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
 }
 
-static bool er_pack_rank(const ErCtx *base, const char *out_dir, const char *pack_name) {
-    SpRankWriter w;
-    char cfg[1024];
+static bool er_emit_dense_ffn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
+    const SpE55Cfg *c = ctx->cfg;
+    const uint32_t H = c->hidden;
+    const uint32_t dr = c->dense_inter / ctx->tp;
+    char s1[SP_NAME_CAP];
+    char s2[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s1, sizeof(s1), "%s.mlp.gate_proj", lpfx);
+    snprintf(s2, sizeof(s2), "%s.mlp.up_proj", lpfx);
+    snprintf(d1, sizeof(d1), "layers.%u.ffn_gate_up", l);
+    ErNames gu_nm = { s1, s2, d1 };
+    ErSlice sl_gu = { c->dense_inter, H, ctx->rank * dr, dr, 0u, H };
+    if (!er_alloc_gate_up(ctx->w, ctx->ckpt, &gu_nm, &sl_gu)) {
+        return false;
+    }
+    snprintf(s1, sizeof(s1), "%s.mlp.down_proj", lpfx);
+    snprintf(d1, sizeof(d1), "layers.%u.ffn_down", l);
+    ErSlice sl_dn = { H, c->dense_inter, 0u, H, ctx->rank * dr, dr };
+    return er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_dn);
+}
+
+static bool er_emit_layer(const ErCtx *ctx, uint32_t l) {
+    char lpfx[64];
+    snprintf(lpfx, sizeof(lpfx), "model.layers.%u", l);
+    if (!er_emit_layer_base(ctx, lpfx, l)) {
+        return false;
+    }
+    bool attn_ok = SparkErnie55IsDsa(l) == 0u ? er_emit_hca_attn(ctx, lpfx, l) : er_emit_dsa_attn(ctx, lpfx, l);
+    if (!attn_ok) {
+        return false;
+    }
+    if (l == 0u) {
+        return er_emit_dense_ffn(ctx, lpfx, l);
+    }
+    return er_emit_moe(ctx, lpfx, l);
+}
+
+static bool er_emit_rank_head(SpRankWriter *w, const ErCtx *base) {
     const SpE55Cfg *c = base->cfg;
     const uint32_t lv = c->vocab / base->tp;
-    const uint32_t le = c->experts / base->tp;
     const uint32_t hc_flat = c->hc_mult * c->hidden;
+    bool ok = SpInk2EmitBf16RowSlice(w, base->ckpt, "model.embed_tokens.weight", "embed", c->vocab, c->hidden,
+                                     base->rank * lv, lv);
+    ok = ok && SpInk2EmitBf16RowSlice(w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden,
+                                      base->rank * lv, lv);
+    ok = ok && SpR1EmitF32(w, base->ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
+    ok = ok && er_emit_rope_tables(w, c, true);
+    ok = ok && SpEmitTranspose(w, base->ckpt, "model.mhc_contract.hc_head_fn", "mhc_contract_fn", hc_flat, c->hc_mult,
+                               false);
+    ok = ok && SpR1EmitF32(w, base->ckpt, "model.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
+                           c->hc_mult, 0u);
+    ok = ok && SpR1EmitF32(w, base->ckpt, "model.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
+    ok = ok && SpR1EmitF32(w, base->ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
+    return ok && SpR1EmitF32(w, base->ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
+}
+
+static bool er_finish_rank(SpRankWriter *w, const ErCtx *base, bool ok) {
+    const SpE55Cfg *c = base->cfg;
     const char *codec = base->mxfp4 ? "mxfp4" : "fp8";
+    const uint32_t lv = c->vocab / base->tp;
+    const uint32_t le = c->experts / base->tp;
     uint32_t hca_n = 0u;
     uint32_t dsa_n = 0u;
+    char cfg[1024];
     for (uint32_t l = 0u; l < c->layers; ++l) {
         if (SparkErnie55IsDsa(l) != 0u) {
             dsa_n++;
         } else {
             hca_n++;
         }
-    }
-    memset(&w, 0, sizeof(w));
-    w.rank = base->rank;
-    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%02u.pack", out_dir, pack_name, codec, base->tp,
-             base->rank);
-    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.%s.tp%u.rank%02u.pack.payload", out_dir, pack_name, codec,
-             base->tp, base->rank);
-    w.payload_fp = fopen(w.payload_path, "wb");
-    bool ok = w.payload_fp != NULL;
-    ok = ok && SpInk2EmitBf16RowSlice(&w, base->ckpt, "model.embed_tokens.weight", "embed", c->vocab, c->hidden,
-                                      base->rank * lv, lv);
-    ok = ok && SpInk2EmitBf16RowSlice(&w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden, base->rank * lv,
-                                      lv);
-    ok = ok && SpR1EmitF32(&w, base->ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
-    ok = ok && er_emit_rope_tables(&w, c, true);
-    ok = ok && SpEmitTranspose(&w, base->ckpt, "model.mhc_contract.hc_head_fn", "mhc_contract_fn", hc_flat, c->hc_mult,
-                               false);
-    ok = ok && SpR1EmitF32(&w, base->ckpt, "model.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
-                           c->hc_mult, 0u);
-    ok = ok && SpR1EmitF32(&w, base->ckpt, "model.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
-    ok = ok && SpR1EmitF32(&w, base->ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
-    ok = ok && SpR1EmitF32(&w, base->ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
-    ErCtx ctx = *base;
-    ctx.w = &w;
-    for (uint32_t l = 0u; ok && l < c->layers; ++l) {
-        ok = er_emit_layer(&ctx, l);
     }
     snprintf(cfg, sizeof(cfg),
              "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"hca_layers\":%u,\"dsa_layers\":%u,"
@@ -329,41 +371,75 @@ static bool er_pack_rank(const ErCtx *base, const char *out_dir, const char *pac
              c->shared_inter / base->tp, c->moe_latent / base->tp, c->experts, le, base->rank * le, c->top_k,
              c->moe_inter, base->fi != NULL ? 1u : 0u, codec);
     if (ok) {
-        ok = SpWriterFinalizeJson(&w, cfg, codec);
+        ok = SpWriterFinalizeJson(w, cfg, codec);
         if (ok) {
-            printf("WROTE %s tensors=%zu codec=%s flashindexer=%u\n", w.final_path, w.entry_count, codec,
+            printf("WROTE %s tensors=%zu codec=%s flashindexer=%u\n", w->final_path, w->entry_count, codec,
                    base->fi != NULL ? 1u : 0u);
         }
     }
     if (!ok) {
-        SpWriterCleanupPayload(&w);
+        SpWriterCleanupPayload(w);
     }
-    free(w.entries);
+    er_free_entries(w);
     return ok;
 }
 
-static bool er_parse_cli(int argc, char **argv, ErCli *cli) {
-    bool aok = true;
-    for (int32_t i = 0; i < argc; ++i) {
-        if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
-            cli->source_dir = argv[++i];
-        } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
-            cli->out_dir = argv[++i];
-        } else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
-            cli->pack_name = argv[++i];
-        } else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) {
-            aok = aok && SpParseArgU32(argv[++i], &cli->tp);
-        } else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) {
-            aok = aok && SpParseRankArg(argv[++i], &cli->only_rank);
-        } else {
+static bool er_pack_rank(const ErCtx *base, const char *out_dir, const char *pack_name) {
+    SpRankWriter w;
+    const char *codec = base->mxfp4 ? "mxfp4" : "fp8";
+    memset(&w, 0, sizeof(w));
+    w.rank = base->rank;
+    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%02u.pack", out_dir, pack_name, codec, base->tp,
+             base->rank);
+    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.%s.tp%u.rank%02u.pack.payload", out_dir, pack_name, codec,
+             base->tp, base->rank);
+    w.payload_fp = fopen(w.payload_path, "wb");
+    bool ok = w.payload_fp != NULL && er_emit_rank_head(&w, base);
+    ErCtx ctx = *base;
+    ctx.w = &w;
+    for (uint32_t l = 0u; ok && l < base->cfg->layers; ++l) {
+        ok = er_emit_layer(&ctx, l);
+    }
+    return er_finish_rank(&w, base, ok);
+}
+
+static bool er_apply_cli_flag(const char *flag, const char *val, ErCli *cli) {
+    if (strcmp(flag, "--source") == 0) {
+        cli->source_dir = val;
+        return true;
+    }
+    if (strcmp(flag, "--out") == 0) {
+        cli->out_dir = val;
+        return true;
+    }
+    if (strcmp(flag, "--name") == 0) {
+        cli->pack_name = val;
+        return true;
+    }
+    if (strcmp(flag, "--tp") == 0) {
+        return SpParseArgU32(val, &cli->tp);
+    }
+    if (strcmp(flag, "--rank") == 0) {
+        return SpParseRankArg(val, &cli->only_rank);
+    }
+    fprintf(stderr, "sparkpipe_pack pack-ernie55: unexpected argument %s\n", flag);
+    return false;
+}
+
+static bool er_parse_cli(int32_t argc, char **argv, ErCli *cli) {
+    for (int32_t i = 0; i < argc; i += 2) {
+        if (i + 1 >= argc) {
             fprintf(stderr, "sparkpipe_pack pack-ernie55: unexpected argument %s\n", argv[i]);
             return false;
         }
+        if (!er_apply_cli_flag(argv[i], argv[i + 1], cli)) {
+            return false;
+        }
     }
-    if (!aok || !cli->source_dir || !cli->out_dir || !SpIsSafeName(cli->pack_name)) {
+    if (!cli->source_dir || !cli->out_dir || !SpIsSafeName(cli->pack_name)) {
         return false;
     }
-    bool valid_tp = cli->tp == 1u || cli->tp == 2u || cli->tp == 4u || cli->tp == 8u || cli->tp == 16u;
+    bool valid_tp = cli->tp >= 1u && cli->tp <= 16u && (cli->tp & (cli->tp - 1u)) == 0u;
     return valid_tp && cli->only_rank < (int32_t)cli->tp;
 }
 
@@ -378,7 +454,20 @@ static bool er_valid_tp(const SpE55Cfg *cfg, uint32_t tp) {
     return (cfg->shared_inter % tp) == 0u && (cfg->moe_latent % tp) == 0u;
 }
 
-static int SpCmdPackErnie55(int argc, char **argv) {
+static bool er_run_ranks(const ErCli *cli, const SpE55Cfg *cfg, const SpCheckpoint *ckpt, const SpCheckpoint *fi) {
+    const SpTensorMeta *e0 = SpFindTensor(ckpt, "model.layers.1.block_sparse_moe.experts.0.w1.weight");
+    bool is_mxfp4 = e0 != NULL && e0->dtype == SP_DTYPE_U8;
+    uint32_t r_beg = cli->only_rank >= 0 ? (uint32_t)cli->only_rank : 0u;
+    uint32_t r_end = cli->only_rank >= 0 ? (uint32_t)cli->only_rank + 1u : cli->tp;
+    bool ok = true;
+    for (uint32_t r = r_beg; ok && r < r_end; ++r) {
+        ErCtx ctx = { NULL, ckpt, fi, cfg, r, cli->tp, is_mxfp4 };
+        ok = er_pack_rank(&ctx, cli->out_dir, cli->pack_name);
+    }
+    return ok;
+}
+
+static int32_t SpCmdPackErnie55(int32_t argc, char **argv) {
     ErCli cli = { NULL, NULL, "ernie55_flash", 16u, -1 };
     if (!er_parse_cli(argc, argv, &cli)) {
         fprintf(stderr,
@@ -407,22 +496,7 @@ static int SpCmdPackErnie55(int argc, char **argv) {
     snprintf(fi_dir, sizeof(fi_dir), "%s/flashindexer", cli.source_dir);
     snprintf(fi_file, sizeof(fi_file), "%s/flashindexer.safetensors", fi_dir);
     bool has_fi = SparkPathExists(fi_file) && SpCheckpointLoad(fi_dir, &fi_ckpt);
-    const SpTensorMeta *e0 = SpFindTensor(&ckpt, "model.layers.1.block_sparse_moe.experts.0.w1.weight");
-    bool is_mxfp4 = e0 != NULL && e0->dtype == SP_DTYPE_U8;
-    if (!SpMakeDirs(cli.out_dir)) {
-        if (has_fi) {
-            SpCheckpointDestroy(&fi_ckpt);
-        }
-        SpCheckpointDestroy(&ckpt);
-        return 1;
-    }
-    uint32_t r_beg = cli.only_rank >= 0 ? (uint32_t)cli.only_rank : 0u;
-    uint32_t r_end = cli.only_rank >= 0 ? (uint32_t)cli.only_rank + 1u : cli.tp;
-    bool ok = true;
-    for (uint32_t r = r_beg; ok && r < r_end; ++r) {
-        ErCtx ctx = { NULL, &ckpt, has_fi ? &fi_ckpt : NULL, &cfg, r, cli.tp, is_mxfp4 };
-        ok = er_pack_rank(&ctx, cli.out_dir, cli.pack_name);
-    }
+    bool ok = SpMakeDirs(cli.out_dir) && er_run_ranks(&cli, &cfg, &ckpt, has_fi ? &fi_ckpt : NULL);
     if (has_fi) {
         SpCheckpointDestroy(&fi_ckpt);
     }
@@ -454,56 +528,14 @@ static bool er_emit_mtp_head(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
                                         c->mtp_markov, 0u, c->vocab);
 }
 
-static bool er_emit_mtp_layer(const ErCtx *ctx, uint32_t l) {
+static bool er_emit_mtp_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
-    const uint32_t hc_flat = c->hc_mult * c->hidden;
     const uint32_t o_w = c->o_groups * c->o_lora;
     const uint32_t grp_in = (c->heads * c->hca_dim) / c->o_groups;
-    char lpfx[64];
     char s1[SP_NAME_CAP];
     char s2[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
-    snprintf(lpfx, sizeof(lpfx), "model.mtp.%u", l);
-    snprintf(s1, sizeof(s1), "%s.input_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hidden, 1u, 0u, c->hidden, true);
-    snprintf(s1, sizeof(s1), "%s.post_attention_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.post_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hidden, 1u, 0u, c->hidden, true);
-    snprintf(s1, sizeof(s1), "%s.self_attention_hyper_connection", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_hc", l);
-    ok = ok && er_emit_hc_triplet(ctx->w, ctx->ckpt, s1, d1, hc_flat);
-    snprintf(s1, sizeof(s1), "%s.mlp_hyper_connection", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.ffn_hc", l);
-    ok = ok && er_emit_hc_triplet(ctx->w, ctx->ckpt, s1, d1, hc_flat);
-    snprintf(s1, sizeof(s1), "%s.self_attn.vha_postmix_U", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.vha_u", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, 0u, c->heads);
-    snprintf(s1, sizeof(s1), "%s.self_attn.vha_postmix_V", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.vha_v", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, 0u, c->heads);
-    snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_down_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_a", l);
-    ErSlice sl_qa = { c->q_lora, c->hidden, 0u, c->q_lora, 0u, c->hidden };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qa);
-    snprintf(s1, sizeof(s1), "%s.self_attn.q_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_a_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
-    snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_up_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_b", l);
-    ErSlice sl_qb = { c->heads * c->hca_dim, c->q_lora, 0u, c->heads * c->hca_dim, 0u, c->q_lora };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qb);
-    snprintf(s1, sizeof(s1), "%s.self_attn.linear_kv_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.kv_a", l);
-    ErSlice sl_kv = { c->hca_dim, c->hidden, 0u, c->hca_dim, 0u, c->hidden };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_kv);
-    snprintf(s1, sizeof(s1), "%s.self_attn.kv_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.kv_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
-    snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.attn_sink", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_sink", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, 0u, c->heads, 0u);
+    bool ok = er_emit_hca_qkv(ctx, lpfx, l);
     snprintf(s1, sizeof(s1), "%s.self_attn.linear_o_group_proj", lpfx);
     snprintf(s2, sizeof(s2), "%s.self_attn.linear_o_group_proj_scale_inv", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.wo_a", l);
@@ -517,18 +549,33 @@ static bool er_emit_mtp_layer(const ErCtx *ctx, uint32_t l) {
     snprintf(s1, sizeof(s1), "%s.self_attn.o_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.wo_b", l);
     ErSlice sl_wob = { c->hidden, o_w, 0u, c->hidden, 0u, o_w };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_wob);
-    return ok && er_emit_moe(ctx, lpfx, l);
+    return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_wob);
 }
 
-static bool er_parse_dspark_cli(int argc, char **argv, ErCli *cli) {
-    for (int32_t i = 0; i < argc; ++i) {
-        if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
-            cli->source_dir = argv[++i];
-        } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
-            cli->out_dir = argv[++i];
-        } else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
-            cli->pack_name = argv[++i];
+static bool er_emit_mtp_layer(const ErCtx *ctx, uint32_t l) {
+    char lpfx[64];
+    snprintf(lpfx, sizeof(lpfx), "model.mtp.%u", l);
+    if (!er_emit_layer_base(ctx, lpfx, l)) {
+        return false;
+    }
+    if (!er_emit_mtp_attn(ctx, lpfx, l)) {
+        return false;
+    }
+    return er_emit_moe(ctx, lpfx, l);
+}
+
+static bool er_parse_dspark_cli(int32_t argc, char **argv, ErCli *cli) {
+    for (int32_t i = 0; i < argc; i += 2) {
+        if (i + 1 >= argc) {
+            fprintf(stderr, "sparkpipe_pack pack-ernie55-dspark: unexpected argument %s\n", argv[i]);
+            return false;
+        }
+        if (strcmp(argv[i], "--source") == 0) {
+            cli->source_dir = argv[i + 1];
+        } else if (strcmp(argv[i], "--out") == 0) {
+            cli->out_dir = argv[i + 1];
+        } else if (strcmp(argv[i], "--name") == 0) {
+            cli->pack_name = argv[i + 1];
         } else {
             fprintf(stderr, "sparkpipe_pack pack-ernie55-dspark: unexpected argument %s\n", argv[i]);
             return false;
@@ -550,7 +597,42 @@ static bool er_init_dspark_path(SpRankWriter *w, const char *out_arg, const char
     return nf > 0 && (size_t)nf < sizeof(w->final_path) && np > 0 && (size_t)np < sizeof(w->payload_path);
 }
 
-static int SpCmdPackErnie55Dspark(int argc, char **argv) {
+static uint32_t er_count_mtp_layers(const SpCheckpoint *ckpt, uint32_t configured) {
+    if (configured != 0u) {
+        return configured;
+    }
+    uint32_t l = 0u;
+    char s1[SP_NAME_CAP];
+    for (; l < 16u; ++l) {
+        snprintf(s1, sizeof(s1), "model.mtp.%u.input_layernorm.weight", l);
+        if (!SpFindTensor(ckpt, s1)) {
+            break;
+        }
+    }
+    return l;
+}
+
+static bool er_finish_dspark(SpRankWriter *w, const SpE55Cfg *c, bool mxfp4, bool ok) {
+    char cfg[1024];
+    snprintf(cfg, sizeof(cfg),
+             "{\"checkpoint_config\":{\"hidden\":%u,\"vocab\":%u,\"layers\":%u,\"block\":%u,\"window\":%u,"
+             "\"markov_rank\":%u,\"taps\":%u,\"noise_token\":%u,\"experts\":%u,\"top_k\":%u,\"moe_latent\":%u,"
+             "\"moe_intermediate\":%u,\"rms_eps\":%.8g,\"hc_eps\":%.8g}}",
+             c->hidden, c->vocab, c->mtp_layers, c->mtp_block, c->swa, c->mtp_markov, c->mtp_taps, c->mtp_noise,
+             c->experts, c->top_k, c->moe_latent, c->moe_inter, (double)c->rms_eps, (double)c->hc_eps);
+    if (ok) {
+        ok = SpWriterFinalizeWithConfig(w, cfg, mxfp4 ? SP_CODEC_MXFP4 : SP_CODEC_FP8_E4M3);
+    }
+    if (!ok) {
+        SpWriterCleanupPayload(w);
+    } else {
+        printf("WROTE %s tensors=%zu codec=%s\n", w->final_path, w->entry_count, mxfp4 ? "mxfp4" : "fp8");
+    }
+    er_free_entries(w);
+    return ok;
+}
+
+static int32_t SpCmdPackErnie55Dspark(int32_t argc, char **argv) {
     ErCli cli = { NULL, NULL, "ernie55_dspark", 1u, -1 };
     if (!er_parse_dspark_cli(argc, argv, &cli)) {
         fprintf(stderr,
@@ -575,37 +657,12 @@ static int SpCmdPackErnie55Dspark(int argc, char **argv) {
     }
     w.payload_fp = fopen(w.payload_path, "wb");
     bool ok = w.payload_fp != NULL && er_emit_mtp_head(&w, &ckpt, &c);
-    if (c.mtp_layers == 0u) {
-        uint32_t l = 0u;
-        char s1[SP_NAME_CAP];
-        for (; l < 16u; ++l) {
-            snprintf(s1, sizeof(s1), "model.mtp.%u.input_layernorm.weight", l);
-            if (!SpFindTensor(&ckpt, s1)) {
-                break;
-            }
-        }
-        c.mtp_layers = l;
-    }
+    c.mtp_layers = er_count_mtp_layers(&ckpt, c.mtp_layers);
     ErCtx ctx = { &w, &ckpt, NULL, &c, 0u, 1u, is_mxfp4 };
     for (uint32_t l = 0u; ok && l < c.mtp_layers; ++l) {
         ok = er_emit_mtp_layer(&ctx, l);
     }
-    char cfg[1024];
-    snprintf(cfg, sizeof(cfg),
-             "{\"checkpoint_config\":{\"hidden\":%u,\"vocab\":%u,\"layers\":%u,\"block\":%u,\"window\":%u,"
-             "\"markov_rank\":%u,\"taps\":%u,\"noise_token\":%u,\"experts\":%u,\"top_k\":%u,\"moe_latent\":%u,"
-             "\"moe_intermediate\":%u,\"rms_eps\":%.8g,\"hc_eps\":%.8g}}",
-             c.hidden, c.vocab, c.mtp_layers, c.mtp_block, c.swa, c.mtp_markov, c.mtp_taps, c.mtp_noise, c.experts,
-             c.top_k, c.moe_latent, c.moe_inter, (double)c.rms_eps, (double)c.hc_eps);
-    if (ok) {
-        ok = SpWriterFinalizeWithConfig(&w, cfg, is_mxfp4 ? SP_CODEC_MXFP4 : SP_CODEC_FP8_E4M3);
-    }
-    if (!ok) {
-        SpWriterCleanupPayload(&w);
-    } else {
-        printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_mxfp4 ? "mxfp4" : "fp8");
-    }
-    free(w.entries);
+    ok = er_finish_dspark(&w, &c, is_mxfp4, ok);
     SpCheckpointDestroy(&ckpt);
     return ok ? 0 : 1;
 }
