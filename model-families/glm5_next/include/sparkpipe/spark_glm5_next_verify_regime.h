@@ -116,7 +116,7 @@ static inline uint32_t SparkGlm5NextVerifyDrafterUsesLookup(uint32_t kind)
 static inline SparkStatus SparkGlm5NextMtpPackPath(
     const char *directory,uint32_t tp_degree,uint32_t tp_rank,char *path,uint32_t path_bytes)
 {
-	int written;
+	int32_t written;
 	if ( directory == 0 || directory[0] == '\0' || path == 0 || path_bytes == 0u || tp_degree == 0u || tp_rank >=
     tp_degree )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);

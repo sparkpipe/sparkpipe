@@ -230,7 +230,7 @@ int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, ui
 
 int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizing,
 	uint32_t sequences, uint32_t max_rows, uint32_t attention_rows, uint32_t kv_pages_per_view,
-	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int device)
+	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int32_t device)
 {
 	SparkK3KdaRankLayout layout;
 	SparkK3RankStateBytes state_plan;

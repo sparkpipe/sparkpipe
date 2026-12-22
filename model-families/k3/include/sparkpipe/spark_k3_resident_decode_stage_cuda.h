@@ -180,7 +180,7 @@ typedef struct SparkK3Dispatch
 	struct LmFrameError *index_access_error_host;
 	uint8_t *index_scratch;
 	uint64_t index_scratch_bytes;
-	int device;
+	int32_t device;
 } SparkK3Dispatch;
 
 #ifdef __cplusplus
@@ -189,7 +189,7 @@ extern "C" {
 
 int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizing,
 	uint32_t sequences, uint32_t max_rows, uint32_t attention_rows, uint32_t kv_pages_per_view,
-	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int device);
+	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int32_t device);
 int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, uint32_t layer_count,
 	uint32_t tp_degree, SparkK3ScratchWidths *widths);
 void SparkK3DispatchDestroy(SparkK3Dispatch *d);
