@@ -55,8 +55,10 @@ typedef struct SparkModelPackageCompileReport {
     char package_manifest_path[SPARK_DRIVER_COMPILER_PATH_BYTES];
 } SparkModelPackageCompileReport;
 
-SparkStatus SparkCompileModelDriver(const SparkDriverCompileRequest *request, SparkDriverCompileReport *report, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *request, SparkModelPackageCompileReport *report, char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkCompileModelDriver(const SparkDriverCompileRequest *request, SparkDriverCompileReport *report,
+    char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *request,
+    SparkModelPackageCompileReport *report, char *error_buffer, uint32_t error_buffer_bytes);
 
 #ifdef __cplusplus
 }

@@ -16,7 +16,8 @@ extern "C" {
 
 typedef struct SparkModelResidentClient SparkModelResidentClient;
 
-typedef void (*SparkModelResidentSubmitResultFunction)(void *result_context, uint64_t submission_id, SparkStatus status);
+typedef void (*SparkModelResidentSubmitResultFunction)(void *result_context, uint64_t submission_id,
+    SparkStatus status);
 typedef void (*SparkModelResidentDecisionResultFunction)(void *result_context,
 	uint64_t submission_id, uint32_t decision_kind, SparkStatus status);
 
@@ -123,10 +124,14 @@ SparkStatus SparkModelResidentClientGetPollDescriptor(const SparkModelResidentCl
 	SparkModelResidentClientPollDescriptor *descriptor);
 SparkStatus SparkModelResidentClientGetView(const SparkModelResidentClient *client, SparkModelResidentClientView *view);
 SparkStatus SparkModelResidentClientRequestStatus(SparkModelResidentClient *client);
-SparkStatus SparkModelResidentClientCacheHint(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelResidentClientGetStatus(const SparkModelResidentClient *client,SparkModelResidentStatusReport *report);
-SparkStatus SparkModelResidentClientCacheProbe(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelResidentClientGetCacheProbe(const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report);
+SparkStatus SparkModelResidentClientCacheHint(
+    SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
+SparkStatus SparkModelResidentClientGetStatus(
+    const SparkModelResidentClient *client,SparkModelResidentStatusReport *report);
+SparkStatus SparkModelResidentClientCacheProbe(
+    SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
+SparkStatus SparkModelResidentClientGetCacheProbe(
+    const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report);
 
 #ifdef __cplusplus
 }

@@ -97,7 +97,8 @@ static inline uint64_t SparkWeightCodecPayloadBytes(uint32_t codec,uint64_t rows
 {
 	uint64_t bits;
 	bits = (uint64_t)SparkWeightCodecStoredBits(codec);
-	if ( bits == 0u || rows == 0u || columns == 0u || rows > (UINT64_MAX / columns) || (rows * columns) > (UINT64_MAX / bits) )
+	if ( bits == 0u || rows == 0u || columns == 0u || rows > (UINT64_MAX / columns) || (rows *
+    columns) > (UINT64_MAX / bits) )
 		return(0u);
 	bits *= rows * columns;
 	return((bits + 7u) / 8u);

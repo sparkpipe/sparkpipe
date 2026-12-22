@@ -29,14 +29,21 @@ typedef struct SparkOrchestratorConfiguration {
 
 typedef struct SparkOrchestrator SparkOrchestrator;
 
-SparkStatus SparkCreateOrchestrator(const SparkOrchestratorConfiguration *configuration, SparkOrchestrator **orchestrator);
+SparkStatus SparkCreateOrchestrator(const SparkOrchestratorConfiguration *configuration,
+    SparkOrchestrator **orchestrator);
 void SparkDestroyOrchestrator(SparkOrchestrator *orchestrator);
-SparkStatus SparkOrchestratorAddNode(SparkOrchestrator *orchestrator, const char *node_id, const char *target, void *node_context, SparkOrchestratorNodeHandle *node_handle);
-SparkStatus SparkOrchestratorAttachDriver(SparkOrchestrator *orchestrator, SparkOrchestratorNodeHandle node_handle, const char *driver_path, SparkOrchestratorDriverHandle *driver_handle, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkOrchestratorResolveRoute(SparkOrchestrator *orchestrator, const char *model_id, const char *model_revision,
+SparkStatus SparkOrchestratorAddNode(SparkOrchestrator *orchestrator, const char *node_id, const char *target,
+    void *node_context, SparkOrchestratorNodeHandle *node_handle);
+SparkStatus SparkOrchestratorAttachDriver(SparkOrchestrator *orchestrator, SparkOrchestratorNodeHandle node_handle,
+    const char *driver_path, SparkOrchestratorDriverHandle *driver_handle, char *error_buffer,
+    uint32_t error_buffer_bytes);
+SparkStatus SparkOrchestratorResolveRoute(SparkOrchestrator *orchestrator, const char *model_id,
+    const char *model_revision,
     const char *stage_name, const char *program_name, SparkOrchestratorRouteHandle *route_handle);
-SparkStatus SparkOrchestratorSubmit(SparkOrchestrator *orchestrator, SparkOrchestratorRouteHandle route_handle, SparkModelDriverFrame *frame);
-uint64_t SparkOrchestratorGetDriverOutstanding(const SparkOrchestrator *orchestrator, SparkOrchestratorDriverHandle driver_handle);
+SparkStatus SparkOrchestratorSubmit(SparkOrchestrator *orchestrator, SparkOrchestratorRouteHandle route_handle,
+    SparkModelDriverFrame *frame);
+uint64_t SparkOrchestratorGetDriverOutstanding(const SparkOrchestrator *orchestrator,
+    SparkOrchestratorDriverHandle driver_handle);
 
 #ifdef __cplusplus
 }

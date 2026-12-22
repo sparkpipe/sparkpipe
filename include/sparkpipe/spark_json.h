@@ -36,23 +36,29 @@ void SparkJsonDocumentDestroy(SparkJsonDocument *document);
 SparkStatus SparkJsonParseText(const char *text, size_t text_bytes, SparkJsonDocument *document);
 SparkStatus SparkJsonLoadFile(const char *path, SparkJsonDocument *document);
 int32_t SparkJsonGetRootToken(const SparkJsonDocument *document);
-int32_t SparkJsonFindObjectMember(const SparkJsonDocument *document, int32_t object_token_index, const char *member_name);
-SparkStatus SparkJsonValidateObjectMembersExact(const SparkJsonDocument *document, int32_t object_token_index, const char *const *member_names, uint32_t member_count);
-SparkStatus SparkJsonValidateObjectMembersKnown(const SparkJsonDocument *document, int32_t object_token_index, const char *const *member_names, uint32_t member_count, int32_t *unknown_key_token_out);
+int32_t SparkJsonFindObjectMember(const SparkJsonDocument *document, int32_t object_token_index,
+    const char *member_name);
+SparkStatus SparkJsonValidateObjectMembersExact(const SparkJsonDocument *document, int32_t object_token_index,
+    const char *const *member_names, uint32_t member_count);
+SparkStatus SparkJsonValidateObjectMembersKnown(const SparkJsonDocument *document, int32_t object_token_index,
+    const char *const *member_names, uint32_t member_count, int32_t *unknown_key_token_out);
 uint32_t SparkJsonGetArrayElementCount(const SparkJsonDocument *document, int32_t array_token_index);
 int32_t SparkJsonGetArrayElement(const SparkJsonDocument *document, int32_t array_token_index, uint32_t element_index);
 int32_t SparkJsonGetArrayElementFirst(const SparkJsonDocument *document, int32_t array_token_index);
-int32_t SparkJsonGetArrayElementNext(const SparkJsonDocument *document, int32_t array_token_index, int32_t element_token_index);
+int32_t SparkJsonGetArrayElementNext(const SparkJsonDocument *document, int32_t array_token_index,
+    int32_t element_token_index);
 bool SparkJsonTokenIsType(const SparkJsonDocument *document, int32_t token_index, SparkJsonTokenType expected_type);
 bool SparkJsonStringEquals(const SparkJsonDocument *document, int32_t token_index, const char *expected_text);
 SparkStatus SparkJsonCopyString(const SparkJsonDocument *document, int32_t token_index, char **text);
-SparkStatus SparkJsonCopyStringBytes(const SparkJsonDocument *document, int32_t token_index, char **text, uint32_t *text_bytes);
-SparkStatus SparkJsonCopyRawValue(const SparkJsonDocument *document, int32_t token_index, char **text, uint32_t *text_bytes);
+SparkStatus SparkJsonCopyStringBytes(const SparkJsonDocument *document, int32_t token_index, char **text,
+    uint32_t *text_bytes);
+SparkStatus SparkJsonCopyRawValue(const SparkJsonDocument *document, int32_t token_index, char **text,
+    uint32_t *text_bytes);
 SparkStatus SparkJsonGetUInt32(const SparkJsonDocument *document, int32_t token_index, uint32_t *value);
 SparkStatus SparkJsonGetUInt64(const SparkJsonDocument *document, int32_t token_index, uint64_t *value);
 SparkStatus SparkJsonGetFloat(const SparkJsonDocument *document, int32_t token_index, float *value);
 SparkStatus SparkJsonGetBoolean(const SparkJsonDocument *document, int32_t token_index, bool *value);
-uint32_t SparkJsonUtf8Sequence(const unsigned char *text, size_t available, uint32_t *valid);
+uint32_t SparkJsonUtf8Sequence(const uint8_t *text, size_t available, uint32_t *valid);
 bool SparkJsonAppendEscaped(char *buffer, size_t capacity, size_t *length, const char *text, size_t text_bytes);
 char *SparkJsonEscapeString(const char *text);
 

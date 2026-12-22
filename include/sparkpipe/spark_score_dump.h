@@ -129,19 +129,25 @@ typedef struct SparkScoreDumpWriter {
 } SparkScoreDumpWriter;
 
 uint64_t SparkScoreDumpKeyNext(uint64_t previous, uint32_t token);
-SparkStatus SparkScoreDumpShard(uint32_t vocabulary, uint32_t tp_degree, uint32_t tp_rank, uint32_t *begin, uint32_t *end);
+SparkStatus SparkScoreDumpShard(uint32_t vocabulary, uint32_t tp_degree, uint32_t tp_rank, uint32_t *begin,
+    uint32_t *end);
 
 SparkStatus SparkScoreDumpKeysInitialize(SparkScoreDumpKeys *keys, uint32_t slot_count, uint32_t position_count);
 void SparkScoreDumpKeysDestroy(SparkScoreDumpKeys *keys);
-uint32_t SparkScoreDumpKeysAdvance(SparkScoreDumpKeys *keys, uint32_t slot, uint64_t sequence_id, uint32_t position, uint32_t token, uint64_t *key);
+uint32_t SparkScoreDumpKeysAdvance(SparkScoreDumpKeys *keys, uint32_t slot, uint64_t sequence_id, uint32_t position,
+    uint32_t token, uint64_t *key);
 
-SparkStatus SparkScoreDumpTableLoad(const char *path, const char *magic, uint32_t require_ids, SparkScoreDumpTable *table);
+SparkStatus SparkScoreDumpTableLoad(const char *path, const char *magic, uint32_t require_ids,
+    SparkScoreDumpTable *table);
 void SparkScoreDumpTableDestroy(SparkScoreDumpTable *table);
-const uint32_t *SparkScoreDumpTableFind(const SparkScoreDumpTable *table, uint64_t key, uint32_t position, uint32_t *id_count);
+const uint32_t *SparkScoreDumpTableFind(const SparkScoreDumpTable *table, uint64_t key, uint32_t position,
+    uint32_t *id_count);
 
 SparkStatus SparkScoreDumpOpen(const SparkScoreDumpConfig *config, SparkScoreDumpWriter *writer);
-SparkStatus SparkScoreDumpWriteRow(SparkScoreDumpWriter *writer, const SparkScoreDumpRowRecord *row, const uint32_t *probe_ids, const float *probe_logits);
-SparkStatus SparkScoreDumpWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position, const float *logits);
+SparkStatus SparkScoreDumpWriteRow(SparkScoreDumpWriter *writer, const SparkScoreDumpRowRecord *row,
+    const uint32_t *probe_ids, const float *probe_logits);
+SparkStatus SparkScoreDumpWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
+    const float *logits);
 void SparkScoreDumpNoteWave(SparkScoreDumpWriter *writer, uint32_t skipped);
 void SparkScoreDumpFail(SparkScoreDumpWriter *writer);
 SparkStatus SparkScoreDumpClose(SparkScoreDumpWriter *writer);

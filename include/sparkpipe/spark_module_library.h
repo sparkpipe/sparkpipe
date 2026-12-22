@@ -69,9 +69,12 @@ typedef struct SparkModulePublishReport {
 
 const char *SparkModuleLinkUnitKindToString(SparkModuleLinkUnitKind link_unit_kind);
 void SparkModuleArtifactReset(SparkModuleArtifact *artifact);
-SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request, SparkModulePublishReport *report, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkResolveValidatedModule(const char *library_root, const char *module_id, const char *target, SparkModuleArtifact *artifact, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkLoadModuleArtifactRecord(const char *record_path, SparkModuleArtifact *artifact, char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request, SparkModulePublishReport *report,
+    char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkResolveValidatedModule(const char *library_root, const char *module_id, const char *target,
+    SparkModuleArtifact *artifact, char *error_buffer, uint32_t error_buffer_bytes);
+SparkStatus SparkLoadModuleArtifactRecord(const char *record_path, SparkModuleArtifact *artifact, char *error_buffer,
+    uint32_t error_buffer_bytes);
 
 #ifdef __cplusplus
 }

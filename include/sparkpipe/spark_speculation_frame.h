@@ -8,7 +8,8 @@ extern "C" {
 
 #define SPARK_SPECULATION_FRAME_MATCH_CLASSES 6u
 #define SPARK_SPECULATION_FRAME_MODEL_CLASSES 2u
-#define SPARK_SPECULATION_FRAME_CLASSES (2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES + SPARK_SPECULATION_FRAME_MODEL_CLASSES)
+#define SPARK_SPECULATION_FRAME_CLASSES (2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES + \
+    SPARK_SPECULATION_FRAME_MODEL_CLASSES)
 #define SPARK_SPECULATION_FRAME_DEPTH_BUCKETS 9u
 #define SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS 16u
 #define SPARK_SPECULATION_FRAME_ROW_BUCKETS 22u
@@ -82,21 +83,28 @@ uint32_t SparkSpeculationFrameContextBucket(uint32_t context);
 void SparkSpeculationHazardObserve(SparkSpeculationHazard *hazard, uint32_t drafts, uint32_t accepted, float decay);
 void SparkSpeculationHazardDecay(SparkSpeculationHazard *hazard, float decay);
 void SparkSpeculationHazardObserveNode(SparkSpeculationHazard *hazard, uint32_t depth, uint32_t rejected);
-float SparkSpeculationHazardAt(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request, uint32_t bucket);
-float SparkSpeculationFrameExpected(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request, uint32_t drafts);
+float SparkSpeculationHazardAt(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request,
+    uint32_t bucket);
+float SparkSpeculationFrameExpected(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request,
+    uint32_t drafts);
 void SparkSpeculationFrameObserveFrame(SparkSpeculationFrameModel *model, uint32_t rows, uint32_t context, uint64_t ns);
-void SparkSpeculationFrameObserveChain(SparkSpeculationFrameModel *model, uint32_t steps, uint32_t context, uint64_t ns);
+void SparkSpeculationFrameObserveChain(SparkSpeculationFrameModel *model, uint32_t steps, uint32_t context,
+    uint64_t ns);
 float SparkSpeculationFrameCost(const SparkSpeculationFrameModel *model, uint32_t rows, uint32_t context);
 float SparkSpeculationFrameTokenCost(const SparkSpeculationFrameModel *model, uint32_t context);
 float SparkSpeculationFrameSingleCost(const SparkSpeculationFrameModel *model, uint32_t context);
-void SparkSpeculationFrameObserveBatchStep(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t steps, uint32_t context, uint64_t ns);
-void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows, uint32_t context, uint64_t ns);
+void SparkSpeculationFrameObserveBatchStep(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t steps,
+    uint32_t context, uint64_t ns);
+void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows,
+    uint32_t context, uint64_t ns);
 uint32_t SparkSpeculationFrameBatchObserved(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
 float SparkSpeculationFrameBatchStepCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
 float SparkSpeculationFrameBatchSpread(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
-float SparkSpeculationFrameBatchCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows, uint32_t context);
+float SparkSpeculationFrameBatchCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows,
+    uint32_t context);
 float SparkSpeculationFrameScore(float rate, float cost, float plain_ns, uint32_t lanes);
-const SparkSpeculationHazard *SparkSpeculationFrameClassHazard(const SparkSpeculationFrameModel *model, uint32_t frame_class, uint32_t inherit);
+const SparkSpeculationHazard *SparkSpeculationFrameClassHazard(const SparkSpeculationFrameModel *model,
+    uint32_t frame_class, uint32_t inherit);
 void SparkSpeculationFrameChoose(const SparkSpeculationFrameModel *model, const SparkSpeculationHazard *request_hazard,
 	const SparkSpeculationFrameRequest *request, SparkSpeculationFrameChoice *choice);
 

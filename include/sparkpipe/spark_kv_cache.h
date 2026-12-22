@@ -280,7 +280,8 @@ typedef struct SparkKvCacheBlock {
     uint64_t keep_deadline_ns;
 } SparkKvCacheBlock;
 
-typedef SparkStatus (*SparkKvCacheEvictFunction)(void *context, uint32_t logical_block_index, uint32_t resident_slot_index,
+typedef SparkStatus (*SparkKvCacheEvictFunction)(void *context, uint32_t logical_block_index,
+    uint32_t resident_slot_index,
     uint64_t generation, uintptr_t key_device_address, uint64_t key_bytes, uintptr_t value_device_address,
     uint64_t value_bytes);
 
@@ -444,7 +445,8 @@ SparkStatus SparkKvCacheArenaMarkPrefetchPlanResidentWithProtectedBlocks(SparkKv
     const SparkKvCachePrefetchPlan *prefetch_plan, const uint32_t *protected_logical_block_indices,
     uint32_t protected_logical_block_count);
 
-SparkStatus SparkKvCacheArenaCancelPrefetchPlan(SparkKvCacheArena *arena, const SparkKvCachePrefetchPlan *prefetch_plan);
+SparkStatus SparkKvCacheArenaCancelPrefetchPlan(SparkKvCacheArena *arena,
+    const SparkKvCachePrefetchPlan *prefetch_plan);
 
 SparkStatus SparkKvCacheArenaTrimResidentBlocks(SparkKvCacheArena *arena,
     const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count,
@@ -473,7 +475,8 @@ SparkStatus SparkKvCacheArenaReset(SparkKvCacheArena *arena);
 }
 #endif
 
-static inline uint32_t SparkKvProtectedBlockListContainsBlock(const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count, uint32_t logical_block_index)
+static inline uint32_t SparkKvProtectedBlockListContainsBlock(const uint32_t *protected_logical_block_indices,
+    uint32_t protected_logical_block_count, uint32_t logical_block_index)
 {
 	uint32_t protected_block_index;
 	if ( protected_logical_block_count != 0u && protected_logical_block_indices == 0 ) return 0u;

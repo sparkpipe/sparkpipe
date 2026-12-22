@@ -110,7 +110,8 @@ void SparkModelResidentDeploymentDestroy(SparkModelResidentDeployment *deploymen
 SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResidentDeployment *deployment);
 SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResidentDeployment *deployment,
 	const SparkModelServingAdapterDescriptor *descriptor);
-const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(const SparkModelResidentDeployment *deployment,
+const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(
+    const SparkModelResidentDeployment *deployment,
 	uint32_t rank_index);
 const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindStage(
 	const SparkModelResidentDeployment *deployment, uint32_t stage_index);

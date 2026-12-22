@@ -2058,143 +2058,52 @@ static void StageRunnerFireCompletion(const SparkStageRunnerDispatch *dispatch, 
 	dispatch->completion_function(dispatch->completion_context, &completion);
 }
 
+#include "stage_runner_submit.h"
+
 static SparkStatus StageRunnerSubmitBody(SparkStageRunner *runner, const SparkStageRunnerDispatch *dispatch)
 {
-	SparkStageRunnerState *state;
 	SparkStageRunnerStep in;
-	SparkGpuStream stream;
-	uint32_t rows, steps;
-	SparkStatus exchange_status;
-	const uint64_t submit_started = SparkMonotonicNs();
 	uint64_t phase_marks[5];
-	if ( runner == 0 || dispatch == 0 || runner->private_state == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	state = (SparkStageRunnerState *)runner->private_state;
-	if ( state->streamed_failure != SPARK_STATUS_OK )
-	{ fprintf(stderr, "sparkpipe_stage_runner: submit refused: a streamed prefill failed status=%d and its collective rounds may still be queued on this lane's stream; the lane must restart\n", (int)state->streamed_failure); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
-	state->capture_ns = 0u; rows = dispatch->row_count; steps = dispatch->chain_steps > 1u ? dispatch->chain_steps : 1u;
-	if ( state->tap_slab_device != 0 && steps > 1u && (steps > SPARK_STAGE_RUNNER_TAP_CHAIN_STEPS || rows > state->sequence_capacity) )
-	{ fprintf(stderr, "sparkpipe_stage_runner: decode chain refused: steps=%u rows=%u exceed the tap chain area (%u steps x %u rows)\n", steps, rows, SPARK_STAGE_RUNNER_TAP_CHAIN_STEPS, state->sequence_capacity); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	state->tap_last_steps = steps; state->tap_last_rows = rows; state->tap_first_row = 0u;
-	if ( steps > 1u && (runner->owns_embedding == 0u || runner->owns_final_head == 0u || state->head_weight == 0 || rows != dispatch->active_sequence_count ||
-		(uint64_t)rows * steps > state->max_rows || dispatch->positions == 0 || dispatch->context_length == 0) )
-	{ fprintf(stderr, "sparkpipe_stage_runner: decode chain refused: steps=%u rows=%u lanes=%u distributions=%u\n", steps, rows, dispatch->active_sequence_count, dispatch->distribution_count); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-	if ( rows == 0u || rows > state->max_rows || dispatch->active_sequence_count == 0u || dispatch->active_sequence_count > rows || (runner->owns_embedding != 0u && dispatch->token_ids == 0) )
+	const uint64_t submit_started = SparkMonotonicNs();
+	if ( runner == 0 || dispatch == 0 || runner->private_state == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	const uint32_t head_need = (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL) != 0u && dispatch->active_sequence_count < rows ? dispatch->active_sequence_count : rows;
-	if ( runner->owns_final_head != 0u && head_need > state->head_capacity )
-	{ fprintf(stderr, "sparkpipe_stage_runner: submit refused: the final head would run on %u rows and holds %u\n", head_need, state->head_capacity); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	if ( (dispatch->flags & ~SPARK_STAGE_RUNNER_DISPATCH_KNOWN_FLAGS) != 0u )
-	{ fprintf(stderr, "sparkpipe_stage_runner: submit refused: unknown dispatch flags 0x%x\n", dispatch->flags); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-	if ( runner->owns_final_head != 0u && runner->tp_degree > 1u && state->device_collective_created == 0 )
-	{ fprintf(stderr, "sparkpipe_stage_runner: submit refused: %u ranks share a head without a device collective\n", runner->tp_degree); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	SparkStageRunnerState *state = (SparkStageRunnerState *)runner->private_state;
+	const uint32_t rows = dispatch->row_count;
+	const uint32_t steps = dispatch->chain_steps > 1u ? dispatch->chain_steps : 1u;
+	SparkStatus exchange_status = StageRunnerValidateSubmitArgs(runner, state, dispatch, rows, steps);
+	if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
 	if ( (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_DEFER) != 0u )
 	{
-		if ( (exchange_status = StageRunnerDefer(runner, state, dispatch, rows)) != SPARK_STATUS_OK ) return exchange_status;
-		runner->stats.submitted_count++; runner->stats.completed_count++;
+		exchange_status = StageRunnerDefer(runner, state, dispatch, rows);
+		if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
+		runner->stats.submitted_count++;
+		runner->stats.completed_count++;
 		StageRunnerFireCompletion(dispatch, 0, rows);
 		return SPARK_STATUS_OK;
 	}
 	state->verify_pending = 0u;
-	if ( (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) != 0u &&
-		(steps != 1u || (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL) != 0u || runner->owns_embedding == 0u || runner->owns_final_head == 0u ||
-		 state->head_weight == 0 || SparkStageRunnerVerifyCapable(runner) == 0u || (state->model_interface->keep_rows != 0 && dispatch->active_sequence_count > state->verify_kept_capacity)) )
-	{ fprintf(stderr, "sparkpipe_stage_runner: verify refused: steps=%u flags=0x%x head=%u recurrent_bytes=%llu keep_rows=%u\n", steps, dispatch->flags, runner->owns_final_head, (unsigned long long)state->geometry.recurrent_bytes, state->model_interface->keep_rows != 0 ? 1u : 0u); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
-	if ( dispatch->tree != 0u && ((dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) == 0u || dispatch->active_sequence_count != 1u || SparkStageRunnerTreeVerifyCapable(runner) == 0u ||
-		 dispatch->slots == 0 || dispatch->fork_positions == 0 || dispatch->slot_offsets == 0 || dispatch->parent_rows == 0 ||
-		 dispatch->state_loads == 0 || dispatch->state_saves == 0 || dispatch->host_slots == 0 || dispatch->host_parent_rows == 0) )
-	{ fprintf(stderr, "sparkpipe_stage_runner: tree verify refused: flags=0x%x lanes=%u tree_verify=%u\n", dispatch->flags, dispatch->active_sequence_count, state->geometry.tree_verify); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
-	if ( state->geometry.kv_layer_count != 0u && state->kv_attached == 0u )
-	{ fprintf(stderr, "sparkpipe_stage_runner: submit refused: the KV binding pool is not attached\n"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-	if ( (exchange_status = StageRunnerValidateDistribution(state, runner, dispatch)) != SPARK_STATUS_OK ) return exchange_status;
-	stream = state->stream;
-	if ( (exchange_status = StageRunnerCheckResident(state)) != SPARK_STATUS_OK ) return exchange_status;
-	if ( state->deferred_active != 0u )
-	{
-		state->logical_sequence_count = dispatch->active_sequence_count;
-		exchange_status = StageRunnerChainBegin(state, dispatch->request_id);
-		if ( exchange_status == SPARK_STATUS_OK ) exchange_status = StageRunnerRunDeferred(state, runner, dispatch);
-		if ( exchange_status == SPARK_STATUS_OK ) exchange_status = StageRunnerTakeFailure(state);
-		if ( exchange_status == SPARK_STATUS_OK ) exchange_status = StageRunnerChainEnd(state, stream);
-		if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
-	}
-	if ( (exchange_status = StageRunnerChainBegin(state, dispatch->request_id)) != SPARK_STATUS_OK ) return exchange_status;
-	state->dispatch_queued = 1u; state->rows = rows;
-	state->head_last_rows = (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL) != 0u ? 1u : 0u;
-	state->logical_sequence_count = dispatch->active_sequence_count;
-	if ( runner->owns_embedding != 0u )
-	{
-		memcpy(state->token_ids_host, dispatch->token_ids, (size_t)rows * sizeof(uint32_t));
-		if ( SparkGpuMemcpyAsync(state->token_ids_device, state->token_ids_host, (uint64_t)rows * sizeof(*state->token_ids_device), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	}
-	else if ( (exchange_status = StageRunnerStageInput(state, dispatch, rows, stream)) != SPARK_STATUS_OK ) return exchange_status;
+	exchange_status = StageRunnerValidateVerifyArgs(runner, state, dispatch, steps);
+	if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
+	exchange_status = StageRunnerFlushDeferred(runner, state, dispatch);
+	if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
+	exchange_status = StageRunnerStageTokens(runner, state, dispatch, rows);
+	if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
 	StageRunnerModelStep(state, runner, dispatch, rows, &in);
 	if ( steps > 1u && in.graph_key == 0u )
-	{ fprintf(stderr, "sparkpipe_stage_runner: decode chain refused: steps=%u and the model reads host row metadata for this step, which a chain step does not advance\n", steps); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-	phase_marks[0] = submit_started; state->wave_pair_sums = 0u; state->wave_plain_sums = 0u;
-#ifdef DEBUG
-	if ( steps == 1u && rows > STAGE_RUNNER_WIDE_ROWS ) (void)StageRunnerLayerMarksBegin(state);
-#endif
-	phase_marks[1] = SparkMonotonicNs(); state->step_dispatch = dispatch; state->graph_launched = 0u;
-	if ( state->chain_step_dirty != 0u )
 	{
-		if ( SparkGpuMemsetAsync(state->chain_step_device, 0, sizeof(uint32_t), stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		state->chain_step_dirty = 0u;
+		fprintf(stderr,
+			"sparkpipe_stage_runner: decode chain refused: steps=%u and the model reads "
+			"host row metadata for this step, which a chain step does not advance\n",
+			steps);
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	if ( steps > 1u ) state->chain_step_dirty = 1u;
-	if ( (exchange_status = StageRunnerDistributionUpload(state, dispatch, stream)) != SPARK_STATUS_OK ) return exchange_status;
-	for ( uint32_t step = 0u; step < steps; ++step )
-	{
-		if ( step != 0u )
-		{
-			in.host_positions = 0; in.host_sequence_of_row = 0;
-			if ( state->model_interface->graph_key != 0 && state->model_interface->graph_key(state->model, &in) != in.graph_key )
-			{ fprintf(stderr, "sparkpipe_stage_runner: decode chain refused at step %u: the model's graph key depends on host row metadata\n", step); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-			if ( ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_chain_advance_u32, 0, (rows + 255u) / 256u, 1u, 1u, 256u, stream,
-					SG_P(state->token_ids_device), SG_P(state->output_token), SG_P(dispatch->positions), SG_P(dispatch->context_length),
-					SG_P(dispatch->sequence_of_row), SG_U32(rows), SG_P(state->chain_step_device), SG_P(state->distribution_positions),
-					SG_U32(dispatch->distribution_count)) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
-		exchange_status = StageRunnerStep(state, runner, &in, dispatch->flags, stream);
-		if ( exchange_status == SPARK_STATUS_OK && state->tap_slab_device != 0 && steps > 1u &&
-			SparkGpuMemcpyAsync(state->tap_chain_device + (uint64_t)step * rows * state->tap_plan.row_stride_elements, state->tap_slab_device,
-				(uint64_t)rows * state->tap_plan.row_stride_elements * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
-			exchange_status = SPARK_STATUS_IO_ERROR;
-		phase_marks[2] = SparkMonotonicNs();
-		if ( exchange_status == SPARK_STATUS_OK ) exchange_status = StageRunnerStepOutputs(state, runner, dispatch, stream, rows);
-		phase_marks[3] = SparkMonotonicNs();
-		if ( state->layer_marks != 0u && exchange_status == SPARK_STATUS_OK ) StageRunnerLayerMarksEnd(state, runner->tp_rank);
-		state->layer_marks = 0u;
-		if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
-	}
-	if ( runner->owns_final_head != 0u && state->head_weight != 0 &&
-		((dispatch->completion_function != 0 &&
-			(SparkGpuMemcpyAsync(state->output_token_host, state->output_token, (uint64_t)rows * sizeof(uint32_t), SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS ||
-			SparkGpuMemcpyAsync(state->output_score_host, state->output_score, (uint64_t)rows * sizeof(float), SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS)) ||
-		(dispatch->distribution_logprobs != 0 && SparkGpuMemcpyAsync(dispatch->distribution_logprobs, state->distribution_logprobs,
-			(uint64_t)dispatch->distribution_count * SPARK_SAMPLING_MAX_LOGPROBS * sizeof(SparkSamplingLogprob), SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS)) )
-		state->copy_failed = 1u;
-	if ( (exchange_status = StageRunnerGraphSettleBegin(state, stream)) != SPARK_STATUS_OK ) return exchange_status;
-	if ( SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	state->dispatch_queued = 0u; StageRunnerSumReport(state, dispatch->flags, rows);
-	exchange_status = StageRunnerGraphSettleFinish(state);
-	if ( exchange_status == SPARK_STATUS_OK ) exchange_status = StageRunnerVerifyCollectives(state, stream);
-	if ( exchange_status == SPARK_STATUS_OK ) exchange_status = StageRunnerTakeFailure(state);
+	phase_marks[0] = submit_started;
+	exchange_status = StageRunnerPrepareChain(state, dispatch, rows, steps, phase_marks);
 	if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
-	StageRunnerTiming(state, runner->tp_rank, SparkMonotonicNs() - submit_started, steps);
-	exchange_status = StageRunnerChainEnd(state, stream);
-	phase_marks[4] = SparkMonotonicNs();
-	if ( exchange_status == SPARK_STATUS_OK && rows > STAGE_RUNNER_WIDE_ROWS ) StageRunnerPhases(state, runner->tp_rank, phase_marks);
+	exchange_status = StageRunnerRunChainSteps(runner, state, dispatch, &in, phase_marks);
 	if ( exchange_status != SPARK_STATUS_OK ) return exchange_status;
-	if ( (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) != 0u ) { state->verify_step = in; state->verify_pending = 1u; }
-	runner->stats.submitted_count++; runner->stats.completed_count++;
-	if ( dispatch->completion_function != 0 )
-	{
-		if ( runner->owns_final_head == 0u ) memset(state->output_token_host, 0, (uint64_t)rows * sizeof(*state->output_token_host));
-		StageRunnerFireCompletion(dispatch, state->output_token_host, rows);
-	}
-	return SPARK_STATUS_OK;
+	StageRunnerCopyHeadOutputs(runner, state, dispatch, rows);
+	return StageRunnerFinishSubmit(runner, state, dispatch, &in, phase_marks);
 }
 
 static void StageRunnerSettleDispatch(SparkStageRunnerState *state)

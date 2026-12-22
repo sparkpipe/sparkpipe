@@ -2021,98 +2021,27 @@ static SparkStatus SparkModelResidentdCancelReadyRoute(SparkModelResidentdRuntim
 	return(status == SPARK_STATUS_CAPACITY_EXCEEDED ? SPARK_STATUS_OK : status);
 }
 
-static SparkStatus SparkModelResidentdProgressRoute(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,SparkModelResidentdAdapterBudget *budget) {
-	SparkStatus status;
-	uint32_t state,step,submitted,failed;
-	for (step=0u; step<4u; step++) {
-		pthread_mutex_lock(&runtime->mutex); state = route->active != 0u ? route->state : SPARK_MODEL_RESIDENTD_ROUTE_IDLE; pthread_mutex_unlock(&runtime->mutex);
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_IDLE || state == SPARK_MODEL_RESIDENTD_ROUTE_RESERVED || state == SPARK_MODEL_RESIDENTD_ROUTE_RESOLVING || state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_ADAPTER )
-			return(SPARK_STATUS_OK);
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED ) return(SparkModelResidentdFinalizeFailedRoute(runtime,route));
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_CONTINUATION_PREPARING ) {
-			if ( budget == 0 || budget->allowed == 0u || budget->refused != 0u || (budget->serial != 0u && budget->ops != 0u) ) return(SPARK_STATUS_OK);
-			status = SparkModelResidentdPrepareContinuation(runtime,route);
-			if ( status == SPARK_STATUS_BUSY ) { budget->refused = 1u; return(SPARK_STATUS_OK); }
-			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-			budget->ops++; runtime->adapter_op_count++; SparkModelResidentdWake(runtime);
-			continue;
-		}
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT || state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_OUTPUT ) {
-			uint32_t cancel = 0u;
-			pthread_mutex_lock(&runtime->mutex);
-			if ( route->active != 0u && route->state == state ) {
-				status = SparkModelResidentdExpireTransportRouteLocked(runtime, route,state);
-				if ( route->transport_cancelled == 0u && (route->deadline_expired != 0u || route->abandoned != 0u ||
-					runtime->client.fd < 0 || route->client_generation != runtime->client.generation) ) { route->transport_cancelled = 1u; route->deadline_wait_state = state;
-					cancel = 1u;
-				}
-			} else
-				status = SPARK_STATUS_OK;
-			pthread_mutex_unlock(&runtime->mutex);
-			if ( cancel != 0u ) {
-				SparkStatus cancel_status = SparkHiddenTransportCancel(state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ? runtime->input_transport : runtime->output_transport,
-					state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ? &route->input_packet : &route->output_packet);
-				fprintf(stderr,"ROUTE-TRANSPORT-CANCEL id=%llu wait=%s abandoned=%u deadline=%u status=%s\n",(unsigned long long)route->submission_id,
-					state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ? "input" : "output",route->abandoned,route->deadline_expired,SparkStatusToString(cancel_status));
-				if ( cancel_status == SPARK_STATUS_BUSY ) {
-					pthread_mutex_lock(&runtime->mutex); route->transport_cancelled = 0u; pthread_mutex_unlock(&runtime->mutex);
-					return(SPARK_STATUS_OK);
-				}
-				if ( cancel_status != SPARK_STATUS_OK ) SPARK_RETURN(cancel_status);
-			}
-			if ( status != SPARK_STATUS_CAPACITY_EXCEEDED ) SPARK_RETURN(status);
-			return(SPARK_STATUS_OK);
-		}
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_READY_INPUT ) {
-			uint32_t cancelled = 0u;
-			status = SparkModelResidentdCancelReadyRoute(runtime,route,state,&cancelled);
-			if ( cancelled != 0u ) continue;
-			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-			status = SparkModelResidentdPostTransport(runtime,route,1u);
-			if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_BUSY ) SPARK_RETURN(status);
-			return(SPARK_STATUS_OK);
-		}
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_READY_ADAPTER ) {
-			uint32_t cancelled = 0u;
-			status = SparkModelResidentdCancelReadyRoute(runtime,route,state,&cancelled);
-			if ( cancelled != 0u ) continue;
-			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-			if ( budget == 0 || budget->allowed == 0u || budget->refused != 0u || (budget->serial != 0u && budget->ops != 0u) ) return(SPARK_STATUS_OK);
-			status = SparkModelResidentdSubmitAdapter(runtime,route,&submitted);
-			if ( status == SPARK_STATUS_OK && submitted == 0u ) return(SPARK_STATUS_OK);
-			if ( status == SPARK_STATUS_BUSY ) { budget->refused = 1u; return(SPARK_STATUS_OK); }
-			if ( status != SPARK_STATUS_OK ) {
-				pthread_mutex_lock(&runtime->mutex);
-				if ( route->active != 0u && route->state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_ADAPTER ) {
-					(void)SparkModelResidentdRemoveCommittedLocked(runtime,route); memset(&route->completion,0,sizeof(route->completion));
-					route->completion.abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION; route->completion.descriptor_bytes = SPARK_MODEL_SERVING_COMPLETION_BYTES;
-					route->completion.status = (uint32_t)status; route->completion.submission_id = route->submission.submission_id;
-					route->completion.request_id = route->submission.request_id; route->completion.sequence_id = route->submission.sequence_id;
-					route->completion.sequence_position = route->submission.sequence_position; route->completion.control_generation = route->submission.control_generation;
-					route->completion.transaction_id = route->submission.transaction_id; route->completion.dispatch_generation = route->submission.dispatch_generation;
-					route->completion.request_generation = route->submission.request_generation; route->completion.step_generation = route->submission.step_generation;
-					route->completion.residency = route->submission.residency; route->state = SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION;
-				}
-				pthread_mutex_unlock(&runtime->mutex);
-				return(SPARK_STATUS_OK);
-			}
-			budget->ops++; runtime->adapter_op_count++; SparkModelResidentdWake(runtime);
-			continue;
-		}
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_READY_OUTPUT ) {
-			status = SparkModelResidentdPostTransport(runtime,route,0u);
-			if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_BUSY ) SPARK_RETURN(status);
-			return(SPARK_STATUS_OK);
-		}
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION ) {
-			pthread_mutex_lock(&runtime->mutex); failed = route->active != 0u && route->completion.status != (uint32_t)SPARK_STATUS_OK ? 1u : 0u;
-			pthread_mutex_unlock(&runtime->mutex); status = SparkModelResidentdFinishRoute(runtime,route);
-			if ( status == SPARK_STATUS_OK && failed != 0u ) status = SparkModelResidentdCheckLaneFatal(runtime);
-			SPARK_RETURN(status);
-		}
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	return(SPARK_STATUS_OK);
+#include "model_residentd_route_helpers.h"
+
+static SparkStatus SparkModelResidentdProgressRoute(
+    SparkModelResidentdRuntime *runtime,
+    SparkModelResidentdRoute *route,
+    SparkModelResidentdAdapterBudget *budget) {
+    uint32_t step = 0u;
+    for (step = 0u; step < 4u; step++) {
+        uint32_t state = SPARK_MODEL_RESIDENTD_ROUTE_IDLE;
+        uint32_t again = 0u;
+        SparkStatus status = SPARK_STATUS_OK;
+        pthread_mutex_lock(&runtime->mutex);
+        state = route->active != 0u ? route->state : SPARK_MODEL_RESIDENTD_ROUTE_IDLE;
+        pthread_mutex_unlock(&runtime->mutex);
+        status = RouteDispatchState(runtime, route, budget, state, &again);
+        if (again != 0u) {
+            continue;
+        }
+        return status;
+    }
+    return SPARK_STATUS_OK;
 }
 
 static SparkStatus SparkModelResidentdProgressRoutes(SparkModelResidentdRuntime *runtime, uint32_t allow_adapter) {

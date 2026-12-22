@@ -29,7 +29,8 @@ typedef struct SparkSamplingLogprob {
 
 static inline uint32_t SparkSamplingTemperatureValid(float temperature)
 {
-	return temperature == 0.0f || (temperature >= SPARK_SAMPLING_MIN_TEMPERATURE && temperature <= SPARK_SAMPLING_MAX_TEMPERATURE) ? 1u : 0u;
+	return temperature == 0.0f || (temperature >= SPARK_SAMPLING_MIN_TEMPERATURE && temperature <=
+    SPARK_SAMPLING_MAX_TEMPERATURE) ? 1u : 0u;
 }
 
 static inline uint32_t SparkSamplingTopPValid(float top_p)
@@ -37,7 +38,8 @@ static inline uint32_t SparkSamplingTopPValid(float top_p)
 	return top_p > 0.0f && top_p <= 1.0f ? 1u : 0u;
 }
 
-static inline SparkRowSampling SparkSamplingRuleWith(float temperature, uint64_t seed, float top_p, uint32_t top_k, uint32_t logprobs)
+static inline SparkRowSampling SparkSamplingRuleWith(float temperature, uint64_t seed, float top_p, uint32_t top_k,
+    uint32_t logprobs)
 {
 	SparkRowSampling rule;
 	rule.seed = temperature != 0.0f ? seed : 0u;
@@ -56,7 +58,8 @@ static inline SparkRowSampling SparkSamplingRule(float temperature, uint64_t see
 static inline uint32_t SparkSamplingRuleValid(const SparkRowSampling *rule)
 {
 	if ( rule->inverse_temperature < 0.0f || rule->inverse_temperature > SPARK_SAMPLING_MAX_INVERSE_TEMPERATURE ||
-		rule->nucleus < 0.0f || rule->nucleus >= 1.0f || rule->top_k > SPARK_SAMPLING_MAX_TOP_K || rule->logprobs > SPARK_SAMPLING_MAX_LOGPROBS )
+		rule->nucleus < 0.0f || rule->nucleus >= 1.0f || rule->top_k > SPARK_SAMPLING_MAX_TOP_K ||
+    rule->logprobs > SPARK_SAMPLING_MAX_LOGPROBS )
 		return 0u;
 	if ( rule->inverse_temperature == 0.0f && (rule->seed != 0u || rule->nucleus != 0.0f || rule->top_k != 0u) )
 		return 0u;

@@ -57,9 +57,12 @@ typedef struct SparkQuantArm {
 } SparkQuantArm;
 
 void SparkQuantArmReset(SparkQuantArm *arm);
-SparkStatus SparkQuantArmParseText(const char *text, size_t text_bytes, SparkQuantArm *arm, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkQuantArmLoadFile(const char *path, SparkQuantArm *arm, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkQuantArmCanonicalize(const SparkQuantArm *arm, char *buffer, uint32_t buffer_bytes, uint32_t *written_bytes);
+SparkStatus SparkQuantArmParseText(const char *text, size_t text_bytes, SparkQuantArm *arm, char *error_buffer,
+    uint32_t error_buffer_bytes);
+SparkStatus SparkQuantArmLoadFile(const char *path, SparkQuantArm *arm, char *error_buffer,
+    uint32_t error_buffer_bytes);
+SparkStatus SparkQuantArmCanonicalize(const SparkQuantArm *arm, char *buffer, uint32_t buffer_bytes,
+    uint32_t *written_bytes);
 SparkStatus SparkQuantArmExpectedId(const SparkQuantArm *arm, char *buffer, uint32_t buffer_bytes);
 
 #ifdef __cplusplus

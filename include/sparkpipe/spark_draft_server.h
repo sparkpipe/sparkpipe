@@ -58,9 +58,10 @@ typedef struct SparkDraftServerStats {
 SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDraftServer **server_out);
 void SparkDraftServerDestroy(SparkDraftServer *server);
 uint32_t SparkDraftServerPort(const SparkDraftServer *server);
-uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int *fds, uint32_t *events, uint64_t *deadline_ns);
+uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int32_t *fds, uint32_t *events, uint64_t *deadline_ns);
 SparkStatus SparkDraftServerAdvance(SparkDraftServer *server, SparkDraftServerRequest *request_out);
-SparkStatus SparkDraftServerAnswer(SparkDraftServer *server, uint32_t server_status, const SparkDraftBridgeNode *nodes, uint32_t node_count,
+SparkStatus SparkDraftServerAnswer(SparkDraftServer *server, uint32_t server_status, const SparkDraftBridgeNode *nodes,
+    uint32_t node_count,
 	const SparkDraftBridgeProposalInfo *info);
 void SparkDraftServerBeginBatch(SparkDraftServer *server);
 void SparkDraftServerFlushBatch(SparkDraftServer *server);

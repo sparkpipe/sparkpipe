@@ -149,7 +149,7 @@ void skl2_split_ver_spec(Skl2Arena *a, const char *spec, const char **out_name, 
 void skl2_walk_expr(const Skl2Expr *e, void (*fn)(const Skl2Expr *, void *), void *ctx);
 void skl2_walk_stmt_exprs(const Skl2Stmt *st, int skip_plain_lhs, void (*fn)(const Skl2Expr *, void *), void *ctx);
 int skl2_walk_stmts(const Skl2StmtList *stmts, int (*fn)(const Skl2Stmt *, void *), void *ctx);
-int sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm);
+int32_t sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm);
 static inline void skl2_sha256_hex(const void *data, size_t len, char out[SKL2_SHA256_HEX_LEN]) {
     (void)SparkSha256Bytes(data, len, out);
 }

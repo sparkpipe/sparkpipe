@@ -29,14 +29,18 @@ static inline SparkNumericalMetrics SparkNumericalMeasureF32(const float *actual
 			maximum = fabs(error);
 	}
 	result.relative_l2 = reference_norm > 0.0 ? sqrt(error_norm / reference_norm) : sqrt(error_norm);
-	result.cosine = actual_norm > 0.0 && reference_norm > 0.0 ? dot / (sqrt(actual_norm) * sqrt(reference_norm)) : (actual_norm == reference_norm ? 1.0 : 0.0);
+	result.cosine = actual_norm > 0.0 && reference_norm > 0.0 ? dot / (sqrt(actual_norm) * sqrt(reference_norm)) :
+    (actual_norm == reference_norm ? 1.0 : 0.0);
 	result.max_absolute = maximum;
 	return(result);
 }
 
-static inline uint32_t SparkNumericalMetricsWithin(const SparkNumericalMetrics *metrics,double maximum_relative_l2,double minimum_cosine)
+static inline uint32_t SparkNumericalMetricsWithin(
+    const SparkNumericalMetrics *metrics,double maximum_relative_l2,double minimum_cosine)
 {
-	if ( metrics == 0 || isfinite(maximum_relative_l2) == 0 || isfinite(minimum_cosine) == 0 || maximum_relative_l2 < 0.0 || minimum_cosine < -1.0 || minimum_cosine > 1.0 )
+	if ( metrics == 0 || isfinite(maximum_relative_l2) == 0 || isfinite(minimum_cosine) == 0 || maximum_relative_l2 < 0.0 ||
+    minimum_cosine < -1.0 || minimum_cosine > 1.0 )
 		return(0u);
-	return(isfinite(metrics->relative_l2) != 0 && isfinite(metrics->cosine) != 0 && isfinite(metrics->max_absolute) != 0 && metrics->relative_l2 <= maximum_relative_l2 && metrics->cosine >= minimum_cosine);
+	return(isfinite(metrics->relative_l2) != 0 && isfinite(metrics->cosine) != 0 && isfinite(metrics->max_absolute) != 0 &&
+    metrics->relative_l2 <= maximum_relative_l2 && metrics->cosine >= minimum_cosine);
 }

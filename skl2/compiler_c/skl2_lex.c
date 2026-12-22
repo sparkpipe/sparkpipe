@@ -209,107 +209,254 @@ void skl2_cid_upper(const char *s, char *out, size_t cap) {
     skl2_cid(s, out, cap);
     for (size_t i = 0u; out[i] != '\0'; ++i) out[i] = (char)toupper((unsigned char)out[i]);
 }
-Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *file, size_t *out_count) {
+typedef struct {
+    Skl2Arena *a;
+    Skl2Err *err;
+    const char *src;
+    const char *file;
+    size_t len;
+    size_t pos;
+    int32_t line;
+    Skl2Tok *toks;
+    size_t cap;
+    size_t count;
+} Skl2TokCtx;
+
+static void tok_ctx_init(Skl2TokCtx *ctx, Skl2Arena *a, Skl2Err *err, const char *src, const char *file) {
+    ctx->a = a;
+    ctx->err = err;
+    ctx->src = src;
+    ctx->file = file;
+    ctx->len = strlen(src);
+    ctx->pos = 0u;
+    ctx->line = 1;
+    ctx->cap = SKL2_INIT_BUF_CAP;
+    ctx->count = 0u;
+    ctx->toks = (Skl2Tok *)skl2_xmalloc(ctx->cap * sizeof(Skl2Tok));
+}
+
+static void tok_ctx_fail(Skl2TokCtx *ctx, const char *code, int line, const char *msg) {
+    skl2_xfree(ctx->toks);
+    skl2_fail(ctx->err, code, ctx->file, line, "%s", msg);
+}
+
+static void tok_ensure_cap(Skl2TokCtx *ctx) {
+    if (ctx->count + 2u >= ctx->cap) {
+        ctx->cap += ctx->cap;
+        ctx->toks = (Skl2Tok *)skl2_xrealloc(ctx->toks, ctx->cap * sizeof(Skl2Tok));
+    }
+}
+
+static void tok_push(Skl2TokCtx *ctx, Skl2TokKind kind, const char *text, int line) {
+    tok_ensure_cap(ctx);
+    ctx->toks[ctx->count++] = (Skl2Tok){ kind, text, line };
+}
+
+static int32_t tok_skip_ws(Skl2TokCtx *ctx) {
+    while (ctx->pos < ctx->len) {
+        char c = ctx->src[ctx->pos];
+        if (c == ' ' || c == '\t' || c == '\r') { ctx->pos++; continue; }
+        if (c == '\n') { ctx->line++; ctx->pos++; continue; }
+        return 0;
+    }
+    return 1;
+}
+
+static int32_t tok_skip_line_comment(Skl2TokCtx *ctx) {
+    ctx->pos += 2u;
+    while (ctx->pos < ctx->len && ctx->src[ctx->pos] != '\n') ctx->pos++;
+    return 0;
+}
+
+static int32_t tok_skip_block_comment(Skl2TokCtx *ctx) {
+    int32_t start_line = ctx->line;
+    int32_t closed = 0;
+    ctx->pos += 2u;
+    while (ctx->pos + 1u < ctx->len) {
+        if (ctx->src[ctx->pos] == '\n') ctx->line++;
+        if (ctx->src[ctx->pos] == '*' && ctx->src[ctx->pos + 1u] == '/') {
+            ctx->pos += 2u;
+            closed = 1;
+            break;
+        }
+        ctx->pos++;
+    }
+    if (!closed) {
+        tok_ctx_fail(ctx, "E_SYNTAX", start_line, "unterminated block comment");
+        return 1;
+    }
+    return 0;
+}
+
+static int32_t tok_read_string(Skl2TokCtx *ctx) {
+    int32_t tok_line = ctx->line;
+    size_t start = ctx->pos++;
+    int32_t closed = 0;
+    while (ctx->pos < ctx->len) {
+        if (ctx->src[ctx->pos] == '\\' && ctx->pos + 1u < ctx->len) {
+            if (ctx->src[ctx->pos + 1u] == '\n') ctx->line++;
+            ctx->pos += 2u;
+            continue;
+        }
+        if (ctx->src[ctx->pos] == '"') { ctx->pos++; closed = 1; break; }
+        if (ctx->src[ctx->pos] == '\n') ctx->line++;
+        ctx->pos++;
+    }
+    if (!closed) {
+        tok_ctx_fail(ctx, "E_SYNTAX", tok_line, "unterminated string literal");
+        return 1;
+    }
+    char *text = skl2_arena_strndup(ctx->a, ctx->src + start, ctx->pos - start);
+    tok_push(ctx, TOK_STRING, text, tok_line);
+    return 0;
+}
+
+static int32_t tok_read_hex(Skl2TokCtx *ctx) {
+    int32_t tok_line = ctx->line;
+    size_t start = ctx->pos;
+    if (ctx->pos + 2u >= ctx->len || !isxdigit((unsigned char)ctx->src[ctx->pos + 2u])) {
+        tok_ctx_fail(ctx, "E_SYNTAX", tok_line, "malformed hex literal");
+        return 1;
+    }
+    ctx->pos += 2u;
+    while (ctx->pos < ctx->len && isxdigit((unsigned char)ctx->src[ctx->pos])) ctx->pos++;
+    if (ctx->pos < ctx->len && (ctx->src[ctx->pos] == 'u' || ctx->src[ctx->pos] == 'U')) ctx->pos++;
+    if (ctx->pos < ctx->len && (isalnum((unsigned char)ctx->src[ctx->pos]) || ctx->src[ctx->pos] == '_' || ctx->src[ctx->pos] == '.')) {
+        tok_ctx_fail(ctx, "E_SYNTAX", tok_line, "invalid suffix on hex literal");
+        return 1;
+    }
+    char *text = skl2_arena_strndup(ctx->a, ctx->src + start, ctx->pos - start);
+    tok_push(ctx, TOK_HEX, text, tok_line);
+    return 0;
+}
+
+static int32_t tok_read_numeric(Skl2TokCtx *ctx) {
+    int32_t tok_line = ctx->line;
+    size_t start = ctx->pos;
+    char c = ctx->src[ctx->pos];
+    if (c == '0' && ctx->pos + 1u < ctx->len && (ctx->src[ctx->pos + 1u] == 'x' || ctx->src[ctx->pos + 1u] == 'X')) {
+        return tok_read_hex(ctx);
+    }
+    while (ctx->pos < ctx->len && isdigit((unsigned char)ctx->src[ctx->pos])) ctx->pos++;
+    int32_t is_float = 0;
+    if (ctx->pos + 1u < ctx->len && ctx->src[ctx->pos] == '.' && isdigit((unsigned char)ctx->src[ctx->pos + 1u])) {
+        is_float = 1;
+        ctx->pos++;
+        while (ctx->pos < ctx->len && isdigit((unsigned char)ctx->src[ctx->pos])) ctx->pos++;
+    }
+    if (ctx->pos < ctx->len && (ctx->src[ctx->pos] == 'e' || ctx->src[ctx->pos] == 'E')) {
+        ctx->pos++;
+        if (ctx->pos < ctx->len && (ctx->src[ctx->pos] == '+' || ctx->src[ctx->pos] == '-')) ctx->pos++;
+        if (ctx->pos >= ctx->len || !isdigit((unsigned char)ctx->src[ctx->pos])) {
+            tok_ctx_fail(ctx, "E_SYNTAX", tok_line, "malformed float exponent");
+            return 1;
+        }
+        is_float = 1;
+        while (ctx->pos < ctx->len && isdigit((unsigned char)ctx->src[ctx->pos])) ctx->pos++;
+    }
+    if (is_float) {
+        if (ctx->pos < ctx->len && (ctx->src[ctx->pos] == 'f' || ctx->src[ctx->pos] == 'F')) ctx->pos++;
+    } else {
+        if (ctx->pos < ctx->len && (ctx->src[ctx->pos] == 'u' || ctx->src[ctx->pos] == 'U')) ctx->pos++;
+    }
+    if (ctx->pos < ctx->len && (isalnum((unsigned char)ctx->src[ctx->pos]) || ctx->src[ctx->pos] == '_' || (ctx->src[ctx->pos] == '.' && (ctx->pos + 1u >= ctx->len || ctx->src[ctx->pos + 1u] != '.')))) {
+        tok_ctx_fail(ctx, "E_SYNTAX", tok_line, "invalid suffix on numeric literal");
+        return 1;
+    }
+    char *text = skl2_arena_strndup(ctx->a, ctx->src + start, ctx->pos - start);
+    tok_push(ctx, is_float ? TOK_FLOAT : TOK_INT, text, tok_line);
+    return 0;
+}
+
+static int32_t tok_read_ident(Skl2TokCtx *ctx) {
+    int32_t tok_line = ctx->line;
+    size_t start = ctx->pos++;
+    while (ctx->pos < ctx->len && (isalnum((unsigned char)ctx->src[ctx->pos]) || ctx->src[ctx->pos] == '_')) ctx->pos++;
+    char *word = skl2_arena_strndup(ctx->a, ctx->src + start, ctx->pos - start);
     static const char *const kKw[] = {
         "import", "use", "const", "codec", "epilogue", "concept", "primitive", "variant", "policy", "when", "default",
         "macro", "template", "instantiate", "as", "model", "extends", "override", "fuse", "kernel", "private", "global",
         "shared", "ureg", "reg", "if", "else", "constexpr", "for", "while", "break", "pipeline", "unroll", "return", "true", "false"
     };
     static const char *const kTypes[] = { "u8", "u16", "u32", "i32", "u64", "f32", "f32x2", "f32x4", "u32x2", "u32x4", "u32x8" };
+    Skl2TokKind kind;
+    if (skl2_str_in_list(word, kKw, sizeof(kKw) / sizeof(kKw[0]))) {
+        kind = TOK_KW;
+    } else if (skl2_str_in_list(word, kTypes, sizeof(kTypes) / sizeof(kTypes[0]))) {
+        kind = TOK_TYPE;
+    } else {
+        kind = TOK_IDENT;
+    }
+    tok_push(ctx, kind, word, tok_line);
+    return 0;
+}
+
+static int32_t tok_try_two_char(Skl2TokCtx *ctx) {
     static const struct { const char *s; Skl2TokKind k; } kTwo[] = {
         {"..", TOK_DOTDOT}, {"=>", TOK_FATARROW}, {"->", TOK_ARROW}, {"::", TOK_COLON2}, {"<<", TOK_OP2}, {"<=", TOK_OP2},
         {">>", TOK_OP2}, {">=", TOK_OP2}, {"==", TOK_OP2}, {"!=", TOK_OP2}, {"&&", TOK_OP2}, {"&=", TOK_OP2},
         {"||", TOK_OP2}, {"|=", TOK_OP2}, {"+=", TOK_OP2}, {"-=", TOK_OP2}, {"*=", TOK_OP2}
     };
-    static const char kOp1[] = "+-*/%&|^~!<>?:=.,;()[]{}@";
-    size_t cap = SKL2_INIT_BUF_CAP, count = 0u, pos = 0u, len = strlen(src);
-    Skl2Tok *toks = (Skl2Tok *)skl2_xmalloc(cap * sizeof(Skl2Tok));
-    int line = 1;
-    while (pos < len) {
-        char c = src[pos];
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { if (c == '\n') line++; pos++; continue; }
-        if (c == '/' && pos + 1u < len && src[pos + 1u] == '/') { pos += 2u; while (pos < len && src[pos] != '\n') pos++; continue; }
-        if (c == '/' && pos + 1u < len && src[pos + 1u] == '*') {
-            int start_line = line, closed = 0; pos += 2u;
-            while (pos + 1u < len) {
-                if (src[pos] == '\n') line++;
-                if (src[pos] == '*' && src[pos + 1u] == '/') { pos += 2u; closed = 1; break; }
-                pos++;
-            }
-            if (!closed) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, start_line, "unterminated block comment"); }
-            continue;
+    char c = ctx->src[ctx->pos];
+    for (size_t i = 0u; i < sizeof(kTwo) / sizeof(kTwo[0]); ++i) {
+        if (c == kTwo[i].s[0] && ctx->src[ctx->pos + 1u] == kTwo[i].s[1]) {
+            tok_push(ctx, kTwo[i].k, kTwo[i].s, ctx->line);
+            ctx->pos += 2u;
+            return 1;
         }
-        if (count + 2u >= cap) { cap += cap; toks = (Skl2Tok *)skl2_xrealloc(toks, cap * sizeof(Skl2Tok)); }
-        int tok_line = line;
-        if (c == '"') {
-            size_t start = pos++; int closed = 0;
-            while (pos < len) {
-                if (src[pos] == '\\' && pos + 1u < len) { if (src[pos + 1u] == '\n') line++; pos += 2u; continue; }
-                if (src[pos] == '"') { pos++; closed = 1; break; }
-                if (src[pos] == '\n') line++;
-                pos++;
-            }
-            if (!closed) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "unterminated string literal"); }
-            toks[count++] = (Skl2Tok){ TOK_STRING, skl2_arena_strndup(a, src + start, pos - start), tok_line };
-            continue;
-        }
-        if (isdigit((unsigned char)c)) {
-            size_t start = pos;
-            if (c == '0' && pos + 1u < len && (src[pos + 1u] == 'x' || src[pos + 1u] == 'X')) {
-                if (pos + 2u >= len || !isxdigit((unsigned char)src[pos + 2u])) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed hex literal"); }
-                pos += 2u;
-                while (pos < len && isxdigit((unsigned char)src[pos])) pos++;
-                if (pos < len && (src[pos] == 'u' || src[pos] == 'U')) pos++;
-                if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || src[pos] == '.')) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on hex literal"); }
-                toks[count++] = (Skl2Tok){ TOK_HEX, skl2_arena_strndup(a, src + start, pos - start), tok_line };
-                continue;
-            }
-            while (pos < len && isdigit((unsigned char)src[pos])) pos++;
-            int is_float = 0;
-            if (pos + 1u < len && src[pos] == '.' && isdigit((unsigned char)src[pos + 1u])) {
-                is_float = 1; pos++; while (pos < len && isdigit((unsigned char)src[pos])) pos++;
-            }
-            if (pos < len && (src[pos] == 'e' || src[pos] == 'E')) {
-                pos++; if (pos < len && (src[pos] == '+' || src[pos] == '-')) pos++;
-                if (pos >= len || !isdigit((unsigned char)src[pos])) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed float exponent"); }
-                is_float = 1; while (pos < len && isdigit((unsigned char)src[pos])) pos++;
-            }
-            if (is_float) { if (pos < len && (src[pos] == 'f' || src[pos] == 'F')) pos++; }
-            else if (pos < len && (src[pos] == 'u' || src[pos] == 'U')) pos++;
-            if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || (src[pos] == '.' && (pos + 1u >= len || src[pos + 1u] != '.')))) {
-                skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on numeric literal");
-            }
-            toks[count++] = (Skl2Tok){ is_float ? TOK_FLOAT : TOK_INT, skl2_arena_strndup(a, src + start, pos - start), tok_line };
-            continue;
-        }
-        if (isalpha((unsigned char)c) || c == '_') {
-            size_t start = pos++;
-            while (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_')) pos++;
-            char *word = skl2_arena_strndup(a, src + start, pos - start);
-            Skl2TokKind k = skl2_str_in_list(word, kKw, sizeof(kKw) / sizeof(kKw[0])) ? TOK_KW
-                          : (skl2_str_in_list(word, kTypes, sizeof(kTypes) / sizeof(kTypes[0])) ? TOK_TYPE : TOK_IDENT);
-            toks[count++] = (Skl2Tok){ k, word, tok_line };
-            continue;
-        }
-        if (pos + 1u < len) {
-            int matched = 0;
-            for (size_t i = 0u; i < sizeof(kTwo) / sizeof(kTwo[0]); ++i)
-                if (c == kTwo[i].s[0] && src[pos + 1u] == kTwo[i].s[1]) {
-                    toks[count++] = (Skl2Tok){ kTwo[i].k, kTwo[i].s, tok_line }; pos += 2u; matched = 1; break;
-                }
-            if (matched) continue;
-        }
-        if (c != '\0' && strchr(kOp1, c) != NULL) {
-            toks[count++] = (Skl2Tok){ TOK_OP1, skl2_arena_strndup(a, src + pos, 1u), tok_line }; pos++; continue;
-        }
-        char snip[SKL2_SNIPPET_LEN + 1u];
-        size_t slen = len - pos < SKL2_SNIPPET_LEN ? len - pos : SKL2_SNIPPET_LEN;
-        memcpy(snip, src + pos, slen); snip[slen] = '\0'; skl2_xfree(toks);
-        skl2_fail(err, "E_SYNTAX", file, tok_line, "unexpected token: '%s'", snip);
     }
-    toks[count++] = (Skl2Tok){ TOK_EOF, "", line };
-    Skl2Tok *out = (Skl2Tok *)skl2_arena_alloc(a, count * sizeof(Skl2Tok));
-    memcpy(out, toks, count * sizeof(Skl2Tok)); skl2_xfree(toks);
-    *out_count = count;
+    return 0;
+}
+
+static int32_t tok_try_one_char(Skl2TokCtx *ctx) {
+    static const char kOp1[] = "+-*/%&|^~!<>?:=.,;()[]{}@";
+    char c = ctx->src[ctx->pos];
+    if (c != '\0' && strchr(kOp1, c) != NULL) {
+        char *text = skl2_arena_strndup(ctx->a, ctx->src + ctx->pos, 1u);
+        tok_push(ctx, TOK_OP1, text, ctx->line);
+        ctx->pos++;
+        return 1;
+    }
+    return 0;
+}
+
+static int32_t tok_unexpected(Skl2TokCtx *ctx) {
+    char snip[SKL2_SNIPPET_LEN + 1u];
+    size_t slen = ctx->len - ctx->pos < SKL2_SNIPPET_LEN ? ctx->len - ctx->pos : SKL2_SNIPPET_LEN;
+    memcpy(snip, ctx->src + ctx->pos, slen);
+    snip[slen] = '\0';
+    skl2_xfree(ctx->toks);
+    skl2_fail(ctx->err, "E_SYNTAX", ctx->file, ctx->line, "unexpected token: '%s'", snip);
+    return 1;
+}
+
+static int32_t tok_next(Skl2TokCtx *ctx) {
+    if (tok_skip_ws(ctx)) return 0;
+    char c = ctx->src[ctx->pos];
+    if (c == '/' && ctx->pos + 1u < ctx->len && ctx->src[ctx->pos + 1u] == '/') {
+        return tok_skip_line_comment(ctx);
+    }
+    if (c == '/' && ctx->pos + 1u < ctx->len && ctx->src[ctx->pos + 1u] == '*') {
+        return tok_skip_block_comment(ctx);
+    }
+    if (c == '"') return tok_read_string(ctx);
+    if (isdigit((unsigned char)c)) return tok_read_numeric(ctx);
+    if (isalpha((unsigned char)c) || c == '_') return tok_read_ident(ctx);
+    if (ctx->pos + 1u < ctx->len && tok_try_two_char(ctx)) return 0;
+    if (tok_try_one_char(ctx)) return 0;
+    return tok_unexpected(ctx);
+}
+
+Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *file, size_t *out_count) {
+    Skl2TokCtx ctx;
+    tok_ctx_init(&ctx, a, err, src, file);
+    while (ctx.pos < ctx.len) {
+        if (tok_next(&ctx)) return NULL;
+    }
+    tok_push(&ctx, TOK_EOF, "", ctx.line);
+    Skl2Tok *out = (Skl2Tok *)skl2_arena_alloc(a, ctx.count * sizeof(Skl2Tok));
+    memcpy(out, ctx.toks, ctx.count * sizeof(Skl2Tok));
+    skl2_xfree(ctx.toks);
+    *out_count = ctx.count;
     return out;
 }

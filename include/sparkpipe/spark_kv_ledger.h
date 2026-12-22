@@ -43,7 +43,7 @@ typedef struct SparkKvLedgerFile {
 } SparkKvLedgerFile;
 
 typedef struct SparkKvLedger {
-	int descriptor;
+	int32_t descriptor;
 	uint32_t open;
 	SparkKvLedgerFile *file;
 	pthread_mutex_t mutex;
@@ -76,13 +76,16 @@ void SparkKvLedgerClose(SparkKvLedger *ledger);
 SparkStatus SparkKvLedgerJoin(SparkKvLedger *ledger,uint32_t kind,const char *directory,uint32_t *slot_out);
 void SparkKvLedgerLeave(SparkKvLedger *ledger,uint32_t slot);
 void SparkKvLedgerPublish(SparkKvLedger *ledger,uint32_t slot,uint64_t bytes,uint64_t oldest_used_seconds);
-SparkStatus SparkKvLedgerRecord(SparkKvLedger *ledger,const char *directory,uint64_t bytes,uint64_t oldest_used_seconds);
-SparkStatus SparkKvLedgerReserve(SparkKvLedger *ledger,uint32_t slot,uint64_t own_bytes,uint64_t incoming_bytes,uint64_t own_oldest_seconds,SparkKvLedgerVictim *victim);
+SparkStatus SparkKvLedgerRecord(
+    SparkKvLedger *ledger,const char *directory,uint64_t bytes,uint64_t oldest_used_seconds);
+SparkStatus SparkKvLedgerReserve(
+    SparkKvLedger *ledger,uint32_t slot,uint64_t own_bytes,uint64_t incoming_bytes,uint64_t own_oldest_seconds,SparkKvLedgerVictim *victim);
 void SparkKvLedgerRequest(SparkKvLedger *ledger,const SparkKvLedgerVictim *victim);
 uint64_t SparkKvLedgerTakeRequest(SparkKvLedger *ledger,uint32_t slot,uint64_t *others_oldest_seconds);
 SparkStatus SparkKvLedgerSample(SparkKvLedger *ledger,SparkKvLedgerUsage *usage);
 void SparkKvLedgerForgetMissing(SparkKvLedger *ledger);
-SparkStatus SparkKvLedgerMakeRoom(SparkKvLedger *ledger,uint32_t slot,uint64_t incoming_bytes,uint64_t wait_ns,SparkKvLedgerEvictOwn evict_own,void *context,
+SparkStatus SparkKvLedgerMakeRoom(
+    SparkKvLedger *ledger,uint32_t slot,uint64_t incoming_bytes,uint64_t wait_ns,SparkKvLedgerEvictOwn evict_own,void *context,
 	uint64_t (*own_bytes)(void *context),uint64_t (*own_oldest)(void *context));
 uint64_t SparkKvLedgerProcessStart(uint32_t pid);
 

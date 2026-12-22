@@ -16,7 +16,8 @@ typedef struct SparkStatePool {
 	uint32_t reserved0;
 } SparkStatePool;
 
-static inline int32_t SparkStatePoolInitialize(SparkStatePool *pool, uint8_t *base, uint32_t *next_free, uint32_t slot_count, uint64_t slot_bytes)
+static inline int32_t SparkStatePoolInitialize(SparkStatePool *pool, uint8_t *base, uint32_t *next_free,
+    uint32_t slot_count, uint64_t slot_bytes)
 {
 	uint32_t slot;
 	if (pool == 0 || base == 0 || next_free == 0 || slot_count == 0u || slot_bytes == 0u) return(-30801);

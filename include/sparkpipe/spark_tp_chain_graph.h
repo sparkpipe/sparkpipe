@@ -84,7 +84,8 @@ static inline SparkStatus SparkTpChainArm(const SparkTpChainCollectives *collect
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkTpChainGraphPreLaunch(const SparkTpChainCollectives *collectives,SparkDeviceQueue *stream)
+static inline SparkStatus SparkTpChainGraphPreLaunch(
+    const SparkTpChainCollectives *collectives,SparkDeviceQueue *stream)
 {
 	uint32_t index;
 	SparkStatus status;
@@ -105,14 +106,16 @@ static inline void SparkTpChainCancel(const SparkTpChainCollectives *collectives
 		SparkTpDeviceCollectiveBroadcastCancel(collectives->items[index]);
 }
 
-static inline SparkStatus SparkTpChainSettle(const SparkTpChainCollectives *collectives,SparkDeviceQueue *stream,uint32_t graph)
+static inline SparkStatus SparkTpChainSettle(
+    const SparkTpChainCollectives *collectives,SparkDeviceQueue *stream,uint32_t graph)
 {
 	uint32_t index;
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( collectives == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	for (index=0u; status == SPARK_STATUS_OK && index<collectives->count; index++) {
 		if ( graph != 0u )
-			status = SparkTpDeviceCollectiveGraphError(collectives->items[index]) == 0ull ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+			status = SparkTpDeviceCollectiveGraphError(collectives->items[index]) == 0ull ? SPARK_STATUS_OK :
+    SPARK_STATUS_IO_ERROR;
 		else
 			status = SparkTpDeviceCollectiveVerifyDeferred(collectives->items[index],stream);
 	}

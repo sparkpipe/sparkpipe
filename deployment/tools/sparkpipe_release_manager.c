@@ -1352,223 +1352,30 @@ static int SparkReleaseManagerServe(const char *release_directory,const char *bi
     }
 }
 
-int main(int argc,char **argv)
-{
-    signal(SIGPIPE,SIG_IGN);
-    if (argc < 2)
-    {
-        SparkReleaseManagerPrintUsage();
-        return 2;
-    }
-    if (strcmp(argv[1],"example") == 0)
-    {
-        const char *output_path;
+#include "sparkpipe_release_manager_cli_helpers.h"
 
-        output_path = 0;
-        if (argc == 4 && strcmp(argv[2],"--output") == 0)
-        {
-            output_path = argv[3];
-        }
-        if (output_path == 0)
-        {
-            SparkReleaseManagerPrintUsage();
-            return 2;
-        }
-        return SparkReleaseWriteExampleManifest(output_path) == SPARK_STATUS_OK ? 0 : 1;
+int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
+    if (argc < 2) {
+        return CliUsage();
     }
-    if (strcmp(argv[1],"validate") == 0)
-    {
-        SparkReleaseManifest manifest;
-        const char *manifest_path;
-        SparkStatus status;
-
-        manifest_path = 0;
-        if (argc == 4 && strcmp(argv[2],"--manifest") == 0)
-        {
-            manifest_path = argv[3];
-        }
-        if (manifest_path == 0)
-        {
-            SparkReleaseManagerPrintUsage();
-            return 2;
-        }
-        status = SparkReleaseManifestLoadFile(manifest_path,&manifest);
-        if (status != SPARK_STATUS_OK)
-        {
-            fprintf(stderr,"validate failed status=%d\n",(int)status);
-            return 1;
-        }
-        printf("valid release_id=%s generation=%llu files=%u roles=%u\n",
-            manifest.release_id,(unsigned long long)manifest.generation,manifest.file_count,manifest.role_count);
-        return 0;
+    if (strcmp(argv[1], "example") == 0) {
+        return CliRunExample((int32_t)argc, argv);
     }
-    if (strcmp(argv[1],"plan") == 0)
-    {
-        SparkReleaseManifest manifest;
-        SparkReleaseNodeIdentity identity;
-        SparkReleaseResolvedRole resolved_role;
-        const SparkReleaseRole *role;
-        const char *manifest_path;
-        const char *role_name;
-        char command_line[SPARK_RELEASE_MANAGER_COMMAND_LINE_BYTES];
-        int index;
-        SparkStatus status;
-
-        manifest_path = 0;
-        role_name = 0;
-        SparkReleaseNodeIdentityInitialize(&identity);
-        for (index = 2; index < argc; ++index)
-        {
-            if (strcmp(argv[index],"--manifest") == 0 && index + 1 < argc)
-            {
-                manifest_path = argv[++index];
-            }
-            else if (strcmp(argv[index],"--host") == 0 && index + 1 < argc)
-            {
-                SparkCopyString(identity.host,sizeof(identity.host),argv[++index]);
-            }
-            else if (strcmp(argv[index],"--rank") == 0 && index + 1 < argc)
-            {
-                if (SparkNetParseU32(argv[++index],&identity.rank) != 0)
-                {
-                    return 2;
-                }
-                identity.rank_is_set = 1u;
-            }
-            else if (strcmp(argv[index],"--role") == 0 && index + 1 < argc)
-            {
-                role_name = argv[++index];
-            }
-            else
-            {
-                SparkReleaseManagerPrintUsage();
-                return 2;
-            }
-        }
-        if (manifest_path == 0 || identity.host[0] == '\0')
-        {
-            SparkReleaseManagerPrintUsage();
-            return 2;
-        }
-        status = SparkReleaseManifestLoadFile(manifest_path,&manifest);
-        if (status == SPARK_STATUS_OK)
-        {
-            identity.rank_count = manifest.rank_count;
-            status = SparkReleaseManifestFindRoleForNode(&manifest,&identity,role_name,&role);
-        }
-        if (status == SPARK_STATUS_OK)
-        {
-            status = SparkReleaseResolveRole(&manifest,&identity,role,&resolved_role);
-        }
-        if (status == SPARK_STATUS_OK)
-        {
-            status = SparkReleaseFormatResolvedCommandLine(&resolved_role,command_line,sizeof(command_line));
-        }
-        if (status != SPARK_STATUS_OK)
-        {
-            fprintf(stderr,"plan failed status=%d\n",(int)status);
-            return 1;
-        }
-        printf("role=%s\ncommand=%s\npid_file=%s\n",role->name,command_line,resolved_role.pid_file);
-        return 0;
+    if (strcmp(argv[1], "validate") == 0) {
+        return CliRunValidate((int32_t)argc, argv);
     }
-    if (strcmp(argv[1],"sync") == 0)
-    {
-        SparkReleaseManifest manifest;
-        SparkReleaseSyncResult result;
-        const char *manifest_path;
-        const char *release_directory;
-        const char *install_directory;
-        int index;
-        SparkStatus status;
-
-        manifest_path = 0;
-        release_directory = 0;
-        install_directory = 0;
-        for (index = 2; index < argc; ++index)
-        {
-            if (strcmp(argv[index],"--manifest") == 0 && index + 1 < argc)
-            {
-                manifest_path = argv[++index];
-            }
-            else if (strcmp(argv[index],"--release-dir") == 0 && index + 1 < argc)
-            {
-                release_directory = argv[++index];
-            }
-            else if (strcmp(argv[index],"--install-dir") == 0 && index + 1 < argc)
-            {
-                install_directory = argv[++index];
-            }
-            else
-            {
-                SparkReleaseManagerPrintUsage();
-                return 2;
-            }
-        }
-        if (manifest_path == 0 || release_directory == 0)
-        {
-            SparkReleaseManagerPrintUsage();
-            return 2;
-        }
-        status = SparkReleaseManifestLoadFile(manifest_path,&manifest);
-        if (status == SPARK_STATUS_OK)
-        {
-            status = SparkReleaseSyncFilesFromDirectory(&manifest,release_directory,install_directory,&result);
-        }
-        if (status != SPARK_STATUS_OK)
-        {
-            fprintf(stderr,"sync failed status=%d\n",(int)status);
-            return 1;
-        }
-        printf("synced verified=%u changed=%u copied=%u executable=%u cuda_packs=%u flags=0x%08x\n",
-            result.verified_file_count,result.changed_file_count,result.copied_file_count,
-            result.executable_file_count,result.cuda_pack_file_count,result.action_flags);
-        return 0;
+    if (strcmp(argv[1], "plan") == 0) {
+        return CliRunPlan((int32_t)argc, argv);
     }
-    if (strcmp(argv[1],"agent") == 0)
-    {
-        return SparkReleaseManagerRunAgent(argc,argv);
+    if (strcmp(argv[1], "sync") == 0) {
+        return CliRunSync((int32_t)argc, argv);
     }
-    if (strcmp(argv[1],"serve") == 0)
-    {
-        const char *release_directory;
-        const char *bind_address;
-        uint32_t port;
-        int index;
-
-        release_directory = 0;
-        bind_address = "0.0.0.0";
-        port = SPARK_RELEASE_MANAGER_DEFAULT_PORT;
-        for (index = 2; index < argc; ++index)
-        {
-            if (strcmp(argv[index],"--release-dir") == 0 && index + 1 < argc)
-            {
-                release_directory = argv[++index];
-            }
-            else if (strcmp(argv[index],"--bind") == 0 && index + 1 < argc)
-            {
-                bind_address = argv[++index];
-            }
-            else if (strcmp(argv[index],"--port") == 0 && index + 1 < argc)
-            {
-                if (SparkNetParseU32(argv[++index],&port) != 0)
-                {
-                    return 2;
-                }
-            }
-            else
-            {
-                SparkReleaseManagerPrintUsage();
-                return 2;
-            }
-        }
-        if (release_directory == 0)
-        {
-            SparkReleaseManagerPrintUsage();
-            return 2;
-        }
-        return SparkReleaseManagerServe(release_directory,bind_address,port);
+    if (strcmp(argv[1], "agent") == 0) {
+        return SparkReleaseManagerRunAgent(argc, argv);
     }
-    SparkReleaseManagerPrintUsage();
-    return 2;
+    if (strcmp(argv[1], "serve") == 0) {
+        return CliRunServe((int32_t)argc, argv);
+    }
+    return CliUsage();
 }

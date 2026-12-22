@@ -31,7 +31,8 @@ typedef struct SparkRowFileCounters {
 
 SparkStatus SparkRowFileOpen(const char *path, const SparkRowFileOptions *options, SparkRowFile **file);
 void SparkRowFileClose(SparkRowFile *file);
-SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t count, int64_t first_id, uint8_t *out, uint64_t out_stride);
+SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t count, int64_t first_id, uint8_t *out,
+    uint64_t out_stride);
 void SparkRowFileCount(SparkRowFile *file, SparkRowFileCounters *counters);
 
 #ifdef __cplusplus

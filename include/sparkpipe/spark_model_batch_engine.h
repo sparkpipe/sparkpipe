@@ -220,7 +220,8 @@ SparkStatus SparkModelBatchEngineCacheStatePoll(SparkModelBatchEngine *engine, S
 void SparkModelBatchEngineCacheStateEnd(SparkModelBatchEngine *engine);
 SparkStatus SparkModelBatchEngineGetRankStatus(const SparkModelBatchEngine *engine,
 	uint32_t rank_index, SparkModelResidentStatusReport *report);
-const SparkModelServingAdapterDescriptor *SparkModelBatchEngineGetAdapterDescriptor(const SparkModelBatchEngine *engine);
+const SparkModelServingAdapterDescriptor *SparkModelBatchEngineGetAdapterDescriptor(
+    const SparkModelBatchEngine *engine);
 void SparkModelBatchEngineSeedSubmissionId(SparkModelBatchEngine *engine, uint64_t next_submission_id);
 uint64_t SparkModelBatchEnginePeekSubmissionId(const SparkModelBatchEngine *engine);
 uint64_t SparkModelBatchEngineSessionFingerprint(const SparkModelBatchEngine *engine);

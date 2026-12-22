@@ -850,74 +850,32 @@ SparkStatus SparkModelPipelineClientRecover(SparkModelPipelineClient *pipeline)
 	return(SparkModelPipelineClientProgress(pipeline,1u));
 }
 
+#include "model_pipeline_client_helpers.h"
+
 SparkStatus SparkModelPipelineClientSubmit(SparkModelPipelineClient *pipeline,
-	const SparkModelServingSubmission *submission)
-{
-	SparkModelPipelineTransaction *transaction;
-	SparkStatus status;
-	uint32_t continuation,message_bytes,rank,spans,tokens_only;
-	if ( pipeline == 0 || submission == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( pipeline->failed_status != SPARK_STATUS_OK ) SPARK_RETURN((SparkStatus)pipeline->failed_status);
-	status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(pipeline->adapter_descriptor,&pipeline->runtime_limits,submission);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	if ( submission->submission_id <= pipeline->last_submission_id )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelPipelineClientPreflight(pipeline);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	continuation = SparkModelPipelineClientCanContinue(pipeline,submission);
-	tokens_only = continuation != 0u ? SparkModelPipelineClientContinuesTokensOnly(pipeline,submission) : 0u;
-	message_bytes = 0u;
-	spans = tokens_only == 0u ? SparkModelPipelineClientSendsSpans(submission,&message_bytes) : 0u;
-	if ( continuation != 0u ) {
-		if ( tokens_only != 0u )
-			status = SparkModelResidentIpcCalculateTokenContinuationBytes(submission->lane_count,&message_bytes);
-		else if ( spans == 0u )
-			status = SparkModelResidentIpcCalculateSubmitBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,
-				submission->model_extension_bytes,(submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ? submission->row_count : 0u,&message_bytes);
-		for (rank=0u; status==SPARK_STATUS_OK && rank<pipeline->rank_count;
-			rank++)
-			status = SparkModelResidentClientCanQueueEncodedContinuation(
-				pipeline->clients[rank],submission->submission_id,message_bytes);
-		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	}
-	transaction = SparkModelPipelineClientReserve(pipeline,submission);
-	if ( transaction == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
-	transaction->continued = continuation;
-	if ( tokens_only != 0u )
-		status = SparkModelResidentIpcEncodeTokenContinuation(submission,1u,1u,pipeline->message,pipeline->message_capacity,&message_bytes);
-	else if ( spans != 0u )
-		status = continuation != 0u ? SparkModelResidentIpcEncodeSpanContinuation(submission,1u,1u,pipeline->message,pipeline->message_capacity,&message_bytes) :
-			SparkModelResidentIpcEncodeSpanPreparation(submission,1u,pipeline->message,pipeline->message_capacity,&message_bytes);
-	else
-		status = continuation != 0u ? SparkModelResidentIpcEncodeContinuation(submission,1u,1u,pipeline->message,pipeline->message_capacity,&message_bytes) :
-			SparkModelResidentIpcEncodePreparation(submission,1u,pipeline->message,pipeline->message_capacity,&message_bytes);
-	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		if ( status == SPARK_STATUS_OK )
-			status = SparkModelResidentClientQueueEncoded(pipeline->clients[rank],submission,pipeline->message,message_bytes);
-		if ( status != SPARK_STATUS_OK ) {
-			SparkModelPipelineClientRecordFailure(transaction,status);
-			if ( status == SPARK_STATUS_BUSY ) {
-				uint32_t rejected_rank;
-				if ( rank == 0u ) {
-					SparkModelPipelineClientRelease(pipeline,transaction);
-					SPARK_FAIL(SPARK_STATUS_BUSY);
-				}
-				if ( continuation != 0u )
-					SparkModelPipelineClientSetFailure(pipeline,status,rank);
-				else
-					for (rejected_rank=rank; rejected_rank<pipeline->rank_count; rejected_rank++)
-						transaction->result_mask |= UINT32_C(1) << rejected_rank;
-				break;
-			}
-			SparkModelPipelineClientSetFailure(pipeline,status,rank);
-			break;
-		}
-	}
-	pipeline->last_submission_id = submission->submission_id;
-	pipeline->submitted_count++;
-	if ( continuation != 0u )
-		pipeline->continued_count++;
-	return(SPARK_STATUS_OK);
+    const SparkModelServingSubmission *submission) {
+    SparkModelPipelineTransaction *tx;
+    sp_submit_plan_t plan;
+    SparkStatus st = sp_validate_submit(pipeline, submission);
+    if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
+    plan.continuation = SparkModelPipelineClientCanContinue(pipeline, submission);
+    plan.tokens_only = plan.continuation != 0u
+        ? SparkModelPipelineClientContinuesTokensOnly(pipeline, submission) : 0u;
+    plan.message_bytes = 0u;
+    plan.spans = plan.tokens_only == 0u
+        ? SparkModelPipelineClientSendsSpans(submission, &plan.message_bytes) : 0u;
+    if (plan.continuation != 0u) { st = sp_check_cont(pipeline, submission, &plan); }
+    if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
+    tx = SparkModelPipelineClientReserve(pipeline, submission);
+    if (tx == 0) { SPARK_FAIL(SPARK_STATUS_BUSY); }
+    tx->continued = plan.continuation;
+    st = sp_encode_submit(pipeline, submission, &plan);
+    st = sp_dispatch_submit(pipeline, tx, submission, st, plan.message_bytes);
+    if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
+    pipeline->last_submission_id = submission->submission_id;
+    pipeline->submitted_count++;
+    if (plan.continuation != 0u) { pipeline->continued_count++; }
+    return SPARK_STATUS_OK;
 }
 
 static void SparkModelPipelineClientFailTransactions(SparkModelPipelineClient *pipeline, SparkStatus status)

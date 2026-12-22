@@ -76,9 +76,18 @@ def _atomic_write_private(path: Path, text: str) -> None:
 def _default_config() -> Dict[str, Any]:
     pay_kf = str(KEYS_DIR / "pay.key")
     return {
-        "default_endpoint": "fleet1",
+        "default_endpoint": "all",
         "default_model": "kimi-k3.1-pro",
         "endpoints": {
+            "all": {
+                "base_url": "https://sparkpipe.ai/pay/api",
+                "default_model": "kimi-k3.1-pro",
+                "wire": "chat_completions",
+                "priority": "interactive",
+                "fleet": "all",
+                "api_key_env": "SPARKPIPE_API_KEY",
+                "api_key_file": pay_kf,
+            },
             "fleet1": {
                 "base_url": "https://sparkpipe.ai/pay/api",
                 "default_model": "kimi-k3.1-pro",
@@ -119,13 +128,13 @@ def load_config() -> Dict[str, Any]:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return defaults
-        data.setdefault("default_endpoint", "fleet1")
+        data.setdefault("default_endpoint", "all")
         data.setdefault("default_model", "kimi-k3.1-pro")
         if not isinstance(data.get("endpoints"), dict) or not data["endpoints"]:
             data["endpoints"] = defaults["endpoints"]
         else:
             changed = False
-            for req_ep in ("fleet1", "fleet2", "pay"):
+            for req_ep in ("all", "fleet1", "fleet2", "pay"):
                 if req_ep not in data["endpoints"]:
                     data["endpoints"][req_ep] = defaults["endpoints"][req_ep]
                     changed = True

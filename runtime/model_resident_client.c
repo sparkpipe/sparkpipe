@@ -1011,49 +1011,27 @@ static uint32_t SparkModelResidentClientBufferedMessageBytes(const SparkModelRes
 	return(header->message_bytes);
 }
 
+#include "model_resident_client_helpers.h"
+
 static SparkStatus SparkModelResidentClientRead(SparkModelResidentClient *client, uint32_t maximum_message_count)
 {
-	uint32_t drained,message_bytes,processed,requested;
-	uint64_t epoch;
-	ssize_t received;
-	SparkStatus status;
-	processed = 0u;
-	drained = 0u;
-	while ( processed < maximum_message_count ) {
-		message_bytes = SparkModelResidentClientBufferedMessageBytes(client);
-		if ( client->input_bytes >= SPARK_MODEL_RESIDENT_IPC_HEADER_BYTES &&
-			(message_bytes < SPARK_MODEL_RESIDENT_IPC_HEADER_BYTES || message_bytes > client->input_capacity) )
-			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		if ( message_bytes == 0u || client->input_bytes < message_bytes ) {
-			if ( drained != 0u ) return(SPARK_STATUS_OK);
-			requested = client->input_capacity - client->input_bytes;
-			do {
-				received = recv(client->fd,client->input + client->input_bytes,requested,0);
-			} while ( received < 0 && errno == EINTR );
-			if ( received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) return(SPARK_STATUS_OK);
-			if ( received <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-			SparkModelResidentArmQuickAck(client->fd);
-			client->input_bytes += (uint32_t)received;
-			drained = (uint32_t)received < requested ? 1u : 0u;
+	uint32_t drained = 0u;
+	uint32_t processed = 0u;
+	while (processed < maximum_message_count) {
+		uint32_t n = SparkModelResidentClientBufferedMessageBytes(client);
+		uint32_t done = 0u;
+		SparkStatus st;
+		if (smr_cli_bad_len(client, n) != 0u) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+		if (n == 0u || client->input_bytes < n) {
+			st = smr_cli_recv(client, &drained, &done);
+			if (st != SPARK_STATUS_OK || done != 0u) return st;
 			continue;
 		}
-		epoch = client->input_epoch;
-		status = SparkModelResidentClientProcessMessage(client,client->input,message_bytes);
-		if ( status != SPARK_STATUS_OK ) {
-			fprintf(stderr,"client message rejected rank=%u kind=%u status=%u\n", (unsigned)client->rank_index,
-				(unsigned)((const SparkModelResidentIpcHeader *)client->input)->kind, (unsigned)status);
-			SPARK_RETURN(status);
-		}
+		st = smr_cli_handle(client, n, &drained);
+		if (st != SPARK_STATUS_OK) SPARK_RETURN(st);
 		processed++;
-		if ( client->input_epoch != epoch ) {
-			if ( client->connected == 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-			drained = 0u;
-			continue;
-		}
-		client->input_bytes -= message_bytes;
-		memmove(client->input,client->input + message_bytes,client->input_bytes);
 	}
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkModelResidentClientProgress(SparkModelResidentClient *client, uint32_t maximum_message_count)

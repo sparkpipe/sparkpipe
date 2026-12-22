@@ -50,7 +50,8 @@ static inline void SparkStageKvSetShard(SparkStageKvConfiguration *kv, uint32_t 
 	kv->context_shard.grain = grain;
 }
 
-static inline void SparkStageKvSetRegion2(SparkStageKvConfiguration *kv, uint32_t layout, uint64_t layer_page_bytes, uint32_t layer_count)
+static inline void SparkStageKvSetRegion2(SparkStageKvConfiguration *kv, uint32_t layout, uint64_t layer_page_bytes,
+    uint32_t layer_count)
 {
 	kv->region_count = SPARK_STAGE_KV_MAX_REGIONS;
 	kv->regions[1].layout = layout;
@@ -58,7 +59,8 @@ static inline void SparkStageKvSetRegion2(SparkStageKvConfiguration *kv, uint32_
 	kv->regions[1].layer_count = layer_count;
 }
 
-static inline void SparkStageKvInitFull(SparkStageKvConfiguration *kv, uint32_t tp_rank, uint32_t tp_degree, uint64_t page_bytes,
+static inline void SparkStageKvInitFull(SparkStageKvConfiguration *kv, uint32_t tp_rank, uint32_t tp_degree,
+    uint64_t page_bytes,
 	uint32_t layer_count, uint32_t head_count, uint32_t qk_dim, uint32_t v_dim)
 {
 	kv->regions[0].layout = SPARK_STAGE_KV_REGION_LAYER_MAJOR;
@@ -77,8 +79,10 @@ static inline void SparkStageKvInitFull(SparkStageKvConfiguration *kv, uint32_t 
 	SparkStageKvSetShard(kv, tp_degree, tp_rank, 1u);
 }
 
-static inline void SparkStageKvInitCompressed(SparkStageKvConfiguration *kv, uint32_t tp_rank, uint32_t tp_degree, uint32_t layout0,
-	uint64_t page_bytes, uint32_t arena_head_dim, uint32_t layer_count, uint32_t latent_dim, uint32_t rope_dim, uint32_t fp8_scale_block)
+static inline void SparkStageKvInitCompressed(SparkStageKvConfiguration *kv, uint32_t tp_rank, uint32_t tp_degree,
+    uint32_t layout0,
+	uint64_t page_bytes, uint32_t arena_head_dim, uint32_t layer_count, uint32_t latent_dim, uint32_t rope_dim,
+    uint32_t fp8_scale_block)
 {
 	kv->regions[0].layout = layout0;
 	kv->regions[0].layer_page_bytes = page_bytes;
@@ -96,7 +100,8 @@ static inline void SparkStageKvInitCompressed(SparkStageKvConfiguration *kv, uin
 	SparkStageKvSetShard(kv, tp_degree, tp_rank, 1u);
 }
 
-static inline void SparkStageKvSetIndex(SparkStageKvConfiguration *kv, uint64_t page_bytes, uint32_t layer_count, uint32_t dim,
+static inline void SparkStageKvSetIndex(SparkStageKvConfiguration *kv, uint64_t page_bytes, uint32_t layer_count,
+    uint32_t dim,
 	uint32_t bytes_per_scalar)
 {
 	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, page_bytes, layer_count);
@@ -124,7 +129,8 @@ static inline uint32_t SparkStageCollectiveDoubleRows(uint32_t rows, uint32_t tp
 }
 
 #define SPARK_STAGE_SERVING_EXPORT(model) \
-	const SparkModelServingAdapterInterface *SparkModelServingAdapterGetInterface(void) { return SparkStageServingAdapterInterface(&(model)); }
+	const SparkModelServingAdapterInterface *SparkModelServingAdapterGetInterface( \
+    void) { return SparkStageServingAdapterInterface(&(model)); }
 
 #ifdef __cplusplus
 }

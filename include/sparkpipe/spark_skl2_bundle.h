@@ -43,7 +43,7 @@ typedef struct SparkSkl2Bundle
 {
     uint8_t *raw;
     size_t raw_bytes;
-    int owns_raw;
+    int32_t owns_raw;
     SparkSkl2BundleHeader header;
     const char **kernel_names;
     const char *manifest;
@@ -97,7 +97,8 @@ static inline SparkStatus SparkSkl2BundleVerify(const SparkSkl2Bundle *bundle)
     const uint8_t *mp = bundle->raw + payload_offset + kt;
     if (memchr(mp, '\0', (size_t)mb) != mp + mb - 1u) return SPARK_STATUS_PARSE_ERROR;
     size_t sha_off = offsetof(SparkSkl2BundleHeader, sha256), sha_end = sha_off + sizeof(kZeros);
-    SparkSha256Context sha; uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
+    SparkSha256Context sha;
+        uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
     SparkSha256Initialize(&sha);
     SparkSha256Update(&sha, bundle->raw, sha_off);
     SparkSha256Update(&sha, kZeros, sizeof(kZeros));
@@ -112,34 +113,61 @@ static inline SparkStatus SparkSkl2BundleOpenMemory(const uint8_t *data, size_t 
     if (data == NULL || out == NULL) return SPARK_STATUS_INVALID_ARGUMENT;
     memset(out, 0, sizeof(*out));
     if (data_bytes < sizeof(SparkSkl2BundleHeader)) return SPARK_STATUS_PARSE_ERROR;
-    out->raw = (uint8_t *)(uintptr_t)data; out->raw_bytes = data_bytes; out->owns_raw = 0;
+    out->raw = (uint8_t *)(uintptr_t)data;
+        out->raw_bytes = data_bytes;
+        out->owns_raw = 0;
     size_t off = 0u;
-    memcpy(out->header.magic, data + off, sizeof(out->header.magic)); off += sizeof(out->header.magic);
-    out->header.version = SparkSkl2ReadLe32(data + off); off += sizeof(uint32_t);
-    out->header.header_bytes = SparkSkl2ReadLe32(data + off); off += sizeof(uint32_t);
-    memcpy(out->header.arch, data + off, sizeof(out->header.arch)); off += sizeof(out->header.arch);
-    memcpy(out->header.primitive_name, data + off, sizeof(out->header.primitive_name)); off += sizeof(out->header.primitive_name);
-    memcpy(out->header.primitive_version, data + off, sizeof(out->header.primitive_version)); off += sizeof(out->header.primitive_version);
-    memcpy(out->header.sha256, data + off, sizeof(out->header.sha256)); off += sizeof(out->header.sha256);
-    out->header.kernel_count = SparkSkl2ReadLe32(data + off); off += sizeof(uint32_t);
-    out->header.kernel_table_bytes = SparkSkl2ReadLe32(data + off); off += sizeof(uint32_t);
-    out->header.manifest_bytes = SparkSkl2ReadLe64(data + off); off += sizeof(uint64_t);
+    memcpy(out->header.magic, data + off, sizeof(out->header.magic));
+        off += sizeof(out->header.magic);
+    out->header.version = SparkSkl2ReadLe32(data + off);
+        off += sizeof(uint32_t);
+    out->header.header_bytes = SparkSkl2ReadLe32(data + off);
+        off += sizeof(uint32_t);
+    memcpy(out->header.arch, data + off, sizeof(out->header.arch));
+        off += sizeof(out->header.arch);
+    memcpy(out->header.primitive_name, data + off, sizeof(out->header.primitive_name));
+        off += sizeof(out->header.primitive_name);
+    memcpy(out->header.primitive_version, data + off, sizeof(out->header.primitive_version));
+        off += sizeof(out->header.primitive_version);
+    memcpy(out->header.sha256, data + off, sizeof(out->header.sha256));
+        off += sizeof(out->header.sha256);
+    out->header.kernel_count = SparkSkl2ReadLe32(data + off);
+        off += sizeof(uint32_t);
+    out->header.kernel_table_bytes = SparkSkl2ReadLe32(data + off);
+        off += sizeof(uint32_t);
+    out->header.manifest_bytes = SparkSkl2ReadLe64(data + off);
+        off += sizeof(uint64_t);
     out->header.cubin_bytes = SparkSkl2ReadLe64(data + off);
     SparkStatus st = SparkSkl2BundleVerify(out);
-    if (st != SPARK_STATUS_OK) { SparkSkl2BundleClose(out); return st; }
+    if (st != SPARK_STATUS_OK) {
+        SparkSkl2BundleClose(out);
+        return st;
+    }
     const char *kt = (const char *)(data + out->header.header_bytes);
     size_t kt_len = (size_t)out->header.kernel_table_bytes, cursor = 0u;
     out->kernel_names = (const char **)calloc(out->header.kernel_count, sizeof(const char *));
-    if (out->kernel_names == NULL) { SparkSkl2BundleClose(out); return SPARK_STATUS_CAPACITY_EXCEEDED; }
+    if (out->kernel_names == NULL) {
+        SparkSkl2BundleClose(out);
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
     for (uint32_t i = 0u; i < out->header.kernel_count; ++i)
     {
-        if (cursor >= kt_len) { SparkSkl2BundleClose(out); return SPARK_STATUS_PARSE_ERROR; }
+        if (cursor >= kt_len) {
+            SparkSkl2BundleClose(out);
+            return SPARK_STATUS_PARSE_ERROR;
+        }
         const void *nul = memchr(kt + cursor, '\0', kt_len - cursor);
-        if (nul == NULL || (const char *)nul == kt + cursor) { SparkSkl2BundleClose(out); return SPARK_STATUS_PARSE_ERROR; }
+        if (nul == NULL || (const char *)nul == kt + cursor) {
+            SparkSkl2BundleClose(out);
+            return SPARK_STATUS_PARSE_ERROR;
+        }
         out->kernel_names[i] = kt + cursor;
         cursor = (size_t)((const char *)nul - kt) + 1u;
     }
-    if (cursor != kt_len) { SparkSkl2BundleClose(out); return SPARK_STATUS_PARSE_ERROR; }
+    if (cursor != kt_len) {
+        SparkSkl2BundleClose(out);
+        return SPARK_STATUS_PARSE_ERROR;
+    }
     out->manifest = (const char *)(data + out->header.header_bytes + kt_len);
     out->manifest_bytes = out->header.manifest_bytes - 1u;
     out->cubin = data + out->header.header_bytes + kt_len + (size_t)out->header.manifest_bytes;
@@ -153,14 +181,30 @@ static inline SparkStatus SparkSkl2BundleOpen(const char *path, SparkSkl2Bundle 
     memset(out, 0, sizeof(*out));
     FILE *f = fopen(path, "rb");
     if (f == NULL) return SPARK_STATUS_NOT_FOUND;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return SPARK_STATUS_IO_ERROR; }
-    long sz = ftell(f);
-    if (sz <= 0) { fclose(f); return SPARK_STATUS_PARSE_ERROR; }
-    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return SPARK_STATUS_IO_ERROR; }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return SPARK_STATUS_IO_ERROR;
+    }
+    int64_t sz = (int64_t)ftell(f);
+    if (sz <= 0) {
+        fclose(f);
+        return SPARK_STATUS_PARSE_ERROR;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return SPARK_STATUS_IO_ERROR;
+    }
     size_t n = (size_t)sz;
     uint8_t *buf = (uint8_t *)malloc(n);
-    if (buf == NULL) { fclose(f); return SPARK_STATUS_CAPACITY_EXCEEDED; }
-    if (fread(buf, 1u, n, f) != n) { free(buf); fclose(f); return SPARK_STATUS_IO_ERROR; }
+    if (buf == NULL) {
+        fclose(f);
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
+    if (fread(buf, 1u, n, f) != n) {
+        free(buf);
+        fclose(f);
+        return SPARK_STATUS_IO_ERROR;
+    }
     fclose(f);
     SparkStatus st = SparkSkl2BundleOpenMemory(buf, n, out);
     if (st != SPARK_STATUS_OK)
@@ -183,7 +227,7 @@ static inline SparkStatus SparkSkl2BundleVerifySymbols(const SparkSkl2Bundle *bu
     for (uint32_t i = 0u; i < required_count; ++i)
     {
         if (required_names[i] == NULL) return SPARK_STATUS_INVALID_ARGUMENT;
-        int found = 0;
+        int32_t found = 0;
         for (uint32_t j = 0u; j < bundle->header.kernel_count; ++j)
         {
             if (strcmp(bundle->kernel_names[j], required_names[i]) == 0)

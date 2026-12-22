@@ -546,7 +546,7 @@ typedef struct SparkWeightdIpcAttachLazyResult {
     uint64_t mesh_send_buffer_addr;
     uint64_t mesh_send_buffer_bytes;
     uint8_t manifest_sha256[32];
-    int pool_fd;
+    int32_t pool_fd;
 } SparkWeightdIpcAttachLazyResult;
 
 typedef struct SparkWeightdIpcSlotExport {
@@ -1127,7 +1127,7 @@ typedef struct SparkWeightdLazyAttachResult {
     uint32_t mesh_ready;
     uint64_t mesh_send_buffer_addr;
     uint64_t mesh_send_buffer_bytes;
-    int pool_fd;
+    int32_t pool_fd;
     void *mesh_mapping;
     uint64_t chunk_bytes;
     uint32_t chunk_count;
@@ -1213,7 +1213,7 @@ typedef struct SparkWeightdExportBatch {
     uint32_t batch_offset;
     uint32_t batch_count;
     uint32_t reserved0;
-    int fds[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
+    int32_t fds[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
     uint64_t lease_identifier;
     uint32_t lease_chunk_count;
     uint32_t chunk_indices[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
@@ -1230,7 +1230,7 @@ typedef struct SparkWeightdSlotBatch {
     uint32_t slot_count;
     uint32_t slot_offset;
     uint32_t batch_count;
-    int fds[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
+    int32_t fds[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
 } SparkWeightdSlotBatch;
 
 SparkStatus SparkWeightdClientSlotExportBatch(SparkWeightdClient *client,uint64_t arena_generation,uint32_t slot_offset,SparkWeightdSlotBatch *batch,uint64_t timeout_nanoseconds);
@@ -1250,7 +1250,7 @@ SparkStatus SparkWeightdClientDetach(SparkWeightdClient *client, uint64_t arena_
     SparkWeightdDetachResult *result, uint64_t timeout_nanoseconds);
 
 SparkStatus SparkWeightdClientEpochExport(SparkWeightdClient *client, uint64_t arena_generation,
-    int *fd_out, uint64_t timeout_nanoseconds);
+    int32_t *fd_out, uint64_t timeout_nanoseconds);
 
 SparkStatus SparkWeightdMeshLaneConfigure(uint32_t lane, const SparkWeightdMeshTopology *topology);
 SparkStatus SparkWeightdMeshSetActivity(uint32_t lane,uint32_t active);
@@ -1280,7 +1280,7 @@ typedef struct SparkWeightdKvPoolGrant {
     uint32_t chunk_capacity;
     uint32_t chunk_count;
     uint32_t reattached;
-    int metadata_fd;
+    int32_t metadata_fd;
 } SparkWeightdKvPoolGrant;
 
 typedef struct SparkWeightdKvSharedRequest {
@@ -1301,7 +1301,7 @@ typedef struct SparkWeightdKvSharedGrant {
     uint32_t holder;
     uint32_t created;
     uint32_t slot_count;
-    int metadata_fd;
+    int32_t metadata_fd;
 } SparkWeightdKvSharedGrant;
 
 typedef struct SparkWeightdKvPoolState {
@@ -1317,7 +1317,7 @@ typedef struct SparkWeightdKvPoolState {
 SparkStatus SparkWeightdClientKvPoolAttach(SparkWeightdClient *client,
     const SparkWeightdKvPoolRequest *request,SparkWeightdKvPoolGrant *grant, uint64_t timeout_nanoseconds);
 SparkStatus SparkWeightdClientKvPoolExport(SparkWeightdClient *client,uint64_t pool_generation,
-    uint32_t first_chunk,uint32_t chunk_count,int *fds,uint64_t timeout_nanoseconds);
+    uint32_t first_chunk,uint32_t chunk_count,int32_t *fds,uint64_t timeout_nanoseconds);
 SparkStatus SparkWeightdClientKvPoolResize(SparkWeightdClient *client,uint64_t pool_generation,
     uint32_t target_chunks,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds);
 SparkStatus SparkWeightdClientKvPoolStatus(SparkWeightdClient *client,uint64_t pool_generation,
@@ -1328,8 +1328,8 @@ uint64_t SparkWeightdServerKvCommittedBytes(const SparkWeightdServer *server);
 SparkStatus SparkWeightdMemInfoRead(const char *path,uint64_t *total_bytes,uint64_t *available_bytes);
 uint64_t SparkWeightdKvMemoryMargin(uint64_t total_bytes);
 SparkStatus SparkWeightdNodeMemoryAdmit(const char *meminfo_path,uint64_t bytes,const char *what,const char *model);
-SparkStatus SparkWeightdNodeMemoryLock(const char *lock_path,int *lock_fd);
-void SparkWeightdNodeMemoryUnlock(int lock_fd);
+SparkStatus SparkWeightdNodeMemoryLock(const char *lock_path,int32_t *lock_fd);
+void SparkWeightdNodeMemoryUnlock(int32_t lock_fd);
 uint64_t SparkWeightdServerKvMarginBytes(const SparkWeightdServer *server);
 uint32_t SparkWeightdServerKvPoolCount(const SparkWeightdServer *server);
 uint32_t SparkWeightdServerExpireKv(SparkWeightdServer *server,uint64_t now_ns);
@@ -1358,7 +1358,7 @@ typedef struct SparkWeightdHoldResult {
     uint64_t load_ns;
     uint32_t first_hold;
     uint32_t held_count;
-    int fd;
+    int32_t fd;
 } SparkWeightdHoldResult;
 
 SparkStatus SparkWeightdClientHold(SparkWeightdClient *client, const SparkWeightdIdentity *identity,
