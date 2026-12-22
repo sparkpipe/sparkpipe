@@ -1156,7 +1156,7 @@
     "runtime/chat_template.c": {
       "long_func_names": 0,
       "max_func_name_chars": 33,
-      "wordy_func_names": 2,
+      "wordy_func_names": 1,
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
@@ -1237,13 +1237,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "runtime/launch.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 24,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "runtime/model_batch_engine.c": {
       "long_func_names": 5,
       "max_func_name_chars": 47,
@@ -1303,7 +1296,7 @@
     "runtime/named_pack.c": {
       "long_func_names": 0,
       "max_func_name_chars": 28,
-      "wordy_func_names": 6,
+      "wordy_func_names": 3,
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
@@ -1370,17 +1363,10 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "runtime/spark_weightd_attach.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "runtime/spark_weightd_kv_pool.c": {
       "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "wordy_func_names": 4,
+      "max_func_name_chars": 29,
+      "wordy_func_names": 1,
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
@@ -1404,13 +1390,6 @@
       "wordy_func_names": 1,
       "max_func_name_words": 6,
       "sibling_collisions": 0
-    },
-    "runtime/spark_weightd_manifest.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 0,
-      "max_func_name_words": 5,
-      "sibling_collisions": 1
     },
     "runtime/stage_kv_binding.c": {
       "long_func_names": 0,
@@ -1811,13 +1790,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "tools/sparkpipe_pack_dflash2.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 23,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "tools/sparkpipe_pack_ernie55.h": {
       "long_func_names": 0,
       "max_func_name_chars": 22,
@@ -1888,13 +1860,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "tools/sparkpipe_pack_nemotron_sigma.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 22,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "tools/sparkpipe_pack_qwen4.h": {
       "long_func_names": 0,
       "max_func_name_chars": 19,
@@ -1907,13 +1872,6 @@
       "max_func_name_chars": 20,
       "wordy_func_names": 5,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "tools/tb5_allreduce_bench.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 15,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
       "sibling_collisions": 0
     }
   }
