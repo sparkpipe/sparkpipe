@@ -193,7 +193,8 @@ static inline SparkStatus SparkDeviceStageRouteSigmoid(SparkDeviceStage *stage, 
 	{ rw = SparkTensorSlice(scratch->gate_up, 0u, r_elems * sizeof(uint16_t)); status = SparkOpsRankSumF32(stage->ops, queue, router, rw, 1u, r_elems); }
 	SPARK_TRY(status, SparkDeviceStageLinearF32(stage, queue, normed, rw, logits, rows, hidden, experts));
 	SPARK_TRY(status, SparkOpsRouteSigmoid(stage->ops, queue, logits, bias, scratch->experts, scratch->weights, &route));
-	if ( status == SPARK_STATUS_OK && tp_degree > 1u && local_experts != experts ) status = SparkOpsRouteLocal(stage->ops, queue, scratch->experts, &route);
+	(void)tp_degree;
+	if ( status == SPARK_STATUS_OK && local_experts != experts ) status = SparkOpsRouteLocal(stage->ops, queue, scratch->experts, &route);
 	if ( out_route != 0 ) *out_route = route;
 	return status;
 }

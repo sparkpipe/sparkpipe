@@ -1811,8 +1811,10 @@ CEILING = 381715
 # log-position scaling (+191 inference lines; exact).
 # Wave 17 Metal affine RMSNorm residual mix + Muse-Spark exact F32 stream and
 # zero-centered (1+w) norms (+66 inference lines; exact).
-CEILING = 261638
-INFERENCE_CEILING = 178921
+# Wave 18 shared SparkDeviceRankPath (rank00 & rank0 support) + LongCat TP=1
+# zero-expert route masking (+25 inference, -6 tools = +19 net lines; exact).
+CEILING = 261657
+INFERENCE_CEILING = 178946
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 43931
