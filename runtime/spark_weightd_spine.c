@@ -276,6 +276,40 @@ static uint32_t spine_load_args_ok(
 	return spine_valid(manifest, pack_bytes, 0u);
 }
 
+static SparkStatus spine_check_dest(
+	const SparkWeightdManifest *manifest,
+	const void *destination,
+	uint64_t capacity)
+{
+	if (manifest->spine_allocation_bytes > capacity || capacity > SIZE_MAX) {
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	if (manifest->spine_allocation_bytes != 0u &&
+		(destination == 0 || ((uintptr_t)destination & 255u) != 0u)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	return SPARK_STATUS_OK;
+}
+
+static void spine_save_receipt(
+	const char *pack_path,
+	int32_t fd,
+	const struct stat *before,
+	const char *sha256,
+	const char *ck_hex)
+{
+	SparkStatus status;
+	if (ck_hex[0] == 0) {
+		return;
+	}
+	status = SparkWeightdReceiptRecord(pack_path, fd, before, sha256, ck_hex, "client");
+	if (status != SPARK_STATUS_OK) {
+		fprintf(stderr,
+			"weightd spine path=%s receipt not written status=%s: the next load verifies again\n",
+			pack_path, SparkStatusToString(status));
+	}
+}
+
 SparkStatus SparkWeightdSpineLoadEnsured(
 	const char *pack_path,
 	int32_t fd,
@@ -295,17 +329,12 @@ SparkStatus SparkWeightdSpineLoadEnsured(
 	if (spine_load_args_ok(pack_path, fd, manifest, pack_bytes, sha256) == 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	if (manifest->spine_allocation_bytes > capacity || capacity > SIZE_MAX) {
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	status = spine_check_dest(manifest, destination, capacity);
+	if (status != SPARK_STATUS_OK) {
+		return status;
 	}
-	if (manifest->spine_allocation_bytes != 0u &&
-		(destination == 0 || ((uintptr_t)destination & 255u) != 0u)) {
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (fstat(fd, &before) != 0 || S_ISREG(before.st_mode) == 0) {
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	}
-	if (before.st_size < 0 || (uint64_t)before.st_size != pack_bytes) {
+	if (fstat(fd, &before) != 0 || S_ISREG(before.st_mode) == 0 ||
+		before.st_size < 0 || (uint64_t)before.st_size != pack_bytes) {
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	memset(&sink, 0, sizeof(sink));
@@ -320,14 +349,7 @@ SparkStatus SparkWeightdSpineLoadEnsured(
 	if (fstat(fd, &after) != 0 || SparkWeightdPackStatSame(&before, &after) == 0) {
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	if (ck_hex[0] != 0) {
-		status = SparkWeightdReceiptRecord(pack_path, fd, &before, sha256, ck_hex, "client");
-		if (status != SPARK_STATUS_OK) {
-			fprintf(stderr,
-				"weightd spine path=%s receipt not written status=%s: the next load verifies again\n",
-				pack_path, SparkStatusToString(status));
-		}
-	}
+	spine_save_receipt(pack_path, fd, &before, sha256, ck_hex);
 	return SPARK_STATUS_OK;
 }
 

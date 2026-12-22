@@ -137,6 +137,25 @@ static SparkStatus prepare_groups(
 	return SPARK_STATUS_OK;
 }
 
+static uint32_t lease_acquire_args_ok(
+	const SparkWeightdLeaseTable *table,
+	uint64_t owner,
+	uint32_t lane,
+	const SparkWeightdExpertKey *keys,
+	uint32_t count)
+{
+	if (table == 0 || owner == 0u || keys == 0) {
+		return 0u;
+	}
+	if (count == 0u || count > SPARK_WEIGHTD_LEASE_GROUPS_MAX) {
+		return 0u;
+	}
+	if (lane != SPARK_WEIGHTD_LANE_NONE && lane >= SPARK_WEIGHTD_MESH_MAX_LANES) {
+		return 0u;
+	}
+	return 1u;
+}
+
 SparkStatus SparkWeightdLeaseAcquire(
 	SparkWeightdLeaseTable *table,
 	uint64_t owner,
@@ -153,13 +172,7 @@ SparkStatus SparkWeightdLeaseAcquire(
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	*identifier = 0u;
-	if (table == 0 || owner == 0u || keys == 0) {
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (count == 0u || count > SPARK_WEIGHTD_LEASE_GROUPS_MAX) {
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (lane != SPARK_WEIGHTD_LANE_NONE && lane >= SPARK_WEIGHTD_MESH_MAX_LANES) {
+	if (lease_acquire_args_ok(table, owner, lane, keys, count) == 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	if (table->next_identifier == UINT64_MAX) {
@@ -264,27 +277,14 @@ SparkStatus SparkWeightdLeaseReleaseForLane(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdRouteKeys(
-	uint32_t layer,
+static SparkStatus route_count_needed(
 	const uint32_t *offsets,
 	uint32_t expert_count,
 	uint32_t packed_rows,
-	SparkWeightdExpertKey *keys,
-	uint32_t capacity,
-	uint32_t *count)
+	uint32_t *needed_out)
 {
 	uint32_t i;
 	uint32_t needed = 0u;
-	if (count == 0) {
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	*count = 0u;
-	if (offsets == 0 || keys == 0 || expert_count == 0u) {
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (expert_count > SPARK_WEIGHTD_RANGE_COUNT_MAX || packed_rows == 0u) {
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
 	if (offsets[0] != 0u || offsets[expert_count] != packed_rows) {
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
@@ -295,6 +295,34 @@ SparkStatus SparkWeightdRouteKeys(
 		if (offsets[i] != offsets[i + 1u]) {
 			needed++;
 		}
+	}
+	*needed_out = needed;
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkWeightdRouteKeys(
+	uint32_t layer,
+	const uint32_t *offsets,
+	uint32_t expert_count,
+	uint32_t packed_rows,
+	SparkWeightdExpertKey *keys,
+	uint32_t capacity,
+	uint32_t *count)
+{
+	SparkStatus status;
+	uint32_t i;
+	uint32_t needed = 0u;
+	if (count == 0) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	*count = 0u;
+	if (offsets == 0 || keys == 0 || expert_count == 0u ||
+		expert_count > SPARK_WEIGHTD_RANGE_COUNT_MAX || packed_rows == 0u) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	status = route_count_needed(offsets, expert_count, packed_rows, &needed);
+	if (status != SPARK_STATUS_OK) {
+		return status;
 	}
 	if (needed > capacity) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
