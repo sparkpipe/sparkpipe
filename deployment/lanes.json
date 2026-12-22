@@ -351,7 +351,7 @@
         }
       },
       "taps": {
-        "entries": "o1,o16,o31,o46,o61,final",
+        "entries": "o1,o16,o31,o46,o61",
         "rank": 15,
         "stream": "10.10.250.2:7731",
         "window": 128
@@ -404,7 +404,7 @@
         }
       },
       "taps": {
-        "entries": "o1,o16,o31,o46,o61,final",
+        "entries": "o1,o16,o31,o46,o61",
         "rank": 15,
         "stream": "10.10.250.2:7811",
         "window": 128
@@ -478,7 +478,7 @@
         "host": "127.0.0.1",
         "port": 7752,
         "target_model": "qwen3.8-max",
-        "depth": 6,
+        "depth": 5,
         "wait_ms": 8,
         "min_confidence": 0.14
       },

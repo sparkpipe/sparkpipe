@@ -245,7 +245,7 @@
       "model": "qwen27bdspine",
       "revision": "ac90f1df842e",
       "context_bytes": 8589934592,
-      "wait_ms": 30
+      "wait_ms": 18
     }
   }
  ]
