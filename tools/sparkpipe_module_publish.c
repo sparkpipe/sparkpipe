@@ -23,49 +23,28 @@ static int32_t spark_parse_option(
     const char *value,
     SparkModulePublishRequest *request)
 {
-    if (strcmp(argument, "--library") == 0) {
-        request->library_root = value;
-        return 1;
-    }
-    if (strcmp(argument, "--module") == 0) {
-        request->module_id = value;
-        return 1;
-    }
-    if (strcmp(argument, "--target") == 0) {
-        request->target = value;
-        return 1;
-    }
-    if (strcmp(argument, "--link-unit") == 0) {
-        request->link_unit_path = value;
-        return 1;
-    }
-    if (strcmp(argument, "--recipe") == 0) {
-        request->validation_recipe = value;
-        return 1;
-    }
-    if (strcmp(argument, "--initialize") == 0) {
-        request->initialize_symbol = value;
-        return 1;
-    }
-    if (strcmp(argument, "--execute") == 0) {
-        request->execute_symbol = value;
-        return 1;
-    }
-    if (strcmp(argument, "--admit") == 0) {
-        request->admit_symbol = value;
-        return 1;
-    }
-    if (strcmp(argument, "--snapshot") == 0) {
-        request->snapshot_symbol = value;
-        return 1;
-    }
-    if (strcmp(argument, "--destroy") == 0) {
-        request->destroy_symbol = value;
-        return 1;
-    }
-    if (strcmp(argument, "--validator") == 0) {
-        request->validator_path = value;
-        return 1;
+    struct {
+        const char *flag;
+        const char **dest;
+    } opts[] = {
+        {"--library", &request->library_root},
+        {"--module", &request->module_id},
+        {"--target", &request->target},
+        {"--link-unit", &request->link_unit_path},
+        {"--recipe", &request->validation_recipe},
+        {"--initialize", &request->initialize_symbol},
+        {"--execute", &request->execute_symbol},
+        {"--admit", &request->admit_symbol},
+        {"--snapshot", &request->snapshot_symbol},
+        {"--destroy", &request->destroy_symbol},
+        {"--validator", &request->validator_path}
+    };
+    uint32_t count = (uint32_t)(sizeof(opts) / sizeof(opts[0]));
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (strcmp(argument, opts[i].flag) == 0) {
+            *opts[i].dest = value;
+            return 1;
+        }
     }
     return 0;
 }
