@@ -224,6 +224,7 @@ typedef struct SparkDeviceAttentionWeights
 	SparkTensor q_norm;
 	SparkTensor k_norm;
 	SparkTensor sinks;
+	SparkTensor gate_bias;
 } SparkDeviceAttentionWeights;
 
 typedef struct SparkDeviceAttentionScratch

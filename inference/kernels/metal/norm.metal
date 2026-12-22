@@ -1,5 +1,4 @@
 #include "inference/kernels/metal/common.metal"
-
 kernel void spark_rmsnorm_residual(constant SparkNormParams &p [[buffer(0)]], device ushort *hidden [[buffer(1)]],
 	device const ushort *addend [[buffer(2)]], device const float *weight [[buffer(3)]], device ushort *output [[buffer(4)]],
 	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]],
@@ -116,7 +115,6 @@ kernel void spark_rmsnorm_residual(constant SparkNormParams &p [[buffer(0)]], de
 		y[i] = SparkMathFloatToBf16(wless ? value * scale : p.round_first != 0u ? SparkMathNormGainRounded(value * scale, weight[i]) : value * scale * weight[i]);
 	}
 }
-
 kernel void spark_rmsnorm_bf16(constant SparkNormParams &p [[buffer(0)]], device const ushort *input [[buffer(1)]],
 	device const ushort *weight [[buffer(2)]], device ushort *output [[buffer(3)]], uint row [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
@@ -640,13 +638,10 @@ kernel void spark_rmsnorm_branches(constant SparkBranchNormParams &p [[buffer(0)
 			}
 			else
 			{
-				ol = SparkRoundBf16x4(hl + SparkRoundBf16x4(al[j] * scale_a * wol));
-				oh = SparkRoundBf16x4(hh + SparkRoundBf16x4(ah[j] * scale_a * woh));
-				if ( p.has_scalar != 0u )
-				{
-					ol *= gain;
-					oh *= gain;
-				}
+				const float os = p.output_scale != 0.0f ? p.output_scale : 1.0f;
+				ol = SparkRoundBf16x4(fma(SparkRoundBf16x4(al[j] * scale_a * wol), os, hl));
+				oh = SparkRoundBf16x4(fma(SparkRoundBf16x4(ah[j] * scale_a * woh), os, hh));
+				if ( p.has_scalar != 0u ) { ol *= gain; oh *= gain; }
 			}
 			((device uint4 *)h)[v] = SparkPack8(ol, oh);
 		}
@@ -681,12 +676,12 @@ kernel void spark_rmsnorm_branches(constant SparkBranchNormParams &p [[buffer(0)
 			h[i] = SparkMathFloatToBf16(SparkResGate1(SparkMathBf16ToFloat(a[i]), scale_a, output_weight[i], scalar[i], SparkMathBf16ToFloat(h[i])));
 		else
 		{
-			const float added = SparkMathRoundBf16(SparkMathBf16ToFloat(h[i]) + SparkMathRoundBf16(SparkMathBf16ToFloat(a[i]) * scale_a * output_weight[i]));
+			const float os = p.output_scale != 0.0f ? p.output_scale : 1.0f;
+			const float added = SparkMathRoundBf16(fma(SparkMathRoundBf16(SparkMathBf16ToFloat(a[i]) * scale_a * output_weight[i]), os, SparkMathBf16ToFloat(h[i])));
 			h[i] = SparkMathFloatToBf16(p.has_scalar != 0u ? added * scalar[0] : added);
 		}
 	}
 }
-
 kernel void spark_rmsnorm_scaled(constant SparkBranchNormParams &p [[buffer(0)]], device const ushort *input [[buffer(1)]],
 	device const float *scale [[buffer(2)]], device ushort *output [[buffer(3)]], uint row [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
@@ -749,13 +744,11 @@ kernel void spark_rmsnorm_scaled(constant SparkBranchNormParams &p [[buffer(0)]]
 		y[i] = SparkMathFloatToBf16(SparkMathRoundBf16(normed * scale[i]) * p.output_scale);
 	}
 }
-
 static inline device const ushort *SparkAttnResSource(constant SparkAttnResParams &p, device const ushort *bank, device const ushort *partial, uint source,
 	uint row)
 {
 	return source + 1u == p.sources ? partial + (ulong)row * p.dimension : bank + ((ulong)source * p.rows + row) * p.dimension;
 }
-
 kernel void spark_attnres_score(constant SparkAttnResParams &p [[buffer(0)]], device const ushort *bank [[buffer(1)]],
 	device const ushort *partial [[buffer(2)]], device const ushort *weight [[buffer(3)]], device float *scores [[buffer(4)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]],
@@ -816,7 +809,6 @@ kernel void spark_attnres_score(constant SparkAttnResParams &p [[buffer(0)]], de
 	if ( tid == 0u )
 		scores[(ulong)row * p.score_stride + source] = acc;
 }
-
 kernel void spark_attnres_mix(constant SparkAttnResParams &p [[buffer(0)]], device const ushort *bank [[buffer(1)]],
 	device const ushort *partial [[buffer(2)]], device const float *scores [[buffer(3)]], device ushort *output [[buffer(4)]],
 	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])

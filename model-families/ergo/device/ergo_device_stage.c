@@ -149,15 +149,15 @@ static SparkStatus ErgoDeviceMoe(ErgoDeviceState *state, const SparkDeviceFrame 
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows, routes = rows * kTopK;
 	SparkRouteParams route;
-	SparkGemvParams up_p = { .rows = routes, .input_dimension = kHidden, .input_stride = kHidden,
+	SparkGemvParams up_p = { .rows = routes, .input_dimension = kHidden, .input_stride = kHidden, .route_divisor = kTopK,
 		.output_dimension = kMoeInter, .output_stride = kMoeInter, .projection = SPARK_PROJECTION_GEMV, .row_exact = s->step_exact };
-	SparkGemvParams dn_p = { .rows = routes, .input_dimension = kMoeInter, .input_stride = kMoeInter,
+	SparkGemvParams dn_p = { .rows = routes, .input_dimension = kMoeInter, .input_stride = kMoeInter, .route_divisor = 1u,
 		.output_dimension = kHidden, .output_stride = kHidden, .projection = SPARK_PROJECTION_GEMV, .row_exact = s->step_exact };
 	const SparkNormParams en = { .rows = routes, .dimension = kHidden, .input_stride = kHidden, .output_stride = kHidden,
 		.has_addend = 2u, .write_sum = state->local_experts, .epsilon = kEps, .weightless = 2u };
 	SparkStatus status = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router,
 		l->router_bias, state->router_logits, &state->experts, rows, kHidden, kExperts,
-		state->local_experts, kTopK, state->tp_degree, kRoutedScale, 0u, 0u, 0u, 0u, kHidden, &route);
+		state->local_experts, kTopK, state->tp_degree, kRoutedScale, 1u, 0u, 0u, 0u, kHidden, &route);
 	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->normed, l->moe_up.values,
 		l->moe_up.scale, state->experts.act, state->experts.experts, state->local_experts, &up_p));
 	SPARK_TRY(status, ErgoRelu2(s, frame->queue, state->experts.act, routes, kMoeInter));

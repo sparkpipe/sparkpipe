@@ -192,7 +192,7 @@ typedef struct SparkHeadGateParams
 	uint32_t activation;
 	uint32_t gate_head_stride;
 	uint32_t gate_offset;
-	uint32_t pad;
+	uint32_t has_bias;
 } SparkHeadGateParams;
 
 typedef struct SparkGemvParams

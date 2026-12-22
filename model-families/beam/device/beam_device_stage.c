@@ -1,3 +1,4 @@
+#include <math.h>
 #include "inference/runner/device_stage_c.h"
 #include "sparkpipe/spark_beam_device_stage.h"
 #include "sparkpipe/spark_beam_model.h"
@@ -14,7 +15,7 @@ static const float kEps = SPARK_BEAM_MODEL_RMS_EPS;
 
 typedef struct BeamLayer
 {
-	SparkTensor input_norm, post_attn_norm, pre_ffn_norm, post_ffn_norm, attn_gate_bias, router, router_bias;
+	SparkTensor input_norm, post_attn_norm, pre_ffn_norm, post_ffn_norm, router, router_bias;
 	SparkDeviceAttentionWeights attention;
 	SparkDeviceFfnWeights ffn;
 	SparkDeviceExpertMatrix gate, up, down;
@@ -129,7 +130,7 @@ static SparkStatus BeamBindWeights(void *raw, const SparkStageRunnerDeviceWeight
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "post_attn_norm", "f32", (uint64_t)kHidden * sizeof(float), &l->post_attn_norm));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "pre_ffn_norm", "f32", (uint64_t)kHidden * sizeof(float), &l->pre_ffn_norm));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "post_ffn_norm", "f32", (uint64_t)kHidden * sizeof(float), &l->post_ffn_norm));
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_gate_bias", "f32", (uint64_t)lh * sizeof(float), &l->attn_gate_bias));
+		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_gate_bias", "f32", (uint64_t)lh * 4u, &l->attention.gate_bias));
 		SPARK_TRY(status, SparkDeviceAttentionBind(s, weights, i, attn, &l->attention));
 		if ( i < kDenseLayers ) { SPARK_TRY(status, SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn)); continue; }
 		if ( SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16", (uint64_t)kExperts * kHidden * 2u, &l->router) != SPARK_STATUS_OK )
@@ -159,6 +160,15 @@ static SparkStatus BeamRoutedMlp(BeamState *state, const SparkDeviceFrame *frame
 	return status;
 }
 
+static SparkStatus BeamDepth(SparkDeviceStage *s, const SparkDeviceFrame *f, SparkTensor br, SparkTensor w, uint32_t n)
+{
+	const float hs = (float)(1.0 / sqrt((double)n)), rs = (float)sqrt(((double)n - 1.0) / (double)n);
+	const SparkBranchNormParams p = { .rows = f->t.rows, .dimension = kHidden, .branch_stride = kHidden,
+		.hidden_stride = kHidden, .branches = 1u, .epsilon = kEps, .output_scale = hs };
+	SparkStatus st = SparkOpsScaleRows(s->ops, f->queue, f->t.hidden, (uint64_t)f->t.rows * kHidden, rs);
+	SPARK_TRY(st, SparkOpsRmsNormBranches(s->ops, f->queue, f->t.hidden, br, 0, 0, 0, w, 0, &p));
+	return st;
+}
 static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	BeamState *state = (BeamState *)model;
@@ -173,13 +183,13 @@ static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, Spark
 		SPARK_TRY(status, SparkDeviceAttention(s, frame.queue, full ? &state->full : &state->sliding,
 			full ? &state->full_rope : &state->sliding_rope, &frame.t, &l->attention, i, &state->attention, state->normed, state->partial));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, 0, 0, 0, l->post_attn_norm, 0));
+		SPARK_TRY(status, BeamDepth(s, &frame, state->partial, l->post_attn_norm, 2u * (i + 1u)));
 		SPARK_TRY(status, SparkDeviceStageRmsNorm(s, &frame, l->pre_ffn_norm, state->normed));
 		SPARK_TRY(status, i < kDenseLayers
 			? SparkDeviceGatedFfn(s, frame.queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn, &state->ffn_scratch, state->normed, state->partial)
 			: BeamRoutedMlp(state, &frame, l));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, 0, 0, 0, l->post_ffn_norm, 0));
+		SPARK_TRY(status, BeamDepth(s, &frame, state->partial, l->post_ffn_norm, 2u * (i + 1u) + 1u));
 		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
 	}
 	return status;
