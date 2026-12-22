@@ -8,7 +8,7 @@
 #define DSPARK_STD_MAX_WINDOW 8192u
 #define DSPARK_STD_MAX_RUNS 256u
 #define DSPARK_STD_MAX_BRANCHES 2u
-#define DSPARK_STD_MAX_BRANCH_LEN 4u
+#define DSPARK_STD_MAX_BRANCH_LEN 2u
 
 typedef enum DsparkAttnKind { DSPARK_ATTN_RING_SPLIT_MHA64 = 0, DSPARK_ATTN_RING_SPLIT_GQA128 = 1, DSPARK_ATTN_RING_SINGLE_PASS = 2, DSPARK_ATTN_PAGED_GQA128 = 3 } DsparkAttnKind;
 typedef struct DsparkStandardLayer { const uint16_t *input_norm, *post_norm, *q, *k, *v, *o, *q_norm, *k_norm, *gate, *up, *down; } DsparkStandardLayer;
