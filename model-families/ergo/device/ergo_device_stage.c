@@ -10,16 +10,14 @@ static const float kEps = 1.0e-12f, kRopeTheta = 1000000.0f, kAttnScale = 0.0883
 
 static bool ErgoIsFull(uint32_t layer) { return ((layer + 1u) % 4u) == 0u; }
 
-typedef struct ErgoDeviceLayer
-{
+typedef struct ErgoDeviceLayer {
 	SparkTensor input_norm, post_attn_norm, post_attn_scale, ffn_norm, post_ffn_norm, post_ffn_scale;
 	SparkTensor ffn_up, ffn_down, router, router_bias, expert_norm, shared_up, shared_down, shared_norm;
 	SparkDeviceAttentionWeights attention;
 	SparkDeviceExpertMatrix moe_up, moe_down;
 } ErgoDeviceLayer;
 
-typedef struct ErgoDeviceState
-{
+typedef struct ErgoDeviceState {
 	SparkDeviceStageBase base;
 	uint32_t tp_degree, dense_rows, shared_rows, local_experts;
 	SparkDeviceAttentionShape sliding, full;
@@ -32,8 +30,7 @@ typedef struct ErgoDeviceState
 
 static void ErgoDevicePreInit(void *raw, const void *variant) { ((ErgoDeviceState *)raw)->tp_degree = *(const uint32_t *)variant; }
 
-static void ErgoDeviceShapes(void *raw)
-{
+static void ErgoDeviceShapes(void *raw) {
 	ErgoDeviceState *s = (ErgoDeviceState *)raw;
 	s->dense_rows = kDenseInter / s->tp_degree;
 	s->shared_rows = kSharedInter / s->tp_degree;
@@ -48,41 +45,34 @@ static void ErgoDeviceShapes(void *raw)
 	s->full.window = 0u;
 }
 
-static SparkStatus ErgoDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request)
-{
+static SparkStatus ErgoDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
 	ErgoDeviceState *state = (ErgoDeviceState *)raw;
-	SparkDeviceStage *s = &state->base.stage;
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", EG_LAYERS }, { "full_layers", kFullLayers },
 		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "dense_rows", state->dense_rows },
 		{ "shared_rows", state->shared_rows }, { "sliding_window", kWindow }, { "experts", kExperts },
 		{ "local_experts", state->local_experts }, { "top_k", kTopK }, { "moe_intermediate", kMoeInter } };
-	return SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
+	return SparkDeviceStageExpectConfig(&state->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));
 }
 
-static uint32_t ErgoDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
-{
+static uint32_t ErgoDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices) {
 	ErgoDeviceState *state = (ErgoDeviceState *)raw;
 	SparkDeviceStage *s = &state->base.stage;
-	const uint64_t rows = s->max_rows, hidden = kHidden, routes = rows * kTopK;
-	const uint64_t fused = SparkDeviceAttentionFusedWidth(&state->sliding);
+	const uint64_t rows = s->max_rows, hidden = kHidden, routes = rows * kTopK, fused = SparkDeviceAttentionFusedWidth(&state->sliding);
 	const uint64_t query = SparkDeviceAttentionQueryWidth(&state->sliding), kv = SparkDeviceAttentionKvWidth(&state->sliding);
 	const uint64_t ffn = SparkDeviceStageMax(state->dense_rows, state->shared_rows);
 	const SparkDeviceStageSlice plan[] = {
 		{ rows * hidden * 2u, &state->normed }, { rows * hidden * 2u, &state->partial }, { rows * hidden * 2u, &state->shared_out },
-		{ rows * ffn * 2u, &state->dense_act }, { rows * kExperts * sizeof(float), &state->router_logits },
-		{ rows * fused * 2u, &state->attention.qkv },
+		{ rows * ffn * 2u, &state->dense_act }, { rows * kExperts * sizeof(float), &state->router_logits }, { rows * fused * 2u, &state->attention.qkv },
 		{ state->tp_degree > 1u ? rows * fused / state->tp_degree * 2u : 0u, &state->attention.qkv_local },
 		{ state->tp_degree > 1u ? rows * fused * 2u : 0u, &state->attention.qkv_gathered },
 		{ rows * query * 2u, &state->attention.query }, { rows * kv * 2u, &state->attention.key },
 		{ rows * kv * 2u, &state->attention.value }, { rows * query * 2u, &state->attention.gated },
-		{ SparkOpsAttentionScratchBytes(s->max_rows, kHeads, kHeadDim, s->max_positions), &state->attention.records }
-	};
+		{ SparkOpsAttentionScratchBytes(s->max_rows, kHeads, kHeadDim, s->max_positions), &state->attention.records } };
 	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
-static SparkStatus ErgoDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
-{
+static SparkStatus ErgoDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
 	ErgoDeviceState *s = (ErgoDeviceState *)raw;
 	(void)request;
 	SparkDeviceAttentionRopePrepare(&s->sliding, &s->sliding_rope);
@@ -124,11 +114,36 @@ static SparkStatus ErgoDeviceBindWeights(void *raw, const SparkStageRunnerDevice
 	return status;
 }
 
-static SparkStatus ErgoDevicePostBranch(ErgoDeviceState *state, const SparkDeviceFrame *frame, SparkTensor norm, SparkTensor scale)
+static SparkStatus ErgoDevicePostBranch(ErgoDeviceState *state, const SparkDeviceFrame *frame,
+	SparkTensor norm, SparkTensor scale)
 {
-	return SparkDeviceBranchNorm(&state->base.stage, frame->queue, &frame->t, state->partial, 0, 0, 0, norm, &scale);
+	const SparkBranchNormParams p = { .rows = frame->t.rows, .dimension = kHidden, .branch_stride = kHidden,
+		.hidden_stride = kHidden, .branches = 1u, .has_scalar = 2u, .epsilon = kEps };
+	return SparkOpsRmsNormBranches(state->base.stage.ops, frame->queue, frame->t.hidden,
+		state->partial, 0, 0, 0, norm, &scale, &p);
 }
-
+static SparkStatus ErgoRelu2(SparkDeviceStage *s, SparkDeviceQueue *q, SparkTensor buf, uint32_t rows, uint32_t dim)
+{
+	const SparkHeadGateParams p = { .rows = rows, .heads = 1u, .head_dimension = dim,
+		.gate_stride = dim, .gate_head_stride = dim, .activation = SPARK_HEAD_GATE_RELU };
+	return SparkOpsHeadGate(s->ops, q, buf, buf, &p);
+}
+static SparkStatus ErgoDeviceSharedFfn(ErgoDeviceState *state, const SparkDeviceFrame *frame, const ErgoDeviceLayer *l)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t rows = frame->t.rows;
+	const SparkNormParams sn = SparkDeviceStageNormParams(rows, kHidden, kEps);
+	SparkStatus status = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->shared_up,
+		state->dense_act, state->shared_rows, rows, kHidden, state->shared_rows);
+	SPARK_TRY(status, ErgoRelu2(s, frame->queue, state->dense_act, rows, state->shared_rows));
+	SPARK_TRY(status, SparkDeviceLinear(s, frame->queue, state->dense_act, state->shared_rows, l->shared_down,
+		state->shared_out, kHidden, rows, state->shared_rows, kHidden));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->queue, state->partial, rows));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->queue, state->shared_out, rows));
+	SPARK_TRY(status, SparkOpsRmsNormResidual(s->ops, frame->queue, state->shared_out, 0, l->shared_norm, state->shared_out, &sn));
+	SPARK_TRY(status, SparkOpsAddRows(s->ops, frame->queue, state->partial, state->shared_out, rows, kHidden, kHidden, kHidden));
+	return status;
+}
 static SparkStatus ErgoDeviceMoe(ErgoDeviceState *state, const SparkDeviceFrame *frame, const ErgoDeviceLayer *l)
 {
 	SparkDeviceStage *s = &state->base.stage;
@@ -138,15 +153,20 @@ static SparkStatus ErgoDeviceMoe(ErgoDeviceState *state, const SparkDeviceFrame 
 		.output_dimension = kMoeInter, .output_stride = kMoeInter, .projection = SPARK_PROJECTION_GEMV, .row_exact = s->step_exact };
 	SparkGemvParams dn_p = { .rows = routes, .input_dimension = kMoeInter, .input_stride = kMoeInter,
 		.output_dimension = kHidden, .output_stride = kHidden, .projection = SPARK_PROJECTION_GEMV, .row_exact = s->step_exact };
-	SparkStatus status = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router, l->router_bias, state->router_logits,
-		&state->experts, rows, kHidden, kExperts, state->local_experts, kTopK, state->tp_degree, kRoutedScale, 0u, 0u, 0u, 0u, kHidden, &route);
-	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->normed, l->moe_up.values, l->moe_up.scale, state->experts.act,
-		state->experts.experts, state->local_experts, &up_p));
-	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->experts.act, l->moe_down.values, l->moe_down.scale, state->experts.out,
-		state->experts.experts, state->local_experts, &dn_p));
-	SPARK_TRY(status, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->shared_up, state->dense_act, state->shared_rows, rows, kHidden, state->shared_rows));
-	SPARK_TRY(status, SparkDeviceLinear(s, frame->queue, state->dense_act, state->shared_rows, l->shared_down, state->shared_out, kHidden, rows, state->shared_rows, kHidden));
-	SPARK_TRY(status, SparkOpsRouteCombineWeightedShared(s->ops, frame->queue, state->experts.out, state->experts.weights, state->shared_out, state->partial, &route));
+	const SparkNormParams en = { .rows = routes, .dimension = kHidden, .input_stride = kHidden, .output_stride = kHidden,
+		.has_addend = 2u, .write_sum = state->local_experts, .epsilon = kEps, .weightless = 2u };
+	SparkStatus status = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router,
+		l->router_bias, state->router_logits, &state->experts, rows, kHidden, kExperts,
+		state->local_experts, kTopK, state->tp_degree, kRoutedScale, 0u, 0u, 0u, 0u, kHidden, &route);
+	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->normed, l->moe_up.values,
+		l->moe_up.scale, state->experts.act, state->experts.experts, state->local_experts, &up_p));
+	SPARK_TRY(status, ErgoRelu2(s, frame->queue, state->experts.act, routes, kMoeInter));
+	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->experts.act, l->moe_down.values,
+		l->moe_down.scale, state->experts.out, state->experts.experts, state->local_experts, &dn_p));
+	SPARK_TRY(status, SparkOpsRmsNormResidual(s->ops, frame->queue, state->experts.out,
+		&state->experts.experts, l->expert_norm, state->experts.out, &en));
+	SPARK_TRY(status, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights, state->partial, &route));
+	SPARK_TRY(status, ErgoDeviceSharedFfn(state, frame, l));
 	return status;
 }
 
@@ -169,10 +189,11 @@ static SparkStatus ErgoDeviceStep(void *model, const SparkStageRunnerStep *step,
 		if ( i == 0u )
 		{
 			SPARK_TRY(status, SparkDeviceLinear(s, frame.queue, state->normed, kHidden, l->ffn_up, state->dense_act, state->dense_rows, frame.t.rows, kHidden, state->dense_rows));
+			SPARK_TRY(status, ErgoRelu2(s, frame.queue, state->dense_act, frame.t.rows, state->dense_rows));
 			SPARK_TRY(status, SparkDeviceLinear(s, frame.queue, state->dense_act, state->dense_rows, l->ffn_down, state->partial, kHidden, frame.t.rows, state->dense_rows, kHidden));
+			SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		}
 		else SPARK_TRY(status, ErgoDeviceMoe(state, &frame, l));
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, ErgoDevicePostBranch(state, &frame, l->post_ffn_norm, l->post_ffn_scale));
 		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
 	}
