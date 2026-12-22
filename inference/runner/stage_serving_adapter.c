@@ -396,7 +396,7 @@ static int StageServingTapWait(SparkStageServingState *s)
 static int StageServingTapFlush(SparkStageServingState *state)
 {
 	if ( state->tap_socket < 0 || state->tap_buffered == 0u ) { state->tap_buffered = 0u; return 0; }
-	if ( state->tap_thread_live == 0u || state->tap_buffered < STAGE_SERVING_TAP_SEND_BUFFER_BYTES )
+	if ( state->tap_thread_live == 0u || state->tap_buffered < 65536u )
 	{ const int rc = StageServingTapWait(state) != 0 ? -1 : StageServingTapSend(state->tap_socket, state->tap_buffer, state->tap_buffered); state->tap_buffered = 0u; return rc; }
 	pthread_mutex_lock(&state->tap_lock);
 	while ( state->tap_async_bytes != 0u ) pthread_cond_wait(&state->tap_cond, &state->tap_lock);
