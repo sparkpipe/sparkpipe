@@ -6,14 +6,11 @@ import pathlib
 import sys
 import tempfile
 import time
-
 import aiohttp
 from aiohttp import web
-
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "serving"))
 import model_swap  # noqa: E402
-
 GIB = 2 ** 30
 FAKE_SSH = """import os, re, sys, time
 with open(os.path.join(os.path.dirname(sys.argv[0]), "raw.log"), "a") as raw:
@@ -29,32 +26,24 @@ for command in re.findall(r"[(] (.+?) [)]", sys.argv[2]) or [sys.argv[2]]:
     elif words[0] == "STOP":
         time.sleep(0.3)
 """
-
-
 def model(name, port, state):
     return {"id": name, "kv_label": name + "_stage", "node_memory_bytes": 10 * GIB, "node_reclaim": "RECLAIM " + name,
             "node_start": f"START {name}", "node_ready": "READY {run_id}", "node_stop": f"STOP {name}",
             "api_start": f"touch {state}/api-started-{name}", "api_stop": f"rm -f {state}/api-started-{name}",
             "health": f"http://127.0.0.1:{port}/{name}"}
-
-
 async def wait_idle(swapper, limit):
     begun = time.monotonic()
     while (swapper.state == "swapping" or (swapper.task is not None and not swapper.task.done())) and time.monotonic() - begun < limit:
         await asyncio.sleep(0.05)
-
-
 async def scenario():
     with tempfile.TemporaryDirectory() as state:
         pathlib.Path(state, "fake_ssh.py").write_text(FAKE_SSH)
         pathlib.Path(state, "api-started-old").touch()
         log = pathlib.Path(state, "ssh.log")
-
         async def health(request):
             name = request.match_info["name"]
             up = pathlib.Path(state, f"api-started-{name}").exists()
             return web.json_response({"connected_ranks": 2 if up else 0, "live_requests": 0})
-
         engines = web.Application()
         engines.router.add_get("/{name}", health)
         engine_runner = web.AppRunner(engines)
@@ -103,8 +92,6 @@ async def scenario():
         await control_runner.cleanup()
         await engine_runner.cleanup()
         return results
-
-
 def main():
     r = asyncio.run(scenario())
     assert r["active_before"] == "old", r
@@ -129,6 +116,13 @@ def main():
     assert r["final"] == ("idle", "target", None), r
     assert r["final_history"][-2:] == [(None, None, True), (None, "target", True)], r["final_history"]
     print("PASS test_model_swap_deactivate: /deactivate stopped every model, released every KV pool and freed every model's cold arenas, left no active model, refused a second call while running, and an /activate sent during it ran after it")
-
-
 main()
+class TestCBInplace(unittest.TestCase):
+ def test_cb(self):
+  import importlib.util as iu,pathlib as pl,time as tm;from types import SimpleNamespace as S
+  s=iu.spec_from_file_location("_m",pl.Path(__file__).resolve().parents[1]/"tools/serving/model_swap.py");cb=iu.module_from_spec(s);s.loader.exec_module(cb)
+  c=["ssh","-J","s0"];m=cb.inject_ssh_mux(c,"f1");self.assertLess(m.index("ControlMaster=auto"),m.index("-J"))
+  cs=[];cb._CB_W.clear();fk=lambda x,**k:(cs.append(x),S(returncode=1 if"-O"in x else 0))[1];self.assertTrue(cb.prewarm_jump_master(m,runner=fk));self.assertIn("-MNf",cs[1]);self.assertEqual(cb.prepare_ssh_call(c,fk),c)
+  u=cb.upgrade_swap_config({"fleet":"f2","nodes":[f"s{i}"for i in range(16)],"ssh":c,"fan_concurrency":6,"drain_seconds":60,"models":[{"id":"q","warm_with_engines":False},{"id":"static:deepseek-v4.1-flash:0","warm_with_engines":False},{"id":"rollout","warm_with_engines":False,"node_start":"device_stage_runner"}]})
+  self.assertEqual((u["fan_concurrency"],u["drain_seconds"],[x["warm_with_engines"]for x in u["models"]]),(16,2,[True,False,False]))
+  t0=tm.monotonic();r=cb.parallel_rank_warmload([f"r{i}"for i in range(16)],["echo"],lambda i,n:tm.sleep(0.01),lambda i,n:tm.sleep(0.01),lambda i,n:"READY",lambda:tm.sleep(0.01),poll_s=0.01);self.assertEqual((r["ranks"],tm.monotonic()-t0<0.25),(16,True))
