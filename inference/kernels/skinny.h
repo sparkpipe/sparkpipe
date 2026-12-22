@@ -130,7 +130,28 @@ static inline int32_t LmSkinnyLaunchC(LmWeightFormat fmt, LmSkinnyArguments *a, 
 		SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension), SparkGpuArgU32(a->output_dimension), SparkGpuArgU32(a->output_row_stride), SparkGpuArgU32(a->output_column_offset), SparkGpuArgU32((uint32_t)a->scale.row_group_stride_entries)
 	};
 	uint32_t tile = 4u, kid = LmLinearSkl2DenseId(fmt, a->rows, &tile);
-	LmLinearSkl2CheckDenseArgs(ga, 16u); return LinearSkl2LaunchArgs(kid, (a->output_dimension + 7u) / 8u, (a->rows + tile - 1u) / tile, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	LmLinearSkl2CheckDenseArgs(ga, 16u);
+	return LinearSkl2LaunchArgs(kid, (a->output_dimension + 7u) / 8u, (a->rows + tile - 1u) / tile, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+static inline int32_t LmSkinnySwigluC(
+	LmWeightFormat fmt, const void *w, const uint16_t *act,
+	uint16_t *out_bf16, uint32_t k, uint32_t ffn_rows, SparkGpuStream sm)
+{
+	const uint32_t kid = LmSwigluKid(fmt);
+	const LmFormatMeta m = LmFormatInfo(fmt);
+	if ( kid == UINT32_MAX || w == 0 || act == 0 || out_bf16 == 0 || k == 0u ||
+		ffn_rows == 0u || (k % m.skinny_elements) != 0u ||
+		LmSkinnyAligned(w) == 0u || LmSkinnyAligned(act) == 0u )
+		return LM_LAUNCH_ERR_SHAPE;
+	LmWeightPrefetchNote(sm, w,
+		(uint64_t)2u * ffn_rows * (k / m.skinny_elements) * LM_SKINNY_CHUNK_BYTES);
+	const SparkGpuArg ga[5] = {
+		SparkGpuArgP(w), SparkGpuArgP(act), SparkGpuArgP(out_bf16),
+		SparkGpuArgU32(k), SparkGpuArgU32(ffn_rows)
+	};
+	return LinearSkl2LaunchArgs(kid, (ffn_rows + 7u) / 8u, 1u, 1u, 256u, 1u, 0u, sm,
+		ga, 5u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmSkinnyDenseC(LmWeightFormat fmt, const void *w, const uint16_t *act, uint16_t *ob, float *of, uint32_t r, uint32_t k, uint32_t n, uint32_t st, uint32_t off, SparkGpuStream sm, uint32_t any)

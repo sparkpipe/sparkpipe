@@ -1,0 +1,2 @@
+instantiate rmsnorm_fixed_pdl<1, 0> as rmsnorm_2560_exact;
+instantiate rmsnorm_fixed_pdl<1, 1> as fused_rmsnorm_2560_exact;

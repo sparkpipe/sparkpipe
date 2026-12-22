@@ -1,0 +1,67 @@
+macro delta_reg_io(IS_STORE, state_p, off, sr) {
+    unroll (k_ = 0..32) {
+        if constexpr (IS_STORE == 1) {
+            stg32_stream(ptr_add(state_p, off + (k_ << 7), 4), f32_as_u32(sr[k_]));
+        } else {
+            sr[k_] = u32_as_f32(ldg32_stream(ptr_add(state_p, off + (k_ << 7), 4)));
+        }
+    }
+}
+
+macro delta_reg_bounds(desc, seq, begin, count, has_sri) {
+    reg u32 end_ = 0;
+    conv_nonempty_bounds(seq, param_u64(desc, 16), param_u64(desc, 24), param_u64(desc, 80),
+        begin, end_, count, has_sri);
+}
+
+macro delta_reg_state_p(desc, seq, head, out_p) {
+    ureg u32 slot_ = ldg32_persist(ptr_add(param_u64(desc, 8), seq, 4));
+    out_p = ptr_add(ptr_add(param_u64(desc, 0), slot_, param_u32(desc, 88)), head, 65536);
+}
+
+@pdl @concept(recurrent) kernel[BLOCK_DELTA, 64] sh_delta_reg_128(blob[128, 8] desc) {
+    shared f32 key_s[128];
+    shared f32 query_s[128];
+    shared f32 forget_s[128];
+    shared f32 red_s[128];
+    shared f32 beta_s[4];
+    shared f32 coeff_s[32];
+    acqbulk();
+    ureg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    ureg u32 kh = param_u32(desc, 96);
+    if (ctaid_x() >= param_u32(desc, 104) || ctaid_y() >= kh || ctaid_z() >= 4) {
+        preexit();
+        return;
+    }
+    ureg u32 seq = ctaid_x();
+    ureg u32 head = ctaid_y();
+    ureg u32 col_base = ctaid_z() << 5;
+    reg u32 begin = 0;
+    reg u32 count = 0;
+    reg u32 has_sri = 0;
+    delta_reg_bounds(desc, seq, begin, count, has_sri);
+    ureg u64 state_p = 0;
+    delta_reg_state_p(desc, seq, head, state_p);
+    reg u32 io_off = (wid << 12) + col_base + lane;
+    reg f32 sr[32];
+    delta_reg_io(0, state_p, io_off, sr);
+    for (ureg u32 step = 0; step < count; step += 1) {
+        reg u32 cur = begin + step;
+        if (has_sri != 0) {
+            cur = ldg32_persist(ptr_add(param_u64(desc, 80), begin + step, 4));
+        }
+        reg u32 rh = cur * kh + head;
+        delta_stage_step_smem(wid, lane, rh,
+            param_u64(desc, 40), param_u64(desc, 32), param_u64(desc, 56), param_u64(desc, 64),
+            0.08838834613561630249f, key_s, query_s, forget_s, beta_s);
+        gdn_reg_step(1, wid, lane, wid << 5, sr, key_s, query_s, forget_s, red_s, coeff_s,
+            param_u64(desc, 48), rh * param_u32(desc, 100) * 128 + col_base + lane,
+            coeff_s, beta_s, beta_s, param_u64(desc, 72), (rh << 7) + col_base + lane);
+        barrier();
+    }
+    if (param_u32(desc, 108) != 0) {
+        delta_reg_io(1, state_p, io_off, sr);
+    }
+    preexit();
+}

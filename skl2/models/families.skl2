@@ -12,7 +12,7 @@ model qwen38_27b extends ReferenceHybridTransformer@latest {
     tp_degree = 4;
     gdn_key_dim = 128;
     gdn_val_dim = 128;
-    bundle_select = ["qwen_*", "!qwen_*_tp1", "!qwen_*_4_256*", "!qwen_*_24_4_256", "hc_*", "ple_*", "moe_*", "index_*", "ngram_*", "gdn_conv_split_tiled_4_128_pdl", "head_rmsnorm_*_128_bf16", "*rmsnorm*exact*", "swiglu_pdl_exact_bf16x8", "stage_row_dot_pdl_bf16x8"];
+    bundle_select = ["qwen_*", "!qwen_prior_kv_direct_4_256", "!qwen_*_24_4_256", "hc_*", "ple_*", "moe_*", "index_*", "ngram_*", "gdn_conv_split_tiled_4_128_pdl", "head_rmsnorm_*_128_bf16", "*rmsnorm*exact*", "swiglu_pdl_exact_bf16x8", "stage_row_dot_pdl_bf16x8"];
 }
 
 model qwen38_flash extends ReferenceHybridTransformer@latest {

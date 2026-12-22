@@ -67,6 +67,12 @@ static inline uint32_t LmLinearSkl2DenseId(LmWeightFormat fmt, uint32_t rows, ui
 	return kIds[ri][idx];
 }
 
+static inline uint32_t LmSwigluKid(LmWeightFormat fmt)
+{
+	if ( fmt == LM_FMT_BF16 || fmt == LM_FMT_BF16_B32 ) return LINEARSKL2_std_linear_swiglu_bf16;
+	return UINT32_MAX;
+}
+
 static inline uint32_t LmLinearSkl2MultiId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
 {
 	static const uint32_t kIds[2][4] = {

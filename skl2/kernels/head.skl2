@@ -71,16 +71,16 @@ macro head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimen
     reg u32 groups_bytes = (hidden_dimension >> 5) << 2; reg u64 rstride_b = 0; reg u32 n_rows = 1; if constexpr (MULTI == 1) { rstride_b = row_stride << 2; n_rows = rows; }
     reg f32 acc[MULTI == 1 ? 8 : 1]; reg f32 bnd[MULTI == 1 ? 8 : 1]; unroll (r = 0..(MULTI == 1 ? 8 : 1)) { acc[r] = 0.0f; bnd[r] = 0.0f; }
     pipeline(MULTI == 0 ? 3 : 2) for (reg u32 tile = 0; tile < (hidden_dimension >> 9); tile += 1) {
-        reg u32x4 sv = ldg128_persist(ptr_add(ptr_add(shadow_payload, neuron, hidden_dimension), (tile << 5) + lane, 16));
+        reg u32x4 sv = ldg128_stream(ptr_add(ptr_add(shadow_payload, neuron, hidden_dimension), (tile << 5) + lane, 16));
         reg u32 grp = (tile << 4) + (lane >> 1); reg f32 sc = 0.0f; reg f32 cn = 0.0f;
-        if ((lane & 1) == 0) { sc = u32_as_f32(ldg32_persist(ptr_add(ptr_add(shadow_scale_f32, neuron, groups_bytes), grp, 4))); cn = u32_as_f32(ldg32_persist(ptr_add(ptr_add(cert_norm_f32, neuron, groups_bytes), grp, 4))); }
+        if ((lane & 1) == 0) { sc = u32_as_f32(ldg32_stream(ptr_add(ptr_add(shadow_scale_f32, neuron, groups_bytes), grp, 4))); cn = u32_as_f32(ldg32_stream(ptr_add(ptr_add(cert_norm_f32, neuron, groups_bytes), grp, 4))); }
         sc = shfl_idx(sc, lane & 30); reg u32 tidx = (tile << 5) + lane;
         unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < n_rows) { head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimension, rstride_b, r, tidx, grp, 1, sv, sc, cn, lane, acc[r], bnd[r], 0); } } }
     if ((hidden_dimension & 256) != 0) {
         reg u32 grp = ((hidden_dimension >> 9) << 4) + (lane >> 2); reg u32 hidx = ((hidden_dimension >> 9) << 6) + lane;
-        reg f32 sc = u32_as_f32(ldg32_persist(ptr_add(ptr_add(shadow_scale_f32, neuron, groups_bytes), grp, 4)));
-        reg f32 cn = u32_as_f32(ldg32_persist(ptr_add(ptr_add(cert_norm_f32, neuron, groups_bytes), grp, 4)));
-        reg u32x2 sh = ldg64_persist(ptr_add(ptr_add(shadow_payload, neuron, hidden_dimension), hidx, 8));
+        reg f32 sc = u32_as_f32(ldg32_stream(ptr_add(ptr_add(shadow_scale_f32, neuron, groups_bytes), grp, 4)));
+        reg f32 cn = u32_as_f32(ldg32_stream(ptr_add(ptr_add(cert_norm_f32, neuron, groups_bytes), grp, 4)));
+        reg u32x2 sh = ldg64_stream(ptr_add(ptr_add(shadow_payload, neuron, hidden_dimension), hidx, 8));
         unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < n_rows) { head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimension, rstride_b, r, hidx, grp, 3, sh, sc, cn, lane, acc[r], bnd[r], 1); } } }
     reg f32 g = 0.0f; head_cert_gamma_f32((hidden_dimension >> 9) + ((hidden_dimension >> 8) & 1) + 5, g);
     unroll (r = 0..(MULTI == 1 ? 8 : 1)) {
