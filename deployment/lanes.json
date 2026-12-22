@@ -108,8 +108,8 @@
       "rows": 4096,
       "context_tokens": 131072,
       "context_reason": "131,072 positions: the index score gather kernel holds no longer context",
-      "kv_logical_pages": 352768,
-      "state_budget_bytes": 36507222016,
+      "kv_logical_pages": 630784,
+      "state_budget_bytes": 68719476736,
       "memory_max": "24G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
       "text_prompt_prefix_token_ids": [],
@@ -118,8 +118,8 @@
         "port": 7762,
         "target_model": "glm-5.3-flash",
         "depth": 5,
-        "wait_ms": 10,
-        "min_confidence": 0.14
+        "wait_ms": 6,
+        "min_confidence": 0.16
       },
       "draftd": {
         "unit": "sparkpipe-draftd-glm53f",
@@ -155,8 +155,8 @@
       "rows": 4096,
       "context_tokens": 131072,
       "context_reason": "131,072 positions: the index score gather kernel holds no longer context",
-      "kv_logical_pages": 352768,
-      "state_budget_bytes": 36507222016,
+      "kv_logical_pages": 630784,
+      "state_budget_bytes": 68719476736,
       "memory_max": "24G",
       "tokenizer_sha256": "cbb3d47283ad867d9e4ea5ef5494a25b0d8de613036fdbcf764ce1e95099dc52",
       "text_prompt_prefix_token_ids": [],
@@ -165,8 +165,8 @@
         "port": 7802,
         "target_model": "glm-5.3-flash-fp8",
         "depth": 5,
-        "wait_ms": 10,
-        "min_confidence": 0.14
+        "wait_ms": 6,
+        "min_confidence": 0.16
       },
       "draftd": {
         "unit": "sparkpipe-draftd-glm53f-fp8",
@@ -461,8 +461,8 @@
       "rows": 2048,
       "context_tokens": 32768,
       "context_reason": "32,768 positions: at 262,144 the engine starts and its short output is unchanged (gate maxctx-20261023T172335Z), but a 250K-token prefill did not finish within 3 hours on the 10-14 build",
-      "kv_logical_pages": 32768,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 170368,
+      "state_budget_bytes": 27917287424,
       "memory_max": "16G",
       "tokenizer_sha256": "9b79d0392771e25eebe35ddf6fca7eccbd14f0cf6bc44f2fa6a9ae7380231c7e",
       "text_prompt_prefix_token_ids": [],
@@ -471,9 +471,9 @@
         "host": "127.0.0.1",
         "port": 7752,
         "target_model": "qwen3.8-max",
-        "depth": 7,
-        "wait_ms": 30,
-        "min_confidence": 0.05
+        "depth": 6,
+        "wait_ms": 8,
+        "min_confidence": 0.14
       },
       "draftd": {
         "unit": "sparkpipe-draftd-q38max",
@@ -729,8 +729,8 @@
       "sequences": 32,
       "rows": 2048,
       "context_tokens": 262144,
-      "kv_logical_pages": 131072,
-      "state_budget_bytes": 4294967296,
+      "kv_logical_pages": 622592,
+      "state_budget_bytes": 20401094656,
       "memory_max": "24G",
       "tokenizer_sha256": "f0bbfdc01fe00c3c5ee17aeff418f6e7f271deae5f5c5badc5c0cf7294aa1714",
       "text_prompt_prefix_token_ids": [],
@@ -738,9 +738,9 @@
         "host": "127.0.0.1",
         "port": 7772,
         "target_model": "k-exaone-2.0",
-        "depth": 7,
-        "wait_ms": 30,
-        "min_confidence": 0.05
+        "depth": 5,
+        "wait_ms": 6,
+        "min_confidence": 0.16
       },
       "draftd": {
         "unit": "sparkpipe-draftd-kexaone2",
@@ -822,8 +822,8 @@
       "rows": 2048,
       "context_tokens": 262144,
       "context_reason": "262,144 positions: the model's 1,048,576 has not yet passed the max-context gate (maxctx.sh) on this lane",
-      "kv_logical_pages": 262144,
-      "state_budget_bytes": 5368709120,
+      "kv_logical_pages": 3287232,
+      "state_budget_bytes": 70866960384,
       "memory_max": "16G",
       "tokenizer_sha256": "b8e27a8697719fb4514eec2a950c164dbf249eef5ee807bec60541a1632baf95",
       "text_prompt_prefix_token_ids": []
