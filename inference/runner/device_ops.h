@@ -73,6 +73,7 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_ATTENTION_DECODE_GQA4, SPARK_OPS_ATTENTION_DECODE_GQA6, SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
 	SPARK_OPS_ATTENTION_DECODE_GQA4_WIDE, SPARK_OPS_ATTENTION_DECODE_GQA4_LATENT, SPARK_OPS_ATTENTION_DECODE_GATHER_GQA4_LATENT,
 	SPARK_OPS_SSM_SCAN, SPARK_OPS_SSM_NORM_GATE, SPARK_OPS_POS_HEAD_SCALE, SPARK_OPS_LAYERNORM_BF16,
+	SPARK_OPS_RMSNORM_AFFINE,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -169,6 +170,8 @@ SparkStatus SparkOpsHeadScale(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 	const SparkTensor *bias, SparkTensor positions, const SparkPosHeadScaleParams *params);
 SparkStatus SparkOpsLayerNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input, SparkTensor weight,
 	const SparkTensor *bias, SparkTensor output, const SparkNormParams *params);
+SparkStatus SparkOpsAffineNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input,
+	const SparkTensor *weight, const SparkTensor *res_ab, SparkTensor output, const SparkAffineNormParams *params);
 SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,
 	SparkTensor mix, SparkTensor gates, SparkTensor log_scale, SparkTensor bias, SparkTensor scratch, SparkTensor output,
 	const SparkDeltaParams *params);

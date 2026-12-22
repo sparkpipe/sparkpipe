@@ -881,3 +881,35 @@ kernel void spark_layernorm_bf16(constant SparkNormParams &p [[buffer(0)]], devi
 		y[i] = SparkMathFloatToBf16(fma(n, w, b));
 	}
 }
+kernel void spark_rmsnorm_affine(constant SparkAffineNormParams &p [[buffer(0)]], device const uchar *input [[buffer(1)]],
+	device const float *weight [[buffer(2)]], device const float *res_ab [[buffer(3)]], device uchar *output [[buffer(4)]],
+	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]],
+	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
+{
+	threadgroup float scratch[32];
+	const bool in_f32 = (p.flags & SPARK_AFFINE_NORM_INPUT_F32) != 0u;
+	const bool pre = (p.flags & SPARK_AFFINE_NORM_PRE_SCALE) != 0u;
+	const bool has_w = (p.flags & SPARK_AFFINE_NORM_HAS_WEIGHT) != 0u;
+	const bool mix = (p.flags & SPARK_AFFINE_NORM_MIX_F32) != 0u;
+	const bool out_f32 = (p.flags & SPARK_AFFINE_NORM_OUT_F32) != 0u;
+	device const float *xf = (device const float *)input + (ulong)row * p.input_stride;
+	device const ushort *xb = (device const ushort *)input + (ulong)row * p.input_stride;
+	device float *yf = (device float *)output + (ulong)row * p.output_stride;
+	device ushort *yb = (device ushort *)output + (ulong)row * p.output_stride;
+	float sq = 0.0f;
+	for ( uint i = tid; i < p.dimension; i += threads )
+	{
+		float v = in_f32 ? xf[i] : SparkMathBf16ToFloat(xb[i]);
+		if ( pre && has_w ) v *= p.gain_offset + weight[i];
+		sq = fma(v, v, sq);
+	}
+	const float inv = SparkMathRmsScale(SparkGroupSum(sq, scratch, lane, simd, simds), float(p.dimension), p.epsilon);
+	for ( uint i = tid; i < p.dimension; i += threads )
+	{
+		float v = (in_f32 ? xf[i] : SparkMathBf16ToFloat(xb[i])) * inv;
+		if ( has_w ) v *= p.gain_offset + weight[i];
+		if ( mix ) yf[i] = fma(res_ab[i], yf[i], res_ab[p.dimension + i] * v);
+		else if ( out_f32 ) yf[i] = v;
+		else yb[i] = SparkMathFloatToBf16(v);
+	}
+}

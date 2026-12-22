@@ -83,6 +83,24 @@ typedef struct SparkRankParams
 	uint32_t pad[3];
 } SparkRankParams;
 
+#define SPARK_AFFINE_NORM_INPUT_F32 1u
+#define SPARK_AFFINE_NORM_PRE_SCALE 2u
+#define SPARK_AFFINE_NORM_HAS_WEIGHT 4u
+#define SPARK_AFFINE_NORM_MIX_F32 8u
+#define SPARK_AFFINE_NORM_OUT_F32 16u
+
+typedef struct SparkAffineNormParams
+{
+	uint32_t rows;
+	uint32_t dimension;
+	uint32_t input_stride;
+	uint32_t output_stride;
+	float epsilon;
+	float gain_offset;
+	uint32_t flags;
+	uint32_t pad;
+} SparkAffineNormParams;
+
 typedef struct SparkNormParams
 {
 	uint32_t rows;

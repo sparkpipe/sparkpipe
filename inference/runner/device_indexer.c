@@ -347,3 +347,28 @@ SparkStatus SparkOpsLayerNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 	return SparkOpsLaunch(ops,queue,SPARK_OPS_LAYERNORM_BF16,params->rows,1u,1u,
 		IndexerThreads(params->dimension,1024u),&launch,sizeof(launch),b,4u);
 }
+
+SparkStatus SparkOpsAffineNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor input,
+	const SparkTensor *weight, const SparkTensor *res_ab, SparkTensor output, const SparkAffineNormParams *params)
+{
+	const uint32_t ie = (params->flags & SPARK_AFFINE_NORM_INPUT_F32) != 0u ? 4u : 2u;
+	const uint32_t oe = (params->flags & (SPARK_AFFINE_NORM_MIX_F32 | SPARK_AFFINE_NORM_OUT_F32)) != 0u ? 4u : 2u;
+	const uint64_t ib = ((uint64_t)(params->rows - 1u) * params->input_stride + params->dimension) * ie;
+	const uint64_t ob = ((uint64_t)(params->rows - 1u) * params->output_stride + params->dimension) * oe;
+	const uint64_t wb = (uint64_t)params->dimension * 4u;
+	const uint32_t oa = (params->flags & SPARK_AFFINE_NORM_MIX_F32) != 0u
+		? (SPARK_DEVICE_BIND_READ | SPARK_DEVICE_BIND_WRITE) : SPARK_DEVICE_BIND_WRITE;
+	if ( params->rows == 0u || params->dimension == 0u || input.bytes < ib || output.bytes < ob )
+		return IndexerRefuse("affine_norm","rows, dimension and valid input/output buffers");
+	if ( ((params->flags & SPARK_AFFINE_NORM_HAS_WEIGHT) != 0u && (weight == 0 || weight->bytes < wb)) ||
+		((params->flags & SPARK_AFFINE_NORM_MIX_F32) != 0u && (res_ab == 0 || res_ab->bytes < 2u * wb)) )
+		return IndexerRefuse("affine_norm","valid weight and residual coefficient buffers");
+	const SparkDeviceBinding b[4] = {
+		IndexerBind(input,SPARK_DEVICE_BIND_READ),
+		IndexerBind(weight != 0 ? *weight : input,SPARK_DEVICE_BIND_READ),
+		IndexerBind(res_ab != 0 ? *res_ab : input,SPARK_DEVICE_BIND_READ),
+		IndexerBind(output,oa)
+	};
+	return SparkOpsLaunch(ops,queue,SPARK_OPS_RMSNORM_AFFINE,params->rows,1u,1u,
+		IndexerThreads(params->dimension,1024u),params,sizeof(*params),b,4u);
+}
