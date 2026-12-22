@@ -112,7 +112,7 @@
       "max_nesting": 2,
       "max_cognitive": 14,
       "max_params": 11,
-      "max_bool_ops": 4,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -130,8 +130,8 @@
       "max_nesting": 2,
       "max_cognitive": 8,
       "max_params": 9,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 2,
+      "max_bool_ops": 2,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -139,7 +139,7 @@
       "max_nesting": 2,
       "max_cognitive": 10,
       "max_params": 6,
-      "max_bool_ops": 4,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -157,16 +157,16 @@
       "max_nesting": 1,
       "max_cognitive": 15,
       "max_params": 8,
-      "max_bool_ops": 6,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
     "include/sparkpipe/spark_tp_chain_graph.h": {
       "max_nesting": 2,
-      "max_cognitive": 15,
+      "max_cognitive": 14,
       "max_params": 6,
-      "max_bool_ops": 4,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -175,7 +175,7 @@
       "max_nesting": 0,
       "max_cognitive": 5,
       "max_params": 6,
-      "max_bool_ops": 4,
+      "max_bool_ops": 2,
       "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -661,17 +661,17 @@
       "max_nesting": 2,
       "max_cognitive": 7,
       "max_params": 15,
-      "max_bool_ops": 13,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/common/include/sparkpipe/spark_rope_plan.h": {
       "max_nesting": 2,
-      "max_cognitive": 15,
+      "max_cognitive": 8,
       "max_params": 7,
-      "max_bool_ops": 12,
-      "max_ternary_depth": 2,
+      "max_bool_ops": 2,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -821,7 +821,7 @@
     },
     "model-families/glm52/include/sparkpipe/spark_glm52_stagepack.h": {
       "max_nesting": 2,
-      "max_cognitive": 17,
+      "max_cognitive": 12,
       "max_params": 7,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
@@ -868,7 +868,7 @@
       "max_nesting": 0,
       "max_cognitive": 4,
       "max_params": 6,
-      "max_bool_ops": 5,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -877,7 +877,7 @@
       "max_nesting": 1,
       "max_cognitive": 13,
       "max_params": 9,
-      "max_bool_ops": 5,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -940,7 +940,7 @@
       "max_nesting": 2,
       "max_cognitive": 13,
       "max_params": 6,
-      "max_bool_ops": 5,
+      "max_bool_ops": 2,
       "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1458,20 +1458,11 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "ring/transport/rdma.c": {
-      "max_nesting": 1,
-      "max_cognitive": 7,
-      "max_params": 5,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/rdma_control.c": {
       "max_nesting": 2,
       "max_cognitive": 17,
       "max_params": 4,
-      "max_bool_ops": 30,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1936,10 +1927,10 @@
       "goto_count": 0
     },
     "runtime/spark_weightd_spine.c": {
-      "max_nesting": 3,
-      "max_cognitive": 24,
+      "max_nesting": 2,
+      "max_cognitive": 16,
       "max_params": 9,
-      "max_bool_ops": 7,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

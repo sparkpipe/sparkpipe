@@ -442,13 +442,13 @@
       "packed_lines": 0
     },
     "inference/runner/device_collective_tb5.c": {
-      "tokens": 11827,
-      "lines": 788,
+      "tokens": 11789,
+      "lines": 759,
       "max_func_tokens": 815,
       "max_func_lines": 28,
-      "long_lines": 54,
+      "long_lines": 53,
       "max_line_chars": 439,
-      "packed_lines": 71
+      "packed_lines": 69
     },
     "inference/runner/device_collective_tcp.c": {
       "tokens": 2880,
@@ -496,13 +496,13 @@
       "packed_lines": 0
     },
     "inference/runner/device_ops.c": {
-      "tokens": 30394,
-      "lines": 1883,
+      "tokens": 30384,
+      "lines": 1790,
       "max_func_tokens": 972,
       "max_func_lines": 63,
-      "long_lines": 525,
+      "long_lines": 521,
       "max_line_chars": 247,
-      "packed_lines": 25
+      "packed_lines": 24
     },
     "inference/runner/device_ops.h": {
       "tokens": 3418,
@@ -734,7 +734,7 @@
       "lines": 194,
       "max_func_tokens": 596,
       "max_func_lines": 33,
-      "long_lines": 39,
+      "long_lines": 36,
       "max_line_chars": 173,
       "packed_lines": 2
     },
