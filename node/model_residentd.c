@@ -183,7 +183,7 @@ typedef struct SparkModelResidentdRuntime {
 } SparkModelResidentdRuntime;
 
 #define SPARK_MODEL_RESIDENTD_STOP_GRACE_SECONDS 60u
-#define SPARK_MODEL_RESIDENTD_LISTEN_BACKLOG 16
+#define SPARK_MODEL_RESIDENTD_LISTEN_BACKLOG 64
 static volatile sig_atomic_t SparkModelResidentdStop;
 static void SparkModelResidentdSignal(int32_t signal_number) {
 	(void)signal_number; SparkModelResidentdStop = 1; alarm(SPARK_MODEL_RESIDENTD_STOP_GRACE_SECONDS);

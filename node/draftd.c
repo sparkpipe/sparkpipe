@@ -734,7 +734,7 @@ static int DraftdControlListen(const char *path)
 	}
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if ( fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || bind(fd, (const struct sockaddr *)&address, sizeof(address)) != 0 ||
-		chmod(path, 0600) != 0 || listen(fd, 4) != 0 ||
+		chmod(path, 0600) != 0 || listen(fd,64) != 0 ||
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) != 0 ) {
 		fprintf(stderr, "sparkpipe_draftd: the control socket %s does not listen: %s\n", path, strerror(errno));
 		if ( fd >= 0 )

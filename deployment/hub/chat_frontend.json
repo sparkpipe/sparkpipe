@@ -367,7 +367,7 @@
       },
       "sampling_source": "kimi-k3.1-pro/README.md (reasoning effort max, temperature 1.0, top-p 0.95)",
       "warm_queue": {
-        "depth": 64,
+        "depth": 5,
         "wait_seconds": 3900,
         "activation_url": "http://127.0.0.1:8440/activate"
       },
