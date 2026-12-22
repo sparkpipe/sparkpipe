@@ -395,6 +395,10 @@ static SparkStatus K3DeviceKeepRows(void *model, const SparkStageRunnerStep *ste
 	for ( uint32_t i = 0u; i < K3_LAYERS && status == SPARK_STATUS_OK; i++ )
 		if ( K3DeviceIsKda(i) )
 			status = SparkDeviceChannelDeltaKeep(st, q, &s->delta_shape, &keep, &s->layers[i].delta, s->layers[i].recurrent_index, &s->delta);
+	if ( status == SPARK_STATUS_OK && step->tree != 0u )
+		status = s->v->has_indexer != 0u ?
+			SparkDeviceStageKeepIndexKv(st, q, step, kept, K3_MLA_LAYER_COUNT, SparkIndexerSlotPitch(&s->index_shape, 1u)) :
+			SparkDeviceStageKeepRelocate(st, q, step, &keep);
 	return status;
 }
 
