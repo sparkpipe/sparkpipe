@@ -648,15 +648,6 @@
       "max_line_chars": 331,
       "packed_lines": 7
     },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
-      "tokens": 9330,
-      "lines": 965,
-      "max_func_tokens": 595,
-      "max_func_lines": 54,
-      "long_lines": 7,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
     "model-families/common/validation/spark_gdn_reference.c": {
       "tokens": 5304,
       "lines": 507,
@@ -1971,15 +1962,6 @@
       "max_line_chars": 219,
       "packed_lines": 11
     },
-    "runtime/device/nvrm/nvrm_address.c": {
-      "tokens": 2413,
-      "lines": 280,
-      "max_func_tokens": 409,
-      "max_func_lines": 37,
-      "long_lines": 10,
-      "max_line_chars": 135,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_bundle.c": {
       "tokens": 4353,
       "lines": 484,
@@ -2061,15 +2043,6 @@
       "max_line_chars": 163,
       "packed_lines": 0
     },
-    "runtime/device/nvrm/release/580.178.04/nvrm_release.h": {
-      "tokens": 63,
-      "lines": 9,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 1,
-      "max_line_chars": 126,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "tokens": 10233,
       "lines": 1344,
@@ -2078,15 +2051,6 @@
       "long_lines": 54,
       "max_line_chars": 162,
       "packed_lines": 12
-    },
-    "runtime/device/program.c": {
-      "tokens": 2820,
-      "lines": 299,
-      "max_func_tokens": 380,
-      "max_func_lines": 27,
-      "long_lines": 15,
-      "max_line_chars": 153,
-      "packed_lines": 3
     },
     "runtime/gemm.h": {
       "tokens": 2559,

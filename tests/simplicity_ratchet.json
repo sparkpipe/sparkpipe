@@ -677,10 +677,10 @@
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
       "max_nesting": 3,
-      "max_cognitive": 25,
+      "max_cognitive": 20,
       "max_params": 12,
       "max_bool_ops": 3,
-      "max_ternary_depth": 2,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -1521,15 +1521,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/device/nvrm/nvrm_address.c": {
-      "max_nesting": 2,
-      "max_cognitive": 16,
-      "max_params": 7,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/device/nvrm/nvrm_bundle.c": {
       "max_nesting": 3,
       "max_cognitive": 31,
@@ -1645,24 +1636,6 @@
       "max_bool_ops": 10,
       "max_ternary_depth": 1,
       "assign_in_cond": 18,
-      "goto_count": 0
-    },
-    "runtime/device/program.c": {
-      "max_nesting": 3,
-      "max_cognitive": 11,
-      "max_params": 6,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 3,
-      "goto_count": 0
-    },
-    "runtime/filesystem.c": {
-      "max_nesting": 2,
-      "max_cognitive": 16,
-      "max_params": 4,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/gemm.h": {
@@ -1820,7 +1793,7 @@
     },
     "runtime/spark_weightd_lease.c": {
       "max_nesting": 3,
-      "max_cognitive": 17,
+      "max_cognitive": 10,
       "max_params": 7,
       "max_bool_ops": 2,
       "max_ternary_depth": 0,
@@ -1856,7 +1829,7 @@
     },
     "runtime/spark_weightd_spine.c": {
       "max_nesting": 2,
-      "max_cognitive": 16,
+      "max_cognitive": 9,
       "max_params": 9,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
@@ -2561,15 +2534,6 @@
       "max_cognitive": 48,
       "max_params": 5,
       "max_bool_ops": 7,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_telemetryd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 19,
-      "max_params": 4,
-      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 1,
       "goto_count": 0

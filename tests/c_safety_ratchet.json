@@ -285,7 +285,7 @@
       "hot_heap_allocs": 43
     },
     "runtime/device/nvrm/nvrm_address.c": {
-      "bare_int_types": 8,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "runtime/device/nvrm/nvrm_bundle.c": {
@@ -329,7 +329,7 @@
       "hot_heap_allocs": 24
     },
     "runtime/device/program.c": {
-      "bare_int_types": 1,
+      "bare_int_types": 0,
       "hot_heap_allocs": 16
     },
     "runtime/filesystem.c": {

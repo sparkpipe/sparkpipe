@@ -316,8 +316,10 @@ SparkStatus SparkWeightdRouteKeys(
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	*count = 0u;
-	if (offsets == 0 || keys == 0 || expert_count == 0u ||
-		expert_count > SPARK_WEIGHTD_RANGE_COUNT_MAX || packed_rows == 0u) {
+	if (offsets == 0 || keys == 0 || expert_count == 0u) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (expert_count > SPARK_WEIGHTD_RANGE_COUNT_MAX || packed_rows == 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	status = route_count_needed(offsets, expert_count, packed_rows, &needed);
