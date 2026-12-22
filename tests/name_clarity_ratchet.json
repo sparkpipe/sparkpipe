@@ -1779,8 +1779,8 @@
     "tools/sparkpipe_pack_ernie55.h": {
       "long_func_names": 0,
       "max_func_name_chars": 22,
-      "wordy_func_names": 12,
-      "max_func_name_words": 8,
+      "wordy_func_names": 1,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_gigachat4.h": {
@@ -1798,13 +1798,6 @@
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_keye_vl.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 21,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_ling.h": {
       "long_func_names": 0,
       "max_func_name_chars": 21,
       "wordy_func_names": 1,
@@ -1830,13 +1823,6 @@
       "max_func_name_chars": 21,
       "wordy_func_names": 7,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 19,
-      "wordy_func_names": 9,
-      "max_func_name_words": 9,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_raon1.h": {

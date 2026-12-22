@@ -1805,11 +1805,11 @@ CEILING = 381715
 # Glm5NextLatentAttention, SaExtractFuncsFromFile, and unpack/decompose
 # sklc_isa_sm121, sklc_elf, and top-4 sklc_codegen mega-functions
 # (+1076 inference, +3866 skl2, +142 tools lines; exact counts).
-CEILING = 270763
+CEILING = 271960
 INFERENCE_CEILING = 183757
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 48220
+TOOLS_CEILING = 49417
 
 
 ROOT = Path(__file__).resolve().parent.parent

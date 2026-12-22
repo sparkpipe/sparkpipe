@@ -498,7 +498,7 @@
     },
     "tools/sparkpipe_pack_ernie55.h": {
       "bare_int_types": 6,
-      "hot_heap_allocs": 22
+      "hot_heap_allocs": 2
     },
     "tools/sparkpipe_pack_gemma4.h": {
       "bare_int_types": 0,
@@ -512,10 +512,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
-    "tools/sparkpipe_pack_ling.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 1
-    },
     "tools/sparkpipe_pack_nemotron.h": {
       "bare_int_types": 5,
       "hot_heap_allocs": 50
@@ -526,7 +522,7 @@
     },
     "tools/sparkpipe_pack_qwen4.h": {
       "bare_int_types": 3,
-      "hot_heap_allocs": 57
+      "hot_heap_allocs": 1
     },
     "tools/sparkpipe_pack_raon1.h": {
       "bare_int_types": 0,

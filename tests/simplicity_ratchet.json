@@ -2395,11 +2395,11 @@
       "goto_count": 0
     },
     "tools/sparkpipe_pack_ernie55.h": {
-      "max_nesting": 5,
-      "max_cognitive": 76,
-      "max_params": 11,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 2,
+      "max_nesting": 3,
+      "max_cognitive": 19,
+      "max_params": 4,
+      "max_bool_ops": 3,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -2439,15 +2439,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "tools/sparkpipe_pack_ling.h": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 5,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "tools/sparkpipe_pack_minimax_m3.h": {
       "max_nesting": 3,
       "max_cognitive": 12,
@@ -2477,11 +2468,11 @@
     },
     "tools/sparkpipe_pack_qwen4.h": {
       "max_nesting": 3,
-      "max_cognitive": 64,
-      "max_params": 10,
-      "max_bool_ops": 31,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 5,
+      "max_cognitive": 30,
+      "max_params": 5,
+      "max_bool_ops": 3,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/sparkpipe_pack_raon1.h": {
