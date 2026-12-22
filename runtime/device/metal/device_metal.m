@@ -23,6 +23,13 @@ typedef enum MetalMemoryKind
 	METAL_MEMORY_FILE = 5
 } MetalMemoryKind;
 
+typedef struct MetalSpanEntry
+{
+	uint64_t first;
+	uint64_t last;
+	void *buffer;
+} MetalSpanEntry;
+
 typedef struct MetalAllocation
 {
 	MetalMemoryKind kind;
@@ -31,6 +38,11 @@ typedef struct MetalAllocation
 	void *memory;
 	uint64_t memory_bytes;
 	uint64_t segment_stride;
+	void **chunks;
+	uint32_t chunk_count;
+	uint64_t chunk_bytes;
+	MetalSpanEntry straddlers[16];
+	uint32_t straddler_count;
 	uint32_t read_only;
 	struct MetalAllocation *prev_live;
 	struct MetalAllocation *next_live;
@@ -275,9 +287,25 @@ static id<MTLBuffer> MetalBuffer(const MetalAllocation *metal)
 	return((__bridge id<MTLBuffer>)metal->buffer);
 }
 
+static void MetalReleaseSegments(MetalAllocation *metal)
+{
+	for ( uint32_t i = 0u; i < metal->chunk_count; i++ )
+		if ( metal->chunks[i] != 0 )
+			CFRelease(metal->chunks[i]);
+	free(metal->chunks);
+	metal->chunks = 0;
+	metal->chunk_count = 0u;
+	metal->chunk_bytes = 0u;
+	for ( uint32_t i = 0u; i < metal->straddler_count; i++ )
+		if ( metal->straddlers[i].buffer != 0 )
+			CFRelease(metal->straddlers[i].buffer);
+	metal->straddler_count = 0u;
+}
+
 static void MetalReleaseRecord(MetalAllocation *metal)
 {
 	MetalUntrackAllocation(metal);
+	MetalReleaseSegments(metal);
 	if ( metal->buffer != 0 )
 		CFRelease(metal->buffer);
 	if ( metal->kind == METAL_MEMORY_HEAP )
@@ -301,10 +329,65 @@ static SparkStatus MetalWrapSegments(SparkDeviceAllocation *allocation, MetalAll
 	if ( stride % metal_page_bytes != 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"map_file",allocation->owner,0,"a segment stride is a whole number of pages"));
 	metal->segment_stride = stride;
+	const uint64_t rec = (uint64_t)metal_device.recommendedMaxWorkingSetSize;
+	const uint64_t max_buf = (uint64_t)metal_device.maxBufferLength;
+	if ( metal->memory_bytes == 0u || metal->memory_bytes > rec || max_buf < metal_page_bytes )
+		return(SPARK_STATUS_OK);
+	uint64_t cbytes = 64ull << 30;
+	if ( cbytes > max_buf )
+		cbytes = max_buf / metal_page_bytes * metal_page_bytes;
+	const uint32_t count = (uint32_t)((metal->memory_bytes + cbytes - 1u) / cbytes);
+	metal->chunks = (void **)calloc(count,sizeof(void *));
+	if ( metal->chunks == 0 )
+		return(SPARK_STATUS_OK);
+	metal->chunk_count = count;
+	metal->chunk_bytes = cbytes;
+	for ( uint32_t i = 0u; i < count; i++ )
+	{
+		const uint64_t off = (uint64_t)i * cbytes;
+		const uint64_t len = metal->memory_bytes - off < cbytes ? metal->memory_bytes - off : cbytes;
+		id<MTLBuffer> buf = [metal_device newBufferWithBytesNoCopy:(uint8_t *)metal->memory + off length:(NSUInteger)len
+			options:MTLResourceStorageModeShared deallocator:nil];
+		if ( buf == nil )
+		{
+			MetalReleaseSegments(metal);
+			return(SPARK_STATUS_OK);
+		}
+		metal->chunks[i] = (__bridge_retained void *)buf;
+	}
 	return(SPARK_STATUS_OK);
 }
 
-static id<MTLBuffer> MetalRange(MetalQueue *queue, const MetalAllocation *metal, uint64_t offset, uint64_t bytes, NSUInteger *at)
+static id<MTLBuffer> MetalStraddlerSpan(MetalAllocation *metal, uint64_t first, uint64_t last)
+{
+	id<MTLBuffer> hit = nil;
+	pthread_mutex_lock(&metal_allocs_mutex);
+	for ( uint32_t i = 0u; i < metal->straddler_count; i++ )
+		if ( metal->straddlers[i].first == first && metal->straddlers[i].last == last )
+		{
+			hit = (__bridge id<MTLBuffer>)metal->straddlers[i].buffer;
+			break;
+		}
+	pthread_mutex_unlock(&metal_allocs_mutex);
+	if ( hit != nil )
+		return(hit);
+	id<MTLBuffer> span = [metal_device newBufferWithBytesNoCopy:(uint8_t *)metal->memory + first length:(NSUInteger)(last - first)
+		options:MTLResourceStorageModeShared deallocator:nil];
+	if ( span == nil )
+		return(nil);
+	pthread_mutex_lock(&metal_allocs_mutex);
+	if ( metal->straddler_count < 16u )
+	{
+		metal->straddlers[metal->straddler_count].first = first;
+		metal->straddlers[metal->straddler_count].last = last;
+		metal->straddlers[metal->straddler_count].buffer = (__bridge_retained void *)span;
+		metal->straddler_count++;
+	}
+	pthread_mutex_unlock(&metal_allocs_mutex);
+	return(span);
+}
+
+static id<MTLBuffer> MetalRange(MetalQueue *queue, MetalAllocation *metal, uint64_t offset, uint64_t bytes, NSUInteger *at)
 {
 	const uint64_t span_bytes = bytes != 0u ? bytes : 1u;
 	uint64_t position, first, last = 0u;
@@ -317,9 +400,26 @@ static id<MTLBuffer> MetalRange(MetalQueue *queue, const MetalAllocation *metal,
 		*at = (NSUInteger)position;
 		return((__bridge id<MTLBuffer>)metal->buffer);
 	}
-	first = position / metal_page_bytes * metal_page_bytes;
 	if ( span_bytes > UINT64_MAX - position || !MetalRoundChecked(position + span_bytes,&last) || last > metal->memory_bytes )
 		return(nil);
+	if ( metal->chunk_count != 0u )
+	{
+		const uint64_t c0 = position / metal->chunk_bytes;
+		const uint64_t c1 = (position + span_bytes - 1u) / metal->chunk_bytes;
+		if ( c0 == c1 && c0 < metal->chunk_count )
+		{
+			*at = (NSUInteger)(position - c0 * metal->chunk_bytes);
+			return((__bridge id<MTLBuffer>)metal->chunks[c0]);
+		}
+		first = position / metal_page_bytes * metal_page_bytes;
+		span = MetalStraddlerSpan(metal,first,last);
+		if ( span != nil )
+		{
+			*at = (NSUInteger)(position - first);
+			return(span);
+		}
+	}
+	first = position / metal_page_bytes * metal_page_bytes;
 	span = [metal_device newBufferWithBytesNoCopy:(uint8_t *)metal->memory + first length:(NSUInteger)(last - first) options:MTLResourceStorageModeShared
 		deallocator:nil];
 	if ( span == nil )
@@ -469,7 +569,9 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd,
 	}
 	@autoreleasepool
 	{
-		status = allocation->segment_stride != 0u ? MetalWrapSegments(allocation,metal,allocation->segment_stride) :
+		const uint64_t auto_stride = allocation->segment_stride != 0u ? allocation->segment_stride :
+			(metal->memory_bytes > (uint64_t)[metal_device maxBufferLength] ? (1ull << 30) : 0u);
+		status = auto_stride != 0u ? MetalWrapSegments(allocation,metal,auto_stride) :
 			MetalWrap(allocation,metal,metal->memory,metal->memory_bytes,"map_file");
 	}
 	if ( status != SPARK_STATUS_OK )
@@ -819,7 +921,8 @@ SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection
 		else
 		{
 			NSUInteger from = 0u, to = 0u;
-			id<MTLBuffer> source_buffer = MetalRange(metal,origin,source_offset,bytes,&from), target_buffer = MetalRange(metal,target,destination_offset,bytes,&to);
+			id<MTLBuffer> source_buffer = MetalRange(metal,(MetalAllocation *)origin,source_offset,bytes,&from);
+			id<MTLBuffer> target_buffer = MetalRange(metal,(MetalAllocation *)target,destination_offset,bytes,&to);
 			if ( source_buffer == nil || target_buffer == nil )
 				status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy",queue->owner,0,"Metal cannot wrap the pages of a mapped file the copy touches");
 			else
@@ -850,7 +953,7 @@ SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAll
 		else
 		{
 			NSUInteger at = 0u;
-			id<MTLBuffer> target_buffer = MetalRange(metal,target,offset,bytes,&at);
+			id<MTLBuffer> target_buffer = MetalRange(metal,(MetalAllocation *)target,offset,bytes,&at);
 			if ( target_buffer == nil )
 				status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"fill",queue->owner,0,"Metal cannot wrap the pages of a mapped file the fill touches");
 			else
@@ -1497,7 +1600,7 @@ SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkD
 			for ( index = 0u; status == SPARK_STATUS_OK && index < launch->binding_count; index++ )
 			{
 				NSUInteger at = 0u;
-				id<MTLBuffer> bound = MetalRange(metal,(const MetalAllocation *)allocations[index]->backend,launch->bindings[index].range.offset,
+				id<MTLBuffer> bound = MetalRange(metal,(MetalAllocation *)allocations[index]->backend,launch->bindings[index].range.offset,
 					launch->bindings[index].bytes,&at);
 				if ( bound == nil )
 					status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",kernel->name,(int32_t)index,
