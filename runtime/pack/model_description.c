@@ -8,294 +8,306 @@
 #include "sparkpipe/spark_json.h"
 #include "sparkpipe/spark_model_driver.h"
 
-static const char SparkModelDescriptionEmptyConfiguration[] = "{}";
+typedef struct MdCtx {
+    const SparkJsonDocument *doc;
+    char *err;
+    uint32_t err_cap;
+} MdCtx;
 
-static SparkStatus SparkModelDescriptionCopyRequiredString(const SparkJsonDocument *document,
-    int32_t object_token_index, const char *member_name, char **destination, char *error_buffer,
-    uint32_t error_buffer_bytes)
+typedef struct MdFlagEntry {
+    const char *name;
+    uint32_t flag;
+} MdFlagEntry;
+
+typedef struct MdU32Field {
+    const char *key;
+    uint32_t *dst;
+} MdU32Field;
+
+typedef struct MdU64Field {
+    const char *key;
+    uint64_t *dst;
+} MdU64Field;
+
+static const char g_md_empty_cfg[] = "{}";
+
+static void *md_alloc(size_t bytes)
 {
-    int32_t member_token_index;
-    SparkStatus status;
+    return malloc(bytes);
+}
 
-    member_token_index = SparkJsonFindObjectMember(document, object_token_index, member_name);
-    if (member_token_index < 0 || !SparkJsonTokenIsType(document, member_token_index, SPARK_JSON_TOKEN_STRING)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "required string '%s' is missing", member_name);
+static void *md_alloc_zero(size_t count, size_t size)
+{
+    return calloc(count, size);
+}
+
+static void md_free(void *ptr)
+{
+    free(ptr);
+}
+
+static SparkStatus md_copy_req_str(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, char **dst)
+{
+    int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
+    SparkStatus status;
+    if (tok < 0 || !SparkJsonTokenIsType(ctx->doc, tok, SPARK_JSON_TOKEN_STRING)) {
+        SparkSetError(ctx->err, ctx->err_cap, "required string '%s' is missing", member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkJsonCopyString(document, member_token_index, destination);
+    status = SparkJsonCopyString(ctx->doc, tok, dst);
     if (status != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot decode string '%s'", member_name);
+        SparkSetError(ctx->err, ctx->err_cap, "cannot decode string '%s'", member);
         return status;
     }
-    if ((*destination)[0] == '\0') {
-        SparkSetError(error_buffer, error_buffer_bytes, "required string '%s' is empty", member_name);
-        free(*destination);
-        *destination = 0;
+    if ((*dst)[0] == '\0') {
+        SparkSetError(ctx->err, ctx->err_cap, "required string '%s' is empty", member);
+        md_free(*dst);
+        *dst = 0;
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelDescriptionGetRequiredObject(const SparkJsonDocument *document,
-    int32_t object_token_index, const char *member_name, int32_t *member_token_index, char *error_buffer,
-    uint32_t error_buffer_bytes)
+static SparkStatus md_get_req_obj(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, int32_t *out_tok)
 {
-    *member_token_index = SparkJsonFindObjectMember(document, object_token_index, member_name);
-    if (*member_token_index < 0 || !SparkJsonTokenIsType(document, *member_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "required object '%s' is missing", member_name);
+    *out_tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
+    if (*out_tok < 0 || !SparkJsonTokenIsType(ctx->doc, *out_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "required object '%s' is missing", member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelDescriptionGetRequiredArray(const SparkJsonDocument *document,
-    int32_t object_token_index, const char *member_name, int32_t *member_token_index, char *error_buffer,
-    uint32_t error_buffer_bytes)
+static SparkStatus md_get_req_arr(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, int32_t *out_tok)
 {
-    *member_token_index = SparkJsonFindObjectMember(document, object_token_index, member_name);
-    if (*member_token_index < 0 || !SparkJsonTokenIsType(document, *member_token_index, SPARK_JSON_TOKEN_ARRAY)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "required array '%s' is missing", member_name);
+    *out_tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
+    if (*out_tok < 0 || !SparkJsonTokenIsType(ctx->doc, *out_tok, SPARK_JSON_TOKEN_ARRAY)) {
+        SparkSetError(ctx->err, ctx->err_cap, "required array '%s' is missing", member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelDescriptionGetOptionalUInt32(const SparkJsonDocument *document,
-    int32_t object_token_index, const char *member_name, uint32_t *destination, char *error_buffer,
-    uint32_t error_buffer_bytes)
+static SparkStatus md_get_opt_u32(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, uint32_t *dst)
 {
-    int32_t member_token_index;
-
-    member_token_index = SparkJsonFindObjectMember(document, object_token_index, member_name);
-    if (member_token_index < 0) return SPARK_STATUS_OK;
-    if (SparkJsonGetUInt32(document, member_token_index, destination) != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "optional integer '%s' is invalid", member_name);
+    int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
+    if (tok < 0) {
+        return SPARK_STATUS_OK;
+    }
+    if (SparkJsonGetUInt32(ctx->doc, tok, dst) != SPARK_STATUS_OK) {
+        SparkSetError(ctx->err, ctx->err_cap, "optional integer '%s' is invalid", member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelDescriptionGetOptionalUInt64(const SparkJsonDocument *document,
-    int32_t object_token_index, const char *member_name, uint64_t *destination, char *error_buffer,
-    uint32_t error_buffer_bytes)
+static SparkStatus md_get_opt_u64(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, uint64_t *dst)
 {
-    int32_t member_token_index;
-
-    member_token_index = SparkJsonFindObjectMember(document, object_token_index, member_name);
-    if (member_token_index < 0) return SPARK_STATUS_OK;
-    if (SparkJsonGetUInt64(document, member_token_index, destination) != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "optional integer '%s' is invalid", member_name);
+    int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
+    if (tok < 0) {
+        return SPARK_STATUS_OK;
+    }
+    if (SparkJsonGetUInt64(ctx->doc, tok, dst) != SPARK_STATUS_OK) {
+        SparkSetError(ctx->err, ctx->err_cap, "optional integer '%s' is invalid", member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkParseModelProgramSchedulingFlag(const char *flag_name, uint32_t *flag)
+static SparkStatus md_parse_sched_flag(const char *flag_name, uint32_t *flag)
 {
-    if (flag_name == 0 || flag == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (strcmp(flag_name, "stream_ordered") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_STREAM_ORDERED;
-        return SPARK_STATUS_OK;
+    static const MdFlagEntry k_flags[] = {
+        { "stream_ordered", SPARK_MODEL_DRIVER_PROGRAM_FLAG_STREAM_ORDERED },
+        { "driver_owns_resident_state", SPARK_MODEL_DRIVER_PROGRAM_FLAG_DRIVER_OWNS_RESIDENT_STATE },
+        { "driver_owns_kv_cache", SPARK_MODEL_DRIVER_PROGRAM_FLAG_DRIVER_OWNS_KV_CACHE },
+        { "jit_kv_cache", SPARK_MODEL_DRIVER_PROGRAM_FLAG_JIT_KV_CACHE },
+        { "zero_copy_node_context", SPARK_MODEL_DRIVER_PROGRAM_FLAG_ZERO_COPY_NODE_CONTEXT },
+        { "private_queue_pressure", SPARK_MODEL_DRIVER_PROGRAM_FLAG_PRIVATE_QUEUE_PRESSURE },
+        { "no_host_staging", SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_HOST_STAGING },
+        { "fixed_firmware", SPARK_MODEL_DRIVER_PROGRAM_FLAG_FIXED_FIRMWARE },
+        { "validated_latency", SPARK_MODEL_DRIVER_PROGRAM_FLAG_VALIDATED_LATENCY },
+        { "captured_cuda_graph", SPARK_MODEL_DRIVER_PROGRAM_FLAG_CAPTURED_CUDA_GRAPH },
+        { "no_device_memcpy", SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_DEVICE_MEMCPY },
+        { "driver_private_expert_queues", SPARK_MODEL_DRIVER_PROGRAM_FLAG_DRIVER_PRIVATE_EXPERT_QUEUES },
+        { "stream_event_dependencies", SPARK_MODEL_DRIVER_PROGRAM_FLAG_STREAM_EVENT_DEPENDENCIES },
+        { "residency_affinity_required", SPARK_MODEL_DRIVER_PROGRAM_FLAG_RESIDENCY_AFFINITY_REQUIRED },
+        { "batch_shape_fixed", SPARK_MODEL_DRIVER_PROGRAM_FLAG_BATCH_SHAPE_FIXED },
+        { "requires_hidden_transport", SPARK_MODEL_DRIVER_PROGRAM_FLAG_REQUIRES_HIDDEN_TRANSPORT },
+        { "no_file_transport", SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_FILE_TRANSPORT },
+        { "no_shell_transport", SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_SHELL_TRANSPORT },
+        { "bulk_prefill", SPARK_MODEL_DRIVER_PROGRAM_FLAG_BULK_PREFILL }
+    };
+    size_t i;
+    if (flag_name == 0 || flag == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if (strcmp(flag_name, "driver_owns_resident_state") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_DRIVER_OWNS_RESIDENT_STATE;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "driver_owns_kv_cache") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_DRIVER_OWNS_KV_CACHE;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "jit_kv_cache") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_JIT_KV_CACHE;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "zero_copy_node_context") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_ZERO_COPY_NODE_CONTEXT;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "private_queue_pressure") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_PRIVATE_QUEUE_PRESSURE;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "no_host_staging") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_HOST_STAGING;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "fixed_firmware") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_FIXED_FIRMWARE;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "validated_latency") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_VALIDATED_LATENCY;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "captured_cuda_graph") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_CAPTURED_CUDA_GRAPH;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "no_device_memcpy") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_DEVICE_MEMCPY;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "driver_private_expert_queues") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_DRIVER_PRIVATE_EXPERT_QUEUES;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "stream_event_dependencies") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_STREAM_EVENT_DEPENDENCIES;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "residency_affinity_required") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_RESIDENCY_AFFINITY_REQUIRED;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "batch_shape_fixed") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_BATCH_SHAPE_FIXED;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "requires_hidden_transport") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_REQUIRES_HIDDEN_TRANSPORT;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "no_file_transport") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_FILE_TRANSPORT;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "no_shell_transport") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_NO_SHELL_TRANSPORT;
-        return SPARK_STATUS_OK;
-    }
-    if (strcmp(flag_name, "bulk_prefill") == 0) {
-        *flag = SPARK_MODEL_DRIVER_PROGRAM_FLAG_BULK_PREFILL;
-        return SPARK_STATUS_OK;
+    for (i = 0u; i < sizeof(k_flags) / sizeof(k_flags[0]); ++i) {
+        if (strcmp(flag_name, k_flags[i].name) == 0) {
+            *flag = k_flags[i].flag;
+            return SPARK_STATUS_OK;
+        }
     }
     SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 }
 
-static SparkStatus SparkParseModelProgramScheduling(const SparkJsonDocument *document,
-    int32_t program_token_index, SparkModelProgramDescription *program, char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_parse_sched_flags(const MdCtx *ctx, int32_t sched_tok,
+    SparkModelProgramDescription *program)
 {
-    int32_t scheduling_token_index;
-    int32_t flags_token_index;
-    uint32_t flag_index;
-    SparkStatus status;
-
-    scheduling_token_index = SparkJsonFindObjectMember(document, program_token_index, "scheduling");
-    if (scheduling_token_index < 0) return SPARK_STATUS_OK;
-    if (!SparkJsonTokenIsType(document, scheduling_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "program '%s' scheduling must be an object", program->name);
+    int32_t flags_tok = SparkJsonFindObjectMember(ctx->doc, sched_tok, "flags");
+    uint32_t count;
+    uint32_t i;
+    if (flags_tok < 0) {
+        return SPARK_STATUS_OK;
+    }
+    if (!SparkJsonTokenIsType(ctx->doc, flags_tok, SPARK_JSON_TOKEN_ARRAY)) {
+        SparkSetError(ctx->err, ctx->err_cap, "program '%s' scheduling flags must be an array",
+            program->name);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-
-    flags_token_index = SparkJsonFindObjectMember(document, scheduling_token_index, "flags");
-    if (flags_token_index >= 0) {
-        uint32_t flag_count;
-
-        if (!SparkJsonTokenIsType(document, flags_token_index, SPARK_JSON_TOKEN_ARRAY)) {
-            SparkSetError(error_buffer, error_buffer_bytes, "program '%s' scheduling flags must be an array", program->name);
+    count = SparkJsonGetArrayElementCount(ctx->doc, flags_tok);
+    for (i = 0u; i < count; ++i) {
+        int32_t tok = SparkJsonGetArrayElement(ctx->doc, flags_tok, i);
+        char *name = 0;
+        uint32_t parsed = 0u;
+        SparkStatus status;
+        if (!SparkJsonTokenIsType(ctx->doc, tok, SPARK_JSON_TOKEN_STRING)) {
+            SparkSetError(ctx->err, ctx->err_cap, "program '%s' scheduling flag must be a string",
+                program->name);
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         }
-        flag_count = SparkJsonGetArrayElementCount(document, flags_token_index);
-        for (flag_index = 0u; flag_index < flag_count; ++flag_index) {
-            int32_t flag_token_index;
-            char *flag_name;
-            uint32_t parsed_flag;
-
-            flag_token_index = SparkJsonGetArrayElement(document, flags_token_index, flag_index);
-            if (!SparkJsonTokenIsType(document, flag_token_index, SPARK_JSON_TOKEN_STRING)) {
-                SparkSetError(error_buffer, error_buffer_bytes, "program '%s' scheduling flag must be a string", program->name);
-                SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-            }
-            status = SparkJsonCopyString(document, flag_token_index, &flag_name);
-            if (status != SPARK_STATUS_OK) return status;
-            status = SparkParseModelProgramSchedulingFlag(flag_name, &parsed_flag);
-            if (status != SPARK_STATUS_OK) {
-                SparkSetError(error_buffer, error_buffer_bytes, "program '%s' has unknown scheduling flag '%s'", program->name, flag_name);
-                free(flag_name);
-                SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-            }
-            free(flag_name);
-            program->scheduling.flags |= parsed_flag;
+        status = SparkJsonCopyString(ctx->doc, tok, &name);
+        if (status != SPARK_STATUS_OK) {
+            return status;
         }
+        status = md_parse_sched_flag(name, &parsed);
+        if (status != SPARK_STATUS_OK) {
+            SparkSetError(ctx->err, ctx->err_cap, "program '%s' has unknown scheduling flag '%s'",
+                program->name, name);
+            md_free(name);
+            SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+        }
+        md_free(name);
+        program->scheduling.flags |= parsed;
     }
-
-    status = SparkModelDescriptionGetOptionalUInt32(document, scheduling_token_index, "max_active_slots", &program->scheduling.max_active_slots, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt32(document, scheduling_token_index, "max_new_tokens", &program->scheduling.max_new_tokens, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt32(document, scheduling_token_index, "max_resident_sequences", &program->scheduling.max_resident_sequences, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "max_sequence_tokens", &program->scheduling.max_sequence_tokens, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "target_latency_ns", &program->scheduling.target_latency_ns, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "validated_latency_ns", &program->scheduling.validated_latency_ns, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "resident_weight_bytes", &program->scheduling.resident_weight_bytes, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "resident_kv_bytes", &program->scheduling.resident_kv_bytes, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "static_workspace_bytes", &program->scheduling.static_workspace_bytes, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "device_memcpy_bytes_per_submit_ceiling", &program->scheduling.device_memcpy_bytes_per_submit_ceiling, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetOptionalUInt64(document, scheduling_token_index, "host_staging_bytes_per_submit_ceiling", &program->scheduling.host_staging_bytes_per_submit_ceiling, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    return SparkModelDescriptionGetOptionalUInt32(document, scheduling_token_index, "private_queue_count", &program->scheduling.private_queue_count, error_buffer, error_buffer_bytes);
+    return SPARK_STATUS_OK;
 }
 
-static void SparkModelOperationDescriptionDestroy(SparkModelOperationDescription *operation)
+static SparkStatus md_parse_sched(const MdCtx *ctx, int32_t prog_tok,
+    SparkModelProgramDescription *program)
 {
-    if (operation == 0) return;
-    free(operation->name);
-    free(operation->module_id);
-    free(operation->configuration_json);
+    int32_t sched_tok = SparkJsonFindObjectMember(ctx->doc, prog_tok, "scheduling");
+    SparkStatus status;
+    size_t i;
+    if (sched_tok < 0) {
+        return SPARK_STATUS_OK;
+    }
+    if (!SparkJsonTokenIsType(ctx->doc, sched_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "program '%s' scheduling must be an object",
+            program->name);
+        SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+    }
+    status = md_parse_sched_flags(ctx, sched_tok, program);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    const MdU32Field u32_fields[] = {
+        { "max_active_slots", &program->scheduling.max_active_slots },
+        { "max_new_tokens", &program->scheduling.max_new_tokens },
+        { "max_resident_sequences", &program->scheduling.max_resident_sequences },
+        { "private_queue_count", &program->scheduling.private_queue_count }
+    };
+    const MdU64Field u64_fields[] = {
+        { "max_sequence_tokens", &program->scheduling.max_sequence_tokens },
+        { "target_latency_ns", &program->scheduling.target_latency_ns },
+        { "validated_latency_ns", &program->scheduling.validated_latency_ns },
+        { "resident_weight_bytes", &program->scheduling.resident_weight_bytes },
+        { "resident_kv_bytes", &program->scheduling.resident_kv_bytes },
+        { "static_workspace_bytes", &program->scheduling.static_workspace_bytes },
+        { "device_memcpy_bytes_per_submit_ceiling", &program->scheduling.device_memcpy_bytes_per_submit_ceiling },
+        { "host_staging_bytes_per_submit_ceiling", &program->scheduling.host_staging_bytes_per_submit_ceiling }
+    };
+    for (i = 0u; i < sizeof(u32_fields) / sizeof(u32_fields[0]); ++i) {
+        status = md_get_opt_u32(ctx, sched_tok, u32_fields[i].key, u32_fields[i].dst);
+        if (status != SPARK_STATUS_OK) {
+            return status;
+        }
+    }
+    for (i = 0u; i < sizeof(u64_fields) / sizeof(u64_fields[0]); ++i) {
+        status = md_get_opt_u64(ctx, sched_tok, u64_fields[i].key, u64_fields[i].dst);
+        if (status != SPARK_STATUS_OK) {
+            return status;
+        }
+    }
+    return SPARK_STATUS_OK;
+}
+
+static void md_destroy_op(SparkModelOperationDescription *operation)
+{
+    if (operation == 0) {
+        return;
+    }
+    md_free(operation->name);
+    md_free(operation->module_id);
+    md_free(operation->configuration_json);
     memset(operation, 0, sizeof(*operation));
 }
 
-static void SparkModelProgramDescriptionDestroy(SparkModelProgramDescription *program)
+static void md_destroy_prog(SparkModelProgramDescription *program)
 {
-    uint32_t operation_index;
-
-    if (program == 0) return;
-    for (operation_index = 0u; operation_index < program->operation_count; ++operation_index)
-        SparkModelOperationDescriptionDestroy(&program->operations[operation_index]);
-    free(program->operations);
-    free(program->name);
+    uint32_t i;
+    if (program == 0) {
+        return;
+    }
+    for (i = 0u; i < program->operation_count; ++i) {
+        md_destroy_op(&program->operations[i]);
+    }
+    md_free(program->operations);
+    md_free(program->name);
     memset(program, 0, sizeof(*program));
 }
 
-static void SparkModelStageDescriptionDestroy(SparkModelStageDescription *stage)
+static void md_destroy_stage(SparkModelStageDescription *stage)
 {
-    uint32_t program_index;
-
-    if (stage == 0) return;
-    for (program_index = 0u; program_index < stage->program_count; ++program_index)
-        SparkModelProgramDescriptionDestroy(&stage->programs[program_index]);
-    free(stage->programs);
-    free(stage->name);
-    free(stage->target);
+    uint32_t i;
+    if (stage == 0) {
+        return;
+    }
+    for (i = 0u; i < stage->program_count; ++i) {
+        md_destroy_prog(&stage->programs[i]);
+    }
+    md_free(stage->programs);
+    md_free(stage->name);
+    md_free(stage->target);
     memset(stage, 0, sizeof(*stage));
 }
 
 void SparkModelDescriptionReset(SparkModelDescription *description)
 {
-    if (description == 0) return;
+    if (description == 0) {
+        return;
+    }
     memset(description, 0, sizeof(*description));
 }
 
 void SparkModelDescriptionDestroy(SparkModelDescription *description)
 {
-    uint32_t stage_index;
-
-    if (description == 0) return;
-    for (stage_index = 0u; stage_index < description->stage_count; ++stage_index)
-        SparkModelStageDescriptionDestroy(&description->stages[stage_index]);
-    free(description->stages);
-    free(description->model_id);
-    free(description->model_revision);
-    free(description->tokenizer_asset_path);
-    free(description->metadata_json);
+    uint32_t i;
+    if (description == 0) {
+        return;
+    }
+    for (i = 0u; i < description->stage_count; ++i) {
+        md_destroy_stage(&description->stages[i]);
+    }
+    md_free(description->stages);
+    md_free(description->model_id);
+    md_free(description->model_revision);
+    md_free(description->tokenizer_asset_path);
+    md_free(description->metadata_json);
     SparkModelDescriptionReset(description);
 }
 
@@ -303,97 +315,96 @@ const char *SparkModelProgramCompletionModeToString(SparkModelProgramCompletionM
 {
     switch (completion_mode) {
         case SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN:
-        {
             return "submit_return";
-        }
         case SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL:
-        {
             return "external";
-        }
         default:
-        {
             return "unknown";
-        }
     }
 }
 
-static SparkStatus SparkParseModelProgramCompletionMode(const SparkJsonDocument *document,
-    int32_t program_token_index, SparkModelProgramCompletionMode *completion_mode,
-    char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_parse_comp_mode(const MdCtx *ctx, int32_t prog_tok,
+    SparkModelProgramCompletionMode *mode)
 {
-    int32_t completion_token_index;
-    char *completion_text;
+    int32_t tok = SparkJsonFindObjectMember(ctx->doc, prog_tok, "completion");
+    char *text = 0;
     SparkStatus status;
-
-    completion_token_index = SparkJsonFindObjectMember(document, program_token_index, "completion");
-    if (completion_token_index < 0) {
-        *completion_mode = SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN;
+    if (tok < 0) {
+        *mode = SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN;
         return SPARK_STATUS_OK;
     }
-    if (!SparkJsonTokenIsType(document, completion_token_index, SPARK_JSON_TOKEN_STRING)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "program completion must be a string");
+    if (!SparkJsonTokenIsType(ctx->doc, tok, SPARK_JSON_TOKEN_STRING)) {
+        SparkSetError(ctx->err, ctx->err_cap, "program completion must be a string");
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkJsonCopyString(document, completion_token_index, &completion_text);
-    if (status != SPARK_STATUS_OK) return status;
-    if (strcmp(completion_text, "submit_return") == 0) {
-        *completion_mode = SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN;
-    } else if (strcmp(completion_text, "external") == 0) {
-        *completion_mode = SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL;
+    status = SparkJsonCopyString(ctx->doc, tok, &text);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    if (strcmp(text, "submit_return") == 0) {
+        *mode = SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN;
+    } else if (strcmp(text, "external") == 0) {
+        *mode = SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL;
     } else {
-        SparkSetError(error_buffer, error_buffer_bytes, "unknown program completion mode '%s'", completion_text);
-        free(completion_text);
+        SparkSetError(ctx->err, ctx->err_cap, "unknown program completion mode '%s'", text);
+        md_free(text);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    free(completion_text);
+    md_free(text);
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkParseModelOperation(const SparkJsonDocument *document,
-    int32_t operation_token_index, SparkModelOperationDescription *operation,
-    char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_parse_op(const MdCtx *ctx, int32_t op_tok,
+    SparkModelOperationDescription *op)
 {
-    int32_t configuration_token_index;
+    int32_t cfg_tok;
     SparkStatus status;
-
-    if (!SparkJsonTokenIsType(document, operation_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "operation entry must be an object");
+    if (!SparkJsonTokenIsType(ctx->doc, op_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "operation entry must be an object");
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkModelDescriptionCopyRequiredString(document, operation_token_index, "name", &operation->name, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionCopyRequiredString(document, operation_token_index, "module", &operation->module_id, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-
-    configuration_token_index = SparkJsonFindObjectMember(document, operation_token_index, "configuration");
-    if (configuration_token_index < 0) {
-        operation->configuration_json = (char *)malloc(sizeof(SparkModelDescriptionEmptyConfiguration));
-        if (operation->configuration_json == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-        memcpy(operation->configuration_json,
-            SparkModelDescriptionEmptyConfiguration, sizeof(SparkModelDescriptionEmptyConfiguration));
-        operation->configuration_json_bytes = sizeof(SparkModelDescriptionEmptyConfiguration) - 1u;
+    status = md_copy_req_str(ctx, op_tok, "name", &op->name);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_copy_req_str(ctx, op_tok, "module", &op->module_id);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    cfg_tok = SparkJsonFindObjectMember(ctx->doc, op_tok, "configuration");
+    if (cfg_tok < 0) {
+        op->configuration_json = (char *)md_alloc(sizeof(g_md_empty_cfg));
+        if (op->configuration_json == 0) {
+            SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+        }
+        memcpy(op->configuration_json, g_md_empty_cfg, sizeof(g_md_empty_cfg));
+        op->configuration_json_bytes = sizeof(g_md_empty_cfg) - 1u;
         return SPARK_STATUS_OK;
     }
-    if (!SparkJsonTokenIsType(document, configuration_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "operation '%s' configuration must be an object", operation->name);
+    if (!SparkJsonTokenIsType(ctx->doc, cfg_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "operation '%s' configuration must be an object",
+            op->name);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkJsonCopyRawValue(document, configuration_token_index, &operation->configuration_json, &operation->configuration_json_bytes);
-    if (status != SPARK_STATUS_OK)
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot copy configuration for operation '%s'", operation->name);
+    status = SparkJsonCopyRawValue(ctx->doc, cfg_tok, &op->configuration_json,
+        &op->configuration_json_bytes);
+    if (status != SPARK_STATUS_OK) {
+        SparkSetError(ctx->err, ctx->err_cap, "cannot copy configuration for operation '%s'",
+            op->name);
+    }
     return status;
 }
 
-static SparkStatus SparkValidateUniqueOperationNames(const SparkModelProgramDescription *program,
-    char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_check_unique_ops(const MdCtx *ctx,
+    const SparkModelProgramDescription *program)
 {
-    uint32_t left_index;
-    uint32_t right_index;
-
-    for (left_index = 0u; left_index < program->operation_count; ++left_index) {
-        for (right_index = left_index + 1u; right_index < program->operation_count; ++right_index) {
-            if (strcmp(program->operations[left_index].name, program->operations[right_index].name) == 0) {
-                SparkSetError(error_buffer, error_buffer_bytes, "program '%s' contains duplicate operation '%s'", program->name, program->operations[left_index].name);
+    uint32_t left;
+    uint32_t right;
+    for (left = 0u; left < program->operation_count; ++left) {
+        for (right = left + 1u; right < program->operation_count; ++right) {
+            if (strcmp(program->operations[left].name, program->operations[right].name) == 0) {
+                SparkSetError(ctx->err, ctx->err_cap, "program '%s' contains duplicate operation '%s'",
+                    program->name, program->operations[left].name);
                 SPARK_FAIL(SPARK_STATUS_DUPLICATE);
             }
         }
@@ -401,67 +412,88 @@ static SparkStatus SparkValidateUniqueOperationNames(const SparkModelProgramDesc
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkParseModelProgram(const SparkJsonDocument *document,
-    int32_t program_token_index, SparkModelProgramDescription *program, char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_parse_prog_meta(const MdCtx *ctx, int32_t prog_tok,
+    SparkModelProgramDescription *program)
 {
-    int32_t operations_token_index;
-    int32_t member_token_index;
-    uint32_t operation_index;
+    int32_t tok;
     SparkStatus status;
-
-    if (!SparkJsonTokenIsType(document, program_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "program entry must be an object");
+    if (!SparkJsonTokenIsType(ctx->doc, prog_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "program entry must be an object");
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkModelDescriptionCopyRequiredString(document, program_token_index, "name", &program->name, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-
-    member_token_index = SparkJsonFindObjectMember(document, program_token_index, "id");
-    if (member_token_index < 0 || SparkJsonGetUInt32(document, member_token_index, &program->program_id) != SPARK_STATUS_OK || program->program_id == 0u) {
-        SparkSetError(error_buffer, error_buffer_bytes, "program '%s' requires a nonzero integer id", program->name);
+    status = md_copy_req_str(ctx, prog_tok, "name", &program->name);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    tok = SparkJsonFindObjectMember(ctx->doc, prog_tok, "id");
+    if (tok < 0 || SparkJsonGetUInt32(ctx->doc, tok, &program->program_id) != SPARK_STATUS_OK ||
+        program->program_id == 0u) {
+        SparkSetError(ctx->err, ctx->err_cap, "program '%s' requires a nonzero integer id",
+            program->name);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    member_token_index = SparkJsonFindObjectMember(document, program_token_index, "max_inflight");
-    if (member_token_index < 0) {
+    tok = SparkJsonFindObjectMember(ctx->doc, prog_tok, "max_inflight");
+    if (tok < 0) {
         program->max_inflight = 1u;
-    } else if (SparkJsonGetUInt32(document, member_token_index, &program->max_inflight) != SPARK_STATUS_OK || program->max_inflight == 0u) {
-        SparkSetError(error_buffer, error_buffer_bytes, "program '%s' max_inflight must be nonzero", program->name);
+    } else if (SparkJsonGetUInt32(ctx->doc, tok, &program->max_inflight) != SPARK_STATUS_OK ||
+        program->max_inflight == 0u) {
+        SparkSetError(ctx->err, ctx->err_cap, "program '%s' max_inflight must be nonzero",
+            program->name);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkParseModelProgramCompletionMode(document, program_token_index, &program->completion_mode, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkParseModelProgramScheduling(document, program_token_index, program, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetRequiredArray(document, program_token_index, "operations", &operations_token_index, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    program->operation_count = SparkJsonGetArrayElementCount(document, operations_token_index);
-    if (program->operation_count == 0u || program->operation_count > SPARK_MODEL_DESCRIPTION_MAX_OPERATIONS_PER_PROGRAM) {
-        SparkSetError(error_buffer, error_buffer_bytes, "program '%s' operation count is outside the supported range", program->name);
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    status = md_parse_comp_mode(ctx, prog_tok, &program->completion_mode);
+    if (status != SPARK_STATUS_OK) {
+        return status;
     }
-    program->operations = (SparkModelOperationDescription *)calloc(program->operation_count, sizeof(*program->operations));
-    if (program->operations == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    for (operation_index = 0u; operation_index < program->operation_count; ++operation_index) {
-        int32_t operation_token_index;
-
-        operation_token_index = SparkJsonGetArrayElement(document, operations_token_index, operation_index);
-        status = SparkParseModelOperation(document, operation_token_index, &program->operations[operation_index], error_buffer, error_buffer_bytes);
-        if (status != SPARK_STATUS_OK) return status;
-    }
-    return SparkValidateUniqueOperationNames(program, error_buffer, error_buffer_bytes);
+    return md_parse_sched(ctx, prog_tok, program);
 }
 
-static SparkStatus SparkValidateUniquePrograms(const SparkModelStageDescription *stage,
-    char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_parse_prog(const MdCtx *ctx, int32_t prog_tok,
+    SparkModelProgramDescription *program)
 {
-    uint32_t left_index;
-    uint32_t right_index;
+    int32_t ops_tok = -1;
+    uint32_t i;
+    SparkStatus status = md_parse_prog_meta(ctx, prog_tok, program);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_get_req_arr(ctx, prog_tok, "operations", &ops_tok);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    program->operation_count = SparkJsonGetArrayElementCount(ctx->doc, ops_tok);
+    if (program->operation_count == 0u ||
+        program->operation_count > SPARK_MODEL_DESCRIPTION_MAX_OPERATIONS_PER_PROGRAM) {
+        SparkSetError(ctx->err, ctx->err_cap, "program '%s' operation count is outside the supported range",
+            program->name);
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    program->operations = (SparkModelOperationDescription *)md_alloc_zero(
+        program->operation_count, sizeof(*program->operations));
+    if (program->operations == 0) {
+        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    }
+    for (i = 0u; i < program->operation_count; ++i) {
+        int32_t op_tok = SparkJsonGetArrayElement(ctx->doc, ops_tok, i);
+        status = md_parse_op(ctx, op_tok, &program->operations[i]);
+        if (status != SPARK_STATUS_OK) {
+            return status;
+        }
+    }
+    return md_check_unique_ops(ctx, program);
+}
 
-    for (left_index = 0u; left_index < stage->program_count; ++left_index) {
-        for (right_index = left_index + 1u; right_index < stage->program_count; ++right_index) {
-            if (strcmp(stage->programs[left_index].name, stage->programs[right_index].name) == 0 ||
-                stage->programs[left_index].program_id == stage->programs[right_index].program_id) {
-                SparkSetError(error_buffer, error_buffer_bytes, "stage '%s' contains duplicate program name or id", stage->name);
+static SparkStatus md_check_unique_progs(const MdCtx *ctx,
+    const SparkModelStageDescription *stage)
+{
+    uint32_t left;
+    uint32_t right;
+    for (left = 0u; left < stage->program_count; ++left) {
+        for (right = left + 1u; right < stage->program_count; ++right) {
+            if (strcmp(stage->programs[left].name, stage->programs[right].name) == 0 ||
+                stage->programs[left].program_id == stage->programs[right].program_id) {
+                SparkSetError(ctx->err, ctx->err_cap, "stage '%s' contains duplicate program name or id",
+                    stage->name);
                 SPARK_FAIL(SPARK_STATUS_DUPLICATE);
             }
         }
@@ -469,50 +501,59 @@ static SparkStatus SparkValidateUniquePrograms(const SparkModelStageDescription 
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkParseModelStage(const SparkJsonDocument *document,
-    int32_t stage_token_index, SparkModelStageDescription *stage, char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_parse_stage(const MdCtx *ctx, int32_t stage_tok,
+    SparkModelStageDescription *stage)
 {
-    int32_t programs_token_index;
-    uint32_t program_index;
+    int32_t progs_tok = -1;
+    uint32_t i;
     SparkStatus status;
-
-    if (!SparkJsonTokenIsType(document, stage_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "stage entry must be an object");
+    if (!SparkJsonTokenIsType(ctx->doc, stage_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "stage entry must be an object");
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    status = SparkModelDescriptionCopyRequiredString(document, stage_token_index, "name", &stage->name, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionCopyRequiredString(document, stage_token_index, "target", &stage->target, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkModelDescriptionGetRequiredArray(document, stage_token_index, "programs", &programs_token_index, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) return status;
-    stage->program_count = SparkJsonGetArrayElementCount(document, programs_token_index);
-    if (stage->program_count == 0u || stage->program_count > SPARK_MODEL_DESCRIPTION_MAX_PROGRAMS_PER_STAGE) {
-        SparkSetError(error_buffer, error_buffer_bytes, "stage '%s' program count is outside the supported range", stage->name);
+    status = md_copy_req_str(ctx, stage_tok, "name", &stage->name);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_copy_req_str(ctx, stage_tok, "target", &stage->target);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_get_req_arr(ctx, stage_tok, "programs", &progs_tok);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    stage->program_count = SparkJsonGetArrayElementCount(ctx->doc, progs_tok);
+    if (stage->program_count == 0u ||
+        stage->program_count > SPARK_MODEL_DESCRIPTION_MAX_PROGRAMS_PER_STAGE) {
+        SparkSetError(ctx->err, ctx->err_cap, "stage '%s' program count is outside the supported range",
+            stage->name);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
-    stage->programs = (SparkModelProgramDescription *)calloc(stage->program_count, sizeof(*stage->programs));
-    if (stage->programs == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    for (program_index = 0u; program_index < stage->program_count; ++program_index) {
-        int32_t program_token_index;
-
-        program_token_index = SparkJsonGetArrayElement(document, programs_token_index, program_index);
-        status = SparkParseModelProgram(document, program_token_index, &stage->programs[program_index], error_buffer, error_buffer_bytes);
-        if (status != SPARK_STATUS_OK) return status;
+    stage->programs = (SparkModelProgramDescription *)md_alloc_zero(
+        stage->program_count, sizeof(*stage->programs));
+    if (stage->programs == 0) {
+        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    return SparkValidateUniquePrograms(stage, error_buffer, error_buffer_bytes);
+    for (i = 0u; i < stage->program_count; ++i) {
+        int32_t prog_tok = SparkJsonGetArrayElement(ctx->doc, progs_tok, i);
+        status = md_parse_prog(ctx, prog_tok, &stage->programs[i]);
+        if (status != SPARK_STATUS_OK) {
+            return status;
+        }
+    }
+    return md_check_unique_progs(ctx, stage);
 }
 
-static SparkStatus SparkValidateUniqueStages(const SparkModelDescription *description,
-    char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus md_check_unique_stages(const MdCtx *ctx,
+    const SparkModelDescription *desc)
 {
-    uint32_t left_index;
-    uint32_t right_index;
-
-    for (left_index = 0u; left_index < description->stage_count; ++left_index) {
-        for (right_index = left_index + 1u; right_index < description->stage_count; ++right_index) {
-            if (strcmp(description->stages[left_index].name, description->stages[right_index].name) == 0) {
-                SparkSetError(error_buffer, error_buffer_bytes, "duplicate stage '%s'", description->stages[left_index].name);
+    uint32_t left;
+    uint32_t right;
+    for (left = 0u; left < desc->stage_count; ++left) {
+        for (right = left + 1u; right < desc->stage_count; ++right) {
+            if (strcmp(desc->stages[left].name, desc->stages[right].name) == 0) {
+                SparkSetError(ctx->err, ctx->err_cap, "duplicate stage '%s'", desc->stages[left].name);
                 SPARK_FAIL(SPARK_STATUS_DUPLICATE);
             }
         }
@@ -520,157 +561,180 @@ static SparkStatus SparkValidateUniqueStages(const SparkModelDescription *descri
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkLoadModelDescription(const char *path, SparkModelDescription *description, char *error_buffer,
-    uint32_t error_buffer_bytes)
+static SparkStatus md_parse_root_meta(const MdCtx *ctx, int32_t root_tok,
+    SparkModelDescription *desc)
+{
+    int32_t schema_tok = SparkJsonFindObjectMember(ctx->doc, root_tok, "schema_version");
+    int32_t model_tok = -1;
+    SparkStatus status;
+    if (schema_tok < 0 ||
+        SparkJsonGetUInt32(ctx->doc, schema_tok, &desc->schema_version) != SPARK_STATUS_OK ||
+        desc->schema_version != SPARK_MODEL_DESCRIPTION_SCHEMA_VERSION) {
+        SparkSetError(ctx->err, ctx->err_cap, "unsupported model description schema_version");
+        SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+    }
+    status = md_get_req_obj(ctx, root_tok, "model", &model_tok);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_copy_req_str(ctx, model_tok, "id", &desc->model_id);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    return md_copy_req_str(ctx, model_tok, "revision", &desc->model_revision);
+}
+
+static SparkStatus md_parse_opt_sections(const MdCtx *ctx, int32_t root_tok,
+    SparkModelDescription *desc)
+{
+    int32_t tok = SparkJsonFindObjectMember(ctx->doc, root_tok, "tokenizer");
+    int32_t meta_tok;
+    if (tok >= 0) {
+        int32_t path_tok;
+        if (!SparkJsonTokenIsType(ctx->doc, tok, SPARK_JSON_TOKEN_OBJECT)) {
+            SparkSetError(ctx->err, ctx->err_cap, "tokenizer must be an object");
+            SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+        }
+        path_tok = SparkJsonFindObjectMember(ctx->doc, tok, "path");
+        if (path_tok >= 0) {
+            SparkStatus status;
+            if (!SparkJsonTokenIsType(ctx->doc, path_tok, SPARK_JSON_TOKEN_STRING)) {
+                SparkSetError(ctx->err, ctx->err_cap, "tokenizer path must be a string");
+                SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+            }
+            status = SparkJsonCopyString(ctx->doc, path_tok, &desc->tokenizer_asset_path);
+            if (status != SPARK_STATUS_OK) {
+                SparkSetError(ctx->err, ctx->err_cap, "cannot decode tokenizer path");
+                return status;
+            }
+        }
+    }
+    meta_tok = SparkJsonFindObjectMember(ctx->doc, root_tok, "metadata");
+    if (meta_tok >= 0) {
+        if (!SparkJsonTokenIsType(ctx->doc, meta_tok, SPARK_JSON_TOKEN_OBJECT)) {
+            SparkSetError(ctx->err, ctx->err_cap, "metadata must be an object");
+            SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+        }
+        return SparkJsonCopyRawValue(ctx->doc, meta_tok, &desc->metadata_json,
+            &desc->metadata_json_bytes);
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus md_parse_stages(const MdCtx *ctx, int32_t root_tok,
+    SparkModelDescription *desc)
+{
+    int32_t stages_tok = -1;
+    uint32_t i;
+    SparkStatus status = md_get_req_arr(ctx, root_tok, "stages", &stages_tok);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    desc->stage_count = SparkJsonGetArrayElementCount(ctx->doc, stages_tok);
+    if (desc->stage_count == 0u || desc->stage_count > SPARK_MODEL_DESCRIPTION_MAX_STAGES) {
+        SparkSetError(ctx->err, ctx->err_cap, "stage count is outside the supported range");
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    desc->stages = (SparkModelStageDescription *)md_alloc_zero(
+        desc->stage_count, sizeof(*desc->stages));
+    if (desc->stages == 0) {
+        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    }
+    for (i = 0u; i < desc->stage_count; ++i) {
+        int32_t stage_tok = SparkJsonGetArrayElement(ctx->doc, stages_tok, i);
+        status = md_parse_stage(ctx, stage_tok, &desc->stages[i]);
+        if (status != SPARK_STATUS_OK) {
+            return status;
+        }
+    }
+    return md_check_unique_stages(ctx, desc);
+}
+
+static SparkStatus md_load_doc(const MdCtx *ctx, const char *path,
+    SparkModelDescription *desc)
+{
+    int32_t root_tok = SparkJsonGetRootToken(ctx->doc);
+    SparkStatus status;
+    if (!SparkJsonTokenIsType(ctx->doc, root_tok, SPARK_JSON_TOKEN_OBJECT)) {
+        SparkSetError(ctx->err, ctx->err_cap, "model description root must be an object");
+        SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+    }
+    status = md_parse_root_meta(ctx, root_tok, desc);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_parse_opt_sections(ctx, root_tok, desc);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = md_parse_stages(ctx, root_tok, desc);
+    if (status != SPARK_STATUS_OK) {
+        return status;
+    }
+    status = SparkSha256File(path, desc->source_sha256);
+    if (status != SPARK_STATUS_OK) {
+        SparkSetError(ctx->err, ctx->err_cap, "cannot hash model description '%s'", path);
+        return status;
+    }
+    return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkLoadModelDescription(const char *path, SparkModelDescription *description,
+    char *error_buffer, uint32_t error_buffer_bytes)
 {
     SparkJsonDocument document;
-    int32_t root_token_index;
-    int32_t schema_token_index;
-    int32_t model_token_index;
-    int32_t stages_token_index;
-    int32_t metadata_token_index;
-    int32_t tokenizer_token_index;
-    uint32_t stage_index;
+    MdCtx ctx;
     SparkStatus status;
-
-    if (path == 0 || description == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (error_buffer != 0 && error_buffer_bytes != 0u)
+    if (path == 0 || description == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (error_buffer != 0 && error_buffer_bytes != 0u) {
         error_buffer[0] = '\0';
+    }
     SparkModelDescriptionDestroy(description);
     SparkJsonDocumentReset(&document);
-
     status = SparkJsonLoadFile(path, &document);
     if (status != SPARK_STATUS_OK) {
         SparkSetError(error_buffer, error_buffer_bytes, "cannot parse model description '%s'", path);
         return status;
     }
-    root_token_index = SparkJsonGetRootToken(&document);
-    if (!SparkJsonTokenIsType(&document, root_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-        SparkSetError(error_buffer, error_buffer_bytes, "model description root must be an object");
-        status = SPARK_STATUS_SCHEMA_ERROR;
-        goto fail;
-    }
-
-    schema_token_index = SparkJsonFindObjectMember(&document, root_token_index, "schema_version");
-    if (schema_token_index < 0 || SparkJsonGetUInt32(&document, schema_token_index, &description->schema_version) != SPARK_STATUS_OK ||
-        description->schema_version != SPARK_MODEL_DESCRIPTION_SCHEMA_VERSION) {
-        SparkSetError(error_buffer, error_buffer_bytes, "unsupported model description schema_version");
-        status = SPARK_STATUS_SCHEMA_ERROR;
-        goto fail;
-    }
-    status = SparkModelDescriptionGetRequiredObject(&document, root_token_index, "model", &model_token_index, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) {
-        goto fail;
-    }
-    status = SparkModelDescriptionCopyRequiredString(&document, model_token_index, "id", &description->model_id, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) {
-        goto fail;
-    }
-    status = SparkModelDescriptionCopyRequiredString(&document, model_token_index, "revision", &description->model_revision, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) {
-        goto fail;
-    }
-
-    tokenizer_token_index = SparkJsonFindObjectMember(&document, root_token_index, "tokenizer");
-    if (tokenizer_token_index >= 0) {
-        int32_t path_token_index;
-
-        if (!SparkJsonTokenIsType(&document, tokenizer_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-            SparkSetError(error_buffer, error_buffer_bytes, "tokenizer must be an object");
-            status = SPARK_STATUS_SCHEMA_ERROR;
-            goto fail;
-        }
-        path_token_index = SparkJsonFindObjectMember(&document, tokenizer_token_index, "path");
-        if (path_token_index >= 0) {
-            if (!SparkJsonTokenIsType(&document, path_token_index, SPARK_JSON_TOKEN_STRING)) {
-                SparkSetError(error_buffer, error_buffer_bytes, "tokenizer path must be a string");
-                status = SPARK_STATUS_SCHEMA_ERROR;
-                goto fail;
-            }
-            status = SparkJsonCopyString(&document, path_token_index, &description->tokenizer_asset_path);
-            if (status != SPARK_STATUS_OK) {
-                SparkSetError(error_buffer, error_buffer_bytes, "cannot decode tokenizer path");
-                goto fail;
-            }
-        }
-    }
-
-    metadata_token_index = SparkJsonFindObjectMember(&document, root_token_index, "metadata");
-    if (metadata_token_index >= 0) {
-        if (!SparkJsonTokenIsType(&document, metadata_token_index, SPARK_JSON_TOKEN_OBJECT)) {
-            SparkSetError(error_buffer, error_buffer_bytes, "metadata must be an object");
-            status = SPARK_STATUS_SCHEMA_ERROR;
-            goto fail;
-        }
-        status = SparkJsonCopyRawValue(&document, metadata_token_index, &description->metadata_json, &description->metadata_json_bytes);
-        if (status != SPARK_STATUS_OK) {
-            goto fail;
-        }
-    }
-
-    status = SparkModelDescriptionGetRequiredArray(&document, root_token_index, "stages", &stages_token_index, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) {
-        goto fail;
-    }
-    description->stage_count = SparkJsonGetArrayElementCount(&document, stages_token_index);
-    if (description->stage_count == 0u || description->stage_count > SPARK_MODEL_DESCRIPTION_MAX_STAGES) {
-        SparkSetError(error_buffer, error_buffer_bytes, "stage count is outside the supported range");
-        status = SPARK_STATUS_CAPACITY_EXCEEDED;
-        goto fail;
-    }
-    description->stages = (SparkModelStageDescription *)calloc(description->stage_count, sizeof(*description->stages));
-    if (description->stages == 0) {
-        status = SPARK_STATUS_INTERNAL_ERROR;
-        goto fail;
-    }
-    for (stage_index = 0u; stage_index < description->stage_count; ++stage_index) {
-        int32_t stage_token_index;
-
-        stage_token_index = SparkJsonGetArrayElement(&document, stages_token_index, stage_index);
-        status = SparkParseModelStage(&document, stage_token_index, &description->stages[stage_index], error_buffer, error_buffer_bytes);
-        if (status != SPARK_STATUS_OK) {
-            goto fail;
-        }
-    }
-    status = SparkValidateUniqueStages(description, error_buffer, error_buffer_bytes);
-    if (status != SPARK_STATUS_OK) {
-        goto fail;
-    }
-    status = SparkSha256File(path, description->source_sha256);
-    if (status != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "cannot hash model description '%s'", path);
-        goto fail;
-    }
-
+    ctx.doc = &document;
+    ctx.err = error_buffer;
+    ctx.err_cap = error_buffer_bytes;
+    status = md_load_doc(&ctx, path, description);
     SparkJsonDocumentDestroy(&document);
-    return SPARK_STATUS_OK;
-
-fail:
-    SparkJsonDocumentDestroy(&document);
-    SparkModelDescriptionDestroy(description);
+    if (status != SPARK_STATUS_OK) {
+        SparkModelDescriptionDestroy(description);
+    }
     return status;
 }
 
-const SparkModelStageDescription *SparkFindModelStage(const SparkModelDescription *description, const char *stage_name)
+const SparkModelStageDescription *SparkFindModelStage(const SparkModelDescription *description,
+    const char *stage_name)
 {
-    uint32_t stage_index;
-
-    if (description == 0 || stage_name == 0) return 0;
-    for (stage_index = 0u; stage_index < description->stage_count; ++stage_index) {
-        if (strcmp(description->stages[stage_index].name, stage_name) == 0)
-            return &description->stages[stage_index];
+    uint32_t i;
+    if (description == 0 || stage_name == 0) {
+        return 0;
+    }
+    for (i = 0u; i < description->stage_count; ++i) {
+        if (strcmp(description->stages[i].name, stage_name) == 0) {
+            return &description->stages[i];
+        }
     }
     return 0;
 }
 
-const SparkModelProgramDescription *SparkFindModelProgram(const SparkModelStageDescription *stage, const char *program_name)
+const SparkModelProgramDescription *SparkFindModelProgram(const SparkModelStageDescription *stage,
+    const char *program_name)
 {
-    uint32_t program_index;
-
-    if (stage == 0 || program_name == 0) return 0;
-    for (program_index = 0u; program_index < stage->program_count; ++program_index) {
-        if (strcmp(stage->programs[program_index].name, program_name) == 0)
-            return &stage->programs[program_index];
+    uint32_t i;
+    if (stage == 0 || program_name == 0) {
+        return 0;
+    }
+    for (i = 0u; i < stage->program_count; ++i) {
+        if (strcmp(stage->programs[i].name, program_name) == 0) {
+            return &stage->programs[i];
+        }
     }
     return 0;
 }
