@@ -266,7 +266,7 @@
       "lines": 78,
       "max_func_tokens": 309,
       "max_func_lines": 12,
-      "long_lines": 27,
+      "long_lines": 26,
       "max_line_chars": 416,
       "packed_lines": 2
     },
@@ -340,7 +340,7 @@
       "max_func_lines": 36,
       "long_lines": 63,
       "max_line_chars": 386,
-      "packed_lines": 37
+      "packed_lines": 36
     },
     "inference/kernels/stage_head.h": {
       "tokens": 1833,
@@ -356,9 +356,9 @@
       "lines": 182,
       "max_func_tokens": 1007,
       "max_func_lines": 49,
-      "long_lines": 51,
+      "long_lines": 49,
       "max_line_chars": 481,
-      "packed_lines": 8
+      "packed_lines": 7
     },
     "inference/kernels/tensor_map.h": {
       "tokens": 656,
@@ -478,8 +478,8 @@
       "packed_lines": 0
     },
     "inference/runner/device_layers.c": {
-      "tokens": 19260,
-      "lines": 1096,
+      "tokens": 19142,
+      "lines": 1055,
       "max_func_tokens": 1064,
       "max_func_lines": 56,
       "long_lines": 380,
@@ -496,11 +496,11 @@
       "packed_lines": 0
     },
     "inference/runner/device_ops.c": {
-      "tokens": 30384,
-      "lines": 1790,
+      "tokens": 30327,
+      "lines": 1771,
       "max_func_tokens": 972,
       "max_func_lines": 63,
-      "long_lines": 521,
+      "long_lines": 514,
       "max_line_chars": 247,
       "packed_lines": 24
     },
@@ -510,7 +510,7 @@
       "max_func_tokens": 0,
       "max_func_lines": 0,
       "long_lines": 122,
-      "max_line_chars": 205,
+      "max_line_chars": 184,
       "packed_lines": 1
     },
     "inference/runner/device_serving_runner.c": {
@@ -527,7 +527,7 @@
       "lines": 379,
       "max_func_tokens": 289,
       "max_func_lines": 29,
-      "long_lines": 62,
+      "long_lines": 59,
       "max_line_chars": 172,
       "packed_lines": 6
     },
@@ -577,11 +577,11 @@
       "packed_lines": 9
     },
     "inference/runner/mesh_fast_kernels.h": {
-      "tokens": 13794,
+      "tokens": 13489,
       "lines": 615,
       "max_func_tokens": 1639,
       "max_func_lines": 32,
-      "long_lines": 199,
+      "long_lines": 194,
       "max_line_chars": 502,
       "packed_lines": 67
     },
@@ -613,11 +613,11 @@
       "packed_lines": 24
     },
     "inference/runner/stage_runner.c": {
-      "tokens": 31110,
+      "tokens": 31106,
       "lines": 2452,
-      "max_func_tokens": 1448,
+      "max_func_tokens": 1442,
       "max_func_lines": 90,
-      "long_lines": 507,
+      "long_lines": 506,
       "max_line_chars": 357,
       "packed_lines": 215
     },
@@ -658,11 +658,11 @@
       "packed_lines": 0
     },
     "model-families/dsv41_flash/device/dsv41_flash_device_stage.c": {
-      "tokens": 11808,
+      "tokens": 11805,
       "lines": 693,
       "max_func_tokens": 937,
       "max_func_lines": 29,
-      "long_lines": 147,
+      "long_lines": 145,
       "max_line_chars": 256,
       "packed_lines": 41
     },
@@ -766,11 +766,11 @@
       "packed_lines": 13
     },
     "model-families/gemma4/source/gemma4_stage.h": {
-      "tokens": 17792,
-      "lines": 1040,
+      "tokens": 17727,
+      "lines": 1038,
       "max_func_tokens": 2892,
       "max_func_lines": 143,
-      "long_lines": 259,
+      "long_lines": 256,
       "max_line_chars": 372,
       "packed_lines": 39
     },
@@ -1040,7 +1040,7 @@
       "lines": 167,
       "max_func_tokens": 353,
       "max_func_lines": 23,
-      "long_lines": 17,
+      "long_lines": 16,
       "max_line_chars": 177,
       "packed_lines": 0
     },
@@ -1083,8 +1083,8 @@
     "model-families/mistral4/device/mistral4_device_stage.c": {
       "tokens": 3743,
       "lines": 265,
-      "max_func_tokens": 950,
-      "max_func_lines": 47,
+      "max_func_tokens": 913,
+      "max_func_lines": 42,
       "long_lines": 41,
       "max_line_chars": 179,
       "packed_lines": 0
@@ -1117,11 +1117,11 @@
       "packed_lines": 4
     },
     "model-families/muse_spark/device/muse_spark_device_stage.c": {
-      "tokens": 3599,
+      "tokens": 3594,
       "lines": 245,
-      "max_func_tokens": 601,
+      "max_func_tokens": 596,
       "max_func_lines": 29,
-      "long_lines": 45,
+      "long_lines": 44,
       "max_line_chars": 170,
       "packed_lines": 2
     },
@@ -1162,11 +1162,11 @@
       "packed_lines": 9
     },
     "model-families/qwen38/source/qwen38_hybrid_stage.h": {
-      "tokens": 21170,
-      "lines": 1224,
+      "tokens": 20931,
+      "lines": 1215,
       "max_func_tokens": 2226,
       "max_func_lines": 70,
-      "long_lines": 287,
+      "long_lines": 283,
       "max_line_chars": 453,
       "packed_lines": 56
     },
@@ -1193,7 +1193,7 @@
       "lines": 268,
       "max_func_tokens": 965,
       "max_func_lines": 42,
-      "long_lines": 58,
+      "long_lines": 57,
       "max_line_chars": 157,
       "packed_lines": 2
     },
@@ -2440,13 +2440,13 @@
       "packed_lines": 69
     },
     "skl2/kernels/norm_rope.skl2": {
-      "tokens": 40114,
-      "lines": 970,
+      "tokens": 40113,
+      "lines": 969,
       "max_func_tokens": 855,
       "max_func_lines": 39,
-      "long_lines": 496,
+      "long_lines": 495,
       "max_line_chars": 711,
-      "packed_lines": 523
+      "packed_lines": 522
     },
     "skl2/kernels/raon1.skl2": {
       "tokens": 13608,
@@ -2458,13 +2458,13 @@
       "packed_lines": 128
     },
     "skl2/kernels/recurrent.skl2": {
-      "tokens": 38737,
+      "tokens": 38731,
       "lines": 710,
       "max_func_tokens": 1584,
       "max_func_lines": 25,
-      "long_lines": 446,
+      "long_lines": 444,
       "max_line_chars": 788,
-      "packed_lines": 397
+      "packed_lines": 396
     },
     "skl2/kernels/route_quant.skl2": {
       "tokens": 13935,
@@ -2494,7 +2494,7 @@
       "packed_lines": 138
     },
     "skl2/models/families.skl2": {
-      "tokens": 2261,
+      "tokens": 2259,
       "lines": 248,
       "max_func_tokens": 0,
       "max_func_lines": 0,

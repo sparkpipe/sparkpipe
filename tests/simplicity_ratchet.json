@@ -155,7 +155,7 @@
     },
     "include/sparkpipe/spark_row_layout.h": {
       "max_nesting": 1,
-      "max_cognitive": 15,
+      "max_cognitive": 14,
       "max_params": 8,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
@@ -425,7 +425,7 @@
     },
     "inference/kernels/stream_gemm.h": {
       "max_nesting": 3,
-      "max_cognitive": 46,
+      "max_cognitive": 44,
       "max_params": 13,
       "max_bool_ops": 9,
       "max_ternary_depth": 1,
@@ -623,7 +623,7 @@
     },
     "inference/runner/stage_runner.c": {
       "max_nesting": 4,
-      "max_cognitive": 60,
+      "max_cognitive": 57,
       "max_params": 9,
       "max_bool_ops": 17,
       "max_ternary_depth": 2,
