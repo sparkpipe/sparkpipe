@@ -157,8 +157,9 @@ static inline uint32_t SparkK3SlotResetSpans(uint32_t kda_layer_count,
 	SparkK3KdaRankLayout layout;
 	uint64_t state_layer, qk_layer, v_layer;
 	uint32_t count = 0u;
-	if ( spans == 0 || sequences == 0u || slot >= sequences ||
-		SparkK3KdaRankLayoutFor(tp_degree, &layout) == 0u ||
+	if ( spans == 0 || sequences == 0u || slot >= sequences )
+		return(0u);
+	if ( SparkK3KdaRankLayoutFor(tp_degree, &layout) == 0u ||
 		kda_layer_count > SPARK_K3_MODEL_KDA_LAYER_COUNT ||
 		capacity < kda_layer_count * SPARK_K3_SLOT_POOLS )
 		return(0u);

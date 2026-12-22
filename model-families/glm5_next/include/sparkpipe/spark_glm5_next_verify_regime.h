@@ -117,8 +117,9 @@ static inline SparkStatus SparkGlm5NextMtpPackPath(
     const char *directory,uint32_t tp_degree,uint32_t tp_rank,char *path,uint32_t path_bytes)
 {
 	int32_t written;
-	if ( directory == 0 || directory[0] == '\0' || path == 0 || path_bytes == 0u || tp_degree == 0u || tp_rank >=
-    tp_degree )
+	if ( directory == 0 || directory[0] == '\0' || path == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( path_bytes == 0u || tp_degree == 0u || tp_rank >= tp_degree )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	written = snprintf(
     path,path_bytes,"%s/" SPARK_GLM5_NEXT_VERIFY_MTP_PACK_PREFIX "%u.rank%u.g5nsp",directory,tp_degree,tp_rank);
@@ -194,7 +195,9 @@ static inline SparkStatus SparkGlm5NextVerifyWaveCheck(
 {
 	if ( rows_max == 0u || sampled != 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	if ( rows < SPARK_GLM5_NEXT_VERIFY_ROWS_MIN || rows > rows_max || first_row != 0u || active_sequences != 1u )
+	if ( rows < SPARK_GLM5_NEXT_VERIFY_ROWS_MIN || rows > rows_max )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( first_row != 0u || active_sequences != 1u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( SparkGlm5NextVerifyRowsAgree(rows,resident_slots,positions) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
