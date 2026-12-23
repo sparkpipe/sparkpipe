@@ -1451,9 +1451,9 @@
     },
     "runtime/model_resident_ipc.c": {
       "max_nesting": 2,
-      "max_cognitive": 16,
+      "max_cognitive": 14,
       "max_params": 10,
-      "max_bool_ops": 22,
+      "max_bool_ops": 8,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

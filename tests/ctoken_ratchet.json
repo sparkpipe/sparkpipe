@@ -1800,15 +1800,6 @@
       "max_line_chars": 565,
       "packed_lines": 0
     },
-    "runtime/model_resident_ipc.c": {
-      "tokens": 10151,
-      "lines": 1125,
-      "max_func_tokens": 566,
-      "max_func_lines": 60,
-      "long_lines": 102,
-      "max_line_chars": 1264,
-      "packed_lines": 0
-    },
     "runtime/pack/driver_compiler.c": {
       "tokens": 11545,
       "lines": 1654,
