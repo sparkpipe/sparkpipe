@@ -92,7 +92,7 @@
       temp_c: '온도', gpu_util_pct: 'GPU', power_w: '전력', clock_mhz: '클럭', cpu_pct: 'CPU',
       disk_free_gb: '디스크 여유', ssd_tbw: 'SSD 수명/TBW', ssd_media_errors: 'SSD 오류', bw_total: '대역폭 (RX/TX)', link_100g: '패브릭', ceph_osd: 'Ceph OSD (USB / 수명)', note: '비고',
     },
-    sidePools: { m5ue: 'M5 Ultra 클러스터 (m5u0–m5u7 · 2.0TB RAM)', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증 + m5u0)' },
+    sidePools: { m5ue: 'M5 Ultra 클러스터 (m5u0–m5u7 · 2.0TB RAM)', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증)' },
     served: (n) => `${n.toLocaleString()} req`,
     failLoad: '텔레메트리 데이터를 불러오지 못했습니다.',
   } : {
@@ -180,7 +180,7 @@
       temp_c: 'Temp', gpu_util_pct: 'GPU', power_w: 'Power', clock_mhz: 'Clock', cpu_pct: 'CPU',
       disk_free_gb: 'Disk Free', ssd_tbw: 'SSD Wear/TBW', ssd_media_errors: 'SSD Err', bw_total: 'Bandwidth (RX/TX)', link_100g: 'Fabric', ceph_osd: 'Ceph OSD (USB / Wear)', note: 'Notes',
     },
-    sidePools: { m5ue: 'M5 Ultra Cluster (m5u0–m5u7 · 2.0TB RAM)', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual + m5u0)' },
+    sidePools: { m5ue: 'M5 Ultra Cluster (m5u0–m5u7 · 2.0TB RAM)', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual)' },
     served: (n) => `${n.toLocaleString()} req`,
     failLoad: 'Could not load datacenter telemetry.',
   };
@@ -257,11 +257,16 @@
 
   const realSwitches = (data) => (data.switches || []).map((s) => ({ ...s, ports: s.ports || [] }));
 
+  const shortFleetName = (name) => String(name || '')
+    .replace(/^Fleet\s+/, 'F')
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .trim();
+
   const podHeaderTitle = (aisle, tbl, byCoord) => {
     const base = (tbl - 1) * 4;
     const coords = [base + 1, base + 3, base, base + 2].map((h) => `${aisle}.${HEX[h]}`);
     const deployed = coords.map((c) => byCoord.get(c)).filter(Boolean);
-    return deployed.length ? deployed.map((f) => f.name).join(' · ') : `${aisle}.${HEX[base]} – ${aisle}.${HEX[base + 3]}`;
+    return deployed.length ? deployed.map((f) => shortFleetName(f.name)).join(' · ') : `${aisle}.${HEX[base]} – ${aisle}.${HEX[base + 3]}`;
   };
 
   const nodeColorClass = (node, metric, isHelper = false) => {
@@ -996,7 +1001,7 @@
         const fill = el('i', '', cls === 'ok' ? '' : cls);
         fill.style.width = `${Math.max(2, Math.min(100, m.used_pct))}%`;
         bar.append(fill);
-        row.append(bar, el('span', `${m.used_pct.toFixed(0)}% (${m.avail_tib.toFixed(1)} TiB free)`, `dc-mount-val ${cls}`));
+        const availLbl = m.avail_tib < 1.0 ? `${Math.round(m.avail_tib * 1024)} GiB free` : `${m.avail_tib.toFixed(1)} TiB free`; row.append(bar, el('span', `${m.used_pct.toFixed(0)}% (${availLbl})`, `dc-mount-val ${cls}`));
         return row;
       };
       if (cs.hub) {
@@ -1460,10 +1465,12 @@
           btn.type = 'button';
           if (fl) {
             btn.addEventListener('click', () => openFleet(fl.id));
-            const left = el('span', fl.name);
+            const left = el('span', shortFleetName(fl.name));
             const rawSub = (fl.workloads && fl.workloads[0] ? fl.workloads[0].model : '')
               .replace(/^STAGED \([^)]+\)$/, 'staged')
               .replace(/^idle ready \([^)]+\)$/, 'idle ready')
+              .replace(/^kimi-k3\.1-pro$/, 'k3.1-pro')
+              .replace(/^qwen3\.8-max$/, 'q3.8-max')
               .replace(/^kllm-5\.4 training lease.*$/, 'kllm-5.4');
             const sub = el('span', rawSub, 'dc-fleet-pill-sub');
             btn.append(left, sub, el('span', coord, 'dc-coord'));
@@ -1499,7 +1506,7 @@
           grid.forEach((r) => r.forEach((grp) => grp.sort((a, b) => (a.stack_order ?? 9) - (b.stack_order ?? 9))));
 
           const bay = el('div', undefined, 'dc-sw-bay');
-          bay.style.gridTemplateColumns = '1fr 1fr 1fr';
+          bay.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
           bay.style.gridTemplateRows = 'auto auto';
           bay.style.gap = '4px';
           const rowTag = aisle === 0 ? ['Col 4', 'Col 3'] : ['Col 1', 'Col 2'];
@@ -1658,7 +1665,7 @@
         m5Fleet ? `${m5Fleet.gpus_active}/${m5Fleet.gpus_total}` : `0/${(m5Pool && m5Pool.target) || 7}`,
         m5Fleet ? (m5Fleet.status === 'healthy' ? 'm5' : 'degraded') : 'empty',
         m5Fleet ? m5Fleet.nodes : [],
-        m5Fleet ? '7× Apple M5 Ultra · 1,792 GB unified · 21/21 80G TB5 K7 RDMA · m5u7 100G Helios 5S' : 'M5 Ultra Cluster offline',
+        m5Fleet ? `${m5Fleet.gpus_active}/${m5Fleet.gpus_total} · :19660 ${(data.m5u_summary && data.m5u_summary.verifier_ok) ?? m5Fleet.gpus_active}/${m5Fleet.gpus_total} · 2.0 TB RAM · 48/48 TB5 80G` : 'M5 Ultra Cluster offline',
         m5Fleet ? () => openFleet(m5Fleet.id) : null,
         m5Fleet ? (n) => openNode(m5Fleet.id, n.id) : null,
         true
@@ -1666,10 +1673,10 @@
       makeSideCard(T.sidePools.workstations, `${(wsPool && wsPool.active) || allHelpers.length}/${(wsPool && wsPool.target) || 12}`, 'healthy', allHelpers.map((x) => x.node), `${allHelpers.length} helper Spark (spark3f RAID5) + ${Math.max(0, ((wsPool && wsPool.active) || 4) - allHelpers.length)} control workstations`, () => openTable(0, 1), (n) => { const found = allHelpers.find((x) => x.node.id === n.id); if (found) openNode(found.fleet.id, n.id); }),
       makeSideCard(
         T.sidePools['sparks-dev'],
-        devFleet ? `${devFleet.gpus_active}/${devFleet.gpus_total}` : '16/17',
+        devFleet ? `${devFleet.gpus_active}/${devFleet.gpus_total}` : '16/16',
         'healthy',
         devFleet ? devFleet.nodes : [],
-        '16× Dev Sparks (spark0–sparkf) + m5u0 (purple) · Click dot = details',
+        '16× Dev Sparks (spark0–sparkf) · Click dot = details',
         devFleet ? () => openFleet(devFleet.id) : null,
         devFleet ? (n) => openNode(devFleet.id, n.id) : null
       )

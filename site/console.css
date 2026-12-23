@@ -260,7 +260,7 @@
 .dc-aisle-title { display: flex; align-items: center; gap: 10px; font: 700 13.5px/1 var(--mono); color: var(--ink); }
 .dc-aisle-axis { font: 500 11px/1 var(--mono); color: var(--faint); }
 
-.dc-tables-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.dc-tables-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; min-width: 0; }
 .dc-pod-card {
   border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
   padding: 10px; display: grid; gap: 8px; align-content: start;
@@ -271,18 +271,18 @@
 .dc-pod-head {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 4px 6px; border-radius: 4px; background: var(--sheet); border: 1px solid var(--rule);
-  cursor: pointer;
+  cursor: pointer; min-width: 0; overflow: hidden;
 }
 .dc-pod-head:hover { border-color: var(--signal); background: var(--raise); }
-.dc-pod-title { font: 700 11px/1.15 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dc-pod-cue { font: 600 10px/1 var(--mono); color: var(--signal); white-space: nowrap; }
+.dc-pod-title { font: 700 11px/1.15 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.dc-pod-cue { font: 600 10px/1 var(--mono); color: var(--signal); white-space: nowrap; flex-shrink: 0; }
 
 /* Fleet label bars above Odd triads & below Even triads */
 .dc-side-labels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; min-width: 0; }
 .dc-fleet-pill {
-  display: flex; align-items: center; justify-content: space-between; gap: 5px;
-  padding: 4px 7px; border-radius: 4px; border: 1px solid var(--rule); background: var(--sheet);
-  cursor: pointer; text-align: left; font: 600 11px/1.1 var(--display); color: var(--ink);
+  display: flex; align-items: center; justify-content: space-between; gap: 3px;
+  padding: 4px 5px; border-radius: 4px; border: 1px solid var(--rule); background: var(--sheet);
+  cursor: pointer; text-align: left; font: 600 10.5px/1.1 var(--display); color: var(--ink);
   transition: border-color .12s, background .12s; min-width: 0; overflow: hidden;
 }
 .dc-fleet-pill > span:first-child { white-space: nowrap; flex-shrink: 0; }
@@ -290,21 +290,25 @@
 .dc-fleet-pill.degraded { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
 .dc-fleet-pill.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; color: var(--faint); cursor: default; }
 .dc-fleet-pill.empty:hover { border-color: var(--plan-bd); background: transparent; }
-.dc-fleet-pill-sub { font: 500 9.5px/1 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-fleet-pill-sub { font: 500 9.5px/1 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; text-align: right; }
 
 /* Physical Switch Bay directly under Odd fleets (between Odd and Even triads) */
 .dc-sw-bay {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-  padding: 5px 6px; border-radius: 4px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px;
+  padding: 4px 5px; border-radius: 4px; min-width: 0; overflow: hidden;
   background: rgba(15, 23, 42, .65); border: 1px dashed var(--rule-strong);
 }
-.dc-sw-slot { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.dc-sw-slot { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; }
 .dc-sw-pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
   border-radius: 3px; font: 600 10px/1.1 var(--mono); cursor: pointer;
   border: 1px solid var(--ok-bd); background: var(--ok-bg); color: #bbf7d0;
+  max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   transition: border-color .12s, transform .1s, background .12s;
 }
+.dc-sw-bay .dc-sw-pill { padding: 2px 5px; font-size: 9px; gap: 3px; }
+.dc-sw-bay .dc-sw-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dc-sw-bay .dc-sw-dot { width: 5px; height: 5px; }
 .dc-sw-pill:hover { border-color: #fff; transform: translateY(-1px); background: color-mix(in srgb, var(--ok) 24%, var(--screen)); }
 .dc-sw-pill.degraded { border-color: var(--warn-bd); background: var(--warn-bg); color: #fde68a; }
 .dc-sw-pill.degraded:hover { border-color: #fff; background: color-mix(in srgb, var(--warn) 26%, var(--screen)); }
