@@ -574,31 +574,28 @@ static SparkStatus SparkModelResidentDeploymentParseWeightd(const SparkJsonDocum
 }
 
 static SparkStatus SparkModelResidentDeploymentParseDraftServer(const SparkJsonDocument *document,
-	int32_t root, SparkModelResidentDeployment *deployment)
-{
-	static const char *const members[] = { "host","port","target_model","depth","wait_ms","min_confidence" };
+	int32_t root, SparkModelResidentDeployment *deployment) {
+	static const char *const members[] = {
+		"host","port","target_model","depth","wait_ms","min_confidence","draft_rate_floor" };
 	SparkModelResidentDraftServer *server = &deployment->draft_server;
 	char *target = 0;
 	int32_t object,token;
 	SparkStatus status;
 	object = SparkModelResidentDeploymentMember(document,root,"draft_server");
-	if ( object < 0 ) return(SPARK_STATUS_OK);
-	if ( !SparkJsonTokenIsType(document,object,SPARK_JSON_TOKEN_OBJECT) )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = SparkJsonValidateObjectMembersExact(document,object,members,sizeof(members) / sizeof(members[0]));
-	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentString(document,object,"host",&server->host);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentUnsigned(document,object,"port",&server->port);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentString(document,object,"target_model",&target);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentUnsigned(document,object,"depth",&server->depth);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentUnsigned(document,object,"wait_ms",&server->wait_ms);
+	if ( object < 0 ) return SPARK_STATUS_OK;
+	if ( !SparkJsonTokenIsType(document,object,SPARK_JSON_TOKEN_OBJECT) ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	status = SparkJsonValidateObjectMembersKnown(document,object,members,sizeof(members) / sizeof(members[0]),0);
+	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentString(document,object,"host",&server->host);
+	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentUnsigned(document,object,"port",&server->port);
+	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentString(document,object,"target_model",&target);
+	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentUnsigned(document,object,"depth",&server->depth);
+	if ( status == 0 ) status = SparkModelResidentDeploymentUnsigned(document,object,"wait_ms",&server->wait_ms);
 	token = status == SPARK_STATUS_OK ? SparkModelResidentDeploymentMember(document,object,"min_confidence") : -1;
 	if ( status == SPARK_STATUS_OK && (token < 0 || SparkJsonGetFloat(document,token,&server->min_confidence) != SPARK_STATUS_OK) )
 		status = SPARK_STATUS_SCHEMA_ERROR;
+	token = status == SPARK_STATUS_OK ? SparkModelResidentDeploymentMember(document,object,"draft_rate_floor") : -1;
+	if ( token >= 0 && (SparkJsonGetFloat(document,token,&server->draft_rate_floor) != SPARK_STATUS_OK ||
+		!(server->draft_rate_floor > 0.0f && server->draft_rate_floor <= 1.0f)) ) status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK && (server->host[0] == '\0' || server->port == 0u || server->port > 65535u || target[0] == '\0' ||
 		strlen(target) >= sizeof(server->target_model) || server->depth == 0u || server->depth > SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH ||
 		server->wait_ms == 0u || server->wait_ms > SPARK_MODEL_RESIDENT_DRAFT_MAX_WAIT_MS ||
