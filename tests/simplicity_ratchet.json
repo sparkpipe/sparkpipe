@@ -90,15 +90,6 @@
       "assign_in_cond": 1,
       "goto_count": 0
     },
-    "include/sparkpipe/spark_named_pack_bind.h": {
-      "max_nesting": 1,
-      "max_cognitive": 5,
-      "max_params": 7,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/attn.h": {
       "max_nesting": 1,
       "max_cognitive": 8,
@@ -574,15 +565,6 @@
       "max_bool_ops": 7,
       "max_ternary_depth": 2,
       "assign_in_cond": 9,
-      "goto_count": 0
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
-      "max_nesting": 3,
-      "max_cognitive": 14,
-      "max_params": 12,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/common/validation/spark_gdn_reference.c": {

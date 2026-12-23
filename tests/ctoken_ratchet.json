@@ -451,11 +451,11 @@
       "packed_lines": 9
     },
     "inference/runner/mesh_fast_kernels.h": {
-      "tokens": 13487,
+      "tokens": 13475,
       "lines": 615,
       "max_func_tokens": 1639,
       "max_func_lines": 32,
-      "long_lines": 192,
+      "long_lines": 191,
       "max_line_chars": 502,
       "packed_lines": 67
     },
@@ -482,7 +482,7 @@
       "lines": 793,
       "max_func_tokens": 551,
       "max_func_lines": 43,
-      "long_lines": 93,
+      "long_lines": 89,
       "max_line_chars": 373,
       "packed_lines": 24
     },
@@ -631,9 +631,9 @@
       "packed_lines": 13
     },
     "model-families/gemma4/source/gemma4_stage.h": {
-      "tokens": 17727,
+      "tokens": 17723,
       "lines": 1038,
-      "max_func_tokens": 2892,
+      "max_func_tokens": 2890,
       "max_func_lines": 143,
       "long_lines": 255,
       "max_line_chars": 372,
@@ -973,11 +973,11 @@
       "packed_lines": 11
     },
     "model-families/nemotron_h/source/nemotron_h_stage.h": {
-      "tokens": 12917,
+      "tokens": 12916,
       "lines": 966,
-      "max_func_tokens": 1360,
+      "max_func_tokens": 1354,
       "max_func_lines": 77,
-      "long_lines": 123,
+      "long_lines": 102,
       "max_line_chars": 290,
       "packed_lines": 26
     },
@@ -1009,9 +1009,9 @@
       "packed_lines": 0
     },
     "model-families/raon1/source/raon1_stage.h": {
-      "tokens": 10669,
-      "lines": 699,
-      "max_func_tokens": 1300,
+      "tokens": 10663,
+      "lines": 698,
+      "max_func_tokens": 1297,
       "max_func_lines": 47,
       "long_lines": 95,
       "max_line_chars": 279,

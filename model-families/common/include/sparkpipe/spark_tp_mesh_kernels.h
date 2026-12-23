@@ -331,8 +331,8 @@ static SparkGpuError SparkTpHwStagedCall(
     uint32_t rsag = TpMeshChunkPhases(elements, c->degree, operation, slice_routes) == 2u ? 1u : 0u;
     uint32_t peer = (slice_routes & SPARK_TP_MESH_ROUTES_PEER) != 0u ? 1u : 0u;
     return rsag != 0u
-        ? SparkTpHwRsagChunk(c, local, output, loc_e, 0u, loc_e, peer, stage)
-        : SparkTpHwDirectChunk(c, local, output, loc_e, 0u, loc_e, operation, stage);
+        ? SparkTpHwRsagChunk(c, (SparkTpChunkSpan){local, output, loc_e, 0u, loc_e}, peer, stage)
+        : SparkTpHwDirectChunk(c, (SparkTpChunkSpan){local, output, loc_e, 0u, loc_e}, operation, stage);
 }
 
 SparkGpuError SparkTpLaunchMeshHardware(
@@ -374,7 +374,8 @@ SparkGpuError SparkTpLaunchMeshHardware(
         for (uint32_t r = 0u; r < rounds; r++) {
             SparkGpuError st = operation == SPARK_TP_MESH_OPERATION_REDUCE_SCATTER
                 ? SparkTpHwScatterRound(&c, (const uint8_t *)local, output, elements, slice_routes)
-                : SparkTpHwAllRound(&c, (const uint8_t *)local, output, scratch, elements, peer);
+                : SparkTpHwAllRound(
+                    &c, (SparkTpChunkSpan){(const uint8_t *)local, output, elements, 0u, elements}, scratch, peer);
             if (st != SPARK_GPU_SUCCESS)
                 return st;
         }
@@ -389,7 +390,8 @@ SparkGpuError SparkTpLaunchMeshHardware(
     };
     for (uint32_t round = 0u; round < rounds; round++) {
         SparkGpuError st = logical_rows == 1u
-            ? SparkTpHwDirectRound(&c, (const uint8_t *)local, output, elements, operation, slice_routes)
+            ? SparkTpHwDirectRound(
+                &c, (SparkTpChunkSpan){(const uint8_t *)local, output, elements, 0u, elements}, operation, slice_routes)
             : SparkTpHwTreeRound(&c, &t);
         if (st != SPARK_GPU_SUCCESS)
             return st;

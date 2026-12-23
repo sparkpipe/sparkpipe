@@ -448,7 +448,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 		const SparkGpuError pe = Gemma4Skl2LaunchArgs(kPrep[1][GemmaHdIdx(hd)], rows, 1u, 1u, 128u, 1u, 0u, stream, pa, 25u);
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		if ( pe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( plan.total_prior != 0u )
+		if ( plan.total_prior )
 		{
 			if ( degree > 1u )
 			{
@@ -531,7 +531,7 @@ static inline SparkStatus GemmaMlp(GemmaState *state, const SparkStageRunnerStep
 	state->router_fused_done = 0u;
 	if ( lin_bf16 && has_rt && (prefill || (exact == 0u && rows > 8u)) && (c->hidden & 63u) == 0u )
 	{
-		if ( c->router_float != 0u )
+		if ( c->router_float )
 		{
 			if ( (prefill || rows >= 64u) && (ffn & 31u) == 0u && (c->experts & 1u) == 0u )
 			{
@@ -723,7 +723,7 @@ static inline SparkStatus GemmaStepBegin(void *model, const SparkStageRunnerStep
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step == 0 || step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	frame->step = step; frame->stream = stream; state->router_fused_done = 0u;
-	if ( c->embed_norm != 0u )
+	if ( c->embed_norm )
 	{
 		if ( NormSkl2_head_rmsnorm_f32_pdl_bf16(1u, step->rows, 1u, 0u, 1u, stream, step->hidden_bf16, 0, step->hidden_bf16, step->rows, 1u, c->hidden, c->norm_epsilon, 1.0f) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -750,7 +750,7 @@ static inline SparkStatus GemmaStepLayer(void *model, void *frame_void, uint32_t
 	(void)queue;
 	if ( status == SPARK_STATUS_OK ) status = GemmaAllReduce(state, step, stream, GEMMA_ATTENTION_BRANCH, 1u);
 	if ( status != SPARK_STATUS_OK ) return status;
-	if ( c->pre_norm != 0u )
+	if ( c->pre_norm )
 	{
 		const bool moe = c->moe != 0u && index >= c->first_moe_layer;
 		const GemmaBranch ffn = moe ? GEMMA_EXPERT_BRANCH : GEMMA_ATTENTION_BRANCH;
@@ -863,7 +863,7 @@ static inline SparkStatus GemmaConfigFn(void *model, const SparkStageRunnerConfi
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( NamedNamedConfigU(&s->pack.pack, "ffn_rows", &s->ffn_rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( s->ffn_rows == 0u || s->ffn_rows % 64u != 0u ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
-	if ( c->moe != 0u )
+	if ( c->moe )
 	{
 		const uint32_t ef = c->local_experts == c->experts ? 0u : cf->tp_rank * c->local_experts;
 		const CudaStagePackCheck moe[] = { { "experts", c->experts }, { "local_experts", c->local_experts }, { "expert_first", ef }, { "top_k", c->top_k } };
@@ -879,7 +879,7 @@ static inline SparkStatus GemmaHeadFn(void *model, SparkStageRunnerModelGeometry
 	GemmaState *s = (GemmaState *)model;
 	const GemmaConfig *c = GemmaCfg(s);
 	g->tree_verify = 1u; g->head_norm_round_first = c->norm_round_first ? 1u : 0u; g->logit_softcap = c->logit_softcap; g->logit_scale = c->logit_scale;
-	if ( c->embed_alias_count != 0u ) { g->embed_alias_first = c->embed_alias_first; g->embed_alias_count = c->embed_alias_count; g->embed_alias_row = c->embed_alias_row; }
+	if ( c->embed_alias_count ) { g->embed_alias_first = c->embed_alias_first; g->embed_alias_count = c->embed_alias_count; g->embed_alias_row = c->embed_alias_row; }
 	return CudaStageHeadCheckC(c->tag, &s->pack.pack, GemmaBaseC(s)->tp_degree, c->vocab, c->hidden, g, c->untied_head == 0u, false, false);
 }
 
@@ -905,7 +905,7 @@ static inline SparkStatus GemmaLayerTensorsFn(void *model, uint32_t index, CudaS
 	uint32_t gate_rows = 0u;
 	snprintf(key, sizeof(key), "layers.%u.ffn_gate_up", index);
 	l->gate_up_rows = 0u;
-	if ( SparkNamedPackTensorRange(&s->pack.pack, c->tag, key, GemmaCodecKind(lc), &off, &bytes, &l->gate_up_rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	if ( SparkNamedPackTensorRange(&s->pack.pack, (SparkNamedPackKey){c->tag, key, GemmaCodecKind(lc)}, (SparkNamedPackRange){&off, &bytes, &l->gate_up_rows}) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	GemmaAddW(t, lc, "attn_qkv", 1u, (full ? GemmaFullFused(c) : GemmaSlidingFused(c)) / b->tp_degree, h, &l->qkv, &l->qkv_s);
 	GemmaAddW(t, lc, "attn_out", 1u, h, (full ? GemmaFullQ(c) : GemmaSlidingQ(c)) / b->tp_degree, &l->out, &l->out_s);
 	GemmaAddW(t, lc, "ffn_gate_up", 1u, l->gate_up_rows, h, &l->gate_up, &l->gu_s);
@@ -914,25 +914,25 @@ static inline SparkStatus GemmaLayerTensorsFn(void *model, uint32_t index, CudaS
 	if ( c->pre_norm == 0u ) CudaStageTensorsAdd(t, "post_attn_norm", "f32", norm, (const void **)&l->post_attn_norm, 0u);
 	CudaStageTensorsAdd(t, "pre_ff_norm", "f32", norm, (const void **)&l->pre_ff_norm, 0u);
 	if ( c->pre_norm == 0u ) CudaStageTensorsAdd(t, "post_ff_norm", "f32", norm, (const void **)&l->post_ff_norm, 0u);
-	if ( c->layer_scalar != 0u ) CudaStageTensorsAdd(t, "layer_scalar", "f32", 4u, (const void **)&l->layer_scalar, 0u);
-	if ( c->qk_norm_weighted != 0u )
+	if ( c->layer_scalar ) CudaStageTensorsAdd(t, "layer_scalar", "f32", 4u, (const void **)&l->layer_scalar, 0u);
+	if ( c->qk_norm_weighted )
 	{
 		const uint64_t qk = (uint64_t)(full ? c->full_dim : c->sliding_dim) * 4u;
 		CudaStageTensorsAdd(t, "attn_q_norm", "f32", qk, (const void **)&l->q_norm, 0u);
 		CudaStageTensorsAdd(t, "attn_k_norm", "f32", qk, (const void **)&l->k_norm, 0u);
 	}
-	if ( c->output_gate != 0u ) GemmaAddW(t, lc, "attn_gate", 1u, (full ? GemmaFullQ(c) : GemmaSlidingQ(c)) / b->tp_degree, h, &l->gate, &l->gate_s);
-	if ( c->head_gate != 0u )
+	if ( c->output_gate ) GemmaAddW(t, lc, "attn_gate", 1u, (full ? GemmaFullQ(c) : GemmaSlidingQ(c)) / b->tp_degree, h, &l->gate, &l->gate_s);
+	if ( c->head_gate )
 	{
 		snprintf(key, sizeof(key), "layers.%u.attn_gate", index);
-		if ( SparkNamedPackTensorRange(&s->pack.pack, c->tag, key, "bf16", &off, &bytes, &gate_rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+		if ( SparkNamedPackTensorRange(&s->pack.pack, (SparkNamedPackKey){c->tag, key, "bf16"}, (SparkNamedPackRange){&off, &bytes, &gate_rows}) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		if ( gate_rows != GemmaGateRows(c, full) ) { fprintf(stderr, "%s: layer %u attn_gate has %u rows, expected %u\n", c->tag, index, gate_rows, GemmaGateRows(c, full)); SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH); }
 		l->gate_s = 0; CudaStageTensorsAdd(t, "attn_gate", "bf16", (uint64_t)gate_rows * h * 2u, &l->gate, 0u);
 	}
 	if ( (c->sigmoid_router != 0u && index >= c->first_moe_layer) || (c->moe != 0u && c->sigmoid_router == 0u) )
 	{
 		CudaStageTensorsAdd(t, "router_proj", "bf16", (uint64_t)c->experts * h * 2u, (const void **)&l->router_proj, 0u);
-		if ( c->sigmoid_router != 0u ) CudaStageTensorsAdd(t, "expert_bias", "f32", (uint64_t)c->experts * 4u, (const void **)&l->expert_bias, 0u);
+		if ( c->sigmoid_router ) CudaStageTensorsAdd(t, "expert_bias", "f32", (uint64_t)c->experts * 4u, (const void **)&l->expert_bias, 0u);
 		else
 		{
 			CudaStageTensorsAdd(t, "router_scale", "f32", norm, (const void **)&l->router_scale, 0u);
@@ -1017,7 +1017,7 @@ static inline void GemmaInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *s
 {
 	const uint32_t fl = GemmaCountFull(c), sl = c->layers - fl, sb = 2u * GemmaSlidingKv(c) * 2u, fb = 2u * GemmaFullKv(c) * 2u;
 	memset(kv, 0, 2u * sizeof(kv[0]));
-	if ( sl != 0u ) {
+	if ( sl ) {
 		kv[0].pool = 0u; kv[0].layers = sl; kv[0].page_slots = c->page_slots; kv[0].page_bytes = c->page_slots * sb; kv[0].slot_bytes = sb; kv[0].views_offset = offsetof(GemmaState, sliding_views);
 		kv[1].pool = 1u; kv[1].layers = fl; kv[1].page_slots = c->page_slots; kv[1].page_bytes = c->page_slots * fb; kv[1].slot_bytes = fb; kv[1].views_offset = offsetof(GemmaState, full_views);
 	} else {

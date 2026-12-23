@@ -84,8 +84,10 @@ static inline SparkGpuError tp_pf_publish(
         return st;
     }
     uint32_t pmode = SPARK_TP_MESH_PUBLISH_HALF | SPARK_TP_MESH_PUBLISH_ARRIVAL;
-    return SparkTpHwPublishSingle(
-        c, step->local, 0u, 0u, db, r.word, 1u, 1u, c->req, pmode, r.fields.peer_mask, c->timeout_ns);
+    SparkTpPublishSpec ps = {
+        step->local, 0u, 0u, db, r.word, 1u, 1u, c->req, pmode, r.fields.peer_mask, c->timeout_ns
+    };
+    return SparkTpHwPublishSingle(c, &ps);
 }
 
 static inline SparkGpuError tp_pf_pair(

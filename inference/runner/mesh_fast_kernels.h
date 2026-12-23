@@ -65,7 +65,7 @@ static inline uint32_t TpMeshWireCodec(void)
 static inline void TpFastWireCodec(uint32_t c) { __atomic_store_n(&SparkTpMeshWireCodecState,c <= SPARK_TP_MESH_WIRE_CODEC_FP8_B16_AG ? c : SPARK_TP_MESH_WIRE_CODEC_BF16,__ATOMIC_RELEASE); }
 static inline uint32_t SparkTpMeshFastSetWireCodecAllowed(uint32_t a) { uint32_t p = SparkTpMeshWireCodecAllowedTls; SparkTpMeshWireCodecAllowedTls = a & 3u; return p; }
 static inline uint32_t SparkTpMeshFastWireCodecAllowed(void) { return SparkTpMeshWireCodecAllowedTls; }
-static inline uint32_t SparkTpMeshFastSetTwoDAllowed(uint32_t a) { uint32_t p = SparkTpMeshTwoDAllowedTls; SparkTpMeshTwoDAllowedTls = a != 0u ? 1u : 0u; return p; }
+static inline uint32_t SparkTpMeshFastSetTwoDAllowed(uint32_t a) { uint32_t p = SparkTpMeshTwoDAllowedTls; SparkTpMeshTwoDAllowedTls = a != 0u; return p; }
 static inline uint32_t SparkTpMeshFastTwoDAllowed(void) { return SparkTpMeshTwoDAllowedTls; }
 
 typedef struct SparkTpMeshHybridRegion { void *host,*device; } SparkTpMeshHybridRegion;
@@ -170,7 +170,7 @@ static inline uint8_t *TpHybridMapShm(SparkGpuStream stream,const SparkWeightdMe
         else (void)SparkGpuGetLastError();
     }
     if ( dp == 0 && st->host_page_tables != 0u ) { volatile uint8_t *pgs = (volatile uint8_t *)mapped; for ( uint64_t o = 0u; o < bytes; o += 4096u ) (void)pgs[o]; dp = mapped; }
-    if ( dp == 0 ) { if ( reg != 0u ) (void)SparkGpuHostUnregister(mapped); (void)munmap(mapped,(size_t)bytes); return 0; }
+    if ( dp == 0 ) { if ( reg ) (void)SparkGpuHostUnregister(mapped); (void)munmap(mapped,(size_t)bytes); return 0; }
     st->shm_host = mapped; st->shm_dev = (uint8_t *)dp; st->shm_bytes = bytes; st->shm_registered = reg; st->shm_generation = gen; memcpy(st->shm_path,path,sizeof(st->shm_path));
     return st->shm_dev;
 }
@@ -228,7 +228,7 @@ static inline uint64_t SparkTpMeshWireBytes(uint32_t blk,uint32_t sb,uint64_t e)
 static inline uint64_t TpWireHalfWidth(uint32_t blk,uint32_t sb) { return (SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES / (256u + (256u / blk) * (uint64_t)sb)) * 256u; }
 static inline uint32_t TpMxfpKindIdx(uint32_t blk,uint32_t sb) { return blk == 32u ? (sb == 1u ? 0u : 1u) : 2u; }
 static inline uint32_t TpTpMxfpId(uint32_t b,uint32_t s) { const uint32_t t[3] = {ALLREDUCESKL2_mesh_mxfp8_stage_b32_s1,ALLREDUCESKL2_mesh_mxfp8_stage_b32_s2,ALLREDUCESKL2_mesh_mxfp8_stage_b16_s2}; return t[TpMxfpKindIdx(b,s)]; }
-static inline uint32_t TpMxfpCombineId(uint32_t b,uint32_t s,uint32_t q) { const uint32_t t[3][2] = {{ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s1_q0,ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s1_q1},{ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s2_q0,ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s2_q1},{ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b16_s2_q0,ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b16_s2_q1}}; return t[TpMxfpKindIdx(b,s)][q != 0u ? 1u : 0u]; }
+static inline uint32_t TpMxfpCombineId(uint32_t b,uint32_t s,uint32_t q) { const uint32_t t[3][2] = {{ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s1_q0,ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s1_q1},{ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s2_q0,ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b32_s2_q1},{ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b16_s2_q0,ALLREDUCESKL2_mesh_mxfp8_rsag_combine_b16_s2_q1}}; return t[TpMxfpKindIdx(b,s)][q != 0u]; }
 static inline uint32_t TpMxfpExpandId(uint32_t b,uint32_t s) { const uint32_t t[3] = {ALLREDUCESKL2_mesh_mxfp8_gather_expand_b32_s1,ALLREDUCESKL2_mesh_mxfp8_gather_expand_b32_s2,ALLREDUCESKL2_mesh_mxfp8_gather_expand_b16_s2}; return t[TpMxfpKindIdx(b,s)]; }
 static inline uint32_t TpReduceOutId(uint32_t b,uint32_t s) { const uint32_t t[3] = {ALLREDUCESKL2_mesh_mxfp8_reduce_out_b32_s1,ALLREDUCESKL2_mesh_mxfp8_reduce_out_b32_s2,ALLREDUCESKL2_mesh_mxfp8_reduce_out_b16_s2}; return t[TpMxfpKindIdx(b,s)]; }
 static inline void TpFastCodecParams(uint32_t k,uint32_t *b,uint32_t *s) { *b = k <= SPARK_TP_MESH_WIRE_CODEC_FP8_B32 ? 32u : 16u; *s = k == SPARK_TP_MESH_WIRE_CODEC_MXFP8_B32 ? 1u : 2u; }
@@ -318,7 +318,7 @@ static inline SparkGpuError TpPeerRsagChunk(const SparkTpFastCtx *c,const uint8_
             SG_P(c->hw.band),SG_U64(c->hw.slot_bytes),SG_U64(c->hw.slots_per_rank),SG_P((void *)c->hw.entry),SG_P(c->hw.req),SG_P(c->hw.ctrl),SG_P((uint16_t *)c->hw.staging),SG_U64(se),SG_P((const uint16_t *)loc),SG_P((uint16_t *)out),SG_U32(fl),SG_U64(beg),SG_U64(cnt),SG_U64(sl),SG_U64(first),SG_U64(span),SG_U64(in_b),SG_U64(r.word),SG_U64(adb),SG_U64(ar.word),SG_U64(c->hw.timeout_ns),SG_P(pf),SG_P(h.ctrl),SG_P(h.shm),SG_P(h.cache),SG_U32(ep.width),SG_P(ep.dst),SG_P(ep.hc_post),SG_P(ep.hc_comb));
     }
     const uint32_t w256 = c->hw.degree <= 4u && (span & 15u) == 0u && (((uintptr_t)c->hw.band | (uintptr_t)os) & 31u) == 0u && (c->hw.slot_bytes & 31u) == 0u && (stage != SPARK_TP_MESH_STAGE_ALL || (((uintptr_t)ol & 31u) == 0u)) ? 1u : 0u;
-    const uint32_t srok = span != 0u && span <= SPARK_TP_MESH_FAST_RSAG_STREAM_SPAN_MAX && (span & 7u) == 0u && (((uintptr_t)c->hw.band | (uintptr_t)os) & 15u) == 0u && (c->hw.slot_bytes & 15u) == 0u && (stage != SPARK_TP_MESH_STAGE_ALL || (((uintptr_t)ol & 15u) == 0u)) && TpCanStreamReduce(span,c->hw.degree,w256,stage != SPARK_TP_MESH_STAGE_ALL ? 1u : (pf != 0 ? 1u : 0u)) != 0u ? 1u : 0u;
+    const uint32_t srok = span != 0u && span <= SPARK_TP_MESH_FAST_RSAG_STREAM_SPAN_MAX && (span & 7u) == 0u && (((uintptr_t)c->hw.band | (uintptr_t)os) & 15u) == 0u && (c->hw.slot_bytes & 15u) == 0u && (stage != SPARK_TP_MESH_STAGE_ALL || (((uintptr_t)ol & 15u) == 0u)) && TpCanStreamReduce(span,c->hw.degree,w256,stage != SPARK_TP_MESH_STAGE_ALL ? 1u : (pf != 0 ? 1u : 0u)) != 0u;
     SparkGpuError st = SPARK_GPU_SUCCESS;
     if ( stage != SPARK_TP_MESH_STAGE_COMPLETE )
     {
@@ -327,7 +327,7 @@ static inline SparkGpuError TpPeerRsagChunk(const SparkTpFastCtx *c,const uint8_
     }
     r.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_FULL; r.fields.slice_bytes = 0u;
     uint64_t gb = (span * sizeof(uint16_t) + 7u) & ~UINT64_C(7),db = gb != 0u ? gb : 8u;
-    if ( srok != 0u )
+    if ( srok )
     {
         const uint32_t vecs = (uint32_t)(span / (w256 != 0u ? 16u : 8u)),cb = (vecs + SPARK_TP_MESH_FAST_STREAM_REDUCE_THREADS - 1u) / SPARK_TP_MESH_FAST_STREAM_REDUCE_THREADS;
         const uint32_t kid = c->hw.degree <= 4u ? (w256 != 0u ? ALLREDUCESKL2_mesh_fast_rsag_stream_d4_w1 : ALLREDUCESKL2_mesh_fast_rsag_stream_d4_w0) : ALLREDUCESKL2_mesh_fast_rsag_stream_d16_w0;
@@ -375,7 +375,7 @@ static inline SparkGpuError TpFastMxfpPipe(const SparkTpFastCtx *c,uint32_t blk,
     {
         const uint64_t taken = SparkTpMeshPipelineTaken(launch,SPARK_WEIGHTD_MESH_PIPELINE_DEPTH);
         const uint32_t hp = launch < chunks ? 1u : 0u,hc = taken != SPARK_TP_MESH_PIPELINE_NONE ? 1u : 0u;
-        if ( hp != 0u )
+        if ( hp )
         {
             const uint64_t beg = launch * w,cnt = SparkTpMin64(elems - beg,w),wb = SparkTpMeshWireBytes(blk,sb,cnt);
             const SparkTpGrid sg = pub == SPARK_TP_MESH_PIECE_PUBLISH_GATHER ? SparkTpGrid3(SparkTpMeshDirectBlocks(cnt,1u),1u,1u) : SparkTpGrid3(SparkTpMeshPieceBlocks(cnt,c->hw.degree),c->hw.degree,1u);
@@ -386,7 +386,7 @@ static inline SparkGpuError TpFastMxfpPipe(const SparkTpFastCtx *c,uint32_t blk,
                     SG_P(c->hw.band),SG_U64(c->hw.slot_bytes),SG_U64(c->hw.slots_per_rank),SG_P((void *)c->hw.entry),SG_P(c->hw.ctrl),SG_P((void *)c->hw.staging),SG_U64((uint64_t)SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES),SG_P((const uint16_t *)loc + beg),SG_U32(c->hw.rank),SG_U64(elems),SG_U64(cnt),SG_U64(elems),SG_U64(cnt),SG_U64(wb),SG_U64(r.word),SG_U32(pub == SPARK_TP_MESH_PIECE_PUBLISH_GATHER ? 3u : 4u),SG_U32(hc == 0u ? 1u : 0u));
             if ( st != SPARK_GPU_SUCCESS ) return st;
         }
-        if ( hc != 0u )
+        if ( hc )
         {
             const uint32_t alag = (uint32_t)((hp != 0u ? launch : chunks) - 1u - taken),clag = (uint32_t)((hp != 0u ? launch : chunks - 1u) - taken);
             const uint64_t cb = taken * w,cc = SparkTpMin64(elems - cb,w);
@@ -399,13 +399,13 @@ static inline SparkGpuError TpFastMxfpPipe(const SparkTpFastCtx *c,uint32_t blk,
         }
     }
     r.fields.slice_bytes = 0u; r.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_FULL;
-    SparkGpuError st = SparkTpHwPublishSingle(&c->hw,loc,SPARK_TP_MESH_PIPELINE_MARKER_BYTES,0u,SPARK_TP_MESH_PIPELINE_MARKER_BYTES,r.word,1u,1u,c->hw.req,SPARK_TP_MESH_SHIP_GUARD | SPARK_TP_MESH_PUBLISH_HALF,r.fields.peer_mask,c->hw.timeout_ns);
+    SparkGpuError st = SparkTpHwPublishSingle(&c->hw, &(SparkTpPublishSpec){loc, SPARK_TP_MESH_PIPELINE_MARKER_BYTES, 0u, SPARK_TP_MESH_PIPELINE_MARKER_BYTES, r.word, 1u, 1u, c->hw.req, SPARK_TP_MESH_SHIP_GUARD | SPARK_TP_MESH_PUBLISH_HALF, r.fields.peer_mask, c->hw.timeout_ns});
     return st != SPARK_GPU_SUCCESS ? st : SparkTpHwArrivalView(&c->hw,SPARK_TP_MESH_VIEW_HALF);
 }
 
 static inline SparkGpuError TpFastMxfpRsag(const SparkTpFastCtx *c,uint32_t codec,const uint8_t *loc,void *out,uint64_t elems)
 {
-    const uint32_t p1q = codec <= SPARK_TP_MESH_WIRE_CODEC_FP8_B16 ? 1u : 0u,kind = p1q != 0u ? codec : (codec - 3u);
+    const uint32_t p1q = codec <= SPARK_TP_MESH_WIRE_CODEC_FP8_B16 ? 1u : 0u,kind = p1q ? codec : (codec - 3u);
     const uint64_t cap = TpMeshPeerCapacity(c->hw.degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
     uint32_t blk = 16u,sb = 2u; TpFastCodecParams(kind,&blk,&sb);
     for ( uint64_t beg = 0u,cnt = 0u; beg < elems; beg += cnt )
@@ -420,7 +420,7 @@ static inline SparkGpuError TpFastMxfpRsag(const SparkTpFastCtx *c,uint32_t code
         if ( st != SPARK_GPU_SUCCESS ) return st;
         st = p1q != 0u ? ALLREDUCE_SKL2_LAUNCH(TpTpMxfpId(blk,sb),1,SparkTpMeshPieceBlocks(sl,c->hw.degree),c->hw.degree,1u,SPARK_TP_MESH_DIRECT_THREADS,c->hw.stream,
                 SG_P(c->hw.band),SG_U64(c->hw.slot_bytes),SG_U64(c->hw.slots_per_rank),SG_P((void *)c->hw.entry),SG_P(c->hw.ctrl),SG_P((void *)c->hw.staging),SG_U64((uint64_t)SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES),SG_P((const uint16_t *)loc + beg),SG_U32(c->hw.rank),SG_U64(cnt),SG_U64(sl),SG_U64(0ull),SG_U64(sl),SG_U64(p1b),SG_U64(r.word),SG_U32(0u),SG_U32(0u))
-            : SparkTpHwRsagStage(&c->hw,SparkTpGrid3(SparkTpMeshCopyBlocks(sl,c->hw.degree),c->hw.degree,1u),SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES / sizeof(uint16_t),(const uint16_t *)loc + beg,cnt,sl,p1b,r.word);
+            : SparkTpHwRsagStage(&c->hw,&(SparkTpRsagStageSpec){SparkTpGrid3(SparkTpMeshCopyBlocks(sl,c->hw.degree),c->hw.degree,1u),SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES / sizeof(uint16_t),(const uint16_t *)loc + beg,cnt,sl,p1b,r.word});
         if ( st == SPARK_GPU_SUCCESS ) st = SparkTpHwArrival(&c->hw);
         if ( st != SPARK_GPU_SUCCESS ) return st;
         r.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_FULL; r.fields.slice_bytes = 0u;
@@ -545,7 +545,7 @@ SparkGpuError SparkTpLaunchMeshHardwareFast(SparkGpuStream stream,void *band,uin
     if ( operation == 1u && TpMeshChunkPhases(elements,degree,1u,slice_routes) == 2u && (slice_routes & SPARK_TP_MESH_ROUTES_PEER) != 0u && staging != 0 )
     {
         if ( wa != 0u && (elements & 31u) == 0u && (((uintptr_t)staging & 15u) == 0u) ) return TpFastMxfpRsag(&c,wc,(const uint8_t *)local,output,elements);
-        if ( sm_ok != 0u )
+        if ( sm_ok )
         {
             if ( SparkTpMeshFastTwoDAllowed() != 0u && degree == 16u && stage == SPARK_TP_MESH_STAGE_ALL && elements >= SPARK_TP_MESH_FAST_2D_MIN_ELEMENTS && elements <= SPARK_TP_MESH_FAST_2D_CAP_ELEMENTS && (((uintptr_t)local | (uintptr_t)output | (uintptr_t)band | (uintptr_t)staging) & 15u) == 0u && (slot_bytes & 15u) == 0u )
                 return TpDRsagChunk(&c,(const uint8_t *)local,output,elements,0ull,elements);

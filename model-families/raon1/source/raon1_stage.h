@@ -116,7 +116,7 @@ static inline SparkStatus Raon1AllReduce(const CudaStageState *b, uint16_t *buf,
 static inline SparkStatus Raon1Linear(const uint16_t *w, const uint16_t *src, uint16_t *dst,
 	uint32_t rows, uint32_t K, uint32_t N, const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
-	const uint32_t exact = step->commit == 0u ? 1u : 0u;
+	const uint32_t exact = !step->commit ? 1u : 0u;
 	return LmLinearDispatchC(LM_FMT_BF16, w, LmScaleTensorNone(), src, dst, 0,
 		rows, K, N, CudaStagePrefillWave(step), exact, step->multiprocessors, stream) == LM_LAUNCH_OK
 		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
@@ -127,7 +127,7 @@ static inline SparkStatus Raon1BindKey(const SparkNamedPack *p, SparkWeightdLazy
 {
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(key, sizeof(key), fmt, l);
-	return SparkNamedPackBindSized(p, lp, R1_TAG, key, kind, bytes, dst);
+	return SparkNamedPackBindSized(p, lp, (SparkNamedPackKey){R1_TAG, key, kind}, bytes, dst);
 }
 
 static inline SparkStatus Raon1RunRda(Raon1State *s, const Raon1Layer *L, const SparkStageRunnerStep *step, SparkGpuStream stream)
@@ -141,7 +141,7 @@ static inline SparkStatus Raon1RunRda(Raon1State *s, const Raon1Layer *L, const 
 		Raon1Linear(L->rda_bw, s->x_norm, s->bw_raw, rows, c->hidden, 2u * lh, step, stream) != SPARK_STATUS_OK ||
 		Raon1Linear(L->rda_g, s->x_norm, s->rda_g, rows, c->hidden, proj, step, stream) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INTERNAL_ERROR;
-	if ( step->commit == 0u )
+	if ( !step->commit )
 	{
 		if ( rows > R1_VERIFY_ROWS ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		const uint64_t ri = L->rec_index;
@@ -152,8 +152,8 @@ static inline SparkStatus Raon1RunRda(Raon1State *s, const Raon1Layer *L, const 
 	}
 	const uint64_t c_str = (uint64_t)b->slots * ch * 4u;
 	const uint64_t s_str = (uint64_t)b->slots * lh * 128u * 128u;
-	const uint32_t *sl = step->tree != 0u ? step->state_loads : 0;
-	const uint32_t *ss = step->tree != 0u ? step->state_saves : 0;
+	const uint32_t *sl = step->tree ? step->state_loads : 0;
+	const uint32_t *ss = step->tree ? step->state_saves : 0;
 	if ( Raon1Skl2_raon1_rda_conv1d_256((ch + 255u) / 256u, step->sequences, 1u, 0u, 1u, stream,
 			s->qkv_raw, L->rda_conv, s->conv_state + (uint64_t)L->rec_index * c_str, s->qkv_conv,
 			step->recurrent_index, step->sequence_of_row, step->sequence_row_begin, step->sequence_row_indices, (const uint32_t *)0,
@@ -175,7 +175,7 @@ static inline SparkStatus Raon1RunMla(Raon1State *s, const Raon1Layer *L, const 
 	const CudaStageState *b = Raon1BaseC(s);
 	const uint32_t rows = step->rows, lh = c->local_mla_heads;
 	const LmKvShardView *view = &s->kv_views[L->kv_index];
-	if ( b->kv_attached == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( !b->kv_attached ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( Raon1Linear(L->mla_qa, s->x_norm, s->q_lat, rows, c->hidden, c->q_lora, step, stream) != SPARK_STATUS_OK ||
 		Raon1Linear(L->mla_kva, s->x_norm, s->kv_full, rows, c->hidden, R1_KV_SLOT, step, stream) != SPARK_STATUS_OK ||
 		Raon1Linear(L->mla_g, s->x_norm, s->mla_g, rows, c->hidden, lh * 128u, step, stream) != SPARK_STATUS_OK )
@@ -183,14 +183,14 @@ static inline SparkStatus Raon1RunMla(Raon1State *s, const Raon1Layer *L, const 
 	CudaStageRowState(b, L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	if ( Raon1Skl2_raon1_mla_lat_norm_kv_store_256(rows, 2u, 1u, 0u, 1u, stream,
 			s->q_lat, L->mla_qn, s->kv_full, L->mla_kvn, step->sequence_of_row,
-			step->tree != 0u ? step->slots : step->positions, view, rows, c->q_lora, c->mla_eps) != SPARK_GPU_SUCCESS )
+			step->tree ? step->slots : step->positions, view, rows, c->q_lora, c->mla_eps) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	CudaStageRowState(b, L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( Raon1Linear(L->mla_qb, s->q_lat, s->q_raw, rows, c->q_lora, lh * 192u, step, stream) != SPARK_STATUS_OK ||
 		Raon1Skl2_raon1_mla_q_absorb_256(rows, lh, 1u, 0u, 1u, stream, s->q_raw, L->mla_kvb_kt, s->q_abs, rows, lh) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const uint32_t *fk = step->tree != 0u ? step->fork_positions : 0;
-	const uint32_t *so = step->tree != 0u ? step->slot_offsets : 0;
+	const uint32_t *fk = step->tree ? step->fork_positions : 0;
+	const uint32_t *so = step->tree ? step->slot_offsets : 0;
 	uint32_t splits = (rows <= R1_MLA_SPLIT_ROWS && step->context > 64u) ? ((step->context + 255u) / 256u) : 1u;
 	if ( splits > R1_MLA_MAX_SPLITS ) splits = R1_MLA_MAX_SPLITS;
 	if ( splits > 1u )
@@ -219,8 +219,7 @@ static inline SparkStatus Raon1RunDenseMlp(Raon1State *s, const uint16_t *wg, co
 	if ( Raon1Linear(wg, s->x_norm, s->mlp_gate, rows, c->hidden, inter, step, stream) != SPARK_STATUS_OK ||
 		Raon1Linear(wu, s->x_norm, s->mlp_up, rows, c->hidden, inter, step, stream) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INTERNAL_ERROR;
-	const SparkGpuError ae = c->use_situ != 0u
-		? Raon1Skl2_raon1_situ_glu_bf16_256(gx, 1u, 1u, 0u, 1u, stream, s->mlp_gate, s->mlp_up, s->mlp_act, elems, R1_SITU_BETA, R1_SITU_LIN_BETA)
+	const SparkGpuError ae = c->use_situ ? Raon1Skl2_raon1_situ_glu_bf16_256(gx, 1u, 1u, 0u, 1u, stream, s->mlp_gate, s->mlp_up, s->mlp_act, elems, R1_SITU_BETA, R1_SITU_LIN_BETA)
 		: Raon1Skl2_raon1_silu_glu_bf16_256(gx, 1u, 1u, 0u, 1u, stream, s->mlp_gate, s->mlp_up, s->mlp_act, elems, 0.0f, 0.0f);
 	if ( ae != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return Raon1Linear(wd, s->mlp_act, dst, rows, inter, c->hidden, step, stream);
@@ -290,8 +289,8 @@ static inline SparkStatus Raon1StepBegin(void *model, const SparkStageRunnerStep
 	const CudaStageState *b = Raon1BaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)stream_ptr;
 	if ( !s || !step || !step->hidden_bf16 || !step->positions || !step->context_length || !step->sequence_of_row ||
-		(c->rda_layers > 0u && !step->sequence_row_begin) || step->rows == 0u || step->rows > b->max_rows ||
-		step->sequences == 0u || step->sequences > b->slots || (c->mla_layers > 0u && b->kv_attached == 0u) )
+		(c->rda_layers > 0u && !step->sequence_row_begin) || !step->rows || step->rows > b->max_rows ||
+		!step->sequences || step->sequences > b->slots || (c->mla_layers > 0u && !b->kv_attached) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( CudaTreeBeginC(step, c->rda_layers > 0u, s->rda_snaps) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
@@ -328,18 +327,18 @@ static inline SparkStatus Raon1StepLayer(void *model, void *frame_ptr, uint32_t 
 	if ( Raon1Linear(L->attn_mhc_phi, s->streams, s->mhc_z, rows, 4u * c->hidden, 18u, step, stream) != SPARK_STATUS_OK ||
 		Raon1Skl2_raon1_mhc_route_agg_norm_256(rows, 1u, 1u, 0u, 1u, stream, s->streams, s->mhc_z, L->attn_mhc_param, L->in_norm, s->mhc_post, s->mhc_res, s->x_norm, rows, c->hidden, c->mhc_eps, c->rms_eps) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	SparkStatus st = L->is_rda != 0u ? Raon1RunRda(s, L, step, stream) : Raon1RunMla(s, L, step, stream);
+	SparkStatus st = L->is_rda ? Raon1RunRda(s, L, step, stream) : Raon1RunMla(s, L, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( Raon1Skl2_raon1_mhc_mix_256(rows, 1u, 1u, 0u, 1u, stream, s->streams, s->branch_out, s->mhc_post, s->mhc_res, (const float *)0, rows, c->hidden, 0.0f) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( Raon1Linear(L->mlp_mhc_phi, s->streams, s->mhc_z, rows, 4u * c->hidden, 18u, step, stream) != SPARK_STATUS_OK ||
 		Raon1Skl2_raon1_mhc_route_agg_norm_256(rows, 1u, 1u, 0u, 1u, stream, s->streams, s->mhc_z, L->mlp_mhc_param, L->post_norm, s->mhc_post, s->mhc_res, s->x_norm, rows, c->hidden, c->mhc_eps, c->rms_eps) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	st = L->is_moe != 0u ? Raon1RunMoe(s, L, layer, step, stream) : Raon1RunDenseMlp(s, L->mlp_gate, L->mlp_up, L->mlp_down, s->branch_out, c->local_dense_inter, step, stream);
+	st = L->is_moe ? Raon1RunMoe(s, L, layer, step, stream) : Raon1RunDenseMlp(s, L->mlp_gate, L->mlp_up, L->mlp_down, s->branch_out, c->local_dense_inter, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	st = Raon1AllReduce(b, s->branch_out, rows, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( Raon1Skl2_raon1_mhc_mix_256(rows, 1u, 1u, 0u, 1u, stream, s->streams, s->branch_out, s->mhc_post, s->mhc_res, L->steer, rows, c->hidden, L->has_steer != 0u ? c->effort_alpha : 0.0f) != SPARK_GPU_SUCCESS )
+	if ( Raon1Skl2_raon1_mhc_mix_256(rows, 1u, 1u, 0u, 1u, stream, s->streams, s->branch_out, s->mhc_post, s->mhc_res, L->steer, rows, c->hidden, L->has_steer ? c->effort_alpha : 0.0f) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( c->ple_dim > 0u )
 	{
@@ -350,7 +349,7 @@ static inline SparkStatus Raon1StepLayer(void *model, void *frame_ptr, uint32_t 
 			Raon1Skl2_raon1_ple_norm_add_stream_256(rows, 1u, 1u, 0u, 1u, stream, s->ple_p, L->ple_norm, s->streams, rows, c->hidden, c->rms_eps) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( s->tap_enabled != 0u && s->tap_slab != 0 && s->tap_output[layer] >= 0 )
+	if ( s->tap_enabled && s->tap_slab && s->tap_output[layer] >= 0 )
 	{
 		const uint32_t tap_w = c->tap_streams * c->hidden;
 		uint16_t *dst = s->tap_slab + (uint64_t)step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[layer] * tap_w;
@@ -395,7 +394,7 @@ static inline SparkStatus Raon1KeepRows(void *model, const SparkStageRunnerStep 
 	for ( uint32_t l = 0u; l < c->layers; ++l )
 	{
 		const Raon1Layer *L = &s->layers[l];
-		if ( L->is_rda == 0u ) continue;
+		if ( !L->is_rda ) continue;
 		const uint64_t ri = L->rec_index;
 		const uint16_t *rq = s->replay_qkv + ri * R1_VERIFY_ROWS * ch;
 		const uint16_t *rd = s->replay_decay + ri * R1_VERIFY_ROWS * proj;
@@ -410,7 +409,7 @@ static inline SparkStatus Raon1KeepRows(void *model, const SparkStageRunnerStep 
 				(const uint32_t *)0, (const uint32_t *)0, (float *)0, step->sequences, lh, 1u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( step->tree != 0u && c->mla_layers > 0u )
+	if ( step->tree && c->mla_layers > 0u )
 		return CudaMoveViewsC(R1_PAGE_SLOTS, R1_KV_PAGE_BYTES, R1_KV_SLOT_BYTES, b, s->kv_views, c->mla_layers, R1_KV_SLOT, R1_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
@@ -436,7 +435,7 @@ static inline SparkStatus Raon1ConfigFn(void *model, const SparkStageRunnerConfi
 	c->hidden = Raon1CfgU32(p, "hidden", SPARK_RAON1_STAGE_DEFAULT_HIDDEN);
 	c->layers = Raon1CfgU32(p, "layers", SPARK_RAON1_STAGE_DEFAULT_LAYERS);
 	c->vocab = Raon1CfgU32(p, "vocab", SPARK_RAON1_STAGE_DEFAULT_VOCAB);
-	if ( c->hidden == 0u || (c->hidden % 32u) != 0u || c->vocab == 0u || c->layers == 0u || c->layers > R1_MAX_LAYERS || (c->vocab % R1_TP) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( !c->hidden || (c->hidden % 32u) != 0u || !c->vocab || !c->layers || c->layers > R1_MAX_LAYERS || (c->vocab % R1_TP) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	c->local_vocab = c->vocab / R1_TP;
 	c->rda_heads = Raon1CfgU32(p, "rda_heads", 40u);
 	c->mla_heads = Raon1CfgU32(p, "mla_heads", 40u);
@@ -487,9 +486,9 @@ static inline SparkStatus Raon1HeadFn(void *model, SparkStageRunnerModelGeometry
 	g->kv_layer_count = c->mla_layers; g->kv_layer_page_bytes = c->mla_layers > 0u ? R1_KV_PAGE_BYTES : 0u; g->kv_shard = (SparkKvShard){ 1u, 0u, 1u };
 	g->tree_verify = 1u; g->tree_slot_grain = 1u; g->head_prenormed = 1u; g->logit_softcap = 0.0f; g->logit_scale = 1.0f;
 	g->tap_width = c->tap_streams * c->hidden;
-	const char *head_key = c->is_tied != 0u ? "embed" : "head";
-	if ( SparkNamedPackTensorRange(p, R1_TAG, "embed", "bf16", &g->embed_offset, &g->embed_bytes, &g->embed_rows) != SPARK_STATUS_OK ||
-		SparkNamedPackTensorRange(p, R1_TAG, head_key, "bf16", &g->head_offset, &g->head_bytes, &g->head_rows) != SPARK_STATUS_OK )
+	const char *head_key = c->is_tied ? "embed" : "head";
+	if ( SparkNamedPackTensorRange(p, (SparkNamedPackKey){R1_TAG, "embed", "bf16"}, (SparkNamedPackRange){&g->embed_offset, &g->embed_bytes, &g->embed_rows}) != SPARK_STATUS_OK ||
+		SparkNamedPackTensorRange(p, (SparkNamedPackKey){R1_TAG, head_key, "bf16"}, (SparkNamedPackRange){&g->head_offset, &g->head_bytes, &g->head_rows}) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( g->embed_rows != c->local_vocab || g->head_rows != c->local_vocab ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 	return SPARK_STATUS_OK;
@@ -499,7 +498,7 @@ static inline uint32_t Raon1RecurrentPartsFn(const void *model, CudaStageRecurre
 {
 	const Raon1State *s = (const Raon1State *)model;
 	const Raon1Config *c = &s->cfg;
-	if ( c->rda_layers == 0u ) return 0u;
+	if ( !c->rda_layers ) return 0u;
 	parts[0] = (CudaStageRecurrent){ (uint8_t *)s->conv_state, (uint64_t)c->local_rda_heads * 384u * 4u * sizeof(uint16_t), c->rda_layers };
 	parts[1] = (CudaStageRecurrent){ (uint8_t *)s->rda_state, (uint64_t)c->local_rda_heads * 128u * 128u * sizeof(float), c->rda_layers };
 	return 2u;
@@ -509,7 +508,7 @@ static inline uint64_t Raon1PlanFn(void *model, uint8_t *base, uint32_t lane)
 {
 	Raon1State *s = (Raon1State *)model;
 	const Raon1Config *c = &s->cfg;
-	const uint64_t rows = Raon1BaseC(s)->max_rows, slots = lane == 0u ? Raon1BaseC(s)->slots : 0u;
+	const uint64_t rows = Raon1BaseC(s)->max_rows, slots = !lane ? Raon1BaseC(s)->slots : 0u;
 	const uint64_t H = c->hidden, b2 = sizeof(uint16_t), b4 = sizeof(float);
 	const uint64_t proj = (uint64_t)c->local_rda_heads * 128u, ch = 3u * proj, mla_h = c->local_mla_heads;
 	const uint64_t has_rda = c->rda_layers > 0u ? 1u : 0u, has_mla = c->mla_layers > 0u ? 1u : 0u;
@@ -525,8 +524,8 @@ static inline uint64_t Raon1PlanFn(void *model, uint8_t *base, uint32_t lane)
 		{ (void **)&s->rda_state, has_rda * c->rda_layers * slots * c->local_rda_heads * 128u * 128u * b4 },
 		{ (void **)&s->conv_snaps, has_rda * R1_SNAP_COUNT * ch * 4u * b2 },
 		{ (void **)&s->rda_snaps, has_rda * R1_SNAP_COUNT * c->local_rda_heads * 128u * 128u * b4 },
-		{ (void **)&s->replay_qkv, (lane == 0u ? has_rda : 0u) * c->rda_layers * R1_VERIFY_ROWS * ch * b2 },
-		{ (void **)&s->replay_decay, (lane == 0u ? has_rda : 0u) * c->rda_layers * R1_VERIFY_ROWS * proj * b2 },
+		{ (void **)&s->replay_qkv, (!lane ? has_rda : 0u) * c->rda_layers * R1_VERIFY_ROWS * ch * b2 },
+		{ (void **)&s->replay_decay, (!lane ? has_rda : 0u) * c->rda_layers * R1_VERIFY_ROWS * proj * b2 },
 		{ (void **)&s->replay_bw, (lane == 0u ? has_rda : 0u) * c->rda_layers * R1_VERIFY_ROWS * (2u * c->local_rda_heads) * b2 },
 		{ (void **)&s->qkv_raw, has_rda * rows * ch * b2 }, { (void **)&s->qkv_conv, has_rda * rows * ch * b2 },
 		{ (void **)&s->f_lat, has_rda * rows * 128u * b2 }, { (void **)&s->decay_raw, has_rda * rows * proj * b2 },
@@ -556,7 +555,7 @@ static inline uint64_t Raon1PlanFn(void *model, uint8_t *base, uint32_t lane)
 static inline SparkStatus Raon1BindLayerAttn(const SparkNamedPack *p, SparkWeightdLazyPack *lp, const Raon1Config *c, uint32_t l, Raon1Layer *L)
 {
 	const uint64_t H = c->hidden, b2 = sizeof(uint16_t), b4 = sizeof(float);
-	if ( L->is_rda != 0u )
+	if ( L->is_rda )
 	{
 		const uint64_t lh = c->local_rda_heads, proj = lh * 128u, ch = 3u * proj;
 		if ( Raon1BindKey(p, lp, "layers.%u.rda.qkv", l, "bf16", ch * H * b2, (const void **)&L->rda_qkv) != SPARK_STATUS_OK ||
@@ -589,7 +588,7 @@ static inline SparkStatus Raon1BindLayerAttn(const SparkNamedPack *p, SparkWeigh
 static inline SparkStatus Raon1BindLayerMlp(const SparkNamedPack *p, SparkWeightdLazyPack *lp, const Raon1Config *c, uint32_t l, Raon1Layer *L)
 {
 	const uint64_t H = c->hidden, b2 = sizeof(uint16_t), b4 = sizeof(float);
-	if ( L->is_moe != 0u )
+	if ( L->is_moe )
 	{
 		const uint64_t le = c->local_experts, mi = c->moe_inter, si = c->local_shared_inter;
 		if ( Raon1BindKey(p, lp, "layers.%u.moe.router", l, "f32", (uint64_t)c->experts * H * b4, (const void **)&L->router) != SPARK_STATUS_OK ||
@@ -604,7 +603,7 @@ static inline SparkStatus Raon1BindLayerMlp(const SparkNamedPack *p, SparkWeight
 			Raon1BindKey(p, lp, "layers.%u.moe.w2", l, "fp8_e4m3", le * H * mi, (const void **)&L->moe_w2) != SPARK_STATUS_OK ||
 			Raon1BindKey(p, lp, "layers.%u.moe.s2", l, "u8", le * H * (mi / 32u), (const void **)&L->moe_s2) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-		if ( L->has_steer != 0u && Raon1BindKey(p, lp, "layers.%u.moe.steer", l, "f32", H * b4, (const void **)&L->steer) != SPARK_STATUS_OK )
+		if ( L->has_steer && Raon1BindKey(p, lp, "layers.%u.moe.steer", l, "f32", H * b4, (const void **)&L->steer) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		return SPARK_STATUS_OK;
 	}
@@ -624,14 +623,14 @@ static inline SparkStatus Raon1Bind(void *model, SparkWeightdLazyPack *lp, Spark
 	const uint64_t H = c->hidden, b2 = sizeof(uint16_t), b4 = sizeof(float);
 	uint32_t r_i = 0u, m_i = 0u;
 	(void)geometry;
-	if ( SparkNamedPackBindSized(p, lp, R1_TAG, "head_norm", "bf16", H * b2, (const void **)&s->final_norm) != SPARK_STATUS_OK )
+	if ( SparkNamedPackBindSized(p, lp, (SparkNamedPackKey){R1_TAG, "head_norm", "bf16"}, H * b2, (const void **)&s->final_norm) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( c->ple_dim > 0u )
 	{
 		const uint64_t pw = (uint64_t)c->layers * c->ple_dim;
-		if ( SparkNamedPackBindSized(p, lp, R1_TAG, "ple.table", "bf16", (uint64_t)c->local_vocab * pw * b2, (const void **)&s->ple_table) != SPARK_STATUS_OK ||
-			SparkNamedPackBindSized(p, lp, R1_TAG, "ple.emb_proj", "bf16", pw * H * b2, (const void **)&s->ple_emb_proj) != SPARK_STATUS_OK ||
-			SparkNamedPackBindSized(p, lp, R1_TAG, "ple.proj_norm", "bf16", (uint64_t)c->ple_dim * b2, (const void **)&s->ple_proj_norm) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(p, lp, (SparkNamedPackKey){R1_TAG, "ple.table", "bf16"}, (uint64_t)c->local_vocab * pw * b2, (const void **)&s->ple_table) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(p, lp, (SparkNamedPackKey){R1_TAG, "ple.emb_proj", "bf16"}, pw * H * b2, (const void **)&s->ple_emb_proj) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(p, lp, (SparkNamedPackKey){R1_TAG, "ple.proj_norm", "bf16"}, (uint64_t)c->ple_dim * b2, (const void **)&s->ple_proj_norm) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	}
 	for ( uint32_t l = 0u; l < c->layers; ++l )
@@ -639,7 +638,7 @@ static inline SparkStatus Raon1Bind(void *model, SparkWeightdLazyPack *lp, Spark
 		Raon1Layer *L = &s->layers[l];
 		memset(L, 0, sizeof(*L));
 		L->is_rda = ((c->rda_mask >> l) & 1u);
-		L->rec_index = L->is_rda != 0u ? r_i++ : 0u;
+		L->rec_index = L->is_rda ? r_i++ : 0u;
 		L->kv_index = L->is_rda == 0u ? m_i++ : 0u;
 		L->is_moe = (c->experts > 0u && l >= c->first_moe_layer) ? 1u : 0u;
 		L->has_steer = ((c->steer_mask >> l) & 1u);
@@ -665,7 +664,7 @@ static inline SparkStatus Raon1AttachKv(void *model, const SparkStageRunnerKv *k
 {
 	Raon1State *s = (Raon1State *)model;
 	CudaStageState *b = &s->pack_state.base;
-	if ( s->cfg.mla_layers == 0u ) { b->kv_attached = 1u; return SPARK_STATUS_OK; }
+	if ( !s->cfg.mla_layers ) { b->kv_attached = 1u; return SPARK_STATUS_OK; }
 	if ( !kv || kv->layer_count != s->cfg.mla_layers || kv->layer_page_bytes != R1_KV_PAGE_BYTES || kv->sequence_count > b->slots )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t l = 0u; l < s->cfg.mla_layers; ++l )
@@ -679,7 +678,7 @@ static inline SparkStatus Raon1AttachKv(void *model, const SparkStageRunnerKv *k
 static inline uint32_t Raon1ReportFieldsFn(const void *model, CudaStageReportField *fields)
 {
 	const Raon1State *s = (const Raon1State *)model;
-	return CudaStageStandardReport(Raon1BaseC(s), fields, s->cfg.moe_inter != 0u ? s->cfg.moe_inter : s->cfg.dense_inter, s->expert_first);
+	return CudaStageStandardReport(Raon1BaseC(s), fields, s->cfg.moe_inter ? s->cfg.moe_inter : s->cfg.dense_inter, s->expert_first);
 }
 
 static const CudaStageKvViewDesc kRaon1Kv[] = {

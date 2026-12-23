@@ -403,14 +403,18 @@ static inline SparkStatus CudaStageBindTensorsC(const char *tag, const SparkName
 		if ( tensor->rows != 0u )
 		{
 			rows = 0u;
-			if ( SparkNamedPackTensorRange(pack, tag, key, tensor->kind, &offset, &bytes, &rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+			if ( SparkNamedPackTensorRange(pack,
+			    (SparkNamedPackKey){tag, key, tensor->kind},
+			    (SparkNamedPackRange){&offset, &bytes, &rows}) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 			if ( rows != tensor->rows )
 			{
 				fprintf(stderr, "%s: pack tensor %s has %u rows, the model needs %u\n", tag, key, rows, tensor->rows);
 				SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 			}
 		}
-		const SparkStatus status = SparkNamedPackBindSized(pack, lazy_pack, tag, key, tensor->kind, tensor->bytes, &bound);
+		const SparkStatus status = SparkNamedPackBindSized(pack, lazy_pack,
+		    (SparkNamedPackKey){tag, key, tensor->kind},
+		    tensor->bytes, &bound);
 		*tensor->field = bound;
 		if ( status != SPARK_STATUS_OK ) return status;
 	}
@@ -419,11 +423,17 @@ static inline SparkStatus CudaStageBindTensorsC(const char *tag, const SparkName
 
 static inline SparkStatus CudaStageHeadRangesC(const char *tag, const SparkNamedPack *pack, SparkStageRunnerModelGeometry *g, bool tied, bool prenormed)
 {
-	if ( SparkNamedPackTensorRange(pack, tag, "embed", "bf16", &g->embed_offset, &g->embed_bytes, &g->embed_rows) != SPARK_STATUS_OK ||
-		(!prenormed && SparkNamedPackTensorRange(pack, tag, "head_norm", "f32", &g->head_norm_offset, &g->head_norm_bytes, 0) != SPARK_STATUS_OK) )
+	if ( SparkNamedPackTensorRange(pack,
+	    (SparkNamedPackKey){tag, "embed", "bf16"},
+	    (SparkNamedPackRange){&g->embed_offset, &g->embed_bytes, &g->embed_rows}) != SPARK_STATUS_OK ||
+		(!prenormed && SparkNamedPackTensorRange(pack,
+		    (SparkNamedPackKey){tag, "head_norm", "f32"},
+		    (SparkNamedPackRange){&g->head_norm_offset, &g->head_norm_bytes, 0}) != SPARK_STATUS_OK) )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( tied ) { g->head_offset = g->embed_offset; g->head_bytes = g->embed_bytes; g->head_rows = g->embed_rows; }
-	else if ( SparkNamedPackTensorRange(pack, tag, "head", "bf16", &g->head_offset, &g->head_bytes, &g->head_rows) != SPARK_STATUS_OK )
+	else if ( SparkNamedPackTensorRange(pack,
+	    (SparkNamedPackKey){tag, "head", "bf16"},
+	    (SparkNamedPackRange){&g->head_offset, &g->head_bytes, &g->head_rows}) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	return SPARK_STATUS_OK;
 }
