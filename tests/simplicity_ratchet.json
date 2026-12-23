@@ -2115,15 +2115,6 @@
       "assign_in_cond": 6,
       "goto_count": 0
     },
-    "tools/sparkpipe_cli.c": {
-      "max_nesting": 6,
-      "max_cognitive": 60,
-      "max_params": 9,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 2,
-      "goto_count": 0
-    },
     "tools/sparkpipe_pack.c": {
       "max_nesting": 5,
       "max_cognitive": 119,

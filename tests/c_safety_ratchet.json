@@ -378,7 +378,7 @@
     },
     "tools/sparkpipe_cli.c": {
       "bare_int_types": 0,
-      "hot_heap_allocs": 24
+      "hot_heap_allocs": 16
     },
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
