@@ -16,8 +16,13 @@ macro head_cert_norm_up(err_sq, wt_sq, sh_sq, ex_g, sh_g, out_bits) { reg f32 e_
     block_argmax_tiebreak_to_smem(running_best, running_cand, best_score, best_cand, wid, lane);
     if (tid == 0) {
         reg f32 fb = 0.0f; reg u32 fc = 0; block_argmax_tiebreak_finish(best_score, best_cand, fb, fc);
-        if constexpr (BATCHED == 1) { stg32(ptr_add(output_token_id, row, 4), fc + candidate_offset); stg32(ptr_add(output_score, row, 4), f32_as_u32(fb)); }
-        else { stg32(output_token_id, fc + candidate_offset); stg32(output_score, f32_as_u32(fb)); } } preexit(); }
+        reg u64 ot = output_token_id; reg u64 os = output_score;
+        if constexpr (BATCHED == 1) { ot = ptr_add(ot, row, 4); os = ptr_add(os, row, 4); }
+        stg32(ot, fc + candidate_offset);
+        stg32(os, f32_as_u32(fb));
+    }
+    preexit();
+}
 instantiate head_certified_reduce_t<0> as head_certified_reduce_f32;
 instantiate head_certified_reduce_t<1> as head_certified_reduce_batched_f32;
 macro head_rescore_dot_warp(head_weight_bf16, cand, row_bytes, lane, pairs, pairs4, hidden_dimension, out_score) {
@@ -43,22 +48,30 @@ macro head_rescore_dot_warp(head_weight_bf16, cand, row_bytes, lane, pairs, pair
     shared f32 best_score[8]; shared u32 best_cand[8]; reg u32 row = 0; reg u32 tid = 0; reg u32 wid_r = 0; reg u32 lane = 0;
     head_cert_prologue(BATCHED, rows, row, tid, wid_r, lane); ureg u32 wid = warp_id(); ureg u32 bx = ctaid_x(); ureg u32 row_bytes = hidden_dimension << 1; reg u32 cnt_r = 0; ureg u32 slot_step = 1024;
     if constexpr (BATCHED == 1) { cnt_r = ldg32_persist(ptr_add(candidate_count, row, 4)); slot_step = grid_x() * 8; } else { cnt_r = ldg32_persist(candidate_count); }
-    ureg u32 count = shfl_idx(cnt_r, 0); ureg u64 hidden_row = BATCHED == 1 ? ptr_add(hidden_bf16, row, row_bytes) : hidden_bf16; ureg u32 pairs = hidden_dimension >> 1;
-    if ((hidden_row[0] & 3) == 0) {
-        for (reg u32 e = tid; e < pairs; e += BLOCK) { reg u32 raw = ldg32_persist(ptr_add(hidden_row, e, 4)); dyn_sts32(e << 1, bf16_lo(raw)); dyn_sts32((e << 1) + 1, bf16_hi(raw)); }
-        if ((hidden_dimension & 1) != 0 && tid == 0) { dyn_sts32(hidden_dimension - 1, bf16_lo(ldg16_persist(ptr_add(hidden_row, hidden_dimension - 1, 2)))); }
-    } else { for (reg u32 el = tid; el < hidden_dimension; el += BLOCK) { dyn_sts32(el, bf16_lo(ldg16_persist(ptr_add(hidden_row, el, 2)))); } }
-    barrier(); reg f32 running_best = -3.0e38f; reg u32 running_cand = 0xFFFFFFFF; ureg u32 pairs4 = pairs & 0xFFFFFF80;
-    for (ureg u32 slot = bx * 8 + wid; slot < count; slot += slot_step) {
-        reg u32 cand = 0;
-        if constexpr (BATCHED == 1) { cand = ldg32_stream(ptr_add(ptr_add(candidate_ids, row, vocabulary_count << 2), slot, 4)); } else { cand = ldg32_stream(ptr_add(candidate_ids, slot, 4)); }
-        reg f32 score = 0.0f; head_rescore_dot_warp(head_weight_bf16, cand, row_bytes, lane, pairs, pairs4, hidden_dimension, score);
-        if (lane == 0) { argmax_tiebreak_step(score, cand, running_best, running_cand); } }
-    block_argmax_tiebreak_to_smem(running_best, running_cand, best_score, best_cand, wid, lane);
+    ureg u32 count = shfl_idx(cnt_r, 0); reg f32 fb = -3.0e38f; reg u32 fc = 0xFFFFFFFF;
+    if (bx * 8 < count) {
+        ureg u64 hidden_row = BATCHED == 1 ? ptr_add(hidden_bf16, row, row_bytes) : hidden_bf16; ureg u32 pairs = hidden_dimension >> 1;
+        if ((hidden_row[0] & 3) == 0) {
+            for (reg u32 e = tid; e < pairs; e += BLOCK) { reg u32 raw = ldg32_persist(ptr_add(hidden_row, e, 4)); dyn_sts32(e << 1, bf16_lo(raw)); dyn_sts32((e << 1) + 1, bf16_hi(raw)); }
+            if ((hidden_dimension & 1) != 0 && tid == 0) { dyn_sts32(hidden_dimension - 1, bf16_lo(ldg16_persist(ptr_add(hidden_row, hidden_dimension - 1, 2)))); }
+        } else { for (reg u32 el = tid; el < hidden_dimension; el += BLOCK) { dyn_sts32(el, bf16_lo(ldg16_persist(ptr_add(hidden_row, el, 2)))); } }
+        barrier(); ureg u32 pairs4 = pairs & 0xFFFFFF80;
+        for (ureg u32 slot = bx * 8 + wid; slot < count; slot += slot_step) {
+            reg u32 cand = 0;
+            if constexpr (BATCHED == 1) { cand = ldg32_stream(ptr_add(ptr_add(candidate_ids, row, vocabulary_count << 2), slot, 4)); } else { cand = ldg32_stream(ptr_add(candidate_ids, slot, 4)); }
+            reg f32 score = 0.0f; head_rescore_dot_warp(head_weight_bf16, cand, row_bytes, lane, pairs, pairs4, hidden_dimension, score);
+            if (lane == 0) { argmax_tiebreak_step(score, cand, fb, fc); } }
+        block_argmax_tiebreak_to_smem(fb, fc, best_score, best_cand, wid, lane);
+        if (tid == 0) { block_argmax_tiebreak_finish(best_score, best_cand, fb, fc); } }
     if (tid == 0) {
-        reg f32 fb = 0.0f; reg u32 fc = 0; block_argmax_tiebreak_finish(best_score, best_cand, fb, fc);
-        if constexpr (BATCHED == 1) { reg u64 sb = row_stride << 2; stg32(ptr_add(ptr_add(partial_scores, row, sb), bx, 4), f32_as_u32(fb)); stg32(ptr_add(ptr_add(partial_candidates, row, sb), bx, 4), fc); }
-        else { stg32(ptr_add(partial_scores, bx, 4), f32_as_u32(fb)); stg32(ptr_add(partial_candidates, bx, 4), fc); } } preexit(); }
+        reg u64 ps = partial_scores;
+        reg u64 pc = partial_candidates;
+        if constexpr (BATCHED == 1) { reg u64 sb = row_stride << 2; ps = ptr_add(ps, row, sb); pc = ptr_add(pc, row, sb); }
+        stg32(ptr_add(ps, bx, 4), f32_as_u32(fb));
+        stg32(ptr_add(pc, bx, 4), fc);
+    }
+    preexit();
+}
 instantiate head_certified_rescore_t<0, 40> as head_certified_rescore_f32_bf16;
 instantiate head_certified_rescore_t<1, 40> as head_certified_rescore_batched_f32_bf16;
 macro head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimension, rstride_b, r, idx, grp, lane_mask, sv, sc, cn, lane, acc_r, bnd_r, IS_HALF) {
@@ -66,22 +79,28 @@ macro head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimen
     if constexpr (IS_HALF == 0) { reg u32x8 hv_ = ldg256_persist(ptr_add(hp_, idx, 32)); unroll (w = 0..4) { head_fp8_dot4(sv[w], hv_[w * 2], hv_[w * 2 + 1], sc, acc_r); } }
     else { reg u32x4 hv_ = ldg128_persist(ptr_add(hp_, idx, 16)); unroll (w = 0..2) { head_fp8_dot4(sv[w], hv_[w * 2], hv_[w * 2 + 1], sc, acc_r); } }
     if ((lane & lane_mask) == 0) { reg u64 hnp_ = (MULTI == 1) ? ptr_add(hidden_norm_f32, r, rstride_b) : hidden_norm_f32; bnd_r = fma(u32_as_f32(ldg32_persist(ptr_add(hnp_, grp, 4))), cn, bnd_r); } }
+macro head_fp8_score_loop(MULTI, hid, pay, scl, cnm, hnm, dim, rsb, nr, neuron, lane, acc, bnd) {
+    reg u32 gb = (dim >> 5) << 2;
+    reg u32 nt = dim >> 9;
+    reg u64 pr = ptr_add(pay, neuron, dim);
+    reg u64 sr = ptr_add(scl, neuron, gb);
+    reg u64 cr = ptr_add(cnm, neuron, gb);
+    pipeline(MULTI == 0 ? 3 : 2) for (reg u32 tile = 0; tile < nt; tile += 1) {
+        reg u32x4 sv = ldg128_stream(ptr_add(pr, (tile << 5) + lane, 16));
+        reg u32 grp = (tile << 4) + (lane >> 1); reg f32 sc = 0.0f; reg f32 cn = 0.0f;
+        if ((lane & 1) == 0) { sc = u32_as_f32(ldg32_stream(ptr_add(sr, grp, 4))); cn = u32_as_f32(ldg32_stream(ptr_add(cr, grp, 4))); }
+        sc = shfl_idx(sc, lane & 30); reg u32 tidx = (tile << 5) + lane;
+        unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < nr) { head_cert_score_tile_row(MULTI, hid, hnm, dim, rsb, r, tidx, grp, 1, sv, sc, cn, lane, acc[r], bnd[r], 0); } } }
+    if ((dim & 256) != 0) {
+        reg u32 grp = (nt << 4) + (lane >> 2); reg u32 hidx = (nt << 6) + lane;
+        reg f32 sc = u32_as_f32(ldg32_stream(ptr_add(sr, grp, 4))); reg f32 cn = u32_as_f32(ldg32_stream(ptr_add(cr, grp, 4)));
+        reg u32x2 sh = ldg64_stream(ptr_add(pr, hidx, 8));
+        unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < nr) { head_cert_score_tile_row(MULTI, hid, hnm, dim, rsb, r, hidx, grp, 3, sh, sc, cn, lane, acc[r], bnd[r], 1); } } } }
 @pdl @concept(head) template kernel[1024, 64] head_certified_fp8_score_t<MULTI>(global u32* hidden_bf16, global u32* shadow_payload, global u32* shadow_scale_f32, global u32* cert_norm_f32, global u32* hidden_norm_f32, global u32* coarse_scores, global u32* bounds, if (MULTI == 1) u64 row_stride, if (MULTI == 1) u32 rows, u32 candidate_count, u32 hidden_dimension) {
     acqbulk(); reg u32 neuron = (ctaid_x() << 5) + warp_id(); reg u32 lane = lane_id(); if (neuron >= candidate_count) { preexit(); return; }
-    reg u32 groups_bytes = (hidden_dimension >> 5) << 2; reg u64 rstride_b = 0; reg u32 n_rows = 1; if constexpr (MULTI == 1) { rstride_b = row_stride << 2; n_rows = rows; }
+    reg u64 rstride_b = 0; reg u32 n_rows = 1; if constexpr (MULTI == 1) { rstride_b = row_stride << 2; n_rows = rows; }
     reg f32 acc[MULTI == 1 ? 8 : 1]; reg f32 bnd[MULTI == 1 ? 8 : 1]; unroll (r = 0..(MULTI == 1 ? 8 : 1)) { acc[r] = 0.0f; bnd[r] = 0.0f; }
-    pipeline(MULTI == 0 ? 3 : 2) for (reg u32 tile = 0; tile < (hidden_dimension >> 9); tile += 1) {
-        reg u32x4 sv = ldg128_stream(ptr_add(ptr_add(shadow_payload, neuron, hidden_dimension), (tile << 5) + lane, 16));
-        reg u32 grp = (tile << 4) + (lane >> 1); reg f32 sc = 0.0f; reg f32 cn = 0.0f;
-        if ((lane & 1) == 0) { sc = u32_as_f32(ldg32_stream(ptr_add(ptr_add(shadow_scale_f32, neuron, groups_bytes), grp, 4))); cn = u32_as_f32(ldg32_stream(ptr_add(ptr_add(cert_norm_f32, neuron, groups_bytes), grp, 4))); }
-        sc = shfl_idx(sc, lane & 30); reg u32 tidx = (tile << 5) + lane;
-        unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < n_rows) { head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimension, rstride_b, r, tidx, grp, 1, sv, sc, cn, lane, acc[r], bnd[r], 0); } } }
-    if ((hidden_dimension & 256) != 0) {
-        reg u32 grp = ((hidden_dimension >> 9) << 4) + (lane >> 2); reg u32 hidx = ((hidden_dimension >> 9) << 6) + lane;
-        reg f32 sc = u32_as_f32(ldg32_stream(ptr_add(ptr_add(shadow_scale_f32, neuron, groups_bytes), grp, 4)));
-        reg f32 cn = u32_as_f32(ldg32_stream(ptr_add(ptr_add(cert_norm_f32, neuron, groups_bytes), grp, 4)));
-        reg u32x2 sh = ldg64_stream(ptr_add(ptr_add(shadow_payload, neuron, hidden_dimension), hidx, 8));
-        unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < n_rows) { head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimension, rstride_b, r, hidx, grp, 3, sh, sc, cn, lane, acc[r], bnd[r], 1); } } }
+    head_fp8_score_loop(MULTI, hidden_bf16, shadow_payload, shadow_scale_f32, cert_norm_f32, hidden_norm_f32, hidden_dimension, rstride_b, n_rows, neuron, lane, acc, bnd);
     reg f32 g = 0.0f; head_cert_gamma_f32((hidden_dimension >> 9) + ((hidden_dimension >> 8) & 1) + 5, g);
     unroll (r = 0..(MULTI == 1 ? 8 : 1)) {
         if (MULTI == 0 || r < n_rows) {
@@ -169,18 +188,18 @@ macro head_cert_mma_store_row(coarse_scores, bounds, row, rows, c, cand_cnt, row
     ureg u32 row0 = shfl_idx(m_block << M_SHIFT, 0); ureg u32 col0 = shfl_idx(n_block * TILE_N, 0); if (row0 >= rows || col0 >= candidate_count) { preexit(); return; }
     reg u32 qrow = lane >> 2; reg u32 quad = lane & 3;
     ureg u32 warp_m = wid >> WN_SHIFT; ureg u32 warp_n = wid & ((1 << WN_SHIFT) - 1); ureg u32 k_tiles = hidden_dimension >> 6; ureg u32 total_grps = hidden_dimension >> 5; reg u32 r0 = row0 + (warp_m << 4) + qrow;
-    reg f32x4 acc[(TILE_N / ((THREADS / 32) / WARPS_M)) / 8]; reg f32x4 bnd[(TILE_N / ((THREADS / 32) / WARPS_M)) / 8];
-    unroll (j = 0..((TILE_N / ((THREADS / 32) / WARPS_M)) / 8)) { acc[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); bnd[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    reg f32x4 acc[(TILE_N >> WN_SHIFT) >> 3]; reg f32x4 bnd[(TILE_N >> WN_SHIFT) >> 3];
+    unroll (j = 0..((TILE_N >> WN_SHIFT) >> 3)) { acc[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); bnd[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     if (k_tiles > 0) { head_cert_mma_stage(TILE_M, TILE_N, THREADS, smem_base(sm_a), smem_base(sm_b), sm_sc, sm_cn, hidden_bf16, shadow_payload, shadow_scale_f32, cert_norm_f32, row0, col0, rows, candidate_count, hidden_dimension, total_grps, 0, 0, tid); }
     ureg u32 cur = 0;
     for (ureg u32 kt = 0; kt + 1 < k_tiles; kt += 1) {
         head_cert_mma_stage(TILE_M, TILE_N, THREADS, smem_base(sm_a), smem_base(sm_b), sm_sc, sm_cn, hidden_bf16, shadow_payload, shadow_scale_f32, cert_norm_f32, row0, col0, rows, candidate_count, hidden_dimension, total_grps, cur ^ 1, kt + 1, tid); depbar_le(1);
-        barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N / ((THREADS / 32) / WARPS_M), (TILE_N / ((THREADS / 32) / WARPS_M)) / 8, smem_base(sm_a), sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, kt, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd);
+        barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N >> WN_SHIFT, (TILE_N >> WN_SHIFT) >> 3, smem_base(sm_a), sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, kt, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd);
         cur = cur ^ 1; barrier(); }
-    if (k_tiles > 0) { depbar_le(0); barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N / ((THREADS / 32) / WARPS_M), (TILE_N / ((THREADS / 32) / WARPS_M)) / 8, smem_base(sm_a), sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, k_tiles - 1, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd); }
+    if (k_tiles > 0) { depbar_le(0); barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N >> WN_SHIFT, (TILE_N >> WN_SHIFT) >> 3, smem_base(sm_a), sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, k_tiles - 1, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd); }
     reg f32 g = 0.0f; head_cert_gamma_f32(total_grps + 6, g); reg f32 bsc = 1.0f + g;
-    unroll (j = 0..((TILE_N / ((THREADS / 32) / WARPS_M)) / 8)) {
-        reg u32 c = col0 + warp_n * (TILE_N / ((THREADS / 32) / WARPS_M)) + (j << 3) + (quad << 1);
+    unroll (j = 0..((TILE_N >> WN_SHIFT) >> 3)) {
+        reg u32 c = col0 + warp_n * (TILE_N >> WN_SHIFT) + (j << 3) + (quad << 1);
         head_cert_mma_store_row(coarse_scores, bounds, r0, rows, c, candidate_count, row_stride, acc[j][0], acc[j][1], bnd[j][0], bnd[j][1], bsc);
         head_cert_mma_store_row(coarse_scores, bounds, r0 + 8, rows, c, candidate_count, row_stride, acc[j][2], acc[j][3], bnd[j][2], bnd[j][3], bsc); } preexit(); }
 instantiate head_certified_fp8_score_mma_t<16, 4, 64, 128, 1, 2, 96> as head_certified_fp8_score_mma_16x64;

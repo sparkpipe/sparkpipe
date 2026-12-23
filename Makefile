@@ -1677,7 +1677,7 @@ $(SKL2_MOTIF_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/ker
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model motif --prefix MotifSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_GEMMA4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_gemma4_embedded.h
-$(SKL2_GEMMA4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 | build
+$(SKL2_GEMMA4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_nvfp_b1.skl2 skl2/kernels/g4_fast.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model gemma4_31b --prefix Gemma4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_INKLING2_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_inkling2_embedded.h
@@ -1721,7 +1721,7 @@ $(SKL2_ERNIE55_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/k
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model ernie55 --prefix Ernie55Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_GIGACHAT4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_gigachat4_embedded.h
-$(SKL2_GIGACHAT4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/gigachat4.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 | build
+$(SKL2_GIGACHAT4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/moe_nvfp_b1.skl2 skl2/kernels/gigachat4.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model gigachat4 --prefix GigaChat4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_BEAM_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_beam_embedded.h

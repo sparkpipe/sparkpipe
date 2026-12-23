@@ -401,6 +401,13 @@ static inline SparkStatus QwenDecodePrep(const QwenAttnCtx *a, bool qkv_ng)
 	CudaStageRowState(a->base, a->layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	if ( a->deg == 1u && !qkv_ng )
 	{
+		if ( a->rows <= 4u )
+		{
+			const QwenPrepW1Desc pd = { st->attn_gathered, a->layer->q_norm, a->layer->k_norm, a->step->positions,
+				slot_ptr, a->step->sequence_of_row, st->attn_query, a->rows, st->attn_rows, c->heads, c->kv_heads, flags, 0u };
+			if ( QwenPrepW1Run(&a->view, &pd, a->stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			return SPARK_STATUS_OK;
+		}
 		if ( QwenSkl2_qwen_prep_tp1_gen(grid, a->rows, 1u, 0u, 1u, a->stream, st->attn_gathered,
 			a->layer->q_norm, a->layer->k_norm, a->step->positions, slot_ptr, a->step->sequence_of_row,
 			a->view, st->attn_query, st->merged_gate, a->rows, st->attn_rows, a->base->tp_rank,
@@ -463,6 +470,14 @@ static inline SparkStatus QwenDecodeSplit(const QwenAttnCtx *a, uint32_t gi, uin
 		if ( status != SPARK_STATUS_OK )
 		{
 			return status;
+		}
+		if ( cnt <= 4u )
+		{
+			const QwenRedW1Desc rd = { (const float *)st->send, st->attn_local + (uint64_t)first * a->qkv_w,
+				step->sequence_of_row + first, step->context_length, step->positions + first,
+				st->merged + (uint64_t)first * a->q_w, cnt, c->heads, a->qkv_w >> 3u, 0u };
+			if ( QwenRedW1Run(&rd, a->stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			continue;
 		}
 		if ( QwenSkl2_qwen_gqa_split_reduce_gate_gen(grid, cnt, 1u, 0u, 1u, a->stream,
 			st->send, st->attn_local + (uint64_t)first * a->qkv_w, step->sequence_of_row + first,

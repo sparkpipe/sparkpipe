@@ -101,7 +101,7 @@ static inline SparkGpuError slm_fp8_b1_tail(
     const SparkLmHeadCertifiedFp8Scratch *v)
 {
     SparkGpuError err = HEAD_SKL2_LAUNCH(
-        0u, HEADSKL2_head_certified_smax_256,
+        1u, HEADSKL2_head_certified_smax_256,
         SPARK_HEAD_CERTIFIED_FP8_PARTIAL_COUNT, 1u, SPARK_LM_CTA_THREADS,
         0u, a->stream, SG_P(v->coarse_scores), SG_P(v->bounds),
         SG_P(v->partial_scores), SG_P(a->candidate_count), SG_U32(a->vocab_count));
@@ -128,7 +128,7 @@ static inline SparkGpuError slm_fp8_b1_tail(
         return err;
     }
     err = HEAD_SKL2_LAUNCH(
-        0u, HEADSKL2_head_certified_rescore_f32_bf16,
+        1u, HEADSKL2_head_certified_rescore_f32_bf16,
         SPARK_HEAD_CERTIFIED_FP8_PARTIAL_COUNT, 1u, SPARK_LM_CTA_THREADS,
         (size_t)a->hidden_dim * sizeof(float), a->stream, SG_P(a->hidden_bf16),
         SG_P(a->head_weight_bf16), SG_P(a->candidate_ids), SG_P(a->candidate_count),
@@ -137,7 +137,7 @@ static inline SparkGpuError slm_fp8_b1_tail(
         return err;
     }
     return HEAD_SKL2_LAUNCH(
-        0u, HEADSKL2_head_certified_reduce_f32, 1u, 1u, SPARK_LM_CTA_THREADS,
+        1u, HEADSKL2_head_certified_reduce_f32, 1u, 1u, SPARK_LM_CTA_THREADS,
         0u, a->stream, SG_P(v->partial_scores), SG_P(v->partial_candidates),
         SG_P(a->output_token_id), SG_P(a->output_score), SG_U32(a->candidate_offset));
 }
@@ -178,19 +178,134 @@ static inline SparkGpuError SparkLmHostLaunchHeadCertifiedFp8B1WithScore(
         SPARK_LM_HEAD_CERTIFIED_FP8_WARPS;
     v = SparkLmHeadCertifiedFp8ScratchView(scratch, vocabulary_count, hidden_dimension);
     err = HEAD_SKL2_LAUNCH(
-        0u, HEADSKL2_head_certified_hidden_norm_256, norm_blocks, 1u,
+        1u, HEADSKL2_head_certified_hidden_norm_256, norm_blocks, 1u,
         SPARK_LM_CTA_THREADS, 0u, stream, SG_P(hidden_bf16),
         SG_P(v.hidden_norms), SG_U32(hidden_dimension));
     if (err != SPARK_GPU_SUCCESS) {
         return err;
     }
     err = HEAD_SKL2_LAUNCH(
-        0u, HEADSKL2_head_certified_fp8_score_1024, score_blocks, 1u,
+        1u, HEADSKL2_head_certified_fp8_score_1024, score_blocks, 1u,
         SPARK_LM_HEAD_CERTIFIED_FP8_THREADS, 0u, stream, SG_P(hidden_bf16),
         SG_P(shadow_payload), SG_P(shadow_scale_f32), SG_P(cert_norm_f32),
         SG_P(v.hidden_norms), SG_P(v.coarse_scores), SG_P(v.bounds),
         SG_U32(vocabulary_count), SG_U32(hidden_dimension));
     return err != SPARK_GPU_SUCCESS ? err : slm_fp8_b1_tail(&a, &v);
+}
+
+typedef struct SlmFp8FusedArgs {
+    SparkGpuStream stream;
+    const void *hidden_bf16;
+    const void *norm_weight_f32;
+    void *normed_bf16;
+    const void *head_weight_bf16;
+    const uint8_t *shadow_payload;
+    const float *shadow_scale_f32;
+    const float *cert_norm_f32;
+    void *scratch;
+    uint32_t *candidate_ids;
+    uint32_t *candidate_count;
+    uint32_t *output_token_id;
+    float *output_score;
+    uint32_t candidate_offset;
+    uint32_t vocab_count;
+    uint32_t hidden_dim;
+    uint32_t norm_round_first;
+    float epsilon;
+} SlmFp8FusedArgs;
+
+static inline SparkGpuError slm_fused_tail(
+    const SlmFp8FusedArgs *a, const SparkLmHeadCertifiedFp8Scratch *v)
+{
+    struct {
+        const float *cs;
+        const float *bn;
+        const uint32_t *tm;
+        uint32_t *ids;
+        uint32_t *cnt;
+        uint32_t vocab;
+        uint32_t pad;
+    } sflt = {
+        v->coarse_scores, v->bounds, (const uint32_t *)v->partial_scores,
+        a->candidate_ids, a->candidate_count, a->vocab_count, 0u
+    };
+    const SparkGpuArg fa[1] = { SparkGpuArgBuf(&sflt, 48u, 8u) };
+    SparkGpuError err = HeadSkl2LaunchArgs(
+        HEADSKL2_head_certified_sflt_ord, SPARK_HEAD_CERTIFIED_FP8_PARTIAL_COUNT,
+        1u, 1u, SPARK_LM_CTA_THREADS, 1u, 0u, a->stream, fa, 1u);
+    if (err != SPARK_GPU_SUCCESS) {
+        return err;
+    }
+    struct {
+        const void *hid;
+        const void *wgt;
+        const uint32_t *ids;
+        const uint32_t *cnt;
+        uint32_t *otok;
+        float *osc;
+        uint32_t dim;
+        uint32_t off;
+    } res = {
+        a->normed_bf16, a->head_weight_bf16, a->candidate_ids,
+        a->candidate_count, a->output_token_id, a->output_score,
+        a->hidden_dim, a->candidate_offset
+    };
+    const SparkGpuArg ra[1] = { SparkGpuArgBuf(&res, 56u, 8u) };
+    return HeadSkl2LaunchArgs(
+        HEADSKL2_head_certified_rescore_fin, 1u, 1u, 1u,
+        SPARK_LM_CTA_THREADS, 1u, (size_t)a->hidden_dim * sizeof(float),
+        a->stream, ra, 1u);
+}
+
+static inline SparkGpuError SparkHeadFused(
+    const SlmFp8FusedArgs *a)
+{
+    SparkLmHeadCertifiedFp8Scratch v = SparkLmHeadCertifiedFp8ScratchView(
+        a->scratch, a->vocab_count, a->hidden_dim);
+    struct {
+        const void *hid;
+        const void *wt;
+        void *nrm;
+        float *hn;
+        uint32_t *tu;
+        uint32_t *cnt;
+        uint32_t dim;
+        float eps;
+    } rn = {
+        a->hidden_bf16, a->norm_weight_f32, a->normed_bf16, v.hidden_norms,
+        (uint32_t *)v.partial_scores, a->candidate_count, a->hidden_dim, a->epsilon
+    };
+    const SparkGpuArg ra[1] = { SparkGpuArgBuf(&rn, 56u, 8u) };
+    const uint32_t rkid = a->norm_round_first != 0u
+        ? HEADSKL2_head_certified_rms_norm_rnd : HEADSKL2_head_certified_rms_norm;
+    SparkGpuError err = HeadSkl2LaunchArgs(
+        rkid, 1u, 1u, 1u,
+        SPARK_LM_CTA_THREADS, 1u, 0u, a->stream, ra, 1u);
+    if (err != SPARK_GPU_SUCCESS) {
+        return err;
+    }
+    struct {
+        const void *hid;
+        const uint8_t *pay;
+        const float *sc;
+        const float *cn;
+        const float *hn;
+        float *cs;
+        float *bn;
+        uint32_t *tu;
+        uint32_t voc;
+        uint32_t dim;
+    } sc = {
+        a->normed_bf16, a->shadow_payload, a->shadow_scale_f32, a->cert_norm_f32,
+        v.hidden_norms, v.coarse_scores, v.bounds, (uint32_t *)v.partial_scores,
+        a->vocab_count, a->hidden_dim
+    };
+    const uint32_t sb = (a->vocab_count + 15u) >> 4u;
+    const SparkGpuArg sa[1] = { SparkGpuArgBuf(&sc, 72u, 8u) };
+    err = HeadSkl2LaunchArgs(
+        HEADSKL2_head_certified_score_max, sb, 1u, 1u,
+        512u, 1u, 0u, a->stream, sa, 1u);
+    return err != SPARK_GPU_SUCCESS ? err : slm_fused_tail(a, &v);
 }
 
 static inline SparkGpuError slm_launch_fp8_score_mma(
