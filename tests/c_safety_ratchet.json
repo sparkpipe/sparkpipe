@@ -16,10 +16,6 @@
       "bare_int_types": 37,
       "hot_heap_allocs": 18
     },
-    "cache/kv_snapshot_purge.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
-    },
     "cache/prefix_cache.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 1

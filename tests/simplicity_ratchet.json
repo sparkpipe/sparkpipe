@@ -54,15 +54,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "cache/kv_snapshot_purge.c": {
-      "max_nesting": 1,
-      "max_cognitive": 24,
-      "max_params": 5,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 4,
-      "goto_count": 0
-    },
     "cache/prefix_cache.c": {
       "max_nesting": 4,
       "max_cognitive": 42,
