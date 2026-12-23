@@ -1809,15 +1809,6 @@
       "max_line_chars": 565,
       "packed_lines": 0
     },
-    "runtime/model_resident_deployment.c": {
-      "tokens": 7838,
-      "lines": 997,
-      "max_func_tokens": 666,
-      "max_func_lines": 59,
-      "long_lines": 37,
-      "max_line_chars": 276,
-      "packed_lines": 2
-    },
     "runtime/model_resident_ipc.c": {
       "tokens": 10151,
       "lines": 1125,

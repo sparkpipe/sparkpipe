@@ -1458,15 +1458,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/model_resident_deployment.c": {
-      "max_nesting": 3,
-      "max_cognitive": 28,
-      "max_params": 5,
-      "max_bool_ops": 14,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/model_resident_ipc.c": {
       "max_nesting": 2,
       "max_cognitive": 16,
