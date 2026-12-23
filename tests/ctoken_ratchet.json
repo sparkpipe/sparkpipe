@@ -1809,15 +1809,6 @@
       "max_line_chars": 1264,
       "packed_lines": 0
     },
-    "runtime/model_serving_adapter.c": {
-      "tokens": 8124,
-      "lines": 1117,
-      "max_func_tokens": 474,
-      "max_func_lines": 53,
-      "long_lines": 2,
-      "max_line_chars": 223,
-      "packed_lines": 0
-    },
     "runtime/pack/driver_compiler.c": {
       "tokens": 11545,
       "lines": 1654,

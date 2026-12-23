@@ -1460,9 +1460,9 @@
     },
     "runtime/model_serving_adapter.c": {
       "max_nesting": 3,
-      "max_cognitive": 32,
+      "max_cognitive": 26,
       "max_params": 7,
-      "max_bool_ops": 15,
+      "max_bool_ops": 14,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
