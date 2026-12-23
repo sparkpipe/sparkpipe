@@ -1813,8 +1813,11 @@ CEILING = 381715
 # zero-centered (1+w) norms (+66 inference lines; exact).
 # Wave 18 shared SparkDeviceRankPath (rank00 & rank0 support) + LongCat TP=1
 # zero-expert route masking (+25 inference, -6 tools = +19 net lines; exact).
-CEILING = 261657
-INFERENCE_CEILING = 178946
+# Wave 20 DeepSeek-V4-Pro device stage (HC+hc_head, hash/sqrtsoftplus MoE,
+# ratio-128/overlap-4 window KV compression, Hadamard-128 DSA indexer) +
+# SparkOpsKvCompressWindow/SparkOpsHadamard128 (+593 inference lines; exact).
+CEILING = 262250
+INFERENCE_CEILING = 179539
 SKL2_CEILING = 39335
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 43931

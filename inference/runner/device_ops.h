@@ -73,7 +73,7 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_ATTENTION_DECODE_GQA4, SPARK_OPS_ATTENTION_DECODE_GQA6, SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
 	SPARK_OPS_ATTENTION_DECODE_GQA4_WIDE, SPARK_OPS_ATTENTION_DECODE_GQA4_LATENT, SPARK_OPS_ATTENTION_DECODE_GATHER_GQA4_LATENT,
 	SPARK_OPS_SSM_SCAN, SPARK_OPS_SSM_NORM_GATE, SPARK_OPS_POS_HEAD_SCALE, SPARK_OPS_LAYERNORM_BF16,
-	SPARK_OPS_RMSNORM_AFFINE,
+	SPARK_OPS_RMSNORM_AFFINE, SPARK_OPS_KV_COMPRESS_WINDOW, SPARK_OPS_HADAMARD_128,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -281,6 +281,10 @@ SparkStatus SparkOpsKvCompressSave(SparkDeviceOps *ops, SparkDeviceQueue *queue,
 	SparkTensor positions, const SparkTensor *row_map, const SparkCompressParams *params);
 SparkStatus SparkOpsCompressedPositions(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor positions, SparkTensor store, SparkTensor rope, SparkTensor last,
 	const SparkCompressParams *params);
+SparkStatus SparkOpsKvCompressWindow(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor kv, SparkTensor score,
+	SparkTensor ape, SparkTensor state, const SparkOpsSequences *sequences, SparkTensor positions,
+	const SparkTensor *row_map, SparkTensor pooled, const SparkCompressParams *params);
+SparkStatus SparkOpsHadamard128(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor data, uint64_t rows);
 SparkStatus SparkOpsAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, const SparkOpsPaged *extra, SparkTensor query,
 	const SparkTensor *sinks, SparkTensor partial, SparkTensor output, const SparkAttentionParams *params, const uint32_t *host_positions,
 	const uint32_t *host_extra_positions);

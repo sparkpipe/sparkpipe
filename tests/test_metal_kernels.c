@@ -8222,6 +8222,104 @@ int main(int argc, char **argv)
 	TestPolyNorm(9u,1280u,1u,6u,1e6);
 	TestDifferentialGate(3u);
 	TestHcClamped(3u);
+	{
+		enum { W_ROWS = 12u, W_DIM = 32u };
+		for ( uint32_t ov = 0u; ov < 2u; ov++ )
+		{
+			const uint32_t coff = ov ? 2u : 1u, R = 4u, st_stride = (ov ? 9u : 3u) * W_DIM;
+			SparkDeviceBuffer kvb, scb, apeb, stb, posb, rbb, sib, rmb, poolb;
+			float *kv = (float *)Shared(&kvb, W_ROWS * coff * W_DIM * 4u, "wkv");
+			float *sc = (float *)Shared(&scb, W_ROWS * coff * W_DIM * 4u, "wsc");
+			float *ape = (float *)Shared(&apeb, R * coff * W_DIM * 4u, "wape");
+			float *st = (float *)Shared(&stb, 2u * st_stride * 4u, "wst");
+			uint32_t *pos = (uint32_t *)Shared(&posb, W_ROWS * 4u, "wpos");
+			uint32_t *rb = (uint32_t *)Shared(&rbb, 3u * 4u, "wrb");
+			uint32_t *si = (uint32_t *)Shared(&sib, 2u * 4u, "wsi");
+			uint32_t *rm = (uint32_t *)Shared(&rmb, W_ROWS * 4u, "wrm");
+			uint16_t *pool = (uint16_t *)Shared(&poolb, W_ROWS * W_DIM * 2u, "wpool");
+			double ref_kv[W_ROWS * 2u * W_DIM], ref_sc[W_ROWS * 2u * W_DIM], ref_ape[4u * 2u * W_DIM];
+			for ( uint32_t i = 0u; i < W_ROWS * coff * W_DIM; i++ ) { kv[i] = (float)(Normal() * 1.5); sc[i] = (float)(Normal() * 0.8); ref_kv[i] = kv[i]; ref_sc[i] = sc[i]; }
+			for ( uint32_t i = 0u; i < R * coff * W_DIM; i++ ) { ape[i] = (float)(Normal() * 0.5); ref_ape[i] = ape[i]; }
+			for ( uint32_t i = 0u; i < W_ROWS; i++ ) { pos[i] = i; rm[i] = i; }
+			memset(st, 0, 2u * st_stride * 4u);
+			rb[0] = 0u; rb[1] = 10u; si[0] = 0u;
+			SparkOpsSequences seqs = { .row_begin = Whole(&rbb), .state_index = Whole(&sib), .sequences = 1u, .commit = 1u };
+			SparkCompressParams cp = { .rows = 10u, .sequences = 1u, .width = W_DIM, .ratio = R, .state_stride = st_stride, .commit = 1u, .overlap = ov };
+			Check clean = { 0 }, corrupted = { 0 };
+			if ( Run(SparkOpsKvCompressWindow(&ops, queue, Whole(&kvb), Whole(&scb), Whole(&apeb), Whole(&stb), &seqs, Whole(&posb), 0, Whole(&poolb), &cp), "kv_compress_window prefill") )
+			{
+				rb[0] = 10u; rb[1] = 12u; cp.rows = 12u; cp.commit = 0u;
+				if ( Run(SparkOpsKvCompressWindow(&ops, queue, Whole(&kvb), Whole(&scb), Whole(&apeb), Whole(&stb), &seqs, Whole(&posb), 0, Whole(&poolb), &cp), "kv_compress_window verify") )
+				{
+					SparkTensor rmt = Whole(&rmb);
+					cp.commit = 1u;
+					(void)Run(SparkOpsKvCompressWindow(&ops, queue, Whole(&kvb), Whole(&scb), Whole(&apeb), Whole(&stb), &seqs, Whole(&posb), &rmt, Whole(&poolb), &cp), "kv_compress_window keep");
+					for ( uint32_t blk = 0u; blk < 3u; blk++ )
+					{
+						const uint32_t row = (blk + 1u) * R - 1u;
+						for ( uint32_t c = 0u; c < W_DIM; c++ )
+						{
+							double sm = -1e30, sum_e = 0.0, num = 0.0;
+							for ( uint32_t k = 0u; k < R; k++ )
+							{
+								const uint32_t r1 = blk * R + k;
+								const double s1 = ref_sc[r1 * coff * W_DIM + (ov ? W_DIM : 0u) + c] + ref_ape[k * coff * W_DIM + (ov ? W_DIM : 0u) + c];
+								if ( s1 > sm ) sm = s1;
+								if ( ov && blk > 0u )
+								{
+									const uint32_t r0 = (blk - 1u) * R + k;
+									const double s0 = ref_sc[r0 * coff * W_DIM + c] + ref_ape[k * coff * W_DIM + c];
+									if ( s0 > sm ) sm = s0;
+								}
+							}
+							for ( uint32_t k = 0u; k < R; k++ )
+							{
+								const uint32_t r1 = blk * R + k;
+								const double e1 = exp(ref_sc[r1 * coff * W_DIM + (ov ? W_DIM : 0u) + c] + ref_ape[k * coff * W_DIM + (ov ? W_DIM : 0u) + c] - sm);
+								sum_e += e1; num += e1 * ref_kv[r1 * coff * W_DIM + (ov ? W_DIM : 0u) + c];
+								if ( ov && blk > 0u )
+								{
+									const uint32_t r0 = (blk - 1u) * R + k;
+									const double e0 = exp(ref_sc[r0 * coff * W_DIM + c] + ref_ape[k * coff * W_DIM + c] - sm);
+									sum_e += e0; num += e0 * ref_kv[r0 * coff * W_DIM + c];
+								}
+							}
+							const double expected = num / sum_e;
+							Observe(&clean, Bf16(pool[row * W_DIM + c]), expected, fabs(expected) * 2.0 * UNIT_BF16 + 1e-3);
+							Observe(&corrupted, Bf16(pool[row * W_DIM + c]) + (c == 0u && blk == 0u ? 4.0 : 0.0), expected, fabs(expected) * 2.0 * UNIT_BF16 + 1e-3);
+						}
+					}
+				}
+			}
+			Report(ov ? "kv_compress_window_overlap" : "kv_compress_window", "12 rows x 32, ratio 4, prefill+verify+keep", &clean, &corrupted, "online softmax matches float64 reference");
+			SparkDeviceFree(&kvb); SparkDeviceFree(&scb); SparkDeviceFree(&apeb); SparkDeviceFree(&stb);
+			SparkDeviceFree(&posb); SparkDeviceFree(&rbb); SparkDeviceFree(&sib); SparkDeviceFree(&rmb); SparkDeviceFree(&poolb);
+		}
+		{
+			enum { H_ROWS = 4u, H_DIM = 128u };
+			SparkDeviceBuffer hb;
+			uint16_t *hd = (uint16_t *)Shared(&hb, H_ROWS * H_DIM * 2u, "hadamard128");
+			double orig[H_ROWS * H_DIM];
+			for ( uint32_t i = 0u; i < H_ROWS * H_DIM; i++ ) { hd[i] = ToBf16((float)(Normal() * 2.0)); orig[i] = Bf16(hd[i]); }
+			Check clean = { 0 }, corrupted = { 0 };
+			if ( Run(SparkOpsHadamard128(&ops, queue, Whole(&hb), H_ROWS), "hadamard_128") )
+			{
+				const double inv = 1.0 / sqrt(128.0);
+				for ( uint32_t r = 0u; r < H_ROWS; r++ )
+					for ( uint32_t i = 0u; i < H_DIM; i++ )
+					{
+						double acc = 0.0;
+						for ( uint32_t j = 0u; j < H_DIM; j++ )
+							acc += (__builtin_parity(i & j) ? -1.0 : 1.0) * orig[r * H_DIM + j];
+						const double expected = acc * inv;
+						Observe(&clean, Bf16(hd[r * H_DIM + i]), expected, fabs(expected) * 2.0 * UNIT_BF16 + 2e-2);
+						Observe(&corrupted, Bf16(hd[r * H_DIM + i]) + (i == 0u && r == 0u ? 3.0 : 0.0), expected, fabs(expected) * 2.0 * UNIT_BF16 + 2e-2);
+					}
+			}
+			Report("hadamard_128", "4 rows x 128", &clean, &corrupted, "FWHT H_128 / sqrt(128) matches float64 Sylvester matrix");
+			SparkDeviceFree(&hb);
+		}
+	}
 	if ( receipt != 0 )
 	{
 		fputs("\n]\n",receipt);
