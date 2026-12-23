@@ -78,6 +78,43 @@ static inline int32_t GemmaPrepDirect(
 		== SPARK_GPU_SUCCESS ? 1 : 0;
 }
 
+static inline uint32_t GemmaAttnSplits(
+	uint32_t ctx, uint32_t win, uint32_t heads, uint32_t hd, uint64_t cap)
+{
+	uint32_t eff = ctx;
+	if ( win != 0u && (eff == 0u || win < eff) )
+		eff = win;
+	if ( eff <= 512u || heads == 0u )
+		return 1u;
+	uint32_t sp = eff >> 8u;
+	if ( sp > 32u )
+		sp = 32u;
+	if ( heads * sp > 256u )
+		sp = 256u / heads;
+	const uint64_t max_sp = cap / ((uint64_t)heads * (hd + 4u));
+	if ( (uint64_t)sp > max_sp )
+		sp = (uint32_t)max_sp;
+	return sp > 1u ? sp : 1u;
+}
+
+static inline int32_t GemmaAttnSplitLaunch(
+	const GemmaState *s, const SparkGpuArg *ga, uint32_t hd, uint32_t meta, SparkGpuStream st)
+{
+	const uint32_t heads = meta & 0xFFFFu;
+	const uint32_t splits = meta >> 16u;
+	const uint32_t sk_id = hd == 128u ? (uint32_t)GEMMA4SKL2_g4_ask_128
+		: (hd == 256u ? (uint32_t)GEMMA4SKL2_g4_ask_256 : (uint32_t)GEMMA4SKL2_g4_ask_512);
+	const uint32_t rd_id = hd == 128u ? (uint32_t)GEMMA4SKL2_g4_ared_128
+		: (hd == 256u ? (uint32_t)GEMMA4SKL2_g4_ared_256 : (uint32_t)GEMMA4SKL2_g4_ared_512);
+	if ( Gemma4Skl2LaunchArgs(sk_id, heads, splits, 1u, 256u, 1u, 0u, st, ga, 2u) != SPARK_GPU_SUCCESS )
+		return 0;
+	const SparkGpuArg ra[4] = {
+		SparkGpuArgP(s->send), SparkGpuArgP(s->merged), SparkGpuArgU32(heads), SparkGpuArgU32(splits)
+	};
+	return Gemma4Skl2LaunchArgs(rd_id, heads, 1u, 1u, 32u, 1u, 0u, st, ra, 4u) == SPARK_GPU_SUCCESS
+		? 1 : 0;
+}
+
 static inline int32_t GemmaAttnDirect(
 	const GemmaState *s, const SparkStageRunnerStep *step,
 	const LmKvShardView *view, uint32_t meta, SparkGpuStream st)
@@ -94,27 +131,29 @@ static inline int32_t GemmaAttnDirect(
 		return -1;
 	if ( hd != 128u && hd != 256u && hd != 512u )
 		return -1;
-	const uint32_t kid = hd == 128u ? (uint32_t)GEMMA4SKL2_g4_attn_d128
-		: (hd == 256u ? (uint32_t)GEMMA4SKL2_g4_attn_d256
-			: (uint32_t)GEMMA4SKL2_g4_attn_d512);
+	const uint32_t splits = GemmaAttnSplits(step->context, win, heads, hd, s->record_stride);
 	struct {
 		const uint16_t *query;
 		const uint32_t *seq_of_row;
 		const uint32_t *ctx_len;
 		const uint32_t *row_pos;
-		uint16_t *merged;
+		void *dst;
 		uint32_t heads;
 		uint32_t kvh;
 		uint32_t group;
 		uint32_t window;
 		float attn_scale;
-		uint32_t pad;
+		uint32_t splits;
 	} d = {
 		s->query, step->sequence_of_row, step->context_length, step->positions,
-		s->merged, heads, kvh, heads / kvh,
-		win, c->attention_scale, 0u
+		splits > 1u ? (void *)s->send : (void *)s->merged, heads, kvh, heads / kvh,
+		win, c->attention_scale, splits
 	};
 	const SparkGpuArg ga[2] = { SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgBuf(&d, 64u, 8u) };
+	if ( splits > 1u )
+		return GemmaAttnSplitLaunch(s, ga, hd, heads | (splits << 16u), st);
+	const uint32_t kid = hd == 128u ? (uint32_t)GEMMA4SKL2_g4_attn_d128
+		: (hd == 256u ? (uint32_t)GEMMA4SKL2_g4_attn_d256 : (uint32_t)GEMMA4SKL2_g4_attn_d512);
 	return Gemma4Skl2LaunchArgs(kid, heads, 1u, 1u, 256u, 1u, 0u, st, ga, 2u) == SPARK_GPU_SUCCESS
 		? 1 : 0;
 }
@@ -208,8 +247,10 @@ static inline int32_t GemmaFfnNvfp(
 		act_mode == 2u ? l->swiglu_limit : (float)INFINITY, { 0u, 0u }
 	};
 	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 64u, 8u) };
-	return Gemma4Skl2LaunchArgs(
-		GEMMA4SKL2_g4_ffn_nvfp, (ffn + 7u) >> 3u, 1u, 1u, 256u, 1u, 0u, st, ga, 1u)
+	const bool sk4 = ffn <= 4096u && (c->hidden >> 5u) >= 64u;
+	const uint32_t kid = sk4 ? (uint32_t)GEMMA4SKL2_g4_ffn_nv_sk : (uint32_t)GEMMA4SKL2_g4_ffn_nvfp;
+	const uint32_t gx = sk4 ? ((ffn + 1u) >> 1u) : ((ffn + 7u) >> 3u);
+	return Gemma4Skl2LaunchArgs(kid, gx, 1u, 1u, 256u, 1u, 0u, st, ga, 1u)
 		== SPARK_GPU_SUCCESS ? 1 : 0;
 }
 
@@ -235,8 +276,10 @@ static inline int32_t GemmaFfnFp8(
 		act_mode == 2u ? l->swiglu_limit : (float)INFINITY, { 0u, 0u }
 	};
 	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 64u, 8u) };
-	return Gemma4Skl2LaunchArgs(
-		GEMMA4SKL2_g4_ffn_fp8, (ffn + 7u) >> 3u, 1u, 1u, 256u, 1u, 0u, st, ga, 1u)
+	const bool sk4 = ffn <= 4096u && (c->hidden >> 4u) >= 64u;
+	const uint32_t kid = sk4 ? (uint32_t)GEMMA4SKL2_g4_ffn_fp_sk : (uint32_t)GEMMA4SKL2_g4_ffn_fp8;
+	const uint32_t gx = sk4 ? ((ffn + 1u) >> 1u) : ((ffn + 7u) >> 3u);
+	return Gemma4Skl2LaunchArgs(kid, gx, 1u, 1u, 256u, 1u, 0u, st, ga, 1u)
 		== SPARK_GPU_SUCCESS ? 1 : 0;
 }
 
