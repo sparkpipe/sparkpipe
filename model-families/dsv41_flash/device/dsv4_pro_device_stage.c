@@ -33,7 +33,8 @@ typedef struct D4ProState
 	SparkDeviceExpertsScratch experts;
 } D4ProState;
 
-static void D4ProPreInit(void *raw, const void *variant) { ((D4ProState *)raw)->tp_degree = *(const uint32_t *)variant; }
+static void D4ProPreInit(void *raw,
+	const void *variant) { ((D4ProState *)raw)->tp_degree = *(const uint32_t *)variant; }
 static uint32_t D4ProLocalHeads(const D4ProState *s) { return kHeads / s->tp_degree; }
 
 static void D4ProShapes(void *raw)
@@ -43,10 +44,13 @@ static void D4ProShapes(void *raw)
 	s->shared_rows = kMoeInter / s->tp_degree;
 	s->local_experts = kExperts / s->tp_degree;
 	s->base.shape = (SparkDeviceStageShape){ .tag = "sparkpipe_dsv4_pro_device", .hidden = kHidden, .vocab = kVocab,
-		.layers = D4P_LAYERS, .kv_layers = D4P_LAYERS, .kv_heads = 1u, .kv_head_dimension = (kSlot + kLatent) / 2u, .pack_alignment = D4P_ALIGN,
+		.layers = D4P_LAYERS, .kv_layers = D4P_LAYERS, .kv_heads = 1u, .kv_head_dimension = (kSlot + kLatent) / 2u,
+			.pack_alignment = D4P_ALIGN,
 		.epsilon = kEps, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
-	s->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kNope, .rope = kRope, .latent = kLatent,
-		.value_dimension = kValueDim, .rope_theta = 10000.0, .epsilon = kEps, .scale = 0.1352337788608801f, .query_lora = kQLora,
+	s->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kNope, .rope = kRope,
+		.latent = kLatent,
+		.value_dimension = kValueDim, .rope_theta = 10000.0, .epsilon = kEps, .scale = 0.1352337788608801f,
+			.query_lora = kQLora,
 		.norm_bf16 = 1u, .tensor_prefix = "attn_", .rope_factor = 40.0f, .rope_beta_fast = 32.0f, .rope_beta_slow = 1.0f,
 		.rope_original = 4096u, .norm_a_name = 1u };
 }
@@ -69,18 +73,23 @@ static uint32_t D4ProScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	D4ProState *state = (D4ProState *)raw;
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t lh = D4ProLocalHeads(state);
-	const uint64_t rows = s->max_rows, heads = lh, routes = rows * kTopK, ffn = SparkDeviceStageMax(state->dense_rows, state->shared_rows);
+	const uint64_t rows = s->max_rows, heads = lh, routes = rows * kTopK,
+		ffn = SparkDeviceStageMax(state->dense_rows, state->shared_rows);
 	const SparkDeviceStageSlice plan[] = {
-		{ rows * kHidden * 2u, &state->normed }, { rows * kHidden * 2u, &state->partial }, { rows * kHidden * 2u, &state->shared_out },
+		{ rows * kHidden * 2u, &state->normed }, { rows * kHidden * 2u, &state->partial }, { rows * kHidden * 2u,
+			&state->shared_out },
 		{ rows * kExperts * sizeof(float), &state->router_logits }, { rows * kQLora * 2u, &state->attention.query_lora },
 		{ rows * heads * kQkDim * 2u, &state->attention.query }, { rows * kSlot * 2u, &state->attention.kv },
 		{ rows * heads * kSlot * 2u, &state->attention.packed },
 		{ SparkOpsAttentionScratchBytes(s->max_rows, lh, kLatent, s->max_positions), &state->attention.records },
 		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u, &state->attention.value },
 		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
-		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)kQLora, SparkDeviceStageMax(heads * kQkDim, (uint64_t)kHidden))) * kHidden * 2u, &s->dequant }
+		{ SparkDeviceStageMax(2u * ffn,
+			SparkDeviceStageMax((uint64_t)kQLora, SparkDeviceStageMax(heads * kQkDim, (uint64_t)kHidden))) * kHidden * 2u,
+			&s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices,
+		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus D4ProAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -96,13 +105,16 @@ static SparkStatus D4ProBindExpert(D4ProState *state, const SparkStageRunnerDevi
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP, m) == SPARK_STATUS_OK )
+	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP,
+		m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
 	char sc_name[64];
 	snprintf(sc_name, sizeof(sc_name), "%s.scale", name);
-	if ( SparkDeviceStageLayerTensor(s, w, i, name, "nvfp4_e2m1", (uint64_t)le * rows * (cols / 2u), &m->values) == SPARK_STATUS_OK )
+	if ( SparkDeviceStageLayerTensor(s, w, i, name, "nvfp4_e2m1", (uint64_t)le * rows * (cols / 2u),
+		&m->values) == SPARK_STATUS_OK )
 	{
-		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, sc_name, "ue4m3_f32_global", (uint64_t)le * (sizeof(float) + rows * (cols / 16u)), &m->scale);
+		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, sc_name, "ue4m3_f32_global",
+			(uint64_t)le * (sizeof(float) + rows * (cols / 16u)), &m->scale);
 		if ( st == SPARK_STATUS_OK )
 		{
 			m->codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1;
@@ -128,9 +140,11 @@ static SparkStatus D4ProBindWeights(void *raw, const SparkStageRunnerDeviceWeigh
 		st = SparkDeviceStageLayerTensor(s, w, i, "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm);
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
 		SPARK_TRY(st, SparkDeviceLatentAttentionBind(s, w, i, &state->attention_shape, &l->attention));
-		if ( i < kDenseLayers ) { SPARK_TRY(st, SparkDeviceFfnBind(s, w, i, state->dense_rows, &l->ffn)); continue; }
+		if ( i < kDenseLayers ) { SPARK_TRY(st, SparkDeviceFfnBind(s, w, i, state->dense_rows, &l->ffn));
+		continue; }
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router", "bf16", (uint64_t)kExperts * kHidden * 2u, &l->router));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32", (uint64_t)kExperts * sizeof(float), &l->router_bias));
+		SPARK_TRY(st,
+			SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32", (uint64_t)kExperts * sizeof(float), &l->router_bias));
 		SPARK_TRY(st, D4ProBindExpert(state, w, i, "moe_w1", kMoeInter, kHidden, &l->gate));
 		SPARK_TRY(st, D4ProBindExpert(state, w, i, "moe_w3", kMoeInter, kHidden, &l->up));
 		SPARK_TRY(st, D4ProBindExpert(state, w, i, "moe_w2", kHidden, kMoeInter, &l->down));
@@ -145,11 +159,17 @@ static SparkStatus D4ProMoe(D4ProState *state, const SparkDeviceFrame *frame, co
 	const uint32_t rows = frame->t.rows;
 	const SparkDeviceRoutedFfnShape ffn = { state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU, 1u, 0.0f, 0.0f, 0u };
 	SparkRouteParams route;
-	SparkStatus st = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router, l->router_bias, state->router_logits,
-		&state->experts, rows, kHidden, kExperts, state->local_experts, kTopK, state->tp_degree, kRouteScale, 1u, 8u, 4u, 0u, kHidden, &route);
-	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts, state->normed));
-	SPARK_TRY(st, SparkDeviceGatedFfn(s, frame->queue, state->shared_rows, SPARK_GATED_SILU, 0.0f, &frame->t, &l->shared, &state->ffn_scratch, state->normed, state->shared_out));
-	SPARK_TRY(st, SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->shared_out, state->partial, &route));
+	SparkStatus st = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router, l->router_bias,
+		state->router_logits,
+		&state->experts, rows, kHidden, kExperts, state->local_experts, kTopK, state->tp_degree, kRouteScale, 1u, 8u, 4u, 0u,
+			kHidden, &route);
+	SPARK_TRY(st,
+		SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts, state->normed));
+	SPARK_TRY(st,
+		SparkDeviceGatedFfn(s, frame->queue, state->shared_rows, SPARK_GATED_SILU, 0.0f, &frame->t, &l->shared,
+		&state->ffn_scratch, state->normed, state->shared_out));
+	SPARK_TRY(st,
+		SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->shared_out, state->partial, &route));
 	return st;
 }
 
@@ -164,12 +184,15 @@ static SparkStatus D4ProStep(void *model, const SparkStageRunnerStep *step, Spar
 	{
 		const D4ProLayer *l = &state->layers[i];
 		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
-		SPARK_TRY(st, SparkDeviceLatentAttention(s, frame.queue, &state->attention_shape, &state->rope, &frame.t, &l->attention, i, &state->attention, state->normed, state->partial));
+		SPARK_TRY(st,
+			SparkDeviceLatentAttention(s, frame.queue, &state->attention_shape, &state->rope, &frame.t, &l->attention, i,
+			&state->attention, state->normed, state->partial));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
 		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, i < kDenseLayers
-			? SparkDeviceGatedFfn(s, frame.queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn, &state->ffn_scratch, state->normed, state->partial)
+			? SparkDeviceGatedFfn(s, frame.queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn,
+				&state->ffn_scratch, state->normed, state->partial)
 			: D4ProMoe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
@@ -185,5 +208,6 @@ static SparkStatus D4ProBindDevice(void *m, const SparkStageRunnerDeviceWeights 
 { return SparkDeviceStageModelBindDevice(&d4p_device_spec, m, w, g); }
 
 static const uint32_t d4p_tp_degrees[4] = { 1u, 2u, 4u, 8u };
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDeepSeekV4ProDeviceStageModelAt, D4Pro, dsv4_pro, "sparkpipe_dsv4_pro_device", "deepseek-v4-pro",
+SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDeepSeekV4ProDeviceStageModelAt, D4Pro, dsv4_pro, "sparkpipe_dsv4_pro_device",
+	"deepseek-v4-pro",
 	&d4p_device_spec, d4p_tp_degrees, SparkDeviceStageClose, D4ProStep, SparkDeviceStageKeepRelocateOnly, D4ProBindDevice)

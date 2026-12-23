@@ -261,7 +261,7 @@ static SparkStatus map_import_slots(SparkWeightdMap *map)
 }
 
 SparkStatus SparkWeightdMapCreate(SparkWeightdClient *client,
-	const SparkWeightdLazyAttachResult *attached, int epoch_fd, int pool_fd,
+	const SparkWeightdLazyAttachResult *attached, int32_t epoch_fd, int32_t pool_fd,
 	SparkWeightdMap **out)
 {
 	return SparkWeightdMapCreateAccess(client, attached, epoch_fd, pool_fd,
@@ -358,7 +358,7 @@ static SparkStatus map_import_pool(SparkWeightdMap *map, int32_t pool_fd)
 }
 
 SparkStatus SparkWeightdMapCreateAccess(SparkWeightdClient *client,
-	const SparkWeightdLazyAttachResult *attached, int epoch_fd, int pool_fd,
+	const SparkWeightdLazyAttachResult *attached, int32_t epoch_fd, int32_t pool_fd,
 	uint32_t read_only, SparkWeightdMap **out)
 {
 	SparkWeightdMap *map;

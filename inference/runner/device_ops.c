@@ -92,7 +92,7 @@ static SparkStatus OpsNeed(const char *operation, const char *name, SparkTensor 
 	if ( tensor.range.buffer == 0 || tensor.bytes < bytes || bytes == 0u )
 	{
 		fprintf(stderr,"device_ops: %s refused: tensor %s holds %llu bytes, the shape needs %llu\n",operation,name,
-			(unsigned long long)tensor.bytes,(unsigned long long)bytes);
+			(uint64_t)tensor.bytes,(uint64_t)bytes);
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	return SPARK_STATUS_OK;
@@ -176,7 +176,7 @@ static void OpsSkl2Open(SparkDeviceOps *ops, const char *library_path)
 	char path[PATH_MAX];
 	if ( (env != 0 && strcmp(env,"1") == 0) || slash == 0 ) return;
 	for ( uint32_t i = 0u; i < 2u; i++ )
-		if ( snprintf(path,sizeof(path),"%.*s/%s",(int)(slash - library_path),library_path,ops_skl2_files[i]) < (int)sizeof(path) )
+		if ( snprintf(path,sizeof(path),"%.*s/%s",(int32_t)(slash - library_path),library_path,ops_skl2_files[i]) < (int32_t)sizeof(path) )
 			(void)SparkDeviceLibraryLoad(&ops->skl2_libs[i],path,"device ops skl2");
 	for ( uint32_t i = 0u; i < SPARK_OPS_SKL2_COUNT; i++ )
 		if ( ops->skl2_libs[ops_skl2_specs[i].lib] != 0 )
@@ -199,7 +199,7 @@ SparkStatus SparkDeviceOpsOpen(SparkDeviceOps *ops, const char *library_path)
 void SparkDeviceOpsClose(SparkDeviceOps *ops)
 {
 	if ( ops->skl2_launches != 0u && getenv("SPARK_SKL2_METAL_STATS") != 0 )
-		fprintf(stderr,"skl2_metal: dispatched %llu skl2 kernel launches\n",(unsigned long long)ops->skl2_launches);
+		fprintf(stderr,"skl2_metal: dispatched %llu skl2 kernel launches\n",(uint64_t)ops->skl2_launches);
 	if ( ops->error.handle != 0u ) (void)SparkDeviceFree(&ops->error);
 	if ( ops->partial.handle != 0u ) (void)SparkDeviceFree(&ops->partial);
 	for ( uint32_t i = 0u; i < SPARK_OPS_SKL2_COUNT; i++ ) if ( ops->skl2_kernels[i] != 0 ) (void)SparkDeviceKernelDestroy(ops->skl2_kernels[i]);

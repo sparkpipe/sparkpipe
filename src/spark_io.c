@@ -9,7 +9,7 @@
 #include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
 
-ssize_t SparkIoSend(int fd, const void *data, size_t bytes)
+ssize_t SparkIoSend(int32_t fd, const void *data, size_t bytes)
 {
 #if defined(MSG_NOSIGNAL)
 	return(send(fd,data,bytes,MSG_NOSIGNAL));
@@ -18,7 +18,7 @@ ssize_t SparkIoSend(int fd, const void *data, size_t bytes)
 #endif
 }
 
-SparkStatus SparkIoReadAll(int fd, void *data, size_t bytes)
+SparkStatus SparkIoReadAll(int32_t fd, void *data, size_t bytes)
 {
 	size_t done = 0u;
 	while ( done < bytes ) {
@@ -30,7 +30,7 @@ SparkStatus SparkIoReadAll(int fd, void *data, size_t bytes)
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkIoWriteAll(int fd, const void *data, size_t bytes)
+SparkStatus SparkIoWriteAll(int32_t fd, const void *data, size_t bytes)
 {
 	size_t done = 0u;
 	while ( done < bytes ) {
@@ -42,7 +42,7 @@ SparkStatus SparkIoWriteAll(int fd, const void *data, size_t bytes)
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkIoPreadAll(int fd, void *data, size_t bytes, uint64_t offset)
+SparkStatus SparkIoPreadAll(int32_t fd, void *data, size_t bytes, uint64_t offset)
 {
 	size_t done = 0u;
 	while ( done < bytes ) {
@@ -54,7 +54,7 @@ SparkStatus SparkIoPreadAll(int fd, void *data, size_t bytes, uint64_t offset)
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkIoPwriteAll(int fd, const void *data, size_t bytes, uint64_t offset)
+SparkStatus SparkIoPwriteAll(int32_t fd, const void *data, size_t bytes, uint64_t offset)
 {
 	size_t done = 0u;
 	while ( done < bytes ) {
@@ -66,18 +66,20 @@ SparkStatus SparkIoPwriteAll(int fd, const void *data, size_t bytes, uint64_t of
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkIoWait(int fd, short events, uint64_t deadline_ns)
+static SparkStatus SparkIoWait(int32_t fd, int16_t events, uint64_t deadline_ns)
 {
 	struct pollfd descriptor;
 	for (;;) {
 		const uint64_t now = SparkMonotonicNs();
 		uint64_t remaining_ms;
-		int ready;
+		int32_t ready;
 		if ( now == 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( now >= deadline_ns ) SPARK_FAIL(SPARK_STATUS_BUSY);
 		remaining_ms = (deadline_ns - now) / UINT64_C(1000000) + UINT64_C(1);
-		descriptor.fd = fd; descriptor.events = events; descriptor.revents = 0;
-		ready = poll(&descriptor,1u,remaining_ms > (uint64_t)INT_MAX ? INT_MAX : (int)remaining_ms);
+		descriptor.fd = fd;
+		descriptor.events = events;
+		descriptor.revents = 0;
+		ready = poll(&descriptor,1u,remaining_ms > (uint64_t)INT_MAX ? INT_MAX : (int32_t)remaining_ms);
 		if ( ready < 0 && errno == EINTR ) continue;
 		if ( ready == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
 		if ( ready < 0 || (descriptor.revents & (events | POLLHUP | POLLERR)) == 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -85,7 +87,7 @@ static SparkStatus SparkIoWait(int fd, short events, uint64_t deadline_ns)
 	}
 }
 
-SparkStatus SparkIoRecvAllBefore(int fd, void *data, size_t bytes, uint64_t deadline_ns)
+SparkStatus SparkIoRecvAllBefore(int32_t fd, void *data, size_t bytes, uint64_t deadline_ns)
 {
 	size_t done = 0u;
 	while ( done < bytes ) {
@@ -100,7 +102,7 @@ SparkStatus SparkIoRecvAllBefore(int fd, void *data, size_t bytes, uint64_t dead
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkIoSendAllBefore(int fd, const void *data, size_t bytes, uint64_t deadline_ns)
+SparkStatus SparkIoSendAllBefore(int32_t fd, const void *data, size_t bytes, uint64_t deadline_ns)
 {
 	size_t done = 0u;
 	while ( done < bytes ) {

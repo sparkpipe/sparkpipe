@@ -15,17 +15,20 @@ typedef struct SparkDeviceCollective
 {
 	void *context;
 	uint32_t degree;
-	SparkStatus (*exchange)(void *context, uint32_t rank, SparkDeviceQueue *queue, SparkDeviceRange local, uint64_t source_stride, uint64_t bytes,
+	SparkStatus (*exchange)(void *context, uint32_t rank, SparkDeviceQueue *queue, SparkDeviceRange local,
+		uint64_t source_stride, uint64_t bytes,
 		SparkDeviceRange lanes);
 	void (*abort)(void *context);
 } SparkDeviceCollective;
 
 SparkStatus SparkDeviceCollectiveLocalCreate(SparkDeviceCollective *collective, uint32_t degree);
 void SparkDeviceCollectiveLocalDestroy(SparkDeviceCollective *collective);
-SparkStatus SparkDeviceCollectiveTcpCreate(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts,
+SparkStatus SparkDeviceCollectiveTcpCreate(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank,
+	const char *const *hosts,
 	uint16_t base_port);
 void SparkDeviceCollectiveTcpDestroy(SparkDeviceCollective *collective);
-SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts,
+SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank,
+	const char *const *hosts,
 	uint16_t base_port);
 void SparkDeviceCollectiveTb5Destroy(SparkDeviceCollective *collective);
 

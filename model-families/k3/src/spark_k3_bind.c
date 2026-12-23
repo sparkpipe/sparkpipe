@@ -48,7 +48,8 @@ static SparkStatus SparkK3BindKda(SparkK3Pack *pack, SparkK3BoundLayer *bound)
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkK3BindAllOrNone(SparkK3Pack *pack, SparkK3BoundLayer *bound, const char *const *names, uint32_t count)
+static SparkStatus SparkK3BindAllOrNone(SparkK3Pack *pack, SparkK3BoundLayer *bound, const char *const *names,
+	uint32_t count)
 {
 	char full_name[SPARK_K3_PACK_MAX_NAME_BYTES];
 	SparkK3PackEntry probe;

@@ -4,14 +4,6 @@
     "hot_heap_allocs": 0
   },
   "files": {
-    "cache/kv_cache.c": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
-    },
-    "cache/kv_ledger.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 0
-    },
     "cache/kv_page_cache.c": {
       "bare_int_types": 27,
       "hot_heap_allocs": 17
@@ -56,10 +48,6 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 1
     },
-    "inference/kernels/kernel_math.h": {
-      "bare_int_types": 6,
-      "hot_heap_allocs": 0
-    },
     "inference/runner/device_collective.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 2
@@ -71,14 +59,6 @@
     "inference/runner/device_collective_tcp.c": {
       "bare_int_types": 14,
       "hot_heap_allocs": 2
-    },
-    "inference/runner/device_layers.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
-    "inference/runner/device_ops.c": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
     },
     "inference/runner/device_stage_c.h": {
       "bare_int_types": 0,
@@ -135,10 +115,6 @@
     "model-families/glm5_next/source/glm5_next_stage.h": {
       "bare_int_types": 2,
       "hot_heap_allocs": 10
-    },
-    "model-families/k3/device/k3_device_stage.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "bare_int_types": 7,
@@ -224,20 +200,12 @@
       "bare_int_types": 190,
       "hot_heap_allocs": 84
     },
-    "node/model_batch.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "node/model_residentd.c": {
       "bare_int_types": 87,
       "hot_heap_allocs": 18
     },
     "node/weightd_mesh.c": {
       "bare_int_types": 137,
-      "hot_heap_allocs": 0
-    },
-    "ring/transport/draft_bridge.c": {
-      "bare_int_types": 2,
       "hot_heap_allocs": 0
     },
     "ring/transport/tp_device_collective.c": {
@@ -316,10 +284,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 41
     },
-    "runtime/model_serving_adapter.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/named_pack.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 8
@@ -364,10 +328,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 9
     },
-    "runtime/spark_weightd_map.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
-    },
     "runtime/spark_weightd_receipt.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 1
@@ -383,10 +343,6 @@
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
       "hot_heap_allocs": 124
-    },
-    "skl2/compiler_c/skl2_common.h": {
-      "bare_int_types": 46,
-      "hot_heap_allocs": 0
     },
     "skl2/compiler_c/skl2_lex.c": {
       "bare_int_types": 38,
@@ -406,18 +362,6 @@
     },
     "skl2/compiler_c/sklc_codegen.c": {
       "bare_int_types": 813,
-      "hot_heap_allocs": 0
-    },
-    "skl2/compiler_c/sklc_metal.c": {
-      "bare_int_types": 12,
-      "hot_heap_allocs": 0
-    },
-    "src/spark_filesystem.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
-    "src/spark_io.c": {
-      "bare_int_types": 11,
       "hot_heap_allocs": 0
     },
     "src/spark_orchestrator.c": {

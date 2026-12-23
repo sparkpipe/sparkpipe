@@ -88,7 +88,7 @@ static SparkStatus json_u64(const SparkJsonDocument *doc, int32_t obj,
 	return SparkJsonGetUInt64(doc, tok, value);
 }
 
-static int cmp_u64(const void *left, const void *right)
+static int32_t cmp_u64(const void *left, const void *right)
 {
 	uint64_t a = *(const uint64_t *)left;
 	uint64_t b = *(const uint64_t *)right;

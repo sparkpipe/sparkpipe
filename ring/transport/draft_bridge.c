@@ -916,7 +916,7 @@ void SparkDraftBridgeCancel(SparkDraftBridge *bridge) {
     db_reset_pipe(bridge);
 }
 
-uint32_t SparkDraftBridgePoll(const SparkDraftBridge *bridge, int *fd_out, uint32_t *events_out,
+uint32_t SparkDraftBridgePoll(const SparkDraftBridge *bridge, int32_t *fd_out, uint32_t *events_out,
     uint64_t *deadline_ns_out) {
     if (fd_out != 0) *fd_out = DB_DISCONNECTED_FD;
     if (events_out != 0) *events_out = 0u;
@@ -926,7 +926,7 @@ uint32_t SparkDraftBridgePoll(const SparkDraftBridge *bridge, int *fd_out, uint3
         if (deadline_ns_out != 0) *deadline_ns_out = 1u;
         return 1u;
     }
-    if (fd_out != 0) *fd_out = (int)bridge->socket_fd;
+    if (fd_out != 0) *fd_out = (int32_t)bridge->socket_fd;
     if (events_out != 0) {
         if (bridge->phase == DB_PHASE_CONNECT) {
             *events_out = SPARK_DRAFT_BRIDGE_POLL_WRITE;

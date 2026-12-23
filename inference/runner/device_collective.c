@@ -45,11 +45,13 @@ static void LocalAbort(void *context)
 	pthread_mutex_unlock(&local->mutex);
 }
 
-static SparkStatus LocalExchange(void *context, uint32_t rank, SparkDeviceQueue *queue, SparkDeviceRange source, uint64_t source_stride,
+static SparkStatus LocalExchange(void *context, uint32_t rank, SparkDeviceQueue *queue, SparkDeviceRange source,
+	uint64_t source_stride,
 	uint64_t bytes, SparkDeviceRange lanes)
 {
 	LocalCollective *local = (LocalCollective *)context;
-	SparkStatus status = rank < local->degree && bytes != 0u ? SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER) : SPARK_STATUS_INVALID_ARGUMENT;
+	SparkStatus status = rank < local->degree &&
+		bytes != 0u ? SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER) : SPARK_STATUS_INVALID_ARGUMENT;
 	uint32_t peer;
 	if ( status != SPARK_STATUS_OK )
 	{
