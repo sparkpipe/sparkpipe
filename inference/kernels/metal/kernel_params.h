@@ -88,6 +88,8 @@ typedef struct SparkRankParams
 #define SPARK_AFFINE_NORM_HAS_WEIGHT 4u
 #define SPARK_AFFINE_NORM_MIX_F32 8u
 #define SPARK_AFFINE_NORM_OUT_F32 16u
+#define SPARK_AFFINE_NORM_NO_NORM 32u
+#define SPARK_AFFINE_NORM_ADD_OUT 64u
 
 typedef struct SparkAffineNormParams
 {

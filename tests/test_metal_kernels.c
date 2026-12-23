@@ -3742,6 +3742,10 @@ static void TestAffineNorm(void)
 	SparkAffineNormParams pre_p = { .rows = ROWS, .dimension = DIM, .input_stride = DIM, .output_stride = DIM,
 		.epsilon = 1e-5f, .gain_offset = 1.0f,
 		.flags = SPARK_AFFINE_NORM_INPUT_F32 | SPARK_AFFINE_NORM_HAS_WEIGHT };
+	SparkAffineNormParams cpy_p = { .rows = ROWS, .dimension = DIM, .input_stride = DIM, .output_stride = DIM,
+		.flags = SPARK_AFFINE_NORM_NO_NORM | SPARK_AFFINE_NORM_OUT_F32 };
+	SparkAffineNormParams add_p = { .rows = ROWS, .dimension = DIM, .input_stride = DIM, .output_stride = DIM,
+		.flags = SPARK_AFFINE_NORM_NO_NORM | SPARK_AFFINE_NORM_OUT_F32 | SPARK_AFFINE_NORM_ADD_OUT };
 	Check clean, corrupted;
 	uint32_t pass, r, i;
 	FillBf16(in,(uint64_t)ROWS * DIM,0.8);
@@ -3758,6 +3762,7 @@ static void TestAffineNorm(void)
 		{
 			SparkTensor wt = Whole(&w_b), abt = Whole(&ab_b);
 			if ( !Run(SparkOpsAffineNorm(&ops,queue,Whole(&in_b),&wt,&abt,Whole(&st_b),&mix_p),"affine_mix") ) break;
+			if ( !Run(SparkOpsAffineNorm(&ops,queue,Whole(&in_b),0,0,Whole(&st_b),&add_p),"affine_add") ) break;
 			if ( !Run(SparkOpsAffineNorm(&ops,queue,Whole(&st_b),&wt,0,Whole(&out_b),&pre_p),"affine_pre") ) break;
 		}
 		w[0] = keep_w;
@@ -3768,8 +3773,9 @@ static void TestAffineNorm(void)
 			const double inv = 1.0 / sqrt(sq / DIM + 1e-8);
 			for ( i = 0u; i < DIM; i++ )
 			{
-				const double v = Bf16(in[r * DIM + i]) * (1.0 + w[i]) * inv;
-				row_s[i] = (double)ab[i] * orig[r * DIM + i] + (double)ab[DIM + i] * v;
+				const double xb = Bf16(in[r * DIM + i]);
+				const double v = xb * (1.0 + w[i]) * inv;
+				row_s[i] = (double)ab[i] * orig[r * DIM + i] + (double)ab[DIM + i] * v + xb;
 				sq2 += row_s[i] * row_s[i];
 			}
 			const double inv2 = 1.0 / sqrt(sq2 / DIM + 1e-5);
@@ -3780,7 +3786,9 @@ static void TestAffineNorm(void)
 			}
 		}
 	}
-	Report("rmsnorm_affine","3 rows x 128, pre-scale mix_f32 + f32->bf16 zero-centered",&clean,&corrupted,"affine residual stream + zero-centered norm");
+	if ( Run(SparkOpsAffineNorm(&ops,queue,Whole(&in_b),0,0,Whole(&st_b),&cpy_p),"affine_cpy") )
+		for ( i = 0u; i < ROWS * DIM; i++ ) if ( fabs((double)st[i] - Bf16(in[i])) > 1e-6 ) failures++;
+	Report("rmsnorm_affine","3 rows x 128, pre-scale mix_f32 + add_out + copy + f32->bf16",&clean,&corrupted,"affine residual stream + add_out + copy + zero-centered norm");
 	free(orig);
 	SparkDeviceFree(&in_b); SparkDeviceFree(&w_b); SparkDeviceFree(&ab_b); SparkDeviceFree(&st_b); SparkDeviceFree(&out_b);
 }
