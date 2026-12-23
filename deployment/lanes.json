@@ -275,7 +275,8 @@
         "target_model": "kimi-k3.1-pro",
         "depth": 3,
         "wait_ms": 7,
-        "min_confidence": 0.08
+        "min_confidence": 0.08,
+        "draft_rate_floor": 0.42
       },
       "draftd": {
         "unit": "sparkpipe-draftd-k31",

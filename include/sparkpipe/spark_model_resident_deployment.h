@@ -66,7 +66,7 @@ typedef struct SparkModelResidentDraftServer {
 	uint32_t port;
 	uint32_t depth;
 	uint32_t wait_ms;
-	float min_confidence;
+	float min_confidence, draft_rate_floor;
 	char target_model[SPARK_MODEL_RESIDENT_DRAFT_TARGET_BYTES];
 } SparkModelResidentDraftServer;
 
