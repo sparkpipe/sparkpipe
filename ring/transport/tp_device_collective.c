@@ -1431,17 +1431,14 @@ SparkStatus TpCollectiveSubmitBf(SparkTpDeviceCollective *collective,
         SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16);
 }
 
-static uint32_t SparkTpDeviceCollectiveSplits(const SparkTpDeviceCollectiveImplementation *implementation,
-    const SparkTpDeviceCollectiveSubmission *submission,uint32_t operation_kind)
+static uint32_t SparkTpDeviceCollectiveSplits(const SparkTpDeviceCollectiveImplementation *m,
+    const SparkTpDeviceCollectiveSubmission *s,uint32_t op)
 {
-    uint64_t elements = (uint64_t)submission->active_sequence_count * device_collective_row_elements(implementation,submission);
-    if ( implementation->capture_armed == 0u || implementation->hardware_wait == 0u || implementation->mesh_device == 0 ||
-         device_collective_host_round(implementation,submission,operation_kind) != 0u )
-        return 0u;
-    if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER )
-        elements *= implementation->tp_degree;
-    return SparkTpMeshDirectStaged(implementation->slot_bytes,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,implementation->tp_degree,elements,operation_kind,1u,1u,
-        device_collective_slice_routes(implementation));
+    if ( !m->capture_armed || !m->hardware_wait || !m->mesh_device || device_collective_host_round(m,s,op) ) return 0u;
+    return SparkTpMeshDirectStaged(&(SparkTpMeshStageSpec){ m->slot_bytes, SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,
+        m->tp_degree, (uint64_t)s->active_sequence_count * device_collective_row_elements(m,s) *
+        (op == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER ? m->tp_degree : 1u),
+        op, 1u, 1u, device_collective_slice_routes(m) });
 }
 
 SparkStatus SparkTpDeviceCollectiveBegin(SparkTpDeviceCollective *collective,

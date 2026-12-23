@@ -145,14 +145,18 @@ static inline uint32_t TpMeshAllPipelined(uint64_t n,
     uint64_t hb) { return SparkTpMeshPipelineChunks(n,hb) >= 3u ? 1u : 0u; }
 static inline uint64_t TpMeshPeerCapacity(uint32_t d,
     uint64_t ssb) { return (uint64_t)d * ((ssb / 2u) & ~UINT64_C(3)); }
-static inline uint32_t SparkTpMeshDirectStaged(uint64_t sb, uint64_t ssb, uint32_t d, uint64_t n, uint32_t op,
-    uint32_t rs, uint32_t lr, uint32_t sr)
+typedef struct SparkTpMeshStageSpec {
+    uint64_t sb, ssb;
+    uint32_t d;
+    uint64_t n;
+    uint32_t op, rs, lr, sr;
+} SparkTpMeshStageSpec;
+static inline uint32_t SparkTpMeshDirectStaged(const SparkTpMeshStageSpec *s)
 {
-    const uint32_t peer = TpMeshChunkPhases(n,d,op,sr) == 2u && (sr & SPARK_TP_MESH_ROUTES_PEER) != 0u ?
-        1u : 0u;
-    const uint64_t cap = peer != 0u ? TpMeshPeerCapacity(d,ssb) : SparkTpMeshDirectCapacity(sb,op);
-    return (op == SPARK_TP_MESH_OPERATION_ALL_GATHER || op == 1u) && rs == 1u && lr == 1u &&
-        TpMeshDirectElems(n,d,op) <= cap ? 1u : 0u;
+    const uint32_t peer = TpMeshChunkPhases(s->n,s->d,s->op,s->sr) == 2u && (s->sr & SPARK_TP_MESH_ROUTES_PEER) != 0u;
+    const uint64_t cap = peer ? TpMeshPeerCapacity(s->d,s->ssb) : SparkTpMeshDirectCapacity(s->sb,s->op);
+    return (s->op == SPARK_TP_MESH_OPERATION_ALL_GATHER || s->op == 1u) && s->rs == 1u && s->lr == 1u &&
+        TpMeshDirectElems(s->n,s->d,s->op) <= cap ? 1u : 0u;
 }
 static inline uint64_t SparkTpMeshScatterCapacity(uint64_t ssb) { return (ssb / 2u) & ~UINT64_C(3); }
 static inline uint64_t SparkTpMeshScatterChunks(uint64_t n, uint32_t d,

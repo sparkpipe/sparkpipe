@@ -680,9 +680,9 @@ static inline uint32_t DsparkPagedTokensMatch(const DsparkPagedPool *p, DsparkPa
 {
 	const uint64_t cap = (uint64_t)s->page_count * p->page_positions, end = r->position < cap ? r->position : cap;
 	uint32_t comp = end == r->position ? 1u : 0u;
-	if ( (uint64_t)r->committed_token_count < r->position || (r->position != 0u && r->committed_token_ids == 0) ) return 0u;
+	if ( (uint64_t)r->committed_token_count < r->position || (r->position && r->committed_token_ids == 0) ) return 0u;
 	for ( uint64_t a = s->verified; a < end; a++ ) { if ( s->held[a] == 0u ) comp = 0u; else if ( s->tokens[a] != r->committed_token_ids[a] ) return 0u; }
-	if ( comp != 0u && end > s->verified ) s->verified = end;
+	if ( comp && end > s->verified ) s->verified = end;
 	return 1u;
 }
 
@@ -729,8 +729,8 @@ static inline SparkStatus DsparkPagedFillFromDonors(DsparkPagedPool *p, DsparkPa
 		st = DsparkPagedEnsurePages(p, s, pfx, d);
 		while ( st == SPARK_STATUS_OK && at < pfx )
 		{
-			if ( d->held[at] == 0u || s->held[at] != 0u ) { at++; continue; }
-			uint64_t sp = at + 1u; while ( sp < pfx && d->held[sp] != 0u && s->held[sp] == 0u ) sp++;
+			if ( d->held[at] == 0u || s->held[at] ) { at++; continue; }
+			uint64_t sp = at + 1u; while ( sp < pfx && d->held[sp] && s->held[sp] == 0u ) sp++;
 			st = copy_fn(s, d, at, sp, ctx);
 			if ( st == SPARK_STATUS_OK ) { memset(s->held + at, 1, (size_t)(sp - at)); memcpy(s->tokens + at, d->tokens + at, (size_t)(sp - at) * sizeof(uint32_t)); }
 			at = sp;
@@ -751,7 +751,7 @@ static inline SparkStatus DsparkPagedIngestFrame(DsparkPagedPool *p, uint32_t ta
 	if ( first > cap_pos || rows > cap_pos - first ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint64_t end = first + rows;
 	s = DsparkPagedFind(p, fr->header.sequence_id, 0u);
-	if ( s != 0 && first != 0u && (s->control_generation != fr->header.control_generation || s->request_id != fr->header.request_id) ) { s->retired = 1u; s = 0; }
+	if ( s != 0 && first && (s->control_generation != fr->header.control_generation || s->request_id != fr->header.request_id) ) { s->retired = 1u; s = 0; }
 	if ( s == 0 ) { s = DsparkPagedFind(p, fr->header.sequence_id, 1u); if ( s == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); s->control_generation = fr->header.control_generation; s->request_id = fr->header.request_id; }
 	st = DsparkPagedEnsurePages(p, s, end, 0); if ( st != SPARK_STATUS_OK ) return st;
 	if ( first == 0u ) { DsparkPagedForget(p, s, 0u); s->control_generation = fr->header.control_generation; s->request_id = fr->header.request_id; }
@@ -785,7 +785,7 @@ static inline SparkStatus DsparkLaunchMarkovHeads(const DsparkMarkovShape *s, co
 		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_markov_row_256, s->candidates / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, stream, DA_P(dv->anchor), DA_P(pv->tokens), DA_P(0), DA_P(cands), DA_P(logits), DA_P(mprev), DA_P(mnext), DA_P(mrow), DA_U32(step), DA_U32(s->draft_vocab), DA_U32(s->markov), DA_U32(s->candidates), DA_U32(0u)) != SPARK_GPU_SUCCESS ||
 			DSPARK_DRAFTERS(DRAFTERSSKL2_draft_markov_pick_1024, 1u, 1u, DSPARK_PICK_THREADS, 0u, stream, DA_P(dv->seed), DA_P(dv->anchor), DA_P(dv->position), DA_P(dv->top_k), DA_P(dv->inverse_temperature), DA_P(dv->nucleus), DA_P(mrow), DA_P(cands), DA_P(d2t_p), DA_P(y), DA_P(mprev), DA_P(cw), DA_P(cb), DA_P(pv->tokens), DA_P(pv->scores), DA_P(pv->alt_tokens), DA_P(pv->alt_scores), DA_U32(step), DA_U32(s->hidden), DA_U32(s->vocab), DA_U32(s->markov), DA_U32(s->candidates)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( tree_en != 0u )
+	if ( tree_en )
 	{
 		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_branch_select_32, 1u, 1u, DSPARK_WARP, 0u, stream, DA_P(dv->drafts), DA_P(pv->tokens), DA_P(pv->alt_tokens), DA_P(pv->alt_scores), DA_P(pv->branch_fork), DA_P(pv->branch_len), DA_P(pv->branch_tokens), DA_P(pv->branch_scores), DA_U32(s->block), DA_U32(s->branches), DA_U32(s->branch_stride), DA_F32(SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -802,32 +802,36 @@ static inline SparkStatus DsparkLaunchMarkovHeads(const DsparkMarkovShape *s, co
 static inline uint32_t DsparkPackMarkovTree(uint32_t anchor, uint32_t src, const uint32_t *toks, const float *sc, const uint32_t *atoks, const float *asc,
 	const uint32_t *bf, const uint32_t *bl, const uint32_t *bt, const float *bs, uint32_t bn, uint32_t bstr, uint32_t tree, uint32_t drafts, uint32_t req, uint32_t lim, SparkDraftBridgeNode *nodes)
 {
-	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0}; uint32_t bc = 0u;
-	if ( tree != 0u )
-		for ( uint32_t st = 0u; st < drafts && st < DSPARK_TREE_MAX_DRAFTS; st++ )
+	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0}; uint32_t bc = 0u, st, b, k;
+	if ( tree )
+		for ( st = 0u; st < drafts && st < DSPARK_TREE_MAX_DRAFTS; st++ )
 		{
-			uint32_t m = bn; for ( uint32_t b = 0u; b < bn; b++ ) if ( bl[b] > 0u && bf[b] == st ) m = b;
-			br[bc].fork_step = st;
-			if ( m < bn ) { br[bc].length = bl[m]; for ( uint32_t k = 0u; k < bl[m]; k++ ) { br[bc].tokens[k] = bt[m * bstr + k]; br[bc].scores[k] = bs[m * bstr + k]; } }
-			else { br[bc].length = 1u; br[bc].tokens[0] = atoks[st]; br[bc].scores[0] = asc[st]; }
-			bc++;
+			uint32_t m = bn; for ( b = 0u; b < bn; b++ ) if ( bl[b] && bf[b] == st ) m = b;
+			SparkDraftTreeBranch *d = &br[bc++];
+			d->fork_step = st;
+			if ( m < bn ) { uint32_t o = m * bstr; d->length = bl[m]; for ( k = 0u; k < bl[m]; k++ ) { d->tokens[k] = bt[o + k]; d->scores[k] = bs[o + k]; } }
+			else { d->length = 1u; d->tokens[0] = atoks[st]; d->scores[0] = asc[st]; }
 		}
-	return SparkDraftTreePackBranches(anchor, src, toks, sc, br, bc, drafts, req, lim, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
+	return SparkDraftTreePackBranches(
+		&(SparkDraftTreeReq){anchor, src, toks, sc, drafts, req, lim, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE},
+		(SparkDraftTreeBranches){br, bc}, nodes);
 }
 
 static inline uint32_t DsparkPackGridTree(uint32_t anchor, uint32_t src, const uint32_t *toks, const float *sc, const uint32_t *bt, const float *bs,
 	uint32_t blen, uint32_t tree, uint32_t drafts, uint32_t req, uint32_t lim, SparkDraftBridgeNode *nodes)
 {
 	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0}; uint32_t bc = 0u;
-	if ( tree != 0u )
+	if ( tree )
 		for ( uint32_t st = 0u; st < drafts && st < DSPARK_TREE_MAX_DRAFTS; st++ )
 		{
-			const uint32_t len = drafts - st < blen ? drafts - st : blen;
-			br[bc].fork_step = st; br[bc].length = len;
-			for ( uint32_t k = 0u; k < len; k++ ) { br[bc].tokens[k] = bt[st * blen + k]; br[bc].scores[k] = bs[st * blen + k]; }
-			bc++;
+			uint32_t len = drafts - st < blen ? drafts - st : blen, o = st * blen, k;
+			SparkDraftTreeBranch *d = &br[bc++];
+			d->fork_step = st; d->length = len;
+			for ( k = 0u; k < len; k++ ) { d->tokens[k] = bt[o + k]; d->scores[k] = bs[o + k]; }
 		}
-	return SparkDraftTreePackBranches(anchor, src, toks, sc, br, bc, drafts, req, lim, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
+	return SparkDraftTreePackBranches(
+		&(SparkDraftTreeReq){anchor, src, toks, sc, drafts, req, lim, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE},
+		(SparkDraftTreeBranches){br, bc}, nodes);
 }
 
 #endif

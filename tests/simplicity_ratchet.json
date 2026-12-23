@@ -90,37 +90,10 @@
       "assign_in_cond": 1,
       "goto_count": 0
     },
-    "include/sparkpipe/spark_draft_tree_pack.h": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 11,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "include/sparkpipe/spark_expert_planes.h": {
       "max_nesting": 2,
       "max_cognitive": 14,
       "max_params": 11,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "include/sparkpipe/spark_kda_reference.h": {
-      "max_nesting": 2,
-      "max_cognitive": 7,
-      "max_params": 9,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "include/sparkpipe/spark_kv_shard.h": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 9,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
@@ -648,15 +621,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
-      "max_nesting": 0,
-      "max_cognitive": 7,
-      "max_params": 8,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/common/validation/spark_gdn_reference.c": {
       "max_nesting": 2,
       "max_cognitive": 21,
@@ -814,15 +778,6 @@
       "max_nesting": 2,
       "max_cognitive": 18,
       "max_params": 5,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_verify_regime.h": {
-      "max_nesting": 1,
-      "max_cognitive": 13,
-      "max_params": 9,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,

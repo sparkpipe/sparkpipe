@@ -145,11 +145,11 @@
       "packed_lines": 18
     },
     "inference/kernels/dspark_draft_stage_common.h": {
-      "tokens": 14639,
+      "tokens": 14634,
       "lines": 833,
-      "max_func_tokens": 746,
+      "max_func_tokens": 744,
       "max_func_lines": 25,
-      "long_lines": 201,
+      "long_lines": 198,
       "max_line_chars": 493,
       "packed_lines": 121
     },
@@ -451,7 +451,7 @@
       "packed_lines": 9
     },
     "inference/runner/mesh_fast_kernels.h": {
-      "tokens": 13489,
+      "tokens": 13487,
       "lines": 615,
       "max_func_tokens": 1639,
       "max_func_lines": 32,
@@ -1508,7 +1508,7 @@
       "lines": 557,
       "max_func_tokens": 839,
       "max_func_lines": 43,
-      "long_lines": 49,
+      "long_lines": 48,
       "max_line_chars": 328,
       "packed_lines": 9
     },
@@ -1711,11 +1711,11 @@
       "packed_lines": 390
     },
     "ring/transport/tp_device_collective.c": {
-      "tokens": 18704,
-      "lines": 2469,
+      "tokens": 18700,
+      "lines": 2466,
       "max_func_tokens": 989,
       "max_func_lines": 121,
-      "long_lines": 137,
+      "long_lines": 134,
       "max_line_chars": 452,
       "packed_lines": 5
     },

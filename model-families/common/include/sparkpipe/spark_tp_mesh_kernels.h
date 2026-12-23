@@ -324,8 +324,8 @@ static SparkGpuError SparkTpHwStagedCall(
 {
     uint64_t ssb = SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES;
     if (stage > SPARK_TP_MESH_STAGE_COMPLETE ||
-        SparkTpMeshDirectStaged(c->slot_bytes, ssb, c->degree,
-            elements, operation, rounds, logical_rows, slice_routes) == 0u)
+        SparkTpMeshDirectStaged(&(SparkTpMeshStageSpec){c->slot_bytes, ssb, c->degree,
+            elements, operation, rounds, logical_rows, slice_routes}) == 0u)
         return SPARK_GPU_ERROR_INVALID_VALUE;
     uint64_t loc_e = TpMeshDirectElems(elements, c->degree, operation);
     uint32_t rsag = TpMeshChunkPhases(elements, c->degree, operation, slice_routes) == 2u ? 1u : 0u;

@@ -501,7 +501,9 @@ static SparkStatus NsigPropose(void *opaque, const SparkDraftServerRequest *req,
 	s = NsigRunBlockDraft(st, seq, req->sampling.seed, st->native_nfe, !st->is_phased_dmd, draft_toks);
 	if ( s != SPARK_STATUS_OK ) return s;
 	for ( uint32_t i = 0u; i < plan.drafts; i++ ) scores[i] = 1.0f;
-	*count = SparkDraftTreePackBranches(req->anchor_token_id, plan.source, draft_toks, scores, 0, 0u, plan.drafts, plan.requested, plan.limit, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
+	const SparkDraftTreeReq treq = {req->anchor_token_id, plan.source, draft_toks, scores,
+    plan.drafts, plan.requested, plan.limit, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE};
+  *count = SparkDraftTreePackBranches(&treq, (SparkDraftTreeBranches){0, 0u}, nodes);
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
 }
 
