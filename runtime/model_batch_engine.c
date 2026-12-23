@@ -1800,7 +1800,7 @@ static uint32_t SparkModelBatchPromptCheckpoint(const SparkModelBatchEngine *eng
 	if ( engine->adapter_descriptor->cache_checkpoint_token_count == 0u || request->prompt_token_count < 2u ||
 		request->prompt_token_count - 1u < engine->cache_block_token_count ) return(0u);
 		checkpoint = request->prompt_token_count - 1u;
-	if ( request->stale_prefix_recompute_count == 0u && request->cache_prefix_token_count != 0u && checkpoint > request->cache_prefix_token_count &&
+	if ( request->cache_prefix_token_count != 0u && checkpoint > request->cache_prefix_token_count &&
 		checkpoint - request->cache_prefix_token_count < SPARK_MODEL_BATCH_WARM_PROMPT_CHECKPOINT_BLOCKS * engine->cache_block_token_count ) return(0u);
 	return(checkpoint);
 }
