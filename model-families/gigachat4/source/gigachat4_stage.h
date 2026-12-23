@@ -160,7 +160,7 @@ static inline SparkStatus Gc4GdnRecur(Gc4State *s, const Gc4Layer *L, const Spar
 		if ( GigaChat4Skl2_qwen_gdn_conv_prefill_2d_4_128_pdl(seqs, ct, rt, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, L->gdn_conv, s->gdn_qh, s->gdn_kh, s->gdn_val, s->gdn_qk, s->gdn_v, istride, seqs, rt == 1u ? 1u : 0u, step->sequence_row_indices) != SPARK_GPU_SUCCESS ||
 			(rt > 1u && GigaChat4Skl2_qwen_gdn_conv_window_commit_4_pdl(seqs, (s->gdn_channels + GC4_THREADS - 1u) / GC4_THREADS, 1u, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, s->gdn_channels, istride, seqs, step->sequence_row_indices) != SPARK_GPU_SUCCESS) ||
 			(step->positions != 0 && GigaChat4Skl2_qwen_gdn_exact_edge_pre_128_128_pdl(seqs, heads, GC4_GDN_V_DIM / LM_WARP_LANES, 0u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS) ||
-			GigaChat4Skl2_qwen_gdn_scalar_chunk_128_128_16_pdl(seqs, heads, 8u, 76800u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS ||
+			GigaChat4Skl2_qwen_gdn_scalar_chunk_128_128_16_pdl(seqs, heads, 8u, 48128u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS ||
 			(step->positions != 0 && GigaChat4Skl2_qwen_gdn_exact_edge_post_128_128_pdl(seqs, heads, GC4_GDN_V_DIM / LM_WARP_LANES, 0u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS) )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return SPARK_STATUS_OK;
@@ -290,18 +290,13 @@ static inline int32_t Gc4ExpertProj(const Gc4State *s, const LmLocalExpertRoutes
 		: LmLocalExpertsUpC(fmt, routes, w->weight, sc, src, dst, in_dim, out_dim, stream, exact);
 }
 
-static inline SparkStatus Gc4DenseFfn(Gc4State *s, const Gc4Frame *f, const Gc4Layer *L)
-{
-	const Gc4Variant *v = Gc4Var(s);
-	if ( Gc4Bf16Linear(L->ffn_gate_up, s->normed, s->gate_up, 0, f->step->rows, v->hidden, 2u * s->dense_rows, f->step, f->stream) != LM_LAUNCH_OK ||
-		GigaChat4Skl2_ling_silu_mul_limit_256(f->step->rows, 1u, 1u, 0u, 1u, f->stream, s->gate_up, s->inter, s->dense_rows, 4u, GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS ||
-		Gc4Bf16Linear(L->ffn_down, s->inter, s->partial, 0, f->step->rows, s->dense_rows, v->hidden, f->step, f->stream) != LM_LAUNCH_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
-}
+#include "gigachat4_fast_helpers.h"
 
 static inline SparkStatus Gc4MoeFfn(Gc4State *s, const Gc4Frame *f, const Gc4Layer *L)
 {
+	const int32_t fast = Gc4MoeNvfpDecode(s, f, L);
+	if ( fast > 0 ) return SPARK_STATUS_OK;
+	if ( fast == 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const Gc4Variant *v = Gc4Var(s);
 	const SparkStageRunnerStep *step = f->step;
 	SparkGpuStream stream = f->stream;

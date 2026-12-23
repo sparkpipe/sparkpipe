@@ -1,0 +1,2 @@
++23685
+RTX 5090 SM120 wave 2 SKL2 perf kernels (4-launch PDL head, NVFP4 prefill GEMM, FP8 SwiGLU MMA, shared B=1 NVFP4 MoE, Gemma4/GigaChat4 fast decode) and stage helpers.
