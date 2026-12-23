@@ -1613,7 +1613,7 @@ SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkD
 		{
 			if ( launch->shared_bytes != 0u )
 				[encoder setThreadgroupMemoryLength:(launch->shared_bytes + 15u) / 16u * 16u atIndex:0];
-			else if ( krec->is_skl2 != 0u )
+			else if ( krec->is_skl2 != 0u && kernel->info.static_shared_bytes < 32768u )
 				[encoder setThreadgroupMemoryLength:16u atIndex:0];
 			[encoder dispatchThreadgroups:MTLSizeMake(launch->groups.x,launch->groups.y,launch->groups.z)
 				threadsPerThreadgroup:MTLSizeMake(launch->threads.x,launch->threads.y,launch->threads.z)];

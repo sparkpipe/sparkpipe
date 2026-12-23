@@ -417,19 +417,19 @@ static void msl_emit_preamble(Skl2Buf *b) {
         "        } else { for (uint i = 0u; i < rb; ++i) skl2_smem_st8(c, row_off + i, 0u); }\n"
         "    }\n"
         "    skl2_mbar_sub_or_xor(c, mb_off, -int(tm->box_y * rb));\n"
-        "}\n"
-        "inline ulong skl2_shfl_u64(ulong v, uint src) {\n"
+        "}\ninline ulong skl2_shfl_u64(ulong v, uint src) {\n"
         "    uint lo = simd_shuffle(uint(v & 0xFFFFFFFFul), ushort(src & 31u));\n"
         "    uint hi = simd_shuffle(uint(v >> 32u), ushort(src & 31u));\n"
-        "    return ulong(lo) | (ulong(hi) << 32u);\n"
-        "}\n"
+        "    return ulong(lo) | (ulong(hi) << 32u);\n}\n"
+        "inline float skl2_maxf(float a, float b) { return isfinite(a) ? (isfinite(b) ? fmax(a, b) : a) : b; }\n"
+        "inline float skl2_minf(float a, float b) { return isfinite(a) ? (isfinite(b) ? fmin(a, b) : a) : b; }\n"
+        "inline threadgroup uchar *msl_sm32(threadgroup uchar *tg, uint off) { return tg + (off & 32767u); }\n"
         "inline float skl2_subwarp_reduce(float val, uint max_mask, bool is_max) {\n"
         "    for (uint m = max_mask; m >= 1u; m >>= 1u) {\n"
         "        float o = simd_shuffle_xor(val, ushort(m));\n"
-        "        val = is_max ? fmax(val, o) : (val + o);\n"
+        "        val = is_max ? skl2_maxf(val, o) : (val + o);\n"
         "    }\n"
-        "    return val;\n"
-        "}\n"
+        "    return val;\n}\n"
         "inline skl2_u32x4 skl2_ldsm_x4(skl2_sm_ctx c, uint lane, uint sm_addr, bool trans) {\n"
         "    uint gid = lane >> 2u, tg = lane & 3u, t4 = tg << 2u;\n"
         "    skl2_u32x4 out;\n"
@@ -866,7 +866,7 @@ static const char *msl_call_alu(MslCtx *mc, const char *name, Skl2Expr *const *a
         }
     }
     static const struct { const char *n, *tpl, *vt; } kBin[] = {
-        {"maxf", "fmax(float(%s), float(%s))", "f32"}, {"minf", "fmin(float(%s), float(%s))", "f32"},
+        {"maxf", "skl2_maxf(float(%s), float(%s))", "f32"}, {"minf", "skl2_minf(float(%s), float(%s))", "f32"},
         {"min_u32", "min(uint(%s), uint(%s))", "u32"}, {"max_u32", "max(uint(%s), uint(%s))", "u32"},
         {"min_i32", "min(int(%s), int(%s))", "i32"}, {"max_i32", "max(int(%s), int(%s))", "i32"},
         {"fmul_rz", "skl2_fmul_rz(float(%s), float(%s))", "f32"},

@@ -231,9 +231,17 @@ int main() {{
         self.assertGreaterEqual(len(kernel_files), 20)
         with tempfile.TemporaryDirectory() as td:
             combined_parts = []
+            companions = {
+                "attn_tp1.skl2": ["attention.skl2"],
+                "delta_reg.skl2": ["recurrent.skl2"],
+                "head_screen.skl2": ["head.skl2"],
+                "norm_fast.skl2": ["norm_rope.skl2"],
+                "skinny_swiglu.skl2": ["linear.skl2"],
+            }
             for idx, kf in enumerate(kernel_files):
                 msl_p = os.path.join(td, f"k_{idx}.metal")
-                subprocess.run([SKL2C, "--arch", "metal", "-o", msl_p, kf], cwd=REPO_ROOT, check=True)
+                extra = [os.path.join(REPO_ROOT, "skl2", "kernels", c) for c in companions.get(os.path.basename(kf), [])]
+                subprocess.run([SKL2C, "--arch", "metal", "-o", msl_p, *extra, kf], cwd=REPO_ROOT, check=True)
                 with open(msl_p, "r", encoding="utf-8") as f:
                     msl_txt = f.read()
                 marker = "inline skl2_f32x4 skl2_omma_mxf4("
