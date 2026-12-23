@@ -173,15 +173,26 @@ static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_wob);
 }
 
+static bool er_emit_dsa_fi(const ErCtx *ctx, const char *lpfx, uint32_t l) {
+    const SpE55Cfg *c = ctx->cfg;
+    char s1[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.linear_gate.weight", lpfx);
+    snprintf(d1, sizeof(d1), "layers.%u.fi_gate", l);
+    bool ok = SpBfRowSlice(ctx->w, ctx->fi, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
+    snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.flashindexer_bias", lpfx);
+    snprintf(d1, sizeof(d1), "layers.%u.fi_bias", l);
+    return ok && SpREmitF(ctx->w, ctx->fi, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
+}
+
 static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.wq_b", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_q", l);
     ErSlice sl_iq = { c->idx_heads * c->idx_dim, c->q_lora, 0u, c->idx_heads * c->idx_dim, 0u, c->q_lora };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_iq);
+    bool ok = er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_iq);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.wk.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_k", l);
     ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, c->hidden, 0u, c->idx_dim);
@@ -194,15 +205,7 @@ static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) 
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.weights_proj.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
     ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
-    if (ctx->fi) {
-        snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.linear_gate.weight", lpfx);
-        snprintf(d1, sizeof(d1), "layers.%u.fi_gate", l);
-        ok = ok && SpBfRowSlice(ctx->w, ctx->fi, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
-        snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.flashindexer_bias", lpfx);
-        snprintf(d1, sizeof(d1), "layers.%u.fi_bias", l);
-        ok = ok && SpREmitF(ctx->w, ctx->fi, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
-    }
-    return ok;
+    return ctx->fi ? (ok && er_emit_dsa_fi(ctx, lpfx, l)) : ok;
 }
 
 static bool er_emit_dsa_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -334,8 +337,7 @@ static bool er_emit_rank_head(SpRankWriter *w, const ErCtx *base) {
     const uint32_t hc_flat = c->hc_mult * c->hidden;
     bool ok = SpBfRowSlice(w, base->ckpt, "model.embed_tokens.weight", "embed", c->vocab, c->hidden,
                                      base->rank * lv, lv);
-    ok = ok && SpBfRowSlice(w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden,
-                                      base->rank * lv, lv);
+    ok = ok && SpBfRowSlice(w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden, base->rank * lv, lv);
     ok = ok && SpREmitF(w, base->ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
     ok = ok && er_emit_rope_tables(w, c, true);
     ok = ok && SpEmitTranspose(w, base->ckpt, "model.mhc_contract.hc_head_fn", "mhc_contract_fn", hc_flat, c->hc_mult,
@@ -470,8 +472,7 @@ static bool er_run_ranks(const ErCli *cli, const SpE55Cfg *cfg, const SpCheckpoi
 static int32_t SpCmdPackErnie55(int32_t argc, char **argv) {
     ErCli cli = { NULL, NULL, "ernie55_flash", 16u, -1 };
     if (!er_parse_cli(argc, argv, &cli)) {
-        fprintf(stderr,
-                "usage: sparkpipe_pack pack-ernie55 --source <dir> --out <dir> "
+        fprintf(stderr, "usage: sparkpipe_pack pack-ernie55 --source <dir> --out <dir> "
                 "[--tp 1|2|4|8|16] [--rank R] [--name ernie55_flash]\n");
         return 2;
     }
@@ -635,8 +636,7 @@ static bool er_finish_dspark(SpRankWriter *w, const SpE55Cfg *c, bool mxfp4, boo
 static int32_t SpCmdErnieDspark(int32_t argc, char **argv) {
     ErCli cli = { NULL, NULL, "ernie55_dspark", 1u, -1 };
     if (!er_parse_dspark_cli(argc, argv, &cli)) {
-        fprintf(stderr,
-                "usage: sparkpipe_pack pack-ernie55-dspark --source <dir> "
+        fprintf(stderr, "usage: sparkpipe_pack pack-ernie55-dspark --source <dir> "
                 "--out <dir_or_file> [--name ernie55_dspark]\n");
         return 2;
     }

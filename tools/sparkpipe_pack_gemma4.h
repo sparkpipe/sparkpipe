@@ -209,8 +209,7 @@ static bool g4_alloc_qkv(const SpG4EmitCtx *ctx, uint32_t l) {
         uint32_t seg[3];
         uint32_t which = g4_qkv_seg(r0 + done, qw, kvw, seg);
         uint32_t take = seg[2] > (nr - done) ? (nr - done) : seg[2];
-        ok = SpCopyBfRows(ctx->ckpt, names[which], seg[0], c->hidden, seg[1], take,
-                              buf + (size_t)done * c->hidden);
+        ok = SpCopyBfRows(ctx->ckpt, names[which], seg[0], c->hidden, seg[1], take, buf + (size_t)done * c->hidden);
         done += take;
     }
     ok = ok && SpEmitQuantBf16(ctx->w, dst, buf, 1u, nr, c->hidden, c->lin_codec, false);
@@ -245,13 +244,31 @@ static bool g4_emit_moe_meta(const SpG4EmitCtx *ctx, uint32_t l) {
     return true;
 }
 
+static bool g4_emit_moe_weights(
+    const SpG4EmitCtx *ctx, uint32_t l, const uint16_t *b1, const uint16_t *b3, const uint8_t *rdn)
+{
+    const SpGemma4Cfg *c = ctx->c;
+    uint32_t le = c->experts / ctx->tp;
+    size_t elems = (size_t)c->moe_inter * c->hidden;
+    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(d, sizeof(d), "layers.%u.moe_w1", l);
+    bool ok = SpEmitQuantBf16(ctx->w, d, b1, le, c->moe_inter, c->hidden, c->exp_codec, false);
+    snprintf(d, sizeof(d), "layers.%u.moe_w3", l);
+    ok = ok && SpEmitQuantBf16(ctx->w, d, b3, le, c->moe_inter, c->hidden, c->exp_codec, false);
+    snprintf(d, sizeof(d), "layers.%u.moe_w2", l);
+    if (ok) {
+        const uint16_t *dn_ptr = (const uint16_t *)(rdn + (size_t)(ctx->rank * le) * elems * sizeof(uint16_t));
+        ok = SpEmitQuantBf16(ctx->w, d, dn_ptr, le, c->hidden, c->moe_inter, c->exp_codec, false);
+    }
+    return ok;
+}
+
 static bool g4_alloc_moe(const SpG4EmitCtx *ctx, uint32_t l) {
     const SpGemma4Cfg *c = ctx->c;
     uint32_t le = c->experts / ctx->tp;
     uint32_t e0 = ctx->rank * le;
     size_t elems = (size_t)c->moe_inter * c->hidden;
     char s[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     if ((c->experts % ctx->tp) != 0u || !g4_emit_moe_meta(ctx, l)) {
         return false;
     }
@@ -268,15 +285,7 @@ static bool g4_alloc_moe(const SpG4EmitCtx *ctx, uint32_t l) {
         memcpy(b1 + (size_t)i * elems, ep, elems * sizeof(uint16_t));
         memcpy(b3 + (size_t)i * elems, ep + elems, elems * sizeof(uint16_t));
     }
-    snprintf(d, sizeof(d), "layers.%u.moe_w1", l);
-    ok = ok && SpEmitQuantBf16(ctx->w, d, b1, le, c->moe_inter, c->hidden, c->exp_codec, false);
-    snprintf(d, sizeof(d), "layers.%u.moe_w3", l);
-    ok = ok && SpEmitQuantBf16(ctx->w, d, b3, le, c->moe_inter, c->hidden, c->exp_codec, false);
-    snprintf(d, sizeof(d), "layers.%u.moe_w2", l);
-    if (ok) {
-        const uint16_t *dn_ptr = (const uint16_t *)(rdn + (size_t)e0 * elems * sizeof(uint16_t));
-        ok = SpEmitQuantBf16(ctx->w, d, dn_ptr, le, c->hidden, c->moe_inter, c->exp_codec, false);
-    }
+    ok = ok && g4_emit_moe_weights(ctx, l, b1, b3, rdn);
     free(b1);
     free(b3);
     return ok;
@@ -425,15 +434,13 @@ static void g4_format_cfg_json(const SpG4EmitCtx *ctx, char *cfg, size_t cap) {
     uint32_t ffn_pad = ((ffn_real + 63u) / 64u) * 64u;
     if (c->has_moe) {
         uint32_t le = c->experts / ctx->tp;
-        snprintf(cfg, cap,
-                 "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,"
+        snprintf(cfg, cap, "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,"
                  "\"vocab_first\":%u,\"vocab_rows\":%u,\"sliding_window\":%u,\"ffn_rows\":%u,"
                  "\"experts\":%u,\"local_experts\":%u,\"expert_first\":%u,\"top_k\":%u",
                  ctx->tp, ctx->rank, c->hidden, c->layers, c->vocab, ctx->rank * vr, vr, c->window, ffn_pad,
                  c->experts, le, ctx->rank * le, c->top_k);
     } else {
-        snprintf(cfg, cap,
-                 "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,"
+        snprintf(cfg, cap, "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,"
                  "\"vocab_first\":%u,\"vocab_rows\":%u,\"sliding_window\":%u,\"ffn_rows\":%u",
                  ctx->tp, ctx->rank, c->hidden, c->layers, c->vocab, ctx->rank * vr, vr, c->window, ffn_pad);
     }
@@ -533,8 +540,7 @@ static int32_t g4_parse_cli(int32_t argc, char **argv, SpG4CliArgs *args) {
     }
     bool paths_ok = aok && args->source_dir != NULL && args->out_dir != NULL && SpIsSafeName(args->pack_name);
     if (!paths_ok || !g4_tp_valid(args->tp) || args->only_rank >= (int32_t)args->tp) {
-        fprintf(stderr,
-                "usage: sparkpipe_pack pack-gemma4 --source <dir> --out <dir>"
+        fprintf(stderr, "usage: sparkpipe_pack pack-gemma4 --source <dir> --out <dir>"
                 " [--tp 1|2|4|8|16] [--rank R] [--name gemma4]"
                 " [--dtype bf16|fp8|nvfp4] [--expert-dtype bf16|fp8|nvfp4]\n");
         return 2;

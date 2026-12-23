@@ -661,43 +661,39 @@ static SparkStatus step_sequential(SparkModelBatchEngine *engine,
 	SPARK_RETURN(status);
 }
 
+static SparkStatus wait_engine_step(SparkModelBatchEngine *engine, SparkModelResidentClientPollDescriptor *descs,
+	uint32_t *desc_count)
+{
+	SparkStatus status = BatchEnginePollDescriptors(engine, descs,
+		SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS, desc_count);
+	if (status == SPARK_STATUS_OK && poll_engine(descs, *desc_count, BatchNextProgressNs(engine)) < 0)
+		status = SPARK_STATUS_IO_ERROR;
+	return status;
+}
+
 static SparkStatus run_batch(SparkModelBatchEngine *engine, BatchFile *file,
 	BatchOutput *output, uint32_t *submitted_count, uint32_t admission_closed)
 {
-	SparkModelResidentClientPollDescriptor
-		descs[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
+	SparkModelResidentClientPollDescriptor descs[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
 	SparkModelBatchEngineView view;
 	uint32_t desc_count, submitted = *submitted_count;
 	SparkStatus status = SPARK_STATUS_OK;
-	while (status == SPARK_STATUS_OK &&
-		output->terminal_count < file->request_count &&
-		output->write_failed == 0u) {
-		status = step_sequential(engine, file, output, &submitted,
-			&admission_closed);
+	while (status == SPARK_STATUS_OK && output->terminal_count < file->request_count && !output->write_failed) {
+		status = step_sequential(engine, file, output, &submitted, &admission_closed);
 		if (status != SPARK_STATUS_OK)
 			break;
 		flush_output(output);
-		status = SparkModelBatchEngineProgress(engine,
-			file->maximum_new_submissions_per_progress);
+		status = SparkModelBatchEngineProgress(engine, file->maximum_new_submissions_per_progress);
 		flush_output(output);
-		if (status != SPARK_STATUS_OK ||
-			output->terminal_count == file->request_count ||
-			output->write_failed != 0u)
+		if (status != SPARK_STATUS_OK || output->terminal_count == file->request_count || output->write_failed)
 			break;
-		if (file->sequential_submissions != 0u &&
-			submitted < file->request_count &&
-			output->terminal_count == submitted)
+		if (file->sequential_submissions && submitted < file->request_count && output->terminal_count == submitted)
 			continue;
-		status = BatchEnginePollDescriptors(engine, descs,
-			SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS, &desc_count);
-		if (status == SPARK_STATUS_OK && poll_engine(descs, desc_count,
-			BatchNextProgressNs(engine)) < 0)
-			status = SPARK_STATUS_IO_ERROR;
+		status = wait_engine_step(engine, descs, &desc_count);
 	}
 	if (status == SPARK_STATUS_OK)
 		status = BatchBatchEngineView(engine, &view);
-	if (status == SPARK_STATUS_OK &&
-		(view.live_request_count != 0u || view.inflight_submission_count != 0u))
+	if (status == SPARK_STATUS_OK && (view.live_request_count || view.inflight_submission_count))
 		status = SPARK_STATUS_BUSY;
 	SPARK_RETURN(status);
 }

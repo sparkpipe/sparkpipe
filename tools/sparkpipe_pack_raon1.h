@@ -104,8 +104,7 @@ static uint32_t r1_pad_128(uint32_t v)
 	return ((v + 127u) / 128u) * 128u;
 }
 
-static bool r1_parse_moe_cfg(const SparkJsonDocument *doc, int32_t root,
-	SpR1Cfg *c)
+static bool r1_parse_moe_cfg(const SparkJsonDocument *doc, int32_t root, SpR1Cfg *c)
 {
 	c->first_moe_layer = c->layers;
 	if (!SpRJsonU(doc, root, "num_experts", &c->experts)) {
@@ -132,8 +131,7 @@ static bool r1_parse_moe_cfg(const SparkJsonDocument *doc, int32_t root,
 	return ok;
 }
 
-static uint32_t r1_parse_bitmask(const SparkJsonDocument *doc, int32_t obj,
-	const char *key, uint32_t offset)
+static uint32_t r1_parse_bitmask(const SparkJsonDocument *doc, int32_t obj, const char *key, uint32_t offset)
 {
 	uint32_t mask = 0u;
 	const int32_t arr = SparkJsonFindObjectMember(doc, obj, key);
@@ -144,16 +142,14 @@ static uint32_t r1_parse_bitmask(const SparkJsonDocument *doc, int32_t obj,
 	for (uint32_t i = 0u; i < n; ++i) {
 		uint64_t u = 0u;
 		const int32_t elem = SparkJsonGetArrayElement(doc, arr, i);
-		if (SparkJsonGetUInt64(doc, elem, &u) == SPARK_STATUS_OK &&
-			u >= offset && (u - offset) < 32u) {
+		if (SparkJsonGetUInt64(doc, elem, &u) == SPARK_STATUS_OK && u >= offset && (u - offset) < 32u) {
 			mask |= (1u << (uint32_t)(u - offset));
 		}
 	}
 	return mask;
 }
 
-static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root,
-	SpR1Cfg *c)
+static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root, SpR1Cfg *c)
 {
 	bool ok = true;
 	const int32_t rda = SparkJsonFindObjectMember(doc, root, "rda_config");
@@ -161,8 +157,7 @@ static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root,
 		ok = SpRJsonU(doc, rda, "num_heads", &c->rda_heads) && ok;
 		c->rda_mask = r1_parse_bitmask(doc, rda, "rda_layers", 1u);
 	}
-	const int32_t steer = SparkJsonFindObjectMember(doc, root,
-		"reasoning_effort_steering");
+	const int32_t steer = SparkJsonFindObjectMember(doc, root, "reasoning_effort_steering");
 	if (steer < 0) {
 		return ok;
 	}
@@ -170,8 +165,7 @@ static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root,
 	const int32_t tok = SparkJsonFindObjectMember(doc, steer, "default");
 	const int32_t al = SparkJsonFindObjectMember(doc, steer, "alpha");
 	char *def_eff = 0;
-	if (tok >= 0 && al >= 0 &&
-		SparkJsonCopyString(doc, tok, &def_eff) == SPARK_STATUS_OK) {
+	if (tok >= 0 && al >= 0 && SparkJsonCopyString(doc, tok, &def_eff) == SPARK_STATUS_OK) {
 		ok = SpRJsonF(doc, al, def_eff, &c->effort_alpha) && ok;
 	}
 	r1_free(def_eff);
@@ -201,8 +195,7 @@ static bool r1_cfg_valid(const SpR1Cfg *c)
 	if (c->ple_dim == 0u) {
 		return true;
 	}
-	return c->ple_dim <= UINT32_MAX / c->layers &&
-		((c->layers * c->ple_dim) % c->hidden) == 0u;
+	return c->ple_dim <= UINT32_MAX / c->layers && ((c->layers * c->ple_dim) % c->hidden) == 0u;
 }
 
 static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
@@ -227,8 +220,7 @@ static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
 	int32_t tok = SparkJsonFindObjectMember(&doc, root, "model_type");
 	if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK ||
 		(strcmp(mtype, "raon1_mini") != 0 && strcmp(mtype, "raon1_nano") != 0)) {
-		fprintf(stderr, "sparkpipe_pack pack-raon1: unsupported model_type in %s\n",
-			path);
+		fprintf(stderr, "sparkpipe_pack pack-raon1: unsupported model_type in %s\n", path);
 		r1_free(mtype);
 		SparkJsonDocumentDestroy(&doc);
 		return false;
@@ -254,8 +246,7 @@ static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
 	ok = SpRJsonF(&doc, root, "rms_norm_eps", &c->rms_eps) && ok;
 	ok = SpRJsonF(&doc, root, "mla_latent_norm_eps", &c->mla_eps) && ok;
 	tok = SparkJsonFindObjectMember(&doc, root, "hidden_act");
-	if (tok >= 0 && SparkJsonCopyString(&doc, tok, &act) == SPARK_STATUS_OK &&
-		strcmp(act, "situ") == 0) {
+	if (tok >= 0 && SparkJsonCopyString(&doc, tok, &act) == SPARK_STATUS_OK && strcmp(act, "situ") == 0) {
 		c->use_situ = 1u;
 	}
 	r1_free(act);
@@ -265,8 +256,7 @@ static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
 	return ok && r1_cfg_valid(c);
 }
 
-static bool r1_load_vec(const SpCheckpoint *ckpt, const char *name,
-	uint32_t n, float *dst)
+static bool r1_load_vec(const SpCheckpoint *ckpt, const char *name, uint32_t n, float *dst)
 {
 	const SpTensorMeta *tm = 0;
 	const uint8_t *raw = SpNeedFloatRaw(ckpt, name, (uint64_t)n, &tm);
@@ -282,32 +272,13 @@ static bool r1_load_vec(const SpCheckpoint *ckpt, const char *name,
 	return true;
 }
 
-static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
-	const char *dst_site)
+static bool r1_emit_mhc_params(const R1Ctx *ctx, uint32_t l, const char *src_site, const char *dst_site)
 {
 	char sn[SP_NAME_CAP];
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	const uint32_t cols = 4u * ctx->cfg->hidden;
-	uint16_t *phi = (uint16_t *)r1_alloc_zero((size_t)18u * cols, sizeof(uint16_t));
-	if (phi == 0) {
-		return false;
-	}
-	uint32_t sh_phi[2] = { 18u, cols };
-	bool ok = true;
-	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_pre", l, src_site);
-	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi);
-	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_post", l, src_site);
-	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 4u, cols, 0u, 4u,
-		phi + (size_t)4u * cols);
-	snprintf(sn, sizeof(sn), "model.layers.%u.%s.res.phi_z", l, src_site);
-	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 9u, cols, 0u, 9u,
-		phi + (size_t)8u * cols);
-	snprintf(dn, sizeof(dn), "layers.%u.%s.phi", l, dst_site);
-	ok = ok && SpWriterAppendEntry(ctx->w, dn, "bf16", sh_phi, 2u, phi,
-		(size_t)18u * cols * sizeof(uint16_t), false, 0.0f);
-	r1_free(phi);
 	float param[21];
 	uint32_t sh_p[1] = { 21u };
+	bool ok = true;
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.alpha_pre", l, src_site);
 	ok = ok && SpLoadScalarF32(ctx->ckpt, SpR1Need(ctx->ckpt, sn), &param[0]);
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.alpha_post", l, src_site);
@@ -323,14 +294,35 @@ static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.res.b_z", l, src_site);
 	ok = ok && r1_load_vec(ctx->ckpt, sn, 9u, &param[12]);
 	snprintf(dn, sizeof(dn), "layers.%u.%s.param", l, dst_site);
-	return ok && SpWriterAppendEntry(ctx->w, dn, "f32", sh_p, 1u, param,
-		sizeof(param), false, 0.0f);
+	return ok && SpWriterAppendEntry(ctx->w, dn, "f32", sh_p, 1u, param, sizeof(param), false, 0.0f);
+}
+
+static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site, const char *dst_site)
+{
+	char sn[SP_NAME_CAP];
+	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	const uint32_t cols = 4u * ctx->cfg->hidden;
+	uint16_t *phi = (uint16_t *)r1_alloc_zero((size_t)18u * cols, sizeof(uint16_t));
+	if (phi == 0) {
+		return false;
+	}
+	uint32_t sh_phi[2] = { 18u, cols };
+	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_pre", l, src_site);
+	bool ok = SpCopyBfRows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi);
+	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_post", l, src_site);
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi + (size_t)4u * cols);
+	snprintf(sn, sizeof(sn), "model.layers.%u.%s.res.phi_z", l, src_site);
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 9u, cols, 0u, 9u, phi + (size_t)8u * cols);
+	snprintf(dn, sizeof(dn), "layers.%u.%s.phi", l, dst_site);
+	ok = ok && SpWriterAppendEntry(ctx->w, dn, "bf16", sh_phi, 2u, phi,
+		(size_t)18u * cols * sizeof(uint16_t), false, 0.0f);
+	r1_free(phi);
+	return ok && r1_emit_mhc_params(ctx, l, src_site, dst_site);
 }
 
 static bool r1_emit_cat_rows(const R1Ctx *ctx, const R1CatSpec *sp)
 {
-	uint16_t *buf = (uint16_t *)r1_alloc(
-		(size_t)sp->count * sp->rows * sp->cols * sizeof(uint16_t));
+	uint16_t *buf = (uint16_t *)r1_alloc((size_t)sp->count * sp->rows * sp->cols * sizeof(uint16_t));
 	if (buf == 0) {
 		return false;
 	}
@@ -376,8 +368,7 @@ static bool r1_emit_rda_qkv(const R1Ctx *ctx, uint32_t l)
 	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, 128u, h, 0u, 128u, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.f_b_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.fb", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, proj, 128u,
-		h0 * 128u, lp, false);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, proj, 128u, h0 * 128u, lp, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.b_proj.weight", l);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.rda_w_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.bw", l);
@@ -398,8 +389,7 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 	bool ok = r1_emit_rda_qkv(ctx, l);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.g_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.g", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, proj, h,
-		h0 * 128u, lp, false);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, proj, h, h0 * 128u, lp, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.A_log", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.alog", l);
 	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s0, dn, c->rda_heads, h0, lh, 0u);
@@ -414,8 +404,7 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, s0, dn, h, proj, h0 * 128u, lp);
 }
 
-static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
-	uint32_t lh)
+static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0, uint32_t lh)
 {
 	char sn[SP_NAME_CAP];
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
@@ -424,8 +413,7 @@ static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
 	uint16_t *kt = (uint16_t *)r1_alloc_zero((size_t)lh * 512u * 128u, sizeof(uint16_t));
 	uint16_t *vv = (uint16_t *)r1_alloc_zero((size_t)lh * 128u * 512u, sizeof(uint16_t));
 	bool ok = kvb != 0 && kt != 0 && vv != 0;
-	ok = ok && SpCopyBfRows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u,
-		h0 * 256u, lh * 256u, kvb);
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u, h0 * 256u, lh * 256u, kvb);
 	for (uint32_t hi = 0u; ok && hi < lh; ++hi) {
 		const uint16_t *uk = kvb + (size_t)hi * 256u * 512u;
 		const uint16_t *uv = uk + (size_t)128u * 512u;
@@ -435,8 +423,7 @@ static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
 				dkt[(size_t)j * 128u + d] = uk[(size_t)d * 512u + j];
 			}
 		}
-		memcpy(vv + (size_t)hi * 128u * 512u, uv,
-			(size_t)128u * 512u * sizeof(uint16_t));
+		memcpy(vv + (size_t)hi * 128u * 512u, uv, (size_t)128u * 512u * sizeof(uint16_t));
 	}
 	uint32_t sh_kt[2] = { lh * 512u, 128u };
 	uint32_t sh_v[2] = { lh * 128u, 512u };
@@ -462,18 +449,14 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_a_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.qa", l);
-	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, h,
-		0u, c->q_lora, false);
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, h, 0u, c->q_lora, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_a_layernorm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.qn", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, 1u,
-		0u, c->q_lora, true);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, 1u, 0u, c->q_lora, true);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_b_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.qb", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 192u,
-		c->q_lora, h0 * 192u, lh * 192u, false);
-	snprintf(sn, sizeof(sn),
-		"model.layers.%u.self_attn.kv_a_proj_with_mqa.weight", l);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 192u, c->q_lora, h0 * 192u, lh * 192u, false);
+	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_a_proj_with_mqa.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.kva", l);
 	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, 576u, h, 0u, 576u, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_a_layernorm.weight", l);
@@ -482,50 +465,39 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 	ok = ok && r1_emit_mla_kvb(ctx, l, h0, lh);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.g_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.g", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 128u, h,
-		h0 * 128u, lh * 128u, false);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 128u, h, h0 * 128u, lh * 128u, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.o_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.o", l);
-	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h,
-		c->mla_heads * 128u, h0 * 128u, lh * 128u);
+	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h, c->mla_heads * 128u, h0 * 128u, lh * 128u);
 }
 
-static bool r1_fp_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts,
-	uint64_t w_bytes, uint64_t s_bytes)
+static bool r1_fp_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts, uint64_t w_bytes, uint64_t s_bytes)
 {
-	if (tw == 0 || ts == 0 || tw->dtype != SP_DTYPE_F8_E4M3 ||
-		ts->dtype != SP_DTYPE_U8) {
+	if (tw == 0 || ts == 0 || tw->dtype != SP_DTYPE_F8_E4M3 || ts->dtype != SP_DTYPE_U8) {
 		return false;
 	}
-	return (tw->data_end - tw->data_begin) == w_bytes &&
-		(ts->data_end - ts->data_begin) == s_bytes;
+	return (tw->data_end - tw->data_begin) == w_bytes && (ts->data_end - ts->data_begin) == s_bytes;
 }
 
-static bool r1_copy_expert(const R1Ctx *ctx, uint32_t l, const R1ExpertSpec *sp,
-	const R1ExpBuf *eb, uint32_t ei)
+static bool r1_copy_expert(const R1Ctx *ctx, uint32_t l, const R1ExpertSpec *sp, const R1ExpBuf *eb, uint32_t ei)
 {
 	const uint32_t e0 = ctx->rank * (ctx->cfg->experts / ctx->tp);
 	char sw[SP_NAME_CAP];
 	char ss[SP_NAME_CAP];
-	snprintf(sw, sizeof(sw), "model.layers.%u.moe.experts.%u.%s.weight",
-		l, e0 + ei, sp->proj_name);
-	snprintf(ss, sizeof(ss),
-		"model.layers.%u.moe.experts.%u.%s.weight_scale_inv",
+	snprintf(sw, sizeof(sw), "model.layers.%u.moe.experts.%u.%s.weight", l, e0 + ei, sp->proj_name);
+	snprintf(ss, sizeof(ss), "model.layers.%u.moe.experts.%u.%s.weight_scale_inv",
 		l, e0 + ei, sp->proj_name);
 	const SpTensorMeta *tw = SpR1Need(ctx->ckpt, sw);
 	const SpTensorMeta *ts = SpR1Need(ctx->ckpt, ss);
-	if (!r1_fp_meta_ok(tw, ts, (uint64_t)eb->src_r * eb->src_c,
-		(uint64_t)eb->src_r * eb->src_sp)) {
+	if (!r1_fp_meta_ok(tw, ts, (uint64_t)eb->src_r * eb->src_c, (uint64_t)eb->src_r * eb->src_sp)) {
 		fprintf(stderr, "sparkpipe_pack pack-raon1: bad MXFP8 expert %s\n", sw);
 		return false;
 	}
 	const uint8_t *rw = ctx->ckpt->shards[tw->shard_index].base + tw->data_begin;
 	const uint8_t *rs = ctx->ckpt->shards[ts->shard_index].base + ts->data_begin;
 	for (uint32_t r = 0u; r < eb->src_r; ++r) {
-		memcpy(eb->wb + ((size_t)ei * eb->out_r + r) * eb->in_c,
-			rw + (size_t)r * eb->src_c, eb->src_c);
-		memcpy(eb->sb + ((size_t)ei * eb->out_r + r) * eb->sc_p,
-			rs + (size_t)r * eb->src_sp, eb->src_sp);
+		memcpy(eb->wb + ((size_t)ei * eb->out_r + r) * eb->in_c, rw + (size_t)r * eb->src_c, eb->src_c);
+		memcpy(eb->sb + ((size_t)ei * eb->out_r + r) * eb->sc_p, rs + (size_t)r * eb->src_sp, eb->src_sp);
 	}
 	return true;
 }

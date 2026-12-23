@@ -480,6 +480,27 @@ static bool ling_emit_mla(const LingCtx *ctx, uint32_t l) {
     return ok && ling_emit_linear(ctx, s1, d1, &out_r);
 }
 
+static bool ling_emit_kda_tail(const LingCtx *ctx, uint32_t l, uint32_t r0, uint32_t kda_w) {
+    const SpLingCfg *c = ctx->cfg;
+    const uint32_t kda_tot = c->kda_heads * c->kda_dim;
+    const uint32_t kda_rh = c->kda_heads / ctx->tp;
+    const LingRect out_r = { c->hidden, kda_tot, 0u, c->hidden, r0, kda_w };
+    char s1[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s1, sizeof(s1), "model.layers.%u.attention.A_log", l);
+    snprintf(d1, sizeof(d1), "layers.%u.kda_a_log", l);
+    bool ok = SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, ctx->rank * kda_rh, kda_rh, 0u);
+    snprintf(s1, sizeof(s1), "model.layers.%u.attention.dt_bias", l);
+    snprintf(d1, sizeof(d1), "layers.%u.kda_dt_bias", l);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, kda_tot, r0, kda_w, 0u);
+    snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_norm.weight", l);
+    snprintf(d1, sizeof(d1), "layers.%u.kda_norm", l);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kda_dim, 1u, 0u, c->kda_dim, true);
+    snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_proj", l);
+    snprintf(d1, sizeof(d1), "layers.%u.kda_out", l);
+    return ok && ling_emit_linear(ctx, s1, d1, &out_r);
+}
+
 static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
     const SpLingCfg *c = ctx->cfg;
     const uint32_t h = c->hidden;
@@ -488,7 +509,6 @@ static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
     const uint32_t kda_w = kda_rh * c->kda_dim;
     const uint32_t r0 = ctx->rank * kda_w;
     const LingRect fg = { kda_tot, h, r0, kda_w, 0u, h };
-    const LingRect out_r = { h, kda_tot, 0u, h, r0, kda_w };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = ling_emit_kda_qkv(ctx, l, r0, kda_w);
@@ -502,18 +522,7 @@ static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
     snprintf(d1, sizeof(d1), "layers.%u.kda_beta", l);
     ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, h, ctx->rank * kda_rh, kda_rh, false);
     ok = ok && ling_emit_kda_conv(ctx, l, r0, kda_w);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.A_log", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_a_log", l);
-    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, ctx->rank * kda_rh, kda_rh, 0u);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.dt_bias", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_dt_bias", l);
-    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, kda_tot, r0, kda_w, 0u);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_norm", l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kda_dim, 1u, 0u, c->kda_dim, true);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_proj", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_out", l);
-    return ok && ling_emit_linear(ctx, s1, d1, &out_r);
+    return ok && ling_emit_kda_tail(ctx, l, r0, kda_w);
 }
 
 static bool ling_emit_moe(const LingCtx *ctx, uint32_t l) {
@@ -636,8 +645,7 @@ static bool ling_pack_rank(const SpCheckpoint *ckpt, const SpLingCfg *c, const L
         ok = ling_emit_layer(&ctx, l);
     }
     char cfg_json[1024];
-    snprintf(cfg_json, sizeof(cfg_json),
-             "{\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,"
+    snprintf(cfg_json, sizeof(cfg_json), "{\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,"
              "\"vocab\":%u,\"vocab_first\":%u,\"vocab_rows\":%u,\"ffn_rows\":%u,"
              "\"experts\":%u,\"local_experts\":%u,\"expert_first\":%u,\"top_k\":%u,"
              "\"shared_rows\":%u}",
