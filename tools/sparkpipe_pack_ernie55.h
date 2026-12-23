@@ -10,39 +10,59 @@ typedef struct ErCli {
     int32_t only_rank;
 } ErCli;
 
+typedef struct ErLoc {
+    const ErCtx *ctx;
+    const char *lpfx;
+    uint32_t l;
+} ErLoc;
+
 static void er_free_entries(SpRankWriter *w) {
     free(w->entries);
     w->entries = NULL;
+}
+
+static bool er_l_fp(const ErLoc *loc, const char *sfx, const char *dst, const ErSlice *sl) {
+    char s1[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s1, sizeof(s1), "%s.%s", loc->lpfx, sfx);
+    snprintf(d1, sizeof(d1), "layers.%u.%s", loc->l, dst);
+    return er_emit_fp(loc->ctx->w, loc->ctx->ckpt, s1, d1, sl);
+}
+
+static bool er_l_bf1(const ErLoc *loc, const char *sfx, const char *dst, uint32_t n) {
+    char s1[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s1, sizeof(s1), "%s.%s", loc->lpfx, sfx);
+    snprintf(d1, sizeof(d1), "layers.%u.%s", loc->l, dst);
+    return SpEmitBfRows(loc->ctx->w, loc->ctx->ckpt, s1, d1, n, 1u, 0u, n, true);
+}
+
+static bool er_l_vec(const ErLoc *loc, const char *sfx, const char *dst, uint32_t n) {
+    char s1[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s1, sizeof(s1), "%s.%s", loc->lpfx, sfx);
+    snprintf(d1, sizeof(d1), "layers.%u.%s", loc->l, dst);
+    return SpREmitF(loc->ctx->w, loc->ctx->ckpt, s1, d1, n, 0u, n, 0u);
 }
 
 static bool er_emit_moe_router(const ErCtx *ctx, const char *lpfx, uint32_t out_l) {
     const SpE55Cfg *c = ctx->cfg;
     const uint32_t H = c->hidden;
     const uint32_t lr = c->moe_latent / ctx->tp;
+    const ErLoc loc = { ctx, lpfx, out_l };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.gate", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.router", out_l);
     ErDims rdim = { c->experts, H };
-    ok = ok && er_alloc_router(ctx->w, ctx->ckpt, s1, d1, rdim);
-    snprintf(s1, sizeof(s1), "%s.block_sparse_moe.e_score_correction_bias", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.router_bias", out_l);
-    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
-    snprintf(s1, sizeof(s1), "%s.block_sparse_moe.gate.routed_scaling_factor_param", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.router_scale", out_l);
-    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
-    snprintf(s1, sizeof(s1), "%s.block_sparse_moe.fc1_latent_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.fc1_latent", out_l);
     ErSlice sl_fc1 = { c->moe_latent, H, 0u, c->moe_latent, 0u, H };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_fc1);
-    snprintf(s1, sizeof(s1), "%s.block_sparse_moe.latent_norm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.latent_norm", out_l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->moe_latent, 1u, 0u, c->moe_latent, true);
-    snprintf(s1, sizeof(s1), "%s.block_sparse_moe.fc2_latent_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.fc2_latent", out_l);
     ErSlice sl_fc2 = { H, c->moe_latent, 0u, H, ctx->rank * lr, lr };
-    return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_fc2);
+    bool ok = er_alloc_router(ctx->w, ctx->ckpt, s1, d1, rdim);
+    ok = ok && er_l_vec(&loc, "block_sparse_moe.e_score_correction_bias", "router_bias", c->experts);
+    ok = ok && er_l_vec(&loc, "block_sparse_moe.gate.routed_scaling_factor_param", "router_scale", c->experts);
+    ok = ok && er_l_fp(&loc, "block_sparse_moe.fc1_latent_proj", "fc1_latent", &sl_fc1);
+    ok = ok && er_l_bf1(&loc, "block_sparse_moe.latent_norm.weight", "latent_norm", c->moe_latent);
+    return ok && er_l_fp(&loc, "block_sparse_moe.fc2_latent_proj", "fc2_latent", &sl_fc2);
 }
 
 static bool er_emit_moe_shared(const ErCtx *ctx, const char *lpfx, uint32_t out_l) {
@@ -116,27 +136,17 @@ static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const uint32_t H = c->hidden;
     const uint32_t lh = c->heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
+    const ErLoc loc = { ctx, lpfx, l };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
-    snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_down_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_a", l);
     ErSlice sl_qa = { c->q_lora, H, 0u, c->q_lora, 0u, H };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qa);
-    snprintf(s1, sizeof(s1), "%s.self_attn.q_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_a_norm", l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
-    snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_up_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_b", l);
     ErSlice sl_qb = { c->heads * c->hca_dim, c->q_lora, h0 * c->hca_dim, lh * c->hca_dim, 0u, c->q_lora };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qb);
-    snprintf(s1, sizeof(s1), "%s.self_attn.linear_kv_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.kv_a", l);
     ErSlice sl_kv = { c->hca_dim, H, 0u, c->hca_dim, 0u, H };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_kv);
-    snprintf(s1, sizeof(s1), "%s.self_attn.kv_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.kv_norm", l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
+    bool ok = er_l_fp(&loc, "self_attn.linear_q_down_proj", "q_a", &sl_qa);
+    ok = ok && er_l_bf1(&loc, "self_attn.q_layernorm.weight", "q_a_norm", c->q_lora);
+    ok = ok && er_l_fp(&loc, "self_attn.linear_q_up_proj", "q_b", &sl_qb);
+    ok = ok && er_l_fp(&loc, "self_attn.linear_kv_proj", "kv_a", &sl_kv);
+    ok = ok && er_l_bf1(&loc, "self_attn.kv_layernorm.weight", "kv_norm", c->hca_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.attn_sink", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_sink", l);
     return ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
@@ -144,15 +154,13 @@ static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
 
 static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
     const uint32_t o_w = c->o_groups * c->o_lora;
     const uint32_t o_sl = o_w / ctx->tp;
     const uint32_t o_off = ctx->rank * o_sl;
     const uint32_t grp_in = (c->heads * c->hca_dim) / c->o_groups;
-    const uint32_t grp = ctx->tp > c->o_groups ? (ctx->rank / 2u) : (ctx->rank * (c->o_groups / ctx->tp));
-    const uint32_t wo_r = ctx->tp > c->o_groups ? c->o_lora : o_sl;
-    const uint32_t wo_c0 = ctx->tp > c->o_groups ? ((ctx->rank % 2u) * (grp_in / 2u)) : 0u;
-    const uint32_t wo_nc = ctx->tp > c->o_groups ? (grp_in / 2u) : grp_in;
+    const bool split = ctx->tp > c->o_groups;
+    const uint32_t grp = split ? (ctx->rank / 2u) : (ctx->rank * (c->o_groups / ctx->tp));
+    const ErLoc loc = { ctx, lpfx, l };
     char s1[SP_NAME_CAP];
     char s2[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
@@ -161,16 +169,13 @@ static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     snprintf(s2, sizeof(s2), "%s.self_attn.linear_o_group_proj_scale_inv", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.wo_a", l);
     ErNames wo_nm = { s1, s2, d1 };
-    ErSlice sl_woa = { o_w, grp_in, grp * c->o_lora, wo_r, wo_c0, wo_nc };
-    ok = ok && er_alloc_fp_raw(ctx->w, ctx->ckpt, &wo_nm, &sl_woa);
-    snprintf(s1, sizeof(s1), "%s.self_attn.gate_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.o_gate", l);
+    ErSlice sl_woa = { o_w, grp_in, grp * c->o_lora, split ? c->o_lora : o_sl,
+                       split ? ((ctx->rank % 2u) * (grp_in / 2u)) : 0u, split ? (grp_in / 2u) : grp_in };
     ErSlice sl_og = { o_w, c->q_lora, o_off, o_sl, 0u, c->q_lora };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_og);
-    snprintf(s1, sizeof(s1), "%s.self_attn.o_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.wo_b", l);
-    ErSlice sl_wob = { H, o_w, 0u, H, o_off, o_sl };
-    return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_wob);
+    ErSlice sl_wob = { c->hidden, o_w, 0u, c->hidden, o_off, o_sl };
+    ok = ok && er_alloc_fp_raw(ctx->w, ctx->ckpt, &wo_nm, &sl_woa);
+    ok = ok && er_l_fp(&loc, "self_attn.gate_proj", "o_gate", &sl_og);
+    return ok && er_l_fp(&loc, "self_attn.o_proj", "wo_b", &sl_wob);
 }
 
 static bool er_emit_dsa_fi(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -187,21 +192,16 @@ static bool er_emit_dsa_fi(const ErCtx *ctx, const char *lpfx, uint32_t l) {
 
 static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const SpE55Cfg *c = ctx->cfg;
+    const ErLoc loc = { ctx, lpfx, l };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.wq_b", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.index_q", l);
     ErSlice sl_iq = { c->idx_heads * c->idx_dim, c->q_lora, 0u, c->idx_heads * c->idx_dim, 0u, c->q_lora };
-    bool ok = er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_iq);
+    bool ok = er_l_fp(&loc, "self_attn.core_attention.indexer.wq_b", "index_q", &sl_iq);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.wk.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_k", l);
     ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, c->hidden, 0u, c->idx_dim);
-    snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.k_norm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
-    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
-    snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.k_norm.bias", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.index_k_bias", l);
-    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
+    ok = ok && er_l_vec(&loc, "self_attn.core_attention.indexer.k_norm.weight", "index_k_norm", c->idx_dim);
+    ok = ok && er_l_vec(&loc, "self_attn.core_attention.indexer.k_norm.bias", "index_k_bias", c->idx_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.weights_proj.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
     ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
@@ -214,28 +214,19 @@ static bool er_emit_dsa_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const uint32_t lh = c->heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
     const uint32_t mla_qk = c->mla_nope + c->rope_dim;
-    const uint32_t slot = c->kv_lora + c->rope_dim;
+    const ErLoc loc = { ctx, lpfx, l };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
-    snprintf(s1, sizeof(s1), "%s.self_attn.q_a_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_a", l);
     ErSlice sl_qa = { c->q_lora, H, 0u, c->q_lora, 0u, H };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qa);
-    snprintf(s1, sizeof(s1), "%s.self_attn.q_a_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_a_norm", l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
-    snprintf(s1, sizeof(s1), "%s.self_attn.q_b_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.q_b", l);
     ErSlice sl_qb = { c->heads * mla_qk, c->q_lora, h0 * mla_qk, lh * mla_qk, 0u, c->q_lora };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qb);
+    ErDims kv_dim = { c->kv_lora + c->rope_dim, H };
+    bool ok = er_l_fp(&loc, "self_attn.q_a_proj", "q_a", &sl_qa);
+    ok = ok && er_l_bf1(&loc, "self_attn.q_a_layernorm.weight", "q_a_norm", c->q_lora);
+    ok = ok && er_l_fp(&loc, "self_attn.q_b_proj", "q_b", &sl_qb);
     snprintf(s1, sizeof(s1), "%s.self_attn.kv_a_proj_with_mqa", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.kv_a", l);
-    ErDims kv_dim = { slot, H };
     ok = ok && er_alloc_dsa_kva(ctx->w, ctx->ckpt, s1, d1, kv_dim);
-    snprintf(s1, sizeof(s1), "%s.self_attn.kv_a_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.kv_norm", l);
-    return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
+    return ok && er_l_bf1(&loc, "self_attn.kv_a_layernorm.weight", "kv_norm", c->kv_lora);
 }
 
 static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -271,15 +262,11 @@ static bool er_emit_layer_base(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     const uint32_t lh = c->heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
     const uint32_t hc_flat = c->hc_mult * H;
+    const ErLoc loc = { ctx, lpfx, l };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
-    snprintf(s1, sizeof(s1), "%s.input_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
-    snprintf(s1, sizeof(s1), "%s.post_attention_layernorm.weight", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.post_norm", l);
-    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
+    bool ok = er_l_bf1(&loc, "input_layernorm.weight", "input_norm", H);
+    ok = ok && er_l_bf1(&loc, "post_attention_layernorm.weight", "post_norm", H);
     snprintf(s1, sizeof(s1), "%s.self_attention_hyper_connection", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_hc", l);
     ok = ok && er_emit_hc_triplet(ctx->w, ctx->ckpt, s1, d1, hc_flat);
@@ -543,14 +530,11 @@ static bool er_emit_mtp_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ErNames wo_nm = { s1, s2, d1 };
     ErSlice sl_woa = { o_w, grp_in, 0u, o_w, 0u, grp_in };
     ok = ok && er_alloc_fp_raw(ctx->w, ctx->ckpt, &wo_nm, &sl_woa);
-    snprintf(s1, sizeof(s1), "%s.self_attn.gate_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.o_gate", l);
+    const ErLoc loc = { ctx, lpfx, l };
     ErSlice sl_og = { o_w, c->q_lora, 0u, o_w, 0u, c->q_lora };
-    ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_og);
-    snprintf(s1, sizeof(s1), "%s.self_attn.o_proj", lpfx);
-    snprintf(d1, sizeof(d1), "layers.%u.wo_b", l);
     ErSlice sl_wob = { c->hidden, o_w, 0u, c->hidden, 0u, o_w };
-    return ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_wob);
+    ok = ok && er_l_fp(&loc, "self_attn.gate_proj", "o_gate", &sl_og);
+    return ok && er_l_fp(&loc, "self_attn.o_proj", "wo_b", &sl_wob);
 }
 
 static bool er_emit_mtp_layer(const ErCtx *ctx, uint32_t l) {

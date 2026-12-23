@@ -76,6 +76,16 @@ static void ms_free(void *ptr) {
     free(ptr);
 }
 
+static void ms_fmt(char *s, char *d, uint32_t l, const char *sfx, const char *dst) {
+    snprintf(s, SP_NAME_CAP, "layers.%u.%s", l, sfx);
+    snprintf(d, SPARK_NAMED_PACK_MAX_NAME_BYTES, "layers.%u.%s", l, dst);
+}
+
+static void ms_ds_fmt(char *s, char *d, uint32_t l, const char *sfx, const char *dst) {
+    snprintf(s, SP_NAME_CAP, "mtp_dspark.backbone.layers.%u.%s", l, sfx);
+    snprintf(d, SPARK_NAMED_PACK_MAX_NAME_BYTES, "layers.%u.%s", l, dst);
+}
+
 static void ms_cfg_defaults(SpM4Cfg *c) {
     memset(c, 0, sizeof(*c));
     c->hidden = SPARK_MISTRAL4_MODEL_HIDDEN;
@@ -373,17 +383,13 @@ static bool ms_emit_indexer_tail(const M4Ctx *ctx, uint32_t l) {
     const SpM4Cfg *c = ctx->cfg;
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.k_norm.bias", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_k_bias", l);
+    ms_fmt(s1, d1, l, "attention.indexer.k_norm.bias", "index_k_bias");
     bool ok = SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.weights_proj.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
+    ms_fmt(s1, d1, l, "attention.indexer.weights_proj.weight", "index_weights");
     ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.ssmax_scaling.s", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_ssmax_s", l);
+    ms_fmt(s1, d1, l, "attention.indexer.ssmax_scaling.s", "index_ssmax_s");
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.ssmax_scaling.b", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_ssmax_b", l);
+    ms_fmt(s1, d1, l, "attention.indexer.ssmax_scaling.b", "index_ssmax_b");
     return ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
 }
 
@@ -393,56 +399,55 @@ static bool ms_emit_indexer(const M4Ctx *ctx, uint32_t l) {
     const M4Rect q_r = { c->idx_heads * c->idx_dim, h, 0u, c->idx_heads * c->idx_dim, 0u, h };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.q_input_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_q_in_norm", l);
+    ms_fmt(s1, d1, l, "attention.indexer.q_input_norm.weight", "index_q_in_norm");
     bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, h, 1u, 0u, h, true);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.q_input_norm.bias", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_q_in_bias", l);
+    ms_fmt(s1, d1, l, "attention.indexer.q_input_norm.bias", "index_q_in_bias");
     ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, h, 1u, 0u, h, true);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.wq_b", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_q", l);
+    ms_fmt(s1, d1, l, "attention.indexer.wq_b", "index_q");
     ok = ok && ms_emit_fp_slice(ctx, s1, d1, &q_r);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.wk.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_k", l);
+    ms_fmt(s1, d1, l, "attention.indexer.wk.weight", "index_k");
     ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, h, 0u, c->idx_dim);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.k_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
+    ms_fmt(s1, d1, l, "attention.indexer.k_norm.weight", "index_k_norm");
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
     return ok && ms_emit_indexer_tail(ctx, l);
 }
 
-static bool ms_emit_ffn(const M4Ctx *ctx, uint32_t l) {
+static bool ms_emit_dense_ffn(const M4Ctx *ctx, uint32_t l) {
     const SpM4Cfg *c = ctx->cfg;
     const uint32_t h = c->hidden;
+    const uint32_t dr = c->dense_inter / ctx->tp;
+    const M4Rect gu = { c->dense_inter, h, ctx->rank * dr, dr, 0u, h };
+    const M4Rect dn = { h, c->dense_inter, 0u, h, ctx->rank * dr, dr };
     char s1[SP_NAME_CAP];
     char s2[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    ms_fmt(s1, d1, l, "feed_forward.w1", "ffn_gate_up");
+    snprintf(s2, sizeof(s2), "layers.%u.feed_forward.w3", l);
+    bool ok = ms_emit_gate_up(ctx, s1, s2, d1, &gu);
+    ms_fmt(s1, d1, l, "feed_forward.w2", "ffn_down");
+    return ok && ms_emit_fp_slice(ctx, s1, d1, &dn);
+}
+
+static bool ms_emit_ffn(const M4Ctx *ctx, uint32_t l) {
     if (l == 0u) {
-        const uint32_t dr = c->dense_inter / ctx->tp;
-        const M4Rect gu = { c->dense_inter, h, ctx->rank * dr, dr, 0u, h };
-        const M4Rect dn = { h, c->dense_inter, 0u, h, ctx->rank * dr, dr };
-        snprintf(s1, sizeof(s1), "layers.%u.feed_forward.w1", l);
-        snprintf(s2, sizeof(s2), "layers.%u.feed_forward.w3", l);
-        snprintf(d1, sizeof(d1), "layers.%u.ffn_gate_up", l);
-        bool ok = ms_emit_gate_up(ctx, s1, s2, d1, &gu);
-        snprintf(s1, sizeof(s1), "layers.%u.feed_forward.w2", l);
-        snprintf(d1, sizeof(d1), "layers.%u.ffn_down", l);
-        return ok && ms_emit_fp_slice(ctx, s1, d1, &dn);
+        return ms_emit_dense_ffn(ctx, l);
     }
+    const SpM4Cfg *c = ctx->cfg;
+    const uint32_t h = c->hidden;
     const uint32_t sr = c->shared_inter / ctx->tp;
     const M4Rect sgu = { c->shared_inter, h, ctx->rank * sr, sr, 0u, h };
     const M4Rect sdn = { h, c->shared_inter, 0u, h, ctx->rank * sr, sr };
     const M4Rect d13 = { c->moe_inter, h, 0u, 0u, 0u, 0u };
     const M4Rect d2 = { h, c->moe_inter, 0u, 0u, 0u, 0u };
-    snprintf(s1, sizeof(s1), "layers.%u.gate.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.router", l);
+    char s1[SP_NAME_CAP];
+    char s2[SP_NAME_CAP];
+    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    ms_fmt(s1, d1, l, "gate.weight", "router");
     bool ok = SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->experts, h, 0u, c->experts);
-    snprintf(s1, sizeof(s1), "layers.%u.shared_experts.w1", l);
+    ms_fmt(s1, d1, l, "shared_experts.w1", "shared_gate_up");
     snprintf(s2, sizeof(s2), "layers.%u.shared_experts.w3", l);
-    snprintf(d1, sizeof(d1), "layers.%u.shared_gate_up", l);
     ok = ok && ms_emit_gate_up(ctx, s1, s2, d1, &sgu);
-    snprintf(s1, sizeof(s1), "layers.%u.shared_experts.w2", l);
-    snprintf(d1, sizeof(d1), "layers.%u.shared_down", l);
+    ms_fmt(s1, d1, l, "shared_experts.w2", "shared_down");
     ok = ok && ms_emit_fp_slice(ctx, s1, d1, &sdn);
     snprintf(d1, sizeof(d1), "layers.%u.moe_w1", l);
     ok = ok && ms_emit_experts(ctx, l, "w1", d1, &d13);
@@ -466,19 +471,15 @@ static bool ms_emit_attn_kv(const M4Ctx *ctx, uint32_t l) {
     char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = true;
     if (Mistral4IsKvShared(l) == 0u) {
-        snprintf(s1, sizeof(s1), "layers.%u.attention.wkv_a_with_mqa.weight", l);
-        snprintf(d1, sizeof(d1), "layers.%u.attn_kv_a", l);
+        ms_fmt(s1, d1, l, "attention.wkv_a_with_mqa.weight", "attn_kv_a");
         ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, kv_in, h, 0u, kv_in);
-        snprintf(s1, sizeof(s1), "layers.%u.attention.kv_a_norm.weight", l);
-        snprintf(d1, sizeof(d1), "layers.%u.attn_kv_norm", l);
+        ms_fmt(s1, d1, l, "attention.kv_a_norm.weight", "attn_kv_norm");
         ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
     }
-    snprintf(s1, sizeof(s1), "layers.%u.attention.wkv_b.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_uk", l);
+    ms_fmt(s1, d1, l, "attention.wkv_b.weight", "attn_uk");
     snprintf(d2, sizeof(d2), "layers.%u.attn_uv", l);
     ok = ok && SpEmitMlaKvB(ctx->w, ctx->ckpt, s1, NULL, d1, d2, c->heads, h0, lh, qk_nope, c->v_dim, c->kv_lora);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.wo", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_out", l);
+    ms_fmt(s1, d1, l, "attention.wo", "attn_out");
     return ok && ms_emit_fp_slice(ctx, s1, d1, &o_r);
 }
 
@@ -491,20 +492,15 @@ static bool ms_emit_layer(const M4Ctx *ctx, uint32_t l) {
     const M4Rect q_r = { c->heads * c->head_dim, h, ctx->rank * q_loc, q_loc, 0u, h };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s1, sizeof(s1), "layers.%u.attention_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
+    ms_fmt(s1, d1, l, "attention_norm.weight", "input_norm");
     bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, h, 1u, 0u, h, true);
-    snprintf(s1, sizeof(s1), "layers.%u.ffn_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.post_norm", l);
+    ms_fmt(s1, d1, l, "ffn_norm.weight", "post_norm");
     ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, h, 1u, 0u, h, true);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.wq", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_q", l);
+    ms_fmt(s1, d1, l, "attention.wq", "attn_q");
     ok = ok && ms_emit_fp_slice(ctx, s1, d1, &q_r);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.ssmax_scaling.s", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_ssmax_s", l);
+    ms_fmt(s1, d1, l, "attention.ssmax_scaling.s", "attn_ssmax_s");
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
-    snprintf(s1, sizeof(s1), "layers.%u.attention.ssmax_scaling.b", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attn_ssmax_b", l);
+    ms_fmt(s1, d1, l, "attention.ssmax_scaling.b", "attn_ssmax_b");
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
     ok = ok && ms_emit_attn_kv(ctx, l);
     if (Mistral4HasIndexer(l) != 0u) {
@@ -513,8 +509,7 @@ static bool ms_emit_layer(const M4Ctx *ctx, uint32_t l) {
     return ok && ms_emit_ffn(ctx, l);
 }
 
-static bool ms_pack_rank(const SpCheckpoint *ckpt, const SpM4Cfg *c, const M4PackArgs *args, uint32_t rank) {
-    SpRankWriter w;
+static bool ms_finish_rank(SpRankWriter *w, const SpM4Cfg *c, const M4PackArgs *args, uint32_t rank, bool ok) {
     char cfg_json[1024];
     const uint32_t tp = args->tp;
     const uint32_t lv = c->vocab / tp;
@@ -526,6 +521,28 @@ static bool ms_pack_rank(const SpCheckpoint *ckpt, const SpM4Cfg *c, const M4Pac
         uniq_kv += Mistral4IsKvShared(l) == 0u ? 1u : 0u;
         idx_l += Mistral4HasIndexer(l) != 0u ? 1u : 0u;
     }
+    snprintf(cfg_json, sizeof(cfg_json), "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,"
+             "\"unique_kv_layers\":%u,\"index_layers\":%u,\"vocab_rows\":%u,"
+             "\"dense_rows\":%u,\"shared_rows\":%u,\"experts\":%u,"
+             "\"local_experts\":%u,\"expert_first\":%u,\"top_k\":%u,"
+             "\"moe_intermediate\":%u,\"expert_codec\":\"%s\"",
+             tp, rank, c->hidden, c->layers, uniq_kv, idx_l, lv, c->dense_inter / tp, c->shared_inter / tp, c->experts,
+             le, rank * le, c->top_k, c->moe_inter, codec_str);
+    if (ok && SpWriterFinalizeJson(w, cfg_json, codec_str)) {
+        printf("WROTE %s tensors=%zu codec=%s\n", w->final_path, w->entry_count, codec_str);
+    } else {
+        ok = false;
+        SpWriterCleanupPayload(w);
+    }
+    ms_free(w->entries);
+    return ok;
+}
+
+static bool ms_pack_rank(const SpCheckpoint *ckpt, const SpM4Cfg *c, const M4PackArgs *args, uint32_t rank) {
+    SpRankWriter w;
+    const uint32_t tp = args->tp;
+    const uint32_t lv = c->vocab / tp;
+    const char *codec_str = args->is_nvfp4 ? "nvfp4" : "mxfp4";
     memset(&w, 0, sizeof(w));
     w.rank = rank;
     snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%02u.pack", args->out_dir, args->pack_name,
@@ -542,21 +559,7 @@ static bool ms_pack_rank(const SpCheckpoint *ckpt, const SpM4Cfg *c, const M4Pac
     for (uint32_t l = 0u; ok && l < c->layers; ++l) {
         ok = ms_emit_layer(&ctx, l);
     }
-    snprintf(cfg_json, sizeof(cfg_json), "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,"
-             "\"unique_kv_layers\":%u,\"index_layers\":%u,\"vocab_rows\":%u,"
-             "\"dense_rows\":%u,\"shared_rows\":%u,\"experts\":%u,"
-             "\"local_experts\":%u,\"expert_first\":%u,\"top_k\":%u,"
-             "\"moe_intermediate\":%u,\"expert_codec\":\"%s\"",
-             tp, rank, c->hidden, c->layers, uniq_kv, idx_l, lv, c->dense_inter / tp, c->shared_inter / tp, c->experts,
-             le, rank * le, c->top_k, c->moe_inter, codec_str);
-    if (ok && SpWriterFinalizeJson(&w, cfg_json, codec_str)) {
-        printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, codec_str);
-    } else {
-        ok = false;
-        SpWriterCleanupPayload(&w);
-    }
-    ms_free(w.entries);
-    return ok;
+    return ms_finish_rank(&w, c, args, rank, ok);
 }
 
 static bool ms_tp_valid(uint32_t tp) {
@@ -665,42 +668,44 @@ static bool ms_emit_ds_attn(SpRankWriter *w, const SpCheckpoint *ckpt, const SpM
     char sn[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.attention_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attention_norm.weight", l);
+    ms_ds_fmt(sn, d1, l, "attention_norm.weight", "attention_norm.weight");
     bool ok = SpEmitBfRows(w, ckpt, sn, d1, c->hidden, 1u, 0u, c->hidden, true);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.ffn_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.ffn_norm.weight", l);
+    ms_ds_fmt(sn, d1, l, "ffn_norm.weight", "ffn_norm.weight");
     ok = ok && SpEmitBfRows(w, ckpt, sn, d1, c->hidden, 1u, 0u, c->hidden, true);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.attention.wq.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attention.wq.weight", l);
+    ms_ds_fmt(sn, d1, l, "attention.wq.weight", "attention.wq.weight");
     ok = ok && SpBfRowSlice(w, ckpt, sn, d1, qw, c->hidden, 0u, qw);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.attention.wkv_a_with_mqa.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attention.wkv_a.weight", l);
+    ms_ds_fmt(sn, d1, l, "attention.wkv_a_with_mqa.weight", "attention.wkv_a.weight");
     ok = ok && SpBfRowSlice(w, ckpt, sn, d1, sl, c->hidden, 0u, sl);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.attention.kv_a_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attention.kv_a_norm.weight", l);
+    ms_ds_fmt(sn, d1, l, "attention.kv_a_norm.weight", "attention.kv_a_norm.weight");
     ok = ok && SpEmitBfRows(w, ckpt, sn, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.attention.wkv_b.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attention.uk.weight", l);
+    ms_ds_fmt(sn, d1, l, "attention.wkv_b.weight", "attention.uk.weight");
     snprintf(d2, sizeof(d2), "layers.%u.attention.uv.weight", l);
     ok = ok && SpEmitMlaKvB(w, ckpt, sn, NULL, d1, d2, c->heads, 0u, c->heads, c->qk_nope, c->v_dim, c->kv_lora);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.attention.wo.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.attention.wo.weight", l);
+    ms_ds_fmt(sn, d1, l, "attention.wo.weight", "attention.wo.weight");
     return ok && SpBfRowSlice(w, ckpt, sn, d1, c->hidden, qw, 0u, c->hidden);
 }
 
 static bool ms_emit_ds_ffn(SpRankWriter *w, const SpCheckpoint *ckpt, const SpM4Cfg *c, uint32_t l) {
     char sn[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.feed_forward.w1.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.feed_forward.w1.weight", l);
+    ms_ds_fmt(sn, d1, l, "feed_forward.w1.weight", "feed_forward.w1.weight");
     bool ok = SpBfRowSlice(w, ckpt, sn, d1, c->dense_inter, c->hidden, 0u, c->dense_inter);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.feed_forward.w2.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.feed_forward.w2.weight", l);
+    ms_ds_fmt(sn, d1, l, "feed_forward.w2.weight", "feed_forward.w2.weight");
     ok = ok && SpBfRowSlice(w, ckpt, sn, d1, c->hidden, c->dense_inter, 0u, c->hidden);
-    snprintf(sn, sizeof(sn), "mtp_dspark.backbone.layers.%u.feed_forward.w3.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.feed_forward.w3.weight", l);
+    ms_ds_fmt(sn, d1, l, "feed_forward.w3.weight", "feed_forward.w3.weight");
     return ok && SpBfRowSlice(w, ckpt, sn, d1, c->dense_inter, c->hidden, 0u, c->dense_inter);
+}
+
+static bool ms_emit_ds_head(SpRankWriter *w, const SpCheckpoint *ckpt, const SpM4Cfg *c) {
+    bool ok = SpBfRowSlice(w, ckpt, "mtp_dspark.autoregressive_head.embedding.weight",
+                           "head.embedding.weight", c->vocab, c->mtp_markov, 0u, c->vocab);
+    ok = ok && SpBfRowSlice(w, ckpt, "mtp_dspark.autoregressive_head.joint_proj.weight",
+                            "head.joint_proj.weight", 3u * c->mtp_markov, 2u * c->mtp_markov + c->hidden, 0u,
+                            3u * c->mtp_markov);
+    ok = ok && SpEmitBfRows(w, ckpt, "mtp_dspark.autoregressive_head.joint_proj.bias", "head.joint_proj.bias",
+                            3u * c->mtp_markov, 1u, 0u, 3u * c->mtp_markov, true);
+    return ok && SpBfRowSlice(w, ckpt, "mtp_dspark.autoregressive_head.output.weight", "head.output.weight",
+                              c->vocab, c->mtp_markov, 0u, c->vocab);
 }
 
 static bool ms_emit_ds_body(SpRankWriter *w, const SpCheckpoint *ckpt, const SpM4Cfg *c) {
@@ -708,25 +713,16 @@ static bool ms_emit_ds_body(SpRankWriter *w, const SpCheckpoint *ckpt, const SpM
     ok = ok && SpBfRowSlice(w, ckpt, "tok_embeddings.weight", "target.embed", c->vocab, c->hidden, 0u, c->vocab);
     ok = ok && SpBfRowSlice(w, ckpt, "output.weight", "target.head", c->vocab, c->hidden, 0u, c->vocab);
     ok = ok && SpBfRowSlice(w, ckpt, "mtp_dspark.backbone.target_projection.weight",
-                                      "backbone.target_projection.weight", c->hidden, c->mtp_taps * c->hidden, 0u,
-                                      c->hidden);
+                            "backbone.target_projection.weight", c->hidden, c->mtp_taps * c->hidden, 0u, c->hidden);
     ok = ok && SpEmitBfRows(w, ckpt, "mtp_dspark.backbone.target_norm.weight", "backbone.target_norm.weight",
-                                c->hidden, 1u, 0u, c->hidden, true);
+                            c->hidden, 1u, 0u, c->hidden, true);
     if (c->mtp_depth > 1u) {
         ok = ok && SpBfRowSlice(w, ckpt, "mtp_dspark.backbone.mask_embedding", "backbone.mask_embedding",
-                                          c->mtp_depth - 1u, c->hidden, 0u, c->mtp_depth - 1u);
+                                c->mtp_depth - 1u, c->hidden, 0u, c->mtp_depth - 1u);
     }
     ok = ok && SpEmitBfRows(w, ckpt, "mtp_dspark.backbone.final_norm.weight", "backbone.final_norm.weight",
-                                c->hidden, 1u, 0u, c->hidden, true);
-    ok = ok && SpBfRowSlice(w, ckpt, "mtp_dspark.autoregressive_head.embedding.weight",
-                                      "head.embedding.weight", c->vocab, c->mtp_markov, 0u, c->vocab);
-    ok = ok && SpBfRowSlice(w, ckpt, "mtp_dspark.autoregressive_head.joint_proj.weight",
-                                      "head.joint_proj.weight", 3u * c->mtp_markov, 2u * c->mtp_markov + c->hidden, 0u,
-                                      3u * c->mtp_markov);
-    ok = ok && SpEmitBfRows(w, ckpt, "mtp_dspark.autoregressive_head.joint_proj.bias", "head.joint_proj.bias",
-                                3u * c->mtp_markov, 1u, 0u, 3u * c->mtp_markov, true);
-    ok = ok && SpBfRowSlice(w, ckpt, "mtp_dspark.autoregressive_head.output.weight", "head.output.weight",
-                                      c->vocab, c->mtp_markov, 0u, c->vocab);
+                            c->hidden, 1u, 0u, c->hidden, true);
+    ok = ok && ms_emit_ds_head(w, ckpt, c);
     for (uint32_t l = 0u; ok && l < c->mtp_layers; ++l) {
         ok = ms_emit_ds_attn(w, ckpt, c, l) && ms_emit_ds_ffn(w, ckpt, c, l);
     }
@@ -741,6 +737,26 @@ static bool ms_ds_paths(const char *out_arg, SpRankWriter *w) {
                            : snprintf(w->final_path, sizeof(w->final_path), "%s", out_arg);
     const int32_t np = snprintf(w->payload_path, sizeof(w->payload_path), "%s.payload", w->final_path);
     return nf > 0 && (size_t)nf < sizeof(w->final_path) && np > 0 && (size_t)np < sizeof(w->payload_path);
+}
+
+static bool ms_finish_dspark(SpRankWriter *w, const SpM4Cfg *c, bool ok) {
+    char cfg_json[1024];
+    snprintf(cfg_json, sizeof(cfg_json), "{\"checkpoint_config\":{\"dim\":%u,\"vocab_size\":%u,\"n_heads\":%u,"
+             "\"head_dim\":%u,\"kv_lora_rank\":%u,\"qk_nope_head_dim\":%u,"
+             "\"qk_rope_head_dim\":%u,\"v_head_dim\":%u,\"hidden_dim\":%u,"
+             "\"n_layers\":%u,\"depth\":%u,\"window\":%u,\"markov_rank\":%u,"
+             "\"taps\":%u,\"norm_eps\":%.8g,\"softcap\":%.6g}}",
+             c->hidden, c->vocab, c->heads, c->head_dim, c->kv_lora, c->qk_nope, c->qk_rope, c->v_dim, c->dense_inter,
+             c->mtp_layers, c->mtp_depth, c->mtp_window, c->mtp_markov, c->mtp_taps, (double)c->norm_eps,
+             (double)c->softcap);
+    if (ok && SpWriterFinalizeWithConfig(w, cfg_json, SP_CODEC_BF16)) {
+        printf("WROTE %s tensors=%zu\n", w->final_path, w->entry_count);
+    } else {
+        ok = false;
+        SpWriterCleanupPayload(w);
+    }
+    ms_free(w->entries);
+    return ok;
 }
 
 static int32_t SpCmdMistralDspark(int32_t argc, char **argv) {
@@ -770,22 +786,7 @@ static int32_t SpCmdMistralDspark(int32_t argc, char **argv) {
         return 1;
     }
     w.payload_fp = fopen(w.payload_path, "wb");
-    bool ok = w.payload_fp != NULL && ms_emit_ds_body(&w, &ckpt, &c);
-    char cfg_json[1024];
-    snprintf(cfg_json, sizeof(cfg_json), "{\"checkpoint_config\":{\"dim\":%u,\"vocab_size\":%u,\"n_heads\":%u,"
-             "\"head_dim\":%u,\"kv_lora_rank\":%u,\"qk_nope_head_dim\":%u,"
-             "\"qk_rope_head_dim\":%u,\"v_head_dim\":%u,\"hidden_dim\":%u,"
-             "\"n_layers\":%u,\"depth\":%u,\"window\":%u,\"markov_rank\":%u,"
-             "\"taps\":%u,\"norm_eps\":%.8g,\"softcap\":%.6g}}",
-             c.hidden, c.vocab, c.heads, c.head_dim, c.kv_lora, c.qk_nope, c.qk_rope, c.v_dim, c.dense_inter,
-             c.mtp_layers, c.mtp_depth, c.mtp_window, c.mtp_markov, c.mtp_taps, (double)c.norm_eps, (double)c.softcap);
-    if (ok && SpWriterFinalizeWithConfig(&w, cfg_json, SP_CODEC_BF16)) {
-        printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
-    } else {
-        ok = false;
-        SpWriterCleanupPayload(&w);
-    }
-    ms_free(w.entries);
+    bool ok = ms_finish_dspark(&w, &c, w.payload_fp != NULL && ms_emit_ds_body(&w, &ckpt, &c));
     SpCheckpointDestroy(&ckpt);
     return ok ? 0 : 1;
 }
