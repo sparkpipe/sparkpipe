@@ -2565,15 +2565,6 @@
       "max_line_chars": 322,
       "packed_lines": 0
     },
-    "src/spark_score_dump.c": {
-      "tokens": 3175,
-      "lines": 388,
-      "max_func_tokens": 658,
-      "max_func_lines": 58,
-      "long_lines": 12,
-      "max_line_chars": 186,
-      "packed_lines": 0
-    },
     "src/spark_sha256.c": {
       "tokens": 3565,
       "lines": 510,
@@ -2590,15 +2581,6 @@
       "max_func_lines": 51,
       "long_lines": 41,
       "max_line_chars": 175,
-      "packed_lines": 3
-    },
-    "src/spark_speculation_lookup_draft.c": {
-      "tokens": 2967,
-      "lines": 330,
-      "max_func_tokens": 480,
-      "max_func_lines": 47,
-      "long_lines": 18,
-      "max_line_chars": 250,
       "packed_lines": 3
     },
     "src/spark_speculation_tree_frame.c": {

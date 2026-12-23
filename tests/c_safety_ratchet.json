@@ -428,17 +428,9 @@
       "bare_int_types": 4,
       "hot_heap_allocs": 10
     },
-    "src/spark_score_dump.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 9
-    },
     "src/spark_sha256.c": {
       "bare_int_types": 14,
       "hot_heap_allocs": 2
-    },
-    "src/spark_speculation_lookup_draft.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 6
     },
     "src/spark_tap_stream_reader.c": {
       "bare_int_types": 14,
