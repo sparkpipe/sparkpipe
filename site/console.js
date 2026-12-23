@@ -876,12 +876,12 @@
         ? `~${fu.power_est_wall_kw.toFixed(1)} kW est. wall (${fu.power_kw != null ? fu.power_kw.toFixed(1) : '—'} GPU-rail)`
         : `${fu.power_kw != null ? fu.power_kw.toFixed(2) + ' kW GPU-rail' : '—'}`;
       addTile(
-        KO ? '80-Spark 평균 온도 / 전력' : '80-Spark Temp & Power',
+        KO ? '144-Spark 평균 온도 / 전력' : '144-Spark Temp & Power',
         fu.temp_avg_c != null ? `${fu.temp_avg_c.toFixed(1)}°C avg` : '—',
         `${fu.temp_min_c ?? '—'}–${fu.temp_max_c ?? '—'}°C · ${pwrSub} (${fu.sparks_reachable}/${fu.sparks_total})`
       );
       addTile(
-        KO ? '80-Spark GPU / CPU 사용률' : '80-Spark GPU / CPU Util',
+        KO ? '144-Spark GPU / CPU 사용률' : '144-Spark GPU / CPU Util',
         `${fu.gpu_util_avg_pct != null ? fu.gpu_util_avg_pct.toFixed(1) + '%' : '—'} GPU`,
         `max ${fu.gpu_util_max_pct != null ? fu.gpu_util_max_pct.toFixed(0) + '%' : '—'} · CPU ${fu.cpu_util_avg_pct != null ? fu.cpu_util_avg_pct.toFixed(1) + '%' : '—'} avg (max ${fu.cpu_util_max_pct != null ? fu.cpu_util_max_pct.toFixed(0) + '%' : '—'})`
       );
@@ -1461,7 +1461,11 @@
           if (fl) {
             btn.addEventListener('click', () => openFleet(fl.id));
             const left = el('span', fl.name);
-            const sub = el('span', fl.workloads && fl.workloads[0] ? fl.workloads[0].model : '', 'dc-fleet-pill-sub');
+            const rawSub = (fl.workloads && fl.workloads[0] ? fl.workloads[0].model : '')
+              .replace(/^STAGED \([^)]+\)$/, 'staged')
+              .replace(/^idle ready \([^)]+\)$/, 'idle ready')
+              .replace(/^kllm-5\.4 training lease.*$/, 'kllm-5.4');
+            const sub = el('span', rawSub, 'dc-fleet-pill-sub');
             btn.append(left, sub, el('span', coord, 'dc-coord'));
           } else {
             btn.disabled = true;
@@ -2973,7 +2977,7 @@
       [KO ? '통합 Decode' : 'Agg Decode', `${(inf.decode_tok_s || 0).toFixed(1)} tok/s (${(inf.decode_tokens_recent || 0).toLocaleString()} toks)`],
       [KO ? 'KV 적중률 / 사용' : 'KV Hit / Fill', `${inf.kv_hit_rate_pct != null ? inf.kv_hit_rate_pct.toFixed(1) + '%' : '—'} · ${(inf.kv_fill_pct || 0).toFixed(1)}% fill`],
       [KO ? '추측 디코딩 (draftd)' : 'Spec Accept', inf.spec_accept_rate_pct != null ? `${inf.spec_accept_rate_pct.toFixed(1)}% (${inf.draftd_active || 0} active)` : '—'],
-      [KO ? '80-Spark 온도 / GPU' : '80-Spark Temp / GPU', `${fu.temp_avg_c != null ? fu.temp_avg_c.toFixed(1) + '°C' : '—'} · ${fu.gpu_util_avg_pct != null ? fu.gpu_util_avg_pct.toFixed(1) + '%' : '—'} GPU`],
+      [KO ? '144-Spark 온도 / GPU' : '144-Spark Temp / GPU', `${fu.temp_avg_c != null ? fu.temp_avg_c.toFixed(1) + '°C' : '—'} · ${fu.gpu_util_avg_pct != null ? fu.gpu_util_avg_pct.toFixed(1) + '%' : '—'} GPU`],
       [KO ? '스위치 100G RoCE' : 'Switch RoCE BW', `${(swb.roce_100g_total_gbps || 0).toFixed(1)} Gbps`],
       [KO ? '10G LAN 대역폭' : '10G LAN BW', `${(swb.mgmt_10g_total_gbps || 0).toFixed(2)} Gbps`],
     ].forEach(([k, v]) => { const b = el('div', undefined, 'dc-stat'); b.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(b); });
@@ -2983,11 +2987,11 @@
     // 4 Fleet-Wide Aggregated Time-Series Charts
     const charts = el('div', undefined, 'dc-charts-grid');
     charts.append(
-      buildTimeSeriesChart(KO ? '80-Spark 평균 온도 (°C) & GPU 레일 전력 (kW)' : '80-Spark Avg Temp (°C) & GPU-Rail Power (kW)', '', [
+      buildTimeSeriesChart(KO ? '144-Spark 평균 온도 (°C) & GPU 레일 전력 (kW)' : '144-Spark Avg Temp (°C) & GPU-Rail Power (kW)', '', [
         { values: agg.temp_avg || [fu.temp_avg_c ?? 0], color: '#f59e0b', fill: true, prefix: 'Temp ', unit: '°C', dec: 1 },
         { values: agg.power_kw || [fu.power_kw ?? 0], color: '#a78bfa', fill: false, prefix: 'GPU ', unit: 'kW', dec: 2 },
       ], ts, 0, 75),
-      buildTimeSeriesChart(KO ? '80-Spark 평균 GPU (%) & CPU (%)' : '80-Spark Avg GPU (%) & CPU (%)', '%', [
+      buildTimeSeriesChart(KO ? '144-Spark 평균 GPU (%) & CPU (%)' : '144-Spark Avg GPU (%) & CPU (%)', '%', [
         { values: agg.gpu_avg || [fu.gpu_util_avg_pct ?? 0], color: '#22c55e', fill: true, prefix: 'GPU ', unit: '%', dec: 1 },
         { values: agg.cpu_avg || [fu.cpu_util_avg_pct ?? 0], color: '#38bdf8', fill: false, prefix: 'CPU ', unit: '%', dec: 1 },
       ], ts, 0, 100),

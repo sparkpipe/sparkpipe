@@ -264,6 +264,7 @@
 .dc-pod-card {
   border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
   padding: 10px; display: grid; gap: 8px; align-content: start;
+  min-width: 0; overflow: hidden;
 }
 .dc-pod-card.has-issue { border-color: var(--crit-bd); }
 .dc-pod-card.empty-pod { opacity: .68; border-style: dashed; }
@@ -273,17 +274,18 @@
   cursor: pointer;
 }
 .dc-pod-head:hover { border-color: var(--signal); background: var(--raise); }
-.dc-pod-title { font: 700 11.5px/1.1 var(--mono); color: var(--ink); }
+.dc-pod-title { font: 700 11px/1.15 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-pod-cue { font: 600 10px/1 var(--mono); color: var(--signal); white-space: nowrap; }
 
 /* Fleet label bars above Odd triads & below Even triads */
-.dc-side-labels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.dc-side-labels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; min-width: 0; }
 .dc-fleet-pill {
   display: flex; align-items: center; justify-content: space-between; gap: 5px;
   padding: 4px 7px; border-radius: 4px; border: 1px solid var(--rule); background: var(--sheet);
   cursor: pointer; text-align: left; font: 600 11px/1.1 var(--display); color: var(--ink);
-  transition: border-color .12s, background .12s;
+  transition: border-color .12s, background .12s; min-width: 0; overflow: hidden;
 }
+.dc-fleet-pill > span:first-child { white-space: nowrap; flex-shrink: 0; }
 .dc-fleet-pill:hover { border-color: var(--signal); background: var(--raise); }
 .dc-fleet-pill.degraded { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
 .dc-fleet-pill.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; color: var(--faint); cursor: default; }
@@ -621,7 +623,8 @@
 .dc-mini-badge.info { color: #7dd3fc; border-color: var(--info-bd); background: var(--info-bg); }
 .dc-mini-badge.muted { opacity: .65; }
 .dc-mount-list { display: grid; gap: 4px; }
-.dc-mount-row { display: grid; grid-template-columns: 92px 1fr 122px; gap: 8px; align-items: center; font: 500 11px/1.2 var(--mono); }
+.dc-mount-row { display: grid; grid-template-columns: 88px 1fr 158px; gap: 8px; align-items: center; font: 500 11px/1.2 var(--mono); }
+.dc-mount-val { white-space: nowrap; }
 .dc-mount-name { color: var(--steel); }
 .dc-mount-val { text-align: right; }
 .dc-mount-val.crit { color: #fca5a5; font-weight: 700; }
