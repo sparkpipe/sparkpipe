@@ -18,15 +18,6 @@
       "max_line_chars": 268,
       "packed_lines": 1
     },
-    "cache/kv_ledger.c": {
-      "tokens": 3658,
-      "lines": 415,
-      "max_func_tokens": 522,
-      "max_func_lines": 55,
-      "long_lines": 19,
-      "max_line_chars": 194,
-      "packed_lines": 0
-    },
     "cache/kv_page_cache.c": {
       "tokens": 32150,
       "lines": 3751,

@@ -19,12 +19,12 @@
       "goto_count": 5
     },
     "cache/kv_ledger.c": {
-      "max_nesting": 3,
-      "max_cognitive": 26,
+      "max_nesting": 2,
+      "max_cognitive": 21,
       "max_params": 8,
-      "max_bool_ops": 7,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
-      "assign_in_cond": 1,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "cache/kv_page_cache.c": {
@@ -2167,15 +2167,6 @@
       "max_bool_ops": 7,
       "max_ternary_depth": 1,
       "assign_in_cond": 1,
-      "goto_count": 0
-    },
-    "tools/weightd_warm.c": {
-      "max_nesting": 2,
-      "max_cognitive": 15,
-      "max_params": 6,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     }
   }

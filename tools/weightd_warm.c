@@ -75,10 +75,10 @@ static SparkWeightdExpertKey *read_wset(const char *path,
     *count = 0u;
     if ( file == 0 )
         return 0;
-    if ( fstat(fileno(file),&info) != 0 || !S_ISREG(info.st_mode) ||
-         info.st_size <= 0 || (uint64_t)info.st_size % sizeof(pair) != 0u ||
-         (uint64_t)info.st_size > UINT64_C(1048576) * sizeof(pair) )
-    {
+    uint32_t bad_stat = fstat(fileno(file),&info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0;
+    uint32_t bad_size = !bad_stat && ((uint64_t)info.st_size % sizeof(pair) != 0u ||
+         (uint64_t)info.st_size > UINT64_C(1048576) * sizeof(pair));
+    if ( bad_stat || bad_size ) {
         fclose(file);
         return 0;
     }
@@ -111,33 +111,29 @@ static SparkWeightdExpertKey *read_wset(const char *path,
     return keys;
 }
 
+typedef struct {
+    int32_t shared;
+    int32_t wait_shared;
+    uint64_t timeout_seconds;
+} AttachMode;
+
 static SparkStatus attach_arena(SparkWeightdClient *client,
-    const SparkWeightdLazyAttachRequest *request,
-    SparkWeightdLazyAttachResult *attached,
-    int32_t shared,int32_t wait_shared,uint64_t timeout_seconds)
-{
-    uint64_t timeout_ns = timeout_seconds * UINT64_C(1000000000);
-    if ( shared == 0 )
-        return SparkWeightdClientAttachLazy(client,request,attached,timeout_ns);
-    if ( wait_shared == 0 )
-        return SparkWeightdClientAttachLazyShared(client,request,attached,timeout_ns);
-    {
-        struct timespec began,now,pause = {0, 250000000L};
-        uint64_t wait_limit = timeout_seconds < 120u ? timeout_seconds : 120u;
-        SparkStatus status;
-        (void)clock_gettime(CLOCK_MONOTONIC,&began);
-        for (;;)
-        {
-            memset(attached,0,sizeof(*attached));
-            status = SparkWeightdClientAttachLazyShared(client,request,attached,timeout_ns);
-            if ( status != SPARK_STATUS_NOT_FOUND &&
-                 !(status == SPARK_STATUS_OK && attached->status == SPARK_STATUS_NOT_FOUND) )
-                return status;
-            (void)clock_gettime(CLOCK_MONOTONIC,&now);
-            if ( (uint64_t)(now.tv_sec - began.tv_sec) >= wait_limit )
-                return status;
-            (void)nanosleep(&pause,0);
-        }
+    const SparkWeightdLazyAttachRequest *request, SparkWeightdLazyAttachResult *attached, AttachMode mode) {
+    uint64_t timeout_ns = mode.timeout_seconds * UINT64_C(1000000000);
+    if ( mode.shared == 0 ) return SparkWeightdClientAttachLazy(client,request,attached,timeout_ns);
+    if ( mode.wait_shared == 0 ) return SparkWeightdClientAttachLazyShared(client,request,attached,timeout_ns);
+    struct timespec began,now,pause = {0, 250000000L};
+    uint64_t wait_limit = mode.timeout_seconds < 120u ? mode.timeout_seconds : 120u;
+    (void)clock_gettime(CLOCK_MONOTONIC,&began);
+    for (;;) {
+        memset(attached,0,sizeof(*attached));
+        SparkStatus status = SparkWeightdClientAttachLazyShared(client,request,attached,timeout_ns);
+        if ( status != SPARK_STATUS_NOT_FOUND &&
+             !(status == SPARK_STATUS_OK && attached->status == SPARK_STATUS_NOT_FOUND) )
+            return status;
+        (void)clock_gettime(CLOCK_MONOTONIC,&now);
+        if ( (uint64_t)(now.tv_sec - began.tv_sec) >= wait_limit ) return status;
+        (void)nanosleep(&pause,0);
     }
 }
 
@@ -653,8 +649,8 @@ static int32_t attach_and_warm(const WarmCliOpts *opts, const SparkWeightdLazyAt
     SparkWeightdClient *client = 0;
     SparkStatus status = SparkWeightdClientConnect(opts->filtered[1],&client,0);
     int32_t exit_status = 1;
-    if ( status == SPARK_STATUS_OK )
-        status = attach_arena(client,request,&attached,opts->shared,opts->wait_shared,opts->seconds);
+    AttachMode mode = {opts->shared, opts->wait_shared, opts->seconds};
+    if ( status == SPARK_STATUS_OK ) status = attach_arena(client,request,&attached,mode);
     if ( status != SPARK_STATUS_OK || attached.status != SPARK_STATUS_OK )
     {
         fprintf(stderr,"weightd_warm: attach failed status=%d daemon=%u\n",(int32_t)status,attached.status);
