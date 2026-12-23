@@ -1,2 +1,0 @@
-+522
-SM120 RTX 5090 SKL2 perf wave 1: modularized kernels (head_screen.skl2, skinny_swiglu.skl2, delta_reg.skl2, norm_fast.skl2, attn_tp1.skl2) and helpers (stage_runner_sms.h, qwen38_hybrid_perf_helpers.h, gemma4_pref_helpers.h) for register-resident 4-warp GDN decode/edge, 128-CTA certified head screening, exact RMSNorm 2560, fused BF16 SwiGLU decode, MF=2/4 FP8 multi-GEMM tiles, zero-spill local prefill attention dispatch, and dynamic SM count detection (+244 inference, +278 skl2).

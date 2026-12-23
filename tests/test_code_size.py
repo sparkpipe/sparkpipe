@@ -1813,19 +1813,23 @@ CEILING = 381715
 # zero-centered (1+w) norms (+66 inference lines; exact).
 # Wave 18 shared SparkDeviceRankPath (rank00 & rank0 support) + LongCat TP=1
 # zero-expert route masking (+25 inference, -6 tools = +19 net lines; exact).
-# Wave 20 DeepSeek-V4-Pro device stage (HC+hc_head, hash/sqrtsoftplus MoE,
-# ratio-128/overlap-4 window KV compression, Hadamard-128 DSA indexer) +
-# SparkOpsKvCompressWindow/SparkOpsHadamard128 (+593 inference lines; exact).
-CEILING = 262250
-INFERENCE_CEILING = 179539
-SKL2_CEILING = 39335
-SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 43931
+# Token-based code-size baseline (origin/main 61282f4):
+# Replaced newline-delimited line counts with lexical code token counts (identifiers,
+# numbers, string/char literals, operators, punctuators; whitespace, blank lines, and
+# comments are ignored so reformatting/wrapping lines changes the count by ZERO).
+# Folded tests/code_size_budget/lw-skl2-sm120-perf.txt (+522 lines) into the baseline.
+CEILING = 3349874
+INFERENCE_CEILING = 1864822
+SKL2_CEILING = 1065666
+SKL2_TRAIN_CEILING = 24735
+TOOLS_CEILING = 419386
+SLACK_NOTE_TOKENS = 8000
 
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = ROOT / 'tests' / 'code_size_budget'
 EXTENSIONS = {'.c', '.h', '.cu', '.cuh', '.py', '.mk', '.sh', '.skl2'}
+C_EXTENSIONS = {'.c', '.h', '.cu', '.cuh', '.skl2'}
 # .agents holds per-model agent worktrees (full clones of this tree);
 # their copies are tooling infrastructure, not authored source, and must
 # never move the counter.
@@ -1845,18 +1849,61 @@ EXCLUDED_COMPONENTS = {'tests', '.git', 'docs', 'build', 'qualification',
 # same class of exclusion as .agents. Authored lane code lives in
 # model-families/, modules/, skl2/, tools/, and sources the counter sees.
 
+import re
+
+C_LEX_RE = re.compile(
+    r'(//[^\n]*|/\*[\s\S]*?\*/)'
+    r'|"(?:\\.|[^"\\])*"'
+    r"|'(?:\\.|[^'\\])*'"
+    r'|[A-Za-z_][A-Za-z0-9_]*'
+    r'|0[xX][0-9a-fA-F]+[uUlL]*'
+    r'|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?[fFuUlL]*'
+    r'|<<=|>>=|<=|>=|==|!=|&&|\|\||->|\+\+|--|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<|>>'
+    r'|[+\-*/%&|^~!=<>?:;,.()\[\]{}#]'
+)
+
+HASH_LEX_RE = re.compile(
+    r'(#[^\n]*)'
+    r'|"""[\s\S]*?"""'
+    r"|'''[\s\S]*?'''"
+    r'|"(?:\\.|[^"\\])*"'
+    r"|'(?:\\.|[^'\\])*'"
+    r'|[A-Za-z_][A-Za-z0-9_]*'
+    r'|0[xX][0-9a-fA-F]+'
+    r'|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
+    r'|<<=|>>=|<=|>=|==|!=|&&|\|\||->|\*\*|//|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<|>>|:='
+    r'|[+\-*/%&|^~!=<>?:;,.()\[\]{}@$\\]'
+)
+
+
+def count_tokens(text, ext):
+    rx = C_LEX_RE if ext in C_EXTENSIONS else HASH_LEX_RE
+    return sum(1 for m in rx.finditer(text) if m.group(1) is None)
+
+
+def self_check_tokenizer():
+    c_one = 'int f(int x){if(x>0)return x+1;return 0;}'
+    c_multi = 'int\nf(int x){\n    if ( x > 0 )\n        return x + 1;\n    /* comment */\n    return 0;\n}\n'
+    assert count_tokens(c_one, '.c') == count_tokens(c_multi, '.c')
+    assert count_tokens(c_one, '.c') < count_tokens('int f(int x){if(x>0)return x+2+1;return 0;}', '.c')
+    py_one = 'def f(x): return x+1'
+    py_multi = 'def f(\n    x\n):\n    # comment\n    return x + 1\n'
+    assert count_tokens(py_one, '.py') == count_tokens(py_multi, '.py')
+    assert count_tokens(py_one, '.py') < count_tokens('def f(x): return x+1+2', '.py')
+
 
 def budget():
     grants = 0
     for path in sorted(BUDGET.glob('*.txt')):
         lines = [line.strip() for line in path.read_text().splitlines() if line.strip()]
         if len(lines) < 2 or not lines[0].startswith('+') or not lines[0][1:].isdigit():
-            raise SystemExit(f"FAIL {path.relative_to(ROOT)}: first line must be +<lines>, then at least one line of justification")
+            raise SystemExit(f"FAIL {path.relative_to(ROOT)}: first line must be +<tokens>, then at least one line of justification")
         grants += int(lines[0][1:])
     return grants
 
 
 def main():
+    self_check_tokenizer()
     ceiling = CEILING + SKL2_TRAIN_CEILING + budget()
     inference = 0
     vendor_nvrm = 0
@@ -1870,7 +1917,7 @@ def main():
         if any(component in EXCLUDED_COMPONENTS for component in relative.parts):
             continue
         if path.suffix in EXTENSIONS or path.name == 'Makefile':
-            count = sum(1 for _ in path.open(errors='surrogateescape'))
+            count = count_tokens(path.read_text(errors='surrogateescape'), path.suffix)
             top = relative.parts[0]
             if relative.parts[:2] == ('skl2', 'train'):
                 skl2_train += count
@@ -1883,12 +1930,12 @@ def main():
             else:
                 inference += count
     total = inference + skl2 + skl2_train + tools
-    print(f"inference lines:  {inference} (ceiling {INFERENCE_CEILING})")
-    print(f"vendor lines:     {vendor_nvrm} (third-party NVIDIA NVRM ioctl headers, excluded from authored)")
-    print(f"skl2 lines:       {skl2} (ceiling {SKL2_CEILING})")
-    print(f"skl2_train lines: {skl2_train} (ceiling {SKL2_TRAIN_CEILING})")
-    print(f"tools lines:      {tools} (ceiling {TOOLS_CEILING})")
-    print(f"total non-test authored lines: {total} (ceiling {ceiling} = {CEILING} + {SKL2_TRAIN_CEILING} skl2_train + {ceiling - CEILING - SKL2_TRAIN_CEILING} from {BUDGET.relative_to(ROOT)})")
+    print(f"inference tokens:  {inference} (ceiling {INFERENCE_CEILING})")
+    print(f"vendor tokens:     {vendor_nvrm} (third-party NVIDIA NVRM ioctl headers, excluded from authored)")
+    print(f"skl2 tokens:       {skl2} (ceiling {SKL2_CEILING})")
+    print(f"skl2_train tokens: {skl2_train} (ceiling {SKL2_TRAIN_CEILING})")
+    print(f"tools tokens:      {tools} (ceiling {TOOLS_CEILING})")
+    print(f"total non-test authored tokens: {total} (ceiling {ceiling} = {CEILING} + {SKL2_TRAIN_CEILING} skl2_train + {ceiling - CEILING - SKL2_TRAIN_CEILING} from {BUDGET.relative_to(ROOT)})")
     failed = False
     for name, value, limit in (
         ('inference', inference, INFERENCE_CEILING),
@@ -1897,17 +1944,17 @@ def main():
         ('tools', tools, TOOLS_CEILING),
     ):
         if value > limit:
-            print(f"\nFAIL {name} grew by {value - limit} over its ceiling ({value} > {limit}); "
+            print(f"\nFAIL {name} grew by {value - limit} tokens over its ceiling ({value} > {limit}); "
                   f"shrink {name} or explicitly update {name.upper()}_CEILING in tests/test_code_size.py")
             failed = True
     if total > ceiling:
-        print(f"\nFAIL authored code grew by {total - ceiling} over the ceiling; "
-              f"shrink it, or add {BUDGET.relative_to(ROOT)}/<branch>.txt holding +<lines> and a justification")
+        print(f"\nFAIL authored code grew by {total - ceiling} tokens over the ceiling; "
+              f"shrink it, or add {BUDGET.relative_to(ROOT)}/<branch>.txt holding +<tokens> and a justification")
         failed = True
     if failed:
         return 1
-    if total < ceiling - 800:
-        print(f"note: ceiling is {ceiling - total} above reality; "
+    if total < ceiling - SLACK_NOTE_TOKENS:
+        print(f"note: ceiling is {ceiling - total} tokens above reality; "
               f"lower it with the next landing")
     print("\nthe authored codebase did not grow")
     return 0

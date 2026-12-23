@@ -2744,13 +2744,13 @@ static int SpCmdPackErgoDspark(int argc, char **argv)
         const SpTensorMeta *hd = SpFindTensor(&target_ckpt, "output.weight");
         ok = emb != 0 && hd != 0 && emb->ndim == 2u && hd->ndim == 2u &&
              emb->shape[0] > 0u && emb->shape[1] > 0u && hd->shape[0] > 0u && hd->shape[1] > 0u &&
-             SpDflash2EmitTargetBf16(&w, &target_ckpt, emb, "target.embed") &&
-             SpDflash2EmitTargetBf16(&w, &target_ckpt, hd, "target.head");
+             Dflash2EmitBf16(&w, &target_ckpt, emb, "target.embed") &&
+             Dflash2EmitBf16(&w, &target_ckpt, hd, "target.head");
     }
     for (ti = 0u; ok && ti < draft_ckpt.tensor_count; ++ti)
     {
         const SpTensorMeta *tm = &draft_ckpt.tensors[ti];
-        const char *kind = SpDflash2SrcKind(tm->dtype);
+        const char *kind = Dflash2Kind(tm->dtype);
         uint32_t sh[SPARK_NAMED_PACK_MAX_SHAPE];
         uint64_t elems = 0u;
         ok = kind != 0 && tm->ndim > 0u && SpTensorShapeSpan(tm, sh, &elems) && elems > 0u &&
