@@ -66,7 +66,7 @@ static void emit_deps_file(const char *deps_path, const char *target, const Skl2
     skl2_buf_init(&b);
     skl2_buf_printf(&b, "%s:", target);
     for (size_t i = 0u; i < files->len; ++i) skl2_buf_printf(&b, " %s", (const char *)files->items[i]);
-    skl2_buf_push_u8(&b, '\n');
+    skl2_push_byte(&b, '\n');
     write_if_changed(deps_path, b.data, b.len);
     skl2_buf_free(&b); }
 typedef struct {
@@ -329,7 +329,7 @@ static int32_t handle_lock_or_model(Skl2CliCtx *ctx) {
         skl2_build_lockfile_json(&ctx->arena, &ctx->err, ctx->unit, mfilter, mfilter_n, &jout);
     } else {
         ctx->model_plan = skl2_resolve_models(&ctx->arena, &ctx->err, ctx->unit, mfilter, mfilter_n);
-        skl2_emit_model_plan_json(&ctx->arena, ctx->model_plan, &jout);
+        skl_2_emit_json(&ctx->arena, ctx->model_plan, &jout);
     }
     const char *dst_p = ctx->is_lock ? ctx->output : ctx->emit_model_manifest;
     if (dst_p != NULL) {
@@ -509,7 +509,7 @@ static int32_t emit_dump_ir(Skl2CliCtx *ctx, Skl2LoweredProg *prog) {
 static void collect_manifest_inputs(Skl2CliCtx *ctx, Skl2Buf *combined, Skl2Buf *src_lbl) {
     for (size_t i = 0u; i < ctx->unit->files.len; ++i) {
         if (i > 0u) {
-            skl2_buf_push_u8(combined, '\n');
+            skl2_push_byte(combined, '\n');
         }
         size_t flen = 0u;
         char *fdata = skl2_read_file((const char *)ctx->unit->files.items[i], &flen);
@@ -520,7 +520,7 @@ static void collect_manifest_inputs(Skl2CliCtx *ctx, Skl2Buf *combined, Skl2Buf 
     }
     for (size_t i = 0u; i < ctx->inputs.len; ++i) {
         if (i > 0u) {
-            skl2_buf_push_u8(src_lbl, ',');
+            skl2_push_byte(src_lbl, ',');
         }
         skl2_buf_puts(src_lbl, (const char *)ctx->inputs.items[i]);
     }
@@ -542,7 +542,7 @@ static void emit_manifest_outputs(Skl2CliCtx *ctx, Skl2KernelImage **images, siz
     if (ctx->emit_embedded_h != NULL) {
         Skl2Buf eh;
         skl2_buf_init(&eh);
-        skl2_emit_embedded_c_header(&ctx->arena, &ctx->err, images, img_count, cubin->data, cubin->len,
+        skl_2_embedded_c_header(&ctx->arena, &ctx->err, images, img_count, cubin->data, cubin->len,
                                     (const char *)manifest.data, manifest.len, ctx->prefix, ctx->arch, &eh);
         write_if_changed(ctx->emit_embedded_h, eh.data, eh.len);
         skl2_buf_free(&eh);

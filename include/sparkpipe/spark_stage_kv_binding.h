@@ -374,7 +374,7 @@ struct SparkStageKvBinding {
 	atomic_ullong recurrent_staged_drops;
 };
 
-static inline uint32_t SparkStageKvBindingAddressablePageCount(const SparkStageKvBinding *binding)
+static inline uint32_t SparkStageKvPageCount(const SparkStageKvBinding *binding)
 {
 	return(binding->physical_page_count + binding->shared_page_count);
 }
@@ -427,7 +427,7 @@ SparkStatus SparkStageKvBindingSaveAll(
         uint32_t *ineligible_out);
 void SparkStageKvBindingKvStoreCounters(SparkStageKvBinding *binding,SparkModelDriverKvStoreCounters *counters);
 
-static inline uint32_t SparkStageKvBindingContextSharded(const SparkStageKvConfiguration *configuration)
+static inline uint32_t SparkStageKvIsSharded(const SparkStageKvConfiguration *configuration)
 {
 	return(configuration->context_shard.degree > 1u ? 1u : 0u);
 }

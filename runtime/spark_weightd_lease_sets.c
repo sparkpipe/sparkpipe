@@ -168,7 +168,7 @@ SparkStatus SparkWeightdLeaseSetsRelease(SparkWeightdLeaseSets *sets,
 	SPARK_RETURN(result);
 }
 
-SparkStatus SparkWeightdLeaseSetsReleaseAll(SparkWeightdLeaseSets *sets,
+SparkStatus SparkWeightdSetsReleaseAll(SparkWeightdLeaseSets *sets,
 	SparkWeightdMap *map, uint64_t timeout)
 {
 	SparkStatus status, result = SPARK_STATUS_OK;

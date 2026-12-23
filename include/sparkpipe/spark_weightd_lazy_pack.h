@@ -29,7 +29,7 @@ typedef struct SparkWeightdLazyPack {
 
 SparkStatus SparkWeightdLazyPackSlice(
     const SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,const void **pointer);
-SparkStatus SparkWeightdLazyPackPrivateSlice(SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,void **pointer);
+SparkStatus SparkWeightdPackPrivateSlice(SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,void **pointer);
 typedef SparkStatus (*SparkWeightdManifestCheck)(const SparkWeightdManifest *manifest,void *context);
 
 typedef struct SparkWeightdLazyPackOptions {
@@ -46,7 +46,7 @@ SparkStatus SparkWeightdLazyPackCreate(
 SparkStatus SparkWeightdLazyPackDestroy(SparkWeightdLazyPack *pack);
 SparkStatus SparkWeightdLazyPackUnmap(SparkWeightdLazyPack *pack);
 SparkStatus SparkWeightdLazyPackDetach(SparkWeightdLazyPack *pack,uint64_t timeout_nanoseconds);
-SparkStatus SparkWeightdLazyPackTakeMeshMapping(SparkWeightdLazyPack *pack,void **mapping,uint64_t *bytes);
+SparkStatus SparkWeightdTakeMeshMapping(SparkWeightdLazyPack *pack,void **mapping,uint64_t *bytes);
 
 #ifdef __cplusplus
 }

@@ -952,7 +952,7 @@ SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResiden
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResidentDeployment *deployment,
+SparkStatus SparkResidentDeploymentValidateAdapter(const SparkModelResidentDeployment *deployment,
 	const SparkModelServingAdapterDescriptor *descriptor)
 {
 	SparkStatus status;
@@ -966,7 +966,7 @@ SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResid
 	return(SPARK_STATUS_OK);
 }
 
-const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(const SparkModelResidentDeployment *deployment,
+const SparkModelResidentDeploymentNode *SparkResidentDeploymentFindRank(const SparkModelResidentDeployment *deployment,
 	uint32_t rank_index)
 {
 	uint32_t index;
@@ -977,7 +977,7 @@ const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(con
 	return(0);
 }
 
-const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindStage(
+const SparkModelResidentDeploymentNode *SparkResidentDeploymentFindStage(
 	const SparkModelResidentDeployment *deployment, uint32_t stage_index)
 {
 	uint32_t index;
@@ -988,7 +988,7 @@ const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindStage(
 	return(0);
 }
 
-SparkStatus SparkModelResidentDeploymentResolvePath(const SparkModelResidentDeploymentNode *node,
+SparkStatus SparkResidentDeploymentResolvePath(const SparkModelResidentDeploymentNode *node,
 	const char *relative_path, char *resolved_path, uint32_t resolved_path_bytes)
 {
 	if ( node == 0 || resolved_path == 0 || resolved_path_bytes == 0u )

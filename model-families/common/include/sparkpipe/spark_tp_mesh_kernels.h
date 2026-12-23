@@ -374,7 +374,7 @@ SparkGpuError SparkTpLaunchMeshHardware(
         for (uint32_t r = 0u; r < rounds; r++) {
             SparkGpuError st = operation == SPARK_TP_MESH_OPERATION_REDUCE_SCATTER
                 ? SparkTpHwScatterRound(&c, (const uint8_t *)local, output, elements, slice_routes)
-                : SparkTpHwAllToAllRound(&c, (const uint8_t *)local, output, scratch, elements, peer);
+                : SparkTpHwAllRound(&c, (const uint8_t *)local, output, scratch, elements, peer);
             if (st != SPARK_GPU_SUCCESS)
                 return st;
         }
@@ -417,7 +417,7 @@ static const SparkTpMeshLaunchers SparkTpMeshKernelLaunchers = {
     (SparkTpMeshRoundLoopFunction)SparkTpLaunchMeshRoundLoop
 };
 
-__attribute__((constructor)) static void SparkTpMeshKernelLaunchersInstall(void)
+__attribute__((constructor)) static void SparkTpMeshInstallKernels(void)
 {
     if (SparkTpDeviceCollectiveRegisterLaunchers != 0)
         SparkTpDeviceCollectiveRegisterLaunchers(&SparkTpMeshKernelLaunchers);

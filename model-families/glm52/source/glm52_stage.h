@@ -775,7 +775,7 @@ static inline SparkKvShardSectionLayout GlmGatherLayout(const GlmState *s, uint3
 {
 	const GlmConfig *c = s->cfg;
 	const uint32_t al = GlmSlotAlign(c);
-	return SparkKvShardSectionLayoutBuild(SparkKvShardGatherKeys(s->shard, ob), GlmSlotBytes(c), GlmUnitBytes(c), al, s->base.max_rows / al * al);
+	return SparkKvShardBuildLayout(SparkKvShardGatherKeys(s->shard, ob), GlmSlotBytes(c), GlmUnitBytes(c), al, s->base.max_rows / al * al);
 }
 
 static inline uint32_t GlmSelectionRegime(void *ctx, uint32_t row) { const GlmRegime *r = (const GlmRegime *)ctx; return r->positions[row] + 1u > r->selected ? 1u : 0u; }
@@ -1198,7 +1198,7 @@ static inline SparkStatus GlmStepBegin(void *m, const SparkStageRunnerStep *step
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( ordered )
 	{
-		if ( SparkRowLayoutLaneMajorOrder(rows, step->host_sequence_of_row, s->host_order) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( SparkRowLaneMajorOrder(rows, step->host_sequence_of_row, s->host_order) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		for ( uint32_t r = 0u; r < rows; ++r ) { s->host_positions[r] = step->host_positions[s->host_order[r]]; s->host_slots[r] = step->host_sequence_of_row[s->host_order[r]]; }
 		if ( SparkGpuMemcpyAsync(s->order, s->host_order, (size_t)rows * sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
 			SparkGpuMemcpyAsync(s->positions, s->host_positions, (size_t)rows * sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
@@ -1222,7 +1222,7 @@ static inline SparkStatus GlmStepWave(void *m, void *fv, void *sv, uint32_t *mor
 	if ( !*more ) return SPARK_STATUS_OK;
 	memset(w, 0, sizeof(*w));
 	w->first = f->first; w->ordered = f->ordered; w->exact = f->exact;
-	w->rows = f->ordered ? SparkRowLayoutPackedSpanWaveRowCount(f->first, step->rows, s->host_slots, GlmSelectionRegime, &f->regime, s->base.max_rows, 1u)
+	w->rows = f->ordered ? SparkRowPackedWaveRows(f->first, step->rows, s->host_slots, GlmSelectionRegime, &f->regime, s->base.max_rows, 1u)
 		: (step->rows - f->first < s->scatter_rows ? step->rows - f->first : s->scatter_rows);
 	if ( !w->rows ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( !w->ordered ) { w->context = step->context && step->context < s->max_positions ? step->context : s->max_positions; GlmScatterSizes(s, w->rows, &w->query_units, &w->indexing_units, &w->partial_units, &w->candidate_offset); }

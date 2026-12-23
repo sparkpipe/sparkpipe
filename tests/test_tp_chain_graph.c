@@ -252,11 +252,11 @@ static void TestPreLaunchSeedsEachCollectiveInOrder(void)
 {
 	SparkTpChainCollectives collectives = Two();
 	Reset();
-	CHECK(SparkTpChainGraphPreLaunch(&collectives,(void *)0x10) == SPARK_STATUS_OK);
+	CHECK(SparkTpChainPreLaunch(&collectives,(void *)0x10) == SPARK_STATUS_OK);
 	CHECK(LOG_COUNT == 4u && LogHas(0u,"pre0") && LogHas(1u,"seed0") && LogHas(2u,"pre1") && LogHas(3u,"seed1"));
 	Reset();
 	PRELAUNCH_STATUS[0] = SPARK_STATUS_INTERNAL_ERROR;
-	CHECK(SparkTpChainGraphPreLaunch(&collectives,(void *)0x10) == SPARK_STATUS_INTERNAL_ERROR);
+	CHECK(SparkTpChainPreLaunch(&collectives,(void *)0x10) == SPARK_STATUS_INTERNAL_ERROR);
 	CHECK(LOG_COUNT == 1u && LogHas(0u,"pre0"));
 }
 
@@ -299,19 +299,19 @@ static void TestGraphTableKeysAndDestroy(void)
 	CHECK(SparkTpChainGraphEntry(&table,1u,129u) == SparkTpChainGraphEntry(&table,1u,256u));
 	CHECK(SparkTpChainGraphEntry(&table,1u,SPARK_TP_CHAIN_GRAPH_MAX_ROWS - SPARK_TP_CHAIN_GRAPH_WIDE_STEP + 1u) == SparkTpChainGraphEntry(&table,1u,SPARK_TP_CHAIN_GRAPH_MAX_ROWS));
 	CHECK(SparkTpChainGraphEntry(&table,1u,SPARK_TP_CHAIN_GRAPH_MAX_ROWS - SPARK_TP_CHAIN_GRAPH_WIDE_STEP) != SparkTpChainGraphEntry(&table,1u,SPARK_TP_CHAIN_GRAPH_MAX_ROWS));
-	CHECK(SparkTpChainGraphBucketRows(0u) == 0u && SparkTpChainGraphBucketRows(SPARK_TP_CHAIN_GRAPH_MAX_ROWS + 1u) == 0u);
-	CHECK(SparkTpChainGraphBucketRows(1u) == 1u && SparkTpChainGraphBucketRows(3u) == 4u && SparkTpChainGraphBucketRows(9u) == 16u);
-	CHECK(SparkTpChainGraphBucketRows(SPARK_TP_CHAIN_GRAPH_MAX_ROWS) == SPARK_TP_CHAIN_GRAPH_MAX_ROWS);
-	CHECK(SparkTpChainGraphBucketRows(256u) == 256u && SparkTpChainGraphBucketRows(257u) == 320u && SparkTpChainGraphBucketRows(320u) == 320u && SparkTpChainGraphBucketRows(321u) == 384u && SparkTpChainGraphBucketRows(1000u) == 1024u);
-	CHECK(SparkTpChainGraphBucketIndex(SPARK_TP_CHAIN_GRAPH_MAX_ROWS) == SPARK_TP_CHAIN_GRAPH_BUCKETS - 1u && SparkTpChainGraphBucketIndex(257u) == SPARK_TP_CHAIN_GRAPH_POW2_BUCKETS);
+	CHECK(SparkTpChainBucketRows(0u) == 0u && SparkTpChainBucketRows(SPARK_TP_CHAIN_GRAPH_MAX_ROWS + 1u) == 0u);
+	CHECK(SparkTpChainBucketRows(1u) == 1u && SparkTpChainBucketRows(3u) == 4u && SparkTpChainBucketRows(9u) == 16u);
+	CHECK(SparkTpChainBucketRows(SPARK_TP_CHAIN_GRAPH_MAX_ROWS) == SPARK_TP_CHAIN_GRAPH_MAX_ROWS);
+	CHECK(SparkTpChainBucketRows(256u) == 256u && SparkTpChainBucketRows(257u) == 320u && SparkTpChainBucketRows(320u) == 320u && SparkTpChainBucketRows(321u) == 384u && SparkTpChainBucketRows(1000u) == 1024u);
+	CHECK(SparkTpChainBucketIdx(SPARK_TP_CHAIN_GRAPH_MAX_ROWS) == SPARK_TP_CHAIN_GRAPH_BUCKETS - 1u && SparkTpChainBucketIdx(257u) == SPARK_TP_CHAIN_GRAPH_POW2_BUCKETS);
 	Reset();
-	CHECK(SparkTpChainGraphTableDestroy(&table,(SparkDeviceQueue *)0x10) == SPARK_STATUS_OK && LOG_COUNT == 0u);
+	CHECK(SparkTpChainDestroyTable(&table,(SparkDeviceQueue *)0x10) == SPARK_STATUS_OK && LOG_COUNT == 0u);
 	entry = SparkTpChainGraphEntry(&table,1u,SPARK_TP_CHAIN_GRAPH_MAX_ROWS);
 	CHECK(entry != 0);
 	PROGRAMS_LIVE = 2u;
 	*entry = (SparkDeviceProgram *)0x2000;
 	*SparkTpChainGraphEntry(&table,0u,1u) = (SparkDeviceProgram *)0x3000;
-	CHECK(SparkTpChainGraphTableDestroy(&table,(SparkDeviceQueue *)0x10) == SPARK_STATUS_OK);
+	CHECK(SparkTpChainDestroyTable(&table,(SparkDeviceQueue *)0x10) == SPARK_STATUS_OK);
 	CHECK(*entry == 0 && *SparkTpChainGraphEntry(&table,0u,1u) == 0 && PROGRAMS_LIVE == 0u);
 	CHECK(LOG_COUNT == 3u && LogHas(0u,"wait0") && LogHas(1u,"destroy0") && LogHas(2u,"destroy0"));
 }

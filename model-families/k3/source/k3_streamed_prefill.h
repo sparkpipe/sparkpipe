@@ -249,7 +249,7 @@ static inline SparkStatus K3StreamedCreate(const SparkStageRunnerStreamedPrefill
 	LmPassModelLayout layout = {
 		.tag = "sparkpipe_k3", .lazy_pack = lazy_pack, .own_pack_path = own_pack_path, .pack_file_bytes = module->pack.file_bytes,
 		.device = dispatch->device, .rank = rank, .layers = K3_LAYERS, .row_align = K3_STREAMED_ROW_ALIGN,
-		.hidden = K3_HIDDEN, .row_elements = K3_HIDDEN, .round_rows = SparkK3TpSequenceCapacity(dispatch->max_rows, dispatch->tp_degree),
+		.hidden = K3_HIDDEN, .row_elements = K3_HIDDEN, .round_rows = K3TpSeqCapacity(dispatch->max_rows, dispatch->tp_degree),
 		.tensors = tensors, .tensor_first = tensor_first, .experts_per_layer = experts_per_layer, .balances = balances,
 		.vocab_offset = vocab_offset, .vocab_bytes = vocab_bytes, .vocab_rows = vocab_rows
 	};

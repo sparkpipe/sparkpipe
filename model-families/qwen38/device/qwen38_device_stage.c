@@ -622,9 +622,9 @@ SPARK_DEVICE_STAGE_DEFINE_TP4(SparkQwen38FlashDeviceStageModelAt, Qd, flash, "sp
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkQwen4_35bDeviceStageModelAt, Qd, qwen4_35b, "sparkpipe_qwen4_35b_device", "qwen4-35b-a3b", &qd_spec, qd_qwen4_35b, SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkQwen38MaxDeviceStageModelAt, Qd, max, "sparkpipe_qwen38_max_device", "qwen3.8-max", &qd_spec, qd_max, SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkInternS2_397bDeviceStageModelAt, Qd, intern_s2, "sparkpipe_intern_s2_397b_device", "intern-s2-397b", &qd_spec, qd_intern_s2, SparkDeviceStageClose, QdStep, QdKeepRows, QdBindDevice)
-const SparkStageRunnerModelInterface *SparkQwen38_27bDeviceStageModel(void) { return SparkQwen38_27bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkDaisyrose27bDeviceStageModel(void) { return SparkDaisyrose27bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkMimo26DistillQwen9bDeviceStageModel(void) { return SparkMimo26DistillQwen9bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkQwen38FlashDeviceStageModel(void) { return SparkQwen38FlashDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *spark_qwen_device_stage_model(void) { return SparkQwen38_27bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *SparkDaisyroseDeviceStageModel(void) { return SparkDaisyrose27bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *SparkMimoDeviceStageModel(void) { return SparkMimo26DistillQwen9bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *SparkQwenDeviceStageModel(void) { return SparkQwen38FlashDeviceStageModelAt(1u); }
 QD_EXPORT(SparkQwen35_4bDeviceStageModel, 4b, "sparkpipe_qwen35_4b_device", "qwen3.5-4b", &qd_4b)
 QD_EXPORT(SparkQwen35_2bDeviceStageModel, 2b, "sparkpipe_qwen35_2b_device", "qwen3.5-2b", &qd_2b)

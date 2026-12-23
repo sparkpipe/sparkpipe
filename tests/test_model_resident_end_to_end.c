@@ -369,11 +369,11 @@ static void TestModelResidentRunCase(
 	TestModelResidentWriteDeployment(deployment_path,endpoints);
 	SparkModelResidentDeploymentReset(&deployment);
 	assert(SparkModelResidentDeploymentLoad(deployment_path,&deployment) == SPARK_STATUS_OK);
-	node = SparkModelResidentDeploymentFindRank(&deployment,rank_index);
+	node = SparkResidentDeploymentFindRank(&deployment,rank_index);
 	assert(node != 0);
 	child = TestModelResidentStart(deployment_path,rank_index);
 	TestModelResidentWaitForSocket(socket_paths[rank_index]);
-	assert(SparkModelServingAdapterLoadInterfaceFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
+	assert(SparkModelFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
 	memset(&state,0,sizeof(state));
 	memset(&configuration,0,sizeof(configuration));
 	configuration.abi_version = SPARK_MODEL_RESIDENT_CLIENT_ABI_VERSION;

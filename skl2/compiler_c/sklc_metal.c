@@ -906,7 +906,7 @@ static const char *msl_call_alu(MslCtx *mc, const char *name, Skl2Expr *const *a
             if (i > 0u) skl2_buf_puts(&sb, ", ");
             skl2_buf_printf(&sb, "%s(%s)", cast, msl_emit_expr(mc, args[i], &t0));
         }
-        skl2_buf_push_u8(&sb, ')');
+        skl2_push_byte(&sb, ')');
         char *res = skl2_arena_strndup(mc->a, (const char *)sb.data, sb.len);
         skl2_buf_free(&sb);
         *out_vt = vt;

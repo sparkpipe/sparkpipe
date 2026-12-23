@@ -458,7 +458,7 @@ SparkStatus SparkNvrmBundleOverrideDir(const char *dir)
 	return SPARK_STATUS_OK;
 }
 
-size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap)
+size_t SparkNvrmOverrideDirCopy(char *out, size_t out_cap)
 {
 	size_t len = 0u;
 	const char *dir;
@@ -479,9 +479,9 @@ size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap)
 	return len;
 }
 
-const char *SparkNvrmBundleOverrideDirGet(void)
+const char *SparkNvrmOverrideDirGet(void)
 {
-	const size_t len = SparkNvrmBundleOverrideDirCopy(nvrm_bundle_tls_dir, sizeof(nvrm_bundle_tls_dir));
+	const size_t len = SparkNvrmOverrideDirCopy(nvrm_bundle_tls_dir, sizeof(nvrm_bundle_tls_dir));
 	return len != 0u ? nvrm_bundle_tls_dir : NULL;
 }
 
@@ -644,7 +644,7 @@ SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(
 	return active;
 }
 
-SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key)
+SparkNvrmBundle *SparkNvrmBundleAcquireKey(const void *key)
 {
 	SparkNvrmBundle *found = NULL;
 	SparkNvrmBundle *node;
@@ -666,7 +666,7 @@ SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key)
 	return found;
 }
 
-SparkNvrmBundle *SparkNvrmBundleAcquireForKernel(const char *kernel_name)
+SparkNvrmBundle *SparkNvrmBundleAcquireKernel(const char *kernel_name)
 {
 	SparkNvrmBundle *found = NULL;
 	BundleRegistryEntry *entry;
@@ -781,7 +781,7 @@ SparkDeviceLibrary *SparkNvrmBundleAcquireLibrary(const char *kernel_name, Spark
 	if (out_bundle == NULL) {
 		return NULL;
 	}
-	*out_bundle = SparkNvrmBundleAcquireForKernel(kernel_name);
+	*out_bundle = SparkNvrmBundleAcquireKernel(kernel_name);
 	return *out_bundle != NULL ? (*out_bundle)->library : NULL;
 }
 

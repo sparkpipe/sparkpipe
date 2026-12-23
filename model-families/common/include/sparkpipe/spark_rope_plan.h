@@ -40,7 +40,7 @@ static inline uint32_t spark_rope_domain_valid(const SparkRopePlanDomain *d)
         spark_rope_pos_finite(d->beta_slow, 0.0f) != 0u) ? 1u : 0u;
 }
 
-static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain *d, float *inv)
+static inline void SparkRopeBuildYarnFreq(const SparkRopePlanDomain *d, float *inv)
 {
     if (inv == 0 || spark_rope_domain_valid(d) == 0u) {
         return;
@@ -134,7 +134,7 @@ static inline void SparkRopeYarnRampTable(
     }
 }
 
-static inline uint32_t SparkRopePlanYarnTableIsValid(
+static inline uint32_t SparkRopeYarnTableValid(
     const SparkRopePlanDomain *d,
     const float *inv)
 {

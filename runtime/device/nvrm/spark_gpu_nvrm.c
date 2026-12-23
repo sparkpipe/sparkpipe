@@ -401,7 +401,7 @@ SparkGpuError SparkNvrmLaunchEmbedded(const void *bundle_key, const uint8_t *cub
 	if ( bundle_key == 0 || cubin == 0 || manifest == 0 || names == 0 || kernel_index >= kernel_count || grid == 0 || block == 0 ||
 		(count != 0u && (layout == 0 || parameters == 0)) || shared_bytes > UINT32_MAX )
 		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"an embedded skl2 launch needs a valid bundle, kernel index, grid, block and parameters");
-	if ( (override_bundle = SparkNvrmBundleAcquireByKey(bundle_key)) != 0 ) {
+	if ( (override_bundle = SparkNvrmBundleAcquireKey(bundle_key)) != 0 ) {
 		SparkDeviceKernel *kernel = SparkNvrmBundleKernel(override_bundle,names[kernel_index]);
 		if ( kernel == 0 ) {
 			SparkNvrmBundleRelease(override_bundle);

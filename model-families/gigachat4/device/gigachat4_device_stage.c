@@ -246,7 +246,7 @@ static SparkStatus Gc4BindFullAttn(Gc4DeviceState *state, const SparkStageRunner
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "index_k", "bf16", (uint64_t)GC4_IDX_DIM * hidden * 2u, &l->index_k));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "index_k_norm", "bf16", (uint64_t)GC4_IDX_DIM * 2u, &l->index_k_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "index_weights", "bf16", (uint64_t)GC4_IDX_HEADS * hidden * 2u, &l->index_weights));
-	SPARK_TRY(status, SparkDeviceStageNoteKvRead(s, 0u, (GC4_SLOT + GC4_KV_LORA) * sizeof(uint16_t)));
+	SPARK_TRY(status, SparkDeviceNoteKvRead(s, 0u, (GC4_SLOT + GC4_KV_LORA) * sizeof(uint16_t)));
 	return status;
 }
 
@@ -260,7 +260,7 @@ static SparkStatus Gc4BindWeights(void *raw, const SparkStageRunnerDeviceWeights
 	for ( uint32_t i = 0u; i < v->layers && status == SPARK_STATUS_OK; i++ )
 	{
 		Gc4DeviceLayer *l = &state->layers[i];
-		l->is_full = SparkGigaChat4IsFullAttn(i);
+		l->is_full = Gigachat4FullAttn(i);
 		l->full_slot = l->is_full != 0u ? full_slot++ : 0u;
 		l->gdn_slot = l->is_full == 0u ? gdn_slot++ : 0u;
 		status = bind_gated_norm_layer(s, weights, i, "input_norm", v->hidden, &l->in_norm);

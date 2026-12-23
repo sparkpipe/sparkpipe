@@ -433,7 +433,7 @@
       "hot_heap_allocs": 6
     },
     "tools/weightd_warm.c": {
-      "bare_int_types": 28,
+      "bare_int_types": 0,
       "hot_heap_allocs": 7
     }
   }

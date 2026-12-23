@@ -456,14 +456,14 @@ static void SparkTestKvPageStoreRetiredWriteFailureReachesEvictor(void)
 	page0 = (uintptr_t)fixture.device;
 	page1 = (uintptr_t)(fixture.device + SPARK_TEST_BLOCK_BYTES);
 	assert(SparkKvPageStoreWriteback(&store,0u,0u,1u,page0,SPARK_TEST_BLOCK_BYTES,0u,0u) == SPARK_STATUS_BUSY);
-	assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+	assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 	assert(SparkKvPageStoreWriteback(&store,0u,0u,1u,page0,SPARK_TEST_BLOCK_BYTES,0u,0u) == SPARK_STATUS_OK);
 	assert(SparkKvPageStoreWriteback(&store,1u,1u,1u,page1,SPARK_TEST_BLOCK_BYTES,0u,0u) == SPARK_STATUS_BUSY);
-	assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+	assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 	assert(SparkKvPageStoreProgress(&store,&fixture.arena,SPARK_TEST_RESIDENT_SLOT_COUNT) == SPARK_STATUS_OK);
 	assert(SparkKvPageStoreWriteback(&store,1u,1u,1u,page1,SPARK_TEST_BLOCK_BYTES,0u,0u) == SPARK_STATUS_IO_ERROR);
 	assert(SparkKvPageStoreWriteback(&store,1u,1u,1u,page1,SPARK_TEST_BLOCK_BYTES,0u,0u) == SPARK_STATUS_BUSY);
-	assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+	assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 	assert(SparkKvPageStoreWriteback(&store,1u,1u,1u,page1,SPARK_TEST_BLOCK_BYTES,0u,0u) == SPARK_STATUS_IO_ERROR);
 	assert(store.write_count == 1u && store.backing_page_count == 1u);
 	assert(setrlimit(RLIMIT_FSIZE,&old_limit) == 0);
@@ -1102,7 +1102,7 @@ static SparkStatus SparkTestKvRecordWrite(SparkKvPageStore *store,uint32_t logic
 	status = SparkKvPageStoreWriteback(store,logical_page,0u,generation,(uintptr_t)source,SPARK_TEST_BLOCK_BYTES,0u,0u);
 	if ( status == SPARK_STATUS_BUSY )
 	{
-		status = SparkKvPageStoreWaitForTransfers(store);
+		status = SparkKvWaitForTransfers(store);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvPageStoreWriteback(store,logical_page,0u,generation,(uintptr_t)source,SPARK_TEST_BLOCK_BYTES,0u,0u);
 	}
@@ -1215,7 +1215,7 @@ static int32_t SparkTestKvPageStoreDigestMismatch(void)
 		return(-71);
 	for (index=0u; index<SPARK_TEST_BLOCK_BYTES; index++)
 		source[index] = (uint8_t)(index * 3u + 1u);
-	if ( SparkTestKvRecordWrite(&store,1u,7u,source) != SPARK_STATUS_OK || SparkKvPageStoreWaitForTransfers(&store) != SPARK_STATUS_OK )
+	if ( SparkTestKvRecordWrite(&store,1u,7u,source) != SPARK_STATUS_OK || SparkKvWaitForTransfers(&store) != SPARK_STATUS_OK )
 		result = -72;
 	descriptor = open(path,O_RDWR);
 	if ( result == 0 && (descriptor < 0 || pwrite(descriptor,&flip,1u,17) != 1 || close(descriptor) != 0) )
@@ -1226,7 +1226,7 @@ static int32_t SparkTestKvPageStoreDigestMismatch(void)
 		result = -75;
 	if ( result == 0 && SparkKvPageStoreReadback(&store,1u,7u,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_NOT_FOUND )
 		result = -76;
-	if ( result == 0 && (SparkTestKvRecordWrite(&store,1u,8u,source) != SPARK_STATUS_OK || SparkKvPageStoreWaitForTransfers(&store) != SPARK_STATUS_OK ||
+	if ( result == 0 && (SparkTestKvRecordWrite(&store,1u,8u,source) != SPARK_STATUS_OK || SparkKvWaitForTransfers(&store) != SPARK_STATUS_OK ||
 		SparkTestKvReadUntilSettled(&store,&fixture,1u,8u,output) != SPARK_STATUS_OK || memcmp(output,source,SPARK_TEST_BLOCK_BYTES) != 0) )
 		result = -77;
 	SparkKvPageStoreDestroy(&store);
@@ -1299,12 +1299,12 @@ static void SparkTestPrefixCacheResumePoints(void)
 	assert(SparkPrefixCacheCommitPrompt(&cache,1u,tokens,8u,&lookup) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheMarkResume(&cache,tokens,8u) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheCommitPrompt(&cache,1u,tokens,16u,&lookup) == SPARK_STATUS_OK);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,4u) == 0u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,12u) == 8u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,other,12u) == 8u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,4u) == 0u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,12u) == 8u);
+	assert(SparkPrefixResumeTokenCount(&cache,other,12u) == 8u);
 	assert(SparkPrefixCacheMarkResume(&cache,other,12u) == SPARK_STATUS_NOT_FOUND);
 	assert(SparkPrefixCacheMarkResume(&cache,tokens,16u) == SPARK_STATUS_OK);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,16u) == 16u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,16u) == 16u);
 	assert(SparkPrefixCacheExportCommitted(&cache,records,8u,&count) == SPARK_STATUS_OK && count == 4u);
 	for (index=0u,resume_records=0u; index<count; index++)
 		resume_records += records[index].flags == SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME ? 1u : 0u;
@@ -1314,8 +1314,8 @@ static void SparkTestPrefixCacheResumePoints(void)
 	assert(SparkPrefixCacheImportCommitted(&imported,records,count,&added,&skipped) == SPARK_STATUS_OK && added == 0u && skipped == count);
 	records[0].flags &= ~0x40u;
 	assert(SparkPrefixCacheImportCommitted(&imported,records,count,&added,&skipped) == SPARK_STATUS_OK && added == count && skipped == 0u);
-	assert(SparkPrefixCacheResumeTokenCount(&imported,tokens,16u) == 16u);
-	assert(SparkPrefixCacheResumeTokenCount(&imported,tokens,12u) == 8u);
+	assert(SparkPrefixResumeTokenCount(&imported,tokens,16u) == 16u);
+	assert(SparkPrefixResumeTokenCount(&imported,tokens,12u) == 8u);
 	printf("prefix cache resume points: only marked publication ends resume, a lookup truncates to the last one, and the marks survive export and import: ok\n");
 }
 
@@ -1427,11 +1427,11 @@ static void SparkTestPrefixCacheResumeInsideLastBlock(void)
 		assert(SparkPrefixCacheCommitPrompt(&cache,1u,tokens,prompt - 1u,&lookup) == SPARK_STATUS_OK);
 		assert(SparkPrefixCacheMarkResume(&cache,tokens,prompt - 1u) == SPARK_STATUS_OK);
 		assert(SparkPrefixCacheCommitPrompt(&cache,1u,tokens,prompt,&lookup) == SPARK_STATUS_OK);
-		assert(SparkPrefixCacheResumeTokenCount(&cache,extended,prompt) == prompt - 1u);
-		assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,prompt - 1u) == prompt - 1u);
-		assert(SparkPrefixCacheResumeTokenCount(&cache,extended,SPARK_TEST_BLOCK_TOKENS) == 0u);
+		assert(SparkPrefixResumeTokenCount(&cache,extended,prompt) == prompt - 1u);
+		assert(SparkPrefixResumeTokenCount(&cache,tokens,prompt - 1u) == prompt - 1u);
+		assert(SparkPrefixResumeTokenCount(&cache,extended,SPARK_TEST_BLOCK_TOKENS) == 0u);
 		assert(SparkPrefixCacheMarkResume(&cache,tokens,prompt) == SPARK_STATUS_OK);
-		assert(SparkPrefixCacheResumeTokenCount(&cache,extended,prompt) == prompt);
+		assert(SparkPrefixResumeTokenCount(&cache,extended,prompt) == prompt);
 	}
 	printf("prefix cache resume points: a resumable point inside the last matched block is found under a longer stateless publication, partial or full, and a resumable longest match still wins: ok\n");
 }
@@ -1456,14 +1456,14 @@ static void SparkTestPrefixCacheResumeInsideEarlierBlock(void)
 	assert(SparkPrefixCacheMarkResume(&cache,tokens,checkpoint) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheCommitPrompt(&cache,1u,tokens,checkpoint + 1u,&lookup) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheCommitPrompt(&cache,1u,tokens,reply_end,&lookup) == SPARK_STATUS_OK);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,follow,reply_end) == checkpoint);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,follow,checkpoint) == checkpoint);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,follow,checkpoint - 1u) == 0u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,sibling,checkpoint - 1u) == 0u);
+	assert(SparkPrefixResumeTokenCount(&cache,follow,reply_end) == checkpoint);
+	assert(SparkPrefixResumeTokenCount(&cache,follow,checkpoint) == checkpoint);
+	assert(SparkPrefixResumeTokenCount(&cache,follow,checkpoint - 1u) == 0u);
+	assert(SparkPrefixResumeTokenCount(&cache,sibling,checkpoint - 1u) == 0u);
 	assert(SparkPrefixCacheExportCommitted(&cache,records,8u,&count) == SPARK_STATUS_OK);
 	SparkTestPrefixCacheResumeOpen(&imported_fixture,&imported,imported_entries,imported_bindings);
 	assert(SparkPrefixCacheImportCommitted(&imported,records,count,&added,&skipped) == SPARK_STATUS_OK && added == count && skipped == 0u);
-	assert(SparkPrefixCacheResumeTokenCount(&imported,follow,reply_end) == checkpoint);
+	assert(SparkPrefixResumeTokenCount(&imported,follow,reply_end) == checkpoint);
 	printf("prefix cache resume points: a resumable point inside an earlier matched block is found when a later turn matches past it, a sibling that diverges before it gets none, and import keeps it findable: ok\n");
 }
 
@@ -1490,7 +1490,7 @@ static void SparkTestPrefixCacheRetention(void)
 	for (index=0u; index<count; index++)
 		records[index].used_seconds = (uint32_t)(now - month);
 	assert(SparkPrefixCacheImportCommitted(&imported,records,count,&added,&skipped) == SPARK_STATUS_OK && added == count && skipped == 0u);
-	assert(SparkPrefixCacheResumeTokenCount(&imported,tokens,3u * SPARK_TEST_BLOCK_TOKENS) == SparkPrefixCacheResumeTokenCount(&cache,tokens,3u * SPARK_TEST_BLOCK_TOKENS));
+	assert(SparkPrefixResumeTokenCount(&imported,tokens,3u * SPARK_TEST_BLOCK_TOKENS) == SparkPrefixResumeTokenCount(&cache,tokens,3u * SPARK_TEST_BLOCK_TOKENS));
 	assert(SparkPrefixCacheExportCommitted(&imported,records + 4u,4u,&added) == SPARK_STATUS_OK && added == count);
 	for (index=0u; index<count; index++)
 		assert(records[4u + index].used_seconds == (uint32_t)(now - month));
@@ -1520,19 +1520,19 @@ static void SparkTestPrefixCacheResumeSuperseded(void)
 		assert(superseded == (position == 5u * SPARK_TEST_BLOCK_TOKENS || position == 6u * SPARK_TEST_BLOCK_TOKENS ? 1u : 0u));
 		total += superseded;
 	}
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,11u) == 0u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,15u) == 12u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,23u) == 20u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,11u) == 0u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,15u) == 12u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,23u) == 20u);
 	assert(SparkPrefixCacheMarkResume(&cache,tokens,checkpoint) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheSupersedeResume(&cache,tokens,checkpoint,4u,anchor,&superseded) == SPARK_STATUS_OK && superseded == 0u);
 	assert(SparkPrefixCacheMarkResume(&cache,tokens,28u) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheSupersedeResume(&cache,tokens,28u,4u,anchor,&superseded) == SPARK_STATUS_OK && superseded == 0u);
 	assert(total == 2u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,15u) == 12u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,19u) == 16u);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,checkpoint) == checkpoint);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,27u) == checkpoint);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,28u) == 28u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,15u) == 12u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,19u) == 16u);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,checkpoint) == checkpoint);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,27u) == checkpoint);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,28u) == 28u);
 	printf("prefix cache resume points: marking a resume point clears the block-aligned ones on its path beyond the three nearest, as the ranks drop those states, keeps every checkpoint-aligned one, and never counts a resume point inside a block: ok\n");
 }
 
@@ -1587,11 +1587,11 @@ static void SparkTestPrefixCachePartialPublication(void)
 		{
 			uint32_t table[2],matched,count;
 			SparkKvCachePrefetchSourceBlock sources[2];
-			assert(SparkPrefixCacheProbeLogicalBlockTable(&cache,other,66u,table,2u,&matched,&count) == SPARK_STATUS_OK);
+			assert(SparkProbeLogicalBlockTable(&cache,other,66u,table,2u,&matched,&count) == SPARK_STATUS_OK);
 			assert(matched == 65u && count == 2u);
-			assert(SparkPrefixCacheProbeReusablePrefixPrefetchSources(&cache,other,66u,sources,2u,&matched,&count) == SPARK_STATUS_OK);
+			assert(SparkPrefixPrefixPrefetchSources(&cache,other,66u,sources,2u,&matched,&count) == SPARK_STATUS_OK);
 			assert(matched == 65u && count == 2u && sources[0].token_count == 64u && sources[1].token_count == 1u);
-			assert(SparkPrefixCacheProtectPromptLookahead(&cache,other,66u,1u,&matched,&count) == SPARK_STATUS_OK);
+			assert(SparkPrefixProtectPromptLookahead(&cache,other,66u,1u,&matched,&count) == SPARK_STATUS_OK);
 			assert(matched == 65u && count == 2u);
 		}
 		for (uint32_t sequence=1u; sequence<=4u; sequence++)
@@ -1700,7 +1700,7 @@ static void SparkTestPrefixCacheCommitAfterMatchesFullCommit(void)
 	for (uint32_t step=0u; step<sizeof(steps) / sizeof(steps[0]); step++)
 	{
 		assert(SparkPrefixCacheCommitPrompt(&full.cache,1u,tokens,steps[step],&full_lookup) == SPARK_STATUS_OK);
-		assert(SparkPrefixCacheCommitPromptAfter(&after.cache,1u,tokens,committed,steps[step],&after_lookup) == SPARK_STATUS_OK);
+		assert(SparkPrefixCommitPromptAfter(&after.cache,1u,tokens,committed,steps[step],&after_lookup) == SPARK_STATUS_OK);
 		assert(memcmp(&full_lookup,&after_lookup,sizeof(full_lookup)) == 0);
 		committed = after_lookup.matched_token_count;
 		SparkTestPrefixCacheTwinsMatch(&full,&after);
@@ -1711,10 +1711,10 @@ static void SparkTestPrefixCacheCommitAfterMatchesFullCommit(void)
 	matched = after_lookup.matched_token_count;
 	assert(matched == 80u);
 	assert(SparkPrefixCacheCommitPrompt(&full.cache,2u,other,150u,&full_lookup) == SPARK_STATUS_OK);
-	assert(SparkPrefixCacheCommitPromptAfter(&after.cache,2u,other,matched,150u,&after_lookup) == SPARK_STATUS_OK);
+	assert(SparkPrefixCommitPromptAfter(&after.cache,2u,other,matched,150u,&after_lookup) == SPARK_STATUS_OK);
 	assert(memcmp(&full_lookup,&after_lookup,sizeof(full_lookup)) == 0);
 	SparkTestPrefixCacheTwinsMatch(&full,&after);
-	assert(SparkPrefixCacheCommitPromptAfter(&after.cache,1u,other,80u,210u,&after_lookup) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkPrefixCommitPromptAfter(&after.cache,1u,other,80u,210u,&after_lookup) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(SparkPrefixCacheCommitPrompt(&full.cache,1u,other,210u,&full_lookup) == SPARK_STATUS_SCHEMA_ERROR);
 	SparkTestPrefixCacheTwinsMatch(&full,&after);
 }
@@ -2822,11 +2822,11 @@ static int32_t SparkTestKvPairedEviction(SparkKvPageStore *stores,uint8_t *sourc
 		source[index] = (uint8_t)(91u + index);
 	if ( SparkTestKvRecordWrite(&stores[1],page,generation + 1u,source) != SPARK_STATUS_OK || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_NOT_FOUND || fixture.cache.published_page_count != 0u || SparkKvPageStoreInvalidate(&stores[1],page,generation + 1u) != SPARK_STATUS_OK )
 		return(-77);
-	if ( SparkTestKvRecordWrite(&stores[0],page,generation,source) != SPARK_STATUS_OK || SparkTestKvRecordWrite(&stores[1],page,generation,source) != SPARK_STATUS_OK || SparkKvPageStoreInvalidatePair(&stores[0],&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND )
+	if ( SparkTestKvRecordWrite(&stores[0],page,generation,source) != SPARK_STATUS_OK || SparkTestKvRecordWrite(&stores[1],page,generation,source) != SPARK_STATUS_OK || SparkKvStoreInvalidatePair(&stores[0],&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND )
 		return(-69);
-	if ( SparkKvPageStoreValidateRecord(&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK || SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK )
+	if ( SparkKvStoreValidateRecord(&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK || SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK )
 		return(-76);
-	if ( SparkKvPageStoreReadback(&stores[1],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_BUSY || SparkKvPageStoreInvalidatePair(&stores[0],&stores[1],page,generation) != SPARK_STATUS_BUSY || SparkKvPageStoreInvalidatePair(&stores[1],&stores[0],page,generation) != SPARK_STATUS_BUSY || stores[0].valid_pages[page] != 0u || stores[1].valid_pages[page] == 0u )
+	if ( SparkKvPageStoreReadback(&stores[1],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_BUSY || SparkKvStoreInvalidatePair(&stores[0],&stores[1],page,generation) != SPARK_STATUS_BUSY || SparkKvStoreInvalidatePair(&stores[1],&stores[0],page,generation) != SPARK_STATUS_BUSY || stores[0].valid_pages[page] != 0u || stores[1].valid_pages[page] == 0u )
 		return(-70);
 	if ( SparkKvPageCacheEvictUnused(&fixture.cache) != SPARK_STATUS_CAPACITY_EXCEEDED )
 		return(-71);
@@ -3278,7 +3278,7 @@ static SparkStatus SparkTestKvBeginReady(SparkTestKvPageFixture *fixture,SparkKv
 		if ( status != SPARK_STATUS_BUSY )
 			return(status);
 		SparkTestYieldBusy();
-		(void)SparkKvPageStoreWaitForTransfers(store);
+		(void)SparkKvWaitForTransfers(store);
 		(void)SparkKvPageStoreProgress(store,&fixture->kv.arena,1u);
 	}
 }
@@ -3306,7 +3306,7 @@ static void SparkTestKvExpectSequencePage(SparkTestKvPageFixture *fixture,SparkK
 	while ( (status = SparkKvPageCachePrepareLane(&fixture->cache,&lane,logical,4u,&count)) == SPARK_STATUS_BUSY )
 	{
 		SparkTestYieldBusy();
-		(void)SparkKvPageStoreWaitForTransfers(store);
+		(void)SparkKvWaitForTransfers(store);
 		(void)SparkKvPageStoreProgress(store,&fixture->kv.arena,1u);
 	}
 	assert(status == SPARK_STATUS_OK && count == 1u);
@@ -3380,7 +3380,7 @@ static SparkStatus SparkTestKvAdmitPastTransfers(SparkTestKvTransactions *fixtur
 		if ( status != SPARK_STATUS_BUSY || fixture->pages.cache.backing_full_queued_count != queued_before )
 			return(status);
 		SparkTestYieldBusy();
-		(void)SparkKvPageStoreWaitForTransfers(store);
+		(void)SparkKvWaitForTransfers(store);
 		(void)SparkKvPageStoreProgress(store,&fixture->pages.kv.arena,1u);
 	}
 }
@@ -3699,7 +3699,7 @@ static void SparkTestKvMemoryStoreSparseAndPunchHole(void)
 	status = SparkKvPageStoreWriteback(&store,0u,0u,1u,(uintptr_t)source,page_bytes,0u,0u);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreWriteback(&store,0u,0u,1u,(uintptr_t)source,page_bytes,0u,0u);
 	}
 	assert(status == SPARK_STATUS_OK && store.backing_page_count == 1u);
@@ -3710,7 +3710,7 @@ static void SparkTestKvMemoryStoreSparseAndPunchHole(void)
 	status = SparkKvPageStoreReadback(&store,0u,1u,(uintptr_t)dest,page_bytes);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreReadback(&store,0u,1u,(uintptr_t)dest,page_bytes);
 	}
 	assert(status == SPARK_STATUS_OK && memcmp(dest,source,(size_t)page_bytes) == 0);
@@ -3728,7 +3728,7 @@ static void SparkTestKvMemoryStoreSparseAndPunchHole(void)
 	status = SparkKvPageStoreWriteback(&store,1u,0u,2u,(uintptr_t)source,page_bytes,0u,0u);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreWriteback(&store,1u,0u,2u,(uintptr_t)source,page_bytes,0u,0u);
 	}
 	assert(status == SPARK_STATUS_OK);
@@ -3736,7 +3736,7 @@ static void SparkTestKvMemoryStoreSparseAndPunchHole(void)
 	status = SparkKvPageStoreReadback(&store,1u,2u,(uintptr_t)dest,page_bytes);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreReadback(&store,1u,2u,(uintptr_t)dest,page_bytes);
 	}
 	assert(status == SPARK_STATUS_OK && memcmp(dest,source,(size_t)page_bytes) == 0);
@@ -3782,16 +3782,16 @@ static void SparkTestKvMemoryStoreParallelMapped(void)
 	status = SparkKvPageStoreWriteback(&store,0u,0u,1u,(uintptr_t)source,page_bytes,0u,0u);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreWriteback(&store,0u,0u,1u,(uintptr_t)source,page_bytes,0u,0u);
 	}
 	assert(status == SPARK_STATUS_OK && store.backing_page_count == 1u);
-	assert(SparkKvPageStoreRecordDigest(&store,0u,1u,digest) == SPARK_STATUS_OK);
+	assert(SparkKvStoreRecordDigest(&store,0u,1u,digest) == SPARK_STATUS_OK);
 	memset(dest,0,(size_t)page_bytes);
 	status = SparkKvPageStoreReadback(&store,0u,1u,(uintptr_t)dest,page_bytes);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreReadback(&store,0u,1u,(uintptr_t)dest,page_bytes);
 	}
 	assert(status == SPARK_STATUS_OK && memcmp(dest,source,(size_t)page_bytes) == 0);
@@ -3800,7 +3800,7 @@ static void SparkTestKvMemoryStoreParallelMapped(void)
 	status = SparkKvPageStoreReadback(&store,0u,1u,(uintptr_t)dest,page_bytes);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		assert(SparkKvWaitForTransfers(&store) == SPARK_STATUS_OK);
 		status = SparkKvPageStoreReadback(&store,0u,1u,(uintptr_t)dest,page_bytes);
 	}
 	assert(status == SPARK_STATUS_NOT_FOUND && store.read_digest_mismatch_count == 1u && store.backing_page_count == 0u);
@@ -3865,8 +3865,8 @@ static void SparkTestPrefixCacheFastPathAndHighWater(void)
 	assert(SparkPrefixCacheReleaseSequence(&cache,1u) == SPARK_STATUS_OK);
 	assert(SparkPrefixCacheLookupPrompt(&cache,2u,tokens,prompt_tokens + 64u,&lookup) == SPARK_STATUS_OK);
 	assert(lookup.matched_token_count == prompt_tokens && lookup.matched_block_count == blocks_committed && lookup.logical_block_index == probe.logical_block_index);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,prompt_tokens + 64u) == mid_resume);
-	assert(SparkPrefixCacheResumeTokenCount(&cache,tokens,20u * block_tokens) == 16u * block_tokens);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,prompt_tokens + 64u) == mid_resume);
+	assert(SparkPrefixResumeTokenCount(&cache,tokens,20u * block_tokens) == 16u * block_tokens);
 	assert(SparkPrefixCacheReleaseSequence(&cache,2u) == SPARK_STATUS_OK);
 	assert(clock_gettime(CLOCK_MONOTONIC,&before) == 0);
 	assert(SparkPrefixCacheExportCommitted(&cache,records,64u,&count) == SPARK_STATUS_OK && count == blocks_committed + 1u);
@@ -3881,7 +3881,7 @@ static void SparkTestPrefixCacheFastPathAndHighWater(void)
 	assert(SparkPrefixCacheImportCommitted(&imported,records,0u,&added,&skipped) == SPARK_STATUS_OK && added == 0u && skipped == 0u);
 	assert(SparkPrefixCacheImportCommitted(&imported,records,count,&added,&skipped) == SPARK_STATUS_OK && added == count && skipped == 0u);
 	assert(SparkPrefixCacheLookupPrompt(&imported,3u,tokens,prompt_tokens + 64u,&lookup) == SPARK_STATUS_OK && lookup.matched_token_count == prompt_tokens);
-	assert(SparkPrefixCacheResumeTokenCount(&imported,tokens,prompt_tokens + 64u) == mid_resume);
+	assert(SparkPrefixResumeTokenCount(&imported,tokens,prompt_tokens + 64u) == mid_resume);
 	assert(SparkPrefixCacheReleaseSequence(&imported,3u) == SPARK_STATUS_OK);
 	printf("PASS prefix cache fast path: 256-token 8K lookup+rollback, intra-block O(B) resume, 65536-entry high-water export in %.3f ms\n",export_ms);
 	free(tokens);

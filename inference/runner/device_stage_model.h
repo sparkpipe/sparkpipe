@@ -171,7 +171,7 @@ SparkStatus SparkDeviceStageAllocate(SparkDeviceStage *stage, const SparkDeviceS
 SparkTensor SparkDeviceStageRecurrent(const SparkDeviceStage *stage, uint32_t pool, uint32_t layer);
 SparkTensor SparkDeviceStageUnitScale(const SparkDeviceStage *stage);
 uint64_t SparkDeviceStageRecurrentBytes(const SparkDeviceStage *stage);
-SparkStatus SparkDeviceStageNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes);
+SparkStatus SparkDeviceNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes);
 uint64_t SparkDeviceStageStateBytes(const SparkDeviceStage *stage, uint32_t context);
 SparkStatus SparkDeviceStageStepTables(SparkDeviceStage *stage, const SparkStageRunnerStep *step, SparkDeviceStepTensors *tensors);
 SparkStatus SparkDeviceStageKeepTables(SparkDeviceStage *stage, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceKeepTensors *keep);
@@ -182,8 +182,8 @@ SparkIndexerCache SparkDeviceStageIndexCache(const SparkDeviceStage *stage, uint
 void SparkDeviceStageLayerDone(const SparkDeviceStage *stage, uint32_t layer);
 void SparkDeviceStageNoteRouted(SparkDeviceStage *stage, uint64_t bytes, uint32_t experts, uint32_t top_k);
 SparkStatus SparkDeviceStageAllReduce(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count);
-SparkStatus SparkDeviceStageAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width);
-SparkStatus SparkDeviceStageAllReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count);
+SparkStatus SparkDeviceAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width);
+SparkStatus SparkDeviceReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count);
 SparkStatus SparkDeviceStageGatherRows(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor local, SparkTensor gathered, SparkTensor rows,
 	uint32_t count, uint32_t width);
 SparkStatus SparkDeviceStageDumpRows(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceStepTensors *tensors, SparkTensor rows,

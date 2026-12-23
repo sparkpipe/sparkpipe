@@ -13,7 +13,7 @@ static SparkStatus sp_validate_submit(
     SparkStatus st;
     if (pl == 0 || sub == 0) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     if (pl->failed_status != SPARK_STATUS_OK) { SPARK_RETURN((SparkStatus)pl->failed_status); }
-    st = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
+    st = SparkModelRuntimeSubmissionPrevalidated(
         pl->adapter_descriptor, &pl->runtime_limits, sub);
     if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
     if (sub->submission_id <= pl->last_submission_id) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }

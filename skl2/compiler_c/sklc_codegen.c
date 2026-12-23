@@ -165,29 +165,29 @@ static int kc_get_uni(KernelCompiler *kc, uint8_t kind, uint32_t key, uint8_t wi
     if (kc->uni_count >= 57u || __builtin_popcountll(~(kc->ur_used | kc->ur_ever) & 0x7FFFFFFFFFFFFE00ull) < (int)width + (int)kc->ur_reserve) return -1;
     int ur = kc_alloc_ur(kc, width, width, kc->ur_min_prol, 1); if (ur < 0) return -1;
     kc->uni_slots[kc->uni_count++] = (UniSlot){ kind, (uint8_t)ur, width, key }; return ur; }
-static CodeOp *emit_r1(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, int flags, int var_lat, PipeKind pipe) { CodeOp *op = emit_op(kc, kind); op->a = rd; op->b = ra; op->flags = flags; op->var_lat = (uint8_t)var_lat; op->pipe = pipe; op_add_r(&op->reads, ra); op_add_r(&op->writes, rd); return op; }
-static CodeOp *emit_mov_r(KernelCompiler *kc, uint32_t rd, uint32_t rs) { return emit_r1(kc, OP_MOV_R, rd, rs, 0, 0, PIPE_GEN); }
+static CodeOp *emit_r_one(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, int flags, int var_lat, PipeKind pipe) { CodeOp *op = emit_op(kc, kind); op->a = rd; op->b = ra; op->flags = flags; op->var_lat = (uint8_t)var_lat; op->pipe = pipe; op_add_r(&op->reads, ra); op_add_r(&op->writes, rd); return op; }
+static CodeOp *emit_mov_r(KernelCompiler *kc, uint32_t rd, uint32_t rs) { return emit_r_one(kc, OP_MOV_R, rd, rs, 0, 0, PIPE_GEN); }
 static void emit_mov_lane(KernelCompiler *kc, uint32_t rd, uint32_t rs) { if (rd != rs) { if (rs == ISA_RZ) emit_mov_i(kc, rd, 0u); else emit_mov_r(kc, rd, rs); } }
-static CodeOp *emit_mufu(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t mop) { CodeOp *op = emit_r1(kc, OP_MUFU, rd, ra, 0, 1, PIPE_GEN); op->c = mop; return op; }
-static CodeOp *emit_r2(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t rb, int flags, PipeKind pipe) { CodeOp *op = emit_op(kc, kind); op->a = rd; op->b = ra; op->c = rb; op->flags = flags; op->pipe = pipe; op_add_r(&op->reads, ra); op_add_r(&op->reads, rb); op_add_r(&op->writes, rd); return op; }
-static CodeOp *emit_r3(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, int flags, PipeKind pipe) { CodeOp *op = emit_r2(kc, kind, rd, ra, rb, flags, pipe); op->d = rc; op_add_r(&op->reads, rc); return op; }
-static CodeOp *emit_ri(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t rc) { CodeOp *op = emit_r2(kc, kind, rd, ra, rc, 0, PIPE_GEN); op->imm = imm; return op; }
-static CodeOp *emit_iadd3_i(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t rc, int neg_a) { CodeOp *op = emit_r2(kc, OP_IADD3_I, rd, ra, rc, neg_a ? 1 : 0, PIPE_GEN); op->imm = imm; return op; }
+static CodeOp *emit_mufu(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t mop) { CodeOp *op = emit_r_one(kc, OP_MUFU, rd, ra, 0, 1, PIPE_GEN); op->c = mop; return op; }
+static CodeOp *emit_r_two(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t rb, int flags, PipeKind pipe) { CodeOp *op = emit_op(kc, kind); op->a = rd; op->b = ra; op->c = rb; op->flags = flags; op->pipe = pipe; op_add_r(&op->reads, ra); op_add_r(&op->reads, rb); op_add_r(&op->writes, rd); return op; }
+static CodeOp *emit_r_three(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, int flags, PipeKind pipe) { CodeOp *op = emit_r_two(kc, kind, rd, ra, rb, flags, pipe); op->d = rc; op_add_r(&op->reads, rc); return op; }
+static CodeOp *emit_ri(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t rc) { CodeOp *op = emit_r_two(kc, kind, rd, ra, rc, 0, PIPE_GEN); op->imm = imm; return op; }
+static CodeOp *emit_iadd3_i(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t rc, int neg_a) { CodeOp *op = emit_r_two(kc, OP_IADD3_I, rd, ra, rc, neg_a ? 1 : 0, PIPE_GEN); op->imm = imm; return op; }
 static void emit_mul_u32_const(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t c) {
     if (c == 0u || ra == ISA_RZ) emit_mov_i(kc, rd, 0u); else if (c == 1u) { if (rd != ra) emit_mov_r(kc, rd, ra); }
-    else if (c == 2u) emit_r3(kc, OP_IADD3_R, rd, ra, ra, ISA_RZ, 0, PIPE_GEN); else if (c == 0xFFFFFFFFu) emit_r3(kc, OP_IADD3_R, rd, ISA_RZ, ra, ISA_RZ, 2, PIPE_GEN);
+    else if (c == 2u) emit_r_three(kc, OP_IADD3_R, rd, ra, ra, ISA_RZ, 0, PIPE_GEN); else if (c == 0xFFFFFFFFu) emit_r_three(kc, OP_IADD3_R, rd, ISA_RZ, ra, ISA_RZ, 2, PIPE_GEN);
     else if ((c & (c - 1u)) == 0u) { uint32_t sh = 0u; for (uint32_t t = c; t > 1u; t >>= 1u) sh++; emit_ri(kc, OP_SHF_L_I, rd, ra, sh, ISA_RZ); } else emit_ri(kc, OP_IMAD_I, rd, ra, c, ISA_RZ); }
 static CodeOp *emit_shf_r_i(KernelCompiler *kc, uint32_t rd, uint32_t sh, uint32_t rc, int sgn) { CodeOp *op = emit_op(kc, OP_SHF_R_I); op->a = rd; op->b = sh; op->c = rc; op->flags = sgn; op_add_r(&op->reads, rc); op_add_r(&op->writes, rd); return op; }
-static CodeOp *emit_lop3_i(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t lut, PipeKind pipe) { CodeOp *op = emit_ri(kc, OP_LOP3_I, rd, ra, imm, ISA_RZ); op->d = lut; op->pipe = pipe; return op; }
+static CodeOp *emit_lop_i(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t lut, PipeKind pipe) { CodeOp *op = emit_ri(kc, OP_LOP3_I, rd, ra, imm, ISA_RZ); op->d = lut; op->pipe = pipe; return op; }
 static CodeOp *emit_lop3_ic(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t rc, uint32_t lut) { CodeOp *op = emit_ri(kc, OP_LOP3_I, rd, ra, imm, rc); op->d = lut; return op; }
-static CodeOp *emit_lop3_r(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t lut) { CodeOp *op = emit_r3(kc, OP_LOP3_R, rd, ra, rb, rc, 0, PIPE_GEN); op->e = lut; return op; }
-static CodeOp *emit_fp_i(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, double fv, uint32_t rc, int flags, PipeKind pipe) { CodeOp *op = emit_r2(kc, kind, rd, ra, rc, flags, pipe); op->fval = fv; return op; }
+static CodeOp *emit_lop_3_r(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t lut) { CodeOp *op = emit_r_three(kc, OP_LOP3_R, rd, ra, rb, rc, 0, PIPE_GEN); op->e = lut; return op; }
+static CodeOp *emit_fp_i(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, double fv, uint32_t rc, int flags, PipeKind pipe) { CodeOp *op = emit_r_two(kc, kind, rd, ra, rc, flags, pipe); op->fval = fv; return op; }
 static CodeOp *emit_isetp_i(KernelCompiler *kc, uint32_t pred, uint32_t ra, uint32_t imm, uint32_t cmp, int is_u, uint8_t lat) { CodeOp *op = emit_op(kc, OP_ISETP_I); op->a = pred; op->b = ra; op->imm = imm; op->c = cmp; op->flags = is_u; op->fixed_lat = lat; op_add_r(&op->reads, ra); op_add_pr(&op->pwrites, pred); return op; }
 static CodeOp *emit_setp_r(KernelCompiler *kc, OpKind kind, uint32_t pred, uint32_t ra, uint32_t rb, uint32_t cmp, int is_u) { CodeOp *op = emit_op(kc, kind); op->a = pred; op->b = ra; op->c = rb; op->d = cmp; op->flags = is_u; op->fixed_lat = 13u; op_add_r(&op->reads, ra); op_add_r(&op->reads, rb); op_add_pr(&op->pwrites, pred); return op; }
 static CodeOp *emit_fsetp_i(KernelCompiler *kc, uint32_t pred, uint32_t ra, double fv, uint32_t cmp, uint8_t lat) { CodeOp *op = emit_op(kc, OP_FSETP_I); op->a = pred; op->b = ra; op->fval = fv; op->c = cmp; op->fixed_lat = lat; op_add_r(&op->reads, ra); op_add_pr(&op->pwrites, pred); return op; }
-static CodeOp *emit_sel_i(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t pred, int neg) { CodeOp *op = emit_r1(kc, OP_SEL_I, rd, ra, neg, 0, PIPE_GEN); op->imm = imm; op->c = pred; op_add_pr(&op->preads, pred); return op; }
-static CodeOp *emit_sel_r(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t pred) { CodeOp *op = emit_r2(kc, OP_SEL_R, rd, ra, rb, 0, PIPE_GEN); op->d = pred; op_add_pr(&op->preads, pred); return op; }
-static CodeOp *emit_shfl(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t lane, int lane_is_reg) { CodeOp *op = emit_r1(kc, kind, rd, ra, 0, 1, PIPE_GEN); op->c = lane; if (lane_is_reg) op_add_r(&op->reads, lane); return op; }
+static CodeOp *emit_sel_i(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t imm, uint32_t pred, int neg) { CodeOp *op = emit_r_one(kc, OP_SEL_I, rd, ra, neg, 0, PIPE_GEN); op->imm = imm; op->c = pred; op_add_pr(&op->preads, pred); return op; }
+static CodeOp *emit_sel_r(KernelCompiler *kc, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t pred) { CodeOp *op = emit_r_two(kc, OP_SEL_R, rd, ra, rb, 0, PIPE_GEN); op->d = pred; op_add_pr(&op->preads, pred); return op; }
+static CodeOp *emit_shfl(KernelCompiler *kc, OpKind kind, uint32_t rd, uint32_t ra, uint32_t lane, int lane_is_reg) { CodeOp *op = emit_r_one(kc, kind, rd, ra, 0, 1, PIPE_GEN); op->c = lane; if (lane_is_reg) op_add_r(&op->reads, lane); return op; }
 static CodeOp *emit_iadd64(KernelCompiler *kc, const Val *d, const Val *lhs, const Val *rhs, int flags) {
     CodeOp *op = emit_op(kc, OP_IADD64); op->a = d->regs[0]; op->b = lhs ? lhs->regs[0] : ISA_RZ; op->c = rhs->regs[0]; op->flags = flags;
     if (lhs) { op_add_val(&op->reads, lhs); } op_add_val(&op->reads, rhs); op_add_val(&op->writes, d); op->fixed_lat = 8u; op->pipe = PIPE_INT64; return op; }
@@ -424,7 +424,7 @@ static Val *get_param(KernelCompiler *kc, const char *name, Val *hint) {
         uint32_t bit_off = (ps->c_off & 3u) * 8u, mask = ps->pbytes == 1u ? 0xFFu : 0xFFFFu;
         emit_ldc(kc, v, ps->c_off & ~3u, 32u, ISA_RZ, 1);
         if (bit_off != 0u) { emit_shf_r_i(kc, v->regs[0], bit_off, v->regs[0], 0); }
-        if (bit_off + ps->pbytes * 8u < 32u) { emit_lop3_i(kc, v->regs[0], v->regs[0], mask, 0xC0u, PIPE_GEN); }
+        if (bit_off + ps->pbytes * 8u < 32u) { emit_lop_i(kc, v->regs[0], v->regs[0], mask, 0xC0u, PIPE_GEN); }
     } else if (v->nregs == 1u) { emit_ldc(kc, v, ps->c_off, 32u, ISA_RZ, 1); }
     else { for (uint8_t k = 0u; k < v->nregs; k += 2u) { emit_ldc_raw(kc, v->regs[k], 64u, ps->c_off + k * 4u, ISA_RZ); } }
     skl2_map_set(&kc->param_loaded, name, v); return v; }
@@ -1156,12 +1156,12 @@ static uint32_t emit_cmp_u64(KernelCompiler *kc, Val *lv64, const Skl2Expr *rhs_
         uint32_t t = tmp_r(kc, "u32");
         if (has_rc) {
             uint32_t blo = (uint32_t)((uint64_t)rc & 0xFFFFFFFFu), bhi = (uint32_t)(((uint64_t)rc >> 32u) & 0xFFFFFFFFu);
-            if (blo == 0u && bhi == 0u) { emit_lop3_r(kc, t, alo, ahi, ISA_RZ, 0xFCu); } else if (bhi == 0u) { emit_lop3_ic(kc, t, alo, blo, ahi, 0xBEu); } else if (blo == 0u) { emit_lop3_ic(kc, t, ahi, bhi, alo, 0xBEu); }
-            else { uint32_t t0 = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32"); emit_lop3_i(kc, t0, alo, blo, 0x3Cu, PIPE_GEN); emit_lop3_i(kc, t1, ahi, bhi, 0x3Cu, PIPE_GEN); emit_lop3_r(kc, t, t0, t1, ISA_RZ, 0xFCu); }
+            if (blo == 0u && bhi == 0u) { emit_lop_3_r(kc, t, alo, ahi, ISA_RZ, 0xFCu); } else if (bhi == 0u) { emit_lop3_ic(kc, t, alo, blo, ahi, 0xBEu); } else if (blo == 0u) { emit_lop3_ic(kc, t, ahi, bhi, alo, 0xBEu); }
+            else { uint32_t t0 = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32"); emit_lop_i(kc, t0, alo, blo, 0x3Cu, PIPE_GEN); emit_lop_i(kc, t1, ahi, bhi, 0x3Cu, PIPE_GEN); emit_lop_3_r(kc, t, t0, t1, ISA_RZ, 0xFCu); }
         } else {
             Val *rv = rhs_v != NULL ? rhs_v : eval_expr(kc, rhs_e, NULL);
-            if (rv->nregs == 1u && (rv->regs[0] == ISA_RZ || strcmp(rv->vtype, "i32") != 0)) { emit_lop3_r(kc, t, alo, rv->regs[0], ahi, 0xBEu); }
-            else { Val *rv64 = as_u64(kc, rv); uint32_t t0 = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32"); emit_lop3_r(kc, t0, alo, rv64->regs[0], ISA_RZ, 0x3Cu); emit_lop3_r(kc, t1, ahi, rv64->regs[1], ISA_RZ, 0x3Cu); emit_lop3_r(kc, t, t0, t1, ISA_RZ, 0xFCu); } }
+            if (rv->nregs == 1u && (rv->regs[0] == ISA_RZ || strcmp(rv->vtype, "i32") != 0)) { emit_lop_3_r(kc, t, alo, rv->regs[0], ahi, 0xBEu); }
+            else { Val *rv64 = as_u64(kc, rv); uint32_t t0 = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32"); emit_lop_3_r(kc, t0, alo, rv64->regs[0], ISA_RZ, 0x3Cu); emit_lop_3_r(kc, t1, ahi, rv64->regs[1], ISA_RZ, 0x3Cu); emit_lop_3_r(kc, t, t0, t1, ISA_RZ, 0xFCu); } }
         emit_isetp_i(kc, pred, t, 0u, cmp_op, 1, 13u); return pred; }
     uint32_t blo = 0u, bhi = 0u; int bhi_z = 0;
     if (has_rc) {
@@ -1208,17 +1208,17 @@ static uint32_t eval_cmp_expr_inner(KernelCompiler *kc, const Skl2Expr *lhs_e, c
             if (xv->nregs == 1u && strcmp(xv->vtype, "i32") != 0 && strcmp(xv->vtype, "f32") != 0) {
                 uint32_t msh = ((uint32_t)mc.ival) << (uint32_t)shc.ival;
                 if (msh == 0x80000000u) emit_isetp_i(kc, pred, xv->regs[0], msh, strcmp(op, "==") == 0 ? ISA_CMP_LT : ISA_CMP_GE, 1, 13u);
-                else { uint32_t tr = tmp_r(kc, "u32"); emit_lop3_i(kc, tr, xv->regs[0], msh, 0xC0u, PIPE_GEN); emit_isetp_i(kc, pred, tr, 0u, cmp_op_code(op), 1, 13u); }
+                else { uint32_t tr = tmp_r(kc, "u32"); emit_lop_i(kc, tr, xv->regs[0], msh, 0xC0u, PIPE_GEN); emit_isetp_i(kc, pred, tr, 0u, cmp_op_code(op), 1, 13u); }
                 return pred; }
             if (strcmp(xv->vtype, "f32") == 0) skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "mixed f32 and constant with operator '>>'");
             if (xv->nregs == 2u) {
                 Val *sv = emit_u64_shift_const(kc, xv, shc.ival, NULL, 0), *mv = alloc_val(kc, "u64", 1, NULL);
-                emit_lop3_i(kc, mv->regs[0], sv->regs[0], (uint32_t)mc.ival, 0xC0u, PIPE_GEN);
+                emit_lop_i(kc, mv->regs[0], sv->regs[0], (uint32_t)mc.ival, 0xC0u, PIPE_GEN);
                 if (!mc.is_u64 && !mc.explicit_u && mc.ival < 0) { emit_mov_r(kc, mv->regs[1], sv->regs[1]); } else { emit_mov_i(kc, mv->regs[1], 0u); }
                 return eval_cmp_val(kc, mv, rhs_e, op, pred); }
             uint32_t t0 = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32");
             emit_shf_r_i(kc, t0, (uint32_t)shc.ival, xv->regs[0], 1);
-            emit_lop3_i(kc, t1, t0, (uint32_t)mc.ival, 0xC0u, PIPE_GEN);
+            emit_lop_i(kc, t1, t0, (uint32_t)mc.ival, 0xC0u, PIPE_GEN);
             emit_isetp_i(kc, pred, t1, 0u, cmp_op_code(op), 0, 13u);
             return pred; } }
     return eval_cmp_val(kc, eval_expr(kc, lhs_e, NULL), rhs_e, op, pred);
@@ -1232,7 +1232,7 @@ static uint32_t eval_cond(KernelCompiler *kc, const Skl2Expr *e, uint32_t pred) 
     if (e->kind == EXPR_BIN && cmp_op_code(e->op) != 0u) { return eval_cmp_expr(kc, e->a, e->b, e->op, pred); }
     Val *v = eval_expr(kc, e, NULL); uint32_t r = v->regs[0];
     if (strcmp(v->vtype, "f32") == 0) { emit_fsetp_i(kc, pred, r, 0.0, ISA_CMP_NEU, 13u); }
-    else { if (strcmp(v->vtype, "u64") == 0) { r = tmp_r(kc, "u32"); emit_lop3_r(kc, r, v->regs[0], v->regs[1], ISA_RZ, 0xFCu); } emit_isetp_i(kc, pred, r, 0u, ISA_CMP_NE, 1, 13u); }
+    else { if (strcmp(v->vtype, "u64") == 0) { r = tmp_r(kc, "u32"); emit_lop_3_r(kc, r, v->regs[0], v->regs[1], ISA_RZ, 0xFCu); } emit_isetp_i(kc, pred, r, 0u, ISA_CMP_NE, 1, 13u); }
     return pred; }
 static uint32_t vec_idx(KernelCompiler *kc, const Val *base, int is_field, const char *fkey, const Skl2Expr *idx_e) {
     int64_t idx = -1;
@@ -1303,18 +1303,18 @@ static Val *emit_pack_args(KernelCompiler *kc, const char *vtype, Skl2Expr *cons
     uint8_t sregs[SKL2_MAX_REGS_PER_VAL];
     for (uint8_t i = 0u; i < n; ++i) { Val *sv = eval_expr(kc, args[i], NULL); require_nregs(kc, sv, 1u, fn_name); sregs[i] = sv->regs[0]; }
     return emit_pack(kc, vtype, sregs, n, hint); }
-static void emit_hadd2_quad(KernelCompiler *kc, Val *d, uint32_t h0, uint32_t h1) { uint32_t hrs[4] = { h0, h0, h1, h1 }; for (int i = 0; i < 4; ++i) { emit_r1(kc, OP_HADD2_F32_HALF, d->regs[i], hrs[i], i & 1, 0, PIPE_FP32); } }
+static void emit_hadd2_quad(KernelCompiler *kc, Val *d, uint32_t h0, uint32_t h1) { uint32_t hrs[4] = { h0, h0, h1, h1 }; for (int i = 0; i < 4; ++i) { emit_r_one(kc, OP_HADD2_F32_HALF, d->regs[i], hrs[i], i & 1, 0, PIPE_FP32); } }
 static Val *eval_bin_f32(KernelCompiler *kc, const char *op, Val *lhs, const Skl2Expr *rhs_e, Val *rhs_pre, int has_rc, const Skl2MetaVal *rc, Val *hint) {
     if (has_rc) { check_f32_const_mix(kc, "f32", rc, op); } Val *d = dst_for(kc, "f32", hint, 0, 0);
     if (strcmp(op, "/") == 0) {
         Val *rhs = rhs_pre != NULL ? rhs_pre : eval_expr(kc, rhs_e, NULL);
         if (strcmp(rhs->vtype, "f32") != 0) { skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "mixed f32 and %s with operator '/'", rhs->vtype); }
-        uint32_t inv = tmp_r(kc, "f32"); emit_mufu(kc, inv, rhs->regs[0], ISA_MUFU_RCP); emit_r2(kc, OP_FMUL_R, d->regs[0], lhs->regs[0], inv, 0, PIPE_FP32); return d; }
+        uint32_t inv = tmp_r(kc, "f32"); emit_mufu(kc, inv, rhs->regs[0], ISA_MUFU_RCP); emit_r_two(kc, OP_FMUL_R, d->regs[0], lhs->regs[0], inv, 0, PIPE_FP32); return d; }
     if (strcmp(op, "+") != 0 && strcmp(op, "-") != 0 && strcmp(op, "*") != 0) { skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "unsupported f32 op '%s'", op); }
     if (has_rc) { emit_fp_i(kc, strcmp(op, "*") == 0 ? OP_FMUL_I : OP_FADD_I, d->regs[0], lhs->regs[0], strcmp(op, "-") == 0 ? -rc->fval : rc->fval, ISA_RZ, 0, PIPE_FP32); return d; }
     Val *rhs = rhs_pre != NULL ? rhs_pre : eval_expr(kc, rhs_e, NULL);
     if (strcmp(rhs->vtype, "f32") != 0) { skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "mixed f32 and %s with operator '%s'", rhs->vtype, op); }
-    emit_r2(kc, strcmp(op, "*") == 0 ? OP_FMUL_R : OP_FADD_R, d->regs[0], lhs->regs[0], rhs->regs[0], strcmp(op, "-") == 0 ? 2 : 0, PIPE_FP32); return d; }
+    emit_r_two(kc, strcmp(op, "*") == 0 ? OP_FMUL_R : OP_FADD_R, d->regs[0], lhs->regs[0], rhs->regs[0], strcmp(op, "-") == 0 ? 2 : 0, PIPE_FP32); return d; }
 static Val *emit_mul_u64(KernelCompiler *kc, Val *idx64, Val *str_v, int has_sc, int64_t sc_val, Val *dst) {
     uint64_t usc = (uint64_t)sc_val;
     if (has_sc && usc == 0ull) { return const_u64(kc, 0); } if (has_sc && usc == 1ull) { return idx64; }
@@ -1324,8 +1324,8 @@ static Val *emit_mul_u64(KernelCompiler *kc, Val *idx64, Val *str_v, int has_sc,
         uint32_t blo = (uint32_t)(usc & 0xFFFFFFFFu), bhi = (uint32_t)((usc >> 32u) & 0xFFFFFFFFu); emit_imad_wide(kc, p, idx64->regs[0], blo, 1, NULL);
         if (blo != 0u) { emit_ri(kc, OP_IMAD_I, p->regs[1], idx64->regs[1], blo, p->regs[1]); } if (bhi != 0u) { emit_ri(kc, OP_IMAD_I, p->regs[1], idx64->regs[0], bhi, p->regs[1]); }
     } else {
-        emit_imad_wide(kc, p, idx64->regs[0], str64->regs[0], 0, NULL); emit_r3(kc, OP_IMAD_R, p->regs[1], idx64->regs[1], str64->regs[0], p->regs[1], 0, PIPE_GEN);
-        if (strcmp(str_v->vtype, "u64") == 0 || strcmp(str_v->vtype, "i32") == 0) { emit_r3(kc, OP_IMAD_R, p->regs[1], idx64->regs[0], str64->regs[1], p->regs[1], 0, PIPE_GEN); } }
+        emit_imad_wide(kc, p, idx64->regs[0], str64->regs[0], 0, NULL); emit_r_three(kc, OP_IMAD_R, p->regs[1], idx64->regs[1], str64->regs[0], p->regs[1], 0, PIPE_GEN);
+        if (strcmp(str_v->vtype, "u64") == 0 || strcmp(str_v->vtype, "i32") == 0) { emit_r_three(kc, OP_IMAD_R, p->regs[1], idx64->regs[0], str64->regs[1], p->regs[1], 0, PIPE_GEN); } }
     return p; }
 static Val *eval_bin_u64(KernelCompiler *kc, const char *op, Val *lhs, const Skl2Expr *rhs_e, Val *rhs_eval, int has_rc, const Skl2MetaVal *rc, uint32_t lut, Val *hint) {
     lhs = as_u64(kc, lhs); Val *d = dst_for(kc, "u64", hint, 0, 0);
@@ -1340,12 +1340,12 @@ static Val *eval_bin_u64(KernelCompiler *kc, const char *op, Val *lhs, const Skl
         return emit_mul_u64(kc, lhs, rhs, has_rc, has_rc ? rc->ival : 0, d); }
     if (lut != 0u) {
         if (has_rc) {
-            emit_lop3_i(kc, d->regs[0], lhs->regs[0], (uint32_t)((uint64_t)rc->ival & 0xFFFFFFFFu), lut, PIPE_GEN);
-            emit_lop3_i(kc, d->regs[1], lhs->regs[1], (uint32_t)(((uint64_t)rc->ival >> 32u) & 0xFFFFFFFFu), lut, PIPE_GEN);
+            emit_lop_i(kc, d->regs[0], lhs->regs[0], (uint32_t)((uint64_t)rc->ival & 0xFFFFFFFFu), lut, PIPE_GEN);
+            emit_lop_i(kc, d->regs[1], lhs->regs[1], (uint32_t)(((uint64_t)rc->ival >> 32u) & 0xFFFFFFFFu), lut, PIPE_GEN);
         } else {
             Val *rhs = as_u64(kc, rhs_eval != NULL ? rhs_eval : eval_expr(kc, rhs_e, NULL));
             if (strcmp(rhs->vtype, "f32") == 0) skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "mixed u64 and f32 with operator '%s'", op);
-            for (int i = 0; i < 2; ++i) emit_lop3_r(kc, d->regs[i], lhs->regs[i], rhs->regs[i], ISA_RZ, lut); }
+            for (int i = 0; i < 2; ++i) emit_lop_3_r(kc, d->regs[i], lhs->regs[i], rhs->regs[i], ISA_RZ, lut); }
         return d; }
     if ((strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0) && has_rc) {
         if (rc->ival < 0 || rc->ival >= 64) skl2_fail(kc->err, "E_SHIFT_RANGE", kc->file, kc->cur_line, "u64 shift count %" PRId64 " out of range 0..63", rc->ival);
@@ -1449,13 +1449,13 @@ static Val *eval_bin(KernelCompiler *kc, const char *op, const Skl2Expr *lhs_e, 
             if (strcmp(op, "+") == 0 || strcmp(op, "*") == 0) return eval_bin_f32(kc, op, rhs_eval, lhs_e, NULL, 1, &lc, hint);
             if (strcmp(op, "-") == 0 && isa_f32_bits(lc.fval) == 0u) {
                 Val *d = dst_for(kc, "f32", hint, 0, 0);
-                emit_r2(kc, OP_FADD_R, d->regs[0], ISA_RZ, rhs_eval->regs[0], 2, PIPE_FP32); return d; }
+                emit_r_two(kc, OP_FADD_R, d->regs[0], ISA_RZ, rhs_eval->regs[0], 2, PIPE_FP32); return d; }
         } else if (strcmp(rhs_eval->vtype, "u64") != 0 && !is_wide_int(&lc)) {
             if (strcmp(op, "+") == 0 || strcmp(op, "*") == 0 || lut != 0u) { lhs = rhs_eval; rhs_eval = NULL; rc = lc; has_rc = 1; }
             else if (strcmp(op, "-") == 0) {
                 Val *d = dst_for(kc, (strcmp(rhs_eval->vtype, "i32") == 0 || is_i32_expr(kc, lhs_e)) ? "i32" : "u32", hint, 0, 1);
                 uint32_t imm = (uint32_t)((uint64_t)lc.ival & 0xFFFFFFFFu);
-                if (imm == 0u) emit_r3(kc, OP_IADD3_R, d->regs[0], ISA_RZ, rhs_eval->regs[0], ISA_RZ, 2, PIPE_GEN);
+                if (imm == 0u) emit_r_three(kc, OP_IADD3_R, d->regs[0], ISA_RZ, rhs_eval->regs[0], ISA_RZ, 2, PIPE_GEN);
                 else emit_iadd3_i(kc, d->regs[0], rhs_eval->regs[0], imm, ISA_RZ, 1);
                 return d; }
         } else if (strcmp(op, "+") == 0 || strcmp(op, "*") == 0 || lut != 0u) { lhs = rhs_eval; rhs_eval = NULL; rc = lc; has_rc = 1; } }
@@ -1485,7 +1485,7 @@ static Val *eval_bin(KernelCompiler *kc, const char *op, const Skl2Expr *lhs_e, 
             uint32_t imm = (uint32_t)((uint64_t)(strcmp(op, "-") == 0 ? -rc.ival : rc.ival) & 0xFFFFFFFFu);
             if (strcmp(op, "*") == 0) emit_mul_u32_const(kc, d->regs[0], lhs->regs[0], imm);
             else emit_ri(kc, OP_IADD3_I, d->regs[0], lhs->regs[0], imm, ISA_RZ);
-        } else emit_r3(kc, strcmp(op, "*") == 0 ? OP_IMAD_R : OP_IADD3_R, d->regs[0], lhs->regs[0], rhs_eval->regs[0], ISA_RZ, strcmp(op, "-") == 0 ? 2 : 0, PIPE_GEN);
+        } else emit_r_three(kc, strcmp(op, "*") == 0 ? OP_IMAD_R : OP_IADD3_R, d->regs[0], lhs->regs[0], rhs_eval->regs[0], ISA_RZ, strcmp(op, "-") == 0 ? 2 : 0, PIPE_GEN);
         return d; }
     if (strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0) {
         int is_shl = strcmp(op, "<<") == 0, sgn = !is_shl && strcmp(lhs->vtype, "i32") == 0;
@@ -1495,12 +1495,12 @@ static Val *eval_bin(KernelCompiler *kc, const char *op, const Skl2Expr *lhs_e, 
             if (is_shl) emit_ri(kc, OP_SHF_L_I, d->regs[0], lhs->regs[0], (uint32_t)rc.ival, ISA_RZ);
             else emit_shf_r_i(kc, d->regs[0], (uint32_t)rc.ival, lhs->regs[0], sgn);
             return d; }
-        if (is_shl) emit_r3(kc, OP_SHF_L_R, d->regs[0], lhs->regs[0], rhs_eval->regs[0], ISA_RZ, 0, PIPE_GEN);
-        else emit_r2(kc, OP_SHF_R_R, d->regs[0], rhs_eval->regs[0], lhs->regs[0], sgn, PIPE_GEN);
+        if (is_shl) emit_r_three(kc, OP_SHF_L_R, d->regs[0], lhs->regs[0], rhs_eval->regs[0], ISA_RZ, 0, PIPE_GEN);
+        else emit_r_two(kc, OP_SHF_R_R, d->regs[0], rhs_eval->regs[0], lhs->regs[0], sgn, PIPE_GEN);
         return d; }
     if (lut != 0u) {
-        if (has_rc) emit_lop3_i(kc, d->regs[0], lhs->regs[0], (uint32_t)((uint64_t)rc.ival & 0xFFFFFFFFu), lut, PIPE_GEN);
-        else emit_lop3_r(kc, d->regs[0], lhs->regs[0], rhs_eval->regs[0], ISA_RZ, lut);
+        if (has_rc) emit_lop_i(kc, d->regs[0], lhs->regs[0], (uint32_t)((uint64_t)rc.ival & 0xFFFFFFFFu), lut, PIPE_GEN);
+        else emit_lop_3_r(kc, d->regs[0], lhs->regs[0], rhs_eval->regs[0], ISA_RZ, lut);
         return d; }
     if (strcmp(op, "/") == 0) skl2_fail(kc->err, "E_INT_DIV", kc->file, kc->cur_line, "runtime integer division is not supported; use bit shifts or f32");
     skl2_fail(kc->err, "E_UNSUPPORTED_OP", kc->file, kc->cur_line, "unsupported integer op '%s'", op);
@@ -1513,11 +1513,11 @@ static void emit_fma_into(KernelCompiler *kc, Skl2Expr *const *args, Val *dst, i
     Val *a = eval_expr(kc, ea, NULL);
     if (allow_zero_c && try_val_num(kc, args[2], &cc) && isa_f32_bits(cc.kind == META_FLOAT ? cc.fval : (double)cc.ival) == 0u) {
         if (has_bc) { emit_fp_i(kc, OP_FMUL_I, dst->regs[0], a->regs[0], bc.kind == META_FLOAT ? bc.fval : (double)bc.ival, ISA_RZ, 0, PIPE_FP32); }
-        else { emit_r2(kc, OP_FMUL_R, dst->regs[0], a->regs[0], eval_expr(kc, eb, NULL)->regs[0], 0, PIPE_FP32); }
+        else { emit_r_two(kc, OP_FMUL_R, dst->regs[0], a->regs[0], eval_expr(kc, eb, NULL)->regs[0], 0, PIPE_FP32); }
         kc->ctx_sgn = prev_cs; return; }
     Val *c = eval_expr(kc, args[2], NULL);
     if (has_bc) { emit_fp_i(kc, OP_FFMA_I, dst->regs[0], a->regs[0], bc.kind == META_FLOAT ? bc.fval : (double)bc.ival, c->regs[0], 0, PIPE_FP32); }
-    else { emit_r3(kc, OP_FFMA_R, dst->regs[0], a->regs[0], eval_expr(kc, eb, NULL)->regs[0], c->regs[0], 0, PIPE_FP32); }
+    else { emit_r_three(kc, OP_FFMA_R, dst->regs[0], a->regs[0], eval_expr(kc, eb, NULL)->regs[0], c->regs[0], 0, PIPE_FP32); }
     kc->ctx_sgn = prev_cs; }
 static Val *eval_ptr_add_const(KernelCompiler *kc, Val *base, uint64_t ubo, Val *hint) {
     if (ubo == 0ull) return base;
@@ -1562,52 +1562,52 @@ static Val *eval_ptr_add(KernelCompiler *kc, Skl2Expr *const *args, Val *hint) {
 static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *args, Val *hint) {
     if (strcmp(name, "cvt_e2m1x2_f32x2") == 0) {
         uint32_t br = eval_u32_int(kc, args[0], name), h = tmp_r(kc, "u32"); Val *d = dst_for(kc, "f32x2", hint, 0, 0);
-        emit_r1(kc, OP_F2FP_E2M1_UNPACK, h, br, 0, 0, PIPE_GEN); emit_r1(kc, OP_HADD2_F32_HALF, d->regs[0], h, 0, 0, PIPE_FP32);
-        emit_r1(kc, OP_HADD2_F32_HALF, d->regs[1], h, 1, 0, PIPE_FP32); return d; }
+        emit_r_one(kc, OP_F2FP_E2M1_UNPACK, h, br, 0, 0, PIPE_GEN); emit_r_one(kc, OP_HADD2_F32_HALF, d->regs[0], h, 0, 0, PIPE_FP32);
+        emit_r_one(kc, OP_HADD2_F32_HALF, d->regs[1], h, 1, 0, PIPE_FP32); return d; }
     if (strcmp(name, "cvt_e2m1x4_f32x4") == 0) {
         uint32_t wr = eval_u32_int(kc, args[0], name), sh = (uint32_t)const_int_range(kc, args[1], 0, 16, "cvt_e2m1x4_f32x4 shift");
         Val *d = dst_for(kc, "f32x4", hint, 0, 0); uint32_t h0 = tmp_r(kc, "u32"), h1 = tmp_r(kc, "u32"), b0 = sh ? tmp_r(kc, "u32") : wr, b1 = tmp_r(kc, "u32");
         if (sh) emit_shf_r_i(kc, b0, sh, wr, 0);
-        emit_shf_r_i(kc, b1, sh + 8u, wr, 0); emit_r1(kc, OP_F2FP_E2M1_UNPACK, h0, b0, 0, 0, PIPE_GEN);
-        emit_r1(kc, OP_F2FP_E2M1_UNPACK, h1, b1, 0, 0, PIPE_GEN); emit_hadd2_quad(kc, d, h0, h1); return d; }
+        emit_shf_r_i(kc, b1, sh + 8u, wr, 0); emit_r_one(kc, OP_F2FP_E2M1_UNPACK, h0, b0, 0, 0, PIPE_GEN);
+        emit_r_one(kc, OP_F2FP_E2M1_UNPACK, h1, b1, 0, 0, PIPE_GEN); emit_hadd2_quad(kc, d, h0, h1); return d; }
     if (strcmp(name, "cvt_e4m3x4_f32x4") == 0) {
         uint32_t wr = eval_u32_int(kc, args[0], name), h0 = tmp_r(kc, "u32"), h1 = tmp_r(kc, "u32"); Val *d = dst_for(kc, "f32x4", hint, 0, 0);
-        emit_r1(kc, OP_F2FP_E4M3_UNPACK, h0, wr, 0, 0, PIPE_GEN); emit_r1(kc, OP_F2FP_E4M3_UNPACK, h1, wr, 1, 0, PIPE_GEN); emit_hadd2_quad(kc, d, h0, h1); return d; }
+        emit_r_one(kc, OP_F2FP_E4M3_UNPACK, h0, wr, 0, 0, PIPE_GEN); emit_r_one(kc, OP_F2FP_E4M3_UNPACK, h1, wr, 1, 0, PIPE_GEN); emit_hadd2_quad(kc, d, h0, h1); return d; }
     if (strcmp(name, "cvt_e4m3x2_bf16x2") == 0 || strcmp(name, "cvt_e4m3x4_bf16x4") == 0) {
         uint32_t wr = eval_u32_int(kc, args[0], name); int is4 = name[9] == '4';
         uint32_t s0 = is4 ? 0x1404u : (uint32_t)const_int_range(kc, args[1], 0, 0xFFFF, "cvt_e4m3x2_bf16x2 sel");
         Val *d = dst_for(kc, is4 ? "u32x2" : "u32", hint, is4 ? 0 : 1, 0);
         for (int i = 0; i < (is4 ? 2 : 1); ++i) {
             uint32_t p = tmp_r(kc, "u32"), sh = tmp_r(kc, "u32"), b = tmp_r(kc, "u32"), t = tmp_r(kc, "u32");
-            emit_ri(kc, OP_PRMT_I, p, wr, i == 0 ? s0 : 0x3424u, ISA_RZ); emit_shf_r_i(kc, sh, 4u, p, 0); emit_lop3_i(kc, b, sh, 0x07F007F0u, 0xC0u, PIPE_GEN);
-            emit_ri(kc, OP_IADD3_I, t, b, 0x00100010u, ISA_RZ); emit_lop3_i(kc, t, t, 0x08000800u, 0xC0u, PIPE_GEN);
-            emit_lop3_ic(kc, b, b, 0x80008000u, p, 0xF8u); emit_ri(kc, OP_IMAD_I, b, t, 15u, b); emit_r1(kc, OP_HMUL2_BF16_I, d->regs[i], b, 0, 0, PIPE_FP32)->imm = 0x7B807B80u; }
+            emit_ri(kc, OP_PRMT_I, p, wr, i == 0 ? s0 : 0x3424u, ISA_RZ); emit_shf_r_i(kc, sh, 4u, p, 0); emit_lop_i(kc, b, sh, 0x07F007F0u, 0xC0u, PIPE_GEN);
+            emit_ri(kc, OP_IADD3_I, t, b, 0x00100010u, ISA_RZ); emit_lop_i(kc, t, t, 0x08000800u, 0xC0u, PIPE_GEN);
+            emit_lop3_ic(kc, b, b, 0x80008000u, p, 0xF8u); emit_ri(kc, OP_IMAD_I, b, t, 15u, b); emit_r_one(kc, OP_HMUL2_BF16_I, d->regs[i], b, 0, 0, PIPE_FP32)->imm = 0x7B807B80u; }
         return d; }
     if (strcmp(name, "hmul2_bf16") == 0) {
         uint32_t a = eval_u32_int(kc, args[0], name); Skl2MetaVal mv; Val *d = dst_for(kc, "u32", hint, 1, 0);
-        if (try_val_int(kc, args[1], &mv) && !mv.is_u64) emit_r1(kc, OP_HMUL2_BF16_I, d->regs[0], a, 0, 0, PIPE_FP32)->imm = (uint32_t)mv.ival;
-        else emit_r2(kc, OP_HMUL2_BF16_R, d->regs[0], a, eval_u32_int(kc, args[1], name), 0, PIPE_FP32);
+        if (try_val_int(kc, args[1], &mv) && !mv.is_u64) emit_r_one(kc, OP_HMUL2_BF16_I, d->regs[0], a, 0, 0, PIPE_FP32)->imm = (uint32_t)mv.ival;
+        else emit_r_two(kc, OP_HMUL2_BF16_R, d->regs[0], a, eval_u32_int(kc, args[1], name), 0, PIPE_FP32);
         return d; }
     if (strcmp(name, "e4m3_to_f32") == 0) {
         uint32_t br = eval_u32_int(kc, args[0], name), sign = tmp_r(kc, "u32"), absb = tmp_r(kc, "u32"), exp = tmp_r(kc, "u32"), mant = tmp_r(kc, "u32"), sub_s = tmp_r(kc, "f32");
         uint32_t p0 = 1u + (kc->ifconv_pred++ % 6u), p1 = 1u + (kc->ifconv_pred++ % 6u); Val *d = dst_for(kc, "f32", hint, 0, 0);
-        emit_lop3_i(kc, sign, br, 0x80u, 0xC0u, PIPE_GEN); emit_ri(kc, OP_SHF_L_I, sign, sign, 24u, ISA_RZ);
-        emit_lop3_i(kc, absb, br, 0x7Fu, 0xC0u, PIPE_GEN); emit_shf_r_i(kc, exp, 3u, absb, 0); emit_lop3_i(kc, mant, absb, 0x07u, 0xC0u, PIPE_GEN);
-        emit_r1(kc, OP_I2FP_U32, sub_s, mant, 0, 0, PIPE_GEN); emit_fp_i(kc, OP_FMUL_I, sub_s, sub_s, 1.0 / 512.0, ISA_RZ, 0, PIPE_FP32);
+        emit_lop_i(kc, sign, br, 0x80u, 0xC0u, PIPE_GEN); emit_ri(kc, OP_SHF_L_I, sign, sign, 24u, ISA_RZ);
+        emit_lop_i(kc, absb, br, 0x7Fu, 0xC0u, PIPE_GEN); emit_shf_r_i(kc, exp, 3u, absb, 0); emit_lop_i(kc, mant, absb, 0x07u, 0xC0u, PIPE_GEN);
+        emit_r_one(kc, OP_I2FP_U32, sub_s, mant, 0, 0, PIPE_GEN); emit_fp_i(kc, OP_FMUL_I, sub_s, sub_s, 1.0 / 512.0, ISA_RZ, 0, PIPE_FP32);
         emit_isetp_i(kc, p0, exp, 0u, ISA_CMP_NE, 1, 5u); emit_ri(kc, OP_IADD3_I, exp, exp, 120u, ISA_RZ); emit_ri(kc, OP_SHF_L_I, exp, exp, 23u, ISA_RZ);
-        emit_ri(kc, OP_SHF_L_I, mant, mant, 20u, ISA_RZ); emit_lop3_r(kc, exp, exp, mant, ISA_RZ, 0xFCu); emit_sel_r(kc, exp, exp, sub_s, p0);
-        emit_isetp_i(kc, p1, absb, 0x7Fu, ISA_CMP_EQ, 1, 5u); emit_sel_i(kc, exp, exp, 0x7FC00000u, p1, 1); emit_lop3_r(kc, d->regs[0], exp, sign, ISA_RZ, 0xFCu); return d; }
+        emit_ri(kc, OP_SHF_L_I, mant, mant, 20u, ISA_RZ); emit_lop_3_r(kc, exp, exp, mant, ISA_RZ, 0xFCu); emit_sel_r(kc, exp, exp, sub_s, p0);
+        emit_isetp_i(kc, p1, absb, 0x7Fu, ISA_CMP_EQ, 1, 5u); emit_sel_i(kc, exp, exp, 0x7FC00000u, p1, 1); emit_lop_3_r(kc, d->regs[0], exp, sign, ISA_RZ, 0xFCu); return d; }
     if (strcmp(name, "ue4m3_to_f32") == 0) {
         uint32_t br = eval_u32_int(kc, args[0], name), exp = tmp_r(kc, "u32"), mant = tmp_r(kc, "u32"), e_adj = tmp_r(kc, "u32"), e_sh = tmp_r(kc, "u32");
         uint32_t m_sh = tmp_r(kc, "u32"), norm = tmp_r(kc, "u32"), sub_f = tmp_r(kc, "f32"), sub_s = tmp_r(kc, "f32"), p0 = 1u + (kc->ifconv_pred++ % 6u); Val *d = dst_for(kc, "f32", hint, 0, 0);
-        emit_shf_r_i(kc, exp, 3u, br, 0); emit_lop3_i(kc, exp, exp, 0x0Fu, 0xC0u, PIPE_GEN); emit_lop3_i(kc, mant, br, 0x07u, 0xC0u, PIPE_GEN);
+        emit_shf_r_i(kc, exp, 3u, br, 0); emit_lop_i(kc, exp, exp, 0x0Fu, 0xC0u, PIPE_GEN); emit_lop_i(kc, mant, br, 0x07u, 0xC0u, PIPE_GEN);
         emit_ri(kc, OP_IADD3_I, e_adj, exp, 120u, ISA_RZ); emit_ri(kc, OP_SHF_L_I, e_sh, e_adj, 23u, ISA_RZ); emit_ri(kc, OP_SHF_L_I, m_sh, mant, 20u, ISA_RZ);
-        emit_lop3_r(kc, norm, e_sh, m_sh, ISA_RZ, 0xFCu); emit_r1(kc, OP_I2FP_U32, sub_f, mant, 0, 0, PIPE_GEN); emit_fp_i(kc, OP_FMUL_I, sub_s, sub_f, 1.0 / 512.0, ISA_RZ, 0, PIPE_FP32);
+        emit_lop_3_r(kc, norm, e_sh, m_sh, ISA_RZ, 0xFCu); emit_r_one(kc, OP_I2FP_U32, sub_f, mant, 0, 0, PIPE_GEN); emit_fp_i(kc, OP_FMUL_I, sub_s, sub_f, 1.0 / 512.0, ISA_RZ, 0, PIPE_FP32);
         emit_isetp_i(kc, p0, exp, 0u, ISA_CMP_NE, 1, 5u); emit_sel_r(kc, d->regs[0], norm, sub_s, p0); return d; }
     if (strcmp(name, "ue8m0_to_f32") == 0) {
         uint32_t br = eval_u32_int(kc, args[0], name), eb = tmp_r(kc, "u32"), sh = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32");
         uint32_t p0 = 1u + (kc->ifconv_pred++ % 6u), p1 = 1u + (kc->ifconv_pred++ % 6u); Val *d = dst_for(kc, "f32", hint, 0, 0);
-        emit_lop3_i(kc, eb, br, 0xFFu, 0xC0u, PIPE_GEN); emit_ri(kc, OP_SHF_L_I, sh, eb, 23u, ISA_RZ);
+        emit_lop_i(kc, eb, br, 0xFFu, 0xC0u, PIPE_GEN); emit_ri(kc, OP_SHF_L_I, sh, eb, 23u, ISA_RZ);
         emit_isetp_i(kc, p0, eb, 0u, ISA_CMP_EQ, 1, 5u); emit_sel_i(kc, t1, sh, 0x00400000u, p0, 1);
         emit_isetp_i(kc, p1, eb, 255u, ISA_CMP_EQ, 1, 5u); emit_sel_i(kc, d->regs[0], t1, 0u, p1, 1); return d; }
     if (strcmp(name, "pow2_ceil_e8m0_bits") == 0) {
@@ -1647,7 +1647,7 @@ static Val *eval_shfl_reduce(KernelCompiler *kc, const char *name, Skl2Expr *con
         if (d->regs[0] != v->regs[0]) emit_mov_r(kc, d->regs[0], v->regs[0]);
         for (size_t i = kRed[k].start; i < 5u; ++i) {
             emit_shfl(kc, OP_SHFL_BFLY, tmp, d->regs[0], kWM[i], 0);
-            emit_r2(kc, kRed[k].is_max ? OP_FMNMX_R : OP_FADD_R, d->regs[0], d->regs[0], tmp, kRed[k].is_max ? 1 : 0, kRed[k].is_max ? PIPE_GEN : PIPE_FP32); }
+            emit_r_two(kc, kRed[k].is_max ? OP_FMNMX_R : OP_FADD_R, d->regs[0], d->regs[0], tmp, kRed[k].is_max ? 1 : 0, kRed[k].is_max ? PIPE_GEN : PIPE_FP32); }
         return d; }
     return NULL; }
 static Val *eval_bar_intrinsic(KernelCompiler *kc, const char *name, Skl2Expr *const *args) {
@@ -1888,7 +1888,7 @@ static Val *eval_train_tma_intrinsic(KernelCompiler *kc, const char *name, Skl2E
         op->var_lat = 1u; op->is_store = 1u; return d; }
     if (strcmp(name, "cvt_f32x4_e2m1x4") == 0) {
         Val *v = eval_expr(kc, args[0], NULL); require_nregs(kc, v, 4u, name); uint32_t t0 = tmp_r(kc, "u32"), t1 = tmp_r(kc, "u32"); Val *d = dst_for(kc, "u32", hint, 1, 0);
-        emit_r2(kc, OP_F2FP_E2M1_PACK, t0, v->regs[1], v->regs[0], 0, PIPE_GEN); emit_r2(kc, OP_F2FP_E2M1_PACK, t1, v->regs[3], v->regs[2], 0, PIPE_GEN); emit_ri(kc, OP_PRMT_I, d->regs[0], t0, 0x7640u, t1); return d; }
+        emit_r_two(kc, OP_F2FP_E2M1_PACK, t0, v->regs[1], v->regs[0], 0, PIPE_GEN); emit_r_two(kc, OP_F2FP_E2M1_PACK, t1, v->regs[3], v->regs[2], 0, PIPE_GEN); emit_ri(kc, OP_PRMT_I, d->regs[0], t0, 0x7640u, t1); return d; }
     if (strcmp(name, "mbar_init") == 0) {
         kc_ensure_tma_urs(kc); uint32_t umb = (uint32_t)kc->ur_tma4 + 1u, uv = kc->ur_tma2;
         emit_u32_to_ur(kc, args[0], umb, name); emit_u32_to_ur(kc, args[1], uv, name);
@@ -1974,9 +1974,9 @@ static Val *eval_call_inner(KernelCompiler *kc, const char *name, Skl2Expr *cons
     for (size_t i = 0u; i < sizeof(kUn) / sizeof(kUn[0]); ++i) { if (strcmp(name, kUn[i].n) == 0) {
         uint32_t ar = kUn[i].inf ? eval_f32_arg(kc, args[0], name) : eval_u32_int(kc, args[0], name); Val *d = dst_for(kc, kUn[i].vt, hint, kUn[i].hm == 1u, kUn[i].hm == 2u); OpKind k = kUn[i].k;
         if (k == OP_MUFU) { emit_mufu(kc, d->regs[0], ar, kUn[i].imm); }
-        else if (k == OP_POPC || k == OP_BREV || k == OP_I2FP_U32) { emit_r1(kc, k, d->regs[0], ar, 0, k != OP_I2FP_U32, PIPE_GEN); }
-        else if (k == OP_LOP3_I) { emit_lop3_i(kc, d->regs[0], ar, kUn[i].imm, 0xC0u, PIPE_LOP3); }
-        else if (k == OP_F2FP_BF16_PACK) { emit_r2(kc, k, d->regs[0], ISA_RZ, ar, 0, PIPE_GEN); }
+        else if (k == OP_POPC || k == OP_BREV || k == OP_I2FP_U32) { emit_r_one(kc, k, d->regs[0], ar, 0, k != OP_I2FP_U32, PIPE_GEN); }
+        else if (k == OP_LOP3_I) { emit_lop_i(kc, d->regs[0], ar, kUn[i].imm, 0xC0u, PIPE_LOP3); }
+        else if (k == OP_F2FP_BF16_PACK) { emit_r_two(kc, k, d->regs[0], ISA_RZ, ar, 0, PIPE_GEN); }
         else { emit_ri(kc, k, d->regs[0], ar, kUn[i].imm, ISA_RZ); }
         return d; } }
     static const struct { const char *n, *vt; OpKind k; int fl, any_s; } kBin[] = {
@@ -1987,12 +1987,12 @@ static Val *eval_call_inner(KernelCompiler *kc, const char *name, Skl2Expr *cons
         uint32_t ar = inf ? eval_f32_arg(kc, args[0], name) : eval_u32_int(kc, args[0], name), br = inf ? eval_f32_arg(kc, args[1], name) : eval_u32_int(kc, args[1], name);
         Val *d = dst_for(kc, kBin[i].vt, hint, kBin[i].any_s, 0);
         if (kBin[i].k == OP_PRMT_I) { emit_ri(kc, OP_PRMT_I, d->regs[0], ar, 0x5410u, br); }
-        else if (kBin[i].k == OP_FMNMX_R) { emit_r2(kc, OP_FMNMX_R, d->regs[0], ar, br, kBin[i].fl, PIPE_GEN); }
-        else { emit_r2(kc, kBin[i].k, d->regs[0], br, ar, 0, PIPE_GEN); }
+        else if (kBin[i].k == OP_FMNMX_R) { emit_r_two(kc, OP_FMNMX_R, d->regs[0], ar, br, kBin[i].fl, PIPE_GEN); }
+        else { emit_r_two(kc, kBin[i].k, d->regs[0], br, ar, 0, PIPE_GEN); }
         return d; } }
     if (strcmp(name, "ctz") == 0) {
         uint32_t ar = eval_u32_int(kc, args[0], name), tmp = tmp_r(kc, "u32"); Val *d = dst_for(kc, "u32", hint, 0, 1);
-        emit_r1(kc, OP_BREV, tmp, ar, 0, 1, PIPE_GEN); emit_r1(kc, OP_FLO_U32_SH, d->regs[0], tmp, 0, 1, PIPE_GEN); return d; }
+        emit_r_one(kc, OP_BREV, tmp, ar, 0, 1, PIPE_GEN); emit_r_one(kc, OP_FLO_U32_SH, d->regs[0], tmp, 0, 1, PIPE_GEN); return d; }
     if (strcmp(name, "bswap64") == 0) {
         Val *a = as_u64(kc, eval_expr(kc, args[0], NULL)), *d = dst_for(kc, "u64", hint, 0, 0); uint32_t t0 = tmp_r(kc, "u32");
         emit_ri(kc, OP_PRMT_I, t0, a->regs[1], 0x0123u, ISA_RZ); emit_ri(kc, OP_PRMT_I, d->regs[1], a->regs[0], 0x0123u, ISA_RZ); emit_mov_r(kc, d->regs[0], t0); return d; }
@@ -2053,7 +2053,7 @@ static Val *eval_call_inner(KernelCompiler *kc, const char *name, Skl2Expr *cons
         uint32_t rk = eval_expr(kc, args[1], NULL)->regs[0], idx = eval_expr(kc, args[2], NULL)->regs[0], r_off = tmp_r(kc, "u32");
         Val *addr = alloc_val(kc, "u64", 1, NULL), *d = dst_for(kc, se->vtype, hint, 1, 0);
         emit_mul_u32_const(kc, r_off, idx, se->elem_bytes); if (se->offset != 0u) { emit_ri(kc, OP_IADD3_I, r_off, r_off, se->offset, ISA_RZ); }
-        emit_ri(kc, OP_SHF_L_I, addr->regs[0], rk, 24u, ISA_RZ); emit_r3(kc, OP_IADD3_R, addr->regs[0], addr->regs[0], r_off, ISA_RZ, 0, PIPE_GEN);
+        emit_ri(kc, OP_SHF_L_I, addr->regs[0], rk, 24u, ISA_RZ); emit_r_three(kc, OP_IADD3_R, addr->regs[0], addr->regs[0], r_off, ISA_RZ, 0, PIPE_GEN);
         CodeOp *o4 = emit_op(kc, OP_S2UR); o4->a = 7u; o4->b = ISA_SR_SWINHI; op_add_ur(&o4->uwrites, 7u); o4->var_lat = 1u;
         CodeOp *o5 = emit_op(kc, OP_MOV_U); o5->a = addr->regs[1]; o5->b = 7u; op_add_ur(&o5->ureads, 7u); op_add_r(&o5->writes, addr->regs[1]);
         set_recent_ptr(kc, addr); CodeOp *o6 = emit_op(kc, OP_LD_GEN32); o6->a = d->regs[0]; o6->b = addr->regs[0]; o6->c = kc->ur_desc;
@@ -2103,7 +2103,7 @@ static Val *eval_call_inner(KernelCompiler *kc, const char *name, Skl2Expr *cons
     if (strcmp(name, "silu") == 0) {
         uint32_t xr = eval_expr(kc, args[0], NULL)->regs[0], t0 = tmp_r(kc, "f32"), t1 = tmp_r(kc, "f32"), t2 = tmp_r(kc, "f32"), t3 = tmp_r(kc, "f32"); Val *d = dst_for(kc, "f32", hint, 0, 0);
         emit_fp_i(kc, OP_FMUL_I, t0, xr, -1.4426950408889634, ISA_RZ, 0, PIPE_FP32); emit_mufu(kc, t1, t0, ISA_MUFU_EX2);
-        emit_fp_i(kc, OP_FADD_I, t2, t1, 1.0, ISA_RZ, 0, PIPE_FP32); emit_mufu(kc, t3, t2, ISA_MUFU_RCP); emit_r2(kc, OP_FMUL_R, d->regs[0], xr, t3, 0, PIPE_FP32); return d; }
+        emit_fp_i(kc, OP_FADD_I, t2, t1, 1.0, ISA_RZ, 0, PIPE_FP32); emit_mufu(kc, t3, t2, ISA_MUFU_RCP); emit_r_two(kc, OP_FMUL_R, d->regs[0], xr, t3, 0, PIPE_FP32); return d; }
     if (strcmp(name, "u32_as_f32") == 0 || strcmp(name, "f32_as_u32") == 0) {
         Val ih; if (hint != NULL && hint->nregs == 1u) { ih = *hint; ih.vtype = strcmp(name, "u32_as_f32") == 0 ? "u32" : "f32"; hint = &ih; }
         Val *v = eval_expr(kc, args[0], hint), *r = (Val *)skl2_arena_alloc(kc->a, sizeof(Val)); *r = *v; r->vtype = strcmp(name, "u32_as_f32") == 0 ? "f32" : "u32"; return r; }
@@ -2178,12 +2178,12 @@ static Val *eval_expr(KernelCompiler *kc, const Skl2Expr *e, Val *hint) {
     if (e->kind == EXPR_UN) {
         Val *v = eval_expr(kc, e->a, NULL), *d = dst_for(kc, v->vtype, hint, 0, 0);
         if (strcmp(e->op, "-") == 0) {
-            if (strcmp(v->vtype, "f32") == 0) { emit_lop3_i(kc, d->regs[0], v->regs[0], 0x80000000u, 0x3Cu, PIPE_GEN); }
+            if (strcmp(v->vtype, "f32") == 0) { emit_lop_i(kc, d->regs[0], v->regs[0], 0x80000000u, 0x3Cu, PIPE_GEN); }
             else if (strcmp(v->vtype, "u64") == 0) { emit_iadd64(kc, d, NULL, v, 2); }
-            else { emit_r3(kc, OP_IADD3_R, d->regs[0], ISA_RZ, v->regs[0], ISA_RZ, 2, PIPE_GEN); }
+            else { emit_r_three(kc, OP_IADD3_R, d->regs[0], ISA_RZ, v->regs[0], ISA_RZ, 2, PIPE_GEN); }
         } else if (strcmp(e->op, "~") == 0) {
             if (strcmp(v->vtype, "f32") == 0) { skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "bitwise '~' cannot be applied to f32"); }
-            for (uint8_t i = 0u; i < d->nregs; ++i) { emit_lop3_i(kc, d->regs[i], v->regs[i], 0u, 0x0Fu, PIPE_GEN); }
+            for (uint8_t i = 0u; i < d->nregs; ++i) { emit_lop_i(kc, d->regs[i], v->regs[i], 0u, 0x0Fu, PIPE_GEN); }
         } else { skl2_fail(kc->err, "E_UNSUPPORTED_OP", kc->file, kc->cur_line, "unsupported runtime unary op '%s'", e->op); }
         return d; }
     if (e->kind == EXPR_BIN) { return eval_bin(kc, e->op, e->a, e->b, hint); }
@@ -2373,7 +2373,7 @@ static int can_pipeline_loop(const char *vtype, const char *var, const Skl2Expr 
 static void emit_step_add(KernelCompiler *kc, Val *dst_v, Val *src_v, const Skl2Expr *step_expr) {
     push_temps(kc); Skl2MetaVal sc;
     if (try_eval_int(kc, step_expr, &sc)) { emit_ri(kc, OP_IADD3_I, dst_v->regs[0], src_v->regs[0], (uint32_t)((uint64_t)sc.ival & 0xFFFFFFFFu), ISA_RZ); }
-    else { emit_r3(kc, OP_IADD3_R, dst_v->regs[0], src_v->regs[0], eval_expr(kc, step_expr, NULL)->regs[0], ISA_RZ, 0, PIPE_GEN); }
+    else { emit_r_three(kc, OP_IADD3_R, dst_v->regs[0], src_v->regs[0], eval_expr(kc, step_expr, NULL)->regs[0], ISA_RZ, 0, PIPE_GEN); }
     pop_temps(kc, NULL); }
 static void emit_pipe_loads(KernelCompiler *kc, const Skl2Stmt *st, size_t load_count, Skl2Map *bank, int8_t bar) {
     uint32_t bid = ++kc->batch_counter; push_temps(kc);
@@ -2858,7 +2858,7 @@ static int opt_pure_cse_eq(const CodeOp *x, const CodeOp *y) {
     return 0; }
 static int opt_try_const_reg(uint32_t r, CodeOp *const def_op[256], uint32_t *out_imm) { return (r == ISA_RZ || (r < 255u && def_op[r] != NULL && def_op[r]->kind == OP_MOV_I)) ? (*out_imm = r == ISA_RZ ? 0u : def_op[r]->imm, 1) : 0; }
 static int opt_bits_to_fval(uint32_t bits, double *out_fv) { float f = 0.0f; memcpy(&f, &bits, sizeof(f)); return isa_f32_bits((double)f) == bits ? (*out_fv = (double)f, 1) : 0; }
-static void opt_fold_1var_lop3(CodeOp *op, CodeOp *df) {
+static void fold_1_var_lop_3(CodeOp *op, CodeOp *df) {
     uint8_t codes[32], uniq[4] = {0}, nu = 0u;
     for (uint32_t b = 0u; b < 32u; ++b) {
         uint32_t m1 = (df->imm >> b) & 1u, m2 = (op->imm >> b) & 1u, c = 0u;
@@ -3154,7 +3154,7 @@ static void opt_peephole_alu(CodeOp *op, CodeOp *const def_op[256], const uint32
             if (df->b == ISA_RZ) opt_set_mov(op, ISA_RZ);
             else { op->kind = OP_F2FP_BF16_PACK; op->b = df->b; op->c = ISA_RZ; op->imm = 0u; op->d = 0u; op->flags = 0; op->pipe = PIPE_GEN; opt_refresh_scalar_reads(op); }
             return; }
-        if (df->kind == OP_LOP3_I && df->c == ISA_RZ) opt_fold_1var_lop3(op, df);
+        if (df->kind == OP_LOP3_I && df->c == ISA_RZ) fold_1_var_lop_3(op, df);
     }
 }
 typedef struct OpGprSlot { uint32_t *reg; uint8_t width, is_wr; } OpGprSlot;
@@ -4865,7 +4865,7 @@ static CodeOp *make_uni_op(Skl2Arena *a, OpKind k, uint32_t urd, uint32_t ub, ui
     if (uc < SKL2_UREG_LIMIT) op_add_ur(&u->ureads, uc);
     if ((k == OP_UIADD3_R || k == OP_UIMAD_R || k == OP_ULOP3_R) && ud < SKL2_UREG_LIMIT) op_add_ur(&u->ureads, ud);
     return u; }
-static int try_get_or_make_uni_alu_op(KernelCompiler *kc, const CodeOp *op, const int ur_of[256], const uint8_t has_imm[256], const uint32_t imm_of[256], CodeOp *uops[64], size_t *un) {
+static int make_uni_alu_op(KernelCompiler *kc, const CodeOp *op, const int ur_of[256], const uint8_t has_imm[256], const uint32_t imm_of[256], CodeOp *uops[64], size_t *un) {
     OpKind uk = OP_NOP; uint32_t ub = ISA_URZ, uc = ISA_URZ, ud = ISA_URZ, uimm = 0u, ue = 0u; int ufl = 0;
     if (op->kind == OP_SHF_L_I && op->flags == 0 && op->c == ISA_RZ && op->imm < 32u && op->b < 255u && ur_of[op->b] >= 0) { uk = OP_USHF_L_I; ub = (uint32_t)ur_of[op->b]; uimm = op->imm;
     } else if (op->kind == OP_SHF_R_I && op->b < 32u && op->c < 255u && ur_of[op->c] >= 0) { uk = OP_USHF_R_I; ub = op->b; uc = (uint32_t)ur_of[op->c]; ufl = op->flags;
@@ -4917,7 +4917,7 @@ static void opt_lower_uniform_alu(KernelCompiler *kc) {
                 int nu = op->b == ISA_RZ ? -1 : (op->b < 255u ? ur_of[op->b] : -1); uint8_t nh = op->b == ISA_RZ ? 1u : (op->b < 255u ? has_imm[op->b] : 0u);
                 uint32_t ni = op->b == ISA_RZ ? 0u : (op->b < 255u ? imm_of[op->b] : 0u);
                 ur_of[dst] = nu; has_imm[dst] = nh; imm_of[dst] = ni; if (set_dom) { dom_ur[dst] = nu; dom_hi[dst] = nh; dom_im[dst] = ni; } continue; }
-            int ureg = try_get_or_make_uni_alu_op(kc, op, ur_of, has_imm, imm_of, uops, &un);
+            int ureg = make_uni_alu_op(kc, op, ur_of, has_imm, imm_of, uops, &un);
             if (ureg >= 0) {
                 opt_set_mov_i(op, 0u); op->kind = OP_MOV_U; op->b = (uint32_t)ureg; op_add_ur(&op->ureads, (uint32_t)ureg);
                 ur_of[dst] = ureg; has_imm[dst] = 0u; if (set_dom) { dom_ur[dst] = ureg; dom_hi[dst] = 0u; } continue; } }

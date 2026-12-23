@@ -44,7 +44,7 @@ static int32_t ShapeMoeTensor(uint32_t tensor_kind,
 	}
 }
 
-int32_t SparkStagePackShapeEveryLayerCommon(uint32_t tensor_kind,
+int32_t SparkPackShapeEveryCommon(uint32_t tensor_kind,
 	const SparkStagePackGeometryTable *geometry, SparkStagePackTensorShape *shape)
 {
 	if (geometry == 0 || shape == 0) {
@@ -66,7 +66,7 @@ int32_t SparkStagePackShapeEveryLayerCommon(uint32_t tensor_kind,
 	}
 }
 
-int32_t SparkStagePackShapeGdnCommon(uint32_t tensor_kind,
+int32_t SparkPackShapeGdnCommon(uint32_t tensor_kind,
 	const SparkStagePackGeometryTable *geometry, SparkStagePackTensorShape *shape)
 {
 	if (geometry == 0 || shape == 0) {

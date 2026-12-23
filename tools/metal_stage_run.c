@@ -92,9 +92,9 @@ static uint64_t NowNs(void)
 typedef const SparkStageRunnerModelInterface *(*RunModelGetter)(void);
 typedef const SparkStageRunnerModelInterface *(*RunModelAt)(uint32_t tp_degree);
 
-static const RunModelGetter run_models[] = { SparkQwen38_27bDeviceStageModel, SparkDaisyrose27bDeviceStageModel, SparkMimo26DistillQwen9bDeviceStageModel,
-	SparkGemma4_26bDeviceStageModel, SparkGemma4_31bDeviceStageModel,
-	SparkMuseGlimmerDeviceStageModel, SparkQwen38FlashDeviceStageModel, SparkQwen35_4bDeviceStageModel, SparkQwen35_2bDeviceStageModel };
+static const RunModelGetter run_models[] = { spark_qwen_device_stage_model, SparkDaisyroseDeviceStageModel, SparkMimoDeviceStageModel,
+	spark_gemma_device_stage_model, spark_b_device_stage_model,
+	SparkMuseGlimmerDeviceModel, SparkQwenDeviceStageModel, SparkQwen35_4bDeviceStageModel, SparkQwen35_2bDeviceStageModel };
 static const RunModelAt run_models_at[] = { SparkQwen38_27bDeviceStageModelAt, SparkDaisyrose27bDeviceStageModelAt,
 	SparkMimo26DistillQwen9bDeviceStageModelAt, SparkQwen38FlashDeviceStageModelAt,
 	SparkGemma4_26bDeviceStageModelAt, SparkGemma4_31bDeviceStageModelAt, SparkGemma4_12bDeviceStageModelAt,
@@ -1035,7 +1035,7 @@ static SparkStatus SpecGreedy(Session *session, const RunOptions *options, const
 		status = SparkSpeculationLookupIndexAppend(&index,history,length);
 		memset(matches,0,sizeof(matches));
 		if ( status == SPARK_STATUS_OK && speculate != 0u &&
-			SparkSpeculationLookupIndexFindRanked(&index,history,RUN_LOOKUP_MAX_MATCH,RUN_LOOKUP_CANDIDATES,matches,RUN_TREE_MATCHES,&match_count) == SPARK_STATUS_OK &&
+			SparkSpeculationIndexFindRanked(&index,history,RUN_LOOKUP_MAX_MATCH,RUN_LOOKUP_CANDIDATES,matches,RUN_TREE_MATCHES,&match_count) == SPARK_STATUS_OK &&
 			match_count != 0u )
 		{
 			drafts = length - 1u - matches[0].source_end;

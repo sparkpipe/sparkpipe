@@ -1012,7 +1012,7 @@ fail:
     return status;
 }
 
-static void SparkDestroyCollectedLinkUnitPaths(char **paths, uint32_t path_count)
+static void SparkDestroyLinkUnitPaths(char **paths, uint32_t path_count)
 {
     uint32_t path_index;
     if (paths == 0) return;
@@ -1115,7 +1115,7 @@ static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriver
             "\"device_memcpy_bytes_per_submit_ceiling\": %llu, "
             "\"operation\": \"%s\", \"module_id\": \"%s\", \"configuration\": ", operation_index,
             program_name, resolved_operation->program->program_id, resolved_operation->program->max_inflight,
-            SparkModelProgramCompletionModeToString(resolved_operation->program->completion_mode),
+            SparkProgramCompletionModeString(resolved_operation->program->completion_mode),
             resolved_operation->program->scheduling.flags, resolved_operation->program->scheduling.max_active_slots,
             resolved_operation->program->scheduling.max_new_tokens,
             (unsigned long long)resolved_operation->program->scheduling.target_latency_ns,
@@ -1140,7 +1140,7 @@ static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriver
                     "\"destroy_symbol\": \"%s\", \"link_unit\": \"link_units/%s.%s\" }%s\n", target,
                     resolved_operation->artifact.module_abi_version, validation_recipe,
                     resolved_operation->artifact.artifact_sha256,
-                    SparkModuleLinkUnitKindToString(resolved_operation->artifact.link_unit_kind),
+                    SparkModuleKindToString(resolved_operation->artifact.link_unit_kind),
                     resolved_operation->artifact.initialize_symbol, resolved_operation->artifact.execute_symbol,
                     resolved_operation->artifact.admit_symbol, resolved_operation->artifact.snapshot_symbol,
                     resolved_operation->artifact.destroy_symbol, resolved_operation->artifact.artifact_sha256,
@@ -1369,7 +1369,7 @@ static SparkStatus SparkBuildLoadedModelStage(const SparkDriverCompileRequest *r
     memcpy(report->model_description_sha256, description->source_sha256, sizeof(report->model_description_sha256));
     memcpy(report->compiled_program_sha256, driver_image->compiled_program_sha256, sizeof(report->compiled_program_sha256));
 cleanup:
-    SparkDestroyCollectedLinkUnitPaths(collected_link_unit_paths, driver_image->unique_link_unit_count);
+    SparkDestroyLinkUnitPaths(collected_link_unit_paths, driver_image->unique_link_unit_count);
     if (status != SPARK_STATUS_OK) {
         SparkDriverBuildImageDestroy(driver_image);
         if (report->driver_path[0] != '\0') {

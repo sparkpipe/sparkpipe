@@ -47,17 +47,17 @@ typedef struct SparkHiddenTransportRdmaV4Identity {
     char sink_host[SPARK_HIDDEN_TRANSPORT_RDMA_CONTROL_HOST_BYTES];
 } SparkHiddenTransportRdmaV4Identity;
 
-uint64_t SparkHiddenTransportRdmaControlMonotonicNs(void);
-uint64_t SparkHiddenTransportRdmaControlDeadlineNs(uint32_t timeout_milli);
-SparkStatus SparkHiddenTransportRdmaControlSetNonblocking(int32_t fd);
-SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(int32_t fd, void *buffer, uint64_t bytes,
+uint64_t SparkHiddenControlMonotonicNs(void);
+uint64_t SparkHiddenControlDeadlineNs(uint32_t timeout_milli);
+SparkStatus SparkHiddenControlSetNonblocking(int32_t fd);
+SparkStatus SparkHiddenReadFullDeadline(int32_t fd, void *buffer, uint64_t bytes,
     uint64_t deadline_ns);
-SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(int32_t fd, const void *buffer, uint64_t bytes,
+SparkStatus SparkHiddenWriteFullDeadline(int32_t fd, const void *buffer, uint64_t bytes,
     uint64_t deadline_ns);
-SparkStatus SparkHiddenTransportRdmaControlFenceSession(int32_t fd);
-SparkStatus SparkHiddenTransportRdmaV4ValidatePeerIdentity(const SparkHiddenTransportRdmaV4Identity *local_identity,
+SparkStatus SparkHiddenControlFenceSession(int32_t fd);
+SparkStatus SparkHiddenValidatePeerIdentity(const SparkHiddenTransportRdmaV4Identity *local_identity,
     const SparkHiddenTransportRdmaV4Identity *peer_identity);
-SparkStatus SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(int32_t fd,
+SparkStatus SparkHiddenExchangeCompatibilityHello(int32_t fd,
     uint64_t deadline_ns, const SparkHiddenTransportRdmaV4Identity *local_identity,
     SparkHiddenTransportRdmaV4Identity *peer_identity_out);
 

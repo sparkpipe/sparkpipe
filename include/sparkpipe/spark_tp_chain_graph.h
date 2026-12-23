@@ -97,7 +97,7 @@ static inline SparkStatus SparkTpChainArm(const SparkTpChainCollectives *collect
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus SparkTpChainGraphPreLaunch(
+static inline SparkStatus SparkTpChainPreLaunch(
 	const SparkTpChainCollectives *collectives,
 	SparkDeviceQueue *stream)
 {
@@ -152,7 +152,7 @@ static inline SparkStatus SparkTpChainSettle(
 	return status;
 }
 
-static inline uint32_t SparkTpChainGraphBucketIndex(uint32_t rows)
+static inline uint32_t SparkTpChainBucketIdx(uint32_t rows)
 {
 	uint32_t index = 0u;
 	if (rows > SPARK_TP_CHAIN_GRAPH_POW2_ROWS) {
@@ -166,13 +166,13 @@ static inline uint32_t SparkTpChainGraphBucketIndex(uint32_t rows)
 	return index;
 }
 
-static inline uint32_t SparkTpChainGraphBucketRows(uint32_t rows)
+static inline uint32_t SparkTpChainBucketRows(uint32_t rows)
 {
 	uint32_t index;
 	if (rows == 0u || rows > SPARK_TP_CHAIN_GRAPH_MAX_ROWS) {
 		return 0u;
 	}
-	index = SparkTpChainGraphBucketIndex(rows);
+	index = SparkTpChainBucketIdx(rows);
 	return index < SPARK_TP_CHAIN_GRAPH_POW2_BUCKETS
 		? (1u << index)
 		: SPARK_TP_CHAIN_GRAPH_POW2_ROWS +
@@ -190,7 +190,7 @@ static inline SparkDeviceProgram **SparkTpChainGraphEntry(
 	if (rows == 0u || rows > SPARK_TP_CHAIN_GRAPH_MAX_ROWS) {
 		return 0;
 	}
-	return &table->program[regime][SparkTpChainGraphBucketIndex(rows)];
+	return &table->program[regime][SparkTpChainBucketIdx(rows)];
 }
 
 static inline SparkStatus spark_tp_destroy_slot(
@@ -221,7 +221,7 @@ static inline SparkStatus spark_tp_destroy_slot(
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus SparkTpChainGraphTableDestroy(
+static inline SparkStatus SparkTpChainDestroyTable(
 	SparkTpChainGraphTable *table,
 	SparkDeviceQueue *queue)
 {

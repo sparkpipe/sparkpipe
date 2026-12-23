@@ -453,7 +453,7 @@ void SparkStageRunnerDestroy(SparkStageRunner *runner) {
     runner->private_state = 0;
 }
 
-uint32_t SparkStageRunnerKvLayerCount(const SparkStageRunner *r) {
+uint32_t SparkRunnerKvCount(const SparkStageRunner *r) {
     const DeviceServing *s = dsr_of(r);
     return s != 0 ? SparkDeviceStageRunnerGeometry(s->device)->kv_layer_count : 0u;
 }
@@ -461,7 +461,7 @@ uint32_t SparkStageRunnerKvLayerCount(const SparkStageRunner *r) {
 SparkStatus SparkStageRunnerAttachKv(SparkStageRunner *r, const SparkStageRunnerKv *kv) {
     DeviceServing *s = dsr_of(r);
     if (s == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    return SparkDeviceStageRunnerAttachKv(s->device, kv);
+    return SparkDeviceRunnerAttachKv(s->device, kv);
 }
 
 uint64_t SparkStageRunnerRecurrentBytes(const SparkStageRunner *r) {
@@ -476,7 +476,7 @@ uint32_t SparkStageRunnerVerifyCapable(const SparkStageRunner *r) {
         s->model->keep_rows != 0) ? 1u : 0u;
 }
 
-uint64_t SparkStageRunnerTakeCaptureNs(SparkStageRunner *r) {
+uint64_t SparkRunnerTakeCaptureNs(SparkStageRunner *r) {
     (void)r;
     return 0u;
 }
@@ -488,7 +488,7 @@ SparkStatus SparkStageRunnerKeepRows(SparkStageRunner *r, const uint32_t *kept,
     return SparkDeviceStageRunnerKeepRows(s->device, kept, sequences);
 }
 
-uint32_t SparkStageRunnerTreeVerifyCapable(const SparkStageRunner *runner) {
+uint32_t SparkRunnerTreeVerifyCapable(const SparkStageRunner *runner) {
     const DeviceServing *s = dsr_of(runner);
     SparkDeviceStageRunnerInfo info;
     if (s == 0 || SparkStageRunnerVerifyCapable(runner) == 0u ||
@@ -498,8 +498,8 @@ uint32_t SparkStageRunnerTreeVerifyCapable(const SparkStageRunner *runner) {
     return info.tree_verify != 0u ? 1u : 0u;
 }
 
-uint32_t SparkStageRunnerTreeSlotGrain(const SparkStageRunner *r) {
-    return SparkStageRunnerTreeVerifyCapable(r) != 0u ? SPARK_DEVICE_RUNNER_TREE_SLOT_GRAIN : 0u;
+uint32_t SparkRunnerTreeSlotGrain(const SparkStageRunner *r) {
+    return SparkRunnerTreeVerifyCapable(r) != 0u ? SPARK_DEVICE_RUNNER_TREE_SLOT_GRAIN : 0u;
 }
 
 SparkStatus SparkStageRunnerKeepPath(SparkStageRunner *runner, const uint32_t *path_rows,
@@ -548,7 +548,7 @@ const uint16_t *SparkStageRunnerTapRows(const SparkStageRunner *r, uint32_t s, u
     return 0;
 }
 
-uint32_t SparkStageRunnerTapFirstRow(const SparkStageRunner *r) {
+uint32_t SparkRunnerTapFirstRow(const SparkStageRunner *r) {
     (void)r;
     return 0u;
 }
@@ -560,7 +560,7 @@ SparkStatus SparkStageRunnerRecurrentCopy(SparkStageRunner *runner, uint32_t to_
     if (s == 0 || (queue != 0 && queue != SparkDeviceStageRunnerQueue(s->device))) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    status = SparkDeviceStageRunnerRecurrentCopy(s->device, to_buffer, slot,
+    status = SparkDeviceRunnerRecurrentCopy(s->device, to_buffer, slot,
         (SparkDeviceAddress)(uintptr_t)buffer, bytes);
     if (status == SPARK_STATUS_OK && queue == 0) {
         status = SparkDeviceQueueWait(SparkDeviceStageRunnerQueue(s->device),

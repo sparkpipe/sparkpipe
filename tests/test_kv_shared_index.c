@@ -104,7 +104,7 @@ static void TestClearHolder(void)
 	assert(SparkKvSharedIndexPublish(&dead,ready,identity,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
 	assert(SparkKvSharedIndexFind(&live,identity,64u,&view) == ready && SparkKvSharedIndexAcquire(&live,ready,view.generation) == SPARK_STATUS_OK);
 	assert(SparkKvSharedIndexReserve(&dead,&writing,&generation) == SPARK_STATUS_OK);
-	assert(SparkKvSharedIndexClearHolder(memory,bytes,5u) == 1u);
+	assert(SparkKvSharedClearHolder(memory,bytes,5u) == 1u);
 	assert(atomic_load(&live.slots[writing].state) == SPARK_KV_SHARED_SLOT_FREE);
 	assert(atomic_load(&live.slots[ready].holders) == SparkKvSharedIndexBit(6u));
 	assert(atomic_load(&live.slots[ready].state) == SPARK_KV_SHARED_SLOT_READY);

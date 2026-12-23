@@ -2201,7 +2201,7 @@ static void SparkWeightdKvPoolDetachConnection(SparkWeightdServer *server,uint32
 	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX && connection->kv_pool_count != 0u; index++) {
 		SparkWeightdKvPool *pool = &server->kv_pools[index];
 		if ( pool->generation == 0u || pool->shared == 0u || (holder = SparkWeightdKvPoolHolder(pool,connection_index + 1u)) == SPARK_KV_SHARED_NO_HOLDER ) continue;
-		freed = SparkKvSharedIndexClearHolder(pool->metadata_map,pool->metadata_bytes,holder); pool->holder_mask &= ~(UINT64_C(1) << holder);
+		freed = SparkKvSharedClearHolder(pool->metadata_map,pool->metadata_bytes,holder); pool->holder_mask &= ~(UINT64_C(1) << holder);
 		pool->holder_connection[holder] = 0u; connection->kv_pool_count--;
 		fprintf(stderr,"weightd kv shared pool holder left label=%s generation=%llu holder=%u writing_slots_freed=%u holders_left=%u\n",pool->label,
 			(uint64_t)pool->generation,holder,freed,(uint32_t)__builtin_popcountll(pool->holder_mask));
@@ -2360,7 +2360,7 @@ static uint32_t SparkWeightdServerOnKvSharedAttach(SparkWeightdServer *server,Sp
 			pool = &server->kv_pools[slot];
 			fprintf(stderr,"weightd kv shared pool attach rolled back label=%s generation=%llu holder=%u: the metadata fd could not be duplicated (errno %d)\n",
 				pool->label,(uint64_t)pool->generation,holder,errno);
-				(void)SparkKvSharedIndexClearHolder(pool->metadata_map,pool->metadata_bytes,holder);
+				(void)SparkKvSharedClearHolder(pool->metadata_map,pool->metadata_bytes,holder);
 			pool->holder_mask &= ~(UINT64_C(1) << holder); pool->holder_connection[holder] = 0u; connection->kv_pool_count--;
 			if ( pool->holder_mask == 0u ) pool->detached_ns = SparkMonotonicNs();
 			status = SPARK_STATUS_IO_ERROR;
@@ -2511,7 +2511,7 @@ static uint32_t SparkWeightdServerOnEvict(SparkWeightdServer *server, SparkWeigh
         SparkWeightdLeaseTable *leases = server->arenas[arena_slot].leases;
         uint32_t lane_released = 0u;
         if (leases == 0) continue;
-        if (SparkWeightdLeaseReleaseForLane(leases,request->target_lane, &lane_released) == SPARK_STATUS_OK) released += lane_released;
+        if (SparkWeightdLeaseReleaseLane(leases,request->target_lane, &lane_released) == SPARK_STATUS_OK) released += lane_released;
     }
     (void)pthread_mutex_lock(&server->lane_lock);
     {

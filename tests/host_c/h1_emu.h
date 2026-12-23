@@ -787,7 +787,7 @@ static inline uint8_t *H1KvShardSlotAddr(const LmKvShardView *view, uint32_t seq
 	phys = view->pages.page_table[(uint64_t)seq * view->pages.page_table_stride + page];
 	if ( phys == LM_KV_PAGE_UNMAPPED || phys >= view->pages.pool_page_count )
 		return 0;
-	sip = view->shard.degree > 1u ? SparkKvShardSlotInPage(view->shard, page_slots, pos) : (pos % page_slots);
+	sip = view->shard.degree > 1u ? SparkKvShardPageSlot(view->shard, page_slots, pos) : (pos % page_slots);
 	return view->pages.pool + (uint64_t)phys * page_bytes + (uint64_t)sip * slot_bytes;
 }
 

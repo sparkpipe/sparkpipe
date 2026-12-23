@@ -480,7 +480,7 @@ static inline SparkStatus M4LayerTensors(void *model, uint32_t index, CudaStageT
 {
 	M4State *s = (M4State *)model;
 	M4Layer *L = &s->layers[index];
-	const uint32_t is_nope = SparkMistral4IsNope(index), kv_sh = SparkMistral4IsKvShared(index), has_idx = SparkMistral4HasFullIndexer(index);
+	const uint32_t is_nope = SparkMistral4IsNope(index), kv_sh = Mistral4IsKvShared(index), has_idx = Mistral4HasIndexer(index);
 	const uint32_t qk_nope = is_nope != 0u ? M4_QK_NOPE_NOPE : M4_QK_NOPE_ROPE;
 	const uint64_t H = M4_HIDDEN, b2 = sizeof(uint16_t);
 	CudaStageTensorsAdd(t, "input_norm", "bf16", H * b2, (const void **)&L->input_norm, 0u);
@@ -538,8 +538,8 @@ static inline SparkStatus M4Arrange(void *model)
 	{
 		M4Layer *L = &s->layers[i];
 		L->is_nope = SparkMistral4IsNope(i);
-		L->kv_shared = SparkMistral4IsKvShared(i);
-		L->has_idx = SparkMistral4HasFullIndexer(i);
+		L->kv_shared = Mistral4IsKvShared(i);
+		L->has_idx = Mistral4HasIndexer(i);
 		if ( L->kv_shared == 0u )
 		{
 			L->kv_slot = kv_n++;

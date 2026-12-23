@@ -291,7 +291,7 @@ static SparkStatus NemHMoeStep(NemHState *state, const SparkDeviceFrame *frame, 
 	SPARK_TRY(st, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights,
 		v->moe_latent != 0u ? state->moe_lat : state->partial, &route));
 	if ( st == SPARK_STATUS_OK && v->moe_latent != 0u ) {
-		st = SparkDeviceStageAllReduceWidth(s, frame->queue, state->moe_lat, rows, edim);
+		st = SparkDeviceAllReduceWidth(s, frame->queue, state->moe_lat, rows, edim);
 		SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->moe_lat, edim, &l->fc2_lat, state->partial, v->hidden, rows, edim, v->hidden));
 	}
 	if ( st == SPARK_STATUS_OK && state->share_rows != 0u ) {

@@ -850,7 +850,7 @@ void SparkKvPageStoreDestroy(SparkKvPageStore *store)
 	store->file_descriptor = -1;
 }
 
-SparkStatus SparkKvPageStoreWaitForTransfers(SparkKvPageStore *store)
+SparkStatus SparkKvWaitForTransfers(SparkKvPageStore *store)
 {
 	SparkKvPageStoreWorker *worker;
 	uint32_t index;
@@ -1016,7 +1016,7 @@ static SparkStatus page_store_readback_locked(SparkKvPageStoreWorker *worker,uin
 	SPARK_FAIL(SPARK_STATUS_BUSY);
 }
 
-SparkStatus SparkKvPageStoreRecordDigest(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation,uint8_t digest[SPARK_KV_PAGE_STORE_DIGEST_BYTES])
+SparkStatus SparkKvStoreRecordDigest(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation,uint8_t digest[SPARK_KV_PAGE_STORE_DIGEST_BYTES])
 {
 	SparkKvPageStoreWorker *worker;
 	SparkStatus status = SPARK_STATUS_OK;
@@ -1227,7 +1227,7 @@ static SparkStatus page_store_invalidate_locked(SparkKvPageStoreWorker *worker,u
 	return(release_backing_slot_locked(worker,logical_page_index,worker->backing_slots_by_logical_page[logical_page_index]));
 }
 
-SparkStatus SparkKvPageStoreValidateRecord(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation)
+SparkStatus SparkKvStoreValidateRecord(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation)
 {
 	SparkKvPageStoreWorker *worker;
 	SparkStatus status;
@@ -1290,7 +1290,7 @@ SparkStatus SparkKvPageStoreRekey(SparkKvPageStore *store,uint32_t from_page,uin
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkKvPageStoreInvalidatePair(SparkKvPageStore *first,SparkKvPageStore *second,uint32_t logical_page_index,uint64_t generation)
+SparkStatus SparkKvStoreInvalidatePair(SparkKvPageStore *first,SparkKvPageStore *second,uint32_t logical_page_index,uint64_t generation)
 {
 	SparkKvPageStoreWorker *left,*right;
 	SparkKvPageStore *swap;

@@ -158,7 +158,7 @@ int main(void)
     assert(dlsym(loaded_driver.dynamic_library, "SparkTestDoubleExecute") == 0);
     assert(strcmp(loaded_driver.interface->descriptor->model_id, "sparkpipe.firmware.demo") == 0);
     assert(strcmp(loaded_driver.interface->descriptor->stage_name, "cpu_stage") == 0);
-    program = SparkFindLoadedModelDriverProgram(&loaded_driver, "decode");
+    program = SparkFindLoadedDriverProgram(&loaded_driver, "decode");
     assert(program != 0);
 
     memset(&completion_state, 0, sizeof(completion_state));
@@ -346,7 +346,7 @@ int main(void)
                sizeof(error_buffer)) == SPARK_STATUS_OK);
     assert(dlsym(loaded_driver.dynamic_library, "SparkTestAffineArchiveExecute") == 0);
     assert(dlsym(loaded_driver.dynamic_library, "SparkTestAffineApply") == 0);
-    program = SparkFindLoadedModelDriverProgram(&loaded_driver, "decode");
+    program = SparkFindLoadedDriverProgram(&loaded_driver, "decode");
     assert(program != 0);
     memset(&completion_state, 0, sizeof(completion_state));
     SparkModelDriverInitializeCreateRequest(&create_request);

@@ -245,7 +245,7 @@ static void *device_collective_completion_thread(void *argument)
     return 0;
 }
 
-SparkStatus SparkTpDeviceCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
+SparkStatus SparkTpCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
     SparkTpDeviceCollectiveConfig *config)
 {
     if ( topology == 0 || config == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -336,7 +336,7 @@ static volatile uint64_t *device_collective_cancel_cell(const SparkTpDeviceColle
     return (volatile uint64_t *)(implementation->mesh_buffer + collective_cancel_cell_offset(band_index));
 }
 
-SparkStatus SparkTpDeviceCollectiveMeshTopology(uint32_t rank,uint32_t degree,
+SparkStatus SparkTpCollectiveMeshTopology(uint32_t rank,uint32_t degree,
     const uint32_t *mesh_ranks,SparkWeightdMeshTopology *topology)
 {
     uint32_t seen = 0u;
@@ -1174,7 +1174,7 @@ static SparkStatus device_collective_acquire_lane(const SparkTpDeviceCollectiveC
     SparkStatus status;
     uint32_t lane,requested = SPARK_WEIGHTD_LANE_NONE;
     SparkWeightdClient *owner = config->mesh_lane_client;
-    status = SparkTpDeviceCollectiveMeshTopology(config->tp_rank,config->tp_degree,
+    status = SparkTpCollectiveMeshTopology(config->tp_rank,config->tp_degree,
         config->mesh_ranks,&implementation->mesh_topology);
     if (status != SPARK_STATUS_OK) return status;
     for (uint32_t i=0u; i<config->tp_degree; i++) {

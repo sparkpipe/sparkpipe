@@ -77,7 +77,7 @@ SparkStatus SparkWeightdLazyPackDetach(SparkWeightdLazyPack *pack, uint64_t time
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdLazyPackTakeMeshMapping(SparkWeightdLazyPack *pack, void **mapping,
+SparkStatus SparkWeightdTakeMeshMapping(SparkWeightdLazyPack *pack, void **mapping,
 	uint64_t *bytes)
 {
 	if (pack == 0 || mapping == 0 || bytes == 0) {
@@ -701,7 +701,7 @@ SparkStatus SparkWeightdLazyPackSlice(const SparkWeightdLazyPack *pack,
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkWeightdLazyPackPrivateSlice(SparkWeightdLazyPack *pack,
+SparkStatus SparkWeightdPackPrivateSlice(SparkWeightdLazyPack *pack,
 	uint64_t offset, uint64_t bytes, void **pointer)
 {
 	if (pointer == 0) {

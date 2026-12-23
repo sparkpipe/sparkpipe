@@ -228,7 +228,7 @@ static SparkStatus Ernie55Moe(Ernie55State *state, const SparkDeviceFrame *frame
 	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->moe_lat, l->latent_norm, state->moe_lat, &ln));
 	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts, state->moe_lat));
 	SPARK_TRY(st, SparkOpsRouteCombine(s->ops, frame->queue, state->experts.out, state->moe_lat, &route));
-	SPARK_TRY(st, SparkDeviceStageAllReduceWidth(s, frame->queue, state->moe_lat, rows, kMoeLatent));
+	SPARK_TRY(st, SparkDeviceAllReduceWidth(s, frame->queue, state->moe_lat, rows, kMoeLatent));
 	const uint64_t lat_bytes = (uint64_t)state->latent_rows * sizeof(uint16_t), lat_off = (uint64_t)s->tp_rank * lat_bytes;
 	for ( uint32_t r = 0u; r < rows && st == SPARK_STATUS_OK; r++ )
 		st = SparkDeviceCopy(frame->queue, SparkTensorSlice(state->moe_lat_local, (uint64_t)r * lat_bytes, lat_bytes).range,

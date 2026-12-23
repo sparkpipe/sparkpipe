@@ -31,7 +31,7 @@ static uint32_t TestSpans(const uint32_t *lanes,const uint32_t *positions,uint32
 	waves = 0u;
 	for (first=0u; first<rows; first+=count)
 	{
-		count = SparkRowLayoutRoundSpanWaveRowCount(first,rows,lanes,SparkRowLayoutDenseLaneOrdinal,&dense,boundary != 0u ? TestRowRegime : 0,&regime,maximum_rows);
+		count = SparkRowSpanWaveRows(first,rows,lanes,SparkRowDenseLaneOrdinal,&dense,boundary != 0u ? TestRowRegime : 0,&regime,maximum_rows);
 		if ( count == 0u || waves >= capacity )
 			return(UINT32_MAX);
 		spans[waves++] = count;
@@ -78,7 +78,7 @@ int main(void)
 	waves = TestSpans(lanes,positions,4u,2u,2048u,16u,spans,64u);
 	CHECK(waves == 1u && spans[0] == 4u,"rounds in one regime merge");
 	dense.lane_count = 1u;
-	CHECK(SparkRowLayoutRoundSpanWaveRowCount(4u,4u,lanes,SparkRowLayoutDenseLaneOrdinal,&dense,0,0,16u) == 0u,"first row past the batch yields no wave");
+	CHECK(SparkRowSpanWaveRows(4u,4u,lanes,SparkRowDenseLaneOrdinal,&dense,0,0,16u) == 0u,"first row past the batch yields no wave");
 	sum = 0u;
 	for (row=0u; row<40u; row++)
 	{
@@ -97,8 +97,8 @@ int main(void)
 		static const uint32_t expected[9] = { 0u, 3u, 6u, 8u, 1u, 4u, 7u, 2u, 5u };
 		uint32_t order[9],grouped[9],grouped_positions[9];
 		TestRegime regime;
-		CHECK(SparkRowLayoutLaneMajorOrder(9u,round_major,order) == SPARK_STATUS_OK && memcmp(order,expected,sizeof(order)) == 0,"lane-major order groups each lane's rows by first appearance and keeps their order");
-		CHECK(SparkRowLayoutLaneMajorOrder(0u,round_major,order) == SPARK_STATUS_INVALID_ARGUMENT,"an empty batch has no order");
+		CHECK(SparkRowLaneMajorOrder(9u,round_major,order) == SPARK_STATUS_OK && memcmp(order,expected,sizeof(order)) == 0,"lane-major order groups each lane's rows by first appearance and keeps their order");
+		CHECK(SparkRowLaneMajorOrder(0u,round_major,order) == SPARK_STATUS_INVALID_ARGUMENT,"an empty batch has no order");
 		for (row=0u; row<9u; row++)
 		{
 			grouped[row] = round_major[order[row]];
@@ -106,16 +106,16 @@ int main(void)
 		}
 		regime.positions = grouped_positions;
 		regime.boundary = 2048u;
-		CHECK(SparkRowLayoutLaneSpanWaveRowCount(0u,9u,grouped,0,0,16u) == 4u,"a lane-span wave stops at the next lane");
-		CHECK(SparkRowLayoutLaneSpanWaveRowCount(0u,9u,grouped,0,0,3u) == 3u,"a lane-span wave stops at the cap");
-		CHECK(SparkRowLayoutLaneSpanWaveRowCount(0u,9u,grouped,TestRowRegime,&regime,16u) == 3u,"a lane-span wave stops at a regime change");
-		CHECK(SparkRowLayoutLaneSpanWaveRowCount(7u,9u,grouped,0,0,16u) == 2u && SparkRowLayoutLaneSpanWaveRowCount(9u,9u,grouped,0,0,16u) == 0u,"the last lane spans to the end and nothing follows it");
-		CHECK(SparkRowLayoutPackedSpanWaveRowCount(0u,9u,grouped,0,0,16u,8u) == 9u,"a packed wave takes whole lane spans up to the row cap");
-		CHECK(SparkRowLayoutPackedSpanWaveRowCount(0u,9u,grouped,0,0,8u,8u) == 7u,"a packed wave never cuts a following lane span");
-		CHECK(SparkRowLayoutPackedSpanWaveRowCount(0u,9u,grouped,0,0,16u,2u) == 7u,"a packed wave stops at the span cap");
-		CHECK(SparkRowLayoutPackedSpanWaveRowCount(0u,9u,grouped,0,0,3u,8u) == 3u,"a lane span longer than the cap splits as before");
-		CHECK(SparkRowLayoutPackedSpanWaveRowCount(0u,9u,grouped,TestRowRegime,&regime,16u,8u) == 3u,"a packed wave stops at a regime change");
-		CHECK(SparkRowLayoutPackedSpanWaveRowCount(4u,9u,grouped,0,0,16u,8u) == 5u && SparkRowLayoutPackedSpanWaveRowCount(9u,9u,grouped,0,0,16u,8u) == 0u,"a packed wave starts at any lane and nothing follows the last");
+		CHECK(SparkRowLaneWaveRows(0u,9u,grouped,0,0,16u) == 4u,"a lane-span wave stops at the next lane");
+		CHECK(SparkRowLaneWaveRows(0u,9u,grouped,0,0,3u) == 3u,"a lane-span wave stops at the cap");
+		CHECK(SparkRowLaneWaveRows(0u,9u,grouped,TestRowRegime,&regime,16u) == 3u,"a lane-span wave stops at a regime change");
+		CHECK(SparkRowLaneWaveRows(7u,9u,grouped,0,0,16u) == 2u && SparkRowLaneWaveRows(9u,9u,grouped,0,0,16u) == 0u,"the last lane spans to the end and nothing follows it");
+		CHECK(SparkRowPackedWaveRows(0u,9u,grouped,0,0,16u,8u) == 9u,"a packed wave takes whole lane spans up to the row cap");
+		CHECK(SparkRowPackedWaveRows(0u,9u,grouped,0,0,8u,8u) == 7u,"a packed wave never cuts a following lane span");
+		CHECK(SparkRowPackedWaveRows(0u,9u,grouped,0,0,16u,2u) == 7u,"a packed wave stops at the span cap");
+		CHECK(SparkRowPackedWaveRows(0u,9u,grouped,0,0,3u,8u) == 3u,"a lane span longer than the cap splits as before");
+		CHECK(SparkRowPackedWaveRows(0u,9u,grouped,TestRowRegime,&regime,16u,8u) == 3u,"a packed wave stops at a regime change");
+		CHECK(SparkRowPackedWaveRows(4u,9u,grouped,0,0,16u,8u) == 5u && SparkRowPackedWaveRows(9u,9u,grouped,0,0,16u,8u) == 0u,"a packed wave starts at any lane and nothing follows the last");
 	}
 	if ( failures != 0u )
 	{

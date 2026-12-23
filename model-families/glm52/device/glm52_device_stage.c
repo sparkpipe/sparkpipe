@@ -156,7 +156,7 @@ static SparkStatus Glm52DeviceBindIndexer(Glm52DeviceState *state, const SparkSt
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, index, "index_head", v->index_heads, v->hidden, &l->index_head));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_norm", "f32", (uint64_t)v->index_dim * sizeof(float), &l->index_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_norm_bias", "f32", (uint64_t)v->index_dim * sizeof(float), &l->index_norm_bias));
-	SPARK_TRY(status, SparkDeviceStageNoteKvRead(s, 0u, state->base.shape.index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
+	SPARK_TRY(status, SparkDeviceNoteKvRead(s, 0u, state->base.shape.index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
 	return status;
 }
 

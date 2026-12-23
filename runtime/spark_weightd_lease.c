@@ -217,7 +217,7 @@ SparkStatus SparkWeightdLeaseRelease(SparkWeightdLeaseTable *table,
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdLeaseReleaseForLane(SparkWeightdLeaseTable *table,
+SparkStatus SparkWeightdLeaseReleaseLane(SparkWeightdLeaseTable *table,
 	uint32_t lane, uint32_t *released_count)
 {
 	uint32_t i, released = 0u;

@@ -458,7 +458,7 @@ static bool ms_emit_attn_kv(const M4Ctx *ctx, uint32_t l) {
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = true;
-    if (SparkMistral4IsKvShared(l) == 0u) {
+    if (Mistral4IsKvShared(l) == 0u) {
         snprintf(s1, sizeof(s1), "layers.%u.attention.wkv_a_with_mqa.weight", l);
         snprintf(d1, sizeof(d1), "layers.%u.attn_kv_a", l);
         ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, kv_in, h, 0u, kv_in);
@@ -500,7 +500,7 @@ static bool ms_emit_layer(const M4Ctx *ctx, uint32_t l) {
     snprintf(d1, sizeof(d1), "layers.%u.attn_ssmax_b", l);
     ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
     ok = ok && ms_emit_attn_kv(ctx, l);
-    if (SparkMistral4HasFullIndexer(l) != 0u) {
+    if (Mistral4HasIndexer(l) != 0u) {
         ok = ok && ms_emit_indexer(ctx, l);
     }
     return ok && ms_emit_ffn(ctx, l);
@@ -516,8 +516,8 @@ static bool ms_pack_rank(const SpCheckpoint *ckpt, const SpM4Cfg *c, const M4Pac
     uint32_t uniq_kv = 0u;
     uint32_t idx_l = 0u;
     for (uint32_t l = 0u; l < c->layers; ++l) {
-        uniq_kv += SparkMistral4IsKvShared(l) == 0u ? 1u : 0u;
-        idx_l += SparkMistral4HasFullIndexer(l) != 0u ? 1u : 0u;
+        uniq_kv += Mistral4IsKvShared(l) == 0u ? 1u : 0u;
+        idx_l += Mistral4HasIndexer(l) != 0u ? 1u : 0u;
     }
     memset(&w, 0, sizeof(w));
     w.rank = rank;

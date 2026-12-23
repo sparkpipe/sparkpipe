@@ -220,7 +220,7 @@ static void SparkModelPipelineClientInvalidateLease(SparkModelPipelineClient *pi
 {
 	SparkModelPipelineLeaseSlot *slot;
 	slot = &pipeline->lease_slots[resident_sequence_slot];
-	if ( SparkModelContinuationLeaseIsActive(&slot->lease) != 0u )
+	if ( SparkContinuationLeaseIsActive(&slot->lease) != 0u )
 		pipeline->active_continue_lease_count--;
 	memset(slot,0,sizeof(*slot));
 }
@@ -252,14 +252,14 @@ static SparkStatus SparkModelPipelineClientUpdateLeases(SparkModelPipelineClient
 			SparkModelPipelineClientInvalidateLease(pipeline, lanes[lane].resident_sequence_slot);
 			continue;
 		}
-		if ( SparkModelContinuationLeaseIsActive(&slot->lease) == 0u )
+		if ( SparkContinuationLeaseIsActive(&slot->lease) == 0u )
 			pipeline->active_continue_lease_count++;
 		slot->request_id = lanes[lane].request_id;
 		slot->request_generation = lanes[lane].request_generation;
 		slot->sequence_id = lanes[lane].sequence_id;
 		next_sequence_position = lanes[lane].context_token_count;
 		if ( (transaction->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u ) {
-			status = SparkModelContinuationLeaseVerifyPosition(lanes[lane].sequence_position,
+			status = SparkContinuationLeaseVerifyPosition(lanes[lane].sequence_position,
 				SparkModelServingCompletionKeptRows(&transaction->final_completion,lane),&next_sequence_position);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		} else if ( transaction->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE ) {
@@ -267,7 +267,7 @@ static SparkStatus SparkModelPipelineClientUpdateLeases(SparkModelPipelineClient
 			completed_tokens = transaction->final_completion.tokens_per_sequence;
 			if ( completed_tokens == 0u )
 				completed_tokens = transaction->tokens_per_sequence;
-			status = SparkModelContinuationLeaseDecodePosition(lanes[lane].context_token_count,
+			status = SparkContinuationLeaseDecodePosition(lanes[lane].context_token_count,
 				completed_tokens,&next_sequence_position);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
@@ -501,7 +501,7 @@ static SparkStatus SparkModelPipelineClientValidateRankCompletion(const SparkMod
 {
 	SparkStatus status;
 	uint32_t lane;
-	status = SparkModelServingAdapterValidateStageCompletionPrevalidated(pipeline->adapter_descriptor,stage_index,transaction->work_kind,transaction->active_sequence_count,transaction->tokens_per_sequence,&transaction->residency,completion);
+	status = SparkModelStageCompletionPrevalidated(pipeline->adapter_descriptor,stage_index,transaction->work_kind,transaction->active_sequence_count,transaction->tokens_per_sequence,&transaction->residency,completion);
 	if ( status != SPARK_STATUS_OK || (transaction->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) == 0u || completion->status != SPARK_STATUS_OK ||
 		(completion->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) == 0u )
 		SPARK_RETURN(status);
@@ -608,9 +608,9 @@ static SparkStatus SparkModelPipelineClientInitializeState(const SparkModelPipel
 	SparkStatus status;
 	status = SparkResolveRuntimePath(configuration->runtime_root,configuration->deployment->adapter_shared_object_path,adapter_path,sizeof(adapter_path));
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelServingAdapterLoadInterfaceFromSharedObject(adapter_path,0u,&pipeline->adapter_library);
+		status = SparkModelFromSharedObject(adapter_path,0u,&pipeline->adapter_library);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentValidateForAdapter(configuration->deployment,pipeline->adapter_library.adapter_interface.descriptor);
+		status = SparkResidentDeploymentValidateAdapter(configuration->deployment,pipeline->adapter_library.adapter_interface.descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pipeline->rank_count = configuration->deployment->node_count;
 	pipeline->transaction_capacity = configuration->deployment->runtime_limits.max_inflight_submission_count;
@@ -655,7 +655,7 @@ static SparkStatus SparkModelPipelineClientConnectRank(const SparkModelPipelineC
 {
 	SparkModelResidentClientConfiguration client_configuration;
 	const SparkModelResidentDeploymentNode *node;
-	node = SparkModelResidentDeploymentFindStage(configuration->deployment,stage);
+	node = SparkResidentDeploymentFindStage(configuration->deployment,stage);
 	if ( node == 0 ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	pipeline->rank_contexts[stage].pipeline = pipeline;
 	pipeline->rank_contexts[stage].stage_index = stage;

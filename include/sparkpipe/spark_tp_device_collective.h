@@ -186,7 +186,7 @@ typedef struct SparkTpDeviceCollectiveTopology {
 
 struct SparkWeightdClient;
 struct SparkWeightdMeshTopology;
-SparkStatus SparkTpDeviceCollectiveMeshTopology(uint32_t rank,uint32_t degree,
+SparkStatus SparkTpCollectiveMeshTopology(uint32_t rank,uint32_t degree,
     const uint32_t *mesh_ranks,struct SparkWeightdMeshTopology *topology);
 
 typedef struct SparkTpDeviceCollectiveConfig {
@@ -313,7 +313,7 @@ void SparkTpDeviceCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launch
 SparkStatus SparkTpDeviceCollectiveCreate(const SparkTpDeviceCollectiveConfig *config,
     SparkTpDeviceCollective *collective_out);
 
-SparkStatus SparkTpDeviceCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
+SparkStatus SparkTpCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
     SparkTpDeviceCollectiveConfig *config);
 
 SparkStatus SparkTpDeviceCollectiveSliceTopology(const SparkTpDeviceCollectiveTopology *source,

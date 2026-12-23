@@ -722,7 +722,7 @@ SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t cap
 	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"queue_capture",queue->owner,0,"the host backend records no queue into a graph"));
 }
 
-uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
+uint32_t SparkDeviceQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
 {
 	(void)queue;
 	(void)target_sequence;
@@ -844,7 +844,7 @@ void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library)
 	library->backend = 0;
 }
 
-SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
+SparkStatus SparkDeviceKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
 {
 	(void)library;
 	(void)name;
@@ -910,7 +910,7 @@ SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDevic
 	return(SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR,"program_run",program->name,0,"this backend replays programs in the device layer"));
 }
 
-uint32_t SparkDeviceBackendProgramLowersCopies(void)
+uint32_t SparkDeviceProgramLowersCopies(void)
 {
 	return(0u);
 }
@@ -927,7 +927,7 @@ void SparkDeviceBackendProgramRelease(SparkDeviceProgram *program)
 	(void)program;
 }
 
-uint32_t SparkDeviceBackendTensorMapOnDevice(void)
+uint32_t SparkDeviceMapOnDevice(void)
 {
 	return(0u);
 }

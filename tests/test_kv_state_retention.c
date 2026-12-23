@@ -116,7 +116,7 @@ static SparkStatus RetainWriteRecord(RetainFixture *fixture,uint32_t page)
 	{
 		status = SparkKvPageStoreWriteback(store,page,0u,fixture->blocks[page].generation,(uintptr_t)fixture->record,RETAIN_PAGE_BYTES,0u,0u);
 		if ( status == SPARK_STATUS_BUSY )
-			status = SparkKvPageStoreWaitForTransfers(store);
+			status = SparkKvWaitForTransfers(store);
 		else if ( status == SPARK_STATUS_CAPACITY_EXCEEDED )
 		{
 			fixture->pressure_writes++;
@@ -128,7 +128,7 @@ static SparkStatus RetainWriteRecord(RetainFixture *fixture,uint32_t page)
 			return(status);
 	}
 	if ( status == SPARK_STATUS_OK )
-		status = SparkKvPageStoreWaitForTransfers(store);
+		status = SparkKvWaitForTransfers(store);
 	return(status);
 }
 

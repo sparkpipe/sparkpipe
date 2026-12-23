@@ -91,7 +91,7 @@ static SparkStatus md_get_req_arr(const MdCtx *ctx, int32_t obj_tok,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus md_get_opt_u32(const MdCtx *ctx, int32_t obj_tok,
+static SparkStatus md_get_opt_u_32(const MdCtx *ctx, int32_t obj_tok,
     const char *member, uint32_t *dst)
 {
     int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
@@ -105,7 +105,7 @@ static SparkStatus md_get_opt_u32(const MdCtx *ctx, int32_t obj_tok,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus md_get_opt_u64(const MdCtx *ctx, int32_t obj_tok,
+static SparkStatus md_get_opt_u_64(const MdCtx *ctx, int32_t obj_tok,
     const char *member, uint64_t *dst)
 {
     int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
@@ -232,13 +232,13 @@ static SparkStatus md_parse_sched(const MdCtx *ctx, int32_t prog_tok,
         { "host_staging_bytes_per_submit_ceiling", &program->scheduling.host_staging_bytes_per_submit_ceiling }
     };
     for (i = 0u; i < sizeof(u32_fields) / sizeof(u32_fields[0]); ++i) {
-        status = md_get_opt_u32(ctx, sched_tok, u32_fields[i].key, u32_fields[i].dst);
+        status = md_get_opt_u_32(ctx, sched_tok, u32_fields[i].key, u32_fields[i].dst);
         if (status != SPARK_STATUS_OK) {
             return status;
         }
     }
     for (i = 0u; i < sizeof(u64_fields) / sizeof(u64_fields[0]); ++i) {
-        status = md_get_opt_u64(ctx, sched_tok, u64_fields[i].key, u64_fields[i].dst);
+        status = md_get_opt_u_64(ctx, sched_tok, u64_fields[i].key, u64_fields[i].dst);
         if (status != SPARK_STATUS_OK) {
             return status;
         }
@@ -311,7 +311,7 @@ void SparkModelDescriptionDestroy(SparkModelDescription *description)
     SparkModelDescriptionReset(description);
 }
 
-const char *SparkModelProgramCompletionModeToString(SparkModelProgramCompletionMode completion_mode)
+const char *SparkProgramCompletionModeString(SparkModelProgramCompletionMode completion_mode)
 {
     switch (completion_mode) {
         case SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN:

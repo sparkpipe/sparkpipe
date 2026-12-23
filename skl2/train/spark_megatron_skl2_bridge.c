@@ -69,7 +69,7 @@ SparkStatus Skl2TrainBridgeOpen(Skl2TrainBridge *bridge, const char *cubin_path)
     return SPARK_STATUS_OK;
 }
 
-SparkStatus Skl2TrainValidateArenaBinding(const Skl2TrainArenaBinding *binding) {
+SparkStatus Skl2ValidateArenaBinding(const Skl2TrainArenaBinding *binding) {
     if (binding == NULL || binding->master_f32 == 0u) return SPARK_STATUS_INVALID_ARGUMENT;
     if (binding->numel == 0u || binding->numel > UINT32_MAX) return SPARK_STATUS_INVALID_ARGUMENT;
     if ((binding->arena_flags & SPARK_WEIGHTD_ARENA_TRAINABLE) == 0u) {
@@ -291,7 +291,7 @@ SparkStatus Skl2TrainLaunchVocabCeKlBwd(const Skl2TrainBridge *bridge, SparkDevi
 SparkStatus Skl2TrainLaunchAdamwRepack(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2AdamwStepArgs *args) {
     if (args == NULL) return SPARK_STATUS_INVALID_ARGUMENT;
-    SparkStatus st = Skl2TrainValidateArenaBinding(&args->arena);
+    SparkStatus st = Skl2ValidateArenaBinding(&args->arena);
     if (st != SPARK_STATUS_OK) return st;
     struct { uint64_t mw, g, m, v, lc, ls;
     uint32_t n;

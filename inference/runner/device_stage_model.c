@@ -274,7 +274,7 @@ static SparkStatus StageResolve(const SparkDeviceStage *stage, const void *addre
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceStageNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes)
+SparkStatus SparkDeviceNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes)
 {
 	uint32_t index;
 	for ( index = 0u; index < stage->kv_read_count && stage->kv_reads[index].window != window; index++ ) continue;
@@ -483,9 +483,9 @@ static SparkStatus StageRound(SparkDeviceStage *stage, SparkDeviceQueue *queue, 
 }
 
 SparkStatus SparkDeviceStageAllReduce(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count)
-{ return(SparkDeviceStageAllReduceWidth(stage,queue,rows,count,stage->shape->hidden)); }
+{ return(SparkDeviceAllReduceWidth(stage,queue,rows,count,stage->shape->hidden)); }
 
-SparkStatus SparkDeviceStageAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width)
+SparkStatus SparkDeviceAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width)
 {
 	if ( stage->tp_degree <= 1u ) return(SPARK_STATUS_OK);
 	if ( width == 0u || rows.bytes < (uint64_t)count * width * sizeof(uint16_t) )
@@ -493,7 +493,7 @@ SparkStatus SparkDeviceStageAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQ
 	return(StageRound(stage,queue,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16,count,width == stage->shape->hidden ? 0u : width,rows,rows));
 }
 
-SparkStatus SparkDeviceStageAllReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count)
+SparkStatus SparkDeviceReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count)
 {
 	const uint64_t elements = (uint64_t)count * stage->shape->hidden;
 	if ( count == 0u || partial.bytes < elements * sizeof(float) || rows.bytes < elements * sizeof(uint16_t) )

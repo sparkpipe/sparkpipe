@@ -171,7 +171,7 @@ static int32_t K3PackRankDims(SparkK3Pack *pack, uint32_t first_layer, uint32_t 
 		SparkK3PackEntry e;
 		if ( specs[i].layer == SPARK_K3_SLICE_NO_LAYER ) continue;
 		snprintf(dim_name, sizeof(dim_name), "model.layers.%u.%s", specs[i].layer, specs[i].name);
-		if ( SparkK3PackLoadEntry(pack, dim_name, &e) != 0 || e.shape_count < specs[i].rank || e.shape[specs[i].axis] == 0u )
+		if ( SparkKPackLoadEntry(pack, dim_name, &e) != 0 || e.shape_count < specs[i].rank || e.shape[specs[i].axis] == 0u )
 		{
 			fprintf(stderr, "sparkpipe_k3: rank dimension missing %s\n", dim_name);
 			return SPARK_K3_DISPATCH_ERR_BIND;
@@ -496,7 +496,7 @@ int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK
 			char w1_name[128];
 			uint32_t tile_k = 0u;
 			snprintf(w1_name, sizeof(w1_name), "model.layers.%u.expert_w1_weight", d->first_layer + off);
-			if ( SparkK3PackLoadInterleaveTileK(pack, w1_name, &tile_k) == SPARK_STATUS_OK && (tile_k == 128u || tile_k == 32u) )
+			if ( SparkKInterleaveTileK(pack, w1_name, &tile_k) == SPARK_STATUS_OK && (tile_k == 128u || tile_k == 32u) )
 				w->expert_tile_k = tile_k;
 		}
 		status = k3_require(bound, k3_required_every, (uint32_t)(sizeof(k3_required_every) / sizeof(k3_required_every[0])));
@@ -532,7 +532,7 @@ int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack, SparkK
 		K3ScratchWidthsFor(d->buffers, &needs);
 		if ( K3ScratchFits(&needs, &d->widths) == 0u ) { free(host); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_BIND); }
 		d->buffers_host->attnres_out_weight = 0;
-		if ( SparkK3PackLoadEntry(pack, "model.attnres_out_weight", &entry) == 0 )
+		if ( SparkKPackLoadEntry(pack, "model.attnres_out_weight", &entry) == 0 )
 		{
 			const void *slice = 0;
 			if ( (status = SparkWeightdLazyPackSlice(lazy, pack->payload_base + entry.payload_offset, entry.bytes, &slice)) != SPARK_K3_DISPATCH_OK )
@@ -627,8 +627,8 @@ static int32_t K3DispatchGatherPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint3
 		(uint64_t)degree * prior_units * unit <= recv_cap_bytes && (indexed == 0u || union_bytes <= recv_cap_bytes) )
 	{
 		const uint64_t gather_rounds = prior_units != 0u ? SparkTpMeshDirectChunks(prior_units * K3_HIDDEN * degree, degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES) : 0u;
-		if ( prior_units != 0u && SparkKvShardExchangeCostNs(gather_rounds, (uint64_t)(degree - 1u) * prior_units * unit) >=
-			SparkKvShardExchangeCostNs(scatter_rounds, (uint64_t)(degree - 1u) * (query_units + partial_units) * unit) )
+		if ( prior_units != 0u && SparkKvShardSwapNs(gather_rounds, (uint64_t)(degree - 1u) * prior_units * unit) >=
+			SparkKvShardSwapNs(scatter_rounds, (uint64_t)(degree - 1u) * (query_units + partial_units) * unit) )
 			return 0;
 		if ( K3DispatchAttachGatherPlan(d, b, sequence, prior_ctx, prior_most, stream) < 0 ) return -1;
 		b->shard_gather = b->shard_gather_direct = 1u; b->shard_gather_prior_ctx = prior_ctx; b->shard_gather_total_ctx = context;
@@ -669,8 +669,8 @@ static int32_t K3DispatchGatherPlan(SparkK3Dispatch *d, K3LayerBuffers *b, uint3
 		}
 	}
 	const uint64_t gather_rounds = SparkTpMeshDirectChunks(units * K3_HIDDEN * degree, degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, SPARK_WEIGHTD_MESH_SLOT_BYTES);
-	if ( rows <= d->attention_rows && SparkKvShardExchangeCostNs(gather_rounds, (uint64_t)(degree - 1u) * units * unit) >=
-		SparkKvShardExchangeCostNs(scatter_rounds, (uint64_t)(degree - 1u) * (query_units + partial_units) * unit) )
+	if ( rows <= d->attention_rows && SparkKvShardSwapNs(gather_rounds, (uint64_t)(degree - 1u) * units * unit) >=
+		SparkKvShardSwapNs(scatter_rounds, (uint64_t)(degree - 1u) * (query_units + partial_units) * unit) )
 		return 0;
 	if ( K3DispatchAttachGatherPlan(d, b, sequence, context, most, stream) < 0 ) return -1;
 	b->shard_gather = 1u;

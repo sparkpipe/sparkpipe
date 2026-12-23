@@ -809,7 +809,7 @@ static SparkStatus DeviceQueueSettled(SparkDeviceQueue *queue, const char *opera
 static SparkStatus DeviceQueueEnsureRoom(SparkDeviceQueue *queue, const char *operation)
 {
 	uint64_t target = 0u;
-	while ( queue->recording == 0 && SparkDeviceBackendQueueNeedsDrain(queue,&target) != 0u ) {
+	while ( queue->recording == 0 && SparkDeviceQueueNeedsDrain(queue,&target) != 0u ) {
 		SparkStatus status;
 		queue->waiters++;
 		pthread_mutex_unlock(&device_mutex);
@@ -1577,7 +1577,7 @@ static SparkStatus DeviceKernelName(SparkDeviceLibrary *library, const char *nam
 		memcpy(stored,name,strlen(name) + 1u);
 		return(SPARK_STATUS_OK);
 	}
-	if ( DeviceLibraryLive(library) != 0 && SparkDeviceBackendKernelShortName(library,name,stored) == SPARK_STATUS_OK )
+	if ( DeviceLibraryLive(library) != 0 && SparkDeviceKernelShortName(library,name,stored) == SPARK_STATUS_OK )
 		return(SPARK_STATUS_OK);
 	snprintf(text,sizeof(text),"a kernel name of %zu bytes is over %u and names no kernel of the library: %.40s",strlen(name),SPARK_DEVICE_KERNEL_NAME_LIMIT,name);
 	{
@@ -2089,7 +2089,7 @@ static char device_program_ops_failure[SPARK_DEVICE_ERROR_TEXT_BYTES];
 
 static void DeviceProgramOpsEnsure(void)
 {
-	if ( __atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u && SparkDeviceBackendProgramLowersCopies() != 0u && __atomic_load_n(&device_program_ops_tried,__ATOMIC_ACQUIRE) == 0u ) DeviceProgramOpsLoad();
+	if ( __atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u && SparkDeviceProgramLowersCopies() != 0u && __atomic_load_n(&device_program_ops_tried,__ATOMIC_ACQUIRE) == 0u ) DeviceProgramOpsLoad();
 }
 static SparkStatus DeviceProgramOpSlot(uint32_t op, uint64_t queue_id, const char *operation, int32_t *slot)
 {
@@ -2287,7 +2287,7 @@ SparkStatus SparkDeviceTensorMapEncode(const SparkDeviceTensorMapRequest *reques
 	status = DeviceReady("tensor_map",owner);
 	if ( status == SPARK_STATUS_OK && (device_properties.properties & SPARK_DEVICE_PROPERTY_TENSOR_MAPS) == 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"tensor_map",owner,0,"this device has no tensor maps");
-	if ( status == SPARK_STATUS_OK && (on_device = SparkDeviceBackendTensorMapOnDevice()) == 0u )
+	if ( status == SPARK_STATUS_OK && (on_device = SparkDeviceMapOnDevice()) == 0u )
 		status = SparkDeviceBackendTensorMapEncode(requests,count,maps,owner);
 	pthread_mutex_unlock(&device_mutex);
 	if ( status == SPARK_STATUS_OK && on_device != 0u )

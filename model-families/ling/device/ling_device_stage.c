@@ -188,7 +188,7 @@ static SparkStatus LingDeviceBindWeights(void *raw, const SparkStageRunnerDevice
 
 static SparkStatus LingDeviceAllReduce(LingDeviceState *state, const SparkDeviceFrame *frame) {
 	return state->v->tp_partials_f32 != 0u ?
-		SparkDeviceStageAllReduceF32(&state->base.stage, frame->queue, state->partial_f32, state->partial, frame->t.rows) :
+		SparkDeviceReduceF32(&state->base.stage, frame->queue, state->partial_f32, state->partial, frame->t.rows) :
 		SparkDeviceStageAllReduce(&state->base.stage, frame->queue, state->partial, frame->t.rows);
 }
 

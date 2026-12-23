@@ -743,7 +743,7 @@ static uint32_t SparkUnicodeNfcComposeAll(uint32_t *values, uint32_t count) {
     return written;
 }
 
-SparkStatus SparkTokenizerNormalizeNfcUtf8(const char *text, uint32_t text_bytes, char **normalized_out, uint32_t *normalized_bytes_out) {
+SparkStatus SparkTokenizerNfcUtf8(const char *text, uint32_t text_bytes, char **normalized_out, uint32_t *normalized_bytes_out) {
     uint32_t *values, count = 0u, position = 0u, written = 0u;
     char *output;
     size_t output_bytes = 1u;
@@ -2414,7 +2414,7 @@ static SparkStatus regular_segment_with_workspace(const SparkTokenizer *tokenize
     for (index = 0u; index < text_bytes && (uint8_t)text[index] < 0x80u; ++index) {
     }
     if (index == text_bytes) return SparkTokenizerEncodeNormalizedSegment(tokenizer, text, text_bytes, encode_flags, workspace, encoding);
-    status = SparkTokenizerNormalizeNfcUtf8(text, text_bytes, &normalized, &normalized_bytes);
+    status = SparkTokenizerNfcUtf8(text, text_bytes, &normalized, &normalized_bytes);
     if (status == SPARK_STATUS_OK && workspace->maximum_symbol_count < normalized_bytes + 1u)
         status = workspace_ensure_symbol_buffers(workspace, normalized_bytes + 1u);
     if (status == SPARK_STATUS_OK) {
@@ -2529,7 +2529,7 @@ static void *SparkTokenizerBatchWorkerMain(void *argument) {
     return 0;
 }
 
-SparkStatus SparkTokenizerEncodeBatchUtf8ConfiguredInternal(const SparkTokenizer *tokenizer,
+SparkStatus SparkTokenizer8ConfiguredInternal(const SparkTokenizer *tokenizer,
     const char *const *texts, const uint32_t *text_bytes, uint32_t text_count, uint32_t encode_flags,
     uint32_t *token_ids, uint32_t token_stride, uint32_t *token_counts, uint32_t *overflow_token_counts, uint32_t *invalid_segment_counts, uint32_t worker_count) {
     SparkTokenizerBatchWorker *workers;
@@ -2578,19 +2578,19 @@ SparkStatus SparkTokenizerEncodeBatchUtf8ConfiguredInternal(const SparkTokenizer
     return final_status;
 }
 
-SparkStatus SparkTokenizerEncodeBatchUtf8(const SparkTokenizer *tokenizer,
+SparkStatus SparkTokenizerBatchUtf8(const SparkTokenizer *tokenizer,
     const char *const *texts, const uint32_t *text_bytes, uint32_t text_count, uint32_t encode_flags,
     uint32_t *token_ids, uint32_t token_stride, uint32_t *token_counts, uint32_t *overflow_token_counts) {
-    return SparkTokenizerEncodeBatchUtf8ConfiguredInternal(tokenizer, texts, text_bytes, text_count, encode_flags, token_ids, token_stride,
+    return SparkTokenizer8ConfiguredInternal(tokenizer, texts, text_bytes, text_count, encode_flags, token_ids, token_stride,
         token_counts, overflow_token_counts, 0, text_count >= 2u ? SPARK_TOKENIZER_MAX_PARALLEL_WORKER_COUNT : 1u);
 }
 
-SparkStatus SparkTokenizerEncodeBatchUtf8Configured(const SparkTokenizer *tokenizer, const SparkTokenizerBatchEncodeConfiguration *configuration) {
+SparkStatus SparkTokenizerUtf8Configured(const SparkTokenizer *tokenizer, const SparkTokenizerBatchEncodeConfiguration *configuration) {
     if (configuration == 0 || configuration->abi_version != SPARK_TOKENIZER_ABI_VERSION ||
         configuration->descriptor_bytes != SPARK_TOKENIZER_BATCH_ENCODE_CONFIGURATION_DESCRIPTOR_BYTES ||
         configuration->reserved0 != 0u || configuration->reserved1 != 0u) { return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    return SparkTokenizerEncodeBatchUtf8ConfiguredInternal(tokenizer, configuration->texts, configuration->text_bytes,
+    return SparkTokenizer8ConfiguredInternal(tokenizer, configuration->texts, configuration->text_bytes,
         configuration->text_count, configuration->encode_flags, configuration->token_ids, configuration->token_stride,
         configuration->token_counts, configuration->overflow_token_counts, configuration->invalid_segment_counts, configuration->worker_count);
 }

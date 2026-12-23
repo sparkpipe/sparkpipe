@@ -533,7 +533,7 @@ static bool gc4_emit_layer(const Gc4Ctx *ctx, uint32_t l)
 	snprintf(s, sizeof(s), "model.layers.%u.post_feedforward_layernorm", l);
 	snprintf(d, sizeof(d), "layers.%u.post_mlp_norm", l);
 	ok = ok && gc4_emit_norm(ctx, s, d, h);
-	ok = ok && (SparkGigaChat4IsFullAttn(l) != 0u
+	ok = ok && (Gigachat4FullAttn(l) != 0u
 		? gc4_emit_full_attn(ctx, l)
 		: gc4_emit_gdn_attn(ctx, l));
 	return ok && (l < ctx->cfg->dense_layers

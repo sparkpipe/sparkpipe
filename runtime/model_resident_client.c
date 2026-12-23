@@ -553,7 +553,7 @@ static SparkStatus SparkModelResidentClientQueueSubmission(SparkModelResidentCli
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( client->connected == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( encoded == 0 ) {
-		status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(client->adapter_descriptor,&client->runtime_limits,submission);
+		status = SparkModelRuntimeSubmissionPrevalidated(client->adapter_descriptor,&client->runtime_limits,submission);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	if ( submission->submission_id <= client->last_submission_id )
@@ -615,7 +615,7 @@ SparkStatus SparkModelResidentClientCanQueueContinuation(const SparkModelResiden
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( (client->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) == 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
+	status = SparkModelRuntimeSubmissionPrevalidated(
 		client->adapter_descriptor,&client->runtime_limits,submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( submission->submission_id <= client->last_submission_id )
@@ -815,7 +815,7 @@ static SparkStatus SparkModelResidentClientProcessCompletion(SparkModelResidentC
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pending = SparkModelResidentClientFindPending(client,completion->submission_id);
 	if ( pending == 0 || pending->committed == 0u ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	status = SparkModelServingAdapterValidateStageCompletionPrevalidated(client->adapter_descriptor,client->stage_index,pending->work_kind,pending->active_sequence_count,pending->tokens_per_sequence,&pending->residency,completion);
+	status = SparkModelStageCompletionPrevalidated(client->adapter_descriptor,client->stage_index,pending->work_kind,pending->active_sequence_count,pending->tokens_per_sequence,&pending->residency,completion);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( ((const SparkModelResidentIpcHeader *)message)->message_id != pending->message_id || pending->request_id != completion->request_id || pending->sequence_id != completion->sequence_id || pending->sequence_position != completion->sequence_position || pending->control_generation != completion->control_generation || pending->transaction_id != completion->transaction_id || pending->dispatch_generation != completion->dispatch_generation || pending->request_generation != completion->request_generation || pending->step_generation != completion->step_generation )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);

@@ -5592,8 +5592,8 @@ static void TestScenarioHighConcurrencyBatch(const SparkModelResidentDeployment 
 		"high concurrency: every concurrent request finishes all budgeted tokens with zero errors");
 	CHECK(max_decode_lanes == batch,
 		"high concurrency: decode wave reaches full configured concurrency");
-	SparkSpeculationFrameObserveBatchStep(&frame_model,batch,1u,2048u,100000000ull);
-	CHECK(SparkSpeculationFrameBatchStepCost(&frame_model,batch,2048u) > 0.0f,
+	SparkSpeculationObserveBatchStep(&frame_model,batch,1u,2048u,100000000ull);
+	CHECK(SparkSpeculationBatchStepCost(&frame_model,batch,2048u) > 0.0f,
 		"high concurrency: batch step latency model tracks concurrency up to 64");
 	SparkModelBatchEngineDestroy(engine);
 }

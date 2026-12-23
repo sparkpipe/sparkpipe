@@ -18,7 +18,7 @@ typedef struct SparkRowLayoutDirectLaneContext {
 	uint32_t capacity;
 } SparkRowLayoutDirectLaneContext;
 
-static inline SparkStatus SparkRowLayoutDenseLaneOrdinal(
+static inline SparkStatus SparkRowDenseLaneOrdinal(
 	void *context,
 	uint32_t lane_id,
 	uint32_t *ordinal_out)
@@ -31,7 +31,7 @@ static inline SparkStatus SparkRowLayoutDenseLaneOrdinal(
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus SparkRowLayoutDirectLaneMapInitialize(
+static inline SparkStatus SparkRowInitDirectMap(
 	SparkRowLayoutDirectLaneContext *context,
 	uint32_t *ordinals,
 	uint32_t capacity,
@@ -61,7 +61,7 @@ static inline SparkStatus SparkRowLayoutDirectLaneMapInitialize(
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus SparkRowLayoutDirectLaneOrdinal(
+static inline SparkStatus SparkRowDirectLaneOrdinal(
 	void *context,
 	uint32_t lane_id,
 	uint32_t *ordinal_out)
@@ -90,7 +90,7 @@ static inline uint32_t spark_row_wave_ordered(
 	return (wave == prev_wave && ordinal > prev_ordinal) ? 1u : 0u;
 }
 
-static inline SparkStatus SparkRowLayoutValidateRoundMajor(
+static inline SparkStatus SparkRowCheckRoundMajor(
 	uint32_t row_count,
 	uint32_t lane_count,
 	const uint32_t *row_lane_ids,
@@ -135,7 +135,7 @@ static inline SparkStatus SparkRowLayoutValidateRoundMajor(
 	return SPARK_STATUS_OK;
 }
 
-static inline uint32_t SparkRowLayoutRoundMajorWaveRowCount(
+static inline uint32_t SparkRowRoundWaveRows(
 	uint32_t first_row,
 	uint32_t row_count,
 	const uint32_t *row_lane_ids,
@@ -182,7 +182,7 @@ static inline uint32_t SparkRowLayoutRoundRegime(
 	return regime;
 }
 
-static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(
+static inline uint32_t SparkRowSpanWaveRows(
 	uint32_t first_row,
 	uint32_t row_count,
 	const uint32_t *row_lane_ids,
@@ -192,7 +192,7 @@ static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(
 	void *regime_context,
 	uint32_t maximum_rows)
 {
-	uint32_t count = SparkRowLayoutRoundMajorWaveRowCount(
+	uint32_t count = SparkRowRoundWaveRows(
 		first_row, row_count, row_lane_ids, ordinal_function, ordinal_context);
 	uint32_t regime;
 	if (count == 0u || regime_function == 0) {
@@ -200,7 +200,7 @@ static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(
 	}
 	regime = SparkRowLayoutRoundRegime(regime_function, regime_context, first_row, count);
 	while (first_row + count < row_count && count < maximum_rows) {
-		uint32_t round = SparkRowLayoutRoundMajorWaveRowCount(
+		uint32_t round = SparkRowRoundWaveRows(
 			first_row + count, row_count, row_lane_ids, ordinal_function, ordinal_context);
 		if (round == 0u || count + round > maximum_rows) {
 			break;
@@ -213,7 +213,7 @@ static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(
 	return count;
 }
 
-static inline SparkStatus SparkRowLayoutLaneMajorOrder(
+static inline SparkStatus SparkRowLaneMajorOrder(
 	uint32_t row_count,
 	const uint32_t *row_lane_ids,
 	uint32_t *order)
@@ -255,7 +255,7 @@ static inline uint32_t spark_row_same_lane_regime(
 		? 1u : 0u;
 }
 
-static inline uint32_t SparkRowLayoutLaneSpanWaveRowCount(
+static inline uint32_t SparkRowLaneWaveRows(
 	uint32_t first_row,
 	uint32_t row_count,
 	const uint32_t *row_lane_ids,
@@ -281,7 +281,7 @@ static inline uint32_t SparkRowLayoutLaneSpanWaveRowCount(
 	return count;
 }
 
-static inline uint32_t SparkRowLayoutPackedSpanWaveRowCount(
+static inline uint32_t SparkRowPackedWaveRows(
 	uint32_t first_row,
 	uint32_t row_count,
 	const uint32_t *row_lane_ids,
@@ -290,7 +290,7 @@ static inline uint32_t SparkRowLayoutPackedSpanWaveRowCount(
 	uint32_t maximum_rows,
 	uint32_t maximum_spans)
 {
-	uint32_t count = SparkRowLayoutLaneSpanWaveRowCount(
+	uint32_t count = SparkRowLaneWaveRows(
 		first_row, row_count, row_lane_ids, regime_function, regime_context, maximum_rows);
 	uint32_t spans;
 	uint32_t regime;
@@ -307,7 +307,7 @@ static inline uint32_t SparkRowLayoutPackedSpanWaveRowCount(
 		if (regime_function != 0 && regime_function(regime_context, next) != regime) {
 			break;
 		}
-		span = SparkRowLayoutLaneSpanWaveRowCount(
+		span = SparkRowLaneWaveRows(
 			next, row_count, row_lane_ids, regime_function, regime_context, maximum_rows - count);
 		if (next + span < row_count && row_lane_ids[next + span] == row_lane_ids[next]) {
 			break;

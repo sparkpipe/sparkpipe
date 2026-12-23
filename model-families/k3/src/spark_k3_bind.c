@@ -16,7 +16,7 @@ static SparkStatus SparkK3BindResolve(SparkK3Pack *pack,
 	snprintf(full_name, sizeof(full_name), "%s%u.%s", K3_LAYER_PREFIX,
 		bound->layer_index, short_name);
 	bound->tensors[bound->tensor_count].name = short_name;
-	if ( SparkK3PackLoadEntry(pack, full_name, &bound->tensors[bound->tensor_count].entry) != SPARK_STATUS_OK )
+	if ( SparkKPackLoadEntry(pack, full_name, &bound->tensors[bound->tensor_count].entry) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	bound->tensor_count++;
 	return(SPARK_STATUS_OK);
@@ -26,7 +26,7 @@ static SparkStatus SparkK3BindResolve(SparkK3Pack *pack,
 	do { SparkStatus bind_status = SparkK3BindResolve((pack), (bound), (name)); \
 		if ( bind_status != SPARK_STATUS_OK ) return(bind_status); } while (0)
 
-static SparkStatus SparkK3BindEveryLayer(SparkK3Pack *pack,
+static SparkStatus k_3_bind_every_layer(SparkK3Pack *pack,
 	SparkK3BoundLayer *bound)
 {
 	BIND_ONE(bound, pack, "attn_norm_weight");
@@ -48,7 +48,7 @@ static SparkStatus SparkK3BindKda(SparkK3Pack *pack, SparkK3BoundLayer *bound)
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkK3BindAllOrNone(SparkK3Pack *pack, SparkK3BoundLayer *bound, const char *const *names,
+static SparkStatus bind_all_or_none(SparkK3Pack *pack, SparkK3BoundLayer *bound, const char *const *names,
 	uint32_t count)
 {
 	char full_name[SPARK_K3_PACK_MAX_NAME_BYTES];
@@ -57,7 +57,7 @@ static SparkStatus SparkK3BindAllOrNone(SparkK3Pack *pack, SparkK3BoundLayer *bo
 	for ( uint32_t i = 0u; i < count; i++ )
 	{
 		snprintf(full_name, sizeof(full_name), "%s%u.%s", K3_LAYER_PREFIX, bound->layer_index, names[i]);
-		present += SparkK3PackLoadEntry(pack, full_name, &probe) == SPARK_STATUS_OK ? 1u : 0u;
+		present += SparkKPackLoadEntry(pack, full_name, &probe) == SPARK_STATUS_OK ? 1u : 0u;
 	}
 	if ( present != 0u && present != count )
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
@@ -86,10 +86,10 @@ static SparkStatus SparkK3BindMla(SparkK3Pack *pack, SparkK3BoundLayer *bound)
 	SparkStatus status;
 	for ( uint32_t i = 0u; i < sizeof(names) / sizeof(names[0]); i++ )
 		BIND_ONE(bound, pack, names[i]);
-	status = SparkK3BindAllOrNone(pack, bound, expanded, (uint32_t)(sizeof(expanded) / sizeof(expanded[0])));
+	status = bind_all_or_none(pack, bound, expanded, (uint32_t)(sizeof(expanded) / sizeof(expanded[0])));
 	if ( status != SPARK_STATUS_OK )
 		return(status);
-	return(SparkK3BindAllOrNone(pack, bound, indexer, (uint32_t)(sizeof(indexer) / sizeof(indexer[0]))));
+	return(bind_all_or_none(pack, bound, indexer, (uint32_t)(sizeof(indexer) / sizeof(indexer[0]))));
 }
 
 static SparkStatus SparkK3BindMoe(SparkK3Pack *pack, SparkK3BoundLayer *bound)
@@ -125,7 +125,7 @@ SparkStatus SparkK3BindLayer(SparkK3Pack *pack, uint32_t layer_index,
 	bound->layer_index = layer_index;
 	bound->layer_is_gdn = !SparkK3LayerIsMla(layer_index);
 	bound->layer_is_dense = (layer_index == 0u);
-	status = SparkK3BindEveryLayer(pack, bound);
+	status = k_3_bind_every_layer(pack, bound);
 	if ( status != SPARK_STATUS_OK )
 		SPARK_RETURN(status);
 	if ( bound->layer_is_gdn )

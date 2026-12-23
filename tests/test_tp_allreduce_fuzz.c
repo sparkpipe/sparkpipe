@@ -2258,18 +2258,18 @@ static void FuzzMeshTopology(void)
     const uint32_t permuted[16] = {0u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,1u};
     const uint32_t invalid[][4] = {{4u,5u,6u,6u},{4u,5u,6u,16u},{0u,0u,1u,2u},{UINT32_MAX,1u,2u,3u}};
     FuzzCase("explicit-physical-rank-map-and-ordered-chain-metadata");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(3u,4u,identity,&topology) == SPARK_STATUS_OK &&
+    CHECK(SparkTpCollectiveMeshTopology(3u,4u,identity,&topology) == SPARK_STATUS_OK &&
         topology.physical_ranks[3] == 3u,"an identity map keeps every rank on its own host");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(0u,4u,0,&topology) == SPARK_STATUS_INVALID_ARGUMENT,
+    CHECK(SparkTpCollectiveMeshTopology(0u,4u,0,&topology) == SPARK_STATUS_INVALID_ARGUMENT,
         "a topology needs a rank map");
     for (uint32_t i=0u; i<sizeof(invalid)/sizeof(invalid[0]); i++)
-        CHECK(SparkTpDeviceCollectiveMeshTopology(0u,4u,invalid[i],&topology) == SPARK_STATUS_INVALID_ARGUMENT,
+        CHECK(SparkTpCollectiveMeshTopology(0u,4u,invalid[i],&topology) == SPARK_STATUS_INVALID_ARGUMENT,
             "a rank map with a repeated or out-of-mesh physical rank is refused");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(2u,4u,hosts4to7,&topology) == SPARK_STATUS_OK &&
+    CHECK(SparkTpCollectiveMeshTopology(2u,4u,hosts4to7,&topology) == SPARK_STATUS_OK &&
         topology.rank_count == 4u && topology.local_rank == 2u &&
         topology.physical_ranks[0] == 4u && topology.physical_ranks[2] == 6u,
         "logical TP4 can explicitly use physical hosts4 through7");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(15u,16u,permuted,&topology) == SPARK_STATUS_OK &&
+    CHECK(SparkTpCollectiveMeshTopology(15u,16u,permuted,&topology) == SPARK_STATUS_OK &&
         topology.physical_ranks[1] == 2u && topology.physical_ranks[15] == 1u,
         "full permuted TP16 retains the explicit rank order");
     config.abi_version = SPARK_TP_DEVICE_COLLECTIVE_ABI_VERSION;

@@ -330,7 +330,7 @@ static inline SparkGpuError SparkLmHostLaunchHeadCertifiedFp8RowsWithScore(
     groups = hidden_dimension / SPARK_HEAD_CERTIFIED_FP8_GROUP_SIZE;
     norm_blocks = (groups + SPARK_LM_CTA_WARPS - 1u) / SPARK_LM_CTA_WARPS;
     row_floats =
-        SparkHeadCertifiedFp8ScratchBytes(vocabulary_count, hidden_dimension) / sizeof(float);
+        SparkHeadCertScratchBytes(vocabulary_count, hidden_dimension) / sizeof(float);
     v = SparkLmHeadCertifiedFp8ScratchView(scratch, vocabulary_count, hidden_dimension);
     err = HEAD_SKL2_LAUNCH(
         0u, HEADSKL2_head_certified_hidden_norm_batched_256, norm_blocks, row_count,

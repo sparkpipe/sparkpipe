@@ -442,7 +442,7 @@ SparkStatus SparkWeightdKvSharedAttach(const char *socket,
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdKvSharedMapChunks(SparkWeightdKvSharedMapping *mapping,
+SparkStatus SparkWeightdSharedMapChunks(SparkWeightdKvSharedMapping *mapping,
 	void *device_base, const uint64_t *chunk_offsets, uint64_t timeout_nanoseconds)
 {
 	if (mapping == 0 || mapping->client == 0 || device_base == 0) {

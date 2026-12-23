@@ -264,7 +264,7 @@ void SparkUnloadModelDriver(SparkLoadedModelDriver *driver)
     SparkLoadedModelDriverReset(driver);
 }
 
-const SparkModelDriverProgramDescriptor *SparkFindLoadedModelDriverProgram(
+const SparkModelDriverProgramDescriptor *SparkFindLoadedDriverProgram(
     const SparkLoadedModelDriver *driver, const char *program_name)
 {
     uint32_t i;

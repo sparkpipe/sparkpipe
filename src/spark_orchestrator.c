@@ -293,7 +293,7 @@ SparkStatus SparkOrchestratorResolveRoute(SparkOrchestrator *orchestrator, const
             strcmp(descriptor->stage_name, stage_name) != 0) {
             continue;
         }
-        program = SparkFindLoadedModelDriverProgram(&driver->loaded_driver, program_name);
+        program = SparkFindLoadedDriverProgram(&driver->loaded_driver, program_name);
         if (program != 0) {
             if (model_description_sha256 == 0) {
                 model_description_sha256 = descriptor->model_description_sha256;
@@ -345,7 +345,7 @@ SparkStatus SparkOrchestratorResolveRoute(SparkOrchestrator *orchestrator, const
             strcmp(descriptor->compiled_program_sha256, compiled_program_sha256) != 0) {
             continue;
         }
-        program = SparkFindLoadedModelDriverProgram(&driver->loaded_driver, program_name);
+        program = SparkFindLoadedDriverProgram(&driver->loaded_driver, program_name);
         if (program != 0) {
             SparkOrchestratorRouteEndpoint *endpoint;
 

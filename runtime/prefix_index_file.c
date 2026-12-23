@@ -464,7 +464,7 @@ uint32_t SparkPrefixIndexWriterIdle(SparkPrefixIndexWriter *writer)
 	return idle;
 }
 
-void SparkPrefixIndexWriterWaitIdle(SparkPrefixIndexWriter *writer)
+void SparkPrefixWriterWaitIdle(SparkPrefixIndexWriter *writer)
 {
 	if (writer == 0 || writer->started == 0u) {
 		return;

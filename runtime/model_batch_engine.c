@@ -433,7 +433,7 @@ static uint32_t batch_collect_shared_blocks(SparkModelBatchEngine *engine, const
 	if ( engine->cache_block_token_count == 0u || request->cache_prefix_token_count < engine->cache_block_token_count ) return(0u);
 	wanted = request->cache_prefix_token_count / engine->cache_block_token_count;
 	if ( wanted > engine->reserved_block_stride ||
-		SparkPrefixCacheBuildLogicalBlockTable(&engine->prefix_cache,request->sequence_id,wanted * engine->cache_block_token_count,
+		SparkPrefixLogicalBlockTable(&engine->prefix_cache,request->sequence_id,wanted * engine->cache_block_token_count,
 			blocks,engine->reserved_block_stride,&count) != SPARK_STATUS_OK || count != wanted ) return(0u);
 			for (index=0u; index<count; index++)
 		if ( blocks[index] >= engine->prefix_cache_entry_capacity ) return(0u);
@@ -844,7 +844,7 @@ static SparkStatus batch_publish_completed_prefix(SparkModelBatchEngine *engine,
 	if ( completed_token_count <= request->cache_published_token_count ) return(SPARK_STATUS_OK);
 	tokens = SparkModelBatchRequestTokens(engine,request_slot); published_context = request->cache_published_digest_context;
 	SparkModelBatchDigestTokens(&published_context, &tokens[request->cache_published_token_count], completed_token_count - request->cache_published_token_count);
-	status = SparkPrefixCacheCommitPromptAfter(&engine->prefix_cache, request->sequence_id, tokens,
+	status = SparkPrefixCommitPromptAfter(&engine->prefix_cache, request->sequence_id, tokens,
 		request->cache_published_token_count, completed_token_count, &committed);
 	if ( status == SPARK_STATUS_OK && request->cache_pending_resume != 0u && engine->adapter_descriptor->cache_checkpoint_token_count != 0u &&
 		SparkModelBatchMarkResume(engine,request,tokens,completed_token_count) != SPARK_STATUS_OK ) { engine->cache_resume_unmarked_count++;
@@ -911,18 +911,18 @@ static void SparkModelBatchModelDraftFailed(SparkModelBatchEngine *engine, Spark
 }
 
 static float batch_baseline_step_cost(const SparkModelBatchEngine *engine, uint32_t lane_count, uint32_t context) {
-	float token_ns = lane_count > 1u ? SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count,context) : 0.0f;
+	float token_ns = lane_count > 1u ? SparkSpeculationBatchStepCost(&engine->frame_model,lane_count,context) : 0.0f;
 	uint32_t distance;
 	if ( token_ns > 0.0f ) return(token_ns);
 	token_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,context);
 	if ( token_ns > 0.0f || lane_count <= 1u ) return(token_ns);
 	for (distance=1u; distance<SPARK_MODEL_BATCH_VERIFY_LANES; distance++) {
 		if ( lane_count + distance <= SPARK_MODEL_BATCH_VERIFY_LANES ) {
-			token_ns = SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count + distance,context);
+			token_ns = SparkSpeculationBatchStepCost(&engine->frame_model,lane_count + distance,context);
 			if ( token_ns > 0.0f ) return(token_ns);
 		}
 		if ( distance < lane_count && lane_count - distance >= 2u ) {
-			token_ns = SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count - distance,context);
+			token_ns = SparkSpeculationBatchStepCost(&engine->frame_model,lane_count - distance,context);
 			if ( token_ns > 0.0f ) return(token_ns);
 		}
 	}
@@ -1048,7 +1048,7 @@ static SparkStatus batch_accept_verified_lane(SparkModelBatchEngine *engine,
 		engine->frame_rows[SparkSpeculationFrameRowBucket(draft_count + 1u)] += draft_count + 1u;
 		engine->frame_kept[SparkSpeculationFrameRowBucket(draft_count + 1u)] += accepted + 1u; engine->draft_token_count += draft_count;
 		engine->accepted_draft_token_count += accepted;
-		if ( SparkSpeculationFrameClassIsModel(request->draft_class) != 0u ) {
+		if ( SparkSpeculationClassIsModel(request->draft_class) != 0u ) {
 			const uint32_t model_rows = request->model_draft_rows < draft_count ? request->model_draft_rows : draft_count;
 			const uint32_t model_accepted = accepted < model_rows ? accepted : model_rows;
 			SparkSpeculationHazardObserve(&engine->frame_model.classes[request->draft_class],model_rows,model_accepted,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
@@ -1600,7 +1600,7 @@ SparkStatus SparkModelBatchEngineDestroy(SparkModelBatchEngine *engine) {
 		if ( status != SPARK_STATUS_OK || pipeline_view.active_transaction_count != 0u ) return(status != SPARK_STATUS_OK ? status : SPARK_STATUS_BUSY);
 	}
 	if ( engine->prefix_index_loaded != 0u ) {
-		SparkPrefixIndexWriterWaitIdle(&engine->prefix_index_writer); engine->prefix_index_dirty = 1u; batch_save_prefix_index(engine,SparkMonotonicNs());
+		SparkPrefixWriterWaitIdle(&engine->prefix_index_writer); engine->prefix_index_dirty = 1u; batch_save_prefix_index(engine,SparkMonotonicNs());
 		SparkPrefixIndexWriterStop(&engine->prefix_index_writer); engine->prefix_index_loaded = 0u;
 	}
 	SparkDraftBridgeDestroy(engine->draft_bridge); engine->draft_bridge = 0; SparkModelPipelineClientDestroy(engine->pipeline); SparkModelBatchFreeBuffers(engine);
@@ -1745,7 +1745,7 @@ static void batch_refresh_queued_prefix(SparkModelBatchEngine *engine, SparkMode
 	if ( request->resident_sequence_slot == SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT && request->first_dispatch_ns == 0u &&
 		request->computed_prompt_token_count == request->cache_prefix_token_count && request->cache_prefix_token_count != 0u &&
 		engine->adapter_descriptor->cache_checkpoint_token_count != 0u && request->cache_lookup_epoch != engine->cache_publication_epoch &&
-		SparkPrefixCacheResumeTokenCount(&engine->prefix_cache,SparkModelBatchRequestTokens(engine,slot),request->cache_prefix_token_count) != request->cache_prefix_token_count ) {
+		SparkPrefixResumeTokenCount(&engine->prefix_cache,SparkModelBatchRequestTokens(engine,slot),request->cache_prefix_token_count) != request->cache_prefix_token_count ) {
 		(void)SparkPrefixCacheReleaseSequence(&engine->prefix_cache,request->sequence_id);
 		request->computed_prompt_token_count = 0u; request->cache_prefix_token_count = 0u; request->cache_published_token_count = 0u;
 		memset(&request->cache_prefix_identity,0,sizeof(request->cache_prefix_identity)); memset(&request->cache_published_identity,0,sizeof(request->cache_published_identity));
@@ -1761,7 +1761,7 @@ static void batch_refresh_queued_prefix(SparkModelBatchEngine *engine, SparkMode
 		if ( aligned != 0u ) status = SparkPrefixCacheLookupPrompt(&engine->prefix_cache, request->sequence_id,SparkModelBatchRequestTokens(engine,slot),aligned,&lookup);
 	}
 	if ( status == SPARK_STATUS_OK && engine->adapter_descriptor->cache_checkpoint_token_count != 0u && lookup.matched_token_count != 0u ) {
-		resume = SparkPrefixCacheResumeTokenCount(&engine->prefix_cache,SparkModelBatchRequestTokens(engine,slot),lookup.matched_token_count);
+		resume = SparkPrefixResumeTokenCount(&engine->prefix_cache,SparkModelBatchRequestTokens(engine,slot),lookup.matched_token_count);
 		if ( resume != lookup.matched_token_count ) {
 			uint32_t branch = lookup.matched_token_count / engine->cache_block_token_count * engine->cache_block_token_count;
 			if ( request->stale_prefix_recompute_count == 0u && lookup.matched_token_count + 1u < request->prompt_token_count &&
@@ -2318,7 +2318,7 @@ static uint32_t batch_extend_model_draft(SparkModelBatchEngine *engine,
 	uint32_t available,distance,index,extension = 0u,match_class;
 	float survival = 1.0f,gain = 0.0f,best_gain = 0.0f,best_rate,cost;
 	if ( drafts >= limit || drafts >= SPARK_SPECULATION_FRAME_MAX_DRAFTS ||
-		SparkSpeculationLookupIndexFindTail(&request->lookup,tokens,request->draft_tokens,drafts,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
+		SparkSpeculationIndexFindTail(&request->lookup,tokens,request->draft_tokens,drafts,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
 			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) != SPARK_STATUS_OK || match.match_length < SPARK_MODEL_BATCH_MODEL_DRAFT_EXT_MIN_LOOKUP_MATCH ) return(0u);
 	distance = position + drafts - match.source_end;
 	if ( distance == 0u ) return(0u);
@@ -2711,7 +2711,7 @@ static uint32_t SparkModelBatchPlanBranches(SparkModelBatchEngine *engine,
 	}
 	if ( ranked_valid != 0u ) {
 		active_matches = ranked_matches; match_count = ranked_count;
-	} else if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,matches,
+	} else if ( SparkSpeculationIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,matches,
 			SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u,&match_count) != SPARK_STATUS_OK ) match_count = 0u;
 	for (candidate = 0u; candidate < match_count && branches < SPARK_MODEL_BATCH_TREE_BRANCHES; candidate++) {
 		const SparkSpeculationLookupMatch *match = &active_matches[candidate];
@@ -2775,7 +2775,7 @@ static uint32_t SparkModelBatchLookupFind(const SparkModelBatchRequestState *req
 	uint32_t cap = need_ranked != 0u ? SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u : 2u, cnt = 0u, i;
 	if ( need_ranked == 0u && request->draft_rejected_source == UINT32_MAX )
 		return(SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,match_out) == SPARK_STATUS_OK ? 1u : 0u);
-	if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,buf,cap,&cnt) != SPARK_STATUS_OK || cnt == 0u )
+	if ( SparkSpeculationIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,buf,cap,&cnt) != SPARK_STATUS_OK || cnt == 0u )
 		return(0u);
 	if ( ranked_count != 0 ) *ranked_count = cnt;
 	for (i=0u; i<cnt; i++) if ( buf[i].source_end != request->draft_rejected_source ) { *match_out = buf[i]; return(1u); }
@@ -3022,7 +3022,7 @@ static void batch_prep_model_lane(SparkModelBatchEngine *engine, SparkModelBatch
 	if ( model_count == 0u ) return;
 	st->lane_kind[lane] = 2u; st->lane_model_rows[lane] = model_count; st->lane_cap[lane] = model_count;
 	st->lane_class[lane] = SparkSpeculationFrameModelClass(sampled); st->next_survival[lane] = st->model_survival[lane][0];
-	if ( model_count < limit && SparkSpeculationLookupIndexFindTail(&request->lookup,tokens_ptr,st->model_tokens[lane],model_count,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
+	if ( model_count < limit && SparkSpeculationIndexFindTail(&request->lookup,tokens_ptr,st->model_tokens[lane],model_count,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
 			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK && match.match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_EXT_MIN_LOOKUP_MATCH ) {
 		const uint32_t ext_distance = position + model_count - match.source_end;
 		uint32_t ext_limit = limit - model_count;
@@ -3256,7 +3256,7 @@ static void batch_build_decode_rows(SparkModelBatchEngine *engine, SparkModelSer
 			engine->scratch_lanes[lane].flags &= ~SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED;
 		}
 	}
-	step_ns = chain_tokens > 1u ? (lane_count > 1u ? SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count,context) :
+	step_ns = chain_tokens > 1u ? (lane_count > 1u ? SparkSpeculationBatchStepCost(&engine->frame_model,lane_count,context) :
 		SparkSpeculationFrameTokenCost(&engine->frame_model,context)) : 0.0f; if ( step_ns > 0.0f && (float)chain_tokens * step_ns > SPARK_MODEL_BATCH_CHAIN_BUDGET_NS )
 		chain_tokens = step_ns >= SPARK_MODEL_BATCH_CHAIN_BUDGET_NS ? 1u : (uint32_t)(SPARK_MODEL_BATCH_CHAIN_BUDGET_NS / step_ns);
 	if ( chain_tokens > 1u && engine->verify_capable != 0u && lane_count == 1u && step_ns >= 50000000.0f ) {
@@ -3371,9 +3371,9 @@ static void SparkModelBatchObserveCost(SparkModelBatchEngine *engine,
 	if ( ns == 0u ) return;
 	if ( submission->lane_count != 1u ) {
 		if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify == 0u && submission->rows == submission->lane_count )
-			SparkSpeculationFrameObserveBatchStep(&engine->frame_model,submission->lane_count,submission->steps,submission->context,ns);
+			SparkSpeculationObserveBatchStep(&engine->frame_model,submission->lane_count,submission->steps,submission->context,ns);
 		else if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify != 0u )
-			SparkSpeculationFrameObserveBatchFrame(&engine->frame_model,submission->lane_count,submission->rows,submission->context,ns);
+			SparkSpeculationObserveBatchFrame(&engine->frame_model,submission->lane_count,submission->rows,submission->context,ns);
 		return;
 	}
 	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify != 0u ) {
@@ -3657,7 +3657,7 @@ static void SparkModelBatchLogFrames(SparkModelBatchEngine *engine) {
 		SparkSpeculationFrameTokenCost(&engine->frame_model,2048u) / 1e6,SparkSpeculationFrameSingleCost(&engine->frame_model,2048u) / 1e6);
 	for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_ROW_BUCKETS && used < sizeof(line); bucket++)
 		if ( engine->frame_count[bucket] != 0u )
-			used += (size_t)snprintf(line + used,sizeof(line) - used," r%u:n=%llu,rows=%.1f,kept=%.1f,ms=%.1f",SparkSpeculationFrameRowBucketLimit(bucket),
+			used += (size_t)snprintf(line + used,sizeof(line) - used," r%u:n=%llu,rows=%.1f,kept=%.1f,ms=%.1f",SparkSpeculationRowBucketLimit(bucket),
 				(uint64_t)engine->frame_count[bucket],(double)engine->frame_rows[bucket] / (double)engine->frame_count[bucket],
 				(double)engine->frame_kept[bucket] / (double)engine->frame_count[bucket],
 				engine->frame_timed[bucket] != 0u ? (double)engine->frame_ns[bucket] / (double)engine->frame_timed[bucket] / 1e6 : 0.0);
@@ -3886,7 +3886,7 @@ SparkStatus SparkModelBatchEngineCacheStateBegin(SparkModelBatchEngine *engine, 
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		state->matched_token_count = lookup.matched_token_count;
 		state->resume_token_count = state->cache_checkpoint_token_count != 0u && lookup.matched_token_count != 0u ?
-			SparkPrefixCacheResumeTokenCount(&engine->prefix_cache,prompt_token_ids,lookup.matched_token_count) : lookup.matched_token_count;
+			SparkPrefixResumeTokenCount(&engine->prefix_cache,prompt_token_ids,lookup.matched_token_count) : lookup.matched_token_count;
 		if ( lookup.matched_token_count == 0u ) return(SPARK_STATUS_OK);
 		SparkSha256Initialize(&context); SparkModelBatchDigestTokens(&context,prompt_token_ids,lookup.matched_token_count);
 		SparkModelBatchFinalizeIdentity(&context,&state->identity); state->probed_token_count = lookup.matched_token_count;

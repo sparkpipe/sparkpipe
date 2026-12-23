@@ -63,7 +63,7 @@ uint32_t SparkExpertWorkingSetCovered(const SparkExpertWorkingSet *set,
 		(expert & 31u)) & 1u;
 }
 
-uint64_t SparkExpertWorkingSetCoverBytes(const SparkExpertWorkingSet *set)
+uint64_t SparkExpertWorkingCoverBytes(const SparkExpertWorkingSet *set)
 {
 	return set != 0 ? (uint64_t)set->layers * set->stride * sizeof(uint32_t) : 0u;
 }
@@ -154,7 +154,7 @@ static int32_t anchors_range_valid(const SparkExpertWorkingSet *set, uint32_t fi
 		layer_count <= set->layers - first_layer) ? 1 : 0;
 }
 
-SparkStatus SparkExpertWorkingSetCheckAnchors(const SparkExpertWorkingSet *set,
+SparkStatus SparkExpertWorkingCheckAnchors(const SparkExpertWorkingSet *set,
 	uint32_t first_layer, uint32_t layer_count, uint32_t *missing_layer)
 {
 	if (!anchors_range_valid(set, first_layer, layer_count, missing_layer)) {

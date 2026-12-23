@@ -136,7 +136,7 @@ static inline SparkTpGrid SparkTpMeshFusedGrid(uint32_t op, uint64_t span, uint3
     uint64_t need = (span / 8u + SPARK_TP_MESH_THREADS - 1u) / SPARK_TP_MESH_THREADS;
     return SparkTpGrid3((uint32_t)(need == 0u ? 1u : SparkTpMin64(need, SPARK_TP_MESH_EARLY_BLOCKS)), 1u, 1u);
 }
-static inline SparkGpuError SparkTpMeshLaunchPublishGate(
+static inline SparkGpuError SparkTpMeshPublishGate(
     SparkGpuStream stream,
     SparkWeightdMeshWaitRequest *gate,
     SparkTpMeshRoundControl *control,
@@ -238,7 +238,7 @@ static inline SparkGpuError SparkTpHwPublish(
             c, src, bytes, off, db, route, 1u, 1u, c->req, mode, pmask, c->timeout_ns);
     }
     if ((mode & SPARK_TP_MESH_SHIP_GUARD) != 0u) {
-        SparkGpuError st = SparkTpMeshLaunchPublishGate(c->stream, c->req, c->ctrl, mode, c->timeout_ns);
+        SparkGpuError st = SparkTpMeshPublishGate(c->stream, c->req, c->ctrl, mode, c->timeout_ns);
         if (st != SPARK_GPU_SUCCESS) {
             return st;
         }
@@ -487,7 +487,7 @@ static inline SparkGpuError SparkTpHwPipePublish(
         ? p->route.fields.slice_bytes
         : count * sizeof(uint16_t);
     uint32_t gmode = SPARK_TP_MESH_SHIP_GUARD | (launch != 0u ? SPARK_TP_MESH_PUBLISH_SHIP_PRIOR : 0u);
-    SparkGpuError st = SparkTpMeshLaunchPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
+    SparkGpuError st = SparkTpMeshPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
     if (st != SPARK_GPU_SUCCESS) {
         return st;
     }
@@ -602,7 +602,7 @@ static inline SparkGpuError SparkTpHwScatterChunk(
     r.fields.peer_mask = SparkTpPeerMask(c->degree, c->rank);
     r.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_PEER;
     r.fields.slice_bytes = cnt * sizeof(uint16_t);
-    SparkGpuError st = SparkTpMeshLaunchPublishGate(
+    SparkGpuError st = SparkTpMeshPublishGate(
         c->stream, c->req, c->ctrl, SPARK_TP_MESH_SHIP_GUARD, c->timeout_ns);
     if (st == SPARK_GPU_SUCCESS) {
         st = ALLREDUCE_SKL2_LAUNCH(
@@ -760,7 +760,7 @@ static inline SparkGpuError tp_a2a_peer(
         SG_U64(a->per_peer), SG_U64(beg), SG_U64(cnt), SG_U64(0ull),
         SG_U32(beg + cnt == a->per_peer ? 1u : 0u));
 }
-static inline SparkGpuError SparkTpHwA2aPeer(
+static inline SparkGpuError SparkTpHwAllPeer(
     const SparkTpHwCtx *c,
     const uint8_t *local,
     void *out,
@@ -817,7 +817,7 @@ static inline SparkGpuError tp_a2a_scatter(
         SG_U64(a->per_peer), SG_U64(beg), SG_U64(cnt), SG_U64(a->slice),
         SG_U32(beg + cnt == a->per_peer ? 1u : 0u));
 }
-static inline SparkGpuError SparkTpHwAllToAllRound(
+static inline SparkGpuError SparkTpHwAllRound(
     const SparkTpHwCtx *c,
     const uint8_t *local,
     void *out,
@@ -826,7 +826,7 @@ static inline SparkGpuError SparkTpHwAllToAllRound(
     uint32_t peer)
 {
     if (peer != 0u) {
-        return SparkTpHwA2aPeer(c, local, out, per_peer);
+        return SparkTpHwAllPeer(c, local, out, per_peer);
     }
     uint64_t slice = SparkTpMeshAllToAllSliceElements(c->slot_bytes, c->degree);
     if (slice == 0u || slice * sizeof(uint16_t) >= (1u << 24u)) {

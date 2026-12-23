@@ -2,7 +2,7 @@
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_error_site.h"
 
-SparkStatus SparkTpDeviceCollectiveMeshTopology(
+SparkStatus SparkTpCollectiveMeshTopology(
     uint32_t rank,
     uint32_t degree,
     const uint32_t *mesh_ranks,
@@ -15,7 +15,7 @@ SparkStatus SparkTpDeviceCollectiveMeshTopology(
     SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 }
 
-SparkStatus SparkTpDeviceCollectiveApplyTopology(
+SparkStatus SparkTpCollectiveApplyTopology(
     const SparkTpDeviceCollectiveTopology *topology,
     SparkTpDeviceCollectiveConfig *config)
 {

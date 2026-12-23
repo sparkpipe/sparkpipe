@@ -527,7 +527,7 @@ static SparkStatus SnapWriteState(SparkKvPageStore *store,uint32_t page,uint64_t
 	SparkStatus status = SparkKvPageStoreWriteback(store,page,0u,generation,(uintptr_t)source,SNAP_STATE_BYTES,0u,0u);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		status = SparkKvPageStoreWaitForTransfers(store);
+		status = SparkKvWaitForTransfers(store);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvPageStoreWriteback(store,page,0u,generation,(uintptr_t)source,SNAP_STATE_BYTES,0u,0u);
 	}
@@ -539,7 +539,7 @@ static SparkStatus SnapReadState(SparkKvPageStore *store,uint32_t page,uint64_t 
 	SparkStatus status = SparkKvPageStoreReadback(store,page,generation,(uintptr_t)output,SNAP_STATE_BYTES);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		status = SparkKvPageStoreWaitForTransfers(store);
+		status = SparkKvWaitForTransfers(store);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvPageStoreReadback(store,page,generation,(uintptr_t)output,SNAP_STATE_BYTES);
 	}
@@ -1053,7 +1053,7 @@ static void SnapTestSpanEvictsBeforeParking(const char *directory)
 	CHECK(SnapEntryCount(&source) == SNAP_PAGES && SnapAllocatedPages(&source) == SNAP_PAGES && source.arena.resident_block_count == SNAP_PAGES);
 	SnapLane(&lane,50u,0u,0u,2u * SNAP_BLOCK_TOKENS);
 	CHECK(SparkKvPageCacheBeginLane(&source.cache,&lane,&page) == SPARK_STATUS_OK);
-	CHECK(source.stores[0].write_count == 0u && SparkKvPageStoreWaitForTransfers(&source.stores[0]) == SPARK_STATUS_OK && source.stores[0].write_count == 0u);
+	CHECK(source.stores[0].write_count == 0u && SparkKvWaitForTransfers(&source.stores[0]) == SPARK_STATUS_OK && source.stores[0].write_count == 0u);
 	entries = SnapEntryCount(&source);
 	CHECK(entries == SNAP_PAGES - 2u && SnapIdentityValid(&source,100u) == 0u && SnapIdentityValid(&source,101u) == 0u && SnapIdentityValid(&source,102u) != 0u);
 	CHECK(source.cache.sequences[0].mutable_page_count == 2u && source.arena.resident_block_count == SNAP_PAGES);
@@ -1679,10 +1679,10 @@ static void SnapTestPurge(const char *root)
 	CHECK(SparkKvSnapshotPurgeDirectory(&snap_ledger,busy,&result) == SPARK_STATUS_OK && SnapPurgeExists(busy,".kvs-writing-9") == 0u);
 	CHECK(SnapPurgeExists(busy,"cc-dd-64.kvs") == 1u && SnapPurgeExists(busy_shard,"cc-ee-64.kvs") == 1u);
 	CHECK(SparkKvSnapshotPurgeTree(&snap_ledger,"relative",&result) == SPARK_STATUS_INVALID_ARGUMENT);
-	CHECK(SparkKvSnapshotIsCacheFileName("x.kvs") == 1u && SparkKvSnapshotIsCacheFileName("x.kvst") == 1u && SparkKvSnapshotIsCacheFileName(".kvs-writing-1") == 1u &&
-		SparkKvSnapshotIsCacheFileName(".kvs-lock") == 0u && SparkKvSnapshotIsCacheFileName("x.kvs.txt") == 0u);
-	CHECK(SparkKvSnapshotIsShardName("00") == 1u && SparkKvSnapshotIsShardName("f9") == 1u && SparkKvSnapshotIsShardName("F9") == 0u && SparkKvSnapshotIsShardName("0") == 0u &&
-		SparkKvSnapshotIsShardName("abc") == 0u && SparkKvSnapshotIsShardName("g0") == 0u);
+	CHECK(SparkKvCacheFileName("x.kvs") == 1u && SparkKvCacheFileName("x.kvst") == 1u && SparkKvCacheFileName(".kvs-writing-1") == 1u &&
+		SparkKvCacheFileName(".kvs-lock") == 0u && SparkKvCacheFileName("x.kvs.txt") == 0u);
+	CHECK(SparkKvIsShardName("00") == 1u && SparkKvIsShardName("f9") == 1u && SparkKvIsShardName("F9") == 0u && SparkKvIsShardName("0") == 0u &&
+		SparkKvIsShardName("abc") == 0u && SparkKvIsShardName("g0") == 0u);
 	(void)unlink(link_path);
 }
 

@@ -13,15 +13,15 @@ static void TestBuckets(void)
 	assert(SparkSpeculationFrameClass(63u,0u) == 4u && SparkSpeculationFrameClass(64u,0u) == 5u);
 	assert(SparkSpeculationFrameClass(64u,1u) == 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES - 1u && SparkSpeculationFrameClass(3u,1u) == SPARK_SPECULATION_FRAME_MATCH_CLASSES);
 	assert(SparkSpeculationFrameModelClass(0u) == 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && SparkSpeculationFrameModelClass(1u) == SPARK_SPECULATION_FRAME_CLASSES - 1u);
-	assert(SparkSpeculationFrameClassIsModel(SparkSpeculationFrameModelClass(0u)) != 0u && SparkSpeculationFrameClassIsModel(SparkSpeculationFrameModelClass(1u)) != 0u);
-	assert(SparkSpeculationFrameClassIsModel(SparkSpeculationFrameClass(64u,1u)) == 0u && SparkSpeculationFrameClassIsModel(SPARK_SPECULATION_FRAME_CLASSES) == 0u);
+	assert(SparkSpeculationClassIsModel(SparkSpeculationFrameModelClass(0u)) != 0u && SparkSpeculationClassIsModel(SparkSpeculationFrameModelClass(1u)) != 0u);
+	assert(SparkSpeculationClassIsModel(SparkSpeculationFrameClass(64u,1u)) == 0u && SparkSpeculationClassIsModel(SPARK_SPECULATION_FRAME_CLASSES) == 0u);
 	assert(SparkSpeculationFrameDepthBucket(1u) == 0u && SparkSpeculationFrameDepthBucket(2u) == 1u);
 	assert(SparkSpeculationFrameDepthBucket(3u) == 2u && SparkSpeculationFrameDepthBucket(4u) == 2u && SparkSpeculationFrameDepthBucket(5u) == 3u);
 	assert(SparkSpeculationFrameDepthBucket(128u) == 7u && SparkSpeculationFrameDepthBucket(129u) == 8u && SparkSpeculationFrameDepthBucket(255u) == 8u);
 	assert(SparkSpeculationFrameRowBucket(1u) == 0u && SparkSpeculationFrameRowBucket(8u) == 7u && SparkSpeculationFrameRowBucket(9u) == 8u && SparkSpeculationFrameRowBucket(16u) == 15u);
 	assert(SparkSpeculationFrameRowBucket(17u) == 16u && SparkSpeculationFrameRowBucket(32u) == 16u && SparkSpeculationFrameRowBucket(256u) == 19u && SparkSpeculationFrameRowBucket(1024u) == 21u);
-	assert(SparkSpeculationFrameRowBucketLimit(7u) == 8u && SparkSpeculationFrameRowBucketLimit(16u) == 32u && SparkSpeculationFrameRowBucketLimit(19u) == 256u && SparkSpeculationFrameRowBucketLimit(21u) == 1024u);
-	assert(SparkSpeculationFrameRowBucketLimit(47u) == 1024u && SparkSpeculationFrameRowBucketLimit(UINT32_MAX) == 1024u);
+	assert(SparkSpeculationRowBucketLimit(7u) == 8u && SparkSpeculationRowBucketLimit(16u) == 32u && SparkSpeculationRowBucketLimit(19u) == 256u && SparkSpeculationRowBucketLimit(21u) == 1024u);
+	assert(SparkSpeculationRowBucketLimit(47u) == 1024u && SparkSpeculationRowBucketLimit(UINT32_MAX) == 1024u);
 	assert(SparkSpeculationFrameContextBucket(1u) == 0u && SparkSpeculationFrameContextBucket(2048u) == 0u && SparkSpeculationFrameContextBucket(4096u) == 1u);
 	assert(SparkSpeculationFrameContextBucket(1u << 30) == SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
 	assert(SparkSpeculationFrameContextBucket(UINT32_MAX) == SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
@@ -227,12 +227,12 @@ static void TestBatch(void)
 	SparkSpeculationFrameChoice alone,shared,crowded;
 	uint32_t index;
 	memset(&model,0,sizeof(model));
-	assert(SparkSpeculationFrameBatchStepCost(&model,2u,2048u) == 0.0f && SparkSpeculationFrameBatchCost(&model,2u,8u,2048u) == 0.0f);
-	SparkSpeculationFrameObserveBatchStep(&model,1u,8u,2048u,8u * 35000000ull);
-	SparkSpeculationFrameObserveBatchStep(&model,17u,8u,2048u,8u * 35000000ull);
-	assert(SparkSpeculationFrameBatchStepCost(&model,2u,2048u) == 0.0f);
-	SparkSpeculationFrameObserveBatchStep(&model,4u,8u,2048u,8u * 50000000ull);
-	assert(fabsf(SparkSpeculationFrameBatchStepCost(&model,4u,2048u) - 50e6f) < 256.0f && fabsf(SparkSpeculationFrameBatchStepCost(&model,4u,600000u) - 50e6f) < 256.0f);
+	assert(SparkSpeculationBatchStepCost(&model,2u,2048u) == 0.0f && SparkSpeculationFrameBatchCost(&model,2u,8u,2048u) == 0.0f);
+	SparkSpeculationObserveBatchStep(&model,1u,8u,2048u,8u * 35000000ull);
+	SparkSpeculationObserveBatchStep(&model,17u,8u,2048u,8u * 35000000ull);
+	assert(SparkSpeculationBatchStepCost(&model,2u,2048u) == 0.0f);
+	SparkSpeculationObserveBatchStep(&model,4u,8u,2048u,8u * 50000000ull);
+	assert(fabsf(SparkSpeculationBatchStepCost(&model,4u,2048u) - 50e6f) < 256.0f && fabsf(SparkSpeculationBatchStepCost(&model,4u,600000u) - 50e6f) < 256.0f);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,4u,12u,2048u) - 50e6f * 2.0f) < 256.0f && SparkSpeculationFrameBatchCost(&model,4u,3u,2048u) == 0.0f);
 	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 35000000ull);
 	SparkSpeculationFrameObserveChain(&model,1u,2048u,57000000ull);
@@ -268,7 +268,7 @@ static void TestBatch(void)
 	SparkSpeculationFrameChoose(&model,0,&request,&crowded);
 	assert(crowded.drafts == 0u);
 	memset(&model,0,sizeof(model));
-	SparkSpeculationFrameObserveBatchStep(&model,2u,8u,2048u,8u * 40000000ull);
+	SparkSpeculationObserveBatchStep(&model,2u,8u,2048u,8u * 40000000ull);
 	request.match_length = 64u;
 	request.lanes = 2u;
 	request.base_rows = 1u;
@@ -398,9 +398,9 @@ static void TestBatchFrameCalibration(void)
 	memset(&model,0,sizeof(model));
 	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 23500000ull);
 	SparkSpeculationFrameObserveFrame(&model,16u,2048u,31000000ull);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
 	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 0u);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,72000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,72000000ull);
 	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 1u);
 	assert(SparkSpeculationFrameBatchObserved(&model,4u,2048u) == 0u);
 	b1_cost = SparkSpeculationFrameCost(&model,16u,2048u);
@@ -409,21 +409,21 @@ static void TestBatchFrameCalibration(void)
 	b8_high = SparkSpeculationFrameBatchCost(&model,8u,32u,2048u);
 	assert(fabsf(b8_mid - 72e6f) < 2.0f);
 	assert(b8_high > 85e6f && b8_high < 120e6f);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,92000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,92000000ull);
 	after_up = SparkSpeculationFrameBatchCost(&model,8u,16u,2048u);
 	assert(fabsf(after_up - 82e6f) < 2.0f);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,70000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,70000000ull);
 	after_down = SparkSpeculationFrameBatchCost(&model,8u,16u,2048u);
 	assert(fabsf(after_down - 79e6f) < 2.0f);
-	SparkSpeculationFrameObserveBatchFrame(&model,6u,12u,2048u,45000000ull);
+	SparkSpeculationObserveBatchFrame(&model,6u,12u,2048u,45000000ull);
 	assert(SparkSpeculationFrameBatchObserved(&model,6u,2048u) == 1u);
 	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 0u);
 	memset(&model,0,sizeof(model));
 	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 5000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,5000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,5000000ull);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,32u,2048u) - 5e6f) < 2.0f);
 	for (index=0u; index<=SPARK_SPECULATION_FRAME_STALE_FRAMES; index++)
-		SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,6000000ull);
+		SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,6000000ull);
 	assert(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) > 5900000.0f);
 }
 
@@ -480,7 +480,7 @@ static void SimulateB8Policy(const SparkSpeculationFrameModel *model, uint32_t l
 	const uint32_t *buckets, const float *expected, uint32_t count, float wait_ns, uint32_t use_v_score,
 	uint32_t *rows_out, float *v_out, float *alpha_out)
 {
-	const float step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
+	const float step = SparkSpeculationBatchStepCost(model,lanes,context);
 	float best_obj = 0.0f;
 	uint32_t index,best_i = count;
 	for (index=0u; index<count; index++)
@@ -525,10 +525,10 @@ static void TestPlatformVerifyEfficiency(void)
 	SparkSpeculationFrameObserveFrame(&model,32u,2048u,39000000ull);
 	SparkSpeculationFrameObserveFrame(&model,48u,2048u,55000000ull);
 	SparkSpeculationFrameObserveFrame(&model,64u,2048u,72000000ull);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 27000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,28350000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,32u,2048u,32265000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,64u,2048u,52650000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 27000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,28350000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,32u,2048u,32265000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,64u,2048u,52650000ull);
 	for (index=0u; index<20u; index++)
 		SparkSpeculationHazardObserve(&model.classes[SparkSpeculationFrameClass(64u,0u)],64u,64u,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 	SimulateB8Policy(&model,8u,2048u,b8_rows,b8_edit_exp,5u,0.0f,0u,&old_r,&old_v8,&old_a8);
@@ -555,12 +555,12 @@ static void TestPlatformVerifyEfficiency(void)
 	new_v1 = choice.frame_ns / 23500000.0f;
 	alpha_mean = (2.47f + 3.97f + choice.expected_tokens) / 3.0f;
 	assert(old_d >= 39u && choice.drafts == 11u && new_v1 < 2.55f && new_v1 * 2.0f < old_v1 && alpha_mean >= 4.0f);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,72000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,24u,2048u,95000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,32u,2048u,115000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,48u,2048u,155000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,64u,2048u,195000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,72000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,24u,2048u,95000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,32u,2048u,115000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,48u,2048u,155000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,64u,2048u,195000000ull);
 	SimulateB8Policy(&model,8u,2048u,b8_rows,b8_edit_exp,5u,0.0f,0u,&old_r,&old_v8,&old_a8);
 	SimulateB8Policy(&model,8u,2048u,b8_rows,b8_edit_exp,5u,0.0f,1u,&new_r,&new_v8,&new_a8);
 	assert(old_r == 64u && new_r == 16u && new_v8 < 1.50f && new_v8 * 2.0f < old_v8);
@@ -583,12 +583,12 @@ static void TestPlatformVerifyEfficiency(void)
 	new_v1 = choice.frame_ns / 40000000.0f;
 	alpha_mean = (1.0f + 1.0f + choice.expected_tokens) / 3.0f;
 	assert(choice.drafts == 11u && new_v1 <= 2.45f && new_v1 * 2.5f < old_v1 && alpha_mean >= 4.0f);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 80000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,24u,2048u,192000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,32u,2048u,240000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,48u,2048u,340000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,64u,2048u,440000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 80000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,24u,2048u,192000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,32u,2048u,240000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,48u,2048u,340000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,64u,2048u,440000000ull);
 	SimulateB8Policy(&model,8u,2048u,b8_rows,b8_edit_exp,5u,0.0f,0u,&old_r,&old_v8,&old_a8);
 	SimulateB8Policy(&model,8u,2048u,b8_rows,b8_edit_exp,5u,0.0f,1u,&new_r,&new_v8,&new_a8);
 	assert(old_r == 64u && new_r == 16u && new_v8 <= 1.80f && new_v8 * 3.0f < old_v8);
@@ -596,10 +596,10 @@ static void TestPlatformVerifyEfficiency(void)
 		old_d,choice.drafts,old_v1,new_v1,alpha_mean,old_r,new_r,old_v8,new_v8);
 
 	memset(&model,0,sizeof(model));
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 80000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,32u,2048u,184000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,64u,2048u,340000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 80000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,32u,2048u,184000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,64u,2048u,340000000ull);
 	SimulateB8Policy(&model,8u,2048u,b8_rows,b8_neural_exp,5u,16000000.0f,1u,&new_r,&new_v8,&new_a8);
 	assert(new_r == 24u && new_v8 <= 2.35f && new_a8 >= 2.4f);
 	printf("p2-sim 16x-tp16 B8-neural: rows=%u V_b8=%.3f alpha_b8=%.2f (unprofitable rounds declined)\n",new_r,new_v8,new_a8);
@@ -615,7 +615,7 @@ static void TestSlopePoisoningGuard(void)
 	SparkSpeculationFrameObserveChain(&model,1u,2048u,21000000ull);
 	SparkSpeculationFrameObserveFrame(&model,2u,2048u,21000000ull);
 	SparkSpeculationFrameObserveFrame(&model,3u,2048u,49000000ull);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 28000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 28000000ull);
 	single_ext = SparkSpeculationFrameCost(&model,16u,2048u);
 	assert(single_ext > 49e6f && single_ext < 120e6f);
 	b8_cost = SparkSpeculationFrameBatchCost(&model,8u,16u,2048u);
@@ -659,18 +659,18 @@ static void TestColdCaptureOutlierGuard(void)
 	assert(fabsf(SparkSpeculationFrameCost(&model,2u,2048u) - 35000000.0f) < 2.0f);
 	/* B=8 cold verify spike must not poison batch cost, anchor, or batch_observed */
 	memset(&model,0,sizeof(model));
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
 	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 0u);
 	assert(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) < 80000000.0f);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,62000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,62000000ull);
 	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 1u);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 62000000.0f) < 2.0f);
 	/* B=8 moderate cold sample snaps down on second steady sample and refreshes anchor */
 	memset(&model,0,sizeof(model));
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,82000000ull);
-	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,60000000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,82000000ull);
+	SparkSpeculationObserveBatchFrame(&model,8u,16u,2048u,60000000ull);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 60000000.0f) < 2.0f);
 	assert(SparkSpeculationFrameBatchCost(&model,8u,8u,2048u) < 56000000.0f);
 	/* Unseen higher match class must still probe when inherited lower class misses on moderate cold frame */
@@ -691,14 +691,14 @@ static void TestColdCaptureOutlierGuard(void)
 	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 39300000ull);
 	SparkSpeculationFrameObserveFrame(&model,8u,2048u,124800000ull);
 	SparkSpeculationFrameObserveFrame(&model,10u,2048u,142800000ull);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 71500000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 71500000ull);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 71500000.0f * 1.5f) < 256.0f);
 	memset(&model,0,sizeof(model));
 	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 18300000ull);
 	SparkSpeculationFrameObserveFrame(&model,4u,2048u,42190000ull);
 	SparkSpeculationFrameObserveFrame(&model,8u,2048u,43210000ull);
 	SparkSpeculationFrameObserveFrame(&model,12u,2048u,60220000ull);
-	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 33300000ull);
+	SparkSpeculationObserveBatchStep(&model,8u,8u,2048u,8u * 33300000ull);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 33300000.0f * 1.5f) < 256.0f);
 	/* Fresh request with strong match (>=8) or thin engine history (<4) still gets one conservative probe */
 	memset(&model,0,sizeof(model));

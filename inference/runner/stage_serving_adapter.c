@@ -511,7 +511,7 @@ static void StageServingTapEmit(SparkStageServingState *state, const SparkModelS
 		uint64_t stride = 0u;
 		const uint32_t chain = steps > 1u ? 1u : 0u;
 		const uint32_t listed = chain != 0u ? steps : kept != 0 ? kept[s] : runs[s + 1u] - runs[s];
-		const uint32_t valid = chain == 0u && kept == 0 && submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ? SparkStageRunnerTapFirstRow(&state->runner) : 0u;
+		const uint32_t valid = chain == 0u && kept == 0 && submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ? SparkRunnerTapFirstRow(&state->runner) : 0u;
 		uint32_t skip = 0u;
 		while ( chain == 0u && skip < listed && order[runs[s] + skip] < valid ) skip++;
 		if ( chain == 0u && state->tap_window != 0u && listed - skip > state->tap_window ) skip = listed - state->tap_window;
@@ -624,7 +624,7 @@ static SparkStatus StageServingAcquireLane(SparkStageServingState *state)
 	SparkTpDeviceCollectiveConfig *config = &state->device_config;
 	SparkWeightdMeshTopology mesh_topology;
 	uint32_t resolved_lane = SPARK_WEIGHTD_LANE_NONE;
-	if ( SparkTpDeviceCollectiveMeshTopology(config->tp_rank, config->tp_degree, config->mesh_ranks, &mesh_topology) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( SparkTpCollectiveMeshTopology(config->tp_rank, config->tp_degree, config->mesh_ranks, &mesh_topology) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	if ( SparkWeightdClientConnect(state->weightd_socket_path, &state->lane_client, 0) != SPARK_STATUS_OK )
 	{
 		fprintf(stderr, "%s adapter: cannot reach weightd at %s to acquire mesh lane %u\n", state->model->module_tag, state->weightd_socket_path, config->mesh_lane);
@@ -722,7 +722,7 @@ static SparkStatus StageServingBindKv(SparkStageServingState *state, const Spark
 	SparkStatus status;
 	model->kv_layout(state->runner_config.tp_rank, state->runner_config.tp_degree, &kv);
 	if ( kv.region_count != SPARK_STAGE_KV_MAX_REGIONS ) kv.region_count = 1u;
-	kv.regions[0].layer_count = kv.capacity_request.layer_count = SparkStageRunnerKvLayerCount(&state->runner);
+	kv.regions[0].layer_count = kv.capacity_request.layer_count = SparkRunnerKvCount(&state->runner);
 	if ( (status = SparkStageRunnerPackIdentity(&state->runner, kv.pack_sha256, sizeof(kv.pack_sha256))) != SPARK_STATUS_OK )
 	{ fprintf(stderr, "%s kv binding refused: the runner reports no pack identity, so the KV layout has none\n", model->module_tag); SPARK_RETURN(status); }
 	if ( SparkSha256HexToDigest(descriptor->artifact_sha256, kv.contract_sha256) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
@@ -736,7 +736,7 @@ static SparkStatus StageServingBindKv(SparkStageServingState *state, const Spark
 	SparkStageRunnerKv attach = { .pool = state->kv.region_base[0], .layer_stride_bytes = state->kv.region_layer_stride_bytes[0],
 		.layer_page_bytes = kv.regions[0].layer_page_bytes, .layer_count = kv.regions[0].layer_count,
 		.page_table = state->kv.page_table, .page_table_stride = state->kv.pages_per_sequence,
-		.pool_page_count = SparkStageKvBindingAddressablePageCount(&state->kv), .sequence_count = state->kv.resident_sequence_capacity,
+		.pool_page_count = SparkStageKvPageCount(&state->kv), .sequence_count = state->kv.resident_sequence_capacity,
 		.context_shard = state->kv.context_shard };
 	if ( kv.region_count > 1u )
 	{
@@ -790,7 +790,7 @@ static SparkStatus StageServingAdmitFrame(SparkStageServingState *state, const S
 	SparkModelDriverAdmissionRequest request;
 	SparkModelDriverAdmissionDecision decision;
 	uint32_t lane_count = 0u;
-	SparkStatus status = SparkModelServingAdapterBuildDriverCacheLanes(submission, state->cache_lanes, SPARK_STAGE_SERVING_MAX_LANES, &lane_count);
+	SparkStatus status = SparkModelDriverCacheLanes(submission, state->cache_lanes, SPARK_STAGE_SERVING_MAX_LANES, &lane_count);
 	if ( status == SPARK_STATUS_OK && lane_count != submission->active_sequence_count ) status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK ) status = SparkAdmissionRequestFromSubmission(STAGE_SERVING_PROGRAM_ID, submission, state->cache_lanes, 0u, &request);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -847,7 +847,7 @@ static SparkStatus StageServingInitialize(const SparkModelServingAdapterConfigur
 	if ( configuration == 0 || adapter_state == 0 || model == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( (state = (SparkStageServingState *)calloc(1u, sizeof(*state))) == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	state->model = model; state->implementation_flags = SparkStageRunnerImplementationFlags(); state->tap_socket = -1;
-	SparkStageModuleAtomicStateArrayInitialize(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES);
+	SparkStageStateArrayInitialize(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES);
 	atomic_init(&state->reset_generation, 0u);
 	if ( (status = StageServingLoadConfiguration(state, configuration)) != SPARK_STATUS_OK ) { StageServingDestroy(state); return status; }
 	state->max_rows = state->runner_config.max_input_row_count;
@@ -871,9 +871,9 @@ static SparkStatus StageServingInitialize(const SparkModelServingAdapterConfigur
 	state->runner_config.kv_pool_hold = StageServingKvPoolHold; state->runner_config.kv_pool_context = state;
 	status = StageServingAllocate(state);
 	if ( status == SPARK_STATUS_OK ) status = SparkStageRunnerInitialize(&state->runner, &state->runner_config, model->runner_model());
-	if ( status == SPARK_STATUS_OK && model->tree_slot_grain != 0u && model->tree_slot_grain != SparkStageRunnerTreeSlotGrain(&state->runner) )
+	if ( status == SPARK_STATUS_OK && model->tree_slot_grain != 0u && model->tree_slot_grain != SparkRunnerTreeSlotGrain(&state->runner) )
 	{
-		fprintf(stderr, "%s: the model's tree slot grain %u is not the runner's %u\n", model->module_tag, model->tree_slot_grain, SparkStageRunnerTreeSlotGrain(&state->runner));
+		fprintf(stderr, "%s: the model's tree slot grain %u is not the runner's %u\n", model->module_tag, model->tree_slot_grain, SparkRunnerTreeSlotGrain(&state->runner));
 		status = SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	if ( status == SPARK_STATUS_OK ) status = StageServingCheckOwnPack(state);
@@ -1098,7 +1098,7 @@ static SparkStatus StageServingChainSteps(const SparkStageServingState *state, c
 		if ( state->runner.owns_final_head == 0u || SparkStageRunnerVerifyCapable(&state->runner) == 0u ||
 			(uint64_t)active * submission->tokens_per_sequence > SPARK_MODEL_SERVING_ADAPTER_MAX_OUTPUT_TOKEN_COUNT )
 			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-		if ( state->tree_frame != 0u && (active != 1u || SparkStageRunnerTreeVerifyCapable(&state->runner) == 0u) ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+		if ( state->tree_frame != 0u && (active != 1u || SparkRunnerTreeVerifyCapable(&state->runner) == 0u) ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 		for ( uint32_t index = 0u; index < frame->cache_lane_count; ++index )
 			if ( (frame->cache_lanes[index].flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY) == 0u ||
 				(frame->cache_lanes[index].flags & (SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX | SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH)) != 0u )
@@ -1264,7 +1264,7 @@ static SparkStatus StageServingComplete(SparkStageServingState *state, const Spa
 	const SparkRowSampling *distribution_rules, const SparkSamplingLogprob *distribution_logprobs, uint32_t logprob_stride, uint64_t started_ns)
 {
 	SparkModelServingCompletion completion;
-	const uint64_t capture_ns = SparkStageRunnerTakeCaptureNs(&state->runner), elapsed_ns = SparkMonotonicNs() - started_ns;
+	const uint64_t capture_ns = SparkRunnerTakeCaptureNs(&state->runner), elapsed_ns = SparkMonotonicNs() - started_ns;
 	StageServingCompletionHeader(submission, rows, &completion);
 	if ( capture_ns != 0u ) completion.service_time_ns = elapsed_ns > capture_ns ? elapsed_ns - capture_ns : 1u;
 	if ( state->runner.owns_final_head != 0u )
@@ -1349,10 +1349,10 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	SparkStageServingContinuity continuity = { state, rows, active, row_slots, state->row_sequence_ids, state->row_positions, bound, sequence_ids, next_positions };
-	if ( (status = SparkStageModuleIndexSetClaimAndPrepare(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active, StageServingPrepareContinuity, &continuity)) != SPARK_STATUS_OK )
+	if ( (status = SparkStageClaimAndPrepare(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active, StageServingPrepareContinuity, &continuity)) != SPARK_STATUS_OK )
 		return status;
 	if ( (status = SparkStageKvBindingClaim(&state->kv, &frame, active, row_slots, state->row_sequence_ids, state->row_positions, next_positions)) != SPARK_STATUS_OK )
-	{ SparkStageModuleIndexSetRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active); return status; }
+	{ SparkModuleIndexRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active); return status; }
 	status = SparkStageKvBindingFenceExecution(&state->kv, queue);
 	if ( status == SPARK_STATUS_OK ) status = SparkStageKvBindingRecurrentRestore(&state->kv, row_slots, active, queue);
 	if ( status == SPARK_STATUS_OK ) status = SparkStageKvBindingUploadPageTables(&state->kv, row_slots, active, queue);
@@ -1417,7 +1417,7 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 	if ( status == SPARK_STATUS_OK && submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ) StageServingWaveHost(state, marks);
 	else if ( status == SPARK_STATUS_OK && verify != 0u ) StageServingVerifyHost(state, marks, keep_ns, rows);
 	else if ( status == SPARK_STATUS_OK && submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE ) StageServingChainHost(state, marks, steps);
-	SparkStageModuleIndexSetRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active);
+	SparkModuleIndexRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( finished != SPARK_STATUS_OK ) return finished;
 	if ( state->completion_function == 0 ) return SPARK_STATUS_OK;
@@ -1500,7 +1500,7 @@ static SparkStatus StageServingReset(void *adapter_state, uint64_t control_gener
 	if ( SparkStageKvBindingResetIsNew(&state->kv, control_generation) == 0u ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	count = state->kv.resident_sequence_capacity;
 	for ( slot = 0u; slot < count; ++slot ) slots[slot] = slot;
-	if ( (status = SparkStageModuleIndexSetClaim(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, slots, count)) != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( (status = SparkModuleIndexClaim(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, slots, count)) != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( StageServingDeviceWait(state, SparkStageRunnerQueue(&state->runner), "reset") != SPARK_STATUS_OK ||
 		(state->kv.copy_queue != 0 && StageServingDeviceWait(state, state->kv.copy_queue, "reset copy") != SPARK_STATUS_OK) )
 	{ fprintf(stderr, "%s reset: execution stream failed; lanes stay claimed\n", state->model->module_tag); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
@@ -1508,7 +1508,7 @@ static SparkStatus StageServingReset(void *adapter_state, uint64_t control_gener
 	status = SparkStageRunnerResetSlots(&state->runner, slots, count);
 	if ( status == SPARK_STATUS_OK ) status = SparkStageKvBindingReset(&state->kv, control_generation);
 	if ( status == SPARK_STATUS_OK ) atomic_store_explicit(&state->reset_generation, control_generation, memory_order_release);
-	SparkStageModuleIndexSetRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, slots, count);
+	SparkModuleIndexRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, slots, count);
 	SPARK_RETURN(status);
 }
 

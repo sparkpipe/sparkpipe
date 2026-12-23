@@ -117,7 +117,7 @@ typedef struct Skl2TrainBridge {
 const char *Skl2TrainKernelName(Skl2TrainKernelId id);
 SparkStatus Skl2TrainBridgeOpen(Skl2TrainBridge *bridge, const char *cubin_path);
 void Skl2TrainBridgeClose(Skl2TrainBridge *bridge);
-SparkStatus Skl2TrainValidateArenaBinding(const Skl2TrainArenaBinding *binding);
+SparkStatus Skl2ValidateArenaBinding(const Skl2TrainArenaBinding *binding);
 SparkStatus Skl2TrainLaunchSwigluBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
 	const Skl2SwigluBwdArgs *args);
 SparkStatus Skl2TrainLaunchRopeBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2RopeBwdArgs *args);

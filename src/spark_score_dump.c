@@ -103,19 +103,19 @@ uint32_t SparkScoreDumpKeysAdvance(SparkScoreDumpKeys *keys, uint32_t slot, uint
     return 1u;
 }
 
-static uint64_t sd_load64(const uint8_t *bytes) {
+static uint64_t sd_load_64(const uint8_t *bytes) {
     uint64_t value = 0u;
     memcpy(&value, bytes, sizeof(value));
     return value;
 }
 
-static uint32_t sd_load32(const uint8_t *bytes) {
+static uint32_t sd_load_32(const uint8_t *bytes) {
     uint32_t value = 0u;
     memcpy(&value, bytes, sizeof(value));
     return value;
 }
 
-static int32_t sd_entry_cmp(uint64_t key_a, uint32_t pos_a, uint64_t key_b, uint32_t pos_b) {
+static int32_t sd_cmp(uint64_t key_a, uint32_t pos_a, uint64_t key_b, uint32_t pos_b) {
     if (key_a != key_b) {
         return key_a < key_b ? -1 : 1;
     }
@@ -194,12 +194,12 @@ static SparkStatus sd_check_table_entries(const SparkScoreDumpTable *table) {
     size_t hdr_bytes = sizeof(SparkScoreDumpProbeHeader);
     for (uint64_t index = 0u; index < table->entry_count; index++) {
         const uint8_t *entry = table->bytes + hdr_bytes + index * table->entry_bytes;
-        if (sd_load32(entry + 12u) > table->id_width) {
+        if (sd_load_32(entry + 12u) > table->id_width) {
             return SPARK_STATUS_SCHEMA_ERROR;
         }
         if (index > 0u) {
             const uint8_t *prev = entry - table->entry_bytes;
-            int32_t cmp = sd_entry_cmp(sd_load64(prev), sd_load32(prev + 8u), sd_load64(entry), sd_load32(entry + 8u));
+            int32_t cmp = sd_cmp(sd_load_64(prev), sd_load_32(prev + 8u), sd_load_64(entry), sd_load_32(entry + 8u));
             if (cmp >= 0) {
                 return SPARK_STATUS_SCHEMA_ERROR;
             }
@@ -243,10 +243,10 @@ const uint32_t *SparkScoreDumpTableFind(const SparkScoreDumpTable *table, uint64
     while (low < high) {
         uint64_t middle = low + (high - low) / 2u;
         const uint8_t *entry = table->bytes + sizeof(SparkScoreDumpProbeHeader) + middle * table->entry_bytes;
-        int32_t order = sd_entry_cmp(sd_load64(entry), sd_load32(entry + 8u), key, position);
+        int32_t order = sd_cmp(sd_load_64(entry), sd_load_32(entry + 8u), key, position);
         if (order == 0) {
             if (id_count != NULL) {
-                *id_count = sd_load32(entry + 12u);
+                *id_count = sd_load_32(entry + 12u);
             }
             return (const uint32_t *)(const void *)(entry + SPARK_SCORE_DUMP_TABLE_ENTRY_FIXED_BYTES);
         }
@@ -425,7 +425,7 @@ SparkStatus SparkScoreDumpWriteRow(SparkScoreDumpWriter *writer, const SparkScor
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkScoreDumpWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
+SparkStatus SparkScoreWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
                                      const float *logits) {
     if (writer == NULL || writer->tier2 == NULL || logits == NULL) {
         return SPARK_STATUS_INVALID_ARGUMENT;

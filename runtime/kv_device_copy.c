@@ -214,7 +214,7 @@ static SparkKvDeviceCopyPending *KvFindFreeSlot(SparkKvDeviceCopier *copier)
 	return 0;
 }
 
-SparkStatus SparkKvDeviceCopierCopyPage(
+SparkStatus SparkKvCopierCopyPage(
 	void *context,
 	uint32_t source_logical_page,
 	uint32_t destination_logical_page)
@@ -338,7 +338,7 @@ SparkStatus SparkKvDeviceCopierRetire(void *context, uint32_t require_all)
 	SPARK_RETURN(result);
 }
 
-uint32_t SparkKvDeviceCopierDestinationPins(void *context, uint32_t logical_page)
+uint32_t SparkKvCopierDestinationPins(void *context, uint32_t logical_page)
 {
 	SparkKvDeviceCopier *copier = (SparkKvDeviceCopier *)context;
 	uint32_t index;
@@ -357,7 +357,7 @@ uint32_t SparkKvDeviceCopierDestinationPins(void *context, uint32_t logical_page
 	return pins;
 }
 
-SparkStatus SparkKvDeviceCopierDeferFree(void *context, uint32_t logical_page)
+SparkStatus SparkKvCopierDeferFree(void *context, uint32_t logical_page)
 {
 	SparkKvDeviceCopier *copier = (SparkKvDeviceCopier *)context;
 	uint32_t index;

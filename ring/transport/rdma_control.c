@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <time.h>
 
-uint64_t SparkHiddenTransportRdmaControlMonotonicNs(void)
+uint64_t SparkHiddenControlMonotonicNs(void)
 {
     struct timespec value;
     if (clock_gettime(CLOCK_MONOTONIC, &value) != 0) {
@@ -21,14 +21,14 @@ uint64_t SparkHiddenTransportRdmaControlMonotonicNs(void)
     return (uint64_t)value.tv_sec * UINT64_C(1000000000) + (uint64_t)value.tv_nsec;
 }
 
-uint64_t SparkHiddenTransportRdmaControlDeadlineNs(uint32_t timeout_milli)
+uint64_t SparkHiddenControlDeadlineNs(uint32_t timeout_milli)
 {
     uint64_t now;
     uint64_t interval;
     if (timeout_milli == 0u) {
         return 0u;
     }
-    now = SparkHiddenTransportRdmaControlMonotonicNs();
+    now = SparkHiddenControlMonotonicNs();
     interval = (uint64_t)timeout_milli * UINT64_C(1000000);
     if (now == UINT64_MAX || now > UINT64_MAX - interval) {
         return 0u;
@@ -36,7 +36,7 @@ uint64_t SparkHiddenTransportRdmaControlDeadlineNs(uint32_t timeout_milli)
     return now + interval;
 }
 
-SparkStatus SparkHiddenTransportRdmaControlSetNonblocking(int32_t fd)
+SparkStatus SparkHiddenControlSetNonblocking(int32_t fd)
 {
     int32_t flags;
     if (fd < 0) {
@@ -52,7 +52,7 @@ SparkStatus SparkHiddenTransportRdmaControlSetNonblocking(int32_t fd)
 static SparkStatus rdma_control_wait_once(int32_t fd, int16_t events, uint64_t deadline_ns)
 {
     struct pollfd descriptor;
-    uint64_t now = SparkHiddenTransportRdmaControlMonotonicNs();
+    uint64_t now = SparkHiddenControlMonotonicNs();
     uint64_t remaining_ms;
     int32_t timeout;
     int32_t result;
@@ -102,7 +102,7 @@ static SparkStatus rdma_control_handle_io_error(int32_t fd, int16_t events, uint
     return rdma_control_wait(fd, events, deadline_ns);
 }
 
-SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
+SparkStatus SparkHiddenReadFullDeadline(
     int32_t fd,
     void *buffer,
     uint64_t bytes,
@@ -132,7 +132,7 @@ SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
+SparkStatus SparkHiddenWriteFullDeadline(
     int32_t fd,
     const void *buffer,
     uint64_t bytes,
@@ -166,7 +166,7 @@ SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportRdmaControlFenceSession(int32_t fd)
+SparkStatus SparkHiddenControlFenceSession(int32_t fd)
 {
     if (fd < 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -229,7 +229,7 @@ static uint32_t rdma_v4_geometry_match(
         peer->route_identifier == local->route_identifier) ? 1u : 0u;
 }
 
-SparkStatus SparkHiddenTransportRdmaV4ValidatePeerIdentity(
+SparkStatus SparkHiddenValidatePeerIdentity(
     const SparkHiddenTransportRdmaV4Identity *local,
     const SparkHiddenTransportRdmaV4Identity *peer)
 {
@@ -246,7 +246,7 @@ SparkStatus SparkHiddenTransportRdmaV4ValidatePeerIdentity(
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(
+SparkStatus SparkHiddenExchangeCompatibilityHello(
     int32_t fd,
     uint64_t deadline_ns,
     const SparkHiddenTransportRdmaV4Identity *local_identity,
@@ -257,17 +257,17 @@ SparkStatus SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(
     if (local_identity == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    status = SparkHiddenTransportRdmaControlSetNonblocking(fd);
+    status = SparkHiddenControlSetNonblocking(fd);
     if (status == SPARK_STATUS_OK) {
-        status = SparkHiddenTransportRdmaControlWriteFullDeadline(
+        status = SparkHiddenWriteFullDeadline(
             fd, local_identity, sizeof(*local_identity), deadline_ns);
     }
     if (status == SPARK_STATUS_OK) {
-        status = SparkHiddenTransportRdmaControlReadFullDeadline(
+        status = SparkHiddenReadFullDeadline(
             fd, &peer_identity, sizeof(peer_identity), deadline_ns);
     }
     if (status == SPARK_STATUS_OK) {
-        status = SparkHiddenTransportRdmaV4ValidatePeerIdentity(local_identity, &peer_identity);
+        status = SparkHiddenValidatePeerIdentity(local_identity, &peer_identity);
     }
     if (status == SPARK_STATUS_OK && peer_identity_out != 0) {
         *peer_identity_out = peer_identity;

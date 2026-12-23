@@ -495,7 +495,7 @@ static void StageRunnerFailService(void *context, SparkStatus status)
 static SparkStatus SparkStageRunnerReleaseLease(SparkStageRunnerState *state)
 {
 	if ( state->lease_sets == 0 ) return SPARK_STATUS_OK;
-	const SparkStatus status = SparkWeightdLeaseSetsReleaseAll(state->lease_sets, state->lazy_pack != 0 ? state->lazy_pack->map : 0, SPARK_WEIGHTD_ATTACH_TIMEOUT_DEFAULT_NS);
+	const SparkStatus status = SparkWeightdSetsReleaseAll(state->lease_sets, state->lazy_pack != 0 ? state->lazy_pack->map : 0, SPARK_WEIGHTD_ATTACH_TIMEOUT_DEFAULT_NS);
 	if ( status == SPARK_STATUS_OK ) state->lease_address = 0;
 	return status;
 }
@@ -719,8 +719,8 @@ static SparkStatus StageRunnerCreateHead(SparkStageRunnerState *state, const Spa
 		{ (void **)&state->head_certified_fp8_payload, shard_rows * dim },
 		{ (void **)&state->head_certified_fp8_scale_f32, shard_rows * (dim / 32u) * sizeof(float) },
 		{ (void **)&state->head_certified_fp8_norm_f32, shard_rows * (dim / 32u) * sizeof(float) },
-		{ &state->head_certified_scratch, SparkHeadCertifiedFp8ScratchBytes(shard_rows,dim) * scratch_rows },
-		{ (void **)&state->head_certified_candidates, SparkHeadCertifiedFp8CandidateBytes(shard_rows) * scratch_rows },
+		{ &state->head_certified_scratch, SparkHeadCertScratchBytes(shard_rows,dim) * scratch_rows },
+		{ (void **)&state->head_certified_candidates, SparkHeadCertCandBytes(shard_rows) * scratch_rows },
 		{ (void **)&state->head_screened_count, sizeof(uint32_t) * scratch_rows }
 	};
 	if ( !StageRunnerGpuAllocList(specs, 6u) )
@@ -1969,7 +1969,7 @@ static SparkStatus StageRunnerSwitchWeights(SparkStageRunnerState *state, const 
 	if ( state->lazy_pack == 0 || SparkGpuStreamSynchronize(state->stream) != SPARK_GPU_SUCCESS || SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	synced = SparkMonotonicNs(); StageRunnerGraphDrop(state);
 	status = StageRunnerDropLeases(state);
-	if ( status == SPARK_STATUS_OK && state->mesh_mapping == 0 ) status = SparkWeightdLazyPackTakeMeshMapping(state->lazy_pack, &state->mesh_mapping, &state->mesh_mapping_bytes);
+	if ( status == SPARK_STATUS_OK && state->mesh_mapping == 0 ) status = SparkWeightdTakeMeshMapping(state->lazy_pack, &state->mesh_mapping, &state->mesh_mapping_bytes);
 	dropped = SparkMonotonicNs();
 	if ( status == SPARK_STATUS_OK ) status = SparkWeightdLazyPackUnmap(state->lazy_pack);
 	unmapped = SparkMonotonicNs();
@@ -2157,7 +2157,7 @@ SparkStatus SparkStageRunnerGetStats(const SparkStageRunner *runner, SparkStageR
 	return SPARK_STATUS_OK;
 }
 
-uint32_t SparkStageRunnerKvLayerCount(const SparkStageRunner *r) { return r != 0 && r->private_state != 0 ? ((const SparkStageRunnerState *)r->private_state)->geometry.kv_layer_count : 0u; }
+uint32_t SparkRunnerKvCount(const SparkStageRunner *r) { return r != 0 && r->private_state != 0 ? ((const SparkStageRunnerState *)r->private_state)->geometry.kv_layer_count : 0u; }
 
 SparkStatus SparkStageRunnerAttachKv(SparkStageRunner *runner, const SparkStageRunnerKv *kv)
 {
@@ -2225,7 +2225,7 @@ SparkStatus SparkStageRunnerTapShape(const SparkStageRunner *r, uint32_t *hidden
 	return SPARK_STATUS_OK;
 }
 
-uint32_t SparkStageRunnerTapFirstRow(const SparkStageRunner *r) { return r != 0 && r->private_state != 0 ? ((const SparkStageRunnerState *)r->private_state)->tap_first_row : 0u; }
+uint32_t SparkRunnerTapFirstRow(const SparkStageRunner *r) { return r != 0 && r->private_state != 0 ? ((const SparkStageRunnerState *)r->private_state)->tap_first_row : 0u; }
 
 const uint16_t *SparkStageRunnerTapRows(const SparkStageRunner *r, uint32_t step, uint32_t rows, uint64_t *row_stride_elements)
 {
@@ -2236,7 +2236,7 @@ const uint16_t *SparkStageRunnerTapRows(const SparkStageRunner *r, uint32_t step
 	return s->tap_last_steps == 1u ? s->tap_slab_host : s->tap_chain_host + (uint64_t)step * rows * s->tap_plan.row_stride_elements;
 }
 
-uint64_t SparkStageRunnerTakeCaptureNs(SparkStageRunner *r)
+uint64_t SparkRunnerTakeCaptureNs(SparkStageRunner *r)
 {
 	if ( r == 0 || r->private_state == 0 ) return 0u;
 	SparkStageRunnerState *s = (SparkStageRunnerState *)r->private_state;
@@ -2250,16 +2250,16 @@ uint32_t SparkStageRunnerVerifyCapable(const SparkStageRunner *r)
 	return s->geometry.recurrent_bytes == 0u || s->model_interface->keep_rows != 0 ? 1u : 0u;
 }
 
-uint32_t SparkStageRunnerTreeVerifyCapable(const SparkStageRunner *r)
+uint32_t SparkRunnerTreeVerifyCapable(const SparkStageRunner *r)
 {
 	if ( r == 0 || r->private_state == 0 || SparkStageRunnerVerifyCapable(r) == 0u ) return 0u;
 	const SparkStageRunnerState *s = (const SparkStageRunnerState *)r->private_state;
 	return s->geometry.tree_verify != 0u && s->model_interface->keep_rows != 0 && s->verify_path_rows != 0 ? 1u : 0u;
 }
 
-uint32_t SparkStageRunnerTreeSlotGrain(const SparkStageRunner *r)
+uint32_t SparkRunnerTreeSlotGrain(const SparkStageRunner *r)
 {
-	if ( SparkStageRunnerTreeVerifyCapable(r) == 0u ) return 0u;
+	if ( SparkRunnerTreeVerifyCapable(r) == 0u ) return 0u;
 	const SparkStageRunnerState *s = (const SparkStageRunnerState *)r->private_state;
 	return s->geometry.tree_slot_grain != 0u ? s->geometry.tree_slot_grain : s->geometry.kv_shard.grain * s->geometry.kv_shard.degree;
 }

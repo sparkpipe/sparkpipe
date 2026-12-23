@@ -786,7 +786,7 @@ SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
+SparkStatus SparkDeviceRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
 {
 	SparkStatus status;
 	if ( runner->group != 0 || runner->config.external_kv == 0u || kv == 0 )
@@ -795,7 +795,7 @@ SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const
 	return(status == SPARK_STATUS_OK ? SPARK_STATUS_OK : RunnerFail(status,"the model refused the binding's KV pool"));
 }
 
-SparkStatus SparkDeviceStageRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence, SparkDeviceAddress buffer, uint64_t bytes)
+SparkStatus SparkDeviceRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence, SparkDeviceAddress buffer, uint64_t bytes)
 {
 	if ( runner->group != 0 || runner->config.model->recurrent_copy == 0 || sequence >= runner->config.sequences )
 		return(RunnerFail(SPARK_STATUS_INVALID_ARGUMENT,"a recurrent copy names a sequence of a single-rank runner whose model copies state"));

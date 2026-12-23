@@ -277,6 +277,6 @@ GEMMA_MODEL(SparkAion10Instruct23bDeviceStageModelAt, aion_23b, "sparkpipe_aion_
 GEMMA_MODEL(SparkMuseGlimmerDeviceStageModelAt, muse, "sparkpipe_muse_glimmer_device", "muse-glimmer-30b", MUSE_GLIMMER_VARIANT)
 GEMMA_MODEL(SparkLagunaDeviceStageModelAt, laguna, "sparkpipe_laguna_device", "laguna-s-2.1", LAGUNA_VARIANT)
 GEMMA_MODEL(SparkKexaone2DeviceStageModelAt, kexaone2, "sparkpipe_kexaone2_device", "k-exaone-2.0", KEXAONE2_VARIANT)
-const SparkStageRunnerModelInterface *SparkGemma4_26bDeviceStageModel(void) { return SparkGemma4_26bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModel(void) { return SparkGemma4_31bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceStageModel(void) { return SparkMuseGlimmerDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *spark_gemma_device_stage_model(void) { return SparkGemma4_26bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *spark_b_device_stage_model(void) { return SparkGemma4_31bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceModel(void) { return SparkMuseGlimmerDeviceStageModelAt(1u); }

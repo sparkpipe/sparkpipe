@@ -1635,7 +1635,7 @@ SparkStatus SparkKvSnapshotWriteCommit(SparkKvSnapshotStore *store,SparkKvSnapsh
 	return(SPARK_STATUS_OK);
 }
 
-uint32_t SparkKvSnapshotTakeFailedWrites(SparkKvSnapshotStore *store,SparkKvSnapshotKey *keys,SparkStatus *statuses,uint32_t capacity,uint32_t *lost_out)
+uint32_t SparkKvTakeFailedWrites(SparkKvSnapshotStore *store,SparkKvSnapshotKey *keys,SparkStatus *statuses,uint32_t capacity,uint32_t *lost_out)
 {
 	SparkKvSnapshotRuntime *runtime;
 	uint32_t count = 0u;

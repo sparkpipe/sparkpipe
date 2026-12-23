@@ -146,7 +146,7 @@ const uint32_t *SparkScoreDumpTableFind(const SparkScoreDumpTable *table, uint64
 SparkStatus SparkScoreDumpOpen(const SparkScoreDumpConfig *config, SparkScoreDumpWriter *writer);
 SparkStatus SparkScoreDumpWriteRow(SparkScoreDumpWriter *writer, const SparkScoreDumpRowRecord *row,
     const uint32_t *probe_ids, const float *probe_logits);
-SparkStatus SparkScoreDumpWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
+SparkStatus SparkScoreWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
     const float *logits);
 void SparkScoreDumpNoteWave(SparkScoreDumpWriter *writer, uint32_t skipped);
 void SparkScoreDumpFail(SparkScoreDumpWriter *writer);

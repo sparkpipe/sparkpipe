@@ -1137,7 +1137,7 @@ SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t cap
 	return(SPARK_STATUS_OK);
 }
 
-uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
+uint32_t SparkDeviceQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
 {
 	(void)queue;
 	(void)target_sequence;
@@ -1225,7 +1225,7 @@ void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library)
 	library->backend = 0;
 }
 
-SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
+SparkStatus SparkDeviceKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
 {
 	(void)library;
 	(void)name;
@@ -1521,7 +1521,7 @@ SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDevic
 	return(status);
 }
 
-uint32_t SparkDeviceBackendProgramLowersCopies(void)
+uint32_t SparkDeviceProgramLowersCopies(void)
 {
 	return(0u);
 }
@@ -1554,7 +1554,7 @@ void SparkDeviceBackendProgramRelease(SparkDeviceProgram *program)
 	program->backend = 0;
 }
 
-uint32_t SparkDeviceBackendTensorMapOnDevice(void)
+uint32_t SparkDeviceMapOnDevice(void)
 {
 	return(0u);
 }

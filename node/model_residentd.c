@@ -234,21 +234,21 @@ static SparkStatus SparkModelResidentdBuildConfiguration(const SparkModelResiden
 	uint32_t rank_index, SparkModelResidentdConfiguration *configuration) {
 	const SparkModelResidentDeploymentNode *node,*previous,*next;
 	SparkStatus status;
-	node = SparkModelResidentDeploymentFindRank(deployment,rank_index);
+	node = SparkResidentDeploymentFindRank(deployment,rank_index);
 	if ( node == 0 || configuration == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	previous = node->stage_index != 0u ? SparkModelResidentDeploymentFindStage(deployment,node->stage_index - 1u) : 0;
-	next = node->stage_index + 1u < deployment->node_count ? SparkModelResidentDeploymentFindStage(deployment,node->stage_index + 1u) : 0;
+	previous = node->stage_index != 0u ? SparkResidentDeploymentFindStage(deployment,node->stage_index - 1u) : 0;
+	next = node->stage_index + 1u < deployment->node_count ? SparkResidentDeploymentFindStage(deployment,node->stage_index + 1u) : 0;
 	if ( (node->stage_index != 0u && previous == 0) || (node->stage_index + 1u < deployment->node_count && next == 0) ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	memset(configuration,0,sizeof(*configuration)); configuration->deployment = deployment; configuration->runtime_root = node->runtime_root;
 	configuration->socket_path = node->control_endpoint.unix_socket_path; configuration->listen_address = node->control_endpoint.tcp_host;
 	configuration->listen_port = node->control_endpoint.tcp_port;
-	status = SparkModelResidentDeploymentResolvePath(node,deployment->adapter_shared_object_path,configuration->adapter_path,sizeof(configuration->adapter_path));
+	status = SparkResidentDeploymentResolvePath(node,deployment->adapter_shared_object_path,configuration->adapter_path,sizeof(configuration->adapter_path));
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentResolvePath(node,node->adapter_configuration_path,configuration->adapter_configuration_path,sizeof(configuration->adapter_configuration_path));
+		status = SparkResidentDeploymentResolvePath(node,node->adapter_configuration_path,configuration->adapter_configuration_path,sizeof(configuration->adapter_configuration_path));
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentResolvePath(node,deployment->driver_shared_object_path,configuration->driver_path,sizeof(configuration->driver_path));
+		status = SparkResidentDeploymentResolvePath(node,deployment->driver_shared_object_path,configuration->driver_path,sizeof(configuration->driver_path));
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentResolvePath(node,deployment->transport_shared_object_path,configuration->transport_path,sizeof(configuration->transport_path));
+		status = SparkResidentDeploymentResolvePath(node,deployment->transport_shared_object_path,configuration->transport_path,sizeof(configuration->transport_path));
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	configuration->driver_program_name = deployment->driver_program_name; configuration->transport_mode = deployment->transport_mode;
 	configuration->node_target = node->node_target; configuration->transport_host = node->transport_host;
@@ -326,12 +326,12 @@ static SparkStatus SparkModelResidentdValidateKvPartition(const SparkModelReside
 }
 
 static SparkStatus SparkModelResidentdValidateDirectories(const SparkModelResidentdConfiguration *configuration) {
-	if ( configuration == 0 || !SparkPathIsRealDirectoryTree(configuration->runtime_root) ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	if ( configuration->kv_backing_directory == 0 || !SparkPathIsRealDirectoryTree(configuration->kv_backing_directory) ) {
+	if ( configuration == 0 || !SparkPathRealDirectoryTree(configuration->runtime_root) ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( configuration->kv_backing_directory == 0 || !SparkPathRealDirectoryTree(configuration->kv_backing_directory) ) {
 		fprintf(stderr,"model_residentd: kv_backing_directory %s is not a real directory\n",configuration->kv_backing_directory != 0 ? configuration->kv_backing_directory : "(missing)");
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	if ( configuration->kv_snapshot_directory != 0 && !SparkPathIsRealDirectoryTree(configuration->kv_snapshot_directory) ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( configuration->kv_snapshot_directory != 0 && !SparkPathRealDirectoryTree(configuration->kv_snapshot_directory) ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return(SparkModelResidentdValidateKvPartition(configuration));
 }
 
@@ -644,14 +644,14 @@ static SparkStatus SparkModelResidentdCompleteContinuationLease(SparkModelReside
 	if ( route->submission.work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ) { SparkModelContinuationLeaseInvalidate(&slot->lease); return(SPARK_STATUS_OK); }
 	next_sequence_position = lane->context_token_count;
 	if ( (route->submission.flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u ) {
-		status = SparkModelContinuationLeaseVerifyPosition(lane->sequence_position,
+		status = SparkContinuationLeaseVerifyPosition(lane->sequence_position,
 			SparkModelServingCompletionKeptRows(&route->completion,lane_index),&next_sequence_position);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	} else if ( route->submission.work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE ) {
 		uint32_t completed_tokens = route->completion.tokens_per_sequence;
 		if ( completed_tokens == 0u ) completed_tokens = route->submission.tokens_per_sequence;
 		if ( completed_tokens != 0u ) {
-			status = SparkModelContinuationLeaseDecodePosition(lane->context_token_count, completed_tokens,&next_sequence_position);
+			status = SparkContinuationLeaseDecodePosition(lane->context_token_count, completed_tokens,&next_sequence_position);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
 	}
@@ -834,7 +834,7 @@ static SparkStatus SparkModelResidentdValidateRouteCompletion(const SparkModelRe
 	const SparkModelServingAdapterDescriptor *descriptor = runtime->adapter_library.adapter_interface.descriptor;
 	SparkStatus status;
 	*failure_reason = SPARK_MODEL_RESIDENTD_FAILURE_COMPLETION_RESIDENCY;
-	status = SparkModelServingAdapterValidateCompletionResidency(descriptor,&route->submission.residency,completion);
+	status = SparkModelValidateCompletionResidency(descriptor,&route->submission.residency,completion);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	*failure_reason = SPARK_MODEL_RESIDENTD_FAILURE_COMPLETION_IDENTITY;
 	if ( route->request_id != completion->request_id || route->sequence_id != completion->sequence_id || route->sequence_position != completion->sequence_position || route->submission.control_generation != completion->control_generation || route->submission.transaction_id != completion->transaction_id || route->submission.dispatch_generation != completion->dispatch_generation || route->submission.request_generation != completion->request_generation || route->submission.step_generation != completion->step_generation )
@@ -949,7 +949,7 @@ static SparkStatus SparkModelResidentdBuildRankPlan(SparkModelResidentdRuntime *
 		fanout_node.descriptor_bytes = SPARK_PIPELINE_RUNTIME_FANOUT_NODE_BYTES; fanout_node.rank_index = configuration->rank_index;
 		fanout_node.stage_index = configuration->stage_index; fanout_node.stage_count = configuration->deployment->node_count;
 		fanout_node.host_name = configuration->transport_host;
-		return(SparkPipelineRuntimeBuildFanoutRankPlan(descriptor,&fanout_node,runtime->runtime_limits.max_active_sequence_count,runtime->runtime_limits.max_input_row_count,0u,&runtime->rank_plan));
+		return(SparkPipelineFanoutRankPlan(descriptor,&fanout_node,runtime->runtime_limits.max_active_sequence_count,runtime->runtime_limits.max_input_row_count,0u,&runtime->rank_plan));
 	}
 	memset(&linear_node,0,sizeof(linear_node)); linear_node.abi_version = SPARK_PIPELINE_RUNTIME_ABI_VERSION;
 	linear_node.descriptor_bytes = SPARK_PIPELINE_RUNTIME_LINEAR_NODE_BYTES; linear_node.rank_index = configuration->rank_index;
@@ -957,9 +957,9 @@ static SparkStatus SparkModelResidentdBuildRankPlan(SparkModelResidentdRuntime *
 	linear_node.host_name = configuration->transport_host;
 	if ( hybrid != 0u ) {
 		group_size = descriptor->parallel_group_size;
-		previous = configuration->rank_index >= group_size ? SparkModelResidentDeploymentFindRank(configuration->deployment, configuration->rank_index - group_size) : 0;
+		previous = configuration->rank_index >= group_size ? SparkResidentDeploymentFindRank(configuration->deployment, configuration->rank_index - group_size) : 0;
 		next = configuration->rank_index + group_size < descriptor->stage_count ?
-			SparkModelResidentDeploymentFindRank(configuration->deployment, configuration->rank_index + group_size) : 0;
+			SparkResidentDeploymentFindRank(configuration->deployment, configuration->rank_index + group_size) : 0;
 		if ( (configuration->rank_index >= group_size && previous == 0) || (configuration->rank_index + group_size < descriptor->stage_count && next == 0) )
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 		linear_node.previous_rank_index = previous != 0 ? previous->rank_index :
@@ -967,12 +967,12 @@ static SparkStatus SparkModelResidentdBuildRankPlan(SparkModelResidentdRuntime *
 		linear_node.next_rank_index = next != 0 ? next->rank_index :
 			SPARK_PIPELINE_RUNTIME_NO_RANK;
 		linear_node.previous_host_name = previous != 0 ? previous->transport_host : 0; linear_node.next_host_name = next != 0 ? next->transport_host : 0;
-		return(SparkPipelineRuntimeBuildHybridRankPlan(descriptor,&linear_node, runtime->runtime_limits.max_active_sequence_count,
+		return(SparkPipelineHybridRankPlan(descriptor,&linear_node, runtime->runtime_limits.max_active_sequence_count,
 			runtime->runtime_limits.max_input_row_count,transport_capabilities, configuration->port_base,transport_module_id,&runtime->rank_plan));
 	}
 	linear_node.previous_rank_index = configuration->previous_rank_index; linear_node.next_rank_index = configuration->next_rank_index;
 	linear_node.previous_host_name = configuration->previous_transport_host; linear_node.next_host_name = configuration->next_transport_host;
-	return(SparkPipelineRuntimeBuildLinearRankPlan(descriptor,&linear_node,runtime->runtime_limits.max_active_sequence_count,runtime->runtime_limits.max_input_row_count,transport_capabilities,configuration->port_base,transport_module_id,&runtime->rank_plan));
+	return(SparkPipelineLinearRankPlan(descriptor,&linear_node,runtime->runtime_limits.max_active_sequence_count,runtime->runtime_limits.max_input_row_count,transport_capabilities,configuration->port_base,transport_module_id,&runtime->rank_plan));
 }
 
 static SparkStatus SparkModelResidentdInitializePlan(SparkModelResidentdRuntime *runtime,
@@ -980,10 +980,10 @@ static SparkStatus SparkModelResidentdInitializePlan(SparkModelResidentdRuntime 
 	const char **transport_module_id, SparkModelResidentdMemoryMode *memory_mode) {
 	SparkStatus status;
 	runtime->initialize_phase = "adapter_load";
-	status = SparkModelServingAdapterLoadInterfaceFromSharedObject(configuration->adapter_path,0u,&runtime->adapter_library);
+	status = SparkModelFromSharedObject(configuration->adapter_path,0u,&runtime->adapter_library);
 	if ( status == SPARK_STATUS_OK ) {
 		runtime->initialize_phase = "deployment_validation";
-		status = SparkModelResidentDeploymentValidateForAdapter(configuration->deployment,runtime->adapter_library.adapter_interface.descriptor);
+		status = SparkResidentDeploymentValidateAdapter(configuration->deployment,runtime->adapter_library.adapter_interface.descriptor);
 	}
 	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "runtime_limits"; status = SparkModelResidentdInitializeLimits(runtime,configuration); }
 	if ( status == SPARK_STATUS_OK ) {
@@ -1402,7 +1402,7 @@ static SparkStatus SparkModelResidentdProcessSubmission(SparkModelResidentdRunti
 	status = SparkModelResidentIpcDecodeSubmission(message,message_bytes,&submission); decoded_ns = SparkMonotonicNs(); decoded = status == SPARK_STATUS_OK ? 1u : 0u;
 	if ( status == SPARK_STATUS_OK && (runtime->client.hello_complete == 0u || runtime->client.pending_client_reset != 0u) ) status = SPARK_STATUS_BUSY;
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(runtime->adapter_library.adapter_interface.descriptor,&runtime->runtime_limits,&submission);
+		status = SparkModelRuntimeSubmissionPrevalidated(runtime->adapter_library.adapter_interface.descriptor,&runtime->runtime_limits,&submission);
 	if ( status == SPARK_STATUS_OK && submission.submission_id <= runtime->client.last_submission_id )
 		status = submission.submission_id == runtime->client.last_submission_id ? SPARK_STATUS_DUPLICATE : SPARK_STATUS_INVALID_ARGUMENT;
 	if ( status != SPARK_STATUS_OK )
@@ -1497,7 +1497,7 @@ static SparkStatus SparkModelResidentdProcessContinuation(SparkModelResidentdRun
 	SparkStatus cleanup_status,status;
 	wire = (const SparkModelResidentIpcSubmit *)message; status = SparkModelResidentIpcDecodeSubmission(message,message_bytes, &submission);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
+		status = SparkModelRuntimeSubmissionPrevalidated(
 			runtime->adapter_library.adapter_interface.descriptor, &runtime->runtime_limits,&submission);
 	if ( status == SPARK_STATUS_OK && submission.submission_id <= runtime->client.last_submission_id ) status = SPARK_STATUS_INVALID_ARGUMENT;
 	pthread_mutex_lock(&runtime->mutex);
@@ -1528,7 +1528,7 @@ static SparkStatus SparkModelResidentdProcessTokenContinuation(SparkModelResiden
 	for (lane=0u; status == SPARK_STATUS_OK && lane<token_count; lane++) {
 		if ( tokens[lane].resident_sequence_slot >= runtime->runtime_limits.resident_sequence_capacity ) { status = SPARK_STATUS_CAPACITY_EXCEEDED; break; }
 		slot = &runtime->sequence_slots[tokens[lane].resident_sequence_slot];
-		if ( slot->bound == 0u || SparkModelContinuationLeaseIsActive(&slot->lease) == 0u ) {
+		if ( slot->bound == 0u || SparkContinuationLeaseIsActive(&slot->lease) == 0u ) {
 			fprintf(stderr,"model_residentd token continuation refused: slot %u holds no leased lane\n",(uint32_t)tokens[lane].resident_sequence_slot);
 			status = SPARK_STATUS_SCHEMA_ERROR;
 			break;

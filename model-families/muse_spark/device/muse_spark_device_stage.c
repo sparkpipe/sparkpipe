@@ -196,7 +196,7 @@ static SparkStatus MuseSparkMoe(MuseSparkDeviceState *state, const SparkDeviceFr
 	SPARK_TRY(st, SparkOpsRmsNormResidual(s->ops, frame->queue, pre_src, 0, l->pre_expert_norm, state->moe_in, &pre_n));
 	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->w1, &l->w3, &l->w2, &state->experts, state->moe_in));
 	SPARK_TRY(st, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights, state->moe_acc, &route));
-	SPARK_TRY(st, SparkDeviceStageAllReduceWidth(s, frame->queue, state->moe_acc, rows, kMoeHidden));
+	SPARK_TRY(st, SparkDeviceAllReduceWidth(s, frame->queue, state->moe_acc, rows, kMoeHidden));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->moe_acc, kMoeHidden, l->post_exp_proj, state->post_local, state->post_cols, rows, kMoeHidden, state->post_cols));
 	if ( st == SPARK_STATUS_OK && state->tp_degree > 1u )
 		st = SparkDeviceStageGatherRows(s, frame->queue, state->post_local, state->post_lanes, post_src = state->partial, rows, state->post_cols);

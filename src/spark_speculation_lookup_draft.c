@@ -276,7 +276,7 @@ static uint32_t sld_tail_match_len(const SldTailView *view, uint32_t end, uint32
     return length;
 }
 
-SparkStatus SparkSpeculationLookupIndexFindTail(const SparkSpeculationLookupIndex *index, const uint32_t *history,
+SparkStatus SparkSpeculationIndexFindTail(const SparkSpeculationLookupIndex *index, const uint32_t *history,
                                                 const uint32_t *tail, uint32_t tail_length, uint32_t max_match,
                                                 uint32_t candidate_limit, SparkSpeculationLookupMatch *match_out) {
     if (index == NULL || index->heads == NULL || history == NULL || match_out == NULL) {
@@ -362,7 +362,7 @@ static void sld_insert_ranked(SparkSpeculationLookupMatch *matches, uint32_t cap
     }
 }
 
-SparkStatus SparkSpeculationLookupIndexFindRanked(const SparkSpeculationLookupIndex *index, const uint32_t *history,
+SparkStatus SparkSpeculationIndexFindRanked(const SparkSpeculationLookupIndex *index, const uint32_t *history,
                                                   uint32_t max_match, uint32_t candidate_limit,
                                                   SparkSpeculationLookupMatch *matches_out, uint32_t match_capacity,
                                                   uint32_t *match_count_out) {

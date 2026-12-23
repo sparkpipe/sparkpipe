@@ -53,7 +53,7 @@ static inline uint32_t SparkKvShardPageSlots(SparkKvShard shard, uint32_t page_s
 	return page_slots / shard.degree;
 }
 
-static inline uint32_t SparkKvShardSlotInPage(SparkKvShard shard, uint32_t page_slots, uint32_t position)
+static inline uint32_t SparkKvShardPageSlot(SparkKvShard shard, uint32_t page_slots, uint32_t position)
 {
 	uint32_t in_page = position % page_slots;
 	return (in_page / (shard.grain * shard.degree)) * shard.grain + in_page % shard.grain;
@@ -112,7 +112,7 @@ typedef struct SparkKvShardSectionLayout {
 	uint32_t chunks;
 } SparkKvShardSectionLayout;
 
-static inline SparkKvShardSectionLayout SparkKvShardSectionLayoutBuild(
+static inline SparkKvShardSectionLayout SparkKvShardBuildLayout(
 	uint64_t keys,
 	uint64_t slot_bytes,
 	uint64_t unit_bytes,
@@ -218,7 +218,7 @@ static inline uint32_t SparkKvShardGatherPlan(
 	return count;
 }
 
-static inline uint64_t SparkKvShardExchangeCostNs(uint64_t rounds, uint64_t wire_bytes)
+static inline uint64_t SparkKvShardSwapNs(uint64_t rounds, uint64_t wire_bytes)
 {
 	return rounds * SPARK_KV_SHARD_ROUND_NS + wire_bytes * 1000u / SPARK_KV_SHARD_WIRE_BYTES_PER_US;
 }
@@ -228,7 +228,7 @@ static inline uint64_t SparkKvShardCeil(uint64_t value, uint64_t unit)
 	return unit == 0u ? 0u : (value + unit - 1u) / unit;
 }
 
-static inline uint32_t SparkKvShardExchangePlanBuild(
+static inline uint32_t SparkKvShardBuildPlan(
 	uint32_t rows,
 	uint32_t heads_per_rank,
 	uint32_t query_width,

@@ -1043,7 +1043,7 @@ SparkStatus SparkReleaseWriteExampleManifest(const char *path)
     return SparkWriteEntireFileAtomically(path,ExampleManifest,sizeof(ExampleManifest) - 1u);
 }
 
-SparkStatus SparkReleaseFormatResolvedCommandLine(
+SparkStatus SparkReleaseResolvedCommandLine(
     const SparkReleaseResolvedRole *resolved_role,
     char *text,
     uint32_t text_bytes)

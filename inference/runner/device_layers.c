@@ -239,7 +239,7 @@ static void AttentionRopeParams(const SparkDeviceAttentionShape *shape, SparkHea
 	{
 		const SparkRopePlanDomain yarn = { (float)shape->rope_theta, shape->yarn_factor, shape->yarn_original, shape->yarn_beta_fast, shape->yarn_beta_slow, params->scale, shape->rope_dimension };
 		memset(params->inverse_frequency,0,sizeof(params->inverse_frequency));
-		SparkRopePlanBuildYarnInvFrequency(&yarn,params->inverse_frequency);
+		SparkRopeBuildYarnFreq(&yarn,params->inverse_frequency);
 	}
 }
 void SparkDeviceAttentionRopePrepare(const SparkDeviceAttentionShape *shape, SparkDeviceAttentionRope *rope)
@@ -278,7 +278,7 @@ SparkStatus SparkDeviceAttentionBind(SparkDeviceStage *stage, const SparkStageRu
 		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,fb ? "k_norm" : k_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->k_norm));
 	}
 	if ( shape->sinks != 0u ) DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,"sinks","f32",(uint64_t)shape->heads * 4u,&bound->sinks));
-	DL_OK(SparkDeviceStageNoteKvRead(stage,shape->window,((uint64_t)SparkDeviceAttentionKvWidth(shape) + SparkDeviceAttentionValueWidth(shape)) * sizeof(uint16_t)));
+	DL_OK(SparkDeviceNoteKvRead(stage,shape->window,((uint64_t)SparkDeviceAttentionKvWidth(shape) + SparkDeviceAttentionValueWidth(shape)) * sizeof(uint16_t)));
 	return(status);
 }
 
@@ -424,7 +424,7 @@ SparkStatus SparkDeviceLatentAttentionBind(SparkDeviceStage *stage, const SparkS
 	}
 	DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,LatentName(name,sizeof(name),shape,"out"),hidden,(uint64_t)signals * shape->value_dimension,&bound->out));
 	if ( shape->sinks != 0u ) DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,LatentName(name,sizeof(name),shape,"sinks"),"f32",(uint64_t)shape->heads * 4u,&bound->sinks));
-	DL_OK(SparkDeviceStageNoteKvRead(stage,shape->window,(slot + shape->latent) * sizeof(uint16_t)));
+	DL_OK(SparkDeviceNoteKvRead(stage,shape->window,(slot + shape->latent) * sizeof(uint16_t)));
 	return(status);
 }
 

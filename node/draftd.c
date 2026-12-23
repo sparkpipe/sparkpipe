@@ -434,7 +434,7 @@ static SparkStatus DraftdLaneOpen(const SparkJsonDocument *document, int32_t obj
 			DraftdUInt(document, taps, "port", &port, 0u) != SPARK_STATUS_OK ||
 			DraftdUInt(document, taps, "hidden", &reader->hidden, 0u) != SPARK_STATUS_OK ||
 			DraftdUInt(document, taps, "max_rows", &reader->max_rows, DRAFTD_DEFAULT_TAP_ROWS) != SPARK_STATUS_OK ||
-			SparkTapStreamReaderParseEntries(entries, reader->required, SPARK_TAP_STREAM_MAX_ENTRIES, &reader->required_count) != SPARK_STATUS_OK ) {
+			SparkTapReaderParseEntries(entries, reader->required, SPARK_TAP_STREAM_MAX_ENTRIES, &reader->required_count) != SPARK_STATUS_OK ) {
 			fprintf(stderr, "sparkpipe_draftd: lane %s: the \"taps\" object is not valid\n", lane->name);
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 		}
@@ -857,7 +857,7 @@ static int32_t DraftdWait(DraftdLane *lanes, uint32_t lane_count, int32_t contro
 		if ( lanes[index].waiting != 0u && lanes[index].waiting_deadline_ns < wake )
 			wake = lanes[index].waiting_deadline_ns;
 		deadline = 0u;
-		found = SparkTapStreamReaderPollFds(lanes[index].taps, lane_fds, events, &deadline);
+		found = SparkTapReaderPollFds(lanes[index].taps, lane_fds, events, &deadline);
 		for ( uint32_t fd = 0u; fd < found; ++fd ) {
 			fds[count].fd = lane_fds[fd];
 			fds[count].events = POLLIN;

@@ -12,12 +12,12 @@
 _Static_assert(sizeof(SparkModelServingCacheIdentity) ==
 	sizeof(SparkModelDriverCacheIdentity),"cache identity ABI mismatch");
 
-static uint32_t SparkModelServingAdapterTextIsPresent(const char *text)
+static uint32_t adapter_text_is_present(const char *text)
 {
 	return(text != 0 && text[0] != '\0');
 }
 
-static uint32_t SparkModelServingAdapterSha256IsValid(const char *sha256)
+static uint32_t sha_256_is_valid(const char *sha256)
 {
 	uint32_t index;
 	if ( sha256 == 0 ) return(0u);
@@ -37,7 +37,7 @@ static SparkStatus SparkDescriptorCheckAbi(const SparkModelServingAdapterDescrip
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkDescriptorCheckCapabilityAndCountFields(const SparkModelServingAdapterDescriptor *descriptor)
+static SparkStatus capability_and_count_fields(const SparkModelServingAdapterDescriptor *descriptor)
 {
     if ( (descriptor->capability_flags & ~SPARK_MODEL_SERVING_ADAPTER_KNOWN_CAPABILITIES) != 0u ||
         descriptor->stage_count == 0u || descriptor->stage_count > SPARK_MODEL_SERVING_ADAPTER_MAX_STAGE_COUNT ||
@@ -46,7 +46,7 @@ static SparkStatus SparkDescriptorCheckCapabilityAndCountFields(const SparkModel
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkDescriptorCheckParallelTransportHybridPairing(
+static SparkStatus parallel_transport_hybrid_pairing(
     const SparkModelServingAdapterDescriptor *descriptor)
 {
 	uint32_t transport_set;
@@ -63,7 +63,7 @@ static SparkStatus SparkDescriptorCheckParallelTransportHybridPairing(
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkDescriptorCheckBoundaryAndCodecFields(const SparkModelServingAdapterDescriptor *descriptor)
+static SparkStatus boundary_and_codec_fields(const SparkModelServingAdapterDescriptor *descriptor)
 {
     if ( descriptor->boundary_format != SPARK_MODEL_SERVING_BOUNDARY_FORMAT_BF16 ||
         descriptor->boundary_element_count == 0u || descriptor->boundary_element_bytes != sizeof(uint16_t) ||
@@ -113,7 +113,7 @@ static SparkStatus SparkDescriptorCheckSpeculationPairing(const SparkModelServin
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkDescriptorCheckDecodeChainRequirements(const SparkModelServingAdapterDescriptor *descriptor)
+static SparkStatus check_decode_chain_requirements(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN) != 0u &&
 		(descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) == 0u )
@@ -126,7 +126,7 @@ static SparkStatus SparkDescriptorCheckDecodeChainRequirements(const SparkModelS
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkDescriptorCheckCacheBlockFields(const SparkModelServingAdapterDescriptor *descriptor)
+static SparkStatus check_cache_block_fields(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	uint32_t hybrid;
 	hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
@@ -149,16 +149,16 @@ static SparkStatus SparkDescriptorCheckCacheBlockFields(const SparkModelServingA
 
 static SparkStatus SparkDescriptorCheckIdentityFields(const SparkModelServingAdapterDescriptor *descriptor)
 {
-    if ( SparkModelServingAdapterTextIsPresent(descriptor->adapter_id) == 0u ||
-        SparkModelServingAdapterTextIsPresent(descriptor->model_id) == 0u ||
-        SparkModelServingAdapterTextIsPresent(descriptor->model_revision) == 0u ||
-        SparkModelServingAdapterTextIsPresent(descriptor->driver_program_name) == 0u ||
-        SparkModelServingAdapterSha256IsValid(descriptor->artifact_sha256) == 0u )
+    if ( adapter_text_is_present(descriptor->adapter_id) == 0u ||
+        adapter_text_is_present(descriptor->model_id) == 0u ||
+        adapter_text_is_present(descriptor->model_revision) == 0u ||
+        adapter_text_is_present(descriptor->driver_program_name) == 0u ||
+        sha_256_is_valid(descriptor->artifact_sha256) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkDescriptorCheckStageLayerTotals(const SparkModelServingAdapterDescriptor *descriptor)
+static SparkStatus check_stage_layer_totals(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	uint32_t group,group_count,hybrid,index,parallel,total;
 	hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
@@ -204,7 +204,7 @@ static SparkStatus SparkDescriptorCheckStageLayerTotals(const SparkModelServingA
 	SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 }
 
-static SparkStatus SparkDescriptorCheckRequiredCacheOperations(const SparkModelServingAdapterDescriptor *descriptor)
+static SparkStatus check_required_cache_operations(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PREFIX_REUSE) == 0u ) {
         fprintf(stderr,
@@ -221,14 +221,14 @@ static SparkStatus SparkDescriptorCheckRequiredCacheOperations(const SparkModelS
 }
 
 static const SparkModelServingAdapterDescriptorCheck SPARK_MODEL_SERVING_ADAPTER_DESCRIPTOR_CHECKS[] = {
-	SparkDescriptorCheckAbi, SparkDescriptorCheckCapabilityAndCountFields,
-	SparkDescriptorCheckParallelTransportHybridPairing, SparkDescriptorCheckBoundaryAndCodecFields,
+	SparkDescriptorCheckAbi, capability_and_count_fields,
+	parallel_transport_hybrid_pairing, boundary_and_codec_fields,
 	SparkDescriptorCheckCapacityFields, SparkDescriptorCheckSpeculationPairing,
-	SparkDescriptorCheckDecodeChainRequirements, SparkDescriptorCheckCacheBlockFields,
-	SparkDescriptorCheckIdentityFields, SparkDescriptorCheckStageLayerTotals, SparkDescriptorCheckRequiredCacheOperations,
+	check_decode_chain_requirements, check_cache_block_fields,
+	SparkDescriptorCheckIdentityFields, check_stage_layer_totals, check_required_cache_operations,
 };
 
-SparkStatus SparkModelServingAdapterValidateDescriptor(const SparkModelServingAdapterDescriptor *descriptor)
+SparkStatus SparkServingAdapterValidateDescriptor(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	uint32_t index;
 	if ( descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -245,7 +245,7 @@ SparkStatus SparkModelServingAdapterValidateRuntimeLimits(const SparkModelServin
 {
 	SparkStatus status;
 	uint32_t index;
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( status != SPARK_STATUS_OK || runtime_limits == 0 )
 		return(status != SPARK_STATUS_OK ? status : SPARK_STATUS_INVALID_ARGUMENT);
     if ( runtime_limits->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION || runtime_limits->descriptor_bytes !=
@@ -270,7 +270,7 @@ SparkStatus SparkModelServingAdapterValidateRuntimeLimits(const SparkModelServin
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelServingAdapterMissingOperation(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus serving_adapter_missing_operation(const SparkModelServingAdapterDescriptor *descriptor,
 	const char *operation)
 {
 	fprintf(stderr,"serving adapter %s: missing required operation %s\n",descriptor->adapter_id,operation);
@@ -286,13 +286,13 @@ SparkStatus SparkModelServingAdapterValidateInterface(const SparkModelServingAda
     if ( adapter_interface->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
         adapter_interface->interface_bytes != SPARK_MODEL_SERVING_ADAPTER_INTERFACE_BYTES )
 		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-	status = SparkModelServingAdapterValidateDescriptor(adapter_interface->descriptor);
+	status = SparkServingAdapterValidateDescriptor(adapter_interface->descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( (adapter_interface->descriptor->capability_flags & required_capability_flags) != required_capability_flags )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 #define SPARK_REQUIRE_SERVING_OPERATION(member) \
 	if ( adapter_interface->member == 0 ) \
-		return(SparkModelServingAdapterMissingOperation(adapter_interface->descriptor,#member));
+		return(serving_adapter_missing_operation(adapter_interface->descriptor,#member));
 	SPARK_REQUIRE_SERVING_OPERATION(initialize)
 	SPARK_REQUIRE_SERVING_OPERATION(destroy)
 	SPARK_REQUIRE_SERVING_OPERATION(validate_submission)
@@ -307,7 +307,7 @@ SparkStatus SparkModelServingAdapterValidateInterface(const SparkModelServingAda
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t SparkModelServingAdapterLaneBlockIdentities(const SparkModelServingLane *lane,
+static uint32_t adapter_lane_block_identities(const SparkModelServingLane *lane,
 	uint32_t cache_block_token_count, uint32_t verify)
 {
 	if ( cache_block_token_count == 0u || lane->context_token_count <= lane->sequence_position ) return(0u);
@@ -391,7 +391,7 @@ static SparkStatus smsa_check_lane_cache(
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         }
     }
-    expected_blocks = SparkModelServingAdapterLaneBlockIdentities(ln, block_tokens, verify);
+    expected_blocks = adapter_lane_block_identities(ln, block_tokens, verify);
     if (ln->cache_block_identity_first != *identities_io ||
         ln->cache_block_identity_count != expected_blocks) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -445,7 +445,7 @@ static SparkStatus smsa_check_row_refs(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelServingAdapterValidateRows(
+static SparkStatus serving_adapter_validate_rows(
     const SparkModelServingSubmission *submission,
     uint32_t require_live_rows,
     uint32_t resident_sequence_capacity,
@@ -492,7 +492,7 @@ static SparkStatus SparkModelServingAdapterValidateRows(
     return smsa_check_row_refs(submission, require_live_rows);
 }
 
-static SparkStatus SparkModelServingAdapterFindLastRows(const SparkModelServingSubmission *submission,
+static SparkStatus adapter_find_last_rows(const SparkModelServingSubmission *submission,
     uint32_t *last_rows)
 {
 	uint8_t seen[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
@@ -540,7 +540,7 @@ static SparkStatus SparkModelServingAdapterFindLastRows(const SparkModelServingS
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelServingAdapterSelectEmitRows(const SparkModelServingSubmission *submission,
+SparkStatus SparkModelSelectEmitRows(const SparkModelServingSubmission *submission,
 	uint32_t *emit_row_indices, uint32_t *emit_lane_indices, uint32_t emit_capacity, uint32_t *emit_count_out)
 {
 	uint32_t last_rows[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
@@ -550,7 +550,7 @@ SparkStatus SparkModelServingAdapterSelectEmitRows(const SparkModelServingSubmis
         emit_capacity != 0u) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*emit_count_out = 0u;
-	status = SparkModelServingAdapterFindLastRows(submission,last_rows);
+	status = adapter_find_last_rows(submission,last_rows);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	count = 0u;
 	for (lane=0u; lane<submission->active_sequence_count; lane++)
@@ -571,7 +571,7 @@ SparkStatus SparkModelServingAdapterSelectEmitRows(const SparkModelServingSubmis
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelServingAdapterValidateSampling(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus serving_adapter_validate_sampling(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingSubmission *submission)
 {
 	const SparkRowSampling *rule;
@@ -598,7 +598,7 @@ static SparkStatus SparkModelServingAdapterValidateSampling(const SparkModelServ
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelServingAdapterValidateTreeRows(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus adapter_validate_tree_rows(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingSubmission *submission)
 {
 	SparkSpeculationTreeLayout layout;
@@ -625,7 +625,7 @@ static SparkStatus SparkModelServingAdapterValidateTreeRows(const SparkModelServ
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelServingAdapterValidateVerifyRows(const SparkModelServingSubmission *submission)
+static SparkStatus adapter_validate_verify_rows(const SparkModelServingSubmission *submission)
 {
 	uint32_t counts[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
 	uint32_t lane,row;
@@ -654,7 +654,7 @@ static SparkStatus SparkModelServingAdapterValidateVerifyRows(const SparkModelSe
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelServingAdapterValidateVerifyFlags(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus adapter_validate_verify_flags(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingSubmission *submission, uint32_t *verify_out, uint32_t *tree_out)
 {
 	const uint32_t verify = (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u ? 1u : 0u;
@@ -677,7 +677,7 @@ static SparkStatus SparkModelServingAdapterValidateVerifyFlags(const SparkModelS
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus smsa_check_sub_tokens_and_io(
+static SparkStatus sub_tokens_and_io(
     const SparkModelServingAdapterDescriptor *desc,
     const SparkModelServingSubmission *sub,
     uint32_t verify)
@@ -726,7 +726,7 @@ static SparkStatus smsa_check_sub_tokens_and_io(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelServingAdapterValidateSubmissionShape(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus adapter_validate_submission_shape(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingSubmission *submission)
 {
 	uint32_t verify,tree;
@@ -746,15 +746,15 @@ static SparkStatus SparkModelServingAdapterValidateSubmissionShape(const SparkMo
 	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH &&
 		(descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CACHE_PUBLISH) == 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	status = SparkModelServingAdapterValidateVerifyFlags(descriptor,submission,&verify,&tree);
+	status = adapter_validate_verify_flags(descriptor,submission,&verify,&tree);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
     if ( submission->model_extension_bytes > SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES ||
         (submission->model_extension_bytes != 0u) != (submission->model_extension != 0) ||
         (submission->model_extension_bytes != 0u) != (submission->model_extension_kind != 0u) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelServingAdapterValidateSampling(descriptor,submission);
+	status = serving_adapter_validate_sampling(descriptor,submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = smsa_check_sub_tokens_and_io(descriptor, submission, verify);
+	status = sub_tokens_and_io(descriptor, submission, verify);
 	if (status != SPARK_STATUS_OK) {
 		SPARK_RETURN(status);
 	}
@@ -763,7 +763,7 @@ static SparkStatus SparkModelServingAdapterValidateSubmissionShape(const SparkMo
             submission->hidden_input_address != 0 || submission->boundary_sideband_input_address != 0 ||
             submission->hidden_output_address != 0 || submission->boundary_sideband_output_address != 0 )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        return(SparkModelServingAdapterValidateRows(submission,0u,descriptor->max_resident_sequence_count,
+        return(serving_adapter_validate_rows(submission,0u,descriptor->max_resident_sequence_count,
             descriptor->cache_block_token_count));
 	}
     if ( submission->row_count == 0u || submission->token_count != submission->row_count ||
@@ -772,24 +772,24 @@ static SparkStatus SparkModelServingAdapterValidateSubmissionShape(const SparkMo
         submission->row_lane_indices == 0 || submission->row_positions == 0 || submission->row_sequence_ids == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( verify != 0u ) {
-        status = tree != 0u ? SparkModelServingAdapterValidateTreeRows(descriptor,
-            submission) : SparkModelServingAdapterValidateVerifyRows(submission);
+        status = tree != 0u ? adapter_validate_tree_rows(descriptor,
+            submission) : adapter_validate_verify_rows(submission);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
-    return(SparkModelServingAdapterValidateRows(submission,1u,descriptor->max_resident_sequence_count,
+    return(serving_adapter_validate_rows(submission,1u,descriptor->max_resident_sequence_count,
         descriptor->cache_block_token_count));
 }
 
-SparkStatus SparkModelServingAdapterValidateSubmission(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkServingAdapterValidateSubmission(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingSubmission *submission)
 {
 	SparkStatus status;
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SparkModelServingAdapterValidateSubmissionShape(descriptor,submission));
+	return(adapter_validate_submission_shape(descriptor,submission));
 }
 
-static SparkStatus SparkModelServingAdapterValidateRuntimeCapacity(const SparkModelServingRuntimeLimits *runtime_limits,
+static SparkStatus adapter_validate_runtime_capacity(const SparkModelServingRuntimeLimits *runtime_limits,
 	const SparkModelServingSubmission *submission)
 {
 	uint32_t lane;
@@ -808,20 +808,20 @@ SparkStatus SparkModelServingAdapterValidateRuntimeSubmission(const SparkModelSe
 	SparkStatus status;
 	status = SparkModelServingAdapterValidateRuntimeLimits(descriptor,runtime_limits);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelServingAdapterValidateSubmissionShape(descriptor,submission);
+		status = adapter_validate_submission_shape(descriptor,submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SparkModelServingAdapterValidateRuntimeCapacity(runtime_limits,submission));
+	return(adapter_validate_runtime_capacity(runtime_limits,submission));
 }
 
-SparkStatus SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
+SparkStatus SparkModelRuntimeSubmissionPrevalidated(
 	const SparkModelServingAdapterDescriptor *descriptor, const SparkModelServingRuntimeLimits *runtime_limits,
 	const SparkModelServingSubmission *submission)
 {
 	SparkStatus status;
 	if ( descriptor == 0 || runtime_limits == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelServingAdapterValidateSubmissionShape(descriptor,submission);
+	status = adapter_validate_submission_shape(descriptor,submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SparkModelServingAdapterValidateRuntimeCapacity(runtime_limits,submission));
+	return(adapter_validate_runtime_capacity(runtime_limits,submission));
 }
 
 SparkStatus SparkModelServingAdapterPrepareSubmission(const SparkModelServingAdapterInterface *adapter_interface,
@@ -852,7 +852,7 @@ SparkStatus SparkModelServingAdapterResolvePrefetch(const SparkModelServingAdapt
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkModelServingAdapterBuildDriverCacheLanes(const SparkModelServingSubmission *submission,
+SparkStatus SparkModelDriverCacheLanes(const SparkModelServingSubmission *submission,
 	SparkModelDriverCacheLane *cache_lanes, uint32_t cache_lane_capacity, uint32_t *cache_lane_count_out)
 {
 	SparkModelDriverCacheLane *destination;
@@ -903,7 +903,7 @@ SparkStatus SparkModelServingAdapterBuildDriverCacheLanes(const SparkModelServin
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelServingAdapterValidateCompletionShape(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus adapter_validate_completion_shape(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingCompletion *completion)
 {
 	uint32_t has_tokens,has_extension;
@@ -938,36 +938,36 @@ static SparkStatus SparkModelServingAdapterValidateCompletionShape(const SparkMo
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelServingAdapterValidateCompletion(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkServingAdapterValidateCompletion(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingCompletion *completion)
 {
 	SparkStatus status;
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SparkModelServingAdapterValidateCompletionShape(descriptor,completion));
+	return(adapter_validate_completion_shape(descriptor,completion));
 }
 
-static SparkStatus SparkModelServingAdapterValidateResidencyShape(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus adapter_validate_residency_shape(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion)
 {
 	SparkStatus status;
-	status = SparkModelServingAdapterValidateCompletionShape(descriptor,completion);
+	status = adapter_validate_completion_shape(descriptor,completion);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( expected_residency == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     return(memcmp(expected_residency,&completion->residency,
         sizeof(*expected_residency)) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR);
 }
 
-SparkStatus SparkModelServingAdapterValidateCompletionResidency(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkModelValidateCompletionResidency(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion)
 {
 	SparkStatus status;
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SparkModelServingAdapterValidateResidencyShape(descriptor,expected_residency,completion));
+	return(adapter_validate_residency_shape(descriptor,expected_residency,completion));
 }
 
-static SparkStatus SparkModelServingAdapterValidateStageCompletionShape(
+static SparkStatus validate_stage_completion_shape(
 	const SparkModelServingAdapterDescriptor *descriptor, uint32_t stage_index,
 	uint32_t work_kind, uint32_t active_sequence_count,
 	uint32_t tokens_per_sequence, const SparkModelDriverResidencyToken *expected_residency,
@@ -975,7 +975,7 @@ static SparkStatus SparkModelServingAdapterValidateStageCompletionShape(
 {
 	SparkStatus status;
 	uint32_t final_stage,has_tokens,parallel,hybrid;
-	status = SparkModelServingAdapterValidateResidencyShape(descriptor,expected_residency,completion);
+	status = adapter_validate_residency_shape(descriptor,expected_residency,completion);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
     if ( stage_index >= descriptor->stage_count || work_kind < SPARK_MODEL_SERVING_WORK_KIND_PREFILL ||
         work_kind > SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH || active_sequence_count == 0u ||
@@ -1012,20 +1012,20 @@ SparkStatus SparkModelServingAdapterValidateStageCompletion(const SparkModelServ
 	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion)
 {
 	SparkStatus status;
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-    return(SparkModelServingAdapterValidateStageCompletionShape(descriptor,stage_index,work_kind,active_sequence_count,
+    return(validate_stage_completion_shape(descriptor,stage_index,work_kind,active_sequence_count,
         tokens_per_sequence,expected_residency,completion));
 }
 
-SparkStatus SparkModelServingAdapterValidateStageCompletionPrevalidated(
+SparkStatus SparkModelStageCompletionPrevalidated(
 	const SparkModelServingAdapterDescriptor *descriptor, uint32_t stage_index,
 	uint32_t work_kind, uint32_t active_sequence_count,
 	uint32_t tokens_per_sequence, const SparkModelDriverResidencyToken *expected_residency,
 	const SparkModelServingCompletion *completion)
 {
 	if ( descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    return(SparkModelServingAdapterValidateStageCompletionShape(descriptor,stage_index,work_kind,active_sequence_count,
+    return(validate_stage_completion_shape(descriptor,stage_index,work_kind,active_sequence_count,
         tokens_per_sequence,expected_residency,completion));
 }
 
@@ -1071,7 +1071,7 @@ void SparkModelServingCompletionCopy(SparkModelServingCompletion *destination,
         queue_delay_ns));
 }
 
-SparkStatus SparkModelServingAdapterLoadInterfaceFromSharedObject(const char *shared_object_path,
+SparkStatus SparkModelFromSharedObject(const char *shared_object_path,
 	uint32_t required_capability_flags, SparkModelServingAdapterDynamicLibrary *library)
 {
 	SparkModelServingAdapterGetInterfaceFunction get_interface;

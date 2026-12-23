@@ -159,7 +159,7 @@ static void check_read_ahead(SparkWeightdLazyPack *pack)
 	}
 	spark_stub_cuda_event_pending_queries(2u);
 	assert(SparkWeightdLeaseSetsDestroy(sets) == SPARK_STATUS_BUSY);
-	assert(SparkWeightdLeaseSetsReleaseAll(sets,pack->map,TIMEOUT) == SPARK_STATUS_OK);
+	assert(SparkWeightdSetsReleaseAll(sets,pack->map,TIMEOUT) == SPARK_STATUS_OK);
 	assert(SparkWeightdLeaseSetsHeld(sets,0u) == 0u && SparkWeightdLeaseSetsHeld(sets,1u) == 0u);
 	assert(SparkWeightdLeaseSetsDestroy(sets) == SPARK_STATUS_OK);
 }

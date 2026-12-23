@@ -378,7 +378,7 @@ static inline void SparkKvSharedIndexRelease(SparkKvSharedIndex *index, uint32_t
 	atomic_fetch_and(&index->slots[slot].holders, ~SparkKvSharedIndexBit(index->holder));
 }
 
-static inline uint32_t SparkKvSharedIndexClearHolder(void *memory, uint64_t bytes, uint32_t holder)
+static inline uint32_t SparkKvSharedClearHolder(void *memory, uint64_t bytes, uint32_t holder)
 {
 	SparkKvSharedIndexHeader *header = (SparkKvSharedIndexHeader *)memory;
 	SparkKvSharedIndexSlot *slots;

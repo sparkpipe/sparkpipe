@@ -145,7 +145,7 @@ static SparkStatus tap_append_parsed_entry(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkTapStreamReaderParseEntries(
+SparkStatus SparkTapReaderParseEntries(
 	const char *text, SparkTapStreamEntry *entries, uint32_t capacity, uint32_t *count_out)
 {
 	uint32_t count = 0u;
@@ -668,7 +668,7 @@ uint32_t SparkTapStreamReaderPort(const SparkTapStreamReader *reader)
 	return reader != 0 ? reader->port : 0u;
 }
 
-uint32_t SparkTapStreamReaderPollFds(
+uint32_t SparkTapReaderPollFds(
 	const SparkTapStreamReader *reader, int32_t *fds, uint32_t *events, uint64_t *deadline_ns)
 {
 	if ( reader == 0 || fds == 0 || events == 0 || reader->file != 0u ) {

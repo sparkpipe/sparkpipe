@@ -1973,8 +1973,8 @@ int main(void)
 	TestModelPipelineWriteDeployment(deployment_path,endpoints);
 	SparkModelResidentDeploymentReset(&deployment);
 	assert(SparkModelResidentDeploymentLoad(deployment_path,&deployment) == SPARK_STATUS_OK);
-	assert(SparkModelResidentDeploymentFindRank(&deployment,1u)->stage_index == 2u);
-	assert(SparkModelResidentDeploymentFindStage(&deployment,1u)->rank_index == 2u);
+	assert(SparkResidentDeploymentFindRank(&deployment,1u)->stage_index == 2u);
+	assert(SparkResidentDeploymentFindStage(&deployment,1u)->rank_index == 2u);
 	TestModelPipelineRejectMissingClientRuntimeRoot(&deployment,&state);
 	for (rank=0u; rank<TEST_MODEL_PIPELINE_RANK_COUNT; rank++)
 		children[rank] = TestModelPipelineStartResident(deployment_path,rank);

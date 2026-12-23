@@ -156,9 +156,9 @@ static inline uint32_t SparkGlm5NextVerifyRowsFit(
 	uint32_t regime,fit;
 	if ( rows == 0u || position >= max_positions )
 		return(0u);
-	regime = SparkGlm5NextGraphRegime(position + 1u,split_threshold);
+	regime = Glm5NextGraphRegime(position + 1u,split_threshold);
 	fit = 1u;
-    while ( fit < rows && position + fit < max_positions && SparkGlm5NextGraphRegime(position + fit + 1u,
+    while ( fit < rows && position + fit < max_positions && Glm5NextGraphRegime(position + fit + 1u,
         split_threshold) ==
     regime )
 		fit++;
@@ -212,9 +212,9 @@ static inline uint32_t SparkGlm5NextVerifyCaptureBound(
 	uint32_t bound;
 	if ( regime != SPARK_GLM5_NEXT_GRAPH_REGIME_SELECTED )
 		context = regime == SPARK_GLM5_NEXT_GRAPH_REGIME_UNSPLIT ? 1u : split_threshold;
-	if ( context == 0u || context > max_positions || SparkGlm5NextGraphRegime(context,split_threshold) != regime )
+	if ( context == 0u || context > max_positions || Glm5NextGraphRegime(context,split_threshold) != regime )
 		return(0u);
-	bound = SparkGlm5NextGraphBound(context,split_threshold,max_positions);
+	bound = Glm5NextGraphBound(context,split_threshold,max_positions);
 	if ( bound < rows || SparkGlm5NextVerifyRowsFit(bound - rows,rows,split_threshold,max_positions) != rows )
 		return(0u);
 	return(bound);

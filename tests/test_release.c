@@ -133,7 +133,7 @@ static void SparkTestReleaseParseResolveAndSync(void)
     assert(strstr(resolved_role.arguments[5],"/install/sparkb") != 0);
     assert(strcmp(resolved_role.arguments[7],"512") == 0);
     assert(strstr(resolved_role.environment[0],"/install/sparkb/lib") != 0);
-    assert(SparkReleaseFormatResolvedCommandLine(&resolved_role,command_line,sizeof(command_line)) == SPARK_STATUS_OK);
+    assert(SparkReleaseResolvedCommandLine(&resolved_role,command_line,sizeof(command_line)) == SPARK_STATUS_OK);
     assert(strstr(command_line,"--rank 11") != 0);
     assert(SparkReleaseResolveInstallRoot(
         &manifest,
@@ -214,9 +214,9 @@ static void SparkTestReleaseRejectsSymlinkDirectories(void)
     assert(SparkRemoveDirectoryTree(SPARK_TEST_RELEASE_ROOT) == SPARK_STATUS_OK);
     assert(SparkCreateDirectories(SPARK_TEST_RELEASE_ROOT "/real") ==
         SPARK_STATUS_OK);
-    assert(SparkPathIsRealDirectoryTree(SPARK_TEST_RELEASE_ROOT "/real"));
+    assert(SparkPathRealDirectoryTree(SPARK_TEST_RELEASE_ROOT "/real"));
     assert(symlink("real",SPARK_TEST_RELEASE_ROOT "/link") == 0);
-    assert(!SparkPathIsRealDirectoryTree(SPARK_TEST_RELEASE_ROOT "/link"));
+    assert(!SparkPathRealDirectoryTree(SPARK_TEST_RELEASE_ROOT "/link"));
     assert(SparkCreateDirectories(SPARK_TEST_RELEASE_ROOT "/link/child") ==
         SPARK_STATUS_IO_ERROR);
 }

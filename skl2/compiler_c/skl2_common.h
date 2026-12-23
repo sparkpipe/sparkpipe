@@ -323,10 +323,10 @@ void skl2_buf_init(Skl2Buf *b);
 void skl2_buf_free(Skl2Buf *b);
 void skl2_buf_reserve(Skl2Buf *b, size_t extra);
 void skl2_buf_push(Skl2Buf *b, const void *data, size_t n);
-void skl2_buf_push_u8(Skl2Buf *b, uint8_t v);
-void skl2_buf_push_u16(Skl2Buf *b, uint16_t v);
-void skl2_buf_push_u32(Skl2Buf *b, uint32_t v);
-void skl2_buf_push_u64(Skl2Buf *b, uint64_t v);
+void skl2_push_byte(Skl2Buf *b, uint8_t v);
+void skl_2_push_u_16(Skl2Buf *b, uint16_t v);
+void skl_2_push_u_32(Skl2Buf *b, uint32_t v);
+void skl_2_push_u_64(Skl2Buf *b, uint64_t v);
 void skl2_buf_push_zeros(Skl2Buf *b, size_t n);
 void skl2_buf_puts(Skl2Buf *b, const char *s);
 void skl2_buf_printf(Skl2Buf *b, const char *fmt, ...);
@@ -393,12 +393,12 @@ void skl2_match_bundle_patterns(const Skl2Map *avail, Skl2KvVal *const *patterns
 void skl2_build_lockfile_json(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char **model_names,
 	size_t model_count, Skl2Buf *out_json);
 void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *lock_json_text);
-void skl2_emit_model_plan_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json);
+void skl_2_emit_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json);
 void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *prim_name,
 	const char *version, const Skl2ModelPlan *plan, const char *fallback_include, Skl2Buf *out);
 void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count,
 	const Skl2ModelPlan *plan, const char *arch, const Skl2Unit *unit, Skl2Buf *out);
-void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count,
+void skl_2_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count,
 	const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix,
 	const char *arch, Skl2Buf *out);
 void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out);

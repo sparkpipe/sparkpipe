@@ -94,7 +94,7 @@ static SparkStatus StageRunnerValidateTreeVerify(SparkStageRunner *runner,
 	if ( dispatch->tree == 0u ) return SPARK_STATUS_OK;
 	const uint32_t missing_verify = (dispatch->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) == 0u;
 	const uint32_t bad_cap =
-		dispatch->active_sequence_count != 1u || SparkStageRunnerTreeVerifyCapable(runner) == 0u;
+		dispatch->active_sequence_count != 1u || SparkRunnerTreeVerifyCapable(runner) == 0u;
 	const uint32_t missing_a =
 		dispatch->slots == 0 || dispatch->fork_positions == 0 || dispatch->slot_offsets == 0;
 	const uint32_t missing_b =

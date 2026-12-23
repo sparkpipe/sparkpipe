@@ -382,9 +382,9 @@ static SparkStatus K3ModelManifestCheck(void *model, const SparkWeightdManifest 
 		char name[SPARK_K3_PACK_MAX_NAME_BYTES];
 		SparkK3PackEntry w[2];
 		snprintf(name, sizeof(name), "model.layers.%u.expert_w1_weight", layer);
-		const int h1 = SparkK3PackLoadEntry(pack, name, &w[0]) == SPARK_STATUS_OK;
+		const int h1 = SparkKPackLoadEntry(pack, name, &w[0]) == SPARK_STATUS_OK;
 		snprintf(name, sizeof(name), "model.layers.%u.expert_w2_weight", layer);
-		const int h2 = SparkK3PackLoadEntry(pack, name, &w[1]) == SPARK_STATUS_OK;
+		const int h2 = SparkKPackLoadEntry(pack, name, &w[1]) == SPARK_STATUS_OK;
 		if ( h1 != h2 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		if ( !h1 ) continue;
 		if ( w[0].bytes % pack->config.experts != 0u || w[1].bytes % pack->config.experts != 0u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
@@ -486,7 +486,7 @@ static void K3ModelLazyRelease(void *ctx, uint32_t layer) { SparkK3ModelState *s
 static SparkStatus K3ModelEntry(SparkK3ModelState *st, const char *name, uint64_t *off, uint64_t *bytes, uint32_t *rows)
 {
 	SparkK3PackEntry e;
-	if ( SparkK3PackLoadEntry(&st->module.pack, name, &e) != SPARK_STATUS_OK || e.shape_count < 1u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	if ( SparkKPackLoadEntry(&st->module.pack, name, &e) != SPARK_STATUS_OK || e.shape_count < 1u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	*off = st->module.pack.payload_base + e.payload_offset; *bytes = e.bytes;
 	if ( rows != 0 ) *rows = (uint32_t)e.shape[0];
 	return SPARK_STATUS_OK;
@@ -500,9 +500,9 @@ static SparkStatus K3ModelExpertOffsets(SparkK3ModelState *st)
 		SparkK3PackEntry w1, w2;
 		char name[SPARK_K3_PACK_MAX_NAME_BYTES];
 		snprintf(name, sizeof(name), "model.layers.%u.expert_w1_weight", l);
-		const int h1 = SparkK3PackLoadEntry(&st->module.pack, name, &w1) == SPARK_STATUS_OK;
+		const int h1 = SparkKPackLoadEntry(&st->module.pack, name, &w1) == SPARK_STATUS_OK;
 		snprintf(name, sizeof(name), "model.layers.%u.expert_w2_weight", l);
-		const int h2 = SparkK3PackLoadEntry(&st->module.pack, name, &w2) == SPARK_STATUS_OK;
+		const int h2 = SparkKPackLoadEntry(&st->module.pack, name, &w2) == SPARK_STATUS_OK;
 		if ( h1 != h2 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		if ( !h1 ) continue;
 		st->layer_w1_offset[l] = st->module.pack.payload_base + w1.payload_offset;
@@ -518,7 +518,7 @@ static SparkStatus K3ModelIndexEntry(SparkK3ModelState *st, uint32_t layer, cons
 	char name[SPARK_K3_PACK_MAX_NAME_BYTES];
 	SparkK3PackEntry e;
 	snprintf(name, sizeof(name), "model.layers.%u.%s", layer, field);
-	if ( SparkK3PackLoadEntry(&st->module.pack, name, &e) != SPARK_STATUS_OK || e.kind != SPARK_K3_PACK_KIND_BF16 ||
+	if ( SparkKPackLoadEntry(&st->module.pack, name, &e) != SPARK_STATUS_OK || e.kind != SPARK_K3_PACK_KIND_BF16 ||
 		e.shape_count != (cols != 0u ? 2u : 1u) || e.shape[0] != rows || (cols != 0u && e.shape[1] != cols) )
 	{
 		fprintf(stderr, "sparkpipe_k3: %s is not the BF16 [%u%s%u] indexer tensor\n", name, rows, cols != 0u ? "," : "", cols);

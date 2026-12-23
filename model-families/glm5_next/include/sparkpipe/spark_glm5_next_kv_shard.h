@@ -190,7 +190,7 @@ SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t SparkGlm5NextKvShardPlanRounds(
 	plan->gather_wire_bytes = (uint64_t)(degree - 1u) * gather_elements * 2u;
 	plan->gather = (plan->gather_sequences != 0u &&
 		plan->gather_sequences <= SparkGlm5NextKvShardGatherCapacity(degree, capacity) &&
-		SparkKvShardExchangeCostNs(plan->gather_rounds, plan->gather_wire_bytes) <
-			SparkKvShardExchangeCostNs(plan->scatter_rounds, plan->scatter_wire_bytes)) ? 1u : 0u;
+		SparkKvShardSwapNs(plan->gather_rounds, plan->gather_wire_bytes) <
+			SparkKvShardSwapNs(plan->scatter_rounds, plan->scatter_wire_bytes)) ? 1u : 0u;
 	return 1u;
 }

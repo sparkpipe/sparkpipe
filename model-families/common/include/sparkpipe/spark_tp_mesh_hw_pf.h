@@ -73,7 +73,7 @@ static inline SparkGpuError tp_pf_publish(
     r.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_PEER;
     r.fields.pair_first = 1u;
     uint32_t gmode = SPARK_TP_MESH_SHIP_GUARD | (round != 0u ? SPARK_TP_MESH_PUBLISH_SHIP_PRIOR : 0u);
-    SparkGpuError st = SparkTpMeshLaunchPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
+    SparkGpuError st = SparkTpMeshPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
     if (st != SPARK_GPU_SUCCESS) {
         return st;
     }
@@ -96,7 +96,7 @@ static inline SparkGpuError tp_pf_pair(
 {
     const uint64_t cnt = SparkTpMin64(p->total - round * p->width, p->width);
     uint32_t gmode = SPARK_TP_MESH_SHIP_GUARD | SPARK_TP_MESH_PUBLISH_SHIP_PRIOR;
-    SparkGpuError st = SparkTpMeshLaunchPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
+    SparkGpuError st = SparkTpMeshPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
     if (st != SPARK_GPU_SUCCESS) {
         return st;
     }

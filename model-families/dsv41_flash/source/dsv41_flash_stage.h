@@ -2805,7 +2805,7 @@ static SparkStatus D41PackCells(D41ModelState *s, SparkWeightdLazyPack *lp)
 		const D41PackEntry *e = D41Find(s, kinds[m], i); void *reg = 0; place[i][m] = 0;
 		if ( e == 0 || e->group_count != groups || e->rows != rows[m] || e->columns != cols[m] / 2u || e->weight_codec != SPARK_WEIGHT_CODEC_MXFP4_E2M1 )
 		{ fprintf(stderr, "sparkpipe_dsv41_flash: layer %u expert tensor %u is not %u experts x %u rows x %u MXFP4 columns\n", i, m, groups, rows[m], cols[m]); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
-		if ( e->scale_offset == e->payload_offset + e->payload_bytes && e->payload_bytes + e->scale_bytes == bytes[m] && SparkWeightdLazyPackPrivateSlice(lp, e->payload_offset, bytes[m], &reg) == SPARK_STATUS_OK ) { place[i][m] = (uint8_t *)reg; inp += bytes[m]; }
+		if ( e->scale_offset == e->payload_offset + e->payload_bytes && e->payload_bytes + e->scale_bytes == bytes[m] && SparkWeightdPackPrivateSlice(lp, e->payload_offset, bytes[m], &reg) == SPARK_STATUS_OK ) { place[i][m] = (uint8_t *)reg; inp += bytes[m]; }
 		else sep += bytes[m];
 	}
 	s->cells_bytes = sep;

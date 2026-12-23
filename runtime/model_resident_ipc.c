@@ -74,7 +74,7 @@ SparkStatus SparkModelResidentIpcInitializeHello(SparkModelResidentIpcHello *hel
 	const SparkModelServingAdapterDescriptor *descriptor)
 {
 	SparkStatus status;
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( hello == 0 || message_id == 0u || session_epoch == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	memset(hello,0,sizeof(*hello));
@@ -98,7 +98,7 @@ SparkStatus SparkModelResidentIpcValidateHello(const SparkModelResidentIpcHello 
 	SparkStatus status;
 	status = SparkModelResidentIpcValidateHeader(hello != 0 ? &hello->header : 0,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_HELLO,SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = SparkModelServingAdapterValidateDescriptor(descriptor);
+	status = SparkServingAdapterValidateDescriptor(descriptor);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( hello->rank_index != rank_index || hello->stage_index != stage_index || hello->session_epoch == 0u || resident_ipc_text_matches(hello->adapter_id,sizeof(hello->adapter_id),descriptor->adapter_id) == 0u || resident_ipc_text_matches(hello->model_id,sizeof(hello->model_id),descriptor->model_id) == 0u || resident_ipc_text_matches(hello->model_revision,sizeof(hello->model_revision),descriptor->model_revision) == 0u || resident_ipc_text_matches(hello->artifact_sha256,sizeof(hello->artifact_sha256),descriptor->artifact_sha256) == 0u )
 		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);

@@ -613,7 +613,7 @@ static inline SparkStatus Gc4LayerTensors(void *model, uint32_t index, CudaStage
 	Gc4AddNormTensors(t, "post_attn_norm", v->hidden, &L->post_attn_norm);
 	Gc4AddNormTensors(t, "pre_mlp_norm", v->hidden, &L->pre_mlp_norm);
 	Gc4AddNormTensors(t, "post_mlp_norm", v->hidden, &L->post_mlp_norm);
-	if ( SparkGigaChat4IsFullAttn(index) != 0u )
+	if ( Gigachat4FullAttn(index) != 0u )
 	{
 		Gc4AddLinearTensor(s, t, "attn_q_a", GC4_Q_LORA, v->hidden, &L->q_a, 0u);
 		Gc4AddNormTensors(t, "attn_q_a_norm", GC4_Q_LORA, &L->q_a_norm);
@@ -670,7 +670,7 @@ static inline SparkStatus Gc4Arrange(void *model)
 	for ( uint32_t i = 0u; i < v->layers; ++i )
 	{
 		Gc4Layer *L = &s->layers[i];
-		L->is_full = SparkGigaChat4IsFullAttn(i);
+		L->is_full = Gigachat4FullAttn(i);
 		L->full_slot = L->is_full != 0u ? fn++ : 0u;
 		L->gdn_slot = L->is_full == 0u ? gn++ : 0u;
 		s->tap_output[i] = -1;

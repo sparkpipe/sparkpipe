@@ -963,7 +963,7 @@ SparkStatus SparkPrefixCacheProbePrompt(SparkPrefixCache *cache, uint64_t sequen
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkPrefixCacheProbeLogicalBlockTable(SparkPrefixCache *cache,
+SparkStatus SparkProbeLogicalBlockTable(SparkPrefixCache *cache,
     const uint32_t *token_ids, uint32_t token_count, uint32_t *logical_block_indices, uint32_t logical_block_capacity,
     uint32_t *matched_token_count_out, uint32_t *logical_block_count_out)
 {
@@ -994,7 +994,7 @@ SparkStatus SparkPrefixCacheProbeLogicalBlockTable(SparkPrefixCache *cache,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkPrefixCacheProbeReusablePrefixPrefetchSources(SparkPrefixCache *cache,
+SparkStatus SparkPrefixPrefixPrefetchSources(SparkPrefixCache *cache,
     const uint32_t *token_ids, uint32_t token_count,
     SparkKvCachePrefetchSourceBlock *source_blocks, uint32_t source_block_capacity,
     uint32_t *matched_token_count_out, uint32_t *source_block_count_out)
@@ -1027,7 +1027,7 @@ SparkStatus SparkPrefixCacheProbeReusablePrefixPrefetchSources(SparkPrefixCache 
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkPrefixCacheResetLookaheadProtection(SparkPrefixCache *cache)
+SparkStatus SparkPrefixResetLookaheadProtection(SparkPrefixCache *cache)
 {
     uint32_t entry_index;
     SparkStatus status;
@@ -1047,7 +1047,7 @@ SparkStatus SparkPrefixCacheResetLookaheadProtection(SparkPrefixCache *cache)
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkPrefixCacheProtectPromptLookahead(SparkPrefixCache *cache,
+SparkStatus SparkPrefixProtectPromptLookahead(SparkPrefixCache *cache,
     const uint32_t *token_ids, uint32_t token_count, uint32_t demand_weight, uint32_t *protected_token_count_out,
     uint32_t *protected_block_count_out)
 {
@@ -1061,7 +1061,7 @@ SparkStatus SparkPrefixCacheProtectPromptLookahead(SparkPrefixCache *cache,
     if (token_ids == 0 || token_count == 0u || protected_token_count_out == 0 || protected_block_count_out == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (cache->lookahead_protection_epoch == 0u) {
-        status = SparkPrefixCacheResetLookaheadProtection(cache);
+        status = SparkPrefixResetLookaheadProtection(cache);
         if (status != SPARK_STATUS_OK) return status;
     }
 
@@ -1413,13 +1413,13 @@ SparkStatus SparkPrefixCacheCommitPrompt(SparkPrefixCache *cache, uint64_t seque
     return cache_commit_prompt_internal(cache,sequence_id,token_ids,0u,token_count,lookup);
 }
 
-SparkStatus SparkPrefixCacheCommitPromptAfter(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
+SparkStatus SparkPrefixCommitPromptAfter(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
     uint32_t committed_token_count, uint32_t token_count, SparkPrefixCacheLookup *lookup)
 {
     return cache_commit_prompt_internal(cache,sequence_id,token_ids,committed_token_count,token_count,lookup);
 }
 
-SparkStatus SparkPrefixCacheBuildLogicalBlockTable(SparkPrefixCache *cache, uint64_t sequence_id, uint32_t token_count,
+SparkStatus SparkPrefixLogicalBlockTable(SparkPrefixCache *cache, uint64_t sequence_id, uint32_t token_count,
     uint32_t *logical_block_indices, uint32_t logical_block_capacity, uint32_t *logical_block_count_out)
 {
     uint32_t block_count;
@@ -1710,7 +1710,7 @@ static uint32_t cache_resume_in_block(SparkPrefixCache *cache, const uint32_t *t
     return 0u;
 }
 
-uint32_t SparkPrefixCacheResumeTokenCount(SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t matched_token_count)
+uint32_t SparkPrefixResumeTokenCount(SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t matched_token_count)
 {
     SparkPrefixCacheEntry *entry,*parent_entry = 0,*last_parent_entry = 0;
     uint64_t parent_hash = SPARK_PREFIX_CACHE_EMPTY_PARENT_HASH,block_hash,last_parent = 0u;

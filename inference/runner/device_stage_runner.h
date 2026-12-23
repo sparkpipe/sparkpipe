@@ -94,8 +94,8 @@ SparkStatus SparkDeviceStageRunnerKeepPath(SparkDeviceStageRunner *runner, const
 SparkStatus SparkDeviceStageRunnerResetSequence(SparkDeviceStageRunner *runner, uint32_t sequence);
 SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_t rows, const SparkSampleRow *rules,
 	SparkDeviceStageRunnerSamples *samples);
-SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv);
-SparkStatus SparkDeviceStageRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence,
+SparkStatus SparkDeviceRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv);
+SparkStatus SparkDeviceRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence,
 	SparkDeviceAddress buffer,
 	uint64_t bytes);
 SparkDeviceQueue *SparkDeviceStageRunnerQueue(const SparkDeviceStageRunner *runner);

@@ -191,7 +191,7 @@ static SparkStatus K3DeviceBindLayer(K3DeviceState *s, const SparkStageRunnerDev
 				{ "mla_index_norm_bias", "f32", (uint64_t)K3_INDEX_DIM * sizeof(float), &l->indexer.bias } };
 			status = K3BindWeights(st, w, index, iw, 3u);
 			SPARK_TRY(status, K3BindTensors(st, w, index, it, 2u));
-			SPARK_TRY(status, SparkDeviceStageNoteKvRead(st, 0u, st->shape->index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
+			SPARK_TRY(status, SparkDeviceNoteKvRead(st, 0u, st->shape->index_page_bytes / SPARK_DEVICE_RUNNER_PAGE_SLOTS));
 		}
 	}
 	if ( status == SPARK_STATUS_OK && !K3DeviceIsRouted(index) ) return SparkDeviceFfnBind(st, w, index, v->dense_rows, &l->ffn);
@@ -333,7 +333,7 @@ static SparkStatus K3DeviceRoutedMlp(K3DeviceContext *c)
 	if ( status == SPARK_STATUS_OK && v->tp_degree > 1u )
 	{
 		if ( c->status == SPARK_STATUS_OK )
-			status = K3DeviceNote(c, SparkDeviceStageAllReduceWidth(st, c->queue, s->latent_out, c->t.rows, K3_ROUTED_EXPERT_HIDDEN));
+			status = K3DeviceNote(c, SparkDeviceAllReduceWidth(st, c->queue, s->latent_out, c->t.rows, K3_ROUTED_EXPERT_HIDDEN));
 		if ( status == SPARK_STATUS_OK )
 			status = K3DeviceNote(c, K3DeviceLatentUp(c));
 	}

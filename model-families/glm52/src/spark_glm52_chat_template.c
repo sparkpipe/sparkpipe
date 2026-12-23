@@ -18,10 +18,10 @@ static const char SparkGlm52ChatTemplateReasoningMax[] = "Max";
 
 static SparkStatus chat_template_append_literal(SparkGlm52ChatTemplateWriter *writer, const char *text)
 {
-	return SparkGlm52ChatTemplateAppend(writer, text, (uint32_t)strlen(text));
+	return SparkGlmChatTemplateAppend(writer, text, (uint32_t)strlen(text));
 }
 
-SparkStatus SparkGlm52ChatTemplateInitializeWriter(SparkGlm52ChatTemplateWriter *writer, char *text,
+SparkStatus SparkGlmTemplateInitializeWriter(SparkGlm52ChatTemplateWriter *writer, char *text,
 	uint32_t text_capacity, uint32_t text_bytes)
 {
 	if ( writer == 0 || text_bytes > text_capacity )
@@ -38,7 +38,7 @@ SparkStatus SparkGlm52ChatTemplateInitializeWriter(SparkGlm52ChatTemplateWriter 
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkGlm52ChatTemplateAppend(SparkGlm52ChatTemplateWriter *writer, const char *text, uint32_t text_bytes)
+SparkStatus SparkGlmChatTemplateAppend(SparkGlm52ChatTemplateWriter *writer, const char *text, uint32_t text_bytes)
 {
 	uint32_t next_bytes;
 	if ( writer == 0 || (text == 0 && text_bytes != 0u) )
@@ -56,7 +56,7 @@ SparkStatus SparkGlm52ChatTemplateAppend(SparkGlm52ChatTemplateWriter *writer, c
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkGlm52ChatTemplateBegin(SparkGlm52ChatTemplateWriter *writer, const char *reasoning_effort,
+SparkStatus SparkGlmChatTemplateBegin(SparkGlm52ChatTemplateWriter *writer, const char *reasoning_effort,
 	uint32_t flags)
 {
 	SparkStatus status;
@@ -75,7 +75,7 @@ SparkStatus SparkGlm52ChatTemplateBegin(SparkGlm52ChatTemplateWriter *writer, co
 	return chat_template_append_literal(writer, reasoning_effort);
 }
 
-SparkStatus SparkGlm52ChatTemplateBeginMessage(SparkGlm52ChatTemplateWriter *writer, SparkGlm52ChatTemplateRole role)
+SparkStatus SparkGlmTemplateBeginMessage(SparkGlm52ChatTemplateWriter *writer, SparkGlm52ChatTemplateRole role)
 {
 	SparkStatus status;
 	if ( role == SPARK_GLM52_CHAT_TEMPLATE_ROLE_SYSTEM )
@@ -97,7 +97,7 @@ SparkStatus SparkGlm52ChatTemplateBeginMessage(SparkGlm52ChatTemplateWriter *wri
 	return chat_template_append_literal(writer, SparkGlm52ChatTemplateToolResponse);
 }
 
-SparkStatus SparkGlm52ChatTemplateEndMessage(SparkGlm52ChatTemplateWriter *writer, SparkGlm52ChatTemplateRole role)
+SparkStatus SparkGlmTemplateEndMessage(SparkGlm52ChatTemplateWriter *writer, SparkGlm52ChatTemplateRole role)
 {
 	if ( writer == 0 || role < SPARK_GLM52_CHAT_TEMPLATE_ROLE_SYSTEM || role > SPARK_GLM52_CHAT_TEMPLATE_ROLE_TOOL )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -106,7 +106,7 @@ SparkStatus SparkGlm52ChatTemplateEndMessage(SparkGlm52ChatTemplateWriter *write
 	return chat_template_append_literal(writer, SparkGlm52ChatTemplateToolResponseEnd);
 }
 
-SparkStatus SparkGlm52ChatTemplateFinish(SparkGlm52ChatTemplateWriter *writer, uint32_t flags)
+SparkStatus SparkGlmChatTemplateFinish(SparkGlm52ChatTemplateWriter *writer, uint32_t flags)
 {
 	SparkStatus status;
 	if ( writer == 0 || (flags & ~SPARK_GLM52_CHAT_TEMPLATE_KNOWN_FLAGS) != 0u )
@@ -121,23 +121,23 @@ SparkStatus SparkGlm52ChatTemplateFinish(SparkGlm52ChatTemplateWriter *writer, u
 			SparkGlm52ChatTemplateEmptyThink);
 }
 
-SparkStatus SparkGlm52ChatTemplateRenderSimple(SparkGlm52ChatTemplateWriter *writer, const char *prompt,
+SparkStatus SparkGlmTemplateRenderSimple(SparkGlm52ChatTemplateWriter *writer, const char *prompt,
 	uint32_t prompt_bytes,
 	const char *system_prompt, uint32_t system_prompt_bytes, const char *reasoning_effort, uint32_t flags)
 {
 	SparkStatus status;
 	if ( writer == 0 || prompt == 0 || (system_prompt == 0 && system_prompt_bytes != 0u) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkGlm52ChatTemplateBegin(writer, reasoning_effort, flags);
+	status = SparkGlmChatTemplateBegin(writer, reasoning_effort, flags);
 	if ( status == SPARK_STATUS_OK && system_prompt_bytes != 0u )
 	{
-		status = SparkGlm52ChatTemplateBeginMessage(writer, SPARK_GLM52_CHAT_TEMPLATE_ROLE_SYSTEM);
+		status = SparkGlmTemplateBeginMessage(writer, SPARK_GLM52_CHAT_TEMPLATE_ROLE_SYSTEM);
 		if ( status == SPARK_STATUS_OK )
-			status = SparkGlm52ChatTemplateAppend(writer, system_prompt, system_prompt_bytes);
+			status = SparkGlmChatTemplateAppend(writer, system_prompt, system_prompt_bytes);
 	}
 	if ( status == SPARK_STATUS_OK )
-		status = SparkGlm52ChatTemplateBeginMessage(writer, SPARK_GLM52_CHAT_TEMPLATE_ROLE_USER);
+		status = SparkGlmTemplateBeginMessage(writer, SPARK_GLM52_CHAT_TEMPLATE_ROLE_USER);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkGlm52ChatTemplateAppend(writer, prompt, prompt_bytes);
-	return status == SPARK_STATUS_OK ? SparkGlm52ChatTemplateFinish(writer, flags) : status;
+		status = SparkGlmChatTemplateAppend(writer, prompt, prompt_bytes);
+	return status == SPARK_STATUS_OK ? SparkGlmChatTemplateFinish(writer, flags) : status;
 }

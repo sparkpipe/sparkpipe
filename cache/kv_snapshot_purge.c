@@ -41,14 +41,14 @@ static uint32_t snapshot_purge_is_temporary(const char *name)
 	return(strncmp(name,SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX,strlen(SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX)) == 0 ? 1u : 0u);
 }
 
-uint32_t SparkKvSnapshotIsCacheFileName(const char *name)
+uint32_t SparkKvCacheFileName(const char *name)
 {
 	if ( name == 0 ) return(0u);
 	return(snapshot_purge_ends_with(name,SPARK_KV_SNAPSHOT_SUFFIX) != 0u || snapshot_purge_ends_with(name,SPARK_KV_SNAPSHOT_STATE_SUFFIX) != 0u ||
 		snapshot_purge_is_temporary(name) != 0u ? 1u : 0u);
 }
 
-uint32_t SparkKvSnapshotIsShardName(const char *name)
+uint32_t SparkKvIsShardName(const char *name)
 {
 	static const char digits[] = "0123456789abcdef";
 	return(name != 0 && name[0] != '\0' && name[1] != '\0' && name[2] == '\0' && strchr(digits,name[0]) != 0 && strchr(digits,name[1]) != 0 ? 1u : 0u);
@@ -62,7 +62,7 @@ static void snapshot_purge_visit_files(const char *directory,SparkKvSnapshotPurg
 	DIR *listing = opendir(directory);
 	if ( listing == 0 ) return;
 	while ( (item = readdir(listing)) != 0 ) {
-		if ( SparkKvSnapshotIsCacheFileName(item->d_name) == 0u ) continue;
+		if ( SparkKvCacheFileName(item->d_name) == 0u ) continue;
 		if ( (size_t)snprintf(path,sizeof(path),"%s/%s",directory,item->d_name) >= sizeof(path) ) continue;
 		if ( lstat(path,&info) == 0 && S_ISREG(info.st_mode) )
 			visitor(context,path,item->d_name,&info);
@@ -78,7 +78,7 @@ static SparkStatus SparkKvSnapshotPurgeVisit(const char *directory,SparkKvSnapsh
 	DIR *listing = opendir(directory);
 	if ( listing == 0 ) SPARK_FAIL(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
 	while ( (item = readdir(listing)) != 0 ) {
-		if ( SparkKvSnapshotIsShardName(item->d_name) == 0u ) continue;
+		if ( SparkKvIsShardName(item->d_name) == 0u ) continue;
 		if ( (size_t)snprintf(path,sizeof(path),"%s/%s",directory,item->d_name) >= sizeof(path) ) continue;
 		if ( lstat(path,&info) == 0 && S_ISDIR(info.st_mode) )
 			snapshot_purge_visit_files(path,visitor,context);
@@ -241,11 +241,11 @@ static SparkStatus SparkKvSnapshotPurgeWalk(SparkKvLedger *ledger,const char *di
 	if ( listing == 0 )
 		return(errno == EACCES || errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR);
 	while ( holds_cache == 0u && (item = readdir(listing)) != 0 )
-		holds_cache = SparkKvSnapshotIsCacheFileName(item->d_name);
+		holds_cache = SparkKvCacheFileName(item->d_name);
 	rewinddir(listing);
 	while ( (item = readdir(listing)) != 0 ) {
-		if ( strcmp(item->d_name,".") == 0 || strcmp(item->d_name,"..") == 0 || SparkKvSnapshotIsCacheFileName(item->d_name) != 0u ||
-			(holds_cache != 0u && SparkKvSnapshotIsShardName(item->d_name) != 0u) )
+		if ( strcmp(item->d_name,".") == 0 || strcmp(item->d_name,"..") == 0 || SparkKvCacheFileName(item->d_name) != 0u ||
+			(holds_cache != 0u && SparkKvIsShardName(item->d_name) != 0u) )
 			continue;
 		if ( depth >= SPARK_KV_PURGE_DEPTH_MAX || (item->d_type != DT_DIR && item->d_type != DT_UNKNOWN) )
 			continue;

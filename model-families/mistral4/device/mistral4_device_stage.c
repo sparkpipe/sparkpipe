@@ -154,11 +154,11 @@ static SparkStatus Mistral4BindLayer(Mistral4State *state, const SparkStageRunne
 {
 	SparkDeviceStage *s = &state->base.stage;
 	Mistral4Layer *l = &state->layers[i];
-	const uint32_t lh = Mistral4LocalHeads(state), is_nope = SparkMistral4IsNope(i), kv_sh = SparkMistral4IsKvShared(i);
+	const uint32_t lh = Mistral4LocalHeads(state), is_nope = SparkMistral4IsNope(i), kv_sh = Mistral4IsKvShared(i);
 	const uint32_t nope = is_nope != 0u ? SPARK_MISTRAL4_MODEL_QK_NOPE_NOPE : kNope;
 	const uint32_t kv_in = is_nope != 0u ? kLatent : kSlot;
 	l->kv_slot = kv_sh != 0u ? state->layers[SPARK_MISTRAL4_MODEL_KV_SHARE_SRC].kv_slot : (*kv_cur)++;
-	l->idx_slot = SparkMistral4HasFullIndexer(i) != 0u ? (*idx_cur)++ : (*idx_cur > 0u ? *idx_cur - 1u : 0u);
+	l->idx_slot = Mistral4HasIndexer(i) != 0u ? (*idx_cur)++ : (*idx_cur > 0u ? *idx_cur - 1u : 0u);
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm);
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
 	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "attn_q", (uint64_t)lh * kQkDim, kHidden, &l->attn.query));
@@ -172,7 +172,7 @@ static SparkStatus Mistral4BindLayer(Mistral4State *state, const SparkStageRunne
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_uk", "bf16", (uint64_t)lh * kLatent * nope * 2u, &l->attn.key_up));
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_uv", "bf16", (uint64_t)lh * kValueDim * kLatent * 2u, &l->attn.value_up));
 	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "attn_out", kHidden, (uint64_t)lh * kValueDim, &l->attn.out));
-	if ( SparkMistral4HasFullIndexer(i) != 0u )
+	if ( Mistral4HasIndexer(i) != 0u )
 	{
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "index_q_in_norm", "bf16", (uint64_t)kHidden * 2u, &l->idx_q_norm));
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "index_q_in_bias", "bf16", (uint64_t)kHidden * 2u, &l->idx_q_bias));
@@ -272,7 +272,7 @@ static SparkStatus Mistral4KeepRows(void *model, const SparkStageRunnerStep *ste
 	status = SparkDeviceStageStepTables(s, step, &frame);
 	for ( uint32_t i = 0u; i < M4_LAYERS && status == SPARK_STATUS_OK; i++ )
 	{
-		if ( SparkMistral4IsKvShared(i) != 0u ) continue;
+		if ( Mistral4IsKvShared(i) != 0u ) continue;
 		const uint32_t head_dim = SparkMistral4IsNope(i) != 0u ? kLatent : kSlot;
 		SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame, state->layers[i].kv_slot);
 		const SparkKvParams move = { .rows = keep.moves, .kv_heads = 1u, .head_dimension = head_dim,

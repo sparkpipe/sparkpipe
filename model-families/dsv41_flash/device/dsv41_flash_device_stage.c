@@ -568,7 +568,7 @@ static SparkStatus D41Attend(D41State *s, const SparkDeviceFrame *f, uint32_t i)
 		return SparkOpsAttentionExtra(s->base.stage.ops, f->queue, &paged, &extra, s->query, &l->sinks, s->records, s->attended, &base,
 			f->t.host_positions, ratio == 2u ? s->host_last : f->t.host_positions);
 	const uint64_t qrow = (uint64_t)v->query_width * sizeof(uint16_t), srow = SparkIndexerSelectedBytes(1u, DD_DENSE_KEYS);
-	const uint64_t per_row = SparkIndexerAttentionExtraScratchBytes(1u, v->heads, D41Longest(f, 1u), base.window, DD_DENSE_KEYS);
+	const uint64_t per_row = SparkIndexerExtraScratchBytes(1u, v->heads, D41Longest(f, 1u), base.window, DD_DENSE_KEYS);
 	const uint64_t fit = per_row == 0u ? 0u : s->records.bytes / per_row;
 	if ( fit == 0u )
 		return SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_CAPACITY_EXCEEDED,

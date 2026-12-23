@@ -11,7 +11,7 @@
 #include <time.h>
 
 
-static int parse_positive(const char *text,uint64_t maximum,uint64_t *value)
+static int32_t parse_positive(const char *text,uint64_t maximum,uint64_t *value)
 {
     char *end;
     if ( text == 0 || text[0] < '0' || text[0] > '9' )
@@ -27,7 +27,7 @@ typedef struct WsetEntry
     uint32_t index;
 } WsetEntry;
 
-static int compare_entries(const void *left,const void *right)
+static int32_t compare_entries(const void *left,const void *right)
 {
     const WsetEntry *a = (const WsetEntry *)left;
     const WsetEntry *b = (const WsetEntry *)right;
@@ -114,7 +114,7 @@ static SparkWeightdExpertKey *read_wset(const char *path,
 static SparkStatus attach_arena(SparkWeightdClient *client,
     const SparkWeightdLazyAttachRequest *request,
     SparkWeightdLazyAttachResult *attached,
-    int shared,int wait_shared,uint64_t timeout_seconds)
+    int32_t shared,int32_t wait_shared,uint64_t timeout_seconds)
 {
     uint64_t timeout_ns = timeout_seconds * UINT64_C(1000000000);
     if ( shared == 0 )
@@ -141,7 +141,7 @@ static SparkStatus attach_arena(SparkWeightdClient *client,
     }
 }
 
-static int warm_keys(SparkWeightdClient *client,uint64_t generation,
+static int32_t warm_keys(SparkWeightdClient *client,uint64_t generation,
     const SparkWeightdExpertKey *keys,uint32_t count,uint64_t timeout)
 {
     SparkWeightdWorkingSetResult result = {0};
@@ -151,11 +151,11 @@ static int warm_keys(SparkWeightdClient *client,uint64_t generation,
     if ( status == SPARK_STATUS_OK && result.status == SPARK_STATUS_OK )
         return 1;
     fprintf(stderr,"weightd_warm: FAILED layer=%u keys=%u status=%d daemon=%u\n",
-        keys[0].layer,count,(int)status,result.status);
+        keys[0].layer,count,(int32_t)status,result.status);
     return 0;
 }
 
-static int reclaim_pack_digest(const char *spec,char hex[SPARK_WEIGHTD_SHA256_HEX_BYTES])
+static int32_t reclaim_pack_digest(const char *spec,char hex[SPARK_WEIGHTD_SHA256_HEX_BYTES])
 {
     size_t index;
     SparkStatus status;
@@ -172,22 +172,22 @@ static int reclaim_pack_digest(const char *spec,char hex[SPARK_WEIGHTD_SHA256_HE
         fprintf(stderr,
         	"weightd_warm: RECLAIM-PACK %s is neither a 64-hex pack SHA-256 nor a pack with a readable %s.sha256 sidecar "
         	"(status=%d); nothing reclaimed for it\n",
-            spec,spec,(int)status);
+            spec,spec,(int32_t)status);
         return 0;
     }
     return 1;
 }
 
-static int drop_kv_pools(const char *socket_path,char **labels,int label_count)
+static int32_t drop_kv_pools(const char *socket_path,char **labels,int32_t label_count)
 {
     SparkWeightdKvPoolDropResult drop;
     SparkWeightdClient *client = 0;
     SparkStatus status;
-    int index,busy = 0;
+    int32_t index,busy = 0;
     status = SparkWeightdClientConnect(socket_path,&client,0);
     if ( status != SPARK_STATUS_OK )
     {
-        fprintf(stderr,"weightd_warm: DROP-KV connect %s failed status=%d\n",socket_path,(int)status);
+        fprintf(stderr,"weightd_warm: DROP-KV connect %s failed status=%d\n",socket_path,(int32_t)status);
         return 1;
     }
     for (index=0; index<label_count; index++)
@@ -196,7 +196,7 @@ static int drop_kv_pools(const char *socket_path,char **labels,int label_count)
         status = SparkWeightdClientKvPoolDrop(client,labels[index],&drop,30u * UINT64_C(1000000000));
         if ( status != SPARK_STATUS_OK )
         {
-            fprintf(stderr,"weightd_warm: DROP-KV label=%s failed status=%d%s\n",labels[index],(int)status,
+            fprintf(stderr,"weightd_warm: DROP-KV label=%s failed status=%d%s\n",labels[index],(int32_t)status,
                 status ==
                 	SPARK_STATUS_IO_ERROR ? " (the daemon closed the connection: a weightd without KV_POOL_DROP support)" :
                 	"");
@@ -205,7 +205,7 @@ static int drop_kv_pools(const char *socket_path,char **labels,int label_count)
         }
         fprintf(stderr,"weightd_warm: DROP-KV label=%s released=%u bytes=%llu busy=%u\n",labels[index],
         	drop.released_count,
-            (unsigned long long)drop.released_bytes,drop.busy_count);
+            (uint64_t)drop.released_bytes,drop.busy_count);
         if ( drop.busy_count != 0u )
             busy = 1;
     }
@@ -213,14 +213,14 @@ static int drop_kv_pools(const char *socket_path,char **labels,int label_count)
     return busy ? 3 : 0;
 }
 
-static int reclaim_packs(const char *socket_path,char **specs,int spec_count)
+static int32_t reclaim_packs(const char *socket_path,char **specs,int32_t spec_count)
 {
     char digests[23][SPARK_WEIGHTD_SHA256_HEX_BYTES];
     SparkWeightdReclaimResult reclaim;
     SparkWeightdClient *client = 0;
     SparkStatus status;
-    int index,busy = 0;
-    if ( spec_count <= 0 || spec_count > (int)(sizeof(digests) / sizeof(digests[0])) )
+    int32_t index,busy = 0;
+    if ( spec_count <= 0 || spec_count > (int32_t)(sizeof(digests) / sizeof(digests[0])) )
         return 2;
     for (index=0; index<spec_count; index++)
         if ( !reclaim_pack_digest(specs[index],digests[index]) )
@@ -228,7 +228,7 @@ static int reclaim_packs(const char *socket_path,char **specs,int spec_count)
     status = SparkWeightdClientConnect(socket_path,&client,0);
     if ( status != SPARK_STATUS_OK )
     {
-        fprintf(stderr,"weightd_warm: RECLAIM-PACK connect %s failed status=%d\n",socket_path,(int)status);
+        fprintf(stderr,"weightd_warm: RECLAIM-PACK connect %s failed status=%d\n",socket_path,(int32_t)status);
         return 1;
     }
     for (index=0; index<spec_count; index++)
@@ -238,7 +238,7 @@ static int reclaim_packs(const char *socket_path,char **specs,int spec_count)
         if ( status != SPARK_STATUS_OK || reclaim.status != SPARK_STATUS_OK )
         {
             fprintf(stderr,"weightd_warm: RECLAIM-PACK sha=%s failed status=%d daemon=%u%s\n",
-                digests[index],(int)status,reclaim.status,
+                digests[index],(int32_t)status,reclaim.status,
                 status ==
                 	SPARK_STATUS_IO_ERROR ?
                 	" (the daemon closed the connection: a weightd without RECLAIM_PACK support; use a weightd built "
@@ -248,9 +248,9 @@ static int reclaim_packs(const char *socket_path,char **specs,int spec_count)
         }
         fprintf(stderr,
         	"weightd_warm: RECLAIM-PACK sha=%s spec=%s freed=%llu arenas=%u busy=%u resident=%llu remaining_arenas=%u\n",
-            digests[index],specs[index],(unsigned long long)reclaim.reclaimed_bytes,
+            digests[index],specs[index],(uint64_t)reclaim.reclaimed_bytes,
             reclaim.reclaimed_arena_count,reclaim.busy_arena_count,
-            (unsigned long long)reclaim.resident_bytes,reclaim.arena_count);
+            (uint64_t)reclaim.resident_bytes,reclaim.arena_count);
         if ( reclaim.busy_arena_count != 0u )
         {
             fprintf(stderr,
@@ -415,9 +415,9 @@ static int32_t run_reclaim(const char *socket_path)
         return 1;
     }
     fprintf(stderr,"weightd_warm: RECLAIM freed=%llu arenas=%u resident=%llu busy=%u\n",
-        (unsigned long long)reclaim.reclaimed_bytes,
+        (uint64_t)reclaim.reclaimed_bytes,
         reclaim.reclaimed_arena_count,
-        (unsigned long long)reclaim.resident_bytes,
+        (uint64_t)reclaim.resident_bytes,
         reclaim.busy_arena_count);
     SparkWeightdClientClose(reclaim_client);
     return 0;
@@ -522,7 +522,7 @@ static int32_t apply_identity(const WarmCliOpts *opts, SparkWeightdLazyAttachReq
         {
             fprintf(stderr,
                 "weightd_warm: --family k3 TOPOLOGY is the runner tp_degree: 4 (TP4xPP4) or 16 (TP16), not %llu\n",
-                (unsigned long long)opts->topology);
+                (uint64_t)opts->topology);
             return 2;
         }
         strcpy(request->identity.model,"kimi-k3");
@@ -539,8 +539,8 @@ static void print_identity(const SparkWeightdLazyAttachRequest *request)
            "arena_bytes=%llu pack_sha256=%.64s\n",
         request->identity.model,request->identity.revision,
         request->identity.topology,
-        (unsigned long long)request->identity.geometry_fingerprint,
-        (unsigned long long)request->identity.arena_bytes,
+        (uint64_t)request->identity.geometry_fingerprint,
+        (uint64_t)request->identity.arena_bytes,
         request->identity.pack_sha256);
 }
 
@@ -586,7 +586,7 @@ static int32_t warm_wset_keys(SparkWeightdClient *client, uint64_t generation,
     elapsed = (uint64_t)(ended.tv_sec - began.tv_sec) * UINT64_C(1000000000) +
         (uint64_t)ended.tv_nsec - (uint64_t)began.tv_nsec;
     fprintf(stderr,"weightd_warm: WSET-WARM keys=%u elapsed_ms=%llu\n",count,
-        (unsigned long long)(elapsed / UINT64_C(1000000)));
+        (uint64_t)(elapsed / UINT64_C(1000000)));
     return 0;
 }
 

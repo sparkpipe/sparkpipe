@@ -988,8 +988,8 @@ static inline SparkStatus GemmaUploadFn(void *model)
 	{
 		const SparkRopePlanDomain yarn = { c->full_theta, c->yarn_factor, c->yarn_original, c->yarn_beta_fast, c->yarn_beta_slow, c->full_rope_scale, GemmaFullRopeWidth(c) };
 		memset(inv_freq, 0, pairs * sizeof(float));
-		SparkRopePlanBuildYarnInvFrequency(&yarn, inv_freq);
-		if ( SparkRopePlanYarnTableIsValid(&yarn, inv_freq) == 0u ) { fprintf(stderr, "%s: the YaRN inverse-frequency table is invalid\n", c->tag); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
+		SparkRopeBuildYarnFreq(&yarn, inv_freq);
+		if ( SparkRopeYarnTableValid(&yarn, inv_freq) == 0u ) { fprintf(stderr, "%s: the YaRN inverse-frequency table is invalid\n", c->tag); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 	}
 	if ( Gemma4Skl2_g4_init_sliding_inv_freq_256(1u, 1u, 1u, 0u, 1u, (SparkGpuStream)0, s->full_inv_freq + pairs, c->sliding_dim / 2u, c->sliding_dim, log2f(c->sliding_theta)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

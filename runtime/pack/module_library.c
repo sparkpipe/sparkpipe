@@ -107,7 +107,7 @@ static SparkStatus ml_copy_json_str(const SparkJsonDocument *doc, int32_t root_t
     return status;
 }
 
-const char *SparkModuleLinkUnitKindToString(SparkModuleLinkUnitKind link_unit_kind)
+const char *SparkModuleKindToString(SparkModuleLinkUnitKind link_unit_kind)
 {
     switch (link_unit_kind) {
         case SPARK_MODULE_LINK_UNIT_RELOCATABLE_OBJECT: return "relocatable_object";
@@ -362,7 +362,7 @@ static SparkStatus ml_validation_key(const SparkModulePublishRequest *req,
     ml_hash_field(&ctx, req->module_id);
     ml_hash_field(&ctx, req->target);
     ml_hash_field(&ctx, art_sha);
-    ml_hash_field(&ctx, SparkModuleLinkUnitKindToString(kind));
+    ml_hash_field(&ctx, SparkModuleKindToString(kind));
     ml_hash_field(&ctx, req->validation_recipe);
     ml_hash_field(&ctx, val_sha);
     ml_hash_field(&ctx, abi_txt);
@@ -448,7 +448,7 @@ static SparkStatus ml_format_record(const MlPubCtx *ctx, char **record_text, siz
 #define ML_REC_ARGS \
     (uint32_t)SPARK_MODULE_ARTIFACT_SCHEMA_VERSION, esc.vals[0], esc.vals[1], \
     req->module_abi_version, rep->artifact_sha256, \
-    SparkModuleLinkUnitKindToString(rep->link_unit_kind), esc.vals[2], esc.vals[3], \
+    SparkModuleKindToString(rep->link_unit_kind), esc.vals[2], esc.vals[3], \
     rep->validator_sha256, esc.vals[4], esc.vals[5], esc.vals[6], esc.vals[7], esc.vals[8]
 
     nbytes = (int32_t)snprintf(0, 0, ML_REC_FMT, ML_REC_ARGS);

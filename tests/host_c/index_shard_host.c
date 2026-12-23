@@ -277,7 +277,7 @@ static void HostSectionLayouts(void)
 		for ( c = 0u; c < 3u; c++ )
 			for ( k = 0u; k < (uint32_t)(sizeof(keys) / sizeof(keys[0])); k++ )
 			{
-				SparkKvShardSectionLayout layout = SparkKvShardSectionLayoutBuild(keys[k], slots[s], 12288u, aligns[s], caps[c]);
+				SparkKvShardSectionLayout layout = SparkKvShardBuildLayout(keys[k], slots[s], 12288u, aligns[s], caps[c]);
 				if ( caps[c] < aligns[s] )
 				{
 					ok &= layout.chunks == 0u ? 1u : 0u;
@@ -289,13 +289,13 @@ static void HostSectionLayouts(void)
 					(uint64_t)(layout.chunks - 1u) * layout.chunk_bytes < keys[k] * slots[s] + (uint64_t)aligns[s] * 12288u * layout.chunks ? 1u : 0u;
 			}
 	HostCheck(ok != 0u, "section layouts: whole slots per chunk, aligned units under the cap, balanced chunks that cover every key");
-	HostCheck(SparkKvShardSectionLayoutBuild(10912u, 1152u, 12288u, 3u, 1023u).chunks == 1u &&
-		SparkKvShardSectionLayoutBuild(10913u, 1152u, 12288u, 3u, 1023u).chunks == 2u,
+	HostCheck(SparkKvShardBuildLayout(10912u, 1152u, 12288u, 3u, 1023u).chunks == 1u &&
+		SparkKvShardBuildLayout(10913u, 1152u, 12288u, 3u, 1023u).chunks == 2u,
 		"one 1023-unit chunk holds 10912 latent keys; the next key opens a second chunk");
 	for ( k = 0u; k < 3u; k++ )
 	{
 		SparkKvShard shard = { 16u, 0u, 1u };
-		SparkKvShardSectionLayout layout = SparkKvShardSectionLayoutBuild(keys[k + 5u], 1152u, 12288u, 3u, 1023u);
+		SparkKvShardSectionLayout layout = SparkKvShardBuildLayout(keys[k + 5u], 1152u, 12288u, 3u, 1023u);
 		uint32_t position, bad = 0u;
 		for ( position = 0u; position < (uint32_t)(keys[k + 5u] * 16u); position += 37u )
 		{
@@ -357,7 +357,7 @@ static void HostRemapCase(uint32_t width, uint32_t degree, uint32_t first, uint3
 	HostCheck(LmKvViewInitialize(&view, replicated, table, pages, 1u, pages, &error) == 0, "remap replicated view");
 	HostCheck(LmKvStoreLaunchC(view, values, token_sequence, token_position, context, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "remap replicated store");
 	keys_cnt = SparkKvShardGatherKeys(shard, old_bound);
-	layout = SparkKvShardSectionLayoutBuild(keys_cnt, slot_bytes, 12288u, align, cap_units);
+	layout = SparkKvShardBuildLayout(keys_cnt, slot_bytes, 12288u, align, cap_units);
 	pool_bytes = (uint64_t)degree * layout.chunks * layout.chunk_bytes;
 	received_bytes = pool_bytes + (uint64_t)total_rows * slot_bytes;
 	packed = (uint8_t *)malloc((size_t)((uint64_t)layout.chunks * layout.chunk_bytes + slot_bytes));

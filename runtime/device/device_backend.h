@@ -189,7 +189,7 @@ SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue);
 SparkStatus SparkDeviceBackendQueueAdopt(SparkDeviceQueue *queue, void *native);
 void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue);
 SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequence, uint64_t timeout_ns);
-uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence);
+uint32_t SparkDeviceQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence);
 uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *queue);
 SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t capturing);
 SparkStatus SparkDeviceBackendQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function,
@@ -206,7 +206,7 @@ SparkStatus SparkDeviceBackendEventElapsed(SparkDeviceEvent *start, SparkDeviceE
 SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *library, const char *path);
 void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library);
 SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char *name);
-SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name,
+SparkStatus SparkDeviceKernelShortName(SparkDeviceLibrary *library, const char *name,
 	char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u]);
 void SparkDeviceBackendKernelDestroy(SparkDeviceKernel *kernel);
 SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkDeviceKernel *kernel,
@@ -219,7 +219,7 @@ SparkStatus SparkDeviceBackendProgramPatch(SparkDeviceQueue *queue, SparkDeviceP
 	SparkDevicePlace *place);
 SparkStatus SparkDeviceBackendProgramEnd(SparkDeviceQueue *queue, SparkDeviceProgram *program);
 SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *queue, SparkDeviceProgram *program);
-uint32_t SparkDeviceBackendProgramLowersCopies(void);
+uint32_t SparkDeviceProgramLowersCopies(void);
 #define SPARK_DEVICE_PROGRAM_OP_COPY 0u
 #define SPARK_DEVICE_PROGRAM_OP_FILL 1u
 SparkDeviceKernel *SparkDeviceProgramOpHold(uint32_t op, const char **failure);
@@ -239,7 +239,7 @@ SparkStatus SparkDeviceProgramValues(const SparkDeviceProgram *program, const ui
 	uint64_t *placed, const char *owner);
 SparkStatus SparkDeviceProgramReplay(SparkDeviceProgram *program, SparkDeviceQueue *queue,
 	const uint64_t *placed);
-uint32_t SparkDeviceBackendTensorMapOnDevice(void);
+uint32_t SparkDeviceMapOnDevice(void);
 SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count,
 	SparkDeviceTensorMap *maps, const char *owner);
 void SparkDeviceProgramPatchLaunch(const SparkDeviceProgram *program, uint32_t node,

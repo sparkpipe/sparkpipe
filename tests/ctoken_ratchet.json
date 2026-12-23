@@ -59,7 +59,7 @@
       "lines": 272,
       "max_func_tokens": 340,
       "max_func_lines": 32,
-      "long_lines": 10,
+      "long_lines": 9,
       "max_line_chars": 163,
       "packed_lines": 0
     },
@@ -68,7 +68,7 @@
       "lines": 1910,
       "max_func_tokens": 682,
       "max_func_lines": 115,
-      "long_lines": 13,
+      "long_lines": 12,
       "max_line_chars": 296,
       "packed_lines": 0
     },
@@ -509,7 +509,7 @@
       "lines": 1567,
       "max_func_tokens": 1698,
       "max_func_lines": 128,
-      "long_lines": 313,
+      "long_lines": 310,
       "max_line_chars": 348,
       "packed_lines": 117
     },
@@ -545,7 +545,7 @@
       "lines": 693,
       "max_func_tokens": 937,
       "max_func_lines": 29,
-      "long_lines": 145,
+      "long_lines": 144,
       "max_line_chars": 256,
       "packed_lines": 41
     },
@@ -635,7 +635,7 @@
       "lines": 282,
       "max_func_tokens": 875,
       "max_func_lines": 48,
-      "long_lines": 104,
+      "long_lines": 103,
       "max_line_chars": 299,
       "packed_lines": 13
     },
@@ -671,7 +671,7 @@
       "lines": 334,
       "max_func_tokens": 566,
       "max_func_lines": 24,
-      "long_lines": 92,
+      "long_lines": 91,
       "max_line_chars": 249,
       "packed_lines": 3
     },
@@ -761,7 +761,7 @@
       "lines": 418,
       "max_func_tokens": 710,
       "max_func_lines": 47,
-      "long_lines": 76,
+      "long_lines": 75,
       "max_line_chars": 199,
       "packed_lines": 10
     },
@@ -995,7 +995,7 @@
       "lines": 630,
       "max_func_tokens": 1067,
       "max_func_lines": 37,
-      "long_lines": 157,
+      "long_lines": 156,
       "max_line_chars": 324,
       "packed_lines": 9
     },
@@ -1706,7 +1706,7 @@
       "lines": 2349,
       "max_func_tokens": 769,
       "max_func_lines": 71,
-      "long_lines": 419,
+      "long_lines": 416,
       "max_line_chars": 644,
       "packed_lines": 240
     },
@@ -1743,7 +1743,7 @@
       "max_func_tokens": 537,
       "max_func_lines": 53,
       "long_lines": 132,
-      "max_line_chars": 209,
+      "max_line_chars": 202,
       "packed_lines": 2
     },
     "runtime/device/host/device_host.c": {
@@ -1814,7 +1814,7 @@
       "lines": 3967,
       "max_func_tokens": 1251,
       "max_func_lines": 88,
-      "long_lines": 818,
+      "long_lines": 816,
       "max_line_chars": 599,
       "packed_lines": 379
     },
@@ -1832,7 +1832,7 @@
       "lines": 1125,
       "max_func_tokens": 468,
       "max_func_lines": 65,
-      "long_lines": 40,
+      "long_lines": 39,
       "max_line_chars": 565,
       "packed_lines": 0
     },
@@ -1841,7 +1841,7 @@
       "lines": 997,
       "max_func_tokens": 666,
       "max_func_lines": 59,
-      "long_lines": 38,
+      "long_lines": 37,
       "max_line_chars": 276,
       "packed_lines": 2
     },
@@ -1904,7 +1904,7 @@
       "lines": 3698,
       "max_func_tokens": 1075,
       "max_func_lines": 122,
-      "long_lines": 356,
+      "long_lines": 354,
       "max_line_chars": 370,
       "packed_lines": 39
     },
@@ -1922,7 +1922,7 @@
       "lines": 1833,
       "max_func_tokens": 1642,
       "max_func_lines": 78,
-      "long_lines": 221,
+      "long_lines": 219,
       "max_line_chars": 568,
       "packed_lines": 419
     },

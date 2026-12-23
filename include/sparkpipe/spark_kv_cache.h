@@ -475,7 +475,7 @@ SparkStatus SparkKvCacheArenaReset(SparkKvCacheArena *arena);
 }
 #endif
 
-static inline uint32_t SparkKvProtectedBlockListContainsBlock(const uint32_t *protected_logical_block_indices,
+static inline uint32_t SparkKvProtectedHasBlock(const uint32_t *protected_logical_block_indices,
     uint32_t protected_logical_block_count, uint32_t logical_block_index)
 {
 	uint32_t protected_block_index;

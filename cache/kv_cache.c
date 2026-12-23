@@ -513,7 +513,7 @@ static uint32_t protected_from_resident_eviction(const SparkKvCachePrefetchPlan 
     const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count, uint32_t logical_block_index)
 {
     return prefetch_plan_contains_block(prefetch_plan,
-            logical_block_index) || SparkKvProtectedBlockListContainsBlock(
+            logical_block_index) || SparkKvProtectedHasBlock(
             protected_logical_block_indices, protected_logical_block_count, logical_block_index);
 }
 

@@ -1074,7 +1074,7 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
     {
         (void)SparkReleaseManagerStopRole(&resolved_role,manifest.stop_grace_ms);
     }
-    status = SparkReleaseFormatResolvedCommandLine(&resolved_role,command_line,sizeof(command_line));
+    status = SparkReleaseResolvedCommandLine(&resolved_role,command_line,sizeof(command_line));
     if (status == SPARK_STATUS_OK)
     {
         printf("sparkpipe_release_manager starting role=%s generation=%llu command=%s\n",

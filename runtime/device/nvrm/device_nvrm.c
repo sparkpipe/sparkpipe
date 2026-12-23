@@ -785,7 +785,7 @@ static uint32_t NvrmSlotsLowRoom(NvrmQueue *nvrm)
 	return(NvrmSlotFree(nvrm,start,start + NVRM_DRAIN_SLOT_RESERVE) == 0u ? 1u : 0u);
 }
 
-uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
+uint32_t SparkDeviceQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	const uint64_t done = NvrmCompletedSequence(nvrm);
@@ -987,7 +987,7 @@ static SparkStatus NvrmKernelLayout(NvrmKernel *nvrm, SparkDeviceKernel *kernel,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
+SparkStatus SparkDeviceKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
 {
 	const NvrmLibrary *nvrm = (const NvrmLibrary *)library->backend;
 	SparkNvrmShortName(name,short_name);
@@ -1544,7 +1544,7 @@ SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t b
 	return(SPARK_STATUS_OK);
 }
 
-uint32_t SparkDeviceBackendProgramLowersCopies(void)
+uint32_t SparkDeviceProgramLowersCopies(void)
 {
 	return(1u);
 }
@@ -1989,7 +1989,7 @@ void SparkDeviceBackendProgramRelease(SparkDeviceProgram *program)
 	program->compiled = 0u;
 }
 
-uint32_t SparkDeviceBackendTensorMapOnDevice(void)
+uint32_t SparkDeviceMapOnDevice(void)
 {
 	return(1u);
 }

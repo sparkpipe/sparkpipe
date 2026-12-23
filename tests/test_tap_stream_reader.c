@@ -95,7 +95,7 @@ static SparkTapStreamReader *TestReader(const char *path, const char *required)
 	config.hidden = TEST_HIDDEN;
 	config.max_rows = 16u;
 	config.io_timeout_ms = 200u;
-	if ( SparkTapStreamReaderParseEntries(required, config.required, SPARK_TAP_STREAM_MAX_ENTRIES, &config.required_count) != SPARK_STATUS_OK )
+	if ( SparkTapReaderParseEntries(required, config.required, SPARK_TAP_STREAM_MAX_ENTRIES, &config.required_count) != SPARK_STATUS_OK )
 		return 0;
 	return SparkTapStreamReaderCreate(&config, &reader) == SPARK_STATUS_OK ? reader : 0;
 }
@@ -159,13 +159,13 @@ static void TestEntries(void)
 {
 	SparkTapStreamEntry entries[4];
 	uint32_t count = 0u;
-	CHECK(SparkTapStreamReaderParseEntries("o19,o37,final", entries, 4u, &count) == SPARK_STATUS_OK && count == 3u && entries[0].form == 1u &&
+	CHECK(SparkTapReaderParseEntries("o19,o37,final", entries, 4u, &count) == SPARK_STATUS_OK && count == 3u && entries[0].form == 1u &&
 		entries[0].layer == 19u && entries[2].form == 3u, "entries parse as layer outputs and the final hidden");
-	CHECK(SparkTapStreamReaderParseEntries("o19,o19", entries, 4u, &count) == SPARK_STATUS_DUPLICATE, "a repeated entry is refused");
-	CHECK(SparkTapStreamReaderParseEntries("o19,", entries, 4u, &count) == SPARK_STATUS_PARSE_ERROR &&
-		SparkTapStreamReaderParseEntries("x3", entries, 4u, &count) == SPARK_STATUS_PARSE_ERROR &&
-		SparkTapStreamReaderParseEntries("", entries, 4u, &count) == SPARK_STATUS_PARSE_ERROR, "malformed entry lists are refused");
-	CHECK(SparkTapStreamReaderParseEntries("o1,o2,o3,o4,o5", entries, 4u, &count) == SPARK_STATUS_CAPACITY_EXCEEDED, "too many entries are refused");
+	CHECK(SparkTapReaderParseEntries("o19,o19", entries, 4u, &count) == SPARK_STATUS_DUPLICATE, "a repeated entry is refused");
+	CHECK(SparkTapReaderParseEntries("o19,", entries, 4u, &count) == SPARK_STATUS_PARSE_ERROR &&
+		SparkTapReaderParseEntries("x3", entries, 4u, &count) == SPARK_STATUS_PARSE_ERROR &&
+		SparkTapReaderParseEntries("", entries, 4u, &count) == SPARK_STATUS_PARSE_ERROR, "malformed entry lists are refused");
+	CHECK(SparkTapReaderParseEntries("o1,o2,o3,o4,o5", entries, 4u, &count) == SPARK_STATUS_CAPACITY_EXCEEDED, "too many entries are refused");
 }
 
 static void TestSocket(void)

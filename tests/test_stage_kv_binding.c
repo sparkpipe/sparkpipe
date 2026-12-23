@@ -566,7 +566,7 @@ static void TestCopyOnWriteDuringAPark(void)
 	assert(LanePage(1u,0u) != source && HOOK.device_copies == 1u + TEST_LAYERS);
 	assert(StepAdmit(&y,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) == SPARK_STATUS_OK);
 	HookRelease();
-	assert(SparkKvPageStoreWaitForTransfers(&BINDING.page_store) == SPARK_STATUS_OK);
+	assert(SparkKvWaitForTransfers(&BINDING.page_store) == SPARK_STATUS_OK);
 	Close();
 	printf("T3 copy-on-write during a park: ok\n");
 }
@@ -698,8 +698,8 @@ static void TestTreeContinuity(void)
 	StepInit(&step,9u,slot,0u,2u);
 	StepRun(&step);
 	assert(atomic_load(&BINDING.lane_next_positions[slot]) == 2u);
-	SparkStageModuleAtomicStateArrayInitialize(lane_states,TEST_LANES);
-	assert(SparkStageModuleIndexSetClaim(lane_states,TEST_LANES,&slot,1u) == SPARK_STATUS_OK);
+	SparkStageStateArrayInitialize(lane_states,TEST_LANES);
+	assert(SparkModuleIndexClaim(lane_states,TEST_LANES,&slot,1u) == SPARK_STATUS_OK);
 	assert(TreeContinuity(lane_states,positions,6u,&bound,&sequence,&next) == SPARK_STATUS_OK);
 	assert(bound == 1u && sequence == 9u && next == 6u);
 	positions[0] = 3u;
@@ -711,7 +711,7 @@ static void TestTreeContinuity(void)
 	assert(TreeContinuity(lane_states,positions,5u,&bound,&sequence,&next) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(TreeContinuity(lane_states,positions,TEST_POSITIONS,&bound,&sequence,&next) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(TreeContinuity(lane_states,positions,6u,&bound,&sequence,&next) == SPARK_STATUS_OK && next == 6u);
-	SparkStageModuleIndexSetRelease(lane_states,TEST_LANES,&slot,1u);
+	SparkModuleIndexRelease(lane_states,TEST_LANES,&slot,1u);
 	Close();
 	printf("tree continuity: a tree frame's anchor continues the lane, its other rows lie between the anchor and the frame's context, and the frame ends at that context: ok\n");
 }
@@ -739,7 +739,7 @@ static void TestParkCopiesAreAsync(void)
 	{
 		status = SparkKvCacheArenaMarkBlockResident(&BINDING.arena,blocks[TEST_PHYSICAL]);
 		if ( status == SPARK_STATUS_BUSY )
-			(void)SparkKvPageStoreWaitForTransfers(&BINDING.page_store);
+			(void)SparkKvWaitForTransfers(&BINDING.page_store);
 	}
 	assert(status == SPARK_STATUS_OK);
 	for (parked=0u; parked<TEST_PHYSICAL && (BINDING.blocks[blocks[parked]].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u; parked++)
@@ -750,7 +750,7 @@ static void TestParkCopiesAreAsync(void)
 	{
 		status = SparkKvPageStorePrefetch(&BINDING.page_store,&BINDING.arena,blocks[parked]);
 		assert(status == SPARK_STATUS_OK || status == SPARK_STATUS_BUSY);
-		(void)SparkKvPageStoreWaitForTransfers(&BINDING.page_store);
+		(void)SparkKvWaitForTransfers(&BINDING.page_store);
 		(void)SparkKvPageStoreProgress(&BINDING.page_store,&BINDING.arena,1u);
 	}
 	PageBytes(blocks[parked],restored);
@@ -802,7 +802,7 @@ static void TestLockSitesMeasured(void)
 	publish.frame.driver_dispatch_cookie1 = publish.request.submission_id;
 	publish.frame.flags = SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_PUBLISH | SPARK_MODEL_DRIVER_FRAME_FLAG_DRIVER_DISPATCH_SLOT_VALID;
 	publish.frame.completion_function = NoCompletion;
-	SparkStageModuleAtomicStateArrayInitialize(lane_states,TEST_LANES);
+	SparkStageStateArrayInitialize(lane_states,TEST_LANES);
 	assert(SparkStageKvBindingPublishFrame(&BINDING,&publish.frame,lane_states) == SPARK_STATUS_OK);
 	StepInit(&y,2u,1u,2u,3u);
 	StepPrefix(&y,2u,0x40u);
@@ -906,9 +906,9 @@ static void TestCopierContract(void)
 	copy.pending_capacity = 1u;
 	assert(SparkKvDeviceCopierInitialize(&copier,&copy) == SPARK_STATUS_OK);
 	spark_stub_cuda_event_pending(1u);
-	assert(SparkKvDeviceCopierCopyPage(&copier,pages[0],pages[1]) == SPARK_STATUS_OK);
-	assert(SparkKvDeviceCopierCopyPage(&copier,pages[0],pages[2]) == SPARK_STATUS_BUSY && copier.full_logged == 1u && copier.busy_count == 1u);
-	assert(SparkKvDeviceCopierCopyPage(&copier,pages[0],pages[2]) == SPARK_STATUS_BUSY && copier.busy_count == 2u);
+	assert(SparkKvCopierCopyPage(&copier,pages[0],pages[1]) == SPARK_STATUS_OK);
+	assert(SparkKvCopierCopyPage(&copier,pages[0],pages[2]) == SPARK_STATUS_BUSY && copier.full_logged == 1u && copier.busy_count == 1u);
+	assert(SparkKvCopierCopyPage(&copier,pages[0],pages[2]) == SPARK_STATUS_BUSY && copier.busy_count == 2u);
 	assert(SparkKvDeviceCopierRetire(&copier,0u) == SPARK_STATUS_OK && copier.pending_count == 1u);
 	assert(blocks[pages[0]].residency_reference_count == 2u && blocks[pages[1]].residency_reference_count == 1u);
 	spark_stub_cuda_event_pending(0u);
@@ -916,7 +916,7 @@ static void TestCopierContract(void)
 	assert(blocks[pages[0]].residency_reference_count == 1u && blocks[pages[1]].residency_reference_count == 0u);
 	syncs = cuda_stub_stream_sync_calls;
 	spark_stub_cuda_event_record_failure(1u);
-	assert(SparkKvDeviceCopierCopyPage(&copier,pages[0],pages[2]) == SPARK_STATUS_IO_ERROR);
+	assert(SparkKvCopierCopyPage(&copier,pages[0],pages[2]) == SPARK_STATUS_IO_ERROR);
 	spark_stub_cuda_event_record_failure(0u);
 	assert(cuda_stub_stream_sync_calls == syncs + 1u && copier.pending_count == 0u);
 	assert(blocks[pages[0]].residency_reference_count == 1u && blocks[pages[2]].residency_reference_count == 1u);
@@ -924,8 +924,8 @@ static void TestCopierContract(void)
 	SparkKvDeviceCopierDestroy(&copier);
 	assert(SparkDeviceQueueDestroy(queue) == SPARK_STATUS_OK && SparkDeviceFree(&device) == SPARK_STATUS_OK);
 	Open();
-	SparkStageModuleAtomicStateArrayInitialize(slot_states,TEST_SLOTS);
-	SparkStageModuleAtomicStateArrayInitialize(lane_states,TEST_LANES);
+	SparkStageStateArrayInitialize(slot_states,TEST_SLOTS);
+	SparkStageStateArrayInitialize(lane_states,TEST_LANES);
 	memset(&request,0,sizeof(request));
 	request.descriptor_bytes = sizeof(request);
 	request.program_id = 7u;
@@ -1723,7 +1723,7 @@ static void TestRecurrentResumeOnTheSameLane(void)
 	assert(SparkStageKvBindingRecurrentCapture(&BINDING,&step.slot,1u,queue) == SPARK_STATUS_OK);
 	assert(StepFinish(&step,SPARK_STATUS_OK,&finished) == SPARK_STATUS_OK && SparkStageKvBindingQuiesce(&BINDING,1000000000ull) == SPARK_STATUS_OK && finished.status == SPARK_STATUS_OK);
 	page = BINDING.lane_held_pages[0];
-	assert(page < TEST_LOGICAL && SparkKvPageStoreRecordDigest(&BINDING.state_store,page,BINDING.lane_held_generations[0],stored) == SPARK_STATUS_OK &&
+	assert(page < TEST_LOGICAL && SparkKvStoreRecordDigest(&BINDING.state_store,page,BINDING.lane_held_generations[0],stored) == SPARK_STATUS_OK &&
 		memcmp(stored,BINDING.lane_held_digests,sizeof(stored)) == 0);
 	for (index=16u; index<SPARK_KV_PAGE_STORE_DIGEST_BYTES; index++)
 		assert(stored[index] == 0u);
@@ -2574,13 +2574,13 @@ static void TestMidBlockCowMultiPageRestore(void)
 	StepRun(&fill1);
 	StepInit(&fill2,803u,1u,0u,8u);
 	while ( (status = StepAdmit(&fill2,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE)) == SPARK_STATUS_BUSY )
-		(void)SparkKvPageStoreWaitForTransfers(&BINDING.page_store);
+		(void)SparkKvWaitForTransfers(&BINDING.page_store);
 	assert(status == SPARK_STATUS_OK);
 	assert(StepAdmit(&fill2,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_COMMIT) == SPARK_STATUS_OK && StepClaim(&fill2) == SPARK_STATUS_OK);
 	memset(&finished,0,sizeof(finished));
 	assert(StepFinish(&fill2,SPARK_STATUS_OK,&finished) == SPARK_STATUS_OK);
 	assert(SparkStageKvBindingQuiesce(&BINDING,1000000000ull) == SPARK_STATUS_OK);
-	assert(SparkKvPageStoreWaitForTransfers(&BINDING.page_store) == SPARK_STATUS_OK);
+	assert(SparkKvWaitForTransfers(&BINDING.page_store) == SPARK_STATUS_OK);
 	ReleaseSequence(802u,0u);
 	ReleaseSequence(803u,1u);
 	assert((BINDING.blocks[source].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u);
@@ -2591,7 +2591,7 @@ static void TestMidBlockCowMultiPageRestore(void)
 	{
 		status = StepAdmit(&resume,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE);
 		if ( status == SPARK_STATUS_BUSY )
-			(void)SparkKvPageStoreWaitForTransfers(&BINDING.page_store);
+			(void)SparkKvWaitForTransfers(&BINDING.page_store);
 		else if ( status == SPARK_STATUS_PENDING )
 			SleepMs(1u);
 	}

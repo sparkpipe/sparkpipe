@@ -142,7 +142,7 @@ static SparkStatus HyDeviceBindIndexer(HyDeviceState *state, const SparkStageRun
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "index_weights", "bf16", (uint64_t)kIndexHeads * kHidden * 2u, &indexer->weights));
 	if ( status == SPARK_STATUS_OK && (indexer->query.scale_group != SPARK_MXFP8_GROUP || indexer->key.scale_group != SPARK_MXFP8_GROUP) )
 		status = SparkDeviceStageRefuse(s, SPARK_STATUS_SCHEMA_ERROR, "the indexer's query and key projections are MXFP8");
-	SPARK_TRY(status, SparkDeviceStageNoteKvRead(s, 0u, (uint64_t)kIndexDim * 2u));
+	SPARK_TRY(status, SparkDeviceNoteKvRead(s, 0u, (uint64_t)kIndexDim * 2u));
 	return status;
 }
 

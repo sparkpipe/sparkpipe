@@ -491,11 +491,11 @@ int main(void)
 	TestModelResidentWriteDeployment(deployment_path,endpoints);
 	SparkModelResidentDeploymentReset(&deployment);
 	assert(SparkModelResidentDeploymentLoad(deployment_path,&deployment) == SPARK_STATUS_OK);
-	node = SparkModelResidentDeploymentFindRank(&deployment,0u);
+	node = SparkResidentDeploymentFindRank(&deployment,0u);
 	assert(node != 0);
 	child = TestModelResidentStart(deployment_path,0u);
 	TestModelResidentWaitForSocket(socket_path);
-	assert(SparkModelServingAdapterLoadInterfaceFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
+	assert(SparkModelFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
 	TestModelResidentMalformedStreamDrops(adapter.adapter_interface.descriptor,&deployment.runtime_limits);
 	TestModelResidentBufferedMessageStaysRunnable(adapter.adapter_interface.descriptor,&deployment.runtime_limits,1u);
 	TestModelResidentBufferedMessageStaysRunnable(adapter.adapter_interface.descriptor,&deployment.runtime_limits,0u);

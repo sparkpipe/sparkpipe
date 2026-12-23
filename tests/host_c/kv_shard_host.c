@@ -233,7 +233,7 @@ static void HostRunCase(HostCase test, uint32_t rope)
 		{
 			uint32_t pos = token_position[idx64], seq_row = token_sequence[idx64];
 			const uint8_t *full = replicated + (uint64_t)table[seq_row * pages_per_sequence + pos / HOST_PAGE] * page_bytes + (uint64_t)(pos % HOST_PAGE) * slot_bytes;
-			const uint8_t *part = shards[rank] + (uint64_t)table[seq_row * pages_per_sequence + pos / HOST_PAGE] * SparkKvShardPageBytes(shard, HOST_PAGE, slot_bytes) + (uint64_t)SparkKvShardSlotInPage(shard, HOST_PAGE, pos) * slot_bytes;
+			const uint8_t *part = shards[rank] + (uint64_t)table[seq_row * pages_per_sequence + pos / HOST_PAGE] * SparkKvShardPageBytes(shard, HOST_PAGE, slot_bytes) + (uint64_t)SparkKvShardPageSlot(shard, HOST_PAGE, pos) * slot_bytes;
 			if ( SparkKvShardOwns(shard, pos) == 0u )
 				continue;
 			owned_tokens++;

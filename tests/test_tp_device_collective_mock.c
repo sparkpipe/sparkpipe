@@ -1284,7 +1284,7 @@ static void TestSharedLanes(SparkTpDeviceCollectiveConfig config,void *mesh)
     SparkWeightdClient *owner = 0;
     uint32_t lane,live = mock_clients_live;
     SparkWeightdMeshTopology topology;
-    CHECK(SparkTpDeviceCollectiveMeshTopology(config.tp_rank,config.tp_degree,config.mesh_ranks,&topology) == SPARK_STATUS_OK,"paired topology");
+    CHECK(SparkTpCollectiveMeshTopology(config.tp_rank,config.tp_degree,config.mesh_ranks,&topology) == SPARK_STATUS_OK,"paired topology");
     uint64_t bands = mock_lane_mask[0];
     config.collective_identifier = 1u;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&first) == SPARK_STATUS_OK,

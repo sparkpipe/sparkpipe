@@ -617,7 +617,7 @@ static SparkStatus RegisterResolve(RegisterEntry *entry)
 		return(RegisterRefuse(entry->module->status,"kernel_launch",REGISTER_OWNER,text));
 	}
 	if ( entry->status != SPARK_STATUS_OK ) return(RegisterRefuse(entry->status,"kernel_launch",REGISTER_OWNER,entry->failure));
-	if ( (bundle = SparkNvrmBundleAcquireForKernel(entry->name)) != 0 ) {
+	if ( (bundle = SparkNvrmBundleAcquireKernel(entry->name)) != 0 ) {
 		if ( SparkDeviceKernelCreate(&entry->kernel,bundle->library,entry->name) != SPARK_STATUS_OK ) {
 			SparkNvrmBundleRelease(bundle);
 			SPARK_FAIL(SparkDeviceLastError()->status);
@@ -738,7 +738,7 @@ SparkStatus SparkNvrmOverlayReload(void)
 	}
 	pthread_mutex_unlock(&register_mutex);
 	if ( destroy_status != SPARK_STATUS_OK ) SPARK_FAIL(destroy_status);
-	if ( SparkNvrmBundleOverrideDirGet() != 0 ) bundle_status = SparkNvrmBundleReloadAll(0);
+	if ( SparkNvrmOverrideDirGet() != 0 ) bundle_status = SparkNvrmBundleReloadAll(0);
 	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	if ( bundle_status != SPARK_STATUS_OK ) SPARK_FAIL(bundle_status);
 	return(SPARK_STATUS_OK);

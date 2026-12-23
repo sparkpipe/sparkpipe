@@ -280,24 +280,24 @@ static void TestContinuationLease(void)
 	uint32_t order[2] = {1u,0u};
 	uint32_t index;
 	memset(leases,0,sizeof(leases));
-	assert(SparkModelContinuationLeaseDecodePosition(41u,1u,
+	assert(SparkContinuationLeaseDecodePosition(41u,1u,
 		&next_sequence_position) == SPARK_STATUS_OK);
 	assert(next_sequence_position == 41u);
-	assert(SparkModelContinuationLeaseDecodePosition(41u,8u,
+	assert(SparkContinuationLeaseDecodePosition(41u,8u,
 		&next_sequence_position) == SPARK_STATUS_OK);
 	assert(next_sequence_position == 48u);
-	assert(SparkModelContinuationLeaseDecodePosition(41u,0u,
+	assert(SparkContinuationLeaseDecodePosition(41u,0u,
 		&next_sequence_position) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkModelContinuationLeaseDecodePosition(UINT64_MAX,2u,
+	assert(SparkContinuationLeaseDecodePosition(UINT64_MAX,2u,
 		&next_sequence_position) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(SparkModelContinuationLeaseVerifyPosition(40u,3u,
+	assert(SparkContinuationLeaseVerifyPosition(40u,3u,
 		&next_sequence_position) == SPARK_STATUS_OK);
 	assert(next_sequence_position == 43u);
-	assert(SparkModelContinuationLeaseVerifyPosition(40u,0u,
+	assert(SparkContinuationLeaseVerifyPosition(40u,0u,
 		&next_sequence_position) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkModelContinuationLeaseVerifyPosition(UINT64_MAX,1u,
+	assert(SparkContinuationLeaseVerifyPosition(UINT64_MAX,1u,
 		&next_sequence_position) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(SparkModelContinuationLeaseIsActive(&leases[0]) == 0u);
+	assert(SparkContinuationLeaseIsActive(&leases[0]) == 0u);
 	assert(SparkModelContinuationLeaseEstablish(&leases[0],7u,3u,41u,11u) ==
 		SPARK_STATUS_OK);
 	assert(SparkModelContinuationLeaseEstablish(&leases[1],7u,3u,99u,14u) ==
@@ -315,7 +315,7 @@ static void TestContinuationLease(void)
 	assert(SparkModelContinuationLeaseValidate(&leases[0],7u,3u,41u,11u) ==
 		SPARK_STATUS_SCHEMA_ERROR);
 	SparkModelContinuationLeaseInvalidate(&leases[0]);
-	assert(SparkModelContinuationLeaseIsActive(&leases[0]) == 0u);
+	assert(SparkContinuationLeaseIsActive(&leases[0]) == 0u);
 	assert(SparkModelContinuationLeaseValidate(&leases[0],7u,3u,41u,15u) ==
 		SPARK_STATUS_NOT_FOUND);
 }
