@@ -765,7 +765,7 @@ static SparkStatus SparkStageKvBindingLayout(SparkStageKvBinding *binding,const 
 		fprintf(stderr,"%s kv binding refused: cannot hash the driver binary status=%s\n",binding->module_tag,SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
-	memset(identity.driver_sha256,1,32u);
+	memset(identity.driver_sha256,1,SPARK_SHA256_DIGEST_BYTES);
 	identity.model_id = configuration->model_id;
 	identity.model_revision = configuration->model_revision;
 	memcpy(identity.pack_sha256,configuration->pack_sha256,SPARK_SHA256_DIGEST_BYTES);
