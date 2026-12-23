@@ -1197,15 +1197,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "node/draftd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 31,
-      "max_params": 6,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 5,
-      "goto_count": 0
-    },
     "node/model_api.c": {
       "max_nesting": 4,
       "max_cognitive": 59,

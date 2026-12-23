@@ -190,7 +190,7 @@
     },
     "node/draftd.c": {
       "bare_int_types": 0,
-      "hot_heap_allocs": 12
+      "hot_heap_allocs": 11
     },
     "node/model_api.c": {
       "bare_int_types": 190,
