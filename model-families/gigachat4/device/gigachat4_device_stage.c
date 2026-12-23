@@ -110,8 +110,9 @@ static void Gc4Shapes(void *raw)
 		.rope_original = (uint32_t)SPARK_GIGACHAT4_MODEL_YARN_ORIG, .norm_a_name = 1u };
 	state->gdn_shape = (SparkDeviceGatedDeltaShape){ .key_heads = v->gdn_k_heads / v->tp_degree, .value_heads = v->gdn_v_heads / v->tp_degree,
 		.key_dimension = GC4_GDN_K_DIM, .value_dimension = GC4_GDN_V_DIM, .conv_taps = GC4_GDN_CONV, .epsilon = GC4_EPS, .sigmoid_gate = 1u };
-	SparkRopeYarnRampTable(table, GC4_QK_ROPE, (float)SPARK_GIGACHAT4_MODEL_ROPE_THETA, (float)SPARK_GIGACHAT4_MODEL_YARN_FACTOR,
-		(float)SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST, (float)SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW, (uint32_t)SPARK_GIGACHAT4_MODEL_YARN_ORIG);
+	SparkRopeYarnRampTable(table, &(SparkRopeYarnRamp){ GC4_QK_ROPE, (float)SPARK_GIGACHAT4_MODEL_ROPE_THETA,
+		(float)SPARK_GIGACHAT4_MODEL_YARN_FACTOR, (float)SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST,
+		(float)SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW, (uint32_t)SPARK_GIGACHAT4_MODEL_YARN_ORIG });
 	state->index_query_rope = Gc4IndexRope(GC4_IDX_HEADS, table);
 	state->index_key_rope = Gc4IndexRope(1u, table);
 }

@@ -1037,14 +1037,14 @@ static void TestMaximumRoundMajorRowLayout(void)
 		row_lanes[lane] = lane;
 	for (row=dense.lane_count; row<SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT; row++)
 		row_lanes[row] = 0u;
-	assert(SparkRowCheckRoundMajor(SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,dense.lane_count,row_lanes,SparkRowDenseLaneOrdinal,&dense,occurrences,last_rows) == SPARK_STATUS_OK);
+	assert(SparkRowCheckRoundMajor((SparkRowBatch){0u,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,row_lanes},dense.lane_count,(SparkRowOrdinal){SparkRowDenseLaneOrdinal,&dense},occurrences,last_rows) == SPARK_STATUS_OK);
 	assert(occurrences[0] == SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT - dense.lane_count + 1u);
 	assert(last_rows[0] == SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT - 1u);
 	assert(last_rows[dense.lane_count - 1u] == dense.lane_count - 1u);
 	assert(SparkRowRoundWaveRows(0u,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,row_lanes,SparkRowDenseLaneOrdinal,&dense) == dense.lane_count);
 	assert(SparkRowRoundWaveRows(dense.lane_count,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,row_lanes,SparkRowDenseLaneOrdinal,&dense) == 1u);
 	row_lanes[0] = 1u;
-	assert(SparkRowCheckRoundMajor(SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,dense.lane_count,row_lanes,SparkRowDenseLaneOrdinal,&dense,occurrences,last_rows) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkRowCheckRoundMajor((SparkRowBatch){0u,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,row_lanes},dense.lane_count,(SparkRowOrdinal){SparkRowDenseLaneOrdinal,&dense},occurrences,last_rows) == SPARK_STATUS_INVALID_ARGUMENT);
 }
 
 static void TestCompletionValidation(void)

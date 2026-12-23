@@ -124,9 +124,9 @@ static void D41Shapes(void *raw)
 	{
 		float table[SPARK_KERNEL_ROPE_PAIRS];
 		if ( yarn != 0u )
-			SparkRopeYarnRampTable(table, DD_ROPE, SPARK_DSV41_FLASH_MODEL_COMPRESS_ROPE_THETA, SPARK_DSV41_FLASH_MODEL_YARN_FACTOR,
-				(float)SPARK_DSV41_FLASH_MODEL_YARN_BETA_FAST, (float)SPARK_DSV41_FLASH_MODEL_YARN_BETA_SLOW,
-				SPARK_DSV41_FLASH_MODEL_YARN_ORIGINAL_MAX_POSITION_EMBEDDINGS);
+			SparkRopeYarnRampTable(table, &(SparkRopeYarnRamp){ DD_ROPE, SPARK_DSV41_FLASH_MODEL_COMPRESS_ROPE_THETA,
+				SPARK_DSV41_FLASH_MODEL_YARN_FACTOR, (float)SPARK_DSV41_FLASH_MODEL_YARN_BETA_FAST,
+				(float)SPARK_DSV41_FLASH_MODEL_YARN_BETA_SLOW, SPARK_DSV41_FLASH_MODEL_YARN_ORIGINAL_MAX_POSITION_EMBEDDINGS });
 		else
 			for ( uint32_t pair = 0u; pair < DD_ROPE / 2u; pair++ )
 				table[pair] = 1.0f / powf(SPARK_DSV41_FLASH_MODEL_ROPE_THETA, (float)(2u * pair) / (float)DD_ROPE);
@@ -538,10 +538,10 @@ static SparkStatus D41Select(D41State *s, const SparkDeviceFrame *f, uint32_t i)
 		status = SparkIndexerScore(ops, f->queue, &cache, D41SliceRows(s->index_query, first, n, DD_INDEX_WIDTH * sizeof(uint16_t)),
 			D41SliceRows(s->index_weights, first, n, DD_INDEX_HEADS * sizeof(uint16_t)), D41SliceRows(f->t.sequence_of_row, first, n, sizeof(uint32_t)),
 			pos, scores, &shape, n, stride);
-		if ( status == SPARK_STATUS_OK && candidates != 0u && i == DD_CANDIDATE_SOURCE )
+		if ( status == SPARK_STATUS_OK && candidates && i == DD_CANDIDATE_SOURCE )
 			status = SparkIndexerCandidateBlocks(ops, f->queue, scores, pos, SparkTensorSlice(s->candidate_blocks, 0u, (uint64_t)n * blocks * sizeof(float)),
 				chosen, &shape, n, stride, DD_CANDIDATE_BLOCK, blocks, DD_CANDIDATE_BLOCKS);
-		else if ( status == SPARK_STATUS_OK && candidates != 0u )
+		else if ( status == SPARK_STATUS_OK && candidates )
 			status = SparkIndexerApplyCandidates(ops, f->queue, scores, pos, chosen, &shape, n, stride, DD_CANDIDATE_BLOCK, DD_CANDIDATE_BLOCKS);
 		SPARK_TRY(status, SparkIndexerTopk(ops, f->queue, scores, SparkTensorSlice(s->selected, SparkIndexerSelectedBytes(first, DD_DENSE_KEYS),
 			SparkIndexerSelectedBytes(n, DD_DENSE_KEYS)), n, stride, DD_DENSE_KEYS));
@@ -605,8 +605,8 @@ static SparkStatus D41Attention(void *raw, void *raw_frame, uint32_t i)
 	SPARK_TRY(status, D41Tail(s, f, &s->key_rope[table], s->kv, f->t.positions));
 	SPARK_TRY(status, D41Qdq(s, f, s->kv, s->kv, DD_HEAD_DIM, SPARK_QDQ_FP8));
 	SPARK_TRY(status, D41Store(s, f, i, s->kv, f->t.positions, 0u));
-	if ( status == SPARK_STATUS_OK && D41KvSource(i) != 0u ) status = D41Compress(s, f, i);
-	if ( status == SPARK_STATUS_OK && D41IndexSource(i) != 0u && D41Longest(f, D41Ratio(i)) > DD_DENSE_KEYS ) status = D41Select(s, f, i);
+	if ( status == SPARK_STATUS_OK && D41KvSource(i) ) status = D41Compress(s, f, i);
+	if ( status == SPARK_STATUS_OK && D41IndexSource(i) && D41Longest(f, D41Ratio(i)) > DD_DENSE_KEYS ) status = D41Select(s, f, i);
 	SPARK_TRY(status, D41Attend(s, f, i));
 	SPARK_TRY(status, D41Tail(s, f, &s->output_rope[table], s->attended, f->t.positions));
 	SPARK_TRY(status, D41Qdq(s, f, s->attended, s->attended, v->query_width, SPARK_QDQ_FP8));

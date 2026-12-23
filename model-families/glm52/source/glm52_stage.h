@@ -216,7 +216,7 @@ static inline int32_t GlmExactLinearLaunchC(LmWeightFormat fmt, const uint16_t *
 	uint32_t rows, uint32_t k, uint32_t n, uint32_t os, uint32_t oc, uint32_t allow_split, SparkGpuStream stream)
 {
 	const uint32_t fp8 = fmt == LM_FMT_FP8 ? 1u : 0u, elems = fp8 ? 16u : 8u;
-	if ( !LmIsAlignedHalf(act) || !LmIsAlignedHalf(w) || (k % elems) != 0u ) return LM_LAUNCH_ERR_SHAPE;
+	if ( !LmIsAlignedHalf(act) || !LmIsAlignedHalf(w) || (k % elems) ) return LM_LAUNCH_ERR_SHAPE;
 	const uint32_t st = os ? os : n, ch = k / elems, f32 = of ? 1u : 0u; LmWeightPrefetchNote(stream, w, (uint64_t)n * k * (fp8 ? 1u : 2u));
 	if ( allow_split && n <= LM_SKINNY_SPLIT_MAX_OUTPUTS && ch >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES )
 	{
@@ -878,18 +878,18 @@ static inline SparkStatus GlmPackRead(GlmState *s, const char *path)
 	long end;
 	if ( !file ) return GlmPackFail(c->tag, path, "cannot open");
 	memset(layer_seen, 0, sizeof(layer_seen));
-	if ( fread(h, 1u, sizeof(*h), file) != sizeof(*h) || fseek(file, 0, SEEK_END) != 0 || (end = ftell(file)) <= 0 ) { fclose(file); return GlmPackFail(c->tag, path, "header unreadable"); }
+	if ( fread(h, 1u, sizeof(*h), file) != sizeof(*h) || fseek(file, 0, SEEK_END) || (end = ftell(file)) <= 0 ) { fclose(file); return GlmPackFail(c->tag, path, "header unreadable"); }
 	s->file_bytes = (uint64_t)end;
 	if ( h->magic != SPARK_GLM52_STAGEPACK_MAGIC || h->format_version != SPARK_GLM52_STAGEPACK_FORMAT_VERSION || h->header_bytes != SPARK_GLM52_STAGEPACK_HEADER_BYTES || h->directory_entry_bytes != SPARK_GLM52_STAGEPACK_ENTRY_BYTES || h->codec_abi_version != SPARK_WEIGHT_CODEC_ABI_VERSION )
 	{ fclose(file); return GlmPackFail(c->tag, path, "not version 3 glm52 stage pack"); }
-	if ( (h->flags & ~SPARK_GLM52_STAGEPACK_KNOWN_FLAGS) != 0u || (h->flags & SPARK_GLM52_STAGEPACK_FLAG_MTP) != 0u ) { fclose(file); return GlmPackFail(c->tag, path, "MTP or unknown flags"); }
+	if ( (h->flags & ~SPARK_GLM52_STAGEPACK_KNOWN_FLAGS) || (h->flags & SPARK_GLM52_STAGEPACK_FLAG_MTP) ) { fclose(file); return GlmPackFail(c->tag, path, "MTP or unknown flags"); }
 	if ( SparkGlm52StagePackHeaderTpDegree(h) != s->base.tp_degree || SparkGlm52StagePackHeaderTpRank(h) != s->base.tp_rank || !h->tensor_count || h->tensor_count > GLM_MAX_TENSORS || h->stage_count != 1u || h->stage_index || h->first_layer_index || h->layer_count != c->layers || h->total_layer_count != c->layers || h->hidden_dimension != c->hidden || h->vocab_count != c->vocab || h->routed_expert_count != c->experts )
 	{ fclose(file); SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH); }
 	if ( h->linear_weight_codec != c->linear_codec || h->expert_weight_codec != c->expert_codec || h->kv_cache_codec != SPARK_WEIGHT_CODEC_BF16 ) { fclose(file); return GlmPackFail(c->tag, path, "codec mismatch"); }
-	if ( !GlmContractBytes(c->contract, contract) || memcmp(h->contract_sha256, contract, sizeof(contract)) != 0 || h->model_revision[SPARK_GLM52_STAGEPACK_MODEL_REVISION_BYTES - 1u] != '\0' || strcmp(h->model_revision, c->revision) != 0 || GlmBytesZero(h->source_config_sha256, sizeof(h->source_config_sha256)) || GlmBytesZero(h->pack_recipe_sha256, sizeof(h->pack_recipe_sha256)) )
+	if ( !GlmContractBytes(c->contract, contract) || memcmp(h->contract_sha256, contract, sizeof(contract)) || h->model_revision[SPARK_GLM52_STAGEPACK_MODEL_REVISION_BYTES - 1u] != '\0' || strcmp(h->model_revision, c->revision) || GlmBytesZero(h->source_config_sha256, sizeof(h->source_config_sha256)) || GlmBytesZero(h->pack_recipe_sha256, sizeof(h->pack_recipe_sha256)) )
 	{ fclose(file); return GlmPackFail(c->tag, path, "contract or revision mismatch"); }
 	const uint64_t dir_end = h->directory_offset + (uint64_t)h->tensor_count * h->directory_entry_bytes;
-	if ( h->file_bytes != s->file_bytes || h->directory_offset < h->header_bytes || h->directory_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || dir_end > s->file_bytes || fseek(file, (long)h->directory_offset, SEEK_SET) != 0 || fread(s->entries, h->directory_entry_bytes, h->tensor_count, file) != h->tensor_count )
+	if ( h->file_bytes != s->file_bytes || h->directory_offset < h->header_bytes || h->directory_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES || dir_end > s->file_bytes || fseek(file, (long)h->directory_offset, SEEK_SET) || fread(s->entries, h->directory_entry_bytes, h->tensor_count, file) != h->tensor_count )
 	{ fclose(file); return GlmPackFail(c->tag, path, "directory out of bounds"); }
 	fclose(file);
 	s->entry_count = h->tensor_count;
@@ -901,7 +901,7 @@ static inline SparkStatus GlmPackRead(GlmState *s, const char *path)
 		if ( Glm52ShapeFor(pg, &(Glm52ShapeQuery){ e->tensor_kind, e->layer_index, c->linear_codec, c->expert_codec, s->base.tp_degree }, &sh) < 0 || e->payload_type != sh.payload_type || e->weight_codec != sh.weight_codec || e->scale_encoding != sh.scale_encoding || e->group_count != sh.group_count || e->rows != sh.rows || e->columns != sh.columns )
 			return GlmPackFail(c->tag, path, "unexpected tensor shape");
 		const uint64_t pay = SparkGlm52StagePackExpectedPayloadBytes(&sh), sc = SparkGlm52StagePackExpectedScaleBytes(&sh);
-		if ( !pay || e->payload_bytes != pay || e->scale_bytes != sc || e->payload_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || e->payload_offset < dir_end || e->payload_offset > s->file_bytes || e->payload_bytes > s->file_bytes - e->payload_offset || (!sc && e->scale_offset) || (sc && (e->scale_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || e->scale_offset < dir_end || e->scale_offset > s->file_bytes || e->scale_bytes > s->file_bytes - e->scale_offset)) )
+		if ( !pay || e->payload_bytes != pay || e->scale_bytes != sc || e->payload_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES || e->payload_offset < dir_end || e->payload_offset > s->file_bytes || e->payload_bytes > s->file_bytes - e->payload_offset || (!sc && e->scale_offset) || (sc && (e->scale_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES || e->scale_offset < dir_end || e->scale_offset > s->file_bytes || e->scale_bytes > s->file_bytes - e->scale_offset)) )
 			return GlmPackFail(c->tag, path, "bad tensor offsets");
 		const uint64_t bit = 1ull << e->tensor_kind;
 		uint64_t *seen = e->layer_index == SPARK_GLM52_STAGEPACK_GLOBAL_LAYER ? &global_seen : &layer_seen[e->layer_index];
@@ -960,7 +960,7 @@ static inline SparkStatus GlmUpload(void *m)
 	{
 		float freqs[128];
 		const size_t bytes = (size_t)(c->rope / 2u) * sizeof(float);
-		SparkRopeYarnRampTable(freqs, c->rope, c->rope_theta, c->rope_factor, c->rope_beta_fast, c->rope_beta_slow, c->rope_original_positions);
+		SparkRopeYarnRampTable(freqs, &(SparkRopeYarnRamp){ c->rope, c->rope_theta, c->rope_factor, c->rope_beta_fast, c->rope_beta_slow, c->rope_original_positions });
 		if ( SparkGpuMalloc((void **)&s->rope_table, bytes) != SPARK_GPU_SUCCESS || SparkGpuMemcpy(s->rope_table, freqs, bytes, SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	if ( s->shard_split_done && s->shard_split_done_count && SparkGpuMemset(s->shard_split_done, 0, (size_t)s->shard_split_done_count * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -982,7 +982,7 @@ static inline void GlmInitSpec(GlmState *s, const GlmConfig *c)
 static inline SparkStatus GlmOpenWith(const GlmConfig *c, const SparkStageRunnerModelOpen *req, void **model_out, SparkStageRunnerModelGeometry *g)
 {
 	const SparkStageRunnerConfiguration *cf = req ? req->configuration : 0;
-	if ( !cf || !req->services || !model_out || !g || cf->stage_count != 1u || cf->tp_degree != c->tp_degree || !cf->max_input_row_count || cf->max_input_row_count % c->tp_degree != 0u || !cf->state_budget_bytes || !cf->kv_pages_per_sequence )
+	if ( !cf || !req->services || !model_out || !g || cf->stage_count != 1u || cf->tp_degree != c->tp_degree || !cf->max_input_row_count || cf->max_input_row_count % c->tp_degree || !cf->state_budget_bytes || !cf->kv_pages_per_sequence )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	GlmState *s = (GlmState *)calloc(1u, sizeof(*s));
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -1026,7 +1026,7 @@ static inline SparkStatus GlmManifestCheck(void *m, const struct SparkWeightdMan
 	{
 		const SparkGlm52StagePackEntry *e = &s->entries[i];
 		if ( e->tensor_kind != SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_UP_GATE && e->tensor_kind != SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN ) continue;
-		const SparkStatus st = SparkExpertPlanesCovered(mf, e->tensor_kind, e->layer_index, e->weight_codec, e->scale_encoding, e->group_count, e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes, &cov);
+		const SparkStatus st = SparkExpertPlanesCovered(mf, e->layer_index, &(SparkExpertPlaneSpec){ e->tensor_kind, e->weight_codec, e->scale_encoding, e->group_count, e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes }, &cov);
 		if ( st != SPARK_STATUS_OK ) return st;
 	}
 	if ( cov != mf->range_count ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -1222,7 +1222,7 @@ static inline SparkStatus GlmStepWave(void *m, void *fv, void *sv, uint32_t *mor
 	if ( !*more ) return SPARK_STATUS_OK;
 	memset(w, 0, sizeof(*w));
 	w->first = f->first; w->ordered = f->ordered; w->exact = f->exact;
-	w->rows = f->ordered ? SparkRowPackedWaveRows(f->first, step->rows, s->host_slots, GlmSelectionRegime, &f->regime, s->base.max_rows, 1u)
+	w->rows = f->ordered ? SparkRowPackedWaveRows((SparkRowBatch){f->first, step->rows, s->host_slots}, (SparkRowRegime){GlmSelectionRegime, &f->regime}, s->base.max_rows, 1u)
 		: (step->rows - f->first < s->scatter_rows ? step->rows - f->first : s->scatter_rows);
 	if ( !w->rows ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( !w->ordered ) { w->context = step->context && step->context < s->max_positions ? step->context : s->max_positions; GlmScatterSizes(s, w->rows, &w->query_units, &w->indexing_units, &w->partial_units, &w->candidate_offset); }

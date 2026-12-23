@@ -370,7 +370,7 @@
       "packed_lines": 0
     },
     "inference/runner/device_layers.c": {
-      "tokens": 19142,
+      "tokens": 19140,
       "lines": 1055,
       "max_func_tokens": 1064,
       "max_func_lines": 56,
@@ -487,11 +487,11 @@
       "packed_lines": 24
     },
     "inference/runner/stage_runner.c": {
-      "tokens": 31106,
+      "tokens": 31104,
       "lines": 2452,
       "max_func_tokens": 1442,
       "max_func_lines": 90,
-      "long_lines": 500,
+      "long_lines": 499,
       "max_line_chars": 357,
       "packed_lines": 215
     },
@@ -532,11 +532,11 @@
       "packed_lines": 0
     },
     "model-families/dsv41_flash/device/dsv41_flash_device_stage.c": {
-      "tokens": 11805,
+      "tokens": 11803,
       "lines": 693,
       "max_func_tokens": 937,
       "max_func_lines": 29,
-      "long_lines": 143,
+      "long_lines": 142,
       "max_line_chars": 247,
       "packed_lines": 41
     },
@@ -644,7 +644,7 @@
       "lines": 477,
       "max_func_tokens": 1644,
       "max_func_lines": 73,
-      "long_lines": 97,
+      "long_lines": 95,
       "max_line_chars": 208,
       "packed_lines": 0
     },
@@ -694,7 +694,7 @@
       "packed_lines": 3
     },
     "model-families/glm5_next/source/glm5_next_stage.h": {
-      "tokens": 20794,
+      "tokens": 20792,
       "lines": 1171,
       "max_func_tokens": 2030,
       "max_func_lines": 88,

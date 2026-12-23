@@ -90,30 +90,12 @@
       "assign_in_cond": 1,
       "goto_count": 0
     },
-    "include/sparkpipe/spark_expert_planes.h": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 11,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "include/sparkpipe/spark_named_pack_bind.h": {
       "max_nesting": 1,
       "max_cognitive": 5,
       "max_params": 7,
       "max_bool_ops": 2,
       "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "include/sparkpipe/spark_row_layout.h": {
-      "max_nesting": 1,
-      "max_cognitive": 14,
-      "max_params": 8,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -592,24 +574,6 @@
       "max_bool_ops": 7,
       "max_ternary_depth": 2,
       "assign_in_cond": 9,
-      "goto_count": 0
-    },
-    "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
-      "max_nesting": 2,
-      "max_cognitive": 7,
-      "max_params": 15,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/common/include/sparkpipe/spark_rope_plan.h": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 7,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {

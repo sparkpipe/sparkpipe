@@ -365,7 +365,7 @@ static void LatentRopeParams(const SparkDeviceLatentAttentionShape *shape, Spark
 	if ( shape->rope_unrotated != 0u ) return;
 	if ( shape->rope_factor > 0.0f && shape->rope / 2u <= SPARK_KERNEL_ROPE_PAIRS )
 	{
-		SparkRopeYarnRampTable(params->inverse_frequency,shape->rope,(float)shape->rope_theta,shape->rope_factor,shape->rope_beta_fast,shape->rope_beta_slow,shape->rope_original);
+		SparkRopeYarnRampTable(params->inverse_frequency, &(SparkRopeYarnRamp){ shape->rope, (float)shape->rope_theta, shape->rope_factor, shape->rope_beta_fast, shape->rope_beta_slow, shape->rope_original });
 		return;
 	}
 	for ( pair = 0u; pair < shape->rope / 2u && pair < SPARK_KERNEL_ROPE_PAIRS; pair++ )
@@ -971,7 +971,7 @@ SparkStatus SparkDeviceExperts(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 {
 	SparkTensor pinned;
 	const uint32_t hidden = stage->shape->hidden, rows = tensors->rows;
-	if ( shape->output_f32 != 0u )
+	if ( shape->output_f32 )
 		return SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"softmax-routed experts combine BF16 outputs");
 	const SparkBranchNormParams routed = { .rows = rows, .dimension = hidden, .branch_stride = hidden, .hidden_stride = hidden,
 		.epsilon = shape->epsilon, .output_scale = (float)(1.0 / sqrt((double)hidden)) };
@@ -980,7 +980,7 @@ SparkStatus SparkDeviceExperts(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 		.epsilon = shape->epsilon, .round_first = stage->shape->norm_round_first };
 	SparkStatus status = SparkOpsRmsNormScaled(stage->ops,queue,tensors->hidden,weights->router_scale,scratch->routed,&routed);
 	DL_OK(SparkDeviceLinear(stage,queue,scratch->routed,hidden,weights->router,scratch->logits,shape->experts,rows,hidden,shape->experts));
-	if ( tensors->route_override_width != 0u ) DL_OK(ExpertsOverride(stage,shape,tensors,layer,&pinned));
+	if ( tensors->route_override_width ) DL_OK(ExpertsOverride(stage,shape,tensors,layer,&pinned));
 	DL_OK(SparkOpsRouteTopk(stage->ops,queue,scratch->logits,weights->expert_scale,tensors->route_override_width != 0u ? &pinned : 0,scratch->experts,scratch->weights,&route));
 	DL_OK(SparkOpsRmsNormResidual(stage->ops,queue,tensors->hidden,0,weights->input_norm,scratch->normed,&norm));
 	DL_OK(ExpertsRoutedFfn(stage,queue,shape,rows,weights,scratch,scratch->normed,&route));
@@ -1009,11 +1009,11 @@ SparkStatus SparkDeviceSigmoidExperts(SparkDeviceStage *stage, SparkDeviceQueue 
 	SparkRouteParams route = { .rows = rows, .experts = shape->experts, .top_k = shape->top_k, .width = hidden, .logit_stride = shape->experts,
 		.scale = shape->routed_scale, .round_logits = shape->round_logits, .groups = shape->groups, .topk_groups = shape->topk_groups };
 	SparkStatus status = SparkOpsLinear(stage->ops,queue,normed,weights->router,scratch->logits,&router);
-	if ( tensors->route_override_width != 0u ) DL_OK(ExpertsOverride(stage,shape,tensors,layer,&pinned));
+	if ( tensors->route_override_width ) DL_OK(ExpertsOverride(stage,shape,tensors,layer,&pinned));
 	DL_OK(tensors->route_override_width != 0u ? SparkOpsRouteSigmoidPinned(stage->ops,queue,scratch->logits,weights->bias,pinned,scratch->experts,scratch->weights,&route) :
 		SparkOpsRouteSigmoid(stage->ops,queue,scratch->logits,weights->bias,scratch->experts,scratch->weights,&route));
 	DL_OK(ExpertsRoutedFfn(stage,queue,shape,rows,weights,scratch,normed,&route));
-	if ( status == SPARK_STATUS_OK && shape->output_f32 != 0u )
+	if ( status == SPARK_STATUS_OK && shape->output_f32 )
 		return shape->weight_after_down != 0u ? OpsWeightedSharedF(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
 			SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"FP32 expert partials take the route weight after the down projection");
 	DL_OK(shape->weight_after_down != 0u ? OpsCombineWeightedShared(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :

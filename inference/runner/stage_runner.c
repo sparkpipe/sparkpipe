@@ -725,12 +725,12 @@ static SparkStatus StageRunnerCreateHead(SparkStageRunnerState *state, const Spa
 	};
 	if ( !StageRunnerGpuAllocList(specs, 6u) )
 	{ fprintf(stderr, "sparkpipe_stage_runner: certified head buffers for %llu rows do not fit\n", (unsigned long long)shard_rows); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	if ( SparkLmCertQuantLaunch(0,state->head_weight,state->head_certified_fp8_payload,state->head_certified_fp8_scale_f32,
-			state->head_certified_fp8_norm_f32,(uint32_t)shard_rows,(uint32_t)dim) != SPARK_GPU_SUCCESS || SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS )
+	if ( SparkLmCertQuantLaunch(0, &(SparkLmCertQuantSpec){ state->head_weight, state->head_certified_fp8_payload,
+		state->head_certified_fp8_scale_f32, state->head_certified_fp8_norm_f32, (uint32_t)shard_rows,
+		(uint32_t)dim }) != SPARK_GPU_SUCCESS || SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS )
 	{ fprintf(stderr, "sparkpipe_stage_runner: certified head quantize failed rows=%llu\n", (unsigned long long)shard_rows); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageRunnerCreateBuffers(SparkStageRunnerState *state, const SparkStageRunner *runner, const SparkStageRunnerConfiguration *configuration)
 {
 	const uint64_t rows = configuration->max_input_row_count, hidden = state->geometry.hidden, head_rows = state->head_capacity;
@@ -2283,10 +2283,10 @@ static SparkStatus StageRunnerKeepRun(SparkStageRunnerState *state, const SparkS
 	const uint32_t slot = eligible != 0u ? (slot_key - 1u) * STAGE_RUNNER_GRAPH_ROWS + keep_step->rows - 1u : 0u;
 	SparkStageRunnerStep identity;
 	const uint32_t *kept_src = kept, *path_rows_src = path_rows, *path_begin_src = path_begin;
-	if ( eligible != 0u )
+	if ( eligible )
 	{
 		StageRunnerGraphIdentity(keep_step, 1u, &identity);
-		if ( state->keep_graph_noop[slot] != 0u && memcmp(&state->keep_graph_input[slot], &identity, sizeof(identity)) == 0 ) return SPARK_STATUS_OK;
+		if ( state->keep_graph_noop[slot] && memcmp(&state->keep_graph_input[slot], &identity, sizeof(identity)) == 0 ) return SPARK_STATUS_OK;
 	}
 	if ( state->verify_kept_host != 0 ) { memcpy(state->verify_kept_host, kept, (size_t)sequences * sizeof(uint32_t)); kept_src = state->verify_kept_host; }
 	if ( SparkGpuMemcpyAsync(state->verify_kept, kept_src, (uint64_t)sequences * sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, state->stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -2303,7 +2303,7 @@ static SparkStatus StageRunnerKeepRun(SparkStageRunnerState *state, const SparkS
 			SparkGpuMemcpyAsync(state->verify_path_begin, path_begin_src, ((uint64_t)sequences + 1u) * sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, state->stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	if ( eligible != 0u && state->keep_graph_disabled[slot] == 0u )
+	if ( eligible && state->keep_graph_disabled[slot] == 0u )
 	{
 		if ( state->keep_graph_program[slot] != 0 && memcmp(&state->keep_graph_input[slot], &identity, sizeof(identity)) != 0 ) StageRunnerKeepProgramDrop(state, slot);
 		if ( state->keep_graph_program[slot] == 0 )
@@ -2374,7 +2374,7 @@ SparkStatus SparkStageRunnerCheck(SparkStageRunner *runner)
 	if ( runner == 0 || runner->private_state == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkStageRunnerState *state = (SparkStageRunnerState *)runner->private_state;
 	if ( state->streamed_failure != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( state->route_fault_host != 0 && *(volatile uint32_t *)state->route_fault_host != 0u )
+	if ( state->route_fault_host != 0 && *(volatile uint32_t *)state->route_fault_host )
 	{ *(volatile uint32_t *)state->route_fault_host = 0u; fprintf(stderr, "sparkpipe_stage_runner: step failed: a router row held fewer finite scores than the experts it routes to\n"); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	return state->model_interface->check != 0 ? state->model_interface->check(state->model) : SPARK_STATUS_OK;
 }

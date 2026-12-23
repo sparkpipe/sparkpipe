@@ -81,10 +81,10 @@ int32_t main(void)
 		for (index=1u; index<sizeof(sentinel) / sizeof(sentinel[0]); index++)
 			sentinel[index] = 0.5f;
 		expect_true("flat_non_monotone_invalid",SparkRopeYarnTableValid(&domain,sentinel) == 0u);
-		SparkRopeYarnRampTable(sentinel,0u,10000.0f,4.0f,32.0f,1.0f,4096u);
-		SparkRopeYarnRampTable(sentinel,TEST_ROPE_ROTARY_DIMENSION,1.0f,4.0f,32.0f,1.0f,4096u);
+		SparkRopeYarnRampTable(sentinel,&(SparkRopeYarnRamp){0u,10000.0f,4.0f,32.0f,1.0f,4096u});
+		SparkRopeYarnRampTable(sentinel,&(SparkRopeYarnRamp){TEST_ROPE_ROTARY_DIMENSION,1.0f,4.0f,32.0f,1.0f,4096u});
 		expect_true("ramp_theta_one_zeroed",sentinel[0] == 0.0f && sentinel[31] == 0.0f);
-		SparkRopeYarnRampTable(sentinel,TEST_ROPE_ROTARY_DIMENSION,10000.0f,0.0f,32.0f,1.0f,4096u);
+		SparkRopeYarnRampTable(sentinel,&(SparkRopeYarnRamp){TEST_ROPE_ROTARY_DIMENSION,10000.0f,0.0f,32.0f,1.0f,4096u});
 		expect_true("ramp_factor_zero_zeroed",sentinel[0] == 0.0f && sentinel[31] == 0.0f);
 	}
 	if ( failures == 0u )

@@ -60,7 +60,8 @@ static inline int32_t LmCertifiedSlicePtr(const LmStageHeadRows *h, const LmStag
 {
 	if ( h->hidden_bf16 == 0 || h->normed_bf16 == 0 || (h->norm_weight == 0 && h->prenormed == 0u) || h->head_weight == 0 || h->output_token == 0 || h->output_score == 0 || c->payload == 0 || c->scale == 0 || c->norm == 0 || c->scratch == 0 || c->candidates == 0 || c->screened == 0 ) return LM_LAUNCH_ERR_SHAPE;
 	if ( LmStageNormRowsPtr(h, r, s) != LM_LAUNCH_OK ) return LM_LAUNCH_ERR_LAUNCH;
-	return SparkLmCertRowsLaunch(s, h->normed_bf16, h->head_weight, c->payload, c->scale, c->norm, c->scratch, c->candidates, c->screened, h->output_token, h->output_score, h->rank_offset, r, h->vocab_slice_rows, h->hidden) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	const SlmFp8LaunchArgs la = { s, h->normed_bf16, h->head_weight, c->payload, c->scale, c->norm, c->scratch, c->candidates, c->screened, h->output_token, h->output_score, h->rank_offset, r, h->vocab_slice_rows, h->hidden };
+	return SparkLmCertRowsLaunch(&la) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmStageMaxlocPack(const float *sc, const uint32_t *t, uint64_t *ml, uint32_t r, SparkGpuStream s)

@@ -1057,7 +1057,7 @@ static inline SparkStatus Glm5NextOpenWith(const Glm5NextConfig *cfg, const Spar
 	const uint32_t small_r = s->base.max_rows < G5N_POOL_ROWS_MIN - 1u ? s->base.max_rows : G5N_POOL_ROWS_MIN - 1u;
 	const uint32_t is_small = Glm5NextIdxSeqs(small_r, ls), is_large = Glm5NextIdxSeqs(s->base.max_rows, ls > keep2 ? keep2 : ls);
 	const uint32_t is_max = is_small > is_large ? is_small : is_large;
-	if ( D > SPARK_KV_SHARD_MAX_DEGREE || (G5N_HEADS % D) != 0u || (G5N_KDA_HEADS % D) != 0u || (G5N_EXPERTS % D) != 0u || (G5N_DENSE_INTER % D) != 0u || (G5N_EXPERT_INTER % D) != 0u ||
+	if ( D > SPARK_KV_SHARD_MAX_DEGREE || (G5N_HEADS % D) || (G5N_KDA_HEADS % D) || (G5N_EXPERTS % D) || (G5N_DENSE_INTER % D) || (G5N_EXPERT_INTER % D) != 0u ||
 		!SparkKvShardValid(GlmNextKvLatent(0u, D), G5N_PAGE_SLOTS) || !SparkKvShardValid(GlmNextKvIndex(0u, D), G5N_PAGE_SLOTS) ||
 		(D > 1u && (is_max > s->collective_capacity || GlmNextKvPartSeqs(s->base.max_rows, D, UINT32_MAX) > s->collective_capacity || GlmNextKvQuerySeqs(s->base.max_rows, D) > s->collective_capacity || s->base.max_rows > s->collective_capacity)) )
 	{ Glm5NextFree(s); free(s); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
@@ -1087,7 +1087,7 @@ static inline SparkStatus Glm5NextManifestCheck(void *m, const SparkWeightdManif
 	for ( uint32_t i = 0u; i < s->entry_count; ++i ) {
 		const Glm5NextPackEntry *e = &s->entries[i];
 		if ( e->tensor_kind != GLM5_NEXT_T_EXPERT_UP_GATE && e->tensor_kind != GLM5_NEXT_T_EXPERT_DOWN ) continue;
-		const SparkStatus st = SparkExpertPlanesCovered(mf, e->tensor_kind, e->layer_index, e->weight_codec, e->scale_encoding, e->group_count, e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes, &cov);
+		const SparkStatus st = SparkExpertPlanesCovered(mf, e->layer_index, &(SparkExpertPlaneSpec){ e->tensor_kind, e->weight_codec, e->scale_encoding, e->group_count, e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes }, &cov);
 		if ( st != SPARK_STATUS_OK ) return st; }
 	if ( cov != mf->range_count ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	return SPARK_STATUS_OK;
