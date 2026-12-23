@@ -2241,15 +2241,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "src/spark_quant_arm.c": {
-      "max_nesting": 2,
-      "max_cognitive": 38,
-      "max_params": 8,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
     "src/spark_score_dump.c": {
       "max_nesting": 2,
       "max_cognitive": 15,
@@ -2293,15 +2284,6 @@
       "max_bool_ops": 6,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "src/spark_tap_stream_reader.c": {
-      "max_nesting": 3,
-      "max_cognitive": 45,
-      "max_params": 4,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 3,
       "goto_count": 0
     },
     "text/tokenizer.c": {

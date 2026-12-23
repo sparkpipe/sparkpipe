@@ -2556,15 +2556,6 @@
       "max_line_chars": 184,
       "packed_lines": 0
     },
-    "src/spark_quant_arm.c": {
-      "tokens": 5470,
-      "lines": 499,
-      "max_func_tokens": 1066,
-      "max_func_lines": 76,
-      "long_lines": 99,
-      "max_line_chars": 322,
-      "packed_lines": 0
-    },
     "src/spark_sha256.c": {
       "tokens": 3565,
       "lines": 510,
@@ -2600,15 +2591,6 @@
       "long_lines": 0,
       "max_line_chars": 51,
       "packed_lines": 0
-    },
-    "src/spark_tap_stream_reader.c": {
-      "tokens": 3736,
-      "lines": 449,
-      "max_func_tokens": 612,
-      "max_func_lines": 65,
-      "long_lines": 14,
-      "max_line_chars": 151,
-      "packed_lines": 5
     },
     "text/tokenizer.c": {
       "tokens": 27346,

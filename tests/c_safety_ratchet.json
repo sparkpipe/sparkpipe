@@ -424,17 +424,9 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 13
     },
-    "src/spark_quant_arm.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 10
-    },
     "src/spark_sha256.c": {
       "bare_int_types": 14,
       "hot_heap_allocs": 2
-    },
-    "src/spark_tap_stream_reader.c": {
-      "bare_int_types": 14,
-      "hot_heap_allocs": 6
     },
     "text/tokenizer.c": {
       "bare_int_types": 9,
