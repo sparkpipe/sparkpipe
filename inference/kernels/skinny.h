@@ -130,8 +130,28 @@ static inline int32_t LmSkinnyLaunchC(LmWeightFormat fmt, LmSkinnyArguments *a, 
 		SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension), SparkGpuArgU32(a->output_dimension), SparkGpuArgU32(a->output_row_stride), SparkGpuArgU32(a->output_column_offset), SparkGpuArgU32((uint32_t)a->scale.row_group_stride_entries)
 	};
 	uint32_t tile = 4u, kid = LmLinearSkl2DenseId(fmt, a->rows, &tile);
+	uint32_t gx = (a->output_dimension + 7u) / 8u;
+	if ( a->rows == 1u && a->output_dimension <= 5632u &&
+		(a->input_dimension / m.skinny_elements) >= 128u )
+	{
+		if ( fmt == LM_FMT_NVFP4 )
+		{
+			kid = LINEARSKL2_std_linear_nvfp_sk4;
+			gx = (a->output_dimension + 1u) >> 1u;
+		}
+		else if ( fmt == LM_FMT_FP8 )
+		{
+			kid = LINEARSKL2_std_linear_fp8_sk4;
+			gx = (a->output_dimension + 1u) >> 1u;
+		}
+		else if ( fmt == LM_FMT_BF16 || fmt == LM_FMT_BF16_B32 )
+		{
+			kid = LINEARSKL2_std_linear_bf16_sk4;
+			gx = (a->output_dimension + 1u) >> 1u;
+		}
+	}
 	LmLinearSkl2CheckDenseArgs(ga, 16u);
-	return LinearSkl2LaunchArgs(kid, (a->output_dimension + 7u) / 8u, (a->rows + tile - 1u) / tile, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LinearSkl2LaunchArgs(kid, gx, (a->rows + tile - 1u) / tile, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmSkinnySwigluC(

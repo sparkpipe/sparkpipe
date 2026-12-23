@@ -1,0 +1,2 @@
++448
+RTX 5090 SM120 wave 5 SKL2 perf kernels (REGS=40 4-warp split-K 2-row/CTA std_linear_{nvfp,fp8,bf16}_sk4 for ffn_down/attn_out SM120 saturation, and 8-warp parallel-route 1-row/CTA moe_dn_nvfp).

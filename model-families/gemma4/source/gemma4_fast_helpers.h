@@ -365,7 +365,7 @@ static inline int32_t GemmaExpertDown(
 	};
 	const SparkGpuArg ga2[1] = { SparkGpuArgBuf(&d2, 88u, 8u) };
 	return Gemma4Skl2LaunchArgs(
-		GEMMA4SKL2_moe_dn_nvfp, (c->hidden + 7u) >> 3u, 1u, 1u,
+		GEMMA4SKL2_moe_dn_nvfp, c->hidden, 1u, 1u,
 		256u, 1u, 0u, st, ga2, 1u) == SPARK_GPU_SUCCESS ? 1 : 0;
 }
 
