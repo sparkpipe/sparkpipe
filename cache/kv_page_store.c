@@ -7,6 +7,7 @@
 #include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_sha256.h"
+#include "kv_page_store_warm.h"
 #include "sparkpipe/spark_ck128.h"
 
 #include <errno.h>
@@ -792,12 +793,11 @@ static SparkStatus SparkKvPageStoreWorkerInitialize(SparkKvPageStore *store)
 	memset(worker->logical_pages_by_backing_slot,0xff, (uint64_t)worker->backing_slot_capacity * sizeof(uint32_t));
 	if ( (store->flags & SPARK_KV_PAGE_STORE_FLAG_MEMORY) != 0u ) {
 		uint64_t mapped_bytes = backing_slot_capacity * store->page_bytes;
-		if ( mapped_bytes != 0u && mapped_bytes <= SIZE_MAX ) {
-			void *mapped = mmap(0,(size_t)mapped_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,store->file_descriptor,0);
-			if ( mapped != MAP_FAILED ) {
-				worker->mapped_base = (uint8_t *)mapped;
-				worker->mapped_bytes = mapped_bytes;
-			}
+		worker->mapped_base = KvPageMapWarm(store->file_descriptor, mapped_bytes, store->page_bytes);
+		if ( worker->mapped_base != 0 ) {
+			worker->mapped_bytes = mapped_bytes;
+			if ( store->page_bytes >= SPARK_KV_PAGE_STORE_PARALLEL_MIN_BYTES )
+				SparkKvPageStorePoolEnsure(worker);
 		}
 	}
 	worker->mutex_initialized = 1u;

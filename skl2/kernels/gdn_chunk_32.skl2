@@ -1,0 +1,18 @@
+import "stdlib/math.skl2";
+
+macro gdn_lo_accum_po(K_BLOCKS, base_k, s, p, o) {
+    unroll (kb_ = 0..K_BLOCKS) {
+        reg u32x4 ah_;
+        reg u32x4 al_;
+        tf32_split_a4(s[kb_][0], s[kb_][2], s[kb_][1], s[kb_][3], ah_, al_);
+        unroll (ch_ = 0..4) {
+            reg u32 ko_ = base_k + (ch_ >> 1) * 8192 + (ch_ & 1) * 4096 + kb_ * 32;
+            reg u32x2 bh_;
+            reg u32x2 bl_;
+            tf32_split_b2(dyn_lds32_bf32(ko_), dyn_lds32_bf32(ko_ + 16), bh_, bl_);
+            tf32_mma_fp32(p[ch_], ah_, al_, bh_, bl_);
+            tf32_split_b2(dyn_lds32_bf32(ko_ + 16384), dyn_lds32_bf32(ko_ + 16400), bh_, bl_);
+            tf32_mma_fp32(o[ch_], ah_, al_, bh_, bl_);
+        }
+    }
+}

@@ -72,10 +72,10 @@ static inline uint32_t QwenGdnChunkTier(uint32_t seqs, uint32_t heads, uint32_t 
 {
 	const uint32_t sms = mps != 0u ? mps : 48u;
 	const uint64_t base_ctas = (uint64_t)seqs * heads;
-	if ( heads <= 8u || base_ctas * 4u <= (uint64_t)sms ) {
+	if ( heads <= 8u || base_ctas * 8u <= (uint64_t)sms ) {
 		return 0u;
 	}
-	if ( heads <= 12u || base_ctas * 2u <= (uint64_t)sms ) {
+	if ( heads <= 12u || base_ctas * 4u <= (uint64_t)sms ) {
 		return 1u;
 	}
 	if ( heads <= 24u || base_ctas < (uint64_t)sms ) {
@@ -193,7 +193,7 @@ static inline SparkGpuError QwenGdnChunkRun(
 		QWENSKL2_qwen_gdn_scalar_chunk_128_128_128_pdl
 	};
 	static const uint32_t kGz[4] = { 8u, 4u, 2u, 1u };
-	static const uint32_t kSm[4] = { 48128u, 74752u, 70656u, 62464u };
+	static const uint32_t kSm[4] = { 48128u, 48128u, 70656u, 62464u };
 	const SparkGpuArg ga[18] = {
 		SparkGpuArgP(d->state_pool), SparkGpuArgU32(d->slot_bytes),
 		SparkGpuArgP(d->state_index), SparkGpuArgP(d->seq_row_begin),
@@ -283,7 +283,7 @@ static inline bool QwenFp8SwigluRun(const QwenFp8SwigluDesc *d, SparkGpuStream s
 	LmWeightPrefetchNote(stream, d->weight, (uint64_t)2u * d->ffn_rows * d->k_dim);
 	const SparkGpuArg ga[1] = { SparkGpuArgBuf(d, 48u, 8u) };
 	return QwenSkl2LaunchArgs(QWENSKL2_qwen_fp8_gu_mma,
-		(d->rows + 63u) >> 6u, (d->ffn_rows + 31u) >> 5u, 1u, 256u, 1u, 49152u, stream, ga, 1u) == SPARK_GPU_SUCCESS;
+		(d->rows + 31u) >> 5u, (d->ffn_rows + 63u) >> 6u, 1u, 256u, 1u, 49152u, stream, ga, 1u) == SPARK_GPU_SUCCESS;
 }
 
 typedef struct QwenPrepW1Desc {
