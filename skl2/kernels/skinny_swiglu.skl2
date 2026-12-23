@@ -1,5 +1,6 @@
 import "stdlib/math.skl2";
 import "stdlib/mma.skl2";
+import "stdlib/nvfp_mma.skl2";
 import "linear.skl2";
 import "moe_nvfp_b1.skl2";
 
@@ -211,6 +212,11 @@ macro fp4sq_mma(st_off, a_off0, b_row0, sc_raw, acc) {
     reg u32 lane = lane_id();
     reg u32 b_swz = (lane >> 4) & 1;
     reg u32 sh = (lane & 3) << 3;
+    reg u32 sc_p0[2];
+    reg u32 sc_p1[2];
+    unroll (j = 0..2) {
+        nvfp_sc_pack(sc_raw[j], sc_p0[j], sc_p1[j]);
+    }
     reg u32x4 wv[2];
     unroll (kh = 0..2) {
         reg u32 sh_off = st_off + b_row0 + ((kh ^ b_swz) << 4);
@@ -221,19 +227,9 @@ macro fp4sq_mma(st_off, a_off0, b_row0, sc_raw, acc) {
             if constexpr (j == 0) {
                 wv[1] = lds128_addr(sh_off + 256);
             }
-            reg u32 m = (sc_raw[j] >> (kh << 4)) & 0x7F7F;
-            m = m - (((m + 0x0101) >> 7) & 0x0101);
-            reg f32x4 fv = cvt_e4m3x4_f32x4(m);
-            reg u32 p0 = ((wv[j][0] >> sh) & 0xFF) | (((wv[j][1] >> sh) & 0xFF) << 8);
-            reg u32 p1 = ((wv[j][2] >> sh) & 0xFF) | (((wv[j][3] >> sh) & 0xFF) << 8);
-            reg f32x4 f0 = cvt_e2m1x4_f32x4(p0, 0);
-            reg f32x4 f1 = cvt_e2m1x4_f32x4(p1, 0);
-            reg u32x2 b0 = pack_u32x2(
-                pack_bf16x2(f0[0] * fv[0], f0[1] * fv[0]),
-                pack_bf16x2(f0[2] * fv[0], f0[3] * fv[0]));
-            reg u32x2 b1 = pack_u32x2(
-                pack_bf16x2(f1[0] * fv[1], f1[1] * fv[1]),
-                pack_bf16x2(f1[2] * fv[1], f1[3] * fv[1]));
+            reg u32x2 b0 = pack_u32x2(0, 0);
+            reg u32x2 b1 = pack_u32x2(0, 0);
+            nvfp_w_frag(wv[j], sh, (kh == 0) ? sc_p0[j] : sc_p1[j], b0, b1);
             acc[j] = hmma16816_bf16(a0, b0, acc[j]);
             acc[j] = hmma16816_bf16(a1, b1, acc[j]);
         }

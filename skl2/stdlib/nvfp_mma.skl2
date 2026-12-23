@@ -1,0 +1,114 @@
+@export macro nvfp_sc_pack(sc_raw, sp0, sp1) {
+    reg u32 m_ = sc_raw & 0x7F7F7F7F;
+    m_ = m_ - (((m_ + 0x01010101) >> 7) & 0x01010101);
+    reg f32x4 f_ = cvt_e4m3x4_f32x4(m_);
+    sp0 = pack_bf16x2(f_[0], f_[1]);
+    sp1 = pack_bf16x2(f_[2], f_[3]);
+}
+
+@export macro nvfp_w_frag(wv, sh, sp, b0, b1) {
+    reg u32 s0_ = prmt_i(sp, sp, 0x1010);
+    reg u32 s1_ = prmt_i(sp, sp, 0x3232);
+    reg u32 p0_ = ((wv[0] >> sh) & 0xFF) | (((wv[1] >> sh) & 0xFF) << 8);
+    reg u32 p1_ = ((wv[2] >> sh) & 0xFF) | (((wv[3] >> sh) & 0xFF) << 8);
+    reg f32x4 f0_ = cvt_e2m1x4_f32x4(p0_, 0);
+    reg f32x4 f1_ = cvt_e2m1x4_f32x4(p1_, 0);
+    b0 = pack_u32x2(
+        hmul2_bf16(pack_bf16x2(f0_[0], f0_[1]), s0_),
+        hmul2_bf16(pack_bf16x2(f0_[2], f0_[3]), s0_));
+    b1 = pack_u32x2(
+        hmul2_bf16(pack_bf16x2(f1_[0], f1_[1]), s1_),
+        hmul2_bf16(pack_bf16x2(f1_[2], f1_[3]), s1_));
+}
+
+@export macro mxfp4_w_frag(wv, sh, sc0, b0, b1) {
+    reg u32 p0_ = ((wv[0] >> sh) & 0xFF) | (((wv[1] >> sh) & 0xFF) << 8);
+    reg u32 p1_ = ((wv[2] >> sh) & 0xFF) | (((wv[3] >> sh) & 0xFF) << 8);
+    reg f32x4 f0_ = cvt_e2m1x4_f32x4(p0_, 0);
+    reg f32x4 f1_ = cvt_e2m1x4_f32x4(p1_, 0);
+    b0 = pack_u32x2(
+        pack_bf16x2(f0_[0] * sc0, f0_[1] * sc0),
+        pack_bf16x2(f0_[2] * sc0, f0_[3] * sc0));
+    b1 = pack_u32x2(
+        pack_bf16x2(f1_[0] * sc0, f1_[1] * sc0),
+        pack_bf16x2(f1_[2] * sc0, f1_[3] * sc0));
+}
+
+@export macro nvfp_scale_acc(CNT, acc, gs) {
+    unroll (z_ = 0..CNT) {
+        acc[z_] = pack_f32x4(
+            acc[z_][0] * gs, acc[z_][1] * gs,
+            acc[z_][2] * gs, acc[z_][3] * gs);
+    }
+}
+
+macro nvfp_hmma_m4(a_base, b, acc) {
+    unroll (m_ = 0..4) {
+        reg u32x4 a_ = ldsm_x4(a_base + (m_ << 11));
+        unroll (j_ = 0..4) {
+            acc[m_ * 4 + j_] = hmma16816_bf16(a_, b[j_], acc[m_ * 4 + j_]);
+        }
+    }
+}
+
+macro nvfp_load_af(MF, stage_s, a_off0, kh, af) {
+    unroll (m_ = 0..MF) {
+        af[m_] = ldsm_x4(stage_s + ((a_off0 + (m_ << 11)) ^ (kh << 6)));
+        af[MF + m_] = ldsm_x4(stage_s + ((a_off0 + (m_ << 11)) ^ ((kh << 6) | 32)));
+    }
+}
+
+macro nvfp_c4_kh(MF, sh_off, sc_p, af, acc) {
+    reg u32 sh_ = (lane_id() & 3) << 3;
+    reg u32x4 wv_[2];
+    wv_[0] = lds128_addr(sh_off);
+    unroll (j_ = 0..4) {
+        if constexpr (j_ < 3) {
+            wv_[(j_ + 1) & 1] = lds128_addr(sh_off + ((j_ + 1) << 8));
+        }
+        reg u32x2 b0_ = pack_u32x2(0, 0);
+        reg u32x2 b1_ = pack_u32x2(0, 0);
+        nvfp_w_frag(wv_[j_ & 1], sh_, sc_p[j_], b0_, b1_);
+        unroll (m_ = 0..MF) {
+            acc[m_ * 4 + j_] = hmma16816_bf16(af[m_], b0_, acc[m_ * 4 + j_]);
+            acc[m_ * 4 + j_] = hmma16816_bf16(af[MF + m_], b1_, acc[m_ * 4 + j_]);
+        }
+    }
+}
+
+macro nvfp_c4_quad_kh(stage_s, a_off0, sh_off, sc_p, acc) {
+    reg u32 sh_ = (lane_id() & 3) << 3;
+    reg u32x4 wv_[2];
+    wv_[0] = lds128_addr(sh_off);
+    reg u32x2 b0_[4];
+    reg u32x2 b1_[4];
+    unroll (j_ = 0..4) {
+        if constexpr (j_ < 3) {
+            wv_[(j_ + 1) & 1] = lds128_addr(sh_off + ((j_ + 1) << 8));
+        }
+        nvfp_w_frag(wv_[j_ & 1], sh_, sc_p[j_], b0_[j_], b1_[j_]);
+    }
+    nvfp_hmma_m4(stage_s + a_off0, b0_, acc);
+    nvfp_hmma_m4(stage_s + (a_off0 ^ 32), b1_, acc);
+}
+
+@export macro nvfp_c4_consume(MF, stage_s, ab, sc_raw, acc) {
+    reg u32 a_off0_ = ab & 0xFFFF;
+    reg u32 b_row0_ = ab >> 16;
+    reg u32 b_swz_ = (lane_id() >> 4) & 1;
+    reg u32 sp0_[4];
+    reg u32 sp1_[4];
+    unroll (j_ = 0..4) {
+        nvfp_sc_pack(sc_raw[j_], sp0_[j_], sp1_[j_]);
+    }
+    if constexpr (MF == 4) {
+        nvfp_c4_quad_kh(stage_s, a_off0_, stage_s + b_row0_ + (b_swz_ << 4), sp0_, acc);
+        nvfp_c4_quad_kh(stage_s, a_off0_ ^ 64, stage_s + b_row0_ + ((1 ^ b_swz_) << 4), sp1_, acc);
+    } else {
+        reg u32x4 af_[2 * MF];
+        nvfp_load_af(MF, stage_s, a_off0_, 0, af_);
+        nvfp_c4_kh(MF, stage_s + b_row0_ + (b_swz_ << 4), sp0_, af_, acc);
+        nvfp_load_af(MF, stage_s, a_off0_, 1, af_);
+        nvfp_c4_kh(MF, stage_s + b_row0_ + ((1 ^ b_swz_) << 4), sp1_, af_, acc);
+    }
+}
