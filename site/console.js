@@ -20,7 +20,7 @@
       dmetric: 'dmetric 효용 점수',
       dmetricSub: (pot) => `긴급 조치 시 ${pot.toFixed(1)} · 클릭하여 세부 보기`,
       compute: '가동 GPU / 노드',
-      computeSub: (s) => `운영 ${s.gpus_active}/${s.gpus_total}${s.sparks_adhoc != null ? ` · Ad-Hoc ${s.sparks_adhoc}/${s.sparks_adhoc_total || s.sparks_adhoc}` : ''} · Dev ${s.sparks_dev}${s.m5u_dev ? '+m5u0' : ''} · M5U ${s.m5ue_active}/${s.m5ue_target}`,
+      computeSub: (s) => `가동 ${s.gpus_computing || 0} · 유휴 ${s.gpus_idle_ready ?? s.gpus_active} · Dev ${s.sparks_dev} · M5U ${s.m5ue_active}/8 · F9/11-12 대기 ${((s.sparks_f9_powered || 0) + (s.sparks_f11_12_staged || 0))}`,
       fabric: '100G RoCEv2 패브릭',
       fabricSub: (s) => `듀얼 레일 ${s.roce_100g_healthy}/${s.roce_100g_total} (${s.roce_100g_healthy * 2}/${s.roce_100g_total * 2} 포트)`,
       thermal: '열 · 전력',
@@ -92,7 +92,7 @@
       temp_c: '온도', gpu_util_pct: 'GPU', power_w: '전력', clock_mhz: '클럭', cpu_pct: 'CPU',
       disk_free_gb: '디스크 여유', ssd_tbw: 'SSD 수명/TBW', ssd_media_errors: 'SSD 오류', bw_total: '대역폭 (RX/TX)', link_100g: '패브릭', ceph_osd: 'Ceph OSD (USB / 수명)', note: '비고',
     },
-    sidePools: { m5ue: 'M5 Ultra 클러스터 (m5u1–m5u7)', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증 + m5u0)' },
+    sidePools: { m5ue: 'M5 Ultra 클러스터 (m5u0–m5u7 · 2.0TB RAM)', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증 + m5u0)' },
     served: (n) => `${n.toLocaleString()} req`,
     failLoad: '텔레메트리 데이터를 불러오지 못했습니다.',
   } : {
@@ -108,7 +108,7 @@
       dmetric: 'dmetric utility score',
       dmetricSub: (pot) => `${pot.toFixed(1)} after urgent fix · click for D1–D5`,
       compute: 'Active Compute',
-      computeSub: (s) => `Prod ${s.gpus_active}/${s.gpus_total}${s.sparks_adhoc != null ? ` · Ad-Hoc ${s.sparks_adhoc}/${s.sparks_adhoc_total || s.sparks_adhoc}` : ''} · Dev ${s.sparks_dev}${s.m5u_dev ? '+m5u0' : ''} · M5U ${s.m5ue_active}/${s.m5ue_target}`,
+      computeSub: (s) => `Active ${s.gpus_computing || 0} · Idle ${s.gpus_idle_ready ?? s.gpus_active} · Dev ${s.sparks_dev} · M5U ${s.m5ue_active}/8 · Staged ${((s.sparks_f9_powered || 0) + (s.sparks_f11_12_staged || 0))}`,
       fabric: '100G RoCEv2 Fabric',
       fabricSub: (s) => `Dual-rail ${s.roce_100g_healthy}/${s.roce_100g_total} (${s.roce_100g_healthy * 2}/${s.roce_100g_total * 2} ports)`,
       thermal: 'Thermal & Power',
@@ -180,7 +180,7 @@
       temp_c: 'Temp', gpu_util_pct: 'GPU', power_w: 'Power', clock_mhz: 'Clock', cpu_pct: 'CPU',
       disk_free_gb: 'Disk Free', ssd_tbw: 'SSD Wear/TBW', ssd_media_errors: 'SSD Err', bw_total: 'Bandwidth (RX/TX)', link_100g: 'Fabric', ceph_osd: 'Ceph OSD (USB / Wear)', note: 'Notes',
     },
-    sidePools: { m5ue: 'M5 Ultra Cluster (m5u1–m5u7)', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual + m5u0)' },
+    sidePools: { m5ue: 'M5 Ultra Cluster (m5u0–m5u7 · 2.0TB RAM)', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual + m5u0)' },
     served: (n) => `${n.toLocaleString()} req`,
     failLoad: 'Could not load datacenter telemetry.',
   };
@@ -707,8 +707,7 @@
     }
     pill.replaceChildren(el('span', '', 'dc-dot'), el('span', label));
     const simBtn = $('dc-sim-btn');
-    simBtn.textContent = state.simMode ? T.liveBtn : T.simBtn;
-    simBtn.classList.toggle('active', state.simMode);
+    if (simBtn) simBtn.hidden = true;
   };
 
   const renderKpis = (data) => {
@@ -792,7 +791,7 @@
     hdr.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;';
     const leftHdr = el('div');
     leftHdr.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;';
-    const title = el('div', KO ? '실시간 클러스터 이용률 · 처리량 · 이력 차트' : 'Live Cluster Utilization · Throughput · Historical Trends');
+    const title = el('div', KO ? '실시간 클러스터 이용률 · 처리량 · 이력 차트' : 'Live DC Cluster (144 Sparks + 8 M5U) · Trends & Storage');
     title.style.cssText = 'font-weight:700;font-size:13px;letter-spacing:.02em;';
     leftHdr.append(title);
     const activeWls = (inf && Array.isArray(inf.active_workloads)) ? inf.active_workloads : [];
@@ -919,6 +918,24 @@
         `${(inf.spec_accepted_tokens || 0).toLocaleString()}/${(inf.spec_draft_tokens || 0).toLocaleString()} drafts · ${inf.draftd_active || 0} active`
       );
     }
+    const s0 = data.summary || {};
+    if (s0.vmetric_raw_usd_hr != null) {
+      addTile(
+        KO ? 'Vmetric (가치 vs 원가)' : 'Vmetric (Value vs $140/hr)',
+        `$${(s0.vmetric_active_usd_hr || 0).toFixed(0)} / $${s0.vmetric_raw_usd_hr.toFixed(0)}/hr`,
+        `V_ratio ${(s0.vmetric_ratio || 0).toFixed(2)} · idle waste $${(s0.vmetric_idle_waste_usd_hr || 0).toFixed(0)}/hr (${s0.gpus_idle_ready || 0} idle)`
+      );
+    }
+    const ms = data.m5u_summary;
+    if (ms) {
+      addTile(
+        KO ? 'M5 Ultra 8/8 & 검증 팜' : 'M5 Ultra Mesh & Verifier Farm',
+        `${ms.online}/${ms.total} · :19660 ${ms.verifier_ok}/${ms.total}`,
+        `${ms.ram_tb} TB RAM · ${ms.tb5_links}/48 TB5 80G · ${ms.metal_active ? ms.metal_active + ' Metal active' : 'Metal idle'}`
+      );
+    }
+    if (false) {
+    }
     sec.append(grid);
 
     if (fu && Array.isArray(fu.per_fleet) && fu.per_fleet.length) {
@@ -965,6 +982,65 @@
       tbl.append(tbody);
       tblWrap.append(tbl);
       sec.append(tblWrap);
+    }
+
+    // First-class Control Hub (rtx5090) & Drafter (omen5090) + RAID Storage strip
+    const cs = data.control_storage;
+    if (cs && (cs.hub || cs.drafter)) {
+      const strip = el('div', undefined, 'dc-ctrl-strip');
+      const renderMountBar = (m) => {
+        const row = el('div', undefined, 'dc-mount-row');
+        const cls = m.used_pct >= 95 ? 'crit' : m.used_pct >= 80 ? 'warn' : 'ok';
+        row.append(el('span', m.name, 'dc-mount-name'));
+        const bar = el('div', undefined, 'dc-kpi-bar');
+        const fill = el('i', '', cls === 'ok' ? '' : cls);
+        fill.style.width = `${Math.max(2, Math.min(100, m.used_pct))}%`;
+        bar.append(fill);
+        row.append(bar, el('span', `${m.used_pct.toFixed(0)}% (${m.avail_tib.toFixed(1)} TiB free)`, `dc-mount-val ${cls}`));
+        return row;
+      };
+      if (cs.hub) {
+        const hc = el('div', undefined, 'dc-ctrl-card');
+        const hHead = el('div', undefined, 'dc-ctrl-head');
+        hHead.append(el('strong', KO ? '제어 허브 (rtx5090) · 라우터 & RAID' : 'Control Hub · Routers, Pipelines & RAID'));
+        const rWrap = el('div', undefined, 'dc-ctrl-badges');
+        Object.entries(cs.hub.routers || {}).forEach(([pt, ok]) => {
+          rWrap.append(el('span', `:${pt}`, `dc-mini-badge ${ok ? 'ok' : 'down'}`));
+        });
+        const pls = cs.hub.pipelines || {};
+        if (pls.kllm_epo_bdds) rWrap.append(el('span', `epo-bdds:${pls.kllm_epo_bdds}`, `dc-mini-badge ${pls.kllm_epo_bdds === 'active' ? 'info' : 'down'}`));
+        if (pls.dolma35) rWrap.append(el('span', `dolma35:${pls.dolma35}`, `dc-mini-badge ${pls.dolma35 === 'active' ? 'info' : 'muted'}`));
+        hHead.append(rWrap);
+        hc.append(hHead);
+        const swapPct = cs.hub.swap_total_gib > 0 ? (100 * cs.hub.swap_used_gib / cs.hub.swap_total_gib) : 0;
+        hc.append(el('div', `RAM ${cs.hub.ram_avail_gib.toFixed(0)} GiB free · Swap ${cs.hub.swap_used_gib.toFixed(1)} / ${cs.hub.swap_total_gib.toFixed(1)} GiB (${swapPct.toFixed(0)}%)`, 'dc-l2-sub'));
+        const ml = el('div', undefined, 'dc-mount-list');
+        (cs.hub.mounts || []).forEach((m) => ml.append(renderMountBar(m)));
+        hc.append(ml);
+        strip.append(hc);
+      }
+      if (cs.drafter) {
+        const dc = el('div', undefined, 'dc-ctrl-card');
+        const dHead = el('div', undefined, 'dc-ctrl-head');
+        dHead.append(el('strong', KO ? '드래프터 & 웨이트 노드 (omen5090)' : 'Drafter & Weight Node (RTX 5090)'));
+        const dWrap = el('div', undefined, 'dc-ctrl-badges');
+        dWrap.append(
+          el('span', cs.drafter.weightd_dc ? 'weightd-dc UP' : 'weightd-dc DOWN', `dc-mini-badge ${cs.drafter.weightd_dc ? 'ok' : 'down'}`),
+          el('span', cs.drafter.draftd_dc ? 'draftd-dc UP' : 'draftd-dc DOWN', `dc-mini-badge ${cs.drafter.draftd_dc ? 'ok' : 'down'}`)
+        );
+        dHead.append(dWrap);
+        dc.append(dHead);
+        if (cs.drafter.reachable && cs.drafter.vram_total_mib) {
+          dc.append(el('div', `GPU ${cs.drafter.gpu_util_pct.toFixed(0)}% · VRAM ${(cs.drafter.vram_used_mib / 1024).toFixed(1)} / ${(cs.drafter.vram_total_mib / 1024).toFixed(1)} GiB · ${cs.drafter.gpu_power_w.toFixed(1)} W · ${cs.drafter.gpu_temp_c}°C`, 'dc-l2-sub'));
+        }
+        if (cs.drafter.dc_raid5) {
+          const ml2 = el('div', undefined, 'dc-mount-list');
+          ml2.append(renderMountBar(cs.drafter.dc_raid5));
+          dc.append(ml2);
+        }
+        strip.append(dc);
+      }
+      sec.append(strip);
     }
   };
 
@@ -1467,78 +1543,7 @@
       }
       block.append(row);
 
-      // Physically render Left-Side Overflow 9232C Ad-Hoc Pool (cisco1b · 29 live Sparks + 1 open port) inside Aisle 1
-      if (aisle === 1) {
-        const ovFleet = (data.fleets || []).find((f) => f.id === 'adhoc-overflow' || f.pool === 'sparks-adhoc-overflow');
-        const ovSw = switches.find((s) => s.id === 'cisco1b');
-        if (ovFleet && (ovFleet.nodes || []).length) {
-          const ovCard = el('section', undefined, 'dc-pod-card' + (ovFleet.status === 'degraded' ? ' has-issue' : ''));
-          ovCard.style.marginTop = '10px';
-          ovCard.style.padding = '10px 12px';
-
-          const ovHead = el('div');
-          ovHead.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;';
-          const ovLeft = el('div');
-          ovLeft.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;';
-          const ovTitle = el('span', KO ? 'Aisle 1 (좌측) · Overflow 9232C Ad-Hoc 풀' : 'Aisle 1 (Left Side) · Overflow 9232C Ad-Hoc Pool');
-          ovTitle.style.cssText = 'font-weight:700;font-size:12.5px;';
-          ovLeft.append(ovTitle);
-          if (ovSw) {
-            const swPill = el('button', undefined, `dc-sw-pill ${ovSw.status || 'connected'}`);
-            swPill.type = 'button';
-            swPill.append(el('i', '', 'dc-sw-dot'), el('span', `cisco1b ${ovSw.ports_up}/${ovSw.ports_total} UP`));
-            swPill.title = `${ovSw.id} (${ovSw.model}) · ${ovSw.physical_pos || 'Left-Side Overflow 9232C'} — click for faceplate`;
-            swPill.addEventListener('click', (e) => { e.stopPropagation(); openSwitch('cisco1b', null); });
-            ovLeft.append(swPill);
-          }
-          ovLeft.append(
-            el('span', `${ovFleet.gpus_active}/${ovFleet.gpus_total} ${T.status[ovFleet.status] || ovFleet.status}`, `dc-badge ${ovFleet.status}`),
-            el('span', `100G ${ovFleet.roce_healthy}/${ovFleet.roce_total}`, 'dc-chip'),
-            ovFleet.temp_min_c != null ? el('span', `${ovFleet.temp_min_c}–${ovFleet.temp_max_c}°C`, 'dc-chip') : el('span', '', 'dc-chip'),
-            ovFleet.power_kw != null ? el('span', `${ovFleet.power_kw.toFixed(2)} kW`, 'dc-chip') : el('span', '', 'dc-chip')
-          );
-          const ovBtn = el('button', KO ? '전체 29대 상세 →' : `All ${ovFleet.gpus_total} nodes ▸`, 'dc-btn');
-          ovBtn.type = 'button';
-          ovBtn.addEventListener('click', () => openFleet(ovFleet.id));
-          ovHead.append(ovLeft, ovBtn);
-          ovCard.append(ovHead);
-
-          const ovGrid = el('div');
-          ovGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:5px;';
-          (ovFleet.nodes || []).forEach((n) => {
-            const c = nodeColorClass(n, state.metric, false);
-            const cls = ['dc-triad-slot'];
-            if (c) cls.push(c);
-            const btn = el('button', undefined, cls.join(' '));
-            btn.type = 'button';
-            btn.style.cssText = 'width:100%;height:auto;min-height:36px;padding:4px 5px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;';
-            const idSpan = el('span', shortNode(n.id));
-            idSpan.style.cssText = 'font:700 10.5px/1.1 var(--mono);';
-            const tSpan = el('span', n.temp_c != null ? `${n.temp_c}°` : '—', 'dc-triad-sub');
-            tSpan.style.cssText = 'font:600 9px/1.1 var(--mono);opacity:.88;';
-            const roleShort = (n.role || '').replace('deepseek-v4.1-flash', 'dsv41').replace('ling-3.0-flash-fin', 'ling-fin').replace('ling-3.0-flash', 'ling3').replace('ling-3.2-air', 'ling32').replace('qwen3.8-27b-fp8', 'q27-fp8').replace('qwen3.8-27b-bf16', 'q27-bf16').replace('daisyrose-27b-fp8', 'daisy27').replace('muse-glimmer-30b', 'glimmer').replace('gemma-4-26b-a4b', 'gemma4').replace('raon-1-nano + q27-fp8', 'raon+q27').replace('raon-1-mini', 'raon-m').replace('idle / spare (TP1 ready)', 'spare').split(' (')[0];
-            const rSpan = el('span', roleShort.slice(0, 10));
-            rSpan.style.cssText = 'font:500 8px/1 var(--mono);opacity:.78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;';
-            btn.append(idSpan, tSpan, rSpan);
-            btn.title = `${n.id} · ${n.role} · ${n.status} · ${n.temp_c ?? '—'}°C · ${n.power_w ? n.power_w + 'W' : '—'} · 100G ${n.link_100g} — click for single-node charts`;
-            btn.addEventListener('click', (e) => { e.stopPropagation(); openNode(ovFleet.id, n.id); });
-            ovGrid.append(btn);
-          });
-          // Show the 30th open overflow switch port so 29/30 physical capacity is visually clear
-          const openBtn = el('div', undefined, 'dc-triad-slot empty');
-          openBtn.style.cssText = 'width:100%;min-height:36px;padding:4px 5px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:.5;border:1px dashed rgba(148,163,184,.35);';
-          openBtn.title = 'cisco1b Eth1/32 · Open overflow Spark slot (#30)';
-          const opId = el('span', '#30'); opId.style.cssText = 'font:600 9.5px/1.1 var(--mono);';
-          const opSub = el('span', 'open'); opSub.style.cssText = 'font:500 8px/1 var(--mono);opacity:.75;';
-          openBtn.append(opId, opSub);
-          ovGrid.append(openBtn);
-
-          ovCard.append(ovGrid);
-          ovCard.append(el('div', KO ? 'cisco1b (좌측 9232C) ↔ 듀얼 100G 스파인 업링크 (cisco18 Eth1/1 · cisco15 Eth1/4) · 클릭하여 개별 Spark 시계열 차트 보기' : 'Connected via cisco1b (Left-Side 9232C) ↔ dual 100G spine uplinks (cisco18 Eth1/1 · cisco15 Eth1/4) · Click any Spark for 4 live charts', 'dc-l2-sub'));
-          block.append(ovCard);
-        }
-      }
-
+      // Former Aisle-1 Ad-Hoc overflow pool retired (staged for Fleets 11 & 12 under ciscod)
       floor.append(block);
 
       // Physically render the Center Corridor (Perpendicular Spine Pair + Spine-Attached Ad-Hoc Sparks + 48p OOB) BETWEEN Aisle 0 and Aisle 1
@@ -1546,10 +1551,10 @@
         const coreSwitches = switches
           .filter((sw) => !switchPhysicalLoc(sw) || sw.aisle === 'corridor')
           .sort((a, b) => (a.corridor_x ?? 1) - (b.corridor_x ?? 1) || (a.stack_order ?? 9) - (b.stack_order ?? 9));
-        const spineFleet = (data.fleets || []).find((f) => f.id === 'adhoc-spine' || f.pool === 'sparks-adhoc-spine');
+        const spineFleet = null;
         if (coreSwitches.length || spineFleet) {
           const sb = el('div', undefined, 'dc-spine-bar');
-          sb.append(el('span', `${T.swSpine} · Perpendicular 9232C Spine Pair + 2× Spine Ad-Hoc Sparks + 48p OOB @ Table 2–3 Midpoint`, 'dc-spine-title'));
+          sb.append(el('span', `${T.swSpine} · Perpendicular 9232C Spine Pair + 48p OOB @ Table 2–3 Midpoint`, 'dc-spine-title'));
           const sl = el('div', undefined, 'dc-spine-list');
           coreSwitches.forEach((sw) => {
             const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
@@ -2625,24 +2630,24 @@
       }
     });
 
-    // External, OOB & Physically Attached Ad-Hoc Spark Nodes (2 Spine Sparks beside cisco18/cisco15 + 29 Overflow Sparks beside cisco1b)
-    const spineFleet = (data.fleets || []).find((f) => f.id === 'adhoc-spine' || f.pool === 'sparks-adhoc-spine');
-    const ovFleet = (data.fleets || []).find((f) => f.id === 'adhoc-overflow' || f.pool === 'sparks-adhoc-overflow');
+    // External & OOB nodes (former Ad-Hoc Sparks retired -> Fleets 11 & 12)
+    const spineFleet = null;
+    const ovFleet = null;
     const sp54 = spineFleet && (spineFleet.nodes || []).find((n) => n.id === 'spark54');
     const sp64 = spineFleet && (spineFleet.nodes || []).find((n) => n.id === 'spark64');
-    pos['adhoc-sp54'] = {
+    if (false) pos['adhoc-sp54'] = {
       x: 616, y: 354, w: 146, h: 48, adhocNode: true, fleetId: 'adhoc-spine', nodeId: 'spark54',
       label: 'spark54 (Spine #1)',
       sub: sp54 ? `${sp54.temp_c ?? '—'}°C · inkling-2-mini` : 'cisco18 Eth1/3 · TP1',
       ok: !sp54 || sp54.status === 'healthy',
     };
-    pos['adhoc-sp64'] = {
+    if (false) pos['adhoc-sp64'] = {
       x: 616, y: 410, w: 146, h: 48, adhocNode: true, fleetId: 'adhoc-spine', nodeId: 'spark64',
       label: 'spark64 (Spine #2)',
       sub: sp64 ? `${sp64.temp_c ?? '—'}°C · qwen3.8-27b` : 'cisco15 Eth1/5 · TP1',
       ok: !sp64 || sp64.status === 'healthy',
     };
-    pos['adhoc-ov'] = {
+    if (false) pos['adhoc-ov'] = {
       x: colX[1] + 196, y: aisleY[1] + 177, w: 88, h: 56, adhocPool: true, fleetId: 'adhoc-overflow',
       label: ovFleet ? `${ovFleet.gpus_active}/${ovFleet.gpus_total} Ad-Hoc` : '29× Ad-Hoc',
       sub: ovFleet && ovFleet.temp_min_c != null ? `${ovFleet.temp_min_c}–${ovFleet.temp_max_c}°C` : 'cisco1b pool',
@@ -2667,9 +2672,9 @@
         addSvg('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 4, 'text-anchor': 'middle', fill: '#7dd3fc', 'font-size': 7.5, 'font-weight': 700, 'font-family': 'JetBrains Mono, monospace' }, cableLayer, tagTxt);
       }
     };
-    drawAdhocLink('cisco18', 'adhoc-sp54', '100G');
-    drawAdhocLink('cisco15', 'adhoc-sp64', '100G');
-    drawAdhocLink('cisco1b', 'adhoc-ov', '29×');
+    // retired adhoc link
+    // retired adhoc link
+    // retired adhoc link
 
     const cableColor = (c) => {
       if (c.planned) return '#64748b';
@@ -3247,7 +3252,7 @@
 
   const init = () => {
     $('dc-refresh-btn').addEventListener('click', load);
-    $('dc-sim-btn').addEventListener('click', () => { state.simMode = !state.simMode; renderAll(); });
+    const _sb = $('dc-sim-btn'); if (_sb) _sb.hidden = true;
 
     const metricSel = $('dc-metric-select');
     Object.entries(T.metrics).forEach(([k, v]) => { const o = el('option', v); o.value = k; metricSel.append(o); });

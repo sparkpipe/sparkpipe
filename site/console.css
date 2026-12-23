@@ -596,3 +596,34 @@
   transition: border-color .15s, background .15s;
 }
 .dc-sw-chip:hover { border-color: var(--ink); background: rgba(245, 158, 11, .28); }
+
+/* Console v3: Control Hub / Drafter / RAID Storage strip */
+.dc-ctrl-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 960px) { .dc-ctrl-strip { grid-template-columns: 1fr; } }
+.dc-ctrl-card {
+  padding: 10px 12px; border-radius: 8px;
+  background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.09);
+  display: grid; gap: 6px;
+}
+.dc-ctrl-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+.dc-ctrl-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.dc-mini-badge {
+  padding: 2px 6px; border-radius: 4px; font: 600 10px/1.2 var(--mono);
+  border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05);
+}
+.dc-mini-badge.ok { color: #86efac; border-color: var(--ok-bd); background: var(--ok-bg); }
+.dc-mini-badge.down { color: #fca5a5; border-color: var(--crit-bd); background: var(--crit-bg); }
+.dc-mini-badge.info { color: #7dd3fc; border-color: var(--info-bd); background: var(--info-bg); }
+.dc-mini-badge.muted { opacity: .65; }
+.dc-mount-list { display: grid; gap: 4px; }
+.dc-mount-row { display: grid; grid-template-columns: 92px 1fr 122px; gap: 8px; align-items: center; font: 500 11px/1.2 var(--mono); }
+.dc-mount-name { color: var(--steel); }
+.dc-mount-val { text-align: right; }
+.dc-mount-val.crit { color: #fca5a5; font-weight: 700; }
+.dc-mount-val.warn { color: #fcd34d; }
+.dc-mount-val.ok { color: #86efac; }
