@@ -9,15 +9,6 @@
     "max_stmts_per_line": 1
   },
   "files": {
-    "cache/kv_cache.c": {
-      "tokens": 11561,
-      "lines": 1832,
-      "max_func_tokens": 495,
-      "max_func_lines": 62,
-      "long_lines": 34,
-      "max_line_chars": 268,
-      "packed_lines": 1
-    },
     "cache/kv_page_cache.c": {
       "tokens": 32150,
       "lines": 3751,

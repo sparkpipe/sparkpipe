@@ -9,15 +9,6 @@
     "goto_count": 0
   },
   "files": {
-    "cache/kv_cache.c": {
-      "max_nesting": 3,
-      "max_cognitive": 30,
-      "max_params": 6,
-      "max_bool_ops": 17,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 5
-    },
     "cache/kv_ledger.c": {
       "max_nesting": 2,
       "max_cognitive": 21,
