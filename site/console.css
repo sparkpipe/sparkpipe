@@ -260,49 +260,55 @@
 .dc-aisle-title { display: flex; align-items: center; gap: 10px; font: 700 13.5px/1 var(--mono); color: var(--ink); }
 .dc-aisle-axis { font: 500 11px/1 var(--mono); color: var(--faint); }
 
-.dc-tables-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.dc-tables-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; min-width: 0; }
 .dc-pod-card {
   border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
   padding: 10px; display: grid; gap: 8px; align-content: start;
+  min-width: 0; overflow: hidden;
 }
 .dc-pod-card.has-issue { border-color: var(--crit-bd); }
 .dc-pod-card.empty-pod { opacity: .68; border-style: dashed; }
 .dc-pod-head {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 4px 6px; border-radius: 4px; background: var(--sheet); border: 1px solid var(--rule);
-  cursor: pointer;
+  cursor: pointer; min-width: 0; overflow: hidden;
 }
 .dc-pod-head:hover { border-color: var(--signal); background: var(--raise); }
-.dc-pod-title { font: 700 11.5px/1.1 var(--mono); color: var(--ink); }
-.dc-pod-cue { font: 600 10px/1 var(--mono); color: var(--signal); white-space: nowrap; }
+.dc-pod-title { font: 700 11px/1.15 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.dc-pod-cue { font: 600 10px/1 var(--mono); color: var(--signal); white-space: nowrap; flex-shrink: 0; }
 
 /* Fleet label bars above Odd triads & below Even triads */
-.dc-side-labels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.dc-side-labels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; min-width: 0; }
 .dc-fleet-pill {
-  display: flex; align-items: center; justify-content: space-between; gap: 5px;
-  padding: 4px 7px; border-radius: 4px; border: 1px solid var(--rule); background: var(--sheet);
-  cursor: pointer; text-align: left; font: 600 11px/1.1 var(--display); color: var(--ink);
-  transition: border-color .12s, background .12s;
+  display: flex; align-items: center; justify-content: space-between; gap: 3px;
+  padding: 4px 5px; border-radius: 4px; border: 1px solid var(--rule); background: var(--sheet);
+  cursor: pointer; text-align: left; font: 600 10.5px/1.1 var(--display); color: var(--ink);
+  transition: border-color .12s, background .12s; min-width: 0; overflow: hidden;
 }
+.dc-fleet-pill > span:first-child { white-space: nowrap; flex-shrink: 0; }
 .dc-fleet-pill:hover { border-color: var(--signal); background: var(--raise); }
 .dc-fleet-pill.degraded { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
 .dc-fleet-pill.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; color: var(--faint); cursor: default; }
 .dc-fleet-pill.empty:hover { border-color: var(--plan-bd); background: transparent; }
-.dc-fleet-pill-sub { font: 500 9.5px/1 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-fleet-pill-sub { font: 500 9.5px/1 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; text-align: right; }
 
 /* Physical Switch Bay directly under Odd fleets (between Odd and Even triads) */
 .dc-sw-bay {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-  padding: 5px 6px; border-radius: 4px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px;
+  padding: 4px 5px; border-radius: 4px; min-width: 0; overflow: hidden;
   background: rgba(15, 23, 42, .65); border: 1px dashed var(--rule-strong);
 }
-.dc-sw-slot { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.dc-sw-slot { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; }
 .dc-sw-pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
   border-radius: 3px; font: 600 10px/1.1 var(--mono); cursor: pointer;
   border: 1px solid var(--ok-bd); background: var(--ok-bg); color: #bbf7d0;
+  max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   transition: border-color .12s, transform .1s, background .12s;
 }
+.dc-sw-bay .dc-sw-pill { padding: 2px 5px; font-size: 9px; gap: 3px; }
+.dc-sw-bay .dc-sw-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dc-sw-bay .dc-sw-dot { width: 5px; height: 5px; }
 .dc-sw-pill:hover { border-color: #fff; transform: translateY(-1px); background: color-mix(in srgb, var(--ok) 24%, var(--screen)); }
 .dc-sw-pill.degraded { border-color: var(--warn-bd); background: var(--warn-bg); color: #fde68a; }
 .dc-sw-pill.degraded:hover { border-color: #fff; background: color-mix(in srgb, var(--warn) 26%, var(--screen)); }
@@ -466,7 +472,10 @@
 .dc-l3-header { border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); padding: 15px 17px; display: grid; gap: 12px; }
 .dc-l3-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .dc-l3-top h2 { font-size: 20px; font-weight: 800; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.dc-l3-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.dc-l3-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 960px) { .dc-l3-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.dc-stat .v.crit { color: #fca5a5; font-weight: 700; }
+.dc-stat .v.warn { color: #fcd34d; font-weight: 700; }
 
 .dc-spotlight {
   border: 1px solid color-mix(in srgb, var(--signal) 55%, var(--rule-strong));
@@ -483,15 +492,15 @@
 .dc-close-sm:hover { border-color: var(--ink); }
 
 .dc-table-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--screen); }
-.dc-node-table { width: 100%; border-collapse: collapse; font: 500 12px/1.35 var(--mono); font-variant-numeric: tabular-nums; }
+.dc-node-table { width: 100%; border-collapse: collapse; font: 500 11.5px/1.35 var(--mono); font-variant-numeric: tabular-nums; }
 .dc-node-table th {
-  text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule-strong);
-  background: var(--raise); color: var(--faint); font: 600 10px/1.2 var(--mono);
-  text-transform: uppercase; letter-spacing: .07em; white-space: nowrap; cursor: pointer; user-select: none;
+  text-align: left; padding: 8px 7px; border-bottom: 1px solid var(--rule-strong);
+  background: var(--raise); color: var(--faint); font: 600 9.5px/1.2 var(--mono);
+  text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; cursor: pointer; user-select: none;
 }
 .dc-node-table th:hover { color: var(--ink); }
 .dc-node-table th.num, .dc-node-table td.num { text-align: right; }
-.dc-node-table td { padding: 7px 10px; border-bottom: 1px solid var(--rule); color: var(--ink); white-space: nowrap; }
+.dc-node-table td { padding: 6px 7px; border-bottom: 1px solid var(--rule); color: var(--ink); white-space: nowrap; }
 .dc-node-table tr:last-child td { border-bottom: 0; }
 .dc-node-table tr:hover td { background: rgba(255, 255, 255, .03); }
 .dc-node-table tr.dc-row-clickable { cursor: pointer; }
@@ -567,3 +576,61 @@
   .dc-tables-row, .dc-l2-fleets-pair, .dc-side-pools { grid-template-columns: 1fr; }
   .dc-dmetric-panel { grid-template-columns: 1fr; }
 }
+
+/* Console v2: Top-level historical charts, workload tags, and consolidated 1-PSU switch chips */
+.dc-overview-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+@media (max-width: 900px) {
+  .dc-overview-charts { grid-template-columns: 1fr; }
+}
+.dc-range-tabs { display: inline-flex; gap: 2px; }
+.dc-range-tabs .dc-tab { min-height: 24px; padding: 0 9px; font-size: 11px; }
+.dc-wl-pill {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font: 600 10.5px/1.3 var(--mono);
+  background: var(--info-bg); color: #7dd3fc; border: 1px solid var(--info-bd);
+}
+.dc-sw-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.dc-sw-chip {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 4px;
+  font: 600 11px/1.2 var(--mono); cursor: pointer;
+  background: var(--warn-bg); color: #fcd34d; border: 1px solid var(--warn-bd);
+  transition: border-color .15s, background .15s;
+}
+.dc-sw-chip:hover { border-color: var(--ink); background: rgba(245, 158, 11, .28); }
+
+/* Console v3: Control Hub / Drafter / RAID Storage strip */
+.dc-ctrl-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 960px) { .dc-ctrl-strip { grid-template-columns: 1fr; } }
+.dc-ctrl-card {
+  padding: 10px 12px; border-radius: 8px;
+  background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.09);
+  display: grid; gap: 6px;
+}
+.dc-ctrl-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; }
+.dc-ctrl-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.dc-mini-badge {
+  padding: 2px 6px; border-radius: 4px; font: 600 10px/1.2 var(--mono);
+  border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05);
+}
+.dc-mini-badge.ok { color: #86efac; border-color: var(--ok-bd); background: var(--ok-bg); }
+.dc-mini-badge.down { color: #fca5a5; border-color: var(--crit-bd); background: var(--crit-bg); }
+.dc-mini-badge.info { color: #7dd3fc; border-color: var(--info-bd); background: var(--info-bg); }
+.dc-mini-badge.muted { opacity: .65; }
+.dc-mount-list { display: grid; gap: 4px; }
+.dc-mount-row { display: grid; grid-template-columns: 88px 1fr 158px; gap: 8px; align-items: center; font: 500 11px/1.2 var(--mono); }
+.dc-mount-val { white-space: nowrap; }
+.dc-mount-name { color: var(--steel); }
+.dc-mount-val { text-align: right; }
+.dc-mount-val.crit { color: #fca5a5; font-weight: 700; }
+.dc-mount-val.warn { color: #fcd34d; }
+.dc-mount-val.ok { color: #86efac; }
