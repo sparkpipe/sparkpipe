@@ -264,10 +264,11 @@ static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame 
 	const uint32_t rows = step->rows, heads = state->gdn_heads, exact = QwenExact(step), sms = step->multiprocessors, qkvz_w = state->gdn_channels + state->gdn_v;
 	const uint64_t replay = (uint64_t)layer->recurrent_index * c->verify_rows, ba_w = (uint64_t)heads + heads;
 	const bool prefill = CudaStagePrefillWave(step), nv4 = state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
-	const bool fused_qkvz = (nv4 || ((prefill || rows >= LM_SKINNY_ROWS_WIDE) && exact == 0u)) && step->tree == 0u;
+	const bool fp8_b1 = !nv4 && state->linear_bytes == 1u && rows == 1u && !prefill;
+	const bool fused_qkvz = (nv4 || fp8_b1 || ((prefill || rows >= LM_SKINNY_ROWS_WIDE) && exact == 0u)) && step->tree == 0u;
 	uint16_t *qkv_dst = step->commit == 0u ? state->replay_qkv + replay * state->gdn_channels : state->qkv;
 	uint16_t *ba_dst = step->commit == 0u ? state->replay_ba + replay * ba_w : state->ba;
-	if ( !nv4 && !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
+	if ( !nv4 && !fp8_b1 && !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
 	{
 		if ( state->linear_bytes == 2u )
 		{
@@ -547,9 +548,13 @@ static inline SparkStatus QwenFfn(QwenHybridState *state, const QwenHybridFrame 
 	if ( c->moe != 0u ) return QwenMoe(state, layer, step, 0u, step->rows, stream);
 	const uint32_t rows = step->rows, sms = step->multiprocessors, exact = QwenExact(step);
 	const bool prefill = CudaStagePrefillWave(step);
-	bool fused = rows == 1u && !prefill && state->linear_bytes == 2u &&
-		LmSkinnySwigluC(LM_FMT_BF16, layer->ffn_gate_up, state->normed,
-			state->intermediate, c->hidden, state->ffn_rows, stream) == LM_LAUNCH_OK;
+	const QwenQuantSwigluDesc qd = {
+		layer->ffn_gate_up, layer->ffn_gate_up_scale, 0, state->normed, state->intermediate, c->hidden, state->ffn_rows
+	};
+	bool fused = rows == 1u && !prefill && (state->linear_bytes == 2u
+		? LmSkinnySwigluC(LM_FMT_BF16, layer->ffn_gate_up, state->normed, state->intermediate, c->hidden, state->ffn_rows, stream) == LM_LAUNCH_OK
+		: ((state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 || state->linear_bytes == 1u) &&
+			QwenQuantSwigluRun(&qd, state->linear_codec != SPARK_WEIGHT_CODEC_NVFP4_E2M1, stream)));
 	if ( !fused && state->linear_bytes == 2u && c->hidden >= 256u && (c->hidden & 7u) == 0u && (state->ffn_rows & 1u) == 0u )
 	{
 		const bool use_mma = (prefill || (exact == 0u && rows >= LM_SKINNY_ROWS_WIDE)) && (c->hidden % 64u) == 0u;

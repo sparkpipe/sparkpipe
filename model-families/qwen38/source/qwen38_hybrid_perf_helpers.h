@@ -286,6 +286,39 @@ static inline bool QwenFp8SwigluRun(const QwenFp8SwigluDesc *d, SparkGpuStream s
 		(d->rows + 31u) >> 5u, (d->ffn_rows + 63u) >> 6u, 1u, 256u, 1u, 49152u, stream, ga, 1u) == SPARK_GPU_SUCCESS;
 }
 
+typedef struct QwenQuantSwigluDesc {
+	const uint8_t *weight;
+	const void *scale_data;
+	const float *scale_global;
+	const uint16_t *act;
+	uint16_t *out;
+	uint32_t k_dim;
+	uint32_t ffn_rows;
+} QwenQuantSwigluDesc;
+
+static inline bool QwenQuantSwigluRun(
+	const QwenQuantSwigluDesc *in, bool fp8, SparkGpuStream stream)
+{
+	const uint32_t align = fp8 ? 127u : 31u;
+	if ( in->weight == 0 || in->scale_data == 0 || in->act == 0 )
+		return false;
+	if ( in->out == 0 || (in->k_dim & align) != 0u || in->ffn_rows == 0u )
+		return false;
+	if ( (((uintptr_t)in->weight | (uintptr_t)in->act) & 15u) != 0u )
+		return false;
+	if ( ((uintptr_t)in->scale_data & 3u) != 0u )
+		return false;
+	LmWeightPrefetchNote(stream, in->weight, (uint64_t)in->ffn_rows * in->k_dim * (fp8 ? 2u : 1u));
+	const QwenQuantSwigluDesc d = {
+		in->weight, fp8 ? in->scale_data : (const uint8_t *)in->scale_data + sizeof(float),
+		fp8 ? 0 : (const float *)in->scale_data, in->act, in->out, in->k_dim, in->ffn_rows
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 48u, 8u) };
+	const uint32_t kid = fp8 ? (uint32_t)LINEARSKL2_std_linear_swiglu_fp8
+		: (uint32_t)LINEARSKL2_std_linear_swiglu_nvfp;
+	return LinearSkl2LaunchArgs(kid, (in->ffn_rows + 7u) >> 3u, 1u, 1u, 256u, 1u, 0u, stream, ga, 1u) == SPARK_GPU_SUCCESS;
+}
+
 typedef struct QwenPrepW1Desc {
 	const uint16_t *gathered;
 	const float *q_norm;

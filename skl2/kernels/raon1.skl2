@@ -1,4 +1,5 @@
 import "stdlib/math.skl2";
+import "moe_nvfp_b1.skl2";
 const R1_NEG_INF = 0xFF800000;
 const R1_LOG2E = 1.4426950408889634f;
 const R1_PAGE_SLOTS = 128;
@@ -659,14 +660,7 @@ instantiate raon1_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
     u32 rows, u32 experts, u32 first_expert, u32 local_experts, u32 top_k, f32 route_scale) {
     warp_sigmoid_topk_kernel_body(0, 4, 1, logits_f32, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, first_expert, local_experts);
 }
-macro r1_fp8_dot32(acc, wr, sr, b, a0, a1, a2, a3) {
-    reg f32 _sc = u32_as_f32(ldg8_persist(ptr_add(sr, b, 1)) << 23);
-    reg u32x4 _w0 = ldg128_stream(ptr_add(wr, b << 1, 16));
-    reg u32x4 _w1 = ldg128_stream(ptr_add(wr, (b << 1) + 1, 16));
-    mxfp8_dot16_bf16_acc(acc, _sc, _w0, a0, a1);
-    mxfp8_dot16_bf16_acc(acc, _sc, _w1, a2, a3);
-}
-@pdl @concept(moe) kernel[256, 80] raon1_moe_mxfp8_w1w3_256(
+@pdl @concept(moe) kernel[256, 48] raon1_moe_mxfp8_w1w3_256(
     global u8* w1, global u8* s1, global u8* w3, global u8* s3,
     global u16* act_bf16, global u32* route_idx, global u16* out_inter,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter, f32 beta, f32 lin_beta) {
@@ -676,23 +670,26 @@ macro r1_fp8_dot32(acc, wr, sr, b, a0, a1, a2, a3) {
     reg u64 a_row = ptr_add(act_bf16, mul_wide_u32(row, hidden), 2);
     reg u64 w1r = ptr_add(w1, er, hidden); reg u64 s1r = ptr_add(s1, er, sp);
     reg u64 w3r = ptr_add(w3, er, hidden); reg u64 s3r = ptr_add(s3, er, sp);
-    reg f32 ag = 0.0f; reg f32 au = 0.0f;
+    reg f32 gu[2]; gu[0] = 0.0f; gu[1] = 0.0f;
     for (reg u32 b = sw[2]; b < sp; b += 8) {
-        reg u32x4 a0 = ldg128_persist(ptr_add(a_row, b << 2, 16));
-        reg u32x4 a1 = ldg128_persist(ptr_add(a_row, (b << 2) + 1, 16));
-        reg u32x4 a2 = ldg128_persist(ptr_add(a_row, (b << 2) + 2, 16));
-        reg u32x4 a3 = ldg128_persist(ptr_add(a_row, (b << 2) + 3, 16));
-        r1_fp8_dot32(ag, w1r, s1r, b, a0, a1, a2, a3);
-        r1_fp8_dot32(au, w3r, s3r, b, a0, a1, a2, a3);
+        reg f32 sc[2];
+        sc[0] = u32_as_f32(ldg8_persist(ptr_add(s1r, b, 1)) << 23);
+        sc[1] = u32_as_f32(ldg8_persist(ptr_add(s3r, b, 1)) << 23);
+        reg u32x4 _wg = ldg128_stream(ptr_add(w1r, b << 1, 16));
+        reg u32x4 _wu = ldg128_stream(ptr_add(w3r, b << 1, 16));
+        fp8_pair(gu, sc, _wg, _wu, ptr_add(a_row, b << 2, 16));
+        _wg = ldg128_stream(ptr_add(w1r, (b << 1) + 1, 16));
+        _wu = ldg128_stream(ptr_add(w3r, (b << 1) + 1, 16));
+        fp8_pair(gu, sc, _wg, _wu, ptr_add(a_row, (b << 2) + 2, 16));
     }
-    lanes_reduce_sum(8, ag); lanes_reduce_sum(8, au);
+    lanes_reduce_sum(8, gu[0]); lanes_reduce_sum(8, gu[1]);
     if (sw[2] == 0 && sw[3] < inter) {
-        reg f32 y = 0.0f; situ_exact_f32(ag, au, beta, lin_beta, y);
+        reg f32 y = 0.0f; situ_exact_f32(gu[0], gu[1], beta, lin_beta, y);
         stg16(ptr_add(out_inter, mul_wide_u32(sw[0], inter) + u32_to_u64(sw[3]), 2), f32_to_bf16(y));
     }
     preexit();
 }
-@pdl @concept(moe) kernel[256, 80] raon1_moe_mxfp8_w2_acc_256(
+@pdl @concept(moe) kernel[256, 48] raon1_moe_mxfp8_w2_acc_256(
     global u8* w2, global u8* s2, global u16* inter_bf16, global u32* route_idx, global f32* route_wt,
     global u16* shared_bf16, global u16* out_bf16, u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter) {
     reg u32 sw[5]; moe_subwarp_row_init(4, 1, rows, hidden, sw); reg u32 sp = inter >> 5;
@@ -707,11 +704,11 @@ macro r1_fp8_dot32(acc, wr, sr, b, a0, a1, a2, a3) {
             reg u64 ar = ptr_add(inter_bf16, mul_wide_u32(slot, inter), 2);
             reg f32 dot = 0.0f;
             for (reg u32 b = sw[2]; b < sp; b += 16) {
-                reg u32x4 a0 = ldg128_persist(ptr_add(ar, b << 2, 16));
-                reg u32x4 a1 = ldg128_persist(ptr_add(ar, (b << 2) + 1, 16));
-                reg u32x4 a2 = ldg128_persist(ptr_add(ar, (b << 2) + 2, 16));
-                reg u32x4 a3 = ldg128_persist(ptr_add(ar, (b << 2) + 3, 16));
-                r1_fp8_dot32(dot, wr, sr, b, a0, a1, a2, a3);
+                reg f32 _sc = u32_as_f32(ldg8_persist(ptr_add(sr, b, 1)) << 23);
+                reg u32x4 _w = ldg128_stream(ptr_add(wr, b << 1, 16));
+                fp8_half(dot, _sc, _w, ptr_add(ar, b << 2, 16));
+                _w = ldg128_stream(ptr_add(wr, (b << 1) + 1, 16));
+                fp8_half(dot, _sc, _w, ptr_add(ar, (b << 2) + 2, 16));
             }
             tot = fma(dot, wt, tot);
         }

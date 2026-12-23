@@ -59,16 +59,15 @@ static inline int32_t LmStageSoftcap(float *v, uint64_t n, float cap, float sc, 
 static inline int32_t LmHeadFusedB1(
 	const LmStageHeadRows *h, const LmStageHeadCertified *c, SparkGpuStream s)
 {
-	if ( h->prenormed != 0u || h->norm_f32 == 0u )
+	if ( h->prenormed == 0u && (h->norm_f32 == 0u || ((uintptr_t)h->norm_weight & 31u) != 0u) )
 		return -1;
 	if ( h->hidden == 0u || h->hidden > 8192u || (h->hidden & 255u) != 0u )
 		return -1;
-	if ( (((uintptr_t)h->hidden_bf16 | (uintptr_t)h->normed_bf16) & 15u) != 0u )
-		return -1;
-	if ( ((uintptr_t)h->norm_weight & 31u) != 0u )
+	const void *src = h->prenormed != 0u ? h->normed_bf16 : h->hidden_bf16;
+	if ( (((uintptr_t)src | (uintptr_t)h->normed_bf16) & 15u) != 0u )
 		return -1;
 	const SlmFp8FusedArgs fa = {
-		s, h->hidden_bf16, h->norm_weight, h->normed_bf16, h->head_weight,
+		s, src, h->prenormed != 0u ? 0 : h->norm_weight, h->normed_bf16, h->head_weight,
 		c->payload, c->scale, c->norm, c->scratch, c->candidates, c->screened,
 		h->output_token, h->output_score, h->rank_offset, h->vocab_slice_rows,
 		h->hidden, h->norm_round_first, h->epsilon
