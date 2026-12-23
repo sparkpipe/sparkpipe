@@ -367,6 +367,49 @@ static bool gc4_emit_gate_ext(SpRankWriter *w, const SpCheckpoint *ckpt,
 
 #include "sparkpipe_pack_gigachat4_ops.h"
 
+static void gc4_fmt(char *s, char *d, uint32_t l, const char *sf, const char *df)
+{
+	if (s != 0) {
+		snprintf(s, SP_NAME_CAP, "model.layers.%u.%s", l, sf);
+	}
+	if (d != 0) {
+		snprintf(d, SPARK_NAMED_PACK_MAX_NAME_BYTES, "layers.%u.%s", l, df);
+	}
+}
+
+static bool gc4_emit_indexer(const Gc4Ctx *ctx, uint32_t l)
+{
+	const SpGc4Cfg *c = ctx->cfg;
+	const uint32_t h = c->hidden;
+	const uint32_t iq_rows = c->idx_heads * c->idx_dim;
+	char s[SP_NAME_CAP];
+	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	gc4_fmt(s, d, l, "self_attn.indexer.wq_b", "index_q");
+	const Gc4LinSpec iq = { s, d, iq_rows, c->q_lora, 0u, iq_rows, 0u, c->q_lora };
+	bool ok = gc4_emit_lin(ctx, &iq);
+	gc4_fmt(s, d, l, "self_attn.indexer.wk.weight", "index_k");
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d, c->idx_dim, h, 0u, c->idx_dim, false);
+	gc4_fmt(s, d, l, "self_attn.indexer.k_norm.weight", "index_k_norm");
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d, c->idx_dim, 1u, 0u, c->idx_dim, true);
+	gc4_fmt(s, d, l, "self_attn.indexer.weights_proj.weight", "index_weights");
+	return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d, c->idx_heads, h, 0u, c->idx_heads, false);
+}
+
+static bool gc4_emit_full_out(const Gc4Ctx *ctx, uint32_t l, uint32_t h0, uint32_t lh)
+{
+	const SpGc4Cfg *c = ctx->cfg;
+	const uint32_t h = c->hidden, vd = c->v_dim;
+	char s[SP_NAME_CAP], d1[SPARK_NAMED_PACK_MAX_NAME_BYTES], d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	gc4_fmt(s, d1, l, "self_attn.kv_b_proj", "attn_uk");
+	gc4_fmt(0, d2, l, 0, "attn_uv");
+	bool ok = SpDsaKvB(ctx->w, ctx->ckpt, s, d1, d2, c->heads, h0, lh, c->qk_nope, vd, c->kv_lora);
+	gc4_fmt(s, d1, l, "self_attn.gate_proj.weight", "attn_gate");
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->heads * vd, h, h0 * vd, lh * vd, false);
+	gc4_fmt(s, d1, l, "self_attn.o_proj", "attn_out");
+	const Gc4LinSpec ao = { s, d1, h, c->heads * vd, 0u, h, h0 * vd, lh * vd };
+	return ok && gc4_emit_lin(ctx, &ao);
+}
+
 static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
@@ -377,62 +420,20 @@ static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 	const uint32_t slot = c->kv_lora + c->qk_rope;
 	char s[SP_NAME_CAP];
 	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.q_a_proj", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_q_a", l);
+	gc4_fmt(s, d1, l, "self_attn.q_a_proj", "attn_q_a");
 	const Gc4LinSpec qa = { s, d1, c->q_lora, h, 0u, c->q_lora, 0u, h };
 	bool ok = gc4_emit_lin(ctx, &qa);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.q_a_layernorm", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_q_a_norm", l);
+	gc4_fmt(s, d1, l, "self_attn.q_a_layernorm", "attn_q_a_norm");
 	ok = ok && gc4_emit_norm(ctx, s, d1, c->q_lora);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.q_b_proj", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_q_b", l);
-	const Gc4LinSpec qb = {
-		s, d1, c->heads * qk, c->q_lora, h0 * qk, lh * qk, 0u, c->q_lora
-	};
+	gc4_fmt(s, d1, l, "self_attn.q_b_proj", "attn_q_b");
+	const Gc4LinSpec qb = { s, d1, c->heads * qk, c->q_lora, h0 * qk, lh * qk, 0u, c->q_lora };
 	ok = ok && gc4_emit_lin(ctx, &qb);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.kv_a_proj_with_mqa", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_kv_a", l);
+	gc4_fmt(s, d1, l, "self_attn.kv_a_proj_with_mqa", "attn_kv_a");
 	const Gc4LinSpec kva = { s, d1, slot, h, 0u, slot, 0u, h };
 	ok = ok && gc4_emit_lin(ctx, &kva);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.kv_a_layernorm", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_kv_a_norm", l);
+	gc4_fmt(s, d1, l, "self_attn.kv_a_layernorm", "attn_kv_a_norm");
 	ok = ok && gc4_emit_norm(ctx, s, d1, c->kv_lora);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.kv_b_proj", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_uk", l);
-	snprintf(d2, sizeof(d2), "layers.%u.attn_uv", l);
-	ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s, d1, d2, c->heads,
-		h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.gate_proj.weight", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_gate", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1,
-		c->heads * c->v_dim, h, h0 * c->v_dim, lh * c->v_dim, false);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.o_proj", l);
-	snprintf(d1, sizeof(d1), "layers.%u.attn_out", l);
-	const Gc4LinSpec ao = {
-		s, d1, h, c->heads * c->v_dim, 0u, h, h0 * c->v_dim, lh * c->v_dim
-	};
-	ok = ok && gc4_emit_lin(ctx, &ao);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.indexer.wq_b", l);
-	snprintf(d1, sizeof(d1), "layers.%u.index_q", l);
-	const Gc4LinSpec iq = {
-		s, d1, c->idx_heads * c->idx_dim, c->q_lora,
-		0u, c->idx_heads * c->idx_dim, 0u, c->q_lora
-	};
-	ok = ok && gc4_emit_lin(ctx, &iq);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.indexer.wk.weight", l);
-	snprintf(d1, sizeof(d1), "layers.%u.index_k", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->idx_dim, h,
-		0u, c->idx_dim, false);
-	snprintf(s, sizeof(s), "model.layers.%u.self_attn.indexer.k_norm.weight", l);
-	snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->idx_dim, 1u,
-		0u, c->idx_dim, true);
-	snprintf(s, sizeof(s),
-		"model.layers.%u.self_attn.indexer.weights_proj.weight", l);
-	snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
-	return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->idx_heads, h,
-		0u, c->idx_heads, false);
+	return ok && gc4_emit_full_out(ctx, l, h0, lh) && gc4_emit_indexer(ctx, l);
 }
 
 static bool gc4_emit_gdn_attn(const Gc4Ctx *ctx, uint32_t l)
@@ -478,40 +479,27 @@ static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 	const uint32_t h = c->hidden;
 	const uint32_t le = c->experts / ctx->tp;
 	const uint32_t exp0 = ctx->rank * le;
-	const uint32_t sh_rows = c->moe_inter / ctx->tp;
+	const uint32_t sr = c->moe_inter / ctx->tp;
 	char s1[SP_NAME_CAP];
 	char s2[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.weight", l);
-	snprintf(d, sizeof(d), "layers.%u.router", l);
-	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, s1, d, c->experts, h,
-		0u, c->experts, false);
-	snprintf(s1, sizeof(s1),
-		"model.layers.%u.mlp.gate.e_score_correction_bias", l);
-	snprintf(d, sizeof(d), "layers.%u.router_bias", l);
-	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d, c->experts, 0u,
-		c->experts, 0u);
-	snprintf(s1, sizeof(s1),
-		"model.layers.%u.mlp.shared_experts.gate_proj.weight", l);
-	snprintf(s2, sizeof(s2),
-		"model.layers.%u.mlp.shared_experts.up_proj.weight", l);
-	snprintf(d, sizeof(d), "layers.%u.shared_gate_up", l);
-	const Gc4GateSpec gu = {
-		s1, s2, d, c->moe_inter, h, ctx->rank * sh_rows, sh_rows
-	};
+	gc4_fmt(s1, d, l, "mlp.gate.weight", "router");
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, s1, d, c->experts, h, 0u, c->experts, false);
+	gc4_fmt(s1, d, l, "mlp.gate.e_score_correction_bias", "router_bias");
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d, c->experts, 0u, c->experts, 0u);
+	gc4_fmt(s1, d, l, "mlp.shared_experts.gate_proj.weight", "shared_gate_up");
+	gc4_fmt(s2, 0, l, "mlp.shared_experts.up_proj.weight", 0);
+	const Gc4GateSpec gu = { s1, s2, d, c->moe_inter, h, ctx->rank * sr, sr };
 	ok = ok && gc4_emit_gate_up(ctx, &gu);
-	snprintf(s1, sizeof(s1),
-		"model.layers.%u.mlp.shared_experts.down_proj.weight", l);
-	snprintf(d, sizeof(d), "layers.%u.shared_down", l);
-	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, s1, d, h, c->moe_inter,
-		ctx->rank * sh_rows, sh_rows);
-	snprintf(d, sizeof(d), "layers.%u.moe_w1", l);
+	gc4_fmt(s1, d, l, "mlp.shared_experts.down_proj.weight", "shared_down");
+	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, s1, d, h, c->moe_inter, ctx->rank * sr, sr);
+	gc4_fmt(0, d, l, 0, "moe_w1");
 	const Gc4ExpSpec e1 = { l, "gate_proj", d, exp0, le, c->moe_inter, h };
 	ok = ok && g_emit_exp(ctx, &e1);
-	snprintf(d, sizeof(d), "layers.%u.moe_w3", l);
+	gc4_fmt(0, d, l, 0, "moe_w3");
 	const Gc4ExpSpec e3 = { l, "up_proj", d, exp0, le, c->moe_inter, h };
 	ok = ok && g_emit_exp(ctx, &e3);
-	snprintf(d, sizeof(d), "layers.%u.moe_w2", l);
+	gc4_fmt(0, d, l, 0, "moe_w2");
 	const Gc4ExpSpec e2 = { l, "down_proj", d, exp0, le, h, c->moe_inter };
 	return ok && g_emit_exp(ctx, &e2);
 }
@@ -632,11 +620,10 @@ static bool gc4_parse_cli(int32_t argc, char **argv, Gc4PackArgs *a)
 			return false;
 		}
 	}
-	const bool tp_ok = a->tp == 1u || a->tp == 2u || a->tp == 4u ||
-		a->tp == 8u || a->tp == 16u;
-	if (!aok || a->source_dir == 0 || a->out_dir == 0 ||
-		!SpIsSafeName(a->pack_name) || !tp_ok ||
-		a->only_rank >= (int32_t)a->tp) {
+	const bool tp_ok = a->tp >= 1u && a->tp <= 16u && (a->tp & (a->tp - 1u)) == 0u;
+	const bool bad_io = !aok || a->source_dir == 0 || a->out_dir == 0;
+	const bool bad_cfg = !SpIsSafeName(a->pack_name) || !tp_ok || a->only_rank >= (int32_t)a->tp;
+	if (bad_io || bad_cfg) {
 		fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> "
 			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--name gigachat4] "
 			"[--expert-dtype auto|bf16|fp8|nvfp4]\n");
@@ -763,60 +750,80 @@ static bool gc4_emit_mtp_norms(const Gc4Ctx *ctx, uint32_t ml)
 	return ok;
 }
 
-static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
+static bool gc4_emit_mtp_attn(const Gc4Ctx *ctx, uint32_t ml)
 {
 	const SpGc4Cfg *c = ctx->cfg;
 	const uint32_t h = c->hidden;
 	const uint32_t qk = c->qk_nope + c->qk_rope;
 	const uint32_t slot = c->kv_lora + c->qk_rope;
+	const uint32_t hv = c->heads * c->v_dim;
+	char s[SP_NAME_CAP];
+	gc4_fmt(s, 0, ml, "self_attn.q_a_proj", 0);
+	const Gc4LinSpec qa = { s, "mtp.attn_q_a", c->q_lora, h, 0u, c->q_lora, 0u, h };
+	bool ok = gc4_emit_lin(ctx, &qa);
+	gc4_fmt(s, 0, ml, "self_attn.q_b_proj", 0);
+	const Gc4LinSpec qb = { s, "mtp.attn_q_b", c->heads * qk, c->q_lora, 0u, c->heads * qk, 0u, c->q_lora };
+	ok = ok && gc4_emit_lin(ctx, &qb);
+	gc4_fmt(s, 0, ml, "self_attn.kv_a_proj_with_mqa", 0);
+	const Gc4LinSpec kva = { s, "mtp.attn_kv_a", slot, h, 0u, slot, 0u, h };
+	ok = ok && gc4_emit_lin(ctx, &kva);
+	gc4_fmt(s, 0, ml, "self_attn.kv_b_proj", 0);
+	ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s, "mtp.attn_uk", "mtp.attn_uv",
+		c->heads, 0u, c->heads, c->qk_nope, c->v_dim, c->kv_lora);
+	gc4_fmt(s, 0, ml, "self_attn.gate_proj.weight", 0);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, "mtp.attn_gate", hv, h, 0u, hv, false);
+	gc4_fmt(s, 0, ml, "self_attn.o_proj", 0);
+	const Gc4LinSpec ao = { s, "mtp.attn_out", h, hv, 0u, h, 0u, hv };
+	return ok && gc4_emit_lin(ctx, &ao);
+}
+
+static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
+{
+	const SpGc4Cfg *c = ctx->cfg;
+	const uint32_t h = c->hidden;
 	char s1[SP_NAME_CAP];
 	char s2[SP_NAME_CAP];
 	bool ok = gc4_emit_yarn(ctx->w, c);
-	snprintf(s1, sizeof(s1), "model.layers.%u.embed_tokens.weight", ml);
+	gc4_fmt(s1, 0, ml, "embed_tokens.weight", 0);
 	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt,
 		SpFindTensor(ctx->ckpt, s1) != 0 ? s1 : "model.embed_tokens.weight",
 		"mtp.embed", c->vocab, h, 0u, c->vocab, false);
-	snprintf(s1, sizeof(s1), "model.layers.%u.shared_head.head.weight", ml);
+	gc4_fmt(s1, 0, ml, "shared_head.head.weight", 0);
 	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt,
 		SpFindTensor(ctx->ckpt, s1) != 0 ? s1 : "lm_head.weight",
 		"mtp.head", c->vocab, h, 0u, c->vocab, false);
-	snprintf(s1, sizeof(s1), "model.layers.%u.eh_proj.weight", ml);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.eh_proj",
-		h, 2u * h, 0u, h, false);
-	ok = ok && gc4_emit_mtp_norms(ctx, ml);
-	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_a_proj", ml);
-	const Gc4LinSpec qa = { s1, "mtp.attn_q_a", c->q_lora, h, 0u, c->q_lora, 0u, h };
-	ok = ok && gc4_emit_lin(ctx, &qa);
-	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_b_proj", ml);
-	const Gc4LinSpec qb = {
-		s1, "mtp.attn_q_b", c->heads * qk, c->q_lora,
-		0u, c->heads * qk, 0u, c->q_lora
-	};
-	ok = ok && gc4_emit_lin(ctx, &qb);
-	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_a_proj_with_mqa", ml);
-	const Gc4LinSpec kva = { s1, "mtp.attn_kv_a", slot, h, 0u, slot, 0u, h };
-	ok = ok && gc4_emit_lin(ctx, &kva);
-	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_b_proj", ml);
-	ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s1, "mtp.attn_uk",
-		"mtp.attn_uv", c->heads, 0u, c->heads, c->qk_nope, c->v_dim, c->kv_lora);
-	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.gate_proj.weight", ml);
-	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.attn_gate",
-		c->heads * c->v_dim, h, 0u, c->heads * c->v_dim, false);
-	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.o_proj", ml);
-	const Gc4LinSpec ao = {
-		s1, "mtp.attn_out", h, c->heads * c->v_dim,
-		0u, h, 0u, c->heads * c->v_dim
-	};
-	ok = ok && gc4_emit_lin(ctx, &ao);
-	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate_proj.weight", ml);
-	snprintf(s2, sizeof(s2), "model.layers.%u.mlp.up_proj.weight", ml);
-	const Gc4GateSpec gu = {
-		s1, s2, "mtp.ffn_gate_up", c->dense_inter, h, 0u, c->dense_inter
-	};
+	gc4_fmt(s1, 0, ml, "eh_proj.weight", 0);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.eh_proj", h, 2u * h, 0u, h, false);
+	ok = ok && gc4_emit_mtp_norms(ctx, ml) && gc4_emit_mtp_attn(ctx, ml);
+	gc4_fmt(s1, 0, ml, "mlp.gate_proj.weight", 0);
+	gc4_fmt(s2, 0, ml, "mlp.up_proj.weight", 0);
+	const Gc4GateSpec gu = { s1, s2, "mtp.ffn_gate_up", c->dense_inter, h, 0u, c->dense_inter };
 	ok = ok && gc4_emit_gate_up(ctx, &gu);
-	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", ml);
-	return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.ffn_down",
-		h, c->dense_inter, 0u, h, false);
+	gc4_fmt(s1, 0, ml, "mlp.down_proj.weight", 0);
+	return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.ffn_down", h, c->dense_inter, 0u, h, false);
+}
+
+static bool gc4_finish_mtp(SpRankWriter *w, const SpGc4Cfg *c, bool is_fp8, bool ok)
+{
+	char cfg[1024];
+	snprintf(cfg, sizeof(cfg),
+		"{\"checkpoint_config\":{\"vocab_size\":%u,\"hidden_size\":%u,"
+		"\"num_attention_heads\":%u,\"q_lora_rank\":%u,\"kv_lora_rank\":%u,"
+		"\"qk_nope_head_dim\":%u,\"qk_rope_head_dim\":%u,\"v_head_dim\":%u,"
+		"\"intermediate_size\":%u,\"is_fp8\":%u,\"rms_norm_eps\":%.8g,"
+		"\"final_logit_softcapping\":%.8g}}",
+		c->vocab, c->hidden, c->heads, c->q_lora, c->kv_lora, c->qk_nope, c->qk_rope,
+		c->v_dim, c->dense_inter, is_fp8 ? 1u : 0u, (double)c->rms_eps, (double)c->softcap);
+	if (ok) {
+		ok = SpWriterFinalizeWithConfig(w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
+	}
+	if (!ok) {
+		SpWriterCleanupPayload(w);
+	} else {
+		printf("WROTE %s tensors=%zu codec=%s\n", w->final_path, w->entry_count, is_fp8 ? "fp8" : "bf16");
+	}
+	gc4_free(w->entries);
+	return ok;
 }
 
 static int32_t SpGigaChatMtp(int32_t argc, char **argv)
@@ -835,8 +842,7 @@ static int32_t SpGigaChatMtp(int32_t argc, char **argv)
 		return 1;
 	}
 	char probe_name[SP_NAME_CAP];
-	snprintf(probe_name, sizeof(probe_name),
-		"model.layers.%u.self_attn.q_a_proj.weight", c.layers);
+	gc4_fmt(probe_name, 0, c.layers, "self_attn.q_a_proj.weight", 0);
 	const SpTensorMeta *probe = SpFindTensor(&ckpt, probe_name);
 	const bool is_fp8 = probe != 0 && probe->dtype == SP_DTYPE_F8_E4M3;
 	const size_t olen = strlen(a.out_arg);
@@ -853,28 +859,7 @@ static int32_t SpGigaChatMtp(int32_t argc, char **argv)
 	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
 	w.payload_fp = fopen(w.payload_path, "wb");
 	const Gc4Ctx ctx = { &w, &ckpt, &c, 0u, 1u, is_fp8, 0u };
-	bool ok = w.payload_fp != 0 && gc4_emit_mtp_body(&ctx, c.layers);
-	char cfg[1024];
-	snprintf(cfg, sizeof(cfg),
-		"{\"checkpoint_config\":{\"vocab_size\":%u,\"hidden_size\":%u,"
-		"\"num_attention_heads\":%u,\"q_lora_rank\":%u,\"kv_lora_rank\":%u,"
-		"\"qk_nope_head_dim\":%u,\"qk_rope_head_dim\":%u,\"v_head_dim\":%u,"
-		"\"intermediate_size\":%u,\"is_fp8\":%u,\"rms_norm_eps\":%.8g,"
-		"\"final_logit_softcapping\":%.8g}}",
-		c.vocab, c.hidden, c.heads, c.q_lora, c.kv_lora, c.qk_nope, c.qk_rope,
-		c.v_dim, c.dense_inter, is_fp8 ? 1u : 0u, (double)c.rms_eps,
-		(double)c.softcap);
-	if (ok) {
-		ok = SpWriterFinalizeWithConfig(&w, cfg,
-			is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-	}
-	if (!ok) {
-		SpWriterCleanupPayload(&w);
-	} else {
-		printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count,
-			is_fp8 ? "fp8" : "bf16");
-	}
-	gc4_free(w.entries);
+	const bool ok = gc4_finish_mtp(&w, &c, is_fp8, w.payload_fp != 0 && gc4_emit_mtp_body(&ctx, c.layers));
 	SpCheckpointDestroy(&ckpt);
 	return ok ? 0 : 1;
 }

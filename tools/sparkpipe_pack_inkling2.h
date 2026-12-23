@@ -233,13 +233,32 @@ static bool ink_emit_f32_cols(const InkCtx *ctx, const InkColSpec *sp)
 	return ok;
 }
 
+typedef struct {
+	const uint8_t *sc_base;
+	const float *gs;
+	const char *dst;
+	uint64_t one_sc_b;
+	uint32_t local_e;
+} InkNvfp4Sc;
+
+static void ink_fmt(char *s, char *d, uint32_t l, const char *sf, const char *df)
+{
+	if (s != 0) {
+		snprintf(s, SP_NAME_CAP, "model.llm.layers.%u.%s", l, sf);
+	}
+	if (d != 0) {
+		snprintf(d, SPARK_NAMED_PACK_MAX_NAME_BYTES, "layers.%u.%s", l, df);
+	}
+}
+
 static bool ink_deinterleave(SpRankWriter *w, const InkDeintSpec *sp)
 {
-	const uint64_t gs_b = sp->gs != 0
-		? (uint64_t)sp->local_e * sizeof(float) : 0u;
-	const uint64_t body_b = (uint64_t)sp->local_e * sp->inter * sp->row_bytes;
-	const uint64_t tot_b = gs_b + body_b;
-	const uint64_t src_eb = (uint64_t)(2u * sp->inter) * sp->row_bytes;
+	const uint32_t le = sp->local_e;
+	const uint32_t inter = sp->inter;
+	const uint64_t rb = sp->row_bytes;
+	const uint64_t gs_b = sp->gs != 0 ? (uint64_t)le * sizeof(float) : 0u;
+	const uint64_t tot_b = gs_b + (uint64_t)le * inter * rb;
+	const uint64_t eb = (uint64_t)inter * rb;
 	uint8_t *b1 = (uint8_t *)ink_alloc((size_t)tot_b);
 	uint8_t *b3 = (uint8_t *)ink_alloc((size_t)tot_b);
 	if (b1 == 0 || b3 == 0) {
@@ -251,45 +270,38 @@ static bool ink_deinterleave(SpRankWriter *w, const InkDeintSpec *sp)
 		memcpy(b1, sp->gs, (size_t)gs_b);
 		memcpy(b3, sp->gs, (size_t)gs_b);
 	}
-	for (uint32_t e = 0u; e < sp->local_e; ++e) {
-		const uint8_t *se = sp->src_base + (uint64_t)e * src_eb;
-		uint8_t *d1 = b1 + gs_b + (uint64_t)e * sp->inter * sp->row_bytes;
-		uint8_t *d3 = b3 + gs_b + (uint64_t)e * sp->inter * sp->row_bytes;
-		for (uint32_t i = 0u; i < sp->inter; ++i) {
-			memcpy(d1 + (uint64_t)i * sp->row_bytes,
-				se + (uint64_t)(2u * i) * sp->row_bytes, (size_t)sp->row_bytes);
-			memcpy(d3 + (uint64_t)i * sp->row_bytes,
-				se + (uint64_t)(2u * i + 1u) * sp->row_bytes,
-				(size_t)sp->row_bytes);
+	for (uint32_t e = 0u; e < le; ++e) {
+		const uint8_t *se = sp->src_base + (uint64_t)e * 2u * eb;
+		uint8_t *d1 = b1 + gs_b + (uint64_t)e * eb;
+		uint8_t *d3 = b3 + gs_b + (uint64_t)e * eb;
+		for (uint32_t i = 0u; i < inter; ++i) {
+			memcpy(d1 + (uint64_t)i * rb, se + (uint64_t)(2u * i) * rb, (size_t)rb);
+			memcpy(d3 + (uint64_t)i * rb, se + (uint64_t)(2u * i + 1u) * rb, (size_t)rb);
 		}
 	}
-	uint32_t sh3[3] = { sp->local_e, sp->inter, (uint32_t)sp->row_bytes };
+	uint32_t sh3[3] = { le, inter, (uint32_t)rb };
 	uint32_t sh1[1] = { (uint32_t)tot_b };
 	const uint32_t *sh = sp->gs != 0 ? sh1 : sh3;
 	const uint32_t ndim = sp->gs != 0 ? 1u : 3u;
-	const bool ok = SpWriterAppendEntry(w, sp->dst1, "u8", sh, ndim,
-		b1, (size_t)tot_b, false, 0.0f) &&
-		SpWriterAppendEntry(w, sp->dst3, "u8", sh, ndim,
-			b3, (size_t)tot_b, false, 0.0f);
+	const bool ok = SpWriterAppendEntry(w, sp->dst1, "u8", sh, ndim, b1, (size_t)tot_b, false, 0.0f) &&
+		SpWriterAppendEntry(w, sp->dst3, "u8", sh, ndim, b3, (size_t)tot_b, false, 0.0f);
 	ink_free(b1);
 	ink_free(b3);
 	return ok;
 }
 
-static bool ink_emit_nvfp4_sc(SpRankWriter *w, const uint8_t *sc_base,
-	const float *gs, const char *dst, uint64_t one_sc_b, uint32_t local_e)
+static bool ink_emit_nvfp4_sc(SpRankWriter *w, const InkNvfp4Sc *s)
 {
-	const uint64_t gs_b = (uint64_t)local_e * sizeof(float);
-	const uint64_t tot_b = gs_b + (uint64_t)local_e * one_sc_b;
+	const uint64_t gs_b = (uint64_t)s->local_e * sizeof(float);
+	const uint64_t tot_b = gs_b + (uint64_t)s->local_e * s->one_sc_b;
 	uint8_t *buf = (uint8_t *)ink_alloc((size_t)tot_b);
 	if (buf == 0) {
 		return false;
 	}
-	memcpy(buf, gs, (size_t)gs_b);
-	memcpy(buf + gs_b, sc_base, (size_t)((uint64_t)local_e * one_sc_b));
+	memcpy(buf, s->gs, (size_t)gs_b);
+	memcpy(buf + gs_b, s->sc_base, (size_t)((uint64_t)s->local_e * s->one_sc_b));
 	uint32_t sh1[1] = { (uint32_t)tot_b };
-	const bool ok = SpWriterAppendEntry(w, dst, "u8", sh1, 1u,
-		buf, (size_t)tot_b, false, 0.0f);
+	const bool ok = SpWriterAppendEntry(w, s->dst, "u8", sh1, 1u, buf, (size_t)tot_b, false, 0.0f);
 	ink_free(buf);
 	return ok;
 }
@@ -319,134 +331,107 @@ static bool ink_load_gscales(const InkCtx *ctx, const char *amax_name,
 	return true;
 }
 
+static bool ink_nvfp4_sc_dtype(const SpTensorMeta *t)
+{
+	return t != 0 && (t->dtype == SP_DTYPE_U8 || t->dtype == SP_DTYPE_F8_E4M3);
+}
+
+static const uint8_t *ink_exp_raw(const InkCtx *ctx, uint32_t l,
+	const char *sf, uint64_t bytes, bool nvfp4_sc)
+{
+	char sn[SP_NAME_CAP];
+	ink_fmt(sn, 0, l, sf, 0);
+	const SpTensorMeta *t = SpNeedTensor(ctx->ckpt, sn);
+	if (t == 0) {
+		return 0;
+	}
+	const bool ok_dt = nvfp4_sc ? ink_nvfp4_sc_dtype(t)
+		: (t->dtype == SP_DTYPE_U8 || t->dtype == SP_DTYPE_F8_E4M3);
+	return ok_dt ? SpRawBytes(ctx->ckpt, t, bytes) : 0;
+}
+
+static bool ink_emit_w13_pair(const InkCtx *ctx, uint32_t l,
+	const uint8_t *raw, uint32_t rb, const float *gs)
+{
+	const SpInk2Cfg *c = ctx->cfg;
+	const uint32_t le = c->experts / ctx->tp, e0 = ctx->rank * le;
+	const uint64_t eb = (uint64_t)(2u * c->inter) * rb;
+	const bool is_sc = rb < c->hidden / 2u;
+	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES], d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	ink_fmt(0, d1, l, 0, is_sc ? "mlp.w1_scale" : "mlp.w1");
+	ink_fmt(0, d3, l, 0, is_sc ? "mlp.w3_scale" : "mlp.w3");
+	const InkDeintSpec sp = { raw + (uint64_t)e0 * eb, d1, d3, le, c->inter, rb, gs };
+	return ink_deinterleave(ctx->w, &sp);
+}
+
 static bool ink_emit_exp_fp8(const InkCtx *ctx, uint32_t l,
 	const SpTensorMeta *tw13)
 {
 	const SpInk2Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t inter = c->inter;
-	const uint32_t e_tot = c->experts;
-	const uint32_t le = e_tot / ctx->tp;
-	const uint32_t e0 = ctx->rank * le;
+	const uint32_t h = c->hidden, inter = c->inter, e_tot = c->experts;
+	const uint32_t le = e_tot / ctx->tp, e0 = ctx->rank * le;
 	const uint64_t w13_eb = (uint64_t)(2u * inter) * h;
 	const uint64_t s13_eb = (uint64_t)(2u * inter) * (h / 32u);
 	const uint64_t w2_eb = (uint64_t)h * inter;
 	const uint64_t s2_eb = (uint64_t)h * (inter / 32u);
-	char sn[SP_NAME_CAP];
-	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	char d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES], d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	*ctx->mxfp8_mask |= (1ull << l);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l);
-	const SpTensorMeta *ts13 = SpNeedTensor(ctx->ckpt, sn);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l);
-	const SpTensorMeta *tw2 = SpNeedTensor(ctx->ckpt, sn);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l);
-	const SpTensorMeta *ts2 = SpNeedTensor(ctx->ckpt, sn);
 	const uint8_t *rw13 = SpRawBytes(ctx->ckpt, tw13, (uint64_t)e_tot * w13_eb);
-	const uint8_t *rs13 = (ts13 && ts13->dtype == SP_DTYPE_U8)
-		? SpRawBytes(ctx->ckpt, ts13, (uint64_t)e_tot * s13_eb) : 0;
-	const uint8_t *rw2 = (tw2 && tw2->dtype == SP_DTYPE_F8_E4M3)
-		? SpRawBytes(ctx->ckpt, tw2, (uint64_t)e_tot * w2_eb) : 0;
-	const uint8_t *rs2 = (ts2 && ts2->dtype == SP_DTYPE_U8)
-		? SpRawBytes(ctx->ckpt, ts2, (uint64_t)e_tot * s2_eb) : 0;
+	const uint8_t *rs13 = ink_exp_raw(ctx, l, "mlp.experts.w13_weight_scale", (uint64_t)e_tot * s13_eb, false);
+	const uint8_t *rw2 = ink_exp_raw(ctx, l, "mlp.experts.w2_weight", (uint64_t)e_tot * w2_eb, false);
+	const uint8_t *rs2 = ink_exp_raw(ctx, l, "mlp.experts.w2_weight_scale", (uint64_t)e_tot * s2_eb, false);
 	if (!rw13 || !rs13 || !rw2 || !rs2) {
 		return false;
 	}
-	snprintf(d1, sizeof(d1), "layers.%u.mlp.w1", l);
-	snprintf(d3, sizeof(d3), "layers.%u.mlp.w3", l);
-	const InkDeintSpec sw = {
-		rw13 + (uint64_t)e0 * w13_eb, d1, d3, le, inter, h, 0
-	};
-	if (!ink_deinterleave(ctx->w, &sw)) {
-		return false;
-	}
-	snprintf(d1, sizeof(d1), "layers.%u.mlp.w1_scale", l);
-	snprintf(d3, sizeof(d3), "layers.%u.mlp.w3_scale", l);
-	const InkDeintSpec ss = {
-		rs13 + (uint64_t)e0 * s13_eb, d1, d3, le, inter, h / 32u, 0
-	};
-	if (!ink_deinterleave(ctx->w, &ss)) {
-		return false;
-	}
-	uint32_t sh_w2[3] = { le, h, inter };
-	uint32_t sh_s2[3] = { le, h, inter / 32u };
-	snprintf(d1, sizeof(d1), "layers.%u.mlp.w2", l);
-	snprintf(d3, sizeof(d3), "layers.%u.mlp.w2_scale", l);
-	return SpWriterAppendEntry(ctx->w, d1, "u8", sh_w2, 3u,
-		rw2 + (uint64_t)e0 * w2_eb, (size_t)((uint64_t)le * w2_eb),
-		false, 0.0f) &&
-		SpWriterAppendEntry(ctx->w, d3, "u8", sh_s2, 3u,
-			rs2 + (uint64_t)e0 * s2_eb, (size_t)((uint64_t)le * s2_eb),
-			false, 0.0f);
+	bool ok = ink_emit_w13_pair(ctx, l, rw13, h, 0) &&
+		ink_emit_w13_pair(ctx, l, rs13, h / 32u, 0);
+	uint32_t sh_w2[3] = { le, h, inter }, sh_s2[3] = { le, h, inter / 32u };
+	ink_fmt(0, d1, l, 0, "mlp.w2");
+	ink_fmt(0, d3, l, 0, "mlp.w2_scale");
+	return ok && SpWriterAppendEntry(ctx->w, d1, "u8", sh_w2, 3u, rw2 + (uint64_t)e0 * w2_eb,
+		(size_t)((uint64_t)le * w2_eb), false, 0.0f) &&
+		SpWriterAppendEntry(ctx->w, d3, "u8", sh_s2, 3u, rs2 + (uint64_t)e0 * s2_eb,
+			(size_t)((uint64_t)le * s2_eb), false, 0.0f);
 }
 
-static bool ink_nvfp4_sc_dtype(const SpTensorMeta *t)
+
+static bool ink_load_exp_gscales(const InkCtx *ctx, uint32_t l, float *gs13, float *gs2)
 {
-	return t != 0 && (t->dtype == SP_DTYPE_U8 || t->dtype == SP_DTYPE_F8_E4M3);
+	char s1[SP_NAME_CAP], s2[SP_NAME_CAP];
+	ink_fmt(s1, 0, l, "mlp.experts.w13_weight_amax", 0);
+	ink_fmt(s2, 0, l, "mlp.experts.w13_weight_outer_scale_denominator", 0);
+	if (!ink_load_gscales(ctx, s1, s2, gs13)) {
+		return false;
+	}
+	ink_fmt(s1, 0, l, "mlp.experts.w2_weight_amax", 0);
+	ink_fmt(s2, 0, l, "mlp.experts.w2_weight_outer_scale_denominator", 0);
+	return ink_load_gscales(ctx, s1, s2, gs2);
 }
 
 static bool ink_emit_exp_nvfp4(const InkCtx *ctx, uint32_t l,
 	const SpTensorMeta *tw13)
 {
 	const SpInk2Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t inter = c->inter;
-	const uint32_t e_tot = c->experts;
-	const uint32_t le = e_tot / ctx->tp;
-	const uint32_t e0 = ctx->rank * le;
-	const uint64_t w13_eb = (uint64_t)(2u * inter) * (h / 2u);
-	const uint64_t s13_eb = (uint64_t)(2u * inter) * (h / 16u);
-	const uint64_t w2_eb = (uint64_t)h * (inter / 2u);
-	const uint64_t s2_eb = (uint64_t)h * (inter / 16u);
-	char sn[SP_NAME_CAP];
-	char s2[SP_NAME_CAP];
-	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	char d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l);
-	const SpTensorMeta *ts13 = SpNeedTensor(ctx->ckpt, sn);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l);
-	const SpTensorMeta *tw2 = SpNeedTensor(ctx->ckpt, sn);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l);
-	const SpTensorMeta *ts2 = SpNeedTensor(ctx->ckpt, sn);
-	const uint8_t *rw13 = SpRawBytes(ctx->ckpt, tw13, (uint64_t)e_tot * w13_eb);
-	const uint8_t *rs13 = ink_nvfp4_sc_dtype(ts13)
-		? SpRawBytes(ctx->ckpt, ts13, (uint64_t)e_tot * s13_eb) : 0;
-	const uint8_t *rw2 = (tw2 && tw2->dtype == SP_DTYPE_U8)
-		? SpRawBytes(ctx->ckpt, tw2, (uint64_t)e_tot * w2_eb) : 0;
-	const uint8_t *rs2 = ink_nvfp4_sc_dtype(ts2)
-		? SpRawBytes(ctx->ckpt, ts2, (uint64_t)e_tot * s2_eb) : 0;
+	const uint32_t h = c->hidden, inter = c->inter, le = c->experts / ctx->tp, e0 = ctx->rank * le;
+	const uint64_t et = c->experts, w2_eb = (uint64_t)h * (inter / 2u), s2_eb = (uint64_t)h * (inter / 16u);
+	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES], d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	const uint8_t *rw13 = SpRawBytes(ctx->ckpt, tw13, et * inter * h);
+	const uint8_t *rs13 = ink_exp_raw(ctx, l, "mlp.experts.w13_weight_scale", et * inter * (h / 8u), true);
+	const uint8_t *rw2 = ink_exp_raw(ctx, l, "mlp.experts.w2_weight", et * w2_eb, false);
+	const uint8_t *rs2 = ink_exp_raw(ctx, l, "mlp.experts.w2_weight_scale", et * s2_eb, true);
 	float *gs13 = (float *)ink_alloc((size_t)le * sizeof(float));
 	float *gs2 = (float *)ink_alloc((size_t)le * sizeof(float));
-	bool ok = gs13 != 0 && gs2 != 0 && rw13 != 0 && rs13 != 0 &&
-		rw2 != 0 && rs2 != 0;
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_amax", l);
-	snprintf(s2, sizeof(s2),
-		"model.llm.layers.%u.mlp.experts.w13_weight_outer_scale_denominator", l);
-	ok = ok && ink_load_gscales(ctx, sn, s2, gs13);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_amax", l);
-	snprintf(s2, sizeof(s2),
-		"model.llm.layers.%u.mlp.experts.w2_weight_outer_scale_denominator", l);
-	ok = ok && ink_load_gscales(ctx, sn, s2, gs2);
-	snprintf(d1, sizeof(d1), "layers.%u.mlp.w1", l);
-	snprintf(d3, sizeof(d3), "layers.%u.mlp.w3", l);
-	const InkDeintSpec sw = {
-		rw13 + (uint64_t)e0 * w13_eb, d1, d3, le, inter, h / 2u, 0
-	};
-	ok = ok && ink_deinterleave(ctx->w, &sw);
-	snprintf(d1, sizeof(d1), "layers.%u.mlp.w1_scale", l);
-	snprintf(d3, sizeof(d3), "layers.%u.mlp.w3_scale", l);
-	const InkDeintSpec ss = {
-		rs13 + (uint64_t)e0 * s13_eb, d1, d3, le, inter, h / 16u, gs13
-	};
-	ok = ok && ink_deinterleave(ctx->w, &ss);
+	bool ok = gs13 && gs2 && rw13 && rs13;
+	ok = ok && rw2 && rs2 && ink_load_exp_gscales(ctx, l, gs13, gs2);
+	ok = ok && ink_emit_w13_pair(ctx, l, rw13, h / 2u, 0) &&
+		ink_emit_w13_pair(ctx, l, rs13, h / 16u, gs13);
 	uint32_t sh_w2[3] = { le, h, inter / 2u };
-	snprintf(d1, sizeof(d1), "layers.%u.mlp.w2", l);
-	snprintf(d3, sizeof(d3), "layers.%u.mlp.w2_scale", l);
-	ok = ok && SpWriterAppendEntry(ctx->w, d1, "u8", sh_w2, 3u,
-		rw2 + (uint64_t)e0 * w2_eb, (size_t)((uint64_t)le * w2_eb),
-		false, 0.0f);
-	ok = ok && ink_emit_nvfp4_sc(ctx->w, rs2 + (uint64_t)e0 * s2_eb,
-		gs2, d3, s2_eb, le);
+	ink_fmt(0, d1, l, 0, "mlp.w2");
+	ink_fmt(0, d3, l, 0, "mlp.w2_scale");
+	ok = ok && SpWriterAppendEntry(ctx->w, d1, "u8", sh_w2, 3u, rw2 + (uint64_t)e0 * w2_eb,
+		(size_t)((uint64_t)le * w2_eb), false, 0.0f);
+	const InkNvfp4Sc sc = { rs2 + (uint64_t)e0 * s2_eb, gs2, d3, s2_eb, le };
+	ok = ok && ink_emit_nvfp4_sc(ctx->w, &sc);
 	ink_free(gs13);
 	ink_free(gs2);
 	return ok;
@@ -545,108 +530,86 @@ static bool ink_emit_norms(const InkCtx *ctx, uint32_t l, bool is_full)
 	return ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
 }
 
+static bool ink_emit_attn_tail(const InkCtx *ctx, uint32_t l, uint32_t qh0, uint32_t lh)
+{
+	const SpInk2Cfg *c = ctx->cfg;
+	const uint32_t h = c->hidden, hd = c->head_dim, dr = c->d_rel;
+	const uint32_t qw = c->heads * hd, rw = c->heads * dr;
+	char sn[SP_NAME_CAP], dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	ink_fmt(sn, dn, l, "attn.attn_sink_proj.weight", "attn.sink_proj");
+	bool ok = SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, c->heads, h, qh0, lh);
+	ink_fmt(sn, dn, l, "attn.wo_ud.weight", "attn.o_proj");
+	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h, qw, qh0 * hd, lh * hd);
+	ink_fmt(sn, dn, l, "attn.q_l2_clip.scale", "attn.q_clip_scale");
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, qw, qh0 * hd, lh, hd);
+	ink_fmt(sn, dn, l, "attn.rel_l2_clip.scale", "attn.rel_clip_scale");
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, rw, qh0 * dr, lh, dr);
+	ink_fmt(sn, dn, l, "attn.rel_logits_proj.proj", "attn.rel_proj_t");
+	return ok && SpEmitTranspose(ctx->w, ctx->ckpt, sn, dn, dr, c->rel_extent, false);
+}
+
 static bool ink_emit_attn_proj(const InkCtx *ctx, uint32_t l)
 {
 	const SpInk2Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t hd = c->head_dim;
-	const uint32_t dr = c->d_rel;
-	const uint32_t lh = c->heads / ctx->tp;
-	const uint32_t qh0 = ctx->rank * lh;
+	const uint32_t h = c->hidden, hd = c->head_dim, dr = c->d_rel;
+	const uint32_t lh = c->heads / ctx->tp, qh0 = ctx->rank * lh;
 	const uint32_t lkvh = ctx->tp >= c->kv_heads ? 1u : (c->kv_heads / ctx->tp);
 	const uint32_t kvh0 = ctx->tp >= c->kv_heads
 		? (ctx->rank / (ctx->tp / c->kv_heads)) : (ctx->rank * lkvh);
-	const uint32_t qw = c->heads * hd;
-	const uint32_t kvw = c->kv_heads * hd;
-	const uint32_t rw = c->heads * dr;
-	char sn[SP_NAME_CAP];
-	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wq_du.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.q_proj", l);
-	bool ok = SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h,
-		qh0 * hd, lh * hd);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wk_dv.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.k_proj", l);
-	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h,
-		kvh0 * hd, lkvh * hd);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wv_dv.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.v_proj", l);
-	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h,
-		kvh0 * hd, lkvh * hd);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wr_du.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.r_proj", l);
-	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, rw, h,
-		qh0 * dr, lh * dr);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.gate_attn.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.gate_attn", l);
-	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h,
-		qh0 * hd, lh * hd);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.attn_sink_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.sink_proj", l);
-	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, c->heads, h,
-		qh0, lh);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wo_ud.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.o_proj", l);
-	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h, qw,
-		qh0 * hd, lh * hd);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.q_l2_clip.scale", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.q_clip_scale", l);
-	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, qw, qh0 * hd, lh, hd);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.rel_l2_clip.scale", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.rel_clip_scale", l);
-	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, rw, qh0 * dr, lh, dr);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.rel_logits_proj.proj", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn.rel_proj_t", l);
-	return ok && SpEmitTranspose(ctx->w, ctx->ckpt, sn, dn, dr,
-		c->rel_extent, false);
+	const uint32_t qw = c->heads * hd, kvw = c->kv_heads * hd, rw = c->heads * dr;
+	char sn[SP_NAME_CAP], dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	ink_fmt(sn, dn, l, "attn.wq_du.weight", "attn.q_proj");
+	bool ok = SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h, qh0 * hd, lh * hd);
+	ink_fmt(sn, dn, l, "attn.wk_dv.weight", "attn.k_proj");
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h, kvh0 * hd, lkvh * hd);
+	ink_fmt(sn, dn, l, "attn.wv_dv.weight", "attn.v_proj");
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h, kvh0 * hd, lkvh * hd);
+	ink_fmt(sn, dn, l, "attn.wr_du.weight", "attn.r_proj");
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, rw, h, qh0 * dr, lh * dr);
+	ink_fmt(sn, dn, l, "attn.gate_attn.weight", "attn.gate_attn");
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h, qh0 * hd, lh * hd);
+	return ok && ink_emit_attn_tail(ctx, l, qh0, lh);
+}
+
+static bool ink_emit_sconv_full(const InkCtx *ctx, uint32_t l, uint32_t kvh0, uint32_t lkvh)
+{
+	const SpInk2Cfg *c = ctx->cfg;
+	const uint32_t h = c->hidden, hd = c->head_dim, kc = c->sconv_kernel;
+	const uint32_t kvw = c->kv_heads * hd, lkvw = lkvh * hd;
+	char sn[SP_NAME_CAP], dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	ink_fmt(sn, dn, l, "attn.k_sconv.static_w", "attn.k_sconv_static");
+	const InkColSpec ks = { sn, dn, kc, kvw, kvh0 * hd, lkvw };
+	bool ok = ink_emit_f32_cols(ctx, &ks);
+	ink_fmt(sn, dn, l, "attn.k_sconv.weight_proj", "attn.k_sconv_proj");
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, c->kv_heads * kc, h, kvh0 * kc, lkvh * kc);
+	ink_fmt(sn, dn, l, "attn.v_sconv.static_w", "attn.v_sconv_static");
+	const InkColSpec vs = { sn, dn, kc, kvw, kvh0 * hd, lkvw };
+	ok = ok && ink_emit_f32_cols(ctx, &vs);
+	ink_fmt(sn, dn, l, "attn.v_sconv.weight_proj", "attn.v_sconv_proj");
+	return ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, c->kv_heads * kc, h, kvh0 * kc, lkvh * kc);
 }
 
 static bool ink_emit_sconv(const InkCtx *ctx, uint32_t l, bool is_full)
 {
 	const SpInk2Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t hd = c->head_dim;
-	const uint32_t kc = c->sconv_kernel;
+	const uint32_t h = c->hidden, hd = c->head_dim, kc = c->sconv_kernel;
 	const uint32_t lkvh = ctx->tp >= c->kv_heads ? 1u : (c->kv_heads / ctx->tp);
 	const uint32_t kvh0 = ctx->tp >= c->kv_heads
 		? (ctx->rank / (ctx->tp / c->kv_heads)) : (ctx->rank * lkvh);
-	const uint32_t kvw = c->kv_heads * hd;
-	const uint32_t lkvw = lkvh * hd;
-	char sn[SP_NAME_CAP];
-	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	const uint32_t kvw = c->kv_heads * hd, lkvw = lkvh * hd;
+	char sn[SP_NAME_CAP], dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	bool ok = true;
 	if (is_full) {
-		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.static_w", l);
-		snprintf(dn, sizeof(dn), "layers.%u.attn.k_sconv_static", l);
-		const InkColSpec ks = { sn, dn, kc, kvw, kvh0 * hd, lkvw };
-		ok = ink_emit_f32_cols(ctx, &ks);
-		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.weight_proj", l);
-		snprintf(dn, sizeof(dn), "layers.%u.attn.k_sconv_proj", l);
-		ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
-			c->kv_heads * kc, h, kvh0 * kc, lkvh * kc);
-		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.v_sconv.static_w", l);
-		snprintf(dn, sizeof(dn), "layers.%u.attn.v_sconv_static", l);
-		const InkColSpec vs = { sn, dn, kc, kvw, kvh0 * hd, lkvw };
-		ok = ok && ink_emit_f32_cols(ctx, &vs);
-		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.v_sconv.weight_proj", l);
-		snprintf(dn, sizeof(dn), "layers.%u.attn.v_sconv_proj", l);
-		ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
-			c->kv_heads * kc, h, kvh0 * kc, lkvh * kc);
+		ok = ink_emit_sconv_full(ctx, l, kvh0, lkvh);
 	} else {
-		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.weight", l);
-		snprintf(dn, sizeof(dn), "layers.%u.attn.k_sconv", l);
-		ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn, kvw * kc,
-			kvh0 * hd * kc, lkvw, kc);
-		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.v_sconv.weight", l);
-		snprintf(dn, sizeof(dn), "layers.%u.attn.v_sconv", l);
-		ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, kvw * kc,
-			kvh0 * hd * kc, lkvw, kc);
+		ink_fmt(sn, dn, l, "attn.k_sconv.weight", "attn.k_sconv");
+		ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn, kvw * kc, kvh0 * hd * kc, lkvw, kc);
+		ink_fmt(sn, dn, l, "attn.v_sconv.weight", "attn.v_sconv");
+		ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, kvw * kc, kvh0 * hd * kc, lkvw, kc);
 	}
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn_sconv.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.attn_sconv", l);
+	ink_fmt(sn, dn, l, "attn_sconv.weight", "attn_sconv");
 	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h * kc, 0u, h, kc);
-	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp_sconv.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mlp_sconv", l);
+	ink_fmt(sn, dn, l, "mlp_sconv.weight", "mlp_sconv");
 	return ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h * kc, 0u, h, kc);
 }
 
@@ -712,45 +675,13 @@ static const char *ink_codec_name(uint64_t mxfp8_mask, uint64_t all_mask)
 	return mxfp8_mask == 0ull ? "nvfp4" : "nvfp4_mxfp8";
 }
 
-static bool ink_pack_rank(const SpCheckpoint *ckpt, const SpInk2Cfg *c,
-	const InkCliArgs *a, uint32_t rank)
+static bool ink_finish_rank(SpRankWriter *w, const SpInk2Cfg *c, uint32_t tp,
+	uint64_t mxfp8_mask, bool ok)
 {
-	SpRankWriter w;
 	char cfg[1024];
-	const uint32_t tp = a->tp;
-	const uint32_t lv = c->vocab / tp;
-	const uint32_t h = c->hidden;
 	const uint32_t lkvh = tp >= c->kv_heads ? 1u : (c->kv_heads / tp);
 	const uint32_t le = c->experts / tp;
-	uint64_t mxfp8_mask = 0ull;
-	const uint64_t all_mask = c->layers == 64u
-		? ~0ull : ((1ull << c->layers) - 1ull);
-	memset(&w, 0, sizeof(w));
-	w.rank = rank;
-	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.tp%u.rank%02u.pack",
-		a->out_dir, a->pack_name, tp, rank);
-	snprintf(w.payload_path, sizeof(w.payload_path),
-		"%s/%s.tp%u.rank%02u.pack.payload",
-		a->out_dir, a->pack_name, tp, rank);
-	w.payload_fp = fopen(w.payload_path, "wb");
-	bool ok = w.payload_fp != 0;
-	ok = ok && SpBfRowSlice(&w, ckpt, "model.llm.embed.weight",
-		"embed", c->vocab, h, rank * lv, lv);
-	ok = ok && SpBfRowSlice(&w, ckpt, "model.llm.unembed.weight",
-		"head", c->vocab, h, rank * lv, lv);
-	ok = ok && SpREmitF(&w, ckpt, "model.llm.embed_norm.weight",
-		"embed_norm", h, 0u, h, 0u);
-	ok = ok && SpREmitF(&w, ckpt, "model.llm.norm.weight",
-		"head_norm", h, 0u, h, 0u);
-	ok = ok && SpREmitF(&w, ckpt, "model.llm.attn_res.output_query",
-		"attn_res.output_query", h, 0u, h, 0u);
-	if (ok && c->loop_passes > 1u) {
-		ok = ink_emit_loop_msgs(&w, ckpt, c);
-	}
-	const InkCtx ctx = { &w, ckpt, c, rank, tp, &mxfp8_mask };
-	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
-		ok = ink_emit_layer(&ctx, l);
-	}
+	const uint64_t all_mask = c->layers == 64u ? ~0ull : ((1ull << c->layers) - 1ull);
 	snprintf(cfg, sizeof(cfg),
 		"\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,"
 		"\"vocab\":%u,\"unpadded_vocab\":%u,\"heads\":%u,\"kv_heads\":%u,"
@@ -760,32 +691,59 @@ static bool ink_pack_rank(const SpCheckpoint *ckpt, const SpInk2Cfg *c,
 		"\"expert_first\":%u,\"top_k\":%u,\"intermediate\":%u,\"loop_start\":%u,"
 		"\"loop_end\":%u,\"loop_passes\":%u,\"gate_rank\":%u,"
 		"\"mxfp8_layer_mask\":%u,\"mxfp8_layer_mask_hi\":%u",
-		tp, rank, h, c->layers, c->vocab, c->unpadded_vocab,
+		tp, w->rank, c->hidden, c->layers, c->vocab, c->unpadded_vocab,
 		c->heads, c->kv_heads, c->heads / tp, lkvh, c->head_dim,
 		c->d_rel, c->rel_extent, c->sliding_window, c->sconv_kernel,
-		c->attn_res_block, c->experts, le, rank * le, c->top_k, c->inter,
+		c->attn_res_block, c->experts, le, w->rank * le, c->top_k, c->inter,
 		c->loop_start, c->loop_end, c->loop_passes, c->gate_rank,
 		(uint32_t)(mxfp8_mask & 0xffffffffull), (uint32_t)(mxfp8_mask >> 32u));
 	if (ok) {
 		const char *codec = ink_codec_name(mxfp8_mask, all_mask);
-		ok = SpWriterFinalizeJson(&w, cfg, codec);
+		ok = SpWriterFinalizeJson(w, cfg, codec);
 		if (ok) {
-			printf("WROTE %s tensors=%zu codec=%s mxfp8_lo=0x%08x "
-				"mxfp8_hi=0x%08x\n", w.final_path, w.entry_count, codec,
-				(uint32_t)(mxfp8_mask & 0xffffffffull),
-				(uint32_t)(mxfp8_mask >> 32u));
+			printf("WROTE %s tensors=%zu codec=%s mxfp8_lo=0x%08x mxfp8_hi=0x%08x\n",
+				w->final_path, w->entry_count, codec,
+				(uint32_t)(mxfp8_mask & 0xffffffffull), (uint32_t)(mxfp8_mask >> 32u));
 		}
 	}
 	if (!ok) {
-		SpWriterCleanupPayload(&w);
+		SpWriterCleanupPayload(w);
 	}
-	ink_free(w.entries);
+	ink_free(w->entries);
 	return ok;
+}
+
+static bool ink_pack_rank(const SpCheckpoint *ckpt, const SpInk2Cfg *c,
+	const InkCliArgs *a, uint32_t rank)
+{
+	SpRankWriter w;
+	const uint32_t tp = a->tp, lv = c->vocab / tp, h = c->hidden;
+	uint64_t mxfp8_mask = 0ull;
+	memset(&w, 0, sizeof(w));
+	w.rank = rank;
+	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.tp%u.rank%02u.pack",
+		a->out_dir, a->pack_name, tp, rank);
+	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
+	w.payload_fp = fopen(w.payload_path, "wb");
+	bool ok = w.payload_fp != 0;
+	ok = ok && SpBfRowSlice(&w, ckpt, "model.llm.embed.weight", "embed", c->vocab, h, rank * lv, lv);
+	ok = ok && SpBfRowSlice(&w, ckpt, "model.llm.unembed.weight", "head", c->vocab, h, rank * lv, lv);
+	ok = ok && SpREmitF(&w, ckpt, "model.llm.embed_norm.weight", "embed_norm", h, 0u, h, 0u);
+	ok = ok && SpREmitF(&w, ckpt, "model.llm.norm.weight", "head_norm", h, 0u, h, 0u);
+	ok = ok && SpREmitF(&w, ckpt, "model.llm.attn_res.output_query", "attn_res.output_query", h, 0u, h, 0u);
+	if (ok && c->loop_passes > 1u) {
+		ok = ink_emit_loop_msgs(&w, ckpt, c);
+	}
+	const InkCtx ctx = { &w, ckpt, c, rank, tp, &mxfp8_mask };
+	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
+		ok = ink_emit_layer(&ctx, l);
+	}
+	return ink_finish_rank(&w, c, tp, mxfp8_mask, ok);
 }
 
 static bool ink_tp_ok(uint32_t tp)
 {
-	return tp == 1u || tp == 2u || tp == 4u || tp == 8u || tp == 16u;
+	return tp >= 1u && tp <= 16u && (tp & (tp - 1u)) == 0u;
 }
 
 static bool ink_parse_cli(int32_t argc, char **argv, InkCliArgs *a)
@@ -816,9 +774,10 @@ static bool ink_parse_cli(int32_t argc, char **argv, InkCliArgs *a)
 			return false;
 		}
 	}
-	if (!aok || a->source_dir == 0 || a->out_dir == 0 ||
-		(a->pack_name != 0 && !SpIsSafeName(a->pack_name)) ||
-		(a->has_tp && (!ink_tp_ok(a->tp) || a->only_rank >= (int32_t)a->tp))) {
+	const bool bad_io = !aok || a->source_dir == 0 || a->out_dir == 0;
+	const bool bad_name = a->pack_name != 0 && !SpIsSafeName(a->pack_name);
+	const bool bad_tp = a->has_tp && (!ink_tp_ok(a->tp) || a->only_rank >= (int32_t)a->tp);
+	if (bad_io || bad_name || bad_tp) {
 		fprintf(stderr, "usage: sparkpipe_pack pack-inkling2 --source <dir> "
 			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");
 		return false;

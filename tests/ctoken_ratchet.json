@@ -2448,33 +2448,6 @@
       "max_line_chars": 447,
       "packed_lines": 116
     },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "tokens": 7427,
-      "lines": 483,
-      "max_func_tokens": 864,
-      "max_func_lines": 67,
-      "long_lines": 0,
-      "max_line_chars": 84,
-      "packed_lines": 0
-    },
-    "tools/sparkpipe_pack_hy4_flash.h": {
-      "tokens": 6902,
-      "lines": 620,
-      "max_func_tokens": 767,
-      "max_func_lines": 46,
-      "long_lines": 0,
-      "max_line_chars": 120,
-      "packed_lines": 0
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "tokens": 6882,
-      "lines": 483,
-      "max_func_tokens": 767,
-      "max_func_lines": 66,
-      "long_lines": 0,
-      "max_line_chars": 81,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_pack_nemotron.h": {
       "tokens": 13057,
       "lines": 1026,
