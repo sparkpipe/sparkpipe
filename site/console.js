@@ -43,7 +43,7 @@
       },
     },
     sev: { urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰 중' },
-    status: { healthy: '정상', degraded: '저하', down: '중단', broken: '고장', planned: '예정', empty: '비어 있음', connected: '연결됨', unconnected: '미연결', up: 'UP', unused: '미사용' },
+    status: { healthy: '정상', degraded: '저하', down: '중단', broken: '고장', staged: '대기(배치됨)', planned: '예정', empty: '비어 있음', connected: '연결됨', unconnected: '미연결', up: 'UP', unused: '미사용' },
     actionsFilter: { all: '전체', urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰' },
     nextStep: '다음 조치:',
     noActions: '표시할 조치 항목이 없습니다.',
@@ -75,7 +75,7 @@
     metrics: { health: '색상: 상태', temp: '색상: 온도 °C', disk: '색상: 디스크 여유', ssd: '색상: SSD SMART', cpu: '색상: CPU %', fabric: '색상: 100G 링크' },
     searchPh: '노드, 스위치, 플릿, 좌표 검색…',
     legend: {
-      health: [['var(--ok)', '정상'], ['var(--warn)', '저하'], ['var(--crit)', '중단'], ['var(--info)', '33번째 헬퍼'], ['var(--plan)', '비어 있음']],
+      health: [['var(--ok)', '정상'], ['var(--warn)', '저하'], ['var(--crit)', '중단'], ['#64748b', '배치(대기)'], ['var(--info)', '33번째 헬퍼'], ['var(--plan)', '비어 있음']],
       temp: [['var(--info)', '< 36°C'], ['var(--ok)', '36–44°C'], ['var(--warn)', '45–59°C'], ['var(--crit)', '≥ 60°C']],
       disk: [['var(--ok)', '여유 ≥ 30%'], ['var(--warn)', '여유 15–29%'], ['var(--crit)', '여유 < 15%']],
       ssd: [['var(--ok)', '오류 0 · 정상'], ['var(--warn)', '수명 ≥ 20% / USB 480M / 오류로그'], ['var(--crit)', '미디어 오류 / 경고 / 예비 < 20%']],
@@ -131,7 +131,7 @@
       },
     },
     sev: { urgent: 'URGENT', hill_climb: 'HILL-CLIMB', infra: 'INFRA', watchlist: 'WATCHLIST' },
-    status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', broken: 'BROKEN', planned: 'PLANNED', empty: 'EMPTY', connected: 'CONNECTED', unconnected: 'UNCONNECTED', up: 'UP', unused: 'UNUSED' },
+    status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', broken: 'BROKEN', staged: 'STAGED', planned: 'PLANNED', empty: 'EMPTY', connected: 'CONNECTED', unconnected: 'UNCONNECTED', up: 'UP', unused: 'UNUSED' },
     actionsFilter: { all: 'All', urgent: 'Urgent', hill_climb: 'Hill-Climb', infra: 'Infra', watchlist: 'Watchlist' },
     nextStep: 'Next:',
     noActions: 'No action items match this filter.',
@@ -163,7 +163,7 @@
     metrics: { health: 'Color: Health', temp: 'Color: Temp °C', disk: 'Color: Disk Free', ssd: 'Color: SSD SMART', cpu: 'Color: CPU %', fabric: 'Color: 100G Link' },
     searchPh: 'Jump to node, switch, fleet, coord…',
     legend: {
-      health: [['var(--ok)', 'Healthy'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down'], ['var(--info)', '33rd Helper'], ['var(--plan)', 'Empty']],
+      health: [['var(--ok)', 'Healthy'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down'], ['#64748b', 'Staged chassis'], ['var(--info)', '33rd Helper'], ['var(--plan)', 'Empty']],
       temp: [['var(--info)', '< 36°C'], ['var(--ok)', '36–44°C'], ['var(--warn)', '45–59°C'], ['var(--crit)', '≥ 60°C']],
       disk: [['var(--ok)', '≥ 30% free'], ['var(--warn)', '15–29% free'], ['var(--crit)', '< 15% free']],
       ssd: [['var(--ok)', '0 err · Healthy'], ['var(--warn)', 'Wear ≥ 20% / USB 480M / Err Log'], ['var(--crit)', 'Media Err / Crit Warn / Spare Low']],
@@ -271,6 +271,7 @@
 
   const nodeColorClass = (node, metric, isHelper = false) => {
     if (!node || node.status === 'planned' || node.status === 'empty') return 'empty';
+    if (node.status === 'staged') return 'staged';
     if (isHelper && metric === 'health' && node.status === 'healthy') return 'helper';
     if (metric === 'temp') {
       const t = node.temp_c || 0;
@@ -1461,7 +1462,7 @@
         pod.append(ph);
 
         const makeFleetPill = (fl, coord) => {
-          const btn = el('button', undefined, 'dc-fleet-pill' + (!fl ? ' empty' : fl.status === 'degraded' || fl.status === 'down' ? ' degraded' : ''));
+          const btn = el('button', undefined, 'dc-fleet-pill' + (!fl ? ' empty' : fl.status === 'degraded' || fl.status === 'down' ? ' degraded' : fl.status === 'staged' ? ' staged' : ''));
           btn.type = 'button';
           if (fl) {
             btn.addEventListener('click', () => openFleet(fl.id));
