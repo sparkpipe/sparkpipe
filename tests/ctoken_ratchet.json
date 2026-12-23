@@ -2438,15 +2438,6 @@
       "long_lines": 47,
       "max_line_chars": 194,
       "packed_lines": 55
-    },
-    "tools/sparkpipe_registrar.c": {
-      "tokens": 7325,
-      "lines": 896,
-      "max_func_tokens": 820,
-      "max_func_lines": 85,
-      "long_lines": 7,
-      "max_line_chars": 167,
-      "packed_lines": 11
     }
   }
 }

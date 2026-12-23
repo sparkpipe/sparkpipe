@@ -2159,15 +2159,6 @@
       "max_ternary_depth": 2,
       "assign_in_cond": 4,
       "goto_count": 0
-    },
-    "tools/sparkpipe_registrar.c": {
-      "max_nesting": 3,
-      "max_cognitive": 48,
-      "max_params": 5,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
     }
   }
 }

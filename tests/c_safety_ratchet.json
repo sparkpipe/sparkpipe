@@ -408,10 +408,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 1
     },
-    "tools/sparkpipe_registrar.c": {
-      "bare_int_types": 122,
-      "hot_heap_allocs": 0
-    },
     "tools/sparkpipe_split.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
