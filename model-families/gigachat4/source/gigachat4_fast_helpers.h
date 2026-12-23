@@ -82,7 +82,7 @@ static inline int32_t Gc4MoeNvfpDown(
 		s->shared_out, s->partial, GC4_TOP_K, s->local_experts,
 		v->moe_inter, v->hidden, 3u, 0u
 	};
-	return GigaChat4Skl2_moe_dn_nvfp((v->hidden + 7u) >> 3u, 1u, 1u, 0u, 1u,
+	return GigaChat4Skl2_moe_dn_nvfp(v->hidden, 1u, 1u, 0u, 1u,
 		stream, &d2) == SPARK_GPU_SUCCESS ? 1 : 0;
 }
 

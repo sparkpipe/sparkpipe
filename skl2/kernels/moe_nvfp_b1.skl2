@@ -188,7 +188,7 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
     ureg u32 hid_ = param_u32(desc, 76);
     ureg u32 inter_ = param_u32(desc, 72);
     ureg u32 ch_ = inter_ >> 5;
-    reg u32 col_ = (ctaid_x() << 3) + warp_id();
+    ureg u32 col_ = ctaid_x();
     reg u32 wrow_ = exp_i * hid_ + col_;
     reg u64 wr_ = ptr_add(param_u64(desc, 0), wrow_ * ch_, 16);
     reg u64 sr_ = ptr_add(param_u64(desc, 8), wrow_ * (inter_ >> 4), 1);
@@ -207,39 +207,41 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
 }
 
 @pdl @concept(moe) kernel[256, 40] moe_dn_nvfp(blob[88, 8] desc) {
-    shared u32 s_exp[16];
-    shared f32 s_wt[16];
+    shared f32 s_out[8];
     acqbulk();
-    reg u32 tid = tid_x();
-    ureg u32 top_k = param_u32(desc, 64);
-    ureg u32 flags = param_u32(desc, 80);
-    if (tid < top_k) {
-        sts32(s_exp, tid, ldg32_persist(ptr_add(param_u64(desc, 32), tid, 4)));
-        if ((flags & 2) != 0) {
-            sts32(s_wt, tid, u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 40), tid, 4))));
-        } else {
-            sts32(s_wt, tid, 1.0f);
-        }
-    }
-    barrier();
-    reg u32 col = (ctaid_x() << 3) + warp_id();
+    ureg u32 col = ctaid_x();
     if (col >= param_u32(desc, 76)) {
         preexit();
         return;
     }
+    ureg u32 top_k = param_u32(desc, 64);
     ureg u32 loc_e = param_u32(desc, 68);
+    ureg u32 flags = param_u32(desc, 80);
+    reg u32 wid = warp_id();
     reg f32 tot = 0.0f;
-    for (reg u32 r = 0; r < top_k; r += 1) {
-        reg u32 exp_i = lds32(s_exp, r);
+    for (reg u32 r = wid; r < top_k; r += 8) {
+        reg u32 exp_i = ldg32_persist(ptr_add(param_u64(desc, 32), r, 4));
         if (exp_i < loc_e) {
-            moe_nvfp_dn_route(desc, exp_i, lds32(s_wt, r), r, tot);
+            reg f32 wt = 1.0f;
+            if ((flags & 2) != 0) {
+                wt = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 40), r, 4)));
+            }
+            moe_nvfp_dn_route(desc, exp_i, wt, r, tot);
         }
     }
     if (lane_id() == 0) {
-        if ((flags & 1) != 0) {
-            tot = tot + bf16_lo(ldg16_persist(ptr_add(param_u64(desc, 48), col, 2)));
+        sts32(s_out, wid, tot);
+    }
+    barrier();
+    if (tid_x() == 0) {
+        reg f32 sum = 0.0f;
+        unroll (w = 0..8) {
+            sum = sum + lds32(s_out, w);
         }
-        stg16(ptr_add(param_u64(desc, 56), col, 2), f32_to_bf16(tot));
+        if ((flags & 1) != 0) {
+            sum = sum + bf16_lo(ldg16_persist(ptr_add(param_u64(desc, 48), col, 2)));
+        }
+        stg16(ptr_add(param_u64(desc, 56), col, 2), f32_to_bf16(sum));
     }
     preexit();
 }
