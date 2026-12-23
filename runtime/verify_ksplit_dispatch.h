@@ -75,7 +75,7 @@ static inline int32_t SparkVerifyIsRowInvariant(uint32_t commit, uint32_t sequen
             m_rows >= 1u && m_rows <= SPARK_VERIFY_MAX_ROWS) ? 1 : 0;
 }
 
-static inline int32_t SparkVerifyIsSpeculativeB1(uint32_t commit, uint32_t sequences, uint32_t m_rows) {
+static inline int32_t SparkVerifyIsSingleSpec(uint32_t commit, uint32_t sequences, uint32_t m_rows) {
     return (commit == 0u && sequences == 1u && m_rows >= 2u && m_rows <= SPARK_VERIFY_MAX_ROWS) ? 1 : 0;
 }
 
@@ -137,7 +137,7 @@ static inline int32_t SparkVerifySetDims(
     return 0;
 }
 
-static inline SparkVerifyDenseKernelId SparkVerifyPlanRowInvariantDense(
+static inline SparkVerifyDenseKernelId SparkVerifyPlanDense(
     const SparkVerifyDispatchArgs *a,
     SparkVerifyLaunchDims *out_dims
 ) {
@@ -153,9 +153,9 @@ static inline SparkVerifyDenseKernelId SparkVerifyPlanRowInvariantDense(
     return (out_dims->k_splits == 8u) ? SPARK_VERIFY_DENSE_M16_KS8_BF16 : SPARK_VERIFY_DENSE_M16_KS4_BF16;
 }
 
-static inline int32_t SparkVerifyDispatchDenseRowInvariant(const SparkVerifyDispatchArgs *a) {
+static inline int32_t SparkVerifyDispatchDense(const SparkVerifyDispatchArgs *a) {
     SparkVerifyLaunchDims d;
-    SparkVerifyDenseKernelId kid = SparkVerifyPlanRowInvariantDense(a, &d);
+    SparkVerifyDenseKernelId kid = SparkVerifyPlanDense(a, &d);
     if (kid == SPARK_VERIFY_DENSE_NONE || !a->dense_fn || !a->weight_bf16) {
         return -1;
     }
@@ -208,7 +208,7 @@ static inline uint32_t SparkVerifyPackMoeTiles(const SparkVerifyDispatchArgs *a,
     return tiles;
 }
 
-static inline int32_t SparkVerifyDispatchMoeRowInvariant(const SparkVerifyDispatchArgs *a) {
+static inline int32_t SparkVerifyDispatchMoe(const SparkVerifyDispatchArgs *a) {
     SparkVerifyLaunchDims d;
     SparkVerifyMoeKernelId kid;
     uint32_t nt;
@@ -259,7 +259,7 @@ static inline int32_t SparkVerifyKeepDraft(
     return parent;
 }
 
-static inline uint32_t SparkVerifyFilterDraftTreeBranches(const SparkVerifyFilterArgs *args) {
+static inline uint32_t SparkVerifyFilterDrafts(const SparkVerifyFilterArgs *args) {
     int32_t slot_remap[SPARK_VERIFY_MAX_ROWS];
     uint32_t kept = 0u, cap;
     float tf, bf;
