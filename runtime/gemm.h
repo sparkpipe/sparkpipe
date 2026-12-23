@@ -154,7 +154,7 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 				SparkGpuArgP(args->scale_b.data), SparkGpuArgP(args->scale_b.global_data), SparkGpuArgP(args->group_row_offset), SparkGpuArgU32((uint32_t)args->scale_b.row_group_stride_entries), SparkGpuArgU32(rg),
 				SparkGpuArgU32(grid.rows_or_groups), SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension), SparkGpuArgU32(args->output_row_stride), SparkGpuArgU32(args->output_column_offset)
 			};
-			if ( grid.rows_or_groups > 96u && (fmt_b != LM_FMT_NVFP4 || grid.rows_or_groups > 128u || output_dimension >= 12288u) ) {
+			if ( grid.rows_or_groups > 96u && (fmt_b != LM_FMT_NVFP4 || grid.rows_or_groups > 128u || (output_dimension >> 7u) >= 96u) ) {
 				const uint64_t mt = ((uint64_t)grid.rows_or_groups + 127u) / 128u, nt = ((uint64_t)output_dimension + 127u) / 128u, tiles = mt * nt;
 				if ( (fmt_b == LM_FMT_BF16 || fmt_b == LM_FMT_BF16_B32) && args->group_row_offset == 0 && args->output_column_offset == 0u && args->output_row_stride == output_dimension && args->accumulate_bf16 == 0 && tiles >= 24u && tiles <= 0x7FFFFFFFull ) {
 					const SparkGpuArg ba[6] = { SparkGpuArgP(weight_bytes), SparkGpuArgP(activation_bytes), SparkGpuArgP(args->output_f32 != 0 ? (const void *)args->output_f32 : (const void *)args->output_bf16), SparkGpuArgU32(grid.rows_or_groups), SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension) };
