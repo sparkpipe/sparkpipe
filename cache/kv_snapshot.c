@@ -92,7 +92,7 @@ static uint64_t SparkKvSnapshotWallSeconds(void)
 	return((uint64_t)now.tv_sec);
 }
 
-static uint32_t SparkKvSnapshotStoreIsValid(const SparkKvSnapshotStore *store)
+static uint32_t snapshot_store_is_valid(const SparkKvSnapshotStore *store)
 {
 	return(store != 0 && store->abi_version == SPARK_KV_SNAPSHOT_ABI_VERSION && store->descriptor_bytes == SPARK_KV_SNAPSHOT_STORE_BYTES && store->directory[0] != '\0' && store->ledger != 0 && store->runtime != 0 ? 1u : 0u);
 }
@@ -179,7 +179,7 @@ static uint32_t SparkKvSnapshotParseName(const char *name,SparkKvSnapshotKey *ke
 	return(1u);
 }
 
-static uint32_t SparkKvSnapshotIsLegacyName(const char *name)
+static uint32_t snapshot_is_legacy_name(const char *name)
 {
 	const size_t hex = 2u * SPARK_SHA256_DIGEST_BYTES,suffix = strlen(SPARK_KV_SNAPSHOT_SUFFIX);
 	size_t length = strlen(name);
@@ -257,7 +257,7 @@ static void SparkKvSnapshotEntryParent(const SparkKvSnapshotIndexEntry *entry,Sp
 	parent->file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;
 }
 
-static uint32_t SparkKvSnapshotIsChildOf(const SparkKvSnapshotIndexEntry *entry,const SparkKvSnapshotKey *key)
+static uint32_t snapshot_is_child_of(const SparkKvSnapshotIndexEntry *entry,const SparkKvSnapshotKey *key)
 {
 	return(entry->live != 0u && entry->parent_tokens != 0u && key->file_kind == SPARK_KV_SNAPSHOT_FILE_PAGES && entry->parent_tokens == key->token_count &&
 		memcmp(entry->parent_identity,key->identity_sha256,sizeof(entry->parent_identity)) == 0 && memcmp(entry->key.layout_sha256,key->layout_sha256,sizeof(key->layout_sha256)) == 0 ? 1u : 0u);
@@ -270,7 +270,7 @@ static uint32_t SparkKvSnapshotChildBucket(const SparkKvSnapshotIndexEntry *entr
 	return(SparkKvSnapshotHashKey(&parent,bucket_count));
 }
 
-static void SparkKvSnapshotChildChainUnlink(SparkKvSnapshotRuntime *runtime,uint32_t index)
+static void snapshot_child_chain_unlink(SparkKvSnapshotRuntime *runtime,uint32_t index)
 {
 	uint32_t *link;
 	if ( runtime->entries[index].parent_tokens == 0u ) return;
@@ -396,14 +396,14 @@ static SparkStatus SparkKvSnapshotIndexInsert(SparkKvSnapshotStore *store,const 
 	SparkKvSnapshotLinkParent(store,index);
 	if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_PAGES && store->orphan_count != 0u )
 		for (other=runtime->child_buckets[SparkKvSnapshotHashKey(key,runtime->bucket_count)]; other != SPARK_KV_SNAPSHOT_NO_ENTRY; other=runtime->entries[other].child_next)
-			if ( runtime->entries[other].parent == SPARK_KV_SNAPSHOT_NO_ENTRY && SparkKvSnapshotIsChildOf(&runtime->entries[other],key) != 0u )
+			if ( runtime->entries[other].parent == SPARK_KV_SNAPSHOT_NO_ENTRY && snapshot_is_child_of(&runtime->entries[other],key) != 0u )
 				SparkKvSnapshotLinkParent(store,other);
 	if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE || entry->children == 0u )
 		SparkKvSnapshotLruPush(runtime,index,SparkKvSnapshotIsOrphan(entry));
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkKvSnapshotIndexRemoveAt(SparkKvSnapshotStore *store,uint32_t index)
+static void snapshot_index_remove_at(SparkKvSnapshotStore *store,uint32_t index)
 {
 	SparkKvSnapshotRuntime *runtime = SparkKvSnapshotRuntimeOf(store);
 	SparkKvSnapshotIndexEntry *entry = &runtime->entries[index];
@@ -421,7 +421,7 @@ static void SparkKvSnapshotIndexRemoveAt(SparkKvSnapshotStore *store,uint32_t in
 					SparkKvSnapshotLruPush(runtime,other,1u);
 			}
 	SparkKvSnapshotLruUnlink(runtime,index);
-	SparkKvSnapshotChildChainUnlink(runtime,index);
+	snapshot_child_chain_unlink(runtime,index);
 	for (link=&runtime->buckets[SparkKvSnapshotHashKey(&entry->key,runtime->bucket_count)]; *link != SPARK_KV_SNAPSHOT_NO_ENTRY; link=&runtime->entries[*link].hash_next)
 		if ( *link == index ) {
 			*link = entry->hash_next;
@@ -439,7 +439,7 @@ static void SparkKvSnapshotIndexForget(SparkKvSnapshotStore *store,const SparkKv
 {
 	uint32_t index = SparkKvSnapshotIndexFind(SparkKvSnapshotRuntimeOf(store),key);
 	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY )
-		SparkKvSnapshotIndexRemoveAt(store,index);
+		snapshot_index_remove_at(store,index);
 }
 
 static SparkStatus SparkKvSnapshotEntryPath(const SparkKvSnapshotStore *store,const SparkKvSnapshotIndexEntry *entry,char *path,uint32_t path_capacity);
@@ -452,7 +452,7 @@ static void SparkKvSnapshotStampFile(const char *path,uint64_t used_seconds)
 	(void)utimensat(AT_FDCWD,path,stamps,0);
 }
 
-static void SparkKvSnapshotStampUseLocked(SparkKvSnapshotStore *store,uint32_t index,uint64_t used_seconds)
+static void snapshot_stamp_use_locked(SparkKvSnapshotStore *store,uint32_t index,uint64_t used_seconds)
 {
 	SparkKvSnapshotIndexEntry *entry = &SparkKvSnapshotRuntimeOf(store)->entries[index];
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
@@ -467,7 +467,7 @@ static void SparkKvSnapshotIndexTouch(SparkKvSnapshotStore *store,const SparkKvS
 	SparkKvSnapshotRuntime *runtime = SparkKvSnapshotRuntimeOf(store);
 	uint32_t index = SparkKvSnapshotIndexFind(runtime,key);
 	if ( index == SPARK_KV_SNAPSHOT_NO_ENTRY ) return;
-	SparkKvSnapshotStampUseLocked(store,index,used_seconds);
+	snapshot_stamp_use_locked(store,index,used_seconds);
 	runtime->entries[index].recency = ++runtime->recency;
 	if ( runtime->entries[index].in_lru != 0u && SparkKvSnapshotIsOrphan(&runtime->entries[index]) == 0u )
 		SparkKvSnapshotLruPush(runtime,index,0u);
@@ -512,12 +512,12 @@ static SparkStatus SparkKvSnapshotEntryPath(const SparkKvSnapshotStore *store,co
 	return(SparkKvSnapshotPath(store,&entry->key,&parent,path,path_capacity));
 }
 
-static void SparkKvSnapshotUnlinkEntryLocked(SparkKvSnapshotStore *store,uint32_t index)
+static void snapshot_unlink_entry_locked(SparkKvSnapshotStore *store,uint32_t index)
 {
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
 	if ( SparkKvSnapshotEntryPath(store,&SparkKvSnapshotRuntimeOf(store)->entries[index],path,sizeof(path)) == SPARK_STATUS_OK )
 		(void)unlink(path);
-	SparkKvSnapshotIndexRemoveAt(store,index);
+	snapshot_index_remove_at(store,index);
 }
 
 static uint64_t SparkKvSnapshotOldestLocked(SparkKvSnapshotStore *store)
@@ -529,7 +529,7 @@ static uint64_t SparkKvSnapshotOldestLocked(SparkKvSnapshotStore *store)
 	return(victim == SPARK_KV_SNAPSHOT_NO_ENTRY ? SPARK_KV_LEDGER_NO_OLDEST : runtime->entries[victim].used_seconds);
 }
 
-static uint64_t SparkKvSnapshotEvictOneLocked(SparkKvSnapshotStore *store,uint64_t older_than_seconds)
+static uint64_t snapshot_evict_one_locked(SparkKvSnapshotStore *store,uint64_t older_than_seconds)
 {
 	SparkKvSnapshotRuntime *runtime = SparkKvSnapshotRuntimeOf(store);
 	uint64_t bytes;
@@ -541,7 +541,7 @@ static uint64_t SparkKvSnapshotEvictOneLocked(SparkKvSnapshotStore *store,uint64
 	bytes = runtime->entries[victim].bytes;
 	store->eviction_count++;
 	store->evicted_bytes += bytes;
-	SparkKvSnapshotUnlinkEntryLocked(store,victim);
+	snapshot_unlink_entry_locked(store,victim);
 	return(bytes);
 }
 
@@ -575,7 +575,7 @@ static uint64_t SparkKvSnapshotEvictOwn(void *context,uint64_t older_than_second
 	SparkKvSnapshotStore *store = (SparkKvSnapshotStore *)context;
 	uint64_t bytes;
 	pthread_mutex_lock(&SparkKvSnapshotRuntimeOf(store)->mutex);
-	bytes = SparkKvSnapshotEvictOneLocked(store,older_than_seconds);
+	bytes = snapshot_evict_one_locked(store,older_than_seconds);
 	pthread_mutex_unlock(&SparkKvSnapshotRuntimeOf(store)->mutex);
 	return(bytes);
 }
@@ -599,7 +599,7 @@ static SparkStatus SparkKvSnapshotQuota(SparkKvSnapshotStore *store,uint64_t inc
 static void SparkKvSnapshotHonorLocked(SparkKvSnapshotStore *store)
 {
 	uint64_t others = SPARK_KV_LEDGER_NO_OLDEST,request = SparkKvLedgerTakeRequest(store->ledger,store->ledger_slot,&others),freed = 0u,bytes;
-	while ( freed < request && (bytes = SparkKvSnapshotEvictOneLocked(store,others)) != 0u )
+	while ( freed < request && (bytes = snapshot_evict_one_locked(store,others)) != 0u )
 		freed += bytes;
 	store->quota_honored_bytes += freed;
 	if ( request != 0u )
@@ -727,7 +727,7 @@ static SparkStatus SparkKvSnapshotWriteFile(SparkKvSnapshotStore *store,const ch
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkKvSnapshotFailureGateLocked(const SparkKvSnapshotStore *store)
+static SparkStatus snapshot_failure_gate_locked(const SparkKvSnapshotStore *store)
 {
 	if ( store->failed_status != SPARK_STATUS_OK && SparkMonotonicNs() - store->failed_at_ns < store->failure_retry_ns )
 		return(store->failed_status);
@@ -757,7 +757,7 @@ static SparkStatus SparkKvSnapshotStoreFile(SparkKvSnapshotStore *store,const Sp
 	if ( parented != 0u )
 		SparkKvSnapshotPinLocked(runtime,parent,1);
 	if ( parented != 0u && SparkKvSnapshotIndexFind(runtime,parent) != SPARK_KV_SNAPSHOT_NO_ENTRY )
-		SparkKvSnapshotStampUseLocked(store,SparkKvSnapshotIndexFind(runtime,parent),used_seconds);
+		snapshot_stamp_use_locked(store,SparkKvSnapshotIndexFind(runtime,parent),used_seconds);
 	pthread_mutex_unlock(&runtime->mutex);
 	pthread_mutex_lock(&runtime->quota_mutex);
 	status = SparkKvSnapshotQuota(store,header.file_bytes,SPARK_KV_LEDGER_WAIT_NS);
@@ -786,7 +786,7 @@ static SparkStatus SparkKvSnapshotStoreFile(SparkKvSnapshotStore *store,const Sp
 			pins = runtime->entries[existing].pins;
 			if ( SparkKvSnapshotEntryPath(store,&runtime->entries[existing],old_path,sizeof(old_path)) == SPARK_STATUS_OK && strcmp(old_path,path) != 0 )
 				(void)unlink(old_path);
-			SparkKvSnapshotIndexRemoveAt(store,existing);
+			snapshot_index_remove_at(store,existing);
 		}
 		status = SparkKvSnapshotIndexInsert(store,key,parent,header.file_bytes,++runtime->recency,used_seconds,1u);
 		if ( status != SPARK_STATUS_OK )
@@ -835,7 +835,7 @@ static SparkStatus SparkKvSnapshotCommitFile(SparkKvSnapshotStore *store,const S
 	SPARK_RETURN(status);
 }
 
-static SparkKvSnapshotJob *SparkKvSnapshotNextReadyJob(SparkKvSnapshotRuntime *runtime)
+static SparkKvSnapshotJob *snapshot_next_ready_job(SparkKvSnapshotRuntime *runtime)
 {
 	SparkKvSnapshotJob *job;
 	for (job=runtime->jobs; job != 0; job=job->next)
@@ -869,7 +869,7 @@ static void SparkKvSnapshotRecycleJob(SparkKvSnapshotStore *store,SparkKvSnapsho
 	store->spare_bytes = runtime->spare_bytes;
 }
 
-static SparkKvSnapshotJob *SparkKvSnapshotTakeSpareJob(SparkKvSnapshotStore *store,SparkKvSnapshotRuntime *runtime,uint64_t payload)
+static SparkKvSnapshotJob *snapshot_take_spare_job(SparkKvSnapshotStore *store,SparkKvSnapshotRuntime *runtime,uint64_t payload)
 {
 	SparkKvSnapshotJob **link,**best = 0,*job;
 	for (link=&runtime->spare_jobs; *link != 0; link=&(*link)->next)
@@ -898,7 +898,7 @@ static void *SparkKvSnapshotWriterMain(void *context)
 			runtime->ledger_seconds = now;
 			SparkKvSnapshotHonorLocked(store);
 		}
-		job = SparkKvSnapshotNextReadyJob(runtime);
+		job = snapshot_next_ready_job(runtime);
 		if ( job == 0 ) {
 			runtime->writing = 0u;
 			pthread_cond_broadcast(&runtime->idle);
@@ -984,7 +984,7 @@ static void SparkKvSnapshotScanShard(SparkKvSnapshotScanWork *work,uint32_t shar
 		{ uint32_t dup_idx = SparkKvSnapshotIndexFind(runtime,&key);
 		  if ( dup_idx != SPARK_KV_SNAPSHOT_NO_ENTRY ) {
 			if ( (uint64_t)info.st_mtime < runtime->entries[dup_idx].recency ) { (void)unlinkat(descriptor,item->d_name,0); pthread_mutex_unlock(&runtime->mutex); continue; }
-			SparkKvSnapshotUnlinkEntryLocked(store,dup_idx); } }
+			snapshot_unlink_entry_locked(store,dup_idx); } }
 		work->status = SparkKvSnapshotIndexInsert(store,&key,&parent,(uint64_t)info.st_size,(uint64_t)info.st_mtime,(uint64_t)info.st_mtime,0u);
 		pthread_mutex_unlock(&runtime->mutex);
 	}
@@ -1022,7 +1022,7 @@ static SparkStatus SparkKvSnapshotScan(SparkKvSnapshotStore *store)
 				store->removed_temporary_count++;
 			continue;
 		}
-		if ( (SparkKvSnapshotParseName(item->d_name,&key,&parent) != 0u || SparkKvSnapshotIsLegacyName(item->d_name) != 0u) && unlink(path) == 0 )
+		if ( (SparkKvSnapshotParseName(item->d_name,&key,&parent) != 0u || snapshot_is_legacy_name(item->d_name) != 0u) && unlink(path) == 0 )
 			store->removed_legacy_count++;
 	}
 	(void)closedir(listing);
@@ -1179,7 +1179,7 @@ void SparkKvSnapshotStoreClose(SparkKvSnapshotStore *store)
 SparkStatus SparkKvSnapshotStoreSample(SparkKvSnapshotStore *store,SparkKvSnapshotStore *sample)
 {
 	SparkKvSnapshotRuntime *runtime;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || sample == 0 )
+	if ( snapshot_store_is_valid(store) == 0u || sample == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
@@ -1193,7 +1193,7 @@ SparkStatus SparkKvSnapshotPrune(SparkKvSnapshotStore *store,const uint8_t layou
 {
 	SparkKvSnapshotRuntime *runtime;
 	uint32_t index,pruned = 0u;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || layout_sha256 == 0 )
+	if ( snapshot_store_is_valid(store) == 0u || layout_sha256 == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
@@ -1203,7 +1203,7 @@ SparkStatus SparkKvSnapshotPrune(SparkKvSnapshotStore *store,const uint8_t layou
 			continue;
 		store->pruned_count++;
 		pruned++;
-		SparkKvSnapshotUnlinkEntryLocked(store,index);
+		snapshot_unlink_entry_locked(store,index);
 	}
 	if ( pruned != 0u )
 		SparkKvSnapshotPublishLocked(store);
@@ -1216,7 +1216,7 @@ SparkStatus SparkKvSnapshotCountLayout(SparkKvSnapshotStore *store,const uint8_t
 	SparkKvSnapshotRuntime *runtime;
 	uint64_t matching = 0u,foreign = 0u;
 	uint32_t index;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || layout_sha256 == 0 || matching_files == 0 || foreign_files == 0 )
+	if ( snapshot_store_is_valid(store) == 0u || layout_sha256 == 0 || matching_files == 0 || foreign_files == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
@@ -1333,7 +1333,7 @@ static void SparkKvSnapshotDiscard(SparkKvSnapshotStore *store,const SparkKvSnap
 	pthread_mutex_lock(&runtime->mutex);
 	failures = ++store->checksum_failure_count;
 	index = SparkKvSnapshotIndexFind(runtime,key);
-	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY ) { if ( runtime->entries[index].pins == 0u ) { SparkKvSnapshotUnlinkEntryLocked(store,index); SparkKvSnapshotPublishLocked(store); } }
+	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY ) { if ( runtime->entries[index].pins == 0u ) { snapshot_unlink_entry_locked(store,index); SparkKvSnapshotPublishLocked(store); } }
 	else if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE && SparkKvSnapshotPath(store,key,0,path,sizeof(path)) == SPARK_STATUS_OK ) { (void)unlink(path); }
 	pthread_mutex_unlock(&runtime->mutex);
 	fprintf(stderr,"KV-SNAPSHOT discarded corrupt file tokens=%u checksum_failures=%llu\n",key->token_count,(unsigned long long)failures);
@@ -1376,7 +1376,7 @@ static SparkStatus SparkKvSnapshotOpenValidated(SparkKvSnapshotStore *store,cons
 	int descriptor;
 	memset(&parent,0,sizeof(parent));
 	*descriptor_out = -1;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( snapshot_store_is_valid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	index = SparkKvSnapshotIndexFind(runtime,key);
@@ -1442,7 +1442,7 @@ SparkStatus SparkKvSnapshotParent(SparkKvSnapshotStore *store,const SparkKvSnaps
 {
 	SparkKvSnapshotRuntime *runtime;
 	uint32_t index;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || key == 0 || parent_out == 0 || key->file_kind != SPARK_KV_SNAPSHOT_FILE_PAGES )
+	if ( snapshot_store_is_valid(store) == 0u || key == 0 || parent_out == 0 || key->file_kind != SPARK_KV_SNAPSHOT_FILE_PAGES )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
@@ -1458,7 +1458,7 @@ uint32_t SparkKvSnapshotContains(SparkKvSnapshotStore *store,const SparkKvSnapsh
 	SparkKvSnapshotRuntime *runtime;
 	SparkKvSnapshotJob *job;
 	uint32_t found;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || key == 0 ) return(0u);
+	if ( snapshot_store_is_valid(store) == 0u || key == 0 ) return(0u);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	found = SparkKvSnapshotIndexFind(runtime,key) != SPARK_KV_SNAPSHOT_NO_ENTRY ? 1u : 0u;
@@ -1472,7 +1472,7 @@ uint32_t SparkKvSnapshotStored(SparkKvSnapshotStore *store,const SparkKvSnapshot
 {
 	SparkKvSnapshotRuntime *runtime;
 	uint32_t found;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || key == 0 ) return(0u);
+	if ( snapshot_store_is_valid(store) == 0u || key == 0 ) return(0u);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	found = SparkKvSnapshotIndexFind(runtime,key) != SPARK_KV_SNAPSHOT_NO_ENTRY ? 1u : 0u;
@@ -1485,7 +1485,7 @@ SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store,const SparkKvSnaps
 	SparkKvSnapshotRuntime *runtime;
 	SparkStatus status = SPARK_STATUS_NOT_FOUND;
 	uint32_t index;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || key == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( snapshot_store_is_valid(store) == 0u || key == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	index = SparkKvSnapshotIndexFind(runtime,key);
@@ -1493,7 +1493,7 @@ SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store,const SparkKvSnaps
 		if ( runtime->entries[index].pins != 0u )
 			status = SPARK_STATUS_BUSY;
 		else {
-			SparkKvSnapshotUnlinkEntryLocked(store,index);
+			snapshot_unlink_entry_locked(store,index);
 			SparkKvSnapshotPublishLocked(store);
 			status = SPARK_STATUS_OK;
 		}
@@ -1510,7 +1510,7 @@ SparkStatus SparkKvSnapshotWrite(SparkKvSnapshotStore *store,const SparkKvSnapsh
 	SparkStatus status;
 	uint32_t index;
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || segments == 0 || segment_count == 0u || segment_count > SPARK_KV_SNAPSHOT_MAX_SEGMENTS )
+	if ( snapshot_store_is_valid(store) == 0u || segments == 0 || segment_count == 0u || segment_count > SPARK_KV_SNAPSHOT_MAX_SEGMENTS )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SparkKvSnapshotPath(store,key,parent,path,sizeof(path));
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -1522,7 +1522,7 @@ SparkStatus SparkKvSnapshotWrite(SparkKvSnapshotStore *store,const SparkKvSnapsh
 	pthread_mutex_lock(&runtime->mutex);
 	for (job=runtime->jobs; job != 0 && memcmp(&job->key,key,sizeof(*key)) != 0; job=job->next)
 		;
-	if ( SparkKvSnapshotFailureGateLocked(store) != SPARK_STATUS_OK )
+	if ( snapshot_failure_gate_locked(store) != SPARK_STATUS_OK )
 		status = store->failed_status;
 	else if ( job != 0 )
 		status = SPARK_STATUS_PENDING;
@@ -1550,7 +1550,7 @@ SparkStatus SparkKvSnapshotWriteBegin(SparkKvSnapshotStore *store,const SparkKvS
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
 	if ( ticket != 0 )
 		memset(ticket,0,sizeof(*ticket));
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || ticket == 0 || kinds == 0 || bytes == 0 || segment_count == 0u || segment_count > SPARK_KV_SNAPSHOT_MAX_SEGMENTS )
+	if ( snapshot_store_is_valid(store) == 0u || ticket == 0 || kinds == 0 || bytes == 0 || segment_count == 0u || segment_count > SPARK_KV_SNAPSHOT_MAX_SEGMENTS )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SparkKvSnapshotPath(store,key,parent,path,sizeof(path));
 	if ( status == SPARK_STATUS_OK )
@@ -1567,7 +1567,7 @@ SparkStatus SparkKvSnapshotWriteBegin(SparkKvSnapshotStore *store,const SparkKvS
 	pthread_mutex_lock(&runtime->mutex);
 	for (job=runtime->jobs; job != 0 && memcmp(&job->key,key,sizeof(*key)) != 0; job=job->next)
 		;
-	if ( SparkKvSnapshotFailureGateLocked(store) != SPARK_STATUS_OK )
+	if ( snapshot_failure_gate_locked(store) != SPARK_STATUS_OK )
 		status = store->failed_status;
 	else if ( job != 0 )
 		status = SPARK_STATUS_PENDING;
@@ -1582,7 +1582,7 @@ SparkStatus SparkKvSnapshotWriteBegin(SparkKvSnapshotStore *store,const SparkKvS
 		status = SPARK_STATUS_BUSY;
 	}
 	job = 0;
-	if ( status == SPARK_STATUS_OK && (job = SparkKvSnapshotTakeSpareJob(store,runtime,payload)) == 0 && (job = (SparkKvSnapshotJob *)malloc(sizeof(*job) + (size_t)payload)) != 0 )
+	if ( status == SPARK_STATUS_OK && (job = snapshot_take_spare_job(store,runtime,payload)) == 0 && (job = (SparkKvSnapshotJob *)malloc(sizeof(*job) + (size_t)payload)) != 0 )
 		job->capacity = payload;
 	if ( status == SPARK_STATUS_OK && job == 0 )
 		status = SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -1623,7 +1623,7 @@ SparkStatus SparkKvSnapshotWriteCommit(SparkKvSnapshotStore *store,SparkKvSnapsh
 {
 	SparkKvSnapshotRuntime *runtime;
 	SparkKvSnapshotJob *job;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || ticket == 0 || ticket->job == 0 )
+	if ( snapshot_store_is_valid(store) == 0u || ticket == 0 || ticket->job == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	job = (SparkKvSnapshotJob *)ticket->job;
@@ -1641,11 +1641,11 @@ uint32_t SparkKvSnapshotTakeFailedWrites(SparkKvSnapshotStore *store,SparkKvSnap
 	uint32_t count = 0u;
 	if ( lost_out != 0 )
 		*lost_out = 0u;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || keys == 0 || statuses == 0 || capacity == 0u )
+	if ( snapshot_store_is_valid(store) == 0u || keys == 0 || statuses == 0 || capacity == 0u )
 		return(0u);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
-	if ( SparkKvSnapshotFailureGateLocked(store) == SPARK_STATUS_OK ) {
+	if ( snapshot_failure_gate_locked(store) == SPARK_STATUS_OK ) {
 		count = runtime->failed_key_count < capacity ? runtime->failed_key_count : capacity;
 		memcpy(keys,runtime->failed_keys,(size_t)count * sizeof(*keys));
 		memcpy(statuses,runtime->failed_key_status,(size_t)count * sizeof(*statuses));
@@ -1664,7 +1664,7 @@ uint32_t SparkKvSnapshotTakeFailedWrites(SparkKvSnapshotStore *store,SparkKvSnap
 void SparkKvSnapshotWriteCancel(SparkKvSnapshotStore *store,SparkKvSnapshotWriteTicket *ticket)
 {
 	SparkKvSnapshotRuntime *runtime;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u || ticket == 0 || ticket->job == 0 ) return;
+	if ( snapshot_store_is_valid(store) == 0u || ticket == 0 || ticket->job == 0 ) return;
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	SparkKvSnapshotUnlinkJob(store,(SparkKvSnapshotJob *)ticket->job);
@@ -1676,10 +1676,10 @@ void SparkKvSnapshotWriteCancel(SparkKvSnapshotStore *store,SparkKvSnapshotWrite
 SparkStatus SparkKvSnapshotFlush(SparkKvSnapshotStore *store)
 {
 	SparkKvSnapshotRuntime *runtime;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( snapshot_store_is_valid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
-	while ( runtime->writing != 0u || SparkKvSnapshotNextReadyJob(runtime) != 0 )
+	while ( runtime->writing != 0u || snapshot_next_ready_job(runtime) != 0 )
 		pthread_cond_wait(&runtime->idle,&runtime->mutex);
 	pthread_mutex_unlock(&runtime->mutex);
 	return(SPARK_STATUS_OK);
@@ -1689,7 +1689,7 @@ SparkStatus SparkKvSnapshotSyncDisk(SparkKvSnapshotStore *store)
 {
 	SparkStatus status = SPARK_STATUS_OK;
 	int descriptor;
-	if ( SparkKvSnapshotStoreIsValid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( snapshot_store_is_valid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	descriptor = open(store->directory,O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if ( descriptor < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 #if defined(__linux__)

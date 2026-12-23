@@ -53,7 +53,8 @@ static uint32_t unique_in_order(SparkWeightdExpertKey *keys,uint32_t pairs)
         }
         qsort(entries,pairs,sizeof(*entries),compare_entries);
         for (index=1u; index<pairs; index++)
-            if ( entries[index].key.layer == entries[index - 1u].key.layer && entries[index].key.expert == entries[index - 1u].key.expert )
+            if ( entries[index].key.layer == entries[index - 1u].key.layer && entries[index].key.expert ==
+            	entries[index - 1u].key.expert )
                 drop[entries[index].index] = 1u;
         for (index=0u; index<pairs; index++)
             if ( drop[index] == 0u )
@@ -168,7 +169,9 @@ static int reclaim_pack_digest(const char *spec,char hex[SPARK_WEIGHTD_SHA256_HE
     status = SparkWeightdPackDigestRead(spec,hex);
     if ( status != SPARK_STATUS_OK )
     {
-        fprintf(stderr,"weightd_warm: RECLAIM-PACK %s is neither a 64-hex pack SHA-256 nor a pack with a readable %s.sha256 sidecar (status=%d); nothing reclaimed for it\n",
+        fprintf(stderr,
+        	"weightd_warm: RECLAIM-PACK %s is neither a 64-hex pack SHA-256 nor a pack with a readable %s.sha256 sidecar "
+        	"(status=%d); nothing reclaimed for it\n",
             spec,spec,(int)status);
         return 0;
     }
@@ -194,11 +197,14 @@ static int drop_kv_pools(const char *socket_path,char **labels,int label_count)
         if ( status != SPARK_STATUS_OK )
         {
             fprintf(stderr,"weightd_warm: DROP-KV label=%s failed status=%d%s\n",labels[index],(int)status,
-                status == SPARK_STATUS_IO_ERROR ? " (the daemon closed the connection: a weightd without KV_POOL_DROP support)" : "");
+                status ==
+                	SPARK_STATUS_IO_ERROR ? " (the daemon closed the connection: a weightd without KV_POOL_DROP support)" :
+                	"");
             SparkWeightdClientClose(client);
             return 1;
         }
-        fprintf(stderr,"weightd_warm: DROP-KV label=%s released=%u bytes=%llu busy=%u\n",labels[index],drop.released_count,
+        fprintf(stderr,"weightd_warm: DROP-KV label=%s released=%u bytes=%llu busy=%u\n",labels[index],
+        	drop.released_count,
             (unsigned long long)drop.released_bytes,drop.busy_count);
         if ( drop.busy_count != 0u )
             busy = 1;
@@ -233,17 +239,22 @@ static int reclaim_packs(const char *socket_path,char **specs,int spec_count)
         {
             fprintf(stderr,"weightd_warm: RECLAIM-PACK sha=%s failed status=%d daemon=%u%s\n",
                 digests[index],(int)status,reclaim.status,
-                status == SPARK_STATUS_IO_ERROR ? " (the daemon closed the connection: a weightd without RECLAIM_PACK support; use a weightd built with it, never fall back to the node-global --reclaim)" : "");
+                status ==
+                	SPARK_STATUS_IO_ERROR ?
+                	" (the daemon closed the connection: a weightd without RECLAIM_PACK support; use a weightd built "
+                	"with it, never fall back to the node-global --reclaim)" : "");
             SparkWeightdClientClose(client);
             return 1;
         }
-        fprintf(stderr,"weightd_warm: RECLAIM-PACK sha=%s spec=%s freed=%llu arenas=%u busy=%u resident=%llu remaining_arenas=%u\n",
+        fprintf(stderr,
+        	"weightd_warm: RECLAIM-PACK sha=%s spec=%s freed=%llu arenas=%u busy=%u resident=%llu remaining_arenas=%u\n",
             digests[index],specs[index],(unsigned long long)reclaim.reclaimed_bytes,
             reclaim.reclaimed_arena_count,reclaim.busy_arena_count,
             (unsigned long long)reclaim.resident_bytes,reclaim.arena_count);
         if ( reclaim.busy_arena_count != 0u )
         {
-            fprintf(stderr,"weightd_warm: RECLAIM-PACK sha=%s has %u arena(s) still attached or leased; they were not freed\n",
+            fprintf(stderr,
+            	"weightd_warm: RECLAIM-PACK sha=%s has %u arena(s) still attached or leased; they were not freed\n",
                 digests[index],reclaim.busy_arena_count);
             busy = 1;
         }

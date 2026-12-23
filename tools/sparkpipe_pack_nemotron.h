@@ -941,7 +941,7 @@ static bool SpNemFinalizeRank(SpRankWriter *w, const SpNemCfg *c, uint32_t tp, u
     }
 }
 
-static int SpPackNemotronRunQ(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank, uint32_t req_codec)
+static int32_t SpPackNemotronRunQ(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank, uint32_t req_codec)
 {
     SpNemCfg cfg;
     SpCheckpoint ckpt;
@@ -996,12 +996,12 @@ static int SpPackNemotronRunQ(const char *source_dir, const char *out_dir, const
     return ok ? 0 : 1;
 }
 
-static int SpCmdPackNemotron(int argc, char **argv)
+static int32_t SpCmdPackNemotron(int32_t argc, char **argv)
 {
     const char *source_dir = 0, *out_dir = 0, *pack_name = "nemotron_h";
     uint32_t tp = 1u, req_codec = 0u;
     int32_t only_rank = -1;
-    int i;
+    int32_t i;
     bool aok = true;
     for (i = 0; i < argc; ++i)
     {
@@ -1022,5 +1022,5 @@ static int SpCmdPackNemotron(int argc, char **argv)
     return SpPackNemotronRunQ(source_dir, out_dir, pack_name, tp, only_rank, req_codec);
 }
 
-static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank)
+static int32_t SpPackNemotronRun(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank)
 { return SpPackNemotronRunQ(source_dir, out_dir, pack_name, tp, only_rank, 0u); }

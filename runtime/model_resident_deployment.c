@@ -92,7 +92,7 @@ static SparkStatus SparkModelResidentDeploymentUnsigned(const SparkJsonDocument 
 	return(token < 0 ? SPARK_STATUS_SCHEMA_ERROR : SparkJsonGetUInt32(document,token,value));
 }
 
-static SparkStatus SparkModelResidentDeploymentUnsigned64(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_unsigned_64(const SparkJsonDocument *document,
 	int32_t object, const char *name, uint64_t *value)
 {
 	int32_t token;
@@ -101,7 +101,7 @@ static SparkStatus SparkModelResidentDeploymentUnsigned64(const SparkJsonDocumen
 		SparkJsonGetUInt64(document,token,value));
 }
 
-static SparkStatus SparkModelResidentDeploymentNullableString(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_nullable_string(const SparkJsonDocument *document,
 	int32_t object, const char *name, char **value)
 {
 	char *raw;
@@ -121,20 +121,20 @@ static SparkStatus SparkModelResidentDeploymentNullableString(const SparkJsonDoc
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentDeploymentValidateMembers(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_validate_members(const SparkJsonDocument *document,
 	int32_t object, const char *const *member_names, uint32_t member_count, uint32_t required_count);
 
-static SparkStatus SparkModelResidentDeploymentOptionalDirectory(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_optional_directory(const SparkJsonDocument *document,
 	int32_t object, char **directory)
 {
 	SparkStatus status = SPARK_STATUS_OK;
 	*directory = 0;
 	if ( SparkModelResidentDeploymentMember(document,object,"kv_snapshot_directory") >= 0 )
-		status = SparkModelResidentDeploymentNullableString(document,object,"kv_snapshot_directory",directory);
+		status = resident_deployment_nullable_string(document,object,"kv_snapshot_directory",directory);
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseEndpoint(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_endpoint(const SparkJsonDocument *document,
 	int32_t object, SparkModelResidentEndpoint *endpoint)
 {
 	char *kind,*value;
@@ -165,13 +165,13 @@ static SparkStatus SparkModelResidentDeploymentParseEndpoint(const SparkJsonDocu
 	return(status == SPARK_STATUS_OK ? SparkModelResidentEndpointValidate(endpoint) : status);
 }
 
-static SparkStatus SparkModelResidentDeploymentTextString(const SparkJsonDocument *document, int32_t object, const char *name, char **value_out);
-static SparkStatus SparkModelResidentDeploymentNullableString(const SparkJsonDocument *document, int32_t object, const char *name, char **value_out);
+static SparkStatus resident_deployment_text_string(const SparkJsonDocument *document, int32_t object, const char *name, char **value_out);
+static SparkStatus resident_deployment_nullable_string(const SparkJsonDocument *document, int32_t object, const char *name, char **value_out);
 
 typedef struct SparkDeploymentU32Field { const char *name; uint32_t *target; } SparkDeploymentU32Field;
 typedef struct SparkDeploymentStrField { const char *name; char **target; uint8_t kind; } SparkDeploymentStrField;
 
-static SparkStatus SparkModelResidentDeploymentReadU32Fields(const SparkJsonDocument *document, int32_t object,
+static SparkStatus read_u_32_fields(const SparkJsonDocument *document, int32_t object,
 	const SparkDeploymentU32Field *fields, size_t count)
 {
 	for (size_t i = 0u; i < count; i++) {
@@ -181,7 +181,7 @@ static SparkStatus SparkModelResidentDeploymentReadU32Fields(const SparkJsonDocu
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelResidentDeploymentReadStrFields(const SparkJsonDocument *document, int32_t object,
+static SparkStatus deployment_read_str_fields(const SparkJsonDocument *document, int32_t object,
 	const SparkDeploymentStrField *fields, size_t count)
 {
 	for (size_t i = 0u; i < count; i++) {
@@ -189,17 +189,17 @@ static SparkStatus SparkModelResidentDeploymentReadStrFields(const SparkJsonDocu
 		if ( fields[i].kind == 0u )
 			status = SparkModelResidentDeploymentString(document, object, fields[i].name, fields[i].target);
 		else if ( fields[i].kind == 1u )
-			status = SparkModelResidentDeploymentTextString(document, object, fields[i].name, fields[i].target);
+			status = resident_deployment_text_string(document, object, fields[i].name, fields[i].target);
 		else if ( fields[i].kind == 2u )
-			status = SparkModelResidentDeploymentNullableString(document, object, fields[i].name, fields[i].target);
+			status = resident_deployment_nullable_string(document, object, fields[i].name, fields[i].target);
 		else if ( SparkModelResidentDeploymentMember(document, object, fields[i].name) >= 0 )
-			status = SparkModelResidentDeploymentTextString(document, object, fields[i].name, fields[i].target);
+			status = resident_deployment_text_string(document, object, fields[i].name, fields[i].target);
 		if ( status != SPARK_STATUS_OK ) return status;
 	}
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkModelResidentDeploymentParseNode(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_node(const SparkJsonDocument *document,
 	int32_t object, SparkModelResidentDeploymentNode *node)
 {
 	int32_t endpoint;
@@ -217,20 +217,20 @@ static SparkStatus SparkModelResidentDeploymentParseNode(const SparkJsonDocument
 	};
 	if ( !SparkJsonTokenIsType(document, object, SPARK_JSON_TOKEN_OBJECT) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = SparkModelResidentDeploymentValidateMembers(document, object, SparkModelResidentDeploymentNodeMembers,
+	status = resident_deployment_validate_members(document, object, SparkModelResidentDeploymentNodeMembers,
 		sizeof(SparkModelResidentDeploymentNodeMembers) / sizeof(SparkModelResidentDeploymentNodeMembers[0]),
 		SPARK_MODEL_RESIDENT_DEPLOYMENT_NODE_REQUIRED_MEMBER_COUNT);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentReadU32Fields(document, object, u32_fields, 2u);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentReadStrFields(document, object, str_fields, 6u);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentUnsigned64(document, object, "kv_backing_maximum_bytes", &node->kv_backing_maximum_bytes);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentDeploymentOptionalDirectory(document, object, &node->kv_snapshot_directory);
+	if ( status == SPARK_STATUS_OK ) status = read_u_32_fields(document, object, u32_fields, 2u);
+	if ( status == SPARK_STATUS_OK ) status = deployment_read_str_fields(document, object, str_fields, 6u);
+	if ( status == SPARK_STATUS_OK ) status = resident_deployment_unsigned_64(document, object, "kv_backing_maximum_bytes", &node->kv_backing_maximum_bytes);
+	if ( status == SPARK_STATUS_OK ) status = resident_deployment_optional_directory(document, object, &node->kv_snapshot_directory);
 	endpoint = status == SPARK_STATUS_OK ? SparkModelResidentDeploymentMember(document, object, "control_endpoint") : -1;
 	if ( status == SPARK_STATUS_OK && !SparkJsonTokenIsType(document, endpoint, SPARK_JSON_TOKEN_OBJECT) )
 		status = SPARK_STATUS_SCHEMA_ERROR;
-	return status == SPARK_STATUS_OK ? SparkModelResidentDeploymentParseEndpoint(document, endpoint, &node->control_endpoint) : status;
+	return status == SPARK_STATUS_OK ? resident_deployment_parse_endpoint(document, endpoint, &node->control_endpoint) : status;
 }
 
-static int32_t SparkModelResidentDeploymentNextDirectChild(const SparkJsonDocument *document,
+static int32_t deployment_next_direct_child(const SparkJsonDocument *document,
 	int32_t parent, int32_t previous)
 {
 	int32_t token_index;
@@ -242,7 +242,7 @@ static int32_t SparkModelResidentDeploymentNextDirectChild(const SparkJsonDocume
 	return(-1);
 }
 
-static SparkStatus SparkModelResidentDeploymentMatchMember(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_match_member(const SparkJsonDocument *document,
 	int32_t key_token_index, const char *const *member_names, uint32_t member_count, uint32_t *member_index_out)
 {
 	uint32_t member_index,match_count;
@@ -258,7 +258,7 @@ static SparkStatus SparkModelResidentDeploymentMatchMember(const SparkJsonDocume
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentDeploymentValidateMembers(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_validate_members(const SparkJsonDocument *document,
 	int32_t object, const char *const *member_names, uint32_t member_count, uint32_t required_count)
 {
 	uint8_t seen[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_OBJECT_MEMBER_COUNT];
@@ -270,9 +270,9 @@ static SparkStatus SparkModelResidentDeploymentValidateMembers(const SparkJsonDo
 	memset(seen,0,sizeof(seen));
 	required_seen_count = 0u;
 	child_index = 0u;
-	for (key_token_index=SparkModelResidentDeploymentNextDirectChild(document,object,object); key_token_index>=0; key_token_index=SparkModelResidentDeploymentNextDirectChild(document,object,key_token_index),child_index++) {
+	for (key_token_index=deployment_next_direct_child(document,object,object); key_token_index>=0; key_token_index=deployment_next_direct_child(document,object,key_token_index),child_index++) {
 		if ( (child_index & 1u) != 0u ) continue;
-		status = SparkModelResidentDeploymentMatchMember(document,key_token_index,member_names,member_count,&member_index);
+		status = resident_deployment_match_member(document,key_token_index,member_names,member_count,&member_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		if ( seen[member_index] != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 		seen[member_index] = 1u;
@@ -282,7 +282,7 @@ static SparkStatus SparkModelResidentDeploymentValidateMembers(const SparkJsonDo
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseRuntime(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_runtime(const SparkJsonDocument *document,
 	int32_t object, SparkModelResidentDeployment *deployment)
 {
 	SparkModelServingRuntimeLimits *limits;
@@ -293,7 +293,7 @@ static SparkStatus SparkModelResidentDeploymentParseRuntime(const SparkJsonDocum
 	limits->descriptor_bytes = SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES;
 	deployment->max_sequence_positions = 0u;
 	deployment->max_shared_input_row_count = 0u;
-	status = SparkModelResidentDeploymentValidateMembers(document,object,SparkModelResidentDeploymentRuntimeMembers,sizeof(SparkModelResidentDeploymentRuntimeMembers) / sizeof(SparkModelResidentDeploymentRuntimeMembers[0]),SPARK_MODEL_RESIDENT_DEPLOYMENT_RUNTIME_REQUIRED_MEMBER_COUNT);
+	status = resident_deployment_validate_members(document,object,SparkModelResidentDeploymentRuntimeMembers,sizeof(SparkModelResidentDeploymentRuntimeMembers) / sizeof(SparkModelResidentDeploymentRuntimeMembers[0]),SPARK_MODEL_RESIDENT_DEPLOYMENT_RUNTIME_REQUIRED_MEMBER_COUNT);
 	if ( status == SPARK_STATUS_OK && SparkJsonFindObjectMember(document,object,"max_sequence_positions") >= 0 )
 		status = SparkModelResidentDeploymentUnsigned(document,object,"max_sequence_positions",&deployment->max_sequence_positions);
 	if ( status == SPARK_STATUS_OK && SparkJsonFindObjectMember(document,object,"max_sequence_positions") >= 0 && deployment->max_sequence_positions < 2u )
@@ -317,14 +317,14 @@ static SparkStatus SparkModelResidentDeploymentParseRuntime(const SparkJsonDocum
 			{"kv_physical_page_capacity", &limits->kv_physical_page_capacity},
 			{"output_vocabulary", &limits->output_vocabulary}
 		};
-		status = SparkModelResidentDeploymentReadU32Fields(document, object, limit_fields, 7u);
+		status = read_u_32_fields(document, object, limit_fields, 7u);
 	}
 	if ( status == SPARK_STATUS_OK && limits->output_vocabulary == 0u )
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseAdapter(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_adapter(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	int32_t object;
@@ -335,7 +335,7 @@ static SparkStatus SparkModelResidentDeploymentParseAdapter(const SparkJsonDocum
 	return(status == SPARK_STATUS_OK ? SparkModelResidentDeploymentString(document,object,"shared_object_path",&deployment->adapter_shared_object_path) : status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseDriver(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_driver(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	int32_t object;
@@ -348,7 +348,7 @@ static SparkStatus SparkModelResidentDeploymentParseDriver(const SparkJsonDocume
 	return(status == SPARK_STATUS_OK ? SparkModelResidentDeploymentString(document,object,"program_name",&deployment->driver_program_name) : status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseTransport(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_transport(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	int32_t object;
@@ -363,7 +363,7 @@ static SparkStatus SparkModelResidentDeploymentParseTransport(const SparkJsonDoc
 	return(status == SPARK_STATUS_OK ? SparkModelResidentDeploymentUnsigned(document,object,"control_port_base",&deployment->transport_control_port_base) : status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseEos(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_eos(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	int32_t array,element;
@@ -391,7 +391,7 @@ static SparkStatus SparkModelResidentDeploymentParseEos(const SparkJsonDocument 
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseTokenizer(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_tokenizer(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	int32_t object,prefix;
@@ -442,7 +442,7 @@ static SparkStatus SparkModelResidentDeploymentParseTokenizer(const SparkJsonDoc
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentDeploymentTextString(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_text_string(const SparkJsonDocument *document,
 	int32_t object, const char *name, char **value)
 {
 	int32_t token;
@@ -452,7 +452,7 @@ static SparkStatus SparkModelResidentDeploymentTextString(const SparkJsonDocumen
 	return(SparkJsonCopyString(document,token,value));
 }
 
-static SparkStatus SparkModelResidentDeploymentValidateChatTemplateMembers(const SparkJsonDocument *document,
+static SparkStatus validate_chat_template_members(const SparkJsonDocument *document,
 	int32_t object, uint32_t *suffixed)
 {
 	static const char *const optional[] = { "assistant_suffix","control_markers","plain_prefix","system_suffix","system_suffix_thinking",
@@ -469,7 +469,7 @@ static SparkStatus SparkModelResidentDeploymentValidateChatTemplateMembers(const
 	return(SparkJsonValidateObjectMembersExact(document,object,members,count));
 }
 
-static SparkStatus SparkModelResidentDeploymentParseControlMarkers(const SparkJsonDocument *document,
+static SparkStatus deployment_parse_control_markers(const SparkJsonDocument *document,
 	int32_t object, SparkModelResidentChatTemplate *chat)
 {
 	int32_t array = SparkModelResidentDeploymentMember(document,object,"control_markers");
@@ -496,7 +496,7 @@ static SparkStatus SparkModelResidentDeploymentParseControlMarkers(const SparkJs
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseChatTemplate(const SparkJsonDocument *document,
+static SparkStatus deployment_parse_chat_template(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	SparkModelResidentChatTemplate *chat = &deployment->chat_template;
@@ -507,9 +507,9 @@ static SparkStatus SparkModelResidentDeploymentParseChatTemplate(const SparkJson
 	if ( object < 0 ) return(SPARK_STATUS_OK);
 	if ( !SparkJsonTokenIsType(document,object,SPARK_JSON_TOKEN_OBJECT) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = SparkModelResidentDeploymentValidateChatTemplateMembers(document, object, &suffixed);
+	status = validate_chat_template_members(document, object, &suffixed);
 	if ( status == SPARK_STATUS_OK && suffixed != 0u )
-		status = SparkModelResidentDeploymentTextString(document, object, "assistant_suffix", &chat->assistant_suffix);
+		status = resident_deployment_text_string(document, object, "assistant_suffix", &chat->assistant_suffix);
 	if ( status == SPARK_STATUS_OK ) {
 		const SparkDeploymentStrField chat_fields[] = {
 			{"prefix", &chat->prefix, 1u}, {"thinking_prefix", &chat->thinking_prefix, 1u},
@@ -522,7 +522,7 @@ static SparkStatus SparkModelResidentDeploymentParseChatTemplate(const SparkJson
 			{"turn_suffix", &chat->turn_suffix, 1u}, {"generation", &chat->generation, 1u},
 			{"generation_thinking", &chat->generation_thinking, 2u}
 		};
-		status = SparkModelResidentDeploymentReadStrFields(document, object, chat_fields, sizeof(chat_fields) / sizeof(chat_fields[0]));
+		status = deployment_read_str_fields(document, object, chat_fields, sizeof(chat_fields) / sizeof(chat_fields[0]));
 	}
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( chat->user[0] == '\0' || chat->assistant[0] == '\0' || chat->generation[0] == '\0' ||
@@ -550,13 +550,13 @@ static SparkStatus SparkModelResidentDeploymentParseChatTemplate(const SparkJson
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		if ( chat->stop_markers[index][0] == '\0' ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
-	status = SparkModelResidentDeploymentParseControlMarkers(document,object,chat);
+	status = deployment_parse_control_markers(document,object,chat);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	chat->declared = 1u;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseWeightd(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_weightd(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	static const char *const members[] = { "socket_path" };
@@ -573,7 +573,7 @@ static SparkStatus SparkModelResidentDeploymentParseWeightd(const SparkJsonDocum
 	return(status == SPARK_STATUS_OK ? SparkModelResidentDeploymentString(document,object,"socket_path",&deployment->weightd_socket_path) : status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseDraftServer(const SparkJsonDocument *document,
+static SparkStatus deployment_parse_draft_server(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	static const char *const members[] = { "host","port","target_model","depth","wait_ms","min_confidence" };
@@ -610,7 +610,7 @@ static SparkStatus SparkModelResidentDeploymentParseDraftServer(const SparkJsonD
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentDeploymentParseNodes(const SparkJsonDocument *document,
+static SparkStatus resident_deployment_parse_nodes(const SparkJsonDocument *document,
 	int32_t root, SparkModelResidentDeployment *deployment)
 {
 	int32_t array,object;
@@ -628,17 +628,17 @@ static SparkStatus SparkModelResidentDeploymentParseNodes(const SparkJsonDocumen
 	status = SPARK_STATUS_OK;
 	for (index=0u; status==SPARK_STATUS_OK && index<deployment->node_count; index++) {
 		object = SparkJsonGetArrayElement(document,array,index);
-		status = SparkModelResidentDeploymentParseNode(document,object,&deployment->nodes[index]);
+		status = resident_deployment_parse_node(document,object,&deployment->nodes[index]);
 	}
 	SPARK_RETURN(status);
 }
 
-static uint32_t SparkModelResidentDeploymentHasText(const char *text)
+static uint32_t resident_deployment_has_text(const char *text)
 {
 	return(text != 0 && text[0] != '\0' ? 1u : 0u);
 }
 
-static uint32_t SparkModelResidentDeploymentEndpointsEqual(const SparkModelResidentEndpoint *left,
+static uint32_t resident_deployment_endpoints_equal(const SparkModelResidentEndpoint *left,
 	const SparkModelResidentEndpoint *right)
 {
 	if ( left->kind != right->kind ) return(0u);
@@ -664,11 +664,11 @@ static SparkStatus SparkDeploymentValidatePaths(const SparkModelResidentDeployme
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	if ( !SparkPathIsNormalized(deployment->driver_shared_object_path, false) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( SparkModelResidentDeploymentHasText(deployment->driver_program_name) == 0u )
+	if ( resident_deployment_has_text(deployment->driver_program_name) == 0u )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	if ( !SparkPathIsNormalized(deployment->transport_shared_object_path, false) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( SparkModelResidentDeploymentHasText(deployment->transport_mode) == 0u )
+	if ( resident_deployment_has_text(deployment->transport_mode) == 0u )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	if ( deployment->tokenizer_asset_path != 0 && !SparkPathIsNormalized(deployment->tokenizer_asset_path, false) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -735,9 +735,9 @@ static SparkStatus SparkDeploymentValidateNodePaths(const SparkModelResidentDepl
 {
 	if ( !SparkPathIsNormalized(node->runtime_root, true) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( SparkModelResidentDeploymentHasText(node->node_target) == 0u )
+	if ( resident_deployment_has_text(node->node_target) == 0u )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( SparkModelResidentDeploymentHasText(node->transport_host) == 0u )
+	if ( resident_deployment_has_text(node->transport_host) == 0u )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	if ( !SparkPathIsNormalized(node->adapter_configuration_path, false) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -764,7 +764,7 @@ static SparkStatus SparkDeploymentValidateNodeUnique(
 		other = &deployment->nodes[previous];
 		if ( strcmp(node->transport_host, other->transport_host) == 0 )
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		if ( SparkModelResidentDeploymentEndpointsEqual(&node->control_endpoint, &other->control_endpoint) != 0u )
+		if ( resident_deployment_endpoints_equal(&node->control_endpoint, &other->control_endpoint) != 0u )
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
 	return(SPARK_STATUS_OK);
@@ -814,7 +814,7 @@ static SparkStatus SparkDeploymentValidateNodes(
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentDeploymentValidateStructure(const SparkModelResidentDeployment *deployment)
+static SparkStatus resident_deployment_validate_structure(const SparkModelResidentDeployment *deployment)
 {
 	uint8_t ranks[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
 	uint8_t stages[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
@@ -910,7 +910,7 @@ SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResiden
 	if ( status == SPARK_STATUS_OK && !SparkJsonTokenIsType(&document,root,SPARK_JSON_TOKEN_OBJECT) )
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentValidateMembers(&document,root,SparkModelResidentDeploymentRootMembers,sizeof(SparkModelResidentDeploymentRootMembers) / sizeof(SparkModelResidentDeploymentRootMembers[0]),SPARK_MODEL_RESIDENT_DEPLOYMENT_ROOT_REQUIRED_MEMBER_COUNT);
+		status = resident_deployment_validate_members(&document,root,SparkModelResidentDeploymentRootMembers,sizeof(SparkModelResidentDeploymentRootMembers) / sizeof(SparkModelResidentDeploymentRootMembers[0]),SPARK_MODEL_RESIDENT_DEPLOYMENT_ROOT_REQUIRED_MEMBER_COUNT);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelResidentDeploymentUnsigned(&document,root,"schema_version",&deployment->schema_version);
 	if ( status == SPARK_STATUS_OK && deployment->schema_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_SCHEMA_VERSION )
@@ -918,21 +918,21 @@ SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResiden
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelResidentDeploymentUnsigned(&document,root,"coordinator_rank_index",&deployment->coordinator_rank_index);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseAdapter(&document,root,deployment);
+		status = resident_deployment_parse_adapter(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseDriver(&document,root,deployment);
+		status = resident_deployment_parse_driver(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseTransport(&document,root,deployment);
+		status = resident_deployment_parse_transport(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseTokenizer(&document,root,deployment);
+		status = resident_deployment_parse_tokenizer(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseEos(&document,root,deployment);
+		status = resident_deployment_parse_eos(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseWeightd(&document,root,deployment);
+		status = resident_deployment_parse_weightd(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseDraftServer(&document,root,deployment);
+		status = deployment_parse_draft_server(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseChatTemplate(&document,root,deployment);
+		status = deployment_parse_chat_template(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK && SparkModelResidentDeploymentMember(&document,root,"request_inflight_budget_ms") >= 0 ) {
 		status = SparkModelResidentDeploymentUnsigned(&document,root,"request_inflight_budget_ms",&deployment->request_inflight_budget_ms);
 		if ( status == SPARK_STATUS_OK && deployment->request_inflight_budget_ms < 1000u )
@@ -941,11 +941,11 @@ SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResiden
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelResidentDeploymentObject(&document,root,"runtime_limits",&runtime_object);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseRuntime(&document,runtime_object,deployment);
+		status = resident_deployment_parse_runtime(&document,runtime_object,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentParseNodes(&document,root,deployment);
+		status = resident_deployment_parse_nodes(&document,root,deployment);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentDeploymentValidateStructure(deployment);
+		status = resident_deployment_validate_structure(deployment);
 	SparkJsonDocumentDestroy(&document);
 	if ( status != SPARK_STATUS_OK )
 		SparkModelResidentDeploymentDestroy(deployment);
@@ -957,7 +957,7 @@ SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResid
 {
 	SparkStatus status;
 	if ( deployment == 0 || descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkModelResidentDeploymentValidateStructure(deployment);
+	status = resident_deployment_validate_structure(deployment);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelServingAdapterValidateRuntimeLimits(descriptor,&deployment->runtime_limits);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);

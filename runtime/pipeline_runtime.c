@@ -52,7 +52,7 @@ static SparkStatus SparkPipelineRuntimeInitializeEndpoint(SparkHiddenTransportEn
 	return(SparkHiddenTransportValidateEndpoint(endpoint));
 }
 
-static uint32_t SparkPipelineRuntimeNeighborIsValid(uint32_t stage_index, uint32_t stage_count, uint32_t rank_index,
+static uint32_t runtime_neighbor_is_valid(uint32_t stage_index, uint32_t stage_count, uint32_t rank_index,
 	uint32_t neighbor_rank_index, const char *neighbor_host, uint32_t previous)
 {
 	uint32_t has_neighbor;
@@ -62,7 +62,7 @@ static uint32_t SparkPipelineRuntimeNeighborIsValid(uint32_t stage_index, uint32
 	return(neighbor_rank_index < stage_count && neighbor_rank_index != rank_index && neighbor_host != 0 && neighbor_host[0] != '\0' ? 1u : 0u);
 }
 
-static uint32_t SparkPipelineRuntimeTextBufferIsValid(const char *text, uint32_t text_bytes, uint32_t required)
+static uint32_t text_buffer_is_valid(const char *text, uint32_t text_bytes, uint32_t required)
 {
 	const char *end;
 	end = (const char *)memchr(text,'\0',text_bytes);
@@ -81,7 +81,7 @@ typedef struct SparkPipelineRuntimeStageGeometry {
 	uint32_t next_rank_index;
 } SparkPipelineRuntimeStageGeometry;
 
-static SparkStatus SparkPipelineRuntimeDeriveStageGeometry(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus runtime_derive_stage_geometry(const SparkModelServingAdapterDescriptor *descriptor,
 	uint32_t rank_index, uint32_t stage_index, uint32_t hybrid, SparkPipelineRuntimeStageGeometry *geometry)
 {
 	uint32_t logical_stage_index;
@@ -115,7 +115,7 @@ static SparkStatus SparkPipelineRuntimeDeriveStageGeometry(const SparkModelServi
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkPipelineRuntimeBuildTransportedRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus build_transported_rank_plan(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeLinearNode *node, uint32_t max_active_sequence_count,
 	uint32_t max_input_row_count, uint32_t transport_capability_flags,
 	uint32_t transport_control_port_base, const char *transport_module_id,
@@ -151,7 +151,7 @@ static SparkStatus SparkPipelineRuntimeBuildTransportedRankPlan(const SparkModel
 			return(SPARK_STATUS_INVALID_ARGUMENT);
 	} else if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) != 0u )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkPipelineRuntimeDeriveStageGeometry(descriptor, node->rank_index,node->stage_index,hybrid,&geometry);
+	status = runtime_derive_stage_geometry(descriptor, node->rank_index,node->stage_index,hybrid,&geometry);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( hybrid != 0u ) {
 		if ( node->previous_rank_index != geometry.previous_rank_index ||
@@ -162,9 +162,9 @@ static SparkStatus SparkPipelineRuntimeBuildTransportedRankPlan(const SparkModel
 				(node->next_host_name == 0 || node->next_host_name[0] == '\0')) ||
 			(geometry.next_rank_index == SPARK_PIPELINE_RUNTIME_NO_RANK && node->next_host_name != 0) )
 			return(SPARK_STATUS_INVALID_ARGUMENT);
-	} else if ( SparkPipelineRuntimeNeighborIsValid(node->stage_index,
+	} else if ( runtime_neighbor_is_valid(node->stage_index,
 		node->stage_count,node->rank_index,node->previous_rank_index, node->previous_host_name,1u) == 0u ||
-		SparkPipelineRuntimeNeighborIsValid(node->stage_index, node->stage_count,node->rank_index,node->next_rank_index,
+		runtime_neighbor_is_valid(node->stage_index, node->stage_count,node->rank_index,node->next_rank_index,
 			node->next_host_name,0u) == 0u )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	boundary_bytes_per_sequence = (uint64_t)descriptor->boundary_element_count * descriptor->boundary_element_bytes;
@@ -246,7 +246,7 @@ SparkStatus SparkPipelineRuntimeBuildLinearRankPlan(const SparkModelServingAdapt
 	uint32_t max_input_row_count, uint32_t transport_capability_flags,
 	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan)
 {
-	return(SparkPipelineRuntimeBuildTransportedRankPlan(descriptor,node, max_active_sequence_count,max_input_row_count,
+	return(build_transported_rank_plan(descriptor,node, max_active_sequence_count,max_input_row_count,
 		transport_capability_flags,transport_control_port_base, transport_module_id,0u,rank_plan));
 }
 
@@ -255,7 +255,7 @@ SparkStatus SparkPipelineRuntimeBuildHybridRankPlan(const SparkModelServingAdapt
 	uint32_t max_input_row_count, uint32_t transport_capability_flags,
 	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan)
 {
-	return(SparkPipelineRuntimeBuildTransportedRankPlan(descriptor,node, max_active_sequence_count,max_input_row_count,
+	return(build_transported_rank_plan(descriptor,node, max_active_sequence_count,max_input_row_count,
 		transport_capability_flags,transport_control_port_base, transport_module_id,1u,rank_plan));
 }
 
@@ -306,7 +306,7 @@ static SparkStatus SparkRankPlanCheckAbi(const SparkModelServingAdapterDescripto
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkRankPlanCheckTopologyAndBoundaryFields(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus topology_and_boundary_fields(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	uint32_t parallel;
@@ -316,7 +316,7 @@ static SparkStatus SparkRankPlanCheckTopologyAndBoundaryFields(const SparkModelS
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkRankPlanCheckTransportCapabilityPairing(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus check_transport_capability_pairing(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	uint32_t hybrid,parallel;
@@ -331,13 +331,13 @@ static SparkStatus SparkRankPlanCheckTransportCapabilityPairing(const SparkModel
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkRankPlanCheckStageGeometry(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus plan_check_stage_geometry(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	SparkPipelineRuntimeStageGeometry geometry;
 	uint32_t hybrid;
 	hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
-	return(SparkPipelineRuntimeDeriveStageGeometry(descriptor,
+	return(runtime_derive_stage_geometry(descriptor,
 		rank_plan->rank_index,rank_plan->stage_index,hybrid,&geometry));
 }
 
@@ -349,7 +349,7 @@ static SparkStatus SparkRankPlanDeriveNeighbors(const SparkModelServingAdapterDe
 	uint32_t parallel = (rank_plan->flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_PARALLEL_FANOUT) != 0u ? 1u : 0u;
 	uint32_t hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
 	uint32_t transported = (parallel == 0u || hybrid != 0u) ? 1u : 0u;
-	if ( SparkPipelineRuntimeDeriveStageGeometry(descriptor, rank_plan->rank_index, rank_plan->stage_index, hybrid, &geometry) != SPARK_STATUS_OK )
+	if ( runtime_derive_stage_geometry(descriptor, rank_plan->rank_index, rank_plan->stage_index, hybrid, &geometry) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	if ( transported_out != 0 ) *transported_out = transported;
 	if ( has_previous_out != 0 ) *has_previous_out = (transported != 0u && geometry.logical_stage_index != 0u) ? 1u : 0u;
@@ -357,23 +357,23 @@ static SparkStatus SparkRankPlanDeriveNeighbors(const SparkModelServingAdapterDe
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkRankPlanCheckTextBuffers(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus plan_check_text_buffers(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	uint32_t transported, expected_has_previous, expected_has_next;
 	if ( SparkRankPlanDeriveNeighbors(descriptor, rank_plan, &transported, &expected_has_previous, &expected_has_next) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( SparkPipelineRuntimeTextBufferIsValid(rank_plan->transport_module_id, sizeof(rank_plan->transport_module_id), transported) == 0u ||
-		SparkPipelineRuntimeTextBufferIsValid(rank_plan->host_name, sizeof(rank_plan->host_name), 1u) == 0u ||
-		SparkPipelineRuntimeTextBufferIsValid(rank_plan->previous_host_name, sizeof(rank_plan->previous_host_name), expected_has_previous) == 0u ||
-		SparkPipelineRuntimeTextBufferIsValid(rank_plan->next_host_name, sizeof(rank_plan->next_host_name), expected_has_next) == 0u ||
-		SparkPipelineRuntimeTextBufferIsValid(rank_plan->input_route_name, sizeof(rank_plan->input_route_name), expected_has_previous) == 0u ||
-		SparkPipelineRuntimeTextBufferIsValid(rank_plan->output_route_name, sizeof(rank_plan->output_route_name), expected_has_next) == 0u )
+	if ( text_buffer_is_valid(rank_plan->transport_module_id, sizeof(rank_plan->transport_module_id), transported) == 0u ||
+		text_buffer_is_valid(rank_plan->host_name, sizeof(rank_plan->host_name), 1u) == 0u ||
+		text_buffer_is_valid(rank_plan->previous_host_name, sizeof(rank_plan->previous_host_name), expected_has_previous) == 0u ||
+		text_buffer_is_valid(rank_plan->next_host_name, sizeof(rank_plan->next_host_name), expected_has_next) == 0u ||
+		text_buffer_is_valid(rank_plan->input_route_name, sizeof(rank_plan->input_route_name), expected_has_previous) == 0u ||
+		text_buffer_is_valid(rank_plan->output_route_name, sizeof(rank_plan->output_route_name), expected_has_next) == 0u )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkRankPlanCheckNeighborFlags(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus plan_check_neighbor_flags(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	uint32_t expected_has_previous, expected_has_next;
@@ -385,7 +385,7 @@ static SparkStatus SparkRankPlanCheckNeighborFlags(const SparkModelServingAdapte
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkRankPlanCheckTransportedPortBase(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus check_transported_port_base(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	uint32_t hybrid,parallel,transported;
@@ -398,7 +398,7 @@ static SparkStatus SparkRankPlanCheckTransportedPortBase(const SparkModelServing
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkRankPlanCheckNonTransportedFields(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus check_non_transported_fields(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	uint32_t hybrid,parallel,transported;
@@ -418,7 +418,7 @@ static SparkStatus SparkRankPlanCheckNonTransportedFields(const SparkModelServin
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkRankPlanCheckTransportedFields(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus plan_check_transported_fields(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	SparkPipelineRuntimeStageGeometry geometry;
@@ -434,7 +434,7 @@ static SparkStatus SparkRankPlanCheckTransportedFields(const SparkModelServingAd
 	hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
 	transported = parallel == 0u || hybrid != 0u ? 1u : 0u;
 	if ( transported == 0u ) return(SPARK_STATUS_OK);
-	if ( SparkPipelineRuntimeDeriveStageGeometry(descriptor,
+	if ( runtime_derive_stage_geometry(descriptor,
 		rank_plan->rank_index,rank_plan->stage_index,hybrid,&geometry) != SPARK_STATUS_OK )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	expected_has_previous = transported != 0u && geometry.logical_stage_index != 0u ? 1u : 0u;
@@ -443,10 +443,10 @@ static SparkStatus SparkRankPlanCheckTransportedFields(const SparkModelServingAd
 		  rank_plan->next_rank_index != geometry.next_rank_index)) ||
 		rank_plan->first_layer_index != geometry.first_layer_index || rank_plan->layer_count != geometry.layer_count )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( hybrid == 0u && (SparkPipelineRuntimeNeighborIsValid(rank_plan->stage_index,
+	if ( hybrid == 0u && (runtime_neighbor_is_valid(rank_plan->stage_index,
 			rank_plan->stage_count,rank_plan->rank_index, rank_plan->previous_rank_index,
 			expected_has_previous != 0u ? rank_plan->previous_host_name : 0,1u) == 0u ||
-		 SparkPipelineRuntimeNeighborIsValid(rank_plan->stage_index, rank_plan->stage_count,rank_plan->rank_index,
+		 runtime_neighbor_is_valid(rank_plan->stage_index, rank_plan->stage_count,rank_plan->rank_index,
 			rank_plan->next_rank_index, expected_has_next != 0u ? rank_plan->next_host_name : 0, 0u) == 0u) )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	descriptor_stage_index = geometry.descriptor_stage_index;
@@ -471,7 +471,7 @@ static SparkStatus SparkRankPlanCheckTransportedFields(const SparkModelServingAd
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkRankPlanCheckFinalStageFlag(const SparkModelServingAdapterDescriptor *descriptor,
+static SparkStatus check_final_stage_flag(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan)
 {
 	(void)descriptor;
@@ -481,11 +481,11 @@ static SparkStatus SparkRankPlanCheckFinalStageFlag(const SparkModelServingAdapt
 }
 
 static const SparkPipelineRuntimeRankPlanCheck SPARK_PIPELINE_RUNTIME_RANK_PLAN_CHECKS[] = {
-	SparkRankPlanCheckAbi, SparkRankPlanCheckTopologyAndBoundaryFields,
-	SparkRankPlanCheckTransportCapabilityPairing, SparkRankPlanCheckStageGeometry,
-	SparkRankPlanCheckTextBuffers, SparkRankPlanCheckNeighborFlags,
-	SparkRankPlanCheckTransportedPortBase, SparkRankPlanCheckNonTransportedFields,
-	SparkRankPlanCheckTransportedFields, SparkRankPlanCheckFinalStageFlag,
+	SparkRankPlanCheckAbi, topology_and_boundary_fields,
+	check_transport_capability_pairing, plan_check_stage_geometry,
+	plan_check_text_buffers, plan_check_neighbor_flags,
+	check_transported_port_base, check_non_transported_fields,
+	plan_check_transported_fields, check_final_stage_flag,
 };
 
 SparkStatus SparkPipelineRuntimeValidateRankPlan(const SparkModelServingAdapterDescriptor *descriptor,

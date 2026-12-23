@@ -167,9 +167,9 @@ static void SparkSha256TransformBlocksSha2(uint32_t state[8], const uint8_t *dat
 
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
-static int SparkSha256CpuHasSha2(void)
+static int32_t SparkSha256CpuHasSha2(void)
 {
-    int value = 0;
+    int32_t value = 0;
     size_t value_size = sizeof(value);
     return sysctlbyname("hw.optional.arm.FEAT_SHA256", &value, &value_size, 0, 0) == 0 && value == 1;
 }
@@ -178,12 +178,12 @@ static int SparkSha256CpuHasSha2(void)
 #ifndef HWCAP_SHA2
 #define HWCAP_SHA2 (1u << 6)
 #endif
-static int SparkSha256CpuHasSha2(void)
+static int32_t SparkSha256CpuHasSha2(void)
 {
-    return (getauxval(AT_HWCAP) & (unsigned long)HWCAP_SHA2) != 0u;
+    return (getauxval(AT_HWCAP) & (uint64_t)HWCAP_SHA2) != 0u;
 }
 #else
-static int SparkSha256CpuHasSha2(void)
+static int32_t SparkSha256CpuHasSha2(void)
 {
     return 0;
 }
@@ -192,7 +192,7 @@ static int SparkSha256CpuHasSha2(void)
 static SparkSha256TransformBlocksFunction SparkSha256TransformForThisCpu(void)
 {
     static atomic_uint selected;
-    unsigned int expected = 0u;
+    uint32_t expected = 0u;
     if (atomic_compare_exchange_strong(&selected, &expected, 1u)) {
         if (SparkSha256CpuHasSha2())
             g_transform_blocks = SparkSha256TransformBlocksSha2;
@@ -319,17 +319,17 @@ SparkStatus SparkSha256Bytes(const void *data, size_t data_bytes, char hex[SPARK
 }
 
 typedef struct SparkSha256FilePipeline {
-    int file_descriptor;
+    int32_t file_descriptor;
     pthread_t reader_thread;
-    int reader_started;
+    int32_t reader_started;
     pthread_mutex_t mutex;
     pthread_cond_t progress;
     uint8_t *buffers[SPARK_SHA256_PIPELINE_BUFFERS];
     size_t buffer_bytes[SPARK_SHA256_PIPELINE_BUFFERS];
     uint64_t filled_count;
     uint64_t hashed_count;
-    int end_of_file;
-    int failure;
+    int32_t end_of_file;
+    int32_t failure;
 } SparkSha256FilePipeline;
 
 static void *SparkSha256FilePipelineReader(void *argument)
@@ -372,11 +372,11 @@ static void *SparkSha256FilePipelineReader(void *argument)
     return 0;
 }
 
-static SparkStatus SparkSha256FilePipelined(int file_descriptor, SparkSha256Context *context)
+static SparkStatus SparkSha256FilePipelined(int32_t file_descriptor, SparkSha256Context *context)
 {
     SparkSha256FilePipeline pipeline;
     uint64_t hash_index = 0u;
-    int index;
+    int32_t index;
     if (pthread_mutex_init(&pipeline.mutex, 0) != 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     if (pthread_cond_init(&pipeline.progress, 0) != 0) {
         pthread_mutex_destroy(&pipeline.mutex);
@@ -388,7 +388,7 @@ static SparkStatus SparkSha256FilePipelined(int file_descriptor, SparkSha256Cont
     pipeline.failure = 0;
     pipeline.filled_count = 0u;
     pipeline.hashed_count = 0u;
-    for (index = 0; index < (int)SPARK_SHA256_PIPELINE_BUFFERS; index++) {
+    for (index = 0; index < (int32_t)SPARK_SHA256_PIPELINE_BUFFERS; index++) {
         pipeline.buffers[index] = (uint8_t *)malloc((size_t)SPARK_SHA256_PIPELINE_BUFFER_BYTES);
         pipeline.buffer_bytes[index] = 0u;
         if (pipeline.buffers[index] == 0)
@@ -438,7 +438,7 @@ static SparkStatus SparkSha256FilePipelined(int file_descriptor, SparkSha256Cont
             hash_index++;
         }
     }
-    for (index = 0; index < (int)SPARK_SHA256_PIPELINE_BUFFERS; index++)
+    for (index = 0; index < (int32_t)SPARK_SHA256_PIPELINE_BUFFERS; index++)
         free(pipeline.buffers[index]);
     pthread_cond_destroy(&pipeline.progress);
     pthread_mutex_destroy(&pipeline.mutex);

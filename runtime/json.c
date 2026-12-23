@@ -92,7 +92,7 @@ static SparkStatus SparkJsonParseStringToken(SparkJsonParser *parser, int32_t pa
             parser->position += 1u;
             return SPARK_STATUS_OK;
         }
-        if ((unsigned char)character < 0x20u) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+        if ((uint8_t)character < 0x20u) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
         if (character == '\\') {
             parser->position += 1u;
             if (parser->position >= parser->text_bytes) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
@@ -343,7 +343,7 @@ bool SparkJsonTokenIsType(const SparkJsonDocument *document, int32_t token_index
     return document != 0 && token_index >= 0 && (uint32_t)token_index < document->token_count && document->tokens[token_index].type == expected_type;
 }
 
-static int32_t SparkJsonFindNextDirectChild(const SparkJsonDocument *document, int32_t parent_token_index, int32_t after_token_index)
+static int32_t find_next_direct_child(const SparkJsonDocument *document, int32_t parent_token_index, int32_t after_token_index)
 {
     uint32_t token_index;
     if (document == 0 || parent_token_index < 0) return -1;
@@ -360,14 +360,14 @@ int32_t SparkJsonFindObjectMember(const SparkJsonDocument *document, int32_t obj
     int32_t key_token_index;
     if (!SparkJsonTokenIsType(document, object_token_index, SPARK_JSON_TOKEN_OBJECT) || member_name == 0)
         return -1;
-    key_token_index = SparkJsonFindNextDirectChild(document, object_token_index, object_token_index);
+    key_token_index = find_next_direct_child(document, object_token_index, object_token_index);
     while (key_token_index >= 0) {
         int32_t value_token_index;
         if (!SparkJsonTokenIsType(document, key_token_index, SPARK_JSON_TOKEN_STRING)) return -1;
-        value_token_index = SparkJsonFindNextDirectChild(document, object_token_index, key_token_index);
+        value_token_index = find_next_direct_child(document, object_token_index, key_token_index);
         if (value_token_index < 0) return -1;
         if (SparkJsonStringEquals(document, key_token_index, member_name)) return value_token_index;
-        key_token_index = SparkJsonFindNextDirectChild(document, object_token_index, value_token_index);
+        key_token_index = find_next_direct_child(document, object_token_index, value_token_index);
     }
     return -1;
 }
@@ -380,12 +380,12 @@ SparkStatus SparkJsonValidateObjectMembersExact(const SparkJsonDocument *documen
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (member_count > UINT32_MAX / 2u || document->tokens[object_token_index].child_count != member_count * 2u)
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-    key_token_index = SparkJsonFindNextDirectChild(document, object_token_index, object_token_index);
+    key_token_index = find_next_direct_child(document, object_token_index, object_token_index);
     matched_count = 0u;
     while (key_token_index >= 0) {
         int32_t value_token_index;
         uint32_t member_index;
-        value_token_index = SparkJsonFindNextDirectChild(document, object_token_index, key_token_index);
+        value_token_index = find_next_direct_child(document, object_token_index, key_token_index);
         if (!SparkJsonTokenIsType(document, key_token_index, SPARK_JSON_TOKEN_STRING) || value_token_index < 0)
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         for (member_index = 0u; member_index < member_count; ++member_index) {
@@ -395,7 +395,7 @@ SparkStatus SparkJsonValidateObjectMembersExact(const SparkJsonDocument *documen
         if (member_index == member_count || SparkJsonFindObjectMember(document, object_token_index, member_names[member_index]) != value_token_index)
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         matched_count += 1u;
-        key_token_index = SparkJsonFindNextDirectChild(document, object_token_index, value_token_index);
+        key_token_index = find_next_direct_child(document, object_token_index, value_token_index);
     }
     return matched_count == member_count ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
 }
@@ -407,11 +407,11 @@ SparkStatus SparkJsonValidateObjectMembersKnown(const SparkJsonDocument *documen
         *unknown_key_token_out = -1;
     if (!SparkJsonTokenIsType(document, object_token_index, SPARK_JSON_TOKEN_OBJECT) || member_names == 0 || member_count == 0u)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    key_token_index = SparkJsonFindNextDirectChild(document, object_token_index, object_token_index);
+    key_token_index = find_next_direct_child(document, object_token_index, object_token_index);
     while (key_token_index >= 0) {
         int32_t value_token_index;
         uint32_t member_index;
-        value_token_index = SparkJsonFindNextDirectChild(document, object_token_index, key_token_index);
+        value_token_index = find_next_direct_child(document, object_token_index, key_token_index);
         if (!SparkJsonTokenIsType(document, key_token_index, SPARK_JSON_TOKEN_STRING) || value_token_index < 0)
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         for (member_index = 0u; member_index < member_count; ++member_index) {
@@ -423,7 +423,7 @@ SparkStatus SparkJsonValidateObjectMembersKnown(const SparkJsonDocument *documen
                 *unknown_key_token_out = key_token_index;
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         }
-        key_token_index = SparkJsonFindNextDirectChild(document, object_token_index, value_token_index);
+        key_token_index = find_next_direct_child(document, object_token_index, value_token_index);
     }
     return SPARK_STATUS_OK;
 }
@@ -437,14 +437,14 @@ uint32_t SparkJsonGetArrayElementCount(const SparkJsonDocument *document, int32_
 int32_t SparkJsonGetArrayElementFirst(const SparkJsonDocument *document, int32_t array_token_index)
 {
     if (!SparkJsonTokenIsType(document, array_token_index, SPARK_JSON_TOKEN_ARRAY)) return -1;
-    return SparkJsonFindNextDirectChild(document, array_token_index, array_token_index);
+    return find_next_direct_child(document, array_token_index, array_token_index);
 }
 
 int32_t SparkJsonGetArrayElementNext(const SparkJsonDocument *document, int32_t array_token_index, int32_t element_token_index)
 {
     if (!SparkJsonTokenIsType(document, array_token_index, SPARK_JSON_TOKEN_ARRAY) || element_token_index < 0)
         return -1;
-    return SparkJsonFindNextDirectChild(document, array_token_index, element_token_index);
+    return find_next_direct_child(document, array_token_index, element_token_index);
 }
 
 int32_t SparkJsonGetArrayElement(const SparkJsonDocument *document, int32_t array_token_index, uint32_t element_index)
@@ -452,12 +452,12 @@ int32_t SparkJsonGetArrayElement(const SparkJsonDocument *document, int32_t arra
     int32_t child_token_index;
     uint32_t current_element;
     if (!SparkJsonTokenIsType(document, array_token_index, SPARK_JSON_TOKEN_ARRAY)) return -1;
-    child_token_index = SparkJsonFindNextDirectChild(document, array_token_index, array_token_index);
+    child_token_index = find_next_direct_child(document, array_token_index, array_token_index);
     current_element = 0u;
     while (child_token_index >= 0) {
         if (current_element == element_index) return child_token_index;
         current_element += 1u;
-        child_token_index = SparkJsonFindNextDirectChild(document, array_token_index, child_token_index);
+        child_token_index = find_next_direct_child(document, array_token_index, child_token_index);
     }
     return -1;
 }
@@ -618,7 +618,7 @@ SparkStatus SparkJsonGetUInt64(const SparkJsonDocument *document, int32_t token_
 {
     char *primitive;
     char *end;
-    unsigned long long parsed_value;
+    uint64_t parsed_value;
     SparkStatus status;
     if (value == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     status = SparkJsonCopyPrimitive(document, token_index, &primitive);
@@ -691,9 +691,9 @@ SparkStatus SparkJsonGetBoolean(const SparkJsonDocument *document, int32_t token
     SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 }
 
-uint32_t SparkJsonUtf8Sequence(const unsigned char *text, size_t available, uint32_t *valid)
+uint32_t SparkJsonUtf8Sequence(const uint8_t *text, size_t available, uint32_t *valid)
 {
-	unsigned char lead, low, high;
+	uint8_t lead, low, high;
 	uint32_t need, index;
 	if ( valid != 0 ) *valid = 0u;
 	if ( text == 0 || available == 0u || valid == 0 ) return 0u;
@@ -719,7 +719,7 @@ bool SparkJsonAppendEscaped(char *buffer, size_t capacity, size_t *length, const
 	size_t i = 0u;
 	if ( buffer == 0 || length == 0 || capacity == 0u || *length >= capacity || (text == 0 && text_bytes != 0u) ) return false;
 	while ( i < text_bytes ) {
-		const unsigned char c = (unsigned char)text[i];
+		const uint8_t c = (uint8_t)text[i];
 		char control[7];
 		const char *escape = 0;
 		size_t escape_bytes;
@@ -738,7 +738,7 @@ bool SparkJsonAppendEscaped(char *buffer, size_t capacity, size_t *length, const
 					control[4] = hex[c >> 4u]; control[5] = hex[c & 0x0fu]; control[6] = '\0';
 					escape = control;
 				} else if ( c >= 0x80u ) {
-					step = SparkJsonUtf8Sequence((const unsigned char *)text + i,text_bytes - i,&valid);
+					step = SparkJsonUtf8Sequence((const uint8_t *)text + i,text_bytes - i,&valid);
 					if ( valid == 0u )
 						escape = replacement;
 				}

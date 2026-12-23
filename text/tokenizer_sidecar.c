@@ -17,7 +17,7 @@ typedef struct SparkTokenizerSpecialFilter {
     uint32_t active_count;
 } SparkTokenizerSpecialFilter;
 
-static uint32_t SparkTokenizerSidecarBytesLookLikeCompiledMagic(const uint8_t *bytes)
+static uint32_t look_like_compiled_magic(const uint8_t *bytes)
 {
     uint64_t magic = 0u;
     uint32_t index;
@@ -56,7 +56,7 @@ static SparkStatus SparkTokenizerSidecarDetectFormat(const char *asset_path, uin
         *format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_HUGGINGFACE_JSON;
         return SPARK_STATUS_OK;
     }
-    if (read_bytes >= sizeof(prefix) && SparkTokenizerSidecarBytesLookLikeCompiledMagic(prefix) != 0u) {
+    if (read_bytes >= sizeof(prefix) && look_like_compiled_magic(prefix) != 0u) {
         *format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_COMPILED;
         return SPARK_STATUS_OK;
     }
@@ -64,7 +64,7 @@ static SparkStatus SparkTokenizerSidecarDetectFormat(const char *asset_path, uin
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkTokenizerSidecarLoadByFormat(SparkTokenizerSidecar *sidecar,
+static SparkStatus sidecar_load_by_format(SparkTokenizerSidecar *sidecar,
     const SparkTokenizerSidecarConfiguration *configuration)
 {
     switch (configuration->format) {
@@ -122,7 +122,7 @@ SparkStatus SparkTokenizerSidecarLoad(SparkTokenizerSidecar *sidecar,
         SparkTokenizerSidecarConfiguration loaded_configuration;
         loaded_configuration = *configuration;
         loaded_configuration.format = format;
-        status = SparkTokenizerSidecarLoadByFormat(sidecar, &loaded_configuration);
+        status = sidecar_load_by_format(sidecar, &loaded_configuration);
     }
     if (status != SPARK_STATUS_OK) {
         SparkTokenizerSidecarReset(sidecar);
@@ -150,7 +150,7 @@ SparkStatus SparkTokenizerSidecarLoad(SparkTokenizerSidecar *sidecar,
     return SPARK_STATUS_OK;
 }
 
-static uint32_t SparkTokenizerSidecarIsWhiteSpace(uint32_t value)
+static uint32_t sidecar_is_white_space(uint32_t value)
 {
     return (value >= 0x09u && value <= 0x0Du) || value == 0x20u || value == 0x85u || value == 0xA0u ||
         value == 0x1680u || (value >= 0x2000u && value <= 0x200Au) || value == 0x2028u || value == 0x2029u ||
@@ -177,7 +177,7 @@ static uint32_t SparkTokenizerSidecarStripLeft(const char *text, uint32_t floor,
             code_point = (((uint32_t)b0 & 0x0Fu) << 12) | (((uint32_t)b1 & 0x3Fu) << 6) | ((uint8_t)text[start + 2u] & 0x3Fu);
         } else
             break;
-        if (!SparkTokenizerSidecarIsWhiteSpace(code_point)) break;
+        if (!sidecar_is_white_space(code_point)) break;
         position = start;
     }
     return position;
@@ -206,7 +206,7 @@ static void SparkTokenizerSidecarBuildFilter(const SparkTokenizer *tokenizer,
     }
 }
 
-static uint32_t SparkTokenizerSidecarMatchSpecialAt(const SparkTokenizer *tokenizer,
+static uint32_t sidecar_match_special_at(const SparkTokenizer *tokenizer,
     const SparkTokenizerSpecialFilter *filter, const char *text, uint32_t text_bytes, uint32_t pos,
     uint32_t *token_id_out, uint32_t *matched_bytes_out, uint32_t *strip_left_out)
 {
@@ -282,7 +282,7 @@ SparkStatus SparkTokenizerSidecarEncodeText(const SparkTokenizerSidecar *sidecar
     seg_flags = encode_flags & ~SPARK_TOKENIZER_ENCODE_FLAG_ADD_PREFIX_SPACE;
     while (pos < text_bytes) {
         uint32_t token_id = 0u, matched_bytes = 0u, strip_left = 0u;
-        if (!SparkTokenizerSidecarMatchSpecialAt(&sidecar->tokenizer, &filter, text, text_bytes, pos, &token_id, &matched_bytes, &strip_left)) {
+        if (!sidecar_match_special_at(&sidecar->tokenizer, &filter, text, text_bytes, pos, &token_id, &matched_bytes, &strip_left)) {
             pos += 1u;
             continue;
         }

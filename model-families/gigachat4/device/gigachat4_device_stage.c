@@ -192,7 +192,7 @@ static SparkStatus Gc4AfterReserve(void *raw, const SparkStageRunnerModelOpen *r
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus Gc4BindGatedNormGlobal(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, const char *prefix,
+static SparkStatus bind_gated_norm_global(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, const char *prefix,
 	uint32_t dim, Gc4GatedNormWeights *out)
 {
 	char name[96];
@@ -205,12 +205,12 @@ static SparkStatus Gc4BindGatedNormGlobal(SparkDeviceStage *s, const SparkStageR
 	return status;
 }
 
-static SparkStatus Gc4BindGatedNormLayer(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, uint32_t index,
+static SparkStatus bind_gated_norm_layer(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, uint32_t index,
 	const char *prefix, uint32_t dim, Gc4GatedNormWeights *out)
 {
 	char full[96];
 	snprintf(full, sizeof(full), "layers.%u.%s", index, prefix);
-	return Gc4BindGatedNormGlobal(s, weights, full, dim, out);
+	return bind_gated_norm_global(s, weights, full, dim, out);
 }
 
 static SparkStatus Gc4BindExpert(Gc4DeviceState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, const char *name,
@@ -234,10 +234,10 @@ static SparkStatus Gc4BindFullAttn(Gc4DeviceState *state, const SparkStageRunner
 	SparkDeviceStage *s = &state->base.stage;
 	const uint64_t hidden = state->v->hidden, lh = Gc4LocalHeads(state);
 	SparkStatus status = SparkDeviceStageLayerWeight(s, weights, i, "attn_q_a", GC4_Q_LORA, hidden, &l->attn.query_down);
-	SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "attn_q_a_norm", GC4_Q_LORA, &l->q_a_norm));
+	SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "attn_q_a_norm", GC4_Q_LORA, &l->q_a_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, i, "attn_q_b", lh * GC4_QK_DIM, GC4_Q_LORA, &l->attn.query));
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, i, "attn_kv_a", GC4_SLOT, hidden, &l->attn.kv));
-	SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "attn_kv_a_norm", GC4_KV_LORA, &l->kv_a_norm));
+	SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "attn_kv_a_norm", GC4_KV_LORA, &l->kv_a_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_uk", "bf16", lh * GC4_KV_LORA * GC4_QK_NOPE * 2u, &l->attn.key_up));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_uv", "bf16", lh * GC4_V_DIM * GC4_KV_LORA * 2u, &l->attn.value_up));
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, i, "attn_gate", lh * GC4_V_DIM, hidden, &l->attn.gate));
@@ -256,17 +256,17 @@ static SparkStatus Gc4BindWeights(void *raw, const SparkStageRunnerDeviceWeights
 	const Gc4DeviceVariant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
 	uint32_t full_slot = 0u, gdn_slot = 0u;
-	SparkStatus status = Gc4BindGatedNormGlobal(s, weights, "final_norm", v->hidden, &state->final_norm);
+	SparkStatus status = bind_gated_norm_global(s, weights, "final_norm", v->hidden, &state->final_norm);
 	for ( uint32_t i = 0u; i < v->layers && status == SPARK_STATUS_OK; i++ )
 	{
 		Gc4DeviceLayer *l = &state->layers[i];
 		l->is_full = SparkGigaChat4IsFullAttn(i);
 		l->full_slot = l->is_full != 0u ? full_slot++ : 0u;
 		l->gdn_slot = l->is_full == 0u ? gdn_slot++ : 0u;
-		status = Gc4BindGatedNormLayer(s, weights, i, "input_norm", v->hidden, &l->in_norm);
-		SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "post_attn_norm", v->hidden, &l->post_attn_norm));
-		SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "pre_mlp_norm", v->hidden, &l->pre_mlp_norm));
-		SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "post_mlp_norm", v->hidden, &l->post_mlp_norm));
+		status = bind_gated_norm_layer(s, weights, i, "input_norm", v->hidden, &l->in_norm);
+		SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "post_attn_norm", v->hidden, &l->post_attn_norm));
+		SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "pre_mlp_norm", v->hidden, &l->pre_mlp_norm));
+		SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "post_mlp_norm", v->hidden, &l->post_mlp_norm));
 		if ( l->is_full != 0u ) SPARK_TRY(status, Gc4BindFullAttn(state, weights, i, l));
 		else SPARK_TRY(status, SparkDeviceGatedDeltaBind(s, weights, i, &state->gdn_shape, &l->gdn));
 		if ( i < v->dense_layers )

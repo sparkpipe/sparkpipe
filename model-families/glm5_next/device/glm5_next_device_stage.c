@@ -150,7 +150,7 @@ static SparkStatus Glm5NextBindIndexer(Glm5NextState *state, const SparkStageRun
 	return status;
 }
 
-static SparkStatus Glm5NextBindLayerWeights(Glm5NextState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, uint32_t *recurrent, uint32_t *kv)
+static SparkStatus next_bind_layer_weights(Glm5NextState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, uint32_t *recurrent, uint32_t *kv)
 {
 	const uint32_t moe = Glm5NextMoeRows(state);
 	SparkDeviceStage *s = &state->base.stage;
@@ -185,7 +185,7 @@ static SparkStatus Glm5NextBindWeights(void *raw, const SparkStageRunnerDeviceWe
 	Glm5NextState *state = (Glm5NextState *)raw;
 	uint32_t recurrent = 0u, kv = 0u;
 	SparkStatus status = SparkDeviceStageTensor(&state->base.stage, weights, "final_norm", "bf16", (uint64_t)kHidden * 2u, &state->final_norm);
-	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ ) status = Glm5NextBindLayerWeights(state, weights, i, &recurrent, &kv);
+	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ ) status = next_bind_layer_weights(state, weights, i, &recurrent, &kv);
 	return status;
 }
 

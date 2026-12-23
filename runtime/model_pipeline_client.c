@@ -168,7 +168,7 @@ static void SparkModelPipelineClientRecordFailure(SparkModelPipelineTransaction 
 	if ( transaction->status == SPARK_STATUS_OK ) {
 		transaction->status = (uint32_t)status;
 		fprintf(stderr, "pipeline transaction %llu first failed with status %u\n",
-			(unsigned long long)transaction->submission_id, (unsigned)status);
+			(uint64_t)transaction->submission_id, (uint32_t)status);
 	}
 }
 
@@ -178,7 +178,7 @@ static void SparkModelPipelineClientSetFailure(SparkModelPipelineClient *pipelin
 	if ( pipeline->failed_status != SPARK_STATUS_OK ) return;
 	pipeline->failed_status = status;
 	pipeline->failed_stage_index = stage_index;
-	fprintf(stderr,"pipeline set-failure status=%u stage=%u\n", (unsigned)status,(unsigned)stage_index);
+	fprintf(stderr,"pipeline set-failure status=%u stage=%u\n", (uint32_t)status,(uint32_t)stage_index);
 	for (rank=0u; rank<pipeline->rank_count; rank++)
 		SparkModelResidentClientFailStop(pipeline->clients[rank]);
 	for (slot=0u; slot<pipeline->runtime_limits.resident_sequence_capacity;
@@ -456,8 +456,8 @@ static void SparkModelPipelineClientRankDecisionResult(void *result_context, uin
 	transaction = context != 0 ? SparkModelPipelineClientFind(context->pipeline,submission_id) : 0;
 	rank_mask = context != 0 ? UINT32_C(1) << context->stage_index : 0u;
 	if ( transaction == 0 || decision_kind != transaction->decision_kind || (transaction->decision_expected_mask & rank_mask) == 0u || (transaction->decision_result_mask & rank_mask) != 0u ) {
-		fprintf(stderr,"pipeline late/unknown decision dropped id=%llu stage=%u\n", (unsigned long long)submission_id,
-			context != 0 ? (unsigned)context->stage_index : 999u);
+		fprintf(stderr,"pipeline late/unknown decision dropped id=%llu stage=%u\n", (uint64_t)submission_id,
+			context != 0 ? (uint32_t)context->stage_index : 999u);
 		return;
 	}
 	transaction->decision_result_mask |= rank_mask;
@@ -481,8 +481,8 @@ static void SparkModelPipelineClientRankResult(void *result_context, uint64_t su
 	transaction = context != 0 ? SparkModelPipelineClientFind(context->pipeline,submission_id) : 0;
 	rank_mask = context != 0 ? UINT32_C(1) << context->stage_index : 0u;
 	if ( transaction == 0 || (transaction->result_mask & rank_mask) != 0u ) {
-		fprintf(stderr,"pipeline late/duplicate rank result dropped id=%llu stage=%u\n", (unsigned long long)submission_id,
-			context != 0 ? (unsigned)context->stage_index : 999u);
+		fprintf(stderr,"pipeline late/duplicate rank result dropped id=%llu stage=%u\n", (uint64_t)submission_id,
+			context != 0 ? (uint32_t)context->stage_index : 999u);
 		return;
 	}
 	transaction->result_mask |= rank_mask;
@@ -490,7 +490,7 @@ static void SparkModelPipelineClientRankResult(void *result_context, uint64_t su
 		transaction->prepared_mask |= rank_mask;
 	else {
 		fprintf(stderr,"RANK-RESULT-FAIL rank=%u id=%llu status=%u\n", context != 0 ? context->stage_index : 999u,
-			(unsigned long long)submission_id,(unsigned)status);
+			(uint64_t)submission_id,(uint32_t)status);
 		SparkModelPipelineClientRecordFailure(transaction,status);
 	}
 	(void)SparkModelPipelineClientResolveAdmission(context->pipeline,transaction);
@@ -557,8 +557,8 @@ static void SparkModelPipelineClientRankCompletion(void *completion_context, con
 	rank_mask = context != 0 ? UINT32_C(1) << context->stage_index : 0u;
 	if ( transaction == 0 || (transaction->completion_mask & rank_mask) != 0u ) {
 		fprintf(stderr,"pipeline late/duplicate completion dropped id=%llu stage=%u\n",
-			completion != 0 ? (unsigned long long)completion->submission_id : 0ull,
-			context != 0 ? (unsigned)context->stage_index : 999u);
+			completion != 0 ? (uint64_t)completion->submission_id : 0ull,
+			context != 0 ? (uint32_t)context->stage_index : 999u);
 		return;
 	}
 	if ( (transaction->continued == 0u && (transaction->decision_kind != SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT ||
@@ -976,7 +976,7 @@ SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
 			}
 		if ( healthy != 0u && status == SPARK_STATUS_OK ) {
 			fprintf(stderr, "pipeline SELF-HEAL: failed_status=%u cleared (all ranks reconnected)\n",
-				(unsigned)pipeline->failed_status);
+				(uint32_t)pipeline->failed_status);
 			SparkModelPipelineClientPublishSession(pipeline);
 			pipeline->failed_status = SPARK_STATUS_OK;
 			pipeline->failed_stage_index = SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX;

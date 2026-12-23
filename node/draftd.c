@@ -104,7 +104,7 @@ static char draftd_weightd_socket[DRAFTD_PATH_BYTES];
 
 static volatile sig_atomic_t draftd_stop;
 
-static void DraftdSignal(int signal_number)
+static void DraftdSignal(int32_t signal_number)
 {
 	(void)signal_number;
 	draftd_stop = 1;
@@ -288,11 +288,11 @@ static void DraftdReport(const DraftdLane *lane)
 	SparkDraftServerGetStats(lane->server, &server);
 	SparkTapStreamReaderGetStats(lane->taps, &taps);
 	printf("DRAFTD-STATS lane=%s connections=%llu requests=%llu bad=%llu answered=%llu dropped=%llu drafted=%llu unknown=%llu unavailable=%llu "
-		"waited=%llu tap_streams=%llu tap_refused=%llu tap_frames=%llu tap_rows=%llu\n", lane->name, (unsigned long long)server.connections,
-		(unsigned long long)server.requests, (unsigned long long)server.bad_requests, (unsigned long long)server.answered,
-		(unsigned long long)server.dropped, (unsigned long long)lane->replay.drafted, (unsigned long long)lane->replay.unknown,
-		(unsigned long long)lane->replay.unavailable, (unsigned long long)lane->replay.waited, (unsigned long long)taps.streams,
-		(unsigned long long)taps.refused, (unsigned long long)taps.frames, (unsigned long long)taps.rows);
+		"waited=%llu tap_streams=%llu tap_refused=%llu tap_frames=%llu tap_rows=%llu\n", lane->name, (uint64_t)server.connections,
+		(uint64_t)server.requests, (uint64_t)server.bad_requests, (uint64_t)server.answered,
+		(uint64_t)server.dropped, (uint64_t)lane->replay.drafted, (uint64_t)lane->replay.unknown,
+		(uint64_t)lane->replay.unavailable, (uint64_t)lane->replay.waited, (uint64_t)taps.streams,
+		(uint64_t)taps.refused, (uint64_t)taps.frames, (uint64_t)taps.rows);
 	fflush(stdout);
 }
 
@@ -489,7 +489,7 @@ static void DraftdLaneClose(DraftdLane *lane)
 
 static uint32_t DraftdConnectionWaiting(const DraftdLane *lane)
 {
-	int fds[SPARK_DRAFT_SERVER_POLL_FDS];
+	int32_t fds[SPARK_DRAFT_SERVER_POLL_FDS];
 	uint32_t events[SPARK_DRAFT_SERVER_POLL_FDS];
 	uint64_t deadline = 0u;
 	struct pollfd poller;
@@ -595,7 +595,7 @@ static SparkStatus DraftdPackDigest(const char *pack_path, char digest[72])
 {
 	char path[DRAFTD_PATH_BYTES + 8u];
 	FILE *file;
-	int scanned;
+	int32_t scanned;
 	snprintf(path, sizeof(path), "%s.sha256", pack_path);
 	file = fopen(path, "r");
 	if ( file == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
@@ -613,7 +613,7 @@ static void DraftdEngineActivate(DraftdLane *lane, char *reply, size_t reply_byt
 	void *state = 0;
 	SparkStatus status;
 	if ( lane->active != 0u ) {
-		snprintf(reply, reply_bytes, "OK lane=%s already active device_bytes=%llu\n", lane->name, (unsigned long long)lane->bind.device_bytes);
+		snprintf(reply, reply_bytes, "OK lane=%s already active device_bytes=%llu\n", lane->name, (uint64_t)lane->bind.device_bytes);
 		return;
 	}
 	if ( DraftdEngineLoad(lane, reply, reply_bytes) != SPARK_STATUS_OK ) return;
@@ -653,8 +653,8 @@ static void DraftdEngineActivate(DraftdLane *lane, char *reply, size_t reply_byt
 	lane->module_state = state;
 	lane->active = 1u;
 	snprintf(reply, reply_bytes, "OK lane=%s device_bytes=%llu bind_s=%.3f first_hold=%u device_free=%llu device_total=%llu draft_port=%u tap_port=%u\n",
-		lane->name, (unsigned long long)lane->bind.device_bytes, (double)lane->bind.bind_ns / 1e9, lane->bind.first_hold,
-		(unsigned long long)lane->bind.device_free_bytes, (unsigned long long)lane->bind.device_total_bytes, SparkDraftServerPort(lane->server),
+		lane->name, (uint64_t)lane->bind.device_bytes, (double)lane->bind.bind_ns / 1e9, lane->bind.first_hold,
+		(uint64_t)lane->bind.device_free_bytes, (uint64_t)lane->bind.device_total_bytes, SparkDraftServerPort(lane->server),
 		SparkTapStreamReaderPort(lane->taps));
 }
 
@@ -676,7 +676,7 @@ static void DraftdEngineDeactivate(DraftdLane *lane, char *reply, size_t reply_b
 		fprintf(stderr, "sparkpipe_draftd: %s", reply);
 		return;
 	}
-	snprintf(reply, reply_bytes, "OK lane=%s released device_bytes=%llu and closed its ports\n", lane->name, (unsigned long long)lane->bind.device_bytes);
+	snprintf(reply, reply_bytes, "OK lane=%s released device_bytes=%llu and closed its ports\n", lane->name, (uint64_t)lane->bind.device_bytes);
 	memset(&lane->bind, 0, sizeof(lane->bind));
 }
 
@@ -690,8 +690,8 @@ static void DraftdControlCommand(DraftdLane *lanes, uint32_t lane_count, char *l
 		for ( uint32_t index = 0u; index < lane_count && used < reply_bytes; ++index )
 			used += (size_t)snprintf(reply + used, reply_bytes - used, "lane=%s drafter=%s active=%u device_bytes=%llu bind_s=%.3f unavailable=%llu\n",
 				lanes[index].name, lanes[index].engine != 0u ? "engine" : "replay", lanes[index].engine != 0u ? lanes[index].active : 1u,
-				(unsigned long long)lanes[index].bind.device_bytes, (double)lanes[index].bind.bind_ns / 1e9,
-				(unsigned long long)lanes[index].replay.unavailable);
+				(uint64_t)lanes[index].bind.device_bytes, (double)lanes[index].bind.bind_ns / 1e9,
+				(uint64_t)lanes[index].replay.unavailable);
 		return;
 	}
 	for ( uint32_t index = 0u; name != 0 && index < lane_count && index < DRAFTD_MAX_LANES; ++index )
@@ -713,11 +713,11 @@ static void DraftdControlCommand(DraftdLane *lanes, uint32_t lane_count, char *l
 	fflush(stdout);
 }
 
-static int DraftdControlListen(const char *path)
+static int32_t DraftdControlListen(const char *path)
 {
 	struct sockaddr_un address;
 	struct stat info;
-	int fd;
+	int32_t fd;
 	memset(&address, 0, sizeof(address));
 	address.sun_family = AF_UNIX;
 	if ( strlen(path) >= sizeof(address.sun_path) ) {
@@ -727,7 +727,7 @@ static int DraftdControlListen(const char *path)
 	memcpy(address.sun_path, path, strlen(path) + 1u);
 	if ( lstat(path, &info) == 0 ) {
 		if ( !S_ISSOCK(info.st_mode) || info.st_uid != geteuid() ) {
-			fprintf(stderr, "sparkpipe_draftd: refusing to replace control socket %s not owned by uid %u\n", path, (unsigned)geteuid());
+			fprintf(stderr, "sparkpipe_draftd: refusing to replace control socket %s not owned by uid %u\n", path, (uint32_t)geteuid());
 			return -1;
 		}
 		(void)unlink(path);
@@ -744,7 +744,7 @@ static int DraftdControlListen(const char *path)
 	return fd;
 }
 
-static void DraftdControlTimeouts(int fd, int seconds)
+static void DraftdControlTimeouts(int32_t fd, int32_t seconds)
 {
 	struct timeval timeout;
 	timeout.tv_sec = seconds;
@@ -753,7 +753,7 @@ static void DraftdControlTimeouts(int fd, int seconds)
 	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
 
-static size_t DraftdControlRead(int fd, char *buffer, size_t capacity, int stop_on_newline)
+static size_t DraftdControlRead(int32_t fd, char *buffer, size_t capacity, int32_t stop_on_newline)
 {
 	size_t used = 0u;
 	ssize_t got;
@@ -768,7 +768,7 @@ static size_t DraftdControlRead(int fd, char *buffer, size_t capacity, int stop_
 	return used;
 }
 
-static int DraftdControlSendAll(int fd, const char *data, size_t length)
+static int32_t DraftdControlSendAll(int32_t fd, const char *data, size_t length)
 {
 	for ( size_t sent = 0u; sent < length; ) {
 		const ssize_t got = send(fd, data + sent, length - sent, MSG_NOSIGNAL);
@@ -779,10 +779,10 @@ static int DraftdControlSendAll(int fd, const char *data, size_t length)
 	return 1;
 }
 
-static void DraftdControlServe(int listen_fd, DraftdLane *lanes, uint32_t lane_count)
+static void DraftdControlServe(int32_t listen_fd, DraftdLane *lanes, uint32_t lane_count)
 {
 	char line[DRAFTD_CONTROL_LINE_BYTES], reply[DRAFTD_CONTROL_REPLY_BYTES];
-	const int fd = accept(listen_fd, 0, 0);
+	const int32_t fd = accept(listen_fd, 0, 0);
 	if ( fd < 0 ) return;
 	(void)fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
 	DraftdControlTimeouts(fd, DRAFTD_CONTROL_IO_SECONDS);
@@ -792,12 +792,12 @@ static void DraftdControlServe(int listen_fd, DraftdLane *lanes, uint32_t lane_c
 	(void)close(fd);
 }
 
-static int DraftdControlClient(const char *path, const char *command, const char *lane)
+static int32_t DraftdControlClient(const char *path, const char *command, const char *lane)
 {
 	struct sockaddr_un address;
 	char request[DRAFTD_CONTROL_LINE_BYTES], reply[DRAFTD_CONTROL_REPLY_BYTES];
 	size_t used;
-	int fd;
+	int32_t fd;
 	memset(&address, 0, sizeof(address));
 	address.sun_family = AF_UNIX;
 	if ( strlen(path) >= sizeof(address.sun_path) ||
@@ -828,11 +828,11 @@ static int DraftdControlClient(const char *path, const char *command, const char
 	return strncmp(reply, "OK", sizeof("OK") - 1u) == 0 ? 0 : 1;
 }
 
-static int DraftdWait(DraftdLane *lanes, uint32_t lane_count, int control_fd, uint32_t *control_ready)
+static int32_t DraftdWait(DraftdLane *lanes, uint32_t lane_count, int32_t control_fd, uint32_t *control_ready)
 {
 	struct pollfd fds[DRAFTD_MAX_LANES * (SPARK_DRAFT_SERVER_POLL_FDS + SPARK_TAP_STREAM_READER_POLL_FDS) + 1u];
 	uint32_t count = 0u;
-	int polled;
+	int32_t polled;
 	*control_ready = 0u;
 	if ( control_fd >= 0 ) {
 		fds[count].fd = control_fd;
@@ -841,13 +841,13 @@ static int DraftdWait(DraftdLane *lanes, uint32_t lane_count, int control_fd, ui
 	}
 	uint64_t wake = SparkMonotonicNs() + (uint64_t)DRAFTD_POLL_MS * DRAFTD_NS_PER_MS, now;
 	for ( uint32_t index = 0u; index < lane_count; ++index ) {
-		int lane_fds[SPARK_DRAFT_SERVER_POLL_FDS];
+		int32_t lane_fds[SPARK_DRAFT_SERVER_POLL_FDS];
 		uint32_t events[SPARK_DRAFT_SERVER_POLL_FDS];
 		uint64_t deadline = 0u;
 		uint32_t found = SparkDraftServerPollFds(lanes[index].server, lane_fds, events, &deadline);
 		for ( uint32_t fd = 0u; fd < found; ++fd ) {
 			fds[count].fd = lane_fds[fd];
-			fds[count].events = (short)((events[fd] & SPARK_DRAFT_BRIDGE_POLL_READ) != 0u ? POLLIN : POLLOUT);
+			fds[count].events = (int16_t)((events[fd] & SPARK_DRAFT_BRIDGE_POLL_READ) != 0u ? POLLIN : POLLOUT);
 			fds[count++].revents = 0;
 		}
 		if ( deadline != 0u && deadline < wake )
@@ -867,20 +867,20 @@ static int DraftdWait(DraftdLane *lanes, uint32_t lane_count, int control_fd, ui
 			wake = deadline;
 	}
 	now = SparkMonotonicNs();
-	polled = poll(fds, count, wake > now ? (int)((wake - now + DRAFTD_NS_PER_MS - 1u) / DRAFTD_NS_PER_MS) : 0);
+	polled = poll(fds, count, wake > now ? (int32_t)((wake - now + DRAFTD_NS_PER_MS - 1u) / DRAFTD_NS_PER_MS) : 0);
 	if ( polled > 0 && control_fd >= 0 && (fds[0].revents & POLLIN) != 0 )
 		*control_ready = 1u;
 	return polled;
 }
 
-static int DraftdServe(const char *path)
+static int32_t DraftdServe(const char *path)
 {
 	SparkJsonDocument document;
 	DraftdLane *lanes = 0;
 	char control_path[DRAFTD_PATH_BYTES] = "";
 	uint32_t lane_capacity = 0u, lane_count = 0u, control_ready = 0u, engines = 0u;
 	int32_t root, array, element;
-	int result = 0, control_fd = -1;
+	int32_t result = 0, control_fd = -1;
 	memset(&document, 0, sizeof(document));
 	if ( SparkJsonLoadFile(path, &document) != SPARK_STATUS_OK || (root = SparkJsonGetRootToken(&document)) < 0 ||
 		(array = SparkJsonFindObjectMember(&document, root, "lanes")) < 0 ||
@@ -954,7 +954,7 @@ typedef struct DraftdSummaryKey {
 	uint64_t kinds[4];
 } DraftdSummaryKey;
 
-static int DraftdSummaryOrder(const void *left, const void *right)
+static int32_t DraftdSummaryOrder(const void *left, const void *right)
 {
 	const DraftdSummaryKey *a = (const DraftdSummaryKey *)left, *b = (const DraftdSummaryKey *)right;
 	const uint64_t ka[4] = {a->control_generation, a->request_id, a->request_generation, a->sequence_id};
@@ -964,7 +964,7 @@ static int DraftdSummaryOrder(const void *left, const void *right)
 	return 0;
 }
 
-static int DraftdTapSummary(const char *path)
+static int32_t DraftdTapSummary(const char *path)
 {
 	static DraftdSummaryKey keys[DRAFTD_SUMMARY_KEYS];
 	static const char *const kinds[4] = {"prefill", "decode", "verify", "chain"};
@@ -1016,12 +1016,12 @@ static int DraftdTapSummary(const char *path)
 	if ( status != SPARK_STATUS_NOT_FOUND ) return 1;
 	qsort(keys, key_count, sizeof(keys[0]), DraftdSummaryOrder);
 	for ( uint32_t index = 0u; index < key_count; ++index ) {
-		printf("request %llu sequence %llu frames %llu rows %llu end %llu gaps %llu overlaps %llu", (unsigned long long)keys[index].request_id,
-			(unsigned long long)keys[index].sequence_id, (unsigned long long)keys[index].frames, (unsigned long long)keys[index].rows,
-			(unsigned long long)keys[index].end, (unsigned long long)keys[index].gaps, (unsigned long long)keys[index].overlaps);
+		printf("request %llu sequence %llu frames %llu rows %llu end %llu gaps %llu overlaps %llu", (uint64_t)keys[index].request_id,
+			(uint64_t)keys[index].sequence_id, (uint64_t)keys[index].frames, (uint64_t)keys[index].rows,
+			(uint64_t)keys[index].end, (uint64_t)keys[index].gaps, (uint64_t)keys[index].overlaps);
 		for ( uint32_t bit = 0u; bit < 4u; ++bit )
 			if ( keys[index].kinds[bit] != 0u )
-				printf(" %s=%llu", kinds[bit], (unsigned long long)keys[index].kinds[bit]);
+				printf(" %s=%llu", kinds[bit], (uint64_t)keys[index].kinds[bit]);
 		printf("\n");
 	}
 	return 0;

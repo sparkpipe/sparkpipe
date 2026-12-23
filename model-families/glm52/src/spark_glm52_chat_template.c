@@ -16,7 +16,7 @@ static const char SparkGlm52ChatTemplateToolResponseEnd[] = "</tool_response>";
 static const char SparkGlm52ChatTemplateReasoningHigh[] = "High";
 static const char SparkGlm52ChatTemplateReasoningMax[] = "Max";
 
-static SparkStatus SparkGlm52ChatTemplateAppendLiteral(SparkGlm52ChatTemplateWriter *writer, const char *text)
+static SparkStatus chat_template_append_literal(SparkGlm52ChatTemplateWriter *writer, const char *text)
 {
 	return SparkGlm52ChatTemplateAppend(writer, text, (uint32_t)strlen(text));
 }
@@ -66,35 +66,35 @@ SparkStatus SparkGlm52ChatTemplateBegin(SparkGlm52ChatTemplateWriter *writer, co
 		reasoning_effort = SparkGlm52ChatTemplateReasoningHigh;
 	else
 		reasoning_effort = SparkGlm52ChatTemplateReasoningMax;
-	status = SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplatePrefix);
+	status = chat_template_append_literal(writer, SparkGlm52ChatTemplatePrefix);
 	if ( status != SPARK_STATUS_OK || (flags & SPARK_GLM52_CHAT_TEMPLATE_FLAG_ENABLE_THINKING) == 0u )
 		return status;
-	status = SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateReasoning);
+	status = chat_template_append_literal(writer, SparkGlm52ChatTemplateReasoning);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	return SparkGlm52ChatTemplateAppendLiteral(writer, reasoning_effort);
+	return chat_template_append_literal(writer, reasoning_effort);
 }
 
 SparkStatus SparkGlm52ChatTemplateBeginMessage(SparkGlm52ChatTemplateWriter *writer, SparkGlm52ChatTemplateRole role)
 {
 	SparkStatus status;
 	if ( role == SPARK_GLM52_CHAT_TEMPLATE_ROLE_SYSTEM )
-		return SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateSystem);
+		return chat_template_append_literal(writer, SparkGlm52ChatTemplateSystem);
 	if ( role == SPARK_GLM52_CHAT_TEMPLATE_ROLE_USER )
-		return SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateUser);
+		return chat_template_append_literal(writer, SparkGlm52ChatTemplateUser);
 	if ( role == SPARK_GLM52_CHAT_TEMPLATE_ROLE_ASSISTANT )
 	{
-		status = SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateAssistant);
+		status = chat_template_append_literal(writer, SparkGlm52ChatTemplateAssistant);
 		if ( status != SPARK_STATUS_OK )
 			return status;
-		return SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateEmptyThink);
+		return chat_template_append_literal(writer, SparkGlm52ChatTemplateEmptyThink);
 	}
 	if ( role != SPARK_GLM52_CHAT_TEMPLATE_ROLE_TOOL )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateObservation);
+	status = chat_template_append_literal(writer, SparkGlm52ChatTemplateObservation);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	return SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateToolResponse);
+	return chat_template_append_literal(writer, SparkGlm52ChatTemplateToolResponse);
 }
 
 SparkStatus SparkGlm52ChatTemplateEndMessage(SparkGlm52ChatTemplateWriter *writer, SparkGlm52ChatTemplateRole role)
@@ -103,7 +103,7 @@ SparkStatus SparkGlm52ChatTemplateEndMessage(SparkGlm52ChatTemplateWriter *write
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( role != SPARK_GLM52_CHAT_TEMPLATE_ROLE_TOOL )
 		return SPARK_STATUS_OK;
-	return SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateToolResponseEnd);
+	return chat_template_append_literal(writer, SparkGlm52ChatTemplateToolResponseEnd);
 }
 
 SparkStatus SparkGlm52ChatTemplateFinish(SparkGlm52ChatTemplateWriter *writer, uint32_t flags)
@@ -113,10 +113,10 @@ SparkStatus SparkGlm52ChatTemplateFinish(SparkGlm52ChatTemplateWriter *writer, u
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( (flags & SPARK_GLM52_CHAT_TEMPLATE_FLAG_ADD_GENERATION_PROMPT) == 0u )
 		return SPARK_STATUS_OK;
-	status = SparkGlm52ChatTemplateAppendLiteral(writer, SparkGlm52ChatTemplateAssistant);
+	status = chat_template_append_literal(writer, SparkGlm52ChatTemplateAssistant);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	return SparkGlm52ChatTemplateAppendLiteral(writer,
+	return chat_template_append_literal(writer,
 		(flags & SPARK_GLM52_CHAT_TEMPLATE_FLAG_ENABLE_THINKING) != 0u ? SparkGlm52ChatTemplateThink :
 			SparkGlm52ChatTemplateEmptyThink);
 }

@@ -138,14 +138,14 @@ static uint32_t RegisterEnds(const char *text, const char *suffix)
 	return(length > tail && strcmp(text + length - tail,suffix) == 0 ? 1u : 0u);
 }
 
-static int RegisterNameOrder(const void *left, const void *right)
+static int32_t RegisterNameOrder(const void *left, const void *right)
 {
 	return(strcmp(((const RegisterName *)left)->name,((const RegisterName *)right)->name));
 }
 
-static int RegisterNameFileOrder(const void *left, const void *right)
+static int32_t RegisterNameFileOrder(const void *left, const void *right)
 {
-	const int name = RegisterNameOrder(left,right);
+	const int32_t name = RegisterNameOrder(left,right);
 	return(name != 0 ? name : strcmp(((const RegisterName *)left)->file,((const RegisterName *)right)->file));
 }
 
@@ -158,7 +158,7 @@ static const RegisterName *RegisterOverlayFind(const char *short_name)
 		sizeof(*register_overlay.catalog.names),RegisterNameOrder));
 }
 
-static int RegisterAbiCopy(const SparkNvrmManifestKernel *src, RegisterAbi *dst)
+static int32_t RegisterAbiCopy(const SparkNvrmManifestKernel *src, RegisterAbi *dst)
 {
 	memset(dst,0,sizeof(*dst));
 	if ( src->parameter_count != 0u ) {
@@ -176,7 +176,7 @@ static int RegisterAbiCopy(const SparkNvrmManifestKernel *src, RegisterAbi *dst)
 	return(1);
 }
 
-static int RegisterOverlayAbiCheck(const char *name, const RegisterAbi *base, const RegisterAbi *overlay, char *text, size_t capacity)
+static int32_t RegisterOverlayAbiCheck(const char *name, const RegisterAbi *base, const RegisterAbi *overlay, char *text, size_t capacity)
 {
 	if ( base->parameter_count != overlay->parameter_count || base->parameter_bytes != overlay->parameter_bytes ) {
 		snprintf(text,capacity,"skl-overlay kernel %.48s ABI mismatch: overlay has %u params in %u bytes, base expects %u in %u",name,
@@ -280,8 +280,8 @@ static SparkStatus RegisterCubinAdd(SparkNvrmModule *module, RegisterCatalog *ca
 	SparkNvrmManifest manifest;
 	uint64_t bytes = 0u;
 	char *contents;
-	if ( snprintf(path,sizeof(path),"%s/%s",directory,file) >= (int)sizeof(path) ||
-		snprintf(manifest_path,sizeof(manifest_path),"%s/%.*s%s",directory,(int)stem,file,REGISTER_MANIFEST_SUFFIX) >= (int)sizeof(manifest_path) )
+	if ( snprintf(path,sizeof(path),"%s/%s",directory,file) >= (int32_t)sizeof(path) ||
+		snprintf(manifest_path,sizeof(manifest_path),"%s/%.*s%s",directory,(int32_t)stem,file,REGISTER_MANIFEST_SUFFIX) >= (int32_t)sizeof(manifest_path) )
 		return(RegisterScanFail(module,SPARK_STATUS_INVALID_ARGUMENT,"a kernel path is longer than 4096 bytes"));
 	if ( (contents = (char *)SparkNvrmReadFile(manifest_path,&bytes)) == 0 ) {
 		snprintf(text,sizeof(text),"the cubin %.80s has no manifest beside it",file);
@@ -353,7 +353,7 @@ static SparkStatus RegisterScanDirectory(SparkNvrmModule *module, const char *di
 			status = RegisterCubinAdd(module,cat,directory,entry->d_name);
 		else if ( RegisterEnds(entry->d_name,REGISTER_MANIFEST_SUFFIX) != 0u ) {
 			const size_t stem = strlen(entry->d_name) - (sizeof(REGISTER_MANIFEST_SUFFIX) - 1u);
-			if ( snprintf(path,sizeof(path),"%s/%.*s%s",directory,(int)stem,entry->d_name,REGISTER_CUBIN_SUFFIX) >= (int)sizeof(path) )
+			if ( snprintf(path,sizeof(path),"%s/%.*s%s",directory,(int32_t)stem,entry->d_name,REGISTER_CUBIN_SUFFIX) >= (int32_t)sizeof(path) )
 				status = RegisterScanFail(module,SPARK_STATUS_INVALID_ARGUMENT,"a kernel path is longer than 4096 bytes");
 			else if ( access(path,R_OK) != 0 ) {
 				snprintf(text,sizeof(text),"the manifest %.80s has no cubin beside it",entry->d_name);
@@ -443,7 +443,7 @@ static SparkStatus RegisterScan(SparkNvrmModule *module)
 	char directory[REGISTER_PATH_BYTES];
 	if ( RegisterOverlayEnsure() != SPARK_STATUS_OK )
 		return(ModuleFail(module,register_overlay.status,register_overlay.failure));
-	if ( snprintf(directory,sizeof(directory),"%s%s",module->path,SPARK_NVRM_KERNEL_DIRECTORY_SUFFIX) >= (int)sizeof(directory) )
+	if ( snprintf(directory,sizeof(directory),"%s%s",module->path,SPARK_NVRM_KERNEL_DIRECTORY_SUFFIX) >= (int32_t)sizeof(directory) )
 		return(ModuleFail(module,SPARK_STATUS_INVALID_ARGUMENT,"the module path is longer than 4096 bytes"));
 	return(RegisterScanDirectory(module,directory));
 }
@@ -783,7 +783,7 @@ void SparkNvrmOverlayStatsDump(void)
 		const RegisterName *item = &register_overlay.catalog.names[i];
 		const uint64_t direct = __atomic_load_n(&item->direct_launches,__ATOMIC_ACQUIRE),program = __atomic_load_n(&item->program_launches,__ATOMIC_ACQUIRE);
 		fprintf(stderr,"nvrm: skl-overlay stats: kernel=%s direct=%llu program=%llu total=%llu\n",item->name,
-			(unsigned long long)direct,(unsigned long long)program,(unsigned long long)(direct + program));
+			(uint64_t)direct,(uint64_t)program,(uint64_t)(direct + program));
 	}
 	fflush(stderr);
 	pthread_mutex_unlock(&register_mutex);
@@ -869,7 +869,7 @@ static void RegisterForget(SparkNvrmModule *module)
 #if defined(__linux__)
 typedef struct RegisterSearch { const void *address; char *path; size_t bytes; uint32_t found; } RegisterSearch;
 
-static int RegisterObject(struct dl_phdr_info *info, size_t size, void *context)
+static int32_t RegisterObject(struct dl_phdr_info *info, size_t size, void *context)
 {
 	RegisterSearch *search = (RegisterSearch *)context;
 	(void)size;
@@ -878,7 +878,7 @@ static int RegisterObject(struct dl_phdr_info *info, size_t size, void *context)
 		const uintptr_t start = (uintptr_t)info->dlpi_addr + h->p_vaddr;
 		if ( h->p_type != PT_LOAD || (uintptr_t)search->address < start || (uintptr_t)search->address >= start + h->p_memsz ) continue;
 		if ( info->dlpi_name != 0 && info->dlpi_name[0] != '\0' )
-			search->found = snprintf(search->path,search->bytes,"%s",info->dlpi_name) < (int)search->bytes ? 1u : 0u;
+			search->found = snprintf(search->path,search->bytes,"%s",info->dlpi_name) < (int32_t)search->bytes ? 1u : 0u;
 		else {
 			const ssize_t len = readlink("/proc/self/exe",search->path,search->bytes - 1u);
 			search->found = len > 0 ? 1u : 0u;
@@ -900,7 +900,7 @@ static uint32_t RegisterModulePath(const void *address, char *path, size_t bytes
 {
 	Dl_info info;
 	if ( dladdr(address,&info) == 0 || info.dli_fname == 0 || info.dli_fname[0] == '\0' ) return(0u);
-	return(snprintf(path,bytes,"%s",info.dli_fname) < (int)bytes ? 1u : 0u);
+	return(snprintf(path,bytes,"%s",info.dli_fname) < (int32_t)bytes ? 1u : 0u);
 }
 #endif
 
@@ -945,22 +945,22 @@ void __cudaUnregisterFatBinary(void **handle)
 	pthread_mutex_unlock(&register_mutex);
 }
 
-void __cudaRegisterFunction(void **handle, const char *host, char *device, const char *name, int thread_limit, void *thread, void *group,
-	void *block, void *grid, int *warp)
+void __cudaRegisterFunction(void **handle, const char *host, char *device, const char *name, int32_t thread_limit, void *thread, void *group,
+	void *block, void *grid, int32_t *warp)
 {
 	const RegisterBinary *binary = (const RegisterBinary *)(const void *)handle;
 	(void)device; (void)thread_limit; (void)thread; (void)group; (void)block; (void)grid; (void)warp;
 	(void)SparkNvrmRegisterFunction(binary != 0 ? binary->module : 0,host,name);
 }
 
-void __cudaRegisterVar(void **handle, char *host, char *device, const char *name, int external, size_t bytes, int constant, int global)
+void __cudaRegisterVar(void **handle, char *host, char *device, const char *name, int32_t external, size_t bytes, int32_t constant, int32_t global)
 {
 	const RegisterBinary *binary = (const RegisterBinary *)(const void *)handle;
 	(void)device; (void)external; (void)constant; (void)global;
 	(void)SparkNvrmRegisterVariable(binary != 0 ? binary->module : 0,host,name,bytes,0u);
 }
 
-void __cudaRegisterManagedVar(void **handle, void **host, char *device, const char *name, int external, size_t bytes, int constant, int global)
+void __cudaRegisterManagedVar(void **handle, void **host, char *device, const char *name, int32_t external, size_t bytes, int32_t constant, int32_t global)
 {
 	const RegisterBinary *binary = (const RegisterBinary *)(const void *)handle;
 	(void)device; (void)external; (void)constant; (void)global;
@@ -978,7 +978,7 @@ SparkNvrmArgumentCapture *SparkNvrmCaptureSet(SparkNvrmArgumentCapture *capture)
 	return(previous);
 }
 
-static int RegisterCaptureArgs(const void *function, void **arguments)
+static int32_t RegisterCaptureArgs(const void *function, void **arguments)
 {
 	SparkNvrmArgumentCapture *capture = register_capture;
 	if ( capture == 0 ) return(0);
@@ -994,7 +994,7 @@ static int RegisterCaptureArgs(const void *function, void **arguments)
 	return(1);
 }
 
-unsigned __cudaPushCallConfiguration(SparkNvrmDim grid, SparkNvrmDim block, size_t shared, void *stream)
+uint32_t __cudaPushCallConfiguration(SparkNvrmDim grid, SparkNvrmDim block, size_t shared, void *stream)
 {
 	(void)grid; (void)block; (void)shared; (void)stream;
 	if ( register_capture != 0 ) return(0u);
@@ -1002,7 +1002,7 @@ unsigned __cudaPushCallConfiguration(SparkNvrmDim grid, SparkNvrmDim block, size
 	return(1u);
 }
 
-int __cudaPopCallConfiguration(SparkNvrmDim *grid, SparkNvrmDim *block, size_t *shared, void *stream)
+int32_t __cudaPopCallConfiguration(SparkNvrmDim *grid, SparkNvrmDim *block, size_t *shared, void *stream)
 {
 	if ( register_capture != 0 ) {
 		const SparkNvrmDim one = {1u, 1u, 1u};
@@ -1017,7 +1017,7 @@ int __cudaPopCallConfiguration(SparkNvrmDim *grid, SparkNvrmDim *block, size_t *
 	return(1);
 }
 
-int __cudaGetKernel(void **kernel, const void *function)
+int32_t __cudaGetKernel(void **kernel, const void *function)
 {
 	if ( register_capture != 0 ) { if ( kernel != 0 ) *kernel = (void *)(uintptr_t)function; return(0); }
 	(void)kernel;
@@ -1025,7 +1025,7 @@ int __cudaGetKernel(void **kernel, const void *function)
 	return(1);
 }
 
-int __cudaLaunchKernel(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream)
+int32_t __cudaLaunchKernel(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream)
 {
 	(void)grid; (void)block; (void)shared; (void)stream;
 	if ( RegisterCaptureArgs(kernel,arguments) ) return(0);
@@ -1033,12 +1033,12 @@ int __cudaLaunchKernel(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void
 	return(1);
 }
 
-int __cudaLaunchKernel_ptsz(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream)
+int32_t __cudaLaunchKernel_ptsz(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream)
 {
 	return(__cudaLaunchKernel(kernel,grid,block,arguments,shared,stream));
 }
 
-int cudaLaunchKernel(const void *function, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream)
+int32_t cudaLaunchKernel(const void *function, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream)
 {
 	(void)grid; (void)block; (void)shared; (void)stream;
 	if ( RegisterCaptureArgs(function,arguments) ) return(0);

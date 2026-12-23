@@ -4,7 +4,7 @@
 
 static const uint16_t SparkSpeculationFrameCandidates[] = { 1u, 2u, 3u, 5u, 7u, 11u, 15u, 23u, 31u, 47u, 63u, 95u, 127u, 191u, 255u };
 
-static uint32_t SparkSpeculationFrameLog2Ceil(uint32_t value) {
+static uint32_t frame_log_2_ceil(uint32_t value) {
 	uint32_t bits = 0u;
 	if ( value <= 1u ) return(0u);
 	for (value--; value != 0u; value >>= 1u) bits++;
@@ -26,7 +26,7 @@ uint32_t SparkSpeculationFrameClassIsModel(uint32_t frame_class) {
 	return(frame_class >= 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && frame_class < SPARK_SPECULATION_FRAME_CLASSES ? 1u : 0u);
 }
 uint32_t SparkSpeculationFrameDepthBucket(uint32_t draft_index) {
-	uint32_t bucket = SparkSpeculationFrameLog2Ceil(draft_index);
+	uint32_t bucket = frame_log_2_ceil(draft_index);
 	return(bucket < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_DEPTH_BUCKETS - 1u);
 }
 
@@ -34,7 +34,7 @@ uint32_t SparkSpeculationFrameRowBucket(uint32_t rows)
 {
 	uint32_t bucket;
 	if ( rows <= SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS ) return(rows != 0u ? rows - 1u : 0u);
-	bucket = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 5u + SparkSpeculationFrameLog2Ceil(rows);
+	bucket = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 5u + frame_log_2_ceil(rows);
 	return(bucket < SPARK_SPECULATION_FRAME_ROW_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_ROW_BUCKETS - 1u);
 }
 
@@ -47,7 +47,7 @@ uint32_t SparkSpeculationFrameRowBucketLimit(uint32_t bucket)
 
 uint32_t SparkSpeculationFrameContextBucket(uint32_t context)
 {
-	uint32_t bucket = SparkSpeculationFrameLog2Ceil(context == 0u ? 0u : 1u + (context - 1u) / 2048u);
+	uint32_t bucket = frame_log_2_ceil(context == 0u ? 0u : 1u + (context - 1u) / 2048u);
 	return(bucket < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
 }
 

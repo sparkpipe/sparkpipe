@@ -75,7 +75,7 @@ typedef struct SparkStageServingState {
 	uint64_t tap_file_max_bytes, tap_retry_ns, tap_written, tap_serial, tap_fingerprint;
 	SparkTpDeviceCollectiveConfig device_config;
 	SparkWeightdClient *lane_client;
-	int device_collective_present, tap_socket;
+	int32_t device_collective_present, tap_socket;
 	uint32_t wave_host_count, chain_host_count, verify_host_count[STAGE_SERVING_VERIFY_BUCKETS], publish_host_count;
 	SparkDeviceBuffer positions_host, context_host, state_host, positions_device, context_device, state_device;
 	SparkDeviceBuffer runs_host, runs_device, seqslot_host, target_host, seqslot_device, order_host, order_device;
@@ -141,7 +141,7 @@ static SparkStatus StageServingU32Member(const SparkStageServingState *state, Sp
 	SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 }
 
-static SparkStatus StageServingOptionalU32Member(const SparkStageServingState *state, SparkJsonDocument *doc, int32_t object, const char *where, const char *name, uint32_t absent, uint32_t *value)
+static SparkStatus optional_u_32_member(const SparkStageServingState *state, SparkJsonDocument *doc, int32_t object, const char *where, const char *name, uint32_t absent, uint32_t *value)
 { if ( SparkJsonFindObjectMember(doc, object, name) >= 0 ) return StageServingU32Member(state, doc, object, where, name, value); *value = absent; return SPARK_STATUS_OK; }
 
 static SparkStatus StageServingWeightdHandoff(SparkStageServingState *state)
@@ -197,7 +197,7 @@ static SparkStatus StageServingParseStreamed(SparkStageServingState *state, Spar
 		StageServingU32Member(state, doc, object, "streamed_prefill", "traffic_class", &streamed->traffic_class) != SPARK_STATUS_OK ||
 		StageServingU32Member(state, doc, object, "streamed_prefill", "dense_buffers", &streamed->dense_buffers) != SPARK_STATUS_OK ||
 		StageServingU32Member(state, doc, object, "streamed_prefill", "expert_slots", &streamed->expert_slots) != SPARK_STATUS_OK ||
-		StageServingOptionalU32Member(state, doc, object, "streamed_prefill", "index_fp8", 0u, &streamed->index_fp8) != SPARK_STATUS_OK )
+		optional_u_32_member(state, doc, object, "streamed_prefill", "index_fp8", 0u, &streamed->index_fp8) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	streamed->partner_pack_path = state->streamed_partner_pack; streamed->fabric_device = state->streamed_fabric_device; streamed->pair_device = state->streamed_pair_device;
 	if ( streamed->node_rows == 0u || streamed->partner_pack_path == 0 || streamed->fabric_device == 0 || streamed->pair_device == 0 )
@@ -282,7 +282,7 @@ static SparkStatus StageServingParseTaps(SparkStageServingState *state, SparkJso
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
 	if ( StageServingU32Member(state, doc, taps, "taps", "rank", &state->tap_rank) != SPARK_STATUS_OK ||
-		StageServingOptionalU32Member(state, doc, taps, "taps", "window", 0u, &state->tap_window) != SPARK_STATUS_OK )
+		optional_u_32_member(state, doc, taps, "taps", "window", 0u, &state->tap_window) != SPARK_STATUS_OK )
 	{ free(entries); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
 	token = SparkJsonFindObjectMember(doc, taps, "file_max_bytes");
 	if ( file >= 0 && (token < 0 || SparkJsonGetUInt64(doc, token, &state->tap_file_max_bytes) != SPARK_STATUS_OK || state->tap_file_max_bytes == 0u) )
@@ -292,7 +292,7 @@ static SparkStatus StageServingParseTaps(SparkStageServingState *state, SparkJso
 	for ( cursor = entries; *cursor != '\0'; cursor = *end == ',' ? end + 1 : end )
 	{
 		SparkStageRunnerTapEntry *entry = &state->tap_entries[state->tap_count];
-		unsigned long layer;
+		uint64_t layer;
 		if ( state->tap_count >= SPARK_STAGE_RUNNER_TAP_MAX_ENTRIES ) break;
 		if ( strncmp(cursor, tap_final, sizeof(tap_final) - 1u) == 0 && (cursor[sizeof(tap_final) - 1u] == ',' || cursor[sizeof(tap_final) - 1u] == '\0') )
 		{ entry->form = SPARK_STAGE_RUNNER_TAP_FORM_FINAL; entry->layer = 0u; end = cursor + sizeof(tap_final) - 1u; }
@@ -314,15 +314,15 @@ static SparkStatus StageServingParseTaps(SparkStageServingState *state, SparkJso
 	return SPARK_STATUS_OK;
 }
 
-static int StageServingTapConnect(const char *endpoint, int timeout_ms)
+static int32_t StageServingTapConnect(const char *endpoint, int32_t timeout_ms)
 {
 	char host[64], *end = 0;
 	const char *colon = strrchr(endpoint, ':');
 	struct sockaddr_in address;
 	struct pollfd descriptor;
 	struct timeval timeout = { STAGE_SERVING_TAP_SEND_TIMEOUT_MS / 1000, (STAGE_SERVING_TAP_SEND_TIMEOUT_MS % 1000) * 1000 };
-	unsigned long port;
-	int fd, flags, ready, error = 0, enabled = 1, buffer = STAGE_SERVING_TAP_SEND_BUFFER_BYTES;
+	uint64_t port;
+	int32_t fd, flags, ready, error = 0, enabled = 1, buffer = STAGE_SERVING_TAP_SEND_BUFFER_BYTES;
 	socklen_t error_bytes = (socklen_t)sizeof(error);
 	if ( colon == 0 || colon == endpoint || (size_t)(colon - endpoint) >= sizeof(host) ) return -1;
 	memcpy(host, endpoint, (size_t)(colon - endpoint)); host[colon - endpoint] = '\0';
@@ -350,7 +350,7 @@ static int StageServingTapConnect(const char *endpoint, int timeout_ms)
 	return fd;
 }
 
-static int StageServingTapSend(int fd, const uint8_t *data, size_t bytes)
+static int32_t StageServingTapSend(int32_t fd, const uint8_t *data, size_t bytes)
 {
 	while ( bytes != 0u )
 	{
@@ -371,9 +371,9 @@ static void *StageServingTapWorker(void *arg)
 		while ( s->tap_async_bytes == 0u && s->tap_thread_stop == 0u ) pthread_cond_wait(&s->tap_cond, &s->tap_lock);
 		if ( s->tap_async_bytes != 0u )
 		{
-			const size_t n = s->tap_async_bytes; const int fd = s->tap_socket; const uint8_t *buf = s->tap_async_buf;
+			const size_t n = s->tap_async_bytes; const int32_t fd = s->tap_socket; const uint8_t *buf = s->tap_async_buf;
 			pthread_mutex_unlock(&s->tap_lock);
-			const int rc = fd >= 0 ? StageServingTapSend(fd, buf, n) : -1;
+			const int32_t rc = fd >= 0 ? StageServingTapSend(fd, buf, n) : -1;
 			pthread_mutex_lock(&s->tap_lock);
 			if ( rc != 0 ) s->tap_async_failed = 1u;
 			s->tap_async_bytes = 0u; pthread_cond_broadcast(&s->tap_cond);
@@ -383,7 +383,7 @@ static void *StageServingTapWorker(void *arg)
 	return 0;
 }
 
-static int StageServingTapWait(SparkStageServingState *s)
+static int32_t StageServingTapWait(SparkStageServingState *s)
 {
 	if ( s->tap_thread_live == 0u ) return 0;
 	pthread_mutex_lock(&s->tap_lock);
@@ -393,11 +393,11 @@ static int StageServingTapWait(SparkStageServingState *s)
 	return failed != 0u ? -1 : 0;
 }
 
-static int StageServingTapFlush(SparkStageServingState *state)
+static int32_t StageServingTapFlush(SparkStageServingState *state)
 {
 	if ( state->tap_socket < 0 || state->tap_buffered == 0u ) { state->tap_buffered = 0u; return 0; }
 	if ( state->tap_thread_live == 0u || state->tap_buffered < STAGE_SERVING_TAP_SEND_BUFFER_BYTES )
-	{ const int rc = StageServingTapWait(state) != 0 ? -1 : StageServingTapSend(state->tap_socket, state->tap_buffer, state->tap_buffered); state->tap_buffered = 0u; return rc; }
+	{ const int32_t rc = StageServingTapWait(state) != 0 ? -1 : StageServingTapSend(state->tap_socket, state->tap_buffer, state->tap_buffered); state->tap_buffered = 0u; return rc; }
 	pthread_mutex_lock(&state->tap_lock);
 	while ( state->tap_async_bytes != 0u ) pthread_cond_wait(&state->tap_cond, &state->tap_lock);
 	const uint32_t failed = state->tap_async_failed; state->tap_async_failed = 0u;
@@ -412,7 +412,7 @@ static int StageServingTapFlush(SparkStageServingState *state)
 	return failed != 0u ? -1 : 0;
 }
 
-static int StageServingTapWrite(SparkStageServingState *state, const void *data, size_t bytes)
+static int32_t StageServingTapWrite(SparkStageServingState *state, const void *data, size_t bytes)
 {
 	if ( state->tap_socket < 0 ) return fwrite(data, 1u, bytes, state->tap_out) == bytes ? 0 : -1;
 	if ( state->tap_buffered + bytes > state->tap_cap )
@@ -441,12 +441,12 @@ static void StageServingTapClose(SparkStageServingState *state)
 static void StageServingTapStreamDrop(SparkStageServingState *state)
 { StageServingTapClose(state); state->tap_stream_down = 1u; state->tap_retry_ns = SparkMonotonicNs() + STAGE_SERVING_TAP_RETRY_NS; }
 
-static uint32_t StageServingTapStreamConnect(SparkStageServingState *state, int timeout_ms)
+static uint32_t StageServingTapStreamConnect(SparkStageServingState *state, int32_t timeout_ms)
 {
 	state->tap_socket = StageServingTapConnect(state->tap_stream, timeout_ms); state->tap_buffered = 0u;
 	if ( state->tap_socket < 0 || StageServingTapWrite(state, &state->tap_hello, sizeof(state->tap_hello)) != 0 || StageServingTapFlush(state) != 0 || StageServingTapWait(state) != 0 )
 	{
-		if ( state->tap_stream_down == 0u ) fprintf(stderr, "%s adapter: tap stream %s is unreachable (%s); serving continues without taps and retries every %llu s\n", state->model->module_tag, state->tap_stream, strerror(errno), (unsigned long long)(STAGE_SERVING_TAP_RETRY_NS / 1000000000ull));
+		if ( state->tap_stream_down == 0u ) fprintf(stderr, "%s adapter: tap stream %s is unreachable (%s); serving continues without taps and retries every %llu s\n", state->model->module_tag, state->tap_stream, strerror(errno), (uint64_t)(STAGE_SERVING_TAP_RETRY_NS / 1000000000ull));
 		StageServingTapStreamDrop(state); return 0u;
 	}
 	if ( state->tap_thread_live == 0u && pthread_mutex_init(&state->tap_lock, 0) == 0 )
@@ -493,8 +493,8 @@ static SparkStatus StageServingOpenTaps(SparkStageServingState *state)
 	}
 	state->tap_written = sizeof(hello);
 	fprintf(stderr, "%s adapter: taps entries=%u rank=%u %s=%s max_bytes=%llu fingerprint=%016llx\n", state->model->module_tag, state->tap_count,
-		state->tap_rank, state->tap_stream != 0 ? "stream" : "file", StageServingTapName(state), (unsigned long long)state->tap_file_max_bytes,
-		(unsigned long long)state->tap_fingerprint);
+		state->tap_rank, state->tap_stream != 0 ? "stream" : "file", StageServingTapName(state), (uint64_t)state->tap_file_max_bytes,
+		(uint64_t)state->tap_fingerprint);
 	return SPARK_STATUS_OK;
 }
 
@@ -505,7 +505,7 @@ static void StageServingTapEmit(SparkStageServingState *state, const SparkModelS
 	const uint32_t *order = state->tree_frame != 0u && kept != 0 ? state->path_rows : StageServingOrderHost(state);
 	uint32_t tokens[SPARK_STAGE_SERVING_MAX_ROWS];
 	if ( state->tap_socket >= 0 && StageServingTapWait(state) != 0 )
-	{ fprintf(stderr, "%s adapter: tap stream %s send failed after %llu bytes; taps pause and the stream reconnects\n", state->model->module_tag, state->tap_stream, (unsigned long long)state->tap_written); StageServingTapStreamDrop(state); return; }
+	{ fprintf(stderr, "%s adapter: tap stream %s send failed after %llu bytes; taps pause and the stream reconnects\n", state->model->module_tag, state->tap_stream, (uint64_t)state->tap_written); StageServingTapStreamDrop(state); return; }
 	for ( uint32_t s = 0u; s < active && StageServingTapOpen(state) != 0u; ++s )
 	{
 		uint64_t stride = 0u;
@@ -525,7 +525,7 @@ static void StageServingTapEmit(SparkStageServingState *state, const SparkModelS
 			part = count - off > cap ? (uint32_t)cap : count - off;
 			const uint64_t bytes = sizeof(SparkTapStreamFrame) + (uint64_t)part * (sizeof(uint32_t) + row_bytes);
 			if ( state->tap_socket < 0 && state->tap_written + bytes > state->tap_file_max_bytes )
-			{ if ( state->tap_full == 0u ) fprintf(stderr, "%s adapter: tap file %s reached %llu bytes; later frames are not written\n", state->model->module_tag, state->tap_file, (unsigned long long)state->tap_written); state->tap_full = 1u; return; }
+			{ if ( state->tap_full == 0u ) fprintf(stderr, "%s adapter: tap file %s reached %llu bytes; later frames are not written\n", state->model->module_tag, state->tap_file, (uint64_t)state->tap_written); state->tap_full = 1u; return; }
 			const SparkTapStreamFrame frame = { .magic = SPARK_TAP_STREAM_MAGIC, .version = SPARK_TAP_STREAM_VERSION, .kind = SPARK_TAP_STREAM_KIND_FRAME,
 				.header_bytes = (uint32_t)sizeof(frame), .fingerprint = state->tap_fingerprint, .control_generation = submission->control_generation,
 				.request_id = submission->lanes[s].request_id, .request_generation = submission->lanes[s].request_generation,
@@ -551,7 +551,7 @@ static void StageServingTapEmit(SparkStageServingState *state, const SparkModelS
 		}
 	}
 	if ( state->tap_socket >= 0 && StageServingTapFlush(state) != 0 )
-	{ fprintf(stderr, "%s adapter: tap stream %s send failed after %llu bytes: %s; taps pause and the stream reconnects\n", state->model->module_tag, state->tap_stream, (unsigned long long)state->tap_written, strerror(errno)); StageServingTapStreamDrop(state); }
+	{ fprintf(stderr, "%s adapter: tap stream %s send failed after %llu bytes: %s; taps pause and the stream reconnects\n", state->model->module_tag, state->tap_stream, (uint64_t)state->tap_written, strerror(errno)); StageServingTapStreamDrop(state); }
 }
 
 static SparkStatus StageServingParse(SparkStageServingState *state, const SparkModelServingAdapterConfiguration *configuration,
@@ -599,7 +599,7 @@ static SparkStatus StageServingParse(SparkStageServingState *state, const SparkM
 	}
 	if ( (status = StageServingU32Member(state, doc, root, "the stage config", "max_sequences", &config->max_active_sequence_count)) != SPARK_STATUS_OK ||
 		(status = StageServingU32Member(state, doc, root, "the stage config", "max_rows", &config->max_input_row_count)) != SPARK_STATUS_OK ||
-		(status = StageServingOptionalU32Member(state, doc, root, "the stage config", "max_shared_rows", config->max_input_row_count, &config->max_shared_row_count)) != SPARK_STATUS_OK ||
+		(status = optional_u_32_member(state, doc, root, "the stage config", "max_shared_rows", config->max_input_row_count, &config->max_shared_row_count)) != SPARK_STATUS_OK ||
 		(status = StageServingU32Member(state, doc, root, "the stage config", "resident_capacity", &config->resident_sequence_capacity)) != SPARK_STATUS_OK ||
 		(status = StageServingU32Member(state, doc, root, "the stage config", "kv_pages", &config->kv_pages_per_sequence)) != SPARK_STATUS_OK ||
 		(status = StageServingParseWeights(state, doc, root)) != SPARK_STATUS_OK )
@@ -822,7 +822,7 @@ static SparkStatus StageServingDeviceWait(const SparkStageServingState *state, S
 	const SparkDeviceError *error;
 	if ( SparkDeviceQueueWait(queue, SPARK_DEVICE_WAIT_FOREVER) == SPARK_STATUS_OK ) return SPARK_STATUS_OK;
 	error = SparkDeviceLastError();
-	fprintf(stderr, "%s adapter: %s device wait failed: %s %s code=%d: %s\n", state->model->module_tag, site, error->operation, error->owner, (int)error->backend_code, error->text);
+	fprintf(stderr, "%s adapter: %s device wait failed: %s %s code=%d: %s\n", state->model->module_tag, site, error->operation, error->owner, (int32_t)error->backend_code, error->text);
 	SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
 
@@ -1128,8 +1128,8 @@ static void StageServingWaveHost(SparkStageServingState *state, const uint64_t *
 		"state_restores=%llu state_restore_skips=%llu state_restore_ms=%.1f state_captures=%llu state_capture_ms=%.1f\n",
 		state->model->module_tag, state->runner_config.tp_rank, state->wave_host_count,
 		state->wave_host_ns[0] / d, state->wave_host_ns[1] / d, state->wave_host_ns[2] / d, state->wave_host_ns[3] / d, state->wave_host_ns[4] / d,
-		(unsigned long long)states.restores, (unsigned long long)states.restore_skips, (double)states.restore_ns / 1e6,
-		(unsigned long long)states.captures, (double)states.capture_ns / 1e6);
+		(uint64_t)states.restores, (uint64_t)states.restore_skips, (double)states.restore_ns / 1e6,
+		(uint64_t)states.captures, (double)states.capture_ns / 1e6);
 	memset(state->wave_host_ns, 0, sizeof(state->wave_host_ns)); state->wave_host_count = 0u;
 }
 
@@ -1410,7 +1410,7 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 		{
 			state->streamed_failed = 1u;
 			fprintf(stderr, "%s adapter: the wave after deferred prefill tokens failed status=%d; their published blocks hold no KV, so this lane refuses work until it restarts with its KV wiped\n",
-				state->model->module_tag, (int)(status != SPARK_STATUS_OK ? status : finished));
+				state->model->module_tag, (int32_t)(status != SPARK_STATUS_OK ? status : finished));
 		}
 	}
 	marks[5] = SparkMonotonicNs();

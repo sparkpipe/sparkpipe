@@ -13,7 +13,7 @@ static const float kEps = 1.0e-5f, kSwigluLimit = 7.0f, kRouteScale = 3.0f, kQkS
 
 static bool Step5IsCsa(uint32_t i) { return (i % 4u) == 3u; }
 static bool Step5IsDense(uint32_t i) { return i < 3u || i == 91u; }
-static bool Step5IsFp8Moe(uint32_t i) { return i >= 3u && i <= 87u; }
+static bool is_fp_8_moe(uint32_t i) { return i >= 3u && i <= 87u; }
 
 typedef struct Step5DeviceLayer
 {
@@ -107,7 +107,7 @@ static SparkStatus Step5BindExpert(Step5DeviceState *state, const SparkStageRunn
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
-	if ( Step5IsFp8Moe(i) )
+	if ( is_fp_8_moe(i) )
 		return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * (rows / S5_FP8_BLOCK) * (cols / S5_FP8_BLOCK) * sizeof(float), m);
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u, &m->values);

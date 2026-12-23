@@ -41,7 +41,7 @@ struct SparkDeviceStageRunner
 	SparkDeviceStageRunnerConfig config;
 	SparkDeviceQueue *queue;
 	SparkDeviceOps *ops;
-	int pack_fd;
+	int32_t pack_fd;
 	SparkDeviceBuffer weights;
 	void *model;
 	SparkStageRunnerModelGeometry geometry;
@@ -78,7 +78,7 @@ struct RunnerGroup
 
 static SparkStatus RunnerFail(SparkStatus status, const char *what)
 {
-	fprintf(stderr,"device_stage_runner: %s (status %d; device: %s %s)\n",what,(int)status,SparkDeviceLastError()->operation,SparkDeviceLastError()->text);
+	fprintf(stderr,"device_stage_runner: %s (status %d; device: %s %s)\n",what,(int32_t)status,SparkDeviceLastError()->operation,SparkDeviceLastError()->text);
 	return(status);
 }
 
@@ -135,7 +135,7 @@ static SparkStatus RunnerRound(void *context, SparkDeviceQueue *queue, uint32_t 
 }
 
 static uint32_t RunnerPublished(void *context) { (void)context; return(0u); }
-static void RunnerFailService(void *context, SparkStatus status) { (void)context; fprintf(stderr,"device_stage_runner: the model reported failure %d\n",(int)status); }
+static void RunnerFailService(void *context, SparkStatus status) { (void)context; fprintf(stderr,"device_stage_runner: the model reported failure %d\n",(int32_t)status); }
 
 static SparkStatus RunnerExpertWeights(void *context, uint32_t layer, const uint32_t *group_row_offset_device, uint32_t routed_rows, const void **w1, const void **w2)
 {

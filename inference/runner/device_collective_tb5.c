@@ -636,7 +636,7 @@ static SparkStatus Tb5EnsureBuffers(Tb5Context *ctx, uint64_t in_bytes, uint64_t
 static void Tb5StripeBounds(uint64_t bytes, uint32_t relay_count, uint32_t k, uint64_t *off, uint64_t *len) {
 	*off = (bytes * k) / relay_count; *len = (bytes * (k + 1u)) / relay_count - *off;
 }
-static void Tb5PreparePhase1(const Tb5Context *ctx, const uint8_t *in_base, uint8_t *out_base, uint64_t source_stride, uint64_t bytes, Tb5PeerTransfer *xfers) {
+static void tb_5_prepare_phase_one(const Tb5Context *ctx, const uint8_t *in_base, uint8_t *out_base, uint64_t source_stride, uint64_t bytes, Tb5PeerTransfer *xfers) {
 	memset(xfers, 0, sizeof(*xfers) * ctx->degree);
 	for ( uint32_t p = 0u; p < ctx->degree; p++ ) {
 		if ( ctx->fds[p] < 0 ) continue;
@@ -659,7 +659,7 @@ static void Tb5PreparePhase1(const Tb5Context *ctx, const uint8_t *in_base, uint
 		xfers[ctx->missing_v].recv_b = ctx->relay_v; xfers[ctx->missing_v].recv_b_len = len;
 	}
 }
-static void Tb5PreparePhase2(const Tb5Context *ctx, uint8_t *out_base, uint64_t bytes, Tb5PeerTransfer *xfers) {
+static void tb_5_prepare_phase_two(const Tb5Context *ctx, uint8_t *out_base, uint64_t bytes, Tb5PeerTransfer *xfers) {
 	memset(xfers, 0, sizeof(*xfers) * ctx->degree);
 	if ( ctx->rank == ctx->missing_u || ctx->rank == ctx->missing_v ) {
 		const uint32_t source = ctx->rank == ctx->missing_u ? ctx->missing_v : ctx->missing_u;
@@ -703,10 +703,10 @@ static SparkStatus Tb5Exchange(void *context, uint32_t rank, SparkDeviceQueue *q
 	} else if ( ctx->degree == 8u && source_stride == 0u && ctx->missing_u == UINT32_MAX )
 		status = Tb5ExchangeQuad(ctx, in_base, out_base, bytes, xfers);
 	else {
-		Tb5PreparePhase1(ctx, in_base, out_base, source_stride, bytes, xfers);
+		tb_5_prepare_phase_one(ctx, in_base, out_base, source_stride, bytes, xfers);
 		status = Tb5PollRound(ctx, xfers);
 		if ( status == SPARK_STATUS_OK && ctx->missing_u != UINT32_MAX && ctx->relay_count != 0u ) {
-			Tb5PreparePhase2(ctx, out_base, bytes, xfers);
+			tb_5_prepare_phase_two(ctx, out_base, bytes, xfers);
 			status = Tb5PollRound(ctx, xfers);
 		}
 	}

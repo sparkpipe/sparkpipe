@@ -393,7 +393,7 @@ static uint64_t SparkDriverAdmissionDecisionCost(const SparkModelDriverAdmission
     return cost - decision->residency_match_score;
 }
 
-static bool SparkTryReserveRouteEndpointOutstanding(SparkOrchestrator *orchestrator,
+static bool reserve_route_endpoint_outstanding(SparkOrchestrator *orchestrator,
     const SparkOrchestratorRouteEndpoint *endpoint)
 {
     SparkOrchestratorDriver *driver;
@@ -464,7 +464,7 @@ static SparkStatus SparkReserveRouteEndpoint(SparkOrchestrator *orchestrator,
 
     if (!selected_endpoint_valid) SPARK_FAIL(SPARK_STATUS_BUSY);
     *reserved_endpoint = &orchestrator->route_endpoints[route->first_endpoint + selected_endpoint_index];
-    if (!SparkTryReserveRouteEndpointOutstanding(orchestrator, *reserved_endpoint)) {
+    if (!reserve_route_endpoint_outstanding(orchestrator, *reserved_endpoint)) {
         *reserved_endpoint = 0;
         SPARK_FAIL(SPARK_STATUS_BUSY);
     }

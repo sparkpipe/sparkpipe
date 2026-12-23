@@ -30,13 +30,13 @@ typedef struct SparkKvSnapshotPurgeTally {
 	uint64_t *bucket_bytes;
 } SparkKvSnapshotPurgeTally;
 
-static uint32_t SparkKvSnapshotPurgeEndsWith(const char *name,const char *suffix)
+static uint32_t snapshot_purge_ends_with(const char *name,const char *suffix)
 {
 	size_t length = strlen(name),tail = strlen(suffix);
 	return(length > tail && strcmp(name + length - tail,suffix) == 0 ? 1u : 0u);
 }
 
-static uint32_t SparkKvSnapshotPurgeIsTemporary(const char *name)
+static uint32_t snapshot_purge_is_temporary(const char *name)
 {
 	return(strncmp(name,SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX,strlen(SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX)) == 0 ? 1u : 0u);
 }
@@ -44,8 +44,8 @@ static uint32_t SparkKvSnapshotPurgeIsTemporary(const char *name)
 uint32_t SparkKvSnapshotIsCacheFileName(const char *name)
 {
 	if ( name == 0 ) return(0u);
-	return(SparkKvSnapshotPurgeEndsWith(name,SPARK_KV_SNAPSHOT_SUFFIX) != 0u || SparkKvSnapshotPurgeEndsWith(name,SPARK_KV_SNAPSHOT_STATE_SUFFIX) != 0u ||
-		SparkKvSnapshotPurgeIsTemporary(name) != 0u ? 1u : 0u);
+	return(snapshot_purge_ends_with(name,SPARK_KV_SNAPSHOT_SUFFIX) != 0u || snapshot_purge_ends_with(name,SPARK_KV_SNAPSHOT_STATE_SUFFIX) != 0u ||
+		snapshot_purge_is_temporary(name) != 0u ? 1u : 0u);
 }
 
 uint32_t SparkKvSnapshotIsShardName(const char *name)
@@ -54,7 +54,7 @@ uint32_t SparkKvSnapshotIsShardName(const char *name)
 	return(name != 0 && name[0] != '\0' && name[1] != '\0' && name[2] == '\0' && strchr(digits,name[0]) != 0 && strchr(digits,name[1]) != 0 ? 1u : 0u);
 }
 
-static void SparkKvSnapshotPurgeVisitFiles(const char *directory,SparkKvSnapshotPurgeVisitor visitor,void *context)
+static void snapshot_purge_visit_files(const char *directory,SparkKvSnapshotPurgeVisitor visitor,void *context)
 {
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
 	struct dirent *item;
@@ -81,17 +81,17 @@ static SparkStatus SparkKvSnapshotPurgeVisit(const char *directory,SparkKvSnapsh
 		if ( SparkKvSnapshotIsShardName(item->d_name) == 0u ) continue;
 		if ( (size_t)snprintf(path,sizeof(path),"%s/%s",directory,item->d_name) >= sizeof(path) ) continue;
 		if ( lstat(path,&info) == 0 && S_ISDIR(info.st_mode) )
-			SparkKvSnapshotPurgeVisitFiles(path,visitor,context);
+			snapshot_purge_visit_files(path,visitor,context);
 	}
 	(void)closedir(listing);
-	SparkKvSnapshotPurgeVisitFiles(directory,visitor,context);
+	snapshot_purge_visit_files(directory,visitor,context);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkKvSnapshotPurgeLock(const char *directory,int *lock_out)
+static SparkStatus SparkKvSnapshotPurgeLock(const char *directory,int32_t *lock_out)
 {
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-	int lock;
+	int32_t lock;
 	*lock_out = -1;
 	if ( (size_t)snprintf(path,sizeof(path),"%s/%s",directory,SPARK_KV_SNAPSHOT_LOCK_NAME) >= sizeof(path) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -128,7 +128,7 @@ static void SparkKvSnapshotPurgeUnlink(SparkKvSnapshotPurgeTally *tally,const ch
 static void SparkKvSnapshotPurgeTemporary(void *context,const char *path,const char *name,const struct stat *info)
 {
 	SparkKvSnapshotPurgeTally *tally = (SparkKvSnapshotPurgeTally *)context;
-	if ( SparkKvSnapshotPurgeIsTemporary(name) == 0u )
+	if ( snapshot_purge_is_temporary(name) == 0u )
 		SparkKvSnapshotPurgeKeep(tally,info);
 	else
 		SparkKvSnapshotPurgeUnlink(tally,path,info);
@@ -145,20 +145,20 @@ static void SparkKvSnapshotPurgeCount(void *context,const char *path,const char 
 {
 	SparkKvSnapshotPurgeTally *tally = (SparkKvSnapshotPurgeTally *)context;
 	(void)path;
-	if ( SparkKvSnapshotPurgeIsTemporary(name) == 0u )
+	if ( snapshot_purge_is_temporary(name) == 0u )
 		tally->bucket_bytes[SparkKvSnapshotPurgeBucket(tally,info)] += (uint64_t)info->st_size;
 }
 
 static void SparkKvSnapshotPurgeCut(void *context,const char *path,const char *name,const struct stat *info)
 {
 	SparkKvSnapshotPurgeTally *tally = (SparkKvSnapshotPurgeTally *)context;
-	if ( SparkKvSnapshotPurgeIsTemporary(name) != 0u || SparkKvSnapshotPurgeBucket(tally,info) >= tally->cutoff_bucket )
+	if ( snapshot_purge_is_temporary(name) != 0u || SparkKvSnapshotPurgeBucket(tally,info) >= tally->cutoff_bucket )
 		SparkKvSnapshotPurgeUnlink(tally,path,info);
 	else
 		SparkKvSnapshotPurgeKeep(tally,info);
 }
 
-static uint64_t SparkKvSnapshotPurgeWallSeconds(void)
+static uint64_t snapshot_purge_wall_seconds(void)
 {
 	struct timespec now;
 	return(clock_gettime(CLOCK_REALTIME,&now) == 0 ? (uint64_t)now.tv_sec : 0u);
@@ -171,7 +171,7 @@ SparkStatus SparkKvSnapshotPurgeOldest(SparkKvLedger *ledger,const char *directo
 	uint64_t sum = 0u;
 	uint32_t bucket;
 	SparkStatus status;
-	int lock;
+	int32_t lock;
 	if ( ledger == 0 || directory == 0 || freed_bytes == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*freed_bytes = 0u;
 	status = SparkKvSnapshotPurgeLock(directory,&lock);
@@ -179,7 +179,7 @@ SparkStatus SparkKvSnapshotPurgeOldest(SparkKvLedger *ledger,const char *directo
 	memset(&result,0,sizeof(result));
 	memset(&tally,0,sizeof(tally));
 	tally.result = &result;
-	tally.now_seconds = SparkKvSnapshotPurgeWallSeconds();
+	tally.now_seconds = snapshot_purge_wall_seconds();
 	tally.oldest_seconds = SPARK_KV_LEDGER_NO_OLDEST;
 	tally.bucket_bytes = (uint64_t *)calloc(SPARK_KV_PURGE_BUCKETS,sizeof(uint64_t));
 	status = tally.bucket_bytes != 0 ? SparkKvSnapshotPurgeVisit(directory,SparkKvSnapshotPurgeCount,&tally) : SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -197,7 +197,7 @@ SparkStatus SparkKvSnapshotPurgeOldest(SparkKvLedger *ledger,const char *directo
 	*freed_bytes = tally.freed_bytes;
 	if ( status == SPARK_STATUS_OK )
 		fprintf(stderr,"kv snapshot store %s was closed and held the node's oldest KV: deleted files=%llu bytes=%llu for the %llu-byte node quota shortfall\n",directory,
-			(unsigned long long)result.deleted_files,(unsigned long long)result.deleted_bytes,(unsigned long long)needed_bytes);
+			(uint64_t)result.deleted_files,(uint64_t)result.deleted_bytes,(uint64_t)needed_bytes);
 	return(status);
 }
 
@@ -205,7 +205,7 @@ SparkStatus SparkKvSnapshotPurgeDirectory(SparkKvLedger *ledger,const char *dire
 {
 	SparkKvSnapshotPurgeTally tally;
 	SparkStatus status;
-	int lock;
+	int32_t lock;
 	if ( ledger == 0 || directory == 0 || result == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SparkKvSnapshotPurgeLock(directory,&lock);
 	if ( status == SPARK_STATUS_BUSY ) {

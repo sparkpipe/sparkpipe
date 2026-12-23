@@ -44,7 +44,7 @@ typedef struct SparkRowFileJob {
 
 #if defined(__linux__)
 typedef struct SparkRowFileRing {
-	int descriptor;
+	int32_t descriptor;
 	void *map, *sqe_map;
 	size_t map_bytes, sqe_bytes;
 	uint32_t *sq_tail, *sq_mask, *sq_array, *cq_head, *cq_tail, *cq_mask;
@@ -54,7 +54,7 @@ typedef struct SparkRowFileRing {
 #endif
 
 struct SparkRowFile {
-	int descriptor;
+	int32_t descriptor;
 	uint64_t offset, rows, file_bytes;
 	uint32_t row_bytes, cache_rows, workers, started;
 	uint64_t *tags;
@@ -129,7 +129,7 @@ static int32_t SparkRowFileRingOpen(SparkRowFileRing *ring)
 	struct io_uring_params params;
 	memset(&params, 0, sizeof(params));
 	memset(ring, 0, sizeof(*ring));
-	ring->descriptor = (int)syscall(__NR_io_uring_setup, SPARK_ROW_FILE_SLOTS, &params);
+	ring->descriptor = (int32_t)syscall(__NR_io_uring_setup, SPARK_ROW_FILE_SLOTS, &params);
 	if ( ring->descriptor < 0 || (params.features & IORING_FEAT_SINGLE_MMAP) == 0u ) {
 		SparkRowFileRingClose(ring);
 		return(-1);
@@ -156,7 +156,7 @@ static int32_t SparkRowFileRingOpen(SparkRowFileRing *ring)
 	return(0);
 }
 
-static void SparkRowFileRingRead(SparkRowFileRing *ring, int descriptor, uint8_t *buffer, uint64_t offset, uint64_t bytes, uint32_t slot)
+static void SparkRowFileRingRead(SparkRowFileRing *ring, int32_t descriptor, uint8_t *buffer, uint64_t offset, uint64_t bytes, uint32_t slot)
 {
 	const uint32_t tail = *ring->sq_tail, at = tail & *ring->sq_mask;
 	struct io_uring_sqe *sqe = &ring->sqes[at];
@@ -195,7 +195,7 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 			++unsubmitted;
 		}
 		if ( inflight == 0u ) return failed;
-		const long entered = syscall(__NR_io_uring_enter, ring->descriptor, unsubmitted, 1u, IORING_ENTER_GETEVENTS, 0, 0);
+		const int64_t entered = syscall(__NR_io_uring_enter, ring->descriptor, unsubmitted, 1u, IORING_ENTER_GETEVENTS, 0, 0);
 		if ( entered < 0 ) {
 			if ( errno == EINTR || errno == EAGAIN || errno == EBUSY ) continue;
 			*finished += inflight + (job.end - job.next);

@@ -7,18 +7,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t SparkPrefixCacheMinimumU32(uint32_t left, uint32_t right)
+static uint32_t cache_minimum_u_32(uint32_t left, uint32_t right)
 {
     return left < right ? left : right;
 }
 
-static uint32_t SparkPrefixCacheMaximumReusableTokenCount(const SparkPrefixCache *cache, uint32_t token_count)
+static uint32_t maximum_reusable_token_count(const SparkPrefixCache *cache, uint32_t token_count)
 {
     if (cache == 0 || token_count <= 1u) return 0u;
     return token_count - 1u;
 }
 
-static uint64_t SparkPrefixCacheMixU64(uint64_t hash_value, uint64_t value)
+static uint64_t cache_mix_u_64(uint64_t hash_value, uint64_t value)
 {
     hash_value ^= value;
     hash_value *= 1099511628211ull;
@@ -39,35 +39,35 @@ static uint32_t SparkPrefixCacheEntryBucket(const SparkPrefixCache *cache, uint6
 {
     uint64_t hash_value;
 
-    hash_value = SparkPrefixCacheMixU64(parent_hash, block_hash);
-    hash_value = SparkPrefixCacheMixU64(hash_value, content_hash);
-    hash_value = SparkPrefixCacheMixU64(hash_value, ((uint64_t)first_token_index << 32u) | token_count);
+    hash_value = cache_mix_u_64(parent_hash, block_hash);
+    hash_value = cache_mix_u_64(hash_value, content_hash);
+    hash_value = cache_mix_u_64(hash_value, ((uint64_t)first_token_index << 32u) | token_count);
     return SparkPrefixCacheBucketIndex(hash_value, cache->entry_hash_bucket_count);
 }
 
-static uint32_t SparkPrefixCacheBindingLookupBucket(const SparkPrefixCache *cache,
+static uint32_t cache_binding_lookup_bucket(const SparkPrefixCache *cache,
     uint64_t sequence_id, uint32_t first_token_index)
 {
-    return SparkPrefixCacheBucketIndex(SparkPrefixCacheMixU64(sequence_id, first_token_index),
+    return SparkPrefixCacheBucketIndex(cache_mix_u_64(sequence_id, first_token_index),
         cache->binding_hash_bucket_count);
 }
 
-static uint32_t SparkPrefixCacheBindingSequenceBucket(const SparkPrefixCache *cache, uint64_t sequence_id)
+static uint32_t cache_binding_sequence_bucket(const SparkPrefixCache *cache, uint64_t sequence_id)
 {
     return SparkPrefixCacheBucketIndex(sequence_id, cache->binding_hash_bucket_count);
 }
 
-static uint64_t SparkPrefixCacheHashBlockContent(const uint32_t *token_ids, uint32_t token_count)
+static uint64_t cache_hash_block_content(const uint32_t *token_ids, uint32_t token_count)
 {
     uint64_t hash_value;
     uint32_t token_index;
 
     hash_value = 7809847782465536322ull;
     for (token_index = 0u; token_index < token_count; ++token_index) {
-        hash_value = SparkPrefixCacheMixU64(hash_value, ((uint64_t)token_ids[token_index] << 1u) ^
+        hash_value = cache_mix_u_64(hash_value, ((uint64_t)token_ids[token_index] << 1u) ^
                 (uint64_t)(token_index + 0x9e3779b9u));
     }
-    return SparkPrefixCacheMixU64(hash_value, token_count);
+    return cache_mix_u_64(hash_value, token_count);
 }
 
 uint64_t SparkPrefixCacheHashBlock(const uint32_t *token_ids, uint32_t token_count, uint64_t parent_hash)
@@ -77,8 +77,8 @@ uint64_t SparkPrefixCacheHashBlock(const uint32_t *token_ids, uint32_t token_cou
 
     hash_value = parent_hash ^ 1099511628211ull;
     for (token_index = 0u; token_index < token_count; ++token_index)
-        hash_value = SparkPrefixCacheMixU64(hash_value, (uint64_t)token_ids[token_index] + ((uint64_t)token_index << 32u));
-    return SparkPrefixCacheMixU64(hash_value, token_count);
+        hash_value = cache_mix_u_64(hash_value, (uint64_t)token_ids[token_index] + ((uint64_t)token_index << 32u));
+    return cache_mix_u_64(hash_value, token_count);
 }
 
 static void SparkPrefixCacheInitializeEntry(SparkPrefixCacheEntry *entry)
@@ -101,7 +101,7 @@ static void SparkPrefixCacheInitializeBinding(SparkPrefixCacheSequenceBinding *b
     binding->sequence_hash_next = SPARK_PREFIX_CACHE_NO_ENTRY;
 }
 
-static int SparkPrefixCacheLayoutValid(uint32_t block_token_count, uint32_t entry_count, uint32_t logical_block_count,
+static int32_t SparkPrefixCacheLayoutValid(uint32_t block_token_count, uint32_t entry_count, uint32_t logical_block_count,
 	uint32_t sequence_binding_count, const void *entries, const void *sequence_bindings, uint32_t entry_hash_bucket_count,
 	const void *entry_hash_bucket_heads, uint32_t binding_hash_bucket_count,
 	const void *binding_lookup_heads, const void *binding_sequence_heads)
@@ -126,7 +126,7 @@ static SparkStatus SparkPrefixCacheValidate(const SparkPrefixCache *cache)
 	return SPARK_STATUS_OK;
 }
 
-static uint32_t SparkPrefixCacheEntryIsReusable(const SparkPrefixCache *cache, const SparkPrefixCacheEntry *entry)
+static uint32_t cache_entry_is_reusable(const SparkPrefixCache *cache, const SparkPrefixCacheEntry *entry)
 {
     return cache != 0 && entry != 0 && (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID) != 0u &&
         (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_REUSABLE) != 0u &&
@@ -134,9 +134,9 @@ static uint32_t SparkPrefixCacheEntryIsReusable(const SparkPrefixCache *cache, c
         entry->token_count <= cache->block_token_count;
 }
 
-static uint32_t SparkPrefixCacheEntryIsCommitted(const SparkPrefixCache *cache,const SparkPrefixCacheEntry *entry)
+static uint32_t cache_entry_is_committed(const SparkPrefixCache *cache,const SparkPrefixCacheEntry *entry)
 {
-    return(SparkPrefixCacheEntryIsReusable(cache,entry) != 0u || (entry != 0 && (entry->flags & (SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID | SPARK_PREFIX_CACHE_ENTRY_FLAG_STALE | SPARK_PREFIX_CACHE_ENTRY_FLAG_PENDING)) == (SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID | SPARK_PREFIX_CACHE_ENTRY_FLAG_STALE)) ? 1u : 0u);
+    return(cache_entry_is_reusable(cache,entry) != 0u || (entry != 0 && (entry->flags & (SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID | SPARK_PREFIX_CACHE_ENTRY_FLAG_STALE | SPARK_PREFIX_CACHE_ENTRY_FLAG_PENDING)) == (SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID | SPARK_PREFIX_CACHE_ENTRY_FLAG_STALE)) ? 1u : 0u);
 }
 
 static uint32_t SparkPrefixCacheEntryIndex(const SparkPrefixCache *cache, const SparkPrefixCacheEntry *entry)
@@ -162,7 +162,7 @@ typedef struct SparkPrefixCacheDigestSource {
     uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
 } SparkPrefixCacheDigestSource;
 
-static void SparkPrefixCacheDigestFromTokens(SparkPrefixCacheDigestSource *source,
+static void cache_digest_from_tokens(SparkPrefixCacheDigestSource *source,
     const uint32_t *token_ids, uint32_t token_count)
 {
     source->token_ids = token_ids;
@@ -170,7 +170,7 @@ static void SparkPrefixCacheDigestFromTokens(SparkPrefixCacheDigestSource *sourc
     source->ready = 0u;
 }
 
-static void SparkPrefixCacheDigestFromValue(SparkPrefixCacheDigestSource *source,
+static void cache_digest_from_value(SparkPrefixCacheDigestSource *source,
     const uint8_t digest[SPARK_SHA256_DIGEST_BYTES])
 {
     source->token_ids = 0;
@@ -210,7 +210,7 @@ static SparkPrefixCacheEntry *SparkPrefixCacheFindEntry(SparkPrefixCache *cache,
                     SPARK_PREFIX_CACHE_ENTRY_FLAG_LIVE_ONLY) != 0u ||
                  memcmp(entry->content_digest, SparkPrefixCacheDigestValue(content_digest),
                     SPARK_SHA256_DIGEST_BYTES) == 0) && (reusable_only == 0u ||
-                 SparkPrefixCacheEntryIsReusable(cache, entry))) {
+                 cache_entry_is_reusable(cache, entry))) {
                 return entry;
             }
             entry_index = entry->hash_next;
@@ -228,21 +228,21 @@ static SparkPrefixCacheEntry *SparkPrefixCacheFindEntry(SparkPrefixCache *cache,
                 SPARK_PREFIX_CACHE_ENTRY_FLAG_LIVE_ONLY) != 0u ||
              memcmp(entry->content_digest, SparkPrefixCacheDigestValue(content_digest),
                 SPARK_SHA256_DIGEST_BYTES) == 0) && (reusable_only == 0u ||
-             SparkPrefixCacheEntryIsReusable(cache, entry))) {
+             cache_entry_is_reusable(cache, entry))) {
             return entry;
         }
     }
     return 0;
 }
 
-static SparkPrefixCacheSequenceBinding *SparkPrefixCacheFindBindingAtTokenOffset(SparkPrefixCache *cache,
+static SparkPrefixCacheSequenceBinding *binding_at_token_offset(SparkPrefixCache *cache,
     uint64_t sequence_id, uint32_t first_token_index)
 {
     uint32_t binding_index,visited;
 
     if (cache->binding_hash_bucket_count != 0u) {
         binding_index = cache->binding_lookup_hash_bucket_heads[
-            SparkPrefixCacheBindingLookupBucket(cache, sequence_id, first_token_index)];
+            cache_binding_lookup_bucket(cache, sequence_id, first_token_index)];
         for (visited = 0u;
              binding_index != SPARK_PREFIX_CACHE_NO_ENTRY && visited < cache->sequence_binding_count;
              ++visited) {
@@ -321,15 +321,15 @@ static void SparkPrefixCacheLinkBinding(SparkPrefixCache *cache, SparkPrefixCach
 
     if (cache->binding_hash_bucket_count == 0u) return;
     binding_index = (uint32_t)(binding - cache->sequence_bindings);
-    bucket = SparkPrefixCacheBindingLookupBucket(cache, binding->sequence_id, binding->first_token_index);
+    bucket = cache_binding_lookup_bucket(cache, binding->sequence_id, binding->first_token_index);
     binding->lookup_hash_next = cache->binding_lookup_hash_bucket_heads[bucket];
     cache->binding_lookup_hash_bucket_heads[bucket] = binding_index;
-    bucket = SparkPrefixCacheBindingSequenceBucket(cache, binding->sequence_id);
+    bucket = cache_binding_sequence_bucket(cache, binding->sequence_id);
     binding->sequence_hash_next = cache->binding_sequence_hash_bucket_heads[bucket];
     cache->binding_sequence_hash_bucket_heads[bucket] = binding_index;
 }
 
-static SparkStatus SparkPrefixCacheUnlinkBindingChain(SparkPrefixCacheSequenceBinding *bindings,
+static SparkStatus cache_unlink_binding_chain(SparkPrefixCacheSequenceBinding *bindings,
     uint32_t binding_count, uint32_t *head, uint32_t binding_index, uint32_t use_sequence_chain)
 {
     uint32_t current,next,previous,visited;
@@ -367,16 +367,16 @@ static SparkStatus SparkPrefixCacheUnlinkBinding(SparkPrefixCache *cache, SparkP
     if (cache->binding_hash_bucket_count == 0u) return SPARK_STATUS_OK;
     binding_index = (uint32_t)(binding - cache->sequence_bindings);
     if (binding_index >= cache->sequence_binding_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    bucket = SparkPrefixCacheBindingLookupBucket(cache, binding->sequence_id, binding->first_token_index);
-    status = SparkPrefixCacheUnlinkBindingChain(cache->sequence_bindings,
+    bucket = cache_binding_lookup_bucket(cache, binding->sequence_id, binding->first_token_index);
+    status = cache_unlink_binding_chain(cache->sequence_bindings,
         cache->sequence_binding_count, &cache->binding_lookup_hash_bucket_heads[bucket], binding_index, 0u);
     if (status != SPARK_STATUS_OK) return status;
-    bucket = SparkPrefixCacheBindingSequenceBucket(cache, binding->sequence_id);
-    return SparkPrefixCacheUnlinkBindingChain(cache->sequence_bindings,
+    bucket = cache_binding_sequence_bucket(cache, binding->sequence_id);
+    return cache_unlink_binding_chain(cache->sequence_bindings,
         cache->sequence_binding_count, &cache->binding_sequence_hash_bucket_heads[bucket], binding_index, 1u);
 }
 
-static SparkPrefixCacheSequenceBinding *SparkPrefixCacheFindFreeBinding(SparkPrefixCache *cache)
+static SparkPrefixCacheSequenceBinding *cache_find_free_binding(SparkPrefixCache *cache)
 {
     if (cache == 0 || cache->free_binding_head == SPARK_PREFIX_CACHE_NO_ENTRY) return 0;
     if (cache->free_binding_head >= cache->sequence_binding_count ||
@@ -386,7 +386,7 @@ static SparkPrefixCacheSequenceBinding *SparkPrefixCacheFindFreeBinding(SparkPre
     return &cache->sequence_bindings[cache->free_binding_head];
 }
 
-static SparkStatus SparkPrefixCacheAcquireLogicalBlock(SparkPrefixCache *cache,
+static SparkStatus cache_acquire_logical_block(SparkPrefixCache *cache,
     uint32_t preferred_logical_block_index, uint32_t *logical_block_index_out)
 {
     if (cache->kv_cache_arena != 0)
@@ -399,7 +399,7 @@ static SparkStatus SparkPrefixCacheAcquireLogicalBlock(SparkPrefixCache *cache,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkPrefixCacheRecycleLogicalBlock(SparkPrefixCache *cache, uint32_t logical_block_index)
+static SparkStatus cache_recycle_logical_block(SparkPrefixCache *cache, uint32_t logical_block_index)
 {
     if (cache->kv_cache_arena != 0)
         return SparkKvCacheArenaRecycleBlock(cache->kv_cache_arena, logical_block_index);
@@ -408,7 +408,7 @@ static SparkStatus SparkPrefixCacheRecycleLogicalBlock(SparkPrefixCache *cache, 
         : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
-static SparkStatus SparkPrefixCacheRetainLogicalBlock(SparkPrefixCache *cache, uint32_t logical_block_index)
+static SparkStatus cache_retain_logical_block(SparkPrefixCache *cache, uint32_t logical_block_index)
 {
     if (cache->kv_cache_arena != 0)
         return SparkKvCacheArenaRetainBlock(cache->kv_cache_arena, logical_block_index);
@@ -417,7 +417,7 @@ static SparkStatus SparkPrefixCacheRetainLogicalBlock(SparkPrefixCache *cache, u
         : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
-static SparkStatus SparkPrefixCacheReleaseLogicalBlockReference(SparkPrefixCache *cache, uint32_t logical_block_index)
+static SparkStatus release_logical_block_reference(SparkPrefixCache *cache, uint32_t logical_block_index)
 {
     if (cache->kv_cache_arena != 0)
         return SparkKvCacheArenaReleaseBlockReference(cache->kv_cache_arena, logical_block_index);
@@ -426,7 +426,7 @@ static SparkStatus SparkPrefixCacheReleaseLogicalBlockReference(SparkPrefixCache
         : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
-static SparkStatus SparkPrefixCacheMarkLogicalBlockResident(SparkPrefixCache *cache, uint32_t logical_block_index)
+static SparkStatus mark_logical_block_resident(SparkPrefixCache *cache, uint32_t logical_block_index)
 {
     if (cache->kv_cache_arena != 0)
         return SparkKvCacheArenaMarkBlockResident(cache->kv_cache_arena, logical_block_index);
@@ -435,7 +435,7 @@ static SparkStatus SparkPrefixCacheMarkLogicalBlockResident(SparkPrefixCache *ca
         : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
-static SparkStatus SparkPrefixCacheFillPrefetchSourceBlock(SparkPrefixCache *cache,
+static SparkStatus fill_prefetch_source_block(SparkPrefixCache *cache,
     const SparkPrefixCacheEntry *entry, SparkKvCachePrefetchSourceBlock *source_block)
 {
     if (cache == 0 || entry == 0 || source_block == 0 || (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID) == 0u ||
@@ -460,7 +460,7 @@ static SparkStatus SparkPrefixCacheFillPrefetchSourceBlock(SparkPrefixCache *cac
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkPrefixCacheFreeLogicalBlock(SparkPrefixCache *cache, uint32_t logical_block_index)
+static SparkStatus cache_free_logical_block(SparkPrefixCache *cache, uint32_t logical_block_index)
 {
     if (cache->kv_cache_arena != 0)
         return SparkKvCacheArenaFreeBlock(cache->kv_cache_arena, logical_block_index);
@@ -469,27 +469,27 @@ static SparkStatus SparkPrefixCacheFreeLogicalBlock(SparkPrefixCache *cache, uin
         : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
-static uint32_t SparkPrefixCacheEntryHasCurrentLookaheadProtection(const SparkPrefixCache *cache,
+static uint32_t has_current_lookahead_protection(const SparkPrefixCache *cache,
     const SparkPrefixCacheEntry *entry)
 {
     return cache != 0 && entry != 0 && cache->lookahead_protection_epoch != 0u &&
         entry->lookahead_protection_epoch == cache->lookahead_protection_epoch;
 }
 
-static uint32_t SparkPrefixCacheEntryIsEvictable(const SparkPrefixCacheEntry *entry)
+static uint32_t cache_entry_is_evictable(const SparkPrefixCacheEntry *entry)
 {
     return entry != 0 && (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID) != 0u &&
         (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_PENDING) == 0u && entry->reference_count == 0u;
 }
 
-static uint32_t SparkPrefixCacheUnprotectedVictimIsBetter(const SparkPrefixCacheEntry *candidate,
+static uint32_t unprotected_victim_is_better(const SparkPrefixCacheEntry *candidate,
     const SparkPrefixCacheEntry *current)
 {
     if (current == 0) return 1u;
     return candidate->last_used_tick < current->last_used_tick;
 }
 
-static uint32_t SparkPrefixCacheProtectedVictimIsBetter(const SparkPrefixCacheEntry *candidate,
+static uint32_t protected_victim_is_better(const SparkPrefixCacheEntry *candidate,
     const SparkPrefixCacheEntry *current)
 {
     if (current == 0) return 1u;
@@ -519,13 +519,13 @@ static SparkPrefixCacheEntry *SparkPrefixCacheSelectVictim(SparkPrefixCache *cac
 
         entry = &cache->entries[entry_index];
         if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_VALID) == 0u) return entry;
-        if (!SparkPrefixCacheEntryIsEvictable(entry)) continue;
-        if (SparkPrefixCacheEntryHasCurrentLookaheadProtection(cache, entry)) {
-            if (SparkPrefixCacheProtectedVictimIsBetter(entry, protected_victim))
+        if (!cache_entry_is_evictable(entry)) continue;
+        if (has_current_lookahead_protection(cache, entry)) {
+            if (protected_victim_is_better(entry, protected_victim))
                 protected_victim = entry;
             continue;
         }
-        if (SparkPrefixCacheUnprotectedVictimIsBetter(entry, unprotected_victim))
+        if (unprotected_victim_is_better(entry, unprotected_victim))
             unprotected_victim = entry;
     }
     if (unprotected_victim != 0) return unprotected_victim;
@@ -551,7 +551,7 @@ static SparkStatus SparkPrefixCacheInvalidateEntry(SparkPrefixCache *cache, Spar
     entry_index = SparkPrefixCacheEntryIndex(cache, entry);
     if (entry_index == SPARK_PREFIX_CACHE_NO_ENTRY) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (entry->logical_block_index != SPARK_PREFIX_CACHE_NO_LOGICAL_BLOCK) {
-        status = SparkPrefixCacheFreeLogicalBlock(cache, entry->logical_block_index);
+        status = cache_free_logical_block(cache, entry->logical_block_index);
         if (status != SPARK_STATUS_OK) return status;
     }
     status = SparkPrefixCacheUnlinkEntry(cache, entry);
@@ -580,7 +580,7 @@ static SparkStatus SparkPrefixCacheInstallEntry(SparkPrefixCache *cache,
     if (entry_was_valid != 0u) {
         if (entry->reference_count != 0u) SPARK_FAIL(SPARK_STATUS_BUSY);
         logical_block_index = entry->logical_block_index;
-        status = SparkPrefixCacheRecycleLogicalBlock(cache, logical_block_index);
+        status = cache_recycle_logical_block(cache, logical_block_index);
         if (status != SPARK_STATUS_OK) return status;
         status = SparkPrefixCacheUnlinkEntry(cache, entry);
         if (status != SPARK_STATUS_OK) return status;
@@ -588,7 +588,7 @@ static SparkStatus SparkPrefixCacheInstallEntry(SparkPrefixCache *cache,
     } else {
         if (cache->free_entry_head != entry_index) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
         next_free_entry_index = entry->reserved;
-        status = SparkPrefixCacheAcquireLogicalBlock(cache, entry_index, &logical_block_index);
+        status = cache_acquire_logical_block(cache, entry_index, &logical_block_index);
         if (status != SPARK_STATUS_OK) return status;
         cache->free_entry_head = next_free_entry_index;
     }
@@ -632,7 +632,7 @@ static void SparkPrefixCacheInitializeLookup(SparkPrefixCacheLookup *lookup,
     lookup->last_block_hash = SPARK_PREFIX_CACHE_EMPTY_PARENT_HASH;
 }
 
-static void SparkPrefixCachePrepareReservationOutput(SparkPrefixCacheReservation *reservation,
+static void cache_prepare_reservation_output(SparkPrefixCacheReservation *reservation,
     uint64_t sequence_id, uint32_t requested_token_count, uint64_t operation_epoch)
 {
     uint32_t *logical_block_indices;
@@ -662,7 +662,7 @@ static SparkStatus SparkPrefixCacheReleaseBinding(SparkPrefixCache *cache, Spark
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     binding_index = (uint32_t)(binding - cache->sequence_bindings);
     if (binding_index >= cache->sequence_binding_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    status = SparkPrefixCacheReleaseLogicalBlockReference(cache, binding->logical_block_index);
+    status = release_logical_block_reference(cache, binding->logical_block_index);
     if (status != SPARK_STATUS_OK) return status;
     status = SparkPrefixCacheUnlinkBinding(cache, binding);
     if (status != SPARK_STATUS_OK) return status;
@@ -674,7 +674,7 @@ static SparkStatus SparkPrefixCacheReleaseBinding(SparkPrefixCache *cache, Spark
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkPrefixCacheAcquireEntryForSequence(SparkPrefixCache *cache,
+static SparkStatus acquire_entry_for_sequence(SparkPrefixCache *cache,
     uint64_t sequence_id, SparkPrefixCacheEntry *entry, uint64_t operation_epoch, uint32_t binding_is_pending)
 {
     SparkPrefixCacheSequenceBinding *binding;
@@ -684,20 +684,20 @@ static SparkStatus SparkPrefixCacheAcquireEntryForSequence(SparkPrefixCache *cac
 
     entry_index = SparkPrefixCacheEntryIndex(cache, entry);
     if (entry_index == SPARK_PREFIX_CACHE_NO_ENTRY) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    binding = SparkPrefixCacheFindBindingAtTokenOffset(cache, sequence_id, entry->first_token_index);
+    binding = binding_at_token_offset(cache, sequence_id, entry->first_token_index);
     if (binding != 0) {
         if (binding->entry_index != entry_index) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         if (binding_is_pending != 0u)
             binding->flags |= SPARK_PREFIX_CACHE_BINDING_FLAG_PENDING;
         return SPARK_STATUS_OK;
     }
-    binding = SparkPrefixCacheFindFreeBinding(cache);
+    binding = cache_find_free_binding(cache);
     if (binding == 0) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    status = SparkPrefixCacheRetainLogicalBlock(cache, entry->logical_block_index);
+    status = cache_retain_logical_block(cache, entry->logical_block_index);
     if (status != SPARK_STATUS_OK) return status;
     next_free_binding_index = binding->reserved;
     if (cache->free_binding_head != (uint32_t)(binding - cache->sequence_bindings)) {
-        (void)SparkPrefixCacheReleaseLogicalBlockReference(cache, entry->logical_block_index);
+        (void)release_logical_block_reference(cache, entry->logical_block_index);
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
     cache->free_binding_head = next_free_binding_index;
@@ -728,7 +728,7 @@ static SparkStatus SparkPrefixCacheRollbackEpoch(SparkPrefixCache *cache, uint64
 
     if (cache->binding_hash_bucket_count != 0u) {
         binding_index = cache->binding_sequence_hash_bucket_heads[
-            SparkPrefixCacheBindingSequenceBucket(cache, sequence_id)];
+            cache_binding_sequence_bucket(cache, sequence_id)];
         for (visited = 0u;
              binding_index != SPARK_PREFIX_CACHE_NO_ENTRY && visited < cache->sequence_binding_count;
              ++visited) {
@@ -858,21 +858,21 @@ typedef struct SparkPrefixCacheWalk {
     uint32_t now_seconds;
 } SparkPrefixCacheWalk;
 
-static void SparkPrefixCacheHashPrefixStates(const uint32_t *token_ids, uint32_t token_count, uint64_t parent_hash,
+static void cache_hash_prefix_states(const uint32_t *token_ids, uint32_t token_count, uint64_t parent_hash,
     uint64_t *block_states, uint64_t *content_states)
 {
     uint32_t token_index;
     block_states[0] = parent_hash ^ 1099511628211ull;
     content_states[0] = 7809847782465536322ull;
     for (token_index = 0u; token_index < token_count; ++token_index) {
-        block_states[token_index + 1u] = SparkPrefixCacheMixU64(block_states[token_index],
+        block_states[token_index + 1u] = cache_mix_u_64(block_states[token_index],
             (uint64_t)token_ids[token_index] + ((uint64_t)token_index << 32u));
-        content_states[token_index + 1u] = SparkPrefixCacheMixU64(content_states[token_index],
+        content_states[token_index + 1u] = cache_mix_u_64(content_states[token_index],
             ((uint64_t)token_ids[token_index] << 1u) ^ (uint64_t)(token_index + 0x9e3779b9u));
     }
 }
 
-static uint32_t SparkPrefixCacheEntryScanLimit(const SparkPrefixCache *cache)
+static uint32_t cache_entry_scan_limit(const SparkPrefixCache *cache)
 {
     if (cache->inserted_block_count < cache->entry_count) return (uint32_t)cache->inserted_block_count;
     return cache->entry_count;
@@ -894,7 +894,7 @@ static void SparkPrefixCacheTouchEntry(SparkPrefixCache *cache,
     walk->partial = count != cache->block_token_count;
 }
 
-static SparkPrefixCacheEntry *SparkPrefixCacheWalkNextBounded(SparkPrefixCache *cache,
+static SparkPrefixCacheEntry *cache_walk_next_bounded(SparkPrefixCache *cache,
     const uint32_t *token_ids, uint32_t maximum, SparkPrefixCacheWalk *walk)
 {
     SparkPrefixCacheEntry *entry;
@@ -907,22 +907,22 @@ static SparkPrefixCacheEntry *SparkPrefixCacheWalkNextBounded(SparkPrefixCache *
     if (walk->partial != 0u || walk->token_offset >= maximum) return 0;
     if (walk->matched_block_count == 0u)
         walk->parent_hash = SPARK_PREFIX_CACHE_EMPTY_PARENT_HASH;
-    count = SparkPrefixCacheMinimumU32(cache->block_token_count, maximum - walk->token_offset);
+    count = cache_minimum_u_32(cache->block_token_count, maximum - walk->token_offset);
     block_hash = SparkPrefixCacheHashBlock(&token_ids[walk->token_offset], count,walk->parent_hash);
-    content_hash = SparkPrefixCacheHashBlockContent(&token_ids[walk->token_offset],count);
-    SparkPrefixCacheDigestFromTokens(&digest,&token_ids[walk->token_offset], count);
+    content_hash = cache_hash_block_content(&token_ids[walk->token_offset],count);
+    cache_digest_from_tokens(&digest,&token_ids[walk->token_offset], count);
     entry = SparkPrefixCacheFindEntry(cache,walk->parent_hash,block_hash, content_hash,&digest,walk->token_offset,count,1u);
     if (entry != 0) {
         SparkPrefixCacheTouchEntry(cache,entry,walk,block_hash,count);
         return entry;
     }
     if (count <= 1u) return 0;
-    SparkPrefixCacheHashPrefixStates(&token_ids[walk->token_offset],count - 1u,
+    cache_hash_prefix_states(&token_ids[walk->token_offset],count - 1u,
         walk->parent_hash,block_states,content_states);
     for (count -= 1u; count != 0u; count--) {
-        block_hash = SparkPrefixCacheMixU64(block_states[count],count);
-        content_hash = SparkPrefixCacheMixU64(content_states[count],count);
-        SparkPrefixCacheDigestFromTokens(&digest,&token_ids[walk->token_offset],count);
+        block_hash = cache_mix_u_64(block_states[count],count);
+        content_hash = cache_mix_u_64(content_states[count],count);
+        cache_digest_from_tokens(&digest,&token_ids[walk->token_offset],count);
         entry = SparkPrefixCacheFindEntry(cache,walk->parent_hash,
             block_hash,content_hash,&digest,walk->token_offset,count,1u);
         if (entry == 0) continue;
@@ -934,7 +934,7 @@ static SparkPrefixCacheEntry *SparkPrefixCacheWalkNextBounded(SparkPrefixCache *
 
 static SparkPrefixCacheEntry *SparkPrefixCacheWalkNext(SparkPrefixCache *cache,const uint32_t *token_ids,uint32_t token_count,SparkPrefixCacheWalk *walk)
 {
-    return(SparkPrefixCacheWalkNextBounded(cache,token_ids,SparkPrefixCacheMaximumReusableTokenCount(cache,token_count),walk));
+    return(cache_walk_next_bounded(cache,token_ids,maximum_reusable_token_count(cache,token_count),walk));
 }
 
 SparkStatus SparkPrefixCacheProbePrompt(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
@@ -1017,7 +1017,7 @@ SparkStatus SparkPrefixCacheProbeReusablePrefixPrefetchSources(SparkPrefixCache 
     memset(&walk, 0, sizeof(walk));
     while ((entry = SparkPrefixCacheWalkNext(cache, token_ids, token_count, &walk)) != 0) {
         if (source_block_count >= source_block_capacity) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-        status = SparkPrefixCacheFillPrefetchSourceBlock(cache, entry, &source_blocks[source_block_count]);
+        status = fill_prefetch_source_block(cache, entry, &source_blocks[source_block_count]);
         if (status != SPARK_STATUS_OK) return status;
         source_block_count += 1u;
     }
@@ -1103,7 +1103,7 @@ SparkStatus SparkPrefixCacheLookupPrompt(SparkPrefixCache *cache, uint64_t seque
     cache->operation_epoch += 1u;
     operation_epoch = cache->operation_epoch;
     while ((entry = SparkPrefixCacheWalkNext(cache, token_ids, token_count, &walk)) != 0) {
-        status = SparkPrefixCacheAcquireEntryForSequence(cache, sequence_id, entry, operation_epoch, 0u);
+        status = acquire_entry_for_sequence(cache, sequence_id, entry, operation_epoch, 0u);
         if (status != SPARK_STATUS_OK) {
             cache->hit_count++;
             SparkPrefixCacheRollbackEpoch(cache, sequence_id, operation_epoch);
@@ -1124,7 +1124,7 @@ SparkStatus SparkPrefixCacheLookupPrompt(SparkPrefixCache *cache, uint64_t seque
     return SPARK_STATUS_OK;
 }
 
-static uint32_t SparkPrefixCacheBoundBlockHashes(SparkPrefixCache *cache,
+static uint32_t cache_bound_block_hashes(SparkPrefixCache *cache,
     const SparkPrefixCacheSequenceBinding *binding, uint32_t block_token_count,
     uint64_t parent_hash, uint64_t *block_hash, uint64_t *content_hash)
 {
@@ -1137,7 +1137,7 @@ static uint32_t SparkPrefixCacheBoundBlockHashes(SparkPrefixCache *cache,
     return 1u;
 }
 
-static SparkStatus SparkPrefixCacheReservePromptInternal(SparkPrefixCache *cache,
+static SparkStatus cache_reserve_prompt_internal(SparkPrefixCache *cache,
     uint64_t sequence_id, const uint32_t *token_ids, uint32_t token_count, SparkPrefixCacheReservation *reservation,
     uint32_t allow_cross_sequence_reuse, uint32_t verified_token_count)
 {
@@ -1165,7 +1165,7 @@ static SparkStatus SparkPrefixCacheReservePromptInternal(SparkPrefixCache *cache
 
     cache->operation_epoch += 1u;
     operation_epoch = cache->operation_epoch;
-    SparkPrefixCachePrepareReservationOutput(reservation, sequence_id, token_count, operation_epoch);
+    cache_prepare_reservation_output(reservation, sequence_id, token_count, operation_epoch);
     parent_hash = SPARK_PREFIX_CACHE_EMPTY_PARENT_HASH;
     token_offset = 0u;
     now_seconds = SparkPrefixCacheNowSeconds();
@@ -1178,15 +1178,15 @@ static SparkStatus SparkPrefixCacheReservePromptInternal(SparkPrefixCache *cache
         uint32_t entry_flags;
         uint32_t binding_is_pending;
 
-        block_token_count = SparkPrefixCacheMinimumU32(cache->block_token_count, token_count - token_offset);
-        existing_binding = SparkPrefixCacheFindBindingAtTokenOffset(cache, sequence_id, token_offset);
+        block_token_count = cache_minimum_u_32(cache->block_token_count, token_count - token_offset);
+        existing_binding = binding_at_token_offset(cache, sequence_id, token_offset);
         if (token_offset + block_token_count > verified_token_count ||
-            SparkPrefixCacheBoundBlockHashes(cache, existing_binding,
+            cache_bound_block_hashes(cache, existing_binding,
                 block_token_count, parent_hash, &block_hash, &content_hash) == 0u) {
             block_hash = SparkPrefixCacheHashBlock(&token_ids[token_offset], block_token_count, parent_hash);
-            content_hash = SparkPrefixCacheHashBlockContent(&token_ids[token_offset], block_token_count);
+            content_hash = cache_hash_block_content(&token_ids[token_offset], block_token_count);
         }
-        SparkPrefixCacheDigestFromTokens(&digest,&token_ids[token_offset], block_token_count);
+        cache_digest_from_tokens(&digest,&token_ids[token_offset], block_token_count);
         entry = 0;
         if (existing_binding != 0 && existing_binding->entry_index < cache->entry_count) {
             entry = &cache->entries[existing_binding->entry_index];
@@ -1219,7 +1219,7 @@ static SparkStatus SparkPrefixCacheReservePromptInternal(SparkPrefixCache *cache
             }
             reservation->pending_logical_block_count += 1u;
             cache->reserved_block_count += 1u;
-        } else if (SparkPrefixCacheEntryIsReusable(cache, entry)) {
+        } else if (cache_entry_is_reusable(cache, entry)) {
             reservation->cached_logical_block_count += 1u;
             reservation->reusable_token_count += block_token_count;
         } else if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_PENDING) != 0u) {
@@ -1231,7 +1231,7 @@ static SparkStatus SparkPrefixCacheReservePromptInternal(SparkPrefixCache *cache
             if (binding_is_pending != 0u)
                 existing_binding->flags |= SPARK_PREFIX_CACHE_BINDING_FLAG_PENDING;
         } else {
-            status = SparkPrefixCacheAcquireEntryForSequence(cache, sequence_id, entry,
+            status = acquire_entry_for_sequence(cache, sequence_id, entry,
                 operation_epoch, binding_is_pending);
             if (status != SPARK_STATUS_OK) {
                 SparkPrefixCacheRollbackEpoch(cache, sequence_id, operation_epoch);
@@ -1262,7 +1262,7 @@ static SparkStatus SparkPrefixCacheCommitEntry(SparkPrefixCache *cache,
         (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_PENDING) == 0u || entry->reservation_epoch != reservation_epoch) {
         return SPARK_STATUS_OK;
     }
-    status = SparkPrefixCacheMarkLogicalBlockResident(cache, entry->logical_block_index);
+    status = mark_logical_block_resident(cache, entry->logical_block_index);
     if (status != SPARK_STATUS_OK) return status;
     entry->flags &= ~SPARK_PREFIX_CACHE_ENTRY_FLAG_PENDING;
     if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_LIVE_ONLY) == 0u) {
@@ -1285,7 +1285,7 @@ SparkStatus SparkPrefixCacheCommitReservation(SparkPrefixCache *cache, uint64_t 
     if (sequence_id == 0u || reservation_epoch == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (cache->binding_hash_bucket_count != 0u) {
         binding_index = cache->binding_sequence_hash_bucket_heads[
-            SparkPrefixCacheBindingSequenceBucket(cache, sequence_id)];
+            cache_binding_sequence_bucket(cache, sequence_id)];
         for (visited = 0u;
              binding_index != SPARK_PREFIX_CACHE_NO_ENTRY && visited < cache->sequence_binding_count;
              ++visited) {
@@ -1335,7 +1335,7 @@ SparkStatus SparkPrefixCacheCancelReservation(SparkPrefixCache *cache, uint64_t 
     return SparkPrefixCacheRollbackEpoch(cache, sequence_id, reservation_epoch);
 }
 
-static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
+static SparkStatus cache_commit_prompt_internal(SparkPrefixCache *cache,
     uint64_t sequence_id, const uint32_t *token_ids, uint32_t verified_token_count, uint32_t token_count,
     SparkPrefixCacheLookup *lookup)
 {
@@ -1356,25 +1356,25 @@ static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
         verified_token_count = token_count;
     verified_token_count -= verified_token_count % cache->block_token_count;
     for (offset=verified_token_count; offset<token_count; offset+=cache->block_token_count) {
-        binding = SparkPrefixCacheFindBindingAtTokenOffset(cache,sequence_id,offset);
+        binding = binding_at_token_offset(cache,sequence_id,offset);
         if (binding == 0 || binding->token_count >=
-            SparkPrefixCacheMinimumU32(cache->block_token_count,token_count - offset))
+            cache_minimum_u_32(cache->block_token_count,token_count - offset))
             continue;
         if (binding->entry_index >= cache->entry_count || (binding->flags & SPARK_PREFIX_CACHE_BINDING_FLAG_PENDING) != 0u)
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         previous = &cache->entries[binding->entry_index];
         SparkPrefixCacheDigestBlock(&token_ids[offset],previous->token_count,digest);
-        if (!SparkPrefixCacheEntryIsCommitted(cache,previous) ||
+        if (!cache_entry_is_committed(cache,previous) ||
             memcmp(previous->content_digest,digest,sizeof(digest)) != 0)
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-        status = SparkPrefixCacheRetainLogicalBlock(cache,previous->logical_block_index);
+        status = cache_retain_logical_block(cache,previous->logical_block_index);
         if (status != SPARK_STATUS_OK) return status;
         previous->reference_count++;
         previous_epoch = binding->acquire_epoch;
         status = SparkPrefixCacheReleaseBinding(cache,binding);
         if (status != SPARK_STATUS_OK) {
             previous->reference_count--;
-            (void)SparkPrefixCacheReleaseLogicalBlockReference(cache,previous->logical_block_index);
+            (void)release_logical_block_reference(cache,previous->logical_block_index);
             return status;
         }
         break;
@@ -1382,7 +1382,7 @@ static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
     memset(&reservation,0,sizeof(reservation));
     reservation.abi_version = SPARK_PREFIX_CACHE_ABI_VERSION;
     reservation.descriptor_bytes = SPARK_PREFIX_CACHE_RESERVATION_DESCRIPTOR_BYTES;
-    status = SparkPrefixCacheReservePromptInternal(cache,sequence_id,token_ids,token_count,&reservation,1u,verified_token_count);
+    status = cache_reserve_prompt_internal(cache,sequence_id,token_ids,token_count,&reservation,1u,verified_token_count);
     if (status == SPARK_STATUS_OK) {
         status = SparkPrefixCacheCommitReservation(cache,sequence_id,reservation.reservation_epoch);
         if (status != SPARK_STATUS_OK)
@@ -1390,12 +1390,12 @@ static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
     }
     if (previous != 0) {
         if (status != SPARK_STATUS_OK) {
-            restore_status = SparkPrefixCacheAcquireEntryForSequence(cache,sequence_id, previous,previous_epoch,0u);
+            restore_status = acquire_entry_for_sequence(cache,sequence_id, previous,previous_epoch,0u);
             if (restore_status != SPARK_STATUS_OK)
                 status = restore_status;
         }
         previous->reference_count--;
-        restore_status = SparkPrefixCacheReleaseLogicalBlockReference(cache,previous->logical_block_index);
+        restore_status = release_logical_block_reference(cache,previous->logical_block_index);
         if (restore_status != SPARK_STATUS_OK)
             status = restore_status;
     }
@@ -1410,13 +1410,13 @@ static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
 SparkStatus SparkPrefixCacheCommitPrompt(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
     uint32_t token_count, SparkPrefixCacheLookup *lookup)
 {
-    return SparkPrefixCacheCommitPromptInternal(cache,sequence_id,token_ids,0u,token_count,lookup);
+    return cache_commit_prompt_internal(cache,sequence_id,token_ids,0u,token_count,lookup);
 }
 
 SparkStatus SparkPrefixCacheCommitPromptAfter(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
     uint32_t committed_token_count, uint32_t token_count, SparkPrefixCacheLookup *lookup)
 {
-    return SparkPrefixCacheCommitPromptInternal(cache,sequence_id,token_ids,committed_token_count,token_count,lookup);
+    return cache_commit_prompt_internal(cache,sequence_id,token_ids,committed_token_count,token_count,lookup);
 }
 
 SparkStatus SparkPrefixCacheBuildLogicalBlockTable(SparkPrefixCache *cache, uint64_t sequence_id, uint32_t token_count,
@@ -1438,9 +1438,9 @@ SparkStatus SparkPrefixCacheBuildLogicalBlockTable(SparkPrefixCache *cache, uint
         uint32_t token_offset;
 
         token_offset = block_index * cache->block_token_count;
-        required_block_token_count = SparkPrefixCacheMinimumU32(cache->block_token_count, token_count - token_offset);
+        required_block_token_count = cache_minimum_u_32(cache->block_token_count, token_count - token_offset);
 
-        binding = SparkPrefixCacheFindBindingAtTokenOffset(cache, sequence_id, token_offset);
+        binding = binding_at_token_offset(cache, sequence_id, token_offset);
         if (binding == 0 || binding->token_count < required_block_token_count)
             SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
         logical_block_indices[block_index] = binding->logical_block_index;
@@ -1459,7 +1459,7 @@ SparkStatus SparkPrefixCacheReleaseSequence(SparkPrefixCache *cache, uint64_t se
     if (sequence_id == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (cache->binding_hash_bucket_count != 0u) {
         binding_index = cache->binding_sequence_hash_bucket_heads[
-            SparkPrefixCacheBindingSequenceBucket(cache, sequence_id)];
+            cache_binding_sequence_bucket(cache, sequence_id)];
         for (visited = 0u;
              binding_index != SPARK_PREFIX_CACHE_NO_ENTRY && visited < cache->sequence_binding_count;
              ++visited) {
@@ -1515,7 +1515,7 @@ SparkStatus SparkPrefixCacheTombstonePrompt(SparkPrefixCache *cache,const uint32
     SparkStatus status = SparkPrefixCacheValidate(cache);
     if (status != SPARK_STATUS_OK) return(status);
     if (token_ids == 0 || token_count == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    while ((entry = SparkPrefixCacheWalkNextBounded(cache,token_ids,token_count,&walk)) != 0)
+    while ((entry = cache_walk_next_bounded(cache,token_ids,token_count,&walk)) != 0)
         terminal = entry;
     if (terminal == 0 || walk.token_offset != token_count) return(SPARK_STATUS_NOT_FOUND);
     terminal->flags = (terminal->flags & ~SPARK_PREFIX_CACHE_ENTRY_FLAG_REUSABLE) | SPARK_PREFIX_CACHE_ENTRY_FLAG_STALE;
@@ -1579,22 +1579,22 @@ SparkStatus SparkPrefixCacheReset(SparkPrefixCache *cache)
     return SPARK_STATUS_OK;
 }
 
-static int SparkPrefixCacheRecordCompare(const void *left, const void *right)
+static int32_t SparkPrefixCacheRecordCompare(const void *left, const void *right)
 {
     const SparkPrefixCacheCommittedRecord *a = left;
     const SparkPrefixCacheCommittedRecord *b = right;
     return a->first_token_index < b->first_token_index ? -1 : (a->first_token_index > b->first_token_index ? 1 : 0);
 }
 
-static SparkPrefixCacheEntry *SparkPrefixCacheFindPromptBlock(SparkPrefixCache *cache,
+static SparkPrefixCacheEntry *cache_find_prompt_block(SparkPrefixCache *cache,
     const uint32_t *token_ids, uint32_t token_offset, uint32_t block_tokens, uint64_t parent_hash, uint64_t *block_hash_out)
 {
     SparkPrefixCacheDigestSource digest;
     uint64_t content_hash;
 
     *block_hash_out = SparkPrefixCacheHashBlock(&token_ids[token_offset], block_tokens, parent_hash);
-    content_hash = SparkPrefixCacheHashBlockContent(&token_ids[token_offset], block_tokens);
-    SparkPrefixCacheDigestFromTokens(&digest, &token_ids[token_offset], block_tokens);
+    content_hash = cache_hash_block_content(&token_ids[token_offset], block_tokens);
+    cache_digest_from_tokens(&digest, &token_ids[token_offset], block_tokens);
     return SparkPrefixCacheFindEntry(cache, parent_hash, *block_hash_out, content_hash, &digest,
         token_offset, block_tokens, 1u);
 }
@@ -1611,8 +1611,8 @@ SparkStatus SparkPrefixCacheMarkResume(SparkPrefixCache *cache, const uint32_t *
     if (token_ids == 0 || token_count == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     for (token_offset = 0u; token_offset < token_count; token_offset += cache->block_token_count) {
         parent = entry;
-        entry = SparkPrefixCacheFindPromptBlock(cache, token_ids, token_offset,
-            SparkPrefixCacheMinimumU32(cache->block_token_count, token_count - token_offset), parent_hash, &block_hash);
+        entry = cache_find_prompt_block(cache, token_ids, token_offset,
+            cache_minimum_u_32(cache->block_token_count, token_count - token_offset), parent_hash, &block_hash);
         if (entry == 0) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
         parent_hash = block_hash;
     }
@@ -1633,8 +1633,8 @@ SparkStatus SparkPrefixCacheClearResume(SparkPrefixCache *cache, const uint32_t 
     if (status != SPARK_STATUS_OK) return status;
     if (token_ids == 0 || token_count == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     for (token_offset = 0u; token_offset < token_count; token_offset += cache->block_token_count) {
-        entry = SparkPrefixCacheFindPromptBlock(cache, token_ids, token_offset,
-            SparkPrefixCacheMinimumU32(cache->block_token_count, token_count - token_offset), parent_hash, &block_hash);
+        entry = cache_find_prompt_block(cache, token_ids, token_offset,
+            cache_minimum_u_32(cache->block_token_count, token_count - token_offset), parent_hash, &block_hash);
         if (entry == 0) return SPARK_STATUS_NOT_FOUND;
         parent_hash = block_hash;
     }
@@ -1659,7 +1659,7 @@ SparkStatus SparkPrefixCacheSupersedeResume(SparkPrefixCache *cache, const uint3
     window = recent_count - 1u;
     limit = (token_count - 1u) / cache->block_token_count * cache->block_token_count;
     for (token_offset = 0u; token_offset < limit; token_offset += cache->block_token_count) {
-        entry = SparkPrefixCacheFindPromptBlock(cache, token_ids, token_offset, cache->block_token_count, parent_hash, &block_hash);
+        entry = cache_find_prompt_block(cache, token_ids, token_offset, cache->block_token_count, parent_hash, &block_hash);
         if (entry == 0) break;
         parent_hash = block_hash;
         if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME) == 0u) continue;
@@ -1686,7 +1686,7 @@ SparkStatus SparkPrefixCacheSupersedeResume(SparkPrefixCache *cache, const uint3
     return SPARK_STATUS_OK;
 }
 
-static uint32_t SparkPrefixCacheResumeInBlock(SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t token_offset,
+static uint32_t cache_resume_in_block(SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t token_offset,
     uint32_t longest, uint64_t parent_hash)
 {
     SparkPrefixCacheEntry *entry;
@@ -1697,11 +1697,11 @@ static uint32_t SparkPrefixCacheResumeInBlock(SparkPrefixCache *cache, const uin
     uint32_t block_tokens;
 
     if (longest == 0u) return 0u;
-    SparkPrefixCacheHashPrefixStates(&token_ids[token_offset], longest, parent_hash, block_states, content_states);
+    cache_hash_prefix_states(&token_ids[token_offset], longest, parent_hash, block_states, content_states);
     for (block_tokens = longest; block_tokens != 0u; block_tokens--) {
-        block_hash = SparkPrefixCacheMixU64(block_states[block_tokens], block_tokens);
-        content_hash = SparkPrefixCacheMixU64(content_states[block_tokens], block_tokens);
-        SparkPrefixCacheDigestFromTokens(&digest, &token_ids[token_offset], block_tokens);
+        block_hash = cache_mix_u_64(block_states[block_tokens], block_tokens);
+        content_hash = cache_mix_u_64(content_states[block_tokens], block_tokens);
+        cache_digest_from_tokens(&digest, &token_ids[token_offset], block_tokens);
         entry = SparkPrefixCacheFindEntry(cache, parent_hash, block_hash, content_hash,
             &digest, token_offset, block_tokens, 1u);
         if (entry != 0 && (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME) != 0u)
@@ -1718,15 +1718,15 @@ uint32_t SparkPrefixCacheResumeTokenCount(SparkPrefixCache *cache, const uint32_
 
     if (SparkPrefixCacheValidate(cache) != SPARK_STATUS_OK || token_ids == 0) return 0u;
     for (token_offset = 0u; token_offset < matched_token_count; token_offset += cache->block_token_count) {
-        block_tokens = SparkPrefixCacheMinimumU32(cache->block_token_count, matched_token_count - token_offset);
-        entry = SparkPrefixCacheFindPromptBlock(cache, token_ids, token_offset, block_tokens, parent_hash, &block_hash);
+        block_tokens = cache_minimum_u_32(cache->block_token_count, matched_token_count - token_offset);
+        entry = cache_find_prompt_block(cache, token_ids, token_offset, block_tokens, parent_hash, &block_hash);
         if (entry == 0) break;
         if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME) != 0u)
             resume = token_offset + block_tokens;
         child_offset = token_offset + block_tokens;
         if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD) != 0u && child_offset < matched_token_count) {
-            found = SparkPrefixCacheResumeInBlock(cache, token_ids, child_offset,
-                SparkPrefixCacheMinimumU32(cache->block_token_count - 1u, matched_token_count - child_offset), block_hash);
+            found = cache_resume_in_block(cache, token_ids, child_offset,
+                cache_minimum_u_32(cache->block_token_count - 1u, matched_token_count - child_offset), block_hash);
             resume = found > resume ? found : resume;
         }
         last_parent = parent_hash;
@@ -1738,7 +1738,7 @@ uint32_t SparkPrefixCacheResumeTokenCount(SparkPrefixCache *cache, const uint32_
     }
     if (resume < last_offset + last_tokens && last_tokens > 1u && (last_offset == 0u || last_parent_entry == 0 ||
          (last_parent_entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD) != 0u)) {
-        found = SparkPrefixCacheResumeInBlock(cache, token_ids, last_offset, last_tokens - 1u, last_parent);
+        found = cache_resume_in_block(cache, token_ids, last_offset, last_tokens - 1u, last_parent);
         resume = found > resume ? found : resume;
     }
     return resume;
@@ -1751,10 +1751,10 @@ SparkStatus SparkPrefixCacheExportCommitted(const SparkPrefixCache *cache, Spark
     if (status != SPARK_STATUS_OK) { return status; }
     if (record_count_out == 0 || (record_capacity != 0u && records == 0)) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     *record_count_out = 0u;
-    entry_limit = SparkPrefixCacheEntryScanLimit(cache);
+    entry_limit = cache_entry_scan_limit(cache);
     for (entry_index = 0u; entry_index < entry_limit; ++entry_index) {
         const SparkPrefixCacheEntry *entry = &cache->entries[entry_index];
-        if (SparkPrefixCacheEntryIsReusable(cache, entry) == 0u ||
+        if (cache_entry_is_reusable(cache, entry) == 0u ||
             (entry->flags & (SPARK_PREFIX_CACHE_ENTRY_FLAG_LIVE_ONLY | SPARK_PREFIX_CACHE_ENTRY_FLAG_STALE)) != 0u) {
             continue;
         }
@@ -1786,7 +1786,7 @@ static uint32_t SparkPrefixCacheParentSlot(const SparkPrefixCacheParentIndex *in
     return (uint32_t)((block_hash ^ ((uint64_t)first_token_index * UINT64_C(0x9E3779B97F4A7C15))) & index->mask);
 }
 
-static void SparkPrefixCacheParentIndexAdd(SparkPrefixCacheParentIndex *index,
+static void cache_parent_index_add(SparkPrefixCacheParentIndex *index,
     const SparkPrefixCache *cache, uint32_t entry_index)
 {
     const SparkPrefixCacheEntry *entry = &cache->entries[entry_index];
@@ -1803,13 +1803,13 @@ static void SparkPrefixCacheParentIndexAdd(SparkPrefixCacheParentIndex *index,
     index->slots[slot] = entry_index + 1u;
 }
 
-static SparkStatus SparkPrefixCacheParentIndexOpen(SparkPrefixCacheParentIndex *index,
+static SparkStatus cache_parent_index_open(SparkPrefixCacheParentIndex *index,
     const SparkPrefixCache *cache, uint32_t record_count)
 {
     uint64_t slot_count = 4u,target;
     uint32_t entry_index,entry_limit;
 
-    entry_limit = SparkPrefixCacheEntryScanLimit(cache);
+    entry_limit = cache_entry_scan_limit(cache);
     target = (uint64_t)entry_limit + (uint64_t)record_count;
     if (target > cache->entry_count)
         target = cache->entry_count;
@@ -1819,8 +1819,8 @@ static SparkStatus SparkPrefixCacheParentIndexOpen(SparkPrefixCacheParentIndex *
     index->slots = (uint32_t *)calloc((size_t)slot_count, sizeof(index->slots[0]));
     if (index->slots == 0) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     for (entry_index = 0u; entry_index < entry_limit; ++entry_index) {
-        if (SparkPrefixCacheEntryIsReusable(cache, &cache->entries[entry_index]) != 0u)
-            SparkPrefixCacheParentIndexAdd(index, cache, entry_index);
+        if (cache_entry_is_reusable(cache, &cache->entries[entry_index]) != 0u)
+            cache_parent_index_add(index, cache, entry_index);
     }
     return SPARK_STATUS_OK;
 }
@@ -1862,13 +1862,13 @@ SparkStatus SparkPrefixCacheImportCommitted(SparkPrefixCache *cache,
         *skipped_out = 0u;
         return SPARK_STATUS_OK;
     }
-    status = SparkPrefixCacheParentIndexOpen(&parents, cache, record_count);
+    status = cache_parent_index_open(&parents, cache, record_count);
     if (status != SPARK_STATUS_OK) return status;
     for (index = 0u; index < record_count; ++index) {
         const SparkPrefixCacheCommittedRecord *record = &records[index];
         SparkPrefixCacheEntry *entry,*parent = 0;
         SparkPrefixCacheDigestSource record_digest;
-        SparkPrefixCacheDigestFromValue(&record_digest, record->content_digest);
+        cache_digest_from_value(&record_digest, record->content_digest);
         if (record->token_count == 0u || record->token_count > cache->block_token_count ||
             record->first_token_index % cache->block_token_count != 0u ||
             (record->flags & ~SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME) != 0u || record->used_seconds == 0u ||
@@ -1900,7 +1900,7 @@ SparkStatus SparkPrefixCacheImportCommitted(SparkPrefixCache *cache,
             record->token_count < cache->block_token_count && parent != 0) {
             parent->flags |= SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD;
         }
-        SparkPrefixCacheParentIndexAdd(&parents, cache, (uint32_t)(entry - cache->entries));
+        cache_parent_index_add(&parents, cache, (uint32_t)(entry - cache->entries));
         imported++;
     }
     free(parents.slots);

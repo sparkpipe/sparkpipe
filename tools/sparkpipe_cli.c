@@ -54,7 +54,7 @@ typedef struct {
 } sp_url_t;
 
 typedef struct {
-    int status_code;
+    int32_t status_code;
     char *body;
     size_t body_len;
 } sp_http_resp_t;
@@ -63,7 +63,7 @@ static bool has_ctl_chars(const char *s, bool forbid_space) {
     if (!s) {
         return false;
     }
-    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; ++p) {
+    for (const uint8_t *p = (const uint8_t *)s; *p != '\0'; ++p) {
         if (*p < 0x20u || *p == 0x7fu || (forbid_space && *p == ' ')) {
             return true;
         }
@@ -71,7 +71,7 @@ static bool has_ctl_chars(const char *s, bool forbid_space) {
     return false;
 }
 
-static int parse_http_url(const char *raw, const char *default_path, sp_url_t *out) {
+static int32_t parse_http_url(const char *raw, const char *default_path, sp_url_t *out) {
     const char *p = raw;
     const char *host_start;
     const char *host_end;
@@ -126,7 +126,7 @@ static int parse_http_url(const char *raw, const char *default_path, sp_url_t *o
     if (port_start) {
         const char *q = port_start;
         while (*q && *q != '/') {
-            if (!isdigit((unsigned char)*q)) {
+            if (!isdigit((uint8_t)*q)) {
                 return -1;
             }
             q++;
@@ -162,12 +162,12 @@ static int parse_http_url(const char *raw, const char *default_path, sp_url_t *o
     return 0;
 }
 
-static int connect_tcp(const char *host, const char *port, int timeout_sec) {
+static int32_t connect_tcp(const char *host, const char *port, int32_t timeout_sec) {
     struct addrinfo hints;
     struct addrinfo *res = NULL;
     struct addrinfo *cur;
-    int fd = -1;
-    int rc;
+    int32_t fd = -1;
+    int32_t rc;
 
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
@@ -201,7 +201,7 @@ static int connect_tcp(const char *host, const char *port, int timeout_sec) {
     return fd;
 }
 
-static int write_all(int fd, const char *buf, size_t len) {
+static int32_t write_all(int32_t fd, const char *buf, size_t len) {
     size_t sent = 0;
     while (sent < len) {
         ssize_t n = send(fd, buf + sent, len - sent, 0);
@@ -219,7 +219,7 @@ static int write_all(int fd, const char *buf, size_t len) {
     return 0;
 }
 
-static int decode_chunked(const char *src, size_t src_len, char **out_buf, size_t *out_len) {
+static int32_t decode_chunked(const char *src, size_t src_len, char **out_buf, size_t *out_len) {
     char *dst = (char *)malloc(src_len + 1);
     size_t pos = 0;
     size_t w = 0;
@@ -229,7 +229,7 @@ static int decode_chunked(const char *src, size_t src_len, char **out_buf, size_
     }
     while (pos < src_len) {
         char *endptr = NULL;
-        unsigned long chunk_size;
+        uint64_t chunk_size;
         const char *crlf = (const char *)memchr(src + pos, '\n', src_len - pos);
         if (!crlf) {
             free(dst);
@@ -264,7 +264,7 @@ static int decode_chunked(const char *src, size_t src_len, char **out_buf, size_
     return 0;
 }
 
-static int header_is_chunked(const char *hdr, size_t hdr_len) {
+static int32_t header_is_chunked(const char *hdr, size_t hdr_len) {
     const char *p = hdr;
     const char *end = hdr + hdr_len;
     while (p < end) {
@@ -275,7 +275,7 @@ static int header_is_chunked(const char *hdr, size_t hdr_len) {
             const char *key = "transfer-encoding:";
             size_t klen = strlen(key);
             for (size_t i = 0; i < klen; i++) {
-                if (tolower((unsigned char)p[i]) != key[i]) {
+                if (tolower((uint8_t)p[i]) != key[i]) {
                     match = false;
                     break;
                 }
@@ -285,7 +285,7 @@ static int header_is_chunked(const char *hdr, size_t hdr_len) {
                     bool c = true;
                     const char *needle = "chunked";
                     for (size_t j = 0; j < sizeof("chunked") - 1; j++) {
-                        if (tolower((unsigned char)p[i + j]) != needle[j]) {
+                        if (tolower((uint8_t)p[i + j]) != needle[j]) {
                             c = false;
                             break;
                         }
@@ -304,11 +304,11 @@ static int header_is_chunked(const char *hdr, size_t hdr_len) {
     return 0;
 }
 
-static int http_request(const char *method, const sp_url_t *u, const char *token,
-                        const char *req_body, int timeout_sec, sp_http_resp_t *resp) {
-    int fd;
+static int32_t http_request(const char *method, const sp_url_t *u, const char *token,
+                        const char *req_body, int32_t timeout_sec, sp_http_resp_t *resp) {
+    int32_t fd;
     char req_hdr[SP_CLI_PATH_CAP + SP_CLI_HOST_CAP + SP_CLI_TOKEN_CAP + 512];
-    int hdr_len;
+    int32_t hdr_len;
     size_t body_len = req_body ? strlen(req_body) : 0;
     size_t cap = 4096;
     size_t used = 0;
@@ -317,7 +317,7 @@ static int http_request(const char *method, const sp_url_t *u, const char *token
     size_t resp_hdr_len;
     const char *resp_body;
     size_t resp_body_len;
-    int status_code = 0;
+    int32_t status_code = 0;
 
     memset(resp, 0, sizeof(*resp));
     if (has_ctl_chars(u->host, true) || has_ctl_chars(u->path, true) || has_ctl_chars(token, false)) {
@@ -424,7 +424,7 @@ static int http_request(const char *method, const sp_url_t *u, const char *token
     resp->status_code = status_code;
 
     if (header_is_chunked(raw, resp_hdr_len)) {
-        int dec_rc = decode_chunked(resp_body, resp_body_len, &resp->body, &resp->body_len);
+        int32_t dec_rc = decode_chunked(resp_body, resp_body_len, &resp->body, &resp->body_len);
         free(raw);
         return dec_rc;
     }
@@ -440,7 +440,7 @@ static int http_request(const char *method, const sp_url_t *u, const char *token
     return 0;
 }
 
-static int read_token_file(const char *path, char *buf, size_t cap) {
+static int32_t read_token_file(const char *path, char *buf, size_t cap) {
     FILE *fp = fopen(path, "rb");
     size_t n;
     if (!fp) {
@@ -456,10 +456,10 @@ static int read_token_file(const char *path, char *buf, size_t cap) {
     return 0;
 }
 
-static int json_escape(const char *src, char *dst, size_t cap) {
+static int32_t json_escape(const char *src, char *dst, size_t cap) {
     size_t w = 0;
     for (size_t i = 0; src[i] != '\0'; i++) {
-        unsigned char c = (unsigned char)src[i];
+        uint8_t c = (uint8_t)src[i];
         if (c == '"' || c == '\\') {
             if (w + 2 >= cap) {
                 return -1;
@@ -470,7 +470,7 @@ static int json_escape(const char *src, char *dst, size_t cap) {
             if (w + 6 >= cap) {
                 return -1;
             }
-            w += (size_t)snprintf(dst + w, cap - w, "\\u%04x", (unsigned)c);
+            w += (size_t)snprintf(dst + w, cap - w, "\\u%04x", (uint32_t)c);
         } else {
             if (w + 1 >= cap) {
                 return -1;
@@ -482,11 +482,11 @@ static int json_escape(const char *src, char *dst, size_t cap) {
     return 0;
 }
 
-static int parse_hex4(const char *s, size_t rem, uint32_t *out) {
+static int32_t parse_hex4(const char *s, size_t rem, uint32_t *out) {
     uint32_t v = 0u;
     if (rem < 4u) return -1;
     for (size_t k = 0u; k < 4u; ++k) {
-        unsigned char ch = (unsigned char)s[k];
+        uint8_t ch = (uint8_t)s[k];
         uint32_t d = (ch >= '0' && ch <= '9') ? (uint32_t)(ch - '0') : (ch >= 'a' && ch <= 'f') ? (10u + (uint32_t)(ch -
             'a')) : (ch >= 'A' && ch <= 'F') ? (10u + (uint32_t)(ch - 'A')) : 16u;
         if (d > 15u) return -1;
@@ -519,7 +519,7 @@ static size_t encode_utf8_cp(uint32_t cp, char mb[4]) {
     return 4u;
 }
 
-static int parse_json_unicode_esc(const char *s, size_t len, size_t *idx, char mb[4], size_t *mlen) {
+static int32_t parse_json_unicode_esc(const char *s, size_t len, size_t *idx, char mb[4], size_t *mlen) {
     uint32_t cp = 0u;
     uint32_t lo = 0u;
     size_t i = *idx;
@@ -546,7 +546,7 @@ static int parse_json_unicode_esc(const char *s, size_t len, size_t *idx, char m
     return 0;
 }
 
-static int parse_json_esc(const char *s, size_t len, size_t *idx, char mb[4], size_t *mlen) {
+static int32_t parse_json_esc(const char *s, size_t len, size_t *idx, char mb[4], size_t *mlen) {
     char esc;
     if (*idx >= len) {
         return -1;
@@ -577,7 +577,7 @@ static int parse_json_esc(const char *s, size_t len, size_t *idx, char mb[4], si
     }
 }
 
-static int parse_json_string_token(
+static int32_t parse_json_string_token(
     const char *s,
     size_t len,
     size_t *pos,
@@ -593,7 +593,7 @@ static int parse_json_string_token(
     }
     i++;
     while (i < len) {
-        unsigned char uc = (unsigned char)s[i++];
+        uint8_t uc = (uint8_t)s[i++];
         char mb[4];
         size_t mlen = 1u;
         if (uc == '"') {
@@ -628,9 +628,9 @@ static int parse_json_string_token(
     return -1;
 }
 
-static int cmd_pack_path(const char *json_path) {
+static int32_t cmd_pack_path(const char *json_path) {
     FILE *fp = fopen(json_path, "rb");
-    long fsize;
+    int64_t fsize;
     char *buf;
     size_t nread;
     size_t pos = 0;
@@ -665,10 +665,10 @@ static int cmd_pack_path(const char *json_path) {
             fprintf(stderr, "sparkpipe_cli: malformed JSON string in %s\n", json_path);
             return 1;
         }
-        while (pos < nread && isspace((unsigned char)buf[pos])) pos++;
+        while (pos < nread && isspace((uint8_t)buf[pos])) pos++;
         if (pos < nread && buf[pos] == ':') {
             pos++;
-            while (pos < nread && isspace((unsigned char)buf[pos])) pos++;
+            while (pos < nread && isspace((uint8_t)buf[pos])) pos++;
             if (strcmp(key, "stage_pack_path") == 0) {
                 if (parse_json_string_token(buf, nread, &pos, val, sizeof(val), false) != 0 || val[0] == '\0') {
                     free(buf);
@@ -807,7 +807,7 @@ static uint64_t sp_read_le64(const uint8_t *p) {
 
 static uint8_t *sp_read_bundle_bytes(const char *path, size_t *len_out) {
     FILE *fp = fopen(path, "rb");
-    long fsize;
+    int64_t fsize;
     size_t n;
     uint8_t *raw;
     if (!fp) {
@@ -868,7 +868,7 @@ static size_t sp_unpack_skl2_hdr(const uint8_t *raw, sp_skl2_header_t *hdr) {
     return sha_off;
 }
 
-static int sp_validate_skl2_hdr(const char *path, const uint8_t *raw, size_t n, const sp_skl2_header_t *hdr) {
+static int32_t sp_validate_skl2_hdr(const char *path, const uint8_t *raw, size_t n, const sp_skl2_header_t *hdr) {
     static const uint8_t expected_magic[SP_SKL2_MAGIC_LEN] = {'S', 'K', 'L', '2', 'B', 'I', 'N', '\0'};
     uint64_t rem;
     uint64_t kt = (uint64_t)hdr->kernel_table_bytes;
@@ -916,7 +916,7 @@ static int sp_validate_skl2_hdr(const char *path, const uint8_t *raw, size_t n, 
     return 0;
 }
 
-static int cmd_verify_bundle(const char *path) {
+static int32_t cmd_verify_bundle(const char *path) {
     size_t n = 0u;
     uint8_t *raw = sp_read_bundle_bytes(path, &n);
     sp_skl2_header_t hdr;
@@ -940,10 +940,10 @@ static int cmd_verify_bundle(const char *path) {
     printf("PASS %s: version=%u arch=%s primitive=%s@%s kernels=%u "
         "manifest=%lluB cubin=%lluB sha256=",
         path, hdr.version, hdr.arch, hdr.primitive_name, hdr.primitive_version,
-        hdr.kernel_count, (unsigned long long)(hdr.manifest_bytes - 1u),
-        (unsigned long long)hdr.cubin_bytes);
+        hdr.kernel_count, (uint64_t)(hdr.manifest_bytes - 1u),
+        (uint64_t)hdr.cubin_bytes);
     for (size_t i = 0u; i < sizeof(digest); ++i) {
-        printf("%02x", (unsigned)digest[i]);
+        printf("%02x", (uint32_t)digest[i]);
     }
     fputc('\n', stdout);
     return 0;
@@ -961,9 +961,9 @@ static void print_usage(FILE *fp) {
         "  sparkpipe_cli pack-path <adapter.json>\n");
 }
 
-static int parse_common_flags(int argc, char **argv, int start, char *token, size_t token_cap,
-                              int *timeout_sec, bool *metrics, bool *force, const char **bundle_dir) {
-    for (int i = start; i < argc; i++) {
+static int32_t parse_common_flags(int32_t argc, char **argv, int32_t start, char *token, size_t token_cap,
+                              int32_t *timeout_sec, bool *metrics, bool *force, const char **bundle_dir) {
+    for (int32_t i = start; i < argc; i++) {
         if (strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
             snprintf(token, token_cap, "%s", argv[++i]);
         } else if (strcmp(argv[i], "--token-file") == 0 && i + 1 < argc) {
@@ -974,12 +974,12 @@ static int parse_common_flags(int argc, char **argv, int start, char *token, siz
             const char *ts = argv[++i];
             char *tend = (char *)ts;
             errno = 0;
-            long tv = (ts[0] >= '0' && ts[0] <= '9') ? strtol(ts, &tend, 10) : -1L;
+            int64_t tv = (ts[0] >= '0' && ts[0] <= '9') ? strtol(ts, &tend, 10) : -1L;
             if (errno != 0 || tend == ts || *tend != '\0' || tv < 1L || tv > 86400L) {
                 fprintf(stderr, "sparkpipe_cli: invalid --timeout %s\n", ts);
                 return -1;
             }
-            *timeout_sec = (int)tv;
+            *timeout_sec = (int32_t)tv;
         } else if (metrics && strcmp(argv[i], "--metrics") == 0) {
             *metrics = true;
         } else if (force && strcmp(argv[i], "--force") == 0) {
@@ -994,7 +994,7 @@ static int parse_common_flags(int argc, char **argv, int start, char *token, siz
     return 0;
 }
 
-static int emit_response(const sp_http_resp_t *resp) {
+static int32_t emit_response(const sp_http_resp_t *resp) {
     if (resp->body_len > 0) {
         (void)fwrite(resp->body, sizeof(char), resp->body_len, stdout);
         if (resp->body[resp->body_len - 1] != '\n') {
@@ -1011,7 +1011,7 @@ static int emit_response(const sp_http_resp_t *resp) {
 int main(int argc, char **argv) {
     const char *cmd;
     char token[SP_CLI_TOKEN_CAP];
-    int timeout_sec = SP_CLI_DEFAULT_TIMEOUT;
+    int32_t timeout_sec = SP_CLI_DEFAULT_TIMEOUT;
     sp_url_t url;
     sp_http_resp_t resp;
 
@@ -1043,7 +1043,7 @@ int main(int argc, char **argv) {
         const char *bundle_dir = NULL;
         char escaped[SP_CLI_PATH_CAP * 2];
         char payload[SP_CLI_PATH_CAP * 2 + 64];
-        int rc;
+        int32_t rc;
         if (argc < 3) {
             print_usage(stderr);
             return 2;
@@ -1074,7 +1074,7 @@ int main(int argc, char **argv) {
 
     if (strcmp(cmd, "status") == 0) {
         bool metrics = false;
-        int rc;
+        int32_t rc;
         if (argc < 3) {
             print_usage(stderr);
             return 2;
@@ -1095,7 +1095,7 @@ int main(int argc, char **argv) {
     }
 
     if (strcmp(cmd, "models") == 0) {
-        int rc;
+        int32_t rc;
         if (argc < 3) {
             print_usage(stderr);
             return 2;
@@ -1119,7 +1119,7 @@ int main(int argc, char **argv) {
         bool force = false;
         char escaped[512];
         char payload[640];
-        int rc;
+        int32_t rc;
         if (argc < 4) {
             print_usage(stderr);
             return 2;

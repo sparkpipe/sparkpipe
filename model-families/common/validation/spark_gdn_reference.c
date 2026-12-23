@@ -37,7 +37,7 @@ static float SparkGdnRefSigmoid(float value)
 	return(1.0f / (1.0f + expf(-value)));
 }
 
-static void SparkGdnRefL2Norm(const float *input, float *output, uint32_t dimension)
+static void ref_l_2_norm(const float *input, float *output, uint32_t dimension)
 {
 	uint32_t element;
 	float total = 0.0f;
@@ -55,8 +55,8 @@ static void SparkGdnRefGdnRecurrence(const float *q, const float *k, const float
 	uint32_t token,row,column;
 	for (token = 0; token < tokens; token++)
 	{
-		SparkGdnRefL2Norm(q + ((uint64_t)token * dk),qn,dk);
-		SparkGdnRefL2Norm(k + ((uint64_t)token * dk),kn,dk);
+		ref_l_2_norm(q + ((uint64_t)token * dk),qn,dk);
+		ref_l_2_norm(k + ((uint64_t)token * dk),kn,dk);
 		for (row = 0; row < dk; row++)
 			qn[row] *= scale;
 		decay = expf(g[token]);
@@ -181,8 +181,8 @@ static void SparkGdnRefChunkPrepare(const float *q, const float *k, const float 
 	float scale = 1.0f / sqrtf((float)dk),running = 0.0f,product;
 	for (row = 0; row < SPARK_GDN_REF_CHUNK; row++)
 	{
-		SparkGdnRefL2Norm(q + ((uint64_t)row * dk),qn + ((uint64_t)row * dk),dk);
-		SparkGdnRefL2Norm(k + ((uint64_t)row * dk),kn + ((uint64_t)row * dk),dk);
+		ref_l_2_norm(q + ((uint64_t)row * dk),qn + ((uint64_t)row * dk),dk);
+		ref_l_2_norm(k + ((uint64_t)row * dk),kn + ((uint64_t)row * dk),dk);
 		for (element = 0; element < dk; element++)
 			qn[(row * dk) + element] *= scale;
 		running += g[row];
@@ -201,7 +201,7 @@ static void SparkGdnRefChunkPrepare(const float *q, const float *k, const float 
 		}
 }
 
-static void SparkGdnRefChunkForwardSubstitute(float *attn)
+static void ref_chunk_forward_substitute(float *attn)
 {
 	uint32_t row,column,element;
 	float accumulator;
@@ -289,13 +289,13 @@ static void SparkGdnRefGdnChunk(const float *q, const float *k, const float *v, 
 	{
 		base = chunk * SPARK_GDN_REF_CHUNK;
 		SparkGdnRefChunkPrepare(q + ((uint64_t)base * dk),k + ((uint64_t)base * dk),beta + base,g + base,qn,kn,cum_g,decay,attn,dk);
-		SparkGdnRefChunkForwardSubstitute(attn);
+		ref_chunk_forward_substitute(attn);
 		SparkGdnRefChunkTransform(attn,kn,v + ((uint64_t)base * dv),beta + base,cum_g,w,kg,dk,dv);
 		SparkGdnRefChunkStep(qn,kn,w,kg,cum_g,decay,state,output + ((uint64_t)base * dv),dk,dv);
 	}
 }
 
-static int32_t SparkGdnRefTestChunkAgainstRecurrence(void)
+static int32_t test_chunk_against_recurrence(void)
 {
 	float q[192u * 32u],k[192u * 32u],v[192u * 32u],g[192u],beta[192u];
 	float state_rec[32u * 32u],state_chunk[32u * 32u],out_rec[192u * 32u],out_chunk[192u * 32u];
@@ -361,7 +361,7 @@ static int32_t SparkGdnRefTestCarry(void)
 	return(difference < 1e-6f ? 0 : -1);
 }
 
-static int32_t SparkGdnRefTestSaturatedDecay(void)
+static int32_t ref_test_saturated_decay(void)
 {
 	float q[32u],k[32u],v[32u],qn[32u],kn[32u],state[32u * 32u],output[32u];
 	float g = -30.0f,beta = 0.7f,expected,alignment = 0.0f,difference = 0.0f,delta;
@@ -372,8 +372,8 @@ static int32_t SparkGdnRefTestSaturatedDecay(void)
 	SparkGdnRefFill(v,32u,&noise);
 	SparkGdnRefFill(state,32u * 32u,&noise);
 	SparkGdnRefGdnRecurrence(q,k,v,&g,&beta,state,output,1u,32u,32u);
-	SparkGdnRefL2Norm(q,qn,32u);
-	SparkGdnRefL2Norm(k,kn,32u);
+	ref_l_2_norm(q,qn,32u);
+	ref_l_2_norm(k,kn,32u);
 	for (index = 0; index < 32u; index++)
 		alignment += (qn[index] * kn[index]);
 	alignment /= sqrtf(32.0f);
@@ -418,7 +418,7 @@ static int32_t SparkGdnRefTestConv(void)
 	return(difference < 1e-6f ? 0 : -1);
 }
 
-static int32_t SparkGdnRefTestGatedNorm(void)
+static int32_t ref_test_gated_norm(void)
 {
 	float input[128u],z[128u],weight[128u],output[128u];
 	uint64_t noise = 0x9a9a9au;
@@ -492,13 +492,13 @@ int main(void)
 {
 	if ( SparkGdnRefTestCarry() != 0 )
 		return(1);
-	if ( SparkGdnRefTestChunkAgainstRecurrence() != 0 )
+	if ( test_chunk_against_recurrence() != 0 )
 		return(6);
-	if ( SparkGdnRefTestSaturatedDecay() != 0 )
+	if ( ref_test_saturated_decay() != 0 )
 		return(2);
 	if ( SparkGdnRefTestConv() != 0 )
 		return(3);
-	if ( SparkGdnRefTestGatedNorm() != 0 )
+	if ( ref_test_gated_norm() != 0 )
 		return(4);
 	if ( SparkGdnRefTestAttention() != 0 )
 		return(5);

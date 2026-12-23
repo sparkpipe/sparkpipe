@@ -640,7 +640,7 @@ static bool qw_pack_rank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const Qw
     return ok;
 }
 
-static bool qw_parse_cli(int argc, char **argv, QwCli *cli) {
+static bool qw_parse_cli(int32_t argc, char **argv, QwCli *cli) {
     bool aok = true;
     for (int32_t i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
@@ -678,7 +678,7 @@ static bool qw_valid_tp(const SpQwen4Cfg *cfg, uint32_t tp) {
     return (cfg->dense_inter % SP_FP8_E4M3_GROUP) == 0u;
 }
 
-static int SpCmdPackQwen4(int argc, char **argv) {
+static int32_t SpCmdPackQwen4(int32_t argc, char **argv) {
     QwCli cli = { NULL, NULL, "qwen4_35b", 16u, 0u, -1 };
     if (!qw_parse_cli(argc, argv, &cli)) {
         fprintf(stderr,

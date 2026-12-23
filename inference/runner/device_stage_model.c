@@ -96,7 +96,7 @@ SparkStatus SparkDeviceStageReserve(SparkDeviceStage *stage, uint64_t scratch_by
 	{
 		const uint64_t total_req = scratch_bytes > UINT64_MAX - state_bytes ? UINT64_MAX : scratch_bytes + state_bytes;
 		fprintf(stderr,"%s: state %llu bytes is over the %llu-byte budget (rows %u, slots %u)\n",stage->shape->tag,
-			(unsigned long long)total_req,(unsigned long long)state_budget_bytes,stage->max_rows,stage->slots);
+			(uint64_t)total_req,(uint64_t)state_budget_bytes,stage->max_rows,stage->slots);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	return(SPARK_STATUS_OK);
@@ -161,7 +161,7 @@ SparkStatus SparkDeviceStageTensor(SparkDeviceStage *stage, const SparkStageRunn
 		offset % 16u != 0u || offset > UINT64_MAX - weights->pack_address )
 	{
 		fprintf(stderr,"%s: pack tensor %s holds %llu bytes at %llu; the model needs %llu aligned bytes inside the pack\n",stage->shape->tag,name,
-			(unsigned long long)bytes,(unsigned long long)offset,(unsigned long long)expected_bytes);
+			(uint64_t)bytes,(uint64_t)offset,(uint64_t)expected_bytes);
 		return(SPARK_STATUS_SCHEMA_ERROR);
 	}
 	if ( (status = SparkDeviceResolve(weights->pack_address + offset,bytes,&range)) != SPARK_STATUS_OK )
@@ -651,7 +651,7 @@ void SparkDeviceStageReport(void *model, uint32_t rank)
 {
 	const SparkDeviceStage *stage = (const SparkDeviceStage *)model;
 	fprintf(stderr,"DEVICE-STAGE tag=%s rank=%u scratch_bytes=%llu recurrent_bytes=%llu slots=%u rows=%u positions=%u\n",stage->shape->tag,rank,
-		(unsigned long long)stage->scratch_bytes,(unsigned long long)((uint64_t)stage->slots * SparkDeviceStageRecurrentBytes(stage)),
+		(uint64_t)stage->scratch_bytes,(uint64_t)((uint64_t)stage->slots * SparkDeviceStageRecurrentBytes(stage)),
 		stage->slots,stage->max_rows,stage->max_positions);
 }
 
