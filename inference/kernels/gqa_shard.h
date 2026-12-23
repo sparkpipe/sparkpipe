@@ -36,30 +36,30 @@ static inline uint32_t LmGqaShardGeometryValid(uint32_t heads, uint32_t kv_heads
 		((uint64_t)heads * value_dim) % degree == 0u ? 1u : 0u;
 }
 
-static inline uint32_t LmGqaShardTiledTileC(uint32_t head_dim)
+static inline uint32_t LmTiledTileC(uint32_t head_dim)
 {
 	return head_dim <= 192u ? 64u : 32u;
 }
 
-static inline uint32_t LmGqaShardTiledValuePartC(uint32_t value_dim)
+static inline uint32_t LmValuePartC(uint32_t value_dim)
 {
 	return value_dim < LM_GQA_SHARD_TILED_VALUE_PART ? value_dim : LM_GQA_SHARD_TILED_VALUE_PART;
 }
 
-static inline uint32_t LmGqaShardTiledSharedForC(uint32_t head_dim, uint32_t value_dim, uint32_t group_warps, uint32_t block_warps, uint32_t single_row)
+static inline uint32_t LmTiledSharedC(uint32_t head_dim, uint32_t value_dim, uint32_t group_warps, uint32_t block_warps, uint32_t single_row)
 {
-	return LmGqaShardTiledTileC(head_dim) * (head_dim + LmGqaShardTiledValuePartC(value_dim) * group_warps) * 2u +
-		(group_warps > 1u ? (single_row != 0u ? group_warps : block_warps) * (LmGqaShardTiledTileC(head_dim) / 8u) * 512u : 0u) +
-		LmGqaShardTiledTileC(head_dim) * 8u;
+	return LmTiledTileC(head_dim) * (head_dim + LmValuePartC(value_dim) * group_warps) * 2u +
+		(group_warps > 1u ? (single_row != 0u ? group_warps : block_warps) * (LmTiledTileC(head_dim) / 8u) * 512u : 0u) +
+		LmTiledTileC(head_dim) * 8u;
 }
 
-static inline uint32_t LmGqaShardTiledValueGroupsC(uint32_t head_dim, uint32_t value_dim)
+static inline uint32_t LmValueGroupsC(uint32_t head_dim, uint32_t value_dim)
 {
-	return (value_dim / LmGqaShardTiledValuePartC(value_dim)) % 2u == 0u && ((head_dim / 16u) % 2u) == 0u &&
-		LmGqaShardTiledSharedForC(head_dim, value_dim, 2u, LM_GQA_SHARD_TILED_WARPS, 0u) <= LM_PREFILL_ATTN_SHARED_LIMIT ? 2u : 1u;
+	return (value_dim / LmValuePartC(value_dim)) % 2u == 0u && ((head_dim / 16u) % 2u) == 0u &&
+		LmTiledSharedC(head_dim, value_dim, 2u, LM_GQA_SHARD_TILED_WARPS, 0u) <= LM_PREFILL_ATTN_SHARED_LIMIT ? 2u : 1u;
 }
 
-static inline bool LmGqaShardTiledFitsC(uint32_t head_dim, uint32_t value_dim)
+static inline bool LmTiledFitsC(uint32_t head_dim, uint32_t value_dim)
 {
 	return (head_dim == 128u && value_dim == 128u) || (head_dim == 192u && value_dim == 128u) ||
 		(head_dim == 256u && value_dim == 256u) || (head_dim == 512u && value_dim == 512u);
@@ -68,7 +68,7 @@ static inline bool LmGqaShardTiledFitsC(uint32_t head_dim, uint32_t value_dim)
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
-static inline SparkGpuError LmGqaShardPartialLaunchC(
+static inline SparkGpuError LmPartialLaunchC(
 	uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, uint32_t kv_heads, uint32_t head_dim, uint32_t value_dim,
 	LmKvAnyView any_cache, const uint16_t *query_bf16, uint32_t heads, const uint32_t *sequence_of_row,
 	const uint32_t *context_length, const uint32_t *row_position, float qk_scale, float *send, uint64_t destination_stride,
@@ -77,19 +77,19 @@ static inline SparkGpuError LmGqaShardPartialLaunchC(
 {
 	const uint32_t degree = any_cache.shard.degree;
 	if ( rows == 0u || query_bf16 == 0 || send == 0 || sequence_of_row == 0 || context_length == 0 || (fork_positions == 0) != (slot_offsets == 0) ||
-		!LmGqaShardTiledFitsC(head_dim, value_dim) ||
+		!LmTiledFitsC(head_dim, value_dim) ||
 		LmGqaShardGeometryValid(heads, kv_heads, value_dim, degree) == 0u ||
 		SparkKvShardValid(any_cache.shard, page_slots) == 0u ||
 		destination_stride < (uint64_t)rows * LmGqaShardRecordFloats(heads, value_dim, degree) ||
 		(block_mask != 0 && (mask_words == 0u || block_tokens == 0u)) )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	const uint32_t part = LmGqaShardTiledValuePartC(value_dim);
-	const uint32_t v_groups = LmGqaShardTiledValueGroupsC(head_dim, value_dim);
+	const uint32_t part = LmValuePartC(value_dim);
+	const uint32_t v_groups = LmValueGroupsC(head_dim, value_dim);
 	const uint32_t z_parts = value_dim / (part * v_groups);
 	const uint32_t group = heads / kv_heads;
 	const uint32_t single = rows <= 64u ? 1u : 0u;
 	const uint32_t prefill_q = (LM_GQA_SHARD_TILED_WARPS / v_groups) * 16u;
-	const uint32_t shared = LmGqaShardTiledSharedForC(head_dim, value_dim, v_groups, single != 0u ? 4u : LM_GQA_SHARD_TILED_WARPS, single);
+	const uint32_t shared = LmTiledSharedC(head_dim, value_dim, v_groups, single != 0u ? 4u : LM_GQA_SHARD_TILED_WARPS, single);
 	const uint32_t gx = single != 0u ? rows * ((group + 15u) >> 4u) * z_parts : ((rows * group + prefill_q - 1u) / prefill_q) * z_parts;
 	if ( head_dim == 128u && value_dim == 128u )
 		return single != 0u

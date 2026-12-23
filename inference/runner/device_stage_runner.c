@@ -129,8 +129,8 @@ static SparkStatus RunnerRound(void *context, SparkDeviceQueue *queue, uint32_t 
 	if ( status != SPARK_STATUS_OK ) return(status);
 	const SparkTensor lanes = SparkTensorAt(&runner->lanes,0u,(uint64_t)degree * lane_bytes);
 	const SparkTensor out = { .range = destination, .bytes = full_bytes };
-	if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 ) return(SparkOpsRankMaxU64(runner->ops,queue,lanes,out,degree,rows));
-	if ( wide != 0u ) return(SparkOpsRankSumF32(runner->ops,queue,lanes,out,degree,elements));
+	if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 ) return(OpsRankMaxU(runner->ops,queue,lanes,out,degree,rows));
+	if ( wide != 0u ) return(OpsRankSumF(runner->ops,queue,lanes,out,degree,elements));
 	return(SparkOpsRankSumBf16(runner->ops,queue,lanes,out,degree,lane_bytes / 2u));
 }
 
@@ -320,7 +320,7 @@ static SparkStatus RunnerOpenRank(SparkDeviceStageRunner **out, const SparkDevic
 	if ( status == SPARK_STATUS_OK ) status = SparkDeviceOpsAcquireLane(&runner->ops,runner->tp_rank);
 	if ( status == SPARK_STATUS_OK ) status = RunnerMapPack(runner);
 	if ( status == SPARK_STATUS_OK ) status = RunnerOpenModel(runner);
-	runner->vocab_slice = SparkCeilDivU32(runner->geometry.vocab,runner->tp_degree);
+	runner->vocab_slice = SparkCeilDivWord(runner->geometry.vocab,runner->tp_degree);
 	if ( status == SPARK_STATUS_OK && (runner->vocab_slice == 0u || runner->geometry.embed_rows != runner->vocab_slice) )
 		status = RunnerFail(SPARK_STATUS_SCHEMA_ERROR,"each rank holds an equal slice of the vocabulary");
 	if ( status == SPARK_STATUS_OK && config->output_vocabulary > runner->geometry.vocab )

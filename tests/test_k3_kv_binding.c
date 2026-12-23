@@ -389,25 +389,25 @@ static void TestK3ContextShard(void)
 	assert(test_attached_kv.layer_stride_bytes == state->kv.region_layer_stride_bytes[0] &&
 		test_attached_kv.layer_stride_bytes == (uint64_t)test_attached_kv.pool_page_count * page / 16u);
 	for ( rows = 1u; rows <= 512u; rows++ )
-		assert(SparkK3KvShardFits(16u, rows) == 1u &&
-			SparkK3KvShardQueryStride(rows, 16u) >= (uint64_t)rows * 6u * (SPARK_K3_MODEL_MLA_LATENT_DIMENSION + SPARK_K3_MODEL_MLA_UNROTATED_DIMENSION) &&
-			SparkK3KvShardPartialStride(rows, 16u) >= (uint64_t)rows * 6u * (SPARK_K3_MODEL_MLA_LATENT_DIMENSION + 2u));
-	assert(SparkK3KvShardFits(1u, 1u) == 0u && SparkK3KvShardFits(32u, 1u) == 0u && SparkK3KvShardFits(5u, 1u) == 0u);
+		assert(K3KvFits(16u, rows) == 1u &&
+			K3KvQueryStride(rows, 16u) >= (uint64_t)rows * 6u * (SPARK_K3_MODEL_MLA_LATENT_DIMENSION + SPARK_K3_MODEL_MLA_UNROTATED_DIMENSION) &&
+			K3KvPartStride(rows, 16u) >= (uint64_t)rows * 6u * (SPARK_K3_MODEL_MLA_LATENT_DIMENSION + 2u));
+	assert(K3KvFits(1u, 1u) == 0u && K3KvFits(32u, 1u) == 0u && K3KvFits(5u, 1u) == 0u);
 	for ( rows = 1u; rows <= 64u; rows++ )
 	{
 		uint32_t degree;
-		assert(SparkK3KvShardSequenceCapacity(rows, 16u) == rows);
+		assert(K3KvSeqCap(rows, 16u) == rows);
 		for ( degree = 2u; degree <= 16u; degree *= 2u )
-			assert(SparkK3KvShardFits(degree, rows) == 1u &&
-				SparkK3KvShardSequenceCapacity(rows, degree) >= rows &&
-				SparkK3KvShardSequenceCapacity(rows, degree) >= SparkK3KvShardQuerySequences(rows, degree) &&
-				SparkK3KvShardSequenceCapacity(rows, degree) >= SparkK3KvShardPartialSequences(rows, degree) &&
-				SparkK3KvShardQueryStride(rows, degree) >= (uint64_t)rows * (96u / degree) * (SPARK_K3_MODEL_MLA_LATENT_DIMENSION + SPARK_K3_MODEL_MLA_UNROTATED_DIMENSION));
+			assert(K3KvFits(degree, rows) == 1u &&
+				K3KvSeqCap(rows, degree) >= rows &&
+				K3KvSeqCap(rows, degree) >= K3KvQuerySeqs(rows, degree) &&
+				K3KvSeqCap(rows, degree) >= K3KvPartSeqs(rows, degree) &&
+				K3KvQueryStride(rows, degree) >= (uint64_t)rows * (96u / degree) * (SPARK_K3_MODEL_MLA_LATENT_DIMENSION + SPARK_K3_MODEL_MLA_UNROTATED_DIMENSION));
 	}
-	assert(SparkK3KvShardQuerySequences(64u, 4u) > 64u && SparkK3KvShardSequenceCapacity(64u, 4u) == SparkK3KvShardPartialSequences(64u, 4u));
+	assert(K3KvQuerySeqs(64u, 4u) > 64u && K3KvSeqCap(64u, 4u) == K3KvPartSeqs(64u, 4u));
 	assert(K3TpSeqCapacity(64u, 16u) == 878u && K3TpSeqCapacity(1u, 16u) == 14u);
 	for ( rows = 1u; rows <= 64u; rows++ )
-		assert(K3TpSeqCapacity(rows, 4u) >= SparkK3KvShardSequenceCapacity(rows, 4u) &&
+		assert(K3TpSeqCapacity(rows, 4u) >= K3KvSeqCap(rows, 4u) &&
 			(uint64_t)K3TpSeqCapacity(rows, 16u) * SPARK_K3_TP_ROW_ELEMENTS >= (uint64_t)rows * SPARK_K3_TP_GATE_UP_ROW_ELEMENTS &&
 			(uint64_t)SparkK3TpSequences((uint64_t)rows * SPARK_K3_MODEL_MOE_ROUTED_EXPERT_HIDDEN_DIMENSION) * SPARK_K3_TP_ROW_ELEMENTS >= (uint64_t)rows * SPARK_K3_MODEL_MOE_ROUTED_EXPERT_HIDDEN_DIMENSION);
 	SparkStageKvBindingDestroy(&state->kv);

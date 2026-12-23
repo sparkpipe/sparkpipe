@@ -16,8 +16,8 @@ extern SparkStatus SparkKvPageStoreListValidPages(const SparkKvPageStore *store,
 
 static uint64_t page_cache_hash_identity(const SparkModelDriverCacheIdentity *identity, uint32_t token_count)
 {
-	uint64_t hash = SparkFnv1a64Bytes(SparkFnv1a64Init(), identity->sha256, sizeof(identity->sha256));
-	return SparkFnv1a64Mix(SparkFnv1a64U64(hash, token_count));
+	uint64_t hash = SparkFnvHashBytes(SparkFnvInitWide(), identity->sha256, sizeof(identity->sha256));
+	return SparkFnvMixWide(SparkFnvHashWide(hash, token_count));
 }
 
 static uint32_t SparkKvPageCacheBucket(const SparkKvPageCache *cache,

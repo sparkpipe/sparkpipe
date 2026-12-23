@@ -49,7 +49,7 @@ static inline uint32_t LmIndexScoreRowsPerBlock(uint32_t rows)
 	return rows >= LM_INDEX_SCORE_SHARED_MIN_ROWS ? LM_INDEX_SCORE_SHARED_ROWS : 1u;
 }
 
-static inline SparkGpuError LmIndexKeysFp8LaunchC(uint32_t index_dim, const uint16_t *keys_bf16, uint32_t count, uint8_t *keys_fp8, float *key_scales, SparkGpuStream stream)
+static inline SparkGpuError LmFpLaunchC(uint32_t index_dim, const uint16_t *keys_bf16, uint32_t count, uint8_t *keys_fp8, float *key_scales, SparkGpuStream stream)
 {
 	if ( keys_bf16 == 0 || keys_fp8 == 0 || key_scales == 0 )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
@@ -63,7 +63,7 @@ static inline SparkGpuError LmIndexKeysFp8LaunchC(uint32_t index_dim, const uint
 #endif
 }
 
-static inline SparkGpuError LmIndexQueryFp8LaunchC(uint32_t index_heads, uint32_t index_dim, const uint16_t *query_bf16, const uint16_t *head_weight_bf16, uint32_t rows, float weight_scale, uint8_t *query_fp8, float *head_weight, SparkGpuStream stream)
+static inline SparkGpuError QueryFpLaunchC(uint32_t index_heads, uint32_t index_dim, const uint16_t *query_bf16, const uint16_t *head_weight_bf16, uint32_t rows, float weight_scale, uint8_t *query_fp8, float *head_weight, SparkGpuStream stream)
 {
 	const uint64_t pairs = (uint64_t)rows * index_heads;
 	if ( query_bf16 == 0 || head_weight_bf16 == 0 || query_fp8 == 0 || head_weight == 0 )
@@ -78,7 +78,7 @@ static inline SparkGpuError LmIndexQueryFp8LaunchC(uint32_t index_heads, uint32_
 #endif
 }
 
-static inline SparkGpuError LmWeightedSparseScoreFp8LaunchC(uint32_t index_heads, uint32_t index_dim, const uint8_t *query_fp8, const float *head_weight, LmIndexScoreFp8Keys keys, const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position, uint32_t rows, uint32_t score_stride, float *scores, SparkGpuStream stream)
+static inline SparkGpuError ScoreFpLaunchC(uint32_t index_heads, uint32_t index_dim, const uint8_t *query_fp8, const float *head_weight, LmIndexScoreFp8Keys keys, const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position, uint32_t rows, uint32_t score_stride, float *scores, SparkGpuStream stream)
 {
 	if ( rows == 0u || score_stride == 0u )
 		return SPARK_GPU_SUCCESS;
@@ -94,7 +94,7 @@ static inline SparkGpuError LmWeightedSparseScoreFp8LaunchC(uint32_t index_heads
 #endif
 }
 
-static inline SparkGpuError LmWeightedSparseScoreLaunchC(
+static inline SparkGpuError LmScoreLaunchC(
 	uint32_t page_slots, uint32_t slot_bytes, uint32_t index_heads, uint32_t index_dim,
 	uint32_t round_bf16, uint32_t weight_f32, const uint8_t *packed_keys, LmKvShardView shard_view,
 	const uint16_t *index_query_bf16, const void *head_weight, const uint32_t *sequence_of_row,

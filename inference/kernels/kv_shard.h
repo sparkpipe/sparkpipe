@@ -45,7 +45,7 @@ uint32_t key_begin;
 uint32_t key_end;
 } LmKvAnyView;
 
-static inline int32_t LmKvShardViewInitC(LmKvShardView *view, uint32_t page_slots, uint32_t grows, uint8_t *pool,
+static inline int32_t ShardViewInitC(LmKvShardView *view, uint32_t page_slots, uint32_t grows, uint8_t *pool,
 	const uint32_t *page_table, uint32_t page_table_stride, uint32_t sequence_count, uint32_t pool_page_count,
 	LmKvAccessError *access_error, SparkKvShard shard)
 {
@@ -63,7 +63,7 @@ static inline int32_t LmKvShardGatherViewWindow(LmKvShardGatherView *view, uint3
 	return 0;
 }
 
-static inline int32_t LmKvShardGatherViewInitC(LmKvShardGatherView *v, uint32_t page_slots, uint32_t grows, LmKvView p,
+static inline int32_t GatherViewInitC(LmKvShardGatherView *v, uint32_t page_slots, uint32_t grows, LmKvView p,
 	SparkKvShard sh,
 	const uint8_t *keys, const uint32_t *ko, const uint32_t *kc)
 {
@@ -79,7 +79,7 @@ static inline int32_t LmKvShardGatherViewInitC(LmKvShardGatherView *v, uint32_t 
 	return 0;
 }
 
-static inline int32_t LmKvShardGatherAllViewInitC(LmKvShardGatherAllView *v, uint32_t page_slots, uint32_t grows,
+static inline int32_t LmViewInitC(LmKvShardGatherAllView *v, uint32_t page_slots, uint32_t grows,
 	LmKvView p, SparkKvShard osh,
 	const uint8_t *keys, uint64_t rs, const uint32_t *ko, const uint32_t *kc)
 {
@@ -120,7 +120,7 @@ static inline LmKvAnyView LmKvShardGatherAllToAnyView(LmKvShardGatherAllView v)
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
-static inline SparkGpuError LmKvShardStoreLaunchC(LmKvShardView view, const uint16_t *rows_bf16,
+static inline SparkGpuError LmStoreLaunchC(LmKvShardView view, const uint16_t *rows_bf16,
 	const uint32_t *sequence_of_row,
 	const uint32_t *position_of_row, uint32_t row_count, uint32_t elements, uint32_t page_slots, uint32_t page_bytes,
 		uint32_t slot_bytes, SparkGpuStream stream)
@@ -129,7 +129,7 @@ static inline SparkGpuError LmKvShardStoreLaunchC(LmKvShardView view, const uint
 		&view, rows_bf16, sequence_of_row, position_of_row, row_count, elements, page_slots, page_bytes, slot_bytes);
 }
 
-static inline SparkGpuError LmKvShardPathMoveLaunchC(LmKvShardView view, const uint32_t *sequence_of_row,
+static inline SparkGpuError LmMoveLaunchC(LmKvShardView view, const uint32_t *sequence_of_row,
 	const uint32_t *path_rows,
 	const uint32_t *path_count, const uint32_t *slots, uint32_t rows, uint32_t elements, uint32_t page_slots,
 		uint32_t page_bytes, uint32_t slot_bytes, SparkGpuStream stream)
@@ -138,7 +138,7 @@ static inline SparkGpuError LmKvShardPathMoveLaunchC(LmKvShardView view, const u
 		&view, sequence_of_row, path_rows, path_count, slots, elements, page_slots, page_bytes, slot_bytes);
 }
 
-static inline SparkGpuError LmKvShardRemapLaunchC(SparkKvShard shard, SparkKvShardSectionLayout layout,
+static inline SparkGpuError ShardRemapLaunchC(SparkKvShard shard, SparkKvShardSectionLayout layout,
 	const uint32_t *old_bound, uint32_t capacity, uint32_t *table, SparkGpuStream stream)
 {
 	const uint32_t blocks = (capacity + 255u) / 256u;
@@ -153,7 +153,7 @@ static inline SparkGpuError LmKvShardRemapLaunchC(SparkKvShard shard, SparkKvSha
 		shard.degree, shard.grain, chunk_slots, old_bound, capacity, table);
 }
 
-static inline SparkGpuError LmKvRowsRemapLaunchC(const uint32_t *position_of_row, uint32_t row_count,
+static inline SparkGpuError LmRemapLaunchC(const uint32_t *position_of_row, uint32_t row_count,
 	uint32_t tail_slot,
 	uint32_t capacity, uint32_t *table, LmKvAccessError *error, SparkGpuStream stream)
 {
@@ -163,7 +163,7 @@ static inline SparkGpuError LmKvRowsRemapLaunchC(const uint32_t *position_of_row
 		position_of_row, row_count, tail_slot, capacity, table, error);
 }
 
-static inline SparkGpuError LmKvShardGatherPackRangeBaseLaunchC(LmKvShardView view, const uint32_t *sequences,
+static inline SparkGpuError LmBaseLaunchC(LmKvShardView view, const uint32_t *sequences,
 	const uint32_t *key_offset,
 	const uint32_t *key_context, uint32_t sequence_count, uint32_t key_begin, uint32_t key_end, uint32_t out_base,
 		uint32_t grid_x,
@@ -177,12 +177,12 @@ static inline SparkGpuError LmKvShardGatherPackRangeBaseLaunchC(LmKvShardView vi
 		&view, sequences, key_offset, key_context, key_begin, key_end, out_base, keys, page_slots, page_bytes, slot_bytes);
 }
 
-static inline SparkGpuError LmKvShardGatherPackRangeLaunchC(LmKvShardView view, const uint32_t *sequences,
+static inline SparkGpuError LmRangeLaunchC(LmKvShardView view, const uint32_t *sequences,
 	const uint32_t *key_offset,
 	const uint32_t *key_context, uint32_t sequence_count, uint32_t key_begin, uint32_t key_end, uint32_t grid_x,
 	uint8_t *keys, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, SparkGpuStream stream)
 {
-	return LmKvShardGatherPackRangeBaseLaunchC(view, sequences, key_offset, key_context, sequence_count, key_begin,
+	return LmBaseLaunchC(view, sequences, key_offset, key_context, sequence_count, key_begin,
 		key_end, 0u, grid_x,
 		keys, page_slots, page_bytes, slot_bytes, stream);
 }

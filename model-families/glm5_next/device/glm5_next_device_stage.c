@@ -122,7 +122,7 @@ static SparkStatus Glm5NextConfigure(void *raw, const SparkStageRunnerModelOpen 
 	Glm5NextState *s = (Glm5NextState *)raw;
 	const uint32_t moe = Glm5NextMoeRows(s);
 	(void)request;
-	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", GD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", SparkCeilDivU32(kVocab, s->tp_degree) },
+	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", GD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", SparkCeilDivWord(kVocab, s->tp_degree) },
 		{ "experts", kExperts }, { "local_experts", kExperts }, { "top_k", kTopK }, { "ffn_rows", Glm5NextDenseRows(s) }, { "shared_rows", moe }, { "moe_rows", moe } };
 	return SparkDeviceStageExpectConfig(&s->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));
 }

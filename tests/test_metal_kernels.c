@@ -1595,7 +1595,7 @@ static void TestTpPartialsF32(uint32_t rows)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			hv[(uint64_t)rows * N - 1u] = saved + 1.0f;
-		if ( !Run(SparkOpsRouteCombineWeightedSharedF32(&ops,queue,Whole(&y),Whole(&weights),Whole(&shared),Whole(&combined),&route),
+		if ( !Run(OpsWeightedSharedF(&ops,queue,Whole(&y),Whole(&weights),Whole(&shared),Whole(&combined),&route),
 			"route_combine_weighted_shared_f32") )
 			break;
 		hv[(uint64_t)rows * N - 1u] = saved;
@@ -2019,7 +2019,7 @@ static void TestRankKernels(uint32_t ranks, uint32_t rows, uint32_t width)
 			memset(check,0,sizeof(*check));
 			if ( pass == 1u )
 				flv[victim] = saved + 64.0f;
-			if ( !Run(SparkOpsRankSumF32(&ops,queue,Whole(&wide_lanes),Whole(&full),ranks,elements),"rank_sum_f32") )
+			if ( !Run(OpsRankSumF(&ops,queue,Whole(&wide_lanes),Whole(&full),ranks,elements),"rank_sum_f32") )
 				break;
 			flv[victim] = saved;
 			for ( i = 0u; i < elements; i++ )
@@ -2040,7 +2040,7 @@ static void TestRankKernels(uint32_t ranks, uint32_t rows, uint32_t width)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			wv[(uint64_t)(ranks - 1u) * rows] = UINT64_MAX;
-		if ( !Run(SparkOpsRankMaxU64(&ops,queue,Whole(&wide),Whole(&wide_full),ranks,rows),"rank_max_u64") )
+		if ( !Run(OpsRankMaxU(&ops,queue,Whole(&wide),Whole(&wide_full),ranks,rows),"rank_max_u64") )
 			break;
 		wv[(uint64_t)(ranks - 1u) * rows] = saved;
 		for ( row = 0u; row < rows; row++ )
@@ -2515,7 +2515,7 @@ static void TestNgram(uint32_t mapped)
 			Whole(&multipliers),Whole(&primes),Whole(&offsets),Whole(&ids),&params) : SparkOpsNgramHash(&ops,queue,Whole(&tokens),Whole(&positions),&sequences,
 			Whole(&history),Whole(&multipliers),Whole(&primes),Whole(&offsets),Whole(&ids),&params),"ngram_hash") )
 			break;
-		if ( !Run(mapped != 0u ? SparkOpsNgramGatherE8m0(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params) :
+		if ( !Run(mapped != 0u ? OpsGatherEM(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params) :
 			SparkOpsNgramGatherFp8(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params),"ngram_gather_fp8") )
 			break;
 		if ( !Run(mapped != 0u ? SparkOpsNgramHistoryMapped(&ops,queue,Whole(&tokens),0,Whole(&token_map),&sequences,Whole(&history),&params) :
@@ -3058,7 +3058,7 @@ static void TestHcCombKernels(uint32_t rows, uint32_t lagged)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			ov[poke] = ToBf16(Bf16(saved) + (Bf16(saved) >= 0.0f ? -8.0f : 8.0f));
-		if ( !Run(lagged != 0u ? SparkOpsHcPostCombF32(&ops,queue,Whole(&streams),Whole(&post),Whole(&comb),Whole(&output),&params) :
+		if ( !Run(lagged != 0u ? OpsPostCombF(&ops,queue,Whole(&streams),Whole(&post),Whole(&comb),Whole(&output),&params) :
 			SparkOpsHcPostComb(&ops,queue,Whole(&streams),Whole(&post),Whole(&comb),Whole(&output),&params),"hc_post_comb") )
 		{
 			free(before);

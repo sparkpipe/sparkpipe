@@ -658,7 +658,7 @@ static uint32_t pair_all_reduce_fits(const SparkTpDeviceCollectiveImplementation
 {
     return collective_reduce_scatter_ready(implementation) != 0u && implementation->pair_share != 0 &&
         elements / implementation->tp_degree <= implementation->pair_share_elements &&
-        SparkTpMeshAllReducePairFirst(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ? 1u : 0u;
+        TpMeshPairReduce(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ? 1u : 0u;
 }
 
 static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveImplementation *implementation,uint32_t operation,uint64_t elements,uint32_t rounds,uint32_t slice_routes,uint64_t *phases_out)
@@ -670,14 +670,14 @@ static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveIm
     phases = 2u * SparkTpMeshTreeLevels(implementation->tp_degree);
     if ( implementation->hardware_wait != 0u ) {
         chunks = SparkTpMeshDirectChunks(elements,implementation->tp_degree,operation,implementation->slot_bytes);
-        phases = SparkTpMeshDirectPhasesPerChunk(elements,implementation->tp_degree,operation,slice_routes);
+        phases = TpMeshChunkPhases(elements,implementation->tp_degree,operation,slice_routes);
         if ( SparkTpMeshDirectPipelined(elements,implementation->tp_degree,operation,implementation->slot_bytes) != 0u &&
              (slice_routes & SPARK_TP_MESH_ROUTES_PAIR) == 0u )
-            chunks = SparkTpMeshPipelineChunks(SparkTpMeshDirectLocalElements(elements,implementation->tp_degree,operation),
+            chunks = SparkTpMeshPipelineChunks(TpMeshDirectElems(elements,implementation->tp_degree,operation),
                 SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + ((slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u ? SPARK_TP_MESH_PAIR_FIRST_GATHER_EXTRA_ROUNDS : 1u);
         if ( phases == 2u && (slice_routes & SPARK_TP_MESH_ROUTES_PEER) != 0u )
-            chunks = (SparkTpMeshDirectLocalElements(elements,implementation->tp_degree,operation) - 1u) /
-                SparkTpMeshDirectPeerCapacity(implementation->tp_degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) + 1u;
+            chunks = (TpMeshDirectElems(elements,implementation->tp_degree,operation) - 1u) /
+                TpMeshPeerCapacity(implementation->tp_degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) + 1u;
     }
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 ) {
         if ( elements < implementation->tp_degree ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -685,15 +685,15 @@ static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveIm
             SparkTpMeshPipelineChunks(elements / implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 1u :
             SparkTpMeshScatterChunks(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
         if ( (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u )
-            chunks = SparkTpMeshPairFirstScatterChunks(elements / implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 2u;
+            chunks = TpMeshScatterChunks(elements / implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 2u;
         phases = 1u;
     }
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL ) {
         chunks = (slice_routes & SPARK_TP_MESH_ROUTES_PEER) == 0u ?
-            SparkTpMeshAllToAllChunks(elements,implementation->tp_degree,implementation->slot_bytes) :
-            SparkTpMeshAllToAllPipelined(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ?
+            TpMeshAllChunks(elements,implementation->tp_degree,implementation->slot_bytes) :
+            TpMeshAllPipelined(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ?
             SparkTpMeshPipelineChunks(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 1u :
-            SparkTpMeshAllToAllPeerChunks(elements,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
+            TpMeshPeerChunks(elements,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
         phases = 1u;
         if ( chunks == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
@@ -735,7 +735,7 @@ static uint32_t device_collective_device_path(const SparkTpDeviceCollectiveImple
         return (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u ? 12u :
             SparkTpMeshScatterPipelined(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ? 11u : 8u;
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL ) return 6u + peer;
-    if ( SparkTpMeshDirectPhasesPerChunk(elements,implementation->tp_degree,operation,slice_routes) == 2u )
+    if ( TpMeshChunkPhases(elements,implementation->tp_degree,operation,slice_routes) == 2u )
         return 4u + peer;
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER && (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u )
         return 13u;
@@ -789,14 +789,14 @@ static SparkStatus collective_run_device_rounds(SparkTpDeviceCollectiveImplement
         implementation->pair_only_streak = 0u;
     if ( operation != 2u ) elements *= device_collective_row_elements(implementation,submission);
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 && implementation->pair_first != 0u && implementation->pair_link != 0u &&
-         SparkTpMeshScatterPairFirst(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
+         TpMeshPairScatter(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
         slice_routes |= SPARK_TP_MESH_ROUTES_PAIR_FIRST;
     if ( operation == 0u ) {
         if ( elements > UINT64_MAX / implementation->tp_degree || submission->local_device == submission->full_device )
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         elements *= implementation->tp_degree;
         if ( (slice_routes & SPARK_TP_MESH_ROUTES_PAIR) == 0u && implementation->pair_link != 0u && collective_reduce_scatter_ready(implementation) != 0u &&
-             SparkTpMeshGatherPairFirst(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
+             TpMeshPairGather(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
             slice_routes |= SPARK_TP_MESH_ROUTES_PAIR_FIRST;
     }
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 &&

@@ -160,7 +160,7 @@ static inline int32_t GemmaLaunchMma(uint32_t tm, uint32_t tn, uint32_t threads,
 	LmWeightPrefetchNote(s, w0, (uint64_t)n0 * K * sizeof(uint16_t));
 	if ( w1 != 0 && n1 != 0u ) LmWeightPrefetchNote(s, w1, (uint64_t)n1 * K * sizeof(uint16_t));
 	const SparkGpuArg a[9] = { SparkGpuArgP(w0), SparkGpuArgP(w1), SparkGpuArgP(src), SparkGpuArgP(o0), SparkGpuArgP(o1),
-		SparkGpuArgU32(rows), SparkGpuArgU32(K), SparkGpuArgU32(n0), SparkGpuArgU32(n1) };
+		SparkGpuWord(rows), SparkGpuWord(K), SparkGpuWord(n0), SparkGpuWord(n1) };
 	return Gemma4Skl2LaunchArgs(id, ((rows + tm - 1u) / tm) * nt, 1u, 1u, threads, 1u, tn == 128u ? 98304u : 0u, s, a, 9u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -204,7 +204,7 @@ static inline int32_t GemmaLaunchGateUpActMma(uint32_t tm, uint32_t tn, uint32_t
 	LmWeightPrefetchNote(stream, gu_w, (uint64_t)2u * ffn_rows * K * sizeof(uint16_t));
 	if ( router && rt_w != 0 ) LmWeightPrefetchNote(stream, rt_w, (uint64_t)experts * K * sizeof(uint16_t));
 	const SparkGpuArg a[11] = { SparkGpuArgP(gu_w), SparkGpuArgP(rt_w), SparkGpuArgP(act), SparkGpuArgP(out_inter), SparkGpuArgP(rt_f32),
-		SparkGpuArgU32(rows), SparkGpuArgU32(K), SparkGpuArgU32(ffn_rows), SparkGpuArgU32(experts), SparkGpuArgU32(act_mode), SparkGpuArgF32(limit) };
+		SparkGpuWord(rows), SparkGpuWord(K), SparkGpuWord(ffn_rows), SparkGpuWord(experts), SparkGpuWord(act_mode), SparkGpuArgF32(limit) };
 	return Gemma4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, nt, 1u, threads, 1u, smem, stream, a, 11u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -219,7 +219,7 @@ static inline int32_t GemmaMoeW1W3ActMma(const GemmaState *state, const GemmaLay
 	const uint32_t smem = (tm == 64u ? 2u : 3u) * (tm + 128u) * 128u;
 	const SparkGpuArg a[13] = { SparkGpuArgP(layer->moe_w1), SparkGpuArgP(layer->moe_w3), SparkGpuArgP(act), SparkGpuArgP(state->packed_weight),
 		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->tile_prefix_up), SparkGpuArgP(state->route_source_token), SparkGpuArgP(state->expert_act),
-		SparkGpuArgU32(c->local_experts), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(gelu ? 1u : 0u), SparkGpuArgF32(layer->swiglu_limit) };
+		SparkGpuWord(c->local_experts), SparkGpuWord(c->hidden), SparkGpuWord(c->moe_inter), SparkGpuWord(gelu ? 1u : 0u), SparkGpuArgF32(layer->swiglu_limit) };
 	return Gemma4Skl2LaunchArgs(kIds[CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, smem), 1u, 1u, tm == 16u ? 128u : 256u, 1u, smem, stream, a, 13u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -235,8 +235,8 @@ static inline int32_t GemmaMoeDownMma(const GemmaState *state, const GemmaLayer 
 		static const uint32_t kK128[3] = { GEMMA4SKL2_glm52_moe_mma_w2_k128_bf16_m16, GEMMA4SKL2_glm52_moe_mma_w2_k128_bf16_m32, GEMMA4SKL2_glm52_moe_mma_w2_k128_bf16_m64 };
 		const uint32_t smem = 2u * (tm + 128u) * 128u;
 		const SparkGpuArg a[10] = { SparkGpuArgP(layer->moe_w2), SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset),
-			SparkGpuArgP(state->tile_prefix_down), SparkGpuArgP(state->expert_out), SparkGpuArgU32(0u), SparkGpuArgU32(c->hidden / 128u),
-			SparkGpuArgU32(stream_out), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->local_experts) };
+			SparkGpuArgP(state->tile_prefix_down), SparkGpuArgP(state->expert_out), SparkGpuWord(0u), SparkGpuWord(c->hidden / 128u),
+			SparkGpuWord(stream_out), SparkGpuWord(c->hidden), SparkGpuWord(c->local_experts) };
 		return Gemma4Skl2LaunchArgs(kK128[CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, smem), 1u, 1u, 256u, 1u, smem, stream, a, 10u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 	const uint32_t tn = (tm >= 64u && (c->hidden & 127u) == 0u) ? 128u : 64u;
@@ -246,8 +246,8 @@ static inline int32_t GemmaMoeDownMma(const GemmaState *state, const GemmaLayer 
 		tm == 128u ? (uint32_t)GEMMA4SKL2_g4_moe_mma_w2_128x128 : tn == 128u ? (uint32_t)GEMMA4SKL2_g4_moe_mma_w2_64x128 : (uint32_t)GEMMA4SKL2_g4_moe_mma_w2_64x64;
 	const uint32_t smem = (tm == 64u ? 2u : 3u) * (tm + tn) * 128u;
 	const SparkGpuArg a[9] = { SparkGpuArgP(layer->moe_w2), SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset),
-		SparkGpuArgP(state->tile_prefix_down), SparkGpuArgP(state->expert_out), SparkGpuArgU32(c->local_experts), SparkGpuArgU32(c->moe_inter),
-		SparkGpuArgU32(c->hidden), SparkGpuArgU32(stream_out) };
+		SparkGpuArgP(state->tile_prefix_down), SparkGpuArgP(state->expert_out), SparkGpuWord(c->local_experts), SparkGpuWord(c->moe_inter),
+		SparkGpuWord(c->hidden), SparkGpuWord(stream_out) };
 	return Gemma4Skl2LaunchArgs(id, CudaStagePersistentBlocks(sms, smem), 1u, 1u, tm == 16u ? 128u : 256u, 1u, smem, stream, a, 9u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -273,7 +273,7 @@ static inline int32_t GemmaExactDenseLaunch(const uint16_t *w, const uint16_t *s
 		{ GEMMA4SKL2_g4_exact_smallk_l16_r4, GEMMA4SKL2_g4_exact_smallk_l16_r8, GEMMA4SKL2_g4_exact_smallk_l16_r16 }
 	};
 	const uint32_t rm = rows <= 4u ? 4u : (rows <= 8u ? 8u : 16u), ct = K == 128u ? 16u : 32u;
-	const SparkGpuArg a[6] = { SparkGpuArgP(w), SparkGpuArgP(src), SparkGpuArgP(dst), SparkGpuArgP(dst_f32), SparkGpuArgU32(rows), SparkGpuArgU32(N) };
+	const SparkGpuArg a[6] = { SparkGpuArgP(w), SparkGpuArgP(src), SparkGpuArgP(dst), SparkGpuArgP(dst_f32), SparkGpuWord(rows), SparkGpuWord(N) };
 	return Gemma4Skl2LaunchArgs(kSm[K == 128u ? 1u : 0u][rows <= 4u ? 0u : (rows <= 8u ? 1u : 2u)], (N + ct - 1u) / ct, (rows + rm - 1u) / rm, 1u, 128u, 1u, 0u, s, a, 6u) == SPARK_GPU_SUCCESS
 		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
@@ -294,7 +294,7 @@ static inline int32_t GemmaProject(uint32_t codec, const void *w, const void *ws
 			if ( fast != LM_LAUNCH_ERR_SHAPE ) return fast;
 		}
 	}
-	return LmLinearDispatchC(LmWeightCodecFormatC(codec), w, LmWeightCodecScaleTensorC(codec, ws, 1u, N, K), src, dst, dst_f32, rows, K, N, prefill, exact, step->multiprocessors, stream);
+	return LmLinearDispatchC(LmWeightCodecFormatC(codec), w, LmScaleTensorC(codec, ws, 1u, N, K), src, dst, dst_f32, rows, K, N, prefill, exact, step->multiprocessors, stream);
 }
 
 static inline int32_t GemmaExpertProjection(uint32_t codec, const LmLocalExpertRoutes *r, const void *w, const void *ws, const uint16_t *act, uint16_t *out, uint32_t down,
@@ -303,7 +303,7 @@ static inline int32_t GemmaExpertProjection(uint32_t codec, const LmLocalExpertR
 	const uint32_t exact = step->commit == 0u ? 1u : 0u;
 	const bool prefill = CudaStagePrefillWave(step);
 	const LmWeightFormat fmt = LmWeightCodecFormatC(codec);
-	const LmScaleTensor sc = LmWeightCodecScaleTensorC(codec, ws, r->local_experts, N, K);
+	const LmScaleTensor sc = LmScaleTensorC(codec, ws, r->local_experts, N, K);
 	if ( exact == 0u && LmFormatInfo(fmt).stream_supported != 0u && (prefill || (r->rows > 1u && (down != 0u ? r->routes >= 8u : (r->rows >= 16u || r->routes >= 128u)))) )
 	{
 		const int32_t st = LmStreamGemmGroupedC(fmt, w, sc, act, out, r->group_row_offset, down != 0u ? 0 : r->route_source_token, r->local_experts, r->routes, K, N, r->multiprocessors, s);
@@ -334,10 +334,10 @@ static inline SparkStatus GemmaLaunchLocalPrefill(const GemmaState *state, const
 	const uint32_t q_blocks = (max_seq_rows + q_warps * 16u - 1u) / (q_warps * 16u);
 	const SparkGpuArg a[19] = {
 		SparkGpuArgP(state->query), SparkGpuArgP(kv_prior), SparkGpuArgP(kv_cur), SparkGpuArgP(step->positions),
-		SparkGpuArgBuf(plan, 2572u, 4u), SparkGpuArgU32(step->rows), SparkGpuArgU32(rank_heads), SparkGpuArgU32(q_first),
-		SparkGpuArgU32(group), SparkGpuArgU32(kv_first), SparkGpuArgU32(window), SparkGpuArgF32(c->attention_scale),
-		SparkGpuArgP(split_k ? 0 : state->gate_logits), SparkGpuArgU32(split_k ? 0u : gate_stride), SparkGpuArgU32(split_k ? 0u : gate_mode),
-		SparkGpuArgP(split_k ? 0 : state->merged), SparkGpuArgU32(split_k ? kv_chunk / kv_tile : 0u), SparkGpuArgU32(split_k ? max_chunks : 1u),
+		SparkGpuArgBuf(plan, 2572u, 4u), SparkGpuWord(step->rows), SparkGpuWord(rank_heads), SparkGpuWord(q_first),
+		SparkGpuWord(group), SparkGpuWord(kv_first), SparkGpuWord(window), SparkGpuArgF32(c->attention_scale),
+		SparkGpuArgP(split_k ? 0 : state->gate_logits), SparkGpuWord(split_k ? 0u : gate_stride), SparkGpuWord(split_k ? 0u : gate_mode),
+		SparkGpuArgP(split_k ? 0 : state->merged), SparkGpuWord(split_k ? kv_chunk / kv_tile : 0u), SparkGpuWord(split_k ? max_chunks : 1u),
 		SparkGpuArgP(split_k ? state->received : 0)
 	};
 	if ( Gemma4Skl2LaunchArgs(GemmaLocalPrefillAttnId(hd, q_warps, split_k), rank_heads, q_blocks, z_mult, q_warps * v_warps * 32u, 1u, sh, stream, a, 19u) != SPARK_GPU_SUCCESS )
@@ -346,8 +346,8 @@ static inline SparkStatus GemmaLaunchLocalPrefill(const GemmaState *state, const
 	{
 		static const uint32_t kMerge[3] = { GEMMA4SKL2_g4_local_prefill_merge_128, GEMMA4SKL2_g4_local_prefill_merge_256, GEMMA4SKL2_g4_local_prefill_merge_512 };
 		const SparkGpuArg m[13] = { SparkGpuArgP(state->received), SparkGpuArgP(step->positions), SparkGpuArgBuf(plan, 2572u, 4u), SparkGpuArgP(state->gate_logits),
-			SparkGpuArgU32(step->rows), SparkGpuArgU32(rank_heads), SparkGpuArgU32(window), SparkGpuArgU32(kv_chunk), SparkGpuArgU32(max_chunks),
-			SparkGpuArgF32(c->attention_scale), SparkGpuArgU32(gate_stride), SparkGpuArgU32(gate_mode), SparkGpuArgP(state->merged) };
+			SparkGpuWord(step->rows), SparkGpuWord(rank_heads), SparkGpuWord(window), SparkGpuWord(kv_chunk), SparkGpuWord(max_chunks),
+			SparkGpuArgF32(c->attention_scale), SparkGpuWord(gate_stride), SparkGpuWord(gate_mode), SparkGpuArgP(state->merged) };
 		if ( Gemma4Skl2LaunchArgs(kMerge[GemmaHdIdx(hd)], rank_heads, max_seq_rows, plan->count, hd / 2u, 1u, 0u, stream, m, 13u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -440,10 +440,10 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 		const SparkGpuArg pa[25] = {
 			SparkGpuArgP(state->attn_gathered), SparkGpuArgP(c->qk_norm_weighted ? layer->q_norm : 0), SparkGpuArgP(c->qk_norm_weighted ? layer->k_norm : 0),
 			SparkGpuArgP(step->positions), SparkGpuArgP(step->positions), SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(inv_freq),
-			SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->query), SparkGpuArgP(state->slot), SparkGpuArgU32(rows), SparkGpuArgU32(heads),
-			SparkGpuArgU32(kvh), SparkGpuArgU32(c->tp_degree), SparkGpuArgU32(local_v), SparkGpuArgU32(q_first), SparkGpuArgU32(rank_heads),
-			SparkGpuArgU32(kv_first), SparkGpuArgU32(local_kvh), SparkGpuArgU32(full ? GemmaFullRopeWidth(c) : hd), SparkGpuArgU32(full ? c->full_rope_pairs : 0u),
-			SparkGpuArgF32(c->norm_epsilon), SparkGpuArgF32(c->query_multiply), SparkGpuArgF32(full ? c->full_rope_scale : 1.0f), SparkGpuArgU32(prep_flags)
+			SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->query), SparkGpuArgP(state->slot), SparkGpuWord(rows), SparkGpuWord(heads),
+			SparkGpuWord(kvh), SparkGpuWord(c->tp_degree), SparkGpuWord(local_v), SparkGpuWord(q_first), SparkGpuWord(rank_heads),
+			SparkGpuWord(kv_first), SparkGpuWord(local_kvh), SparkGpuWord(full ? GemmaFullRopeWidth(c) : hd), SparkGpuWord(full ? c->full_rope_pairs : 0u),
+			SparkGpuArgF32(c->norm_epsilon), SparkGpuArgF32(c->query_multiply), SparkGpuArgF32(full ? c->full_rope_scale : 1.0f), SparkGpuWord(prep_flags)
 		};
 		const SparkGpuError pe = Gemma4Skl2LaunchArgs(kPrep[1][GemmaHdIdx(hd)], rows, 1u, 1u, 128u, 1u, 0u, stream, pa, 25u);
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
@@ -472,10 +472,10 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 		const SparkGpuArg pa[20] = {
 			SparkGpuArgP(state->attn_gathered), SparkGpuArgP(c->qk_norm_weighted ? layer->q_norm : 0), SparkGpuArgP(c->qk_norm_weighted ? layer->k_norm : 0),
 			SparkGpuArgP(step->positions), SparkGpuArgP(step->tree != 0u ? step->slots : step->positions), SparkGpuArgP(step->sequence_of_row),
-			SparkGpuArgP(inv_freq), SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->query), SparkGpuArgU32(rows), SparkGpuArgU32(heads),
-			SparkGpuArgU32(kvh), SparkGpuArgU32(c->tp_degree), SparkGpuArgU32(local_v), SparkGpuArgU32(full ? GemmaFullRopeWidth(c) : hd),
-			SparkGpuArgU32(full ? c->full_rope_pairs : 0u), SparkGpuArgF32(c->norm_epsilon), SparkGpuArgF32(c->query_multiply),
-			SparkGpuArgF32(full ? c->full_rope_scale : 1.0f), SparkGpuArgU32(prep_flags)
+			SparkGpuArgP(inv_freq), SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->query), SparkGpuWord(rows), SparkGpuWord(heads),
+			SparkGpuWord(kvh), SparkGpuWord(c->tp_degree), SparkGpuWord(local_v), SparkGpuWord(full ? GemmaFullRopeWidth(c) : hd),
+			SparkGpuWord(full ? c->full_rope_pairs : 0u), SparkGpuArgF32(c->norm_epsilon), SparkGpuArgF32(c->query_multiply),
+			SparkGpuArgF32(full ? c->full_rope_scale : 1.0f), SparkGpuWord(prep_flags)
 		};
 		const SparkGpuError pe = Gemma4Skl2LaunchArgs(kPrep[0][GemmaHdIdx(hd)], (heads + 2u * kvh + warps - 1u) / warps, rows, 1u, GM_THREADS, 1u, 0u, stream, pa, 20u);
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
@@ -485,11 +485,11 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 		{
 			const SparkGpuArg da[14] = { SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->query), SparkGpuArgP(step->sequence_of_row),
 				SparkGpuArgP(step->context_length), SparkGpuArgP(step->positions), SparkGpuArgF32(c->attention_scale), SparkGpuArgP(state->send),
-				SparkGpuArgU64(stride), SparkGpuArgU32(rows), SparkGpuArgU32(window), SparkGpuArgU32(kvh), SparkGpuArgU32(heads),
-				SparkGpuArgU32(LmGqaShardWidth(heads, hd, degree)), SparkGpuArgU32(LmGqaShardRecordFloats(heads, hd, degree)) };
+				SparkGpuWide(stride), SparkGpuWord(rows), SparkGpuWord(window), SparkGpuWord(kvh), SparkGpuWord(heads),
+				SparkGpuWord(LmGqaShardWidth(heads, hd, degree)), SparkGpuWord(LmGqaShardRecordFloats(heads, hd, degree)) };
 			if ( Gemma4Skl2LaunchArgs(fast_id, rows, kvh, 1u, group * 32u, 1u, 0u, stream, da, 14u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		else if ( LmGqaShardPartialLaunchC(c->page_slots, c->page_slots * 2u * kvh * hd * (uint32_t)sizeof(uint16_t), 2u * kvh * hd * (uint32_t)sizeof(uint16_t),
+		else if ( LmPartialLaunchC(c->page_slots, c->page_slots * 2u * kvh * hd * (uint32_t)sizeof(uint16_t), 2u * kvh * hd * (uint32_t)sizeof(uint16_t),
 				kvh, hd, hd, LmKvShardToAnyView(*view), state->query, heads, step->sequence_of_row, step->context_length, step->positions, c->attention_scale,
 				state->send, stride, rows, stream, 0, 0u, 1u, window, step->tree ? step->fork_positions : 0, step->tree ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -506,7 +506,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 		if ( lin_bf16 && !prefill_wave && (rows <= 8u || exact != 0u) && width >= 256u && width <= 1024u && (width & 7u) == 0u )
 		{
 			const SparkGpuArg a[10] = { SparkGpuArgP(state->merged), SparkGpuArgP(state->gate_logits), SparkGpuArgP(layer->out), SparkGpuArgP(state->partial),
-				SparkGpuArgU32(rows), SparkGpuArgU32(width), SparkGpuArgU32(c->hidden), SparkGpuArgU32(hd), SparkGpuArgU32(gate_out), SparkGpuArgU32(c->head_gate != 0u ? 1u : 0u) };
+				SparkGpuWord(rows), SparkGpuWord(width), SparkGpuWord(c->hidden), SparkGpuWord(hd), SparkGpuWord(gate_out), SparkGpuWord(c->head_gate != 0u ? 1u : 0u) };
 			if ( Gemma4Skl2LaunchArgs(rows == 1u ? (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r1 : (rows <= 4u ? (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r4 : (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r8), (c->hidden + 15u) / 16u, rows <= 4u ? 1u : (rows + 7u) / 8u, 1u, 128u, 1u, 0u, stream, a, 10u) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			return SPARK_STATUS_OK;
@@ -562,7 +562,7 @@ static inline SparkStatus GemmaMlp(GemmaState *state, const SparkStageRunnerStep
 			const uint32_t nt = (ffn + npg - 1u) / npg + (rt ? (c->experts + 2u * npg - 1u) / (2u * npg) : 0u);
 			const SparkGpuArg a[12] = { SparkGpuArgP(layer->gate_up), SparkGpuArgP(rt ? layer->router_proj : 0), SparkGpuArgP(state->normed), SparkGpuArgP(state->intermediate),
 				SparkGpuArgP(rt && c->router_float == 0u ? state->router_logits : 0), SparkGpuArgP(rt && c->router_float != 0u ? state->router_probs : 0),
-				SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(ffn), SparkGpuArgU32(rt ? c->experts : 0u), SparkGpuArgU32(act_mode), SparkGpuArgF32(layer->swiglu_limit) };
+				SparkGpuWord(rows), SparkGpuWord(c->hidden), SparkGpuWord(ffn), SparkGpuWord(rt ? c->experts : 0u), SparkGpuWord(act_mode), SparkGpuArgF32(layer->swiglu_limit) };
 			if ( Gemma4Skl2LaunchArgs(kId[idx], nt, (rows + rm - 1u) / rm, 1u, GM_THREADS, 1u, 0u, stream, a, 12u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			if ( rt ) state->router_fused_done = 1u;
 			done = true;
@@ -571,7 +571,7 @@ static inline SparkStatus GemmaMlp(GemmaState *state, const SparkStageRunnerStep
 		{
 			static const uint32_t kId[4] = { GEMMA4SKL2_g4_exact_gate_up_act_r1, GEMMA4SKL2_g4_exact_gate_up_act_r4, GEMMA4SKL2_g4_exact_gate_up_act_r8, GEMMA4SKL2_g4_exact_gate_up_act_r16 };
 			const SparkGpuArg a[8] = { SparkGpuArgP(layer->gate_up), SparkGpuArgP(state->normed), SparkGpuArgP(state->intermediate),
-				SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(ffn), SparkGpuArgU32(act_mode), SparkGpuArgF32(layer->swiglu_limit) };
+				SparkGpuWord(rows), SparkGpuWord(c->hidden), SparkGpuWord(ffn), SparkGpuWord(act_mode), SparkGpuArgF32(layer->swiglu_limit) };
 			if ( Gemma4Skl2LaunchArgs(kId[rows == 1u ? 0u : (rows <= 4u ? 1u : (rows <= 8u ? 2u : 3u))], (ffn + 3u) / 4u, 1u, 1u, 128u, 1u, 0u, stream, a, 8u) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			done = true;
@@ -625,19 +625,19 @@ static inline SparkStatus GemmaRunExperts(GemmaState *state, const GemmaLayer *l
 	const uint32_t n_up = (c->moe_inter + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N, n_dn = (c->hidden + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N;
 	if ( routes <= 256u )
 	{
-		const SparkGpuArg a[22] = { SparkGpuArgP(logits_ptr), SparkGpuArgP(aux_f32), SparkGpuArgU32(rows), SparkGpuArgU32(c->experts), SparkGpuArgU32(c->top_k),
-			SparkGpuArgU32(state->expert_first), SparkGpuArgU32(c->local_experts), SparkGpuArgF32(c->routed_scale), SparkGpuArgU32(bf16_in),
+		const SparkGpuArg a[22] = { SparkGpuArgP(logits_ptr), SparkGpuArgP(aux_f32), SparkGpuWord(rows), SparkGpuWord(c->experts), SparkGpuWord(c->top_k),
+			SparkGpuWord(state->expert_first), SparkGpuWord(c->local_experts), SparkGpuArgF32(c->routed_scale), SparkGpuWord(bf16_in),
 			SparkGpuArgP(step->route_fault), SparkGpuArgP(state->route_expert), SparkGpuArgP(state->route_weight), SparkGpuArgP(state->route_global),
 			SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->route_packed_row), SparkGpuArgP(state->route_source_token), SparkGpuArgP(state->packed_weight),
-			SparkGpuArgU32(tile_m), SparkGpuArgU32(n_up), SparkGpuArgP(state->tile_prefix_up), SparkGpuArgU32(n_dn), SparkGpuArgP(state->tile_prefix_down) };
+			SparkGpuWord(tile_m), SparkGpuWord(n_up), SparkGpuArgP(state->tile_prefix_up), SparkGpuWord(n_dn), SparkGpuArgP(state->tile_prefix_down) };
 		if ( Gemma4Skl2LaunchArgs(sigmoid ? (uint32_t)GEMMA4SKL2_g4_moe_sigmoid_route_small_256 : (uint32_t)GEMMA4SKL2_g4_moe_softmax_route_small_256, 1u, 1u, 1u, GM_THREADS, 1u, 0u, stream, a, 22u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else
 	{
 		const uint32_t warps = GM_THREADS / LM_WARP_LANES;
-		const SparkGpuArg a[12] = { SparkGpuArgP(logits_ptr), SparkGpuArgP(aux_f32), SparkGpuArgU32(rows), SparkGpuArgU32(c->experts), SparkGpuArgU32(c->top_k),
-			SparkGpuArgU32(state->expert_first), SparkGpuArgU32(c->local_experts), SparkGpuArgF32(c->routed_scale), SparkGpuArgU32(bf16_in),
+		const SparkGpuArg a[12] = { SparkGpuArgP(logits_ptr), SparkGpuArgP(aux_f32), SparkGpuWord(rows), SparkGpuWord(c->experts), SparkGpuWord(c->top_k),
+			SparkGpuWord(state->expert_first), SparkGpuWord(c->local_experts), SparkGpuArgF32(c->routed_scale), SparkGpuWord(bf16_in),
 			SparkGpuArgP(step->route_fault), SparkGpuArgP(state->route_expert), SparkGpuArgP(state->route_weight) };
 		if ( Gemma4Skl2LaunchArgs(sigmoid ? (uint32_t)GEMMA4SKL2_g4_moe_sigmoid_topk_local_256 : (uint32_t)GEMMA4SKL2_g4_moe_softmax_topk_local_256, (rows + warps - 1u) / warps, 1u, 1u, GM_THREADS, 1u, 0u, stream, a, 12u) != SPARK_GPU_SUCCESS ||
 			Gemma4Skl2_moe_route_build_packed_256(1u, 1u, 1u, 0u, 1u, stream, state->route_expert, state->route_weight, routes, c->top_k, c->local_experts + 1u,
@@ -649,8 +649,8 @@ static inline SparkStatus GemmaRunExperts(GemmaState *state, const GemmaLayer *l
 	{
 		const bool hw = c->moe_inter == 128u;
 		const SparkGpuArg wa[11] = { SparkGpuArgP(layer->moe_w2), SparkGpuArgP(state->expert_act), SparkGpuArgP(state->route_packed_row), SparkGpuArgP(state->route_expert),
-			SparkGpuArgP(has_shared ? state->partial : 0), SparkGpuArgP(output), SparkGpuArgU32(c->top_k), SparkGpuArgU32(c->local_experts),
-			SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->hidden), SparkGpuArgU32(has_shared ? 1u : 0u) };
+			SparkGpuArgP(has_shared ? state->partial : 0), SparkGpuArgP(output), SparkGpuWord(c->top_k), SparkGpuWord(c->local_experts),
+			SparkGpuWord(c->moe_inter), SparkGpuWord(c->hidden), SparkGpuWord(has_shared ? 1u : 0u) };
 		if ( Gemma4Skl2_g4_moe_b1_w1_w3_act_128((c->moe_inter + 7u) / 8u, routes, 1u, 0u, 1u, stream, layer->moe_w1, layer->moe_w3, act_in, state->packed_weight,
 				state->route_global, state->group_row_offset, state->expert_act, c->local_experts, c->hidden, c->moe_inter, gelu ? 1u : 0u, layer->swiglu_limit) != SPARK_GPU_SUCCESS ||
 			Gemma4Skl2LaunchArgs(hw ? (uint32_t)GEMMA4SKL2_g4_moe_b1_w2_fin_hw_128 : (uint32_t)GEMMA4SKL2_g4_moe_b1_w2_fin_fw_128, (c->hidden + (hw ? 31u : 7u)) / (hw ? 32u : 8u), 1u, 1u, 128u, 1u, 0u, stream, wa, 11u) != SPARK_GPU_SUCCESS )
@@ -667,8 +667,8 @@ static inline SparkStatus GemmaRunExperts(GemmaState *state, const GemmaLayer *l
 	else if ( ex_bf16 && c->hidden >= 256u && c->local_experts <= 256u )
 	{
 		const SparkGpuArg ea[11] = { SparkGpuArgP(layer->moe_w1), SparkGpuArgP(layer->moe_w3), SparkGpuArgP(act_in), SparkGpuArgP(state->packed_weight),
-			SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->route_source_token), SparkGpuArgP(state->expert_act), SparkGpuArgU32(c->hidden),
-			SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(gelu ? 1u : 0u), SparkGpuArgF32(layer->swiglu_limit) };
+			SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->route_source_token), SparkGpuArgP(state->expert_act), SparkGpuWord(c->hidden),
+			SparkGpuWord(c->moe_inter), SparkGpuWord(gelu ? 1u : 0u), SparkGpuArgF32(layer->swiglu_limit) };
 		if ( Gemma4Skl2LaunchArgs(mean <= 1u ? (uint32_t)GEMMA4SKL2_g4_moe_exact_w1_w3_r4 : (uint32_t)GEMMA4SKL2_g4_moe_exact_w1_w3_r8, (c->moe_inter + 7u) / 8u, c->local_experts, 1u, 128u, 1u, 0u, stream, ea, 11u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -719,7 +719,7 @@ static inline SparkStatus GemmaStepBegin(void *model, const SparkStageRunnerStep
 	const CudaStageState *base = GemmaBaseC(state);
 	const GemmaConfig *c = GemmaCfg(state);
 	SparkGpuStream stream = (SparkGpuStream)queue;
-	SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
+	SparkStatus status = CudaTreeBeginC(step, false, 0);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step == 0 || step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	frame->step = step; frame->stream = stream; state->router_fused_done = 0u;
@@ -796,7 +796,7 @@ static inline SparkStatus GemmaKeepRows(void *model, const SparkStageRunnerStep 
 	GemmaState *s = (GemmaState *)model;
 	const GemmaConfig *c = GemmaCfg(s);
 	const uint32_t fl = GemmaCountFull(c), se = 2u * GemmaSlidingKv(c), fe = 2u * GemmaFullKv(c);
-	return CudaStageKeepMoveTwoViewsC(c->page_slots, se * 2u, s->sliding_views, c->layers - fl, se, fe * 2u, s->full_views, fl, fe, GemmaBaseC(s), step, kept, stream_void, false);
+	return CudaTwoViewsC(c->page_slots, se * 2u, s->sliding_views, c->layers - fl, se, fe * 2u, s->full_views, fl, fe, GemmaBaseC(s), step, kept, stream_void, false);
 }
 
 static inline uint64_t GemmaPlan(void *model, uint8_t *base_ptr, uint32_t lane)
@@ -861,7 +861,7 @@ static inline SparkStatus GemmaConfigFn(void *model, const SparkStageRunnerConfi
 	};
 	SparkStatus st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, checks);
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( SparkNamedPackConfigU32(&s->pack.pack, "ffn_rows", &s->ffn_rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	if ( NamedNamedConfigU(&s->pack.pack, "ffn_rows", &s->ffn_rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( s->ffn_rows == 0u || s->ffn_rows % 64u != 0u ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 	if ( c->moe != 0u )
 	{
@@ -1001,7 +1001,7 @@ static inline SparkStatus GemmaTapPlan(void *m, const SparkStageRunnerTapPlan *p
 {
 	GemmaState *s = (GemmaState *)m;
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return CudaStageTapPlanApplyC(GemmaCfg(s)->tag, "a layer output is its residual after the feed-forward add", p, s->tap_output, GemmaCfg(s)->layers, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(GemmaCfg(s)->tag, "a layer output is its residual after the feed-forward add", p, s->tap_output, GemmaCfg(s)->layers, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t GemmaReportFieldsFn(const void *m, CudaStageReportField *f)

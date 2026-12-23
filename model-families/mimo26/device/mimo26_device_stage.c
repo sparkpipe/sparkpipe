@@ -86,7 +86,7 @@ static SparkStatus MimoDeviceConfigure(void *raw, const SparkStageRunnerModelOpe
 	const MimoDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) },
 		{ "ffn_rows", MimoDeviceDenseRows(v) }, { "sliding_window", v->window }, { "experts", v->experts },
 		{ "local_experts", MimoDeviceLocalExperts(v) }, { "top_k", v->top_k }
 	};

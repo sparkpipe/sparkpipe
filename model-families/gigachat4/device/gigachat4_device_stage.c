@@ -133,13 +133,13 @@ static SparkStatus Gc4Configure(void *raw, const SparkStageRunnerModelOpen *requ
 	if ( v->heads % v->tp_degree != 0u || v->gdn_k_heads % v->tp_degree != 0u || v->gdn_v_heads % v->tp_degree != 0u )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_UNSUPPORTED, "gigachat4 tp_degree must divide attention and gdn heads");
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "full_layers", v->full_layers },
-		{ "gdn_layers", v->gdn_layers }, { "dense_layers", v->dense_layers }, { "vocab_rows", SparkCeilDivU32(GC4_VOCAB, v->tp_degree) },
+		{ "gdn_layers", v->gdn_layers }, { "dense_layers", v->dense_layers }, { "vocab_rows", SparkCeilDivWord(GC4_VOCAB, v->tp_degree) },
 		{ "experts", v->experts }, { "top_k", GC4_TOP_K }, { "moe_intermediate", v->moe_inter } };
 	SparkStatus status = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "dense_rows", &state->dense_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "shared_rows", &state->shared_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "local_experts", &state->local_experts));
-	if ( status == SPARK_STATUS_OK && SparkNamedPackConfigU32(&s->pack, "is_fp8", &state->is_fp8) != SPARK_STATUS_OK ) state->is_fp8 = 0u;
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "dense_rows", &state->dense_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "shared_rows", &state->shared_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "local_experts", &state->local_experts));
+	if ( status == SPARK_STATUS_OK && NamedNamedConfigU(&s->pack, "is_fp8", &state->is_fp8) != SPARK_STATUS_OK ) state->is_fp8 = 0u;
 	if ( status == SPARK_STATUS_OK && (state->dense_rows == 0u || state->shared_rows == 0u || state->local_experts == 0u) )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "gigachat4 pack needs nonzero dense_rows, shared_rows and local_experts");
 	return status;

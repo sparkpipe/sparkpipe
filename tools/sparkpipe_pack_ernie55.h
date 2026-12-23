@@ -28,10 +28,10 @@ static bool er_emit_moe_router(const ErCtx *ctx, const char *lpfx, uint32_t out_
     ok = ok && er_alloc_router(ctx->w, ctx->ckpt, s1, d1, rdim);
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.e_score_correction_bias", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.router_bias", out_l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.gate.routed_scaling_factor_param", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.router_scale", out_l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.fc1_latent_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.fc1_latent", out_l);
     ErSlice sl_fc1 = { c->moe_latent, H, 0u, c->moe_latent, 0u, H };
@@ -105,7 +105,7 @@ static bool er_emit_hca_comp(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, c->hidden, 0u, c->hca_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.ape", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_ape", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->swa * c->hca_dim, 0u, c->swa * c->hca_dim, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->swa * c->hca_dim, 0u, c->swa * c->hca_dim, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.norm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_norm", l);
     return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
@@ -139,7 +139,7 @@ static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.attn_sink", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_sink", l);
-    return ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
+    return ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
 }
 
 static bool er_emit_hca_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -187,10 +187,10 @@ static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) 
     ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, c->hidden, 0u, c->idx_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.k_norm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.k_norm.bias", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_k_bias", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.weights_proj.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
     ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
@@ -200,7 +200,7 @@ static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) 
         ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->fi, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
         snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.flashindexer_bias", lpfx);
         snprintf(d1, sizeof(d1), "layers.%u.fi_bias", l);
-        ok = ok && SpR1EmitF32(ctx->w, ctx->fi, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
+        ok = ok && SpREmitF(ctx->w, ctx->fi, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
     }
     return ok;
 }
@@ -247,10 +247,10 @@ static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     snprintf(s1, sizeof(s1), "%s.self_attn.kv_b_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.uk", l);
     snprintf(d2, sizeof(d2), "layers.%u.uv", l);
-    ok = ok && SpE55EmitDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->heads, h0, lh, c->mla_nope, c->mla_v, c->kv_lora);
+    ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->heads, h0, lh, c->mla_nope, c->mla_v, c->kv_lora);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.softmax_offset", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_sink", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.gate_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.o_gate", l);
     ErSlice sl_og = { c->heads * c->mla_v, c->q_lora, h0 * c->mla_v, lh * c->mla_v, 0u, c->q_lora };
@@ -336,15 +336,15 @@ static bool er_emit_rank_head(SpRankWriter *w, const ErCtx *base) {
                                      base->rank * lv, lv);
     ok = ok && SpInk2EmitBf16RowSlice(w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden,
                                       base->rank * lv, lv);
-    ok = ok && SpR1EmitF32(w, base->ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
+    ok = ok && SpREmitF(w, base->ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
     ok = ok && er_emit_rope_tables(w, c, true);
     ok = ok && SpEmitTranspose(w, base->ckpt, "model.mhc_contract.hc_head_fn", "mhc_contract_fn", hc_flat, c->hc_mult,
                                false);
-    ok = ok && SpR1EmitF32(w, base->ckpt, "model.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
+    ok = ok && SpREmitF(w, base->ckpt, "model.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
                            c->hc_mult, 0u);
-    ok = ok && SpR1EmitF32(w, base->ckpt, "model.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
-    ok = ok && SpR1EmitF32(w, base->ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
-    return ok && SpR1EmitF32(w, base->ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
+    ok = ok && SpREmitF(w, base->ckpt, "model.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
+    ok = ok && SpREmitF(w, base->ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
+    return ok && SpREmitF(w, base->ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
 }
 
 static bool er_finish_rank(SpRankWriter *w, const ErCtx *base, bool ok) {
@@ -510,17 +510,17 @@ static bool er_emit_mtp_head(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
     ok = ok && SpInk2EmitBf16RowSlice(w, ckpt, "model.embed_tokens.weight", "target.embed", c->vocab, c->hidden, 0u,
                                       c->vocab);
     ok = ok && SpInk2EmitBf16RowSlice(w, ckpt, "lm_head.weight", "target.head", c->vocab, c->hidden, 0u, c->vocab);
-    ok = ok && SpR1EmitF32(w, ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
-    ok = ok && SpR1EmitF32(w, ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
+    ok = ok && SpREmitF(w, ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
+    ok = ok && SpREmitF(w, ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
     ErSlice sl_fp = { c->hidden, c->mtp_taps * c->hidden, 0u, c->hidden, 0u, c->mtp_taps * c->hidden };
     ok = ok && er_emit_fp(w, ckpt, "model.mtp.feature_projection", "feature_projection", &sl_fp);
     ok = ok && SpR1EmitBf16Rows(w, ckpt, "model.mtp.feature_norm.weight", "feature_norm", c->hidden, 1u, 0u, c->hidden,
                                 true);
     ok = ok && SpEmitTranspose(w, ckpt, "model.mtp.mhc_contract.hc_head_fn", "mhc_contract_fn", hc_flat, c->hc_mult,
                                false);
-    ok = ok && SpR1EmitF32(w, ckpt, "model.mtp.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
+    ok = ok && SpREmitF(w, ckpt, "model.mtp.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
                            c->hc_mult, 0u);
-    ok = ok && SpR1EmitF32(w, ckpt, "model.mtp.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
+    ok = ok && SpREmitF(w, ckpt, "model.mtp.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
     ok = ok && SpR1EmitBf16Rows(w, ckpt, "model.mtp.norm.weight", "final_norm", c->hidden, 1u, 0u, c->hidden, true);
     ok = ok && SpEmitTranspose(w, ckpt, "model.mtp.markov_head.markov_w1.weight", "markov_w1", c->mtp_markov, c->vocab,
                                true);

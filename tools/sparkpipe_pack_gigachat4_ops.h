@@ -232,10 +232,10 @@ static bool g_emit_misc(const Gc4Ctx *ctx, uint32_t l)
 	bool ok = g_emit_ba(ctx, l) && g_emit_conv(ctx, l);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.A_log", l);
 	snprintf(d, sizeof(d), "layers.%u.gdn_a_log", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s, d, nv, v0, nv_loc, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s, d, nv, v0, nv_loc, 0u);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.dt_bias", l);
 	snprintf(d, sizeof(d), "layers.%u.gdn_dt_bias", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s, d, nv, v0, nv_loc, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s, d, nv, v0, nv_loc, 0u);
 	return ok && g_emit_gnorm(ctx, l);
 }
 
@@ -261,7 +261,7 @@ static bool g_load_fp8(const Gc4Ctx *ctx, const Gc4ExpSpec *sp, float *fv)
 		float *dst_e = fv + (size_t)e * sp->out_d * sp->in_d;
 		for (uint32_t r = 0u; r < sp->out_d; ++r) {
 			for (uint32_t col = 0u; col < sp->in_d; ++col) {
-				const float wv = SpFp8E4M3ToF32(wb[(size_t)r * sp->in_d + col]);
+				const float wv = SpEMF(wb[(size_t)r * sp->in_d + col]);
 				const float sv = sb[(size_t)r * sc_c + (col / SP_FP8_E4M3_GROUP)];
 				dst_e[(size_t)r * sp->in_d + col] = wv * sv;
 			}
@@ -285,7 +285,7 @@ static bool g_load_bf16(const Gc4Ctx *ctx, const Gc4ExpSpec *sp,
 		ok = SpR1CopyBf16Rows(ctx->ckpt, wn, sp->out_d, sp->in_d,
 			0u, sp->out_d, bb);
 		for (size_t k = 0u; ok && k < n_elem; ++k) {
-			fv[(size_t)e * n_elem + k] = SpBf16ToF32(bb[k]);
+			fv[(size_t)e * n_elem + k] = SpSpBfF(bb[k]);
 		}
 	}
 	gc4_free(bb);

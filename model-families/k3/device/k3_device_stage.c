@@ -137,14 +137,14 @@ static SparkStatus K3DeviceConfigure(void *raw, const SparkStageRunnerModelOpen 
 	const K3DeviceVariant *v = s->v;
 	uint32_t value = 0u;
 	const SparkDeviceStageConfigValue config[] = { { "hidden", K3_HIDDEN }, { "layers", K3_LAYERS }, { "vocab", K3_VOCAB },
-		{ "vocab_rows", SparkCeilDivU32(K3_VOCAB, v->tp_degree) }, { "experts", K3_EXPERTS }, { "local_experts", K3_EXPERTS }, { "top_k", K3_TOP_K },
+		{ "vocab_rows", SparkCeilDivWord(K3_VOCAB, v->tp_degree) }, { "experts", K3_EXPERTS }, { "local_experts", K3_EXPERTS }, { "top_k", K3_TOP_K },
 		{ "ffn_rows", v->dense_rows }, { "shared_rows", v->shared_rows }, { "moe_rows", v->moe_rows }, { "latent_rows", v->latent_slice } };
 	const SparkDeviceStageConfigValue idx_cfg[] = { { "index_topk", K3_INDEX_TOPK }, { "index_heads", K3_INDEX_HEADS }, { "index_dim", K3_INDEX_DIM } };
 	SparkStatus status = SparkDeviceStageExpectConfig(&s->base.stage, config, sizeof(config) / sizeof(config[0]));
 	(void)request;
 	if ( status == SPARK_STATUS_OK && v->has_indexer != 0u )
 		status = SparkDeviceStageExpectConfig(&s->base.stage, idx_cfg, sizeof(idx_cfg) / sizeof(idx_cfg[0]));
-	else if ( status == SPARK_STATUS_OK && SparkNamedPackConfigU32(&s->base.stage.pack, "index_topk", &value) == SPARK_STATUS_OK )
+	else if ( status == SPARK_STATUS_OK && NamedNamedConfigU(&s->base.stage.pack, "index_topk", &value) == SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_TARGET_MISMATCH,
 			"the pack carries the MLA indexer (Kimi K3.1 Pro): open it as kimi-k3.1-pro, not kimi-k3");
 	if ( status == SPARK_STATUS_OK && v->has_indexer != 0u )

@@ -41,7 +41,7 @@ static void K3ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKv
 		SparkStageKvSetIndex(kv, (uint64_t)SPARK_K3_KV_PAGE_SLOTS * SPARK_K3_KV_INDEX_KEY_DIMENSION * SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR,
 			SPARK_K3_KV_MLA_LAYER_COUNT, SPARK_K3_KV_INDEX_KEY_DIMENSION, SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR);
 	if ( tp_degree > 1u )
-		kv->context_shard = SparkK3KvShardContext(tp_rank, tp_degree);
+		kv->context_shard = K3KvContext(tp_rank, tp_degree);
 }
 
 static const SparkStageServingModel K3StageServing =

@@ -25,8 +25,8 @@ static void TestBuckets(void)
 	assert(SparkSpeculationFrameContextBucket(1u) == 0u && SparkSpeculationFrameContextBucket(2048u) == 0u && SparkSpeculationFrameContextBucket(4096u) == 1u);
 	assert(SparkSpeculationFrameContextBucket(1u << 30) == SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
 	assert(SparkSpeculationFrameContextBucket(UINT32_MAX) == SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
-	assert(SparkCeilDivU32(0u,16u) == 0u && SparkCeilDivU32(5u,0u) == 0u && SparkCeilDivU32(0xFFFFFFFFu,16u) == 0x10000000u);
-	assert(SparkCeilDivU64(0u,16u) == 0u && SparkCeilDivU64(5u,0u) == 0u && SparkCeilDivU64(UINT64_MAX,16u) == 0x1000000000000000ull);
+	assert(SparkCeilDivWord(0u,16u) == 0u && SparkCeilDivWord(5u,0u) == 0u && SparkCeilDivWord(0xFFFFFFFFu,16u) == 0x10000000u);
+	assert(SparkCeilDivWide(0u,16u) == 0u && SparkCeilDivWide(5u,0u) == 0u && SparkCeilDivWide(UINT64_MAX,16u) == 0x1000000000000000ull);
 }
 
 static void TestHazard(void)

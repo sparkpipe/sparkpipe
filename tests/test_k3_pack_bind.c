@@ -317,7 +317,7 @@ static int32_t TestK3ModuleSlices(const char *path)
 	failures += TestK3Check(SparkK3ModuleInitialize(&state, path, 1u, 4u) ==
 		SPARK_STATUS_VALIDATION_FAILED, "a shifted slice is refused");
 	spec = TestK3Spec(SPARK_K3_MODEL_LAYER_COUNT - 4u, 4u);
-	SparkK3PoolSizingForSlice(spec.first_layer, spec.layers, &expected);
+	K3SlicePoolSizing(spec.first_layer, spec.layers, &expected);
 	failures += TestK3Check(TestK3WritePack(path, &spec) &&
 		SparkK3ModuleInitialize(&state, path, SPARK_K3_MODULE_DERIVE_SLICE,
 		SPARK_K3_MODULE_DERIVE_SLICE) == SPARK_STATUS_OK && state.bound_count == 4u &&
@@ -356,7 +356,7 @@ static int32_t TestK3RealPack(const char *path)
 		return(1);
 	first_layer = state.first_layer;
 	layer_count = state.layer_count;
-	SparkK3PoolSizingForSlice(first_layer, layer_count, &expected);
+	K3SlicePoolSizing(first_layer, layer_count, &expected);
 	failures += TestK3Check(state.pack.config.hidden == SPARK_K3_MODEL_HIDDEN_DIMENSION &&
 		state.pack.config.experts == SPARK_K3_MODEL_MOE_EXPERT_COUNT &&
 		state.pack.config.kda_heads == SPARK_K3_MODEL_KDA_HEAD_COUNT,

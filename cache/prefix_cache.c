@@ -1159,7 +1159,7 @@ static SparkStatus cache_reserve_prompt_internal(SparkPrefixCache *cache,
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
 
-    block_count = SparkCeilDivU32(token_count, cache->block_token_count);
+    block_count = SparkCeilDivWord(token_count, cache->block_token_count);
     if (reservation->logical_block_indices != 0 && reservation->logical_block_capacity < block_count)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 
@@ -1401,7 +1401,7 @@ static SparkStatus cache_commit_prompt_internal(SparkPrefixCache *cache,
     }
     if (status == SPARK_STATUS_OK && lookup != 0) {
         lookup->matched_token_count = lookup->next_token_index = token_count;
-        lookup->matched_block_count = SparkCeilDivU32(token_count,cache->block_token_count);
+        lookup->matched_block_count = SparkCeilDivWord(token_count,cache->block_token_count);
         lookup->last_block_hash = reservation.last_block_hash;
     }
     return status;
@@ -1430,7 +1430,7 @@ SparkStatus SparkPrefixLogicalBlockTable(SparkPrefixCache *cache, uint64_t seque
     if (status != SPARK_STATUS_OK) return status;
     if (sequence_id == 0u || token_count == 0u || logical_block_indices == 0 || logical_block_count_out == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    block_count = SparkCeilDivU32(token_count, cache->block_token_count);
+    block_count = SparkCeilDivWord(token_count, cache->block_token_count);
     if (logical_block_capacity < block_count) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     for (block_index = 0u; block_index < block_count; ++block_index) {
         SparkPrefixCacheSequenceBinding *binding;

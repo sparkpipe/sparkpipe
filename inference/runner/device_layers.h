@@ -456,7 +456,7 @@ SparkStatus SparkDeviceGatedFfnLimits(SparkDeviceStage *stage, SparkDeviceQueue 
 	uint32_t activation, float limit, float up_limit,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch,
 		SparkTensor normed, SparkTensor output);
-SparkStatus SparkDeviceGatedFfnF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation,
+SparkStatus DeviceGatedFfnF(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation,
 	float limit,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch,
 		SparkTensor normed, SparkTensor output);

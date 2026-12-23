@@ -76,7 +76,7 @@ typedef struct MsDsState
 	DsparkRingPool ring; uint64_t frames, rows;
 } MsDsState;
 
-static float MsDsBf16ToF32(uint16_t bits)
+static float MsDsBfF(uint16_t bits)
 {
 	const uint32_t u = ((uint32_t)bits) << 16u;
 	float v = 0.0f; memcpy(&v, &u, sizeof(v));
@@ -94,7 +94,7 @@ static SparkStatus MsDsPrecomputeGate(const uint16_t *dev_gate, float *dev_ab, S
 	{
 		for ( uint32_t i = 0u; i < MSDS_HIDDEN; i++ )
 		{
-			const double w = (double)MsDsBf16ToF32(h_raw[i]) / MSDS_RES_TEMP;
+			const double w = (double)MsDsBfF(h_raw[i]) / MSDS_RES_TEMP;
 			const double beta = 1.0 / (1.0 + exp(-w));
 			const double one_m_beta = 1.0 / (1.0 + exp(w));
 			const double sq = one_m_beta * (1.0 + beta);

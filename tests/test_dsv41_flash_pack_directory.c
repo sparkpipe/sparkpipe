@@ -27,7 +27,7 @@ static uint64_t Place(SparkDsv41FlashStagePackEntry *entry, uint32_t kind, uint3
 	SparkDsv41FlashStagePackTensorShape shape;
 	memset(entry, 0, sizeof(*entry));
 	memset(&shape, 0, sizeof(shape));
-	if ( SparkDsv41FlashStagePackExpectedShape(kind, SPARK_WEIGHT_CODEC_MXFP4_E2M1, tp, flags, &shape) == 0u )
+	if ( Dsv41ExpectedShape(kind, SPARK_WEIGHT_CODEC_MXFP4_E2M1, tp, flags, &shape) == 0u )
 	{
 		fprintf(stderr, "FAIL tensor kind %u has no expected shape in the pack contract\n", kind);
 		exit(1);
@@ -41,9 +41,9 @@ static uint64_t Place(SparkDsv41FlashStagePackEntry *entry, uint32_t kind, uint3
 	entry->rows = shape.rows;
 	entry->columns = shape.columns;
 	entry->payload_offset = cursor;
-	entry->payload_bytes = SparkDsv41FlashStagePackExpectedPayloadBytes(&shape);
+	entry->payload_bytes = Dsv41PayloadBytes(&shape);
 	cursor = Align(cursor + entry->payload_bytes);
-	entry->scale_bytes = SparkDsv41FlashStagePackExpectedScaleBytes(&shape);
+	entry->scale_bytes = Dsv41ScaleBytes(&shape);
 	if ( entry->scale_bytes != 0u )
 	{
 		entry->scale_offset = cursor;
@@ -60,7 +60,7 @@ static uint32_t BuildFor(SparkDsv41FlashStagePackHeader *header, SparkDsv41Flash
 	uint64_t cursor;
 	for ( layer = 0u; layer < SPARK_DSV41_FLASH_MODEL_LAYER_COUNT; layer++ )
 		for ( kind = 0u; kind < SPARK_DSV41_FLASH_STAGEPACK_TENSOR_KIND_COUNT; kind++ )
-			if ( SparkDsv41FlashStagePackKindInLayer(kind, layer) != 0u )
+			if ( Dsv41KindInLayer(kind, layer) != 0u )
 				count++;
 	count += 3u;
 	memset(header, 0, sizeof(*header));
@@ -75,7 +75,7 @@ static uint32_t BuildFor(SparkDsv41FlashStagePackHeader *header, SparkDsv41Flash
 		cursor = Place(&entries[count++], globals[kind], SPARK_DSV41_FLASH_STAGEPACK_GLOBAL_LAYER, cursor, tp, flags);
 	for ( layer = 0u; layer < SPARK_DSV41_FLASH_MODEL_LAYER_COUNT; layer++ )
 		for ( kind = 0u; kind < SPARK_DSV41_FLASH_STAGEPACK_TENSOR_KIND_COUNT; kind++ )
-			if ( SparkDsv41FlashStagePackKindInLayer(kind, layer) != 0u )
+			if ( Dsv41KindInLayer(kind, layer) != 0u )
 				cursor = Place(&entries[count++], kind, layer, cursor, tp, flags);
 	header->file_bytes = cursor;
 	return count;
@@ -97,7 +97,7 @@ static uint32_t Find(const SparkDsv41FlashStagePackEntry *entries, uint32_t coun
 static int32_t Run(const SparkDsv41FlashStagePackHeader *header, const SparkDsv41FlashStagePackEntry *entries)
 {
 	uint32_t at = 0u;
-	return SparkDsv41FlashStagePackDirectoryCheck(header, entries, &at);
+	return Dsv41DirCheck(header, entries, &at);
 }
 
 #define CONTRACT_HEX "00112233445566778899aabbccddeeff102132435465768798a9bacbdcedfe0f"
@@ -176,7 +176,7 @@ static void BuildEngram(SparkDsv41FlashStagePackHeader *engram, SparkDsv41FlashS
 static int32_t RunEngram(const SparkDsv41FlashStagePackEntry *entries, uint64_t file_bytes, uint32_t *at)
 {
 	*at = UINT32_MAX;
-	return SparkDsv41FlashEngramDirectoryCheck(entries, file_bytes, at);
+	return Dsv41EngramDirOk(entries, file_bytes, at);
 }
 
 static void TestIdentityAndEngram(const SparkDsv41FlashStagePackHeader *built)
@@ -185,55 +185,55 @@ static void TestIdentityAndEngram(const SparkDsv41FlashStagePackHeader *built)
 	SparkDsv41FlashStagePackEntry clean[SPARK_DSV41_FLASH_ENGRAM_TENSOR_COUNT], entries[SPARK_DSV41_FLASH_ENGRAM_TENSOR_COUNT];
 	uint32_t at;
 	BuildIdentity(&pack);
-	Check(SparkDsv41FlashStagePackIdentityCheck(&pack, CONTRACT_HEX) == 0, "a pack carrying the compiled contract, a revision and both source digests passes");
+	Check(Dsv41IdentityCheck(&pack, CONTRACT_HEX) == 0, "a pack carrying the compiled contract, a revision and both source digests passes");
 	edited = pack;
 	edited.contract_sha256[31] ^= 1u;
-	Check(SparkDsv41FlashStagePackIdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT, "a contract digest one bit off is refused");
-	Check(SparkDsv41FlashStagePackIdentityCheck(&pack, "00112233") == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT, "a short compiled contract is refused");
-	Check(SparkDsv41FlashStagePackIdentityCheck(&pack, "00112233445566778899AABBCCDDEEFF102132435465768798A9BACBDCEDFE0F") == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT,
+	Check(Dsv41IdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT, "a contract digest one bit off is refused");
+	Check(Dsv41IdentityCheck(&pack, "00112233") == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT, "a short compiled contract is refused");
+	Check(Dsv41IdentityCheck(&pack, "00112233445566778899AABBCCDDEEFF102132435465768798A9BACBDCEDFE0F") == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT,
 		"a compiled contract that is not lowercase hex is refused");
 	edited = pack;
 	edited.model_revision[0] = '\0';
-	Check(SparkDsv41FlashStagePackIdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "a pack with no model revision is refused");
+	Check(Dsv41IdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "a pack with no model revision is refused");
 	edited = pack;
 	memset(edited.model_revision, 'a', sizeof(edited.model_revision));
-	Check(SparkDsv41FlashStagePackIdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "an unterminated model revision is refused");
+	Check(Dsv41IdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "an unterminated model revision is refused");
 	edited = pack;
 	memset(edited.source_config_sha256, 0, sizeof(edited.source_config_sha256));
-	Check(SparkDsv41FlashStagePackIdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "a zero source config digest is refused");
+	Check(Dsv41IdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "a zero source config digest is refused");
 	edited = pack;
 	memset(edited.pack_recipe_sha256, 0, sizeof(edited.pack_recipe_sha256));
-	Check(SparkDsv41FlashStagePackIdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "a zero pack recipe digest is refused");
+	Check(Dsv41IdentityCheck(&edited, CONTRACT_HEX) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY, "a zero pack recipe digest is refused");
 
 	BuildEngram(&engram, clean, &pack);
-	Check(SparkDsv41FlashEngramHeaderCheck(&engram, &pack, ENGRAM_RANK, engram.file_bytes) == 0, "this rank's engram shard of the pack's checkpoint passes");
+	Check(Dsv41EngramHdrOk(&engram, &pack, ENGRAM_RANK, engram.file_bytes) == 0, "this rank's engram shard of the pack's checkpoint passes");
 	Check(RunEngram(clean, engram.file_bytes, &at) == 0, "an engram directory laid out as the shard cutter writes it passes");
 	shard = engram;
 	shard.magic ^= 1u;
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "a wrong magic is refused");
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "a wrong magic is refused");
 	shard = engram;
 	shard.format_version = 2u;
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "another shard format is refused");
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "another shard format is refused");
 	shard = engram;
 	shard.tensor_count = 7u;
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "a shard of seven tensors is refused");
-	Check(SparkDsv41FlashEngramHeaderCheck(&engram, &pack, ENGRAM_RANK, engram.file_bytes - 1u) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER,
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "a shard of seven tensors is refused");
+	Check(Dsv41EngramHdrOk(&engram, &pack, ENGRAM_RANK, engram.file_bytes - 1u) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER,
 		"a shard file one byte short of its header's size is refused");
 	shard = engram;
 	shard.directory_offset = engram.file_bytes;
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "a directory past the file is refused");
-	Check(SparkDsv41FlashEngramHeaderCheck(&engram, &pack, ENGRAM_RANK + 1u, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_RANK,
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_HEADER, "a directory past the file is refused");
+	Check(Dsv41EngramHdrOk(&engram, &pack, ENGRAM_RANK + 1u, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_RANK,
 		"another rank's shard (equal row counts on ranks 0-14) is refused");
 	shard = engram;
 	shard.tp_degree = 8u;
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_RANK, "a shard cut for another degree is refused");
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_RANK, "a shard cut for another degree is refused");
 	shard = engram;
 	shard.model_revision[39] = shard.model_revision[39] == '0' ? '1' : '0';
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_CHECKPOINT,
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_CHECKPOINT,
 		"a shard of another model revision is refused");
 	shard = engram;
 	shard.source_config_sha256[0] ^= 1u;
-	Check(SparkDsv41FlashEngramHeaderCheck(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_CHECKPOINT,
+	Check(Dsv41EngramHdrOk(&shard, &pack, ENGRAM_RANK, engram.file_bytes) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_CHECKPOINT,
 		"a shard of another source config is refused");
 
 	memcpy(entries, clean, sizeof(clean));
@@ -320,7 +320,7 @@ int main(void)
 	memcpy(entries, clean, sizeof(clean));
 	{
 		SparkDsv41FlashStagePackTensorShape shape;
-		SparkDsv41FlashStagePackExpectedShape(SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_K_NORM, SPARK_WEIGHT_CODEC_MXFP4_E2M1, 16u, 0u, &shape);
+		Dsv41ExpectedShape(SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_K_NORM, SPARK_WEIGHT_CODEC_MXFP4_E2M1, 16u, 0u, &shape);
 		entries[sink].layer_index = swa;
 		entries[sink].tensor_kind = SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_K_NORM;
 		entries[sink].payload_type = shape.payload_type;
@@ -329,7 +329,7 @@ int main(void)
 		entries[sink].group_count = shape.group_count;
 		entries[sink].rows = shape.rows;
 		entries[sink].columns = shape.columns;
-		Check(entries[sink].payload_bytes == SparkDsv41FlashStagePackExpectedPayloadBytes(&shape), "the sinks and the indexer key norm are the same size");
+		Check(entries[sink].payload_bytes == Dsv41PayloadBytes(&shape), "the sinks and the indexer key norm are the same size");
 		Check(Run(&header, entries) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_LAYER, "a well-formed indexer tensor in an SWA-only layer is refused");
 	}
 

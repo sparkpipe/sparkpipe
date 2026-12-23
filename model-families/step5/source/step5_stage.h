@@ -358,7 +358,7 @@ static inline SparkStatus Step5KeepRows(void *model, const SparkStageRunnerStep 
 	const SparkStatus st = CudaStageKeepRowsCheck(b, step, kept);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( step->tree != 0u )
-		return CudaStageKeepMoveViewsC(STEP5_PAGE_SLOTS, STEP5_KV_PAGE_BYTES, STEP5_KV_SLOT_BYTES, b, s->kv_views, STEP5_LAYERS, 2u * STEP5_KV_WIDTH, STEP5_VERIFY_ROWS, step, kept, stream, false);
+		return CudaMoveViewsC(STEP5_PAGE_SLOTS, STEP5_KV_PAGE_BYTES, STEP5_KV_SLOT_BYTES, b, s->kv_views, STEP5_LAYERS, 2u * STEP5_KV_WIDTH, STEP5_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
 
@@ -465,7 +465,7 @@ static inline SparkStatus Step5ConfigFn(void *model, const SparkStageRunnerConfi
 		{ "intermediate", STEP5_DENSE_INTER }, { "moe_intermediate", STEP5_MOE_INTER } };
 	const SparkStatus st = CUDA_STAGE_PACK_EXPECT(STEP5_TAG, &s->pack_state.pack, checks);
 	if ( st != SPARK_STATUS_OK ) return st;
-	s->mtp_layers = 0u; (void)SparkNamedPackConfigU32(&s->pack_state.pack, "mtp_layers", &s->mtp_layers);
+	s->mtp_layers = 0u; (void)NamedNamedConfigU(&s->pack_state.pack, "mtp_layers", &s->mtp_layers);
 	if ( s->mtp_layers > STEP5_MTP_LAYERS ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	const uint32_t slots = Step5BaseC(s)->slots;
 	s->csa_max_regions = slots <= 4u ? 16384u : (slots <= 16u ? 4096u : 1024u);

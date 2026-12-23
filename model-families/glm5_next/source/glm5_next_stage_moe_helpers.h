@@ -289,7 +289,7 @@ static inline int32_t gm_large_fast(const Glm5nMoeCtx *ctx) {
     const Glm5NextLayerBuffers *b = ctx->b;
     const uint32_t mean = (ctx->packed + G5N_EXPERTS - 1u) / G5N_EXPERTS;
     int32_t st;
-    if (Glm5NextStreamExpertsC(ctx->fmt, b, ctx->rows, G5N_STREAM_EXPERT_ROWS)) {
+    if (GlmStreamExpertsC(ctx->fmt, b, ctx->rows, G5N_STREAM_EXPERT_ROWS)) {
         st = gm_mma_up(ctx, mean);
     } else {
         st = gm_exact_up(ctx);
@@ -297,7 +297,7 @@ static inline int32_t gm_large_fast(const Glm5nMoeCtx *ctx) {
     if (st != LM_LAUNCH_OK) {
         return st;
     }
-    if (Glm5NextStreamExpertsC(ctx->fmt, b, ctx->rows, G5N_STREAM_EXPERT_W2_ROWS)) {
+    if (GlmStreamExpertsC(ctx->fmt, b, ctx->rows, G5N_STREAM_EXPERT_W2_ROWS)) {
         st = gm_mma_down(ctx, mean);
     } else {
         st = gm_exact_down(ctx);
@@ -363,7 +363,7 @@ static inline GmGemmDesc gm_make_desc(const Glm5nMoeCtx *ctx, uint32_t is_down) 
     d.src = is_down ? b->intermediate_bf16 : b->normed_bf16;
     d.dst = is_down ? b->expert_out_bf16 : b->gate_up_bf16;
     d.tag = is_down ? "w2" : "w1";
-    d.sc = LmWeightCodecScaleTensorC(ctx->codec,
+    d.sc = LmScaleTensorC(ctx->codec,
         is_down ? b->expert_w2_scale : b->expert_w1_scale, G5N_EXPERTS, d.out_dim, d.in_dim);
     return d;
 }
@@ -374,7 +374,7 @@ static inline int32_t gm_gemm_step(const Glm5nMoeCtx *ctx, uint32_t is_down) {
     const uint32_t thresh = is_down ? G5N_STREAM_EXPERT_W2_ROWS : G5N_STREAM_EXPERT_ROWS;
     const uint32_t *tok = is_down ? 0 : b->route_source_token;
     int32_t st;
-    if (Glm5NextStreamExpertsC(ctx->fmt, b, ctx->rows, thresh)) {
+    if (GlmStreamExpertsC(ctx->fmt, b, ctx->rows, thresh)) {
         st = LmStreamGemmGroupedC(ctx->fmt, d.wt, d.sc, d.src, d.dst, b->group_row_offset, tok,
             G5N_EXPERTS, ctx->packed, d.in_dim, d.out_dim, ctx->sms, ctx->stream);
         if (st == LM_LAUNCH_ERR_SHAPE) {

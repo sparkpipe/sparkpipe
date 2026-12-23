@@ -77,7 +77,7 @@ static SparkStatus NemHConfigure(void *raw, const SparkStageRunnerModelOpen *req
 		char key[32];
 		uint32_t bits = 0u;
 		snprintf(key, sizeof(key), "layer_types_%u", w);
-		if ( SparkNamedPackConfigU32(&s->pack, key, &bits) == SPARK_STATUS_OK )
+		if ( NamedNamedConfigU(&s->pack, key, &bits) == SPARK_STATUS_OK )
 			for ( uint32_t b = 0u; b < 16u && w * 16u + b < v->layers; b++ )
 				state->block_types[w * 16u + b] = (uint8_t)((bits >> (2u * b)) & 3u);
 	}

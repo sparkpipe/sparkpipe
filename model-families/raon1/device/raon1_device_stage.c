@@ -85,7 +85,7 @@ static SparkStatus Raon1Configure(void *raw, const SparkStageRunnerModelOpen *re
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab", R1_VOCAB } };
 	SparkStatus st = SparkDeviceStageExpectConfig(s, cfg, 3u);
-	if ( st == SPARK_STATUS_OK && SparkNamedPackConfigU32(&s->pack, "rda_mask", &state->rda_mask) == SPARK_STATUS_OK )
+	if ( st == SPARK_STATUS_OK && NamedNamedConfigU(&s->pack, "rda_mask", &state->rda_mask) == SPARK_STATUS_OK )
 	{
 		uint32_t rc = 0u;
 		for ( uint32_t i = 0u; i < v->layers; i++ ) if ( ((state->rda_mask >> i) & 1u) != 0u ) rc++;

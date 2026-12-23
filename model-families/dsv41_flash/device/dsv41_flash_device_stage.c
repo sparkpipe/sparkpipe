@@ -85,7 +85,7 @@ typedef struct D41State
 	_Atomic uint32_t engram_error;
 	D41EngramTable engram[DD_ENGRAMS];
 	SparkNamedPack engram_pack;
-	int engram_fd;
+	int32_t engram_fd;
 	void *engram_map;
 	uint64_t engram_bytes;
 } D41State;
@@ -177,13 +177,13 @@ static SparkStatus D41Configure(void *raw, const SparkStageRunnerModelOpen *requ
 	D41State *s = (D41State *)raw;
 	const D41Variant *v = s->v;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", DD_HIDDEN }, { "layers", DD_LAYERS }, { "vocab", DD_VOCAB },
-		{ "vocab_rows", SparkCeilDivU32(DD_VOCAB, v->tp_degree) }, { "heads", v->heads }, { "experts", DD_EXPERTS }, { "local_experts", v->local_experts },
+		{ "vocab_rows", SparkCeilDivWord(DD_VOCAB, v->tp_degree) }, { "heads", v->heads }, { "experts", DD_EXPERTS }, { "local_experts", v->local_experts },
 		{ "top_k", DD_TOP_K }, { "shared_rows", v->shared_rows } };
 	SparkStatus status = SparkDeviceStageExpectConfig(&s->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));
 	(void)request;
-	if ( status == SPARK_STATUS_OK && (SparkNamedPackConfigU32(&s->base.stage.pack, "engram_pad", &s->engram_pad) != SPARK_STATUS_OK ||
-		SparkNamedPackConfigU32(&s->base.stage.pack, "engram_rows_0", &s->engram_rows[0]) != SPARK_STATUS_OK ||
-		SparkNamedPackConfigU32(&s->base.stage.pack, "engram_rows_1", &s->engram_rows[1]) != SPARK_STATUS_OK) )
+	if ( status == SPARK_STATUS_OK && (NamedNamedConfigU(&s->base.stage.pack, "engram_pad", &s->engram_pad) != SPARK_STATUS_OK ||
+		NamedNamedConfigU(&s->base.stage.pack, "engram_rows_0", &s->engram_rows[0]) != SPARK_STATUS_OK ||
+		NamedNamedConfigU(&s->base.stage.pack, "engram_rows_1", &s->engram_rows[1]) != SPARK_STATUS_OK) )
 		status = SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks the engram pad id or table rows");
 	return status;
 }
@@ -195,7 +195,7 @@ static SparkStatus D41AfterReserve(void *raw, const SparkStageRunnerModelOpen *r
 	const char *rank_path = request->configuration->rank_pack_path, *slash = strrchr(rank_path, '/');
 	char path[1024], name[64];
 	uint32_t rows[DD_ENGRAMS] = { 0u, 0u };
-	if ( snprintf(path, sizeof(path), "%.*s%s", slash != 0 ? (int)(slash - rank_path) + 1 : 0, rank_path, "dsv41_flash.engram.pack") >= (int)sizeof(path) )
+	if ( snprintf(path, sizeof(path), "%.*s%s", slash != 0 ? (int32_t)(slash - rank_path) + 1 : 0, rank_path, "dsv41_flash.engram.pack") >= (int32_t)sizeof(path) )
 		return SparkDeviceStageRefuse(st, SPARK_STATUS_INVALID_ARGUMENT, "the engram table path is too long");
 	if ( SparkNamedPackOpen(path, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, DD_ALIGNMENT, &s->engram_pack) != SPARK_STATUS_OK )
 	{
@@ -204,8 +204,8 @@ static SparkStatus D41AfterReserve(void *raw, const SparkStageRunnerModelOpen *r
 	}
 	s->engram_open = 1u;
 	s->engram_bytes = s->engram_pack.file_bytes;
-	if ( SparkNamedPackConfigU32(&s->engram_pack, "engram_rows_0", &rows[0]) != SPARK_STATUS_OK ||
-		SparkNamedPackConfigU32(&s->engram_pack, "engram_rows_1", &rows[1]) != SPARK_STATUS_OK ||
+	if ( NamedNamedConfigU(&s->engram_pack, "engram_rows_0", &rows[0]) != SPARK_STATUS_OK ||
+		NamedNamedConfigU(&s->engram_pack, "engram_rows_1", &rows[1]) != SPARK_STATUS_OK ||
 		rows[0] != s->engram_rows[0] || rows[1] != s->engram_rows[1] )
 		return SparkDeviceStageRefuse(st, SPARK_STATUS_TARGET_MISMATCH, "the engram tables are not this checkpoint's two engram modules");
 	if ( (s->engram_fd = open(path, O_RDONLY)) < 0 ) return SparkDeviceStageRefuse(st, SPARK_STATUS_IO_ERROR, "cannot read the engram tables");
@@ -432,7 +432,7 @@ static SparkStatus D41LayerRows(void *raw, void *raw_frame, uint32_t index) { (v
 static uint32_t D41HasRows(const void *raw_frame) { return ((const SparkDeviceFrame *)raw_frame)->t.rows != 0u ? 1u : 0u; }
 static SparkStatus D41Tap(void *raw, void *raw_frame, uint32_t index) { (void)raw; (void)raw_frame; (void)index; return SPARK_STATUS_OK; }
 static void D41LayerEnd(void *raw, void *raw_frame, uint32_t index, SparkStatus status)
-{ (void)raw_frame; if ( status != SPARK_STATUS_OK ) fprintf(stderr, "%s: layer %u failed status=%d\n", ((D41State *)raw)->base.shape.tag, index, (int)status); }
+{ (void)raw_frame; if ( status != SPARK_STATUS_OK ) fprintf(stderr, "%s: layer %u failed status=%d\n", ((D41State *)raw)->base.shape.tag, index, (int32_t)status); }
 
 static SparkStatus D41Engram(void *raw, void *raw_frame, uint32_t which)
 {
@@ -443,7 +443,7 @@ static SparkStatus D41Engram(void *raw, void *raw_frame, uint32_t which)
 	const SparkGateParams gate = { .rows = rows, .streams = DD_STREAMS, .width = DD_HIDDEN, .epsilon = DD_EPSILON, .floor = 1e-6f };
 	SparkTensor kv = s->engram_local;
 	SparkStatus status = D41CheckEngramError(s);
-	SPARK_TRY(status, SparkOpsNgramGatherE8m0(s->base.stage.ops, f->queue, SparkTensorAt(&s->engram_local_ids, 0u, p.table_rows * sizeof(int64_t)),
+	SPARK_TRY(status, OpsGatherEM(s->base.stage.ops, f->queue, SparkTensorAt(&s->engram_local_ids, 0u, p.table_rows * sizeof(int64_t)),
 		D41EngramSlice(&s->engram_payload, which, DD_ENGRAM_COLUMNS * DD_ENGRAM_DIM, max_rows, rows),
 		D41EngramSlice(&s->engram_scale, which, DD_ENGRAM_COLUMNS * DD_ENGRAM_SCALES, max_rows, rows), s->engram_embed, &p));
 	SPARK_TRY(status, D41Qdq(s, f, s->engram_embed, s->engram_embed, DD_ENGRAM_EMBED, SPARK_QDQ_FP8));
@@ -484,8 +484,8 @@ static SparkStatus D41Compress(D41State *s, const SparkDeviceFrame *f, uint32_t 
 	const SparkCompressParams p = { .rows = f->t.rows, .sequences = f->t.sequences.sequences, .width = DD_HEAD_DIM, .ratio = ratio, .state_stride = 2u * DD_HEAD_DIM, .commit = f->t.sequences.commit };
 	const SparkIndexerShape shape = D41IndexShape(ratio);
 	SparkIndexerCache cache;
-	SparkStatus status = SparkDeviceStageLinearF32(&s->base.stage, f->queue, s->normed, l->c_kv, ckv, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
-	if ( status == SPARK_STATUS_OK && ratio == 2u ) status = SparkDeviceStageLinearF32(&s->base.stage, f->queue, s->normed, l->c_gate, csc, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
+	SparkStatus status = DeviceDeviceLinearF(&s->base.stage, f->queue, s->normed, l->c_kv, ckv, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
+	if ( status == SPARK_STATUS_OK && ratio == 2u ) status = DeviceDeviceLinearF(&s->base.stage, f->queue, s->normed, l->c_gate, csc, f->t.rows, DD_HIDDEN, DD_HEAD_DIM);
 	SPARK_TRY(status, SparkOpsKvCompress(s->base.stage.ops, f->queue, ckv, csc, ratio == 2u ? SparkDeviceStageRecurrent(&s->base.stage, 0u, cache_id) : ckv, &f->t.sequences, f->t.positions, s->pooled, &p));
 	SPARK_TRY(status, D41Norm(s, f, s->pooled, l->c_norm, s->latent, DD_HEAD_DIM));
 	SPARK_TRY(status, SparkDeviceLinear(&s->base.stage, f->queue, s->latent, DD_HEAD_DIM, l->idx_k, s->index_key, DD_INDEX_DIM, f->t.rows, DD_HEAD_DIM, DD_INDEX_DIM));
@@ -630,7 +630,7 @@ static SparkStatus D41Attention(void *raw, void *raw_frame, uint32_t i)
 static SparkStatus D41AttentionReduce(void *raw, void *raw_frame, uint32_t i)
 { D41State *s = (D41State *)raw; const SparkDeviceFrame *f = (const SparkDeviceFrame *)raw_frame; (void)i; return SparkDeviceStageAllReduce(&s->base.stage, f->queue, s->partial, f->t.rows); }
 static SparkStatus D41HyperPost(void *raw, void *raw_frame, D41Part part)
-{ D41State *s = (D41State *)raw; const SparkDeviceFrame *f = (const SparkDeviceFrame *)raw_frame; const SparkHcParams p = D41HcParams(f); (void)part; return SparkOpsHcPostCombF32(s->base.stage.ops, f->queue, s->streams, s->post, s->comb, s->partial, &p); }
+{ D41State *s = (D41State *)raw; const SparkDeviceFrame *f = (const SparkDeviceFrame *)raw_frame; const SparkHcParams p = D41HcParams(f); (void)part; return OpsPostCombF(s->base.stage.ops, f->queue, s->streams, s->post, s->comb, s->partial, &p); }
 static SparkStatus D41Finish(void *raw, void *raw_frame, uint32_t i)
 { D41State *s = (D41State *)raw; const SparkDeviceFrame *f = (const SparkDeviceFrame *)raw_frame; SparkDeviceStageLayerDone(&s->base.stage, i); return SparkDeviceStageDumpRows(&s->base.stage, f->queue, &f->t, s->streams, DD_RESIDUAL, i); }
 

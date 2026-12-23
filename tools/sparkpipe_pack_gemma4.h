@@ -238,7 +238,7 @@ static bool g4_emit_moe_meta(const SpG4EmitCtx *ctx, uint32_t l) {
         uint32_t len = (i == 1u) ? c->experts : c->hidden;
         snprintf(s, sizeof(s), "%slayers.%u.%s", c->pfx, l, f32_pairs[i][0]);
         snprintf(d, sizeof(d), "layers.%u.%s", l, f32_pairs[i][1]);
-        if (!SpR1EmitF32(ctx->w, ctx->ckpt, s, d, len, 0u, len, 0u)) {
+        if (!SpREmitF(ctx->w, ctx->ckpt, s, d, len, 0u, len, 0u)) {
             return false;
         }
     }
@@ -320,7 +320,7 @@ static bool g4_emit_layer_norms(const SpG4EmitCtx *ctx, uint32_t l) {
     if (c->has_scalar) {
         snprintf(s, sizeof(s), "%slayers.%u.layer_scalar", c->pfx, l);
         snprintf(d, sizeof(d), "layers.%u.layer_scalar", l);
-        if (!SpR1EmitF32(ctx->w, ctx->ckpt, s, d, 1u, 0u, 1u, 0u)) {
+        if (!SpREmitF(ctx->w, ctx->ckpt, s, d, 1u, 0u, 1u, 0u)) {
             return false;
         }
     }
@@ -329,12 +329,12 @@ static bool g4_emit_layer_norms(const SpG4EmitCtx *ctx, uint32_t l) {
     }
     snprintf(s, sizeof(s), "%slayers.%u.self_attn.q_norm.weight", c->pfx, l);
     snprintf(d, sizeof(d), "layers.%u.attn_q_norm", l);
-    if (!SpR1EmitF32(ctx->w, ctx->ckpt, s, d, hd, 0u, hd, 0u)) {
+    if (!SpREmitF(ctx->w, ctx->ckpt, s, d, hd, 0u, hd, 0u)) {
         return false;
     }
     snprintf(s, sizeof(s), "%slayers.%u.self_attn.k_norm.weight", c->pfx, l);
     snprintf(d, sizeof(d), "layers.%u.attn_k_norm", l);
-    return SpR1EmitF32(ctx->w, ctx->ckpt, s, d, hd, 0u, hd, 0u);
+    return SpREmitF(ctx->w, ctx->ckpt, s, d, hd, 0u, hd, 0u);
 }
 
 static bool g4_alloc_ffn(const SpG4EmitCtx *ctx, uint32_t l) {
@@ -467,7 +467,7 @@ static bool g4_pack_rank(const SpCheckpoint *ckpt, const SpGemma4Cfg *c, const S
         ok = SpInk2EmitBf16RowSlice(&w, ckpt, "lm_head.weight", "head", c->vocab, c->hidden, rank * vr, vr);
     }
     snprintf(s, sizeof(s), "%snorm.weight", c->pfx);
-    ok = ok && SpR1EmitF32(&w, ckpt, s, "head_norm", c->hidden, 0u, c->hidden, 0u);
+    ok = ok && SpREmitF(&w, ckpt, s, "head_norm", c->hidden, 0u, c->hidden, 0u);
     for (uint32_t l = 0u; ok && l < c->layers; ++l) {
         ok = g4_emit_layer(&ctx, l);
     }

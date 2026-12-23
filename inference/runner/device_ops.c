@@ -356,9 +356,9 @@ static SparkStatus OpsRankCombine(SparkDeviceOps *ops, SparkDeviceQueue *queue, 
 }
 SparkStatus SparkOpsRankSumBf16(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
 { return(OpsRankCombine(ops,queue,SPARK_OPS_RANK_SUM_BF16,"rank_sum_bf16",lanes,full,ranks,elements,2u,2u)); }
-SparkStatus SparkOpsRankSumF32(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
+SparkStatus OpsRankSumF(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
 { return(OpsRankCombine(ops,queue,SPARK_OPS_RANK_SUM_F32,"rank_sum_f32",lanes,full,ranks,elements,(uint32_t)sizeof(float),(uint32_t)sizeof(uint16_t))); }
-SparkStatus SparkOpsRankMaxU64(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
+SparkStatus OpsRankMaxU(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor lanes, SparkTensor full, uint32_t ranks, uint64_t elements)
 { return(OpsRankCombine(ops,queue,SPARK_OPS_RANK_MAX_U64,"rank_max_u64",lanes,full,ranks,elements,8u,8u)); }
 SparkStatus SparkOpsRankRows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor gathered, SparkTensor rows, uint32_t ranks, uint32_t row_count,
 	uint32_t width)
@@ -1219,7 +1219,7 @@ SparkStatus SparkOpsRouteCombineWeighted(SparkDeviceOps *ops, SparkDeviceQueue *
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_WEIGHTED,"route_combine_weighted",expert_out,&weights,0,output,(uint32_t)sizeof(uint16_t),params)); }
 SparkStatus SparkOpsRouteCombineWeightedShared(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor weights, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_WEIGHTED_SHARED,"route_combine_weighted_shared",expert_out,&weights,&shared,output,(uint32_t)sizeof(uint16_t),params)); }
-SparkStatus SparkOpsRouteCombineWeightedSharedF32(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor weights, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
+SparkStatus OpsWeightedSharedF(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor weights, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_WEIGHTED_SHARED_F32,"route_combine_weighted_shared_f32",expert_out,&weights,&shared,output,(uint32_t)sizeof(float),params)); }
 SparkStatus SparkOpsRouteCombineShared(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor expert_out, SparkTensor shared, SparkTensor output, const SparkRouteParams *params)
 { return(OpsRouteCombine(ops,queue,SPARK_OPS_ROUTE_COMBINE_SHARED,"route_combine_shared",expert_out,0,&shared,output,(uint32_t)sizeof(uint16_t),params)); }
@@ -1441,7 +1441,7 @@ static SparkStatus OpsHcPostComb(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 SparkStatus SparkOpsHcPostComb(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor streams, SparkTensor post, SparkTensor comb, SparkTensor output, const SparkHcParams *params)
 { return(OpsHcPostComb(ops,queue,SPARK_OPS_HC_POST_COMB,streams,post,comb,output,params)); }
 
-SparkStatus SparkOpsHcPostCombF32(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor streams, SparkTensor post, SparkTensor comb, SparkTensor output, const SparkHcParams *params)
+SparkStatus OpsPostCombF(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor streams, SparkTensor post, SparkTensor comb, SparkTensor output, const SparkHcParams *params)
 { return(OpsHcPostComb(ops,queue,SPARK_OPS_HC_POST_COMB_F32,streams,post,comb,output,params)); }
 
 SparkStatus SparkOpsHcCollapse(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor streams, SparkTensor pre, SparkTensor output, const SparkHcParams *params)
@@ -1684,7 +1684,7 @@ static SparkStatus OpsNgramGather(SparkDeviceOps *ops, SparkDeviceQueue *queue, 
 }
 SparkStatus SparkOpsNgramGatherFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor ids, SparkTensor payload, SparkTensor scale, SparkTensor embed, const SparkNgramParams *params)
 { return OpsNgramGather(ops,queue,0u,ids,payload,scale,embed,params); }
-SparkStatus SparkOpsNgramGatherE8m0(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor ids, SparkTensor payload, SparkTensor scale, SparkTensor embed, const SparkNgramParams *params)
+SparkStatus OpsGatherEM(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor ids, SparkTensor payload, SparkTensor scale, SparkTensor embed, const SparkNgramParams *params)
 { return OpsNgramGather(ops,queue,1u,ids,payload,scale,embed,params); }
 static SparkStatus OpsNgramHistory(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor token_ids, const SparkTensor *row_map, const SparkTensor *token_map,
 	const SparkOpsSequences *sequences, SparkTensor history, const SparkNgramParams *params)

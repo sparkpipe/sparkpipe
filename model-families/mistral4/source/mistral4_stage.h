@@ -219,8 +219,8 @@ static inline SparkStatus M4RunNvfp4Experts(M4State *s, const M4Layer *L, uint32
 		static const uint32_t kU[3] = { MISTRAL4SKL2_moe_nvfp4_w1w3_m16, MISTRAL4SKL2_moe_nvfp4_w1w3_m32, MISTRAL4SKL2_moe_nvfp4_w1w3_m48 };
 		static const uint32_t kD[3] = { MISTRAL4SKL2_moe_nvfp4_w2_m16, MISTRAL4SKL2_moe_nvfp4_w2_m32, MISTRAL4SKL2_moe_nvfp4_w2_m48 };
 		const uint32_t mi = rows <= 128u ? 0u : (rows < 512u ? 1u : 2u);
-		const SparkGpuArg ua[12] = { SparkGpuArgP(L->moe_w1.weight), SparkGpuArgP(L->moe_w1.scale), SparkGpuArgP(L->moe_w3.weight), SparkGpuArgP(L->moe_w3.scale), SparkGpuArgP(s->normed), SparkGpuArgP(s->packed_weight), SparkGpuArgP(s->expert_act), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(s->route_source_token), SparkGpuArgU32(M4_LOCAL_EXPERTS), SparkGpuArgU32(M4_HIDDEN), SparkGpuArgU32(M4_MOE_INTER) };
-		const SparkGpuArg da[12] = { SparkGpuArgP(L->moe_w2.weight), SparkGpuArgP(L->moe_w2.scale), SparkGpuArgP(0), SparkGpuArgP(0), SparkGpuArgP(s->expert_act), SparkGpuArgP(0), SparkGpuArgP(s->expert_out), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(0), SparkGpuArgU32(M4_LOCAL_EXPERTS), SparkGpuArgU32(M4_MOE_INTER), SparkGpuArgU32(M4_HIDDEN) };
+		const SparkGpuArg ua[12] = { SparkGpuArgP(L->moe_w1.weight), SparkGpuArgP(L->moe_w1.scale), SparkGpuArgP(L->moe_w3.weight), SparkGpuArgP(L->moe_w3.scale), SparkGpuArgP(s->normed), SparkGpuArgP(s->packed_weight), SparkGpuArgP(s->expert_act), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(s->route_source_token), SparkGpuWord(M4_LOCAL_EXPERTS), SparkGpuWord(M4_HIDDEN), SparkGpuWord(M4_MOE_INTER) };
+		const SparkGpuArg da[12] = { SparkGpuArgP(L->moe_w2.weight), SparkGpuArgP(L->moe_w2.scale), SparkGpuArgP(0), SparkGpuArgP(0), SparkGpuArgP(s->expert_act), SparkGpuArgP(0), SparkGpuArgP(s->expert_out), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(0), SparkGpuWord(M4_LOCAL_EXPERTS), SparkGpuWord(M4_MOE_INTER), SparkGpuWord(M4_HIDDEN) };
 		if ( Mistral4Skl2LaunchArgs(kU[mi], M4_LOCAL_EXPERTS * (M4_MOE_INTER / 64u), 1u, 1u, 256u, 1u, 0u, stream, ua, 12u) != SPARK_GPU_SUCCESS ||
 			Mistral4Skl2LaunchArgs(kD[mi], M4_LOCAL_EXPERTS * (M4_HIDDEN / 128u), 1u, 1u, 256u, 1u, 0u, stream, da, 12u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -229,9 +229,9 @@ static inline SparkStatus M4RunNvfp4Experts(M4State *s, const M4Layer *L, uint32
 	const uint32_t sg = rows == 1u ? 1u : 0u, gy = sg ? routes : M4_LOCAL_EXPERTS;
 	const uint32_t kU = sg ? (uint32_t)MISTRAL4SKL2_moe_nvfp4_skinny_w1w3_single_l32 : (uint32_t)MISTRAL4SKL2_moe_nvfp4_skinny_w1w3_batched_l32;
 	const uint32_t kD = sg ? (uint32_t)MISTRAL4SKL2_moe_nvfp4_skinny_w2_single_l32 : (uint32_t)MISTRAL4SKL2_moe_nvfp4_skinny_w2_batched_l32;
-	const SparkGpuArg ua[12] = { SparkGpuArgP(L->moe_w1.weight), SparkGpuArgP(L->moe_w1.scale), SparkGpuArgP(L->moe_w3.weight), SparkGpuArgP(L->moe_w3.scale), SparkGpuArgP(s->normed), SparkGpuArgP(s->packed_weight), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(sg ? s->packed_expert : s->route_source_token), SparkGpuArgP(s->expert_act), SparkGpuArgU32(M4_HIDDEN), SparkGpuArgU32(M4_MOE_INTER), SparkGpuArgU32(M4_LOCAL_EXPERTS) };
-	const SparkGpuArg ds[9] = { SparkGpuArgP(L->moe_w2.weight), SparkGpuArgP(L->moe_w2.scale), SparkGpuArgP(s->expert_act), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(s->packed_expert), SparkGpuArgP(s->expert_out), SparkGpuArgU32(M4_MOE_INTER), SparkGpuArgU32(M4_HIDDEN), SparkGpuArgU32(M4_LOCAL_EXPERTS) };
-	const SparkGpuArg db[8] = { SparkGpuArgP(L->moe_w2.weight), SparkGpuArgP(L->moe_w2.scale), SparkGpuArgP(s->expert_act), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(s->expert_out), SparkGpuArgU32(M4_MOE_INTER), SparkGpuArgU32(M4_HIDDEN), SparkGpuArgU32(M4_LOCAL_EXPERTS) };
+	const SparkGpuArg ua[12] = { SparkGpuArgP(L->moe_w1.weight), SparkGpuArgP(L->moe_w1.scale), SparkGpuArgP(L->moe_w3.weight), SparkGpuArgP(L->moe_w3.scale), SparkGpuArgP(s->normed), SparkGpuArgP(s->packed_weight), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(sg ? s->packed_expert : s->route_source_token), SparkGpuArgP(s->expert_act), SparkGpuWord(M4_HIDDEN), SparkGpuWord(M4_MOE_INTER), SparkGpuWord(M4_LOCAL_EXPERTS) };
+	const SparkGpuArg ds[9] = { SparkGpuArgP(L->moe_w2.weight), SparkGpuArgP(L->moe_w2.scale), SparkGpuArgP(s->expert_act), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(s->packed_expert), SparkGpuArgP(s->expert_out), SparkGpuWord(M4_MOE_INTER), SparkGpuWord(M4_HIDDEN), SparkGpuWord(M4_LOCAL_EXPERTS) };
+	const SparkGpuArg db[8] = { SparkGpuArgP(L->moe_w2.weight), SparkGpuArgP(L->moe_w2.scale), SparkGpuArgP(s->expert_act), SparkGpuArgP(s->group_row_offset), SparkGpuArgP(s->expert_out), SparkGpuWord(M4_MOE_INTER), SparkGpuWord(M4_HIDDEN), SparkGpuWord(M4_LOCAL_EXPERTS) };
 	if ( Mistral4Skl2LaunchArgs(kU, M4_MOE_INTER / 8u, gy, 1u, 256u, 1u, 0u, stream, ua, 12u) != SPARK_GPU_SUCCESS ||
 		Mistral4Skl2LaunchArgs(kD, M4_HIDDEN / 32u, gy, 1u, 256u, 1u, 0u, stream, sg ? ds : db, sg ? 9u : 8u) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -302,7 +302,7 @@ static inline SparkStatus M4StepBegin(void *model, const SparkStageRunnerStep *s
 	M4Frame *f = (M4Frame *)frame_void;
 	const CudaStageState *base = M4BaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)queue;
-	SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
+	SparkStatus status = CudaTreeBeginC(step, false, 0);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -352,14 +352,14 @@ CUDA_STAGE_DEFINE_STEP(M4Step, M4StepBegin, M4StepLayer, M4StepEnd, M4Frame, M4_
 static inline SparkStatus M4KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	M4State *s = (M4State *)model;
-	return CudaStageKeepMoveTwoViewsC(M4_PAGE_SLOTS, M4_KV_SLOT_BYTES, s->kv_views, M4_UNIQUE_KV, M4_SLOT,
+	return CudaTwoViewsC(M4_PAGE_SLOTS, M4_KV_SLOT_BYTES, s->kv_views, M4_UNIQUE_KV, M4_SLOT,
 		M4_INDEX_SLOT_BYTES, s->idx_views, M4_INDEX_LAYERS, M4_INDEX_DIM, M4BaseC(s), step, kept, stream_void, true);
 }
 
 static inline SparkStatus M4TapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	M4State *s = (M4State *)model;
-	return CudaStageTapPlanApplyC(M4_TAG, "a layer output is its bf16 residual after the ffn residual add", plan, s->tap_output, M4_LAYERS, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(M4_TAG, "a layer output is its bf16 residual after the ffn residual add", plan, s->tap_output, M4_LAYERS, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t M4Accepts(const SparkStageRunnerConfiguration *cfg)

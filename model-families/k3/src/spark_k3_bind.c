@@ -123,7 +123,7 @@ SparkStatus SparkK3BindLayer(SparkK3Pack *pack, uint32_t layer_index,
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	memset(bound, 0, sizeof(*bound));
 	bound->layer_index = layer_index;
-	bound->layer_is_gdn = !SparkK3LayerIsMla(layer_index);
+	bound->layer_is_gdn = !K3LayerIsMla(layer_index);
 	bound->layer_is_dense = (layer_index == 0u);
 	status = k_3_bind_every_layer(pack, bound);
 	if ( status != SPARK_STATUS_OK )

@@ -142,16 +142,16 @@ static inline SparkStatus QwenMoeNvfp4Prefill(const QwenMoeCtx *x)
 		SparkGpuArgP(layer->moe_w3), SparkGpuArgP(layer->moe_w3_scale),
 		SparkGpuArgP(x->normed), SparkGpuArgP(state->packed_weight),
 		SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset),
-		SparkGpuArgP(state->route_source_token), SparkGpuArgU32(c->local_experts),
-		SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->moe_inter)
+		SparkGpuArgP(state->route_source_token), SparkGpuWord(c->local_experts),
+		SparkGpuWord(c->hidden), SparkGpuWord(c->moe_inter)
 	};
 	const SparkGpuArg da[12] = {
 		SparkGpuArgP(layer->moe_w2), SparkGpuArgP(layer->moe_w2_scale),
 		SparkGpuArgP(0), SparkGpuArgP(0),
 		SparkGpuArgP(state->expert_act), SparkGpuArgP(0),
 		SparkGpuArgP(state->expert_out), SparkGpuArgP(state->group_row_offset),
-		SparkGpuArgP(0), SparkGpuArgU32(c->local_experts),
-		SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->hidden)
+		SparkGpuArgP(0), SparkGpuWord(c->local_experts),
+		SparkGpuWord(c->moe_inter), SparkGpuWord(c->hidden)
 	};
 	const uint32_t gu = c->local_experts * ((c->moe_inter + 63u) / 64u);
 	const uint32_t gd = c->local_experts * ((c->hidden + 127u) / 128u);
@@ -180,14 +180,14 @@ static inline SparkStatus QwenNvfp4SkinnyDown(
 		SparkGpuArgP(layer->moe_w2), SparkGpuArgP(layer->moe_w2_scale),
 		SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset),
 		SparkGpuArgP(state->packed_expert), SparkGpuArgP(state->expert_out),
-		SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->hidden),
-		SparkGpuArgU32(c->local_experts)
+		SparkGpuWord(c->moe_inter), SparkGpuWord(c->hidden),
+		SparkGpuWord(c->local_experts)
 	};
 	const SparkGpuArg da_b[8] = {
 		SparkGpuArgP(layer->moe_w2), SparkGpuArgP(layer->moe_w2_scale),
 		SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset),
-		SparkGpuArgP(state->expert_out), SparkGpuArgU32(c->moe_inter),
-		SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->local_experts)
+		SparkGpuArgP(state->expert_out), SparkGpuWord(c->moe_inter),
+		SparkGpuWord(c->hidden), SparkGpuWord(c->local_experts)
 	};
 	const uint32_t gx_d = (c->hidden + dn_spb - 1u) / dn_spb;
 	const SparkGpuArg *da = sg ? da_s : da_b;
@@ -219,8 +219,8 @@ static inline SparkStatus QwenMoeNvfp4Skinny(const QwenMoeCtx *x, uint32_t ub, u
 		SparkGpuArgP(layer->moe_w3), SparkGpuArgP(layer->moe_w3_scale),
 		SparkGpuArgP(x->normed), SparkGpuArgP(state->packed_weight),
 		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(idx_ptr),
-		SparkGpuArgP(state->expert_act), SparkGpuArgU32(c->hidden),
-		SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->local_experts)
+		SparkGpuArgP(state->expert_act), SparkGpuWord(c->hidden),
+		SparkGpuWord(c->moe_inter), SparkGpuWord(c->local_experts)
 	};
 	const uint32_t gx_u = (c->moe_inter + up_pb - 1u) / up_pb;
 	if ( QwenSkl2LaunchArgs(kU[sg][ub], gx_u, gy, 1u, QH_THREADS, 1u, 0u, x->stream, ua, 12u) != SPARK_GPU_SUCCESS )
@@ -264,14 +264,14 @@ static inline SparkStatus QwenMoeBf16Prefill(const QwenMoeCtx *x)
 		SparkGpuArgP(w1), SparkGpuArgP(w3),
 		SparkGpuArgP(x->normed), SparkGpuArgP(state->packed_weight),
 		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->route_source_token),
-		SparkGpuArgP(state->expert_act), SparkGpuArgU32(c->local_experts),
-		SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->moe_inter)
+		SparkGpuArgP(state->expert_act), SparkGpuWord(c->local_experts),
+		SparkGpuWord(c->hidden), SparkGpuWord(c->moe_inter)
 	};
 	const SparkGpuArg da[7] = {
 		SparkGpuArgP(w2), SparkGpuArgP(state->expert_act),
 		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->expert_out),
-		SparkGpuArgU32(c->local_experts), SparkGpuArgU32(c->moe_inter),
-		SparkGpuArgU32(c->hidden)
+		SparkGpuWord(c->local_experts), SparkGpuWord(c->moe_inter),
+		SparkGpuWord(c->hidden)
 	};
 	if ( QwenSkl2LaunchArgs(kU[mi], gu, 1u, 1u, thr, 1u, 0u, x->stream, ua, 10u) != SPARK_GPU_SUCCESS ||
 		QwenSkl2LaunchArgs(kD[mi], gd, 1u, 1u, thr, 1u, 0u, x->stream, da, 7u) != SPARK_GPU_SUCCESS )
@@ -297,14 +297,14 @@ static inline SparkStatus QwenBf16SkinnyDown(const QwenMoeCtx *x, uint32_t sg, u
 	const SparkGpuArg ds[8] = {
 		SparkGpuArgP(w2), SparkGpuArgP(state->expert_act),
 		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->packed_expert),
-		SparkGpuArgP(state->expert_out), SparkGpuArgU32(c->moe_inter),
-		SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->local_experts)
+		SparkGpuArgP(state->expert_out), SparkGpuWord(c->moe_inter),
+		SparkGpuWord(c->hidden), SparkGpuWord(c->local_experts)
 	};
 	const SparkGpuArg db[7] = {
 		SparkGpuArgP(w2), SparkGpuArgP(state->expert_act),
 		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->expert_out),
-		SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->hidden),
-		SparkGpuArgU32(c->local_experts)
+		SparkGpuWord(c->moe_inter), SparkGpuWord(c->hidden),
+		SparkGpuWord(c->local_experts)
 	};
 	const uint32_t gy = sg ? x->routes : c->local_experts;
 	const SparkGpuArg *da = sg ? ds : db;
@@ -360,9 +360,9 @@ static inline SparkStatus QwenMoeGenericUp(const QwenMoeCtx *x, const LmLocalExp
 	const QwenHybridConfig *c = x->c;
 	const QwenHybridLayer *layer = x->layer;
 	QwenHybridState *state = x->state;
-	const LmScaleTensor w1s = LmWeightCodecScaleTensorC(
+	const LmScaleTensor w1s = LmScaleTensorC(
 		c->expert_codec, layer->moe_w1_scale, c->local_experts, c->moe_inter, c->hidden);
-	const LmScaleTensor w3s = LmWeightCodecScaleTensorC(
+	const LmScaleTensor w3s = LmScaleTensorC(
 		c->expert_codec, layer->moe_w3_scale, c->local_experts, c->moe_inter, c->hidden);
 	int32_t s1, s3;
 	if ( x->wide )
@@ -405,7 +405,7 @@ static inline SparkStatus QwenMoeGenericExperts(const QwenMoeCtx *x)
 	{
 		return st;
 	}
-	const LmScaleTensor w2s = LmWeightCodecScaleTensorC(
+	const LmScaleTensor w2s = LmScaleTensorC(
 		c->expert_codec, layer->moe_w2_scale, c->local_experts, c->hidden, c->moe_inter);
 	int32_t sd;
 	if ( x->wide )
@@ -444,8 +444,8 @@ static inline SparkStatus QwenMoeSharedPrep(const QwenMoeCtx *x, bool *sh_act)
 		const uint32_t gx = ((x->rows + tm - 1u) / tm) * ((c->shared_rows + 15u) / 16u);
 		const SparkGpuArg a[6] = {
 			SparkGpuArgP(layer->moe_shared_gate_up), SparkGpuArgP(x->normed),
-			SparkGpuArgP(state->shared_act), SparkGpuArgU32(x->rows),
-			SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->shared_rows)
+			SparkGpuArgP(state->shared_act), SparkGpuWord(x->rows),
+			SparkGpuWord(c->hidden), SparkGpuWord(c->shared_rows)
 		};
 		if ( QwenSkl2LaunchArgs(kid, gx, 1u, 1u, 128u, 1u, 8u * (tm + 32u) * 128u,
 				x->stream, a, 6u) != SPARK_GPU_SUCCESS )
@@ -483,9 +483,9 @@ static inline SparkStatus QwenMoeFinalizeFused(const QwenMoeCtx *x, uint16_t *ou
 		SparkGpuArgP(state->expert_out), SparkGpuArgP(state->route_packed_row),
 		SparkGpuArgP(state->route_expert), SparkGpuArgP(state->shared_gate_up),
 		SparkGpuArgP(layer->moe_shared_down), SparkGpuArgP(state->shared_logit),
-		SparkGpuArgP(out), SparkGpuArgU32(x->rows), SparkGpuArgU32(c->hidden),
-		SparkGpuArgU32(c->shared_rows), SparkGpuArgU32(c->top_k),
-		SparkGpuArgU32(c->local_experts)
+		SparkGpuArgP(out), SparkGpuWord(x->rows), SparkGpuWord(c->hidden),
+		SparkGpuWord(c->shared_rows), SparkGpuWord(c->top_k),
+		SparkGpuWord(c->local_experts)
 	};
 	if ( QwenSkl2LaunchArgs(kid, gx, x->rows, 1u, 128u, 1u, 0u, x->stream, fa, 12u) != SPARK_GPU_SUCCESS )
 	{

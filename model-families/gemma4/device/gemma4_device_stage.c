@@ -115,9 +115,9 @@ static SparkStatus GemmaDeviceConfigure(void *raw, const SparkStageRunnerModelOp
 	const GemmaDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) },
 		{ "sliding_window", v->window }, { "experts", v->experts }, { "top_k", v->top_k }, { "full_period", v->period } };
-	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
+	if ( NamedNamedConfigU(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(&state->base.stage, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks ffn_rows");
 	SparkStatus status = SparkDeviceStageExpectConfig(&state->base.stage, config, v->moe != 0u ? 7u : (v->window != 0u ? 5u : 4u));
 	if ( v->layer_window == 0 && v->window != 0u ) SPARK_TRY(status, SparkDeviceStageExpectConfig(&state->base.stage, &config[7], 1u));

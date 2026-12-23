@@ -271,7 +271,7 @@ static inline SparkStatus Mm3StepBegin(void *model, const SparkStageRunnerStep *
 	const CudaStageState *b = Mm3BaseC(s);
 	if ( !step || step->rows == 0u || step->rows > b->max_rows || !step->hidden_bf16 || !step->positions || !step->context_length || !step->sequence_of_row || b->kv_attached == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	SparkStatus st = CudaStageCheckTreeBeginC(step, false, 0);
+	SparkStatus st = CudaTreeBeginC(step, false, 0);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( s->rope_uploaded == 0u )
 	{
@@ -332,13 +332,13 @@ CUDA_STAGE_DEFINE_STEP(Mm3Step, Mm3StepBegin, Mm3StepLayer, Mm3StepEnd, MinimaxM
 static inline SparkStatus Mm3TapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
-	return CudaStageTapPlanApplyC(MM3_TAG, 0, plan, s->tap_output, MM3_LAYERS, &s->tap_slab, &s->tap_stride, &s->has_tap);
+	return CudaTapApplyC(MM3_TAG, 0, plan, s->tap_output, MM3_LAYERS, &s->tap_slab, &s->tap_stride, &s->has_tap);
 }
 
 static inline SparkStatus Mm3KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream)
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
-	return CudaStageKeepMoveTwoViewsC(MM3_PAGE_SLOTS, MM3_KV_SLOT_BYTES, s->kv_views, MM3_LAYERS, 2u * MM3_KV_WIDTH,
+	return CudaTwoViewsC(MM3_PAGE_SLOTS, MM3_KV_SLOT_BYTES, s->kv_views, MM3_LAYERS, 2u * MM3_KV_WIDTH,
 		MM3_IDX_SLOT_BYTES, s->idx_kv_views, MM3_LAYERS, MM3_HEAD_DIM, Mm3BaseC(s), step, kept, stream, false);
 }
 

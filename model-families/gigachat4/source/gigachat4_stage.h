@@ -278,7 +278,7 @@ static inline int32_t Gc4ExpertProj(const Gc4State *s, const LmLocalExpertRoutes
 {
 	const Gc4Variant *v = Gc4Var(s);
 	const LmWeightFormat fmt = LmWeightCodecFormatC(s->expert_codec);
-	const LmScaleTensor sc = LmWeightCodecScaleTensorC(s->expert_codec, w->scale, s->local_experts, out_dim, in_dim);
+	const LmScaleTensor sc = LmScaleTensorC(s->expert_codec, w->scale, s->local_experts, out_dim, in_dim);
 	if ( exact == 0u && LmFormatInfo(fmt).stream_supported != 0u && (force_stream || routes->rows >= 32u) )
 	{
 		const uint32_t exp_loc = (uint32_t)(((uint64_t)routes->routes * s->local_experts + v->experts - 1u) / v->experts);
@@ -342,7 +342,7 @@ static inline SparkStatus Gc4StepBegin(void *model, const SparkStageRunnerStep *
 	Gc4State *s = (Gc4State *)model;
 	Gc4Frame *f = (Gc4Frame *)frame_void;
 	const CudaStageState *base = Gc4BaseC(s);
-	const SparkStatus st = CudaStageCheckTreeBeginC(step, true, 0);
+	const SparkStatus st = CudaTreeBeginC(step, true, 0);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -412,7 +412,7 @@ static inline SparkStatus Gc4KeepRows(void *model, const SparkStageRunnerStep *s
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step->tree != 0u )
 	{
-		status = CudaStageKeepMoveTwoViewsC(GC4_PAGE_SLOTS, GC4_KV_SLOT_BYTES, s->kv_views, v->full_layers, GC4_SLOT,
+		status = CudaTwoViewsC(GC4_PAGE_SLOTS, GC4_KV_SLOT_BYTES, s->kv_views, v->full_layers, GC4_SLOT,
 			GC4_IDX_SLOT_BYTES, s->idx_views, v->full_layers, GC4_IDX_DIM, base, step, kept, stream_void, true);
 		if ( status != SPARK_STATUS_OK ) return status;
 	}
@@ -431,7 +431,7 @@ static inline SparkStatus Gc4TapPlan(void *model, const SparkStageRunnerTapPlan 
 {
 	Gc4State *s = (Gc4State *)model;
 	const Gc4Variant *v = Gc4Var(s);
-	return CudaStageTapPlanApplyC(v->tag, "a layer output is its bf16 residual before final GatedNorm", plan, s->tap_output, v->layers, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(v->tag, "a layer output is its bf16 residual before final GatedNorm", plan, s->tap_output, v->layers, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t Gc4Accepts(const SparkStageRunnerConfiguration *cfg)

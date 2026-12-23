@@ -108,18 +108,18 @@ static bool r1_parse_moe_cfg(const SparkJsonDocument *doc, int32_t root,
 	SpR1Cfg *c)
 {
 	c->first_moe_layer = c->layers;
-	if (!SpR1JsonU32(doc, root, "num_experts", &c->experts)) {
+	if (!SpRJsonU(doc, root, "num_experts", &c->experts)) {
 		return false;
 	}
 	if (c->experts == 0u) {
 		return true;
 	}
 	uint32_t nsh = 1u;
-	bool ok = SpR1JsonU32(doc, root, "num_experts_per_token", &c->top_k);
-	ok = SpR1JsonU32(doc, root, "moe_intermediate_size", &c->src_moe_inter) && ok;
-	ok = SpR1JsonU32(doc, root, "num_shared_experts", &nsh) && ok;
-	ok = SpR1JsonU32(doc, root, "first_k_dense_replace", &c->first_moe_layer) && ok;
-	ok = SpR1JsonF32(doc, root, "routed_scaling_factor", &c->route_scale) && ok;
+	bool ok = SpRJsonU(doc, root, "num_experts_per_token", &c->top_k);
+	ok = SpRJsonU(doc, root, "moe_intermediate_size", &c->src_moe_inter) && ok;
+	ok = SpRJsonU(doc, root, "num_shared_experts", &nsh) && ok;
+	ok = SpRJsonU(doc, root, "first_k_dense_replace", &c->first_moe_layer) && ok;
+	ok = SpRJsonF(doc, root, "routed_scaling_factor", &c->route_scale) && ok;
 	if (c->top_k == 0u || c->top_k > c->experts || nsh == 0u) {
 		return false;
 	}
@@ -158,7 +158,7 @@ static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root,
 	bool ok = true;
 	const int32_t rda = SparkJsonFindObjectMember(doc, root, "rda_config");
 	if (rda >= 0) {
-		ok = SpR1JsonU32(doc, rda, "num_heads", &c->rda_heads) && ok;
+		ok = SpRJsonU(doc, rda, "num_heads", &c->rda_heads) && ok;
 		c->rda_mask = r1_parse_bitmask(doc, rda, "rda_layers", 1u);
 	}
 	const int32_t steer = SparkJsonFindObjectMember(doc, root,
@@ -172,7 +172,7 @@ static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root,
 	char *def_eff = 0;
 	if (tok >= 0 && al >= 0 &&
 		SparkJsonCopyString(doc, tok, &def_eff) == SPARK_STATUS_OK) {
-		ok = SpR1JsonF32(doc, al, def_eff, &c->effort_alpha) && ok;
+		ok = SpRJsonF(doc, al, def_eff, &c->effort_alpha) && ok;
 	}
 	r1_free(def_eff);
 	return ok;
@@ -251,8 +251,8 @@ static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
 	if (tok >= 0 && SparkJsonGetBoolean(&doc, tok, &bv) == SPARK_STATUS_OK) {
 		c->is_tied = bv ? 1u : 0u;
 	}
-	ok = SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps) && ok;
-	ok = SpR1JsonF32(&doc, root, "mla_latent_norm_eps", &c->mla_eps) && ok;
+	ok = SpRJsonF(&doc, root, "rms_norm_eps", &c->rms_eps) && ok;
+	ok = SpRJsonF(&doc, root, "mla_latent_norm_eps", &c->mla_eps) && ok;
 	tok = SparkJsonFindObjectMember(&doc, root, "hidden_act");
 	if (tok >= 0 && SparkJsonCopyString(&doc, tok, &act) == SPARK_STATUS_OK &&
 		strcmp(act, "situ") == 0) {
@@ -402,10 +402,10 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 		h0 * 128u, lp, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.A_log", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.alog", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s0, dn, c->rda_heads, h0, lh, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s0, dn, c->rda_heads, h0, lh, 0u);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.dt_bias", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.dt", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s0, dn, proj, h0 * 128u, lp, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s0, dn, proj, h0 * 128u, lp, 0u);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.o_norm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.onorm", l);
 	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, 128u, 1u, 0u, 128u, true);
@@ -580,11 +580,11 @@ static bool r1_emit_moe_ffn(const R1Ctx *ctx, uint32_t l)
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.layers.%u.moe.gate.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.moe.router", l);
-	bool ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts * h, 0u,
+	bool ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn, c->experts * h, 0u,
 		c->experts, h);
 	snprintf(sn, sizeof(sn), "model.layers.%u.moe.gate.e_score_correction_bias", l);
 	snprintf(dn, sizeof(dn), "layers.%u.moe.bias", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts, 0u,
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, c->experts, 0u,
 		c->experts, 0u);
 	snprintf(sn, sizeof(sn),
 		"model.layers.%u.moe.shared_experts.gate_proj.weight", l);
@@ -611,7 +611,7 @@ static bool r1_emit_moe_ffn(const R1Ctx *ctx, uint32_t l)
 		snprintf(sn, sizeof(sn),
 			"model.layers.%u.moe.reasoning_effort_steering", l);
 		snprintf(dn, sizeof(dn), "layers.%u.moe.steer", l);
-		ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
+		ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
 	}
 	return ok;
 }

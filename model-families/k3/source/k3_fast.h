@@ -271,7 +271,7 @@ static inline SparkGpuError K3LatentRopeBroadcastLaunch(const uint8_t *keys, uin
 		keys, key_count, heads, output, key_pitch, head_pitch, rope_offset);
 }
 
-static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunchC(uint32_t slot_bytes, uint32_t page_slots,
+static inline SparkGpuError KSourcesLaunchC(uint32_t slot_bytes, uint32_t page_slots,
 	LmKvShardGatherView cache, uint32_t sources, uint64_t key_source_stride, const uint8_t *values, uint64_t value_source_stride,
 	const uint16_t *query_bf16, uint32_t heads_per_rank, const uint32_t *sequence_of_row, const uint32_t *context_length,
 	const uint32_t *row_position, float qk_scale, float *partials, uint64_t partial_source_stride, uint32_t rows, SparkGpuStream stream)
@@ -289,11 +289,11 @@ static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunchC(uint32_t slot_
 		heads_per_rank, sequence_of_row, context_length, row_position, qk_scale, partials, rows, key_source_stride, value_source_stride, partial_source_stride);
 }
 
-static inline SparkGpuError K3ExpandedGatherPrefillLaunchC(uint32_t slot_bytes, uint32_t page_slots, LmKvShardGatherView cache,
+static inline SparkGpuError KGatherLaunchC(uint32_t slot_bytes, uint32_t page_slots, LmKvShardGatherView cache,
 	const uint8_t *values, const uint16_t *query_bf16, uint32_t heads_per_rank, const uint32_t *sequence_of_row,
 	const uint32_t *context_length, const uint32_t *row_position, float qk_scale, float *partials, uint32_t rows, SparkGpuStream stream)
 {
-	return K3ExpandedGatherPrefillSourcesLaunchC(slot_bytes, page_slots, cache, 1u, 0u, values, 0u, query_bf16, heads_per_rank,
+	return KSourcesLaunchC(slot_bytes, page_slots, cache, 1u, 0u, values, 0u, query_bf16, heads_per_rank,
 		sequence_of_row, context_length, row_position, qk_scale, partials, 0u, rows, stream);
 }
 

@@ -122,14 +122,14 @@ static inline float NemBitsToF32(uint32_t bits)
 static inline uint32_t NemReadU32Opt(const SparkNamedPack *pack, const char *key, uint32_t def_val)
 {
 	uint32_t v = def_val;
-	(void)SparkNamedPackConfigU32(pack, key, &v);
+	(void)NamedNamedConfigU(pack, key, &v);
 	return v;
 }
 
 static inline float NemReadF32BitsOpt(const SparkNamedPack *pack, const char *key, float def_val)
 {
 	uint32_t bits = 0u;
-	if ( SparkNamedPackConfigU32(pack, key, &bits) == SPARK_STATUS_OK ) return NemBitsToF32(bits);
+	if ( NamedNamedConfigU(pack, key, &bits) == SPARK_STATUS_OK ) return NemBitsToF32(bits);
 	return def_val;
 }
 
@@ -459,7 +459,7 @@ static inline SparkStatus NemStepBegin(void *model, const SparkStageRunnerStep *
 		step->rows == 0u || step->rows > b->max_rows || step->sequences == 0u || step->sequences > b->slots ||
 		(s->cfg.attn_layers > 0u && b->kv_attached == 0u) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( CudaStageCheckTreeBeginC(step, s->cfg.mamba_layers > 0u, s->ssm_snapshots) != SPARK_STATUS_OK )
+	if ( CudaTreeBeginC(step, s->cfg.mamba_layers > 0u, s->ssm_snapshots) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	if ( s->cfg.use_rope != 0u && s->rope_uploaded == 0u )
 	{
@@ -559,7 +559,7 @@ static inline SparkStatus NemKeepRows(void *model, const SparkStageRunnerStep *s
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( step->tree != 0u && c->attn_layers > 0u )
-		return CudaStageKeepMoveViewsC(NEM_PAGE_SLOTS, s->kv_page_bytes, s->kv_slot_bytes, b, s->kv_views, c->attn_layers, 2u * c->kv_width, NEM_VERIFY_ROWS, step, kept, stream, false);
+		return CudaMoveViewsC(NEM_PAGE_SLOTS, s->kv_page_bytes, s->kv_slot_bytes, b, s->kv_views, c->attn_layers, 2u * c->kv_width, NEM_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
 
@@ -862,7 +862,7 @@ static inline SparkStatus NemUploadFn(void *model)
 		const uint64_t layer_b = (uint64_t)b->slots * NEM_MTP_KV_WINDOW * s->kv_slot_bytes;
 		const SparkKvShard sh = { 1u, 0u, 1u };
 		for ( uint32_t a = 0u; a < s->mtp_attn_count; ++a )
-			if ( LmKvShardViewInitC(&s->mtp_kv_views[a], NEM_PAGE_SLOTS, 1u, (uint8_t *)s->mtp_kv_pool + (uint64_t)a * layer_b,
+			if ( ShardViewInitC(&s->mtp_kv_views[a], NEM_PAGE_SLOTS, 1u, (uint8_t *)s->mtp_kv_pool + (uint64_t)a * layer_b,
 				s->mtp_kv_pt, pgs, b->slots, b->slots * pgs, b->kv_error, sh) != 0 )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -936,7 +936,7 @@ static inline SparkStatus NemAttachKv(void *model, const SparkStageRunnerKv *kv)
 	if ( !kv || kv->layer_count != s->cfg.attn_layers || kv->layer_page_bytes != s->kv_page_bytes || kv->sequence_count > b->slots )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t l = 0u; l < s->cfg.attn_layers; ++l )
-		if ( LmKvShardViewInitC(&s->kv_views[l], NEM_PAGE_SLOTS, 1u, kv->pool + (uint64_t)l * kv->layer_stride_bytes,
+		if ( ShardViewInitC(&s->kv_views[l], NEM_PAGE_SLOTS, 1u, kv->pool + (uint64_t)l * kv->layer_stride_bytes,
 			kv->page_table, kv->page_table_stride, kv->sequence_count, kv->pool_page_count, b->kv_error, kv->context_shard) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	b->kv_attached = 1u;

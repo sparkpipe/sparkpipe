@@ -111,7 +111,7 @@ static SparkStatus StageRunnerCombineGatherBf16(void *combine_context, void *des
 		SG_V(sources), SG_P(destination_device), SG_U32(source_count), SG_U32((uint32_t)elements_per_rank)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
-static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context, void *destination_device, const void *const *source_devices,
+static SparkStatus RunnerSumRanksF(void *combine_context, void *destination_device, const void *const *source_devices,
 	uint32_t source_count, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
 	const uint64_t elements = (uint64_t)active_sequence_count * hidden_dimension;
@@ -677,7 +677,7 @@ static SparkStatus StageRunnerCreateCollective(SparkStageRunnerState *state, con
 	{
 		device_config.combine_bf16_function = StageRunnerCombineBf16; device_config.combine_tp4_bf16_function = StageRunnerCombineTp4Bf16;
 		device_config.combine_u64_max_function = StageRunnerCombineU64Max; device_config.combine_gather_bf16_function = StageRunnerCombineGatherBf16;
-		device_config.combine_fused_bf16_function = StageRunnerCombineSumRanksF32; device_config.combine_context = state;
+		device_config.combine_fused_bf16_function = RunnerSumRanksF; device_config.combine_context = state;
 	}
 	if ( (status = SparkTpDeviceCollectiveCreate(&device_config, &state->device_collective)) != SPARK_STATUS_OK ) return status;
 	SparkTpMeshFastLaunchersInstall();
@@ -725,7 +725,7 @@ static SparkStatus StageRunnerCreateHead(SparkStageRunnerState *state, const Spa
 	};
 	if ( !StageRunnerGpuAllocList(specs, 6u) )
 	{ fprintf(stderr, "sparkpipe_stage_runner: certified head buffers for %llu rows do not fit\n", (unsigned long long)shard_rows); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	if ( SparkLmHostLaunchHeadCertifiedFp8Quantize(0,state->head_weight,state->head_certified_fp8_payload,state->head_certified_fp8_scale_f32,
+	if ( SparkLmCertQuantLaunch(0,state->head_weight,state->head_certified_fp8_payload,state->head_certified_fp8_scale_f32,
 			state->head_certified_fp8_norm_f32,(uint32_t)shard_rows,(uint32_t)dim) != SPARK_GPU_SUCCESS || SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS )
 	{ fprintf(stderr, "sparkpipe_stage_runner: certified head quantize failed rows=%llu\n", (unsigned long long)shard_rows); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	return SPARK_STATUS_OK;

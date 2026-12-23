@@ -254,10 +254,10 @@ static bool gc4_parse_cfg(const char *source_dir, SpGc4Cfg *c)
 		{ "num_nextn_predict_layers", &c->mtp_layers }
 	};
 	bool ok = SpJsonU32Fields(&doc, root, uf, sizeof(uf) / sizeof(uf[0]));
-	ok = ok && SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps);
-	ok = ok && SpR1JsonF32(&doc, root, "final_logit_softcapping", &c->softcap);
-	ok = ok && SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta);
-	ok = ok && SpR1JsonF32(&doc, root, "linear_sigmoid_gate_scale",
+	ok = ok && SpRJsonF(&doc, root, "rms_norm_eps", &c->rms_eps);
+	ok = ok && SpRJsonF(&doc, root, "final_logit_softcapping", &c->softcap);
+	ok = ok && SpRJsonF(&doc, root, "rope_theta", &c->rope_theta);
+	ok = ok && SpRJsonF(&doc, root, "linear_sigmoid_gate_scale",
 		&c->gdn_gate_scale);
 	SparkJsonDocumentDestroy(&doc);
 	return ok && gc4_cfg_core_ok(c) && gc4_cfg_scalars_ok(c) &&
@@ -401,7 +401,7 @@ static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.kv_b_proj", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_uk", l);
 	snprintf(d2, sizeof(d2), "layers.%u.attn_uv", l);
-	ok = ok && SpE55EmitDsaKvB(ctx->w, ctx->ckpt, s, d1, d2, c->heads,
+	ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s, d1, d2, c->heads,
 		h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.gate_proj.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_gate", l);
@@ -489,7 +489,7 @@ static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 	snprintf(s1, sizeof(s1),
 		"model.layers.%u.mlp.gate.e_score_correction_bias", l);
 	snprintf(d, sizeof(d), "layers.%u.router_bias", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d, c->experts, 0u,
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d, c->experts, 0u,
 		c->experts, 0u);
 	snprintf(s1, sizeof(s1),
 		"model.layers.%u.mlp.shared_experts.gate_proj.weight", l);
@@ -797,7 +797,7 @@ static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
 	const Gc4LinSpec kva = { s1, "mtp.attn_kv_a", slot, h, 0u, slot, 0u, h };
 	ok = ok && gc4_emit_lin(ctx, &kva);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_b_proj", ml);
-	ok = ok && SpE55EmitDsaKvB(ctx->w, ctx->ckpt, s1, "mtp.attn_uk",
+	ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s1, "mtp.attn_uk",
 		"mtp.attn_uv", c->heads, 0u, c->heads, c->qk_nope, c->v_dim, c->kv_lora);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.gate_proj.weight", ml);
 	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, "mtp.attn_gate",

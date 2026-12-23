@@ -90,9 +90,9 @@ int main(void)
 		bound == file + pack.payload_base + 256u, "a later tensor binds at its own offset");
 	Check(SparkNamedPackTensorRange(&pack, "test", "layers.0.short", "bf16", &offset, &bytes, &rows) == SPARK_STATUS_OK &&
 		offset == pack.payload_base + 128u && bytes == 48u && rows == 3u, "the tensor range reports its file offset, bytes and rows");
-	Check(SparkNamedPackFormatU32(&pack, "alignment", &rows) == SPARK_STATUS_OK && rows == PACK_ALIGNMENT,
+	Check(NamedNamedFormatU(&pack, "alignment", &rows) == SPARK_STATUS_OK && rows == PACK_ALIGNMENT,
 		"the pack format reports the payload alignment it was written with");
-	Check(SparkNamedPackFormatU32(&pack, "version", &rows) == SPARK_STATUS_VALIDATION_FAILED, "a format field the pack lacks is refused");
+	Check(NamedNamedFormatU(&pack, "version", &rows) == SPARK_STATUS_VALIDATION_FAILED, "a format field the pack lacks is refused");
 	lazy.ready = 0u;
 	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "bf16", 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
 		"a tensor weightd holds no bytes for is refused");

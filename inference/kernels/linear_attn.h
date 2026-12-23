@@ -89,7 +89,7 @@ static inline SparkGpuError LmCausalConvLaunchC(uint32_t k, uint32_t act, uint32
 		: AttnSharedSkl2_causal_conv_tiled_4_swish_bf16_pdl(seq, gt, 1u, 0u, 1u, sm, win, si, srb, src, in, w, o, ch, seq, cmt, sri);
 }
 
-static inline SparkGpuError LmCausalConvStreamsLaunchC(uint32_t k, uint32_t act, uint32_t wf32, const LmCausalConvStreamsC *st, const uint32_t *si, const uint32_t *srb, const uint32_t *src, uint32_t seq, uint32_t cmt, const uint32_t *sri, uint32_t rows, SparkGpuStream sm, const uint32_t *pr)
+static inline SparkGpuError LmStreamsLaunchC(uint32_t k, uint32_t act, uint32_t wf32, const LmCausalConvStreamsC *st, const uint32_t *si, const uint32_t *srb, const uint32_t *src, uint32_t seq, uint32_t cmt, const uint32_t *sri, uint32_t rows, SparkGpuStream sm, const uint32_t *pr)
 {
 	const uint32_t c01 = st->channels[0] > st->channels[1] ? st->channels[0] : st->channels[1], cm = c01 > st->channels[2] ? c01 : st->channels[2], gs = (cm + LM_CAUSAL_CONV_TILE_THREADS - 1u) / LM_CAUSAL_CONV_TILE_THREADS;
 	if ( k == 4u && act == LM_CONV_SWISH && seq != 0u && st->channels[0] != 0u && st->channels[1] != 0u && st->channels[2] != 0u && (pr != 0 || rows <= LM_CAUSAL_CONV_SERIAL_ROWS * seq) && (uint64_t)seq * gs * LM_CAUSAL_CONV_STREAMS <= 20u && (wf32 != 0u || pr == 0) )

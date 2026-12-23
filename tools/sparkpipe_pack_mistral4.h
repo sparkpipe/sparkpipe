@@ -134,17 +134,17 @@ static bool ms_parse_subconfigs(const SparkJsonDocument *doc, int32_t root, SpM4
     bool ok = true;
     const int32_t dsa = SparkJsonFindObjectMember(doc, root, "dsa");
     if (dsa >= 0) {
-        ok = SpR1JsonU32(doc, dsa, "n_heads", &c->idx_heads) && ok;
-        ok = SpR1JsonU32(doc, dsa, "head_dim", &c->idx_dim) && ok;
-        ok = SpR1JsonU32(doc, dsa, "topk", &c->idx_topk) && ok;
+        ok = SpRJsonU(doc, dsa, "n_heads", &c->idx_heads) && ok;
+        ok = SpRJsonU(doc, dsa, "head_dim", &c->idx_dim) && ok;
+        ok = SpRJsonU(doc, dsa, "topk", &c->idx_topk) && ok;
     }
     const int32_t moe = SparkJsonFindObjectMember(doc, root, "moe");
     if (moe >= 0) {
         uint32_t nsh = 1u;
-        ok = SpR1JsonU32(doc, moe, "num_experts", &c->experts) && ok;
-        ok = SpR1JsonU32(doc, moe, "num_experts_per_tok", &c->top_k) && ok;
-        ok = SpR1JsonU32(doc, moe, "expert_hidden_dim", &c->moe_inter) && ok;
-        ok = SpR1JsonU32(doc, moe, "num_shared_experts", &nsh) && ok;
+        ok = SpRJsonU(doc, moe, "num_experts", &c->experts) && ok;
+        ok = SpRJsonU(doc, moe, "num_experts_per_tok", &c->top_k) && ok;
+        ok = SpRJsonU(doc, moe, "expert_hidden_dim", &c->moe_inter) && ok;
+        ok = SpRJsonU(doc, moe, "num_shared_experts", &nsh) && ok;
         if (nsh == 0u || c->moe_inter == 0u || c->moe_inter > UINT32_MAX / nsh) {
             ok = false;
         } else {
@@ -153,11 +153,11 @@ static bool ms_parse_subconfigs(const SparkJsonDocument *doc, int32_t root, SpM4
     }
     const int32_t mtp = SparkJsonFindObjectMember(doc, root, "mtp");
     if (mtp >= 0) {
-        ok = SpR1JsonU32(doc, mtp, "n_layers", &c->mtp_layers) && ok;
-        ok = SpR1JsonU32(doc, mtp, "depth", &c->mtp_depth) && ok;
+        ok = SpRJsonU(doc, mtp, "n_layers", &c->mtp_layers) && ok;
+        ok = SpRJsonU(doc, mtp, "depth", &c->mtp_depth) && ok;
         const int32_t ds = SparkJsonFindObjectMember(doc, mtp, "dspark");
         if (ds >= 0) {
-            ok = SpR1JsonU32(doc, ds, "markov_rank", &c->mtp_markov) && ok;
+            ok = SpRJsonU(doc, ds, "markov_rank", &c->mtp_markov) && ok;
         }
     }
     return ok;
@@ -190,9 +190,9 @@ static bool ms_parse_params(const char *source_dir, SpM4Cfg *c) {
         { "v_head_dim", &c->v_dim },
     };
     bool ok = SpJsonU32Fields(&doc, root, uf, sizeof(uf) / sizeof(uf[0]));
-    ok = SpR1JsonF32(&doc, root, "norm_eps", &c->norm_eps) && ok;
-    ok = SpR1JsonF32(&doc, root, "softmax_tanh_gating", &c->softcap) && ok;
-    ok = SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta) && ok;
+    ok = SpRJsonF(&doc, root, "norm_eps", &c->norm_eps) && ok;
+    ok = SpRJsonF(&doc, root, "softmax_tanh_gating", &c->softcap) && ok;
+    ok = SpRJsonF(&doc, root, "rope_theta", &c->rope_theta) && ok;
     ok = ms_parse_subconfigs(&doc, root, c) && ok;
     SparkJsonDocumentDestroy(&doc);
     return ok && ms_cfg_valid(c);
@@ -389,19 +389,19 @@ static bool ms_emit_indexer(const M4Ctx *ctx, uint32_t l) {
     ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, h, 0u, c->idx_dim);
     snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.k_norm.weight", l);
     snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
     snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.k_norm.bias", l);
     snprintf(d1, sizeof(d1), "layers.%u.index_k_bias", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
     snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.weights_proj.weight", l);
     snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
     ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, h, 0u, c->idx_heads);
     snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.ssmax_scaling.s", l);
     snprintf(d1, sizeof(d1), "layers.%u.index_ssmax_s", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
     snprintf(s1, sizeof(s1), "layers.%u.attention.indexer.ssmax_scaling.b", l);
     snprintf(d1, sizeof(d1), "layers.%u.index_ssmax_b", l);
-    return ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
+    return ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
 }
 
 static bool ms_emit_ffn(const M4Ctx *ctx, uint32_t l) {
@@ -495,10 +495,10 @@ static bool ms_emit_layer(const M4Ctx *ctx, uint32_t l) {
     ok = ok && ms_emit_fp_slice(ctx, s1, d1, &q_r);
     snprintf(s1, sizeof(s1), "layers.%u.attention.ssmax_scaling.s", l);
     snprintf(d1, sizeof(d1), "layers.%u.attn_ssmax_s", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
     snprintf(s1, sizeof(s1), "layers.%u.attention.ssmax_scaling.b", l);
     snprintf(d1, sizeof(d1), "layers.%u.attn_ssmax_b", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
+    ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
     ok = ok && ms_emit_attn_kv(ctx, l);
     if (Mistral4HasIndexer(l) != 0u) {
         ok = ok && ms_emit_indexer(ctx, l);
@@ -529,7 +529,7 @@ static bool ms_pack_rank(const SpCheckpoint *ckpt, const SpM4Cfg *c, const M4Pac
     bool ok = w.payload_fp != NULL;
     ok = ok && SpInk2EmitBf16RowSlice(&w, ckpt, "tok_embeddings.weight", "embed", c->vocab, c->hidden, rank * lv, lv);
     ok = ok && SpInk2EmitBf16RowSlice(&w, ckpt, "output.weight", "head", c->vocab, c->hidden, rank * lv, lv);
-    ok = ok && SpR1EmitF32(&w, ckpt, "norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
+    ok = ok && SpREmitF(&w, ckpt, "norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
     ok = ok && ms_emit_inv_freq(&w, ckpt, c);
     const M4Ctx ctx = { &w, ckpt, c, rank, tp, args->is_nvfp4 };
     for (uint32_t l = 0u; ok && l < c->layers; ++l) {

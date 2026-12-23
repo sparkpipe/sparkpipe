@@ -125,7 +125,7 @@ static SparkStatus E55dLoadLayerFp8(SparkWeightdLazyPack *p, const SparkJsonDocu
 	return E55dLoadFp8(p, d, b, nm, rows, cols, out);
 }
 
-static SparkStatus E55dLoadLayerF32(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t l, const char *suf, uint64_t elems, const float **out)
+static SparkStatus EDLoadF(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t l, const char *suf, uint64_t elems, const float **out)
 {
 	char nm[128];
 	const void *ptr = 0;
@@ -243,15 +243,15 @@ static SparkStatus E55dLoadWeights(E55dState *st, const char *path)
 			{ "latent_norm", E55D_MOE_LATENT, &L->latent_norm },
 		};
 		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "ernie55 dspark", "layers.%u.%s", l, sp, (uint32_t)(sizeof(sp) / sizeof(sp[0])));
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "attn_hc_fn", (uint64_t)E55D_HC_MIX * E55D_HC_FLAT, &L->attn_hc.fn);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "attn_hc_base", E55D_HC_MIX, &L->attn_hc.base);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "attn_hc_scale", 3u, &L->attn_hc.scale);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "ffn_hc_fn", (uint64_t)E55D_HC_MIX * E55D_HC_FLAT, &L->ffn_hc.fn);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "ffn_hc_base", E55D_HC_MIX, &L->ffn_hc.base);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "ffn_hc_scale", 3u, &L->ffn_hc.scale);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "attn_sink", E55D_HEADS, &L->attn_sink);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "router_bias", E55D_EXPERTS, &L->router_bias);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerF32(st->pack, &doc, base, l, "router_scale", E55D_EXPERTS, &L->router_scale);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_hc_fn", (uint64_t)E55D_HC_MIX * E55D_HC_FLAT, &L->attn_hc.fn);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_hc_base", E55D_HC_MIX, &L->attn_hc.base);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_hc_scale", 3u, &L->attn_hc.scale);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "ffn_hc_fn", (uint64_t)E55D_HC_MIX * E55D_HC_FLAT, &L->ffn_hc.fn);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "ffn_hc_base", E55D_HC_MIX, &L->ffn_hc.base);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "ffn_hc_scale", 3u, &L->ffn_hc.scale);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_sink", E55D_HEADS, &L->attn_sink);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "router_bias", E55D_EXPERTS, &L->router_bias);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "router_scale", E55D_EXPERTS, &L->router_scale);
 		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "q_a", E55D_Q_LORA, E55D_HIDDEN, &L->q_a);
 		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "q_b", E55D_Q_WIDTH, E55D_Q_LORA, &L->q_b);
 		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "kv_a", E55D_HEAD_DIM, E55D_HIDDEN, &L->kv_a);

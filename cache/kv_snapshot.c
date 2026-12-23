@@ -189,9 +189,9 @@ static uint32_t snapshot_is_legacy_name(const char *name)
 
 static uint32_t SparkKvSnapshotHashKey(const SparkKvSnapshotKey *key, uint32_t bucket_count)
 {
-	uint64_t hash = SparkFnv1a64Bytes(SparkFnv1a64Init(), key->identity_sha256, 8u);
-	hash = SparkFnv1a64Bytes(hash, key->layout_sha256, 4u);
-	hash = SparkFnv1a64U64(SparkFnv1a64U64(hash, key->token_count), key->file_kind);
+	uint64_t hash = SparkFnvHashBytes(SparkFnvInitWide(), key->identity_sha256, 8u);
+	hash = SparkFnvHashBytes(hash, key->layout_sha256, 4u);
+	hash = SparkFnvHashWide(SparkFnvHashWide(hash, key->token_count), key->file_kind);
 	return (uint32_t)(hash ^ (hash >> 32u)) & (bucket_count - 1u);
 }
 
@@ -617,7 +617,7 @@ static SparkStatus SparkKvSnapshotTransferExact(int descriptor, void *data, uint
 {
 	uint8_t *cursor = (uint8_t *)data;
 	while ( bytes != 0u ) {
-		size_t chunk = (size_t)SparkMinU64(bytes, UINT64_C(1) << 30u);
+		size_t chunk = (size_t)SparkMinWide(bytes, UINT64_C(1) << 30u);
 		ssize_t done = is_write ? pwrite(descriptor, cursor, chunk, (off_t)offset)
 			: pread(descriptor, cursor, chunk, (off_t)offset);
 		if ( done < 0 && errno == EINTR ) continue;

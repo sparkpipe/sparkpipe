@@ -75,12 +75,12 @@ static SparkStatus Mistral4Configure(void *raw, const SparkStageRunnerModelOpen 
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", M4_LAYERS },
 		{ "unique_kv_layers", SPARK_MISTRAL4_MODEL_UNIQUE_KV_LAYERS }, { "index_layers", SPARK_MISTRAL4_MODEL_INDEX_LAYERS },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "experts", kExperts },
+		{ "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) }, { "experts", kExperts },
 		{ "top_k", kTopK }, { "moe_intermediate", kMoeInter } };
 	SparkStatus status = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "dense_rows", &state->dense_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "shared_rows", &state->shared_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "local_experts", &state->local_experts));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "dense_rows", &state->dense_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "shared_rows", &state->shared_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "local_experts", &state->local_experts));
 	state->score_stride = SparkIndexerScoreStride(s->max_positions);
 	if ( status == SPARK_STATUS_OK && (state->dense_rows == 0u || state->shared_rows == 0u || state->local_experts == 0u) )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "mistral4 pack needs nonzero dense_rows, shared_rows and local_experts");

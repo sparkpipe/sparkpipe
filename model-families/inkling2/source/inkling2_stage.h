@@ -375,7 +375,7 @@ static inline SparkStatus Ink2StepBegin(void *model, const SparkStageRunnerStep 
 	if ( !s || !step || !f || step->rows == 0u || step->rows > b->max_rows || step->sequences == 0u || step->sequences > b->slots || b->kv_attached == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( step->commit == 0u && step->rows > INK2_VERIFY_ROWS ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (st = CudaStageCheckTreeBeginC(step, false, 0)) != SPARK_STATUS_OK ) return st;
+	if ( (st = CudaTreeBeginC(step, false, 0)) != SPARK_STATUS_OK ) return st;
 	if ( step->tree != 0u && !step->parent_rows ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	f->step = step; f->n_blocks = 0u; f->pre_loop_blocks = 0u;
 	if ( Inkling2Skl2_ink2_rmsnorm_bf16_to_f32(step->rows, 1u, 1u, 0u, 1u, (SparkGpuStream)stream_ptr, step->hidden_bf16, s->embed_norm, s->hidden_f32, step->rows, INK2_HIDDEN, INK2_EPSILON) != SPARK_GPU_SUCCESS )
@@ -398,7 +398,7 @@ static inline SparkStatus Ink2TapPlan(void *model, const SparkStageRunnerTapPlan
 {
 	Inkling2State *s = (Inkling2State *)model;
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return CudaStageTapPlanApplyC(INK2_TAG, "logical layer outputs 0..47 are post-MLP hidden states and 48 is post-final-norm", plan, s->tap_output, INK2_LOGICAL_LAYERS + 1u, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(INK2_TAG, "logical layer outputs 0..47 are post-MLP hidden states and 48 is post-final-norm", plan, s->tap_output, INK2_LOGICAL_LAYERS + 1u, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t index, void *stream_ptr)
@@ -490,7 +490,7 @@ static inline SparkStatus Ink2KeepRows(void *model, const SparkStageRunnerStep *
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( step->tree != 0u )
-		return CudaStageKeepMoveViewsC(INK2_PAGE_SLOTS, INK2_KV_PAGE_BYTES, INK2_KV_SLOT_BYTES, b, s->kv_views, INK2_LOGICAL_LAYERS, 2u * INK2_KV_WIDTH, INK2_VERIFY_ROWS, step, kept, stream, false);
+		return CudaMoveViewsC(INK2_PAGE_SLOTS, INK2_KV_PAGE_BYTES, INK2_KV_SLOT_BYTES, b, s->kv_views, INK2_LOGICAL_LAYERS, 2u * INK2_KV_WIDTH, INK2_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
 
@@ -517,8 +517,8 @@ static inline SparkStatus Ink2ConfigFn(void *model, const SparkStageRunnerConfig
 		if ( (st = CUDA_STAGE_PACK_EXPECT(INK2_TAG, &s->pack_state.pack, tp_checks)) != SPARK_STATUS_OK ) return st;
 	}
 	s->expert_first = exp_first;
-	(void)SparkNamedPackConfigU32(&s->pack_state.pack, "mxfp8_layer_mask", &mx_lo);
-	(void)SparkNamedPackConfigU32(&s->pack_state.pack, "mxfp8_layer_mask_hi", &mx_hi);
+	(void)NamedNamedConfigU(&s->pack_state.pack, "mxfp8_layer_mask", &mx_lo);
+	(void)NamedNamedConfigU(&s->pack_state.pack, "mxfp8_layer_mask_hi", &mx_hi);
 	s->mxfp8_layer_mask = (uint64_t)mx_lo | ((uint64_t)mx_hi << 32u);
 	for ( uint32_t i = 0u; i <= INK2_LOGICAL_LAYERS; ++i ) s->tap_output[i] = -1;
 	return SPARK_STATUS_OK;

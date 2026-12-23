@@ -22,7 +22,7 @@ static inline LmWeightFormat LmWeightCodecFormatC(uint32_t codec)
 	}
 }
 
-static inline uint32_t LmWeightCodecScaleEncodingC(uint32_t codec)
+static inline uint32_t LmScaleEncodingC(uint32_t codec)
 {
 	switch ( codec )
 	{
@@ -34,7 +34,7 @@ static inline uint32_t LmWeightCodecScaleEncodingC(uint32_t codec)
 	}
 }
 
-static inline LmScaleTensor LmWeightCodecScaleTensorC(
+static inline LmScaleTensor LmScaleTensorC(
 	uint32_t codec,
 	const void *data,
 	uint32_t group_count,

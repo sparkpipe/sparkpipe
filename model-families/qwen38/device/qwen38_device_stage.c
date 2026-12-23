@@ -170,7 +170,7 @@ static SparkStatus QdConfigure(void *raw, const SparkStageRunnerModelOpen *reque
 	QdState *state = (QdState *)raw;
 	const QdVariant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
-	const SparkDeviceStageConfigValue config[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) } };
+	const SparkDeviceStageConfigValue config[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) } };
 	const SparkDeviceStageConfigValue moe[] = { { "experts", v->experts }, { "local_experts", v->local_experts }, { "top_k", v->top_k }, { "moe_inter", v->moe_inter } };
 	const SparkDeviceStageConfigValue hyper[] = { { "hc_streams", v->streams }, { "hc_lowrank", v->hc_low_rank }, { "index_heads", kIndexHeads },
 		{ "index_dim", kIndexDim }, { "index_budget", kIndexBudget }, { "index_ratio", QD_INDEX_RATIO }, { "ple_table_first", 0u } };
@@ -179,14 +179,14 @@ static SparkStatus QdConfigure(void *raw, const SparkStageRunnerModelOpen *reque
 	(void)request;
 	if ( v->moe != 0u )
 	{
-		if ( SparkNamedPackConfigU32(&s->pack, "shared_rows", &state->shared_rows) != SPARK_STATUS_OK )
+		if ( NamedNamedConfigU(&s->pack, "shared_rows", &state->shared_rows) != SPARK_STATUS_OK )
 			status = SparkDeviceStageRefuse(s, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks shared_rows");
 		SPARK_TRY(status, SparkDeviceStageExpectConfig(s, moe, QD_COUNT(moe)));
 	}
 	else
 	{
 		SparkNamedPackEntry entry;
-		if ( SparkNamedPackConfigU32(&s->pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
+		if ( NamedNamedConfigU(&s->pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
 			status = SparkDeviceStageRefuse(s, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks ffn_rows");
 		else state->fp8 = SparkNamedPackEntryLoad(&s->pack, "layers.0.ffn_gate_up", &entry) == SPARK_STATUS_OK && strcmp(entry.kind, "fp8_e4m3") == 0 ? 1u : 0u;
 	}

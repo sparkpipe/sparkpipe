@@ -110,11 +110,11 @@ static SparkStatus HyDeviceConfigure(void *raw, const SparkStageRunnerModelOpen 
 	HyDeviceState *state = (HyDeviceState *)raw;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", kHidden }, { "layers", HD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) },
+		{ "hidden", kHidden }, { "layers", HD_LAYERS }, { "vocab", kVocab }, { "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) },
 		{ "experts", kExperts }, { "local_experts", HyDeviceLocalExperts(state) }, { "top_k", kTopK }
 	};
-	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn_rows) != SPARK_STATUS_OK ||
-		SparkNamedPackConfigU32(&state->base.stage.pack, "shared_rows", &state->shared_rows) != SPARK_STATUS_OK )
+	if ( NamedNamedConfigU(&state->base.stage.pack, "ffn_rows", &state->ffn_rows) != SPARK_STATUS_OK ||
+		NamedNamedConfigU(&state->base.stage.pack, "shared_rows", &state->shared_rows) != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(&state->base.stage, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks ffn_rows or shared_rows");
 	state->score_stride = SparkIndexerScoreStride(state->base.stage.max_positions);
 	return SparkDeviceStageExpectConfig(&state->base.stage, config, sizeof(config) / sizeof(config[0]));
@@ -207,7 +207,7 @@ static SparkStatus HyDeviceIndex(void *context, SparkDeviceQueue *queue, SparkTe
 	query.rows = key.rows = rows;
 	SparkStatus status = SparkDeviceLinearWeight(s, queue, query_lora, query_lora_stride, &indexer->query, state->index_query, kIndexWidth, rows, kQLora, kIndexWidth);
 	SPARK_TRY(status, SparkDeviceLinearWeight(s, queue, state->normed, kHidden, &indexer->key, state->index_key, kIndexDim, rows, kHidden, kIndexDim));
-	SPARK_TRY(status, SparkDeviceStageLinearF32(s, queue, state->normed, indexer->weights, state->index_weights, rows, kHidden, kIndexHeads));
+	SPARK_TRY(status, DeviceDeviceLinearF(s, queue, state->normed, indexer->weights, state->index_weights, rows, kHidden, kIndexHeads));
 	SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, queue, state->index_query, state->index_query, frame->t.positions,
 		SparkTensorSlice(state->index_query, nope_bytes, state->index_query.bytes - nope_bytes), &query));
 	if ( status == SPARK_STATUS_OK && cache.pool.bytes == 0u )

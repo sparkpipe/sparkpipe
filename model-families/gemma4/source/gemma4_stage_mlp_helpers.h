@@ -159,11 +159,11 @@ static inline SparkStatus GemmaMlpSkinnySplit(GemmaMlpCtx *ctx)
 		SparkGpuArgP(ctx->state->intermediate),
 		SparkGpuArgP(use_lg != 0u ? ctx->state->router_logits : 0),
 		SparkGpuArgP(use_pr != 0u ? ctx->state->router_probs : 0),
-		SparkGpuArgU32(ctx->rows),
-		SparkGpuArgU32(cfg->hidden),
-		SparkGpuArgU32(ctx->ffn),
-		SparkGpuArgU32(rt_ex),
-		SparkGpuArgU32(ctx->act_mode),
+		SparkGpuWord(ctx->rows),
+		SparkGpuWord(cfg->hidden),
+		SparkGpuWord(ctx->ffn),
+		SparkGpuWord(rt_ex),
+		SparkGpuWord(ctx->act_mode),
 		SparkGpuArgF32(ctx->layer->swiglu_limit)
 	};
 	const uint32_t grid_y = (ctx->rows + rm - 1u) / rm;
@@ -187,10 +187,10 @@ static inline SparkStatus GemmaMlpSkinnyAct(GemmaMlpCtx *ctx)
 		SparkGpuArgP(ctx->layer->gate_up),
 		SparkGpuArgP(ctx->state->normed),
 		SparkGpuArgP(ctx->state->intermediate),
-		SparkGpuArgU32(ctx->rows),
-		SparkGpuArgU32(ctx->cfg->hidden),
-		SparkGpuArgU32(ctx->ffn),
-		SparkGpuArgU32(ctx->act_mode),
+		SparkGpuWord(ctx->rows),
+		SparkGpuWord(ctx->cfg->hidden),
+		SparkGpuWord(ctx->ffn),
+		SparkGpuWord(ctx->act_mode),
 		SparkGpuArgF32(ctx->layer->swiglu_limit)
 	};
 	const uint32_t grid_x = (ctx->ffn + 3u) / 4u;

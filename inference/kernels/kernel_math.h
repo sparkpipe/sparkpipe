@@ -210,18 +210,18 @@ SPARK_MATH_FN float SparkMathRoundMinifloat(float value, int32_t mantissa_bits, 
 	const float inverse = SPARK_MATH_AS_FLOAT((SparkMathU32)(mantissa_bits - exponent + 127) << 23u);
 	return SPARK_MATH_FMIN(SPARK_MATH_FMAX(SPARK_MATH_RINT(value * inverse) * step, -maximum), maximum);
 }
-SPARK_MATH_FN float SparkMathRoundE4m3(float value) { return SparkMathRoundMinifloat(value, 3, -6, 448.0f); }
-SPARK_MATH_FN float SparkMathRoundE2m1(float value) { return SparkMathRoundMinifloat(value, 1, 0, 6.0f); }
+SPARK_MATH_FN float RoundEM(float value) { return SparkMathRoundMinifloat(value, 3, -6, 448.0f); }
+SPARK_MATH_FN float MathRoundEM(float value) { return SparkMathRoundMinifloat(value, 1, 0, 6.0f); }
 SPARK_MATH_FN float SparkMathFp8QdqScale(float amax) { return SparkMathPow2CeilScale(SPARK_MATH_FMAX(amax, 1e-4f),
 	1.0f / 448.0f); }
 SPARK_MATH_FN float SparkMathFp8Qdq(float value,
-	float scale) { return SparkMathRoundE4m3(SPARK_MATH_FMIN(SPARK_MATH_FMAX(value / scale, -448.0f), 448.0f)) * scale; }
-SPARK_MATH_FN float SparkMathFp4QdqScale(float amax) { return SparkMathRoundE4m3(SPARK_MATH_FMAX(amax,
+	float scale) { return RoundEM(SPARK_MATH_FMIN(SPARK_MATH_FMAX(value / scale, -448.0f), 448.0f)) * scale; }
+SPARK_MATH_FN float SparkMathFp4QdqScale(float amax) { return RoundEM(SPARK_MATH_FMAX(amax,
 	6.0f * 0.001953125f) / 6.0f); }
 SPARK_MATH_FN float SparkMathFp4Pow2QdqScale(float amax) { return SparkMathPow2CeilScale(SPARK_MATH_FMAX(amax,
 	6.0f * 1.1754943508222875e-38f), 1.0f / 6.0f); }
 SPARK_MATH_FN float SparkMathFp4Qdq(float value,
-	float scale) { return SparkMathRoundE2m1(SPARK_MATH_FMIN(SPARK_MATH_FMAX(value / scale, -6.0f), 6.0f)) * scale; }
+	float scale) { return MathRoundEM(SPARK_MATH_FMIN(SPARK_MATH_FMAX(value / scale, -6.0f), 6.0f)) * scale; }
 SPARK_MATH_FN float SparkMathClamp(float value, float limit) { return SPARK_MATH_FMIN(SPARK_MATH_FMAX(value, -limit),
 	limit); }
 SPARK_MATH_FN float SparkMathPolyNorm(float gate, float d1, float d2, float d3, float w0, float w1, float w2,

@@ -57,12 +57,12 @@ static SparkStatus BeamConfigure(void *raw, const SparkStageRunnerModelOpen *req
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", BM_LAYERS },
 		{ "full_layers", SPARK_BEAM_MODEL_FULL_LAYERS }, { "dense_layers", kDenseLayers },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "sliding_window", kWindow },
+		{ "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) }, { "sliding_window", kWindow },
 		{ "experts", kExperts }, { "top_k", kTopK }, { "moe_intermediate", kMoeInter } };
 	SparkStatus status = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "dense_rows", &state->dense_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "local_experts", &state->local_experts));
-	if ( status == SPARK_STATUS_OK && SparkNamedPackConfigU32(&s->pack, "is_fp8", &state->is_fp8) != SPARK_STATUS_OK ) state->is_fp8 = 0u;
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "dense_rows", &state->dense_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "local_experts", &state->local_experts));
+	if ( status == SPARK_STATUS_OK && NamedNamedConfigU(&s->pack, "is_fp8", &state->is_fp8) != SPARK_STATUS_OK ) state->is_fp8 = 0u;
 	if ( status == SPARK_STATUS_OK && (state->dense_rows == 0u || state->local_experts == 0u) )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "beam pack needs nonzero dense_rows and local_experts");
 	return status;

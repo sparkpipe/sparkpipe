@@ -72,13 +72,13 @@ static SparkStatus Ernie55Configure(void *raw, const SparkStageRunnerModelOpen *
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", E55_LAYERS },
 		{ "hca_layers", SPARK_ERNIE55_MODEL_HCA_LAYERS }, { "dsa_layers", SPARK_ERNIE55_MODEL_DSA_LAYERS },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "experts", kExperts },
+		{ "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) }, { "experts", kExperts },
 		{ "top_k", kTopK }, { "moe_intermediate", kMoeInter } };
 	SparkStatus st = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	SPARK_TRY(st, SparkNamedPackConfigU32(&s->pack, "dense_rows", &state->dense_rows));
-	SPARK_TRY(st, SparkNamedPackConfigU32(&s->pack, "shared_rows", &state->shared_rows));
-	SPARK_TRY(st, SparkNamedPackConfigU32(&s->pack, "latent_rows", &state->latent_rows));
-	SPARK_TRY(st, SparkNamedPackConfigU32(&s->pack, "local_experts", &state->local_experts));
+	SPARK_TRY(st, NamedNamedConfigU(&s->pack, "dense_rows", &state->dense_rows));
+	SPARK_TRY(st, NamedNamedConfigU(&s->pack, "shared_rows", &state->shared_rows));
+	SPARK_TRY(st, NamedNamedConfigU(&s->pack, "latent_rows", &state->latent_rows));
+	SPARK_TRY(st, NamedNamedConfigU(&s->pack, "local_experts", &state->local_experts));
 	if ( st == SPARK_STATUS_OK && (state->dense_rows == 0u || state->shared_rows == 0u || state->latent_rows == 0u || state->local_experts == 0u) )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "ernie55 pack lacks nonzero row dimensions");
 	return st;

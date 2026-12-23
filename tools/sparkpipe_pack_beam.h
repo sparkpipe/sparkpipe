@@ -208,7 +208,7 @@ static void beam_quant_group(const uint16_t *src, uint32_t len, uint8_t *dst,
 {
 	float amax = 0.0f;
 	for (uint32_t c = 0u; c < len; ++c) {
-		const float a = fabsf(SpBf16ToF32(src[c]));
+		const float a = fabsf(SpSpBfF(src[c]));
 		if (a > amax) {
 			amax = a;
 		}
@@ -217,7 +217,7 @@ static void beam_quant_group(const uint16_t *src, uint32_t len, uint8_t *dst,
 	const float inv = 1.0f / scale;
 	*scale_out = scale;
 	for (uint32_t c = 0u; c < len; ++c) {
-		dst[c] = SpF32ToFp8E4M3(SpBf16ToF32(src[c]) * inv);
+		dst[c] = FFpEM(SpSpBfF(src[c]) * inv);
 	}
 }
 
@@ -430,25 +430,25 @@ static bool beam_emit_layer_norms(const BeamEmitCtx *ctx, uint32_t l)
 	bool ok = true;
 	snprintf(s1, sizeof(s1), "model.layers.%u.input_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
 	snprintf(s1, sizeof(s1), "model.layers.%u.post_attention_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.post_attn_norm", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
 	snprintf(s1, sizeof(s1), "model.layers.%u.pre_feedforward_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.pre_ffn_norm", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
 	snprintf(s1, sizeof(s1), "model.layers.%u.post_feedforward_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.post_ffn_norm", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_norm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.q_norm", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->head_dim, 0u, c->head_dim, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->head_dim, 0u, c->head_dim, 0u);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.k_norm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.k_norm", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->head_dim, 0u, c->head_dim, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->head_dim, 0u, c->head_dim, 0u);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.gate_bias", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_gate_bias", l);
-	return ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->heads,
+	return ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads,
 		ctx->rank * lh, lh, 0u);
 }
 
@@ -469,11 +469,11 @@ static bool beam_emit_layer_mlp(const BeamEmitCtx *ctx, uint32_t l)
 	bool ok = true;
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.router", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->experts * h, 0u,
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts * h, 0u,
 		c->experts, h);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.e_score_correction_bias", l);
 	snprintf(d1, sizeof(d1), "layers.%u.router_bias", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u,
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u,
 		c->experts, 0u);
 	const BeamSlice w13 = { 0u, 0u, c->moe_inter, h };
 	const BeamSlice w2 = { 0u, 0u, h, c->moe_inter };
@@ -525,7 +525,7 @@ static bool beam_pack_rank(const SpCheckpoint *ckpt, const SpBeamCfg *c,
 		c->vocab, h, rank * vr, vr, false);
 	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
 		c->vocab, h, rank * vr, vr, false);
-	ok = ok && SpR1EmitF32(&w, ckpt, "model.norm.weight", "head_norm",
+	ok = ok && SpREmitF(&w, ckpt, "model.norm.weight", "head_norm",
 		h, 0u, h, 0u);
 	const BeamEmitCtx ctx = { &w, ckpt, c, args->tp, rank, args->is_fp8 };
 	for (uint32_t l = 0u; ok && l < c->layers; ++l) {

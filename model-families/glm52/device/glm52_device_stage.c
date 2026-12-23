@@ -52,7 +52,7 @@ typedef struct Glm52DeviceState
 typedef struct Glm52DeviceFrame { SparkDeviceFrame base; bool sparse; } Glm52DeviceFrame;
 typedef struct Glm52DeviceSelect { Glm52DeviceState *state; Glm52DeviceFrame *frame; uint32_t layer; } Glm52DeviceSelect;
 
-static bool Glm53FullHasIndexer(uint32_t layer) { return SparkGlm52StagePackLayerHasFullIndexer(layer) != 0u; }
+static bool Glm53FullHasIndexer(uint32_t layer) { return Glm52HasFullIdx(layer) != 0u; }
 static bool Axk2HasIndexer(uint32_t layer) { return layer < SPARK_AXK2_TP16_STAGE_LAYERS; }
 static bool Glm52DeviceIsRouted(const Glm52DeviceVariant *v, uint32_t layer) { return layer >= v->first_routed; }
 static uint32_t Glm52DeviceHeads(const Glm52DeviceVariant *v) { return v->heads / v->tp_degree; }
@@ -117,7 +117,7 @@ static SparkStatus Glm52DeviceConfigure(void *raw, const SparkStageRunnerModelOp
 	SparkDeviceStage *s = &state->base.stage;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) }, { "experts", v->experts },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) }, { "experts", v->experts },
 		{ "local_experts", v->experts }, { "top_k", v->top_k }, { "ffn_rows", Glm52DeviceDenseRows(v) }, { "shared_rows", Glm52DeviceMoeRows(v) }, { "moe_rows", Glm52DeviceMoeRows(v) }
 	};
 	if ( state->base.shape.index_page_bytes == 0u ) return SparkDeviceStageRefuse(s, SPARK_STATUS_UNSUPPORTED, "the indexer's key cache needs a page size");
@@ -205,7 +205,7 @@ static SparkStatus Glm52DeviceIndexSelect(Glm52DeviceState *state, Glm52DeviceFr
 	SparkStatus status = SparkDeviceLinearWeight(s, q, query_input, query_input_stride, &w->index_query, state->index_query, iq, rows, v->query_a, iq);
 	if ( status == SPARK_STATUS_OK && w->index_head.scale.bytes != 0u )
 		status = SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "the index head projection must be BF16 to give FP32 head weights");
-	SPARK_TRY(status, SparkDeviceStageLinearF32(s, q, state->normed, w->index_head.values, state->index_weight, rows, v->hidden, v->index_heads));
+	SPARK_TRY(status, DeviceDeviceLinearF(s, q, state->normed, w->index_head.values, state->index_weight, rows, v->hidden, v->index_heads));
 	SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, q, state->index_query, state->index_query, t->positions, state->index_query, &rope));
 	for ( uint32_t first = 0u; status == SPARK_STATUS_OK && first < rows; first += state->index_rows )
 	{

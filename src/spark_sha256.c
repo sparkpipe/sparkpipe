@@ -31,12 +31,12 @@ static uint32_t SparkSha256RotateRight(uint32_t value, uint32_t bits)
     return (value >> bits) | (value << (32u - bits));
 }
 
-static uint32_t SparkSha256LoadBigEndianU32(const uint8_t *bytes)
+static uint32_t ShaBigEndianU(const uint8_t *bytes)
 {
     return ((uint32_t)bytes[0] << 24u) | ((uint32_t)bytes[1] << 16u) | ((uint32_t)bytes[2] << 8u) | (uint32_t)bytes[3];
 }
 
-static void SparkSha256StoreBigEndianU64(uint8_t *bytes, uint64_t value)
+static void StoreBigEndianU(uint8_t *bytes, uint64_t value)
 {
     uint32_t byte_index;
 
@@ -53,7 +53,7 @@ static void SparkSha256Transform(uint32_t state[8], const uint8_t block[SPARK_SH
     uint32_t round_index;
 
     for (round_index = 0u; round_index < 16u; ++round_index)
-        words[round_index] = SparkSha256LoadBigEndianU32(block + (round_index * 4u));
+        words[round_index] = ShaBigEndianU(block + (round_index * 4u));
     for (round_index = 16u; round_index < SPARK_SHA256_ROUND_COUNT; ++round_index) {
         uint32_t sigma_zero;
         uint32_t sigma_one;
@@ -277,7 +277,7 @@ void SparkSha256Finalize(SparkSha256Context *context, uint8_t digest[SPARK_SHA25
         context->block_bytes = 0u;
     }
     memset(context->block + context->block_bytes, 0, 56u - context->block_bytes);
-    SparkSha256StoreBigEndianU64(context->block + 56u, total_bits);
+    StoreBigEndianU(context->block + 56u, total_bits);
     SparkSha256Transform(context->state, context->block);
 
     for (state_index = 0u; state_index < 8u; ++state_index) {

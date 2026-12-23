@@ -497,16 +497,16 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
         CHECK(paths == 1u && captured == 1u,
             "each capture logs the path of every collective regime once, and a repeated regime logs nothing");
     }
-    CHECK(SparkTpMeshDirectPhasesPerChunk(262144u,16u,1u,1u) == 2u &&
-        SparkTpMeshDirectPhasesPerChunk(262144u,16u,1u,0u) == 1u &&
-        SparkTpMeshDirectPhasesPerChunk(262144u,2u,1u,1u) == 1u &&
-        SparkTpMeshDirectPhasesPerChunk(10240u,16u,1u,1u) == 2u &&
-        SparkTpMeshDirectPhasesPerChunk(10239u,16u,1u,1u) == 1u &&
-        SparkTpMeshDirectPhasesPerChunk(32768u,8u,1u,1u) == 1u &&
-        SparkTpMeshDirectPhasesPerChunk(49152u,8u,1u,1u) == 2u &&
-        SparkTpMeshDirectPhasesPerChunk(49151u,4u,1u,1u) == 1u &&
-        SparkTpMeshDirectPhasesPerChunk(262144u,16u,2u,1u) == 1u &&
-        SparkTpMeshDirectPhasesPerChunk(262144u,16u,0u,1u) == 1u,
+    CHECK(TpMeshChunkPhases(262144u,16u,1u,1u) == 2u &&
+        TpMeshChunkPhases(262144u,16u,1u,0u) == 1u &&
+        TpMeshChunkPhases(262144u,2u,1u,1u) == 1u &&
+        TpMeshChunkPhases(10240u,16u,1u,1u) == 2u &&
+        TpMeshChunkPhases(10239u,16u,1u,1u) == 1u &&
+        TpMeshChunkPhases(32768u,8u,1u,1u) == 1u &&
+        TpMeshChunkPhases(49152u,8u,1u,1u) == 2u &&
+        TpMeshChunkPhases(49151u,4u,1u,1u) == 1u &&
+        TpMeshChunkPhases(262144u,16u,2u,1u) == 1u &&
+        TpMeshChunkPhases(262144u,16u,0u,1u) == 1u,
         "reduce-scatter + all-gather only for BF16 sums over 4+ ranks of at least 10240 elements at 16+ ranks, 49152 below");
     CHECK(SparkTpMeshRsagSlice(131068u,16u) == 8192u && SparkTpMeshRsagSlice(513u,16u) == 36u &&
         SparkTpMeshRsagSlice(49152u,3u) == 16384u && SparkTpMeshRsagSlice(49153u,4u) % 4u == 0u,
@@ -520,13 +520,13 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
         SparkTpMeshPipelineChunks(786433u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 4u &&
         SparkTpMeshPipelineChunks(26u * 262144u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 26u,
         "only all-gathers whose local part exceeds one whole slot pipeline, in 262144-element half chunks");
-    CHECK(SparkTpMeshGatherPairFirst(16u * 524316u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
-        SparkTpMeshGatherPairFirst(16u * 1835008u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
-        SparkTpMeshGatherPairFirst(6u * 524316u,6u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
-        SparkTpMeshGatherPairFirst(16u * 524312u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
-        SparkTpMeshGatherPairFirst(2u * 1048576u,2u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
-        SparkTpMeshGatherPairFirst(5u * 524316u,5u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
-        SparkTpMeshGatherPairFirst(16u * 524318u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u,
+    CHECK(TpMeshPairGather(16u * 524316u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
+        TpMeshPairGather(16u * 1835008u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
+        TpMeshPairGather(6u * 524316u,6u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
+        TpMeshPairGather(16u * 524312u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
+        TpMeshPairGather(2u * 1048576u,2u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
+        TpMeshPairGather(5u * 524316u,5u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
+        TpMeshPairGather(16u * 524318u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u,
         "a pipelined all-gather goes pair-first over an even degree of 4 or more when each rank's part is whole 8-byte words");
     {
         char path_log[] = "/tmp/spark-tp-pipe-XXXXXX";
@@ -627,12 +627,12 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
         }
         cuda_stub_mesh_hardware_calls = calls_before;
     }
-    CHECK(SparkTpMeshAllToAllSliceElements(SPARK_WEIGHTD_MESH_SLOT_BYTES,16u) == 32768u &&
-        SparkTpMeshAllToAllSliceElements(SPARK_WEIGHTD_MESH_SLOT_BYTES,2u) == 262152u &&
-        SparkTpMeshAllToAllChunks(4112u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 1u &&
-        SparkTpMeshAllToAllChunks(32896u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 2u &&
-        SparkTpMeshAllToAllChunks(263168u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 9u &&
-        SparkTpMeshAllToAllChunks(0u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 0u,
+    CHECK(TpMeshAllSliceElems(SPARK_WEIGHTD_MESH_SLOT_BYTES,16u) == 32768u &&
+        TpMeshAllSliceElems(SPARK_WEIGHTD_MESH_SLOT_BYTES,2u) == 262152u &&
+        TpMeshAllChunks(4112u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 1u &&
+        TpMeshAllChunks(32896u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 2u &&
+        TpMeshAllChunks(263168u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 9u &&
+        TpMeshAllChunks(0u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 0u,
         "all-to-all slices are 16-byte aligned 1/degree shares of a slot; partials of 1/8/64 rows take 1/2/9 rounds");
     submission.active_sequence_count = 2u;
     CHECK(cuda_stub_mesh_hardware_calls == 16u && cuda_stub_mesh_publish_calls == old_publish,
@@ -1047,8 +1047,8 @@ static void TestPeerRoutes(SparkTpDeviceCollectiveConfig config,void *mesh)
         cuda_stub_mesh_hardware_slice_routes == (SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER) &&
         cuda_stub_mesh_hardware_staging == mock_staging_mapping && cuda_stub_mesh_hardware_elements == 1024u * 64u,
         "a large sum launches with peer routes and this band's staging");
-    CHECK(SparkTpMeshDirectPeerCapacity(16u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 8388608u &&
-        SparkTpMeshDirectPeerCapacity(4u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 2097152u &&
+    CHECK(TpMeshPeerCapacity(16u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 8388608u &&
+        TpMeshPeerCapacity(4u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 2097152u &&
         SparkTpMeshDirectCapacity(SPARK_WEIGHTD_MESH_SLOT_BYTES,1u) == 524312u,
         "a peer reduce-scatter chunk carries one staging slot per peer: 8,388,608 BF16 values at TP16, 16x the slot chunk");
     submission.active_sequence_count = 128u;
@@ -1059,18 +1059,18 @@ static void TestPeerRoutes(SparkTpDeviceCollectiveConfig config,void *mesh)
         cuda_stub_mesh_hardware_staging == mock_staging_mapping,
         "a lane whose capability word changes after attach keeps the routes and staging fixed at attach");
     request->capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES | SPARK_WEIGHTD_MESH_CAPABILITY_PAIR_LINK;
-    CHECK(SparkTpMeshAllToAllPeerChunks(4112u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 1u &&
-        SparkTpMeshAllToAllPeerChunks(32896u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 1u &&
-        SparkTpMeshAllToAllPeerChunks(526336u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 2u &&
-        SparkTpMeshAllToAllPeerChunks(530448u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 2u &&
-        SparkTpMeshAllToAllPeerChunks(2105344u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 5u &&
-        SparkTpMeshAllToAllPeerChunks(4210688u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 9u &&
-        SparkTpMeshAllToAllPeerChunks(0u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 0u &&
-        SparkTpMeshAllToAllChunks(526336u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 17u &&
-        SparkTpMeshAllToAllChunks(4210688u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 129u,
+    CHECK(TpMeshPeerChunks(4112u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 1u &&
+        TpMeshPeerChunks(32896u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 1u &&
+        TpMeshPeerChunks(526336u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 2u &&
+        TpMeshPeerChunks(530448u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 2u &&
+        TpMeshPeerChunks(2105344u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 5u &&
+        TpMeshPeerChunks(4210688u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 9u &&
+        TpMeshPeerChunks(0u,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) == 0u &&
+        TpMeshAllChunks(526336u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 17u &&
+        TpMeshAllChunks(4210688u,16u,SPARK_WEIGHTD_MESH_SLOT_BYTES) == 129u,
         "peer all-to-all rounds for 1/8/128/129/512/1024 kv_shard rows are 1/1/2/2/5/9 (slice routes 17 at 128 rows, 129 at 1024)");
-    CHECK(SparkTpMeshAllToAllPipelined(524288u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
-        SparkTpMeshAllToAllPipelined(524289u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
+    CHECK(TpMeshAllPipelined(524288u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u &&
+        TpMeshAllPipelined(524289u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 1u &&
         SparkTpMeshPipelineChunks(524289u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 3u &&
         SparkTpMeshPipelineChunks(8421376u,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 33u,
         "an all-to-all of three half-slot chunks or more runs pipelined, and it takes one round per half slot");

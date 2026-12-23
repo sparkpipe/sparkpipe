@@ -204,7 +204,7 @@ static inline int32_t QwenLinear(const QwenHybridState *s, const uint8_t *w, con
 	uint32_t rows, uint32_t K, uint32_t N, uint32_t exact, uint32_t sms, SparkGpuStream st, bool force_stream)
 {
 	if ( s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 )
-		return LmLinearDispatchC(LM_FMT_NVFP4, w, LmWeightCodecScaleTensorC(s->linear_codec, sc, 1u, N, K), src, dst, 0, rows, K, N, force_stream, exact, sms, st);
+		return LmLinearDispatchC(LM_FMT_NVFP4, w, LmScaleTensorC(s->linear_codec, sc, 1u, N, K), src, dst, 0, rows, K, N, force_stream, exact, sms, st);
 	return QwenProject(s->linear_bytes == 1u ? LM_FMT_FP8 : LM_FMT_BF16, w, s->linear_bytes == 1u ? (const float *)sc : 0, src, dst, rows, K, N, exact, sms, st, force_stream);
 }
 
@@ -317,7 +317,7 @@ static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame 
 	CudaStageRowState(base, layer->recurrent_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( st != SPARK_STATUS_OK ) return st;
 	const SparkGpuArg ga[8] = { SparkGpuArgP(state->mixed), SparkGpuArgP(fused_qkvz ? state->gdn_qkvz : state->z), SparkGpuArgP(layer->gdn_norm),
-		SparkGpuArgP(state->mixed), SparkGpuArgU32(rows), SparkGpuArgU32(heads), SparkGpuArgU32(fused_qkvz ? qkvz_w : state->gdn_v), SparkGpuArgU32(fused_qkvz ? state->gdn_channels : 0u) };
+		SparkGpuArgP(state->mixed), SparkGpuWord(rows), SparkGpuWord(heads), SparkGpuWord(fused_qkvz ? qkvz_w : state->gdn_v), SparkGpuWord(fused_qkvz ? state->gdn_channels : 0u) };
 	if ( QwenSkl2LaunchArgs(c->gdn_sigmoid_gate ? (uint32_t)QWENSKL2_head_rmsnorm_sigmoid_gate_pdl_exact_128_bf16 : (uint32_t)QWENSKL2_head_rmsnorm_silu_gate_pdl_exact_128_bf16, (heads + 7u) >> 3u, rows, 1u, QH_THREADS, 1u, 0u, stream, ga, 8u) != SPARK_GPU_SUCCESS ||
 		QwenLinear(state, layer->out_weight, layer->out_scale, state->mixed, state->partial, rows, state->gdn_v, c->hidden, exact, sms, stream, prefill) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -337,8 +337,8 @@ static inline SparkStatus QwenIndexPrepare(QwenHybridState *state, const QwenHyb
 	const uint32_t qprep_blk = c->index_heads <= 4u ? 128u : QH_THREADS;
 	const SparkGpuArg qa[15] = { SparkGpuArgP(state->index_qk), SparkGpuArgP(layer->index_q_norm), SparkGpuArgP(step->positions),
 		SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(step->context_length), SparkGpuArgP(state->index_query), SparkGpuArgP(state->index_key),
-		SparkGpuArgU32(rows), SparkGpuArgU32(c->index_heads), SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->rope_dim),
-		SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks), SparkGpuArgF32(rope_step), SparkGpuArgF32(QH_EPSILON) };
+		SparkGpuWord(rows), SparkGpuWord(c->index_heads), SparkGpuWord(c->index_dim), SparkGpuWord(c->rope_dim),
+		SparkGpuWord(c->index_ratio), SparkGpuWord(idx_blocks), SparkGpuArgF32(rope_step), SparkGpuArgF32(QH_EPSILON) };
 	if ( fast_skip )
 	{
 		if ( host_dense )
@@ -356,7 +356,7 @@ static inline SparkStatus QwenIndexPrepare(QwenHybridState *state, const QwenHyb
 		{
 			const SparkGpuArg ma[11] = { SparkGpuArgP(layer->index_qk), SparkGpuArgP(state->normed), SparkGpuArgP(state->index_qk),
 				SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(step->context_length), SparkGpuArgP(step->positions),
-				SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(q_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks) };
+				SparkGpuWord(rows), SparkGpuWord(c->hidden), SparkGpuWord(q_dim), SparkGpuWord(c->index_ratio), SparkGpuWord(idx_blocks) };
 			if ( QwenProject(LM_FMT_BF16, layer->index_qk + (uint64_t)q_dim * c->hidden, 0, state->normed, state->index_key, rows, c->hidden, c->index_dim, exact, sms, stream, force_stream) != LM_LAUNCH_OK ||
 				QwenSkl2LaunchArgs(rows > 32u ? (uint32_t)QWENSKL2_index_q_mma_skip_64x64 : (uint32_t)QWENSKL2_index_q_mma_skip_32x64, q_dim / 64u, rows > 32u ? (rows + 63u) / 64u : (rows + 31u) / 32u, 1u, QH_THREADS, 1u, 0u, stream, ma, 11u) != SPARK_GPU_SUCCESS ||
 				QwenSkl2LaunchArgs(qprep_id, rows, 1u, 1u, qprep_blk, 1u, 0u, stream, qa, 15u) != SPARK_GPU_SUCCESS )
@@ -381,8 +381,8 @@ static inline SparkStatus QwenIndexPrepare(QwenHybridState *state, const QwenHyb
 	const SparkGpuArg ba[17] = { SparkGpuArgP(state->index_key), SparkGpuArgP(tail), SparkGpuArgP(layer->index_k_norm),
 		SparkGpuArgBuf(&state->index_views[layer->kv_index], 56u, 8u), SparkGpuArgP(step->sequence_of_row), SparkGpuArgP(step->positions),
 		SparkGpuArgP(state->row_lane), SparkGpuArgP(state->row_ordinal), SparkGpuArgP(step->sequence_row_begin), SparkGpuArgP(step->sequence_row_indices),
-		SparkGpuArgP(step->recurrent_index), SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_ps),
-		SparkGpuArgU32(c->rope_dim), SparkGpuArgF32(rope_step), SparkGpuArgF32(QH_EPSILON) };
+		SparkGpuArgP(step->recurrent_index), SparkGpuWord(c->index_dim), SparkGpuWord(c->index_ratio), SparkGpuWord(idx_ps),
+		SparkGpuWord(c->rope_dim), SparkGpuArgF32(rope_step), SparkGpuArgF32(QH_EPSILON) };
 	if ( QwenSkl2LaunchArgs(c->index_dim == 64u ? (uint32_t)QWENSKL2_index_block_store_64 : (uint32_t)QWENSKL2_index_block_store_128, rows, 1u, 1u, c->index_dim, 1u, 0u, stream, ba, 17u) != SPARK_GPU_SUCCESS ||
 		QwenSkl2_index_tail_128(step->sequences, 1u, 1u, 0u, 1u, stream, state->index_key, tail, step->positions, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, step->commit, 0, c->index_dim, c->index_ratio) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -413,9 +413,9 @@ static inline SparkStatus QwenIndexSelect(QwenHybridState *state, const QwenHybr
 		for ( uint32_t first = 0u; first < rows; first += chunk_rows )
 		{
 			const uint32_t cnt = rows - first < chunk_rows ? rows - first : chunk_rows;
-			const SparkGpuArg ga[14] = { SparkGpuArgP(keys_buf), SparkGpuArgU32(max_local), SparkGpuArgU32(deg), SparkGpuArgP(state->index_query),
-				SparkGpuArgP(step->positions), SparkGpuArgU32(first), SparkGpuArgU32(cnt), SparkGpuArgU32(total_blocks), SparkGpuArgP(scores_buf),
-				SparkGpuArgF32(scale), SparkGpuArgU32(c->index_heads), SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks) };
+			const SparkGpuArg ga[14] = { SparkGpuArgP(keys_buf), SparkGpuWord(max_local), SparkGpuWord(deg), SparkGpuArgP(state->index_query),
+				SparkGpuArgP(step->positions), SparkGpuWord(first), SparkGpuWord(cnt), SparkGpuWord(total_blocks), SparkGpuArgP(scores_buf),
+				SparkGpuArgF32(scale), SparkGpuWord(c->index_heads), SparkGpuWord(c->index_dim), SparkGpuWord(c->index_ratio), SparkGpuWord(idx_blocks) };
 			if ( QwenSkl2LaunchArgs(c->index_heads == 4u ? (uint32_t)QWENSKL2_index_gathered_score_h4_256 : (uint32_t)QWENSKL2_index_gathered_score_gen_256, (total_blocks + QH_THREADS - 1u) / QH_THREADS, cnt, 1u, QH_THREADS, 1u, 0u, stream, ga, 14u) != SPARK_GPU_SUCCESS ||
 				QwenSkl2_index_local_mask_from_scores_256(cnt, 1u, 1u, 0u, 1u, stream, scores_buf, total_blocks, step->positions, first, cnt, state->index_mask, state->index_mask_words, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -424,8 +424,8 @@ static inline SparkStatus QwenIndexSelect(QwenHybridState *state, const QwenHybr
 	}
 	const SparkGpuArg sa[14] = { SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->index_query), SparkGpuArgP(step->sequence_of_row),
 		SparkGpuArgP(step->context_length), SparkGpuArgP(step->positions), SparkGpuArgP(state->index_scores), SparkGpuArgP(state->index_candidates),
-		SparkGpuArgU32(state->index_local_stride), SparkGpuArgF32(scale), SparkGpuArgU32(c->index_heads),
-		SparkGpuArgU32(c->index_dim), SparkGpuArgU32(c->index_ratio), SparkGpuArgU32(idx_blocks), SparkGpuArgU32(idx_ps) };
+		SparkGpuWord(state->index_local_stride), SparkGpuArgF32(scale), SparkGpuWord(c->index_heads),
+		SparkGpuWord(c->index_dim), SparkGpuWord(c->index_ratio), SparkGpuWord(idx_blocks), SparkGpuWord(idx_ps) };
 	if ( QwenSkl2LaunchArgs(c->index_heads == 4u ? (uint32_t)QWENSKL2_index_score_sharded_h4_256 : (uint32_t)QWENSKL2_index_score_sharded_gen_256, (state->index_local_stride + QH_THREADS - 1u) / QH_THREADS, rows, 1u, QH_THREADS, 1u, 0u, stream, sa, 14u) != SPARK_GPU_SUCCESS ||
 		QwenSkl2_index_local_topk_pack_256(rows, 1u, 1u, 0u, 1u, stream, view->shard.degree, view->shard.rank, view->shard.grain, state->index_scores, state->index_local_stride, step->sequence_of_row, step->context_length, step->positions, state->index_local_selected, state->index_candidates, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS ||
 		CudaStageLaunched() != SPARK_STATUS_OK )
@@ -556,7 +556,7 @@ static inline SparkStatus QwenFfn(QwenHybridState *state, const QwenHybridFrame 
 	if ( !fused && state->linear_bytes == 2u && c->hidden >= 256u && (c->hidden & 7u) == 0u && (state->ffn_rows & 1u) == 0u )
 	{
 		const bool use_mma = (prefill || (exact == 0u && rows >= LM_SKINNY_ROWS_WIDE)) && (c->hidden % 64u) == 0u;
-		const SparkGpuArg a[6] = { SparkGpuArgP(layer->ffn_gate_up), SparkGpuArgP(state->normed), SparkGpuArgP(state->intermediate), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(state->ffn_rows) };
+		const SparkGpuArg a[6] = { SparkGpuArgP(layer->ffn_gate_up), SparkGpuArgP(state->normed), SparkGpuArgP(state->intermediate), SparkGpuWord(rows), SparkGpuWord(c->hidden), SparkGpuWord(state->ffn_rows) };
 		if ( use_mma || (rows >= 2u && rows <= 32u) ) LmWeightPrefetchNote(stream, layer->ffn_gate_up, (uint64_t)2u * state->ffn_rows * c->hidden * sizeof(uint16_t));
 		if ( use_mma )
 		{
@@ -620,19 +620,19 @@ static inline SparkStatus QwenHcPre(QwenHybridState *state, const float *norm, c
 	{
 		static const uint32_t kIn[3] = { QWENSKL2_hc_inject_norm_256_w2048, QWENSKL2_hc_inject_norm_256_w4096, QWENSKL2_hc_inject_norm_256_w8192 };
 		state->hc_pending_inject = 0u;
-		const SparkGpuArg ia[8] = { SparkGpuArgP(state->residual), SparkGpuArgP(state->partial), SparkGpuArgP(state->hc_inject), SparkGpuArgP(norm), SparkGpuArgP(state->hc_normed), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
+		const SparkGpuArg ia[8] = { SparkGpuArgP(state->residual), SparkGpuArgP(state->partial), SparkGpuArgP(state->hc_inject), SparkGpuArgP(norm), SparkGpuArgP(state->hc_normed), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuArgF32(QH_EPSILON) };
 		if ( QwenSkl2LaunchArgs(kIn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, ia, 8u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else
 	{
 		static const uint32_t kGn[3] = { QWENSKL2_hc_group_rmsnorm_256_w2048, QWENSKL2_hc_group_rmsnorm_256_w4096, QWENSKL2_hc_group_rmsnorm_256_w8192 };
-		const SparkGpuArg ga[6] = { SparkGpuArgP(state->residual), SparkGpuArgP(norm), SparkGpuArgP(state->hc_normed), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
+		const SparkGpuArg ga[6] = { SparkGpuArgP(state->residual), SparkGpuArgP(norm), SparkGpuArgP(state->hc_normed), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuArgF32(QH_EPSILON) };
 		if ( QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, ga, 6u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	const SparkGpuArg da[9] = { SparkGpuArgP(down), SparkGpuArgP(inject), SparkGpuArgP(state->hc_normed), SparkGpuArgP(state->hc_low),
-		SparkGpuArgP(inject ? state->hc_inject : 0), SparkGpuArgU32(rows), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->hc_low_rank) };
+		SparkGpuArgP(inject ? state->hc_inject : 0), SparkGpuWord(rows), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuWord(c->hc_low_rank) };
 	const SparkGpuArg ua[8] = { SparkGpuArgP(up), SparkGpuArgP(state->hc_low), SparkGpuArgP(state->hc_normed), SparkGpuArgP(mixed),
-		SparkGpuArgU32(rows), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->hc_low_rank) };
+		SparkGpuWord(rows), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuWord(c->hc_low_rank) };
 	if ( skinny )
 	{
 		static const uint32_t kDn[3][3] = {
@@ -719,15 +719,15 @@ static inline SparkStatus QwenPle(QwenHybridState *state, const QwenHybridFrame 
 	if ( (c->hidden & 7u) == 0u && c->hidden <= QH_THREADS * LM_RMS_NORM_STAGED )
 	{
 		static const uint32_t kP[3] = { QWENSKL2_ple_key_query_gate_norm_256_w2048, QWENSKL2_ple_key_query_gate_norm_256_w4096, QWENSKL2_ple_key_query_gate_norm_256_w8192 };
-		const SparkGpuArg pa[11] = { SparkGpuArgP(state->ple_key), SparkGpuArgP(state->residual), SparkGpuArgP(state->ple_value), SparkGpuArgP(state->ple_norm_key), SparkGpuArgP(state->ple_norm_query), SparkGpuArgP(state->ple_norm_conv), SparkGpuArgP(state->ple_gated), SparkGpuArgP(state->ple_conv_in), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
+		const SparkGpuArg pa[11] = { SparkGpuArgP(state->ple_key), SparkGpuArgP(state->residual), SparkGpuArgP(state->ple_value), SparkGpuArgP(state->ple_norm_key), SparkGpuArgP(state->ple_norm_query), SparkGpuArgP(state->ple_norm_conv), SparkGpuArgP(state->ple_gated), SparkGpuArgP(state->ple_conv_in), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuArgF32(QH_EPSILON) };
 		if ( QwenSkl2LaunchArgs(kP[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, pa, 11u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else
 	{
 		static const uint32_t kGn[3] = { QWENSKL2_hc_group_rmsnorm_256_w2048, QWENSKL2_hc_group_rmsnorm_256_w4096, QWENSKL2_hc_group_rmsnorm_256_w8192 };
-		const SparkGpuArg a0[6] = { SparkGpuArgP(state->ple_key), SparkGpuArgP(state->ple_norm_key), SparkGpuArgP(state->ple_key), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		const SparkGpuArg a1[6] = { SparkGpuArgP(state->residual), SparkGpuArgP(state->ple_norm_query), SparkGpuArgP(state->ple_query), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
-		const SparkGpuArg a2[6] = { SparkGpuArgP(state->ple_gated), SparkGpuArgP(state->ple_norm_conv), SparkGpuArgP(state->ple_conv_in), SparkGpuArgU32(c->streams), SparkGpuArgU32(c->hidden), SparkGpuArgF32(QH_EPSILON) };
+		const SparkGpuArg a0[6] = { SparkGpuArgP(state->ple_key), SparkGpuArgP(state->ple_norm_key), SparkGpuArgP(state->ple_key), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuArgF32(QH_EPSILON) };
+		const SparkGpuArg a1[6] = { SparkGpuArgP(state->residual), SparkGpuArgP(state->ple_norm_query), SparkGpuArgP(state->ple_query), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuArgF32(QH_EPSILON) };
+		const SparkGpuArg a2[6] = { SparkGpuArgP(state->ple_gated), SparkGpuArgP(state->ple_norm_conv), SparkGpuArgP(state->ple_conv_in), SparkGpuWord(c->streams), SparkGpuWord(c->hidden), SparkGpuArgF32(QH_EPSILON) };
 		if ( QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, a0, 6u) != SPARK_GPU_SUCCESS ||
 			QwenSkl2LaunchArgs(kGn[hb], c->streams, rows, 1u, QH_THREADS, 1u, 0u, stream, a1, 6u) != SPARK_GPU_SUCCESS ||
 			QwenSkl2_hc_key_gate_256(c->streams, rows, 1u, 0u, 1u, stream, state->ple_key, state->ple_query, state->ple_value, state->ple_gated, c->streams, c->hidden) != SPARK_GPU_SUCCESS ||
@@ -922,7 +922,7 @@ static inline SparkStatus QwenConfigFn(void *model, const SparkStageRunnerConfig
 		if ( (st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, moe)) != SPARK_STATUS_OK ) return st;
 		s->expert_first = ef;
 	}
-	else if ( SparkNamedPackConfigU32(&s->pack.pack, "ffn_rows", &s->ffn_rows) != SPARK_STATUS_OK || !s->ffn_rows || s->ffn_rows % QH_SCALE_K != 0u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	else if ( NamedNamedConfigU(&s->pack.pack, "ffn_rows", &s->ffn_rows) != SPARK_STATUS_OK || !s->ffn_rows || s->ffn_rows % QH_SCALE_K != 0u ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( QwenIsHyper(c) )
 	{
 		const CudaStagePackCheck hc[] = { { "hc_streams", c->streams }, { "hc_lowrank", c->hc_low_rank }, { "shared_rows", c->shared_rows } };
@@ -1009,7 +1009,7 @@ static inline void QwenLinearTensors(const QwenHybridState *s, CudaStageTensors 
 
 static inline void QwenExpertTensors(const QwenHybridConfig *c, CudaStageTensors *t, const char *nm, const uint8_t **f, const uint8_t **sf, uint64_t r, uint64_t col)
 {
-	const bool sc = LmWeightCodecScaleEncodingC(c->expert_codec) != LM_SCALE_ENCODING_NONE;
+	const bool sc = LmScaleEncodingC(c->expert_codec) != LM_SCALE_ENCODING_NONE;
 	CudaStageTensorsAdd(t, nm, sc ? "nvfp4_e2m1" : "bf16", SparkWeightCodecPayloadBytes(c->expert_codec, c->local_experts * r, col), (const void **)f, 0u);
 	*sf = 0;
 	if ( sc ) CudaStageTensorsAddScaled(t, nm, ".scale", "ue4m3_f32_global", SparkWeightCodecScaleBytes(c->expert_codec, c->local_experts, r, col), (const void **)sf, 0u);
@@ -1140,7 +1140,7 @@ static inline SparkStatus QwenTapPlan(void *m, const SparkStageRunnerTapPlan *p)
 	QwenHybridState *s = (QwenHybridState *)m;
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const QwenHybridConfig *c = QwenCfg(s);
-	return CudaStageTapPlanApplyC(c->tag, QwenIsHyper(c) ? "layer outputs are the mean of the hyper-connection streams" : "a layer output is its residual after the feed-forward add", p, s->tap_output, c->layers, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(c->tag, QwenIsHyper(c) ? "layer outputs are the mean of the hyper-connection streams" : "a layer output is its residual after the feed-forward add", p, s->tap_output, c->layers, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t QwenGraphKey(void *m, const SparkStageRunnerStep *step)
@@ -1179,7 +1179,7 @@ static inline SparkStatus QwenKeepRows(void *m, const SparkStageRunnerStep *step
 			else if ( step->tree )
 			{
 				CudaStageRowState(base, l->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-				if ( LmKvShardPathMoveLaunchC(s->kv_views[l->kv_index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, c->verify_rows, 2u * kvw, c->page_slots, c->page_slots * sb, sb, stream) != SPARK_GPU_SUCCESS )
+				if ( LmMoveLaunchC(s->kv_views[l->kv_index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, c->verify_rows, 2u * kvw, c->page_slots, c->page_slots * sb, sb, stream) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				CudaStageRowState(base, l->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 				st = CudaStageLaunched();

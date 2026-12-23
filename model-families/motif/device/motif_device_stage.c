@@ -88,7 +88,7 @@ static uint32_t MotifDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slice
 
 static SparkStatus MotifDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
 	MotifDeviceState *s = (MotifDeviceState *)raw; (void)request;
-	const SparkDeviceStageConfigValue config[] = { { "hidden", kHidden }, { "layers", MOTIF_LAYERS }, { "vocab_rows", SparkCeilDivU32(kVocab, s->tp) },
+	const SparkDeviceStageConfigValue config[] = { { "hidden", kHidden }, { "layers", MOTIF_LAYERS }, { "vocab_rows", SparkCeilDivWord(kVocab, s->tp) },
 		{ "head_groups", MotifDeviceGroups(s->tp) }, { "experts", kExperts }, { "local_experts", MotifDeviceLocalExperts(s->tp) } };
 	return SparkDeviceStageExpectConfig(&s->base.stage, config, sizeof(config) / sizeof(config[0]));
 }
@@ -150,7 +150,7 @@ static SparkStatus MotifDeviceHyperNorm(MotifDeviceState *state, const SparkDevi
 
 static SparkStatus MotifDeviceHyperPost(MotifDeviceState *state, const SparkDeviceFrame *frame, uint32_t index, uint32_t part) {
 	const SparkHcParams params = MotifDeviceHcParams(frame);
-	SparkStatus status = SparkOpsHcPostCombF32(state->base.stage.ops, frame->queue, state->streams, state->post, state->comb, state->partial, &params);
+	SparkStatus status = OpsPostCombF(state->base.stage.ops, frame->queue, state->streams, state->post, state->comb, state->partial, &params);
 	return status != SPARK_STATUS_OK || part != MOTIF_FFN_PART ? status : SparkDeviceStageDumpRows(&state->base.stage, frame->queue, &frame->t, state->streams, kResidual, index);
 }
 

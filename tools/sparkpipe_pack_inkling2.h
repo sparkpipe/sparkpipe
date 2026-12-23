@@ -125,10 +125,10 @@ static bool ink_parse_loop(const SparkJsonDocument *doc, int32_t tc,
 		c->default_tp = 16u;
 		return true;
 	}
-	bool ok = SpR1JsonU32(doc, lp, "core_start", &c->loop_start);
-	ok = SpR1JsonU32(doc, lp, "core_end", &c->loop_end) && ok;
-	ok = SpR1JsonU32(doc, lp, "num_passes", &c->loop_passes) && ok;
-	ok = SpR1JsonU32(doc, lp, "gate_rank", &c->gate_rank) && ok;
+	bool ok = SpRJsonU(doc, lp, "core_start", &c->loop_start);
+	ok = SpRJsonU(doc, lp, "core_end", &c->loop_end) && ok;
+	ok = SpRJsonU(doc, lp, "num_passes", &c->loop_passes) && ok;
+	ok = SpRJsonU(doc, lp, "gate_rank", &c->gate_rank) && ok;
 	snprintf(c->default_name, sizeof(c->default_name), "inkling2_mini");
 	c->default_tp = 1u;
 	return ok;
@@ -519,12 +519,12 @@ static bool ink_emit_norms(const InkCtx *ctx, uint32_t l, bool is_full)
 	if (l > 0u) {
 		snprintf(sn, sizeof(sn), "model.llm.attn_res.attn_queries.%u", l - 1u);
 		snprintf(dn, sizeof(dn), "layers.%u.attn_res.attn_query", l);
-		ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn,
+		ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn,
 			(is_full ? 3u : 1u) * h, 0u, is_full ? 3u : h, is_full ? h : 0u);
 	}
 	snprintf(sn, sizeof(sn), "model.llm.attn_res.mlp_queries.%u", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn_res.mlp_query", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
 	if (is_full) {
 		static const char *const k_norms[3] = {
 			"q_input_norm", "k_input_norm", "v_input_norm"
@@ -533,16 +533,16 @@ static bool ink_emit_norms(const InkCtx *ctx, uint32_t l, bool is_full)
 			snprintf(sn, sizeof(sn), "model.llm.layers.%u.%s.weight",
 				l, k_norms[ni]);
 			snprintf(dn, sizeof(dn), "layers.%u.%s", l, k_norms[ni]);
-			ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
+			ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
 		}
 	} else {
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn_norm.weight", l);
 		snprintf(dn, sizeof(dn), "layers.%u.attn_norm", l);
-		ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
+		ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
 	}
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp_norm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp_norm", l);
-	return ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
+	return ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h, 0u, h, 0u);
 }
 
 static bool ink_emit_attn_proj(const InkCtx *ctx, uint32_t l)
@@ -591,10 +591,10 @@ static bool ink_emit_attn_proj(const InkCtx *ctx, uint32_t l)
 		qh0 * hd, lh * hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.q_l2_clip.scale", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.q_clip_scale", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, qw, qh0 * hd, lh, hd);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, qw, qh0 * hd, lh, hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.rel_l2_clip.scale", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.rel_clip_scale", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, rw, qh0 * dr, lh, dr);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, rw, qh0 * dr, lh, dr);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.rel_logits_proj.proj", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.rel_proj_t", l);
 	return ok && SpEmitTranspose(ctx->w, ctx->ckpt, sn, dn, dr,
@@ -635,19 +635,19 @@ static bool ink_emit_sconv(const InkCtx *ctx, uint32_t l, bool is_full)
 	} else {
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.weight", l);
 		snprintf(dn, sizeof(dn), "layers.%u.attn.k_sconv", l);
-		ok = SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, kvw * kc,
+		ok = SpREmitF(ctx->w, ctx->ckpt, sn, dn, kvw * kc,
 			kvh0 * hd * kc, lkvw, kc);
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.v_sconv.weight", l);
 		snprintf(dn, sizeof(dn), "layers.%u.attn.v_sconv", l);
-		ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, kvw * kc,
+		ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, kvw * kc,
 			kvh0 * hd * kc, lkvw, kc);
 	}
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn_sconv.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn_sconv", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h * kc, 0u, h, kc);
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h * kc, 0u, h, kc);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp_sconv.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp_sconv", l);
-	return ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, h * kc, 0u, h, kc);
+	return ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn, h * kc, 0u, h, kc);
 }
 
 static bool ink_emit_ctrl(const InkCtx *ctx, uint32_t l)
@@ -699,7 +699,7 @@ static bool ink_emit_layer(const InkCtx *ctx, uint32_t l)
 		c->experts, c->hidden, 0u, c->experts);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.gate.bias", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp.gate.bias", l);
-	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn,
+	ok = ok && SpREmitF(ctx->w, ctx->ckpt, sn, dn,
 		c->experts, 0u, c->experts, 0u);
 	return ok && ink_emit_experts(ctx, l);
 }
@@ -738,11 +738,11 @@ static bool ink_pack_rank(const SpCheckpoint *ckpt, const SpInk2Cfg *c,
 		"embed", c->vocab, h, rank * lv, lv);
 	ok = ok && SpInk2EmitBf16RowSlice(&w, ckpt, "model.llm.unembed.weight",
 		"head", c->vocab, h, rank * lv, lv);
-	ok = ok && SpR1EmitF32(&w, ckpt, "model.llm.embed_norm.weight",
+	ok = ok && SpREmitF(&w, ckpt, "model.llm.embed_norm.weight",
 		"embed_norm", h, 0u, h, 0u);
-	ok = ok && SpR1EmitF32(&w, ckpt, "model.llm.norm.weight",
+	ok = ok && SpREmitF(&w, ckpt, "model.llm.norm.weight",
 		"head_norm", h, 0u, h, 0u);
-	ok = ok && SpR1EmitF32(&w, ckpt, "model.llm.attn_res.output_query",
+	ok = ok && SpREmitF(&w, ckpt, "model.llm.attn_res.output_query",
 		"attn_res.output_query", h, 0u, h, 0u);
 	if (ok && c->loop_passes > 1u) {
 		ok = ink_emit_loop_msgs(&w, ckpt, c);

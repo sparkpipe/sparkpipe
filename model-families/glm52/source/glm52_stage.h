@@ -189,9 +189,9 @@ static inline uint32_t GlmRopeTable(const GlmConfig *c) { return c->rope_factor 
 static inline uint32_t GlmKvPageBytes(const GlmConfig *c) { return GlmSlotBytes(c) * GLM_PAGE_SLOTS * c->layers; }
 static inline uint32_t GlmIndexKvSlotBytes(const GlmConfig *c) { return c->index_dim * 2u; }
 static inline uint32_t GlmIndexKvPageBytes(const GlmConfig *c) { return GlmIndexKvSlotBytes(c) * GLM_PAGE_SLOTS; }
-static inline uint32_t GlmLinearScaledC(const GlmConfig *c) { return LmWeightCodecScaleEncodingC(c->linear_codec) != LM_SCALE_ENCODING_NONE ? 1u : 0u; }
-static inline uint32_t GlmExpertScaledC(const GlmConfig *c) { return LmWeightCodecScaleEncodingC(c->expert_codec) != LM_SCALE_ENCODING_NONE ? 1u : 0u; }
-static inline uint32_t GlmStreamExpertW1RowsC(const GlmConfig *c) { const uint32_t mg = (LM_SKINNY_GROUPED_MAX_MEAN_ROWS * c->experts) / c->top_k, t = c->expert_codec == SPARK_WEIGHT_CODEC_BF16 ? GLM_STREAM_EXPERT_BF16_ROWS : GLM_STREAM_EXPERT_ROWS; return t <= mg + 1u ? t : mg + 1u; }
+static inline uint32_t GlmLinearScaledC(const GlmConfig *c) { return LmScaleEncodingC(c->linear_codec) != LM_SCALE_ENCODING_NONE ? 1u : 0u; }
+static inline uint32_t GlmExpertScaledC(const GlmConfig *c) { return LmScaleEncodingC(c->expert_codec) != LM_SCALE_ENCODING_NONE ? 1u : 0u; }
+static inline uint32_t GlmWRowsC(const GlmConfig *c) { const uint32_t mg = (LM_SKINNY_GROUPED_MAX_MEAN_ROWS * c->experts) / c->top_k, t = c->expert_codec == SPARK_WEIGHT_CODEC_BF16 ? GLM_STREAM_EXPERT_BF16_ROWS : GLM_STREAM_EXPERT_ROWS; return t <= mg + 1u ? t : mg + 1u; }
 static inline void GlmProjectionSlice(uint32_t tot, uint32_t d, uint32_t r, uint32_t *f, uint32_t *cnt) { const uint32_t g = tot / GLM_GRANULE, b = g / d, ex = g % d; *cnt = GLM_GRANULE * (b + (r < ex ? 1u : 0u)); *f = GLM_GRANULE * (r * b + (r < ex ? r : ex)); }
 static inline uint32_t GlmProjectionSliceMax(uint32_t tot, uint32_t d) { return GLM_GRANULE * ((tot / GLM_GRANULE + d - 1u) / d); }
 static inline uint32_t GlmProjectionSliceWidthC(const GlmConfig *c, uint32_t d) { return GlmProjectionSliceMax(c->query_a, d) + GlmProjectionSliceMax(GlmSlot(c), d); }
@@ -231,8 +231,8 @@ static inline int32_t GlmExactLinearLaunchC(LmWeightFormat fmt, const uint16_t *
 		{ GLM52SKL2_glm52_exact_linear_bf16_l8_r2, GLM52SKL2_glm52_exact_linear_bf16_l16_r4, GLM52SKL2_glm52_exact_linear_bf16_l32_r8 },
 		{ GLM52SKL2_glm52_exact_linear_fp8_l8_r2, GLM52SKL2_glm52_exact_linear_fp8_l16_r4, GLM52SKL2_glm52_exact_linear_fp8_l32_r8 }
 	};
-	const SparkGpuArg af[11] = { SparkGpuArgP(w), SparkGpuArgP(sc), SparkGpuArgP(act), SparkGpuArgP(ob), SparkGpuArgP(of), SparkGpuArgU32(rows), SparkGpuArgU32(k), SparkGpuArgU32(n), SparkGpuArgU32(st), SparkGpuArgU32(oc), SparkGpuArgU32(f32) };
-	const SparkGpuArg ab[10] = { SparkGpuArgP(w), SparkGpuArgP(act), SparkGpuArgP(ob), SparkGpuArgP(of), SparkGpuArgU32(rows), SparkGpuArgU32(k), SparkGpuArgU32(n), SparkGpuArgU32(st), SparkGpuArgU32(oc), SparkGpuArgU32(f32) };
+	const SparkGpuArg af[11] = { SparkGpuArgP(w), SparkGpuArgP(sc), SparkGpuArgP(act), SparkGpuArgP(ob), SparkGpuArgP(of), SparkGpuWord(rows), SparkGpuWord(k), SparkGpuWord(n), SparkGpuWord(st), SparkGpuWord(oc), SparkGpuWord(f32) };
+	const SparkGpuArg ab[10] = { SparkGpuArgP(w), SparkGpuArgP(act), SparkGpuArgP(ob), SparkGpuArgP(of), SparkGpuWord(rows), SparkGpuWord(k), SparkGpuWord(n), SparkGpuWord(st), SparkGpuWord(oc), SparkGpuWord(f32) };
 	return Glm52Skl2LaunchArgs(kIds[fp8][ci], gx, gy, 1u, 256u, 1u, 0u, stream, fp8 ? af : ab, fp8 ? 11u : 10u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -244,7 +244,7 @@ static inline GlmLinearWeight GlmLinearRowsC(const GlmConfig *c, GlmLinearWeight
 	return w;
 }
 
-static inline LmScaleTensor GlmLinearScaleC(const GlmConfig *c, GlmLinearWeight w, uint32_t k, uint32_t n) { return LmWeightCodecScaleTensorC(c->linear_codec, w.scale, 1u, n, k); }
+static inline LmScaleTensor GlmLinearScaleC(const GlmConfig *c, GlmLinearWeight w, uint32_t k, uint32_t n) { return LmScaleTensorC(c->linear_codec, w.scale, 1u, n, k); }
 
 static inline int32_t GlmLinearDispatch(LmWeightFormat fmt, const void *w, LmScaleTensor sc, const float *sc_f, const uint16_t *act, uint16_t *ob, float *of,
 	uint32_t rows, uint32_t k, uint32_t n, uint32_t os, uint32_t oc, uint32_t sms, uint32_t exact, SparkGpuStream s, uint32_t force_stream)
@@ -286,8 +286,8 @@ static inline int32_t GlmNormGateC(const GlmConfig *c, uint16_t *r_bf16, const u
 			const uint32_t ax = (c->hidden + GLM_THREADS - 1u) / GLM_THREADS, ry = rows <= 2u ? rows : (rows <= 4u ? 1u : (rows + 7u) / 8u), ri = rows <= 2u ? 0u : (rows <= 4u ? 1u : 2u);
 			static const uint32_t kDn[3] = { GLM52SKL2_glm52_low_rank_gate_down_r1, GLM52SKL2_glm52_low_rank_gate_down_r4, GLM52SKL2_glm52_low_rank_gate_down_r8 };
 			static const uint32_t kAp[3] = { GLM52SKL2_glm52_low_rank_gate_apply_r1, GLM52SKL2_glm52_low_rank_gate_apply_r4, GLM52SKL2_glm52_low_rank_gate_apply_r8 };
-			const SparkGpuArg da[5] = { SparkGpuArgP(r_bf16), SparkGpuArgP(down), SparkGpuArgP(bn), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
-			const SparkGpuArg aa[5] = { SparkGpuArgP(r_bf16), SparkGpuArgP(bn), SparkGpuArgP(up), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
+			const SparkGpuArg da[5] = { SparkGpuArgP(r_bf16), SparkGpuArgP(down), SparkGpuArgP(bn), SparkGpuWord(rows), SparkGpuWord(c->hidden) };
+			const SparkGpuArg aa[5] = { SparkGpuArgP(r_bf16), SparkGpuArgP(bn), SparkGpuArgP(up), SparkGpuWord(rows), SparkGpuWord(c->hidden) };
 			if ( Glm52Skl2LaunchArgs(kDn[ri], c->norm_gate_rank, ry, 1u, 256u, 1u, 0u, s, da, 5u) != SPARK_GPU_SUCCESS ||
 				Glm52Skl2LaunchArgs(kAp[ri], ax, ry, 1u, 256u, 1u, 0u, s, aa, 5u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return LM_LAUNCH_OK;
@@ -298,7 +298,7 @@ static inline int32_t GlmNormGateC(const GlmConfig *c, uint16_t *r_bf16, const u
 	return GlmLaunched();
 }
 
-static inline int32_t GlmMoeMmaW1ActLaunchC(const GlmBuffers *b, uint32_t packed, uint32_t sms, SparkGpuStream stream)
+static inline int32_t GlmActLaunchC(const GlmBuffers *b, uint32_t packed, uint32_t sms, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
 	const uint32_t ci = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? 2u : (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u);
@@ -310,12 +310,12 @@ static inline int32_t GlmMoeMmaW1ActLaunchC(const GlmBuffers *b, uint32_t packed
 		{ GLM52SKL2_glm52_moe_mma_w1_act_fp8_m16, GLM52SKL2_glm52_moe_mma_w1_act_fp8_m32, GLM52SKL2_glm52_moe_mma_w1_act_fp8_m64 },
 		{ GLM52SKL2_glm52_moe_mma_w1_act_nvfp4_m16, GLM52SKL2_glm52_moe_mma_w1_act_nvfp4_m32, GLM52SKL2_glm52_moe_mma_w1_act_nvfp4_m64 }
 	};
-	const SparkGpuArg af[9] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->expert_w1_scale), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
-	const SparkGpuArg ab[8] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
+	const SparkGpuArg af[9] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->expert_w1_scale), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuWord(c->hidden), SparkGpuWord(c->experts) };
+	const SparkGpuArg ab[8] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuWord(c->hidden), SparkGpuWord(c->experts) };
 	return Glm52Skl2LaunchArgs(kIds[ci][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, (!ci && tm == 16u) ? 128u : 256u, 1u, sh, stream, ci ? af : ab, ci ? 9u : 8u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline int32_t GlmMoeMmaW2LaunchSliceC(const GlmBuffers *b, uint32_t sms, uint32_t tm, uint32_t ct, uint32_t snt, uint32_t sout, SparkGpuStream stream)
+static inline int32_t GlmLaunchSliceC(const GlmBuffers *b, uint32_t sms, uint32_t tm, uint32_t ct, uint32_t snt, uint32_t sout, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
 	const uint32_t ci = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? 2u : (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u);
@@ -325,8 +325,8 @@ static inline int32_t GlmMoeMmaW2LaunchSliceC(const GlmBuffers *b, uint32_t sms,
 		{ GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m16, GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m32, GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m64 },
 		{ GLM52SKL2_glm52_moe_mma_w2_k128_nvfp4_m16, GLM52SKL2_glm52_moe_mma_w2_k128_nvfp4_m32, GLM52SKL2_glm52_moe_mma_w2_k128_nvfp4_m64 }
 	};
-	const SparkGpuArg af[11] = { SparkGpuArgP(b->expert_w2_weight), SparkGpuArgP(b->expert_w2_scale), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w2), SparkGpuArgP(b->expert_out_bf16), SparkGpuArgU32(ct * 128u), SparkGpuArgU32(snt), SparkGpuArgU32(sout), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
-	const SparkGpuArg ab[10] = { SparkGpuArgP(b->expert_w2_weight), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w2), SparkGpuArgP(b->expert_out_bf16), SparkGpuArgU32(ct * 128u), SparkGpuArgU32(snt), SparkGpuArgU32(sout), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
+	const SparkGpuArg af[11] = { SparkGpuArgP(b->expert_w2_weight), SparkGpuArgP(b->expert_w2_scale), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w2), SparkGpuArgP(b->expert_out_bf16), SparkGpuWord(ct * 128u), SparkGpuWord(snt), SparkGpuWord(sout), SparkGpuWord(c->hidden), SparkGpuWord(c->experts) };
+	const SparkGpuArg ab[10] = { SparkGpuArgP(b->expert_w2_weight), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w2), SparkGpuArgP(b->expert_out_bf16), SparkGpuWord(ct * 128u), SparkGpuWord(snt), SparkGpuWord(sout), SparkGpuWord(c->hidden), SparkGpuWord(c->experts) };
 	return Glm52Skl2LaunchArgs(kIds[ci][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, 256u, 1u, sh, stream, ci ? af : ab, ci ? 11u : 10u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -341,7 +341,7 @@ static inline int32_t GlmIndexerKeysC(const GlmBuffers *b, uint32_t rows, uint32
 	}
 	if ( NormSkl2_lm_layer_norm_bf16_pdl(rows, 1u, 1u, 0u, 1u, stream, b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->index_key_bf16, c->index_dim, c->index_dim, c->index_epsilon) != SPARK_GPU_SUCCESS ||
 		LmRopeLaunchC(c->index_pairing, GlmRopeTable(c), c->rope_rounded_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->index_key_bf16, b->positions, rows, c->index_dim, 0u, c->rope, c->rope_theta, b->rope_table, stream) != SPARK_GPU_SUCCESS ||
-		LmKvShardStoreLaunchC(b->index_shard, b->index_key_bf16, b->sequence_of_row, b->slots ? b->slots : b->positions, rows, c->index_dim, GLM_PAGE_SLOTS, GlmIndexKvPageBytes(c), GlmIndexKvSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
+		LmStoreLaunchC(b->index_shard, b->index_key_bf16, b->sequence_of_row, b->slots ? b->slots : b->positions, rows, c->index_dim, GLM_PAGE_SLOTS, GlmIndexKvPageBytes(c), GlmIndexKvSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmLaunched();
 }
@@ -378,7 +378,7 @@ static inline int32_t GlmIndexerQueryC(const GlmBuffers *b, uint32_t rows, uint3
 			const uint32_t tm = rows >= 48u ? 64u : ((c->index_heads == 32u || rows >= 20u) ? 32u : 16u), sh = 3u * (tm + c->index_heads) * 128u, gx = (rows + tm - 1u) / tm;
 			const uint32_t kid = c->index_heads == 32u ? (tm == 64u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_64x32 : (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_32x32)
 				: (tm == 64u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_64x64 : (tm == 32u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_32x64 : (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_16x64));
-			const SparkGpuArg a[5] = { SparkGpuArgP(b->weights->index_head), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->index_head_weight), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
+			const SparkGpuArg a[5] = { SparkGpuArgP(b->weights->index_head), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->index_head_weight), SparkGpuWord(rows), SparkGpuWord(c->hidden) };
 			st = Glm52Skl2LaunchArgs(kid, gx, 1u, 1u, 128u, 1u, sh, stream, a, 5u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}
 		else st = GlmLinearBf16Into(b->normed_bf16, b->weights->index_head, 0, b->index_head_weight, rows, c->hidden, c->index_heads, c->index_heads, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
@@ -418,7 +418,7 @@ static inline int32_t GlmAttentionProjectC(const GlmBuffers *b, uint32_t rows, u
 			};
 			LmWeightPrefetchNote(stream, qa.weight, (uint64_t)qc * c->hidden * (fp8 ? 1u : 2u)); LmWeightPrefetchNote(stream, kva.weight, (uint64_t)kvc * c->hidden * (fp8 ? 1u : 2u));
 			if ( fik ) LmWeightPrefetchNote(stream, b->weights->index_k.weight, (uint64_t)c->index_dim * c->hidden * (fp8 ? 1u : 2u));
-			const SparkGpuArg a[17] = { SparkGpuArgP(b->normed_bf16), SparkGpuArgP(qa.weight), SparkGpuArgP(qa.scale), SparkGpuArgU32(qc), SparkGpuArgP(kva.weight), SparkGpuArgP(kva.scale), SparkGpuArgU32(kvc), SparkGpuArgP(fik ? b->weights->index_k.weight : 0), SparkGpuArgP(fik ? b->weights->index_k.scale : 0), SparkGpuArgU32(fik), SparkGpuArgU32(c->index_dim), SparkGpuArgP(b->projection_local_bf16), SparkGpuArgU32(w), SparkGpuArgU32(qm), SparkGpuArgP(b->index_key_bf16), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
+			const SparkGpuArg a[17] = { SparkGpuArgP(b->normed_bf16), SparkGpuArgP(qa.weight), SparkGpuArgP(qa.scale), SparkGpuWord(qc), SparkGpuArgP(kva.weight), SparkGpuArgP(kva.scale), SparkGpuWord(kvc), SparkGpuArgP(fik ? b->weights->index_k.weight : 0), SparkGpuArgP(fik ? b->weights->index_k.scale : 0), SparkGpuWord(fik), SparkGpuWord(c->index_dim), SparkGpuArgP(b->projection_local_bf16), SparkGpuWord(w), SparkGpuWord(qm), SparkGpuArgP(b->index_key_bf16), SparkGpuWord(rows), SparkGpuWord(c->hidden) };
 			if ( Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], nt, (rows + tm - 1u) / tm, 1u, (!fp8 && tm == 16u) ? 128u : 256u, 1u, sh, stream, a, 17u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			if ( fik && ik_done ) *ik_done = 1u;
 			return LM_LAUNCH_OK;
@@ -490,7 +490,7 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 			static const uint32_t kIds[4] = { GLM52SKL2_glm52_kv_b_key_rope_chain_r2, GLM52SKL2_glm52_kv_b_key_rope_chain_r4, GLM52SKL2_glm52_kv_b_key_rope_chain_r8, GLM52SKL2_glm52_kv_b_key_rope_chain_multi };
 			static const uint32_t kTh[4] = { 32u, 64u, 128u, 128u };
 			const uint32_t ri = rows == 2u ? 0u : (rows <= 4u ? 1u : (rows <= 8u ? 2u : 3u));
-			const SparkGpuArg a[13] = { SparkGpuArgP(b->q_bf16), SparkGpuArgP(kv_w), SparkGpuArgP(b->positions), SparkGpuArgP(b->rope_table), SparkGpuArgP(pq), SparkGpuArgU32(b->attn_heads), SparkGpuArgU32(rows), SparkGpuArgU32(c->nope), SparkGpuArgU32(c->latent), SparkGpuArgU32(qh), SparkGpuArgU32(ut), SparkGpuArgU32(rt), SparkGpuArgF32(l2t) };
+			const SparkGpuArg a[13] = { SparkGpuArgP(b->q_bf16), SparkGpuArgP(kv_w), SparkGpuArgP(b->positions), SparkGpuArgP(b->rope_table), SparkGpuArgP(pq), SparkGpuWord(b->attn_heads), SparkGpuWord(rows), SparkGpuWord(c->nope), SparkGpuWord(c->latent), SparkGpuWord(qh), SparkGpuWord(ut), SparkGpuWord(rt), SparkGpuArgF32(l2t) };
 			return Glm52Skl2LaunchArgs(kIds[ri], c->latent / 16u, b->attn_heads, 1u, kTh[ri], 1u, 0u, stream, a, 13u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}
 	}
@@ -499,7 +499,7 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 	if ( c->rope == 64u && b->attn_heads == 4u )
 	{ if ( Glm52Skl2_glm52_prefill_extract_rope_256((rows + 1u) / 2u, 1u, 1u, 0u, 1u, stream, b->q_bf16, rope_dst, b->positions, b->rope_table, rows, qh, c->nope, rope_str, rope_off, l2t, ut | (rt << 1u)) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); }
 	else if ( LmExtractRopePerHeadLaunchC(LM_ROPE_INTERLEAVED, ut, rt ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->q_bf16, rope_dst, b->positions, b->attn_heads, qh, c->nope, c->rope, c->rope_theta, b->rope_table, pq ? slot : 0u, rope_off, rows, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	if ( LmPerHeadProjectChainLaunchC(c->nope, c->latent, qh, 0u, lat_str, b->q_bf16, kv_w, lat_dst, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	if ( LmChainLaunchC(c->nope, c->latent, qh, 0u, lat_str, b->q_bf16, kv_w, lat_dst, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return LM_LAUNCH_OK;
 }
 
@@ -518,7 +518,7 @@ static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, ui
 			static const uint32_t kIds[3] = { GLM52SKL2_glm52_kv_b_value_chain_r2, GLM52SKL2_glm52_kv_b_value_chain_r4, GLM52SKL2_glm52_kv_b_value_chain_r8 };
 			static const uint32_t kTh[3] = { 64u, 128u, 128u };
 			const uint32_t ri = rows == 2u ? 0u : (rows <= 4u ? 1u : 2u);
-			const SparkGpuArg a[11] = { SparkGpuArgP(b->attention_latent_bf16), SparkGpuArgP(kv_v), SparkGpuArgP(b->q_bf16), SparkGpuArgP(b->attention_value_bf16), SparkGpuArgU32(b->attn_heads), SparkGpuArgU32(rows), SparkGpuArgU32(c->latent), SparkGpuArgU32(c->value), SparkGpuArgU32(qh), SparkGpuArgU32(go), SparkGpuArgU32(hg) };
+			const SparkGpuArg a[11] = { SparkGpuArgP(b->attention_latent_bf16), SparkGpuArgP(kv_v), SparkGpuArgP(b->q_bf16), SparkGpuArgP(b->attention_value_bf16), SparkGpuWord(b->attn_heads), SparkGpuWord(rows), SparkGpuWord(c->latent), SparkGpuWord(c->value), SparkGpuWord(qh), SparkGpuWord(go), SparkGpuWord(hg) };
 			if ( Glm52Skl2LaunchArgs(kIds[ri], c->value / 16u, b->attn_heads, 1u, kTh[ri], 1u, 0u, stream, a, 11u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			gated = 1u;
 		}
@@ -527,7 +527,7 @@ static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, ui
 	}
 	if ( !gated )
 	{
-		if ( LmPerHeadProjectChainLaunchC(c->latent, c->value, c->latent, 0u, c->value, b->attention_latent_bf16, kv_v, b->attention_value_bf16, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+		if ( LmChainLaunchC(c->latent, c->value, c->latent, 0u, c->value, b->attention_latent_bf16, kv_v, b->attention_value_bf16, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		if ( c->query_gate && NormSkl2_lm_head_sigmoid_gate_pdl(rows, b->attn_heads, 1u, 0u, 1u, stream, b->attention_value_bf16, b->q_bf16, c->value, b->attn_heads, qh, go) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	return GlmLinearC(c, b->attention_value_bf16, b->weights->o_proj, b->attention_out_bf16, rows, b->attn_output_columns, c->hidden, c->hidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
@@ -563,7 +563,7 @@ static inline int32_t GlmShardScatterPreC(const GlmBuffers *b, uint32_t rows, ui
 				e = c->index_heads == 32u ? Glm52Skl2_glm52_index_score_skip_h32_r1(gx, cnt, 1u, 0u, 1u, stream, b->index_query_bf16 + (uint64_t)first * iq, b->index_head_weight + (uint64_t)first * c->index_heads, &b->index_shard, b->sequence_of_row + first, b->context_length, b->row_positions + first, cnt, ss, qks, b->selection_scores, fp, op, c->selected)
 					: Glm52Skl2_glm52_index_score_skip_h64_r1(gx, cnt, 1u, 0u, 1u, stream, b->index_query_bf16 + (uint64_t)first * iq, b->index_head_weight + (uint64_t)first * c->index_heads, &b->index_shard, b->sequence_of_row + first, b->context_length, b->row_positions + first, cnt, ss, qks, b->selection_scores, fp, op, c->selected);
 			}
-			if ( e != SPARK_GPU_SUCCESS || LmIndexSelectLocalLaunchC(b->kv_shard, b->selection_scores, ss, b->sequence_of_row + first, b->context_length, b->row_positions + first, keep, c->selected, cnt, (uint64_t *)cands + (uint64_t)first * keep, b->index_error, stream) != SPARK_GPU_SUCCESS )
+			if ( e != SPARK_GPU_SUCCESS || LmLocalLaunchC(b->kv_shard, b->selection_scores, ss, b->sequence_of_row + first, b->context_length, b->row_positions + first, keep, c->selected, cnt, (uint64_t *)cands + (uint64_t)first * keep, b->index_error, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		}
 		st = GlmLaunched();
@@ -582,7 +582,7 @@ static inline int32_t GlmShardScatterMidC(const GlmBuffers *b, uint32_t rows, ui
 			if ( LmIndexSelectMergeLaunchC(cands + (uint64_t)first * keep, b->shard_rank_stride_bytes / 8u, b->kv_shard, keep, b->sequence_of_row + first, b->context_length, b->row_positions + first, c->selected, c->selected, rows - first < cr ? rows - first : cr, b->index_bitmap_words, b->index_bitmaps, b->selected_positions + (uint64_t)first * c->selected, b->index_error, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	return LmLatentShardAttendCoopLaunchC(GLM_PAGE_SLOTS, GlmKvPageBytes(c), GlmSlotBytes(c), c->latent, c->rope, LmKvShardToAnyView(b->cache_shard), b->shard_received_bf16, b->shard_rank_stride_bytes / 2u, b->attn_heads, b->sequence_of_row, b->context_length, b->row_positions, ctx > c->selected ? b->selected_positions : 0, c->selected, c->selected, c->qk_scale, (float *)b->expert_out_bf16, b->shard_coop_floats, b->shard_split_done, b->shard_split_done_count, b->shard_partials, b->shard_partial_stride, rows, stream, b->fork_positions, b->slot_offsets, LM_LATENT_SHARD_COOP_CHUNK_TILES) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LmCoopLaunchC(GLM_PAGE_SLOTS, GlmKvPageBytes(c), GlmSlotBytes(c), c->latent, c->rope, LmKvShardToAnyView(b->cache_shard), b->shard_received_bf16, b->shard_rank_stride_bytes / 2u, b->attn_heads, b->sequence_of_row, b->context_length, b->row_positions, ctx > c->selected ? b->selected_positions : 0, c->selected, c->selected, c->qk_scale, (float *)b->expert_out_bf16, b->shard_coop_floats, b->shard_split_done, b->shard_split_done_count, b->shard_partials, b->shard_partial_stride, rows, stream, b->fork_positions, b->slot_offsets, LM_LATENT_SHARD_COOP_CHUNK_TILES) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t GlmShardGatherPreC(const GlmBuffers *b, uint32_t rows, uint32_t ctx, uint32_t layer, uint32_t sms, SparkGpuStream stream, uint32_t ik_done)
@@ -602,18 +602,18 @@ static inline int32_t GlmShardGatherPreC(const GlmBuffers *b, uint32_t rows, uin
 		for ( uint32_t first = 0u; first < b->kv_select_rows; first += cr )
 		{
 			const uint32_t cnt = b->kv_select_rows - first < cr ? b->kv_select_rows - first : cr;
-			if ( LmWeightedSparseScoreLaunchC(GLM_PAGE_SLOTS, GlmIndexKvSlotBytes(c), c->index_heads, c->index_dim, 0u, 1u, 0, b->index_shard, b->index_query_bf16 + (uint64_t)first * iq, b->index_head_weight + (uint64_t)first * c->index_heads, b->sequence_of_row + first, b->context_length, b->row_positions ? b->row_positions + first : 0, cnt, ss, qks, b->selection_scores, stream, 0, 0, 0u) != SPARK_GPU_SUCCESS )
+			if ( LmScoreLaunchC(GLM_PAGE_SLOTS, GlmIndexKvSlotBytes(c), c->index_heads, c->index_dim, 0u, 1u, 0, b->index_shard, b->index_query_bf16 + (uint64_t)first * iq, b->index_head_weight + (uint64_t)first * c->index_heads, b->sequence_of_row + first, b->context_length, b->row_positions ? b->row_positions + first : 0, cnt, ss, qks, b->selection_scores, stream, 0, 0, 0u) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			if ( b->kv_select_candidates && b->kv_select_keep == ss )
 			{ if ( Glm52Skl2_glm52_index_pack_direct_256((ss + GLM_THREADS - 1u) / GLM_THREADS, cnt, 1u, 0u, 1u, stream, b->kv_shard.degree, b->kv_shard.rank, b->kv_shard.grain, b->selection_scores, ss, cnt, b->kv_select_candidates + (uint64_t)first * b->kv_select_keep) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); continue; }
 			if ( LmTopkExactLaunchC(b->selection_scores, cnt, ss, b->kv_select_keep, LM_TOPK_EXACT_CHUNK, LM_TOPK_EXACT_CHUNKED_ROWS, b->topk_scratch_values, b->topk_scratch_positions, b->topk_scratch_entries, b->kv_select_local + (uint64_t)first * b->kv_select_keep, stream, 0, 0, 0, 0u, 1u) != SPARK_GPU_SUCCESS ||
-				(b->kv_select_candidates && LmIndexShardCandidatePackLaunchC(b->kv_shard, b->selection_scores, ss, b->kv_select_local + (uint64_t)first * b->kv_select_keep, b->kv_select_keep, cnt, b->kv_select_candidates + (uint64_t)first * b->kv_select_keep, stream) != SPARK_GPU_SUCCESS) )
+				(b->kv_select_candidates && LmCandidateLaunchC(b->kv_shard, b->selection_scores, ss, b->kv_select_local + (uint64_t)first * b->kv_select_keep, b->kv_select_keep, cnt, b->kv_select_candidates + (uint64_t)first * b->kv_select_keep, stream) != SPARK_GPU_SUCCESS) )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		}
 		if ( GlmLaunched() != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	if ( !b->kv_gather_old_keys ) return LM_LAUNCH_OK;
-	return LmKvShardGatherPackRangeLaunchC(b->cache_shard, b->kv_gather_sequences, b->kv_gather_offset, b->kv_gather_old_bound, 1u, 0u, LM_KV_SHARD_KEYS_ALL, b->kv_gather_old_keys, b->kv_gather_latent_pack, GLM_PAGE_SLOTS, GlmKvPageBytes(c), GlmSlotBytes(c), stream) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LmRangeLaunchC(b->cache_shard, b->kv_gather_sequences, b->kv_gather_offset, b->kv_gather_old_bound, 1u, 0u, LM_KV_SHARD_KEYS_ALL, b->kv_gather_old_keys, b->kv_gather_latent_pack, GLM_PAGE_SLOTS, GlmKvPageBytes(c), GlmSlotBytes(c), stream) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t GlmShardGatherPostC(const GlmBuffers *b, uint32_t rows, uint32_t ctx, uint32_t sms, SparkGpuStream stream)
@@ -624,12 +624,12 @@ static inline int32_t GlmShardGatherPostC(const GlmBuffers *b, uint32_t rows, ui
 	{
 		if ( !sel )
 		{
-			if ( LmLatentAttentionPrefillLaunchC(1u, GlmSlotBytes(c), GlmSlotBytes(c), GLM_PREFILL_QUERIES, b->query_latent_bf16, b->query_rope_bf16, b->cache_gathered, b->kv_gather_rows_zero, b->row_positions, b->attn_heads, c->qk_scale, b->attention_latent_bf16, rows, b->prefill_block_table, b->prefill_table_blocks, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			if ( LmAttentionLaunchC(1u, GlmSlotBytes(c), GlmSlotBytes(c), GLM_PREFILL_QUERIES, b->query_latent_bf16, b->query_rope_bf16, b->cache_gathered, b->kv_gather_rows_zero, b->row_positions, b->attn_heads, c->qk_scale, b->attention_latent_bf16, rows, b->prefill_block_table, b->prefill_table_blocks, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return GlmAttentionOutputC(b, rows, sms, stream);
 		}
 		if ( b->prefill_union_positions )
 		{
-			if ( LmLatentAttentionSparsePrefillLaunchC(1u, GlmSlotBytes(c), GlmSlotBytes(c), c->selected, GLM_PREFILL_QUERIES, b->query_latent_bf16, b->query_rope_bf16, b->cache_gathered, b->kv_gather_rows_zero, b->row_positions, b->attn_heads, c->qk_scale, b->attention_latent_bf16, rows, b->prefill_block_table, b->prefill_table_blocks, sel, b->selected_position_count, b->prefill_union_positions, b->prefill_union_masks, b->prefill_union_counts, b->prefill_union_entries, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			if ( LmSparseLaunchC(1u, GlmSlotBytes(c), GlmSlotBytes(c), c->selected, GLM_PREFILL_QUERIES, b->query_latent_bf16, b->query_rope_bf16, b->cache_gathered, b->kv_gather_rows_zero, b->row_positions, b->attn_heads, c->qk_scale, b->attention_latent_bf16, rows, b->prefill_block_table, b->prefill_table_blocks, sel, b->selected_position_count, b->prefill_union_positions, b->prefill_union_masks, b->prefill_union_counts, b->prefill_union_entries, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return GlmAttentionOutputC(b, rows, sms, stream);
 		}
 	}
@@ -686,9 +686,9 @@ static inline int32_t GlmExpertsProjectC(const GlmBuffers *b, const void *w, con
 {
 	const GlmConfig *c = b->cfg;
 	const LmWeightFormat fmt = LmWeightCodecFormatC(c->expert_codec);
-	const LmScaleTensor sc = LmWeightCodecScaleTensorC(c->expert_codec, scd, c->experts, n, k);
+	const LmScaleTensor sc = LmScaleTensorC(c->expert_codec, scd, c->experts, n, k);
 	if ( b->row_exact ) return LmSkinnyGroupedExpertsC(fmt, w, sc, in, out, b->group_row_offset, b->route_source_token, c->experts, packed, mode, k, n, stream, 1u);
-	if ( b->single_sequence_rows || rows >= (mode ? GLM_STREAM_EXPERT_W2_ROWS : GlmStreamExpertW1RowsC(c)) )
+	if ( b->single_sequence_rows || rows >= (mode ? GLM_STREAM_EXPERT_W2_ROWS : GlmWRowsC(c)) )
 	{
 		const int32_t st = LmStreamGemmGroupedC(fmt, w, sc, in, out, b->group_row_offset, mode == 0u ? b->route_source_token : 0, c->experts, packed, k, n, sms, stream);
 		return st != LM_LAUNCH_OK ? st : GlmLaunched();
@@ -831,7 +831,7 @@ static inline SparkStatus GlmSize(GlmState *s)
 	uint64_t co;
 	s->selection_rows = LmTopkExactSelectionRows(s->base.max_rows, s->max_positions);
 	s->topk_entries = LmTopkExactScratchEntries(s->selection_rows, s->max_positions, c->selected);
-	s->union_entries = s->max_positions > c->selected ? LmPrefillSparseUnionEntriesC(GLM_PREFILL_QUERIES, GLM_PREFILL_TABLE_BLOCKS(s->base.max_rows), GLM_PREFILL_HEADS, c->selected) : 0u;
+	s->union_entries = s->max_positions > c->selected ? LmUnionEntriesC(GLM_PREFILL_QUERIES, GLM_PREFILL_TABLE_BLOCKS(s->base.max_rows), GLM_PREFILL_HEADS, c->selected) : 0u;
 	GlmScatterSizes(s, s->scatter_rows, &s->query_units_max, &s->indexing_units_max, &s->partial_units_max, &co);
 	s->latent_max = GlmGatherLayout(s, s->max_positions);
 	if ( !s->latent_max.chunks ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -898,7 +898,7 @@ static inline SparkStatus GlmPackRead(GlmState *s, const char *path)
 	{
 		const SparkGlm52StagePackEntry *e = &s->entries[i];
 		SparkGlm52StagePackTensorShape sh;
-		if ( SparkGlm52StagePackExpectedShapeFor(pg, e->tensor_kind, e->layer_index, c->linear_codec, c->expert_codec, s->base.tp_degree, &sh) < 0 || e->payload_type != sh.payload_type || e->weight_codec != sh.weight_codec || e->scale_encoding != sh.scale_encoding || e->group_count != sh.group_count || e->rows != sh.rows || e->columns != sh.columns )
+		if ( Glm52ShapeFor(pg, e->tensor_kind, e->layer_index, c->linear_codec, c->expert_codec, s->base.tp_degree, &sh) < 0 || e->payload_type != sh.payload_type || e->weight_codec != sh.weight_codec || e->scale_encoding != sh.scale_encoding || e->group_count != sh.group_count || e->rows != sh.rows || e->columns != sh.columns )
 			return GlmPackFail(c->tag, path, "unexpected tensor shape");
 		const uint64_t pay = SparkGlm52StagePackExpectedPayloadBytes(&sh), sc = SparkGlm52StagePackExpectedScaleBytes(&sh);
 		if ( !pay || e->payload_bytes != pay || e->scale_bytes != sc || e->payload_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || e->payload_offset < dir_end || e->payload_offset > s->file_bytes || e->payload_bytes > s->file_bytes - e->payload_offset || (!sc && e->scale_offset) || (sc && (e->scale_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || e->scale_offset < dir_end || e->scale_offset > s->file_bytes || e->scale_bytes > s->file_bytes - e->scale_offset)) )
@@ -921,7 +921,7 @@ static inline SparkStatus GlmPackRead(GlmState *s, const char *path)
 	{
 		uint64_t exp = 0u; SparkGlm52StagePackTensorShape sh;
 		for ( uint32_t k = SPARK_GLM52_STAGEPACK_TENSOR_ATTN_NORM; k < GLM_TENSOR_KINDS; ++k )
-			if ( SparkGlm52StagePackExpectedShapeFor(pg, k, l, c->linear_codec, c->expert_codec, s->base.tp_degree, &sh) == 0 ) exp |= UINT64_C(1) << k;
+			if ( Glm52ShapeFor(pg, k, l, c->linear_codec, c->expert_codec, s->base.tp_degree, &sh) == 0 ) exp |= UINT64_C(1) << k;
 		if ( layer_seen[l] != exp ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
 	return SPARK_STATUS_OK;
@@ -993,7 +993,7 @@ static inline SparkStatus GlmOpenWith(const GlmConfig *c, const SparkStageRunner
 	s->heads = c->heads / s->base.tp_degree; s->scatter_rows = s->base.max_rows < GLM_SCATTER_ROWS ? s->base.max_rows : GLM_SCATTER_ROWS;
 	s->max_positions = cf->kv_pages_per_sequence * GLM_PAGE_SLOTS;
 	s->shard.degree = s->base.tp_degree; s->shard.rank = s->base.tp_rank; s->shard.grain = 1u;
-	const uint32_t w1s = GlmStreamExpertW1RowsC(c), below = s->base.max_rows < w1s ? s->base.max_rows : w1s - 1u;
+	const uint32_t w1s = GlmWRowsC(c), below = s->base.max_rows < w1s ? s->base.max_rows : w1s - 1u;
 	if ( (uint64_t)cf->kv_pages_per_sequence * GLM_PAGE_SLOTS > c->max_positions || s->heads != GLM_PREFILL_HEADS || !SparkKvShardValid(s->shard, GLM_PAGE_SLOTS) || (uint64_t)below * c->top_k > (uint64_t)LM_SKINNY_GROUPED_MAX_MEAN_ROWS * c->experts )
 	{ free(s); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 	SparkStatus st = GlmPackRead(s, cf->rank_pack_path);
@@ -1060,7 +1060,7 @@ static inline SparkStatus GlmBind(void *m, SparkWeightdLazyPack *lp, SparkStageR
 		if ( e->tensor_kind == SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_UP_GATE ) { l->up_gate_payload = e->payload_offset; l->up_gate_scale = e->scale_offset; continue; }
 		if ( e->tensor_kind == SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN ) { l->down_payload = e->payload_offset; l->down_scale = e->scale_offset; continue; }
 		if ( e->tensor_kind == SPARK_GLM52_STAGEPACK_TENSOR_EMBEDDING || e->tensor_kind == SPARK_GLM52_STAGEPACK_TENSOR_LM_HEAD ) continue;
-		if ( SparkGlm52StagePackKindIsLinear(e->tensor_kind) )
+		if ( Glm52KindIsLinear(e->tensor_kind) )
 		{
 			GlmLinearWeight *f = GlmLinearField(l, e->tensor_kind);
 			if ( !f || e->weight_codec != c->linear_codec || (e->scale_bytes ? 1u : 0u) != scaled || SparkWeightdLazyPackSlice(lp, e->payload_offset, e->payload_bytes, &p) != SPARK_STATUS_OK || !p || (scaled && (SparkWeightdLazyPackSlice(lp, e->scale_offset, e->scale_bytes, &sc) != SPARK_STATUS_OK || !sc)) )
@@ -1246,13 +1246,13 @@ static inline SparkStatus GlmStepWave(void *m, void *fv, void *sv, uint32_t *mor
 	if ( Glm52Skl2_glm52_wave_context_32(1u, 1u, 1u, 0u, 1u, stream, slots, pos, s->context_lengths, rows) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "wave metadata", 0u, 0u);
 	if ( w->gather && (Glm52Skl2_glm52_gather_plan_32(1u, 1u, 1u, 0u, 1u, stream, slots, pos, rows, s->base.slots, s->plan, s->base.kv_error) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemsetAsync(s->digest, 0, GLM_DIGESTS * sizeof(unsigned long long), stream) != SPARK_GPU_SUCCESS ||
-		LmKvShardRemapLaunchC(s->shard, w->latent, s->plan + 3u * s->base.slots, s->max_positions, s->latent_remap, stream) != SPARK_GPU_SUCCESS ||
-		LmKvRowsRemapLaunchC(pos, rows, (uint32_t)s->tail_slot, s->max_positions, s->latent_remap, s->base.kv_error, stream) != SPARK_GPU_SUCCESS) )
+		ShardRemapLaunchC(s->shard, w->latent, s->plan + 3u * s->base.slots, s->max_positions, s->latent_remap, stream) != SPARK_GPU_SUCCESS ||
+		LmRemapLaunchC(pos, rows, (uint32_t)s->tail_slot, s->max_positions, s->latent_remap, s->base.kv_error, stream) != SPARK_GPU_SUCCESS) )
 		return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "gather plan", 0u, 0u);
 	if ( w->ordered )
 	{
 		LmKvView cache; GlmView(s, &cache, s->kv_pool);
-		if ( LmPrefillBlockTableLaunchC(GLM_PREFILL_HEADS, GLM_PREFILL_QUERIES, cache, slots, rows, s->block_table, GLM_PREFILL_TABLE_BLOCKS(rows), 0, GLM_PREFILL_SPANS, stream) != SPARK_GPU_SUCCESS )
+		if ( LmLmLaunchC(GLM_PREFILL_HEADS, GLM_PREFILL_QUERIES, cache, slots, rows, s->block_table, GLM_PREFILL_TABLE_BLOCKS(rows), 0, GLM_PREFILL_SPANS, stream) != SPARK_GPU_SUCCESS )
 			return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "prefill block table", 0u, 0u);
 	}
 	if ( w->gather && w->select_rows > rows )
@@ -1331,7 +1331,7 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 			for ( uint32_t first = 0u; first < w->select_slice; first += cr )
 			{
 				const uint32_t cnt = w->select_slice - first < cr ? w->select_slice - first : cr;
-				if ( LmIndexShardCandidateScatterLaunchC(s->select_received + (uint64_t)first * w->select_keep, rc, s->base.tp_degree, w->select_keep, cnt, w->context, s->selection_scores, stream) != SPARK_GPU_SUCCESS ||
+				if ( LmScatterLaunchC(s->select_received + (uint64_t)first * w->select_keep, rc, s->base.tp_degree, w->select_keep, cnt, w->context, s->selection_scores, stream) != SPARK_GPU_SUCCESS ||
 					LmTopkExactLaunchC(s->selection_scores, cnt, w->context, c->selected, LM_TOPK_EXACT_CHUNK, LM_TOPK_EXACT_CHUNKED_ROWS, s->topk_values, s->topk_positions, s->topk_entries, s->select_merged + (uint64_t)first * c->selected, stream, 0, 0, 0, 0u, 1u) != SPARK_GPU_SUCCESS )
 					return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "kv select merge", layer, 0u);
 			}
@@ -1351,7 +1351,7 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		if ( (st = CudaStageCheckLaunch(c->tag, code, "scatter mid", layer, 0u)) != SPARK_STATUS_OK ) return st;
 		if ( (st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, w->partial_units, 0u, s->shard_partials, s->shard_partials_received)) != SPARK_STATUS_OK ) return st;
-		code = LmLatentShardMergeLaunchC(c->latent, b->shard_partials_received, b->shard_partial_stride, b->kv_shard.degree, b->attn_heads, b->attention_latent_bf16, rows, stream, 0) == SPARK_GPU_SUCCESS ? GlmAttentionOutputC(b, rows, sms, stream) : LM_LAUNCH_ERR_LAUNCH;
+		code = LmMergeLaunchC(c->latent, b->shard_partials_received, b->shard_partial_stride, b->kv_shard.degree, b->attn_heads, b->attention_latent_bf16, rows, stream, 0) == SPARK_GPU_SUCCESS ? GlmAttentionOutputC(b, rows, sms, stream) : LM_LAUNCH_ERR_LAUNCH;
 		if ( (st = CudaStageCheckLaunch(c->tag, code, "scatter post", layer, 0u)) != SPARK_STATUS_OK ) return st;
 	}
 	st = sharded ? GlmRowShard(s, w, layer, s->attention_out, s->layers[layer].post_norm, 1u, s->layers[layer].post_gate_down, s->layers[layer].post_gate_up, stream)
@@ -1440,12 +1440,12 @@ static inline SparkStatus GlmKeepRows(void *m, const SparkStageRunnerStep *step,
 		memset(&v, 0, sizeof(v));
 		v.shard = s->shard;
 		GlmView(s, &v.pages, s->kv_pool + (uint64_t)l * s->kv_layer_stride);
-		if ( LmKvShardPathMoveLaunchC(v, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, GlmSlot(c), GLM_PAGE_SLOTS, GlmKvPageBytes(c), GlmSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
+		if ( LmMoveLaunchC(v, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, GlmSlot(c), GLM_PAGE_SLOTS, GlmKvPageBytes(c), GlmSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		if ( s->layers[l].index_ordinal != UINT32_MAX )
 		{
 			GlmView(s, &v.pages, s->index_pool + (uint64_t)s->layers[l].index_ordinal * s->index_layer_stride);
-			if ( LmKvShardPathMoveLaunchC(v, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, c->index_dim, GLM_PAGE_SLOTS, GlmIndexKvPageBytes(c), GlmIndexKvSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
+			if ( LmMoveLaunchC(v, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, c->index_dim, GLM_PAGE_SLOTS, GlmIndexKvPageBytes(c), GlmIndexKvSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 	}
@@ -1457,7 +1457,7 @@ static inline SparkStatus GlmTapPlan(void *m, const SparkStageRunnerTapPlan *p)
 {
 	GlmState *s = (GlmState *)m;
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return CudaStageTapPlanApplyC(s->cfg->tag, "a layer output is its residual after the feed-forward add", p, s->tap_output, s->cfg->layers, &s->tap_slab, &s->tap_stride, &s->taps);
+	return CudaTapApplyC(s->cfg->tag, "a layer output is its residual after the feed-forward add", p, s->tap_output, s->cfg->layers, &s->tap_slab, &s->tap_stride, &s->taps);
 }
 
 static inline void GlmReport(void *m, uint32_t rank)

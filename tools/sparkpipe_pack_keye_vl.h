@@ -136,19 +136,19 @@ static bool KeyeReadJsonFields(const SparkJsonDocument *doc, int32_t root, SpKey
 	};
 	int32_t rs;
 	if (!SpJsonU32Fields(doc, root, uf, sizeof(uf) / sizeof(uf[0])) ||
-		!SpR1JsonF32(doc, root, "rope_theta", &c->rope_theta)) {
+		!SpRJsonF(doc, root, "rope_theta", &c->rope_theta)) {
 		return false;
 	}
 	rs = SparkJsonFindObjectMember(doc, root, "rope_scaling");
 	if (rs < 0) {
 		return true;
 	}
-	if (!SpR1JsonF32(doc, rs, "factor", &c->yarn_factor) ||
-		!SpR1JsonU32(doc, rs, "original_max_position_embeddings", &c->yarn_orig)) {
+	if (!SpRJsonF(doc, rs, "factor", &c->yarn_factor) ||
+		!SpRJsonU(doc, rs, "original_max_position_embeddings", &c->yarn_orig)) {
 		return false;
 	}
-	return SpR1JsonF32(doc, rs, "beta_fast", &c->yarn_beta_fast) &&
-		SpR1JsonF32(doc, rs, "beta_slow", &c->yarn_beta_slow);
+	return SpRJsonF(doc, rs, "beta_fast", &c->yarn_beta_fast) &&
+		SpRJsonF(doc, rs, "beta_slow", &c->yarn_beta_slow);
 }
 
 static bool SpKeyeParseConfig(const char *source_dir, SpKeyeCfg *c)
@@ -320,7 +320,7 @@ static bool KeyeEmitAttn(const SpKeyeEmitCtx *ctx, uint32_t l)
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_b_proj", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_uk", l);
 	snprintf(d2, sizeof(d2), "layers.%u.attn_uv", l);
-	if (!SpE55EmitDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->heads, h0, lh, c->qk_nope, c->v_dim, c->kv_lora)) {
+	if (!SpDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->heads, h0, lh, c->qk_nope, c->v_dim, c->kv_lora)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.o_proj", l);
@@ -353,7 +353,7 @@ static bool KeyeEmitMoe(const SpKeyeEmitCtx *ctx, uint32_t l)
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.e_score_correction_bias", l);
 	snprintf(d1, sizeof(d1), "layers.%u.router_bias", l);
-	if (!SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u)) {
+	if (!SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts", l);

@@ -86,7 +86,7 @@ static int check_slot_reset(uint32_t tp_degree)
 	run_request(&pools, 0u, tp_degree, 0x3cu);
 	run_request(&pools, 2u, tp_degree, 0x5au);
 	run_request(&pools, 1u, tp_degree, 0xa5u);
-	count = SparkK3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, tp_degree, 1u,
+	count = K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, tp_degree, 1u,
 		spans, SPARK_K3_SLOT_RESET_SPANS_MAX);
 	snprintf(what, sizeof(what), "TP%u: a slot reset names every KDA layer's state and q/k/v windows", tp_degree);
 	failures += expect(count == RESET_LAYERS * SPARK_K3_SLOT_POOLS, what);
@@ -111,9 +111,9 @@ static int check_rank_state_bytes(void)
 	SparkK3RankStateBytes tp1, tp4, tp16;
 	SparkK3KdaRankLayout layout;
 	int failures = 0;
-	failures += expect(SparkK3RankStateBytesFor(69u, 16u, 1u, &tp1) == 1u &&
-		SparkK3RankStateBytesFor(69u, 16u, 4u, &tp4) == 1u &&
-		SparkK3RankStateBytesFor(69u, 16u, 16u, &tp16) == 1u,
+	failures += expect(K3RankStateBytes(69u, 16u, 1u, &tp1) == 1u &&
+		K3RankStateBytes(69u, 16u, 4u, &tp4) == 1u &&
+		K3RankStateBytes(69u, 16u, 16u, &tp16) == 1u,
 		"the rank state plan accepts TP1, TP4 and TP16");
 	failures += expect(tp1.kda_state == 69ull * 16u * SPARK_K3_MODEL_KDA_STATE_BYTES_PER_LAYER &&
 		tp16.kda_state == 69ull * 16u * 6u * 128u * 128u * 4u &&
@@ -124,9 +124,9 @@ static int check_rank_state_bytes(void)
 		"a TP rank holds only its own heads' q/k/v conv windows");
 	failures += expect(tp16.total == tp16.kda_state + tp16.kda_windows,
 		"the rank state is the KDA state and windows the stage allocates; MLA KV pages live in the weightd KV pool");
-	failures += expect(SparkK3RankStateBytesFor(69u, 16u, 5u, &tp1) == 0u &&
-		SparkK3RankStateBytesFor(69u, 0u, 4u, &tp1) == 0u &&
-		SparkK3KdaRankLayoutFor(0u, &layout) == 0u,
+	failures += expect(K3RankStateBytes(69u, 16u, 5u, &tp1) == 0u &&
+		K3RankStateBytes(69u, 0u, 4u, &tp1) == 0u &&
+		K3KdaRankLayout(0u, &layout) == 0u,
 		"a TP degree that does not divide the heads, zero sequences and TP0 are refused");
 	return(failures);
 }
@@ -135,16 +135,16 @@ static int check_slot_reset_refusals(void)
 {
 	SparkK3SlotResetSpan spans[SPARK_K3_SLOT_RESET_SPANS_MAX];
 	int failures = 0;
-	failures += expect(SparkK3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 4u,
+	failures += expect(K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 4u,
 		RESET_SEQUENCES, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
 		"a slot past the pool's sequences is refused");
-	failures += expect(SparkK3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 5u, 0u,
+	failures += expect(K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 5u, 0u,
 		spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
 		"a TP degree that does not divide the KDA heads is refused");
-	failures += expect(SparkK3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 4u, 0u,
+	failures += expect(K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 4u, 0u,
 		spans, RESET_LAYERS * SPARK_K3_SLOT_POOLS - 1u) == 0u,
 		"a span array too small for the slice is refused");
-	failures += expect(SparkK3SlotResetSpans(SPARK_K3_MODEL_KDA_LAYER_COUNT + 1u,
+	failures += expect(K3SlotResetSpans(SPARK_K3_MODEL_KDA_LAYER_COUNT + 1u,
 		RESET_SEQUENCES, 4u, 0u, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
 		"more KDA layers than the model has are refused");
 	return(failures);
@@ -160,7 +160,7 @@ int main(void)
 	uint32_t mla_sum = 0u, kda_sum = 0u, index;
 	char what[128];
 	int failures = 0;
-	SparkK3PoolSizingForSlice(0u, SPARK_K3_MODEL_LAYER_COUNT, &whole);
+	K3SlicePoolSizing(0u, SPARK_K3_MODEL_LAYER_COUNT, &whole);
 	failures += expect(whole.first_layer == 0u && whole.layer_count == 93u &&
 		whole.mla_layer_count == 24u && whole.kda_layer_count == 69u,
 		"whole model 24 MLA + 69 KDA");
@@ -171,7 +171,7 @@ int main(void)
 	for (index = 0u; index < SPARK_K3_PP_STAGE_COUNT; index++)
 	{
 		const uint32_t layers = SPARK_K3_PP_STAGE_LAYERS(index);
-		SparkK3PoolSizingForSlice(SPARK_K3_PP_STAGE_FIRST(index), layers, &stage);
+		K3SlicePoolSizing(SPARK_K3_PP_STAGE_FIRST(index), layers, &stage);
 		snprintf(what, sizeof(what), "stage %u (layers %u..%u) %u MLA + %u KDA",
 			index, SPARK_K3_PP_STAGE_FIRST(index),
 			SPARK_K3_PP_STAGE_FIRST(index) + layers - 1u, stage_mla[index],
@@ -194,11 +194,11 @@ int main(void)
 	failures += expect(kda_slot_sum == whole.kda_slot_bytes_per_sequence &&
 		mla_bytes_sum == whole.mla_bytes_per_token,
 		"the stage budgets sum to the whole-model budgets");
-	SparkK3PoolSizingForSlice(SPARK_K3_MODEL_LAYER_COUNT - 1u, 1u, &last);
+	K3SlicePoolSizing(SPARK_K3_MODEL_LAYER_COUNT - 1u, 1u, &last);
 	failures += expect(last.mla_layer_count == 1u && last.kda_layer_count == 0u &&
 		last.kda_slot_bytes_per_sequence == 0u,
 		"the final layer 92 is MLA although 92 % 4 != 3");
-	SparkK3PoolSizingForSlice(0u, 1u, &first);
+	K3SlicePoolSizing(0u, 1u, &first);
 	failures += expect(first.mla_layer_count == 0u && first.kda_layer_count == 1u &&
 		first.mla_bytes_per_token == 0u, "layer 0 is KDA");
 	{
@@ -210,7 +210,7 @@ int main(void)
 		SparkK3SliceKindLayers kinds;
 		for (index = 0u; index < SPARK_K3_PP_STAGE_COUNT; index++)
 		{
-			SparkK3SliceKindLayersFor(SPARK_K3_PP_STAGE_FIRST(index),
+			K3SliceKindLayers(SPARK_K3_PP_STAGE_FIRST(index),
 				SPARK_K3_PP_STAGE_LAYERS(index), &kinds);
 			snprintf(what, sizeof(what),
 				"stage %u reads its KDA, MLA, routed and dense shapes from layers %u, %u, %u, %u",
@@ -220,11 +220,11 @@ int main(void)
 				kinds.mla == expect_mla[index] &&
 				kinds.routed == expect_routed[index] &&
 				kinds.dense == expect_dense[index], what);
-			failures += expect(!SparkK3LayerIsMla(kinds.kda) &&
-				SparkK3LayerIsMla(kinds.mla),
+			failures += expect(!K3LayerIsMla(kinds.kda) &&
+				K3LayerIsMla(kinds.mla),
 				"the chosen KDA layer is KDA and the chosen MLA layer is MLA");
 		}
-		SparkK3SliceKindLayersFor(SPARK_K3_MODEL_LAYER_COUNT - 1u, 1u, &kinds);
+		K3SliceKindLayers(SPARK_K3_MODEL_LAYER_COUNT - 1u, 1u, &kinds);
 		failures += expect(kinds.kda == SPARK_K3_SLICE_NO_LAYER &&
 			kinds.mla == SPARK_K3_MODEL_LAYER_COUNT - 1u,
 			"a slice without a KDA layer names none");

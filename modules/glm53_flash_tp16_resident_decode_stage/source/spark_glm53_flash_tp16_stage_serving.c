@@ -21,7 +21,7 @@
 static uint32_t Glm53FlashServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	if ( tp_degree <= 1u ) return rows;
-	const uint32_t q = SparkGlm5NextKvShardQuerySequences(rows, tp_degree), p = SparkGlm5NextKvShardPartialSequences(rows, tp_degree, UINT32_MAX), d = 2u * rows, m = q > p ? q : p;
+	const uint32_t q = GlmNextKvQuerySeqs(rows, tp_degree), p = GlmNextKvPartSeqs(rows, tp_degree, UINT32_MAX), d = 2u * rows, m = q > p ? q : p;
 	return m > d ? m : d;
 }
 

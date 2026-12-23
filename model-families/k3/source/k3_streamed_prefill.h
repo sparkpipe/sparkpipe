@@ -340,7 +340,7 @@ static inline SparkStatus K3StreamedLayerOp(void *model, LmPass *p, uint32_t lay
 		if ( s->dispatch->indexed != 0u ) { s->mla.index_store.pages = s->dispatch->index_cache[layer / 4u]; s->mla.index_store.shard = s->dispatch->buffers_host->kv_shard; }
 	}
 	if ( SparkGpuEventRecord(p->marks[layer][0], stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	status = LmPassCheck(p, K3StreamedLayerAttentionC(K3_STREAMED_HEADS, &s->b, s->shards,
+	status = LmPassCheck(p, KStreamedAttentionC(K3_STREAMED_HEADS, &s->b, s->shards,
 		kind == LM_LAYER_RECURRENT ? &s->states[(uint64_t)kda_index * K3_STREAMED_SHARDS] : 0, K3_STREAMED_SHARDS, &s->kda,
 		kind != LM_LAYER_RECURRENT ? &s->mla : 0, &s->join, layer, s->partial, s->hidden_accumulator, rows, mps, stream), "attention", layer);
 	if ( status != SPARK_STATUS_OK || SparkGpuEventRecord(p->marks[layer][1], stream) != SPARK_GPU_SUCCESS )
@@ -349,7 +349,7 @@ static inline SparkStatus K3StreamedLayerOp(void *model, LmPass *p, uint32_t lay
 		status = LmPassCheck(p, K3StreamedDenseMlpC(&s->b, s->shards, K3_STREAMED_SHARDS, s->partial, s->hidden_accumulator, rows, mps, stream), "dense MLP", layer);
 	else
 	{
-		status = LmPassCheck(p, K3StreamedMoeBeginC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, rows * K3_TOP_K, mps, stream), "router", layer);
+		status = LmPassCheck(p, KMoeBeginC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, rows * K3_TOP_K, mps, stream), "router", layer);
 		for ( uint32_t step = 0u; step < K3_STREAMED_SHARDS && status == SPARK_STATUS_OK; step++ )
 		{
 			const uint64_t item = (*expert_item)++;
@@ -370,7 +370,7 @@ static inline SparkStatus K3StreamedLayerOp(void *model, LmPass *p, uint32_t lay
 				status = LmPassReleaseExpert(p, held, stream);
 		}
 		if ( status == SPARK_STATUS_OK )
-			status = LmPassCheck(p, K3StreamedMoeEndC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, mps, stream), "expert combine", layer);
+			status = LmPassCheck(p, KMoeEndC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, mps, stream), "expert combine", layer);
 	}
 	return (status == SPARK_STATUS_OK && SparkGpuEventRecord(p->marks[layer][2], stream) != SPARK_GPU_SUCCESS) ? SPARK_STATUS_IO_ERROR : status;
 }

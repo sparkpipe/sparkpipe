@@ -125,7 +125,7 @@ static inline SparkGpuError MotifAttend(MotifState *state, const SparkStageRunne
 	if ( rows > LM_SKINNY_ROWS_WIDE && step->commit != 0u )
 	{
 		if ( !window && step->sequences == 1u && (total_heads % (LM_LATENT_SHARD_QUERIES / 2u)) == 0u )
-			return LmLatentShardPrefillRowsLaunchC(MO_KV_PAGE_SLOTS, MO_KV_PAGE_BYTES, MO_KV_SLOT_BYTES, MO_LATENT, MO_ROPE, 2u, any_view, state->gathered, query_stride, MO_LOCAL_HEADS, total_heads, step->sequence_of_row, step->context_length, step->positions, scale, state->partials, record_stride, rows, 1u, 0u, stream, LmLatentShardDenseC(MO_LOCAL_HEADS, 0, 0));
+			return LmRowsLaunchC(MO_KV_PAGE_SLOTS, MO_KV_PAGE_BYTES, MO_KV_SLOT_BYTES, MO_LATENT, MO_ROPE, 2u, any_view, state->gathered, query_stride, MO_LOCAL_HEADS, total_heads, step->sequence_of_row, step->context_length, step->positions, scale, state->partials, record_stride, rows, 1u, 0u, stream, LmLatentShardDenseC(MO_LOCAL_HEADS, 0, 0));
 		if ( (total_heads % LM_LATENT_SHARD_QUERIES) == 0u || total_heads < LM_LATENT_SHARD_QUERIES )
 			return LmLatentShardAttendHeadsLaunchC(MO_KV_PAGE_SLOTS, MO_KV_PAGE_BYTES, MO_KV_SLOT_BYTES, MO_LATENT, MO_ROPE, any_view, state->gathered, query_stride, MO_LOCAL_HEADS, total_heads, step->sequence_of_row, step->context_length, step->positions, selected, sel_cnt, sel_cnt, scale, state->partials, record_stride, MO_LOCAL_HEADS, 1u, rows, stream, 0, 0, 4u, 0, 0);
 		const uint32_t max_ranks = (LM_LATENT_SHARD_QUERIES - 1u) / MO_LOCAL_HEADS;
@@ -140,7 +140,7 @@ static inline SparkGpuError MotifAttend(MotifState *state, const SparkStageRunne
 			return SPARK_GPU_SUCCESS;
 		}
 	}
-	return LmLatentShardPartialHeadsLaunchC(MO_KV_PAGE_SLOTS, MO_KV_PAGE_BYTES, MO_KV_SLOT_BYTES, MO_LATENT, MO_ROPE, any_view, state->gathered, query_stride, MO_LOCAL_HEADS, MO_LOCAL_HEADS * state->views[layer].shard.degree, step->sequence_of_row, step->context_length, step->positions, selected, sel_cnt, sel_cnt, scale, state->partials, record_stride, MO_LOCAL_HEADS, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : (const uint32_t *)0, step->tree != 0u ? step->slot_offsets : (const uint32_t *)0);
+	return LmHeadsLaunchC(MO_KV_PAGE_SLOTS, MO_KV_PAGE_BYTES, MO_KV_SLOT_BYTES, MO_LATENT, MO_ROPE, any_view, state->gathered, query_stride, MO_LOCAL_HEADS, MO_LOCAL_HEADS * state->views[layer].shard.degree, step->sequence_of_row, step->context_length, step->positions, selected, sel_cnt, sel_cnt, scale, state->partials, record_stride, MO_LOCAL_HEADS, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : (const uint32_t *)0, step->tree != 0u ? step->slot_offsets : (const uint32_t *)0);
 }
 
 static inline SparkStatus MotifAttention(MotifState *state, MotifFrame *frame, uint32_t layer, bool window)
@@ -185,7 +185,7 @@ static inline SparkStatus MotifAttention(MotifState *state, MotifFrame *frame, u
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( MotifSkl2_motif_kv_norm_rope_store_128(rows, 1u, 1u, 0u, 1u, stream, state->slot, w->kv_norm, step->positions, step->tree != 0u ? step->slots : step->positions, step->sequence_of_row, inv_freq, log2_theta, &state->views[layer], rows) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "kv store", layer);
-	if ( LmPerHeadProjectChainLaunchC(MO_NOPE, MO_LATENT, MO_HEAD, 0u, MO_SLOT, state->q, w->uk, state->query, MO_LOCAL_HEADS, rows, stream, exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS )
+	if ( LmChainLaunchC(MO_NOPE, MO_LATENT, MO_HEAD, 0u, MO_SLOT, state->q, w->uk, state->query, MO_LOCAL_HEADS, rows, stream, exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "query absorb", layer);
 	if ( MotifSkl2_motif_query_rope_store_32(rows, MO_LOCAL_HEADS, 1u, 0u, 1u, stream, state->q, step->positions, inv_freq, log2_theta, state->query, (uint32_t)MO_LOCAL_HEADS, rows) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "query rope", layer);
@@ -228,10 +228,10 @@ static inline SparkStatus MotifAttention(MotifState *state, MotifFrame *frame, u
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, MotifQuerySequences(rows), 0u, state->query, state->gathered)) != SPARK_STATUS_OK ) return status;
 		if ( MotifAttend(state, step, layer, window, query_stride, record_stride, stream) != SPARK_GPU_SUCCESS ) return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "attention partial", layer);
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, MotifRecordSequences(rows), 0u, state->partials, state->received)) != SPARK_STATUS_OK ) return status;
-		if ( LmLatentShardMergeLaunchC(MO_LATENT, state->received, record_stride, degree, MO_LOCAL_HEADS, state->merged, rows, stream, 0) != SPARK_GPU_SUCCESS )
+		if ( LmMergeLaunchC(MO_LATENT, state->received, record_stride, degree, MO_LOCAL_HEADS, state->merged, rows, stream, 0) != SPARK_GPU_SUCCESS )
 			return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "attention merge", layer);
 	}
-	if ( LmPerHeadProjectChainLaunchC(MO_LATENT, MO_VALUE, MO_LATENT, 0u, MO_VALUE, state->merged, w->uv, state->values, MO_LOCAL_HEADS, rows, stream, exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS ||
+	if ( LmChainLaunchC(MO_LATENT, MO_VALUE, MO_LATENT, 0u, MO_VALUE, state->merged, w->uv, state->values, MO_LOCAL_HEADS, rows, stream, exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS ||
 		MotifSkl2_motif_diff_gate_64((MO_LOCAL_GROUPS * MO_SIGNAL * (MO_VALUE >> 3u) + 63u) / 64u, rows, 1u, 0u, 1u, stream, state->values, state->lambda + (uint64_t)base->tp_rank * MO_LOCAL_SIGNAL, (uint32_t)(MO_GROUPS * MO_SIGNAL), state->gate, state->diff, rows, (uint32_t)MO_LOCAL_GROUPS, (uint32_t)MO_SIGNAL, (uint32_t)MO_VALUE) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "attention out prep", layer);
 	return MotifCheck(MotifLinearOut(w->out, state->diff, state->partial, 0, rows, MO_LOCAL_SIGNAL * MO_VALUE, MO_HIDDEN, step, stream), "attention out", layer);
@@ -261,7 +261,7 @@ static inline SparkStatus MotifRoutedMlp(MotifState *state, MotifFrame *frame, u
 	const uint32_t rows = step->rows, sms = step->multiprocessors, routes = rows * MO_TOP_K, exact = step->commit == 0u ? 1u : 0u;
 	const bool prefill_unified = CudaStagePrefillUnified(step);
 	SparkStatus status = MotifCheck(MotifLinearOut(w->router, state->normed, 0, state->router_logits, rows, MO_HIDDEN, MO_EXPERTS, step, stream), "router", layer);
-	if ( status == SPARK_STATUS_OK && LmTopkGroupLimitedLaunchC(rows, MO_EXPERTS, 1u, 1u, MO_TOP_K, state->router_logits, w->expert_bias, state->route_expert, state->route_weight, SPARK_MOTIF_MODEL_MOE_ROUTED_SCALE, step->route_fault, stream) != SPARK_GPU_SUCCESS )
+	if ( status == SPARK_STATUS_OK && LmLimitedLaunchC(rows, MO_EXPERTS, 1u, 1u, MO_TOP_K, state->router_logits, w->expert_bias, state->route_expert, state->route_weight, SPARK_MOTIF_MODEL_MOE_ROUTED_SCALE, step->route_fault, stream) != SPARK_GPU_SUCCESS )
 		status = MotifCheck(LM_LAUNCH_ERR_LAUNCH, "router top-k", layer);
 	if ( status != SPARK_STATUS_OK ) return status;
 	const uint32_t tile_m = LmLaunchGroupedTileM(rows, MO_TOP_K, MO_LOCAL_EXPERTS + 1u);
@@ -296,7 +296,7 @@ static inline SparkStatus MotifStepBegin(void *model, const SparkStageRunnerStep
 		fprintf(stderr, "%s: step refused rows=%u sequences=%u kv_attached=%u\n", MO_TAG, step->rows, step->sequences, base->kv_attached);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	const SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
+	const SparkStatus status = CudaTreeBeginC(step, false, 0);
 	if ( status != SPARK_STATUS_OK ) return status;
 	frame->step = step; frame->stream = (SparkGpuStream)queue; frame->layer = 0; frame->index = 0u;
 	if ( MotifSkl2_hc_expand_streams_256(((MO_HIDDEN >> 3u) + MO_THREADS - 1u) / MO_THREADS, step->rows, 1u, 0u, 1u, frame->stream, step->hidden_bf16, state->streams, (uint32_t)SPARK_MOTIF_MODEL_HC_STREAMS, (uint32_t)MO_HIDDEN, step->rows) != SPARK_GPU_SUCCESS )
@@ -350,7 +350,7 @@ CUDA_STAGE_DEFINE_STEP(MotifStep, MotifStepBegin, MotifStepLayer, MotifStepEnd, 
 static inline SparkStatus MotifKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	MotifState *state = (MotifState *)model;
-	return CudaStageKeepMoveTwoViewsC(MO_KV_PAGE_SLOTS, MO_KV_SLOT_BYTES, state->views, MO_LAYERS, MO_SLOT, 0u, 0, 0u, 0u, MotifBaseC(state), step, kept, stream_void, true);
+	return CudaTwoViewsC(MO_KV_PAGE_SLOTS, MO_KV_SLOT_BYTES, state->views, MO_LAYERS, MO_SLOT, 0u, 0, 0u, 0u, MotifBaseC(state), step, kept, stream_void, true);
 }
 
 static inline uint64_t MotifPlan(void *model, uint8_t *base_ptr, uint32_t lane)

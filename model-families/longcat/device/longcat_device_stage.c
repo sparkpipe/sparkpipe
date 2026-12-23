@@ -56,9 +56,9 @@ static SparkStatus LongcatConfigure(void *raw, const SparkStageRunnerModelOpen *
 	SparkDeviceStage *s = &state->base.stage;
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", LC_LAYERS },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "experts", kRealExperts }, { "top_k", kTopK } };
-	(void)SparkNamedPackConfigU32(&s->pack, "dense_rows", &state->dense_rows);
-	(void)SparkNamedPackConfigU32(&s->pack, "local_experts", &state->local_experts);
+		{ "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) }, { "experts", kRealExperts }, { "top_k", kTopK } };
+	(void)NamedNamedConfigU(&s->pack, "dense_rows", &state->dense_rows);
+	(void)NamedNamedConfigU(&s->pack, "local_experts", &state->local_experts);
 	return SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
 }
 

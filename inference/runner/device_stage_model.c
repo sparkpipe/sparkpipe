@@ -38,12 +38,12 @@ SparkStatus SparkDeviceStageOpen(SparkDeviceStage *stage, const SparkDeviceStage
 	if ( (status = SparkNamedPackOpen(c->rank_pack_path,SPARK_NAMED_PACK_MAGIC,SPARK_NAMED_PACK_VERSION,shape->pack_alignment,&stage->pack)) != SPARK_STATUS_OK )
 		return(SparkDeviceStageRefuse(stage,status,"cannot open the rank pack"));
 	stage->pack_open = 1u; stage->pack_bytes = stage->pack.file_bytes;
-	if ( SparkNamedPackFormatU32(&stage->pack,"alignment",&alignment) != SPARK_STATUS_OK || alignment != shape->pack_alignment )
+	if ( NamedNamedFormatU(&stage->pack,"alignment",&alignment) != SPARK_STATUS_OK || alignment != shape->pack_alignment )
 	{
 		fprintf(stderr,"%s: the pack does not declare the model's %u-byte payload alignment\n",shape->tag,shape->pack_alignment);
 		return(SPARK_STATUS_TARGET_MISMATCH);
 	}
-	if ( SparkNamedPackConfigU32(&stage->pack,"tp_degree",&degree) != SPARK_STATUS_OK || SparkNamedPackConfigU32(&stage->pack,"tp_rank",&rank) != SPARK_STATUS_OK )
+	if ( NamedNamedConfigU(&stage->pack,"tp_degree",&degree) != SPARK_STATUS_OK || NamedNamedConfigU(&stage->pack,"tp_rank",&rank) != SPARK_STATUS_OK )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_PARSE_ERROR,"the pack configuration lacks its topology"));
 	if ( degree != c->tp_degree || rank != c->tp_rank )
 	{
@@ -61,7 +61,7 @@ SparkStatus SparkDeviceStageExpectConfig(SparkDeviceStage *stage, const SparkDev
 	for ( index = 0u; index < count; index++ )
 	{
 		value = 0u;
-		if ( SparkNamedPackConfigU32(&stage->pack,values[index].key,&value) != SPARK_STATUS_OK )
+		if ( NamedNamedConfigU(&stage->pack,values[index].key,&value) != SPARK_STATUS_OK )
 		{
 			fprintf(stderr,"%s: the pack configuration lacks %s\n",stage->shape->tag,values[index].key);
 			return(SPARK_STATUS_PARSE_ERROR);
@@ -119,7 +119,7 @@ SparkStatus SparkDeviceStageEntry(SparkDeviceStage *stage, const char *name, con
 SparkStatus SparkDeviceStageGeometry(SparkDeviceStage *stage, SparkStageRunnerModelGeometry *geometry)
 {
 	const SparkDeviceStageShape *shape = stage->shape;
-	const uint32_t slice = SparkCeilDivU32(shape->vocab,stage->tp_degree);
+	const uint32_t slice = SparkCeilDivWord(shape->vocab,stage->tp_degree);
 	const uint64_t table_bytes = (uint64_t)slice * shape->hidden * 2u;
 	uint32_t embed_rows = 0u, head_rows = 0u;
 	SparkStatus status;
@@ -498,7 +498,7 @@ SparkStatus SparkDeviceReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queu
 	const uint64_t elements = (uint64_t)count * stage->shape->hidden;
 	if ( count == 0u || partial.bytes < elements * sizeof(float) || rows.bytes < elements * sizeof(uint16_t) )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"an FP32 all-reduce reads whole FP32 rows and writes whole BF16 rows"));
-	if ( stage->tp_degree <= 1u ) return(SparkOpsRankSumF32(stage->ops,queue,partial,rows,1u,elements));
+	if ( stage->tp_degree <= 1u ) return(OpsRankSumF(stage->ops,queue,partial,rows,1u,elements));
 	return(StageRound(stage,queue,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_F32,count,0u,partial,rows));
 }
 

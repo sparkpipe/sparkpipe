@@ -12,7 +12,7 @@
 
 #define SPARK_DEVICE_STAGE_MAX_SLICES 64u
 #define SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, plan) \
-	SparkDeviceStageAppendSlicesN((slices), (count), (plan), (uint32_t)(sizeof(plan) / sizeof((plan)[0])))
+	DeviceAppendSlicesN((slices), (count), (plan), (uint32_t)(sizeof(plan) / sizeof((plan)[0])))
 #define SPARK_TRY(s, expr) do { if ( (s) == SPARK_STATUS_OK ) (s) = (expr); } while ( 0 )
 
 typedef struct SparkDeviceHyper { SparkTensor fn, base, scale; } SparkDeviceHyper;
@@ -35,7 +35,7 @@ typedef struct SparkDeviceStageSpec
 
 static inline uint64_t SparkDeviceStageMax(uint64_t a, uint64_t b) { return a > b ? a : b; }
 
-static inline uint32_t SparkDeviceStageAppendSlicesN(SparkDeviceStageSlice *slices, uint32_t count,
+static inline uint32_t DeviceAppendSlicesN(SparkDeviceStageSlice *slices, uint32_t count,
 	const SparkDeviceStageSlice *plan, uint32_t plan_count)
 {
 	if ( count > SPARK_DEVICE_STAGE_MAX_SLICES || plan_count > SPARK_DEVICE_STAGE_MAX_SLICES - count ) return SPARK_DEVICE_STAGE_MAX_SLICES + 1u;
@@ -156,7 +156,7 @@ static inline SparkStatus SparkDeviceStageLinearEx(SparkDeviceStage *stage, Spar
 	return SparkOpsLinear(stage->ops, queue, x, w, y, &p);
 }
 
-static inline SparkStatus SparkDeviceStageLinearF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor y,
+static inline SparkStatus DeviceDeviceLinearF(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor y,
 	uint32_t rows, uint32_t input_dim, uint32_t output_dim)
 {
 	return SparkDeviceStageLinearEx(stage, queue, x, w, y, rows, input_dim, output_dim, 1u);
@@ -190,8 +190,8 @@ static inline SparkStatus SparkDeviceStageRouteSigmoid(SparkDeviceStage *stage, 
 	SparkTensor rw = router;
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( router.bytes == r_elems * sizeof(float) && scratch->gate_up.bytes >= r_elems * sizeof(uint16_t) )
-	{ rw = SparkTensorSlice(scratch->gate_up, 0u, r_elems * sizeof(uint16_t)); status = SparkOpsRankSumF32(stage->ops, queue, router, rw, 1u, r_elems); }
-	SPARK_TRY(status, SparkDeviceStageLinearF32(stage, queue, normed, rw, logits, rows, hidden, experts));
+	{ rw = SparkTensorSlice(scratch->gate_up, 0u, r_elems * sizeof(uint16_t)); status = OpsRankSumF(stage->ops, queue, router, rw, 1u, r_elems); }
+	SPARK_TRY(status, DeviceDeviceLinearF(stage, queue, normed, rw, logits, rows, hidden, experts));
 	SPARK_TRY(status, SparkOpsRouteSigmoid(stage->ops, queue, logits, bias, scratch->experts, scratch->weights, &route));
 	if ( status == SPARK_STATUS_OK && tp_degree > 1u && local_experts != experts ) status = SparkOpsRouteLocal(stage->ops, queue, scratch->experts, &route);
 	if ( out_route != 0 ) *out_route = route;

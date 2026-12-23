@@ -37,7 +37,7 @@ static float hy_quantize_row(const uint8_t *raw, uint32_t dtype, size_t base, ui
     scale = (amax > 1.0e-12f ? amax : 1.0e-12f) / 448.0f;
     inv = 1.0f / scale;
     for (d = 0u; d < hd; ++d) {
-        fp8_row[d] = SpF32ToFp8E4M3(SpLoadElementF32(raw, dtype, base + d) * inv);
+        fp8_row[d] = FFpEM(SpLoadElementF32(raw, dtype, base + d) * inv);
     }
     return scale;
 }
@@ -250,15 +250,15 @@ static bool hy_emit_head_tensors(const HyPackCtx *ctx) {
     snprintf(sn, sizeof(sn), "%sembed_tokens.weight", ctx->pfx);
     ok = SpR1EmitBf16Rows(ctx->writer, ctx->ckpt, sn, "embed", cfg->vocab, hid, ctx->rank * vr, vr, false);
     snprintf(sn, sizeof(sn), "%snorm.weight", ctx->pfx);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, "head_norm", hid, 0u, hid, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, "head_norm", hid, 0u, hid, 0u);
     ok = ok && SpR1EmitBf16Rows(ctx->writer, ctx->ckpt, ctx->head_name, "head",
         cfg->vocab, hid, ctx->rank * vr, vr, false);
     snprintf(sn, sizeof(sn), "%shc_head.hc_head_fn", ctx->pfx);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, "head_hc_fn", cfg->hc_mult * res, 0u, cfg->hc_mult * res, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, "head_hc_fn", cfg->hc_mult * res, 0u, cfg->hc_mult * res, 0u);
     snprintf(sn, sizeof(sn), "%shc_head.hc_head_base", ctx->pfx);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, "head_hc_base", cfg->hc_mult, 0u, cfg->hc_mult, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, "head_hc_base", cfg->hc_mult, 0u, cfg->hc_mult, 0u);
     snprintf(sn, sizeof(sn), "%shc_head.hc_head_scale", ctx->pfx);
-    return ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, "head_hc_scale", 1u, 0u, 1u, 0u);
+    return ok && SpREmitF(ctx->writer, ctx->ckpt, sn, "head_hc_scale", 1u, 0u, 1u, 0u);
 }
 
 static bool hy_emit_hc_block(const HyPackCtx *ctx, uint32_t layer, const char *src_tag, const char *dst_tag) {
@@ -269,13 +269,13 @@ static bool hy_emit_hc_block(const HyPackCtx *ctx, uint32_t layer, const char *s
     bool ok;
     snprintf(sn, sizeof(sn), "%slayers.%u.%s.hc_pre.hc_fn", ctx->pfx, layer, src_tag);
     snprintf(dn, sizeof(dn), "layers.%u.%s_hc_fn", layer, dst_tag);
-    ok = SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, 2u * hc * res, 0u, 2u * hc * res, 0u);
+    ok = SpREmitF(ctx->writer, ctx->ckpt, sn, dn, 2u * hc * res, 0u, 2u * hc * res, 0u);
     snprintf(sn, sizeof(sn), "%slayers.%u.%s.hc_pre.hc_base", ctx->pfx, layer, src_tag);
     snprintf(dn, sizeof(dn), "layers.%u.%s_hc_base", layer, dst_tag);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, 2u * hc, 0u, 2u * hc, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, dn, 2u * hc, 0u, 2u * hc, 0u);
     snprintf(sn, sizeof(sn), "%slayers.%u.%s.hc_pre.hc_scale", ctx->pfx, layer, src_tag);
     snprintf(dn, sizeof(dn), "layers.%u.%s_hc_scale", layer, dst_tag);
-    return ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, 2u, 0u, 2u, 0u);
+    return ok && SpREmitF(ctx->writer, ctx->ckpt, sn, dn, 2u, 0u, 2u, 0u);
 }
 
 static bool hy_emit_layer_norms(const HyPackCtx *ctx, uint32_t layer) {
@@ -332,7 +332,7 @@ static bool hy_emit_layer_attn(const HyPackCtx *ctx, uint32_t layer, bool is_spa
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.kv_b_proj", ctx->pfx, layer);
     snprintf(d1, sizeof(d1), "layers.%u.uk", layer);
     snprintf(d2, sizeof(d2), "layers.%u.uv", layer);
-    ok = ok && SpE55EmitDsaKvB(ctx->writer, ctx->ckpt, sn, d1, d2, heads, h0, lh, cfg->qk_nope, cfg->v_dim,
+    ok = ok && SpDsaKvB(ctx->writer, ctx->ckpt, sn, d1, d2, heads, h0, lh, cfg->qk_nope, cfg->v_dim,
         cfg->kv_lora);
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.linear_gate", ctx->pfx, layer);
     snprintf(d1, sizeof(d1), "layers.%u.gate", layer);
@@ -344,7 +344,7 @@ static bool hy_emit_layer_attn(const HyPackCtx *ctx, uint32_t layer, bool is_spa
         0u, hid, h0 * cfg->v_dim, lh * cfg->v_dim, hy_is_fp8(ctx->ckpt, sn));
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.learnable_sink_param", ctx->pfx, layer);
     snprintf(d1, sizeof(d1), "layers.%u.sinks", layer);
-    return ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, d1, heads, 0u, heads, 0u);
+    return ok && SpREmitF(ctx->writer, ctx->ckpt, sn, d1, heads, 0u, heads, 0u);
 }
 
 static bool hy_emit_indexer(const HyPackCtx *ctx, uint32_t layer) {
@@ -367,16 +367,16 @@ static bool hy_emit_indexer(const HyPackCtx *ctx, uint32_t layer) {
     ok = ok && SpR1EmitBf16Rows(ctx->writer, ctx->ckpt, sn, dn, dim, 1u, 0u, dim, true);
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.compressed_indexer.key_norm.weight", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.index_k_norm", layer);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, dim, 0u, dim, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, dn, dim, 0u, dim, 0u);
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.compressed_indexer.key_value_projection.weight", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.index_k_val", layer);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, dim * dim, 0u, dim * dim, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, dn, dim * dim, 0u, dim * dim, 0u);
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.compressed_indexer.key_gate_projection.weight", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.index_k_gate", layer);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, dim * dim, 0u, dim * dim, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, dn, dim * dim, 0u, dim * dim, 0u);
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.compressed_indexer.intra_group_ape", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.index_ape", layer);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, sn, dn, cfg->idx_kpool * dim, 0u, cfg->idx_kpool * dim, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, sn, dn, cfg->idx_kpool * dim, 0u, cfg->idx_kpool * dim, 0u);
     snprintf(sn, sizeof(sn), "%slayers.%u.self_attn.compressed_indexer.head_weight_projection.weight", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.index_weights", layer);
     return ok && SpR1EmitBf16Rows(ctx->writer, ctx->ckpt, sn, dn, cfg->idx_heads, hid, 0u, cfg->idx_heads, false);
@@ -412,7 +412,7 @@ static bool hy_emit_moe_mlp(const HyPackCtx *ctx, uint32_t layer) {
     ok = SpR1EmitBf16Rows(ctx->writer, ctx->ckpt, s1, dn, cfg->experts, cfg->hidden, 0u, cfg->experts, false);
     snprintf(s1, sizeof(s1), "%slayers.%u.mlp.gate.e_score_correction_bias", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.router_bias", layer);
-    ok = ok && SpR1EmitF32(ctx->writer, ctx->ckpt, s1, dn, cfg->experts, 0u, cfg->experts, 0u);
+    ok = ok && SpREmitF(ctx->writer, ctx->ckpt, s1, dn, cfg->experts, 0u, cfg->experts, 0u);
     snprintf(s1, sizeof(s1), "%slayers.%u.mlp.routed_expert_down_proj.weight", ctx->pfx, layer);
     snprintf(dn, sizeof(dn), "layers.%u.moe_down_proj", layer);
     ok = ok && SpR1EmitBf16Rows(ctx->writer, ctx->ckpt, s1, dn, cfg->moe_hidden, cfg->hidden, 0u,

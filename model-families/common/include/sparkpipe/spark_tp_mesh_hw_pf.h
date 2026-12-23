@@ -193,9 +193,9 @@ static inline SparkGpuError SparkTpHwPfRound(
     uint32_t gather)
 {
     const uint64_t hb = SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES;
-    const uint64_t width = gather ? hb / sizeof(uint16_t) : SparkTpMeshPairFirstScatterWidth(hb);
+    const uint64_t width = gather ? hb / sizeof(uint16_t) : TpMeshScatterWidth(hb);
     const uint64_t chunks = gather
-        ? SparkTpMeshPipelineChunks(total, hb) : SparkTpMeshPairFirstScatterChunks(total, hb);
+        ? SparkTpMeshPipelineChunks(total, hb) : TpMeshScatterChunks(total, hb);
     const uint64_t rounds = chunks + (gather ? SPARK_TP_MESH_PAIR_FIRST_GATHER_EXTRA_ROUNDS : 2u);
     uint64_t published = 0u;
     SparkGpuError st = SPARK_GPU_SUCCESS;

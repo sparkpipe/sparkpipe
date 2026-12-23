@@ -520,7 +520,7 @@ static bool mm_close_writers(SpRankWriter *writers, uint32_t tp, bool ok) {
     return ok;
 }
 
-static int32_t SpCmdPackMinimaxM3(int32_t argc, char **argv) {
+static int32_t SpCmdMinimaxM(int32_t argc, char **argv) {
     SpMm3CliArgs args;
     SpCheckpoint ckpt;
     SpRankWriter *writers;

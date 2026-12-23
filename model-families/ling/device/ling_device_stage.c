@@ -143,9 +143,9 @@ static uint32_t LingDeviceRecurrentPools(const void *raw, SparkDeviceStageRecurr
 static SparkStatus LingDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
 	LingDeviceState *state = (LingDeviceState *)raw; const LingDeviceVariant *v = state->v; (void)request;
 	const SparkDeviceStageConfigValue config[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab },
-		{ "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) }, { "experts", v->experts }, { "local_experts", v->local_experts },
+		{ "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) }, { "experts", v->experts }, { "local_experts", v->local_experts },
 		{ "top_k", v->top_k }, { "shared_rows", v->shared_rows } };
-	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
+	if ( NamedNamedConfigU(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(&state->base.stage, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks ffn_rows");
 	return SparkDeviceStageExpectConfig(&state->base.stage, config, sizeof(config) / sizeof(config[0]));
 }
@@ -199,7 +199,7 @@ static SparkStatus LingDeviceExperts(LingDeviceState *state, const SparkDeviceFr
 	const uint32_t activation = v->ffn_silu_rounded != 0u ? SPARK_GATED_SILU_ROUNDED_CLAMP : SPARK_GATED_SILU_CLAMP;
 	SparkDeviceExpertsShape shape = state->experts_shape;
 	shape.limit = routed > 0.0f ? routed : INFINITY;
-	SparkStatus status = (v->tp_partials_f32 != 0u ? SparkDeviceGatedFfnF32 : SparkDeviceGatedFfn)(s, frame->queue, v->shared_rows, activation,
+	SparkStatus status = (v->tp_partials_f32 != 0u ? DeviceGatedFfnF : SparkDeviceGatedFfn)(s, frame->queue, v->shared_rows, activation,
 		shared > 0.0f ? shared : INFINITY, &frame->t, &layer->shared, &state->ffn_scratch, state->normed, state->shared_out);
 	SPARK_TRY(status, SparkDeviceSigmoidExperts(s, frame->queue, &shape, &frame->t, index, &layer->experts, &state->experts, state->normed, state->shared_out, LingDevicePartial(state)));
 	return status;

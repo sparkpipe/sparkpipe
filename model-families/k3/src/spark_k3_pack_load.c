@@ -17,7 +17,7 @@ static SparkStatus k_3_pack_read_config(const SparkNamedPack *named, SparkK3Pack
 	uint32_t values[19];
 	for ( uint32_t index = 0u; index < 19u; index++ )
 	{
-		if ( SparkNamedPackConfigU32(named, names[index], &values[index]) != SPARK_STATUS_OK )
+		if ( NamedNamedConfigU(named, names[index], &values[index]) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	config->hidden = values[0];
@@ -110,5 +110,5 @@ SparkStatus SparkKInterleaveTileK(SparkK3Pack *pack, const char *name, uint32_t 
 {
 	if ( pack == 0 || pack->private_state == 0 || name == 0 || tile_k == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SparkNamedPackTensorFieldU32(&pack->private_state->named, name, "interleave", "tile_k", tile_k));
+	return(NamedTensorFieldU(&pack->private_state->named, name, "interleave", "tile_k", tile_k));
 }

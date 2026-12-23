@@ -495,7 +495,7 @@ static SparkStatus SparkModelResidentdAllocateCuda(SparkModelResidentdRuntime *r
 	SPARK_RETURN(status);
 }
 
-static uint32_t SparkModelResidentdMaximumU32(uint32_t left,uint32_t right) {
+static uint32_t ResidentdResidentdMaximumU(uint32_t left,uint32_t right) {
 	return(left > right ? left : right);
 }
 
@@ -509,10 +509,10 @@ static SparkStatus SparkModelResidentdAllocateHostStorage(SparkModelResidentdRun
 		status = SparkModelResidentIpcCalculateCompletionBytes(SparkModelServingAdapterCompletionTokenCapacity(descriptor),SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES,&completion_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	runtime->route_capacity = runtime->runtime_limits.max_inflight_submission_count; runtime->route_message_capacity = submit_bytes;
-	runtime->client.input_capacity = SparkModelResidentdMaximumU32(submit_bytes,SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
+	runtime->client.input_capacity = ResidentdResidentdMaximumU(submit_bytes,SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
 	runtime->client.output_capacity = (2u * runtime->route_capacity) + 3u;
-	output_bytes = SparkModelResidentdMaximumU32(completion_bytes,SPARK_MODEL_RESIDENT_IPC_HELLO_ACK_BYTES);
-	runtime->client.output_message_capacity = SparkModelResidentdMaximumU32(SparkModelResidentdMaximumU32(output_bytes,SPARK_MODEL_RESIDENT_IPC_SUBMIT_RESULT_BYTES),SPARK_MODEL_RESIDENT_IPC_STATUS_REPORT_BYTES);
+	output_bytes = ResidentdResidentdMaximumU(completion_bytes,SPARK_MODEL_RESIDENT_IPC_HELLO_ACK_BYTES);
+	runtime->client.output_message_capacity = ResidentdResidentdMaximumU(ResidentdResidentdMaximumU(output_bytes,SPARK_MODEL_RESIDENT_IPC_SUBMIT_RESULT_BYTES),SPARK_MODEL_RESIDENT_IPC_STATUS_REPORT_BYTES);
 	if ( runtime->route_message_capacity > SPARK_MODEL_RESIDENT_IPC_MAX_MESSAGE_BYTES || runtime->client.input_capacity > SPARK_MODEL_RESIDENT_IPC_MAX_MESSAGE_BYTES || runtime->client.output_message_capacity > SPARK_MODEL_RESIDENT_IPC_MAX_MESSAGE_BYTES ) {
 		fprintf(stderr,"model_residentd: the runtime limits need %u-byte submissions and %u-byte completions, above the %u-byte IPC message limit; lower max_input_row_count or max_active_sequence_count\n",
 			runtime->route_message_capacity,runtime->client.output_message_capacity,(uint32_t)SPARK_MODEL_RESIDENT_IPC_MAX_MESSAGE_BYTES);

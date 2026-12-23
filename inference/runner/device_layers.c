@@ -657,7 +657,7 @@ static SparkStatus GatedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, ui
 SparkStatus SparkDeviceGatedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit, const SparkDeviceStepTensors *tensors,
 	const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch, SparkTensor normed, SparkTensor output)
 { return GatedFfn(stage,queue,ffn,activation,limit,0.0f,tensors,weights,scratch,normed,output,0u); }
-SparkStatus SparkDeviceGatedFfnF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit,
+SparkStatus DeviceGatedFfnF(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceFfnWeights *weights, const SparkDeviceFfnScratch *scratch, SparkTensor normed, SparkTensor output)
 { return GatedFfn(stage,queue,ffn,activation,limit,0.0f,tensors,weights,scratch,normed,output,1u); }
 SparkStatus SparkDeviceGatedFfnLimits(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t ffn, uint32_t activation, float limit, float up_limit,
@@ -1014,7 +1014,7 @@ SparkStatus SparkDeviceSigmoidExperts(SparkDeviceStage *stage, SparkDeviceQueue 
 		SparkOpsRouteSigmoid(stage->ops,queue,scratch->logits,weights->bias,scratch->experts,scratch->weights,&route));
 	DL_OK(ExpertsRoutedFfn(stage,queue,shape,rows,weights,scratch,normed,&route));
 	if ( status == SPARK_STATUS_OK && shape->output_f32 != 0u )
-		return shape->weight_after_down != 0u ? SparkOpsRouteCombineWeightedSharedF32(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
+		return shape->weight_after_down != 0u ? OpsWeightedSharedF(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
 			SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"FP32 expert partials take the route weight after the down projection");
 	DL_OK(shape->weight_after_down != 0u ? SparkOpsRouteCombineWeightedShared(stage->ops,queue,scratch->out,scratch->weights,shared,output,&route) :
 		SparkOpsRouteCombineShared(stage->ops,queue,scratch->out,shared,output,&route));

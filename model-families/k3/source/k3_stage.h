@@ -97,7 +97,7 @@ static SparkGpuError K3RunnerCopy(void *destination, const void *source, uint64_
 static uint64_t K3ModelRecurrentBytes(const SparkK3ModelState *state)
 {
 	SparkK3KdaRankLayout layout;
-	if ( state->dispatch.kda_count == 0u || SparkK3KdaRankLayoutFor(state->dispatch.tp_degree, &layout) == 0u ) return 0u;
+	if ( state->dispatch.kda_count == 0u || K3KdaRankLayout(state->dispatch.tp_degree, &layout) == 0u ) return 0u;
 	return (uint64_t)state->dispatch.kda_count * (layout.state_slot_bytes + 2u * layout.qk_window_slot_bytes + layout.v_window_slot_bytes);
 }
 
@@ -194,7 +194,7 @@ static void K3RunnerShardExchange(SparkK3ModelState *state, K3LayerBuffers *b, S
 		return;
 	}
 	const uint32_t partials = base == K3_COLLECTIVE_MLA_PARTIALS ? 1u : 0u;
-	K3RunnerRound(state, stream, partials != 0u ? SparkK3KvShardPartialSequences(rows, degree) : SparkK3KvShardQuerySequences(rows, degree),
+	K3RunnerRound(state, stream, partials != 0u ? K3KvPartSeqs(rows, degree) : K3KvQuerySeqs(rows, degree),
 		partials != 0u ? (const void *)b->shard_partials_f32 : (const void *)b->query_bf16,
 		partials != 0u ? (void *)b->shard_partials_received_f32 : (void *)b->shard_query_gathered_bf16, 0u,
 		partials != 0u ? SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL : SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,
@@ -435,7 +435,7 @@ static SparkStatus K3RunnerCreateDispatch(SparkK3ModelState *state, const SparkS
 		fprintf(stderr, "sparkpipe_k3: the rank state budget is required (per-rank KDA state + windows + dispatch scratch; MLA KV lives in the weightd KV pool)\n");
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	if ( SparkK3RankStateBytesFor(state->module.sizing.kda_layer_count, cfg->max_active_sequence_count, cfg->tp_degree, &sp) == 0u || sp.total > budget )
+	if ( K3RankStateBytes(state->module.sizing.kda_layer_count, cfg->max_active_sequence_count, cfg->tp_degree, &sp) == 0u || sp.total > budget )
 	{
 		fprintf(stderr, "sparkpipe_k3: rank state %llu exceeds SPARK_K3_STATE_BUDGET_BYTES %llu or tp_degree %u is invalid (refused before allocation)\n",
 			(unsigned long long)sp.total, (unsigned long long)budget, cfg->tp_degree);
@@ -623,7 +623,7 @@ static SparkStatus K3ModelOpen(const SparkStageRunnerModelOpen *req, void **mode
 #if SPARK_K3_SERVING_INDEXER != 0
 	geom->kv_second_layer_count = st->dispatch.mla_count; geom->kv_second_layer_page_bytes = K3_INDEX_KV_PAGE_BYTES; geom->sparse_context_threshold = K3_INDEX_TOPK;
 #endif
-	geom->kv_shard = st->tp_degree > 1u ? st->dispatch.buffers->kv_shard : SparkK3KvShardContext(0u, 1u);
+	geom->kv_shard = st->tp_degree > 1u ? st->dispatch.buffers->kv_shard : K3KvContext(0u, 1u);
 	geom->recurrent_bytes = K3ModelRecurrentBytes(st); geom->tree_verify = st->dispatch.replay_rows != 0u ? 1u : 0u;
 	geom->experts = K3_EXPERTS; geom->top_k = K3_TOP_K;
 	geom->expert_w1_offset = st->layer_w1_offset; geom->expert_w2_offset = st->layer_w2_offset;
@@ -755,7 +755,7 @@ static SparkStatus K3ModelStep(void *model, const SparkStageRunnerStep *step, Sp
 	SparkK3ModelState *st = (SparkK3ModelState *)model;
 	SparkGpuStream stream = (SparkGpuStream)stream_void;
 	K3LayerBuffers *b = st->dispatch.buffers_host;
-	if ( CudaStageCheckTreeBeginC(step, true, st->kda_snapshots) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( CudaTreeBeginC(step, true, st->kda_snapshots) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	b->slots = step->tree != 0u ? step->slots : 0; b->fork_positions = step->tree != 0u ? step->fork_positions : 0;
 	b->slot_offsets = step->tree != 0u ? step->slot_offsets : 0; b->parent_rows = step->tree != 0u ? step->parent_rows : 0;
 	b->state_loads = step->tree != 0u ? step->state_loads : 0; b->state_saves = step->tree != 0u ? step->state_saves : 0;
@@ -816,7 +816,7 @@ static SparkStatus K3ModelRecurrentCopy(void *model, uint32_t to_buffer, uint32_
 {
 	SparkK3ModelState *st = (SparkK3ModelState *)model;
 	SparkK3KdaRankLayout l;
-	if ( SparkK3KdaRankLayoutFor(st->dispatch.tp_degree, &l) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( K3KdaRankLayout(st->dispatch.tp_degree, &l) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const CudaStageRecurrent parts[SPARK_K3_SLOT_POOLS] = {
 		{ st->dispatch.kda_state_pool, l.state_slot_bytes, st->dispatch.kda_count },
 		{ (uint8_t *)st->dispatch.kda_q_window_pool, l.qk_window_slot_bytes, st->dispatch.kda_count },
@@ -856,18 +856,18 @@ static SparkStatus K3ModelKeepRows(void *model, const SparkStageRunnerStep *step
 		{ fprintf(stderr, "sparkpipe_k3: verify keep failed rows=%u sequences=%u\n", step->rows, step->sequences); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	if ( step->tree != 0u )
 	{
-		const SparkKvShard shard = st->tp_degree > 1u ? st->dispatch.buffers->kv_shard : SparkK3KvShardContext(0u, 1u);
+		const SparkKvShard shard = st->tp_degree > 1u ? st->dispatch.buffers->kv_shard : K3KvContext(0u, 1u);
 		if ( step->sequences != 1u || step->slots == 0 || step->sequence_of_row == 0 || step->sequence_row_indices == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		for ( uint32_t l = 0u; l < st->dispatch.mla_count; ++l )
 		{
 			const LmKvShardView mv = { st->dispatch.mla_cache[l], shard };
-			if ( LmKvShardPathMoveLaunchC(mv, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows,
+			if ( LmMoveLaunchC(mv, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows,
 					K3_GLOBAL_KV_SLOT_BYTES / 2u, K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, K3_GLOBAL_KV_SLOT_BYTES, gs) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			if ( st->dispatch.indexed != 0u && st->dispatch.index_cache != 0 )
 			{
 				const LmKvShardView iv = { st->dispatch.index_cache[l], shard };
-				if ( LmKvShardPathMoveLaunchC(iv, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows,
+				if ( LmMoveLaunchC(iv, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows,
 						K3_INDEX_DIM, K3_INDEX_KV_PAGE_SLOTS, K3_INDEX_KV_PAGE_BYTES, K3_INDEX_KV_SLOT_BYTES, gs) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			}
@@ -883,15 +883,15 @@ static SparkStatus K3ModelTapPlan(void *model, const SparkStageRunnerTapPlan *pl
 	K3SliceState *sl = st->dispatch.slice_state;
 	if ( sl == 0 || st->module.pack.config.first_layer != 0u || st->module.pack.config.layers != K3_LAYERS )
 		{ fprintf(stderr, "sparkpipe_k3: taps need the whole layer stack on every rank\n"); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
-	return CudaStageTapPlanApplyC("sparkpipe_k3", 0, plan, sl->tap_output, K3_LAYERS, &sl->tap_slab, &sl->tap_row_stride, &sl->tap_active);
+	return CudaTapApplyC("sparkpipe_k3", 0, plan, sl->tap_output, K3_LAYERS, &sl->tap_slab, &sl->tap_row_stride, &sl->tap_active);
 }
 
 static SparkStatus K3ModelCheck(void *model)
 {
 	const SparkK3ModelState *st = (const SparkK3ModelState *)model;
 	if ( st == 0 ) return SPARK_STATUS_OK;
-	SparkStatus s = CudaStageCheckKvErrorN("sparkpipe_k3", st->dispatch.access_error_host, st->dispatch.mla_count != 0u ? st->dispatch.mla_count : 1u);
-	if ( s == SPARK_STATUS_OK && st->dispatch.indexed != 0u ) s = CudaStageCheckKvErrorN("sparkpipe_k3_index", st->dispatch.index_access_error_host, st->dispatch.mla_count);
+	SparkStatus s = CheckKvErrorN("sparkpipe_k3", st->dispatch.access_error_host, st->dispatch.mla_count != 0u ? st->dispatch.mla_count : 1u);
+	if ( s == SPARK_STATUS_OK && st->dispatch.indexed != 0u ) s = CheckKvErrorN("sparkpipe_k3_index", st->dispatch.index_access_error_host, st->dispatch.mla_count);
 	return s;
 }
 

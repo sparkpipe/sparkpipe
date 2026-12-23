@@ -10,7 +10,7 @@ static uint64_t cache_mul_u_64(uint64_t left, uint64_t right) { uint64_t out = 0
 static int32_t fp_8_bytes_checked(uint64_t elements, uint32_t block_size, uint64_t *out)
 {
 	uint64_t sc = 0u;
-	return !__builtin_mul_overflow(SparkCeilDivU64(elements, (uint64_t)block_size), (uint64_t)sizeof(float), &sc) && !__builtin_add_overflow(elements, sc, out);
+	return !__builtin_mul_overflow(SparkCeilDivWide(elements, (uint64_t)block_size), (uint64_t)sizeof(float), &sc) && !__builtin_add_overflow(elements, sc, out);
 }
 
 static SparkStatus bytes_per_token_layer(const SparkKvCacheCapacityRequest *request, uint64_t *bytes_per_token_per_layer_out)
@@ -79,7 +79,7 @@ SparkStatus SparkKvCacheEstimateCapacity(const SparkKvCacheCapacityRequest *requ
     }
 
     uint64_t attn_ctx = 0u, idx_ctx = 0u, raw_ctx = 0u;
-    block_count_per_context = SparkCeilDivU64((uint64_t)request->context_token_count, (uint64_t)request->block_token_count);
+    block_count_per_context = SparkCeilDivWide((uint64_t)request->context_token_count, (uint64_t)request->block_token_count);
     if (__builtin_mul_overflow((uint64_t)request->block_token_count, attention_bytes_per_token_per_layer, &bytes_per_block_per_layer) ||
         __builtin_mul_overflow((uint64_t)request->context_token_count * (uint64_t)request->layer_count, attention_bytes_per_token_per_layer, &attn_ctx) ||
         __builtin_mul_overflow((uint64_t)request->context_token_count, index_key_bytes_per_token, &idx_ctx) ||

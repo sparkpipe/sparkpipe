@@ -49,7 +49,7 @@ static SparkStatus ErgoDeviceConfigure(void *raw, const SparkStageRunnerModelOpe
 	ErgoDeviceState *state = (ErgoDeviceState *)raw;
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", EG_LAYERS }, { "full_layers", kFullLayers },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "dense_rows", state->dense_rows },
+		{ "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) }, { "dense_rows", state->dense_rows },
 		{ "shared_rows", state->shared_rows }, { "sliding_window", kWindow }, { "experts", kExperts },
 		{ "local_experts", state->local_experts }, { "top_k", kTopK }, { "moe_intermediate", kMoeInter } };
 	return SparkDeviceStageExpectConfig(&state->base.stage, cfg, sizeof(cfg) / sizeof(cfg[0]));

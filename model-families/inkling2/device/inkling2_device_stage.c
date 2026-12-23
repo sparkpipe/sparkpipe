@@ -73,8 +73,8 @@ static SparkStatus Ink2Configure(void *raw, const SparkStageRunnerModelOpen *req
 		{ "heads", v->heads }, { "kv_heads", v->kv_heads }, { "experts", v->experts }, { "top_k", v->top_k }, { "intermediate", v->inter } };
 	uint32_t lo = 0u, hi = 0u;
 	SparkStatus st = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	(void)SparkNamedPackConfigU32(&s->pack, "mxfp8_layer_mask", &lo);
-	(void)SparkNamedPackConfigU32(&s->pack, "mxfp8_layer_mask_hi", &hi);
+	(void)NamedNamedConfigU(&s->pack, "mxfp8_layer_mask", &lo);
+	(void)NamedNamedConfigU(&s->pack, "mxfp8_layer_mask_hi", &hi);
 	state->mxfp8_mask = ((uint64_t)hi << 32u) | (uint64_t)lo;
 	return st;
 }

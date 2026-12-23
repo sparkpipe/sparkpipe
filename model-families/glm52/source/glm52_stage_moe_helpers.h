@@ -253,11 +253,11 @@ static inline int32_t GlmFastGateAct(const GlmMoeCtx *x)
 {
     const GlmBuffers *b = x->b;
     const GlmConfig *c = x->c;
-    if (b->row_exact || (!b->single_sequence_rows && x->rows < GlmStreamExpertW1RowsC(c)))
+    if (b->row_exact || (!b->single_sequence_rows && x->rows < GlmWRowsC(c)))
     {
         return GlmExactGateAct(x) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
     }
-    int32_t st = GlmMoeMmaW1ActLaunchC(b, x->packed, x->sms, x->stream);
+    int32_t st = GlmActLaunchC(b, x->packed, x->sms, x->stream);
     if (st != LM_LAUNCH_ERR_SHAPE)
     {
         return st;
@@ -322,7 +322,7 @@ static inline int32_t GlmSliceDown(const GlmMoeCtx *x)
         {
             return st;
         }
-        st = GlmMoeMmaW2LaunchSliceC(b, x->sms, tm, ct, cur, 0u, x->stream);
+        st = GlmLaunchSliceC(b, x->sms, tm, ct, cur, 0u, x->stream);
         if (st != LM_LAUNCH_OK)
         {
             return st;
@@ -509,7 +509,7 @@ static inline int32_t GlmFastPath(const GlmMoeCtx *x, bool *done)
         {
             SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
         }
-        st = GlmMoeMmaW2LaunchSliceC(b, x->sms, tm, 0u, tnt, 1u, x->stream);
+        st = GlmLaunchSliceC(b, x->sms, tm, 0u, tnt, 1u, x->stream);
     }
     else
     {

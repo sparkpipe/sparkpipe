@@ -88,7 +88,7 @@ typedef struct Raon1Frame { const SparkStageRunnerStep *step; } Raon1Frame;
 
 static inline const CudaStageState *Raon1BaseC(const Raon1State *s) { return &s->pack_state.base; }
 
-static inline float Raon1BitsToF32(uint32_t bits)
+static inline float RaonRaonBitsF(uint32_t bits)
 {
 	float v = 0.0f;
 	memcpy(&v, &bits, sizeof(v));
@@ -98,14 +98,14 @@ static inline float Raon1BitsToF32(uint32_t bits)
 static inline uint32_t Raon1CfgU32(const SparkNamedPack *p, const char *k, uint32_t d)
 {
 	uint32_t v = d;
-	(void)SparkNamedPackConfigU32(p, k, &v);
+	(void)NamedNamedConfigU(p, k, &v);
 	return v;
 }
 
 static inline float Raon1CfgF32(const SparkNamedPack *p, const char *k, float d)
 {
 	uint32_t bits = 0u;
-	return SparkNamedPackConfigU32(p, k, &bits) == SPARK_STATUS_OK ? Raon1BitsToF32(bits) : d;
+	return NamedNamedConfigU(p, k, &bits) == SPARK_STATUS_OK ? RaonRaonBitsF(bits) : d;
 }
 
 static inline SparkStatus Raon1AllReduce(const CudaStageState *b, uint16_t *buf, uint32_t rows, SparkGpuStream stream)
@@ -293,7 +293,7 @@ static inline SparkStatus Raon1StepBegin(void *model, const SparkStageRunnerStep
 		(c->rda_layers > 0u && !step->sequence_row_begin) || step->rows == 0u || step->rows > b->max_rows ||
 		step->sequences == 0u || step->sequences > b->slots || (c->mla_layers > 0u && b->kv_attached == 0u) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( CudaStageCheckTreeBeginC(step, c->rda_layers > 0u, s->rda_snaps) != SPARK_STATUS_OK )
+	if ( CudaTreeBeginC(step, c->rda_layers > 0u, s->rda_snaps) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	f->step = step;
 	const uint32_t rows = step->rows;
@@ -411,14 +411,14 @@ static inline SparkStatus Raon1KeepRows(void *model, const SparkStageRunnerStep 
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( step->tree != 0u && c->mla_layers > 0u )
-		return CudaStageKeepMoveViewsC(R1_PAGE_SLOTS, R1_KV_PAGE_BYTES, R1_KV_SLOT_BYTES, b, s->kv_views, c->mla_layers, R1_KV_SLOT, R1_VERIFY_ROWS, step, kept, stream, false);
+		return CudaMoveViewsC(R1_PAGE_SLOTS, R1_KV_PAGE_BYTES, R1_KV_SLOT_BYTES, b, s->kv_views, c->mla_layers, R1_KV_SLOT, R1_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
 
 static inline SparkStatus Raon1TapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	Raon1State *s = (Raon1State *)model;
-	return CudaStageTapPlanApplyC(R1_TAG, "raon1_tap_plan", plan, s->tap_output, s->cfg.layers, &s->tap_slab, &s->tap_stride, &s->tap_enabled);
+	return CudaTapApplyC(R1_TAG, "raon1_tap_plan", plan, s->tap_output, s->cfg.layers, &s->tap_slab, &s->tap_stride, &s->tap_enabled);
 }
 
 static inline uint32_t Raon1Accepts(const SparkStageRunnerConfiguration *cfg)
@@ -669,7 +669,7 @@ static inline SparkStatus Raon1AttachKv(void *model, const SparkStageRunnerKv *k
 	if ( !kv || kv->layer_count != s->cfg.mla_layers || kv->layer_page_bytes != R1_KV_PAGE_BYTES || kv->sequence_count > b->slots )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t l = 0u; l < s->cfg.mla_layers; ++l )
-		if ( LmKvShardViewInitC(&s->kv_views[l], R1_PAGE_SLOTS, 1u, kv->pool + (uint64_t)l * kv->layer_stride_bytes,
+		if ( ShardViewInitC(&s->kv_views[l], R1_PAGE_SLOTS, 1u, kv->pool + (uint64_t)l * kv->layer_stride_bytes,
 			kv->page_table, kv->page_table_stride, kv->sequence_count, kv->pool_page_count, b->kv_error, kv->context_shard) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	b->kv_attached = 1u;

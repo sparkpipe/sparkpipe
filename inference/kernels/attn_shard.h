@@ -26,7 +26,7 @@ static inline SparkGpuError LmLatentShardSplitLaunch(
 			split_offsets);
 }
 
-static inline SparkGpuError LmLatentShardPartialHeadsLaunchC(
+static inline SparkGpuError LmHeadsLaunchC(
 	uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, uint32_t latent, uint32_t rope,
 	LmKvAnyView any_cache, const uint16_t *query_bf16, uint64_t query_rank_stride, uint32_t heads_per_rank,
 	uint32_t total_heads, const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position,
@@ -70,7 +70,7 @@ static inline SparkGpuError LmLatentShardPartialHeadsLaunchC(
 			fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes);
 }
 
-static inline SparkGpuError LmLatentShardFoldLaunchC(uint32_t latent, const float *partials, uint64_t source_stride,
+static inline SparkGpuError LmFoldLaunchC(uint32_t latent, const float *partials, uint64_t source_stride,
 	uint32_t sources, uint32_t heads_per_rank, float *running, uint32_t rows, uint32_t first, SparkGpuStream stream)
 {
 	if ( rows == 0u || heads_per_rank == 0u || sources == 0u || sources > SPARK_KV_SHARD_MAX_DEGREE || partials == 0 ||
@@ -81,7 +81,7 @@ static inline SparkGpuError LmLatentShardFoldLaunchC(uint32_t latent, const floa
 		partials, source_stride, sources, heads_per_rank, running, latent, first);
 }
 
-static inline SparkGpuError LmLatentShardMergeLaunchC(uint32_t latent, const float *partials, uint64_t source_stride,
+static inline SparkGpuError LmMergeLaunchC(uint32_t latent, const float *partials, uint64_t source_stride,
 	uint32_t sources, uint32_t heads_per_rank, uint16_t *output_bf16, uint32_t rows, SparkGpuStream stream,
 	const float *sinks)
 {

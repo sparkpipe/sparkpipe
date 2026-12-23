@@ -309,7 +309,7 @@ static SparkStatus D41AttnChunk(const D41AttnWholeCtx *c, uint32_t r0, uint32_t 
 	uint16_t *const gi = c->coded == 0u ? s->group_input : (uint16_t *)0;
 	uint8_t *const mc = c->coded != 0u ? c->mc : (uint8_t *)0;
 	const uint32_t mx_rows = c->coded != 0u ? c->rows : 0u;
-	if (D41AttendSplitDecodeLaunchC(c->kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, c->coded,
+	if (DSplitLaunchC(c->kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, c->coded,
 			s->latent_views[c->cache], c->ratio > 0u ? 1u : 0u, s->q_local, step->sequence_of_row,
 			c->len, c->bnd, s->selected, D41_INDEX_TOPK, c->wkv, c->ring, c->rstr, D41_RING_ROWS,
 			step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin,

@@ -71,10 +71,10 @@ static SparkStatus Hy4fConfigure(void *raw, const SparkStageRunnerModelOpen *req
 	(void)request;
 	state->local_experts = kExperts / state->tp_degree;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", kHidden }, { "layers", H4F_LAYERS },
-		{ "vocab_rows", SparkCeilDivU32(kVocab, state->tp_degree) }, { "experts", kExperts },
+		{ "vocab_rows", SparkCeilDivWord(kVocab, state->tp_degree) }, { "experts", kExperts },
 		{ "local_experts", state->local_experts }, { "top_k", kTopK } };
-	if ( SparkNamedPackConfigU32(&s->pack, "ffn_rows", &state->ffn_rows) != SPARK_STATUS_OK ||
-		SparkNamedPackConfigU32(&s->pack, "shared_rows", &state->shared_rows) != SPARK_STATUS_OK )
+	if ( NamedNamedConfigU(&s->pack, "ffn_rows", &state->ffn_rows) != SPARK_STATUS_OK ||
+		NamedNamedConfigU(&s->pack, "shared_rows", &state->shared_rows) != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_PARSE_ERROR, "hy4_flash pack lacks ffn_rows or shared_rows");
 	return SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
 }

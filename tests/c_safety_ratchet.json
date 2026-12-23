@@ -97,7 +97,7 @@
       "hot_heap_allocs": 21
     },
     "model-families/dsv41_flash/device/dsv41_flash_device_stage.c": {
-      "bare_int_types": 4,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
@@ -345,15 +345,11 @@
       "hot_heap_allocs": 100
     },
     "skl2/compiler_c/skl2_lex.c": {
-      "bare_int_types": 38,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "skl2/compiler_c/skl2_lower.c": {
       "bare_int_types": 157,
-      "hot_heap_allocs": 0
-    },
-    "skl2/compiler_c/skl2_parse.c": {
-      "bare_int_types": 40,
       "hot_heap_allocs": 0
     },
     "skl2/compiler_c/skl2c_main.c": {
