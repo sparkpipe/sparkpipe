@@ -2005,10 +2005,10 @@ static void SparkTestKvSharedPools(void)
     owner_map = mmap(0,(size_t)grant.metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,grant.metadata_fd,0);
     member_map = mmap(0,(size_t)joined.metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,joined.metadata_fd,0);
     assert(owner_map != MAP_FAILED && member_map != MAP_FAILED);
-    assert(SparkKvSharedIndexAttach(&owner,owner_map,grant.metadata_bytes,grant.holder,page_bytes,layout) == SPARK_STATUS_OK && owner.slot_count == 8u);
-    assert(SparkKvSharedIndexAttach(&member,member_map,joined.metadata_bytes,joined.holder,page_bytes,layout) == SPARK_STATUS_OK);
+    assert(SparkKvSharedIndexAttach(&owner,(SparkKvIndexRegion){owner_map,grant.metadata_bytes},grant.holder,page_bytes,layout) == SPARK_STATUS_OK && owner.slot_count == 8u);
+    assert(SparkKvSharedIndexAttach(&member,(SparkKvIndexRegion){member_map,joined.metadata_bytes},joined.holder,page_bytes,layout) == SPARK_STATUS_OK);
     assert(SparkKvSharedIndexReserve(&member,&ready,&generation) == SPARK_STATUS_OK);
-    assert(SparkKvSharedIndexPublish(&member,ready,identity,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
+    assert(SparkKvSharedIndexPublish(&member,ready,identity,64u,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_OK);
     assert(SparkKvSharedIndexReserve(&member,&writing,&generation) == SPARK_STATUS_OK);
     assert(atomic_load(&owner.slots[ready].state) == SPARK_KV_SHARED_SLOT_READY && atomic_load(&owner.slots[writing].state) == SPARK_KV_SHARED_SLOT_WRITING);
     SparkWeightdClientClose(second);

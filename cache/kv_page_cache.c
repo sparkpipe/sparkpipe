@@ -61,7 +61,7 @@ SparkStatus KvAttachStateStore(SparkKvPageCache *cache,SparkKvPageStore *store,u
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	cache->state_store = store;
 	cache->state_anchor_token_count = anchor_token_count;
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkKvPageCacheInitialize(SparkKvPageCache *cache, const SparkKvPageCacheConfiguration *configuration)
@@ -103,7 +103,7 @@ SparkStatus SparkKvPageCacheInitialize(SparkKvPageCache *cache, const SparkKvPag
 		cache->hash_bucket_heads[index] = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	for (index=0u; index<cache->kv_cache_arena->logical_block_count; index++)
 		cache->entry_indices_by_logical_page[index] = SPARK_KV_PAGE_CACHE_NO_INDEX;
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
 static SparkStatus page_cache_relieve_backing(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count);
@@ -127,7 +127,7 @@ static SparkStatus page_cache_prefetch_relieved(SparkKvPageCache *cache,const ui
 		discard_instead_of_spill(cache,1u) != 0u )
 		status = SparkKvPageStorePrefetch(cache->page_store,cache->kv_cache_arena,pages[page]);
 	page_cache_backing_outcome(cache,status,backing_full);
-	return(status);
+	return status;
 }
 
 static SparkStatus cache_ensure_resident_pages(SparkKvPageCache *cache,
@@ -152,7 +152,7 @@ static SparkStatus cache_ensure_resident_pages(SparkKvPageCache *cache,
 		else if ( status != SPARK_STATUS_OK )
 			SPARK_RETURN(status);
 	}
-	return(result);
+	return result;
 }
 
 static void page_cache_lru_unlink(SparkKvPageCache *cache, uint32_t entry_index)
@@ -196,7 +196,7 @@ static uint32_t page_cache_lru_predecessor(const SparkKvPageCache *cache, uint64
 	backward = cache->lru_tail;
 	for (;;) {
 		if ( backward == SPARK_KV_PAGE_CACHE_NO_INDEX || cache->entries[backward].last_used_epoch < epoch )
-			return(backward);
+			return backward;
 		if ( forward == SPARK_KV_PAGE_CACHE_NO_INDEX ) return(cache->lru_tail);
 		if ( cache->entries[forward].last_used_epoch > epoch ) return(cache->entries[forward].lru_prev);
 		backward = cache->entries[backward].lru_prev;
@@ -219,7 +219,7 @@ static void SparkKvPageCacheDereference(SparkKvPageCache *cache, uint32_t entry_
 static uint64_t page_cache_wall_seconds(void)
 {
 	struct timespec now;
-	if ( clock_gettime(CLOCK_REALTIME,&now) != 0 ) return(0u);
+	if ( clock_gettime(CLOCK_REALTIME,&now) != 0 ) return 0u;
 	return((uint64_t)now.tv_sec);
 }
 
@@ -1618,21 +1618,21 @@ static void page_cache_publish_shared(SparkKvPageCache *cache,uint32_t entry_ind
 {
 	const SparkKvPageCacheEntry *entry = &cache->entries[entry_index];
 	SparkKvSharedIndexView parent_view;
-	uint64_t parent_generation = 0u;
-	uint32_t slot,parent_slot = SPARK_KV_SHARED_NO_SLOT,parent_page;
+	SparkKvIndexParent parent = { SPARK_KV_SHARED_NO_SLOT, 0u };
+	uint32_t slot,parent_page;
 	slot = page_cache_shared_slot(cache,entry->logical_page_index);
 	if ( slot == SPARK_KV_SHARED_NO_SLOT || (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) != 0u || SparkKvSharedIndexWriting(cache->shared_index,slot) == 0u )
 		return;
 	if ( entry->parent_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		parent_page = cache->entries[entry->parent_entry_index].logical_page_index;
-		parent_slot = page_cache_shared_slot(cache,parent_page);
-		if ( parent_slot == SPARK_KV_SHARED_NO_SLOT || SparkKvSharedIndexRead(cache->shared_index,parent_slot,&parent_view) == 0u ||
+		parent.slot = page_cache_shared_slot(cache,parent_page);
+		if ( parent.slot == SPARK_KV_SHARED_NO_SLOT || SparkKvSharedIndexRead(cache->shared_index,parent.slot,&parent_view) == 0u ||
 			parent_view.generation != cache->shared_generations[parent_page] )
 			return;
-		parent_generation = parent_view.generation;
+		parent.generation = parent_view.generation;
 	} else if ( entry->token_count > cache->kv_cache_arena->block_token_count )
 		return;
-	if ( SparkKvSharedIndexPublish(cache->shared_index,slot,entry->identity.sha256,entry->token_count,parent_slot,parent_generation) == SPARK_STATUS_OK )
+	if ( SparkKvSharedIndexPublish(cache->shared_index,slot,entry->identity.sha256,entry->token_count,parent) == SPARK_STATUS_OK )
 		cache->shared_published_count++;
 }
 

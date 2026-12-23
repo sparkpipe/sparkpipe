@@ -898,12 +898,12 @@ static inline SparkStatus GlmPackRead(GlmState *s, const char *path)
 	{
 		const SparkGlm52StagePackEntry *e = &s->entries[i];
 		SparkGlm52StagePackTensorShape sh;
-		if ( Glm52ShapeFor(pg, e->tensor_kind, e->layer_index, c->linear_codec, c->expert_codec, s->base.tp_degree, &sh) < 0 || e->payload_type != sh.payload_type || e->weight_codec != sh.weight_codec || e->scale_encoding != sh.scale_encoding || e->group_count != sh.group_count || e->rows != sh.rows || e->columns != sh.columns )
+		if ( Glm52ShapeFor(pg, &(Glm52ShapeQuery){ e->tensor_kind, e->layer_index, c->linear_codec, c->expert_codec, s->base.tp_degree }, &sh) < 0 || e->payload_type != sh.payload_type || e->weight_codec != sh.weight_codec || e->scale_encoding != sh.scale_encoding || e->group_count != sh.group_count || e->rows != sh.rows || e->columns != sh.columns )
 			return GlmPackFail(c->tag, path, "unexpected tensor shape");
 		const uint64_t pay = SparkGlm52StagePackExpectedPayloadBytes(&sh), sc = SparkGlm52StagePackExpectedScaleBytes(&sh);
 		if ( !pay || e->payload_bytes != pay || e->scale_bytes != sc || e->payload_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || e->payload_offset < dir_end || e->payload_offset > s->file_bytes || e->payload_bytes > s->file_bytes - e->payload_offset || (!sc && e->scale_offset) || (sc && (e->scale_offset % SPARK_GLM52_STAGEPACK_ALIGNMENT_BYTES != 0u || e->scale_offset < dir_end || e->scale_offset > s->file_bytes || e->scale_bytes > s->file_bytes - e->scale_offset)) )
 			return GlmPackFail(c->tag, path, "bad tensor offsets");
-		const uint64_t bit = UINT64_C(1) << e->tensor_kind;
+		const uint64_t bit = 1ull << e->tensor_kind;
 		uint64_t *seen = e->layer_index == SPARK_GLM52_STAGEPACK_GLOBAL_LAYER ? &global_seen : &layer_seen[e->layer_index];
 		if ( *seen & bit ) return GlmPackFail(c->tag, path, e->layer_index == SPARK_GLM52_STAGEPACK_GLOBAL_LAYER ? "duplicate global" : "duplicate layer tensor");
 		*seen |= bit;
@@ -915,13 +915,13 @@ static inline SparkStatus GlmPackRead(GlmState *s, const char *path)
 		}
 		if ( GlmRangesOverlap(e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes) ) return GlmPackFail(c->tag, path, "payload overlaps scale");
 	}
-	if ( global_seen != ((UINT64_C(1) << SPARK_GLM52_STAGEPACK_TENSOR_EMBEDDING) | (UINT64_C(1) << SPARK_GLM52_STAGEPACK_TENSOR_FINAL_NORM) | (UINT64_C(1) << SPARK_GLM52_STAGEPACK_TENSOR_LM_HEAD)) )
+	if ( global_seen != ((1ull << SPARK_GLM52_STAGEPACK_TENSOR_EMBEDDING) | (1ull << SPARK_GLM52_STAGEPACK_TENSOR_FINAL_NORM) | (1ull << SPARK_GLM52_STAGEPACK_TENSOR_LM_HEAD)) )
 		return GlmPackFail(c->tag, path, "missing global tensor");
 	for ( uint32_t l = 0u; l < c->layers; ++l )
 	{
 		uint64_t exp = 0u; SparkGlm52StagePackTensorShape sh;
 		for ( uint32_t k = SPARK_GLM52_STAGEPACK_TENSOR_ATTN_NORM; k < GLM_TENSOR_KINDS; ++k )
-			if ( Glm52ShapeFor(pg, k, l, c->linear_codec, c->expert_codec, s->base.tp_degree, &sh) == 0 ) exp |= UINT64_C(1) << k;
+			if ( Glm52ShapeFor(pg, &(Glm52ShapeQuery){ k, l, c->linear_codec, c->expert_codec, s->base.tp_degree }, &sh) == 0 ) exp |= 1ull << k;
 		if ( layer_seen[l] != exp ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
 	return SPARK_STATUS_OK;

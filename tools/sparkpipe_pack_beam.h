@@ -595,10 +595,9 @@ static bool beam_parse_cli(int32_t argc, char **argv, BeamPackArgs *a)
 			"(expected bf16 or fp8)\n", a->dtype);
 		return false;
 	}
-	const bool tp_ok = a->tp == 1u || a->tp == 2u || a->tp == 4u ||
-		a->tp == 8u || a->tp == 16u;
-	if (!aok || !a->source_dir || !a->out_dir || !tp_ok ||
-		!SpIsSafeName(a->pack_name) || a->single_rank >= (int32_t)a->tp) {
+	const bool tp_ok = a->tp >= 1u && a->tp <= 16u && (a->tp & (a->tp - 1u)) == 0u;
+	const bool req_ok = aok && a->source_dir != 0 && a->out_dir != 0 && tp_ok;
+	if (!req_ok || !SpIsSafeName(a->pack_name) || a->single_rank >= (int32_t)a->tp) {
 		fprintf(stderr, "usage: sparkpipe_pack pack-beam --source <dir> "
 			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--dtype bf16|fp8] "
 			"[--name <prefix>]\n");

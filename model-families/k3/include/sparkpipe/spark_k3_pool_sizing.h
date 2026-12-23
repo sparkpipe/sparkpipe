@@ -150,35 +150,43 @@ static inline uint32_t K3RankStateBytes(uint32_t kda_layer_count,
 	return(1u);
 }
 
-static inline uint32_t K3SlotResetSpans(uint32_t kda_layer_count,
-	uint32_t sequences, uint32_t tp_degree, uint32_t slot,
+typedef struct K3SlotResetSpec
+{
+	uint32_t kda_layer_count;
+	uint32_t sequences;
+	uint32_t tp_degree;
+	uint32_t slot;
+} K3SlotResetSpec;
+
+static inline uint32_t K3SlotResetSpans(const K3SlotResetSpec *spec,
 	SparkK3SlotResetSpan *spans, uint32_t capacity)
 {
 	SparkK3KdaRankLayout layout;
 	uint64_t state_layer, qk_layer, v_layer;
 	uint32_t count = 0u;
-	if ( spans == 0 || sequences == 0u || slot >= sequences )
+	if ( spec == 0 || spans == 0 || spec->sequences == 0u )
 		return(0u);
-	if ( K3KdaRankLayout(tp_degree, &layout) == 0u ||
-		kda_layer_count > SPARK_K3_MODEL_KDA_LAYER_COUNT ||
-		capacity < kda_layer_count * SPARK_K3_SLOT_POOLS )
+	if ( spec->slot >= spec->sequences || K3KdaRankLayout(spec->tp_degree, &layout) == 0u )
 		return(0u);
-	state_layer = (uint64_t)sequences * layout.state_slot_bytes;
-	qk_layer = (uint64_t)sequences * layout.qk_window_slot_bytes;
-	v_layer = (uint64_t)sequences * layout.v_window_slot_bytes;
-	for ( uint32_t layer = 0u; layer < kda_layer_count; layer++ )
+	if ( spec->kda_layer_count > SPARK_K3_MODEL_KDA_LAYER_COUNT ||
+		capacity < spec->kda_layer_count * SPARK_K3_SLOT_POOLS )
+		return(0u);
+	state_layer = (uint64_t)spec->sequences * layout.state_slot_bytes;
+	qk_layer = (uint64_t)spec->sequences * layout.qk_window_slot_bytes;
+	v_layer = (uint64_t)spec->sequences * layout.v_window_slot_bytes;
+	for ( uint32_t layer = 0u; layer < spec->kda_layer_count; layer++ )
 	{
 		spans[count].pool = SPARK_K3_SLOT_POOL_STATE;
-		spans[count].offset = (uint64_t)layer * state_layer + (uint64_t)slot * layout.state_slot_bytes;
+		spans[count].offset = (uint64_t)layer * state_layer + (uint64_t)spec->slot * layout.state_slot_bytes;
 		spans[count++].bytes = layout.state_slot_bytes;
 		spans[count].pool = SPARK_K3_SLOT_POOL_Q_WINDOW;
-		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)slot * layout.qk_window_slot_bytes;
+		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)spec->slot * layout.qk_window_slot_bytes;
 		spans[count++].bytes = layout.qk_window_slot_bytes;
 		spans[count].pool = SPARK_K3_SLOT_POOL_K_WINDOW;
-		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)slot * layout.qk_window_slot_bytes;
+		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)spec->slot * layout.qk_window_slot_bytes;
 		spans[count++].bytes = layout.qk_window_slot_bytes;
 		spans[count].pool = SPARK_K3_SLOT_POOL_V_WINDOW;
-		spans[count].offset = (uint64_t)layer * v_layer + (uint64_t)slot * layout.v_window_slot_bytes;
+		spans[count].offset = (uint64_t)layer * v_layer + (uint64_t)spec->slot * layout.v_window_slot_bytes;
 		spans[count++].bytes = layout.v_window_slot_bytes;
 	}
 	return(count);

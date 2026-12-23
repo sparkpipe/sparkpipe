@@ -201,7 +201,7 @@ static void TestRecordRecordsTheWalkBetweenArmAndDisarm(void)
 	SparkDeviceProgram *program = 0;
 	uint32_t site = 77u;
 	Reset();
-	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,Walk,0,&program,&site) == SPARK_STATUS_OK);
+	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,(SparkTpChainWalk){Walk,0},&program,&site) == SPARK_STATUS_OK);
 	CHECK(program != 0 && site == 0u && WALK_SAW_RECORDING == 1u && RECORDING == 0u);
 	CHECK(LogHas(0u,"arm0") && LogHas(1u,"arm1") && LogHas(2u,"record0") && LogHas(3u,"walk0") && LogHas(4u,"finish0") && LogHas(5u,"disarm0") &&
 		LogHas(6u,"disarm1") && LOG_COUNT == 7u);
@@ -216,7 +216,7 @@ static void TestRecordWalkFailureDestroysTheProgram(void)
 	uint32_t site = 0u;
 	Reset();
 	WALK_SITE = 7u;
-	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,Walk,0,&program,&site) == SPARK_STATUS_INTERNAL_ERROR);
+	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,(SparkTpChainWalk){Walk,0},&program,&site) == SPARK_STATUS_INTERNAL_ERROR);
 	CHECK(program == 0 && site == 7u && RECORDING == 0u && PROGRAMS_LIVE == 0u);
 	CHECK(LogHas(LOG_COUNT - 3u,"destroy0") && LogHas(LOG_COUNT - 2u,"disarm0") && LogHas(LOG_COUNT - 1u,"disarm1"));
 }
@@ -228,11 +228,11 @@ static void TestRecordFinishFailureLeaksNothing(void)
 	uint32_t site = 0u;
 	Reset();
 	FINISH_STATUS = SPARK_STATUS_UNSUPPORTED;
-	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,Walk,0,&program,&site) == SPARK_STATUS_UNSUPPORTED);
+	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,(SparkTpChainWalk){Walk,0},&program,&site) == SPARK_STATUS_UNSUPPORTED);
 	CHECK(program == 0 && PROGRAMS_LIVE == 0u && RECORDING == 0u);
 	Reset();
 	RECORD_STATUS = SPARK_STATUS_BUSY;
-	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,Walk,0,&program,&site) == SPARK_STATUS_BUSY);
+	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,(SparkTpChainWalk){Walk,0},&program,&site) == SPARK_STATUS_BUSY);
 	CHECK(program == 0 && PROGRAMS_LIVE == 0u && WALK_SAW_RECORDING == 0u && LogHas(LOG_COUNT - 2u,"disarm0") && LogHas(LOG_COUNT - 1u,"disarm1"));
 }
 
@@ -243,7 +243,7 @@ static void TestRecordArmFailureNeverRecords(void)
 	uint32_t site = 0u;
 	Reset();
 	ARM_STATUS[0] = SPARK_STATUS_UNSUPPORTED;
-	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,Walk,0,&program,&site) == SPARK_STATUS_UNSUPPORTED);
+	CHECK(SparkTpChainGraphRecord(&collectives,(SparkDeviceQueue *)0x10,(SparkTpChainWalk){Walk,0},&program,&site) == SPARK_STATUS_UNSUPPORTED);
 	CHECK(program == 0 && WALK_SAW_RECORDING == 0u);
 	CHECK(LogHas(0u,"arm0") && LogHas(1u,"disarm0") && LogHas(2u,"disarm1") && LOG_COUNT == 3u);
 }

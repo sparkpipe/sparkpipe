@@ -3542,7 +3542,7 @@ static void SparkTestKvSharedSideInitialize(SparkTestKvSharedSide *side,void *me
 {
 	static const uint8_t layout[SPARK_KV_SHARED_INDEX_LAYOUT_BYTES] = {0x5au};
 	SparkTestKvTransactionsInitialize(&side->fixture,1u);
-	assert(SparkKvSharedIndexAttach(&side->index,memory,bytes,holder,SPARK_TEST_BLOCK_BYTES,layout) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexAttach(&side->index,(SparkKvIndexRegion){memory,bytes},holder,SPARK_TEST_BLOCK_BYTES,layout) == SPARK_STATUS_OK);
 	assert(KvCacheAttachShared(&side->fixture.pages.cache,&side->index,side->generations,side->chain_slots,side->chain_generations,SPARK_TEST_LOGICAL_BLOCK_COUNT) == SPARK_STATUS_VALIDATION_FAILED);
 	assert(SparkKvCacheArenaSetSharedWindow(&side->fixture.pages.kv.arena,SPARK_TEST_RESIDENT_SLOT_COUNT,side->index.slot_count) == SPARK_STATUS_OK);
 	assert(KvCacheAttachShared(&side->fixture.pages.cache,&side->index,side->generations,side->chain_slots,side->chain_generations,SPARK_TEST_LOGICAL_BLOCK_COUNT) == SPARK_STATUS_OK);

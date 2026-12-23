@@ -28,7 +28,7 @@
       "packed_lines": 0
     },
     "cache/kv_page_cache.c": {
-      "tokens": 32156,
+      "tokens": 32150,
       "lines": 3751,
       "max_func_tokens": 660,
       "max_func_lines": 72,
@@ -676,7 +676,7 @@
       "packed_lines": 0
     },
     "model-families/glm52/source/glm52_stage.h": {
-      "tokens": 27826,
+      "tokens": 27823,
       "lines": 1476,
       "max_func_tokens": 1991,
       "max_func_lines": 92,
@@ -775,11 +775,11 @@
       "packed_lines": 4
     },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
-      "tokens": 10324,
+      "tokens": 10316,
       "lines": 822,
       "max_func_tokens": 1325,
       "max_func_lines": 95,
-      "long_lines": 83,
+      "long_lines": 82,
       "max_line_chars": 198,
       "packed_lines": 66
     },
@@ -1882,7 +1882,7 @@
       "packed_lines": 0
     },
     "runtime/spark_weightd.c": {
-      "tokens": 45630,
+      "tokens": 45618,
       "lines": 4083,
       "max_func_tokens": 970,
       "max_func_lines": 79,
@@ -1891,7 +1891,7 @@
       "packed_lines": 437
     },
     "runtime/stage_kv_binding.c": {
-      "tokens": 35415,
+      "tokens": 35414,
       "lines": 3698,
       "max_func_tokens": 1075,
       "max_func_lines": 122,

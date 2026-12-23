@@ -2308,14 +2308,14 @@ static SparkStatus SparkWeightdKvSharedAdmit(SparkWeightdServer *server,SparkWei
 	status = WeightdPoolRequestValid(&pool_request);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	slot = SparkWeightdKvPoolFind(server,request->key);
-	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && server->kv_pools[slot].shared == 0u ) {
-		fprintf(stderr,"weightd kv shared pool refused label=%s: its key names a private pool\n",request->label); SPARK_FAIL(SPARK_STATUS_BUSY);
-	}
-	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && (server->kv_pools[slot].requested_bytes != device_bytes || server->kv_pools[slot].chunk_bytes != request->chunk_bytes ||
-		server->kv_pools[slot].metadata_bytes != metadata_bytes ||
-		SparkKvSharedIndexAttach(&index,server->kv_pools[slot].metadata_map,metadata_bytes,0u,request->page_bytes,request->layout_sha256) != SPARK_STATUS_OK) ) {
-		fprintf(stderr,"weightd kv shared pool refused label=%s: the attached pool has another geometry or layout\n",request->label);
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) {
+		pool = &server->kv_pools[slot];
+		if ( pool->shared == 0u ) { fprintf(stderr,"weightd kv shared pool refused label=%s: its key names a private pool\n",request->label); SPARK_FAIL(SPARK_STATUS_BUSY); }
+		if ( pool->requested_bytes != device_bytes || pool->chunk_bytes != request->chunk_bytes || pool->metadata_bytes != metadata_bytes ||
+			SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){pool->metadata_map,metadata_bytes},0u,request->page_bytes,request->layout_sha256) != SPARK_STATUS_OK ) {
+			fprintf(stderr,"weightd kv shared pool refused label=%s: the attached pool has another geometry or layout\n",request->label);
+			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+		}
 	}
 	if ( slot == SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) {
 		status = SparkWeightdKvPoolCreate(server,&pool_request,&slot);

@@ -155,25 +155,28 @@ SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t GlmNextKvGathCap(uint32_t degree, uint32_t 
 	return (uint32_t)(fit < capacity ? fit : capacity);
 }
 
+typedef struct GlmNextKvRoundSpec {
+	uint32_t rows;
+	uint32_t degree;
+	uint32_t capacity;
+	uint64_t gather_keys;
+	uint64_t slot_bytes;
+} GlmNextKvRoundSpec;
+
 SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t GlmNextKvRounds(
-	uint32_t rows,
-	uint32_t degree,
-	uint32_t capacity,
-	uint64_t gather_keys,
-	uint64_t slot_bytes,
+	const GlmNextKvRoundSpec *spec,
 	SparkGlm5NextKvShardRoundPlan *plan)
 {
-	uint64_t query_elements;
-	uint64_t partial_elements;
-	uint64_t gather_elements;
-	if (plan == 0 || rows == 0u || degree < 2u) {
-		return 0u;
-	}
-	if (rows > capacity || GlmNextKvFits(degree, capacity) == 0u) {
-		return 0u;
-	}
-	query_elements = (uint64_t)GlmNextKvQuerySeqs(rows, degree) *
-		SPARK_GLM5_NEXT_KV_SHARD_QUERY_UNIT;
+	uint64_t query_elements, partial_elements, gather_elements;
+	uint32_t rows, degree, capacity;
+	uint64_t slot_bytes;
+	if (spec == 0 || plan == 0 || spec->rows == 0u) { return 0u; }
+	rows = spec->rows;
+	degree = spec->degree;
+	capacity = spec->capacity;
+	slot_bytes = spec->slot_bytes;
+	if (degree < 2u || rows > capacity || GlmNextKvFits(degree, capacity) == 0u) { return 0u; }
+	query_elements = (uint64_t)GlmNextKvQuerySeqs(rows, degree) * SPARK_GLM5_NEXT_KV_SHARD_QUERY_UNIT;
 	partial_elements = (uint64_t)GlmNextKvPartSeqs(rows, degree, capacity) *
 		GlmNextKvPartUnit(rows, degree, capacity);
 	plan->scatter_rounds = (uint32_t)(
@@ -181,7 +184,7 @@ SPARK_GLM5_NEXT_KV_SHARD_FN uint32_t GlmNextKvRounds(
 			query_elements * degree, degree, SPARK_TP_MESH_OPERATION_ALL_GATHER, slot_bytes) +
 		TpMeshAllChunks(partial_elements, degree, slot_bytes));
 	plan->scatter_wire_bytes = (uint64_t)(degree - 1u) * (query_elements + partial_elements) * 2u;
-	plan->gather_sequences = GlmNextKvGathSeqs(gather_keys);
+	plan->gather_sequences = GlmNextKvGathSeqs(spec->gather_keys);
 	gather_elements = (uint64_t)plan->gather_sequences * SPARK_GLM5_NEXT_KV_SHARD_QUERY_UNIT;
 	plan->gather_rounds = gather_elements == 0u
 		? 0u

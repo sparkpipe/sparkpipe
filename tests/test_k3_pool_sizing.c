@@ -86,8 +86,7 @@ static int check_slot_reset(uint32_t tp_degree)
 	run_request(&pools, 0u, tp_degree, 0x3cu);
 	run_request(&pools, 2u, tp_degree, 0x5au);
 	run_request(&pools, 1u, tp_degree, 0xa5u);
-	count = K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, tp_degree, 1u,
-		spans, SPARK_K3_SLOT_RESET_SPANS_MAX);
+	count = K3SlotResetSpans(&(K3SlotResetSpec){RESET_LAYERS, RESET_SEQUENCES, tp_degree, 1u}, spans, SPARK_K3_SLOT_RESET_SPANS_MAX);
 	snprintf(what, sizeof(what), "TP%u: a slot reset names every KDA layer's state and q/k/v windows", tp_degree);
 	failures += expect(count == RESET_LAYERS * SPARK_K3_SLOT_POOLS, what);
 	for ( uint32_t index = 0u; index < count; index++ )
@@ -135,17 +134,13 @@ static int check_slot_reset_refusals(void)
 {
 	SparkK3SlotResetSpan spans[SPARK_K3_SLOT_RESET_SPANS_MAX];
 	int failures = 0;
-	failures += expect(K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 4u,
-		RESET_SEQUENCES, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
+	failures += expect(K3SlotResetSpans(&(K3SlotResetSpec){RESET_LAYERS, RESET_SEQUENCES, 4u, RESET_SEQUENCES}, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
 		"a slot past the pool's sequences is refused");
-	failures += expect(K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 5u, 0u,
-		spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
+	failures += expect(K3SlotResetSpans(&(K3SlotResetSpec){RESET_LAYERS, RESET_SEQUENCES, 5u, 0u}, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
 		"a TP degree that does not divide the KDA heads is refused");
-	failures += expect(K3SlotResetSpans(RESET_LAYERS, RESET_SEQUENCES, 4u, 0u,
-		spans, RESET_LAYERS * SPARK_K3_SLOT_POOLS - 1u) == 0u,
+	failures += expect(K3SlotResetSpans(&(K3SlotResetSpec){RESET_LAYERS, RESET_SEQUENCES, 4u, 0u}, spans, RESET_LAYERS * SPARK_K3_SLOT_POOLS - 1u) == 0u,
 		"a span array too small for the slice is refused");
-	failures += expect(K3SlotResetSpans(SPARK_K3_MODEL_KDA_LAYER_COUNT + 1u,
-		RESET_SEQUENCES, 4u, 0u, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
+	failures += expect(K3SlotResetSpans(&(K3SlotResetSpec){SPARK_K3_MODEL_KDA_LAYER_COUNT + 1u, RESET_SEQUENCES, 4u, 0u}, spans, SPARK_K3_SLOT_RESET_SPANS_MAX) == 0u,
 		"more KDA layers than the model has are refused");
 	return(failures);
 }

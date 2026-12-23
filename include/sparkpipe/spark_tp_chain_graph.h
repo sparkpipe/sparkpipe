@@ -244,36 +244,33 @@ static inline SparkStatus SparkTpChainDestroyTable(
 	return first_err;
 }
 
+typedef struct SparkTpChainWalk {
+	SparkTpChainWalkFunction fn;
+	void *context;
+} SparkTpChainWalk;
+
 static inline SparkStatus SparkTpChainGraphRecord(
 	const SparkTpChainCollectives *collectives,
 	SparkDeviceQueue *queue,
-	SparkTpChainWalkFunction walk,
-	void *context,
+	SparkTpChainWalk walk,
 	SparkDeviceProgram **program_out,
 	uint32_t *site_out)
 {
 	SparkDeviceProgram *program = 0;
-	SparkStatus status;
-	SparkStatus finished;
+	SparkStatus status, finished;
 	uint32_t site;
-	if (collectives == 0 || queue == 0 || walk == 0) {
-		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
-	if (program_out == 0 || site_out == 0) {
-		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
+	if (collectives == 0 || queue == 0 || walk.fn == 0) { return SPARK_STATUS_INVALID_ARGUMENT; }
+	if (program_out == 0 || site_out == 0) { return SPARK_STATUS_INVALID_ARGUMENT; }
 	*program_out = 0;
 	*site_out = 0u;
 	status = SparkTpChainArm(collectives);
-	if (status != SPARK_STATUS_OK) {
-		return status;
-	}
+	if (status != SPARK_STATUS_OK) { return status; }
 	status = SparkDeviceProgramRecord(queue, "tp chain");
 	if (status != SPARK_STATUS_OK) {
 		SparkTpChainDisarm(collectives);
 		return status;
 	}
-	site = walk(context);
+	site = walk.fn(walk.context);
 	finished = SparkDeviceProgramFinish(queue, &program);
 	*site_out = site;
 	if (site != 0u || finished != SPARK_STATUS_OK || program == 0) {

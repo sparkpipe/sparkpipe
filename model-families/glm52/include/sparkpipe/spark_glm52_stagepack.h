@@ -392,33 +392,29 @@ static inline int32_t sg52_apply_codec_tp(
     return 0;
 }
 
+typedef struct Glm52ShapeQuery {
+    uint32_t tensor_kind;
+    uint32_t layer_index;
+    uint32_t linear_codec;
+    uint32_t expert_codec;
+    uint32_t tp_degree;
+} Glm52ShapeQuery;
+
 static inline int32_t Glm52ShapeFor(
     const SparkGlm52StagePackGeometry *g,
-    uint32_t tensor_kind,
-    uint32_t layer_index,
-    uint32_t linear_codec,
-    uint32_t expert_codec,
-    uint32_t tp_degree,
+    const Glm52ShapeQuery *q,
     SparkGlm52StagePackTensorShape *shape)
 {
     int32_t rc;
-    if (g == 0 || shape == 0 ||
-        tensor_kind >= SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT || tp_degree == 0u) {
-        return -1;
-    }
+    if (g == 0 || q == 0 || shape == 0) { return -1; }
+    if (q->tensor_kind >= SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT || q->tp_degree == 0u) { return -1; }
     memset(shape, 0, sizeof(*shape));
-    rc = sg52_check_layer(g, tensor_kind, layer_index);
-    if (rc != 0) {
-        return rc;
-    }
-    rc = sg52_attn_shape(g, tensor_kind, shape);
-    if (rc > 0) {
-        rc = sg52_ffn_idx_shape(g, tensor_kind, expert_codec, shape);
-    }
-    if (rc != 0) {
-        return rc;
-    }
-    return sg52_apply_codec_tp(tensor_kind, linear_codec, tp_degree, shape);
+    rc = sg52_check_layer(g, q->tensor_kind, q->layer_index);
+    if (rc != 0) { return rc; }
+    rc = sg52_attn_shape(g, q->tensor_kind, shape);
+    if (rc > 0) { rc = sg52_ffn_idx_shape(g, q->tensor_kind, q->expert_codec, shape); }
+    if (rc != 0) { return rc; }
+    return sg52_apply_codec_tp(q->tensor_kind, q->linear_codec, q->tp_degree, shape);
 }
 
 static inline const SparkGlm52StagePackGeometry *Glm52PackGeometry(void)
@@ -448,14 +444,8 @@ static inline const SparkGlm52StagePackGeometry *Glm52PackGeometry(void)
 }
 
 static inline int32_t Glm52ExpectedShape(
-    uint32_t tensor_kind,
-    uint32_t layer_index,
-    uint32_t linear_codec,
-    uint32_t expert_codec,
-    uint32_t tp_degree,
+    const Glm52ShapeQuery *q,
     SparkGlm52StagePackTensorShape *shape)
 {
-    return Glm52ShapeFor(
-        Glm52PackGeometry(), tensor_kind, layer_index,
-        linear_codec, expert_codec, tp_degree, shape);
+    return Glm52ShapeFor(Glm52PackGeometry(), q, shape);
 }

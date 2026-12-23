@@ -430,7 +430,7 @@ static bool mm_emit_layer(const SpMm3Ctx *ctx, uint32_t l) {
 }
 
 static bool mm_tp_valid(uint32_t tp) {
-    return tp == 1u || tp == 2u || tp == 4u || tp == 8u || tp == 16u;
+    return tp >= 1u && tp <= 16u && (tp & (tp - 1u)) == 0u;
 }
 
 static int32_t mm_parse_cli(int32_t argc, char **argv, SpMm3CliArgs *args) {
@@ -453,8 +453,8 @@ static int32_t mm_parse_cli(int32_t argc, char **argv, SpMm3CliArgs *args) {
             return 2;
         }
     }
-    if (!aok || args->source_dir == 0 || args->out_dir == 0 ||
-        !SpIsSafeName(args->pack_name) || !mm_tp_valid(args->tp)) {
+    const bool req_ok = aok && args->source_dir != 0 && args->out_dir != 0;
+    if (!req_ok || !SpIsSafeName(args->pack_name) || !mm_tp_valid(args->tp)) {
         fprintf(stderr,
             "usage: sparkpipe_pack pack-minimax-m3 --source <dir> --out <dir>"
             " --tp <1|2|4|8|16> [--name <prefix>]\n");

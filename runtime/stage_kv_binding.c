@@ -1155,17 +1155,17 @@ static SparkStatus kv_binding_attach_shared(SparkStageKvBinding *binding,const S
 		fprintf(stderr,"%s kv binding refused: weightd shared prefix attach status=%s\n",binding->module_tag,SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
-	status = SparkKvSharedIndexAttach(&binding->shared_index,binding->kv_shared.metadata,binding->kv_shared.metadata_bytes,binding->kv_shared.holder,binding->page_bytes,binding->layout_sha256);
-	if ( status != SPARK_STATUS_OK || binding->kv_shared.slot_count % alignment != 0u ) {
+	SparkWeightdKvSharedMapping *ks = &binding->kv_shared;
+	status = SparkKvSharedIndexAttach(&binding->shared_index,(SparkKvIndexRegion){ks->metadata,ks->metadata_bytes},ks->holder,binding->page_bytes,binding->layout_sha256);
+	if ( status != SPARK_STATUS_OK || ks->slot_count % alignment != 0u ) {
 		fprintf(stderr,"%s kv binding refused: the weightd shared index does not match this layout status=%s\n",binding->module_tag,SparkStatusToString(status));
-		SparkWeightdKvSharedUnmap(&binding->kv_shared);
+		SparkWeightdKvSharedUnmap(ks);
 		SPARK_FAIL(status == SPARK_STATUS_OK ? SPARK_STATUS_SCHEMA_ERROR : status);
 	}
-	binding->shared_page_count = binding->kv_shared.slot_count;
+	binding->shared_page_count = ks->slot_count;
 	binding->shared_alignment_pages = (uint32_t)alignment;
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
 static void kv_binding_window_offsets(const SparkStageKvBinding *binding,const uint64_t region_offsets[SPARK_STAGE_KV_MAX_REGIONS],uint64_t granularity,uint64_t *offsets)
 {
 	uint64_t start,span,step,count = 0u;

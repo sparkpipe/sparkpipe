@@ -34,13 +34,13 @@ static void TestAttachValidates(void)
 	uint64_t bytes = SparkKvSharedIndexBytes(TEST_SLOTS);
 	void *memory = TestFormatted(TEST_SLOTS);
 	SparkKvSharedIndex index;
-	assert(SparkKvSharedIndexAttach(&index,memory,bytes,0u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK && index.slot_count == TEST_SLOTS);
-	assert(SparkKvSharedIndexAttach(&index,memory,bytes,0u,TEST_PAGE_BYTES,other) == SPARK_STATUS_VALIDATION_FAILED);
-	assert(SparkKvSharedIndexAttach(&index,memory,bytes,0u,TEST_PAGE_BYTES * 2u,g_layout) == SPARK_STATUS_VALIDATION_FAILED);
-	assert(SparkKvSharedIndexAttach(&index,memory,bytes,SPARK_KV_SHARED_INDEX_HOLDERS_MAX,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvSharedIndexAttach(&index,memory,bytes - 1u,0u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){memory,bytes},0u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK && index.slot_count == TEST_SLOTS);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){memory,bytes},0u,TEST_PAGE_BYTES,other) == SPARK_STATUS_VALIDATION_FAILED);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){memory,bytes},0u,TEST_PAGE_BYTES * 2u,g_layout) == SPARK_STATUS_VALIDATION_FAILED);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){memory,bytes},SPARK_KV_SHARED_INDEX_HOLDERS_MAX,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){memory,bytes - 1u},0u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_SCHEMA_ERROR);
 	((SparkKvSharedIndexHeader *)memory)->magic = 0u;
-	assert(SparkKvSharedIndexAttach(&index,memory,bytes,0u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){memory,bytes},0u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_SCHEMA_ERROR);
 	free(memory);
 }
 
@@ -52,23 +52,23 @@ static void TestPublishFindAcquireReclaim(void)
 	SparkKvSharedIndexView view;
 	uint8_t identity[32],second[32],third[32];
 	uint32_t slot,root,child;
-	assert(SparkKvSharedIndexAttach(&writer,memory,bytes,3u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
-	assert(SparkKvSharedIndexAttach(&reader,memory,bytes,9u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexAttach(&writer,(SparkKvIndexRegion){memory,bytes},3u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexAttach(&reader,(SparkKvIndexRegion){memory,bytes},9u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
 	TestIdentity(identity,1u);
 	TestIdentity(second,2u);
 	TestIdentity(third,3u);
 	assert(SparkKvSharedIndexReserve(&writer,&root,&generation) == SPARK_STATUS_OK && SparkKvSharedIndexWriting(&writer,root) == 1u);
 	assert(SparkKvSharedIndexWriting(&reader,root) == 0u);
 	assert(SparkKvSharedIndexFind(&reader,identity,64u,&view) == SPARK_KV_SHARED_NO_SLOT);
-	assert(SparkKvSharedIndexPublish(&reader,root,identity,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvSharedIndexPublish(&writer,root,identity,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexPublish(&reader,root,identity,64u,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkKvSharedIndexPublish(&writer,root,identity,64u,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_OK);
 	assert(SparkKvSharedIndexFind(&reader,identity,63u,&view) == SPARK_KV_SHARED_NO_SLOT);
 	slot = SparkKvSharedIndexFind(&reader,identity,64u,&view);
 	assert(slot == root && view.generation == generation && view.parent_slot == SPARK_KV_SHARED_NO_SLOT);
 	assert(SparkKvSharedIndexAcquire(&reader,root,view.generation) == SPARK_STATUS_OK);
 	assert(SparkKvSharedIndexAcquire(&reader,root,view.generation) == SPARK_STATUS_VALIDATION_FAILED);
 	assert(SparkKvSharedIndexReserve(&writer,&child,&generation) == SPARK_STATUS_OK && child != root);
-	assert(SparkKvSharedIndexPublish(&writer,child,second,128u,root,view.generation) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexPublish(&writer,child,second,128u,(SparkKvIndexParent){root,view.generation}) == SPARK_STATUS_OK);
 	slot = SparkKvSharedIndexFind(&reader,second,128u,&view);
 	assert(slot == child && view.parent_slot == root);
 	SparkKvSharedIndexRelease(&writer,root);
@@ -81,7 +81,7 @@ static void TestPublishFindAcquireReclaim(void)
 	SparkKvSharedIndexAbandon(&writer,child);
 	assert(atomic_load(&writer.slots[child].state) == SPARK_KV_SHARED_SLOT_FREE);
 	assert(SparkKvSharedIndexReserve(&writer,&slot,&generation) == SPARK_STATUS_OK && slot == child);
-	assert(SparkKvSharedIndexPublish(&writer,child,third,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexPublish(&writer,child,third,64u,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_OK);
 	SparkKvSharedIndexRelease(&reader,root);
 	SparkKvSharedIndexRelease(&writer,child);
 	assert(SparkKvSharedIndexReserve(&writer,&slot,&generation) == SPARK_STATUS_OK && slot == root);
@@ -97,11 +97,11 @@ static void TestClearHolder(void)
 	SparkKvSharedIndexView view;
 	uint8_t identity[32];
 	uint32_t ready,writing;
-	assert(SparkKvSharedIndexAttach(&dead,memory,bytes,5u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
-	assert(SparkKvSharedIndexAttach(&live,memory,bytes,6u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexAttach(&dead,(SparkKvIndexRegion){memory,bytes},5u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexAttach(&live,(SparkKvIndexRegion){memory,bytes},6u,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
 	TestIdentity(identity,4u);
 	assert(SparkKvSharedIndexReserve(&dead,&ready,&generation) == SPARK_STATUS_OK);
-	assert(SparkKvSharedIndexPublish(&dead,ready,identity,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexPublish(&dead,ready,identity,64u,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_OK);
 	assert(SparkKvSharedIndexFind(&live,identity,64u,&view) == ready && SparkKvSharedIndexAcquire(&live,ready,view.generation) == SPARK_STATUS_OK);
 	assert(SparkKvSharedIndexReserve(&dead,&writing,&generation) == SPARK_STATUS_OK);
 	assert(SparkKvSharedClearHolder(memory,bytes,5u) == 1u);
@@ -129,7 +129,7 @@ static void *TestStressMain(void *context)
 	uint8_t identity[32];
 	uint64_t generation;
 	uint32_t round,slot,key;
-	assert(SparkKvSharedIndexAttach(&index,stress->memory,stress->bytes,stress->holder,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
+	assert(SparkKvSharedIndexAttach(&index,(SparkKvIndexRegion){stress->memory,stress->bytes},stress->holder,TEST_PAGE_BYTES,g_layout) == SPARK_STATUS_OK);
 	for (round=0u; round<TEST_STRESS_ROUNDS; round++)
 	{
 		key = (round * 2654435761u + stress->holder) % 24u;
@@ -145,7 +145,7 @@ static void *TestStressMain(void *context)
 		}
 		if ( SparkKvSharedIndexReserve(&index,&slot,&generation) != SPARK_STATUS_OK )
 			continue;
-		assert(SparkKvSharedIndexPublish(&index,slot,identity,64u + key,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
+		assert(SparkKvSharedIndexPublish(&index,slot,identity,64u + key,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_OK);
 		stress->published++;
 		SparkKvSharedIndexRelease(&index,slot);
 	}
