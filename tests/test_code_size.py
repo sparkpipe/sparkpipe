@@ -1018,7 +1018,7 @@ from pathlib import Path
 # tests/test_model_api_text.c) are excluded by construction; the committed
 # ground-truth assets live under qualification/ds4_eval/tokenizer/
 # (excluded). Makefile/sources.mk carry the registration. 229008 exact.
-CEILING = 273361
+CEILING = 273272
 # The jikv-c5 lane (2026-08-29) lands the last two named JIT-KV remainders
 # (docs/archive/JIT_KV_RESPONSE.md C5+W2) in the pager/tier path. C5's reuse-value
 # park policy: the victim rank (cache/kv_cache.c: the keepness helper - one
@@ -1042,7 +1042,7 @@ CEILING = 273361
 # poll-limit is untouched). Makefile rule +4 net. The host proof
 # tests/test_jit_kv_c5w2.c is excluded by construction; the report and the
 # manifest regen are docs/.json, uncounted. 227633 exact.
-CEILING = 273361
+CEILING = 273272
 # The JIT-KV family wiring (lane/jikv-wire, 2026-08-29) connects the slice
 # to its reference family, per the slice report's remaining-work list and
 # docs/archive/JIT_KV_RESPONSE.md W1+C2: the decode stage module's frame-op seam
@@ -1331,7 +1331,7 @@ CEILING = 273361
 # deployment generator, and the M5 cell task staging (+5: the verifier's
 # model literals derived from the contract per the memory-contract gate).
 # Measured at merge: 234369 exact.
-CEILING = 273361
+CEILING = 273272
 # coordinator merge #753 (qwen38max v2 wire audit): the audit harness
 # rides on top (+477 net of its own notes' base differences).
 # +326 (2026-08-30, qwen38max lane): the CPU stagepack wire-contract audit
@@ -1436,7 +1436,7 @@ CEILING = 273361
 # the commit=0 verify wave with per-KDA-layer ReplaySSM recording, the
 # fold/conv-recommit driver, the policy-core resolve wiring, and the
 # adapter's burst emission. +686 measured on this lane.
-CEILING = 273361
+CEILING = 273272
 # kimi-k3 prefill run port (+73 tracked): the K3 serving adapter derives the
 # KDA run prefix (consecutive same-slot rows = one sequential recurrence run;
 # a multi-row prefill span stops being T independent 1-row hits on one state
@@ -1449,14 +1449,14 @@ CEILING = 273361
 # the NULL-prefix decode reading, S3 a mixed 3-run wave == sequential,
 # S4 the conv window carry. +11 tracked: the Makefile rule + GNU-C++
 # probe. Measured exact: 237507 on main 201ff6c + this stack.
-CEILING = 273361
+CEILING = 273272
 # glm5next-spec merge onto main 2ab9ec6 (lane/glm5next-spec landing): the
 # MTP chain speculation path (draft/verify/accept/fold, wave commit flag,
 # layer-45 weight load, controllability) re-applied onto the multi-row
 # module lineage; diag knobs (FORCE_WAVE_ROWS, LAYERDUMP, SYNC_EVERY,
 # PACER_KB) and glm5_next_wave.sh deleted with main's own stripping.
 # Re-pinned from measured reality per the ratchet rule.
-CEILING = 273361
+CEILING = 273272
 # hy4 lane M1 (contract freeze) rebased onto this lineage: the family's
 # authoritative JSON, generator, generated header, host test and
 # references are MAIN-side since the #810 harvest; this rebase re-adds
@@ -1464,7 +1464,7 @@ CEILING = 273361
 # re-pin from MEASURED reality on the rebased tree, never carry either
 # side's number. +1 exact (the ledger file itself is the ratchet and
 # does not double-count, per the prior conflict resolutions above).
-CEILING = 273361
+CEILING = 273272
 
 # coordinator merge #757 (kimi-k3 TP16 wave): +286 exact at merge over
 # #755's tree. Prior lane note:
@@ -1487,7 +1487,7 @@ CEILING = 273361
 # incl. the error-site SPARK_FAIL sweep (1583 sites) and the direct-pack-load
 # purge. Growth is landing debt; shrink-back tracked by the audit del:add.
 # Measured exact: 241052 on 2a46b8c.
-CEILING = 273361
+CEILING = 273272
 # convergence-window landings 241052-window..dccf1ec: the async collective
 # engine (operator: GPU combine kernels, B1-inline submitter), qwen-max T2
 # instrumentation + exec fixes (#918), glm53full S4 + R2 fixes (#916/#922),
@@ -1495,20 +1495,20 @@ CEILING = 273361
 # (#920), k3 A-0023 strip (net-negative), norm.cuh orphan fix (#934), and
 # the max hill-climb instrumentation (#921/#923/#924). Measured exact:
 # 268809 on dccf1ec.
-CEILING = 273361
+CEILING = 273272
 # muse #902 round 2, second hop onto 167cde7 (main moved 190 commits under
 # the lane during validation): the muse glimmer family stack (module + cuda
 # tier + stagepack/deployment tooling + the two shared norm kernels in
 # inference/kernels/norm.h) adds 4672 authored lines over main's measured
 # 233419 at 167cde7. Measured exact: 238091.
-CEILING = 273361
+CEILING = 273272
 # convergence-window landings after the muse pin: the async collective
 # engine (operator: GPU combine kernels, B1-inline submitter), qwen-max T2
 # instrumentation + exec fixes (#918/#921/#923/#924), glm53full S4 + R2
 # fixes (#916/#922), hy4 scale-row-offset contract + E4M3 decode + rung-6
 # (#826), admission DRY (#920), k3 A-0023 strip (net-negative), norm.cuh
 # orphan fix (#934). Measured exact: 268809 on dccf1ec.
-CEILING = 273361
+CEILING = 273272
 # the ling driver lane (lane/ling-driver, PR #830) merged onto main
 # 94cb950: the Ling 3.0 Flash/Fin family contract + registry, the resident
 # decode stage (bf16/fp8 arms; KDA + latent-attention layers over the
@@ -1525,7 +1525,7 @@ CEILING = 273361
 # fingerprint / TP-completion / admission-cost / pack-file-size class move
 # onto runtime/stage_module_common) deletes 158 lines against 72 added.
 # Measured exact: 279980 (post-#945/#946 merged tree).
-CEILING = 273361
+CEILING = 273272
 # r23 ling gate RUN cycle (lane/ling-driver): the 279980 pin was born stale —
 # its own commit tree measured 280046 (+66; A-0089 explicitly deferred the RUN
 # receipt to the next gate cycle and the gate was never executed). First-ever
@@ -1534,7 +1534,7 @@ CEILING = 273361
 # #951 weightd eviction epoch +236, ling serving-gate driver-module wiring
 # +9. Each delta measured by counter runs at 5ed18e7/2ed65a5/315d29a/
 # 39deac2/a08eb8e; receipts /tmp/ling_r23_*.log on spark9.
-CEILING = 273361
+CEILING = 273272
 # laguna criterion-7 restore (G-1 takeover session, PR #954): the round the
 # #904 merge rebase dropped (patches 0037-0053) lands on main — real-pack
 # layer-forward harness + publisher reference comparator + runner (1979
@@ -1550,7 +1550,7 @@ CEILING = 273361
 # production source moved. Clean origin/main d1c3822 already measured 284757
 # (+1587 over this pin) before this wave's files - pre-existing drift owned
 # by the landings that produced it, flagged in the wave report.
-CEILING = 273361
+CEILING = 273272
 # wave-acc2 accuracy lane (lane/wave-acc2-accuracy) rebased onto the ACC-1
 # main: the pack-verification parity oracle joins as
 # tools/acc_parity_oracle.py + tests/test_acc_parity_oracle.py. The rebased
@@ -1558,13 +1558,13 @@ CEILING = 273361
 # drift already flagged in the ACC-1 entry and quantified in the wave report
 # (docs/AGENT_LANE_BRIEFS/reports/wave-acc2-accuracy-2026-09-13.md) - that
 # drift is owned by the landings that produced it, not by this lane.
-CEILING = 273361
-CEILING = 273361
-CEILING = 273361
-CEILING = 273361
-CEILING = 273361
-CEILING = 273361
-CEILING = 273361
+CEILING = 273272
+CEILING = 273272
+CEILING = 273272
+CEILING = 273272
+CEILING = 273272
+CEILING = 273272
+CEILING = 273272
 # Qwen4-35B-A3B (NVFP4+FP8-PLE and BF16) serving adapter, HC/Inkling2 tap
 # support, shared DFlash2 stage + qwen4_35b/inkling2_mini DFlash2 drafters,
 # and pure-C pack-qwen4 + generic pack-dflash2 packers (+44 inference, +10 skl2,
@@ -1805,8 +1805,8 @@ CEILING = 273361
 # Glm5NextLatentAttention, SaExtractFuncsFromFile, and unpack/decompose
 # sklc_isa_sm121, sklc_elf, and top-4 sklc_codegen mega-functions
 # (+1076 inference, +3866 skl2, +142 tools lines; exact counts).
-CEILING = 273361
-INFERENCE_CEILING = 185193
+CEILING = 273272
+INFERENCE_CEILING = 185104
 SKL2_CEILING = 39587
 SKL2_TRAIN_CEILING = 2209
 TOOLS_CEILING = 49103

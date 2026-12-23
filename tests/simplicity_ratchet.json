@@ -37,11 +37,11 @@
       "goto_count": 0
     },
     "cache/kv_page_store.c": {
-      "max_nesting": 5,
-      "max_cognitive": 47,
+      "max_nesting": 3,
+      "max_cognitive": 19,
       "max_params": 8,
-      "max_bool_ops": 18,
-      "max_ternary_depth": 2,
+      "max_bool_ops": 6,
+      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
