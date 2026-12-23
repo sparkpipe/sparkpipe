@@ -1,0 +1,342 @@
+macro vf_add4(a, b, o) {
+    o = pack_f32x4(a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]);
+}
+
+macro vf_stg4(p, i, v) {
+    stg128(ptr_add(p, i, 16), pack_u32x4(f32_as_u32(v[0]), f32_as_u32(v[1]), f32_as_u32(v[2]), f32_as_u32(v[3])));
+}
+
+macro vf_ldg4(p, i, o) {
+    reg u32x4 q_ = ldg128_stream(ptr_add(p, i, 16));
+    o = pack_f32x4(u32_as_f32(q_[0]), u32_as_f32(q_[1]), u32_as_f32(q_[2]), u32_as_f32(q_[3]));
+}
+
+macro vf_ldb(cb, r, c, fb) {
+    fb = ldsm_x2(cb + 1024 + (r << 6) + ((c ^ ((r >> 1) & 3)) << 4));
+}
+
+macro vf_in_bounds(idx, lim, k, kd, ok) {
+    ok = (idx < lim && k < kd) ? 1 : 0;
+}
+
+macro vf_ldg_ok(smem_o, gbase, fallback, ok) {
+    ldgsts128_z(smem_o, (ok != 0) ? gbase : fallback, ok);
+}
+
+macro vf_clamp_row(rb, mt, m_rows, mlim) {
+    mlim = (rb + mt < m_rows) ? (rb + mt) : m_rows;
+}
+
+macro vf_out_of_bounds(r, rlim, c, clim, oob) {
+    oob = (r >= rlim || c >= clim) ? 1 : 0;
+}
+
+macro vf_zero_accs(acc0, acc1) {
+    acc0 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    acc1 = acc0;
+}
+
+macro vf_split_span(k_dim, ks_cnt, sp_sh, kb, ke) {
+    reg u32 tkt_ = (k_dim + 31) >> 5;
+    reg u32 ksp_ = (tkt_ + ks_cnt - 1) >> sp_sh;
+    kb = ctaid_z() * ksp_;
+    ke = (kb + ksp_ < tkt_) ? (kb + ksp_) : tkt_;
+    if (kb > tkt_) {
+        kb = tkt_;
+    }
+}
+
+macro vf_mma_accum(cb, wid, ln, acc0, acc1) {
+    reg u32 ar_ = ln & 15;
+    reg u32 b0_ = (wid << 4) + (ln & 7);
+    reg u32 b1_ = b0_ + 8;
+    unroll (ks_ = 0..2) {
+        reg u32 ac_ = (ks_ << 1) | (ln >> 4);
+        reg u32 bc_ = (ks_ << 1) | ((ln >> 3) & 1);
+        reg u32x4 fa_ = ldsm_x4(cb + (ar_ << 6) + ((ac_ ^ ((ar_ >> 1) & 3)) << 4));
+        reg u32x2 fb0_;
+        reg u32x2 fb1_;
+        vf_ldb(cb, b0_, bc_, fb0_);
+        vf_ldb(cb, b1_, bc_, fb1_);
+        acc0 = hmma16816_bf16(fa_, fb0_, acc0);
+        acc1 = hmma16816_bf16(fa_, fb1_, acc1);
+    }
+}
+
+macro vf_reduce_tree(p, bv, tid, acc0, acc1) {
+    reg f32x4 x0_;
+    reg f32x4 y0_;
+    reg f32x4 x1_;
+    reg f32x4 y1_;
+    reg f32x4 la_;
+    reg f32x4 lb_;
+    vf_ldg4(p, bv + tid, x0_);
+    vf_ldg4(p, bv + 128 + tid, y0_);
+    vf_ldg4(p, bv + 256 + tid, x1_);
+    vf_ldg4(p, bv + 384 + tid, y1_);
+    vf_add4(x0_, x1_, la_);
+    vf_add4(y0_, y1_, lb_);
+    vf_ldg4(p, bv + 512 + tid, x0_);
+    vf_ldg4(p, bv + 640 + tid, y0_);
+    vf_ldg4(p, bv + 768 + tid, x1_);
+    vf_ldg4(p, bv + 896 + tid, y1_);
+    vf_add4(x0_, x1_, acc0);
+    vf_add4(y0_, y1_, acc1);
+    vf_add4(la_, acc0, acc0);
+    vf_add4(lb_, acc1, acc1);
+}
+
+macro vf_reduce_tree_hi(p, bv, tid, acc0, acc1) {
+    reg f32x4 h0_;
+    reg f32x4 h1_;
+    vf_reduce_tree(p, bv + 1024, tid, h0_, h1_);
+    vf_add4(acc0, h0_, acc0);
+    vf_add4(acc1, h1_, acc1);
+}
+
+@pdl @concept(linear) template kernel[128, REGS] verify_mma_ksplit_tpl<M_TILE, K_SPLITS, REGS>(
+    global u16* weight_bf16,
+    global u16* act_bf16,
+    global u16* out_bf16,
+    global f32* partial_f32,
+    global u32* split_locks,
+    u32 m_rows,
+    u32 n_dim,
+    u32 k_dim
+) {
+    shared u32 sm_ab[2560];
+    shared u32 s_last[1];
+    acqbulk();
+    reg u32 rb = ctaid_y() << ((M_TILE == 8) ? 3 : 4);
+    reg u32 nb = ctaid_x() << 6;
+    reg u32 oob = 0;
+    vf_out_of_bounds(rb, m_rows, nb, n_dim, oob);
+    if (oob != 0) {
+        preexit();
+        return;
+    }
+    reg u32 mlim = 0;
+    vf_clamp_row(rb, M_TILE, m_rows, mlim);
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 ln = lane_id();
+    reg u32 sb0 = smem_base(sm_ab);
+    reg u32 kb = 0;
+    reg u32 ke = 0;
+    vf_split_span(k_dim, K_SPLITS, ((K_SPLITS == 8) ? 3 : ((K_SPLITS == 4) ? 2 : 0)), kb, ke);
+    reg f32x4 acc0;
+    reg f32x4 acc1;
+    vf_zero_accs(acc0, acc1);
+    reg u32 kt = kb;
+    while (kt < ke) {
+        reg u32 cur_sb = sb0 + ((kt - kb) & 1) * 5120;
+        reg u32 k0 = kt << 5;
+        if (tid < 64) {
+            reg u32 r_ = tid >> 2;
+            reg u32 c_ = tid & 3;
+            reg u32 k_ = k0 + (c_ << 3);
+            reg u32 ok_ = 0;
+            vf_in_bounds(rb + r_, mlim, k_, k_dim, ok_);
+            vf_ldg_ok(
+                cur_sb + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
+                ptr_add(ptr_add(act_bf16, mul_wide_u32(rb + r_, k_dim), 2), k_, 2),
+                act_bf16,
+                ok_
+            );
+        }
+        unroll (u_ = 0..2) {
+            reg u32 wi_ = tid + (u_ << 7);
+            reg u32 r_ = wi_ >> 2;
+            reg u32 c_ = wi_ & 3;
+            reg u32 k_ = k0 + (c_ << 3);
+            reg u32 ok_ = 0;
+            vf_in_bounds(nb + r_, n_dim, k_, k_dim, ok_);
+            vf_ldg_ok(
+                cur_sb + 1024 + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
+                ptr_add(ptr_add(weight_bf16, mul_wide_u32(nb + r_, k_dim), 2), k_, 2),
+                weight_bf16,
+                ok_
+            );
+        }
+        ldgdepbar();
+        depbar_le(0);
+        barrier();
+        vf_mma_accum(cur_sb, wid, ln, acc0, acc1);
+        barrier();
+        kt = kt + 1;
+    }
+    reg u32 emit = 1;
+    if constexpr (K_SPLITS != 1) {
+        reg u32 blk = ctaid_y() * grid_x() + ctaid_x();
+        reg u32 sv = (blk * K_SPLITS + ctaid_z()) << 8;
+        vf_stg4(partial_f32, sv + tid, acc0);
+        vf_stg4(partial_f32, sv + 128 + tid, acc1);
+        emit = 0;
+        fused_last_arrival(ptr_add(split_locks, blk, 4), K_SPLITS, tid, s_last, emit);
+        if (emit != 0) {
+            reg u32 bv = (blk * K_SPLITS) << 8;
+            vf_reduce_tree(partial_f32, bv, tid, acc0, acc1);
+            if constexpr (K_SPLITS == 8) {
+                vf_reduce_tree_hi(partial_f32, bv, tid, acc0, acc1);
+            }
+        }
+    }
+    if (emit != 0) {
+        reg u32 r0_ = rb + (ln >> 2);
+        reg u32 c0_ = nb + (wid << 4) + ((ln & 3) << 1);
+        if (c0_ < n_dim) {
+            if (r0_ < mlim) {
+                store_bf16_pair_col(out_bf16, r0_, c0_, n_dim, acc0[0], acc0[1]);
+            }
+            if (r0_ + 8 < mlim) {
+                store_bf16_pair_col(out_bf16, r0_ + 8, c0_, n_dim, acc0[2], acc0[3]);
+            }
+        }
+        if (c0_ + 8 < n_dim) {
+            if (r0_ < mlim) {
+                store_bf16_pair_col(out_bf16, r0_, c0_ + 8, n_dim, acc1[0], acc1[1]);
+            }
+            if (r0_ + 8 < mlim) {
+                store_bf16_pair_col(out_bf16, r0_ + 8, c0_ + 8, n_dim, acc1[2], acc1[3]);
+            }
+        }
+    }
+    preexit();
+}
+
+@pdl @concept(linear) template kernel[128, REGS] verify_moe_ksplit_tpl<M_TILE, K_SPLITS, REGS>(
+    global u16* expert_weights_bf16,
+    global u16* act_bf16,
+    global u32* expert_ids,
+    global u32* tile_offsets,
+    global u32* token_rows,
+    global u16* out_bf16,
+    global f32* partial_f32,
+    global u32* split_locks,
+    u32 num_tiles,
+    u32 n_dim,
+    u32 k_dim
+) {
+    shared u32 sm_ab[2560];
+    shared u32 s_last[1];
+    acqbulk();
+    reg u32 tg = ctaid_y();
+    reg u32 nb = ctaid_x() << 6;
+    reg u32 oob = 0;
+    vf_out_of_bounds(tg, num_tiles, nb, n_dim, oob);
+    if (oob != 0) {
+        preexit();
+        return;
+    }
+    reg u32 rbeg = ldg32_persist(ptr_add(tile_offsets, tg, 4));
+    reg u32 rend = ldg32_persist(ptr_add(tile_offsets, tg + 1, 4));
+    if (rbeg >= rend) {
+        preexit();
+        return;
+    }
+    reg u32 mlim = 0;
+    vf_clamp_row(rbeg, M_TILE, rend, mlim);
+    reg u32 sb0 = smem_base(sm_ab);
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 ln = lane_id();
+    reg u32 kb = 0;
+    reg u32 ke = 0;
+    vf_split_span(k_dim, K_SPLITS, ((K_SPLITS == 8) ? 3 : ((K_SPLITS == 4) ? 2 : 0)), kb, ke);
+    reg u32 exp_id = ldg32_persist(ptr_add(expert_ids, tg, 4));
+    reg f32x4 acc0;
+    reg f32x4 acc1;
+    vf_zero_accs(acc0, acc1);
+    reg u32 kt = kb;
+    while (kt < ke) {
+        reg u32 cur_sb = sb0 + ((kt - kb) & 1) * 5120;
+        if (tid < 64) {
+            reg u32 r_ = tid >> 2;
+            reg u32 c_ = tid & 3;
+            reg u32 k_ = (kt << 5) + (c_ << 3);
+            reg u32 ok_ = 0;
+            reg u32 srow_ = 0;
+            if (rbeg + r_ < mlim) {
+                srow_ = ldg32_persist(ptr_add(token_rows, rbeg + r_, 4));
+                vf_in_bounds(k_, k_dim, 0, 1, ok_);
+            }
+            vf_ldg_ok(
+                cur_sb + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
+                ptr_add(ptr_add(act_bf16, mul_wide_u32(srow_, k_dim), 2), k_, 2),
+                act_bf16,
+                ok_
+            );
+        }
+        unroll (u_ = 0..2) {
+            reg u32 wi_ = tid + (u_ << 7);
+            reg u32 r_ = wi_ >> 2;
+            reg u32 c_ = wi_ & 3;
+            reg u32 k_ = (kt << 5) + (c_ << 3);
+            reg u32 ok_ = 0;
+            vf_in_bounds(nb + r_, n_dim, k_, k_dim, ok_);
+            vf_ldg_ok(
+                cur_sb + 1024 + (r_ << 6) + ((c_ ^ ((r_ >> 1) & 3)) << 4),
+                ptr_add(
+                    ptr_add(
+                        ptr_add(expert_weights_bf16, mul_wide_u32(exp_id, n_dim * k_dim), 2),
+                        mul_wide_u32(nb + r_, k_dim), 2
+                    ),
+                    k_, 2
+                ),
+                expert_weights_bf16,
+                ok_
+            );
+        }
+        ldgdepbar();
+        depbar_le(0);
+        barrier();
+        vf_mma_accum(cur_sb, wid, ln, acc0, acc1);
+        barrier();
+        kt = kt + 1;
+    }
+    reg u32 emit = 1;
+    if constexpr (K_SPLITS != 1) {
+        reg u32 blk = tg * grid_x() + ctaid_x();
+        vf_stg4(partial_f32, ((blk * K_SPLITS + ctaid_z()) << 8) + tid, acc0);
+        vf_stg4(partial_f32, ((blk * K_SPLITS + ctaid_z()) << 8) + 128 + tid, acc1);
+        emit = 0;
+        fused_last_arrival(ptr_add(split_locks, blk, 4), K_SPLITS, tid, s_last, emit);
+        if (emit != 0) {
+            vf_reduce_tree(partial_f32, (blk * K_SPLITS) << 8, tid, acc0, acc1);
+            if constexpr (K_SPLITS == 8) {
+                vf_reduce_tree_hi(partial_f32, (blk * K_SPLITS) << 8, tid, acc0, acc1);
+            }
+        }
+    }
+    if (emit != 0) {
+        reg u32 c0_ = nb + (wid << 4) + ((ln & 3) << 1);
+        reg u32 r0_ = rbeg + (ln >> 2);
+        if (r0_ < mlim) {
+            if (c0_ < n_dim) {
+                store_bf16_pair_col(out_bf16, r0_, c0_, n_dim, acc0[0], acc0[1]);
+            }
+            if (c0_ + 8 < n_dim) {
+                store_bf16_pair_col(out_bf16, r0_, c0_ + 8, n_dim, acc1[0], acc1[1]);
+            }
+        }
+        if (r0_ + 8 < mlim) {
+            if (c0_ < n_dim) {
+                store_bf16_pair_col(out_bf16, r0_ + 8, c0_, n_dim, acc0[2], acc0[3]);
+            }
+            if (c0_ + 8 < n_dim) {
+                store_bf16_pair_col(out_bf16, r0_ + 8, c0_ + 8, n_dim, acc1[2], acc1[3]);
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate verify_mma_ksplit_tpl<8, 4, 96> as verify_mma_m8_ks4_bf16;
+instantiate verify_mma_ksplit_tpl<8, 8, 96> as verify_mma_m8_ks8_bf16;
+instantiate verify_mma_ksplit_tpl<16, 1, 96> as verify_mma_m16_ks1_bf16;
+instantiate verify_mma_ksplit_tpl<16, 4, 96> as verify_mma_m16_ks4_bf16;
+instantiate verify_mma_ksplit_tpl<16, 8, 96> as verify_mma_m16_ks8_bf16;
+instantiate verify_moe_ksplit_tpl<8, 4, 96> as verify_moe_m8_ks4_bf16;
+instantiate verify_moe_ksplit_tpl<8, 8, 96> as verify_moe_m8_ks8_bf16;
+instantiate verify_moe_ksplit_tpl<16, 4, 96> as verify_moe_m16_ks4_bf16;
+instantiate verify_moe_ksplit_tpl<16, 8, 96> as verify_moe_m16_ks8_bf16;

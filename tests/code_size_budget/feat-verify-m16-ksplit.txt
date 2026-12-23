@@ -1,0 +1,2 @@
++4794
+Add skl2/kernels/verify_m16_ksplit.skl2 (+2923) and runtime/verify_ksplit_dispatch.h (+1871) for split-K M16 speculative verification dispatch (simplicity, C-safety, and skl2c clean).
