@@ -80,7 +80,8 @@ static inline int SparkVerifyIsRowInvariant(
     uint32_t sequences,
     uint32_t m_rows
 ) {
-    return (commit == 0u && sequences >= 1u && sequences < 8u && m_rows >= 1u && m_rows <= SPARK_VERIFY_MAX_ROWS) ? 1 : 0;
+    return (commit == 0u && sequences >= 1u && sequences < 8u &&
+            m_rows >= 1u && m_rows <= SPARK_VERIFY_MAX_ROWS) ? 1 : 0;
 }
 
 static inline int SparkVerifyIsSpeculativeB1(
@@ -207,7 +208,8 @@ static inline uint32_t SparkVerifyPackMoeTiles(
     if (!sorted_expert_ids || !sorted_token_rows || !out_tile_expert_ids || !out_tile_offsets || !out_token_rows) {
         return 0u;
     }
-    if (num_assignments == 0u || num_assignments > SPARK_VERIFY_MAX_EXPERT_ASSIGNMENTS || (m_tile != 8u && m_tile != 16u)) {
+    if (num_assignments == 0u || num_assignments > SPARK_VERIFY_MAX_EXPERT_ASSIGNMENTS ||
+        (m_tile != 8u && m_tile != 16u)) {
         return 0u;
     }
     out_tile_offsets[0] = 0u;
@@ -232,26 +234,12 @@ static inline uint32_t SparkVerifyPackMoeTiles(
 }
 
 static inline int SparkVerifyDispatchMoeRowInvariant(
-    uint32_t commit,
-    uint32_t sequences,
-    uint32_t m_rows,
-    uint32_t n_dim,
-    uint32_t k_dim,
-    const uint32_t *sorted_expert_ids,
-    const uint32_t *sorted_token_rows,
-    uint32_t num_assignments,
-    const uint16_t *expert_weights_bf16,
-    const uint16_t *act_bf16,
-    uint16_t *out_bf16,
-    uint32_t *dev_expert_ids,
-    uint32_t *dev_tile_offsets,
-    uint32_t *dev_token_rows,
-    float *partial_f32,
-    size_t partial_cap_floats,
-    uint32_t *split_locks,
-    size_t lock_cap_words,
-    SparkVerifyMoeLaunchFn launch_fn,
-    void *stream_ctx
+    uint32_t commit, uint32_t sequences, uint32_t m_rows, uint32_t n_dim, uint32_t k_dim,
+    const uint32_t *sorted_expert_ids, const uint32_t *sorted_token_rows, uint32_t num_assignments,
+    const uint16_t *expert_weights_bf16, const uint16_t *act_bf16, uint16_t *out_bf16,
+    uint32_t *dev_expert_ids, uint32_t *dev_tile_offsets, uint32_t *dev_token_rows,
+    float *partial_f32, size_t partial_cap_floats, uint32_t *split_locks, size_t lock_cap_words,
+    SparkVerifyMoeLaunchFn launch_fn, void *stream_ctx
 ) {
     SparkVerifyLaunchDims dims;
     SparkVerifyMoeKernelId kid;

@@ -206,7 +206,10 @@ macro vf_stash_arrive(pp, lp, s_last, blk, ks_cnt, sp, tid, a0, a1, bv, last_cta
         ldgdepbar();
         reg u32 kt = kb;
         while (kt + 1 < ke) {
-            vf_stage_dense(sb0 + (((kt - kb) ^ 1) & 1) * 5120, kt + 1, rb, nb, mlim, n_dim, k_dim, tid, act_bf16, weight_bf16);
+            vf_stage_dense(
+                sb0 + (((kt - kb) ^ 1) & 1) * 5120, kt + 1, rb, nb, mlim, n_dim, k_dim,
+                tid, act_bf16, weight_bf16
+            );
             vf_pipe_consume(sb0, kt, kb, wid, ln, acc0, acc1);
         }
         vf_pipe_drain(sb0, kt, kb, wid, ln, acc0, acc1);
@@ -216,7 +219,10 @@ macro vf_stash_arrive(pp, lp, s_last, blk, ks_cnt, sp, tid, a0, a1, bv, last_cta
     } else {
         reg u32 bv = 0;
         reg u32 last_cta = 0;
-        vf_stash_arrive(partial_f32, split_locks, s_last, ctaid_y() * grid_x() + ctaid_x(), K_SPLITS, ctaid_z(), tid, acc0, acc1, bv, last_cta);
+        vf_stash_arrive(
+            partial_f32, split_locks, s_last, ctaid_y() * grid_x() + ctaid_x(),
+            K_SPLITS, ctaid_z(), tid, acc0, acc1, bv, last_cta
+        );
         if (last_cta != 0) {
             vf_tree4(partial_f32, bv, 0, tid, acc0, acc1);
             if constexpr (K_SPLITS == 8) {
@@ -273,7 +279,10 @@ macro vf_stash_arrive(pp, lp, s_last, blk, ks_cnt, sp, tid, a0, a1, bv, last_cta
         ldgdepbar();
         reg u32 kt = kb;
         while (kt + 1 < ke) {
-            vf_stage_moe(sb0 + (((kt - kb) ^ 1) & 1) * 5120, kt + 1, rbeg, nb, mlim, n_dim, k_dim, tid, token_rows, act_bf16, expert_weights_bf16, exp_id);
+            vf_stage_moe(
+                sb0 + (((kt - kb) ^ 1) & 1) * 5120, kt + 1, rbeg, nb, mlim, n_dim, k_dim,
+                tid, token_rows, act_bf16, expert_weights_bf16, exp_id
+            );
             vf_pipe_consume(sb0, kt, kb, wid, ln, acc0, acc1);
         }
         vf_pipe_drain(sb0, kt, kb, wid, ln, acc0, acc1);
@@ -283,7 +292,10 @@ macro vf_stash_arrive(pp, lp, s_last, blk, ks_cnt, sp, tid, a0, a1, bv, last_cta
     } else {
         reg u32 bv = 0;
         reg u32 last_cta = 0;
-        vf_stash_arrive(partial_f32, split_locks, s_last, tg * grid_x() + ctaid_x(), K_SPLITS, ctaid_z(), tid, acc0, acc1, bv, last_cta);
+        vf_stash_arrive(
+            partial_f32, split_locks, s_last, tg * grid_x() + ctaid_x(),
+            K_SPLITS, ctaid_z(), tid, acc0, acc1, bv, last_cta
+        );
         if (last_cta != 0) {
             vf_tree4(partial_f32, bv, 0, tid, acc0, acc1);
             if constexpr (K_SPLITS == 8) {
