@@ -53,7 +53,7 @@ LmGemmArguments;
 
 #include "build/skl2_linear_embedded.h"
 
-static inline uint32_t LmLinearSkl2DenseId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
+static inline uint32_t LmSklDenseId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
 {
 	static const uint32_t kIds[4][6] = {
 		{ LINEARSKL2_std_linear_skinny_dense_bf16_r1, LINEARSKL2_std_linear_skinny_dense_fp8_r1, LINEARSKL2_std_linear_skinny_dense_mxfp8_r1, LINEARSKL2_std_linear_skinny_dense_nvfp4_r1, LINEARSKL2_std_linear_skinny_dense_mxfp4_r1, LINEARSKL2_std_linear_skinny_dense_bf16_r1 },
@@ -73,7 +73,7 @@ static inline uint32_t LmSwigluKid(LmWeightFormat fmt)
 	return UINT32_MAX;
 }
 
-static inline uint32_t LmLinearSkl2MultiId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
+static inline uint32_t LmSklMultiId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
 {
 	static const uint32_t kIds[2][4] = {
 		{ LINEARSKL2_std_linear_skinny_multi_bf16_r1, LINEARSKL2_std_linear_skinny_multi_bf16_r4, LINEARSKL2_std_linear_skinny_multi_bf16_r8, LINEARSKL2_std_linear_skinny_multi_bf16_r16 },
@@ -85,7 +85,7 @@ static inline uint32_t LmLinearSkl2MultiId(LmWeightFormat fmt, uint32_t rows, ui
 	return kIds[fi][ri];
 }
 
-static inline uint32_t LmLinearSkl2GroupedId(LmWeightFormat fmt)
+static inline uint32_t LmSklGroupedId(LmWeightFormat fmt)
 {
 	static const uint32_t ids[6] = {
 		LINEARSKL2_std_linear_skinny_grouped_bf16, LINEARSKL2_std_linear_skinny_grouped_fp8,
@@ -104,7 +104,7 @@ static inline uint32_t LmLinearSkl2GemmId(LmWeightFormat fmt)
 	};
 	return ids[(uint32_t)fmt < 6u ? (uint32_t)fmt : 0u];
 }
-static inline uint32_t LmLinearSkl2GemmQ128Id(LmWeightFormat fmt, uint32_t *smem_bytes)
+static inline uint32_t LmGemmQId(LmWeightFormat fmt, uint32_t *smem_bytes)
 {
 	if ( fmt == LM_FMT_FP8 ) { *smem_bytes = 73728u; return LINEARSKL2_std_gemm_fp8_128x128; }
 	if ( fmt == LM_FMT_MXFP8 ) { *smem_bytes = 101376u; return LINEARSKL2_std_gemm_mxfp8_128x128; }
@@ -113,7 +113,7 @@ static inline uint32_t LmLinearSkl2GemmQ128Id(LmWeightFormat fmt, uint32_t *smem
 	*smem_bytes = 0u; return UINT32_MAX;
 }
 
-static inline uint32_t LmLinearSkl2GemmB32Id(LmWeightFormat fmt)
+static inline uint32_t LmGemmBId(LmWeightFormat fmt)
 {
 	if ( fmt == LM_FMT_BF16 || fmt == LM_FMT_BF16_B32 ) return LINEARSKL2_std_gemm_b32_bf16_128;
 	if ( fmt == LM_FMT_MXFP4 ) return LINEARSKL2_std_gemm_b32_mxfp4_128;
@@ -121,7 +121,7 @@ static inline uint32_t LmLinearSkl2GemmB32Id(LmWeightFormat fmt)
 	return UINT32_MAX;
 }
 
-SPARK_GPU_AI void LmLinearSkl2CheckDenseArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_bf16, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_fp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_mxfp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_nvfp4, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_mxfp4, a, n); }
-SPARK_GPU_AI void LmLinearSkl2CheckMultiArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_multi_bf16_r1, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_multi_fp8_r1, a, n); }
-SPARK_GPU_AI void LmLinearSkl2CheckGroupedArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_bf16, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_fp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_mxfp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_nvfp4, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_mxfp4, a, n); }
-SPARK_GPU_AI void LmLinearSkl2CheckGemmArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_bf16_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_fp8_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_mxfp8_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_nvfp4_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_mxfp4_128, a, n); }
+SPARK_GPU_AI void LmCheckDenseArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_bf16, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_fp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_mxfp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_nvfp4, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_mxfp4, a, n); }
+SPARK_GPU_AI void LmCheckMultiArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_multi_bf16_r1, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_multi_fp8_r1, a, n); }
+SPARK_GPU_AI void LmCheckGroupedArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_bf16, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_fp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_mxfp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_nvfp4, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_mxfp4, a, n); }
+SPARK_GPU_AI void LmCheckGemmArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_bf16_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_fp8_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_mxfp8_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_nvfp4_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_mxfp4_128, a, n); }

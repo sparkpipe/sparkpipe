@@ -565,7 +565,7 @@ static inline SparkStatus QwenDecodeMerge(const QwenAttnCtx *a, bool qkv_ng)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( LmPartialLaunchC(c->page_slots, c->page_slots * sb, sb, c->kv_heads, c->head_dim, c->head_dim,
-		LmKvShardToAnyView(*a->view), st->attn_query, c->heads, step->sequence_of_row, step->context_length,
+		LmShardAnyView(*a->view), st->attn_query, c->heads, step->sequence_of_row, step->context_length,
 		step->positions, 1.0f / sqrtf((float)c->head_dim), st->send, a->stride, a->rows, a->stream,
 		mask, st->index_mask_words, c->index_ratio, 0u,
 		step->tree ? step->fork_positions : 0, step->tree ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )

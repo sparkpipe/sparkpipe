@@ -768,7 +768,7 @@ SparkStatus SparkTapStreamReaderAdvance(SparkTapStreamReader *reader, SparkTapSt
 	}
 }
 
-void SparkTapStreamReaderGetStats(const SparkTapStreamReader *reader, SparkTapStreamReaderStats *stats_out)
+void TapStreamReaderStats(const SparkTapStreamReader *reader, SparkTapStreamReaderStats *stats_out)
 {
 	if ( stats_out == 0 ) {
 		return;

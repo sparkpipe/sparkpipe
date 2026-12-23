@@ -284,7 +284,7 @@ static inline SparkStatus GemmaShardedAttend(const GemmaAttnCtx *x)
 	if ( use_fast ) return GemmaShardedFast(x, fast_id);
 	if ( LmPartialLaunchC(c->page_slots,
 		c->page_slots * 2u * x->kvh * x->hd * (uint32_t)sizeof(uint16_t),
-		2u * x->kvh * x->hd * (uint32_t)sizeof(uint16_t), x->kvh, x->hd, x->hd, LmKvShardToAnyView(*x->view),
+		2u * x->kvh * x->hd * (uint32_t)sizeof(uint16_t), x->kvh, x->hd, x->hd, LmShardAnyView(*x->view),
 		x->state->query, x->heads, x->step->sequence_of_row, x->step->context_length, x->step->positions,
 		c->attention_scale, x->state->send, x->stride, x->rows, x->stream, 0, 0u, 1u, x->window,
 		x->step->tree ? x->step->fork_positions : 0, x->step->tree ? x->step->slot_offsets : 0)

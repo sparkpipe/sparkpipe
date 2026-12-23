@@ -630,7 +630,7 @@ static SparkStatus RegisterResolve(RegisterEntry *entry)
 		SPARK_FAIL(SparkDeviceLastError()->status);
 	if ( SparkDeviceKernelCreate(&entry->kernel,cubin->library,entry->name) != SPARK_STATUS_OK )
 		SPARK_FAIL(SparkDeviceLastError()->status);
-	if ( entry->overlaid != 0u ) SparkNvrmKernelSetOverlayIndex(entry->kernel,(int32_t)entry->overlay_index);
+	if ( entry->overlaid != 0u ) NvrmKernelOverlayIndex(entry->kernel,(int32_t)entry->overlay_index);
 	return(SPARK_STATUS_OK);
 }
 

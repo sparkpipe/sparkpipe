@@ -92,7 +92,7 @@ static void RetainOpen(RetainFixture *fixture,uint32_t state_slots,uint32_t anch
 		assert(SparkKvPageStoreInitialize(&fixture->stores[index],&store) == SPARK_STATUS_OK);
 	}
 	fixture->cache.page_store = &fixture->stores[0];
-	assert(SparkKvPageCacheAttachStateStore(&fixture->cache,&fixture->stores[1],anchor_tokens) == SPARK_STATUS_OK);
+	assert(KvAttachStateStore(&fixture->cache,&fixture->stores[1],anchor_tokens) == SPARK_STATUS_OK);
 	for (index=0u; index<RETAIN_PAGE_BYTES; index++)
 		fixture->record[index] = (uint8_t)(0x40u + index);
 }
@@ -100,7 +100,7 @@ static void RetainOpen(RetainFixture *fixture,uint32_t state_slots,uint32_t anch
 static void RetainClose(RetainFixture *fixture)
 {
 	uint32_t index;
-	assert(SparkKvPageCacheReleaseAll(&fixture->cache) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseAll(&fixture->cache) == SPARK_STATUS_OK);
 	for (index=0u; index<2u; index++)
 	{
 		SparkKvPageStoreDestroy(&fixture->stores[index]);
@@ -120,7 +120,7 @@ static SparkStatus RetainWriteRecord(RetainFixture *fixture,uint32_t page)
 		else if ( status == SPARK_STATUS_CAPACITY_EXCEEDED )
 		{
 			fixture->pressure_writes++;
-			status = SparkKvPageCacheDemoteState(&fixture->cache,0,0u);
+			status = KvCacheDemoteState(&fixture->cache,0,0u);
 		}
 		else
 			break;
@@ -155,7 +155,7 @@ static void RetainLane(SparkModelDriverCacheLane *lane,uint64_t sequence_id,uint
 static uint32_t RetainBegin(RetainFixture *fixture,const SparkModelDriverCacheLane *lane)
 {
 	uint32_t page = SPARK_KV_CACHE_NO_BLOCK;
-	assert(SparkKvPageCacheBeginLane(&fixture->cache,lane,&page) == SPARK_STATUS_OK && page < RETAIN_PAGES);
+	assert(KvCacheBeginLane(&fixture->cache,lane,&page) == SPARK_STATUS_OK && page < RETAIN_PAGES);
 	return(page);
 }
 
@@ -167,15 +167,15 @@ static void RetainStep(RetainFixture *fixture,uint64_t sequence_id,uint32_t chai
 	page = RetainBegin(fixture,&lane);
 	if ( stateless == 0u )
 		assert(RetainWriteRecord(fixture,page) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture->cache,0u,sequence_id) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture->cache,0u,sequence_id) == SPARK_STATUS_OK);
 }
 
 static uint32_t RetainResumable(RetainFixture *fixture,uint32_t chain,uint32_t step)
 {
 	SparkModelDriverCacheIdentity identity;
 	RetainIdentity(&identity,chain,step);
-	return(SparkKvPageCachePrefixReady(&fixture->cache,&identity,step * RETAIN_BLOCK_TOKENS));
+	return(KvCachePrefixReady(&fixture->cache,&identity,step * RETAIN_BLOCK_TOKENS));
 }
 
 static void TestChainRetention(void)
@@ -203,10 +203,10 @@ static void TestChainRetention(void)
 	assert(kept == fixture->stores[1].backing_page_count && fixture->cache.state_superseded_count == steps - kept);
 	RetainLane(&lane,5000u,1u,1u,steps + 1u,1u);
 	(void)RetainBegin(fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture->cache,1u,5000u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture->cache,1u,5000u) == SPARK_STATUS_OK);
 	RetainLane(&lane,5001u,1u,1u,51u,0u);
-	assert(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&step) == SPARK_STATUS_NOT_FOUND);
+	assert(KvCacheBeginLane(&fixture->cache,&lane,&step) == SPARK_STATUS_NOT_FOUND);
 	printf("state retention: a 200-checkpoint chain keeps the newest %u records plus every %u-block anchor, releases each superseded record as the next one lands, never needs pressure demotion, resumes at kept points and refuses a released one: ok\n",
 		SPARK_KV_PAGE_CACHE_RECENT_STATES,anchor_blocks);
 	RetainClose(fixture);
@@ -232,8 +232,8 @@ static void TestPressureOrder(void)
 		RetainLane(&next,400u + step,1u,3u,step,0u);
 		(void)RetainBegin(fixture,&next);
 		assert(RetainWriteRecord(fixture,fixture->cache.sequences[1].mutable_logical_page_index) == SPARK_STATUS_OK);
-		assert(SparkKvPageCacheCompleteLane(&fixture->cache,&next) == SPARK_STATUS_OK);
-		assert(SparkKvPageCacheReleaseLane(&fixture->cache,1u,400u + step) == SPARK_STATUS_OK);
+		assert(KvCacheCompleteLane(&fixture->cache,&next) == SPARK_STATUS_OK);
+		assert(KvCacheReleaseLane(&fixture->cache,1u,400u + step) == SPARK_STATUS_OK);
 		assert(RetainResumable(fixture,2u,step) == 0u && RetainResumable(fixture,1u,4u) == 1u);
 	}
 	assert(RetainResumable(fixture,1u,1u) == 1u && RetainResumable(fixture,1u,2u) == 1u && RetainResumable(fixture,1u,3u) == 1u);
@@ -242,11 +242,11 @@ static void TestPressureOrder(void)
 	(void)RetainBegin(fixture,&next);
 	assert(RetainWriteRecord(fixture,fixture->cache.sequences[1].mutable_logical_page_index) == SPARK_STATUS_OK);
 	assert(RetainResumable(fixture,1u,4u) == 1u && RetainResumable(fixture,3u,4u) == 1u && fixture->cache.state_pinned_skip_count == 0u);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,&next) == SPARK_STATUS_OK && RetainResumable(fixture,3u,5u) == 1u && RetainResumable(fixture,3u,1u) == 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture->cache,1u,500u) == SPARK_STATUS_OK);
-	assert(RetainWriteRecord(fixture,page) == SPARK_STATUS_OK && SparkKvPageCacheCompleteLane(&fixture->cache,&live) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,&next) == SPARK_STATUS_OK && RetainResumable(fixture,3u,5u) == 1u && RetainResumable(fixture,3u,1u) == 0u);
+	assert(KvCacheReleaseLane(&fixture->cache,1u,500u) == SPARK_STATUS_OK);
+	assert(RetainWriteRecord(fixture,page) == SPARK_STATUS_OK && KvCacheCompleteLane(&fixture->cache,&live) == SPARK_STATUS_OK);
 	assert(RetainResumable(fixture,1u,5u) == 1u && RetainResumable(fixture,1u,1u) == 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture->cache,2u,300u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture->cache,2u,300u) == SPARK_STATUS_OK);
 	printf("state pressure: a full store releases the records of a chain no lane uses, oldest first, before any record on a bound lane's path, and never the record a bound lane resumes from: ok\n");
 	RetainClose(fixture);
 	free(fixture);
@@ -288,7 +288,7 @@ static void TestPublishAfterAlignedVerify(void)
 	lane.block_identities = identities;
 	lane.block_identity_count = 2u;
 	(void)RetainBegin(fixture,&lane);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture->cache,&lane,2u * RETAIN_BLOCK_TOKENS) == SPARK_STATUS_OK);
+	assert(KvCompleteVerifyLane(&fixture->cache,&lane,2u * RETAIN_BLOCK_TOKENS) == SPARK_STATUS_OK);
 	terminal = fixture->cache.sequences[0].terminal_entry_index;
 	assert(fixture->cache.sequences[0].mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK && terminal != SPARK_KV_PAGE_CACHE_NO_INDEX &&
 		(fixture->cache.entries[terminal].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u);
@@ -297,13 +297,13 @@ static void TestPublishAfterAlignedVerify(void)
 	lane.flags &= ~SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
 	lane.prefix_token_count = 0u;
 	memset(&lane.prefix_identity,0,sizeof(lane.prefix_identity));
-	assert(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK && page == SPARK_KV_CACHE_NO_BLOCK);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK && page == SPARK_KV_CACHE_NO_BLOCK);
+	assert(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_INVALID_ARGUMENT);
 	lane.flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS | SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STAGED;
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
 	assert(fixture->cache.sequences[0].terminal_entry_index == terminal && fixture->cache.sequences[0].next_token_position == 2u * RETAIN_BLOCK_TOKENS &&
 		(fixture->cache.entries[terminal].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u && fixture->stores[1].backing_page_count == 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture->cache,0u,20u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture->cache,0u,20u) == SPARK_STATUS_OK);
 	assert(RetainResumable(fixture,9u,2u) == 0u);
 	printf("state publish after aligned verify: a stateless end-of-reply publish of a block the verify sealed completes and leaves it stateless; a checkpoint publish there still fails, since its recurrent state has no page to land on: ok\n");
 	RetainClose(fixture);

@@ -94,7 +94,7 @@ uint64_t SparkIndexerSelectedBytes(uint32_t rows, uint32_t topk)
 
 uint64_t SparkIndexerAttentionScratchBytes(uint32_t rows, uint32_t heads, uint32_t value_dimension, uint32_t topk)
 {
-	return(SparkOpsAttentionGatherScratchBytes(rows,heads,value_dimension,topk));
+	return(OpsAttentionScratchBytes(rows,heads,value_dimension,topk));
 }
 
 uint32_t SparkIndexerVisibleKeys(const SparkIndexerShape *shape, uint32_t position)
@@ -261,7 +261,7 @@ SparkStatus SparkIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 uint64_t SparkIndexerExtraScratchBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window,
 	uint32_t topk)
 {
-	return(SparkOpsAttentionExtraGatherScratchBytes(rows,heads,positions,window,topk));
+	return(OpsGatherScratchBytes(rows,heads,positions,window,topk));
 }
 
 SparkStatus SparkIndexerAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged,

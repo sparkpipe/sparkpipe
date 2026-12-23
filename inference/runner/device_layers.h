@@ -349,10 +349,10 @@ uint32_t SparkDeviceGatedDeltaValues(const SparkDeviceGatedDeltaShape *shape);
 uint32_t SparkDeviceGatedDeltaChannels(const SparkDeviceGatedDeltaShape *shape);
 uint32_t SparkDeviceGatedDeltaMix(const SparkDeviceGatedDeltaShape *shape);
 uint32_t SparkDeviceGatedDeltaGates(const SparkDeviceGatedDeltaShape *shape);
-uint64_t SparkDeviceGatedDeltaStateBytes(const SparkDeviceGatedDeltaShape *shape);
-uint64_t SparkDeviceGatedDeltaWindowBytes(const SparkDeviceGatedDeltaShape *shape);
-uint64_t SparkDeviceGatedDeltaKeepBytes(const SparkDeviceGatedDeltaShape *shape, uint32_t rows, uint32_t layers);
-uint64_t SparkDeviceGatedDeltaSnapshotBytes(const SparkDeviceGatedDeltaShape *shape);
+uint64_t DeviceGatedStateBytes(const SparkDeviceGatedDeltaShape *shape);
+uint64_t DeviceGatedWindowBytes(const SparkDeviceGatedDeltaShape *shape);
+uint64_t DeviceGatedKeepBytes(const SparkDeviceGatedDeltaShape *shape, uint32_t rows, uint32_t layers);
+uint64_t DeviceDeltaSnapshotBytes(const SparkDeviceGatedDeltaShape *shape);
 SparkStatus SparkDeviceGatedDeltaBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t layer,
 	const SparkDeviceGatedDeltaShape *shape, SparkDeviceGatedDeltaWeights *bound);
@@ -366,9 +366,9 @@ SparkStatus SparkDeviceGatedDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueue 
 		const SparkDeviceGatedDeltaScratch *scratch);
 
 uint32_t SparkDeviceChannelDeltaWidth(const SparkDeviceChannelDeltaShape *shape);
-uint64_t SparkDeviceChannelDeltaStateBytes(const SparkDeviceChannelDeltaShape *shape);
-uint64_t SparkDeviceChannelDeltaWindowBytes(const SparkDeviceChannelDeltaShape *shape);
-uint64_t SparkDeviceChannelDeltaKeepBytes(const SparkDeviceChannelDeltaShape *shape, uint32_t rows, uint32_t layers);
+uint64_t DeviceDeltaStateBytes(const SparkDeviceChannelDeltaShape *shape);
+uint64_t DeviceDeltaWindowBytes(const SparkDeviceChannelDeltaShape *shape);
+uint64_t DeviceDeltaKeepBytes(const SparkDeviceChannelDeltaShape *shape, uint32_t rows, uint32_t layers);
 SparkStatus SparkDeviceChannelDeltaBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t layer,
 	const SparkDeviceChannelDeltaShape *shape, SparkDeviceChannelDeltaWeights *bound);
@@ -382,7 +382,7 @@ SparkStatus SparkDeviceChannelDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueu
 	const SparkDeviceChannelDeltaScratch *scratch);
 
 uint32_t SparkDeviceLatentAttentionSlot(const SparkDeviceLatentAttentionShape *shape);
-void SparkDeviceLatentAttentionRopePrepare(const SparkDeviceLatentAttentionShape *shape, uint32_t local_heads,
+void DeviceAttentionRopePrepare(const SparkDeviceLatentAttentionShape *shape, uint32_t local_heads,
 	SparkDeviceLatentAttentionRope *rope);
 SparkStatus SparkDeviceLatentAttentionBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t layer,
@@ -399,7 +399,7 @@ SparkStatus SparkDeviceLatentAttentionAttend(SparkDeviceStage *stage, SparkDevic
 	const SparkDeviceLatentAttentionShape *shape,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceLatentAttentionWeights *weights, uint32_t kv_layer,
 	const SparkDeviceLatentAttentionScratch *scratch, uint32_t first_row, uint32_t rows);
-SparkStatus SparkDeviceLatentAttentionAttendSelected(SparkDeviceStage *stage, SparkDeviceQueue *queue,
+SparkStatus DeviceAttentionAttendSelected(SparkDeviceStage *stage, SparkDeviceQueue *queue,
 	const SparkDeviceLatentAttentionShape *shape,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceLatentAttentionWeights *weights, uint32_t kv_layer,
 	const SparkDeviceLatentAttentionScratch *scratch, const SparkDeviceLatentSelection *selection, SparkTensor partial,
@@ -426,7 +426,7 @@ uint32_t SparkDeviceAttentionKvWidth(const SparkDeviceAttentionShape *shape);
 uint32_t SparkDeviceAttentionFusedWidth(const SparkDeviceAttentionShape *shape);
 uint32_t SparkDeviceAttentionValueWidth(const SparkDeviceAttentionShape *shape);
 uint32_t SparkDeviceAttentionOutputWidth(const SparkDeviceAttentionShape *shape);
-uint32_t SparkDeviceAttentionHeadGateRows(const SparkDeviceAttentionShape *shape, uint32_t degree);
+uint32_t DeviceHeadGateRows(const SparkDeviceAttentionShape *shape, uint32_t degree);
 void SparkDeviceAttentionRopePrepare(const SparkDeviceAttentionShape *shape, SparkDeviceAttentionRope *rope);
 SparkStatus SparkDeviceAttentionBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t layer,
@@ -503,7 +503,7 @@ SparkStatus SparkDeviceResidualNorm(SparkDeviceStage *stage, SparkDeviceQueue *q
 SparkStatus SparkDeviceLinear(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor x, uint32_t x_stride,
 	SparkTensor w, SparkTensor y,
 	uint32_t y_stride, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension);
-SparkStatus SparkDeviceLowRankGateBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+SparkStatus DeviceRankGateBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
 	uint32_t layer, const char *prefix,
 	uint32_t rank, SparkDeviceLowRankGateWeights *bound);
 SparkStatus SparkDeviceLowRankGate(SparkDeviceStage *stage, SparkDeviceQueue *queue, uint32_t rows, uint32_t rank,

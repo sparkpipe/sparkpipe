@@ -401,7 +401,7 @@ typedef struct D41CellMxCodes
 static inline uint64_t D41CellPackBytes(uint32_t groups, uint32_t out_dim, uint32_t in_dim)
 { return (uint64_t)groups * (in_dim / 32u) * (out_dim / 16u) * 17u * 16u; }
 
-static inline int32_t D41CellPackMxfp4(const void *payload, const void *scales, void *cells, uint32_t groups, uint32_t out_dim, uint32_t in_dim, SparkGpuStream stream)
+static inline int32_t DDCellMxfp(const void *payload, const void *scales, void *cells, uint32_t groups, uint32_t out_dim, uint32_t in_dim, SparkGpuStream stream)
 {
 	if ( payload == 0 || scales == 0 || cells == 0 || groups == 0u || out_dim == 0u || in_dim == 0u || (out_dim % 16u) != 0u || (in_dim % 32u) != 0u || (((uintptr_t)cells) & 15u) != 0u )
 		return LM_LAUNCH_ERR_SHAPE;
@@ -436,7 +436,7 @@ static inline int32_t D41MxGemmValidate(const uint8_t *act, const uint8_t *act_s
 	return LM_LAUNCH_OK;
 }
 
-static inline int32_t D41MxGemmLaunchTile(uint32_t id, uint32_t tile_m, uint32_t tile_n, const D41MxGemmDesc *desc,
+static inline int32_t DGemmLaunchTile(uint32_t id, uint32_t tile_m, uint32_t tile_n, const D41MxGemmDesc *desc,
 	uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t grid_cap, SparkGpuStream stream)
 {
 	const uint64_t tiles = (uint64_t)((rows + tile_m - 1u) / tile_m) * ((out_dim + tile_n - 1u) / tile_n) * desc->count;
@@ -465,10 +465,10 @@ static inline int32_t D41MxGemmDispatch(const D41MxGemmDesc *desc, uint16_t *out
 	else if ( t128 >= 2u * sms && (t128 >= 4u * sms || (t128 % sms) == 0u) ) { tm = 128u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_128x128; }
 	else if ( (uint64_t)((rows + 63u) / 64u) * n128 >= 2u * sms ) { tm = 64u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_64x128; }
 	else if ( (uint64_t)((rows + 63u) / 64u) * n64 < sms && rows <= 64u ) { tm = 32u; tn = 32u; id = D41SKL2_d41_mx_gemm_dense_32x32; }
-	return D41MxGemmLaunchTile(id, tm, tn, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	return DGemmLaunchTile(id, tm, tn, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
 }
 
-static inline int32_t D41MxGemmDenseGrid(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
+static inline int32_t DGemmDenseGrid(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
 	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t out_col, uint32_t sms, uint32_t grid_limit, SparkGpuStream stream)
 {
 	const uint32_t stride = out_stride != 0u ? out_stride : out_dim;
@@ -483,7 +483,7 @@ static inline int32_t D41MxGemmDenseGrid(const uint8_t *act, const uint8_t *act_
 
 static inline int32_t D41MxGemmDense(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
 	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t out_col, uint32_t sms, SparkGpuStream stream)
-{ return D41MxGemmDenseGrid(act, act_s, w, ws, out, rows, in_dim, out_dim, out_stride, out_col, sms, sms, stream); }
+{ return DGemmDenseGrid(act, act_s, w, ws, out, rows, in_dim, out_dim, out_stride, out_col, sms, sms, stream); }
 
 static inline int32_t D41MxGemmGrouped(const uint8_t *const *act, const uint8_t *const *act_s, const uint8_t *const *w, const uint8_t *const *ws,
 	const uint32_t *out_col, uint32_t count, uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t sms, SparkGpuStream stream)

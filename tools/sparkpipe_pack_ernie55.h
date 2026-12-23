@@ -38,7 +38,7 @@ static bool er_emit_moe_router(const ErCtx *ctx, const char *lpfx, uint32_t out_
     ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_fc1);
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.latent_norm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.latent_norm", out_l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->moe_latent, 1u, 0u, c->moe_latent, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->moe_latent, 1u, 0u, c->moe_latent, true);
     snprintf(s1, sizeof(s1), "%s.block_sparse_moe.fc2_latent_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.fc2_latent", out_l);
     ErSlice sl_fc2 = { H, c->moe_latent, 0u, H, ctx->rank * lr, lr };
@@ -99,16 +99,16 @@ static bool er_emit_hca_comp(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     bool ok = true;
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.linear_wkv.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_wkv", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, c->hidden, 0u, c->hca_dim);
+    ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, c->hidden, 0u, c->hca_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.linear_wgate.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_wgate", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, c->hidden, 0u, c->hca_dim);
+    ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, c->hidden, 0u, c->hca_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.ape", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_ape", l);
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->swa * c->hca_dim, 0u, c->swa * c->hca_dim, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.compressor.norm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.comp_norm", l);
-    return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
+    return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
 }
 
 static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -125,7 +125,7 @@ static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qa);
     snprintf(s1, sizeof(s1), "%s.self_attn.q_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.q_a_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
     snprintf(s1, sizeof(s1), "%s.self_attn.linear_q_up_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.q_b", l);
     ErSlice sl_qb = { c->heads * c->hca_dim, c->q_lora, h0 * c->hca_dim, lh * c->hca_dim, 0u, c->q_lora };
@@ -136,7 +136,7 @@ static bool er_emit_hca_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_kv);
     snprintf(s1, sizeof(s1), "%s.self_attn.kv_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.kv_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->hca_dim, 1u, 0u, c->hca_dim, true);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.attn_sink", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_sink", l);
     return ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->heads, h0, lh, 0u);
@@ -184,7 +184,7 @@ static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) 
     ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_iq);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.wk.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_k", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, c->hidden, 0u, c->idx_dim);
+    ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, c->hidden, 0u, c->idx_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.k_norm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
@@ -193,11 +193,11 @@ static bool er_emit_dsa_indexer(const ErCtx *ctx, const char *lpfx, uint32_t l) 
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->idx_dim, 0u, c->idx_dim, 0u);
     snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.weights_proj.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
+    ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
     if (ctx->fi) {
         snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.linear_gate.weight", lpfx);
         snprintf(d1, sizeof(d1), "layers.%u.fi_gate", l);
-        ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->fi, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
+        ok = ok && SpBfRowSlice(ctx->w, ctx->fi, s1, d1, c->idx_heads, c->hidden, 0u, c->idx_heads);
         snprintf(s1, sizeof(s1), "%s.self_attn.core_attention.indexer.flashindexer_bias", lpfx);
         snprintf(d1, sizeof(d1), "layers.%u.fi_bias", l);
         ok = ok && SpREmitF(ctx->w, ctx->fi, s1, d1, c->idx_heads, 0u, c->idx_heads, 0u);
@@ -221,7 +221,7 @@ static bool er_emit_dsa_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && er_emit_fp(ctx->w, ctx->ckpt, s1, d1, &sl_qa);
     snprintf(s1, sizeof(s1), "%s.self_attn.q_a_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.q_a_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true);
     snprintf(s1, sizeof(s1), "%s.self_attn.q_b_proj", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.q_b", l);
     ErSlice sl_qb = { c->heads * mla_qk, c->q_lora, h0 * mla_qk, lh * mla_qk, 0u, c->q_lora };
@@ -232,7 +232,7 @@ static bool er_emit_dsa_qkv(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && er_alloc_dsa_kva(ctx->w, ctx->ckpt, s1, d1, kv_dim);
     snprintf(s1, sizeof(s1), "%s.self_attn.kv_a_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.kv_norm", l);
-    return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
+    return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true);
 }
 
 static bool er_emit_dsa_attn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -273,10 +273,10 @@ static bool er_emit_layer_base(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     bool ok = true;
     snprintf(s1, sizeof(s1), "%s.input_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
     snprintf(s1, sizeof(s1), "%s.post_attention_layernorm.weight", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.post_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, H, 1u, 0u, H, true);
     snprintf(s1, sizeof(s1), "%s.self_attention_hyper_connection", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.attn_hc", l);
     ok = ok && er_emit_hc_triplet(ctx->w, ctx->ckpt, s1, d1, hc_flat);
@@ -285,10 +285,10 @@ static bool er_emit_layer_base(const ErCtx *ctx, const char *lpfx, uint32_t l) {
     ok = ok && er_emit_hc_triplet(ctx->w, ctx->ckpt, s1, d1, hc_flat);
     snprintf(s1, sizeof(s1), "%s.self_attn.vha_postmix_U", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.vha_u", l);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
+    ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
     snprintf(s1, sizeof(s1), "%s.self_attn.vha_postmix_V", lpfx);
     snprintf(d1, sizeof(d1), "layers.%u.vha_v", l);
-    return ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
+    return ok && SpBfRowSlice(ctx->w, ctx->ckpt, s1, d1, c->heads, c->vha_rank, h0, lh);
 }
 
 static bool er_emit_dense_ffn(const ErCtx *ctx, const char *lpfx, uint32_t l) {
@@ -332,9 +332,9 @@ static bool er_emit_rank_head(SpRankWriter *w, const ErCtx *base) {
     const SpE55Cfg *c = base->cfg;
     const uint32_t lv = c->vocab / base->tp;
     const uint32_t hc_flat = c->hc_mult * c->hidden;
-    bool ok = SpInk2EmitBf16RowSlice(w, base->ckpt, "model.embed_tokens.weight", "embed", c->vocab, c->hidden,
+    bool ok = SpBfRowSlice(w, base->ckpt, "model.embed_tokens.weight", "embed", c->vocab, c->hidden,
                                      base->rank * lv, lv);
-    ok = ok && SpInk2EmitBf16RowSlice(w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden,
+    ok = ok && SpBfRowSlice(w, base->ckpt, "lm_head.weight", "head", c->vocab, c->hidden,
                                       base->rank * lv, lv);
     ok = ok && SpREmitF(w, base->ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
     ok = ok && er_emit_rope_tables(w, c, true);
@@ -507,24 +507,24 @@ static int32_t SpCmdPackErnie55(int32_t argc, char **argv) {
 static bool er_emit_mtp_head(SpRankWriter *w, const SpCheckpoint *ckpt, const SpE55Cfg *c) {
     const uint32_t hc_flat = c->hc_mult * c->hidden;
     bool ok = er_emit_rope_tables(w, c, false);
-    ok = ok && SpInk2EmitBf16RowSlice(w, ckpt, "model.embed_tokens.weight", "target.embed", c->vocab, c->hidden, 0u,
+    ok = ok && SpBfRowSlice(w, ckpt, "model.embed_tokens.weight", "target.embed", c->vocab, c->hidden, 0u,
                                       c->vocab);
-    ok = ok && SpInk2EmitBf16RowSlice(w, ckpt, "lm_head.weight", "target.head", c->vocab, c->hidden, 0u, c->vocab);
+    ok = ok && SpBfRowSlice(w, ckpt, "lm_head.weight", "target.head", c->vocab, c->hidden, 0u, c->vocab);
     ok = ok && SpREmitF(w, ckpt, "model.lm_head.multimax_ranges", "multimax_ranges", 4u, 0u, 4u, 0u);
     ok = ok && SpREmitF(w, ckpt, "model.lm_head.multimax_ts", "multimax_ts", 4u, 0u, 4u, 0u);
     ErSlice sl_fp = { c->hidden, c->mtp_taps * c->hidden, 0u, c->hidden, 0u, c->mtp_taps * c->hidden };
     ok = ok && er_emit_fp(w, ckpt, "model.mtp.feature_projection", "feature_projection", &sl_fp);
-    ok = ok && SpR1EmitBf16Rows(w, ckpt, "model.mtp.feature_norm.weight", "feature_norm", c->hidden, 1u, 0u, c->hidden,
+    ok = ok && SpEmitBfRows(w, ckpt, "model.mtp.feature_norm.weight", "feature_norm", c->hidden, 1u, 0u, c->hidden,
                                 true);
     ok = ok && SpEmitTranspose(w, ckpt, "model.mtp.mhc_contract.hc_head_fn", "mhc_contract_fn", hc_flat, c->hc_mult,
                                false);
     ok = ok && SpREmitF(w, ckpt, "model.mtp.mhc_contract.hc_head_base", "mhc_contract_base", c->hc_mult, 0u,
                            c->hc_mult, 0u);
     ok = ok && SpREmitF(w, ckpt, "model.mtp.mhc_contract.hc_head_scale", "mhc_contract_scale", 1u, 0u, 1u, 0u);
-    ok = ok && SpR1EmitBf16Rows(w, ckpt, "model.mtp.norm.weight", "final_norm", c->hidden, 1u, 0u, c->hidden, true);
+    ok = ok && SpEmitBfRows(w, ckpt, "model.mtp.norm.weight", "final_norm", c->hidden, 1u, 0u, c->hidden, true);
     ok = ok && SpEmitTranspose(w, ckpt, "model.mtp.markov_head.markov_w1.weight", "markov_w1", c->mtp_markov, c->vocab,
                                true);
-    return ok && SpInk2EmitBf16RowSlice(w, ckpt, "model.mtp.markov_head.markov_w2.weight", "markov_w2", c->vocab,
+    return ok && SpBfRowSlice(w, ckpt, "model.mtp.markov_head.markov_w2.weight", "markov_w2", c->vocab,
                                         c->mtp_markov, 0u, c->vocab);
 }
 
@@ -632,7 +632,7 @@ static bool er_finish_dspark(SpRankWriter *w, const SpE55Cfg *c, bool mxfp4, boo
     return ok;
 }
 
-static int32_t SpCmdPackErnie55Dspark(int32_t argc, char **argv) {
+static int32_t SpCmdErnieDspark(int32_t argc, char **argv) {
     ErCli cli = { NULL, NULL, "ernie55_dspark", 1u, -1 };
     if (!er_parse_dspark_cli(argc, argv, &cli)) {
         fprintf(stderr,

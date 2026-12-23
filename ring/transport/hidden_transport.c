@@ -142,7 +142,7 @@ static void ht_build_eff_ep(const SparkHiddenTransportEndpoint *ep,
     }
     *eff = *ep;
     if (iface != 0 && ht_has_rdma_caps(iface->capability_flags)) {
-        SparkHiddenTransportInitializeSparkHostRdmaEndpoint(eff, ep->hidden_dimension,
+        HiddenHostRdmaEndpoint(eff, ep->hidden_dimension,
             ep->max_active_sequence_count, ep->validated_latency_ns, ep->route_name);
         eff->bytes_per_sequence = ep->bytes_per_sequence;
         eff->max_packet_bytes = ep->max_packet_bytes;
@@ -254,7 +254,7 @@ SparkStatus SparkHiddenTransportValidateEndpoint(const SparkHiddenTransportEndpo
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportConfigureEndpointOpenTimeout(SparkHiddenTransportEndpoint *endpoint,
+SparkStatus HiddenEndpointOpenTimeout(SparkHiddenTransportEndpoint *endpoint,
     uint32_t timeout_milli) {
     if (endpoint == 0 || timeout_milli == 0u) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -367,7 +367,7 @@ SparkStatus SparkHiddenTransportValidatePacket(const SparkHiddenTransportEndpoin
     return ht_check_pkt_bytes(endpoint, packet);
 }
 
-SparkStatus SparkHiddenTransportValidatePacketBatch(const SparkHiddenTransportEndpoint *endpoint,
+SparkStatus HiddenValidatePacketBatch(const SparkHiddenTransportEndpoint *endpoint,
     const SparkHiddenTransportPacket *packets, uint32_t packet_count) {
     uint32_t i;
     if (packets == 0 || packet_count == 0u) {
@@ -568,13 +568,13 @@ SparkStatus SparkHiddenTransportCancel(SparkHiddenTransportSession *session,
     return session->transport_interface.cancel(session->transport_state, packet);
 }
 
-SparkStatus SparkHiddenTransportPostReceiveBatch(SparkHiddenTransportSession *session,
+SparkStatus HiddenPostReceiveBatch(SparkHiddenTransportSession *session,
     SparkHiddenTransportPacket *packets, uint32_t packet_count) {
     SparkStatus status;
     if (session == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    status = SparkHiddenTransportValidatePacketBatch(&session->endpoint, packets, packet_count);
+    status = HiddenValidatePacketBatch(&session->endpoint, packets, packet_count);
     if (status != SPARK_STATUS_OK) {
         return status;
     }
@@ -591,7 +591,7 @@ SparkStatus SparkHiddenTransportSendBatch(SparkHiddenTransportSession *session,
     if (session == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    status = SparkHiddenTransportValidatePacketBatch(&session->endpoint, packets, packet_count);
+    status = HiddenValidatePacketBatch(&session->endpoint, packets, packet_count);
     if (status != SPARK_STATUS_OK) {
         return status;
     }
@@ -625,7 +625,7 @@ SparkStatus SparkHiddenTransportPoll(SparkHiddenTransportSession *session,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportGetPollDescriptors(SparkHiddenTransportSession *session,
+SparkStatus HiddenTransportPollDescriptors(SparkHiddenTransportSession *session,
     SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity,
     uint32_t *descriptor_count_out) {
     SparkStatus status;
@@ -657,24 +657,24 @@ SparkStatus SparkHiddenTransportGetPollDescriptors(SparkHiddenTransportSession *
     return SPARK_STATUS_OK;
 }
 
-void SparkHiddenTransportCompletionQueueInitialize(SparkHiddenTransportCompletionQueue *queue) {
+void HiddenCompletionQueueInitialize(SparkHiddenTransportCompletionQueue *queue) {
     if (queue != 0) {
         memset(queue, 0, sizeof(*queue));
     }
 }
 
-uint32_t SparkHiddenTransportCompletionQueueIsFull(
+uint32_t HiddenQueueIsFull(
     const SparkHiddenTransportCompletionQueue *queue) {
     return queue != 0 && queue->count >= SPARK_HIDDEN_TRANSPORT_COMPLETION_QUEUE_DEPTH;
 }
 
-SparkStatus SparkHiddenTransportCompletionQueuePush(SparkHiddenTransportCompletionQueue *queue,
+SparkStatus HiddenCompletionQueuePush(SparkHiddenTransportCompletionQueue *queue,
     const SparkHiddenTransportCompletion *completion) {
     uint32_t tail;
     if (queue == 0 || completion == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if (SparkHiddenTransportCompletionQueueIsFull(queue) != 0u) {
+    if (HiddenQueueIsFull(queue) != 0u) {
         queue->dropped_count += 1u;
         SPARK_FAIL(SPARK_STATUS_BUSY);
     }
@@ -685,7 +685,7 @@ SparkStatus SparkHiddenTransportCompletionQueuePush(SparkHiddenTransportCompleti
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportCompletionQueuePushPacket(
+SparkStatus HiddenQueuePushPacket(
     SparkHiddenTransportCompletionQueue *queue, const SparkHiddenTransportPacket *packet,
     SparkStatus status, uint64_t service_time_ns) {
     SparkHiddenTransportCompletion completion;
@@ -707,10 +707,10 @@ SparkStatus SparkHiddenTransportCompletionQueuePushPacket(
     completion.token_index = packet->token_index;
     completion.transfer_bytes = transfer_bytes;
     completion.service_time_ns = service_time_ns;
-    return SparkHiddenTransportCompletionQueuePush(queue, &completion);
+    return HiddenCompletionQueuePush(queue, &completion);
 }
 
-SparkStatus SparkHiddenTransportCompletionQueuePop(SparkHiddenTransportCompletionQueue *queue,
+SparkStatus HiddenCompletionQueuePop(SparkHiddenTransportCompletionQueue *queue,
     SparkHiddenTransportCompletion *completion) {
     if (queue == 0 || completion == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -733,7 +733,7 @@ static SparkStatus ht_ring_push(HtRingState *state, const SparkHiddenTransportPa
     if (state == 0 || packet == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    return SparkHiddenTransportCompletionQueuePushPacket(&state->completion_queue, packet,
+    return HiddenQueuePushPacket(&state->completion_queue, packet,
         packet_status, state->endpoint.validated_latency_ns);
 }
 
@@ -831,10 +831,10 @@ static SparkStatus ht_ring_poll(void *transport_state, SparkHiddenTransportCompl
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     state = (HtRingState *)transport_state;
-    return SparkHiddenTransportCompletionQueuePop(&state->completion_queue, completion);
+    return HiddenCompletionQueuePop(&state->completion_queue, completion);
 }
 
-SparkStatus SparkHiddenTransportPersistentRingGetInterface(
+SparkStatus HiddenPersistentRingInterface(
     SparkHiddenTransportInterface *transport_interface) {
     if (transport_interface == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -854,7 +854,7 @@ SparkStatus SparkHiddenTransportPersistentRingGetInterface(
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportPersistentRingGetStatistics(SparkHiddenTransportSession *session,
+SparkStatus HiddenPersistentRingStatistics(SparkHiddenTransportSession *session,
     SparkHiddenTransportPersistentRingStatistics *statistics) {
     HtRingState *state;
     if (session == 0 || statistics == 0 || session->transport_state == 0) {
@@ -931,7 +931,7 @@ static SparkStatus ht_rdma_preflight(const SparkHiddenTransportEndpoint *ep,
     return SPARK_STATUS_OK;
 }
 
-void SparkHiddenTransportInitializeSparkHostRdmaEndpoint(SparkHiddenTransportEndpoint *endpoint,
+void HiddenHostRdmaEndpoint(SparkHiddenTransportEndpoint *endpoint,
     uint32_t hidden_dimension, uint32_t max_active_sequence_count, uint64_t validated_latency_ns,
     const char *route_name) {
     HtRdmaSpec spec = {
@@ -945,14 +945,14 @@ void SparkHiddenTransportInitializeSparkHostRdmaEndpoint(SparkHiddenTransportEnd
     ht_init_rdma_ep(endpoint, &spec);
 }
 
-SparkStatus SparkHiddenTransportValidateSparkHostRdmaEndpoint(
+SparkStatus HiddenTransportRdmaEndpoint(
     const SparkHiddenTransportEndpoint *endpoint) {
     return ht_check_rdma_ep(endpoint,
         SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,
         SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS);
 }
 
-SparkStatus SparkHiddenTransportSparkHostRdmaVerbsPreflight(
+SparkStatus HiddenRdmaVerbsPreflight(
     const SparkHiddenTransportEndpoint *endpoint, const char *infiniband_sysfs_path) {
     return ht_rdma_preflight(endpoint, infiniband_sysfs_path,
         SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,

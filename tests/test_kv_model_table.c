@@ -109,7 +109,7 @@ static void SparkTestBackendInitializesFromTable(void)
 	assert(page_store.abi_version == SPARK_KV_PAGE_STORE_ABI_VERSION);
 	assert(SparkKvCacheArenaAcquireBlock(&arena,&block) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockResident(&arena,block) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaResolveBlock(&arena,block,&view) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&arena,block,&view) == SPARK_STATUS_OK);
 	assert(view.key_device_address == (uintptr_t)0x100000000ull);
 	assert((view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
 	SparkKvPageStoreDestroy(&page_store);

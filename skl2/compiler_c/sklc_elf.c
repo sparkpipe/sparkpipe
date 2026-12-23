@@ -177,7 +177,7 @@ static void nvinfo_hdr(Skl2Buf *b, uint8_t fmt, uint8_t attr, uint16_t val)
 {
     skl2_push_byte(b, fmt);
     skl2_push_byte(b, attr);
-    skl_2_push_u_16(b, val);
+    skl_2_push_half(b, val);
 }
 
 static void nvinfo_byte(Skl2Buf *b, uint8_t attr, uint8_t val)
@@ -203,7 +203,7 @@ static void nvinfo_u32s(Skl2Buf *b, uint8_t attr, const uint32_t *vals, size_t n
     }
     nvinfo_hdr(b, 4u, attr, (uint16_t)(n * 4u));
     for (size_t i = 0u; i < n; ++i) {
-        skl_2_push_u_32(b, vals[i]);
+        skl_2_push_word(b, vals[i]);
     }
 }
 
@@ -220,18 +220,18 @@ static void nvinfo_2u32(Skl2Buf *b, uint8_t attr, uint32_t a, uint32_t c)
 
 static void push_insn(Skl2Buf *b, Skl2Insn in)
 {
-    skl_2_push_u_64(b, in.lo);
-    skl_2_push_u_64(b, in.hi);
+    skl_2_push_wide(b, in.lo);
+    skl_2_push_wide(b, in.hi);
 }
 
 static void push_sym(Skl2Buf *b, const ElfSymSpec *sym)
 {
-    skl_2_push_u_32(b, sym->name);
+    skl_2_push_word(b, sym->name);
     skl2_push_byte(b, sym->info);
     skl2_push_byte(b, sym->other);
-    skl_2_push_u_16(b, sym->shndx);
-    skl_2_push_u_64(b, sym->val);
-    skl_2_push_u_64(b, sym->sz);
+    skl_2_push_half(b, sym->shndx);
+    skl_2_push_wide(b, sym->val);
+    skl_2_push_wide(b, sym->sz);
 }
 
 static void push_shdr(Skl2Buf *b, const ElfSec *sec)
@@ -240,28 +240,28 @@ static void push_shdr(Skl2Buf *b, const ElfSec *sec)
         skl2_buf_push_zeros(b, ELF_SHDR_SIZE);
         return;
     }
-    skl_2_push_u_32(b, sec->name_off);
-    skl_2_push_u_32(b, sec->type);
-    skl_2_push_u_64(b, sec->flags);
-    skl_2_push_u_64(b, 0u);
-    skl_2_push_u_64(b, sec->offset);
-    skl_2_push_u_64(b, sec->size);
-    skl_2_push_u_32(b, sec->link);
-    skl_2_push_u_32(b, sec->info);
-    skl_2_push_u_64(b, sec->align);
-    skl_2_push_u_64(b, sec->entsize);
+    skl_2_push_word(b, sec->name_off);
+    skl_2_push_word(b, sec->type);
+    skl_2_push_wide(b, sec->flags);
+    skl_2_push_wide(b, 0u);
+    skl_2_push_wide(b, sec->offset);
+    skl_2_push_wide(b, sec->size);
+    skl_2_push_word(b, sec->link);
+    skl_2_push_word(b, sec->info);
+    skl_2_push_wide(b, sec->align);
+    skl_2_push_wide(b, sec->entsize);
 }
 
 static void push_phdr(Skl2Buf *b, const ElfPhdrSpec *ph)
 {
-    skl_2_push_u_32(b, ph->ptype);
-    skl_2_push_u_32(b, ph->pflags);
-    skl_2_push_u_64(b, ph->poff);
-    skl_2_push_u_64(b, 0u);
-    skl_2_push_u_64(b, 0u);
-    skl_2_push_u_64(b, ph->filesz);
-    skl_2_push_u_64(b, ph->memsz);
-    skl_2_push_u_64(b, ph->palign);
+    skl_2_push_word(b, ph->ptype);
+    skl_2_push_word(b, ph->pflags);
+    skl_2_push_wide(b, ph->poff);
+    skl_2_push_wide(b, 0u);
+    skl_2_push_wide(b, 0u);
+    skl_2_push_wide(b, ph->filesz);
+    skl_2_push_wide(b, ph->memsz);
+    skl_2_push_wide(b, ph->palign);
 }
 
 int32_t sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm)
@@ -309,9 +309,9 @@ int32_t sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_c
 static void push_nv_note(Skl2Buf *out, uint32_t type, const void *desc, size_t dlen)
 {
     static const char kVendor[12] = "NVIDIA Corp";
-    skl_2_push_u_32(out, (uint32_t)sizeof(kVendor));
-    skl_2_push_u_32(out, (uint32_t)dlen);
-    skl_2_push_u_32(out, type);
+    skl_2_push_word(out, (uint32_t)sizeof(kVendor));
+    skl_2_push_word(out, (uint32_t)dlen);
+    skl_2_push_word(out, type);
     skl2_buf_push(out, kVendor, sizeof(kVendor));
     skl2_buf_push(out, desc, dlen);
 }
@@ -333,10 +333,10 @@ static void build_tkinfo_note(const char *canon_arch, Skl2Buf *out)
     for (size_t i = 0u; i < 4u; ++i) {
         lens[i] = strlen(strs[i]) + 1u;
     }
-    skl_2_push_u_32(&desc, 2u);
-    skl_2_push_u_32(&desc, 0u);
+    skl_2_push_word(&desc, 2u);
+    skl_2_push_word(&desc, 0u);
     for (size_t i = 0u; i < 4u; ++i) {
-        skl_2_push_u_32(&desc, off);
+        skl_2_push_word(&desc, off);
         off += (uint32_t)lens[i];
     }
     skl2_push_byte(&desc, 0u);
@@ -354,9 +354,9 @@ static void build_cuinfo_note(uint32_t sm_num, Skl2Buf *out)
 {
     Skl2Buf desc;
     skl2_buf_init(&desc);
-    skl_2_push_u_16(&desc, 2u);
-    skl_2_push_u_16(&desc, (uint16_t)sm_num);
-    skl_2_push_u_32(&desc, 130u);
+    skl_2_push_half(&desc, 2u);
+    skl_2_push_half(&desc, (uint16_t)sm_num);
+    skl_2_push_word(&desc, 130u);
     push_nv_note(out, 1000u, desc.data, desc.len);
     skl2_buf_free(&desc);
 }
@@ -564,10 +564,10 @@ static void emit_kernel_param_nvinfo(const Skl2KernelImage *k, Skl2Buf *info_k)
         uint32_t is_ptr = strcmp(pm->kind, "ptr") == 0 ? 5u : 0u;
         uint32_t fw = ((pm->bytes & 0x3FFFu) << 18u) | (0x1Fu << 12u) | ((is_ptr & 0xFu) << 8u);
         nvinfo_hdr(info_k, 4u, 0x17u, 12u);
-        skl_2_push_u_32(info_k, 0u);
-        skl_2_push_u_16(info_k, (uint16_t)ord);
-        skl_2_push_u_16(info_k, (uint16_t)pm->offset);
-        skl_2_push_u_32(info_k, fw);
+        skl_2_push_word(info_k, 0u);
+        skl_2_push_half(info_k, (uint16_t)ord);
+        skl_2_push_half(info_k, (uint16_t)pm->offset);
+        skl_2_push_word(info_k, fw);
     }
 }
 
@@ -603,9 +603,9 @@ static void emit_kernel_nvinfo(CubinBuildCtx *ctx, const PrepKernel *pk)
     nvinfo_u32s(&info_k, 0x05u, mt, 3u);
     nvinfo_hword(&info_k, 0x19u, (uint16_t)k->param_bytes);
     nvinfo_hdr(&info_k, 4u, 0x0Au, 8u);
-    skl_2_push_u_32(&info_k, pk->const0_sym);
-    skl_2_push_u_16(&info_k, (uint16_t)ISA_C0_PARAM_BASE);
-    skl_2_push_u_16(&info_k, (uint16_t)k->param_bytes);
+    skl_2_push_word(&info_k, pk->const0_sym);
+    skl_2_push_half(&info_k, (uint16_t)ISA_C0_PARAM_BASE);
+    skl_2_push_half(&info_k, (uint16_t)k->param_bytes);
     nvinfo_u32(&info_k, 0x36u, 0u);
     sec_set(&ctx->secs[pk->info_k_idx - 1u], &info_k);
     skl2_buf_free(&info_k);
@@ -718,19 +718,19 @@ static void write_cubin_binary(CubinBuildCtx *ctx, Skl2Buf *out_cubin)
     Skl2Buf ehdr;
     skl2_buf_init(&ehdr);
     skl2_buf_push(&ehdr, kIdent, sizeof(kIdent));
-    skl_2_push_u_16(&ehdr, ELF_ET_EXEC);
-    skl_2_push_u_16(&ehdr, ELF_EM_CUDA);
-    skl_2_push_u_32(&ehdr, 1u);
-    skl_2_push_u_64(&ehdr, 0u);
-    skl_2_push_u_64(&ehdr, (uint64_t)phoff);
-    skl_2_push_u_64(&ehdr, (uint64_t)shoff);
-    skl_2_push_u_32(&ehdr, ctx->e_flags);
-    skl_2_push_u_16(&ehdr, ELF_EHDR_SIZE);
-    skl_2_push_u_16(&ehdr, ELF_PHDR_SIZE);
-    skl_2_push_u_16(&ehdr, phnum);
-    skl_2_push_u_16(&ehdr, ELF_SHDR_SIZE);
-    skl_2_push_u_16(&ehdr, (uint16_t)(ctx->slen + 1u));
-    skl_2_push_u_16(&ehdr, (uint16_t)ctx->shstr_idx);
+    skl_2_push_half(&ehdr, ELF_ET_EXEC);
+    skl_2_push_half(&ehdr, ELF_EM_CUDA);
+    skl_2_push_word(&ehdr, 1u);
+    skl_2_push_wide(&ehdr, 0u);
+    skl_2_push_wide(&ehdr, (uint64_t)phoff);
+    skl_2_push_wide(&ehdr, (uint64_t)shoff);
+    skl_2_push_word(&ehdr, ctx->e_flags);
+    skl_2_push_half(&ehdr, ELF_EHDR_SIZE);
+    skl_2_push_half(&ehdr, ELF_PHDR_SIZE);
+    skl_2_push_half(&ehdr, phnum);
+    skl_2_push_half(&ehdr, ELF_SHDR_SIZE);
+    skl_2_push_half(&ehdr, (uint16_t)(ctx->slen + 1u));
+    skl_2_push_half(&ehdr, (uint16_t)ctx->shstr_idx);
     memcpy(out_cubin->data, ehdr.data, ehdr.len);
     skl2_buf_free(&ehdr);
 }
@@ -909,16 +909,16 @@ void sklc_emit_bundle(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     static const uint8_t kMagic[SPARK_SKL2_BUNDLE_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
     size_t base_off = out_bundle->len;
     skl2_buf_push(out_bundle, kMagic, sizeof(kMagic));
-    skl_2_push_u_32(out_bundle, SPARK_SKL2_BUNDLE_VERSION);
-    skl_2_push_u_32(out_bundle, (uint32_t)sizeof(SparkSkl2BundleHeader));
+    skl_2_push_word(out_bundle, SPARK_SKL2_BUNDLE_VERSION);
+    skl_2_push_word(out_bundle, (uint32_t)sizeof(SparkSkl2BundleHeader));
     push_checked_str(err, out_bundle, canon, SPARK_SKL2_BUNDLE_ARCH_LEN);
     push_checked_str(err, out_bundle, prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
     push_checked_str(err, out_bundle, prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
     skl2_buf_push_zeros(out_bundle, SPARK_SHA256_DIGEST_BYTES);
-    skl_2_push_u_32(out_bundle, (uint32_t)count);
-    skl_2_push_u_32(out_bundle, (uint32_t)kt.len);
-    skl_2_push_u_64(out_bundle, (uint64_t)manifest_len + 1u);
-    skl_2_push_u_64(out_bundle, (uint64_t)cubin_len);
+    skl_2_push_word(out_bundle, (uint32_t)count);
+    skl_2_push_word(out_bundle, (uint32_t)kt.len);
+    skl_2_push_wide(out_bundle, (uint64_t)manifest_len + 1u);
+    skl_2_push_wide(out_bundle, (uint64_t)cubin_len);
     skl2_buf_push(out_bundle, kt.data, kt.len);
     skl2_buf_push(out_bundle, manifest, manifest_len);
     skl2_push_byte(out_bundle, 0u);

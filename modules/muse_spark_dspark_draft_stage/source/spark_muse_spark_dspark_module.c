@@ -182,7 +182,7 @@ static SparkStatus MsDsWeights(MsDsState *st, const char *path)
 			{"add_attn.gate", MSDS_HIDDEN, &w->add_attn_gate_raw},
 			{"add_ffn.gate", MSDS_HIDDEN, &w->add_ffn_gate_raw},
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "muse spark dspark", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "muse spark dspark", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 		w->attn_res_ab = st->res_ab_pool + (uint64_t)(4u * l) * MSDS_HIDDEN;
 		w->ffn_res_ab = st->res_ab_pool + (uint64_t)(4u * l + 2u) * MSDS_HIDDEN;
 		if ( s == SPARK_STATUS_OK ) s = MsDsPrecomputeGate(w->add_attn_gate_raw, w->attn_res_ab, st->stream);
@@ -207,7 +207,7 @@ static SparkStatus MsDsScratch(MsDsState *st, uint64_t ctx_b)
 		!DSPARK_DEVICE(f->partials, (uint64_t)MSDS_HEADS * MSDS_SPLITS * MSDS_BLOCK * (MSDS_HEAD_DIM + 2u)) || !DSPARK_DEVICE(f->attended, MSDS_BLOCK * MSDS_Q_WIDTH) ||
 		!DSPARK_DEVICE(f->projected, MSDS_BLOCK * MSDS_HIDDEN) || !DSPARK_DEVICE(f->gate, (uint64_t)MSDS_BLOCK * MSDS_MLP) || !DSPARK_DEVICE(f->up, (uint64_t)MSDS_BLOCK * MSDS_MLP) ||
 		!DSPARK_DEVICE(f->act, (uint64_t)MSDS_BLOCK * MSDS_MLP) || !DSPARK_DEVICE(f->mlp, MSDS_BLOCK * MSDS_HIDDEN) || !DSPARK_DEVICE(f->y, MSDS_BLOCK * MSDS_HIDDEN) ||
-		!DSPARK_DEVICE(f->logits, (uint64_t)MSDS_BLOCK * MSDS_VOCAB) || SparkDrafterTopkBf16Alloc(&f->topk_ws, MSDS_BLOCK) != SPARK_STATUS_OK ||
+		!DSPARK_DEVICE(f->logits, (uint64_t)MSDS_BLOCK * MSDS_VOCAB) || DrafterTopkBfAlloc(&f->topk_ws, MSDS_BLOCK) != SPARK_STATUS_OK ||
 		!DSPARK_DEVICE(f->candidates, MSDS_BLOCK * MSDS_CANDIDATES) || !DSPARK_DEVICE(f->markov_row, MSDS_BRANCHES * MSDS_CANDIDATES) )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	st->multiprocessors = (uint32_t)mps;
@@ -304,7 +304,7 @@ static SparkStatus MsDsHeads(MsDsState *st, uint32_t bsteps, uint32_t tree_en)
 	MsDsForward *f = &st->forward; const SparkGpuStream sm = st->stream;
 	const float sc_div = MSDS_OUTPUT_MULT / st->softcap;
 	SparkStatus s = DsparkGemm(st->head, f->y, f->logits, MSDS_BLOCK, MSDS_HIDDEN, MSDS_VOCAB, st->multiprocessors, sm);
-	if ( s == SPARK_STATUS_OK ) s = SparkDrafterTopkBf16Launch(f->logits, MSDS_BLOCK, MSDS_VOCAB, MSDS_CANDIDATES, &f->topk_ws, f->candidates, sm);
+	if ( s == SPARK_STATUS_OK ) s = DrafterTopkBfLaunch(f->logits, MSDS_BLOCK, MSDS_VOCAB, MSDS_CANDIDATES, &f->topk_ws, f->candidates, sm);
 	if ( s != SPARK_STATUS_OK ) return s;
 	for ( uint32_t step = 0u; step < MSDS_BLOCK; step++ )
 		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_markov_row_256, MSDS_CANDIDATES / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(f->picks->tokens), DA_P(0), DA_P(f->candidates), DA_P(f->logits), DA_P(st->markov_w1), DA_P(st->markov_w2), DA_P(f->markov_row), DA_U32(step), DA_U32(MSDS_VOCAB), DA_U32(MSDS_MARKOV), DA_U32(MSDS_CANDIDATES), DA_U32(0u)) != SPARK_GPU_SUCCESS ||
@@ -348,7 +348,7 @@ static SparkStatus MsDsReplayCb(void *o) { MsDsReplayCtx *rc = (MsDsReplayCtx *)
 static SparkStatus MsDsPropose(void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
 	MsDsState *st = (MsDsState *)o; DsparkRingSequence *seq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, req->position > MSDS_SLIDING - 1u ? req->position - (MSDS_SLIDING - 1u) : 0u, MSDS_BLOCK, cap, st->stream, MsDsCopyCb, st, &seq, &plan, count);
+	SparkStatus s = DraftProposeRingBegin(&st->ring, req, req->position > MSDS_SLIDING - 1u ? req->position - (MSDS_SLIDING - 1u) : 0u, MSDS_BLOCK, cap, st->stream, MsDsCopyCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t bsteps = plan.tree != 0u ? (plan.drafts < MSDS_BRANCH_LEN ? plan.drafts : MSDS_BRANCH_LEN) : 0u;
 	s = MsDsPrepare(st, seq, req->anchor_token_id, req->position, plan.checked, &req->sampling, plan.drafts, &spl);

@@ -63,7 +63,7 @@ SparkStatus SparkNvrmBank0Build(const SparkNvrmCubinKernel *kernel, uint64_t sha
 	uint64_t local_window, const uint32_t grid[3], const uint32_t block[3], const uint32_t cluster[3],
 	const void *arguments, uint32_t argument_bytes, uint8_t *bank, uint64_t bank_address,
 	uint32_t bank_bytes, const char *owner);
-int32_t SparkNvrmBank0WordClaimed(uint32_t word);
+int32_t NvrmBankWordClaimed(uint32_t word);
 
 #ifdef __cplusplus
 }

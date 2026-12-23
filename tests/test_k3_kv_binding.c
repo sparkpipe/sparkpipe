@@ -239,10 +239,10 @@ static void TestK3PrefillDecodeRelease(void)
 	WorkPublish(&work, 4u, 0x90u);
 	WorkRows(&work, 0u, 0u, 4u);
 	assert(Run(state, &work) == SPARK_STATUS_OK && test_dispatch_rows == 4u && COMPLETIONS == 1u && LAST.accepted_token_count == 4u);
-	assert(atomic_load(&state->kv.lane_next_positions[0]) == 4u && SparkStageKvBindingResidentCount(&state->kv) == 1u);
+	assert(atomic_load(&state->kv.lane_next_positions[0]) == 4u && SparkStageBindingResidentCount(&state->kv) == 1u);
 	assert(state->kv.lanes[0].phase == SPARK_KV_LANE_TRANSACTION_EMPTY && state->kv.page_cache.published_page_count == 1u);
 	assert(atomic_load(&state->lane_states[0]) == SPARK_STAGE_MODULE_SLOT_FREE);
-	SparkStageKvBindingTakeRecurrentCounters(&state->kv, &counters);
+	KvTakeRecurrentCounters(&state->kv, &counters);
 	assert(counters.captures == 1u && counters.capture_bytes == TEST_K3_RECURRENT_BYTES && test_recurrent_to_buffer == 1u);
 	WorkInit(&work, SPARK_MODEL_SERVING_WORK_KIND_DECODE);
 	WorkLane(&work, 1u, 0u, 4u, 5u);
@@ -256,7 +256,7 @@ static void TestK3PrefillDecodeRelease(void)
 	assert(atomic_load(&state->kv.lane_next_positions[0]) == 5u && atomic_load(&state->lane_states[0]) == SPARK_STAGE_MODULE_SLOT_FREE);
 	test_reset_calls = 0u;
 	Release(state, 1u, 0u);
-	assert(test_reset_calls == 1u && test_reset_count == 1u && test_reset_slots[0] == 0u && SparkStageKvBindingResidentCount(&state->kv) == 0u);
+	assert(test_reset_calls == 1u && test_reset_count == 1u && test_reset_slots[0] == 0u && SparkStageBindingResidentCount(&state->kv) == 0u);
 	test_dispatch_status = SPARK_STATUS_IO_ERROR;
 	WorkInit(&work, SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	WorkLane(&work, 5u, 3u, 0u, 2u);
@@ -264,9 +264,9 @@ static void TestK3PrefillDecodeRelease(void)
 	assert(Run(state, &work) == SPARK_STATUS_IO_ERROR && COMPLETIONS == 3u);
 	test_dispatch_status = SPARK_STATUS_OK;
 	assert(state->kv.lanes[3].phase == SPARK_KV_LANE_TRANSACTION_EMPTY && atomic_load(&state->kv.lane_bound[3]) == 0u);
-	assert(SparkStageKvBindingResidentCount(&state->kv) == 0u && atomic_load(&state->lane_states[3]) == SPARK_STAGE_MODULE_SLOT_FREE);
+	assert(SparkStageBindingResidentCount(&state->kv) == 0u && atomic_load(&state->lane_states[3]) == SPARK_STAGE_MODULE_SLOT_FREE);
 	Release(state, 5u, 3u);
-	assert(state->kv.lanes[3].phase == SPARK_KV_LANE_TRANSACTION_EMPTY && SparkStageKvBindingResidentCount(&state->kv) == 0u);
+	assert(state->kv.lanes[3].phase == SPARK_KV_LANE_TRANSACTION_EMPTY && SparkStageBindingResidentCount(&state->kv) == 0u);
 	assert(test_check_calls >= 2u);
 	test_check_status = SPARK_STATUS_INTERNAL_ERROR;
 	dispatches = test_dispatch_calls;
@@ -276,7 +276,7 @@ static void TestK3PrefillDecodeRelease(void)
 	assert(Run(state, &work) == SPARK_STATUS_INTERNAL_ERROR && test_dispatch_calls == dispatches + 1u && COMPLETIONS == 4u);
 	test_check_status = SPARK_STATUS_OK;
 	assert(state->kv.lanes[3].phase == SPARK_KV_LANE_TRANSACTION_EMPTY && atomic_load(&state->kv.lane_bound[3]) == 0u);
-	assert(SparkStageKvBindingResidentCount(&state->kv) == 0u && atomic_load(&state->lane_states[3]) == SPARK_STAGE_MODULE_SLOT_FREE);
+	assert(SparkStageBindingResidentCount(&state->kv) == 0u && atomic_load(&state->lane_states[3]) == SPARK_STAGE_MODULE_SLOT_FREE);
 	Release(state, 6u, 3u);
 	Close(state);
 	printf("K3 on the KV binding: prefill publishes and captures KDA state, decode continues, a position jump, a failed run or a failed model check binds nothing, release resets the slot and succeeds after a failed run: ok\n");
@@ -297,7 +297,7 @@ static void TestK3PrefixRestore(void)
 	WorkRows(&work, 0u, 0u, 4u);
 	assert(Run(state, &work) == SPARK_STATUS_OK);
 	Release(state, 1u, 0u);
-	SparkStageKvBindingTakeRecurrentCounters(&state->kv, &counters);
+	KvTakeRecurrentCounters(&state->kv, &counters);
 	WorkInit(&work, SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	WorkLane(&work, 2u, 1u, 4u, 5u);
 	WorkPrefix(&work, 4u, 0x91u);
@@ -309,7 +309,7 @@ static void TestK3PrefixRestore(void)
 	assert(StageServingSubmit(state, &work.submission) == SPARK_STATUS_OK);
 	assert(memcmp(test_recurrent_lanes[1], test_recurrent_lanes[0], TEST_K3_RECURRENT_BYTES) == 0 && test_recurrent_from_buffer >= 1u);
 	assert(atomic_load(&state->kv.lane_next_positions[1]) == 5u);
-	SparkStageKvBindingTakeRecurrentCounters(&state->kv, &counters);
+	KvTakeRecurrentCounters(&state->kv, &counters);
 	assert(counters.restores == 1u && counters.restore_bytes == TEST_K3_RECURRENT_BYTES);
 	published = state->kv.page_cache.published_page_count;
 	WorkInit(&work, SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH);
@@ -318,7 +318,7 @@ static void TestK3PrefixRestore(void)
 	work.submission.tokens_per_sequence = 0u;
 	assert(Run(state, &work) == SPARK_STATUS_OK && LAST.accepted_token_count == 0u);
 	assert(state->kv.page_cache.published_page_count > published);
-	SparkStageKvBindingTakeRecurrentCounters(&state->kv, &counters);
+	KvTakeRecurrentCounters(&state->kv, &counters);
 	assert(counters.captures == 1u);
 	Close(state);
 	printf("K3 on the KV binding: a prefix hit on another slot restores the captured KDA state at claim, and a publish-only frame publishes and records: ok\n");
@@ -331,10 +331,10 @@ static void TestK3Reset(void)
 	WorkInit(&work, SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	WorkLane(&work, 1u, 2u, 0u, 3u);
 	WorkRows(&work, 0u, 0u, 3u);
-	assert(Run(state, &work) == SPARK_STATUS_OK && SparkStageKvBindingResidentCount(&state->kv) == 1u);
+	assert(Run(state, &work) == SPARK_STATUS_OK && SparkStageBindingResidentCount(&state->kv) == 1u);
 	test_reset_calls = 0u;
 	assert(StageServingReset(state, 2u) == SPARK_STATUS_OK);
-	assert(test_reset_calls == 1u && test_reset_count == 4u && SparkStageKvBindingResidentCount(&state->kv) == 0u);
+	assert(test_reset_calls == 1u && test_reset_count == 4u && SparkStageBindingResidentCount(&state->kv) == 0u);
 	assert(state->kv.reset_generation == 2u && atomic_load(&state->reset_generation) == 2u);
 	assert(StageServingReset(state, 2u) == SPARK_STATUS_VALIDATION_FAILED && test_reset_calls == 1u);
 	WorkInit(&work, SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
@@ -342,7 +342,7 @@ static void TestK3Reset(void)
 	WorkRows(&work, 0u, 0u, 2u);
 	assert(StageServingSubmit(state, &work.submission) == SPARK_STATUS_INVALID_ARGUMENT);
 	work.submission.control_generation = 2u;
-	assert(Run(state, &work) == SPARK_STATUS_OK && SparkStageKvBindingResidentCount(&state->kv) == 1u);
+	assert(Run(state, &work) == SPARK_STATUS_OK && SparkStageBindingResidentCount(&state->kv) == 1u);
 	Close(state);
 	printf("K3 on the KV binding: reset clears every slot's KDA state and the binding, refuses a repeated generation, and stale submissions are refused: ok\n");
 }

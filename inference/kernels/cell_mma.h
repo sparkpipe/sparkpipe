@@ -81,5 +81,5 @@ static inline int32_t LmStridedExpertsC(LmWeightFormat fmt, const void *w, LmSca
 		SparkGpuArgP(w), SparkGpuArgP(act), SparkGpuArgP(ob), SparkGpuArgP(0), SparkGpuArgP(0), SparkGpuArgP(sc.data), SparkGpuArgP(sc.global_data), SparkGpuArgP(gro), SparkGpuArgP(ap != 0u ? (const uint32_t *)0 : rst), SparkGpuArgP(0),
 		SparkGpuWord(wc), SparkGpuWord((uint32_t)sc.group_stride_entries), SparkGpuWord((uint32_t)sc.row_group_stride_entries), SparkGpuWord(1u), SparkGpuWord(1u | (sl << 8u)), SparkGpuWord(gr), SparkGpuWord(0xffffffffu), SparkGpuWord(k), SparkGpuWord(n), SparkGpuWord(n), SparkGpuWord(0u)
 	};
-	LmLinearSkl2CheckGemmArgs(ga, 21u); return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), (n + 63u) / 64u, gr, sl, 128u, 1u, 0u, sm, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	LmCheckGemmArgs(ga, 21u); return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), (n + 63u) / 64u, gr, sl, 128u, 1u, 0u, sm, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }

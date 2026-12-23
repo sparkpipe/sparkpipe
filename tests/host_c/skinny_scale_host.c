@@ -72,7 +72,7 @@ int main(void)
 
 	HostExpect("mxfp4 experts with ue8m0 scales", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 1);
 	HostExpect("mxfp4 grouped with ue8m0 scales", HostGrouped(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 1);
-	HostExpect("nvfp4 experts with ue4m3 and f32 global scales", HostExperts(LM_FMT_NVFP4, LmScaleTensorBlockUe4m3F32Global(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u)), 1);
+	HostExpect("nvfp4 experts with ue4m3 and f32 global scales", HostExperts(LM_FMT_NVFP4, LmMFGlobal(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u)), 1);
 	HostExpect("bf16 dense with no scales", HostBf16(LmScaleTensorNone()), 1);
 
 	HostExpect("mxfp4 experts with the scale tensor missing", HostExperts(LM_FMT_MXFP4, LmScaleTensorNone()), 0);
@@ -83,7 +83,7 @@ int main(void)
 	HostExpect("mxfp4 experts with fewer scale rows than outputs", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT / 2u, HOST_INPUT, 1u, 32u)), 0);
 	HostExpect("mxfp4 experts with scales covering half the input", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT / 2u, 1u, 32u)), 0);
 	HostExpect("bf16 dense with a scale tensor it would ignore", HostBf16(LmScaleTensorBlockUe8m0(host_block_scale, 1u, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 0);
-	scale = LmScaleTensorBlockUe4m3F32Global(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u);
+	scale = LmMFGlobal(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u);
 	scale.global_data = 0;
 	HostExpect("nvfp4 experts with a null global scale", HostExperts(LM_FMT_NVFP4, scale), 0);
 	{

@@ -131,7 +131,7 @@ static SparkStatus RunnerRound(void *context, SparkDeviceQueue *queue, uint32_t 
 	const SparkTensor out = { .range = destination, .bytes = full_bytes };
 	if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 ) return(OpsRankMaxU(runner->ops,queue,lanes,out,degree,rows));
 	if ( wide != 0u ) return(OpsRankSumF(runner->ops,queue,lanes,out,degree,elements));
-	return(SparkOpsRankSumBf16(runner->ops,queue,lanes,out,degree,lane_bytes / 2u));
+	return(OpsRankSumBf(runner->ops,queue,lanes,out,degree,lane_bytes / 2u));
 }
 
 static uint32_t RunnerPublished(void *context) { (void)context; return(0u); }
@@ -170,7 +170,7 @@ static SparkStatus RunnerPackRecord(SparkDeviceStageRunner *runner)
 		if ( strcmp(hex,expected) != 0 ) return(RunnerFail(SPARK_STATUS_HASH_MISMATCH,"the pack bytes do not match its .sha256 record"));
 	}
 	memcpy(runner->info.pack_sha256,expected,sizeof(runner->info.pack_sha256));
-	return(SparkSha256HexToDigest(expected,runner->device_weights.pack_sha256));
+	return(ShaShaHexDigest(expected,runner->device_weights.pack_sha256));
 }
 
 static SparkStatus RunnerMapPack(SparkDeviceStageRunner *runner)

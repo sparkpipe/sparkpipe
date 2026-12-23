@@ -55,7 +55,7 @@ static inline int32_t ShardViewInitC(LmKvShardView *view, uint32_t page_slots, u
 		access_error);
 }
 
-static inline int32_t LmKvShardGatherViewWindow(LmKvShardGatherView *view, uint32_t key_begin, uint32_t key_end)
+static inline int32_t LmGatherViewWindow(LmKvShardGatherView *view, uint32_t key_begin, uint32_t key_end)
 {
 	if ( view == 0 || key_end <= key_begin ) return -1;
 	view->key_begin = key_begin;
@@ -98,19 +98,19 @@ static inline int32_t LmViewInitC(LmKvShardGatherAllView *v, uint32_t page_slots
 	return 0;
 }
 
-static inline LmKvAnyView LmKvShardToAnyView(LmKvShardView view)
+static inline LmKvAnyView LmShardAnyView(LmKvShardView view)
 {
 	LmKvAnyView out = { view.pages, view.shard, view.shard, 0u, 0, 0u, 0, 0, 0u, LM_KV_SHARD_KEYS_ALL };
 	return out;
 }
 
-static inline LmKvAnyView LmKvShardGatherToAnyView(LmKvShardGatherView v)
+static inline LmKvAnyView LmGatherAnyView(LmKvShardGatherView v)
 {
 	LmKvAnyView out = { v.pages, v.shard, v.shard, 1u, v.keys, 0u, v.key_offset, v.key_context, v.key_begin, v.key_end };
 	return out;
 }
 
-static inline LmKvAnyView LmKvShardGatherAllToAnyView(LmKvShardGatherAllView v)
+static inline LmKvAnyView LmAllAnyView(LmKvShardGatherAllView v)
 {
 	LmKvAnyView out = { v.pages, v.shard, v.owner_shard, 2u, v.keys, v.rank_stride, v.key_offset, v.key_context,
 		v.key_begin, v.key_end };

@@ -113,7 +113,7 @@ static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGem
 		}
 	}
 	if ( (fmt == LM_FMT_MXFP8 || big128) && nt <= 65535u && mt <= 65535u && ((fmt == LM_FMT_FP8 && (a->input_dimension & 63u) == 0u) || (fmt == LM_FMT_MXFP8 && (a->input_dimension & 127u) == 0u)) && (a->output_dimension & 1u) == 0u ) {
-		uint32_t smem = 0u, kid = LmLinearSkl2GemmQ128Id(fmt, &smem);
+		uint32_t smem = 0u, kid = LmGemmQId(fmt, &smem);
 		const SparkGpuArg ga[15] = {
 			SparkGpuArgP(a->weight), SparkGpuArgP(a->activation), SparkGpuArgP(a->output_bf16), SparkGpuArgP(a->output_f32), SparkGpuArgP(0),
 			SparkGpuArgP(a->scale.data), SparkGpuArgP(a->scale.global_data), SparkGpuArgP(0), SparkGpuWord((uint32_t)a->scale.row_group_stride_entries), SparkGpuWord(1u),
@@ -168,7 +168,7 @@ static inline int32_t LmStreamGemmLaunchC(LmWeightFormat fmt, const LmStreamGemm
 			SparkGpuWord(1u), SparkGpuWord(mode_flags), SparkGpuWord(rows_or_groups), SparkGpuWord(0xffffffffu),
 			SparkGpuWord(args->input_dimension), SparkGpuWord(args->output_dimension), SparkGpuWord(args->output_row_stride), SparkGpuWord(args->output_column_offset)
 		};
-		LmLinearSkl2CheckGemmArgs(ga, 21u);
+		LmCheckGemmArgs(ga, 21u);
 		if ( LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), gx, gy, gz, 128u, 1u, 0u, stream, ga, 21u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	return LM_LAUNCH_OK;

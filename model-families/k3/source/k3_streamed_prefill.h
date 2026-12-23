@@ -414,7 +414,7 @@ static inline SparkStatus K3StreamedBeginOp(void *model, LmPass *p, const SparkS
 	return K3StreamedStates(s, req->state_target, 0u, stream);
 }
 
-static inline SparkStatus K3StreamedPassBeginOp(void *model, LmPass *p, const LmPassStep *step, SparkGpuStream stream)
+static inline SparkStatus KPassBeginOp(void *model, LmPass *p, const LmPassStep *step, SparkGpuStream stream)
 {
 	K3Streamed *s = (K3Streamed *)model;
 	uint32_t *small = p->host_staging;
@@ -445,11 +445,11 @@ static inline SparkStatus K3StreamedPassBeginOp(void *model, LmPass *p, const Lm
 	return SPARK_STATUS_OK;
 }
 
-static inline uint64_t K3StreamedHelpCapacityOp(const void *m) { return ((const K3Streamed *)m)->mla.help_capacity; }
-static inline void K3StreamedHelpChangedOp(void *m, LmPass *p) { ((K3Streamed *)m)->mla.help = p->balance.help_active != 0u ? p->balance.help : 0; }
+static inline uint64_t KHelpCapacityOp(const void *m) { return ((const K3Streamed *)m)->mla.help_capacity; }
+static inline void KHelpChangedOp(void *m, LmPass *p) { ((K3Streamed *)m)->mla.help = p->balance.help_active != 0u ? p->balance.help : 0; }
 static inline uint16_t *K3StreamedHiddenOp(const void *m) { return ((const K3Streamed *)m)->b.hidden_bf16; }
 
-static inline void K3StreamedPassReportOp(void *model, LmPass *p, uint32_t pass)
+static inline void KPassReportOp(void *model, LmPass *p, uint32_t pass)
 {
 	float gpu[4] = { 0.0f, 0.0f, 0.0f, 0.0f }, part;
 	(void)model;
@@ -470,8 +470,8 @@ static inline SparkStatus K3StreamedEndOp(void *m, LmPass *p, const SparkStageRu
 }
 
 static const LmPassModelOps kK3StreamedOps = {
-	K3StreamedBeginOp, K3StreamedPassBeginOp, K3StreamedHelpCapacityOp, K3StreamedHelpChangedOp,
-	K3StreamedHiddenOp, K3StreamedLayerOp, K3StreamedPassReportOp, K3StreamedEndOp
+	K3StreamedBeginOp, KPassBeginOp, KHelpCapacityOp, KHelpChangedOp,
+	K3StreamedHiddenOp, K3StreamedLayerOp, KPassReportOp, K3StreamedEndOp
 };
 
 static inline SparkStatus K3StreamedRun(K3Streamed *s, const SparkStageRunnerStreamedPrefill *req, const SparkStageRunnerServices *services, SparkGpuStream stream)

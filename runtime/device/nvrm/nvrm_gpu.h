@@ -222,7 +222,7 @@ SparkStatus SparkNvrmMemoryAttach(SparkNvrmGpu *gpu, void *host, uint64_t bytes,
 	SparkNvrmMemory *memory, const char *owner);
 void SparkNvrmMemoryRelease(SparkNvrmGpu *gpu, SparkNvrmMemory *memory);
 uint32_t SparkNvrmSystemPageBytes(uint64_t bytes);
-uint32_t SparkNvrmWriteBackPageBytes(uint64_t bytes);
+uint32_t NvrmBackPageBytes(uint64_t bytes);
 int32_t SparkNvrmModuleZeroesMemory(const char *parameters_path);
 SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t page_bytes,
 	SparkNvrmMemoryKind kind, uint32_t *handle, const char *owner);
@@ -235,7 +235,7 @@ SparkStatus SparkNvrmVideoAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t p
 	uint32_t *handle, const char *owner);
 SparkNvrmMemoryKind SparkNvrmLaunchControlKind(const SparkNvrmGpu *gpu);
 SparkStatus SparkNvrmVideoBytes(SparkNvrmGpu *gpu, uint64_t *heap_bytes, uint64_t *free_bytes, const char *owner);
-SparkStatus SparkNvrmSystemMapToCpu(SparkNvrmGpu *gpu, uint32_t handle, uint64_t offset, uint64_t bytes,
+SparkStatus NvrmSystemMapCpu(SparkNvrmGpu *gpu, uint32_t handle, uint64_t offset, uint64_t bytes,
 	uint32_t read_only, void *target, int32_t *fd, const char *owner);
 SparkStatus SparkNvrmGpuMap(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes, uint32_t handle,
 	uint64_t offset, uint32_t read_only, const char *owner);

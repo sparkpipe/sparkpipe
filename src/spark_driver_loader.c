@@ -146,8 +146,8 @@ static bool dl_desc_ok(const SparkModelDriverDescriptor *desc)
         !dl_text_valid(desc->stage_name) || !dl_text_valid(desc->target)) {
         return false;
     }
-    if (!SparkSha256HexIsValid(desc->model_description_sha256) ||
-        !SparkSha256HexIsValid(desc->compiled_program_sha256)) {
+    if (!ShaHexIsValid(desc->model_description_sha256) ||
+        !ShaHexIsValid(desc->compiled_program_sha256)) {
         return false;
     }
     return desc->program_count != 0u && desc->module_instance_count != 0u && desc->programs != 0;

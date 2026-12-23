@@ -119,10 +119,10 @@ static inline int32_t LmLinearDispatchC(LmWeightFormat fmt, const void *weight, 
 
 static inline SparkStatus CudaStageCheckLaunch(const char *tag, int32_t status, const char *site, uint32_t layer, bool peek_gpu)
 {
-	const SparkGpuError err = peek_gpu ? SparkGpuPeekAtLastError() : SPARK_GPU_SUCCESS;
+	const SparkGpuError err = peek_gpu ? GpuPeekLastError() : SPARK_GPU_SUCCESS;
 	if ( status == LM_LAUNCH_OK && err == SPARK_GPU_SUCCESS ) return SPARK_STATUS_OK;
 	fprintf(stderr, "%s: %s failed at layer %u status=%d cuda=%s\n", tag, site, layer, (int)status,
-		SparkGpuGetErrorString(peek_gpu ? err : SparkGpuPeekAtLastError()));
+		SparkGpuGetErrorString(peek_gpu ? err : GpuPeekLastError()));
 	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 }
 
@@ -148,7 +148,7 @@ static inline void CudaStageTensorsAddFp8Block(CudaStageTensors *t, const char *
 	CudaStageTensorsAddScaled(t, name, ".scale", "f32", rows * (((uint64_t)columns + block - 1u) / block) * sizeof(float), scale, check_rows);
 }
 
-static inline SparkStatus CudaStageTensorsAddFp8BlockChecked(CudaStageTensors *t, const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale)
+static inline SparkStatus CudaAddFpChecked(CudaStageTensors *t, const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale)
 {
 	if ( block == 0u || columns % block != 0u )
 	{
@@ -296,7 +296,7 @@ static inline uint32_t CudaStageStandardReport(const CudaStageState *state, Cuda
 	return CUDA_STAGE_REPORT_OUT(fields, report);
 }
 
-static inline SparkStatus CudaStageLaunched(void) { return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR; }
+static inline SparkStatus CudaStageLaunched(void) { return GpuPeekLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR; }
 static inline void CudaStageRowState(const CudaStageState *state, uint32_t layer, uint32_t phase) { if ( state->services->row_state != 0 ) state->services->row_state(state->services->context, layer, phase); }
 static inline void CudaStageLayerDone(const CudaStageState *state, uint32_t layer) { if ( state->services->layer_done != 0 ) state->services->layer_done(state->services->context, layer); }
 
@@ -375,7 +375,7 @@ static inline SparkStatus CudaStageRecurrentReset(const CudaStageRecurrent *part
 	if ( count == 0u ) return SPARK_STATUS_OK;
 	if ( slot >= slots ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t p = 0u; p < count && error == SPARK_GPU_SUCCESS; ++p )
-		error = SparkGpuMemset2DAsync(parts[p].pool + (uint64_t)slot * parts[p].width, (size_t)(parts[p].width * slots), 0, (size_t)parts[p].width, parts[p].layers, (SparkGpuStream)stream);
+		error = GpuMemsetDAsync(parts[p].pool + (uint64_t)slot * parts[p].width, (size_t)(parts[p].width * slots), 0, (size_t)parts[p].width, parts[p].layers, (SparkGpuStream)stream);
 	if ( error != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return SPARK_STATUS_OK;
 }

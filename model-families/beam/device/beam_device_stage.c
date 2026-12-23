@@ -87,7 +87,7 @@ static uint32_t BeamScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * 2u * state->dense_rows * 2u, &state->ffn_scratch.gate_up }, { rows * state->dense_rows * 2u, &state->ffn_scratch.act },
 		{ SparkDeviceStageMax(fused, 2u * (uint64_t)state->dense_rows) * hidden * 2u, &s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus BeamAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -104,7 +104,7 @@ static SparkStatus BeamBindExpert(BeamState *state, const SparkStageRunnerDevice
 {
 	SparkDeviceStage *s = &state->base.stage;
 	if ( state->is_fp8 != 0u )
-		return SparkDeviceStageBindExpertMatrix(s, weights, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+		return DeviceBindExpertMatrix(s, weights, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			state->local_experts, kTopK, (uint64_t)state->local_experts * rows * cols,
 			(uint64_t)state->local_experts * rows * (cols / BM_FP8_BLOCK) * sizeof(float), matrix);
 	SparkStatus status = SparkDeviceStageLayerTensor(s, weights, i, name, "bf16", (uint64_t)state->local_experts * rows * cols * 2u, &matrix->values);
@@ -180,7 +180,7 @@ static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, Spark
 			: BeamRoutedMlp(state, &frame, l));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, 0, 0, 0, l->post_ffn_norm, 0));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	return status;
 }
@@ -188,12 +188,12 @@ static SparkStatus BeamStep(void *model, const SparkStageRunnerStep *step, Spark
 static const SparkDeviceAttentionShape *BeamKeepShape(const void *raw, uint32_t i)
 { const BeamState *s = (const BeamState *)raw; return SparkBeamIsFullAttn(i) != 0u ? &s->full : &s->sliding; }
 static SparkStatus BeamKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ BeamState *s = (BeamState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, BM_LAYERS, BeamKeepShape, s); }
+{ BeamState *s = (BeamState *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, BM_LAYERS, BeamKeepShape, s); }
 
 static const SparkDeviceStageSpec beam_device_spec = { sizeof(BeamState), 1u, BeamPreInit, BeamShapes, BeamConfigure, 0,
 	BeamScratchSlices, BeamAfterReserve, BeamBindWeights, 0, 0 };
 static SparkStatus BeamBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&beam_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&beam_device_spec, m, w, g); }
 
 static const uint32_t beam_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkBeamDeviceStageModelAt, Beam, beam_501b, "sparkpipe_beam_device", "beam-1.0-501b",

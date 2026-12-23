@@ -356,7 +356,7 @@ static inline SparkStatus Ink2RunLayer(Inkling2State *s, uint32_t l, uint32_t ca
 	else if ( LmRouteBuildC(INK2_LOCAL_EXPERTS, s->route_idx, rows, rows * INK2_TOP_K, INK2_TOP_K, s->group_row_offset, s->route_packed_row, s->route_source_token, INK2_INTER, H, 64u, 128u, s->tile_prefix_up, s->tile_prefix_down, stream) != LM_LAUNCH_OK ||
 		Ink2LaunchMoeMma(L->is_mxfp8, 1u, rows, INK2_LOCAL_EXPERTS * ((INK2_INTER + 63u) / 64u), stream, L->moe_w1, L->moe_w1_scale, L->moe_w3, L->moe_w3_scale, s->q_in_bf16, s->moe_inter_bf16, s->group_row_offset, s->route_source_token, INK2_LOCAL_EXPERTS, H, INK2_INTER, INK2_GATE_CAP, INK2_UP_CAP) != SPARK_GPU_SUCCESS ||
 		Ink2LaunchMoeMma(L->is_mxfp8, 0u, rows, INK2_LOCAL_EXPERTS * ((H + 127u) / 128u), stream, L->moe_w2, L->moe_w2_scale, L->moe_w2, L->moe_w2_scale, s->moe_inter_bf16, s->moe_packed_out, s->group_row_offset, s->route_source_token, INK2_LOCAL_EXPERTS, INK2_INTER, H, 0.0f, 0.0f) != SPARK_GPU_SUCCESS ||
-		LmMoeLocalWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, (const uint16_t *)0, s->proj_bf16, rows, INK2_TOP_K, INK2_LOCAL_EXPERTS, H, stream) != SPARK_GPU_SUCCESS )
+		LmWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, (const uint16_t *)0, s->proj_bf16, rows, INK2_TOP_K, INK2_LOCAL_EXPERTS, H, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( Ink2BaseC(s)->tp_degree > 1u && (st = CudaStageAllReduceSum(Ink2BaseC(s), stream, s->proj_bf16, rows)) != SPARK_STATUS_OK ) return st;
 	if ( step->commit == 0u && (st = Ink2SaveReplay(s->replay_mlp, s->proj_bf16, cache_l, rows, H, stream)) != SPARK_STATUS_OK ) return st;

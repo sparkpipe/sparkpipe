@@ -13,7 +13,7 @@ static inline SparkStatus SparkDraftStageClose(void *state, SparkGpuStream strea
 	if ( stream != 0 ) (void)SparkGpuStreamSynchronize(stream);
 	if ( graphs != 0 ) SparkDrafterGraphCacheDestroy(graphs);
 	if ( paged != 0 ) DsparkPagedFreeAll(paged);
-	if ( topk != 0 ) SparkDrafterTopkBf16Free(topk);
+	if ( topk != 0 ) DrafterTopkBfFree(topk);
 	if ( dev_bufs != 0 && dev_count != 0u ) DsparkFreeDeviceBuffers(dev_bufs, dev_count);
 	if ( host_bufs != 0 && host_count != 0u ) DsparkFreeHostBuffers(host_bufs, host_count);
 	if ( stream != 0 ) (void)SparkGpuStreamDestroy(stream);
@@ -41,7 +41,7 @@ static inline void SparkDraftPlanFinish(uint32_t max_drafts, SparkDraftProposePl
 	plan->tree = (uint64_t)plan->limit > (uint64_t)(plan->requested > plan->drafts ? plan->requested : plan->drafts) + 1u ? 1u : 0u;
 }
 
-static inline SparkStatus SparkDraftStageProposeRingBegin(DsparkRingPool *ring, const SparkDraftServerRequest *req, uint64_t first,
+static inline SparkStatus DraftProposeRingBegin(DsparkRingPool *ring, const SparkDraftServerRequest *req, uint64_t first,
 	uint32_t max_drafts, uint32_t cap, SparkGpuStream stream, DsparkRingCopySlotsFn copy_fn, void *ctx, DsparkRingSequence **seq_out, SparkDraftProposePlan *plan, uint32_t *count)
 {
 	SparkStatus st = SparkDraftPlanInit(req, cap, first, plan, count);
@@ -52,7 +52,7 @@ static inline SparkStatus SparkDraftStageProposeRingBegin(DsparkRingPool *ring, 
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus SparkDraftStageProposePagedBegin(DsparkPagedPool *paged, const SparkDraftServerRequest *req, uint32_t max_drafts,
+static inline SparkStatus DraftProposePagedBegin(DsparkPagedPool *paged, const SparkDraftServerRequest *req, uint32_t max_drafts,
 	uint32_t cap, SparkGpuStream settle, DsparkPagedCopyRowsFn copy_fn, void *ctx, DsparkPagedSequence **seq_out, SparkDraftProposePlan *plan, uint32_t *count)
 {
 	SparkStatus st = SparkDraftPlanInit(req, cap, 0u, plan, count);

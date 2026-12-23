@@ -26,7 +26,7 @@ typedef struct D41FusedMixNormArguments
 
 D41_STATIC_ASSERT(sizeof(D41FusedMixNormArguments) == 104u && alignof(D41FusedMixNormArguments) == 8u, "d41 fused mix norm args layout");
 
-static inline int32_t D41FusedMixNormLaunch(const D41FusedMixNormArguments *arguments, uint32_t rows, SparkGpuStream stream)
+static inline int32_t DMixNormLaunch(const D41FusedMixNormArguments *arguments, uint32_t rows, SparkGpuStream stream)
 {
 	if ( arguments == 0 || rows == 0u || rows > D41FusedMixNormRows )
 		return LM_LAUNCH_ERR_SHAPE;

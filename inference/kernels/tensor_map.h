@@ -45,7 +45,7 @@ typedef struct LmTensorMapplan
 static inline uint64_t LmTensorMapBytes(uint64_t elements,
 	uint32_t element_bits) { return (elements * (uint64_t)element_bits) / 8u; }
 
-static inline uint32_t LmTensorMapBoxSwizzleBytes(uint32_t b) { return (b == 128u || b == 64u || b == 32u) ? b : 0u; }
+static inline uint32_t LmBoxSwizzleBytes(uint32_t b) { return (b == 128u || b == 64u || b == 32u) ? b : 0u; }
 
 static inline int32_t LmTensorMapPlanBuild(const LmTensorMapRequest *r, LmTensorMapPlan *plan)
 {
@@ -60,7 +60,7 @@ static inline int32_t LmTensorMapPlanBuild(const LmTensorMapRequest *r, LmTensor
 	col_bytes = LmTensorMapBytes(r->columns, r->element_bits);
 	box_col_bytes = (uint32_t)LmTensorMapBytes(r->box_columns, r->element_bits);
 	swizzle = (r->element_bits == LM_TM_BITS_INT6 ||
-		r->element_bits == LM_TM_BITS_INT7) ? 0u : LmTensorMapBoxSwizzleBytes(box_col_bytes);
+		r->element_bits == LM_TM_BITS_INT7) ? 0u : LmBoxSwizzleBytes(box_col_bytes);
 	if ( (col_bytes % LM_TM_ALIGNMENT) != 0u ) return LM_TM_ERR_ROW_SWIZZLE;
 	if ( swizzle == 0u && r->element_bits != LM_TM_BITS_INT6 && r->element_bits != LM_TM_BITS_INT7 &&
 		box_col_bytes != 16u ) return LM_TM_ERR_BOX_ALIGN;

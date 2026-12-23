@@ -180,7 +180,7 @@ static bool SpKeyeParseConfig(const char *source_dir, SpKeyeCfg *c)
 	return ok;
 }
 
-static bool SpKeyeEmitYarnInvFreq(SpRankWriter *w, const SpKeyeCfg *c)
+static bool SpYarnInvFreq(SpRankWriter *w, const SpKeyeCfg *c)
 {
 	uint32_t half = c->qk_rope / 2u;
 	float inv_buf[64];
@@ -269,12 +269,12 @@ static bool KeyeEmitAttnQ(const SpKeyeEmitCtx *ctx, uint32_t l)
 	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s1, sizeof(s1), "model.layers.%u.input_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hidden, 1u, 0u, c->hidden, true)) {
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->hidden, 1u, 0u, c->hidden, true)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.post_attention_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.post_norm", l);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->hidden, 1u, 0u, c->hidden, true)) {
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->hidden, 1u, 0u, c->hidden, true)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_a_proj", l);
@@ -285,7 +285,7 @@ static bool KeyeEmitAttnQ(const SpKeyeEmitCtx *ctx, uint32_t l)
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_a_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_q_a_norm", l);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true)) {
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 1u, 0u, c->q_lora, true)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_b_proj", l);
@@ -314,7 +314,7 @@ static bool KeyeEmitAttn(const SpKeyeEmitCtx *ctx, uint32_t l)
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_a_layernorm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_kv_a_norm", l);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true)) {
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 1u, 0u, c->kv_lora, true)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_b_proj", l);
@@ -348,7 +348,7 @@ static bool KeyeEmitMoe(const SpKeyeEmitCtx *ctx, uint32_t l)
 	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.router", l);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->experts, c->hidden, 0u, c->experts, false)) {
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->experts, c->hidden, 0u, c->experts, false)) {
 		return false;
 	}
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.e_score_correction_bias", l);
@@ -443,12 +443,12 @@ static bool SpKeyePackRank(
 		return false;
 	}
 	ctx = (SpKeyeEmitCtx){ &w, ckpt, c, args->tp, rank, is_fp8 };
-	ok = SpKeyeEmitYarnInvFreq(&w, c) &&
-		SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
+	ok = SpYarnInvFreq(&w, c) &&
+		SpEmitBfRows(&w, ckpt, "model.embed_tokens.weight", "embed",
 			c->vocab, c->hidden, rank * vr, vr, false) &&
-		SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
+		SpEmitBfRows(&w, ckpt, "lm_head.weight", "head",
 			c->vocab, c->hidden, rank * vr, vr, false) &&
-		SpR1EmitBf16Rows(&w, ckpt, "model.norm.weight", "final_norm",
+		SpEmitBfRows(&w, ckpt, "model.norm.weight", "final_norm",
 			c->hidden, 1u, 0u, c->hidden, true);
 	for (l = 0u; ok && l < c->layers; ++l) {
 		ok = SpKeyeEmitLayer(&ctx, l);

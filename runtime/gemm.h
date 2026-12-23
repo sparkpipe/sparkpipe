@@ -109,11 +109,11 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 					const SparkGpuArg ba[6] = { SparkGpuArgP(weight_bytes), SparkGpuArgP(activation_bytes), SparkGpuArgP(args->output_f32 != 0 ? (const void *)args->output_f32 : (const void *)args->output_bf16), SparkGpuWord(grid.rows_or_groups), SparkGpuWord(input_dimension), SparkGpuWord(output_dimension) };
 					return LinearSkl2LaunchArgs(args->output_f32 != 0 ? LINEARSKL2_std_gemm_bf16_f32_128x128 : LINEARSKL2_std_gemm_bf16_128x128, (uint32_t)tiles, 1u, 1u, 256u, 1u, 98304u, stream, ba, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 				}
-				uint32_t smem = 0u, qid = LmLinearSkl2GemmQ128Id(fmt_b, &smem);
+				uint32_t smem = 0u, qid = LmGemmQId(fmt_b, &smem);
 				if ( qid != UINT32_MAX && tiles >= 24u && nt <= 65535u && mt <= 65535u && (fmt_b == LM_FMT_FP8 || fmt_b == LM_FMT_NVFP4 || (input_dimension & 127u) == 0u) )
 					return LinearSkl2LaunchArgs(qid, (uint32_t)nt, (uint32_t)mt, 1u, 256u, 1u, smem, stream, da, 15u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			} else if ( grid.rows_or_groups <= 32u ) {
-				const uint32_t bid = LmLinearSkl2GemmB32Id(fmt_b);
+				const uint32_t bid = LmGemmBId(fmt_b);
 				if ( bid != UINT32_MAX )
 					return LinearSkl2LaunchArgs(bid, (output_dimension + 63u) / 64u, 1u, 1u, 128u, 1u, 0u, stream, da, 15u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			}
@@ -127,7 +127,7 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 				SparkGpuWord(rg), SparkGpuWord(grid.mode_flags), SparkGpuWord(grid.rows_or_groups), SparkGpuWord(src_cnt),
 				SparkGpuWord(input_dimension), SparkGpuWord(output_dimension), SparkGpuWord(args->output_row_stride), SparkGpuWord(args->output_column_offset)
 			};
-			LmLinearSkl2CheckGemmArgs(ga, 21u); return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt_b), grid.gx, grid.gy, grid.gz, 128u, 1u, 0u, stream, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+			LmCheckGemmArgs(ga, 21u); return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt_b), grid.gx, grid.gy, grid.gz, 128u, 1u, 0u, stream, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}
 	}
 }
@@ -167,6 +167,6 @@ static inline int32_t LmGemmWeightOnlyLaunchModeC(LmWeightFormat fmt, uint32_t t
 	LmGemmArguments *args, const void *act, const void *w, uint32_t pr, uint32_t tok, uint32_t top_k, uint32_t g, uint32_t k, uint32_t n, uint32_t sms, uint32_t grouped, SparkGpuStream s)
 {
 	uint32_t sb = LmFormatInfo(fmt).stored_bits;
-	uint32_t tile_k = (LmTileKIsTmaLoadable(64u, 16u, 1u) && LmTileKIsTmaLoadable(64u, sb, 1u)) ? 64u : ((LmTileKIsTmaLoadable(128u, 16u, 1u) && LmTileKIsTmaLoadable(128u, sb, 1u)) ? 128u : 256u);
+	uint32_t tile_k = (LmIsTmaLoadable(64u, 16u, 1u) && LmIsTmaLoadable(64u, sb, 1u)) ? 64u : ((LmIsTmaLoadable(128u, 16u, 1u) && LmIsTmaLoadable(128u, sb, 1u)) ? 128u : 256u);
 	return LmGemmLaunchAsymmetricC(LM_FMT_BF16, fmt, tile_n, tile_k, stages, indirect_a, act_codec, 0u, args, act, w, pr, tok, top_k, g, k, n, sms, grouped, s);
 }

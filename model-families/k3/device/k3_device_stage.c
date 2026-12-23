@@ -111,8 +111,8 @@ static uint32_t K3DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax(3u * w, h)) * h * 2u, &s->base.stage.dequant }
 	};
 	uint32_t n = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	n = SparkDeviceStageAppendChannelDeltaScratch(&s->base.stage, &s->delta_shape, K3_KDA_LAYER_COUNT, KD_DECAY_RANK, &s->delta, slices, n);
-	n = SparkDeviceStageAppendRoutedScratch(&s->experts, r * K3_TOP_K, v->moe_rows, rh, slices, n);
+	n = DeviceChannelDeltaScratch(&s->base.stage, &s->delta_shape, K3_KDA_LAYER_COUNT, KD_DECAY_RANK, &s->delta, slices, n);
+	n = DeviceAppendRoutedScratch(&s->experts, r * K3_TOP_K, v->moe_rows, rh, slices, n);
 	if ( v->has_indexer != 0u )
 	{
 		const SparkDeviceStageSlice idx[] = { { r * K3_INDEX_QUERY * 2u, &s->index_query }, { r * K3_INDEX_DIM * 2u, &s->index_key },
@@ -126,8 +126,8 @@ static uint32_t K3DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 static uint32_t K3DeviceRecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
 {
 	const K3DeviceState *s = (const K3DeviceState *)raw;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ K3_KDA_LAYER_COUNT, SparkDeviceChannelDeltaStateBytes(&s->delta_shape) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ K3_KDA_LAYER_COUNT, SparkDeviceChannelDeltaWindowBytes(&s->delta_shape) };
+	pools[0] = (SparkDeviceStageRecurrentPlan){ K3_KDA_LAYER_COUNT, DeviceDeltaStateBytes(&s->delta_shape) };
+	pools[1] = (SparkDeviceStageRecurrentPlan){ K3_KDA_LAYER_COUNT, DeviceDeltaWindowBytes(&s->delta_shape) };
 	return SPARK_DEVICE_GATED_DELTA_POOLS;
 }
 
@@ -160,7 +160,7 @@ static SparkStatus K3DeviceAfterReserve(void *raw, const SparkStageRunnerModelOp
 {
 	K3DeviceState *s = (K3DeviceState *)raw;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&s->attention_shape, s->v->mla_heads, &s->rope);
+	DeviceAttentionRopePrepare(&s->attention_shape, s->v->mla_heads, &s->rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -202,11 +202,11 @@ static SparkStatus K3DeviceBindLayer(K3DeviceState *s, const SparkStageRunnerDev
 		{ "routed_up", K3_HIDDEN, v->latent_slice, &l->routed_up } };
 	SPARK_TRY(status, K3BindTensors(st, w, index, rt, 3u));
 	SPARK_TRY(status, K3BindWeights(st, w, index, rw, 2u));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(st, w, index, "moe_w1", "_", K3_EXPERTS, K3_TOP_K, v->moe_rows, K3_ROUTED_EXPERT_HIDDEN,
+	SPARK_TRY(status, StageBindExpertMxfpFour(st, w, index, "moe_w1", "_", K3_EXPERTS, K3_TOP_K, v->moe_rows, K3_ROUTED_EXPERT_HIDDEN,
 		K3_MXFP4_GROUP, &l->gate));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(st, w, index, "moe_w3", "_", K3_EXPERTS, K3_TOP_K, v->moe_rows, K3_ROUTED_EXPERT_HIDDEN,
+	SPARK_TRY(status, StageBindExpertMxfpFour(st, w, index, "moe_w3", "_", K3_EXPERTS, K3_TOP_K, v->moe_rows, K3_ROUTED_EXPERT_HIDDEN,
 		K3_MXFP4_GROUP, &l->up));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(st, w, index, "moe_w2", "_", K3_EXPERTS, K3_TOP_K, K3_ROUTED_EXPERT_HIDDEN, v->moe_rows,
+	SPARK_TRY(status, StageBindExpertMxfpFour(st, w, index, "moe_w2", "_", K3_EXPERTS, K3_TOP_K, K3_ROUTED_EXPERT_HIDDEN, v->moe_rows,
 		K3_MXFP4_GROUP, &l->down));
 	SPARK_TRY(status, SparkDeviceFfnBindNamed(st, w, index, "shared_gate_up", "shared_down", v->shared_rows, &l->shared));
 	return status;
@@ -295,7 +295,7 @@ static SparkStatus K3DeviceLatentUp(K3DeviceContext *c)
 	K3DeviceState *s = c->state;
 	SparkDeviceStage *st = &s->base.stage;
 	const uint32_t ls = s->v->latent_slice, first = st->tp_rank * ls;
-	const SparkNormParams norm = SparkDeviceStageNormParamsEx(c->t.rows, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON, st->shape->norm_round_first, 0u, 0u);
+	const SparkNormParams norm = DeviceNormParamsEx(c->t.rows, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON, st->shape->norm_round_first, 0u, 0u);
 	SparkStatus status = SparkOpsRmsNormResidual(st->ops, c->queue, s->latent_out, 0, c->layer->routed_norm, s->latent_normed, &norm);
 	SPARK_TRY(status, SparkDeviceLinearWeight(st, c->queue,
 		SparkTensorSlice(s->latent_normed, (uint64_t)first * sizeof(uint16_t), s->latent_normed.bytes - (uint64_t)first * sizeof(uint16_t)),
@@ -399,7 +399,7 @@ static SparkStatus K3DeviceKeepRows(void *model, const SparkStageRunnerStep *ste
 			status = SparkDeviceChannelDeltaKeep(st, q, &s->delta_shape, &keep, &s->layers[i].delta, s->layers[i].recurrent_index, &s->delta);
 	if ( status == SPARK_STATUS_OK && step->tree != 0u )
 		status = s->v->has_indexer != 0u ?
-			SparkDeviceStageKeepIndexKv(st, q, step, kept, K3_MLA_LAYER_COUNT, SparkIndexerSlotPitch(&s->index_shape, 1u)) :
+			DeviceKeepIndexKv(st, q, step, kept, K3_MLA_LAYER_COUNT, SparkIndexerSlotPitch(&s->index_shape, 1u)) :
 			SparkDeviceStageKeepRelocate(st, q, step, &keep);
 	return status;
 }
@@ -408,7 +408,7 @@ static const SparkDeviceStageSpec k3_device_spec = { sizeof(K3DeviceState), 0u, 
 	K3DeviceRecurrentPools, K3DeviceScratchSlices, K3DeviceAfterReserve, K3DeviceBindWeights, 0, 0 };
 
 static SparkStatus K3DeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
-{ return SparkDeviceStageModelBindDevice(&k3_device_spec, model, weights, geometry); }
+{ return DeviceDeviceBindDevice(&k3_device_spec, model, weights, geometry); }
 
 #define KD_VARIANT(tag, tp, idx) { (tag), (tp), (idx), K3_KDA_HEADS / (tp), (K3_KDA_HEADS / (tp)) * K3_KDA_KEY_DIM, K3_MLA_HEADS / (tp), \
 	K3_ROUTED_EXPERT_HIDDEN / (tp), K3_EXPERT_INTERMEDIATE / (tp), K3_SHARED_EXPERTS * K3_EXPERT_INTERMEDIATE / (tp), K3_DENSE_INTERMEDIATE / (tp) }

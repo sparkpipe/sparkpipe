@@ -1083,9 +1083,9 @@ static SparkStatus page_store_finish_prefetch(SparkKvPageStore *store,
 	store_build_completed_plan(&completed,&plan);
 	status = completed.terminal_status;
 	if ( status == SPARK_STATUS_OK )
-		status = SparkKvCacheArenaMarkPrefetchPlanResident(arena,&plan);
+		status = KvArenaMarkPrefetch(arena,&plan);
 	if ( status != SPARK_STATUS_OK )
-		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+		(void)KvArenaCancelPrefetch(arena,&plan);
 	SPARK_RETURN(status);
 }
 
@@ -1096,20 +1096,20 @@ static SparkStatus page_store_start_prefetch(SparkKvPageStore *store,
 	SparkKvPageStoreJob *job = 0;
 	SparkKvCachePrefetchPlan plan;
 	SparkStatus status,result = SPARK_STATUS_BUSY;
-	status = SparkKvCacheArenaBuildPrefetchPlan(arena,&logical_page_index,1u, 1u,&plan);
+	status = KvArenaBuildPrefetch(arena,&logical_page_index,1u, 1u,&plan);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( plan.prefetch_block_count != 1u ) {
-		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+		(void)KvArenaCancelPrefetch(arena,&plan);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( arena->key_block_stride_bytes > store->page_bytes ||
 		arena->value_block_stride_bytes > store->page_bytes - arena->key_block_stride_bytes ) {
-		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+		(void)KvArenaCancelPrefetch(arena,&plan);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) {
-		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+		(void)KvArenaCancelPrefetch(arena,&plan);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( store->valid_pages[logical_page_index] != SPARK_KV_PAGE_STORE_PAGE_VALID ||
@@ -1135,7 +1135,7 @@ static SparkStatus page_store_start_prefetch(SparkKvPageStore *store,
 	}
 	(void)pthread_mutex_unlock(&worker->mutex);
 	if ( job == 0 )
-		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+		(void)KvArenaCancelPrefetch(arena,&plan);
 	SPARK_FAIL(result);
 }
 
@@ -1171,9 +1171,9 @@ SparkStatus SparkKvPageStoreProgress(SparkKvPageStore *store, SparkKvCacheArena 
 		if ( completed.direction == SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE ) {
 			store_build_completed_plan(&completed,&plan);
 			if ( status == SPARK_STATUS_OK )
-				status = SparkKvCacheArenaMarkPrefetchPlanResident(arena,&plan);
+				status = KvArenaMarkPrefetch(arena,&plan);
 			if ( status != SPARK_STATUS_OK )
-				(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+				(void)KvArenaCancelPrefetch(arena,&plan);
 		}
 		if ( result == SPARK_STATUS_OK && status != SPARK_STATUS_OK &&
 			completed.direction == SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE )
@@ -1330,7 +1330,7 @@ SparkStatus SparkKvPageStorePrefetch(SparkKvPageStore *store, SparkKvCacheArena 
 	uint32_t backing_valid;
 	if ( page_store_is_valid(store) == 0u || arena == 0 || logical_page_index >= store->logical_page_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = SparkKvCacheArenaResolveBlock(arena,logical_page_index,&view);
+	status = KvCacheArenaResolve(arena,logical_page_index,&view);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( (view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u ) return(SPARK_STATUS_OK);
 	worker = (SparkKvPageStoreWorker *)store->worker_state;

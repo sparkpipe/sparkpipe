@@ -103,13 +103,13 @@ static bool g_qkvz_bf16(const Gc4Ctx *ctx, const Gc4QkvzGeom *m,
 		const uint32_t ov = 2u * m->out_qk + g * m->rep * m->vd;
 		const uint32_t oz = 2u * m->out_qk + m->out_v + g * m->rep * m->vd;
 		const uint32_t rv = m->rep * m->vd;
-		ok = SpR1CopyBf16Rows(ctx->ckpt, wn, m->tot_r, m->h, sg, m->kd,
+		ok = SpCopyBfRows(ctx->ckpt, wn, m->tot_r, m->h, sg, m->kd,
 			bb + (size_t)oq * m->h) &&
-			SpR1CopyBf16Rows(ctx->ckpt, wn, m->tot_r, m->h, sg + m->kd, m->kd,
+			SpCopyBfRows(ctx->ckpt, wn, m->tot_r, m->h, sg + m->kd, m->kd,
 				bb + (size_t)ok_ * m->h) &&
-			SpR1CopyBf16Rows(ctx->ckpt, wn, m->tot_r, m->h, sg + 2u * m->kd,
+			SpCopyBfRows(ctx->ckpt, wn, m->tot_r, m->h, sg + 2u * m->kd,
 				rv, bb + (size_t)ov * m->h) &&
-			SpR1CopyBf16Rows(ctx->ckpt, wn, m->tot_r, m->h,
+			SpCopyBfRows(ctx->ckpt, wn, m->tot_r, m->h,
 				sg + 2u * m->kd + rv, rv, bb + (size_t)oz * m->h);
 	}
 	uint32_t sh_w[2] = { m->out_r, m->h };
@@ -146,7 +146,7 @@ static bool g_emit_gnorm(const Gc4Ctx *ctx, uint32_t l)
 		return false;
 	}
 	for (uint32_t i = 0u; i < vd; ++i) {
-		nw[i] = SpF32ToBf16(
+		nw[i] = SpSpFBf(
 			SpLoadElementF32(raw, tm->dtype, i) * c->gdn_gate_scale);
 	}
 	uint32_t sh[1] = { vd };
@@ -174,9 +174,9 @@ static bool g_emit_ba(const Gc4Ctx *ctx, uint32_t l)
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.in_proj_ba.weight", l);
 	for (uint32_t g = 0u; ok && g < ng_loc; ++g) {
 		const uint32_t sg = (g0 + g) * (2u * rep);
-		ok = SpR1CopyBf16Rows(ctx->ckpt, s, 2u * nv, h, sg, rep,
+		ok = SpCopyBfRows(ctx->ckpt, s, 2u * nv, h, sg, rep,
 			ba + (size_t)(g * rep) * h) &&
-			SpR1CopyBf16Rows(ctx->ckpt, s, 2u * nv, h, sg + rep, rep,
+			SpCopyBfRows(ctx->ckpt, s, 2u * nv, h, sg + rep, rep,
 				ba + (size_t)(nv_loc + g * rep) * h);
 	}
 	uint32_t sh_ba[2] = { 2u * nv_loc, h };
@@ -205,12 +205,12 @@ static bool g_emit_conv(const Gc4Ctx *ctx, uint32_t l)
 	uint16_t *cv = (uint16_t *)gc4_alloc((size_t)loc_ch * c->gdn_conv * sizeof(uint16_t));
 	bool ok = cv != 0;
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.conv1d.weight", l);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, s, tot_ch, c->gdn_conv,
+	ok = ok && SpCopyBfRows(ctx->ckpt, s, tot_ch, c->gdn_conv,
 		g0 * kd, ng_loc * kd, cv) &&
-		SpR1CopyBf16Rows(ctx->ckpt, s, tot_ch, c->gdn_conv,
+		SpCopyBfRows(ctx->ckpt, s, tot_ch, c->gdn_conv,
 			ng * kd + g0 * kd, ng_loc * kd,
 			cv + (size_t)(ng_loc * kd) * c->gdn_conv) &&
-		SpR1CopyBf16Rows(ctx->ckpt, s, tot_ch, c->gdn_conv,
+		SpCopyBfRows(ctx->ckpt, s, tot_ch, c->gdn_conv,
 			2u * ng * kd + v0 * vd, nv_loc * vd,
 			cv + (size_t)(2u * ng_loc * kd) * c->gdn_conv);
 	uint32_t sh_cv[2] = { loc_ch, c->gdn_conv };
@@ -282,7 +282,7 @@ static bool g_load_bf16(const Gc4Ctx *ctx, const Gc4ExpSpec *sp,
 	for (uint32_t e = 0u; ok && e < sp->local_e; ++e) {
 		snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight",
 			sp->layer, sp->exp0 + e, sp->part);
-		ok = SpR1CopyBf16Rows(ctx->ckpt, wn, sp->out_d, sp->in_d,
+		ok = SpCopyBfRows(ctx->ckpt, wn, sp->out_d, sp->in_d,
 			0u, sp->out_d, bb);
 		for (size_t k = 0u; ok && k < n_elem; ++k) {
 			fv[(size_t)e * n_elem + k] = SpSpBfF(bb[k]);
@@ -351,7 +351,7 @@ static bool g_exp_bf16(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 	for (uint32_t e = 0u; ok && e < sp->local_e; ++e) {
 		snprintf(wn, sizeof(wn), "model.layers.%u.mlp.experts.%u.%s.weight",
 			sp->layer, sp->exp0 + e, sp->part);
-		ok = SpR1CopyBf16Rows(ctx->ckpt, wn, sp->out_d, sp->in_d,
+		ok = SpCopyBfRows(ctx->ckpt, wn, sp->out_d, sp->in_d,
 			0u, sp->out_d, bb + (size_t)e * sp->out_d * sp->in_d);
 	}
 	uint32_t sh_w[3] = { sp->local_e, sp->out_d, sp->in_d };

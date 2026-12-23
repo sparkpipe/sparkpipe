@@ -284,19 +284,19 @@ static bool gc4_emit_norm(const Gc4Ctx *ctx, const char *src_pfx,
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s, sizeof(s), "%s.weight", src_pfx);
 	snprintf(d, sizeof(d), "%s.weight", dst_pfx);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, dim, 1u, 0u, dim, true)) {
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s, d, dim, 1u, 0u, dim, true)) {
 		return false;
 	}
 	snprintf(s, sizeof(s), "%s.gate_up_projection.weight", src_pfx);
 	snprintf(d, sizeof(d), "%s.gate_up", dst_pfx);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d,
+	if (!SpEmitBfRows(ctx->w, ctx->ckpt, s, d,
 		SPARK_GIGACHAT4_MODEL_NORM_RANK, dim, 0u,
 		SPARK_GIGACHAT4_MODEL_NORM_RANK, false)) {
 		return false;
 	}
 	snprintf(s, sizeof(s), "%s.gate_down_projection.weight", src_pfx);
 	snprintf(d, sizeof(d), "%s.gate_down", dst_pfx);
-	return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, dim,
+	return SpEmitBfRows(ctx->w, ctx->ckpt, s, d, dim,
 		SPARK_GIGACHAT4_MODEL_NORM_RANK, 0u, dim, false);
 }
 
@@ -310,11 +310,11 @@ static bool gc4_emit_lin(const Gc4Ctx *ctx, const Gc4LinSpec *sp)
 	snprintf(wn, sizeof(wn), "%s.weight", sp->pfx);
 	if (sp->r0 == 0u && sp->nr == sp->tot_r &&
 		(sp->c0 != 0u || sp->nc != sp->tot_c)) {
-		return SpR1EmitBf16Cols(ctx->w, ctx->ckpt, wn, sp->dst,
+		return SpEmitBfCols(ctx->w, ctx->ckpt, wn, sp->dst,
 			sp->tot_r, sp->tot_c, sp->c0, sp->nc);
 	}
 	if (sp->c0 == 0u && sp->nc == sp->tot_c) {
-		return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, wn, sp->dst,
+		return SpEmitBfRows(ctx->w, ctx->ckpt, wn, sp->dst,
 			sp->tot_r, sp->tot_c, sp->r0, sp->nr, false);
 	}
 	return false;
@@ -333,9 +333,9 @@ static bool gc4_emit_gate_up(const Gc4Ctx *ctx, const Gc4GateSpec *sp)
 	uint16_t *buf = (uint16_t *)gc4_alloc(bytes);
 	uint32_t sh[2] = { 2u * sp->nr, sp->cols };
 	bool ok = buf != 0;
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sp->g_src, sp->tot_r, sp->cols,
+	ok = ok && SpCopyBfRows(ctx->ckpt, sp->g_src, sp->tot_r, sp->cols,
 		sp->r0, sp->nr, buf);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sp->u_src, sp->tot_r, sp->cols,
+	ok = ok && SpCopyBfRows(ctx->ckpt, sp->u_src, sp->tot_r, sp->cols,
 		sp->r0, sp->nr, buf + (size_t)sp->nr * sp->cols);
 	ok = ok && SpWriterAppendEntry(ctx->w, sp->dst, "bf16", sh, 2u, buf,
 		bytes, false, 0.0f);
@@ -405,7 +405,7 @@ static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 		h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.gate_proj.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_gate", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d1,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1,
 		c->heads * c->v_dim, h, h0 * c->v_dim, lh * c->v_dim, false);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.o_proj", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_out", l);
@@ -422,16 +422,16 @@ static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 	ok = ok && gc4_emit_lin(ctx, &iq);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.indexer.wk.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.index_k", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d1, c->idx_dim, h,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->idx_dim, h,
 		0u, c->idx_dim, false);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.indexer.k_norm.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.index_k_norm", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d1, c->idx_dim, 1u,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->idx_dim, 1u,
 		0u, c->idx_dim, true);
 	snprintf(s, sizeof(s),
 		"model.layers.%u.self_attn.indexer.weights_proj.weight", l);
 	snprintf(d1, sizeof(d1), "layers.%u.index_weights", l);
-	return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d1, c->idx_heads, h,
+	return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s, d1, c->idx_heads, h,
 		0u, c->idx_heads, false);
 }
 
@@ -468,7 +468,7 @@ static bool gc4_emit_dense_ffn(const Gc4Ctx *ctx, uint32_t l)
 	bool ok = gc4_emit_gate_up(ctx, &gu);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.ffn_down", l);
-	return ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, s1, d, c->hidden,
+	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, s1, d, c->hidden,
 		c->dense_inter, ctx->rank * d_rows, d_rows);
 }
 
@@ -484,7 +484,7 @@ static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.router", l);
-	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d, c->experts, h,
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, s1, d, c->experts, h,
 		0u, c->experts, false);
 	snprintf(s1, sizeof(s1),
 		"model.layers.%u.mlp.gate.e_score_correction_bias", l);
@@ -503,7 +503,7 @@ static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 	snprintf(s1, sizeof(s1),
 		"model.layers.%u.mlp.shared_experts.down_proj.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.shared_down", l);
-	ok = ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, s1, d, h, c->moe_inter,
+	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, s1, d, h, c->moe_inter,
 		ctx->rank * sh_rows, sh_rows);
 	snprintf(d, sizeof(d), "layers.%u.moe_w1", l);
 	const Gc4ExpSpec e1 = { l, "gate_proj", d, exp0, le, c->moe_inter, h };
@@ -570,9 +570,9 @@ static bool gc4_pack_rank(const SpCheckpoint *ckpt, const SpGc4Cfg *c,
 	}
 	const Gc4Ctx ctx = { &w, ckpt, c, rank, tp, a->is_fp8, a->exp_codec };
 	bool ok = gc4_emit_yarn(&w, c) &&
-		SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
+		SpEmitBfRows(&w, ckpt, "model.embed_tokens.weight", "embed",
 			c->vocab, c->hidden, rank * vr, vr, false) &&
-		SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
+		SpEmitBfRows(&w, ckpt, "lm_head.weight", "head",
 			c->vocab, c->hidden, rank * vr, vr, false) &&
 		gc4_emit_norm(&ctx, "model.norm", "final_norm", c->hidden);
 	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
@@ -660,7 +660,7 @@ static bool gc4_dims_ok(const SpGc4Cfg *c, uint32_t tp)
 	return true;
 }
 
-static int32_t SpCmdPackGigaChat4(int32_t argc, char **argv)
+static int32_t SpCmdGigaChat(int32_t argc, char **argv)
 {
 	Gc4PackArgs a;
 	if (!gc4_parse_cli(argc, argv, &a)) {
@@ -773,15 +773,15 @@ static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
 	char s2[SP_NAME_CAP];
 	bool ok = gc4_emit_yarn(ctx->w, c);
 	snprintf(s1, sizeof(s1), "model.layers.%u.embed_tokens.weight", ml);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt,
 		SpFindTensor(ctx->ckpt, s1) != 0 ? s1 : "model.embed_tokens.weight",
 		"mtp.embed", c->vocab, h, 0u, c->vocab, false);
 	snprintf(s1, sizeof(s1), "model.layers.%u.shared_head.head.weight", ml);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt,
 		SpFindTensor(ctx->ckpt, s1) != 0 ? s1 : "lm_head.weight",
 		"mtp.head", c->vocab, h, 0u, c->vocab, false);
 	snprintf(s1, sizeof(s1), "model.layers.%u.eh_proj.weight", ml);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, "mtp.eh_proj",
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.eh_proj",
 		h, 2u * h, 0u, h, false);
 	ok = ok && gc4_emit_mtp_norms(ctx, ml);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_a_proj", ml);
@@ -800,7 +800,7 @@ static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
 	ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s1, "mtp.attn_uk",
 		"mtp.attn_uv", c->heads, 0u, c->heads, c->qk_nope, c->v_dim, c->kv_lora);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.gate_proj.weight", ml);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, "mtp.attn_gate",
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.attn_gate",
 		c->heads * c->v_dim, h, 0u, c->heads * c->v_dim, false);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.o_proj", ml);
 	const Gc4LinSpec ao = {
@@ -815,11 +815,11 @@ static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
 	};
 	ok = ok && gc4_emit_gate_up(ctx, &gu);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", ml);
-	return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, "mtp.ffn_down",
+	return ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, "mtp.ffn_down",
 		h, c->dense_inter, 0u, h, false);
 }
 
-static int32_t SpCmdPackGigaChat4Mtp(int32_t argc, char **argv)
+static int32_t SpGigaChatMtp(int32_t argc, char **argv)
 {
 	Gc4MtpArgs a;
 	if (!gc4_parse_mtp_cli(argc, argv, &a)) {

@@ -137,7 +137,7 @@ static void SparkTestKvLogicalBlocksReuseBoundedResidentSlots(void)
 	assert(fixture.blocks[block2].resident_slot_index == slot0);
 	assert(fixture.evict_count == 1u);
 	assert(fixture.evicted_logical_block == block0);
-	assert(SparkKvCacheArenaResolveBlock(&fixture.arena,block2,&view) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&fixture.arena,block2,&view) == SPARK_STATUS_OK);
 	assert(view.resident_slot_index == slot0);
 	assert(view.key_device_address == (uintptr_t)(fixture.device + ((uint64_t)slot0 * SPARK_TEST_BLOCK_BYTES)));
 }
@@ -206,13 +206,13 @@ static void SparkTestKvSharedBlocksLiveOutsideTheSlots(void)
 	assert(SparkKvCacheArenaAdoptSharedBlock(&fixture.arena,2u,&shared) == SPARK_STATUS_INVALID_ARGUMENT);
 	assert(SparkKvCacheArenaAdoptSharedBlock(&fixture.arena,1u,&shared) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaSetSharedWindow(&fixture.arena,SPARK_TEST_RESIDENT_SLOT_COUNT,3u) == SPARK_STATUS_BUSY);
-	assert(SparkKvCacheArenaResolveBlock(&fixture.arena,shared,&view) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&fixture.arena,shared,&view) == SPARK_STATUS_OK);
 	assert((view.flags & (SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT | SPARK_KV_CACHE_BLOCK_FLAG_SHARED)) == (SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT | SPARK_KV_CACHE_BLOCK_FLAG_SHARED));
 	assert(view.resident_slot_index == SPARK_TEST_RESIDENT_SLOT_COUNT + 1u);
 	assert(view.key_device_address == fixture.arena.key_device_base + (uintptr_t)((SPARK_TEST_RESIDENT_SLOT_COUNT + 1u) * SPARK_TEST_BLOCK_BYTES));
 	assert(fixture.arena.resident_block_count == 0u && fixture.arena.shared_block_count == 1u);
-	assert(SparkKvCacheArenaPinResidentTable(&fixture.arena,&shared,1u,&physical) == SPARK_STATUS_OK && physical == SPARK_TEST_RESIDENT_SLOT_COUNT + 1u);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.arena,&shared,1u) == SPARK_STATUS_OK);
+	assert(CacheArenaPin(&fixture.arena,&shared,1u,&physical) == SPARK_STATUS_OK && physical == SPARK_TEST_RESIDENT_SLOT_COUNT + 1u);
+	assert(CacheArenaUnpin(&fixture.arena,&shared,1u) == SPARK_STATUS_OK);
 	block0 = SparkTestKvAcquire(&fixture);
 	block1 = SparkTestKvAcquire(&fixture);
 	block2 = SparkTestKvAcquire(&fixture);
@@ -222,7 +222,7 @@ static void SparkTestKvSharedBlocksLiveOutsideTheSlots(void)
 	assert(fixture.evict_count == 1u && fixture.evicted_logical_block == block0);
 	assert((fixture.blocks[shared].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
 	assert(SparkKvCacheArenaParkResidentBlock(&fixture.arena,shared) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvCacheArenaMarkBlockNonResident(&fixture.arena,shared) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvArenaMarkNon(&fixture.arena,shared) == SPARK_STATUS_INVALID_ARGUMENT);
 	assert(SparkKvCacheArenaFreeBlock(&fixture.arena,shared) == SPARK_STATUS_OK);
 	assert(fixture.arena.shared_block_count == 0u && fixture.arena.resident_block_count == SPARK_TEST_RESIDENT_SLOT_COUNT);
 	assert(fixture.resident_owners[0] != shared && fixture.resident_owners[1] != shared);
@@ -255,12 +255,12 @@ static void SparkTestKvParkFailureKeepsPage(void)
 	assert(fixture.arena.park_stall_count == 1u);
 	assert(fixture.arena.park_degraded == 1u && fixture.arena.park_degraded_count == 1u);
 	assert(fixture.arena.resident_block_count == SPARK_TEST_RESIDENT_SLOT_COUNT);
-	assert(SparkKvCacheArenaResolveBlock(&fixture.arena,block0,&view) ==
+	assert(KvCacheArenaResolve(&fixture.arena,block0,&view) ==
 		SPARK_STATUS_OK);
 	assert((view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
 	assert((view.flags & SPARK_KV_CACHE_BLOCK_FLAG_DIRTY) != 0u);
 	assert((view.flags & SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED) != 0u);
-	assert(SparkKvCacheArenaResolveBlock(&fixture.arena,block1,&view) ==
+	assert(KvCacheArenaResolve(&fixture.arena,block1,&view) ==
 		SPARK_STATUS_OK);
 	assert((view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
 	assert((view.flags & SPARK_KV_CACHE_BLOCK_FLAG_DIRTY) != 0u);
@@ -496,15 +496,15 @@ static void SparkTestKvFramePinProtectsResidentBlock(void)
 	block2 = SparkTestKvAcquire(&fixture);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,block0) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,block1) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaPinResidentBlock(&fixture.arena,block0) == SPARK_STATUS_OK);
+	assert(KvCacheArenaPin(&fixture.arena,block0) == SPARK_STATUS_OK);
 	assert(fixture.blocks[block0].residency_reference_count == 1u);
-	assert(SparkKvCacheArenaMarkBlockNonResident(&fixture.arena,block0) == SPARK_STATUS_BUSY);
+	assert(KvArenaMarkNon(&fixture.arena,block0) == SPARK_STATUS_BUSY);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,block2) == SPARK_STATUS_OK);
 	assert((fixture.blocks[block0].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
 	assert((fixture.blocks[block1].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u);
-	assert(SparkKvCacheArenaUnpinResidentBlock(&fixture.arena,block0) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnpinResidentBlock(&fixture.arena,block0) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvCacheArenaMarkBlockNonResident(&fixture.arena,block0) == SPARK_STATUS_OK);
+	assert(KvCacheArenaUnpin(&fixture.arena,block0) == SPARK_STATUS_OK);
+	assert(KvCacheArenaUnpin(&fixture.arena,block0) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvArenaMarkNon(&fixture.arena,block0) == SPARK_STATUS_OK);
 }
 
 static int32_t SparkTestKvPinnedTableUsesPhysicalMapping(void)
@@ -519,13 +519,13 @@ static int32_t SparkTestKvPinnedTableUsesPhysicalMapping(void)
 	pages[0] = blocks[2];
 	pages[1] = blocks[0];
 	pages[2] = blocks[2];
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.arena,pages,3u,physical) != SPARK_STATUS_OK )
+	if ( CacheArenaPin(&fixture.arena,pages,3u,physical) != SPARK_STATUS_OK )
 		return(-2);
 	if ( physical[0] == pages[0] || physical[0] != physical[2] || physical[0] == physical[1] || fixture.blocks[blocks[2]].residency_reference_count != 2u )
 		return(-3);
 	if ( SparkKvCacheArenaMarkBlockResident(&fixture.arena,blocks[1]) != SPARK_STATUS_CAPACITY_EXCEEDED )
 		return(-4);
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.arena,pages,3u) != SPARK_STATUS_OK || fixture.blocks[blocks[2]].residency_reference_count != 0u )
+	if ( CacheArenaUnpin(&fixture.arena,pages,3u) != SPARK_STATUS_OK || fixture.blocks[blocks[2]].residency_reference_count != 0u )
 		return(-5);
 	if ( SparkKvCacheArenaMarkBlockResident(&fixture.arena,blocks[1]) != SPARK_STATUS_OK )
 		return(-6);
@@ -541,26 +541,26 @@ static int32_t SparkTestKvPinnedTableFailurePreservesOtherOwners(void)
 		pages[index] = SparkTestKvAcquire(&fixture);
 	if ( SparkKvCacheArenaMarkBlockResident(&fixture.arena,pages[0]) != SPARK_STATUS_OK || SparkKvCacheArenaMarkBlockResident(&fixture.arena,pages[1]) != SPARK_STATUS_OK )
 		return(-7);
-	if ( SparkKvCacheArenaPinResidentBlock(&fixture.arena,pages[0]) != SPARK_STATUS_OK )
+	if ( KvCacheArenaPin(&fixture.arena,pages[0]) != SPARK_STATUS_OK )
 		return(-8);
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.arena,pages,3u,physical) != SPARK_STATUS_BUSY )
+	if ( CacheArenaPin(&fixture.arena,pages,3u,physical) != SPARK_STATUS_BUSY )
 		return(-9);
 	if ( fixture.blocks[pages[0]].residency_reference_count != 1u || fixture.blocks[pages[1]].residency_reference_count != 0u )
 		return(-10);
 	fixture.blocks[pages[1]].residency_reference_count = UINT32_MAX;
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.arena,pages,2u,physical) != SPARK_STATUS_CAPACITY_EXCEEDED || fixture.blocks[pages[0]].residency_reference_count != 1u )
+	if ( CacheArenaPin(&fixture.arena,pages,2u,physical) != SPARK_STATUS_CAPACITY_EXCEEDED || fixture.blocks[pages[0]].residency_reference_count != 1u )
 		return(-11);
 	fixture.blocks[pages[1]].residency_reference_count = 0u;
 	pages[1] = fixture.arena.logical_block_count;
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.arena,pages,2u,physical) != SPARK_STATUS_INVALID_ARGUMENT || fixture.blocks[pages[0]].residency_reference_count != 1u )
+	if ( CacheArenaPin(&fixture.arena,pages,2u,physical) != SPARK_STATUS_INVALID_ARGUMENT || fixture.blocks[pages[0]].residency_reference_count != 1u )
 		return(-12);
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.arena,pages,1u,pages) != SPARK_STATUS_INVALID_ARGUMENT || SparkKvCacheArenaPinResidentTable(&fixture.arena,pages,2u,pages + 1u) != SPARK_STATUS_INVALID_ARGUMENT )
+	if ( CacheArenaPin(&fixture.arena,pages,1u,pages) != SPARK_STATUS_INVALID_ARGUMENT || CacheArenaPin(&fixture.arena,pages,2u,pages + 1u) != SPARK_STATUS_INVALID_ARGUMENT )
 		return(-13);
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.arena,0,0u,0) != SPARK_STATUS_OK || SparkKvCacheArenaUnpinResidentTable(&fixture.arena,0,0u) != SPARK_STATUS_OK )
+	if ( CacheArenaPin(&fixture.arena,0,0u,0) != SPARK_STATUS_OK || CacheArenaUnpin(&fixture.arena,0,0u) != SPARK_STATUS_OK )
 		return(-14);
 	pages[1] = pages[0];
 	pages[0] = fixture.arena.logical_block_count;
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.arena,pages,2u) != SPARK_STATUS_INVALID_ARGUMENT || fixture.blocks[pages[1]].residency_reference_count != 0u )
+	if ( CacheArenaUnpin(&fixture.arena,pages,2u) != SPARK_STATUS_INVALID_ARGUMENT || fixture.blocks[pages[1]].residency_reference_count != 0u )
 		return(-15);
 	return(0);
 }
@@ -571,21 +571,21 @@ static void SparkTestKvUnassignedResidentCapacityOwnership(void)
 	uint32_t block;
 	SparkTestKvInitialize(&fixture);
 	block = SparkTestKvAcquire(&fixture);
-	assert(SparkKvCacheArenaReserveUnassignedResidentBlocks(&fixture.arena,2u) ==
+	assert(KvReserveUnassignedBlocks(&fixture.arena,2u) ==
 		SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnassignedResidentBlockCount(&fixture.arena) == 2u);
-	assert(SparkKvCacheArenaReserveUnassignedResidentBlocks(&fixture.arena,1u) ==
+	assert(KvCacheArenaUnassigned(&fixture.arena) == 2u);
+	assert(KvReserveUnassignedBlocks(&fixture.arena,1u) ==
 		SPARK_STATUS_CAPACITY_EXCEEDED);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,block) ==
 		SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(SparkKvCacheArenaConsumeUnassignedResidentBlocks(&fixture.arena,1u) ==
+	assert(KvConsumeUnassignedBlocks(&fixture.arena,1u) ==
 		SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,block) ==
 		SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaReleaseUnassignedResidentBlocks(&fixture.arena,1u) ==
+	assert(KvReleaseUnassignedBlocks(&fixture.arena,1u) ==
 		SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnassignedResidentBlockCount(&fixture.arena) == 0u);
-	assert(SparkKvCacheArenaReleaseUnassignedResidentBlocks(&fixture.arena,1u) ==
+	assert(KvCacheArenaUnassigned(&fixture.arena) == 0u);
+	assert(KvReleaseUnassignedBlocks(&fixture.arena,1u) ==
 		SPARK_STATUS_INVALID_ARGUMENT);
 }
 
@@ -597,14 +597,14 @@ static void SparkTestKvUnassignedOwnershipEvictsReusableResident(void)
 	block = SparkTestKvAcquire(&fixture);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,block) ==
 		SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaReserveUnassignedResidentBlocks(&fixture.arena,
+	assert(KvReserveUnassignedBlocks(&fixture.arena,
 		SPARK_TEST_RESIDENT_SLOT_COUNT) == SPARK_STATUS_OK);
 	assert(fixture.arena.resident_block_count == 0u);
 	assert(fixture.evict_count == 1u);
 	assert(fixture.evicted_logical_block == block);
-	assert(SparkKvCacheArenaUnassignedResidentBlockCount(&fixture.arena) ==
+	assert(KvCacheArenaUnassigned(&fixture.arena) ==
 		SPARK_TEST_RESIDENT_SLOT_COUNT);
-	assert(SparkKvCacheArenaReleaseUnassignedResidentBlocks(&fixture.arena,
+	assert(KvReleaseUnassignedBlocks(&fixture.arena,
 		SPARK_TEST_RESIDENT_SLOT_COUNT) == SPARK_STATUS_OK);
 }
 
@@ -626,7 +626,7 @@ static void *SparkTestKvReserveOwnershipThread(void *context)
 	atomic_fetch_add(thread->ready_count,1u);
 	while ( atomic_load(thread->start) == 0u )
 		(void)sched_yield();
-	thread->status = SparkKvCacheArenaReserveUnassignedResidentBlocks(
+	thread->status = KvReserveUnassignedBlocks(
 		thread->arena,1u);
 	return(0);
 }
@@ -663,9 +663,9 @@ static void SparkTestKvConcurrentOwnershipSaturatesExactly(void)
 			assert(threads[index].status == SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	assert(capacity_count == SPARK_TEST_RESIDENT_SLOT_COUNT);
-	assert(SparkKvCacheArenaUnassignedResidentBlockCount(&fixture.arena) ==
+	assert(KvCacheArenaUnassigned(&fixture.arena) ==
 		SPARK_TEST_RESIDENT_SLOT_COUNT);
-	assert(SparkKvCacheArenaReleaseUnassignedResidentBlocks(&fixture.arena,
+	assert(KvReleaseUnassignedBlocks(&fixture.arena,
 		SPARK_TEST_RESIDENT_SLOT_COUNT) == SPARK_STATUS_OK);
 }
 
@@ -685,7 +685,7 @@ static void SparkTestKvInitializeBackend(
 	configuration.key_source_stride_bytes = SPARK_TEST_BLOCK_BYTES;
 	configuration.key_transfer_bytes = SPARK_TEST_BLOCK_BYTES;
 	configuration.key_source_base = fixture->backing;
-	assert(SparkKvCacheAsyncPrefetchBackendInitialize(backend,&configuration) == SPARK_STATUS_OK);
+	assert(KvPrefetchBackendInitialize(backend,&configuration) == SPARK_STATUS_OK);
 }
 
 static void SparkTestKvPrefetchUsesReservedDeviceSlot(void)
@@ -696,16 +696,16 @@ static void SparkTestKvPrefetchUsesReservedDeviceSlot(void)
 	uint32_t block,slot;
 	SparkTestKvInitialize(&fixture);
 	block = SparkTestKvAcquire(&fixture);
-	assert(SparkKvCacheArenaBuildPrefetchPlan(&fixture.arena,&block,1u,1u,&plan) == SPARK_STATUS_OK);
+	assert(KvArenaBuildPrefetch(&fixture.arena,&block,1u,1u,&plan) == SPARK_STATUS_OK);
 	assert(plan.prefetch_block_count == 1u);
 	assert(fixture.arena.reserved_block_count == 1u);
 	slot = plan.blocks[0u].resident_slot_index;
 	assert(slot < SPARK_TEST_RESIDENT_SLOT_COUNT);
 	assert(plan.blocks[0u].key_device_address == (uintptr_t)(fixture.device + ((uint64_t)slot * SPARK_TEST_BLOCK_BYTES)));
 	SparkTestKvInitializeBackend(&fixture,&backend);
-	assert(SparkKvCacheAsyncPrefetchBackendStart(&backend,1u,&plan) == SPARK_STATUS_OK);
-	assert(SparkKvCacheAsyncPrefetchBackendPoll(&backend,1u,&plan) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaMarkPrefetchPlanResident(&fixture.arena,&plan) == SPARK_STATUS_OK);
+	assert(KvPrefetchBackendStart(&backend,1u,&plan) == SPARK_STATUS_OK);
+	assert(KvPrefetchBackendPoll(&backend,1u,&plan) == SPARK_STATUS_OK);
+	assert(KvArenaMarkPrefetch(&fixture.arena,&plan) == SPARK_STATUS_OK);
 	assert(fixture.arena.reserved_block_count == 0u);
 	assert(fixture.arena.resident_block_count == 1u);
 	assert(memcmp(fixture.device + ((uint64_t)slot * SPARK_TEST_BLOCK_BYTES),fixture.backing + ((uint64_t)block * SPARK_TEST_BLOCK_BYTES),SPARK_TEST_BLOCK_BYTES) == 0);
@@ -718,17 +718,17 @@ static void SparkTestKvOverlappingPrefetchReservationsAreReferenceCounted(void)
 	uint32_t block,slot;
 	SparkTestKvInitialize(&fixture);
 	block = SparkTestKvAcquire(&fixture);
-	assert(SparkKvCacheArenaBuildPrefetchPlan(&fixture.arena,&block,1u,1u,&first) == SPARK_STATUS_OK);
+	assert(KvArenaBuildPrefetch(&fixture.arena,&block,1u,1u,&first) == SPARK_STATUS_OK);
 	slot = first.blocks[0u].resident_slot_index;
-	assert(SparkKvCacheArenaBuildPrefetchPlan(&fixture.arena,&block,1u,1u,&second) == SPARK_STATUS_OK);
+	assert(KvArenaBuildPrefetch(&fixture.arena,&block,1u,1u,&second) == SPARK_STATUS_OK);
 	assert(second.blocks[0u].resident_slot_index == slot);
 	assert(fixture.blocks[block].residency_reference_count == 2u);
 	assert(fixture.arena.reserved_block_count == 1u);
-	assert(SparkKvCacheArenaMarkPrefetchPlanResident(&fixture.arena,&first) == SPARK_STATUS_OK);
+	assert(KvArenaMarkPrefetch(&fixture.arena,&first) == SPARK_STATUS_OK);
 	assert(fixture.blocks[block].residency_reference_count == 1u);
 	assert(fixture.arena.resident_block_count == 1u);
 	assert(fixture.arena.reserved_block_count == 0u);
-	assert(SparkKvCacheArenaCancelPrefetchPlan(&fixture.arena,&second) == SPARK_STATUS_OK);
+	assert(KvArenaCancelPrefetch(&fixture.arena,&second) == SPARK_STATUS_OK);
 	assert(fixture.blocks[block].residency_reference_count == 0u);
 	assert(fixture.blocks[block].resident_slot_index == slot);
 }
@@ -740,9 +740,9 @@ static void SparkTestKvCancelledPrefetchReleasesDeviceSlot(void)
 	uint32_t block,slot;
 	SparkTestKvInitialize(&fixture);
 	block = SparkTestKvAcquire(&fixture);
-	assert(SparkKvCacheArenaBuildPrefetchPlan(&fixture.arena,&block,1u,1u,&plan) == SPARK_STATUS_OK);
+	assert(KvArenaBuildPrefetch(&fixture.arena,&block,1u,1u,&plan) == SPARK_STATUS_OK);
 	slot = plan.blocks[0u].resident_slot_index;
-	assert(SparkKvCacheArenaCancelPrefetchPlan(&fixture.arena,&plan) == SPARK_STATUS_OK);
+	assert(KvArenaCancelPrefetch(&fixture.arena,&plan) == SPARK_STATUS_OK);
 	assert(fixture.arena.reserved_block_count == 0u);
 	assert(fixture.blocks[block].resident_slot_index == SPARK_KV_CACHE_NO_RESIDENT_SLOT);
 	assert(fixture.resident_owners[slot] == SPARK_KV_CACHE_NO_BLOCK);
@@ -759,13 +759,13 @@ static void SparkTestKvPrefetchCursorOwnsPlanChunking(void)
 	blocks[1u] = SparkTestKvAcquire(&fixture);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,blocks[0u]) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,blocks[1u]) == SPARK_STATUS_OK);
-	assert(SparkKvCachePrefetchCursorInitialize(&cursor,2u) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaBuildNextPrefetchPlan(&fixture.arena,blocks,1u,&cursor,&plan) == SPARK_STATUS_OK);
+	assert(KvPrefetchCursorInitialize(&cursor,2u) == SPARK_STATUS_OK);
+	assert(KvBuildNextPrefetch(&fixture.arena,blocks,1u,&cursor,&plan) == SPARK_STATUS_OK);
 	assert(cursor.next_logical_block_index == 2u);
 	assert(plan.requested_logical_block_count == 2u);
 	assert(plan.resident_block_count == 2u);
 	assert(plan.prefetch_block_count == 0u);
-	assert(SparkKvCacheArenaBuildNextPrefetchPlan(&fixture.arena,blocks,1u,&cursor,&plan) == SPARK_STATUS_OK);
+	assert(KvBuildNextPrefetch(&fixture.arena,blocks,1u,&cursor,&plan) == SPARK_STATUS_OK);
 	assert(plan.requested_logical_block_count == 0u);
 }
 
@@ -839,7 +839,7 @@ static void SparkTestKvPageStoreWritesDirtyOnceAndRestores(void)
 		assert(status == SPARK_STATUS_OK);
 		status = SparkKvPageStorePrefetch(&store,&fixture.arena,block0);
 		assert(status == SPARK_STATUS_OK || status == SPARK_STATUS_BUSY);
-		assert(SparkKvCacheArenaResolveBlock(&fixture.arena,block0,&view) ==
+		assert(KvCacheArenaResolve(&fixture.arena,block0,&view) ==
 			SPARK_STATUS_OK);
 		if ( (view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u )
 			break;
@@ -854,7 +854,7 @@ static void SparkTestKvPageStoreWritesDirtyOnceAndRestores(void)
 		fixture.blocks[block2].generation,
 		fixture.blocks[block2].key_device_address,SPARK_TEST_BLOCK_BYTES,
 		0u,0u) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(SparkKvCacheArenaMarkBlockNonResident(&fixture.arena,block0) ==
+	assert(KvArenaMarkNon(&fixture.arena,block0) ==
 		SPARK_STATUS_OK);
 	assert(store.write_count == 2u);
 	assert(SparkKvPageStoreInvalidate(&store,block0,
@@ -1066,12 +1066,12 @@ static void SparkTestKvPageStoreFailedPrefetchCancelsReservation(void)
 		SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockDirty(&fixture.arena,block0) ==
 		SPARK_STATUS_OK);
-	status = SparkKvCacheArenaMarkBlockNonResident(&fixture.arena,block0);
+	status = KvArenaMarkNon(&fixture.arena,block0);
 	SparkTestBusyStart();
 	while ( status == SPARK_STATUS_BUSY )
 	{
 		SparkTestYieldBusy();
-		status = SparkKvCacheArenaMarkBlockNonResident(&fixture.arena,block0);
+		status = KvArenaMarkNon(&fixture.arena,block0);
 	}
 	assert(status == SPARK_STATUS_OK);
 	assert(SparkKvPageStorePrefetch(&store,&fixture.arena,block0) ==
@@ -1866,7 +1866,7 @@ static uint32_t SparkTestKvPageBegin(
 	const SparkModelDriverCacheLane *lane)
 {
 	uint32_t logical_page;
-	assert(SparkKvPageCacheBeginLane(&fixture->cache,lane,&logical_page) ==
+	assert(KvCacheBeginLane(&fixture->cache,lane,&logical_page) ==
 		SPARK_STATUS_OK);
 	return(logical_page);
 }
@@ -1879,31 +1879,31 @@ static int32_t SparkTestKvPagePinnedTransaction(void)
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,71u);
-	if ( SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) != SPARK_STATUS_OK || count != 1u )
+	if ( KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) != SPARK_STATUS_OK || count != 1u )
 		return(-16);
 	prefix = logical[0];
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) != SPARK_STATUS_OK || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK )
+	if ( CacheArenaUnpin(&fixture.kv.arena,logical,count) != SPARK_STATUS_OK || KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK )
 		return(-17);
 	SparkTestKvPageLane(&lane,2u,1u,4u,5u);
 	SparkTestKvPagePrefix(&lane,4u,71u);
-	if ( SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,1u,&count,&mutations) != SPARK_STATUS_CAPACITY_EXCEEDED )
+	if ( KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,1u,&count,&mutations) != SPARK_STATUS_CAPACITY_EXCEEDED )
 		return(-18);
 	if ( count != 0u || mutations != 0u || fixture.cache.sequences[1].sequence_id != 0u || fixture.kv.blocks[prefix].residency_reference_count != 0u )
 		return(-19);
-	if ( SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) != SPARK_STATUS_OK || count != 2u || logical[0] != prefix || logical[1] == prefix )
+	if ( KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) != SPARK_STATUS_OK || count != 2u || logical[0] != prefix || logical[1] == prefix )
 		return(-20);
 	mutable_page = logical[1];
 	if ( fixture.kv.blocks[prefix].residency_reference_count != 1u || fixture.kv.blocks[mutable_page].residency_reference_count != 1u || physical[0] == physical[1] )
 		return(-21);
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) != SPARK_STATUS_OK || SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,mutations) != SPARK_STATUS_OK )
+	if ( CacheArenaUnpin(&fixture.kv.arena,logical,count) != SPARK_STATUS_OK || KvRollbackLaneTransaction(&fixture.cache,&lane,mutations) != SPARK_STATUS_OK )
 		return(-22);
 	if ( fixture.cache.sequences[1].sequence_id != 0u || fixture.kv.blocks[prefix].residency_reference_count != 0u || (fixture.kv.blocks[mutable_page].flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) != 0u )
 		return(-23);
 	SparkTestKvPageLane(&lane,3u,2u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,71u);
-	if ( SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) != SPARK_STATUS_OK )
+	if ( KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) != SPARK_STATUS_OK )
 		return(-24);
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) != SPARK_STATUS_OK || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || fixture.cache.deduplicated_page_count != 1u )
+	if ( CacheArenaUnpin(&fixture.kv.arena,logical,count) != SPARK_STATUS_OK || KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || fixture.cache.deduplicated_page_count != 1u )
 		return(-25);
 	return(0);
 }
@@ -2120,44 +2120,44 @@ static void SparkTestKvPageCacheVerifyCommitsKept(void)
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&lane,1u,0u,0u,1u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvIdentity(&identities[0],51u);
 	SparkTestKvIdentity(&identities[1],52u);
 	SparkTestKvPageLane(&lane,1u,0u,1u,7u);
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY;
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
 	lane.block_identities = identities;
 	lane.block_identity_count = 2u;
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
 	SparkTestKvPageCacheVerifyLane(&fixture,&lane,1u,7u,identities,1u);
 	assert(fixture.cache.sequences[0].mutable_page_count == 2u);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture.cache,&lane,8u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture.cache,&lane,1u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture.cache,&lane,5u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCompleteVerifyLane(&fixture.cache,&lane,8u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCompleteVerifyLane(&fixture.cache,&lane,1u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCompleteVerifyLane(&fixture.cache,&lane,5u) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0].next_token_position == 5u && fixture.cache.sequences[0].mutable_page_count == 1u &&
 		fixture.cache.sequences[0].mutable_first_token_index == 4u);
-	assert(SparkKvPageCachePrefixReady(&fixture.cache,&identities[0],4u) == 1u);
+	assert(KvCachePrefixReady(&fixture.cache,&identities[0],4u) == 1u);
 	SparkTestKvPageLane(&lane,1u,0u,4u,5u);
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
 	SparkTestKvPageLane(&lane,1u,0u,6u,7u);
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&again) == SPARK_STATUS_INVALID_ARGUMENT);
 	SparkTestKvIdentity(&identities[0],52u);
 	SparkTestKvPageCacheVerifyLane(&fixture,&lane,5u,8u,identities,1u);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture.cache,&lane,8u) == SPARK_STATUS_OK);
+	assert(KvCompleteVerifyLane(&fixture.cache,&lane,8u) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0].next_token_position == 8u && fixture.cache.sequences[0].mutable_page_count == 0u &&
 		fixture.cache.sequences[0].mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK);
-	assert(SparkKvPageCachePrefixReady(&fixture.cache,&identities[0],8u) == 1u);
+	assert(KvCachePrefixReady(&fixture.cache,&identities[0],8u) == 1u);
 	SparkTestKvIdentity(&identities[0],53u);
 	SparkTestKvPageCacheVerifyLane(&fixture,&lane,8u,13u,identities,1u);
 	assert(fixture.cache.sequences[0].mutable_page_count == 2u);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture.cache,&lane,11u) == SPARK_STATUS_OK);
+	assert(KvCompleteVerifyLane(&fixture.cache,&lane,11u) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0].next_token_position == 11u && fixture.cache.sequences[0].mutable_page_count == 1u &&
 		fixture.cache.sequences[0].mutable_first_token_index == 8u);
-	assert(SparkKvPageCachePrefixReady(&fixture.cache,&identities[0],12u) == 0u);
+	assert(KvCachePrefixReady(&fixture.cache,&identities[0],12u) == 0u);
 	SparkTestKvPageLane(&lane,1u,0u,11u,12u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0].next_token_position == 12u);
 	printf("verify commits kept: kept blocks seal under the drafts' identities, rejected rows never reach an identity, the lane resumes exactly at the kept length: ok\n");
 }
@@ -2172,11 +2172,11 @@ static void SparkTestKvPageCachePublishAfterAlignedVerify(void)
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&lane,1u,0u,0u,1u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvIdentity(&identities[0],61u);
 	SparkTestKvIdentity(&identities[1],62u);
 	SparkTestKvPageCacheVerifyLane(&fixture,&lane,1u,8u,identities,2u);
-	assert(SparkKvPageCacheCompleteVerifyLane(&fixture.cache,&lane,8u) == SPARK_STATUS_OK);
+	assert(KvCompleteVerifyLane(&fixture.cache,&lane,8u) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0].next_token_position == 8u && fixture.cache.sequences[0].mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK);
 	terminal = fixture.cache.sequences[0].terminal_entry_index;
 	published = fixture.cache.published_page_count;
@@ -2185,20 +2185,20 @@ static void SparkTestKvPageCachePublishAfterAlignedVerify(void)
 	SparkTestKvPageLane(&lane,1u,0u,8u,8u);
 	SparkTestKvPagePublish(&lane,8u,63u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkKvPageCachePrefixReady(&fixture.cache,&lane.publish_identity,8u) == 0u);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvCachePrefixReady(&fixture.cache,&lane.publish_identity,8u) == 0u);
 	SparkTestKvPagePublish(&lane,8u,62u);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0].terminal_entry_index == terminal && fixture.cache.sequences[0].next_token_position == 8u &&
 		fixture.cache.sequences[0].mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK);
 	assert(fixture.cache.published_page_count == published && fixture.cache.deduplicated_page_count == deduplicated &&
 		fixture.cache.entries[terminal].reference_count == 1u && (fixture.cache.entries[terminal].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) == 0u);
-	assert(SparkKvPageCachePrefixReady(&fixture.cache,&identities[1],8u) == 1u && SparkKvPageCachePrefixReady(&fixture.cache,&identities[0],4u) == 1u);
+	assert(KvCachePrefixReady(&fixture.cache,&identities[1],8u) == 1u && KvCachePrefixReady(&fixture.cache,&identities[0],4u) == 1u);
 	SparkTestKvPageLane(&lane,1u,0u,8u,9u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK && fixture.cache.sequences[0].next_token_position == 9u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCachePrefixReady(&fixture.cache,&identities[1],8u) == 1u);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK && fixture.cache.sequences[0].next_token_position == 9u);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCachePrefixReady(&fixture.cache,&identities[1],8u) == 1u);
 	printf("publish after aligned verify: a reply whose verify sealed its last block publishes that prefix as already done, keeps it ready and resumes decoding; a publish under another identity still fails: ok\n");
 }
 
@@ -2211,12 +2211,12 @@ static void SparkTestKvPageCachePublishesPartialPrefix(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,3u);
 	SparkTestKvPagePublish(&lane,3u,81u);
 	page = SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,1u,logical,4u,&count) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheBuildLane(&fixture.cache,0u,1u,logical,4u,&count) == SPARK_STATUS_OK);
 	assert(count == 1u && logical[0] == page);
 	SparkTestKvPageLane(&lane,2u,1u,3u,4u);
 	SparkTestKvPagePrefix(&lane,3u,81u);
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&page) == SPARK_STATUS_UNSUPPORTED);
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&page) == SPARK_STATUS_UNSUPPORTED);
 	assert(fixture.sequences[1].sequence_id == 0u);
 }
 
@@ -2291,33 +2291,33 @@ static void SparkTestKvPageCachePartialBranches(uint32_t prefix)
 		SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 		SparkTestKvPagePublish(&lane,4u,80u);
 		root = SparkTestKvPageBegin(&fixture,&lane);
-		assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+		assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	}
 	SparkTestKvPageLane(&lane,1u,0u,prefix > 4u ? 4u : 0u,prefix);
 	SparkTestKvPagePublish(&lane,prefix,81u);
 	source[0] = SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvCacheArenaResolveBlock(&fixture.kv.arena,source[0],&source_view) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&fixture.kv.arena,source[0],&source_view) == SPARK_STATUS_OK);
 	for (index=0u; index<SPARK_TEST_BLOCK_BYTES; index++)
 		original[index] = (uint8_t)(31u + index + prefix);
 	memcpy((void *)source_view.key_device_address,original,sizeof(original));
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,1u,source,2u,&source_count) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheBuildLane(&fixture.cache,0u,1u,source,2u,&source_count) == SPARK_STATUS_OK);
 	assert(source_count == (prefix + 3u) / 4u);
 	if ( source_count == 2u )
 		assert(source[0] == root);
-	assert(SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,source,source_count,physical) == SPARK_STATUS_OK);
+	assert(CacheArenaPin(&fixture.kv.arena,source,source_count,physical) == SPARK_STATUS_OK);
 	for (branch=0u; branch<2u; branch++)
 	{
 		SparkTestKvPageLane(&lane,branch + 2u,branch + 1u,prefix,prefix + 1u);
 		SparkTestKvPagePrefix(&lane,prefix,81u);
 		SparkTestKvPagePublish(&lane,prefix + 1u,(uint8_t)(82u + branch));
-		assert(SparkKvPageCacheGetLaneMutablePageDemand(&fixture.cache,&lane,&count) == SPARK_STATUS_OK && count == 1u);
+		assert(KvMutablePageDemand(&fixture.cache,&lane,&count) == SPARK_STATUS_OK && count == 1u);
 		pinned = fixture.kv.blocks[source[source_count - 1u]].residency_reference_count;
-		assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
+		assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
 		assert(count == source_count && logical[count - 1u] != source[source_count - 1u]);
 		branches[branch] = logical[count - 1u];
 		assert(branch == 0u || branches[0] != branches[1]);
-		assert(SparkKvCacheArenaResolveBlock(&fixture.kv.arena,branches[branch],&branch_view[branch]) == SPARK_STATUS_OK);
+		assert(KvCacheArenaResolve(&fixture.kv.arena,branches[branch],&branch_view[branch]) == SPARK_STATUS_OK);
 		assert(branch_view[branch].key_device_address != source_view.key_device_address);
 		assert(memcmp((void *)branch_view[branch].key_device_address,original,sizeof(original)) != 0);
 		assert(fixture.kv.blocks[source[source_count - 1u]].residency_reference_count == pinned + 1u);
@@ -2327,10 +2327,10 @@ static void SparkTestKvPageCachePartialBranches(uint32_t prefix)
 		assert(fixture.kv.blocks[source[source_count - 1u]].residency_reference_count == pinned);
 		memset((uint8_t *)branch_view[branch].key_device_address + (prefix % 4u) * 8u,(int)(201u + branch),8u);
 		assert(memcmp((void *)source_view.key_device_address,original,sizeof(original)) == 0);
-		assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
-		assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-		assert(SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,branches + branch,1u,physical) == SPARK_STATUS_OK);
-		assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,branch + 1u,branch + 2u,logical,4u,&count) == SPARK_STATUS_OK);
+		assert(CacheArenaUnpin(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
+		assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+		assert(CacheArenaPin(&fixture.kv.arena,branches + branch,1u,physical) == SPARK_STATUS_OK);
+		assert(KvCacheBuildLane(&fixture.cache,branch + 1u,branch + 2u,logical,4u,&count) == SPARK_STATUS_OK);
 		assert(count == source_count && logical[count - 1u] == branches[branch]);
 		if ( count == 2u )
 			assert(logical[0] == root);
@@ -2341,50 +2341,50 @@ static void SparkTestKvPageCachePartialBranches(uint32_t prefix)
 	SparkTestKvPagePrefix(&lane,prefix,81u);
 	if ( source_count == 2u )
 	{
-		assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_CAPACITY_EXCEEDED);
+		assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_CAPACITY_EXCEEDED);
 		assert(count == 0u && mutations == 0u && fixture.sequences[3].sequence_id == 0u);
 	}
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,branches,2u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,2u,3u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheEvictUnused(&fixture.cache) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.kv.arena,branches,2u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,2u,3u) == SPARK_STATUS_OK);
+	assert(KvCacheEvictUnused(&fixture.cache) == SPARK_STATUS_OK);
 	SparkTestKvPagePublish(&lane,prefix + 1u,82u);
-	assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
+	assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
 	SparkTestKvDeviceCopySettle(&device_copy);
-	assert(SparkKvCacheArenaResolveBlock(&fixture.kv.arena,logical[count - 1u],&branch_view[1]) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&fixture.kv.arena,logical[count - 1u],&branch_view[1]) == SPARK_STATUS_OK);
 	memcpy((void *)branch_view[1].key_device_address,(void *)branch_view[0].key_device_address,sizeof(original));
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	assert(fixture.cache.deduplicated_page_count == 1u);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,3u,4u,logical,4u,&count) == SPARK_STATUS_OK);
+	assert(KvCacheBuildLane(&fixture.cache,3u,4u,logical,4u,&count) == SPARK_STATUS_OK);
 	assert(logical[count - 1u] == branches[0] && count == source_count);
 	assert(fixture.entries[fixture.entry_indices_by_logical_page[branches[0]]].reference_count == 2u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,3u,4u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheEvictUnused(&fixture.cache) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,3u,4u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheEvictUnused(&fixture.cache) == SPARK_STATUS_OK);
 	allocated = fixture.kv.arena.resident_block_count;
 	pinned = fixture.kv.blocks[source[source_count - 1u]].residency_reference_count;
 	device_copy.fail_next = 1u;
-	assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_IO_ERROR);
+	assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_IO_ERROR);
 	assert(device_copy.fail_next == 0u);
 	assert(count == 0u && mutations == 0u && fixture.sequences[3].sequence_id == 0u);
 	assert(fixture.kv.arena.resident_block_count == allocated);
 	assert(fixture.kv.blocks[source[source_count - 1u]].residency_reference_count == pinned);
 	assert(memcmp((void *)source_view.key_device_address,original,sizeof(original)) == 0);
-	assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,mutations) == SPARK_STATUS_OK);
+	assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvRollbackLaneTransaction(&fixture.cache,&lane,mutations) == SPARK_STATUS_OK);
 	SparkTestKvDeviceCopySettle(&device_copy);
 	assert(fixture.sequences[3].sequence_id == 0u && fixture.kv.arena.resident_block_count == allocated);
 	assert(memcmp((void *)source_view.key_device_address,original,sizeof(original)) == 0);
 	SparkTestKvPageLane(&lane,1u,0u,prefix,prefix + 1u);
-	assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
+	assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
 	assert(mutations == SPARK_KV_PAGE_CACHE_MUTATION_ALLOCATED_MUTABLE);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,mutations) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvRollbackLaneTransaction(&fixture.cache,&lane,mutations) == SPARK_STATUS_OK);
 	SparkTestKvDeviceCopySettle(&device_copy);
 	assert(fixture.kv.arena.resident_block_count == allocated);
 	assert(fixture.sequences[0].sequence_id == 1u && fixture.sequences[0].next_token_position == prefix);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,1u,logical,4u,&count) == SPARK_STATUS_OK);
+	assert(KvCacheBuildLane(&fixture.cache,0u,1u,logical,4u,&count) == SPARK_STATUS_OK);
 	assert(count == source_count && memcmp(logical,source,count * sizeof(source[0])) == 0);
 	SparkTestKvTransactionsInitialize(&transaction_fixture,1u);
 	transaction_fixture.transactions.cache = &fixture.cache;
@@ -2401,10 +2401,10 @@ static void SparkTestKvPageCachePartialBranches(uint32_t prefix)
 	assert(memcmp((void *)source_view.key_device_address,original,sizeof(original)) == 0);
 	SparkTestKvPageLane(&lane,5u,0u,prefix,prefix);
 	SparkTestKvPagePrefix(&lane,prefix,81u);
-	assert(SparkKvPageCachePrepareLane(&fixture.cache,&lane,logical,4u,&count) == SPARK_STATUS_OK);
+	assert(KvCachePrepareLane(&fixture.cache,&lane,logical,4u,&count) == SPARK_STATUS_OK);
 	assert(count == source_count && memcmp(logical,source,count * sizeof(source[0])) == 0);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,source,source_count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.kv.arena,source,source_count) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkKvPageStoreDestroy(&store);
 	assert(unlink(path) == 0);
 }
@@ -2417,28 +2417,28 @@ static void SparkTestKvPageCacheSharesImmutableChains(void)
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,11u);
-	assert(SparkKvPageCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
+	assert(KvCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
 		SPARK_STATUS_OK && count == 0u);
 	page0 = SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,1u,0u,4u,5u);
-	assert(SparkKvPageCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
+	assert(KvCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
 		SPARK_STATUS_OK && count == 1u && pages[0u] == page0);
 	page1 = SparkTestKvPageBegin(&fixture,&lane);
 	assert(page1 != page0);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,1u,0u,5u,8u);
 	SparkTestKvPagePublish(&lane,8u,22u);
 	assert(SparkTestKvPageBegin(&fixture,&lane) == page1);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,2u,1u,8u,9u);
 	SparkTestKvPagePrefix(&lane,8u,22u);
-	assert(SparkKvPageCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
+	assert(KvCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
 		SPARK_STATUS_OK && count == 2u && pages[0u] == page0 && pages[1u] == page1);
 	assert(SparkTestKvPageBegin(&fixture,&lane) != SPARK_KV_CACHE_NO_BLOCK);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,1u,2u,pages,4u,&count) ==
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheBuildLane(&fixture.cache,1u,2u,pages,4u,&count) ==
 		SPARK_STATUS_OK && count == 3u);
 }
 
@@ -2451,19 +2451,19 @@ static void SparkTestKvPageCacheDeduplicatesAndRequiresRelease(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,33u);
 	page0 = SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,2u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,33u);
 	assert(SparkTestKvPageBegin(&fixture,&lane) != page0);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	assert(fixture.cache.deduplicated_page_count == 1u);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,2u,pages,4u,&count) ==
+	assert(KvCacheBuildLane(&fixture.cache,0u,2u,pages,4u,&count) ==
 		SPARK_STATUS_OK && count == 1u && pages[0u] == page0);
 	SparkTestKvPageLane(&other,3u,0u,0u,1u);
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&other,&count) ==
+	assert(KvCacheBeginLane(&fixture.cache,&other,&count) ==
 		SPARK_STATUS_BUSY);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,2u) == SPARK_STATUS_OK);
 	assert(SparkTestKvPageBegin(&fixture,&other) != SPARK_KV_CACHE_NO_BLOCK);
 }
 
@@ -2475,7 +2475,7 @@ static void SparkTestKvPageCacheRejectsMissingPrefix(void)
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&lane,7u,0u,4u,5u);
 	SparkTestKvPagePrefix(&lane,4u,99u);
-	assert(SparkKvPageCachePrepareLane(&fixture.cache,&lane,pages,2u,&count) ==
+	assert(KvCachePrepareLane(&fixture.cache,&lane,pages,2u,&count) ==
 		SPARK_STATUS_NOT_FOUND);
 }
 
@@ -2490,28 +2490,28 @@ static void SparkTestKvPageCacheNonMutatingResolutionAndDemand(void)
 	epoch = fixture.cache.epoch;
 	hit_count = fixture.cache.prefix_hit_count;
 	miss_count = fixture.cache.prefix_miss_count;
-	assert(SparkKvPageCacheResolveLanePages(&fixture.cache,&lane,pages,4u,
+	assert(KvResolveLanePages(&fixture.cache,&lane,pages,4u,
 		&count) == SPARK_STATUS_OK);
 	assert(count == 0u);
-	assert(SparkKvPageCacheGetLaneMutablePageDemand(&fixture.cache,&lane,
+	assert(KvMutablePageDemand(&fixture.cache,&lane,
 		&demand) == SPARK_STATUS_OK);
 	assert(demand == 1u);
 	assert(fixture.cache.epoch == epoch);
 	assert(fixture.cache.prefix_hit_count == hit_count);
 	assert(fixture.cache.prefix_miss_count == miss_count);
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&mutable_page) ==
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&mutable_page) ==
 		SPARK_STATUS_OK);
-	assert(SparkKvPageCacheGetLaneMutablePageDemand(&fixture.cache,&lane,
+	assert(KvMutablePageDemand(&fixture.cache,&lane,
 		&demand) == SPARK_STATUS_OK);
 	assert(demand == 0u);
-	assert(SparkKvPageCacheResolveLanePages(&fixture.cache,&lane,pages,4u,
+	assert(KvResolveLanePages(&fixture.cache,&lane,pages,4u,
 		&count) == SPARK_STATUS_OK);
 	assert(count == 1u && pages[0u] == mutable_page);
 	SparkTestKvPageLane(&lane,2u,1u,4u,5u);
 	SparkTestKvPagePrefix(&lane,4u,99u);
 	epoch = fixture.cache.epoch;
 	miss_count = fixture.cache.prefix_miss_count;
-	assert(SparkKvPageCacheResolveLanePages(&fixture.cache,&lane,pages,4u,
+	assert(KvResolveLanePages(&fixture.cache,&lane,pages,4u,
 		&count) == SPARK_STATUS_NOT_FOUND);
 	assert(fixture.cache.epoch == epoch);
 	assert(fixture.cache.prefix_miss_count == miss_count);
@@ -2526,33 +2526,33 @@ static void SparkTestKvPageCachePrefetchAndBeginAreTransactional(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,71u);
 	published_page = SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) ==
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) ==
 		SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,1u,0u,4u,5u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,
 		&mutable_page,&mutation_flags) == SPARK_STATUS_OK);
 	assert(mutable_page != published_page);
 	assert(mutation_flags ==
 		SPARK_KV_PAGE_CACHE_MUTATION_ALLOCATED_MUTABLE);
-	assert(SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,
+	assert(KvRollbackLaneTransaction(&fixture.cache,&lane,
 		mutation_flags) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,1u,pages,4u,
+	assert(KvCacheBuildLane(&fixture.cache,0u,1u,pages,4u,
 		&count) == SPARK_STATUS_OK);
 	assert(count == 1u && pages[0u] == published_page);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) ==
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) ==
 		SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,2u,1u,4u,5u);
 	SparkTestKvPagePrefix(&lane,4u,71u);
-	assert(SparkKvPageCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
+	assert(KvCachePrepareLane(&fixture.cache,&lane,pages,4u,&count) ==
 		SPARK_STATUS_OK);
 	assert(count == 1u && pages[0u] == published_page);
 	assert(fixture.cache.sequences[1u].sequence_id == 0u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,
 		&mutable_page,&mutation_flags) == SPARK_STATUS_OK);
 	assert(mutation_flags ==
 		(SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE |
 		 SPARK_KV_PAGE_CACHE_MUTATION_ALLOCATED_MUTABLE));
-	assert(SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,
+	assert(KvRollbackLaneTransaction(&fixture.cache,&lane,
 		mutation_flags) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[1u].sequence_id == 0u);
 	assert(fixture.cache.sequences[1u].mutable_logical_page_index ==
@@ -2570,37 +2570,37 @@ static void SparkTestKvPageCacheMultiBlockSpan(void)
 	entries = fixture.cache.entries;
 	sequence = &fixture.cache.sequences[0u];
 	SparkTestKvPageLane(&lane,1u,0u,0u,6u);
-	assert(SparkKvPageCacheGetLaneMutablePageDemand(&fixture.cache,&lane,&demand) == SPARK_STATUS_OK && demand == 2u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvMutablePageDemand(&fixture.cache,&lane,&demand) == SPARK_STATUS_OK && demand == 2u);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_OK);
 	assert(mutation_flags == (SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE | SPARK_KV_PAGE_CACHE_MUTATION_ALLOCATED_MUTABLE));
 	assert(sequence->mutable_page_count == 2u && sequence->mutable_logical_page_index == first_page);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,1u,pages,8u,&count) == SPARK_STATUS_OK && count == 2u && pages[0u] == first_page);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheBuildLane(&fixture.cache,0u,1u,pages,8u,&count) == SPARK_STATUS_OK && count == 2u && pages[0u] == first_page);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	terminal = sequence->terminal_entry_index;
 	assert(terminal != SPARK_KV_PAGE_CACHE_NO_INDEX && entries[terminal].token_count == 4u && entries[terminal].logical_page_index == first_page);
 	assert((entries[terminal].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) != 0u && entries[terminal].parent_entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX);
 	assert(sequence->mutable_page_count == 1u && sequence->mutable_first_token_index == 4u);
 	SparkTestKvPageLane(&lane,1u,0u,6u,12u);
 	SparkTestKvPagePublish(&lane,12u,91u);
-	assert(SparkKvPageCacheGetLaneMutablePageDemand(&fixture.cache,&lane,&demand) == SPARK_STATUS_OK && demand == 1u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvMutablePageDemand(&fixture.cache,&lane,&demand) == SPARK_STATUS_OK && demand == 1u);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_OK);
 	assert(mutation_flags == SPARK_KV_PAGE_CACHE_MUTATION_EXTENDED_MUTABLE && sequence->mutable_page_count == 2u);
-	assert(SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,mutation_flags) == SPARK_STATUS_OK);
+	assert(KvRollbackLaneTransaction(&fixture.cache,&lane,mutation_flags) == SPARK_STATUS_OK);
 	assert(sequence->mutable_page_count == 1u && sequence->mutable_first_token_index == 4u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	terminal = sequence->terminal_entry_index;
 	assert(entries[terminal].token_count == 12u && (entries[terminal].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) == 0u);
 	parent = entries[terminal].parent_entry_index;
 	assert(entries[parent].token_count == 8u && (entries[parent].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) != 0u);
 	assert(sequence->mutable_page_count == 0u && sequence->mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK);
-	assert(SparkKvPageCacheBuildLaneTable(&fixture.cache,0u,1u,pages,8u,&count) == SPARK_STATUS_OK && count == 3u);
+	assert(KvCacheBuildLane(&fixture.cache,0u,1u,pages,8u,&count) == SPARK_STATUS_OK && count == 3u);
 	SparkTestKvPageLane(&lane,2u,1u,0u,12u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&first_page,&mutation_flags) == SPARK_STATUS_CAPACITY_EXCEEDED);
 	assert(fixture.cache.sequences[1u].sequence_id == 0u && fixture.cache.sequences[1u].mutable_page_count == 0u);
 	SparkTestKvPageLane(&lane,2u,1u,0u,4u * SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES + 1u);
-	assert(SparkKvPageCacheGetLaneMutablePageDemand(&fixture.cache,&lane,&demand) == SPARK_STATUS_UNSUPPORTED);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvMutablePageDemand(&fixture.cache,&lane,&demand) == SPARK_STATUS_UNSUPPORTED);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 }
 
 static void SparkTestKvPageCacheSpanBlockIdentities(void)
@@ -2618,39 +2618,39 @@ static void SparkTestKvPageCacheSpanBlockIdentities(void)
 	SparkTestKvPagePublish(&lane,8u,42u);
 	lane.block_identity_count = 1u;
 	lane.block_identities = blocks;
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	terminal = fixture.cache.sequences[0u].terminal_entry_index;
 	block_entry = entries[terminal].parent_entry_index;
 	assert(entries[terminal].token_count == 8u && block_entry != SPARK_KV_PAGE_CACHE_NO_INDEX);
 	assert(entries[block_entry].token_count == 4u && (entries[block_entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) == 0u);
 	assert(memcmp(&entries[block_entry].identity,&blocks[0u],sizeof(blocks[0u])) == 0);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,5u,2u,8u,8u);
 	SparkTestKvPagePrefix(&lane,8u,42u);
-	assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&page) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,2u,5u) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&fixture.cache,&lane,&page) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,2u,5u) == SPARK_STATUS_OK);
 	assert((entries[terminal].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) != 0u && (entries[block_entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) != 0u);
 	deduplicated = fixture.cache.deduplicated_page_count;
 	SparkTestKvPageLane(&lane,2u,1u,0u,8u);
 	SparkTestKvPagePublish(&lane,8u,42u);
 	lane.block_identity_count = 1u;
 	lane.block_identities = blocks;
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[1u].terminal_entry_index == terminal);
 	assert(fixture.cache.deduplicated_page_count == deduplicated + 2u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,3u,0u,4u,8u);
 	SparkTestKvPagePrefix(&lane,4u,41u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[0u].terminal_entry_index == block_entry);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,3u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,3u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,4u,0u,0u,8u);
 	SparkTestKvPagePublish(&lane,8u,43u);
 	lane.block_identity_count = 2u;
 	lane.block_identities = blocks;
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(KvBeginLaneTransaction(&fixture.cache,&lane,&page,&mutation_flags) == SPARK_STATUS_INVALID_ARGUMENT);
 }
 
 static void SparkTestKvPageCacheSpanKeepsLivePagesResident(void)
@@ -2661,20 +2661,20 @@ static void SparkTestKvPageCacheSpanKeepsLivePagesResident(void)
 	uint64_t resident;
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&live,1u,0u,0u,1u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&live,&live_page,&mutation_flags) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&live) == SPARK_STATUS_OK);
+	assert(KvBeginLaneTransaction(&fixture.cache,&live,&live_page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&live) == SPARK_STATUS_OK);
 	resident = fixture.cache.kv_cache_arena->resident_block_count;
 	SparkTestKvPageLane(&span,2u,1u,0u,8u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&span,&page,&mutation_flags) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	assert(KvBeginLaneTransaction(&fixture.cache,&span,&page,&mutation_flags) == SPARK_STATUS_CAPACITY_EXCEEDED);
 	assert(fixture.cache.kv_cache_arena->resident_block_count == resident);
 	assert((fixture.cache.kv_cache_arena->blocks[live_page].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
 	assert(fixture.cache.sequences[0u].mutable_logical_page_index == live_page);
 	assert(fixture.cache.sequences[1u].sequence_id == 0u && fixture.cache.sequences[1u].mutable_page_count == 0u);
 	SparkTestKvPageLane(&span,2u,1u,0u,4u);
-	assert(SparkKvPageCacheBeginLaneTransaction(&fixture.cache,&span,&page,&mutation_flags) == SPARK_STATUS_OK);
+	assert(KvBeginLaneTransaction(&fixture.cache,&span,&page,&mutation_flags) == SPARK_STATUS_OK);
 	assert((fixture.cache.kv_cache_arena->blocks[live_page].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 }
 
 static void SparkTestKvPageCacheReclaimsColdPrefixUnderPressure(void)
@@ -2688,13 +2688,13 @@ static void SparkTestKvPageCacheReclaimsColdPrefixUnderPressure(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,41u);
 	page = SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,2u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,42u);
 	assert(SparkTestKvPageBegin(&fixture,&lane) != page);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,2u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,3u,0u,0u,1u);
 	assert(SparkTestKvPageBegin(&fixture,&lane) != SPARK_KV_CACHE_NO_BLOCK);
 	assert(fixture.cache.evicted_entry_count == 1u);
@@ -2711,25 +2711,25 @@ static void SparkTestKvPageCacheReclaimsLogicalPageWhenPoolIsFull(void)
 		SparkTestKvPageLane(&lane,sequence,0u,0u,SPARK_TEST_BLOCK_TOKENS);
 		SparkTestKvPagePublish(&lane,SPARK_TEST_BLOCK_TOKENS,(uint8_t)(40u + sequence));
 		(void)SparkTestKvPageBegin(&fixture,&lane);
-		assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-		assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,sequence) == SPARK_STATUS_OK);
+		assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+		assert(KvCacheReleaseLane(&fixture.cache,0u,sequence) == SPARK_STATUS_OK);
 		SparkTestKvPageLane(&lane,100u + sequence,1u,SPARK_TEST_BLOCK_TOKENS,SPARK_TEST_BLOCK_TOKENS);
 		SparkTestKvPagePrefix(&lane,SPARK_TEST_BLOCK_TOKENS,(uint8_t)(40u + sequence));
 		(void)SparkTestKvPageBegin(&fixture,&lane);
-		assert(SparkKvPageCacheReleaseLane(&fixture.cache,1u,100u + sequence) == SPARK_STATUS_OK);
+		assert(KvCacheReleaseLane(&fixture.cache,1u,100u + sequence) == SPARK_STATUS_OK);
 	}
 	assert(fixture.kv.arena.free_logical_block_head == SPARK_KV_CACHE_NO_BLOCK && fixture.cache.evicted_entry_count == 0u);
 	SparkTestKvPageLane(&lane,99u,0u,0u,1u);
 	assert(SparkTestKvPageBegin(&fixture,&lane) != SPARK_KV_CACHE_NO_BLOCK);
 	assert(fixture.cache.evicted_entry_count == 1u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,99u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,99u) == SPARK_STATUS_OK);
 }
 
 static uint32_t SparkTestKvPageCached(const SparkTestKvPageFixture *fixture,uint8_t seed)
 {
 	SparkModelDriverCacheIdentity identity;
 	SparkTestKvIdentity(&identity,seed);
-	return(SparkKvPageCachePrefixReady(&fixture->cache,&identity,SPARK_TEST_BLOCK_TOKENS));
+	return(KvCachePrefixReady(&fixture->cache,&identity,SPARK_TEST_BLOCK_TOKENS));
 }
 
 static void SparkTestKvPageCacheUnreadPrefixIsDropped(void)
@@ -2743,13 +2743,13 @@ static void SparkTestKvPageCacheUnreadPrefixIsDropped(void)
 		SparkTestKvPageLane(&lane,sequence,0u,0u,SPARK_TEST_BLOCK_TOKENS);
 		SparkTestKvPagePublish(&lane,SPARK_TEST_BLOCK_TOKENS,(uint8_t)(60u + sequence));
 		(void)SparkTestKvPageBegin(&fixture,&lane);
-		assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-		assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,sequence) == SPARK_STATUS_OK);
+		assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+		assert(KvCacheReleaseLane(&fixture.cache,0u,sequence) == SPARK_STATUS_OK);
 	}
 	SparkTestKvPageLane(&lane,9u,1u,SPARK_TEST_BLOCK_TOKENS,SPARK_TEST_BLOCK_TOKENS);
 	SparkTestKvPagePrefix(&lane,SPARK_TEST_BLOCK_TOKENS,62u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,1u,9u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,1u,9u) == SPARK_STATUS_OK);
 	assert(fixture.kv.arena.resident_block_count == SPARK_TEST_RESIDENT_SLOT_COUNT);
 	parks = fixture.kv.evict_count;
 	SparkTestKvPageLane(&lane,3u,0u,0u,SPARK_TEST_BLOCK_TOKENS);
@@ -2757,17 +2757,17 @@ static void SparkTestKvPageCacheUnreadPrefixIsDropped(void)
 	(void)SparkTestKvPageBegin(&fixture,&lane);
 	assert(fixture.kv.evict_count == parks && fixture.cache.unread_discard_count == 1u && fixture.cache.evicted_entry_count == 1u);
 	assert(SparkTestKvPageCached(&fixture,61u) == 0u && SparkTestKvPageCached(&fixture,62u) != 0u);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,3u) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,3u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,4u,0u,0u,SPARK_TEST_BLOCK_TOKENS);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
 	assert(fixture.kv.evict_count == parks && fixture.cache.unread_discard_count == 2u);
 	assert(SparkTestKvPageCached(&fixture,63u) == 0u && SparkTestKvPageCached(&fixture,62u) != 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,4u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,4u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,5u,0u,0u,2u * SPARK_TEST_BLOCK_TOKENS);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
 	assert(fixture.kv.evict_count == parks + 1u && fixture.cache.unread_discard_count == 2u && SparkTestKvPageCached(&fixture,62u) != 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,5u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,5u) == SPARK_STATUS_OK);
 	printf("PASS kv page cache: a prefix page no later request has read is dropped, not spilled, when the device needs its slot; a page another request has read is spilled and stays cached\n");
 }
 
@@ -2780,16 +2780,16 @@ static void SparkTestKvPageCacheDeduplicatedPublishIsARead(void)
 	SparkTestKvPageLane(&first,1u,0u,0u,SPARK_TEST_BLOCK_TOKENS);
 	SparkTestKvPagePublish(&first,SPARK_TEST_BLOCK_TOKENS,70u);
 	(void)SparkTestKvPageBegin(&fixture,&first);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&first) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&first) == SPARK_STATUS_OK);
 	entry = fixture.cache.sequences[0u].terminal_entry_index;
 	assert(entry != SPARK_KV_PAGE_CACHE_NO_INDEX && (fixture.cache.entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) == 0u);
 	SparkTestKvPageLane(&second,2u,1u,0u,SPARK_TEST_BLOCK_TOKENS);
 	SparkTestKvPagePublish(&second,SPARK_TEST_BLOCK_TOKENS,70u);
 	(void)SparkTestKvPageBegin(&fixture,&second);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&second) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&second) == SPARK_STATUS_OK);
 	assert(fixture.cache.sequences[1u].terminal_entry_index == entry && fixture.cache.deduplicated_page_count == 1u);
 	assert((fixture.cache.entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) != 0u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK && SparkKvPageCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK && KvCacheReleaseLane(&fixture.cache,1u,2u) == SPARK_STATUS_OK);
 	printf("PASS kv page cache: a second request that computes a published block and deduplicates onto it marks it read\n");
 }
 
@@ -2810,36 +2810,36 @@ static int32_t SparkTestKvPairedEviction(SparkKvPageStore *stores,uint8_t *sourc
 	transactions.physical_pages = physical_pages;
 	transactions.page_capacity = 4u;
 	fixture.cache.page_store = &stores[0];
-	if ( SparkKvPageCacheAttachStateStore(&fixture.cache,&stores[1],4u * SPARK_TEST_BLOCK_TOKENS) != SPARK_STATUS_OK )
+	if ( KvAttachStateStore(&fixture.cache,&stores[1],4u * SPARK_TEST_BLOCK_TOKENS) != SPARK_STATUS_OK )
 		return(-67);
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,41u);
 	page = SparkTestKvPageBegin(&fixture,&lane);
 	generation = fixture.kv.blocks[page].generation;
-	if ( SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_NOT_FOUND || fixture.cache.published_page_count != 0u || fixture.cache.sequences[0].next_token_position != 0u )
+	if ( KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_NOT_FOUND || fixture.cache.published_page_count != 0u || fixture.cache.sequences[0].next_token_position != 0u )
 		return(-68);
 	for (index=0u; index<SPARK_TEST_BLOCK_BYTES; index++)
 		source[index] = (uint8_t)(91u + index);
-	if ( SparkTestKvRecordWrite(&stores[1],page,generation + 1u,source) != SPARK_STATUS_OK || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_NOT_FOUND || fixture.cache.published_page_count != 0u || SparkKvPageStoreInvalidate(&stores[1],page,generation + 1u) != SPARK_STATUS_OK )
+	if ( SparkTestKvRecordWrite(&stores[1],page,generation + 1u,source) != SPARK_STATUS_OK || KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_NOT_FOUND || fixture.cache.published_page_count != 0u || SparkKvPageStoreInvalidate(&stores[1],page,generation + 1u) != SPARK_STATUS_OK )
 		return(-77);
 	if ( SparkTestKvRecordWrite(&stores[0],page,generation,source) != SPARK_STATUS_OK || SparkTestKvRecordWrite(&stores[1],page,generation,source) != SPARK_STATUS_OK || SparkKvStoreInvalidatePair(&stores[0],&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND )
 		return(-69);
-	if ( SparkKvStoreValidateRecord(&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND || SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK || SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK )
+	if ( SparkKvStoreValidateRecord(&stores[1],page,generation + 1u) != SPARK_STATUS_NOT_FOUND || KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK || CacheArenaPin(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK )
 		return(-76);
 	if ( SparkKvPageStoreReadback(&stores[1],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_BUSY || SparkKvStoreInvalidatePair(&stores[0],&stores[1],page,generation) != SPARK_STATUS_BUSY || SparkKvStoreInvalidatePair(&stores[1],&stores[0],page,generation) != SPARK_STATUS_BUSY || stores[0].valid_pages[page] != 0u || stores[1].valid_pages[page] == 0u )
 		return(-70);
-	if ( SparkKvPageCacheEvictUnused(&fixture.cache) != SPARK_STATUS_CAPACITY_EXCEEDED )
+	if ( KvCacheEvictUnused(&fixture.cache) != SPARK_STATUS_CAPACITY_EXCEEDED )
 		return(-71);
 	for (attempts=0u; attempts<100000u && status==SPARK_STATUS_BUSY; attempts++)
 	{
 		status = SparkKvPageStoreReadback(&stores[1],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES);
 		(void)sched_yield();
 	}
-	if ( status != SPARK_STATUS_OK || memcmp(source,output,SPARK_TEST_BLOCK_BYTES) != 0 || SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,&page,1u) != SPARK_STATUS_OK || SparkKvLaneTransactionsReset(&transactions) != SPARK_STATUS_OK )
+	if ( status != SPARK_STATUS_OK || memcmp(source,output,SPARK_TEST_BLOCK_BYTES) != 0 || CacheArenaUnpin(&fixture.kv.arena,&page,1u) != SPARK_STATUS_OK || SparkKvLaneTransactionsReset(&transactions) != SPARK_STATUS_OK )
 		return(-72);
-	if ( fixture.cache.evicted_entry_count != 0u || fixture.cache.live_sequence_count != 0u || SparkKvPageCachePrefixReady(&fixture.cache,&lane.publish_identity,4u) != 1u )
+	if ( fixture.cache.evicted_entry_count != 0u || fixture.cache.live_sequence_count != 0u || KvCachePrefixReady(&fixture.cache,&lane.publish_identity,4u) != 1u )
 		return(-78);
-	if ( SparkKvPageCacheReleaseAll(&fixture.cache) != SPARK_STATUS_OK || fixture.cache.evicted_entry_count != 1u || stores[0].backing_page_count != 0u || stores[1].backing_page_count != 0u || SparkKvPageStoreReadback(&stores[0],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_NOT_FOUND || SparkKvPageStoreReadback(&stores[1],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_NOT_FOUND )
+	if ( KvCacheReleaseAll(&fixture.cache) != SPARK_STATUS_OK || fixture.cache.evicted_entry_count != 1u || stores[0].backing_page_count != 0u || stores[1].backing_page_count != 0u || SparkKvPageStoreReadback(&stores[0],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_NOT_FOUND || SparkKvPageStoreReadback(&stores[1],page,generation,(uintptr_t)output,SPARK_TEST_BLOCK_BYTES) != SPARK_STATUS_NOT_FOUND )
 		return(-73);
 	return(0);
 }
@@ -2894,11 +2894,11 @@ static int32_t SparkTestKvPinnedReclamation(void)
 	SparkTestKvPageInitialize(&fixture);
 	SparkTestKvPageLane(&lane,1u,0u,0u,1u);
 	page = SparkTestKvPageBegin(&fixture,&lane);
-	if ( SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_BUSY )
+	if ( CacheArenaPin(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_BUSY )
 		return(-60);
 	if ( fixture.kv.blocks[page].reference_count != 1u || fixture.cache.sequences[0].sequence_id != 1u )
 		return(-61);
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,&page,1u) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK )
+	if ( CacheArenaUnpin(&fixture.kv.arena,&page,1u) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK )
 		return(-62);
 	SparkTestKvPageInitialize(&fixture);
 	fixture.kv.arena.evict_function = 0;
@@ -2906,17 +2906,17 @@ static int32_t SparkTestKvPinnedReclamation(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,41u);
 	page = SparkTestKvPageBegin(&fixture,&lane);
-	if ( SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK || SparkKvCacheArenaPinResidentTable(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK )
+	if ( KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,1u) != SPARK_STATUS_OK || CacheArenaPin(&fixture.kv.arena,&page,1u,&physical) != SPARK_STATUS_OK )
 		return(-63);
 	SparkTestKvPageLane(&lane,2u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,42u);
 	second = SparkTestKvPageBegin(&fixture,&lane);
-	if ( SparkKvPageCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,2u) != SPARK_STATUS_OK )
+	if ( KvCacheCompleteLane(&fixture.cache,&lane) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,2u) != SPARK_STATUS_OK )
 		return(-64);
 	SparkTestKvPageLane(&lane,3u,0u,0u,1u);
-	if ( SparkKvPageCacheBeginLane(&fixture.cache,&lane,&third) != SPARK_STATUS_OK || third == page || fixture.cache.evicted_entry_count != 1u || fixture.kv.blocks[page].reference_count != 1u || fixture.kv.blocks[page].residency_reference_count != 1u || fixture.cache.entry_indices_by_logical_page[second] != SPARK_KV_PAGE_CACHE_NO_INDEX )
+	if ( KvCacheBeginLane(&fixture.cache,&lane,&third) != SPARK_STATUS_OK || third == page || fixture.cache.evicted_entry_count != 1u || fixture.kv.blocks[page].reference_count != 1u || fixture.kv.blocks[page].residency_reference_count != 1u || fixture.cache.entry_indices_by_logical_page[second] != SPARK_KV_PAGE_CACHE_NO_INDEX )
 		return(-65);
-	if ( SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,&page,1u) != SPARK_STATUS_OK || SparkKvPageCacheReleaseLane(&fixture.cache,0u,3u) != SPARK_STATUS_OK )
+	if ( CacheArenaUnpin(&fixture.kv.arena,&page,1u) != SPARK_STATUS_OK || KvCacheReleaseLane(&fixture.cache,0u,3u) != SPARK_STATUS_OK )
 		return(-66);
 	return(0);
 }
@@ -2963,20 +2963,20 @@ static void SparkTestKvResetPrefixChains(void)
 	SparkTestKvPageLane(&lane,10u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,31u);
 	root = SparkTestKvPageBegin(&fixture.pages,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.pages.cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaPinResidentTable(&fixture.pages.kv.arena,&root,1u,&physical) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.pages.cache,&lane) == SPARK_STATUS_OK);
+	assert(CacheArenaPin(&fixture.pages.kv.arena,&root,1u,&physical) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,10u,0u,4u,8u);
 	SparkTestKvPagePublish(&lane,8u,32u);
 	(void)SparkTestKvPageBegin(&fixture.pages,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.pages.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.pages.cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,20u,1u,4u,8u);
 	SparkTestKvPagePrefix(&lane,4u,31u);
 	SparkTestKvPagePublish(&lane,8u,33u);
 	(void)SparkTestKvPageBegin(&fixture.pages,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.pages.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.pages.cache,&lane) == SPARK_STATUS_OK);
 	assert(SparkKvLaneTransactionsReset(&fixture.transactions) == SPARK_STATUS_OK);
 	assert(fixture.pages.kv.blocks[root].reference_count == 1u);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.pages.kv.arena,&root,1u) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.pages.kv.arena,&root,1u) == SPARK_STATUS_OK);
 	assert(fixture.pages.cache.live_sequence_count == 0u);
 	for (index=0u; index<SPARK_TEST_LOGICAL_BLOCK_COUNT; index++)
 		if ( (fixture.pages.entries[index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) != 0u )
@@ -2989,7 +2989,7 @@ static void SparkTestKvResetPrefixChains(void)
 	for (index=0u; index<3u; index++)
 	{
 		SparkTestKvIdentity(&identity,(uint8_t)(31u + index));
-		assert(SparkKvPageCachePrefixReady(&fixture.pages.cache,&identity,index == 0u ? 4u : 8u) == 1u);
+		assert(KvCachePrefixReady(&fixture.pages.cache,&identity,index == 0u ? 4u : 8u) == 1u);
 	}
 	assert(SparkKvLaneTransactionsReset(&fixture.transactions) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,30u,2u,8u,9u);
@@ -3122,17 +3122,17 @@ static void SparkTestKvParkSupersededByWrite(void)
 	other = SparkTestKvAcquire(&fixture);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,page) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,other) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaPinResidentBlock(&fixture.arena,other) == SPARK_STATUS_OK);
+	assert(KvCacheArenaPin(&fixture.arena,other) == SPARK_STATUS_OK);
 	memset(SparkTestKvBlockBytes(&fixture,page),0xa1,SPARK_TEST_BLOCK_BYTES);
 	assert(SparkKvCacheArenaMarkBlockDirty(&fixture.arena,page) == SPARK_STATUS_OK);
 	next = SparkTestKvAcquire(&fixture);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,next) == SPARK_STATUS_BUSY);
 	SparkTestKvGateWaitActive(&copy);
-	assert(SparkKvCacheArenaPinResidentBlock(&fixture.arena,page) == SPARK_STATUS_OK);
+	assert(KvCacheArenaPin(&fixture.arena,page) == SPARK_STATUS_OK);
 	memset(SparkTestKvBlockBytes(&fixture,page),0xb2,SPARK_TEST_BLOCK_BYTES);
 	assert(SparkKvPageStoreSupersede(&store,page,fixture.blocks[page].generation) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockDirty(&fixture.arena,page) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnpinResidentBlock(&fixture.arena,page) == SPARK_STATUS_OK);
+	assert(KvCacheArenaUnpin(&fixture.arena,page) == SPARK_STATUS_OK);
 	SparkTestKvGateRelease(&copy);
 	assert(SparkTestKvMarkResidentUntilSettled(&fixture,next) == SPARK_STATUS_OK);
 	assert(copy.writes == 2u);
@@ -3141,7 +3141,7 @@ static void SparkTestKvParkSupersededByWrite(void)
 	assert(SparkKvCacheArenaFreeBlock(&fixture.arena,next) == SPARK_STATUS_OK);
 	SparkTestKvRestore(&fixture,&store,page);
 	assert(SparkTestKvBlockBytes(&fixture,page)[0] == 0xb2u && SparkTestKvBlockBytes(&fixture,page)[SPARK_TEST_BLOCK_BYTES - 1u] == 0xb2u);
-	assert(SparkKvCacheArenaUnpinResidentBlock(&fixture.arena,other) == SPARK_STATUS_OK);
+	assert(KvCacheArenaUnpin(&fixture.arena,other) == SPARK_STATUS_OK);
 	SparkTestKvGateClose(&store,&copy,path);
 }
 
@@ -3159,7 +3159,7 @@ static void SparkTestKvRestoredPageRewritten(void)
 	next = SparkTestKvAcquire(&fixture);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,page) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaMarkBlockResident(&fixture.arena,other) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaPinResidentBlock(&fixture.arena,other) == SPARK_STATUS_OK);
+	assert(KvCacheArenaPin(&fixture.arena,other) == SPARK_STATUS_OK);
 	memset(SparkTestKvBlockBytes(&fixture,page),0xa1,SPARK_TEST_BLOCK_BYTES);
 	assert(SparkKvCacheArenaMarkBlockDirty(&fixture.arena,page) == SPARK_STATUS_OK);
 	assert(SparkTestKvMarkResidentUntilSettled(&fixture,next) == SPARK_STATUS_OK && copy.writes == 1u);
@@ -3175,7 +3175,7 @@ static void SparkTestKvRestoredPageRewritten(void)
 	assert(SparkKvCacheArenaFreeBlock(&fixture.arena,next) == SPARK_STATUS_OK);
 	SparkTestKvRestore(&fixture,&store,page);
 	assert(SparkTestKvBlockBytes(&fixture,page)[0] == 0xb2u && SparkTestKvBlockBytes(&fixture,page)[SPARK_TEST_BLOCK_BYTES - 1u] == 0xb2u);
-	assert(SparkKvCacheArenaUnpinResidentBlock(&fixture.arena,other) == SPARK_STATUS_OK);
+	assert(KvCacheArenaUnpin(&fixture.arena,other) == SPARK_STATUS_OK);
 	SparkTestKvGateClose(&store,&copy,path);
 }
 
@@ -3207,8 +3207,8 @@ static void SparkTestKvFailedParkKeepsPage(void)
 		assert(SparkTestKvBlockBytes(&fixture,page)[index] == 0xa1u);
 	assert((fixture.blocks[other].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u);
 	assert((fixture.blocks[other].flags & SPARK_KV_CACHE_BLOCK_FLAG_BACKING_VALID) != 0u);
-	assert(SparkKvCacheArenaPinResidentBlock(&fixture.arena,page) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnpinResidentBlock(&fixture.arena,page) == SPARK_STATUS_OK);
+	assert(KvCacheArenaPin(&fixture.arena,page) == SPARK_STATUS_OK);
+	assert(KvCacheArenaUnpin(&fixture.arena,page) == SPARK_STATUS_OK);
 	assert(SparkKvCacheArenaFreeBlock(&fixture.arena,next) == SPARK_STATUS_OK);
 	SparkTestKvRestore(&fixture,&store,other);
 	assert(SparkTestKvBlockBytes(&fixture,other)[0] == 0xc3u);
@@ -3224,12 +3224,12 @@ static void SparkTestKvCopyOnWriteRequiresDeviceCopy(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,1u);
 	SparkTestKvPagePublish(&lane,1u,91u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	for (attempt=0u; attempt<2u; attempt++)
 	{
 		SparkTestKvPageLane(&lane,2u + attempt,1u,1u,2u);
 		SparkTestKvPagePrefix(&lane,1u,91u);
-		assert(SparkKvPageCacheBeginLane(&fixture.cache,&lane,&page) == SPARK_STATUS_UNSUPPORTED);
+		assert(KvCacheBeginLane(&fixture.cache,&lane,&page) == SPARK_STATUS_UNSUPPORTED);
 		assert(fixture.sequences[1].sequence_id == 0u);
 	}
 	assert(fixture.cache.copy_unavailable_logged == 1u);
@@ -3246,15 +3246,15 @@ static void SparkTestKvDeferredDestinationFree(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,1u);
 	SparkTestKvPagePublish(&lane,1u,92u);
 	(void)SparkTestKvPageBegin(&fixture,&lane);
-	assert(SparkKvPageCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture.cache,&lane) == SPARK_STATUS_OK);
 	baseline = fixture.kv.arena.resident_block_count;
 	SparkTestKvPageLane(&lane,2u,1u,1u,2u);
 	SparkTestKvPagePrefix(&lane,1u,92u);
-	assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
+	assert(KvPinnedLaneTransaction(&fixture.cache,&lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
 	destination = logical[count - 1u];
 	assert(device_copy.copies == 1u && device_copy.entries[0].destination == destination);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheRollbackLaneTransaction(&fixture.cache,&lane,mutations) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture.kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvRollbackLaneTransaction(&fixture.cache,&lane,mutations) == SPARK_STATUS_OK);
 	assert(device_copy.deferred_frees == 1u);
 	assert((fixture.kv.blocks[destination].flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) != 0u);
 	assert((fixture.kv.blocks[destination].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u);
@@ -3274,7 +3274,7 @@ static SparkStatus SparkTestKvBeginReady(SparkTestKvPageFixture *fixture,SparkKv
 	SparkTestBusyStart();
 	for (;;)
 	{
-		status = SparkKvPageCacheBeginPinnedLaneTransaction(&fixture->cache,lane,logical,physical,4u,count,mutations);
+		status = KvPinnedLaneTransaction(&fixture->cache,lane,logical,physical,4u,count,mutations);
 		if ( status != SPARK_STATUS_BUSY )
 			return(status);
 		SparkTestYieldBusy();
@@ -3289,10 +3289,10 @@ static void SparkTestKvWriteLanePage(SparkTestKvPageFixture *fixture,SparkKvPage
 	SparkKvCacheBlockView view;
 	SparkTestKvPagePublish(lane,lane->context_token_count,seed);
 	assert(SparkTestKvBeginReady(fixture,store,lane,logical,&count,&mutations) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaResolveBlock(&fixture->kv.arena,logical[count - 1u],&view) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&fixture->kv.arena,logical[count - 1u],&view) == SPARK_STATUS_OK);
 	memset((void *)view.key_device_address,seed,SPARK_TEST_BLOCK_BYTES);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture->kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,lane) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture->kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,lane) == SPARK_STATUS_OK);
 }
 
 static void SparkTestKvExpectSequencePage(SparkTestKvPageFixture *fixture,SparkKvPageStore *store,uint64_t sequence,uint32_t slot,uint8_t seed)
@@ -3303,14 +3303,14 @@ static void SparkTestKvExpectSequencePage(SparkTestKvPageFixture *fixture,SparkK
 	SparkStatus status;
 	SparkTestKvPageLane(&lane,sequence,slot,4u,4u);
 	SparkTestBusyStart();
-	while ( (status = SparkKvPageCachePrepareLane(&fixture->cache,&lane,logical,4u,&count)) == SPARK_STATUS_BUSY )
+	while ( (status = KvCachePrepareLane(&fixture->cache,&lane,logical,4u,&count)) == SPARK_STATUS_BUSY )
 	{
 		SparkTestYieldBusy();
 		(void)SparkKvWaitForTransfers(store);
 		(void)SparkKvPageStoreProgress(store,&fixture->kv.arena,1u);
 	}
 	assert(status == SPARK_STATUS_OK && count == 1u);
-	assert(SparkKvCacheArenaResolveBlock(&fixture->kv.arena,logical[0],&view) == SPARK_STATUS_OK);
+	assert(KvCacheArenaResolve(&fixture->kv.arena,logical[0],&view) == SPARK_STATUS_OK);
 	for (index=0u; index<SPARK_TEST_BLOCK_BYTES; index++)
 		assert(((const uint8_t *)view.key_device_address)[index] == seed);
 }
@@ -3353,7 +3353,7 @@ static void SparkTestKvBackingFullIsRelieved(void)
 	assert(fixture.cache.backing_reclaim_count == 1u);
 	assert(fixture.kv.arena.park_backing_full_count >= 1u);
 	assert(store.backing_page_count == 2u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvExpectSequencePage(&fixture,&store,2u,1u,0xb0u);
 	SparkTestKvExpectSequencePage(&fixture,&store,3u,2u,0xc0u);
 	SparkKvPageStoreDestroy(&store);
@@ -3366,8 +3366,8 @@ static void SparkTestKvWriteUnpublishedPage(SparkTestKvPageFixture *fixture,Spar
 	uint32_t logical[4],count,mutations;
 	SparkTestKvPageLane(&lane,sequence,slot,0u,1u);
 	assert(SparkTestKvBeginReady(fixture,store,&lane,logical,&count,&mutations) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture->kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture->kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
 }
 
 static SparkStatus SparkTestKvAdmitPastTransfers(SparkTestKvTransactions *fixture,SparkKvPageStore *store,uint64_t queued_before)
@@ -3422,7 +3422,7 @@ static void SparkTestKvBackingFullQueuesNewWork(void)
 	assert(SparkTestKvAdmitPastTransfers(&fixture,&store,1u) == SPARK_STATUS_CAPACITY_EXCEEDED);
 	assert(fixture.pages.cache.backing_full_queued_count == 1u && fixture.owners[0].phase == SPARK_KV_LANE_TRANSACTION_EMPTY && fixture.pages.cache.sequences[0].sequence_id == 1u);
 	SparkTestKvPageLane(&fixture.lanes[0],4u,3u,0u,1u);
-	assert(SparkKvPageCacheReleaseLane(&fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
 	assert(SparkTestKvAdmitPastTransfers(&fixture,&store,1u) == SPARK_STATUS_OK);
 	assert(fixture.pages.cache.backing_full_queued_count == 1u && fixture.owners[3].phase == SPARK_KV_LANE_TRANSACTION_PREPARED);
 	SparkKvPageStoreDestroy(&store);
@@ -3433,9 +3433,9 @@ static void SparkTestKvBackingFullQueuesNewWork(void)
 static void SparkTestKvWritePageWithoutStore(SparkTestKvPageFixture *fixture,SparkModelDriverCacheLane *lane)
 {
 	uint32_t logical[4],physical[4],count,mutations;
-	assert(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture->cache,lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
-	assert(SparkKvCacheArenaUnpinResidentTable(&fixture->kv.arena,logical,count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheCompleteLane(&fixture->cache,lane) == SPARK_STATUS_OK);
+	assert(KvPinnedLaneTransaction(&fixture->cache,lane,logical,physical,4u,&count,&mutations) == SPARK_STATUS_OK);
+	assert(CacheArenaUnpin(&fixture->kv.arena,logical,count) == SPARK_STATUS_OK);
+	assert(KvCacheCompleteLane(&fixture->cache,lane) == SPARK_STATUS_OK);
 }
 
 static SparkStatus SparkTestKvAbortAdmission(SparkTestKvTransactions *fixture)
@@ -3456,13 +3456,13 @@ static void SparkTestKvParkStallDegradesToRecompute(void)
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,0x11u);
 	SparkTestKvWritePageWithoutStore(&fixture.pages,&lane);
-	assert(SparkKvPageCacheReleaseLane(&fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,9u,2u,4u,4u);
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
 	lane.prefix_token_count = 4u;
 	SparkTestKvIdentity(&lane.prefix_identity,0x11u);
-	assert(SparkKvPageCacheBeginLane(&fixture.pages.cache,&lane,&page) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&fixture.pages.cache,2u,9u) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&fixture.pages.cache,&lane,&page) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.pages.cache,2u,9u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,2u,1u,0u,1u);
 	SparkTestKvWritePageWithoutStore(&fixture.pages,&lane);
 	assert(fixture.pages.kv.arena.resident_block_count == SPARK_TEST_RESIDENT_SLOT_COUNT);
@@ -3524,7 +3524,7 @@ static void SparkTestKvAdmissionStampsKeepRank(void)
 		assert(fixture.pages.kv.arena.blocks[fixture.logical[page]].keep_priority == 7u && fixture.pages.kv.arena.blocks[fixture.logical[page]].keep_deadline_ns == 123456789u);
 	assert(SparkTestKvAbortAdmission(&fixture) == SPARK_STATUS_OK);
 	page = fixture.logical[0];
-	assert(SparkKvPageCacheReleaseLane(&fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
 	assert(fixture.pages.kv.arena.blocks[page].keep_priority == 0u && fixture.pages.kv.arena.blocks[page].keep_deadline_ns == 0u);
 	printf("PASS kv admission stamps a lane's pages with its priority and deadline, and release clears them\n");
 }
@@ -3543,9 +3543,9 @@ static void SparkTestKvSharedSideInitialize(SparkTestKvSharedSide *side,void *me
 	static const uint8_t layout[SPARK_KV_SHARED_INDEX_LAYOUT_BYTES] = {0x5au};
 	SparkTestKvTransactionsInitialize(&side->fixture,1u);
 	assert(SparkKvSharedIndexAttach(&side->index,memory,bytes,holder,SPARK_TEST_BLOCK_BYTES,layout) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheAttachShared(&side->fixture.pages.cache,&side->index,side->generations,side->chain_slots,side->chain_generations,SPARK_TEST_LOGICAL_BLOCK_COUNT) == SPARK_STATUS_VALIDATION_FAILED);
+	assert(KvCacheAttachShared(&side->fixture.pages.cache,&side->index,side->generations,side->chain_slots,side->chain_generations,SPARK_TEST_LOGICAL_BLOCK_COUNT) == SPARK_STATUS_VALIDATION_FAILED);
 	assert(SparkKvCacheArenaSetSharedWindow(&side->fixture.pages.kv.arena,SPARK_TEST_RESIDENT_SLOT_COUNT,side->index.slot_count) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheAttachShared(&side->fixture.pages.cache,&side->index,side->generations,side->chain_slots,side->chain_generations,SPARK_TEST_LOGICAL_BLOCK_COUNT) == SPARK_STATUS_OK);
+	assert(KvCacheAttachShared(&side->fixture.pages.cache,&side->index,side->generations,side->chain_slots,side->chain_generations,SPARK_TEST_LOGICAL_BLOCK_COUNT) == SPARK_STATUS_OK);
 }
 
 static uint32_t SparkTestKvSharedWindowSlot(const SparkTestKvSharedSide *side,uint32_t entry_index)
@@ -3596,9 +3596,9 @@ static void SparkTestKvSharedPrefixAcrossCaches(void)
 	slot_first = SparkTestKvSharedWindowSlot(a,a_first);
 	slot_second = SparkTestKvSharedWindowSlot(a,a_second);
 	assert(atomic_load(&a->index.slots[slot_second].parent_slot) == slot_first);
-	assert(SparkKvPageCacheExportResident(&a->fixture.pages.cache,sealed,SPARK_TEST_RESIDENT_SLOT_COUNT,&sealed_count) == SPARK_STATUS_OK && sealed_count == 0u);
-	assert(SparkKvPageCacheImportShared(&b->fixture.pages.cache,&second,7u) == SPARK_STATUS_NOT_FOUND);
-	assert(SparkKvPageCacheImportShared(&b->fixture.pages.cache,&second,8u) == SPARK_STATUS_OK);
+	assert(KvPageCacheExport(&a->fixture.pages.cache,sealed,SPARK_TEST_RESIDENT_SLOT_COUNT,&sealed_count) == SPARK_STATUS_OK && sealed_count == 0u);
+	assert(KvCacheImportShared(&b->fixture.pages.cache,&second,7u) == SPARK_STATUS_NOT_FOUND);
+	assert(KvCacheImportShared(&b->fixture.pages.cache,&second,8u) == SPARK_STATUS_OK);
 	assert(b->fixture.pages.cache.shared_import_count == 1u && b->fixture.pages.cache.shared_imported_page_count == 2u);
 	b_second = SparkTestKvFindEntry(&b->fixture.pages.cache,&second,8u);
 	b_first = b->fixture.pages.cache.entries[b_second].parent_entry_index;
@@ -3617,11 +3617,11 @@ static void SparkTestKvSharedPrefixAcrossCaches(void)
 	assert(atomic_load(&b->index.slots[unpublished - SPARK_TEST_RESIDENT_SLOT_COUNT].state) == SPARK_KV_SHARED_SLOT_WRITING);
 	assert(SparkTestKvAbortAdmission(&b->fixture) == SPARK_STATUS_OK);
 	assert(atomic_load(&b->index.slots[unpublished - SPARK_TEST_RESIDENT_SLOT_COUNT].state) == SPARK_KV_SHARED_SLOT_FREE);
-	assert(SparkKvPageCacheReleaseLane(&a->fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseAll(&a->fixture.pages.cache) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&a->fixture.pages.cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseAll(&a->fixture.pages.cache) == SPARK_STATUS_OK);
 	assert(a->fixture.pages.kv.arena.shared_block_count == 0u);
 	assert(atomic_load(&a->index.slots[slot_first].holders) == SparkKvSharedIndexBit(1u) && atomic_load(&a->index.slots[slot_first].state) == SPARK_KV_SHARED_SLOT_READY);
-	assert(SparkKvPageCacheReleaseAll(&b->fixture.pages.cache) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseAll(&b->fixture.pages.cache) == SPARK_STATUS_OK);
 	assert(atomic_load(&a->index.slots[slot_first].holders) == 0u && atomic_load(&a->index.slots[slot_second].holders) == 0u);
 	assert(SparkKvSharedIndexReserve(&a->index,&unpublished,&generation) == SPARK_STATUS_OK);
 	free(memory);
@@ -3944,25 +3944,25 @@ static void SparkTestKvPageCacheExportResidentOrder(void)
 	SparkTestKvIdentity(&id_priv_child,55u);
 	SparkTestKvPageLane(&lane,1u,0u,0u,4u);
 	SparkTestKvPagePublish(&lane,4u,11u);
-	assert(SparkKvPageCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && SparkKvPageCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && KvCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,1u,0u,4u,8u);
 	SparkTestKvPagePublish(&lane,8u,22u);
-	assert(SparkKvPageCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && SparkKvPageCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && KvCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,1u,0u,8u,12u);
 	SparkTestKvPagePublish(&lane,12u,33u);
-	assert(SparkKvPageCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && SparkKvPageCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&cache,0u,1u) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && KvCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&cache,0u,1u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,2u,1u,4u,8u);
 	SparkTestKvPagePrefix(&lane,4u,11u);
 	SparkTestKvPagePublish(&lane,8u,44u);
-	assert(SparkKvPageCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && SparkKvPageCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&cache,1u,2u) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && KvCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&cache,1u,2u) == SPARK_STATUS_OK);
 	SparkTestKvPageLane(&lane,3u,2u,0u,8u);
 	SparkTestKvPagePublish(&lane,8u,55u);
-	assert(SparkKvPageCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && SparkKvPageCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheReleaseLane(&cache,2u,3u) == SPARK_STATUS_OK);
+	assert(KvCacheBeginLane(&cache,&lane,&page) == SPARK_STATUS_OK && KvCacheCompleteLane(&cache,&lane) == SPARK_STATUS_OK);
+	assert(KvCacheReleaseLane(&cache,2u,3u) == SPARK_STATUS_OK);
 	assert(clock_gettime(CLOCK_MONOTONIC,&before) == 0);
-	assert(SparkKvPageCacheExportResident(&cache,records,8u,&count) == SPARK_STATUS_OK && count == 4u);
+	assert(KvPageCacheExport(&cache,records,8u,&count) == SPARK_STATUS_OK && count == 4u);
 	assert(clock_gettime(CLOCK_MONOTONIC,&after) == 0);
 	export_ms = ((double)(after.tv_sec - before.tv_sec) * 1000.0) + ((double)(after.tv_nsec - before.tv_nsec) / 1e6);
 	assert(records[0].page_count == 1u && records[0].parent_record == SPARK_KV_PAGE_CACHE_NO_INDEX && memcmp(&records[0].identity,&id_root,sizeof(id_root)) == 0);
@@ -3982,10 +3982,10 @@ static void SparkTestKvPageCacheExportResidentOrder(void)
 	cache_config.hash_bucket_heads = adopted_heads;
 	cache_config.entry_indices_by_logical_page = adopted_by_page;
 	assert(SparkKvPageCacheInitialize(&adopted,&cache_config) == SPARK_STATUS_OK);
-	assert(SparkKvPageCacheAdoptResident(&adopted,records,count,&adopted_count) == SPARK_STATUS_OK && adopted_count == 4u);
-	assert(SparkKvPageCachePrefixReady(&adopted,&id_root,4u) == 1u && SparkKvPageCachePrefixReady(&adopted,&id_a,8u) == 1u &&
-		SparkKvPageCachePrefixReady(&adopted,&id_a2,12u) == 1u && SparkKvPageCachePrefixReady(&adopted,&id_b,8u) == 1u &&
-		SparkKvPageCachePrefixReady(&adopted,&id_priv_child,8u) == 0u);
+	assert(KvPageCacheAdopt(&adopted,records,count,&adopted_count) == SPARK_STATUS_OK && adopted_count == 4u);
+	assert(KvCachePrefixReady(&adopted,&id_root,4u) == 1u && KvCachePrefixReady(&adopted,&id_a,8u) == 1u &&
+		KvCachePrefixReady(&adopted,&id_a2,12u) == 1u && KvCachePrefixReady(&adopted,&id_b,8u) == 1u &&
+		KvCachePrefixReady(&adopted,&id_priv_child,8u) == 0u);
 	printf("PASS kv page cache O(resident) export: 65536-entry sparse export+adopt preserved parent chains and skipped private ancestry in %.3f ms\n",export_ms);
 	free(adopted_by_page);
 	free(by_page);

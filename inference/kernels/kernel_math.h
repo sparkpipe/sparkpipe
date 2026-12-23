@@ -82,7 +82,7 @@ SPARK_MATH_FN SparkMathU32 SparkMathTopkKey(float value) { const SparkMathU32 bi
 return bits ^ ((bits >> 31u) != 0u ? 0xffffffffu : 0x80000000u); }
 SPARK_MATH_FN float SparkMathResidualSum(float hidden, float branch) { return SparkMathRoundBf16(hidden + branch); }
 SPARK_MATH_FN float SparkMathNormGainRounded(float normed, float gain) { return SparkMathRoundBf16(normed) * gain; }
-SPARK_MATH_FN float SparkMathRmsNormGateOnce(float value, float scale, float gain,
+SPARK_MATH_FN float MathNormGateOnce(float value, float scale, float gain,
 	float activation) { return value * scale * gain * activation; }
 SPARK_MATH_FN float SparkMathAttentionValueWeight(float weight) { return SparkMathRoundBf16(weight); }
 
@@ -133,7 +133,7 @@ SPARK_MATH_FN float SparkMathGateLimitedGlu(float gate, float up,
 	limit); }
 SPARK_MATH_FN float SparkMathGeluTanh(float value) { const float c = value * value * value;
 return 0.5f * value * (1.0f + SPARK_MATH_TANH(0.7978845608028654f * (value + 0.044715f * c))); }
-SPARK_MATH_FN float SparkMathGeluTanhScaleFirst(float value) { return 0.5f * value * (1.0f +
+SPARK_MATH_FN float MathTanhScaleFirst(float value) { return 0.5f * value * (1.0f +
 	SPARK_MATH_TANH(0.7978845608028654f * (value + 0.044715f * value * value * value))); }
 SPARK_MATH_FN float SparkMathSitu(float gate, float up, float beta, float linear_beta)
 { return (beta * SPARK_MATH_TANH(gate / beta) * SparkMathSigmoidFast(gate)) * (linear_beta > 0.0f ?
@@ -156,23 +156,23 @@ SPARK_MATH_FN float SparkMathHyperKeyGate(float total, SparkMathU32 width)
 }
 SPARK_MATH_FN float SparkMathHyperAddend(float gated, float conv) { return SparkMathRoundBf16(gated + conv); }
 
-SPARK_MATH_FN float SparkMathE4m3ToFloat(SparkMathU32 value)
+SPARK_MATH_FN float EMFloat(SparkMathU32 value)
 {
 	const SparkMathU32 sign = (value & 0x80u) << 24u, exponent = (value >> 3u) & 15u, mantissa = value & 7u;
 	if ( (value & 0x7fu) == 0x7fu ) return SPARK_MATH_AS_FLOAT(sign | 0x7fc00000u);
 	if ( exponent == 0u ) return SPARK_MATH_AS_FLOAT(sign | SPARK_MATH_AS_BITS((float)mantissa * 0.001953125f));
 	return SPARK_MATH_AS_FLOAT(sign | ((exponent + 120u) << 23u) | (mantissa << 20u));
 }
-SPARK_MATH_FN float SparkMathE2m1ToFloat(SparkMathU32 nibble)
+SPARK_MATH_FN float MathEMFloat(SparkMathU32 nibble)
 {
 	SparkMathU32 exponent = (nibble >> 1u) & 3u, sign = (nibble & 8u) << 28u;
 	SparkMathU32 mag = exponent != 0u ? ((exponent + 126u) << 23u) | ((nibble & 1u) << 22u) :
 		((nibble & 1u) != 0u ? 0x3f000000u : 0u);
 	return SPARK_MATH_AS_FLOAT(sign | mag);
 }
-SPARK_MATH_FN float SparkMathUe8m0ToFloat(SparkMathU8 value)
+SPARK_MATH_FN float UeMFloat(SparkMathU8 value)
 { return SPARK_MATH_AS_FLOAT(value == 0u ? 0x00400000u : (value == 0xffu ? 0x7fffffffu : (SparkMathU32)value << 23u)); }
-SPARK_MATH_FN float SparkMathUe4m3ToFloat(SparkMathU8 value)
+SPARK_MATH_FN float MathUeMFloat(SparkMathU8 value)
 {
 	const SparkMathU32 bits = (SparkMathU32)value & 0x7fu, biased = bits >> 3u, mantissa = bits & 7u;
 	if ( biased == 0u ) return (float)mantissa * 0.001953125f;
@@ -196,7 +196,7 @@ SPARK_MATH_FN float SparkMathSoftmaxPool2(float first, float first_score, float 
 		e1 = SPARK_MATH_EXP(second_score - top);
 	return (first * e0 + second * e1) / (e0 + e1);
 }
-SPARK_MATH_FN float SparkMathPow2CeilScale(float amax, float inverse_max)
+SPARK_MATH_FN float MathPowCeilScale(float amax, float inverse_max)
 {
 	const SparkMathU32 bits = SPARK_MATH_AS_BITS(amax * inverse_max);
 	const int32_t exponent = (int32_t)((bits >> 23u) & 0xffu) - 127 + ((bits & 0x7fffffu) != 0u ? 1 : 0);
@@ -212,13 +212,13 @@ SPARK_MATH_FN float SparkMathRoundMinifloat(float value, int32_t mantissa_bits, 
 }
 SPARK_MATH_FN float RoundEM(float value) { return SparkMathRoundMinifloat(value, 3, -6, 448.0f); }
 SPARK_MATH_FN float MathRoundEM(float value) { return SparkMathRoundMinifloat(value, 1, 0, 6.0f); }
-SPARK_MATH_FN float SparkMathFp8QdqScale(float amax) { return SparkMathPow2CeilScale(SPARK_MATH_FMAX(amax, 1e-4f),
+SPARK_MATH_FN float FpQdqScale(float amax) { return MathPowCeilScale(SPARK_MATH_FMAX(amax, 1e-4f),
 	1.0f / 448.0f); }
 SPARK_MATH_FN float SparkMathFp8Qdq(float value,
 	float scale) { return RoundEM(SPARK_MATH_FMIN(SPARK_MATH_FMAX(value / scale, -448.0f), 448.0f)) * scale; }
-SPARK_MATH_FN float SparkMathFp4QdqScale(float amax) { return RoundEM(SPARK_MATH_FMAX(amax,
+SPARK_MATH_FN float MathFpQdqScale(float amax) { return RoundEM(SPARK_MATH_FMAX(amax,
 	6.0f * 0.001953125f) / 6.0f); }
-SPARK_MATH_FN float SparkMathFp4Pow2QdqScale(float amax) { return SparkMathPow2CeilScale(SPARK_MATH_FMAX(amax,
+SPARK_MATH_FN float MathPowQdqScale(float amax) { return MathPowCeilScale(SPARK_MATH_FMAX(amax,
 	6.0f * 1.1754943508222875e-38f), 1.0f / 6.0f); }
 SPARK_MATH_FN float SparkMathFp4Qdq(float value,
 	float scale) { return MathRoundEM(SPARK_MATH_FMIN(SPARK_MATH_FMAX(value / scale, -6.0f), 6.0f)) * scale; }

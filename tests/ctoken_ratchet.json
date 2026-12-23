@@ -32,7 +32,7 @@
       "lines": 3751,
       "max_func_tokens": 660,
       "max_func_lines": 72,
-      "long_lines": 220,
+      "long_lines": 214,
       "max_line_chars": 430,
       "packed_lines": 2
     },
@@ -149,7 +149,7 @@
       "lines": 833,
       "max_func_tokens": 746,
       "max_func_lines": 25,
-      "long_lines": 202,
+      "long_lines": 201,
       "max_line_chars": 493,
       "packed_lines": 121
     },
@@ -168,7 +168,7 @@
       "max_func_tokens": 153,
       "max_func_lines": 13,
       "long_lines": 12,
-      "max_line_chars": 436,
+      "max_line_chars": 426,
       "packed_lines": 10
     },
     "inference/kernels/gqa_shard.h": {
@@ -231,7 +231,7 @@
       "max_func_tokens": 93,
       "max_func_lines": 7,
       "long_lines": 10,
-      "max_line_chars": 311,
+      "max_line_chars": 303,
       "packed_lines": 0
     },
     "inference/kernels/project.h": {
@@ -275,7 +275,7 @@
       "lines": 122,
       "max_func_tokens": 263,
       "max_func_lines": 23,
-      "long_lines": 10,
+      "long_lines": 9,
       "max_line_chars": 149,
       "packed_lines": 3
     },
@@ -284,7 +284,7 @@
       "lines": 218,
       "max_func_tokens": 742,
       "max_func_lines": 36,
-      "long_lines": 63,
+      "long_lines": 62,
       "max_line_chars": 386,
       "packed_lines": 36
     },
@@ -374,7 +374,7 @@
       "lines": 1055,
       "max_func_tokens": 1064,
       "max_func_lines": 56,
-      "long_lines": 380,
+      "long_lines": 379,
       "max_line_chars": 267,
       "packed_lines": 21
     },
@@ -383,7 +383,7 @@
       "lines": 1771,
       "max_func_tokens": 972,
       "max_func_lines": 63,
-      "long_lines": 514,
+      "long_lines": 512,
       "max_line_chars": 247,
       "packed_lines": 24
     },
@@ -392,7 +392,7 @@
       "lines": 296,
       "max_func_tokens": 0,
       "max_func_lines": 0,
-      "long_lines": 122,
+      "long_lines": 121,
       "max_line_chars": 184,
       "packed_lines": 1
     },
@@ -410,7 +410,7 @@
       "lines": 379,
       "max_func_tokens": 289,
       "max_func_lines": 29,
-      "long_lines": 59,
+      "long_lines": 53,
       "max_line_chars": 172,
       "packed_lines": 6
     },
@@ -455,7 +455,7 @@
       "lines": 615,
       "max_func_tokens": 1639,
       "max_func_lines": 32,
-      "long_lines": 194,
+      "long_lines": 192,
       "max_line_chars": 502,
       "packed_lines": 67
     },
@@ -491,7 +491,7 @@
       "lines": 2452,
       "max_func_tokens": 1442,
       "max_func_lines": 90,
-      "long_lines": 504,
+      "long_lines": 500,
       "max_line_chars": 357,
       "packed_lines": 215
     },
@@ -536,7 +536,7 @@
       "lines": 693,
       "max_func_tokens": 937,
       "max_func_lines": 29,
-      "long_lines": 144,
+      "long_lines": 143,
       "max_line_chars": 247,
       "packed_lines": 41
     },
@@ -554,7 +554,7 @@
       "lines": 103,
       "max_func_tokens": 88,
       "max_func_lines": 10,
-      "long_lines": 7,
+      "long_lines": 6,
       "max_line_chars": 152,
       "packed_lines": 0
     },
@@ -618,7 +618,7 @@
       "max_func_tokens": 1656,
       "max_func_lines": 77,
       "long_lines": 148,
-      "max_line_chars": 505,
+      "max_line_chars": 501,
       "packed_lines": 5
     },
     "model-families/gemma4/device/gemma4_device_stage.c": {
@@ -626,8 +626,8 @@
       "lines": 282,
       "max_func_tokens": 875,
       "max_func_lines": 48,
-      "long_lines": 103,
-      "max_line_chars": 299,
+      "long_lines": 102,
+      "max_line_chars": 289,
       "packed_lines": 13
     },
     "model-families/gemma4/source/gemma4_stage.h": {
@@ -635,7 +635,7 @@
       "lines": 1038,
       "max_func_tokens": 2892,
       "max_func_lines": 143,
-      "long_lines": 256,
+      "long_lines": 255,
       "max_line_chars": 372,
       "packed_lines": 39
     },
@@ -644,7 +644,7 @@
       "lines": 477,
       "max_func_tokens": 1644,
       "max_func_lines": 73,
-      "long_lines": 98,
+      "long_lines": 97,
       "max_line_chars": 208,
       "packed_lines": 0
     },
@@ -662,7 +662,7 @@
       "lines": 334,
       "max_func_tokens": 566,
       "max_func_lines": 24,
-      "long_lines": 91,
+      "long_lines": 90,
       "max_line_chars": 249,
       "packed_lines": 3
     },
@@ -689,7 +689,7 @@
       "lines": 340,
       "max_func_tokens": 630,
       "max_func_lines": 28,
-      "long_lines": 81,
+      "long_lines": 79,
       "max_line_chars": 280,
       "packed_lines": 3
     },
@@ -698,7 +698,7 @@
       "lines": 1171,
       "max_func_tokens": 2030,
       "max_func_lines": 88,
-      "long_lines": 318,
+      "long_lines": 317,
       "max_line_chars": 702,
       "packed_lines": 148
     },
@@ -707,7 +707,7 @@
       "lines": 285,
       "max_func_tokens": 587,
       "max_func_lines": 38,
-      "long_lines": 62,
+      "long_lines": 61,
       "max_line_chars": 184,
       "packed_lines": 6
     },
@@ -725,7 +725,7 @@
       "lines": 971,
       "max_func_tokens": 2109,
       "max_func_lines": 97,
-      "long_lines": 224,
+      "long_lines": 223,
       "max_line_chars": 459,
       "packed_lines": 22
     },
@@ -735,7 +735,7 @@
       "max_func_tokens": 618,
       "max_func_lines": 35,
       "long_lines": 30,
-      "max_line_chars": 159,
+      "max_line_chars": 149,
       "packed_lines": 2
     },
     "model-families/inkling2/source/inkling2_stage.h": {
@@ -770,7 +770,7 @@
       "lines": 309,
       "max_func_tokens": 481,
       "max_func_lines": 45,
-      "long_lines": 33,
+      "long_lines": 30,
       "max_line_chars": 185,
       "packed_lines": 4
     },
@@ -779,7 +779,7 @@
       "lines": 822,
       "max_func_tokens": 1325,
       "max_func_lines": 95,
-      "long_lines": 84,
+      "long_lines": 83,
       "max_line_chars": 198,
       "packed_lines": 66
     },
@@ -788,7 +788,7 @@
       "lines": 903,
       "max_func_tokens": 1507,
       "max_func_lines": 100,
-      "long_lines": 139,
+      "long_lines": 138,
       "max_line_chars": 251,
       "packed_lines": 62
     },
@@ -815,7 +815,7 @@
       "lines": 1599,
       "max_func_tokens": 1459,
       "max_func_lines": 110,
-      "long_lines": 312,
+      "long_lines": 303,
       "max_line_chars": 234,
       "packed_lines": 35
     },
@@ -833,7 +833,7 @@
       "lines": 610,
       "max_func_tokens": 1928,
       "max_func_lines": 87,
-      "long_lines": 145,
+      "long_lines": 144,
       "max_line_chars": 262,
       "packed_lines": 18
     },
@@ -852,7 +852,7 @@
       "max_func_tokens": 1564,
       "max_func_lines": 75,
       "long_lines": 72,
-      "max_line_chars": 453,
+      "max_line_chars": 449,
       "packed_lines": 3
     },
     "model-families/ling/device/ling_device_stage.c": {
@@ -869,7 +869,7 @@
       "lines": 1137,
       "max_func_tokens": 2915,
       "max_func_lines": 139,
-      "long_lines": 300,
+      "long_lines": 299,
       "max_line_chars": 701,
       "packed_lines": 23
     },
@@ -888,7 +888,7 @@
       "max_func_tokens": 2180,
       "max_func_lines": 98,
       "long_lines": 119,
-      "max_line_chars": 451,
+      "max_line_chars": 447,
       "packed_lines": 5
     },
     "model-families/minimax_m3/device/minimax_m3_device_stage.c": {
@@ -896,7 +896,7 @@
       "lines": 244,
       "max_func_tokens": 752,
       "max_func_lines": 39,
-      "long_lines": 34,
+      "long_lines": 32,
       "max_line_chars": 171,
       "packed_lines": 3
     },
@@ -914,7 +914,7 @@
       "lines": 265,
       "max_func_tokens": 913,
       "max_func_lines": 42,
-      "long_lines": 41,
+      "long_lines": 40,
       "max_line_chars": 179,
       "packed_lines": 0
     },
@@ -923,7 +923,7 @@
       "lines": 592,
       "max_func_tokens": 965,
       "max_func_lines": 41,
-      "long_lines": 93,
+      "long_lines": 92,
       "max_line_chars": 424,
       "packed_lines": 5
     },
@@ -932,7 +932,7 @@
       "lines": 224,
       "max_func_tokens": 514,
       "max_func_lines": 22,
-      "long_lines": 62,
+      "long_lines": 61,
       "max_line_chars": 187,
       "packed_lines": 3
     },
@@ -950,7 +950,7 @@
       "lines": 245,
       "max_func_tokens": 596,
       "max_func_lines": 29,
-      "long_lines": 44,
+      "long_lines": 42,
       "max_line_chars": 170,
       "packed_lines": 2
     },
@@ -968,7 +968,7 @@
       "lines": 371,
       "max_func_tokens": 908,
       "max_func_lines": 56,
-      "long_lines": 68,
+      "long_lines": 67,
       "max_line_chars": 201,
       "packed_lines": 11
     },
@@ -977,7 +977,7 @@
       "lines": 966,
       "max_func_tokens": 1360,
       "max_func_lines": 77,
-      "long_lines": 124,
+      "long_lines": 123,
       "max_line_chars": 290,
       "packed_lines": 26
     },
@@ -986,7 +986,7 @@
       "lines": 630,
       "max_func_tokens": 1067,
       "max_func_lines": 37,
-      "long_lines": 156,
+      "long_lines": 153,
       "max_line_chars": 324,
       "packed_lines": 9
     },
@@ -1004,7 +1004,7 @@
       "lines": 298,
       "max_func_tokens": 1286,
       "max_func_lines": 57,
-      "long_lines": 39,
+      "long_lines": 38,
       "max_line_chars": 160,
       "packed_lines": 0
     },
@@ -1022,8 +1022,8 @@
       "lines": 268,
       "max_func_tokens": 965,
       "max_func_lines": 42,
-      "long_lines": 57,
-      "max_line_chars": 157,
+      "long_lines": 55,
+      "max_line_chars": 155,
       "packed_lines": 2
     },
     "model-families/step5/source/step5_stage.h": {
@@ -1121,7 +1121,7 @@
       "lines": 499,
       "max_func_tokens": 2251,
       "max_func_lines": 103,
-      "long_lines": 96,
+      "long_lines": 89,
       "max_line_chars": 314,
       "packed_lines": 4
     },
@@ -1518,7 +1518,7 @@
       "max_func_tokens": 28,
       "max_func_lines": 5,
       "long_lines": 3,
-      "max_line_chars": 144,
+      "max_line_chars": 129,
       "packed_lines": 1
     },
     "modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_model.c": {
@@ -1544,7 +1544,7 @@
       "lines": 331,
       "max_func_tokens": 1059,
       "max_func_lines": 34,
-      "long_lines": 89,
+      "long_lines": 88,
       "max_line_chars": 586,
       "packed_lines": 24
     },
@@ -1662,7 +1662,7 @@
       "max_func_tokens": 52,
       "max_func_lines": 8,
       "long_lines": 2,
-      "max_line_chars": 139,
+      "max_line_chars": 133,
       "packed_lines": 0
     },
     "modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_serving.c": {
@@ -1688,7 +1688,7 @@
       "lines": 2191,
       "max_func_tokens": 1544,
       "max_func_lines": 170,
-      "long_lines": 150,
+      "long_lines": 143,
       "max_line_chars": 2676,
       "packed_lines": 43
     },
@@ -1697,7 +1697,7 @@
       "lines": 2349,
       "max_func_tokens": 769,
       "max_func_lines": 71,
-      "long_lines": 416,
+      "long_lines": 398,
       "max_line_chars": 644,
       "packed_lines": 240
     },
@@ -1706,7 +1706,7 @@
       "lines": 3194,
       "max_func_tokens": 1471,
       "max_func_lines": 107,
-      "long_lines": 503,
+      "long_lines": 480,
       "max_line_chars": 401,
       "packed_lines": 390
     },
@@ -1715,7 +1715,7 @@
       "lines": 2469,
       "max_func_tokens": 989,
       "max_func_lines": 121,
-      "long_lines": 138,
+      "long_lines": 137,
       "max_line_chars": 452,
       "packed_lines": 5
     },
@@ -1742,7 +1742,7 @@
       "lines": 941,
       "max_func_tokens": 361,
       "max_func_lines": 25,
-      "long_lines": 57,
+      "long_lines": 56,
       "max_line_chars": 209,
       "packed_lines": 7
     },
@@ -1751,7 +1751,7 @@
       "lines": 2003,
       "max_func_tokens": 785,
       "max_func_lines": 70,
-      "long_lines": 128,
+      "long_lines": 127,
       "max_line_chars": 219,
       "packed_lines": 11
     },
@@ -1778,7 +1778,7 @@
       "lines": 1344,
       "max_func_tokens": 445,
       "max_func_lines": 52,
-      "long_lines": 54,
+      "long_lines": 53,
       "max_line_chars": 162,
       "packed_lines": 12
     },
@@ -1805,7 +1805,7 @@
       "lines": 3967,
       "max_func_tokens": 1251,
       "max_func_lines": 88,
-      "long_lines": 816,
+      "long_lines": 809,
       "max_line_chars": 599,
       "packed_lines": 379
     },
@@ -1814,7 +1814,7 @@
       "lines": 1119,
       "max_func_tokens": 544,
       "max_func_lines": 48,
-      "long_lines": 29,
+      "long_lines": 20,
       "max_line_chars": 514,
       "packed_lines": 0
     },
@@ -1823,7 +1823,7 @@
       "lines": 1125,
       "max_func_tokens": 468,
       "max_func_lines": 65,
-      "long_lines": 39,
+      "long_lines": 27,
       "max_line_chars": 565,
       "packed_lines": 0
     },
@@ -1841,7 +1841,7 @@
       "lines": 1125,
       "max_func_tokens": 566,
       "max_func_lines": 60,
-      "long_lines": 108,
+      "long_lines": 102,
       "max_line_chars": 1264,
       "packed_lines": 0
     },
@@ -1886,7 +1886,7 @@
       "lines": 4083,
       "max_func_tokens": 970,
       "max_func_lines": 79,
-      "long_lines": 606,
+      "long_lines": 602,
       "max_line_chars": 353,
       "packed_lines": 437
     },
@@ -1895,7 +1895,7 @@
       "lines": 3698,
       "max_func_tokens": 1075,
       "max_func_lines": 122,
-      "long_lines": 354,
+      "long_lines": 350,
       "max_line_chars": 370,
       "packed_lines": 39
     },
@@ -2336,8 +2336,8 @@
       "lines": 510,
       "max_func_tokens": 548,
       "max_func_lines": 72,
-      "long_lines": 1,
-      "max_line_chars": 123,
+      "long_lines": 0,
+      "max_line_chars": 119,
       "packed_lines": 0
     },
     "src/spark_speculation_frame.c": {

@@ -107,7 +107,7 @@ static uint32_t Glm52DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slice
 		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)v->query_a, SparkDeviceStageMax(SparkDeviceStageMax(heads * qhead, iq),
 			SparkDeviceStageMax(slot, hidden)))) * SparkDeviceStageMax(hidden, qin) * 2u, &s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, moe, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, moe, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus Glm52DeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request)
@@ -132,7 +132,7 @@ static SparkStatus Glm52DeviceAfterReserve(void *raw, const SparkStageRunnerMode
 	const Glm52DeviceVariant *v = state->v;
 	SparkHeadRopeParams *query = &state->index_query_rope, *key = &state->index_key_rope;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&state->attention_shape, Glm52DeviceHeads(v), &state->rope);
+	DeviceAttentionRopePrepare(&state->attention_shape, Glm52DeviceHeads(v), &state->rope);
 	*query = state->rope.query;
 	query->heads = v->index_heads;
 	query->head_dimension = query->rope_dimension = v->rope;
@@ -168,16 +168,16 @@ static SparkStatus Glm52DeviceBindLayer(Glm52DeviceState *state, const SparkStag
 	const uint32_t moe = Glm52DeviceMoeRows(v);
 	SparkStatus status = SparkDeviceStageLayerTensor(s, weights, index, "input_norm", "f32", (uint64_t)v->hidden * sizeof(float), &l->input_norm);
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "post_norm", "f32", (uint64_t)v->hidden * sizeof(float), &l->post_norm));
-	if ( v->norm_gate_rank != 0u ) SPARK_TRY(status, SparkDeviceLowRankGateBind(s, weights, index, "input_gate", v->norm_gate_rank, &l->input_gate));
-	if ( v->norm_gate_rank != 0u && Glm52DeviceIsRouted(v, index) ) SPARK_TRY(status, SparkDeviceLowRankGateBind(s, weights, index, "post_gate", v->norm_gate_rank, &l->post_gate));
+	if ( v->norm_gate_rank != 0u ) SPARK_TRY(status, DeviceRankGateBind(s, weights, index, "input_gate", v->norm_gate_rank, &l->input_gate));
+	if ( v->norm_gate_rank != 0u && Glm52DeviceIsRouted(v, index) ) SPARK_TRY(status, DeviceRankGateBind(s, weights, index, "post_gate", v->norm_gate_rank, &l->post_gate));
 	SPARK_TRY(status, SparkDeviceLatentAttentionBind(s, weights, index, &state->attention_shape, &l->attention));
 	if ( v->has_indexer(index) ) SPARK_TRY(status, Glm52DeviceBindIndexer(state, weights, index));
 	if ( status == SPARK_STATUS_OK && !Glm52DeviceIsRouted(v, index) ) return SparkDeviceFfnBind(s, weights, index, Glm52DeviceDenseRows(v), &l->ffn);
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router", "bf16", (uint64_t)v->experts * v->hidden * 2u, &l->router));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router_bias", "f32", (uint64_t)v->experts * sizeof(float), &l->router_bias));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w1", v->experts, v->top_k, moe, v->hidden, GF_SCALE_BLOCK, &l->gate));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w3", v->experts, v->top_k, moe, v->hidden, GF_SCALE_BLOCK, &l->up));
-	SPARK_TRY(status, SparkDeviceStageBindExpertFp8(s, weights, index, "moe_w2", v->experts, v->top_k, v->hidden, moe, GF_SCALE_BLOCK, &l->down));
+	SPARK_TRY(status, DeviceBindExpertFp(s, weights, index, "moe_w1", v->experts, v->top_k, moe, v->hidden, GF_SCALE_BLOCK, &l->gate));
+	SPARK_TRY(status, DeviceBindExpertFp(s, weights, index, "moe_w3", v->experts, v->top_k, moe, v->hidden, GF_SCALE_BLOCK, &l->up));
+	SPARK_TRY(status, DeviceBindExpertFp(s, weights, index, "moe_w2", v->experts, v->top_k, v->hidden, moe, GF_SCALE_BLOCK, &l->down));
 	SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, index, "shared_gate_up", "shared_down", moe, &l->shared));
 	return status;
 }
@@ -206,7 +206,7 @@ static SparkStatus Glm52DeviceIndexSelect(Glm52DeviceState *state, Glm52DeviceFr
 	if ( status == SPARK_STATUS_OK && w->index_head.scale.bytes != 0u )
 		status = SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "the index head projection must be BF16 to give FP32 head weights");
 	SPARK_TRY(status, DeviceDeviceLinearF(s, q, state->normed, w->index_head.values, state->index_weight, rows, v->hidden, v->index_heads));
-	SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, q, state->index_query, state->index_query, t->positions, state->index_query, &rope));
+	SPARK_TRY(status, OpsRmsNormRope(s->ops, q, state->index_query, state->index_query, t->positions, state->index_query, &rope));
 	for ( uint32_t first = 0u; status == SPARK_STATUS_OK && first < rows; first += state->index_rows )
 	{
 		const uint32_t count = rows - first < state->index_rows ? rows - first : state->index_rows;
@@ -249,7 +249,7 @@ static SparkStatus Glm52DeviceAttention(Glm52DeviceState *state, Glm52DeviceFram
 	const SparkDeviceLatentSelection selection = { .select = Glm52DeviceIndexLayer, .context = &select, .sparse = frame->sparse ? 1u : 0u,
 		.selected = state->selected, .topk = v->selected, .key_ratio = 1u };
 	SparkStatus status = layer == 0u ? SparkDeviceStageRmsNorm(s, &frame->base, state->layers[layer].input_norm, state->normed) :
-		SparkDeviceStageAddRmsNorm(s, &frame->base, state->partial, state->layers[layer].input_norm, state->normed);
+		DeviceAddRmsNorm(s, &frame->base, state->partial, state->layers[layer].input_norm, state->normed);
 	if ( v->norm_gate_rank != 0u ) SPARK_TRY(status, SparkDeviceLowRankGate(s, frame->base.queue, frame->base.t.rows, v->norm_gate_rank, &state->layers[layer].input_gate, &state->gate, state->normed));
 	SPARK_TRY(status, SparkDeviceLatentAttentionSelected(s, frame->base.queue, &state->attention_shape, &state->rope, &frame->base.t, &state->layers[layer].attention, layer, &state->attention, &selection, state->normed, state->partial));
 	return status;
@@ -288,29 +288,29 @@ static SparkStatus Glm52DeviceStep(void *model, const SparkStageRunnerStep *step
 	{
 		status = Glm52DeviceAttention(state, &frame, layer);
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.base.queue, state->partial, frame.base.t.rows));
-		SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame.base, state->partial, state->layers[layer].post_norm, state->normed));
+		SPARK_TRY(status, DeviceAddRmsNorm(s, &frame.base, state->partial, state->layers[layer].post_norm, state->normed));
 		if ( v->norm_gate_rank != 0u && Glm52DeviceIsRouted(v, layer) )
 			SPARK_TRY(status, SparkDeviceLowRankGate(s, frame.base.queue, frame.base.t.rows, v->norm_gate_rank, &state->layers[layer].post_gate, &state->gate, state->normed));
 		SPARK_TRY(status, Glm52DeviceIsRouted(v, layer) ? Glm52DeviceRoutedMlp(state, &frame, layer) :
 			SparkDeviceGatedFfn(s, frame.base.queue, Glm52DeviceDenseRows(v), SPARK_GATED_SILU, 0.0f, &frame.base.t, &state->layers[layer].ffn, &state->ffn_scratch, state->normed, state->partial));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.base.queue, state->partial, frame.base.t.rows));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame.base, layer));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame.base, layer));
 	}
 	if ( status == SPARK_STATUS_OK )
 	{
-		const SparkNormParams norm = SparkDeviceStageNormParamsEx(frame.base.t.rows, v->hidden, v->rms_epsilon, s->shape->norm_round_first, 1u, 0u);
+		const SparkNormParams norm = DeviceNormParamsEx(frame.base.t.rows, v->hidden, v->rms_epsilon, s->shape->norm_round_first, 1u, 0u);
 		status = SparkOpsRmsNormResidual(s->ops, frame.base.queue, frame.base.t.hidden, &state->partial, state->head_norm, frame.base.t.hidden, &norm);
 	}
 	return status;
 }
 
 static SparkStatus Glm52DeviceKeepRows(void *m, const SparkStageRunnerStep *st, const uint32_t *k, SparkDeviceQueue *q)
-{ Glm52DeviceState *s = (Glm52DeviceState *)m; return SparkDeviceStageKeepIndexKv(&s->base.stage, q, st, k, s->index_layers, s->v->index_dim); }
+{ Glm52DeviceState *s = (Glm52DeviceState *)m; return DeviceKeepIndexKv(&s->base.stage, q, st, k, s->index_layers, s->v->index_dim); }
 
 static const SparkDeviceStageSpec glm52_device_spec = { sizeof(Glm52DeviceState), 1u, Glm52DevicePreInit, Glm52DeviceShapes, Glm52DeviceConfigure,
 	0, Glm52DeviceScratchSlices, Glm52DeviceAfterReserve, Glm52DeviceBindWeights, 0, 0 };
 static SparkStatus Glm52DeviceBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&glm52_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&glm52_device_spec, m, w, g); }
 
 #define GLM53_FULL_VARIANT(tp) \
 	{ "sparkpipe_glm53_full_device", (tp), SPARK_GLM52_MODEL_HIDDEN_DIMENSION, SPARK_GLM52_MODEL_LAYER_COUNT, SPARK_GLM52_MODEL_FIRST_ROUTED_LAYER, \

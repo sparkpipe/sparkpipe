@@ -88,7 +88,7 @@ static uint32_t D4ProScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 			SparkDeviceStageMax((uint64_t)kQLora, SparkDeviceStageMax(heads * kQkDim, (uint64_t)kHidden))) * kHidden * 2u,
 			&s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices,
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices,
 		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
@@ -96,7 +96,7 @@ static SparkStatus D4ProAfterReserve(void *raw, const SparkStageRunnerModelOpen 
 {
 	D4ProState *s = (D4ProState *)raw;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&s->attention_shape, D4ProLocalHeads(s), &s->rope);
+	DeviceAttentionRopePrepare(&s->attention_shape, D4ProLocalHeads(s), &s->rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -105,7 +105,7 @@ static SparkStatus D4ProBindExpert(D4ProState *state, const SparkStageRunnerDevi
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP,
+	if ( StageBindExpertMxfpFour(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP,
 		m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
 	char sc_name[64];
@@ -125,7 +125,7 @@ static SparkStatus D4ProBindExpert(D4ProState *state, const SparkStageRunnerDevi
 		}
 		return st;
 	}
-	return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+	return DeviceBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 		le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * rows * (cols / D4P_FP8_BLOCK) * sizeof(float), m);
 }
 
@@ -183,31 +183,31 @@ static SparkStatus D4ProStep(void *model, const SparkStageRunnerStep *step, Spar
 	for ( uint32_t i = 0u; i < D4P_LAYERS && st == SPARK_STATUS_OK; i++ )
 	{
 		const D4ProLayer *l = &state->layers[i];
-		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
+		st = OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
 		SPARK_TRY(st,
 			SparkDeviceLatentAttention(s, frame.queue, &state->attention_shape, &state->rope, &frame.t, &l->attention, i,
 			&state->attention, state->normed, state->partial));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
+		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, i < kDenseLayers
 			? SparkDeviceGatedFfn(s, frame.queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn,
 				&state->ffn_scratch, state->normed, state->partial)
 			: D4ProMoe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
 	}
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->final_norm, frame.t.hidden, &norm));
+	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, state->final_norm, frame.t.hidden, &norm));
 	return st;
 }
 
 static const SparkDeviceStageSpec d4p_device_spec = { sizeof(D4ProState), 1u, D4ProPreInit, D4ProShapes, D4ProConfigure,
 	0, D4ProScratchSlices, D4ProAfterReserve, D4ProBindWeights, 0, 0 };
 static SparkStatus D4ProBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&d4p_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&d4p_device_spec, m, w, g); }
 
 static const uint32_t d4p_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDeepSeekV4ProDeviceStageModelAt, D4Pro, dsv4_pro, "sparkpipe_dsv4_pro_device",
 	"deepseek-v4-pro",
-	&d4p_device_spec, d4p_tp_degrees, SparkDeviceStageClose, D4ProStep, SparkDeviceStageKeepRelocateOnly, D4ProBindDevice)
+	&d4p_device_spec, d4p_tp_degrees, SparkDeviceStageClose, D4ProStep, DeviceKeepRelocateOnly, D4ProBindDevice)

@@ -187,8 +187,8 @@ static uint32_t KvResolvePair(
 	if (copier == 0 || copier->pending == 0) {
 		return 0u;
 	}
-	if (SparkKvCacheArenaResolveBlock(copier->arena, src_page, &src_view) != SPARK_STATUS_OK ||
-		SparkKvCacheArenaResolveBlock(copier->arena, dst_page, &dst_view) != SPARK_STATUS_OK) {
+	if (KvCacheArenaResolve(copier->arena, src_page, &src_view) != SPARK_STATUS_OK ||
+		KvCacheArenaResolve(copier->arena, dst_page, &dst_view) != SPARK_STATUS_OK) {
 		return 0u;
 	}
 	if (KvBlockPinned(copier, src_page) == 0u || KvBlockPinned(copier, dst_page) == 0u) {
@@ -273,9 +273,9 @@ SparkStatus SparkKvCopierCopyPage(
 static SparkStatus KvRetireEntry(SparkKvDeviceCopier *copier, SparkKvDeviceCopyPending *entry)
 {
 	SparkStatus src_status =
-		SparkKvCacheArenaUnpinResidentBlock(copier->arena, entry->source_logical_page);
+		KvCacheArenaUnpin(copier->arena, entry->source_logical_page);
 	SparkStatus dst_status =
-		SparkKvCacheArenaUnpinResidentBlock(copier->arena, entry->destination_logical_page);
+		KvCacheArenaUnpin(copier->arena, entry->destination_logical_page);
 	SparkStatus free_status = SPARK_STATUS_OK;
 	if (dst_status == SPARK_STATUS_OK && entry->free_destination != 0u) {
 		free_status = SparkKvCacheArenaFreeBlock(copier->arena, entry->destination_logical_page);

@@ -55,7 +55,7 @@
 #define MS_REPORT_TAG "MUSE_SPARK-STATE"
 
 static inline bool MsIsFullAttention(uint32_t layer) { return (layer % 4u) == 1u; }
-static inline bool MsIsBf16ExpertLayer(uint32_t layer) { return layer == 0u || layer == MS_LAYERS - 1u; }
+static inline bool MsIsBfExpert(uint32_t layer) { return layer == 0u || layer == MS_LAYERS - 1u; }
 
 typedef struct MuseSparkLayer
 {
@@ -437,7 +437,7 @@ static inline SparkStatus MsLayerTensorsFn(void *model, uint32_t index, CudaStag
 	MuseSparkState *s = (MuseSparkState *)model;
 	MuseSparkLayer *L = &s->layers[index];
 	const uint64_t H = MS_HIDDEN, M = MS_MOE_HIDDEN, I = MS_MOE_INTER, b2 = sizeof(uint16_t), b4 = sizeof(float);
-	const bool bf16_exp = MsIsBf16ExpertLayer(index);
+	const bool bf16_exp = MsIsBfExpert(index);
 	L->is_bf16_experts = bf16_exp ? 1u : 0u;
 	CudaStageTensorsAdd(t, "input_layernorm", "f32", H * b4, (const void **)&L->input_norm, 0u);
 	CudaStageTensorsAdd(t, "pre_ffn_norm", "f32", H * b4, (const void **)&L->pre_ffn_norm, 0u);

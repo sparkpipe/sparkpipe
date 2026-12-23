@@ -126,7 +126,7 @@ static inline uint32_t NemReadU32Opt(const SparkNamedPack *pack, const char *key
 	return v;
 }
 
-static inline float NemReadF32BitsOpt(const SparkNamedPack *pack, const char *key, float def_val)
+static inline float NemFBitsOpt(const SparkNamedPack *pack, const char *key, float def_val)
 {
 	uint32_t bits = 0u;
 	if ( NamedNamedConfigU(pack, key, &bits) == SPARK_STATUS_OK ) return NemBitsToF32(bits);
@@ -703,9 +703,9 @@ static inline SparkStatus NemConfigFn(void *model, const SparkStageRunnerConfigu
 	c->n_group = NemReadU32Opt(p, "n_group", 1u); c->topk_group = NemReadU32Opt(p, "topk_group", 1u);
 	c->norm_topk_prob = NemReadU32Opt(p, "norm_topk_prob", 1u); c->mtp_layers = NemReadU32Opt(p, "mtp_layers", 0u);
 	c->mtp_sublayers = NemReadU32Opt(p, "mtp_sublayers", 0u); c->mtp_use_repeated = NemReadU32Opt(p, "mtp_use_repeated_layer", 0u);
-	c->eps = NemReadF32BitsOpt(p, "eps_bits", 1.0e-5f); c->rope_theta = NemReadF32BitsOpt(p, "rope_theta_bits", 500000.0f);
-	c->route_scale = NemReadF32BitsOpt(p, "routed_scaling_bits", 1.0f); c->dt_min = NemReadF32BitsOpt(p, "dt_min_bits", 0.0f);
-	c->dt_max = NemReadF32BitsOpt(p, "dt_max_bits", 1.0e30f);
+	c->eps = NemFBitsOpt(p, "eps_bits", 1.0e-5f); c->rope_theta = NemFBitsOpt(p, "rope_theta_bits", 500000.0f);
+	c->route_scale = NemFBitsOpt(p, "routed_scaling_bits", 1.0f); c->dt_min = NemFBitsOpt(p, "dt_min_bits", 0.0f);
+	c->dt_max = NemFBitsOpt(p, "dt_max_bits", 1.0e30f);
 	if ( c->mamba_num_heads == 0u || (c->mamba_num_heads % NEM_TP) != 0u || c->mamba_head_dim == 0u || c->ssm_state_size == 0u ||
 		c->n_groups == 0u || ((c->n_groups % NEM_TP) != 0u && (NEM_TP % c->n_groups) != 0u) || ((c->mamba_num_heads * c->mamba_head_dim) % c->n_groups) != 0u ||
 		c->conv_kernel == 0u || c->num_attn_heads == 0u || (c->num_attn_heads % NEM_TP) != 0u || c->num_kv_heads == 0u ||

@@ -77,7 +77,7 @@ static SparkStatus copy_optional_json_string(
     return SparkReleaseCopyJsonString(document,value_token_index,destination,destination_bytes);
 }
 
-static SparkStatus get_optional_u_32(
+static SparkStatus get_optional_word(
     const SparkJsonDocument *document,
     int32_t object_token_index,
     const char *member_name,
@@ -99,7 +99,7 @@ static SparkStatus get_optional_u_32(
     return SparkJsonGetUInt32(document,value_token_index,value_out);
 }
 
-static SparkStatus get_optional_u_64(
+static SparkStatus get_optional_wide(
     const SparkJsonDocument *document,
     int32_t object_token_index,
     const char *member_name,
@@ -225,7 +225,7 @@ static SparkStatus SparkReleaseParseFile(const SparkJsonDocument *document,int32
         return status == SPARK_STATUS_OK ? SPARK_STATUS_SCHEMA_ERROR : status;
     status = copy_optional_json_string(document,file_token_index,"sha256",file->sha256,sizeof(file->sha256),0);
     if (status != SPARK_STATUS_OK) return status;
-    status = get_optional_u_64(document,file_token_index,"bytes",0u,&file->bytes);
+    status = get_optional_wide(document,file_token_index,"bytes",0u,&file->bytes);
     if (status != SPARK_STATUS_OK) return status;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"executable",false,&flag_value);
     if (status != SPARK_STATUS_OK) return status;
@@ -417,9 +417,9 @@ SparkStatus SparkReleaseManifestParseText(
         SparkJsonDocumentDestroy(&document);
         return SPARK_STATUS_SCHEMA_ERROR;
     }
-    status = get_optional_u_32(&document,root_token_index,"schema_version",1u,&manifest->schema_version);
+    status = get_optional_word(&document,root_token_index,"schema_version",1u,&manifest->schema_version);
     if (status != SPARK_STATUS_OK) goto cleanup;
-    status = get_optional_u_64(&document,root_token_index,"generation",0u,&manifest->generation);
+    status = get_optional_wide(&document,root_token_index,"generation",0u,&manifest->generation);
     if (status != SPARK_STATUS_OK) goto cleanup;
     status = copy_optional_json_string(&document,root_token_index,"release_id",manifest->release_id,sizeof(manifest->release_id),"");
     if (status != SPARK_STATUS_OK) goto cleanup;
@@ -435,13 +435,13 @@ SparkStatus SparkReleaseManifestParseText(
     status = SparkReleaseCopyJsonString(&document,token_index,
         manifest->state_root,sizeof(manifest->state_root));
     if (status != SPARK_STATUS_OK) goto cleanup;
-    status = get_optional_u_32(&document,root_token_index,"rank_count",13u,&manifest->rank_count);
+    status = get_optional_word(&document,root_token_index,"rank_count",13u,&manifest->rank_count);
     if (status != SPARK_STATUS_OK) goto cleanup;
-    status = get_optional_u_32(&document,root_token_index,"max_active_sequence_count",1024u,&manifest->max_active_sequence_count);
+    status = get_optional_word(&document,root_token_index,"max_active_sequence_count",1024u,&manifest->max_active_sequence_count);
     if (status != SPARK_STATUS_OK) goto cleanup;
-    status = get_optional_u_32(&document,root_token_index,"poll_interval_ms",SPARK_RELEASE_DEFAULT_POLL_INTERVAL_MS,&manifest->poll_interval_ms);
+    status = get_optional_word(&document,root_token_index,"poll_interval_ms",SPARK_RELEASE_DEFAULT_POLL_INTERVAL_MS,&manifest->poll_interval_ms);
     if (status != SPARK_STATUS_OK) goto cleanup;
-    status = get_optional_u_32(&document,root_token_index,"stop_grace_ms",SPARK_RELEASE_DEFAULT_STOP_GRACE_MS,&manifest->stop_grace_ms);
+    status = get_optional_word(&document,root_token_index,"stop_grace_ms",SPARK_RELEASE_DEFAULT_STOP_GRACE_MS,&manifest->stop_grace_ms);
     if (status != SPARK_STATUS_OK) goto cleanup;
 
     token_index = SparkJsonFindObjectMember(&document,root_token_index,"files");
@@ -566,7 +566,7 @@ SparkStatus SparkReleaseManifestValidate(
     for (file_index = 0u; file_index < manifest->file_count; ++file_index)
     {
         const SparkReleaseFile *file = &manifest->files[file_index];
-        if (!SparkReleasePathIsSafe(file->path) || !SparkSha256HexIsValid(file->sha256))
+        if (!SparkReleasePathIsSafe(file->path) || !ShaHexIsValid(file->sha256))
             return SPARK_STATUS_SCHEMA_ERROR;
     }
     for (role_index = 0u; role_index < manifest->role_count; ++role_index)

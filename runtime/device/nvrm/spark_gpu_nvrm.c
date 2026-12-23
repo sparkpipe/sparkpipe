@@ -85,7 +85,7 @@ SparkGpuError SparkGpuGetLastError(void)
 	return(error);
 }
 
-SparkGpuError SparkGpuPeekAtLastError(void)
+SparkGpuError GpuPeekLastError(void)
 {
 	return(gpu_last_error);
 }
@@ -429,7 +429,7 @@ SparkGpuError SparkNvrmLaunchEmbedded(const void *bundle_key, const uint8_t *cub
 	return SPARK_GPU_SUCCESS;
 }
 
-SparkGpuError SparkNvrmSharedMemoryOptIn(const void *function, uint32_t shared_bytes)
+SparkGpuError NvrmSharedMemoryOpt(const void *function, uint32_t shared_bytes)
 {
 	const SparkDeviceProperties *properties = SparkDeviceGetProperties();
 	const char *name = 0;
@@ -800,7 +800,7 @@ SparkGpuError SparkGpuMemset(void *destination, int value, size_t bytes)
 	return(error);
 }
 
-SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream)
+SparkGpuError GpuMemsetDAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream)
 {
 	size_t row;
 	if ( width > pitch )
@@ -813,7 +813,7 @@ SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, 
 	return(SPARK_GPU_SUCCESS);
 }
 
-SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, unsigned int flags)
+SparkGpuError GpuStreamCreateFlags(SparkGpuStream *stream, unsigned int flags)
 {
 	if ( stream == 0 || flags != SPARK_GPU_STREAM_NON_BLOCKING )
 		GPU_REFUSE_IN("queue_create",SPARK_STATUS_UNSUPPORTED,
@@ -827,10 +827,10 @@ SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, unsigned 
 {
 	if ( priority != 0 )
 		GPU_REFUSE_IN("queue_create",SPARK_STATUS_UNSUPPORTED,"the device has one stream priority, 0: the range is 0 to 0");
-	return(SparkGpuStreamCreateWithFlags(stream,flags));
+	return(GpuStreamCreateFlags(stream,flags));
 }
 
-SparkGpuError SparkGpuDeviceGetStreamPriorityRange(int *least_priority, int *greatest_priority)
+SparkGpuError GpuStreamPriorityRange(int *least_priority, int *greatest_priority)
 {
 	if ( least_priority != 0 )
 		*least_priority = 0;
@@ -1235,7 +1235,7 @@ SparkGpuError SparkGpuFuncSetAttribute(const void *function, SparkGpuFunctionAtt
 	if ( attribute != SPARK_GPU_FUNCTION_ATTRIBUTE_MAX_DYNAMIC_SHARED_BYTES || value < 0 )
 		GPU_REFUSE_IN("function_attribute",SPARK_STATUS_UNSUPPORTED,"the backend sets only a kernel's dynamic shared memory");
 	GPU_TRY(GpuReady());
-	return(SparkNvrmSharedMemoryOptIn(function,(uint32_t)value));
+	return(NvrmSharedMemoryOpt(function,(uint32_t)value));
 }
 
 SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, const void *function)
@@ -1258,7 +1258,7 @@ SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, 
 	return(SPARK_GPU_SUCCESS);
 }
 
-SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes)
+SparkGpuError GpuBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes)
 {
 	SparkNvrmOccupancyLimits limits;
 	SparkDeviceKernel *kernel = 0;

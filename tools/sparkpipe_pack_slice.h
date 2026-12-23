@@ -99,7 +99,7 @@ static bool sp_alloc_pack_bf16(const SpSliceSpec *spec, bool is_2d) {
     shape[0] = is_2d ? spec->rows : spec->cols;
     shape[1] = spec->cols;
     for (i = 0u; i < count; ++i) {
-        out[i] = SpF32ToBf16(spec->vals[i]);
+        out[i] = SpSpFBf(spec->vals[i]);
     }
     ok = SpWriterAppendEntry(
         spec->w, spec->name, "bf16", shape, shape_count,

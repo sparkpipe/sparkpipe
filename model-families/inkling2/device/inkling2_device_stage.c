@@ -92,7 +92,7 @@ static uint32_t Ink2ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ SparkOpsAttentionScratchBytes(s->max_rows, state->local_heads, INK2_HEAD_DIM, s->max_positions), &state->records },
 		{ rows * v->experts * sizeof(float), &state->router_logits }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, rows * v->top_k, v->inter, v->hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, rows * v->top_k, v->inter, v->hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus Ink2AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -229,11 +229,11 @@ static SparkStatus Ink2Step(void *model, const SparkStageRunnerStep *step, Spark
 		const Ink2Layer *l = &state->layers[i];
 		st = Ink2Attn(state, &frame, l, i);
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, l->mlp_norm, state->q_normed));
+		SPARK_TRY(st, DeviceAddRmsNorm(s, &frame, state->partial, l->mlp_norm, state->q_normed));
 		SPARK_TRY(st, Ink2Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	return st;
 }
@@ -241,12 +241,12 @@ static SparkStatus Ink2Step(void *model, const SparkStageRunnerStep *step, Spark
 static const SparkDeviceAttentionShape *Ink2KeepShape(const void *raw, uint32_t i)
 { const Ink2State *s = (const Ink2State *)raw; return s->layers[i].is_full != 0u ? &s->full : &s->sliding; }
 static SparkStatus Ink2KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ Ink2State *s = (Ink2State *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, Ink2KeepShape, s); }
+{ Ink2State *s = (Ink2State *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, Ink2KeepShape, s); }
 
 static const SparkDeviceStageSpec ink2_device_spec = { sizeof(Ink2State), 1u, Ink2PreInit, Ink2Shapes, Ink2Configure,
 	Ink2RecurrentPools, Ink2ScratchSlices, Ink2AfterReserve, Ink2BindWeights, 0, 0 };
 static SparkStatus Ink2BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&ink2_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&ink2_device_spec, m, w, g); }
 
 #define INK2_SMALL_V(tp) { "sparkpipe_inkling2_small_device", (tp), 4608u, 48u, 48u, 8u, 384u, 8u, 2304u, 1u }
 #define INK2_MINI_V(tp) { "sparkpipe_inkling2_mini_device", (tp), 2304u, 24u, 24u, 8u, 128u, 8u, 1152u, 2u }

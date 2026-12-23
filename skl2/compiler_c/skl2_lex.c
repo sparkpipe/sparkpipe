@@ -101,9 +101,9 @@ void skl2_buf_reserve(Skl2Buf *b, size_t extra) {
 void skl2_buf_push(Skl2Buf *b, const void *data, size_t n) { if (n == 0u) return; skl2_buf_reserve(b, n); memcpy(b->data + b->len, data, n); b->len += n; b->data[b->len] = '\0'; }
 void skl2_push_byte(Skl2Buf *b, uint8_t v) { skl2_buf_reserve(b, 1u); b->data[b->len++] = v; b->data[b->len] = '\0'; }
 static void buf_push_le(Skl2Buf *b, uint64_t v, size_t n) { uint8_t tmp[8]; for (size_t i = 0u; i < n; ++i) tmp[i] = (uint8_t)((v >> (i * 8u)) & 0xffu); skl2_buf_push(b, tmp, n); }
-void skl_2_push_u_16(Skl2Buf *b, uint16_t v) { buf_push_le(b, v, 2u); }
-void skl_2_push_u_32(Skl2Buf *b, uint32_t v) { buf_push_le(b, v, 4u); }
-void skl_2_push_u_64(Skl2Buf *b, uint64_t v) { buf_push_le(b, v, 8u); }
+void skl_2_push_half(Skl2Buf *b, uint16_t v) { buf_push_le(b, v, 2u); }
+void skl_2_push_word(Skl2Buf *b, uint32_t v) { buf_push_le(b, v, 4u); }
+void skl_2_push_wide(Skl2Buf *b, uint64_t v) { buf_push_le(b, v, 8u); }
 void skl2_buf_push_zeros(Skl2Buf *b, size_t n) { if (n == 0u) return; skl2_buf_reserve(b, n); memset(b->data + b->len, 0, n); b->len += n; b->data[b->len] = '\0'; }
 void skl2_buf_puts(Skl2Buf *b, const char *s) { if (s != NULL) skl2_buf_push(b, s, strlen(s)); }
 void skl2_buf_printf(Skl2Buf *b, const char *fmt, ...) {

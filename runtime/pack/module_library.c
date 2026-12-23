@@ -279,7 +279,7 @@ static SparkStatus ml_load_body(const SparkJsonDocument *doc, SparkModuleArtifac
         SparkSetError(err->buf, err->cap, "module record is not validated");
         SPARK_FAIL(SPARK_STATUS_MODULE_NOT_VALIDATED);
     }
-    if (!SparkSha256HexIsValid(art->artifact_sha256) || !SparkSha256HexIsValid(art->validator_sha256)) {
+    if (!ShaHexIsValid(art->artifact_sha256) || !ShaHexIsValid(art->validator_sha256)) {
         SparkSetError(err->buf, err->cap, "module record artifact or validator hash is invalid");
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
@@ -351,7 +351,7 @@ static SparkStatus ml_validation_key(const SparkModulePublishRequest *req,
     if (req == 0 || art_sha == 0 || val_sha == 0 || key == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if (!SparkSha256HexIsValid(art_sha) || !SparkSha256HexIsValid(val_sha)) {
+    if (!ShaHexIsValid(art_sha) || !ShaHexIsValid(val_sha)) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     if (snprintf(abi_txt, sizeof(abi_txt), "%" PRIu32, req->module_abi_version) < 0 ||
@@ -417,7 +417,7 @@ static SparkStatus ml_format_record(const MlPubCtx *ctx, char **record_text, siz
     if (req == 0 || record_text == 0 || record_bytes == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if (!SparkSha256HexIsValid(rep->artifact_sha256) || !SparkSha256HexIsValid(rep->validator_sha256)) {
+    if (!ShaHexIsValid(rep->artifact_sha256) || !ShaHexIsValid(rep->validator_sha256)) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     *record_text = 0;

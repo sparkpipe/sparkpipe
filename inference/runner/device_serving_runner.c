@@ -577,7 +577,7 @@ SparkStatus SparkStageRunnerPackIdentity(const SparkStageRunner *runner, uint8_t
         SparkDeviceStageRunnerInfoGet(s->device, &info) != SPARK_STATUS_OK) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    return SparkSha256HexToDigest(info.pack_sha256, digest);
+    return ShaShaHexDigest(info.pack_sha256, digest);
 }
 
 const void *SparkStageRunnerProbeBuffers(const SparkStageRunner *r) {

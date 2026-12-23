@@ -138,7 +138,7 @@ static inline SparkStatus Gc4RunGatedNorm(const Gc4Norm *n, const uint16_t *src,
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus Gc4RunGatedNormResAdd(const Gc4Norm *n, const uint16_t *src, uint16_t *res, uint32_t rows, uint32_t dim, SparkGpuStream stream)
+static inline SparkStatus GcNormResAdd(const Gc4Norm *n, const uint16_t *src, uint16_t *res, uint32_t rows, uint32_t dim, SparkGpuStream stream)
 {
 	if ( GigaChat4Skl2_gc4_gated_norm_res_add_256(rows, 1u, 1u, 0u, 1u, stream, src, res, n->w, n->gu, n->gd, res, rows, dim, dim, 0u, GC4_EPS, GC4_NORM_GATE) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -364,11 +364,11 @@ static inline SparkStatus Gc4StepLayer(void *model, void *frame_void, uint32_t i
 	if ( (status = Gc4RunGatedNorm(&L->in_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
 	if ( (status = (L->is_full != 0u ? Gc4FullAttn(s, f, L) : Gc4GdnAttn(s, f, L))) != SPARK_STATUS_OK ) return status;
 	if ( (status = CudaStageAllReduceSum(Gc4BaseC(s), stream, s->partial, step->rows)) != SPARK_STATUS_OK ) return status;
-	if ( (status = Gc4RunGatedNormResAdd(&L->post_attn_norm, s->partial, step->hidden_bf16, step->rows, v->hidden, stream)) != SPARK_STATUS_OK ) return status;
+	if ( (status = GcNormResAdd(&L->post_attn_norm, s->partial, step->hidden_bf16, step->rows, v->hidden, stream)) != SPARK_STATUS_OK ) return status;
 	if ( (status = Gc4RunGatedNorm(&L->pre_mlp_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
 	if ( (status = (index < v->dense_layers ? Gc4DenseFfn(s, f, L) : Gc4MoeFfn(s, f, L))) != SPARK_STATUS_OK ) return status;
 	if ( (status = CudaStageAllReduceSum(Gc4BaseC(s), stream, s->partial, step->rows)) != SPARK_STATUS_OK ) return status;
-	if ( (status = Gc4RunGatedNormResAdd(&L->post_mlp_norm, s->partial, step->hidden_bf16, step->rows, v->hidden, stream)) != SPARK_STATUS_OK ) return status;
+	if ( (status = GcNormResAdd(&L->post_mlp_norm, s->partial, step->hidden_bf16, step->rows, v->hidden, stream)) != SPARK_STATUS_OK ) return status;
 	if ( s->tap_slab != 0 && s->tap_output[index] >= 0 )
 	{
 		uint16_t *dst = s->tap_slab + (uint64_t)step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * v->hidden;

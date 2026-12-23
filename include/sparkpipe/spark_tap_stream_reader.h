@@ -55,7 +55,7 @@ uint32_t SparkTapStreamReaderPort(const SparkTapStreamReader *reader);
 uint32_t SparkTapReaderPollFds(const SparkTapStreamReader *reader, int32_t *fds, uint32_t *events,
     uint64_t *deadline_ns);
 SparkStatus SparkTapStreamReaderAdvance(SparkTapStreamReader *reader, SparkTapStreamReaderFrame *frame_out);
-void SparkTapStreamReaderGetStats(const SparkTapStreamReader *reader, SparkTapStreamReaderStats *stats_out);
+void TapStreamReaderStats(const SparkTapStreamReader *reader, SparkTapStreamReaderStats *stats_out);
 
 #ifdef __cplusplus
 }

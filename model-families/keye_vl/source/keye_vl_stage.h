@@ -153,7 +153,7 @@ static inline SparkStatus KeyeAttention(KeyeState *s, const KeyeFrame *f, const 
 		if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, s->send, s->gathered)) != SPARK_STATUS_OK ) return status;
 		if ( LmViewInitC(&all_view, KEYE_PAGE_SLOTS, 1u, kv_view->pages, kv_view->shard, (const uint8_t *)s->gathered, kv_rank_stride, s->gather_offset, s->gather_context) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmKvShardGatherAllToAnyView(all_view), s->query, (uint64_t)rows * lh * KEYE_SLOT, lh, lh, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), lh, 1u, rows, stream, 0, 0, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
+		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmAllAnyView(all_view), s->query, (uint64_t)rows * lh * KEYE_SLOT, lh, lh, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), lh, 1u, rows, stream, 0, 0, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
 			LmMergeLaunchC(KEYE_KV_LORA, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), 1u, lh, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -161,7 +161,7 @@ static inline SparkStatus KeyeAttention(KeyeState *s, const KeyeFrame *f, const 
 	{
 		const uint64_t query_stride = (uint64_t)rows * lh * KEYE_SLOT;
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, lh * KEYE_SLOT, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
-		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmKvShardToAnyView(*kv_view), s->gathered, query_stride, lh, KEYE_HEADS, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, partial_stride, lh, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
+		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmShardAnyView(*kv_view), s->gathered, query_stride, lh, KEYE_HEADS, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, partial_stride, lh, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, s->send, s->received)) != SPARK_STATUS_OK ) return status;
 		if ( LmMergeLaunchC(KEYE_KV_LORA, s->received, partial_stride, degree, lh, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
@@ -233,7 +233,7 @@ static inline SparkStatus KeyeMoeFfn(KeyeState *s, const KeyeFrame *f, const Key
 		KeyeExpertProj(s, &routes, &L->moe_w3, s->normed, s->expert_up, 0u, KEYE_HIDDEN, KEYE_MOE_INTER, exact, stream, pw) != LM_LAUNCH_OK ||
 		KeyeVlSkl2_ling_silu_clamp_packed_256(LmVecBlocksC(KEYE_MOE_INTER, KEYE_THREADS), routes_n, 1u, 0u, 1u, stream, s->expert_gate, s->expert_up, s->packed_weight, s->group_row_offset, s->local_experts, s->expert_act, KEYE_MOE_INTER, 0u, 3.4e38f) != SPARK_GPU_SUCCESS ||
 		KeyeExpertProj(s, &routes, &L->moe_w2, s->expert_act, s->expert_out, 1u, KEYE_MOE_INTER, KEYE_HIDDEN, exact, stream, pw) != LM_LAUNCH_OK ||
-		LmMoeLocalWeightedFinalizeLaunch(s->expert_out, s->route_packed_row, s->route_expert, s->route_weight, s->shared_out, s->partial, rows, KEYE_TOP_K, s->local_experts, KEYE_HIDDEN, stream) != SPARK_GPU_SUCCESS )
+		LmWeightedFinalizeLaunch(s->expert_out, s->route_packed_row, s->route_expert, s->route_weight, s->shared_out, s->partial, rows, KEYE_TOP_K, s->local_experts, KEYE_HIDDEN, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }

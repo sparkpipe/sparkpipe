@@ -355,7 +355,7 @@ static inline SparkStatus Gc4GatherAttend(const Gc4AttnCtx *c)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( LmLatentShardAttendHeadsLaunchC(GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES,
-			GC4_KV_LORA, GC4_QK_ROPE, LmKvShardGatherAllToAnyView(all_view), s->query,
+			GC4_KV_LORA, GC4_QK_ROPE, LmAllAnyView(all_view), s->query,
 			q_stride, c->lh, c->lh, step->sequence_of_row, step->context_length,
 			step->positions, sel, GC4_IDX_TOPK, GC4_IDX_TOPK, GC4_MLA_SCALE, s->send,
 			rec_stride, c->lh, 1u, c->rows, stream, split_pos, split_off,
@@ -458,7 +458,7 @@ static inline SparkStatus Gc4RunStd(const Gc4AttnCtx *c)
 			c->v->hidden, s->query, s->gathered);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( LmLatentShardAttendHeadsLaunchC(GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES,
-			GC4_KV_LORA, GC4_QK_ROPE, LmKvShardToAnyView(*c->kv_view), s->gathered, query_stride,
+			GC4_KV_LORA, GC4_QK_ROPE, LmShardAnyView(*c->kv_view), s->gathered, query_stride,
 			c->lh, c->v->heads, step->sequence_of_row, step->context_length, step->positions, sel,
 			GC4_IDX_TOPK, GC4_IDX_TOPK, GC4_MLA_SCALE, s->send, c->partial_stride, c->lh, 1u,
 			c->rows, stream, split_pos, split_off, 4u, forks, offs) != SPARK_GPU_SUCCESS )

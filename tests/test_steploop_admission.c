@@ -117,7 +117,7 @@ static void TestSteploopWaitPrepared(SparkModelBatchEngine *engine)
 	SparkModelResidentIpcSubmitResult results[TEST_STEPLOOP_REQUEST_COUNT];
 	struct timespec delay = {0,1000000};
 	uint32_t count,rank,attempt,index;
-	assert(SparkModelBatchEngineGetPollDescriptors(engine,descriptors,TEST_STEPLOOP_RANK_COUNT,&count) == SPARK_STATUS_OK);
+	assert(BatchEnginePollDescriptors(engine,descriptors,TEST_STEPLOOP_RANK_COUNT,&count) == SPARK_STATUS_OK);
 	assert(count == TEST_STEPLOOP_RANK_COUNT);
 	for (rank=0u; rank<count; rank++)
 	{
@@ -364,7 +364,7 @@ int main(void)
 		assert(SparkModelBatchEngineSubmit(engine,&request,&handle) == SPARK_STATUS_OK);
 		assert(handle != SPARK_MODEL_BATCH_ENGINE_INVALID_REQUEST_HANDLE);
 	}
-	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 
 	delay.tv_sec = 0;
 	delay.tv_nsec = 1000000;
@@ -393,7 +393,7 @@ int main(void)
 	for (index=0u; index<TEST_STEPLOOP_REQUEST_COUNT; index++)
 		assert(state.token_request_ids[index] == 5100u + index);
 
-	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
+	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.live_request_count == 0u);
 	assert(view.failed_status == SPARK_STATUS_OK);
 	assert(view.pipeline.active_transaction_count == 0u);

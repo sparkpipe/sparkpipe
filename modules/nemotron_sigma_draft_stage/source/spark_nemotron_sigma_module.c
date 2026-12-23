@@ -211,7 +211,7 @@ static SparkStatus NsigLoadWeights(NsigState *st, const char *path)
 			{"mlp.up_proj.weight", (uint64_t)st->inter * st->hidden, &w->up},
 			{"mlp.down_proj.weight", (uint64_t)st->hidden * st->inter, &w->down},
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "nemotron sigma", "encoder.layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "nemotron sigma", "encoder.layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return s;
@@ -308,7 +308,7 @@ static SparkStatus NsigRunEncoder(NsigState *st, NsigSequence *seq, uint32_t row
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		s = DsparkGemm(w->o, f->att, f->proj, rows, st->q_width, st->hidden, st->mps, sm);
 		if ( s != SPARK_STATUS_OK ) break;
-		if ( DsparkLaunchResidualRmsBf16(true, f->h, f->proj, w->post_norm, f->h, f->x, rows, st->hidden, st->eps, sm) != SPARK_GPU_SUCCESS )
+		if ( DsparkResidualRmsBf(true, f->h, f->proj, w->post_norm, f->h, f->x, rows, st->hidden, st->eps, sm) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		s = DsparkGemm(w->gate, f->x, f->gate, rows, st->hidden, st->inter, st->mps, sm);
 		if ( s == SPARK_STATUS_OK ) s = DsparkGemm(w->up, f->x, f->up, rows, st->hidden, st->inter, st->mps, sm);
@@ -319,10 +319,10 @@ static SparkStatus NsigRunEncoder(NsigState *st, NsigSequence *seq, uint32_t row
 		if ( s != SPARK_STATUS_OK ) break;
 		if ( l + 1u < st->num_layers )
 		{
-			if ( DsparkLaunchResidualRmsBf16(true, f->h, f->mlp, st->layers[l + 1u].in_norm, f->h, f->x, rows, st->hidden, st->eps, sm) != SPARK_GPU_SUCCESS )
+			if ( DsparkResidualRmsBf(true, f->h, f->mlp, st->layers[l + 1u].in_norm, f->h, f->x, rows, st->hidden, st->eps, sm) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		else if ( DsparkLaunchResidualRmsBf16(true, f->h, f->mlp, st->final_norm, f->h, f->y, rows, st->hidden, st->eps, sm) != SPARK_GPU_SUCCESS )
+		else if ( DsparkResidualRmsBf(true, f->h, f->mlp, st->final_norm, f->h, f->y, rows, st->hidden, st->eps, sm) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	return s;

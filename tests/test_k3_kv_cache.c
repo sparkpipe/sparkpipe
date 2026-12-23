@@ -140,7 +140,7 @@ static void K3TestArenaPagesLatentTokens(void)
 		SPARK_STATUS_OK,
 		"SparkKvCacheArenaMarkBlockResident(&arena,block_index) == SPARK_STATUS_OK");
 	memset(&view,0,sizeof(view));
-	K3TestCheck(SparkKvCacheArenaResolveBlock(&arena,block_index,&view) ==
+	K3TestCheck(KvCacheArenaResolve(&arena,block_index,&view) ==
 		SPARK_STATUS_OK,
 		"SparkKvCacheArenaResolveBlock(&arena,block_index,&view) == SPARK_STATUS_OK");
 	K3TestCheck(view.key_device_address != 0u,

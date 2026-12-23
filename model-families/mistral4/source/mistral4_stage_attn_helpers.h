@@ -318,7 +318,7 @@ static inline SparkStatus MaGatherAttend(const M4AttnCtx *c) {
     }
     if (LmLatentShardAttendHeadsLaunchC(
             M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, M4_LATENT, c->rope_dim,
-            LmKvShardGatherAllToAnyView(all_view), s->query, q_stride, M4_LOCAL_HEADS, M4_LOCAL_HEADS,
+            LmAllAnyView(all_view), s->query, q_stride, M4_LOCAL_HEADS, M4_LOCAL_HEADS,
             c->step->sequence_of_row, c->step->context_length, c->step->positions,
             sel, M4_INDEX_TOPK, M4_INDEX_TOPK, M4_QK_SCALE, s->send, p_stride,
             M4_LOCAL_HEADS, 1u, c->rows, c->stream, sp, so, 4u, 0, 0) != SPARK_GPU_SUCCESS) {
@@ -413,7 +413,7 @@ static inline SparkStatus MaShardLaunch(const M4AttnCtx *c, uint64_t q_stride) {
 
     if (LmLatentShardAttendHeadsLaunchC(
             M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, M4_LATENT, c->rope_dim,
-            LmKvShardToAnyView(*c->kv_view), s->gathered, q_stride,
+            LmShardAnyView(*c->kv_view), s->gathered, q_stride,
             M4_LOCAL_HEADS, M4_LOCAL_HEADS * c->degree, st->sequence_of_row,
             st->context_length, st->positions, sel, M4_INDEX_TOPK, M4_INDEX_TOPK,
             M4_QK_SCALE, s->send, c->partial_stride, M4_LOCAL_HEADS, 1u, c->rows,

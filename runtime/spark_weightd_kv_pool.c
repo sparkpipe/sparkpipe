@@ -106,7 +106,7 @@ static SparkStatus KvMapChunks(const KvChunkMapCtx *ctx, uint32_t end, uint64_t 
 		uint32_t rem = end - *ctx->mapped_count;
 		uint32_t batch = rem < SPARK_WEIGHTD_KV_POOL_EXPORT_MAX
 			? rem : SPARK_WEIGHTD_KV_POOL_EXPORT_MAX;
-		status = SparkWeightdClientKvPoolExport(ctx->client, ctx->generation,
+		status = WeightdClientPoolExport(ctx->client, ctx->generation,
 			*ctx->mapped_count, batch, fds, timeout_ns);
 		if (status != SPARK_STATUS_OK) {
 			SPARK_RETURN(status);
@@ -170,7 +170,7 @@ static SparkStatus KvAwaitMinimum(const SparkWeightdKvPoolRequest *request,
 		pause.tv_nsec = SPARK_WEIGHTD_KV_POOL_MINIMUM_POLL_NS < 5000000ull
 			? SPARK_WEIGHTD_KV_POOL_MINIMUM_POLL_NS : 5000000ull;
 		(void)nanosleep(&pause, 0);
-		SparkStatus status = SparkWeightdClientKvPoolResize(mapping->client,
+		SparkStatus status = WeightdClientPoolResize(mapping->client,
 			mapping->pool_generation, (uint32_t)minimum, &state, timeout_nanoseconds);
 		if (status != SPARK_STATUS_OK) {
 			SPARK_RETURN(status);
@@ -277,7 +277,7 @@ SparkStatus SparkWeightdKvPoolMap(const char *socket,
 			request->label, socket, SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
-	status = SparkWeightdClientKvPoolAttach(mapping->client, request, &grant, timeout_nanoseconds);
+	status = WeightdClientPoolAttach(mapping->client, request, &grant, timeout_nanoseconds);
 	mapping->kv_reserve_bytes = grant.kv_reserve_bytes;
 	mapping->kv_committed_bytes = grant.kv_committed_bytes;
 	if (status != SPARK_STATUS_OK) {
@@ -325,7 +325,7 @@ SparkStatus SparkWeightdKvPoolGrow(SparkWeightdKvPoolMapping *mapping, uint32_t 
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	memset(state, 0, sizeof(*state));
-	SparkStatus status = SparkWeightdClientKvPoolResize(mapping->client,
+	SparkStatus status = WeightdClientPoolResize(mapping->client,
 		mapping->pool_generation, target_chunks, state, timeout_nanoseconds);
 	if (status != SPARK_STATUS_OK) {
 		SPARK_RETURN(status);
@@ -348,7 +348,7 @@ SparkStatus SparkWeightdKvPoolShrink(SparkWeightdKvPoolMapping *mapping, uint32_
 	}
 	memset(state, 0, sizeof(*state));
 	KvPoolUnmapFrom(mapping, target_chunks);
-	SparkStatus status = SparkWeightdClientKvPoolResize(mapping->client,
+	SparkStatus status = WeightdClientPoolResize(mapping->client,
 		mapping->pool_generation, target_chunks, state, timeout_nanoseconds);
 	if (status != SPARK_STATUS_OK) {
 		SPARK_RETURN(status);
@@ -368,7 +368,7 @@ SparkStatus SparkWeightdKvPoolStatus(SparkWeightdKvPoolMapping *mapping,
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	memset(state, 0, sizeof(*state));
-	SparkStatus status = SparkWeightdClientKvPoolStatus(mapping->client,
+	SparkStatus status = WeightdClientPoolStatus(mapping->client,
 		mapping->pool_generation, state, timeout_nanoseconds);
 	if (status == SPARK_STATUS_OK) {
 		mapping->kv_committed_bytes = state->kv_committed_bytes;
@@ -417,7 +417,7 @@ SparkStatus SparkWeightdKvSharedAttach(const char *socket,
 		SPARK_RETURN(status);
 	}
 	SparkWeightdKvSharedGrant grant;
-	status = SparkWeightdClientKvSharedAttach(mapping->client, request, &grant,
+	status = WeightdClientSharedAttach(mapping->client, request, &grant,
 		timeout_nanoseconds);
 	if (status != SPARK_STATUS_OK) {
 		SparkWeightdKvSharedUnmap(mapping);

@@ -454,7 +454,7 @@ static bool er_alloc_dsa_kva(SpRankWriter *w, const SpCheckpoint *ckpt, const ch
     for (uint32_t r = 0u; r < dim.rows; ++r) {
         for (uint32_t c = 0u; c < dim.cols; ++c) {
             ErDims pos = { r, c };
-            buf[(size_t)r * dim.cols + c] = SpF32ToBf16(er_dequant_elem(ckpt, tw, ts, dim.cols, pos));
+            buf[(size_t)r * dim.cols + c] = SpSpFBf(er_dequant_elem(ckpt, tw, ts, dim.cols, pos));
         }
     }
     size_t bytes = (size_t)dim.rows * dim.cols * sizeof(uint16_t);
@@ -478,8 +478,8 @@ static bool er_alloc_router(SpRankWriter *w, const SpCheckpoint *ckpt, const cha
     bool ok = r0 != NULL && r1 != NULL && buf != NULL;
     if (ok) {
         for (size_t i = 0u; i < elems; ++i) {
-            buf[i] = SpF32ToBf16(SpLoadElementF32(r0, t0->dtype, i));
-            buf[elems + i] = SpF32ToBf16(SpLoadElementF32(r1, t1->dtype, i));
+            buf[i] = SpSpFBf(SpLoadElementF32(r0, t0->dtype, i));
+            buf[elems + i] = SpSpFBf(SpLoadElementF32(r1, t1->dtype, i));
         }
         ok = SpWriterAppendEntry(w, dst, "bf16", sh, 2u, buf, 2u * elems * sizeof(uint16_t), false, 0.0f);
     }

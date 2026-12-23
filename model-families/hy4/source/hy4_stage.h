@@ -795,7 +795,7 @@ static inline SparkStatus HyAddScaled(HyState *state, CudaStageTensors *t, uint3
 		if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
 		{
 			field->codec = HY_CODEC_FP8_BLOCK128;
-			return CudaStageTensorsAddFp8BlockChecked(t, g->tag, index, name, rows, cols, HY_FP8_BLOCK, &field->weight, &field->scale);
+			return CudaAddFpChecked(t, g->tag, index, name, rows, cols, HY_FP8_BLOCK, &field->weight, &field->scale);
 		}
 	}
 	if ( cols % HY_SCALE_GROUP != 0u )

@@ -366,7 +366,7 @@ static bool hy_alloc_stacked(const HyPackCtx *ctx, const char *const *srcs, uint
     uint32_t i;
     bool ok = buf != 0;
     for (i = 0u; ok && i < count; ++i) {
-        ok = SpR1CopyBf16Rows(ctx->ckpt, srcs[i], elem_per_src, 1u, 0u, elem_per_src,
+        ok = SpCopyBfRows(ctx->ckpt, srcs[i], elem_per_src, 1u, 0u, elem_per_src,
             buf + (size_t)i * elem_per_src);
     }
     if (ok) {

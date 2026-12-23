@@ -56,51 +56,51 @@ static void Reset(void)
 	FINISH_STATUS = SPARK_STATUS_OK;
 }
 
-SparkStatus SparkTpDeviceCollectiveArmCapture(SparkTpDeviceCollective *collective)
+SparkStatus TpCollectiveArmCapture(SparkTpDeviceCollective *collective)
 {
 	Log("arm",Which(collective));
 	return(ARM_STATUS[Which(collective)]);
 }
 
-SparkStatus SparkTpDeviceCollectiveDisarmCapture(SparkTpDeviceCollective *collective)
+SparkStatus TpCollectiveDisarmCapture(SparkTpDeviceCollective *collective)
 {
 	Log("disarm",Which(collective));
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus TpGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
 	(void)stream;
 	Log("pre",Which(collective));
 	return(PRELAUNCH_STATUS[Which(collective)]);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus TpGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
 	(void)stream;
 	Log("seed",Which(collective));
 	return(SPARK_STATUS_OK);
 }
 
-void SparkTpDeviceCollectiveBroadcastCancel(SparkTpDeviceCollective *collective)
+void TpCollectiveBroadcastCancel(SparkTpDeviceCollective *collective)
 {
 	Log("cancel",Which(collective));
 }
 
-SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus TpCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
 	(void)stream;
 	Log("verify",Which(collective));
 	return(VERIFY_STATUS[Which(collective)]);
 }
 
-uint64_t SparkTpDeviceCollectiveGraphError(SparkTpDeviceCollective *collective)
+uint64_t TpCollectiveGraphError(SparkTpDeviceCollective *collective)
 {
 	Log("error",Which(collective));
 	return(GRAPH_ERROR[Which(collective)]);
 }
 
-uint32_t SparkTpDeviceCollectiveStreamOrdered(const SparkTpDeviceCollective *collective)
+uint32_t TpCollectiveStreamOrdered(const SparkTpDeviceCollective *collective)
 {
 	return(STREAM_ORDERED[Which(collective)]);
 }

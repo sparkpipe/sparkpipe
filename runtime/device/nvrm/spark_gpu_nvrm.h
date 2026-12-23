@@ -89,7 +89,7 @@ typedef struct SparkGpuFunctionAttributes {
 #define SPARK_GPU_FUNCTION_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT 9
 
 SparkGpuError SparkGpuGetLastError(void);
-SparkGpuError SparkGpuPeekAtLastError(void);
+SparkGpuError GpuPeekLastError(void);
 const char *SparkGpuGetErrorString(SparkGpuError error);
 
 SparkGpuError SparkGpuGetDeviceCount(int32_t *count);
@@ -98,7 +98,7 @@ SparkGpuError SparkGpuSetDevice(int32_t device);
 SparkGpuError SparkGpuGetDeviceProperties(SparkGpuDeviceProperties *properties, int32_t device);
 SparkGpuError SparkGpuDeviceGetAttribute(int32_t *value, SparkGpuDeviceAttribute attribute,
 	int32_t device);
-SparkGpuError SparkGpuDeviceGetStreamPriorityRange(int32_t *least_priority, int32_t *greatest_priority);
+SparkGpuError GpuStreamPriorityRange(int32_t *least_priority, int32_t *greatest_priority);
 SparkGpuError SparkGpuDeviceSynchronize(void);
 SparkGpuError SparkGpuMemGetInfo(size_t *free_bytes, size_t *total_bytes);
 
@@ -119,10 +119,10 @@ SparkGpuError SparkGpuMemcpy2DAsync(void *destination, size_t destination_pitch,
 	size_t source_pitch, size_t width, size_t height, SparkGpuCopyKind kind, SparkGpuStream stream);
 SparkGpuError SparkGpuMemset(void *destination, int32_t value, size_t bytes);
 SparkGpuError SparkGpuMemsetAsync(void *destination, int32_t value, size_t bytes, SparkGpuStream stream);
-SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int32_t value, size_t width,
+SparkGpuError GpuMemsetDAsync(void *destination, size_t pitch, int32_t value, size_t width,
 	size_t height, SparkGpuStream stream);
 
-SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, uint32_t flags);
+SparkGpuError GpuStreamCreateFlags(SparkGpuStream *stream, uint32_t flags);
 SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, uint32_t flags, int32_t priority);
 SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream);
 SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream stream);
@@ -151,7 +151,7 @@ SparkGpuError SparkGpuGraphDestroy(SparkGpuGraph graph);
 SparkGpuError SparkGpuFuncSetAttribute(const void *function, SparkGpuFunctionAttribute attribute,
 	int32_t value);
 SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, const void *function);
-SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int32_t *blocks, const void *function,
+SparkGpuError GpuBlocksPerMultiprocessor(int32_t *blocks, const void *function,
 	int32_t block_threads, size_t shared_bytes);
 
 typedef struct SparkNvrmArgumentCapture {
@@ -189,7 +189,7 @@ SparkGpuError SparkNvrmLaunchEmbedded(const void *bundle_key, const uint8_t *cub
 	uint32_t kernel_index, const uint32_t grid[3], const uint32_t block[3], uint32_t dependent,
 	size_t shared_bytes, SparkGpuStream stream, const void *parameters,
 	const SparkDeviceParameter *layout, uint32_t count, uint32_t bytes);
-SparkGpuError SparkNvrmSharedMemoryOptIn(const void *function, uint32_t shared_bytes);
+SparkGpuError NvrmSharedMemoryOpt(const void *function, uint32_t shared_bytes);
 SparkStatus SparkNvrmVideoMemoryInfo(uint64_t *free_bytes, uint64_t *total_bytes);
 
 #ifdef __cplusplus

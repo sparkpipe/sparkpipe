@@ -132,7 +132,7 @@ static uint32_t QdScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * SparkDeviceGatedDeltaValues(d) * 2u, &state->delta.core }, { rows * QdGatedWidth(state) * 2u, &state->delta.gated },
 		{ rows * SparkDeviceAttentionQueryWidth(a) * 2u, &state->attention.query }, { rows * SparkDeviceAttentionKvWidth(a) * 2u, &state->attention.key },
 		{ records, &state->attention.records }, { rows * 2u * state->ffn * 2u, &state->ffn_scratch.gate_up }, { rows * state->ffn * 2u, &state->ffn_scratch.act },
-		{ SparkDeviceGatedDeltaKeepBytes(d, s->verify_rows, QdGdnLayers(v)), &state->delta.keep }, { ple ? 0u : SparkDeviceGatedDeltaSnapshotBytes(d), &state->delta.snapshots },
+		{ DeviceGatedKeepBytes(d, s->verify_rows, QdGdnLayers(v)), &state->delta.keep }, { ple ? 0u : DeviceDeltaSnapshotBytes(d), &state->delta.snapshots },
 		{ state->fp8 != 0u ? SparkDeviceStageMax(SparkDeviceStageMax(2u * (uint64_t)state->ffn, QdMixWidth(state)), SparkDeviceStageMax(QdGatedWidth(state), state->ffn)) * hidden * 2u : 0u, &s->dequant },
 		{ residual, &state->residual }, { residual, &state->hc_normed }, { hyper ? rows * v->hc_low_rank * 2u : 0u, &state->hc_low },
 		{ residual, &state->hc_up }, { hyper ? rows * v->streams * sizeof(float) : 0u, &state->hc_inject },
@@ -150,15 +150,15 @@ static uint32_t QdScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ idx ? SparkIndexerSelectedBytes(s->max_rows, kIndexExpanded) : 0u, &state->index_expanded }, { idx ? (uint64_t)s->verify_rows * kIndexWidth * 2u * QdAttnLayers(v) : 0u, &state->index_keep }
 	};
 	uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	return v->moe != 0u ? SparkDeviceStageAppendRoutedScratch(&state->experts, rows * v->top_k, v->moe_inter, hidden, slices, count) : count;
+	return v->moe != 0u ? DeviceAppendRoutedScratch(&state->experts, rows * v->top_k, v->moe_inter, hidden, slices, count) : count;
 }
 
 static uint32_t QdRecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
 {
 	const QdState *s = (const QdState *)raw;
 	const QdVariant *v = s->v;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ QdGdnLayers(v), SparkDeviceGatedDeltaStateBytes(&s->delta_shape) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ QdGdnLayers(v), SparkDeviceGatedDeltaWindowBytes(&s->delta_shape) };
+	pools[0] = (SparkDeviceStageRecurrentPlan){ QdGdnLayers(v), DeviceGatedStateBytes(&s->delta_shape) };
+	pools[1] = (SparkDeviceStageRecurrentPlan){ QdGdnLayers(v), DeviceGatedWindowBytes(&s->delta_shape) };
 	pools[2] = (SparkDeviceStageRecurrentPlan){ 1u, (uint64_t)QdResidual(v) * SPARK_CONV_SPAN(kPleConv, kPleDilation) * 2u };
 	pools[3] = (SparkDeviceStageRecurrentPlan){ 1u, kPleHistory * sizeof(int32_t) };
 	pools[4] = (SparkDeviceStageRecurrentPlan){ QdAttnLayers(v), v->indexer != 0u ? SparkIndexerPoolWindowBytes(&s->index_shape) : 0u };
@@ -261,7 +261,7 @@ static SparkStatus QdBindExpert(QdState *state, const SparkStageRunnerDeviceWeig
 	SparkNamedPackEntry entry;
 	snprintf(key, sizeof(key), "layers.%u.%s", index, name);
 	if ( SparkNamedPackEntryLoad(&s->pack, key, &entry) == SPARK_STATUS_OK && strcmp(entry.kind, "fp8_e4m3") == 0 )
-		return SparkDeviceStageBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+		return DeviceBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			v->local_experts, v->top_k, (uint64_t)v->local_experts * rows * columns,
 			(uint64_t)v->local_experts * rows * ((columns + SPARK_FP8_SCALE_K - 1u) / SPARK_FP8_SCALE_K) * sizeof(float), bound);
 	return (v->expert_bf16 != 0u ? QdBindBf16Expert : QdBindNvfp4)(state, weights, index, name, rows, columns, bound);
@@ -371,7 +371,7 @@ static SparkStatus QdIndex(QdState *state, const QdFrame *frame, const QdLayer *
 	SPARK_TRY(status, SparkOpsCompressedPositions(ops, q, t->positions, state->index_store, state->index_rope, state->index_last, &blocks));
 	SPARK_TRY(status, SparkIndexerStoreKeys(ops, q, &cache, state->index_pooled, &layer->index_k_norm, 0, &state->index_key_rope, t->sequence_of_row, state->index_rope, state->index_store, &state->index_store_shape, rows));
 	if ( status != SPARK_STATUS_OK || frame->sparse == 0u ) return status;
-	status = SparkOpsHeadRmsNormRope(ops, q, state->index_qk, layer->index_q_norm, t->positions, state->index_query, &query);
+	status = OpsRmsNormRope(ops, q, state->index_qk, layer->index_q_norm, t->positions, state->index_query, &query);
 	SPARK_TRY(status, SparkIndexerSelect(ops, q, &cache, state->index_query, SparkDeviceStageUnitScale(s), t->sequence_of_row, t->positions, state->index_scores, state->index_selected, &state->index_shape, rows, state->index_score_stride));
 	SPARK_TRY(status, SparkIndexerExpandPools(ops, q, state->index_selected, t->positions, state->index_expanded, &state->index_shape, rows, kIndexExpanded));
 	return status;
@@ -430,7 +430,7 @@ static SparkStatus QdPle(QdState *state, const QdFrame *frame)
 	const SparkConvParams conv = QdPleConvShape(v, &t->sequences);
 	const SparkTensor history = SparkDeviceStageRecurrent(s, QD_PLE_HISTORY_POOL, 0u);
 	SparkStatus status = SparkOpsNgramHash(ops, q, t->token_ids, t->positions, &t->sequences, history, ple->multipliers, ple->primes, ple->offsets, state->ple_ids, &ngram);
-	SPARK_TRY(status, SparkOpsNgramGatherFp8(ops, q, state->ple_ids, ple->table, ple->table_scale, state->ple_embed, &ngram));
+	SPARK_TRY(status, OpsNgramGatherFp(ops, q, state->ple_ids, ple->table, ple->table_scale, state->ple_embed, &ngram));
 	SPARK_TRY(status, SparkDeviceLinear(s, q, state->ple_embed, v->hidden, ple->key, state->ple_key, residual, rows, v->hidden, residual));
 	SPARK_TRY(status, SparkDeviceLinear(s, q, state->ple_embed, v->hidden, ple->value, state->ple_value, v->hidden, rows, v->hidden, v->hidden));
 	SPARK_TRY(status, SparkOpsGroupRmsNorm(ops, q, state->ple_key, ple->norm_key, state->ple_key, &streams));
@@ -522,13 +522,13 @@ static SparkStatus QdPlainLayer(QdState *state, const QdFrame *frame, uint32_t i
 	SparkDeviceStage *s = &state->base.stage;
 	const QdLayer *layer = &state->layers[index];
 	SparkStatus status = index == 0u ? SparkDeviceStageRmsNorm(s, &frame->base, layer->input_norm, state->normed) :
-		SparkDeviceStageAddRmsNorm(s, &frame->base, state->partial, layer->input_norm, state->normed);
+		DeviceAddRmsNorm(s, &frame->base, state->partial, layer->input_norm, state->normed);
 	SPARK_TRY(status, QdMixer(state, frame, index));
 	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->base.queue, state->partial, frame->base.t.rows));
-	SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame->base, state->partial, layer->post_norm, state->normed));
+	SPARK_TRY(status, DeviceAddRmsNorm(s, &frame->base, state->partial, layer->post_norm, state->normed));
 	SPARK_TRY(status, QdFfn(state, frame, layer));
 	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->base.queue, state->partial, frame->base.t.rows));
-	SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame->base, index));
+	SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame->base, index));
 	return status;
 }
 
@@ -574,7 +574,7 @@ static SparkStatus QdKeepRows(void *model, const SparkStageRunnerStep *step, con
 }
 
 static const SparkDeviceStageSpec qd_spec = { sizeof(QdState), 0u, QdPreInit, QdShapes, QdConfigure, QdRecurrentPools, QdScratchSlices, QdAfterReserve, QdBindWeights, QdAfterAllocate, QdTreeVerify };
-static SparkStatus QdBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g) { return SparkDeviceStageModelBindDevice(&qd_spec, m, w, g); }
+static SparkStatus QdBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g) { return DeviceDeviceBindDevice(&qd_spec, m, w, g); }
 
 #define QD_DENSE_VARIANT(tag_s, tp, hidden_v, layers_v, gdn_v_heads, heads_v, kv_heads_v, tied_v) \
 	{ (tag_s), (tp), (hidden_v), (layers_v), 248320u, (gdn_v_heads), (heads_v), (kv_heads_v), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, (tied_v), 1u, 0u, 0u, 0u, 0u }

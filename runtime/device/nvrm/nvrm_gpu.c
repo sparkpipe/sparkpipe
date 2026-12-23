@@ -572,7 +572,7 @@ uint32_t SparkNvrmSystemPageBytes(uint64_t bytes)
 		SPARK_NVRM_HUGE_PAGE_BYTES : SPARK_NVRM_PAGE_BYTES;
 }
 
-uint32_t SparkNvrmWriteBackPageBytes(uint64_t bytes)
+uint32_t NvrmBackPageBytes(uint64_t bytes)
 {
 	if (bytes >= SPARK_NVRM_HUGE_PAGE_BYTES &&
 		bytes < SPARK_NVRM_HUGE_OBJECT_LIMIT)
@@ -680,7 +680,7 @@ SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes,
 	SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 }
 
-SparkStatus SparkNvrmSystemMapToCpu(SparkNvrmGpu *gpu, uint32_t handle,
+SparkStatus NvrmSystemMapCpu(SparkNvrmGpu *gpu, uint32_t handle,
 	uint64_t offset, uint64_t bytes, uint32_t read_only, void *target,
 	int *fd, const char *owner)
 {
@@ -795,7 +795,7 @@ static uint32_t gpu_page_bytes(SparkNvrmMemoryKind kind, uint64_t bytes)
 			SPARK_NVRM_HUGE_PAGE_BYTES : SPARK_NVRM_PAGE_BYTES;
 	}
 	if (kind == SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK)
-		return SparkNvrmWriteBackPageBytes(bytes);
+		return NvrmBackPageBytes(bytes);
 	return SparkNvrmSystemPageBytes(bytes);
 }
 

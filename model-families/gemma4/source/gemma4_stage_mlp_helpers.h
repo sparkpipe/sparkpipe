@@ -95,7 +95,7 @@ static inline SparkStatus GemmaMlpRouterFloat(GemmaMlpCtx *ctx)
 	const uint32_t tm = GemmaRouterTileM(ctx->rows);
 	const uint32_t th = GemmaRouterThreads(ctx->rows);
 	const uint32_t id = GemmaRouterTileId(ctx->rows);
-	if (GemmaLaunchGateUpActMma(tm, 32u, th, 0u, true, id,
+	if (GemmaUpActMma(tm, 32u, th, 0u, true, id,
 		ctx->layer->gate_up, ctx->layer->router_proj, ctx->state->normed,
 		ctx->state->intermediate, ctx->state->router_probs, ctx->rows,
 		cfg->hidden, ctx->ffn, cfg->experts, ctx->act_mode,
@@ -257,7 +257,7 @@ static inline SparkStatus GemmaMlpDenseMma(GemmaMlpCtx *ctx)
 		th = 64u;
 		id = (uint32_t)GEMMA4SKL2_g4_dense_gu_mma_32x16;
 	}
-	if (GemmaLaunchGateUpActMma(tm, tn, th, smem, false, id, ctx->layer->gate_up, 0,
+	if (GemmaUpActMma(tm, tn, th, smem, false, id, ctx->layer->gate_up, 0,
 		ctx->state->normed, ctx->state->intermediate, 0, rows, ctx->cfg->hidden, ffn,
 		0u, ctx->act_mode, ctx->layer->swiglu_limit, ctx->stream) != LM_LAUNCH_OK)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

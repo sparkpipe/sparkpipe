@@ -192,7 +192,7 @@ static inline SparkStatus MimoAttention(MimoState *state, const MimoFrame *frame
 					: Mimo26Skl2_mimo_gqa_decode_g16_512(rows, kvh, 1u, 0u, 1u, stream, view, state->query, step->sequence_of_row, step->context_length, step->positions, g->attention_scale, state->send, stride, rows, window, kvh, g->heads, rank_heads, slot_bytes));
 			if ( err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		else if ( LmPartialLaunchC(g->page_slots, page_bytes, slot_bytes, kvh, g->head_dim, g->value_dim, LmKvShardToAnyView(*view), state->query, g->heads, step->sequence_of_row, step->context_length, step->positions, g->attention_scale, state->send, stride, rows, stream, (const uint32_t *)0, 0u, 1u, window, step->tree != 0u ? step->fork_positions : (const uint32_t *)0, step->tree != 0u ? step->slot_offsets : (const uint32_t *)0) != SPARK_GPU_SUCCESS )
+		else if ( LmPartialLaunchC(g->page_slots, page_bytes, slot_bytes, kvh, g->head_dim, g->value_dim, LmShardAnyView(*view), state->query, g->heads, step->sequence_of_row, step->context_length, step->positions, g->attention_scale, state->send, stride, rows, stream, (const uint32_t *)0, 0u, 1u, window, step->tree != 0u ? step->fork_positions : (const uint32_t *)0, step->tree != 0u ? step->slot_offsets : (const uint32_t *)0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, state->send, state->received)) != SPARK_STATUS_OK ) return status;
 		const uint32_t rh = MimoRankHeads(g);

@@ -66,7 +66,7 @@ static inline uint32_t SparkTpChainStreamOrdered(const SparkTpChainCollectives *
 		return 0u;
 	}
 	for (index = 0u; index < collectives->count; index++) {
-		if (SparkTpDeviceCollectiveStreamOrdered(collectives->items[index]) == 0u) {
+		if (TpCollectiveStreamOrdered(collectives->items[index]) == 0u) {
 			return 0u;
 		}
 	}
@@ -77,7 +77,7 @@ static inline void SparkTpChainDisarm(const SparkTpChainCollectives *collectives
 {
 	uint32_t index;
 	for (index = 0u; collectives != 0 && index < collectives->count; index++) {
-		(void)SparkTpDeviceCollectiveDisarmCapture(collectives->items[index]);
+		(void)TpCollectiveDisarmCapture(collectives->items[index]);
 	}
 }
 
@@ -88,7 +88,7 @@ static inline SparkStatus SparkTpChainArm(const SparkTpChainCollectives *collect
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	for (index = 0u; index < collectives->count; index++) {
-		SparkStatus status = SparkTpDeviceCollectiveArmCapture(collectives->items[index]);
+		SparkStatus status = TpCollectiveArmCapture(collectives->items[index]);
 		if (status != SPARK_STATUS_OK) {
 			SparkTpChainDisarm(collectives);
 			return status;
@@ -106,9 +106,9 @@ static inline SparkStatus SparkTpChainPreLaunch(
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	for (index = 0u; index < collectives->count; index++) {
-		SparkStatus status = SparkTpDeviceCollectiveGraphPreLaunch(collectives->items[index], stream);
+		SparkStatus status = TpGraphPreLaunch(collectives->items[index], stream);
 		if (status == SPARK_STATUS_OK) {
-			status = SparkTpDeviceCollectiveGraphCancelSeed(collectives->items[index], stream);
+			status = TpGraphCancelSeed(collectives->items[index], stream);
 		}
 		if (status != SPARK_STATUS_OK) {
 			return status;
@@ -121,7 +121,7 @@ static inline void SparkTpChainCancel(const SparkTpChainCollectives *collectives
 {
 	uint32_t index;
 	for (index = 0u; collectives != 0 && index < collectives->count; index++) {
-		SparkTpDeviceCollectiveBroadcastCancel(collectives->items[index]);
+		TpCollectiveBroadcastCancel(collectives->items[index]);
 	}
 }
 
@@ -137,10 +137,10 @@ static inline SparkStatus SparkTpChainSettle(
 	}
 	for (index = 0u; status == SPARK_STATUS_OK && index < collectives->count; index++) {
 		if (graph != 0u) {
-			status = SparkTpDeviceCollectiveGraphError(collectives->items[index]) == 0ull
+			status = TpCollectiveGraphError(collectives->items[index]) == 0ull
 				? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 		} else {
-			status = SparkTpDeviceCollectiveVerifyDeferred(collectives->items[index], stream);
+			status = TpCollectiveVerifyDeferred(collectives->items[index], stream);
 		}
 	}
 	if (graph != 0u) {

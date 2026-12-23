@@ -270,7 +270,7 @@ SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *memory, int 
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceBackendMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
+SparkStatus DeviceMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
 {
 	(void)memory;
 	(void)bytes;
@@ -682,7 +682,7 @@ SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAll
 	return(HostEnqueue(queue,&operation,"fill"));
 }
 
-SparkStatus SparkDeviceBackendQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
+SparkStatus DeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
 {
 	HostOperation operation;
 	memset(&operation,0,sizeof(operation));
@@ -780,7 +780,7 @@ SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQu
 	return(status);
 }
 
-SparkStatus SparkDeviceBackendQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
+SparkStatus DeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
 {
 	HostEvent *host = (HostEvent *)event->backend;
 	HostOperation operation;
@@ -932,7 +932,7 @@ uint32_t SparkDeviceMapOnDevice(void)
 	return(0u);
 }
 
-SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
+SparkStatus DeviceTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
 {
 	(void)requests;
 	(void)count;

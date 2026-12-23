@@ -243,13 +243,13 @@ static const char *api_identity(const char *value)
 
 static void api_log_request_measurements(const ApiRequest *request)
 {
-	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
+	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? BatchEngineAdapterDescriptor(S.engine) : 0;
 	char prompt_sha256[SPARK_SHA256_HEX_BYTES];
 	uint32_t index;
 	if (SparkSha256Bytes(request->prompt_tokens,(size_t)request->prompt_count * sizeof(uint32_t),prompt_sha256) != SPARK_STATUS_OK)
 		prompt_sha256[0] = '\0';
 	flockfile(stderr);
-	fprintf(stderr,"{\"event\":\"request_measurements\",\"boot_pid\":%d,\"request_id\":%llu,\"status\":%u,\"engine_completed\":%u,\"accepted_ns\":%llu,\"first_dispatch_ns\":%llu,\"stale_prefix_recomputes\":%u,\"prompt_tokens\":%u,\"cached_prompt_tokens\":%u,\"matched_prompt_tokens\":%u,\"restore_wait_ns\":%llu,\"background_wait_ns\":%llu,\"prompt_sha256\":\"%s\",\"adapter_id\":\"%s\",\"model_id\":\"%s\",\"model_revision\":\"%s\",\"driver_program\":\"%s\",\"driver_artifact_sha256\":\"%s\",\"session_fingerprint\":%llu,\"priority\":%u,\"deadline_expired\":%u,\"stream\":%u,\"temperature\":%.9g,\"seed\":%llu,\"top_p\":%.9g,\"top_k\":%u,\"logprobs\":%u,\"finish_reason\":\"%s\",\"tokens\":[",(int)getpid(),(unsigned long long)request->id,request->status,request->engine_completed,(unsigned long long)request->accepted_ns,(unsigned long long)request->first_dispatch_ns,request->stale_prefix_recompute_count,request->prompt_count,request->cached_prompt_token_count,request->matched_prompt_token_count,(unsigned long long)request->restore_wait_ns,(unsigned long long)request->background_wait_ns,prompt_sha256,api_identity(adapter != 0 ? adapter->adapter_id : 0),api_identity(adapter != 0 ? adapter->model_id : 0),api_identity(adapter != 0 ? adapter->model_revision : 0),api_identity(adapter != 0 ? adapter->driver_program_name : 0),api_identity(adapter != 0 ? adapter->artifact_sha256 : 0),(unsigned long long)(S.engine != 0 ? SparkModelBatchEngineSessionFingerprint(S.engine) : 0u),request->priority,request->deadline_expired,request->stream,(double)request->temperature,(unsigned long long)request->seed,(double)request->top_p,request->top_k,request->logprob_count,request->status == 0u && request->deadline_expired == 0u ? api_finish_reason(request) : "error");
+	fprintf(stderr,"{\"event\":\"request_measurements\",\"boot_pid\":%d,\"request_id\":%llu,\"status\":%u,\"engine_completed\":%u,\"accepted_ns\":%llu,\"first_dispatch_ns\":%llu,\"stale_prefix_recomputes\":%u,\"prompt_tokens\":%u,\"cached_prompt_tokens\":%u,\"matched_prompt_tokens\":%u,\"restore_wait_ns\":%llu,\"background_wait_ns\":%llu,\"prompt_sha256\":\"%s\",\"adapter_id\":\"%s\",\"model_id\":\"%s\",\"model_revision\":\"%s\",\"driver_program\":\"%s\",\"driver_artifact_sha256\":\"%s\",\"session_fingerprint\":%llu,\"priority\":%u,\"deadline_expired\":%u,\"stream\":%u,\"temperature\":%.9g,\"seed\":%llu,\"top_p\":%.9g,\"top_k\":%u,\"logprobs\":%u,\"finish_reason\":\"%s\",\"tokens\":[",(int)getpid(),(unsigned long long)request->id,request->status,request->engine_completed,(unsigned long long)request->accepted_ns,(unsigned long long)request->first_dispatch_ns,request->stale_prefix_recompute_count,request->prompt_count,request->cached_prompt_token_count,request->matched_prompt_token_count,(unsigned long long)request->restore_wait_ns,(unsigned long long)request->background_wait_ns,prompt_sha256,api_identity(adapter != 0 ? adapter->adapter_id : 0),api_identity(adapter != 0 ? adapter->model_id : 0),api_identity(adapter != 0 ? adapter->model_revision : 0),api_identity(adapter != 0 ? adapter->driver_program_name : 0),api_identity(adapter != 0 ? adapter->artifact_sha256 : 0),(unsigned long long)(S.engine != 0 ? BatchEngineSessionFingerprint(S.engine) : 0u),request->priority,request->deadline_expired,request->stream,(double)request->temperature,(unsigned long long)request->seed,(double)request->top_p,request->top_k,request->logprob_count,request->status == 0u && request->deadline_expired == 0u ? api_finish_reason(request) : "error");
 	for (index=0u; index<request->output_token_count; index++)
 		fprintf(stderr,"%s[%u,%llu]",index == 0u ? "" : ",",request->output_token_ids[index],(unsigned long long)request->token_ready_ns[index]);
 	fputs("]",stderr);
@@ -473,7 +473,7 @@ static uint32_t api_submit(ApiRequest *r)
 	sub.output_token_budget = r->max_tokens;
 	sub.prompt_token_ids = r->prompt_tokens;
 	sub.prompt_token_count = r->prompt_count;
-	st = SparkModelBatchEngineReopenAdmission(S.engine);
+	st = BatchEngineReopenAdmission(S.engine);
 	r->engine_latched = st != SPARK_STATUS_OK ? 1u : 0u;
 	if ( st == SPARK_STATUS_OK )
 		st = SparkModelBatchEngineSubmit(S.engine,&sub,&h);
@@ -519,7 +519,7 @@ static void api_save_sequence(void)
 	(void)snprintf(seq_path,sizeof(seq_path),"%s/api_submission.seq",S.runtime_root);
 	seq_out = fopen(seq_path,"w");
 	if ( seq_out != 0 ) {
-		(void)fprintf(seq_out,"%llu %llu\n",(unsigned long long)SparkModelBatchEngineSessionFingerprint(S.engine),(unsigned long long)SparkModelBatchEnginePeekSubmissionId(S.engine));
+		(void)fprintf(seq_out,"%llu %llu\n",(unsigned long long)BatchEngineSessionFingerprint(S.engine),(unsigned long long)BatchPeekSubmissionId(S.engine));
 		(void)fclose(seq_out);
 	}
 	S.seq_saved_ms = now_ms;
@@ -529,7 +529,7 @@ static int api_poll_timeout(uint32_t busy)
 {
 	uint64_t deadline_ns,deadline_ms,save_ms,now_ms;
 	int timeout_ms;
-	deadline_ns = SparkModelBatchEngineNextProgressNs(S.engine);
+	deadline_ns = BatchNextProgressNs(S.engine);
 	deadline_ms = deadline_ns / UINT64_C(1000000) + (deadline_ns % UINT64_C(1000000) != 0u);
 	save_ms = S.seq_saved_ms + API_SEQUENCE_SAVE_MS;
 	if ( deadline_ms == 0u || save_ms < deadline_ms )
@@ -547,7 +547,7 @@ static void api_poll_engine(uint32_t busy)
 	struct pollfd pfds[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS + 1u];
 	uint32_t count = 0u,index;
 	SparkStatus status;
-	status = SparkModelBatchEngineGetPollDescriptors(S.engine,fds,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count);
+	status = BatchEnginePollDescriptors(S.engine,fds,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count);
 	if ( status != SPARK_STATUS_OK ) {
 		api_logf("worker poll descriptors failed status=%u",(unsigned)status);
 		_exit(1);
@@ -571,7 +571,7 @@ static void api_log_engine_measurements(void)
 	static uint64_t logged_terminals,logged_rejections;
 	SparkModelBatchEngineView view;
 	uint64_t terminals;
-	if ( S.engine == 0 || SparkModelBatchEngineGetView(S.engine,&view) != SPARK_STATUS_OK ) return;
+	if ( S.engine == 0 || BatchBatchEngineView(S.engine,&view) != SPARK_STATUS_OK ) return;
 	terminals = view.completed_request_count + view.cancelled_request_count;
 	if ( terminals == logged_terminals && view.rejected_lane_count == logged_rejections ) return;
 	logged_terminals = terminals; logged_rejections = view.rejected_lane_count;
@@ -593,9 +593,9 @@ static void api_publish_health_and_status(void)
 	const SparkModelDriverKvStoreCounters *kv;
 	uint64_t pages = UINT64_MAX;
 	uint32_t rank,degraded = UINT32_MAX,write_alert = UINT32_MAX;
-	if ( S.engine == 0 || SparkModelBatchEngineGetView(S.engine,&view) != SPARK_STATUS_OK ) return;
+	if ( S.engine == 0 || BatchBatchEngineView(S.engine,&view) != SPARK_STATUS_OK ) return;
 	for (rank=0u; rank<SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT; rank++) {
-		if ( SparkModelBatchEngineGetRankStatus(S.engine,rank,&report) != SPARK_STATUS_OK ) break;
+		if ( BatchEngineRankStatus(S.engine,rank,&report) != SPARK_STATUS_OK ) break;
 		if ( report.generation == 0u ) continue;
 		if ( report.adapter_snapshot.kv_store.pool_physical_pages < pages )
 			pages = report.adapter_snapshot.kv_store.pool_physical_pages;
@@ -657,10 +657,10 @@ static void api_progress_engine(void)
 static void api_stop(void)
 {
 	const uint64_t deadline_ms = api_now_ms() + API_STOP_DRAIN_MS;
-	SparkStatus status = SparkModelBatchEngineBeginShutdown(S.engine);
+	SparkStatus status = BatchEngineBeginShutdown(S.engine);
 	api_logf("api_stop reason=signal: admission closed, %s", status == SPARK_STATUS_OK ? "no live requests" : "cancelling the live requests");
 	for (;;) {
-		status = SparkModelBatchEngineBeginShutdown(S.engine);
+		status = BatchEngineBeginShutdown(S.engine);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkModelBatchEngineDestroy(S.engine);
 		if ( status == SPARK_STATUS_OK ) {
@@ -683,19 +683,19 @@ static void api_cache_probe_step(void)
 	SparkStatus status;
 	pthread_mutex_lock(&Probe.mutex);
 	if ( Probe.stage == API_PROBE_ABANDONED ) {
-		SparkModelBatchEngineCacheStateEnd(S.engine);
+		BatchCacheStateEnd(S.engine);
 		Probe.stage = API_PROBE_IDLE;
 	}
 	if ( Probe.stage == API_PROBE_ASKED ) {
-		status = SparkModelBatchEngineCacheStateBegin(S.engine,Probe.by_identity != 0u ? 0 : Probe.tokens,Probe.token_count,Probe.by_identity != 0u ? &Probe.identity : 0,&Probe.state);
+		status = BatchCacheStateBegin(S.engine,Probe.by_identity != 0u ? 0 : Probe.tokens,Probe.token_count,Probe.by_identity != 0u ? &Probe.identity : 0,&Probe.state);
 		Probe.status = (uint32_t)status;
 		Probe.stage = status == SPARK_STATUS_PENDING ? API_PROBE_WAITING : API_PROBE_DONE;
 	}
 	if ( Probe.stage == API_PROBE_WAITING ) {
-		status = SparkModelBatchEngineCacheStatePoll(S.engine,&Probe.state);
+		status = BatchCacheStatePoll(S.engine,&Probe.state);
 		if ( status != SPARK_STATUS_PENDING || api_now_ms() >= Probe.deadline_ms ) {
 			if ( status == SPARK_STATUS_PENDING )
-				SparkModelBatchEngineCacheStateEnd(S.engine);
+				BatchCacheStateEnd(S.engine);
 			Probe.status = (uint32_t)status;
 			Probe.stage = API_PROBE_DONE;
 		}
@@ -1062,7 +1062,7 @@ _Static_assert(API_MAX_STOP_TOKENS <= SPARK_MODEL_BATCH_ENGINE_MAX_REQUEST_STOP_
 
 static const char *api_artifact(void)
 {
-	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
+	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? BatchEngineAdapterDescriptor(S.engine) : 0;
 	return(api_identity(adapter != 0 ? adapter->artifact_sha256 : 0));
 }
 
@@ -1272,7 +1272,7 @@ static int api_stream_event(int fd, ApiStream *stream, int chat_format, const Ap
 
 static int api_failure(const ApiRequest *req, char *body, size_t capacity)
 {
-	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
+	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? BatchEngineAdapterDescriptor(S.engine) : 0;
 	uint32_t capabilities = adapter != 0 ? adapter->capability_flags : 0u;
 	uint32_t missing = __atomic_load_n(&S.health_missing_rank,__ATOMIC_ACQUIRE);
 	uint32_t expired = req->deadline_expired != 0u || (req->status != 0u && req->deadline_ms != 0u && api_now_ms() >= req->deadline_ms) ? 1u : 0u;
@@ -1414,11 +1414,11 @@ static int api_parse_chat_thinking(const SparkJsonDocument *doc, int32_t root, b
 		SparkJsonGetBoolean(doc,SparkJsonFindObjectMember(doc,kwargs,"enable_thinking"),thinking) == SPARK_STATUS_OK;
 }
 
-static void api_maybe_set_chat_cache_point(const char *prompt_text, uint32_t prompt_text_bytes,
+static void api_chat_cache_point(const char *prompt_text, uint32_t prompt_text_bytes,
 	uint32_t chat_suffix_offset, uint32_t prefix_count, SparkTokenizerWorkspace *workspace,
 	const SparkTokenizerEncoding *encoding, ApiOptions *options)
 {
-	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
+	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? BatchEngineAdapterDescriptor(S.engine) : 0;
 	const uint32_t suffix_bytes = prompt_text_bytes - chat_suffix_offset;
 	uint32_t suffix_ids[256];
 	SparkTokenizerEncoding suffix_encoding;
@@ -1489,9 +1489,9 @@ static void api_insert_cache_point(ApiOptions *options, uint32_t point)
 	options->cache_point_count++;
 }
 
-static void api_maybe_add_periodic_cache_points(uint32_t prompt_len, ApiOptions *options)
+static void api_periodic_cache_points(uint32_t prompt_len, ApiOptions *options)
 {
-	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
+	const SparkModelServingAdapterDescriptor *adapter = S.engine != 0 ? BatchEngineAdapterDescriptor(S.engine) : 0;
 	uint32_t interval, block, limit, point;
 	if (S.prefix_checkpoint_interval == 0u || options->explicit_cache_points != 0u ||
 		options->cache_point_count >= SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS ||
@@ -1590,7 +1590,7 @@ static int api_tok_cache_try(const char *text, uint32_t bytes, uint32_t chat, ui
 		memcpy(dst + pfx_n + base_cnt - k_hit, tail_ids, (size_t)tenc.token_count * sizeof(uint32_t));
 		SparkTokenizerEncoding fenc = {.token_ids = dst + pfx_n, .token_count = tot, .token_capacity = tot};
 		if (chat != 0u && opt->cache_point_count == 0u && suffix_off < bytes)
-			api_maybe_set_chat_cache_point(text, bytes, suffix_off, pfx_n, &ws, &fenc, opt);
+			api_chat_cache_point(text, bytes, suffix_off, pfx_n, &ws, &fenc, opt);
 		api_workspace_release(&ws); free(base_toks); free(tail_ids);
 		api_tok_cache_put(text, bytes, chat, suffix_off, dst + pfx_n, tot, opt);
 		*out_p = dst; *out_n = tot + pfx_n; return 1;
@@ -1619,7 +1619,7 @@ static int api_encode_prompt_text(int fd, char *prompt_text, uint32_t prompt_tex
 	SparkTokenizerEncodingReset(&encoding); encoding.token_capacity = prompt_text_bytes + 1u; encoding.token_ids = prompt + prefix_count;
 	encode_status = SparkTokenizerSidecarEncodeText(&Sidecar, prompt_text, prompt_text_bytes, 0u, &workspace, &encoding);
 	if (encode_status == SPARK_STATUS_OK && chat_request != 0u && options->cache_point_count == 0u && chat_suffix_offset < prompt_text_bytes)
-		api_maybe_set_chat_cache_point(prompt_text, prompt_text_bytes, chat_suffix_offset, prefix_count, &workspace, &encoding, options);
+		api_chat_cache_point(prompt_text, prompt_text_bytes, chat_suffix_offset, prefix_count, &workspace, &encoding, options);
 	api_workspace_release(&workspace);
 	if (encode_status == SPARK_STATUS_OK)
 		api_tok_cache_put(prompt_text, prompt_text_bytes, chat_request, chat_suffix_offset, prompt + prefix_count, encoding.token_count, options);
@@ -1735,7 +1735,7 @@ static void handle_completion(int fd, char *body, uint32_t body_len, int chat_fo
 	if (prompt_text != 0 && !api_encode_prompt_text(fd, prompt_text, prompt_text_bytes,
 		chat_request, chat_suffix_offset, &options, &prompt, &prompt_len))
 		return;
-	api_maybe_add_periodic_cache_points(prompt_len, &options);
+	api_periodic_cache_points(prompt_len, &options);
 	if (prompt_len == 0) {
 		free(prompt);
 		send_response(fd, 400, "{\"error\":\"prompt_token_ids required\"}");
@@ -1996,7 +1996,7 @@ static void *api_connection(void *arg)
 		uint32_t degraded = api_health_json(b, sizeof(b));
 		send_response(fd, degraded != 0u ? 503 : 200, b);
 	} else if (strcmp(method, "GET") == 0 && strcmp(path, "/v1/models") == 0) {
-		const SparkModelServingAdapterDescriptor *adapter = api_engines_ready() ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
+		const SparkModelServingAdapterDescriptor *adapter = api_engines_ready() ? BatchEngineAdapterDescriptor(S.engine) : 0;
 		char b[1024], id[512];
 		size_t id_length = 0u;
 		if (adapter == 0 || adapter->model_id == 0 || !SparkJsonAppendEscaped(id, sizeof(id), &id_length, adapter->model_id, strlen(adapter->model_id))) {
@@ -2029,7 +2029,7 @@ static pthread_t ApiWorker;
 static void api_seed_submission_ids(void)
 {
 	char seq_path[1024];
-	uint64_t session = SparkModelBatchEngineSessionFingerprint(S.engine);
+	uint64_t session = BatchEngineSessionFingerprint(S.engine);
 	uint64_t saved_session = 0u;
 	uint64_t saved_id = 0u;
 	uint64_t seeded = 1000000u;
@@ -2047,18 +2047,18 @@ static void api_seed_submission_ids(void)
 	}
 	if ( saved_session == session && saved_id >= 1000000u && saved_id < SparkTpChainIdCapacity(4u,6946816u) - 10001u )
 		seeded = saved_id + 10001u;
-	SparkModelBatchEngineSeedSubmissionId(S.engine,seeded);
+	BatchSeedSubmissionId(S.engine,seeded);
 	{
 		FILE *seq_out = fopen(seq_path,"w");
 		if ( seq_out != 0 ) {
 			(void)fprintf(seq_out,"%llu %llu\n", (unsigned long long)session,
-			    (unsigned long long)SparkModelBatchEnginePeekSubmissionId(S.engine));
+			    (unsigned long long)BatchPeekSubmissionId(S.engine));
 			(void)fclose(seq_out);
 		}
 	}
 	api_logf("submission_id_seeded next=%llu session=%llu (%s)",
-	    (unsigned long long)SparkModelBatchEnginePeekSubmissionId(S.engine), (unsigned long long)session,
-	    SparkModelBatchEnginePeekSubmissionId(S.engine) != seeded ? "above the highest submission the ranks have accepted" :
+	    (unsigned long long)BatchPeekSubmissionId(S.engine), (unsigned long long)session,
+	    BatchPeekSubmissionId(S.engine) != seeded ? "above the highest submission the ranks have accepted" :
 	    seeded != 1000000u ? "continued within engine session, crash window skipped" :
 	        "rebased — new engine session");
 }
@@ -2094,7 +2094,7 @@ static void *api_bringup(void *argument)
 		}
 	}
 	S.bringup_phase = "waiting_ranks";
-	while (SparkModelBatchEngineAllRanksReady(S.engine) == 0u) {
+	while (BatchAllRanksReady(S.engine) == 0u) {
 		struct timespec nap = {0, 5000000L};
 		if ((waited % 1000u) == 0u)
 			api_logf("engine_ranks_waiting elapsed_ms=%llu: not every rank is connected and helloed on one generation yet",

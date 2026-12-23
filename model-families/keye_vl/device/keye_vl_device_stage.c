@@ -103,14 +103,14 @@ static uint32_t KeyeVlScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 			SparkDeviceStageMax(hidden, (uint64_t)kQueryLora) * 2u, &s->dequant }
 	};
 	const uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, count);
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, count);
 }
 
 static SparkStatus KeyeVlAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
 {
 	KeyeVlState *state = (KeyeVlState *)raw;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&state->attention_shape, KeyeVlLocalHeads(state), &state->rope);
+	DeviceAttentionRopePrepare(&state->attention_shape, KeyeVlLocalHeads(state), &state->rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -120,7 +120,7 @@ static SparkStatus KeyeVlBindExpert(KeyeVlState *state, const SparkStageRunnerDe
 {
 	SparkDeviceStage *s = &state->base.stage;
 	if ( state->is_fp8 != 0u )
-		return SparkDeviceStageBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3,
+		return DeviceBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3,
 			0u,
 			state->local_experts, kTopK, (uint64_t)state->local_experts * rows * columns,
 			(uint64_t)state->local_experts * rows * (columns / KV_FP8_BLOCK) * sizeof(float), matrix);
@@ -197,21 +197,21 @@ static SparkStatus KeyeVlStep(void *model, const SparkStageRunnerStep *step, Spa
 	for ( uint32_t i = 0u; i < KV_LAYERS && status == SPARK_STATUS_OK; i++ )
 	{
 		const KeyeVlLayer *l = &state->layers[i];
-		status = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
+		status = OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
 		SPARK_TRY(status,
 			SparkDeviceLatentAttention(s, frame.queue, &state->attention_shape, &state->rope, &frame.t, &l->attention, i,
 			&state->attention, state->normed, state->partial));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
+		SPARK_TRY(status, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(status,
 			i < kDenseLayers ? SparkDeviceGatedFfn(s, frame.queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn,
 			&state->ffn_scratch, state->normed, state->partial) : KeyeVlRoutedMlp(state, &frame, l));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, i));
 	}
-	SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->final_norm, frame.t.hidden, &norm));
+	SPARK_TRY(status, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, state->final_norm, frame.t.hidden, &norm));
 	return status;
 }
 
@@ -219,12 +219,12 @@ static const SparkDeviceStageSpec keye_vl_device_spec = { sizeof(KeyeVlState), 1
 	KeyeVlConfigure,
 	0, KeyeVlScratchSlices, KeyeVlAfterReserve, KeyeVlBindWeights, 0, 0 };
 static SparkStatus KeyeVlBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&keye_vl_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&keye_vl_device_spec, m, w, g); }
 
 static const uint32_t keye_vl_tp_degrees[4] = { 1u, 2u, 4u, 8u  };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkKeyeVl671bDeviceStageModelAt, KeyeVl, keye_vl_671b, "sparkpipe_keye_vl_device",
 	"keye-vl-671b", &keye_vl_device_spec, keye_vl_tp_degrees, SparkDeviceStageClose, KeyeVlStep,
-	SparkDeviceStageKeepRelocateOnly, KeyeVlBindDevice)
+	DeviceKeepRelocateOnly, KeyeVlBindDevice)
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkDeepSeekProverV2_671bDeviceStageModelAt, KeyeVl, dsv2_prover_671b,
 	"sparkpipe_keye_vl_device", "deepseek-prover-v2-671b", &keye_vl_device_spec, keye_vl_tp_degrees, SparkDeviceStageClose,
-	KeyeVlStep, SparkDeviceStageKeepRelocateOnly, KeyeVlBindDevice)
+	KeyeVlStep, DeviceKeepRelocateOnly, KeyeVlBindDevice)

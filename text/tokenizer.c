@@ -1267,20 +1267,20 @@ SparkStatus SparkTokenizerLoadTiktokenRanks(SparkTokenizer *tokenizer, const Spa
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus write_u_int_64(FILE *file, uint64_t value) {
+static SparkStatus write_u_int_wide(FILE *file, uint64_t value) {
     return fwrite(&value, sizeof(value), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
-static SparkStatus read_u_int_64(FILE *file, uint64_t *value_out) {
+static SparkStatus read_u_int_wide(FILE *file, uint64_t *value_out) {
     if (value_out == 0) return SPARK_STATUS_INVALID_ARGUMENT;
     return fread(value_out, sizeof(*value_out), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
-static SparkStatus write_u_int_32(FILE *file, uint32_t value) {
+static SparkStatus write_u_int_word(FILE *file, uint32_t value) {
     return fwrite(&value, sizeof(value), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
-static SparkStatus read_u_int_32(FILE *file, uint32_t *value_out) {
+static SparkStatus read_u_int_word(FILE *file, uint32_t *value_out) {
     if (value_out == 0) return SPARK_STATUS_INVALID_ARGUMENT;
     return fread(value_out, sizeof(*value_out), 1u, file) == 1u ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
@@ -1314,39 +1314,39 @@ SparkStatus SparkTokenizerSaveCompiledFile(const SparkTokenizer *tokenizer, cons
     }
     file = fopen(configuration->compiled_tokenizer_path, "wb");
     if (file == 0) return SPARK_STATUS_IO_ERROR;
-    status = write_u_int_64(file, SPARK_TOKENIZER_COMPILED_FILE_MAGIC);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, SPARK_TOKENIZER_COMPILED_FILE_VERSION);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->model_kind);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->add_prefix_space);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->byte_fallback);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->has_unk_token);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->unk_token_id);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->maximum_token_id);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->byte_level_use_regex);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->ignore_merges);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->rank_ordered_merges);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->normalizer_nfc);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->vocabulary_count);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->fast_merge_pair_count);
-    if (status == SPARK_STATUS_OK) status = write_u_int_32(file, tokenizer->special_token_count);
+    status = write_u_int_wide(file, SPARK_TOKENIZER_COMPILED_FILE_MAGIC);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, SPARK_TOKENIZER_COMPILED_FILE_VERSION);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->model_kind);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->add_prefix_space);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->byte_fallback);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->has_unk_token);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->unk_token_id);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->maximum_token_id);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->byte_level_use_regex);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->ignore_merges);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->rank_ordered_merges);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->normalizer_nfc);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->vocabulary_count);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->fast_merge_pair_count);
+    if (status == SPARK_STATUS_OK) status = write_u_int_word(file, tokenizer->special_token_count);
     for (index = 0u; status == SPARK_STATUS_OK && index < tokenizer->vocabulary_count; ++index) {
         const SparkTokenizerStringEntry *entry;
-        entry = &tokenizer->vocabulary_entries[index]; status = write_u_int_32(file, entry->value);
-        if (status == SPARK_STATUS_OK) status = write_u_int_32(file, entry->text_bytes);
+        entry = &tokenizer->vocabulary_entries[index]; status = write_u_int_word(file, entry->value);
+        if (status == SPARK_STATUS_OK) status = write_u_int_word(file, entry->text_bytes);
         if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryWriteBytes(file, entry->text, entry->text_bytes);
     }
     for (index = 0u; status == SPARK_STATUS_OK && index < tokenizer->fast_merge_pair_count; ++index) {
         const SparkTokenizerFastMergePair *entry;
-        entry = &tokenizer->fast_merge_pairs[index]; status = write_u_int_32(file, entry->left_token_id);
-        if (status == SPARK_STATUS_OK) status = write_u_int_32(file, entry->right_token_id);
-        if (status == SPARK_STATUS_OK) status = write_u_int_32(file, entry->merged_token_id);
-        if (status == SPARK_STATUS_OK) status = write_u_int_32(file, entry->rank);
+        entry = &tokenizer->fast_merge_pairs[index]; status = write_u_int_word(file, entry->left_token_id);
+        if (status == SPARK_STATUS_OK) status = write_u_int_word(file, entry->right_token_id);
+        if (status == SPARK_STATUS_OK) status = write_u_int_word(file, entry->merged_token_id);
+        if (status == SPARK_STATUS_OK) status = write_u_int_word(file, entry->rank);
     }
     for (index = 0u; status == SPARK_STATUS_OK && index < tokenizer->special_token_count; ++index) {
         const SparkTokenizerSpecialToken *special_token;
-        special_token = &tokenizer->special_tokens[index]; status = write_u_int_32(file, special_token->token_id);
-        if (status == SPARK_STATUS_OK) status = write_u_int_32(file, special_token->is_special | (special_token->strip_left << 1u));
-        if (status == SPARK_STATUS_OK) status = write_u_int_32(file, special_token->text_bytes);
+        special_token = &tokenizer->special_tokens[index]; status = write_u_int_word(file, special_token->token_id);
+        if (status == SPARK_STATUS_OK) status = write_u_int_word(file, special_token->is_special | (special_token->strip_left << 1u));
+        if (status == SPARK_STATUS_OK) status = write_u_int_word(file, special_token->text_bytes);
         if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryWriteBytes(file, special_token->text, special_token->text_bytes);
     }
     if (fclose(file) != 0 && status == SPARK_STATUS_OK) status = SPARK_STATUS_IO_ERROR;
@@ -1364,20 +1364,20 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     }
     SparkTokenizerReset(tokenizer); file = fopen(configuration->compiled_tokenizer_path, "rb");
     if (file == 0) return SPARK_STATUS_IO_ERROR;
-    status = read_u_int_64(file, &magic);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &version);
+    status = read_u_int_wide(file, &magic);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &version);
     if (status != SPARK_STATUS_OK || magic != SPARK_TOKENIZER_COMPILED_FILE_MAGIC ||
         (version != SPARK_TOKENIZER_COMPILED_FILE_VERSION && version != SPARK_TOKENIZER_COMPILED_FILE_TIKTOKEN_VERSION)) { fclose(file);
         SparkTokenizerDestroy(tokenizer);
         return status == SPARK_STATUS_OK ? SPARK_STATUS_SCHEMA_ERROR : status;
     }
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->model_kind);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->add_prefix_space);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->byte_fallback);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->has_unk_token);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->unk_token_id);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->maximum_token_id);
-    if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &tokenizer->byte_level_use_regex);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->model_kind);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->add_prefix_space);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->byte_fallback);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->has_unk_token);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->unk_token_id);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->maximum_token_id);
+    if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &tokenizer->byte_level_use_regex);
     if (status == SPARK_STATUS_OK && (
             (tokenizer->model_kind != SPARK_TOKENIZER_BPE_MODEL_KIND_BYTE_LEVEL && tokenizer->model_kind != SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE) ||
             tokenizer->add_prefix_space > 1u || tokenizer->byte_fallback > 1u || tokenizer->has_unk_token > 1u)) {
@@ -1385,9 +1385,9 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     }
     if (status == SPARK_STATUS_OK && tokenizer->byte_level_use_regex > SPARK_TOKENIZER_SPLIT_MODE_CASED_RIGHT_DIGITS) { status = SPARK_STATUS_PARSE_ERROR; }
     if (status == SPARK_STATUS_OK && version == SPARK_TOKENIZER_COMPILED_FILE_VERSION) {
-        status = read_u_int_32(file, &tokenizer->ignore_merges);
-        if (status == SPARK_STATUS_OK) { status = read_u_int_32(file, &tokenizer->rank_ordered_merges); }
-        if (status == SPARK_STATUS_OK) { status = read_u_int_32(file, &tokenizer->normalizer_nfc); }
+        status = read_u_int_word(file, &tokenizer->ignore_merges);
+        if (status == SPARK_STATUS_OK) { status = read_u_int_word(file, &tokenizer->rank_ordered_merges); }
+        if (status == SPARK_STATUS_OK) { status = read_u_int_word(file, &tokenizer->normalizer_nfc); }
         if (status == SPARK_STATUS_OK && (tokenizer->ignore_merges > 1u || tokenizer->rank_ordered_merges > 1u || tokenizer->normalizer_nfc > 1u)) {
             status = SPARK_STATUS_SCHEMA_ERROR;
         }
@@ -1396,9 +1396,9 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
         tokenizer->rank_ordered_merges = 1u;
         tokenizer->normalizer_nfc = 0u;
     }
-    if (status == SPARK_STATUS_OK) { status = read_u_int_32(file, &vocabulary_count); }
-    if (status == SPARK_STATUS_OK) { status = read_u_int_32(file, &fast_merge_pair_count); }
-    if (status == SPARK_STATUS_OK) { status = read_u_int_32(file, &special_token_count); }
+    if (status == SPARK_STATUS_OK) { status = read_u_int_word(file, &vocabulary_count); }
+    if (status == SPARK_STATUS_OK) { status = read_u_int_word(file, &fast_merge_pair_count); }
+    if (status == SPARK_STATUS_OK) { status = read_u_int_word(file, &special_token_count); }
     if (status == SPARK_STATUS_OK && (vocabulary_count == 0u || tokenizer->maximum_token_id > SPARK_TOKENIZER_MAX_TOKEN_ID ||
          (tokenizer->has_unk_token != 0u && tokenizer->unk_token_id > tokenizer->maximum_token_id) ||
          vocabulary_count > SPARK_TOKENIZER_COMPILED_MAX_VOCABULARY ||
@@ -1415,9 +1415,9 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     for (index = 0u; status == SPARK_STATUS_OK && index < vocabulary_count; ++index) {
         uint32_t token_id, text_bytes;
         char *text;
-        status = read_u_int_32(file, &token_id);
+        status = read_u_int_word(file, &token_id);
         if (status == SPARK_STATUS_OK && token_id > tokenizer->maximum_token_id) status = SPARK_STATUS_SCHEMA_ERROR;
-        if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &text_bytes);
+        if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &text_bytes);
         if (status == SPARK_STATUS_OK) status = binary_read_allocated_bytes(file, text_bytes, &text);
         if (status == SPARK_STATUS_OK) {
             status = SparkTokenizerInsertStringEntry(tokenizer->vocabulary_entries,
@@ -1429,10 +1429,10 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     if (status == SPARK_STATUS_OK) status = allocate_merge_pair_table(tokenizer, fast_merge_pair_count);
     for (index = 0u; status == SPARK_STATUS_OK && index < fast_merge_pair_count; ++index) {
         uint32_t left_token_id, right_token_id, merged_token_id, rank;
-        status = read_u_int_32(file, &left_token_id);
-        if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &right_token_id);
-        if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &merged_token_id);
-        if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &rank);
+        status = read_u_int_word(file, &left_token_id);
+        if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &right_token_id);
+        if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &merged_token_id);
+        if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &rank);
         if (status == SPARK_STATUS_OK && (left_token_id > tokenizer->maximum_token_id || right_token_id > tokenizer->maximum_token_id ||
              merged_token_id > tokenizer->maximum_token_id)) { status = SPARK_STATUS_SCHEMA_ERROR;
         }
@@ -1446,11 +1446,11 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     for (index = 0u; status == SPARK_STATUS_OK && index < special_token_count; ++index) {
         uint32_t token_id, is_special, text_bytes;
         char *text;
-        status = read_u_int_32(file, &token_id);
+        status = read_u_int_word(file, &token_id);
         if (status == SPARK_STATUS_OK && token_id > tokenizer->maximum_token_id) status = SPARK_STATUS_SCHEMA_ERROR;
-        if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &is_special);
+        if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &is_special);
         if (status == SPARK_STATUS_OK && is_special > 3u) status = SPARK_STATUS_SCHEMA_ERROR;
-        if (status == SPARK_STATUS_OK) status = read_u_int_32(file, &text_bytes);
+        if (status == SPARK_STATUS_OK) status = read_u_int_word(file, &text_bytes);
         if (status == SPARK_STATUS_OK && text_bytes == 0u) status = SPARK_STATUS_SCHEMA_ERROR;
         if (status == SPARK_STATUS_OK) status = binary_read_allocated_bytes(file, text_bytes, &text);
         if (status == SPARK_STATUS_OK) {

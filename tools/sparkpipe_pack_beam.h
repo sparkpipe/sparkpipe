@@ -293,7 +293,7 @@ static bool beam_copy_cols(const SpCheckpoint *ckpt, const char *src_name,
 		} else {
 			for (uint32_t c = 0u; c < sl->count; ++c) {
 				dst[(size_t)r * sl->count + c] =
-					SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, base + c));
+					SpSpFBf(SpLoadElementF32(raw, tm->dtype, base + c));
 			}
 		}
 	}
@@ -307,7 +307,7 @@ static bool beam_emit_row_linear(const BeamEmitCtx *ctx, const char *src,
 		(size_t)sl->count * sl->other * sizeof(uint16_t));
 	uint32_t sh[2] = { sl->count, sl->other };
 	const bool ok = buf != 0 &&
-		SpR1CopyBf16Rows(ctx->ckpt, src, sl->total, sl->other, sl->offset,
+		SpCopyBfRows(ctx->ckpt, src, sl->total, sl->other, sl->offset,
 			sl->count, buf) &&
 		beam_emit_buf(ctx, dst, buf, sh, 2u);
 	beam_free(buf);
@@ -366,7 +366,7 @@ static bool beam_emit_qkv(const BeamEmitCtx *ctx, uint32_t l, uint32_t r0,
 		if (take > nr - done) {
 			take = nr - done;
 		}
-		ok = SpR1CopyBf16Rows(ctx->ckpt, sname, tot_r, h, loc_r0, take,
+		ok = SpCopyBfRows(ctx->ckpt, sname, tot_r, h, loc_r0, take,
 			buf + (size_t)done * h);
 		done += take;
 	}
@@ -388,9 +388,9 @@ static bool beam_emit_gate_up(const BeamEmitCtx *ctx, uint32_t l,
 	snprintf(sg, sizeof(sg), "model.layers.%u.mlp.gate_proj.weight", l);
 	snprintf(su, sizeof(su), "model.layers.%u.mlp.up_proj.weight", l);
 	snprintf(dst, sizeof(dst), "layers.%u.ffn_gate_up", l);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sg, sl->total, sl->other,
+	ok = ok && SpCopyBfRows(ctx->ckpt, sg, sl->total, sl->other,
 		sl->offset, sl->count, buf);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, su, sl->total, sl->other,
+	ok = ok && SpCopyBfRows(ctx->ckpt, su, sl->total, sl->other,
 		sl->offset, sl->count, buf + (size_t)sl->count * sl->other);
 	ok = ok && beam_emit_buf(ctx, dst, buf, sh, 2u);
 	beam_free(buf);
@@ -412,7 +412,7 @@ static bool beam_emit_experts(const BeamEmitCtx *ctx, uint32_t l,
 	for (uint32_t e = 0u; ok && e < loc_e; ++e) {
 		snprintf(src, sizeof(src), "model.layers.%u.mlp.experts.%u.%s.weight",
 			l, exp0 + e, proj);
-		ok = SpR1CopyBf16Rows(ctx->ckpt, src, rows, cols, 0u, rows,
+		ok = SpCopyBfRows(ctx->ckpt, src, rows, cols, 0u, rows,
 			buf + (size_t)e * rows * cols);
 	}
 	ok = ok && beam_emit_buf(ctx, dst, buf, sh, 3u);
@@ -521,9 +521,9 @@ static bool beam_pack_rank(const SpCheckpoint *ckpt, const SpBeamCfg *c,
 	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
 	w.payload_fp = fopen(w.payload_path, "wb");
 	bool ok = w.payload_fp != 0;
-	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
+	ok = ok && SpEmitBfRows(&w, ckpt, "model.embed_tokens.weight", "embed",
 		c->vocab, h, rank * vr, vr, false);
-	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
+	ok = ok && SpEmitBfRows(&w, ckpt, "lm_head.weight", "head",
 		c->vocab, h, rank * vr, vr, false);
 	ok = ok && SpREmitF(&w, ckpt, "model.norm.weight", "head_norm",
 		h, 0u, h, 0u);

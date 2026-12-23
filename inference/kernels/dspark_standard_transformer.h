@@ -99,7 +99,7 @@ static inline SparkStatus DsparkStandardWeights(DsparkStandardState *st, const c
 			{"mlp.gate_proj.weight", (uint64_t)c->mlp * c->hidden, &w->gate}, {"mlp.up_proj.weight", (uint64_t)c->mlp * c->hidden, &w->up},
 			{"mlp.down_proj.weight", (uint64_t)c->hidden * c->mlp, &w->down},
 		};
-		status = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, c->log_tag, c->layer_prefix_fmt, l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		status = DsparkLoadPrefixedBf(st->pack, &doc, base, c->log_tag, c->layer_prefix_fmt, l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return status;
@@ -124,7 +124,7 @@ static inline SparkStatus DsparkStandardScratch(DsparkStandardState *st, uint64_
 		!DSPARK_DEVICE(f->q, c->block * qw) || !DSPARK_DEVICE(f->q_roped, c->block * qw) || !DSPARK_DEVICE(f->k, c->block * kvw) || !DSPARK_DEVICE(f->v, c->block * kvw) ||
 		!DSPARK_DEVICE(f->attended, c->block * qw) || !DSPARK_DEVICE(f->projected, c->block * c->hidden) || !DSPARK_DEVICE(f->residual, c->block * c->hidden) ||
 		!DSPARK_DEVICE(f->gate, c->block * c->mlp) || !DSPARK_DEVICE(f->up, c->block * c->mlp) || !DSPARK_DEVICE(f->act, c->block * c->mlp) || !DSPARK_DEVICE(f->mlp, c->block * c->hidden) ||
-		!DSPARK_DEVICE(f->y, c->block * c->hidden) || !DSPARK_DEVICE(f->logits, (uint64_t)c->block * c->draft_vocab) || SparkDrafterTopkBf16Alloc(&f->topk_ws, c->block) != SPARK_STATUS_OK ||
+		!DSPARK_DEVICE(f->y, c->block * c->hidden) || !DSPARK_DEVICE(f->logits, (uint64_t)c->block * c->draft_vocab) || DrafterTopkBfAlloc(&f->topk_ws, c->block) != SPARK_STATUS_OK ||
 		!DSPARK_DEVICE(f->candidates, c->block * c->candidates) || !DSPARK_DEVICE(f->markov_row, c->branches * c->candidates) )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	st->multiprocessors = (uint32_t)mps;
@@ -147,7 +147,7 @@ static inline SparkStatus DsparkStandardIngestRows(DsparkStandardState *st, Dspa
 		if ( status != SPARK_STATUS_OK ) break;
 		if ( !c->paged )
 		{
-			if ( DsparkLaunchHeadNormRopeRing(c->head_threads, c->head_dim, c->window, cols, c->head_norm_mode, st->keys_raw, st->layers[l].k_norm, st->rope_inverse, gain, st->positions, rows, c->kv_heads, st->epsilon, (uint16_t *)0, seq->cache + (uint64_t)(2u * l) * lkv, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, st->stream) != SPARK_GPU_SUCCESS ||
+			if ( DsparkNormRopeRing(c->head_threads, c->head_dim, c->window, cols, c->head_norm_mode, st->keys_raw, st->layers[l].k_norm, st->rope_inverse, gain, st->positions, rows, c->kv_heads, st->epsilon, (uint16_t *)0, seq->cache + (uint64_t)(2u * l) * lkv, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, st->stream) != SPARK_GPU_SUCCESS ||
 				DsparkLaunchStoreValuesRing(kvw, c->head_dim, c->window, cols, st->values_raw, st->positions, (const uint64_t *)0, (const uint32_t *)0, 0ull, seq->cache + (uint64_t)(2u * l + 1u) * lkv, rows, st->stream) != SPARK_GPU_SUCCESS )
 				status = SPARK_STATUS_INTERNAL_ERROR;
 		}
@@ -241,8 +241,8 @@ static inline SparkStatus DsparkStandardRunForward(DsparkStandardState *st, uint
 		if ( !c->paged )
 		{
 			const uint64_t ko = (uint64_t)(2u * l) * lkv, vo = ko + lkv;
-			if ( DsparkLaunchHeadNormRopeRing(c->head_threads, c->head_dim, c->window, cols, c->head_norm_mode, f->q, w->q_norm, st->rope_inverse, gain, f->draft->positions, c->block, c->heads, st->epsilon, f->q_roped, (uint16_t *)0, cp, &f->draft->block_at, 0ull, 0u, s) != SPARK_GPU_SUCCESS ||
-				DsparkLaunchHeadNormRopeRing(c->head_threads, c->head_dim, c->window, cols, c->head_norm_mode, f->k, w->k_norm, st->rope_inverse, gain, f->draft->positions, c->block, c->kv_heads, st->epsilon, (uint16_t *)0, (uint16_t *)0, cp, &f->draft->block_at, ko, 0u, s) != SPARK_GPU_SUCCESS ||
+			if ( DsparkNormRopeRing(c->head_threads, c->head_dim, c->window, cols, c->head_norm_mode, f->q, w->q_norm, st->rope_inverse, gain, f->draft->positions, c->block, c->heads, st->epsilon, f->q_roped, (uint16_t *)0, cp, &f->draft->block_at, 0ull, 0u, s) != SPARK_GPU_SUCCESS ||
+				DsparkNormRopeRing(c->head_threads, c->head_dim, c->window, cols, c->head_norm_mode, f->k, w->k_norm, st->rope_inverse, gain, f->draft->positions, c->block, c->kv_heads, st->epsilon, (uint16_t *)0, (uint16_t *)0, cp, &f->draft->block_at, ko, 0u, s) != SPARK_GPU_SUCCESS ||
 				DsparkLaunchStoreValuesRing(kvw, c->head_dim, c->window, cols, f->v, (const uint32_t *)0, cp, &f->draft->block_at, vo, (uint16_t *)0, c->block, s) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			if ( c->attn_kind == DSPARK_ATTN_RING_SPLIT_MHA64 )
 			{
@@ -265,7 +265,7 @@ static inline SparkStatus DsparkStandardRunForward(DsparkStandardState *st, uint
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		status = DsparkGemm(w->o, f->attended, f->projected, c->block, qw, c->hidden, st->multiprocessors, s);
 		if ( status != SPARK_STATUS_OK ) break;
-		if ( DsparkLaunchResidualRmsBf16(c->round_rms, f->hidden, f->projected, w->post_norm, f->residual, f->x, c->block, c->hidden, st->epsilon, s) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( DsparkResidualRmsBf(c->round_rms, f->hidden, f->projected, w->post_norm, f->residual, f->x, c->block, c->hidden, st->epsilon, s) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		status = DsparkGemm(w->gate, f->x, f->gate, c->block, c->hidden, c->mlp, st->multiprocessors, s);
 		if ( status == SPARK_STATUS_OK ) status = DsparkGemm(w->up, f->x, f->up, c->block, c->hidden, c->mlp, st->multiprocessors, s);
 		if ( status != SPARK_STATUS_OK ) break;
@@ -274,7 +274,7 @@ static inline SparkStatus DsparkStandardRunForward(DsparkStandardState *st, uint
 		if ( status != SPARK_STATUS_OK ) break;
 		if ( l + 1u < layers || layers == c->layers )
 		{
-			if ( DsparkLaunchResidualRmsBf16(c->round_rms, f->residual, f->mlp, l + 1u < layers ? st->layers[l + 1u].input_norm : st->norm, f->hidden, l + 1u < layers ? f->x : f->y, c->block, c->hidden, st->epsilon, s) != SPARK_GPU_SUCCESS )
+			if ( DsparkResidualRmsBf(c->round_rms, f->residual, f->mlp, l + 1u < layers ? st->layers[l + 1u].input_norm : st->norm, f->hidden, l + 1u < layers ? f->x : f->y, c->block, c->hidden, st->epsilon, s) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		else if ( DsparkLaunchResidual(f->residual, f->mlp, f->hidden, 2u * st->multiprocessors, c->block * c->hidden, s) != SPARK_GPU_SUCCESS )
@@ -349,8 +349,8 @@ static inline SparkStatus DsparkStandardPropose(void *opaque, const SparkDraftSe
 	DsparkStandardState *st = (DsparkStandardState *)opaque; const DsparkStandardConfig *c = st->cfg;
 	DsparkRingSequence *rseq = 0; DsparkPagedSequence *pseq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
 	SparkStatus status = !c->paged
-		? SparkDraftStageProposeRingBegin(&st->ring, req, req->position > c->window ? req->position - c->window : 0u, c->block, cap, st->stream, DsparkStandardRingCopyCb, st, &rseq, &plan, count)
-		: SparkDraftStageProposePagedBegin(&st->paged, req, c->block, cap, st->stream, DsparkStandardPagedCopyCb, st, &pseq, &plan, count);
+		? DraftProposeRingBegin(&st->ring, req, req->position > c->window ? req->position - c->window : 0u, c->block, cap, st->stream, DsparkStandardRingCopyCb, st, &rseq, &plan, count)
+		: DraftProposePagedBegin(&st->paged, req, c->block, cap, st->stream, DsparkStandardPagedCopyCb, st, &pseq, &plan, count);
 	if ( status != SPARK_STATUS_OK ) return status;
 	const uint32_t tree_en = plan.tree != 0u && plan.drafts >= 2u ? 1u : 0u, bsteps = plan.drafts < c->branch_len ? plan.drafts : c->branch_len;
 	status = !c->paged ? DsparkStandardPrepareRing(st, rseq, req->anchor_token_id, req->position, plan.checked, &req->sampling, plan.drafts, &spl)

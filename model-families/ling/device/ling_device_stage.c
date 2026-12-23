@@ -128,16 +128,16 @@ static uint32_t LingDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices
 		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
 		{ dequant_r * SparkDeviceStageMax(hidden, v->q_lora) * sizeof(uint16_t), &state->base.stage.dequant } };
 	uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	count = SparkDeviceStageAppendChannelDeltaScratch(&state->base.stage, &state->delta_shape, LingDeviceKdaLayers(v),
+	count = DeviceChannelDeltaScratch(&state->base.stage, &state->delta_shape, LingDeviceKdaLayers(v),
 		SparkDeviceStageMax(v->kda_rank, 64u), &state->delta, slices, count);
 	count = LingDeviceIsGqa(v) ? SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, grouped) : SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, latent);
-	return SparkDeviceStageAppendExpertsScratch(&state->base.stage, &state->experts_shape, &state->experts, slices, count);
+	return DeviceAppendExpertsScratch(&state->base.stage, &state->experts_shape, &state->experts, slices, count);
 }
 
 static uint32_t LingDeviceRecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools) {
 	const LingDeviceState *state = (const LingDeviceState *)raw;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ LingDeviceKdaLayers(state->v), SparkDeviceChannelDeltaStateBytes(&state->delta_shape) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ LingDeviceKdaLayers(state->v), SparkDeviceChannelDeltaWindowBytes(&state->delta_shape) };
+	pools[0] = (SparkDeviceStageRecurrentPlan){ LingDeviceKdaLayers(state->v), DeviceDeltaStateBytes(&state->delta_shape) };
+	pools[1] = (SparkDeviceStageRecurrentPlan){ LingDeviceKdaLayers(state->v), DeviceDeltaWindowBytes(&state->delta_shape) };
 	return SPARK_DEVICE_GATED_DELTA_POOLS;
 }
 static SparkStatus LingDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -152,7 +152,7 @@ static SparkStatus LingDeviceConfigure(void *raw, const SparkStageRunnerModelOpe
 static SparkStatus LingDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
 	LingDeviceState *state = (LingDeviceState *)raw; (void)request;
 	if ( LingDeviceIsGqa(state->v) ) SparkDeviceAttentionRopePrepare(&state->gqa_shape, &state->gqa_rope);
-	else SparkDeviceLatentAttentionRopePrepare(&state->attention_shape, LingDeviceMlaRankHeads(state->v), &state->rope);
+	else DeviceAttentionRopePrepare(&state->attention_shape, LingDeviceMlaRankHeads(state->v), &state->rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -214,20 +214,20 @@ static SparkStatus LingDeviceStep(void *model, const SparkStageRunnerStep *step,
 	for ( uint32_t index = 0u; index < v->layers && status == SPARK_STATUS_OK; index++ ) {
 		const LingDeviceLayer *layer = &state->layers[index];
 		status = index == 0u ? SparkDeviceStageRmsNorm(s, &frame, layer->input_norm, state->normed) :
-			SparkDeviceStageAddRmsNorm(s, &frame, state->partial, layer->input_norm, state->normed);
+			DeviceAddRmsNorm(s, &frame, state->partial, layer->input_norm, state->normed);
 		SPARK_TRY(status, LingDeviceIsAttn(v, index) ?
 			(LingDeviceIsGqa(v) ?
 				SparkDeviceAttention(s, frame.queue, &state->gqa_shape, &state->gqa_rope, &frame.t, &layer->gqa, layer->kv_index, &state->gqa, state->normed, LingDevicePartial(state)) :
 				SparkDeviceLatentAttention(s, frame.queue, &state->attention_shape, &state->rope, &frame.t, &layer->attention, layer->kv_index, &state->attention, state->normed, state->partial)) :
 			SparkDeviceChannelDelta(s, frame.queue, &state->delta_shape, &frame.t, &layer->delta, layer->recurrent_index, &state->delta, state->normed, LingDevicePartial(state)));
 		SPARK_TRY(status, LingDeviceAllReduce(state, &frame));
-		SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, layer->post_norm, state->normed));
+		SPARK_TRY(status, DeviceAddRmsNorm(s, &frame, state->partial, layer->post_norm, state->normed));
 		SPARK_TRY(status, index < v->dense_layers ?
 			SparkDeviceGatedFfn(s, frame.queue, state->ffn, v->ffn_silu_rounded != 0u ? SPARK_GATED_SILU_ROUNDED : SPARK_GATED_SILU,
 				0.0f, &frame.t, &layer->ffn, &state->ffn_scratch, state->normed, state->partial) :
 			LingDeviceExperts(state, &frame, layer, index));
 		SPARK_TRY(status, LingDeviceAllReduce(state, &frame));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, index));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, index));
 	}
 	SPARK_TRY(status, SparkDeviceStageAddRows(s, &frame, state->partial));
 	return status;
@@ -249,7 +249,7 @@ static SparkStatus LingDeviceKeepRows(void *model, const SparkStageRunnerStep *s
 static const SparkDeviceStageSpec ling_device_spec = { sizeof(LingDeviceState), 0u, LingDevicePreInit, LingDeviceShapes, LingDeviceConfigure,
 	LingDeviceRecurrentPools, LingDeviceScratchSlices, LingDeviceAfterReserve, LingDeviceBindWeights, 0, 0 };
 static SparkStatus LingDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
-{ return SparkDeviceStageModelBindDevice(&ling_device_spec, model, weights, geometry); }
+{ return DeviceDeviceBindDevice(&ling_device_spec, model, weights, geometry); }
 
 #define LING3_VARIANT(tag_s, name_s, tp) \
 	{ (tag_s), (name_s), (tp), SPARK_PROJECTION_GEMV, SPARK_LING3_STAGE_HIDDEN, SPARK_LING3_STAGE_LAYERS, 157184u, SPARK_LING3_STAGE_PERIOD, 5u, 2u, \

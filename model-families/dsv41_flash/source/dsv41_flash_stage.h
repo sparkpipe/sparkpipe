@@ -410,7 +410,7 @@ typedef struct D41ModelState
 static uint32_t D41Blocks(uint64_t elements) { const uint32_t b = LmGridBlocksC(elements, D41_THREADS); return b < 1024u ? (b == 0u ? 1u : b) : 1024u; }
 static SparkStatus D41LaunchedAt(uint32_t line)
 {
-	const SparkGpuError e = SparkGpuPeekAtLastError();
+	const SparkGpuError e = GpuPeekLastError();
 	if ( e == SPARK_GPU_SUCCESS ) return SPARK_STATUS_OK;
 	fprintf(stderr, "sparkpipe_dsv41_flash: CUDA error seen at line %u: %s\n", line, SparkGpuGetErrorString(e));
 	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -494,7 +494,7 @@ static int32_t D41LinearMxEx(const D41Fp8Linear *lin, const D41Mx *mx, uint16_t 
 			return DMxSmallC(0u, (rows > 16u && ((rows + 31u) / 32u) * ((out_d + 63u) / 64u) >= sms) ? 1u : 0u,
 				mx, lin, dst, out_d, (const D41Fp8Linear *)0, (void *)0, 0u, rows, in_d, out_stride, out_col, s_seq, s_ctx, s_pos, s_max, stream);
 	}
-	return D41MxGemmDenseGrid(mx->codes, mx->scales, lin->weight, lin->scale, dst, rows, in_d, out_d, out_stride, out_col, sms, mx->grid != 0u ? mx->grid : sms, stream);
+	return DGemmDenseGrid(mx->codes, mx->scales, lin->weight, lin->scale, dst, rows, in_d, out_d, out_stride, out_col, sms, mx->grid != 0u ? mx->grid : sms, stream);
 }
 static inline int32_t D41LinearMx(const D41Fp8Linear *lin, const D41Mx *mx, uint16_t *dst, uint32_t rows, uint32_t in_d, uint32_t out_d, uint32_t sms, SparkGpuStream stream)
 { return D41LinearMxEx(lin, mx, dst, rows, in_d, out_d, sms, stream, 0u, 0u, 0, 0, 0, 0u, 0u); }
@@ -539,7 +539,7 @@ static LmSkinnyDenseTarget D41Target(const D41Fp8Linear *lin, uint16_t *dst, uin
 	t.scale = LmScaleTensorBlockUe8m0(lin->scale, 1u, out_d, in_d, 1u, LM_MXFP8_GROUP);
 	return t;
 }
-static int32_t D41LinearPairMxEx(const D41Fp8Linear *a, const D41Fp8Linear *b, const D41Mx *mx, uint16_t *da, uint16_t *db, uint32_t rows, uint32_t in_d,
+static int32_t DPairMxEx(const D41Fp8Linear *a, const D41Fp8Linear *b, const D41Mx *mx, uint16_t *da, uint16_t *db, uint32_t rows, uint32_t in_d,
 	uint32_t dim_a, uint32_t dim_b, uint32_t sms, SparkGpuStream stream, const uint32_t *s_seq, const uint32_t *s_ctx, const uint32_t *s_pos, uint32_t s_max, uint32_t row_inv)
 {
 	LmWeightPrefetchNote(stream, a->weight, (uint64_t)dim_a * in_d);
@@ -562,14 +562,14 @@ static int32_t D41LinearPairMxEx(const D41Fp8Linear *a, const D41Fp8Linear *b, c
 	return st != LM_LAUNCH_OK ? st : D41LinearMxEx(b, mx, db, rows, in_d, dim_b, sms, stream, 0u, 0u, s_seq, s_ctx, s_pos, s_max, 0u);
 }
 static inline int32_t D41LinearPairMx(const D41Fp8Linear *a, const D41Fp8Linear *b, const D41Mx *mx, uint16_t *da, uint16_t *db, uint32_t rows, uint32_t in_d, uint32_t dim_a, uint32_t dim_b, uint32_t sms, SparkGpuStream stream)
-{ return D41LinearPairMxEx(a, b, mx, da, db, rows, in_d, dim_a, dim_b, sms, stream, 0, 0, 0, 0u, 0u); }
+{ return DPairMxEx(a, b, mx, da, db, rows, in_d, dim_a, dim_b, sms, stream, 0, 0, 0, 0u, 0u); }
 static int32_t D41LinearPairEx(const D41Fp8Linear *a, const D41Fp8Linear *b, const uint16_t *src, uint16_t *da, uint16_t *db, uint32_t rows, uint32_t in_d,
 	uint32_t dim_a, uint32_t dim_b, uint32_t sms, uint32_t row_inv, const D41Mx *mx, SparkGpuStream stream, const uint32_t *s_seq, const uint32_t *s_ctx, const uint32_t *s_pos, uint32_t s_max)
 {
 	if ( D41MxReady(mx, rows, in_d, row_inv) != 0u )
 	{
 		const int32_t st = D41MxQuantize(src, mx->codes, mx->scales, (uint64_t)rows * in_d, stream);
-		return st != LM_LAUNCH_OK ? st : D41LinearPairMxEx(a, b, mx, da, db, rows, in_d, dim_a, dim_b, sms, stream, s_seq, s_ctx, s_pos, s_max, row_inv);
+		return st != LM_LAUNCH_OK ? st : DPairMxEx(a, b, mx, da, db, rows, in_d, dim_a, dim_b, sms, stream, s_seq, s_ctx, s_pos, s_max, row_inv);
 	}
 	if ( rows <= LM_SKINNY_ROWS_WIDE || row_inv != 0u )
 	{
@@ -591,7 +591,7 @@ static int32_t D41QdqLinear(const D41Fp8Linear *lin, uint16_t *src, uint16_t *ds
 static SparkGpuError D41RmsNorm(const uint16_t *in, const uint16_t *w, uint16_t *out, uint32_t rows, uint32_t width, SparkGpuStream stream)
 { return NormSkl2_fused_residual_rmsnorm_bf16_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, in, (const uint16_t *)0, w, (uint16_t *)0, out, width, width, D41_EPS); }
 static uint32_t D41NormParts(uint32_t rows, uint32_t width) { return rows <= D41_NORM_SPLIT_ROWS ? width / D41_THREADS : 1u; }
-static void D41QKvNormRopeQdq(const uint16_t *q_in, const uint16_t *q_w, uint16_t *q_qdq, uint8_t *mx_codes, uint8_t *mx_scales,
+static void DNormRopeQdq(const uint16_t *q_in, const uint16_t *q_w, uint16_t *q_qdq, uint8_t *mx_codes, uint8_t *mx_scales,
 	const uint16_t *kv_in, const uint16_t *kv_w, const uint32_t *positions, const float *freq, uint16_t *kv_out, uint32_t rows, SparkGpuStream stream, const D41Float2 *rope_sc)
 {
 	const uint32_t qp = D41NormParts(rows, D41_QLORA);
@@ -607,7 +607,7 @@ static void D41Rope(uint16_t *data, uint32_t rows, uint32_t heads, uint32_t stri
 static const float *D41CollapsePre(const D41ModelState *s, uint32_t i, D41Part p) { return p == D41_FFN_PART ? s->pre_attn : i == 0u ? s->pre_init : s->pre_head; }
 static int32_t D41LaunchQaKva(D41ModelState *s, const D41Layer *l, const uint16_t *src, uint32_t rows, uint32_t sms, uint32_t in_mx, SparkGpuStream stream)
 {
-	return in_mx != 0u ? D41LinearPairMxEx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
+	return in_mx != 0u ? DPairMxEx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
 		D41LinearPair(&l->q_a, &l->kv_a, src, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, s->row_invariant, &s->mx, stream);
 }
 static int32_t D41LaunchQbIdx(D41ModelState *s, const D41Fp8Linear *qb, const D41Fp8Linear *iqb, uint32_t rows, uint32_t width, uint32_t indexed,
@@ -615,7 +615,7 @@ static int32_t D41LaunchQbIdx(D41ModelState *s, const D41Fp8Linear *qb, const D4
 {
 	const uint32_t iw = D41_LOCAL_INDEX_HEADS * D41_INDEX_DIM;
 	if ( q_mx != 0u )
-		return indexed != 0u ? D41LinearPairMxEx(qb, iqb, &s->mx, s->q_local, s->idx_pack_local, rows, D41_QLORA, width, iw, sms, stream, s_seq, s_len, s_bnd, s_max, s->row_invariant) :
+		return indexed != 0u ? DPairMxEx(qb, iqb, &s->mx, s->q_local, s->idx_pack_local, rows, D41_QLORA, width, iw, sms, stream, s_seq, s_len, s_bnd, s_max, s->row_invariant) :
 			D41LinearMxEx(qb, &s->mx, s->q_local, rows, D41_QLORA, width, sms, stream, 0u, 0u, 0, 0, 0, 0u, s->row_invariant);
 	return indexed != 0u ? D41LinearPairEx(qb, iqb, s->qrq, s->q_local, s->idx_pack_local, rows, D41_QLORA, width, iw, sms, s->row_invariant, &s->mx, stream, s_seq, s_len, s_bnd, s_max) :
 		D41Linear(qb, s->qrq, s->q_local, rows, D41_QLORA, width, sms, s->row_invariant, &s->mx, stream);
@@ -934,15 +934,15 @@ static SparkStatus D41LocalPartialsC(uint32_t ps, uint32_t pb, uint32_t sb, D41M
 	{
 		LmKvShardGatherView view; SparkKvShard shard = s->latent_views[cache].shard; shard.rank = src;
 		if ( GatherViewInitC(&view, ps, 1u, s->latent_views[cache].pages, shard, s->landing + (uint64_t)src * s->landing_stride[land], s->gather_plan + s->base.slots, s->gather_plan + 2u * s->base.slots) != 0 ||
-			LmKvShardGatherViewWindow(&view, 0u, s->landing_keys[land]) != 0 ||
-			LmLatentShardAttendHeadsLaunchC(ps, pb, sb, D41_HEAD_DIM, 0u, LmKvShardGatherToAnyView(view), s->q_local, (uint64_t)rows * D41_LOCAL_HEADS * D41_HEAD_DIM, D41_LOCAL_HEADS, D41_LOCAL_HEADS, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, 1.0f / sqrtf((float)D41_HEAD_DIM), s->records_received + (uint64_t)src * stride, stride, D41_LOCAL_HEADS, 1u, rows, stream, s->split_selected, s->split_offsets, 1u, 0, 0) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			LmGatherViewWindow(&view, 0u, s->landing_keys[land]) != 0 ||
+			LmLatentShardAttendHeadsLaunchC(ps, pb, sb, D41_HEAD_DIM, 0u, LmGatherAnyView(view), s->q_local, (uint64_t)rows * D41_LOCAL_HEADS * D41_HEAD_DIM, D41_LOCAL_HEADS, D41_LOCAL_HEADS, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, 1.0f / sqrtf((float)D41_HEAD_DIM), s->records_received + (uint64_t)src * stride, stride, D41_LOCAL_HEADS, 1u, rows, stream, s->split_selected, s->split_offsets, 1u, 0, 0) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	return D41Launched();
 }
 static SparkStatus D41PartialsC(uint32_t ps, uint32_t pb, uint32_t sb, D41ModelState *s, uint32_t index, const SparkStageRunnerStep *step, const uint32_t *bnd, const uint32_t *len, uint64_t q_stride, uint32_t r_heads, uint32_t r_copies, SparkGpuStream stream)
 {
 	const uint32_t rows = step->rows, cache = D41CacheIndex(index);
-	if ( LmLatentShardAttendHeadsLaunchC(ps, pb, sb, D41_HEAD_DIM, 0u, LmKvShardToAnyView(s->latent_views[cache]), s->q_gathered, q_stride, D41_LOCAL_HEADS, D41_HEADS, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, 1.0f / sqrtf((float)D41_HEAD_DIM), s->records_send, D41DestinationStride(rows, r_heads), r_heads, r_copies, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, D41ForkPositions(s, step, D41Ratio(index)), D41SlotOffsets(s, step, D41Ratio(index))) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( LmLatentShardAttendHeadsLaunchC(ps, pb, sb, D41_HEAD_DIM, 0u, LmShardAnyView(s->latent_views[cache]), s->q_gathered, q_stride, D41_LOCAL_HEADS, D41_HEADS, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, 1.0f / sqrtf((float)D41_HEAD_DIM), s->records_send, D41DestinationStride(rows, r_heads), r_heads, r_copies, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, D41ForkPositions(s, step, D41Ratio(index)), D41SlotOffsets(s, step, D41Ratio(index))) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return D41Launched();
 }
 static SparkStatus D41OwnerOutputWeights(D41ModelState *s, SparkGpuStream stream)
@@ -993,9 +993,9 @@ static uint32_t D41SpreadRow(const D41ModelState *s, const SparkStageRunnerStep 
 { return D41_SPREAD && step->rows >= 1u && step->rows <= D41_SPREAD_ROWS && s->own_rows == 0u && s->dump == 0 ? 1u : 0u; }
 static SparkStatus D41HcRoundEx(D41ModelState *s, SparkGpuStream stream, uint32_t op, uint32_t rows, uint32_t width, const void *send, void *recv, uint32_t ffn, uint32_t fallback_post)
 {
-	if ( s->dump == 0 ) SparkTpMeshArEpilogueArmHc4(stream, (uint64_t)rows * D41_HIDDEN, D41_HIDDEN, ffn != 0u ? s->post_ffn : s->post_attn, ffn != 0u ? s->comb_ffn : s->comb_attn, s->streams);
+	if ( s->dump == 0 ) TpEpilogueArmHc(stream, (uint64_t)rows * D41_HIDDEN, D41_HIDDEN, ffn != 0u ? s->post_ffn : s->post_attn, ffn != 0u ? s->comb_ffn : s->comb_attn, s->streams);
 	const SparkStatus st = CudaStageRound(&s->base, stream, op, rows, width, send, recv);
-	if ( SparkTpMeshArEpilogueConsumed() != 0u ) s->post_mode = 4u;
+	if ( TpArEpilogueConsumed() != 0u ) s->post_mode = 4u;
 	else if ( st == SPARK_STATUS_OK && fallback_post != 0u ) s->post_mode = fallback_post;
 	return st;
 }
@@ -1044,7 +1044,7 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	uint16_t *const wkv = D41WindowDst(s, index, step);
 	if ( wkv == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( D41LaunchQaKva(s, l, s->xq, rows, sms, in_mx, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
+	DNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
 	if ( D41LaunchQbIdx(s, &q_p, &l->idx_q_b, rows, width, indexed, q_mx, sms, idx_skip != 0u ? step->sequence_of_row : (const uint32_t *)0, idx_skip != 0u ? len : (const uint32_t *)0, idx_skip != 0u ? bnd : (const uint32_t *)0, idx_skip, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41Rope(s->q_local, rows, heads, D41_HEAD_DIM, D41_HEAD_DIM - D41_ROPE, step->positions, 0, freq, 0u, 0, stream, rsc);
 	SparkStatus st = D41Launched();
@@ -1054,7 +1054,7 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( ratio > 0u )
 	{
-		if ( LmLatentShardAttendHeadsLaunchC(kv_sl, kv_b, D41_SLOT_BYTES, D41_HEAD_DIM, 0u, LmKvShardToAnyView(s->latent_views[cache]), s->q_local, (uint64_t)rows * width, heads, heads, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, qk_s, s->records_received, stride, heads, 1u, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, D41ForkPositions(s, step, ratio), D41SlotOffsets(s, step, ratio)) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( LmLatentShardAttendHeadsLaunchC(kv_sl, kv_b, D41_SLOT_BYTES, D41_HEAD_DIM, 0u, LmShardAnyView(s->latent_views[cache]), s->q_local, (uint64_t)rows * width, heads, heads, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, qk_s, s->records_received, stride, heads, 1u, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, D41ForkPositions(s, step, ratio), D41SlotOffsets(s, step, ratio)) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	const uint64_t rstr = s->recurrent_bytes / sizeof(uint16_t);
 	const uint32_t *const parents = step->tree != 0u ? step->parent_rows : (const uint32_t *)0;
@@ -1083,9 +1083,9 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	s->owner_reduced = 1u;
 	return st;
 }
-static uint32_t D41OutputFuses(const D41ModelState *s, uint32_t rows, uint32_t fused)
+static uint32_t D41OutputFuseAlt(const D41ModelState *s, uint32_t rows, uint32_t fused)
 { return fused == 0u && s->own_rows == 0u && s->dump == 0 && rows >= 1u && rows <= D41FusedOutputRows && D41MxReady(&s->mx, rows, D41_GROUP_WIDTH, s->row_invariant) == 0u ? 1u : 0u; }
-static SparkStatus D41OutputFused(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, const uint16_t *wkv, uint16_t *ring, uint64_t stride, const float *freq, SparkGpuStream stream)
+static SparkStatus D41OutputFuseDelta(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, const uint16_t *wkv, uint16_t *ring, uint64_t stride, const float *freq, SparkGpuStream stream)
 {
 	const uint32_t rows = step->rows;
 	const D41FusedOutputArguments f = { s->records_received, stride, l->sink, step->positions, freq, s->group_input, wkv, ring, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->recurrent_index, s->recurrent_bytes / sizeof(uint16_t), step->commit };
@@ -1094,7 +1094,7 @@ static SparkStatus D41OutputFused(D41ModelState *s, const D41Layer *l, const Spa
 		if ( D41SkinnyLinear(&l->o_a[g], s->group_input + (uint64_t)g * rows * D41_GROUP_WIDTH, s->wo_a_out, rows, D41_GROUP_WIDTH, D41_GROUP_ROWS, D41_WO_A_ROWS, g * D41_GROUP_ROWS, s->row_invariant, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return D41Launched();
 }
-static SparkStatus D41LaunchOaGroupsMx(D41ModelState *s, const D41Layer *l, uint8_t *mc, uint32_t rows, uint32_t sms, uint32_t allow_batch, SparkGpuStream stream)
+static SparkStatus DOaGroupsMx(D41ModelState *s, const D41Layer *l, uint8_t *mc, uint32_t rows, uint32_t sms, uint32_t allow_batch, SparkGpuStream stream)
 {
 	const uint64_t cb = (uint64_t)rows * D41_GROUP_WIDTH;
 	if ( allow_batch != 0u && D41_LOCAL_GROUPS == 2u )
@@ -1178,7 +1178,7 @@ static SparkStatus D41AttentionRows(D41ModelState *s, const D41Layer *l, uint32_
 	D41_STATIC_ASSERT(D41_HEADS % D41A_QUERIES == 0u && D41A_QUERIES == 2u * (D41_GROUP_WIDTH / D41_HEAD_DIM), "a part of the heads covers two output groups");
 	if ( (in_mx != 0u ? D41LinearPairMx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, own, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream) :
 		D41LinearPair(&l->q_a, &l->kv_a, s->own_out, s->q_latent, s->kv, own, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	D41QKvNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, qc, qs, s->kv, l->kv_norm, step->positions + first, freq, okv, own, stream, rsc + (uint64_t)first * D41K_ROPE_PAIRS);
+	DNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, qc, qs, s->kv, l->kv_norm, step->positions + first, freq, okv, own, stream, rsc + (uint64_t)first * D41K_ROPE_PAIRS);
 	SparkStatus st = D41Launched();
 	if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, edge, D41_HEAD_DIM, okv + (uint64_t)(own - edge) * D41_HEAD_DIM, s->window_edges);
 	if ( st != SPARK_STATUS_OK ) return st;
@@ -1257,9 +1257,9 @@ static SparkStatus D41Attention(D41ModelState *s, const D41Layer *l, uint32_t in
 	s->mx_valid = 0u;
 	uint16_t *const wkv = D41WindowDst(s, index, step);
 	if ( wkv == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( (in_mx != 0u ? D41LinearPairMxEx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
+	if ( (in_mx != 0u ? DPairMxEx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
 		D41LinearPair(&l->q_a, &l->kv_a, s->xq, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
+	DNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
 	if ( D41LaunchQbIdx(s, &l->q_b, &l->idx_q_b, rows, lw, indexed, q_mx, sms, 0, 0, 0, 0u, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41Rope(s->q_local, rows, D41_LOCAL_HEADS, D41_HEAD_DIM, D41_HEAD_DIM - D41_ROPE, step->positions, 0, freq, 0u, 0, stream, rsc);
 	SparkStatus st = D41Launched();
@@ -1390,7 +1390,7 @@ static uint32_t D41Exchanges(const D41ModelState *s)
 static int32_t D41SharedUp(D41ModelState *s, const D41Layer *l, uint32_t rows, uint32_t sms, uint32_t use_mx, SparkGpuStream stream)
 {
 	if ( use_mx != 0u )
-		return D41LinearPairMxEx(&l->sh_w1, &l->sh_w3, &s->mx, s->shared_gate, s->shared_up, rows, D41_HIDDEN, s->shared_width, s->shared_width, sms, stream, 0, 0, 0, 0u, s->row_invariant);
+		return DPairMxEx(&l->sh_w1, &l->sh_w3, &s->mx, s->shared_gate, s->shared_up, rows, D41_HIDDEN, s->shared_width, s->shared_width, sms, stream, 0, 0, 0, 0u, s->row_invariant);
 	const uint32_t own = s->own_rows;
 	if ( own != 0u && D41MxReady(&s->mx, rows, D41_HIDDEN, s->row_invariant) != 0u )
 	{
@@ -1457,7 +1457,7 @@ static int32_t D41FusedRoutes(D41ModelState *s, const D41Layer *l, const SparkSt
 	return D41FusedRouteLaunch(&f, rows, stream);
 }
 #if D41_HELD_EXPERTS + 1u <= 96u
-static SparkStatus D41LaunchFusedRouterBalance(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint32_t index, uint32_t copies, uint32_t rows, uint32_t bal_ri, uint32_t act_groups, SparkGpuStream stream)
+static SparkStatus DFusedRouterBalance(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint32_t index, uint32_t copies, uint32_t rows, uint32_t bal_ri, uint32_t act_groups, SparkGpuStream stream)
 {
 	const uint32_t mr = rows == 1u ? 1u : rows <= 4u ? 4u : rows <= 8u ? 8u : 12u;
 	LmWeightPrefetchNote(stream, l->router, (uint64_t)D41_EXPERTS * D41_HIDDEN * sizeof(uint16_t));
@@ -1465,7 +1465,7 @@ static SparkStatus D41LaunchFusedRouterBalance(D41ModelState *s, const D41Layer 
 	return D41Launched();
 }
 #endif
-static int32_t D41MoeWholeSplitW13(D41ModelState *s, const D41Layer *l, uint16_t *gu, uint32_t bal, uint32_t groups, uint32_t routes, uint32_t fast_dir, SparkGpuStream stream)
+static int32_t MoeWholeSplitWAlt(D41ModelState *s, const D41Layer *l, uint16_t *gu, uint32_t bal, uint32_t groups, uint32_t routes, uint32_t fast_dir, SparkGpuStream stream)
 {
 #if D41_ROWS
 	if ( fast_dir != 0u )
@@ -1479,7 +1479,7 @@ static int32_t D41MoeWholeSplitW13(D41ModelState *s, const D41Layer *l, uint16_t
 	const D41CellMxCodes mx = D41CellMxPacked(s->mx.codes, s->mx.scales, D41_HIDDEN);
 	return DExpertsSplitC(l->e_w13_cells, bal != 0u ? l->e_w13_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, &mx, gu, s->group_row_offset, s->route_source_token, groups, (routes + D41_TP - 1u) / D41_TP, 0u, D41_HIDDEN, 2u * D41_MOE_INTER, stream);
 }
-static int32_t D41MoeWholeSplitW2(D41ModelState *s, const D41Layer *l, const uint8_t *codes, uint32_t bal, uint32_t groups, uint32_t routes, uint32_t fast_dir, SparkGpuStream stream)
+static int32_t MoeWholeSplitWTwo(D41ModelState *s, const D41Layer *l, const uint8_t *codes, uint32_t bal, uint32_t groups, uint32_t routes, uint32_t fast_dir, SparkGpuStream stream)
 {
 #if D41_ROWS
 	if ( fast_dir != 0u )
@@ -1492,7 +1492,7 @@ static int32_t D41MoeWholeSplitW2(D41ModelState *s, const D41Layer *l, const uin
 	const D41CellMxCodes mx = D41CellMxPacked(codes, codes + (uint64_t)routes * D41_MOE_INTER, D41_MOE_INTER);
 	return DExpertsSplitC(l->e_w2_cells, bal != 0u ? l->e_w2_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, &mx, s->expert_slice, s->group_row_offset, (const uint32_t *)0, groups, (routes + D41_TP - 1u) / D41_TP, 1u, D41_MOE_INTER, D41_HIDDEN, stream);
 }
-static SparkStatus D41LaunchFusedRouterPacked(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint32_t rows, uint32_t *active_out, SparkGpuStream stream)
+static SparkStatus DFusedRouterPacked(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint32_t rows, uint32_t *active_out, SparkGpuStream stream)
 {
 	const uint32_t mr = rows == 1u ? 1u : rows <= 4u ? 4u : 8u;
 	LmWeightPrefetchNote(stream, l->router, (uint64_t)D41_EXPERTS * D41_HIDDEN * sizeof(uint16_t));
@@ -1531,7 +1531,7 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 	if ( frbal != 0u )
 	{
 #if D41_HELD_EXPERTS + 1u <= 96u
-		if ( D41LaunchFusedRouterBalance(s, l, step, index, copies, rows, bal_ri, act_bal != 0u ? groups : 0u, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( DFusedRouterBalance(s, l, step, index, copies, rows, bal_ri, act_bal != 0u ? groups : 0u, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 #endif
 	}
 	else if ( s->own_rows == 0u && (D41Project(l->router, s->x, 0, s->router_logits, rows, D41_HIDDEN, D41_EXPERTS, sms, s->row_invariant, stream) != LM_LAUNCH_OK ||
@@ -1564,11 +1564,11 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 	const uint32_t sp_mx = split != 0u && in_mx != 0u && D41MxReady(&s->mx, rows, sp_width, s->row_invariant) != 0u ? 1u : 0u;
 	const uint32_t sh_mx = sh_rows != 0u && D41MxReady(&s->mx, sh_rows, s->shared_width, s->row_invariant) != 0u ? 1u : 0u;
 	D41Mx sh_in = { s->mx.codes + (uint64_t)sf * D41_HIDDEN, s->mx.scales + (uint64_t)sf * (D41_HIDDEN / D41_FP8_BLOCK), s->mx.grid };
-	if ( (in_mx != 0u && mx_down != 0u ? D41MoeWholeSplitW13(s, l, gu, bal, groups, routes, fast_r16 + act_bal, stream) :
+	if ( (in_mx != 0u && mx_down != 0u ? MoeWholeSplitWAlt(s, l, gu, bal, groups, routes, fast_r16 + act_bal, stream) :
 			D41ExpertsSplit(l->e_w13_cells, s->xq, gu, s, rows, routes, 0u, D41_HIDDEN, 2u * D41_MOE_INTER, groups, stream, bal != 0u ? l->e_w13_backup : (const uint8_t *)0, D41_LOCAL_EXPERTS)) != LM_LAUNCH_OK ||
-		(split != 0u ? (sp_mx != 0u ? D41LinearPairMxEx(&l->sh_w1_split, &l->sh_w3_split, &s->mx, s->shared_gate, s->shared_up, rows, D41_HIDDEN, sp_width, sp_width, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
+		(split != 0u ? (sp_mx != 0u ? DPairMxEx(&l->sh_w1_split, &l->sh_w3_split, &s->mx, s->shared_gate, s->shared_up, rows, D41_HIDDEN, sp_width, sp_width, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
 			D41LinearPair(&l->sh_w1_split, &l->sh_w3_split, s->xq, s->shared_gate, s->shared_up, rows, D41_HIDDEN, sp_width, sp_width, sms, s->row_invariant, (const D41Mx *)0, stream)) != LM_LAUNCH_OK :
-		D41_ROWS ? sh_rows != 0u && (in_mx != 0u ? D41LinearPairMxEx(&l->sh_w1, &l->sh_w3, &sh_in, s->shared_gate, s->shared_up, sh_rows, D41_HIDDEN, s->shared_width, s->shared_width, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
+		D41_ROWS ? sh_rows != 0u && (in_mx != 0u ? DPairMxEx(&l->sh_w1, &l->sh_w3, &sh_in, s->shared_gate, s->shared_up, sh_rows, D41_HIDDEN, s->shared_width, s->shared_width, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
 			D41LinearPair(&l->sh_w1, &l->sh_w3, s->xq + (uint64_t)sf * D41_HIDDEN, s->shared_gate, s->shared_up, sh_rows, D41_HIDDEN, s->shared_width, s->shared_width, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK :
 			D41SharedUp(s, l, rows, sms, in_mx, stream) != LM_LAUNCH_OK) ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	(void)D41ExpertActLaunchC(D41Grid2(D41Blocks(D41_MOE_INTER / 8u), routes < D41_ACT_BLOCKS ? routes : D41_ACT_BLOCKS), stream, gu, s->packed_weight, s->group_row_offset, groups, codes, mx_down != 0u ? (uint16_t *)0 : s->expert_act, routes, D41_MOE_INTER, D41_SWIGLU_LIMIT);
@@ -1582,7 +1582,7 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 		D41LinearF32(&l->sh_w2_split, s->shared_act, (float *)s->shared_out, rows, sp_width, D41_HIDDEN, s->row_invariant, stream)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (sh_rows != 0u && (sh_mx != 0u ? D41LinearMxEx(&l->sh_w2, &s->mx, s->shared_out + (uint64_t)sf * D41_HIDDEN, sh_rows, s->shared_width, D41_HIDDEN, sms, stream, 0u, 0u, 0, 0, 0, 0u, s->row_invariant) :
 		D41QdqLinear(&l->sh_w2, s->shared_act, s->shared_out + (uint64_t)sf * D41_HIDDEN, sh_rows, s->shared_width, D41_HIDDEN, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK) ||
-		(mx_down != 0u ? D41MoeWholeSplitW2(s, l, codes, bal, groups, routes, in_mx != 0u ? fast_r16 : 0u, stream) :
+		(mx_down != 0u ? MoeWholeSplitWTwo(s, l, codes, bal, groups, routes, in_mx != 0u ? fast_r16 : 0u, stream) :
 		D41ExpertsSplit(l->e_w2_cells, s->expert_act, s->expert_slice, s, rows, routes, 1u, D41_MOE_INTER, D41_HIDDEN, groups, stream, bal != 0u ? l->e_w2_backup : (const uint8_t *)0, D41_LOCAL_EXPERTS)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( split != 0u )
 	{
@@ -1630,7 +1630,7 @@ static SparkStatus D41Moe(D41ModelState *s, const D41Layer *l, const SparkStageR
 	const uint32_t f_router = f_route != 0u && rows <= 8u && (((uintptr_t)l->router | (uintptr_t)s->x) & 15u) == 0u ? 1u : 0u;
 	if ( f_router != 0u )
 	{
-		if ( D41LaunchFusedRouterPacked(s, l, step, rows, need_act != 0u ? s->tile_prefix_up : (uint32_t *)0, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( DFusedRouterPacked(s, l, step, rows, need_act != 0u ? s->tile_prefix_up : (uint32_t *)0, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else
 	{
@@ -1638,7 +1638,7 @@ static SparkStatus D41Moe(D41ModelState *s, const D41Layer *l, const SparkStageR
 		if ( f_route != 0u )
 		{
 			(void)D41TopkRoutePackedLaunchC(D41Grid1(1u), stream, s->router_logits, l->router_bias, D41_ROUTE_SCALE, step->route_fault, s->route_expert, s->route_weight, s->group_row_offset, s->route_packed_row, s->route_source_token, (uint32_t)LmLaunchGroupedTileM(rows, D41_TOPK, D41_EXPERTS), (2u * D41_EXPERT_SLICE + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_up, (D41_HIDDEN_SLICE + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_down, s->packed_weight, rows, (const uint32_t *)0, need_act != 0u ? s->tile_prefix_up : (uint32_t *)0);
-			if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			if ( GpuPeekLastError() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		else
 		{
@@ -2649,7 +2649,7 @@ static SparkStatus D41SliceEntry(SparkWeightdLazyPack *pack, const D41PackEntry 
 	if ( b == 0u || SparkWeightdLazyPackSlice(pack, off, b, out) != SPARK_STATUS_OK || *out == 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	return SPARK_STATUS_OK;
 }
-static SparkStatus D41Fp8SliceAt(D41ModelState *s, const D41PackEntry *e, const void *pl, const void *sc, uint32_t rf, uint32_t rows, uint32_t cf, uint32_t cols, uint32_t widen, uint64_t *cur, D41Fp8Linear *out)
+static SparkStatus DDFpSlice(D41ModelState *s, const D41PackEntry *e, const void *pl, const void *sc, uint32_t rf, uint32_t rows, uint32_t cf, uint32_t cols, uint32_t widen, uint64_t *cur, D41Fp8Linear *out)
 {
 	const uint32_t wr = cf == 0u && e != 0 && cols == e->columns ? 1u : 0u;
 	const uint32_t nw = widen != 0u && !(cols % D41_MX_TILE_K == 0u && cols <= D41_MX_WIDTH && D41_MX_MIN_ROWS <= LM_SKINNY_ROWS_WIDE) ? 1u : 0u;
@@ -2664,16 +2664,16 @@ static SparkStatus D41Fp8SliceAt(D41ModelState *s, const D41PackEntry *e, const 
 	*cur += sb + wb + db;
 	return SPARK_STATUS_OK;
 }
-static SparkStatus D41Fp8SlicePack(D41ModelState *s, SparkWeightdLazyPack *p, const D41PackEntry *e, uint32_t rf, uint32_t r, uint32_t cf, uint32_t c, uint32_t w, uint64_t *cur, D41Fp8Linear *out)
-{ const void *pl = 0, *sc = 0; if ( e == 0 || D41SliceEntry(p, e, 0u, &pl) != SPARK_STATUS_OK || D41SliceEntry(p, e, 1u, &sc) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); return D41Fp8SliceAt(s, e, pl, sc, rf, r, cf, c, w, cur, out); }
+static SparkStatus DFpFpSlice(D41ModelState *s, SparkWeightdLazyPack *p, const D41PackEntry *e, uint32_t rf, uint32_t r, uint32_t cf, uint32_t c, uint32_t w, uint64_t *cur, D41Fp8Linear *out)
+{ const void *pl = 0, *sc = 0; if ( e == 0 || D41SliceEntry(p, e, 0u, &pl) != SPARK_STATUS_OK || D41SliceEntry(p, e, 1u, &sc) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); return DDFpSlice(s, e, pl, sc, rf, r, cf, c, w, cur, out); }
 static SparkStatus D41Fp8(D41ModelState *s, SparkWeightdLazyPack *p, const D41PackEntry *e, uint64_t *cur, D41Fp8Linear *out)
-{ if ( e == 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); return D41Fp8SlicePack(s, p, e, 0u, e->rows, 0u, e->columns, 1u, cur, out); }
+{ if ( e == 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); return DFpFpSlice(s, p, e, 0u, e->rows, 0u, e->columns, 1u, cur, out); }
 
 #define D41_ENTRY(kind, layer) D41Find(s, SPARK_DSV41_FLASH_STAGEPACK_TENSOR_##kind, layer)
 #define D41_PAYLOAD(kind, layer, field) do { const D41PackEntry *f_ = D41_ENTRY(kind, layer); const void *b_ = 0; if ( f_ == 0 || D41SliceEntry(lp, f_, 0u, &b_) != SPARK_STATUS_OK ) { fprintf(stderr, "sparkpipe_dsv41_flash: layer %u has no " #kind "\n", layer); SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); } *(const void **)&(field) = b_; } while ( 0 )
 #define D41_SCALE(kind, layer, field) do { const D41PackEntry *f_ = D41_ENTRY(kind, layer); const void *b_ = 0; if ( f_ == 0 || D41SliceEntry(lp, f_, 1u, &b_) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); *(const void **)&(field) = b_; } while ( 0 )
 #define D41_FP8(kind, layer, field) do { if ( D41Fp8(s, lp, D41_ENTRY(kind, layer), &cur, &(field)) != SPARK_STATUS_OK ) { fprintf(stderr, "sparkpipe_dsv41_flash: layer %u " #kind " is not a 32x32-block fp8 tensor\n", layer); SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); } } while ( 0 )
-#define D41_FP8_SLICE_EX(kind, layer, field, fr, rc, fc, cc, wd) do { const D41PackEntry *f_ = D41_ENTRY(kind, layer); if ( f_ == 0 || D41Fp8SlicePack(s, lp, f_, fr, rc == 0u ? f_->rows : rc, fc, cc == 0u ? f_->columns : cc, wd, &cur, &(field)) != SPARK_STATUS_OK ) { fprintf(stderr, "sparkpipe_dsv41_flash: layer %u " #kind " has no 32x32-block fp8 slice for this rank\n", layer); SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); } } while ( 0 )
+#define D41_FP8_SLICE_EX(kind, layer, field, fr, rc, fc, cc, wd) do { const D41PackEntry *f_ = D41_ENTRY(kind, layer); if ( f_ == 0 || DFpFpSlice(s, lp, f_, fr, rc == 0u ? f_->rows : rc, fc, cc == 0u ? f_->columns : cc, wd, &cur, &(field)) != SPARK_STATUS_OK ) { fprintf(stderr, "sparkpipe_dsv41_flash: layer %u " #kind " has no 32x32-block fp8 slice for this rank\n", layer); SPARK_FAIL(SPARK_STATUS_PARSE_ERROR); } } while ( 0 )
 #define D41_FP8_NARROW(kind, layer, field, fr, rc, fc, cc) D41_FP8_SLICE_EX(kind, layer, field, fr, rc, fc, cc, 0u)
 #define D41_FP8_SLICE(kind, layer, field, fr, rc, fc, cc) D41_FP8_SLICE_EX(kind, layer, field, fr, rc, fc, cc, 1u)
 
@@ -2747,8 +2747,8 @@ static SparkStatus D41BindEngram(D41ModelState *s, uint64_t *cur, uint64_t *res,
 		if ( D41EngramPlane(s, k, 0u, res, &b) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		e->k_weight = (const uint16_t *)b;
 		if ( D41EngramPlane(s, wkv, 0u, res, &wp) != SPARK_STATUS_OK || D41EngramPlane(s, wkv, 1u, res, &ws) != SPARK_STATUS_OK ||
-			D41Fp8SliceAt(s, wkv, wp, ws, s->base.tp_rank * D41_ENGRAM_KV_LOCAL, D41_ENGRAM_KV_LOCAL, 0u, D41_ENGRAM_EMBED, 1u, cur, &e->wkv) != SPARK_STATUS_OK ||
-			(D41_WHOLE && D41Fp8SliceAt(s, wkv, wp, ws, 0u, D41_ENGRAM_KV_ROWS, 0u, D41_ENGRAM_EMBED, 0u, cur, &e->wkv_whole) != SPARK_STATUS_OK) ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+			DDFpSlice(s, wkv, wp, ws, s->base.tp_rank * D41_ENGRAM_KV_LOCAL, D41_ENGRAM_KV_LOCAL, 0u, D41_ENGRAM_EMBED, 1u, cur, &e->wkv) != SPARK_STATUS_OK ||
+			(D41_WHOLE && DDFpSlice(s, wkv, wp, ws, 0u, D41_ENGRAM_KV_ROWS, 0u, D41_ENGRAM_EMBED, 0u, cur, &e->wkv_whole) != SPARK_STATUS_OK) ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	}
 	return SPARK_STATUS_OK;
 }
@@ -2819,8 +2819,8 @@ static SparkStatus D41PackCells(D41ModelState *s, SparkWeightdLazyPack *lp)
 		for ( uint32_t m = 0u; m < 2u; ++m )
 		{
 			uint8_t *tgt = place[i][m];
-			if ( tgt != 0 ) { const uint64_t pb = (uint64_t)groups * rows[m] * cols[m] / 2u; if ( SparkGpuMemcpy(scratch, tgt, bytes[m], SPARK_GPU_COPY_DEVICE_TO_DEVICE) != SPARK_GPU_SUCCESS || D41CellPackMxfp4(scratch, scratch + pb, tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) { st = SPARK_STATUS_INTERNAL_ERROR; break; } }
-			else { tgt = s->cells + sep; sep += bytes[m]; if ( D41CellPackMxfp4(pl[m], sc[m], tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) { st = SPARK_STATUS_INTERNAL_ERROR; break; } }
+			if ( tgt != 0 ) { const uint64_t pb = (uint64_t)groups * rows[m] * cols[m] / 2u; if ( SparkGpuMemcpy(scratch, tgt, bytes[m], SPARK_GPU_COPY_DEVICE_TO_DEVICE) != SPARK_GPU_SUCCESS || DDCellMxfp(scratch, scratch + pb, tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) { st = SPARK_STATUS_INTERNAL_ERROR; break; } }
+			else { tgt = s->cells + sep; sep += bytes[m]; if ( DDCellMxfp(pl[m], sc[m], tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) { st = SPARK_STATUS_INTERNAL_ERROR; break; } }
 			*cl[m] = tgt;
 		}
 		l->e_w13 = l->e_w13_scale = l->e_w2 = l->e_w2_scale = 0;
@@ -2866,7 +2866,7 @@ static SparkStatus D41StageBind(void *m, SparkWeightdLazyPack *lp, SparkStageRun
 	if ( D41_ROWS && SparkGpuHostAlloc((void **)&s->exchange_totals_host, thb, SPARK_GPU_HOST_ALLOC_PORTABLE) != SPARK_GPU_SUCCESS ) { s->exchange_totals_host = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	s->exchange_quota_host = D41_ROWS ? (uint16_t *)(s->exchange_totals_host + 1) : 0;
 	if ( D41_ROWS && SparkGpuEventCreateWithFlags(&s->counts_ready, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) { s->counts_ready = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	if ( SparkGpuStreamCreateWithFlags(&s->shared_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS || SparkGpuEventCreateWithFlags(&s->shared_fork, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS || SparkGpuEventCreateWithFlags(&s->shared_join, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( GpuStreamCreateFlags(&s->shared_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS || SparkGpuEventCreateWithFlags(&s->shared_fork, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS || SparkGpuEventCreateWithFlags(&s->shared_join, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS ) { fprintf(stderr, "sparkpipe_dsv41_flash: the %llu-byte rank state could not be allocated\n", (unsigned long long)s->base.arena_bytes); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	st = SparkGpuStageAllocate(&kD41StageSpec, s);
 	if ( st == SPARK_STATUS_OK && D41_ENGRAM_DISK ) st = D41EngramBuffers(s);
@@ -2928,13 +2928,13 @@ static SparkStatus D41StageStep(void *m, const SparkStageRunnerStep *step, Spark
 static SparkStatus D41StageStepBegin(void *m, const SparkStageRunnerStep *step, void *f, void *stream) { return D41StageBegin(m, step, stream, f); }
 static SparkStatus D41StageStepWave(void *m, void *f, void *stream, uint32_t *more) { (void)stream; return D41StageWave(m, f, more); }
 static SparkStatus D41StageStepLayer(void *m, void *f, uint32_t l, void *stream) { (void)stream; return D41ScheduleLayerC(&kD41ScheduleOps, m, f, l); }
-static SparkStatus D41StageStepWaveEnd(void *m, void *f, void *stream) { (void)stream; return D41StageWaveEnd(m, f); }
+static SparkStatus DStepWaveEnd(void *m, void *f, void *stream) { (void)stream; return D41StageWaveEnd(m, f); }
 static SparkStatus D41StageStepEnd(void *m, void *f, SparkStatus st, void *stream) { (void)stream; return D41StageEnd(m, f, st); }
 static inline const SparkStageRunnerModelInterface *D41StageInterface(void)
 {
 	static const SparkStageRunnerModelInterface t = SPARK_GPU_STAGE_INTERFACE_BASE("sparkpipe_dsv41_flash", "deepseek-v4.1-flash", "official",
 		D41StageOpen, SparkGpuStageDenseManifest, D41StageBind, D41StageStep, SparkGpuStageAttachKv, SparkGpuStageReport, D41StageCheckErrors,
 		D41StageStepBegin, D41StageStepLayer, D41StageStepEnd, D41Frame, .graph_key = D41StageGraphKey, .keep_rows = D41StageKeepRows,
-		.tap_plan = D41StageTapPlan, .wave = D41StageStepWave, .wave_end = D41StageStepWaveEnd);
+		.tap_plan = D41StageTapPlan, .wave = D41StageStepWave, .wave_end = DStepWaveEnd);
 	return &t;
 }

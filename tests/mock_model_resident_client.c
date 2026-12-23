@@ -390,7 +390,7 @@ void MockResidentClientDeliverStatus(uint32_t stage_index, const SparkModelServi
 	c->status_outstanding = 0u;
 }
 
-SparkStatus SparkModelResidentClientRequestStatus(SparkModelResidentClient *client)
+SparkStatus ClientClientRequestStatus(SparkModelResidentClient *client)
 {
 	if ( client == 0 )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -403,7 +403,7 @@ SparkStatus SparkModelResidentClientRequestStatus(SparkModelResidentClient *clie
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelResidentClientCacheHint(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
+SparkStatus ClientClientCacheHint(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
 {
 	if ( client == 0 || identity == 0 || token_count == 0u )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -431,7 +431,7 @@ void MockResidentClientSetCacheProbeStatus(uint32_t rank,SparkStatus status)
 		client->cache_probe_status = (uint32_t)status;
 }
 
-SparkStatus SparkModelResidentClientCacheProbe(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
+SparkStatus ClientClientCacheProbe(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
 {
 	if ( client == 0 || identity == 0 || token_count == 0u )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -450,7 +450,7 @@ SparkStatus SparkModelResidentClientCacheProbe(SparkModelResidentClient *client,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelResidentClientGetCacheProbe(const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report)
+SparkStatus ClientCacheCacheProbe(const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report)
 {
 	if ( client == 0 || report == 0 )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -458,7 +458,7 @@ SparkStatus SparkModelResidentClientGetCacheProbe(const SparkModelResidentClient
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelResidentClientGetStatus(const SparkModelResidentClient *client,SparkModelResidentStatusReport *report)
+SparkStatus SparkModelClientGetStatus(const SparkModelResidentClient *client,SparkModelResidentStatusReport *report)
 {
 	if ( client == 0 || report == 0 )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -620,7 +620,7 @@ void SparkModelResidentClientDestroy(SparkModelResidentClient *client)
 	(void)client;
 }
 
-void SparkModelResidentClientFailStop(SparkModelResidentClient *client)
+void ClientClientFailStop(SparkModelResidentClient *client)
 {
 	if ( client != 0 )
 	{
@@ -783,7 +783,7 @@ SparkStatus SparkModelResidentClientPrepare(
 	return(MockResidentClientEnqueue(client,submission,"prepare",MOCK_CALL_PREPARE));
 }
 
-SparkStatus SparkModelResidentClientCanQueueContinuation(
+SparkStatus ClientCanQueueContinuation(
 	const SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission)
 {
@@ -802,7 +802,7 @@ SparkStatus SparkModelResidentClientContinue(
 	return(MockResidentClientEnqueue(client,submission,"continue",MOCK_CALL_CONTINUE));
 }
 
-SparkStatus SparkModelResidentClientCanQueueEncodedContinuation(
+SparkStatus ClientQueueEncodedContinuation(
 	const SparkModelResidentClient *client,
 	uint64_t submission_id,
 	uint32_t message_bytes)
@@ -823,15 +823,15 @@ static uint32_t MockResidentClientSpansExpandToSubmission(
 	uint8_t *direct,*expanded;
 	uint32_t capacity,direct_bytes,expanded_bytes,matches;
 	SparkStatus status;
-	if ( SparkModelResidentIpcCalculateSubmitBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,0u,&capacity) != SPARK_STATUS_OK )
+	if ( IpcIpcSubmitBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,0u,&capacity) != SPARK_STATUS_OK )
 		return(0u);
 	expanded = (uint8_t *)malloc(capacity);
 	direct = (uint8_t *)malloc(capacity);
-	status = expanded != 0 && direct != 0 ? SparkModelResidentIpcExpandSpans(message,message_bytes,expanded,capacity,&expanded_bytes) : SPARK_STATUS_CAPACITY_EXCEEDED;
+	status = expanded != 0 && direct != 0 ? IpcIpcExpandSpans(message,message_bytes,expanded,capacity,&expanded_bytes) : SPARK_STATUS_CAPACITY_EXCEEDED;
 	if ( status == SPARK_STATUS_OK )
 		status = wire->header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE_SPANS ?
 			SparkModelResidentIpcEncodePreparation(submission,wire->header.message_id,direct,capacity,&direct_bytes) :
-			SparkModelResidentIpcEncodeContinuation(submission,wire->header.message_id,wire->client_generation,direct,capacity,&direct_bytes);
+			IpcIpcEncodeContinuation(submission,wire->header.message_id,wire->client_generation,direct,capacity,&direct_bytes);
 	matches = status == SPARK_STATUS_OK && expanded_bytes == direct_bytes ? 1u : 0u;
 	if ( matches != 0u )
 	{
@@ -861,11 +861,11 @@ SparkStatus SparkModelResidentClientQueueEncoded(
 		if ( client != 0 )
 			client->span_submissions++;
 	}
-	if ( SparkModelResidentIpcIsPreparationKind(header->kind) != 0u )
+	if ( IpcIsPreparationKind(header->kind) != 0u )
 		return(SparkModelResidentClientPrepare(client,submission));
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_TOKENS && client != 0 )
 		client->token_continuations++;
-	if ( SparkModelResidentIpcIsSubmissionKind(header->kind) != 0u )
+	if ( IpcIsSubmissionKind(header->kind) != 0u )
 		return(SparkModelResidentClientContinue(client,submission));
 	return(SPARK_STATUS_INVALID_ARGUMENT);
 }
@@ -949,7 +949,7 @@ SparkStatus SparkModelResidentClientProgress(
 	return(MockResidentClientEnsureConnected(client));
 }
 
-SparkStatus SparkModelResidentClientGetPollDescriptor(
+SparkStatus ClientClientPollDescriptor(
 	const SparkModelResidentClient *client,
 	SparkModelResidentClientPollDescriptor *descriptor)
 {
@@ -962,7 +962,7 @@ SparkStatus SparkModelResidentClientGetPollDescriptor(
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelResidentClientGetView(
+SparkStatus SparkModelClientGetView(
 	const SparkModelResidentClient *client,
 	SparkModelResidentClientView *view)
 {
@@ -1350,13 +1350,13 @@ uint32_t MockResidentClientDriveAll(void)
 	return(a + b + c);
 }
 
-uint64_t SparkModelResidentClientNextProgressNs(
+uint64_t ClientNextProgressNs(
 	const SparkModelResidentClient *client)
 {
 	return(client != 0 && client->connected == 0u ? 1u : 0u);
 }
 
-uint32_t SparkModelResidentClientNeedsProgress(
+uint32_t ClientClientNeedsProgress(
 	const SparkModelResidentClient *client)
 {
 	(void)client;

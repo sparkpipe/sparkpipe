@@ -228,7 +228,7 @@ SparkStatus SparkKvCacheArenaInitialize(SparkKvCacheArena *arena, const SparkKvC
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaReserveUnassignedResidentBlocks(SparkKvCacheArena *arena, uint32_t block_count)
+SparkStatus KvReserveUnassignedBlocks(SparkKvCacheArena *arena, uint32_t block_count)
 {
 	uint32_t current,next,target;
 	SparkStatus status;
@@ -243,7 +243,7 @@ SparkStatus SparkKvCacheArenaReserveUnassignedResidentBlocks(SparkKvCacheArena *
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		target = arena->resident_block_capacity - arena->reserved_block_count - current - block_count;
 		if ( arena->resident_block_count > target ) {
-			status = SparkKvCacheArenaTrimResidentBlocks(arena,0,0u,target,0);
+			status = KvArenaTrimBlocks(arena,0,0u,target,0);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
 		next = current + block_count;
@@ -269,17 +269,17 @@ static SparkStatus remove_unassigned_resident_blocks(SparkKvCacheArena *arena, u
 	}
 }
 
-SparkStatus SparkKvCacheArenaConsumeUnassignedResidentBlocks(SparkKvCacheArena *arena, uint32_t block_count)
+SparkStatus KvConsumeUnassignedBlocks(SparkKvCacheArena *arena, uint32_t block_count)
 {
 	return(remove_unassigned_resident_blocks(arena,block_count));
 }
 
-SparkStatus SparkKvCacheArenaReleaseUnassignedResidentBlocks(SparkKvCacheArena *arena, uint32_t block_count)
+SparkStatus KvReleaseUnassignedBlocks(SparkKvCacheArena *arena, uint32_t block_count)
 {
 	return(remove_unassigned_resident_blocks(arena,block_count));
 }
 
-uint32_t SparkKvCacheArenaUnassignedResidentBlockCount(const SparkKvCacheArena *arena)
+uint32_t KvCacheArenaUnassigned(const SparkKvCacheArena *arena)
 {
 	if ( arena == 0 || arena->abi_version != SPARK_KV_CACHE_ABI_VERSION ||
 		arena->descriptor_bytes != SPARK_KV_CACHE_ARENA_DESCRIPTOR_BYTES )
@@ -385,7 +385,7 @@ SparkStatus SparkKvCacheArenaReleaseBlockReference(SparkKvCacheArena *arena, uin
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaPinResidentBlock(SparkKvCacheArena *arena, uint32_t logical_block_index)
+SparkStatus KvCacheArenaPin(SparkKvCacheArena *arena, uint32_t logical_block_index)
 {
     SparkKvCacheBlock *block;
     SparkStatus status;
@@ -406,7 +406,7 @@ SparkStatus SparkKvCacheArenaPinResidentBlock(SparkKvCacheArena *arena, uint32_t
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaUnpinResidentBlock(SparkKvCacheArena *arena, uint32_t logical_block_index)
+SparkStatus KvCacheArenaUnpin(SparkKvCacheArena *arena, uint32_t logical_block_index)
 {
     SparkKvCacheBlock *block;
     SparkStatus status;
@@ -728,7 +728,7 @@ static SparkStatus blocks_with_prefetch_protection(SparkKvCacheArena *arena,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaTrimResidentBlocks(SparkKvCacheArena *arena,
+SparkStatus KvArenaTrimBlocks(SparkKvCacheArena *arena,
     const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count,
     uint32_t target_resident_block_count, uint32_t *evicted_block_count_out)
 {
@@ -793,7 +793,7 @@ SparkStatus SparkKvCacheArenaMarkBlockResident(SparkKvCacheArena *arena, uint32_
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaAdoptResidentSlot(SparkKvCacheArena *arena,
+SparkStatus KvArenaAdoptSlot(SparkKvCacheArena *arena,
     uint32_t logical_block_index, uint32_t resident_slot_index)
 {
     SparkKvCacheBlock *block;
@@ -947,7 +947,7 @@ SparkStatus SparkKvCacheArenaFreeBlock(SparkKvCacheArena *arena, uint32_t logica
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaMarkBlockNonResident(SparkKvCacheArena *arena, uint32_t logical_block_index)
+SparkStatus KvArenaMarkNon(SparkKvCacheArena *arena, uint32_t logical_block_index)
 {
     SparkKvCacheBlock *block;
     SparkStatus status;
@@ -1072,7 +1072,7 @@ static SparkStatus arena_reserve_block_residency(SparkKvCacheArena *arena,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaBuildPrefetchPlanFromSourceBlocks(SparkKvCacheArena *arena,
+SparkStatus KvPrefetchSourceBlocks(SparkKvCacheArena *arena,
     const SparkKvCachePrefetchSourceBlock *source_blocks, uint32_t source_block_count,
     uint32_t lane_count, SparkKvCachePrefetchPlan *prefetch_plan)
 {
@@ -1131,11 +1131,11 @@ SparkStatus SparkKvCacheArenaBuildPrefetchPlanFromSourceBlocks(SparkKvCacheArena
     return SPARK_STATUS_OK;
 
 rollback:
-    (void)SparkKvCacheArenaCancelPrefetchPlan(arena, prefetch_plan);
+    (void)KvArenaCancelPrefetch(arena, prefetch_plan);
     return status;
 }
 
-SparkStatus SparkKvCacheArenaBuildPrefetchPlan(SparkKvCacheArena *arena,
+SparkStatus KvArenaBuildPrefetch(SparkKvCacheArena *arena,
     const uint32_t *logical_block_indices, uint32_t logical_block_count,
     uint32_t lane_count, SparkKvCachePrefetchPlan *prefetch_plan)
 {
@@ -1150,11 +1150,11 @@ SparkStatus SparkKvCacheArenaBuildPrefetchPlan(SparkKvCacheArena *arena,
         initialize_from_logical_block(&source_blocks[block_index],
             logical_block_indices[block_index], arena_has_value_payload(arena));
     }
-    return SparkKvCacheArenaBuildPrefetchPlanFromSourceBlocks(arena,
+    return KvPrefetchSourceBlocks(arena,
         logical_block_count != 0u ? source_blocks : 0, logical_block_count, lane_count, prefetch_plan);
 }
 
-SparkStatus SparkKvCachePrefetchCursorInitialize(SparkKvCachePrefetchCursor *cursor, uint32_t logical_block_count)
+SparkStatus KvPrefetchCursorInitialize(SparkKvCachePrefetchCursor *cursor, uint32_t logical_block_count)
 {
     if (cursor == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(cursor, 0, sizeof(*cursor));
@@ -1164,7 +1164,7 @@ SparkStatus SparkKvCachePrefetchCursorInitialize(SparkKvCachePrefetchCursor *cur
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaBuildNextPrefetchPlan(SparkKvCacheArena *arena,
+SparkStatus KvBuildNextPrefetch(SparkKvCacheArena *arena,
     const uint32_t *logical_block_indices, uint32_t lane_count,
     SparkKvCachePrefetchCursor *cursor, SparkKvCachePrefetchPlan *prefetch_plan)
 {
@@ -1180,7 +1180,7 @@ SparkStatus SparkKvCacheArenaBuildNextPrefetchPlan(SparkKvCacheArena *arena,
     remaining_block_count = cursor->logical_block_count - cursor->next_logical_block_index;
     chunk_block_count = remaining_block_count >
         SPARK_KV_CACHE_PREFETCH_BLOCK_CAPACITY ? SPARK_KV_CACHE_PREFETCH_BLOCK_CAPACITY : remaining_block_count;
-    status = SparkKvCacheArenaBuildPrefetchPlan(arena, chunk_block_count != 0u ? logical_block_indices +
+    status = KvArenaBuildPrefetch(arena, chunk_block_count != 0u ? logical_block_indices +
             cursor->next_logical_block_index : 0, chunk_block_count, lane_count, prefetch_plan);
     if (status == SPARK_STATUS_OK)
         cursor->next_logical_block_index += chunk_block_count;
@@ -1241,7 +1241,7 @@ static SparkStatus arena_validate_plan_block(const SparkKvCacheArena *arena,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaMarkPrefetchPlanResidentWithProtectedBlocks(SparkKvCacheArena *arena,
+SparkStatus KvPrefetchProtectedBlocks(SparkKvCacheArena *arena,
     const SparkKvCachePrefetchPlan *prefetch_plan, const uint32_t *protected_logical_block_indices,
     uint32_t protected_logical_block_count)
 {
@@ -1283,13 +1283,13 @@ SparkStatus SparkKvCacheArenaMarkPrefetchPlanResidentWithProtectedBlocks(SparkKv
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaMarkPrefetchPlanResident(SparkKvCacheArena *arena,
+SparkStatus KvArenaMarkPrefetch(SparkKvCacheArena *arena,
     const SparkKvCachePrefetchPlan *prefetch_plan)
 {
-    return SparkKvCacheArenaMarkPrefetchPlanResidentWithProtectedBlocks(arena, prefetch_plan, 0, 0u);
+    return KvPrefetchProtectedBlocks(arena, prefetch_plan, 0, 0u);
 }
 
-SparkStatus SparkKvCacheArenaCancelPrefetchPlan(SparkKvCacheArena *arena, const SparkKvCachePrefetchPlan *prefetch_plan)
+SparkStatus KvArenaCancelPrefetch(SparkKvCacheArena *arena, const SparkKvCachePrefetchPlan *prefetch_plan)
 {
     SparkKvCacheBlock *block;
     SparkStatus status;
@@ -1322,7 +1322,7 @@ SparkStatus SparkKvCacheArenaCancelPrefetchPlan(SparkKvCacheArena *arena, const 
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaResolveBlock(const SparkKvCacheArena *arena,
+SparkStatus KvCacheArenaResolve(const SparkKvCacheArena *arena,
     uint32_t logical_block_index, SparkKvCacheBlockView *block_view)
 {
     const SparkKvCacheBlock *block;
@@ -1355,7 +1355,7 @@ SparkStatus SparkKvCacheArenaResolveBlock(const SparkKvCacheArena *arena,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheArenaUnpinResidentTable(SparkKvCacheArena *arena,
+SparkStatus CacheArenaUnpin(SparkKvCacheArena *arena,
 	const uint32_t *logical_block_indices, uint32_t block_count)
 {
 	uint32_t page;
@@ -1364,14 +1364,14 @@ SparkStatus SparkKvCacheArenaUnpinResidentTable(SparkKvCacheArena *arena,
 	if ( result != SPARK_STATUS_OK ) return(result);
 	if ( block_count != 0u && logical_block_indices == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (page=0u; page<block_count; page++) {
-		status = SparkKvCacheArenaUnpinResidentBlock(arena,logical_block_indices[page]);
+		status = KvCacheArenaUnpin(arena,logical_block_indices[page]);
 		if ( result == SPARK_STATUS_OK && status != SPARK_STATUS_OK )
 			result = status;
 	}
 	return(result);
 }
 
-SparkStatus SparkKvCacheArenaPinResidentTable(SparkKvCacheArena *arena,
+SparkStatus CacheArenaPin(SparkKvCacheArena *arena,
 	const uint32_t *logical_block_indices, uint32_t block_count, uint32_t *resident_slot_indices)
 {
 	SparkKvCacheBlockView view;
@@ -1390,10 +1390,10 @@ SparkStatus SparkKvCacheArenaPinResidentTable(SparkKvCacheArena *arena,
 	if ( (input <= output ? output - input : input - output) < bytes )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (page=0u; page<block_count; page++) {
-		status = SparkKvCacheArenaPinResidentBlock(arena,logical_block_indices[page]);
+		status = KvCacheArenaPin(arena,logical_block_indices[page]);
 		if ( status != SPARK_STATUS_OK ) break;
 		pinned_count++;
-		status = SparkKvCacheArenaResolveBlock(arena,logical_block_indices[page],&view);
+		status = KvCacheArenaResolve(arena,logical_block_indices[page],&view);
 		if ( status != SPARK_STATUS_OK ) break;
 		if ( (view.flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) != 0u ? view.resident_slot_index < arena->shared_page_base || view.resident_slot_index >= arena->shared_page_base + arena->shared_page_count :
 			view.resident_slot_index >= arena->resident_block_capacity ) {
@@ -1403,7 +1403,7 @@ SparkStatus SparkKvCacheArenaPinResidentTable(SparkKvCacheArena *arena,
 		resident_slot_indices[page] = view.resident_slot_index;
 	}
 	if ( status == SPARK_STATUS_OK ) SPARK_RETURN(status);
-	rollback_status = SparkKvCacheArenaUnpinResidentTable(arena,logical_block_indices,pinned_count);
+	rollback_status = CacheArenaUnpin(arena,logical_block_indices,pinned_count);
 	return(rollback_status == SPARK_STATUS_OK ? status : rollback_status);
 }
 
@@ -1516,7 +1516,7 @@ static SparkStatus async_prefetch_backend_validate(const SparkKvCacheAsyncPrefet
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheAsyncPrefetchBackendInitialize(SparkKvCacheAsyncPrefetchBackend *backend,
+SparkStatus KvPrefetchBackendInitialize(SparkKvCacheAsyncPrefetchBackend *backend,
     const SparkKvCacheAsyncPrefetchBackendConfiguration *configuration)
 {
     uint32_t request_index;
@@ -1757,7 +1757,7 @@ static SparkStatus backend_copy_one_block(SparkKvCacheAsyncPrefetchBackend *back
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheAsyncPrefetchBackendStart(void *context,
+SparkStatus KvPrefetchBackendStart(void *context,
     uint64_t prefetch_id, const SparkKvCachePrefetchPlan *prefetch_plan)
 {
     SparkKvCacheAsyncPrefetchBackend *backend;
@@ -1785,7 +1785,7 @@ SparkStatus SparkKvCacheAsyncPrefetchBackendStart(void *context,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvCacheAsyncPrefetchBackendPoll(void *context,
+SparkStatus KvPrefetchBackendPoll(void *context,
     uint64_t prefetch_id, const SparkKvCachePrefetchPlan *prefetch_plan)
 {
     SparkKvCacheAsyncPrefetchBackend *backend;

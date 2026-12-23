@@ -646,7 +646,7 @@ SparkStatus SparkWeightdLazyPackCreate(const char *socket,
 	SparkWeightdIdentity identity = active->identity;
 	uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
 	if (SparkWeightdIdentityPrepare(&identity) != SPARK_STATUS_OK ||
-		SparkSha256HexToDigest(identity.pack_sha256, digest) != SPARK_STATUS_OK) {
+		ShaShaHexDigest(identity.pack_sha256, digest) != SPARK_STATUS_OK) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	int32_t fd = -1;

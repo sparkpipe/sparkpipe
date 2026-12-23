@@ -9,7 +9,7 @@
 #include "sparkpipe/spark_gpu.h"
 
 static inline uint32_t LmStageEmbedGridX(const uint16_t *w, const uint16_t *h, uint32_t hid)
-{ uint32_t items = (((hid & 7u) == 0u) && LmIsAligned16(w) && LmIsAligned16(h)) ? (hid >> 3u) : hid; return (items + LM_STAGE_HEAD_THREADS - 1u) / LM_STAGE_HEAD_THREADS; }
+{ uint32_t items = (((hid & 7u) == 0u) && LmIsAlignedHalf(w) && LmIsAlignedHalf(h)) ? (hid >> 3u) : hid; return (items + LM_STAGE_HEAD_THREADS - 1u) / LM_STAGE_HEAD_THREADS; }
 
 static inline int32_t LmStageEmbedding(const uint16_t *w, const uint32_t *t, uint16_t *h, uint32_t r, uint32_t hid, uint32_t voff, uint32_t vrows, SparkGpuStream s)
 { return HEAD_SKL2_LAUNCH(1u, HEADSKL2_stage_embedding_lookup_pdl_bf16x8, LmStageEmbedGridX(w, h, hid), r, LM_STAGE_HEAD_THREADS, 0u, s, SG_P(w), SG_P(t), SG_P(h), SG_U32(hid), SG_U32(voff), SG_U32(vrows)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH; }
@@ -52,11 +52,11 @@ static inline int32_t LmStageHeadSlicePtr(const LmStageHeadRows *h, uint32_t r, 
 static inline int32_t LmStageSoftcap(float *v, uint64_t n, float cap, float sc, SparkGpuStream s)
 {
 	if ( (cap == 0.0f && sc == 0.0f) || n == 0u ) return LM_LAUNCH_OK;
-	uint64_t b = ((LmIsAligned16(v) ? ((n + 3u) >> 2u) : n) + LM_STAGE_HEAD_THREADS - 1u) / LM_STAGE_HEAD_THREADS;
+	uint64_t b = ((LmIsAlignedHalf(v) ? ((n + 3u) >> 2u) : n) + LM_STAGE_HEAD_THREADS - 1u) / LM_STAGE_HEAD_THREADS;
 	return HEAD_SKL2_LAUNCH(1u, HEADSKL2_stage_softcap_pdl_f32, (uint32_t)(b < 4096u ? b : 4096u), 1u, LM_STAGE_HEAD_THREADS, 0u, s, SG_P(v), SG_U64(n), SG_F32(cap), SG_F32(sc)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline int32_t LmStageHeadCertifiedSlicePtr(const LmStageHeadRows *h, const LmStageHeadCertified *c, uint32_t r, SparkGpuStream s)
+static inline int32_t LmCertifiedSlicePtr(const LmStageHeadRows *h, const LmStageHeadCertified *c, uint32_t r, SparkGpuStream s)
 {
 	if ( h->hidden_bf16 == 0 || h->normed_bf16 == 0 || (h->norm_weight == 0 && h->prenormed == 0u) || h->head_weight == 0 || h->output_token == 0 || h->output_score == 0 || c->payload == 0 || c->scale == 0 || c->norm == 0 || c->scratch == 0 || c->candidates == 0 || c->screened == 0 ) return LM_LAUNCH_ERR_SHAPE;
 	if ( LmStageNormRowsPtr(h, r, s) != LM_LAUNCH_OK ) return LM_LAUNCH_ERR_LAUNCH;

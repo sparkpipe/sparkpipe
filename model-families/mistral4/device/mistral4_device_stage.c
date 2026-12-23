@@ -108,15 +108,15 @@ static uint32_t Mistral4ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
 		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax((uint64_t)kIdxWidth, SparkDeviceStageMax(heads * kQkDim, hidden))) * hidden * 2u, &s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus Mistral4AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
 {
 	Mistral4State *s = (Mistral4State *)raw;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&s->rope_attn, Mistral4LocalHeads(s), &s->rope);
-	SparkDeviceLatentAttentionRopePrepare(&s->nope_attn, Mistral4LocalHeads(s), &s->nope);
+	DeviceAttentionRopePrepare(&s->rope_attn, Mistral4LocalHeads(s), &s->rope);
+	DeviceAttentionRopePrepare(&s->nope_attn, Mistral4LocalHeads(s), &s->nope);
 	s->index_q_rope = s->rope.key;
 	s->index_q_rope.heads = kIdxHeads;
 	s->index_q_rope.input_stride = s->index_q_rope.output_stride = kIdxWidth;
@@ -133,7 +133,7 @@ static SparkStatus Mistral4BindExpert(Mistral4State *state, const SparkStageRunn
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP, m) == SPARK_STATUS_OK )
+	if ( StageBindExpertMxfpFour(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
 	char sc_name[64];
 	snprintf(sc_name, sizeof(sc_name), "%s.scale", name);
@@ -244,18 +244,18 @@ static SparkStatus Mistral4Step(void *model, const SparkStageRunnerStep *step, S
 	{
 		const Mistral4Layer *l = &state->layers[i];
 		const bool is_nope = SparkMistral4IsNope(i) != 0u;
-		status = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
+		status = OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
 		SPARK_TRY(status, SparkDeviceLatentAttention(s, frame.queue, is_nope ? &state->nope_attn : &state->rope_attn,
 			is_nope ? &state->nope : &state->rope, &frame.t, &l->attn, l->kv_slot, &state->attention, state->normed, state->partial));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
+		SPARK_TRY(status, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(status, i == 0u
 			? SparkDeviceGatedFfn(s, frame.queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn, &state->ffn_scratch, state->normed, state->partial)
 			: Mistral4RoutedMlp(state, &frame, l));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	return status;
 }
@@ -288,7 +288,7 @@ static SparkStatus Mistral4KeepRows(void *model, const SparkStageRunnerStep *ste
 static const SparkDeviceStageSpec mistral4_device_spec = { sizeof(Mistral4State), 1u, Mistral4PreInit, Mistral4Shapes, Mistral4Configure,
 	0, Mistral4ScratchSlices, Mistral4AfterReserve, Mistral4BindWeights, 0, 0 };
 static SparkStatus Mistral4BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&mistral4_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&mistral4_device_spec, m, w, g); }
 
 static const uint32_t mistral4_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkMistral4DeviceStageModelAt, Mistral4, mistral4_1t, "sparkpipe_mistral4_device", "mistral-large-4",

@@ -98,10 +98,10 @@ static inline int32_t LmGroupedCommonC(LmWeightFormat fmt, const LmSkinnyArgumen
 		SparkGpuWord(a->input_dimension), SparkGpuWord(a->output_dimension), SparkGpuWord(a->output_row_stride), SparkGpuWord(a->output_column_offset),
 		SparkGpuWord((uint32_t)a->scale.group_stride_entries), SparkGpuWord((uint32_t)a->scale.row_group_stride_entries)
 	};
-	LmLinearSkl2CheckGroupedArgs(ga, 18u); return LinearSkl2LaunchArgs(LmLinearSkl2GroupedId(fmt), (a->output_dimension + 7u) / 8u, gy, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 18u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	LmCheckGroupedArgs(ga, 18u); return LinearSkl2LaunchArgs(LmSklGroupedId(fmt), (a->output_dimension + 7u) / 8u, gy, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 18u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline int32_t LmSkinnyLaunchSplitBf16(const LmSkinnyArguments *a, SparkGpuStream sm)
+static inline int32_t LmLaunchSplitBf(const LmSkinnyArguments *a, SparkGpuStream sm)
 {
 	LmWeightPrefetchNote(sm, a->weight, (uint64_t)a->output_dimension * (a->input_dimension / 8u) * LM_SKINNY_CHUNK_BYTES);
 	const uint32_t tile = a->rows <= 1u ? 1u : (a->rows <= 4u ? 4u : (a->rows <= 8u ? 8u : 16u)), gy = (a->rows + tile - 1u) / tile;
@@ -122,15 +122,15 @@ static inline int32_t LmSkinnyLaunchC(LmWeightFormat fmt, LmSkinnyArguments *a, 
 	int32_t st = LmSkinnyValidateC(fmt, a, any_rows); if ( st != LM_LAUNCH_OK ) return st;
 	if ( a->route_expert != 0 ) return LmGroupedCommonC(fmt, a, a->route_expert, a->route_packed_row, a->activation_packed != 0u ? 2u : 0u, a->pairs, a->top_k, sm);
 	if ( fmt == LM_FMT_BF16 && allow_split != 0u && a->output_dimension <= LM_SKINNY_SPLIT_MAX_OUTPUTS && a->input_dimension / m.skinny_elements >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES )
-		return LmSkinnyLaunchSplitBf16(a, sm);
+		return LmLaunchSplitBf(a, sm);
 	LmWeightPrefetchNote(sm, a->weight, (uint64_t)a->output_dimension * (a->input_dimension / m.skinny_elements) * LM_SKINNY_CHUNK_BYTES);
 	const SparkGpuArg ga[16] = {
 		SparkGpuArgP(a->weight), SparkGpuArgP(a->activation), SparkGpuArgP(a->output_bf16), SparkGpuArgP(a->output_f32), SparkGpuArgP(a->scale.data), SparkGpuArgP(a->scale.global_data),
 		SparkGpuArgP(a->skip_sequence_of_row), SparkGpuArgP(a->skip_context_length), SparkGpuArgP(a->skip_row_position), SparkGpuWord(a->skip_max_context),
 		SparkGpuWord(a->rows), SparkGpuWord(a->input_dimension), SparkGpuWord(a->output_dimension), SparkGpuWord(a->output_row_stride), SparkGpuWord(a->output_column_offset), SparkGpuWord((uint32_t)a->scale.row_group_stride_entries)
 	};
-	uint32_t tile = 4u, kid = LmLinearSkl2DenseId(fmt, a->rows, &tile);
-	LmLinearSkl2CheckDenseArgs(ga, 16u);
+	uint32_t tile = 4u, kid = LmSklDenseId(fmt, a->rows, &tile);
+	LmCheckDenseArgs(ga, 16u);
 	return LinearSkl2LaunchArgs(kid, (a->output_dimension + 7u) / 8u, (a->rows + tile - 1u) / tile, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
@@ -167,7 +167,7 @@ static inline int32_t LmSkinnyDenseSplitC(LmWeightFormat fmt, const void *w, con
 	LmSkinnyArguments a; if ( fmt != LM_FMT_BF16 || k / 8u < LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	memset(&a, 0, sizeof(a)); a.weight = (const uint8_t *)w; a.activation = act; a.output_bf16 = ob; a.output_f32 = of; a.scale = LmScaleTensorNone();
 	a.rows = r; a.input_dimension = k; a.output_dimension = n; a.output_row_stride = st != 0u ? st : n; a.output_column_offset = off;
-	int32_t err = LmSkinnyValidateC(LM_FMT_BF16, &a, any); return err != LM_LAUNCH_OK ? err : LmSkinnyLaunchSplitBf16(&a, sm);
+	int32_t err = LmSkinnyValidateC(LM_FMT_BF16, &a, any); return err != LM_LAUNCH_OK ? err : LmLaunchSplitBf(&a, sm);
 }
 
 static inline int32_t LmSkinnyExpertsC(LmWeightFormat fmt, const void *w, LmScaleTensor sc, const uint16_t *act, uint16_t *ob, const uint32_t *re, const uint32_t *rpr, uint32_t pairs, uint32_t top_k, uint32_t ap, uint32_t k, uint32_t n, SparkGpuStream sm)
@@ -219,8 +219,8 @@ static inline int32_t LmSkinnyDenseMultiC(LmWeightFormat fmt, const LmSkinnyDens
 			if ( i == sp && smax != 0u ) d.skip_mask |= 1u << i;
 		}
 		const SparkGpuArg ga[8] = { SparkGpuArgBuf(&d, (uint16_t)sizeof(d), 8u), SparkGpuArgP(act), SparkGpuArgP(ss), SparkGpuArgP(sc), SparkGpuArgP(sr), SparkGpuWord(smax), SparkGpuWord(r), SparkGpuWord(k) };
-		const uint32_t kid = LmLinearSkl2MultiId(fmt, r, &tile);
-		LmLinearSkl2CheckMultiArgs(ga, 8u);
+		const uint32_t kid = LmSklMultiId(fmt, r, &tile);
+		LmCheckMultiArgs(ga, 8u);
 		return LinearSkl2LaunchArgs(kid, blks, (r + tile - 1u) / tile, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 8u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 	for ( uint32_t i = 0u; i < cnt; i++ ) { int32_t st = LmSkinnyLaunchC(fmt, &p[i], sm, any, allow_split); if ( st != LM_LAUNCH_OK ) return st; }

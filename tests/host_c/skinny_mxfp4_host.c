@@ -35,7 +35,7 @@ static void HostDecoders(void)
 	uint32_t code;
 	for ( code = 0u; code < 16u; code++ )
 	{
-		const float decoded = SparkMathE2m1ToFloat(code);
+		const float decoded = MathEMFloat(code);
 		if ( (double)decoded != host_e2m1[code] || (signbit(decoded) != 0) != (signbit(host_e2m1[code]) != 0) )
 		{
 			fprintf(stderr, "FAIL e2m1 code %u decodes to %g, OCP MX value %g\n", code, (double)decoded, host_e2m1[code]);
@@ -44,14 +44,14 @@ static void HostDecoders(void)
 	}
 	for ( code = 0u; code < 255u; code++ )
 	{
-		const float decoded = SparkMathUe8m0ToFloat((uint8_t)code);
+		const float decoded = UeMFloat((uint8_t)code);
 		if ( (double)decoded != ldexp(1.0, (int)code - 127) )
 		{
 			fprintf(stderr, "FAIL ue8m0 code %u decodes to %g\n", code, (double)decoded);
 			exit(1);
 		}
 	}
-	if ( !isnan(SparkMathUe8m0ToFloat(0xffu)) )
+	if ( !isnan(UeMFloat(0xffu)) )
 	{
 		fprintf(stderr, "FAIL ue8m0 code 255 must decode to NaN\n");
 		exit(1);

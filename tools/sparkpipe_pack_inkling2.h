@@ -563,31 +563,31 @@ static bool ink_emit_attn_proj(const InkCtx *ctx, uint32_t l)
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wq_du.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.q_proj", l);
-	bool ok = SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h,
+	bool ok = SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h,
 		qh0 * hd, lh * hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wk_dv.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.k_proj", l);
-	ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h,
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h,
 		kvh0 * hd, lkvh * hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wv_dv.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.v_proj", l);
-	ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h,
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, kvw, h,
 		kvh0 * hd, lkvh * hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wr_du.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.r_proj", l);
-	ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn, rw, h,
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, rw, h,
 		qh0 * dr, lh * dr);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.gate_attn.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.gate_attn", l);
-	ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h,
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, qw, h,
 		qh0 * hd, lh * hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.attn_sink_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.sink_proj", l);
-	ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn, c->heads, h,
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn, c->heads, h,
 		qh0, lh);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.wo_ud.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.o_proj", l);
-	ok = ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h, qw,
+	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h, qw,
 		qh0 * hd, lh * hd);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.q_l2_clip.scale", l);
 	snprintf(dn, sizeof(dn), "layers.%u.attn.q_clip_scale", l);
@@ -622,7 +622,7 @@ static bool ink_emit_sconv(const InkCtx *ctx, uint32_t l, bool is_full)
 		ok = ink_emit_f32_cols(ctx, &ks);
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.weight_proj", l);
 		snprintf(dn, sizeof(dn), "layers.%u.attn.k_sconv_proj", l);
-		ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn,
+		ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
 			c->kv_heads * kc, h, kvh0 * kc, lkvh * kc);
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.v_sconv.static_w", l);
 		snprintf(dn, sizeof(dn), "layers.%u.attn.v_sconv_static", l);
@@ -630,7 +630,7 @@ static bool ink_emit_sconv(const InkCtx *ctx, uint32_t l, bool is_full)
 		ok = ok && ink_emit_f32_cols(ctx, &vs);
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.v_sconv.weight_proj", l);
 		snprintf(dn, sizeof(dn), "layers.%u.attn.v_sconv_proj", l);
-		ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn,
+		ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
 			c->kv_heads * kc, h, kvh0 * kc, lkvh * kc);
 	} else {
 		snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.weight", l);
@@ -663,17 +663,17 @@ static bool ink_emit_ctrl(const InkCtx *ctx, uint32_t l)
 		snprintf(sn, sizeof(sn),
 			"model.llm.layers.%u.controllers.%s.down_weight", l, k_src[ci]);
 		snprintf(dn, sizeof(dn), "layers.%u.ctrl.%s.down", l, k_dst[ci]);
-		ok = SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn,
+		ok = SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
 			c->gate_rank, 2u * h, 0u, c->gate_rank);
 		snprintf(sn, sizeof(sn),
 			"model.llm.layers.%u.controllers.%s.forget_weight", l, k_src[ci]);
 		snprintf(dn, sizeof(dn), "layers.%u.ctrl.%s.forget", l, k_dst[ci]);
-		ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn,
+		ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
 			h, c->gate_rank, 0u, h);
 		snprintf(sn, sizeof(sn),
 			"model.llm.layers.%u.controllers.%s.gain_weight", l, k_src[ci]);
 		snprintf(dn, sizeof(dn), "layers.%u.ctrl.%s.gain", l, k_dst[ci]);
-		ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn,
+		ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
 			h, c->gate_rank, 0u, h);
 	}
 	return ok;
@@ -695,7 +695,7 @@ static bool ink_emit_layer(const InkCtx *ctx, uint32_t l)
 	}
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.gate.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp.gate.weight", l);
-	ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, sn, dn,
+	ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, sn, dn,
 		c->experts, c->hidden, 0u, c->experts);
 	snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.gate.bias", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp.gate.bias", l);
@@ -734,9 +734,9 @@ static bool ink_pack_rank(const SpCheckpoint *ckpt, const SpInk2Cfg *c,
 		a->out_dir, a->pack_name, tp, rank);
 	w.payload_fp = fopen(w.payload_path, "wb");
 	bool ok = w.payload_fp != 0;
-	ok = ok && SpInk2EmitBf16RowSlice(&w, ckpt, "model.llm.embed.weight",
+	ok = ok && SpBfRowSlice(&w, ckpt, "model.llm.embed.weight",
 		"embed", c->vocab, h, rank * lv, lv);
-	ok = ok && SpInk2EmitBf16RowSlice(&w, ckpt, "model.llm.unembed.weight",
+	ok = ok && SpBfRowSlice(&w, ckpt, "model.llm.unembed.weight",
 		"head", c->vocab, h, rank * lv, lv);
 	ok = ok && SpREmitF(&w, ckpt, "model.llm.embed_norm.weight",
 		"embed_norm", h, 0u, h, 0u);

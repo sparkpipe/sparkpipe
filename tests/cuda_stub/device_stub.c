@@ -455,7 +455,7 @@ static void CudaHostHandleDrop(CUmemGenericAllocationHandle handle)
 	pthread_mutex_unlock(&cuda_host_handles_gate);
 }
 
-SparkStatus SparkDeviceBackendMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
+SparkStatus DeviceMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
 {
 	CUmemAllocationProp properties;
 	CUmemGenericAllocationHandle handle = 0;
@@ -989,7 +989,7 @@ SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAll
 	return(CudaEnqueueCallback(queue,&callback,"fill"));
 }
 
-SparkStatus SparkDeviceBackendQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
+SparkStatus DeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
 {
 	CudaCallback callback;
 	memset(&callback,0,sizeof(callback));
@@ -1184,7 +1184,7 @@ SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQu
 	return(CudaStatus(cudaEventRecord((cudaEvent_t)event->backend,CudaStream(queue)),"event_record",queue->owner));
 }
 
-SparkStatus SparkDeviceBackendQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
+SparkStatus DeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
 {
 	const unsigned int flags = queue->recording != 0 ? cudaEventWaitExternal : 0u;
 	return(CudaStatus(cudaStreamWaitEvent(CudaStream(queue),(cudaEvent_t)event->backend,flags),"queue_wait_event",queue->owner));
@@ -1572,7 +1572,7 @@ static CUtensorMapSwizzle CudaTensorMapSwizzle(uint32_t swizzle_bytes)
 	return(CU_TENSOR_MAP_SWIZZLE_NONE);
 }
 
-SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
+SparkStatus DeviceTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
 {
 	uint32_t index,axis;
 	for ( index = 0u; index < count; index++ )

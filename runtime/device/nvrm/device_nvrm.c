@@ -810,7 +810,7 @@ SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t cap
 	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"queue_capture",queue->owner,0,"only the owner of an adopted queue records it into a graph"));
 }
 
-SparkStatus SparkDeviceBackendQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
+SparkStatus DeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	SparkNvrmHostItem item;
@@ -887,7 +887,7 @@ SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQu
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceBackendQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
+SparkStatus DeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
 {
 	const NvrmEvent *nvrm = (const NvrmEvent *)event->backend;
 	NvrmQueue *waiter = (NvrmQueue *)queue->backend;
@@ -1035,7 +1035,7 @@ SparkStatus SparkNvrmKernelResources(const SparkDeviceKernel *kernel, uint32_t *
 	return(SPARK_STATUS_OK);
 }
 
-void SparkNvrmKernelSetOverlayIndex(SparkDeviceKernel *kernel, int32_t overlay_index)
+void NvrmKernelOverlayIndex(SparkDeviceKernel *kernel, int32_t overlay_index)
 {
 	NvrmKernel *nvrm = kernel != 0 ? (NvrmKernel *)kernel->backend : 0;
 	if ( nvrm != 0 )
@@ -1400,13 +1400,13 @@ SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *memory, int 
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceBackendMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
+SparkStatus DeviceMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
 {
 	uint32_t handle = 0u;
 	SparkStatus status;
 	if ( NvrmSharedAligned(bytes) == 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_create_host",owner,0,"host memory is created in whole 2 MiB granules"));
-	NVRM_TRY(SparkNvrmSystemAllocate(&nvrm_gpu,bytes,SparkNvrmWriteBackPageBytes(bytes),SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK,&handle,owner));
+	NVRM_TRY(SparkNvrmSystemAllocate(&nvrm_gpu,bytes,NvrmBackPageBytes(bytes),SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK,&handle,owner));
 	status = NvrmSharedAdd(handle,bytes,1u,memory,"memory_create_host");
 	if ( status != SPARK_STATUS_OK ) {
 		(void)SparkNvrmRmFree(&nvrm_gpu.rm,nvrm_gpu.device,handle,"free");
@@ -1495,7 +1495,7 @@ SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t byt
 	if ( status == SPARK_STATUS_OK && host != 0u && shared->host == 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"host access maps only host memory");
 	if ( status == SPARK_STATUS_OK && host != 0u )
-		status = SparkNvrmSystemMapToCpu(&nvrm_gpu,shared->handle,offset,bytes,(access & SPARK_DEVICE_ACCESS_HOST_WRITE) == 0u ? 1u : 0u,
+		status = NvrmSystemMapCpu(&nvrm_gpu,shared->handle,offset,bytes,(access & SPARK_DEVICE_ACCESS_HOST_WRITE) == 0u ? 1u : 0u,
 			(void *)(uintptr_t)address,&cpu_fd,"memory_map");
 	if ( status == SPARK_STATUS_OK && device != 0u ) {
 		status = SparkNvrmGpuMap(&nvrm_gpu,address,bytes,shared->handle,offset,(access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) == 0u ? 1u : 0u,"memory_map");
@@ -1994,7 +1994,7 @@ uint32_t SparkDeviceMapOnDevice(void)
 	return(1u);
 }
 
-SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
+SparkStatus DeviceTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
 {
 	(void)requests;
 	(void)count;

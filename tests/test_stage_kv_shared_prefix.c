@@ -245,7 +245,7 @@ static void TestBothEnginesMapOneWindow(void)
 	assert(ENGINE_A.binding.kv_shared.mapped_count == ENGINE_A.binding.kv_shared.chunk_count && ENGINE_B.binding.kv_shared.mapped_count == ENGINE_B.binding.kv_shared.chunk_count);
 	assert(ENGINE_A.binding.physical_page_count == TEST_PHYSICAL && ENGINE_A.binding.region_layer_stride_bytes[1] == (uint64_t)(TEST_PHYSICAL + TEST_WINDOW_PAGES) * TEST_LAYER_BYTES);
 	assert(SparkStageKvPageCount(&ENGINE_A.binding) == TEST_PHYSICAL + TEST_WINDOW_PAGES);
-	assert(SparkWeightdServerKvPoolCount(TestKvServer) == 3u);
+	assert(WeightdServerKvPool(TestKvServer) == 3u);
 	printf("two engines of one layout map one weightd window after their private pages, in every region and every layer, with distinct holders; the addressable page count drivers bound their KV views with covers the window\n");
 }
 
@@ -349,7 +349,7 @@ int main(void)
 	TestSecondEngineServesThePublishedPrefix();
 	EngineClose(&ENGINE_B);
 	EngineClose(&ENGINE_A);
-	assert(SparkWeightdServerKvPoolCount(TestKvServer) >= 2u);
+	assert(WeightdServerKvPool(TestKvServer) >= 2u);
 	TestKvServerFinish();
 	TestNoWindowKeepsPrefixesPrivate();
 	TestTooSmallWindowRefusesTheBinding();

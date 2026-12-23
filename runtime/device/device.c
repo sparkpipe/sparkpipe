@@ -654,7 +654,7 @@ SparkStatus SparkDeviceMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_
 	status = DeviceSharedReady("memory_create_host",owner);
 	if ( status == SPARK_STATUS_OK && (device_properties.properties & SPARK_DEVICE_PROPERTY_HOST_MEMORY_SHARE) == 0u )
 		status = DeviceHostShareRefused("memory_create_host",owner);
-	return(status != SPARK_STATUS_OK ? status : SparkDeviceBackendMemoryCreateHost(memory,bytes,owner));
+	return(status != SPARK_STATUS_OK ? status : DeviceMemoryCreateHost(memory,bytes,owner));
 }
 
 SparkStatus SparkDeviceMemoryCreate(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
@@ -1269,10 +1269,10 @@ SparkStatus SparkDeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHos
 		node.context = context;
 		status = DeviceRecorded(queue,&node,"host_callback");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
-			status = DeviceCaptured(queue,SparkDeviceBackendQueueHostCallback(queue,function,context));
+			status = DeviceCaptured(queue,DeviceQueueHostCallback(queue,function,context));
 	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
-		status = SparkDeviceBackendQueueHostCallback(queue,function,context);
+		status = DeviceQueueHostCallback(queue,function,context);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
 	}
@@ -1437,10 +1437,10 @@ SparkStatus SparkDeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent 
 		node.event = event;
 		status = DeviceRecorded(queue,&node,"queue_wait_event");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
-			status = DeviceCaptured(queue,SparkDeviceBackendQueueWaitEvent(queue,event));
+			status = DeviceCaptured(queue,DeviceQueueWaitEvent(queue,event));
 	} else if ( status == SPARK_STATUS_OK && event->recorded != 0u ) {
 		queue->submitted++;
-		status = SparkDeviceBackendQueueWaitEvent(queue,event);
+		status = DeviceQueueWaitEvent(queue,event);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
 		else
@@ -2288,7 +2288,7 @@ SparkStatus SparkDeviceTensorMapEncode(const SparkDeviceTensorMapRequest *reques
 	if ( status == SPARK_STATUS_OK && (device_properties.properties & SPARK_DEVICE_PROPERTY_TENSOR_MAPS) == 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"tensor_map",owner,0,"this device has no tensor maps");
 	if ( status == SPARK_STATUS_OK && (on_device = SparkDeviceMapOnDevice()) == 0u )
-		status = SparkDeviceBackendTensorMapEncode(requests,count,maps,owner);
+		status = DeviceTensorMapEncode(requests,count,maps,owner);
 	pthread_mutex_unlock(&device_mutex);
 	if ( status == SPARK_STATUS_OK && on_device != 0u )
 		status = DeviceTensorMapBuild(requests,count,maps,owner);

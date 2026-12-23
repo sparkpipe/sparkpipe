@@ -269,7 +269,7 @@ static SparkStatus SparkModelResidentdBuildConfiguration(const SparkModelResiden
 	return(SPARK_STATUS_OK);
 }
 
-static const char *SparkModelResidentdKvFilesystemRefusal(const char *partition) {
+static const char *ResidentdKvFilesystemRefusal(const char *partition) {
 #if defined(__linux__)
 	static const struct { int64_t magic; const char *name; } refused[] = {
 		{ 0x01021994L,"tmpfs" },{ (int64_t)0x858458f6L,"ramfs" },{ 0x6969L,"nfs" },{ 0x00c36400L,"ceph" },
@@ -291,7 +291,7 @@ static const char *SparkModelResidentdKvFilesystemRefusal(const char *partition)
 	return(0);
 }
 
-static SparkStatus SparkModelResidentdValidateKvPartition(const SparkModelResidentdConfiguration *configuration) {
+static SparkStatus ResidentdValidateKvPartition(const SparkModelResidentdConfiguration *configuration) {
 	struct stat partition,directory;
 	struct statvfs space;
 	const char *refusal;
@@ -299,7 +299,7 @@ static SparkStatus SparkModelResidentdValidateKvPartition(const SparkModelReside
 		fprintf(stderr,"model_residentd: kv_partition %s is not a directory\n",configuration->kv_partition != 0 ? configuration->kv_partition : "(missing)");
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	refusal = SparkModelResidentdKvFilesystemRefusal(configuration->kv_partition);
+	refusal = ResidentdKvFilesystemRefusal(configuration->kv_partition);
 	if ( refusal != 0 ) {
 		fprintf(stderr,"model_residentd: kv_partition %s is on a %s filesystem; KV spill and snapshots need a local block device\n",configuration->kv_partition,refusal);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -332,7 +332,7 @@ static SparkStatus SparkModelResidentdValidateDirectories(const SparkModelReside
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	if ( configuration->kv_snapshot_directory != 0 && !SparkPathRealDirectoryTree(configuration->kv_snapshot_directory) ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	return(SparkModelResidentdValidateKvPartition(configuration));
+	return(ResidentdValidateKvPartition(configuration));
 }
 
 static SparkStatus SparkModelResidentdTransportContract(const char *mode, uint32_t *capabilities, const char **module_id, SparkModelResidentdMemoryMode *memory_mode) {
@@ -352,7 +352,7 @@ static int32_t SparkModelResidentdSetNonblocking(int32_t fd) {
 	return(flags < 0 || fcntl(fd,F_SETFL,flags | O_NONBLOCK) != 0 ? -1 : 0);
 }
 
-static SparkStatus SparkModelResidentdOpenWakePipe(SparkModelResidentdRuntime *runtime) {
+static SparkStatus ResidentdOpenWakePipe(SparkModelResidentdRuntime *runtime) {
 	int32_t fds[2];
 	if ( pipe(fds) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if ( SparkModelResidentdSetNonblocking(fds[0]) != 0 || SparkModelResidentdSetNonblocking(fds[1]) != 0 ) {
@@ -362,7 +362,7 @@ static SparkStatus SparkModelResidentdOpenWakePipe(SparkModelResidentdRuntime *r
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdOpenUnixListenSocket(SparkModelResidentdRuntime *runtime, const char *socket_path) {
+static SparkStatus ResidentdUnixListenSocket(SparkModelResidentdRuntime *runtime, const char *socket_path) {
 	struct sockaddr_un address;
 	struct stat existing;
 	int32_t fd;
@@ -382,7 +382,7 @@ static SparkStatus SparkModelResidentdOpenUnixListenSocket(SparkModelResidentdRu
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdBindTcpAddress(SparkModelResidentdRuntime *runtime, int32_t family, int32_t socktype,
+static SparkStatus ResidentdBindTcpAddress(SparkModelResidentdRuntime *runtime, int32_t family, int32_t socktype,
 	int32_t protocol, const struct sockaddr *address, socklen_t address_length) {
 	int32_t enabled = 1,fd = socket(family,socktype,protocol);
 	if ( fd < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -393,14 +393,14 @@ static SparkStatus SparkModelResidentdBindTcpAddress(SparkModelResidentdRuntime 
 	close(fd); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
 
-static SparkStatus SparkModelResidentdOpenTcpListenSocket(SparkModelResidentdRuntime *runtime, const char *listen_address, uint32_t listen_port) {
+static SparkStatus ResidentdTcpListenSocket(SparkModelResidentdRuntime *runtime, const char *listen_address, uint32_t listen_port) {
 	struct sockaddr_in numeric;
 	struct addrinfo hints,*addresses,*address;
 	char service[16];
 	SparkStatus status;
 	memset(&numeric,0,sizeof(numeric)); numeric.sin_family = AF_INET; numeric.sin_port = htons((uint16_t)listen_port);
 	if ( inet_pton(AF_INET,listen_address,&numeric.sin_addr) == 1 )
-		return(SparkModelResidentdBindTcpAddress(runtime,AF_INET,SOCK_STREAM,IPPROTO_TCP,(const struct sockaddr *)&numeric,(socklen_t)sizeof(numeric)));
+		return(ResidentdBindTcpAddress(runtime,AF_INET,SOCK_STREAM,IPPROTO_TCP,(const struct sockaddr *)&numeric,(socklen_t)sizeof(numeric)));
 	if ( snprintf(service,sizeof(service),"%u",listen_port) < 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&hints,0,sizeof(hints)); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; hints.ai_protocol = IPPROTO_TCP; hints.ai_flags = AI_NUMERICSERV;
 	addresses = 0; {
@@ -413,17 +413,17 @@ static SparkStatus SparkModelResidentdOpenTcpListenSocket(SparkModelResidentdRun
 	if ( addresses == 0 ) SPARK_FAIL(SPARK_STATUS_ROUTE_NOT_FOUND);
 	status = SPARK_STATUS_IO_ERROR;
 	for (address=addresses; address!=0 && status!=SPARK_STATUS_OK; address=address->ai_next)
-		status = SparkModelResidentdBindTcpAddress(runtime,address->ai_family,address->ai_socktype,address->ai_protocol,address->ai_addr,(socklen_t)address->ai_addrlen);
+		status = ResidentdBindTcpAddress(runtime,address->ai_family,address->ai_socktype,address->ai_protocol,address->ai_addr,(socklen_t)address->ai_addrlen);
 	freeaddrinfo(addresses); SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdOpenControlListener(SparkModelResidentdRuntime *runtime, const SparkModelResidentdConfiguration *configuration) {
+static SparkStatus ResidentdOpenControlListener(SparkModelResidentdRuntime *runtime, const SparkModelResidentdConfiguration *configuration) {
 	SparkStatus status;
 	if ( configuration->socket_path != 0 ) {
-		status = SparkModelResidentdOpenUnixListenSocket(runtime,configuration->socket_path);
+		status = ResidentdUnixListenSocket(runtime,configuration->socket_path);
 		if ( status == SPARK_STATUS_OK ) runtime->control_endpoint_kind = SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX;
 	} else {
-		status = SparkModelResidentdOpenTcpListenSocket(runtime,configuration->listen_address,configuration->listen_port);
+		status = ResidentdTcpListenSocket(runtime,configuration->listen_address,configuration->listen_port);
 		if ( status == SPARK_STATUS_OK ) runtime->control_endpoint_kind = SPARK_MODEL_RESIDENT_ENDPOINT_KIND_TCP;
 	}
 	SPARK_RETURN(status);
@@ -472,14 +472,14 @@ static SparkStatus SparkModelResidentdAllocateCuda(SparkModelResidentdRuntime *r
 	SparkGpuError error;
 	uint32_t index;
 	int32_t least_priority = 0,greatest_priority = 0;
-	runtime->memory_mode = memory_mode; error = SparkGpuDeviceGetStreamPriorityRange(&least_priority,&greatest_priority);
+	runtime->memory_mode = memory_mode; error = GpuStreamPriorityRange(&least_priority,&greatest_priority);
 	if ( error == SPARK_GPU_SUCCESS ) error = SparkGpuStreamCreateWithPriority(&runtime->execution_stream,SPARK_GPU_STREAM_NON_BLOCKING,greatest_priority);
 	if ( error != SPARK_GPU_SUCCESS ) {
 		fprintf(stderr,"model_residentd cuda_stream_create stream=execution rank=%u stage=%u cuda_error=%d detail=%s\n",
 			runtime->rank_plan.rank_index,runtime->rank_plan.stage_index,(int32_t)error,SparkGpuGetErrorString(error));
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	error = SparkGpuStreamCreateWithFlags(&runtime->transport_stream,SPARK_GPU_STREAM_NON_BLOCKING);
+	error = GpuStreamCreateFlags(&runtime->transport_stream,SPARK_GPU_STREAM_NON_BLOCKING);
 	if ( error != SPARK_GPU_SUCCESS ) {
 		fprintf(stderr,"model_residentd cuda_stream_create stream=transport rank=%u stage=%u cuda_error=%d detail=%s\n",
 			runtime->rank_plan.rank_index,runtime->rank_plan.stage_index,(int32_t)error,SparkGpuGetErrorString(error));
@@ -499,14 +499,14 @@ static uint32_t ResidentdResidentdMaximumU(uint32_t left,uint32_t right) {
 	return(left > right ? left : right);
 }
 
-static SparkStatus SparkModelResidentdAllocateHostStorage(SparkModelResidentdRuntime *runtime) {
+static SparkStatus ResidentdAllocateHostStorage(SparkModelResidentdRuntime *runtime) {
 	const SparkModelServingAdapterDescriptor *descriptor;
 	uint32_t completion_bytes,index,output_bytes,submit_bytes;
 	size_t bytes;
 	SparkStatus status;
-	descriptor = runtime->adapter_library.adapter_interface.descriptor; status = SparkModelResidentIpcCalculateSubmitCapacity(&runtime->runtime_limits,&submit_bytes);
+	descriptor = runtime->adapter_library.adapter_interface.descriptor; status = IpcIpcSubmitCapacity(&runtime->runtime_limits,&submit_bytes);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentIpcCalculateCompletionBytes(SparkModelServingAdapterCompletionTokenCapacity(descriptor),SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES,&completion_bytes);
+		status = IpcIpcCompletionBytes(SparkModelServingAdapterCompletionTokenCapacity(descriptor),SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES,&completion_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	runtime->route_capacity = runtime->runtime_limits.max_inflight_submission_count; runtime->route_message_capacity = submit_bytes;
 	runtime->client.input_capacity = ResidentdResidentdMaximumU(submit_bytes,SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
@@ -550,7 +550,7 @@ static SparkModelResidentdRoute *SparkModelResidentdFindRoute(SparkModelResident
 	return(0);
 }
 
-static uint32_t SparkModelResidentdSequenceSlotMatches(const SparkModelResidentdSequenceSlot *slot, const SparkModelServingLane *lane) {
+static uint32_t ResidentdSequenceSlotMatches(const SparkModelResidentdSequenceSlot *slot, const SparkModelServingLane *lane) {
 	return(slot->bound != 0u && slot->request_id == lane->request_id && slot->request_generation == lane->request_generation && slot->sequence_id == lane->sequence_id ? 1u : 0u);
 }
 
@@ -561,14 +561,14 @@ static SparkStatus SparkModelResidentdValidatePersistentSlot(SparkModelResidentd
 	if ( SparkModelServingWorkKindUsesRows(route->submission.work_kind) == 0u ) {
 		if ( slot->bound == 0u && route->submission.work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ) return(SPARK_STATUS_OK);
 		if ( slot->bound == 0u ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-		if ( SparkModelResidentdSequenceSlotMatches(slot,lane) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( ResidentdSequenceSlotMatches(slot,lane) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		return(SPARK_STATUS_OK);
 	}
-	if ( slot->bound == 0u || SparkModelResidentdSequenceSlotMatches(slot,lane) != 0u ) return(SPARK_STATUS_OK);
+	if ( slot->bound == 0u || ResidentdSequenceSlotMatches(slot,lane) != 0u ) return(SPARK_STATUS_OK);
 	SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 }
 
-static void SparkModelResidentdReportSlotOwner(const SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route,uint32_t slot) {
+static void ResidentdReportSlotOwner(const SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route,uint32_t slot) {
 	static uint64_t reported_ns;
 	const SparkModelResidentdRoute *owner;
 	uint64_t now_ns;
@@ -587,7 +587,7 @@ static SparkStatus SparkModelResidentdClaimResidentSlotsLocked(SparkModelResiden
 	for (lane=0u; lane<route->submission.active_sequence_count; lane++) {
 		slot = route->submission.lanes[lane].resident_sequence_slot;
 		if ( slot >= runtime->runtime_limits.resident_sequence_capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		if ( runtime->sequence_slots[slot].active_owner != 0u ) { SparkModelResidentdReportSlotOwner(runtime,route,slot); SPARK_FAIL(SPARK_STATUS_BUSY); }
+		if ( runtime->sequence_slots[slot].active_owner != 0u ) { ResidentdReportSlotOwner(runtime,route,slot); SPARK_FAIL(SPARK_STATUS_BUSY); }
 		status = SparkModelResidentdValidatePersistentSlot(runtime,route,lane);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
@@ -611,7 +611,7 @@ static SparkStatus SparkModelResidentdReleaseResidentSlotsLocked(SparkModelResid
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelResidentdSettleRanSlotsLocked(SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route) {
+static void ResidentdRanSlotsLocked(SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route) {
 	SparkModelResidentdSequenceSlot *slot;
 	const SparkModelServingLane *lane;
 	uint32_t index,owner = route->slot_index + 1u;
@@ -625,7 +625,7 @@ static void SparkModelResidentdSettleRanSlotsLocked(SparkModelResidentdRuntime *
 	}
 }
 
-static void SparkModelResidentdDropClaimsLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route) {
+static void ResidentdDropClaimsLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route) {
 	uint32_t lane,owner,slot;
 	owner = route->slot_index + 1u;
 	for (lane=0u; route->resident_slots_claimed != 0u && lane<route->submission.active_sequence_count; lane++) {
@@ -636,7 +636,7 @@ static void SparkModelResidentdDropClaimsLocked(SparkModelResidentdRuntime *runt
 	route->resident_slots_claimed = 0u;
 }
 
-static SparkStatus SparkModelResidentdCompleteContinuationLease(SparkModelResidentdRuntime *runtime,
+static SparkStatus ResidentdCompleteContinuationLease(SparkModelResidentdRuntime *runtime,
 	SparkModelResidentdRoute *route, uint32_t lane_index, SparkModelResidentdSequenceSlot *slot) {
 	const SparkModelServingLane *lane = &route->submission.lanes[lane_index];
 	SparkStatus status;
@@ -684,7 +684,7 @@ static SparkStatus SparkModelResidentdCompleteResidentSlotsLocked(SparkModelResi
 		if ( route->completion.status != SPARK_STATUS_OK && route->submission.work_kind != SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
 			SparkModelContinuationLeaseInvalidate(&slot->lease);
 		else if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) != 0u ) {
-			status = SparkModelResidentdCompleteContinuationLease(runtime,route,lane_index,slot);
+			status = ResidentdCompleteContinuationLease(runtime,route,lane_index,slot);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
 		slot->active_owner = 0u;
@@ -709,7 +709,7 @@ static SparkStatus SparkModelResidentdEnqueueCommittedLocked(SparkModelResidentd
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t SparkModelResidentdEarlierRouteUncommittedLocked(const SparkModelResidentdRuntime *runtime, const SparkModelResidentdRoute *route) {
+static uint32_t ResidentdRouteUncommittedLocked(const SparkModelResidentdRuntime *runtime, const SparkModelResidentdRoute *route) {
 	const SparkModelResidentdRoute *other;
 	uint32_t index;
 	for (index=0u; index<runtime->route_capacity; index++) {
@@ -740,7 +740,7 @@ static SparkStatus SparkModelResidentdRemoveCommittedLocked(SparkModelResidentdR
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdDeactivateRouteLocked(SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route) {
+static SparkStatus ResidentdDeactivateRouteLocked(SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route) {
 	SparkStatus status;
 	status = SparkModelResidentdRemoveCommittedLocked(runtime,route);
 	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdReleaseResidentSlotsLocked(runtime,route);
@@ -748,12 +748,12 @@ static SparkStatus SparkModelResidentdDeactivateRouteLocked(SparkModelResidentdR
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdFailRouteLocked(SparkModelResidentdRoute *route,SparkStatus status,uint32_t delivered) {
+static SparkStatus ResidentdFailRouteLocked(SparkModelResidentdRoute *route,SparkStatus status,uint32_t delivered) {
 	if ( route->state != SPARK_MODEL_RESIDENTD_ROUTE_FAILED ) route->failure_status = (uint32_t)(status != SPARK_STATUS_OK ? status : SPARK_STATUS_INTERNAL_ERROR);
 	route->failure_delivered |= delivered; route->state = SPARK_MODEL_RESIDENTD_ROUTE_FAILED; SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdQueueRawLocked(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
+static SparkStatus ResidentdQueueRawLocked(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
 	SparkModelResidentdOutput *output;
 	uint32_t index;
 	if ( message == 0 || message_bytes == 0u || message_bytes > runtime->client.output_message_capacity || runtime->client.output_count >= runtime->client.output_capacity )
@@ -763,7 +763,7 @@ static SparkStatus SparkModelResidentdQueueRawLocked(SparkModelResidentdRuntime 
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdQueueStatusCompletionLocked(SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route,SparkStatus completion_status) {
+static SparkStatus ResidentdStatusCompletionLocked(SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route,SparkStatus completion_status) {
 	SparkModelResidentdOutput *output;
 	SparkModelServingCompletion completion;
 	uint32_t index,message_bytes;
@@ -779,7 +779,7 @@ static SparkStatus SparkModelResidentdQueueStatusCompletionLocked(SparkModelResi
 	index = (runtime->client.output_head + runtime->client.output_count) %
 		runtime->client.output_capacity;
 	output = &runtime->client.output[index];
-	status = SparkModelResidentIpcEncodeCompletion(&completion,route->message_id, output->message,runtime->client.output_message_capacity,&message_bytes);
+	status = IpcIpcEncodeCompletion(&completion,route->message_id, output->message,runtime->client.output_message_capacity,&message_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	output->message_bytes = message_bytes; output->sent_bytes = 0u; runtime->client.output_count++;
 	return(SPARK_STATUS_OK);
@@ -790,12 +790,12 @@ static SparkStatus SparkModelResidentdQueueDeadlineCompletionLocked(SparkModelRe
 	if ( route->deadline_completion_queued != 0u || route->abandoned != 0u || runtime->client.fd < 0 || route->client_generation != runtime->client.generation )
 		return(SPARK_STATUS_OK);
 	if ( route->result_queued == 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	status = SparkModelResidentdQueueStatusCompletionLocked(runtime,route,SPARK_STATUS_IO_ERROR);
+	status = ResidentdStatusCompletionLocked(runtime,route,SPARK_STATUS_IO_ERROR);
 	if ( status == SPARK_STATUS_OK ) route->deadline_completion_queued = 1u;
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdExpireTransportRouteLocked(SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route, uint32_t wait_state) {
+static SparkStatus ResidentdTransportRouteLocked(SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route, uint32_t wait_state) {
 	uint64_t now;
 	if ( route->deadline_expired == 0u ) {
 		if ( route->submission.deadline_time_ns == 0u ) return(SPARK_STATUS_OK);
@@ -807,30 +807,30 @@ static SparkStatus SparkModelResidentdExpireTransportRouteLocked(SparkModelResid
 	return(SparkModelResidentdQueueDeadlineCompletionLocked(runtime,route));
 }
 
-static SparkStatus SparkModelResidentdQueueCompletionLocked(SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route) {
+static SparkStatus ResidentdQueueCompletionLocked(SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route) {
 	SparkModelResidentdOutput *output;
 	uint32_t index,message_bytes;
 	SparkStatus status;
 	if ( runtime->client.output_count >= runtime->client.output_capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	index = (runtime->client.output_head + runtime->client.output_count) % runtime->client.output_capacity; output = &runtime->client.output[index];
-	status = SparkModelResidentIpcEncodeCompletion(&route->completion,route->message_id,output->message,runtime->client.output_message_capacity,&message_bytes);
+	status = IpcIpcEncodeCompletion(&route->completion,route->message_id,output->message,runtime->client.output_message_capacity,&message_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkModelResidentdCompleteResidentSlotsLocked(runtime,route);
 	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"ROUTE-SLOTS-UNSETTLED id=%llu kind=%u status=%s — releasing the route's claims and failing its completion\n",(uint64_t)route->submission_id,route->submission.work_kind,SparkStatusToString(status));
-		SparkModelResidentdDropClaimsLocked(runtime,route);
+		ResidentdDropClaimsLocked(runtime,route);
 		memset(route->completion.token_ids,0,(size_t)(route->completion.token_count < SPARK_MODEL_SERVING_ADAPTER_MAX_OUTPUT_TOKEN_COUNT ?
 			route->completion.token_count : SPARK_MODEL_SERVING_ADAPTER_MAX_OUTPUT_TOKEN_COUNT) * sizeof(route->completion.token_ids[0]));
 		route->completion.status = (uint32_t)status; route->completion.completion_flags = 0u; route->completion.accepted_token_count = 0u;
 		route->completion.token_count = 0u; route->completion.tokens_per_sequence = 0u;
-		status = SparkModelResidentIpcEncodeCompletion(&route->completion,route->message_id,output->message,runtime->client.output_message_capacity,&message_bytes);
+		status = IpcIpcEncodeCompletion(&route->completion,route->message_id,output->message,runtime->client.output_message_capacity,&message_bytes);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	output->message_bytes = message_bytes; output->sent_bytes = 0u; runtime->client.output_count++; route->active = 0u; route->state = SPARK_MODEL_RESIDENTD_ROUTE_IDLE;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdValidateRouteCompletion(const SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route,const SparkModelServingCompletion *completion,uint32_t *failure_reason) {
+static SparkStatus ResidentdValidateRouteCompletion(const SparkModelResidentdRuntime *runtime,const SparkModelResidentdRoute *route,const SparkModelServingCompletion *completion,uint32_t *failure_reason) {
 	const SparkModelServingAdapterDescriptor *descriptor = runtime->adapter_library.adapter_interface.descriptor;
 	SparkStatus status;
 	*failure_reason = SPARK_MODEL_RESIDENTD_FAILURE_COMPLETION_RESIDENCY;
@@ -847,7 +847,7 @@ static SparkStatus SparkModelResidentdValidateRouteCompletion(const SparkModelRe
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelResidentdAcceptCompletionLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,const SparkModelServingCompletion *completion) {
+static void ResidentdAcceptCompletionLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,const SparkModelServingCompletion *completion) {
 	uint64_t completed_time_ns;
 	SparkModelServingCompletionCopy(&route->completion,completion); route->driver_completed = 1u; completed_time_ns = SparkMonotonicNs();
 	route->completed_time_ns = completed_time_ns;
@@ -872,14 +872,14 @@ static void SparkModelResidentdCompletion(void *completion_context,const SparkMo
 		pthread_mutex_unlock(&runtime->mutex);
 		return;
 	}
-	status = SparkModelResidentdValidateRouteCompletion(runtime,route,completion,&failure_reason);
-	if ( status == SPARK_STATUS_OK ) SparkModelResidentdAcceptCompletionLocked(runtime,route,completion);
+	status = ResidentdValidateRouteCompletion(runtime,route,completion,&failure_reason);
+	if ( status == SPARK_STATUS_OK ) ResidentdAcceptCompletionLocked(runtime,route,completion);
 	else if ( failure_reason == SPARK_MODEL_RESIDENTD_FAILURE_COMPLETION_STATUS ) {
 		SparkModelServingCompletionCopy(&route->completion,completion); route->completion.accepted_token_count = 0u;
 		route->state = SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION;
 	} else {
 		fprintf(stderr,"COMPLETION-REJECTED id=%llu kind=%u reason=%u completion_status=%u status=%s — failing the route\n",(uint64_t)route->submission_id,route->submission.work_kind,failure_reason,completion->status,SparkStatusToString(status));
-		(void)SparkModelResidentdFailRouteLocked(route,status,0u);
+		(void)ResidentdFailRouteLocked(route,status,0u);
 	}
 	pthread_mutex_unlock(&runtime->mutex); SparkModelResidentdWake(runtime);
 }
@@ -901,7 +901,7 @@ static SparkStatus SparkModelResidentdInitializeAdapter(SparkModelResidentdRunti
 	return(runtime->adapter_library.adapter_interface.initialize(&adapter_configuration,&runtime->adapter_state));
 }
 
-static SparkStatus SparkModelResidentdReadAdapterLimits(SparkModelResidentdRuntime *runtime) {
+static SparkStatus ResidentdReadAdapterLimits(SparkModelResidentdRuntime *runtime) {
 	SparkModelServingAdapterSnapshot snapshot;
 	SparkStatus status;
 	memset(&snapshot,0,sizeof(snapshot));
@@ -935,7 +935,7 @@ static SparkStatus SparkModelResidentdInitializeLimits(SparkModelResidentdRuntim
 	return(SparkModelServingAdapterValidateRuntimeLimits(runtime->adapter_library.adapter_interface.descriptor,&runtime->runtime_limits));
 }
 
-static SparkStatus SparkModelResidentdBuildRankPlan(SparkModelResidentdRuntime *runtime,
+static SparkStatus ResidentdResidentdBuildRank(SparkModelResidentdRuntime *runtime,
 	const SparkModelResidentdConfiguration *configuration, uint32_t transport_capabilities, const char *transport_module_id) {
 	const SparkModelServingAdapterDescriptor *descriptor;
 	const SparkModelResidentDeploymentNode *next,*previous;
@@ -997,7 +997,7 @@ static SparkStatus SparkModelResidentdInitializePlan(SparkModelResidentdRuntime 
 			status = SparkModelResidentdTransportContract(configuration->transport_mode,transport_capabilities,transport_module_id,memory_mode);
 	}
 	if ( status == SPARK_STATUS_OK ) {
-		runtime->initialize_phase = "rank_plan"; status = SparkModelResidentdBuildRankPlan(runtime,configuration,*transport_capabilities,*transport_module_id);
+		runtime->initialize_phase = "rank_plan"; status = ResidentdResidentdBuildRank(runtime,configuration,*transport_capabilities,*transport_module_id);
 	}
 	if ( status == SPARK_STATUS_OK ) {
 		runtime->initialize_phase = "transport_load";
@@ -1014,12 +1014,12 @@ static SparkStatus SparkModelResidentdInitializeResources(SparkModelResidentdRun
 	SparkStatus status;
 	status = SPARK_STATUS_OK;
 	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "transport_open"; status = SparkModelResidentdOpenTransports(runtime,transport_capabilities); }
-	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "host_storage"; status = SparkModelResidentdAllocateHostStorage(runtime); }
+	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "host_storage"; status = ResidentdAllocateHostStorage(runtime); }
 	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "cuda_storage"; status = SparkModelResidentdAllocateCuda(runtime,memory_mode); }
-	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "wake_pipe"; status = SparkModelResidentdOpenWakePipe(runtime); }
+	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "wake_pipe"; status = ResidentdOpenWakePipe(runtime); }
 	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "adapter_initialize"; status = SparkModelResidentdInitializeAdapter(runtime,configuration); }
-	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "adapter_limits"; status = SparkModelResidentdReadAdapterLimits(runtime); }
-	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "control_listener"; status = SparkModelResidentdOpenControlListener(runtime,configuration); }
+	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "adapter_limits"; status = ResidentdReadAdapterLimits(runtime); }
+	if ( status == SPARK_STATUS_OK ) { runtime->initialize_phase = "control_listener"; status = ResidentdOpenControlListener(runtime,configuration); }
 	SPARK_RETURN(status);
 }
 
@@ -1034,7 +1034,7 @@ static SparkStatus SparkModelResidentdInitialize(SparkModelResidentdRuntime *run
 	SPARK_RETURN(status);
 }
 
-static void SparkModelResidentdCloseClientLocked(SparkModelResidentdRuntime *runtime) {
+static void ResidentdCloseClientLocked(SparkModelResidentdRuntime *runtime) {
 	uint32_t index,live_lease;
 	live_lease = 0u;
 	if ( runtime->sequence_slots != 0 )
@@ -1056,16 +1056,16 @@ static void SparkModelResidentdCloseClientLocked(SparkModelResidentdRuntime *run
 		}
 }
 
-static void SparkModelResidentdRequestSessionResetLocked(SparkModelResidentdRuntime *runtime,uint64_t submission_id,SparkStatus status) {
+static void ResidentdSessionResetLocked(SparkModelResidentdRuntime *runtime,uint64_t submission_id,SparkStatus status) {
 	runtime->session_reset_count++;
 	fprintf(stderr,"model_residentd session_reset rank=%u submission=%llu abort=%s resets=%llu: the driver's cache state for this route is unknown, so the rank drops its client and resets every lane before the next hello instead of restarting\n",
 		runtime->rank_plan.rank_index,(uint64_t)submission_id,SparkStatusToString(status),(uint64_t)runtime->session_reset_count);
-	SparkModelResidentdCloseClientLocked(runtime); runtime->client.generation += 1u;
+	ResidentdCloseClientLocked(runtime); runtime->client.generation += 1u;
 	if ( runtime->client.generation == 0u ) runtime->client.generation = 1u;
 	runtime->client.pending_client_reset = runtime->client.generation;
 }
 
-static SparkStatus SparkModelResidentdAbortPreparedRoutes(SparkModelResidentdRuntime *runtime) {
+static SparkStatus ResidentdAbortPreparedRoutes(SparkModelResidentdRuntime *runtime) {
 	SparkModelResidentdRoute *route;
 	SparkStatus status;
 	uint32_t index;
@@ -1076,12 +1076,12 @@ static SparkStatus SparkModelResidentdAbortPreparedRoutes(SparkModelResidentdRun
 		status = SparkModelServingAdapterResolvePrefetch(&runtime->adapter_library.adapter_interface,runtime->adapter_state,
 			&route->submission,SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
 			pthread_mutex_lock(&runtime->mutex); if ( status == SPARK_STATUS_OK ) {
-			route->prepared_cache = 0u; status = SparkModelResidentdDeactivateRouteLocked(runtime,route);
+			route->prepared_cache = 0u; status = ResidentdDeactivateRouteLocked(runtime,route);
 		} else if ( status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING )
 			route->state = SPARK_MODEL_RESIDENTD_ROUTE_RESERVED;
 		else {
-			route->prepared_cache = 0u; (void)SparkModelResidentdFailRouteLocked(route,status,1u);
-			SparkModelResidentdRequestSessionResetLocked(runtime,route->submission_id,status);
+			route->prepared_cache = 0u; (void)ResidentdFailRouteLocked(route,status,1u);
+			ResidentdSessionResetLocked(runtime,route->submission_id,status);
 		}
 		pthread_mutex_unlock(&runtime->mutex);
 	}
@@ -1090,8 +1090,8 @@ static SparkStatus SparkModelResidentdAbortPreparedRoutes(SparkModelResidentdRun
 
 static void SparkModelResidentdCloseClient(SparkModelResidentdRuntime *runtime) {
 	SparkStatus status;
-	pthread_mutex_lock(&runtime->mutex); SparkModelResidentdCloseClientLocked(runtime); pthread_mutex_unlock(&runtime->mutex);
-	status = SparkModelResidentdAbortPreparedRoutes(runtime);
+	pthread_mutex_lock(&runtime->mutex); ResidentdCloseClientLocked(runtime); pthread_mutex_unlock(&runtime->mutex);
+	status = ResidentdAbortPreparedRoutes(runtime);
 	if ( status != SPARK_STATUS_OK ) atomic_store(&runtime->failed_status,status);
 }
 
@@ -1270,11 +1270,11 @@ static SparkStatus SparkModelResidentdFinishHello(SparkModelResidentdRuntime *ru
 	SparkModelResidentIpcHelloAck ack;
 	SparkStatus status;
 	if ( runtime->client.hello_message_id == 0u || runtime->client.pending_client_reset != 0u || runtime->client.fd < 0 ) return(SPARK_STATUS_OK);
-	status = SparkModelResidentIpcInitializeHelloAck(&ack, runtime->client.hello_message_id,SPARK_STATUS_OK,
+	status = IpcInitializeHelloAck(&ack, runtime->client.hello_message_id,SPARK_STATUS_OK,
 		runtime->rank_plan.rank_index,runtime->rank_plan.stage_index, runtime->client.generation,runtime->client.session_epoch,
 		runtime->adapter_library.adapter_interface.descriptor,&runtime->runtime_limits, runtime->adapter_max_sequence_positions);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	pthread_mutex_lock(&runtime->mutex); ack.submission_id_floor = runtime->submission_id_floor; status = SparkModelResidentdQueueRawLocked(runtime,&ack,sizeof(ack));
+	pthread_mutex_lock(&runtime->mutex); ack.submission_id_floor = runtime->submission_id_floor; status = ResidentdQueueRawLocked(runtime,&ack,sizeof(ack));
 	if ( status == SPARK_STATUS_OK ) {
 		runtime->client.hello_complete = 1u; runtime->client.last_message_id = runtime->client.hello_message_id; runtime->client.hello_message_id = 0u;
 	}
@@ -1283,7 +1283,7 @@ static SparkStatus SparkModelResidentdFinishHello(SparkModelResidentdRuntime *ru
 
 static SparkStatus SparkModelResidentdProcessHello(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
 	const SparkModelResidentIpcHello *hello = message;
-	SparkStatus status = SparkModelResidentIpcValidateHello(hello,message_bytes, runtime->rank_plan.rank_index,runtime->rank_plan.stage_index,
+	SparkStatus status = IpcIpcValidateHello(hello,message_bytes, runtime->rank_plan.rank_index,runtime->rank_plan.stage_index,
 		runtime->adapter_library.adapter_interface.descriptor);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	runtime->client.session_epoch = hello->session_epoch; runtime->client.hello_message_id = hello->header.message_id;
@@ -1294,7 +1294,7 @@ static SparkStatus SparkModelResidentdAdoptCandidate(SparkModelResidentdRuntime 
 	SparkStatus status;
 	int32_t fd = runtime->candidate_fd;
 	runtime->candidate_fd = -1;
-	status = SparkModelResidentIpcValidateHello(hello, SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES,runtime->rank_plan.rank_index,
+	status = IpcIpcValidateHello(hello, SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES,runtime->rank_plan.rank_index,
 		runtime->rank_plan.stage_index, runtime->adapter_library.adapter_interface.descriptor);
 		if ( status != SPARK_STATUS_OK ) { close(fd); SPARK_RETURN(status);
 	}
@@ -1302,7 +1302,7 @@ static SparkStatus SparkModelResidentdAdoptCandidate(SparkModelResidentdRuntime 
 		SparkModelResidentIpcHelloAck ack;
 		fprintf(stderr,"model_residentd client_rejected status=BUSY rank=%u owner_session=%llu candidate_session=%llu; stop the owning API before reconnecting\n",
 			runtime->rank_plan.rank_index, (uint64_t)runtime->client.session_epoch, (uint64_t)hello->session_epoch);
-		status = SparkModelResidentIpcInitializeHelloAck(&ack, hello->header.message_id,SPARK_STATUS_BUSY,
+		status = IpcInitializeHelloAck(&ack, hello->header.message_id,SPARK_STATUS_BUSY,
 			runtime->rank_plan.rank_index,runtime->rank_plan.stage_index, runtime->client.generation,hello->session_epoch,
 			runtime->adapter_library.adapter_interface.descriptor,&runtime->runtime_limits, runtime->adapter_max_sequence_positions);
 		if ( status == SPARK_STATUS_OK && SparkIoSend(fd,&ack,sizeof(ack)) != sizeof(ack) )
@@ -1348,12 +1348,12 @@ static void SparkModelResidentdReadCandidate(SparkModelResidentdRuntime *runtime
 	(void)SparkModelResidentdAdoptCandidate(runtime, (const SparkModelResidentIpcHello *)runtime->candidate_input); runtime->candidate_input_bytes = 0u;
 }
 
-static SparkStatus SparkModelResidentdQueueSubmitResult(SparkModelResidentdRuntime *runtime,
+static SparkStatus ResidentdQueueSubmitResult(SparkModelResidentdRuntime *runtime,
 	uint64_t message_id, uint64_t submission_id, SparkStatus submit_status, SparkModelResidentdRoute *route) {
 	SparkModelResidentIpcSubmitResult result;
 	SparkStatus status;
-	status = SparkModelResidentIpcInitializeSubmitResult(&result,message_id,submission_id,submit_status);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdQueueRawLocked(runtime,&result,sizeof(result));
+	status = IpcInitializeSubmitResult(&result,message_id,submission_id,submit_status);
+	if ( status == SPARK_STATUS_OK ) status = ResidentdQueueRawLocked(runtime,&result,sizeof(result));
 	if ( route != 0 && submit_status == SPARK_STATUS_OK && status == SPARK_STATUS_OK ) route->result_queued = 1u;
 #ifdef DEBUG
 	{
@@ -1399,7 +1399,7 @@ static SparkStatus SparkModelResidentdProcessSubmission(SparkModelResidentdRunti
 #ifdef DEBUG
 	fprintf(stderr,"SUBMIT-ARRIVED id=%llu bytes=%u\n", (uint64_t)(message_bytes >= 24u ? wire->submission_id : 0ull), (uint32_t)message_bytes);
 #endif
-	status = SparkModelResidentIpcDecodeSubmission(message,message_bytes,&submission); decoded_ns = SparkMonotonicNs(); decoded = status == SPARK_STATUS_OK ? 1u : 0u;
+	status = SparkModelIpcDecodeSubmission(message,message_bytes,&submission); decoded_ns = SparkMonotonicNs(); decoded = status == SPARK_STATUS_OK ? 1u : 0u;
 	if ( status == SPARK_STATUS_OK && (runtime->client.hello_complete == 0u || runtime->client.pending_client_reset != 0u) ) status = SPARK_STATUS_BUSY;
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelRuntimeSubmissionPrevalidated(runtime->adapter_library.adapter_interface.descriptor,&runtime->runtime_limits,&submission);
@@ -1434,13 +1434,13 @@ static SparkStatus SparkModelResidentdProcessSubmission(SparkModelResidentdRunti
 		SparkModelResidentdLogSubmission("SUBMISSION-REJECTED",&submission,status);
 	pthread_mutex_lock(&runtime->mutex);
 	if ( route != 0 && status != SPARK_STATUS_OK ) {
-		if ( resolution_status == SPARK_STATUS_OK ) cleanup_status = SparkModelResidentdDeactivateRouteLocked(runtime, route);
+		if ( resolution_status == SPARK_STATUS_OK ) cleanup_status = ResidentdDeactivateRouteLocked(runtime, route);
 		else {
-			route->prepared_cache |= cache_prepared; (void)SparkModelResidentdFailRouteLocked(route,status,0u); cleanup_status = SPARK_STATUS_OK;
+			route->prepared_cache |= cache_prepared; (void)ResidentdFailRouteLocked(route,status,0u); cleanup_status = SPARK_STATUS_OK;
 		}
 		if ( cleanup_status != SPARK_STATUS_OK ) status = cleanup_status;
 	}
-	queue_status = SparkModelResidentdQueueSubmitResult(runtime,wire->header.message_id,wire->submission_id,status,route);
+	queue_status = ResidentdQueueSubmitResult(runtime,wire->header.message_id,wire->submission_id,status,route);
 	if ( queue_status == SPARK_STATUS_OK && route != 0 && route->active != 0u && route->state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED ) route->failure_delivered = 1u;
 	if ( queue_status == SPARK_STATUS_OK && status == SPARK_STATUS_OK ) {
 		runtime->client.last_submission_id = submission.submission_id;
@@ -1452,15 +1452,15 @@ static SparkStatus SparkModelResidentdProcessSubmission(SparkModelResidentdRunti
 			resolution_status = SparkModelServingAdapterResolvePrefetch(&runtime->adapter_library.adapter_interface,
 				runtime->adapter_state,&route->submission, SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
 				pthread_mutex_lock(&runtime->mutex);
-		if ( resolution_status == SPARK_STATUS_OK ) cleanup_status = SparkModelResidentdDeactivateRouteLocked(runtime, route);
-		else { (void)SparkModelResidentdFailRouteLocked(route,queue_status,0u); cleanup_status = resolution_status; }
+		if ( resolution_status == SPARK_STATUS_OK ) cleanup_status = ResidentdDeactivateRouteLocked(runtime, route);
+		else { (void)ResidentdFailRouteLocked(route,queue_status,0u); cleanup_status = resolution_status; }
 		pthread_mutex_unlock(&runtime->mutex);
 		if ( cleanup_status != SPARK_STATUS_OK ) SPARK_RETURN(cleanup_status);
 	}
 	SPARK_RETURN(queue_status);
 }
 
-static SparkStatus SparkModelResidentdValidateContinuationLease(const SparkModelResidentdRuntime *runtime,
+static SparkStatus ResidentdValidateContinuationLease(const SparkModelResidentdRuntime *runtime,
 	const SparkModelResidentIpcSubmit *wire, const SparkModelServingSubmission *submission) {
 	const SparkModelResidentdSequenceSlot *slot;
 	const SparkModelServingLane *lane;
@@ -1472,7 +1472,7 @@ static SparkStatus SparkModelResidentdValidateContinuationLease(const SparkModel
 	if ( wire->client_generation != runtime->client.generation ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	for (lane_index=0u; lane_index<submission->active_sequence_count; lane_index++) {
 		lane = &submission->lanes[lane_index]; slot = &runtime->sequence_slots[lane->resident_sequence_slot];
-		if ( SparkModelResidentdSequenceSlotMatches(slot,lane) == 0u ) {
+		if ( ResidentdSequenceSlotMatches(slot,lane) == 0u ) {
 			fprintf(stderr,"model_residentd slot_mismatch slot=%u bound=%u slot_req=%llu slot_gen=%llu slot_seq=%llu lane_req=%llu lane_gen=%llu lane_seq=%llu pos=%llu\n",
 				(uint32_t)lane->resident_sequence_slot,(uint32_t)slot->bound, (uint64_t)slot->request_id,(uint64_t)slot->request_generation,
 				(uint64_t)slot->sequence_id, (uint64_t)lane->request_id,(uint64_t)lane->request_generation,
@@ -1495,13 +1495,13 @@ static SparkStatus SparkModelResidentdProcessContinuation(SparkModelResidentdRun
 	SparkModelServingSubmission submission;
 	SparkModelResidentdRoute *route;
 	SparkStatus cleanup_status,status;
-	wire = (const SparkModelResidentIpcSubmit *)message; status = SparkModelResidentIpcDecodeSubmission(message,message_bytes, &submission);
+	wire = (const SparkModelResidentIpcSubmit *)message; status = SparkModelIpcDecodeSubmission(message,message_bytes, &submission);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelRuntimeSubmissionPrevalidated(
 			runtime->adapter_library.adapter_interface.descriptor, &runtime->runtime_limits,&submission);
 	if ( status == SPARK_STATUS_OK && submission.submission_id <= runtime->client.last_submission_id ) status = SPARK_STATUS_INVALID_ARGUMENT;
 	pthread_mutex_lock(&runtime->mutex);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdValidateContinuationLease(runtime,wire, &submission);
+	if ( status == SPARK_STATUS_OK ) status = ResidentdValidateContinuationLease(runtime,wire, &submission);
 	route = status == SPARK_STATUS_OK ? SparkModelResidentdReserveRoute(runtime, &submission,wire->header.message_id) : 0; pthread_mutex_unlock(&runtime->mutex);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( route == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
@@ -1510,18 +1510,18 @@ static SparkStatus SparkModelResidentdProcessContinuation(SparkModelResidentdRun
 		route->state = SPARK_MODEL_RESIDENTD_ROUTE_CONTINUATION_PREPARING; runtime->client.last_submission_id = submission.submission_id;
 		if ( submission.submission_id > runtime->submission_id_floor ) runtime->submission_id_floor = submission.submission_id;
 	} else {
-		cleanup_status = SparkModelResidentdDeactivateRouteLocked(runtime,route);
+		cleanup_status = ResidentdDeactivateRouteLocked(runtime,route);
 		if ( cleanup_status != SPARK_STATUS_OK ) status = cleanup_status;
 	}
 	pthread_mutex_unlock(&runtime->mutex); SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdProcessTokenContinuation(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
+static SparkStatus ResidentdProcessTokenContinuation(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
 	const SparkModelResidentIpcContinueToken *tokens;
 	const SparkModelResidentdSequenceSlot *slot;
 	uint32_t expanded_bytes,lane,token_count;
 	SparkStatus status;
-	status = SparkModelResidentIpcTokenContinuationTokens(message,message_bytes,&tokens,&token_count);
+	status = IpcTokenContinuationTokens(message,message_bytes,&tokens,&token_count);
 	if ( status == SPARK_STATUS_OK && token_count > runtime->runtime_limits.max_active_sequence_count ) status = SPARK_STATUS_CAPACITY_EXCEEDED;
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pthread_mutex_lock(&runtime->mutex);
@@ -1537,7 +1537,7 @@ static SparkStatus SparkModelResidentdProcessTokenContinuation(SparkModelResiden
 	}
 	pthread_mutex_unlock(&runtime->mutex);
 	if ( status == SPARK_STATUS_OK )
-		status = SparkModelResidentIpcExpandTokenContinuation(message,message_bytes,runtime->continued_lanes,
+		status = IpcExpandTokenContinuation(message,message_bytes,runtime->continued_lanes,
 			runtime->expanded_message,runtime->route_message_capacity,&expanded_bytes);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	return(SparkModelResidentdProcessContinuation(runtime,runtime->expanded_message,expanded_bytes));
@@ -1547,7 +1547,7 @@ static SparkStatus SparkModelResidentdProcessSpans(SparkModelResidentdRuntime *r
 	const SparkModelResidentIpcHeader *header = (const SparkModelResidentIpcHeader *)message;
 	uint32_t expanded_bytes;
 	SparkStatus status;
-	status = SparkModelResidentIpcExpandSpans(message,message_bytes,runtime->expanded_message,runtime->route_message_capacity,&expanded_bytes);
+	status = IpcIpcExpandSpans(message,message_bytes,runtime->expanded_message,runtime->route_message_capacity,&expanded_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_SPANS )
 		return(SparkModelResidentdProcessContinuation(runtime,runtime->expanded_message,expanded_bytes));
@@ -1559,7 +1559,7 @@ static SparkStatus SparkModelResidentdProcessDecision(SparkModelResidentdRuntime
 	SparkModelResidentIpcDecisionResult result;
 	SparkStatus queue_status,status;
 	uint32_t resolution,slot_index;
-	status = SparkModelResidentIpcValidateDecision(decision,message_bytes);
+	status = IpcIpcValidateDecision(decision,message_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pthread_mutex_lock(&runtime->mutex); route = SparkModelResidentdFindRoute(runtime,decision->submission_id);
 	if ( route == 0 ) status = SPARK_STATUS_NOT_FOUND;
@@ -1586,39 +1586,39 @@ static SparkStatus SparkModelResidentdProcessDecision(SparkModelResidentdRuntime
 			status = SparkModelResidentdEnqueueCommittedLocked(runtime,route);
 			if ( status == SPARK_STATUS_OK ) route->state = route->ready_state;
 			else
-				(void)SparkModelResidentdFailRouteLocked(route,status,0u);
+				(void)ResidentdFailRouteLocked(route,status,0u);
 		} else
-			status = SparkModelResidentdDeactivateRouteLocked(runtime,route);
+			status = ResidentdDeactivateRouteLocked(runtime,route);
 	} else if ( slot_index != UINT32_MAX && route->active != 0u && route->state == SPARK_MODEL_RESIDENTD_ROUTE_RESOLVING )
-		(void)SparkModelResidentdFailRouteLocked(route,status,0u);
+		(void)ResidentdFailRouteLocked(route,status,0u);
 	queue_status = SparkModelResidentIpcInitializeDecisionResult(&result,decision,status);
-	if ( queue_status == SPARK_STATUS_OK ) queue_status = SparkModelResidentdQueueRawLocked(runtime,&result,sizeof(result));
+	if ( queue_status == SPARK_STATUS_OK ) queue_status = ResidentdQueueRawLocked(runtime,&result,sizeof(result));
 	if ( queue_status == SPARK_STATUS_OK && slot_index != UINT32_MAX && route->active != 0u && route->state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED )
 		route->failure_delivered = 1u;
 	pthread_mutex_unlock(&runtime->mutex); SPARK_RETURN(queue_status);
 }
 
-static SparkStatus SparkModelResidentdProcessStatusRequest(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
+static SparkStatus ResidentdProcessStatusRequest(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
 	SparkModelServingAdapterSnapshot snapshot;
 	SparkModelResidentIpcStatusReport report;
 	SparkStatus status,snapshot_status;
-	status = SparkModelResidentIpcValidateHeader((const SparkModelResidentIpcHeader *)message,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_STATUS_REQUEST,SPARK_MODEL_RESIDENT_IPC_STATUS_REQUEST_BYTES);
+	status = IpcIpcValidateHeader((const SparkModelResidentIpcHeader *)message,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_STATUS_REQUEST,SPARK_MODEL_RESIDENT_IPC_STATUS_REQUEST_BYTES);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	memset(&snapshot,0,sizeof(snapshot));
 	snapshot_status = runtime->adapter_state != 0 && runtime->adapter_library.adapter_interface.snapshot != 0 ?
 		runtime->adapter_library.adapter_interface.snapshot(runtime->adapter_state,&snapshot) : SPARK_STATUS_UNSUPPORTED;
 	if ( snapshot_status != SPARK_STATUS_OK ) memset(&snapshot,0,sizeof(snapshot));
-	status = SparkModelResidentIpcInitializeStatusReport(&report,(const SparkModelResidentIpcStatusRequest *)message,snapshot_status,runtime->client.generation,
+	status = IpcInitializeStatusReport(&report,(const SparkModelResidentIpcStatusRequest *)message,snapshot_status,runtime->client.generation,
 		runtime->rank_plan.rank_index,runtime->rank_plan.stage_index,(uint32_t)getpid(),&snapshot);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	pthread_mutex_lock(&runtime->mutex); status = SparkModelResidentdQueueRawLocked(runtime,&report,sizeof(report)); pthread_mutex_unlock(&runtime->mutex);
+	pthread_mutex_lock(&runtime->mutex); status = ResidentdQueueRawLocked(runtime,&report,sizeof(report)); pthread_mutex_unlock(&runtime->mutex);
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdProcessCacheHint(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
+static SparkStatus ResidentdProcessCacheHint(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
 	const SparkModelResidentIpcCacheHint *hint = (const SparkModelResidentIpcCacheHint *)message;
 	SparkStatus status;
-	status = SparkModelResidentIpcValidateCacheHint(message,message_bytes);
+	status = IpcValidateCacheHint(message,message_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	runtime->cache_hint_count++;
 	if ( runtime->adapter_state == 0 || runtime->adapter_library.adapter_interface.cache_hint == 0 ) {
@@ -1634,20 +1634,20 @@ static SparkStatus SparkModelResidentdProcessCacheHint(SparkModelResidentdRuntim
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdProcessCacheProbe(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
+static SparkStatus ResidentdProcessCacheProbe(SparkModelResidentdRuntime *runtime, const void *message, uint32_t message_bytes) {
 	const SparkModelResidentIpcCacheProbe *request = (const SparkModelResidentIpcCacheProbe *)message;
 	SparkModelResidentIpcCacheProbeReport report;
 	SparkModelServingCacheProbe probe;
 	SparkStatus status,probe_status;
-	status = SparkModelResidentIpcValidateCacheProbe(message,message_bytes);
+	status = IpcValidateCacheProbe(message,message_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	memset(&probe,0,sizeof(probe));
 	probe_status = runtime->adapter_state != 0 && runtime->adapter_library.adapter_interface.cache_probe != 0 ?
 		runtime->adapter_library.adapter_interface.cache_probe(runtime->adapter_state,&request->identity,request->token_count,&probe) : SPARK_STATUS_UNSUPPORTED;
 	if ( probe_status != SPARK_STATUS_OK ) memset(&probe,0,sizeof(probe));
-	status = SparkModelResidentIpcInitializeCacheProbeReport(&report,request,probe_status,runtime->rank_plan.rank_index,&probe);
+	status = IpcCacheProbeReport(&report,request,probe_status,runtime->rank_plan.rank_index,&probe);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	pthread_mutex_lock(&runtime->mutex); status = SparkModelResidentdQueueRawLocked(runtime,&report,sizeof(report)); pthread_mutex_unlock(&runtime->mutex);
+	pthread_mutex_lock(&runtime->mutex); status = ResidentdQueueRawLocked(runtime,&report,sizeof(report)); pthread_mutex_unlock(&runtime->mutex);
 	SPARK_RETURN(status);
 }
 
@@ -1657,17 +1657,17 @@ static SparkStatus SparkModelResidentdProcessMessage(SparkModelResidentdRuntime 
 	if ( message == 0 || message_bytes < SPARK_MODEL_RESIDENT_IPC_HEADER_BYTES ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	header = (const SparkModelResidentIpcHeader *)message;
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_HELLO ) {
-		status = SparkModelResidentIpcValidateHeader(header,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_HELLO,SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
+		status = IpcIpcValidateHeader(header,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_HELLO,SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		status = runtime->client.hello_complete == 0u ? SparkModelResidentdProcessHello(runtime,message,message_bytes) : SPARK_STATUS_DUPLICATE;
 		if ( status == SPARK_STATUS_OK ) runtime->client.last_message_id = header->message_id;
 		SPARK_RETURN(status);
 	}
 	if ( runtime->client.hello_complete == 0u || header->message_id <= runtime->client.last_message_id ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	if ( SparkModelResidentIpcIsSubmissionKind(header->kind) != 0u ) {
-		status = SparkModelResidentIpcValidateHeader(header,message_bytes,header->kind,SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES);
+	if ( IpcIsSubmissionKind(header->kind) != 0u ) {
+		status = IpcIpcValidateHeader(header,message_bytes,header->kind,SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-		if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_TOKENS ) status = SparkModelResidentdProcessTokenContinuation(runtime,message, message_bytes);
+		if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_TOKENS ) status = ResidentdProcessTokenContinuation(runtime,message, message_bytes);
 		else if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE_SPANS || header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_SPANS )
 			status = SparkModelResidentdProcessSpans(runtime,message, message_bytes);
 		else if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE )
@@ -1677,11 +1677,11 @@ static SparkStatus SparkModelResidentdProcessMessage(SparkModelResidentdRuntime 
 	} else if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_DECISION )
 		status = SparkModelResidentdProcessDecision(runtime,(const SparkModelResidentIpcDecision *)message,message_bytes);
 	else if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_STATUS_REQUEST )
-		status = SparkModelResidentdProcessStatusRequest(runtime,message,message_bytes);
+		status = ResidentdProcessStatusRequest(runtime,message,message_bytes);
 	else if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_HINT )
-		status = SparkModelResidentdProcessCacheHint(runtime,message,message_bytes);
+		status = ResidentdProcessCacheHint(runtime,message,message_bytes);
 	else if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE )
-		status = SparkModelResidentdProcessCacheProbe(runtime,message,message_bytes);
+		status = ResidentdProcessCacheProbe(runtime,message,message_bytes);
 	else
 		status = SPARK_STATUS_UNSUPPORTED;
 	if ( status == SPARK_STATUS_OK ) runtime->client.last_message_id = header->message_id;
@@ -1715,13 +1715,13 @@ static SparkStatus SparkModelResidentdReadClient(SparkModelResidentdRuntime *run
 			}
 			if ( bytes_read < 0 && errno != EAGAIN && errno != EWOULDBLOCK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			if ( bytes_read < 0 ) return(SPARK_STATUS_OK);
-			SparkModelResidentArmQuickAck(runtime->client.fd); runtime->client.input_bytes += (uint32_t)bytes_read; runtime->client.last_activity_ns = SparkMonotonicNs();
+			ArmArmQuickAck(runtime->client.fd); runtime->client.input_bytes += (uint32_t)bytes_read; runtime->client.last_activity_ns = SparkMonotonicNs();
 			drained = (uint32_t)bytes_read < requested ? 1u : 0u;
 			continue;
 		}
 		header = (SparkModelResidentIpcHeader *)runtime->client.input; message_bytes = runtime->client.target_bytes; generation = runtime->client.generation;
 		status = SparkModelResidentdProcessMessage(runtime,runtime->client.input,message_bytes);
-		if ( status == SPARK_STATUS_OK && SparkModelResidentIpcIsSubmissionKind(header->kind) != 0u )
+		if ( status == SPARK_STATUS_OK && IpcIsSubmissionKind(header->kind) != 0u )
 			*submission_processed_out = 1u;
 		if ( runtime->client.fd < 0 || runtime->client.generation != generation ) return(status);
 		runtime->client.input_bytes -= message_bytes;
@@ -1778,7 +1778,7 @@ static SparkStatus SparkModelResidentdWriteClient(SparkModelResidentdRuntime *ru
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t SparkModelResidentdTransportCompletionMatches(const SparkHiddenTransportCompletion *completion, const SparkHiddenTransportPacket *packet) {
+static uint32_t ResidentdTransportCompletionMatches(const SparkHiddenTransportCompletion *completion, const SparkHiddenTransportPacket *packet) {
 	uint64_t transfer_bytes;
 	if ( completion == 0 || packet == 0 ) return(0u);
 	transfer_bytes = (uint64_t)packet->active_sequence_count * ((uint64_t)packet->bytes_per_sequence + packet->sideband_bytes_per_sequence);
@@ -1791,7 +1791,7 @@ static SparkStatus SparkModelResidentdFinishRoute(SparkModelResidentdRuntime *ru
 	pthread_mutex_lock(&runtime->mutex);
 	if ( route->active == 0u || route->state != SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION ) status = SPARK_STATUS_OK;
 	else if ( route->prepared_cache != 0u || route->committed_fifo_queued != 0u ) {
-		(void)SparkModelResidentdFailRouteLocked(route,
+		(void)ResidentdFailRouteLocked(route,
 			route->completion.status != (uint32_t)SPARK_STATUS_OK ? (SparkStatus)route->completion.status : SPARK_STATUS_IO_ERROR, route->deadline_completion_queued);
 		wake = 1u; status = SPARK_STATUS_OK;
 	} else if ( route->deadline_expired != 0u ) {
@@ -1802,14 +1802,14 @@ static SparkStatus SparkModelResidentdFinishRoute(SparkModelResidentdRuntime *ru
 		else if ( status == SPARK_STATUS_OK )
 			status = SparkModelResidentdReleaseResidentSlotsLocked(runtime,route);
 		if ( status == SPARK_STATUS_OK && (route->deadline_completion_queued != 0u || route->abandoned != 0u || runtime->client.fd < 0 || route->client_generation != runtime->client.generation) )
-			status = SparkModelResidentdDeactivateRouteLocked(runtime,route);
+			status = ResidentdDeactivateRouteLocked(runtime,route);
 	} else if ( route->abandoned != 0u || runtime->client.fd < 0 || route->client_generation != runtime->client.generation ) {
 		status = SparkModelResidentdCompleteResidentSlotsLocked(runtime,route);
-		if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdDeactivateRouteLocked(runtime,route);
+		if ( status == SPARK_STATUS_OK ) status = ResidentdDeactivateRouteLocked(runtime,route);
 	} else if ( route->result_queued == 0u )
 		status = SPARK_STATUS_INTERNAL_ERROR;
 	else {
-		status = SparkModelResidentdQueueCompletionLocked(runtime,route);
+		status = ResidentdQueueCompletionLocked(runtime,route);
 		if ( status == SPARK_STATUS_CAPACITY_EXCEEDED ) status = SPARK_STATUS_OK;
 	}
 	pthread_mutex_unlock(&runtime->mutex);
@@ -1825,18 +1825,18 @@ static SparkStatus SparkModelResidentdApplyTransportCompletionLocked(SparkModelR
 	matched = 0; state = input != 0u ? SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT : SPARK_MODEL_RESIDENTD_ROUTE_WAIT_OUTPUT;
 	for (index=0u; index<runtime->route_capacity; index++) {
 		route = &runtime->routes[index]; packet = input != 0u ? &route->input_packet : &route->output_packet;
-		if ( route->active != 0u && route->state == state && SparkModelResidentdTransportCompletionMatches(completion,packet) != 0u ) {
+		if ( route->active != 0u && route->state == state && ResidentdTransportCompletionMatches(completion,packet) != 0u ) {
 			if ( matched != 0 ) SPARK_FAIL(SPARK_STATUS_DUPLICATE);
 			matched = route;
 		}
 	}
 	if ( matched == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	if ( matched->transport_cancelled == 0u && matched->deadline_expired == 0u ) {
-		SparkStatus deadline_status = SparkModelResidentdExpireTransportRouteLocked(runtime,matched,state);
+		SparkStatus deadline_status = ResidentdTransportRouteLocked(runtime,matched,state);
 		if ( deadline_status != SPARK_STATUS_OK && deadline_status != SPARK_STATUS_CAPACITY_EXCEEDED ) SPARK_RETURN(deadline_status);
 	}
 	if ( matched->transport_cancelled != 0u || matched->deadline_expired != 0u ) {
-		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ) (void)SparkModelResidentdFailRouteLocked(matched,SPARK_STATUS_IO_ERROR,matched->deadline_completion_queued);
+		if ( state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ) (void)ResidentdFailRouteLocked(matched,SPARK_STATUS_IO_ERROR,matched->deadline_completion_queued);
 		else
 			matched->state = SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION;
 		return(SPARK_STATUS_OK);
@@ -1867,7 +1867,7 @@ static SparkStatus SparkModelResidentdSubmitAdapter(SparkModelResidentdRuntime *
 	pthread_mutex_lock(&runtime->mutex);
 	if ( route->active == 0u || route->state != SPARK_MODEL_RESIDENTD_ROUTE_READY_ADAPTER ) { pthread_mutex_unlock(&runtime->mutex); return(SPARK_STATUS_OK); }
 	if ( (runtime->committed_fifo_head != 0u && runtime->committed_fifo_head != route->slot_index + 1u) ||
-		SparkModelResidentdEarlierRouteUncommittedLocked(runtime,route) != 0u ) { pthread_mutex_unlock(&runtime->mutex); return(SPARK_STATUS_OK);
+		ResidentdRouteUncommittedLocked(runtime,route) != 0u ) { pthread_mutex_unlock(&runtime->mutex); return(SPARK_STATUS_OK);
 	}
 	if ( runtime->committed_fifo_head == 0u && route->committed_fifo_queued != 0u ) { pthread_mutex_unlock(&runtime->mutex); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	route->state = SPARK_MODEL_RESIDENTD_ROUTE_WAIT_ADAPTER; route->adapter_submit_time_ns = SparkMonotonicNs();
@@ -1900,10 +1900,10 @@ static SparkStatus SparkModelResidentdCommitContinuation(SparkModelResidentdRunt
 	if ( route->active == 0u || route->state != SPARK_MODEL_RESIDENTD_ROUTE_CONTINUATION_PREPARING || route->client_generation != runtime->client.generation )
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK ) { route->prepared_cache = 0u; status = SparkModelResidentdEnqueueCommittedLocked(runtime,route); }
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdQueueSubmitResult(runtime,route->message_id, route->submission_id,SPARK_STATUS_OK,route);
+	if ( status == SPARK_STATUS_OK ) status = ResidentdQueueSubmitResult(runtime,route->message_id, route->submission_id,SPARK_STATUS_OK,route);
 	if ( status == SPARK_STATUS_OK ) route->state = route->ready_state;
 	else
-		status = SparkModelResidentdFailRouteLocked(route,status,0u);
+		status = ResidentdFailRouteLocked(route,status,0u);
 	pthread_mutex_unlock(&runtime->mutex); SPARK_RETURN(status);
 }
 
@@ -1918,7 +1918,7 @@ static SparkStatus SparkModelResidentdPrepareContinuation(SparkModelResidentdRun
 	if ( status == SPARK_STATUS_BUSY ) SPARK_RETURN(status);
 	if ( status != SPARK_STATUS_OK ) {
 		SparkModelResidentdLogSubmission("CONTINUATION-REJECTED",&route->submission,status); pthread_mutex_lock(&runtime->mutex);
-		status = SparkModelResidentdFailRouteLocked(route,status,0u); pthread_mutex_unlock(&runtime->mutex); SPARK_RETURN(status);
+		status = ResidentdFailRouteLocked(route,status,0u); pthread_mutex_unlock(&runtime->mutex); SPARK_RETURN(status);
 	}
 	route->prepared_cache = 1u;
 	return(SparkModelResidentdCommitContinuation(runtime,route));
@@ -1944,31 +1944,31 @@ static SparkStatus SparkModelResidentdPostTransport(SparkModelResidentdRuntime *
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdQueueFailureLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route) {
+static SparkStatus ResidentdQueueFailureLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route) {
 	SparkStatus status;
 	if ( route->failure_delivered != 0u || route->deadline_completion_queued != 0u || route->abandoned != 0u || runtime->client.fd < 0 || route->client_generation != runtime->client.generation )
 		return(SPARK_STATUS_OK);
-	status = route->result_queued == 0u ? SparkModelResidentdQueueSubmitResult(runtime,route->message_id,route->submission_id,(SparkStatus)route->failure_status,0) : SparkModelResidentdQueueStatusCompletionLocked(runtime,route,(SparkStatus)route->failure_status);
+	status = route->result_queued == 0u ? ResidentdQueueSubmitResult(runtime,route->message_id,route->submission_id,(SparkStatus)route->failure_status,0) : ResidentdStatusCompletionLocked(runtime,route,(SparkStatus)route->failure_status);
 	if ( status == SPARK_STATUS_OK ) route->failure_delivered = 1u;
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdCloseFailedRouteLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,SparkStatus abort_status) {
+static SparkStatus ResidentdFailedRouteLocked(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,SparkStatus abort_status) {
 	SparkStatus status;
 	route->state = SPARK_MODEL_RESIDENTD_ROUTE_FAILED;
-	if ( abort_status != SPARK_STATUS_OK ) SparkModelResidentdRequestSessionResetLocked(runtime,route->submission_id,abort_status);
+	if ( abort_status != SPARK_STATUS_OK ) ResidentdSessionResetLocked(runtime,route->submission_id,abort_status);
 	route->prepared_cache = 0u; status = SparkModelResidentdRemoveCommittedLocked(runtime,route);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdQueueFailureLocked(runtime,route);
+	if ( status == SPARK_STATUS_OK ) status = ResidentdQueueFailureLocked(runtime,route);
 	if ( status == SPARK_STATUS_CAPACITY_EXCEEDED ) return(SPARK_STATUS_OK);
 	if ( status != SPARK_STATUS_OK ) atomic_store(&runtime->failed_status,status);
-	if ( route->driver_completed != 0u ) SparkModelResidentdSettleRanSlotsLocked(runtime,route);
-	SparkModelResidentdDropClaimsLocked(runtime,route);
+	if ( route->driver_completed != 0u ) ResidentdRanSlotsLocked(runtime,route);
+	ResidentdDropClaimsLocked(runtime,route);
 	fprintf(stderr,"ROUTE-FAILED id=%llu kind=%u status=%s abort=%s delivered=%u abandoned=%u — route released\n",(uint64_t)route->submission_id,route->submission.work_kind,SparkStatusToString((SparkStatus)route->failure_status),SparkStatusToString(abort_status),route->failure_delivered,route->abandoned);
 	route->active = 0u; route->state = SPARK_MODEL_RESIDENTD_ROUTE_IDLE;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelResidentdCheckLaneFatal(SparkModelResidentdRuntime *runtime) {
+static SparkStatus ResidentdCheckLaneFatal(SparkModelResidentdRuntime *runtime) {
 	SparkModelServingAdapterSnapshot snapshot;
 	memset(&snapshot,0,sizeof(snapshot));
 	if ( runtime->adapter_state == 0 || runtime->adapter_library.adapter_interface.snapshot == 0 ||
@@ -1980,7 +1980,7 @@ static SparkStatus SparkModelResidentdCheckLaneFatal(SparkModelResidentdRuntime 
 	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 }
 
-static SparkStatus SparkModelResidentdFinalizeFailedRoute(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route) {
+static SparkStatus ResidentdFinalizeFailedRoute(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route) {
 	SparkStatus status;
 	uint32_t abort_cache;
 	pthread_mutex_lock(&runtime->mutex);
@@ -1997,8 +1997,8 @@ static SparkStatus SparkModelResidentdFinalizeFailedRoute(SparkModelResidentdRun
 			return(SPARK_STATUS_OK);
 		}
 	}
-	status = SparkModelResidentdCloseFailedRouteLocked(runtime,route,status); pthread_mutex_unlock(&runtime->mutex);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdCheckLaneFatal(runtime);
+	status = ResidentdFailedRouteLocked(runtime,route,status); pthread_mutex_unlock(&runtime->mutex);
+	if ( status == SPARK_STATUS_OK ) status = ResidentdCheckLaneFatal(runtime);
 	SPARK_RETURN(status);
 }
 
@@ -2006,14 +2006,14 @@ typedef struct SparkModelResidentdAdapterBudget {
 	uint32_t allowed, serial, refused, ops;
 } SparkModelResidentdAdapterBudget;
 
-static SparkStatus SparkModelResidentdCancelReadyRoute(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,uint32_t expected_state,uint32_t *cancelled) {
+static SparkStatus ResidentdCancelReadyRoute(SparkModelResidentdRuntime *runtime,SparkModelResidentdRoute *route,uint32_t expected_state,uint32_t *cancelled) {
 	SparkStatus status = SPARK_STATUS_OK;
 	*cancelled = 0u;
 	pthread_mutex_lock(&runtime->mutex);
 	if ( route->active != 0u && route->state == expected_state ) {
-		status = SparkModelResidentdExpireTransportRouteLocked(runtime,route,SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT);
+		status = ResidentdTransportRouteLocked(runtime,route,SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT);
 		if ( route->deadline_expired != 0u || route->abandoned != 0u || runtime->client.fd < 0 || route->client_generation != runtime->client.generation ) {
-			(void)SparkModelResidentdFailRouteLocked(route,SPARK_STATUS_IO_ERROR,route->deadline_completion_queued);
+			(void)ResidentdFailRouteLocked(route,SPARK_STATUS_IO_ERROR,route->deadline_completion_queued);
 			*cancelled = 1u;
 		}
 	}
@@ -2057,7 +2057,7 @@ static SparkStatus SparkModelResidentdProgressRoutes(SparkModelResidentdRuntime 
 		if ( status != SPARK_STATUS_OK ) {
 			fprintf(stderr, "ROUTE-ERROR-CONTAINED index=%u status=%s — fencing route, engine stays up\n", (uint32_t)index,SparkStatusToString(status));
 			pthread_mutex_lock(&runtime->mutex);
-			if ( runtime->routes[index].active != 0u ) (void)SparkModelResidentdFailRouteLocked(&runtime->routes[index],status,0u);
+			if ( runtime->routes[index].active != 0u ) (void)ResidentdFailRouteLocked(&runtime->routes[index],status,0u);
 			pthread_mutex_unlock(&runtime->mutex); status = SPARK_STATUS_OK;
 		}
 		runtime->next_adapter_route = (index + 1u) % runtime->route_capacity;
@@ -2071,41 +2071,41 @@ static SparkStatus SparkModelResidentdProgressRoutes(SparkModelResidentdRuntime 
 	SPARK_RETURN(status);
 }
 
-static uint32_t SparkModelResidentdStuckRouteDue(SparkModelResidentdRoute *route, uint64_t now_ns) {
+static uint32_t ResidentdStuckRouteDue(SparkModelResidentdRoute *route, uint64_t now_ns) {
 	if ( route->active == 0u || route->active_since_ns == 0u || now_ns - route->active_since_ns < UINT64_C(30000000000) ) return(0u);
 	if ( route->state == route->last_reported_state && route->last_reported_ns != 0u && now_ns - route->last_reported_ns < UINT64_C(60000000000) ) return(0u);
 	route->last_reported_state = route->state; route->last_reported_ns = now_ns;
 	return(1u);
 }
 
-static void SparkModelResidentdPrintStuckRoute(const SparkModelResidentdRoute *route, uint64_t now_ns, uint32_t fifo_position) {
+static void ResidentdPrintStuckRoute(const SparkModelResidentdRoute *route, uint64_t now_ns, uint32_t fifo_position) {
 	int32_t first_slot = route->submission.active_sequence_count != 0u ? (int32_t)route->submission.lanes[0].resident_sequence_slot : -1;
 	fprintf(stderr,"ROUTE-STUCK id=%llu state=%u age_ms=%llu claimed=%u abandoned=%u gen=%llu fifo=%d lanes=%u first_slot=%d\n",(uint64_t)route->submission_id,(uint32_t)route->state,(uint64_t)((now_ns - route->active_since_ns) / 1000000ull),(uint32_t)route->resident_slots_claimed,(uint32_t)route->abandoned,(uint64_t)route->client_generation,fifo_position == UINT32_MAX ? -1 : (int32_t)fifo_position,(uint32_t)route->submission.active_sequence_count,(int32_t)first_slot);
 }
 
-static uint32_t SparkModelResidentdReportStuckRoutesAt(SparkModelResidentdRuntime *runtime, uint64_t now_ns) {
+static uint32_t ReportStuckRoutes(SparkModelResidentdRuntime *runtime, uint64_t now_ns) {
 	SparkModelResidentdRoute *route;
 	uint32_t index,position = 0u,reported = 0u;
 	pthread_mutex_lock(&runtime->mutex); index = runtime->committed_fifo_head;
 	while ( index != 0u && position < runtime->route_capacity ) {
 		route = &runtime->routes[index - 1u];
-		if ( SparkModelResidentdStuckRouteDue(route,now_ns) != 0u ) { SparkModelResidentdPrintStuckRoute(route,now_ns,position); reported++; }
+		if ( ResidentdStuckRouteDue(route,now_ns) != 0u ) { ResidentdPrintStuckRoute(route,now_ns,position); reported++; }
 		index = route->committed_fifo_next; position++;
 	}
 	for (index = 0u; index < runtime->route_capacity; index++) {
 		route = &runtime->routes[index];
-		if ( route->committed_fifo_queued == 0u && SparkModelResidentdStuckRouteDue(route,now_ns) != 0u ) {
-			SparkModelResidentdPrintStuckRoute(route,now_ns,UINT32_MAX); reported++;
+		if ( route->committed_fifo_queued == 0u && ResidentdStuckRouteDue(route,now_ns) != 0u ) {
+			ResidentdPrintStuckRoute(route,now_ns,UINT32_MAX); reported++;
 		}
 	}
 	pthread_mutex_unlock(&runtime->mutex);
 	return(reported);
 }
 
-static void SparkModelResidentdReportStuckRoutes(SparkModelResidentdRuntime *runtime) {
+static void ResidentdReportStuckRoutes(SparkModelResidentdRuntime *runtime) {
 	uint64_t now_ns = SparkMonotonicNs();
 	if ( runtime->routes == 0 || (runtime->last_stuck_scan_ns != 0u && now_ns - runtime->last_stuck_scan_ns < UINT64_C(10000000000)) ) return;
-	runtime->last_stuck_scan_ns = now_ns; (void)SparkModelResidentdReportStuckRoutesAt(runtime,now_ns);
+	runtime->last_stuck_scan_ns = now_ns; (void)ReportStuckRoutes(runtime,now_ns);
 }
 
 static SparkStatus SparkModelResidentdProgressReset(SparkModelResidentdRuntime *runtime) {
@@ -2128,7 +2128,7 @@ static SparkStatus SparkModelResidentdProgressReset(SparkModelResidentdRuntime *
 
 static SparkStatus SparkModelResidentdProgress(SparkModelResidentdRuntime *runtime) {
 	SparkStatus status;
-	SparkModelResidentdReportStuckRoutes(runtime); status = SparkModelResidentdAbortPreparedRoutes(runtime);
+	ResidentdReportStuckRoutes(runtime); status = ResidentdAbortPreparedRoutes(runtime);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkModelResidentdProgressReset(runtime);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -2172,12 +2172,12 @@ static SparkStatus SparkModelResidentdProgress(SparkModelResidentdRuntime *runti
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdAppendTransportFds(SparkHiddenTransportSession *session, struct pollfd *fds, uint32_t capacity, uint32_t *count) {
+static SparkStatus ResidentdAppendTransportFds(SparkHiddenTransportSession *session, struct pollfd *fds, uint32_t capacity, uint32_t *count) {
 	SparkHiddenTransportPollDescriptor descriptors[SPARK_MODEL_RESIDENTD_TRANSPORT_POLL_CAPACITY];
 	SparkStatus status;
 	uint32_t descriptor_count,index;
 	if ( session == 0 ) return(SPARK_STATUS_OK);
-	descriptor_count = 0u; status = SparkHiddenTransportGetPollDescriptors(session,descriptors,SPARK_MODEL_RESIDENTD_TRANSPORT_POLL_CAPACITY,&descriptor_count);
+	descriptor_count = 0u; status = HiddenTransportPollDescriptors(session,descriptors,SPARK_MODEL_RESIDENTD_TRANSPORT_POLL_CAPACITY,&descriptor_count);
 	for (index=0u; status == SPARK_STATUS_OK && index<descriptor_count; index++) {
 		if ( *count >= capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		fds[*count].fd = descriptors[index].fd; fds[*count].events = 0;
@@ -2188,7 +2188,7 @@ static SparkStatus SparkModelResidentdAppendTransportFds(SparkHiddenTransportSes
 	SPARK_RETURN(status);
 }
 
-static SparkStatus SparkModelResidentdBuildPollFds(SparkModelResidentdRuntime *runtime, struct pollfd *fds, uint32_t capacity, uint32_t *count_out) {
+static SparkStatus ResidentdBuildPollFds(SparkModelResidentdRuntime *runtime, struct pollfd *fds, uint32_t capacity, uint32_t *count_out) {
 	SparkStatus status;
 	uint32_t count;
 	if ( capacity < 4u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -2196,8 +2196,8 @@ static SparkStatus SparkModelResidentdBuildPollFds(SparkModelResidentdRuntime *r
 	fds[1].fd = runtime->client.fd; fds[1].events = runtime->client.fd >= 0 && runtime->client.close_after_output == 0u ? POLLIN : 0;
 	if ( runtime->client.fd >= 0 && runtime->client.output_count != 0u ) fds[1].events |= POLLOUT;
 	pthread_mutex_unlock(&runtime->mutex); fds[2].fd = runtime->wake_read_fd; fds[2].events = POLLIN; fds[3].fd = runtime->candidate_fd;
-	fds[3].events = runtime->candidate_fd >= 0 ? POLLIN : 0; count = 4u; status = SparkModelResidentdAppendTransportFds(runtime->input_transport,fds,capacity,&count);
-	if ( status == SPARK_STATUS_OK ) status = SparkModelResidentdAppendTransportFds(runtime->output_transport,fds,capacity,&count);
+	fds[3].events = runtime->candidate_fd >= 0 ? POLLIN : 0; count = 4u; status = ResidentdAppendTransportFds(runtime->input_transport,fds,capacity,&count);
+	if ( status == SPARK_STATUS_OK ) status = ResidentdAppendTransportFds(runtime->output_transport,fds,capacity,&count);
 	*count_out = count;
 	SPARK_RETURN(status);
 }
@@ -2208,7 +2208,7 @@ static void SparkModelResidentdDrainWake(SparkModelResidentdRuntime *runtime) {
 		;
 }
 
-static int32_t SparkModelResidentdPollTimeoutMs(SparkModelResidentdRuntime *runtime) {
+static int32_t ResidentdPollTimeoutMs(SparkModelResidentdRuntime *runtime) {
 	uint32_t active,index;
 	active = 0u; pthread_mutex_lock(&runtime->mutex);
 	for (index=0u; active == 0u && index<runtime->route_capacity; index++) active = runtime->routes[index].active;
@@ -2233,9 +2233,9 @@ static SparkStatus SparkModelResidentdRun(SparkModelResidentdRuntime *runtime) {
 		status = SparkModelResidentdProgress(runtime);
 		if ( status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING ) status = SPARK_STATUS_OK;
 		if ( status != SPARK_STATUS_OK ) break;
-		SparkModelResidentdFlushClient(runtime); status = SparkModelResidentdBuildPollFds(runtime,fds,sizeof(fds) / sizeof(fds[0]),&count);
+		SparkModelResidentdFlushClient(runtime); status = ResidentdBuildPollFds(runtime,fds,sizeof(fds) / sizeof(fds[0]),&count);
 		if ( status != SPARK_STATUS_OK ) break;
-		poll_status = poll(fds,count,SparkModelResidentdPollTimeoutMs(runtime));
+		poll_status = poll(fds,count,ResidentdPollTimeoutMs(runtime));
 		if ( poll_status < 0 && errno != EINTR ) status = SPARK_STATUS_IO_ERROR;
 		if ( poll_status > 0 && (fds[0].revents & POLLIN) != 0 ) SparkModelResidentdAcceptClient(runtime);
 		if ( poll_status > 0 && fds[3].fd >= 0 && (fds[3].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) != 0 ) {
@@ -2272,7 +2272,7 @@ static uint32_t SparkModelResidentdCpuCapacity(uint32_t cpu) {
 	return(capacity);
 }
 
-static void SparkModelResidentdPinBigCores(void) {
+static void ResidentdPinBigCores(void) {
 	int64_t configured = sysconf(_SC_NPROCESSORS_CONF);
 	uint32_t cpu, cpus, highest = 0u, lowest = UINT32_MAX, capacity, count = 0u, exclude_top = 1u;
 	cpu_set_t current, set; cpus = configured > 0 && configured < CPU_SETSIZE ? (uint32_t)configured : 0u;
@@ -2302,7 +2302,7 @@ static void SparkModelResidentdPinBigCores(void) {
 		fprintf(stderr,"model_residentd affinity=big_cores cpus=%u highest=%u lowest=%u excluded_top=%u rc=%d\n",count,highest,lowest,exclude_top,sched_setaffinity(0,sizeof(set),&set));
 }
 #else
-static void SparkModelResidentdPinBigCores(void) {
+static void ResidentdPinBigCores(void) {
 }
 #endif
 int main(int argument_count,char **arguments) {
@@ -2321,7 +2321,7 @@ int main(int argument_count,char **arguments) {
 		SparkModelResidentDeploymentDestroy(&deployment);
 		return(2);
 	}
-	signal(SIGINT,SparkModelResidentdSignal); signal(SIGTERM,SparkModelResidentdSignal); signal(SIGALRM,SparkModelResidentdAlarm); SparkModelResidentdPinBigCores();
+	signal(SIGINT,SparkModelResidentdSignal); signal(SIGTERM,SparkModelResidentdSignal); signal(SIGALRM,SparkModelResidentdAlarm); ResidentdPinBigCores();
 	if ( deployment.weightd_socket_path != 0 && deployment.weightd_socket_path[0] != '\0' ) {
 		weightd_status = SparkModelResidentdPrepareWeightd(configuration.runtime_root,deployment.weightd_socket_path);
 		if ( weightd_status != 0 ) {

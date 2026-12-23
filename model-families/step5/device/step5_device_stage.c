@@ -90,7 +90,7 @@ static uint32_t Step5ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * 2u * ffn * 2u, &state->gate_buf }, { rows * ffn * 2u, &state->act_buf },
 		{ rows * kExperts * sizeof(float), &state->router_logits }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus Step5AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -108,7 +108,7 @@ static SparkStatus Step5BindExpert(Step5DeviceState *state, const SparkStageRunn
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
 	if ( is_fp_8_moe(i) )
-		return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+		return DeviceBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * (rows / S5_FP8_BLOCK) * (cols / S5_FP8_BLOCK) * sizeof(float), m);
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u, &m->values);
 	m->codec = SPARK_WEIGHT_CODEC_BF16;
@@ -205,8 +205,8 @@ static SparkStatus Step5Attn(Step5DeviceState *state, const SparkDeviceFrame *fr
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->k_proj, state->k_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->v_proj, state->v_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->g_proj, state->g_buf, state->local_heads, rows, kHidden, state->local_heads));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->q_buf, l->q_norm, frame->t.positions, state->q_buf, &qr));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->k_buf, l->k_norm, frame->t.positions, state->k_buf, &kr));
+	SPARK_TRY(st, OpsRmsNormRope(s->ops, frame->queue, state->q_buf, l->q_norm, frame->t.positions, state->q_buf, &qr));
+	SPARK_TRY(st, OpsRmsNormRope(s->ops, frame->queue, state->k_buf, l->k_norm, frame->t.positions, state->k_buf, &kr));
 	paged.kv_heads = state->local_kv;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->k_buf, state->v_buf, &kvp));
 	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->q_buf, state->q_buf, 0, state->records, state->attn_out,
@@ -242,13 +242,13 @@ static SparkStatus Step5Step(void *model, const SparkStageRunnerStep *step, Spar
 		st = SparkDeviceStageRmsNorm(s, &frame, l->attn_norm, state->normed);
 		SPARK_TRY(st, Step5Attn(state, &frame, l, i));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, l->mlp_norm, state->normed));
+		SPARK_TRY(st, DeviceAddRmsNorm(s, &frame, state->partial, l->mlp_norm, state->normed));
 		SPARK_TRY(st, Step5IsDense(i)
 			? Step5SplitMlp(state, &frame, l->dense_gate, l->dense_up, l->dense_down, state->dense_rows, state->partial)
 			: Step5Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	return st;
 }
@@ -256,12 +256,12 @@ static SparkStatus Step5Step(void *model, const SparkStageRunnerStep *step, Spar
 static const SparkDeviceAttentionShape *Step5KeepShape(const void *raw, uint32_t i)
 { const Step5DeviceState *s = (const Step5DeviceState *)raw; return Step5IsCsa(i) ? &s->csa : &s->sliding; }
 static SparkStatus Step5KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ Step5DeviceState *s = (Step5DeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, S5_LAYERS, Step5KeepShape, s); }
+{ Step5DeviceState *s = (Step5DeviceState *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, S5_LAYERS, Step5KeepShape, s); }
 
 static const SparkDeviceStageSpec step5_device_spec = { sizeof(Step5DeviceState), 1u, Step5PreInit, Step5Shapes, Step5Configure,
 	Step5RecurrentPools, Step5ScratchSlices, Step5AfterReserve, Step5BindWeights, 0, 0 };
 static SparkStatus Step5BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&step5_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&step5_device_spec, m, w, g); }
 
 static const uint32_t step5_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkStep5PreviewDeviceStageModelAt, Step5, step5_preview, "sparkpipe_step5_device", "step-5-preview",

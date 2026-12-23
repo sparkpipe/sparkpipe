@@ -509,7 +509,7 @@ static void TestHeadRopeCase(uint32_t rows, uint32_t heads, uint32_t offset, uin
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			x[poke] = ToBf16(Bf16(saved) - 2.0f);
-		if ( !Run(SparkOpsHeadRmsNormRope(&ops,queue,Whole(&input),Whole(&weight),Whole(&positions),Whole(&out),&params),"head_rmsnorm_rope") )
+		if ( !Run(OpsRmsNormRope(&ops,queue,Whole(&input),Whole(&weight),Whole(&positions),Whole(&out),&params),"head_rmsnorm_rope") )
 			break;
 		x[poke] = saved;
 		for ( row = 0u; row < rows; row++ )
@@ -1994,7 +1994,7 @@ static void TestRankKernels(uint32_t ranks, uint32_t rows, uint32_t width)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			lv[victim] = ToBf16(Bf16(saved) + 64.0f);
-		if ( !Run(SparkOpsRankSumBf16(&ops,queue,Whole(&lanes),Whole(&full),ranks,elements),"rank_sum_bf16") )
+		if ( !Run(OpsRankSumBf(&ops,queue,Whole(&lanes),Whole(&full),ranks,elements),"rank_sum_bf16") )
 			break;
 		lv[victim] = saved;
 		for ( i = 0u; i < elements; i++ )
@@ -2117,7 +2117,7 @@ static void TestLinearRoutedMxfp4(uint32_t rows, uint32_t K, uint32_t N)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			ev[victim] = (ev[victim] + 1u) % EXPERTS;
-		if ( !Run(SparkOpsLinearRoutedMxfp4(&ops,queue,Whole(&x),Whole(&w),Whole(&scale),Whole(&y),Whole(&experts),EXPERTS,&params),"linear_routed_mxfp4") )
+		if ( !Run(OpsLinearRoutedMxfp(&ops,queue,Whole(&x),Whole(&w),Whole(&scale),Whole(&y),Whole(&experts),EXPERTS,&params),"linear_routed_mxfp4") )
 			break;
 		if ( pass == 1u )
 			ev[victim] = (ev[victim] + EXPERTS - 1u) % EXPERTS;
@@ -2192,7 +2192,7 @@ static void TestLinearRoutedFp8(uint32_t rows, uint32_t K, uint32_t N, uint32_t 
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			ev[victim] = (ev[victim] + 1u) % EXPERTS;
-		if ( !Run(SparkOpsLinearRoutedFp8(&ops,queue,Whole(&x),Whole(&w),Whole(&scale),Whole(&y),Whole(&experts),EXPERTS,&params),name) )
+		if ( !Run(OpsLinearRoutedFp(&ops,queue,Whole(&x),Whole(&w),Whole(&scale),Whole(&y),Whole(&experts),EXPERTS,&params),name) )
 			break;
 		if ( pass == 1u )
 			ev[victim] = (ev[victim] + EXPERTS - 1u) % EXPERTS;
@@ -2270,7 +2270,7 @@ static void TestLinearRoutedNvfp4(uint32_t rows, uint32_t K, uint32_t N)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			ev[victim] = (ev[victim] + 1u) % EXPERTS;
-		if ( !Run(SparkOpsLinearRoutedNvfp4(&ops,queue,Whole(&x),Whole(&w),Whole(&scale),Whole(&global),Whole(&y),Whole(&experts),EXPERTS,&params),
+		if ( !Run(OpsLinearRoutedNvfp(&ops,queue,Whole(&x),Whole(&w),Whole(&scale),Whole(&global),Whole(&y),Whole(&experts),EXPERTS,&params),
 			"linear_routed_nvfp4") )
 			break;
 		if ( pass == 1u )
@@ -2516,7 +2516,7 @@ static void TestNgram(uint32_t mapped)
 			Whole(&history),Whole(&multipliers),Whole(&primes),Whole(&offsets),Whole(&ids),&params),"ngram_hash") )
 			break;
 		if ( !Run(mapped != 0u ? OpsGatherEM(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params) :
-			SparkOpsNgramGatherFp8(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params),"ngram_gather_fp8") )
+			OpsNgramGatherFp(&ops,queue,Whole(&ids),Whole(&payload),Whole(&scale),Whole(&embed),&params),"ngram_gather_fp8") )
 			break;
 		if ( !Run(mapped != 0u ? SparkOpsNgramHistoryMapped(&ops,queue,Whole(&tokens),0,Whole(&token_map),&sequences,Whole(&history),&params) :
 			SparkOpsNgramHistory(&ops,queue,Whole(&tokens),0,&sequences,Whole(&history),&params),"ngram_history") )
@@ -2716,7 +2716,7 @@ static void TestMimoKernels(uint32_t rows)
 		memset(check,0,sizeof(*check));
 		if ( pass == 1u )
 			hv[(uint64_t)(rows - 1u) * DIM + 11u] = ToBf16(Bf16(saved) * -4.0f);
-		if ( !Run(SparkOpsRmsNormBf16(&ops,queue,Whole(&hidden),Whole(&norm_weight),Whole(&normed),&norm),"rmsnorm_bf16") )
+		if ( !Run(OpsRmsNormBf(&ops,queue,Whole(&hidden),Whole(&norm_weight),Whole(&normed),&norm),"rmsnorm_bf16") )
 			break;
 		hv[(uint64_t)(rows - 1u) * DIM + 11u] = saved;
 		for ( row = 0u; row < rows; row++ )
@@ -4376,7 +4376,7 @@ static void TestDeltaPrenorm(void)
 	uint16_t *bl = (uint16_t *)Shared(&betas,(uint64_t)ROWS * H * 2u,"prenorm delta beta logits");
 	float *al = (float *)Shared(&alog,H * 4u,"prenorm delta a_log");
 	float *db = (float *)Shared(&bias,W * 4u,"prenorm delta dt_bias");
-	const float *prepared = (const float *)Shared(&scratch,SparkOpsChannelDeltaScratchBytes(ROWS,H,D),"prenorm delta scratch");
+	const float *prepared = (const float *)Shared(&scratch,OpsDeltaScratchBytes(ROWS,H,D),"prenorm delta scratch");
 	SparkOpsSequences sequences;
 	SparkDeltaParams params;
 	Check clean, corrupted;
@@ -4554,7 +4554,7 @@ static void TestChannelDelta(void)
 	float *al = (float *)Shared(&alog,H * 4u,"channel delta a_log");
 	float *db = (float *)Shared(&bias,W * 4u,"channel delta dt_bias");
 	uint16_t *o = (uint16_t *)Shared(&out,(uint64_t)ROWS * W * 2u,"channel delta out");
-	const float *prepared = (const float *)Shared(&scratch,SparkOpsChannelDeltaScratchBytes(ROWS,H,D),"channel delta scratch");
+	const float *prepared = (const float *)Shared(&scratch,OpsDeltaScratchBytes(ROWS,H,D),"channel delta scratch");
 	DeltaReference ref;
 	double *ref_out = (double *)malloc(W * sizeof(double)), *ref_tol = (double *)malloc(W * sizeof(double));
 	SparkOpsSequences sequences;

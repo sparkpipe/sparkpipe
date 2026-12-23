@@ -99,7 +99,7 @@ static inline bool DsparkAllocHost(void **ptr, size_t bytes) { return SparkGpuMa
 static inline void DsparkFreeDeviceBuffers(void *const *bufs, uint32_t n) { for ( uint32_t i = 0u; i < n; i++ ) (void)SparkGpuFree(bufs[i]); }
 static inline void DsparkFreeHostBuffers(void *const *bufs, uint32_t n) { for ( uint32_t i = 0u; i < n; i++ ) if ( bufs[i] != 0 ) (void)SparkGpuFreeHost(bufs[i]); }
 
-static inline SparkStatus SparkDrafterTopkBf16Alloc(SparkDrafterTopkBf16Workspace *ws, uint32_t max_rows)
+static inline SparkStatus DrafterTopkBfAlloc(SparkDrafterTopkBf16Workspace *ws, uint32_t max_rows)
 {
 	memset(ws, 0, sizeof(*ws)); ws->max_rows = max_rows;
 	if ( !DSPARK_DEVICE(ws->hist, (uint64_t)max_rows * SPARK_DRAFTER_TOPK_BUCKETS) ||
@@ -109,14 +109,14 @@ static inline SparkStatus SparkDrafterTopkBf16Alloc(SparkDrafterTopkBf16Workspac
 	return SPARK_STATUS_OK;
 }
 
-static inline void SparkDrafterTopkBf16Free(SparkDrafterTopkBf16Workspace *ws)
+static inline void DrafterTopkBfFree(SparkDrafterTopkBf16Workspace *ws)
 {
 	if ( ws == 0 ) return;
 	(void)SparkGpuFree(ws->hist); (void)SparkGpuFree(ws->chunk_gt); (void)SparkGpuFree(ws->chunk_lsb);
 	memset(ws, 0, sizeof(*ws));
 }
 
-static inline SparkStatus SparkDrafterTopkBf16Launch(const uint16_t *logits, uint32_t rows, uint32_t vocab, uint32_t k,
+static inline SparkStatus DrafterTopkBfLaunch(const uint16_t *logits, uint32_t rows, uint32_t vocab, uint32_t k,
 	const SparkDrafterTopkBf16Workspace *ws, uint32_t *out, SparkGpuStream s)
 {
 	if ( rows == 0u || rows > ws->max_rows || k == 0u || k > vocab ) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -222,7 +222,7 @@ static inline SparkStatus DsparkCheckBoolTable(const SparkJsonDocument *d, const
 static inline SparkStatus DsparkLoadBf16Table(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *t, const DsparkBf16Spec *sp, uint32_t n)
 { for ( uint32_t i = 0u; i < n; i++ ) { SparkStatus st = DsparkTensorBf16(p, d, b, t, sp[i].name, sp[i].elements, sp[i].pointer); if ( st != SPARK_STATUS_OK ) return st; } return SPARK_STATUS_OK; }
 
-static inline SparkStatus DsparkLoadPrefixedBf16Table(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *t, const char *fmt, uint32_t l, const DsparkBf16Spec *sp, uint32_t n)
+static inline SparkStatus DsparkLoadPrefixedBf(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *t, const char *fmt, uint32_t l, const DsparkBf16Spec *sp, uint32_t n)
 {
 	for ( uint32_t i = 0u; i < n; i++ )
 	{
@@ -275,7 +275,7 @@ static inline SparkStatus DsparkSkinnyMxfp8(const uint8_t *w, const uint8_t *sc,
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus DsparkValidateLaneAndBindPack(const SparkDrafterModuleLane *lane, uint64_t min_ctx, const char *below_fmt,
+static inline SparkStatus DsparkLaneAndBind(const SparkDrafterModuleLane *lane, uint64_t min_ctx, const char *below_fmt,
 	SparkDrafterModuleBind *bind, SparkWeightdLazyPack **pack_out, SparkGpuStream *stream_out, uint64_t *started_out)
 {
 	SparkWeightdLazyAttachRequest req; SparkWeightdLazyPackOptions opt;
@@ -303,7 +303,7 @@ static inline SparkStatus DsparkValidateLaneAndBindPack(const SparkDrafterModule
 	opt.timeout_nanoseconds = lane->timeout_ns; *started_out = SparkMonotonicNs();
 	st = SparkWeightdLazyPackCreate(lane->weightd_socket, &req, &opt, pack_out);
 	if ( st != SPARK_STATUS_OK ) { snprintf(bind->text, sizeof(bind->text), "lane %s: the pack %s did not bind", lane->lane_name, lane->pack_path); SPARK_FAIL(st); }
-	if ( stream_out != 0 && SparkGpuStreamCreateWithFlags(stream_out, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( stream_out != 0 && GpuStreamCreateFlags(stream_out, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return SPARK_STATUS_OK;
 }
 
@@ -316,7 +316,7 @@ static inline SparkStatus DsparkDrafterOpen(const SparkDrafterModuleLane *lane, 
 {
 	uint64_t started = 0u; SparkStatus st; *state_out = 0;
 	if ( state == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	st = DsparkValidateLaneAndBindPack(lane, min_ctx, below_fmt, bind, pack_slot, stream_slot, &started);
+	st = DsparkLaneAndBind(lane, min_ctx, below_fmt, bind, pack_slot, stream_slot, &started);
 	if ( st != SPARK_STATUS_OK ) { (void)close_fn(state); SPARK_FAIL(st); }
 	st = init_fn(state, lane);
 	if ( st != SPARK_STATUS_OK ) { snprintf(bind->text, sizeof(bind->text), bad_fmt, lane->lane_name, lane->pack_path); (void)close_fn(state); SPARK_FAIL(st); }
@@ -373,7 +373,7 @@ static inline SparkGpuError DsparkLaunchRmsBf16(bool rnd, const uint16_t *in, co
 		: DSPARK_DRAFTERS(DRAFTERSSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8, r, 1u, DSPARK_THREADS, 0u, s, DA_P(in), DA_P(0), DA_P(w), DA_P(0), DA_P(out), DA_U32(dim), DA_U32(dim), DA_F32(eps));
 }
 
-static inline SparkGpuError DsparkLaunchResidualRmsBf16(bool rnd, const uint16_t *base, const uint16_t *add, const uint16_t *w, uint16_t *res, uint16_t *out, uint32_t r, uint32_t dim, float eps, SparkGpuStream s)
+static inline SparkGpuError DsparkResidualRmsBf(bool rnd, const uint16_t *base, const uint16_t *add, const uint16_t *w, uint16_t *res, uint16_t *out, uint32_t r, uint32_t dim, float eps, SparkGpuStream s)
 { return DSPARK_DRAFTERS(rnd ? DRAFTERSSKL2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8 : DRAFTERSSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8, r, 1u, DSPARK_THREADS, 0u, s, DA_P(base), DA_P(add), DA_P(w), DA_P(res), DA_P(out), DA_U32(dim), DA_U32(dim), DA_F32(eps)); }
 
 static inline SparkGpuError DsparkLaunchRmsF32(const float *in, const uint16_t *add, const uint16_t *w, uint16_t *out, uint32_t r, uint32_t dim, float eps, SparkGpuStream s)
@@ -391,7 +391,7 @@ static inline SparkGpuError DsparkLaunchEmbedBf16(const uint16_t *e, const uint3
 static inline SparkGpuError DsparkLaunchEmbedF32(const uint16_t *e, const uint32_t *a, const uint32_t *m, float *h, uint32_t r, uint32_t d, SparkGpuStream s)
 { return DSPARK_DRAFTERS(DRAFTERSSKL2_draft_embed_f32_256, r, 1u, DSPARK_THREADS, 0u, s, DA_P(e), DA_P(a), DA_P(m), DA_P(h), DA_U32(d)); }
 
-static inline SparkGpuError DsparkLaunchHeadNormRopeRing(uint32_t ht, uint32_t hd, uint32_t win, uint32_t cols, DsparkNormMode mode, const uint16_t *in, const uint16_t *w,
+static inline SparkGpuError DsparkNormRopeRing(uint32_t ht, uint32_t hd, uint32_t win, uint32_t cols, DsparkNormMode mode, const uint16_t *in, const uint16_t *w,
 	const float *inv, float gain, const uint32_t *pos, uint32_t r, uint32_t heads, float eps, uint16_t *out, uint16_t *ck, const uint64_t *cp, const uint32_t *bp, uint64_t loff, uint32_t ring, SparkGpuStream s)
 {
 	return DSPARK_DRAFTERS(ht == 64u ? DRAFTERSSKL2_draft_head_norm_rope_ring_64 : DRAFTERSSKL2_draft_head_norm_rope_ring_128, r * heads, 1u, ht, 0u, s,
@@ -780,7 +780,7 @@ static inline SparkStatus DsparkLaunchMarkovHeads(const DsparkMarkovShape *s, co
 	const int64_t *d2t_p = s->has_d2t ? d2t : (const int64_t *)0;
 	SparkStatus st = DsparkGemm(head, y, logits, s->block, s->hidden, s->draft_vocab, mps, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( SparkDrafterTopkBf16Launch(logits, s->block, s->draft_vocab, s->candidates, topk_ws, cands, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( DrafterTopkBfLaunch(logits, s->block, s->draft_vocab, s->candidates, topk_ws, cands, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for ( uint32_t step = 0u; step < s->block; step++ )
 		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_markov_row_256, s->candidates / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, stream, DA_P(dv->anchor), DA_P(pv->tokens), DA_P(0), DA_P(cands), DA_P(logits), DA_P(mprev), DA_P(mnext), DA_P(mrow), DA_U32(step), DA_U32(s->draft_vocab), DA_U32(s->markov), DA_U32(s->candidates), DA_U32(0u)) != SPARK_GPU_SUCCESS ||
 			DSPARK_DRAFTERS(DRAFTERSSKL2_draft_markov_pick_1024, 1u, 1u, DSPARK_PICK_THREADS, 0u, stream, DA_P(dv->seed), DA_P(dv->anchor), DA_P(dv->position), DA_P(dv->top_k), DA_P(dv->inverse_temperature), DA_P(dv->nucleus), DA_P(mrow), DA_P(cands), DA_P(d2t_p), DA_P(y), DA_P(mprev), DA_P(cw), DA_P(cb), DA_P(pv->tokens), DA_P(pv->scores), DA_P(pv->alt_tokens), DA_P(pv->alt_scores), DA_U32(step), DA_U32(s->hidden), DA_U32(s->vocab), DA_U32(s->markov), DA_U32(s->candidates)) != SPARK_GPU_SUCCESS )

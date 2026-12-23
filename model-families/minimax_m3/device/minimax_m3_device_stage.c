@@ -82,7 +82,7 @@ static uint32_t Mm3ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * kExperts * sizeof(float), &state->router_logits },
 		{ SparkDeviceStageMax(qw, SparkDeviceStageMax((uint64_t)kHidden, ffn)) * kHidden * 2u, &s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, kHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus Mm3AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -179,10 +179,10 @@ static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->q, state->q_buf, qw, rows, kHidden, qw);
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->k, state->k_buf, kvw, rows, kHidden, kvw));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->v, state->v_buf, kvw, rows, kHidden, kvw));
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->q_buf, l->q_norm, state->q_buf, &qn));
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->k_buf, l->k_norm, state->k_buf, &kn));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->q_buf, state->q_buf, frame->t.positions, state->q_buf, &qr));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->k_buf, state->k_buf, frame->t.positions, state->k_buf, &kr));
+	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame->queue, state->q_buf, l->q_norm, state->q_buf, &qn));
+	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame->queue, state->k_buf, l->k_norm, state->k_buf, &kn));
+	SPARK_TRY(st, OpsRmsNormRope(s->ops, frame->queue, state->q_buf, state->q_buf, frame->t.positions, state->q_buf, &qr));
+	SPARK_TRY(st, OpsRmsNormRope(s->ops, frame->queue, state->k_buf, state->k_buf, frame->t.positions, state->k_buf, &kr));
 	paged.kv_heads = state->local_kv;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->k_buf, state->v_buf, &kvp));
 	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->q_buf, state->q_buf, 0, state->records, state->attn_out,
@@ -215,29 +215,29 @@ static SparkStatus Mm3Step(void *model, const SparkStageRunnerStep *step, SparkD
 	for ( uint32_t i = 0u; i < MM3_LAYERS && st == SPARK_STATUS_OK; i++ )
 	{
 		const Mm3Layer *l = &state->layers[i];
-		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
+		st = OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
 		SPARK_TRY(st, Mm3Attn(state, &frame, l, i));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
+		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, i < MM3_DENSE_LAYERS
 			? Mm3SplitMlp(state, &frame, &l->dense_gate, &l->dense_up, &l->dense_down, state->dense_rows, state->partial)
 			: Mm3Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
 	}
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
+	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
 	return st;
 }
 
 static SparkStatus Mm3KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ return SparkDeviceStageKeepIndexKv(&((Mm3State *)model)->base.stage, queue, step, kept, MM3_LAYERS, kIdxDim); }
+{ return DeviceKeepIndexKv(&((Mm3State *)model)->base.stage, queue, step, kept, MM3_LAYERS, kIdxDim); }
 
 static const SparkDeviceStageSpec mm3_device_spec = { sizeof(Mm3State), 1u, Mm3PreInit, Mm3Shapes, Mm3Configure, 0,
 	Mm3ScratchSlices, Mm3AfterReserve, Mm3BindWeights, 0, 0 };
 static SparkStatus Mm3BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&mm3_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&mm3_device_spec, m, w, g); }
 
 static const uint32_t mm3_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkMinimaxM31FlashDeviceStageModelAt, Mm3, minimax_m31_flash, "sparkpipe_minimax_m3_device", "minimax-m3.1-flash",

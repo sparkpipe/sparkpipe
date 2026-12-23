@@ -102,7 +102,7 @@ static void HostGatherKeys(
 			LmKvShardGatherView view;
 			shard.rank = source;
 			HostCheck(GatherViewInitC(&view, HOST_PAGE, 1u, pages_view, shard, keys + (uint64_t)source * total * slot_bytes, offset, context) == 0, "gather view");
-			HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmKvShardGatherToAnyView(view),
+			HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmGatherAnyView(view),
 				query + (uint64_t)rank * query_stride, (uint64_t)test.rows * test.heads_per_rank * width, test.heads_per_rank, test.heads_per_rank,
 				sequences, contexts, row_position, selected, HOST_SELECTED, HOST_DENSE_LIMIT, scale,
 				gathered_receive + ((uint64_t)rank * test.degree + source) * rank_stride,
@@ -246,7 +246,7 @@ static void HostRunCase(HostCase test, uint32_t rope)
 		HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, H2KvShardReplicaToAnyView(replica),
 			query, query_stride, test.heads_per_rank, heads, sequences, contexts, row_position, selected, HOST_SELECTED, HOST_DENSE_LIMIT, scale,
 			oracle_send + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.heads_per_rank, 1u, test.rows, 0, 0, 0, 4u, 0, 0) == SPARK_GPU_SUCCESS, "oracle partial launch");
-		HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmKvShardToAnyView(local),
+		HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmShardAnyView(local),
 			query, query_stride, test.heads_per_rank, heads, sequences, contexts, row_position, selected, HOST_SELECTED, HOST_DENSE_LIMIT, scale,
 			shard_send + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.heads_per_rank, 1u, test.rows, 0, 0, 0, 4u, 0, 0) == SPARK_GPU_SUCCESS, "shard partial launch");
 	}
@@ -398,7 +398,7 @@ static void HostForeign(uint32_t rope)
 	HostCheck(ShardViewInitC(&view, HOST_PAGE, 1u, pool, &table, 1u, 1u, 1u, &error, shard) == 0, "foreign view");
 	HostCheck(LmStoreLaunchC(view, query, &sequence, &position, 1u, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "foreign store launch");
 	HostCheck(error.error_code == LM_FRAME_ERROR_NONE, "a store of a foreign position is skipped, not written");
-	HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmKvShardToAnyView(view),
+	HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmShardAnyView(view),
 		query, (uint64_t)width, 1u, 2u, &sequence, &context, &position, list, 1u, 0u, 1.0f,
 		partials, (uint64_t)LM_LATENT_SHARD_RECORD_FLOATS(HOST_LATENT), 1u, 1u, 1u, 0, 0, 0, 1u, 0, 0) == SPARK_GPU_SUCCESS, "foreign partial launch");
 	HostCheck(error.error_code == LM_FRAME_ERROR_NONE, "a selected foreign position is left to its owner");

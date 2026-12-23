@@ -685,7 +685,7 @@ static bool qw_emit_gdn(const QwCtx *ctx, uint32_t l) {
     char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     snprintf(s0, sizeof(s0), "%slayers.%u.linear_attn.norm.weight", c->pfx, l);
     snprintf(d, sizeof(d), "layers.%u.gdn_norm", l);
-    if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, d, c->gdn_value_dim, 1u, 0u, c->gdn_value_dim, true)) {
+    if (!SpEmitBfRows(ctx->w, ctx->ckpt, s0, d, c->gdn_value_dim, 1u, 0u, c->gdn_value_dim, true)) {
         return false;
     }
     snprintf(s0, sizeof(s0), "%slayers.%u.linear_attn.A_log", c->pfx, l);

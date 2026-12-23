@@ -103,7 +103,7 @@ static uint32_t HyDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices) 
 			SparkDeviceStageMax(heads * kQkDim, SparkDeviceStageMax((uint64_t)kSlot, hidden))), (uint64_t)kIndexWidth) *
 			SparkDeviceStageMax(hidden, (uint64_t)kQLora) * 2u, &state->base.stage.dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus HyDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -124,7 +124,7 @@ static SparkStatus HyDeviceAfterReserve(void *raw, const SparkStageRunnerModelOp
 	HyDeviceState *state = (HyDeviceState *)raw;
 	SparkHeadRopeParams *q = &state->index_query_rope, *k = &state->index_key_rope;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&state->attention_shape, HyDeviceRankHeads(state), &state->rope);
+	DeviceAttentionRopePrepare(&state->attention_shape, HyDeviceRankHeads(state), &state->rope);
 	*q = state->rope.key;
 	q->heads = kIndexHeads; q->head_dimension = q->rope_dimension = kRope;
 	q->input_stride = q->output_stride = kIndexWidth; q->input_offset = kIndexDim - kRope;
@@ -151,8 +151,8 @@ static SparkStatus HyDeviceBindLayer(HyDeviceState *state, const SparkStageRunne
 	const uint32_t local_experts = HyDeviceLocalExperts(state);
 	HyDeviceLayer *layer = &state->layers[index];
 	layer->index = index;
-	SparkStatus status = SparkDeviceStageBindLayerHyper(s, weights, index, "attn_hc", "_", HD_MIXES, kResidual, 2u, &layer->hyper[HY_ATTENTION_PART]);
-	SPARK_TRY(status, SparkDeviceStageBindLayerHyper(s, weights, index, "mlp_hc", "_", HD_MIXES, kResidual, 2u, &layer->hyper[HY_FFN_PART]));
+	SparkStatus status = DeviceDeviceBindHyper(s, weights, index, "attn_hc", "_", HD_MIXES, kResidual, 2u, &layer->hyper[HY_ATTENTION_PART]);
+	SPARK_TRY(status, DeviceDeviceBindHyper(s, weights, index, "mlp_hc", "_", HD_MIXES, kResidual, 2u, &layer->hyper[HY_FFN_PART]));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "input_norm", "bf16", (uint64_t)kHidden * 2u, &layer->input_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "post_norm", "bf16", (uint64_t)kHidden * 2u, &layer->post_norm));
 	SPARK_TRY(status, SparkDeviceLatentAttentionBind(s, weights, index, &state->attention_shape, &layer->attention));
@@ -160,9 +160,9 @@ static SparkStatus HyDeviceBindLayer(HyDeviceState *state, const SparkStageRunne
 	if ( status == SPARK_STATUS_OK && index < kDenseLayers ) return SparkDeviceFfnBind(s, weights, index, state->ffn_rows, &layer->ffn);
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router", "bf16", (uint64_t)kExperts * kHidden * 2u, &layer->router));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router_bias", "f32", (uint64_t)kExperts * sizeof(float), &layer->router_bias));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp8(s, weights, index, "moe_w1", local_experts, kTopK, kMoeInter, kHidden, SPARK_MXFP8_GROUP, &layer->gate));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp8(s, weights, index, "moe_w3", local_experts, kTopK, kMoeInter, kHidden, SPARK_MXFP8_GROUP, &layer->up));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp8(s, weights, index, "moe_w2", local_experts, kTopK, kHidden, kMoeInter, SPARK_MXFP8_GROUP, &layer->down));
+	SPARK_TRY(status, StageBindExpertMxfpEight(s, weights, index, "moe_w1", local_experts, kTopK, kMoeInter, kHidden, SPARK_MXFP8_GROUP, &layer->gate));
+	SPARK_TRY(status, StageBindExpertMxfpEight(s, weights, index, "moe_w3", local_experts, kTopK, kMoeInter, kHidden, SPARK_MXFP8_GROUP, &layer->up));
+	SPARK_TRY(status, StageBindExpertMxfpEight(s, weights, index, "moe_w2", local_experts, kTopK, kHidden, kMoeInter, SPARK_MXFP8_GROUP, &layer->down));
 	SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, index, "shared_gate_up", "shared_down", state->shared_rows, &layer->shared));
 	return status;
 }
@@ -185,7 +185,7 @@ static SparkStatus HyDeviceHyperNorm(HyDeviceState *state, const HyDeviceFrame *
 	const SparkHcParams params = HyDeviceHcParams(frame, HD_MIXES);
 	const SparkNormParams norm = SparkDeviceStageNormParams(frame->t.rows, kHidden, kEpsilon);
 	SparkStatus status = SparkOpsHcMix(state->base.stage.ops, frame->queue, state->streams, h->fn, h->base, h->scale, state->post, state->mixed, &params);
-	SPARK_TRY(status, SparkOpsRmsNormBf16(state->base.stage.ops, frame->queue, state->mixed, part == HY_ATTENTION_PART ? layer->input_norm : layer->post_norm, state->normed, &norm));
+	SPARK_TRY(status, OpsRmsNormBf(state->base.stage.ops, frame->queue, state->mixed, part == HY_ATTENTION_PART ? layer->input_norm : layer->post_norm, state->normed, &norm));
 	return status;
 }
 
@@ -208,7 +208,7 @@ static SparkStatus HyDeviceIndex(void *context, SparkDeviceQueue *queue, SparkTe
 	SparkStatus status = SparkDeviceLinearWeight(s, queue, query_lora, query_lora_stride, &indexer->query, state->index_query, kIndexWidth, rows, kQLora, kIndexWidth);
 	SPARK_TRY(status, SparkDeviceLinearWeight(s, queue, state->normed, kHidden, &indexer->key, state->index_key, kIndexDim, rows, kHidden, kIndexDim));
 	SPARK_TRY(status, DeviceDeviceLinearF(s, queue, state->normed, indexer->weights, state->index_weights, rows, kHidden, kIndexHeads));
-	SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, queue, state->index_query, state->index_query, frame->t.positions,
+	SPARK_TRY(status, OpsRmsNormRope(s->ops, queue, state->index_query, state->index_query, frame->t.positions,
 		SparkTensorSlice(state->index_query, nope_bytes, state->index_query.bytes - nope_bytes), &query));
 	if ( status == SPARK_STATUS_OK && cache.pool.bytes == 0u )
 		status = SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "the indexer needs the attached index-key pool");
@@ -275,11 +275,11 @@ static SparkStatus HyDeviceStep(void *model, const SparkStageRunnerStep *step, S
 }
 
 static SparkStatus HyDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ return SparkDeviceStageKeepIndexKv(&((HyDeviceState *)model)->base.stage, queue, step, kept, kIndexLayers, kIndexDim); }
+{ return DeviceKeepIndexKv(&((HyDeviceState *)model)->base.stage, queue, step, kept, kIndexLayers, kIndexDim); }
 static const SparkDeviceStageSpec hy_device_spec = { sizeof(HyDeviceState), 1u, HyDevicePreInit, HyDeviceShapes, HyDeviceConfigure, 0,
 	HyDeviceScratchSlices, HyDeviceAfterReserve, HyDeviceBindWeights, 0, 0 };
 static SparkStatus HyDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
-{ return SparkDeviceStageModelBindDevice(&hy_device_spec, model, weights, geometry); }
+{ return DeviceDeviceBindDevice(&hy_device_spec, model, weights, geometry); }
 static const uint32_t hy_tp_degrees[4] = { 1u, 2u, 4u, 8u  };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkHy4DeviceStageModelAt, Hy, hy4, "sparkpipe_hy4_device", "hy4-preview",
 	&hy_device_spec, hy_tp_degrees, SparkDeviceStageClose, HyDeviceStep, HyDeviceKeepRows, HyDeviceBindDevice)

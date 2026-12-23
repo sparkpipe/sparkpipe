@@ -211,7 +211,7 @@ static inline SparkStatus M4DenseFfn(M4State *s, const M4Frame *f, const M4Layer
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus M4RunNvfp4Experts(M4State *s, const M4Layer *L, uint32_t rows, uint32_t routes, SparkGpuStream stream)
+static inline SparkStatus MRunNvfpExperts(M4State *s, const M4Layer *L, uint32_t rows, uint32_t routes, SparkGpuStream stream)
 {
 	const uint32_t mean = (routes + M4_EXPERTS - 1u) / M4_EXPERTS;
 	if ( rows > LM_SKINNY_ROWS_WIDE || mean > 2u )
@@ -238,7 +238,7 @@ static inline SparkStatus M4RunNvfp4Experts(M4State *s, const M4Layer *L, uint32
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus M4RunMxfp4Experts(M4State *s, const M4Layer *L, const SparkStageRunnerStep *step, uint32_t rows, uint32_t routes, SparkGpuStream stream)
+static inline SparkStatus MRunMxfpExperts(M4State *s, const M4Layer *L, const SparkStageRunnerStep *step, uint32_t rows, uint32_t routes, SparkGpuStream stream)
 {
 	const uint32_t sms = step->multiprocessors != 0u ? step->multiprocessors : 48u;
 	const uint32_t expected_local = (uint32_t)(((uint64_t)routes * M4_LOCAL_EXPERTS + M4_EXPERTS - 1u) / M4_EXPERTS);
@@ -288,7 +288,7 @@ static inline SparkStatus M4MoeFfn(M4State *s, const M4Frame *f, const M4Layer *
 		M4Fp8Linear(&L->shared_down, s->shared_act, s->shared_out, rows, s->shared_rows, M4_HIDDEN, step, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const bool is_nvfp4 = s->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
-	status = is_nvfp4 ? M4RunNvfp4Experts(s, L, rows, routes, stream) : M4RunMxfp4Experts(s, L, step, rows, routes, stream);
+	status = is_nvfp4 ? MRunNvfpExperts(s, L, rows, routes, stream) : MRunMxfpExperts(s, L, step, rows, routes, stream);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( Mistral4Skl2_ling_moe_local_finalize_256(LmVecBlocksC(M4_HIDDEN, M4_THREADS), rows, 1u, 0u, 1u, stream,
 			s->expert_out, s->route_packed_row, s->route_expert, is_nvfp4 ? (const float *)0 : s->route_weight, s->shared_out, s->partial, M4_TOP_K, M4_LOCAL_EXPERTS, M4_HIDDEN, is_nvfp4 ? 0u : 1u) != SPARK_GPU_SUCCESS )

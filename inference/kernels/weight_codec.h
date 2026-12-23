@@ -57,7 +57,7 @@ static inline LmScaleTensor LmScaleTensorC(
 		grp = 128u;
 		break;
 	case SPARK_WEIGHT_CODEC_NVFP4_E2M1:
-		return LmScaleTensorBlockUe4m3F32Global(
+		return LmMFGlobal(
 			(const uint8_t *)data + ((uint64_t)group_count * sizeof(float)),
 			data, group_count, row_count, input_dimension, 16u);
 	case SPARK_WEIGHT_CODEC_MXFP4_E2M1:

@@ -209,7 +209,7 @@ static bool g4_alloc_qkv(const SpG4EmitCtx *ctx, uint32_t l) {
         uint32_t seg[3];
         uint32_t which = g4_qkv_seg(r0 + done, qw, kvw, seg);
         uint32_t take = seg[2] > (nr - done) ? (nr - done) : seg[2];
-        ok = SpR1CopyBf16Rows(ctx->ckpt, names[which], seg[0], c->hidden, seg[1], take,
+        ok = SpCopyBfRows(ctx->ckpt, names[which], seg[0], c->hidden, seg[1], take,
                               buf + (size_t)done * c->hidden);
         done += take;
     }
@@ -231,7 +231,7 @@ static bool g4_emit_moe_meta(const SpG4EmitCtx *ctx, uint32_t l) {
     };
     snprintf(s, sizeof(s), "%slayers.%u.router.proj.weight", c->pfx, l);
     snprintf(d, sizeof(d), "layers.%u.router_proj", l);
-    if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, c->experts, c->hidden, 0u, c->experts, false)) {
+    if (!SpEmitBfRows(ctx->w, ctx->ckpt, s, d, c->experts, c->hidden, 0u, c->experts, false)) {
         return false;
     }
     for (uint32_t i = 0u; i < 5u; ++i) {
@@ -349,14 +349,14 @@ static bool g4_alloc_ffn(const SpG4EmitCtx *ctx, uint32_t l) {
     bool ok = bgu != NULL;
     if (ok && c->fused_mlp) {
         snprintf(s, sizeof(s), "%slayers.%u.mlp.gate_up_proj.weight", c->pfx, l);
-        ok = SpR1CopyBf16Rows(ctx->ckpt, s, 2u * c->inter, c->hidden, ctx->rank * ffn_real, ffn_real, bgu) &&
-             SpR1CopyBf16Rows(ctx->ckpt, s, 2u * c->inter, c->hidden, c->inter + ctx->rank * ffn_real, ffn_real,
+        ok = SpCopyBfRows(ctx->ckpt, s, 2u * c->inter, c->hidden, ctx->rank * ffn_real, ffn_real, bgu) &&
+             SpCopyBfRows(ctx->ckpt, s, 2u * c->inter, c->hidden, c->inter + ctx->rank * ffn_real, ffn_real,
                               bgu + (size_t)ffn_pad * c->hidden);
     } else if (ok) {
         snprintf(s, sizeof(s), "%slayers.%u.mlp.gate_proj.weight", c->pfx, l);
         snprintf(s2, sizeof(s2), "%slayers.%u.mlp.up_proj.weight", c->pfx, l);
-        ok = SpR1CopyBf16Rows(ctx->ckpt, s, c->inter, c->hidden, ctx->rank * ffn_real, ffn_real, bgu) &&
-             SpR1CopyBf16Rows(ctx->ckpt, s2, c->inter, c->hidden, ctx->rank * ffn_real, ffn_real,
+        ok = SpCopyBfRows(ctx->ckpt, s, c->inter, c->hidden, ctx->rank * ffn_real, ffn_real, bgu) &&
+             SpCopyBfRows(ctx->ckpt, s2, c->inter, c->hidden, ctx->rank * ffn_real, ffn_real,
                               bgu + (size_t)ffn_pad * c->hidden);
     }
     snprintf(d, sizeof(d), "layers.%u.ffn_gate_up", l);
@@ -377,7 +377,7 @@ static bool g4_alloc_attn_gate(const SpG4EmitCtx *ctx, uint32_t l, uint32_t qw, 
     char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     snprintf(s, sizeof(s), "%slayers.%u.self_attn.gate_proj.weight", c->pfx, l);
     snprintf(d, sizeof(d), "layers.%u.attn_gate", l);
-    bool ok = bg != NULL && SpR1CopyBf16Rows(ctx->ckpt, s, qw, c->hidden, ctx->rank * ql, ql, bg) &&
+    bool ok = bg != NULL && SpCopyBfRows(ctx->ckpt, s, qw, c->hidden, ctx->rank * ql, ql, bg) &&
               SpEmitQuantBf16(ctx->w, d, bg, 1u, ql, c->hidden, c->lin_codec, false);
     free(bg);
     return ok;
@@ -462,9 +462,9 @@ static bool g4_pack_rank(const SpCheckpoint *ckpt, const SpGemma4Cfg *c, const S
     }
     SpG4EmitCtx ctx = { &w, ckpt, c, args->tp, rank };
     snprintf(s, sizeof(s), "%sembed_tokens.weight", c->pfx);
-    bool ok = SpInk2EmitBf16RowSlice(&w, ckpt, s, "embed", c->vocab, c->hidden, rank * vr, vr);
+    bool ok = SpBfRowSlice(&w, ckpt, s, "embed", c->vocab, c->hidden, rank * vr, vr);
     if (ok && c->has_head) {
-        ok = SpInk2EmitBf16RowSlice(&w, ckpt, "lm_head.weight", "head", c->vocab, c->hidden, rank * vr, vr);
+        ok = SpBfRowSlice(&w, ckpt, "lm_head.weight", "head", c->vocab, c->hidden, rank * vr, vr);
     }
     snprintf(s, sizeof(s), "%snorm.weight", c->pfx);
     ok = ok && SpREmitF(&w, ckpt, s, "head_norm", c->hidden, 0u, c->hidden, 0u);

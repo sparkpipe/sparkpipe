@@ -182,7 +182,7 @@ static inline int32_t LingLinearWeight(LingWeight w, const uint16_t *src, uint16
 		rows, in_dim, out_dim, CudaStagePrefillWave(step), exact, step->multiprocessors, stream);
 }
 
-static inline int32_t LingLaunchMultiDenseBf16(const LmSkinnyDenseTarget *targets, uint32_t count, const uint16_t *src, uint32_t rows,
+static inline int32_t LingMultiDenseBf(const LmSkinnyDenseTarget *targets, uint32_t count, const uint16_t *src, uint32_t rows,
 	uint32_t K, uint32_t sms, SparkGpuStream stream)
 {
 	if ( count < 2u || count > 3u || (K & 63u) != 0u ) return LM_LAUNCH_ERR_SHAPE;
@@ -229,7 +229,7 @@ static inline int32_t LingLinearMulti(const LingConfig *c, const LmSkinnyDenseTa
 		}
 		if ( can_fuse && big_cnt >= 2u )
 		{
-			const int32_t st = LingLaunchMultiDenseBf16(big, big_cnt, src, rows, in_dim, step->multiprocessors, stream);
+			const int32_t st = LingMultiDenseBf(big, big_cnt, src, rows, in_dim, step->multiprocessors, stream);
 			if ( st == LM_LAUNCH_OK )
 			{
 				for ( uint32_t s = 0u; s < small_cnt; ++s )
@@ -517,7 +517,7 @@ static inline SparkStatus LingMla(LingState *state, const LingLayer *layer, cons
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		LmWeightPrefetchNote(stream, layer->mla_uv, (uint64_t)mla_rh * c->value_dim * c->latent * sizeof(uint16_t));
 		for ( uint32_t s = 0u; s < plan.count; ++s )
-			if ( LmGatherLaunchC(c->page_slots, kv_page_bytes, kv_slot_bytes, c->latent, c->rope, LmKvShardGatherAllToAnyView(all_view), state->mla_query + (uint64_t)plan.row_begin[s] * mla_rh * slot, mla_rh, step->sequence_of_row + plan.row_begin[s], step->context_length, step->positions + plan.row_begin[s], scale, state->attn_send + (uint64_t)plan.row_begin[s] * mla_rh * rec, plan.row_len[s], stream) != SPARK_GPU_SUCCESS )
+			if ( LmGatherLaunchC(c->page_slots, kv_page_bytes, kv_slot_bytes, c->latent, c->rope, LmAllAnyView(all_view), state->mla_query + (uint64_t)plan.row_begin[s] * mla_rh * slot, mla_rh, step->sequence_of_row + plan.row_begin[s], step->context_length, step->positions + plan.row_begin[s], scale, state->attn_send + (uint64_t)plan.row_begin[s] * mla_rh * rec, plan.row_len[s], stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( LmMergeLaunchC(c->latent, state->attn_send, (uint64_t)rows * mla_rh * rec, 1u, mla_rh, state->mla_latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -529,7 +529,7 @@ static inline SparkStatus LingMla(LingState *state, const LingLayer *layer, cons
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		if ( prep_err != SPARK_GPU_SUCCESS || CudaStageLaunched() != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageAllGather(base, stream, rows, mla_rh * slot, c->hidden, state->mla_query, state->mla_gathered)) != SPARK_STATUS_OK ) { return status; }
-		const LmKvAnyView any_view = LmKvShardToAnyView(*view);
+		const LmKvAnyView any_view = LmShardAnyView(*view);
 		const SparkGpuError attn_err = (rows >= LM_LATENT_SHARD_PREFILL_MIN_ROWS && step->commit != 0u && (mla_rh * degree) % LM_LATENT_SHARD_QUERIES == 0u)
 			? LmRowsLaunchC(c->page_slots, kv_page_bytes, kv_slot_bytes, c->latent, c->rope, 1u, any_view, state->mla_gathered, query_stride, mla_rh, mla_rh * view->shard.degree, step->sequence_of_row, step->context_length, step->positions, scale, state->attn_send, partial_stride, rows, 1u, 0u, stream, LmLatentShardDenseC(mla_rh, 0, 0))
 			: LmLatentShardAttendHeadsLaunchC(c->page_slots, kv_page_bytes, kv_slot_bytes, c->latent, c->rope, any_view, state->mla_gathered, query_stride, mla_rh, mla_rh * view->shard.degree, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, scale, state->attn_send, partial_stride, mla_rh, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0);
@@ -621,7 +621,7 @@ static inline SparkStatus LingGqa(LingState *state, const LingLayer *layer, cons
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	const uint32_t gqa_kv_sb = LingKvSlotBytes(c);
-	if ( LmPartialLaunchC(c->page_slots, c->page_slots * gqa_kv_sb, gqa_kv_sb, c->gqa_kv_heads, c->gqa_head_dim, c->gqa_head_dim, LmKvShardToAnyView(*view), state->gqa_query, c->gqa_heads, step->sequence_of_row, step->context_length, step->positions, scale, state->attn_send, partial_stride, rows, stream, 0, 0u, 1u, 0u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
+	if ( LmPartialLaunchC(c->page_slots, c->page_slots * gqa_kv_sb, gqa_kv_sb, c->gqa_kv_heads, c->gqa_head_dim, c->gqa_head_dim, LmShardAnyView(*view), state->gqa_query, c->gqa_heads, step->sequence_of_row, step->context_length, step->positions, scale, state->attn_send, partial_stride, rows, stream, 0, 0u, 1u, 0u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, state->attn_send, state->attn_received)) != SPARK_STATUS_OK ) return status;
 	if ( LmGqaShardMergeLaunchC(c->gqa_head_dim, state->attn_received, partial_stride, degree, c->gqa_heads, base->tp_rank, state->gqa_merged, rows, stream, 0) != SPARK_GPU_SUCCESS )
@@ -714,7 +714,7 @@ static inline bool LingMmaWW(LingState *state, const LingLayer *layer, const uin
 		LingSkl2LaunchArgs(id, CudaStagePersistentBlocks(sms, sh), 1u, 1u, thr, 1u, sh, stream, a, 13u) == SPARK_GPU_SUCCESS;
 }
 
-static inline bool LingLaunchSolarW2AndFinalize(LingState *state, const LingLayer *layer, uint32_t rows, uint32_t routes, uint32_t sms, SparkGpuStream stream)
+static inline bool LingWAndFinalize(LingState *state, const LingLayer *layer, uint32_t rows, uint32_t routes, uint32_t sms, SparkGpuStream stream)
 {
 	const LingConfig *c = LingCfg(state);
 	if ( c->moe_inter != 80u || (c->hidden % 64u) != 0u ) return false;
@@ -809,7 +809,7 @@ static inline SparkStatus LingExperts(LingState *state, const SparkStageRunnerSt
 		LingExpertProjection(c, &er, layer->moe_w3, normed, state->expert_up, 0u, c->hidden, c->moe_inter, exact, stream, pw) != LM_LAUNCH_OK ||
 		LingSkl2_ling_silu_clamp_packed_256(LmVecBlocksC(c->moe_inter, LG_THREADS), routes, 1u, 0u, 1u, stream, state->expert_gate, state->expert_up, state->packed_weight, state->group_row_offset, c->local_experts, state->expert_act, c->moe_inter, (c->ffn_silu_rounded != 0u ? 1u : 0u) | (c->expert_weight_after_down == 0u ? 2u : 0u), rlim) != SPARK_GPU_SUCCESS) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( !is_mxfp4 && use_solar_mma && !layer->moe_w2.scale && LingLaunchSolarW2AndFinalize(state, layer, rows, routes, step->multiprocessors, stream) ) return SPARK_STATUS_OK;
+	if ( !is_mxfp4 && use_solar_mma && !layer->moe_w2.scale && LingWAndFinalize(state, layer, rows, routes, step->multiprocessors, stream) ) return SPARK_STATUS_OK;
 	if ( !is_mxfp4 && use_exact_moe && (!layer->moe_w2.scale || (c->moe_inter % LG_FP8_BLOCK) == 0u) ) LingLaunchExactW2(state, layer, routes, stream);
 	else if ( LingExpertProjection(c, &er, layer->moe_w2, state->expert_act, state->expert_out, 1u, c->moe_inter, c->hidden, exact, stream, pw) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1015,7 +1015,7 @@ static inline SparkStatus LingAddWeight(LingState *state, CudaStageTensors *t, u
 		if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
 		{
 			field->codec = SPARK_WEIGHT_CODEC_FP8_E4M3;
-			return CudaStageTensorsAddFp8BlockChecked(t, c->tag, index, name, rows, cols, LG_FP8_BLOCK, &field->weight, &field->scale);
+			return CudaAddFpChecked(t, c->tag, index, name, rows, cols, LG_FP8_BLOCK, &field->weight, &field->scale);
 		}
 	}
 	field->codec = SPARK_WEIGHT_CODEC_BF16;

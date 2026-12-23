@@ -397,7 +397,7 @@ SparkGpuError SparkTpLaunchMeshHardware(
     return SPARK_GPU_SUCCESS;
 }
 
-void SparkTpDeviceCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers) __attribute__((weak));
+void TpCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers) __attribute__((weak));
 
 #ifdef __cplusplus
 }
@@ -419,6 +419,6 @@ static const SparkTpMeshLaunchers SparkTpMeshKernelLaunchers = {
 
 __attribute__((constructor)) static void SparkTpMeshInstallKernels(void)
 {
-    if (SparkTpDeviceCollectiveRegisterLaunchers != 0)
-        SparkTpDeviceCollectiveRegisterLaunchers(&SparkTpMeshKernelLaunchers);
+    if (TpCollectiveRegisterLaunchers != 0)
+        TpCollectiveRegisterLaunchers(&SparkTpMeshKernelLaunchers);
 }

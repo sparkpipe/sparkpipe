@@ -254,7 +254,7 @@ static inline SparkStatus Raon1RunMoeLarge(Raon1State *s, const Raon1Layer *L, u
 		e2 = Raon1Skl2_raon1_moe_mxfp8_mma_w2_m64(gx_dn, 1u, 1u, 0u, 1u, stream, L->moe_w2, L->moe_s2, L->moe_w2, L->moe_s2, s->moe_inter, s->moe_packed_out, s->group_row_offset, s->route_source_token, le, c->moe_inter, c->hidden, R1_SITU_BETA, R1_SITU_LIN_BETA);
 	}
 	if ( e1 != SPARK_GPU_SUCCESS || e2 != SPARK_GPU_SUCCESS ||
-		LmMoeLocalWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, s->shared_out, s->branch_out, rows, c->top_k, le, c->hidden, stream) != SPARK_GPU_SUCCESS )
+		LmWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, s->shared_out, s->branch_out, rows, c->top_k, le, c->hidden, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }

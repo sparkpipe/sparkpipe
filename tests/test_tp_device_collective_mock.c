@@ -97,7 +97,7 @@ static SparkStatus mock_staging_map_status = SPARK_STATUS_OK;
 static void *mock_staging_mapping;
 static uint32_t mock_staging_map_calls;
 
-SparkStatus SparkWeightdClientMeshStagingMap(SparkWeightdClient *client,void **mapping,uint64_t timeout)
+SparkStatus WeightdMeshStagingMap(SparkWeightdClient *client,void **mapping,uint64_t timeout)
 {
     (void)client; (void)timeout;
     *mapping = 0;
@@ -254,7 +254,7 @@ static void TestRestartEpoch(SparkTpDeviceCollectiveConfig config,void *mesh)
         *(uint64_t *)((uint8_t *)mesh + SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(0u,1u)) = 1268u;
         ((SparkWeightdMeshWaitRequest *)((uint8_t *)mesh + SPARK_WEIGHTD_MESH_WAIT_ENTRY(0u,1u)))->capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES;
         CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK,"restart peer create");
-        CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,1u,64u,0u,0) == SPARK_STATUS_OK,"restart maps old epoch before all-rank ready");
+        CHECK(TpPrepareReceiveBf(&collective,mesh,1u,64u,0u,0) == SPARK_STATUS_OK,"restart maps old epoch before all-rank ready");
         TestEpochPublish publish = {cell,2048u};
         if (delayed) pthread_create(&thread,0,TestPublishNewEpoch,&publish);
         else cell[0] = 2048u;
@@ -306,7 +306,7 @@ static void TestTopologySlice(void)
 	before = source;
 	for (first=0u; first<16u; first+=4u)
 	{
-		CHECK(SparkTpDeviceCollectiveSliceTopology(&source,first,4u,&sliced) ==
+		CHECK(TpCollectiveSliceTopology(&source,first,4u,&sliced) ==
 		    SPARK_STATUS_OK,"each PP stage slices its TP rank group");
 		CHECK(sliced.rank_count == 4u && sliced.rail_count == 2u &&
 		    sliced.algorithm_mask == source.algorithm_mask &&
@@ -333,12 +333,12 @@ static void TestTopologySlice(void)
 		    "slice clears ranks outside selected group");
 	}
 	CHECK(memcmp(&source,&before,sizeof(source)) == 0,"slice preserves source");
-	CHECK(SparkTpDeviceCollectiveSliceTopology(&source,12u,4u,&source) == SPARK_STATUS_OK &&
+	CHECK(TpCollectiveSliceTopology(&source,12u,4u,&source) == SPARK_STATUS_OK &&
 	    memcmp(&source,&sliced,sizeof(source)) == 0,"slice supports in-place destination");
 	before = sliced;
-	CHECK(SparkTpDeviceCollectiveSliceTopology(&source,3u,2u,&sliced) == SPARK_STATUS_INVALID_ARGUMENT &&
+	CHECK(TpCollectiveSliceTopology(&source,3u,2u,&sliced) == SPARK_STATUS_INVALID_ARGUMENT &&
 	    memcmp(&sliced,&before,sizeof(sliced)) == 0,"invalid slice preserves destination");
-	CHECK(SparkTpDeviceCollectiveSliceTopology(&source,UINT32_MAX,1u,&sliced) == SPARK_STATUS_INVALID_ARGUMENT,
+	CHECK(TpCollectiveSliceTopology(&source,UINT32_MAX,1u,&sliced) == SPARK_STATUS_INVALID_ARGUMENT,
 	    "slice rejects overflowed first rank");
 }
 
@@ -361,35 +361,35 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
     config.wait_mode = SPARK_TP_DEVICE_COLLECTIVE_WAIT_HARDWARE;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK,"hardware create");
     request->capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES | SPARK_WEIGHTD_MESH_CAPABILITY_PAIR_LINK;
-    CHECK(SparkTpDeviceCollectiveAllToAllSupported(&collective) == 0u,
+    CHECK(TpAllAllSupported(&collective) == 0u,
         "a created collective reports all-to-all unsupported until its mesh region is attached, even when weightd advertises slice routes");
     request->capabilities = 0u;
     cuda_stub_mesh_hardware_prepare_result = cudaErrorUnknown;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_IO_ERROR,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_IO_ERROR,
         "unsupported hardware wait preparation fails explicitly");
     cuda_stub_mesh_hardware_prepare_result = 0;
     request->version = SPARK_WEIGHTD_MESH_WAIT_VERSION + 1u;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_ABI_MISMATCH,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_ABI_MISMATCH,
         "hardware gate rejects unsupported record version");
     request->version = 0u;
     request->request_id = UINT64_MAX;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_CAPACITY_EXCEEDED,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_CAPACITY_EXCEEDED,
         "hardware gate rejects exhausted request IDs");
     request->request_id = 1u;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_BUSY,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_BUSY,
         "hardware gate refuses a previous owner's pending request");
     memset(request,0,sizeof(*request));
     cuda_stub_mesh_hardware_alias = (uint8_t *)mesh + 64u;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_UNSUPPORTED,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_UNSUPPORTED,
         "a weightd that advertises no routes fails attach instead of running a different algorithm");
     request->capabilities = SPARK_WEIGHTD_MESH_CAPABILITY_SLICE_ROUTES;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_UNSUPPORTED,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_UNSUPPORTED,
         "a weightd missing one route the regimes use fails attach");
     request->capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES | SPARK_WEIGHTD_MESH_CAPABILITY_PAIR_LINK;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK,
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK,
         "failed hardware preparation retains ownership for retry");
     CHECK(SparkTpDeviceCollectiveChainKey(&collective,777u) == SPARK_STATUS_OK,"hardware chain key");
-    CHECK(SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_OK,"hardware arm capture");
+    CHECK(TpCollectiveArmCapture(&collective) == SPARK_STATUS_OK,"hardware arm capture");
     submission.abi_version = SPARK_TP_DEVICE_COLLECTIVE_ABI_VERSION;
     submission.descriptor_bytes = sizeof(submission);
     submission.active_sequence_count = 2u;
@@ -419,18 +419,18 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
     }
     {
         uint32_t previous = 0u, calls = cuda_stub_mesh_hardware_calls;
-        CHECK(SparkTpDeviceCollectiveSetOperationTimeout(&collective,0u,&previous) == SPARK_STATUS_INVALID_ARGUMENT &&
-            SparkTpDeviceCollectiveSetOperationTimeout(&collective,120000u,0) == SPARK_STATUS_INVALID_ARGUMENT,
+        CHECK(TpCollectiveOperationTimeout(&collective,0u,&previous) == SPARK_STATUS_INVALID_ARGUMENT &&
+            TpCollectiveOperationTimeout(&collective,120000u,0) == SPARK_STATUS_INVALID_ARGUMENT,
             "a zero round budget and a missing previous budget are refused");
         CHECK(cuda_stub_mesh_hardware_timeout_ns == (uint64_t)config.operation_timeout_milli * 1000000ull,
             "a round waits the configured budget");
-        CHECK(SparkTpDeviceCollectiveSetOperationTimeout(&collective,120000u,&previous) == SPARK_STATUS_OK &&
+        CHECK(TpCollectiveOperationTimeout(&collective,120000u,&previous) == SPARK_STATUS_OK &&
             previous == config.operation_timeout_milli && collective.operation_timeout_milli == 120000u,
             "a new round budget reports the one it replaces");
         CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,0u) == SPARK_STATUS_OK &&
             cuda_stub_mesh_hardware_timeout_ns == 120000ull * 1000000ull,
             "the next round waits the new budget");
-        CHECK(SparkTpDeviceCollectiveSetOperationTimeout(&collective,previous,&previous) == SPARK_STATUS_OK && previous == 120000u &&
+        CHECK(TpCollectiveOperationTimeout(&collective,previous,&previous) == SPARK_STATUS_OK && previous == 120000u &&
             SparkTpDeviceCollectiveEnqueue(&collective,&submission,0u) == SPARK_STATUS_OK &&
             cuda_stub_mesh_hardware_timeout_ns == (uint64_t)config.operation_timeout_milli * 1000000ull,
             "restoring the budget restores the rounds' wait");
@@ -477,7 +477,7 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
         FILE *file;
         CHECK(fd >= 0 && saved >= 0 && dup2(fd,2) == 2,"path log capture opens");
         (void)SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u);
-        (void)SparkTpDeviceCollectiveArmCapture(&collective);
+        (void)TpCollectiveArmCapture(&collective);
         (void)SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u);
         (void)SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u);
         fflush(stderr);
@@ -557,8 +557,8 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
         uint32_t calls_before = cuda_stub_mesh_hardware_calls;
         submission.active_sequence_count = 2u;
         submission.logical_sequence_count = 2u;
-        CHECK(SparkTpDeviceCollectiveAllToAllSupported(&collective) == (SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER) &&
-            SparkTpDeviceCollectiveAllToAllSupported(0) == 0u,
+        CHECK(TpAllAllSupported(&collective) == (SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER) &&
+            TpAllAllSupported(0) == 0u,
             "an attached hardware collective reports the all-to-all routes fixed at attach");
         submission.full_device = local;
         CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL) == SPARK_STATUS_INVALID_ARGUMENT,
@@ -569,8 +569,8 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
             cuda_stub_mesh_hardware_elements == 128u &&
             cuda_stub_mesh_hardware_slice_routes == (SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER),
             "an all-to-all runs on the hardware path with the per-peer payload");
-        CHECK(SparkTpDeviceCollectiveSupportsReduceScatter(&collective) == 1u &&
-            SparkTpDeviceCollectiveSupportsReduceScatter(0) == 0u,
+        CHECK(TpSupportsReduceScatter(&collective) == 1u &&
+            TpSupportsReduceScatter(0) == 0u,
             "an attached hardware collective with peer routes reports reduce-scatter");
         submission.full_device = local;
         CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16) == SPARK_STATUS_INVALID_ARGUMENT,
@@ -637,7 +637,7 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
     submission.active_sequence_count = 2u;
     CHECK(cuda_stub_mesh_hardware_calls == 16u && cuda_stub_mesh_publish_calls == old_publish,
         "hardware capture never dispatches spinning publish or wait path");
-    CHECK(SparkTpDeviceCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,"hardware disarm capture");
+    CHECK(TpCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,"hardware disarm capture");
     cuda_stub_mesh_hardware_launch_result = cudaErrorUnknown;
     for (logical = 1u; logical <= 2u; logical++)
     {
@@ -651,15 +651,15 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
                 "eager native operation reaches hardware and propagates launch error without legacy callbacks");
         }
         uint32_t calls = cuda_stub_mesh_hardware_calls;
-        CHECK(SparkTpDeviceCollectiveEnqueueRounds(&collective,&submission,3u) == SPARK_STATUS_IO_ERROR &&
+        CHECK(TpCollectiveEnqueueRounds(&collective,&submission,3u) == SPARK_STATUS_IO_ERROR &&
             cuda_stub_mesh_hardware_calls == calls + 1u,
             "native round loop reaches hardware without a legacy BF16 callback");
     }
     cuda_stub_mesh_hardware_launch_result = 0;
-    CHECK(SparkTpDeviceCollectiveSubmitBf16(&collective,&submission) == SPARK_STATUS_IO_ERROR,
+    CHECK(TpCollectiveSubmitBf(&collective,&submission) == SPARK_STATUS_IO_ERROR,
         "completed launch with missing rounds is terminal, not retryable pressure");
     ((SparkTpMeshRoundControl *)cuda_stub_mesh_hardware_control)->error_word = 123u;
-    CHECK(SparkTpDeviceCollectiveSubmitBf16(&collective,&submission) == SPARK_STATUS_IO_ERROR,
+    CHECK(TpCollectiveSubmitBf(&collective,&submission) == SPARK_STATUS_IO_ERROR,
         "failed device round is terminal, not retryable pressure");
     ((SparkTpMeshRoundControl *)cuda_stub_mesh_hardware_control)->error_word = 0u;
     CHECK(cuda_stub_mesh_publish_calls == old_publish,"failed hardware launch never selects spin path");
@@ -673,10 +673,10 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
         control->copy_ns = 300u;
         control->combine_ns = 400u;
         cuda_stub_stream_query_result = cudaErrorNotReady;
-        CHECK(SparkTpDeviceCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_BUSY,
+        CHECK(TpCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_BUSY,
             "hardware metrics cannot synchronize or read an active stream");
         cuda_stub_stream_query_result = cudaSuccess;
-        CHECK(SparkTpDeviceCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_OK &&
+        CHECK(TpCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_OK &&
             timing.source_wait_ns == 100u && timing.peer_wait_ns == 200u &&
             timing.copy_ns == 300u && timing.combine_ns == 400u,
             "terminal hardware metric readback preserves each measured phase");
@@ -685,7 +685,7 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
             "cached mapped alias still validates request IDs before new chain");
         request->request_id = 0u;
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,778u) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_OK &&
+            TpCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_OK &&
             timing.source_wait_ns == 0u && timing.peer_wait_ns == 0u &&
             timing.copy_ns == 0u && timing.combine_ns == 0u,
             "new chain resets timing without erasing gate generation");
@@ -695,26 +695,26 @@ static void TestHardwareDispatch(SparkTpDeviceCollectiveConfig config,void *mesh
     cuda_stub_mesh_hardware_alias = 0;
     config.wait_mode = SPARK_TP_DEVICE_COLLECTIVE_WAIT_SPIN;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK,
+        TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK,
         "legacy route fixture has no registered callbacks");
     submission.logical_sequence_count = 1u;
     for (operation = 0u; operation < 3u; operation++)
         CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,operation) == SPARK_STATUS_UNSUPPORTED &&
-            SparkTpDeviceCollectiveRoundIndex(&collective) == 0u,
+            TpCollectiveRoundIndex(&collective) == 0u,
             "legacy B1 still rejects its missing operation callback before consuming a round");
-    CHECK(SparkTpDeviceCollectiveSupportsReduceScatter(&collective) == 0u &&
+    CHECK(TpSupportsReduceScatter(&collective) == 0u &&
         SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16) == SPARK_STATUS_UNSUPPORTED &&
-        SparkTpDeviceCollectiveRoundIndex(&collective) == 0u,
+        TpCollectiveRoundIndex(&collective) == 0u,
         "a spinning collective refuses reduce-scatter loudly before consuming a round");
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_GATHER) == SPARK_STATUS_UNSUPPORTED &&
-        SparkTpDeviceCollectiveRoundIndex(&collective) == 0u,
+        TpCollectiveRoundIndex(&collective) == 0u,
         "a pair gather without hardware waits takes the all-gather path and its refusal");
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_REDUCE_SCATTER_SUM_BF16) == SPARK_STATUS_UNSUPPORTED &&
-        SparkTpDeviceCollectiveRoundIndex(&collective) == 0u,
+        TpCollectiveRoundIndex(&collective) == 0u,
         "a pair-first reduce-scatter without hardware waits takes the reduce-scatter path and its refusal");
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16 + 1u) == SPARK_STATUS_INVALID_ARGUMENT,
         "an unknown collective operation is refused");
-    CHECK(SparkTpDeviceCollectiveEnqueueRounds(&collective,&submission,3u) == SPARK_STATUS_UNSUPPORTED,
+    CHECK(TpCollectiveEnqueueRounds(&collective,&submission,3u) == SPARK_STATUS_UNSUPPORTED,
         "legacy B1 round loop retains its missing callback rejection");
     CHECK(cuda_stub_mesh_publish_calls == old_publish,
         "missing legacy callbacks never publish data");
@@ -855,7 +855,7 @@ static uint32_t PairCollective(SparkTpDeviceCollectiveConfig config,void *mesh,u
     base[2] = degree;
     memset(collective,0,sizeof(*collective));
     ready = SparkTpDeviceCollectiveCreate(&config,collective) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectivePrepareReceiveBf16(collective,mesh,rows,width,0u,0) == SPARK_STATUS_OK ? 1u : 0u;
+        TpPrepareReceiveBf(collective,mesh,rows,width,0u,0) == SPARK_STATUS_OK ? 1u : 0u;
     base[0] = 2048u;
     if ( ready != 0u && rank == 0u )
         ready = SparkTpDeviceCollectiveChainKey(collective,900u + degree) == SPARK_STATUS_OK ? 1u : 0u;
@@ -868,7 +868,7 @@ static void PairLinkAbsent(SparkTpDeviceCollectiveConfig config,void *mesh,uint3
     pair_mesh_capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES;
     CHECK(PairCollective(config,mesh,degree,0u,rows,width,SPARK_TP_DEVICE_COLLECTIVE_WAIT_HARDWARE,&collective) != 0u,
         "a hardware collective attaches to a weightd without a pair link");
-    CHECK(SparkTpDeviceCollectiveSupportsPairAllReduce(&collective,rows,0u) == 0u,
+    CHECK(TpPairAllReduce(&collective,rows,0u) == 0u,
         "without a pair link, as on two switched rails, a sum takes the flat routes");
     SparkTpDeviceCollectiveDestroy(&collective);
     pair_mesh_capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES | SPARK_WEIGHTD_MESH_CAPABILITY_PAIR_LINK;
@@ -877,12 +877,12 @@ static void PairLinkAbsent(SparkTpDeviceCollectiveConfig config,void *mesh,uint3
 static void PairRefusal(SparkTpDeviceCollective *collective,uint32_t rows,uint32_t row_elements,uint16_t *buffer,const char *name)
 {
     SparkTpDeviceCollectiveSubmission submission;
-    uint64_t round = SparkTpDeviceCollectiveRoundIndex(collective);
+    uint64_t round = TpCollectiveRoundIndex(collective);
     uint32_t calls = pair_mesh.calls;
     PairSubmission(&submission,rows,row_elements,buffer,buffer);
-    CHECK(SparkTpDeviceCollectiveSupportsPairAllReduce(collective,rows,row_elements) == 0u &&
+    CHECK(TpPairAllReduce(collective,rows,row_elements) == 0u &&
         SparkTpDeviceCollectiveEnqueue(collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16) == SPARK_STATUS_INVALID_ARGUMENT &&
-        pair_mesh.calls == calls && SparkTpDeviceCollectiveRoundIndex(collective) == round,name);
+        pair_mesh.calls == calls && TpCollectiveRoundIndex(collective) == round,name);
 }
 
 static void TestPairAllReduce(SparkTpDeviceCollectiveConfig config,void *mesh)
@@ -934,8 +934,8 @@ static void TestPairAllReduce(SparkTpDeviceCollectiveConfig config,void *mesh)
             pair_mesh.total = total;
             CHECK(PairCollective(config,mesh,degree,rank,rows,width,SPARK_TP_DEVICE_COLLECTIVE_WAIT_HARDWARE,&collective) != 0u,
                 "a hardware collective with peer routes over an even degree attaches");
-            CHECK(SparkTpDeviceCollectiveSupportsPairAllReduce(&collective,rows,0u) == 1u &&
-                SparkTpDeviceCollectiveSupportsPairAllReduce(&collective,rows,width) == 1u,
+            CHECK(TpPairAllReduce(&collective,rows,0u) == 1u &&
+                TpPairAllReduce(&collective,rows,width) == 1u,
                 "the collective reports the pair-first all-reduce for a size both pair-first phases take");
             memcpy(buffer,inputs + (uint64_t)rank * total,(size_t)(total * sizeof(uint16_t)));
             PairSubmission(&submission,rows,0u,buffer,buffer);
@@ -1016,19 +1016,19 @@ static void TestPeerRoutes(SparkTpDeviceCollectiveConfig config,void *mesh)
     CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK,"peer-route collective create");
     mock_staging_map_status = SPARK_STATUS_IO_ERROR;
     calls = mock_staging_map_calls;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_IO_ERROR &&
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_IO_ERROR &&
         mock_staging_map_calls == calls + 1u,
         "a weightd that advertises peer routes but cannot export its staging fails preparation loudly");
     mock_staging_map_status = SPARK_STATUS_OK;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK &&
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK &&
         mock_staging_map_calls == calls + 2u && mock_staging_mapping != 0,
         "an advertised peer route maps the staging export once");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK &&
+    CHECK(TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK &&
         mock_staging_map_calls == calls + 2u,"a prepared collective does not map the staging export again");
-    CHECK(SparkTpDeviceCollectiveAllToAllSupported(&collective) == (SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER),
+    CHECK(TpAllAllSupported(&collective) == (SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER),
         "all-to-all reports slice and peer routes once staging is mapped");
     CHECK(SparkTpDeviceCollectiveChainKey(&collective,779u) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_OK,"peer-route capture armed");
+        TpCollectiveArmCapture(&collective) == SPARK_STATUS_OK,"peer-route capture armed");
     submission.abi_version = SPARK_TP_DEVICE_COLLECTIVE_ABI_VERSION;
     submission.descriptor_bytes = sizeof(submission);
     submission.local_device = local;
@@ -1097,7 +1097,7 @@ static void TestSpinSingleSequenceWave(SparkTpDeviceCollectiveConfig config,void
         uint32_t tree_calls = cuda_stub_mesh_tree_calls;
         SparkStatus status;
         CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,128u,16384u,0u,0) == SPARK_STATUS_OK,
+            TpPrepareReceiveBf(&collective,mesh,128u,16384u,0u,0) == SPARK_STATUS_OK,
             "spin collective at the GLM hyper-connection width");
         submission.abi_version = SPARK_TP_DEVICE_COLLECTIVE_ABI_VERSION;
         submission.descriptor_bytes = sizeof(submission);
@@ -1149,16 +1149,16 @@ static void TestDeferredVerify(SparkTpDeviceCollective *collective,SparkTpMeshRo
     }
     control->rounds_done = 3u;
     syncs = cuda_stub_stream_sync_calls;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs + 1u,"one read-back checks three deferred rounds");
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs + 1u,"nothing deferred means nothing to read");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs + 1u,"one read-back checks three deferred rounds");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs + 1u,"nothing deferred means nothing to read");
     CHECK(SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK,"two more deferred rounds");
     control->rounds_done = 1u;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_IO_ERROR,"a round that never finished fails the chain");
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK,"a failed check clears the deferred count");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_IO_ERROR,"a round that never finished fails the chain");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK,"a failed check clears the deferred count");
     CHECK(SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK,"one more deferred round");
     control->rounds_done = 1u;
     control->error_word = 7u;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_IO_ERROR,"a device error fails the chain even when every round finished");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_IO_ERROR,"a device error fails the chain even when every round finished");
     control->error_word = 0u;
 }
 
@@ -1169,21 +1169,21 @@ static void TestGraphSettle(SparkTpDeviceCollective *collective,SparkTpMeshRound
     uint64_t graph_error = 5u;
     uint32_t syncs;
     TestDeferredSubmission(&submission,local,output);
-    CHECK(SparkTpDeviceCollectiveGraphSettle(collective,(void *)1,0) == SPARK_STATUS_INVALID_ARGUMENT,"settle needs somewhere to put the error word");
-    CHECK(SparkTpDeviceCollectiveGraphSettle(collective,0,&graph_error) == SPARK_STATUS_INVALID_ARGUMENT && graph_error == 0u,"settle needs the replay stream");
-    CHECK(SparkTpDeviceCollectiveArmCapture(collective) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK,"a captured round before a graph step");
+    CHECK(TpCollectiveGraphSettle(collective,(void *)1,0) == SPARK_STATUS_INVALID_ARGUMENT,"settle needs somewhere to put the error word");
+    CHECK(TpCollectiveGraphSettle(collective,0,&graph_error) == SPARK_STATUS_INVALID_ARGUMENT && graph_error == 0u,"settle needs the replay stream");
+    CHECK(TpCollectiveArmCapture(collective) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK,"a captured round before a graph step");
     control->seq = 41u;
     control->error_word = 0u;
     syncs = cuda_stub_stream_sync_calls;
-    CHECK(SparkTpDeviceCollectiveGraphSettle(collective,(void *)1,&graph_error) == SPARK_STATUS_OK && graph_error == 0u && cuda_stub_stream_sync_calls == syncs + 1u,"one read-back settles both the capture state and the error word");
+    CHECK(TpCollectiveGraphSettle(collective,(void *)1,&graph_error) == SPARK_STATUS_OK && graph_error == 0u && cuda_stub_stream_sync_calls == syncs + 1u,"one read-back settles both the capture state and the error word");
     CHECK(SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs + 1u,"after settling, a stream-ordered round runs without a read-back");
     control->rounds_done = 0u;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_IO_ERROR,"after settling, the round is deferred, not captured: verify expects its completion");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_IO_ERROR,"after settling, the round is deferred, not captured: verify expects its completion");
     CHECK(SparkTpDeviceCollectiveEnqueue(collective,&submission,1u) == SPARK_STATUS_OK,"a second deferred round after settling");
     control->rounds_done = 1u;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK,"the deferred round after settling verifies");
+    CHECK(TpCollectiveVerifyDeferred(collective,(void *)1) == SPARK_STATUS_OK,"the deferred round after settling verifies");
     control->error_word = 9u;
-    CHECK(SparkTpDeviceCollectiveGraphSettle(collective,(void *)1,&graph_error) == SPARK_STATUS_OK && graph_error == 9u,"settle reports the device error word");
+    CHECK(TpCollectiveGraphSettle(collective,(void *)1,&graph_error) == SPARK_STATUS_OK && graph_error == 9u,"settle reports the device error word");
     control->error_word = 0u;
 }
 
@@ -1199,8 +1199,8 @@ static void TestDeferredRounds(SparkTpDeviceCollectiveConfig config,void *mesh)
     cuda_stub_mesh_hardware_alias = (uint8_t *)mesh + 64u;
     cuda_stub_mesh_hardware_launch_result = 0;
     config.wait_mode = SPARK_TP_DEVICE_COLLECTIVE_WAIT_HARDWARE;
-    CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK && SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK && SparkTpDeviceCollectiveChainKey(&collective,901u) == SPARK_STATUS_OK,"deferred fixture");
-    CHECK(SparkTpDeviceCollectiveStreamOrdered(&collective) == 1u,"hardware waits can run stream-ordered rounds");
+    CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK && TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK && SparkTpDeviceCollectiveChainKey(&collective,901u) == SPARK_STATUS_OK,"deferred fixture");
+    CHECK(TpCollectiveStreamOrdered(&collective) == 1u,"hardware waits can run stream-ordered rounds");
     TestDeferredSubmission(&submission,local,output);
     submission.flags = 0u;
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_INVALID_ARGUMENT,"a round without a completion must be stream-ordered");
@@ -1219,22 +1219,22 @@ static void TestDeferredRounds(SparkTpDeviceCollectiveConfig config,void *mesh)
     control->rounds_done = 1u;
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_OK && control->rounds_done == 1u,"later deferred rounds keep counting");
     copies = spark_stub_cuda_sync_copy_calls();
-    CHECK(SparkTpDeviceCollectiveChainKey(&collective,902u) == SPARK_STATUS_OK && SparkTpDeviceCollectiveVerifyDeferred(&collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs,"a new chain drops the previous chain's deferred count");
+    CHECK(SparkTpDeviceCollectiveChainKey(&collective,902u) == SPARK_STATUS_OK && TpCollectiveVerifyDeferred(&collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs,"a new chain drops the previous chain's deferred count");
     CHECK(spark_stub_cuda_sync_copy_calls() == copies,"a new chain seeds its epoch with copies ordered on the active stream, not synchronous copies that wait for the device");
     TestDeferredVerify(&collective,control);
-    CHECK(SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_OK && SparkTpDeviceCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,"a captured round records as before");
+    CHECK(TpCollectiveArmCapture(&collective) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_OK && TpCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,"a captured round records as before");
     syncs = cuda_stub_stream_sync_calls;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(&collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs,"captured rounds are not deferred rounds");
+    CHECK(TpCollectiveVerifyDeferred(&collective,(void *)1) == SPARK_STATUS_OK && cuda_stub_stream_sync_calls == syncs,"captured rounds are not deferred rounds");
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_OK,"a deferred round is pending");
     control->rounds_done = 5u;
-    CHECK(SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_OK && control->rounds_done == 5u && SparkTpDeviceCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,"a captured hardware round records no counter reset: graph replays are checked through the error word");
+    CHECK(TpCollectiveArmCapture(&collective) == SPARK_STATUS_OK && SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_OK && control->rounds_done == 5u && TpCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,"a captured hardware round records no counter reset: graph replays are checked through the error word");
     control->rounds_done = 1u;
-    CHECK(SparkTpDeviceCollectiveVerifyDeferred(&collective,(void *)1) == SPARK_STATUS_OK,"the pending deferred round still verifies");
+    CHECK(TpCollectiveVerifyDeferred(&collective,(void *)1) == SPARK_STATUS_OK,"the pending deferred round still verifies");
     TestGraphSettle(&collective,control);
     SparkTpDeviceCollectiveDestroy(&collective);
     config.wait_mode = SPARK_TP_DEVICE_COLLECTIVE_WAIT_SPIN;
-    CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK && SparkTpDeviceCollectivePrepareReceiveBf16(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK,"spin fixture");
-    CHECK(SparkTpDeviceCollectiveStreamOrdered(&collective) == 0u && SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_INVALID_ARGUMENT,"spin waits need a completion for every round");
+    CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK && TpPrepareReceiveBf(&collective,mesh,2u,64u,0u,0) == SPARK_STATUS_OK,"spin fixture");
+    CHECK(TpCollectiveStreamOrdered(&collective) == 0u && SparkTpDeviceCollectiveEnqueue(&collective,&submission,1u) == SPARK_STATUS_INVALID_ARGUMENT,"spin waits need a completion for every round");
     SparkTpDeviceCollectiveDestroy(&collective);
     cuda_stub_mesh_hardware_alias = 0;
 }
@@ -1245,32 +1245,32 @@ static void TestOwnedMesh(SparkTpDeviceCollectiveConfig config)
     uint32_t before = mock_clients_live;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&collective) == SPARK_STATUS_OK,"dense collective create");
     mock_mesh_map_status = SPARK_STATUS_BUSY;
-    CHECK(SparkTpDeviceCollectiveAttachMesh(&collective) == SPARK_STATUS_BUSY,"unwired mesh fails explicitly");
+    CHECK(TpCollectiveAttachMesh(&collective) == SPARK_STATUS_BUSY,"unwired mesh fails explicitly");
     mock_mesh_map_status = SPARK_STATUS_OK;
-    CHECK(SparkTpDeviceCollectiveAttachMesh(&collective) == SPARK_STATUS_OK,"dense collective maps mesh without a weight pack");
-    CHECK(SparkTpDeviceCollectiveAttachMesh(&collective) == SPARK_STATUS_DUPLICATE,"duplicate mapping is rejected");
+    CHECK(TpCollectiveAttachMesh(&collective) == SPARK_STATUS_OK,"dense collective maps mesh without a weight pack");
+    CHECK(TpCollectiveAttachMesh(&collective) == SPARK_STATUS_DUPLICATE,"duplicate mapping is rejected");
     CHECK(SparkTpDeviceCollectiveChainKey(&collective,42u) == SPARK_STATUS_OK,"fresh dense mesh can start a chain");
-    CHECK(SparkTpDeviceCollectiveEndChain(&collective,0) == SPARK_STATUS_OK,"dense mesh chain ends");
+    CHECK(TpCollectiveEndChain(&collective,0) == SPARK_STATUS_OK,"dense mesh chain ends");
     {
-        const uint64_t first = SparkTpDeviceCollectiveChainEpoch(&collective);
+        const uint64_t first = TpCollectiveChainEpoch(&collective);
         const uint64_t past_chain_id = SPARK_TP_DEVICE_COLLECTIVE_CHAIN_ID_MASK + 6u;
         CHECK(first != 0u && SparkTpDeviceCollectiveChainKey(&collective,42u) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) == first,"the same request keeps its epoch");
+            TpCollectiveChainEpoch(&collective) == first,"the same request keeps its epoch");
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,5000u) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) == first + 4958u,"a later request's epoch rises by the distance between the requests");
+            TpCollectiveChainEpoch(&collective) == first + 4958u,"a later request's epoch rises by the distance between the requests");
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,4999u) == SPARK_STATUS_INVALID_ARGUMENT &&
             SparkTpDeviceCollectiveChainKey(&collective,42u) == SPARK_STATUS_INVALID_ARGUMENT &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) == first + 4958u,"an earlier request is refused and the epoch stays, as when a client restarts its numbering");
+            TpCollectiveChainEpoch(&collective) == first + 4958u,"an earlier request is refused and the epoch stays, as when a client restarts its numbering");
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,5001u) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) == first + 4959u,"the collective serves the next rising request after a refusal");
+            TpCollectiveChainEpoch(&collective) == first + 4959u,"the collective serves the next rising request after a refusal");
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,past_chain_id) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) == first + past_chain_id - 42u,"the epoch keeps rising past the 24 bits of a chain identity");
+            TpCollectiveChainEpoch(&collective) == first + past_chain_id - 42u,"the epoch keeps rising past the 24 bits of a chain identity");
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX + 1u) == SPARK_STATUS_INVALID_ARGUMENT &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) == first + past_chain_id - 42u,"a request past the epoch range is refused");
+            TpCollectiveChainEpoch(&collective) == first + past_chain_id - 42u,"a request past the epoch range is refused");
         CHECK(SparkTpDeviceCollectiveChainKey(&collective,SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) <= UINT64_C(0xffffffff) &&
-            SparkTpDeviceCollectiveChainEpoch(&collective) > first + past_chain_id - 42u,"the last request of the range maps to an epoch of 32 bits");
-        CHECK(SparkTpDeviceCollectiveEndChain(&collective,0) == SPARK_STATUS_OK,"dense mesh chain ends after the range checks");
+            TpCollectiveChainEpoch(&collective) <= UINT64_C(0xffffffff) &&
+            TpCollectiveChainEpoch(&collective) > first + past_chain_id - 42u,"the last request of the range maps to an epoch of 32 bits");
+        CHECK(TpCollectiveEndChain(&collective,0) == SPARK_STATUS_OK,"dense mesh chain ends after the range checks");
     }
     SparkTpDeviceCollectiveDestroy(&collective);
     CHECK(collective.implementation == 0 && mock_clients_live == before,"mapping owner and lane released");
@@ -1331,11 +1331,11 @@ static void TestSharedLanes(SparkTpDeviceCollectiveConfig config,void *mesh)
     config.mesh_band_index = 1u;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&second) == SPARK_STATUS_OK &&
         ((uint64_t *)owner)[3] == 3u,"borrowed HC uses the other band");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&first,mesh,0u,0u,0u,0) == SPARK_STATUS_OK &&
+    CHECK(TpPrepareReceiveBf(&first,mesh,0u,0u,0u,0) == SPARK_STATUS_OK &&
         SparkTpDeviceCollectiveChainKey(&first,912u) == SPARK_STATUS_OK,
         "borrowed owner begins a stream interval");
-    CHECK(SparkTpDeviceCollectiveArmCapture(&first) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectiveGraphPreLaunch(&first,(void *)1) == SPARK_STATUS_OK,
+    CHECK(TpCollectiveArmCapture(&first) == SPARK_STATUS_OK &&
+        TpGraphPreLaunch(&first,(void *)1) == SPARK_STATUS_OK,
         "borrowed stream ownership is recorded");
     cuda_stub_stream_query_result = cudaErrorNotReady;
     SparkTpDeviceCollectiveDestroy(&first);
@@ -1378,7 +1378,7 @@ static void TestFastB1CollectiveHostPaths(SparkTpDeviceCollectiveConfig config,v
     submission.row_elements = 64u;
     CHECK(SparkTpDeviceCollectiveChainKeyQueue(&collective,8800u,(void *)1) == SPARK_STATUS_OK,
         "chain key queue seeds epoch on the execution stream");
-    CHECK(SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_OK,
+    CHECK(TpCollectiveArmCapture(&collective) == SPARK_STATUS_OK,
         "arm capture for pair-only streak checks");
     CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_GATHER) == SPARK_STATUS_OK &&
         (cuda_stub_mesh_hardware_slice_routes & SPARK_TP_MESH_ROUTES_PAIR) != 0u &&
@@ -1401,11 +1401,11 @@ static void TestFastB1CollectiveHostPaths(SparkTpDeviceCollectiveConfig config,v
     if ( control != 0 )
     {
         control->cancel_expected = 999u;
-        CHECK(SparkTpDeviceCollectiveGraphCancelSeed(&collective,(void *)1) == SPARK_STATUS_OK &&
+        CHECK(TpGraphCancelSeed(&collective,(void *)1) == SPARK_STATUS_OK &&
             control->cancel_expected == 999u,
             "unchanged cancel state skips redundant cancel seed copy");
-        SparkTpDeviceCollectiveBroadcastCancel(&collective);
-        CHECK(SparkTpDeviceCollectiveGraphCancelSeed(&collective,(void *)1) == SPARK_STATUS_OK &&
+        TpCollectiveBroadcastCancel(&collective);
+        CHECK(TpGraphCancelSeed(&collective,(void *)1) == SPARK_STATUS_OK &&
             control->cancel_expected != 999u,
             "cancel epoch change re-seeds device cancel expected word");
         control->seq = 77u;
@@ -1416,17 +1416,17 @@ static void TestFastB1CollectiveHostPaths(SparkTpDeviceCollectiveConfig config,v
         control->combine_ns = 44u;
         control->first_arrival_ns = 55u;
         syncs = cuda_stub_stream_sync_calls;
-        CHECK(SparkTpDeviceCollectiveGraphSettleBegin(&collective,(void *)1) == SPARK_STATUS_OK &&
-            SparkTpDeviceCollectiveGraphSettleFinish(&collective,&graph_error) == SPARK_STATUS_OK &&
+        CHECK(TpGraphSettleBegin(&collective,(void *)1) == SPARK_STATUS_OK &&
+            TpGraphSettleFinish(&collective,&graph_error) == SPARK_STATUS_OK &&
             graph_error == 0u && cuda_stub_stream_sync_calls == syncs,
             "split graph settle reads control without adding a second stream sync");
         control->combine_ns = 9999u;
         cuda_stub_stream_query_result = cudaErrorNotReady;
-        CHECK(SparkTpDeviceCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_BUSY,
+        CHECK(TpCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_BUSY,
             "cached hardware stats still refuse an active stream");
         cuda_stub_stream_query_result = cudaSuccess;
         memset(&timing,0,sizeof(timing));
-        CHECK(SparkTpDeviceCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_OK &&
+        CHECK(TpCollectiveHardwareStats(&collective,&timing) == SPARK_STATUS_OK &&
             timing.source_wait_ns == 11u && timing.peer_wait_ns == 22u &&
             timing.copy_ns == 33u && timing.combine_ns == 44u && timing.first_arrival_ns == 55u,
             "hardware stats after graph settle reuse cached round control snapshot");
@@ -1446,10 +1446,10 @@ static void TestFastB1CollectiveHostPaths(SparkTpDeviceCollectiveConfig config,v
         CHECK(SparkTpDeviceCollectiveEnqueue(&collective,&submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER) == SPARK_STATUS_OK &&
             cuda_stub_stream_sync_calls == syncs + 1u &&
             cuda_stub_mesh_hardware_control != 0 &&
-            ((const SparkTpMeshRoundControl *)cuda_stub_mesh_hardware_control)->epoch == SparkTpDeviceCollectiveChainEpoch(&collective),
+            ((const SparkTpMeshRoundControl *)cuda_stub_mesh_hardware_control)->epoch == TpCollectiveChainEpoch(&collective),
             "first gather on stream 2 synchronizes queued chain seed on stream 1 and observes seeded epoch");
         cuda_stub_stream_query_result = cudaSuccess;
-        CHECK(SparkTpDeviceCollectiveEndChain(&collective,(void *)2) == SPARK_STATUS_OK,
+        CHECK(TpCollectiveEndChain(&collective,(void *)2) == SPARK_STATUS_OK,
             "end chain clears active stream");
         CHECK(SparkTpDeviceCollectiveChainKeyQueue(&collective,8802u,(void *)1) == SPARK_STATUS_OK,
             "post-EndChain queued seed sets active stream 1");
@@ -1508,7 +1508,7 @@ int main(void)
 	CHECK(status == SPARK_STATUS_OK, "create");
 
 	cudaMalloc(&device_scratch, 4096u);
-	status = SparkTpDeviceCollectivePrepareReceiveBf16(&collective, mesh_buffer, 2u, 64u, 0u, 0);
+	status = TpPrepareReceiveBf(&collective, mesh_buffer, 2u, 64u, 0u, 0);
 	if ( status != SPARK_STATUS_OK )
 		fprintf(stderr,"prepare status=%d\n",(int)status);
 	CHECK(status == SPARK_STATUS_OK, "prepare receive");
@@ -1551,17 +1551,17 @@ int main(void)
 		if ( status == SPARK_STATUS_OK )
 		{
 			uint64_t started;
-			status = SparkTpDeviceCollectivePrepareReceiveBf16(&peer, mesh_buffer, 2u, 64u, 0u, 0);
+			status = TpPrepareReceiveBf(&peer, mesh_buffer, 2u, 64u, 0u, 0);
 			CHECK(status == SPARK_STATUS_OK, "peer prepare receive");
 			started = TestNowNs();
 			CHECK(SparkTpDeviceCollectiveChainKey(&peer, 4242u) == SPARK_STATUS_OK &&
 				TestNowNs() - started < 1000000000ull,
 				"a peer keys its chain at once, without waiting for rank 0");
 			CHECK(SparkTpDeviceCollectiveChainKey(&collective, 4242u) == SPARK_STATUS_OK &&
-				SparkTpDeviceCollectiveChainEpoch(&peer) == SparkTpDeviceCollectiveChainEpoch(&collective),
+				TpCollectiveChainEpoch(&peer) == TpCollectiveChainEpoch(&collective),
 				"rank 0 and a peer derive one epoch from one request");
 			CHECK(SparkTpDeviceCollectiveChainKey(&peer, 4243u) == SPARK_STATUS_OK &&
-				SparkTpDeviceCollectiveChainEpoch(&peer) != SparkTpDeviceCollectiveChainEpoch(&collective),
+				TpCollectiveChainEpoch(&peer) != TpCollectiveChainEpoch(&collective),
 				"the next request derives a new epoch");
 			SparkTpDeviceCollectiveDestroy(&peer);
 		}

@@ -793,11 +793,11 @@ static void sp_sha256_compute(const uint8_t *data, size_t len, uint8_t digest[SP
     }
 }
 
-static uint32_t sp_read_le32(const uint8_t *p) {
+static uint32_t sp_read_le_word(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
 }
 
-static uint64_t sp_read_le64(const uint8_t *p) {
+static uint64_t sp_read_le_wide(const uint8_t *p) {
     uint64_t v = 0u;
     for (uint32_t i = 0u; i < (uint32_t)sizeof(uint64_t); ++i) {
         v |= ((uint64_t)p[i]) << (i * 8u);
@@ -845,9 +845,9 @@ static size_t sp_unpack_skl2_hdr(const uint8_t *raw, sp_skl2_header_t *hdr) {
     memset(hdr, 0, sizeof(*hdr));
     memcpy(hdr->magic, raw + off, sizeof(hdr->magic));
     off += sizeof(hdr->magic);
-    hdr->version = sp_read_le32(raw + off);
+    hdr->version = sp_read_le_word(raw + off);
     off += sizeof(uint32_t);
-    hdr->header_bytes = sp_read_le32(raw + off);
+    hdr->header_bytes = sp_read_le_word(raw + off);
     off += sizeof(uint32_t);
     memcpy(hdr->arch, raw + off, sizeof(hdr->arch));
     off += sizeof(hdr->arch);
@@ -858,13 +858,13 @@ static size_t sp_unpack_skl2_hdr(const uint8_t *raw, sp_skl2_header_t *hdr) {
     sha_off = off;
     memcpy(hdr->sha256, raw + off, sizeof(hdr->sha256));
     off += sizeof(hdr->sha256);
-    hdr->kernel_count = sp_read_le32(raw + off);
+    hdr->kernel_count = sp_read_le_word(raw + off);
     off += sizeof(uint32_t);
-    hdr->kernel_table_bytes = sp_read_le32(raw + off);
+    hdr->kernel_table_bytes = sp_read_le_word(raw + off);
     off += sizeof(uint32_t);
-    hdr->manifest_bytes = sp_read_le64(raw + off);
+    hdr->manifest_bytes = sp_read_le_wide(raw + off);
     off += sizeof(uint64_t);
-    hdr->cubin_bytes = sp_read_le64(raw + off);
+    hdr->cubin_bytes = sp_read_le_wide(raw + off);
     return sha_off;
 }
 

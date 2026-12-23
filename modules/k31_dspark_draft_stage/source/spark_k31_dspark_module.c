@@ -117,7 +117,7 @@ static SparkStatus K31Weights(K31State *st, const char *path)
 			{"self_attn.o_proj.weight", (uint64_t)K31_HIDDEN * K31_HEADS * K31_VALUE, &w->o_proj}, {"mlp.gate_proj.weight", (uint64_t)K31_MLP * K31_HIDDEN, &w->gate},
 			{"mlp.up_proj.weight", (uint64_t)K31_MLP * K31_HIDDEN, &w->up}, {"mlp.down_proj.weight", (uint64_t)K31_HIDDEN * K31_MLP, &w->down},
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "k31 dspark", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "k31 dspark", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return s;
@@ -141,7 +141,7 @@ static SparkStatus K31Scratch(K31State *st)
 		!DSPARK_DEVICE(f->latent, (uint64_t)K31_QUERIES * K31_KV_RANK) || !DSPARK_DEVICE(f->values, K31_BLOCK * K31_HEADS * K31_VALUE) ||
 		!DSPARK_DEVICE(f->attention, K31_BLOCK * K31_HIDDEN) || !DSPARK_DEVICE(f->gate, K31_BLOCK * K31_MLP) || !DSPARK_DEVICE(f->up, K31_BLOCK * K31_MLP) ||
 		!DSPARK_DEVICE(f->act, K31_BLOCK * K31_MLP) || !DSPARK_DEVICE(f->mlp, K31_BLOCK * K31_HIDDEN) || !DSPARK_DEVICE(f->y, K31_BLOCK * K31_HIDDEN) ||
-		!DSPARK_DEVICE(f->logits, (uint64_t)K31_BLOCK * K31_VOCAB) || SparkDrafterTopkBf16Alloc(&f->topk_ws, K31_BLOCK) != SPARK_STATUS_OK ||
+		!DSPARK_DEVICE(f->logits, (uint64_t)K31_BLOCK * K31_VOCAB) || DrafterTopkBfAlloc(&f->topk_ws, K31_BLOCK) != SPARK_STATUS_OK ||
 		!DSPARK_DEVICE(f->candidates, K31_BLOCK * K31_CANDIDATES) || !DSPARK_DEVICE(f->markov_row, K31_BRANCHES * K31_CANDIDATES) || !DSPARK_DEVICE(f->picks, 1u) )
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	for ( uint32_t r = 0u; r < K31_BLOCK; r++ ) dests[r] = f->block_rows + (uint64_t)r * K31_LATENT;
@@ -281,7 +281,7 @@ static SparkStatus K31ReplayCb(void *o)
 static SparkStatus K31Propose(void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
 	K31State *st = (K31State *)o; DsparkPagedSequence *seq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
-	SparkStatus s = SparkDraftStageProposePagedBegin(&st->paged, req, K31_BLOCK, cap, st->stream, K31CopyRowsCb, st, &seq, &plan, count);
+	SparkStatus s = DraftProposePagedBegin(&st->paged, req, K31_BLOCK, cap, st->stream, K31CopyRowsCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t bsteps = plan.tree != 0u ? (plan.drafts < K31_BRANCH_LEN ? plan.drafts : K31_BRANCH_LEN) : 0u, tree_en = plan.tree != 0u && bsteps >= 2u ? 1u : 0u;
 	s = K31PrepareForward(st, seq, req->anchor_token_id, req->position, K31_LAYERS, &req->sampling, plan.drafts, &spl);
@@ -295,7 +295,7 @@ static SparkStatus K31Propose(void *o, const SparkDraftServerRequest *req, Spark
 
 SPARK_DRAFT_STAGE_EXPORT(k31, "k31-dspark", K31Open, K31Ingest, K31Propose, K31Close)
 
-__attribute__((visibility("default"))) SparkStatus spark_k31_dspark_context_rows(void *o, uint64_t id, uint32_t l, uint64_t first, uint32_t cnt, uint16_t *host)
+__attribute__((visibility("default"))) SparkStatus k_dspark_context_rows(void *o, uint64_t id, uint32_t l, uint64_t first, uint32_t cnt, uint16_t *host)
 {
 	K31State *st = (K31State *)o; DsparkPagedSequence *seq = st != 0 ? DsparkPagedFind(&st->paged, id, 0u) : 0;
 	if ( cnt != 0u && host == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -304,7 +304,7 @@ __attribute__((visibility("default"))) SparkStatus spark_k31_dspark_context_rows
 	return SPARK_STATUS_OK;
 }
 
-__attribute__((visibility("default"))) SparkStatus spark_k31_dspark_block_rows(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint16_t *host, uint64_t *ns)
+__attribute__((visibility("default"))) SparkStatus k_k_dspark_rows(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint16_t *host, uint64_t *ns)
 {
 	K31State *st = (K31State *)o; const DsparkPagedSequence *seq = st != 0 ? DsparkPagedFind(&st->paged, id, 0u) : 0; const uint64_t t0 = SparkMonotonicNs();
 	if ( st == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -313,7 +313,7 @@ __attribute__((visibility("default"))) SparkStatus spark_k31_dspark_block_rows(v
 	return s == SPARK_STATUS_OK && host != 0 ? DsparkReadback(host, st->forward.y, (size_t)K31_BLOCK * K31_HIDDEN * sizeof(uint16_t)) : s;
 }
 
-__attribute__((visibility("default"))) SparkStatus spark_k31_dspark_block_trace(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint32_t layers, float *q, float *lat, uint16_t *blk)
+__attribute__((visibility("default"))) SparkStatus k_k_dspark_trace(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint32_t layers, float *q, float *lat, uint16_t *blk)
 {
 	K31State *st = (K31State *)o; const DsparkPagedSequence *seq = st != 0 ? DsparkPagedFind(&st->paged, id, 0u) : 0;
 	if ( st == 0 || q == 0 || lat == 0 || blk == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;

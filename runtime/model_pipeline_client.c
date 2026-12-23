@@ -94,13 +94,13 @@ struct SparkModelPipelineClient {
 	uint32_t message_capacity;
 };
 
-static void SparkModelPipelineClientClearTransaction(SparkModelPipelineTransaction *transaction)
+static void PipelineClientClearTransaction(SparkModelPipelineTransaction *transaction)
 {
 	memset(transaction,0,offsetof(SparkModelPipelineTransaction,final_completion));
 	SparkModelServingCompletionReset(&transaction->final_completion);
 }
 
-static SparkModelServingLane *SparkModelPipelineClientTransactionLanes(SparkModelPipelineClient *pipeline,
+static SparkModelServingLane *PipelineClientTransactionLanes(SparkModelPipelineClient *pipeline,
 	SparkModelPipelineTransaction *transaction)
 {
 	uint64_t index;
@@ -127,7 +127,7 @@ static SparkModelPipelineTransaction *SparkModelPipelineClientReserve(SparkModel
 	for (index=0u; index<pipeline->transaction_capacity; index++) {
 		transaction = &pipeline->transactions[index];
 		if ( transaction->active == 0u ) {
-			SparkModelPipelineClientClearTransaction(transaction);
+			PipelineClientClearTransaction(transaction);
 			transaction->active = 1u;
 			transaction->work_kind = submission->work_kind;
 			transaction->flags = submission->flags;
@@ -148,7 +148,7 @@ static SparkModelPipelineTransaction *SparkModelPipelineClientReserve(SparkModel
 			transaction->request_generation = submission->request_generation;
 			transaction->step_generation = submission->step_generation;
 			transaction->residency = submission->residency;
-			lanes = SparkModelPipelineClientTransactionLanes(pipeline,transaction);
+			lanes = PipelineClientTransactionLanes(pipeline,transaction);
 			memcpy(lanes,submission->lanes,submission->active_sequence_count * sizeof(lanes[0]));
 			pipeline->active_transaction_count++;
 			return(transaction);
@@ -159,11 +159,11 @@ static SparkModelPipelineTransaction *SparkModelPipelineClientReserve(SparkModel
 
 static void SparkModelPipelineClientRelease(SparkModelPipelineClient *pipeline, SparkModelPipelineTransaction *transaction)
 {
-	SparkModelPipelineClientClearTransaction(transaction);
+	PipelineClientClearTransaction(transaction);
 	pipeline->active_transaction_count--;
 }
 
-static void SparkModelPipelineClientRecordFailure(SparkModelPipelineTransaction *transaction, SparkStatus status)
+static void PipelineClientRecordFailure(SparkModelPipelineTransaction *transaction, SparkStatus status)
 {
 	if ( transaction->status == SPARK_STATUS_OK ) {
 		transaction->status = (uint32_t)status;
@@ -172,7 +172,7 @@ static void SparkModelPipelineClientRecordFailure(SparkModelPipelineTransaction 
 	}
 }
 
-static void SparkModelPipelineClientSetFailure(SparkModelPipelineClient *pipeline, SparkStatus status, uint32_t stage_index)
+static void PipelinePipelineClientFailure(SparkModelPipelineClient *pipeline, SparkStatus status, uint32_t stage_index)
 {
 	uint32_t rank,slot;
 	if ( pipeline->failed_status != SPARK_STATUS_OK ) return;
@@ -180,7 +180,7 @@ static void SparkModelPipelineClientSetFailure(SparkModelPipelineClient *pipelin
 	pipeline->failed_stage_index = stage_index;
 	fprintf(stderr,"pipeline set-failure status=%u stage=%u\n", (uint32_t)status,(uint32_t)stage_index);
 	for (rank=0u; rank<pipeline->rank_count; rank++)
-		SparkModelResidentClientFailStop(pipeline->clients[rank]);
+		ClientClientFailStop(pipeline->clients[rank]);
 	for (slot=0u; slot<pipeline->runtime_limits.resident_sequence_capacity;
 		slot++) {
 		memset(&pipeline->lease_slots[slot],0, sizeof(pipeline->lease_slots[slot]));
@@ -188,7 +188,7 @@ static void SparkModelPipelineClientSetFailure(SparkModelPipelineClient *pipelin
 	pipeline->active_continue_lease_count = 0u;
 }
 
-static uint32_t SparkModelPipelineClientLeaseMatches(const SparkModelPipelineClient *pipeline,
+static uint32_t PipelineClientLeaseMatches(const SparkModelPipelineClient *pipeline,
 	const SparkModelServingLane *lane, uint64_t control_generation)
 {
 	const SparkModelPipelineLeaseSlot *slot;
@@ -203,7 +203,7 @@ static uint32_t SparkModelPipelineClientLeaseMatches(const SparkModelPipelineCli
 	return(status == SPARK_STATUS_OK ? 1u : 0u);
 }
 
-static uint32_t SparkModelPipelineClientCanContinue(const SparkModelPipelineClient *pipeline,
+static uint32_t PipelineClientCanContinue(const SparkModelPipelineClient *pipeline,
 	const SparkModelServingSubmission *submission)
 {
 	uint32_t lane;
@@ -211,12 +211,12 @@ static uint32_t SparkModelPipelineClientCanContinue(const SparkModelPipelineClie
 	if ( (pipeline->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) == 0u )
 		return(0u);
 	for (lane=0u; lane<submission->active_sequence_count; lane++)
-		if ( SparkModelPipelineClientLeaseMatches(pipeline, &submission->lanes[lane],submission->control_generation) == 0u )
+		if ( PipelineClientLeaseMatches(pipeline, &submission->lanes[lane],submission->control_generation) == 0u )
 			return(0u);
 	return(1u);
 }
 
-static void SparkModelPipelineClientInvalidateLease(SparkModelPipelineClient *pipeline, uint32_t resident_sequence_slot)
+static void PipelineClientInvalidateLease(SparkModelPipelineClient *pipeline, uint32_t resident_sequence_slot)
 {
 	SparkModelPipelineLeaseSlot *slot;
 	slot = &pipeline->lease_slots[resident_sequence_slot];
@@ -225,17 +225,17 @@ static void SparkModelPipelineClientInvalidateLease(SparkModelPipelineClient *pi
 	memset(slot,0,sizeof(*slot));
 }
 
-static void SparkModelPipelineClientDropLeases(SparkModelPipelineClient *pipeline,
+static void PipelineClientDropLeases(SparkModelPipelineClient *pipeline,
 	SparkModelPipelineTransaction *transaction)
 {
-	SparkModelServingLane *lanes = SparkModelPipelineClientTransactionLanes(pipeline,transaction);
+	SparkModelServingLane *lanes = PipelineClientTransactionLanes(pipeline,transaction);
 	uint32_t lane;
 	for (lane=0u; lane<transaction->lane_count; lane++)
 		if ( lanes[lane].resident_sequence_slot < pipeline->runtime_limits.resident_sequence_capacity )
-			SparkModelPipelineClientInvalidateLease(pipeline,lanes[lane].resident_sequence_slot);
+			PipelineClientInvalidateLease(pipeline,lanes[lane].resident_sequence_slot);
 }
 
-static SparkStatus SparkModelPipelineClientUpdateLeases(SparkModelPipelineClient *pipeline,
+static SparkStatus PipelineClientUpdateLeases(SparkModelPipelineClient *pipeline,
 	SparkModelPipelineTransaction *transaction)
 {
 	SparkModelPipelineLeaseSlot *slot;
@@ -245,11 +245,11 @@ static SparkStatus SparkModelPipelineClientUpdateLeases(SparkModelPipelineClient
 	uint32_t lane;
 	if ( (pipeline->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) == 0u )
 		return(SPARK_STATUS_OK);
-	lanes = SparkModelPipelineClientTransactionLanes(pipeline,transaction);
+	lanes = PipelineClientTransactionLanes(pipeline,transaction);
 	for (lane=0u; lane<transaction->lane_count; lane++) {
 		slot = &pipeline->lease_slots[lanes[lane].resident_sequence_slot];
 		if ( transaction->work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ) {
-			SparkModelPipelineClientInvalidateLease(pipeline, lanes[lane].resident_sequence_slot);
+			PipelineClientInvalidateLease(pipeline, lanes[lane].resident_sequence_slot);
 			continue;
 		}
 		if ( SparkContinuationLeaseIsActive(&slot->lease) == 0u )
@@ -280,7 +280,7 @@ static SparkStatus SparkModelPipelineClientUpdateLeases(SparkModelPipelineClient
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t SparkModelPipelineClientContinuesTokensOnly(const SparkModelPipelineClient *pipeline,
+static uint32_t PipelineContinuesTokensOnly(const SparkModelPipelineClient *pipeline,
 	const SparkModelServingSubmission *submission)
 {
 	const SparkModelPipelineLeaseSlot *slot;
@@ -298,26 +298,26 @@ static uint32_t SparkModelPipelineClientContinuesTokensOnly(const SparkModelPipe
 		if ( submission->row_lane_indices[index] != index || submission->token_ids[index] != lane->input_token_id ||
 			submission->row_positions[index] != lane->sequence_position || submission->row_sequence_ids[index] != lane->sequence_id )
 			return(0u);
-		SparkModelResidentIpcContinueTokenOf(lane,&token);
-		SparkModelResidentIpcContinuedLane(&slot->lane,&token,submission->step_generation,&expected);
+		IpcIpcContinueToken(lane,&token);
+		IpcIpcContinuedLane(&slot->lane,&token,submission->step_generation,&expected);
 		if ( memcmp(&expected,lane,sizeof(expected)) != 0 ) return(0u);
 	}
 	return(1u);
 }
 
-static uint32_t SparkModelPipelineClientSendsSpans(const SparkModelServingSubmission *submission, uint32_t *message_bytes)
+static uint32_t PipelineClientSendsSpans(const SparkModelServingSubmission *submission, uint32_t *message_bytes)
 {
 	uint32_t full_bytes,span_bytes;
-	if ( SparkModelResidentIpcRowsAreLaneSpans(submission) == 0u ||
-		SparkModelResidentIpcCalculateSpanBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,&span_bytes) != SPARK_STATUS_OK ||
-		SparkModelResidentIpcCalculateSubmitBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,0u,&full_bytes) != SPARK_STATUS_OK ||
+	if ( IpcAreLaneSpans(submission) == 0u ||
+		IpcIpcSpanBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,&span_bytes) != SPARK_STATUS_OK ||
+		IpcIpcSubmitBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,0u,&full_bytes) != SPARK_STATUS_OK ||
 		span_bytes >= full_bytes )
 		return(0u);
 	*message_bytes = span_bytes;
 	return(1u);
 }
 
-static void SparkModelPipelineClientReportResult(SparkModelPipelineClient *pipeline,
+static void PipelineClientReportResult(SparkModelPipelineClient *pipeline,
 	SparkModelPipelineTransaction *transaction)
 {
 	if ( transaction->result_reported != 0u || transaction->result_mask != pipeline->all_rank_mask ) return;
@@ -333,7 +333,7 @@ static void SparkModelPipelineClientReportResult(SparkModelPipelineClient *pipel
 		pipeline->submit_result_function(pipeline->submit_result_context,transaction->submission_id,(SparkStatus)transaction->status);
 }
 
-static void SparkModelPipelineClientReportCompletion(SparkModelPipelineClient *pipeline,
+static void PipelineClientReportCompletion(SparkModelPipelineClient *pipeline,
 	SparkModelPipelineTransaction *transaction)
 {
 	SparkModelServingCompletion *completion = pipeline->delivery;
@@ -343,16 +343,16 @@ static void SparkModelPipelineClientReportCompletion(SparkModelPipelineClient *p
 	if ( transaction->result_reported == 0u || transaction->completion_mask != pipeline->all_rank_mask )
 		return;
 	if ( transaction->status == SPARK_STATUS_OK ) {
-		lease_status = SparkModelPipelineClientUpdateLeases(pipeline,transaction);
+		lease_status = PipelineClientUpdateLeases(pipeline,transaction);
 		if ( lease_status != SPARK_STATUS_OK ) {
-			SparkModelPipelineClientRecordFailure(transaction,lease_status);
-			SparkModelPipelineClientSetFailure(pipeline,lease_status, SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX);
+			PipelineClientRecordFailure(transaction,lease_status);
+			PipelinePipelineClientFailure(pipeline,lease_status, SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX);
 		}
 	}
 	if ( transaction->status == SPARK_STATUS_OK )
 		SparkModelServingCompletionCopy(completion,&transaction->final_completion);
 	else {
-		SparkModelPipelineClientDropLeases(pipeline,transaction);
+		PipelineClientDropLeases(pipeline,transaction);
 		SparkModelServingCompletionReset(completion);
 		completion->abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
 		completion->descriptor_bytes = SPARK_MODEL_SERVING_COMPLETION_BYTES;
@@ -375,7 +375,7 @@ static void SparkModelPipelineClientReportCompletion(SparkModelPipelineClient *p
 		completion_function(completion_context,completion);
 }
 
-static SparkStatus SparkModelPipelineClientResolveAdmission(SparkModelPipelineClient *pipeline,
+static SparkStatus PipelineClientResolveAdmission(SparkModelPipelineClient *pipeline,
 	SparkModelPipelineTransaction *transaction)
 {
 	SparkStatus status;
@@ -384,14 +384,14 @@ static SparkStatus SparkModelPipelineClientResolveAdmission(SparkModelPipelineCl
 		return(SPARK_STATUS_OK);
 	if ( transaction->continued != 0u ) {
 		if ( transaction->status != SPARK_STATUS_OK && transaction->prepared_mask != 0u ) {
-			SparkModelPipelineClientSetFailure(pipeline, (SparkStatus)transaction->status,
+			PipelinePipelineClientFailure(pipeline, (SparkStatus)transaction->status,
 				SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX);
 			SPARK_RETURN((SparkStatus)transaction->status);
 		}
-		SparkModelPipelineClientReportResult(pipeline,transaction);
+		PipelineClientReportResult(pipeline,transaction);
 		if ( transaction->status != SPARK_STATUS_OK )
 			transaction->completion_mask = pipeline->all_rank_mask;
-		SparkModelPipelineClientReportCompletion(pipeline,transaction);
+		PipelineClientReportCompletion(pipeline,transaction);
 		return(SPARK_STATUS_OK);
 	}
 	status = SPARK_STATUS_OK;
@@ -401,8 +401,8 @@ static SparkStatus SparkModelPipelineClientResolveAdmission(SparkModelPipelineCl
 			status = SparkModelResidentClientCanQueueDecision(pipeline->clients[rank],transaction->submission_id,
 				SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT);
 		if ( status != SPARK_STATUS_OK ) {
-			SparkModelPipelineClientRecordFailure(transaction,status);
-			SparkModelPipelineClientSetFailure(pipeline,status,rank - 1u);
+			PipelineClientRecordFailure(transaction,status);
+			PipelinePipelineClientFailure(pipeline,status,rank - 1u);
 			SPARK_RETURN(status);
 		}
 		transaction->decision_kind = SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT;
@@ -411,8 +411,8 @@ static SparkStatus SparkModelPipelineClientResolveAdmission(SparkModelPipelineCl
 			rank--)
 			status = SparkModelResidentClientCommit(pipeline->clients[rank - 1u],transaction->submission_id);
 		if ( status != SPARK_STATUS_OK ) {
-			SparkModelPipelineClientRecordFailure(transaction,status);
-			SparkModelPipelineClientSetFailure(pipeline,status,rank);
+			PipelineClientRecordFailure(transaction,status);
+			PipelinePipelineClientFailure(pipeline,status,rank);
 			SPARK_RETURN(status);
 		}
 	} else {
@@ -422,7 +422,7 @@ static SparkStatus SparkModelPipelineClientResolveAdmission(SparkModelPipelineCl
 				status = SparkModelResidentClientCanQueueDecision(pipeline->clients[rank],transaction->submission_id,
 					SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT);
 		if ( status != SPARK_STATUS_OK ) {
-			SparkModelPipelineClientSetFailure(pipeline,status,rank - 1u);
+			PipelinePipelineClientFailure(pipeline,status,rank - 1u);
 			SPARK_RETURN(status);
 		}
 		transaction->decision_kind = SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT;
@@ -432,21 +432,21 @@ static SparkStatus SparkModelPipelineClientResolveAdmission(SparkModelPipelineCl
 			if ( (transaction->prepared_mask & (UINT32_C(1) << rank)) != 0u )
 				status = SparkModelResidentClientAbort(pipeline->clients[rank],transaction->submission_id);
 		if ( status != SPARK_STATUS_OK ) {
-			SparkModelPipelineClientSetFailure(pipeline,status,rank - 1u);
+			PipelinePipelineClientFailure(pipeline,status,rank - 1u);
 			SPARK_RETURN(status);
 		}
 	}
 	if ( transaction->decision_expected_mask == 0u ) {
-		SparkModelPipelineClientReportResult(pipeline,transaction);
+		PipelineClientReportResult(pipeline,transaction);
 		if ( transaction->status != SPARK_STATUS_OK ) {
 			transaction->completion_mask = pipeline->all_rank_mask;
-			SparkModelPipelineClientReportCompletion(pipeline,transaction);
+			PipelineClientReportCompletion(pipeline,transaction);
 		}
 	}
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelPipelineClientRankDecisionResult(void *result_context, uint64_t submission_id, uint32_t decision_kind,
+static void PipelineRankDecisionResult(void *result_context, uint64_t submission_id, uint32_t decision_kind,
 	SparkStatus status)
 {
 	SparkModelPipelineRankContext *context;
@@ -462,17 +462,17 @@ static void SparkModelPipelineClientRankDecisionResult(void *result_context, uin
 	}
 	transaction->decision_result_mask |= rank_mask;
 	if ( status != SPARK_STATUS_OK ) {
-		SparkModelPipelineClientRecordFailure(transaction,status);
-		SparkModelPipelineClientSetFailure(context->pipeline,status,context->stage_index);
+		PipelineClientRecordFailure(transaction,status);
+		PipelinePipelineClientFailure(context->pipeline,status,context->stage_index);
 	}
 	if ( transaction->decision_result_mask != transaction->decision_expected_mask ) return;
-	SparkModelPipelineClientReportResult(context->pipeline,transaction);
+	PipelineClientReportResult(context->pipeline,transaction);
 	if ( transaction->decision_kind == SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT )
 		transaction->completion_mask = context->pipeline->all_rank_mask;
-	SparkModelPipelineClientReportCompletion(context->pipeline,transaction);
+	PipelineClientReportCompletion(context->pipeline,transaction);
 }
 
-static void SparkModelPipelineClientRankResult(void *result_context, uint64_t submission_id, SparkStatus status)
+static void PipelineClientRankResult(void *result_context, uint64_t submission_id, SparkStatus status)
 {
 	SparkModelPipelineRankContext *context;
 	SparkModelPipelineTransaction *transaction;
@@ -491,12 +491,12 @@ static void SparkModelPipelineClientRankResult(void *result_context, uint64_t su
 	else {
 		fprintf(stderr,"RANK-RESULT-FAIL rank=%u id=%llu status=%u\n", context != 0 ? context->stage_index : 999u,
 			(uint64_t)submission_id,(uint32_t)status);
-		SparkModelPipelineClientRecordFailure(transaction,status);
+		PipelineClientRecordFailure(transaction,status);
 	}
-	(void)SparkModelPipelineClientResolveAdmission(context->pipeline,transaction);
+	(void)PipelineClientResolveAdmission(context->pipeline,transaction);
 }
 
-static SparkStatus SparkModelPipelineClientValidateRankCompletion(const SparkModelPipelineClient *pipeline,
+static SparkStatus PipelineValidateRankCompletion(const SparkModelPipelineClient *pipeline,
 	const SparkModelPipelineTransaction *transaction, uint32_t stage_index, const SparkModelServingCompletion *completion)
 {
 	SparkStatus status;
@@ -513,7 +513,7 @@ static SparkStatus SparkModelPipelineClientValidateRankCompletion(const SparkMod
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelPipelineClientReportStageCompletion(SparkModelPipelineRankContext *context,
+static void ClientReportCompletion(SparkModelPipelineRankContext *context,
 	const SparkModelPipelineTransaction *transaction, const SparkModelServingCompletion *completion, SparkStatus status)
 {
 	SparkModelPipelineStageCompletion stage_completion;
@@ -546,7 +546,7 @@ static void SparkModelPipelineClientReportStageCompletion(SparkModelPipelineRank
 	pipeline->stage_completion_function(pipeline->stage_completion_context,&stage_completion);
 }
 
-static void SparkModelPipelineClientRankCompletion(void *completion_context, const SparkModelServingCompletion *completion)
+static void PipelineClientRankCompletion(void *completion_context, const SparkModelServingCompletion *completion)
 {
 	SparkModelPipelineRankContext *context;
 	SparkModelPipelineTransaction *transaction;
@@ -565,33 +565,33 @@ static void SparkModelPipelineClientRankCompletion(void *completion_context, con
 		 transaction->decision_expected_mask != context->pipeline->all_rank_mask)) ||
 		(transaction->result_mask & rank_mask) == 0u || (transaction->prepared_mask & rank_mask) == 0u ) {
 		if ( context != 0 )
-			SparkModelPipelineClientSetFailure(context->pipeline,SPARK_STATUS_SCHEMA_ERROR,context->stage_index);
+			PipelinePipelineClientFailure(context->pipeline,SPARK_STATUS_SCHEMA_ERROR,context->stage_index);
 		return;
 	}
 	stage_status = (SparkStatus)completion->status;
 	if ( completion->request_id != transaction->request_id || completion->sequence_id != transaction->sequence_id || completion->sequence_position != transaction->sequence_position || completion->control_generation != transaction->control_generation || completion->transaction_id != transaction->transaction_id || completion->dispatch_generation != transaction->dispatch_generation || completion->request_generation != transaction->request_generation || completion->step_generation != transaction->step_generation ) {
-		SparkModelPipelineClientRecordFailure(transaction,SPARK_STATUS_SCHEMA_ERROR);
-		SparkModelPipelineClientSetFailure(context->pipeline,SPARK_STATUS_SCHEMA_ERROR,context->stage_index);
+		PipelineClientRecordFailure(transaction,SPARK_STATUS_SCHEMA_ERROR);
+		PipelinePipelineClientFailure(context->pipeline,SPARK_STATUS_SCHEMA_ERROR,context->stage_index);
 		stage_status = SPARK_STATUS_SCHEMA_ERROR;
 	}
 	final_rank = context->pipeline->rank_count - 1u;
-	validation_status = SparkModelPipelineClientValidateRankCompletion(context->pipeline,transaction,context->stage_index,completion);
+	validation_status = PipelineValidateRankCompletion(context->pipeline,transaction,context->stage_index,completion);
 	if ( validation_status != SPARK_STATUS_OK ) {
-		SparkModelPipelineClientRecordFailure(transaction,validation_status);
-		SparkModelPipelineClientSetFailure(context->pipeline,validation_status,context->stage_index);
+		PipelineClientRecordFailure(transaction,validation_status);
+		PipelinePipelineClientFailure(context->pipeline,validation_status,context->stage_index);
 		if ( stage_status == SPARK_STATUS_OK )
 			stage_status = validation_status;
 	}
 	if ( completion->status != SPARK_STATUS_OK )
-		SparkModelPipelineClientRecordFailure(transaction,(SparkStatus)completion->status);
-	SparkModelPipelineClientReportStageCompletion(context,transaction,completion,stage_status);
+		PipelineClientRecordFailure(transaction,(SparkStatus)completion->status);
+	ClientReportCompletion(context,transaction,completion,stage_status);
 	if ( context->stage_index == final_rank )
 		SparkModelServingCompletionCopy(&transaction->final_completion,completion);
 	transaction->completion_mask |= rank_mask;
-	SparkModelPipelineClientReportCompletion(context->pipeline,transaction);
+	PipelineClientReportCompletion(context->pipeline,transaction);
 }
 
-static SparkStatus SparkModelPipelineClientValidateConfiguration(const SparkModelPipelineClientConfiguration *configuration)
+static SparkStatus PipelineClientValidateConfiguration(const SparkModelPipelineClientConfiguration *configuration)
 {
 	if ( configuration == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( configuration->abi_version != SPARK_MODEL_PIPELINE_CLIENT_ABI_VERSION || configuration->descriptor_bytes != SPARK_MODEL_PIPELINE_CLIENT_CONFIGURATION_BYTES )
@@ -601,7 +601,7 @@ static SparkStatus SparkModelPipelineClientValidateConfiguration(const SparkMode
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelPipelineClientInitializeState(const SparkModelPipelineClientConfiguration *configuration,
+static SparkStatus PipelineClientInitializeState(const SparkModelPipelineClientConfiguration *configuration,
 	SparkModelPipelineClient *pipeline)
 {
 	char adapter_path[SPARK_MODEL_RESIDENT_DEPLOYMENT_PATH_BYTES];
@@ -640,7 +640,7 @@ static SparkStatus SparkModelPipelineClientInitializeState(const SparkModelPipel
 	pipeline->lease_slots = (SparkModelPipelineLeaseSlot *)calloc(pipeline->runtime_limits.resident_sequence_capacity,
 		sizeof(pipeline->lease_slots[0]));
 	pipeline->delivery = (SparkModelServingCompletion *)calloc(1u,sizeof(*pipeline->delivery));
-	status = SparkModelResidentIpcCalculateSubmitCapacity(&pipeline->runtime_limits,&pipeline->message_capacity);
+	status = IpcIpcSubmitCapacity(&pipeline->runtime_limits,&pipeline->message_capacity);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pipeline->message = (uint8_t *)calloc(1u,pipeline->message_capacity);
 	if ( pipeline->clients == 0 || pipeline->rank_contexts == 0 ||
@@ -650,7 +650,7 @@ static SparkStatus SparkModelPipelineClientInitializeState(const SparkModelPipel
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelPipelineClientConnectRank(const SparkModelPipelineClientConfiguration *configuration,
+static SparkStatus PipelineClientConnectRank(const SparkModelPipelineClientConfiguration *configuration,
 	SparkModelPipelineClient *pipeline, uint32_t stage)
 {
 	SparkModelResidentClientConfiguration client_configuration;
@@ -670,22 +670,22 @@ static SparkStatus SparkModelPipelineClientConnectRank(const SparkModelPipelineC
 	client_configuration.runtime_limits = configuration->deployment->runtime_limits;
 	client_configuration.endpoint = node->control_endpoint;
 	client_configuration.adapter_descriptor = pipeline->adapter_descriptor;
-	client_configuration.submit_result_function = SparkModelPipelineClientRankResult;
+	client_configuration.submit_result_function = PipelineClientRankResult;
 	client_configuration.submit_result_context = &pipeline->rank_contexts[stage];
-	client_configuration.decision_result_function = SparkModelPipelineClientRankDecisionResult;
+	client_configuration.decision_result_function = PipelineRankDecisionResult;
 	client_configuration.decision_result_context = &pipeline->rank_contexts[stage];
-	client_configuration.completion_function = SparkModelPipelineClientRankCompletion;
+	client_configuration.completion_function = PipelineClientRankCompletion;
 	client_configuration.completion_context = &pipeline->rank_contexts[stage];
 	return(SparkModelResidentClientConnect(&client_configuration,&pipeline->clients[stage]));
 }
 
-static void SparkModelPipelineClientPublishSession(SparkModelPipelineClient *pipeline)
+static void PipelineClientPublishSession(SparkModelPipelineClient *pipeline)
 {
 	SparkModelResidentClientView view;
 	uint64_t fingerprint = pipeline->session_epoch;
 	uint32_t rank;
 	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		if ( SparkModelResidentClientGetView(pipeline->clients[rank],&view) != SPARK_STATUS_OK || view.connected == 0u )
+		if ( SparkModelClientGetView(pipeline->clients[rank],&view) != SPARK_STATUS_OK || view.connected == 0u )
 			return;
 		fingerprint += view.client_generation * (uint64_t)(rank + 1u);
 	}
@@ -702,7 +702,7 @@ typedef struct SparkModelPipelineConnectTask {
 static void *SparkModelPipelineConnectWorker(void *argument)
 {
 	SparkModelPipelineConnectTask *task = (SparkModelPipelineConnectTask *)argument;
-	task->status = SparkModelPipelineClientConnectRank(task->configuration,task->pipeline,task->stage);
+	task->status = PipelineClientConnectRank(task->configuration,task->pipeline,task->stage);
 	return(0);
 }
 
@@ -714,14 +714,14 @@ SparkStatus SparkModelPipelineClientConnect(const SparkModelPipelineClientConfig
 	uint32_t stage;
 	if ( pipeline_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*pipeline_out = 0;
-	status = SparkModelPipelineClientValidateConfiguration(configuration);
+	status = PipelineClientValidateConfiguration(configuration);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pipeline = (SparkModelPipelineClient *)calloc(1u,sizeof(*pipeline));
 	if ( pipeline == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	status = SparkModelPipelineClientInitializeState(configuration,pipeline);
+	status = PipelineClientInitializeState(configuration,pipeline);
 	if ( status == SPARK_STATUS_OK && pipeline->rank_count <= 1u ) {
 		for (stage=0u; status==SPARK_STATUS_OK && stage<pipeline->rank_count; stage++)
-			status = SparkModelPipelineClientConnectRank(configuration,pipeline,stage);
+			status = PipelineClientConnectRank(configuration,pipeline,stage);
 	} else if ( status == SPARK_STATUS_OK ) {
 		SparkModelPipelineConnectTask *tasks = (SparkModelPipelineConnectTask *)calloc(pipeline->rank_count,sizeof(*tasks));
 		pthread_t *threads = (pthread_t *)calloc(pipeline->rank_count,sizeof(*threads));
@@ -741,7 +741,7 @@ SparkStatus SparkModelPipelineClientConnect(const SparkModelPipelineClientConfig
 			if ( pthread_create(&threads[stage],0,SparkModelPipelineConnectWorker,&tasks[stage]) == 0 )
 				started[stage] = 1u;
 			else
-				tasks[stage].status = SparkModelPipelineClientConnectRank(configuration,pipeline,stage);
+				tasks[stage].status = PipelineClientConnectRank(configuration,pipeline,stage);
 		}
 		for (stage=0u; stage<pipeline->rank_count; stage++) {
 			if ( started[stage] != 0u )
@@ -757,7 +757,7 @@ SparkStatus SparkModelPipelineClientConnect(const SparkModelPipelineClientConfig
 		SparkModelPipelineClientDestroy(pipeline);
 		SPARK_RETURN(status);
 	}
-	SparkModelPipelineClientPublishSession(pipeline);
+	PipelineClientPublishSession(pipeline);
 	*pipeline_out = pipeline;
 	return(SPARK_STATUS_OK);
 }
@@ -786,7 +786,7 @@ static SparkStatus SparkModelPipelineClientPreflight(SparkModelPipelineClient *p
 	SparkStatus status;
 	uint32_t rank;
 	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		status = SparkModelResidentClientGetView(pipeline->clients[rank],&view);
+		status = SparkModelClientGetView(pipeline->clients[rank],&view);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		if ( view.connected == 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		if ( view.queued_message_count >= view.queue_capacity || view.pending_submission_count >= view.queue_capacity )
@@ -795,7 +795,7 @@ static SparkStatus SparkModelPipelineClientPreflight(SparkModelPipelineClient *p
 	return(SPARK_STATUS_OK);
 }
 
-uint64_t SparkModelPipelineClientControlGeneration(const SparkModelPipelineClient *pipeline)
+uint64_t PipelineClientControlGeneration(const SparkModelPipelineClient *pipeline)
 {
 	SparkModelResidentClientView view;
 	uint64_t generation;
@@ -803,40 +803,40 @@ uint64_t SparkModelPipelineClientControlGeneration(const SparkModelPipelineClien
 	if ( pipeline == 0 ) return(1u);
 	generation = 1u;
 	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		if ( SparkModelResidentClientGetView(pipeline->clients[rank],&view) != SPARK_STATUS_OK ) continue;
+		if ( SparkModelClientGetView(pipeline->clients[rank],&view) != SPARK_STATUS_OK ) continue;
 		if ( view.client_generation > generation )
 			generation = view.client_generation;
 	}
 	return(generation);
 }
 
-uint32_t SparkModelPipelineClientAllRanksReady(const SparkModelPipelineClient *pipeline)
+uint32_t PipelineAllRanksReady(const SparkModelPipelineClient *pipeline)
 {
 	SparkModelResidentClientView view;
 	uint32_t rank;
 	if ( pipeline == 0 || pipeline->rank_count == 0u || pipeline->failed_status != SPARK_STATUS_OK )
 		return(0u);
 	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		if ( SparkModelResidentClientGetView(pipeline->clients[rank],&view) != SPARK_STATUS_OK ||
+		if ( SparkModelClientGetView(pipeline->clients[rank],&view) != SPARK_STATUS_OK ||
 		     view.connected == 0u || view.client_generation == 0u )
 			return(0u);
 	}
 	return(1u);
 }
 
-uint64_t SparkModelPipelineClientSessionFingerprint(const SparkModelPipelineClient *pipeline)
+uint64_t PipelineClientSessionFingerprint(const SparkModelPipelineClient *pipeline)
 {
 	return(pipeline != 0 ? pipeline->session_fingerprint : 0u);
 }
 
-uint64_t SparkModelPipelineClientSubmissionFloor(const SparkModelPipelineClient *pipeline)
+uint64_t PipelineClientSubmissionFloor(const SparkModelPipelineClient *pipeline)
 {
 	SparkModelResidentClientView view;
 	uint64_t floor = 0u;
 	uint32_t rank;
 	if ( pipeline == 0 ) return(0u);
 	for (rank=0u; rank<pipeline->rank_count; rank++)
-		if ( SparkModelResidentClientGetView(pipeline->clients[rank],&view) == SPARK_STATUS_OK && view.submission_id_floor > floor )
+		if ( SparkModelClientGetView(pipeline->clients[rank],&view) == SPARK_STATUS_OK && view.submission_id_floor > floor )
 			floor = view.submission_id_floor;
 	return(floor);
 }
@@ -844,9 +844,9 @@ uint64_t SparkModelPipelineClientSubmissionFloor(const SparkModelPipelineClient 
 SparkStatus SparkModelPipelineClientRecover(SparkModelPipelineClient *pipeline)
 {
 	if ( pipeline == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( SparkModelPipelineClientAllRanksReady(pipeline) != 0u ) return(SPARK_STATUS_OK);
+	if ( PipelineAllRanksReady(pipeline) != 0u ) return(SPARK_STATUS_OK);
 	if ( pipeline->failed_status == SPARK_STATUS_OK )
-		SparkModelPipelineClientSetFailure(pipeline,SPARK_STATUS_IO_ERROR, SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX);
+		PipelinePipelineClientFailure(pipeline,SPARK_STATUS_IO_ERROR, SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX);
 	return(SparkModelPipelineClientProgress(pipeline,1u));
 }
 
@@ -858,12 +858,12 @@ SparkStatus SparkModelPipelineClientSubmit(SparkModelPipelineClient *pipeline,
     sp_submit_plan_t plan;
     SparkStatus st = sp_validate_submit(pipeline, submission);
     if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
-    plan.continuation = SparkModelPipelineClientCanContinue(pipeline, submission);
+    plan.continuation = PipelineClientCanContinue(pipeline, submission);
     plan.tokens_only = plan.continuation != 0u
-        ? SparkModelPipelineClientContinuesTokensOnly(pipeline, submission) : 0u;
+        ? PipelineContinuesTokensOnly(pipeline, submission) : 0u;
     plan.message_bytes = 0u;
     plan.spans = plan.tokens_only == 0u
-        ? SparkModelPipelineClientSendsSpans(submission, &plan.message_bytes) : 0u;
+        ? PipelineClientSendsSpans(submission, &plan.message_bytes) : 0u;
     if (plan.continuation != 0u) { st = sp_check_cont(pipeline, submission, &plan); }
     if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
     tx = SparkModelPipelineClientReserve(pipeline, submission);
@@ -878,7 +878,7 @@ SparkStatus SparkModelPipelineClientSubmit(SparkModelPipelineClient *pipeline,
     return SPARK_STATUS_OK;
 }
 
-static void SparkModelPipelineClientFailTransactions(SparkModelPipelineClient *pipeline, SparkStatus status)
+static void PipelineClientFailTransactions(SparkModelPipelineClient *pipeline, SparkStatus status)
 {
 	SparkModelPipelineTransaction *transaction;
 	SparkModelServingCompletion *completion = pipeline->delivery;
@@ -913,15 +913,15 @@ static void SparkModelPipelineClientFailTransactions(SparkModelPipelineClient *p
 	}
 }
 
-static uint32_t SparkModelPipelineClientReadableRanks(const SparkModelPipelineClient *pipeline)
+static uint32_t PipelineClientReadableRanks(const SparkModelPipelineClient *pipeline)
 {
 	struct pollfd descriptors[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
 	SparkModelResidentClientPollDescriptor descriptor;
 	uint32_t count = 0u,index,rank,readable = 0u;
 	uint32_t ranks[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
 	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		if ( SparkModelResidentClientNeedsProgress(pipeline->clients[rank]) != 0u ||
-			SparkModelResidentClientGetPollDescriptor(pipeline->clients[rank],&descriptor) != SPARK_STATUS_OK || descriptor.fd < 0 ) {
+		if ( ClientClientNeedsProgress(pipeline->clients[rank]) != 0u ||
+			ClientClientPollDescriptor(pipeline->clients[rank],&descriptor) != SPARK_STATUS_OK || descriptor.fd < 0 ) {
 			readable |= UINT32_C(1) << rank;
 			continue;
 		}
@@ -943,15 +943,15 @@ SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
 	uint32_t rank,recovering;
 	if ( pipeline == 0 || maximum_message_count_per_rank == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( pipeline->failed_status != SPARK_STATUS_OK )
-		SparkModelPipelineClientFailTransactions(pipeline,(SparkStatus)pipeline->failed_status);
+		PipelineClientFailTransactions(pipeline,(SparkStatus)pipeline->failed_status);
 	recovering = pipeline->failed_status != SPARK_STATUS_OK;
 	status = SPARK_STATUS_OK;
 	uint32_t failing_index = SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX;
-	uint32_t readable = SparkModelPipelineClientReadableRanks(pipeline);
+	uint32_t readable = PipelineClientReadableRanks(pipeline);
 	for (rank=pipeline->rank_count; rank!=0u; rank--) {
 		SparkStatus rank_status = SPARK_STATUS_OK;
 		if ( (readable & (UINT32_C(1) << (rank - 1u))) != 0u ||
-			SparkModelResidentClientNeedsProgress(pipeline->clients[rank - 1u]) != 0u )
+			ClientClientNeedsProgress(pipeline->clients[rank - 1u]) != 0u )
 			rank_status = SparkModelResidentClientProgress(pipeline->clients[rank - 1u],maximum_message_count_per_rank);
 		if ( rank_status != SPARK_STATUS_OK && status == SPARK_STATUS_OK ) {
 			status = rank_status;
@@ -959,17 +959,17 @@ SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
 		}
 		if ( recovering == 0u && (rank_status != SPARK_STATUS_OK || pipeline->failed_status != SPARK_STATUS_OK) ) {
 			if ( pipeline->failed_status == SPARK_STATUS_OK )
-				SparkModelPipelineClientSetFailure(pipeline,rank_status,rank - 1u);
+				PipelinePipelineClientFailure(pipeline,rank_status,rank - 1u);
 			break;
 		}
 	}
 	if ( status != SPARK_STATUS_OK && pipeline->failed_status == SPARK_STATUS_OK )
-		SparkModelPipelineClientSetFailure(pipeline,status,failing_index);
+		PipelinePipelineClientFailure(pipeline,status,failing_index);
 	if ( pipeline->failed_status != SPARK_STATUS_OK ) {
 		SparkModelResidentClientView probe;
 		uint32_t healthy = 1u;
 		for (rank=0u; rank<pipeline->rank_count; rank++)
-			if ( SparkModelResidentClientGetView(pipeline->clients[rank],&probe) != SPARK_STATUS_OK ||
+			if ( SparkModelClientGetView(pipeline->clients[rank],&probe) != SPARK_STATUS_OK ||
 			     probe.connected == 0u ) {
 				healthy = 0u;
 				break;
@@ -977,35 +977,35 @@ SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
 		if ( healthy != 0u && status == SPARK_STATUS_OK ) {
 			fprintf(stderr, "pipeline SELF-HEAL: failed_status=%u cleared (all ranks reconnected)\n",
 				(uint32_t)pipeline->failed_status);
-			SparkModelPipelineClientPublishSession(pipeline);
+			PipelineClientPublishSession(pipeline);
 			pipeline->failed_status = SPARK_STATUS_OK;
 			pipeline->failed_stage_index = SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX;
 		}
 	}
 	if ( status != SPARK_STATUS_OK || pipeline->failed_status != SPARK_STATUS_OK ) {
 		if ( pipeline->failed_status == SPARK_STATUS_OK )
-			SparkModelPipelineClientSetFailure(pipeline,status,failing_index);
-		SparkModelPipelineClientFailTransactions(pipeline,(SparkStatus)pipeline->failed_status);
+			PipelinePipelineClientFailure(pipeline,status,failing_index);
+		PipelineClientFailTransactions(pipeline,(SparkStatus)pipeline->failed_status);
 		SPARK_RETURN((SparkStatus)pipeline->failed_status);
 	}
 	return(SPARK_STATUS_OK);
 }
 
-uint64_t SparkModelPipelineClientNextProgressNs(const SparkModelPipelineClient *pipeline)
+uint64_t PipelineNextProgressNs(const SparkModelPipelineClient *pipeline)
 {
 	uint64_t deadline,candidate;
 	uint32_t rank;
 	if ( pipeline == 0 ) return(0u);
 	deadline = 0u;
 	for (rank=0u; rank<pipeline->rank_count; rank++) {
-		candidate = SparkModelResidentClientNextProgressNs(pipeline->clients[rank]);
+		candidate = ClientNextProgressNs(pipeline->clients[rank]);
 		if ( candidate != 0u && (deadline == 0u || candidate < deadline) )
 			deadline = candidate;
 	}
 	return(deadline);
 }
 
-SparkStatus SparkModelPipelineClientGetPollDescriptors(const SparkModelPipelineClient *pipeline,
+SparkStatus PipelineClientPollDescriptors(const SparkModelPipelineClient *pipeline,
 	SparkModelResidentClientPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out)
 {
 	SparkStatus status;
@@ -1014,17 +1014,17 @@ SparkStatus SparkModelPipelineClientGetPollDescriptors(const SparkModelPipelineC
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SPARK_STATUS_OK;
 	for (rank=0u; status==SPARK_STATUS_OK && rank<pipeline->rank_count; rank++)
-		status = SparkModelResidentClientGetPollDescriptor(pipeline->clients[rank],&descriptors[rank]);
+		status = ClientClientPollDescriptor(pipeline->clients[rank],&descriptors[rank]);
 	*descriptor_count_out = status == SPARK_STATUS_OK ? pipeline->rank_count : 0u;
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkModelPipelineClientRequestStatus(SparkModelPipelineClient *pipeline)
+SparkStatus PipelineClientRequestStatus(SparkModelPipelineClient *pipeline)
 {
 	uint32_t rank;
 	if ( pipeline == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (rank=0u; rank<pipeline->rank_count; rank++)
-		(void)SparkModelResidentClientRequestStatus(pipeline->clients[rank]);
+		(void)ClientClientRequestStatus(pipeline->clients[rank]);
 	return(SPARK_STATUS_OK);
 }
 
@@ -1049,38 +1049,38 @@ static SparkStatus SparkPipelineSendCacheOp(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkModelPipelineClientCacheHint(
+SparkStatus PipelineClientCacheHint(
 	SparkModelPipelineClient *pipeline,
 	const SparkModelServingCacheIdentity *identity,
 	uint32_t token_count)
 {
-	return SparkPipelineSendCacheOp(pipeline, identity, token_count, SparkModelResidentClientCacheHint);
+	return SparkPipelineSendCacheOp(pipeline, identity, token_count, ClientClientCacheHint);
 }
 
-SparkStatus SparkModelPipelineClientCacheProbe(
+SparkStatus PipelineClientCacheProbe(
 	SparkModelPipelineClient *pipeline,
 	const SparkModelServingCacheIdentity *identity,
 	uint32_t token_count)
 {
-	return SparkPipelineSendCacheOp(pipeline, identity, token_count, SparkModelResidentClientCacheProbe);
+	return SparkPipelineSendCacheOp(pipeline, identity, token_count, ClientClientCacheProbe);
 }
 
-SparkStatus SparkModelPipelineClientGetRankCacheProbe(const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report)
+SparkStatus PipelineRankCacheProbe(const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report)
 {
 	if ( pipeline == 0 || report == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( rank_index >= pipeline->rank_count ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	return(SparkModelResidentClientGetCacheProbe(pipeline->clients[rank_index],report));
+	return(ClientCacheCacheProbe(pipeline->clients[rank_index],report));
 }
 
-SparkStatus SparkModelPipelineClientGetRankStatus(const SparkModelPipelineClient *pipeline,
+SparkStatus PipelineClientRankStatus(const SparkModelPipelineClient *pipeline,
 	uint32_t rank_index, SparkModelResidentStatusReport *report)
 {
 	if ( pipeline == 0 || report == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( rank_index >= pipeline->rank_count ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	return(SparkModelResidentClientGetStatus(pipeline->clients[rank_index],report));
+	return(SparkModelClientGetStatus(pipeline->clients[rank_index],report));
 }
 
-SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipeline, SparkModelPipelineClientView *view)
+SparkStatus PipelinePipelineClientView(const SparkModelPipelineClient *pipeline, SparkModelPipelineClientView *view)
 {
 	SparkModelResidentClientView client_view;
 	uint32_t rank;
@@ -1101,7 +1101,7 @@ SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipe
 	view->completed_count = pipeline->completed_count;
 	view->first_disconnected_rank = UINT32_MAX;
 	for (rank=0u; rank<pipeline->rank_count; rank++)
-		if ( SparkModelResidentClientGetView(pipeline->clients[rank],&client_view) == SPARK_STATUS_OK && client_view.connected != 0u ) {
+		if ( SparkModelClientGetView(pipeline->clients[rank],&client_view) == SPARK_STATUS_OK && client_view.connected != 0u ) {
 			view->connected_rank_count++;
 			if ( view->max_sequence_positions == 0u || client_view.max_sequence_positions < view->max_sequence_positions )
 				view->max_sequence_positions = client_view.max_sequence_positions;
@@ -1112,7 +1112,7 @@ SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipe
 	return(SPARK_STATUS_OK);
 }
 
-const SparkModelServingAdapterDescriptor *SparkModelPipelineClientGetAdapterDescriptor(
+const SparkModelServingAdapterDescriptor *PipelineClientAdapterDescriptor(
 	const SparkModelPipelineClient *pipeline)
 {
 	return(pipeline != 0 ? pipeline->adapter_descriptor : 0);

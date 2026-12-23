@@ -69,7 +69,7 @@ static uint32_t ErgoDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices
 		{ rows * query * 2u, &state->attention.query }, { rows * kv * 2u, &state->attention.key },
 		{ rows * kv * 2u, &state->attention.value }, { rows * query * 2u, &state->attention.gated },
 		{ SparkOpsAttentionScratchBytes(s->max_rows, kHeads, kHeadDim, s->max_positions), &state->attention.records } };
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus ErgoDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -104,8 +104,8 @@ static SparkStatus ErgoDeviceBindWeights(void *raw, const SparkStageRunnerDevice
 		}
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16", (uint64_t)kExperts * kHidden * 2u, &l->router));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32", (uint64_t)kExperts * sizeof(float), &l->router_bias));
-		SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(s, weights, i, "moe_up", ".", state->local_experts, kTopK, kMoeInter, kHidden, SPARK_MXFP4_GROUP, &l->moe_up));
-		SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(s, weights, i, "moe_down", ".", state->local_experts, kTopK, kHidden, kMoeInter, SPARK_MXFP4_GROUP, &l->moe_down));
+		SPARK_TRY(status, StageBindExpertMxfpFour(s, weights, i, "moe_up", ".", state->local_experts, kTopK, kMoeInter, kHidden, SPARK_MXFP4_GROUP, &l->moe_up));
+		SPARK_TRY(status, StageBindExpertMxfpFour(s, weights, i, "moe_down", ".", state->local_experts, kTopK, kHidden, kMoeInter, SPARK_MXFP4_GROUP, &l->moe_down));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "expert_output_norm", "f32", (uint64_t)state->local_experts * hb, &l->expert_norm));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "shared_up", "bf16", (uint64_t)state->shared_rows * kHidden * 2u, &l->shared_up));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "shared_down", "bf16", (uint64_t)kHidden * state->shared_rows * 2u, &l->shared_down));
@@ -158,10 +158,10 @@ static SparkStatus ErgoDeviceMoe(ErgoDeviceState *state, const SparkDeviceFrame 
 	SparkStatus status = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router,
 		l->router_bias, state->router_logits, &state->experts, rows, kHidden, kExperts,
 		state->local_experts, kTopK, state->tp_degree, kRoutedScale, 0u, 0u, 0u, 0u, kHidden, &route);
-	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->normed, l->moe_up.values,
+	SPARK_TRY(status, OpsLinearRoutedMxfp(s->ops, frame->queue, state->normed, l->moe_up.values,
 		l->moe_up.scale, state->experts.act, state->experts.experts, state->local_experts, &up_p));
 	SPARK_TRY(status, ErgoRelu2(s, frame->queue, state->experts.act, routes, kMoeInter));
-	SPARK_TRY(status, SparkOpsLinearRoutedMxfp4(s->ops, frame->queue, state->experts.act, l->moe_down.values,
+	SPARK_TRY(status, OpsLinearRoutedMxfp(s->ops, frame->queue, state->experts.act, l->moe_down.values,
 		l->moe_down.scale, state->experts.out, state->experts.experts, state->local_experts, &dn_p));
 	SPARK_TRY(status, SparkOpsRmsNormResidual(s->ops, frame->queue, state->experts.out,
 		&state->experts.experts, l->expert_norm, state->experts.out, &en));
@@ -195,7 +195,7 @@ static SparkStatus ErgoDeviceStep(void *model, const SparkStageRunnerStep *step,
 		}
 		else SPARK_TRY(status, ErgoDeviceMoe(state, &frame, l));
 		SPARK_TRY(status, ErgoDevicePostBranch(state, &frame, l->post_ffn_norm, l->post_ffn_scale));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	return status;
 }
@@ -203,12 +203,12 @@ static SparkStatus ErgoDeviceStep(void *model, const SparkStageRunnerStep *step,
 static const SparkDeviceAttentionShape *ErgoKeepShape(const void *raw, uint32_t i)
 { const ErgoDeviceState *s = (const ErgoDeviceState *)raw; return ErgoIsFull(i) ? &s->full : &s->sliding; }
 static SparkStatus ErgoDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ ErgoDeviceState *s = (ErgoDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, EG_LAYERS, ErgoKeepShape, s); }
+{ ErgoDeviceState *s = (ErgoDeviceState *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, EG_LAYERS, ErgoKeepShape, s); }
 
 static const SparkDeviceStageSpec ergo_device_spec = { sizeof(ErgoDeviceState), 1u, ErgoDevicePreInit, ErgoDeviceShapes, ErgoDeviceConfigure,
 	0, ErgoDeviceScratchSlices, ErgoDeviceAfterReserve, ErgoDeviceBindWeights, 0, 0 };
 static SparkStatus ErgoDeviceBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&ergo_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&ergo_device_spec, m, w, g); }
 
 static const uint32_t ergo_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkErgoDeviceStageModelAt, Ergo, amazon_ergo, "sparkpipe_ergo_device", "amazon-ergo",

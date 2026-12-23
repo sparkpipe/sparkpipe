@@ -191,7 +191,7 @@ static inline SparkStatus BeamAttnSharded(BeamState *s, const SparkStageRunnerSt
 	CudaStageRowState(base, L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( pe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( LmPartialLaunchC(BEAM_PAGE_SLOTS, BEAM_KV_PAGE_BYTES, BEAM_KV_SLOT_BYTES, BEAM_KV_HEADS, BEAM_HEAD_DIM, BEAM_HEAD_DIM,
-			LmKvShardToAnyView(*view), s->query, BEAM_HEADS, step->sequence_of_row, step->context_length, step->positions, BEAM_ATTN_SCALE,
+			LmShardAnyView(*view), s->query, BEAM_HEADS, step->sequence_of_row, step->context_length, step->positions, BEAM_ATTN_SCALE,
 			s->send, stride, rows, stream, 0, 0u, 1u, window, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, s->send, s->received)) != SPARK_STATUS_OK )

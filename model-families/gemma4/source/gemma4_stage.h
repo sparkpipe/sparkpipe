@@ -196,7 +196,7 @@ static inline int32_t GemmaDualDenseMma(const uint16_t *w0, const uint16_t *w1, 
 	return GemmaLaunchMma(tm, tn, th, id, w0, w1, src, o0, o1, rows, K, n0, n1, s);
 }
 
-static inline int32_t GemmaLaunchGateUpActMma(uint32_t tm, uint32_t tn, uint32_t threads, uint32_t smem, bool router, uint32_t id,
+static inline int32_t GemmaUpActMma(uint32_t tm, uint32_t tn, uint32_t threads, uint32_t smem, bool router, uint32_t id,
 	const uint16_t *gu_w, const uint16_t *rt_w, const uint16_t *act, uint16_t *out_inter, float *rt_f32,
 	uint32_t rows, uint32_t K, uint32_t ffn_rows, uint32_t experts, uint32_t act_mode, float limit, SparkGpuStream stream)
 {
@@ -208,7 +208,7 @@ static inline int32_t GemmaLaunchGateUpActMma(uint32_t tm, uint32_t tn, uint32_t
 	return Gemma4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, nt, 1u, threads, 1u, smem, stream, a, 11u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline int32_t GemmaMoeW1W3ActMma(const GemmaState *state, const GemmaLayer *layer, const uint16_t *act, uint32_t rows, uint32_t sms, bool gelu, SparkGpuStream stream)
+static inline int32_t GemmaWActMma(const GemmaState *state, const GemmaLayer *layer, const uint16_t *act, uint32_t rows, uint32_t sms, bool gelu, SparkGpuStream stream)
 {
 	const GemmaConfig *c = GemmaCfg(state);
 	const uint32_t mean = (rows * c->top_k + c->experts - 1u) / c->experts;
@@ -490,7 +490,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 			if ( Gemma4Skl2LaunchArgs(fast_id, rows, kvh, 1u, group * 32u, 1u, 0u, stream, da, 14u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		else if ( LmPartialLaunchC(c->page_slots, c->page_slots * 2u * kvh * hd * (uint32_t)sizeof(uint16_t), 2u * kvh * hd * (uint32_t)sizeof(uint16_t),
-				kvh, hd, hd, LmKvShardToAnyView(*view), state->query, heads, step->sequence_of_row, step->context_length, step->positions, c->attention_scale,
+				kvh, hd, hd, LmShardAnyView(*view), state->query, heads, step->sequence_of_row, step->context_length, step->positions, c->attention_scale,
 				state->send, stride, rows, stream, 0, 0u, 1u, window, step->tree ? step->fork_positions : 0, step->tree ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, state->send, state->received);
@@ -537,7 +537,7 @@ static inline SparkStatus GemmaMlp(GemmaState *state, const SparkStageRunnerStep
 			{
 				const uint32_t tm = rows <= 16u ? 16u : (rows <= 32u ? 32u : 64u), th = rows <= 16u ? 64u : (rows <= 32u ? 128u : 256u);
 				const uint32_t id = rows <= 16u ? (uint32_t)GEMMA4SKL2_g4_dense_gu_rt_mma_16x32 : (rows <= 32u ? (uint32_t)GEMMA4SKL2_g4_dense_gu_rt_mma_32x32 : (uint32_t)GEMMA4SKL2_g4_dense_gu_rt_mma_64x32);
-				if ( GemmaLaunchGateUpActMma(tm, 32u, th, 0u, true, id, (const uint16_t *)layer->gate_up, layer->router_proj, state->normed, state->intermediate, state->router_probs, rows, c->hidden, ffn, c->experts, act_mode, layer->swiglu_limit, stream) != LM_LAUNCH_OK )
+				if ( GemmaUpActMma(tm, 32u, th, 0u, true, id, (const uint16_t *)layer->gate_up, layer->router_proj, state->normed, state->intermediate, state->router_probs, rows, c->hidden, ffn, c->experts, act_mode, layer->swiglu_limit, stream) != LM_LAUNCH_OK )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				state->router_fused_done = 1u; done = true;
 			}
@@ -587,7 +587,7 @@ static inline SparkStatus GemmaMlp(GemmaState *state, const SparkStageRunnerStep
 		}
 		else if ( rows > 64u && ffn >= 512u && (ffn & 31u) == 0u ) { tm = 64u; tn = 32u; th = 128u; smem = 3u * 128u * 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_gu_mma_64x32; }
 		else if ( rows > 16u ) { tm = 32u; tn = 16u; th = 64u; id = (uint32_t)GEMMA4SKL2_g4_dense_gu_mma_32x16; }
-		if ( GemmaLaunchGateUpActMma(tm, tn, th, smem, false, id, (const uint16_t *)layer->gate_up, 0, state->normed, state->intermediate, 0, rows, c->hidden, ffn, 0u, act_mode, layer->swiglu_limit, stream) != LM_LAUNCH_OK )
+		if ( GemmaUpActMma(tm, tn, th, smem, false, id, (const uint16_t *)layer->gate_up, 0, state->normed, state->intermediate, 0, rows, c->hidden, ffn, 0u, act_mode, layer->swiglu_limit, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		done = true;
 	}
@@ -662,7 +662,7 @@ static inline SparkStatus GemmaRunExperts(GemmaState *state, const GemmaLayer *l
 	const bool fast_moe = exact != 0u || (!prefill && (rows <= 8u || mean <= 3u));
 	if ( ex_bf16 && !fast_moe && (prefill || rows >= 16u || routes >= 128u) && (c->hidden & 63u) == 0u && (c->moe_inter & 63u) == 0u && c->local_experts <= 256u )
 	{
-		if ( GemmaMoeW1W3ActMma(state, layer, act_in, rows, step->multiprocessors, gelu, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( GemmaWActMma(state, layer, act_in, rows, step->multiprocessors, gelu, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( ex_bf16 && c->hidden >= 256u && c->local_experts <= 256u )
 	{

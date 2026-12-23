@@ -98,7 +98,7 @@ static inline uint32_t K3PairReady(const K3SliceState *st, const K3LayerBuffers 
 {
 	return st->layer_collective != 0 && st->collective_pair_context != 0 && st->pair_stream_a != 0 && st->pair_stream_b != 0 && st->pair_fence != 0 &&
 		a->tp_sharded != 0u && b->tp_sharded != 0u && K3_EXPERT_CELLS(a) && a->kv_shard.degree > 1u &&
-		K3LayerMlaGatherReady(a, ra) != 0u && K3LayerMlaGatherReady(b, rb) != 0u ? 1u : 0u;
+		KMlaGatherReady(a, ra) != 0u && KMlaGatherReady(b, rb) != 0u ? 1u : 0u;
 }
 
 static inline int32_t K3PairFence(const K3SliceState *st, SparkGpuStream waiter, SparkGpuStream signaler)
@@ -145,7 +145,7 @@ static inline int32_t K3CtxAttnRes(K3SliceCtx *c, uint32_t lane, uint32_t site, 
 	K3LayerBuffers *b = c->buffers[lane];
 	const void *w = site == K3_ATTNRES_ATTENTION ? b->attnres_attn_weight : site == K3_ATTNRES_MLP ? b->attnres_mlp_weight : b->attnres_out_weight;
 	const void *nw = site == K3_ATTNRES_ATTENTION ? b->attn_norm_weight : site == K3_ATTNRES_MLP ? b->mlp_norm_weight : (const void *)0;
-	return K3AttnResWithNorm(b, w, nw, sources, c->rows[lane], K3CtxStream(c, s));
+	return KAttnResNorm(b, w, nw, sources, c->rows[lane], K3CtxStream(c, s));
 }
 
 static inline int32_t K3CtxLatentMoe(K3SliceCtx *c, uint32_t lane, uint32_t rows, uint32_t packed, uint32_t phase, uint32_t s)
@@ -204,10 +204,10 @@ static inline int32_t K3SchedMlaSelect(K3SliceCtx *c, uint32_t layer, uint32_t f
 	for ( uint32_t chunk = 0u; status == LM_LAUNCH_OK && chunk < chunks; chunk++ )
 	{
 		a->index_chunk = chunk;
-		if ( chunk > 0u || first_selected == 0u ) status = K3LayerMlaIndexSelect(a, rows, main);
+		if ( chunk > 0u || first_selected == 0u ) status = KMlaIndexSelect(a, rows, main);
 		if ( status != LM_LAUNCH_OK ) break;
 		K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_INDEX);
-		if ( (status = K3LayerMlaIndexMerge(a, rows, main)) == LM_LAUNCH_OK )
+		if ( (status = KMlaIndexMerge(a, rows, main)) == LM_LAUNCH_OK )
 			K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_SELECTED);
 	}
 	return status;
@@ -225,16 +225,16 @@ static inline int32_t K3SchedMlaGather(K3SliceCtx *c, uint32_t layer, uint32_t a
 	if ( has_keys != 0u ) { a->shard_gather_window = 0u; K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_KEYS); }
 	status = K3LayerMlaGate(a, rows, c->multiprocessors, main);
 	if ( status == LM_LAUNCH_OK ) status = KMlaIndexC(a, rows, c->multiprocessors, main);
-	if ( status == LM_LAUNCH_OK && K3LayerIndexChunks(a, rows) > 0u ) { a->index_chunk = 0u; status = K3LayerMlaIndexSelect(a, rows, main); first_selected = 1u; }
+	if ( status == LM_LAUNCH_OK && K3LayerIndexChunks(a, rows) > 0u ) { a->index_chunk = 0u; status = KMlaIndexSelect(a, rows, main); first_selected = 1u; }
 	if ( has_keys != 0u ) K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_KEYS | K3_COLLECTIVE_FINISH);
 	if ( status == LM_LAUNCH_OK ) status = K3SchedMlaSelect(c, layer, first_selected);
 	if ( status != LM_LAUNCH_OK ) return status;
 	const uint32_t passes = K3LayerMlaPasses(a);
 	if ( passes <= 1u )
 	{
-		if ( a->shard_gather_expanded != 0u ) status = K3LayerMlaExpandValues(a, rows, 0u, main);
+		if ( a->shard_gather_expanded != 0u ) status = KMlaExpandValues(a, rows, 0u, main);
 		if ( status == LM_LAUNCH_OK ) status = KGatherPartialsC(a, rows, 0u, main);
-		if ( status == LM_LAUNCH_OK ) status = K3LayerMlaGatherMerge(a, rows, main);
+		if ( status == LM_LAUNCH_OK ) status = KMlaGatherMerge(a, rows, main);
 	}
 	else
 	{
@@ -246,11 +246,11 @@ static inline int32_t K3SchedMlaGather(K3SliceCtx *c, uint32_t layer, uint32_t a
 				K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_KEYS);
 				K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_KEYS | K3_COLLECTIVE_FINISH);
 			}
-			if ( a->shard_gather_expanded != 0u ) status = K3LayerMlaExpandValues(a, rows, w, main);
+			if ( a->shard_gather_expanded != 0u ) status = KMlaExpandValues(a, rows, w, main);
 			if ( status == LM_LAUNCH_OK ) status = KGatherPartialsC(a, rows, w, main);
-			if ( status == LM_LAUNCH_OK ) status = K3LayerMlaShardFold(a, rows, w, main);
+			if ( status == LM_LAUNCH_OK ) status = KMlaShardFold(a, rows, w, main);
 		}
-		if ( status == LM_LAUNCH_OK ) status = K3LayerMlaShardFinish(a, rows, main);
+		if ( status == LM_LAUNCH_OK ) status = KMlaShardFinish(a, rows, main);
 	}
 	return status != LM_LAUNCH_OK ? status : KMlaOutputC(a, rows, K3CtxAccum(a, accumulate), 1u, c->multiprocessors, main);
 }
@@ -265,7 +265,7 @@ static inline int32_t K3SchedMlaShard(K3SliceCtx *c, uint32_t layer, uint32_t ac
 	int32_t status;
 	if ( K3_MLA_DOWN_SLICED(a, rows) )
 	{
-		if ( (status = K3CtxClearNorm(a, K3LayerMlaDownSlice(a, rows, main))) != LM_LAUNCH_OK ) return status;
+		if ( (status = K3CtxClearNorm(a, KMlaDownSlice(a, rows, main))) != LM_LAUNCH_OK ) return status;
 		K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_DOWN);
 	}
 	else if ( (status = K3CtxClearNorm(a, KMlaDownC(a, rows, c->multiprocessors, main))) != LM_LAUNCH_OK ) return status;
@@ -274,13 +274,13 @@ static inline int32_t K3SchedMlaShard(K3SliceCtx *c, uint32_t layer, uint32_t ac
 	status = KMlaIndexC(a, rows, c->multiprocessors, main);
 	if ( status == LM_LAUNCH_OK && K3LayerIndexChunks(a, rows) == 1u )
 	{
-		a->index_chunk = 0u; status = K3LayerMlaIndexSelect(a, rows, main);
+		a->index_chunk = 0u; status = KMlaIndexSelect(a, rows, main);
 		K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_QUERY | K3_COLLECTIVE_FINISH);
 		if ( status != LM_LAUNCH_OK ) return status;
 		K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_INDEX | K3_COLLECTIVE_BEGIN);
 		status = K3LayerMlaGate(a, rows, c->multiprocessors, main);
 		K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_INDEX | K3_COLLECTIVE_FINISH);
-		if ( status == LM_LAUNCH_OK ) status = K3LayerMlaIndexMerge(a, rows, main);
+		if ( status == LM_LAUNCH_OK ) status = KMlaIndexMerge(a, rows, main);
 		if ( status == LM_LAUNCH_OK ) K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_SELECTED);
 	}
 	else
@@ -291,7 +291,7 @@ static inline int32_t K3SchedMlaShard(K3SliceCtx *c, uint32_t layer, uint32_t ac
 	}
 	if ( status != LM_LAUNCH_OK || (status = KShardPartialsC(a, rows, main)) != LM_LAUNCH_OK ) return status;
 	K3CtxCollective(c, K3_LANE_A, K3_STREAM_MAIN, layer, K3_COLLECTIVE_MLA_PARTIALS);
-	if ( (status = K3LayerMlaShardMerge(a, rows, main)) != LM_LAUNCH_OK ) return status;
+	if ( (status = KMlaShardMerge(a, rows, main)) != LM_LAUNCH_OK ) return status;
 	return KMlaOutputC(a, rows, K3CtxAccum(a, accumulate), 1u, c->multiprocessors, main);
 }
 
@@ -370,7 +370,7 @@ static inline int32_t K3SchedMlp(K3SliceCtx *c, uint32_t layer)
 	return status;
 }
 
-static inline int32_t K3SchedPairMlaWindows(K3SliceCtx *c, uint32_t layer)
+static inline int32_t KPairMlaWindows(K3SliceCtx *c, uint32_t layer)
 {
 	K3LayerBuffers *a = c->buffers[K3_LANE_A], *b = c->buffers[K3_LANE_B];
 	const uint32_t rows_a = c->rows[K3_LANE_A], rows_b = c->rows[K3_LANE_B], windows = K3LayerMlaPasses(a), landing = a->shard_gather_windows > 1u ? 1u : 0u;
@@ -386,12 +386,12 @@ static inline int32_t K3SchedPairMlaWindows(K3SliceCtx *c, uint32_t layer)
 	}
 	for ( uint32_t w = 0u; w < windows && status == LM_LAUNCH_OK; w++ )
 	{
-		if ( a->shard_gather_expanded != 0u ) status = K3LayerMlaExpandValues(a, rows_a, w, sa);
+		if ( a->shard_gather_expanded != 0u ) status = KMlaExpandValues(a, rows_a, w, sa);
 		if ( status == LM_LAUNCH_OK ) status = KGatherPartialsC(a, rows_a, w, sa);
-		if ( status == LM_LAUNCH_OK ) status = K3LayerMlaShardFold(a, rows_a, w, sa);
+		if ( status == LM_LAUNCH_OK ) status = KMlaShardFold(a, rows_a, w, sa);
 		if ( status == LM_LAUNCH_OK ) status = K3PairFence(c->state, sb, sa);
 		if ( status == LM_LAUNCH_OK ) status = KGatherPartialsC(b, rows_b, w, sb);
-		if ( status == LM_LAUNCH_OK ) status = K3LayerMlaShardFold(b, rows_b, w, sb);
+		if ( status == LM_LAUNCH_OK ) status = KMlaShardFold(b, rows_b, w, sb);
 		if ( status == LM_LAUNCH_OK && w + 1u < windows )
 			status = K3PairFence(c->state, sa, main) == LM_LAUNCH_OK ? K3PairFence(c->state, sa, sb) : LM_LAUNCH_ERR_LAUNCH;
 		if ( status == LM_LAUNCH_OK && landing != 0u && w + 2u < windows )
@@ -486,22 +486,22 @@ static inline int32_t KSlicePairC(const K3LayerWeights *weights, const K3SliceSt
 				if ( a->shard_gather_expanded != 0u )
 				{
 					if ( a->shard_gather_windows == 0u ) K3_PAIR_DO(K3PairFence(state, sa, sb));
-					K3_PAIR_DO(K3LayerMlaExpandValues(a, rows_a, 0u, sa));
+					K3_PAIR_DO(KMlaExpandValues(a, rows_a, 0u, sa));
 				}
-				K3_PAIR_DO(KGatherPartialsC(a, rows_a, 0u, sa)); K3_PAIR_DO(K3LayerMlaGatherMerge(a, rows_a, sa));
+				K3_PAIR_DO(KGatherPartialsC(a, rows_a, 0u, sa)); K3_PAIR_DO(KMlaGatherMerge(a, rows_a, sa));
 				K3_PAIR_DO(KMlaOutputC(a, rows_a, 0, 1u, multiprocessors, sa));
 				K3_PAIR_DO(K3PairFence(state, sb, sa));
 				K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_A), main, sa, sa, layer, row_shard, 0u));
-				K3_PAIR_DO(KGatherPartialsC(b, rows_b, 0u, sb)); K3_PAIR_DO(K3LayerMlaGatherMerge(b, rows_b, sb));
+				K3_PAIR_DO(KGatherPartialsC(b, rows_b, 0u, sb)); K3_PAIR_DO(KMlaGatherMerge(b, rows_b, sb));
 				K3_PAIR_DO(KMlaOutputC(b, rows_b, 0, 1u, multiprocessors, sb));
 			}
 			else
 			{
-				K3_PAIR_DO(K3SchedPairMlaWindows(&c, layer));
-				K3_PAIR_DO(K3LayerMlaShardFinish(a, rows_a, sa)); K3_PAIR_DO(KMlaOutputC(a, rows_a, 0, 1u, multiprocessors, sa));
+				K3_PAIR_DO(KPairMlaWindows(&c, layer));
+				K3_PAIR_DO(KMlaShardFinish(a, rows_a, sa)); K3_PAIR_DO(KMlaOutputC(a, rows_a, 0, 1u, multiprocessors, sa));
 				K3_PAIR_DO(K3PairFence(state, sb, sa));
 				K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_A), main, sa, sa, layer, row_shard, 0u));
-				K3_PAIR_DO(K3LayerMlaShardFinish(b, rows_b, sb)); K3_PAIR_DO(KMlaOutputC(b, rows_b, 0, 1u, multiprocessors, sb));
+				K3_PAIR_DO(KMlaShardFinish(b, rows_b, sb)); K3_PAIR_DO(KMlaOutputC(b, rows_b, 0, 1u, multiprocessors, sb));
 			}
 		}
 		K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_B), main, sb, sb, layer, row_shard, 0u));

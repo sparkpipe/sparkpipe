@@ -99,15 +99,15 @@ static uint32_t Hy4fScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
 		{ SparkDeviceStageMax(2u * ffn, heads * kQkDim) * kHidden * 2u, &s->dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kMoeHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, kMoeHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus Hy4fAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
 {
 	Hy4fState *s = (Hy4fState *)raw;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&s->sparse_shape, kSparseHeads / s->tp_degree, &s->sparse_rope);
-	SparkDeviceLatentAttentionRopePrepare(&s->swa_shape, kSwaHeads / s->tp_degree, &s->swa_rope);
+	DeviceAttentionRopePrepare(&s->sparse_shape, kSparseHeads / s->tp_degree, &s->sparse_rope);
+	DeviceAttentionRopePrepare(&s->swa_shape, kSwaHeads / s->tp_degree, &s->swa_rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -116,7 +116,7 @@ static SparkStatus Hy4fBindExpert(Hy4fState *state, const SparkStageRunnerDevice
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+	if ( DeviceBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * rows * (cols / H4F_FP8_BLOCK) * sizeof(float), m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u, &m->values);
@@ -136,8 +136,8 @@ static SparkStatus Hy4fBindWeights(void *raw, const SparkStageRunnerDeviceWeight
 	{
 		Hy4fLayer *l = &state->layers[i];
 		const SparkDeviceLatentAttentionShape *ash = Hy4fIsSparse(i) ? &state->sparse_shape : &state->swa_shape;
-		st = SparkDeviceStageBindLayerHyper(s, w, i, "attn_hc", "_", H4F_MIXES, kResidual, 2u, &l->hyper[0]);
-		SPARK_TRY(st, SparkDeviceStageBindLayerHyper(s, w, i, "mlp_hc", "_", H4F_MIXES, kResidual, 2u, &l->hyper[1]));
+		st = DeviceDeviceBindHyper(s, w, i, "attn_hc", "_", H4F_MIXES, kResidual, 2u, &l->hyper[0]);
+		SPARK_TRY(st, DeviceDeviceBindHyper(s, w, i, "mlp_hc", "_", H4F_MIXES, kResidual, 2u, &l->hyper[1]));
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm));
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_post_norm", "bf16", (uint64_t)kHidden * 2u, &l->attn_post_norm));
@@ -188,19 +188,19 @@ static SparkStatus Hy4fStep(void *model, const SparkStageRunnerStep *step, Spark
 		const Hy4fLayer *l = &state->layers[i];
 		const bool sp = Hy4fIsSparse(i);
 		st = SparkOpsHcMix(s->ops, frame.queue, state->streams, l->hyper[0].fn, l->hyper[0].base, l->hyper[0].scale, state->post, state->mixed, &hcp);
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, state->mixed, l->input_norm, state->normed, &norm));
+		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, state->mixed, l->input_norm, state->normed, &norm));
 		SPARK_TRY(st, SparkDeviceLatentAttention(s, frame.queue, sp ? &state->sparse_shape : &state->swa_shape,
 			sp ? &state->sparse_rope : &state->swa_rope, &frame.t, &l->attn, i, &state->attn_scratch, state->normed, state->partial));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, state->partial, l->attn_post_norm, state->partial, &norm));
+		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, state->partial, l->attn_post_norm, state->partial, &norm));
 		SPARK_TRY(st, SparkOpsHcPost(s->ops, frame.queue, state->streams, state->post, state->partial, &hcp));
 		SPARK_TRY(st, SparkOpsHcMix(s->ops, frame.queue, state->streams, l->hyper[1].fn, l->hyper[1].base, l->hyper[1].scale, state->post, state->mixed, &hcp));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, state->mixed, l->post_norm, state->normed, &norm));
+		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, state->mixed, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, i < kDenseLayers
 			? SparkDeviceGatedFfn(s, frame.queue, state->ffn_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &l->ffn, &state->ffn_scratch, state->normed, state->partial)
 			: Hy4fMoe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, state->partial, l->mlp_post_norm, state->partial, &norm));
+		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, state->partial, l->mlp_post_norm, state->partial, &norm));
 		SPARK_TRY(st, SparkOpsHcPost(s->ops, frame.queue, state->streams, state->post, state->partial, &hcp));
 		if ( st == SPARK_STATUS_OK ) { SparkDeviceStageLayerDone(s, i); st = SparkDeviceStageDumpRows(s, frame.queue, &frame.t, state->streams, kResidual, i); }
 	}
@@ -214,12 +214,12 @@ static SparkStatus Hy4fStep(void *model, const SparkStageRunnerStep *step, Spark
 }
 
 static SparkStatus Hy4fKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ return SparkDeviceStageKeepIndexKv(&((Hy4fState *)model)->base.stage, queue, step, kept, H4F_INDEX_LAYERS, kIdxDim); }
+{ return DeviceKeepIndexKv(&((Hy4fState *)model)->base.stage, queue, step, kept, H4F_INDEX_LAYERS, kIdxDim); }
 
 static const SparkDeviceStageSpec hy4f_device_spec = { sizeof(Hy4fState), 1u, Hy4fPreInit, Hy4fShapes, Hy4fConfigure, 0,
 	Hy4fScratchSlices, Hy4fAfterReserve, Hy4fBindWeights, 0, 0 };
 static SparkStatus Hy4fBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&hy4f_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&hy4f_device_spec, m, w, g); }
 
 static const uint32_t hy4f_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkHy4FlashDeviceStageModelAt, Hy4f, hy4_flash, "sparkpipe_hy4_flash_device", "hy4-flash",

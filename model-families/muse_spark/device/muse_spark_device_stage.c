@@ -78,7 +78,7 @@ static uint32_t MuseSparkScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * state->post_cols * 2u, &state->post_local }, { (uint64_t)state->tp_degree * rows * state->post_cols * 2u, &state->post_lanes },
 		{ rows * kExperts * sizeof(float), &state->router_logits }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, kMoeHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kMoeInter, kMoeHidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus MuseSparkAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -166,8 +166,8 @@ static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceF
 		.query_stride = qw, .output_stride = qw, .gate_stride = qkvgw, .gate_head_stride = kHeadDim, .scale = kAttnScale,
 		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .row_exact = s->step_exact, .window = full ? 0u : kWindow };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->qkv_gate, state->qkvg, qkvgw, rows, kHidden, qkvgw);
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->query, &qr));
-	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->key, &kr));
+	SPARK_TRY(st, OpsRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->query, &qr));
+	SPARK_TRY(st, OpsRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions, state->key, &kr));
 	paged.kv_heads = state->local_kv;
 	const uint64_t voff = (uint64_t)(qw + kvw) * 2u, goff = (uint64_t)(qw + 2u * kvw) * 2u;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->key,
@@ -214,7 +214,7 @@ static SparkStatus MuseSparkStep(void *model, const SparkStageRunnerStep *step, 
 	SparkStatus st = SparkDeviceStageBeginFrame(s, step, queue, &frame);
 	if ( st == SPARK_STATUS_OK )
 	{
-		const SparkNormParams en = SparkDeviceStageNormParamsEx(frame.t.rows, kHidden, kEps, 0u, 0u, 1u);
+		const SparkNormParams en = DeviceNormParamsEx(frame.t.rows, kHidden, kEps, 0u, 0u, 1u);
 		st = SparkOpsRmsNormResidual(s->ops, frame.queue, frame.t.hidden, 0, frame.t.hidden, frame.t.hidden, &en);
 	}
 	for ( uint32_t i = 0u; i < MS_LAYERS && st == SPARK_STATUS_OK; i++ )
@@ -226,7 +226,7 @@ static SparkStatus MuseSparkStep(void *model, const SparkStageRunnerStep *step, 
 		SPARK_TRY(st, SparkDeviceStageRmsNorm(s, &frame, l->pre_ffn_norm, state->normed));
 		SPARK_TRY(st, MuseSparkMoe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, 0, 0, 0, l->post_ffn_norm, 0));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	return st;
 }
@@ -234,12 +234,12 @@ static SparkStatus MuseSparkStep(void *model, const SparkStageRunnerStep *step, 
 static const SparkDeviceAttentionShape *MuseSparkKeepShape(const void *raw, uint32_t i)
 { const MuseSparkDeviceState *s = (const MuseSparkDeviceState *)raw; return MuseSparkFull(i) ? &s->full : &s->sliding; }
 static SparkStatus MuseSparkKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ MuseSparkDeviceState *s = (MuseSparkDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, MS_LAYERS, MuseSparkKeepShape, s); }
+{ MuseSparkDeviceState *s = (MuseSparkDeviceState *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, MS_LAYERS, MuseSparkKeepShape, s); }
 
 static const SparkDeviceStageSpec muse_spark_device_spec = { sizeof(MuseSparkDeviceState), 1u, MuseSparkPreInit, MuseSparkShapes,
 	MuseSparkConfigure, 0, MuseSparkScratchSlices, MuseSparkAfterReserve, MuseSparkBindWeights, 0, 0 };
 static SparkStatus MuseSparkBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&muse_spark_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&muse_spark_device_spec, m, w, g); }
 
 static const uint32_t muse_spark_tp_degrees[4] = { 1u, 2u, 4u, 8u };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkMuseSparkDeviceStageModelAt, MuseSpark, muse_spark, "sparkpipe_muse_spark_device", "muse-spark",

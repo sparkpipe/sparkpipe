@@ -184,7 +184,7 @@ static inline SparkStatus Glm5AttnSparseRank(const Glm5AttnCtx *a)
 	err = LmTopkExactRowsLaunchC(
 		b->selection_scores, orows, pools, a->keep, b->selected_pools, a->stream,
 		b->sequence_of_row + of, b->context_length, b->positions + of, G5N_SELECTED, G5N_KPOOL);
-	if ( err != SPARK_GPU_SUCCESS || SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+	if ( err != SPARK_GPU_SUCCESS || GpuPeekLastError() != SPARK_GPU_SUCCESS )
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -325,7 +325,7 @@ static inline SparkStatus Glm5AttnSingleAttend(Glm5AttnCtx *a)
 	const char *tag = a->s->cfg->tag;
 	const SparkGpuError err = LmLatentShardAttendHeadsLaunchC(
 		G5N_PAGE_SLOTS, G5N_KV_PAGE_BYTES, G5N_KV_SLOT_BYTES, G5N_LATENT, 0u,
-		LmKvShardToAnyView(a->lb.cache), a->lb.query_latent_bf16, a->lb.shard_query_stride,
+		LmShardAnyView(a->lb.cache), a->lb.query_latent_bf16, a->lb.shard_query_stride,
 		a->lb.attn_heads, a->lb.attn_heads, a->lb.sequence_of_row, a->lb.context_length,
 		a->lb.positions, a->lb.selected_positions, G5N_INDEX_WIDTH, G5N_SELECTED,
 		(float)G5N_QK_SCALE, a->lb.shard_partials_f32, a->lb.shard_partial_stride,
@@ -376,7 +376,7 @@ static inline SparkStatus Glm5AttnMultiCombined(Glm5AttnCtx *a)
 	SparkStatus st;
 	if ( a->iseqs != 0u )
 	{
-		st = Glm5NextRoundNoWire(a->s, a->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,
+		st = GlmRoundNoWire(a->s, a->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,
 			tot, b->query_latent_bf16, b->shard_query_gathered_bf16);
 	}
 	else
@@ -418,12 +418,12 @@ static inline SparkStatus Glm5AttnMultiHead(Glm5AttnCtx *a)
 		return Glm5AttnMultiCombined(a);
 	}
 	const void *src = a->cand ? (const void *)b->selection_scores : (const void *)b->index_local_scores;
-	st = Glm5NextRoundNoWire(a->s, a->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,
+	st = GlmRoundNoWire(a->s, a->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,
 		a->iseqs, src, (void *)b->index_gathered_scores);
 	if ( st == SPARK_STATUS_OK )
 	{
 		const int32_t ts = Glm5NextIndexSelect(b, a->rows, a->ctx, a->stream, 0, 0u, 0u);
-		const int32_t tr = (ts == LM_LAUNCH_OK) ? Glm5NextAttentionQueryProject(b, a->rows, a->sms, a->stream) : ts;
+		const int32_t tr = (ts == LM_LAUNCH_OK) ? GlmAttentionQueryProject(b, a->rows, a->sms, a->stream) : ts;
 		st = CudaStageCheckLaunch(tag, tr, "attention tail", a->layer, 1u);
 	}
 	if ( st == SPARK_STATUS_OK )
@@ -444,7 +444,7 @@ static inline SparkStatus Glm5AttnMulti(Glm5AttnCtx *a)
 		const uint32_t qheads = a->lb.attn_heads * a->lb.cache.shard.degree;
 		const SparkGpuError err = LmLatentShardAttendHeadsLaunchC(
 			G5N_PAGE_SLOTS, G5N_KV_PAGE_BYTES, G5N_KV_SLOT_BYTES, G5N_LATENT, 0u,
-			LmKvShardToAnyView(a->lb.cache), a->lb.shard_query_gathered_bf16, a->lb.shard_query_stride,
+			LmShardAnyView(a->lb.cache), a->lb.shard_query_gathered_bf16, a->lb.shard_query_stride,
 			a->lb.attn_heads, qheads, a->lb.sequence_of_row, a->lb.context_length,
 			a->lb.positions, a->lb.selected_positions, G5N_INDEX_WIDTH, G5N_SELECTED,
 			(float)G5N_QK_SCALE, a->lb.shard_partials_f32, a->lb.shard_partial_stride,

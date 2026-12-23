@@ -44,7 +44,7 @@ static inline uint32_t LmIndexScoreBlocks(uint32_t positions)
 	return (positions + LM_INDEX_SCORE_BLOCK_POSITIONS - 1u) / LM_INDEX_SCORE_BLOCK_POSITIONS;
 }
 
-static inline uint32_t LmIndexScoreRowsPerBlock(uint32_t rows)
+static inline uint32_t LmScoreRowsPer(uint32_t rows)
 {
 	return rows >= LM_INDEX_SCORE_SHARED_MIN_ROWS ? LM_INDEX_SCORE_SHARED_ROWS : 1u;
 }

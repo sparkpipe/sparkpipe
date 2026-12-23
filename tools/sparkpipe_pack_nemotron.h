@@ -335,7 +335,7 @@ static bool SpEmitConvertedD(SpRankWriter *writers, uint32_t tp, const SpCheckpo
         {
             const float v = SpLoadElementF32(raw, tm->dtype, (size_t)(off + k));
             if (to_f32) memcpy(buf + (size_t)k * sizeof(float), &v, sizeof(v));
-            else { uint16_t b = SpF32ToBf16(v); memcpy(buf + (size_t)k * sizeof(uint16_t), &b, sizeof(b)); }
+            else { uint16_t b = SpSpFBf(v); memcpy(buf + (size_t)k * sizeof(uint16_t), &b, sizeof(b)); }
         }
         ok = SpWriterAppendEntry(&writers[r], dst_name, kind, shape, 1u, buf, (size_t)local_n * out_elem, false, 0.0f);
     }
@@ -354,7 +354,7 @@ static bool SpBfTensorQ(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *
     else {
         bf = (uint16_t *)malloc((size_t)total_elems * sizeof(uint16_t));
         if (bf == 0) return false;
-        for (uint64_t k = 0u; k < total_elems; ++k) bf[k] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)k));
+        for (uint64_t k = 0u; k < total_elems; ++k) bf[k] = SpSpFBf(SpLoadElementF32(raw, tm->dtype, (size_t)k));
         sb = bf;
     }
     if (mode == 0u) {
@@ -385,7 +385,7 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
     const SpTensorMeta *tm, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads)
 { return SpBfTensorQ(writers, tp, ckpt, tm, dst_name, mode, rows, cols, kv_heads, SPARK_WEIGHT_CODEC_BF16); }
 
-static bool SpNemEmitFp8Scale(SpRankWriter *w, const char *ds, uint32_t lr, uint32_t lc, float sc) {
+static bool SpEmitFpScale(SpRankWriter *w, const char *ds, uint32_t lr, uint32_t lc, float sc) {
     uint32_t sbk = (lc + 127u) / 128u, sh[2] = { lr, sbk };
     size_t n = (size_t)lr * sbk, k;
     float *sb = (float *)malloc(n * sizeof(float));
@@ -394,7 +394,7 @@ static bool SpNemEmitFp8Scale(SpRankWriter *w, const char *ds, uint32_t lr, uint
     bool ok = SpWriterAppendEntry(w, ds, "f32", sh, 2u, sb, n * sizeof(float), false, 0.0f);
     free(sb); return ok;
 }
-static bool SpNemEmitFp8Linear(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
+static bool SpEmitFpLinear(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
     const SpTensorMeta *tw, const char *src_base, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads) {
     char skey[512], ds[192];
     const SpTensorMeta *ts;
@@ -412,11 +412,11 @@ static bool SpNemEmitFp8Linear(SpRankWriter *writers, uint32_t tp, const SpCheck
             !SpMm3EmitKv(writers, tp, ckpt, tw->name, dst_name, "fp8_e4m3", kv_heads, rows / kv_heads, cols, 1u)) return false;
         lr = (tp <= kv_heads ? (kv_heads / tp) : 1u) * (rows / kv_heads);
     }
-    for (r = 0u; r < tp; ++r) if (!SpNemEmitFp8Scale(&writers[r], ds, lr, lc, sc)) return false;
+    for (r = 0u; r < tp; ++r) if (!SpEmitFpScale(&writers[r], ds, lr, lc, sc)) return false;
     return true;
 }
 
-static bool SpNemEmitNvfp4Linear(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
+static bool SpEmitNvfpLinear(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
     const SpTensorMeta *tw, const char *src_base, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols)
 {
     char n_ws[512], n_s2[512], ds[192];
@@ -500,12 +500,12 @@ static bool SpNemEmitLinearAuto(SpRankWriter *writers, uint32_t tp, const SpChec
     if (tw->dtype == SP_DTYPE_U8)
     {
         c->has_nvfp4 = true;
-        return SpNemEmitNvfp4Linear(writers, tp, ckpt, tw, src_base, dst_name, mode, rows, cols);
+        return SpEmitNvfpLinear(writers, tp, ckpt, tw, src_base, dst_name, mode, rows, cols);
     }
     if (tw->dtype == SP_DTYPE_F8_E4M3)
     {
         c->has_fp8 = true;
-        return SpNemEmitFp8Linear(writers, tp, ckpt, tw, src_base, dst_name, mode, rows, cols, kv_heads);
+        return SpEmitFpLinear(writers, tp, ckpt, tw, src_base, dst_name, mode, rows, cols, kv_heads);
     }
     const size_t dl = strlen(dst_name);
     const bool is_gate = dl >= 8u && strcmp(dst_name + dl - 8u, "moe.gate") == 0;
@@ -515,7 +515,7 @@ static bool SpNemEmitLinearAuto(SpRankWriter *writers, uint32_t tp, const SpChec
     return SpBfTensorQ(writers, tp, ckpt, tw, dst_name, mode, rows, cols, kv_heads, qcodec);
 }
 
-static bool SpNemEmitMambaInProj(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
+static bool SpEmitMambaProj(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
     SpNemCfg *c, const char *src_base, const char *dst_name)
 {
     char wkey[512], skey[512], ds[192];
@@ -563,7 +563,7 @@ static bool SpNemEmitMambaInProj(SpRankWriter *writers, uint32_t tp, const SpChe
             {
                 for (size_t k = 0u; k < elems; ++k)
                 {
-                    uint16_t b = SpF32ToBf16(SpLoadElementF32(raw, tw->dtype, src_e + k));
+                    uint16_t b = SpSpFBf(SpLoadElementF32(raw, tw->dtype, src_e + k));
                     memcpy(buf + (dst_off + k) * sizeof(uint16_t), &b, sizeof(b));
                 }
             }
@@ -583,7 +583,7 @@ static bool SpNemEmitMambaInProj(SpRankWriter *writers, uint32_t tp, const SpChe
             snprintf(ds, sizeof(ds), "%s.scale", dst_name);
             ts = SpNemFindOpt(ckpt, skey);
             if (ts != 0 && !SpLoadScalarF32(ckpt, ts, &sc)) { ok = false; break; }
-            ok = SpNemEmitFp8Scale(&writers[r], ds, loc_rows, H, sc);
+            ok = SpEmitFpScale(&writers[r], ds, loc_rows, H, sc);
         }
     }
     free(buf);
@@ -620,7 +620,7 @@ static bool SpNemEmitMambaConv(SpRankWriter *writers, uint32_t tp, const SpCheck
             if (tm->dtype == SP_DTYPE_BF16)
                 memcpy(buf + dst_off, raw + src_e * sizeof(uint16_t), elems * sizeof(uint16_t));
             else
-                for (size_t k = 0u; k < elems; ++k) buf[dst_off + k] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, src_e + k));
+                for (size_t k = 0u; k < elems; ++k) buf[dst_off + k] = SpSpFBf(SpLoadElementF32(raw, tm->dtype, src_e + k));
             dst_off += elems;
         }
         ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, ndim, buf, (size_t)loc_c * width * sizeof(uint16_t), false, 0.0f);
@@ -735,7 +735,7 @@ static bool SpNemEmitMoeGroup(SpRankWriter *writers, uint32_t tp, const SpCheckp
                 rw = SpNeedFloatRaw(ckpt, nw, one_e, &tw);
                 if (rw == 0) { ok = false; break; }
                 if (tw->dtype == SP_DTYPE_BF16) memcpy(wb + (size_t)le * one_e, rw, one_e * sizeof(uint16_t));
-                else for (size_t k = 0u; k < one_e; ++k) wb[(size_t)le * one_e + k] = SpF32ToBf16(SpLoadElementF32(rw, tw->dtype, k));
+                else for (size_t k = 0u; k < one_e; ++k) wb[(size_t)le * one_e + k] = SpSpFBf(SpLoadElementF32(rw, tw->dtype, k));
             }
             if (ok) ok = SpEmitQuantBf16(&writers[r], dw, wb, local_e, out_dim, in_dim, qcodec, true);
         }
@@ -758,7 +758,7 @@ static bool SpNemEmitBlock(SpRankWriter *writers, uint32_t tp, const SpCheckpoin
         const uint32_t d_in = c->mamba_num_heads * c->mamba_head_dim;
         snprintf(sb, sizeof(sb), "%sin_proj", mpfx);
         snprintf(db, sizeof(db), "%smamba.in_proj", dst_pfx);
-        if (!SpNemEmitMambaInProj(writers, tp, ckpt, c, sb, db)) return false;
+        if (!SpEmitMambaProj(writers, tp, ckpt, c, sb, db)) return false;
         snprintf(sb, sizeof(sb), "%sconv1d.weight", mpfx);
         snprintf(db, sizeof(db), "%smamba.conv_w", dst_pfx);
         if (!SpNemEmitMambaConv(writers, tp, ckpt, c, sb, db, c->conv_kernel)) return false;
@@ -859,13 +859,13 @@ static bool SpNemEmitHead(SpRankWriter *writers, uint32_t tp, const SpCheckpoint
         for (r = 0u; ok && r < tp; ++r)
         {
             const uint8_t *src = raw + (size_t)r * slice_elems;
-            for (size_t k = 0u; k < slice_elems; ++k) bf[k] = SpF32ToBf16(SpEMF(src[k]) * sc);
+            for (size_t k = 0u; k < slice_elems; ++k) bf[k] = SpSpFBf(SpEMF(src[k]) * sc);
             ok = SpWriterAppendEntry(&writers[r], "head", "bf16", sh, 2u, bf, slice_elems * sizeof(uint16_t), false, 0.0f);
         }
         free(bf);
         if (!ok) return false;
     }
-    return SpNemEmitFp8Linear(writers, tp, ckpt, tw, c->head_base, "head_fp8", 1u, c->vocab, c->hidden, 0u);
+    return SpEmitFpLinear(writers, tp, ckpt, tw, c->head_base, "head_fp8", 1u, c->vocab, c->hidden, 0u);
 }
 
 static bool SpNemEmitMtp(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt, SpNemCfg *c)

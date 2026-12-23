@@ -140,7 +140,7 @@ static inline int32_t K3MlaOwnBlk(const K3MlaNodeCtx *c, uint32_t sh, uint64_t k
 	{
 		const uint64_t first = (uint64_t)n * c->rows;
 		const uint64_t count = x->help != 0 ? c->rows - K3StreamedMlaHelp(x, x->node, n) : x->pass_rows;
-		if ( count != 0u && K3AttentionBlockPartialLaunch(x->query + first * c->heads * K3_MHA_QK,
+		if ( count != 0u && KAttentionPartialLaunch(x->query + first * c->heads * K3_MHA_QK,
 			c->heads, x->pass_positions + first, (uint32_t)count, (const uint16_t *)x->expanded,
 			c->key_pitch, (uint32_t)kf, keys, K3_MLA_QK_SCALE, x->partials + first * c->record,
 			c->stride, c->s) != SPARK_GPU_SUCCESS )
@@ -211,7 +211,7 @@ static inline int32_t K3MlaHelpBlk(const K3MlaNodeCtx *c, uint32_t sh, uint32_t 
 	int32_t st = K3StreamedExpandLatent(x->latent_keys + kf * K3_GLOBAL_KV_SLOT_BYTES, keys,
 		&c->shards[x->node], sh, c->heads, x->expanded, c->s);
 	if ( st != LM_LAUNCH_OK ) return st;
-	if ( K3AttentionBlockPartialLaunch(
+	if ( KAttentionPartialLaunch(
 		x->query + (uint64_t)(c->rows - help) * c->heads * K3_MHA_QK, c->heads,
 		x->pass_positions + first, help, (const uint16_t *)x->expanded, c->key_pitch,
 		(uint32_t)kf, keys, K3_MLA_QK_SCALE, x->partials, take_stride, c->s) != SPARK_GPU_SUCCESS )

@@ -83,7 +83,7 @@ static uint32_t MotifDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slice
 		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u, &state->attention.value },
 		{ rows * SPARK_MOTIF_MODEL_SIGNAL_HEAD_COUNT * 2u, &state->attention.lambda }, { rows * signals * kValueDim * 2u, &state->attention.differential },
 		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act } };
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kExpertRows, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, kExpertRows, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus MotifDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -95,8 +95,8 @@ static SparkStatus MotifDeviceConfigure(void *raw, const SparkStageRunnerModelOp
 
 static SparkStatus MotifDeviceAfterReserve(void *raw, const SparkStageRunnerModelOpen *request) {
 	MotifDeviceState *s = (MotifDeviceState *)raw; const uint32_t heads = MotifDeviceHeads(s->tp); (void)request;
-	SparkDeviceLatentAttentionRopePrepare(&s->window_shape, heads, &s->window_rope);
-	SparkDeviceLatentAttentionRopePrepare(&s->full_shape, heads, &s->full_rope);
+	DeviceAttentionRopePrepare(&s->window_shape, heads, &s->window_rope);
+	DeviceAttentionRopePrepare(&s->full_shape, heads, &s->full_rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -114,8 +114,8 @@ static SparkStatus MotifDeviceBindLayer(MotifDeviceState *state, const SparkStag
 	MotifDeviceLayer *layer = &state->layers[index];
 	const uint32_t local_experts = MotifDeviceLocalExperts(state->tp);
 	layer->owner = index % state->tp == s->tp_rank;
-	SparkStatus status = SparkDeviceStageBindLayerHyper(s, weights, index, "hc_attn", "_", SPARK_HC_COMB_MIXES, kResidual, 3u, &layer->hyper[MOTIF_ATTENTION_PART]);
-	SPARK_TRY(status, SparkDeviceStageBindLayerHyper(s, weights, index, "hc_ffn", "_", SPARK_HC_COMB_MIXES, kResidual, 3u, &layer->hyper[MOTIF_FFN_PART]));
+	SparkStatus status = DeviceDeviceBindHyper(s, weights, index, "hc_attn", "_", SPARK_HC_COMB_MIXES, kResidual, 3u, &layer->hyper[MOTIF_ATTENTION_PART]);
+	SPARK_TRY(status, DeviceDeviceBindHyper(s, weights, index, "hc_ffn", "_", SPARK_HC_COMB_MIXES, kResidual, 3u, &layer->hyper[MOTIF_FFN_PART]));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "attn_norm", "f32", kHidden * sizeof(float), &layer->norm[MOTIF_ATTENTION_PART]));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "ffn_norm", "f32", kHidden * sizeof(float), &layer->norm[MOTIF_FFN_PART]));
 	SPARK_TRY(status, SparkDeviceLatentAttentionBind(s, weights, index, MOTIF_LAYER_IS_WINDOW(index) ? &state->window_shape : &state->full_shape, &layer->attention));
@@ -142,7 +142,7 @@ static SparkStatus MotifDeviceBindWeights(void *raw, const SparkStageRunnerDevic
 static SparkStatus MotifDeviceHyperNorm(MotifDeviceState *state, const SparkDeviceFrame *frame, const MotifDeviceLayer *layer, uint32_t part) {
 	const SparkDeviceHyper *h = &layer->hyper[part];
 	const SparkHcParams params = MotifDeviceHcParams(frame);
-	const SparkNormParams norm = SparkDeviceStageNormParamsEx(frame->t.rows, kHidden, MOTIF_EPSILON, 1u, 0u, 0u);
+	const SparkNormParams norm = DeviceNormParamsEx(frame->t.rows, kHidden, MOTIF_EPSILON, 1u, 0u, 0u);
 	SparkStatus status = SparkOpsHcSiteClamped(state->base.stage.ops, frame->queue, state->streams, h->fn, h->base, h->scale, state->post, state->comb, state->mixed, &params);
 	SPARK_TRY(status, SparkOpsRmsNormResidual(state->base.stage.ops, frame->queue, state->mixed, 0, layer->norm[part], state->normed, &norm));
 	return status;
@@ -178,7 +178,7 @@ static SparkStatus MotifDeviceRoutedMlp(MotifDeviceState *state, const SparkDevi
 	SPARK_TRY(status, SparkDeviceRoutedFfnPoly(s, frame->queue, &ffn, rows, &layer->gate_up, 0, &layer->down, &poly, &state->experts, state->normed));
 	SPARK_TRY(status, layer->owner != 0u ? MotifDeviceOwnedMlp(state, frame, &layer->shared, layer->shared_poly, kExpertRows, state->shared_out) :
 		SparkDeviceFill(frame->queue, state->shared_out.range, 0u, (uint64_t)rows * kHidden * 2u));
-	SPARK_TRY(status, SparkOpsRouteCombineWeightedShared(s->ops, frame->queue, state->experts.out, state->experts.weights, state->shared_out, state->partial, &route));
+	SPARK_TRY(status, OpsCombineWeightedShared(s->ops, frame->queue, state->experts.out, state->experts.weights, state->shared_out, state->partial, &route));
 	return status;
 }
 
@@ -208,7 +208,7 @@ static SparkStatus MotifDeviceStep(void *model, const SparkStageRunnerStep *step
 	}
 	if ( status == SPARK_STATUS_OK ) {
 		const SparkHcParams params = MotifDeviceHcParams(&frame);
-		const SparkNormParams norm = SparkDeviceStageNormParamsEx(frame.t.rows, kHidden, MOTIF_EPSILON, 1u, 0u, 0u);
+		const SparkNormParams norm = DeviceNormParamsEx(frame.t.rows, kHidden, MOTIF_EPSILON, 1u, 0u, 0u);
 		status = SparkOpsStreamMean(s->ops, frame.queue, state->streams, state->mixed, &params);
 		SPARK_TRY(status, SparkOpsRmsNormResidual(s->ops, frame.queue, state->mixed, 0, state->head_norm, frame.t.hidden, &norm));
 	}
@@ -218,7 +218,7 @@ static SparkStatus MotifDeviceStep(void *model, const SparkStageRunnerStep *step
 static const SparkDeviceStageSpec motif_device_spec = { sizeof(MotifDeviceState), 1u, MotifDevicePreInit, MotifDeviceShapes, MotifDeviceConfigure, 0,
 	MotifDeviceScratchSlices, MotifDeviceAfterReserve, MotifDeviceBindWeights, 0, 0 };
 static SparkStatus MotifDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
-{ return SparkDeviceStageModelBindDevice(&motif_device_spec, model, weights, geometry); }
+{ return DeviceDeviceBindDevice(&motif_device_spec, model, weights, geometry); }
 static const uint32_t motif3_tps[4] = { 1u, 2u, 4u, 8u  };
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkMotif3DeviceStageModelAt, Motif, motif3, "sparkpipe_motif3_device", "motif-3",
-	&motif_device_spec, motif3_tps, SparkDeviceStageClose, MotifDeviceStep, SparkDeviceStageKeepRelocateOnly, MotifDeviceBindDevice)
+	&motif_device_spec, motif3_tps, SparkDeviceStageClose, MotifDeviceStep, DeviceKeepRelocateOnly, MotifDeviceBindDevice)

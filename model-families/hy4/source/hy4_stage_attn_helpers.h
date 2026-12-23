@@ -641,7 +641,7 @@ static inline SparkStatus HyAttnPrefillFallback(
     const uint32_t *s_off = ctx->host_dense ? 0 : st->split_offsets;
     const SparkGpuError att_err = LmLatentShardAttendHeadsLaunchC(
         g->page_slots, ctx->kv_page_b, ctx->kv_slot_b, g->latent, g->rope,
-        LmKvShardGatherAllToAnyView(*all_view), st->query, q_stride,
+        LmAllAnyView(*all_view), st->query, q_stride,
         ctx->rank_heads, ctx->rank_heads, step->sequence_of_row, step->context_length,
         step->positions, sel, ctx->sel_limit, ctx->sel_limit, ctx->qk_scale,
         st->send, r_stride, ctx->rank_heads, 1u, ctx->rows, ctx->stream,
@@ -771,7 +771,7 @@ static inline SparkStatus HyAttnShardLaunch(const HyAttnCtx *ctx, uint64_t query
     const uint32_t *offs = step->tree != 0u ? step->slot_offsets : 0;
     const SparkGpuError att_err = LmLatentShardAttendHeadsLaunchC(
         g->page_slots, ctx->kv_page_b, ctx->kv_slot_b, g->latent, g->rope,
-        LmKvShardToAnyView(*ctx->kv_view), st->gathered, query_stride,
+        LmShardAnyView(*ctx->kv_view), st->gathered, query_stride,
         ctx->rank_heads, ctx->rank_heads * ctx->degree,
         step->sequence_of_row, step->context_length, step->positions,
         sel, ctx->sel_limit, ctx->sel_limit, ctx->qk_scale,

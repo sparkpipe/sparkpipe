@@ -34,11 +34,11 @@ static inline uint32_t gm_fast_aligned(const Glm5nMoeCtx *ctx) {
     if (b->expert_intermediate != 128u || b->shared_intermediate != 128u) {
         return 0u;
     }
-    w1_ok = ctx->fp8 ? LmIsAligned16(b->expert_w1_weight) : LmIsAligned32(b->expert_w1_weight);
-    if (!w1_ok || !LmIsAligned16(b->expert_w2_weight)) {
+    w1_ok = ctx->fp8 ? LmIsAlignedHalf(b->expert_w1_weight) : LmIsAligned32(b->expert_w1_weight);
+    if (!w1_ok || !LmIsAlignedHalf(b->expert_w2_weight)) {
         return 0u;
     }
-    if (!LmIsAligned32(b->w->shared_gate_up) || !LmIsAligned16(b->w->shared_down)) {
+    if (!LmIsAligned32(b->w->shared_gate_up) || !LmIsAlignedHalf(b->w->shared_down)) {
         return 0u;
     }
     return LmIsAligned32(b->normed_bf16) ? 1u : 0u;
@@ -183,7 +183,7 @@ static inline int32_t gm_mma_down(const Glm5nMoeCtx *ctx, uint32_t mean) {
             b->group_row_offset, b->group_tile_prefix_w2, CudaStageTileShift(tm), nt) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
     }
-    return Glm5NextMoeMmaW2Call(ctx->fp8, tm, CudaStagePersistentBlocks(ctx->sms, sh),
+    return GlmMmaWCall(ctx->fp8, tm, CudaStagePersistentBlocks(ctx->sms, sh),
         sh, b, 0u, nt, 1u, ctx->stream);
 }
 
@@ -221,7 +221,7 @@ static inline int32_t gm_shared_exact(const Glm5nMoeCtx *ctx) {
 static inline int32_t gm_shared_mma(const Glm5nMoeCtx *ctx) {
     const Glm5NextLayerBuffers *b = ctx->b;
     SparkGpuError err;
-    int32_t st = Glm5NextSharedMmaW1ActLaunch(b, ctx->rows, ctx->stream, 0);
+    int32_t st = GlmWActLaunch(b, ctx->rows, ctx->stream, 0);
     if (st != LM_LAUNCH_OK) {
         return st;
     }
@@ -245,7 +245,7 @@ static inline int32_t gm_shared_mma(const Glm5nMoeCtx *ctx) {
 static inline int32_t gm_clamped_act(const Glm5nMoeCtx *ctx, uint32_t count, uint32_t width) {
     const Glm5NextLayerBuffers *b = ctx->b;
     SparkGpuError err;
-    if (width == 128u && LmIsAligned16(b->gate_up_bf16) && LmIsAligned16(b->intermediate_bf16)) {
+    if (width == 128u && LmIsAlignedHalf(b->gate_up_bf16) && LmIsAlignedHalf(b->intermediate_bf16)) {
         err = Glm5NextSkl2_g5n_clamped_up_gate_packed128_256((count + 15u) / 16u, 1u, 1u, 0u, 1u,
             ctx->stream, b->gate_up_bf16, b->intermediate_bf16, count);
     } else {
@@ -335,7 +335,7 @@ static inline uint32_t gm_try_fast(Glm5nMoeCtx *ctx, int32_t *status_out) {
         *status_out = gm_small_fast(ctx);
         return 1u;
     }
-    if (LmIsAligned16(b->intermediate_bf16) && LmIsAligned16(b->expert_out_bf16)) {
+    if (LmIsAlignedHalf(b->intermediate_bf16) && LmIsAlignedHalf(b->expert_out_bf16)) {
         *status_out = gm_large_fast(ctx);
         return 1u;
     }

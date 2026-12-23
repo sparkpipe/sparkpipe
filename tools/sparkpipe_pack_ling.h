@@ -229,7 +229,7 @@ static bool ling_emit_kda_qkv(const LingCtx *ctx, uint32_t l, uint32_t r0, uint3
     bool ok = bb != NULL;
     for (uint32_t i = 0u; ok && i < 3u; ++i) {
         snprintf(wn, sizeof(wn), "model.layers.%u.attention.%s.weight", l, kParts[i]);
-        ok = SpR1CopyBf16Rows(ctx->ckpt, wn, tot_w, h, r0, loc_w, bb + (size_t)i * loc_w * h);
+        ok = SpCopyBfRows(ctx->ckpt, wn, tot_w, h, r0, loc_w, bb + (size_t)i * loc_w * h);
     }
     ok = ok && SpWriterAppendEntry(ctx->w, dst, "bf16", sh_w, 2u, bb, (size_t)3u * loc_w * h * sizeof(uint16_t), false,
                                    0.0f);
@@ -249,7 +249,7 @@ static bool ling_emit_kda_conv(const LingCtx *ctx, uint32_t l, uint32_t r0, uint
     snprintf(dst, sizeof(dst), "layers.%u.kda_conv", l);
     for (uint32_t i = 0u; ok && i < 3u; ++i) {
         snprintf(wn, sizeof(wn), "model.layers.%u.attention.%s.weight", l, kParts[i]);
-        ok = SpR1CopyBf16Rows(ctx->ckpt, wn, tot_w, conv, r0, loc_w, buf + (size_t)i * loc_w * conv);
+        ok = SpCopyBfRows(ctx->ckpt, wn, tot_w, conv, r0, loc_w, buf + (size_t)i * loc_w * conv);
     }
     ok = ok && SpWriterAppendEntry(ctx->w, dst, "bf16", sh, 2u, buf, (size_t)3u * loc_w * conv * sizeof(uint16_t),
                                    false, 0.0f);
@@ -302,15 +302,15 @@ static void ling_fill_shared_bufs(const LingCtx *ctx, const LingSharedMeta *m, c
     const uint32_t sh_inter = ctx->cfg->shared_inter;
     for (uint32_t r = 0u; r < sl->nr; ++r) {
         for (uint32_t c = 0u; c < h; ++c) {
-            gu[(size_t)r * h + c] = SpF32ToBf16(SpE55DequantElem(ctx->ckpt, m->tgw, m->tgs, h, sl->r0 + r, c));
+            gu[(size_t)r * h + c] = SpSpFBf(SpE55DequantElem(ctx->ckpt, m->tgw, m->tgs, h, sl->r0 + r, c));
             gu[(size_t)(sl->nc + r) * h + c] =
-                SpF32ToBf16(SpE55DequantElem(ctx->ckpt, m->tuw, m->tus, h, sl->r0 + r, c));
+                SpSpFBf(SpE55DequantElem(ctx->ckpt, m->tuw, m->tus, h, sl->r0 + r, c));
         }
     }
     for (uint32_t r = 0u; r < h; ++r) {
         for (uint32_t c = 0u; c < sl->nr; ++c) {
             dn[(size_t)r * sl->nc + c] =
-                SpF32ToBf16(SpE55DequantElem(ctx->ckpt, m->tdw, m->tds, sh_inter, r, sl->r0 + c));
+                SpSpFBf(SpE55DequantElem(ctx->ckpt, m->tdw, m->tds, sh_inter, r, sl->r0 + c));
         }
     }
 }
@@ -473,7 +473,7 @@ static bool ling_emit_mla(const LingCtx *ctx, uint32_t l) {
     ok = ok && SpDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->mla_heads, h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
     snprintf(s1, sizeof(s1), "model.layers.%u.attention.g_proj.weight", l);
     snprintf(d1, sizeof(d1), "layers.%u.mla_gate", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->mla_heads, h, h0, lh, false);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->mla_heads, h, h0, lh, false);
     const LingRect out_r = { h, c->mla_heads * c->v_dim, 0u, h, h0 * c->v_dim, lh * c->v_dim };
     snprintf(s1, sizeof(s1), "model.layers.%u.attention.dense", l);
     snprintf(d1, sizeof(d1), "layers.%u.mla_out", l);
@@ -500,7 +500,7 @@ static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
     ok = ok && ling_emit_linear(ctx, s1, d1, &fg);
     snprintf(s1, sizeof(s1), "model.layers.%u.attention.b_proj.weight", l);
     snprintf(d1, sizeof(d1), "layers.%u.kda_beta", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, h, ctx->rank * kda_rh, kda_rh, false);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, h, ctx->rank * kda_rh, kda_rh, false);
     ok = ok && ling_emit_kda_conv(ctx, l, r0, kda_w);
     snprintf(s1, sizeof(s1), "model.layers.%u.attention.A_log", l);
     snprintf(d1, sizeof(d1), "layers.%u.kda_a_log", l);
@@ -510,7 +510,7 @@ static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, kda_tot, r0, kda_w, 0u);
     snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_norm.weight", l);
     snprintf(d1, sizeof(d1), "layers.%u.kda_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kda_dim, 1u, 0u, c->kda_dim, true);
+    ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->kda_dim, 1u, 0u, c->kda_dim, true);
     snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_proj", l);
     snprintf(d1, sizeof(d1), "layers.%u.kda_out", l);
     return ok && ling_emit_linear(ctx, s1, d1, &out_r);
@@ -527,7 +527,7 @@ static bool ling_emit_moe(const LingCtx *ctx, uint32_t l) {
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.weight", l);
     snprintf(d1, sizeof(d1), "layers.%u.router", l);
-    bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->experts, h, 0u, c->experts, false);
+    bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, s1, d1, c->experts, h, 0u, c->experts, false);
     snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.expert_bias", l);
     snprintf(d1, sizeof(d1), "layers.%u.expert_bias", l);
     ok = ok && SpREmitF(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
@@ -627,9 +627,9 @@ static bool ling_pack_rank(const SpCheckpoint *ckpt, const SpLingCfg *c, const L
     }
     const char *head_src =
         SpFindTensor(ckpt, "lm_head.weight") != NULL ? "lm_head.weight" : "model.word_embeddings.weight";
-    bool ok = SpR1EmitBf16Rows(&w, ckpt, "model.word_embeddings.weight", "embed", c->vocab, c->hidden, rank * vr, vr,
+    bool ok = SpEmitBfRows(&w, ckpt, "model.word_embeddings.weight", "embed", c->vocab, c->hidden, rank * vr, vr,
                                false);
-    ok = ok && SpR1EmitBf16Rows(&w, ckpt, head_src, "head", c->vocab, c->hidden, rank * vr, vr, false);
+    ok = ok && SpEmitBfRows(&w, ckpt, head_src, "head", c->vocab, c->hidden, rank * vr, vr, false);
     ok = ok && SpREmitF(&w, ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
     const LingCtx ctx = { &w, ckpt, c, rank, tp };
     for (uint32_t l = 0u; ok && l < c->layers; ++l) {

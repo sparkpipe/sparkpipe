@@ -295,12 +295,12 @@ static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
 	uint32_t sh_phi[2] = { 18u, cols };
 	bool ok = true;
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_pre", l, src_site);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi);
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi);
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_post", l, src_site);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, 4u, cols, 0u, 4u,
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 4u, cols, 0u, 4u,
 		phi + (size_t)4u * cols);
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.res.phi_z", l, src_site);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, 9u, cols, 0u, 9u,
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, 9u, cols, 0u, 9u,
 		phi + (size_t)8u * cols);
 	snprintf(dn, sizeof(dn), "layers.%u.%s.phi", l, dst_site);
 	ok = ok && SpWriterAppendEntry(ctx->w, dn, "bf16", sh_phi, 2u, phi,
@@ -337,7 +337,7 @@ static bool r1_emit_cat_rows(const R1Ctx *ctx, const R1CatSpec *sp)
 	uint32_t sh[2] = { sp->count * sp->rows, sp->cols };
 	bool ok = true;
 	for (uint32_t i = 0u; ok && i < sp->count; ++i) {
-		ok = SpR1CopyBf16Rows(ctx->ckpt, sp->srcs[i], sp->src_rows, sp->cols,
+		ok = SpCopyBfRows(ctx->ckpt, sp->srcs[i], sp->src_rows, sp->cols,
 			sp->row0, sp->rows, buf + (size_t)i * sp->rows * sp->cols);
 	}
 	ok = ok && SpWriterAppendEntry(ctx->w, sp->dst_name, "bf16", sh, 2u, buf,
@@ -373,10 +373,10 @@ static bool r1_emit_rda_qkv(const R1Ctx *ctx, uint32_t l)
 	ok = ok && r1_emit_cat_rows(ctx, &cnv);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.f_a_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.fa", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, 128u, h, 0u, 128u, false);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, 128u, h, 0u, 128u, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.f_b_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.fb", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, proj, 128u,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, proj, 128u,
 		h0 * 128u, lp, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.b_proj.weight", l);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.rda_w_proj.weight", l);
@@ -398,7 +398,7 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 	bool ok = r1_emit_rda_qkv(ctx, l);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.g_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.g", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, proj, h,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, proj, h,
 		h0 * 128u, lp, false);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.A_log", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.alog", l);
@@ -408,10 +408,10 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 	ok = ok && SpREmitF(ctx->w, ctx->ckpt, s0, dn, proj, h0 * 128u, lp, 0u);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.o_norm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.onorm", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, 128u, 1u, 0u, 128u, true);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, s0, dn, 128u, 1u, 0u, 128u, true);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.o_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.o", l);
-	return ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, s0, dn, h, proj, h0 * 128u, lp);
+	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, s0, dn, h, proj, h0 * 128u, lp);
 }
 
 static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
@@ -424,7 +424,7 @@ static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
 	uint16_t *kt = (uint16_t *)r1_alloc_zero((size_t)lh * 512u * 128u, sizeof(uint16_t));
 	uint16_t *vv = (uint16_t *)r1_alloc_zero((size_t)lh * 128u * 512u, sizeof(uint16_t));
 	bool ok = kvb != 0 && kt != 0 && vv != 0;
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u,
+	ok = ok && SpCopyBfRows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u,
 		h0 * 256u, lh * 256u, kvb);
 	for (uint32_t hi = 0u; ok && hi < lh; ++hi) {
 		const uint16_t *uk = kvb + (size_t)hi * 256u * 512u;
@@ -462,31 +462,31 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_a_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.qa", l);
-	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, h,
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, h,
 		0u, c->q_lora, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_a_layernorm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.qn", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, 1u,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, 1u,
 		0u, c->q_lora, true);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_b_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.qb", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 192u,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 192u,
 		c->q_lora, h0 * 192u, lh * 192u, false);
 	snprintf(sn, sizeof(sn),
 		"model.layers.%u.self_attn.kv_a_proj_with_mqa.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.kva", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, 576u, h, 0u, 576u, false);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, 576u, h, 0u, 576u, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_a_layernorm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.kvn", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, 512u, 1u, 0u, 512u, true);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, 512u, 1u, 0u, 512u, true);
 	ok = ok && r1_emit_mla_kvb(ctx, l, h0, lh);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.g_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.g", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 128u, h,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 128u, h,
 		h0 * 128u, lh * 128u, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.o_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mla.o", l);
-	return ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
+	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h,
 		c->mla_heads * 128u, h0 * 128u, lh * 128u);
 }
 
@@ -589,17 +589,17 @@ static bool r1_emit_moe_ffn(const R1Ctx *ctx, uint32_t l)
 	snprintf(sn, sizeof(sn),
 		"model.layers.%u.moe.shared_experts.gate_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_gate", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
 		h, ctx->rank * lsi, lsi, false);
 	snprintf(sn, sizeof(sn),
 		"model.layers.%u.moe.shared_experts.up_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_up", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
 		h, ctx->rank * lsi, lsi, false);
 	snprintf(sn, sizeof(sn),
 		"model.layers.%u.moe.shared_experts.down_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_down", l);
-	ok = ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
+	ok = ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h,
 		c->src_shared_inter, ctx->rank * lsi, lsi);
 	const R1ExpertSpec e1 = { "gate_proj", "w1", "s1", false };
 	const R1ExpertSpec e3 = { "up_proj", "w3", "s3", false };
@@ -628,15 +628,15 @@ static bool r1_emit_ffn(const R1Ctx *ctx, uint32_t l)
 	const uint32_t ldi = c->dense_inter / ctx->tp;
 	snprintf(sn, sizeof(sn), "model.layers.%u.mlp.gate_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp.gate", l);
-	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->dense_inter, h,
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->dense_inter, h,
 		ctx->rank * ldi, ldi, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.mlp.up_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp.up", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->dense_inter, h,
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->dense_inter, h,
 		ctx->rank * ldi, ldi, false);
 	snprintf(sn, sizeof(sn), "model.layers.%u.mlp.down_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.mlp.down", l);
-	return ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
+	return ok && SpEmitBfCols(ctx->w, ctx->ckpt, sn, dn, h,
 		c->dense_inter, ctx->rank * ldi, ldi);
 }
 
@@ -648,10 +648,10 @@ static bool r1_emit_layer(const R1Ctx *ctx, uint32_t l)
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.layers.%u.input_layernorm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.in_norm", l);
-	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, h, 1u, 0u, h, true);
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, h, 1u, 0u, h, true);
 	snprintf(sn, sizeof(sn), "model.layers.%u.post_attention_layernorm.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.post_norm", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, h, 1u, 0u, h, true);
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, h, 1u, 0u, h, true);
 	ok = ok && r1_emit_mhc(ctx, l, "self_attn_raon_mhc", "attn_mhc");
 	ok = ok && r1_emit_mhc(ctx, l, "mlp_raon_mhc", "mlp_mhc");
 	ok = ok && (((c->rda_mask >> l) & 1u) != 0u
@@ -660,17 +660,17 @@ static bool r1_emit_layer(const R1Ctx *ctx, uint32_t l)
 	if (ok && c->ple_dim > 0u) {
 		snprintf(sn, sizeof(sn), "model.layers.%u.per_layer_input_gate.gate", l);
 		snprintf(dn, sizeof(dn), "layers.%u.ple.gate", l);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->ple_dim, h,
+		ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, c->ple_dim, h,
 			0u, c->ple_dim, false);
 		snprintf(sn, sizeof(sn),
 			"model.layers.%u.per_layer_input_gate.projection", l);
 		snprintf(dn, sizeof(dn), "layers.%u.ple.proj", l);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, h, c->ple_dim,
+		ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, h, c->ple_dim,
 			0u, h, false);
 		snprintf(sn, sizeof(sn),
 			"model.layers.%u.per_layer_input_gate.output_norm.weight", l);
 		snprintf(dn, sizeof(dn), "layers.%u.ple.norm", l);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, h, 1u, 0u, h, true);
+		ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, sn, dn, h, 1u, 0u, h, true);
 	}
 	return ok;
 }
@@ -680,22 +680,22 @@ static bool r1_emit_rank_head(const R1Ctx *ctx)
 	const SpR1Cfg *c = ctx->cfg;
 	const uint32_t lv = c->vocab / ctx->tp;
 	const uint32_t h = c->hidden;
-	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "model.embed_tokens.weight",
+	bool ok = SpEmitBfRows(ctx->w, ctx->ckpt, "model.embed_tokens.weight",
 		"embed", c->vocab, h, ctx->rank * lv, lv, false);
 	if (ok && c->is_tied == 0u) {
-		ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "lm_head.weight", "head",
+		ok = SpEmitBfRows(ctx->w, ctx->ckpt, "lm_head.weight", "head",
 			c->vocab, h, ctx->rank * lv, lv, false);
 	}
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "model.norm.weight",
+	ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt, "model.norm.weight",
 		"head_norm", h, 1u, 0u, h, true);
 	if (ok && c->ple_dim > 0u) {
 		const uint32_t pw = c->layers * c->ple_dim;
-		ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, "model.per_layer_inputs.table",
+		ok = SpEmitBfRows(ctx->w, ctx->ckpt, "model.per_layer_inputs.table",
 			"ple.table", c->vocab, pw, ctx->rank * lv, lv, false);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt,
+		ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt,
 			"model.per_layer_inputs.embedding_projection",
 			"ple.emb_proj", pw, h, 0u, pw, false);
-		ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt,
+		ok = ok && SpEmitBfRows(ctx->w, ctx->ckpt,
 			"model.per_layer_inputs.projection_norm.weight",
 			"ple.proj_norm", c->ple_dim, 1u, 0u, c->ple_dim, true);
 	}

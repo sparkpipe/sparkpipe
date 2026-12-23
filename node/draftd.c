@@ -286,7 +286,7 @@ static void DraftdReport(const DraftdLane *lane)
 	SparkDraftServerStats server;
 	SparkTapStreamReaderStats taps;
 	SparkDraftServerGetStats(lane->server, &server);
-	SparkTapStreamReaderGetStats(lane->taps, &taps);
+	TapStreamReaderStats(lane->taps, &taps);
 	printf("DRAFTD-STATS lane=%s connections=%llu requests=%llu bad=%llu answered=%llu dropped=%llu drafted=%llu unknown=%llu unavailable=%llu "
 		"waited=%llu tap_streams=%llu tap_refused=%llu tap_frames=%llu tap_rows=%llu\n", lane->name, (uint64_t)server.connections,
 		(uint64_t)server.requests, (uint64_t)server.bad_requests, (uint64_t)server.answered,

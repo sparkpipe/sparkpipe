@@ -248,8 +248,8 @@ static inline SparkGpuError LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubi
 }
 #endif
 
-static inline int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_bytes)
+static inline int32_t LmSharedMemoryOpt(const void *kernel, uint32_t shared_bytes)
 {
-	return SparkNvrmSharedMemoryOptIn(kernel, shared_bytes) == SPARK_GPU_SUCCESS
+	return NvrmSharedMemoryOpt(kernel, shared_bytes) == SPARK_GPU_SUCCESS
 		? LM_LAUNCH_OK : LM_LAUNCH_ERR_ATTRIBUTE;
 }

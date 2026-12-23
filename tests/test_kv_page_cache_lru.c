@@ -128,7 +128,7 @@ static void LruEvict(LruHarness *h)
 	SparkStatus status;
 	victim = LruReferenceVictim(h);
 	valid = LruValidCount(h);
-	status = SparkKvPageCacheEvictUnused(&h->cache);
+	status = KvCacheEvictUnused(&h->cache);
 	if ( victim == SPARK_KV_PAGE_CACHE_NO_INDEX )
 	{
 		CHECK(status == SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -213,9 +213,9 @@ static void LruStep(LruHarness *h, uint32_t slot)
 	lane.context_token_count = lane.publish_token_count = (uint32_t)lane.sequence_position + 1u + LruRand(room);
 	lane.flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
 	LruIdentity(&lane.publish_identity,&h->identity[slot],LruRand(LRU_ALPHABET),lane.context_token_count);
-	if ( SparkKvPageCacheBeginLane(&h->cache,&lane,&page) != SPARK_STATUS_OK )
+	if ( KvCacheBeginLane(&h->cache,&lane,&page) != SPARK_STATUS_OK )
 		return;
-	CHECK(SparkKvPageCacheCompleteLane(&h->cache,&lane) == SPARK_STATUS_OK);
+	CHECK(KvCacheCompleteLane(&h->cache,&lane) == SPARK_STATUS_OK);
 	if ( lane.context_token_count % LRU_BLOCK_TOKENS == 0u )
 		h->identity[slot] = lane.publish_identity;
 }
@@ -223,21 +223,21 @@ static void LruStep(LruHarness *h, uint32_t slot)
 static void LruRelease(LruHarness *h, uint32_t slot)
 {
 	if ( h->sequences[slot].sequence_id != 0u )
-		CHECK(SparkKvPageCacheReleaseLane(&h->cache,slot,h->sequences[slot].sequence_id) == SPARK_STATUS_OK);
+		CHECK(KvCacheReleaseLane(&h->cache,slot,h->sequences[slot].sequence_id) == SPARK_STATUS_OK);
 }
 
 static void LruReleaseAll(LruHarness *h)
 {
 	uint32_t slot,page;
-	CHECK(SparkKvPageCacheReleaseAll(&h->cache) == SPARK_STATUS_OK);
+	CHECK(KvCacheReleaseAll(&h->cache) == SPARK_STATUS_OK);
 	LruCheckList(h);
 	CHECK(LruValidCount(h) == 0u && h->cache.lru_head == SPARK_KV_PAGE_CACHE_NO_INDEX && h->cache.live_sequence_count == 0u);
 	for (slot=0u; slot<LRU_SEQUENCES; slot++)
 		CHECK(h->sequences[slot].sequence_id == 0u);
 	for (page=0u; page<LRU_BLOCKS; page++)
 		CHECK((h->blocks[page].flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u);
-	CHECK(SparkKvPageCacheReleaseAll(&h->cache) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheReleaseAll(0) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(KvCacheReleaseAll(&h->cache) == SPARK_STATUS_OK);
+	CHECK(KvCacheReleaseAll(0) == SPARK_STATUS_INVALID_ARGUMENT);
 	for (slot=0u; slot<LRU_SEQUENCES; slot++)
 		LruStep(h,slot);
 	CHECK(h->cache.live_sequence_count == LRU_SEQUENCES);

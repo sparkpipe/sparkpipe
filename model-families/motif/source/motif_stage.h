@@ -106,7 +106,7 @@ static inline SparkStatus MotifHyperNorm(MotifState *state, MotifFrame *frame, u
 	const bool attn = part == MOTIF_ATTENTION_PART;
 	const float *fn = attn ? w->hc_attn_fn : w->hc_ffn_fn, *nw = attn ? w->attn_norm : w->ffn_norm;
 	float *partials = (float *)state->snapshot;
-	if ( !fn || !nw || !LmIsAligned16(fn) || !LmIsAligned16(state->streams) || !LmIsAligned16(partials) || !LmIsAligned32(nw) || !LmIsAligned16(state->normed) )
+	if ( !fn || !nw || !LmIsAlignedHalf(fn) || !LmIsAlignedHalf(state->streams) || !LmIsAlignedHalf(partials) || !LmIsAligned32(nw) || !LmIsAlignedHalf(state->normed) )
 		return MotifCheck(LM_LAUNCH_ERR_SHAPE, "hc finish norm", layer);
 	if ( MotifSkl2_g5n_hc_multi_dot24_plain(24u, row_tiles, 1u, 0u, 1u, frame->stream, state->streams, 0, 0, 0, 0, fn, partials, rows) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "hc dot", layer);
@@ -121,7 +121,7 @@ static inline SparkGpuError MotifAttend(MotifState *state, const SparkStageRunne
 	const uint32_t rows = step->rows, degree = MotifBaseC(state)->tp_degree, total_heads = degree * MO_LOCAL_HEADS;
 	const float scale = window ? SPARK_MOTIF_MODEL_WINDOW_SOFTMAX_SCALE : SPARK_MOTIF_MODEL_FULL_SOFTMAX_SCALE;
 	const uint32_t *selected = window ? state->windows : (const uint32_t *)0, sel_cnt = window ? MO_WINDOW : 0u;
-	const LmKvAnyView any_view = LmKvShardToAnyView(state->views[layer]);
+	const LmKvAnyView any_view = LmShardAnyView(state->views[layer]);
 	if ( rows > LM_SKINNY_ROWS_WIDE && step->commit != 0u )
 	{
 		if ( !window && step->sequences == 1u && (total_heads % (LM_LATENT_SHARD_QUERIES / 2u)) == 0u )
@@ -281,7 +281,7 @@ static inline SparkStatus MotifRoutedMlp(MotifState *state, MotifFrame *frame, u
 	if ( status == SPARK_STATUS_OK && w->owner != 0u )
 		status = MotifOwnedMlp(state, frame, layer, w->shared_gate_up, w->shared_down, w->shared_poly, MO_EXPERT_INTER, state->shared_out);
 	if ( status == SPARK_STATUS_OK )
-		status = MotifCheck(LmMoeLocalWeightedFinalizeLaunch(state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, w->owner != 0u ? state->shared_out : (const uint16_t *)0, state->partial, rows, MO_TOP_K, MO_LOCAL_EXPERTS, MO_HIDDEN, stream) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH, "experts finalize", layer);
+		status = MotifCheck(LmWeightedFinalizeLaunch(state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, w->owner != 0u ? state->shared_out : (const uint16_t *)0, state->partial, rows, MO_TOP_K, MO_LOCAL_EXPERTS, MO_HIDDEN, stream) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH, "experts finalize", layer);
 	CudaStageLayerDone(MotifBaseC(state), layer);
 	return status;
 }

@@ -159,7 +159,7 @@ static uint32_t SparkKvSnapshotParseName(const char *name,SparkKvSnapshotKey *ke
 		return(0u);
 	body = length - suffix;
 	if ( body <= 2u * hex + 2u || name[hex] != '-' || name[2u * hex + 1u] != '-' ) return(0u);
-	if ( SparkSha256HexToDigest(name,key->layout_sha256) != SPARK_STATUS_OK || SparkSha256HexToDigest(name + hex + 1u,key->identity_sha256) != SPARK_STATUS_OK )
+	if ( ShaShaHexDigest(name,key->layout_sha256) != SPARK_STATUS_OK || ShaShaHexDigest(name + hex + 1u,key->identity_sha256) != SPARK_STATUS_OK )
 		return(0u);
 	cursor = 2u * hex + 2u;
 	dash = memchr(name + cursor,'-',body - cursor);
@@ -171,7 +171,7 @@ static uint32_t SparkKvSnapshotParseName(const char *name,SparkKvSnapshotKey *ke
 	if ( body < cursor + hex + 2u || name[cursor + hex] != '-' ) return(0u);
 	memcpy(parent->layout_sha256,key->layout_sha256,sizeof(parent->layout_sha256));
 	parent->file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;
-	if ( SparkSha256HexToDigest(name + cursor,parent->identity_sha256) != SPARK_STATUS_OK ||
+	if ( ShaShaHexDigest(name + cursor,parent->identity_sha256) != SPARK_STATUS_OK ||
 		SparkKvSnapshotParseCount(name + cursor + hex + 1u,body - cursor - hex - 1u,&parent->token_count) == 0u || parent->token_count >= key->token_count )
 		return(0u);
 	if ( parent->token_count == 0u )
@@ -1308,7 +1308,7 @@ SparkStatus SparkKvSnapshotBinaryDigest(const void *symbol,uint8_t digest[SPARK_
 	}
 	status = SparkSha256File(path,hex);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = SparkSha256HexToDigest(hex,digest);
+	status = ShaShaHexDigest(hex,digest);
 	if ( status == SPARK_STATUS_OK && have_stat != 0u && stat(path,&after) == 0 && S_ISREG(after.st_mode) ) {
 		SparkKvSnapshotStatMeta(&after,&after_meta);
 		if ( SparkKvSnapshotMetaSame(&meta,&after_meta) != 0u ) {

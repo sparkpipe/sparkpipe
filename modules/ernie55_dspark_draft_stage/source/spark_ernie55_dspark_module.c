@@ -101,7 +101,7 @@ typedef struct E55dState
 	uint64_t frames, rows;
 } E55dState;
 
-static SparkStatus E55dFp8Gemm(const E55dFp8 *w, const uint16_t *in, uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t mps, SparkGpuStream sm)
+static SparkStatus EDFpGemm(const E55dFp8 *w, const uint16_t *in, uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t mps, SparkGpuStream sm)
 {
 	const LmScaleTensor sc = LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_F32, 1u, out_dim, in_dim, 1u, E55D_FP8_BLOCK);
 	if ( LmDenseRowsC(LM_FMT_FP8, w->weight, sc, in, out, 0, rows, in_dim, out_dim, 0u, mps, sm) != LM_LAUNCH_OK )
@@ -109,7 +109,7 @@ static SparkStatus E55dFp8Gemm(const E55dFp8 *w, const uint16_t *in, uint16_t *o
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus E55dLoadFp8(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *name, uint64_t rows, uint32_t cols, E55dFp8 *out)
+static SparkStatus EDLoadFp(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *name, uint64_t rows, uint32_t cols, E55dFp8 *out)
 {
 	char sname[160];
 	SparkStatus s = DsparkTensorBytes(p, d, b, "ernie55 dspark", name, rows * cols, &out->weight);
@@ -118,11 +118,11 @@ static SparkStatus E55dLoadFp8(SparkWeightdLazyPack *p, const SparkJsonDocument 
 	return DsparkTensorBytes(p, d, b, "ernie55 dspark", sname, rows * ((cols + E55D_FP8_BLOCK - 1u) / E55D_FP8_BLOCK) * sizeof(float), &out->scale);
 }
 
-static SparkStatus E55dLoadLayerFp8(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t l, const char *suf, uint64_t rows, uint32_t cols, E55dFp8 *out)
+static SparkStatus DLoadFp(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t l, const char *suf, uint64_t rows, uint32_t cols, E55dFp8 *out)
 {
 	char nm[128];
 	snprintf(nm, sizeof(nm), "layers.%u.%s", l, suf);
-	return E55dLoadFp8(p, d, b, nm, rows, cols, out);
+	return EDLoadFp(p, d, b, nm, rows, cols, out);
 }
 
 static SparkStatus EDLoadF(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t l, const char *suf, uint64_t elems, const float **out)
@@ -135,7 +135,7 @@ static SparkStatus EDLoadF(SparkWeightdLazyPack *p, const SparkJsonDocument *d, 
 	return s;
 }
 
-static SparkStatus E55dLoadLayerExp(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t codec, uint32_t l, const char *suf, uint32_t rows, uint32_t cols, E55dFp8 *out)
+static SparkStatus EDLoadExp(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t codec, uint32_t l, const char *suf, uint32_t rows, uint32_t cols, E55dFp8 *out)
 {
 	char nm[128], snm[160];
 	snprintf(nm, sizeof(nm), "layers.%u.%s", l, suf);
@@ -155,7 +155,7 @@ static SparkStatus E55dClose(void *o)
 	E55dState *st = (E55dState *)o;
 	if ( st == 0 ) return SPARK_STATUS_OK;
 	SparkDrafterGraphCacheDestroy(&st->graphs);
-	SparkDrafterTopkBf16Free(&st->topk_ws);
+	DrafterTopkBfFree(&st->topk_ws);
 	DsparkRingPoolDestroy(&st->ring);
 	void *const dev[] = {
 		st->draft, st->picks, st->ingest_ring_ptr, st->taps, st->main_raw, st->main_norm, st->kv_raw, st->rings,
@@ -218,7 +218,7 @@ static SparkStatus E55dLoadWeights(E55dState *st, const char *path)
 		st->inv_freq = (const float *)p0; st->hc_head_fn = (const float *)p1; st->hc_head_base = (const float *)p2;
 		st->hc_head_scale = (const float *)p3; st->mm_ranges = (const float *)p4; st->mm_ts = (const float *)p5;
 	}
-	if ( s == SPARK_STATUS_OK ) s = E55dLoadFp8(st->pack, &doc, base, "feature_projection", E55D_HIDDEN, E55D_TAP_WIDTH, &st->feat_proj);
+	if ( s == SPARK_STATUS_OK ) s = EDLoadFp(st->pack, &doc, base, "feature_projection", E55D_HIDDEN, E55D_TAP_WIDTH, &st->feat_proj);
 	if ( s == SPARK_STATUS_OK )
 	{
 		const DsparkBf16Spec top[] = {
@@ -242,7 +242,7 @@ static SparkStatus E55dLoadWeights(E55dState *st, const char *path)
 			{ "router", 2u * (uint64_t)E55D_EXPERTS * E55D_HIDDEN, &L->router },
 			{ "latent_norm", E55D_MOE_LATENT, &L->latent_norm },
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "ernie55 dspark", "layers.%u.%s", l, sp, (uint32_t)(sizeof(sp) / sizeof(sp[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "ernie55 dspark", "layers.%u.%s", l, sp, (uint32_t)(sizeof(sp) / sizeof(sp[0])));
 		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_hc_fn", (uint64_t)E55D_HC_MIX * E55D_HC_FLAT, &L->attn_hc.fn);
 		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_hc_base", E55D_HC_MIX, &L->attn_hc.base);
 		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_hc_scale", 3u, &L->attn_hc.scale);
@@ -252,19 +252,19 @@ static SparkStatus E55dLoadWeights(E55dState *st, const char *path)
 		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "attn_sink", E55D_HEADS, &L->attn_sink);
 		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "router_bias", E55D_EXPERTS, &L->router_bias);
 		if ( s == SPARK_STATUS_OK ) s = EDLoadF(st->pack, &doc, base, l, "router_scale", E55D_EXPERTS, &L->router_scale);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "q_a", E55D_Q_LORA, E55D_HIDDEN, &L->q_a);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "q_b", E55D_Q_WIDTH, E55D_Q_LORA, &L->q_b);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "kv_a", E55D_HEAD_DIM, E55D_HIDDEN, &L->kv_a);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "wo_a", E55D_O_WIDTH, E55D_GRP_IN, &L->wo_a);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "o_gate", E55D_O_WIDTH, E55D_Q_LORA, &L->o_gate);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "wo_b", E55D_HIDDEN, E55D_O_WIDTH, &L->wo_b);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "fc1_latent", E55D_MOE_LATENT, E55D_HIDDEN, &L->fc1_latent);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "fc2_latent", E55D_HIDDEN, E55D_MOE_LATENT, &L->fc2_latent);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "shared_gate_up", 2u * E55D_SHARED_INTER, E55D_HIDDEN, &L->shared_gu);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerFp8(st->pack, &doc, base, l, "shared_down", E55D_HIDDEN, E55D_SHARED_INTER, &L->shared_down);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerExp(st->pack, &doc, base, st->expert_codec, l, "moe_w1", E55D_MOE_INTER, E55D_MOE_LATENT, &L->moe_w1);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerExp(st->pack, &doc, base, st->expert_codec, l, "moe_w3", E55D_MOE_INTER, E55D_MOE_LATENT, &L->moe_w3);
-		if ( s == SPARK_STATUS_OK ) s = E55dLoadLayerExp(st->pack, &doc, base, st->expert_codec, l, "moe_w2", E55D_MOE_LATENT, E55D_MOE_INTER, &L->moe_w2);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "q_a", E55D_Q_LORA, E55D_HIDDEN, &L->q_a);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "q_b", E55D_Q_WIDTH, E55D_Q_LORA, &L->q_b);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "kv_a", E55D_HEAD_DIM, E55D_HIDDEN, &L->kv_a);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "wo_a", E55D_O_WIDTH, E55D_GRP_IN, &L->wo_a);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "o_gate", E55D_O_WIDTH, E55D_Q_LORA, &L->o_gate);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "wo_b", E55D_HIDDEN, E55D_O_WIDTH, &L->wo_b);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "fc1_latent", E55D_MOE_LATENT, E55D_HIDDEN, &L->fc1_latent);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "fc2_latent", E55D_HIDDEN, E55D_MOE_LATENT, &L->fc2_latent);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "shared_gate_up", 2u * E55D_SHARED_INTER, E55D_HIDDEN, &L->shared_gu);
+		if ( s == SPARK_STATUS_OK ) s = DLoadFp(st->pack, &doc, base, l, "shared_down", E55D_HIDDEN, E55D_SHARED_INTER, &L->shared_down);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadExp(st->pack, &doc, base, st->expert_codec, l, "moe_w1", E55D_MOE_INTER, E55D_MOE_LATENT, &L->moe_w1);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadExp(st->pack, &doc, base, st->expert_codec, l, "moe_w3", E55D_MOE_INTER, E55D_MOE_LATENT, &L->moe_w3);
+		if ( s == SPARK_STATUS_OK ) s = EDLoadExp(st->pack, &doc, base, st->expert_codec, l, "moe_w2", E55D_MOE_LATENT, E55D_MOE_INTER, &L->moe_w2);
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return s;
@@ -305,7 +305,7 @@ static SparkStatus E55dInit(void *o, const SparkDrafterModuleLane *lane)
 		!DSPARK_DEVICE(st->tile_up, groups) || !DSPARK_DEVICE(st->tile_down, groups) )
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	st->multiprocessors = (uint32_t)mps;
-	return SparkDrafterTopkBf16Alloc(&st->topk_ws, E55D_BLOCK);
+	return DrafterTopkBfAlloc(&st->topk_ws, E55D_BLOCK);
 }
 
 static uint32_t E55dCap(const void *o) { return ((const E55dState *)o)->ring.capacity; }
@@ -324,12 +324,12 @@ static SparkStatus E55dIngestRows(DsparkRingSequence *seq, uint32_t part, void *
 	*st->host_ingest_ring_ptr = (uint64_t)(uintptr_t)seq->cache;
 	SparkStatus s = SparkGpuMemcpyAsync(st->ingest_ring_ptr, st->host_ingest_ring_ptr, sizeof(uint64_t), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) == SPARK_GPU_SUCCESS
 		? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-	if ( s == SPARK_STATUS_OK ) s = E55dFp8Gemm(&st->feat_proj, st->taps, st->main_raw, part, E55D_TAP_WIDTH, E55D_HIDDEN, st->multiprocessors, st->stream);
+	if ( s == SPARK_STATUS_OK ) s = EDFpGemm(&st->feat_proj, st->taps, st->main_raw, part, E55D_TAP_WIDTH, E55D_HIDDEN, st->multiprocessors, st->stream);
 	if ( s == SPARK_STATUS_OK && DsparkLaunchRmsBf16(false, st->main_raw, st->feat_norm, st->main_norm, part, E55D_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t l = 0u; l < E55D_LAYERS && s == SPARK_STATUS_OK; ++l )
 	{
 		const E55dLayer *L = &st->layers[l];
-		s = E55dFp8Gemm(&L->kv_a, st->main_norm, st->kv_raw, part, E55D_HIDDEN, E55D_HEAD_DIM, st->multiprocessors, st->stream);
+		s = EDFpGemm(&L->kv_a, st->main_norm, st->kv_raw, part, E55D_HIDDEN, E55D_HEAD_DIM, st->multiprocessors, st->stream);
 		if ( s == SPARK_STATUS_OK && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_kv_ring_store_256, part, 1u, DSPARK_THREADS, 0u, st->stream,
 				DA_P(st->kv_raw), DA_P(L->kv_norm), DA_P(st->inv_freq), DA_P(st->positions), DA_P(st->ingest_ring_ptr), DA_P(0),
 				DA_U64((uint64_t)l * E55D_LAYER_RING), DA_U32(part), DA_U32(E55D_WINDOW), DA_U32(1u), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
@@ -389,12 +389,12 @@ static SparkStatus E55dReplay(void *ctx)
 		const E55dLayer *L = &st->layers[l];
 		const uint64_t loff = (uint64_t)l * E55D_LAYER_RING;
 		if ( (s = E55dHcPre(st, &L->attn_hc, L->input_norm, sm)) != SPARK_STATUS_OK ) return s;
-		if ( (s = E55dFp8Gemm(&L->q_a, st->normed, st->q_c, E55D_BLOCK, E55D_HIDDEN, E55D_Q_LORA, mps, sm)) != SPARK_STATUS_OK ) return s;
+		if ( (s = EDFpGemm(&L->q_a, st->normed, st->q_c, E55D_BLOCK, E55D_HIDDEN, E55D_Q_LORA, mps, sm)) != SPARK_STATUS_OK ) return s;
 		if ( DsparkLaunchRmsBf16(false, st->q_c, L->q_a_norm, st->q_c, E55D_BLOCK, E55D_Q_LORA, st->epsilon, sm) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (s = E55dFp8Gemm(&L->q_b, st->q_c, st->q_buf, E55D_BLOCK, E55D_Q_LORA, E55D_Q_WIDTH, mps, sm)) != SPARK_STATUS_OK ||
-			(s = E55dFp8Gemm(&L->o_gate, st->q_c, st->o_gate, E55D_BLOCK, E55D_Q_LORA, E55D_O_WIDTH, mps, sm)) != SPARK_STATUS_OK ||
-			(s = E55dFp8Gemm(&L->kv_a, st->normed, st->kv_raw, E55D_BLOCK, E55D_HIDDEN, E55D_HEAD_DIM, mps, sm)) != SPARK_STATUS_OK )
+		if ( (s = EDFpGemm(&L->q_b, st->q_c, st->q_buf, E55D_BLOCK, E55D_Q_LORA, E55D_Q_WIDTH, mps, sm)) != SPARK_STATUS_OK ||
+			(s = EDFpGemm(&L->o_gate, st->q_c, st->o_gate, E55D_BLOCK, E55D_Q_LORA, E55D_O_WIDTH, mps, sm)) != SPARK_STATUS_OK ||
+			(s = EDFpGemm(&L->kv_a, st->normed, st->kv_raw, E55D_BLOCK, E55D_HIDDEN, E55D_HEAD_DIM, mps, sm)) != SPARK_STATUS_OK )
 			return s;
 		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_kv_ring_store_256, E55D_BLOCK, 1u, DSPARK_THREADS, 0u, sm,
 				DA_P(st->kv_raw), DA_P(L->kv_norm), DA_P(st->inv_freq), DA_P(&d->positions[0]), DA_P(&d->ring), DA_P(&d->block_at),
@@ -412,22 +412,22 @@ static SparkStatus E55dReplay(void *ctx)
 				(const float *)L->wo_a.scale + (uint64_t)g * E55D_O_LORA * (E55D_GRP_IN / E55D_FP8_BLOCK) };
 			if ( Ernie55Skl2_e55_slice_cols_256(E55D_BLOCK, 1u, 1u, 0u, 1u, sm, st->attn_o, st->grp_in, E55D_BLOCK, E55D_Q_WIDTH, g * E55D_GRP_IN, E55D_GRP_IN) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (s = E55dFp8Gemm(&gw, st->grp_in, st->grp_out, E55D_BLOCK, E55D_GRP_IN, E55D_O_LORA, mps, sm)) != SPARK_STATUS_OK ) return s;
+			if ( (s = EDFpGemm(&gw, st->grp_in, st->grp_out, E55D_BLOCK, E55D_GRP_IN, E55D_O_LORA, mps, sm)) != SPARK_STATUS_OK ) return s;
 			if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_group_gate_256, E55D_BLOCK, 1u, DSPARK_THREADS, 0u, sm,
 					DA_P(st->grp_out), DA_P(st->o_gate), DA_P(st->woa_gated), DA_U32(E55D_BLOCK), DA_U32(g * E55D_O_LORA), DA_U32(E55D_O_LORA), DA_U32(E55D_O_WIDTH)) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		if ( (s = E55dFp8Gemm(&L->wo_b, st->woa_gated, st->proj, E55D_BLOCK, E55D_O_WIDTH, E55D_HIDDEN, mps, sm)) != SPARK_STATUS_OK ) return s;
+		if ( (s = EDFpGemm(&L->wo_b, st->woa_gated, st->proj, E55D_BLOCK, E55D_O_WIDTH, E55D_HIDDEN, mps, sm)) != SPARK_STATUS_OK ) return s;
 		if ( Ernie55Skl2_draft_ds41_hc_post_256(E55D_HIDDEN / DSPARK_THREADS, E55D_BLOCK, 1u, 0u, 1u, sm, st->proj, st->streams, st->hc_post, st->hc_comb, st->streams, E55D_HIDDEN) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (s = E55dHcPre(st, &L->ffn_hc, L->post_norm, sm)) != SPARK_STATUS_OK ) return s;
 		if ( (s = DsparkGemmF32(L->router, st->normed, st->router_f32, E55D_BLOCK, E55D_HIDDEN, 2u * E55D_EXPERTS, mps, sm)) != SPARK_STATUS_OK ||
-			(s = E55dFp8Gemm(&L->fc1_latent, st->normed, st->moe_latent, E55D_BLOCK, E55D_HIDDEN, E55D_MOE_LATENT, mps, sm)) != SPARK_STATUS_OK ||
-			(s = E55dFp8Gemm(&L->shared_gu, st->normed, st->shared_gu, E55D_BLOCK, E55D_HIDDEN, 2u * E55D_SHARED_INTER, mps, sm)) != SPARK_STATUS_OK )
+			(s = EDFpGemm(&L->fc1_latent, st->normed, st->moe_latent, E55D_BLOCK, E55D_HIDDEN, E55D_MOE_LATENT, mps, sm)) != SPARK_STATUS_OK ||
+			(s = EDFpGemm(&L->shared_gu, st->normed, st->shared_gu, E55D_BLOCK, E55D_HIDDEN, 2u * E55D_SHARED_INTER, mps, sm)) != SPARK_STATUS_OK )
 			return s;
 		if ( Ernie55Skl2_e55_situ_mul_256(E55D_BLOCK, 1u, 1u, 0u, 1u, sm, st->shared_gu, st->shared_act, E55D_BLOCK, E55D_SHARED_INTER, E55D_SITU_BETA, E55D_SITU_LIN) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (s = E55dFp8Gemm(&L->shared_down, st->shared_act, st->shared_out, E55D_BLOCK, E55D_SHARED_INTER, E55D_HIDDEN, mps, sm)) != SPARK_STATUS_OK ) return s;
+		if ( (s = EDFpGemm(&L->shared_down, st->shared_act, st->shared_out, E55D_BLOCK, E55D_SHARED_INTER, E55D_HIDDEN, mps, sm)) != SPARK_STATUS_OK ) return s;
 		if ( Ernie55Skl2_e55_moe_split_route_256(E55D_BLOCK, 1u, 1u, 0u, 1u, sm, st->router_f32, L->router_bias, L->router_scale, st->route_exp, st->route_wt, st->route_global, E55D_BLOCK, E55D_EXPERTS, E55D_TOP_K, 0u, E55D_EXPERTS) != SPARK_GPU_SUCCESS ||
 			Ernie55Skl2_moe_route_build_packed_256(1u, 1u, 1u, 0u, 1u, sm, st->route_exp, st->route_wt, E55D_ROUTES, E55D_TOP_K, E55D_EXPERTS + 1u, st->group_off, st->packed_row, st->route_src, st->packed_exp, st->packed_wt, tile_m, n_up, st->tile_up, n_down, st->tile_down) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -446,7 +446,7 @@ static SparkStatus E55dReplay(void *ctx)
 		if ( Ernie55Skl2_e55_moe_latent_reduce_256(E55D_MOE_LATENT / DSPARK_THREADS, E55D_BLOCK, 1u, 0u, 1u, sm, st->expert_out, st->packed_row, st->route_exp, st->route_wt, st->latent_out, E55D_BLOCK, E55D_TOP_K, E55D_EXPERTS, E55D_MOE_LATENT) != SPARK_GPU_SUCCESS ||
 			DsparkLaunchRmsBf16(false, st->latent_out, L->latent_norm, st->latent_out, E55D_BLOCK, E55D_MOE_LATENT, st->epsilon, sm) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (s = E55dFp8Gemm(&L->fc2_latent, st->latent_out, st->proj, E55D_BLOCK, E55D_MOE_LATENT, E55D_HIDDEN, mps, sm)) != SPARK_STATUS_OK ) return s;
+		if ( (s = EDFpGemm(&L->fc2_latent, st->latent_out, st->proj, E55D_BLOCK, E55D_MOE_LATENT, E55D_HIDDEN, mps, sm)) != SPARK_STATUS_OK ) return s;
 		if ( Ernie55Skl2_e55_bf16_add_256(((E55D_BLOCK * E55D_HIDDEN) / 2u + DSPARK_THREADS - 1u) / DSPARK_THREADS, 1u, 1u, 0u, 1u, sm, st->proj, st->shared_out, st->proj, E55D_BLOCK * E55D_HIDDEN) != SPARK_GPU_SUCCESS ||
 			Ernie55Skl2_draft_ds41_hc_post_256(E55D_HIDDEN / DSPARK_THREADS, E55D_BLOCK, 1u, 0u, 1u, sm, st->proj, st->streams, st->hc_post, st->hc_comb, st->streams, E55D_HIDDEN) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -455,7 +455,7 @@ static SparkStatus E55dReplay(void *ctx)
 		DsparkLaunchRmsBf16(false, st->collapsed, st->final_norm, st->normed, E55D_BLOCK, E55D_HIDDEN, st->epsilon, sm) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (s = DsparkGemm(st->head, st->normed, st->logits, E55D_BLOCK, E55D_HIDDEN, E55D_VOCAB, mps, sm)) != SPARK_STATUS_OK ||
-		(s = SparkDrafterTopkBf16Launch(st->logits, E55D_BLOCK, E55D_VOCAB, E55D_CANDS, &st->topk_ws, st->cands, sm)) != SPARK_STATUS_OK )
+		(s = DrafterTopkBfLaunch(st->logits, E55D_BLOCK, E55D_VOCAB, E55D_CANDS, &st->topk_ws, st->cands, sm)) != SPARK_STATUS_OK )
 		return s;
 	for ( uint32_t step = 0u; step < E55D_BLOCK; ++step )
 	{
@@ -478,7 +478,7 @@ static SparkStatus E55dPropose(void *o, const SparkDraftServerRequest *req, Spar
 	DsparkRingSequence *seq = 0;
 	SparkDraftProposePlan plan;
 	const uint64_t first = req->position > E55D_WINDOW ? req->position - E55D_WINDOW : 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, first, E55D_BLOCK, cap, st->stream, E55dCopySlots, st, &seq, &plan, count);
+	SparkStatus s = DraftProposeRingBegin(&st->ring, req, first, E55D_BLOCK, cap, st->stream, E55dCopySlots, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	E55dDraft *hd = st->host_draft;
 	memset(hd, 0, sizeof(*hd));

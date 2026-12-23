@@ -460,7 +460,7 @@ static void TestModelResidentRunCase(
 		SPARK_STATUS_OK);
 	TestModelResidentWaitForResult(client,&state,5u);
 	TestModelResidentWaitForCompletion(client,&state,4u);
-	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 1u);
 	assert(view.pending_submission_count == 0u);
 	assert(view.queue_capacity == 2u);
@@ -478,7 +478,7 @@ static void TestModelResidentRunCase(
 	SparkModelResidentClientDestroy(client);
 	client = 0;
 	assert(SparkModelResidentClientConnect(&configuration,&client) == SPARK_STATUS_OK);
-	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 1u && view.submitted_count == 0u);
 	assert(view.submission_id_floor == 506u);
 	SparkModelResidentClientDestroy(client);

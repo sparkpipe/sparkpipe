@@ -108,7 +108,7 @@ static uint32_t NemHScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * SparkDeviceStageMax(ffn, (uint64_t)1u) * 2u, &state->dense_act }, { rows * edim * 2u, &state->moe_lat },
 		{ rows * v->experts * sizeof(float), &state->router_logits }, { rows * sizeof(uint32_t), &state->zero_route },
 		{ (uint64_t)state->mamba_layers * s->verify_rows * m_rows * 2u, &state->m_keep }, { m_rows * v->hidden * 2u, &s->dequant } };
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, rows * v->top_k, v->moe_inter, edim, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, rows * v->top_k, v->moe_inter, edim, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus NemHAfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
@@ -136,7 +136,7 @@ static SparkStatus NemHBindExpert(NemHState *state, const SparkStageRunnerDevice
 		}
 		return st;
 	}
-	return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+	return DeviceBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 		le, top_k, (uint64_t)le * rows * cols, (uint64_t)le * sizeof(float), m);
 }
 
@@ -224,7 +224,7 @@ static SparkStatus NemHMambaStep(NemHState *state, const SparkDeviceFrame *frame
 		st = SparkDeviceCopy(frame->queue, NemHKeepSlab(state, l->mamba_slot, loc_r).range, state->m_proj.range, (uint64_t)rows * loc_r * sizeof(uint16_t));
 	SPARK_TRY(st, SparkOpsCausalConv(s->ops, frame->queue, SparkDeviceStageRecurrent(s, 1u, l->mamba_slot), &frame->t.sequences,
 		SparkTensorSlice(state->m_proj, (uint64_t)d_in * 2u, state->m_proj.bytes - (uint64_t)d_in * 2u), l->conv_w, state->m_conv, &cp));
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, state->m_conv, l->m_norm, state->m_out, &np));
+	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame->queue, state->m_conv, l->m_norm, state->m_out, &np));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->m_out, d_in, &l->m_out, state->partial, v->hidden, rows, d_in, v->hidden));
 	return st;
 }
@@ -256,7 +256,7 @@ static SparkStatus NemHShareLinear(NemHState *state, SparkDeviceQueue *q, SparkT
 	if ( m->codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ) {
 		const SparkGemvParams p = { .rows = rows, .input_dimension = K, .input_stride = K, .output_dimension = N, .output_stride = N,
 			.projection = SPARK_PROJECTION_GEMV, .route_divisor = 1u, .row_exact = state->base.stage.step_exact };
-		return SparkOpsLinearRoutedNvfp4(state->base.stage.ops, q, x, m->values, m->scale, m->global, y, state->zero_route, 1u, &p);
+		return OpsLinearRoutedNvfp(state->base.stage.ops, q, x, m->values, m->scale, m->global, y, state->zero_route, 1u, &p);
 	}
 	const SparkDeviceWeight w = { .values = m->values, .scale = m->scale, .scale_group = m->scale_group };
 	return SparkDeviceLinearWeight(&state->base.stage, q, x, K, &w, y, N, rows, K, N);
@@ -279,9 +279,9 @@ static SparkStatus NemHMoeStep(NemHState *state, const SparkDeviceFrame *frame, 
 	}
 	if ( st == SPARK_STATUS_OK ) {
 		if ( l->moe_up.codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ) {
-			st = SparkOpsLinearRoutedNvfp4(s->ops, frame->queue, moe_in, l->moe_up.values, l->moe_up.scale, l->moe_up.global,
+			st = OpsLinearRoutedNvfp(s->ops, frame->queue, moe_in, l->moe_up.values, l->moe_up.scale, l->moe_up.global,
 				state->experts.act, state->experts.experts, state->local_experts, &up_p);
-			SPARK_TRY(st, SparkOpsLinearRoutedNvfp4(s->ops, frame->queue, state->experts.act, l->moe_down.values, l->moe_down.scale, l->moe_down.global,
+			SPARK_TRY(st, OpsLinearRoutedNvfp(s->ops, frame->queue, state->experts.act, l->moe_down.values, l->moe_down.scale, l->moe_down.global,
 				state->experts.out, state->experts.experts, state->local_experts, &dn_p));
 		} else {
 			st = SparkOpsLinearRouted(s->ops, frame->queue, moe_in, l->moe_up.values, state->experts.act, state->experts.experts, state->local_experts, &up_p);
@@ -316,7 +316,7 @@ static SparkStatus NemHStep(void *model, const SparkStageRunnerStep *step, Spark
 	for ( uint32_t i = 0u; i < v->layers && st == SPARK_STATUS_OK; i++ )
 	{
 		const NemHLayer *l = &state->layers[i];
-		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->norm, state->normed, &norm);
+		st = OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->norm, state->normed, &norm);
 		if ( st == SPARK_STATUS_OK )
 		{
 			if ( l->block_type == 0u ) st = NemHMambaStep(state, &frame, l);
@@ -331,9 +331,9 @@ static SparkStatus NemHStep(void *model, const SparkStageRunnerStep *step, Spark
 		if ( !(l->block_type == 3u && v->moe_latent != 0u) )
 			SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
 	}
-	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
+	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
 	return st;
 }
 
@@ -342,7 +342,7 @@ static SparkStatus NemHKeepRows(void *model, const SparkStageRunnerStep *step, c
 	const uint32_t d_in = state->local_mamba_heads * v->mamba_dim, loc_c = d_in + 2u * state->local_groups * v->ssm_state;
 	const uint32_t loc_r = 2u * d_in + 2u * state->local_groups * v->ssm_state + state->local_mamba_heads;
 	SparkDeviceKeepTensors keep;
-	SparkStatus st = SparkDeviceStageKeepRelocateOnly(model, step, kept, queue);
+	SparkStatus st = DeviceKeepRelocateOnly(model, step, kept, queue);
 	SPARK_TRY(st, SparkDeviceStageKeepTables(s, step, kept, &keep));
 	const SparkConvParams cp = { .channels = loc_c, .row_stride = loc_r, .sequences = keep.sequences.sequences, .kernel_taps = v->conv_taps, .commit = keep.sequences.commit, .tree = keep.sequences.tree };
 	for ( uint32_t i = 0u; i < v->layers && st == SPARK_STATUS_OK && keep.rows != 0u; i++ )
@@ -357,7 +357,7 @@ static SparkStatus NemHKeepRows(void *model, const SparkStageRunnerStep *step, c
 static const SparkDeviceStageSpec nemh_device_spec = { sizeof(NemHState), 0u, NemHPreInit, NemHShapes, NemHConfigure,
 	NemHRecurrentPools, NemHScratchSlices, NemHAfterReserve, NemHBindWeights, 0, 0 };
 static SparkStatus NemHBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&nemh_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&nemh_device_spec, m, w, g); }
 
 #define NEMH_SUPER_V(tp) { "sparkpipe_nemotron35_super_device", (tp), 4096u, 88u, 128u, 64u, 128u, 8u, 4u, 32u, 2u, 128u, 21504u, 1024u, 2688u, 5376u, 512u, 22u, 40u, 8u }
 #define NEMH_NANO_V(tp) { "sparkpipe_nemotron3_nano_device", (tp), 2688u, 52u, 64u, 64u, 128u, 8u, 4u, 32u, 2u, 128u, 1856u, 0u, 1856u, 3712u, 128u, 6u, 23u, 6u }

@@ -551,6 +551,6 @@ static int32_t SpCmdMinimaxM(int32_t argc, char **argv) {
     return ok ? 0 : 1;
 }
 
-static int32_t SpCmdPackMinimaxM3Dflash2(int32_t argc, char **argv) {
+static int32_t SpMinimaxMDflash(int32_t argc, char **argv) {
     return SpCmdPackDflash2(argc, argv);
 }

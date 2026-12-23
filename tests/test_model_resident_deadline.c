@@ -79,10 +79,10 @@ static void TestTransportDeadlineQuarantinesUntilTerminal(uint32_t wait_state)
 	transfer.status = SPARK_STATUS_OK;
 
 	assert(pthread_mutex_lock(&runtime.mutex) == 0);
-	status = SparkModelResidentdExpireTransportRouteLocked(&runtime,&route,
+	status = ResidentdTransportRouteLocked(&runtime,&route,
 		wait_state);
 	assert(status == SPARK_STATUS_OK);
-	assert(SparkModelResidentdExpireTransportRouteLocked(&runtime,&route,
+	assert(ResidentdTransportRouteLocked(&runtime,&route,
 		wait_state) == SPARK_STATUS_OK);
 	assert(pthread_mutex_unlock(&runtime.mutex) == 0);
 	assert(route.deadline_expired != 0u);
@@ -107,7 +107,7 @@ static void TestTransportDeadlineQuarantinesUntilTerminal(uint32_t wait_state)
 	assert(route.resident_slots_claimed != 0u);
 	assert(sequence_slot.active_owner == 1u);
 	assert((wait_state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ?
-		SparkModelResidentdFinalizeFailedRoute(&runtime,&route) :
+		ResidentdFinalizeFailedRoute(&runtime,&route) :
 		SparkModelResidentdFinishRoute(&runtime,&route)) == SPARK_STATUS_OK);
 	assert(route.active == 0u);
 	assert(route.resident_slots_claimed == 0u);
@@ -245,9 +245,9 @@ static void TestRejectedCompletionFailsRouteWithItsStatus(uint32_t completion_st
 	fixture.completion.residency.generation += foreign_residency;
 	SparkModelResidentdCompletion(&fixture.runtime,&fixture.completion);
 	assert(fixture.route.active != 0u && fixture.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED && fixture.route.failure_status == (uint32_t)expected);
-	assert(SparkModelResidentdFinalizeFailedRoute(&fixture.runtime,&fixture.route) == SPARK_STATUS_OK);
+	assert(ResidentdFinalizeFailedRoute(&fixture.runtime,&fixture.route) == SPARK_STATUS_OK);
 	assert(fixture.route.active == 0u && fixture.runtime.client.output_count == 1u);
-	assert(SparkModelResidentIpcDecodeCompletion(fixture.output.message,fixture.output.message_bytes,&delivered) == SPARK_STATUS_OK);
+	assert(SparkModelIpcDecodeCompletion(fixture.output.message,fixture.output.message_bytes,&delivered) == SPARK_STATUS_OK);
 	assert(delivered.status == (uint32_t)expected && delivered.submission_id == 1234u);
 	assert(pthread_mutex_destroy(&fixture.runtime.mutex) == 0);
 }
@@ -281,7 +281,7 @@ static void TestLaneFatalAdapterStopsTheRank(uint32_t flags,SparkStatus expected
 	fixture.runtime.adapter_library.adapter_interface.snapshot = TestFlaggedSnapshot;
 	SparkModelResidentdCompletion(&fixture.runtime,&fixture.completion);
 	assert(fixture.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
-	assert(SparkModelResidentdFinalizeFailedRoute(&fixture.runtime,&fixture.route) == expected);
+	assert(ResidentdFinalizeFailedRoute(&fixture.runtime,&fixture.route) == expected);
 	assert(fixture.route.active == 0u && fixture.runtime.client.output_count == 1u);
 	assert(atomic_load(&fixture.runtime.failed_status) == (uint32_t)expected);
 	assert(pthread_mutex_destroy(&fixture.runtime.mutex) == 0);
@@ -301,7 +301,7 @@ static void TestFailedCompletionChecksLaneFatal(uint32_t flags,SparkStatus expec
 	assert(fixture.route.state == SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION && fixture.route.completion.status == (uint32_t)SPARK_STATUS_IO_ERROR);
 	assert(SparkModelResidentdProgressRoute(&fixture.runtime,&fixture.route,0) == expected);
 	assert(fixture.runtime.client.output_count == 1u);
-	assert(SparkModelResidentIpcDecodeCompletion(fixture.output.message,fixture.output.message_bytes,&delivered) == SPARK_STATUS_OK);
+	assert(SparkModelIpcDecodeCompletion(fixture.output.message,fixture.output.message_bytes,&delivered) == SPARK_STATUS_OK);
 	assert(delivered.status == (uint32_t)SPARK_STATUS_IO_ERROR && delivered.submission_id == 1234u);
 	assert(atomic_load(&fixture.runtime.failed_status) == (uint32_t)expected);
 	assert(pthread_mutex_destroy(&fixture.runtime.mutex) == 0);
@@ -357,12 +357,12 @@ static void TestStuckRoutesRepeatWithFifoPosition(void)
 	assert(capture != 0);
 	saved = dup(2);
 	assert(saved >= 0 && dup2(fileno(capture),2) >= 0);
-	assert(SparkModelResidentdReportStuckRoutesAt(&runtime,UINT64_C(20000000000)) == 0u);
-	assert(SparkModelResidentdReportStuckRoutesAt(&runtime,UINT64_C(31000000000)) == 3u);
-	assert(SparkModelResidentdReportStuckRoutesAt(&runtime,UINT64_C(41000000000)) == 0u);
+	assert(ReportStuckRoutes(&runtime,UINT64_C(20000000000)) == 0u);
+	assert(ReportStuckRoutes(&runtime,UINT64_C(31000000000)) == 3u);
+	assert(ReportStuckRoutes(&runtime,UINT64_C(41000000000)) == 0u);
 	routes[0].state = SPARK_MODEL_RESIDENTD_ROUTE_FAILED;
-	assert(SparkModelResidentdReportStuckRoutesAt(&runtime,UINT64_C(51000000000)) == 1u);
-	assert(SparkModelResidentdReportStuckRoutesAt(&runtime,UINT64_C(92000000000)) == 2u);
+	assert(ReportStuckRoutes(&runtime,UINT64_C(51000000000)) == 1u);
+	assert(ReportStuckRoutes(&runtime,UINT64_C(92000000000)) == 2u);
 	fflush(stderr);
 	assert(dup2(saved,2) >= 0);
 	close(saved);
@@ -453,11 +453,11 @@ static void TestBoundRouteKeepsTheSingleDecode(void)
 	submission.row_lane_indices = row_lanes;
 	submission.row_positions = positions;
 	submission.row_sequence_ids = sequences;
-	assert(SparkModelResidentIpcEncodeContinuation(&submission,7u,9u,message,sizeof(message),&message_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelResidentIpcDecodeSubmission(message,message_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(IpcIpcEncodeContinuation(&submission,7u,9u,message,sizeof(message),&message_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelIpcDecodeSubmission(message,message_bytes,&decoded) == SPARK_STATUS_OK);
 	assert(SparkModelResidentdBindRoute(&runtime,&route,message,message_bytes,&decoded,0u) == SPARK_STATUS_OK);
 	memset(message,0xee,message_bytes);
-	assert(SparkModelResidentIpcDecodeSubmission(slot_message,message_bytes,&fresh) == SPARK_STATUS_OK);
+	assert(SparkModelIpcDecodeSubmission(slot_message,message_bytes,&fresh) == SPARK_STATUS_OK);
 	assert(memcmp(&route.submission,&fresh,sizeof(fresh)) == 0);
 	assert(route.submission.lanes[1].input_token_id == 101u && route.submission.row_positions[0] == 63u &&
 		((const uint8_t *)route.submission.model_extension)[2] == 6u);
@@ -583,24 +583,24 @@ static void TestTokenContinuationRebuildsLanesFromSlots(void)
 	submission.row_lane_indices = row_lanes;
 	submission.row_positions = positions;
 	submission.row_sequence_ids = sequences;
-	assert(SparkModelResidentIpcEncodeContinuation(&submission,13u,9u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelResidentIpcEncodeTokenContinuation(&submission,13u,9u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelResidentdProcessTokenContinuation(&runtime,compact,compact_bytes) == SPARK_STATUS_OK);
+	assert(IpcIpcEncodeContinuation(&submission,13u,9u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
+	assert(IpcEncodeTokenContinuation(&submission,13u,9u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
+	assert(ResidentdProcessTokenContinuation(&runtime,compact,compact_bytes) == SPARK_STATUS_OK);
 	assert(route.active == 1u && route.state == SPARK_MODEL_RESIDENTD_ROUTE_CONTINUATION_PREPARING && route.message_id == 13u && route.message_bytes == full_bytes);
 	assert(memcmp(slot_message,full,full_bytes) == 0);
-	assert(SparkModelResidentIpcDecodeSubmission(full,full_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(SparkModelIpcDecodeSubmission(full,full_bytes,&decoded) == SPARK_STATUS_OK);
 	assert(memcmp(route.submission.lanes,decoded.lanes,2u * sizeof(lanes[0])) == 0 && route.submission.step_generation == 77u &&
 		route.submission.row_positions[1] == 91u && route.submission.token_ids[0] == 400u && runtime.client.last_submission_id == 70u);
-	assert(SparkModelResidentdDeactivateRouteLocked(&runtime,&route) == SPARK_STATUS_OK);
+	assert(ResidentdDeactivateRouteLocked(&runtime,&route) == SPARK_STATUS_OK);
 	submission.submission_id = 71u;
 	submission.step_generation = 78u;
 	lanes[0].step_generation = lanes[1].step_generation = 78u;
 	SparkModelContinuationLeaseInvalidate(&sequence_slots[7].lease);
-	assert(SparkModelResidentIpcEncodeTokenContinuation(&submission,14u,9u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelResidentdProcessTokenContinuation(&runtime,compact,compact_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(IpcEncodeTokenContinuation(&submission,14u,9u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
+	assert(ResidentdProcessTokenContinuation(&runtime,compact,compact_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(route.active == 0u && runtime.client.last_submission_id == 70u);
 	assert(SparkModelContinuationLeaseEstablish(&sequence_slots[7].lease,9u,2u,92u,60u) == SPARK_STATUS_OK);
-	assert(SparkModelResidentdProcessTokenContinuation(&runtime,compact,compact_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(ResidentdProcessTokenContinuation(&runtime,compact,compact_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(route.active == 0u);
 	pthread_mutex_destroy(&runtime.mutex);
 }
@@ -687,8 +687,8 @@ static void TestSpansRebuildTheFullContinuation(void)
 	submission.row_lane_indices = row_lanes;
 	submission.row_positions = positions;
 	submission.row_sequence_ids = sequences;
-	assert(SparkModelResidentIpcEncodeContinuation(&submission,13u,9u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelResidentIpcEncodeSpanContinuation(&submission,13u,9u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
+	assert(IpcIpcEncodeContinuation(&submission,13u,9u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
+	assert(IpcEncodeSpanContinuation(&submission,13u,9u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
 	assert(compact_bytes < full_bytes);
 	lane_rows = (uint32_t *)(compact + wire->row_lane_indices_offset);
 	lane_rows[0] = 5u;
@@ -700,7 +700,7 @@ static void TestSpansRebuildTheFullContinuation(void)
 	assert(memcmp(slot_message,full,full_bytes) == 0);
 	assert(route.submission.row_count == 7u && route.submission.row_lane_indices[4] == 1u && route.submission.row_positions[4] == 80u &&
 		route.submission.row_sequence_ids[6] == 32u && route.submission.token_ids[6] == 906u && runtime.client.last_submission_id == 70u);
-	assert(SparkModelResidentdDeactivateRouteLocked(&runtime,&route) == SPARK_STATUS_OK);
+	assert(ResidentdDeactivateRouteLocked(&runtime,&route) == SPARK_STATUS_OK);
 	pthread_mutex_destroy(&runtime.mutex);
 }
 

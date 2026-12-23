@@ -97,7 +97,7 @@ static void SparkSha256Transform(uint32_t state[8], const uint8_t block[SPARK_SH
         state[round_index] += working[round_index];
 }
 
-static void SparkSha256TransformBlocksPortability(uint32_t state[8], const uint8_t *data, size_t block_count)
+static void ShaTransformBlocksPortability(uint32_t state[8], const uint8_t *data, size_t block_count)
 {
     while (block_count != 0u) {
         SparkSha256Transform(state, data);
@@ -110,7 +110,7 @@ typedef void (*SparkSha256TransformBlocksFunction)(uint32_t state[8], const uint
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && \
     (defined(__GNUC__) || defined(__clang__))
-static SparkSha256TransformBlocksFunction g_transform_blocks = SparkSha256TransformBlocksPortability;
+static SparkSha256TransformBlocksFunction g_transform_blocks = ShaTransformBlocksPortability;
 #include <arm_neon.h>
 #if defined(__GNUC__) && !defined(__clang__)
 #define SPARK_SHA256_SHA2_TARGET __attribute__((target("arch=armv8-a+sha2")))
@@ -119,7 +119,7 @@ static SparkSha256TransformBlocksFunction g_transform_blocks = SparkSha256Transf
 #endif
 
 SPARK_SHA256_SHA2_TARGET
-static void SparkSha256TransformBlocksSha2(uint32_t state[8], const uint8_t *data, size_t block_count)
+static void ShaTransformBlocksSha(uint32_t state[8], const uint8_t *data, size_t block_count)
 {
     uint32x4_t state_save_abcd;
     uint32x4_t state_save_efgh;
@@ -167,7 +167,7 @@ static void SparkSha256TransformBlocksSha2(uint32_t state[8], const uint8_t *dat
 
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
-static int32_t SparkSha256CpuHasSha2(void)
+static int32_t ShaCpuHasSha(void)
 {
     int32_t value = 0;
     size_t value_size = sizeof(value);
@@ -178,31 +178,31 @@ static int32_t SparkSha256CpuHasSha2(void)
 #ifndef HWCAP_SHA2
 #define HWCAP_SHA2 (1u << 6)
 #endif
-static int32_t SparkSha256CpuHasSha2(void)
+static int32_t ShaCpuHasSha(void)
 {
     return (getauxval(AT_HWCAP) & (uint64_t)HWCAP_SHA2) != 0u;
 }
 #else
-static int32_t SparkSha256CpuHasSha2(void)
+static int32_t ShaCpuHasSha(void)
 {
     return 0;
 }
 #endif
 
-static SparkSha256TransformBlocksFunction SparkSha256TransformForThisCpu(void)
+static SparkSha256TransformBlocksFunction ShaTransformThisCpu(void)
 {
     static atomic_uint selected;
     uint32_t expected = 0u;
     if (atomic_compare_exchange_strong(&selected, &expected, 1u)) {
-        if (SparkSha256CpuHasSha2())
-            g_transform_blocks = SparkSha256TransformBlocksSha2;
+        if (ShaCpuHasSha())
+            g_transform_blocks = ShaTransformBlocksSha;
     }
     return g_transform_blocks;
 }
 #else
-static SparkSha256TransformBlocksFunction SparkSha256TransformForThisCpu(void)
+static SparkSha256TransformBlocksFunction ShaTransformThisCpu(void)
 {
-    return SparkSha256TransformBlocksPortability;
+    return ShaTransformBlocksPortability;
 }
 #endif
 
@@ -252,7 +252,7 @@ void SparkSha256Update(SparkSha256Context *context, const void *data, size_t dat
     }
     if (remaining_bytes >= SPARK_SHA256_BLOCK_BYTES) {
         size_t block_count = remaining_bytes / SPARK_SHA256_BLOCK_BYTES;
-        SparkSha256TransformForThisCpu()(context->state, input, block_count);
+        ShaTransformThisCpu()(context->state, input, block_count);
         input += block_count * SPARK_SHA256_BLOCK_BYTES;
         remaining_bytes -= block_count * SPARK_SHA256_BLOCK_BYTES;
     }
@@ -332,7 +332,7 @@ typedef struct SparkSha256FilePipeline {
     int32_t failure;
 } SparkSha256FilePipeline;
 
-static void *SparkSha256FilePipelineReader(void *argument)
+static void *ShaFilePipelineReader(void *argument)
 {
     SparkSha256FilePipeline *pipeline = (SparkSha256FilePipeline *)argument;
     uint64_t fill_index = 0u;
@@ -394,7 +394,7 @@ static SparkStatus SparkSha256FilePipelined(int32_t file_descriptor, SparkSha256
         if (pipeline.buffers[index] == 0)
             pipeline.failure = 1;
     }
-    if (pipeline.failure == 0 && pthread_create(&pipeline.reader_thread, 0, SparkSha256FilePipelineReader, &pipeline) == 0)
+    if (pipeline.failure == 0 && pthread_create(&pipeline.reader_thread, 0, ShaFilePipelineReader, &pipeline) == 0)
         pipeline.reader_started = 1;
     while (pipeline.reader_started != 0) {
         const uint8_t *data;
@@ -467,7 +467,7 @@ SparkStatus SparkSha256File(const char *path, char hex[SPARK_SHA256_HEX_BYTES])
     return SPARK_STATUS_OK;
 }
 
-bool SparkSha256HexIsValid(const char *hex)
+bool ShaHexIsValid(const char *hex)
 {
     uint32_t character_index;
 
@@ -490,7 +490,7 @@ static int32_t SparkSha256HexNibble(char value)
     return -1;
 }
 
-SparkStatus SparkSha256HexToDigest(const char *hex, uint8_t digest[SPARK_SHA256_DIGEST_BYTES])
+SparkStatus ShaShaHexDigest(const char *hex, uint8_t digest[SPARK_SHA256_DIGEST_BYTES])
 {
     uint8_t parsed[SPARK_SHA256_DIGEST_BYTES];
     uint32_t index;

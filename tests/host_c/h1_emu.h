@@ -120,7 +120,7 @@ static inline SparkGpuError H1EmuRmsNormSigmoidGateF32(const SparkGpuArg *a)
 			{
 				const float v = LmBf16ToFloat(in_bf16[base + i]);
 				const float g = SparkMathSigmoid(LmBf16ToFloat(gate_bf16[base + i]));
-				out_bf16[base + i] = LmFloatToBf16(SparkMathRmsNormGateOnce(v, scale, weight[i], g));
+				out_bf16[base + i] = LmFloatToBf16(MathNormGateOnce(v, scale, weight[i], g));
 			}
 		}
 	return SPARK_GPU_SUCCESS;

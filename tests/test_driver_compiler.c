@@ -115,7 +115,7 @@ int main(void)
     assert(compile_report.program_count == 1u);
     assert(compile_report.operation_count == 2u);
     assert(compile_report.unique_link_unit_count == 2u);
-    assert(SparkSha256HexIsValid(compile_report.driver_sha256));
+    assert(ShaHexIsValid(compile_report.driver_sha256));
     assert(SparkTestReadCounter(CounterPath) == 2u);
     assert(snprintf(
                gathered_link_unit_path,
@@ -247,7 +247,7 @@ int main(void)
     assert(package_report.total_program_count == 2u);
     assert(package_report.total_operation_count == 3u);
     assert(package_report.total_collected_link_unit_count == 3u);
-    assert(SparkSha256HexIsValid(package_report.package_manifest_sha256));
+    assert(ShaHexIsValid(package_report.package_manifest_sha256));
     assert(SparkTestReadCounter(CounterPath) == 3u);
     assert(access("build/test_driver_package/stages/stage_000/model_driver.so", F_OK) == 0);
     assert(access("build/test_driver_package/stages/stage_001/model_driver.so", F_OK) == 0);

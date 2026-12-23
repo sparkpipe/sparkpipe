@@ -343,7 +343,7 @@ static inline SparkStatus E55DsaAttention(E55State *s, const E55Frame *f, const 
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, E55_LOCAL_HEADS * E55_SLOT, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
-	if ( LmLatentShardAttendHeadsLaunchC(E55_PAGE_SLOTS, E55_KV_PAGE_BYTES, E55_KV_SLOT_BYTES, E55_KV_LORA, E55_ROPE, LmKvShardToAnyView(*kv_view), s->gathered, query_stride, E55_LOCAL_HEADS, E55_HEADS, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->merged_sel, E55_IDX_MERGED, E55_IDX_MERGED, E55_MLA_SCALE, s->send, partial_stride, E55_LOCAL_HEADS, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS )
+	if ( LmLatentShardAttendHeadsLaunchC(E55_PAGE_SLOTS, E55_KV_PAGE_BYTES, E55_KV_SLOT_BYTES, E55_KV_LORA, E55_ROPE, LmShardAnyView(*kv_view), s->gathered, query_stride, E55_LOCAL_HEADS, E55_HEADS, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->merged_sel, E55_IDX_MERGED, E55_IDX_MERGED, E55_MLA_SCALE, s->send, partial_stride, E55_LOCAL_HEADS, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, s->send, s->received)) != SPARK_STATUS_OK ) return status;
 	if ( LmMergeLaunchC(E55_KV_LORA, s->received, partial_stride, degree, E55_LOCAL_HEADS, s->latent, rows, stream, L->attn_sink) != SPARK_GPU_SUCCESS )

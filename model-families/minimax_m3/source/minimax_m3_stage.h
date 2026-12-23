@@ -220,7 +220,7 @@ static inline SparkStatus Mm3LaunchMoeLarge(MinimaxM3State *s, const MinimaxM3La
 		e2 = MinimaxM31Skl2_mm3_moe_nvfp4_mma_w2_m64(gx_dn, 1u, 1u, 0u, 1u, stream, L->w2, L->w2_scale, L->w2, L->w2_scale, s->moe_inter, s->moe_packed_out, s->group_row_offset, s->route_source_token, MM3_LOCAL_EXPERTS, MM3_MOE_INTER, MM3_HIDDEN, MM3_ACT_ALPHA, MM3_ACT_LIMIT);
 	}
 	if ( e1 != SPARK_GPU_SUCCESS || e2 != SPARK_GPU_SUCCESS ||
-		LmMoeLocalWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, s->shared_out, s->delta_bf16, rows, MM3_TOP_K, MM3_LOCAL_EXPERTS, MM3_HIDDEN, stream) != SPARK_GPU_SUCCESS )
+		LmWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, s->shared_out, s->delta_bf16, rows, MM3_TOP_K, MM3_LOCAL_EXPERTS, MM3_HIDDEN, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }

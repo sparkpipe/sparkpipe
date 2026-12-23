@@ -447,8 +447,8 @@ static bool qw_alloc_dense_bf(const QwCtx *ctx, const QwDenseRange *dr) {
     snprintf(ddn, sizeof(ddn), "layers.%u.ffn_down", dr->layer);
     uint16_t *bgu = (uint16_t *)calloc((size_t)2u * dr->pad * H, sizeof(uint16_t));
     bool ok = bgu != NULL;
-    ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sg, tot, H, dr->r0, dr->real, bgu);
-    ok = ok && SpR1CopyBf16Rows(ctx->ckpt, su, tot, H, dr->r0, dr->real, bgu + (size_t)dr->pad * H);
+    ok = ok && SpCopyBfRows(ctx->ckpt, sg, tot, H, dr->r0, dr->real, bgu);
+    ok = ok && SpCopyBfRows(ctx->ckpt, su, tot, H, dr->r0, dr->real, bgu + (size_t)dr->pad * H);
     ok = ok && SpEmitQuantBf16(ctx->w, dgu, bgu, 1u, 2u * dr->pad, H, c->lin_codec, false);
     QwPadSpec ps = { H, tot, dr->r0, dr->real, dr->pad, c->lin_codec };
     ok = ok && qw_alloc_col_pad(ctx->w, ctx->ckpt, sd, ddn, &ps);
@@ -573,8 +573,8 @@ static bool qw_emit_rank_head(const QwCtx *ctx) {
     char s[SP_NAME_CAP];
     snprintf(s, sizeof(s), "%sembed_tokens.weight", c->pfx);
     const char *head_src = SpFindTensor(ctx->ckpt, "lm_head.weight") != NULL ? "lm_head.weight" : s;
-    bool ok = SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, s, "embed", c->vocab, H, ctx->rank * vr, vr);
-    ok = ok && SpInk2EmitBf16RowSlice(ctx->w, ctx->ckpt, head_src, "head", c->vocab, H, ctx->rank * vr, vr);
+    bool ok = SpBfRowSlice(ctx->w, ctx->ckpt, s, "embed", c->vocab, H, ctx->rank * vr, vr);
+    ok = ok && SpBfRowSlice(ctx->w, ctx->ckpt, head_src, "head", c->vocab, H, ctx->rank * vr, vr);
     if (c->has_hc) {
         snprintf(s, sizeof(s), "%shyper_connection_mixer.hc_norm.weight", c->pfx);
         ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, "final_hc_norm", (QwF32Slice){ 0u, rw, 1.0f });
