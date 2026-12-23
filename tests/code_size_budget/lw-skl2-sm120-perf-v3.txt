@@ -1,0 +1,2 @@
++5315
+RTX 5090 SM120 wave 3 SKL2 perf kernels (48 KiB 2-CTA/SM GDN-32, 32x64 FP8 SwiGLU MMA, warm memfd KV pool, 32-CTA head rescore, GigaChat4 B=1 MLA & fused norms).

@@ -205,6 +205,7 @@ macro head_rms_emit(RND, sv, vecs, sc, desc) {
     reg u32 tid = tid_x();
     if (tid == 0) {
         stg32(param_u64(desc, 32), 0);
+        stg32(ptr_add(param_u64(desc, 32), 32, 4), 0);
         stg32(param_u64(desc, 40), 0);
     }
     ureg u64 h_in = param_u64(desc, 0);
@@ -332,35 +333,71 @@ macro head_load_hid_smem(hid_ptr, dim, tid) {
     barrier();
 }
 
-@pdl @concept(head) kernel[BLOCK, 40] head_certified_rescore_fin(blob[56, 8] desc) {
+macro head_rescore_cta(desc, s_bs, s_bc, fb, fc) {
+    ureg u32 bx_ = ctaid_x();
+    ureg u32 cnt_ = shfl_idx(ldg32_persist(param_u64(desc, 24)), 0);
+    ureg u32 dim_ = param_u32(desc, 48);
+    head_load_hid_smem(param_u64(desc, 0), dim_, tid_x());
+    ureg u64 wp_ = param_u64(desc, 8);
+    ureg u64 ip_ = param_u64(desc, 16);
+    ureg u32 prs_ = dim_ >> 1;
+    ureg u32 prs4_ = prs_ & 0xFFFFFF80;
+    for (ureg u32 sl_ = bx_ * 8 + warp_id(); sl_ < cnt_; sl_ += 256) {
+        reg u32 cand_ = ldg32_stream(ptr_add(ip_, sl_, 4));
+        reg f32 sc_ = 0.0f;
+        head_rescore_dot_warp(wp_, cand_, dim_ << 1, lane_id(), prs_, prs4_, dim_, sc_);
+        if (lane_id() == 0) {
+            argmax_tiebreak_step(sc_, cand_, fb, fc);
+        }
+    }
+    block_argmax_tiebreak_to_smem(fb, fc, s_bs, s_bc, warp_id(), lane_id());
+    if (tid_x() == 0) {
+        block_argmax_tiebreak_finish(s_bs, s_bc, fb, fc);
+    }
+}
+
+macro head_rescore_merge(desc, bx, fb, fc) {
+    ureg u64 ps_ = param_u64(desc, 56);
+    ureg u64 pc_ = param_u64(desc, 64);
+    stg32(ptr_add(ps_, bx, 4), f32_as_u32(fb));
+    stg32(ptr_add(pc_, bx, 4), fc);
+    membar_gpu();
+    if (atomg_add_u32(ptr_add(ps_, 32, 4), 1) + 1 == 32) {
+        membar_gpu();
+        fb = -3.0e38f;
+        fc = 0xFFFFFFFF;
+        for (reg u32 i_ = 0; i_ < 32; i_ += 1) {
+            reg f32 sv_ = u32_as_f32(ldg32_stream(ptr_add(ps_, i_, 4)));
+            reg u32 cv_ = ldg32_stream(ptr_add(pc_, i_, 4));
+            argmax_tiebreak_step(sv_, cv_, fb, fc);
+        }
+        stg32(param_u64(desc, 32), fc + param_u32(desc, 52));
+        stg32(param_u64(desc, 40), f32_as_u32(fb));
+        stg32(ptr_add(ps_, 32, 4), 0);
+    }
+}
+
+@pdl @concept(head) kernel[BLOCK, 40] head_certified_rescore_fin(blob[72, 8] desc) {
     shared f32 best_score[8];
     shared u32 best_cand[8];
     acqbulk();
-    reg u32 tid = tid_x();
-    ureg u32 wid = warp_id();
-    reg u32 lane = lane_id();
-    ureg u32 dim = param_u32(desc, 48);
-    head_load_hid_smem(param_u64(desc, 0), dim, tid);
+    ureg u32 bx = ctaid_x();
     ureg u32 count = shfl_idx(ldg32_persist(param_u64(desc, 24)), 0);
-    ureg u64 w_ptr = param_u64(desc, 8);
-    ureg u64 id_ptr = param_u64(desc, 16);
-    ureg u32 pairs = dim >> 1;
-    ureg u32 pairs4 = pairs & 0xFFFFFF80;
+    if (count <= 8 && bx != 0) {
+        preexit();
+        return;
+    }
     reg f32 fb = -3.0e38f;
     reg u32 fc = 0xFFFFFFFF;
-    for (ureg u32 slot = wid; slot < count; slot += 8) {
-        reg u32 cand = ldg32_stream(ptr_add(id_ptr, slot, 4));
-        reg f32 score = 0.0f;
-        head_rescore_dot_warp(w_ptr, cand, dim << 1, lane, pairs, pairs4, dim, score);
-        if (lane == 0) {
-            argmax_tiebreak_step(score, cand, fb, fc);
-        }
+    if (bx * 8 < count) {
+        head_rescore_cta(desc, best_score, best_cand, fb, fc);
     }
-    block_argmax_tiebreak_to_smem(fb, fc, best_score, best_cand, wid, lane);
-    if (tid == 0) {
-        block_argmax_tiebreak_finish(best_score, best_cand, fb, fc);
+    if (tid_x() == 0 && count <= 8) {
         stg32(param_u64(desc, 32), fc + param_u32(desc, 52));
         stg32(param_u64(desc, 40), f32_as_u32(fb));
+    }
+    if (tid_x() == 0 && count > 8) {
+        head_rescore_merge(desc, bx, fb, fc);
     }
     preexit();
 }

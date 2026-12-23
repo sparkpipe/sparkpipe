@@ -107,28 +107,26 @@ instantiate qwen_head_norm_tpl<256> as qwen_head_norm_w8;
 }
 
 macro fp8_gu_act_load(st_off, a_sm0, a_src, a_mask) {
-    unroll (q = 0..4) {
+    unroll (q = 0..2) {
         ldgsts128_z(st_off + a_sm0 + (q << 12), a_src[q], (a_mask >> q) & 1);
         a_src[q] = ptr_add(a_src[q], 128, 2);
     }
 }
 
 macro fp8_gu_wgt_load(st_off, b_sm0, b_src, b_mask, weight) {
-    unroll (q = 0..2) {
+    unroll (q = 0..4) {
         reg u32 ok = (b_mask >> q) & 1;
         ldgsts128_z(st_off + b_sm0 + (q << 12), (ok != 0) ? b_src[q] : weight, ok);
         b_src[q] = ptr_add(b_src[q], 128, 1);
     }
 }
 
-macro fp8_gu_scale(part, sg, su, acc) {
-    unroll (i = 0..4) {
-        acc[i] = pack_f32x4(
-            fma(part[i][0], sg, acc[i][0]),
-            fma(part[i][1], su, acc[i][1]),
-            fma(part[i][2], sg, acc[i][2]),
-            fma(part[i][3], su, acc[i][3]));
-    }
+macro fp8_gu_scale_pair(part, i, sg, su, acc) {
+    acc[i] = pack_f32x4(
+        fma(part[i][0], sg, acc[i][0]),
+        fma(part[i][1], su, acc[i][1]),
+        fma(part[i][2], sg, acc[i][2]),
+        fma(part[i][3], su, acc[i][3]));
 }
 
 macro fp8_gu_step(desc, st_off, kt, a_foff, acc) {
@@ -137,11 +135,14 @@ macro fp8_gu_step(desc, st_off, kt, a_foff, acc) {
     ureg u32 ffn_rows = param_u32(desc, 40);
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    reg u32 col = (ctaid_y() << 5) + (wid << 2) + (lane & 3);
-    reg u32 c0 = (col < ffn_rows) ? col : 0;
+    reg u32 col0 = (ctaid_y() << 6) + (wid << 3) + (lane & 3);
+    reg u32 c0 = (col0 < ffn_rows) ? col0 : 0;
+    reg u32 c1 = (col0 + 4 < ffn_rows) ? (col0 + 4) : 0;
     reg u32 ks = k_tiles << 2;
-    reg f32 sg = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, c0, ks), kt, 4)));
-    reg f32 su = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, ffn_rows + c0, ks), kt, 4)));
+    reg f32 sg0 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, c0, ks), kt, 4)));
+    reg f32 su0 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, ffn_rows + c0, ks), kt, 4)));
+    reg f32 sg1 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, c1, ks), kt, 4)));
+    reg f32 su1 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, ffn_rows + c1, ks), kt, 4)));
     reg u32 dmy[1];
     dmy[0] = 0;
     reg f32x4 part[4];
@@ -149,9 +150,12 @@ macro fp8_gu_step(desc, st_off, kt, a_foff, acc) {
         part[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     unroll (step = 0..4) {
-        moe_fp8_mma_step_acc(0, 4, 1, st_off, st_off + 16384, a_foff, wid << 3, step, lane, dmy, part);
+        moe_fp8_mma_step_acc(0, 2, 2, st_off, st_off + 8192, a_foff, wid << 4, step, lane, dmy, part);
     }
-    fp8_gu_scale(part, sg, su, acc);
+    unroll (i = 0..2) {
+        fp8_gu_scale_pair(part, i * 2, sg0, su0, acc);
+        fp8_gu_scale_pair(part, i * 2 + 1, sg1, su1, acc);
+    }
 }
 
 macro fp8_gu_act_init(desc, a_sm0, a_src, a_mask) {
@@ -164,8 +168,8 @@ macro fp8_gu_act_init(desc, a_sm0, a_src, a_mask) {
     reg u32 asw = (ac0 & 7) ^ (((ar0 & 1) << 2) | ((ar0 >> 1) & 3));
     a_sm0 = (ar0 << 8) + ((ac0 >> 3) << 7) + (asw << 4);
     a_mask = 0;
-    reg u32 row_base = ctaid_x() << 6;
-    unroll (q = 0..4) {
+    reg u32 row_base = ctaid_x() << 5;
+    unroll (q = 0..2) {
         reg u32 r = row_base + ar0 + (q << 4);
         reg u32 ok = (r < rows) ? 1 : 0;
         a_src[q] = ptr_add(ptr_add(act, (ok != 0) ? r : 0, k_dim << 1), ac0 << 3, 2);
@@ -181,10 +185,10 @@ macro fp8_gu_wgt_init(desc, b_sm0, b_src, b_mask) {
     reg u32 br0 = tid >> 3;
     reg u32 bc0 = tid & 7;
     reg u32 bsw = bc0 ^ (((br0 & 1) << 2) | ((br0 >> 1) & 3));
-    b_sm0 = 16384 + (br0 << 7) + (bsw << 4);
+    b_sm0 = 8192 + (br0 << 7) + (bsw << 4);
     b_mask = 0;
-    reg u32 nbase = ctaid_y() << 5;
-    unroll (q = 0..2) {
+    reg u32 nbase = ctaid_y() << 6;
+    unroll (q = 0..4) {
         reg u32 br = br0 + (q << 5);
         reg u32 col_q = nbase + (br >> 1);
         reg u32 ok_q = (col_q < ffn_rows) ? 1 : 0;
@@ -194,38 +198,44 @@ macro fp8_gu_wgt_init(desc, b_sm0, b_src, b_mask) {
     }
 }
 
+macro fp8_gu_store(desc, rr, col, pk0, pk1) {
+    ureg u32 rows_ = param_u32(desc, 32);
+    ureg u32 ffn_ = param_u32(desc, 40);
+    ureg u64 out_ = param_u64(desc, 24);
+    if ((lane_id() & 1) == 0 && col + 1 < ffn_) {
+        if (rr < rows_) {
+            stg32(ptr_add(ptr_add(out_, rr, ffn_ << 1), col, 2), pk0);
+        }
+        if (rr + 8 < rows_) {
+            stg32(ptr_add(ptr_add(out_, rr + 8, ffn_ << 1), col, 2), pk1);
+        }
+    }
+}
+
 macro fp8_gu_out(desc, row_base, nbase, acc) {
-    ureg u32 rows = param_u32(desc, 32);
-    ureg u32 ffn_rows = param_u32(desc, 40);
-    ureg u64 out_inter = param_u64(desc, 24);
     reg u32 lane = lane_id();
-    reg u32 col = nbase + (warp_id() << 2) + (lane & 3);
+    reg u32 cbase = nbase + (warp_id() << 3) + (lane & 3);
     reg u32 r0 = row_base + (lane >> 2);
-    unroll (i = 0..4) {
-        reg f32 s0 = 0.0f;
-        reg f32 s1 = 0.0f;
-        silu_exact_f32(bf16_lo(f32_to_bf16(acc[i][0])), s0);
-        silu_exact_f32(bf16_lo(f32_to_bf16(acc[i][2])), s1);
-        reg u32 b0 = f32_to_bf16(s0 * bf16_lo(f32_to_bf16(acc[i][1])));
-        reg u32 b1 = f32_to_bf16(s1 * bf16_lo(f32_to_bf16(acc[i][3])));
-        reg u32 pk0 = b0 | (shfl_xor(b0, 1) << 16);
-        reg u32 pk1 = b1 | (shfl_xor(b1, 1) << 16);
-        if ((lane & 1) == 0 && col + 1 < ffn_rows) {
-            reg u32 rr = r0 + (i << 4);
-            if (rr < rows) {
-                stg32(ptr_add(ptr_add(out_inter, rr, ffn_rows << 1), col, 2), pk0);
-            }
-            if (rr + 8 < rows) {
-                stg32(ptr_add(ptr_add(out_inter, rr + 8, ffn_rows << 1), col, 2), pk1);
-            }
+    unroll (j = 0..2) {
+        reg u32 col = cbase + (j << 2);
+        unroll (i = 0..2) {
+            reg f32 s0 = 0.0f;
+            reg f32 s1 = 0.0f;
+            silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][0])), s0);
+            silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][2])), s1);
+            reg u32 b0 = f32_to_bf16(s0 * bf16_lo(f32_to_bf16(acc[i * 2 + j][1])));
+            reg u32 b1 = f32_to_bf16(s1 * bf16_lo(f32_to_bf16(acc[i * 2 + j][3])));
+            reg u32 pk0 = b0 | (shfl_xor(b0, 1) << 16);
+            reg u32 pk1 = b1 | (shfl_xor(b1, 1) << 16);
+            fp8_gu_store(desc, r0 + (i << 4), col, pk0, pk1);
         }
     }
 }
 
 @concept(linear) @pdl kernel[256, 128] qwen_fp8_gu_mma(blob[48, 8] desc) {
     acqbulk();
-    reg u32 row_base = ctaid_x() << 6;
-    reg u32 nbase = ctaid_y() << 5;
+    reg u32 row_base = ctaid_x() << 5;
+    reg u32 nbase = ctaid_y() << 6;
     if (row_base >= param_u32(desc, 32) || nbase >= param_u32(desc, 40)) {
         preexit();
         return;
@@ -233,8 +243,8 @@ macro fp8_gu_out(desc, row_base, nbase, acc) {
     ureg u64 weight = param_u64(desc, 0);
     reg u32 a_sm0 = 0;
     reg u32 b_sm0 = 0;
-    reg u64 a_src[4];
-    reg u64 b_src[2];
+    reg u64 a_src[2];
+    reg u64 b_src[4];
     reg u32 a_mask = 0;
     reg u32 b_mask = 0;
     fp8_gu_act_init(desc, a_sm0, a_src, a_mask);

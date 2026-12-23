@@ -145,6 +145,8 @@ static inline SparkStatus Gc4RunGatedNormResAdd(const Gc4Norm *n, const uint16_t
 	return SPARK_STATUS_OK;
 }
 
+#include "gigachat4_b1_helpers.h"
+
 static inline SparkStatus Gc4GdnRecur(Gc4State *s, const Gc4Layer *L, const SparkStageRunnerStep *step, const uint16_t *qkv,
 	const uint16_t *ba, const uint32_t *kept, uint32_t commit, SparkGpuStream stream, uint32_t qkv_stride, uint16_t *replay_out)
 {
@@ -160,7 +162,7 @@ static inline SparkStatus Gc4GdnRecur(Gc4State *s, const Gc4Layer *L, const Spar
 		if ( GigaChat4Skl2_qwen_gdn_conv_prefill_2d_4_128_pdl(seqs, ct, rt, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, L->gdn_conv, s->gdn_qh, s->gdn_kh, s->gdn_val, s->gdn_qk, s->gdn_v, istride, seqs, rt == 1u ? 1u : 0u, step->sequence_row_indices) != SPARK_GPU_SUCCESS ||
 			(rt > 1u && GigaChat4Skl2_qwen_gdn_conv_window_commit_4_pdl(seqs, (s->gdn_channels + GC4_THREADS - 1u) / GC4_THREADS, 1u, 0u, 1u, stream, win, step->recurrent_index, step->sequence_row_begin, kept, qkv, s->gdn_channels, istride, seqs, step->sequence_row_indices) != SPARK_GPU_SUCCESS) ||
 			(step->positions != 0 && GigaChat4Skl2_qwen_gdn_exact_edge_pre_128_128_pdl(seqs, heads, GC4_GDN_V_DIM / LM_WARP_LANES, 0u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS) ||
-			GigaChat4Skl2_qwen_gdn_scalar_chunk_128_128_16_pdl(seqs, heads, 8u, 48128u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS ||
+			Gc4GdnChunk(s, L, step, pool, stream) != SPARK_GPU_SUCCESS ||
 			(step->positions != 0 && GigaChat4Skl2_qwen_gdn_exact_edge_post_128_128_pdl(seqs, heads, GC4_GDN_V_DIM / LM_WARP_LANES, 0u, 1u, stream, pool, (uint32_t)s->gdn_state_bytes, step->recurrent_index, step->sequence_row_begin, kept, step->positions, s->gdn_qh, s->gdn_kh, s->gdn_val, ba, L->gdn_a_log, L->gdn_dt_bias, s->gdn_mixed, s->gdn_qk / GC4_GDN_K_DIM, heads, seqs, commit, step->sequence_row_indices) != SPARK_GPU_SUCCESS) )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return SPARK_STATUS_OK;
@@ -356,14 +358,14 @@ static inline SparkStatus Gc4StepLayer(void *model, void *frame_void, uint32_t i
 	SparkStatus status;
 	(void)queue;
 	if ( index >= v->layers ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (status = Gc4RunGatedNorm(&L->in_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
+	const Gc4Norm *next_n = index + 1u < v->layers ? &s->layers[index + 1u].in_norm : &s->final_norm;
+	if ( (v->hidden > 2560u || index == 0u) && (status = Gc4RunGatedNorm(&L->in_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
 	if ( (status = (L->is_full != 0u ? Gc4FullAttn(s, f, L) : Gc4GdnAttn(s, f, L))) != SPARK_STATUS_OK ) return status;
 	if ( (status = CudaStageAllReduceSum(Gc4BaseC(s), stream, s->partial, step->rows)) != SPARK_STATUS_OK ) return status;
-	if ( (status = Gc4RunGatedNormResAdd(&L->post_attn_norm, s->partial, step->hidden_bf16, step->rows, v->hidden, stream)) != SPARK_STATUS_OK ) return status;
-	if ( (status = Gc4RunGatedNorm(&L->pre_mlp_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
+	if ( (status = Gc4PostPair(s, f, &L->post_attn_norm, &L->pre_mlp_norm, s->normed)) != SPARK_STATUS_OK ) return status;
 	if ( (status = (index < v->dense_layers ? Gc4DenseFfn(s, f, L) : Gc4MoeFfn(s, f, L))) != SPARK_STATUS_OK ) return status;
 	if ( (status = CudaStageAllReduceSum(Gc4BaseC(s), stream, s->partial, step->rows)) != SPARK_STATUS_OK ) return status;
-	if ( (status = Gc4RunGatedNormResAdd(&L->post_mlp_norm, s->partial, step->hidden_bf16, step->rows, v->hidden, stream)) != SPARK_STATUS_OK ) return status;
+	if ( (status = Gc4PostPair(s, f, &L->post_mlp_norm, next_n, v->hidden <= 2560u ? s->normed : 0)) != SPARK_STATUS_OK ) return status;
 	if ( s->tap_slab != 0 && s->tap_output[index] >= 0 )
 	{
 		uint16_t *dst = s->tap_slab + (uint64_t)step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * v->hidden;
@@ -381,7 +383,7 @@ static inline SparkStatus Gc4StepEnd(void *model, void *frame_void, SparkStatus 
 	const SparkStageRunnerStep *step = ((const Gc4Frame *)frame_void)->step;
 	SparkGpuStream stream = (SparkGpuStream)queue;
 	if ( status != SPARK_STATUS_OK ) return status;
-	if ( (status = Gc4RunGatedNorm(&s->final_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
+	if ( v->hidden > 2560u && (status = Gc4RunGatedNorm(&s->final_norm, step->hidden_bf16, s->normed, step->rows, v->hidden, GC4_NORM_GATE, stream)) != SPARK_STATUS_OK ) return status;
 	if ( SparkGpuMemcpyAsync(step->hidden_bf16, s->normed, (uint64_t)step->rows * v->hidden * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return CudaStageLaunched();

@@ -46,7 +46,8 @@ static inline SparkStatus Gc4InitCtx(
 	const uint64_t partial_stride =
 		(raw_stride + record_unit - 1u) / record_unit * record_unit;
 	const bool host_dense =
-		step->gather_context != 0u && step->gather_context <= GC4_IDX_TOPK;
+		(step->gather_context != 0u && step->gather_context <= GC4_IDX_TOPK) ||
+		(step->context != 0u && step->context <= GC4_IDX_TOPK);
 	if ( base->kv_attached == 0u || partial_stride > s->partial_stride )
 	{
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -203,6 +204,15 @@ static inline SparkStatus Gc4PrepQuery(const Gc4AttnCtx *c)
 	const uint32_t prefill_flag = c->prefill ? 1u : 0u;
 	if ( rows == 1u && !c->prefill )
 	{
+		if ( c->exact == 0u )
+		{
+			if ( GigaChat4Skl2_gc4_uk_b1(16u, lh, 1u, 0u, 1u, stream,
+					s->q, L->uk, step->positions, s->inv_freq, s->query) != SPARK_GPU_SUCCESS )
+			{
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			}
+			return SPARK_STATUS_OK;
+		}
 		if ( GigaChat4Skl2_glm52_kv_b_key_rope_b1_32(GC4_KV_LORA / 16u, lh, 1u, 0u, 1u,
 				stream, s->q, L->uk, step->positions, s->inv_freq, s->query,
 				GC4_QK_NOPE, GC4_KV_LORA, GC4_QK_DIM, 1u, 0u, 0.0f) != SPARK_GPU_SUCCESS )
@@ -439,6 +449,23 @@ static inline SparkStatus Gc4StdSelect(const Gc4AttnCtx *c, uint64_t *query_stri
 	return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus Gc4MlaDecode(const Gc4AttnCtx *c, uint64_t *query_stride)
+{
+	Gc4State *s = c->s;
+	const SparkStageRunnerStep *step = c->step;
+	if ( c->run_idx )
+	{
+		const SparkStatus st = Gc4StdSelect(c, query_stride);
+		if ( st != SPARK_STATUS_OK ) return st;
+	}
+	if ( GigaChat4Skl2_gc4_mla_b1(c->lh, 1u, 1u, 0u, 1u, c->stream,
+			c->kv_view, s->query, step->sequence_of_row, step->context_length,
+			step->positions, c->run_idx ? s->selected : 0, s->latent,
+			GC4_IDX_TOPK, GC4_MLA_SCALE) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	return SPARK_STATUS_OK;
+}
+
 static inline SparkStatus Gc4RunStd(const Gc4AttnCtx *c)
 {
 	Gc4State *s = c->s;
@@ -451,6 +478,8 @@ static inline SparkStatus Gc4RunStd(const Gc4AttnCtx *c)
 	const uint32_t *forks = step->tree != 0u ? step->fork_positions : 0;
 	const uint32_t *offs = step->tree != 0u ? step->slot_offsets : 0;
 	SparkStatus status;
+	if ( c->degree == 1u && c->rows == 1u && !c->prefill && step->tree == 0u )
+		return Gc4MlaDecode(c, &query_stride);
 	if ( c->run_idx )
 		status = Gc4StdSelect(c, &query_stride);
 	else
@@ -491,6 +520,15 @@ static inline SparkStatus Gc4OutProj(const Gc4AttnCtx *c)
 	Gc4State *s = c->s;
 	const Gc4Layer *L = c->L;
 	SparkGpuError uv_err;
+	if ( c->rows == 1u && !c->prefill && c->exact == 0u )
+	{
+		if ( GigaChat4Skl2_gc4_uv_b1(8u, c->lh, 1u, 0u, 1u, c->stream,
+				s->latent, L->uv, s->o_gate, s->value) != SPARK_GPU_SUCCESS ||
+			Gc4Linear(&L->o_proj, s->value, s->partial, c->rows, c->lh * GC4_V_DIM, c->v->hidden,
+				c->step, c->stream) != LM_LAUNCH_OK )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		return SPARK_STATUS_OK;
+	}
 	if ( c->rows == 1u && !c->prefill )
 		uv_err = GigaChat4Skl2_glm52_kv_b_value_b1_gate_32(GC4_V_DIM / 16u, c->lh, 1u, 0u, 1u, c->stream,
 			s->latent, L->uv, 0, s->value, GC4_KV_LORA, GC4_V_DIM, GC4_V_DIM, 0u, 0u);

@@ -245,14 +245,17 @@ static inline SparkGpuError slm_fused_tail(
         float *osc;
         uint32_t dim;
         uint32_t off;
+        float *ps;
+        uint32_t *pc;
     } res = {
         a->normed_bf16, a->head_weight_bf16, a->candidate_ids,
         a->candidate_count, a->output_token_id, a->output_score,
-        a->hidden_dim, a->candidate_offset
+        a->hidden_dim, a->candidate_offset,
+        v->partial_scores, v->partial_candidates
     };
-    const SparkGpuArg ra[1] = { SparkGpuArgBuf(&res, 56u, 8u) };
+    const SparkGpuArg ra[1] = { SparkGpuArgBuf(&res, 72u, 8u) };
     return HeadSkl2LaunchArgs(
-        HEADSKL2_head_certified_rescore_fin, 1u, 1u, 1u,
+        HEADSKL2_head_certified_rescore_fin, 32u, 1u, 1u,
         SPARK_LM_CTA_THREADS, 1u, (size_t)a->hidden_dim * sizeof(float),
         a->stream, ra, 1u);
 }
