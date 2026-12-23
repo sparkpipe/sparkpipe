@@ -2457,15 +2457,6 @@
       "max_line_chars": 194,
       "packed_lines": 55
     },
-    "tools/sparkpipe_pack_qwen4.h": {
-      "tokens": 8516,
-      "lines": 719,
-      "max_func_tokens": 561,
-      "max_func_lines": 52,
-      "long_lines": 0,
-      "max_line_chars": 120,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_registrar.c": {
       "tokens": 7325,
       "lines": 896,

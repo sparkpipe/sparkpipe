@@ -83,18 +83,16 @@ static bool KeyeDimsValid(const SpKeyeCfg *c)
 	if (c->qk_rope < 2u || (c->qk_rope % 2u) != 0u || c->qk_rope > 128u) {
 		return false;
 	}
-	if (c->dense_layers < c->layers) {
-		if (c->moe_inter == 0u || c->experts == 0u || c->top_k == 0u || c->top_k > c->experts) {
-			return false;
-		}
-		if (c->n_group == 0u || c->topk_group == 0u || c->topk_group > c->n_group) {
-			return false;
-		}
-		if ((c->experts % c->n_group) != 0u) {
-			return false;
-		}
+	if (c->dense_layers == c->layers) {
+		return true;
 	}
-	return true;
+	if (c->moe_inter == 0u || c->experts == 0u || c->top_k == 0u || c->top_k > c->experts) {
+		return false;
+	}
+	if (c->n_group == 0u || c->topk_group == 0u || c->topk_group > c->n_group) {
+		return false;
+	}
+	return (c->experts % c->n_group) == 0u;
 }
 
 static bool KeyeYarnValid(const SpKeyeCfg *c)
@@ -495,17 +493,11 @@ static int32_t KeyeParseCli(int32_t argc, char **argv, SpKeyeCliArgs *args)
 			return 2;
 		}
 	}
-	if (!aok || args->source_dir == 0 || args->out_dir == 0 || !SpIsSafeName(args->pack_name)) {
-		fprintf(
-			stderr,
-			"usage: sparkpipe_pack pack-keye-vl --source <dir> --out <dir>"
-			" [--tp 16] [--rank R] [--name keye_vl]\n");
-		return 2;
-	}
-	if (!KeyeValidTp(args->tp) || args->only_rank >= (int32_t)args->tp) {
-		fprintf(
-			stderr,
-			"usage: sparkpipe_pack pack-keye-vl --source <dir> --out <dir>"
+	const bool bad_io = !aok || args->source_dir == 0 || args->out_dir == 0;
+	const bool bad_cfg = !SpIsSafeName(args->pack_name) || !KeyeValidTp(args->tp) ||
+		args->only_rank >= (int32_t)args->tp;
+	if (bad_io || bad_cfg) {
+		fprintf(stderr, "usage: sparkpipe_pack pack-keye-vl --source <dir> --out <dir>"
 			" [--tp 16] [--rank R] [--name keye_vl]\n");
 		return 2;
 	}

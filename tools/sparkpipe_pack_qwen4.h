@@ -52,7 +52,15 @@ static bool qw_emit_ple_proj(const QwCtx *ctx) {
     return qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", rw, c->ple_conv, 2u });
 }
 
-static bool qw_emit_ple(const QwCtx *ctx) {
+static void qw_src(const SpQwen4Cfg *c, char *s, uint32_t l, const char *sf) {
+    snprintf(s, SP_NAME_CAP, "%slayers.%u.%s", c->pfx, l, sf);
+}
+
+static void qw_dst(char *d, uint32_t l, const char *df) {
+    snprintf(d, SPARK_NAMED_PACK_MAX_NAME_BYTES, "layers.%u.%s", l, df);
+}
+
+static bool qw_emit_ple_meta(const QwCtx *ctx) {
     static const char *const kI64[3][2] = {
         { "layer_multipliers", "ple_multipliers" },
         { "ngram_heads_vocab_sizes", "ple_vocab_sizes" },
@@ -60,12 +68,35 @@ static bool qw_emit_ple(const QwCtx *ctx) {
     };
     const SpQwen4Cfg *c = ctx->cfg;
     const uint32_t l = c->ple_layer;
-    const uint32_t spr = c->ple_shards / ctx->tp;
+    char s[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    if (c->ple_fp8) {
+        qw_src(c, s, l, "ple.ple_embedding.ngram_embedding.weight_scale");
+        qw_dst(d, l, "ple_table_scale");
+        if (!qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, 1u, 0.0f })) {
+            return false;
+        }
+    }
+    for (uint32_t k = 0u; k < 3u; ++k) {
+        snprintf(s, sizeof(s), "%slayers.%u.ple.ple_embedding.%s", c->pfx, l, kI64[k][0]);
+        qw_dst(d, l, kI64[k][1]);
+        const SpTensorMeta *tm = SpNeedTensor(ctx->ckpt, s);
+        if (!tm || tm->ndim != 1u || tm->shape[0] == 0u || tm->shape[0] > UINT32_MAX) {
+            return false;
+        }
+        if (!qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "i64", (uint32_t)tm->shape[0], 0u, 8u })) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool qw_emit_ple(const QwCtx *ctx) {
+    const SpQwen4Cfg *c = ctx->cfg;
+    const uint32_t l = c->ple_layer, spr = c->ple_shards / ctx->tp;
     if ((c->ple_shards % ctx->tp) != 0u || spr == 0u || spr > 128u || !qw_emit_ple_proj(ctx)) {
         return false;
     }
-    char s[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    char s[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     const size_t sb =
         (size_t)c->ple_shard_rows * c->ple_head_dim * (c->ple_fp8 ? sizeof(uint8_t) : sizeof(uint16_t));
     const void *chunks[128];
@@ -80,29 +111,11 @@ static bool qw_emit_ple(const QwCtx *ctx) {
         sizes[k] = sb;
     }
     uint32_t sh[2] = { spr * c->ple_shard_rows, c->ple_head_dim };
-    snprintf(d, sizeof(d), "layers.%u.ple_table", l);
+    qw_dst(d, l, "ple_table");
     if (!SpWriterAppendChunks(ctx->w, d, c->ple_fp8 ? "fp8_e4m3" : "bf16", sh, 2u, chunks, sizes, spr)) {
         return false;
     }
-    if (c->ple_fp8) {
-        snprintf(s, sizeof(s), "%slayers.%u.ple.ple_embedding.ngram_embedding.weight_scale", c->pfx, l);
-        snprintf(d, sizeof(d), "layers.%u.ple_table_scale", l);
-        if (!qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, 1u, 0.0f })) {
-            return false;
-        }
-    }
-    for (uint32_t k = 0u; k < 3u; ++k) {
-        snprintf(s, sizeof(s), "%slayers.%u.ple.ple_embedding.%s", c->pfx, l, kI64[k][0]);
-        snprintf(d, sizeof(d), "layers.%u.%s", l, kI64[k][1]);
-        const SpTensorMeta *tm = SpNeedTensor(ctx->ckpt, s);
-        if (!tm || tm->ndim != 1u || tm->shape[0] == 0u || tm->shape[0] > UINT32_MAX) {
-            return false;
-        }
-        if (!qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "i64", (uint32_t)tm->shape[0], 0u, 8u })) {
-            return false;
-        }
-    }
-    return true;
+    return qw_emit_ple_meta(ctx);
 }
 
 typedef struct {
@@ -214,23 +227,21 @@ typedef struct {
 static bool qw_fill_bf_exp(const QwCtx *ctx, uint32_t l, uint32_t e0, uint32_t le, QwBfBufs *b) {
     const SpQwen4Cfg *c = ctx->cfg;
     const size_t hb = (size_t)c->moe_inter * c->hidden * sizeof(uint16_t);
-    const size_t db = (size_t)c->hidden * c->moe_inter * sizeof(uint16_t);
     char s[SP_NAME_CAP];
     if (c->fused_experts) {
-        snprintf(s, sizeof(s), "%slayers.%u.mlp.experts.gate_up_proj", c->pfx, l);
+        qw_src(c, s, l, "mlp.experts.gate_up_proj");
         const uint8_t *rgu = qw_typed_raw(ctx->ckpt, s, SP_DTYPE_BF16, (uint64_t)c->experts * 2u * hb);
-        snprintf(s, sizeof(s), "%slayers.%u.mlp.experts.down_proj", c->pfx, l);
-        const uint8_t *rdn = qw_typed_raw(ctx->ckpt, s, SP_DTYPE_BF16, (uint64_t)c->experts * db);
+        qw_src(c, s, l, "mlp.experts.down_proj");
+        const uint8_t *rdn = qw_typed_raw(ctx->ckpt, s, SP_DTYPE_BF16, (uint64_t)c->experts * hb);
         if (!rgu || !rdn) {
             return false;
         }
         for (uint32_t i = 0u; i < le; ++i) {
             size_t ge = (size_t)(e0 + i);
             b->c1[i] = rgu + ge * (2u * hb);
-            b->c3[i] = rgu + ge * (2u * hb) + hb;
-            b->c2[i] = rdn + ge * db;
-            b->s1[i] = hb;
-            b->s2[i] = db;
+            b->c3[i] = b->c1[i] + hb;
+            b->c2[i] = rdn + ge * hb;
+            b->s1[i] = b->s2[i] = hb;
         }
         return true;
     }
@@ -240,12 +251,11 @@ static bool qw_fill_bf_exp(const QwCtx *ctx, uint32_t l, uint32_t e0, uint32_t l
         snprintf(s, sizeof(s), "%slayers.%u.mlp.experts.%u.up_proj.weight", c->pfx, l, e0 + i);
         b->c3[i] = qw_typed_raw(ctx->ckpt, s, SP_DTYPE_BF16, hb);
         snprintf(s, sizeof(s), "%slayers.%u.mlp.experts.%u.down_proj.weight", c->pfx, l, e0 + i);
-        b->c2[i] = qw_typed_raw(ctx->ckpt, s, SP_DTYPE_BF16, db);
+        b->c2[i] = qw_typed_raw(ctx->ckpt, s, SP_DTYPE_BF16, hb);
         if (!b->c1[i] || !b->c3[i] || !b->c2[i]) {
             return false;
         }
-        b->s1[i] = hb;
-        b->s2[i] = db;
+        b->s1[i] = b->s2[i] = hb;
     }
     return true;
 }
@@ -284,14 +294,12 @@ static bool qw_alloc_bf_experts(const QwCtx *ctx, uint32_t l, uint32_t e0, uint3
 
 static bool qw_alloc_moe_shared(const QwCtx *ctx, uint32_t l, uint32_t sr) {
     const SpQwen4Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
-    const uint32_t real = c->shared_inter / ctx->tp;
-    const size_t rb = (size_t)H * sizeof(uint16_t);
-    char s0[SP_NAME_CAP];
-    char s1[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s0, sizeof(s0), "%slayers.%u.mlp.shared_expert.gate_proj.weight", c->pfx, l);
-    snprintf(s1, sizeof(s1), "%slayers.%u.mlp.shared_expert.up_proj.weight", c->pfx, l);
+    const uint32_t H = c->hidden, real = c->shared_inter / ctx->tp;
+    const size_t rb = (size_t)H * sizeof(uint16_t), rsz = (size_t)real * rb;
+    const size_t zsz = (size_t)(sr - real) * rb, off = (size_t)ctx->rank * rsz;
+    char s0[SP_NAME_CAP], s1[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    qw_src(c, s0, l, "mlp.shared_expert.gate_proj.weight");
+    qw_src(c, s1, l, "mlp.shared_expert.up_proj.weight");
     const uint8_t *rg = qw_typed_raw(ctx->ckpt, s0, SP_DTYPE_BF16, (uint64_t)c->shared_inter * rb);
     const uint8_t *ru = qw_typed_raw(ctx->ckpt, s1, SP_DTYPE_BF16, (uint64_t)c->shared_inter * rb);
     if (!rg || !ru) {
@@ -302,29 +310,28 @@ static bool qw_alloc_moe_shared(const QwCtx *ctx, uint32_t l, uint32_t sr) {
         return false;
     }
     const void *chunks[4];
-    size_t sizes[4];
-    size_t nc = 0u;
-    chunks[nc] = rg + (size_t)(ctx->rank * real) * rb;
-    sizes[nc++] = (size_t)real * rb;
+    size_t sizes[4], nc = 0u;
+    chunks[nc] = rg + off;
+    sizes[nc++] = rsz;
     if (zpad) {
         chunks[nc] = zpad;
-        sizes[nc++] = (size_t)(sr - real) * rb;
+        sizes[nc++] = zsz;
     }
-    chunks[nc] = ru + (size_t)(ctx->rank * real) * rb;
-    sizes[nc++] = (size_t)real * rb;
+    chunks[nc] = ru + off;
+    sizes[nc++] = rsz;
     if (zpad) {
         chunks[nc] = zpad;
-        sizes[nc++] = (size_t)(sr - real) * rb;
+        sizes[nc++] = zsz;
     }
     uint32_t sh[2] = { 2u * sr, H };
-    snprintf(d, sizeof(d), "layers.%u.moe_shared_gate_up", l);
+    qw_dst(d, l, "moe_shared_gate_up");
     bool ok = SpWriterAppendChunks(ctx->w, d, "bf16", sh, 2u, chunks, sizes, nc);
     free(zpad);
     if (!ok) {
         return false;
     }
-    snprintf(s0, sizeof(s0), "%slayers.%u.mlp.shared_expert.down_proj.weight", c->pfx, l);
-    snprintf(d, sizeof(d), "layers.%u.moe_shared_down", l);
+    qw_src(c, s0, l, "mlp.shared_expert.down_proj.weight");
+    qw_dst(d, l, "moe_shared_down");
     QwPadSpec ps = { H, c->shared_inter, ctx->rank * real, real, sr, SPARK_WEIGHT_CODEC_BF16 };
     return qw_alloc_col_pad(ctx->w, ctx->ckpt, s0, d, &ps);
 }
@@ -363,31 +370,25 @@ static bool qw_emit_moe(const QwCtx *ctx, uint32_t l, uint32_t sr) {
 
 static bool qw_alloc_dense_gu(const QwCtx *ctx, const QwDenseRange *dr) {
     const SpQwen4Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
-    const uint32_t sc_h = (H + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-    uint8_t *wgu = (uint8_t *)calloc((size_t)2u * dr->pad * H, sizeof(uint8_t));
-    float *sgu = (float *)calloc((size_t)2u * dr->pad * sc_h, sizeof(float));
-    char sg[SP_NAME_CAP];
-    char sgs[SP_NAME_CAP];
-    char su[SP_NAME_CAP];
-    char sus[SP_NAME_CAP];
-    char dgu[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    char dgus[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    uint32_t sh_w[2] = { 2u * dr->pad, H };
-    uint32_t sh_s[2] = { 2u * dr->pad, sc_h };
-    snprintf(sg, sizeof(sg), "%slayers.%u.mlp.gate_proj.weight", c->pfx, dr->layer);
-    snprintf(sgs, sizeof(sgs), "%slayers.%u.mlp.gate_proj.weight_scale_inv", c->pfx, dr->layer);
-    snprintf(su, sizeof(su), "%slayers.%u.mlp.up_proj.weight", c->pfx, dr->layer);
-    snprintf(sus, sizeof(sus), "%slayers.%u.mlp.up_proj.weight_scale_inv", c->pfx, dr->layer);
-    snprintf(dgu, sizeof(dgu), "layers.%u.ffn_gate_up", dr->layer);
-    snprintf(dgus, sizeof(dgus), "layers.%u.ffn_gate_up.scale", dr->layer);
-    bool ok = wgu != NULL && sgu != NULL;
+    const uint32_t H = c->hidden, sc_h = (H + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+    const size_t w_half = (size_t)dr->pad * H, s_half = (size_t)dr->pad * sc_h;
+    uint8_t *wgu = (uint8_t *)calloc(2u * w_half, 1u);
+    float *sgu = (float *)calloc(2u * s_half, sizeof(float));
+    char sg[SP_NAME_CAP], sgs[SP_NAME_CAP], su[SP_NAME_CAP], sus[SP_NAME_CAP];
+    char dgu[SPARK_NAMED_PACK_MAX_NAME_BYTES], dgus[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    uint32_t sh_w[2] = { 2u * dr->pad, H }, sh_s[2] = { 2u * dr->pad, sc_h };
+    qw_src(c, sg, dr->layer, "mlp.gate_proj.weight");
+    qw_src(c, sgs, dr->layer, "mlp.gate_proj.weight_scale_inv");
+    qw_src(c, su, dr->layer, "mlp.up_proj.weight");
+    qw_src(c, sus, dr->layer, "mlp.up_proj.weight_scale_inv");
+    qw_dst(dgu, dr->layer, "ffn_gate_up");
+    qw_dst(dgus, dr->layer, "ffn_gate_up.scale");
+    bool ok = wgu && sgu;
     ok = ok && SpE55CopyFp8Slice(ctx->ckpt, sg, sgs, c->dense_inter, H, dr->r0, dr->real, 0u, H, wgu, sgu);
     ok = ok && SpE55CopyFp8Slice(ctx->ckpt, su, sus, c->dense_inter, H, dr->r0, dr->real, 0u, H,
-                                 wgu + (size_t)dr->pad * H, sgu + (size_t)dr->pad * sc_h);
-    ok = ok && SpWriterAppendEntry(ctx->w, dgu, "fp8_e4m3", sh_w, 2u, wgu, (size_t)2u * dr->pad * H, false, 0.0f);
-    ok = ok && SpWriterAppendEntry(ctx->w, dgus, "f32", sh_s, 2u, sgu, (size_t)2u * dr->pad * sc_h * sizeof(float),
-                                   false, 0.0f);
+                                 wgu + w_half, sgu + s_half);
+    ok = ok && SpWriterAppendEntry(ctx->w, dgu, "fp8_e4m3", sh_w, 2u, wgu, 2u * w_half, false, 0.0f);
+    ok = ok && SpWriterAppendEntry(ctx->w, dgus, "f32", sh_s, 2u, sgu, 2u * s_half * sizeof(float), false, 0.0f);
     free(wgu);
     free(sgu);
     return ok;
@@ -395,31 +396,27 @@ static bool qw_alloc_dense_gu(const QwCtx *ctx, const QwDenseRange *dr) {
 
 static bool qw_alloc_dense_dn(const QwCtx *ctx, const QwDenseRange *dr) {
     const SpQwen4Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
-    const uint32_t sc_p = (dr->pad + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-    const uint32_t sc_r = (dr->real + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-    uint8_t *wdn = (uint8_t *)calloc((size_t)H * dr->pad, sizeof(uint8_t));
-    uint8_t *wtmp = (uint8_t *)malloc((size_t)H * dr->real * sizeof(uint8_t));
-    float *sdn = (float *)calloc((size_t)H * sc_p, sizeof(float));
-    float *stmp = (float *)malloc((size_t)H * sc_r * sizeof(float));
-    char sd[SP_NAME_CAP];
-    char sds[SP_NAME_CAP];
-    char ddn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    char ddns[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    uint32_t sh_w[2] = { H, dr->pad };
-    uint32_t sh_s[2] = { H, sc_p };
-    snprintf(sd, sizeof(sd), "%slayers.%u.mlp.down_proj.weight", c->pfx, dr->layer);
-    snprintf(sds, sizeof(sds), "%slayers.%u.mlp.down_proj.weight_scale_inv", c->pfx, dr->layer);
-    snprintf(ddn, sizeof(ddn), "layers.%u.ffn_down", dr->layer);
-    snprintf(ddns, sizeof(ddns), "layers.%u.ffn_down.scale", dr->layer);
-    bool ok = wdn != NULL && wtmp != NULL && sdn != NULL && stmp != NULL;
-    ok = ok && SpE55CopyFp8Slice(ctx->ckpt, sd, sds, H, c->dense_inter, 0u, H, dr->r0, dr->real, wtmp, stmp);
+    const uint32_t H = c->hidden, pad = dr->pad, real = dr->real;
+    const uint32_t sc_p = (pad + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+    const uint32_t sc_r = (real + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+    const size_t w_sz = (size_t)H * pad, s_sz = (size_t)H * sc_p;
+    uint8_t *wdn = calloc(w_sz, 1u), *wtmp = malloc((size_t)H * real);
+    float *sdn = calloc(s_sz, sizeof(float)), *stmp = malloc((size_t)H * sc_r * sizeof(float));
+    char sd[SP_NAME_CAP], sds[SP_NAME_CAP];
+    char ddn[SPARK_NAMED_PACK_MAX_NAME_BYTES], ddns[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    uint32_t sh_w[2] = { H, pad }, sh_s[2] = { H, sc_p };
+    qw_src(c, sd, dr->layer, "mlp.down_proj.weight");
+    qw_src(c, sds, dr->layer, "mlp.down_proj.weight_scale_inv");
+    qw_dst(ddn, dr->layer, "ffn_down");
+    qw_dst(ddns, dr->layer, "ffn_down.scale");
+    bool ok = wdn && wtmp && sdn && stmp;
+    ok = ok && SpE55CopyFp8Slice(ctx->ckpt, sd, sds, H, c->dense_inter, 0u, H, dr->r0, real, wtmp, stmp);
     for (uint32_t r = 0u; ok && r < H; ++r) {
-        memcpy(wdn + (size_t)r * dr->pad, wtmp + (size_t)r * dr->real, (size_t)dr->real);
+        memcpy(wdn + (size_t)r * pad, wtmp + (size_t)r * real, (size_t)real);
         memcpy(sdn + (size_t)r * sc_p, stmp + (size_t)r * sc_r, (size_t)sc_r * sizeof(float));
     }
-    ok = ok && SpWriterAppendEntry(ctx->w, ddn, "fp8_e4m3", sh_w, 2u, wdn, (size_t)H * dr->pad, false, 0.0f);
-    ok = ok && SpWriterAppendEntry(ctx->w, ddns, "f32", sh_s, 2u, sdn, (size_t)H * sc_p * sizeof(float), false, 0.0f);
+    ok = ok && SpWriterAppendEntry(ctx->w, ddn, "fp8_e4m3", sh_w, 2u, wdn, w_sz, false, 0.0f);
+    ok = ok && SpWriterAppendEntry(ctx->w, ddns, "f32", sh_s, 2u, sdn, s_sz * sizeof(float), false, 0.0f);
     free(wdn);
     free(wtmp);
     free(sdn);
@@ -433,19 +430,15 @@ static bool qw_alloc_dense_fp(const QwCtx *ctx, const QwDenseRange *dr) {
 
 static bool qw_alloc_dense_bf(const QwCtx *ctx, const QwDenseRange *dr) {
     const SpQwen4Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
-    const uint32_t tot = c->dense_inter;
-    char sg[SP_NAME_CAP];
-    char su[SP_NAME_CAP];
-    char sd[SP_NAME_CAP];
-    char dgu[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    char ddn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(sg, sizeof(sg), "%slayers.%u.mlp.gate_proj.weight", c->pfx, dr->layer);
-    snprintf(su, sizeof(su), "%slayers.%u.mlp.up_proj.weight", c->pfx, dr->layer);
-    snprintf(sd, sizeof(sd), "%slayers.%u.mlp.down_proj.weight", c->pfx, dr->layer);
-    snprintf(dgu, sizeof(dgu), "layers.%u.ffn_gate_up", dr->layer);
-    snprintf(ddn, sizeof(ddn), "layers.%u.ffn_down", dr->layer);
-    uint16_t *bgu = (uint16_t *)calloc((size_t)2u * dr->pad * H, sizeof(uint16_t));
+    const uint32_t H = c->hidden, tot = c->dense_inter;
+    char sg[SP_NAME_CAP], su[SP_NAME_CAP], sd[SP_NAME_CAP];
+    char dgu[SPARK_NAMED_PACK_MAX_NAME_BYTES], ddn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    qw_src(c, sg, dr->layer, "mlp.gate_proj.weight");
+    qw_src(c, su, dr->layer, "mlp.up_proj.weight");
+    qw_src(c, sd, dr->layer, "mlp.down_proj.weight");
+    qw_dst(dgu, dr->layer, "ffn_gate_up");
+    qw_dst(ddn, dr->layer, "ffn_down");
+    uint16_t *bgu = calloc((size_t)2u * dr->pad * H, sizeof(uint16_t));
     bool ok = bgu != NULL;
     ok = ok && SpCopyBfRows(ctx->ckpt, sg, tot, H, dr->r0, dr->real, bgu);
     ok = ok && SpCopyBfRows(ctx->ckpt, su, tot, H, dr->r0, dr->real, bgu + (size_t)dr->pad * H);
@@ -456,76 +449,75 @@ static bool qw_alloc_dense_bf(const QwCtx *ctx, const QwDenseRange *dr) {
     return ok;
 }
 
+static bool qw_emit_hc_pair(const QwCtx *ctx, uint32_t l, const char *shc, const char *dhc) {
+    const SpQwen4Cfg *c = ctx->cfg;
+    const uint32_t rw = c->hc_streams * c->hidden;
+    char s[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s, sizeof(s), "%slayers.%u.%s.hc_norm.weight", c->pfx, l, shc);
+    snprintf(d, sizeof(d), "layers.%u.%snorm", l, dhc);
+    bool ok = qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, rw, 1.0f });
+    snprintf(s, sizeof(s), "%slayers.%u.%s.input_mix_weight_down.weight", c->pfx, l, shc);
+    snprintf(d, sizeof(d), "layers.%u.%sdown", l, dhc);
+    ok = ok && qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", c->hc_lowrank, rw, 2u });
+    snprintf(s, sizeof(s), "%slayers.%u.%s.input_mix_weight_up.weight", c->pfx, l, shc);
+    snprintf(d, sizeof(d), "layers.%u.%sup", l, dhc);
+    ok = ok && qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", rw, c->hc_lowrank, 2u });
+    snprintf(s, sizeof(s), "%slayers.%u.%s.block_inject_weight.weight", c->pfx, l, shc);
+    snprintf(d, sizeof(d), "layers.%u.%sinject", l, dhc);
+    return ok && qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", c->hc_streams, rw, 2u });
+}
+
 static bool qw_emit_layer_norms(const QwCtx *ctx, uint32_t l) {
     const SpQwen4Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
-    const uint32_t rw = c->hc_streams * H;
-    char s[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = true;
+    char s[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     if (!c->has_hc) {
-        snprintf(s, sizeof(s), "%slayers.%u.input_layernorm.weight", c->pfx, l);
-        snprintf(d, sizeof(d), "layers.%u.input_norm", l);
-        ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, H, 1.0f });
-        snprintf(s, sizeof(s), "%slayers.%u.post_attention_layernorm.weight", c->pfx, l);
-        snprintf(d, sizeof(d), "layers.%u.post_norm", l);
-        return ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, H, 1.0f });
+        qw_src(c, s, l, "input_layernorm.weight");
+        qw_dst(d, l, "input_norm");
+        bool ok = qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->hidden, 1.0f });
+        qw_src(c, s, l, "post_attention_layernorm.weight");
+        qw_dst(d, l, "post_norm");
+        return ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->hidden, 1.0f });
     }
-    for (uint32_t p = 0u; ok && p < 2u; ++p) {
-        const char *shc = p == 0u ? "attn_hyper_connection" : "mlp_hyper_connection";
-        const char *dhc = p == 0u ? "attn_hc_" : "mlp_hc_";
-        snprintf(s, sizeof(s), "%slayers.%u.%s.hc_norm.weight", c->pfx, l, shc);
-        snprintf(d, sizeof(d), "layers.%u.%snorm", l, dhc);
-        ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, rw, 1.0f });
-        snprintf(s, sizeof(s), "%slayers.%u.%s.input_mix_weight_down.weight", c->pfx, l, shc);
-        snprintf(d, sizeof(d), "layers.%u.%sdown", l, dhc);
-        ok = ok && qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", c->hc_lowrank, rw, 2u });
-        snprintf(s, sizeof(s), "%slayers.%u.%s.input_mix_weight_up.weight", c->pfx, l, shc);
-        snprintf(d, sizeof(d), "layers.%u.%sup", l, dhc);
-        ok = ok && qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", rw, c->hc_lowrank, 2u });
-        snprintf(s, sizeof(s), "%slayers.%u.%s.block_inject_weight.weight", c->pfx, l, shc);
-        snprintf(d, sizeof(d), "layers.%u.%sinject", l, dhc);
-        ok = ok && qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", c->hc_streams, rw, 2u });
-    }
-    return ok;
+    return qw_emit_hc_pair(ctx, l, "attn_hyper_connection", "attn_hc_") &&
+           qw_emit_hc_pair(ctx, l, "mlp_hyper_connection", "mlp_hc_");
+}
+
+static bool qw_emit_attn_indexer(const QwCtx *ctx, uint32_t l) {
+    const SpQwen4Cfg *c = ctx->cfg;
+    char s[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    qw_src(c, s, l, "self_attn.indexer.index_qk_proj.weight");
+    qw_dst(d, l, "attn_index_qk");
+    bool ok = qw_emit_raw(ctx->w, ctx->ckpt, s, d,
+                          (QwRawShape){ "bf16", (c->index_heads + 1u) * c->index_dim, c->hidden, 2u });
+    qw_src(c, s, l, "self_attn.indexer.q_layernorm.weight");
+    qw_dst(d, l, "attn_index_q_norm");
+    ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->index_dim, 1.0f });
+    qw_src(c, s, l, "self_attn.indexer.k_layernorm.weight");
+    qw_dst(d, l, "attn_index_k_norm");
+    return ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->index_dim, 1.0f });
 }
 
 static bool qw_emit_full_attn(const QwCtx *ctx, uint32_t l) {
     const SpQwen4Cfg *c = ctx->cfg;
-    const uint32_t H = c->hidden;
-    const uint32_t qw = c->heads * c->head_dim;
-    const uint32_t ql = qw / ctx->tp;
-    char s[SP_NAME_CAP];
-    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    const uint32_t H = c->hidden, qw = c->heads * c->head_dim, ql = qw / ctx->tp;
+    char s[SP_NAME_CAP], d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     bool ok = qw_emit_qkv(ctx, l);
-    snprintf(d, sizeof(d), "layers.%u.attn_out", l);
+    qw_dst(d, l, "attn_out");
     if (c->is_fp8) {
-        snprintf(s, sizeof(s), "%slayers.%u.self_attn.o_proj", c->pfx, l);
+        qw_src(c, s, l, "self_attn.o_proj");
         ok = ok && SpE55EmitFp8(ctx->w, ctx->ckpt, s, d, H, qw, 0u, H, ctx->rank * ql, ql);
     } else {
-        snprintf(s, sizeof(s), "%slayers.%u.self_attn.o_proj.weight", c->pfx, l);
+        qw_src(c, s, l, "self_attn.o_proj.weight");
         QwPadSpec ps = { H, qw, ctx->rank * ql, ql, ql, c->has_moe ? SPARK_WEIGHT_CODEC_BF16 : c->lin_codec };
         ok = ok && qw_alloc_col_pad(ctx->w, ctx->ckpt, s, d, &ps);
     }
-    snprintf(s, sizeof(s), "%slayers.%u.self_attn.q_norm.weight", c->pfx, l);
-    snprintf(d, sizeof(d), "layers.%u.attn_q_norm", l);
+    qw_src(c, s, l, "self_attn.q_norm.weight");
+    qw_dst(d, l, "attn_q_norm");
     ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->head_dim, 1.0f });
-    snprintf(s, sizeof(s), "%slayers.%u.self_attn.k_norm.weight", c->pfx, l);
-    snprintf(d, sizeof(d), "layers.%u.attn_k_norm", l);
+    qw_src(c, s, l, "self_attn.k_norm.weight");
+    qw_dst(d, l, "attn_k_norm");
     ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->head_dim, 1.0f });
-    if (ok && c->has_indexer) {
-        snprintf(s, sizeof(s), "%slayers.%u.self_attn.indexer.index_qk_proj.weight", c->pfx, l);
-        snprintf(d, sizeof(d), "layers.%u.attn_index_qk", l);
-        ok = ok &&
-             qw_emit_raw(ctx->w, ctx->ckpt, s, d, (QwRawShape){ "bf16", (c->index_heads + 1u) * c->index_dim, H, 2u });
-        snprintf(s, sizeof(s), "%slayers.%u.self_attn.indexer.q_layernorm.weight", c->pfx, l);
-        snprintf(d, sizeof(d), "layers.%u.attn_index_q_norm", l);
-        ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->index_dim, 1.0f });
-        snprintf(s, sizeof(s), "%slayers.%u.self_attn.indexer.k_layernorm.weight", c->pfx, l);
-        snprintf(d, sizeof(d), "layers.%u.attn_index_k_norm", l);
-        ok = ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, d, (QwF32Slice){ 0u, c->index_dim, 1.0f });
-    }
-    return ok;
+    return ok && (!c->has_indexer || qw_emit_attn_indexer(ctx, l));
 }
 
 static const char *qw_codec_label(const SpQwen4Cfg *c) {
@@ -587,23 +579,47 @@ static bool qw_emit_rank_head(const QwCtx *ctx) {
     return ok && qw_alloc_f32(ctx->w, ctx->ckpt, s, "head_norm", (QwF32Slice){ 0u, H, 1.0f });
 }
 
+static QwDenseRange qw_dense_range(const SpQwen4Cfg *c, uint32_t tp, uint32_t rank) {
+    if (c->has_moe) {
+        return (QwDenseRange){ 0u, 0u, 0u, 0u };
+    }
+    const uint32_t blks = c->dense_inter / SP_FP8_E4M3_GROUP;
+    const uint32_t pad = ((blks + tp - 1u) / tp) * SP_FP8_E4M3_GROUP;
+    const uint32_t rem = blks % tp;
+    const uint32_t b0 = rank * (blks / tp) + (rank < rem ? rank : rem);
+    const uint32_t bn = (blks / tp) + (rank < rem ? 1u : 0u);
+    return (QwDenseRange){ 0u, b0 * SP_FP8_E4M3_GROUP, bn * SP_FP8_E4M3_GROUP, pad };
+}
+
+static bool qw_emit_layer(const QwCtx *ctx, uint32_t l, uint32_t sr, QwDenseRange dr) {
+    const SpQwen4Cfg *c = ctx->cfg;
+    bool ok = qw_emit_layer_norms(ctx, l);
+    if (ok && c->has_ple && l == c->ple_layer) {
+        ok = qw_emit_ple(ctx);
+    }
+    if (ok) {
+        ok = (l % c->full_period) == c->full_phase ? qw_emit_full_attn(ctx, l) : qw_emit_gdn(ctx, l);
+    }
+    if (!ok) {
+        return false;
+    }
+    if (c->has_moe) {
+        return qw_emit_moe(ctx, l, sr);
+    }
+    dr.layer = l;
+    return c->is_fp8 ? qw_alloc_dense_fp(ctx, &dr) : qw_alloc_dense_bf(ctx, &dr);
+}
+
 static bool qw_pack_rank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const QwCli *cli, uint32_t rank) {
     SpRankWriter w;
     char cfg[1024];
     const uint32_t sr = c->has_moe ? (((c->shared_inter / cli->tp + 31u) / 32u) * 32u) : 0u;
-    const uint32_t blks = c->has_moe ? 0u : (c->dense_inter / SP_FP8_E4M3_GROUP);
-    const uint32_t ffn_pad = c->has_moe ? 0u : (((blks + cli->tp - 1u) / cli->tp) * SP_FP8_E4M3_GROUP);
-    const uint32_t rem = c->has_moe ? 0u : (blks % cli->tp);
-    const uint32_t ffn_b0 = rank * (blks / cli->tp) + (rank < rem ? rank : rem);
-    const uint32_t ffn_r0 = c->has_moe ? 0u : (ffn_b0 * SP_FP8_E4M3_GROUP);
-    const uint32_t ffn_bn = (blks / cli->tp) + (rank < rem ? 1u : 0u);
-    const uint32_t ffn_real = c->has_moe ? 0u : (ffn_bn * SP_FP8_E4M3_GROUP);
+    const QwDenseRange dr = qw_dense_range(c, cli->tp, rank);
     memset(&w, 0, sizeof(w));
     w.rank = rank;
     snprintf(w.final_path, sizeof(w.final_path), "%s/%s.tp%u.rank%02u.pack", cli->out_dir, cli->pack_name, cli->tp,
              rank);
-    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.tp%u.rank%02u.pack.payload", cli->out_dir, cli->pack_name,
-             cli->tp, rank);
+    snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
     w.payload_fp = fopen(w.payload_path, "wb");
     if (!w.payload_fp) {
         return false;
@@ -611,21 +627,9 @@ static bool qw_pack_rank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const Qw
     QwCtx ctx = { &w, ckpt, c, rank, cli->tp };
     bool ok = qw_emit_rank_head(&ctx);
     for (uint32_t l = 0u; ok && l < c->layers; ++l) {
-        ok = qw_emit_layer_norms(&ctx, l);
-        if (ok && c->has_ple && l == c->ple_layer) {
-            ok = qw_emit_ple(&ctx);
-        }
-        if (ok) {
-            ok = (l % c->full_period) == c->full_phase ? qw_emit_full_attn(&ctx, l) : qw_emit_gdn(&ctx, l);
-        }
-        if (ok && c->has_moe) {
-            ok = qw_emit_moe(&ctx, l, sr);
-        } else if (ok) {
-            QwDenseRange dr = { l, ffn_r0, ffn_real, ffn_pad };
-            ok = c->is_fp8 ? qw_alloc_dense_fp(&ctx, &dr) : qw_alloc_dense_bf(&ctx, &dr);
-        }
+        ok = qw_emit_layer(&ctx, l, sr, dr);
     }
-    qw_format_cfg_json(&ctx, sr, ffn_pad, cfg, sizeof(cfg));
+    qw_format_cfg_json(&ctx, sr, dr.pad, cfg, sizeof(cfg));
     if (ok) {
         const char *cn = qw_codec_label(c);
         ok = SpWriterFinalizeJson(&w, cfg, cn);
