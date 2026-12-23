@@ -373,3 +373,50 @@ SparkStatus SparkOpsAffineNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spa
 	return SparkOpsLaunch(ops,queue,SPARK_OPS_RMSNORM_AFFINE,params->rows,1u,1u,
 		IndexerThreads(params->dimension,1024u),params,sizeof(*params),b,4u);
 }
+
+static uint32_t IndexerWindowOk(SparkTensor kv, SparkTensor score, SparkTensor ape, SparkTensor state,
+	const SparkTensor *row_map, SparkTensor pooled, const SparkCompressParams *p)
+{
+	const uint32_t coff = p->overlap != 0u ? 2u : 1u;
+	const uint32_t need_st = p->overlap != 0u ? 9u : 3u;
+	if ( p->rows == 0u || p->width == 0u || p->sequences == 0u || p->ratio < 2u )
+		return 0u;
+	if ( p->state_stride < need_st * p->width || state.bytes < (uint64_t)p->state_stride * 4u )
+		return 0u;
+	if ( ape.bytes < (uint64_t)p->ratio * coff * p->width * 4u )
+		return 0u;
+	if ( row_map != 0 )
+		return 1u;
+	const uint64_t fbytes = (uint64_t)p->rows * coff * p->width * 4u;
+	return kv.bytes >= fbytes && score.bytes >= fbytes && pooled.bytes >= (uint64_t)p->rows * p->width * 2u;
+}
+
+SparkStatus SparkOpsKvCompressWindow(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor kv, SparkTensor score,
+	SparkTensor ape, SparkTensor state, const SparkOpsSequences *sequences, SparkTensor positions,
+	const SparkTensor *row_map, SparkTensor pooled, const SparkCompressParams *params)
+{
+	SparkCompressParams launch = *params;
+	if ( sequences == 0 || params->sequences != sequences->sequences ||
+		IndexerWindowOk(kv,score,ape,state,row_map,pooled,params) == 0u )
+		return IndexerRefuse("kv_compress_window","valid window compression parameters and buffers");
+	launch.mapped = row_map != 0 ? 1u : 0u;
+	const SparkDeviceBinding b[9] = {
+		IndexerBind(kv,SPARK_DEVICE_BIND_READ), IndexerBind(score,SPARK_DEVICE_BIND_READ),
+		IndexerBind(ape,SPARK_DEVICE_BIND_READ), IndexerBind(state,SPARK_DEVICE_BIND_READ | SPARK_DEVICE_BIND_WRITE),
+		IndexerBind(positions,SPARK_DEVICE_BIND_READ), IndexerBind(sequences->row_begin,SPARK_DEVICE_BIND_READ),
+		IndexerBind(sequences->state_index,SPARK_DEVICE_BIND_READ),
+		IndexerBind(row_map != 0 ? *row_map : positions,SPARK_DEVICE_BIND_READ),
+		IndexerBind(row_map == 0 ? pooled : kv,row_map == 0 ? SPARK_DEVICE_BIND_WRITE : SPARK_DEVICE_BIND_READ)
+	};
+	return SparkOpsLaunch(ops,queue,SPARK_OPS_KV_COMPRESS_WINDOW,(params->width + 255u) / 256u,
+		params->sequences,1u,256u,&launch,sizeof(launch),b,9u);
+}
+
+SparkStatus SparkOpsHadamard128(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor data, uint64_t rows)
+{
+	const SparkScaleParams p = { .count = rows, .scale = 0.08838834764831845f, .multiply = 0.0f };
+	if ( rows == 0u || rows > UINT32_MAX || data.bytes < rows * 128u * 2u )
+		return IndexerRefuse("hadamard_128","positive rows and valid bf16 buffer");
+	const SparkDeviceBinding b[1] = { IndexerBind(data,SPARK_DEVICE_BIND_READ | SPARK_DEVICE_BIND_WRITE) };
+	return SparkOpsLaunch(ops,queue,SPARK_OPS_HADAMARD_128,(uint32_t)rows,1u,1u,128u,&p,sizeof(p),b,1u);
+}

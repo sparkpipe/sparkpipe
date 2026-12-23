@@ -1526,3 +1526,82 @@ kernel void spark_pos_head_scale(constant SparkPosHeadScaleParams &p [[buffer(0)
 	for ( uint i = tid; i < D; i += group_size.x )
 		base[i] = SparkMathFloatToBf16(SparkMathBf16ToFloat(base[i]) * fac);
 }
+static inline void SparkOnlinePoolStep(uint k, float v, float s, thread float &m, thread float &l, thread float &num)
+{
+	if ( k == 0u ) { m = s; l = 1.0f; num = v; return; }
+	const float mn = fmax(m, s), a = exp(m - mn), b = exp(s - mn);
+	num = fma(num, a, v * b); l = fma(l, a, b); m = mn;
+}
+kernel void spark_kv_compress_window(constant SparkCompressParams &p [[buffer(0)]], device const float *kv [[buffer(1)]],
+	device const float *score [[buffer(2)]], device const float *ape [[buffer(3)]], device float *state [[buffer(4)]],
+	device const uint *positions [[buffer(5)]], device const uint *row_begin [[buffer(6)]],
+	device const uint *state_index [[buffer(7)]], device const uint *row_map [[buffer(8)]], device ushort *pooled [[buffer(9)]],
+	uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]])
+{
+	const uint c = group.x * group_size.x + tid, lane = group.y, D = p.width, R = p.ratio;
+	if ( c >= D || lane >= p.sequences ) return;
+	const uint begin = row_begin[lane], end = row_begin[lane + 1u];
+	if ( begin >= end ) return;
+	device float *st = state + (ulong)state_index[lane] * p.state_stride;
+	if ( p.overlap == 0u )
+	{
+		float m = st[c], l = st[D + c], num = st[2u * D + c];
+		for ( uint idx = begin; idx < end; idx++ )
+		{
+			const uint row = p.mapped != 0u ? row_map[idx] : idx, pos = positions[row], k = pos % R;
+			const ulong at = (ulong)row * D + c;
+			SparkOnlinePoolStep(k, kv[at], score[at] + ape[(ulong)k * D + c], m, l, num);
+			if ( k + 1u == R && p.mapped == 0u ) pooled[at] = SparkMathFloatToBf16(num / l);
+		}
+		if ( p.commit != 0u ) { st[c] = m; st[D + c] = l; st[2u * D + c] = num; }
+		return;
+	}
+	float pm = st[c], pl = st[D + c], pnum = st[2u * D + c];
+	float c0m = st[3u * D + c], c0l = st[4u * D + c], c0num = st[5u * D + c];
+	float c1m = st[6u * D + c], c1l = st[7u * D + c], c1num = st[8u * D + c];
+	for ( uint idx = begin; idx < end; idx++ )
+	{
+		const uint row = p.mapped != 0u ? row_map[idx] : idx, pos = positions[row], k = pos % R;
+		if ( pos == 0u ) { pm = -INFINITY; pl = 0.0f; pnum = 0.0f; }
+		const ulong rb = (ulong)row * 2u * D, ab = (ulong)k * 2u * D;
+		SparkOnlinePoolStep(k, kv[rb + c], score[rb + c] + ape[ab + c], c0m, c0l, c0num);
+		SparkOnlinePoolStep(k, kv[rb + D + c], score[rb + D + c] + ape[ab + D + c], c1m, c1l, c1num);
+		if ( k + 1u == R )
+		{
+			if ( p.mapped == 0u )
+			{
+				float out = c1num / c1l;
+				if ( pl > 0.0f )
+				{
+					const float tm = fmax(pm, c1m), pa = exp(pm - tm), ca = exp(c1m - tm);
+					out = (pnum * pa + c1num * ca) / (pl * pa + c1l * ca);
+				}
+				pooled[(ulong)row * D + c] = SparkMathFloatToBf16(out);
+			}
+			pm = c0m; pl = c0l; pnum = c0num;
+		}
+	}
+	if ( p.commit != 0u )
+	{
+		st[c] = pm; st[D + c] = pl; st[2u * D + c] = pnum;
+		st[3u * D + c] = c0m; st[4u * D + c] = c0l; st[5u * D + c] = c0num;
+		st[6u * D + c] = c1m; st[7u * D + c] = c1l; st[8u * D + c] = c1num;
+	}
+}
+kernel void spark_hadamard_128(constant SparkScaleParams &p [[buffer(0)]], device ushort *data [[buffer(1)]],
+	uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]])
+{
+	threadgroup float buf[128];
+	if ( (ulong)row >= p.count || tid >= 128u ) return;
+	const ulong at = (ulong)row * 128u + tid;
+	buf[tid] = SparkMathBf16ToFloat(data[at]);
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	for ( uint s = 1u; s < 128u; s <<= 1u )
+	{
+		const float a = buf[tid], b = buf[tid ^ s];
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+		buf[tid] = (tid & s) == 0u ? (a + b) : (b - a);
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+	}
+	data[at] = SparkMathFloatToBf16(buf[tid] * p.scale);
+}
