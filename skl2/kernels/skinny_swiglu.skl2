@@ -1,8 +1,109 @@
 import "stdlib/math.skl2";
 import "stdlib/mma.skl2";
 import "linear.skl2";
+import "moe_nvfp_b1.skl2";
 
-@pdl @concept(linear) kernel[BLOCK256, 64] std_linear_swiglu_bf16(
+macro fp8_b1_chunk(w_row, sc_row, act_p, c, acc) {
+    reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c, 16));
+    reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sc_row, c >> 3, 4)));
+    fp8_half(acc, sc_, wv_, ptr_add(act_p, c << 1, 16));
+}
+
+@pdl @concept(linear) template kernel[BLOCK256, 40] std_linear_b1_tpl<IS_FP8>(
+    global u8* weight, global u16* act, global u16* out_bf16, global f32* out_f32,
+    global u8* scale_data, global f32* scale_global, global u32* skip_seq,
+    global u32* skip_ctx, global u32* skip_pos, u32 skip_max, u32 rows,
+    u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off, u32 sc_row_stride
+) {
+    acqbulk();
+    reg u32 do_skip = 0;
+    skinny_should_skip(skip_seq, skip_ctx, skip_pos, skip_max, rows, do_skip);
+    reg u32 col = (ctaid_x() << 3) + warp_id();
+    if (do_skip != 0 || col >= out_dim || rows == 0) {
+        preexit();
+        return;
+    }
+    reg f32 acc = 0.0f;
+    if constexpr (IS_FP8 == 0) {
+        ureg u32 chunks = in_dim >> 5;
+        reg u64 w_row = ptr_add(weight, col, chunks << 4);
+        reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride);
+        for (reg u32 c = lane_id(); c < chunks; c += 32) {
+            moe_nvfp_chunk(w_row, sc_row, act, c, acc);
+        }
+    } else {
+        ureg u32 chunks = in_dim >> 4;
+        reg u64 w_row = ptr_add(weight, col, chunks << 4);
+        reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride << 2);
+        for (reg u32 c = lane_id(); c < chunks; c += 32) {
+            fp8_b1_chunk(w_row, sc_row, act, c, acc);
+        }
+    }
+    warp_sum_down(acc);
+    if (lane_id() == 0) {
+        if constexpr (IS_FP8 == 0) {
+            acc = acc * u32_as_f32(ldg32_persist(scale_global));
+        }
+        if ((out_f32[0] | out_f32[1]) != 0) {
+            stg32(ptr_add(out_f32, out_col_off + col, 4), f32_as_u32(acc));
+        } else {
+            stg16(ptr_add(out_bf16, out_col_off + col, 2), f32_to_bf16(acc));
+        }
+    }
+    preexit();
+}
+
+instantiate std_linear_b1_tpl<0> as std_linear_nvfp_b1;
+instantiate std_linear_b1_tpl<1> as std_linear_fp8_b1;
+
+@pdl @concept(linear) template kernel[BLOCK256, 40] std_linear_swiglu_q_tpl<IS_FP8>(
+    blob[48, 8] desc
+) {
+    acqbulk();
+    reg u32 col0 = (ctaid_x() << 3) + warp_id();
+    ureg u32 ffn_rows = param_u32(desc, 44);
+    if (col0 >= ffn_rows) {
+        preexit();
+        return;
+    }
+    ureg u32 in_dim = param_u32(desc, 40);
+    ureg u32 chunks = in_dim >> ((IS_FP8 == 0) ? 5 : 4);
+    ureg u32 sc_str = in_dim >> ((IS_FP8 == 0) ? 4 : 7);
+    ureg u64 wp0 = param_u64(desc, 0);
+    ureg u64 sp0 = param_u64(desc, 8);
+    reg u64 wp[2];
+    reg u64 sp[2];
+    wp[0] = ptr_add(wp0, col0 * chunks, 16);
+    wp[1] = ptr_add(wp0, (ffn_rows + col0) * chunks, 16);
+    sp[0] = ptr_add(sp0, col0 * sc_str, (IS_FP8 == 0) ? 1 : 4);
+    sp[1] = ptr_add(sp0, (ffn_rows + col0) * sc_str, (IS_FP8 == 0) ? 1 : 4);
+    reg f32 gu[2];
+    gu[0] = 0.0f;
+    gu[1] = 0.0f;
+    if constexpr (IS_FP8 == 0) {
+        moe_nvfp_pair(wp, sp, param_u64(desc, 24), chunks, gu);
+    } else {
+        fp8_pair_loop(wp, sp, param_u64(desc, 24), chunks, gu);
+    }
+    warp_sum_down(gu[0]);
+    warp_sum_down(gu[1]);
+    if (lane_id() == 0) {
+        reg u32 col = (ctaid_x() << 3) + warp_id();
+        reg f32 gs = 1.0f;
+        if constexpr (IS_FP8 == 0) {
+            gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
+        }
+        reg f32 sv = 0.0f;
+        silu_exact_f32(bf16_lo(f32_to_bf16(gu[0] * gs)), sv);
+        stg16(ptr_add(param_u64(desc, 32), col, 2), f32_to_bf16(sv * bf16_lo(f32_to_bf16(gu[1] * gs))));
+    }
+    preexit();
+}
+
+instantiate std_linear_swiglu_q_tpl<0> as std_linear_swiglu_nvfp;
+instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
+
+@pdl @concept(linear) kernel[BLOCK256, 40] std_linear_swiglu_bf16(
     global u8* weight, global u16* act, global u16* out_bf16,
     u32 in_dim, u32 ffn_rows
 ) {
@@ -15,7 +116,7 @@ import "linear.skl2";
         reg u32 chunks = in_dim >> 3;
         reg u64 wg = ptr_add(weight, col, chunks << 4);
         reg u64 wu = ptr_add(weight, ffn_rows + col, chunks << 4);
-        pipeline(3) for (reg u32 c = lane; c < chunks; c += 32) {
+        for (reg u32 c = lane; c < chunks; c += 32) {
             reg u32x4 av = ldg128_persist(ptr_add(act, c, 16));
             reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
             reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));

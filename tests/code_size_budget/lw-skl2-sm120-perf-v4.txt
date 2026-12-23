@@ -1,0 +1,2 @@
++3567
+RTX 5090 SM120 wave 4 SKL2 perf kernels (REGS=40 48-warp/SM 100% occupancy NVFP4/FP8/BF16 B=1 GEMV, fused NVFP4/FP8 SwiGLU, REGS=40 head_certified_score_max, prenormed head fusion, GigaChat4 split-K shared SwiGLU & ldg256 gated norm, Raon1 REGS=48 MXFP8 MoE).

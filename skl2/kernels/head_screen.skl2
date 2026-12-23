@@ -173,7 +173,8 @@ macro head_ord_decode(ord_u, out_f) {
     out_f = u32_as_f32(ord_u ^ (((ord_u >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
 }
 
-macro head_rms_emit(RND, sv, vecs, sc, desc) {
+macro head_rms_emit(RND, sv, sc, desc, do_norm) {
+    ureg u32 vecs = param_u32(desc, 48) >> 3;
     ureg u64 w_ptr = param_u64(desc, 8);
     ureg u64 o_ptr = param_u64(desc, 16);
     ureg u64 h_ptr = param_u64(desc, 24);
@@ -182,8 +183,10 @@ macro head_rms_emit(RND, sv, vecs, sc, desc) {
     unroll (p = 0..4) {
         reg u32 v = tid + (p << 8);
         if (v < vecs) {
-            bf16x8_scale_weight(1, RND, 0, sv[p], w_ptr, v, sc);
-            stg128(ptr_add(o_ptr, v, 16), sv[p]);
+            if (do_norm != 0) {
+                bf16x8_scale_weight(1, RND, 0, sv[p], w_ptr, v, sc);
+                stg128(ptr_add(o_ptr, v, 16), sv[p]);
+            }
             reg f32 gsq = 0.0f;
             bf16x8_sumsq(sv[p], gsq);
             gsq = gsq + shfl_down(gsq, 2);
@@ -209,6 +212,8 @@ macro head_rms_emit(RND, sv, vecs, sc, desc) {
         stg32(param_u64(desc, 40), 0);
     }
     ureg u64 h_in = param_u64(desc, 0);
+    ureg u64 w_ptr = param_u64(desc, 8);
+    ureg u32 do_norm = ((w_ptr[0] | w_ptr[1]) != 0) ? 1 : 0;
     ureg u32 dim = param_u32(desc, 48);
     ureg u32 vecs = dim >> 3;
     reg u32x4 sv[4];
@@ -218,45 +223,99 @@ macro head_rms_emit(RND, sv, vecs, sc, desc) {
         reg u32 v = tid + (p << 8);
         if (v < vecs) {
             sv[p] = ldg128_stream(ptr_add(h_in, v, 16));
-            bf16x8_sumsq(sv[p], sq);
+            if (do_norm != 0) {
+                bf16x8_sumsq(sv[p], sq);
+            }
         }
     }
-    reg f32 ws = warp_sum(sq);
-    if (lane_id() == 0) {
-        sts32(red, warp_id(), ws);
+    reg f32 sc = 1.0f;
+    if (do_norm != 0) {
+        reg f32 ws = warp_sum(sq);
+        if (lane_id() == 0) {
+            sts32(red, warp_id(), ws);
+        }
+        barrier();
+        reg f32 tot = 0.0f;
+        unroll (w = 0..8) {
+            tot = tot + lds32(red, w);
+        }
+        rsqrt_exact_div(tot, u32_to_f32(dim), u32_as_f32(param_u32(desc, 52)), sc);
     }
-    barrier();
-    reg f32 tot = 0.0f;
-    unroll (w = 0..8) {
-        tot = tot + lds32(red, w);
-    }
-    reg f32 sc = 0.0f;
-    rsqrt_exact_div(tot, u32_to_f32(dim), u32_as_f32(param_u32(desc, 52)), sc);
-    head_rms_emit(RND, sv, vecs, sc, desc);
+    head_rms_emit(RND, sv, sc, desc, do_norm);
     preexit();
 }
 
 instantiate head_certified_rms_norm_t<0> as head_certified_rms_norm;
 instantiate head_certified_rms_norm_t<1> as head_certified_rms_norm_rnd;
 
-macro head_score_body(desc, neuron, lane, acc, bnd) {
-    head_fp8_score_loop(
-        0, param_u64(desc, 0), param_u64(desc, 8), param_u64(desc, 16),
-        param_u64(desc, 24), param_u64(desc, 32), param_u32(desc, 68),
-        0, 1, neuron, lane, acc, bnd);
+macro head_score_tile(desc, pr, sr, cr, acc) {
+    reg u32 lane_ = lane_id();
+    ureg u32 nt_ = param_u32(desc, 68) >> 9;
+    ureg u64 hid_ = param_u64(desc, 0);
+    ureg u64 hnm_ = param_u64(desc, 32);
+    for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
+        reg u32 tidx_ = (tile_ << 5) + lane_;
+        reg u32x4 sv_ = ldg128_stream(ptr_add(pr, tidx_, 16));
+        reg u32 grp_ = (tile_ << 4) + (lane_ >> 1);
+        reg f32 sc_ = 0.0f;
+        reg f32 cn_ = 0.0f;
+        if ((lane_ & 1) == 0) {
+            sc_ = u32_as_f32(ldg32_stream(ptr_add(sr, grp_, 4)));
+            cn_ = u32_as_f32(ldg32_stream(ptr_add(cr, grp_, 4)));
+        }
+        sc_ = shfl_idx(sc_, lane_ & 30);
+        reg u32x4 hv_ = ldg128_persist(ptr_add(hid_, tidx_ << 1, 16));
+        head_fp8_dot4(sv_[0], hv_[0], hv_[1], sc_, acc[0]);
+        head_fp8_dot4(sv_[1], hv_[2], hv_[3], sc_, acc[0]);
+        hv_ = ldg128_persist(ptr_add(hid_, (tidx_ << 1) + 1, 16));
+        head_fp8_dot4(sv_[2], hv_[0], hv_[1], sc_, acc[0]);
+        head_fp8_dot4(sv_[3], hv_[2], hv_[3], sc_, acc[0]);
+        if ((lane_ & 1) == 0) {
+            acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(hnm_, grp_, 4))), cn_, acc[1]);
+        }
+    }
 }
 
-macro head_score_commit(desc, neuron, acc, bnd, out_ord) {
+macro head_score_tail(desc, pr, sr, cr, acc) {
+    ureg u32 dim_ = param_u32(desc, 68);
+    if ((dim_ & 256) != 0) {
+        reg u32 lane_ = lane_id();
+        ureg u32 nt_ = dim_ >> 9;
+        reg u32 grp_ = (nt_ << 4) + (lane_ >> 2);
+        reg u32 hidx_ = (nt_ << 6) + lane_;
+        reg f32 sc_ = u32_as_f32(ldg32_stream(ptr_add(sr, grp_, 4)));
+        reg f32 cn_ = u32_as_f32(ldg32_stream(ptr_add(cr, grp_, 4)));
+        reg u32x2 sh_ = ldg64_stream(ptr_add(pr, hidx_, 8));
+        reg u32x4 hv_ = ldg128_persist(ptr_add(param_u64(desc, 0), hidx_, 16));
+        head_fp8_dot4(sh_[0], hv_[0], hv_[1], sc_, acc[0]);
+        head_fp8_dot4(sh_[1], hv_[2], hv_[3], sc_, acc[0]);
+        if ((lane_ & 3) == 0) {
+            acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), grp_, 4))), cn_, acc[1]);
+        }
+    }
+}
+
+macro head_score_body(desc, neuron, acc) {
+    ureg u32 dim_ = param_u32(desc, 68);
+    ureg u32 gb_ = (dim_ >> 5) << 2;
+    reg u64 pr_ = ptr_add(param_u64(desc, 8), neuron, dim_);
+    reg u64 sr_ = ptr_add(param_u64(desc, 16), neuron, gb_);
+    reg u64 cr_ = ptr_add(param_u64(desc, 24), neuron, gb_);
+    head_score_tile(desc, pr_, sr_, cr_, acc);
+    head_score_tail(desc, pr_, sr_, cr_, acc);
+}
+
+macro head_score_commit(desc, neuron, acc, out_ord) {
     ureg u32 dim = param_u32(desc, 68);
     reg f32 g = 0.0f;
     head_cert_gamma_f32((dim >> 9) + ((dim >> 8) & 1) + 5, g);
     warp_sum_down(acc[0]);
-    warp_sum_down(bnd[0]);
+    warp_sum_down(acc[1]);
     out_ord = 0;
     if (lane_id() == 0) {
         stg32(ptr_add(param_u64(desc, 40), neuron, 4), f32_as_u32(acc[0]));
         reg u32 nb = 0;
-        head_nextafter_up_u32(bnd[0] * (1.0f + g), nb);
+        head_nextafter_up_u32(acc[1] * (1.0f + g), nb);
         stg32(ptr_add(param_u64(desc, 48), neuron, 4), nb);
         reg f32 dl = 0.0f;
         head_nextafter_down_f32(acc[0] - u32_as_f32(nb), dl);
@@ -264,7 +323,7 @@ macro head_score_commit(desc, neuron, acc, bnd, out_ord) {
     }
 }
 
-@pdl @concept(head) kernel[512, 48] head_certified_score_max(blob[72, 8] desc) {
+@pdl @concept(head) kernel[512, 40] head_certified_score_max(blob[72, 8] desc) {
     shared u32 s_ord[16];
     acqbulk();
     reg u32 wid = warp_id();
@@ -272,12 +331,11 @@ macro head_score_commit(desc, neuron, acc, bnd, out_ord) {
     reg u32 neuron = (ctaid_x() << 4) + wid;
     reg u32 ord = 0;
     if (neuron < param_u32(desc, 64)) {
-        reg f32 acc[1];
-        reg f32 bnd[1];
+        reg f32 acc[2];
         acc[0] = 0.0f;
-        bnd[0] = 0.0f;
-        head_score_body(desc, neuron, lane, acc, bnd);
-        head_score_commit(desc, neuron, acc, bnd, ord);
+        acc[1] = 0.0f;
+        head_score_body(desc, neuron, acc);
+        head_score_commit(desc, neuron, acc, ord);
     }
     if (lane == 0) {
         sts32(s_ord, wid, ord);

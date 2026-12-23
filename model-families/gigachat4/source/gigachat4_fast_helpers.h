@@ -4,12 +4,17 @@ static inline SparkStatus Gc4DenseFfn(
 	Gc4State *s, const Gc4Frame *f, const Gc4Layer *L)
 {
 	const Gc4Variant *v = Gc4Var(s);
+	const bool fused = f->step->rows == 1u && Gc4RowExact(f->step) == 0u &&
+		!CudaStagePrefillWave(f->step) && (v->hidden & 7u) == 0u &&
+		GigaChat4Skl2_gc4_shgu_b1(s->dense_rows, 1u, 1u, 0u, 1u,
+			f->stream, L->ffn_gate_up, s->normed, s->inter, v->hidden,
+			s->dense_rows, GC4_SWIGLU_LIMIT) == SPARK_GPU_SUCCESS;
 	const bool bad =
-		Gc4Bf16Linear(L->ffn_gate_up, s->normed, s->gate_up, 0, f->step->rows,
+		(!fused && (Gc4Bf16Linear(L->ffn_gate_up, s->normed, s->gate_up, 0, f->step->rows,
 			v->hidden, 2u * s->dense_rows, f->step, f->stream) != LM_LAUNCH_OK ||
 		GigaChat4Skl2_ling_silu_mul_limit_256(f->step->rows, 1u, 1u, 0u, 1u,
 			f->stream, s->gate_up, s->inter, s->dense_rows, 4u,
-			GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS ||
+			GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS)) ||
 		Gc4Bf16Linear(L->ffn_down, s->inter, s->partial, 0, f->step->rows,
 			s->dense_rows, v->hidden, f->step, f->stream) != LM_LAUNCH_OK;
 	if ( bad )
@@ -101,11 +106,9 @@ static inline int32_t Gc4MoeNvfpDecode(
 			GC4_ROUTED_SCALE, step->route_fault, s->route_expert,
 			s->route_weight) != SPARK_GPU_SUCCESS;
 	const bool sh_bad =
-		Gc4Bf16Linear(L->shared_gu, s->normed, s->shared_gu, 0, 1u, v->hidden,
-			2u * s->shared_rows, step, stream) != LM_LAUNCH_OK ||
-		GigaChat4Skl2_ling_silu_mul_limit_256(1u, 1u, 1u, 0u, 1u, stream,
-			s->shared_gu, s->shared_act, s->shared_rows, 4u,
-			GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS ||
+		GigaChat4Skl2_gc4_shgu_b1(s->shared_rows, 1u, 1u, 0u, 1u,
+			stream, L->shared_gu, s->normed, s->shared_act, v->hidden,
+			s->shared_rows, GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS ||
 		Gc4Bf16Linear(L->shared_down, s->shared_act, s->shared_out, 0, 1u,
 			s->shared_rows, v->hidden, step, stream) != LM_LAUNCH_OK;
 	if ( r_bad || sh_bad || Gc4MoeNvfpUp(s, L, stream) == 0 ||
