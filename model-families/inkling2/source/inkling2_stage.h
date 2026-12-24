@@ -109,6 +109,8 @@ static inline SparkStatus Ink2Linear(const uint16_t *w, const uint16_t *src, uin
 		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
+#include "inkling2_fast_helpers.h"
+
 static inline SparkStatus Ink2SaveReplay(uint16_t *dst, const uint16_t *src, uint32_t cache_l, uint32_t rows, uint32_t width, SparkGpuStream stream)
 {
 	if ( SparkGpuMemcpyAsync(dst + (uint64_t)cache_l * INK2_VERIFY_ROWS * width, src, (size_t)rows * width * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
@@ -127,8 +129,7 @@ static inline SparkStatus Ink2RunMsgGate(Inkling2State *s, const Inkling2CtrlWei
 	if ( Inkling2Skl2_ink2_msg_gate_prep_f32(rows, 1u, 1u, 0u, 1u, stream, h_in, msg_in, s->gate_cat_bf16, rows, INK2_HIDDEN, INK2_EPSILON) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (st = Ink2Linear(ctrl->down, s->gate_cat_bf16, s->gate_low_bf16, rows, INK2_HIDDEN * 2u, INK2_GATE_RANK, step, stream)) != SPARK_STATUS_OK ) return st;
-	if ( (st = Ink2Linear(ctrl->forget, s->gate_low_bf16, s->gate_fg_bf16, rows, INK2_GATE_RANK, INK2_HIDDEN, step, stream)) != SPARK_STATUS_OK ) return st;
-	if ( (st = Ink2Linear(ctrl->gain, s->gate_low_bf16, s->gate_mg_bf16, rows, INK2_GATE_RANK, INK2_HIDDEN, step, stream)) != SPARK_STATUS_OK ) return st;
+	if ( (st = Ink2MsgFgGain(s, ctrl, step, stream)) != SPARK_STATUS_OK ) return st;
 	if ( Inkling2Skl2_ink2_msg_gate_mix_f32(((cnt >> 2u) + 255u) / 256u, 1u, 1u, 0u, 1u, stream, h_in, msg_in, s->gate_fg_bf16, s->gate_mg_bf16, out_f32, cnt) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
@@ -212,9 +213,18 @@ static inline SparkStatus Ink2RunKvBranch(Inkling2State *s, const uint16_t *proj
 	const uint32_t rows = step->rows;
 	const uint64_t conv_kv_stride = (uint64_t)Ink2BaseC(s)->slots * INK2_KV_WIDTH * INK2_SCONV_STATE;
 	SparkStatus st;
-	if ( (st = Ink2Linear(proj, in_bf16, raw_bf16, rows, INK2_HIDDEN, INK2_KV_WIDTH, step, stream)) != SPARK_STATUS_OK ) return st;
-	if ( step->commit == 0u && (st = Ink2SaveReplay(replay, raw_bf16, cache_l, rows, INK2_KV_WIDTH, stream)) != SPARK_STATUS_OK ) return st;
-	if ( is_full && (st = Ink2Linear(sconv_proj, in_bf16, s->dyn_w_bf16, rows, INK2_HIDDEN, INK2_LOCAL_KV_HEADS * INK2_SCONV_KERNEL, step, stream)) != SPARK_STATUS_OK ) return st;
+	if ( is_full )
+	{
+		const uint16_t *const kw[2] = { proj, sconv_proj };
+		uint16_t *const kd[2] = { raw_bf16, s->dyn_w_bf16 };
+		if ( (st = Ink2KvPairProj(kw, kd, in_bf16, step, stream)) != SPARK_STATUS_OK ) return st;
+		if ( step->commit == 0u && (st = Ink2SaveReplay(replay, raw_bf16, cache_l, rows, INK2_KV_WIDTH, stream)) != SPARK_STATUS_OK ) return st;
+	}
+	else
+	{
+		if ( (st = Ink2Linear(proj, in_bf16, raw_bf16, rows, INK2_HIDDEN, INK2_KV_WIDTH, step, stream)) != SPARK_STATUS_OK ) return st;
+		if ( step->commit == 0u && (st = Ink2SaveReplay(replay, raw_bf16, cache_l, rows, INK2_KV_WIDTH, stream)) != SPARK_STATUS_OK ) return st;
+	}
 	if ( (st = Ink2RunSconv(raw_bf16, sconv_w, is_full ? s->dyn_w_bf16 : (const uint16_t *)0, conv_pool + (uint64_t)cache_l * conv_kv_stride,
 			out_bf16, INK2_KV_WIDTH, INK2_LOCAL_KV_HEADS, INK2_HEAD_DIM, is_full ? inv_s9 : inv_s5, step, stream)) != SPARK_STATUS_OK ) return st;
 	if ( Inkling2Skl2_ink2_qkvr_norm_bf16(rows, INK2_LOCAL_KV_HEADS, 1u, 0u, 1u, stream, out_bf16, (const void *)0, step->positions, rows, INK2_LOCAL_KV_HEADS, INK2_HEAD_DIM,
@@ -272,18 +282,14 @@ static inline SparkStatus Ink2RunLayer(Inkling2State *s, uint32_t l, uint32_t ca
 	}
 	else if ( Inkling2Skl2_ink2_rmsnorm_f32_to_bf16(rows, 1u, 1u, 0u, 1u, stream, res[0], L->attn_norm, s->q_in_bf16, rows, H, INK2_EPSILON) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (st = Ink2Linear(L->q_proj, s->q_in_bf16, s->q_bf16, rows, H, INK2_Q_WIDTH, step, stream)) != SPARK_STATUS_OK ) return st;
-	if ( Inkling2Skl2_ink2_qkvr_norm_bf16(rows, INK2_LOCAL_HEADS, 1u, 0u, 1u, stream, s->q_bf16, L->q_clip_scale, step->positions, rows, INK2_LOCAL_HEADS, INK2_HEAD_DIM, is_full ? 3u : 1u, INK2_QK_CLIP, INK2_LOG_ALPHA, INK2_LOGN_FLOOR, INK2_EPSILON) != SPARK_GPU_SUCCESS )
+	if ( (st = Ink2AttnProjs(s, L, step, stream)) != SPARK_STATUS_OK ) return st;
+	if ( Inkling2Skl2_ink2_qkvr_norm_bf16(rows, INK2_LOCAL_HEADS, 1u, 0u, 1u, stream, s->q_bf16, L->q_clip_scale, step->positions, rows, INK2_LOCAL_HEADS, INK2_HEAD_DIM, is_full ? 3u : 1u, INK2_QK_CLIP, INK2_LOG_ALPHA, INK2_LOGN_FLOOR, INK2_EPSILON) != SPARK_GPU_SUCCESS ||
+		Inkling2Skl2_ink2_qkvr_norm_bf16(rows, INK2_LOCAL_HEADS, 1u, 0u, 1u, stream, s->rel_bf16, L->rel_clip_scale, step->positions, rows, INK2_LOCAL_HEADS, INK2_D_REL, is_full ? 3u : 1u, INK2_REL_CLIP, INK2_LOG_ALPHA, INK2_LOGN_FLOOR, INK2_EPSILON) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (st = Ink2RunKvBranch(s, L->k_proj, k_in, L->k_sconv_proj, L->k_sconv, s->k_raw_bf16, s->k_bf16, s->replay_k, s->conv_k, cache_l, is_full, 0u, inv_s5, inv_s9, step, stream)) != SPARK_STATUS_OK ) return st;
 	if ( (st = Ink2RunKvBranch(s, L->v_proj, v_in, L->v_sconv_proj, L->v_sconv, s->v_raw_bf16, s->v_bf16, s->replay_v, s->conv_v, cache_l, is_full, 4u, inv_s5, inv_s9, step, stream)) != SPARK_STATUS_OK ) return st;
 	if ( Inkling2Skl2_ink2_kv_store_bf16(rows, 1u, 1u, 0u, 1u, stream, &s->kv_views[cache_l], s->k_bf16, s->v_bf16, step->sequence_of_row, step->tree != 0u ? step->slots : step->positions, rows, INK2_KV_WIDTH) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (st = Ink2Linear(L->r_proj, s->q_in_bf16, s->rel_bf16, rows, H, INK2_R_WIDTH, step, stream)) != SPARK_STATUS_OK ) return st;
-	if ( Inkling2Skl2_ink2_qkvr_norm_bf16(rows, INK2_LOCAL_HEADS, 1u, 0u, 1u, stream, s->rel_bf16, L->rel_clip_scale, step->positions, rows, INK2_LOCAL_HEADS, INK2_D_REL, is_full ? 3u : 1u, INK2_REL_CLIP, INK2_LOG_ALPHA, INK2_LOGN_FLOOR, INK2_EPSILON) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (st = Ink2Linear(L->sink_proj, s->q_in_bf16, s->sink_bf16, rows, H, INK2_LOCAL_HEADS, step, stream)) != SPARK_STATUS_OK ) return st;
-	if ( (st = Ink2Linear(L->gate_attn, s->q_in_bf16, s->gate_attn_bf16, rows, H, INK2_Q_WIDTH, step, stream)) != SPARK_STATUS_OK ) return st;
 	const uint32_t win = is_full ? 0u : INK2_SLIDING_WINDOW;
 	if ( step->tree != 0u )
 	{
@@ -345,13 +351,7 @@ static inline SparkStatus Ink2RunLayer(Inkling2State *s, uint32_t l, uint32_t ca
 	}
 	if ( rows <= 4u )
 	{
-		const SparkGpuError e1 = L->is_mxfp8 != 0u
-			? Inkling2Skl2_ink2_moe_mxfp8_w1w3(rows * INK2_TOP_K, (INK2_INTER + 31u) / 32u, 1u, 0u, 1u, stream, L->moe_w1, L->moe_w1_scale, L->moe_w3, L->moe_w3_scale, s->q_in_bf16, s->route_idx, s->moe_inter_bf16, rows, INK2_LOCAL_EXPERTS, INK2_TOP_K, H, INK2_INTER, INK2_GATE_CAP, INK2_UP_CAP)
-			: Inkling2Skl2_ink2_moe_nvfp4_w1w3(rows * INK2_TOP_K, (INK2_INTER + 31u) / 32u, 1u, 0u, 1u, stream, L->moe_w1, L->moe_w1_scale, L->moe_w3, L->moe_w3_scale, s->q_in_bf16, s->route_idx, s->moe_inter_bf16, rows, INK2_LOCAL_EXPERTS, INK2_TOP_K, H, INK2_INTER, INK2_GATE_CAP, INK2_UP_CAP);
-		const SparkGpuError e2 = e1 != SPARK_GPU_SUCCESS ? e1 : (L->is_mxfp8 != 0u
-			? Inkling2Skl2_ink2_moe_mxfp8_w2_acc(rows, (H + 15u) / 16u, 1u, 0u, 1u, stream, L->moe_w2, L->moe_w2_scale, s->moe_inter_bf16, s->route_idx, s->route_wt, s->proj_bf16, rows, INK2_LOCAL_EXPERTS, INK2_TOP_K, H, INK2_INTER)
-			: Inkling2Skl2_ink2_moe_nvfp4_w2_acc(rows, (H + 15u) / 16u, 1u, 0u, 1u, stream, L->moe_w2, L->moe_w2_scale, s->moe_inter_bf16, s->route_idx, s->route_wt, s->proj_bf16, rows, INK2_LOCAL_EXPERTS, INK2_TOP_K, H, INK2_INTER));
-		if ( e2 != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( (st = Ink2MoeSmall(s, L, step, stream)) != SPARK_STATUS_OK ) return st;
 	}
 	else if ( LmRouteBuildC(INK2_LOCAL_EXPERTS, s->route_idx, rows, rows * INK2_TOP_K, INK2_TOP_K, s->group_row_offset, s->route_packed_row, s->route_source_token, INK2_INTER, H, 64u, 128u, s->tile_prefix_up, s->tile_prefix_down, stream) != LM_LAUNCH_OK ||
 		Ink2LaunchMoeMma(L->is_mxfp8, 1u, rows, INK2_LOCAL_EXPERTS * ((INK2_INTER + 63u) / 64u), stream, L->moe_w1, L->moe_w1_scale, L->moe_w3, L->moe_w3_scale, s->q_in_bf16, s->moe_inter_bf16, s->group_row_offset, s->route_source_token, INK2_LOCAL_EXPERTS, H, INK2_INTER, INK2_GATE_CAP, INK2_UP_CAP) != SPARK_GPU_SUCCESS ||

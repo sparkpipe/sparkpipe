@@ -907,7 +907,7 @@ $(SKL2_BUNDLE_DIR)/Gemma4Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/familie
 $(SKL2_BUNDLE_DIR)/Hy4Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model hy4 --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
-$(SKL2_BUNDLE_DIR)/Inkling2Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/inkling2.skl2 | $(SKL2_BUNDLE_DIR)
+$(SKL2_BUNDLE_DIR)/Inkling2Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/inkling2.skl2 skl2/kernels/inkling2_fast.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model inkling2_mini --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 $(SKL2_BUNDLE_DIR)/ErgoSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/ergo.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 | $(SKL2_BUNDLE_DIR)
@@ -1681,7 +1681,7 @@ $(SKL2_GEMMA4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/ke
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model gemma4_31b --prefix Gemma4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_INKLING2_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_inkling2_embedded.h
-$(SKL2_INKLING2_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/inkling2.skl2 | build
+$(SKL2_INKLING2_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/inkling2.skl2 skl2/kernels/inkling2_fast.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model inkling2_mini --prefix Inkling2Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_ERGO_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_ergo_embedded.h
@@ -1922,10 +1922,10 @@ build/libgemma4_26b_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_26
 build/libgemma4_26b_all_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(GEMMA4_26B_ADAPTER_DEPS)
 	$(call GEMMA4_26B_LINK,$*u,gemma4_26b-all-nvfp4-tp$*,gemma4_26b_all_nvfp4_tp$*_stage,-DGEMMA4_26B_LINEAR_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1 -DGEMMA4_26B_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1)
 
-$(INKLING2_MINI_TP1_SERVING_ADAPTER): $(INKLING2_MINI_TP1_SOURCES) $(INKLING2_MINI_TP1_CONTRACT) $(SKL2_INKLING2_EMBEDDED) modules/inkling2_mini_resident_decode_stage/include/sparkpipe/spark_inkling2_mini_stage_model.h model-families/inkling2/source/inkling2_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+$(INKLING2_MINI_TP1_SERVING_ADAPTER): $(INKLING2_MINI_TP1_SOURCES) $(INKLING2_MINI_TP1_CONTRACT) $(SKL2_INKLING2_EMBEDDED) modules/inkling2_mini_resident_decode_stage/include/sparkpipe/spark_inkling2_mini_stage_model.h model-families/inkling2/source/inkling2_stage.h model-families/inkling2/source/inkling2_fast_helpers.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(call adapter_module,-DINKLING2_MINI_CONTRACT_SHA256=\"$(INKLING2_MINI_TP1_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/inkling2_mini_resident_decode_stage/include -Imodel-families/inkling2/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(INKLING2_MINI_TP1_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 
-build/libinkling2_small_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(INKLING2_SMALL_TP16_SOURCES) $(INKLING2_SMALL_TP16_CONTRACT) $(SKL2_INKLING2_EMBEDDED) modules/inkling2_small_tp16_resident_decode_stage/include/sparkpipe/spark_inkling2_small_tp16_stage_model.h model-families/inkling2/source/inkling2_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+build/libinkling2_small_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(INKLING2_SMALL_TP16_SOURCES) $(INKLING2_SMALL_TP16_CONTRACT) $(SKL2_INKLING2_EMBEDDED) modules/inkling2_small_tp16_resident_decode_stage/include/sparkpipe/spark_inkling2_small_tp16_stage_model.h model-families/inkling2/source/inkling2_stage.h model-families/inkling2/source/inkling2_fast_helpers.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(call adapter_module,-DINKLING2_SMALL_TP16_CONTRACT_SHA256=\"$(INKLING2_SMALL_TP16_CONTRACT_SHA256)\" -DINKLING2_SMALL_TP_DEGREE=$*u -DINKLING2_SMALL_ADAPTER_ID=\"inkling2_small-tp$*\" -DINKLING2_SMALL_MODULE_TAG=\"inkling2_small_tp$*_stage\" -I. -Ibuild -Iinclude -Isrc -Imodules/inkling2_small_tp16_resident_decode_stage/include -Imodel-families/inkling2/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(INKLING2_SMALL_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 
 MISTRAL4_1T_ADAPTER_DEPS := $(MISTRAL4_1T_TP16_SOURCES) $(MISTRAL4_1T_CONTRACT) $(SKL2_MISTRAL4_EMBEDDED) modules/mistral4_tp16_resident_decode_stage/include/sparkpipe/spark_mistral4_tp16_stage_model.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/mistral4/source/mistral4_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)

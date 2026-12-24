@@ -1,0 +1,2 @@
++2308
+RTX 5090 SM120 wave 8 SKL2 perf kernels (Inkling-2 B=1 projection fusion eliminating 256 launches/token in inkling2_fast_helpers.h + REGS=40 100%-occupancy MoE Up ink2_up_{nvfp,mxfp} and 8-warp parallel-route MoE Down ink2_dn_{nvfp,mxfp} in inkling2_fast.skl2).
