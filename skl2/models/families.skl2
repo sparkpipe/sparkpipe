@@ -12,7 +12,7 @@ model qwen38_27b extends ReferenceHybridTransformer@latest {
     tp_degree = 4;
     gdn_key_dim = 128;
     gdn_val_dim = 128;
-    bundle_select = ["qwen_*", "!qwen_prior_kv_direct_4_256", "!qwen_*_24_4_256", "hc_*", "ple_*", "moe_*", "index_*", "ngram_*", "gdn_conv_split_tiled_4_128_pdl", "head_rmsnorm_*_128_bf16", "*rmsnorm*exact*", "swiglu_pdl_exact_bf16x8", "stage_row_dot_pdl_bf16x8"];
+    bundle_select = ["qwen_*", "!qwen_prior_kv_direct_4_256", "!qwen_*_24_4_256", "hc_*", "ple_*", "moe_*", "!moe_up_nvfp", "!moe_dn_nvfp", "!moe_gu_nvfp", "dense_gu_nvfp", "index_*", "ngram_*", "gdn_conv_split_tiled_4_128_pdl", "head_rmsnorm_*_128_bf16", "*rmsnorm*exact*", "swiglu_pdl_exact_bf16x8", "stage_row_dot_pdl_bf16x8"];
 }
 
 model qwen38_flash extends ReferenceHybridTransformer@latest {
@@ -123,7 +123,7 @@ model gemma4_31b extends ReferenceTransformer@latest {
     attention_period = 6;
     ffn = geglu;
     logit_softcap = 30.0;
-    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
+    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "dense_gu_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
 }
 
 model gemma4_26b_a4b extends ReferenceMoeTransformer@latest {
@@ -142,7 +142,7 @@ model gemma4_26b_a4b extends ReferenceMoeTransformer@latest {
     moe_intermediate = 704;
     ffn = geglu;
     logit_softcap = 30.0;
-    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
+    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "dense_gu_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
 }
 
 model ling_30_flash extends ReferenceHybridTransformer@latest {

@@ -286,15 +286,9 @@ instantiate g4_ared_tpl<512, 72> as g4_ared_512;
     gu[1] = 0.0f;
     if (SK4 == 0 || col < ffn) {
         ureg u32 chunks = param_u32(desc, 40) >> ((IS_NVFP == 1) ? 5 : 4);
-        ureg u32 sc_str = param_u32(desc, 40) >> ((IS_NVFP == 1) ? 4 : 7);
-        ureg u64 w_p = param_u64(desc, 0);
-        ureg u64 s_p = param_u64(desc, 8);
         reg u64 wp[2];
         reg u64 sp[2];
-        wp[0] = ptr_add(w_p, col * chunks, 16);
-        wp[1] = ptr_add(w_p, (ffn + col) * chunks, 16);
-        sp[0] = ptr_add(s_p, col * sc_str, (IS_NVFP == 1) ? 1 : 4);
-        sp[1] = ptr_add(s_p, (ffn + col) * sc_str, (IS_NVFP == 1) ? 1 : 4);
+        gu_pair_setup(IS_NVFP, desc, col, wp, sp);
         if constexpr (SK4 == 1) {
             for (reg u32 c = ((wid & 3) << 5) + lane_id(); c < chunks; c += 128) {
                 if constexpr (IS_NVFP == 1) {

@@ -283,11 +283,60 @@ static inline int32_t GemmaFfnFp8(
 		== SPARK_GPU_SUCCESS ? 1 : 0;
 }
 
+static inline int32_t GemmaFfnNvfpMma(
+	const GemmaState *s, const GemmaLayer *l, uint32_t rows,
+	uint32_t act_mode, SparkGpuStream st)
+{
+	const GemmaConfig *c = GemmaCfg(s);
+	const uint32_t ffn = l->ffn_rows;
+	if ( (ffn & 1u) != 0u || l->gu_s == 0 )
+		return -1;
+	if ( (((uintptr_t)l->gate_up | (uintptr_t)s->normed) & 15u) != 0u )
+		return -1;
+	if ( (((uintptr_t)l->gu_s | (uintptr_t)s->intermediate) & 3u) != 0u )
+		return -1;
+	const uint8_t *w = (const uint8_t *)l->gate_up;
+	const uint8_t *sc = (const uint8_t *)l->gu_s + sizeof(float);
+	const uint64_t w_off = (uint64_t)ffn * (c->hidden >> 1u);
+	const uint64_t s_off = (uint64_t)ffn * (c->hidden >> 4u);
+	LmWeightPrefetchNote(st, w, w_off * 2u);
+	struct {
+		const void *w1;
+		const void *w3;
+		const void *sc1;
+		const void *sc3;
+		const void *gs1;
+		const void *gs3;
+		const void *act;
+		const void *wt;
+		const void *gro;
+		const void *rsrc;
+		void *out;
+		uint32_t rows;
+		uint32_t k_dim;
+		uint32_t n_dim;
+		uint32_t slots;
+		uint32_t mode;
+		float limit;
+	} d = {
+		w, w + w_off, sc, sc + s_off, l->gu_s, l->gu_s, s->normed,
+		0, 0, 0, s->intermediate, rows, c->hidden, ffn, 1u, act_mode,
+		act_mode == 2u ? l->swiglu_limit : (float)INFINITY
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 112u, 8u) };
+	return Gemma4Skl2LaunchArgs(GEMMA4SKL2_dense_gu_nvfp,
+		(ffn + 63u) >> 6u, (rows + 63u) >> 6u, 1u, 256u, 1u, 0u, st, ga, 1u)
+		== SPARK_GPU_SUCCESS ? 1 : 0;
+}
+
 static inline int32_t GemmaFfnDecode(
 	const GemmaState *s, const GemmaLayer *l, const SparkStageRunnerStep *step,
 	uint32_t act_mode, SparkGpuStream st)
 {
 	const GemmaConfig *c = GemmaCfg(s);
+	if ( step->rows >= 16u && s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 &&
+		(c->hidden & 63u) == 0u )
+		return GemmaFfnNvfpMma(s, l, step->rows, act_mode, st);
 	if ( step->rows != 1u || CudaStagePrefillWave(step) )
 		return -1;
 	if ( s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && (c->hidden & 31u) == 0u )

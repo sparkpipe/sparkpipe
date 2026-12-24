@@ -78,6 +78,19 @@ import "stdlib/nvfp_mma.skl2";
     fp8_pair(gu, sc_, wg_, wu_, ptr_add(act_p, c << 1, 16));
 }
 
+@export macro gu_pair_setup(IS_NVFP, desc, col, wp, sp) {
+    ureg u32 in_d_ = param_u32(desc, 40);
+    ureg u32 ffn_ = param_u32(desc, 44);
+    ureg u32 ch_ = in_d_ >> ((IS_NVFP == 1) ? 5 : 4);
+    ureg u32 ss_ = in_d_ >> ((IS_NVFP == 1) ? 4 : 7);
+    ureg u64 w_p_ = param_u64(desc, 0);
+    ureg u64 s_p_ = param_u64(desc, 8);
+    wp[0] = ptr_add(w_p_, col * ch_, 16);
+    wp[1] = ptr_add(w_p_, (ffn_ + col) * ch_, 16);
+    sp[0] = ptr_add(s_p_, col * ss_, (IS_NVFP == 1) ? 1 : 4);
+    sp[1] = ptr_add(s_p_, (ffn_ + col) * ss_, (IS_NVFP == 1) ? 1 : 4);
+}
+
 @export macro fp8_pair_loop(wp, sp, act_p, chunks, gu) {
     for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         fp8_pair_step(wp, sp, act_p, c_, gu);
@@ -272,7 +285,7 @@ macro mgu_init_wgt(desc, grp, b_sm, b_src, b_ok) {
     b_src = ptr_add(ptr_add(wp_, row_i_, k_d_ >> 1), (b_ok != 0) ? (bc_ << 4) : 0, 1);
 }
 
-macro mgu_init_act(desc, rb, rl, a_src, a_mask) {
+macro mgu_init_act(IS_DENSE, desc, r_bnd, a_src, a_mask) {
     reg u32 tid_ = tid_x();
     reg u32 r0_ = tid_ >> 3;
     reg u32 c0_ = tid_ & 7;
@@ -281,11 +294,15 @@ macro mgu_init_act(desc, rb, rl, a_src, a_mask) {
     ureg u64 rsrc_ = param_u64(desc, 72);
     a_mask = 0;
     unroll (q_ = 0..2) {
-        reg u32 pr_ = rb + r0_ + (q_ << 5);
-        reg u32 va_ = (pr_ < rl) ? 1 : 0;
+        reg u32 pr_ = r_bnd[0] + r0_ + (q_ << 5);
+        reg u32 va_ = (pr_ < r_bnd[1]) ? 1 : 0;
         reg u32 sr_ = 0;
         if (va_ != 0) {
-            sr_ = ldg32_persist(ptr_add(rsrc_, pr_, 4));
+            if constexpr (IS_DENSE == 1) {
+                sr_ = pr_;
+            } else {
+                sr_ = ldg32_persist(ptr_add(rsrc_, pr_, 4));
+            }
         }
         a_src[q_] = ptr_add(ptr_add(act_, sr_, k_d_ << 1), c0_ << 3, 2);
         a_mask = a_mask | (va_ << q_);
@@ -299,12 +316,6 @@ macro mgu_init_asm(a_sm) {
     unroll (q_ = 0..2) {
         reg u32 r_ = r0_ + (q_ << 5);
         a_sm[q_] = (r_ << 7) | ((c0_ ^ (((r_ & 1) << 2) | ((r_ >> 1) & 3))) << 4);
-    }
-}
-
-macro mgu_issue_k(st_off, a_sm, a_src, a_mask, kp) {
-    unroll (q_ = 0..2) {
-        ldgsts128_z(st_off + a_sm[q_], ptr_add(a_src[q_], kp, 128), (a_mask >> q_) & 1);
     }
 }
 
@@ -372,25 +383,39 @@ macro mgu_mma_stage(st_off, sc1, sc3, acc_g, acc_u) {
     }
 }
 
-macro mgu_act_pair(desc, row, g_pair, u_pair, out_y) {
+macro mgu_act_pair(IS_DENSE, desc, row, gu, out_y) {
     ureg u32 mode_ = param_u32(desc, 104);
-    reg f32 wt_ = 1.0f;
-    if (mode_ != 2) {
-        wt_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 56), row, 4)));
-    }
     reg f32 lim_ = u32_as_f32(param_u32(desc, 108));
-    reg f32 p0_[2];
-    p0_[0] = bf16_lo(f32_to_bf16(g_pair[0]));
-    p0_[1] = bf16_lo(f32_to_bf16(u_pair[0]));
-    reg f32 p1_[2];
-    p1_[0] = bf16_lo(f32_to_bf16(g_pair[1]));
-    p1_[1] = bf16_lo(f32_to_bf16(u_pair[1]));
-    moe_nvfp_act(mode_, p0_, wt_, lim_, out_y[0]);
-    moe_nvfp_act(mode_, p1_, wt_, lim_, out_y[1]);
+    if constexpr (IS_DENSE == 1) {
+        if (mode_ == 3) {
+            reg f32 s0_ = 0.0f;
+            reg f32 s1_ = 0.0f;
+            silu_exact_f32(bf16_lo(f32_to_bf16(gu[0])), s0_);
+            silu_exact_f32(bf16_lo(f32_to_bf16(gu[1])), s1_);
+            out_y[0] = s0_ * bf16_lo(f32_to_bf16(gu[2]));
+            out_y[1] = s1_ * bf16_lo(f32_to_bf16(gu[3]));
+        } else {
+            g4_dense_act_f32(mode_, gu[0], gu[2], lim_, out_y[0]);
+            g4_dense_act_f32(mode_, gu[1], gu[3], lim_, out_y[1]);
+        }
+    } else {
+        reg f32 wt_ = 1.0f;
+        if (mode_ != 2) {
+            wt_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 56), row, 4)));
+        }
+        reg f32 p0_[2];
+        p0_[0] = bf16_lo(f32_to_bf16(gu[0]));
+        p0_[1] = bf16_lo(f32_to_bf16(gu[2]));
+        reg f32 p1_[2];
+        p1_[0] = bf16_lo(f32_to_bf16(gu[1]));
+        p1_[1] = bf16_lo(f32_to_bf16(gu[3]));
+        moe_nvfp_act(mode_, p0_, wt_, lim_, out_y[0]);
+        moe_nvfp_act(mode_, p1_, wt_, lim_, out_y[1]);
+    }
 }
 
-macro mgu_epilogue(desc, rb, rl, acc_g, acc_u) {
-    ureg u32 grp_ = ctaid_y();
+macro mgu_epilogue(IS_DENSE, desc, r_bnd, acc_g, acc_u) {
+    ureg u32 grp_ = (IS_DENSE == 1) ? 0 : ctaid_y();
     reg f32 gs1_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), grp_, 4)));
     reg f32 gs3_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 40), grp_, 4)));
     nvfp_scale_acc(4, acc_g, gs1_);
@@ -399,43 +424,34 @@ macro mgu_epilogue(desc, rb, rl, acc_g, acc_u) {
     ureg u64 out_p_ = param_u64(desc, 80);
     reg u32 wid_ = warp_id();
     reg u32 lane_ = lane_id();
-    reg u32 r0_ = rb + ((wid_ >> 1) << 4) + (lane_ >> 2);
+    reg u32 r0_ = r_bnd[0] + ((wid_ >> 1) << 4) + (lane_ >> 2);
     reg u32 c0_ = (ctaid_x() << 6) + ((wid_ & 1) << 5) + ((lane_ & 3) << 1);
     unroll (j_ = 0..4) {
         reg u32 col_ = c0_ + (j_ << 3);
         if (col_ < n_d_) {
-            if (r0_ < rl) {
-                reg f32 gp_[2];
-                reg f32 up_[2];
+            if (r0_ < r_bnd[1]) {
                 reg f32 yy_[2];
-                gp_[0] = acc_g[j_][0];
-                gp_[1] = acc_g[j_][1];
-                up_[0] = acc_u[j_][0];
-                up_[1] = acc_u[j_][1];
-                mgu_act_pair(desc, r0_, gp_, up_, yy_);
+                reg f32x4 gu0_ = pack_f32x4(acc_g[j_][0], acc_g[j_][1], acc_u[j_][0], acc_u[j_][1]);
+                mgu_act_pair(IS_DENSE, desc, r0_, gu0_, yy_);
                 store_bf16_pair_tail(out_p_, r0_, col_, n_d_, yy_[0], yy_[1]);
             }
-            if (r0_ + 8 < rl) {
-                reg f32 gp_[2];
-                reg f32 up_[2];
+            if (r0_ + 8 < r_bnd[1]) {
                 reg f32 yy_[2];
-                gp_[0] = acc_g[j_][2];
-                gp_[1] = acc_g[j_][3];
-                up_[0] = acc_u[j_][2];
-                up_[1] = acc_u[j_][3];
-                mgu_act_pair(desc, r0_ + 8, gp_, up_, yy_);
+                reg f32x4 gu1_ = pack_f32x4(acc_g[j_][2], acc_g[j_][3], acc_u[j_][2], acc_u[j_][3]);
+                mgu_act_pair(IS_DENSE, desc, r0_ + 8, gu1_, yy_);
                 store_bf16_pair_tail(out_p_, r0_ + 8, col_, n_d_, yy_[0], yy_[1]);
             }
         }
     }
 }
 
-macro mgu_sc_pair(desc, sc_off, sc_v, kt, sc_both) {
-    ureg u64 sc_g_ = mul_wide_u32(ctaid_y(), param_u32(desc, 96)) * u32_to_u64(param_u32(desc, 92) >> 4);
+macro mgu_sc_pair(IS_DENSE, desc, sc_off, vk, sc_both) {
+    ureg u32 grp_ = (IS_DENSE == 1) ? 0 : ctaid_y();
+    ureg u64 sc_g_ = mul_wide_u32(grp_, param_u32(desc, 96)) * u32_to_u64(param_u32(desc, 92) >> 4);
     reg u32 s1_[4];
     reg u32 s3_[4];
-    mgu_load_sc(ptr_add(param_u64(desc, 16), sc_g_, 1), sc_off, sc_v, kt, s1_);
-    mgu_load_sc(ptr_add(param_u64(desc, 24), sc_g_, 1), sc_off, sc_v, kt, s3_);
+    mgu_load_sc(ptr_add(param_u64(desc, 16), sc_g_, 1), sc_off, vk[0], vk[1], s1_);
+    mgu_load_sc(ptr_add(param_u64(desc, 24), sc_g_, 1), sc_off, vk[0], vk[1], s3_);
     unroll (j_ = 0..4) {
         sc_both[j_] = s1_[j_];
         sc_both[4 + j_] = s3_[j_];
@@ -452,13 +468,15 @@ macro mgu_step_mma(sc_off, sc_both, acc_g, acc_u) {
     mgu_mma_stage(sc_off, s1_, s3_, acc_g, acc_u);
 }
 
-macro mgu_kloop(desc, sbase, a_info, b_info, acc_g) {
-    reg u32 a_sm_[2];
-    reg u64 a_src_[2];
-    a_sm_[0] = a_info[0];
-    a_sm_[1] = a_info[1];
-    a_src_[0] = u64_pack(a_info[2], a_info[3]);
-    a_src_[1] = u64_pack(a_info[4], a_info[5]);
+macro mgu_issue_ab(st_off, a_info, b_info, kp) {
+    unroll (q_ = 0..2) {
+        reg u64 ap_ = u64_pack(a_info[2 + (q_ << 1)], a_info[3 + (q_ << 1)]);
+        ldgsts128_z(st_off + a_info[q_], ptr_add(ap_, kp, 128), (a_info[6] >> q_) & 1);
+    }
+    ldgsts128_z(st_off + b_info[0], ptr_add(u64_pack(b_info[1], b_info[2]), kp, 32), b_info[3]);
+}
+
+macro mgu_kloop(IS_DENSE, desc, a_info, b_info, acc_g) {
     reg u32 sc_off_[4];
     reg u32 sc_v_ = 0;
     mgu_init_sc(desc, sc_off_, sc_v_);
@@ -468,21 +486,18 @@ macro mgu_kloop(desc, sbase, a_info, b_info, acc_g) {
         acc_u_[j_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     ureg u32 k_tiles_ = param_u32(desc, 92) >> 6;
-    reg u32 sp_ = sbase;
-    reg u32 sc_ = sbase;
-    reg u64 b_src_ = u64_pack(b_info[1], b_info[2]);
+    reg u32 sp_ = a_info[7];
+    reg u32 sc_ = a_info[7];
     if (k_tiles_ > 0) {
-        mgu_issue_k(sp_, a_sm_, a_src_, a_info[6], 0);
-        ldgsts128_z(sp_ + b_info[0], b_src_, b_info[3]);
+        mgu_issue_ab(sp_, a_info, b_info, 0);
     }
     ldgdepbar();
     qmma_adv_stage(2, 12288, sp_);
     reg u32 sc_b_[8];
     ureg u32 kt_ = 0;
     while (kt_ + 1 < k_tiles_) {
-        mgu_sc_pair(desc, sc_off_, sc_v_, kt_, sc_b_);
-        mgu_issue_k(sp_, a_sm_, a_src_, a_info[6], kt_ + 1);
-        ldgsts128_z(sp_ + b_info[0], ptr_add(b_src_, kt_ + 1, 32), b_info[3]);
+        mgu_sc_pair(IS_DENSE, desc, sc_off_, pack_u32x2(sc_v_, kt_), sc_b_);
+        mgu_issue_ab(sp_, a_info, b_info, kt_ + 1);
         qmma_adv_stage(2, 12288, sp_);
         ldgdepbar();
         depbar_le(1);
@@ -493,7 +508,7 @@ macro mgu_kloop(desc, sbase, a_info, b_info, acc_g) {
         kt_ = kt_ + 1;
     }
     if (kt_ < k_tiles_) {
-        mgu_sc_pair(desc, sc_off_, sc_v_, kt_, sc_b_);
+        mgu_sc_pair(IS_DENSE, desc, sc_off_, pack_u32x2(sc_v_, kt_), sc_b_);
         depbar_le(0);
         barrier();
         mgu_step_mma(sc_, sc_b_, acc_g, acc_u_);
@@ -504,13 +519,13 @@ macro mgu_kloop(desc, sbase, a_info, b_info, acc_g) {
     }
 }
 
-macro mgu_run_tile(desc, sbase, rb, rl, b_info) {
+macro mgu_run_tile(IS_DENSE, desc, sbase, r_bnd, b_info) {
     reg u32 a_sm_[2];
     reg u64 a_src_[2];
     reg u32 a_mask_ = 0;
     mgu_init_asm(a_sm_);
-    mgu_init_act(desc, rb, rl, a_src_, a_mask_);
-    reg u32 a_info_[7];
+    mgu_init_act(IS_DENSE, desc, r_bnd, a_src_, a_mask_);
+    reg u32 a_info_[8];
     a_info_[0] = a_sm_[0];
     a_info_[1] = a_sm_[1];
     a_info_[2] = u64_lo(a_src_[0]);
@@ -518,46 +533,66 @@ macro mgu_run_tile(desc, sbase, rb, rl, b_info) {
     a_info_[4] = u64_lo(a_src_[1]);
     a_info_[5] = u64_hi(a_src_[1]);
     a_info_[6] = a_mask_;
+    a_info_[7] = sbase;
     reg f32x4 acc_[8];
-    mgu_kloop(desc, sbase, a_info_, b_info, acc_);
+    mgu_kloop(IS_DENSE, desc, a_info_, b_info, acc_);
     reg f32x4 ag_[4];
     reg f32x4 au_[4];
     unroll (j_ = 0..4) {
         ag_[j_] = acc_[j_];
         au_[j_] = acc_[4 + j_];
     }
-    mgu_epilogue(desc, rb, rl, ag_, au_);
+    mgu_epilogue(IS_DENSE, desc, r_bnd, ag_, au_);
 }
 
-@pdl @concept(moe) kernel[256, 128] moe_gu_nvfp(blob[112, 8] desc) {
+@pdl @concept(moe) template kernel[256, 128] moe_gu_nvfp_tpl<IS_DENSE>(blob[112, 8] desc) {
     shared u32 smem[2 * 3072];
     acqbulk();
-    ureg u32 grp = ctaid_y();
-    ureg u32 slot = ctaid_z();
-    ureg u32 slots = param_u32(desc, 100);
-    if (grp >= param_u32(desc, 88) || slot >= slots || (ctaid_x() << 6) >= param_u32(desc, 96)) {
-        preexit();
-        return;
-    }
-    ureg u64 gro = param_u64(desc, 64);
-    ureg u32 r0 = ldg32_persist(ptr_add(gro, grp, 4));
-    ureg u32 r1 = ldg32_persist(ptr_add(gro, grp + 1, 4));
-    ureg u32 first = r0 + (slot << 6);
-    if (first >= r1) {
-        preexit();
-        return;
-    }
-    reg u32 b_sm = 0;
-    reg u64 b_src = 0;
-    reg u32 b_ok = 0;
-    mgu_init_wgt(desc, grp, b_sm, b_src, b_ok);
-    reg u32x4 b_info = pack_u32x4(b_sm, u64_lo(b_src), u64_hi(b_src), b_ok);
-    ureg u32 step = slots << 6;
-    for (ureg u32 rb = first; rb < r1; rb += step) {
-        mgu_run_tile(desc, smem_base(smem), rb, r1, b_info);
-        if (rb + step < r1) {
-            barrier();
+    if constexpr (IS_DENSE == 1) {
+        ureg u32 rows = param_u32(desc, 88);
+        ureg u32 rb = ctaid_y() << 6;
+        if (rb >= rows || (ctaid_x() << 6) >= param_u32(desc, 96)) {
+            preexit();
+            return;
+        }
+        reg u32 b_sm = 0;
+        reg u64 b_src = 0;
+        reg u32 b_ok = 0;
+        ureg u32 z0 = 0;
+        mgu_init_wgt(desc, z0, b_sm, b_src, b_ok);
+        reg u32x4 b_info = pack_u32x4(b_sm, u64_lo(b_src), u64_hi(b_src), b_ok);
+        mgu_run_tile(1, desc, smem_base(smem), pack_u32x2(rb, rows), b_info);
+    } else {
+        ureg u32 grp = ctaid_y();
+        ureg u32 slot = ctaid_z();
+        ureg u32 slots = param_u32(desc, 100);
+        if (grp >= param_u32(desc, 88) || slot >= slots || (ctaid_x() << 6) >= param_u32(desc, 96)) {
+            preexit();
+            return;
+        }
+        ureg u64 gro = param_u64(desc, 64);
+        ureg u32 r0 = ldg32_persist(ptr_add(gro, grp, 4));
+        ureg u32 r1 = ldg32_persist(ptr_add(gro, grp + 1, 4));
+        ureg u32 first = r0 + (slot << 6);
+        if (first >= r1) {
+            preexit();
+            return;
+        }
+        reg u32 b_sm = 0;
+        reg u64 b_src = 0;
+        reg u32 b_ok = 0;
+        mgu_init_wgt(desc, grp, b_sm, b_src, b_ok);
+        reg u32x4 b_info = pack_u32x4(b_sm, u64_lo(b_src), u64_hi(b_src), b_ok);
+        ureg u32 step = slots << 6;
+        for (ureg u32 rb = first; rb < r1; rb += step) {
+            mgu_run_tile(0, desc, smem_base(smem), pack_u32x2(rb, r1), b_info);
+            if (rb + step < r1) {
+                barrier();
+            }
         }
     }
     preexit();
 }
+
+instantiate moe_gu_nvfp_tpl<0> as moe_gu_nvfp;
+instantiate moe_gu_nvfp_tpl<1> as dense_gu_nvfp;

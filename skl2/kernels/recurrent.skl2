@@ -1,5 +1,5 @@
 import "stdlib/math.skl2";
-import "gdn_chunk_32.skl2";
+import "stdlib/gdn_chunk_32.skl2";
 import "stdlib/mma.skl2";
 import "delta_reg.skl2";
 const BLOCK_CONV = 256; const BLOCK_DELTA = 128;
