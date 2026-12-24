@@ -77,7 +77,7 @@ macro head_sflt_tail(desc, tail0, stride, thresh, lane) {
 }
 
 macro head_smax_vec(cs, bn, vocab4, stride, low) {
-    pipeline(2) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
+    pipeline(3) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
         reg u32x4 csv_ = ldg128_stream(ptr_add(cs, v_, 16));
         reg u32x4 bnv_ = ldg128_stream(ptr_add(bn, v_, 16));
         unroll (k_ = 0..4) {
@@ -119,18 +119,16 @@ macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
     acqbulk();
     ureg u32 bx = ctaid_x();
     ureg u32 gx = grid_x();
-    reg u32 tid = tid_x();
     ureg u32 vocab = vocabulary_count;
     ureg u32 aligned4 = (((coarse_scores[0] | bounds[0]) & 15) == 0) ? 1 : 0;
     ureg u32 vocab4 = (aligned4 != 0) ? (vocab >> 2) : 0;
     ureg u32 tail0 = vocab4 << 2;
     reg f32 low = -3.0e38f;
-    reg u32 stride = gx * BLOCK;
-    reg u32 start = bx * BLOCK + tid;
+    ureg u32 stride = gx * BLOCK;
     if (aligned4 != 0) {
         head_smax_vec(coarse_scores, bounds, vocab4, stride, low);
     }
-    pipeline(2) for (reg u32 idx = tail0 + start; idx < vocab; idx += stride) {
+    pipeline(2) for (reg u32 idx = tail0 + bx * BLOCK + tid_x(); idx < vocab; idx += stride) {
         reg u32 cs_b = ldg32_stream(ptr_add(coarse_scores, idx, 4));
         reg u32 bn_b = ldg32_stream(ptr_add(bounds, idx, 4));
         reg f32 dl = 0.0f;
@@ -147,7 +145,7 @@ macro head_sflt_run(desc, gx, thresh, lane) {
     ureg u32 vocab_ = param_u32(desc, 40);
     ureg u32 aligned4_ = (((cs_[0] | bn_[0]) & 15) == 0) ? 1 : 0;
     ureg u32 vocab4_ = (aligned4_ != 0) ? ((vocab_ >> 2) & 0xFFFFFF00) : 0;
-    reg u32 stride_ = gx * BLOCK;
+    ureg u32 stride_ = gx * BLOCK;
     if (aligned4_ != 0) {
         head_sflt_vec(desc, vocab4_, stride_, thresh, lane);
     }
@@ -204,7 +202,7 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
     }
 }
 
-@pdl @concept(head) template kernel[BLOCK, 48] head_certified_rms_norm_t<RND>(blob[56, 8] desc) {
+@pdl @concept(head) template kernel[BLOCK, 40] head_certified_rms_norm_t<RND>(blob[56, 8] desc) {
     shared f32 red[8];
     acqbulk();
     reg u32 tid = tid_x();
@@ -255,7 +253,7 @@ macro head_score_tile(desc, pr, sr, cr, acc) {
     ureg u32 nt_ = param_u32(desc, 68) >> 9;
     ureg u64 hid_ = param_u64(desc, 0);
     ureg u64 hnm_ = param_u64(desc, 32);
-    pipeline(2) for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
+    pipeline(3) for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
         reg u32x4 sv_ = ldg128_stream(ptr_add(pr, (tile_ << 5) + lane_, 16));
         reg u32 sc_u_ = ldg32_stream(ptr_add(sr, (tile_ << 4) + (lane_ >> 1), 4));
         reg u32 cn_u_ = ldg32_stream(ptr_add(cr, (tile_ << 4) + (lane_ >> 1), 4));
@@ -302,9 +300,9 @@ macro head_score_tail(desc, pr, sr, cr, acc) {
 macro head_score_body(desc, neuron, acc) {
     ureg u32 dim_ = param_u32(desc, 68);
     ureg u32 gb_ = (dim_ >> 5) << 2;
-    reg u64 pr_ = ptr_add(param_u64(desc, 8), neuron, dim_);
-    reg u64 sr_ = ptr_add(param_u64(desc, 16), neuron, gb_);
-    reg u64 cr_ = ptr_add(param_u64(desc, 24), neuron, gb_);
+    ureg u64 pr_ = ptr_add(param_u64(desc, 8), neuron, dim_);
+    ureg u64 sr_ = ptr_add(param_u64(desc, 16), neuron, gb_);
+    ureg u64 cr_ = ptr_add(param_u64(desc, 24), neuron, gb_);
     head_score_tile(desc, pr_, sr_, cr_, acc);
     head_score_tail(desc, pr_, sr_, cr_, acc);
 }
@@ -330,9 +328,9 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
 @pdl @concept(head) kernel[512, 40] head_certified_score_max(blob[72, 8] desc) {
     shared u32 s_ord[16];
     acqbulk();
-    reg u32 wid = warp_id();
+    ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    reg u32 neuron = (ctaid_x() << 4) + wid;
+    ureg u32 neuron = (ctaid_x() << 4) + wid;
     reg u32 ord = 0;
     if (neuron < param_u32(desc, 64)) {
         reg f32 acc[2];
