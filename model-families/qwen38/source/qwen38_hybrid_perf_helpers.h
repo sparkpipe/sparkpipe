@@ -75,7 +75,8 @@ static inline uint32_t QwenGdnChunkTier(uint32_t seqs, uint32_t heads, uint32_t 
 	if ( heads <= 8u || base_ctas * 8u <= (uint64_t)sms ) {
 		return 0u;
 	}
-	if ( heads <= 12u || base_ctas * 4u <= (uint64_t)sms ) {
+	if ( heads <= 12u || base_ctas * 4u <= (uint64_t)sms ||
+		(base_ctas * 2u < (uint64_t)sms && base_ctas * 4u <= (uint64_t)sms * 2u) ) {
 		return 1u;
 	}
 	if ( heads <= 24u || base_ctas < (uint64_t)sms ) {
@@ -284,6 +285,57 @@ static inline bool QwenFp8SwigluRun(const QwenFp8SwigluDesc *d, SparkGpuStream s
 	const SparkGpuArg ga[1] = { SparkGpuArgBuf(d, 48u, 8u) };
 	return QwenSkl2LaunchArgs(QWENSKL2_qwen_fp8_gu_mma,
 		(d->rows + 31u) >> 5u, (d->ffn_rows + 63u) >> 6u, 1u, 256u, 1u, 49152u, stream, ga, 1u) == SPARK_GPU_SUCCESS;
+}
+
+static inline bool QwenNvfpGuRun(const QwenFp8SwigluDesc *in, SparkGpuStream stream)
+{
+	if ( in->rows < 16u || (in->k_dim & 63u) != 0u || (in->ffn_rows & 1u) != 0u )
+		return false;
+	if ( in->scale == 0 || (((uintptr_t)in->weight | (uintptr_t)in->act) & 15u) != 0u )
+		return false;
+	if ( (((uintptr_t)in->scale | (uintptr_t)in->out_inter) & 3u) != 0u )
+		return false;
+	const uint64_t w_off = (uint64_t)in->ffn_rows * (in->k_dim >> 1u);
+	const uint8_t *sc = (const uint8_t *)in->scale + sizeof(float);
+	const uint64_t s_off = (uint64_t)in->ffn_rows * (in->k_dim >> 4u);
+	LmWeightPrefetchNote(stream, in->weight, w_off * 2u);
+	struct {
+		const void *w1;
+		const void *w3;
+		const void *sc1;
+		const void *sc3;
+		const void *gs1;
+		const void *gs3;
+		const void *act;
+		const void *wt;
+		const void *gro;
+		const void *rsrc;
+		void *out;
+		uint32_t rows;
+		uint32_t k_dim;
+		uint32_t n_dim;
+		uint32_t slots;
+		uint32_t mode;
+		float limit;
+	} d = {
+		in->weight, in->weight + w_off, sc, sc + s_off, in->scale, in->scale,
+		in->act, 0, 0, 0, in->out_inter, in->rows, in->k_dim, in->ffn_rows,
+		1u, 3u, 0.0f
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 112u, 8u) };
+	return QwenSkl2LaunchArgs(QWENSKL2_dense_gu_nvfp,
+		(in->ffn_rows + 63u) >> 6u, (in->rows + 63u) >> 6u, 1u, 256u, 1u, 0u, stream, ga, 1u)
+		== SPARK_GPU_SUCCESS;
+}
+
+static inline bool QwenQuantGuRun(
+	const QwenFp8SwigluDesc *d, bool is_nvfp, bool is_fp8, SparkGpuStream stream)
+{
+	if ( is_nvfp )
+		return QwenNvfpGuRun(d, stream);
+	if ( is_fp8 )
+		return QwenFp8SwigluRun(d, stream);
+	return false;
 }
 
 typedef struct QwenQuantSwigluDesc {
