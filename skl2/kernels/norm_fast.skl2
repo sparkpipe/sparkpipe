@@ -212,19 +212,32 @@ macro fp8_gu_store(desc, rr, col, pk0, pk1) {
     }
 }
 
-macro fp8_gu_out(desc, row_base, nbase, acc) {
+macro fp8_gu_out(IS_G4, desc, row_base, nbase, acc) {
     reg u32 lane = lane_id();
     reg u32 cbase = nbase + (warp_id() << 3) + (lane & 3);
     reg u32 r0 = row_base + (lane >> 2);
     unroll (j = 0..2) {
         reg u32 col = cbase + (j << 2);
         unroll (i = 0..2) {
-            reg f32 s0 = 0.0f;
-            reg f32 s1 = 0.0f;
-            silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][0])), s0);
-            silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][2])), s1);
-            reg u32 b0 = f32_to_bf16(s0 * bf16_lo(f32_to_bf16(acc[i * 2 + j][1])));
-            reg u32 b1 = f32_to_bf16(s1 * bf16_lo(f32_to_bf16(acc[i * 2 + j][3])));
+            reg u32 b0 = 0;
+            reg u32 b1 = 0;
+            if constexpr (IS_G4 == 1) {
+                reg f32 y0 = 0.0f;
+                reg f32 y1 = 0.0f;
+                g4_dense_act_f32(param_u32(desc, 44), acc[i * 2 + j][0], acc[i * 2 + j][1],
+                    u32_as_f32(param_u32(desc, 48)), y0);
+                g4_dense_act_f32(param_u32(desc, 44), acc[i * 2 + j][2], acc[i * 2 + j][3],
+                    u32_as_f32(param_u32(desc, 48)), y1);
+                b0 = f32_to_bf16(y0);
+                b1 = f32_to_bf16(y1);
+            } else {
+                reg f32 s0 = 0.0f;
+                reg f32 s1 = 0.0f;
+                silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][0])), s0);
+                silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][2])), s1);
+                b0 = f32_to_bf16(s0 * bf16_lo(f32_to_bf16(acc[i * 2 + j][1])));
+                b1 = f32_to_bf16(s1 * bf16_lo(f32_to_bf16(acc[i * 2 + j][3])));
+            }
             reg u32 pk0 = b0 | (shfl_xor(b0, 1) << 16);
             reg u32 pk1 = b1 | (shfl_xor(b1, 1) << 16);
             fp8_gu_store(desc, r0 + (i << 4), col, pk0, pk1);
@@ -232,7 +245,7 @@ macro fp8_gu_out(desc, row_base, nbase, acc) {
     }
 }
 
-@concept(linear) @pdl kernel[256, 128] qwen_fp8_gu_mma(blob[48, 8] desc) {
+@concept(linear) @pdl template kernel[256, 128] fp8_gu_mma_tpl<IS_G4>(blob[56, 8] desc) {
     acqbulk();
     reg u32 row_base = ctaid_x() << 5;
     reg u32 nbase = ctaid_y() << 6;
@@ -281,6 +294,9 @@ macro fp8_gu_out(desc, row_base, nbase, acc) {
         }
     }
     depbar_le(0);
-    fp8_gu_out(desc, row_base, nbase, acc);
+    fp8_gu_out(IS_G4, desc, row_base, nbase, acc);
     preexit();
 }
+
+instantiate fp8_gu_mma_tpl<0> as qwen_fp8_gu_mma;
+instantiate fp8_gu_mma_tpl<1> as g4_fp8_gu_mma;

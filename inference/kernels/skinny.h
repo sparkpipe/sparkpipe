@@ -131,8 +131,10 @@ static inline int32_t LmSkinnyLaunchC(LmWeightFormat fmt, LmSkinnyArguments *a, 
 	};
 	uint32_t tile = 4u, kid = LmLinearSkl2DenseId(fmt, a->rows, &tile);
 	uint32_t gx = (a->output_dimension + 7u) / 8u;
-	if ( a->rows == 1u && a->output_dimension <= 5632u &&
-		(a->input_dimension / m.skinny_elements) >= 128u )
+	const uint32_t k_ch = a->input_dimension / m.skinny_elements;
+	if ( a->rows == 1u &&
+		((a->output_dimension <= 5632u && k_ch >= 112u) ||
+		 (a->output_dimension <= 2048u && k_ch >= 64u)) )
 	{
 		if ( fmt == LM_FMT_NVFP4 )
 		{

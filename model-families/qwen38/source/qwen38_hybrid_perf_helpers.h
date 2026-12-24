@@ -270,7 +270,7 @@ typedef struct QwenFp8SwigluDesc {
 	uint32_t rows;
 	uint32_t k_dim;
 	uint32_t ffn_rows;
-	uint32_t pad;
+	uint32_t pad[3];
 } QwenFp8SwigluDesc;
 
 static inline bool QwenFp8SwigluRun(const QwenFp8SwigluDesc *d, SparkGpuStream stream)
@@ -282,7 +282,7 @@ static inline bool QwenFp8SwigluRun(const QwenFp8SwigluDesc *d, SparkGpuStream s
 	if ( ((uintptr_t)d->scale & 3u) != 0u )
 		return false;
 	LmWeightPrefetchNote(stream, d->weight, (uint64_t)2u * d->ffn_rows * d->k_dim);
-	const SparkGpuArg ga[1] = { SparkGpuArgBuf(d, 48u, 8u) };
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(d, 56u, 8u) };
 	return QwenSkl2LaunchArgs(QWENSKL2_qwen_fp8_gu_mma,
 		(d->rows + 31u) >> 5u, (d->ffn_rows + 63u) >> 6u, 1u, 256u, 1u, 49152u, stream, ga, 1u) == SPARK_GPU_SUCCESS;
 }

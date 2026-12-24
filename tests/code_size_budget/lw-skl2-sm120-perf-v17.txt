@@ -1,0 +1,2 @@
++523
+RTX 5090 wave 17: fused FP8 dense W1+W3+ACT MMA (g4_fp8_gu_mma) for Gemma4 FP8 prefill, SM120 B=1 sk4 threshold refinement in skinny.h, and 2-CTA/SM-aware Gemma4 Split-KV saturation.

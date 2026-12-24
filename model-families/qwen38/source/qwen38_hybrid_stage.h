@@ -580,7 +580,7 @@ static inline SparkStatus QwenFfn(QwenHybridState *state, const QwenHybridFrame 
 	}
 	if ( !fused && (state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 || state->linear_bytes == 1u) )
 	{
-		const QwenFp8SwigluDesc fd = { layer->ffn_gate_up, layer->ffn_gate_up_scale, state->normed, state->intermediate, rows, c->hidden, state->ffn_rows, 0u };
+		const QwenFp8SwigluDesc fd = { layer->ffn_gate_up, layer->ffn_gate_up_scale, state->normed, state->intermediate, rows, c->hidden, state->ffn_rows, { 0u, 0u, 0u } };
 		fused = QwenQuantGuRun(&fd, state->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1, state->linear_bytes == 1u, stream);
 	}
 	if ( (!fused && (QwenLinear(state, layer->ffn_gate_up, layer->ffn_gate_up_scale, state->normed, state->gate_up, rows, c->hidden, 2u * state->ffn_rows, exact, sms, stream, prefill) != LM_LAUNCH_OK ||
