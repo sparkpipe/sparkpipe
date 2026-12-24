@@ -149,33 +149,33 @@ macro r1_mhc_helmert_e(mhc_param, row, lane, sh_mhc, out_res) {
     r1_rmsnorm_apply_vec8(out_norm_bf16, norm_w, mul_wide_u32(row, vec8), vec8, inv_agg, tid);
     preexit();
 }
-@pdl @concept(norm) kernel[256, 80] raon1_mhc_mix_256(
+@pdl @concept(norm) kernel[256, 40] raon1_mhc_mix_256(
     global u16* streams_io, global u16* branch_bf16, global f32* mhc_post, global f32* mhc_res,
     global f32* steer_f32, u32 rows, u32 hidden, f32 steer_alpha) {
     shared f32 sp[4]; shared f32 sr[16];
-    reg u32 row = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
-    pdl_row_prologue(rows, row, tid, wid, lane);
+    acqbulk(); ureg u32 row = ctaid_x(); reg u32 tid = tid_x();
+    if (row >= rows) { preexit(); return; }
     if (tid < 4) { sts32(sp, tid, u32_as_f32(ldg32_persist(ptr_add(mhc_post, (row << 2) + tid, 4)))); }
     if (tid < 16) { sts32(sr, tid, u32_as_f32(ldg32_persist(ptr_add(mhc_res, (row << 4) + tid, 4)))); }
     barrier();
-    reg u32 vec8 = hidden >> 3;
-    reg u64 sbase = mul_wide_u32(row << 2, vec8);
-    reg u64 brow = mul_wide_u32(row, vec8);
-    reg u32 has_st = ((steer_f32[0] | steer_f32[1]) != 0 && steer_alpha != 0.0f) ? 1 : 0;
+    ureg u32 vec8 = hidden >> 3;
+    ureg u64 st_p = ptr_add(streams_io, mul_wide_u32(row << 2, vec8), 16);
+    ureg u64 br_p = ptr_add(branch_bf16, mul_wide_u32(row, vec8), 16);
+    ureg u32 has_st = ((steer_f32[0] | steer_f32[1]) != 0 && steer_alpha != 0.0f) ? 1 : 0;
     for (reg u32 c = tid; c < vec8; c += 256) {
-        reg u32x4 bv = ldg128_stream(ptr_add(branch_bf16, brow + u32_to_u64(c), 16));
+        reg u32x4 bv = ldg128_stream(ptr_add(br_p, c, 16));
         if (has_st != 0) {
-            reg u32x4 st0 = ldg128_persist(ptr_add(steer_f32, (c << 1), 16));
-            reg u32x4 st1 = ldg128_persist(ptr_add(steer_f32, (c << 1) + 1, 16));
-            bv[0] = pack_bf16x2(fma(steer_alpha, u32_as_f32(st0[0]), bf16_lo(bv[0])), fma(steer_alpha, u32_as_f32(st0[1]), bf16_hi(bv[0])));
-            bv[1] = pack_bf16x2(fma(steer_alpha, u32_as_f32(st0[2]), bf16_lo(bv[1])), fma(steer_alpha, u32_as_f32(st0[3]), bf16_hi(bv[1])));
-            bv[2] = pack_bf16x2(fma(steer_alpha, u32_as_f32(st1[0]), bf16_lo(bv[2])), fma(steer_alpha, u32_as_f32(st1[1]), bf16_hi(bv[2])));
-            bv[3] = pack_bf16x2(fma(steer_alpha, u32_as_f32(st1[2]), bf16_lo(bv[3])), fma(steer_alpha, u32_as_f32(st1[3]), bf16_hi(bv[3])));
+            unroll (h = 0..2) {
+                reg u32x4 st = ldg128_persist(ptr_add(steer_f32, (c << 1) + h, 16));
+                unroll (j = 0..2) {
+                    bv[h * 2 + j] = pack_bf16x2(fma(steer_alpha, u32_as_f32(st[j * 2]), bf16_lo(bv[h * 2 + j])), fma(steer_alpha, u32_as_f32(st[j * 2 + 1]), bf16_hi(bv[h * 2 + j])));
+                }
+            }
         }
-        reg u32x4 s0 = ldg128_stream(ptr_add(streams_io, sbase + u32_to_u64(c), 16));
-        reg u32x4 s1 = ldg128_stream(ptr_add(streams_io, sbase + u32_to_u64(vec8 + c), 16));
-        reg u32x4 s2 = ldg128_stream(ptr_add(streams_io, sbase + u32_to_u64((vec8 << 1) + c), 16));
-        reg u32x4 s3 = ldg128_stream(ptr_add(streams_io, sbase + u32_to_u64(vec8 * 3 + c), 16));
+        reg u32x4 s0 = ldg128_stream(ptr_add(st_p, c, 16));
+        reg u32x4 s1 = ldg128_stream(ptr_add(st_p, vec8 + c, 16));
+        reg u32x4 s2 = ldg128_stream(ptr_add(st_p, (vec8 << 1) + c, 16));
+        reg u32x4 s3 = ldg128_stream(ptr_add(st_p, vec8 * 3 + c, 16));
         unroll (os = 0..4) {
             reg f32 ps = lds32(sp, os);
             reg f32 r0 = lds32(sr, (os << 2)); reg f32 r1 = lds32(sr, (os << 2) + 1);
@@ -186,7 +186,7 @@ macro r1_mhc_helmert_e(mhc_param, row, lane, sh_mhc, out_res) {
                 reg f32 hi = fma(ps, bf16_hi(bv[k]), fma(r3, bf16_hi(s3[k]), fma(r2, bf16_hi(s2[k]), fma(r1, bf16_hi(s1[k]), r0 * bf16_hi(s0[k])))));
                 ov[k] = pack_bf16x2(lo, hi);
             }
-            stg128(ptr_add(streams_io, sbase + mul_wide_u32(os, vec8) + u32_to_u64(c), 16), ov);
+            stg128(ptr_add(st_p, os * vec8 + c, 16), ov);
         }
     }
     preexit();
