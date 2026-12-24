@@ -35,30 +35,30 @@ macro fp8_b1_chunk(w_row, sc_row, act_p, c, acc) {
         preexit();
         return;
     }
-    reg u32 wid = warp_id();
-    reg u32 col = (SK4 == 1) ? ((ctaid_x() << 1) + (wid >> 2)) : ((ctaid_x() << 3) + wid);
+    ureg u32 wid = warp_id();
+    ureg u32 col = (SK4 == 1) ? ((ctaid_x() << 1) + (wid >> 2)) : ((ctaid_x() << 3) + wid);
     reg f32 acc = 0.0f;
     if (col < out_dim) {
         reg u32 c0 = (SK4 == 1) ? (((wid & 3) << 5) + lane_id()) : lane_id();
         ureg u32 step = (SK4 == 1) ? 128 : 32;
         if constexpr (FMT == 0) {
             ureg u32 chunks = in_dim >> 5;
-            reg u64 w_row = ptr_add(weight, col, chunks << 4);
-            reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride);
+            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
+            ureg u64 sc_row = ptr_add(scale_data, col, sc_row_stride);
             pipeline(3) for (reg u32 c = c0; c < chunks; c += step) {
                 moe_nvfp_chunk(w_row, sc_row, act, c, acc);
             }
         } else if constexpr (FMT == 1) {
             ureg u32 chunks = in_dim >> 4;
-            reg u64 w_row = ptr_add(weight, col, chunks << 4);
-            reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride << 2);
-            pipeline(3) for (reg u32 c = c0; c < chunks; c += step) {
+            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
+            ureg u64 sc_row = ptr_add(scale_data, col, sc_row_stride << 2);
+            pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
                 fp8_b1_chunk(w_row, sc_row, act, c, acc);
             }
         } else {
             ureg u32 chunks = in_dim >> 3;
-            reg u64 w_row = ptr_add(weight, col, chunks << 4);
-            pipeline(3) for (reg u32 c = c0; c < chunks; c += step) {
+            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
+            pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
                 reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
                 reg u32 ci = c;
                 bf16_dot8_acc(acc, wv, ldg128_persist(ptr_add(act, ci, 16)));
@@ -136,30 +136,29 @@ instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
     u32 in_dim, u32 ffn_rows
 ) {
     acqbulk();
-    reg u32 col = (ctaid_x() << 3) + warp_id();
-    if (col < ffn_rows) {
-        reg f32 ag = 0.0f;
-        reg f32 au = 0.0f;
-        ureg u32 chunks = in_dim >> 3;
-        ureg u32 u_off = ffn_rows * chunks;
-        reg u64 wg = ptr_add(weight, col, chunks << 4);
-        pipeline(2) for (reg u32 c = lane_id(); c < chunks; c += 32) {
-            reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
-            reg u32x4 v1 = ldg128_stream(ptr_add(wg, u_off + c, 16));
-            reg u32 ci = c;
-            reg u32x4 av = ldg128_persist(ptr_add(act, ci, 16));
-            bf16_dot8_acc(ag, v0, av);
-            bf16_dot8_acc(au, v1, av);
-        }
-        warp_sum_down(ag);
-        warp_sum_down(au);
-        if (lane_id() == 0) {
-            reg u32 oc = (ctaid_x() << 3) + warp_id();
-            reg f32 sv = 0.0f;
-            silu_exact_f32(bf16_lo(f32_to_bf16(ag)), sv);
-            reg f32 y = sv * bf16_lo(f32_to_bf16(au));
-            stg16(ptr_add(out_bf16, oc, 2), f32_to_bf16(y));
-        }
+    ureg u32 col = (ctaid_x() << 3) + warp_id();
+    if (col >= ffn_rows) {
+        preexit();
+        return;
+    }
+    reg f32 ag = 0.0f;
+    reg f32 au = 0.0f;
+    ureg u32 chunks = in_dim >> 3;
+    ureg u64 wg = ptr_add(weight, col, chunks << 4);
+    ureg u64 wu = ptr_add(wg, ffn_rows * chunks, 16);
+    pipeline(2) for (reg u32 c = lane_id(); c < chunks; c += 32) {
+        reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
+        reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
+        reg u32x4 av = ldg128_persist(ptr_add(act, c, 16));
+        bf16_dot8_acc(ag, v0, av);
+        bf16_dot8_acc(au, v1, av);
+    }
+    warp_sum_down(ag);
+    warp_sum_down(au);
+    if (lane_id() == 0) {
+        reg f32 sv = 0.0f;
+        silu_exact_f32(bf16_lo(f32_to_bf16(ag)), sv);
+        stg16(ptr_add(out_bf16, col, 2), f32_to_bf16(sv * bf16_lo(f32_to_bf16(au))));
     }
     preexit();
 }
