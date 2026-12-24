@@ -2017,10 +2017,10 @@
       "goto_count": 0
     },
     "src/spark_orchestrator.c": {
-      "max_nesting": 3,
-      "max_cognitive": 31,
+      "max_nesting": 2,
+      "max_cognitive": 14,
       "max_params": 6,
-      "max_bool_ops": 9,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

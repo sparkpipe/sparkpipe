@@ -2205,15 +2205,6 @@
       "max_line_chars": 94,
       "packed_lines": 1
     },
-    "src/spark_orchestrator.c": {
-      "tokens": 3481,
-      "lines": 533,
-      "max_func_tokens": 751,
-      "max_func_lines": 103,
-      "long_lines": 13,
-      "max_line_chars": 184,
-      "packed_lines": 0
-    },
     "src/spark_speculation_frame.c": {
       "tokens": 4830,
       "lines": 473,
