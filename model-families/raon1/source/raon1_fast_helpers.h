@@ -56,20 +56,76 @@ static inline SparkStatus Raon1MlaProj(
 	return RaonXNormMulti(s, mla_t, 3u, step, stream);
 }
 
-static inline SparkStatus Raon1GluB1(
-	Raon1State *s, const uint16_t *wg, const uint16_t *wu,
-	uint32_t inter, SparkGpuStream stream)
+typedef struct Raon1GluArgs {
+	const uint16_t *wg;
+	const uint16_t *wu;
+	uint32_t inter;
+} Raon1GluArgs;
+
+static inline uint32_t Raon1MlaSplits(uint32_t rows, uint32_t context)
+{
+	if ( rows > R1_MLA_SPLIT_ROWS || context <= 64u )
+		return 1u;
+	const uint32_t div = rows <= 4u ? 128u : 256u;
+	const uint32_t sp = (context + div - 1u) / div;
+	return sp > R1_MLA_MAX_SPLITS ? R1_MLA_MAX_SPLITS : sp;
+}
+
+static inline int32_t Raon1GluMma(
+	Raon1State *s, const Raon1GluArgs *g,
+	uint32_t rows, SparkGpuStream stream)
 {
 	const Raon1Config *c = &s->cfg;
-	const uint32_t fg = (inter + 3u) >> 2u;
-	const SparkGpuError fe = c->use_situ != 0u
-		? Raon1Skl2_raon1_situ_glu(fg, 1u, 1u, 0u, 1u, stream, wg, wu, s->x_norm,
-			s->mlp_act, c->hidden, inter, R1_SITU_BETA, R1_SITU_LIN_BETA)
-		: Raon1Skl2_raon1_silu_glu(fg, 1u, 1u, 0u, 1u, stream, wg, wu, s->x_norm,
-			s->mlp_act, c->hidden, inter, 0.0f, 0.0f);
-	if ( fe != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
+	const uint32_t inter = g->inter;
+	if ( rows < 16u || (c->hidden & 63u) != 0u || (inter & 1u) != 0u )
+		return -1;
+	if ( (((uintptr_t)g->wg | (uintptr_t)g->wu | (uintptr_t)s->x_norm) & 15u) != 0u )
+		return -1;
+	if ( ((uintptr_t)s->mlp_act & 3u) != 0u )
+		return -1;
+	LmWeightPrefetchNote(stream, g->wg, (uint64_t)inter * c->hidden * sizeof(uint16_t));
+	LmWeightPrefetchNote(stream, g->wu, (uint64_t)inter * c->hidden * sizeof(uint16_t));
+	struct {
+		const uint16_t *w_gate;
+		const uint16_t *w_up;
+		const uint16_t *act;
+		uint16_t *out_bf16;
+		uint32_t rows;
+		uint32_t hidden;
+		uint32_t inter;
+		float beta;
+		float lin_beta;
+		uint32_t pad[3];
+	} d = {
+		g->wg, g->wu, s->x_norm, s->mlp_act, rows, c->hidden, inter,
+		c->use_situ != 0u ? R1_SITU_BETA : 0.0f,
+		c->use_situ != 0u ? R1_SITU_LIN_BETA : 0.0f, { 0u, 0u, 0u }
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 64u, 8u) };
+	const uint32_t kid = c->use_situ != 0u
+		? (uint32_t)RAON1SKL2_raon1_situ_mma : (uint32_t)RAON1SKL2_raon1_silu_mma;
+	return Raon1Skl2LaunchArgs(kid, (inter + 63u) >> 6u, (rows + 63u) >> 6u, 1u,
+		256u, 1u, 49152u, stream, ga, 1u) == SPARK_GPU_SUCCESS ? 1 : 0;
+}
+
+static inline int32_t Raon1DenseUp(
+	Raon1State *s, const Raon1GluArgs *g,
+	const SparkStageRunnerStep *step, SparkGpuStream stream)
+{
+	if ( step->commit == 0u )
+		return -1;
+	if ( step->rows == 1u && !CudaStagePrefillWave(step) )
+	{
+		const Raon1Config *c = &s->cfg;
+		const uint32_t fg = (g->inter + 3u) >> 2u;
+		const SparkGpuError fe = c->use_situ != 0u
+			? Raon1Skl2_raon1_situ_glu(fg, 1u, 1u, 0u, 1u, stream, g->wg, g->wu, s->x_norm,
+				s->mlp_act, c->hidden, g->inter, R1_SITU_BETA, R1_SITU_LIN_BETA)
+			: Raon1Skl2_raon1_silu_glu(fg, 1u, 1u, 0u, 1u, stream, g->wg, g->wu, s->x_norm,
+				s->mlp_act, c->hidden, g->inter, 0.0f, 0.0f);
+		return fe == SPARK_GPU_SUCCESS ? 1 : 0;
+	}
+	return Raon1GluMma(s, g, step->rows, stream);
 }
 
 static inline SparkStatus Raon1MoeSingle(
