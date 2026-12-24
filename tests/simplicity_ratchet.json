@@ -29,7 +29,7 @@
     },
     "cache/kv_page_store.c": {
       "max_nesting": 3,
-      "max_cognitive": 17,
+      "max_cognitive": 16,
       "max_params": 8,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
