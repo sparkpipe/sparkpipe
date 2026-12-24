@@ -79,7 +79,7 @@ static inline int32_t LmStreamGemmMulti128LaunchC(LmWeightFormat fmt, const LmSt
 	const uint64_t eb = (uint64_t)in_dim * LmFormatInfo(fmt).stored_bits / 8u;
 	for ( uint32_t i = 0u; i < ma->cnt && i < 4u; ++i ) LmWeightPrefetchNote(s, ma->w[i], (uint64_t)ma->n[i] * eb);
 	const SparkGpuArg ga[4] = { SparkGpuArgBuf(ma, 136u, 8u), SparkGpuArgP(act), SparkGpuArgU32(rows), SparkGpuArgU32(in_dim) };
-	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, (rows + 127u) / 128u, ma->tp[ma->cnt], 1u, 256u, 1u, fmt == LM_FMT_FP8 ? 98304u : 101376u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, (rows + 127u) / 128u, ma->tp[ma->cnt], 1u, 256u, 1u, fmt == LM_FMT_FP8 ? 49152u : 101376u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmMultiTileC(

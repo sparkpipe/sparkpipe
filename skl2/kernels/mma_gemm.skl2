@@ -755,13 +755,11 @@ macro hy4_mlin_run_kloop(IS_FP8, TILE_M, TILE_N, WARPS_M, WARPS_N, STAGES, a_sm,
             ldgdepbar(); moe_scaled_mma_k128_acc(IS_FP8, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, sc_off, sc_off + TILE_M * 256, wm_r0, wn_n0, nbase, n_dim, scale, k_tiles, kt, lane, acc);
             qmma_adv_stage(STAGES, TILE_M * 256 + TILE_N * 128, sc_off); kt = kt + 1; }
         unroll (dr = 0..(STAGES - 1)) { if (kt < k_tiles) { depbar_le(STAGES - 2 - dr); barrier(); moe_scaled_mma_k128_acc(IS_FP8, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, sc_off, sc_off + TILE_M * 256, wm_r0, wn_n0, nbase, n_dim, scale, k_tiles, kt, lane, acc); qmma_adv_stage(STAGES, TILE_M * 256 + TILE_N * 128, sc_off); kt = kt + 1; } } }
-    depbar_le(0);
-}
+    depbar_le(0); }
 macro hy4_mlin_select_target(TILE_N, args, ntg, ks, w_ptr, s_ptr, out_n, nbase) {
     reg u32 cnt_ = param_u32(args, 132); ks = 0; reg u32 fb0_ = param_u32(args, 112);
     unroll (k_ = 1..4) { reg u32 fb_ = param_u32(args, 112 + k_ * 4); if (cnt_ > k_ && ntg >= fb_) { ks = k_; fb0_ = fb_; } }
-    w_ptr = param_u64(args, ks << 3); s_ptr = param_u64(args, 32 + (ks << 3)); out_n = param_u32(args, 96 + (ks << 2)); nbase = (ntg - fb0_) * TILE_N;
-}
+    w_ptr = param_u64(args, ks << 3); s_ptr = param_u64(args, 32 + (ks << 3)); out_n = param_u32(args, 96 + (ks << 2)); nbase = (ntg - fb0_) * TILE_N; }
 macro hy4_mlin_store_bf16(MF, NF, o_ptr, r_off, c_off, r_lim, out_n, lane, acc) {
     reg u32 r0_ = r_off + (lane >> 2); reg u32 c0_ = c_off + ((lane & 3) << 1);
     unroll (i_ = 0..MF) { reg u32 rr_ = r0_ + (i_ << 4);
@@ -779,8 +777,12 @@ macro hy4_mlin_store_bf16(MF, NF, o_ptr, r_off, c_off, r_lim, out_n, lane, acc) 
     if constexpr (IS_FP8 == 0 && TILE_M == 128 && TILE_N == 128) {
         ureg u32 u_ks = shfl_idx(ks, 0); ureg u32 u_rb = shfl_idx(row_base, 0); ureg u32 u_nb = shfl_idx(nbase, 0); ureg u32 u_on = shfl_idx(out_n, 0); ureg u32 u_wm = (shfl_idx(wid, 0) >> 2) << 6; ureg u32 u_wn = (shfl_idx(wid, 0) & 3) << 5;
         std_qmma_run_128x128(2, 33792, 32768, 33280, param_u64(args, u_ks << 3), activation, param_u64(args, 32 + (u_ks << 3)), k_dim >> 5, 1, u_rb, u_nb, rows, k_dim, u_on, tid, u_wm, u_wn, lane, acc);
-        hy4_mlin_store_bf16(4, 4, param_u64(args, 64 + (u_ks << 3)), u_rb + u_wm, u_nb + u_wn, rows, u_on, lane, acc); preexit(); return;
-    } else {
+        hy4_mlin_store_bf16(4, 4, param_u64(args, 64 + (u_ks << 3)), u_rb + u_wm, u_nb + u_wn, rows, u_on, lane, acc); preexit(); return; }
+    else if constexpr (IS_FP8 == 1 && TILE_M == 128 && TILE_N == 128 && WARPS_M == 1) {
+        ureg u32 u_ks = shfl_idx(ks, 0); ureg u32 u_rb = shfl_idx(row_base, 0); ureg u32 u_nb = shfl_idx(nbase, 0); ureg u32 u_on = shfl_idx(out_n, 0); ureg u32 u_wn = shfl_idx(wid, 0) << 4;
+        std_gemm_q128_hmma_run(1, 2, param_u64(args, u_ks << 3), activation, param_u64(args, 32 + (u_ks << 3)), param_u64(args, 32 + (u_ks << 3)), k_dim >> 7, 1, u_rb, u_nb, rows, k_dim, u_on, tid, 0, u_wn, lane, acc);
+        hy4_mlin_store_bf16(8, 2, param_u64(args, 64 + (u_ks << 3)), u_rb, u_nb + u_wn, rows, u_on, lane, acc); preexit(); return; }
+    else {
         reg u32 ar0 = tid >> 4; reg u32 ac0 = tid & 15; reg u32 br0 = tid >> 3; reg u32 bc0 = tid & 7; reg u64 a_src[(TILE_M * 16) / 256]; reg u32 a_mask = 0; reg u32 b_mask = 0;
         reg u32 a_sm0 = (ar0 << 8) + ((ac0 >> 3) << 7) + (((ac0 & 7) ^ (((ar0 & 1) << 2) | ((ar0 >> 1) & 3))) << 4); reg u32 b_sm0 = TILE_M * 256 + (br0 << 7) + ((bc0 ^ (((br0 & 1) << 2) | ((br0 >> 1) & 3))) << 4);
         unroll (q = 0..((TILE_M * 16) / 256)) { reg u32 r = row_base + ar0 + (q << 4); reg u32 ok = (r < rows) ? 1 : 0; a_src[q] = ptr_add(ptr_add(activation, (ok != 0) ? r : 0, k_dim << 1), ac0 << 3, 2); a_mask = a_mask | (ok << q); }
@@ -805,7 +807,7 @@ instantiate hy4_multi_linear_mma_tpl<0, 16, 64, 1, 8, 3, 112> as hy4_multi_linea
 instantiate hy4_multi_linear_mma_tpl<0, 64, 64, 2, 4, 2, 128> as hy4_multi_linear_mxfp8_64x64; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 2, 4, 3, 128> as hy4_multi_linear_mxfp8_128x128;
 instantiate hy4_multi_linear_mma_tpl<1, 16, 64, 1, 8, 3, 112> as hy4_multi_linear_fp8_16x64; instantiate hy4_multi_linear_mma_tpl<1, 32, 64, 2, 4, 3, 128> as hy4_multi_linear_fp8_32x64; instantiate hy4_multi_linear_mma_tpl<1, 64, 64, 2, 4, 2, 128> as hy4_multi_linear_fp8_64x64;
 instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 2, 4, 2, 240> as hy4_multi_linear_fp8_128x128; instantiate hy4_multi_linear_mma_tpl<1, 32, 64, 1, 8, 2, 128> as std_gemm_multi_fp8_32x64;
-instantiate hy4_multi_linear_mma_tpl<1, 64, 64, 1, 8, 2, 128> as std_gemm_multi_fp8_64x64; instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 1, 8, 2, 254> as std_gemm_multi_fp8_128x128; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 2, 4, 3, 128> as std_gemm_multi_mxfp8_128x128;
+instantiate hy4_multi_linear_mma_tpl<1, 64, 64, 1, 8, 2, 128> as std_gemm_multi_fp8_64x64; instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 1, 8, 2, 128> as std_gemm_multi_fp8_128x128; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 2, 4, 3, 128> as std_gemm_multi_mxfp8_128x128;
 @pdl @concept(linear) kernel[128, 128] std_proj_head_mma_128(global u16* input_bf16, global u16* weight_bf16, global u16* output_bf16, u32 heads, u32 rows, u32 in_dim, u32 out_dim, u32 in_head_dim, u32 in_off, u32 out_head_stride) {
     shared u32 smem[2 * 128 * 32]; acqbulk(); reg u32 col0 = ctaid_x() << 6; reg u32 head = ctaid_y(); reg u32 row0 = ctaid_z() << 6; if (col0 >= out_dim || head >= heads || row0 >= rows) { preexit(); return; } reg u32 tid = tid_x();
     reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 a_sm[4]; reg u32 b_sm[4]; reg u64 a_src[4]; reg u64 b_src[4]; reg u32 a_mask = 0; reg u32 b_mask = 0; reg u32 r0 = tid >> 3; reg u32 c0 = tid & 7;
@@ -822,8 +824,7 @@ instantiate hy4_multi_linear_mma_tpl<1, 64, 64, 1, 8, 2, 128> as std_gemm_multi_
         if (oc < out_dim) {
             if (or0 < rows) { store_bf16_pair_tail(ptr_add(output_bf16, or0 * heads + head, out_head_stride << 1), 0, oc, out_dim, acc[j][0], acc[j][1]); }
             if (or0 + 8 < rows) { store_bf16_pair_tail(ptr_add(output_bf16, (or0 + 8) * heads + head, out_head_stride << 1), 0, oc, out_dim, acc[j][2], acc[j][3]); } } }
-    preexit();
-}
+    preexit(); }
 macro std_gemm_init_a_k64(act, src_map, frame_error, has_src, src_count, rb, rl, in_dim, r0, c0, a_sm, a_src, a_mask) {
     a_mask = 0;
     unroll (q_ = 0..4) {
@@ -987,8 +988,7 @@ macro std_gemm_run_quant(CODEC, STAGES, smem, act, w_grp, sc_grp, gscale, out_bf
     if constexpr (CODEC == 4) { gscale = u32_as_f32(ldg32_persist(ptr_add(scale_global, st[6], 4))); }
     if constexpr (CODEC == 0) { shared u32 smem[STAGES * 4096]; std_gemm_run_bf16(STAGES, smem, act, w_grp, out_bf16, out_f32, accum_bf16, src_map, frame_error, st, src_row_count, in_dim, out_dim, out_row_stride, out_col_off); }
     else { shared u32 smem[STAGES * (CODEC <= 2 ? 3072 : 2560)]; std_gemm_run_quant(CODEC, STAGES, smem, act, w_grp, sc_grp, gscale, out_bf16, out_f32, accum_bf16, src_map, frame_error, st, sc_row_stride, sc_row_grp, src_row_count, in_dim, out_dim, out_row_stride, out_col_off); }
-    preexit();
-}
+    preexit(); }
 instantiate std_gemm_mma_tpl<0, 2, 168> as std_gemm_mma_bf16_128; instantiate std_gemm_mma_tpl<1, 2, 128> as std_gemm_mma_fp8_128; instantiate std_gemm_mma_tpl<2, 2, 128> as std_gemm_mma_mxfp8_128;
 instantiate std_gemm_mma_tpl<3, 2, 128> as std_gemm_mma_mxfp4_128; instantiate std_gemm_mma_tpl<4, 3, 128> as std_gemm_mma_nvfp4_128;
 macro std_qmma_load_row16(act, rb, in_dim, ar0, ac0, a_mask, q, kt, r0, r1) { r0 = pack_u32x4(0, 0, 0, 0); r1 = pack_u32x4(0, 0, 0, 0);
@@ -1102,7 +1102,7 @@ macro std_gemm_q128_hmma_run(CODEC, STAGES, weight, act, scale_data, scale_globa
     else { std_gemm_q128_hmma_run(CODEC, STAGES, weight, act, scale_data, scale_global, sc_row_stride, sc_row_grp, rb, nbase, u_rend, in_dim, out_dim, tid, wm_r0, wn_n0, lane, acc); }
     std_mma_store_mn(CODEC == 1 ? 8 : 4, CODEC == 1 ? 2 : 4, out_bf16, out_f32, accum_bf16, rb, u_rend, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc); preexit(); }
 instantiate std_gemm_q128_tpl<1, 2, 128> as std_gemm_fp8_128x128; instantiate std_gemm_q128_tpl<2, 3, 128> as std_gemm_mxfp8_128x128;
-instantiate std_gemm_q128_tpl<3, 3, 128> as std_gemm_mxfp4_128x128; instantiate std_gemm_q128_tpl<4, 3, 160> as std_gemm_nvfp4_128x128;
+instantiate std_gemm_q128_tpl<3, 3, 128> as std_gemm_mxfp4_128x128; instantiate std_gemm_q128_tpl<4, 2, 128> as std_gemm_nvfp4_128x128;
 macro std_gemm_b32_issue(CODEC, a_sm, b_sm, a_src, b_src, a_mask, b_mask, st_off, kp) {
     unroll (q_ = 0..2) { ldgsts128_z(st_off + a_sm[q_], ptr_add(a_src[q_], kp, 128), (a_mask >> q_) & 1); }
     if constexpr (CODEC == 0) { unroll (q_ = 0..4) { ldgsts128_z(st_off + b_sm[q_], ptr_add(b_src[q_], kp, 128), (b_mask >> q_) & 1); } }
@@ -1126,8 +1126,7 @@ macro std_gemm_b32_run_q(CODEC, STAGES, weight, scale_data, scale_global, sbase,
         ldgdepbar(); std_gemm_q_consume_m(CODEC, 1, 4, gscale_, sc_raw_, sc_off_, a_off0_, b_row0_, b_swz_, sh_, acc); qmma_adv_stage(STAGES, 6144, sc_off_); kt_ = kt_ + 1; }
     unroll (dr_ = 0..(STAGES - 1)) { if (kt_ < k_tiles) { std_gemm_q_load_scales(CODEC, scale_data, sc_row_stride, fast_sc_, sc_r_, sc_v_, kt_, sc_raw_, sc_hi_); depbar_le(STAGES - 2 - dr_); barrier(); std_gemm_q_consume_m(CODEC, 1, 4, gscale_, sc_raw_, sc_off_, a_off0_, b_row0_, b_swz_, sh_, acc); qmma_adv_stage(STAGES, 6144, sc_off_); kt_ = kt_ + 1; } }
     if constexpr (CODEC == 4) { nvfp_scale_acc(4, acc, gscale_); }
-    depbar_le(0);
-}
+    depbar_le(0); }
 @pdl @concept(linear) template kernel[128, REGS] std_gemm_b32_tpl<CODEC, STAGES, REGS>(global u8* weight, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data, global f32* scale_global, global u32* group_row_offset, u32 sc_row_stride, u32 sc_row_grp, u32 rows, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     shared u32 smem[STAGES * (CODEC == 0 ? 3072 : 1536)]; acqbulk(); reg u32 rbeg = 0; reg u32 rend = 0; std_gemm_resolve_rows(group_row_offset, rows, rbeg, rend);
     reg u32 nbase = ctaid_x() << 6; if (rbeg >= rend || nbase >= out_dim) { preexit(); return; }
