@@ -221,7 +221,7 @@
       "hot_heap_allocs": 32
     },
     "runtime/device/host/device_host.c": {
-      "bare_int_types": 22,
+      "bare_int_types": 0,
       "hot_heap_allocs": 15
     },
     "runtime/device/nvrm/device_nvrm.c": {

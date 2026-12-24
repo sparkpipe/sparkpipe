@@ -1674,15 +1674,6 @@
       "max_line_chars": 202,
       "packed_lines": 2
     },
-    "runtime/device/host/device_host.c": {
-      "tokens": 7051,
-      "lines": 941,
-      "max_func_tokens": 361,
-      "max_func_lines": 25,
-      "long_lines": 56,
-      "max_line_chars": 209,
-      "packed_lines": 7
-    },
     "runtime/device/nvrm/device_nvrm.c": {
       "tokens": 17248,
       "lines": 2003,
