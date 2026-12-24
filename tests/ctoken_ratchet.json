@@ -1782,15 +1782,6 @@
       "max_line_chars": 1025,
       "packed_lines": 0
     },
-    "runtime/row_file.c": {
-      "tokens": 4468,
-      "lines": 526,
-      "max_func_tokens": 704,
-      "max_func_lines": 72,
-      "long_lines": 16,
-      "max_line_chars": 183,
-      "packed_lines": 0
-    },
     "runtime/spark_weightd.c": {
       "tokens": 45618,
       "lines": 4083,

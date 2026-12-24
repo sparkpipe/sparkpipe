@@ -1496,9 +1496,9 @@
     },
     "runtime/row_file.c": {
       "max_nesting": 3,
-      "max_cognitive": 43,
+      "max_cognitive": 20,
       "max_params": 6,
-      "max_bool_ops": 7,
+      "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
