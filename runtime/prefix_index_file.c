@@ -53,24 +53,12 @@ static void PrefixHeaderDigest(
 	SparkSha256Finalize(&context, digest);
 }
 
-static const char *PrefixCheckShape(
+static const char *PrefixCheckSize(
 	const SparkPrefixIndexFileHeader *header,
 	uint32_t record_capacity,
 	uint64_t file_bytes)
 {
-	uint64_t expected_bytes;
-	if (header->magic != SPARK_PREFIX_INDEX_FILE_MAGIC) {
-		return "magic";
-	}
-	if (header->version != SPARK_PREFIX_INDEX_FILE_VERSION ||
-		header->header_bytes != sizeof(*header)) {
-		return "version";
-	}
-	if (header->record_bytes != sizeof(SparkPrefixCacheCommittedRecord) ||
-		header->reserved0 != 0u) {
-		return "version";
-	}
-	expected_bytes = sizeof(*header) +
+	uint64_t expected_bytes = sizeof(*header) +
 		(uint64_t)header->record_count * sizeof(SparkPrefixCacheCommittedRecord);
 	if (header->record_count > record_capacity || file_bytes != expected_bytes) {
 		return "size";
@@ -86,13 +74,14 @@ static const char *PrefixCheckHeader(
 	uint64_t file_bytes)
 {
 	uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
-	const char *shape_reason;
 	if (header->magic != SPARK_PREFIX_INDEX_FILE_MAGIC) {
 		return "magic";
 	}
 	if (header->version != SPARK_PREFIX_INDEX_FILE_VERSION ||
-		header->header_bytes != sizeof(*header) ||
-		header->record_bytes != sizeof(SparkPrefixCacheCommittedRecord) ||
+		header->header_bytes != sizeof(*header)) {
+		return "version";
+	}
+	if (header->record_bytes != sizeof(SparkPrefixCacheCommittedRecord) ||
 		header->reserved0 != 0u) {
 		return "version";
 	}
@@ -106,8 +95,7 @@ static const char *PrefixCheckHeader(
 	if (memcmp(header->model_sha256, model_sha256, SPARK_SHA256_DIGEST_BYTES) != 0) {
 		return "model";
 	}
-	shape_reason = PrefixCheckShape(header, record_capacity, file_bytes);
-	return shape_reason;
+	return PrefixCheckSize(header, record_capacity, file_bytes);
 }
 
 static const char *PrefixVerifyRecords(
@@ -207,7 +195,10 @@ static uint32_t PrefixStalePidRemovable(const char *suffix)
 	int64_t pid;
 	errno = 0;
 	pid = (int64_t)strtoll(suffix, &end, 10);
-	if (end == suffix || (*end != '\0' && *end != '-') || pid <= 0 || errno != 0) {
+	if (end == suffix || pid <= 0 || errno != 0) {
+		return 0u;
+	}
+	if (*end != '\0' && *end != '-') {
 		return 0u;
 	}
 	if ((int64_t)(pid_t)pid != pid) {
@@ -242,7 +233,11 @@ SparkStatus SparkPrefixIndexFileRemoveStale(const char *path, uint32_t *removed_
 	if (directory == 0) {
 		return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 	}
-	while ((entry = readdir(directory)) != 0) {
+	for (;;) {
+		entry = readdir(directory);
+		if (entry == 0) {
+			break;
+		}
 		if (strncmp(entry->d_name, prefix, prefix_bytes) != 0) {
 			continue;
 		}
