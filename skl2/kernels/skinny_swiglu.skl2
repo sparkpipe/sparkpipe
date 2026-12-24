@@ -102,16 +102,13 @@ instantiate std_linear_b1_tpl<2, 1> as std_linear_bf16_sk4;
         return;
     }
     ureg u32 chunks = param_u32(desc, 40) >> ((IS_FP8 == 0) ? 5 : 4);
-    reg u64 wp[2];
-    reg u64 sp[2];
-    gu_pair_setup(1 - IS_FP8, desc, col0, wp, sp);
     reg f32 gu[2];
     gu[0] = 0.0f;
     gu[1] = 0.0f;
     if constexpr (IS_FP8 == 0) {
-        moe_nvfp_pair(wp, sp, param_u64(desc, 24), chunks, gu);
+        moe_nvfp_pair(desc, col0, chunks, gu);
     } else {
-        fp8_pair_loop(wp, sp, param_u64(desc, 24), chunks, gu);
+        fp8_pair_loop(desc, col0, chunks, gu);
     }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);
@@ -136,28 +133,29 @@ instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
     u32 in_dim, u32 ffn_rows
 ) {
     acqbulk();
-    reg u32 lane = lane_id();
     reg u32 col = (ctaid_x() << 3) + warp_id();
     if (col < ffn_rows) {
         reg f32 ag = 0.0f;
         reg f32 au = 0.0f;
-        reg u32 chunks = in_dim >> 3;
+        ureg u32 chunks = in_dim >> 3;
+        ureg u32 u_off = ffn_rows * chunks;
         reg u64 wg = ptr_add(weight, col, chunks << 4);
-        reg u64 wu = ptr_add(weight, ffn_rows + col, chunks << 4);
-        for (reg u32 c = lane; c < chunks; c += 32) {
-            reg u32x4 av = ldg128_persist(ptr_add(act, c, 16));
+        pipeline(2) for (reg u32 c = lane_id(); c < chunks; c += 32) {
             reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
-            reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
+            reg u32x4 v1 = ldg128_stream(ptr_add(wg, u_off + c, 16));
+            reg u32 ci = c;
+            reg u32x4 av = ldg128_persist(ptr_add(act, ci, 16));
             bf16_dot8_acc(ag, v0, av);
             bf16_dot8_acc(au, v1, av);
         }
-        ag = warp_sum(ag);
-        au = warp_sum(au);
-        if (lane == 0) {
+        warp_sum_down(ag);
+        warp_sum_down(au);
+        if (lane_id() == 0) {
+            reg u32 oc = (ctaid_x() << 3) + warp_id();
             reg f32 sv = 0.0f;
             silu_exact_f32(bf16_lo(f32_to_bf16(ag)), sv);
             reg f32 y = sv * bf16_lo(f32_to_bf16(au));
-            stg16(ptr_add(out_bf16, col, 2), f32_to_bf16(y));
+            stg16(ptr_add(out_bf16, oc, 2), f32_to_bf16(y));
         }
     }
     preexit();
