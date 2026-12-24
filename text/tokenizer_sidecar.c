@@ -103,18 +103,14 @@ static SparkStatus sidecar_load_by_format(
 
 static uint32_t SidecarMaxTokenBytes(const SparkTokenizer *tok) {
 	uint32_t id, max_b = 0u;
-	if ( tok->token_text_bytes_by_id != 0 && tok->token_text_by_id != 0 ) {
-		for ( id = 0u; id <= tok->maximum_token_id; ++id ) {
+	if ( tok->token_text_bytes_by_id != 0 && tok->token_text_by_id != 0 )
+		for ( id = 0u; id <= tok->maximum_token_id; ++id )
 			if ( tok->token_text_by_id[id] != 0 && tok->token_text_bytes_by_id[id] > max_b )
 				max_b = tok->token_text_bytes_by_id[id];
-		}
-	}
-	if ( tok->special_tokens != 0 ) {
-		for ( id = 0u; id < tok->special_token_count; ++id ) {
+	if ( tok->special_tokens != 0 )
+		for ( id = 0u; id < tok->special_token_count; ++id )
 			if ( tok->special_tokens[id].text_bytes > max_b )
 				max_b = tok->special_tokens[id].text_bytes;
-		}
-	}
 	return max_b;
 }
 
@@ -281,6 +277,18 @@ static SparkStatus SidecarStartSplit(
 	return add_prefix != 0u ? SparkTokenizerSidecarAppendSegment(ctx, " ", 1u) : SPARK_STATUS_OK;
 }
 
+static SparkStatus SidecarEmitMatch(
+	const SidecarEncCtx *ctx, const SidecarMatch *m, uint32_t seg_start, uint32_t pos) {
+	uint32_t seg_end = m->strip_left ? SparkTokenizerSidecarStripLeft(ctx->text, seg_start, pos) : pos;
+	SparkStatus status = SparkTokenizerSidecarAppendSegment(ctx, ctx->text + seg_start, seg_end - seg_start);
+	if ( status != SPARK_STATUS_OK ) return status;
+	if ( ctx->enc->token_count < ctx->enc->token_capacity )
+		ctx->enc->token_ids[ctx->enc->token_count++] = m->token_id;
+	else
+		ctx->enc->overflow_token_count += 1u;
+	return SPARK_STATUS_OK;
+}
+
 SparkStatus SparkTokenizerSidecarEncodeText(
 	const SparkTokenizerSidecar *sidecar, const char *text, uint32_t text_bytes,
 	uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding) {
@@ -306,7 +314,6 @@ SparkStatus SparkTokenizerSidecarEncodeText(
 		workspace, encoding };
 	while ( pos < text_bytes ) {
 		SidecarMatch m = { 0u, 0u, 0u };
-		uint32_t seg_end;
 		if ( !sidecar_match_special_at(&sidecar->tokenizer, &filter, text + pos, text_bytes - pos, &m) ) {
 			pos += 1u;
 			continue;
@@ -316,13 +323,8 @@ SparkStatus SparkTokenizerSidecarEncodeText(
 			status = SidecarStartSplit(&ctx, &fast_tok, encode_flags, sidecar->tokenizer.add_prefix_space);
 			if ( status != SPARK_STATUS_OK ) return status;
 		}
-		seg_end = m.strip_left != 0u ? SparkTokenizerSidecarStripLeft(text, segment_start, pos) : pos;
-		status = SparkTokenizerSidecarAppendSegment(&ctx, text + segment_start, seg_end - segment_start);
+		status = SidecarEmitMatch(&ctx, &m, segment_start, pos);
 		if ( status != SPARK_STATUS_OK ) return status;
-		if ( encoding->token_count < encoding->token_capacity )
-			encoding->token_ids[encoding->token_count++] = m.token_id;
-		else
-			encoding->overflow_token_count += 1u;
 		pos += m.matched_bytes;
 		segment_start = pos;
 	}
@@ -338,11 +340,9 @@ static uint32_t SidecarTrimAtStop(
 	const uint32_t *token_ids, uint32_t token_count, const uint32_t *stop_ids, uint32_t stop_count) {
 	uint32_t i, j;
 	if ( stop_count == 0u ) return token_count;
-	for ( i = 0u; i < token_count; ++i ) {
-		for ( j = 0u; j < stop_count; ++j ) {
+	for ( i = 0u; i < token_count; ++i )
+		for ( j = 0u; j < stop_count; ++j )
 			if ( stop_ids[j] == token_ids[i] ) return i;
-		}
-	}
 	return token_count;
 }
 

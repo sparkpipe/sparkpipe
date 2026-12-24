@@ -2063,7 +2063,7 @@
     },
     "text/tokenizer_sidecar.c": {
       "max_nesting": 2,
-      "max_cognitive": 23,
+      "max_cognitive": 19,
       "max_params": 9,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
