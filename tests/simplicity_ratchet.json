@@ -47,11 +47,11 @@
     },
     "cache/prefix_cache.c": {
       "max_nesting": 4,
-      "max_cognitive": 42,
-      "max_params": 11,
-      "max_bool_ops": 9,
+      "max_cognitive": 41,
+      "max_params": 7,
+      "max_bool_ops": 6,
       "max_ternary_depth": 1,
-      "assign_in_cond": 6,
+      "assign_in_cond": 1,
       "goto_count": 0
     },
     "deployment/src/spark_release.c": {
