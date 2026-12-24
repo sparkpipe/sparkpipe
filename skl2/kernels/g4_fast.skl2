@@ -49,13 +49,6 @@ macro g4f_softstep(s_val, ms, out_keep, out_wt) {
     out_wt = bf16_lo(f32_to_bf16(add_));
 }
 
-macro g4f_pv8(vr, keep, wt, base, acc) {
-    unroll (k_ = 0..4) {
-        acc[base + (k_ << 1)] = fma(acc[base + (k_ << 1)], keep, wt * bf16_lo(vr[k_]));
-        acc[base + (k_ << 1) + 1] = fma(acc[base + (k_ << 1) + 1], keep, wt * bf16_hi(vr[k_]));
-    }
-}
-
 macro g4f_narrow_page(pgs, cfg, s_q, ms, acc) {
     reg u32 ln_ = lane_id();
     reg u64 kl_ = ptr_add(pgs[0], ln_, 8);
@@ -89,7 +82,7 @@ macro g4f_medium_page(pgs, cfg, s_q, ms, acc) {
         reg f32 keep_ = 0.0f;
         reg f32 wt_ = 0.0f;
         g4f_softstep(warp_sum(s0_ + s1_) * u32_as_f32(cfg[3]), ms, keep_, wt_);
-        g4f_pv8(vr_, keep_, wt_, 0, acc);
+        sh_lp_acc8_u32x4(acc, 0, keep_, wt_, vr_);
     }
 }
 
@@ -108,8 +101,8 @@ macro g4f_wide_page(pgs, cfg, s_q, ms, acc) {
         reg f32 keep_ = 0.0f;
         reg f32 wt_ = 0.0f;
         g4f_softstep(warp_sum(s0_ + s1_) * u32_as_f32(cfg[3]), ms, keep_, wt_);
-        g4f_pv8(v0_, keep_, wt_, 0, acc);
-        g4f_pv8(v1_, keep_, wt_, 8, acc);
+        sh_lp_acc8_u32x4(acc, 0, keep_, wt_, v0_);
+        sh_lp_acc8_u32x4(acc, 8, keep_, wt_, v1_);
     }
 }
 
