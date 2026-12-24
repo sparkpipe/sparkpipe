@@ -975,7 +975,7 @@ static uint32_t page_cache_sequence_at(const SparkKvPageCacheSequence *sequence,
 	return(position == sequence->next_token_position ? 1u : 0u);
 }
 
-static SparkStatus cache_validate_existing_sequence(const SparkKvPageCache *cache,
+static SparkStatus CacheCheckSequence(const SparkKvPageCache *cache,
 	const SparkKvPageCacheSequence *sequence, const SparkModelDriverCacheLane *lane, uint32_t prefix_entry_index)
 {
 	if ( sequence->sequence_id != lane->sequence_id || page_cache_sequence_at(sequence,lane->sequence_position) == 0u )
@@ -996,7 +996,7 @@ static SparkStatus cache_resolve_lane_chain(SparkKvPageCache *cache,
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id ) {
-		status = cache_validate_existing_sequence(cache,sequence,lane, prefix_entry_index);
+		status = CacheCheckSequence(cache,sequence,lane, prefix_entry_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		*terminal_entry_index_out = sequence->terminal_entry_index;
 		return(SPARK_STATUS_OK);
@@ -1022,7 +1022,7 @@ static SparkStatus resolve_lane_chain_const(const SparkKvPageCache *cache,
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id ) {
 		SparkStatus status;
-		status = cache_validate_existing_sequence(cache,sequence,lane, prefix_entry_index);
+		status = CacheCheckSequence(cache,sequence,lane, prefix_entry_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		*terminal_entry_index_out = sequence->terminal_entry_index;
 		return(SPARK_STATUS_OK);
@@ -1238,7 +1238,7 @@ static SparkStatus page_cache_bind_lane(SparkKvPageCache *cache,
 	SparkKvPageCacheSequence *sequence;
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id )
-		return(cache_validate_existing_sequence(cache,sequence,lane, prefix_entry_index));
+		return(CacheCheckSequence(cache,sequence,lane, prefix_entry_index));
 	if ( sequence->sequence_id != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	sequence->generation++;
 	if ( sequence->generation == 0u )
@@ -3624,7 +3624,7 @@ static SparkStatus SparkKvLaneTransactionFinish(SparkKvLaneTransactions *transac
 	SPARK_RETURN(status);
 }
 
-static SparkStatus lane_transactions_discard_completed(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus failure)
+static SparkStatus LaneDropCompleted(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus failure)
 {
 	SparkKvLaneTransaction *owner;
 	SparkStatus status;
@@ -3682,7 +3682,7 @@ static SparkStatus lane_transactions_finish_lanes(SparkKvLaneTransactions *trans
 			result = status;
 	}
 	if ( result != SPARK_STATUS_OK )
-		return(lane_transactions_discard_completed(transactions,resident_slots,lane_count,result));
+		return(LaneDropCompleted(transactions,resident_slots,lane_count,result));
 	return(result);
 }
 
