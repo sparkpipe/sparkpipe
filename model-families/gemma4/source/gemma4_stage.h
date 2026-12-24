@@ -673,10 +673,8 @@ static inline SparkStatus GemmaRunExperts(GemmaState *state, const GemmaLayer *l
 		if ( Gemma4Skl2LaunchArgs(mean <= 1u ? (uint32_t)GEMMA4SKL2_g4_moe_exact_w1_w3_r4 : (uint32_t)GEMMA4SKL2_g4_moe_exact_w1_w3_r8, (c->moe_inter + 7u) / 8u, c->local_experts, 1u, 128u, 1u, 0u, stream, ea, 11u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( GemmaExpertProjection(state->expert_codec, &er, layer->moe_w1, layer->w1_s, act_in, state->expert_gate, 0u, c->hidden, c->moe_inter, step, stream) != LM_LAUNCH_OK ||
-		GemmaExpertProjection(state->expert_codec, &er, layer->moe_w3, layer->w3_s, act_in, state->expert_up, 0u, c->hidden, c->moe_inter, step, stream) != LM_LAUNCH_OK ||
-		Gemma4Skl2_g4_moe_act_packed_256(LmVecBlocksC(c->moe_inter, GM_THREADS), routes, 1u, 0u, 1u, stream, state->expert_gate, state->expert_up, state->packed_weight, state->group_row_offset, c->local_experts, state->expert_act, c->moe_inter, gelu ? 1u : 0u, layer->swiglu_limit) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	else if ( GemmaMoeUpFallback(state, layer, step, (gelu ? 1u : 0u) | (sigmoid ? 2u : 0u), stream) != SPARK_STATUS_OK )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	if ( ex_bf16 && !fast_moe && (prefill || routes >= 8u) && (c->moe_inter & 63u) == 0u && (c->hidden & 63u) == 0u && c->local_experts <= 256u )
 	{
 		if ( GemmaMoeDownMma(state, layer, rows, step->multiprocessors, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

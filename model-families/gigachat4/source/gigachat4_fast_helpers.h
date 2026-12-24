@@ -116,3 +116,43 @@ static inline int32_t Gc4MoeNvfpDecode(
 		return 0;
 	return 1;
 }
+
+static inline int32_t Gc4MoeFusedUp(
+	const Gc4State *s, const Gc4Layer *L, uint32_t routes_n,
+	uint32_t exact, SparkGpuStream stream)
+{
+	const Gc4Variant *v = Gc4Var(s);
+	if ( s->expert_codec != SPARK_WEIGHT_CODEC_NVFP4_E2M1 || exact != 0u )
+		return -1;
+	if ( routes_n <= LM_SKINNY_GROUPED_MAX_MEAN_ROWS * s->local_experts )
+		return -1;
+	if ( (v->hidden & 63u) != 0u || (v->moe_inter & 1u) != 0u || v->moe_inter == 0u )
+		return -1;
+	const uintptr_t al = (uintptr_t)L->moe_w1.weight | (uintptr_t)L->moe_w3.weight
+		| (uintptr_t)s->normed | (uintptr_t)s->expert_act;
+	if ( (al & 15u) != 0u )
+		return -1;
+	const uint64_t gs_off = (uint64_t)s->local_experts * sizeof(float);
+	const uint32_t slots = LmCellMmaRowSlots(routes_n, s->local_experts);
+	struct {
+		const void *w1, *w3, *s1, *s3, *gs1, *gs3;
+		const uint16_t *act;
+		const float *pw;
+		const uint32_t *gro, *rsrc;
+		uint16_t *out;
+		uint32_t groups, in_dim, out_dim, slots, act_mode;
+		float limit;
+	} d = {
+		L->moe_w1.weight, L->moe_w3.weight,
+		(const uint8_t *)L->moe_w1.scale + gs_off,
+		(const uint8_t *)L->moe_w3.scale + gs_off,
+		L->moe_w1.scale, L->moe_w3.scale,
+		s->normed, s->packed_weight, s->group_row_offset, s->route_source_token,
+		s->expert_act, s->local_experts, v->hidden, v->moe_inter,
+		slots, 2u, GC4_SWIGLU_LIMIT
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 112u, 8u) };
+	return GigaChat4Skl2LaunchArgs(
+		GIGACHAT4SKL2_moe_gu_nvfp, (v->moe_inter + 63u) >> 6u, s->local_experts, slots,
+		256u, 1u, 0u, stream, ga, 1u) == SPARK_GPU_SUCCESS ? 1 : 0;
+}

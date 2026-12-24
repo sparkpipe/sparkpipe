@@ -1,0 +1,2 @@
++4113
+RTX 5090 SM120 wave 15: fused 256-thread NVFP4 grouped MoE W1+W3+ACT MMA kernel (moe_gu_nvfp, 128 regs, 0 spills, 24,576 B smem -> 2 CTAs/SM) wired into Gemma 4 26B and GigaChat 4 37B prefill/batched MoE (eliminating 2 launches, 50% of A reads, and 100% of intermediate gate/up GDDR7 traffic per layer), plus 2-stage std_gemm_mma_nvfp4_128 (20,480 B smem -> 4 CTAs/SM, +33% SM120 occupancy on moe_w2).

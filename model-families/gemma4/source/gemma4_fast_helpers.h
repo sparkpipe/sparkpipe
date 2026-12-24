@@ -427,3 +427,75 @@ static inline int32_t GemmaExpertDecode(
 		return 0;
 	return GemmaExpertDown(s, l, sigmoid, st);
 }
+
+static inline int32_t GemmaMoeNvfpPrefillUp(
+	const GemmaState *s, const GemmaLayer *l, const SparkStageRunnerStep *step,
+	uint32_t mode_flags, SparkGpuStream st)
+{
+	const GemmaConfig *c = GemmaCfg(s);
+	const uint32_t routes = step->rows * c->top_k;
+	const uint16_t *act = (mode_flags & 2u) != 0u ? s->normed : s->moe_normed;
+	if ( s->expert_codec != SPARK_WEIGHT_CODEC_NVFP4_E2M1 || step->commit == 0u )
+		return -1;
+	if ( routes <= LM_SKINNY_GROUPED_MAX_MEAN_ROWS * c->local_experts )
+		return -1;
+	if ( (c->hidden & 63u) != 0u || (c->moe_inter & 1u) != 0u || c->moe_inter == 0u )
+		return -1;
+	const uintptr_t al = (uintptr_t)l->moe_w1 | (uintptr_t)l->moe_w3
+		| (uintptr_t)act | (uintptr_t)s->expert_act;
+	if ( (al & 15u) != 0u )
+		return -1;
+	const uint64_t gs_off = (uint64_t)c->local_experts * sizeof(float);
+	const uint32_t slots = LmCellMmaRowSlots(routes, c->local_experts);
+	struct {
+		const void *w1, *w3, *s1, *s3, *gs1, *gs3;
+		const uint16_t *act;
+		const float *pw;
+		const uint32_t *gro, *rsrc;
+		uint16_t *out;
+		uint32_t groups, in_dim, out_dim, slots, act_mode;
+		float limit;
+	} d = {
+		l->moe_w1, l->moe_w3, (const uint8_t *)l->w1_s + gs_off,
+		(const uint8_t *)l->w3_s + gs_off, l->w1_s, l->w3_s,
+		act, s->packed_weight, s->group_row_offset, s->route_source_token,
+		s->expert_act, c->local_experts, c->hidden, c->moe_inter,
+		slots, mode_flags & 1u, l->swiglu_limit
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 112u, 8u) };
+	return Gemma4Skl2LaunchArgs(
+		GEMMA4SKL2_moe_gu_nvfp, (c->moe_inter + 63u) >> 6u, c->local_experts, slots,
+		256u, 1u, 0u, st, ga, 1u) == SPARK_GPU_SUCCESS ? 1 : 0;
+}
+
+static inline SparkStatus GemmaMoeUpFallback(
+	const GemmaState *s, const GemmaLayer *l, const SparkStageRunnerStep *step,
+	uint32_t mode_flags, SparkGpuStream st)
+{
+	const GemmaConfig *c = GemmaCfg(s);
+	const uint32_t routes = step->rows * c->top_k;
+	const uint16_t *act = (mode_flags & 2u) != 0u ? s->normed : s->moe_normed;
+	const int32_t nv = GemmaMoeNvfpPrefillUp(s, l, step, mode_flags, st);
+	if ( nv > 0 ) return SPARK_STATUS_OK;
+	if ( nv == 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	const LmLocalExpertRoutes er = {
+		s->group_row_offset, s->route_source_token, s->tile_prefix_up,
+		s->tile_prefix_down, step->rows, routes, c->top_k, c->local_experts,
+		step->multiprocessors
+	};
+	const int32_t e1 = GemmaExpertProjection(
+		s->expert_codec, &er, l->moe_w1, l->w1_s, act,
+		s->expert_gate, 0u, c->hidden, c->moe_inter, step, st);
+	const int32_t e3 = e1 == LM_LAUNCH_OK ? GemmaExpertProjection(
+		s->expert_codec, &er, l->moe_w3, l->w3_s, act,
+		s->expert_up, 0u, c->hidden, c->moe_inter, step, st) : e1;
+	if ( e3 != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	const uint32_t blk = LmVecBlocksC(c->moe_inter, GM_THREADS);
+	if ( Gemma4Skl2_g4_moe_act_packed_256(
+			blk, routes, 1u, 0u, 1u, st, s->expert_gate, s->expert_up,
+			s->packed_weight, s->group_row_offset, c->local_experts,
+			s->expert_act, c->moe_inter, mode_flags & 1u,
+			l->swiglu_limit) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	return SPARK_STATUS_OK;
+}

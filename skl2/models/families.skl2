@@ -123,7 +123,7 @@ model gemma4_31b extends ReferenceTransformer@latest {
     attention_period = 6;
     ffn = geglu;
     logit_softcap = 30.0;
-    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
+    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
 }
 
 model gemma4_26b_a4b extends ReferenceMoeTransformer@latest {
@@ -142,7 +142,7 @@ model gemma4_26b_a4b extends ReferenceMoeTransformer@latest {
     moe_intermediate = 704;
     ffn = geglu;
     logit_softcap = 30.0;
-    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
+    bundle_select = ["g4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
 }
 
 model ling_30_flash extends ReferenceHybridTransformer@latest {
@@ -267,7 +267,7 @@ model gigachat4 extends ReferenceHybridTransformer@latest {
     logit_softcap = 30.0;
     rms_eps = 1e-6;
     bundle_select = [
-        "gc4_*", "moe_up_nvfp", "moe_dn_nvfp", "qwen_gdn_conv_prefill_2d_4_128_pdl", "qwen_gdn_conv_window_commit_4_pdl",
+        "gc4_*", "moe_up_nvfp", "moe_dn_nvfp", "moe_gu_nvfp", "qwen_gdn_conv_prefill_2d_4_128_pdl", "qwen_gdn_conv_window_commit_4_pdl",
         "qwen_gdn_exact_edge_pre_128_128_pdl", "qwen_gdn_scalar_chunk_128_128_16_pdl",
         "qwen_gdn_scalar_chunk_128_128_32_pdl",
         "qwen_gdn_exact_edge_post_128_128_pdl", "qwen_gdn_conv_split_serial_4_128_pdl",

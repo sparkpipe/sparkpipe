@@ -325,9 +325,11 @@ static inline SparkStatus Gc4MoeFfn(Gc4State *s, const Gc4Frame *f, const Gc4Lay
 		GigaChat4Skl2_ling_silu_mul_limit_256(rows, 1u, 1u, 0u, 1u, stream, s->shared_gu, s->shared_act, s->shared_rows, 4u, GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS ||
 		Gc4Bf16Linear(L->shared_down, s->shared_act, s->shared_out, 0, rows, s->shared_rows, v->hidden, step, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( Gc4ExpertProj(s, &routes, &L->moe_w1, s->normed, s->expert_gate, 0u, v->hidden, v->moe_inter, exact, stream, pw) != LM_LAUNCH_OK ||
+	const int32_t nv_up = Gc4MoeFusedUp(s, L, routes_n, exact, stream);
+	if ( nv_up == 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( (nv_up < 0 && (Gc4ExpertProj(s, &routes, &L->moe_w1, s->normed, s->expert_gate, 0u, v->hidden, v->moe_inter, exact, stream, pw) != LM_LAUNCH_OK ||
 		Gc4ExpertProj(s, &routes, &L->moe_w3, s->normed, s->expert_up, 0u, v->hidden, v->moe_inter, exact, stream, pw) != LM_LAUNCH_OK ||
-		GigaChat4Skl2_ling_silu_clamp_packed_256(LmVecBlocksC(v->moe_inter, GC4_THREADS), routes_n, 1u, 0u, 1u, stream, s->expert_gate, s->expert_up, s->packed_weight, s->group_row_offset, s->local_experts, s->expert_act, v->moe_inter, 4u, GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS ||
+		GigaChat4Skl2_ling_silu_clamp_packed_256(LmVecBlocksC(v->moe_inter, GC4_THREADS), routes_n, 1u, 0u, 1u, stream, s->expert_gate, s->expert_up, s->packed_weight, s->group_row_offset, s->local_experts, s->expert_act, v->moe_inter, 4u, GC4_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS)) ||
 		Gc4ExpertProj(s, &routes, &L->moe_w2, s->expert_act, s->expert_out, 1u, v->moe_inter, v->hidden, exact, stream, pw) != LM_LAUNCH_OK ||
 		GigaChat4Skl2_ling_moe_local_finalize_256(LmVecBlocksC(v->hidden, GC4_THREADS), rows, 1u, 0u, 1u, stream, s->expert_out, s->route_packed_row, s->route_expert, s->route_weight, s->shared_out, s->partial, GC4_TOP_K, s->local_experts, v->hidden, 1u) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
