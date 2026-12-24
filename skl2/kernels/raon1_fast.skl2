@@ -401,3 +401,136 @@ macro r1m_epilogue(IS_SITU, desc, bases, acc_g, acc_u) {
 
 instantiate raon1_glu_mma_tpl<0> as raon1_silu_mma;
 instantiate raon1_glu_mma_tpl<1> as raon1_situ_mma;
+
+macro r1f_mla_page(pbase, rng, sh_q, ms, acc) {
+    reg u32 lane_ = lane_id();
+    reg u64 k0p_ = ptr_add(pbase, lane_, 16);
+    reg u64 k1p_ = ptr_add(pbase, 32 + lane_, 16);
+    reg u64 kpp_ = ptr_add(pbase, 512 + (lane_ << 1), 2);
+    reg f32 qks_ = u32_as_f32(rng[2]);
+    pipeline(2) for (reg u32 t_ = rng[0] + warp_id(); t_ < rng[1]; t_ += 8) {
+        reg u32x4 k0_ = ldg128_stream(ptr_add(k0p_, t_, R1_MLA_SLOT_BYTES));
+        reg u32x4 k1_ = ldg128_stream(ptr_add(k1p_, t_, R1_MLA_SLOT_BYTES));
+        reg u32 kpe_ = ldg32_stream(ptr_add(kpp_, t_, R1_MLA_SLOT_BYTES));
+        r1_mla_accum(k0_, k1_, kpe_, sh_q, lane_, qks_, ms[0], ms[1], acc);
+    }
+}
+
+macro r1f_mla_bounds(desc, out_seq, out_tb, out_te) {
+    out_seq = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 8), ctaid_x(), 4)), 0);
+    ureg u32 pos_ = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 24), ctaid_x(), 4)), 0);
+    ureg u32 cln_ = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 16), out_seq, 4)), 0);
+    ureg u32 bnd_ = (pos_ + 1 < cln_) ? (pos_ + 1) : cln_;
+    ureg u32 sp_n_ = param_u32(desc, 48);
+    out_tb = 0;
+    out_te = bnd_;
+    if (sp_n_ > 1) {
+        reg u32 ch_ = 0;
+        reg u32 rem_ = 0;
+        u32_divmod(bnd_ + sp_n_ - 1, sp_n_, ch_, rem_);
+        ureg u32 chu_ = shfl_idx(ch_, 0);
+        out_tb = ctaid_z() * chu_;
+        out_te = (out_tb + chu_ < bnd_) ? (out_tb + chu_) : bnd_;
+    }
+}
+
+macro r1f_mla_scan(kv_view, desc, sh_q, ms, acc) {
+    ureg u32 seq_ = 0;
+    ureg u32 tb_all_ = 0;
+    ureg u32 te_all_ = 0;
+    r1f_mla_bounds(desc, seq_, tb_all_, te_all_);
+    ureg u32 pt_str_ = param_u32(kv_view, 16);
+    ureg u32 pool_pg_ = param_u32(kv_view, 24);
+    ureg u64 kv_base_ = param_u64(kv_view, 0);
+    ureg u64 pt_row_ = ptr_add(param_u64(kv_view, 8), seq_ * pt_str_, 4);
+    ureg u32 pg_beg_ = tb_all_ >> 7;
+    ureg u32 pg_lim_ = (tb_all_ < te_all_ && seq_ < param_u32(kv_view, 20)) ? (((te_all_ - 1) >> 7) + 1) : 0;
+    if (pg_lim_ > pt_str_) {
+        pg_lim_ = pt_str_;
+    }
+    for (ureg u32 pg_ = pg_beg_; pg_ < pg_lim_; pg_ += 1) {
+        ureg u32 phys_ = shfl_idx(ldg32_persist(ptr_add(pt_row_, pg_, 4)), 0);
+        if (phys_ < pool_pg_) {
+            ureg u32 t0_ = pg_ << 7;
+            ureg u32 rng_[3];
+            rng_[0] = (tb_all_ > t0_) ? (tb_all_ - t0_) : 0;
+            rng_[1] = (te_all_ < t0_ + 128) ? (te_all_ - t0_) : 128;
+            rng_[2] = param_u32(desc, 52);
+            ureg u64 pb_ = ptr_add(kv_base_, phys_ << 7, R1_MLA_SLOT_BYTES);
+            r1f_mla_page(pb_, rng_, sh_q, ms, acc);
+        }
+    }
+}
+
+macro r1f_mla_store(IS_SPLIT, desc, out_v) {
+    ureg u32 row_ = ctaid_x();
+    ureg u32 h_ = ctaid_y();
+    ureg u32 heads_ = param_u32(desc, 44);
+    reg u32 tid_ = tid_x();
+    if constexpr (IS_SPLIT == 1) {
+        ureg u32 sp_n_ = param_u32(desc, 48);
+        reg u64 po_ = ptr_add(
+            param_u64(desc, 32),
+            mul_wide_u32((row_ * heads_ + h_) * sp_n_ + ctaid_z(), R1_MLA_PART_STRIDE),
+            4
+        );
+        if (tid_ == 0) {
+            stg64(po_, pack_u32x2(f32_as_u32(out_v[0]), f32_as_u32(out_v[1])));
+        }
+        stg32(ptr_add(po_, 2 + tid_, 4), f32_as_u32(out_v[2]));
+        stg32(ptr_add(po_, 258 + tid_, 4), f32_as_u32(out_v[3]));
+    } else {
+        reg f32 inv_l_ = 0.0f;
+        if (out_v[1] > 0.0f) {
+            rcp_nr2_f32(out_v[1], inv_l_);
+        }
+        reg u64 oo_ = ptr_add(param_u64(desc, 32), mul_wide_u32(row_ * heads_ + h_, 512), 2);
+        stg16(ptr_add(oo_, tid_, 2), f32_to_bf16(out_v[2] * inv_l_));
+        stg16(ptr_add(oo_, 256 + tid_, 2), f32_to_bf16(out_v[3] * inv_l_));
+    }
+}
+
+@pdl @concept(attention) template kernel[256, 96] raon1_mla_fast_tpl<IS_SPLIT>(
+    blob[56, 8] kv_view, blob[64, 8] desc
+) {
+    shared f32 sh_q[576];
+    shared f32 sh_m[8];
+    shared f32 sh_l[8];
+    shared f32 sh_o[8 * 512];
+    acqbulk();
+    ureg u32 row = ctaid_x();
+    ureg u32 h = ctaid_y();
+    ureg u32 heads = param_u32(desc, 44);
+    if (row >= param_u32(desc, 40) || h >= heads) {
+        preexit();
+        return;
+    }
+    reg u32 tid = tid_x();
+    reg u64 qr = ptr_add(param_u64(desc, 0), mul_wide_u32(row * heads + h, 576), 2);
+    for (reg u32 i = tid; i < 576; i += 256) {
+        sts32(sh_q, i, bf16_to_f32(ldg16_persist(ptr_add(qr, i, 2))));
+    }
+    barrier();
+    reg f32 ms[2];
+    ms[0] = u32_as_f32(R1_NEG_INF);
+    ms[1] = 0.0f;
+    reg f32 acc[16];
+    unroll (i = 0..16) {
+        acc[i] = 0.0f;
+    }
+    r1f_mla_scan(kv_view, desc, sh_q, ms, acc);
+    reg f32 out_v[4];
+    out_v[0] = 0.0f;
+    out_v[1] = 0.0f;
+    out_v[2] = 0.0f;
+    out_v[3] = 0.0f;
+    r1_mla_warp_merge(
+        sh_m, sh_l, sh_o, warp_id(), lane_id(), tid,
+        ms[0], ms[1], acc, out_v[0], out_v[1], out_v[2], out_v[3]
+    );
+    r1f_mla_store(IS_SPLIT, desc, out_v);
+    preexit();
+}
+
+instantiate raon1_mla_fast_tpl<1> as raon1_mla_sk_fast;
+instantiate raon1_mla_fast_tpl<0> as raon1_mla_pf_fast;

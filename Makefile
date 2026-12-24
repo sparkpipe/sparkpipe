@@ -937,8 +937,8 @@ $(SKL2_BUNDLE_DIR)/Ernie55Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/famili
 $(SKL2_BUNDLE_DIR)/NemotronSigmaSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_sigma --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2
 
-$(SKL2_BUNDLE_DIR)/Raon1Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
-	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model raon1 --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/raon1.skl2
+$(SKL2_BUNDLE_DIR)/Raon1Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/kernels/raon1_fast.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model raon1 --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/kernels/raon1_fast.skl2
 
 $(SKL2_BUNDLE_DIR)/BeamSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/beam.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/raon1.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/attention.skl2 skl2/kernels/mistral4.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model beam --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
