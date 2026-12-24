@@ -590,7 +590,7 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
     shared f32 s_g[8];
     shared f32 s_u[8];
     acqbulk();
-    reg u32 col = ctaid_x();
+    ureg u32 col = ctaid_x();
     if (col < ffn_rows) {
         reg u32 tid = tid_x();
         reg u32 wid = warp_id();
@@ -598,12 +598,13 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
         reg f32 ag = 0.0f;
         reg f32 au = 0.0f;
         ureg u32 chunks = in_dim >> 3;
-        reg u64 wg = ptr_add(weight, col * chunks, 16);
-        reg u64 wu = ptr_add(weight, (ffn_rows + col) * chunks, 16);
-        for (reg u32 c = tid; c < chunks; c += GC4_BLK256) {
-            reg u32x4 av = ldg128_persist(ptr_add(act, c, 16));
+        ureg u64 wg = ptr_add(weight, col * chunks, 16);
+        ureg u64 wu = ptr_add(weight, (ffn_rows + col) * chunks, 16);
+        pipeline(2) for (reg u32 c = tid; c < chunks; c += GC4_BLK256) {
             reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
             reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
+            reg u32 ci = c;
+            reg u32x4 av = ldg128_persist(ptr_add(act, ci, 16));
             bf16_dot8_acc(ag, v0, av);
             bf16_dot8_acc(au, v1, av);
         }

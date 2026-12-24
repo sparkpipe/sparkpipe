@@ -48,34 +48,38 @@ macro skinny_fp4_acc(sc0, sc1, wv, ap, acc) {
 }
 
 @export macro skinny_fp8_loop(w_row, sc_row, a_base, chunks, acc) {
-    for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sc_row, c_ >> 3, 4)));
+        reg u32 sb_ = ldg32_persist(ptr_add(sc_row, c_ >> 3, 4));
+        reg f32 sc_ = u32_as_f32(sb_);
         skinny_fp8_acc(sc_, wv_, ptr_add(a_base, c_ << 1, 16), acc);
     }
 }
 
 @export macro skinny_mxe_loop(w_row, sc_row, a_base, chunks, acc) {
-    for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg f32 sc_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, c_ >> 1, 1)));
+        reg u32 sb_ = ldg8_persist(ptr_add(sc_row, c_ >> 1, 1));
+        reg f32 sc_ = ue8m0_to_f32(sb_);
         skinny_fp8_acc(sc_, wv_, ptr_add(a_base, c_ << 1, 16), acc);
     }
 }
 
 @export macro skinny_mxq_loop(w_row, sc_row, a_base, chunks, acc) {
-    for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg f32 sc_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, c_, 1)));
+        reg u32 sb_ = ldg8_persist(ptr_add(sc_row, c_, 1));
+        reg f32 sc_ = ue8m0_to_f32(sb_);
         skinny_fp4_acc(sc_, sc_, wv_, ptr_add(a_base, c_ << 2, 16), acc);
     }
 }
 
 @export macro skinny_nvq_loop(w_row, sc_row, a_base, chunks, acc) {
-    for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg u32 s_ = ldg16_persist(ptr_add(sc_row, c_, 2)) & 0x7F7F;
-        reg f32x4 f_ = cvt_e4m3x4_f32x4(s_ - (((s_ + 0x0101) >> 7) & 0x0101));
+        reg u32 s_ = ldg16_persist(ptr_add(sc_row, c_, 2));
+        reg u32 sm_ = s_ & 0x7F7F;
+        reg f32x4 f_ = cvt_e4m3x4_f32x4(sm_ - (((sm_ + 0x0101) >> 7) & 0x0101));
         skinny_fp4_acc(f_[0], f_[1], wv_, ptr_add(a_base, c_ << 2, 16), acc);
     }
 }
