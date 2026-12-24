@@ -1721,7 +1721,7 @@ $(SKL2_ERNIE55_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/k
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model ernie55 --prefix Ernie55Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_GIGACHAT4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_gigachat4_embedded.h
-$(SKL2_GIGACHAT4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/moe_nvfp_b1.skl2 skl2/kernels/gigachat4.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 | build
+$(SKL2_GIGACHAT4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/moe_nvfp_b1.skl2 skl2/kernels/gigachat4.skl2 skl2/kernels/gc4_fast.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model gigachat4 --prefix GigaChat4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_BEAM_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_beam_embedded.h
@@ -1737,8 +1737,8 @@ $(SKL2_NEMOTRON_SIGMA_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_sigma --prefix NemotronSigmaSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2
 
 SKL2_RAON1_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_raon1_embedded.h
-$(SKL2_RAON1_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/stdlib/math.skl2 | build
-	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model raon1 --prefix Raon1Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/raon1.skl2
+$(SKL2_RAON1_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/kernels/raon1_fast.skl2 skl2/stdlib/math.skl2 | build
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model raon1 --prefix Raon1Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/kernels/raon1_fast.skl2
 
 ADAPTER_COMMON_DEPS := include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(STAGE_RUNNER_OBJECT)
 
@@ -2009,7 +2009,7 @@ build/libnemotron_3_nano_omni_fp8_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(N
 build/libnemotron_3_nano_omni_nvfp4_tp%_serving_adapter.$(SHARED_LIBRARY_EXT): $(NEMOTRON_H_ADAPTER_DEPS) | build
 	$(call NEMOTRON_H_LINK,$*u,nemotron_3_nano_omni-nvfp4-tp$*,nemotron_3_nano_omni_nvfp4_tp$*_stage,$(NEMOTRON_H_NANO_BASE) -DNEMOTRON_H_LINEAR_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1 -DNEMOTRON_H_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1)
 
-RAON1_ADAPTER_DEPS := $(RAON1_SOURCES) $(RAON1_MINI_CONTRACT) $(RAON1_NANO_CONTRACT) $(SKL2_RAON1_EMBEDDED) modules/raon1_resident_decode_stage/include/sparkpipe/spark_raon1_stage_model.h model-families/raon1/source/raon1_stage.h $(ADAPTER_COMMON_DEPS)
+RAON1_ADAPTER_DEPS := $(RAON1_SOURCES) $(RAON1_MINI_CONTRACT) $(RAON1_NANO_CONTRACT) $(SKL2_RAON1_EMBEDDED) modules/raon1_resident_decode_stage/include/sparkpipe/spark_raon1_stage_model.h model-families/raon1/source/raon1_stage.h model-families/raon1/source/raon1_fast_helpers.h $(ADAPTER_COMMON_DEPS)
 RAON1_MINI_FLAGS := -DRAON1_MODEL_ID=\"KRAFTON/Raon-1-Mini\" -DRAON1_PROGRAM=\"raon1_mini\" -DRAON1_LAYERS=25u -DRAON1_MLA_LAYERS=7u -DRAON1_HIDDEN=2560u -DRAON1_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DRAON1_EXPERT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3 -DRAON1_COLLECTIVE_MULT=1u -DRAON1_CONTRACT_SHA256=\"$(RAON1_MINI_CONTRACT_SHA256)\"
 RAON1_NANO_FLAGS := -DRAON1_MODEL_ID=\"KRAFTON/Raon-1-Nano\" -DRAON1_PROGRAM=\"raon1_nano\" -DRAON1_LAYERS=24u -DRAON1_MLA_LAYERS=6u -DRAON1_HIDDEN=1536u -DRAON1_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DRAON1_EXPERT_CODEC=SPARK_WEIGHT_CODEC_BF16 -DRAON1_COLLECTIVE_MULT=4u -DRAON1_CONTRACT_SHA256=\"$(RAON1_NANO_CONTRACT_SHA256)\"
 define RAON1_LINK
