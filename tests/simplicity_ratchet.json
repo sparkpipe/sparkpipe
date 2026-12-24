@@ -11,7 +11,7 @@
   "files": {
     "cache/kv_ledger.c": {
       "max_nesting": 2,
-      "max_cognitive": 21,
+      "max_cognitive": 15,
       "max_params": 8,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,

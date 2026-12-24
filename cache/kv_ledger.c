@@ -91,11 +91,9 @@ SparkStatus SparkKvLedgerDefaultPath(char *path, uint32_t capacity) {
 static SparkStatus ledger_map_and_init(int32_t fd, uint64_t quota_bytes, SparkKvLedgerFile **file_out) {
 	struct stat info;
 	uint32_t fresh = fstat(fd, &info) == 0 && info.st_size == 0 ? 1u : 0u;
-	if (fresh != 0u) {
-		if (ftruncate(fd, (off_t)sizeof(SparkKvLedgerFile)) != 0) return SPARK_STATUS_IO_ERROR;
-	} else if (fstat(fd, &info) != 0 || (uint64_t)info.st_size != sizeof(SparkKvLedgerFile)) {
+	if (fresh != 0u && ftruncate(fd, (off_t)sizeof(SparkKvLedgerFile)) != 0) return SPARK_STATUS_IO_ERROR;
+	if (fresh == 0u && (fstat(fd, &info) != 0 || (uint64_t)info.st_size != sizeof(SparkKvLedgerFile)))
 		return SPARK_STATUS_SCHEMA_ERROR;
-	}
 	SparkKvLedgerFile *file = (SparkKvLedgerFile *)mmap(
 		0, sizeof(SparkKvLedgerFile), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (file == MAP_FAILED) return SPARK_STATUS_IO_ERROR;
@@ -373,13 +371,16 @@ static SparkStatus ledger_purge_or_request(SparkKvLedger *ledger, const SparkKvL
 	}
 	uint64_t freed = 0u;
 	SparkStatus status = SparkKvSnapshotPurgeOldest(ledger, victim->directory, victim->shortfall_bytes, &freed);
-	if ((status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND) && freed != 0u) {
-		*retry = 1u;
-		return SPARK_STATUS_OK;
-	}
+	if ((status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND) && freed != 0u) *retry = 1u;
 	if (status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND || status == SPARK_STATUS_BUSY)
 		return SPARK_STATUS_OK;
 	SPARK_RETURN(status);
+}
+static SparkStatus LedgerEvictSelf(
+	SparkKvLedgerEvictOwn evict_own, void *ctx, uint64_t (*own_bytes)(void *), uint64_t before, uint64_t deadline) {
+	if (!evict_own || !evict_own(ctx, SPARK_KV_LEDGER_NO_OLDEST)) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if (own_bytes(ctx) >= before && SparkMonotonicNs() >= deadline) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkKvLedgerMakeRoom(
@@ -388,17 +389,14 @@ SparkStatus SparkKvLedgerMakeRoom(
 	uint64_t (*own_bytes)(void *context), uint64_t (*own_oldest)(void *context)) {
 	const struct timespec pause = {0, 5000000L};
 	SparkKvLedgerVictim victim;
-	uint64_t now = SparkMonotonicNs();
-	uint64_t deadline = wait_ns > UINT64_MAX - now ? UINT64_MAX : now + wait_ns;
+	uint64_t deadline = SparkKvLedgerSatAdd(SparkMonotonicNs(), wait_ns);
 	for (;;) {
 		uint64_t before = own_bytes(context);
 		SparkStatus status = SparkKvLedgerReserve(ledger, slot, before, incoming_bytes, own_oldest(context), &victim);
 		if (status != SPARK_STATUS_CAPACITY_EXCEEDED || victim.slot == SPARK_KV_LEDGER_NO_SLOT) SPARK_RETURN(status);
 		if (victim.slot == slot) {
-			if (evict_own == 0 || evict_own(context, SPARK_KV_LEDGER_NO_OLDEST) == 0u)
-				SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-			if (own_bytes(context) >= before && SparkMonotonicNs() >= deadline)
-				SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+			status = LedgerEvictSelf(evict_own, context, own_bytes, before, deadline);
+			if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
 			continue;
 		}
 		uint32_t retry = 0u;
