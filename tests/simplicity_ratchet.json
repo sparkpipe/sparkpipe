@@ -2098,12 +2098,12 @@
       "goto_count": 0
     },
     "tools/sparkpipe_audit.c": {
-      "max_nesting": 5,
-      "max_cognitive": 57,
+      "max_nesting": 3,
+      "max_cognitive": 36,
       "max_params": 7,
-      "max_bool_ops": 9,
+      "max_bool_ops": 5,
       "max_ternary_depth": 1,
-      "assign_in_cond": 6,
+      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/sparkpipe_pack.c": {

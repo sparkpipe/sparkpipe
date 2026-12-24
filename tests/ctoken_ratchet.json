@@ -2340,15 +2340,6 @@
       "max_line_chars": 519,
       "packed_lines": 6
     },
-    "tools/sparkpipe_audit.c": {
-      "tokens": 12559,
-      "lines": 1680,
-      "max_func_tokens": 559,
-      "max_func_lines": 49,
-      "long_lines": 0,
-      "max_line_chars": 120,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_pack.c": {
       "tokens": 30705,
       "lines": 3117,
