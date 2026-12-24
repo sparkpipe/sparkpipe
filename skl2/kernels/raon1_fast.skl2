@@ -111,9 +111,10 @@ macro raon1_dn_route(desc, col, r, tot) {
         reg u64 sr_ = ptr_add(param_u64(desc, 8), er_, sp_);
         reg u64 ar_ = ptr_add(param_u64(desc, 16), mul_wide_u32(r, inter_), 2);
         reg f32 dot_ = 0.0f;
-        for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
-            reg f32 sc_ = u32_as_f32(ldg8_persist(ptr_add(sr_, c_ >> 1, 1)) << 23);
+        pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
             reg u32x4 wv_ = ldg128_stream(ptr_add(wr_, c_, 16));
+            reg u32 sb_ = ldg8_persist(ptr_add(sr_, c_ >> 1, 1));
+            reg f32 sc_ = u32_as_f32(sb_ << 23);
             fp8_half(dot_, sc_, wv_, ptr_add(ar_, c_ << 1, 16));
         }
         warp_sum_down(dot_);
