@@ -2214,15 +2214,6 @@
       "max_line_chars": 184,
       "packed_lines": 0
     },
-    "src/spark_sha256.c": {
-      "tokens": 3563,
-      "lines": 510,
-      "max_func_tokens": 548,
-      "max_func_lines": 72,
-      "long_lines": 0,
-      "max_line_chars": 119,
-      "packed_lines": 0
-    },
     "src/spark_speculation_frame.c": {
       "tokens": 4830,
       "lines": 473,
@@ -2231,15 +2222,6 @@
       "long_lines": 41,
       "max_line_chars": 175,
       "packed_lines": 3
-    },
-    "src/spark_speculation_tree_frame.c": {
-      "tokens": 1070,
-      "lines": 112,
-      "max_func_tokens": 569,
-      "max_func_lines": 55,
-      "long_lines": 6,
-      "max_line_chars": 176,
-      "packed_lines": 0
     },
     "text/tokenizer.c": {
       "tokens": 27345,
