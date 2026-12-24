@@ -1,0 +1,2 @@
++1971
+RTX 5090 wave 18: fused 2-stage 80-reg BF16 dense W_gate+W_up+SiLU/SiTU MMA (raon1_silu_mma, raon1_situ_mma) for Raon1 Nano/Mini prefill + 128-token Split-K saturation in Raon1RunMla.

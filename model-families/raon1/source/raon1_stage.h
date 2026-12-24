@@ -193,8 +193,7 @@ static inline SparkStatus Raon1RunMla(Raon1State *s, const Raon1Layer *L, const 
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint32_t *fk = step->tree != 0u ? step->fork_positions : 0;
 	const uint32_t *so = step->tree != 0u ? step->slot_offsets : 0;
-	uint32_t splits = (rows <= R1_MLA_SPLIT_ROWS && step->context > 64u) ? ((step->context + 255u) / 256u) : 1u;
-	if ( splits > R1_MLA_MAX_SPLITS ) splits = R1_MLA_MAX_SPLITS;
+	const uint32_t splits = Raon1MlaSplits(rows, step->context);
 	if ( splits > 1u )
 	{
 		if ( Raon1Skl2_raon1_mla_splitk_256(rows, lh, splits, 0u, 1u, stream,
@@ -218,12 +217,10 @@ static inline SparkStatus Raon1RunDenseMlp(Raon1State *s, const uint16_t *wg, co
 {
 	const Raon1Config *c = &s->cfg;
 	const uint32_t rows = step->rows, elems = rows * inter, gx = ((elems >> 2u) + 255u) / 256u;
-	if ( rows == 1u && step->commit != 0u && !CudaStagePrefillWave(step) )
-	{
-		if ( Raon1GluB1(s, wg, wu, inter, stream) != SPARK_STATUS_OK )
-			return SPARK_STATUS_INTERNAL_ERROR;
-		return Raon1Linear(wd, s->mlp_act, dst, rows, inter, c->hidden, step, stream);
-	}
+	const Raon1GluArgs ga = { wg, wu, inter };
+	const int32_t fu = Raon1DenseUp(s, &ga, step, stream);
+	if ( fu == 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( fu > 0 ) return Raon1Linear(wd, s->mlp_act, dst, rows, inter, c->hidden, step, stream);
 	if ( Raon1Linear(wg, s->x_norm, s->mlp_gate, rows, c->hidden, inter, step, stream) != SPARK_STATUS_OK ||
 		Raon1Linear(wu, s->x_norm, s->mlp_up, rows, c->hidden, inter, step, stream) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INTERNAL_ERROR;
