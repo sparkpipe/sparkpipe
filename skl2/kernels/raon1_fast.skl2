@@ -1,4 +1,5 @@
 import "stdlib/math.skl2";
+import "raon1.skl2";
 
 @pdl @concept(linear) template kernel[256, 40] raon1_glu_tpl<USE_SITU>(
     global u16* w_gate,
@@ -186,6 +187,111 @@ macro raon1_dn_route(desc, col, r, tot) {
             }
             stg16(ptr_add(param_u64(desc, 48), col, 2), f32_to_bf16(sum));
         }
+    }
+    preexit();
+}
+
+macro raon1_rda_io(IS_STORE, base_p, st) {
+    reg u32 l4_ = lane_id() << 2;
+    unroll (r_ = 0..4) {
+        reg u64 rp_ = ptr_add(base_p, (r_ << 7) + l4_, 4);
+        if constexpr (IS_STORE == 1) {
+            stg128_stream(rp_, st[r_]);
+        } else {
+            reg u32x4 raw_ = ldg128_stream(rp_);
+            st[r_] = pack_f32x4(
+                u32_as_f32(raw_[0]), u32_as_f32(raw_[1]),
+                u32_as_f32(raw_[2]), u32_as_f32(raw_[3]));
+        }
+    }
+}
+
+macro raon1_rda_step(sh_buf, st, v0, out_v) {
+    reg u32 l4_ = lane_id() << 2;
+    reg f32x4 fv_ = lds128(sh_buf, 384 + l4_);
+    unroll (r_ = 0..4) {
+        st[r_] = pack_f32x4(
+            st[r_][0] * fv_[0], st[r_][1] * fv_[1],
+            st[r_][2] * fv_[2], st[r_][3] * fv_[3]);
+    }
+    reg f32x4 kv_ = lds128(sh_buf, 128 + l4_);
+    reg f32 bt_ = lds32(sh_buf, 512);
+    unroll (r_ = 0..4) {
+        reg f32 p_ = fma(st[r_][0], kv_[0], fma(st[r_][1], kv_[1], fma(st[r_][2], kv_[2], st[r_][3] * kv_[3])));
+        reg f32 pr_ = warp_sum(p_);
+        reg f32 cf_ = bt_ * (lds32(sh_buf, 256 + v0 + r_) - pr_);
+        st[r_] = pack_f32x4(
+            fma(cf_, kv_[0], st[r_][0]), fma(cf_, kv_[1], st[r_][1]),
+            fma(cf_, kv_[2], st[r_][2]), fma(cf_, kv_[3], st[r_][3]));
+    }
+    reg f32x4 qv_ = lds128(sh_buf, l4_);
+    unroll (r_ = 0..4) {
+        reg f32 ov_ = fma(st[r_][0], qv_[0], fma(st[r_][1], qv_[1], fma(st[r_][2], qv_[2], st[r_][3] * qv_[3])));
+        warp_sum_down(ov_);
+        out_v[r_] = ov_;
+    }
+}
+
+macro raon1_rda_loop(desc, sh_buf, st, meta, a_exp) {
+    ureg u32 head_ = ctaid_x();
+    ureg u32 heads_ = param_u32(desc, 100);
+    ureg u32 proj_ = heads_ << 7;
+    reg u64 out_p_ = param_u64(desc, 48);
+    ureg u32 has_out_ = shfl_idx(out_p_[0] | out_p_[1], 0);
+    reg u32 wid_ = warp_id();
+    reg u32 lane_ = lane_id();
+    reg u32 v0_ = (ctaid_z() << 4) + (wid_ << 2);
+    for (ureg u32 i_ = 0; i_ < meta[1]; i_ += 1) {
+        reg u32 r_idx_ = meta[0] + i_;
+        if (meta[2] != 0) {
+            r_idx_ = ldg32_persist(ptr_add(param_u64(desc, 80), meta[0] + i_, 4));
+        }
+        ureg u32 row_ = shfl_idx(r_idx_, 0);
+        if (i_ != 0) {
+            barrier();
+        }
+        r1_rda_stage_token(param_u64(desc, 8), param_u64(desc, 16), param_u64(desc, 24),
+            param_u64(desc, 40), a_exp, row_, head_, heads_, proj_, wid_, lane_, sh_buf);
+        reg f32 out_v_[4];
+        raon1_rda_step(sh_buf, st, v0_, out_v_);
+        if (has_out_ != 0 && lane_ == 0) {
+            reg u64 op_ = ptr_add(out_p_, mul_wide_u32(row_, proj_) + u32_to_u64((head_ << 7) + v0_), 2);
+            stg64(op_, pack_u32x2(pack_bf16x2(out_v_[0], out_v_[1]), pack_bf16x2(out_v_[2], out_v_[3])));
+        }
+    }
+}
+
+@pdl @concept(recurrent) kernel[128, 40] raon1_rda_fast(blob[112, 8] desc) {
+    shared f32 sh_buf[516];
+    acqbulk();
+    ureg u32 head = ctaid_x();
+    ureg u32 sq = ctaid_y();
+    ureg u32 heads = param_u32(desc, 100);
+    if (head >= heads || sq >= param_u32(desc, 96)) {
+        preexit();
+        return;
+    }
+    reg f32 a_exp = 0.0f;
+    exp_exact_f32(u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), head, 4))), a_exp);
+    reg u32 beg = 0;
+    reg u32 cnt = 0;
+    reg u32 has_sri = 0;
+    reg u32 slot = 0;
+    r1_rda_seq_setup(param_u64(desc, 72), param_u64(desc, 88), param_u64(desc, 56),
+        param_u64(desc, 64), param_u64(desc, 80), sq, beg, cnt, has_sri, slot);
+    ureg u32 meta[3];
+    meta[0] = shfl_idx(beg, 0);
+    meta[1] = shfl_idx(cnt, 0);
+    meta[2] = shfl_idx(has_sri, 0);
+    ureg u32 u_slot = shfl_idx(slot, 0);
+    reg u32 v0 = (ctaid_z() << 4) + (warp_id() << 2);
+    reg u64 base_p = ptr_add(param_u64(desc, 0),
+        (mul_wide_u32(u_slot * heads + head, 128) + u32_to_u64(v0)) << 7, 4);
+    reg f32x4 st[4];
+    raon1_rda_io(0, base_p, st);
+    raon1_rda_loop(desc, sh_buf, st, meta, a_exp);
+    if (param_u32(desc, 104) != 0) {
+        raon1_rda_io(1, base_p, st);
     }
     preexit();
 }

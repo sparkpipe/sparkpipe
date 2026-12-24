@@ -156,10 +156,16 @@ static inline SparkStatus Raon1RunRda(Raon1State *s, const Raon1Layer *L, const 
 			s->qkv_raw, L->rda_conv, s->conv_state + (uint64_t)L->rec_index * c_str, s->qkv_conv,
 			step->recurrent_index, step->sequence_of_row, step->sequence_row_begin, step->sequence_row_indices, (const uint32_t *)0,
 			sl, ss, s->conv_snaps, step->sequences, ch, step->commit) != SPARK_GPU_SUCCESS ||
-		Raon1Skl2_raon1_rda_recur_256(lh, step->sequences, 1u, 0u, 1u, stream,
-			s->rda_state + (uint64_t)L->rec_index * s_str, s->qkv_conv, s->decay_raw, s->bw_raw, L->rda_alog, L->rda_dt, s->rda_out,
-			step->recurrent_index, step->sequence_of_row, step->sequence_row_begin, step->sequence_row_indices, (const uint32_t *)0,
-			sl, ss, s->rda_snaps, step->sequences, lh, step->commit) != SPARK_GPU_SUCCESS ||
+		(step->tree == 0u
+			? Raon1RdaLaunch(&(Raon1RdaDesc){
+				s->rda_state + (uint64_t)L->rec_index * s_str, s->qkv_conv, s->decay_raw, s->bw_raw,
+				L->rda_alog, L->rda_dt, s->rda_out, step->recurrent_index, step->sequence_of_row,
+				step->sequence_row_begin, step->sequence_row_indices, (const uint32_t *)0,
+				step->sequences, lh, step->commit, 0u }, stream)
+			: Raon1Skl2_raon1_rda_recur_256(lh, step->sequences, 1u, 0u, 1u, stream,
+				s->rda_state + (uint64_t)L->rec_index * s_str, s->qkv_conv, s->decay_raw, s->bw_raw, L->rda_alog, L->rda_dt, s->rda_out,
+				step->recurrent_index, step->sequence_of_row, step->sequence_row_begin, step->sequence_row_indices, (const uint32_t *)0,
+				sl, ss, s->rda_snaps, step->sequences, lh, step->commit)) != SPARK_GPU_SUCCESS ||
 		Raon1Skl2_raon1_rda_out_norm_gate_128(rows, lh, 1u, 0u, 1u, stream,
 			s->rda_out, s->rda_g, L->rda_onorm, rows, lh, c->rms_eps) != SPARK_GPU_SUCCESS ||
 		Raon1Linear(L->rda_o, s->rda_out, s->branch_out, rows, proj, c->hidden, step, stream) != SPARK_STATUS_OK )
@@ -408,10 +414,10 @@ static inline SparkStatus Raon1KeepRows(void *model, const SparkStageRunnerStep 
 				rq, L->rda_conv, s->conv_state + ri * c_str, s->qkv_conv,
 				step->recurrent_index, step->sequence_of_row, step->sequence_row_begin, step->sequence_row_indices, kept,
 				(const uint32_t *)0, (const uint32_t *)0, (uint16_t *)0, step->sequences, ch, 1u) != SPARK_GPU_SUCCESS ||
-			Raon1Skl2_raon1_rda_recur_256(lh, step->sequences, 1u, 0u, 1u, stream,
+			Raon1RdaLaunch(&(Raon1RdaDesc){
 				s->rda_state + ri * s_str, s->qkv_conv, rd, rb, L->rda_alog, L->rda_dt, (uint16_t *)0,
 				step->recurrent_index, step->sequence_of_row, step->sequence_row_begin, step->sequence_row_indices, kept,
-				(const uint32_t *)0, (const uint32_t *)0, (float *)0, step->sequences, lh, 1u) != SPARK_GPU_SUCCESS )
+				step->sequences, lh, 1u, 0u }, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( step->tree != 0u && c->mla_layers > 0u )

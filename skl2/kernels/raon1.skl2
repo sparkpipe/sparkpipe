@@ -222,7 +222,7 @@ macro r1_mhc_helmert_e(mhc_param, row, lane, sh_mhc, out_res) {
     }
     preexit();
 }
-macro r1_rda_seq_setup(seq_row_begin, row_count, rec_idx, seq_of_row, seq_row_indices, sq, out_beg, out_cnt, has_sri, out_slot) {
+@export macro r1_rda_seq_setup(seq_row_begin, row_count, rec_idx, seq_of_row, seq_row_indices, sq, out_beg, out_cnt, has_sri, out_slot) {
     seq_lane_bounds_or_exit(seq_row_begin, row_count, sq, out_beg, out_cnt);
     has_sri = seq_row_indices[0] | seq_row_indices[1];
     if ((rec_idx[0] | rec_idx[1]) != 0) { out_slot = ldg32_persist(ptr_add(rec_idx, sq, 4)); }
@@ -287,6 +287,7 @@ macro r1_rda_l2norm_128(src_ptr, lane, scale, dst_sh, dst_off) {
     sts32(dst_sh, dst_off + lane + 64, bf16_lo(f32_to_bf16(v2 * inv)) * scale);
     sts32(dst_sh, dst_off + lane + 96, bf16_lo(f32_to_bf16(v3 * inv)) * scale);
 }
+@export
 macro r1_rda_stage_token(qkv_buf, decay_buf, bw_buf, dt_bias, a_exp, row, head, heads, proj, wid, lane, sh_buf) {
     reg u32 ho = head << 7;
     if (wid == 0) {
