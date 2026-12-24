@@ -1773,15 +1773,6 @@
       "max_line_chars": 237,
       "packed_lines": 7
     },
-    "runtime/pipeline_runtime.c": {
-      "tokens": 4368,
-      "lines": 533,
-      "max_func_tokens": 997,
-      "max_func_lines": 125,
-      "long_lines": 14,
-      "max_line_chars": 1025,
-      "packed_lines": 0
-    },
     "runtime/spark_weightd.c": {
       "tokens": 45618,
       "lines": 4083,
