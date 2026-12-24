@@ -1,0 +1,2 @@
++1852
+Add 100%-occupancy (40 regs, 6 CTAs/SM = 48 warps/SM, 0 spills) B=1 MXFP8 MoE kernels raon1_up_mxfp (4x CTAs) and 8-warp parallel-route raon1_dn_mxfp (16x CTAs) in skl2/kernels/raon1_fast.skl2 and wire them in model-families/raon1/source/raon1_fast_helpers.h + raon1_stage.h.

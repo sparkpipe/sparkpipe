@@ -71,3 +71,43 @@ static inline SparkStatus Raon1GluB1(
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
+
+static inline SparkStatus Raon1MoeSingle(
+	Raon1State *s, const Raon1Layer *L, SparkGpuStream stream)
+{
+	const Raon1Config *c = &s->cfg;
+	struct {
+		const uint8_t *w1, *s1, *w3, *s3;
+		const uint16_t *act;
+		const uint32_t *route_idx;
+		uint16_t *out_inter;
+		uint32_t local_experts, hidden, inter;
+		float beta, lin_beta;
+		uint32_t pad;
+	} ud = {
+		L->moe_w1, L->moe_s1, L->moe_w3, L->moe_s3, s->x_norm,
+		s->route_idx, s->moe_inter, c->local_experts, c->hidden,
+		c->moe_inter, R1_SITU_BETA, R1_SITU_LIN_BETA, 0u
+	};
+	struct {
+		const uint8_t *w2, *s2;
+		const uint16_t *inter_bf16;
+		const uint32_t *route_idx;
+		const float *route_wt;
+		const uint16_t *shared_bf16;
+		uint16_t *out_bf16;
+		uint32_t local_experts, top_k, hidden, inter;
+	} dd = {
+		L->moe_w2, L->moe_s2, s->moe_inter, s->route_idx, s->route_wt,
+		s->shared_out, s->branch_out, c->local_experts, c->top_k,
+		c->hidden, c->moe_inter
+	};
+	const SparkGpuArg ua[1] = { SparkGpuArgBuf(&ud, 80u, 8u) };
+	const SparkGpuArg da[1] = { SparkGpuArgBuf(&dd, 72u, 8u) };
+	if ( Raon1Skl2LaunchArgs((uint32_t)RAON1SKL2_raon1_up_mxfp,
+			(c->moe_inter + 7u) >> 3u, c->top_k, 1u, 256u, 1u, 0u, stream, ua, 1u) != SPARK_GPU_SUCCESS ||
+		Raon1Skl2LaunchArgs((uint32_t)RAON1SKL2_raon1_dn_mxfp,
+			c->hidden, 1u, 1u, 256u, 1u, 0u, stream, da, 1u) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	return SPARK_STATUS_OK;
+}

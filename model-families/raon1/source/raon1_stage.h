@@ -270,6 +270,8 @@ static inline SparkStatus Raon1RunMoe(Raon1State *s, const Raon1Layer *L, uint32
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const SparkStatus sh_st = Raon1RunDenseMlp(s, L->sh_gate, L->sh_up, L->sh_down, s->shared_out, c->local_shared_inter, step, stream);
 	if ( sh_st != SPARK_STATUS_OK ) return sh_st;
+	if ( rows == 1u && (c->hidden & 31u) == 0u && (c->moe_inter & 31u) == 0u )
+		return Raon1MoeSingle(s, L, stream);
 	if ( rows <= 8u )
 	{
 		if ( Raon1Skl2_raon1_moe_mxfp8_w1w3_256(rows * c->top_k, (c->moe_inter + 31u) / 32u, 1u, 0u, 1u, stream,
