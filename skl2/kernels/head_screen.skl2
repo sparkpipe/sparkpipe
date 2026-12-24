@@ -35,23 +35,21 @@ macro head_sflt_vec(desc, vocab4, stride, thresh, lane) {
     ureg u64 bn_ = param_u64(desc, 8);
     ureg u64 out_ids_ = param_u64(desc, 24);
     ureg u64 cnt_ptr_ = param_u64(desc, 32);
-    for (ureg u32 vb_ = ctaid_x() * BLOCK; vb_ < vocab4; vb_ += stride) {
-        reg u32 v_ = vb_ + tid_x();
+    pipeline(2) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
+        reg u32x4 csv_ = ldg128_stream(ptr_add(cs_, v_, 16));
+        reg u32x4 bnv_ = ldg128_stream(ptr_add(bn_, v_, 16));
         reg u32 kf_[4];
-        unroll (z_ = 0..4) {
-            kf_[z_] = 0;
-        }
-        if (v_ < vocab4) {
-            reg u32x4 csv_ = ldg128_stream(ptr_add(cs_, v_, 16));
-            reg u32x4 bnv_ = ldg128_stream(ptr_add(bn_, v_, 16));
-            unroll (k_ = 0..4) {
-                reg u32 ub_ = 0;
-                head_nextafter_up_u32(u32_as_f32(csv_[k_]) + u32_as_f32(bnv_[k_]), ub_);
-                kf_[k_] = (u32_as_f32(ub_) >= thresh) ? 1 : 0;
-            }
-        }
+        reg u32 any_ = 0;
         unroll (k_ = 0..4) {
-            head_emit_warp(kf_[k_], (v_ << 2) + k_, out_ids_, cnt_ptr_, lane);
+            reg u32 ub_ = 0;
+            head_nextafter_up_u32(u32_as_f32(csv_[k_]) + u32_as_f32(bnv_[k_]), ub_);
+            kf_[k_] = (u32_as_f32(ub_) >= thresh) ? 1 : 0;
+            any_ = any_ | kf_[k_];
+        }
+        if (ballot(any_ != 0) != 0) {
+            unroll (k_ = 0..4) {
+                head_emit_warp(kf_[k_], (v_ << 2) + k_, out_ids_, cnt_ptr_, lane);
+            }
         }
     }
 }
@@ -143,6 +141,19 @@ macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
     preexit();
 }
 
+macro head_sflt_run(desc, gx, thresh, lane) {
+    ureg u64 cs_ = param_u64(desc, 0);
+    ureg u64 bn_ = param_u64(desc, 8);
+    ureg u32 vocab_ = param_u32(desc, 40);
+    ureg u32 aligned4_ = (((cs_[0] | bn_[0]) & 15) == 0) ? 1 : 0;
+    ureg u32 vocab4_ = (aligned4_ != 0) ? ((vocab_ >> 2) & 0xFFFFFF00) : 0;
+    reg u32 stride_ = gx * BLOCK;
+    if (aligned4_ != 0) {
+        head_sflt_vec(desc, vocab4_, stride_, thresh, lane);
+    }
+    head_sflt_tail(desc, vocab4_ << 2, stride_, thresh, lane);
+}
+
 @pdl @concept(head) kernel[BLOCK, 40] head_certified_sflt_256(blob[48, 8] desc) {
     shared f32 s_buf[8];
     acqbulk();
@@ -151,16 +162,7 @@ macro head_smax_fin(low, s_buf, partial_max, cnt_ptr) {
     reg u32 lane = lane_id();
     head_sflt_thresh(param_u64(desc, 16), gx, wid, lane, s_buf);
     reg f32 thresh = lds32(s_buf, 0);
-    ureg u64 cs = param_u64(desc, 0);
-    ureg u64 bn = param_u64(desc, 8);
-    ureg u32 vocab = param_u32(desc, 40);
-    ureg u32 aligned4 = (((cs[0] | bn[0]) & 15) == 0) ? 1 : 0;
-    ureg u32 vocab4 = (aligned4 != 0) ? (vocab >> 2) : 0;
-    reg u32 stride = gx * BLOCK;
-    if (aligned4 != 0) {
-        head_sflt_vec(desc, vocab4, stride, thresh, lane);
-    }
-    head_sflt_tail(desc, vocab4 << 2, stride, thresh, lane);
+    head_sflt_run(desc, gx, thresh, lane);
     preexit();
 }
 
@@ -253,25 +255,24 @@ macro head_score_tile(desc, pr, sr, cr, acc) {
     ureg u32 nt_ = param_u32(desc, 68) >> 9;
     ureg u64 hid_ = param_u64(desc, 0);
     ureg u64 hnm_ = param_u64(desc, 32);
-    for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
+    pipeline(2) for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
+        reg u32x4 sv_ = ldg128_stream(ptr_add(pr, (tile_ << 5) + lane_, 16));
+        reg u32 sc_u_ = ldg32_stream(ptr_add(sr, (tile_ << 4) + (lane_ >> 1), 4));
+        reg u32 cn_u_ = ldg32_stream(ptr_add(cr, (tile_ << 4) + (lane_ >> 1), 4));
         reg u32 tidx_ = (tile_ << 5) + lane_;
-        reg u32x4 sv_ = ldg128_stream(ptr_add(pr, tidx_, 16));
         reg u32 grp_ = (tile_ << 4) + (lane_ >> 1);
-        reg f32 sc_ = 0.0f;
-        reg f32 cn_ = 0.0f;
-        if ((lane_ & 1) == 0) {
-            sc_ = u32_as_f32(ldg32_stream(ptr_add(sr, grp_, 4)));
-            cn_ = u32_as_f32(ldg32_stream(ptr_add(cr, grp_, 4)));
-        }
-        sc_ = shfl_idx(sc_, lane_ & 30);
+        reg f32 sc_ = u32_as_f32(sc_u_);
+        reg f32 p0_ = 0.0f;
+        reg f32 p1_ = 0.0f;
         reg u32x4 hv_ = ldg128_persist(ptr_add(hid_, tidx_ << 1, 16));
-        head_fp8_dot4(sv_[0], hv_[0], hv_[1], sc_, acc[0]);
-        head_fp8_dot4(sv_[1], hv_[2], hv_[3], sc_, acc[0]);
+        head_fp8_dot4(sv_[0], hv_[0], hv_[1], p0_, p1_);
+        head_fp8_dot4(sv_[1], hv_[2], hv_[3], p0_, p1_);
         hv_ = ldg128_persist(ptr_add(hid_, (tidx_ << 1) + 1, 16));
-        head_fp8_dot4(sv_[2], hv_[0], hv_[1], sc_, acc[0]);
-        head_fp8_dot4(sv_[3], hv_[2], hv_[3], sc_, acc[0]);
+        head_fp8_dot4(sv_[2], hv_[0], hv_[1], p0_, p1_);
+        head_fp8_dot4(sv_[3], hv_[2], hv_[3], p0_, p1_);
+        acc[0] = fma(sc_, p0_ + p1_, acc[0]);
         if ((lane_ & 1) == 0) {
-            acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(hnm_, grp_, 4))), cn_, acc[1]);
+            acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(hnm_, grp_, 4))), u32_as_f32(cn_u_), acc[1]);
         }
     }
 }
@@ -287,8 +288,11 @@ macro head_score_tail(desc, pr, sr, cr, acc) {
         reg f32 cn_ = u32_as_f32(ldg32_stream(ptr_add(cr, grp_, 4)));
         reg u32x2 sh_ = ldg64_stream(ptr_add(pr, hidx_, 8));
         reg u32x4 hv_ = ldg128_persist(ptr_add(param_u64(desc, 0), hidx_, 16));
-        head_fp8_dot4(sh_[0], hv_[0], hv_[1], sc_, acc[0]);
-        head_fp8_dot4(sh_[1], hv_[2], hv_[3], sc_, acc[0]);
+        reg f32 p0_ = 0.0f;
+        reg f32 p1_ = 0.0f;
+        head_fp8_dot4(sh_[0], hv_[0], hv_[1], p0_, p1_);
+        head_fp8_dot4(sh_[1], hv_[2], hv_[3], p0_, p1_);
+        acc[0] = fma(sc_, p0_ + p1_, acc[0]);
         if ((lane_ & 3) == 0) {
             acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), grp_, 4))), cn_, acc[1]);
         }
@@ -367,17 +371,7 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
     reg u32 ord = ldg32_persist(param_u64(desc, 16));
     reg f32 thresh = 0.0f;
     head_ord_decode(ord, thresh);
-    ureg u64 cs = param_u64(desc, 0);
-    ureg u64 bn = param_u64(desc, 8);
-    ureg u32 vocab = param_u32(desc, 40);
-    ureg u32 aligned4 = (((cs[0] | bn[0]) & 15) == 0) ? 1 : 0;
-    ureg u32 vocab4 = (aligned4 != 0) ? (vocab >> 2) : 0;
-    reg u32 stride = grid_x() * BLOCK;
-    reg u32 lane = lane_id();
-    if (aligned4 != 0) {
-        head_sflt_vec(desc, vocab4, stride, thresh, lane);
-    }
-    head_sflt_tail(desc, vocab4 << 2, stride, thresh, lane);
+    head_sflt_run(desc, grid_x(), thresh, lane_id());
     preexit();
 }
 
