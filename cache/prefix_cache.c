@@ -120,10 +120,10 @@ SparkStatus SparkProbeLogicalBlockTable(SparkPrefixCache *cache,
 
     status = SparkPrefixCacheValidate(cache);
     if (status != SPARK_STATUS_OK) return status;
-    if (token_ids == 0 || token_count == 0u || logical_block_indices == 0 || matched_token_count_out == 0 ||
-        logical_block_count_out == 0) {
+    if (!token_ids || !token_count || !logical_block_indices)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (!matched_token_count_out || !logical_block_count_out)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     *matched_token_count_out = 0u;
     *logical_block_count_out = 0u;
@@ -153,10 +153,10 @@ SparkStatus SparkPrefixPrefixPrefetchSources(SparkPrefixCache *cache,
 
     status = SparkPrefixCacheValidate(cache);
     if (status != SPARK_STATUS_OK) return status;
-    if (token_ids == 0 || token_count == 0u || source_blocks == 0 || matched_token_count_out == 0 ||
-        source_block_count_out == 0) {
+    if (!token_ids || !token_count || !source_blocks)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (!matched_token_count_out || !source_block_count_out)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     *matched_token_count_out = 0u;
     *source_block_count_out = 0u;
@@ -837,20 +837,19 @@ static uint32_t cache_resume_in_block(SparkPrefixCache *cache, const uint32_t *t
 static uint32_t cache_resume_child_max(
     SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t child_offset,
     uint32_t matched_token_count, uint64_t block_hash) {
+    if (child_offset >= matched_token_count) return 0u;
     uint32_t max_child = cache_minimum_u_32(cache->block_token_count - 1u, matched_token_count - child_offset);
     return cache_resume_in_block(cache, token_ids, child_offset, max_child, block_hash);
 }
 
-static uint32_t cache_resume_tail_check(
-    SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t last_offset,
-    uint32_t last_tokens, uint64_t last_parent) {
-    return cache_resume_in_block(cache, token_ids, last_offset, last_tokens - 1u, last_parent);
+static uint32_t cache_u32_max(uint32_t a, uint32_t b) {
+    return a > b ? a : b;
 }
 
 uint32_t SparkPrefixResumeTokenCount(SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t matched_token_count) {
     SparkPrefixCacheEntry *entry, *parent_entry = 0, *last_parent_entry = 0;
     uint64_t parent_hash = SPARK_PREFIX_CACHE_EMPTY_PARENT_HASH, block_hash, last_parent = 0u;
-    uint32_t token_offset, block_tokens, child_offset, found, resume = 0u, last_offset = 0u, last_tokens = 0u;
+    uint32_t token_offset, block_tokens, child_offset, resume = 0u, last_offset = 0u, last_tokens = 0u;
     if (SparkPrefixCacheValidate(cache) != SPARK_STATUS_OK || !token_ids) return 0u;
     for (token_offset = 0u; token_offset < matched_token_count; token_offset += cache->block_token_count) {
         block_tokens = cache_minimum_u_32(cache->block_token_count, matched_token_count - token_offset);
@@ -858,10 +857,9 @@ uint32_t SparkPrefixResumeTokenCount(SparkPrefixCache *cache, const uint32_t *to
         if (!entry) break;
         child_offset = token_offset + block_tokens;
         if (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME) resume = child_offset;
-        if ((entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD) && child_offset < matched_token_count) {
-            found = cache_resume_child_max(cache, token_ids, child_offset, matched_token_count, block_hash);
-            if (found > resume) resume = found;
-        }
+        if (entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD)
+            resume = cache_u32_max(resume,
+                cache_resume_child_max(cache, token_ids, child_offset, matched_token_count, block_hash));
         last_parent = parent_hash;
         last_parent_entry = parent_entry;
         last_offset = token_offset;
@@ -871,10 +869,9 @@ uint32_t SparkPrefixResumeTokenCount(SparkPrefixCache *cache, const uint32_t *to
     }
     if (resume >= last_offset + last_tokens || last_tokens <= 1u) return resume;
     if (!last_offset || !last_parent_entry ||
-        (last_parent_entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD)) {
-        found = cache_resume_tail_check(cache, token_ids, last_offset, last_tokens, last_parent);
-        if (found > resume) resume = found;
-    }
+        (last_parent_entry->flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_RESUME_CHILD))
+        resume = cache_u32_max(resume,
+            cache_resume_in_block(cache, token_ids, last_offset, last_tokens - 1u, last_parent));
     return resume;
 }
 
