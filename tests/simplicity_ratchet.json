@@ -1478,7 +1478,7 @@
     },
     "runtime/pipeline_runtime.c": {
       "max_nesting": 1,
-      "max_cognitive": 20,
+      "max_cognitive": 18,
       "max_params": 8,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,

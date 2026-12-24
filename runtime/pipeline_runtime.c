@@ -164,18 +164,18 @@ static SparkStatus SparkCheckPlanReq(const SparkPlanReq *r, const SparkPipelineR
 		? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_OK;
 }
 
+static uint32_t SparkHostOk(uint32_t has, const char *host) {
+	return has ? (host != 0 && host[0] != '\0') : (host == 0);
+}
+
 static SparkStatus SparkCheckPlanNb(const SparkPlanReq *r, const SparkStageGeom *g) {
 	const SparkPipelineRuntimeLinearNode *n = r->node;
 	if ( r->hybrid != 0u ) {
-		uint32_t has_p = g->prev_rank != SPARK_PIPELINE_RUNTIME_NO_RANK;
-		uint32_t has_n = g->next_rank != SPARK_PIPELINE_RUNTIME_NO_RANK;
 		if ( n->previous_rank_index != g->prev_rank || n->next_rank_index != g->next_rank )
 			return SPARK_STATUS_INVALID_ARGUMENT;
-		if ( has_p && (n->previous_host_name == 0 || n->previous_host_name[0] == '\0') )
+		if ( !SparkHostOk(g->prev_rank != SPARK_PIPELINE_RUNTIME_NO_RANK, n->previous_host_name) ||
+				!SparkHostOk(g->next_rank != SPARK_PIPELINE_RUNTIME_NO_RANK, n->next_host_name) )
 			return SPARK_STATUS_INVALID_ARGUMENT;
-		if ( !has_p && n->previous_host_name != 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
-		if ( has_n && (n->next_host_name == 0 || n->next_host_name[0] == '\0') ) return SPARK_STATUS_INVALID_ARGUMENT;
-		if ( !has_n && n->next_host_name != 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
 		return SPARK_STATUS_OK;
 	}
 	if ( !SparkValidNeighbor(n->stage_index, n->stage_count, n->rank_index,
