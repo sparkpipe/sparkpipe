@@ -2241,15 +2241,6 @@
       "max_line_chars": 176,
       "packed_lines": 0
     },
-    "src/spark_status.c": {
-      "tokens": 201,
-      "lines": 99,
-      "max_func_tokens": 191,
-      "max_func_lines": 97,
-      "long_lines": 0,
-      "max_line_chars": 51,
-      "packed_lines": 0
-    },
     "text/tokenizer.c": {
       "tokens": 27345,
       "lines": 2683,
@@ -2258,15 +2249,6 @@
       "long_lines": 393,
       "max_line_chars": 368,
       "packed_lines": 197
-    },
-    "text/tokenizer_sidecar.c": {
-      "tokens": 2579,
-      "lines": 350,
-      "max_func_tokens": 529,
-      "max_func_lines": 64,
-      "long_lines": 6,
-      "max_line_chars": 146,
-      "packed_lines": 0
     },
     "text/unicode_case_tables.h": {
       "tokens": 10561,

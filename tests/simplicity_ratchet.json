@@ -2080,10 +2080,10 @@
       "goto_count": 0
     },
     "text/tokenizer_sidecar.c": {
-      "max_nesting": 3,
-      "max_cognitive": 30,
+      "max_nesting": 2,
+      "max_cognitive": 23,
       "max_params": 9,
-      "max_bool_ops": 11,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
