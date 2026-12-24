@@ -1,7 +1,7 @@
 import "stdlib/math.skl2";
 const BLOCK = 256;
 macro head_cert_prologue(BATCHED, rows, out_row, out_tid, out_wid, out_lane) { acqbulk(); out_row = 0; if constexpr (BATCHED == 1) { out_row = ctaid_y(); if (out_row >= rows) { preexit(); return; } } out_tid = tid_x(); out_wid = warp_id(); out_lane = lane_id(); }
-macro head_fp8_dot4(sv_w, h0, h1, scale, acc) { reg f32x4 ev_ = cvt_e4m3x4_f32x4(sv_w); acc = fma(bf16_lo(h0), ev_[0] * scale, acc); acc = fma(bf16_hi(h0), ev_[1] * scale, acc); acc = fma(bf16_lo(h1), ev_[2] * scale, acc); acc = fma(bf16_hi(h1), ev_[3] * scale, acc); }
+macro head_fp8_dot4(sv_w, h0, h1, a0, a1) { reg f32x4 ev_ = cvt_e4m3x4_f32x4(sv_w); a0 = fma(bf16_lo(h0), ev_[0], a0); a1 = fma(bf16_hi(h0), ev_[1], a1); a0 = fma(bf16_lo(h1), ev_[2], a0); a1 = fma(bf16_hi(h1), ev_[3], a1); }
 macro head_nextafter_up_u32(val_f, out_bits) { reg u32 bb_ = f32_as_u32(val_f); out_bits = bb_; if (bb_ == 0x80000000) { out_bits = 1; } else if ((bb_ & 0x7FFFFFFF) < 0x7F800000) { out_bits = ((bb_ & 0x80000000) != 0) ? (bb_ - 1) : (bb_ + 1); } }
 macro head_nextafter_down_f32(val_f, out_f) { reg u32 bb_ = f32_as_u32(val_f); reg u32 nb_ = bb_; if (bb_ == 0 || bb_ == 0x80000000) { nb_ = 0x80000001; } else if ((bb_ & 0x7FFFFFFF) < 0x7F800000) { nb_ = ((bb_ & 0x80000000) != 0) ? (bb_ + 1) : (bb_ - 1); } out_f = u32_as_f32(nb_); }
 macro head_cert_gamma_f32(ops, out_g) { reg f32 u_ = u32_to_f32(ops) * 5.9604644775390625e-08f; reg f32 d_ = 1.0f - u_; reg f32 rd_ = 0.0f; rcp_nr1_f32(d_, rd_); div_nr1_f32(u_, d_, rd_, out_g); }
@@ -76,8 +76,10 @@ instantiate head_certified_rescore_t<0, 40> as head_certified_rescore_f32_bf16;
 instantiate head_certified_rescore_t<1, 40> as head_certified_rescore_batched_f32_bf16;
 macro head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimension, rstride_b, r, idx, grp, lane_mask, sv, sc, cn, lane, acc_r, bnd_r, IS_HALF) {
     reg u64 hp_ = (MULTI == 1) ? ptr_add(hidden_bf16, r, hidden_dimension << 1) : hidden_bf16;
-    if constexpr (IS_HALF == 0) { reg u32x8 hv_ = ldg256_persist(ptr_add(hp_, idx, 32)); unroll (w = 0..4) { head_fp8_dot4(sv[w], hv_[w * 2], hv_[w * 2 + 1], sc, acc_r); } }
-    else { reg u32x4 hv_ = ldg128_persist(ptr_add(hp_, idx, 16)); unroll (w = 0..2) { head_fp8_dot4(sv[w], hv_[w * 2], hv_[w * 2 + 1], sc, acc_r); } }
+    reg f32 p0_ = 0.0f; reg f32 p1_ = 0.0f;
+    if constexpr (IS_HALF == 0) { reg u32x8 hv_ = ldg256_persist(ptr_add(hp_, idx, 32)); unroll (w = 0..4) { head_fp8_dot4(sv[w], hv_[w * 2], hv_[w * 2 + 1], p0_, p1_); } }
+    else { reg u32x4 hv_ = ldg128_persist(ptr_add(hp_, idx, 16)); unroll (w = 0..2) { head_fp8_dot4(sv[w], hv_[w * 2], hv_[w * 2 + 1], p0_, p1_); } }
+    acc_r = fma(sc, p0_ + p1_, acc_r);
     if ((lane & lane_mask) == 0) { reg u64 hnp_ = (MULTI == 1) ? ptr_add(hidden_norm_f32, r, rstride_b) : hidden_norm_f32; bnd_r = fma(u32_as_f32(ldg32_persist(ptr_add(hnp_, grp, 4))), cn, bnd_r); } }
 macro head_fp8_score_loop(MULTI, hid, pay, scl, cnm, hnm, dim, rsb, nr, neuron, lane, acc, bnd) {
     reg u32 gb = (dim >> 5) << 2;
@@ -85,11 +87,12 @@ macro head_fp8_score_loop(MULTI, hid, pay, scl, cnm, hnm, dim, rsb, nr, neuron, 
     reg u64 pr = ptr_add(pay, neuron, dim);
     reg u64 sr = ptr_add(scl, neuron, gb);
     reg u64 cr = ptr_add(cnm, neuron, gb);
-    pipeline(MULTI == 0 ? 3 : 2) for (reg u32 tile = 0; tile < nt; tile += 1) {
+    pipeline(2) for (reg u32 tile = 0; tile < nt; tile += 1) {
         reg u32x4 sv = ldg128_stream(ptr_add(pr, (tile << 5) + lane, 16));
-        reg u32 grp = (tile << 4) + (lane >> 1); reg f32 sc = 0.0f; reg f32 cn = 0.0f;
-        if ((lane & 1) == 0) { sc = u32_as_f32(ldg32_stream(ptr_add(sr, grp, 4))); cn = u32_as_f32(ldg32_stream(ptr_add(cr, grp, 4))); }
-        sc = shfl_idx(sc, lane & 30); reg u32 tidx = (tile << 5) + lane;
+        reg u32 sc_u = ldg32_stream(ptr_add(sr, (tile << 4) + (lane >> 1), 4));
+        reg u32 cn_u = ldg32_stream(ptr_add(cr, (tile << 4) + (lane >> 1), 4));
+        reg f32 sc = u32_as_f32(sc_u); reg f32 cn = u32_as_f32(cn_u);
+        reg u32 grp = (tile << 4) + (lane >> 1); reg u32 tidx = (tile << 5) + lane;
         unroll (r = 0..(MULTI == 1 ? 8 : 1)) { if (MULTI == 0 || r < nr) { head_cert_score_tile_row(MULTI, hid, hnm, dim, rsb, r, tidx, grp, 1, sv, sc, cn, lane, acc[r], bnd[r], 0); } } }
     if ((dim & 256) != 0) {
         reg u32 grp = (nt << 4) + (lane >> 2); reg u32 hidx = (nt << 6) + lane;
