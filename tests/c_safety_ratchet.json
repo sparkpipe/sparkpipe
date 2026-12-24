@@ -13,8 +13,8 @@
       "hot_heap_allocs": 13
     },
     "cache/kv_snapshot.c": {
-      "bare_int_types": 37,
-      "hot_heap_allocs": 18
+      "bare_int_types": 0,
+      "hot_heap_allocs": 17
     },
     "deployment/src/spark_release.c": {
       "bare_int_types": 0,

@@ -18,15 +18,6 @@
       "max_line_chars": 430,
       "packed_lines": 2
     },
-    "cache/kv_snapshot.c": {
-      "tokens": 14772,
-      "lines": 1777,
-      "max_func_tokens": 700,
-      "max_func_lines": 79,
-      "long_lines": 96,
-      "max_line_chars": 253,
-      "packed_lines": 2
-    },
     "deployment/src/spark_release.c": {
       "tokens": 6472,
       "lines": 1080,
