@@ -1,0 +1,62 @@
+import "stdlib/math.skl2";
+
+@pdl @concept(linear) template kernel[256, 40] raon1_glu_tpl<USE_SITU>(
+    global u16* w_gate,
+    global u16* w_up,
+    global u16* act,
+    global u16* out_bf16,
+    u32 hidden,
+    u32 inter,
+    f32 beta,
+    f32 lin_beta
+) {
+    shared f32 s_gu[16];
+    acqbulk();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 row = (ctaid_x() << 2) + (wid >> 1);
+    if (row < inter) {
+        reg u32 chunks = hidden >> 3;
+        reg u64 wg = ptr_add(w_gate, mul_wide_u32(row, chunks), 16);
+        reg u64 wu = ptr_add(w_up, mul_wide_u32(row, chunks), 16);
+        reg f32 ag = 0.0f;
+        reg f32 au = 0.0f;
+        for (reg u32 c = ((wid & 1) << 5) + lane; c < chunks; c += 64) {
+            reg u32x4 av = ldg128_persist(ptr_add(act, c, 16));
+            reg u32x4 vg = ldg128_stream(ptr_add(wg, c, 16));
+            reg u32x4 vu = ldg128_stream(ptr_add(wu, c, 16));
+            bf16_dot8_acc(ag, vg, av);
+            bf16_dot8_acc(au, vu, av);
+        }
+        warp_sum_down(ag);
+        warp_sum_down(au);
+        if (lane == 0) {
+            sts32(s_gu, wid, ag);
+            sts32(s_gu, 8 + wid, au);
+        }
+    }
+    barrier();
+    reg u32 tid = tid_x();
+    if (tid < 4) {
+        reg u32 orow = (ctaid_x() << 2) + tid;
+        if (orow < inter) {
+            reg f32 gsum = lds32(s_gu, tid << 1) + lds32(s_gu, (tid << 1) + 1);
+            reg f32 usum = lds32(s_gu, 8 + (tid << 1)) + lds32(s_gu, 9 + (tid << 1));
+            reg f32 g0 = bf16_lo(f32_to_bf16(gsum));
+            reg f32 u0 = bf16_lo(f32_to_bf16(usum));
+            reg f32 y = 0.0f;
+            if constexpr (USE_SITU == 1) {
+                situ_exact_f32(g0, u0, beta, lin_beta, y);
+            } else {
+                reg f32 sv = 0.0f;
+                silu_exact_f32(g0, sv);
+                y = sv * u0;
+            }
+            stg16(ptr_add(out_bf16, orow, 2), f32_to_bf16(y));
+        }
+    }
+    preexit();
+}
+
+instantiate raon1_glu_tpl<1> as raon1_situ_glu;
+instantiate raon1_glu_tpl<0> as raon1_silu_glu;

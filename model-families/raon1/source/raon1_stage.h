@@ -122,6 +122,8 @@ static inline SparkStatus Raon1Linear(const uint16_t *w, const uint16_t *src, ui
 		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
+#include "raon1_fast_helpers.h"
+
 static inline SparkStatus Raon1BindKey(const SparkNamedPack *p, SparkWeightdLazyPack *lp, const char *fmt, uint32_t l,
 	const char *kind, uint64_t bytes, const void **dst)
 {
@@ -135,11 +137,7 @@ static inline SparkStatus Raon1RunRda(Raon1State *s, const Raon1Layer *L, const 
 	const Raon1Config *c = &s->cfg;
 	const CudaStageState *b = Raon1BaseC(s);
 	const uint32_t rows = step->rows, lh = c->local_rda_heads, proj = lh * 128u, ch = 3u * proj;
-	if ( Raon1Linear(L->rda_qkv, s->x_norm, s->qkv_raw, rows, c->hidden, ch, step, stream) != SPARK_STATUS_OK ||
-		Raon1Linear(L->rda_fa, s->x_norm, s->f_lat, rows, c->hidden, 128u, step, stream) != SPARK_STATUS_OK ||
-		Raon1Linear(L->rda_fb, s->f_lat, s->decay_raw, rows, 128u, proj, step, stream) != SPARK_STATUS_OK ||
-		Raon1Linear(L->rda_bw, s->x_norm, s->bw_raw, rows, c->hidden, 2u * lh, step, stream) != SPARK_STATUS_OK ||
-		Raon1Linear(L->rda_g, s->x_norm, s->rda_g, rows, c->hidden, proj, step, stream) != SPARK_STATUS_OK )
+	if ( Raon1RdaProj(s, L, step, stream) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	if ( step->commit == 0u )
 	{
@@ -176,9 +174,7 @@ static inline SparkStatus Raon1RunMla(Raon1State *s, const Raon1Layer *L, const 
 	const uint32_t rows = step->rows, lh = c->local_mla_heads;
 	const LmKvShardView *view = &s->kv_views[L->kv_index];
 	if ( b->kv_attached == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( Raon1Linear(L->mla_qa, s->x_norm, s->q_lat, rows, c->hidden, c->q_lora, step, stream) != SPARK_STATUS_OK ||
-		Raon1Linear(L->mla_kva, s->x_norm, s->kv_full, rows, c->hidden, R1_KV_SLOT, step, stream) != SPARK_STATUS_OK ||
-		Raon1Linear(L->mla_g, s->x_norm, s->mla_g, rows, c->hidden, lh * 128u, step, stream) != SPARK_STATUS_OK )
+	if ( Raon1MlaProj(s, L, step, stream) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	CudaStageRowState(b, L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	if ( Raon1Skl2_raon1_mla_lat_norm_kv_store_256(rows, 2u, 1u, 0u, 1u, stream,
@@ -216,6 +212,12 @@ static inline SparkStatus Raon1RunDenseMlp(Raon1State *s, const uint16_t *wg, co
 {
 	const Raon1Config *c = &s->cfg;
 	const uint32_t rows = step->rows, elems = rows * inter, gx = ((elems >> 2u) + 255u) / 256u;
+	if ( rows == 1u && step->commit != 0u && !CudaStagePrefillWave(step) )
+	{
+		if ( Raon1GluB1(s, wg, wu, inter, stream) != SPARK_STATUS_OK )
+			return SPARK_STATUS_INTERNAL_ERROR;
+		return Raon1Linear(wd, s->mlp_act, dst, rows, inter, c->hidden, step, stream);
+	}
 	if ( Raon1Linear(wg, s->x_norm, s->mlp_gate, rows, c->hidden, inter, step, stream) != SPARK_STATUS_OK ||
 		Raon1Linear(wu, s->x_norm, s->mlp_up, rows, c->hidden, inter, step, stream) != SPARK_STATUS_OK )
 		return SPARK_STATUS_INTERNAL_ERROR;

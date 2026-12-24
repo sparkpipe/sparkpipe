@@ -449,6 +449,21 @@ static inline SparkStatus Gc4StdSelect(const Gc4AttnCtx *c, uint64_t *query_stri
 	return SPARK_STATUS_OK;
 }
 
+static inline uint32_t Gc4MlaSplits(const Gc4AttnCtx *c)
+{
+	const uint32_t eff = c->run_idx ? GC4_IDX_TOPK : c->step->context;
+	if ( eff < 256u || c->lh == 0u ) return 1u;
+	uint32_t sp = eff / 128u;
+	const uint32_t mp = c->step->multiprocessors;
+	uint32_t hi = mp != 0u ? (mp * 2u) / c->lh : 10u;
+	if ( hi < 1u ) hi = 1u;
+	if ( hi > 16u ) hi = 16u;
+	const uint32_t cap = (uint32_t)(c->s->partial_stride / ((uint64_t)c->lh * 516u));
+	if ( sp > hi ) sp = hi;
+	if ( sp > cap ) sp = cap;
+	return sp > 1u ? sp : 1u;
+}
+
 static inline SparkStatus Gc4MlaDecode(const Gc4AttnCtx *c, uint64_t *query_stride)
 {
 	Gc4State *s = c->s;
@@ -457,6 +472,18 @@ static inline SparkStatus Gc4MlaDecode(const Gc4AttnCtx *c, uint64_t *query_stri
 	{
 		const SparkStatus st = Gc4StdSelect(c, query_stride);
 		if ( st != SPARK_STATUS_OK ) return st;
+	}
+	const uint32_t sp = Gc4MlaSplits(c);
+	if ( sp > 1u )
+	{
+		if ( GigaChat4Skl2_gc4_mla_sk(c->lh, sp, 1u, 0u, 1u, c->stream,
+				c->kv_view, s->query, step->sequence_of_row, step->context_length,
+				step->positions, c->run_idx ? s->selected : 0, s->send,
+				GC4_IDX_TOPK, sp, GC4_MLA_SCALE) != SPARK_GPU_SUCCESS ||
+			GigaChat4Skl2_gc4_mla_red(c->lh, 1u, 1u, 0u, 1u, c->stream,
+				s->send, s->latent, sp) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		return SPARK_STATUS_OK;
 	}
 	if ( GigaChat4Skl2_gc4_mla_b1(c->lh, 1u, 1u, 0u, 1u, c->stream,
 			c->kv_view, s->query, step->sequence_of_row, step->context_length,
