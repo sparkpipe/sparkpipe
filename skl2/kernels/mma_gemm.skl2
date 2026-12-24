@@ -990,7 +990,7 @@ macro std_gemm_run_quant(CODEC, STAGES, smem, act, w_grp, sc_grp, gscale, out_bf
     else { shared u32 smem[STAGES * (CODEC <= 2 ? 3072 : 2560)]; std_gemm_run_quant(CODEC, STAGES, smem, act, w_grp, sc_grp, gscale, out_bf16, out_f32, accum_bf16, src_map, frame_error, st, sc_row_stride, sc_row_grp, src_row_count, in_dim, out_dim, out_row_stride, out_col_off); }
     preexit(); }
 instantiate std_gemm_mma_tpl<0, 2, 168> as std_gemm_mma_bf16_128; instantiate std_gemm_mma_tpl<1, 2, 128> as std_gemm_mma_fp8_128; instantiate std_gemm_mma_tpl<2, 2, 128> as std_gemm_mma_mxfp8_128;
-instantiate std_gemm_mma_tpl<3, 2, 128> as std_gemm_mma_mxfp4_128; instantiate std_gemm_mma_tpl<4, 3, 128> as std_gemm_mma_nvfp4_128;
+instantiate std_gemm_mma_tpl<3, 2, 128> as std_gemm_mma_mxfp4_128; instantiate std_gemm_mma_tpl<4, 2, 128> as std_gemm_mma_nvfp4_128;
 macro std_qmma_load_row16(act, rb, in_dim, ar0, ac0, a_mask, q, kt, r0, r1) { r0 = pack_u32x4(0, 0, 0, 0); r1 = pack_u32x4(0, 0, 0, 0);
     if (((a_mask >> q) & 1) != 0) { reg u64 ap_ = ptr_add(ptr_add(act, rb + ar0 + (q << 5), in_dim << 1), (kt << 7) + (ac0 << 4), 2); r0 = ldg128_persist(ap_); r1 = ldg128_persist(ptr_add(ap_, 16, 1)); } }
 macro std_qmma_quant_a(st_off, sa_off, kt, act, rb, in_dim, a_mask, ar0, ac0) {
