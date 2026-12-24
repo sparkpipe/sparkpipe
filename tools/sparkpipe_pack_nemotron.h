@@ -436,7 +436,7 @@ static bool SpNemEmitNvfp4Linear(SpRankWriter *writers, uint32_t tp, const SpChe
         snprintf(n_s2, sizeof(n_s2), "%s.weight_global_scale", src_base);
         tg = SpNemFind(ckpt, n_s2);
     }
-    if (ts == 0 || tg == 0 || (ts->dtype != SP_DTYPE_U8 && ts->dtype != SP_DTYPE_F8_E4M3)) return false;
+    if (!SpIsByteScaleTensor(ts) || tg == 0) return false;
     rw = SpMm3Raw(ckpt, tw, (uint64_t)rows * (cols / 2u));
     rs = SpMm3Raw(ckpt, ts, (uint64_t)rows * (cols / 16u));
     if (rw == 0 || rs == 0 || !SpLoadScalarF32(ckpt, tg, &s2)) return false;
@@ -673,7 +673,7 @@ static bool SpNemEmitMoeGroup(SpRankWriter *writers, uint32_t tp, const SpCheckp
                 tg = SpNemFindOpt(ckpt, ng);
                 if (tg == 0) { snprintf(ng, sizeof(ng), "%sexperts.%u.%s.weight_global_scale", src_pfx, e, proj_tag); tg = SpNemFind(ckpt, ng); }
                 rw = (tw && tw->dtype == SP_DTYPE_U8) ? SpMm3Raw(ckpt, tw, one_w) : 0;
-                rs = (ts && (ts->dtype == SP_DTYPE_U8 || ts->dtype == SP_DTYPE_F8_E4M3)) ? SpMm3Raw(ckpt, ts, one_s) : 0;
+                rs = SpIsByteScaleTensor(ts) ? SpMm3Raw(ckpt, ts, one_s) : 0;
                 if (!rw || !rs || !SpLoadScalarF32(ckpt, tg, &s2)) { ok = false; break; }
                 if (strstr(tg->name, "weight_global_scale") != 0 && s2 != 0.0f) s2 = 1.0f / s2;
                 memcpy(wb + (size_t)le * one_w, rw, one_w);

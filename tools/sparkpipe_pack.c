@@ -2012,9 +2012,10 @@ static const SpTensorMeta *SpNeedTensor(const SpCheckpoint *ckpt, const char *na
 }
 #define SpR1Need SpNeedTensor
 
-static bool SpIsFloatDtype(SpSrcDtype d)
+static bool SpIsFloatDtype(SpSrcDtype d) { return d == SP_DTYPE_F32 || d == SP_DTYPE_BF16 || d == SP_DTYPE_F16; }
+static bool SpIsByteScaleTensor(const SpTensorMeta *t)
 {
-    return d == SP_DTYPE_F32 || d == SP_DTYPE_BF16 || d == SP_DTYPE_F16;
+    return t != 0 && (t->dtype == SP_DTYPE_U8 || t->dtype == SP_DTYPE_F8_E4M3);
 }
 
 static uint64_t SpR1Elems(const SpTensorMeta *tm)
@@ -2876,8 +2877,8 @@ static bool SpMsEmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t 
         tgus = SpNeedTensor(ckpt, ngus); tgus2 = SpNeedTensor(ckpt, ngus2); tdns = SpNeedTensor(ckpt, ndns); tdns2 = SpNeedTensor(ckpt, ndns2);
         gu_raw = tgu->dtype == SP_DTYPE_U8 ? SpRawBytes(ckpt, tgu, 256ull * 2u * half_b) : 0;
         dn_raw = tdn->dtype == SP_DTYPE_U8 ? SpRawBytes(ckpt, tdn, 256ull * half_b) : 0;
-        gus_raw = (tgus && tgus->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, tgus, 256ull * 2u * sc_half_b) : 0;
-        dns_raw = (tdns && tdns->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, tdns, 256ull * sc_half_b) : 0;
+        gus_raw = SpIsByteScaleTensor(tgus) ? SpRawBytes(ckpt, tgus, 256ull * 2u * sc_half_b) : 0;
+        dns_raw = SpIsByteScaleTensor(tdns) ? SpRawBytes(ckpt, tdns, 256ull * sc_half_b) : 0;
         gus2_b = SpTensorTypedRaw(ckpt, tgus2, 512u, false);
         dns2_b = SpTensorTypedRaw(ckpt, tdns2, 256u, false);
         if (!gu_raw || !dn_raw || !gus_raw || !dns_raw || !gus2_b || !dns2_b || !w1 || !w3 || !s1 || !s3 || !s2)
@@ -2931,21 +2932,20 @@ static bool SpMsPackRank(const SpCheckpoint *ckpt, const char *out_dir, const ch
          SpInk2EmitBf16RowSlice(&w, ckpt, "lm_head.weight", "head", V, H, rank * vr, vr);
     for (l = 0u; ok && l < 62u; ++l)
     {
-        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.input_layernorm.weight", l);
-        snprintf(dn, sizeof(dn), "layers.%u.input_layernorm", l);
-        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, H, 1.0f);
-        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.pre_feedforward_layernorm.weight", l);
-        snprintf(dn, sizeof(dn), "layers.%u.pre_ffn_norm", l);
-        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, H, 1.0f);
-        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.pre_expert_norm.weight", l);
-        snprintf(dn, sizeof(dn), "layers.%u.pre_expert_norm", l);
-        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, M, 1.0f);
-        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.experts.post_expert_norm.weight", l);
-        snprintf(dn, sizeof(dn), "layers.%u.post_expert_norm", l);
-        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, M, 1.0f);
-        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.post_feedforward_layernorm.weight", l);
-        snprintf(dn, sizeof(dn), "layers.%u.post_ffn_norm", l);
-        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, H, 1.0f);
+        static const char *const kNs[5] = {
+            "input_layernorm.weight", "pre_feedforward_layernorm.weight", "mlp.pre_expert_norm.weight",
+            "mlp.experts.post_expert_norm.weight", "post_feedforward_layernorm.weight"
+        };
+        static const char *const kNd[5] = {
+            "input_layernorm", "pre_ffn_norm", "pre_expert_norm", "post_expert_norm", "post_ffn_norm"
+        };
+        static const uint32_t kNn[5] = { 8192u, 8192u, 4096u, 4096u, 8192u };
+        for (uint32_t ni = 0u; ok && ni < 5u; ++ni)
+        {
+            snprintf(sn, sizeof(sn), "model.language_model.layers.%u.%s", l, kNs[ni]);
+            snprintf(dn, sizeof(dn), "layers.%u.%s", l, kNd[ni]);
+            ok = SpMsEmitF32Norm(&w, ckpt, sn, dn, kNn[ni], 1.0f);
+        }
         snprintf(sn, sizeof(sn), "model.language_model.layers.%u.post_attention_residual_gate.gate", l);
         snprintf(dn, sizeof(dn), "layers.%u.attn_res_ab", l);
         ok = ok && SpMsEmitResAb(&w, ckpt, sn, dn, H);

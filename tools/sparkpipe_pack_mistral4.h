@@ -190,7 +190,7 @@ static bool SpM4EmitExpertsOne(SpRankWriter *w, const SpCheckpoint *ckpt, uint32
         snprintf(sn, sizeof(sn), "layers.%u.experts.%u.%s.weight", l, exp0 + e, part); tw = SpNeedTensor(ckpt, sn);
         snprintf(sn, sizeof(sn), "layers.%u.experts.%u.%s.weight_scale", l, exp0 + e, part); ts = SpNeedTensor(ckpt, sn);
         rw = (tw && tw->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, tw, one_wb) : 0;
-        rs = (ts && ts->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, ts, one_sb) : 0;
+        rs = (is_nvfp4 ? SpIsByteScaleTensor(ts) : (ts && ts->dtype == SP_DTYPE_U8)) ? SpRawBytes(ckpt, ts, one_sb) : 0;
         if (!rw || !rs) { ok = false; break; }
         memcpy(wb + (uint64_t)e * one_wb, rw, (size_t)one_wb);
         memcpy(sb + gs_b + (uint64_t)e * one_sb, rs, (size_t)one_sb);

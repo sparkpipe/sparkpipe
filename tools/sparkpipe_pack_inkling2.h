@@ -213,9 +213,9 @@ static bool SpInk2EmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, const S
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l); ts13 = SpNeedTensor(ckpt, sn);
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l); tw2 = SpNeedTensor(ckpt, sn);
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l); ts2 = SpNeedTensor(ckpt, sn);
-        rs13 = (ts13 && (ts13->dtype == SP_DTYPE_U8 || ts13->dtype == SP_DTYPE_F8_E4M3)) ? SpRawBytes(ckpt, ts13, (uint64_t)E * s13_eb) : 0;
+        rs13 = SpIsByteScaleTensor(ts13) ? SpRawBytes(ckpt, ts13, (uint64_t)E * s13_eb) : 0;
         rw2 = (tw2 && tw2->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, tw2, (uint64_t)E * w2_eb) : 0;
-        rs2 = (ts2 && (ts2->dtype == SP_DTYPE_U8 || ts2->dtype == SP_DTYPE_F8_E4M3)) ? SpRawBytes(ckpt, ts2, (uint64_t)E * s2_eb) : 0;
+        rs2 = SpIsByteScaleTensor(ts2) ? SpRawBytes(ckpt, ts2, (uint64_t)E * s2_eb) : 0;
         ok = (gs13 != 0 && gs2 != 0 && rw13 != 0 && rs13 != 0 && rw2 != 0 && rs2 != 0);
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_amax", l);
         snprintf(s2, sizeof(s2), "model.llm.layers.%u.mlp.experts.w13_weight_outer_scale_denominator", l);
