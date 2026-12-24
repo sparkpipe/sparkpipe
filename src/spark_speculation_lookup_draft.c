@@ -276,21 +276,62 @@ static uint32_t sld_tail_match_len(const SldTailView *view, uint32_t end, uint32
     return length;
 }
 
+static uint32_t SldTailSkip(const SldTailView *view, uint32_t end, uint32_t best_len, uint32_t probe) {
+    uint32_t combined = view->history_len + view->tail_len;
+    if (best_len > end || best_len >= combined) {
+        return 1u;
+    }
+    return view->history[end - best_len] != probe ? 1u : 0u;
+}
+
+static SparkSpeculationLookupMatch SldScanTail(const SparkSpeculationLookupIndex *index, const SldTailView *view,
+                                               const uint32_t *last, uint32_t max_match, uint32_t candidate_limit) {
+    SparkSpeculationLookupMatch best = {0u, 0u};
+    uint32_t gram = index->gram;
+    uint32_t combined = view->history_len + view->tail_len;
+    uint32_t probe_token = 0u;
+    uint32_t end = index->heads[sld_index_bucket(index, last)];
+    for (uint32_t steps = 0u;
+         end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best.match_length < max_match;
+         steps++, end = index->chain[end]) {
+        if (end + 1u >= index->length) {
+            continue;
+        }
+        if (best.match_length >= gram && SldTailSkip(view, end, best.match_length, probe_token) != 0u) {
+            continue;
+        }
+        if (sld_match_gram(view->history, end, last, gram) == 0u) {
+            continue;
+        }
+        uint32_t length = sld_tail_match_len(view, end, gram, max_match);
+        if (length <= best.match_length) {
+            continue;
+        }
+        best.match_length = length;
+        best.source_end = end;
+        if (length < max_match && length < combined) {
+            probe_token = sld_tail_token(view, length);
+        }
+    }
+    return best;
+}
+
 SparkStatus SparkSpeculationIndexFindTail(const SparkSpeculationLookupIndex *index, const uint32_t *history,
-                                                const uint32_t *tail, uint32_t tail_length, uint32_t max_match,
-                                                uint32_t candidate_limit, SparkSpeculationLookupMatch *match_out) {
+                                          const uint32_t *tail, uint32_t tail_length, uint32_t max_match,
+                                          uint32_t candidate_limit, SparkSpeculationLookupMatch *match_out) {
     if (index == NULL || index->heads == NULL || history == NULL || match_out == NULL) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if ((tail == NULL && tail_length != 0u) || max_match < index->gram ||
-        max_match > SPARK_SPECULATION_LOOKUP_MATCH_LIMIT || candidate_limit == 0u) {
+    if ((tail == NULL && tail_length != 0u) || max_match < index->gram) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (max_match > SPARK_SPECULATION_LOOKUP_MATCH_LIMIT || candidate_limit == 0u) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     match_out->match_length = 0u;
     match_out->source_end = 0u;
     uint32_t gram = index->gram;
-    uint32_t combined = index->length + tail_length;
-    if (index->length <= gram || combined < gram) {
+    if (index->length <= gram || index->length + tail_length < gram) {
         return SPARK_STATUS_NOT_FOUND;
     }
     SldTailView view = {history, index->length, tail, tail_length};
@@ -298,38 +339,8 @@ SparkStatus SparkSpeculationIndexFindTail(const SparkSpeculationLookupIndex *ind
     for (uint32_t token = 0u; token < gram; token++) {
         last[token] = sld_tail_token(&view, gram - 1u - token);
     }
-    uint32_t best_length = 0u;
-    uint32_t best_end = 0u;
-    uint32_t probe_token = 0u;
-    uint32_t end = index->heads[sld_index_bucket(index, last)];
-    for (uint32_t steps = 0u;
-         end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best_length < max_match;
-         steps++, end = index->chain[end]) {
-        if (end + 1u >= index->length) {
-            continue;
-        }
-        if (best_length >= gram &&
-            (best_length > end || best_length >= combined || history[end - best_length] != probe_token)) {
-            continue;
-        }
-        if (sld_match_gram(history, end, last, gram) == 0u) {
-            continue;
-        }
-        uint32_t length = sld_tail_match_len(&view, end, gram, max_match);
-        if (length > best_length) {
-            best_length = length;
-            best_end = end;
-            if (best_length < max_match && best_length < combined) {
-                probe_token = sld_tail_token(&view, best_length);
-            }
-        }
-    }
-    if (best_length == 0u) {
-        return SPARK_STATUS_NOT_FOUND;
-    }
-    match_out->match_length = best_length;
-    match_out->source_end = best_end;
-    return SPARK_STATUS_OK;
+    *match_out = SldScanTail(index, &view, last, max_match, candidate_limit);
+    return match_out->match_length != 0u ? SPARK_STATUS_OK : SPARK_STATUS_NOT_FOUND;
 }
 
 static uint32_t sld_anchor_match_len(const uint32_t *history, uint32_t anchor, uint32_t end, uint32_t gram,
@@ -362,10 +373,54 @@ static void sld_insert_ranked(SparkSpeculationLookupMatch *matches, uint32_t cap
     }
 }
 
+typedef struct SldRankScan {
+    SparkSpeculationLookupMatch *matches;
+    uint32_t capacity;
+    uint32_t max_match;
+    uint32_t limit;
+} SldRankScan;
+
+static uint32_t SldRankSkip(const uint32_t *history, uint32_t end, uint32_t min_len, uint32_t probe) {
+    return min_len > end || history[end - min_len] != probe ? 1u : 0u;
+}
+
+static uint32_t SldScanRanked(const SparkSpeculationLookupIndex *index, const uint32_t *history,
+                              const SldRankScan *scan) {
+    uint32_t gram = index->gram;
+    uint32_t anchor = index->length - 1u;
+    const uint32_t *anchor_gram = history + anchor + 1u - gram;
+    uint32_t count = 0u;
+    uint32_t min_len = 0u;
+    uint32_t probe_token = 0u;
+    uint32_t end = index->heads[sld_index_bucket(index, anchor_gram)];
+    for (uint32_t steps = 0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < scan->limit;
+         steps++, end = index->chain[end]) {
+        if (end >= anchor) {
+            continue;
+        }
+        if (count == scan->capacity && SldRankSkip(history, end, min_len, probe_token) != 0u) {
+            continue;
+        }
+        if (sld_match_gram(history, end, anchor_gram, gram) == 0u) {
+            continue;
+        }
+        uint32_t length = sld_anchor_match_len(history, anchor, end, gram, scan->max_match);
+        sld_insert_ranked(scan->matches, scan->capacity, &count, length, end);
+        if (count == scan->capacity) {
+            min_len = scan->matches[scan->capacity - 1u].match_length;
+            if (min_len >= scan->max_match) {
+                break;
+            }
+            probe_token = history[anchor - min_len];
+        }
+    }
+    return count;
+}
+
 SparkStatus SparkSpeculationIndexFindRanked(const SparkSpeculationLookupIndex *index, const uint32_t *history,
-                                                  uint32_t max_match, uint32_t candidate_limit,
-                                                  SparkSpeculationLookupMatch *matches_out, uint32_t match_capacity,
-                                                  uint32_t *match_count_out) {
+                                            uint32_t max_match, uint32_t candidate_limit,
+                                            SparkSpeculationLookupMatch *matches_out, uint32_t match_capacity,
+                                            uint32_t *match_count_out) {
     if (index == NULL || index->heads == NULL || history == NULL || matches_out == NULL) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
@@ -376,39 +431,11 @@ SparkStatus SparkSpeculationIndexFindRanked(const SparkSpeculationLookupIndex *i
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     *match_count_out = 0u;
-    uint32_t gram = index->gram;
-    if (index->length <= gram) {
+    if (index->length <= index->gram) {
         return SPARK_STATUS_NOT_FOUND;
     }
-    uint32_t anchor = index->length - 1u;
-    const uint32_t *anchor_gram = history + anchor + 1u - gram;
-    uint32_t count = 0u;
-    uint32_t min_len = 0u;
-    uint32_t probe_token = 0u;
-    uint32_t end = index->heads[sld_index_bucket(index, anchor_gram)];
-    for (uint32_t steps = 0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit;
-         steps++, end = index->chain[end]) {
-        if (end >= anchor) {
-            continue;
-        }
-        if (count == match_capacity && min_len >= max_match) {
-            break;
-        }
-        if (count == match_capacity && (min_len > end || history[end - min_len] != probe_token)) {
-            continue;
-        }
-        if (sld_match_gram(history, end, anchor_gram, gram) == 0u) {
-            continue;
-        }
-        uint32_t length = sld_anchor_match_len(history, anchor, end, gram, max_match);
-        sld_insert_ranked(matches_out, match_capacity, &count, length, end);
-        if (count == match_capacity) {
-            min_len = matches_out[match_capacity - 1u].match_length;
-            if (min_len < max_match) {
-                probe_token = history[anchor - min_len];
-            }
-        }
-    }
+    SldRankScan scan = {matches_out, match_capacity, max_match, candidate_limit};
+    uint32_t count = SldScanRanked(index, history, &scan);
     *match_count_out = count;
     return count != 0u ? SPARK_STATUS_OK : SPARK_STATUS_NOT_FOUND;
 }
@@ -416,49 +443,5 @@ SparkStatus SparkSpeculationIndexFindRanked(const SparkSpeculationLookupIndex *i
 SparkStatus SparkSpeculationLookupIndexFind(const SparkSpeculationLookupIndex *index, const uint32_t *history,
                                             uint32_t max_match, uint32_t candidate_limit,
                                             SparkSpeculationLookupMatch *match_out) {
-    if (index == NULL || index->heads == NULL || history == NULL || match_out == NULL) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (max_match < index->gram || max_match > SPARK_SPECULATION_LOOKUP_MATCH_LIMIT || candidate_limit == 0u) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    match_out->match_length = 0u;
-    match_out->source_end = 0u;
-    uint32_t gram = index->gram;
-    if (index->length <= gram) {
-        return SPARK_STATUS_NOT_FOUND;
-    }
-    uint32_t anchor = index->length - 1u;
-    const uint32_t *anchor_gram = history + anchor + 1u - gram;
-    uint32_t best_length = 0u;
-    uint32_t best_end = 0u;
-    uint32_t probe_token = 0u;
-    uint32_t end = index->heads[sld_index_bucket(index, anchor_gram)];
-    for (uint32_t steps = 0u;
-         end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best_length < max_match;
-         steps++, end = index->chain[end]) {
-        if (end >= anchor) {
-            continue;
-        }
-        if (best_length >= gram && (best_length > end || history[end - best_length] != probe_token)) {
-            continue;
-        }
-        if (sld_match_gram(history, end, anchor_gram, gram) == 0u) {
-            continue;
-        }
-        uint32_t length = sld_anchor_match_len(history, anchor, end, gram, max_match);
-        if (length > best_length) {
-            best_length = length;
-            best_end = end;
-            if (best_length < max_match) {
-                probe_token = history[anchor - best_length];
-            }
-        }
-    }
-    if (best_length == 0u) {
-        return SPARK_STATUS_NOT_FOUND;
-    }
-    match_out->match_length = best_length;
-    match_out->source_end = best_end;
-    return SPARK_STATUS_OK;
+    return SparkSpeculationIndexFindTail(index, history, NULL, 0u, max_match, candidate_limit, match_out);
 }

@@ -2036,9 +2036,9 @@
     },
     "src/spark_speculation_lookup_draft.c": {
       "max_nesting": 3,
-      "max_cognitive": 26,
+      "max_cognitive": 14,
       "max_params": 7,
-      "max_bool_ops": 4,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
