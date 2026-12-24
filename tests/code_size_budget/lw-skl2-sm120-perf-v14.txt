@@ -1,0 +1,2 @@
++1498
+RTX 5090 SM120 wave 14: 100%-occupancy (40-reg) 128-bit coalesced gz=8 GDN delta_reg (sh_delta_reg_128 + qwen_edge_fast across all 8 Qwen/DaisyRose/GigaChat4 models) and 64-split dynamic B=1 Qwen GQA Split-KV decode (qwen_kv_sk_quad/hex + dynamic qwen_red_w1 saturating all 170 RTX 5090 SMs across all 7 Qwen/DaisyRose models).

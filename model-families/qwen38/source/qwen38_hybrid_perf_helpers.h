@@ -216,7 +216,7 @@ static inline SparkGpuError QwenEdgeRun(
 	ed.pre_edge = pre_edge;
 	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&ed, 128u, 8u) };
 	return QwenSkl2LaunchArgs(QWENSKL2_qwen_edge_fast,
-		ed.sequences, ed.heads, 4u, 128u, 1u, 0u, stream, ga, 1u);
+		ed.sequences, ed.heads, 8u, 128u, 1u, 0u, stream, ga, 1u);
 }
 
 typedef struct QwenHeadNormDesc {
@@ -353,7 +353,7 @@ typedef struct QwenRedW1Desc {
 	uint32_t rows;
 	uint32_t heads;
 	uint32_t qkv_v;
-	uint32_t pad;
+	uint32_t splits;
 } QwenRedW1Desc;
 
 static inline SparkGpuError QwenRedW1Run(const QwenRedW1Desc *d, SparkGpuStream stream)
@@ -361,6 +361,32 @@ static inline SparkGpuError QwenRedW1Run(const QwenRedW1Desc *d, SparkGpuStream 
 	const SparkGpuArg ga[1] = { SparkGpuArgBuf(d, 64u, 8u) };
 	return QwenSkl2LaunchArgs(QWENSKL2_qwen_red_w1,
 		d->heads, d->rows, 1u, 32u, 1u, 0u, stream, ga, 1u);
+}
+
+typedef struct QwenKvSkDesc {
+	const uint16_t *query_bf16;
+	const uint16_t *attn_local;
+	const uint32_t *seq_of_row;
+	const uint32_t *ctx_len;
+	const uint32_t *row_pos;
+	float *partials;
+	uint16_t *merged_out;
+	float qk_scale;
+	uint32_t heads;
+	uint32_t kvh;
+	uint32_t qkv_v;
+	uint32_t splits;
+	uint32_t pad;
+} QwenKvSkDesc;
+
+static inline SparkGpuError QwenKvSkRun(
+	const void *kv_view, const QwenKvSkDesc *d, uint32_t gi, SparkGpuStream stream)
+{
+	const uint32_t kid = gi == 0u
+		? (uint32_t)QWENSKL2_qwen_kv_sk_quad : (uint32_t)QWENSKL2_qwen_kv_sk_hex;
+	const uint32_t blk = gi == 0u ? 128u : 192u;
+	const SparkGpuArg ga[2] = { SparkGpuArgBuf(kv_view, 56u, 8u), SparkGpuArgBuf(d, 80u, 8u) };
+	return QwenSkl2LaunchArgs(kid, d->kvh, d->splits, 1u, blk, 1u, 0u, stream, ga, 2u);
 }
 
 #endif
