@@ -84,13 +84,13 @@ static inline uint32_t GemmaAttnSplits(
 	uint32_t eff = ctx;
 	if ( win != 0u && (eff == 0u || win < eff) )
 		eff = win;
-	if ( eff <= 512u || heads == 0u )
+	if ( eff <= 256u || heads == 0u )
 		return 1u;
-	uint32_t sp = eff >> 8u;
+	uint32_t sp = eff >> 7u;
 	if ( sp > 32u )
 		sp = 32u;
-	if ( heads * sp > 256u )
-		sp = 256u / heads;
+	if ( heads * sp > 340u )
+		sp = 340u / heads;
 	const uint64_t max_sp = cap / ((uint64_t)heads * (hd + 4u));
 	if ( (uint64_t)sp > max_sp )
 		sp = (uint32_t)max_sp;
@@ -329,14 +329,53 @@ static inline int32_t GemmaFfnNvfpMma(
 		== SPARK_GPU_SUCCESS ? 1 : 0;
 }
 
+static inline int32_t GemmaFfnFp8Mma(
+	const GemmaState *s, const GemmaLayer *l, uint32_t rows,
+	uint32_t act_mode, SparkGpuStream st)
+{
+	const GemmaConfig *c = GemmaCfg(s);
+	const uint32_t ffn = l->ffn_rows;
+	if ( (ffn & 1u) != 0u || l->gu_s == 0 )
+		return -1;
+	if ( (((uintptr_t)l->gate_up | (uintptr_t)s->normed) & 15u) != 0u )
+		return -1;
+	if ( (((uintptr_t)l->gu_s | (uintptr_t)s->intermediate) & 3u) != 0u )
+		return -1;
+	LmWeightPrefetchNote(st, l->gate_up, (uint64_t)2u * ffn * c->hidden);
+	struct {
+		const void *weight;
+		const void *scale;
+		const uint16_t *act;
+		uint16_t *out_inter;
+		uint32_t rows;
+		uint32_t k_dim;
+		uint32_t ffn_rows;
+		uint32_t act_mode;
+		float limit;
+		uint32_t pad;
+	} d = {
+		l->gate_up, l->gu_s, s->normed, s->intermediate, rows, c->hidden, ffn,
+		act_mode, act_mode == 2u ? l->swiglu_limit : (float)INFINITY, 0u
+	};
+	const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 56u, 8u) };
+	return Gemma4Skl2LaunchArgs(GEMMA4SKL2_g4_fp8_gu_mma,
+		(rows + 31u) >> 5u, (ffn + 63u) >> 6u, 1u, 256u, 1u, 49152u, st, ga, 1u)
+		== SPARK_GPU_SUCCESS ? 1 : 0;
+}
+
 static inline int32_t GemmaFfnDecode(
 	const GemmaState *s, const GemmaLayer *l, const SparkStageRunnerStep *step,
 	uint32_t act_mode, SparkGpuStream st)
 {
 	const GemmaConfig *c = GemmaCfg(s);
-	if ( step->rows >= 16u && s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 &&
-		(c->hidden & 63u) == 0u )
-		return GemmaFfnNvfpMma(s, l, step->rows, act_mode, st);
+	if ( step->rows >= 16u )
+	{
+		if ( s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && (c->hidden & 63u) == 0u )
+			return GemmaFfnNvfpMma(s, l, step->rows, act_mode, st);
+		if ( s->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 && (c->hidden & 127u) == 0u )
+			return GemmaFfnFp8Mma(s, l, step->rows, act_mode, st);
+		return -1;
+	}
 	if ( step->rows != 1u || CudaStagePrefillWave(step) )
 		return -1;
 	if ( s->linear_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 && (c->hidden & 31u) == 0u )
