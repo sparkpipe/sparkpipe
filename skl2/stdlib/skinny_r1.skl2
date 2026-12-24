@@ -1,15 +1,14 @@
+macro skinny_fma4(d, a0, a1, p0, p1) {
+    p0 = fma(d[0], bf16_lo(a0), p0);
+    p1 = fma(d[1], bf16_hi(a0), p1);
+    p0 = fma(d[2], bf16_lo(a1), p0);
+    p1 = fma(d[3], bf16_hi(a1), p1);
+}
+
 macro skinny_fp8_step(w0, w1, ap, p0, p1) {
     reg u32x4 a_ = ldg128_persist(ap);
-    reg f32x4 d_ = cvt_e4m3x4_f32x4(w0);
-    p0 = fma(d_[0], bf16_lo(a_[0]), p0);
-    p1 = fma(d_[1], bf16_hi(a_[0]), p1);
-    p0 = fma(d_[2], bf16_lo(a_[1]), p0);
-    p1 = fma(d_[3], bf16_hi(a_[1]), p1);
-    d_ = cvt_e4m3x4_f32x4(w1);
-    p0 = fma(d_[0], bf16_lo(a_[2]), p0);
-    p1 = fma(d_[1], bf16_hi(a_[2]), p1);
-    p0 = fma(d_[2], bf16_lo(a_[3]), p0);
-    p1 = fma(d_[3], bf16_hi(a_[3]), p1);
+    skinny_fma4(cvt_e4m3x4_f32x4(w0), a_[0], a_[1], p0, p1);
+    skinny_fma4(cvt_e4m3x4_f32x4(w1), a_[2], a_[3], p0, p1);
 }
 
 macro skinny_fp8_acc(sc, wv, ap, acc) {
@@ -22,16 +21,8 @@ macro skinny_fp8_acc(sc, wv, ap, acc) {
 
 macro skinny_fp4_step(w, ap, p0, p1) {
     reg u32x4 a_ = ldg128_persist(ap);
-    reg f32x4 d_ = cvt_e2m1x4_f32x4(w, 0);
-    p0 = fma(d_[0], bf16_lo(a_[0]), p0);
-    p1 = fma(d_[1], bf16_hi(a_[0]), p1);
-    p0 = fma(d_[2], bf16_lo(a_[1]), p0);
-    p1 = fma(d_[3], bf16_hi(a_[1]), p1);
-    d_ = cvt_e2m1x4_f32x4(w, 16);
-    p0 = fma(d_[0], bf16_lo(a_[2]), p0);
-    p1 = fma(d_[1], bf16_hi(a_[2]), p1);
-    p0 = fma(d_[2], bf16_lo(a_[3]), p0);
-    p1 = fma(d_[3], bf16_hi(a_[3]), p1);
+    skinny_fma4(cvt_e2m1x4_f32x4(w, 0), a_[0], a_[1], p0, p1);
+    skinny_fma4(cvt_e2m1x4_f32x4(w, 16), a_[2], a_[3], p0, p1);
 }
 
 macro skinny_fp4_acc(sc0, sc1, wv, ap, acc) {
@@ -48,38 +39,38 @@ macro skinny_fp4_acc(sc0, sc1, wv, ap, acc) {
 }
 
 @export macro skinny_fp8_loop(w_row, sc_row, a_base, chunks, acc) {
-    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    pipeline(3) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg u32 sb_ = ldg32_persist(ptr_add(sc_row, c_ >> 3, 4));
-        reg f32 sc_ = u32_as_f32(sb_);
-        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, c_ << 1, 16), acc);
+        reg u32 ci_ = c_;
+        reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sc_row, ci_ >> 3, 4)));
+        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, ci_ << 1, 16), acc);
     }
 }
 
 @export macro skinny_mxe_loop(w_row, sc_row, a_base, chunks, acc) {
-    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    pipeline(3) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg u32 sb_ = ldg8_persist(ptr_add(sc_row, c_ >> 1, 1));
-        reg f32 sc_ = ue8m0_to_f32(sb_);
-        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, c_ << 1, 16), acc);
+        reg u32 ci_ = c_;
+        reg f32 sc_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, ci_ >> 1, 1)));
+        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, ci_ << 1, 16), acc);
     }
 }
 
 @export macro skinny_mxq_loop(w_row, sc_row, a_base, chunks, acc) {
     pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg u32 sb_ = ldg8_persist(ptr_add(sc_row, c_, 1));
-        reg f32 sc_ = ue8m0_to_f32(sb_);
-        skinny_fp4_acc(sc_, sc_, wv_, ptr_add(a_base, c_ << 2, 16), acc);
+        reg u32 ci_ = c_;
+        reg f32 sc_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, ci_, 1)));
+        skinny_fp4_acc(sc_, sc_, wv_, ptr_add(a_base, ci_ << 2, 16), acc);
     }
 }
 
 @export macro skinny_nvq_loop(w_row, sc_row, a_base, chunks, acc) {
     pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
-        reg u32 s_ = ldg16_persist(ptr_add(sc_row, c_, 2));
-        reg u32 sm_ = s_ & 0x7F7F;
+        reg u32 ci_ = c_;
+        reg u32 sm_ = ldg16_persist(ptr_add(sc_row, ci_, 2)) & 0x7F7F;
         reg f32x4 f_ = cvt_e4m3x4_f32x4(sm_ - (((sm_ + 0x0101) >> 7) & 0x0101));
-        skinny_fp4_acc(f_[0], f_[1], wv_, ptr_add(a_base, c_ << 2, 16), acc);
+        skinny_fp4_acc(f_[0], f_[1], wv_, ptr_add(a_base, ci_ << 2, 16), acc);
     }
 }

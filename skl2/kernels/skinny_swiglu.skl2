@@ -14,8 +14,9 @@ macro b1_store_out(out_bf16, out_f32, idx, val) {
 
 macro fp8_b1_chunk(w_row, sc_row, act_p, c, acc) {
     reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c, 16));
-    reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sc_row, c >> 3, 4)));
-    fp8_half(acc, sc_, wv_, ptr_add(act_p, c << 1, 16));
+    reg u32 ci_ = c;
+    reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sc_row, ci_ >> 3, 4)));
+    fp8_half(acc, sc_, wv_, ptr_add(act_p, ci_ << 1, 16));
 }
 
 @pdl @concept(linear) template kernel[BLOCK256, 40] std_linear_b1_tpl<FMT, SK4>(
@@ -44,21 +45,23 @@ macro fp8_b1_chunk(w_row, sc_row, act_p, c, acc) {
             ureg u32 chunks = in_dim >> 5;
             reg u64 w_row = ptr_add(weight, col, chunks << 4);
             reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride);
-            pipeline(2) for (reg u32 c = c0; c < chunks; c += step) {
+            pipeline(3) for (reg u32 c = c0; c < chunks; c += step) {
                 moe_nvfp_chunk(w_row, sc_row, act, c, acc);
             }
         } else if constexpr (FMT == 1) {
             ureg u32 chunks = in_dim >> 4;
             reg u64 w_row = ptr_add(weight, col, chunks << 4);
             reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride << 2);
-            pipeline(2) for (reg u32 c = c0; c < chunks; c += step) {
+            pipeline(3) for (reg u32 c = c0; c < chunks; c += step) {
                 fp8_b1_chunk(w_row, sc_row, act, c, acc);
             }
         } else {
             ureg u32 chunks = in_dim >> 3;
             reg u64 w_row = ptr_add(weight, col, chunks << 4);
-            pipeline(2) for (reg u32 c = c0; c < chunks; c += step) {
-                bf16_dot8_acc(acc, ldg128_stream(ptr_add(w_row, c, 16)), ldg128_persist(ptr_add(act, c, 16)));
+            pipeline(3) for (reg u32 c = c0; c < chunks; c += step) {
+                reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
+                reg u32 ci = c;
+                bf16_dot8_acc(acc, wv, ldg128_persist(ptr_add(act, ci, 16)));
             }
         }
         warp_sum_down(acc);

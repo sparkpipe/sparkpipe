@@ -109,25 +109,23 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
             ureg u32 chunks16 = inter >> 4;
             reg f32 acc = 0.0f;
             if constexpr (IS_MXFP8 == 0) {
-                pipeline(2) for (reg u32 b = lane; b < chunks16; b += 32) {
+                pipeline(3) for (reg u32 b = lane; b < chunks16; b += 32) {
                     reg u32x2 wv = ldg64_stream(ptr_add(wr, b, 8));
-                    reg u32 sb = ldg8_persist(ptr_add(sr, b, 1));
+                    reg u32 bi = b;
                     reg f32x4 sf;
-                    nvfp4_sc4(sb, sf);
-                    reg u32x4 a0 = ldg128_persist(ptr_add(ar, b << 1, 16));
-                    reg u32x4 a1 = ldg128_persist(ptr_add(ar, (b << 1) + 1, 16));
+                    nvfp4_sc4(ldg8_persist(ptr_add(sr, bi, 1)), sf);
+                    reg u32x4 a0 = ldg128_persist(ptr_add(ar, bi << 1, 16));
+                    reg u32x4 a1 = ldg128_persist(ptr_add(ar, (bi << 1) + 1, 16));
                     reg f32 d0 = 0.0f;
                     nvfp4_dot16_lowreg(wv[0], wv[1], a0, a1, d0);
                     acc = fma(d0, sf.x, acc);
                 }
             } else {
-                pipeline(2) for (reg u32 b = lane; b < chunks16; b += 32) {
+                pipeline(3) for (reg u32 b = lane; b < chunks16; b += 32) {
                     reg u32x4 wv = ldg128_stream(ptr_add(wr, b, 16));
-                    reg u32 sb = ldg8_persist(ptr_add(sr, b >> 1, 1));
-                    reg f32 sc = u32_as_f32(sb << 23);
-                    reg u32x4 a0 = ldg128_persist(ptr_add(ar, b << 1, 16));
-                    reg u32x4 a1 = ldg128_persist(ptr_add(ar, (b << 1) + 1, 16));
-                    mxfp8_dot16_bf16_acc(acc, sc, wv, a0, a1);
+                    reg u32 bi = b;
+                    reg f32 sc = u32_as_f32(ldg8_persist(ptr_add(sr, bi >> 1, 1)) << 23);
+                    fp8_half(acc, sc, wv, ptr_add(ar, bi << 1, 16));
                 }
             }
             warp_sum_down(acc);
