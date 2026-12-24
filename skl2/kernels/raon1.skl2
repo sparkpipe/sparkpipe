@@ -475,28 +475,35 @@ macro r1_row_head_prologue(rows, heads, row, h, tid, wid, lane) {
 }
 instantiate raon1_mla_head_proj_tpl<0, 192, 576, 128, 8, 3, 9, 2, 16> as raon1_mla_q_absorb_256;
 instantiate raon1_mla_head_proj_tpl<1, 512, 128, 512, 16, 4, 7, 4, 8> as raon1_mla_v_proj_gate_256;
+macro r1_mla_accum(k0, k1, kpe, sh_q, lane, qk_scale, rmax, rsum, acc) {
+    reg f32 d0 = lds32(sh_q, 512 + lane * 2) * bf16_lo(kpe);
+    reg f32 d1 = lds32(sh_q, 513 + lane * 2) * bf16_hi(kpe);
+    unroll (u = 0..2) {
+        reg u32 o = lane * 8 + u * 4;
+        reg f32x4 qa = lds128(sh_q, o);
+        reg f32x4 qb = lds128(sh_q, 256 + o);
+        unroll (j = 0..2) {
+            d0 = fma(qa[j * 2], bf16_lo(k0[u * 2 + j]), d0);
+            d1 = fma(qa[j * 2 + 1], bf16_hi(k0[u * 2 + j]), d1);
+            d0 = fma(qb[j * 2], bf16_lo(k1[u * 2 + j]), d0);
+            d1 = fma(qb[j * 2 + 1], bf16_hi(k1[u * 2 + j]), d1);
+        }
+    }
+    reg f32 rf = 0.0f;
+    reg f32 wt = 0.0f;
+    online_softmax_step_f32(warp_sum(d0 + d1) * qk_scale, rmax, rsum, rf, wt);
+    unroll (u = 0..4) {
+        acc[u * 2] = fma(bf16_lo(k0[u]), wt, acc[u * 2] * rf);
+        acc[u * 2 + 1] = fma(bf16_hi(k0[u]), wt, acc[u * 2 + 1] * rf);
+        acc[8 + u * 2] = fma(bf16_lo(k1[u]), wt, acc[8 + u * 2] * rf);
+        acc[9 + u * 2] = fma(bf16_hi(k1[u]), wt, acc[9 + u * 2] * rf);
+    }
+}
 macro r1_mla_key_step(kp, sh_q, lane, qk_scale, rmax, rsum, acc) {
     reg u32x4 k0 = ldg128_stream(ptr_add(kp, lane, 16));
     reg u32x4 k1 = ldg128_stream(ptr_add(kp, 32 + lane, 16));
     reg u32 kpe = ldg32_stream(ptr_add(kp, 512 + (lane << 1), 2));
-    reg f32 d = 0.0f; reg u32 lb = lane << 3;
-    unroll (u = 0..4) {
-        d = fma(lds32(sh_q, lb + (u << 1)), bf16_lo(k0[u]), d);
-        d = fma(lds32(sh_q, lb + (u << 1) + 1), bf16_hi(k0[u]), d);
-        d = fma(lds32(sh_q, 256 + lb + (u << 1)), bf16_lo(k1[u]), d);
-        d = fma(lds32(sh_q, 256 + lb + (u << 1) + 1), bf16_hi(k1[u]), d);
-    }
-    d = fma(lds32(sh_q, 512 + (lane << 1)), bf16_lo(kpe), d);
-    d = fma(lds32(sh_q, 512 + (lane << 1) + 1), bf16_hi(kpe), d);
-    d = warp_sum(d) * qk_scale;
-    reg f32 rf = 0.0f; reg f32 wt = 0.0f;
-    online_softmax_step_f32(d, rmax, rsum, rf, wt);
-    unroll (u = 0..4) {
-        acc[u << 1] = fma(bf16_lo(k0[u]), wt, acc[u << 1] * rf);
-        acc[(u << 1) + 1] = fma(bf16_hi(k0[u]), wt, acc[(u << 1) + 1] * rf);
-        acc[8 + (u << 1)] = fma(bf16_lo(k1[u]), wt, acc[8 + (u << 1)] * rf);
-        acc[8 + (u << 1) + 1] = fma(bf16_hi(k1[u]), wt, acc[8 + (u << 1) + 1] * rf);
-    }
+    r1_mla_accum(k0, k1, kpe, sh_q, lane, qk_scale, rmax, rsum, acc);
 }
 macro r1_mla_warp_merge(sh_m, sh_l, sh_o, wid, lane, tid, rmax, rsum, acc, out_gm, out_gl, out_s0, out_s1) {
     if (lane == 0) { sts32(sh_m, wid, rmax); sts32(sh_l, wid, rsum); }
@@ -545,16 +552,23 @@ macro r1_mla_warp_merge(sh_m, sh_l, sh_o, wid, lane, tid, rmax, rsum, acc, out_g
     reg u64 qr = ptr_add(q_abs, mul_wide_u32(row * heads + h, 576), 2);
     for (reg u32 i = tid; i < 576; i += 256) { sts32(sh_q, i, bf16_to_f32(ldg16_persist(ptr_add(qr, i, 2)))); }
     barrier();
-    reg u32 has_fk = ((fork_pos[0] | fork_pos[1]) != 0) ? 1 : 0;
-    reg u32 fk_p = 0xFFFFFFFF; reg u32 sl_o = 0;
-    if (has_fk != 0) { fk_p = ldg32_persist(ptr_add(fork_pos, row, 4)); sl_o = ldg32_persist(ptr_add(slot_off, row, 4)); }
+    reg u32 has_fk = fork_pos[0] | fork_pos[1];
+    reg u32 fk_p = 0xFFFFFFFF;
+    reg u32 sl_o = 0;
+    if (has_fk != 0) {
+        fk_p = ldg32_persist(ptr_add(fork_pos, row, 4));
+        sl_o = ldg32_persist(ptr_add(slot_off, row, 4));
+    }
     reg f32 rmax = u32_as_f32(R1_NEG_INF); reg f32 rsum = 0.0f;
     reg f32 acc[16]; unroll (i = 0..16) { acc[i] = 0.0f; }
     for (reg u32 t = t_beg + wid; t < t_end; t += 8) {
-        reg u32 pt = (has_fk != 0 && t >= fk_p) ? (t + sl_o) : t;
-        reg u64 kp = 0; reg u32 ok = 0;
+        reg u32 pt = (has_fk != 0 && t >= fk_p) ? t + sl_o : t;
+        reg u64 kp = 0;
+        reg u32 ok = 0;
         kv_shard_slot_addr_gen(kv_view, seq, pt, R1_PAGE_SLOTS, R1_MLA_SLOT_BYTES, kp, ok);
-        if (ok != 0) { r1_mla_key_step(kp, sh_q, lane, qk_scale, rmax, rsum, acc); }
+        if (ok != 0) {
+            r1_mla_key_step(kp, sh_q, lane, qk_scale, rmax, rsum, acc);
+        }
     }
     reg f32 gmax = 0.0f; reg f32 gl = 0.0f; reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
     r1_mla_warp_merge(sh_m, sh_l, sh_o, wid, lane, tid, rmax, rsum, acc, gmax, gl, s0, s1);

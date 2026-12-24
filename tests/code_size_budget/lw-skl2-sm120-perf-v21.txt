@@ -1,0 +1,2 @@
++2843
+RTX 5090 SM120 wave 21 decode-attention SKL2 perf kernels (page-hoisted pipeline(2) K+V overlapping Gemma 4 g4_attn_d{128,256,512}/g4_ask_{128,256,512} in g4_fast.skl2; ureg + dual-acc Qwen GQA decode qwen_gqa_decode_tpl dropping 24_4_256/gen_192 from 64->56 regs (+20% SM120 occupancy) in attention.skl2; and 64-reg page-hoisted pipeline(2) + 4x LDS.128 Raon1 MLA raon1_mla_{sk,pf}_fast in raon1_fast.skl2 + Raon1MlaRun dispatch in raon1_fast_helpers.h).

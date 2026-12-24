@@ -191,20 +191,7 @@ static inline SparkStatus Raon1RunMla(Raon1State *s, const Raon1Layer *L, const 
 	if ( Raon1Linear(L->mla_qb, s->q_lat, s->q_raw, rows, c->q_lora, lh * 192u, step, stream) != SPARK_STATUS_OK ||
 		Raon1Skl2_raon1_mla_q_absorb_256(rows, lh, 1u, 0u, 1u, stream, s->q_raw, L->mla_kvb_kt, s->q_abs, rows, lh) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const uint32_t *fk = step->tree != 0u ? step->fork_positions : 0;
-	const uint32_t *so = step->tree != 0u ? step->slot_offsets : 0;
-	const uint32_t splits = Raon1MlaSplits(rows, step->context);
-	if ( splits > 1u )
-	{
-		if ( Raon1Skl2_raon1_mla_splitk_256(rows, lh, splits, 0u, 1u, stream,
-				view, s->q_abs, step->sequence_of_row, step->context_length, step->positions, fk, so,
-				s->mla_partials, rows, lh, splits, c->qk_scale) != SPARK_GPU_SUCCESS ||
-			Raon1Skl2_raon1_mla_reduce_256(rows, lh, 1u, 0u, 1u, stream, s->mla_partials, s->o_lat, rows, lh, splits) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( Raon1Skl2_raon1_mla_prefill_256(rows, lh, 1u, 0u, 1u, stream,
-			view, s->q_abs, step->sequence_of_row, step->context_length, step->positions, fk, so,
-			s->o_lat, rows, lh, c->qk_scale) != SPARK_GPU_SUCCESS )
+	if ( Raon1MlaRun(s, view, step, stream) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( Raon1Skl2_raon1_mla_v_proj_gate_256(rows, lh, 1u, 0u, 1u, stream, s->o_lat, L->mla_kvb_v, s->mla_g, s->mla_ctx, rows, lh) != SPARK_GPU_SUCCESS ||
 		Raon1Linear(L->mla_o, s->mla_ctx, s->branch_out, rows, lh * 128u, c->hidden, step, stream) != SPARK_STATUS_OK )
