@@ -1819,8 +1819,8 @@ CEILING = 381715
 # comments are ignored so reformatting/wrapping lines changes the count by ZERO).
 # Folded tests/code_size_budget/lw-skl2-sm120-perf.txt (+522 lines) into the baseline.
 CEILING = 3349874
-INFERENCE_CEILING = 1877380
-SKL2_CEILING = 1099767
+INFERENCE_CEILING = 1877749
+SKL2_CEILING = 1101250
 SKL2_TRAIN_CEILING = 24735
 TOOLS_CEILING = 419386
 SLACK_NOTE_TOKENS = 8000

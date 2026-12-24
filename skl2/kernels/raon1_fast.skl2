@@ -60,3 +60,132 @@ import "stdlib/math.skl2";
 
 instantiate raon1_glu_tpl<1> as raon1_situ_glu;
 instantiate raon1_glu_tpl<0> as raon1_silu_glu;
+
+macro raon_fp_dot(w0, w1, av, p0, p1) {
+    reg f32x4 d_ = cvt_e4m3x4_f32x4(w0);
+    p0 = fma(d_[0], bf16_lo(av[0]), p0);
+    p1 = fma(d_[1], bf16_hi(av[0]), p1);
+    p0 = fma(d_[2], bf16_lo(av[1]), p0);
+    p1 = fma(d_[3], bf16_hi(av[1]), p1);
+    d_ = cvt_e4m3x4_f32x4(w1);
+    p0 = fma(d_[0], bf16_lo(av[2]), p0);
+    p1 = fma(d_[1], bf16_hi(av[2]), p1);
+    p0 = fma(d_[2], bf16_lo(av[3]), p0);
+    p1 = fma(d_[3], bf16_hi(av[3]), p1);
+}
+
+macro raon1_mxfp_one(sc, wv, ap, acc) {
+    reg f32 p0_ = 0.0f;
+    reg f32 p1_ = 0.0f;
+    reg u32x4 a_ = ldg128_persist(ap);
+    raon_fp_dot(wv[0], wv[1], a_, p0_, p1_);
+    a_ = ldg128_persist(ptr_add(ap, 1, 16));
+    raon_fp_dot(wv[2], wv[3], a_, p0_, p1_);
+    acc = fma(sc, p0_ + p1_, acc);
+}
+
+macro raon1_mxfp_pair(sc, wg, wu, ap, gu) {
+    reg f32 g0_ = 0.0f;
+    reg f32 g1_ = 0.0f;
+    reg f32 u0_ = 0.0f;
+    reg f32 u1_ = 0.0f;
+    reg u32x4 a_ = ldg128_persist(ap);
+    raon_fp_dot(wg[0], wg[1], a_, g0_, g1_);
+    raon_fp_dot(wu[0], wu[1], a_, u0_, u1_);
+    a_ = ldg128_persist(ptr_add(ap, 1, 16));
+    raon_fp_dot(wg[2], wg[3], a_, g0_, g1_);
+    raon_fp_dot(wu[2], wu[3], a_, u0_, u1_);
+    gu[0] = fma(sc[0], g0_ + g1_, gu[0]);
+    gu[1] = fma(sc[1], u0_ + u1_, gu[1]);
+}
+
+macro raon1_up_loop(desc, er, hidden, gu) {
+    ureg u32 chunks_ = hidden >> 4;
+    ureg u32 sp_ = hidden >> 5;
+    for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
+        reg f32 sc_[2];
+        sc_[0] = u32_as_f32(ldg8_persist(ptr_add(ptr_add(param_u64(desc, 8), er, sp_), c_ >> 1, 1)) << 23);
+        sc_[1] = u32_as_f32(ldg8_persist(ptr_add(ptr_add(param_u64(desc, 24), er, sp_), c_ >> 1, 1)) << 23);
+        reg u32x4 wg_ = ldg128_stream(ptr_add(ptr_add(param_u64(desc, 0), er, hidden), c_, 16));
+        reg u32x4 wu_ = ldg128_stream(ptr_add(ptr_add(param_u64(desc, 16), er, hidden), c_, 16));
+        raon1_mxfp_pair(sc_, wg_, wu_, ptr_add(param_u64(desc, 32), c_ << 1, 16), gu);
+    }
+    warp_sum_down(gu[0]);
+    warp_sum_down(gu[1]);
+}
+
+@pdl @concept(moe) kernel[256, 40] raon1_up_mxfp(blob[80, 8] desc) {
+    acqbulk();
+    reg u32 col = (ctaid_x() << 3) + warp_id();
+    ureg u32 inter = param_u32(desc, 64);
+    ureg u32 route = ctaid_y();
+    reg u32 exp_r = ldg32_persist(ptr_add(param_u64(desc, 40), route, 4));
+    ureg u32 exp_i = shfl_idx(exp_r, 0);
+    if (col < inter && exp_i < param_u32(desc, 56)) {
+        reg u64 er = mul_wide_u32(exp_i, inter) + u32_to_u64(col);
+        reg f32 gu[2];
+        gu[0] = 0.0f;
+        gu[1] = 0.0f;
+        raon1_up_loop(desc, er, param_u32(desc, 60), gu);
+        if (lane_id() == 0) {
+            reg f32 y = 0.0f;
+            situ_exact_f32(gu[0], gu[1], u32_as_f32(param_u32(desc, 68)), u32_as_f32(param_u32(desc, 72)), y);
+            stg16(ptr_add(param_u64(desc, 48), mul_wide_u32(route, inter) + u32_to_u64(col), 2), f32_to_bf16(y));
+        }
+    }
+    preexit();
+}
+
+macro raon1_dn_route(desc, col, r, tot) {
+    reg u32 exp_i_ = ldg32_persist(ptr_add(param_u64(desc, 24), r, 4));
+    if (exp_i_ < param_u32(desc, 56)) {
+        ureg u32 inter_ = param_u32(desc, 68);
+        ureg u32 chunks_ = inter_ >> 4;
+        ureg u32 sp_ = inter_ >> 5;
+        reg u64 er_ = mul_wide_u32(exp_i_, param_u32(desc, 64)) + u32_to_u64(col);
+        reg u64 wr_ = ptr_add(param_u64(desc, 0), er_, inter_);
+        reg u64 sr_ = ptr_add(param_u64(desc, 8), er_, sp_);
+        reg u64 ar_ = ptr_add(param_u64(desc, 16), mul_wide_u32(r, inter_), 2);
+        reg f32 dot_ = 0.0f;
+        for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
+            reg f32 sc_ = u32_as_f32(ldg8_persist(ptr_add(sr_, c_ >> 1, 1)) << 23);
+            reg u32x4 wv_ = ldg128_stream(ptr_add(wr_, c_, 16));
+            raon1_mxfp_one(sc_, wv_, ptr_add(ar_, c_ << 1, 16), dot_);
+        }
+        warp_sum_down(dot_);
+        if (lane_id() == 0) {
+            reg f32 wt_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), r, 4)));
+            tot = fma(dot_, wt_, tot);
+        }
+    }
+}
+
+@pdl @concept(moe) kernel[256, 40] raon1_dn_mxfp(blob[72, 8] desc) {
+    shared f32 s_tot[8];
+    acqbulk();
+    ureg u32 col = ctaid_x();
+    if (col < param_u32(desc, 64)) {
+        ureg u32 top_k = param_u32(desc, 60);
+        reg u32 wid = warp_id();
+        reg f32 tot = 0.0f;
+        for (reg u32 r = wid; r < top_k; r += 8) {
+            raon1_dn_route(desc, col, r, tot);
+        }
+        if (lane_id() == 0) {
+            sts32(s_tot, wid, tot);
+        }
+        barrier();
+        if (tid_x() == 0) {
+            reg f32 sum = 0.0f;
+            unroll (w = 0..8) {
+                sum = sum + lds32(s_tot, w);
+            }
+            reg u64 sh = param_u64(desc, 40);
+            if ((sh[0] | sh[1]) != 0) {
+                sum = sum + bf16_to_f32(ldg16_stream(ptr_add(sh, col, 2)));
+            }
+            stg16(ptr_add(param_u64(desc, 48), col, 2), f32_to_bf16(sum));
+        }
+    }
+    preexit();
+}
