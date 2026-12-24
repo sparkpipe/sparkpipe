@@ -686,21 +686,37 @@
     unroll (j = 0..4) { reg f32x4 d = (j < 2) ? cvt_e2m1x4_f32x4(w0, (j & 1) << 4) : cvt_e2m1x4_f32x4(w1, (j & 1) << 4); reg u32 v0 = (j < 2) ? a0[j << 1] : a1[(j - 2) << 1]; reg u32 v1 = (j < 2) ? a0[(j << 1) + 1] : a1[((j - 2) << 1) + 1]; p0 = fma(d.x, bf16_lo(v0), p0); p1 = fma(d.y, bf16_hi(v0), p1); p2 = fma(d.z, bf16_lo(v1), p2); p3 = fma(d.w, bf16_hi(v1), p3); }
     out_d = (p0 + p1) + (p2 + p3);
 }
-@export macro nvfp4_w1w3_2r(w1_0, s1_0, w3_0, s3_0, w1_1, s1_1, w3_1, s3_1, a_row, chunks32, sub_lane, g0, u0, g1, u1) {
-    g0 = 0.0f; u0 = 0.0f; g1 = 0.0f; u1 = 0.0f;
-    for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _b << 2, 16)); reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_b << 2) + 1, 16));
-        reg u32x4 _g0w = ldg128_stream(ptr_add(w1_0, _b, 16)); reg u32 _sc0 = ldg16_persist(ptr_add(s1_0, _b, 2));
-        reg u32x4 _u0w = ldg128_stream(ptr_add(w3_0, _b, 16)); reg u32 _sc1 = ldg16_persist(ptr_add(s3_0, _b, 2));
-        reg u32x4 _g1w = ldg128_stream(ptr_add(w1_1, _b, 16)); reg u32 _sc2 = ldg16_persist(ptr_add(s1_1, _b, 2));
-        reg u32x4 _u1w = ldg128_stream(ptr_add(w3_1, _b, 16)); reg u32 _sc3 = ldg16_persist(ptr_add(s3_1, _b, 2));
-        reg f32x4 _sf0; nvfp4_sc4(pack_u16x2(_sc0, _sc1), _sf0); reg f32x4 _sf1; nvfp4_sc4(pack_u16x2(_sc2, _sc3), _sf1); reg f32 _d = 0.0f;
-        nvfp4_dot16_lowreg(_g0w[0], _g0w[1], _a0, _a1, _d); g0 = fma(_d, _sf0.x, g0); nvfp4_dot16_lowreg(_u0w[0], _u0w[1], _a0, _a1, _d); u0 = fma(_d, _sf0.z, u0);
-        nvfp4_dot16_lowreg(_g1w[0], _g1w[1], _a0, _a1, _d); g1 = fma(_d, _sf1.x, g1); nvfp4_dot16_lowreg(_u1w[0], _u1w[1], _a0, _a1, _d); u1 = fma(_d, _sf1.z, u1);
-        _a0 = ldg128_persist(ptr_add(a_row, (_b << 2) + 2, 16)); _a1 = ldg128_persist(ptr_add(a_row, (_b << 2) + 3, 16));
-        nvfp4_dot16_lowreg(_g0w[2], _g0w[3], _a0, _a1, _d); g0 = fma(_d, _sf0.y, g0); nvfp4_dot16_lowreg(_u0w[2], _u0w[3], _a0, _a1, _d); u0 = fma(_d, _sf0.w, u0);
-        nvfp4_dot16_lowreg(_g1w[2], _g1w[3], _a0, _a1, _d); g1 = fma(_d, _sf1.y, g1); nvfp4_dot16_lowreg(_u1w[2], _u1w[3], _a0, _a1, _d); u1 = fma(_d, _sf1.w, u1);
+@export macro nvfp4_dot8(w, a, p0, p1) {
+    unroll (j_ = 0..2) {
+        reg f32x4 d_ = cvt_e2m1x4_f32x4(w, j_ << 4);
+        reg u32 v0_ = a[j_ << 1]; reg u32 v1_ = a[(j_ << 1) + 1];
+        p0 = fma(d_.x, bf16_lo(v0_), p0); p1 = fma(d_.y, bf16_hi(v0_), p1);
+        p0 = fma(d_.z, bf16_lo(v1_), p0); p1 = fma(d_.w, bf16_hi(v1_), p1);
     }
+}
+@export macro nvfp4_gu1r(w1g, s1g, w3g, s3g, wo, a_row, chunks32, sub_lane, g, u) {
+    g = 0.0f; u = 0.0f;
+    pipeline(2) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+        reg u32x4 _gw = ldg128_stream(ptr_add(w1g, wo + _b, 16));
+        reg u32x4 _uw = ldg128_stream(ptr_add(w3g, wo + _b, 16));
+        reg u32 _bi = _b;
+        reg u32 _sc0 = ldg16_persist(ptr_add(s1g, wo + _bi, 2));
+        reg u32 _sc1 = ldg16_persist(ptr_add(s3g, wo + _bi, 2));
+        reg f32x4 _sf; nvfp4_sc4(pack_u16x2(_sc0, _sc1), _sf);
+        unroll (h_ = 0..2) {
+            reg f32 gp0 = 0.0f; reg f32 gp1 = 0.0f; reg f32 up0 = 0.0f; reg f32 up1 = 0.0f;
+            reg u32x4 _a = ldg128_persist(ptr_add(a_row, (_bi << 2) + (h_ << 1), 16));
+            nvfp4_dot8(_gw[h_ << 1], _a, gp0, gp1); nvfp4_dot8(_uw[h_ << 1], _a, up0, up1);
+            _a = ldg128_persist(ptr_add(a_row, (_bi << 2) + (h_ << 1) + 1, 16));
+            nvfp4_dot8(_gw[(h_ << 1) + 1], _a, gp0, gp1); nvfp4_dot8(_uw[(h_ << 1) + 1], _a, up0, up1);
+            g = fma(gp0 + gp1, (h_ == 0) ? _sf.x : _sf.y, g);
+            u = fma(up0 + up1, (h_ == 0) ? _sf.z : _sf.w, u);
+        }
+    }
+}
+@export macro nvfp4_w1w3_2r(w1_0, s1_0, w3_0, s3_0, w1_1, s1_1, w3_1, s3_1, a_row, chunks32, sub_lane, g0, u0, g1, u1) {
+    nvfp4_gu1r(w1_0, s1_0, w3_0, s3_0, 0, a_row, chunks32, sub_lane, g0, u0);
+    nvfp4_gu1r(w1_1, s1_1, w3_1, s3_1, 0, a_row, chunks32, sub_lane, g1, u1);
 }
 @export macro nvfp4_moe_sb_swz(IS_MXFP8, K_HALF, wr, bv, out_s) { if constexpr (IS_MXFP8 == 1 && K_HALF == 0) { out_s = bv ^ (wr & 7); } else if constexpr (IS_MXFP8 == 0 && K_HALF == 1) { out_s = bv ^ ((wr >> 2) & 1); } else { out_s = bv ^ (wr & 3) ^ ((wr >> 2) & 1); } }
 @export macro nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, off) { if constexpr (STAGES == 2) { off = off ^ STAGE_B; } else { off = off + STAGE_B; if (off == sbase + STAGES * STAGE_B) { off = sbase; } } }
@@ -837,27 +853,34 @@
     warp_sigmoid_topk_slots(IS_BF16, 4, logits, bias_f32, row, experts, top_k, lane, ch_e, ch_w, inv_w);
 }
 @export macro nvfp4_w1w3_eval_2r(w1, w1_sc, w3, w3_sc, act_bf16, exp_id, local_experts, row, r0, r1, hidden, inter, sub_lane, og0, ou0, og1, ou1) {
-    reg u64 _mr = mul_wide_u32(exp_id, inter); reg u64 _ar = ptr_add(act_bf16, mul_wide_u32(row, hidden), 2);
-    reg u32 _pt = hidden >> 1; reg u32 _sp = hidden >> 4;
-    reg f32 _g1 = u32_as_f32(ldg32_persist(ptr_add(w1_sc, exp_id, 4))); reg f32 _g3 = u32_as_f32(ldg32_persist(ptr_add(w3_sc, exp_id, 4)));
-    reg u64 _w1g = ptr_add(w1, _mr, _pt); reg u64 _s1g = ptr_add(ptr_add(w1_sc, local_experts, 4), _mr, _sp);
-    reg u64 _w3g = ptr_add(w3, _mr, _pt); reg u64 _s3g = ptr_add(ptr_add(w3_sc, local_experts, 4), _mr, _sp);
+    ureg u32 _eu = shfl_idx(exp_id, 0); ureg u64 _mr = mul_wide_u32(_eu, inter);
+    ureg u64 _ar = ptr_add(act_bf16, mul_wide_u32(shfl_idx(row, 0), hidden), 2);
+    ureg u32 _c32 = hidden >> 5;
+    ureg f32 _g1 = u32_as_f32(shfl_idx(ldg32_persist(ptr_add(w1_sc, _eu, 4)), 0));
+    ureg f32 _g3 = u32_as_f32(shfl_idx(ldg32_persist(ptr_add(w3_sc, _eu, 4)), 0));
+    ureg u64 _w1g = ptr_add(w1, _mr, hidden >> 1); ureg u64 _s1g = ptr_add(ptr_add(w1_sc, local_experts, 4), _mr, hidden >> 4);
+    ureg u64 _w3g = ptr_add(w3, _mr, hidden >> 1); ureg u64 _s3g = ptr_add(ptr_add(w3_sc, local_experts, 4), _mr, hidden >> 4);
     reg f32 _ag0 = 0.0f; reg f32 _au0 = 0.0f; reg f32 _ag1 = 0.0f; reg f32 _au1 = 0.0f;
-    nvfp4_w1w3_2r(ptr_add(_w1g, r0, _pt), ptr_add(_s1g, r0, _sp), ptr_add(_w3g, r0, _pt), ptr_add(_s3g, r0, _sp),
-        ptr_add(_w1g, r1, _pt), ptr_add(_s1g, r1, _sp), ptr_add(_w3g, r1, _pt), ptr_add(_s3g, r1, _sp),
-        _ar, hidden >> 5, sub_lane, _ag0, _au0, _ag1, _au1);
-    lanes_reduce_sum(16, _ag0); lanes_reduce_sum(16, _au0); lanes_reduce_sum(16, _ag1); lanes_reduce_sum(16, _au1);
-    og0 = _ag0 * _g1; ou0 = _au0 * _g3; og1 = _ag1 * _g1; ou1 = _au1 * _g3;
+    nvfp4_gu1r(_w1g, _s1g, _w3g, _s3g, r0 * _c32, _ar, _c32, sub_lane, _ag0, _au0);
+    lanes_reduce_sum(16, _ag0); lanes_reduce_sum(16, _au0);
+    og0 = _ag0 * _g1; ou0 = _au0 * _g3;
+    nvfp4_gu1r(_w1g, _s1g, _w3g, _s3g, r1 * _c32, _ar, _c32, sub_lane, _ag1, _au1);
+    lanes_reduce_sum(16, _ag1); lanes_reduce_sum(16, _au1);
+    og1 = _ag1 * _g1; ou1 = _au1 * _g3;
 }
 @export macro nvfp4_w2_dot32(w_row, sc_row, a_row, chunks32, sub_lane, out_d) {
     out_d = 0.0f;
-    for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _b << 2, 16)); reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_b << 2) + 1, 16));
-        reg u32x4 _a2 = ldg128_persist(ptr_add(a_row, (_b << 2) + 2, 16)); reg u32x4 _a3 = ldg128_persist(ptr_add(a_row, (_b << 2) + 3, 16));
-        reg u32x4 _w1 = ldg128_stream(ptr_add(w_row, _b, 16)); reg u32 _sc1 = ldg16_persist(ptr_add(sc_row, _b, 2));
+    pipeline(2) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+        reg u32x4 _w1 = ldg128_stream(ptr_add(w_row, _b, 16));
+        reg u32 _bi = _b;
+        reg u32 _sc1 = ldg16_persist(ptr_add(sc_row, _bi, 2));
         reg f32x4 _sf; nvfp4_sc4(_sc1, _sf); reg f32 _d0 = 0.0f;
+        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _bi << 2, 16));
+        reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_bi << 2) + 1, 16));
         nvfp4_dot16_lowreg(_w1[0], _w1[1], _a0, _a1, _d0); out_d = fma(_d0, _sf.x, out_d);
-        nvfp4_dot16_lowreg(_w1[2], _w1[3], _a2, _a3, _d0); out_d = fma(_d0, _sf.y, out_d);
+        _a0 = ldg128_persist(ptr_add(a_row, (_bi << 2) + 2, 16));
+        _a1 = ldg128_persist(ptr_add(a_row, (_bi << 2) + 3, 16));
+        nvfp4_dot16_lowreg(_w1[2], _w1[3], _a0, _a1, _d0); out_d = fma(_d0, _sf.y, out_d);
     }
 }
 @export macro online_softmax_step_f32(sc, rmax, rsum, out_rf, out_w) {

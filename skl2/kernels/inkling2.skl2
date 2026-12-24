@@ -707,29 +707,55 @@ instantiate ink2_elem_tpl<3, 32> as ink2_copy_f32;
     preexit();
 }
 macro ink2_nvfp4_sc4(sc_u32, out_sf4) { nvfp4_sc4(sc_u32, out_sf4); }
-macro ink2_fp4_dot16(w0, w1, a0, a1, out_d) { nvfp4_dot16_lowreg(w0, w1, a0, a1, out_d); }
-macro ink2_fp8_dot16(acc, sc, w, a0, a1) { mxfp8_dot16_bf16_acc(acc, sc, w, a0, a1); }
-macro ink2_w1w3_mxfp8_1r(w1_0, s1_0, w3_0, s3_0, a_row, chunks32, sub_lane, g0, u0) {
+macro ink2_fp8_dot16(acc, sc, w, ap) {
+    reg f32 _p0 = 0.0f; reg f32 _p1 = 0.0f;
+    unroll (h_ = 0..2) {
+        reg u32x4 _a = ldg128_persist(ptr_add(ap, h_, 16));
+        unroll (j_ = 0..2) {
+            reg f32x4 _d = cvt_e4m3x4_f32x4(w[(h_ << 1) + j_]);
+            reg u32 _v0 = _a[j_ << 1]; reg u32 _v1 = _a[(j_ << 1) + 1];
+            _p0 = fma(_d.x, bf16_lo(_v0), _p0); _p1 = fma(_d.y, bf16_hi(_v0), _p1);
+            _p0 = fma(_d.z, bf16_lo(_v1), _p0); _p1 = fma(_d.w, bf16_hi(_v1), _p1);
+        }
+    }
+    acc = fma(sc, _p0 + _p1, acc);
+}
+macro ink2_w1w3_mxfp8_1r(w1_e, s1_e, w3_e, s3_e, wo, a_row, ch16, sub_lane, g0, u0) {
     g0 = 0.0f; u0 = 0.0f;
-    for (reg u32 _b = sub_lane; _b < chunks32; _b += 8) {
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _b << 2, 16)); reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_b << 2) + 1, 16));
-        reg u32x4 _a2 = ldg128_persist(ptr_add(a_row, (_b << 2) + 2, 16)); reg u32x4 _a3 = ldg128_persist(ptr_add(a_row, (_b << 2) + 3, 16));
-        reg u32x4 _w10 = ldg128_stream(ptr_add(w1_0, _b << 1, 16)); reg u32x4 _w11 = ldg128_stream(ptr_add(w1_0, (_b << 1) + 1, 16));
-        reg u32x4 _w30 = ldg128_stream(ptr_add(w3_0, _b << 1, 16)); reg u32x4 _w31 = ldg128_stream(ptr_add(w3_0, (_b << 1) + 1, 16));
-        reg f32 _s1 = u32_as_f32(ldg8_persist(ptr_add(s1_0, _b, 1)) << 23); reg f32 _s3 = u32_as_f32(ldg8_persist(ptr_add(s3_0, _b, 1)) << 23);
-        ink2_fp8_dot16(g0, _s1, _w10, _a0, _a1); ink2_fp8_dot16(u0, _s3, _w30, _a0, _a1); ink2_fp8_dot16(g0, _s1, _w11, _a2, _a3); ink2_fp8_dot16(u0, _s3, _w31, _a2, _a3);
+    pipeline(2) for (reg u32 _c = sub_lane; _c < ch16; _c += 8) {
+        reg u32x4 _w1 = ldg128_stream(ptr_add(w1_e, wo + _c, 16));
+        reg u32x4 _w3 = ldg128_stream(ptr_add(w3_e, wo + _c, 16));
+        reg u32 _ci = _c;
+        reg u32 _si = (wo + _ci) >> 1;
+        reg u64 _ap = ptr_add(a_row, _ci << 1, 16);
+        reg f32 _s1 = u32_as_f32(ldg8_persist(ptr_add(s1_e, _si, 1)) << 23);
+        ink2_fp8_dot16(g0, _s1, _w1, _ap);
+        reg f32 _s3 = u32_as_f32(ldg8_persist(ptr_add(s3_e, _si, 1)) << 23);
+        ink2_fp8_dot16(u0, _s3, _w3, _ap);
     } }
-macro ink2_w2_dot1(IS_MXFP8, w_row, sc_row, a_row, chunks32, sub_lane, acc0) {
+macro ink2_w2_dot1(IS_MXFP8, w_e, sc_e, wo, a_row, ch_n, sub_lane, acc0) {
     acc0 = 0.0f;
-    for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _b << 2, 16)); reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_b << 2) + 1, 16));
-        reg u32x4 _a2 = ldg128_persist(ptr_add(a_row, (_b << 2) + 2, 16)); reg u32x4 _a3 = ldg128_persist(ptr_add(a_row, (_b << 2) + 3, 16));
-        if constexpr (IS_MXFP8 == 1) {
-            reg u32x4 _w0 = ldg128_stream(ptr_add(w_row, _b << 1, 16)); reg u32x4 _w1 = ldg128_stream(ptr_add(w_row, (_b << 1) + 1, 16));
-            reg f32 _s1 = u32_as_f32(ldg8_persist(ptr_add(sc_row, _b, 1)) << 23); ink2_fp8_dot16(acc0, _s1, _w0, _a0, _a1); ink2_fp8_dot16(acc0, _s1, _w1, _a2, _a3);
-        } else {
-            reg u32x4 _w1 = ldg128_stream(ptr_add(w_row, _b, 16)); reg u32 _sc1 = ldg16_persist(ptr_add(sc_row, _b, 2)); reg f32x4 _sf; ink2_nvfp4_sc4(_sc1, _sf); reg f32 _d0 = 0.0f;
-            ink2_fp4_dot16(_w1[0], _w1[1], _a0, _a1, _d0); acc0 = fma(_d0, _sf.x, acc0); ink2_fp4_dot16(_w1[2], _w1[3], _a2, _a3, _d0); acc0 = fma(_d0, _sf.y, acc0);
+    if constexpr (IS_MXFP8 == 1) {
+        pipeline(3) for (reg u32 _c = sub_lane; _c < ch_n; _c += 16) {
+            reg u32x4 _w = ldg128_stream(ptr_add(w_e, wo + _c, 16));
+            reg u32 _ci = _c;
+            reg f32 _s1 = u32_as_f32(ldg8_persist(ptr_add(sc_e, (wo + _ci) >> 1, 1)) << 23);
+            ink2_fp8_dot16(acc0, _s1, _w, ptr_add(a_row, _ci << 1, 16));
+        }
+    } else {
+        pipeline(2) for (reg u32 _b = sub_lane; _b < ch_n; _b += 16) {
+            reg u32x4 _w1 = ldg128_stream(ptr_add(w_e, wo + _b, 16));
+            reg u32 _bi = _b;
+            reg u32 _sc1 = ldg16_persist(ptr_add(sc_e, wo + _bi, 2));
+            reg f32x4 _sf; ink2_nvfp4_sc4(_sc1, _sf);
+            unroll (h_ = 0..2) {
+                reg f32 _p0 = 0.0f; reg f32 _p1 = 0.0f;
+                reg u32x4 _a = ldg128_persist(ptr_add(a_row, (_bi << 2) + (h_ << 1), 16));
+                nvfp4_dot8(_w1[h_ << 1], _a, _p0, _p1);
+                _a = ldg128_persist(ptr_add(a_row, (_bi << 2) + (h_ << 1) + 1, 16));
+                nvfp4_dot8(_w1[(h_ << 1) + 1], _a, _p0, _p1);
+                acc0 = fma(_p0 + _p1, (h_ == 0) ? _sf.x : _sf.y, acc0);
+            }
         } } }
 @pdl @concept(moe) template kernel[256, REGS] ink2_moe_w1w3_tpl<IS_MXFP8, REGS>(
     global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob,
@@ -745,31 +771,41 @@ macro ink2_w2_dot1(IS_MXFP8, w_row, sc_row, a_row, chunks32, sub_lane, acc0) {
             else { stg16(ptr_add(out_inter_bf16, sw[0] * inter + sw[3], 2), f32_to_bf16(y0)); } }
     } else {
         moe_subwarp_w13_init(3, 1, route_idx, rows, top_k, experts, inter, sw, exp_id, row);
-        reg u64 mat_row = mul_wide_u32(exp_id, inter); reg u64 a_row = ptr_add(act_bf16, mul_wide_u32(row, hidden), 2); reg u32 sc_pitch = hidden >> 5; reg f32 acc_g = 0.0f; reg f32 acc_u = 0.0f;
-        ink2_w1w3_mxfp8_1r(ptr_add(ptr_add(w1, mat_row, hidden), sw[4], hidden), ptr_add(ptr_add(w1_scale_blob, mat_row, sc_pitch), sw[4], sc_pitch), ptr_add(ptr_add(w3, mat_row, hidden), sw[4], hidden), ptr_add(ptr_add(w3_scale_blob, mat_row, sc_pitch), sw[4], sc_pitch), a_row, sc_pitch, sw[2], acc_g, acc_u);
+        ureg u64 mat_row = mul_wide_u32(shfl_idx(exp_id, 0), inter);
+        ureg u64 a_row = ptr_add(act_bf16, mul_wide_u32(shfl_idx(row, 0), hidden), 2);
+        ureg u32 ch16 = hidden >> 4; ureg u32 sc_pitch = hidden >> 5;
+        ureg u64 w1e = ptr_add(w1, mat_row, hidden); ureg u64 s1e = ptr_add(w1_scale_blob, mat_row, sc_pitch);
+        ureg u64 w3e = ptr_add(w3, mat_row, hidden); ureg u64 s3e = ptr_add(w3_scale_blob, mat_row, sc_pitch);
+        reg f32 acc_g = 0.0f; reg f32 acc_u = 0.0f;
+        ink2_w1w3_mxfp8_1r(w1e, s1e, w3e, s3e, sw[4] * ch16, a_row, ch16, sw[2], acc_g, acc_u);
         lanes_reduce_sum(8, acc_g); lanes_reduce_sum(8, acc_u);
         if (sw[2] == 0 && sw[3] < inter) { reg f32 y = 0.0f; situ_exact_f32(acc_g, acc_u, gate_cap, up_cap, y); stg16(ptr_add(out_inter_bf16, sw[0] * inter + sw[3], 2), f32_to_bf16(y)); }
     } preexit(); }
-instantiate ink2_moe_w1w3_tpl<0, 80> as ink2_moe_nvfp4_w1w3;
-instantiate ink2_moe_w1w3_tpl<1, 80> as ink2_moe_mxfp8_w1w3;
+instantiate ink2_moe_w1w3_tpl<0, 48> as ink2_moe_nvfp4_w1w3;
+instantiate ink2_moe_w1w3_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
 @pdl @concept(moe) template kernel[256, REGS] ink2_moe_w2_acc_tpl<IS_MXFP8, REGS>(
     global u8* w2, global u8* w2_scale_blob, global u32* inter_bf16, global u32* route_idx, global f32* route_wt,
     global u16* out_bf16, u32 rows, u32 experts, u32 top_k, u32 hidden, u32 inter) {
-    reg u32 sw[5]; moe_subwarp_row_init(4, 1, rows, hidden, sw); reg u32 row = sw[0]; reg u32 sub_lane = sw[2]; reg u32 out_r = sw[3]; reg u32 ro = sw[4];
-    reg u32 chunks32 = inter >> 5; reg u32 pitch = inter >> (1 - IS_MXFP8); reg u32 sc_pitch = inter >> (4 + IS_MXFP8);
-    reg u64 s2_b = w2_scale_blob; if constexpr (IS_MXFP8 == 0) { s2_b = ptr_add(w2_scale_blob, experts, 4); } reg f32 total = 0.0f;
-    for (reg u32 k = 0; k < top_k; k += 1) {
-        reg u32 slot_id = row * top_k + k; reg u32 exp_id = ldg32_persist(ptr_add(route_idx, slot_id, 4));
+    reg u32 sw[5]; moe_subwarp_row_init(4, 1, rows, hidden, sw); ureg u32 row = shfl_idx(sw[0], 0);
+    reg u32 sub_lane = sw[2]; reg u32 out_r = sw[3];
+    ureg u32 ch_n = inter >> (5 - IS_MXFP8); ureg u32 pitch = inter >> (1 - IS_MXFP8); ureg u32 sc_pitch = inter >> (4 + IS_MXFP8);
+    ureg u64 s2_b = w2_scale_blob; if constexpr (IS_MXFP8 == 0) { s2_b = ptr_add(w2_scale_blob, experts, 4); }
+    reg u32 wo = sw[4] * ch_n; reg f32 total = 0.0f;
+    for (ureg u32 k = 0; k < top_k; k += 1) {
+        ureg u32 slot_id = row * top_k + k; ureg u32 exp_id = shfl_idx(ldg32_persist(ptr_add(route_idx, slot_id, 4)), 0);
         if (exp_id < experts) {
-            reg f32 wt = u32_as_f32(ldg32_persist(ptr_add(route_wt, slot_id, 4)));
-            if constexpr (IS_MXFP8 == 0) { wt = wt * u32_as_f32(ldg32_persist(ptr_add(w2_scale_blob, exp_id, 4))); }
-            reg u64 mat_row = mul_wide_u32(exp_id, hidden); reg u64 a_row = ptr_add(inter_bf16, mul_wide_u32(slot_id, inter), 2); reg f32 d = 0.0f;
-            ink2_w2_dot1(IS_MXFP8, ptr_add(ptr_add(w2, mat_row, pitch), ro, pitch), ptr_add(ptr_add(s2_b, mat_row, sc_pitch), ro, sc_pitch), a_row, chunks32, sub_lane, d); total = fma(d, wt, total);
+            ureg f32 wt = u32_as_f32(shfl_idx(ldg32_persist(ptr_add(route_wt, slot_id, 4)), 0));
+            if constexpr (IS_MXFP8 == 0) { wt = wt * u32_as_f32(shfl_idx(ldg32_persist(ptr_add(w2_scale_blob, exp_id, 4)), 0)); }
+            ureg u64 mat_row = mul_wide_u32(exp_id, hidden);
+            ureg u64 a_row = ptr_add(inter_bf16, mul_wide_u32(slot_id, inter), 2);
+            ureg u64 we = ptr_add(w2, mat_row, pitch); ureg u64 se = ptr_add(s2_b, mat_row, sc_pitch);
+            reg f32 d = 0.0f;
+            ink2_w2_dot1(IS_MXFP8, we, se, wo, a_row, ch_n, sub_lane, d); total = fma(d, wt, total);
         }
     }
     lanes_reduce_sum(16, total); if (sub_lane == 0 && out_r < hidden) { stg16(ptr_add(out_bf16, row * hidden + out_r, 2), f32_to_bf16(total)); } preexit(); }
-instantiate ink2_moe_w2_acc_tpl<0, 80> as ink2_moe_nvfp4_w2_acc;
-instantiate ink2_moe_w2_acc_tpl<1, 80> as ink2_moe_mxfp8_w2_acc;
+instantiate ink2_moe_w2_acc_tpl<0, 40> as ink2_moe_nvfp4_w2_acc;
+instantiate ink2_moe_w2_acc_tpl<1, 40> as ink2_moe_mxfp8_w2_acc;
 macro ink2_mma_store_pair(FUSED, out_ptr, r, row_end, col, output_dim, g0, g1, u0, u1, gate_cap, up_cap) {
     if (r < row_end && col < output_dim) {
         reg f32 y0 = g0; reg f32 y1 = g1;
