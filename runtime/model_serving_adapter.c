@@ -33,116 +33,88 @@ static SparkStatus SparkDescriptorCheckAbi(const SparkModelServingAdapterDescrip
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus capability_and_count_fields(const SparkModelServingAdapterDescriptor *descriptor) {
-    if ( (descriptor->capability_flags & ~SPARK_MODEL_SERVING_ADAPTER_KNOWN_CAPABILITIES) != 0u ||
-        descriptor->stage_count == 0u || descriptor->stage_count > SPARK_MODEL_SERVING_ADAPTER_MAX_STAGE_COUNT ||
-        descriptor->layer_count == 0u || descriptor->layer_count > SPARK_MODEL_SERVING_ADAPTER_MAX_LAYER_COUNT )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+static uint32_t in_range(uint32_t v, uint32_t lo, uint32_t hi) {
+	return v >= lo && v <= hi;
 }
-
-static SparkStatus parallel_transport_hybrid_pairing(const SparkModelServingAdapterDescriptor *descriptor) {
-	uint32_t transport_set;
-	transport_set = descriptor->capability_flags & (SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT |
-		 SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT);
-	if ( transport_set == (SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT |
-			 SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT) && (descriptor->capability_flags &
-		 SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) == 0u )
+static SparkStatus capability_and_count_fields(const SparkModelServingAdapterDescriptor *d) {
+	if ((d->capability_flags & ~SPARK_MODEL_SERVING_ADAPTER_KNOWN_CAPABILITIES) != 0u)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u &&
-		transport_set != (SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT |
-			 SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT) )
+	if (!in_range(d->stage_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_STAGE_COUNT) ||
+		!in_range(d->layer_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_LAYER_COUNT))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus boundary_and_codec_fields(const SparkModelServingAdapterDescriptor *descriptor) {
-    if ( descriptor->boundary_format != SPARK_MODEL_SERVING_BOUNDARY_FORMAT_BF16 ||
-        descriptor->boundary_element_count == 0u || descriptor->boundary_element_bytes != sizeof(uint16_t) ||
-        SparkWeightCodecIsKnown(descriptor->linear_weight_codec) == 0u ||
-        SparkWeightCodecIsKnown(descriptor->expert_weight_codec) == 0u ||
-        SparkWeightCodecIsKnown(descriptor->kv_cache_codec) == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+static SparkStatus parallel_transport_hybrid_pairing(const SparkModelServingAdapterDescriptor *d) {
+	uint32_t both = SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT |
+		SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT;
+	uint32_t has_both = (d->capability_flags & both) == both;
+	uint32_t has_hybrid = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u;
+	if (has_both != has_hybrid) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus SparkDescriptorCheckCapacityFields(const SparkModelServingAdapterDescriptor *descriptor) {
-    if ( descriptor->max_inflight_submission_count == 0u ||
-        descriptor->max_inflight_submission_count > SPARK_MODEL_SERVING_ADAPTER_MAX_INFLIGHT_SUBMISSION_COUNT ||
-        descriptor->max_active_sequence_count == 0u ||
-        descriptor->max_active_sequence_count > SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT ||
-        descriptor->max_input_row_count < descriptor->max_active_sequence_count ||
-        descriptor->max_input_row_count > SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT ||
-        descriptor->max_resident_sequence_count < descriptor->max_active_sequence_count ||
-        descriptor->max_resident_sequence_count > SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT ||
-        descriptor->max_output_token_count == 0u ||
-        descriptor->max_output_token_count > SPARK_MODEL_SERVING_ADAPTER_MAX_OUTPUT_TOKEN_COUNT )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+static SparkStatus boundary_and_codec_fields(const SparkModelServingAdapterDescriptor *d) {
+	if (d->boundary_format != SPARK_MODEL_SERVING_BOUNDARY_FORMAT_BF16 || !d->boundary_element_count ||
+		d->boundary_element_bytes != sizeof(uint16_t)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!SparkWeightCodecIsKnown(d->linear_weight_codec) || !SparkWeightCodecIsKnown(d->expert_weight_codec) ||
+		!SparkWeightCodecIsKnown(d->kv_cache_codec)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus SparkDescriptorCheckSpeculationPairing(const SparkModelServingAdapterDescriptor *descriptor) {
-    if ( ((descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATION) != 0u) !=
-        (descriptor->max_speculative_token_count != 0u) )
+static SparkStatus SparkDescriptorCheckCapacityFields(const SparkModelServingAdapterDescriptor *d) {
+	if (!in_range(d->max_inflight_submission_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_INFLIGHT_SUBMISSION_COUNT) ||
+		!in_range(d->max_active_sequence_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT) ||
+		!in_range(d->max_output_token_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_OUTPUT_TOKEN_COUNT))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) != 0u &&
-		((descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATION) == 0u ||
-		 descriptor->max_speculative_token_count + 1u > SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE ||
-		 descriptor->max_verify_row_count < descriptor->max_speculative_token_count + 1u ||
-		 descriptor->max_verify_row_count > descriptor->max_input_row_count) )
+	if (!in_range(d->max_input_row_count, d->max_active_sequence_count, SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT) ||
+		!in_range(d->max_resident_sequence_count, d->max_active_sequence_count,
+			SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) == 0u &&
-        descriptor->max_verify_row_count != 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( ((descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY) != 0u) !=
-        (descriptor->tree_slot_grain != 0u) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY) != 0u &&
-		(descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus check_decode_chain_requirements(const SparkModelServingAdapterDescriptor *descriptor) {
-	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN) != 0u &&
-		(descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) == 0u )
+static SparkStatus SparkDescriptorCheckSpeculationPairing(const SparkModelServingAdapterDescriptor *d) {
+	uint32_t spec = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATION) != 0u;
+	uint32_t ver = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) != 0u;
+	uint32_t tree = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY) != 0u;
+	if (spec != (d->max_speculative_token_count != 0u)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (ver && (!spec || d->max_speculative_token_count + 1u > SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN) != 0u &&
-		descriptor->max_output_token_count < 2u )
+	if (ver && !in_range(d->max_verify_row_count, d->max_speculative_token_count + 1u, d->max_input_row_count))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( descriptor->minimum_efficient_submission_row_count > descriptor->max_input_row_count )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+	if (!ver && d->max_verify_row_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (tree != (d->tree_slot_grain != 0u) || (tree && !ver)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus check_cache_block_fields(const SparkModelServingAdapterDescriptor *descriptor) {
-	uint32_t hybrid;
-	hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
-	if ( descriptor->cache_block_token_count > SPARK_MODEL_SERVING_ADAPTER_MAX_CACHE_BLOCK_TOKEN_COUNT ||
-		(hybrid == 0u && descriptor->parallel_group_size != 0u) || (hybrid != 0u && (descriptor->parallel_group_size < 2u ||
-		 descriptor->parallel_group_size > descriptor->stage_count ||
-		 descriptor->stage_count % descriptor->parallel_group_size != 0u)) )
+static SparkStatus check_decode_chain_requirements(const SparkModelServingAdapterDescriptor *d) {
+	if ((d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN) &&
+		(!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) ||
+			d->max_output_token_count < 2u))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( descriptor->cache_block_token_count == 0u ) {
-		fprintf(stderr,"serving adapter: required cache_block_token_count is zero\n");
+	if (d->minimum_efficient_submission_row_count > d->max_input_row_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
+static SparkStatus check_cache_block_fields(const SparkModelServingAdapterDescriptor *d) {
+	uint32_t hybrid = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u;
+	if (d->cache_block_token_count > SPARK_MODEL_SERVING_ADAPTER_MAX_CACHE_BLOCK_TOKEN_COUNT)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!hybrid && d->parallel_group_size) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (hybrid && (!in_range(d->parallel_group_size, 2u, d->stage_count) || d->stage_count % d->parallel_group_size))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!d->cache_block_token_count) {
+		fprintf(stderr, "serving adapter: required cache_block_token_count is zero\n");
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	if ( descriptor->cache_checkpoint_token_count % descriptor->cache_block_token_count != 0u ) {
-		fprintf(stderr,"serving adapter: cache_checkpoint_token_count %u is not a whole number of %u-token blocks\n",
-			descriptor->cache_checkpoint_token_count,descriptor->cache_block_token_count);
+	if (d->cache_checkpoint_token_count % d->cache_block_token_count) {
+		fprintf(stderr, "serving adapter: cache_checkpoint_token_count %u is not a whole number of %u-token blocks\n",
+			d->cache_checkpoint_token_count, d->cache_block_token_count);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus SparkDescriptorCheckIdentityFields(const SparkModelServingAdapterDescriptor *descriptor) {
-    if ( adapter_text_is_present(descriptor->adapter_id) == 0u ||
-        adapter_text_is_present(descriptor->model_id) == 0u ||
-        adapter_text_is_present(descriptor->model_revision) == 0u ||
-        adapter_text_is_present(descriptor->driver_program_name) == 0u ||
-        sha_256_is_valid(descriptor->artifact_sha256) == 0u )
+static SparkStatus SparkDescriptorCheckIdentityFields(const SparkModelServingAdapterDescriptor *d) {
+	if (!adapter_text_is_present(d->adapter_id) || !adapter_text_is_present(d->model_id) ||
+		!adapter_text_is_present(d->model_revision)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!adapter_text_is_present(d->driver_program_name) || !sha_256_is_valid(d->artifact_sha256))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
 static SparkStatus check_hybrid_stage_layers(const SparkModelServingAdapterDescriptor *d) {
@@ -156,6 +128,13 @@ static SparkStatus check_hybrid_stage_layers(const SparkModelServingAdapterDescr
 	return total == d->layer_count ? SPARK_STATUS_OK : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
+static SparkStatus check_fanout_layers(const SparkModelServingAdapterDescriptor *d) {
+	if (!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for (uint32_t i = 0u; i < d->stage_count; i++)
+		if (d->stage_layer_counts[i] != d->layer_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
 static SparkStatus check_stage_layer_totals(const SparkModelServingAdapterDescriptor *d) {
 	uint32_t i, total = 0u;
 	for (i = 0u; i < d->stage_count; i++) {
@@ -169,15 +148,8 @@ static SparkStatus check_stage_layer_totals(const SparkModelServingAdapterDescri
 		if (d->stage_layer_counts[i] || d->boundary_sideband_kinds[i] || d->boundary_sideband_bytes_per_sequence[i])
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) return check_hybrid_stage_layers(d);
-	if (total == d->layer_count) return SPARK_STATUS_OK;
-	if (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) {
-		for (i = 0u; i < d->stage_count; i++)
-			if (d->stage_layer_counts[i] != d->layer_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		return SPARK_STATUS_OK;
-	}
-	SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return total == d->layer_count ? SPARK_STATUS_OK : check_fanout_layers(d);
 }
-
 static SparkStatus check_required_cache_operations(const SparkModelServingAdapterDescriptor *descriptor) {
 	if (!(descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PREFIX_REUSE)) {
 		fprintf(stderr, "serving adapter %s refused: it does not restore cached prompt prefixes; "
@@ -192,14 +164,12 @@ static SparkStatus check_required_cache_operations(const SparkModelServingAdapte
 	}
 	return SPARK_STATUS_OK;
 }
-
 static const SparkModelServingAdapterDescriptorCheck SPARK_MODEL_SERVING_ADAPTER_DESCRIPTOR_CHECKS[] = {
 	SparkDescriptorCheckAbi, capability_and_count_fields, parallel_transport_hybrid_pairing, boundary_and_codec_fields,
 	SparkDescriptorCheckCapacityFields, SparkDescriptorCheckSpeculationPairing,
 	check_decode_chain_requirements, check_cache_block_fields,
 	SparkDescriptorCheckIdentityFields, check_stage_layer_totals, check_required_cache_operations,
 };
-
 SparkStatus SparkServingAdapterValidateDescriptor(const SparkModelServingAdapterDescriptor *descriptor) {
 	uint32_t index;
 	if ( descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -210,34 +180,25 @@ SparkStatus SparkServingAdapterValidateDescriptor(const SparkModelServingAdapter
 	}
 	return(SPARK_STATUS_OK);
 }
-
-SparkStatus SparkModelServingAdapterValidateRuntimeLimits(const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingRuntimeLimits *runtime_limits) {
-	SparkStatus status;
-	uint32_t index;
-	status = SparkServingAdapterValidateDescriptor(descriptor);
-	if ( status != SPARK_STATUS_OK || runtime_limits == 0 )
-		return(status != SPARK_STATUS_OK ? status : SPARK_STATUS_INVALID_ARGUMENT);
-    if ( runtime_limits->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION || runtime_limits->descriptor_bytes !=
-        SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES )
-		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    if ( runtime_limits->max_inflight_submission_count == 0u ||
-        runtime_limits->max_inflight_submission_count > descriptor->max_inflight_submission_count ||
-        runtime_limits->max_active_sequence_count == 0u ||
-        runtime_limits->max_active_sequence_count > descriptor->max_active_sequence_count ||
-        runtime_limits->max_input_row_count < runtime_limits->max_active_sequence_count ||
-        runtime_limits->max_input_row_count > descriptor->max_input_row_count ||
-        runtime_limits->resident_sequence_capacity < runtime_limits->max_active_sequence_count ||
-        runtime_limits->resident_sequence_capacity > descriptor->max_resident_sequence_count )
+SparkStatus SparkModelServingAdapterValidateRuntimeLimits(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingRuntimeLimits *r) {
+	SparkStatus status = SparkServingAdapterValidateDescriptor(d);
+	if (status != SPARK_STATUS_OK || !r) return status != SPARK_STATUS_OK ? status : SPARK_STATUS_INVALID_ARGUMENT;
+	if (r->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
+		r->descriptor_bytes != SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+	if (!in_range(r->max_inflight_submission_count, 1u, d->max_inflight_submission_count) ||
+		!in_range(r->max_active_sequence_count, 1u, d->max_active_sequence_count))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( runtime_limits->kv_physical_page_capacity <
-		 runtime_limits->max_active_sequence_count || runtime_limits->kv_logical_page_capacity <
-		 runtime_limits->resident_sequence_capacity || runtime_limits->kv_physical_page_capacity >
-		 runtime_limits->kv_logical_page_capacity || runtime_limits->output_vocabulary == 0u )
+	if (!in_range(r->max_input_row_count, r->max_active_sequence_count, d->max_input_row_count) ||
+		!in_range(r->resident_sequence_capacity, r->max_active_sequence_count, d->max_resident_sequence_count))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (index=0u; index<3u; index++)
-		if ( runtime_limits->reserved[index] != 0u ) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-	return(SPARK_STATUS_OK);
+	if (r->kv_physical_page_capacity < r->max_active_sequence_count ||
+		r->kv_logical_page_capacity < r->resident_sequence_capacity) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (r->kv_physical_page_capacity > r->kv_logical_page_capacity || !r->output_vocabulary)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for (uint32_t i = 0u; i < 3u; i++)
+		if (r->reserved[i]) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+	return SPARK_STATUS_OK;
 }
 
 static SparkStatus serving_adapter_missing_operation(const SparkModelServingAdapterDescriptor *descriptor,
@@ -296,61 +257,49 @@ static uint32_t smsa_sha_nonzero(const SparkModelServingCacheIdentity *id) {
 }
 
 static SparkStatus smsa_check_inactive_lane(const SparkModelServingLane *ln) {
-    SparkModelServingCacheIdentity zero_id;
-    memset(&zero_id, 0, sizeof(zero_id));
-    if (ln->request_id != 0u || ln->request_generation != 0u || ln->step_generation != 0u || ln->sequence_id != 0u ||
-        ln->sequence_position != 0u || ln->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ||
-        ln->context_token_count != 0u || ln->input_token_id != 0u ||
-        ln->flags != 0u || ln->cache_prefix_token_count != 0u || ln->cache_publish_token_count != 0u ||
-        ln->cache_block_identity_first != 0u || ln->cache_block_identity_count != 0u ||
-        memcmp(&ln->cache_prefix_identity, &zero_id, sizeof(zero_id)) != 0 ||
-        memcmp(&ln->cache_publish_identity, &zero_id, sizeof(zero_id)) != 0) {
+    uint64_t nz = ln->request_id | ln->request_generation | ln->step_generation | ln->sequence_id |
+        ln->sequence_position | ln->context_token_count | ln->input_token_id | ln->flags |
+        ln->cache_prefix_token_count | ln->cache_publish_token_count |
+        ln->cache_block_identity_first | ln->cache_block_identity_count;
+    if (nz || ln->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (smsa_sha_nonzero(&ln->cache_prefix_identity) || smsa_sha_nonzero(&ln->cache_publish_identity))
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     return SPARK_STATUS_OK;
 }
-
+static SparkStatus check_publish_work(const SparkModelServingSubmission *sub, const SparkModelServingLane *ln) {
+    uint32_t allowed = SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS | SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED;
+    if (sub->work_kind != SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH) return SPARK_STATUS_OK;
+    if ((ln->flags & ~allowed) != SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH ||
+        ln->cache_publish_token_count != ln->context_token_count || ln->sequence_position != ln->context_token_count)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    return SPARK_STATUS_OK;
+}
+static SparkStatus check_pub_bounds(const SparkModelServingSubmission *sub, const SparkModelServingLane *ln,
+    uint32_t block_tokens) {
+    if (ln->cache_publish_token_count && (!block_tokens ||
+        ln->cache_publish_token_count <= ln->cache_prefix_token_count ||
+        ln->cache_publish_token_count > ln->context_token_count)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    return check_publish_work(sub, ln);
+}
 static SparkStatus smsa_check_lane_cache(const SparkModelServingSubmission *sub, const SparkModelServingLane *ln,
     uint32_t block_tokens, uint32_t *identities_io) {
-    uint32_t has_pfx_flag = (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX) != 0u;
-    uint32_t has_pub_flag = (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u;
-    uint32_t pfx_id = smsa_sha_nonzero(&ln->cache_prefix_identity);
-    uint32_t pub_id = smsa_sha_nonzero(&ln->cache_publish_identity);
+    uint32_t pfx = (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX) != 0u;
+    uint32_t pub = (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u;
+    uint32_t stless = (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS) != 0u;
+    uint32_t staged = (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED) != 0u;
     uint32_t verify = (sub->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u;
-    uint32_t expected_blocks;
-    if (has_pfx_flag != (ln->cache_prefix_token_count != 0u) || has_pfx_flag != pfx_id) {
+    if (pfx != (ln->cache_prefix_token_count != 0u) || pfx != smsa_sha_nonzero(&ln->cache_prefix_identity))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (ln->cache_prefix_token_count != 0u &&
-        (block_tokens == 0u || ln->cache_prefix_token_count > ln->sequence_position)) {
+    if (ln->cache_prefix_token_count && (!block_tokens || ln->cache_prefix_token_count > ln->sequence_position))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (has_pub_flag != (ln->cache_publish_token_count != 0u) || has_pub_flag != pub_id) {
+    if (pub != (ln->cache_publish_token_count != 0u) || pub != smsa_sha_nonzero(&ln->cache_publish_identity))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (((ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS) != 0u && !has_pub_flag) ||
-        ((ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED) != 0u &&
-         (ln->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS) == 0u)) {
+    if ((stless && !pub) || (staged && !stless)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (check_pub_bounds(sub, ln, block_tokens)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (ln->cache_block_identity_first != *identities_io ||
+        ln->cache_block_identity_count != adapter_lane_block_identities(ln, block_tokens, verify))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (ln->cache_publish_token_count != 0u && (block_tokens == 0u ||
-         ln->cache_publish_token_count <= ln->cache_prefix_token_count ||
-         ln->cache_publish_token_count > ln->context_token_count)) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (sub->work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH) {
-        uint32_t allowed = SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS |
-            SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED;
-        if ((ln->flags & ~allowed) != SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH ||
-            ln->cache_publish_token_count != ln->context_token_count ||
-            ln->sequence_position != ln->context_token_count) {
-            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        }
-    }
-    expected_blocks = adapter_lane_block_identities(ln, block_tokens, verify);
-    if (ln->cache_block_identity_first != *identities_io || ln->cache_block_identity_count != expected_blocks) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     *identities_io += ln->cache_block_identity_count;
     return SPARK_STATUS_OK;
 }
@@ -388,62 +337,50 @@ static SparkStatus smsa_check_row_refs(const SparkModelServingSubmission *sub, u
     return SPARK_STATUS_OK;
 }
 
+static SparkStatus check_active_slot(const SparkModelServingLane *ln, uint32_t cap, uint64_t *seen_slots) {
+    uint32_t slot = ln->resident_sequence_slot;
+    if (!ln->request_id || !ln->request_generation || !ln->step_generation || !ln->sequence_id)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (slot >= cap || (seen_slots[slot / 64u] & (UINT64_C(1) << (slot % 64u))))
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    seen_slots[slot / 64u] |= UINT64_C(1) << (slot % 64u);
+    return SPARK_STATUS_OK;
+}
 static SparkStatus serving_adapter_validate_rows(const SparkModelServingSubmission *submission,
     uint32_t require_live_rows, uint32_t resident_sequence_capacity, uint32_t cache_block_token_count) {
     uint64_t seen_slots[SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT / 64u + 1u];
-    uint32_t lane;
-    uint32_t identities = 0u;
-    uint32_t cap = resident_sequence_capacity;
-    if (cap > SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT) {
+    uint32_t lane, identities = 0u, cap = resident_sequence_capacity;
+    if (cap > SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT)
         cap = SPARK_MODEL_SERVING_ADAPTER_MAX_RESIDENT_SEQUENCE_COUNT;
-    }
     memset(seen_slots, 0, ((size_t)(cap + 63u) / 64u) * sizeof(seen_slots[0]));
     for (lane = 0u; lane < submission->lane_count; lane++) {
         const SparkModelServingLane *ln = &submission->lanes[lane];
-        uint32_t slot;
         SparkStatus st = smsa_check_lane_flags(submission, lane);
-        if (st != SPARK_STATUS_OK) return st;
+        if (st) return st;
         if (lane >= submission->active_sequence_count) {
-            st = smsa_check_inactive_lane(ln);
-            if (st != SPARK_STATUS_OK) return st;
+            if (smsa_check_inactive_lane(ln)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
             continue;
         }
-        slot = ln->resident_sequence_slot;
-        if (ln->request_id == 0u || ln->request_generation == 0u ||
-            ln->step_generation == 0u || ln->sequence_id == 0u || slot >= cap ||
-            (seen_slots[slot / 64u] & (UINT64_C(1) << (slot % 64u))) != 0u) {
-            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        }
+        if (check_active_slot(ln, cap, seen_slots)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         st = smsa_check_lane_cache(submission, ln, cache_block_token_count, &identities);
-        if (st != SPARK_STATUS_OK) return st;
-        seen_slots[slot / 64u] |= UINT64_C(1) << (slot % 64u);
+        if (st) return st;
     }
     if (identities != submission->cache_block_identity_count ||
-        (identities != 0u) != (submission->cache_block_identities != 0)) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+        (identities != 0u) != (submission->cache_block_identities != 0)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     return smsa_check_row_refs(submission, require_live_rows);
 }
-
 static uint32_t last_rows_header_valid(const SparkModelServingSubmission *s, const uint32_t *last_rows) {
 	if (!s || !last_rows || s->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
-		s->descriptor_bytes != SPARK_MODEL_SERVING_SUBMISSION_BYTES)
-		return 0u;
+		s->descriptor_bytes != SPARK_MODEL_SERVING_SUBMISSION_BYTES) return 0u;
 	if (s->work_kind != SPARK_MODEL_SERVING_WORK_KIND_PREFILL && s->work_kind != SPARK_MODEL_SERVING_WORK_KIND_DECODE)
 		return 0u;
-	if (!s->active_sequence_count || s->active_sequence_count > SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT ||
-		s->lane_count < s->active_sequence_count || s->lane_count > SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT)
+	if (!in_range(s->active_sequence_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT) ||
+		!in_range(s->lane_count, s->active_sequence_count, SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT))
 		return 0u;
-	if (s->row_count < s->active_sequence_count || s->row_count > SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT)
-		return 0u;
+	if (!in_range(s->row_count, s->active_sequence_count, SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT)) return 0u;
 	return s->lanes && s->row_lane_indices && s->row_positions && s->row_sequence_ids ? 1u : 0u;
 }
-
-static SparkStatus adapter_find_last_rows(const SparkModelServingSubmission *s, uint32_t *last_rows) {
-	uint8_t seen[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
-	uint64_t last_pos[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
-	if (!last_rows_header_valid(s, last_rows)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	memset(seen, 0, sizeof(seen));
+static SparkStatus init_last_rows(const SparkModelServingSubmission *s, uint32_t *last_rows) {
 	for (uint32_t lane = 0u; lane < s->lane_count; lane++) {
 		if (s->lanes[lane].flags & ~SPARK_MODEL_SERVING_LANE_KNOWN_FLAGS) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		if (lane >= s->active_sequence_count) {
@@ -453,6 +390,19 @@ static SparkStatus adapter_find_last_rows(const SparkModelServingSubmission *s, 
 		if (!s->lanes[lane].sequence_id || !s->lanes[lane].context_token_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		last_rows[lane] = UINT32_MAX;
 	}
+	return SPARK_STATUS_OK;
+}
+static SparkStatus check_last_end(const SparkModelServingSubmission *s, const uint8_t *seen, const uint64_t *last_pos) {
+	for (uint32_t lane = 0u; lane < s->active_sequence_count; lane++)
+		if (!seen[lane] || last_pos[lane] == UINT64_MAX || last_pos[lane] + 1u != s->lanes[lane].context_token_count)
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
+static SparkStatus adapter_find_last_rows(const SparkModelServingSubmission *s, uint32_t *last_rows) {
+	uint8_t seen[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
+	uint64_t last_pos[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
+	if (!last_rows_header_valid(s, last_rows) || init_last_rows(s, last_rows)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	memset(seen, 0, sizeof(seen));
 	for (uint32_t row = 0u; row < s->row_count; row++) {
 		uint32_t lane = s->row_lane_indices[row];
 		uint64_t pos = s->row_positions[row];
@@ -465,10 +415,7 @@ static SparkStatus adapter_find_last_rows(const SparkModelServingSubmission *s, 
 		last_pos[lane] = pos;
 		last_rows[lane] = row;
 	}
-	for (uint32_t lane = 0u; lane < s->active_sequence_count; lane++)
-		if (!seen[lane] || last_pos[lane] == UINT64_MAX || last_pos[lane] + 1u != s->lanes[lane].context_token_count)
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return SPARK_STATUS_OK;
+	return check_last_end(s, seen, last_pos);
 }
 
 SparkStatus SparkModelSelectEmitRows(const SparkModelServingSubmission *submission,
@@ -501,194 +448,174 @@ SparkStatus SparkModelSelectEmitRows(const SparkModelServingSubmission *submissi
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus serving_adapter_validate_sampling(const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingSubmission *submission) {
-	const SparkRowSampling *rule;
-	uint32_t lane,stride = 0u;
-	for (lane=0u; lane<submission->lane_count; lane++) {
-		rule = &submission->lanes[lane].sampling;
-		if ( SparkSamplingRuleValid(rule) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        if ( SparkSamplingRuleNeedsDistribution(rule) != 0u && (lane >= submission->active_sequence_count ||
-            SparkModelServingWorkKindUsesRows(submission->work_kind) == 0u) )
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        if ( rule->inverse_temperature != 0.0f && (descriptor->capability_flags &
-            SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SAMPLING) == 0u )
-			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-        if ( SparkSamplingRuleTruncates(rule) != 0u && (descriptor->capability_flags &
-            SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SAMPLING_TRUNCATION) == 0u )
-			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-		if ( rule->logprobs != 0u && (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_LOGPROBS) == 0u )
-			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-		stride = rule->logprobs > stride ? rule->logprobs : stride;
+static SparkStatus check_lane_sampling(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingSubmission *s, uint32_t lane, uint32_t *stride) {
+	const SparkRowSampling *r = &s->lanes[lane].sampling;
+	if (!SparkSamplingRuleValid(r)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (SparkSamplingRuleNeedsDistribution(r) &&
+		(lane >= s->active_sequence_count || !SparkModelServingWorkKindUsesRows(s->work_kind)))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (r->inverse_temperature != 0.0f && !(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SAMPLING))
+		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if (SparkSamplingRuleTruncates(r) &&
+		!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SAMPLING_TRUNCATION))
+		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if (r->logprobs && !(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_LOGPROBS))
+		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if (r->logprobs > *stride) *stride = r->logprobs;
+	return SPARK_STATUS_OK;
+}
+static SparkStatus serving_adapter_validate_sampling(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingSubmission *s) {
+	uint32_t lane, stride = 0u, tps = s->tokens_per_sequence > 1u ? s->tokens_per_sequence : 1u;
+	for (lane = 0u; lane < s->lane_count; lane++) {
+		SparkStatus st = check_lane_sampling(d, s, lane, &stride);
+		if (st) SPARK_RETURN(st);
 	}
-    if ( stride != 0u && (uint64_t)submission->active_sequence_count * (submission->tokens_per_sequence > 1u ?
-        submission->tokens_per_sequence : 1u) * stride > SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES )
+	if (stride && (uint64_t)s->active_sequence_count * tps * stride > SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus adapter_validate_tree_rows(const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingSubmission *submission) {
+static SparkStatus adapter_validate_tree_rows(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingSubmission *s) {
 	SparkSpeculationTreeLayout layout;
-	uint32_t row;
-    if ( submission->active_sequence_count != 1u || submission->row_count == 0u ||
-        submission->row_count > SPARK_MODEL_SERVING_ADAPTER_MAX_TREE_ROW_COUNT ||
-        submission->tokens_per_sequence != submission->row_count || submission->row_parent_rows == 0 ||
-            submission->row_slots == 0 ||
-        submission->lanes[0].sequence_position > UINT32_MAX / 2u || submission->token_ids[0] !=
-            submission->lanes[0].input_token_id )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (row=0u; row<submission->row_count; row++)
-		if ( submission->row_lane_indices[row] != 0u || submission->token_ids[row] == SPARK_MODEL_SERVING_NO_TOKEN )
+	if (s->active_sequence_count != 1u || !in_range(s->row_count, 1u, SPARK_MODEL_SERVING_ADAPTER_MAX_TREE_ROW_COUNT) ||
+		s->tokens_per_sequence != s->row_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!s->row_parent_rows || !s->row_slots || s->lanes[0].sequence_position > UINT32_MAX / 2u ||
+		s->token_ids[0] != s->lanes[0].input_token_id) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for (uint32_t row = 0u; row < s->row_count; row++)
+		if (s->row_lane_indices[row] || s->token_ids[row] == SPARK_MODEL_SERVING_NO_TOKEN)
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( SparkSpeculationTreeLayoutBuild(submission->row_parent_rows,submission->token_ids,submission->row_count,
-        (uint32_t)submission->lanes[0].sequence_position, descriptor->tree_slot_grain,&layout) != SPARK_STATUS_OK ||
-        SparkSpeculationTreeLayoutMatches(&layout,submission->row_positions,submission->row_slots,
-            submission->row_count) != SPARK_STATUS_OK || submission->lanes[0].context_token_count != layout.context )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( SparkModelServingVerifyPublishLane(submission) != UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+	if (SparkSpeculationTreeLayoutBuild(s->row_parent_rows, s->token_ids, s->row_count,
+		(uint32_t)s->lanes[0].sequence_position, d->tree_slot_grain, &layout) ||
+		SparkSpeculationTreeLayoutMatches(&layout, s->row_positions, s->row_slots, s->row_count) ||
+		s->lanes[0].context_token_count != layout.context) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (SparkModelServingVerifyPublishLane(s) != UINT32_MAX) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus adapter_validate_verify_rows(const SparkModelServingSubmission *submission) {
+static SparkStatus adapter_validate_verify_rows(const SparkModelServingSubmission *s) {
 	uint32_t counts[SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT];
-	uint32_t lane,row;
-	memset(counts,0,sizeof(counts));
-	for (lane=0u; lane<submission->active_sequence_count && lane<submission->row_count; lane++)
-		if ( submission->row_lane_indices[lane] != lane ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (row=0u; row<submission->row_count; row++) {
-		lane = submission->row_lane_indices[row];
-		if ( lane >= submission->active_sequence_count || counts[lane] >= submission->tokens_per_sequence ||
-			submission->row_positions[row] != submission->lanes[lane].sequence_position + counts[lane] ||
-			(counts[lane] == 0u && submission->token_ids[row] != submission->lanes[lane].input_token_id) ||
-			submission->token_ids[row] == SPARK_MODEL_SERVING_NO_TOKEN )
+	uint32_t lane, row;
+	memset(counts, 0, sizeof(counts));
+	for (lane = 0u; lane < s->active_sequence_count && lane < s->row_count; lane++)
+		if (s->row_lane_indices[lane] != lane) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for (row = 0u; row < s->row_count; row++) {
+		lane = s->row_lane_indices[row];
+		if (lane >= s->active_sequence_count || counts[lane] >= s->tokens_per_sequence ||
+			s->row_positions[row] != s->lanes[lane].sequence_position + counts[lane])
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ((!counts[lane] && s->token_ids[row] != s->lanes[lane].input_token_id) ||
+			s->token_ids[row] == SPARK_MODEL_SERVING_NO_TOKEN) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		counts[lane]++;
 	}
-	for (lane=0u; lane<submission->active_sequence_count; lane++)
-        if ( counts[lane] == 0u || submission->lanes[lane].context_token_count !=
-            submission->lanes[lane].sequence_position + counts[lane] )
+	for (lane = 0u; lane < s->active_sequence_count; lane++)
+		if (!counts[lane] || s->lanes[lane].context_token_count != s->lanes[lane].sequence_position + counts[lane])
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (SparkModelServingVerifyPublishLane(submission) != UINT32_MAX) {
+	if (SparkModelServingVerifyPublishLane(s) != UINT32_MAX) {
 		fprintf(stderr, "serving adapter: verify submission %llu refused: lane %u publishes cache blocks, "
 			"and a verify frame's rows past the accepted ones are not part of the sequence\n",
-			(uint64_t)submission->submission_id, SparkModelServingVerifyPublishLane(submission));
+			(uint64_t)s->submission_id, SparkModelServingVerifyPublishLane(s));
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
-
-static SparkStatus adapter_validate_verify_flags(const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingSubmission *submission, uint32_t *verify_out, uint32_t *tree_out) {
-	const uint32_t verify = (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u ? 1u : 0u;
-	const uint32_t tree = (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ? 1u : 0u;
+static SparkStatus adapter_validate_verify_flags(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingSubmission *s, uint32_t *verify_out, uint32_t *tree_out) {
+	const uint32_t verify = (s->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u;
+	const uint32_t tree = (s->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u;
 	*verify_out = verify;
 	*tree_out = tree;
-	if ( verify != 0u && submission->work_kind != SPARK_MODEL_SERVING_WORK_KIND_DECODE )
+	if (verify && s->work_kind != SPARK_MODEL_SERVING_WORK_KIND_DECODE) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (verify && (!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) ||
+		s->tokens_per_sequence > d->max_speculative_token_count + 1u)) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if (verify && s->row_count > d->max_verify_row_count) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ((tree && !verify) || tree != (s->row_parent_rows != 0) || tree != (s->row_slots != 0))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( verify != 0u && ((descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) ==
-        0u || submission->tokens_per_sequence > descriptor->max_speculative_token_count + 1u) )
+	if (tree && !(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY))
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	if ( verify != 0u && submission->row_count > descriptor->max_verify_row_count )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    if ( (tree != 0u && verify == 0u) || (tree != 0u) != (submission->row_parent_rows != 0) || (tree != 0u) !=
-        (submission->row_slots != 0) )
+	return SPARK_STATUS_OK;
+}
+static SparkStatus check_io_pairs(const SparkModelServingSubmission *s) {
+	if ((s->hidden_input_address != 0) != (s->hidden_input_bytes != 0u) ||
+		(s->boundary_sideband_input_address != 0) != (s->boundary_sideband_input_bytes != 0u))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( tree != 0u && (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY) == 0u )
+	if ((s->hidden_output_address != 0) != (s->hidden_output_bytes != 0u) ||
+		(s->boundary_sideband_output_address != 0) != (s->boundary_sideband_output_bytes != 0u))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
+static SparkStatus sub_tokens_and_io(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingSubmission *s, uint32_t verify) {
+	uint32_t out_cap = verify ? SparkModelServingAdapterCompletionTokenCapacity(d) : d->max_output_token_count;
+	uint32_t max_tps = verify ? SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
+		: SPARK_MODEL_SERVING_ADAPTER_MAX_TOKENS_PER_SEQUENCE;
+	uint32_t total_out = 0u;
+	if (!SparkModelServingWorkKindUsesRows(s->work_kind)) {
+		if (s->tokens_per_sequence) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		return check_io_pairs(s);
+	}
+	if (!in_range(s->tokens_per_sequence, 1u, max_tps)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (s->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && s->tokens_per_sequence != 1u)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!verify && s->tokens_per_sequence > 1u &&
+		!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN))
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	return(SPARK_STATUS_OK);
+	total_out = s->active_sequence_count <= UINT32_MAX / s->tokens_per_sequence
+		? s->active_sequence_count * s->tokens_per_sequence : UINT32_MAX;
+	if (total_out > out_cap) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	return check_io_pairs(s);
 }
-
-static SparkStatus sub_tokens_and_io(const SparkModelServingAdapterDescriptor *desc,
-    const SparkModelServingSubmission *sub, uint32_t verify) {
-    uint32_t uses_rows = SparkModelServingWorkKindUsesRows(sub->work_kind);
-    uint32_t total_out = 0u;
-    uint32_t out_cap = verify != 0u
-        ? SparkModelServingAdapterCompletionTokenCapacity(desc)
-        : desc->max_output_token_count;
-    if (uses_rows == 0u) {
-        if (sub->tokens_per_sequence != 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    } else {
-        uint32_t max_tps = verify != 0u
-            ? SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
-            : SPARK_MODEL_SERVING_ADAPTER_MAX_TOKENS_PER_SEQUENCE;
-        if (sub->tokens_per_sequence == 0u || sub->tokens_per_sequence > max_tps) {
-            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        }
-        if (sub->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && sub->tokens_per_sequence != 1u) {
-            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        }
-        if (verify == 0u && sub->tokens_per_sequence > 1u && (desc->capability_flags &
-             SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN) == 0u) {
-            SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-        }
-    }
-    if (sub->tokens_per_sequence != 0u) {
-        total_out = sub->active_sequence_count <= UINT32_MAX / sub->tokens_per_sequence
-            ? sub->active_sequence_count * sub->tokens_per_sequence : UINT32_MAX;
-    }
-    if (total_out > out_cap) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    if ((sub->hidden_input_address != 0) != (sub->hidden_input_bytes != 0u) ||
-        (sub->boundary_sideband_input_address != 0) != (sub->boundary_sideband_input_bytes != 0u) ||
-        (sub->hidden_output_address != 0) != (sub->hidden_output_bytes != 0u) ||
-        (sub->boundary_sideband_output_address != 0) != (sub->boundary_sideband_output_bytes != 0u)) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    return SPARK_STATUS_OK;
-}
-
 static SparkStatus validate_submission_header(const SparkModelServingAdapterDescriptor *d,
 	const SparkModelServingSubmission *s) {
 	if (!s) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if (s->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
-		s->descriptor_bytes != SPARK_MODEL_SERVING_SUBMISSION_BYTES)
-		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+		s->descriptor_bytes != SPARK_MODEL_SERVING_SUBMISSION_BYTES) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
 	if ((s->flags & ~SPARK_MODEL_SERVING_SUBMISSION_KNOWN_FLAGS) || !s->submission_id ||
-		!s->control_generation || !s->transaction_id)
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		!s->control_generation || !s->transaction_id) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if (!s->dispatch_generation || !s->request_generation || !s->step_generation)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (s->work_kind < SPARK_MODEL_SERVING_WORK_KIND_PREFILL ||
-		s->work_kind > SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH)
+	if (!in_range(s->work_kind, SPARK_MODEL_SERVING_WORK_KIND_PREFILL, SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (!s->lane_count || s->lane_count > d->max_active_sequence_count || !s->active_sequence_count ||
-		s->active_sequence_count > s->lane_count || !s->lanes)
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!in_range(s->lane_count, 1u, d->max_active_sequence_count) ||
+		!in_range(s->active_sequence_count, 1u, s->lane_count) || !s->lanes) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if (s->work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH &&
 		!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CACHE_PUBLISH))
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	return SPARK_STATUS_OK;
 }
-
+static SparkStatus check_no_rows(const SparkModelServingSubmission *s) {
+	if (s->row_count || s->token_count || s->new_token_count || s->hidden_input_address)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (s->boundary_sideband_input_address || s->hidden_output_address || s->boundary_sideband_output_address)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
+static SparkStatus check_row_arrays(const SparkModelServingAdapterDescriptor *d, const SparkModelServingSubmission *s) {
+	if (!s->row_count || s->token_count != s->row_count || s->new_token_count != s->row_count ||
+		s->token_count > d->max_input_row_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!s->token_ids || !s->row_lane_indices || !s->row_positions || !s->row_sequence_ids)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
 static SparkStatus adapter_validate_submission_shape(const SparkModelServingAdapterDescriptor *d,
 	const SparkModelServingSubmission *s) {
 	uint32_t verify, tree;
-	SparkStatus status = validate_submission_header(d, s);
-	if (status == SPARK_STATUS_OK) status = adapter_validate_verify_flags(d, s, &verify, &tree);
-	if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+	SparkStatus st = validate_submission_header(d, s);
+	if (!st) st = adapter_validate_verify_flags(d, s, &verify, &tree);
+	if (st) SPARK_RETURN(st);
 	if (s->model_extension_bytes > SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES ||
 		(s->model_extension_bytes != 0u) != (s->model_extension != 0) ||
-		(s->model_extension_bytes != 0u) != (s->model_extension_kind != 0u))
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = serving_adapter_validate_sampling(d, s);
-	if (status == SPARK_STATUS_OK) status = sub_tokens_and_io(d, s, verify);
-	if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+		(s->model_extension_bytes != 0u) != (s->model_extension_kind != 0u)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	st = serving_adapter_validate_sampling(d, s);
+	if (!st) st = sub_tokens_and_io(d, s, verify);
+	if (st) SPARK_RETURN(st);
 	if (!SparkModelServingWorkKindUsesRows(s->work_kind)) {
-		if (s->row_count || s->token_count || s->new_token_count || s->hidden_input_address)
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		if (s->boundary_sideband_input_address || s->hidden_output_address || s->boundary_sideband_output_address)
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if (check_no_rows(s)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		return serving_adapter_validate_rows(s, 0u, d->max_resident_sequence_count, d->cache_block_token_count);
 	}
-	if (!s->row_count || s->token_count != s->row_count || s->new_token_count != s->row_count ||
-		s->token_count > d->max_input_row_count)
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (!s->token_ids || !s->row_lane_indices || !s->row_positions || !s->row_sequence_ids)
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (verify) {
-		status = tree ? adapter_validate_tree_rows(d, s) : adapter_validate_verify_rows(s);
-		if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
-	}
+	if (check_row_arrays(d, s)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (verify) st = tree ? adapter_validate_tree_rows(d, s) : adapter_validate_verify_rows(s);
+	if (st) SPARK_RETURN(st);
 	return serving_adapter_validate_rows(s, 1u, d->max_resident_sequence_count, d->cache_block_token_count);
 }
 
@@ -729,173 +656,163 @@ SparkStatus SparkModelRuntimeSubmissionPrevalidated(
 	return(adapter_validate_runtime_capacity(runtime_limits,submission));
 }
 
-SparkStatus SparkModelServingAdapterPrepareSubmission(const SparkModelServingAdapterInterface *adapter_interface,
+SparkStatus SparkModelServingAdapterPrepareSubmission(const SparkModelServingAdapterInterface *ai,
 	void *adapter_state, const SparkModelServingSubmission *submission) {
 	SparkStatus status;
-    if ( adapter_interface == 0 || adapter_interface->descriptor == 0 || adapter_interface->validate_submission == 0 ||
-        adapter_state == 0 || submission == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = adapter_interface->validate_submission(adapter_state,submission);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	if ( adapter_interface->prefetch == 0 ) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-	return(adapter_interface->prefetch(adapter_state,submission,1u));
+	if (!ai || !ai->descriptor || !ai->validate_submission) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!adapter_state || !submission) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	status = ai->validate_submission(adapter_state, submission);
+	if (status) SPARK_RETURN(status);
+	if (!ai->prefetch) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+	return ai->prefetch(adapter_state, submission, 1u);
 }
-
-SparkStatus SparkModelServingAdapterResolvePrefetch(const SparkModelServingAdapterInterface *adapter_interface,
+SparkStatus SparkModelServingAdapterResolvePrefetch(const SparkModelServingAdapterInterface *ai,
 	void *adapter_state, const SparkModelServingSubmission *submission, uint32_t resolution) {
 	SparkStatus status;
-	if ( adapter_interface == 0 || adapter_interface->descriptor == 0 || adapter_state == 0 || submission == 0 ||
-		(resolution != SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_COMMIT &&
-		 resolution != SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( adapter_interface->resolve_prefetch == 0 ) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-	status = adapter_interface->resolve_prefetch(adapter_state,submission, resolution);
-	if ( status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if (!ai || !ai->descriptor || !adapter_state || !submission) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (resolution != SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_COMMIT &&
+		resolution != SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!ai->resolve_prefetch) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+	status = ai->resolve_prefetch(adapter_state, submission, resolution);
+	if (status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	SPARK_RETURN(status);
 }
-
-SparkStatus SparkModelDriverCacheLanes(const SparkModelServingSubmission *submission,
-	SparkModelDriverCacheLane *cache_lanes, uint32_t cache_lane_capacity, uint32_t *cache_lane_count_out) {
-	SparkModelDriverCacheLane *destination;
-	const SparkModelServingLane *source;
-	uint32_t lane;
-	if ( cache_lane_count_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	*cache_lane_count_out = 0u;
-	if ( submission == 0 || cache_lanes == 0 || submission->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
-		submission->descriptor_bytes != SPARK_MODEL_SERVING_SUBMISSION_BYTES || submission->active_sequence_count == 0u ||
-		submission->active_sequence_count > cache_lane_capacity || submission->lanes == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (lane=0u; lane<submission->active_sequence_count; lane++) {
-		source = &submission->lanes[lane];
-		destination = &cache_lanes[lane];
-		memset(destination,0,sizeof(*destination));
-		destination->sequence_id = source->sequence_id;
-		destination->sequence_position = source->sequence_position;
-		destination->request_generation = source->request_generation;
-		destination->step_generation = source->step_generation;
-		destination->resident_sequence_slot = source->resident_sequence_slot;
-		destination->context_token_count = source->context_token_count;
-		if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
-			destination->flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE;
-		else {
-			destination->prefix_token_count = source->cache_prefix_token_count;
-			destination->publish_token_count = source->cache_publish_token_count;
-			memcpy(&destination->prefix_identity,&source->cache_prefix_identity,sizeof(destination->prefix_identity));
-			memcpy(&destination->publish_identity,&source->cache_publish_identity,sizeof(destination->publish_identity));
-			destination->block_identity_count = source->cache_block_identity_count;
-			destination->block_identities = source->cache_block_identity_count != 0u ?
-                (const SparkModelDriverCacheIdentity *)(const void *)(submission->cache_block_identities +
-                    source->cache_block_identity_first) : 0;
-			if ( (source->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX) != 0u )
-				destination->flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
-			if ( (source->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u )
-				destination->flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
-			if ( (source->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS) != 0u )
-				destination->flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS;
-			if ( (source->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED) != 0u )
-				destination->flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STAGED;
-			if ( (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u )
-				destination->flags |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY;
-		}
-		if ( SparkModelDriverCacheLaneIsValid(destination) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+static void fill_cache_lane(const SparkModelServingSubmission *s, const SparkModelServingLane *src,
+	SparkModelDriverCacheLane *dst) {
+	uint32_t f = 0u;
+	memset(dst, 0, sizeof(*dst));
+	dst->sequence_id = src->sequence_id;
+	dst->sequence_position = src->sequence_position;
+	dst->request_generation = src->request_generation;
+	dst->step_generation = src->step_generation;
+	dst->resident_sequence_slot = src->resident_sequence_slot;
+	dst->context_token_count = src->context_token_count;
+	if (s->work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE) {
+		dst->flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE;
+		return;
 	}
-	*cache_lane_count_out = submission->active_sequence_count;
-	return(SPARK_STATUS_OK);
+	dst->prefix_token_count = src->cache_prefix_token_count;
+	dst->publish_token_count = src->cache_publish_token_count;
+	memcpy(&dst->prefix_identity, &src->cache_prefix_identity, sizeof(dst->prefix_identity));
+	memcpy(&dst->publish_identity, &src->cache_publish_identity, sizeof(dst->publish_identity));
+	dst->block_identity_count = src->cache_block_identity_count;
+	dst->block_identities = src->cache_block_identity_count ? (const SparkModelDriverCacheIdentity *)
+		(const void *)(s->cache_block_identities + src->cache_block_identity_first) : 0;
+	if (src->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX) f |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
+	if (src->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) f |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
+	if (src->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS) f |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS;
+	if (src->flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED) f |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STAGED;
+	if (s->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) f |= SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY;
+	dst->flags = f;
 }
-
-static SparkStatus adapter_validate_completion_shape(const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingCompletion *completion) {
-	uint32_t has_tokens,has_extension;
-	if ( completion == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( completion->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION || completion->descriptor_bytes !=
-        SPARK_MODEL_SERVING_COMPLETION_BYTES )
-		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    if ( completion->submission_id == 0u || completion->control_generation == 0u || completion->transaction_id == 0u ||
-        completion->dispatch_generation == 0u || completion->request_generation == 0u || completion->step_generation ==
-        0u || completion->status > SPARK_STATUS_MAXIMUM || (completion->completion_flags &
-        ~SPARK_MODEL_SERVING_COMPLETION_KNOWN_FLAGS) != 0u ||
-        completion->token_count > SparkModelServingAdapterCompletionTokenCapacity(descriptor) ||
-        completion->tokens_per_sequence > SparkModelServingAdapterTokensPerSequenceLimit(descriptor) ||
-        completion->model_extension_bytes > SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	has_tokens = (completion->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) != 0u;
-	has_extension = (completion->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_MODEL_EXTENSION) != 0u;
-    if ( has_tokens != (completion->token_count != 0u) || has_tokens != (completion->tokens_per_sequence != 0u) ||
-        (completion->tokens_per_sequence != 0u && completion->token_count % completion->tokens_per_sequence != 0u) ||
-        has_extension != (completion->model_extension_bytes != 0u) || (completion->model_extension_bytes == 0u &&
-        completion->model_extension_kind != 0u) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( completion->logprob_stride > SPARK_SAMPLING_MAX_LOGPROBS ||
-        completion->logprob_entry_count > SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES ||
-		completion->logprob_entry_count != completion->token_count * completion->logprob_stride ||
-        (completion->logprob_stride != 0u && (descriptor->capability_flags &
-            SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_LOGPROBS) == 0u) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( completion->status != SPARK_STATUS_OK && (completion->completion_flags != 0u ||
-        completion->accepted_token_count != 0u || completion->logprob_stride != 0u) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SPARK_STATUS_OK);
+SparkStatus SparkModelDriverCacheLanes(const SparkModelServingSubmission *s,
+	SparkModelDriverCacheLane *cache_lanes, uint32_t cache_lane_capacity, uint32_t *cache_lane_count_out) {
+	if (!cache_lane_count_out) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	*cache_lane_count_out = 0u;
+	if (!s || !cache_lanes || !s->lanes) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (s->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
+		s->descriptor_bytes != SPARK_MODEL_SERVING_SUBMISSION_BYTES ||
+		!in_range(s->active_sequence_count, 1u, cache_lane_capacity)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for (uint32_t lane = 0u; lane < s->active_sequence_count; lane++) {
+		fill_cache_lane(s, &s->lanes[lane], &cache_lanes[lane]);
+		if (!SparkModelDriverCacheLaneIsValid(&cache_lanes[lane])) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	*cache_lane_count_out = s->active_sequence_count;
+	return SPARK_STATUS_OK;
 }
-
+static SparkStatus check_completion_hdr(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingCompletion *c) {
+	if (!c) return SPARK_STATUS_INVALID_ARGUMENT;
+	if (c->abi_version != SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION ||
+		c->descriptor_bytes != SPARK_MODEL_SERVING_COMPLETION_BYTES) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+	if (!c->submission_id || !c->control_generation || !c->transaction_id) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!c->dispatch_generation || !c->request_generation || !c->step_generation)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (c->status > SPARK_STATUS_MAXIMUM || (c->completion_flags & ~SPARK_MODEL_SERVING_COMPLETION_KNOWN_FLAGS))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (c->token_count > SparkModelServingAdapterCompletionTokenCapacity(d) ||
+		c->tokens_per_sequence > SparkModelServingAdapterTokensPerSequenceLimit(d) ||
+		c->model_extension_bytes > SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
+static SparkStatus adapter_validate_completion_shape(const SparkModelServingAdapterDescriptor *d,
+	const SparkModelServingCompletion *c) {
+	uint32_t has_tok, has_ext;
+	SparkStatus st = check_completion_hdr(d, c);
+	if (st) SPARK_RETURN(st);
+	has_tok = (c->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) != 0u;
+	has_ext = (c->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_MODEL_EXTENSION) != 0u;
+	if (has_tok != (c->token_count != 0u) || has_tok != (c->tokens_per_sequence != 0u) ||
+		(c->tokens_per_sequence && c->token_count % c->tokens_per_sequence)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (has_ext != (c->model_extension_bytes != 0u) || (!c->model_extension_bytes && c->model_extension_kind))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (c->logprob_stride > SPARK_SAMPLING_MAX_LOGPROBS ||
+		c->logprob_entry_count > SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES ||
+		c->logprob_entry_count != c->token_count * c->logprob_stride) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (c->logprob_stride && !(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_LOGPROBS))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (c->status && (c->completion_flags || c->accepted_token_count || c->logprob_stride))
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
 SparkStatus SparkServingAdapterValidateCompletion(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingCompletion *completion) {
 	SparkStatus status = SparkServingAdapterValidateDescriptor(descriptor);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(adapter_validate_completion_shape(descriptor,completion));
+	if (status) SPARK_RETURN(status);
+	return adapter_validate_completion_shape(descriptor, completion);
 }
-
 static SparkStatus adapter_validate_residency_shape(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion) {
-	SparkStatus status = adapter_validate_completion_shape(descriptor,completion);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	if ( expected_residency == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    return(memcmp(expected_residency,&completion->residency,
-        sizeof(*expected_residency)) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR);
+	SparkStatus status = adapter_validate_completion_shape(descriptor, completion);
+	if (status) SPARK_RETURN(status);
+	if (!expected_residency) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return !memcmp(expected_residency, &completion->residency, sizeof(*expected_residency))
+		? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
 }
-
 SparkStatus SparkModelValidateCompletionResidency(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion) {
 	SparkStatus status = SparkServingAdapterValidateDescriptor(descriptor);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(adapter_validate_residency_shape(descriptor,expected_residency,completion));
+	if (status) SPARK_RETURN(status);
+	return adapter_validate_residency_shape(descriptor, expected_residency, completion);
 }
-
+static SparkStatus check_stage_tokens(const SparkModelServingAdapterDescriptor *d, uint32_t stage_index,
+	uint32_t active_seq, uint32_t tps, const SparkModelServingCompletion *c) {
+	uint32_t final_stage = d->stage_count - 1u;
+	uint32_t has_tok = (c->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) != 0u;
+	uint32_t parallel = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) != 0u;
+	uint32_t hybrid = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u;
+	if (stage_index != final_stage && (!parallel || (hybrid && stage_index < d->stage_count - d->parallel_group_size)))
+		return !has_tok && !c->tokens_per_sequence ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
+	if (stage_index != final_stage && !has_tok && !c->tokens_per_sequence) return SPARK_STATUS_OK;
+	if (!has_tok || !in_range(c->tokens_per_sequence, 1u, tps + d->max_speculative_token_count))
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if (active_seq <= UINT32_MAX / c->tokens_per_sequence && c->token_count == active_seq * c->tokens_per_sequence)
+		return SPARK_STATUS_OK;
+	SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+}
 static SparkStatus validate_stage_completion_shape(
-	const SparkModelServingAdapterDescriptor *descriptor, uint32_t stage_index,
+	const SparkModelServingAdapterDescriptor *d, uint32_t stage_index,
 	uint32_t work_kind, uint32_t active_sequence_count,
 	uint32_t tokens_per_sequence, const SparkModelDriverResidencyToken *expected_residency,
-	const SparkModelServingCompletion *completion) {
-	SparkStatus status;
-	uint32_t final_stage,has_tokens,parallel,hybrid;
-	status = adapter_validate_residency_shape(descriptor,expected_residency,completion);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-    if ( stage_index >= descriptor->stage_count || work_kind < SPARK_MODEL_SERVING_WORK_KIND_PREFILL ||
-        work_kind > SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH || active_sequence_count == 0u ||
-        active_sequence_count > descriptor->max_active_sequence_count ||
-        tokens_per_sequence > SparkModelServingAdapterTokensPerSequenceLimit(descriptor) ||
-        (SparkModelServingWorkKindUsesRows(work_kind) != 0u && tokens_per_sequence == 0u) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH &&
-		(descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CACHE_PUBLISH) == 0u )
+	const SparkModelServingCompletion *c) {
+	SparkStatus st = adapter_validate_residency_shape(d, expected_residency, c);
+	if (st) SPARK_RETURN(st);
+	if (stage_index >= d->stage_count ||
+		!in_range(work_kind, SPARK_MODEL_SERVING_WORK_KIND_PREFILL, SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH) ||
+		!in_range(active_sequence_count, 1u, d->max_active_sequence_count)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (tokens_per_sequence > SparkModelServingAdapterTokensPerSequenceLimit(d) ||
+		(SparkModelServingWorkKindUsesRows(work_kind) && !tokens_per_sequence)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH &&
+		!(d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CACHE_PUBLISH))
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	has_tokens = (completion->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) != 0u;
-	if ( completion->status != SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
-	if ( SparkModelServingWorkKindUsesRows(work_kind) == 0u )
-        return(has_tokens == 0u && tokens_per_sequence == 0u && completion->accepted_token_count == 0u &&
-            completion->tokens_per_sequence == 0u ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR);
-	final_stage = descriptor->stage_count - 1u;
-	parallel = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) != 0u ? 1u : 0u;
-	hybrid = (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u ? 1u : 0u;
-	if ( stage_index != final_stage && (parallel == 0u ||
-		(hybrid != 0u && stage_index < descriptor->stage_count - descriptor->parallel_group_size)) )
-		return(has_tokens == 0u && completion->tokens_per_sequence == 0u ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR);
-	if ( stage_index != final_stage && has_tokens == 0u && completion->tokens_per_sequence == 0u ) return(SPARK_STATUS_OK);
-	if ( has_tokens != 0u && completion->tokens_per_sequence >= 1u &&
-		completion->tokens_per_sequence <= tokens_per_sequence + descriptor->max_speculative_token_count &&
-		active_sequence_count <= UINT32_MAX / completion->tokens_per_sequence &&
-		completion->token_count == active_sequence_count * completion->tokens_per_sequence )
-		return(SPARK_STATUS_OK);
-	SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if (c->status) return SPARK_STATUS_OK;
+	if (!SparkModelServingWorkKindUsesRows(work_kind)) {
+		uint32_t has_tok = (c->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) != 0u;
+		return !has_tok && !tokens_per_sequence && !c->accepted_token_count && !c->tokens_per_sequence
+			? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
+	}
+	return check_stage_tokens(d, stage_index, active_sequence_count, tokens_per_sequence, c);
 }
 
 SparkStatus SparkModelServingAdapterValidateStageCompletion(const SparkModelServingAdapterDescriptor *descriptor,
