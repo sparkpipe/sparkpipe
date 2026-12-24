@@ -1,0 +1,2 @@
++1422
+Add coalesced 128-bit 8x-grid 40-reg (100% SM120 occupancy, 48 warps/SM, 0 spills) RDA recurrence kernel raon1_rda_fast in skl2/kernels/raon1_fast.skl2 (replacing stride-256B uncoalesced 128-reg raon1_rda_recur_256 on non-tree paths in model-families/raon1/source/raon1_fast_helpers.h + raon1_stage.h).

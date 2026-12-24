@@ -111,3 +111,20 @@ static inline SparkStatus Raon1MoeSingle(
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
+
+typedef struct Raon1RdaDesc {
+	float *state_pool;
+	const uint16_t *qkv_buf, *decay_buf, *bw_buf;
+	const float *a_log, *dt_bias;
+	uint16_t *out_bf16;
+	const uint32_t *rec_idx, *seq_of_row, *seq_row_begin, *seq_row_indices, *row_count;
+	uint32_t sequences, heads, commit, pad;
+} Raon1RdaDesc;
+
+static inline SparkGpuError Raon1RdaLaunch(
+	const Raon1RdaDesc *d, SparkGpuStream stream)
+{
+	const SparkGpuArg a[1] = { SparkGpuArgBuf(d, 112u, 8u) };
+	return Raon1Skl2LaunchArgs((uint32_t)RAON1SKL2_raon1_rda_fast,
+		d->heads, d->sequences, 8u, 128u, 1u, 0u, stream, a, 1u);
+}
