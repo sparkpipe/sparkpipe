@@ -515,6 +515,42 @@ static inline SparkStatus QwenDecodeDirect(const QwenAttnCtx *a, uint32_t gi)
 	return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus QwenDecodeB1Dyn(const QwenAttnCtx *a, uint32_t gi, uint32_t splits)
+{
+	QwenHybridState *st = a->state;
+	const QwenHybridConfig *c = a->cfg;
+	const SparkStageRunnerStep *step = a->step;
+	const QwenKvSkDesc sd = {
+		st->attn_query, st->attn_local, step->sequence_of_row, step->context_length,
+		step->positions, st->send, st->merged, 1.0f / sqrtf((float)c->head_dim),
+		c->heads, c->kv_heads, a->qkv_w >> 3u, splits, 0u
+	};
+	const QwenRedW1Desc rd = {
+		(const float *)st->send, st->attn_local, step->sequence_of_row, step->context_length,
+		step->positions, st->merged, 1u, c->heads, a->qkv_w >> 3u, splits
+	};
+	if ( QwenKvSkRun(&a->view, &sd, gi, a->stream) != SPARK_GPU_SUCCESS ||
+		QwenRedW1Run(&rd, a->stream) != SPARK_GPU_SUCCESS )
+	{
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	}
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus QwenDecodeB1Try(const QwenAttnCtx *a, uint32_t gi, bool *split_done)
+{
+	const QwenHybridConfig *c = a->cfg;
+	const uint64_t per_sp = (uint64_t)c->heads * (c->head_dim + 4u);
+	const uint32_t max_sp = per_sp != 0u ? (uint32_t)(a->state->split_gqa_floats / per_sp) : 0u;
+	const uint32_t sp = max_sp > 64u ? 64u : max_sp;
+	if ( a->rows != 1u || a->step->tree != 0u || gi >= 2u || sp < 16u )
+	{
+		return SPARK_STATUS_OK;
+	}
+	*split_done = true;
+	return QwenDecodeB1Dyn(a, gi, sp);
+}
+
 static inline SparkStatus QwenDecodeFast(const QwenAttnCtx *a, bool *split_done)
 {
 	const QwenHybridConfig *c = a->cfg;
@@ -524,6 +560,11 @@ static inline SparkStatus QwenDecodeFast(const QwenAttnCtx *a, bool *split_done)
 		return SPARK_STATUS_OK;
 	}
 	const uint32_t gi = a->group <= 4u ? 0u : (a->group <= 6u ? 1u : 2u);
+	SparkStatus b1_st = QwenDecodeB1Try(a, gi, split_done);
+	if ( *split_done || b1_st != SPARK_STATUS_OK )
+	{
+		return b1_st;
+	}
 	const uint64_t denom = (uint64_t)QH_GQA_MAX_SPLITS * c->heads * (c->head_dim + 4u);
 	const uint32_t cr = (uint32_t)(a->state->split_gqa_floats / denom);
 	const bool small_seq = a->step->commit == 0u && a->step->sequences < QH_VERIFY_INVARIANT_SEQS;
