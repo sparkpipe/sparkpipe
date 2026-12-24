@@ -44,20 +44,20 @@ macro fp8_b1_chunk(w_row, sc_row, act_p, c, acc) {
             ureg u32 chunks = in_dim >> 5;
             reg u64 w_row = ptr_add(weight, col, chunks << 4);
             reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride);
-            for (reg u32 c = c0; c < chunks; c += step) {
+            pipeline(2) for (reg u32 c = c0; c < chunks; c += step) {
                 moe_nvfp_chunk(w_row, sc_row, act, c, acc);
             }
         } else if constexpr (FMT == 1) {
             ureg u32 chunks = in_dim >> 4;
             reg u64 w_row = ptr_add(weight, col, chunks << 4);
             reg u64 sc_row = ptr_add(scale_data, col, sc_row_stride << 2);
-            for (reg u32 c = c0; c < chunks; c += step) {
+            pipeline(2) for (reg u32 c = c0; c < chunks; c += step) {
                 fp8_b1_chunk(w_row, sc_row, act, c, acc);
             }
         } else {
             ureg u32 chunks = in_dim >> 3;
             reg u64 w_row = ptr_add(weight, col, chunks << 4);
-            for (reg u32 c = c0; c < chunks; c += step) {
+            pipeline(2) for (reg u32 c = c0; c < chunks; c += step) {
                 bf16_dot8_acc(acc, ldg128_stream(ptr_add(w_row, c, 16)), ldg128_persist(ptr_add(act, c, 16)));
             }
         }

@@ -1,0 +1,2 @@
++175
+RTX 5090 wave 19: pipeline(2) software-pipelined weight loads across all 9 hot B=1 decode kernels (std_linear_{bf16,fp8,nvfp}_{b1,sk4}, moe_dn_nvfp, raon1_dn_mxfp, ink2_dn_{nvfp,mxfp}) at <=40 regs and 0 spills (100% SM120 occupancy across all 15 models).

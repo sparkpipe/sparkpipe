@@ -222,7 +222,7 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
             moe_nvfp_chunk(wr_, sr_, ap_, lane_id(), part_);
         }
     } else {
-        for (reg u32 c_ = lane_id(); c_ < ch_; c_ += 32) {
+        pipeline(2) for (reg u32 c_ = lane_id(); c_ < ch_; c_ += 32) {
             moe_nvfp_chunk(wr_, sr_, ap_, c_, part_);
         }
     }
