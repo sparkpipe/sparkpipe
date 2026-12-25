@@ -203,8 +203,7 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP * 2u];
+        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (ent == 0) break;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
@@ -221,8 +220,7 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
 }
 
 static int32_t SaCmdDefaults(const char *root) {
-    size_t checked = 0u;
-    size_t fails = 0u;
+    size_t checked = 0u, fails = 0u;
     SaWalkDefaults(root, "", &checked, &fails);
     if (fails > 0u) {
         printf("FAIL defaults: %zu violations across %zu files\n", fails, checked);
@@ -262,34 +260,40 @@ static size_t sa_norm_ident(const char *s, size_t len, size_t i, char *norm, siz
     return i;
 }
 
+static size_t SaSkipLit(const char *s, size_t len, size_t i, char q) {
+    for (i += 1u; i < len && s[i] != q; ++i)
+        if (s[i] == '\\' && i + 1u < len) i += 1u;
+    return i < len ? i + 1u : i;
+}
+
+static size_t SaNormStep(const char *s, size_t len, size_t i, char *norm, size_t *nlen) {
+    uint8_t c = (uint8_t)s[i];
+    if (isalpha(c) || c == '_') return sa_norm_ident(s, len, i, norm, nlen);
+    if (isdigit(c)) {
+        while (i < len && (isalnum((uint8_t)s[i]) || s[i] == '.')) i += 1u;
+        if (*nlen + 1u < 2048u) norm[(*nlen)++] = 'N';
+        return i;
+    }
+    if (c == '"' || c == '\'') {
+        if (*nlen + 1u < 2048u) norm[(*nlen)++] = 'S';
+        return SaSkipLit(s, len, i, (char)c);
+    }
+    if (*nlen + 1u < 2048u) norm[(*nlen)++] = (char)c;
+    return i + 1u;
+}
+
 static SaNormLine SaNormalizeCodeLine(const char *s, size_t len) {
     static const char *const TRIVIAL[] = { "{", "}", "} ;", "else", "break ;", "return ;" };
     char norm[2048];
-    size_t nlen = 0u;
-    size_t i = 0u;
+    size_t nlen = 0u, i = 0u;
     SaNormLine res;
     while (i < len) {
-        uint8_t c = (uint8_t)s[i];
-        if (isspace(c)) {
+        if (isspace((uint8_t)s[i])) {
             i += 1u;
             continue;
         }
         if (nlen > 0u && nlen + 2u < sizeof(norm)) norm[nlen++] = ' ';
-        if (isalpha(c) || c == '_') {
-            i = sa_norm_ident(s, len, i, norm, &nlen);
-        } else if (isdigit(c)) {
-            while (i < len && (isalnum((uint8_t)s[i]) || s[i] == '.')) i += 1u;
-            if (nlen + 1u < sizeof(norm)) norm[nlen++] = 'N';
-        } else if (c == '"' || c == '\'') {
-            char q = (char)c;
-            i += 1u;
-            while (i < len && s[i] != q) i += (s[i] == '\\' && i + 1u < len) ? 2u : 1u;
-            if (i < len) i += 1u;
-            if (nlen + 1u < sizeof(norm)) norm[nlen++] = 'S';
-        } else {
-            if (nlen + 1u < sizeof(norm)) norm[nlen++] = (char)c;
-            i += 1u;
-        }
+        i = SaNormStep(s, len, i, norm, &nlen);
     }
     norm[nlen] = '\0';
     res.hash = SaFnv1a(norm, nlen);
@@ -302,20 +306,14 @@ static SaNormLine SaNormalizeCodeLine(const char *s, size_t len) {
 static void SaExtractFuncsFromFile(
     const char *rel, const char *full, SaFunc **funcs, size_t *fn_count, size_t *fn_cap) {
     SaBuf buf;
-    SaExtractState st;
     char *stripped;
     size_t pos = 0u;
     if (!SaReadFile(full, &buf)) return;
     stripped = sa_alloc_strip_buf(&buf, &pos);
     sa_free_buf(buf.data);
     if (stripped == 0) return;
-    memset(&st, 0, sizeof(st));
-    st.rel = rel;
-    st.funcs = funcs;
-    st.fn_count = fn_count;
-    st.fn_cap = fn_cap;
-    st.stripped = stripped;
-    st.pos = pos;
+    SaExtractState st = { .rel = rel, .funcs = funcs, .fn_count = fn_count,
+        .fn_cap = fn_cap, .stripped = stripped, .pos = pos };
     sa_scan_lines(&st);
     sa_free_buf(st.body);
     sa_free_buf(stripped);
@@ -330,8 +328,7 @@ static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, siz
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP * 2u];
+        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (ent == 0) break;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
@@ -470,8 +467,7 @@ static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fai
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP * 2u];
+        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (ent == 0) break;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
@@ -530,10 +526,9 @@ static void sa_purity_header_line(
         return;
     }
     st->body_lines += 1u;
-    if (st->cpp_depth == 1u && st->body_lines == 1u &&
-        ((tl == strlen("extern \"C\" {") && memcmp(t, "extern \"C\" {", tl) == 0) || (tl == 1u && t[0] == '}')))
-        st->valid_extern = true;
-    else st->valid_extern = false;
+    bool is_ext = (tl == strlen("extern \"C\" {") && memcmp(t, "extern \"C\" {", tl) == 0) ||
+        (tl == 1u && t[0] == '}');
+    st->valid_extern = st->cpp_depth == 1u && st->body_lines == 1u && is_ext;
 }
 
 static void SaCheckPurityHeader(const char *full_path, const char *rel, size_t *headers_checked, size_t *fails) {
@@ -569,8 +564,7 @@ static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *h
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP * 2u];
+        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (ent == 0) break;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
@@ -630,9 +624,7 @@ static void SaCheckPurityMakefile(const char *root, size_t *fails) {
 }
 
 static int32_t SaCmdPurity(const char *root) {
-    size_t fails = 0u;
-    size_t headers_checked = 0u;
-    size_t r;
+    size_t fails = 0u, headers_checked = 0u, r;
     char cuda_dir[SA_PATH_CAP];
     struct stat st;
     SaWalkPurityFiles(root, "", &fails);
