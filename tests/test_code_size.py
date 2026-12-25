@@ -1819,7 +1819,8 @@ CEILING = 381715
 # comments are ignored so reformatting/wrapping lines changes the count by ZERO).
 # Folded tests/code_size_budget/lw-skl2-sm120-perf.txt (+522 lines) into the baseline.
 CEILING = 3349874
-INFERENCE_CEILING = 1866693
+# Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
+INFERENCE_CEILING = 1866779
 SKL2_CEILING = 1068600
 SKL2_TRAIN_CEILING = 24735
 TOOLS_CEILING = 419386

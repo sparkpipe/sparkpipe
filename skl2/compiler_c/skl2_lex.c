@@ -88,6 +88,7 @@ void *skl2_arena_alloc(Skl2Arena *a, size_t sz) {
 char *skl2_arena_strndup(Skl2Arena *a, const char *s, size_t n) { char *dst = (char *)skl2_arena_alloc(a, n + 1u); if (n > 0u) memcpy(dst, s, n); dst[n] = '\0'; return dst; }
 char *skl2_arena_strdup(Skl2Arena *a, const char *s) { return s != NULL ? skl2_arena_strndup(a, s, strlen(s)) : NULL; }
 char *skl2_arena_sprintf(Skl2Arena *a, const char *fmt, ...) {
+    if (fmt == NULL) { return ""; }
     va_list ap, ap2; va_start(ap, fmt); va_copy(ap2, ap); int n = vsnprintf(NULL, 0u, fmt, ap); va_end(ap);
     if (n < 0) { va_end(ap2); return skl2_arena_strdup(a, ""); }
     char *out = (char *)skl2_arena_alloc(a, (size_t)n + 1u); vsnprintf(out, (size_t)n + 1u, fmt, ap2); va_end(ap2); return out; }
