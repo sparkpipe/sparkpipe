@@ -57,8 +57,14 @@ SparkStatus SparkIoPreadAll(int fd, void *data, size_t bytes, uint64_t offset)
 SparkStatus SparkIoPwriteAll(int fd, const void *data, size_t bytes, uint64_t offset)
 {
 	size_t done = 0u;
+	if ( fd < 0 || (bytes > 0u && data == NULL) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( offset > (uint64_t)INT64_MAX || (uint64_t)bytes > (uint64_t)INT64_MAX - offset )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	while ( done < bytes ) {
-		const ssize_t put = pwrite(fd, (const uint8_t *)data + done, bytes - done, (off_t)(offset + done));
+		size_t rem = bytes - done;
+		size_t chunk = rem > (size_t)(UINT64_C(1) << 30u) ? (size_t)(UINT64_C(1) << 30u) : rem;
+		const ssize_t put = pwrite(fd, (const uint8_t *)data + done, chunk, (off_t)(offset + (uint64_t)done));
 		if ( put < 0 && errno == EINTR ) continue;
 		if ( put <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		done += (size_t)put;
