@@ -645,19 +645,21 @@ SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection
 	return(HostEnqueue(queue,&operation,"copy"));
 }
 
+static uint32_t HostSpanStep(const HostRanges *ranges, uint64_t *reached, uint32_t write) {
+	for (uint32_t index = 0u; index < ranges->count; index++) {
+		const HostRange *range = &ranges->ranges[index];
+		if ( range->base > *reached || *reached - range->base >= range->bytes ) continue;
+		if ( write != 0u && range->writable == 0u ) continue;
+		*reached = range->bytes <= UINT64_MAX - range->base ? range->base + range->bytes : UINT64_MAX;
+		return(1u);
+	}
+	return(0u);
+}
+
 static uint32_t HostSpanned(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t write) {
 	uint64_t reached = base;
-	uint32_t index,moved = 1u;
 	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
-	while ( reached < base + bytes && moved != 0u ) {
-		moved = 0u;
-		for (index=0u; index<ranges->count && moved == 0u; index++) {
-			const HostRange *range = &ranges->ranges[index];
-			if ( range->base <= reached && reached - range->base < range->bytes && (write == 0u || range->writable != 0u) ) {
-				reached = range->bytes <= UINT64_MAX - range->base ? range->base + range->bytes : UINT64_MAX;
-				moved = 1u;
-			}
-		}
+	while ( reached < base + bytes && HostSpanStep(ranges,&reached,write) != 0u ) {
 	}
 	return(reached >= base + bytes ? 1u : 0u);
 }

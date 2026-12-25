@@ -494,35 +494,28 @@ static SparkStatus NvrmBundleEnsureEntryLocked(
 {
 	BundleRegistryEntry *entry = NvrmBundleFindLocked(prefix);
 	SparkStatus status;
-	if (entry == NULL) {
-		entry = bundle_alloc_entry();
-		if (entry == NULL) {
-			return SPARK_STATUS_CAPACITY_EXCEEDED;
+	if (entry != NULL) {
+		if (entry->required_count == 0u && kernel_count > 0u) {
+			status = bundle_alloc_names(names, kernel_count, &entry->required_names, &entry->required_count);
+			if (status != SPARK_STATUS_OK) return status;
+			if (entry->arch[0] == '\0' && arch != NULL) snprintf(entry->arch, sizeof(entry->arch), "%s", arch);
 		}
-		snprintf(entry->prefix, sizeof(entry->prefix), "%s", prefix);
-		if (arch != NULL) {
-			snprintf(entry->arch, sizeof(entry->arch), "%s", arch);
-		}
-		status = bundle_alloc_names(names, kernel_count, &entry->required_names, &entry->required_count);
-		if (status == SPARK_STATUS_OK) {
-			status = SparkNvrmBundleSlotInit(&entry->slot);
-		}
-		if (status != SPARK_STATUS_OK) {
-			bundle_free_names(entry->required_names, entry->required_count);
-			bundle_free_ptr(entry);
-			return status;
-		}
-		entry->next = nvrm_bundle_reg_head;
-		nvrm_bundle_reg_head = entry;
-	} else if (entry->required_count == 0u && kernel_count > 0u) {
-		status = bundle_alloc_names(names, kernel_count, &entry->required_names, &entry->required_count);
-		if (status != SPARK_STATUS_OK) {
-			return status;
-		}
-		if (entry->arch[0] == '\0' && arch != NULL) {
-			snprintf(entry->arch, sizeof(entry->arch), "%s", arch);
-		}
+		*out_entry = entry;
+		return SPARK_STATUS_OK;
 	}
+	entry = bundle_alloc_entry();
+	if (entry == NULL) return SPARK_STATUS_CAPACITY_EXCEEDED;
+	snprintf(entry->prefix, sizeof(entry->prefix), "%s", prefix);
+	if (arch != NULL) snprintf(entry->arch, sizeof(entry->arch), "%s", arch);
+	status = bundle_alloc_names(names, kernel_count, &entry->required_names, &entry->required_count);
+	if (status == SPARK_STATUS_OK) status = SparkNvrmBundleSlotInit(&entry->slot);
+	if (status != SPARK_STATUS_OK) {
+		bundle_free_names(entry->required_names, entry->required_count);
+		bundle_free_ptr(entry);
+		return status;
+	}
+	entry->next = nvrm_bundle_reg_head;
+	nvrm_bundle_reg_head = entry;
 	*out_entry = entry;
 	return SPARK_STATUS_OK;
 }
