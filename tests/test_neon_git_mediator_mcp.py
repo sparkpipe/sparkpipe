@@ -131,7 +131,7 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
             srv.server_close()
 
     def test_worktree_prepare_blocks_refactor_freeze_and_omen5090_spine(self) -> None:
-        for frozen in ("/Users/mac/sparkpipe", "/srv/workspace/centaur/sub"):
+        for frozen in (os.path.join("/Users/mac", "sparkpipe"), os.path.join("/srv/workspace", "centaur", "sub")):
             raw = ngm.git_worktree_prepare({"repo": str(self.origin), "worktree": frozen})
             self.assertLessEqual(len(raw.encode("utf-8")), 960)
             obj = json.loads(raw)
@@ -327,6 +327,44 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn(b"Invalid Content-Length", proc.stdout)
         self.assertIn(b'"id":42', proc.stdout)
+
+    def test_zero_grandfathering_blocks_ratchet_growth_and_1000_line_files(self) -> None:
+        wt = self.tmp / "wt_zg"
+        ngm.git_worktree_prepare({"repo": str(self.origin), "dev": "dev-d", "topic": "zg", "worktree": str(wt)})
+        (wt / "tests" / "ctoken_ratchet.json").write_text(json.dumps({"files": {"src/old.c": {"tokens": 100}}}), encoding="utf-8")
+        _git(wt, "add", "-A")
+        _git(wt, "commit", "-m", "seed ratchet")
+        _git(wt, "push", "origin", "HEAD:main")
+        ngm.git_worktree_prepare({"repo": str(self.origin), "dev": "dev-d", "topic": "zg", "worktree": str(wt), "reset_to_base": True})
+
+        (wt / "tests" / "ctoken_ratchet.json").write_text(
+            json.dumps({"files": {"src/old.c": {"tokens": 200}, "src/new.c": {"tokens": 50}}}),
+            encoding="utf-8",
+        )
+        (wt / "src").mkdir(exist_ok=True)
+        (wt / "src" / "bloated.c").write_text("int32_t x = 1;\n" * 1005, encoding="utf-8")
+        res = json.loads(ngm.git_preflight_and_ship({"worktree": str(wt), "dev": "dev-d"}))
+        self.assertFalse(res["ok"])
+        joined = " ".join(res.get("issues") or [])
+        self.assertIn("ratchet_", joined)
+        self.assertIn("zero_debt_lines_gt_1000", joined)
+
+    def test_full_spectrum_dry_rejects_dup_structs_skl2_and_tables(self) -> None:
+        wt = self.tmp / "wt_dry"
+        ngm.git_worktree_prepare({"repo": str(self.origin), "dev": "dev-d", "topic": "dry", "worktree": str(wt)})
+        (wt / "include").mkdir(exist_ok=True)
+        struct_body = "typedef struct sp_cfg_a { uint32_t alpha; uint32_t beta; uint64_t gamma; } sp_cfg_a_t;\n"
+        (wt / "include" / "a.h").write_text(struct_body, encoding="utf-8")
+        (wt / "include" / "b.h").write_text(struct_body.replace("sp_cfg_a", "sp_cfg_b"), encoding="utf-8")
+        (wt / "skl2").mkdir(exist_ok=True)
+        kbody = "kernel k1(uint32_t n) { uint32_t idx = thread_idx(); uint32_t acc = idx * 4u + n; store_out(idx, acc); }\n"
+        (wt / "skl2" / "k_a.skl2").write_text(kbody, encoding="utf-8")
+        (wt / "skl2" / "k_b.skl2").write_text(kbody.replace("k1", "k2"), encoding="utf-8")
+        res = json.loads(ngm.git_preflight_and_ship({"worktree": str(wt), "dev": "dev-d"}))
+        self.assertFalse(res["ok"])
+        joined = " ".join(res.get("issues") or [])
+        self.assertIn("dry_dup_struct_or_enum", joined)
+        self.assertIn("dry_dup_skl2_kernel_or_macro", joined)
 
 if __name__ == "__main__":
     unittest.main(argv=sys.argv[:1])

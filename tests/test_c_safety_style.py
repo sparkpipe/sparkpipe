@@ -300,5 +300,55 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+
+def _axiom001_enforce_zero_grandfathering(repo_root, ratchet_rel):
+    import json as _j, os as _o, subprocess as _sp, sys as _s
+    force = ("--enforce-touched-zero-debt" in _s.argv) or (_o.environ.get("GITHUB_EVENT_NAME") == "pull_request")
+    while "--enforce-touched-zero-debt" in _s.argv:
+        _s.argv.remove("--enforce-touched-zero-debt")
+    if not force or any(f in _s.argv for f in ("--ratchet-down", "--generate-baseline", "--summary", "--self-test")):
+        return 0
+    p_d = _sp.run(["git", "diff", "--name-only", "origin/main...HEAD"], cwd=str(repo_root), capture_output=True, text=True)
+    if p_d.returncode != 0:
+        return 0
+    touched = {ln.strip() for ln in p_d.stdout.splitlines() if ln.strip()}
+    if not touched:
+        return 0
+    errs = []
+    rp = repo_root / ratchet_rel
+    cm = {}
+    if rp.is_file():
+        c_obj = _j.loads(rp.read_text(encoding="utf-8"))
+        cm = c_obj.get("files", c_obj) if isinstance(c_obj, dict) else {}
+    if ratchet_rel in touched and rp.is_file():
+        p_b = _sp.run(["git", "show", f"origin/main:{ratchet_rel}"], cwd=str(repo_root), capture_output=True, text=True)
+        if p_b.returncode == 0 and p_b.stdout.strip():
+            b_obj = _j.loads(p_b.stdout)
+            bm = b_obj.get("files", b_obj) if isinstance(b_obj, dict) else {}
+            for fk, cv in cm.items():
+                if fk not in bm:
+                    errs.append(f"AXIOM-001 banned new ratchet entry in {ratchet_rel}: {fk}")
+                elif isinstance(cv, (int, float)) and isinstance(bm[fk], (int, float)) and cv > bm[fk]:
+                    errs.append(f"AXIOM-001 banned ratchet growth in {ratchet_rel}: {fk} ({cv} > {bm[fk]})")
+                elif isinstance(cv, dict) and isinstance(bm[fk], dict):
+                    for mk, mv in cv.items():
+                        if isinstance(mv, (int, float)) and isinstance(bm[fk].get(mk), (int, float)) and mv > bm[fk][mk]:
+                            errs.append(f"AXIOM-001 banned ratchet growth in {ratchet_rel}: {fk}.{mk} ({mv} > {bm[fk][mk]})")
+    for tf in sorted(touched):
+        if tf.startswith("tests/") or not tf.endswith((".c", ".h", ".skl2")):
+            continue
+        if tf in cm:
+            errs.append(f"AXIOM-001 touched file retains grandfathered debt in {ratchet_rel}: {tf} (refactor to 0 violations & run --ratchet-down)")
+    if errs:
+        for e in errs[:10]:
+            print(f"FAIL: {e}", file=_s.stderr)
+        return 1
+    return 0
+
+def _run_axiom001_tail():
+    return _axiom001_enforce_zero_grandfathering(Path(__file__).resolve().parent.parent, 'tests/c_safety_ratchet.json')
+
 if __name__ == "__main__":
+    if _run_axiom001_tail() != 0:
+        raise SystemExit(1)
     raise SystemExit(main())
