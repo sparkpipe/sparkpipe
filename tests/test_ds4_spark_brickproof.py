@@ -607,5 +607,174 @@ dcb() {{ echo "DCB $*" >&2; echo "prio-pfc 0:off 1:off 2:off 3:on 4:off 5:off 6:
             self.assertEqual(first.stat().st_mode & 0o777,0o644)
 
 
+    def test_dev_e_capacity_constants_purge_legacy_30kw_limit(self) -> None:
+        self.assertEqual(MODULE.SPARK_BREAKER_CEILING_KW, 120.0)
+        self.assertEqual(MODULE.FACILITY_BREAKER_CEILING_KW, 150.0)
+        self.assertEqual(MODULE.MAX_FACILITY_SPARKS, 512)
+        self.assertEqual(MODULE.SPARK_GPU_CLOCK_CAP_MHZ, 2200)
+        self.assertEqual(MODULE.DISK_UTILIZATION_CEILING_PCT, 85.0)
+
+    def test_four_required_ssh_pubkey_roles_and_bundle_convergence(self) -> None:
+        k_studio = f"ssh-ed25519 {self.public_key_blob(31)} cemmini@macstudio"
+        k_air = f"ssh-ed25519 {self.public_key_blob(32)} cem@cems-MacBook-Air.local"
+        k_pro = f"ssh-ed25519 {self.public_key_blob(33)} turan@macbookpro"
+        k_fleet = f"ssh-ed25519 {self.public_key_blob(34)} sparkpipe-fleet-root-recovery"
+
+        partial = f"{k_studio}n{k_air}\n"
+        self.assertEqual(
+            MODULE.missing_required_ssh_key_roles(partial),
+            ["macbook_pro", "project_fleet"],
+        )
+        converged = MODULE.converge_authorized_keys_bundle(partial, (k_studio, k_air, k_pro, k_fleet))
+        self.assertEqual(MODULE.missing_required_ssh_key_roles(converged, k_fleet), [])
+        self.assertEqual(len(converged.splitlines()), 4)
+
+    def test_workstation_ipv4_efi_network_entry_is_ordered_before_ubuntu(self) -> None:
+        omen_efi = """BootCurrent: 0003
+BootOrder: 0003,0001,0002
+Boot0001* IPv4 Realtek PCIe 2.5GBE Family Controller PciRoot(0x1)/MAC(24fbe3d4d937,0)/IPv4(0.0.0.00.0.0.0,0,0)
+Boot0002* IPv6 Realtek PCIe 2.5GBE Family Controller PciRoot(0x1)/MAC(24fbe3d4d937,0)/IPv6([::]:<->[::]:,0,0)
+Boot0003* Ubuntu HD(1,GPT,d172a605)/File(\\EFI\\ubuntu\\shimx64.efi)
+"""
+        self.assertEqual(MODULE.desired_efi_boot_order(omen_efi), ["0001", "0003", "0002"])
+
+    def test_emergency_pam_strips_pam_nologin_and_audits_lockout_risk(self) -> None:
+        stock_pam = "@include common-auth\naccount required pam_nologin.so\n@include common-account\n"
+        self.assertEqual(MODULE.audit_emergency_pam(stock_pam), ["emergency-pam-nologin"])
+        sanitized = MODULE.sanitize_emergency_pam(stock_pam)
+        self.assertNotIn("pam_nologin.so", sanitized)
+        self.assertEqual(MODULE.audit_emergency_pam(sanitized, require_present=True), [])
+        self.assertEqual(MODULE.audit_emergency_pam("", require_present=True), ["emergency-pam-missing"])
+        self.assertEqual(MODULE.audit_emergency_pam("", require_present=False), [])
+
+    def test_fstab_canonicalizer_and_audit_enforce_nofail_10s_timeout_and_zero_passno(self) -> None:
+        unsafe_fstab = (
+            "UUID=root-id / ext4 errors=remount-ro 0 1\n"
+            "UUID=raid-id /mnt/dc-raid5 xfs defaults,noatime 0 2\n"
+            "UUID=swap-id none swap sw 0 0\n"
+        )
+        self.assertEqual(
+            MODULE.audit_fstab_nonblocking(unsafe_fstab),
+            [
+                "fstab-missing-nofail:/mnt/dc-raid5",
+                "fstab-missing-timeout:/mnt/dc-raid5",
+                "fstab-nonzero-passno:/mnt/dc-raid5",
+            ],
+        )
+        repaired = MODULE.canonical_fstab(unsafe_fstab)
+        self.assertEqual(MODULE.audit_fstab_nonblocking(repaired), [])
+        self.assertIn("nofail,x-systemd.device-timeout=10s", repaired)
+
+    def test_safe_scratch_pruner_protects_models_and_corpus_and_reclaims_build_bloat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            protected_models = root / "models"
+            protected_models.mkdir()
+            with self.assertRaises(MODULE.BrickproofError):
+                MODULE.plan_safe_scratch_prune([protected_models], min_age_seconds=0.0)
+
+            scratch = root / "scratch"
+            scratch.mkdir()
+            stale_build = scratch / "centaur_pr769_old"
+            stale_build.mkdir()
+            (stale_build / "artifact.o").write_bytes(b"x" * 2048)
+            core_dump = scratch / "core.9182"
+            core_dump.write_bytes(b"c" * 1024)
+            keep_weights = scratch / "active_weights"
+            keep_weights.mkdir()
+            (keep_weights / "model.bin").write_bytes(b"w" * 4096)
+
+            future_now = MODULE.time_now_epoch() + 7200.0
+            dry = MODULE.execute_safe_scratch_prune([scratch], min_age_seconds=3600.0, now_epoch=future_now, dry_run=True)
+            self.assertEqual(dry["candidate_count"], 2)
+            self.assertEqual(dry["reclaimed_bytes"], 3072)
+            self.assertTrue(stale_build.exists())
+            self.assertTrue(keep_weights.exists())
+
+            live = MODULE.execute_safe_scratch_prune([scratch], min_age_seconds=3600.0, now_epoch=future_now, dry_run=False)
+            self.assertEqual(live["reclaimed_bytes"], 3072)
+            self.assertFalse(stale_build.exists())
+            self.assertFalse(core_dump.exists())
+            self.assertTrue((keep_weights / "model.bin").is_file())
+
+    def test_flock_serialized_raid_flush_and_exit_67_inference_raid_guard(self) -> None:
+        with self.assertRaises(SystemExit) as ctx:
+            MODULE.guard_no_raid_in_inference_paths(["/sparkdata/packs/k3", "/mnt/dc-raid5/corpus"])
+        self.assertEqual(ctx.exception.code, 67)
+        MODULE.guard_no_raid_in_inference_paths(["/sparkdata/packs/k3", "/srv/models/hy4"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / "nvme_stage"
+            staging.mkdir()
+            (staging / "shard_0001.bin").write_bytes(b"kllm6-corpus-shard-data")
+            dest = root / "sneakerraid_dest"
+            lock_file = root / "sneakerraid.lock"
+
+            receipt = MODULE.flock_serialized_raid_flush(
+                "sneakerraid",
+                staging,
+                dest,
+                lock_override=lock_file,
+                verify_sha256=True,
+                dry_run=False,
+            )
+            self.assertEqual(receipt["verified_files"], 1)
+            self.assertEqual((dest / "shard_0001.bin").read_bytes(), b"kllm6-corpus-shard-data")
+
+            with self.assertRaises(MODULE.BrickproofError):
+                MODULE.flock_serialized_raid_flush(
+                    "dcraid5",
+                    Path("/mnt/dc-raid5/not_nvme"),
+                    dest,
+                    lock_override=lock_file,
+                )
+
+    def test_m5u_three_pillar_classification_covers_all_26_nodes(self) -> None:
+        self.assertEqual(MODULE.classify_m5u_pillar("m5u0"), "skl2_metal_ci")
+        self.assertEqual(MODULE.classify_m5u_pillar("M5U1"), "skl2_metal_ci")
+        for idx in range(2, 8):
+            self.assertEqual(MODULE.classify_m5u_pillar(f"m5u{idx}"), "bughunter_memcore")
+        for idx in range(8, 26):
+            self.assertEqual(MODULE.classify_m5u_pillar(f"m5u{idx}"), "m5u_512gb_expansion")
+        with self.assertRaises(MODULE.BrickproofError):
+            MODULE.classify_m5u_pillar("m5u99")
+
+    def test_stale_crashloop_residentd_detection_and_remediation(self) -> None:
+        rows = (
+            "● minimax_m31_flash-residentd.service loaded activating auto-restart MiniMax M3.1 Residentd\n"
+            "  dsv41_flash_a-residentd.service loaded active running DeepSeek V4.1 Flash Residentd\n"
+            "● old_trial-residentd.service loaded failed failed Old Trial Residentd\n"
+        )
+        stale = MODULE.find_stale_crashloop_residentd_units(
+            rows,
+            journal_hints={"minimax_m31_flash-residentd.service": "fatal: no_lane=20"},
+            active_lanes={"dsv41_flash_a-residentd"},
+        )
+        self.assertEqual(stale, ["minimax_m31_flash-residentd.service", "old_trial-residentd.service"])
+        plan = MODULE.remediate_stale_residentd_units(stale, dry_run=True)
+        self.assertEqual(plan["disabled_units"], ["minimax_m31_flash-residentd.service", "old_trial-residentd.service"])
+        with self.assertRaises(MODULE.BrickproofError):
+            MODULE.remediate_stale_residentd_units(["ssh.service"], dry_run=True)
+
+    def test_pinned_pool_quarantine_isolates_offline_or_flapping_spark7b(self) -> None:
+        telemetry = {
+            "spark78": {"tailscale_online": True, "roce_100g_online": True, "hourly_100g_flaps": 0},
+            "spark79": {"tailscale_online": True, "roce_100g_online": True, "hourly_100g_flaps": 0},
+            "spark7a": {"tailscale_online": True, "roce_100g_online": True, "hourly_100g_flaps": 0},
+            "spark7b": {"tailscale_online": False, "roce_100g_online": False, "packet_loss_pct": 100},
+            "spark7c": {"tailscale_online": True, "roce_100g_online": True, "hourly_100g_flaps": 0},
+        }
+        verdict = MODULE.evaluate_pinned_pool_quarantine(
+            "dsv41_flash_a",
+            ["spark78", "spark79", "spark7a", "spark7b"],
+            telemetry,
+            ["spark7c", "spark7d"],
+        )
+        self.assertTrue(verdict["complete"])
+        self.assertEqual(verdict["quarantined"], {"spark7b": "offline_ts_and_100g_oob_pdu_or_rma"})
+        self.assertEqual(verdict["promoted_spares"], ["spark7c"])
+        self.assertEqual(verdict["active_nodes"], ["spark78", "spark79", "spark7a", "spark7c"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,2 @@
++4485
+Dev E 6-point brickproof baseline, 100G pod mgmt fallback, quad5090 Spine roles, and VBIOS-derived 4-zone >=1h thermal soak

@@ -9,6 +9,8 @@ import binascii
 import concurrent.futures
 import datetime
 import errno
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -215,6 +217,64 @@ RestartSec=2s
 WantedBy=multi-user.target
 """
 
+SPARK_BREAKER_CEILING_KW = 120.0
+FACILITY_BREAKER_CEILING_KW = 150.0
+MAX_FACILITY_SPARKS = 512
+SPARK_GPU_CLOCK_CAP_MHZ = 2200
+STATIC_HUGEPAGES_1G_COUNT = 104
+DISK_UTILIZATION_CEILING_PCT = 85.0
+
+REQUIRED_SSH_KEY_ROLES = (
+    "macstudio",
+    "macbook_air",
+    "macbook_pro",
+    "project_fleet",
+)
+SSH_KEY_ROLE_PATTERNS: dict[str, tuple[str, ...]] = {
+    "macstudio": ("macstudio", "mac-studio"),
+    "macbook_air": ("macbook-air", "macbookair"),
+    "macbook_pro": ("macbook-pro", "macbookpro"),
+    "project_fleet": ("sparkpipe-fleet", "rtx5090", "sparkring-controller", "fleet-root-recovery"),
+}
+
+EMERGENCY_PAM_PATH = Path("/etc/pam.d/sshd-emergency")
+DEFAULT_EMERGENCY_PAM = """# Managed by ds4_spark_brickproof: emergency :2222 PAM stack without pam_nologin.so
+@include common-auth
+account required pam_unix.so
+@include common-account
+@include common-session-noninteractive
+"""
+
+FSTAB_CRITICAL_MOUNTS = frozenset({"/", "/boot", "/boot/efi", "none", "swap"})
+REQUIRED_FSTAB_DATA_OPTIONS = ("nofail", "x-systemd.device-timeout=10s")
+
+PROTECTED_STORAGE_TOKENS = (
+    "models",
+    "corpus",
+    "shards",
+    "stagepack",
+    "packs",
+    "checkpoints",
+    "weights",
+    "dc-raid5",
+    "cold-raid5",
+    "sneakerraid",
+)
+
+RAID_INFERENCE_FORBIDDEN_EXIT_CODE = 67
+RAID_MOUNT_PREFIXES = (
+    "/mnt/dc-raid5",
+    "/mnt/cold-raid5",
+    "/mnt/cold-raid6",
+    "/mnt/sneakerraid",
+)
+RAID_LOCK_PATHS: dict[str, Path] = {
+    "dcraid5": Path("/tmp/dc-raid5-write.lock"),
+    "cold-raid5": Path("/tmp/cold-raid5-write.lock"),
+    "cold-raid6": Path("/tmp/cold-raid5-write.lock"),
+    "sneakerraid": Path("/var/lock/sneakerraid.lock"),
+}
+
 
 class BrickproofError(RuntimeError):
     pass
@@ -381,8 +441,17 @@ def linux_efi_boot_entry(entries: dict[str,str]) -> str:
     return(candidates[0])
 
 
+def is_pxe_ipv4_efi_label(label: str) -> bool:
+    folded = label.casefold()
+    if "pxe ipv4" in folded:
+        return True
+    if "ipv4" not in folded or "ipv6" in folded.split("ipv4")[0]:
+        return False
+    return any(tok in folded for tok in ("/ipv4(", "gbe", "ethernet", "network", "pxe"))
+
+
 def pxe_ipv4_efi_boot_entries(order: list[str],entries: dict[str,str]) -> list[str]:
-    candidates = [entry for entry in order if "pxe ipv4" in entries[entry].casefold()]
+    candidates = [entry for entry in order if is_pxe_ipv4_efi_label(entries[entry])]
     if not candidates:
         raise BrickproofError("expected at least one PXE IPv4 EFI boot entry")
     return(candidates)
@@ -582,6 +651,435 @@ def install_node_identity(payload: dict[str,object]) -> bool:
     return(changed or hosts_changed or rank_changed)
 
 
+def sanitize_emergency_pam(text: str) -> str:
+    kept: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped and not stripped.startswith("#") and "pam_nologin.so" in stripped:
+            continue
+        kept.append(raw_line)
+    has_active = any(line.strip() and not line.strip().startswith("#") for line in kept)
+    if not has_active:
+        return DEFAULT_EMERGENCY_PAM
+    return "\n".join(kept) + "\n"
+
+
+def audit_emergency_pam(text: str, require_present: bool = False) -> list[str]:
+    if not text.strip():
+        return ["emergency-pam-missing"] if require_present else []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped and not stripped.startswith("#") and "pam_nologin.so" in stripped:
+            return ["emergency-pam-nologin"]
+    return []
+
+
+def install_emergency_pam(
+    target: Path = EMERGENCY_PAM_PATH,
+    source_pam: Path = Path("/etc/pam.d/sshd"),
+) -> bool:
+    if not target.parent.is_dir():
+        return False
+    seed = read_optional(target) or read_optional(source_pam)
+    return atomic_write(target, sanitize_emergency_pam(seed), 0o644)
+
+
+def classify_authorized_keys_roles(text: str, fleet_key: str = "") -> dict[str, bool]:
+    repaired = re.sub(r"(?<=\S)n(?=ssh-(?:ed25519|rsa|dss|ecdsa-|sk-))", "\n", text)
+    fleet_pair = tuple(fleet_key.split()[:2]) if len(fleet_key.split()) >= 2 else ("", "")
+    roles = {role: False for role in REQUIRED_SSH_KEY_ROLES}
+    for raw_line in repaired.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        tokens = stripped.split()
+        key_idx = next((i for i, tok in enumerate(tokens) if tok.startswith(("ssh-", "ecdsa-", "sk-"))), -1)
+        if key_idx < 0 or (key_idx + 1) >= len(tokens):
+            continue
+        if not public_key_material_is_valid(tokens[key_idx], tokens[key_idx + 1]):
+            continue
+        if (tokens[key_idx], tokens[key_idx + 1]) == fleet_pair:
+            roles["project_fleet"] = True
+        comment = " ".join(tokens[key_idx + 2 :]).casefold()
+        for role, patterns in SSH_KEY_ROLE_PATTERNS.items():
+            if any(pat in comment for pat in patterns):
+                roles[role] = True
+    return roles
+
+
+def missing_required_ssh_key_roles(text: str, fleet_key: str = "") -> list[str]:
+    roles = classify_authorized_keys_roles(text, fleet_key)
+    return [role for role in REQUIRED_SSH_KEY_ROLES if not roles[role]]
+
+
+def converge_authorized_keys_bundle(existing_text: str, required_keys: list[str] | tuple[str, ...]) -> str:
+    if not required_keys:
+        raise BrickproofError("at least one required public key must be provided")
+    current = existing_text
+    for key in required_keys:
+        current = canonical_authorized_keys(current, key)
+    return current
+
+
+def canonical_fstab_line(raw_line: str) -> str:
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith("#"):
+        return raw_line
+    fields = stripped.split()
+    if len(fields) < 4:
+        return raw_line
+    mountpoint, fstype, options = fields[1], fields[2], fields[3]
+    if mountpoint in FSTAB_CRITICAL_MOUNTS or fstype == "swap":
+        return raw_line
+    opt_list = [opt for opt in options.split(",") if opt]
+    if "nofail" not in opt_list:
+        opt_list.append("nofail")
+    if not any(opt.startswith("x-systemd.device-timeout=") for opt in opt_list):
+        opt_list.append("x-systemd.device-timeout=10s")
+    dump_field = fields[4] if len(fields) >= 5 else "0"
+    return f"{fields[0]}\t{mountpoint}\t{fstype}\t{','.join(opt_list)}\t{dump_field}\t0"
+
+
+def canonical_fstab(text: str) -> str:
+    if not text:
+        return ""
+    lines = [canonical_fstab_line(line) for line in text.splitlines()]
+    return "\n".join(lines) + "\n"
+
+
+def audit_fstab_nonblocking(text: str) -> list[str]:
+    failures: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        fields = stripped.split()
+        if len(fields) < 4:
+            continue
+        mountpoint, fstype, options = fields[1], fields[2], fields[3]
+        if mountpoint in FSTAB_CRITICAL_MOUNTS or fstype == "swap":
+            continue
+        opt_list = options.split(",")
+        if "nofail" not in opt_list:
+            failures.append(f"fstab-missing-nofail:{mountpoint}")
+        if not any(opt.startswith("x-systemd.device-timeout=") for opt in opt_list):
+            failures.append(f"fstab-missing-timeout:{mountpoint}")
+        passno = fields[5] if len(fields) >= 6 else "0"
+        if passno != "0":
+            failures.append(f"fstab-nonzero-passno:{mountpoint}")
+    return failures
+
+
+
+M5U_THREE_PILLAR_ASSIGNMENTS: dict[str, tuple[str, ...]] = {
+    "skl2_metal_ci": ("m5u0", "m5u1"),
+    "bughunter_memcore": ("m5u2", "m5u3", "m5u4", "m5u5", "m5u6", "m5u7"),
+    "m5u_512gb_expansion": tuple(f"m5u{idx}" for idx in range(8, 26)),
+}
+
+CRASHLOOP_RESIDENTD_STATES = frozenset({"failed", "activating", "auto-restart"})
+
+
+def classify_m5u_pillar(node_id: str) -> str:
+    normalized = node_id.strip().casefold()
+    for pillar, members in M5U_THREE_PILLAR_ASSIGNMENTS.items():
+        if normalized in members:
+            return pillar
+    raise BrickproofError(f"unknown M5 Ultra node id: {node_id}")
+
+
+def _is_stale_residentd_row(
+    unit_name: str,
+    active_state: str,
+    sub_state: str,
+    hint: str,
+    protected: set[str],
+) -> bool:
+    if not unit_name.endswith(".service") or "residentd" not in unit_name:
+        return False
+    if unit_name in protected:
+        return False
+    if "no_lane=20" in hint or "exit-code" in sub_state:
+        return True
+    return active_state in CRASHLOOP_RESIDENTD_STATES or sub_state in CRASHLOOP_RESIDENTD_STATES
+
+
+def find_stale_crashloop_residentd_units(
+    systemctl_rows: str,
+    journal_hints: dict[str, str] | None = None,
+    active_lanes: set[str] | None = None,
+) -> list[str]:
+    hints = journal_hints or {}
+    protected = {
+        item if item.endswith(".service") else f"{item}.service"
+        for item in (active_lanes or set())
+    }
+    stale: list[str] = []
+    for raw_line in systemctl_rows.splitlines():
+        clean_line = raw_line.lstrip("●* ").strip()
+        fields = clean_line.split()
+        if len(fields) < 4:
+            continue
+        unit_name, _load, active_state, sub_state = fields[0], fields[1], fields[2], fields[3]
+        if _is_stale_residentd_row(unit_name, active_state, sub_state, hints.get(unit_name, ""), protected):
+            stale.append(unit_name)
+    return sorted(set(stale))
+
+
+def _validate_residentd_unit_names(units: list[str] | tuple[str, ...]) -> list[str]:
+    normalized = sorted({u.strip() for u in units if u.strip()})
+    invalid = [u for u in normalized if "residentd" not in u or not u.endswith(".service")]
+    if invalid:
+        raise BrickproofError(f"refusing non-residentd unit remediation: {invalid[0]}")
+    return normalized
+
+
+def remediate_stale_residentd_units(
+    units: list[str] | tuple[str, ...],
+    *,
+    user_scope: bool = False,
+    dry_run: bool = True,
+) -> dict[str, object]:
+    normalized = _validate_residentd_unit_names(units)
+    prefix = ["systemctl", "--user"] if user_scope else ["systemctl"]
+    commands: list[list[str]] = [[*prefix, "disable", "--now", u] for u in normalized]
+    if normalized:
+        commands.append([*prefix, "reset-failed", *normalized])
+    for argv in ([] if dry_run else commands):
+        run(argv, check=False)
+    return {
+        "dry_run": dry_run,
+        "user_scope": user_scope,
+        "disabled_units": normalized,
+        "commands": [" ".join(argv) for argv in commands],
+    }
+
+
+def _classify_unhealthy_pool_member(metrics: dict[str, object]) -> str:
+    ts_ok = bool(metrics.get("tailscale_online"))
+    roce_ok = bool(metrics.get("roce_100g_online"))
+    if not ts_ok and not roce_ok:
+        return "offline_ts_and_100g_oob_pdu_or_rma"
+    if int(metrics.get("hourly_100g_flaps") or 0) >= 1:
+        return "hourly_100g_flapper_rma"
+    if not roce_ok or int(metrics.get("packet_loss_pct") or 0) >= 100:
+        return "roce_100g_down"
+    return ""
+
+
+def evaluate_pinned_pool_quarantine(
+    pool_name: str,
+    pool_nodes: list[str] | tuple[str, ...],
+    node_telemetry: dict[str, dict[str, object]],
+    candidate_spares: list[str] | tuple[str, ...],
+) -> dict[str, object]:
+    quarantined: dict[str, str] = {}
+    retained: list[str] = []
+    for node in pool_nodes:
+        reason = _classify_unhealthy_pool_member(node_telemetry.get(node, {}))
+        if reason:
+            quarantined[node] = reason
+        else:
+            retained.append(node)
+    healthy_spares = [
+        spare for spare in candidate_spares
+        if spare not in pool_nodes and not _classify_unhealthy_pool_member(node_telemetry.get(spare, {"tailscale_online": False}))
+    ]
+    needed = len(pool_nodes) - len(retained)
+    promoted = healthy_spares[:needed]
+    active_pool = retained + promoted
+    return {
+        "pool": pool_name,
+        "target_size": len(pool_nodes),
+        "quarantined": quarantined,
+        "promoted_spares": promoted,
+        "active_nodes": active_pool,
+        "complete": len(active_pool) == len(pool_nodes),
+    }
+
+def is_protected_storage_path(path: Path) -> bool:
+    parts = [part.casefold() for part in path.parts]
+    return any(
+        token == part or part.startswith(f"{token}-") or part.endswith(f"-{token}")
+        for part in parts
+        for token in PROTECTED_STORAGE_TOKENS
+    )
+
+
+def _is_prune_candidate_name(name: str) -> bool:
+    lower = name.casefold()
+    if lower == "core" or re.fullmatch(r"core\.[0-9]+", lower):
+        return True
+    if re.search(r"\.log\.[0-9]+(?:\.gz)?$", lower):
+        return True
+    prefixes = ("sp-g", "sp-pr-", "precheck_", "centaur_pr", "centaur_iso", "shadcn-", "pytest-of-", "pip-")
+    return lower.startswith(prefixes)
+
+
+def plan_safe_scratch_prune(
+    scratch_roots: list[Path] | tuple[Path, ...],
+    min_age_seconds: float = 3600.0,
+    now_epoch: float | None = None,
+) -> list[dict[str, object]]:
+    now_ts = time_now_epoch() if now_epoch is None else now_epoch
+    candidates: list[dict[str, object]] = []
+    for root in scratch_roots:
+        resolved_root = root.resolve()
+        if is_protected_storage_path(resolved_root):
+            raise BrickproofError(f"refusing to prune protected model/corpus path: {resolved_root}")
+        if not resolved_root.is_dir():
+            continue
+        for entry in sorted(resolved_root.iterdir()):
+            if entry.is_symlink() or is_protected_storage_path(entry):
+                continue
+            if not _is_prune_candidate_name(entry.name):
+                continue
+            stat_info = entry.stat()
+            age_sec = max(0.0, now_ts - stat_info.st_mtime)
+            if age_sec < min_age_seconds:
+                continue
+            size_bytes = _tree_size_bytes(entry)
+            candidates.append({
+                "path": str(entry),
+                "is_dir": entry.is_dir(),
+                "age_sec": round(age_sec, 1),
+                "size_bytes": size_bytes,
+            })
+    return candidates
+
+
+def time_now_epoch() -> float:
+    return datetime.datetime.now(datetime.timezone.utc).timestamp()
+
+
+def _tree_size_bytes(path: Path) -> int:
+    if not path.is_dir():
+        return path.stat().st_size
+    total = 0
+    for child in path.rglob("*"):
+        if not child.is_symlink() and child.is_file():
+            total += child.stat().st_size
+    return total
+
+
+def execute_safe_scratch_prune(
+    scratch_roots: list[Path] | tuple[Path, ...],
+    min_age_seconds: float = 3600.0,
+    now_epoch: float | None = None,
+    dry_run: bool = True,
+) -> dict[str, object]:
+    planned = plan_safe_scratch_prune(scratch_roots, min_age_seconds=min_age_seconds, now_epoch=now_epoch)
+    reclaimed = 0
+    removed: list[str] = []
+    for item in planned:
+        target = Path(str(item["path"]))
+        if not dry_run:
+            remove_path(target)
+        reclaimed += int(item["size_bytes"])
+        removed.append(str(target))
+    return {
+        "dry_run": dry_run,
+        "disk_ceiling_pct": DISK_UTILIZATION_CEILING_PCT,
+        "candidate_count": len(planned),
+        "reclaimed_bytes": reclaimed,
+        "paths": removed,
+    }
+
+
+def path_is_on_raid(path: Path | str) -> bool:
+    text = str(path)
+    return any(text == prefix or text.startswith(f"{prefix}/") for prefix in RAID_MOUNT_PREFIXES)
+
+
+def guard_no_raid_in_inference_paths(paths: list[str] | tuple[str, ...]) -> None:
+    for raw_path in paths:
+        if path_is_on_raid(raw_path):
+            raise SystemExit(RAID_INFERENCE_FORBIDDEN_EXIT_CODE)
+
+
+def compute_tree_sha256_manifest(root: Path) -> dict[str, str]:
+    manifest: dict[str, str] = {}
+    for file_path in sorted(root.rglob("*")):
+        if file_path.is_file() and not file_path.is_symlink():
+            rel = str(file_path.relative_to(root))
+            manifest[rel] = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    return manifest
+
+
+def verify_tree_sha256_manifest(root: Path, expected: dict[str, str]) -> list[str]:
+    mismatches: list[str] = []
+    for rel, expected_sha in sorted(expected.items()):
+        candidate = root / rel
+        if not candidate.is_file():
+            mismatches.append(f"missing:{rel}")
+            continue
+        actual_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        if actual_sha != expected_sha:
+            mismatches.append(f"sha256-mismatch:{rel}")
+    return mismatches
+
+
+def flock_serialized_raid_flush(
+    array_name: str,
+    nvme_staging_path: Path,
+    raid_dest_path: Path,
+    lock_override: Path | None = None,
+    verify_sha256: bool = True,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    key = array_name.casefold()
+    if key not in RAID_LOCK_PATHS:
+        raise BrickproofError(f"unknown RAID array {array_name!r}; expected one of {sorted(RAID_LOCK_PATHS)}")
+    if path_is_on_raid(nvme_staging_path):
+        raise BrickproofError(f"staging path {nvme_staging_path} is on RAID; stage writes on local NVMe first")
+    if not nvme_staging_path.exists():
+        raise BrickproofError(f"NVMe staging path does not exist: {nvme_staging_path}")
+
+    lock_path = lock_override if lock_override is not None else RAID_LOCK_PATHS[key]
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    source_manifest = compute_tree_sha256_manifest(nvme_staging_path) if (verify_sha256 and nvme_staging_path.is_dir()) else {}
+
+    with open(lock_path, "a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            if not dry_run:
+                _copy_staged_payload_sequentially(nvme_staging_path, raid_dest_path)
+            mismatches = (
+                verify_tree_sha256_manifest(raid_dest_path, source_manifest)
+                if (not dry_run and verify_sha256 and nvme_staging_path.is_dir())
+                else []
+            )
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+
+    if mismatches:
+        raise BrickproofError(f"post-flush SHA-256 verification failed on {array_name}: {mismatches}")
+    return {
+        "array": key,
+        "lock_path": str(lock_path),
+        "staging_path": str(nvme_staging_path),
+        "raid_dest_path": str(raid_dest_path),
+        "dry_run": dry_run,
+        "verified_files": len(source_manifest),
+    }
+
+
+def _copy_staged_payload_sequentially(source: Path, destination: Path) -> None:
+    if source.is_file():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        return
+    destination.mkdir(parents=True, exist_ok=True)
+    for item in sorted(source.rglob("*")):
+        rel = item.relative_to(source)
+        target = destination / rel
+        if item.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif item.is_file() and not item.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
+
+
 def install_sshd_config() -> None:
     target = Path("/etc/ssh/sshd_config_spark_emergency")
     handle,temp_name = tempfile.mkstemp(prefix="sshd-spark-emergency.",dir="/etc/ssh")
@@ -594,6 +1092,7 @@ def install_sshd_config() -> None:
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
+    install_emergency_pam()
 
 
 def user_key_count(text: str,fleet_key: str) -> int:
@@ -1384,6 +1883,11 @@ def remote_audit(payload: dict[str,object]) -> dict[str,object]:
     listeners = command(["ss","-ltn"],check=False)
     if not re.search(r"(?:\*|0\.0\.0\.0):2222\b",listeners):
         failures.append("emergency-port-not-listening")
+    emergency_pam_text = read_optional(EMERGENCY_PAM_PATH)
+    failures.extend(audit_emergency_pam(emergency_pam_text,require_present=False))
+    fstab_text = read_optional(Path("/etc/fstab"))
+    failures.extend(audit_fstab_nonblocking(fstab_text))
+    observations["ssh_key_roles"] = classify_authorized_keys_roles(node_user_keys(node_id),public_key)
     root_options = command(["findmnt","-n","-o","OPTIONS","/"],check=False)
     observations["root_options"] = root_options
     if "rw" not in root_options.split(","):

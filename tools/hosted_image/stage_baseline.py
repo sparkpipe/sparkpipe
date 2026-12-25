@@ -172,3 +172,43 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
+
+def build_100g_mgmt_fallback_plan(
+    pod_subnet: str,
+    gateway_ips: tuple[str, str],
+    node_100g_ip: str,
+    qsfp_iface: str = "enp1s0f0np0",
+    wan_iface: str = "enP7s7",
+) -> dict[str, object]:
+    'Build 100Gbps pod-head NAT and metric-900/910 management fallback plan for RJ45-less Sparks.'
+    gw_primary, gw_secondary = gateway_ips
+    is_gateway = node_100g_ip in gateway_ips
+    nat_commands = [
+        "sysctl -w net.ipv4.ip_forward=1",
+        f"iptables -t nat -C POSTROUTING -s {pod_subnet} -o {wan_iface} -j MASQUERADE || "
+        f"iptables -t nat -A POSTROUTING -s {pod_subnet} -o {wan_iface} -j MASQUERADE",
+    ] if is_gateway else []
+    route_commands = []
+    if node_100g_ip != gw_primary:
+        route_commands.append(f"ip route replace default via {gw_primary} dev {qsfp_iface} metric 900 onlink")
+    if gw_secondary != gw_primary and node_100g_ip != gw_secondary:
+        route_commands.append(f"ip route replace default via {gw_secondary} dev {qsfp_iface} metric 910 onlink")
+    dns_commands = [
+        f"resolvectl dns {qsfp_iface} 1.1.1.1 8.8.8.8",
+        f"resolvectl default-route {qsfp_iface} yes",
+    ]
+    return {
+        "pod_subnet": pod_subnet,
+        "qsfp_iface": qsfp_iface,
+        "wan_iface": wan_iface,
+        "is_pod_gateway": is_gateway,
+        "sshd_nodns_dropin": "UseDNS no\nGSSAPIAuthentication no\n",
+        "nat_commands": nat_commands,
+        "route_commands": route_commands,
+        "dns_commands": dns_commands,
+    }
+
+
+SPINE_100G_MEMCORE_CAS_HOSTS = ("quad5090-1", "quad5090-2")
+COLD_STORAGE_NON_100G_HOSTS = ("omen5090",)
