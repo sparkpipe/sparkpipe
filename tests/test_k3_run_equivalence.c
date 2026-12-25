@@ -677,7 +677,7 @@ static int scenario_conv_streams_tree(void)
 		streams.output_bf16[s] = out_tree[s];
 		streams.channels[s] = K_CHANNELS;
 	}
-	if ( LmCausalConvStreamsLaunchC(K_KERNEL, LM_CONV_SWISH, 1u, &streams,
+	if ( LmStreamsLaunchC(K_KERNEL, LM_CONV_SWISH, 1u, &streams,
 		slots, begin, 0, 1u, 0u, 0, T_ROWS, 0, parent) != SPARK_GPU_SUCCESS )
 		failures++;
 	for ( s = 0u; s < LM_CAUSAL_CONV_STREAMS; ++s )

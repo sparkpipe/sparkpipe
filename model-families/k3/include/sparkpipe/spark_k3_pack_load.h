@@ -62,9 +62,9 @@ typedef struct SparkK3Pack
 
 SparkStatus SparkK3PackOpen(const char *path, SparkK3Pack *pack);
 void SparkK3PackClose(SparkK3Pack *pack);
-SparkStatus SparkK3PackLoadEntry(SparkK3Pack *pack, const char *name,
+SparkStatus SparkKPackLoadEntry(SparkK3Pack *pack, const char *name,
 	SparkK3PackEntry *entry);
-SparkStatus SparkK3PackLoadInterleaveTileK(SparkK3Pack *pack, const char *name,
+SparkStatus SparkKInterleaveTileK(SparkK3Pack *pack, const char *name,
 	uint32_t *tile_k);
 
 #ifdef __cplusplus

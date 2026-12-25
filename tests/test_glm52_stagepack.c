@@ -15,13 +15,7 @@ static void SparkTestExpertCodec(uint32_t codec,uint32_t bits,uint32_t group)
 {
 	SparkGlm52StagePackTensorShape shape;
 	uint64_t elements,payload_bytes,scale_bytes,expected_scale_bytes;
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_UP_GATE,
-		3u,
-		SPARK_WEIGHT_CODEC_BF16,
-		codec,
-		1u,
-		&shape) == 0);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_UP_GATE, 3u, SPARK_WEIGHT_CODEC_BF16, codec, 1u}, &shape) == 0);
 	assert(shape.payload_type == SPARK_GLM52_STAGEPACK_PAYLOAD_PACKED_WEIGHT);
 	assert(shape.weight_codec == codec);
 	assert(SparkWeightCodecStoredBits(codec) == bits);
@@ -51,24 +45,12 @@ static void SparkTestAllExpertCodecs(void)
 static void SparkTestShapeContract(void)
 {
 	SparkGlm52StagePackTensorShape shape;
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_Q_A,
-		0u,
-		SPARK_WEIGHT_CODEC_BF16,
-		SPARK_WEIGHT_CODEC_INT8,
-		1u,
-		&shape) == 0);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_Q_A, 0u, SPARK_WEIGHT_CODEC_BF16, SPARK_WEIGHT_CODEC_INT8, 1u}, &shape) == 0);
 	assert(shape.payload_type == SPARK_GLM52_STAGEPACK_PAYLOAD_BF16);
 	assert(shape.weight_codec == SPARK_WEIGHT_CODEC_BF16);
 	assert(shape.rows == SPARK_GLM52_MODEL_QUERY_A_DIMENSION);
 	assert(shape.columns == SPARK_GLM52_MODEL_HIDDEN_DIMENSION);
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN,
-		3u,
-		SPARK_WEIGHT_CODEC_BF16,
-		SPARK_WEIGHT_CODEC_BF16,
-		1u,
-		&shape) == 0);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN, 3u, SPARK_WEIGHT_CODEC_BF16, SPARK_WEIGHT_CODEC_BF16, 1u}, &shape) == 0);
 	assert(shape.payload_type == SPARK_GLM52_STAGEPACK_PAYLOAD_BF16);
 	assert(shape.weight_codec == SPARK_WEIGHT_CODEC_BF16);
 	assert(shape.scale_encoding == SPARK_WEIGHT_SCALE_ENCODING_NONE);
@@ -80,39 +62,15 @@ static void SparkTestShapeContract(void)
 		SPARK_GLM52_MODEL_HIDDEN_DIMENSION *
 		SPARK_GLM52_MODEL_MOE_INTERMEDIATE_DIMENSION * 2u);
 	assert(SparkGlm52StagePackExpectedScaleBytes(&shape) == 0u);
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN,
-		3u,
-		SPARK_WEIGHT_CODEC_BF16,
-		SPARK_WEIGHT_CODEC_NONE,
-		1u,
-		&shape) == -5);
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_INDEX_Q,
-		4u,
-		SPARK_WEIGHT_CODEC_BF16,
-		SPARK_WEIGHT_CODEC_INT8,
-		1u,
-		&shape) == -3);
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_DENSE_DOWN,
-		3u,
-		SPARK_WEIGHT_CODEC_BF16,
-		SPARK_WEIGHT_CODEC_INT8,
-		1u,
-		&shape) == -4);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN, 3u, SPARK_WEIGHT_CODEC_BF16, SPARK_WEIGHT_CODEC_NONE, 1u}, &shape) == -5);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_INDEX_Q, 4u, SPARK_WEIGHT_CODEC_BF16, SPARK_WEIGHT_CODEC_INT8, 1u}, &shape) == -3);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_DENSE_DOWN, 3u, SPARK_WEIGHT_CODEC_BF16, SPARK_WEIGHT_CODEC_INT8, 1u}, &shape) == -4);
 }
 
 static void SparkTestFp8LinearContract(void)
 {
 	SparkGlm52StagePackTensorShape shape;
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_Q_A,
-		0u,
-		SPARK_WEIGHT_CODEC_FP8_E4M3,
-		SPARK_WEIGHT_CODEC_FP8_E4M3,
-		1u,
-		&shape) == 0);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_Q_A, 0u, SPARK_WEIGHT_CODEC_FP8_E4M3, SPARK_WEIGHT_CODEC_FP8_E4M3, 1u}, &shape) == 0);
 	assert(shape.payload_type == SPARK_GLM52_STAGEPACK_PAYLOAD_PACKED_WEIGHT);
 	assert(shape.weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3);
 	assert(shape.scale_encoding == SparkWeightCodecScaleEncoding(SPARK_WEIGHT_CODEC_FP8_E4M3));
@@ -120,13 +78,7 @@ static void SparkTestFp8LinearContract(void)
 	assert(shape.columns == SPARK_GLM52_MODEL_HIDDEN_DIMENSION);
 	assert(SparkGlm52StagePackExpectedPayloadBytes(&shape) ==
 		(uint64_t)SPARK_GLM52_MODEL_QUERY_A_DIMENSION * SPARK_GLM52_MODEL_HIDDEN_DIMENSION);
-	assert(SparkGlm52StagePackExpectedShape(
-		SPARK_GLM52_STAGEPACK_TENSOR_Q_A,
-		0u,
-		SPARK_WEIGHT_CODEC_INT8,
-		SPARK_WEIGHT_CODEC_FP8_E4M3,
-		1u,
-		&shape) == -8);
+	assert(Glm52ExpectedShape(&(Glm52ShapeQuery){SPARK_GLM52_STAGEPACK_TENSOR_Q_A, 0u, SPARK_WEIGHT_CODEC_INT8, SPARK_WEIGHT_CODEC_FP8_E4M3, 1u}, &shape) == -8);
 }
 
 int main(void)

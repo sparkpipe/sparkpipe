@@ -98,8 +98,8 @@ static uint32_t GemmaDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slice
 		{ rows * kv * 2u, &state->attention.value }, { rows * query * 2u, &state->attention.gated },
 		{ SparkDeviceStageMax(SparkOpsAttentionScratchBytes(state->base.stage.max_rows, state->full.heads, state->full.head_dimension, state->base.stage.max_positions),
 			SparkOpsAttentionScratchBytes(state->base.stage.max_rows, state->sliding.heads, state->sliding.head_dimension, state->base.stage.max_positions)), &state->attention.records },
-		{ rows * SparkDeviceStageMax(query, SparkDeviceStageMax(SparkDeviceAttentionHeadGateRows(&state->sliding, v->tp_degree),
-			SparkDeviceAttentionHeadGateRows(&state->full, v->tp_degree))) * 2u, &state->attention.gate },
+		{ rows * SparkDeviceStageMax(query, SparkDeviceStageMax(DeviceHeadGateRows(&state->sliding, v->tp_degree),
+			DeviceHeadGateRows(&state->full, v->tp_degree))) * 2u, &state->attention.gate },
 		{ rows * fused / v->tp_degree * 2u, &state->attention.qkv_local }, { rows * fused * 2u, &state->attention.qkv_gathered },
 		{ rows * 2u * state->ffn * 2u, &state->ffn_scratch.gate_up }, { rows * state->ffn * 2u, &state->ffn_scratch.act } };
 	uint32_t count = 0u;
@@ -107,7 +107,7 @@ static uint32_t GemmaDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slice
 		if ( (v->moe != 0u || plan[i].target != &state->expert_out) && (v->output_gate != 0u || v->head_gate != 0u || plan[i].target != &state->attention.gate) &&
 			(v->tp_degree > 1u || (plan[i].target != &state->attention.qkv_local && plan[i].target != &state->attention.qkv_gathered)) )
 			slices[count++] = plan[i];
-	return v->moe != 0u ? SparkDeviceStageAppendExpertsScratch(&state->base.stage, &state->experts_shape, &state->experts, slices, count) : count;
+	return v->moe != 0u ? DeviceAppendExpertsScratch(&state->base.stage, &state->experts_shape, &state->experts, slices, count) : count;
 }
 
 static SparkStatus GemmaDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -115,9 +115,9 @@ static SparkStatus GemmaDeviceConfigure(void *raw, const SparkStageRunnerModelOp
 	const GemmaDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) },
 		{ "sliding_window", v->window }, { "experts", v->experts }, { "top_k", v->top_k }, { "full_period", v->period } };
-	if ( SparkNamedPackConfigU32(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
+	if ( NamedNamedConfigU(&state->base.stage.pack, "ffn_rows", &state->ffn) != SPARK_STATUS_OK )
 		return SparkDeviceStageRefuse(&state->base.stage, SPARK_STATUS_PARSE_ERROR, "the pack configuration lacks ffn_rows");
 	SparkStatus status = SparkDeviceStageExpectConfig(&state->base.stage, config, v->moe != 0u ? 7u : (v->window != 0u ? 5u : 4u));
 	if ( v->layer_window == 0 && v->window != 0u ) SPARK_TRY(status, SparkDeviceStageExpectConfig(&state->base.stage, &config[7], 1u));
@@ -169,7 +169,7 @@ static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step
 	SparkDeviceFrame frame;
 	SparkStatus status = SparkDeviceStageBeginFrame(s, step, queue, &frame);
 	if ( status == SPARK_STATUS_OK && v->embed_norm != 0u ) {
-		const SparkNormParams params = SparkDeviceStageNormParamsEx(frame.t.rows, v->hidden, v->norm_epsilon, 0u, 0u, 1u);
+		const SparkNormParams params = DeviceNormParamsEx(frame.t.rows, v->hidden, v->norm_epsilon, 0u, 0u, 1u);
 		status = SparkOpsRmsNormResidual(s->ops, frame.queue, frame.t.hidden, 0, frame.t.hidden, frame.t.hidden, &params);
 	} else if ( status == SPARK_STATUS_OK && v->embed_scale != 0.0f )
 		status = SparkOpsScaleRows(s->ops, frame.queue, frame.t.hidden, (uint64_t)frame.t.rows * v->hidden, v->embed_scale);
@@ -182,7 +182,7 @@ static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step
 		SPARK_TRY(status, SparkDeviceAttention(s, frame.queue, &attn, GemmaDeviceFull(v, index) ? &state->full_rope : &state->sliding_rope,
 			&frame.t, &l->attention, index, &state->attention, state->normed, state->partial));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		if ( pre ) SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, l->pre_ff_norm, state->normed));
+		if ( pre ) SPARK_TRY(status, DeviceAddRmsNorm(s, &frame, state->partial, l->pre_ff_norm, state->normed));
 		else {
 			SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, 0, 0, 0, l->post_attn_norm, 0));
 			SPARK_TRY(status, SparkDeviceStageRmsNorm(s, &frame, l->pre_ff_norm, state->normed));
@@ -198,22 +198,22 @@ static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step
 			const SparkTensor ffn = moe ? state->expert_out : state->partial;
 			SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, ffn, frame.t.rows));
 			SPARK_TRY(status, index + 1u < v->layers ?
-				SparkDeviceStageAddRmsNorm(s, &frame, ffn, state->layers[index + 1u].input_norm, state->normed) : SparkDeviceStageAddRows(s, &frame, ffn));
+				DeviceAddRmsNorm(s, &frame, ffn, state->layers[index + 1u].input_norm, state->normed) : SparkDeviceStageAddRows(s, &frame, ffn));
 		} else {
 			SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 			if ( moe ) SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->expert_out, frame.t.rows));
 			SPARK_TRY(status, SparkDeviceBranchNorm(s, frame.queue, &frame.t, state->partial, moe ? &state->expert_out : 0,
 				moe ? &l->post_ff_norm_1 : 0, moe ? &l->post_ff_norm_2 : 0, l->post_ff_norm, moe || v->layer_scalar != 0u ? &l->layer_scalar : 0));
 		}
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, index));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, index));
 	}
 	return status;
 }
 
 static const SparkDeviceAttentionShape *GemmaDeviceKeepShape(const void *raw, uint32_t i) { const GemmaDeviceState *s = (const GemmaDeviceState *)raw; return GemmaDeviceFull(s->v, i) ? &s->full : &s->sliding; }
-static SparkStatus GemmaDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue) { GemmaDeviceState *s = (GemmaDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, GemmaDeviceKeepShape, s); }
+static SparkStatus GemmaDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue) { GemmaDeviceState *s = (GemmaDeviceState *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, GemmaDeviceKeepShape, s); }
 static const SparkDeviceStageSpec gemma_device_spec = { sizeof(GemmaDeviceState), 1u, GemmaDevicePreInit, GemmaDeviceShapes, GemmaDeviceConfigure, 0, GemmaDeviceScratchSlices, GemmaDeviceAfterReserve, GemmaDeviceBindWeights, 0, 0 };
-static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry) { return SparkDeviceStageModelBindDevice(&gemma_device_spec, model, weights, geometry); }
+static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry) { return DeviceDeviceBindDevice(&gemma_device_spec, model, weights, geometry); }
 
 #define GEMMA4_BASE(tag_s, tp, proj, pfx, h, emb) \
 	.tag = (tag_s), .tp_degree = (tp), .projection = (proj), .hidden = pfx##_HIDDEN, .layers = pfx##_LAYERS, .vocab = 262144u, .period = pfx##_PERIOD, \
@@ -277,6 +277,6 @@ GEMMA_MODEL(SparkAion10Instruct23bDeviceStageModelAt, aion_23b, "sparkpipe_aion_
 GEMMA_MODEL(SparkMuseGlimmerDeviceStageModelAt, muse, "sparkpipe_muse_glimmer_device", "muse-glimmer-30b", MUSE_GLIMMER_VARIANT)
 GEMMA_MODEL(SparkLagunaDeviceStageModelAt, laguna, "sparkpipe_laguna_device", "laguna-s-2.1", LAGUNA_VARIANT)
 GEMMA_MODEL(SparkKexaone2DeviceStageModelAt, kexaone2, "sparkpipe_kexaone2_device", "k-exaone-2.0", KEXAONE2_VARIANT)
-const SparkStageRunnerModelInterface *SparkGemma4_26bDeviceStageModel(void) { return SparkGemma4_26bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModel(void) { return SparkGemma4_31bDeviceStageModelAt(1u); }
-const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceStageModel(void) { return SparkMuseGlimmerDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *spark_gemma_device_stage_model(void) { return SparkGemma4_26bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *spark_b_device_stage_model(void) { return SparkGemma4_31bDeviceStageModelAt(1u); }
+const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceModel(void) { return SparkMuseGlimmerDeviceStageModelAt(1u); }

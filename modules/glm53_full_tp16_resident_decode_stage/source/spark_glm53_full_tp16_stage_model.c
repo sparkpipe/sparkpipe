@@ -31,7 +31,7 @@ static const GlmConfig kGlm53FullConfig = {
 	.expert_groups = 1u, .top_groups = 1u, .norm_round_first = 1u, .rope_rounded_terms = 1u, .index_pairing = LM_ROPE_INTERLEAVED,
 	.rms_epsilon = SPARK_GLM52_MODEL_RMS_NORM_EPSILON, .index_epsilon = SPARK_GLM52_MODEL_DSA_INDEX_NORM_EPSILON, .index_scale = SPARK_GLM52_MODEL_DSA_INDEX_SOFTMAX_SCALE,
 	.rope_theta = SPARK_GLM52_MODEL_ROPE_THETA, .qk_scale = SPARK_GLM52_MODEL_QK_SCALE, .routed_scale = SPARK_GLM52_MODEL_MOE_ROUTED_SCALING_FACTOR, .rope_factor = 1.0f,
-	.full_indexer = SparkGlm52StagePackLayerHasFullIndexer, .pack_geometry = SparkGlm52StagePackGeometryGlm52,
+	.full_indexer = Glm52HasFullIdx, .pack_geometry = Glm52PackGeometry,
 	.tag = "sparkpipe_glm53_full", .report_tag = "GLM53-FULL-STATE", .weightd_model = "glm52_stage", .revision = GLM53_FULL_MODEL_REVISION, .contract = GLM53_FULL_CONTRACT_SHA256
 };
 

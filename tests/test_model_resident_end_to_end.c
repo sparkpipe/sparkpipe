@@ -369,11 +369,11 @@ static void TestModelResidentRunCase(
 	TestModelResidentWriteDeployment(deployment_path,endpoints);
 	SparkModelResidentDeploymentReset(&deployment);
 	assert(SparkModelResidentDeploymentLoad(deployment_path,&deployment) == SPARK_STATUS_OK);
-	node = SparkModelResidentDeploymentFindRank(&deployment,rank_index);
+	node = SparkResidentDeploymentFindRank(&deployment,rank_index);
 	assert(node != 0);
 	child = TestModelResidentStart(deployment_path,rank_index);
 	TestModelResidentWaitForSocket(socket_paths[rank_index]);
-	assert(SparkModelServingAdapterLoadInterfaceFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
+	assert(SparkModelFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
 	memset(&state,0,sizeof(state));
 	memset(&configuration,0,sizeof(configuration));
 	configuration.abi_version = SPARK_MODEL_RESIDENT_CLIENT_ABI_VERSION;
@@ -460,7 +460,7 @@ static void TestModelResidentRunCase(
 		SPARK_STATUS_OK);
 	TestModelResidentWaitForResult(client,&state,5u);
 	TestModelResidentWaitForCompletion(client,&state,4u);
-	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 1u);
 	assert(view.pending_submission_count == 0u);
 	assert(view.queue_capacity == 2u);
@@ -478,7 +478,7 @@ static void TestModelResidentRunCase(
 	SparkModelResidentClientDestroy(client);
 	client = 0;
 	assert(SparkModelResidentClientConnect(&configuration,&client) == SPARK_STATUS_OK);
-	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 1u && view.submitted_count == 0u);
 	assert(view.submission_id_floor == 506u);
 	SparkModelResidentClientDestroy(client);

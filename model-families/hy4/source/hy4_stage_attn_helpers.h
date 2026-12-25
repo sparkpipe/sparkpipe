@@ -273,7 +273,7 @@ static inline SparkStatus HyAttnQueryRope(const HyAttnCtx *ctx) {
         return SPARK_STATUS_OK;
     }
     const uint32_t unified = ctx->prefill_unified ? 1u : 0u;
-    const SparkGpuError proj_err = LmPerHeadProjectChainLaunchC(
+    const SparkGpuError proj_err = LmChainLaunchC(
         g->nope, g->latent, ctx->qk_dim, 0u, ctx->slot,
         st->q, ctx->layer->uk, st->query,
         ctx->rank_heads, ctx->rows, ctx->stream, ctx->exact, unified);
@@ -527,14 +527,14 @@ static inline SparkStatus HyAttnGatherIndex(const HyAttnCtx *ctx) {
         if (status != SPARK_STATUS_OK) {
             return status;
         }
-    } else if (LmWeightedSparseScoreLaunchC(
+    } else if (LmScoreLaunchC(
                    g->page_slots, ctx->idx_slot_b, g->index_heads, g->index_dim, 0u, 1u, 0,
                    *idx_view, st->index_q, st->index_weights, step->sequence_of_row,
                    step->context_length, step->positions, ctx->rows, stride, 1.0f,
                    st->index_scores, ctx->stream, 0, 0, g->index_topk) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    if (LmIndexSelectLocalLaunchC(
+    if (LmLocalLaunchC(
             sel_shard, st->index_scores, stride, step->sequence_of_row, sel_ctx, sel_pos,
             keep, recall, ctx->rows, (uint8_t *)st->received, HyBase(st)->kv_error,
             ctx->stream) != SPARK_GPU_SUCCESS) {
@@ -558,7 +558,7 @@ static inline SparkStatus HyAttnBuildAllView(const HyAttnCtx *ctx, LmKvShardGath
         1u, 1u, 1u, 0u, 1u, ctx->stream,
         ctx->step->sequence_of_row, ctx->prior_ctx,
         st->gather_seq, st->gather_offset, st->gather_context);
-    const SparkGpuError pack_err = LmKvShardGatherPackRangeLaunchC(
+    const SparkGpuError pack_err = LmRangeLaunchC(
         *ctx->kv_view, st->gather_seq, st->gather_offset, st->gather_context,
         1u, 0u, LM_KV_SHARD_KEYS_ALL, ctx->prior_keys,
         (uint8_t *)st->send, g->page_slots, ctx->kv_page_b, ctx->kv_slot_b, ctx->stream);
@@ -571,7 +571,7 @@ static inline SparkStatus HyAttnBuildAllView(const HyAttnCtx *ctx, LmKvShardGath
     if (status != SPARK_STATUS_OK) {
         return status;
     }
-    const int32_t init_rc = LmKvShardGatherAllViewInitC(
+    const int32_t init_rc = LmViewInitC(
         all_view, g->page_slots, 1u, ctx->kv_view->pages, ctx->kv_view->shard,
         (const uint8_t *)st->gathered, ctx->kv_rank_stride,
         st->gather_offset, st->gather_context);
@@ -598,7 +598,7 @@ static inline SparkStatus HyAttnPrefillUnion(
             ctx->rows, 1u, 1u, 0u, 1u, ctx->stream,
             step->sequence_of_row, step->context_length, step->positions,
             st->selected, g->index_topk);
-        const SparkGpuError union_err = LmPrefillSparseUnionLaunchC(
+        const SparkGpuError union_err = LmUnionLaunchC(
             4u, g->index_topk, ctx->sparse_blocks, st->selected, step->positions,
             ctx->rows, 0, ctx->union_cap, u_pos, u_mask, u_cnt, ctx->stream);
         if (fill_err != SPARK_GPU_SUCCESS || union_err != SPARK_GPU_SUCCESS) {
@@ -641,12 +641,12 @@ static inline SparkStatus HyAttnPrefillFallback(
     const uint32_t *s_off = ctx->host_dense ? 0 : st->split_offsets;
     const SparkGpuError att_err = LmLatentShardAttendHeadsLaunchC(
         g->page_slots, ctx->kv_page_b, ctx->kv_slot_b, g->latent, g->rope,
-        LmKvShardGatherAllToAnyView(*all_view), st->query, q_stride,
+        LmAllAnyView(*all_view), st->query, q_stride,
         ctx->rank_heads, ctx->rank_heads, step->sequence_of_row, step->context_length,
         step->positions, sel, ctx->sel_limit, ctx->sel_limit, ctx->qk_scale,
         st->send, r_stride, ctx->rank_heads, 1u, ctx->rows, ctx->stream,
         s_pos, s_off, 4u, 0, 0);
-    const SparkGpuError mrg_err = LmLatentShardMergeLaunchC(
+    const SparkGpuError mrg_err = LmMergeLaunchC(
         g->latent, st->send, r_stride, 1u, ctx->rank_heads,
         st->latent, ctx->rows, ctx->stream, rank_sinks);
     if (att_err != SPARK_GPU_SUCCESS || mrg_err != SPARK_GPU_SUCCESS) {
@@ -665,7 +665,7 @@ static inline SparkStatus HyAttnGatherPrefill(const HyAttnCtx *ctx) {
     if (status != SPARK_STATUS_OK) {
         return status;
     }
-    const uint32_t p_shared = LmPrefillAttnSharedBytesC(ctx->slot, LM_PREFILL_ATTN_QUERIES);
+    const uint32_t p_shared = LmSharedBytesC(ctx->slot, LM_PREFILL_ATTN_QUERIES);
     if (ctx->host_dense && ctx->rank_heads == 4u) {
         const float *rank_sinks = ctx->layer->sinks + (uint64_t)ctx->base->tp_rank * ctx->rank_heads;
         const SparkGpuError err = Hy4Skl2_hy4_gather_prefill_dense_256(
@@ -702,7 +702,7 @@ static inline SparkStatus HyAttnShardIndexCore(
     const uint64_t cand_off = (*query_stride) * sizeof(uint16_t);
     const uint64_t total_b = cand_off + (uint64_t)ctx->rows * keep * LM_INDEX_SHARD_CANDIDATE_BYTES;
     const uint32_t g_units = (uint32_t)((total_b + ctx->unit_bytes - 1u) / ctx->unit_bytes);
-    if (LmIndexSelectLocalLaunchC(
+    if (LmLocalLaunchC(
             sel_shard, st->index_scores, stride, step->sequence_of_row, sel_ctx, sel_pos,
             keep, recall, ctx->rows, (uint8_t *)st->query + cand_off,
             HyBase(st)->kv_error, ctx->stream) != SPARK_GPU_SUCCESS) {
@@ -771,7 +771,7 @@ static inline SparkStatus HyAttnShardLaunch(const HyAttnCtx *ctx, uint64_t query
     const uint32_t *offs = step->tree != 0u ? step->slot_offsets : 0;
     const SparkGpuError att_err = LmLatentShardAttendHeadsLaunchC(
         g->page_slots, ctx->kv_page_b, ctx->kv_slot_b, g->latent, g->rope,
-        LmKvShardToAnyView(*ctx->kv_view), st->gathered, query_stride,
+        LmShardAnyView(*ctx->kv_view), st->gathered, query_stride,
         ctx->rank_heads, ctx->rank_heads * ctx->degree,
         step->sequence_of_row, step->context_length, step->positions,
         sel, ctx->sel_limit, ctx->sel_limit, ctx->qk_scale,
@@ -787,7 +787,7 @@ static inline SparkStatus HyAttnShardLaunch(const HyAttnCtx *ctx, uint64_t query
         return status;
     }
     const float *rank_sinks = ctx->layer->sinks + (uint64_t)ctx->base->tp_rank * ctx->rank_heads;
-    const SparkGpuError mrg_err = LmLatentShardMergeLaunchC(
+    const SparkGpuError mrg_err = LmMergeLaunchC(
         g->latent, st->received, ctx->partial_stride, ctx->degree,
         ctx->rank_heads, st->latent, ctx->rows, ctx->stream, rank_sinks);
     if (mrg_err != SPARK_GPU_SUCCESS) {
@@ -869,7 +869,7 @@ static inline SparkStatus HyAttnValueOut(const HyAttnCtx *ctx) {
             ctx->rank_heads, ctx->rows, g->latent, g->value_dim, g->value_dim, 0u, 2u);
     } else {
         const uint32_t unified = ctx->prefill_unified ? 1u : 0u;
-        const SparkGpuError proj_err = LmPerHeadProjectChainLaunchC(
+        const SparkGpuError proj_err = LmChainLaunchC(
             g->latent, g->value_dim, g->latent, 0u, g->value_dim,
             st->latent, ctx->layer->uv, st->value,
             ctx->rank_heads, ctx->rows, ctx->stream, ctx->exact, unified);

@@ -4,7 +4,7 @@
 #include <unistd.h>
 typedef struct Skl2Parser { Skl2Arena *a; Skl2Err *err; const Skl2Tok *toks; size_t count, idx; const char *file; } Skl2Parser;
 static const Skl2Tok *p_cur(Skl2Parser *p) { return &p->toks[p->idx < p->count ? p->idx : p->count - 1u]; }
-static int p_is(Skl2Parser *p, Skl2TokKind kind, const char *val) { const Skl2Tok *t = p_cur(p); return t->kind == kind && (val == NULL || strcmp(t->val, val) == 0); }
+static int32_t p_is(Skl2Parser *p, Skl2TokKind kind, const char *val) { const Skl2Tok *t = p_cur(p); return t->kind == kind && (val == NULL || strcmp(t->val, val) == 0); }
 static const Skl2Tok *p_eat_any(Skl2Parser *p) { const Skl2Tok *t = p_cur(p); if (p->idx + 1u < p->count) p->idx++; return t; }
 static const Skl2Tok *p_eat(Skl2Parser *p, Skl2TokKind kind, const char *val) {
     const Skl2Tok *t = p_cur(p);
@@ -17,7 +17,7 @@ static const Skl2Tok *p_eat_word(Skl2Parser *p) {
     if (t->kind != TOK_IDENT && t->kind != TOK_KW && t->kind != TOK_TYPE) skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "expected identifier, got '%s'", t->val);
     if (p->idx + 1u < p->count) p->idx++;
     return t; }
-static int p_match(Skl2Parser *p, Skl2TokKind kind, const char *val) { if (!p_is(p, kind, val)) return 0; if (p->idx + 1u < p->count) p->idx++; return 1; }
+static int32_t p_match(Skl2Parser *p, Skl2TokKind kind, const char *val) { if (!p_is(p, kind, val)) return 0; if (p->idx + 1u < p->count) p->idx++; return 1; }
 static const char *unquote_tok(Skl2Arena *a, const char *s) {
     size_t n = strlen(s); if (n < 2u || s[0] != '"' || s[n - 1u] != '"') return skl2_arena_strdup(a, s);
     char *out = (char *)skl2_arena_alloc(a, n - 1u); size_t w = 0u;
@@ -34,20 +34,21 @@ static void *copy_structs(Skl2Arena *a, Skl2Vec *v, size_t sz, size_t *out_n) {
     if (v->len > 0u) { dst = (uint8_t *)skl2_arena_alloc(a, v->len * sz); for (size_t i = 0u; i < v->len; ++i) memcpy(dst + i * sz, v->items[i], sz); }
     skl2_vec_free(v); return dst; }
 static Skl2Expr *parse_expr(Skl2Parser *p);
-static Skl2Expr *parse_bin(Skl2Parser *p, int lvl);
+static Skl2Expr *parse_bin(Skl2Parser *p, int32_t lvl);
 static Skl2StmtList parse_block(Skl2Parser *p);
 static Skl2Stmt *parse_stmt(Skl2Parser *p);
 static Skl2Stmt *parse_if(Skl2Parser *p);
 static Skl2KvBlock *parse_kv_block(Skl2Parser *p);
-static int op_in_level(int lvl, const char *op) {
+static int32_t op_in_level(int32_t lvl, const char *op) {
     static const char *const kOps[10][4] = { {"||"}, {"&&"}, {"|"}, {"^"}, {"&"}, {"==", "!="}, {"<", ">", "<=", ">="}, {"<<", ">>"}, {"+", "-"}, {"*", "/"} };
     if (lvl < 0 || lvl >= 10) return 0;
-    for (int i = 0; i < 4 && kOps[lvl][i] != NULL; ++i) if (strcmp(op, kOps[lvl][i]) == 0) return 1;
+    for (int32_t i = 0; i < 4 && kOps[lvl][i] != NULL; ++i) if (strcmp(op, kOps[lvl][i]) == 0) return 1;
     return 0; }
 static Skl2Expr *new_expr(Skl2Arena *a, Skl2ExprKind kind) { Skl2Expr *e = (Skl2Expr *)skl2_arena_alloc(a, sizeof(Skl2Expr)); e->kind = kind; return e; }
 static Skl2KvVal *new_kv(Skl2Arena *a, Skl2KvKind kind) { Skl2KvVal *kv = (Skl2KvVal *)skl2_arena_alloc(a, sizeof(Skl2KvVal)); kv->kind = kind; return kv; }
-static Skl2Stmt *new_stmt(Skl2Arena *a, Skl2StmtKind kind, int line) { Skl2Stmt *s = (Skl2Stmt *)skl2_arena_alloc(a, sizeof(Skl2Stmt)); s->kind = kind; s->line = line; return s; }
-static int64_t parse_int_literal(Skl2Parser *p, const Skl2Tok *t, int base, uint8_t *out_is_u64, uint8_t *out_exp_u) {
+static Skl2Stmt *new_stmt(Skl2Arena *a, Skl2StmtKind kind, int32_t line) { Skl2Stmt *s = (Skl2Stmt *)skl2_arena_alloc(a, sizeof(Skl2Stmt)); s->kind = kind; s->line = line; return s; }
+static int64_t parse_int_literal(Skl2Parser *p, const Skl2Tok *t, int32_t base, uint8_t *out_is_u64,
+	uint8_t *out_exp_u) {
     size_t n = strlen(t->val); uint8_t exp_u = 0u;
     if (n > 0u && (t->val[n - 1u] == 'u' || t->val[n - 1u] == 'U')) { n--; exp_u = 1u; }
     char *buf = skl2_arena_strndup(p->a, t->val, n), *end = NULL; errno = 0;
@@ -91,7 +92,7 @@ static Skl2Expr *parse_unary(Skl2Parser *p) {
     }
     return parse_postfix(p);
 }
-static Skl2Expr *parse_bin(Skl2Parser *p, int lvl) {
+static Skl2Expr *parse_bin(Skl2Parser *p, int32_t lvl) {
     if (lvl >= 10) return parse_unary(p);
     Skl2Expr *node = parse_bin(p, lvl + 1);
     while ((p_cur(p)->kind == TOK_OP1 || p_cur(p)->kind == TOK_OP2) && op_in_level(lvl, p_cur(p)->val)) {
@@ -120,7 +121,7 @@ static Skl2KvVal *parse_kv_value(Skl2Parser *p) {
     if (p_is(p, TOK_OP1, "{")) { Skl2KvVal *kv = new_kv(p->a, KV_BLOCK); kv->block = parse_kv_block(p); return kv; }
     if (t->kind == TOK_INT || t->kind == TOK_HEX || t->kind == TOK_FLOAT || (t->kind == TOK_OP1 && strcmp(t->val, "-") == 0)) {
         Skl2Expr *ex = parse_expr(p); Skl2Map empty; skl2_map_init(&empty); Skl2MetaVal mv; char ebuf[256];
-        int ok = skl2_eval_meta(p->a, ex, &empty, &mv, ebuf, sizeof(ebuf)); skl2_map_free(&empty);
+        int32_t ok = skl2_eval_meta(p->a, ex, &empty, &mv, ebuf, sizeof(ebuf)); skl2_map_free(&empty);
         if (!ok) skl2_fail(p->err, "E_CONST", p->file, t->line, "cannot evaluate kv expr: %s", ebuf);
         Skl2KvVal *kv = new_kv(p->a, mv.kind == META_FLOAT ? KV_FLOAT : KV_INT);
         if (mv.kind == META_FLOAT) kv->fval = mv.fval; else { kv->ival = mv.ival; kv->is_u64 = mv.is_u64; }
@@ -204,9 +205,9 @@ static Skl2KvBlock *parse_kv_block(Skl2Parser *p) {
 static Skl2Attr parse_attrs(Skl2Parser *p) {
     Skl2Attr attrs; memset(&attrs, 0, sizeof(attrs));
     while (p_match(p, TOK_OP1, "@")) {
-        const Skl2Tok *at = p_eat_word(p); const char *name = at->val; int ln = at->line;
-        int is_pdl = strcmp(name, "pdl") == 0, is_exp = strcmp(name, "export") == 0;
-        int is_clu = strcmp(name, "cluster") == 0, is_con = strcmp(name, "concept") == 0;
+        const Skl2Tok *at = p_eat_word(p); const char *name = at->val; int32_t ln = at->line;
+        int32_t is_pdl = strcmp(name, "pdl") == 0, is_exp = strcmp(name, "export") == 0;
+        int32_t is_clu = strcmp(name, "cluster") == 0, is_con = strcmp(name, "concept") == 0;
         if (!is_pdl && !is_exp && !is_clu && !is_con) skl2_fail(p->err, "E_ATTR", p->file, ln, "unknown attribute @%s (allowed: cluster, concept, export, pdl)", name);
         if (p_match(p, TOK_OP1, "(")) {
             Skl2Vec args; skl2_vec_init(&args);
@@ -214,12 +215,12 @@ static Skl2Attr parse_attrs(Skl2Parser *p) {
             p_eat(p, TOK_OP1, ")");
             if (is_pdl || is_exp) { skl2_vec_free(&args); skl2_fail(p->err, "E_ATTR", p->file, ln, "attribute @%s takes no arguments", name); }
             if (is_clu) {
-                int ok = args.len == 3u;
+                int32_t ok = args.len == 3u;
                 for (size_t i = 0u; ok && i < 3u; ++i) {
                     const char *s = (const char *)args.items[i]; char *end = NULL;
-                    unsigned long cv = (s[0] != '\0' && isdigit((unsigned char)s[0])) ? strtoul(s, &end, 10) : 0ul;
+                    uint64_t cv = (s[0] != '\0' && isdigit((uint8_t)s[0])) ? strtoul(s, &end, 10) : 0ul;
                     if (end == NULL || *end != '\0' || cv == 0ul || cv > 16ul) ok = 0;
-                    else attrs.cluster[i] = (int)cv;
+                    else attrs.cluster[i] = (int32_t)cv;
                 }
                 if (!ok) { skl2_vec_free(&args); skl2_fail(p->err, "E_ATTR", p->file, ln, "@cluster expects 3 dimensions in 1..16"); }
                 attrs.has_cluster = 1;
@@ -242,7 +243,7 @@ static Skl2StmtList parse_block(Skl2Parser *p) {
     p_eat(p, TOK_OP1, "}"); return stmts;
 }
 static Skl2Stmt *parse_if(Skl2Parser *p) {
-    const Skl2Tok *t = p_eat(p, TOK_KW, "if"); int is_ce = p_match(p, TOK_KW, "constexpr");
+    const Skl2Tok *t = p_eat(p, TOK_KW, "if"); int32_t is_ce = p_match(p, TOK_KW, "constexpr");
     p_eat(p, TOK_OP1, "("); Skl2Expr *cond = parse_expr(p); p_eat(p, TOK_OP1, ")");
     Skl2Stmt *st = new_stmt(p->a, is_ce ? STMT_IF_CONSTEXPR : STMT_IF, t->line);
     st->e1 = cond; st->body = parse_block(p);
@@ -254,7 +255,7 @@ static Skl2Stmt *parse_if(Skl2Parser *p) {
 }
 static Skl2Stmt *parse_stmt(Skl2Parser *p) {
     static const char *const kAsgOps[] = { "=", "+=", "-=", "*=", "&=", "|=" };
-    const Skl2Tok *t = p_cur(p); int ln = t->line;
+    const Skl2Tok *t = p_cur(p); int32_t ln = t->line;
     if (p_match(p, TOK_KW, "shared")) {
         Skl2Stmt *st = new_stmt(p->a, STMT_SHARED, ln);
         st->vtype = p_eat(p, TOK_TYPE, NULL)->val; st->name = p_eat(p, TOK_IDENT, NULL)->val;
@@ -263,7 +264,7 @@ static Skl2Stmt *parse_stmt(Skl2Parser *p) {
     }
     if (t->kind == TOK_KW && (strcmp(t->val, "reg") == 0 || strcmp(t->val, "ureg") == 0)) {
         const char *storage = p_eat(p, TOK_KW, NULL)->val, *vtype = p_eat(p, TOK_TYPE, NULL)->val, *name = p_eat(p, TOK_IDENT, NULL)->val;
-        int is_arr = p_match(p, TOK_OP1, "[");
+        int32_t is_arr = p_match(p, TOK_OP1, "[");
         Skl2Stmt *st = new_stmt(p->a, is_arr ? STMT_REG_ARRAY : STMT_DECL, ln);
         st->storage = storage; st->vtype = vtype; st->name = name;
         if (is_arr) { st->e1 = parse_expr(p); p_eat(p, TOK_OP1, "]"); }
@@ -284,7 +285,7 @@ static Skl2Stmt *parse_stmt(Skl2Parser *p) {
         st->body = parse_block(p); return st;
     }
     if (t->kind == TOK_KW && (strcmp(t->val, "for") == 0 || strcmp(t->val, "pipeline") == 0)) {
-        int is_pipe = p_match(p, TOK_KW, "pipeline");
+        int32_t is_pipe = p_match(p, TOK_KW, "pipeline");
         Skl2Expr *stages = NULL;
         if (is_pipe && p_match(p, TOK_OP1, "(")) { stages = parse_expr(p); p_eat(p, TOK_OP1, ")"); }
         p_eat(p, TOK_KW, "for"); p_eat(p, TOK_OP1, "(");
@@ -330,7 +331,7 @@ static Skl2InstDef *parse_instantiate(Skl2Parser *p) {
     inst->args = (Skl2Expr **)copy_ptrs(p->a, &targs, &inst->arg_count); inst->file = p->file; inst->line = t->line;
     return inst;
 }
-static Skl2KernelDef *parse_kernel(Skl2Parser *p, Skl2Attr attrs, int is_template, int is_private) {
+static Skl2KernelDef *parse_kernel(Skl2Parser *p, Skl2Attr attrs, int32_t is_template, int32_t is_private) {
     const Skl2Tok *t = p_eat(p, TOK_KW, "kernel");
     Skl2KernelDef *k = (Skl2KernelDef *)skl2_arena_alloc(p->a, sizeof(Skl2KernelDef));
     p_eat(p, TOK_OP1, "["); k->block_expr = parse_expr(p); p_eat(p, TOK_OP1, ","); k->regs_expr = parse_expr(p); p_eat(p, TOK_OP1, "]");
@@ -350,7 +351,7 @@ static Skl2KernelDef *parse_kernel(Skl2Parser *p, Skl2Attr attrs, int is_templat
                 p_eat(p, TOK_OP1, "["); pd->blob_bytes = parse_expr(p); p_eat(p, TOK_OP1, ","); pd->blob_align = parse_expr(p); p_eat(p, TOK_OP1, "]");
                 pd->name = p_eat(p, TOK_IDENT, NULL)->val; pd->type = "blob"; pd->is_blob = 1;
             } else {
-                int is_global = p_match(p, TOK_KW, "global");
+                int32_t is_global = p_match(p, TOK_KW, "global");
                 pd->type = p_eat(p, TOK_TYPE, NULL)->val; pd->is_ptr = p_match(p, TOK_OP1, "*") || is_global;
                 pd->name = p_eat(p, TOK_IDENT, NULL)->val;
             }
@@ -400,7 +401,7 @@ Skl2Unit *skl2_parse_file(Skl2Arena *a, Skl2Err *err, const char *src, const cha
             if (skl2_map_has(dst, name)) { skl2_map_free(&seen_k); skl2_fail(err, "E_DUP_DEF", file, t->line, "duplicate %s definition '%s'", kw, name); }
             Skl2KvBlock *blk = parse_kv_block(&p); blk->file = file; blk->line = t->line; skl2_map_set(dst, name, blk);
         } else if (strcmp(kw, "primitive") == 0 || strcmp(kw, "model") == 0) {
-            int is_model = strcmp(kw, "model") == 0;
+            int32_t is_model = strcmp(kw, "model") == 0;
             p_eat(&p, TOK_KW, kw); const char *nm = NULL, *ver = NULL; parse_versioned_ref(&p, &nm, &ver);
             if (strcmp(ver, "latest") == 0) ver = "v1";
             Skl2Map *vers = get_ver_map(a, is_model ? &u->models : &u->primitives, nm);
@@ -428,14 +429,14 @@ Skl2Unit *skl2_parse_file(Skl2Arena *a, Skl2Err *err, const char *src, const cha
             if (skl2_map_has(&seen_k, inst->name)) { skl2_map_free(&seen_k); skl2_fail(err, "E_DUP_DEF", file, inst->line, "duplicate kernel definition '%s'", inst->name); }
             skl2_map_set(&seen_k, inst->name, (void *)1); skl2_vec_push(&u->instantiations, inst);
         } else if (strcmp(kw, "kernel") == 0 || strcmp(kw, "private") == 0) {
-            int is_priv = p_match(&p, TOK_KW, "private"); Skl2KernelDef *k = parse_kernel(&p, attrs, 0, is_priv);
+            int32_t is_priv = p_match(&p, TOK_KW, "private"); Skl2KernelDef *k = parse_kernel(&p, attrs, 0, is_priv);
             if (skl2_map_has(&seen_k, k->name)) { skl2_map_free(&seen_k); skl2_fail(err, "E_DUP_DEF", file, k->line, "duplicate kernel definition '%s'", k->name); }
             skl2_map_set(&seen_k, k->name, (void *)1); skl2_vec_push(&u->kernels, k);
         } else { skl2_map_free(&seen_k); skl2_fail(err, "E_SYNTAX", file, t->line, "unexpected top-level token '%s'", kw); }
     }
     skl2_map_free(&seen_k); return u;
 }
-int skl2_expr_equal(const Skl2Expr *a, const Skl2Expr *b) {
+int32_t skl2_expr_equal(const Skl2Expr *a, const Skl2Expr *b) {
     if (a == b) return 1;
     if (a == NULL || b == NULL || a->kind != b->kind) return 0;
     switch (a->kind) {
@@ -454,41 +455,42 @@ int skl2_expr_equal(const Skl2Expr *a, const Skl2Expr *b) {
     }
     return 0;
 }
-static int cmp_op_id(const char *op) {
+static int32_t cmp_op_id(const char *op) {
     static const char *const kCmp[6] = { "==", "!=", "<", "<=", ">", ">=" };
-    for (int i = 0; i < 6; ++i) if (strcmp(op, kCmp[i]) == 0) return i;
+    for (int32_t i = 0; i < 6; ++i) if (strcmp(op, kCmp[i]) == 0) return i;
     return -1;
 }
 #define EVAL_CMP(cid, x, y) ((cid) == 0 ? ((x) == (y)) : ((cid) == 1 ? ((x) != (y)) : ((cid) == 2 ? ((x) < (y)) : ((cid) == 3 ? ((x) <= (y)) : ((cid) == 4 ? ((x) > (y)) : ((x) >= (y)))))))
 #include "skl2_parse_meta.h"
 
-int skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2MetaVal *out, char *errbuf, size_t errcap) {
+int32_t skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2MetaVal *out, char *errbuf,
+	size_t errcap) {
     MetaEvalCtx ctx;
     ctx.a = a;
     ctx.env = env;
     ctx.errbuf = errbuf;
     ctx.errcap = errcap;
-    return (int)eval_meta_ctx(&ctx, e, out);
+    return (int32_t)eval_meta_ctx(&ctx, e, out);
 }
-int skl2_try_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2MetaVal *out) { return skl2_eval_meta(a, e, env, out, NULL, 0u); }
+int32_t skl2_try_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2MetaVal *out) { return skl2_eval_meta(a, e, env, out, NULL, 0u); }
 static void dir_of_path(const char *path, char *out, size_t cap) {
     const char *slash = strrchr(path, '/');
     if (slash == NULL) { snprintf(out, cap, "."); return; }
     size_t len = (size_t)(slash - path); if (len == 0u) len = 1u; if (len >= cap) len = cap - 1u;
     memcpy(out, path, len); out[len] = '\0';
 }
-static int try_resolve_file(const char *cand, char *out, size_t cap, char *id_out, size_t id_cap) {
+static int32_t try_resolve_file(const char *cand, char *out, size_t cap, char *id_out, size_t id_cap) {
     struct stat st;
     if (stat(cand, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
     char resolved[SKL2_PATH_CAP];
-    int nw = snprintf(out, cap, "%s", realpath(cand, resolved) != NULL ? resolved : cand);
+    int32_t nw = snprintf(out, cap, "%s", realpath(cand, resolved) != NULL ? resolved : cand);
     if (nw < 0 || (size_t)nw >= cap) return 0;
-    int ni = st.st_ino != 0 ? snprintf(id_out, id_cap, "dev:%llu:ino:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino)
+    int32_t ni = st.st_ino != 0 ? snprintf(id_out, id_cap, "dev:%llu:ino:%llu", (uint64_t)st.st_dev, (uint64_t)st.st_ino)
                             : snprintf(id_out, id_cap, "path:%s", out);
     return ni >= 0 && (size_t)ni < id_cap;
 }
-static int resolve_import_path(const char *path, const char *from_dir, const char **roots, size_t root_count, char *out, size_t cap, char *id_out, size_t id_cap) {
-    char cand[SKL2_PATH_CAP]; int n;
+static int32_t resolve_import_path(const char *path, const char *from_dir, const char **roots, size_t root_count, char *out, size_t cap, char *id_out, size_t id_cap) {
+    char cand[SKL2_PATH_CAP]; int32_t n;
     if (from_dir != NULL && path[0] != '/') {
         n = snprintf(cand, sizeof(cand), "%s/%s", from_dir, path);
         if (n >= 0 && (size_t)n < sizeof(cand) && try_resolve_file(cand, out, cap, id_out, id_cap)) return 1;
@@ -526,7 +528,7 @@ static int resolve_import_path(const char *path, const char *from_dir, const cha
     } \
 } while (0)
 static void load_one(Skl2Arena *a, Skl2Err *err, Skl2Unit *merged, Skl2Map *visited, Skl2Map *seen_k, const char *path,
-                     const char *from_dir, const char *from_file, int from_line, const char **roots, size_t root_count) {
+                     const char *from_dir, const char *from_file, int32_t from_line, const char **roots, size_t root_count) {
     char resolved_buf[SKL2_PATH_CAP], file_id[128];
     if (!resolve_import_path(path, from_dir, roots, root_count, resolved_buf, sizeof(resolved_buf), file_id, sizeof(file_id)))
         skl2_fail(err, "E_IMPORT", from_file, from_line, "cannot resolve import '%s'", path);

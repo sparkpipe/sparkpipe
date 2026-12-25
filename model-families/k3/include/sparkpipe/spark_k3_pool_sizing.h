@@ -14,17 +14,17 @@ typedef struct SparkK3PoolSizing
 	uint64_t mla_bytes_per_token;
 } SparkK3PoolSizing;
 
-static inline uint32_t SparkK3LayerIsMla(uint32_t layer_index)
+static inline uint32_t K3LayerIsMla(uint32_t layer_index)
 {
 	return(SPARK_K3_MODEL_LAYER_IS_MLA(layer_index));
 }
 
-static inline uint32_t SparkK3MlaLayersInSlice(uint32_t first_layer,
+static inline uint32_t K3SliceMlaLayers(uint32_t first_layer,
 	uint32_t layer_count)
 {
 	uint32_t count = 0u;
 	for ( uint32_t layer = first_layer; layer < first_layer + layer_count; layer++ )
-		if ( SparkK3LayerIsMla(layer) )
+		if ( K3LayerIsMla(layer) )
 			count++;
 	return(count);
 }
@@ -39,7 +39,7 @@ typedef struct SparkK3SliceKindLayers
 	uint32_t dense;
 } SparkK3SliceKindLayers;
 
-static inline void SparkK3SliceKindLayersFor(uint32_t first_layer,
+static inline void K3SliceKindLayers(uint32_t first_layer,
 	uint32_t layer_count, SparkK3SliceKindLayers *kinds)
 {
 	kinds->kda = SPARK_K3_SLICE_NO_LAYER;
@@ -48,7 +48,7 @@ static inline void SparkK3SliceKindLayersFor(uint32_t first_layer,
 	kinds->dense = SPARK_K3_SLICE_NO_LAYER;
 	for ( uint32_t layer = first_layer; layer < first_layer + layer_count; layer++ )
 	{
-		if ( SparkK3LayerIsMla(layer) )
+		if ( K3LayerIsMla(layer) )
 		{
 			if ( kinds->mla == SPARK_K3_SLICE_NO_LAYER )
 				kinds->mla = layer;
@@ -65,10 +65,10 @@ static inline void SparkK3SliceKindLayersFor(uint32_t first_layer,
 	}
 }
 
-static inline void SparkK3PoolSizingForSlice(uint32_t first_layer,
+static inline void K3SlicePoolSizing(uint32_t first_layer,
 	uint32_t layer_count, SparkK3PoolSizing *sizing)
 {
-	uint32_t mla = SparkK3MlaLayersInSlice(first_layer, layer_count);
+	uint32_t mla = K3SliceMlaLayers(first_layer, layer_count);
 	uint32_t kda = layer_count - mla;
 	const uint64_t kda_state_per_layer = SPARK_K3_MODEL_KDA_STATE_BYTES_PER_LAYER;
 	const uint64_t kda_conv_per_layer =
@@ -108,7 +108,7 @@ typedef struct SparkK3KdaRankLayout
 	uint64_t v_window_slot_bytes;
 } SparkK3KdaRankLayout;
 
-static inline uint32_t SparkK3KdaRankLayoutFor(uint32_t tp_degree,
+static inline uint32_t K3KdaRankLayout(uint32_t tp_degree,
 	SparkK3KdaRankLayout *layout)
 {
 	const uint64_t kernel = SPARK_K3_MODEL_KDA_CONV_KERNEL;
@@ -135,12 +135,12 @@ typedef struct SparkK3RankStateBytes
 	uint64_t total;
 } SparkK3RankStateBytes;
 
-static inline uint32_t SparkK3RankStateBytesFor(uint32_t kda_layer_count,
+static inline uint32_t K3RankStateBytes(uint32_t kda_layer_count,
 	uint32_t sequences, uint32_t tp_degree, SparkK3RankStateBytes *bytes)
 {
 	SparkK3KdaRankLayout layout;
 	if ( bytes == 0 || sequences == 0u ||
-		SparkK3KdaRankLayoutFor(tp_degree, &layout) == 0u )
+		K3KdaRankLayout(tp_degree, &layout) == 0u )
 		return(0u);
 	bytes->kda_state = (uint64_t)kda_layer_count * sequences *
 		layout.state_slot_bytes;
@@ -150,35 +150,43 @@ static inline uint32_t SparkK3RankStateBytesFor(uint32_t kda_layer_count,
 	return(1u);
 }
 
-static inline uint32_t SparkK3SlotResetSpans(uint32_t kda_layer_count,
-	uint32_t sequences, uint32_t tp_degree, uint32_t slot,
+typedef struct K3SlotResetSpec
+{
+	uint32_t kda_layer_count;
+	uint32_t sequences;
+	uint32_t tp_degree;
+	uint32_t slot;
+} K3SlotResetSpec;
+
+static inline uint32_t K3SlotResetSpans(const K3SlotResetSpec *spec,
 	SparkK3SlotResetSpan *spans, uint32_t capacity)
 {
 	SparkK3KdaRankLayout layout;
 	uint64_t state_layer, qk_layer, v_layer;
 	uint32_t count = 0u;
-	if ( spans == 0 || sequences == 0u || slot >= sequences )
+	if ( spec == 0 || spans == 0 || spec->sequences == 0u )
 		return(0u);
-	if ( SparkK3KdaRankLayoutFor(tp_degree, &layout) == 0u ||
-		kda_layer_count > SPARK_K3_MODEL_KDA_LAYER_COUNT ||
-		capacity < kda_layer_count * SPARK_K3_SLOT_POOLS )
+	if ( spec->slot >= spec->sequences || K3KdaRankLayout(spec->tp_degree, &layout) == 0u )
 		return(0u);
-	state_layer = (uint64_t)sequences * layout.state_slot_bytes;
-	qk_layer = (uint64_t)sequences * layout.qk_window_slot_bytes;
-	v_layer = (uint64_t)sequences * layout.v_window_slot_bytes;
-	for ( uint32_t layer = 0u; layer < kda_layer_count; layer++ )
+	if ( spec->kda_layer_count > SPARK_K3_MODEL_KDA_LAYER_COUNT ||
+		capacity < spec->kda_layer_count * SPARK_K3_SLOT_POOLS )
+		return(0u);
+	state_layer = (uint64_t)spec->sequences * layout.state_slot_bytes;
+	qk_layer = (uint64_t)spec->sequences * layout.qk_window_slot_bytes;
+	v_layer = (uint64_t)spec->sequences * layout.v_window_slot_bytes;
+	for ( uint32_t layer = 0u; layer < spec->kda_layer_count; layer++ )
 	{
 		spans[count].pool = SPARK_K3_SLOT_POOL_STATE;
-		spans[count].offset = (uint64_t)layer * state_layer + (uint64_t)slot * layout.state_slot_bytes;
+		spans[count].offset = (uint64_t)layer * state_layer + (uint64_t)spec->slot * layout.state_slot_bytes;
 		spans[count++].bytes = layout.state_slot_bytes;
 		spans[count].pool = SPARK_K3_SLOT_POOL_Q_WINDOW;
-		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)slot * layout.qk_window_slot_bytes;
+		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)spec->slot * layout.qk_window_slot_bytes;
 		spans[count++].bytes = layout.qk_window_slot_bytes;
 		spans[count].pool = SPARK_K3_SLOT_POOL_K_WINDOW;
-		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)slot * layout.qk_window_slot_bytes;
+		spans[count].offset = (uint64_t)layer * qk_layer + (uint64_t)spec->slot * layout.qk_window_slot_bytes;
 		spans[count++].bytes = layout.qk_window_slot_bytes;
 		spans[count].pool = SPARK_K3_SLOT_POOL_V_WINDOW;
-		spans[count].offset = (uint64_t)layer * v_layer + (uint64_t)slot * layout.v_window_slot_bytes;
+		spans[count].offset = (uint64_t)layer * v_layer + (uint64_t)spec->slot * layout.v_window_slot_bytes;
 		spans[count++].bytes = layout.v_window_slot_bytes;
 	}
 	return(count);

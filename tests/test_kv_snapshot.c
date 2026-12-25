@@ -484,7 +484,7 @@ static int32_t SnapFixtureOpen(SnapFixture *fixture,SparkKvSnapshotStore *store,
 	config.sequences = fixture->sequences;
 	config.hash_bucket_heads = fixture->heads;
 	config.entry_indices_by_logical_page = fixture->by_page;
-	if ( SparkKvPageCacheInitialize(&fixture->cache,&config) != SPARK_STATUS_OK || SparkKvPageCacheAttachStateStore(&fixture->cache,&fixture->stores[1],4u * SNAP_BLOCK_TOKENS) != SPARK_STATUS_OK )
+	if ( SparkKvPageCacheInitialize(&fixture->cache,&config) != SPARK_STATUS_OK || KvAttachStateStore(&fixture->cache,&fixture->stores[1],4u * SNAP_BLOCK_TOKENS) != SPARK_STATUS_OK )
 		return(-3);
 	SparkTestKvAttachDeviceCopy(&fixture->cache,&fixture->device_copy,&fixture->arena);
 	fixture->snapshot.store = store;
@@ -527,7 +527,7 @@ static SparkStatus SnapWriteState(SparkKvPageStore *store,uint32_t page,uint64_t
 	SparkStatus status = SparkKvPageStoreWriteback(store,page,0u,generation,(uintptr_t)source,SNAP_STATE_BYTES,0u,0u);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		status = SparkKvPageStoreWaitForTransfers(store);
+		status = SparkKvWaitForTransfers(store);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvPageStoreWriteback(store,page,0u,generation,(uintptr_t)source,SNAP_STATE_BYTES,0u,0u);
 	}
@@ -539,7 +539,7 @@ static SparkStatus SnapReadState(SparkKvPageStore *store,uint32_t page,uint64_t 
 	SparkStatus status = SparkKvPageStoreReadback(store,page,generation,(uintptr_t)output,SNAP_STATE_BYTES);
 	while ( status == SPARK_STATUS_BUSY )
 	{
-		status = SparkKvPageStoreWaitForTransfers(store);
+		status = SparkKvWaitForTransfers(store);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvPageStoreReadback(store,page,generation,(uintptr_t)output,SNAP_STATE_BYTES);
 	}
@@ -557,15 +557,15 @@ static void SnapPublishChain(SnapFixture *fixture,const uint32_t *ends,uint32_t 
 		lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
 		lane.publish_token_count = ends[step];
 		SnapIdentity(&lane.publish_identity,(uint8_t)(10u * (step + 1u)));
-		CHECK(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
-		CHECK(SparkKvCacheArenaResolveBlock(&fixture->arena,page,&view) == SPARK_STATUS_OK);
+		CHECK(KvCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
+		CHECK(KvCacheArenaResolve(&fixture->arena,page,&view) == SPARK_STATUS_OK);
 		for (byte=0u; byte<SNAP_PAGE_BYTES; byte++)
 			pages[step][byte] = (uint8_t)(step * 50u + byte + 1u);
 		for (byte=0u; byte<SNAP_STATE_BYTES; byte++)
 			states[step][byte] = (uint8_t)(step * 70u + byte * 3u + 2u);
 		memcpy((void *)view.key_device_address,pages[step],SNAP_PAGE_BYTES);
 		CHECK(SnapWriteState(&fixture->stores[1],page,view.generation,states[step]) == SPARK_STATUS_OK);
-		CHECK(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+		CHECK(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
 		position = ends[step];
 	}
 }
@@ -584,8 +584,8 @@ static void SnapRead(SnapFixture *fixture,uint64_t sequence,uint32_t slot,uint8_
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
 	lane.prefix_token_count = tokens;
 	SnapIdentity(&lane.prefix_identity,identity_seed);
-	CHECK(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheReleaseLane(&fixture->cache,slot,sequence) == SPARK_STATUS_OK);
+	CHECK(KvCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
+	CHECK(KvCacheReleaseLane(&fixture->cache,slot,sequence) == SPARK_STATUS_OK);
 }
 
 static uint32_t SnapEntryCount(const SnapFixture *fixture)
@@ -599,7 +599,7 @@ static uint32_t SnapEntryCount(const SnapFixture *fixture)
 static uint32_t SnapEvictAll(SnapFixture *fixture)
 {
 	uint32_t evicted = 0u;
-	while ( SparkKvPageCacheEvictUnused(&fixture->cache) == SPARK_STATUS_OK )
+	while ( KvCacheEvictUnused(&fixture->cache) == SPARK_STATUS_OK )
 		evicted++;
 	return(evicted);
 }
@@ -622,11 +622,11 @@ static void SnapCheckRestoredChain(SnapFixture *fixture,uint8_t pages[3][SNAP_PA
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
 	lane.prefix_token_count = 9u;
 	SnapIdentity(&lane.prefix_identity,30u);
-	CHECK(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture->cache,&lane,logical,physical,4u,&count,&flags) == SPARK_STATUS_OK && count == 3u);
+	CHECK(KvPinnedLaneTransaction(&fixture->cache,&lane,logical,physical,4u,&count,&flags) == SPARK_STATUS_OK && count == 3u);
 	SparkTestKvDeviceCopySettle(&fixture->device_copy);
 	for (index=0u; index<3u && count == 3u; index++)
 	{
-		CHECK(SparkKvCacheArenaResolveBlock(&fixture->arena,logical[index],&view) == SPARK_STATUS_OK);
+		CHECK(KvCacheArenaResolve(&fixture->arena,logical[index],&view) == SPARK_STATUS_OK);
 		CHECK(memcmp((const void *)view.key_device_address,pages[index],SNAP_PAGE_BYTES) == 0);
 	}
 	entry = fixture->by_page[logical[1]];
@@ -636,19 +636,19 @@ static void SnapCheckRestoredChain(SnapFixture *fixture,uint8_t pages[3][SNAP_PA
 	CHECK(entry < SNAP_PAGES && (fixture->entries[entry].flags & (SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED)) == SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED);
 	if ( entry < SNAP_PAGES )
 		CHECK(SnapReadState(&fixture->stores[1],fixture->entries[entry].logical_page_index,fixture->blocks[fixture->entries[entry].logical_page_index].generation,state) == SPARK_STATUS_OK && memcmp(state,states[2],SNAP_STATE_BYTES) == 0);
-	CHECK(SparkKvCacheArenaUnpinResidentTable(&fixture->arena,logical,count) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheRollbackLaneTransaction(&fixture->cache,&lane,flags) == SPARK_STATUS_OK);
+	CHECK(CacheArenaUnpin(&fixture->arena,logical,count) == SPARK_STATUS_OK);
+	CHECK(KvRollbackLaneTransaction(&fixture->cache,&lane,flags) == SPARK_STATUS_OK);
 	SnapLane(&lane,8u,2u,8u,9u);
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX;
 	lane.prefix_token_count = 8u;
 	SnapIdentity(&lane.prefix_identity,20u);
-	CHECK(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&index) == SPARK_STATUS_NOT_FOUND);
-	CHECK(SparkKvPageCacheRestorePrefix(&fixture->cache,&lane.prefix_identity,8u) == SPARK_STATUS_OK);
+	CHECK(KvCacheBeginLane(&fixture->cache,&lane,&index) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fixture->cache,&lane.prefix_identity,8u) == SPARK_STATUS_OK);
 	CHECK(SnapReadState(&fixture->stores[1],logical[1],fixture->blocks[logical[1]].generation,state) == SPARK_STATUS_OK && memcmp(state,states[1],SNAP_STATE_BYTES) == 0);
 	CHECK((fixture->entries[fixture->by_page[logical[1]]].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) == 0u);
-	CHECK(SparkKvPageCacheBeginPinnedLaneTransaction(&fixture->cache,&lane,logical,physical,4u,&count,&flags) == SPARK_STATUS_OK && count == 3u);
-	CHECK(SparkKvCacheArenaUnpinResidentTable(&fixture->arena,logical,count) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheRollbackLaneTransaction(&fixture->cache,&lane,flags) == SPARK_STATUS_OK);
+	CHECK(KvPinnedLaneTransaction(&fixture->cache,&lane,logical,physical,4u,&count,&flags) == SPARK_STATUS_OK && count == 3u);
+	CHECK(CacheArenaUnpin(&fixture->arena,logical,count) == SPARK_STATUS_OK);
+	CHECK(KvRollbackLaneTransaction(&fixture->cache,&lane,flags) == SPARK_STATUS_OK);
 }
 
 static void SnapLinkKey(SparkKvSnapshotKey *key,uint8_t layout,uint8_t identity_seed,uint32_t tokens)
@@ -681,31 +681,31 @@ static void SnapTestPageCacheRoundTrip(const char *directory)
 	CHECK(SnapFixtureOpen(&source,&store,0x44u) == 0);
 	SnapPrefill(&source,pages,states);
 	SnapIdentity(&identity,30u);
-	CHECK(SparkKvPageCacheRestorePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && store.read_count == 0u);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	CHECK(KvCacheRestorePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && store.read_count == 0u);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
 	CHECK(source.snapshot.save_count == 1u && source.snapshot.save_page_count == 6u && store.file_count == 6u);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 6u && store.duplicate_count == 0u);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 6u && store.duplicate_count == 0u);
 	SnapFixtureClose(&source);
 
 	CHECK(SnapFixtureOpen(&fresh,&store,0x44u) == 0);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_OK);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_OK);
 	CHECK(fresh.snapshot.restore_count == 1u && fresh.snapshot.restore_page_count == 3u && SnapEntryCount(&fresh) == 3u);
 	SnapCheckRestoredChain(&fresh,pages,states);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_OK && fresh.snapshot.restore_count == 2u);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_OK && fresh.snapshot.restore_count == 2u);
 	SnapFixtureClose(&fresh);
 
 	CHECK(SnapFixtureOpen(&other,&store,0x45u) == 0);
-	CHECK(SparkKvPageCacheRestorePrefix(&other.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND && other.snapshot.restore_miss_count == 1u && SnapEntryCount(&other) == 0u);
+	CHECK(KvCacheRestorePrefix(&other.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND && other.snapshot.restore_miss_count == 1u && SnapEntryCount(&other) == 0u);
 	SnapFixtureClose(&other);
 
 	CHECK(SnapFixtureOpen(&fresh,&store,0x44u) == 0);
 	SnapPagePath(&store,20u,8u,SPARK_KV_SNAPSHOT_FILE_PAGES,path,sizeof(path));
 	SnapFlip(path,SPARK_KV_SNAPSHOT_ALIGNMENT + 3u);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND);
 	CHECK(SnapEntryCount(&fresh) == 1u && SnapAllocatedPages(&fresh) == 1u && fresh.cache.lru_head != SPARK_KV_PAGE_CACHE_NO_INDEX && fresh.entries[fresh.cache.lru_head].token_count == 4u);
 	CHECK(fresh.snapshot.restore_failure_count == 0u && fresh.snapshot.restore_corrupt_count == 1u && fresh.snapshot.restore_miss_count == 1u && fresh.snapshot.restore_page_count == 1u);
 	CHECK(access(path,F_OK) != 0 && store.checksum_failure_count == 1u);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND);
 	CHECK(SnapEntryCount(&fresh) == 1u && SnapAllocatedPages(&fresh) == 1u && fresh.cache.entries[fresh.cache.lru_head].reference_count == 0u);
 	SnapFixtureClose(&fresh);
 	SparkKvSnapshotStoreClose(&store);
@@ -727,10 +727,10 @@ static void SnapTestSaveDefersWhenQueueIsFull(const char *directory)
 	SnapIdentity(&identity,30u);
 	SnapKey(&blocker_key,0x78u,0x01u,1u);
 	CHECK(SparkKvSnapshotWriteBegin(&store,&blocker_key,0,&kind,&bytes,1u,0u,&blocker) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_BUSY);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_BUSY);
 	CHECK(source.snapshot.save_page_count == 0u && store.queue_full_count == 1u && store.write_count == 0u);
 	SparkKvSnapshotWriteCancel(&store,&blocker);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
 	CHECK(store.write_count == 6u && source.snapshot.save_page_count == 6u && store.file_count == 6u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -771,13 +771,13 @@ static void SnapTestReleaseSavesAndPrepareRestores(const char *directory)
 	request.frame_flags = SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE;
 	source.copy_calls = 0u;
 	CHECK(SparkKvLaneTransactionsAdmit(&transactions,&request) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 1u && source.copy_calls == 0u && source.snapshot.save_count == 0u && source.cache.live_sequence_count == 0u);
+	CHECK(KvCacheSavePending(&source.cache) == 1u && source.copy_calls == 0u && source.snapshot.save_count == 0u && source.cache.live_sequence_count == 0u);
 	CHECK(SnapEntryCount(&source) == 3u && source.cache.lru_head == SPARK_KV_PAGE_CACHE_NO_INDEX);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvPageCacheSavePending(&source.cache) == 0u && source.copy_calls != 0u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && KvCacheSavePending(&source.cache) == 0u && source.copy_calls != 0u);
 	CHECK(source.snapshot.save_count == 1u && source.snapshot.save_page_count == 4u);
 	CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 4u);
 	SnapIdentity(&identity,30u);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
 	CHECK(source.snapshot.save_page_count == 6u && store.write_count == 6u);
 	CHECK(SnapEvictAll(&source) == 3u && SnapEntryCount(&source) == 0u);
 	SnapFixtureClose(&source);
@@ -847,11 +847,11 @@ static void SnapPublishSecond(SnapFixture *fixture)
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
 	lane.publish_token_count = 4u;
 	SnapIdentity(&lane.publish_identity,90u);
-	CHECK(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
-	CHECK(SparkKvCacheArenaResolveBlock(&fixture->arena,page,&view) == SPARK_STATUS_OK);
+	CHECK(KvCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
+	CHECK(KvCacheArenaResolve(&fixture->arena,page,&view) == SPARK_STATUS_OK);
 	memset((void *)view.key_device_address,0x3c,SNAP_PAGE_BYTES);
 	CHECK(SnapWriteState(&fixture->stores[1],page,view.generation,state) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+	CHECK(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
 }
 
 static void SnapPublishOne(SnapFixture *fixture,uint64_t sequence,uint32_t slot,uint8_t identity_seed,uint8_t fill)
@@ -865,11 +865,11 @@ static void SnapPublishOne(SnapFixture *fixture,uint64_t sequence,uint32_t slot,
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
 	lane.publish_token_count = 4u;
 	SnapIdentity(&lane.publish_identity,identity_seed);
-	CHECK(SparkKvPageCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
-	CHECK(SparkKvCacheArenaResolveBlock(&fixture->arena,page,&view) == SPARK_STATUS_OK);
+	CHECK(KvCacheBeginLane(&fixture->cache,&lane,&page) == SPARK_STATUS_OK);
+	CHECK(KvCacheArenaResolve(&fixture->arena,page,&view) == SPARK_STATUS_OK);
 	memset((void *)view.key_device_address,fill,SNAP_PAGE_BYTES);
 	CHECK(SnapWriteState(&fixture->stores[1],page,view.generation,state) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
+	CHECK(KvCacheCompleteLane(&fixture->cache,&lane) == SPARK_STATUS_OK);
 }
 
 static uint32_t SnapIdentityValid(SnapFixture *fixture,uint8_t identity_seed)
@@ -915,14 +915,14 @@ static void SnapTestEvictionDemotes(const char *directory)
 	SnapPublishOne(&source,2u,1u,90u,0x3cu);
 	SnapPublishOne(&source,3u,2u,91u,0x4du);
 	SnapReleaseThree(&source,&transactions,owners,logical,physical);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 1u && SparkKvPageCacheSavePending(&source.cache) == 0u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 1u && KvCacheSavePending(&source.cache) == 0u);
 	source.snapshot.pending_capacity = 0u;
 	for (evicted=0u; evicted<3u; evicted++)
-		CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK);
+		CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK);
 	CHECK(SnapEntryCount(&source) == 2u && SnapIdentityValid(&source,90u) != 0u && SnapIdentityValid(&source,91u) != 0u);
 	CHECK(source.snapshot.evicted_unsaved_count == 0u && source.snapshot.demote_queued_count == 0u);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 1u && source.snapshot.evicted_unsaved_count == 1u);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 0u && source.snapshot.evicted_unsaved_count == 2u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 1u && source.snapshot.evicted_unsaved_count == 1u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 0u && source.snapshot.evicted_unsaved_count == 2u);
 	source.snapshot.pending_capacity = 4u;
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -944,10 +944,10 @@ static void SnapTestEvictionQueuesDemotion(const char *directory)
 	SnapPublishOne(&source,3u,2u,91u,0x4du);
 	SnapReleaseThree(&source,&transactions,owners,logical,physical);
 	source.snapshot.pending_capacity = 4u;
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 4u);
-	CHECK(source.snapshot.evicted_unsaved_count == 1u && source.snapshot.demote_queued_count == 1u && SparkKvPageCacheSavePending(&source.cache) == 2u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 4u);
+	CHECK(source.snapshot.evicted_unsaved_count == 1u && source.snapshot.demote_queued_count == 1u && KvCacheSavePending(&source.cache) == 2u);
 	CHECK(SnapIdentityValid(&source,90u) + SnapIdentityValid(&source,91u) == 1u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 2u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 2u);
 	CHECK(SnapEvictAll(&source) == 4u && source.snapshot.evicted_unsaved_count == 1u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -968,11 +968,11 @@ static void SnapTestEvictionPrefersLowPriority(const char *directory)
 	SnapRead(&source,20u,3u,90u,4u);
 	SnapRead(&source,21u,3u,91u,4u);
 	source.snapshot.pending_capacity = 4u;
-	CHECK(SparkKvPageCacheReleaseLane(&source.cache,1u,2u) == SPARK_STATUS_OK && SparkKvPageCacheReleaseLane(&source.cache,2u,3u) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapIdentityValid(&source,90u) != 0u && SnapIdentityValid(&source,91u) == 0u);
+	CHECK(KvCacheReleaseLane(&source.cache,1u,2u) == SPARK_STATUS_OK && KvCacheReleaseLane(&source.cache,2u,3u) == SPARK_STATUS_OK);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapIdentityValid(&source,90u) != 0u && SnapIdentityValid(&source,91u) == 0u);
 	CHECK(source.snapshot.evicted_unsaved_count == 1u && source.snapshot.demote_queued_count == 1u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 1u);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 0u && source.snapshot.evicted_unsaved_count == 1u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 1u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 0u && source.snapshot.evicted_unsaved_count == 1u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
 }
@@ -996,15 +996,15 @@ static void SnapTestPendingSaveYieldsToEviction(const char *directory)
 	SnapLane(&lane,1u,0u,9u,9u);
 	lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE;
 	SnapReleaseRequest(&request,&lane,1u,1u);
-	CHECK(SparkKvLaneTransactionsAdmit(&transactions,&request) == SPARK_STATUS_OK && SparkKvPageCacheSavePending(&source.cache) == 1u);
+	CHECK(SparkKvLaneTransactionsAdmit(&transactions,&request) == SPARK_STATUS_OK && KvCacheSavePending(&source.cache) == 1u);
 	CHECK(SnapEntryCount(&source) == 3u && source.cache.lru_head == SPARK_KV_PAGE_CACHE_NO_INDEX);
-	CHECK(SparkKvPageCacheSaveTake(&source.cache,&work) == SPARK_STATUS_OK && source.snapshot.in_flight == 1u);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_CAPACITY_EXCEEDED && SnapEntryCount(&source) == 3u && SparkKvPageCacheSavePending(&source.cache) == 1u);
+	CHECK(KvCacheSaveTake(&source.cache,&work) == SPARK_STATUS_OK && source.snapshot.in_flight == 1u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_CAPACITY_EXCEEDED && SnapEntryCount(&source) == 3u && KvCacheSavePending(&source.cache) == 1u);
 	CHECK(source.snapshot.save_cancelled_count == 0u);
-	CHECK(SparkKvPageCacheSaveFinish(&source.cache,&work,SparkKvPageCacheSaveCopy(&source.cache,&work)) == SPARK_STATUS_OK);
-	CHECK(source.snapshot.in_flight == 0u && SparkKvPageCacheSavePending(&source.cache) == 1u);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 2u && SnapIdentityValid(&source,30u) == 0u);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 0u && source.snapshot.save_cancelled_count == 1u && source.snapshot.evicted_unsaved_count == 1u);
+	CHECK(KvCacheSaveFinish(&source.cache,&work,KvCacheSaveCopy(&source.cache,&work)) == SPARK_STATUS_OK);
+	CHECK(source.snapshot.in_flight == 0u && KvCacheSavePending(&source.cache) == 1u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 2u && SnapIdentityValid(&source,30u) == 0u);
+	CHECK(KvCacheSavePending(&source.cache) == 0u && source.snapshot.save_cancelled_count == 1u && source.snapshot.evicted_unsaved_count == 1u);
 	CHECK(SnapEvictAll(&source) == 2u && SnapEntryCount(&source) == 0u && SnapAllocatedPages(&source) == 0u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -1021,15 +1021,15 @@ static void SnapTestBusyVictimIsPassedOver(const char *directory)
 	CHECK(SnapFixtureOpen(&source,&store,0x6cu) == 0);
 	SnapPublishOne(&source,2u,1u,90u,0x3cu);
 	SnapPublishOne(&source,3u,2u,91u,0x4du);
-	CHECK(SparkKvPageCacheReleaseLane(&source.cache,1u,2u) == SPARK_STATUS_OK && SparkKvPageCacheReleaseLane(&source.cache,2u,3u) == SPARK_STATUS_OK);
+	CHECK(KvCacheReleaseLane(&source.cache,1u,2u) == SPARK_STATUS_OK && KvCacheReleaseLane(&source.cache,2u,3u) == SPARK_STATUS_OK);
 	source.snapshot.pending_capacity = 0u;
 	CHECK(source.cache.lru_head != SPARK_KV_PAGE_CACHE_NO_INDEX);
 	busy_page = source.entries[source.cache.lru_head].logical_page_index;
 	CHECK(SparkKvPageStoreReadback(&source.stores[1],busy_page,source.blocks[busy_page].generation,(uintptr_t)state,SNAP_STATE_BYTES) == SPARK_STATUS_BUSY);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 1u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 1u);
 	CHECK(SnapIdentityValid(&source,90u) != 0u && SnapIdentityValid(&source,91u) == 0u);
 	CHECK(SnapReadState(&source.stores[1],busy_page,source.blocks[busy_page].generation,state) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 0u);
+	CHECK(KvCacheEvictUnused(&source.cache) == SPARK_STATUS_OK && SnapEntryCount(&source) == 0u);
 	source.snapshot.pending_capacity = 4u;
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -1048,16 +1048,16 @@ static void SnapTestSpanEvictsBeforeParking(const char *directory)
 	for (index=0u; index<SNAP_PAGES; index++)
 	{
 		SnapPublishOne(&source,10u + index,index % 4u,(uint8_t)(100u + index),(uint8_t)(0x11u + index));
-		CHECK(SparkKvPageCacheReleaseLane(&source.cache,index % 4u,10u + index) == SPARK_STATUS_OK);
+		CHECK(KvCacheReleaseLane(&source.cache,index % 4u,10u + index) == SPARK_STATUS_OK);
 	}
 	CHECK(SnapEntryCount(&source) == SNAP_PAGES && SnapAllocatedPages(&source) == SNAP_PAGES && source.arena.resident_block_count == SNAP_PAGES);
 	SnapLane(&lane,50u,0u,0u,2u * SNAP_BLOCK_TOKENS);
-	CHECK(SparkKvPageCacheBeginLane(&source.cache,&lane,&page) == SPARK_STATUS_OK);
-	CHECK(source.stores[0].write_count == 0u && SparkKvPageStoreWaitForTransfers(&source.stores[0]) == SPARK_STATUS_OK && source.stores[0].write_count == 0u);
+	CHECK(KvCacheBeginLane(&source.cache,&lane,&page) == SPARK_STATUS_OK);
+	CHECK(source.stores[0].write_count == 0u && SparkKvWaitForTransfers(&source.stores[0]) == SPARK_STATUS_OK && source.stores[0].write_count == 0u);
 	entries = SnapEntryCount(&source);
 	CHECK(entries == SNAP_PAGES - 2u && SnapIdentityValid(&source,100u) == 0u && SnapIdentityValid(&source,101u) == 0u && SnapIdentityValid(&source,102u) != 0u);
 	CHECK(source.cache.sequences[0].mutable_page_count == 2u && source.arena.resident_block_count == SNAP_PAGES);
-	CHECK(SparkKvPageCacheReleaseLane(&source.cache,0u,50u) == SPARK_STATUS_OK && SnapAllocatedPages(&source) == entries);
+	CHECK(KvCacheReleaseLane(&source.cache,0u,50u) == SPARK_STATUS_OK && SnapAllocatedPages(&source) == entries);
 	source.snapshot.pending_capacity = 4u;
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -1087,9 +1087,9 @@ static void SnapTestQueueFullSkips(const char *directory)
 	lanes[0].flags = lanes[1].flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE;
 	SnapReleaseRequest(&request,lanes,2u,1u);
 	CHECK(SparkKvLaneTransactionsAdmit(&transactions,&request) == SPARK_STATUS_OK);
-	CHECK(source.cache.live_sequence_count == 0u && SparkKvPageCacheSavePending(&source.cache) == 1u);
+	CHECK(source.cache.live_sequence_count == 0u && KvCacheSavePending(&source.cache) == 1u);
 	CHECK(source.snapshot.save_skipped_count == 2u && source.snapshot.save_mark_count == 1u && source.snapshot.full_logged == 1u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 1u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.save_count == 1u);
 	CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 4u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -1115,16 +1115,16 @@ static void SnapTestResetKeepsPublishedSaves(const char *directory)
 	SnapLane(&lanes[0],1u,0u,9u,9u);
 	lanes[0].flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE;
 	SnapReleaseRequest(&request,lanes,1u,1u);
-	CHECK(SparkKvLaneTransactionsAdmit(&transactions,&request) == SPARK_STATUS_OK && SparkKvPageCacheSavePending(&source.cache) == 1u);
+	CHECK(SparkKvLaneTransactionsAdmit(&transactions,&request) == SPARK_STATUS_OK && KvCacheSavePending(&source.cache) == 1u);
 	entries = SnapEntryCount(&source);
 	allocated = SnapAllocatedPages(&source);
 	CHECK(entries != 0u && allocated != 0u);
-	CHECK(SparkKvPageCacheSaveTake(&source.cache,&work) == SPARK_STATUS_OK && source.snapshot.in_flight == 1u);
+	CHECK(KvCacheSaveTake(&source.cache,&work) == SPARK_STATUS_OK && source.snapshot.in_flight == 1u);
 	CHECK(SparkKvLaneTransactionsReset(&transactions) == SPARK_STATUS_BUSY && source.snapshot.save_cancelled_count == 0u);
-	CHECK(SparkKvPageCacheSaveFinish(&source.cache,&work,SparkKvPageCacheSaveCopy(&source.cache,&work)) == SPARK_STATUS_OK);
+	CHECK(KvCacheSaveFinish(&source.cache,&work,KvCacheSaveCopy(&source.cache,&work)) == SPARK_STATUS_OK);
 	CHECK(SparkKvLaneTransactionsReset(&transactions) == SPARK_STATUS_OK && source.snapshot.save_cancelled_count == 0u);
 	CHECK(source.cache.live_sequence_count == 0u && SnapEntryCount(&source) == entries && SnapAllocatedPages(&source) == allocated);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.in_flight == 0u && SparkKvPageCacheSavePending(&source.cache) == 0u && source.snapshot.save_count == 1u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && source.snapshot.in_flight == 0u && KvCacheSavePending(&source.cache) == 0u && source.snapshot.save_count == 1u);
 	CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count != 0u && store.write_count == source.snapshot.save_page_count);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -1175,21 +1175,21 @@ static void SnapTestReadOutcomes(const char *directory)
 	CHECK(SnapFixtureOpen(&source,&store,0x44u) == 0);
 	SnapPrefill(&source,pages,states);
 	SnapIdentity(&identity,30u);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.file_count == 6u);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.file_count == 6u);
 	SnapFixtureClose(&source);
 	SnapWriteFile(&store,0x44u,90u,4u,0u,0u,SNAP_PAGE_BYTES - 16u,SNAP_STATE_BYTES);
 	SnapWriteFile(&store,0x44u,91u,4u,0u,0u,SNAP_PAGE_BYTES,SNAP_STATE_BYTES - 16u);
 	CHECK(SnapFixtureOpen(&fresh,&store,0x44u) == 0);
 	SnapIdentity(&identity,90u);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,4u) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,4u) == SPARK_STATUS_NOT_FOUND);
 	CHECK(fresh.snapshot.restore_corrupt_count == 1u && fresh.snapshot.restore_miss_count == 1u && fresh.snapshot.restore_failure_count == 0u && SnapKeyPresent(&store,90u,4u,SPARK_KV_SNAPSHOT_FILE_PAGES) == 0u);
 	SnapIdentity(&identity,91u);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,4u) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,4u) == SPARK_STATUS_NOT_FOUND);
 	CHECK(fresh.snapshot.restore_corrupt_count == 2u && fresh.snapshot.restore_failure_count == 0u && SnapKeyPresent(&store,91u,4u,SPARK_KV_SNAPSHOT_FILE_STATE) == 0u &&
 		SnapKeyPresent(&store,91u,4u,SPARK_KV_SNAPSHOT_FILE_PAGES) == 1u);
 	SnapUnreadable(&store,30u,9u);
 	SnapIdentity(&identity,30u);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_NOT_FOUND);
 	CHECK(fresh.snapshot.restore_read_error_count == 1u && fresh.snapshot.restore_miss_count == 3u && fresh.snapshot.restore_failure_count == 0u && SnapKeyPresent(&store,30u,9u,SPARK_KV_SNAPSHOT_FILE_PAGES) == 0u);
 	CHECK(SparkKvSnapshotStoreSample(&store,&sample) == SPARK_STATUS_OK);
 	writes = sample.write_count;
@@ -1203,7 +1203,7 @@ static void SnapTestReadOutcomes(const char *directory)
 	CHECK(SnapFixtureOpen(&fresh,&store,0x44u) == 0);
 	SnapUnreadable(&store,10u,4u);
 	SnapIdentity(&identity,20u);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,8u) == SPARK_STATUS_NOT_FOUND);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,8u) == SPARK_STATUS_NOT_FOUND);
 	CHECK(fresh.snapshot.restore_read_error_count == 1u && fresh.snapshot.restore_failure_count == 0u && SnapEntryCount(&fresh) == 0u && SnapAllocatedPages(&fresh) == 0u);
 	SnapFixtureClose(&fresh);
 	SparkKvSnapshotStoreClose(&store);
@@ -1280,20 +1280,20 @@ static void SnapTestStatesSpillBeforeDemotion(const char *directory)
 	CHECK(SparkKvSnapshotStoreOpen(&store,directory,SnapQuota(1u << 24u),1u << 20u) == SPARK_STATUS_OK);
 	CHECK(SnapFixtureOpen(&source,&store,0x48u) == 0);
 	SnapPublishChain(&source,ends,4u,pages,states);
-	CHECK(SparkKvPageCacheMarkAllUnsaved(&source.cache,order,SNAP_PAGES,&marked,&deferred,&ineligible) == SPARK_STATUS_OK && marked != 0u && deferred == 0u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	CHECK(KvMarkAllUnsaved(&source.cache,order,SNAP_PAGES,&marked,&deferred,&ineligible) == SPARK_STATUS_OK && marked != 0u && deferred == 0u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
 	CHECK(store.write_count == 5u && SnapStateFileHeld(&store,40u,16u) == 1u);
 	CHECK(SnapStateFileHeld(&store,10u,4u) == 0u && SnapStateFileHeld(&store,20u,8u) == 0u && SnapStateFileHeld(&store,30u,12u) == 0u);
 	SnapRead(&source,20u,3u,40u,16u);
-	SparkKvPageCacheSpillStates(&source.cache);
-	CHECK(source.cache.state_spill_queued_count == 3u && SparkKvPageCacheSavePending(&source.cache) == 3u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	KvCacheSpillStates(&source.cache);
+	CHECK(source.cache.state_spill_queued_count == 3u && KvCacheSavePending(&source.cache) == 3u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
 	CHECK(SnapStateFileHeld(&store,10u,4u) == 1u && SnapStateFileHeld(&store,20u,8u) == 1u && SnapStateFileHeld(&store,30u,12u) == 1u);
 	CHECK((source.entries[SnapEntryAt(&source,16u)].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) == 0u);
-	CHECK(SparkKvPageCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK && SparkKvPageCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK &&
-		SparkKvPageCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK && SparkKvPageCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	CHECK(KvCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK && KvCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK &&
+		KvCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK && KvCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_CAPACITY_EXCEEDED);
 	source.sequences[0].next_token_position = 0u;
-	CHECK(SparkKvPageCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK);
+	CHECK(KvCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK);
 	CHECK(source.cache.state_pressure_demoted_count == 4u && source.cache.state_dropped_unsaved_count == 0u && source.stores[1].backing_page_count == 0u);
 	for (index=0u; index<4u; index++)
 		CHECK((source.entries[SnapEntryAt(&source,ends[index])].flags & (SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE)) ==
@@ -1304,7 +1304,7 @@ static void SnapTestStatesSpillBeforeDemotion(const char *directory)
 	SnapPublishChain(&source,ends,2u,pages,states);
 	unsaved_entry = SnapEntryAt(&source,4u);
 	source.sequences[0].next_token_position = 0u;
-	CHECK(SparkKvPageCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK);
+	CHECK(KvCacheDemoteState(&source.cache,0,0u) == SPARK_STATUS_OK);
 	CHECK(source.cache.state_dropped_unsaved_count == 1u && (source.entries[unsaved_entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
@@ -1343,20 +1343,20 @@ static void SnapTestUnreadPrefixesWriteNothing(const char *directory)
 	uint32_t unsaved,ineligible;
 	CHECK(SparkKvSnapshotStoreOpen(&store,directory,SnapQuota(1u << 24u),1u << 20u) == SPARK_STATUS_OK);
 	CHECK(SnapFixtureOpen(&source,&store,0x4au) == 0);
-	CHECK(SparkKvPageCacheAttachUnread(&source.cache,fingerprints,63u) == SPARK_STATUS_INVALID_ARGUMENT);
-	CHECK(SparkKvPageCacheAttachUnread(&source.cache,fingerprints,64u) == SPARK_STATUS_OK);
+	CHECK(KvCacheAttachUnread(&source.cache,fingerprints,63u) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(KvCacheAttachUnread(&source.cache,fingerprints,64u) == SPARK_STATUS_OK);
 	SnapPrefill(&source,pages,states);
 	SnapReleaseOne(&source,1u,0u,9u,1u);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 0u && source.snapshot.save_mark_count == 0u && source.cache.checkpoint_persist_count == 0u);
-	CHECK(SparkKvPageCacheCountUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 3u && ineligible == 0u);
+	CHECK(KvCacheSavePending(&source.cache) == 0u && source.snapshot.save_mark_count == 0u && source.cache.checkpoint_persist_count == 0u);
+	CHECK(KvPageCacheUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 3u && ineligible == 0u);
 	CHECK(SnapEvictAll(&source) == 3u && SnapEntryCount(&source) == 0u);
 	CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 0u && source.stores[0].write_count == 0u);
 	CHECK(source.cache.unread_discard_count == 3u && source.snapshot.evicted_unsaved_count == 0u && source.cache.unread_return_count == 0u);
 	SnapPrefill(&source,pages,states);
 	CHECK(source.cache.unread_return_count == 3u && SnapEntryCount(&source) == 3u && SnapAllReused(&source) != 0u);
 	SnapReleaseOne(&source,1u,0u,9u,2u);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 1u && source.snapshot.save_mark_count == 1u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 4u);
+	CHECK(KvCacheSavePending(&source.cache) == 1u && source.snapshot.save_mark_count == 1u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 4u);
 	CHECK(SnapStateHeldIn(&store,0x4au,30u,9u) == 1u && SnapStateHeldIn(&store,0x4au,20u,8u) == 0u);
 	CHECK(SnapEvictAll(&source) == 3u && source.cache.unread_discard_count == 3u);
 	SnapFixtureClose(&source);
@@ -1373,14 +1373,14 @@ static void SnapTestReadQueuesItsSave(const char *directory)
 	CHECK(SparkKvSnapshotStoreOpen(&store,directory,SnapQuota(1u << 24u),1u << 20u) == SPARK_STATUS_OK);
 	CHECK(SnapFixtureOpen(&source,&store,0x4bu) == 0);
 	SnapPrefill(&source,pages,states);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 0u);
+	CHECK(KvCacheSavePending(&source.cache) == 0u);
 	SnapRead(&source,20u,3u,20u,8u);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 1u && source.snapshot.save_mark_count == 1u);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 3u);
+	CHECK(KvCacheSavePending(&source.cache) == 1u && source.snapshot.save_mark_count == 1u);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 3u);
 	CHECK(SnapStateHeldIn(&store,0x4bu,20u,8u) == 1u && SnapStateHeldIn(&store,0x4bu,10u,4u) == 0u && SnapStateHeldIn(&store,0x4bu,30u,9u) == 0u);
-	CHECK(SparkKvPageCacheCountUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 1u);
+	CHECK(KvPageCacheUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 1u);
 	SnapReleaseOne(&source,1u,0u,9u,3u);
-	CHECK(SparkKvPageCacheSavePending(&source.cache) == 0u && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 3u);
+	CHECK(KvCacheSavePending(&source.cache) == 0u && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.write_count == 3u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
 	printf("kv snapshot: a request that resumes from a prefix queues that prefix and its state for saving at once, and the unread tail past it is not saved, not even at release\n");
@@ -1398,10 +1398,10 @@ static void SnapTestMarkAllOrder(const char *directory)
 	SnapPrefill(&source,pages,states);
 	SnapPublishSecond(&source);
 	source.entries[source.by_page[source.sequences[1].terminal_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ? source.entries[source.sequences[1].terminal_entry_index].logical_page_index : 0u]].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE;
-	SparkKvPageCachePersistAllStates(&source.cache);
-	CHECK(SparkKvPageCacheCountUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 3u && ineligible == 1u);
-	CHECK(SparkKvPageCacheMarkAllUnsaved(&source.cache,order,SNAP_PAGES,&marked,&deferred,&ineligible) == SPARK_STATUS_OK);
-	CHECK(marked == 3u && deferred == 0u && ineligible == 1u && SparkKvPageCacheSavePending(&source.cache) == 3u);
+	KvPersistAllStates(&source.cache);
+	CHECK(KvPageCacheUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 3u && ineligible == 1u);
+	CHECK(KvMarkAllUnsaved(&source.cache,order,SNAP_PAGES,&marked,&deferred,&ineligible) == SPARK_STATUS_OK);
+	CHECK(marked == 3u && deferred == 0u && ineligible == 1u && KvCacheSavePending(&source.cache) == 3u);
 	last = UINT32_MAX;
 	for (index=0u; index<3u; index++)
 	{
@@ -1409,9 +1409,9 @@ static void SnapTestMarkAllOrder(const char *directory)
 		CHECK(index == 0u || source.entries[terminal].last_used_epoch <= source.entries[last].last_used_epoch);
 		last = terminal;
 	}
-	CHECK(SparkKvPageCacheMarkAllUnsaved(&source.cache,order,SNAP_PAGES - 1u,&marked,&deferred,&ineligible) == SPARK_STATUS_INVALID_ARGUMENT);
-	CHECK(SparkKvPageCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
-	CHECK(SparkKvPageCacheCountUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 0u && ineligible == 1u && store.write_count == 6u);
+	CHECK(KvMarkAllUnsaved(&source.cache,order,SNAP_PAGES - 1u,&marked,&deferred,&ineligible) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(KvCacheSaveDrain(&source.cache) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	CHECK(KvPageCacheUnsaved(&source.cache,&unsaved,&ineligible) == SPARK_STATUS_OK && unsaved == 0u && ineligible == 1u && store.write_count == 6u);
 	SnapFixtureClose(&source);
 	SparkKvSnapshotStoreClose(&store);
 }
@@ -1458,7 +1458,7 @@ static void SnapTestFailedWriteResaves(const char *directory)
 	CHECK(SnapFixtureOpen(&source,&store,0x44u) == 0);
 	SnapPrefill(&source,pages,states);
 	SnapIdentity(&identity,30u);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.file_count == 6u);
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK && SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK && store.file_count == 6u);
 	SnapLinkKey(&root,0x44u,10u,4u);
 	root.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;
 	CHECK(SparkKvSnapshotRemove(&store,&root) == SPARK_STATUS_OK && SparkKvSnapshotContains(&store,&root) == 0u);
@@ -1468,17 +1468,17 @@ static void SnapTestFailedWriteResaves(const char *directory)
 	CHECK(chmod(shard,0500) == 0);
 	CHECK(SparkKvSnapshotWrite(&store,&root,0,&segment,1u) == SPARK_STATUS_IO_ERROR && store.write_failure_count == 1u && SparkKvSnapshotContains(&store,&root) == 0u);
 	CHECK(chmod(shard,0700) == 0);
-	CHECK(SparkKvPageCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK);
-	for (attempt=0u; attempt<50u && (SparkKvPageCacheSavePending(&source.cache) != 0u || SparkKvSnapshotContains(&store,&root) == 0u); attempt++)
+	CHECK(KvCacheSavePrefix(&source.cache,&identity,9u) == SPARK_STATUS_OK);
+	for (attempt=0u; attempt<50u && (KvCacheSavePending(&source.cache) != 0u || SparkKvSnapshotContains(&store,&root) == 0u); attempt++)
 	{
 		CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
-		(void)SparkKvPageCacheSaveDrain(&source.cache);
+		(void)KvCacheSaveDrain(&source.cache);
 	}
 	CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
-	CHECK(source.snapshot.write_failed_count == 1u && source.snapshot.write_resaved_count == 1u && SparkKvSnapshotContains(&store,&root) != 0u && SparkKvPageCacheSavePending(&source.cache) == 0u);
+	CHECK(source.snapshot.write_failed_count == 1u && source.snapshot.write_resaved_count == 1u && SparkKvSnapshotContains(&store,&root) != 0u && KvCacheSavePending(&source.cache) == 0u);
 	SnapFixtureClose(&source);
 	CHECK(SnapFixtureOpen(&fresh,&store,0x44u) == 0);
-	CHECK(SparkKvPageCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_OK && fresh.snapshot.restore_page_count == 3u && SnapEntryCount(&fresh) == 3u);
+	CHECK(KvCacheRestorePrefix(&fresh.cache,&identity,9u) == SPARK_STATUS_OK && fresh.snapshot.restore_page_count == 3u && SnapEntryCount(&fresh) == 3u);
 	if ( fresh.snapshot.restore_page_count == 3u )
 		SnapCheckRestoredChain(&fresh,pages,states);
 	SnapFixtureClose(&fresh);
@@ -1679,10 +1679,10 @@ static void SnapTestPurge(const char *root)
 	CHECK(SparkKvSnapshotPurgeDirectory(&snap_ledger,busy,&result) == SPARK_STATUS_OK && SnapPurgeExists(busy,".kvs-writing-9") == 0u);
 	CHECK(SnapPurgeExists(busy,"cc-dd-64.kvs") == 1u && SnapPurgeExists(busy_shard,"cc-ee-64.kvs") == 1u);
 	CHECK(SparkKvSnapshotPurgeTree(&snap_ledger,"relative",&result) == SPARK_STATUS_INVALID_ARGUMENT);
-	CHECK(SparkKvSnapshotIsCacheFileName("x.kvs") == 1u && SparkKvSnapshotIsCacheFileName("x.kvst") == 1u && SparkKvSnapshotIsCacheFileName(".kvs-writing-1") == 1u &&
-		SparkKvSnapshotIsCacheFileName(".kvs-lock") == 0u && SparkKvSnapshotIsCacheFileName("x.kvs.txt") == 0u);
-	CHECK(SparkKvSnapshotIsShardName("00") == 1u && SparkKvSnapshotIsShardName("f9") == 1u && SparkKvSnapshotIsShardName("F9") == 0u && SparkKvSnapshotIsShardName("0") == 0u &&
-		SparkKvSnapshotIsShardName("abc") == 0u && SparkKvSnapshotIsShardName("g0") == 0u);
+	CHECK(SparkKvCacheFileName("x.kvs") == 1u && SparkKvCacheFileName("x.kvst") == 1u && SparkKvCacheFileName(".kvs-writing-1") == 1u &&
+		SparkKvCacheFileName(".kvs-lock") == 0u && SparkKvCacheFileName("x.kvs.txt") == 0u);
+	CHECK(SparkKvIsShardName("00") == 1u && SparkKvIsShardName("f9") == 1u && SparkKvIsShardName("F9") == 0u && SparkKvIsShardName("0") == 0u &&
+		SparkKvIsShardName("abc") == 0u && SparkKvIsShardName("g0") == 0u);
 	(void)unlink(link_path);
 }
 

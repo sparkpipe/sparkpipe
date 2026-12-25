@@ -133,7 +133,7 @@ int main(void)
 	SparkPipelineRuntimeRankPlan copied_plan,rank_plan;
 	TestBuildDescriptor(&descriptor);
 	TestBuildNode(&node,0u,0u,SPARK_PIPELINE_RUNTIME_NO_RANK,2u,"node-alpha",0,"node-beta");
-	assert(SparkPipelineRuntimeBuildLinearRankPlan(&descriptor,&node,64u,128u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,&rank_plan) == SPARK_STATUS_OK);
+	assert(SparkPipelineLinearRankPlan(&descriptor,&node,64u,128u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,&rank_plan) == SPARK_STATUS_OK);
 	assert(rank_plan.first_layer_index == 0u);
 	assert(rank_plan.layer_count == 3u);
 	assert(strcmp(rank_plan.host_name,"node-alpha") == 0);
@@ -162,7 +162,7 @@ int main(void)
 	assert((rank_plan.flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_HAS_PREVIOUS) == 0u);
 	assert((rank_plan.flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_HAS_NEXT) != 0u);
 	TestBuildNode(&node,12u,12u,10u,SPARK_PIPELINE_RUNTIME_NO_RANK,"node-omega","node-psi",0);
-	assert(SparkPipelineRuntimeBuildLinearRankPlan(&descriptor,&node,128u,128u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,&rank_plan) == SPARK_STATUS_OK);
+	assert(SparkPipelineLinearRankPlan(&descriptor,&node,128u,128u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,&rank_plan) == SPARK_STATUS_OK);
 	assert(rank_plan.first_layer_index == 41u);
 	assert(rank_plan.layer_count == 2u);
 	assert(strcmp(rank_plan.host_name,"node-omega") == 0);
@@ -172,9 +172,9 @@ int main(void)
 	assert(endpoint.source_rank_index == 10u);
 	assert(endpoint.sink_rank_index == 12u);
 	assert((rank_plan.flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_FINAL_STAGE) != 0u);
-	assert(SparkPipelineRuntimeValidateRankPlan(&descriptor,&rank_plan) == SPARK_STATUS_OK);
+	assert(SparkPipelineValidateRankPlan(&descriptor,&rank_plan) == SPARK_STATUS_OK);
 	TestBuildNode(&node,0u,0u,SPARK_PIPELINE_RUNTIME_NO_RANK,2u,"node-alpha",0,"node-beta");
-	assert(SparkPipelineRuntimeBuildLinearRankPlan(&descriptor,&node,64u,32u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,&rank_plan) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkPipelineLinearRankPlan(&descriptor,&node,64u,32u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,&rank_plan) == SPARK_STATUS_INVALID_ARGUMENT);
 	TestBuildFanoutDescriptor(&fanout_descriptor);
 	memset(&fanout_node,0,sizeof(fanout_node));
 	fanout_node.abi_version = SPARK_PIPELINE_RUNTIME_ABI_VERSION;
@@ -183,7 +183,7 @@ int main(void)
 	fanout_node.stage_index = 15u;
 	fanout_node.stage_count = 16u;
 	fanout_node.host_name = "tp-rank-15";
-	assert(SparkPipelineRuntimeBuildFanoutRankPlan(&fanout_descriptor,&fanout_node,1u,1u,0u,&rank_plan) == SPARK_STATUS_OK);
+	assert(SparkPipelineFanoutRankPlan(&fanout_descriptor,&fanout_node,1u,1u,0u,&rank_plan) == SPARK_STATUS_OK);
 	assert((rank_plan.flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_PARALLEL_FANOUT) != 0u);
 	assert((rank_plan.flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_FINAL_STAGE) != 0u);
 	assert((rank_plan.flags & (SPARK_PIPELINE_RUNTIME_RANK_FLAG_HAS_PREVIOUS | SPARK_PIPELINE_RUNTIME_RANK_FLAG_HAS_NEXT)) == 0u);
@@ -193,13 +193,13 @@ int main(void)
 	assert(rank_plan.output_packet_bytes_per_sequence == 0u);
 	assert(SparkPipelineRuntimeBuildInputEndpoint(&fanout_descriptor,&rank_plan,&endpoint) == SPARK_STATUS_NOT_FOUND);
 	assert(SparkPipelineRuntimeBuildOutputEndpoint(&fanout_descriptor,&rank_plan,&endpoint) == SPARK_STATUS_NOT_FOUND);
-	assert(SparkPipelineRuntimeValidateRankPlan(&fanout_descriptor,&rank_plan) == SPARK_STATUS_OK);
+	assert(SparkPipelineValidateRankPlan(&fanout_descriptor,&rank_plan) == SPARK_STATUS_OK);
 	TestBuildHybridDescriptor(&hybrid_descriptor);
-	assert(SparkModelServingAdapterValidateDescriptor(&hybrid_descriptor) ==
+	assert(SparkServingAdapterValidateDescriptor(&hybrid_descriptor) ==
 		SPARK_STATUS_OK);
 	TestBuildHybridNode(&node,8u,4u,12u,"tp4-pp4-rank-8",
 		"tp4-pp4-rank-4","tp4-pp4-rank-12");
-	assert(SparkPipelineRuntimeBuildHybridRankPlan(&hybrid_descriptor,&node,
+	assert(SparkPipelineHybridRankPlan(&hybrid_descriptor,&node,
 		1024u,1024u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,
 		59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,
 		&rank_plan) == SPARK_STATUS_OK);
@@ -227,7 +227,7 @@ int main(void)
 	assert(endpoint.sink_rank_index == 12u);
 	TestBuildHybridNode(&node,15u,11u,SPARK_PIPELINE_RUNTIME_NO_RANK,
 		"tp4-pp4-rank-15","tp4-pp4-rank-11",0);
-	assert(SparkPipelineRuntimeBuildHybridRankPlan(&hybrid_descriptor,&node,
+	assert(SparkPipelineHybridRankPlan(&hybrid_descriptor,&node,
 		1024u,1024u,SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS,
 		59000u,SPARK_HIDDEN_TRANSPORT_SPARK_HOST_RDMA_VERBS_MODULE_ID,
 		&rank_plan) == SPARK_STATUS_OK);

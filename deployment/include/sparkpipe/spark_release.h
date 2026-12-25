@@ -158,7 +158,7 @@ SparkStatus SparkReleaseSyncFilesFromDirectory(
     const char *install_directory_override,
     SparkReleaseSyncResult *result);
 SparkStatus SparkReleaseWriteExampleManifest(const char *path);
-SparkStatus SparkReleaseFormatResolvedCommandLine(
+SparkStatus SparkReleaseResolvedCommandLine(
     const SparkReleaseResolvedRole *resolved_role,
     char *text,
     uint32_t text_bytes);

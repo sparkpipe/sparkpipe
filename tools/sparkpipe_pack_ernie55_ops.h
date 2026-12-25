@@ -166,28 +166,28 @@ static bool er_valid_moe(const SpE55Cfg *c) {
 }
 
 static bool er_parse_cfg_fields(const SparkJsonDocument *doc, int32_t root, SpE55Cfg *c) {
-    bool ok = SpR1JsonU32(doc, root, "hidden_size", &c->hidden);
-    ok = SpR1JsonU32(doc, root, "num_hidden_layers", &c->layers) && ok;
-    ok = SpR1JsonU32(doc, root, "vocab_size", &c->vocab) && ok;
-    ok = SpR1JsonU32(doc, root, "num_attention_heads", &c->heads) && ok;
-    ok = SpR1JsonU32(doc, root, "intermediate_size", &c->dense_inter) && ok;
-    ok = SpR1JsonU32(doc, root, "moe_intermediate_size", &c->moe_inter) && ok;
-    ok = SpR1JsonU32(doc, root, "moe_latent_size", &c->moe_latent) && ok;
-    ok = SpR1JsonU32(doc, root, "num_experts", &c->experts) && ok;
-    ok = SpR1JsonU32(doc, root, "num_experts_per_tok", &c->top_k) && ok;
-    ok = SpR1JsonU32(doc, root, "q_lora_rank", &c->q_lora) && ok;
-    ok = SpR1JsonU32(doc, root, "o_groups", &c->o_groups) && ok;
-    ok = SpR1JsonU32(doc, root, "o_lora_rank", &c->o_lora) && ok;
-    ok = SpR1JsonU32(doc, root, "sliding_window", &c->swa) && ok;
-    ok = SpR1JsonU32(doc, root, "hc_mult", &c->hc_mult) && ok;
-    ok = SpR1JsonU32(doc, root, "dspark_block_size", &c->mtp_block) && ok;
-    ok = SpR1JsonU32(doc, root, "dspark_markov_rank", &c->mtp_markov) && ok;
-    ok = SpR1JsonU32(doc, root, "dspark_noise_token_id", &c->mtp_noise) && ok;
-    ok = SpR1JsonU32(doc, root, "num_nextn_predict_layers", &c->mtp_layers) && ok;
-    ok = SpR1JsonF32(doc, root, "rms_norm_eps", &c->rms_eps) && ok;
-    ok = SpR1JsonF32(doc, root, "hc_eps", &c->hc_eps) && ok;
-    ok = SpR1JsonF32(doc, root, "rope_theta", &c->rope_theta) && ok;
-    ok = SpR1JsonF32(doc, root, "compress_rope_theta", &c->comp_rope_theta) && ok;
+    bool ok = SpRJsonU(doc, root, "hidden_size", &c->hidden);
+    ok = SpRJsonU(doc, root, "num_hidden_layers", &c->layers) && ok;
+    ok = SpRJsonU(doc, root, "vocab_size", &c->vocab) && ok;
+    ok = SpRJsonU(doc, root, "num_attention_heads", &c->heads) && ok;
+    ok = SpRJsonU(doc, root, "intermediate_size", &c->dense_inter) && ok;
+    ok = SpRJsonU(doc, root, "moe_intermediate_size", &c->moe_inter) && ok;
+    ok = SpRJsonU(doc, root, "moe_latent_size", &c->moe_latent) && ok;
+    ok = SpRJsonU(doc, root, "num_experts", &c->experts) && ok;
+    ok = SpRJsonU(doc, root, "num_experts_per_tok", &c->top_k) && ok;
+    ok = SpRJsonU(doc, root, "q_lora_rank", &c->q_lora) && ok;
+    ok = SpRJsonU(doc, root, "o_groups", &c->o_groups) && ok;
+    ok = SpRJsonU(doc, root, "o_lora_rank", &c->o_lora) && ok;
+    ok = SpRJsonU(doc, root, "sliding_window", &c->swa) && ok;
+    ok = SpRJsonU(doc, root, "hc_mult", &c->hc_mult) && ok;
+    ok = SpRJsonU(doc, root, "dspark_block_size", &c->mtp_block) && ok;
+    ok = SpRJsonU(doc, root, "dspark_markov_rank", &c->mtp_markov) && ok;
+    ok = SpRJsonU(doc, root, "dspark_noise_token_id", &c->mtp_noise) && ok;
+    ok = SpRJsonU(doc, root, "num_nextn_predict_layers", &c->mtp_layers) && ok;
+    ok = SpRJsonF(doc, root, "rms_norm_eps", &c->rms_eps) && ok;
+    ok = SpRJsonF(doc, root, "hc_eps", &c->hc_eps) && ok;
+    ok = SpRJsonF(doc, root, "rope_theta", &c->rope_theta) && ok;
+    ok = SpRJsonF(doc, root, "compress_rope_theta", &c->comp_rope_theta) && ok;
     return ok;
 }
 
@@ -268,7 +268,7 @@ static void er_quant_row(const uint8_t *wr, const SpTensorMeta *tw, const ErSlic
         out->s[(size_t)r * sc_nc + cb] = sc;
         for (uint32_t c = bc0; c < bc1; ++c) {
             float val = SpLoadElementF32(wr, tw->dtype, (size_t)gr * sl->tot_c + sl->c0 + c);
-            out->w[(size_t)r * sl->nc + c] = SpF32ToFp8E4M3(val * inv);
+            out->w[(size_t)r * sl->nc + c] = FFpEM(val * inv);
         }
     }
 }
@@ -399,7 +399,7 @@ static bool er_emit_hc_triplet(SpRankWriter *w, const SpCheckpoint *ckpt, const 
     }
     snprintf(sn, sizeof(sn), "%s.bias", src_pfx);
     snprintf(dn, sizeof(dn), "%s_base", dst_pfx);
-    if (!SpR1EmitF32(w, ckpt, sn, dn, SPARK_ERNIE55_MODEL_HC_MIX, 0u, SPARK_ERNIE55_MODEL_HC_MIX, 0u)) {
+    if (!SpREmitF(w, ckpt, sn, dn, SPARK_ERNIE55_MODEL_HC_MIX, 0u, SPARK_ERNIE55_MODEL_HC_MIX, 0u)) {
         return false;
     }
     snprintf(sn, sizeof(sn), "%s.alpha_pre", src_pfx);
@@ -454,7 +454,7 @@ static bool er_alloc_dsa_kva(SpRankWriter *w, const SpCheckpoint *ckpt, const ch
     for (uint32_t r = 0u; r < dim.rows; ++r) {
         for (uint32_t c = 0u; c < dim.cols; ++c) {
             ErDims pos = { r, c };
-            buf[(size_t)r * dim.cols + c] = SpF32ToBf16(er_dequant_elem(ckpt, tw, ts, dim.cols, pos));
+            buf[(size_t)r * dim.cols + c] = SpSpFBf(er_dequant_elem(ckpt, tw, ts, dim.cols, pos));
         }
     }
     size_t bytes = (size_t)dim.rows * dim.cols * sizeof(uint16_t);
@@ -478,8 +478,8 @@ static bool er_alloc_router(SpRankWriter *w, const SpCheckpoint *ckpt, const cha
     bool ok = r0 != NULL && r1 != NULL && buf != NULL;
     if (ok) {
         for (size_t i = 0u; i < elems; ++i) {
-            buf[i] = SpF32ToBf16(SpLoadElementF32(r0, t0->dtype, i));
-            buf[elems + i] = SpF32ToBf16(SpLoadElementF32(r1, t1->dtype, i));
+            buf[i] = SpSpFBf(SpLoadElementF32(r0, t0->dtype, i));
+            buf[elems + i] = SpSpFBf(SpLoadElementF32(r1, t1->dtype, i));
         }
         ok = SpWriterAppendEntry(w, dst, "bf16", sh, 2u, buf, 2u * elems * sizeof(uint16_t), false, 0.0f);
     }
@@ -504,7 +504,7 @@ static void er_quant_tile(const uint8_t *wraw, const SpTensorMeta *tw, const ErE
     for (uint32_t r = blk_rc.rows * blk; r < (blk_rc.rows + 1u) * blk; ++r) {
         for (uint32_t c = blk_rc.cols * blk; c < (blk_rc.cols + 1u) * blk; ++c) {
             float val = SpLoadElementF32(wraw, tw->dtype, (size_t)r * sp->in_dim + c);
-            out->w[(size_t)r * sp->in_dim + c] = SpF32ToFp8E4M3(val * inv);
+            out->w[(size_t)r * sp->in_dim + c] = FFpEM(val * inv);
         }
     }
 }

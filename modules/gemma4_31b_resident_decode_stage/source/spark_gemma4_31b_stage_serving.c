@@ -23,7 +23,7 @@ enum { G4S_H = SPARK_GEMMA4_31B_STAGE_HIDDEN, G4S_L = SPARK_GEMMA4_31B_STAGE_LAY
 #define G4S_PROGRAM "gemma4_31b"
 #endif
 
-static void Gemma4_31bServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void gemma_b_serving_kv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	if ( G4S_SL != 0u ) {
 		SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS * G4S_SKV * G4S_SD * 4u, G4S_SL, G4S_SKV, G4S_SD, G4S_SD);
@@ -33,7 +33,7 @@ static void Gemma4_31bServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Spar
 	}
 }
 
-static uint32_t Gemma4_31bServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t gemma_serving_collective_sequences(uint32_t rows, uint32_t tp_degree)
 { (void)tp_degree; return SparkStageCollectiveWidthRows(rows, G4S_FUSED, G4S_H); }
 
 #if defined(GEMMA4_31B_LINEAR_CODEC)
@@ -50,7 +50,7 @@ static const SparkStageServingModel Gemma4_31bStageServing =
 	.linear_weight_codec = G4S_LC, .expert_weight_codec = G4S_LC, .max_rows = 2048u,
 	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE, .speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = GEMMA4_31B_TP_DEGREE, .cache_block_token_count = SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 16384u, .kv_layout = Gemma4_31bServingKvLayout, .collective_sequences = Gemma4_31bServingCollectiveSequences,
+	.cache_checkpoint_token_count = 16384u, .kv_layout = gemma_b_serving_kv, .collective_sequences = gemma_serving_collective_sequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Gemma4_31bStageServing)

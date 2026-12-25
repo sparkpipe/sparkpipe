@@ -155,7 +155,7 @@ int main(int argc, char **argv)
 			if ( valid[row] != 0u && SparkScoreDumpTableFind(&writer.tier2_rows, keys[row], record.position, 0) != 0 )
 			{
 				record.flags |= SPARK_SCORE_DUMP_ROW_TIER2;
-				if ( SparkScoreDumpWriteTier2(&writer, keys[row], record.position, logits + (uint64_t)row * width) != SPARK_STATUS_OK )
+				if ( SparkScoreWriteTier2(&writer, keys[row], record.position, logits + (uint64_t)row * width) != SPARK_STATUS_OK )
 					return 5;
 			}
 			if ( SparkScoreDumpWriteRow(&writer, &record, owned_ids + offsets[row], probe_logits + offsets[row]) != SPARK_STATUS_OK )

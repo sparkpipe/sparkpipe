@@ -17,7 +17,7 @@
 #error "GIGACHAT4_VARIANT_HIDDEN, GIGACHAT4_VARIANT_LAYERS, GIGACHAT4_VARIANT_FULL_LAYERS and GIGACHAT4_VARIANT_RUNNER must select the model size"
 #endif
 
-static uint32_t Gc4Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t GcServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	if ( tp_degree <= 1u ) return rows;
 	const uint32_t heads = GIGACHAT4_VARIANT_HIDDEN == SPARK_GIGACHAT4_37B_HIDDEN ? SPARK_GIGACHAT4_37B_HEADS : SPARK_GIGACHAT4_708B_HEADS;
@@ -30,7 +30,7 @@ static uint32_t Gc4Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_deg
 	return m0 > m1 ? m0 : m1;
 }
 
-static void Gc4Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void GcTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 		(uint64_t)SPARK_GIGACHAT4_TP16_STAGE_PAGE_SLOTS * SPARK_GIGACHAT4_TP16_STAGE_KV_SLOT_BYTES,
@@ -55,7 +55,7 @@ static const SparkStageServingModel GigaChat4Tp16StageServing =
 	.linear_weight_codec = GIGACHAT4_WEIGHT_CODEC, .expert_weight_codec = GC4_EC,
 	.max_rows = 16384u, .verify_rows = 256u, .speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = 0u, .cache_block_token_count = SPARK_GIGACHAT4_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 16384u, .kv_layout = Gc4Tp16ServingKvLayout, .collective_sequences = Gc4Tp16ServingCollectiveSequences,
+	.cache_checkpoint_token_count = 16384u, .kv_layout = GcTpServingKv, .collective_sequences = GcServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(GigaChat4Tp16StageServing)

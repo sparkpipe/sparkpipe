@@ -115,7 +115,7 @@ int main(void)
     assert(compile_report.program_count == 1u);
     assert(compile_report.operation_count == 2u);
     assert(compile_report.unique_link_unit_count == 2u);
-    assert(SparkSha256HexIsValid(compile_report.driver_sha256));
+    assert(ShaHexIsValid(compile_report.driver_sha256));
     assert(SparkTestReadCounter(CounterPath) == 2u);
     assert(snprintf(
                gathered_link_unit_path,
@@ -158,7 +158,7 @@ int main(void)
     assert(dlsym(loaded_driver.dynamic_library, "SparkTestDoubleExecute") == 0);
     assert(strcmp(loaded_driver.interface->descriptor->model_id, "sparkpipe.firmware.demo") == 0);
     assert(strcmp(loaded_driver.interface->descriptor->stage_name, "cpu_stage") == 0);
-    program = SparkFindLoadedModelDriverProgram(&loaded_driver, "decode");
+    program = SparkFindLoadedDriverProgram(&loaded_driver, "decode");
     assert(program != 0);
 
     memset(&completion_state, 0, sizeof(completion_state));
@@ -247,7 +247,7 @@ int main(void)
     assert(package_report.total_program_count == 2u);
     assert(package_report.total_operation_count == 3u);
     assert(package_report.total_collected_link_unit_count == 3u);
-    assert(SparkSha256HexIsValid(package_report.package_manifest_sha256));
+    assert(ShaHexIsValid(package_report.package_manifest_sha256));
     assert(SparkTestReadCounter(CounterPath) == 3u);
     assert(access("build/test_driver_package/stages/stage_000/model_driver.so", F_OK) == 0);
     assert(access("build/test_driver_package/stages/stage_001/model_driver.so", F_OK) == 0);
@@ -346,7 +346,7 @@ int main(void)
                sizeof(error_buffer)) == SPARK_STATUS_OK);
     assert(dlsym(loaded_driver.dynamic_library, "SparkTestAffineArchiveExecute") == 0);
     assert(dlsym(loaded_driver.dynamic_library, "SparkTestAffineApply") == 0);
-    program = SparkFindLoadedModelDriverProgram(&loaded_driver, "decode");
+    program = SparkFindLoadedDriverProgram(&loaded_driver, "decode");
     assert(program != 0);
     memset(&completion_state, 0, sizeof(completion_state));
     SparkModelDriverInitializeCreateRequest(&create_request);

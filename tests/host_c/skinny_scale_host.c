@@ -72,24 +72,24 @@ int main(void)
 
 	HostExpect("mxfp4 experts with ue8m0 scales", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 1);
 	HostExpect("mxfp4 grouped with ue8m0 scales", HostGrouped(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 1);
-	HostExpect("nvfp4 experts with ue4m3 and f32 global scales", HostExperts(LM_FMT_NVFP4, LmScaleTensorBlockUe4m3F32Global(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u)), 1);
+	HostExpect("nvfp4 experts with ue4m3 and f32 global scales", HostExperts(LM_FMT_NVFP4, LmMFGlobal(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u)), 1);
 	HostExpect("bf16 dense with no scales", HostBf16(LmScaleTensorNone()), 1);
 
 	HostExpect("mxfp4 experts with the scale tensor missing", HostExperts(LM_FMT_MXFP4, LmScaleTensorNone()), 0);
 	HostExpect("nvfp4 experts with the scale tensor missing", HostExperts(LM_FMT_NVFP4, LmScaleTensorNone()), 0);
-	HostExpect("mxfp4 experts with f32 scales", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockF32(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 0);
+	HostExpect("mxfp4 experts with f32 scales", HostExperts(LM_FMT_MXFP4, LmScaleTensorF(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 0);
 	HostExpect("nvfp4 experts with ue4m3 scales and no global scale", HostExperts(LM_FMT_NVFP4, LmScaleTensorBuild(host_block_scale, LM_SCALE_ENCODING_UE4M3, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 1u, 16u)), 0);
 	HostExpect("mxfp4 grouped with fewer scale groups than experts", HostGrouped(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, 1u, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 0);
 	HostExpect("mxfp4 experts with fewer scale rows than outputs", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT / 2u, HOST_INPUT, 1u, 32u)), 0);
 	HostExpect("mxfp4 experts with scales covering half the input", HostExperts(LM_FMT_MXFP4, LmScaleTensorBlockUe8m0(host_block_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT / 2u, 1u, 32u)), 0);
 	HostExpect("bf16 dense with a scale tensor it would ignore", HostBf16(LmScaleTensorBlockUe8m0(host_block_scale, 1u, HOST_OUTPUT, HOST_INPUT, 1u, 32u)), 0);
-	scale = LmScaleTensorBlockUe4m3F32Global(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u);
+	scale = LmMFGlobal(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u);
 	scale.global_data = 0;
 	HostExpect("nvfp4 experts with a null global scale", HostExperts(LM_FMT_NVFP4, scale), 0);
 	{
 		LmScaleTensor none = LmScaleTensorNone();
-		LmScaleTensor pow2 = LmScaleTensorBlockF32(host_block_scale, 2u, 16u, 64u, 4u, 16u);
-		LmScaleTensor npow2 = LmScaleTensorBlockF32(host_block_scale, 2u, 15u, 60u, 3u, 12u);
+		LmScaleTensor pow2 = LmScaleTensorF(host_block_scale, 2u, 16u, 64u, 4u, 16u);
+		LmScaleTensor npow2 = LmScaleTensorF(host_block_scale, 2u, 15u, 60u, 3u, 12u);
 		HostExpect("LmScaleTensorNone is valid and indexes cleanly to zero",
 			(LmScaleTensorIsValid(&none) == 1u && LmScaleTensorIndex(&none, 0u, 17u, 5u) == 0u) ? LM_LAUNCH_OK : -1, 1);
 		HostExpect("LmScaleTensorIndex matches power-of-two and general group sizes",

@@ -131,56 +131,56 @@ static void norm_expr(Skl2Arena *a, const Skl2Expr *e, Skl2Map *vmap, int nc, Sk
     case EXPR_FLOAT: if (nc) skl2_buf_puts(out, "#F"); else skl2_buf_printf(out, "float:%.17g", e->fval); break;
     case EXPR_STR: if (nc) skl2_buf_puts(out, "#S"); else skl2_buf_printf(out, "str:%s", e->sval); break;
     case EXPR_IDENT: skl2_buf_puts(out, vmap_get(a, vmap, e->sval)); break;
-    case EXPR_UN: skl2_buf_printf(out, "(%s", e->op); norm_expr(a, e->a, vmap, nc, out); skl2_buf_push_u8(out, ')'); break;
+    case EXPR_UN: skl2_buf_printf(out, "(%s", e->op); norm_expr(a, e->a, vmap, nc, out); skl2_push_byte(out, ')'); break;
     case EXPR_BIN:
-        skl2_buf_push_u8(out, '('); norm_expr(a, e->a, vmap, nc, out);
-        skl2_buf_puts(out, e->op); norm_expr(a, e->b, vmap, nc, out); skl2_buf_push_u8(out, ')'); break;
+        skl2_push_byte(out, '('); norm_expr(a, e->a, vmap, nc, out);
+        skl2_buf_puts(out, e->op); norm_expr(a, e->b, vmap, nc, out); skl2_push_byte(out, ')'); break;
     case EXPR_TERNARY:
-        skl2_buf_push_u8(out, '('); norm_expr(a, e->a, vmap, nc, out); skl2_buf_push_u8(out, '?');
-        norm_expr(a, e->b, vmap, nc, out); skl2_buf_push_u8(out, ':'); norm_expr(a, e->c, vmap, nc, out); skl2_buf_push_u8(out, ')');
+        skl2_push_byte(out, '('); norm_expr(a, e->a, vmap, nc, out); skl2_push_byte(out, '?');
+        norm_expr(a, e->b, vmap, nc, out); skl2_push_byte(out, ':'); norm_expr(a, e->c, vmap, nc, out); skl2_push_byte(out, ')');
         break;
     case EXPR_CALL:
         skl2_buf_printf(out, "%s(", e->sval);
-        for (size_t i = 0u; i < e->arg_count; ++i) { if (i) skl2_buf_push_u8(out, ','); norm_expr(a, e->args[i], vmap, nc, out); }
-        skl2_buf_push_u8(out, ')'); break;
+        for (size_t i = 0u; i < e->arg_count; ++i) { if (i) skl2_push_byte(out, ','); norm_expr(a, e->args[i], vmap, nc, out); }
+        skl2_push_byte(out, ')'); break;
     case EXPR_INDEX:
-        norm_expr(a, e->a, vmap, nc, out); skl2_buf_push_u8(out, '['); norm_expr(a, e->b, vmap, nc, out); skl2_buf_push_u8(out, ']');
+        norm_expr(a, e->a, vmap, nc, out); skl2_push_byte(out, '['); norm_expr(a, e->b, vmap, nc, out); skl2_push_byte(out, ']');
         break;
     case EXPR_FIELD: norm_expr(a, e->a, vmap, nc, out); skl2_buf_printf(out, ".%s", e->sval); break; } }
 static void norm_stmt(Skl2Arena *a, const Skl2Stmt *st, Skl2Map *vmap, int nc, Skl2Buf *out);
 static void norm_stmt_block(Skl2Arena *a, const Skl2StmtList *list, Skl2Map *vmap, int nc, Skl2Buf *out) {
-    skl2_buf_push_u8(out, '{');
-    for (size_t i = 0u; i < list->len; ++i) { if (i) skl2_buf_push_u8(out, ';'); norm_stmt(a, list->items[i], vmap, nc, out); }
-    skl2_buf_push_u8(out, '}'); }
+    skl2_push_byte(out, '{');
+    for (size_t i = 0u; i < list->len; ++i) { if (i) skl2_push_byte(out, ';'); norm_stmt(a, list->items[i], vmap, nc, out); }
+    skl2_push_byte(out, '}'); }
 static void norm_stmt(Skl2Arena *a, const Skl2Stmt *st, Skl2Map *vmap, int nc, Skl2Buf *out) {
     switch (st->kind) { case STMT_SHARED: case STMT_REG_ARRAY:
         skl2_buf_printf(out, "%s %s %s[", st->kind == STMT_SHARED ? "shared" : st->storage, st->vtype, vmap_get(a, vmap, st->name));
-        norm_expr(a, st->e1, vmap, nc, out); skl2_buf_push_u8(out, ']'); break;
+        norm_expr(a, st->e1, vmap, nc, out); skl2_push_byte(out, ']'); break;
     case STMT_DECL:
         skl2_buf_printf(out, "%s %s %s=", st->storage, st->vtype, vmap_get(a, vmap, st->name));
         norm_expr(a, st->e1, vmap, nc, out); break;
     case STMT_RETURN: case STMT_BREAK: skl2_buf_puts(out, st->kind == STMT_RETURN ? "ret" : "brk"); break;
     case STMT_ASSIGN: norm_expr(a, st->e1, vmap, nc, out); skl2_buf_puts(out, st->op); norm_expr(a, st->e2, vmap, nc, out); break;
     case STMT_EXPR: norm_expr(a, st->e1, vmap, nc, out); break; case STMT_WHILE:
-        skl2_buf_puts(out, "while("); norm_expr(a, st->e1, vmap, nc, out); skl2_buf_push_u8(out, ')');
+        skl2_buf_puts(out, "while("); norm_expr(a, st->e1, vmap, nc, out); skl2_push_byte(out, ')');
         norm_stmt_block(a, &st->body, vmap, nc, out); break;
     case STMT_IF: case STMT_IF_CONSTEXPR:
         skl2_buf_printf(out, "%s(", st->kind == STMT_IF ? "if" : "if_constexpr");
-        norm_expr(a, st->e1, vmap, nc, out); skl2_buf_push_u8(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out);
+        norm_expr(a, st->e1, vmap, nc, out); skl2_push_byte(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out);
         skl2_buf_puts(out, "else"); norm_stmt_block(a, &st->else_body, vmap, nc, out);
         break;
     case STMT_UNROLL:
         skl2_buf_printf(out, "unroll(%s=", vmap_get(a, vmap, st->name));
         norm_expr(a, st->e1, vmap, nc, out); skl2_buf_puts(out, ".."); norm_expr(a, st->e2, vmap, nc, out);
-        skl2_buf_push_u8(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out); break;
+        skl2_push_byte(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out); break;
     case STMT_FOR: case STMT_PIPELINE_FOR:
         skl2_buf_puts(out, st->kind == STMT_FOR ? "for" : "pipeline_for");
-        if (st->e3) { skl2_buf_push_u8(out, '['); norm_expr(a, st->e3, vmap, nc, out); skl2_buf_push_u8(out, ']'); }
+        if (st->e3) { skl2_push_byte(out, '['); norm_expr(a, st->e3, vmap, nc, out); skl2_push_byte(out, ']'); }
         skl2_buf_printf(out, "(%s %s=", st->vtype, vmap_get(a, vmap, st->name));
-        norm_expr(a, st->e1, vmap, nc, out); skl2_buf_push_u8(out, ';');
-        norm_expr(a, st->e2, vmap, nc, out); skl2_buf_push_u8(out, ';');
+        norm_expr(a, st->e1, vmap, nc, out); skl2_push_byte(out, ';');
+        norm_expr(a, st->e2, vmap, nc, out); skl2_push_byte(out, ';');
         if (st->step) norm_stmt(a, st->step, vmap, nc, out);
-        skl2_buf_push_u8(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out); break; } }
+        skl2_push_byte(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out); break; } }
 typedef struct { const char *owner, *file; const Skl2StmtList *stmts; } DupItem;
 typedef struct { const char *owner, *file; int line; size_t idx; } DupSeen;
 static void push_dup_item(Skl2Arena *a, Skl2Vec *out, const char *owner, const char *file, const Skl2StmtList *stmts) {
@@ -207,7 +207,7 @@ static void scan_dup_subtrees(Skl2Arena *a, Skl2Err *err, const Skl2Vec *items, 
             if (all_triv) continue;
             Skl2Map vmap = {0}; Skl2Buf nb = {0};
             for (size_t w = 0u; w < window; ++w) {
-                if (w) skl2_buf_push_u8(&nb, '\n');
+                if (w) skl2_push_byte(&nb, '\n');
                 norm_stmt(a, (const Skl2Stmt *)flat.items[i + w], &vmap, nc, &nb); }
             char hex[SKL2_SHA256_HEX_LEN]; skl2_sha256_hex(nb.data ? nb.data : (const uint8_t *)"", nb.len, hex);
             hex[16] = '\0'; skl2_buf_free(&nb); skl2_map_free(&vmap); DupSeen *prev = (DupSeen *)skl2_map_get(&seen, hex);
@@ -508,27 +508,27 @@ typedef struct { const char *pair; size_t count; } PairCount; static int cmp_pai
     const PairCount *pa = (const PairCount *)a, *pb = (const PairCount *)b;
     return pa->count != pb->count ? (pa->count > pb->count ? -1 : 1) : strcmp(pa->pair, pb->pair); }
 static void json_escape(Skl2Buf *out, const char *s) {
-    skl2_buf_push_u8(out, '"');
+    skl2_push_byte(out, '"');
     for (const char *p = s; p && *p; ++p) {
-        if (*p == '"' || *p == '\\') { skl2_buf_push_u8(out, '\\'); skl2_buf_push_u8(out, (uint8_t)*p); }
+        if (*p == '"' || *p == '\\') { skl2_push_byte(out, '\\'); skl2_push_byte(out, (uint8_t)*p); }
         else if (*p == '\n') skl2_buf_puts(out, "\\n");
         else if (*p == '\r') skl2_buf_puts(out, "\\r");
         else if (*p == '\t') skl2_buf_puts(out, "\\t");
-        else skl2_buf_push_u8(out, (uint8_t)*p);
-    } skl2_buf_push_u8(out, '"'); }
+        else skl2_push_byte(out, (uint8_t)*p);
+    } skl2_push_byte(out, '"'); }
 static void json_str_vec_pretty(Skl2Buf *out, const Skl2Vec *v, int indent) {
-    skl2_buf_push_u8(out, '[');
+    skl2_push_byte(out, '[');
     for (size_t i = 0u; i < v->len; ++i) {
         skl2_buf_printf(out, "%s\n%*s", i ? "," : "", indent + 2, ""); json_escape(out, (const char *)v->items[i]); }
     if (v->len) skl2_buf_printf(out, "\n%*s]", indent, "");
-    else skl2_buf_push_u8(out, ']');
+    else skl2_push_byte(out, ']');
 } static void json_str_map_pretty(Skl2Buf *out, const Skl2Map *m, int indent) {
-    size_t n = 0u; const char **ks = map_sorted_keys(m, 0, &n); skl2_buf_push_u8(out, '{');
+    size_t n = 0u; const char **ks = map_sorted_keys(m, 0, &n); skl2_push_byte(out, '{');
     for (size_t i = 0u; i < n; ++i) {
         skl2_buf_printf(out, "%s\n%*s", i ? "," : "", indent + 2, "");
         json_escape(out, ks[i]); skl2_buf_puts(out, ": "); json_escape(out, (const char *)skl2_map_get(m, ks[i])); }
     if (n) skl2_buf_printf(out, "\n%*s}", indent, "");
-    else skl2_buf_push_u8(out, '}');
+    else skl2_push_byte(out, '}');
     skl2_xfree(ks); }
 void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *out_json) {
     static const char *const kModelPfx[] = {
@@ -1240,7 +1240,7 @@ Skl2ModelPlan *skl2_resolve_models(Skl2Arena *a, Skl2Err *err, const Skl2Unit *u
             for (size_t fi = 0u; fi < fuv->fusion_count; ++fi) {
                 skl2_map_set(&fused_tags, fuv->fusions[fi].rhs, (void *)1); Skl2Buf fb = {0};
                 for (size_t li = 0u; li < fuv->fusions[fi].lhs_count; ++li) {
-                    if (li) skl2_buf_push_u8(&fb, '+');
+                    if (li) skl2_push_byte(&fb, '+');
                     skl2_buf_puts(&fb, fuv->fusions[fi].lhs[li]); }
                 skl2_buf_printf(&fb, "->%s", fuv->fusions[fi].rhs);
                 skl2_vec_push(&rm->fusions, skl2_arena_strdup(a, (const char *)fb.data)); skl2_buf_free(&fb); } }
@@ -1311,13 +1311,13 @@ static void canon_double_json(double v, Skl2Buf *out) {
     if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E')) skl2_buf_printf(out, "%s.0", buf);
     else skl2_buf_puts(out, buf);
 } static void json_str_list(Skl2Buf *out, const char *const *ss, size_t n) {
-    skl2_buf_push_u8(out, '[');
-    for (size_t i = 0u; i < n; ++i) { if (i) skl2_buf_push_u8(out, ','); json_escape(out, ss[i]); }
-    skl2_buf_push_u8(out, ']'); }
+    skl2_push_byte(out, '[');
+    for (size_t i = 0u; i < n; ++i) { if (i) skl2_push_byte(out, ','); json_escape(out, ss[i]); }
+    skl2_push_byte(out, ']'); }
 static void canon_fmt(Skl2Buf *out, const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     for (; *fmt; ++fmt) {
-        if (*fmt != '%') { skl2_buf_push_u8(out, (uint8_t)*fmt); continue; }
+        if (*fmt != '%') { skl2_push_byte(out, (uint8_t)*fmt); continue; }
         switch (*++fmt) { case 's': json_escape(out, va_arg(ap, const char *)); break;
         case 'r': skl2_buf_puts(out, va_arg(ap, const char *)); break;
         case 'e': canon_expr_json(va_arg(ap, const Skl2Expr *), out); break;
@@ -1326,7 +1326,7 @@ static void canon_fmt(Skl2Buf *out, const char *fmt, ...) {
         case 'A': canon_attrs_json(va_arg(ap, const Skl2Attr *), out); break;
         case 'P': { const Skl2ParamDef *ps = va_arg(ap, const Skl2ParamDef *); size_t n = va_arg(ap, size_t); canon_params_json(ps, n, out); break; }
         case 'S': { const char *const *ss = va_arg(ap, const char *const *); size_t n = va_arg(ap, size_t); json_str_list(out, ss, n); break; }
-        case 'd': canon_double_json(va_arg(ap, double), out); break; default: skl2_buf_push_u8(out, (uint8_t)*fmt); break;
+        case 'd': canon_double_json(va_arg(ap, double), out); break; default: skl2_push_byte(out, (uint8_t)*fmt); break;
         } }
     va_end(ap); }
 static void canon_kv_val_json(const Skl2KvVal *v, Skl2Buf *out) {
@@ -1337,9 +1337,9 @@ static void canon_kv_val_json(const Skl2KvVal *v, Skl2Buf *out) {
     case KV_STR: json_escape(out, v->sval); break; case KV_BLOCK: canon_kv_block_json(v->block, out); break;
     case KV_LIST: case KV_CALL:
         if (v->kind == KV_CALL) skl2_buf_puts(out, "{\"args\":");
-        skl2_buf_push_u8(out, '[');
-        for (size_t i = 0u; i < v->count; ++i) { if (i) skl2_buf_push_u8(out, ','); canon_kv_val_json(v->items[i], out); }
-        skl2_buf_push_u8(out, ']');
+        skl2_push_byte(out, '[');
+        for (size_t i = 0u; i < v->count; ++i) { if (i) skl2_push_byte(out, ','); canon_kv_val_json(v->items[i], out); }
+        skl2_push_byte(out, ']');
         if (v->kind == KV_CALL) canon_fmt(out, ",\"call\":%s}", v->sval);
         break;
     case KV_POLICY:
@@ -1347,25 +1347,25 @@ static void canon_kv_val_json(const Skl2KvVal *v, Skl2Buf *out) {
         if (v->policy->default_target) json_escape(out, v->policy->default_target); else skl2_buf_puts(out, "null");
         skl2_buf_puts(out, ",\"rules\":[");
         for (size_t i = 0u; i < v->policy->rule_count; ++i) {
-            if (i) skl2_buf_push_u8(out, ',');
+            if (i) skl2_push_byte(out, ',');
             canon_fmt(out, "{\"cond\":%e,\"target\":%s}", v->policy->rules[i].cond, v->policy->rules[i].target); }
         skl2_buf_puts(out, "]}"); break;
     case KV_USES:
-        skl2_buf_push_u8(out, '[');
-        for (size_t i = 0u; i < v->use_count; ++i) { if (i) skl2_buf_push_u8(out, ','); canon_fmt(out, "{\"ref\":%s,\"version\":%s}", v->uses[i].ref, v->uses[i].version); }
-        skl2_buf_push_u8(out, ']'); break;
+        skl2_push_byte(out, '[');
+        for (size_t i = 0u; i < v->use_count; ++i) { if (i) skl2_push_byte(out, ','); canon_fmt(out, "{\"ref\":%s,\"version\":%s}", v->uses[i].ref, v->uses[i].version); }
+        skl2_push_byte(out, ']'); break;
     case KV_FUSIONS:
-        skl2_buf_push_u8(out, '[');
-        for (size_t i = 0u; i < v->fusion_count; ++i) { if (i) skl2_buf_push_u8(out, ','); canon_fmt(out, "[%S,%s]", v->fusions[i].lhs, v->fusions[i].lhs_count, v->fusions[i].rhs); }
-        skl2_buf_push_u8(out, ']'); break;
+        skl2_push_byte(out, '[');
+        for (size_t i = 0u; i < v->fusion_count; ++i) { if (i) skl2_push_byte(out, ','); canon_fmt(out, "[%S,%s]", v->fusions[i].lhs, v->fusions[i].lhs_count, v->fusions[i].rhs); }
+        skl2_push_byte(out, ']'); break;
     default: skl2_buf_puts(out, "null"); break; } }
 static void canon_kv_block_json(const Skl2KvBlock *blk, Skl2Buf *out) {
-    size_t kn = 0u; const char **keys = map_sorted_keys(&blk->fields, 1, &kn); skl2_buf_push_u8(out, '{');
+    size_t kn = 0u; const char **keys = map_sorted_keys(&blk->fields, 1, &kn); skl2_push_byte(out, '{');
     for (size_t i = 0u; i < kn; ++i) {
-        if (i) skl2_buf_push_u8(out, ',');
-        json_escape(out, keys[i]); skl2_buf_push_u8(out, ':');
+        if (i) skl2_push_byte(out, ',');
+        json_escape(out, keys[i]); skl2_push_byte(out, ':');
         canon_kv_val_json((const Skl2KvVal *)skl2_map_get(&blk->fields, keys[i]), out); }
-    skl2_buf_push_u8(out, '}'); skl2_xfree(keys); }
+    skl2_push_byte(out, '}'); skl2_xfree(keys); }
 static void canon_expr_json(const Skl2Expr *e, Skl2Buf *out) {
     if (!e) { skl2_buf_puts(out, "null"); return; }
     switch (e->kind) { case EXPR_INT:
@@ -1380,12 +1380,12 @@ static void canon_expr_json(const Skl2Expr *e, Skl2Buf *out) {
     case EXPR_INDEX: canon_fmt(out, "[\"index\",%e,%e]", e->a, e->b); break;
     case EXPR_FIELD: canon_fmt(out, "[\"field\",%e,%s]", e->a, e->sval); break; case EXPR_CALL:
         canon_fmt(out, "[\"call\",%s,[", e->sval);
-        for (size_t i = 0u; i < e->arg_count; ++i) { if (i) skl2_buf_push_u8(out, ','); canon_expr_json(e->args[i], out); }
+        for (size_t i = 0u; i < e->arg_count; ++i) { if (i) skl2_push_byte(out, ','); canon_expr_json(e->args[i], out); }
         skl2_buf_puts(out, "]]"); break; } }
 static void canon_stmts_json(const Skl2StmtList *list, Skl2Buf *out, int with_line) {
-    skl2_buf_push_u8(out, '[');
-    for (size_t i = 0u; i < list->len; ++i) { if (i) skl2_buf_push_u8(out, ','); canon_stmt_json(list->items[i], out, with_line); }
-    skl2_buf_push_u8(out, ']'); }
+    skl2_push_byte(out, '[');
+    for (size_t i = 0u; i < list->len; ++i) { if (i) skl2_push_byte(out, ','); canon_stmt_json(list->items[i], out, with_line); }
+    skl2_push_byte(out, ']'); }
 static void canon_stmt_json(const Skl2Stmt *st, Skl2Buf *out, int with_line) {
     const char *stg = st->storage ? st->storage : "reg"; switch (st->kind) {
     case STMT_SHARED: canon_fmt(out, "[\"shared\",%s,%s,%e", st->vtype, st->name, st->e1); break;
@@ -1405,30 +1405,30 @@ static void canon_stmt_json(const Skl2Stmt *st, Skl2Buf *out, int with_line) {
         if (st->e3) canon_fmt(out, ",%e", st->e3);
         break; }
     if (with_line) skl2_buf_printf(out, ",%d]", st->line);
-    else skl2_buf_push_u8(out, ']');
+    else skl2_push_byte(out, ']');
 } static void canon_attrs_json(const Skl2Attr *at, Skl2Buf *out) {
-    skl2_buf_push_u8(out, '{'); int first = 1;
+    skl2_push_byte(out, '{'); int first = 1;
     if (at->has_cluster) { skl2_buf_printf(out, "\"cluster\":[\"%d\",\"%d\",\"%d\"]", at->cluster[0], at->cluster[1], at->cluster[2]); first = 0; }
-    if (at->concept_name) { if (!first) skl2_buf_push_u8(out, ','); canon_fmt(out, "\"concept\":[%s]", at->concept_name); first = 0; }
+    if (at->concept_name) { if (!first) skl2_push_byte(out, ','); canon_fmt(out, "\"concept\":[%s]", at->concept_name); first = 0; }
     if (at->has_export) { skl2_buf_puts(out, first ? "\"export\":true" : ",\"export\":true"); first = 0; }
     if (at->has_pdl) skl2_buf_puts(out, first ? "\"pdl\":true" : ",\"pdl\":true");
-    skl2_buf_push_u8(out, '}'); }
+    skl2_push_byte(out, '}'); }
 static void canon_params_json(const Skl2ParamDef *ps, size_t n, Skl2Buf *out) {
-    skl2_buf_push_u8(out, '[');
+    skl2_push_byte(out, '[');
     for (size_t i = 0u; i < n; ++i) {
-        if (i) skl2_buf_push_u8(out, ',');
+        if (i) skl2_push_byte(out, ',');
         if (ps[i].is_blob)
             canon_fmt(out, "{\"blob_align\":%e,\"blob_bytes\":%e,\"cond\":%e,\"is_ptr\":false,\"name\":%s,\"type\":\"blob\"}",
                       ps[i].blob_align, ps[i].blob_bytes, ps[i].cond, ps[i].name);
         else
             canon_fmt(out, "{\"cond\":%e,\"is_ptr\":%r,\"name\":%s,\"type\":%s}",
                       ps[i].cond, ps[i].is_ptr ? "true" : "false", ps[i].name, ps[i].type); }
-    skl2_buf_push_u8(out, ']'); }
+    skl2_push_byte(out, ']'); }
 static void canon_sha256_kv_block(const Skl2KvBlock *blk, char out[SKL2_SHA256_HEX_LEN]) {
     Skl2Buf b = {0}; canon_kv_block_json(blk, &b); skl2_sha256_hex(b.data ? b.data : (const uint8_t *)"", b.len, out);
     skl2_buf_free(&b); }
 static void emit_sorted_kv_sha_map(const Skl2Map *m, int kind, Skl2Buf *out) {
-    size_t n = 0u; const char **keys = map_sorted_keys(m, 0, &n); skl2_buf_push_u8(out, '{');
+    size_t n = 0u; const char **keys = map_sorted_keys(m, 0, &n); skl2_push_byte(out, '{');
     for (size_t i = 0u; i < n; ++i) {
         char hex[SKL2_SHA256_HEX_LEN]; Skl2Buf cb = {0}; const void *val = skl2_map_get(m, keys[i]);
         if (kind == 0) canon_kv_block_json((const Skl2KvBlock *)val, &cb);
@@ -1441,17 +1441,17 @@ static void emit_sorted_kv_sha_map(const Skl2Map *m, int kind, Skl2Buf *out) {
             canon_fmt(&cb, "{\"attrs\":%A,\"block\":%e,\"body\":%L,\"params\":%P,\"regs\":%e",
                       &kd->attrs, kd->block_expr, &kd->body, 0, kd->params, kd->param_count, kd->regs_expr);
             if (kind == 3) canon_fmt(&cb, ",\"tparams\":%S", kd->tparams, kd->tparam_count);
-            skl2_buf_push_u8(&cb, '}');
+            skl2_push_byte(&cb, '}');
         } else if (kind == 4) {
             const Skl2InstDef *id = (const Skl2InstDef *)val; skl2_buf_puts(&cb, "{\"args\":[");
-            for (size_t j = 0u; j < id->arg_count; ++j) { if (j) skl2_buf_push_u8(&cb, ','); canon_expr_json(id->args[j], &cb); }
+            for (size_t j = 0u; j < id->arg_count; ++j) { if (j) skl2_push_byte(&cb, ','); canon_expr_json(id->args[j], &cb); }
             canon_fmt(&cb, "],\"template\":%s}", id->tpl_name); }
         skl2_sha256_hex(cb.data ? cb.data : (const uint8_t *)"", cb.len, hex); skl2_buf_free(&cb);
         skl2_buf_puts(out, i ? ",\n    " : "\n    ");
         json_escape(out, keys[i]); skl2_buf_puts(out, ": "); json_escape(out, hex); }
     skl2_buf_puts(out, n ? "\n  }" : "}"); skl2_xfree(keys); }
 static void emit_versioned_lock_map(Skl2Arena *a, Skl2Err *err, const Skl2Map *tbl, const char *kind, int is_model, Skl2Buf *out) {
-    size_t n = 0u; const char **ks = map_sorted_keys(tbl, 0, &n); skl2_buf_push_u8(out, '{');
+    size_t n = 0u; const char **ks = map_sorted_keys(tbl, 0, &n); skl2_push_byte(out, '{');
     for (size_t i = 0u; i < n; ++i) {
         void *obj = NULL; const char *v = skl2_resolve_version(err, tbl, ks[i], "latest", kind, &obj);
         char hex[SKL2_SHA256_HEX_LEN];
@@ -1461,7 +1461,7 @@ static void emit_versioned_lock_map(Skl2Arena *a, Skl2Err *err, const Skl2Map *t
             Skl2ModelDef *md = (Skl2ModelDef *)obj; skl2_buf_puts(out, "\n      \"extends\": ");
             if (md->extends) json_escape(out, skl2_arena_sprintf(a, "%s@%s", md->extends, md->extends_version));
             else skl2_buf_puts(out, "null");
-            skl2_buf_push_u8(out, ','); }
+            skl2_push_byte(out, ','); }
         skl2_buf_puts(out, "\n      \"sha256\": "); json_escape(out, hex);
         skl2_buf_puts(out, ",\n      \"version\": "); json_escape(out, v);
         Skl2Map *vers = (Skl2Map *)skl2_map_get(tbl, ks[i]);
@@ -1507,11 +1507,11 @@ static void strip_json_ws(const char *src, Skl2Buf *out) {
     int in_str = 0;
     for (const char *p = src; *p; ++p) {
         if (in_str) {
-            skl2_buf_push_u8(out, (uint8_t)*p);
-            if (*p == '\\' && p[1]) skl2_buf_push_u8(out, (uint8_t)*++p);
+            skl2_push_byte(out, (uint8_t)*p);
+            if (*p == '\\' && p[1]) skl2_push_byte(out, (uint8_t)*++p);
             else if (*p == '"') in_str = 0;
-        } else if (*p == '"') { in_str = 1; skl2_buf_push_u8(out, (uint8_t)*p); }
-        else if (!isspace((unsigned char)*p)) skl2_buf_push_u8(out, (uint8_t)*p);
+        } else if (*p == '"') { in_str = 1; skl2_push_byte(out, (uint8_t)*p); }
+        else if (!isspace((unsigned char)*p)) skl2_push_byte(out, (uint8_t)*p);
     } }
 void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *lock_json_text) {
     Skl2Buf cur = {0}, c_norm = {0}, e_norm = {0}; skl2_build_lockfile_json(a, err, unit, NULL, 0u, &cur);
@@ -1519,7 +1519,7 @@ void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, cons
     int same = c_norm.len == e_norm.len && (!c_norm.len || memcmp(c_norm.data, e_norm.data, c_norm.len) == 0);
     skl2_buf_free(&cur); skl2_buf_free(&c_norm); skl2_buf_free(&e_norm);
     if (!same) skl2_fail(err, "E_LOCK_MISMATCH", "<lockfile>", 1, "lockfile does not match current source unit");
-} void skl2_emit_model_plan_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json) {
+} void skl_2_emit_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json) {
     (void)a; size_t mn = 0u; const char **mk = map_sorted_keys(&plan->models, 0, &mn);
     skl2_buf_printf(out_json, "{\n  \"dedup_ratio\": %.4g,\n  \"models\": {", plan->dedup_ratio);
     for (size_t i = 0u; i < mn; ++i) {
@@ -1747,7 +1747,7 @@ static void emit_hex_decl(Skl2Buf *out, const char *u, const char *prefix, const
     size_t total = len + (size_t)add_nul;
     skl2_buf_printf(out, "static const uint8_t %sk%s%s[%zu] = {\n", u, prefix, suffix, total);
     for (size_t i = 0u; i < total; i += 24u) {
-        skl2_buf_push_u8(out, '\t'); size_t lim = i + 24u < total ? i + 24u : total;
+        skl2_push_byte(out, '\t'); size_t lim = i + 24u < total ? i + 24u : total;
         for (size_t j = i; j < lim; ++j) skl2_buf_printf(out, "%s0x%02x", j > i ? "," : "", j < len ? data[j] : 0u);
         skl2_buf_puts(out, ",\n"); }
     skl2_buf_puts(out, "};\n"); }
@@ -1761,7 +1761,7 @@ static void emit_abi_check_fn(Skl2Buf *out, const char *prefix, Skl2KernelImage 
             skl2_buf_puts(out, "}"); }
         skl2_buf_puts(out, " } break;\n"); }
     skl2_buf_puts(out, "default: SparkGpuAbiIdFail(); break; }\n#else\n(void)id; (void)a; (void)n;\n#endif\n}\n"); }
-void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
+void skl_2_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
                                  const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out) {
     const char *canon_arch = arch ? arch : "sm_121a"; (void)sklc_arch_info(arch, NULL, &canon_arch, NULL);
     char up[128], names_id[160]; skl2_cid_upper(prefix, up, sizeof(up));
@@ -1809,15 +1809,15 @@ void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out) {
     for (size_t i = 0u; i < prog->consts.len; ++i) {
         const char *k = prog->consts.order[i];
         const Skl2MetaVal *mv = (const Skl2MetaVal *)skl2_map_get(&prog->consts, k);
-        if (i) skl2_buf_push_u8(out, ',');
-        json_escape(out, k); skl2_buf_push_u8(out, ':');
+        if (i) skl2_push_byte(out, ',');
+        json_escape(out, k); skl2_push_byte(out, ':');
         if (mv->kind == META_FLOAT) canon_double_json(mv->fval, out);
         else if (mv->is_u64) skl2_buf_printf(out, "%" PRIu64, (uint64_t)mv->ival);
         else skl2_buf_printf(out, "%" PRId64, mv->ival);
     } skl2_buf_puts(out, "},\"kernels\":[");
     for (size_t i = 0u; i < prog->kernel_count; ++i) {
         const Skl2LoweredKernel *k = prog->kernels[i];
-        if (i) skl2_buf_push_u8(out, ',');
+        if (i) skl2_push_byte(out, ',');
         skl2_buf_puts(out, "{\"name\":"); json_escape(out, k->name);
         skl2_buf_printf(out, ",\"block\":%u,\"regs\":%u,\"pdl\":%s,\"cluster\":", k->block, k->regs, k->pdl ? "true" : "false");
         if (k->has_cluster) skl2_buf_printf(out, "[%u,%u,%u]", k->cluster[0], k->cluster[1], k->cluster[2]);
@@ -1825,9 +1825,9 @@ void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out) {
         skl2_buf_puts(out, ",\"params\":[");
         for (size_t p = 0u; p < k->param_count; ++p) {
             const Skl2LoweredParam *lp = &k->params[p];
-            if (p) skl2_buf_push_u8(out, ',');
+            if (p) skl2_push_byte(out, ',');
             skl2_buf_puts(out, "{\"name\":"); json_escape(out, lp->name);
             skl2_buf_puts(out, ",\"type\":"); json_escape(out, lp->is_blob ? "blob" : lp->type);
             skl2_buf_printf(out, ",\"is_ptr\":%s,\"blob_bytes\":%u,\"blob_align\":%u}", lp->is_ptr ? "true" : "false", lp->blob_bytes, lp->blob_align);
-        } skl2_buf_puts(out, "],\"body\":"); canon_stmts_json(&k->body, out, 1); skl2_buf_push_u8(out, '}'); }
+        } skl2_buf_puts(out, "],\"body\":"); canon_stmts_json(&k->body, out, 1); skl2_push_byte(out, '}'); }
     skl2_buf_puts(out, "]}\n"); }

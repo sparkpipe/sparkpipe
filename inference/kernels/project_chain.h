@@ -12,7 +12,7 @@
 #define LM_PROJECT_MMA_K 64u
 #define LM_PROJECT_MMA_PITCH (LM_PROJECT_MMA_K + 8u)
 
-static inline SparkGpuError LmPerHeadProjectChainLaunchC(
+static inline SparkGpuError LmChainLaunchC(
 	uint32_t in_dim, uint32_t out_dim, uint32_t input_head_dim, uint32_t input_offset, uint32_t out_head_stride,
 	const uint16_t *input_bf16, const uint16_t *weight_bf16, uint16_t *output_bf16, uint32_t heads, uint32_t rows, SparkGpuStream stream,
 	uint32_t row_exact, uint32_t force_mma)

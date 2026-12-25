@@ -73,28 +73,38 @@ int main(void)
 	lazy.ready = 1u;
 
 	bound = 0;
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "bf16", 4u * 8u * sizeof(uint16_t), &bound) == SPARK_STATUS_OK &&
+	Check(SparkNamedPackBindSized(&pack, &lazy,
+	    (SparkNamedPackKey){"test", "layers.0.mix", "bf16"},
+	    4u * 8u * sizeof(uint16_t), &bound) == SPARK_STATUS_OK &&
 		bound == file + pack.payload_base, "a tensor of exactly the geometry's bytes binds to its payload");
 	bound = file;
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.short", "bf16", 4u * 8u * sizeof(uint16_t), &bound) == SPARK_STATUS_TARGET_MISMATCH &&
+	Check(SparkNamedPackBindSized(&pack, &lazy,
+	    (SparkNamedPackKey){"test", "layers.0.short", "bf16"},
+	    4u * 8u * sizeof(uint16_t), &bound) == SPARK_STATUS_TARGET_MISMATCH &&
 		bound == file, "a tensor one row short of the geometry is refused and nothing is bound");
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "bf16", 5u * 8u * sizeof(uint16_t), &bound) == SPARK_STATUS_TARGET_MISMATCH,
+	Check(SparkNamedPackBindSized(&pack, &lazy,
+	    (SparkNamedPackKey){"test", "layers.0.mix", "bf16"},
+	    5u * 8u * sizeof(uint16_t), &bound) == SPARK_STATUS_TARGET_MISMATCH,
 		"a geometry one row longer than the pack tensor is refused");
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "bf16", 0u, &bound) == SPARK_STATUS_TARGET_MISMATCH,
+	Check(SparkNamedPackBindSized(&pack, &lazy, (SparkNamedPackKey){"test", "layers.0.mix", "bf16"}, 0u, &bound) == SPARK_STATUS_TARGET_MISMATCH,
 		"a bind that names no expected size is refused, never skipped");
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "f32", 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
+	Check(SparkNamedPackBindSized(&pack, &lazy, (SparkNamedPackKey){"test", "layers.0.mix", "f32"}, 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
 		"a tensor of another kind is refused");
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.1.mix", "bf16", 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
+	Check(SparkNamedPackBindSized(&pack, &lazy, (SparkNamedPackKey){"test", "layers.1.mix", "bf16"}, 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
 		"a missing tensor is refused");
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.norm", "f32", 8u * sizeof(float), &bound) == SPARK_STATUS_OK &&
+	Check(SparkNamedPackBindSized(&pack, &lazy,
+	    (SparkNamedPackKey){"test", "layers.0.norm", "f32"},
+	    8u * sizeof(float), &bound) == SPARK_STATUS_OK &&
 		bound == file + pack.payload_base + 256u, "a later tensor binds at its own offset");
-	Check(SparkNamedPackTensorRange(&pack, "test", "layers.0.short", "bf16", &offset, &bytes, &rows) == SPARK_STATUS_OK &&
+	Check(SparkNamedPackTensorRange(&pack,
+	    (SparkNamedPackKey){"test", "layers.0.short", "bf16"},
+	    (SparkNamedPackRange){&offset, &bytes, &rows}) == SPARK_STATUS_OK &&
 		offset == pack.payload_base + 128u && bytes == 48u && rows == 3u, "the tensor range reports its file offset, bytes and rows");
-	Check(SparkNamedPackFormatU32(&pack, "alignment", &rows) == SPARK_STATUS_OK && rows == PACK_ALIGNMENT,
+	Check(NamedNamedFormatU(&pack, "alignment", &rows) == SPARK_STATUS_OK && rows == PACK_ALIGNMENT,
 		"the pack format reports the payload alignment it was written with");
-	Check(SparkNamedPackFormatU32(&pack, "version", &rows) == SPARK_STATUS_VALIDATION_FAILED, "a format field the pack lacks is refused");
+	Check(NamedNamedFormatU(&pack, "version", &rows) == SPARK_STATUS_VALIDATION_FAILED, "a format field the pack lacks is refused");
 	lazy.ready = 0u;
-	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "bf16", 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
+	Check(SparkNamedPackBindSized(&pack, &lazy, (SparkNamedPackKey){"test", "layers.0.mix", "bf16"}, 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
 		"a tensor weightd holds no bytes for is refused");
 	SparkNamedPackClose(&pack);
 	unlink(path);

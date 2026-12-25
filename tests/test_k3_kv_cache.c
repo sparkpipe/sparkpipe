@@ -23,7 +23,7 @@ static void K3TestFillerPinsTheAbiContract(void)
 {
 	SparkKvCacheCapacityRequest request;
 	memset(&request,0,sizeof(request));
-	SparkK3KvFillCapacityRequest(&request);
+	K3KvFillCapacity(&request);
 	K3TestCheck(request.abi_version == SPARK_KV_CACHE_ABI_VERSION,
 		"request.abi_version == SPARK_KV_CACHE_ABI_VERSION");
 	K3TestCheck(request.descriptor_bytes ==
@@ -50,7 +50,7 @@ static void K3TestEstimatorRejectsStaleContracts(void)
 	SparkKvCacheCapacityRequest request;
 	SparkKvCacheCapacityEstimate estimate;
 	memset(&request,0,sizeof(request));
-	SparkK3KvFillCapacityRequest(&request);
+	K3KvFillCapacity(&request);
 	request.context_token_count = K3_TEST_CONTEXT_TOKENS;
 	request.block_token_count = K3_TEST_BLOCK_TOKENS;
 	request.cache_bytes_per_rank = 8ull * 1024ull * 1024ull * 1024ull;
@@ -81,7 +81,7 @@ static void K3TestEstimatorPricesTheLatentArena(void)
 	SparkKvCacheCapacityEstimate estimate;
 	uint64_t expected_token_layer_bytes;
 	memset(&request,0,sizeof(request));
-	SparkK3KvFillCapacityRequest(&request);
+	K3KvFillCapacity(&request);
 	request.context_token_count = K3_TEST_CONTEXT_TOKENS;
 	request.block_token_count = K3_TEST_BLOCK_TOKENS;
 	request.cache_bytes_per_rank = 8ull * 1024ull * 1024ull * 1024ull;
@@ -140,7 +140,7 @@ static void K3TestArenaPagesLatentTokens(void)
 		SPARK_STATUS_OK,
 		"SparkKvCacheArenaMarkBlockResident(&arena,block_index) == SPARK_STATUS_OK");
 	memset(&view,0,sizeof(view));
-	K3TestCheck(SparkKvCacheArenaResolveBlock(&arena,block_index,&view) ==
+	K3TestCheck(KvCacheArenaResolve(&arena,block_index,&view) ==
 		SPARK_STATUS_OK,
 		"SparkKvCacheArenaResolveBlock(&arena,block_index,&view) == SPARK_STATUS_OK");
 	K3TestCheck(view.key_device_address != 0u,

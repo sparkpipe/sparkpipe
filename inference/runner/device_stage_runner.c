@@ -41,7 +41,7 @@ struct SparkDeviceStageRunner
 	SparkDeviceStageRunnerConfig config;
 	SparkDeviceQueue *queue;
 	SparkDeviceOps *ops;
-	int pack_fd;
+	int32_t pack_fd;
 	SparkDeviceBuffer weights;
 	void *model;
 	SparkStageRunnerModelGeometry geometry;
@@ -78,7 +78,7 @@ struct RunnerGroup
 
 static SparkStatus RunnerFail(SparkStatus status, const char *what)
 {
-	fprintf(stderr,"device_stage_runner: %s (status %d; device: %s %s)\n",what,(int)status,SparkDeviceLastError()->operation,SparkDeviceLastError()->text);
+	fprintf(stderr,"device_stage_runner: %s (status %d; device: %s %s)\n",what,(int32_t)status,SparkDeviceLastError()->operation,SparkDeviceLastError()->text);
 	return(status);
 }
 
@@ -129,13 +129,13 @@ static SparkStatus RunnerRound(void *context, SparkDeviceQueue *queue, uint32_t 
 	if ( status != SPARK_STATUS_OK ) return(status);
 	const SparkTensor lanes = SparkTensorAt(&runner->lanes,0u,(uint64_t)degree * lane_bytes);
 	const SparkTensor out = { .range = destination, .bytes = full_bytes };
-	if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 ) return(SparkOpsRankMaxU64(runner->ops,queue,lanes,out,degree,rows));
-	if ( wide != 0u ) return(SparkOpsRankSumF32(runner->ops,queue,lanes,out,degree,elements));
-	return(SparkOpsRankSumBf16(runner->ops,queue,lanes,out,degree,lane_bytes / 2u));
+	if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 ) return(OpsRankMaxU(runner->ops,queue,lanes,out,degree,rows));
+	if ( wide != 0u ) return(OpsRankSumF(runner->ops,queue,lanes,out,degree,elements));
+	return(OpsRankSumBf(runner->ops,queue,lanes,out,degree,lane_bytes / 2u));
 }
 
 static uint32_t RunnerPublished(void *context) { (void)context; return(0u); }
-static void RunnerFailService(void *context, SparkStatus status) { (void)context; fprintf(stderr,"device_stage_runner: the model reported failure %d\n",(int)status); }
+static void RunnerFailService(void *context, SparkStatus status) { (void)context; fprintf(stderr,"device_stage_runner: the model reported failure %d\n",(int32_t)status); }
 
 static SparkStatus RunnerExpertWeights(void *context, uint32_t layer, const uint32_t *group_row_offset_device, uint32_t routed_rows, const void **w1, const void **w2)
 {
@@ -170,7 +170,7 @@ static SparkStatus RunnerPackRecord(SparkDeviceStageRunner *runner)
 		if ( strcmp(hex,expected) != 0 ) return(RunnerFail(SPARK_STATUS_HASH_MISMATCH,"the pack bytes do not match its .sha256 record"));
 	}
 	memcpy(runner->info.pack_sha256,expected,sizeof(runner->info.pack_sha256));
-	return(SparkSha256HexToDigest(expected,runner->device_weights.pack_sha256));
+	return(ShaShaHexDigest(expected,runner->device_weights.pack_sha256));
 }
 
 static SparkStatus RunnerMapPack(SparkDeviceStageRunner *runner)
@@ -320,7 +320,7 @@ static SparkStatus RunnerOpenRank(SparkDeviceStageRunner **out, const SparkDevic
 	if ( status == SPARK_STATUS_OK ) status = SparkDeviceOpsAcquireLane(&runner->ops,runner->tp_rank);
 	if ( status == SPARK_STATUS_OK ) status = RunnerMapPack(runner);
 	if ( status == SPARK_STATUS_OK ) status = RunnerOpenModel(runner);
-	runner->vocab_slice = SparkCeilDivU32(runner->geometry.vocab,runner->tp_degree);
+	runner->vocab_slice = SparkCeilDivWord(runner->geometry.vocab,runner->tp_degree);
 	if ( status == SPARK_STATUS_OK && (runner->vocab_slice == 0u || runner->geometry.embed_rows != runner->vocab_slice) )
 		status = RunnerFail(SPARK_STATUS_SCHEMA_ERROR,"each rank holds an equal slice of the vocabulary");
 	if ( status == SPARK_STATUS_OK && config->output_vocabulary > runner->geometry.vocab )
@@ -784,7 +784,7 @@ SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
+SparkStatus SparkDeviceRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
 {
 	SparkStatus status;
 	if ( runner->group != 0 || runner->config.external_kv == 0u || kv == 0 )
@@ -793,7 +793,7 @@ SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const
 	return(status == SPARK_STATUS_OK ? SPARK_STATUS_OK : RunnerFail(status,"the model refused the binding's KV pool"));
 }
 
-SparkStatus SparkDeviceStageRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence, SparkDeviceAddress buffer, uint64_t bytes)
+SparkStatus SparkDeviceRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence, SparkDeviceAddress buffer, uint64_t bytes)
 {
 	if ( runner->group != 0 || runner->config.model->recurrent_copy == 0 || sequence >= runner->config.sequences )
 		return(RunnerFail(SPARK_STATUS_INVALID_ARGUMENT,"a recurrent copy names a sequence of a single-rank runner whose model copies state"));

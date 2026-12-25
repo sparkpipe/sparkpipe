@@ -181,7 +181,7 @@ static inline SparkStatus Dflash2Weights(Dflash2State *st, const char *path)
 			{"mlp.gate_proj.weight", (uint64_t)st->mlp * c->hidden, &w->gate}, {"mlp.up_proj.weight", (uint64_t)st->mlp * c->hidden, &w->up},
 			{"mlp.down_proj.weight", (uint64_t)c->hidden * st->mlp, &w->down},
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, c->log_tag, "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, c->log_tag, "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return s;
@@ -208,7 +208,7 @@ static inline SparkStatus Dflash2Scratch(Dflash2State *st, uint64_t ctx_b)
 		!DSPARK_DEVICE(f->gate, (uint64_t)DFLASH2_BLOCK * st->mlp) || !DSPARK_DEVICE(f->up, (uint64_t)DFLASH2_BLOCK * st->mlp) ||
 		!DSPARK_DEVICE(f->act, (uint64_t)DFLASH2_BLOCK * st->mlp) || !DSPARK_DEVICE(f->mlp, (uint64_t)DFLASH2_BLOCK * c->hidden) ||
 		!DSPARK_DEVICE(f->y, (uint64_t)DFLASH2_BLOCK * c->hidden) || !DSPARK_DEVICE(f->logits, (uint64_t)DFLASH2_DRAFTS * c->vocab) ||
-		SparkDrafterTopkBf16Alloc(&f->topk_ws, DFLASH2_DRAFTS) != SPARK_STATUS_OK ||
+		DrafterTopkBfAlloc(&f->topk_ws, DFLASH2_DRAFTS) != SPARK_STATUS_OK ||
 		!DSPARK_DEVICE(f->sel_hidden, (uint64_t)DFLASH2_DRAFTS * DFLASH2_SELECTOR_RANK) || !DSPARK_DEVICE(f->candidates, (uint64_t)DFLASH2_DRAFTS * DFLASH2_TOP_K) ||
 		!DSPARK_DEVICE(f->unary, (uint64_t)DFLASH2_DRAFTS * DFLASH2_TOP_K) || !DSPARK_DEVICE(f->tail, DFLASH2_DRAFTS) ||
 		!DSPARK_DEVICE(f->edges, (uint64_t)DFLASH2_DRAFTS * DFLASH2_TOP_K * DFLASH2_TOP_K) )
@@ -228,7 +228,7 @@ static inline SparkStatus Dflash2IngestRows(DsparkRingSequence *seq, uint32_t ro
 		s = DsparkGemm(st->layers[l].k, st->features, st->keys_raw, rows, c->hidden, st->kv_width, st->multiprocessors, st->stream);
 		if ( s == SPARK_STATUS_OK ) s = DsparkGemm(st->layers[l].v, st->features, st->values_raw, rows, c->hidden, st->kv_width, st->multiprocessors, st->stream);
 		if ( s != SPARK_STATUS_OK ) break;
-		if ( DsparkLaunchHeadNormRopeRing(st->head_dim, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, DSPARK_NORM_F32, st->keys_raw, st->layers[l].k_norm, st->rope_inverse, 1.0f, st->positions, rows, st->kv_heads, st->epsilon, (uint16_t *)0, seq->cache + (uint64_t)(2u * l) * st->layer_kv, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, st->stream) != SPARK_GPU_SUCCESS ||
+		if ( DsparkNormRopeRing(st->head_dim, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, DSPARK_NORM_F32, st->keys_raw, st->layers[l].k_norm, st->rope_inverse, 1.0f, st->positions, rows, st->kv_heads, st->epsilon, (uint16_t *)0, seq->cache + (uint64_t)(2u * l) * st->layer_kv, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, st->stream) != SPARK_GPU_SUCCESS ||
 			DsparkLaunchStoreValuesRing(st->kv_width, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, st->values_raw, st->positions, (const uint64_t *)0, (const uint32_t *)0, 0ull, seq->cache + (uint64_t)(2u * l + 1u) * st->layer_kv, rows, st->stream) != SPARK_GPU_SUCCESS )
 			s = SPARK_STATUS_INTERNAL_ERROR;
 	}
@@ -283,8 +283,8 @@ static inline SparkStatus Dflash2RunForward(Dflash2State *st, uint32_t layers, u
 		if ( s == SPARK_STATUS_OK ) s = DsparkGemm(w->k, f->prepared, f->k, DFLASH2_BLOCK, c->hidden, st->kv_width, st->multiprocessors, sm);
 		if ( s == SPARK_STATUS_OK ) s = DsparkGemm(w->v, f->prepared, f->v, DFLASH2_BLOCK, c->hidden, st->kv_width, st->multiprocessors, sm);
 		if ( s != SPARK_STATUS_OK ) break;
-		if ( DsparkLaunchHeadNormRopeRing(st->head_dim, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, DSPARK_NORM_F32, f->q, w->q_norm, st->rope_inverse, 1.0f, f->draft->positions, DFLASH2_BLOCK, st->heads, st->epsilon, f->q_roped, (uint16_t *)0, cp, &f->draft->block_at, 0ull, 0u, sm) != SPARK_GPU_SUCCESS ||
-			DsparkLaunchHeadNormRopeRing(st->head_dim, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, DSPARK_NORM_F32, f->k, w->k_norm, st->rope_inverse, 1.0f, f->draft->positions, DFLASH2_BLOCK, st->kv_heads, st->epsilon, (uint16_t *)0, (uint16_t *)0, cp, &f->draft->block_at, ko, 0u, sm) != SPARK_GPU_SUCCESS ||
+		if ( DsparkNormRopeRing(st->head_dim, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, DSPARK_NORM_F32, f->q, w->q_norm, st->rope_inverse, 1.0f, f->draft->positions, DFLASH2_BLOCK, st->heads, st->epsilon, f->q_roped, (uint16_t *)0, cp, &f->draft->block_at, 0ull, 0u, sm) != SPARK_GPU_SUCCESS ||
+			DsparkNormRopeRing(st->head_dim, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, DSPARK_NORM_F32, f->k, w->k_norm, st->rope_inverse, 1.0f, f->draft->positions, DFLASH2_BLOCK, st->kv_heads, st->epsilon, (uint16_t *)0, (uint16_t *)0, cp, &f->draft->block_at, ko, 0u, sm) != SPARK_GPU_SUCCESS ||
 			DsparkLaunchStoreValuesRing(st->kv_width, st->head_dim, DFLASH2_WINDOW, DFLASH2_COLUMNS, f->v, (const uint32_t *)0, cp, &f->draft->block_at, vo, (uint16_t *)0, DFLASH2_BLOCK, sm) != SPARK_GPU_SUCCESS ||
 			(splits != 0u && DSPARK_DRAFTERS(split_id, st->kv_heads * q_groups, splits, DFLASH2_ATTN_THREADS, 0u, sm, DA_P(f->q_roped), DA_P(cp), DA_P(&f->draft->start), DA_P(&f->draft->block_at), DA_P(&f->draft->masked), DA_P(f->draft->valid), DA_P(0), DA_P(f->partials), DA_U64(ko), DA_U64(st->layer_kv), DA_U32(st->heads), DA_U32(st->kv_heads), DA_U32(q_groups), DA_U32(DFLASH2_BLOCK), DA_U32(DFLASH2_COLUMNS), DA_U32(DFLASH2_SPLIT_KEYS), DA_U32(DFLASH2_SPLITS), DA_F32(st->softmax_scale)) != SPARK_GPU_SUCCESS) ||
 			DsparkLaunchAttentionMerge(st->heads, st->kv_heads, DFLASH2_BLOCK, DFLASH2_COLUMNS, st->head_dim, DFLASH2_SPLITS, c->causal, false, false, f->q_roped, (const uint16_t *)0, (const uint16_t *)0, ko, vo, cp, &f->draft->block_at, &f->draft->splits, st->softmax_scale, f->partials, f->attended, sm) != SPARK_GPU_SUCCESS )
@@ -320,7 +320,7 @@ static inline SparkStatus Dflash2Heads(Dflash2State *st)
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( s == SPARK_STATUS_OK ) s = DsparkGemm(st->selector_hidden, rows, f->sel_hidden, DFLASH2_DRAFTS, c->hidden, DFLASH2_SELECTOR_RANK, st->multiprocessors, sm);
-	if ( s == SPARK_STATUS_OK ) s = SparkDrafterTopkBf16Launch(f->logits, DFLASH2_DRAFTS, c->vocab, DFLASH2_TOP_K, &f->topk_ws, f->candidates, sm);
+	if ( s == SPARK_STATUS_OK ) s = DrafterTopkBfLaunch(f->logits, DFLASH2_DRAFTS, c->vocab, DFLASH2_TOP_K, &f->topk_ws, f->candidates, sm);
 	if ( s != SPARK_STATUS_OK ) return s;
 	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_g53f_logits_summary_256, DFLASH2_DRAFTS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->logits), DA_P(f->candidates), DA_P(f->unary), DA_P(f->tail), DA_U32(c->vocab)) != SPARK_GPU_SUCCESS ||
 		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_g53f_lattice_256, DFLASH2_DRAFTS * DFLASH2_TOP_K, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(f->candidates), DA_P(f->unary), DA_P(f->sel_hidden), DA_P(st->predecessors), DA_P(st->successors), DA_P(f->edges)) != SPARK_GPU_SUCCESS )
@@ -378,7 +378,7 @@ static inline SparkStatus Dflash2ReplayCb(void *o)
 static inline SparkStatus Dflash2Propose(void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
 	Dflash2State *st = (Dflash2State *)o; DsparkRingSequence *seq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, req->position > DFLASH2_WINDOW - 1u ? req->position - (DFLASH2_WINDOW - 1u) : 0u, DFLASH2_DRAFTS, cap, st->stream, Dflash2CopyCb, st, &seq, &plan, count);
+	SparkStatus s = DraftProposeRingBegin(&st->ring, req, req->position > DFLASH2_WINDOW - 1u ? req->position - (DFLASH2_WINDOW - 1u) : 0u, DFLASH2_DRAFTS, cap, st->stream, Dflash2CopyCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	s = Dflash2Prepare(st, seq, req->anchor_token_id, req->position, plan.checked, &req->sampling, plan.tree, &spl);
 	if ( s == SPARK_STATUS_OK ) { Dflash2ReplayCtx rc = { st, spl }; s = SparkDrafterGraphRun(&st->graphs, st->stream, (uint64_t)spl, Dflash2ReplayCb, &rc); }

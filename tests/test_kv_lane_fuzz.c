@@ -196,8 +196,8 @@ static void FuzzCopyComplete(FuzzCopy *copy)
 {
     SparkKvCacheBlockView source,destination;
     CHECK(copy->active != 0u);
-    CHECK(SparkKvCacheArenaResolveBlock(copy->arena,copy->source,&source) == SPARK_STATUS_OK);
-    CHECK(SparkKvCacheArenaResolveBlock(copy->arena,copy->destination,&destination) == SPARK_STATUS_OK);
+    CHECK(KvCacheArenaResolve(copy->arena,copy->source,&source) == SPARK_STATUS_OK);
+    CHECK(KvCacheArenaResolve(copy->arena,copy->destination,&destination) == SPARK_STATUS_OK);
     memcpy((void *)destination.key_device_address,(const void *)source.key_device_address,(size_t)copy->arena->key_block_stride_bytes);
 }
 
@@ -206,8 +206,8 @@ static SparkStatus FuzzCopyRetire(void *context,uint32_t require_all)
     FuzzCopy *copy = context;
     if ( copy->active == 0u || (copy->done == 0u && require_all == 0u) )
         return(SPARK_STATUS_OK);
-    CHECK(SparkKvCacheArenaUnpinResidentBlock(copy->arena,copy->source) == SPARK_STATUS_OK);
-    CHECK(SparkKvCacheArenaUnpinResidentBlock(copy->arena,copy->destination) == SPARK_STATUS_OK);
+    CHECK(KvCacheArenaUnpin(copy->arena,copy->source) == SPARK_STATUS_OK);
+    CHECK(KvCacheArenaUnpin(copy->arena,copy->destination) == SPARK_STATUS_OK);
     if ( copy->deferred != 0u )
         CHECK(SparkKvCacheArenaFreeBlock(copy->arena,copy->destination) == SPARK_STATUS_OK);
     copy->active = 0u;
@@ -263,16 +263,16 @@ static void RunCowCase(void)
     HarnessInit(&h,1u,SEQ_CAP);
     h.cache.page_store = &store;
     copy.arena = &h.arena;
-    CHECK(SparkKvPageCacheAttachDeviceCopy(&h.cache,&hook) == SPARK_STATUS_OK);
+    CHECK(KvAttachDeviceCopy(&h.cache,&hook) == SPARK_STATUS_OK);
     original_lane = h.lanes[0];
     original_lane.context_token_count = original_lane.publish_token_count = prefix;
     original_lane.flags = SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH;
     memset(&original_lane.publish_identity,31,sizeof(original_lane.publish_identity));
-    CHECK(SparkKvPageCacheBeginLane(&h.cache,&original_lane,&source) == SPARK_STATUS_OK);
-    CHECK(SparkKvCacheArenaResolveBlock(&h.arena,source,&original_view) == SPARK_STATUS_OK);
+    CHECK(KvCacheBeginLane(&h.cache,&original_lane,&source) == SPARK_STATUS_OK);
+    CHECK(KvCacheArenaResolve(&h.arena,source,&original_view) == SPARK_STATUS_OK);
     for (index=0u; index<sizeof(original); index++) original[index] = (uint8_t)FuzzRand();
     memcpy((void *)original_view.key_device_address,original,sizeof(original));
-    CHECK(SparkKvPageCacheCompleteLane(&h.cache,&original_lane) == SPARK_STATUS_OK);
+    CHECK(KvCacheCompleteLane(&h.cache,&original_lane) == SPARK_STATUS_OK);
     for (step=0u; step<8u; step++)
     {
         operation = step < 4u ? step : (uint32_t)(FuzzRand() % 4u);
@@ -291,7 +291,7 @@ static void RunCowCase(void)
         CHECK(h.owners[1].page_count == 1u);
         CHECK(h.logical[PAGE_CAP] != source && h.blocks[source].residency_reference_count == 1u);
         CHECK(copy.active != 0u && copy.source == source && copy.destination == h.logical[PAGE_CAP]);
-        CHECK(SparkKvCacheArenaResolveBlock(&h.arena,h.logical[PAGE_CAP],&mutable_view) == SPARK_STATUS_OK);
+        CHECK(KvCacheArenaResolve(&h.arena,h.logical[PAGE_CAP],&mutable_view) == SPARK_STATUS_OK);
         FuzzCopyComplete(&copy);
         CHECK(memcmp((void *)mutable_view.key_device_address,original,sizeof(original)) == 0);
         if ( operation == 0u )
@@ -305,8 +305,8 @@ static void RunCowCase(void)
             CHECK(SparkKvLaneTransactionsFinish(&h.transactions,(uint32_t[]){1u},1u,operation == 1u ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_OK,operation == 3u ? 1u : 0u) == (operation == 1u ? SPARK_STATUS_IO_ERROR : operation == 3u ? SPARK_STATUS_UNSUPPORTED : SPARK_STATUS_OK));
             if ( operation == 2u )
             {
-                CHECK(SparkKvPageCacheReleaseLane(&h.cache,1u,200u + step) == SPARK_STATUS_OK);
-                CHECK(SparkKvPageCacheEvictUnused(&h.cache) == SPARK_STATUS_OK);
+                CHECK(KvCacheReleaseLane(&h.cache,1u,200u + step) == SPARK_STATUS_OK);
+                CHECK(KvCacheEvictUnused(&h.cache) == SPARK_STATUS_OK);
             }
         }
         CHECK(memcmp((void *)original_view.key_device_address,original,sizeof(original)) == 0);
@@ -328,7 +328,7 @@ static void RunCowCase(void)
     CHECK(SparkKvLaneTransactionsReset(&h.transactions) == SPARK_STATUS_OK);
     CHECK(h.cache.live_sequence_count == 0u && h.entry_map[source] != SPARK_KV_PAGE_CACHE_NO_INDEX &&
         (h.blocks[source].flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) != 0u && memcmp((void *)original_view.key_device_address,original,sizeof(original)) == 0);
-    CHECK(SparkKvPageCacheReleaseAll(&h.cache) == SPARK_STATUS_OK);
+    CHECK(KvCacheReleaseAll(&h.cache) == SPARK_STATUS_OK);
     Ledger(&h,0u,SPARK_KV_LANE_TRANSACTION_EMPTY,0u,0u);
     SparkKvPageStoreDestroy(&store);
     CHECK(unlink(path) == 0);

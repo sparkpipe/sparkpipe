@@ -37,12 +37,12 @@ static inline SparkStatus SparkReportError(char *error_buffer, uint32_t error_bu
 	return status;
 }
 
-static inline uint32_t SparkCeilDivU32(uint32_t numerator, uint32_t denominator)
+static inline uint32_t SparkCeilDivWord(uint32_t numerator, uint32_t denominator)
 {
 	return (denominator == 0u || numerator == 0u) ? 0u : 1u + (numerator - 1u) / denominator;
 }
 
-static inline uint64_t SparkCeilDivU64(uint64_t numerator, uint64_t denominator)
+static inline uint64_t SparkCeilDivWide(uint64_t numerator, uint64_t denominator)
 {
 	return (denominator == 0u || numerator == 0u) ? 0u : 1u + (numerator - 1u) / denominator;
 }
@@ -64,7 +64,7 @@ static inline uint64_t SparkNormalizeRequestIdBase(uint64_t default_base, uint64
     return request_id_base;
 }
 
-static inline uint32_t SparkRoundDownToMultipleU32(uint32_t value, uint32_t multiple)
+static inline uint32_t SparkRoundDownWord(uint32_t value, uint32_t multiple)
 {
     if (multiple == 0u) return 0u;
     return value - (value % multiple);

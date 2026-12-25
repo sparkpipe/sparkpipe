@@ -53,10 +53,10 @@ typedef struct SparkStagePackGeometryTable {
 
 void SparkStagePackShapeInit(SparkStagePackTensorShape *shape);
 
-int32_t SparkStagePackShapeEveryLayerCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
+int32_t SparkPackShapeEveryCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
 	SparkStagePackTensorShape *shape);
 
-int32_t SparkStagePackShapeGdnCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
+int32_t SparkPackShapeGdnCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
 	SparkStagePackTensorShape *shape);
 
 typedef struct SparkStagePackHeaderCommon {

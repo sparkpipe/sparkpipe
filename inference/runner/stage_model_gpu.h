@@ -119,10 +119,10 @@ static inline int32_t LmLinearDispatchC(LmWeightFormat fmt, const void *weight, 
 
 static inline SparkStatus CudaStageCheckLaunch(const char *tag, int32_t status, const char *site, uint32_t layer, bool peek_gpu)
 {
-	const SparkGpuError err = peek_gpu ? SparkGpuPeekAtLastError() : SPARK_GPU_SUCCESS;
+	const SparkGpuError err = peek_gpu ? GpuPeekLastError() : SPARK_GPU_SUCCESS;
 	if ( status == LM_LAUNCH_OK && err == SPARK_GPU_SUCCESS ) return SPARK_STATUS_OK;
 	fprintf(stderr, "%s: %s failed at layer %u status=%d cuda=%s\n", tag, site, layer, (int)status,
-		SparkGpuGetErrorString(peek_gpu ? err : SparkGpuPeekAtLastError()));
+		SparkGpuGetErrorString(peek_gpu ? err : GpuPeekLastError()));
 	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 }
 
@@ -148,7 +148,7 @@ static inline void CudaStageTensorsAddFp8Block(CudaStageTensors *t, const char *
 	CudaStageTensorsAddScaled(t, name, ".scale", "f32", rows * (((uint64_t)columns + block - 1u) / block) * sizeof(float), scale, check_rows);
 }
 
-static inline SparkStatus CudaStageTensorsAddFp8BlockChecked(CudaStageTensors *t, const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale)
+static inline SparkStatus CudaAddFpChecked(CudaStageTensors *t, const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale)
 {
 	if ( block == 0u || columns % block != 0u )
 	{
@@ -162,7 +162,7 @@ static inline SparkStatus CudaStageTensorsAddFp8BlockChecked(CudaStageTensors *t
 static inline SparkStatus CudaStagePackValuesN(const SparkNamedPack *pack, const CudaStagePackValue *values, size_t count)
 {
 	for ( size_t i = 0u; i < count; ++i )
-		if ( SparkNamedPackConfigU32(pack, values[i].key, values[i].value) != SPARK_STATUS_OK ) return SPARK_STATUS_PARSE_ERROR;
+		if ( NamedNamedConfigU(pack, values[i].key, values[i].value) != SPARK_STATUS_OK ) return SPARK_STATUS_PARSE_ERROR;
 	return SPARK_STATUS_OK;
 }
 
@@ -171,7 +171,7 @@ static inline SparkStatus CudaStagePackExpectN(const char *tag, const SparkNamed
 	for ( size_t i = 0u; i < count; ++i )
 	{
 		uint32_t got = 0u;
-		if ( SparkNamedPackConfigU32(pack, checks[i].key, &got) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+		if ( NamedNamedConfigU(pack, checks[i].key, &got) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		if ( got != checks[i].expected )
 		{
 			fprintf(stderr, "%s: pack %s=%u, expected %u\n", tag, checks[i].key, got, checks[i].expected);
@@ -184,7 +184,7 @@ static inline SparkStatus CudaStagePackExpectN(const char *tag, const SparkNamed
 static inline bool CudaStagePrefillWave(const SparkStageRunnerStep *step) { return step->commit != 0u && step->last_rows_only != 0u && step->tree == 0u; }
 static inline bool CudaStagePrefillUnified(const SparkStageRunnerStep *step) { return CudaStagePrefillWave(step) && step->sequences == 1u; }
 
-static inline SparkStatus CudaStageCheckTreeBeginC(const SparkStageRunnerStep *step, bool needs_recurrent, const void *snapshots)
+static inline SparkStatus CudaTreeBeginC(const SparkStageRunnerStep *step, bool needs_recurrent, const void *snapshots)
 {
 	if ( step->tree == 0u ) return SPARK_STATUS_OK;
 	if ( step->commit != 0u || step->sequences != 1u || !step->slots || !step->fork_positions || !step->slot_offsets ||
@@ -202,7 +202,7 @@ static inline SparkStatus CudaStageKeepRowsCheck(const CudaStageState *state, co
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus CudaStageTapPlanApplyC(const char *tag, const char *detail, const SparkStageRunnerTapPlan *plan, int16_t *tap_output,
+static inline SparkStatus CudaTapApplyC(const char *tag, const char *detail, const SparkStageRunnerTapPlan *plan, int16_t *tap_output,
 	uint32_t layers, uint16_t **tap_slab, uint64_t *tap_stride, uint32_t *has_output)
 {
 	uint32_t active = 0u;
@@ -296,33 +296,33 @@ static inline uint32_t CudaStageStandardReport(const CudaStageState *state, Cuda
 	return CUDA_STAGE_REPORT_OUT(fields, report);
 }
 
-static inline SparkStatus CudaStageLaunched(void) { return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR; }
+static inline SparkStatus CudaStageLaunched(void) { return GpuPeekLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR; }
 static inline void CudaStageRowState(const CudaStageState *state, uint32_t layer, uint32_t phase) { if ( state->services->row_state != 0 ) state->services->row_state(state->services->context, layer, phase); }
 static inline void CudaStageLayerDone(const CudaStageState *state, uint32_t layer) { if ( state->services->layer_done != 0 ) state->services->layer_done(state->services->context, layer); }
 
-static inline SparkStatus CudaStageKeepMoveViewsC(uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes,
+static inline SparkStatus CudaMoveViewsC(uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes,
 	const CudaStageState *state, const LmKvShardView *views, uint32_t count, uint32_t slot_elements,
 	uint32_t rows, const SparkStageRunnerStep *step, const uint32_t *kept, SparkGpuStream stream, bool track_row_state)
 {
 	for ( uint32_t i = 0u; i < count; ++i )
 	{
 		if ( track_row_state ) CudaStageRowState(state, i, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-		if ( LmKvShardPathMoveLaunchC(views[i], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, rows, slot_elements, page_slots, page_bytes, slot_bytes, stream) != SPARK_GPU_SUCCESS )
+		if ( LmMoveLaunchC(views[i], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, rows, slot_elements, page_slots, page_bytes, slot_bytes, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( track_row_state ) CudaStageRowState(state, i, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	}
 	return CudaStageLaunched();
 }
 
-static inline SparkStatus CudaStageKeepMoveTwoViewsC(uint32_t page_slots, uint32_t slot_a, const LmKvShardView *views_a, uint32_t count_a, uint32_t elems_a,
+static inline SparkStatus CudaTwoViewsC(uint32_t page_slots, uint32_t slot_a, const LmKvShardView *views_a, uint32_t count_a, uint32_t elems_a,
 	uint32_t slot_b, const LmKvShardView *views_b, uint32_t count_b, uint32_t elems_b,
 	const CudaStageState *state, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void, bool track_row_state)
 {
 	SparkStatus status = CudaStageKeepRowsCheck(state, step, kept);
 	if ( status != SPARK_STATUS_OK || step->tree == 0u ) return status;
-	status = CudaStageKeepMoveViewsC(page_slots, slot_a * page_slots, slot_a, state, views_a, count_a, elems_a, step->rows, step, kept, (SparkGpuStream)stream_void, track_row_state);
+	status = CudaMoveViewsC(page_slots, slot_a * page_slots, slot_a, state, views_a, count_a, elems_a, step->rows, step, kept, (SparkGpuStream)stream_void, track_row_state);
 	if ( status == SPARK_STATUS_OK && count_b != 0u )
-		status = CudaStageKeepMoveViewsC(page_slots, slot_b * page_slots, slot_b, state, views_b, count_b, elems_b, step->rows, step, kept, (SparkGpuStream)stream_void, track_row_state);
+		status = CudaMoveViewsC(page_slots, slot_b * page_slots, slot_b, state, views_b, count_b, elems_b, step->rows, step, kept, (SparkGpuStream)stream_void, track_row_state);
 	return status;
 }
 
@@ -375,7 +375,7 @@ static inline SparkStatus CudaStageRecurrentReset(const CudaStageRecurrent *part
 	if ( count == 0u ) return SPARK_STATUS_OK;
 	if ( slot >= slots ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t p = 0u; p < count && error == SPARK_GPU_SUCCESS; ++p )
-		error = SparkGpuMemset2DAsync(parts[p].pool + (uint64_t)slot * parts[p].width, (size_t)(parts[p].width * slots), 0, (size_t)parts[p].width, parts[p].layers, (SparkGpuStream)stream);
+		error = GpuMemsetDAsync(parts[p].pool + (uint64_t)slot * parts[p].width, (size_t)(parts[p].width * slots), 0, (size_t)parts[p].width, parts[p].layers, (SparkGpuStream)stream);
 	if ( error != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -403,14 +403,18 @@ static inline SparkStatus CudaStageBindTensorsC(const char *tag, const SparkName
 		if ( tensor->rows != 0u )
 		{
 			rows = 0u;
-			if ( SparkNamedPackTensorRange(pack, tag, key, tensor->kind, &offset, &bytes, &rows) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+			if ( SparkNamedPackTensorRange(pack,
+			    (SparkNamedPackKey){tag, key, tensor->kind},
+			    (SparkNamedPackRange){&offset, &bytes, &rows}) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 			if ( rows != tensor->rows )
 			{
 				fprintf(stderr, "%s: pack tensor %s has %u rows, the model needs %u\n", tag, key, rows, tensor->rows);
 				SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 			}
 		}
-		const SparkStatus status = SparkNamedPackBindSized(pack, lazy_pack, tag, key, tensor->kind, tensor->bytes, &bound);
+		const SparkStatus status = SparkNamedPackBindSized(pack, lazy_pack,
+		    (SparkNamedPackKey){tag, key, tensor->kind},
+		    tensor->bytes, &bound);
 		*tensor->field = bound;
 		if ( status != SPARK_STATUS_OK ) return status;
 	}
@@ -419,11 +423,17 @@ static inline SparkStatus CudaStageBindTensorsC(const char *tag, const SparkName
 
 static inline SparkStatus CudaStageHeadRangesC(const char *tag, const SparkNamedPack *pack, SparkStageRunnerModelGeometry *g, bool tied, bool prenormed)
 {
-	if ( SparkNamedPackTensorRange(pack, tag, "embed", "bf16", &g->embed_offset, &g->embed_bytes, &g->embed_rows) != SPARK_STATUS_OK ||
-		(!prenormed && SparkNamedPackTensorRange(pack, tag, "head_norm", "f32", &g->head_norm_offset, &g->head_norm_bytes, 0) != SPARK_STATUS_OK) )
+	if ( SparkNamedPackTensorRange(pack,
+	    (SparkNamedPackKey){tag, "embed", "bf16"},
+	    (SparkNamedPackRange){&g->embed_offset, &g->embed_bytes, &g->embed_rows}) != SPARK_STATUS_OK ||
+		(!prenormed && SparkNamedPackTensorRange(pack,
+		    (SparkNamedPackKey){tag, "head_norm", "f32"},
+		    (SparkNamedPackRange){&g->head_norm_offset, &g->head_norm_bytes, 0}) != SPARK_STATUS_OK) )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( tied ) { g->head_offset = g->embed_offset; g->head_bytes = g->embed_bytes; g->head_rows = g->embed_rows; }
-	else if ( SparkNamedPackTensorRange(pack, tag, "head", "bf16", &g->head_offset, &g->head_bytes, &g->head_rows) != SPARK_STATUS_OK )
+	else if ( SparkNamedPackTensorRange(pack,
+	    (SparkNamedPackKey){tag, "head", "bf16"},
+	    (SparkNamedPackRange){&g->head_offset, &g->head_bytes, &g->head_rows}) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -471,7 +481,7 @@ static inline uint32_t CudaStageKvLayersC(const CudaStageKvViewDesc *descs, uint
 	return layers;
 }
 
-static inline uint64_t CudaStageKvPageBytesC(const CudaStageKvViewDesc *descs, uint32_t count, uint32_t pool)
+static inline uint64_t CudaPageBytesC(const CudaStageKvViewDesc *descs, uint32_t count, uint32_t pool)
 {
 	for ( uint32_t i = 0u; i < count; ++i ) if ( descs[i].pool == pool ) return descs[i].page_bytes;
 	return 0u;
@@ -480,16 +490,16 @@ static inline uint64_t CudaStageKvPageBytesC(const CudaStageKvViewDesc *descs, u
 static inline void CudaStageKvGeometryC(const CudaStageKvViewDesc *descs, uint32_t count, SparkStageRunnerModelGeometry *g)
 {
 	g->kv_layer_count = CudaStageKvLayersC(descs, count, 0u);
-	g->kv_layer_page_bytes = CudaStageKvPageBytesC(descs, count, 0u);
+	g->kv_layer_page_bytes = CudaPageBytesC(descs, count, 0u);
 	g->kv_second_layer_count = CudaStageKvLayersC(descs, count, 1u);
-	g->kv_second_layer_page_bytes = CudaStageKvPageBytesC(descs, count, 1u);
+	g->kv_second_layer_page_bytes = CudaPageBytesC(descs, count, 1u);
 }
 
 static inline SparkStatus CudaStageKvAttachC(const char *tag, const CudaStageKvViewDesc *descs, uint32_t count, void *model, const SparkStageRunnerKv *kv)
 {
 	CudaStageState *state = (CudaStageState *)model;
 	const uint32_t l0 = CudaStageKvLayersC(descs, count, 0u), l1 = CudaStageKvLayersC(descs, count, 1u);
-	const uint64_t p0 = CudaStageKvPageBytesC(descs, count, 0u), p1 = CudaStageKvPageBytesC(descs, count, 1u);
+	const uint64_t p0 = CudaPageBytesC(descs, count, 0u), p1 = CudaPageBytesC(descs, count, 1u);
 	if ( !kv || kv->layer_count != l0 || kv->layer_page_bytes != p0 || kv->sequence_count > state->slots ||
 		(l1 != 0u && (!kv->second_pool || kv->second_layer_count != l1 || kv->second_layer_page_bytes != p1)) )
 	{
@@ -508,7 +518,7 @@ static inline SparkStatus CudaStageKvAttachC(const char *tag, const CudaStageKvV
 		SparkKvShard shard = kv->context_shard;
 		if ( d->shard_of != 0 && d->shard_of(model, kv, &shard) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		for ( uint32_t l = 0u; l < d->layers; ++l )
-			if ( LmKvShardViewInitC(&views[d->first + l], d->page_slots, 1u, pool + (uint64_t)l * stride + d->offset,
+			if ( ShardViewInitC(&views[d->first + l], d->page_slots, 1u, pool + (uint64_t)l * stride + d->offset,
 				kv->page_table, kv->page_table_stride, kv->sequence_count, kv->pool_page_count, state->kv_error, shard) != 0 )
 				SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
@@ -557,7 +567,7 @@ static inline SparkStatus SparkGpuStageSize(const SparkGpuStageSpec *spec, void 
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus CudaStageAllocKvErrorN(LmKvAccessError **host, LmKvAccessError **device, uint32_t count)
+static inline SparkStatus CudaKvErrorN(LmKvAccessError **host, LmKvAccessError **device, uint32_t count)
 {
 	const uint64_t bytes = (uint64_t)(count != 0u ? count : 1u) * sizeof(LmKvAccessError);
 	if ( SparkGpuHostAlloc((void **)host, (size_t)bytes, SPARK_GPU_HOST_ALLOC_MAPPED | SPARK_GPU_HOST_ALLOC_PORTABLE) != SPARK_GPU_SUCCESS )
@@ -572,13 +582,13 @@ static inline SparkStatus CudaStageAllocKvErrorN(LmKvAccessError **host, LmKvAcc
 	return SPARK_STATUS_OK;
 }
 
-static inline void CudaStageFreeKvErrorN(LmKvAccessError **host, LmKvAccessError **device)
+static inline void FreeKvErrorN(LmKvAccessError **host, LmKvAccessError **device)
 {
 	if ( *host != 0 ) (void)SparkGpuFreeHost(*host);
 	*host = 0; *device = 0;
 }
 
-static inline SparkStatus CudaStageCheckKvErrorN(const char *tag, const LmKvAccessError *host, uint32_t count)
+static inline SparkStatus CheckKvErrorN(const char *tag, const LmKvAccessError *host, uint32_t count)
 {
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( !host ) return SPARK_STATUS_OK;
@@ -599,7 +609,7 @@ static inline SparkStatus SparkGpuStageCheckErrors(void *model)
 	const CudaStageState *state = (const CudaStageState *)model;
 	if ( !state ) return SPARK_STATUS_OK;
 	const char *tag = state->kv_error_tag != 0 ? state->kv_error_tag : (state->spec != 0 ? state->spec->tag : "sparkpipe_gpu_stage");
-	return CudaStageCheckKvErrorN(tag, state->kv_error_host, 1u);
+	return CheckKvErrorN(tag, state->kv_error_host, 1u);
 }
 
 static inline SparkStatus SparkGpuStageAllocate(const SparkGpuStageSpec *spec, void *model)
@@ -615,7 +625,7 @@ static inline SparkStatus SparkGpuStageAllocate(const SparkGpuStageSpec *spec, v
 	if ( SparkGpuMemset(state->arena, 0, state->arena_bytes) != SPARK_GPU_SUCCESS || spec->plan(model, (uint8_t *)state->arena, 0u) != state->arena_bytes )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	state->kv_error_tag = spec->tag;
-	if ( CudaStageAllocKvErrorN(&state->kv_error_host, &state->kv_error, 1u) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( CudaKvErrorN(&state->kv_error_host, &state->kv_error, 1u) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( spec->has_lanes != 0u )
 	{
 		if ( SparkGpuMalloc(&state->lane_arena, state->lane_bytes) != SPARK_GPU_SUCCESS )
@@ -651,7 +661,7 @@ static inline SparkStatus SparkGpuStageOpen(const SparkGpuStageSpec *spec, const
 		CudaStagePackStateC *ps = (CudaStagePackStateC *)state; uint32_t alignment = 0u;
 		if ( (status = SparkNamedPackOpen(conf->rank_pack_path, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, spec->pack_alignment, &ps->pack)) != SPARK_STATUS_OK ) return status;
 		ps->pack_open = 1u; g->pack_bytes = ps->pack.file_bytes;
-		if ( SparkNamedPackFormatU32(&ps->pack, "alignment", &alignment) == SPARK_STATUS_OK && alignment != spec->pack_alignment ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+		if ( NamedNamedFormatU(&ps->pack, "alignment", &alignment) == SPARK_STATUS_OK && alignment != spec->pack_alignment ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	status = spec->config != 0 ? spec->config(state, conf) : SPARK_STATUS_OK;
 	if ( status == SPARK_STATUS_OK ) status = SparkGpuStageSize(spec, state);
@@ -710,7 +720,7 @@ static inline void SparkGpuStageClose(void *model)
 	if ( !state ) return;
 	const SparkGpuStageSpec *spec = state->spec;
 	if ( spec != 0 && spec->release != 0 ) spec->release(model);
-	CudaStageFreeKvErrorN(&state->kv_error_host, &state->kv_error);
+	FreeKvErrorN(&state->kv_error_host, &state->kv_error);
 	if ( state->arena != 0 ) (void)SparkGpuFree(state->arena);
 	if ( state->lane_arena != 0 ) (void)SparkGpuFree(state->lane_arena);
 	for ( uint32_t lane = 0u; lane < SPARK_STAGE_RUNNER_LANES; ++lane ) free(state->lane_states[lane]);

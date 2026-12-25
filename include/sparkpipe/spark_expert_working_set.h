@@ -39,12 +39,12 @@ SparkStatus SparkExpertWorkingSetCreate(
 void SparkExpertWorkingSetDestroy(SparkExpertWorkingSet *set);
 uint32_t SparkExpertWorkingSetCovered(const SparkExpertWorkingSet *set,uint32_t layer,uint32_t expert);
 SparkStatus SparkExpertWorkingSetAdd(SparkExpertWorkingSet *set,const uint32_t *keys,uint32_t count);
-SparkStatus SparkExpertWorkingSetCheckAnchors(
+SparkStatus SparkExpertWorkingCheckAnchors(
     const SparkExpertWorkingSet *set,uint32_t first_layer,uint32_t layer_count,uint32_t *missing_layer);
 SparkStatus SparkExpertWorkingSetHarvest(
     SparkExpertWorkingSet *set,const volatile uint32_t *miss,uint32_t ring_capacity,uint32_t *keys,
         uint32_t key_capacity,SparkExpertMissHarvest *harvest);
-uint64_t SparkExpertWorkingSetCoverBytes(const SparkExpertWorkingSet *set);
+uint64_t SparkExpertWorkingCoverBytes(const SparkExpertWorkingSet *set);
 
 #ifdef __cplusplus
 }

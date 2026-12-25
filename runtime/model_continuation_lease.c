@@ -9,7 +9,7 @@ void SparkModelContinuationLeaseInvalidate(SparkModelContinuationLease *lease)
 		memset(lease,0,sizeof(*lease));
 }
 
-uint32_t SparkModelContinuationLeaseIsActive(const SparkModelContinuationLease *lease)
+uint32_t SparkContinuationLeaseIsActive(const SparkModelContinuationLease *lease)
 {
 	return(lease != 0 && lease->lease_client_generation != 0u ? 1u : 0u);
 }
@@ -26,7 +26,7 @@ SparkStatus SparkModelContinuationLeaseEstablish(SparkModelContinuationLease *le
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelContinuationLeaseDecodePosition(uint64_t context_token_count,
+SparkStatus SparkContinuationLeaseDecodePosition(uint64_t context_token_count,
 	uint32_t tokens_per_sequence, uint64_t *next_sequence_position)
 {
 	uint64_t advance;
@@ -38,7 +38,7 @@ SparkStatus SparkModelContinuationLeaseDecodePosition(uint64_t context_token_cou
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelContinuationLeaseVerifyPosition(uint64_t sequence_position,
+SparkStatus SparkContinuationLeaseVerifyPosition(uint64_t sequence_position,
 	uint32_t kept_token_count, uint64_t *next_sequence_position)
 {
 	if ( kept_token_count == 0u || next_sequence_position == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);

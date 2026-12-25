@@ -281,7 +281,7 @@ static void TestPause(SparkModelBatchEngine *engine)
 	SparkModelResidentClientPollDescriptor descriptors[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
 	struct pollfd fds[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
 	uint32_t count = 0u,index;
-	if ( SparkModelBatchEngineGetPollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) != SPARK_STATUS_OK )
+	if ( BatchEnginePollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) != SPARK_STATUS_OK )
 		count = 0u;
 	for (index=0u; index<count; index++)
 	{
@@ -344,14 +344,14 @@ static void TestScenarioSubmissionFloor(const SparkModelResidentDeployment *depl
 	TestSubmit(engine,3u,902u,2u);
 	TestDriveUntilTerminal(engine,&state,3u,400u);
 	lowest = MockResidentClientTakeLowestSubmissionId();
-	CHECK(state.completed_events[3] == 1u && lowest > 5000000u && lowest != UINT64_MAX && SparkModelBatchEnginePeekSubmissionId(engine) > 5000000u,
+	CHECK(state.completed_events[3] == 1u && lowest > 5000000u && lowest != UINT64_MAX && BatchPeekSubmissionId(engine) > 5000000u,
 		"submission floor: lower floors never pull the numbering back");
 	MockResidentClientSetSubmissionFloor(0u,9000000u);
-	SparkModelBatchEngineSeedSubmissionId(engine,1000000u);
-	CHECK(SparkModelBatchEnginePeekSubmissionId(engine) == 9000000u,
+	BatchSeedSubmissionId(engine,1000000u);
+	CHECK(BatchPeekSubmissionId(engine) == 9000000u,
 		"submission floor: seeding the numbering below a rank's floor lands on the floor, so the caller's log names the id that will be used");
-	SparkModelBatchEngineSeedSubmissionId(engine,9500000u);
-	CHECK(SparkModelBatchEnginePeekSubmissionId(engine) == 9500000u,"submission floor: a seed above every floor is taken as given");
+	BatchSeedSubmissionId(engine,9500000u);
+	CHECK(BatchPeekSubmissionId(engine) == 9500000u,"submission floor: a seed above every floor is taken as given");
 	SparkModelBatchEngineDestroy(engine);
 }
 
@@ -372,7 +372,7 @@ static void TestScenarioHappyPath(const SparkModelResidentDeployment *deployment
 		"happy: the request produced tokens through the full stack");
 	CHECK( state.completed_events[1] == 1u && state.error_events[1] == 0u,
 		"happy: the request completed cleanly");
-	CHECK( SparkModelBatchEngineFreeSlotTokenWords(engine) == 0u,
+	CHECK( BatchSlotTokenWords(engine) == 0u,
 		"happy: a finished request leaves no prompt or generated tokens and no lookup chain in its slot");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -428,7 +428,7 @@ static void TestScenarioRankDiesMidDecode(const SparkModelResidentDeployment *de
 		"disconnect: emitted tokens are never replayed");
 	{
 		SparkModelBatchEngineView view;
-		CHECK( SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK &&
+		CHECK( BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK &&
 			view.inflight_submission_count == 0u &&
 			view.pipeline.active_transaction_count == 0u,
 			"disconnect: old submissions and transactions retire before reuse");
@@ -499,34 +499,34 @@ static void TestCacheState(SparkModelBatchEngine *engine,const uint32_t *prompt,
 	uint32_t rank,asked = 0u;
 	for (rank=0u; rank<TEST_RANKS; rank++)
 		MockResidentClientSetCacheProbe(rank,rank == 1u ? &parked : &whole,0u);
-	CHECK(SparkModelBatchEngineCacheStateBegin(engine,unknown,8u,0,&found) == SPARK_STATUS_OK && found.matched_token_count == 0u && found.rank_count == 0u &&
+	CHECK(BatchCacheStateBegin(engine,unknown,8u,0,&found) == SPARK_STATUS_OK && found.matched_token_count == 0u && found.rank_count == 0u &&
 		found.prompt_token_count == 8u,"cache state: a prompt the index does not know is answered at once, with nothing matched and no rank asked");
-	CHECK(SparkModelBatchEngineCacheStateBegin(engine,prompt,8u,0,&found) == SPARK_STATUS_PENDING && found.matched_token_count == 4u && found.resume_token_count == 4u &&
+	CHECK(BatchCacheStateBegin(engine,prompt,8u,0,&found) == SPARK_STATUS_PENDING && found.matched_token_count == 4u && found.resume_token_count == 4u &&
 		found.probed_token_count == 4u && found.rank_count == TEST_RANKS && memcmp(&found.identity,identity,sizeof(found.identity)) == 0,
 		"cache state: a known prompt reports the index's match and resume point and asks every rank about that prefix by its identity");
 	for (rank=0u; rank<TEST_RANKS; rank++)
 		asked += MockResidentClientCalls(rank,MOCK_CALL_CACHE_PROBE);
 	CHECK(asked == TEST_RANKS,"cache state: each rank is asked once");
-	CHECK(SparkModelBatchEngineCacheStateBegin(engine,prompt,8u,0,&found) == SPARK_STATUS_BUSY,"cache state: a second question waits for the first");
-	CHECK(SparkModelBatchEngineCacheStatePoll(engine,&found) == SPARK_STATUS_OK && found.reported_rank_count == TEST_RANKS && found.held_token_count == 4u &&
+	CHECK(BatchCacheStateBegin(engine,prompt,8u,0,&found) == SPARK_STATUS_BUSY,"cache state: a second question waits for the first");
+	CHECK(BatchCacheStatePoll(engine,&found) == SPARK_STATUS_OK && found.reported_rank_count == TEST_RANKS && found.held_token_count == 4u &&
 		found.resident_token_count == 0u && found.saved_token_count == 4u && found.state_token_count == 0u && found.read_token_count == 0u &&
 		found.failed_rank_count == 0u,
 		"cache state: the answer is the least any rank holds, has resident, has saved, can resume from and has had read");
 	MockResidentClientSetCacheProbeStatus(0u,SPARK_STATUS_UNSUPPORTED);
-	CHECK(SparkModelBatchEngineCacheStateBegin(engine,0,4u,identity,&found) == SPARK_STATUS_PENDING &&
-		SparkModelBatchEngineCacheStatePoll(engine,&found) == SPARK_STATUS_OK && found.reported_rank_count == TEST_RANKS && found.failed_rank_count == 1u &&
+	CHECK(BatchCacheStateBegin(engine,0,4u,identity,&found) == SPARK_STATUS_PENDING &&
+		BatchCacheStatePoll(engine,&found) == SPARK_STATUS_OK && found.reported_rank_count == TEST_RANKS && found.failed_rank_count == 1u &&
 		found.held_token_count == 0u && found.saved_token_count == 0u,
 		"cache state: a rank that could not answer is counted as failed, and what it cannot vouch for reads as nothing");
 	MockResidentClientSetCacheProbeStatus(0u,SPARK_STATUS_OK);
 	MockResidentClientSetCacheProbe(2u,&whole,1u);
-	CHECK(SparkModelBatchEngineCacheStateBegin(engine,0,4u,identity,&found) == SPARK_STATUS_PENDING && found.prompt_token_count == 0u && found.probed_token_count == 4u,
+	CHECK(BatchCacheStateBegin(engine,0,4u,identity,&found) == SPARK_STATUS_PENDING && found.prompt_token_count == 0u && found.probed_token_count == 4u,
 		"cache state: a prefix can be asked about by its identity alone");
-	CHECK(SparkModelBatchEngineCacheStatePoll(engine,&found) == SPARK_STATUS_PENDING && found.reported_rank_count == TEST_RANKS - 1u,
+	CHECK(BatchCacheStatePoll(engine,&found) == SPARK_STATUS_PENDING && found.reported_rank_count == TEST_RANKS - 1u,
 		"cache state: a rank that has not answered leaves the state pending, with the ranks that did counted");
-	SparkModelBatchEngineCacheStateEnd(engine);
-	CHECK(SparkModelBatchEngineCacheStatePoll(engine,&found) == SPARK_STATUS_NOT_FOUND,"cache state: an ended question is forgotten");
-	CHECK(SparkModelBatchEngineCacheStateBegin(engine,0,0u,identity,&found) == SPARK_STATUS_INVALID_ARGUMENT &&
-		SparkModelBatchEngineCacheStateBegin(engine,prompt,8u,identity,&found) == SPARK_STATUS_INVALID_ARGUMENT,"cache state: a question names token ids or an identity, not both");
+	BatchCacheStateEnd(engine);
+	CHECK(BatchCacheStatePoll(engine,&found) == SPARK_STATUS_NOT_FOUND,"cache state: an ended question is forgotten");
+	CHECK(BatchCacheStateBegin(engine,0,0u,identity,&found) == SPARK_STATUS_INVALID_ARGUMENT &&
+		BatchCacheStateBegin(engine,prompt,8u,identity,&found) == SPARK_STATUS_INVALID_ARGUMENT,"cache state: a question names token ids or an identity, not both");
 }
 
 static void TestScenarioWaitBehindBackgroundWave(const SparkModelResidentDeployment *deployment,const char *runtime_root)
@@ -633,7 +633,7 @@ static void TestScenarioPrefixIndexSurvivesRestart(const SparkModelResidentDeplo
 	TestKeepPrefixIndex = 0u;
 	if ( engine == 0 )
 		return;
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.prefix_index_loaded_record_count == 1u && view.prefix_index_refused_count == 0u,"index restart: the second engine loads one record");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.prefix_index_loaded_record_count == 1u && view.prefix_index_refused_count == 0u,"index restart: the second engine loads one record");
 	MockResidentClientSetAutoTokens(1u);
 	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
 	TestSubmitPrompt(engine,2u,501u,1u,prompt,8u);
@@ -689,11 +689,11 @@ static void TestScenarioPeerPrefixIndex(const SparkModelResidentDeployment *depl
 	TestPeerPrefixIndex = 0;
 	if ( engine == 0 )
 		return;
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.prefix_index_loaded_record_count == 0u,"peer index: the engine's own index is empty");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.prefix_index_loaded_record_count == 0u,"peer index: the engine's own index is empty");
 	MockResidentClientSetAutoTokens(1u);
 	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
 	TestSubmitPrompt(engine,2u,601u,1u,prompt,8u);
-	CHECK(TestWaitLane(engine,2u,4u,&imported) != 0u && SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK &&
+	CHECK(TestWaitLane(engine,2u,4u,&imported) != 0u && BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK &&
 		view.peer_prefix_imported_record_count == 1u && view.peer_prefix_import_count == 1u,"peer index: the engine imports the peer's committed block before it schedules the prompt");
 	CHECK(imported.cache_prefix_token_count == 4u &&
 		(imported.flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX) != 0u &&
@@ -762,7 +762,7 @@ static void TestScenarioPrefixIndexRefusesCorruptFile(const SparkModelResidentDe
 	TestKeepPrefixIndex = 0u;
 	if ( engine == 0 )
 		return;
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.prefix_index_refused_count == 1u && view.prefix_index_loaded_record_count == 0u,"index corrupt: the digest mismatch refuses the file");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.prefix_index_refused_count == 1u && view.prefix_index_loaded_record_count == 0u,"index corrupt: the digest mismatch refuses the file");
 	MockResidentClientSetAutoTokens(1u);
 	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
 	TestSubmit(engine,2u,501u,1u);
@@ -785,7 +785,7 @@ static void TestScenarioStatusReport(const SparkModelResidentDeployment *deploym
 		return;
 	(void)SparkModelBatchEngineProgress(engine,1u);
 	CHECK(MockResidentClientCalls(TEST_RANKS - 1u,MOCK_CALL_STATUS_REQUEST) == 0u,"status: no status request before the first interval");
-	CHECK(SparkModelBatchEngineNextProgressNs(engine) == 0u,"status: polling adds no wake-up deadline");
+	CHECK(BatchNextProgressNs(engine) == 0u,"status: polling adds no wake-up deadline");
 	for (step=0u; step<120u && MockResidentClientCalls(TEST_RANKS - 1u,MOCK_CALL_STATUS_REQUEST) == 0u; step++)
 	{
 		struct timespec delay = {0,10000000};
@@ -799,10 +799,10 @@ static void TestScenarioStatusReport(const SparkModelResidentDeployment *deploym
 	snapshot.kv_store.attached = 1u;
 	snapshot.kv_store.restore_count = 7u;
 	MockResidentClientDeliverStatus(TEST_RANKS - 1u,&snapshot);
-	CHECK(SparkModelBatchEngineGetRankStatus(engine,TEST_RANKS - 1u,&report) == SPARK_STATUS_OK && report.generation == 1u &&
+	CHECK(BatchEngineRankStatus(engine,TEST_RANKS - 1u,&report) == SPARK_STATUS_OK && report.generation == 1u &&
 		report.adapter_snapshot.kv_store.attached == 1u && report.adapter_snapshot.kv_store.restore_count == 7u,"status: the engine returns the delivered report");
-	CHECK(SparkModelBatchEngineGetRankStatus(engine,0u,&report) == SPARK_STATUS_OK && report.generation == 0u,"status: a rank with no report reads generation zero");
-	CHECK(SparkModelBatchEngineGetRankStatus(engine,TEST_RANKS,&report) == SPARK_STATUS_NOT_FOUND,"status: an unknown rank is not found");
+	CHECK(BatchEngineRankStatus(engine,0u,&report) == SPARK_STATUS_OK && report.generation == 0u,"status: a rank with no report reads generation zero");
+	CHECK(BatchEngineRankStatus(engine,TEST_RANKS,&report) == SPARK_STATUS_NOT_FOUND,"status: an unknown rank is not found");
 	SparkModelBatchEngineDestroy(engine);
 }
 
@@ -1367,7 +1367,7 @@ static void TestScenarioCancelBetweenWavesFreesSequence(const SparkModelResident
 		"cancel between waves: the victim's next prefill wave never runs; the engine cancels it at the wave boundary with no tokens");
 	CHECK(waiting_steps <= 3u,"cancel between waves: the waiting request starts its prefill on the freed sequence within the wave end, one release and one dispatch");
 	TestDriveUntilTerminal(engine,&state,5u,4000u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.cancelled_request_count == 1u && view.completed_request_count == 4u,"cancel between waves: the others complete");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.cancelled_request_count == 1u && view.completed_request_count == 4u,"cancel between waves: the others complete");
 	SparkModelBatchEngineDestroy(engine);
 }
 
@@ -1745,12 +1745,12 @@ static void TestScenarioAdapterContextLimit(const SparkModelResidentDeployment *
 	if ( engine == 0 )
 		return;
 	TestDrive(engine,3u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.context_limit == 40u,"context limit: the engine takes the smallest adapter limit across ranks");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.context_limit == 40u,"context limit: the engine takes the smallest adapter limit across ranks");
 	CHECK(TestSubmitPromptStatus(engine,1u,951u,39u,prompt,2u) == SPARK_STATUS_CAPACITY_EXCEEDED,"context limit: a request past the smallest adapter limit is refused at admission");
 	CHECK(TestSubmitPromptStatus(engine,2u,952u,38u,prompt,2u) == SPARK_STATUS_OK,"context limit: a request that fits the smallest adapter limit is admitted");
 	MockResidentClientSetMaxSequencePositions(TEST_RANKS - 1u,0u);
 	TestDrive(engine,3u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.context_limit == 64u,"context limit: the limit follows the ranks' current adapters");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.context_limit == 64u,"context limit: the limit follows the ranks' current adapters");
 	SparkModelBatchEngineDestroy(engine);
 }
 
@@ -1827,7 +1827,7 @@ static void TestScenarioLogprobs(const SparkModelResidentDeployment *deployment,
 	CHECK(SparkModelBatchEngineSubmit(engine,&request,&handle) == SPARK_STATUS_OK,"logprobs: a second logprob request is admitted");
 	TestDriveUntilTerminal(engine,&state,3u,400u);
 	CHECK(state.error_events[3] == 1u && state.token_events[3] == 0u,"logprobs: entries that do not lead with the emitted token fail the request");
-	CHECK(SparkModelBatchEngineReopenAdmission(engine) == SPARK_STATUS_VALIDATION_FAILED,"latch: a protocol failure stays latched while the rank session is unchanged");
+	CHECK(BatchEngineReopenAdmission(engine) == SPARK_STATUS_VALIDATION_FAILED,"latch: a protocol failure stays latched while the rank session is unchanged");
 	request.request_id = 4u;
 	request.sequence_id = 904u;
 	CHECK(SparkModelBatchEngineSubmit(engine,&request,&handle) != SPARK_STATUS_OK,"latch: a latched engine admits nothing");
@@ -1835,7 +1835,7 @@ static void TestScenarioLogprobs(const SparkModelResidentDeployment *deployment,
 	TestDrive(engine,5u);
 	MockResidentClientRevive(1u);
 	TestDrive(engine,50u);
-	CHECK(SparkModelBatchEngineReopenAdmission(engine) == SPARK_STATUS_OK,"latch: a new rank session clears the latched failure");
+	CHECK(BatchEngineReopenAdmission(engine) == SPARK_STATUS_OK,"latch: a new rank session clears the latched failure");
 	SparkModelBatchEngineDestroy(engine);
 }
 
@@ -1890,19 +1890,19 @@ static void TestScenarioMeasurements(const SparkModelResidentDeployment *deploym
 	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
 	TestSubmitPrompt(engine,1u,800u,1u,prompt,4u);
 	TestDriveUntilTerminal(engine,&state,1u,400u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.prefix_miss_count == 1u && view.prefix_hit_count == 0u && view.first_token_count == 1u,"measure: a cold prompt counts one miss and one first token");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.prefix_miss_count == 1u && view.prefix_hit_count == 0u && view.first_token_count == 1u,"measure: a cold prompt counts one miss and one first token");
 	CHECK(view.ttft_ns_total != 0u && view.ttft_ns_total == view.ttft_ns_maximum && view.queue_ns_total + view.prefill_ns_total == view.ttft_ns_total,"measure: queue and prefill split the first-token latency");
 	CHECK(state.first_dispatch_ns[1] >= state.accepted_ns[1] && state.first_token_ns[1] >= state.first_dispatch_ns[1] && state.accepted_ns[1] != 0u,"measure: the token event carries the request's first dispatch time");
 	TestSubmitPrompt(engine,2u,801u,1u,prompt,8u);
 	TestDriveUntilTerminal(engine,&state,2u,400u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.prefix_hit_count == 1u && view.prefix_hit_token_count == 4u && view.prefix_miss_count == 1u && view.first_token_count == 2u,"measure: a shared prefix counts one hit with its cached tokens");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.prefix_hit_count == 1u && view.prefix_hit_token_count == 4u && view.prefix_miss_count == 1u && view.first_token_count == 2u,"measure: a shared prefix counts one hit with its cached tokens");
 	CHECK(view.rejected_lane_count == 0u && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 0u,"measure: an unrejected run counts no rejections");
 	MockResidentClientScriptSubmitStatus(1u,SPARK_STATUS_BUSY);
 	TestSubmitPrompt(engine,3u,802u,1u,prompt,3u);
 	TestDrive(engine,20u);
 	MockResidentClientScriptSubmitStatus(1u,SPARK_STATUS_OK);
 	TestDriveUntilTerminal(engine,&state,3u,400u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] != 0u && view.rejected_lane_count == view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] && view.stale_prefix_recompute_count == 0u,"measure: a BUSY rank counts its rejected waves by status");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] != 0u && view.rejected_lane_count == view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] && view.stale_prefix_recompute_count == 0u,"measure: a BUSY rank counts its rejected waves by status");
 	CHECK(state.completed_events[3] == 1u && view.prefix_miss_count == 2u && view.first_token_count == 3u,"measure: retried waves count the prefix outcome once");
 	CHECK(state.first_dispatch_ns[3] >= state.accepted_ns[3] + UINT64_C(10000000),"measure: BUSY retry time before admission is booked as queue, not prefill");
 	MockResidentClientScriptSubmitStatus(1u,SPARK_STATUS_EVICT_DENIED);
@@ -1910,7 +1910,7 @@ static void TestScenarioMeasurements(const SparkModelResidentDeployment *deploym
 	TestDrive(engine,20u);
 	MockResidentClientScriptSubmitStatus(1u,SPARK_STATUS_OK);
 	TestDriveUntilTerminal(engine,&state,4u,400u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_EVICT_DENIED] != 0u &&
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_EVICT_DENIED] != 0u &&
 		state.completed_events[4] == 1u,"measure: a wave a rank's weightd could not make room for is retried like BUSY and completes");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -1951,7 +1951,7 @@ static void TestScenarioStalePrefixRecomputes(const SparkModelResidentDeployment
 	TestDriveUntilTerminal(engine,&state,4u,800u);
 	CHECK(state.completed_events[2] == 1u && state.completed_events[3] == 1u && state.completed_events[4] == 1u && state.error_events[2] + state.error_events[3] + state.error_events[4] == 0u,"stale: a stale prefix hint fails no lane of its wave");
 	CHECK(state.token_events[2] == 1u && state.token_events[3] == 1u && state.token_events[4] == 1u,"stale: every lane of the rejected wave emits its token exactly once");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_NOT_FOUND] == 1u && view.rejected_lane_count == 3u && view.stale_prefix_recompute_count == 1u,"stale: one rejected wave of three lanes recomputes one prefix");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_NOT_FOUND] == 1u && view.rejected_lane_count == 3u && view.stale_prefix_recompute_count == 1u,"stale: one rejected wave of three lanes recomputes one prefix");
 	CHECK(state.stale_recomputes[2] == 1u && state.stale_recomputes[3] == 0u && state.stale_recomputes[4] == 0u && state.cached_tokens[2] == 0u,"stale: only the prefix lane is reset and reports no cached tokens");
 	CHECK(TestFindLane(2u,4u,4u,&stale) != 0u && (stale.flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX) != 0u,"stale: the rejected lane carried the cached prefix");
 	{
@@ -1966,7 +1966,7 @@ static void TestScenarioStalePrefixRecomputes(const SparkModelResidentDeployment
 	MockResidentClientScriptPrefixResult(1u,SPARK_STATUS_BUSY,1u);
 	TestSubmitPrompt(engine,6u,905u,1u,prompt,8u);
 	TestDriveUntilTerminal(engine,&state,6u,400u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 1u && view.stale_prefix_recompute_count == 1u,"stale: BUSY keeps its backoff retry and recomputes nothing");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 1u && view.stale_prefix_recompute_count == 1u,"stale: BUSY keeps its backoff retry and recomputes nothing");
 	CHECK(state.completed_events[6] == 1u && state.cached_tokens[6] == 4u && state.stale_recomputes[6] == 0u,"stale: a BUSY-rejected hit still completes from its prefix");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -1997,7 +1997,7 @@ static void TestScenarioStalePrefixIsolatesLanes(const SparkModelResidentDeploym
 	CHECK(state.completed_events[3] == 1u && state.completed_events[4] == 1u && state.completed_events[5] == 1u && state.error_events[3] + state.error_events[4] + state.error_events[5] == 0u,"stale isolate: every lane of a wave with two prefix lanes completes");
 	CHECK(state.stale_recomputes[3] == 1u && state.cached_tokens[3] == 0u,"stale isolate: the stale prefix lane alone is recomputed");
 	CHECK(state.stale_recomputes[4] == 0u && state.cached_tokens[4] == 4u && TestFindLane(4u,4u,4u,&lane) != 0u,"stale isolate: the valid prefix lane keeps its prefix");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 1u && view.stale_prefix_isolation_count == 1u && view.rejected_submission_count_by_status[SPARK_STATUS_NOT_FOUND] == 2u,"stale isolate: one isolation, then one single-lane NOT_FOUND tombstones exactly one prefix");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 1u && view.stale_prefix_isolation_count == 1u && view.rejected_submission_count_by_status[SPARK_STATUS_NOT_FOUND] == 2u,"stale isolate: one isolation, then one single-lane NOT_FOUND tombstones exactly one prefix");
 	CHECK(view.prefix_hit_count == 1u && view.prefix_miss_count == 4u,"stale isolate: hits count only admitted prefix waves");
 	TestSubmitPrompt(engine,6u,925u,1u,prompt_b,8u);
 	TestDriveUntilTerminal(engine,&state,6u,400u);
@@ -2161,7 +2161,7 @@ static void TestScenarioVerificationFailureIsFatal(const SparkModelResidentDeplo
 	TestSubmitPrompt(engine,2u,931u,1u,prompt,8u);
 	TestDriveUntilTerminal(engine,&state,2u,400u);
 	MockResidentClientScriptPrefixResult(1u,SPARK_STATUS_OK,0u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 0u && view.rejected_submission_count_by_status[SPARK_STATUS_VALIDATION_FAILED] == 1u,"validation: VALIDATION_FAILED is never treated as a stale prefix");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 0u && view.rejected_submission_count_by_status[SPARK_STATUS_VALIDATION_FAILED] == 1u,"validation: VALIDATION_FAILED is never treated as a stale prefix");
 	CHECK(state.error_events[2] == 1u && state.completed_events[2] == 0u && state.stale_recomputes[2] == 0u,"validation: the request fails loudly instead of recomputing");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2186,7 +2186,7 @@ static void TestScenarioStalePrefixTerminates(const SparkModelResidentDeployment
 	TestDriveUntilTerminal(engine,&state,2u,800u);
 	MockResidentClientScriptPrefixResult(1u,SPARK_STATUS_OK,0u);
 	CHECK(state.completed_events[2] == 1u && state.error_events[2] == 0u && state.token_events[2] == 1u,"stale chain: a request whose every cached block is stale still completes once");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 3u && state.stale_recomputes[2] == 3u && view.rejected_submission_count_by_status[SPARK_STATUS_NOT_FOUND] == 3u,"stale chain: recomputes stop within the prompt's block count");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 3u && state.stale_recomputes[2] == 3u && view.rejected_submission_count_by_status[SPARK_STATUS_NOT_FOUND] == 3u,"stale chain: recomputes stop within the prompt's block count");
 	CHECK(TestFindLane(2u,12u,12u,&lane) != 0u && TestFindLane(2u,8u,8u,&lane) != 0u && TestFindLane(2u,4u,4u,&lane) != 0u && TestFindLane(2u,0u,0u,&lane) != 0u,"stale chain: each retry drops exactly the deepest stale block");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2212,7 +2212,7 @@ static void TestScenarioRankReturnsDuringProgress(const SparkModelResidentDeploy
 	TestDriveUntilTerminal(engine,&state,1u,2000u);
 	CHECK( state.completed_events[1] == 1u && state.error_events[1] == 0u,
 		"session: a rank that returns during the engine's own pipeline progress starts a new session before anything is dispatched, and the request completes");
-	CHECK( SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_OK,
+	CHECK( BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_OK,
 		"session: the engine is not failed after the rank returned");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2305,7 +2305,7 @@ static void TestScenarioPendingRestoreRetries(const SparkModelResidentDeployment
 		elapsed_ns = (uint64_t)(now.tv_sec - start.tv_sec) * UINT64_C(1000000000) + (uint64_t)now.tv_nsec - (uint64_t)start.tv_nsec;
 	}
 	CHECK(state.completed_events[1] == 1u && state.error_events[1] == 0u,"pending restore: a rank answering PENDING while it restores is retried and the request completes");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_PENDING] == 1u,"pending restore: the PENDING answer is counted once");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_PENDING] == 1u,"pending restore: the PENDING answer is counted once");
 	CHECK(state.restore_wait_ns[1] >= UINT64_C(1000000) && state.background_wait_ns[1] == 0u,
 		"pending restore: the time from the refused wave to the admitted one is the request's restore wait");
 	SparkModelBatchEngineDestroy(engine);
@@ -2337,7 +2337,7 @@ static void TestScenarioRankBusyBackpressure(const SparkModelResidentDeployment 
 	TestDriveUntilTerminal(engine,&state,1u,400u);
 	{
 		SparkModelBatchEngineView view;
-		if ( SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK )
+		if ( BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK )
 			fprintf(stderr,"DBG busy-end live=%u tokens=%u terminals=%u active_txn=%u submitted=%llu completed=%llu admitted=%llu rejected=%llu\n",
 				(unsigned)view.live_request_count,(unsigned)state.token_events[1],
 				(unsigned)state.total_terminals,
@@ -2403,7 +2403,7 @@ static void TestScenarioInflightExpiryHoldsSlot(const SparkModelResidentDeployme
 		elapsed_ns = (uint64_t)(now.tv_sec - start.tv_sec) * UINT64_C(1000000000) + (uint64_t)now.tv_nsec - (uint64_t)start.tv_nsec;
 	}
 	CHECK(state.error_events[1] == 1u,"inflight expiry: the client is failed once the in-flight budget passes");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 1u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 1u,
 		"inflight expiry: the request slot stays held while its submission is still in flight");
 	CHECK(TestSubmitPromptStatus(engine,2u,531u,2u,prompt,4u) == SPARK_STATUS_BUSY,
 		"inflight expiry: a new request cannot take the only slot while it is held");
@@ -2413,7 +2413,7 @@ static void TestScenarioInflightExpiryHoldsSlot(const SparkModelResidentDeployme
 	TestDrive(engine,200u);
 	CHECK(state.token_events[1] == 0u && state.error_events[1] == 1u && state.completed_events[1] == 0u,
 		"inflight expiry: the late completion emits no token and no second terminal to the expired client");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
 		"inflight expiry: the slot is released once the submission completes");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2473,7 +2473,7 @@ static void TestScenarioBusyAdmittedPrefillReleases(const SparkModelResidentDepl
 		CHECK(releases_after > releases_before,
 			"busy admitted prefill: a cancel after an admitted BUSY prefill releases the sequence on the ranks");
 	}
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
 		"busy admitted prefill: the slot is free after the release");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2539,7 +2539,7 @@ static void TestScenarioCancelledInflightPrefillBusy(const SparkModelResidentDep
 		"cancelled busy prefill: the client gets exactly one CANCELLED and no tokens");
 	CHECK(submits_after - submits_before == releases_after - releases_before && releases_after > releases_before,
 		"cancelled busy prefill: the cancelled prefill is not submitted again; only its release is");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u && view.inflight_submission_count == 0u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u && view.inflight_submission_count == 0u,
 		"cancelled busy prefill: the slot is free after the release");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2575,7 +2575,7 @@ static void TestScenarioPartiallyAdmittedPrefillReleases(const SparkModelResiden
 	for (uint32_t rank=0u; rank<TEST_RANKS; rank++)
 		CHECK(MockResidentClientReleaseSubmissions(rank) == releases[rank] + 1u,
 			"partial admission: the failed prefill is released on every rank, since some of them admitted it");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
 		"partial admission: the request slot is free after the release");
 	TestSubmit(engine,2u,561u,2u);
 	TestDriveUntilTerminal(engine,&state,2u,400u);
@@ -2620,7 +2620,7 @@ static void TestScenarioCompletionBeforeResult(const SparkModelResidentDeploymen
 		usleep(1000);
 	}
 	CHECK(state.error_events[1] == 1u,"early completion: the client of the broken submission gets one terminal error");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.inflight_submission_count == 0u && view.live_request_count == 0u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.inflight_submission_count == 0u && view.live_request_count == 0u,
 		"early completion: the broken submission and its request slot are released");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2654,7 +2654,7 @@ static void TestScenarioDriverIoError(const SparkModelResidentDeployment *deploy
 	TestDrive(engine,200u);
 	CHECK(state.error_events[1] == 1u && state.completed_events[1] == 0u && state.token_events[1] == 0u,
 		"a driver IO error terminates the request instead of resubmitting inference");
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.live_request_count == 0u,
 		"failed driver request releases its request slot");
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2723,21 +2723,21 @@ static void TestScenarioEventDeadlines(const SparkModelResidentDeployment *deplo
 	engine = TestConnect(deployment,&state,runtime_root);
 	if ( engine == 0 )
 		return;
-	CHECK(SparkModelBatchEngineNextProgressNs(engine) == 0u,"idle engine has no polling deadline");
+	CHECK(BatchNextProgressNs(engine) == 0u,"idle engine has no polling deadline");
 	MockResidentClientSetAutoTokens(1u);
 	MockResidentClientSetFinalRank(TEST_RANKS - 1u,1u);
 	MockResidentClientScriptSubmitStatus(1u,SPARK_STATUS_BUSY);
 	TestSubmit(engine,1u,901u,2u);
-	CHECK(SparkModelBatchEngineNextProgressNs(engine) == 1u,"new submission is immediately runnable");
+	CHECK(BatchNextProgressNs(engine) == 1u,"new submission is immediately runnable");
 	CHECK(SparkModelBatchEngineProgress(engine,8u) == SPARK_STATUS_OK,"dispatch for deadline test");
-	CHECK(SparkModelBatchEngineNextProgressNs(engine) > TestNowNs() + UINT64_C(1000000000),"inflight math waits for socket completion or actual timeout");
+	CHECK(BatchNextProgressNs(engine) > TestNowNs() + UINT64_C(1000000000),"inflight math waits for socket completion or actual timeout");
 	deadline = 0u;
 	for (step=0u; step<16u; step++)
 	{
 		(void)MockResidentClientDriveAll();
 		CHECK(SparkModelBatchEngineProgress(engine,8u) == SPARK_STATUS_OK,"prepare rejection drains for retry");
 		now = TestNowNs();
-		deadline = SparkModelBatchEngineNextProgressNs(engine);
+		deadline = BatchNextProgressNs(engine);
 		if ( deadline > now && deadline - now <= UINT64_C(320000000) )
 			break;
 	}
@@ -2748,13 +2748,13 @@ static void TestScenarioEventDeadlines(const SparkModelResidentDeployment *deplo
 		uint64_t remaining = deadline - now + UINT64_C(1000000);
 		delay.tv_sec = (time_t)(remaining / UINT64_C(1000000000));
 		delay.tv_nsec = (long)(remaining % UINT64_C(1000000000));
-		CHECK(SparkModelBatchEngineNextProgressNs(engine) == deadline,"reading readiness does not extend retry time");
+		CHECK(BatchNextProgressNs(engine) == deadline,"reading readiness does not extend retry time");
 		MockResidentClientScriptSubmitStatus(1u,SPARK_STATUS_OK);
 		nanosleep(&delay,0);
 		TestDriveUntilTerminal(engine,&state,1u,400u);
 		CHECK(state.completed_events[1] == 1u && state.error_events[1] == 0u,"deadline wake resumes and completes request");
 		CHECK(SparkModelBatchEngineProgress(engine,8u) == SPARK_STATUS_OK,"drain terminal progress");
-		CHECK(SparkModelBatchEngineNextProgressNs(engine) == 0u,"drained engine returns to event-only wait");
+		CHECK(BatchNextProgressNs(engine) == 0u,"drained engine returns to event-only wait");
 	}
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -2836,7 +2836,7 @@ static void TestScenarioCapacityRefusedPrefill(const SparkModelResidentDeploymen
 	MockResidentClientScriptSubmitStatusOnce(1u,SPARK_STATUS_CAPACITY_EXCEEDED);
 	TestDriveUntilTerminal(engine,&state,1u,800u);
 	count = TestPrefillSpans(1u,18u,spans,16u);
-	CHECK(state.completed_events[1] == 1u && state.error_events[1] == 0u && SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK &&
+	CHECK(state.completed_events[1] == 1u && state.error_events[1] == 0u && BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK &&
 		view.rejected_submission_count_by_status[SPARK_STATUS_CAPACITY_EXCEEDED] == 1u,"capacity refusal: a refused multi-block prefill is requeued and the request completes");
 	CHECK(count == 6u && memcmp(spans,expected,sizeof(expected)) == 0,"capacity refusal: the requeued prefill continues in spans half the refused size, still on block boundaries");
 	TestSubmitPrompt(engine,2u,671u,1u,prompt,3u);
@@ -3284,7 +3284,7 @@ static void TestScenarioRecurrentStaleResume(const SparkModelResidentDeployment 
 	TestSubmitPrompt(engine,3u,697u,1u,prompt,18u);
 	CHECK(TestWaitFirstRequestLane(engine,3u,&lane) != 0u && lane.cache_prefix_token_count == 17u,"recurrent stale resume: the recomputed checkpoint is a resume point again, so no block of the chain was cut");
 	TestDriveUntilTerminal(engine,&state,3u,800u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 1u && state.error_events[3] == 0u,"recurrent stale resume: one stale resume point is one recompute");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.stale_prefix_recompute_count == 1u && state.error_events[3] == 0u,"recurrent stale resume: one stale resume point is one recompute");
 	SparkModelBatchEngineDestroy(engine);
 }
 
@@ -3544,7 +3544,7 @@ static void TestRunScript(const SparkModelResidentDeployment *deployment,const c
 	TestSubmitPrompt(engine,1u,900u,budget,script,prompt_count);
 	TestDriveUntilTerminal(engine,state,1u,2000u);
 	memset(view,0,sizeof(*view));
-	CHECK(SparkModelBatchEngineGetView(engine,view) == SPARK_STATUS_OK,"lookup: engine view");
+	CHECK(BatchBatchEngineView(engine,view) == SPARK_STATUS_OK,"lookup: engine view");
 	MockResidentClientTakeVerifyStats(verify_submissions,verify_rows);
 	SparkModelBatchEngineDestroy(engine);
 }
@@ -3943,7 +3943,7 @@ static uint32_t TestDraftWaiting(SparkModelBatchEngine *engine)
 {
 	SparkModelResidentClientPollDescriptor descriptors[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
 	uint32_t count = 0u;
-	if ( SparkModelBatchEngineGetPollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) != SPARK_STATUS_OK )
+	if ( BatchEnginePollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) != SPARK_STATUS_OK )
 		return(0u);
 	return(count == TEST_RANKS + 1u && descriptors[TEST_RANKS].fd >= 0 && descriptors[TEST_RANKS].events != 0u ? 1u : 0u);
 }
@@ -4017,7 +4017,7 @@ static uint32_t TestModelDraftFrameAt(const SparkModelResidentDeployment *deploy
 				(void)MockResidentClientDriveAll();
 				usleep(1000);
 			}
-			if ( SparkModelBatchEngineGetPollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) == SPARK_STATUS_OK &&
+			if ( BatchEnginePollDescriptors(engine,descriptors,SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS,&count) == SPARK_STATUS_OK &&
 				count == TEST_RANKS + 1u && descriptors[TEST_RANKS].fd >= 0 )
 			{
 				struct pollfd pfd = { descriptors[TEST_RANKS].fd, POLLIN, 0 };
@@ -4165,7 +4165,7 @@ static void TestScenarioDraftWaitFreesEngine(const SparkModelResidentDeployment 
 	asked_ns = TestMonotonicNs();
 	decode_lanes = TestLanesLogged(SPARK_MODEL_SERVING_WORK_KIND_DECODE,900u);
 	verify_frames = TestVerifyFrameCount();
-	next_ns = SparkModelBatchEngineNextProgressNs(engine);
+	next_ns = BatchNextProgressNs(engine);
 	CHECK(next_ns != 0u && next_ns <= asked_ns + UINT64_C(150000000),"draft wait: the engine's next deadline is the ask's time limit, the drafter's wait plus the slack");
 	TestSubmitPrompt(engine,2u,901u,2u,other,100u);
 	(void)SparkModelBatchEngineProgress(engine,8u);
@@ -4295,7 +4295,7 @@ static void TestScenarioDraftTwoLanes(const SparkModelResidentDeployment *deploy
 	TestSubmitPrompt(engine,2u,931u,60u,script,50u);
 	TestDriveUntilTerminal(engine,&state,2u,6000u);
 	memset(&view,0,sizeof(view));
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"two drafted lanes: engine view");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"two drafted lanes: engine view");
 	MockResidentClientTakeVerifyStats(&submissions,&rows);
 	shared = MockResidentClientTakeVerifyShared();
 	CHECK(state.completed_events[1] == 1u && state.completed_events[2] == 1u && TestScriptedOutputMatches(&state,1u,script,44u,60u) != 0u &&
@@ -4356,7 +4356,7 @@ static void TestScenarioDraftMultiLanes(const SparkModelResidentDeployment *depl
 	for (index=1u; index<=lanes; index++)
 		TestDriveUntilTerminal(engine,&state,index,8000u);
 	memset(&view,0,sizeof(view));
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"multi-lane neural draft: engine view");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"multi-lane neural draft: engine view");
 	MockResidentClientTakeVerifyStats(&submissions,&rows);
 	shared = MockResidentClientTakeVerifyShared();
 	max_lanes = MockResidentClientTakeMaxDecodeLanes();
@@ -4624,7 +4624,7 @@ static void TestScenarioE6SpecOptimizations(
 			TestSubmitPrompt(engine,1u,990u,80u,script,44u);
 			TestDriveUntilTerminal(engine,&state,1u,4000u);
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 neural tree: engine view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 neural tree: engine view");
 			MockResidentClientTakeVerifyStats(&submissions,&rows);
 			MockResidentClientTakeVerifyTrees(&tree_frames,&branches);
 			CHECK(state.completed_events[1] == 1u && TestScriptedOutputMatches(&state,1u,script,44u,80u) != 0u && TestLaneInputsFollowScript(1u,script,256u) != 0u,
@@ -4682,7 +4682,7 @@ static void TestScenarioE6SpecOptimizations(
 				TestSubmitPrompt(engine,1u,991u,40u,warmup,44u);
 				TestDriveUntilTerminal(engine,&state,1u,4000u);
 				memset(&view,0,sizeof(view));
-				CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 lookup tree: warmup view");
+				CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 lookup tree: warmup view");
 				before_kept = view.speculative_tree_branch_accepted_count;
 				before_acc = view.speculative_accepted_token_count;
 				before_draft = view.speculative_draft_token_count;
@@ -4692,7 +4692,7 @@ static void TestScenarioE6SpecOptimizations(
 				TestSubmitPrompt(engine,2u,992u,80u,script,prompt);
 				TestDriveUntilTerminal(engine,&state,2u,4000u);
 				memset(&view,0,sizeof(view));
-				CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 lookup tree: engine view");
+				CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 lookup tree: engine view");
 				MockResidentClientTakeVerifyStats(&submissions,&rows);
 				MockResidentClientTakeVerifyTrees(&tree_frames,&branches);
 				CHECK(state.completed_events[2] == 1u && TestScriptedOutputMatches(&state,2u,script,prompt,80u) != 0u,
@@ -4758,7 +4758,7 @@ static void TestScenarioE6SpecOptimizations(
 			TestSubmitPrompt(engine,1u,993u,96u,prose,124u);
 			TestDriveUntilTerminal(engine,&state,1u,4000u);
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 short match: prose view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 short match: prose view");
 			MockResidentClientTakeVerifyStats(&prose_subs,&prose_rows);
 			prose_drafted = view.speculative_draft_token_count;
 			prose_accepted = view.speculative_accepted_token_count;
@@ -4769,7 +4769,7 @@ static void TestScenarioE6SpecOptimizations(
 			TestSubmitPrompt(engine,2u,994u,120u,code,100u);
 			TestDriveUntilTerminal(engine,&state,2u,4000u);
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 short match: code view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 short match: code view");
 			MockResidentClientTakeVerifyStats(&code_subs,&code_rows);
 			code_drafted = view.speculative_draft_token_count - prose_drafted;
 			code_accepted = view.speculative_accepted_token_count - prose_accepted;
@@ -4827,7 +4827,7 @@ static void TestScenarioE6SpecOptimizations(
 			for (index=1u; index<=8u; index++)
 				TestDriveUntilTerminal(engine,&state,index,8000u);
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 hetero b8: engine view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 hetero b8: engine view");
 			MockResidentClientTakeVerifyStats(&submissions,&rows);
 			shared = MockResidentClientTakeVerifyShared();
 			for (index=1u; index<=8u; index++)
@@ -4879,7 +4879,7 @@ static void TestScenarioE6SpecOptimizations(
 				TestPause(engine);
 			}
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e6 batch b16: engine view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e6 batch b16: engine view");
 			MockResidentClientTakeVerifyStats(&submissions,&rows);
 			shared = MockResidentClientTakeVerifyShared();
 			max_lanes = MockResidentClientTakeMaxDecodeLanes();
@@ -4926,7 +4926,7 @@ static void TestScenarioE5P0BatchSpecB8(
 		for (index=1u; index<=8u; index++)
 			TestDriveUntilTerminal(engine,&state,index,10000u);
 		memset(&view,0,sizeof(view));
-		CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e5-p0 b8 buckets: engine view");
+		CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e5-p0 b8 buckets: engine view");
 		MockResidentClientTakeVerifyStats(&submissions,&rows);
 		shared = MockResidentClientTakeVerifyShared();
 		for (frames=0u; MockResidentClientVerifyFrame(frames,&pos,&frows) != 0u; frames++)
@@ -4980,7 +4980,7 @@ static void TestScenarioE5P0BatchSpecB8(
 			TestSubmitPrompt(engine,16u,980u,40u,script,24u);
 			TestDriveUntilTerminal(engine,&state,1u,6000u);
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e5-p0 b8 wait: warmup view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e5-p0 b8 wait: warmup view");
 			before_acc = view.speculative_accepted_token_count;
 			server.delay_us = 0u;
 			memset(&state,0,sizeof(state));
@@ -4991,7 +4991,7 @@ static void TestScenarioE5P0BatchSpecB8(
 			for (index=1u; index<=8u; index++)
 				TestDriveUntilTerminal(engine,&state,index,10000u);
 			memset(&view,0,sizeof(view));
-			CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"e5-p0 b8 wait: batch view");
+			CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"e5-p0 b8 wait: batch view");
 			MockResidentClientTakeVerifyStats(&submissions,&rows);
 			shared = MockResidentClientTakeVerifyShared();
 			for (index=1u; index<=8u; index++)
@@ -5079,7 +5079,7 @@ static void TestScenarioBatchVerify(const SparkModelResidentDeployment *deployme
 	TestDriveUntilTerminal(engine,&state,1u,3000u);
 	TestDriveUntilTerminal(engine,&state,2u,3000u);
 	memset(&view,0,sizeof(view));
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"batch verify: engine view");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"batch verify: engine view");
 	MockResidentClientTakeVerifyStats(&submissions,&rows);
 	shared = MockResidentClientTakeVerifyShared();
 	{
@@ -5128,7 +5128,7 @@ static void TestScenarioBatchVerify(const SparkModelResidentDeployment *deployme
 	for (index=2u; index<=7u; index++)
 		TestDriveUntilTerminal(engine,&state,index,6000u);
 	memset(&view,0,sizeof(view));
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"batch verify 6-lane: engine view");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"batch verify 6-lane: engine view");
 	MockResidentClientTakeVerifyStats(&submissions,&rows);
 	shared = MockResidentClientTakeVerifyShared();
 	for (index=2u; index<=7u; index++)
@@ -5157,7 +5157,7 @@ static void TestScenarioBatchVerify(const SparkModelResidentDeployment *deployme
 	for (index=1u; index<=8u; index++)
 		TestDriveUntilTerminal(engine,&state,index,8000u);
 	memset(&view,0,sizeof(view));
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"batch verify 8-lane: engine view");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"batch verify 8-lane: engine view");
 	MockResidentClientTakeVerifyStats(&submissions,&rows);
 	shared = MockResidentClientTakeVerifyShared();
 	for (index=1u; index<=8u; index++)
@@ -5241,7 +5241,7 @@ static void TestRunLongVerify(const SparkModelResidentDeployment *deployment,con
 	TestSubmitPrompt(engine,1u,920u,budget,script,prompt);
 	TestDriveUntilTerminal(engine,state,1u,4000u);
 	memset(view,0,sizeof(*view));
-	CHECK(SparkModelBatchEngineGetView(engine,view) == SPARK_STATUS_OK,"long verify: engine view");
+	CHECK(BatchBatchEngineView(engine,view) == SPARK_STATUS_OK,"long verify: engine view");
 	MockResidentClientTakeVerifyStats(submissions,rows);
 	*stride = MockResidentClientTakeVerifyMaxStride();
 	*continues = MockResidentClientCalls(0u,MOCK_CALL_CONTINUE);
@@ -5290,7 +5290,7 @@ static void TestScenarioRejectedVerifyDrafts(const SparkModelResidentDeployment 
 	for (rank=0u; rank<TEST_RANKS; rank++)
 		CHECK(MockResidentClientDeliverEvent(rank,ids[rank],MOCK_EVENT_COMPLETION,SPARK_STATUS_BUSY,1u) != 0u,"rejected verify: every rank answers the verify frame BUSY");
 	(void)SparkModelBatchEngineProgress(engine,8u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 1u,"rejected verify: the frame is rejected BUSY and requeued");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 1u,"rejected verify: the frame is rejected BUSY and requeued");
 	clock_gettime(CLOCK_MONOTONIC,&now);
 	memset(&request,0,sizeof(request));
 	request.abi_version = SPARK_MODEL_BATCH_ENGINE_ABI_VERSION;
@@ -5335,12 +5335,12 @@ static void TestScenarioRejectedVerifyDrafts(const SparkModelResidentDeployment 
 	for (rank=0u; rank<TEST_RANKS; rank++)
 		CHECK(MockResidentClientDeliverEvent(rank,ids[rank],MOCK_EVENT_COMPLETION,SPARK_STATUS_BUSY,1u) != 0u,"rejected verify: every rank answers the shared frame BUSY");
 	(void)SparkModelBatchEngineProgress(engine,8u);
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 2u,"rejected verify: the shared frame is rejected BUSY and both requests are requeued");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.rejected_submission_count_by_status[SPARK_STATUS_BUSY] == 2u,"rejected verify: the shared frame is rejected BUSY and both requests are requeued");
 	usleep(30000);
 	TestDriveUntilTerminal(engine,&state,2u,4000u);
 	CHECK(MockResidentClientTakeVerifyShared() != 0u,"rejected verify: after the backoff both requests share verify frames");
 	memset(&view,0,sizeof(view));
-	CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_OK,"rejected verify: the engine is still serving");
+	CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_OK,"rejected verify: the engine is still serving");
 	CHECK(state.completed_events[1] == 1u && state.completed_events[2] == 1u && state.error_events[1] == 0u && state.error_events[2] == 0u,"rejected verify: both requests complete");
 	CHECK(TestScriptedOutputMatches(&state,1u,script,154u,100u) != 0u && TestScriptedOutputMatches(&state,2u,script,124u,120u) != 0u,"rejected verify: both emit exactly the greedy stream");
 	SparkModelBatchEngineDestroy(engine);
@@ -5392,7 +5392,7 @@ static void TestScenarioLongVerify(const SparkModelResidentDeployment *deploymen
 		CHECK(SparkModelBatchEngineSubmit(engine,&request,&handle) == SPARK_STATUS_OK,"long verify: a sampled request is admitted");
 		TestDriveUntilTerminal(engine,&state,1u,4000u);
 		memset(&view,0,sizeof(view));
-		CHECK(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK,"long verify: engine view");
+		CHECK(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK,"long verify: engine view");
 		CHECK(state.completed_events[1] == 1u && TestScriptedOutputMatches(&state,1u,script,124u,120u) != 0u && view.speculative_accepted_token_count >= 90u,
 			"long verify: a sampled request drafts from its history and emits exactly the model's sampled stream");
 		SparkModelBatchEngineDestroy(engine);
@@ -5592,8 +5592,8 @@ static void TestScenarioHighConcurrencyBatch(const SparkModelResidentDeployment 
 		"high concurrency: every concurrent request finishes all budgeted tokens with zero errors");
 	CHECK(max_decode_lanes == batch,
 		"high concurrency: decode wave reaches full configured concurrency");
-	SparkSpeculationFrameObserveBatchStep(&frame_model,batch,1u,2048u,100000000ull);
-	CHECK(SparkSpeculationFrameBatchStepCost(&frame_model,batch,2048u) > 0.0f,
+	SparkSpeculationObserveBatchStep(&frame_model,batch,1u,2048u,100000000ull);
+	CHECK(SparkSpeculationBatchStepCost(&frame_model,batch,2048u) > 0.0f,
 		"high concurrency: batch step latency model tracks concurrency up to 64");
 	SparkModelBatchEngineDestroy(engine);
 }

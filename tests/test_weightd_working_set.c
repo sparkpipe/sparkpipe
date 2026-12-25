@@ -300,10 +300,10 @@ static void check_export(SparkWeightdClient *client,uint64_t generation,uint64_t
 	CUmemAccessDesc access = {0};
 	uint32_t i,descriptors = count_fds();
 	spark_stub_cuda_fail_export_after(2u);
-	assert(SparkWeightdClientExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(WeightdExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	assert(batch.status == SPARK_STATUS_IO_ERROR && batch.batch_count == 0u);
 	assert(count_fds() == descriptors);
-	assert(SparkWeightdClientExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(WeightdExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	assert(batch.status == SPARK_STATUS_OK && batch.batch_count == 2u && batch.lease_chunk_count == 2u && batch.chunk_count == 4u);
 	assert(batch.chunk_bytes == CHUNK && batch.chunk_indices[0] == 0u && batch.chunk_indices[1] == 1u);
 	assert(cuMemAddressReserve(&base,(3u * CHUNK),0u,0u,0u) == CUDA_SUCCESS);
@@ -332,17 +332,17 @@ static void check_export(SparkWeightdClient *client,uint64_t generation,uint64_t
 static void check_export_refused(SparkWeightdClient *client,uint64_t generation,uint64_t lease)
 {
 	SparkWeightdExportBatch batch;
-	assert(SparkWeightdClientExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(WeightdExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	assert(batch.status == SPARK_STATUS_NOT_FOUND && batch.batch_count == 0u);
 }
 
 static void check_sparse_export(SparkWeightdClient *client,uint64_t generation,uint64_t lease)
 {
 	SparkWeightdExportBatch batch;
-	assert(SparkWeightdClientExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(WeightdExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	assert(batch.status == SPARK_STATUS_OK && batch.batch_count == 1u && batch.chunk_indices[0] == 3u);
 	assert(close(batch.fds[0]) == 0);
-	assert(SparkWeightdClientExportLeaseBatch(client,generation,lease,1u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(WeightdExportLeaseBatch(client,generation,lease,1u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	assert(batch.status == SPARK_STATUS_INVALID_ARGUMENT && batch.batch_count == 0u);
 }
 
@@ -873,7 +873,7 @@ static void check_many_exports(void)
 	assert(SparkWeightdClientAcquire(client,generation,keys,65u,&result,TIMEOUT) == SPARK_STATUS_OK);
 	while ( offset < 65u )
 	{
-		assert(SparkWeightdClientExportLeaseBatch(client,generation,result.lease_identifier,offset,&batch,TIMEOUT) == SPARK_STATUS_OK);
+		assert(WeightdExportLeaseBatch(client,generation,result.lease_identifier,offset,&batch,TIMEOUT) == SPARK_STATUS_OK);
 		assert(batch.status == SPARK_STATUS_OK && batch.lease_chunk_count == 65u && batch.chunk_count == 65u);
 		assert(batch.batch_count == (offset == 0u ? 64u : 1u));
 		for (i=0u; i<batch.batch_count; i++)
@@ -945,7 +945,7 @@ static void check_pooled_attach(void)
 	assert(SparkWeightdClientResidency(a,generation,&residency,TIMEOUT) == SPARK_STATUS_OK);
 	assert(residency.fixed_pool == 1u && residency.present_count == 64u);
 	assert(SparkWeightdClientAcquire(a,generation,keys,65u,&working,TIMEOUT) == SPARK_STATUS_OK);
-	assert(SparkWeightdClientExportLeaseBatch(a,generation,working.lease_identifier,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(WeightdExportLeaseBatch(a,generation,working.lease_identifier,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	assert(batch.status == SPARK_STATUS_OK && batch.lease_chunk_count == 0u && batch.batch_count == 0u);
 	assert(SparkWeightdClientRelease(a,generation,working.lease_identifier,&working,TIMEOUT) == SPARK_STATUS_OK);
 	assert(SparkWeightdClientResidency(a,generation,&residency,TIMEOUT) == SPARK_STATUS_OK);
@@ -1230,12 +1230,12 @@ static void check_lazy_pack(const char *socket_path,const char *path,const char 
 		if ( mapped == SPARK_STATUS_OK )
 		{
 			assert(pack->spine_allocation == 0 && pack->spine_allocation_bytes == 0u && pointer == (const uint8_t *)pool + 512u);
-			assert(SparkWeightdLazyPackPrivateSlice(pack,512u,1u,&writable) == SPARK_STATUS_UNSUPPORTED && writable == 0);
+			assert(SparkWeightdPackPrivateSlice(pack,512u,1u,&writable) == SPARK_STATUS_UNSUPPORTED && writable == 0);
 		}
 		else
 		{
 			assert(mapped == SPARK_STATUS_UNSUPPORTED && pool == 0 && pack->spine_allocation != 0);
-			assert(SparkWeightdLazyPackPrivateSlice(pack,512u,1u,&writable) == SPARK_STATUS_OK && writable == pointer);
+			assert(SparkWeightdPackPrivateSlice(pack,512u,1u,&writable) == SPARK_STATUS_OK && writable == pointer);
 		}
 	}
 	assert(SparkWeightdMapAcquire(pack->map,&key,1u,&lease,TIMEOUT) == SPARK_STATUS_OK);

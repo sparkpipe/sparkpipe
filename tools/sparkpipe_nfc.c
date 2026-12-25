@@ -31,7 +31,7 @@ int main(void)
         }
     }
     if (length > UINT32_MAX ||
-        SparkTokenizerNormalizeNfcUtf8(text, (uint32_t)length, &normalized, &normalized_bytes) !=
+        SparkTokenizerNfcUtf8(text, (uint32_t)length, &normalized, &normalized_bytes) !=
             SPARK_STATUS_OK) {
         fprintf(stderr, "sparkpipe_nfc: input is not valid UTF-8\n");
         free(text);

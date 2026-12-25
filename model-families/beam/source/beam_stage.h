@@ -155,10 +155,10 @@ static inline SparkStatus BeamPrefillLocalAttn(const BeamState *s, const SparkSt
 		: (split_k ? (uint32_t)BEAMSKL2_g4_local_prefill_attn_128_q4_c : (uint32_t)BEAMSKL2_g4_local_prefill_attn_128_q4);
 	const SparkGpuArg a[19] = {
 		SparkGpuArgP(s->query), SparkGpuArgP(kv_prior), SparkGpuArgP(s->kv_cur), SparkGpuArgP(step->positions),
-		SparkGpuArgBuf(plan, (uint32_t)sizeof(*plan), 4u), SparkGpuArgU32(step->rows), SparkGpuArgU32(s->local_heads), SparkGpuArgU32(q_first),
-		SparkGpuArgU32(group), SparkGpuArgU32(kv_first), SparkGpuArgU32(window), SparkGpuArgF32(BEAM_ATTN_SCALE),
-		SparkGpuArgP(0), SparkGpuArgU32(0u), SparkGpuArgU32(0u), SparkGpuArgP(split_k ? 0 : s->merged),
-		SparkGpuArgU32(split_k ? kv_chunk / kv_tile : 0u), SparkGpuArgU32(split_k ? max_chunks : 1u), SparkGpuArgP(split_k ? s->received : 0)
+		SparkGpuArgBuf(plan, (uint32_t)sizeof(*plan), 4u), SparkGpuWord(step->rows), SparkGpuWord(s->local_heads), SparkGpuWord(q_first),
+		SparkGpuWord(group), SparkGpuWord(kv_first), SparkGpuWord(window), SparkGpuArgF32(BEAM_ATTN_SCALE),
+		SparkGpuArgP(0), SparkGpuWord(0u), SparkGpuWord(0u), SparkGpuArgP(split_k ? 0 : s->merged),
+		SparkGpuWord(split_k ? kv_chunk / kv_tile : 0u), SparkGpuWord(split_k ? max_chunks : 1u), SparkGpuArgP(split_k ? s->received : 0)
 	};
 	if ( BeamSkl2LaunchArgs(kid, s->local_heads, q_blocks, z_mult, q_warps * 32u, 1u, sh, stream, a, 19u) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -166,8 +166,8 @@ static inline SparkStatus BeamPrefillLocalAttn(const BeamState *s, const SparkSt
 	{
 		const SparkGpuArg m[13] = {
 			SparkGpuArgP(s->received), SparkGpuArgP(step->positions), SparkGpuArgBuf(plan, (uint32_t)sizeof(*plan), 4u), SparkGpuArgP(0),
-			SparkGpuArgU32(step->rows), SparkGpuArgU32(s->local_heads), SparkGpuArgU32(window), SparkGpuArgU32(kv_chunk), SparkGpuArgU32(max_chunks),
-			SparkGpuArgF32(BEAM_ATTN_SCALE), SparkGpuArgU32(0u), SparkGpuArgU32(0u), SparkGpuArgP(s->merged)
+			SparkGpuWord(step->rows), SparkGpuWord(s->local_heads), SparkGpuWord(window), SparkGpuWord(kv_chunk), SparkGpuWord(max_chunks),
+			SparkGpuArgF32(BEAM_ATTN_SCALE), SparkGpuWord(0u), SparkGpuWord(0u), SparkGpuArgP(s->merged)
 		};
 		if ( BeamSkl2LaunchArgs((uint32_t)BEAMSKL2_g4_local_prefill_merge_128, s->local_heads, max_seq_rows, plan->count, BEAM_HEAD_DIM / 2u, 1u, 0u, stream, m, 13u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -190,8 +190,8 @@ static inline SparkStatus BeamAttnSharded(BeamState *s, const SparkStageRunnerSt
 		: BeamSkl2_beam_attn_prep_store_rope(gx, rows, 1u, 0u, 1u, stream, s->attn_gathered, L->q_norm, L->k_norm, step->positions, store_pos, step->sequence_of_row, t_hi, t_lo, view, s->query, rows, BEAM_HEADS, BEAM_KV_HEADS, degree, local_hpr, BEAM_EPS);
 	CudaStageRowState(base, L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( pe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( LmGqaShardPartialLaunchC(BEAM_PAGE_SLOTS, BEAM_KV_PAGE_BYTES, BEAM_KV_SLOT_BYTES, BEAM_KV_HEADS, BEAM_HEAD_DIM, BEAM_HEAD_DIM,
-			LmKvShardToAnyView(*view), s->query, BEAM_HEADS, step->sequence_of_row, step->context_length, step->positions, BEAM_ATTN_SCALE,
+	if ( LmPartialLaunchC(BEAM_PAGE_SLOTS, BEAM_KV_PAGE_BYTES, BEAM_KV_SLOT_BYTES, BEAM_KV_HEADS, BEAM_HEAD_DIM, BEAM_HEAD_DIM,
+			LmShardAnyView(*view), s->query, BEAM_HEADS, step->sequence_of_row, step->context_length, step->positions, BEAM_ATTN_SCALE,
 			s->send, stride, rows, stream, 0, 0u, 1u, window, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, s->send, s->received)) != SPARK_STATUS_OK )
@@ -321,7 +321,7 @@ static inline SparkStatus BeamStepBegin(void *model, const SparkStageRunnerStep 
 	BeamFrame *f = (BeamFrame *)frame_void;
 	const CudaStageState *base = BeamBaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)queue;
-	SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
+	SparkStatus status = CudaTreeBeginC(step, false, 0);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -387,14 +387,14 @@ static inline SparkStatus BeamKeepRows(void *model, const SparkStageRunnerStep *
 {
 	BeamState *s = (BeamState *)model;
 	const uint32_t kv_elems = 2u * BEAM_KV_HEADS * BEAM_HEAD_DIM;
-	return CudaStageKeepMoveTwoViewsC(BEAM_PAGE_SLOTS, BEAM_KV_SLOT_BYTES, s->sliding_views, BEAM_SLIDING_LAYERS, kv_elems,
+	return CudaTwoViewsC(BEAM_PAGE_SLOTS, BEAM_KV_SLOT_BYTES, s->sliding_views, BEAM_SLIDING_LAYERS, kv_elems,
 		BEAM_KV_SLOT_BYTES, s->full_views, BEAM_FULL_LAYERS, kv_elems, BeamBaseC(s), step, kept, stream_void, true);
 }
 
 static inline SparkStatus BeamTapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	BeamState *s = (BeamState *)model;
-	return CudaStageTapPlanApplyC(BEAM_TAG, "a layer output is its bf16 residual after post_ffn depth-scaled add", plan, s->tap_output, BEAM_LAYERS, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(BEAM_TAG, "a layer output is its bf16 residual after post_ffn depth-scaled add", plan, s->tap_output, BEAM_LAYERS, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t BeamAccepts(const SparkStageRunnerConfiguration *cfg)

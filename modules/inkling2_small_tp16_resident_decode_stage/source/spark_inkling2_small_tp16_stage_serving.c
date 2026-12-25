@@ -5,7 +5,7 @@
 #error "INKLING2_SMALL_TP16_CONTRACT_SHA256, INKLING2_SMALL_ADAPTER_ID and INKLING2_SMALL_MODULE_TAG must name this build"
 #endif
 
-static void Inkling2SmallTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void InklingTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitFull(kv, tp_rank, tp_degree,
 		(uint64_t)SPARK_INKLING2_SMALL_TP16_STAGE_PAGE_SLOTS * SPARK_INKLING2_SMALL_TP16_STAGE_SLOT_BYTES,
@@ -16,7 +16,7 @@ static void Inkling2SmallTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degre
 	SparkStageKvSetShard(kv, 1u, 0u, 1u);
 }
 
-static uint32_t Inkling2SmallTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t InklingServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
 	return SparkStageCollectiveWidthRows(rows, SPARK_INKLING2_SMALL_TP16_STAGE_HIDDEN, SPARK_INKLING2_SMALL_TP16_STAGE_HIDDEN);
@@ -42,8 +42,8 @@ static const SparkStageServingModel Inkling2SmallTp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_INKLING2_SMALL_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Inkling2SmallTp16ServingKvLayout,
-	.collective_sequences = Inkling2SmallTp16ServingCollectiveSequences,
+	.kv_layout = InklingTpServingKv,
+	.collective_sequences = InklingServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Inkling2SmallTp16StageServing)

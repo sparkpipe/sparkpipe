@@ -361,7 +361,7 @@ static void HostTurnWait(SparkModelBatchEngine *engine)
 	uint64_t next_ns,now_ns;
 	int timeout_ms;
 	SparkStatus status;
-	status = SparkModelBatchEngineGetPollDescriptors(engine,descriptors,HOST_TURN_RANKS,&count);
+	status = BatchEnginePollDescriptors(engine,descriptors,HOST_TURN_RANKS,&count);
 	if ( status != SPARK_STATUS_OK )
 		HostTurnFail("engine poll descriptors failed",(uint32_t)status);
 	for (index=0u; index<count; index++)
@@ -371,7 +371,7 @@ static void HostTurnWait(SparkModelBatchEngine *engine)
 			((descriptors[index].events & SPARK_MODEL_RESIDENT_CLIENT_POLL_WRITE) != 0u ? POLLOUT : 0));
 		fds[index].revents = 0;
 	}
-	next_ns = SparkModelBatchEngineNextProgressNs(engine);
+	next_ns = BatchNextProgressNs(engine);
 	now_ns = HostTurnNowNs(CLOCK_MONOTONIC);
 	timeout_ms = HOST_TURN_POLL_MS;
 	if ( next_ns != 0u && next_ns <= now_ns )
@@ -425,7 +425,7 @@ static void HostTurnTake(SparkModelBatchEngine *engine,HostTurnSample *sample)
 	SparkStatus status;
 	memset(sample,0,sizeof(*sample));
 	memset(&view,0,sizeof(view));
-	status = SparkModelBatchEngineGetView(engine,&view);
+	status = BatchBatchEngineView(engine,&view);
 	if ( status != SPARK_STATUS_OK )
 		HostTurnFail("engine view failed",(uint32_t)status);
 	sample->wall_ns = HostTurnNowNs(CLOCK_MONOTONIC);
@@ -447,7 +447,7 @@ static uint64_t HostTurnFrames(SparkModelBatchEngine *engine)
 	SparkModelBatchEngineView view;
 	SparkStatus status;
 	memset(&view,0,sizeof(view));
-	status = SparkModelBatchEngineGetView(engine,&view);
+	status = BatchBatchEngineView(engine,&view);
 	if ( status != SPARK_STATUS_OK )
 		HostTurnFail("engine view failed",(uint32_t)status);
 	return(view.pipeline.completed_count);

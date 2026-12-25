@@ -75,7 +75,7 @@ static const char *WeightStreamPortProblem(struct ibv_context *context, uint32_t
 	static const uint8_t mapped[12] = {0u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0xffu,0xffu};
 	if ( ibv_query_port(context,1,&attributes) != 0 || attributes.state != IBV_PORT_ACTIVE )
 		return "port 1 is not active";
-	if ( ibv_query_gid(context,1,(int)gid_index,&gid) != 0 || memcmp(gid.raw,mapped,sizeof(mapped)) != 0 ||
+	if ( ibv_query_gid(context,1,(int32_t)gid_index,&gid) != 0 || memcmp(gid.raw,mapped,sizeof(mapped)) != 0 ||
 		(gid.raw[12] | gid.raw[13] | gid.raw[14] | gid.raw[15]) == 0u )
 		return "its gid holds no IPv4 RoCE address";
 	return 0;
@@ -85,7 +85,7 @@ static SparkStatus WeightStreamOpenLink(WeightStreamLink *link, const char *devi
 {
 	struct ibv_device **devices = ibv_get_device_list(0);
 	const char *problem = "no such RDMA device";
-	int index;
+	int32_t index;
 	memset(link,0,sizeof(*link));
 	*usable = 0u;
 	for (index=0; devices != 0 && devices[index] != 0 && link->context == 0; index++)
@@ -104,8 +104,8 @@ static SparkStatus WeightStreamOpenLink(WeightStreamLink *link, const char *devi
 	link->pd = ibv_alloc_pd(link->context);
 	link->cq = link->pd != 0 ? ibv_create_cq(link->context,WEIGHT_STREAM_CQ_DEPTH,0,0,0) : 0;
 	link->mr = link->cq != 0 ? ibv_reg_mr(link->pd,region,region_bytes,IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE) : 0;
-	if ( link->mr == 0 || ibv_query_gid(link->context,1,(int)gid_index,&link->gid) != 0 ) {
-		fprintf(stderr,"weight_stream: %s could not register %llu bytes or read gid %u\n",device,(unsigned long long)region_bytes,gid_index);
+	if ( link->mr == 0 || ibv_query_gid(link->context,1,(int32_t)gid_index,&link->gid) != 0 ) {
+		fprintf(stderr,"weight_stream: %s could not register %llu bytes or read gid %u\n",device,(uint64_t)region_bytes,gid_index);
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	return SPARK_STATUS_OK;
@@ -429,7 +429,7 @@ static SparkStatus WeightStreamPoll(SparkWeightStream *stream, WeightStreamCall 
 	uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS];
 	SparkStatus status;
 	uint32_t peer,repost_mask = 0u;
-	int count,item;
+	int32_t count,item;
 	count = ibv_poll_cq(link->cq,WEIGHT_STREAM_POLL,done);
 	if ( count < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if ( count == 0 ) return SPARK_STATUS_OK;

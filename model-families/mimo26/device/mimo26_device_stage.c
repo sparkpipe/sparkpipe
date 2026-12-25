@@ -78,7 +78,7 @@ static uint32_t MimoDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices
 		{ rows * 2u * dense_rows * 2u, &state->ffn_scratch.gate_up }, { rows * dense_rows * 2u, &state->ffn_scratch.act },
 		{ rows * v->experts * sizeof(float), &state->router_logits }, { SparkDeviceStageMax(fused, 2u * dense_rows) * hidden * 2u, &state->base.stage.dequant }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, v->moe_inter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return DeviceAppendRoutedScratch(&state->experts, routes, v->moe_inter, hidden, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
 }
 
 static SparkStatus MimoDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -86,7 +86,7 @@ static SparkStatus MimoDeviceConfigure(void *raw, const SparkStageRunnerModelOpe
 	const MimoDeviceVariant *v = state->v;
 	(void)request;
 	const SparkDeviceStageConfigValue config[] = {
-		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivU32(v->vocab, v->tp_degree) },
+		{ "hidden", v->hidden }, { "layers", v->layers }, { "vocab", v->vocab }, { "vocab_rows", SparkCeilDivWord(v->vocab, v->tp_degree) },
 		{ "ffn_rows", MimoDeviceDenseRows(v) }, { "sliding_window", v->window }, { "experts", v->experts },
 		{ "local_experts", MimoDeviceLocalExperts(v) }, { "top_k", v->top_k }
 	};
@@ -113,9 +113,9 @@ static SparkStatus MimoDeviceBindLayer(MimoDeviceState *state, const SparkStageR
 	if ( status == SPARK_STATUS_OK && index < v->dense_layers ) return SparkDeviceFfnBind(s, weights, index, MimoDeviceDenseRows(v), &layer->ffn);
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router", "bf16", (uint64_t)v->experts * v->hidden * 2u, &layer->router));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router_bias", "f32", (uint64_t)v->experts * sizeof(float), &layer->router_bias));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(s, weights, index, "moe_w1", ".", local_experts, v->top_k, v->moe_inter, v->hidden, SPARK_MXFP4_GROUP, &layer->gate));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(s, weights, index, "moe_w3", ".", local_experts, v->top_k, v->moe_inter, v->hidden, SPARK_MXFP4_GROUP, &layer->up));
-	SPARK_TRY(status, SparkDeviceStageBindExpertMxfp4(s, weights, index, "moe_w2", ".", local_experts, v->top_k, v->hidden, v->moe_inter, SPARK_MXFP4_GROUP, &layer->down));
+	SPARK_TRY(status, StageBindExpertMxfpFour(s, weights, index, "moe_w1", ".", local_experts, v->top_k, v->moe_inter, v->hidden, SPARK_MXFP4_GROUP, &layer->gate));
+	SPARK_TRY(status, StageBindExpertMxfpFour(s, weights, index, "moe_w3", ".", local_experts, v->top_k, v->moe_inter, v->hidden, SPARK_MXFP4_GROUP, &layer->up));
+	SPARK_TRY(status, StageBindExpertMxfpFour(s, weights, index, "moe_w2", ".", local_experts, v->top_k, v->hidden, v->moe_inter, SPARK_MXFP4_GROUP, &layer->down));
 	return status;
 }
 
@@ -128,7 +128,7 @@ static SparkStatus MimoDeviceBindWeights(void *raw, const SparkStageRunnerDevice
 
 static SparkStatus MimoDeviceRmsNorm(MimoDeviceState *state, const SparkDeviceFrame *frame, SparkTensor weight) {
 	const SparkNormParams params = SparkDeviceStageNormParams(frame->t.rows, state->v->hidden, state->v->epsilon);
-	return SparkOpsRmsNormBf16(state->base.stage.ops, frame->queue, frame->t.hidden, weight, state->normed, &params);
+	return OpsRmsNormBf(state->base.stage.ops, frame->queue, frame->t.hidden, weight, state->normed, &params);
 }
 
 static SparkStatus MimoDeviceExperts(MimoDeviceState *state, const SparkDeviceFrame *frame, const MimoDeviceLayer *layer) {
@@ -164,7 +164,7 @@ static SparkStatus MimoDeviceStep(void *model, const SparkStageRunnerStep *step,
 			MimoDeviceExperts(state, &frame, layer));
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, index));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, index));
 	}
 	return status;
 }
@@ -172,11 +172,11 @@ static SparkStatus MimoDeviceStep(void *model, const SparkStageRunnerStep *step,
 static const SparkDeviceAttentionShape *MimoDeviceKeepShape(const void *raw, uint32_t i)
 { const MimoDeviceState *s = (const MimoDeviceState *)raw; return MimoDeviceFull(s->v, i) ? &s->full : &s->sliding; }
 static SparkStatus MimoDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
-{ MimoDeviceState *s = (MimoDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, MimoDeviceKeepShape, s); }
+{ MimoDeviceState *s = (MimoDeviceState *)model; return DeviceKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, MimoDeviceKeepShape, s); }
 static const SparkDeviceStageSpec mimo_device_spec = { sizeof(MimoDeviceState), 1u, MimoDevicePreInit, MimoDeviceShapes, MimoDeviceConfigure, 0,
 	MimoDeviceScratchSlices, MimoDeviceAfterReserve, MimoDeviceBindWeights, 0, 0 };
 static SparkStatus MimoDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry)
-{ return SparkDeviceStageModelBindDevice(&mimo_device_spec, model, weights, geometry); }
+{ return DeviceDeviceBindDevice(&mimo_device_spec, model, weights, geometry); }
 
 #define MIMO_VARIANT(tag_s, name_s, pat, tp, pfx, vscale, eps, nexp) \
 	{ (tag_s), (name_s), (pat), (tp), SPARK_PROJECTION_ROW_TILES, pfx##_HIDDEN, pfx##_LAYERS, pfx##_FULL_LAYERS, 152576u, \

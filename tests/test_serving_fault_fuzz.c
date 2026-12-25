@@ -187,7 +187,7 @@ static FaultRecord *FaultNew(SparkModelPipelineClient *pipeline, FaultState *sta
 	s->submission_id = next_id++;
 	s->request_id = 900u + 2u * s->submission_id;
 	s->sequence_id = 100u + 2u * s->submission_id;
-	s->control_generation = SparkModelPipelineClientControlGeneration(pipeline);
+	s->control_generation = PipelineClientControlGeneration(pipeline);
 	s->transaction_id = s->submission_id + 1000u;
 	s->dispatch_generation = s->submission_id + 2000u;
 	s->request_generation = s->control_generation + 4000u;
@@ -311,8 +311,8 @@ static void FaultSettle(SparkModelPipelineClient *pipeline, FaultState *state, u
 		FaultStep(pipeline,state,duplicate);
 		for (rank=0u; rank<TEST_RANKS; rank++)
 			pending += MockResidentClientPendingCount(rank);
-		CHECK(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK,"pipeline view remains readable");
-		if ( pending == 0u && view.active_transaction_count == 0u && SparkModelPipelineClientAllRanksReady(pipeline) != 0u )
+		CHECK(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK,"pipeline view remains readable");
+		if ( pending == 0u && view.active_transaction_count == 0u && PipelineAllRanksReady(pipeline) != 0u )
 			break;
 	}
 	CHECK(step < 256u,"bounded recovery reaches ready and empties both transaction and transport queues");
@@ -347,7 +347,7 @@ static void FaultExpectFailure(FaultRecord *record, SparkStatus status)
 static void FaultDisconnect(SparkModelPipelineClient *pipeline, FaultState *state,
     uint32_t rank, uint32_t kill, uint32_t second)
 {
-	uint64_t generations[TEST_RANKS],fingerprint = SparkModelPipelineClientSessionFingerprint(pipeline);
+	uint64_t generations[TEST_RANKS],fingerprint = PipelineClientSessionFingerprint(pipeline);
 	uint32_t i;
 	for (i=0u; i<state->count; i++)
 		if ( state->records[i].accepted != 0u && state->records[i].completion_count == 0u )
@@ -361,18 +361,18 @@ static void FaultDisconnect(SparkModelPipelineClient *pipeline, FaultState *stat
 	if ( second != 0u )
 		MockResidentClientDisconnect((rank + 1u) % TEST_RANKS);
 	CHECK(SparkModelPipelineClientProgress(pipeline,1u) == SPARK_STATUS_IO_ERROR,"transport loss is explicit");
-	CHECK(SparkModelPipelineClientAllRanksReady(pipeline) == 0u,"failed session closes admission");
+	CHECK(PipelineAllRanksReady(pipeline) == 0u,"failed session closes admission");
 	if ( kill != 0u )
 	{
 		FaultRecord *blocked = FaultNew(pipeline,state);
 		for (i=0u; i<8u; i++)
 			CHECK(SparkModelPipelineClientRecover(pipeline) == SPARK_STATUS_IO_ERROR,"dead rank cannot appear recovered");
 		FaultSubmit(pipeline,state,blocked,SPARK_STATUS_IO_ERROR);
-		CHECK(SparkModelPipelineClientSessionFingerprint(pipeline) == fingerprint,"partial recovery does not publish a new fingerprint");
+		CHECK(PipelineClientSessionFingerprint(pipeline) == fingerprint,"partial recovery does not publish a new fingerprint");
 		MockResidentClientRevive(rank);
 	}
 	FaultSettle(pipeline,state,0u);
-	CHECK(SparkModelPipelineClientSessionFingerprint(pipeline) != fingerprint,"complete recovery publishes the changed session");
+	CHECK(PipelineClientSessionFingerprint(pipeline) != fingerprint,"complete recovery publishes the changed session");
 	for (i=0u; i<TEST_RANKS; i++)
 		CHECK(MockResidentClientGeneration(i) > generations[i],"all ranks advance relative to this fault, not the original run");
 }
@@ -476,7 +476,7 @@ static void FaultRunCase(SparkModelPipelineClient *pipeline, FaultState *state,
 		CHECK(MockResidentClientDeliverEvent(rank,r->submission.submission_id,event,SPARK_STATUS_OK,0u) == 1u,"the selected event is actually dropped");
 		for (i=0u; i<64u; i++)
 			FaultStep(pipeline,state,0u);
-		CHECK(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK && view.active_transaction_count == 1u,
+		CHECK(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK && view.active_transaction_count == 1u,
 			"missing acknowledgment or completion retains the transaction");
 		CHECK(r->completion_count == 0u,"progress cannot fabricate a dropped completion");
 		FaultDisconnect(pipeline,state,rank,0u,0u);
@@ -542,7 +542,7 @@ static void FaultRunCase(SparkModelPipelineClient *pipeline, FaultState *state,
 		FaultRecord *continued;
 		SparkModelPipelineClientView before,after;
 		FaultSettle(pipeline,state,0u);
-		CHECK(SparkModelPipelineClientGetView(pipeline,&before) == SPARK_STATUS_OK,"continuation baseline view");
+		CHECK(PipelinePipelineClientView(pipeline,&before) == SPARK_STATUS_OK,"continuation baseline view");
 		continued = FaultNew(pipeline,state);
 		continued->submission.request_id = r->submission.request_id;
 		continued->submission.sequence_id = r->submission.sequence_id;
@@ -581,7 +581,7 @@ static void FaultRunCase(SparkModelPipelineClient *pipeline, FaultState *state,
 			CHECK(MockResidentClientDeliverEvent(rank,continued->submission.submission_id,MOCK_EVENT_RESULT,SPARK_STATUS_IO_ERROR,1u) == 1u,"continued admission fails explicitly");
 		}
 		FaultSettle(pipeline,state,0u);
-		CHECK(SparkModelPipelineClientGetView(pipeline,&after) == SPARK_STATUS_OK && after.continued_count == before.continued_count + 1u,"the continuation lease path actually executed");
+		CHECK(PipelinePipelineClientView(pipeline,&after) == SPARK_STATUS_OK && after.continued_count == before.continued_count + 1u,"the continuation lease path actually executed");
 	}
 	FaultSettle(pipeline,state,kind == FAULT_REORDER);
 	FaultSubmit(pipeline,state,FaultNew(pipeline,state),SPARK_STATUS_OK);

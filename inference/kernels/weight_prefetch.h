@@ -63,21 +63,21 @@ static inline void LmWeightPrefetchNote(SparkGpuStream stream, const void *addre
 	else { group->address[group->count] = start; group->bytes[group->count] = (uint32_t)bytes; group->count++; }
 	group->total += (uint32_t)bytes;
 }
-static inline void SparkTpMeshArEpilogueArmAdd(SparkGpuStream stream, uint64_t elements, uint16_t *dst)
+static inline void TpEpilogueArmAdd(SparkGpuStream stream, uint64_t elements, uint16_t *dst)
 {
 	SparkTpMeshArEpilogueSlot *s = SparkTpMeshArEpilogueSlotPtr();
 	s->stream = stream; s->elements = elements; s->consumed = 0u;
 	s->ep.kind = dst != 0 ? SPARK_TP_MESH_AR_EPILOGUE_ADD_BF16 : 0u;
 	s->ep.width = 0u; s->ep.dst = dst; s->ep.hc_post = 0; s->ep.hc_comb = 0;
 }
-static inline void SparkTpMeshArEpilogueArmHc4(SparkGpuStream stream, uint64_t elements, uint32_t width, const float *post, const float *comb, uint16_t *streams)
+static inline void TpEpilogueArmHc(SparkGpuStream stream, uint64_t elements, uint32_t width, const float *post, const float *comb, uint16_t *streams)
 {
 	SparkTpMeshArEpilogueSlot *s = SparkTpMeshArEpilogueSlotPtr();
 	s->stream = stream; s->elements = elements; s->consumed = 0u;
 	s->ep.kind = post != 0 && comb != 0 && streams != 0 && width != 0u ? SPARK_TP_MESH_AR_EPILOGUE_HC_POST4 : 0u;
 	s->ep.width = width; s->ep.dst = streams; s->ep.hc_post = post; s->ep.hc_comb = comb;
 }
-static inline SparkTpMeshArEpilogue SparkTpMeshArEpilogueTake(SparkGpuStream stream, uint64_t elements, uint64_t slice, uint32_t gather_deg)
+static inline SparkTpMeshArEpilogue TpArEpilogueTake(SparkGpuStream stream, uint64_t elements, uint64_t slice, uint32_t gather_deg)
 {
 	SparkTpMeshArEpilogueSlot *s = SparkTpMeshArEpilogueSlotPtr();
 	SparkTpMeshArEpilogue out = {0u, 0u, 0, 0, 0};
@@ -86,5 +86,5 @@ static inline SparkTpMeshArEpilogue SparkTpMeshArEpilogueTake(SparkGpuStream str
 	if ( gather_deg != 0u && (s->ep.kind != SPARK_TP_MESH_AR_EPILOGUE_HC_POST4 || (s->ep.width % gather_deg) != 0u || ((s->ep.width / gather_deg) & 7u) != 0u || (slice % (s->ep.width / gather_deg)) != 0u) ) return out;
 	out = s->ep; s->ep.kind = 0u; s->consumed = 1u; return out;
 }
-static inline uint32_t SparkTpMeshArEpilogueConsumed(void)
+static inline uint32_t TpArEpilogueConsumed(void)
 { SparkTpMeshArEpilogueSlot *s = SparkTpMeshArEpilogueSlotPtr(); const uint32_t c = s->consumed; s->ep.kind = 0u; s->consumed = 0u; return c; }
