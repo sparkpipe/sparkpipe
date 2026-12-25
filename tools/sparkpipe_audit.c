@@ -72,6 +72,20 @@ static void sa_check_comment_file(const char *rel, const char *full, const char 
     free(buf.data);
 }
 
+typedef struct SaChildEntry {
+    char rel[SA_PATH_CAP];
+    char full[SA_PATH_CAP * 2u];
+    struct stat st;
+} SaChildEntry;
+
+static bool SaStatChild(
+    const char *root, const char *rel_dir, const char *name, SaChildEntry *out, size_t *fails) {
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return false;
+    if (!SaJoinPath(out->rel, sizeof(out->rel), rel_dir, name, fails)) return false;
+    if (!SaJoinPath(out->full, sizeof(out->full), root, out->rel, fails)) return false;
+    return lstat(out->full, &out->st) == 0;
+}
+
 static void SaWalkComments(const char *root, const char *rel_dir, SaCommentCounts *cnt) {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
@@ -80,16 +94,12 @@ static void SaWalkComments(const char *root, const char *rel_dir, SaCommentCount
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char rel[SA_PATH_CAP];
-        char full[SA_PATH_CAP * 2u];
-        struct stat st;
+        SaChildEntry ch;
         if (ent == 0) break;
-        if (sa_skip_comment_dir(rel_dir, ent->d_name)) continue;
-        if (!SaJoinPath(rel, sizeof(rel), rel_dir, ent->d_name, &cnt->fails)) continue;
-        if (!SaJoinPath(full, sizeof(full), root, rel, &cnt->fails)) continue;
-        if (lstat(full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) SaWalkComments(root, rel, cnt);
-        else if (S_ISREG(st.st_mode)) sa_check_comment_file(rel, full, ent->d_name, cnt);
+        if (sa_skip_comment_dir(rel_dir, ent->d_name) || !SaStatChild(root, rel_dir, ent->d_name, &ch, &cnt->fails))
+            continue;
+        if (S_ISDIR(ch.st.st_mode)) SaWalkComments(root, ch.rel, cnt);
+        else if (S_ISREG(ch.st.st_mode)) sa_check_comment_file(ch.rel, ch.full, ent->d_name, cnt);
     }
     (void)closedir(dir);
 }
@@ -203,18 +213,14 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
-        struct stat st;
+        SaChildEntry ch;
         if (ent == 0) break;
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (rel_dir[0] == '\0' && SaInList(ent->d_name, SKIP_ROOT, sizeof(SKIP_ROOT) / sizeof(SKIP_ROOT[0]))) continue;
-        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails)) continue;
-        if (!SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
-        if (lstat(child_full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) SaWalkDefaults(root, child_rel, files_checked, fails);
-        else if (S_ISREG(st.st_mode) && SaHasAnySuffix(ent->d_name, SA_DEFAULT_SUFFIXES,
+        if (!SaStatChild(root, rel_dir, ent->d_name, &ch, fails)) continue;
+        if (S_ISDIR(ch.st.st_mode)) SaWalkDefaults(root, ch.rel, files_checked, fails);
+        else if (S_ISREG(ch.st.st_mode) && SaHasAnySuffix(ent->d_name, SA_DEFAULT_SUFFIXES,
                 sizeof(SA_DEFAULT_SUFFIXES) / sizeof(SA_DEFAULT_SUFFIXES[0])))
-            sa_check_defaults_file(child_rel, child_full, files_checked, fails);
+            sa_check_defaults_file(ch.rel, ch.full, files_checked, fails);
     }
     (void)closedir(dir);
 }
@@ -319,33 +325,7 @@ static void SaExtractFuncsFromFile(
     sa_free_buf(stripped);
 }
 
-static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, size_t *fn_count, size_t *fn_cap,
-    size_t *files_scanned, size_t *fails) {
-    char full_dir[SA_PATH_CAP];
-    DIR *dir;
-    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
-    dir = opendir(full_dir);
-    if (dir == 0) return;
-    for (;;) {
-        struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
-        struct stat st;
-        if (ent == 0) break;
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (strcmp(ent->d_name, "vendor") == 0 || strcmp(ent->d_name, "tests") == 0 ||
-            strcmp(ent->d_name, "build") == 0) continue;
-        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails)) continue;
-        if (!SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
-        if (lstat(child_full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) SaWalkDup(root, child_rel, funcs, fn_count, fn_cap, files_scanned, fails);
-        else if (S_ISREG(st.st_mode) && SaHasAnySuffix(ent->d_name, SA_DUP_SUFFIXES,
-                sizeof(SA_DUP_SUFFIXES) / sizeof(SA_DUP_SUFFIXES[0]))) {
-            *files_scanned += 1u;
-            SaExtractFuncsFromFile(child_rel, child_full, funcs, fn_count, fn_cap);
-        }
-    }
-    (void)closedir(dir);
-}
+
 
 static bool sa_win_table_grow(SaWinBucket **table, size_t *cap) {
     size_t new_cap = (*cap == 0u) ? 16384u : (*cap * 2u);
@@ -366,7 +346,7 @@ static bool sa_win_table_grow(SaWinBucket **table, size_t *cap) {
 }
 
 static void SaWinTableInsert(
-    SaWinBucket **table, size_t *cap, size_t *used, uint64_t h, uint32_t fn_idx, uint32_t off) {
+    SaWinBucket **table, size_t *cap, size_t *used, uint64_t h, uint64_t loc) {
     size_t mask;
     size_t idx;
     SaWinBucket *b;
@@ -387,8 +367,8 @@ static void SaWinTableInsert(
         b->occ = grown;
         b->cap = nc;
     }
-    b->occ[b->count].fn_idx = fn_idx;
-    b->occ[b->count].offset = off;
+    b->occ[b->count].fn_idx = (uint32_t)(loc >> 32u);
+    b->occ[b->count].offset = (uint32_t)loc;
     b->count += 1u;
 }
 
@@ -411,7 +391,7 @@ static bool sa_pair_table_grow(SaPairBucket **table, size_t *cap) {
 }
 
 static void SaPairTableInsert(
-    SaPairBucket **table, size_t *cap, size_t *used, uint64_t key, uint32_t a_off, uint32_t b_off) {
+    SaPairBucket **table, size_t *cap, size_t *used, uint64_t key, uint64_t offs) {
     size_t mask;
     size_t idx;
     SaPairBucket *b;
@@ -431,22 +411,42 @@ static void SaPairTableInsert(
         b->seeds = grown;
         b->cap = nc;
     }
-    b->seeds[b->count].a_off = a_off;
-    b->seeds[b->count].b_off = b_off;
+    b->seeds[b->count].a_off = (uint32_t)(offs >> 32u);
+    b->seeds[b->count].b_off = (uint32_t)offs;
     b->count += 1u;
 }
 
 #include "sparkpipe_audit_dup_helpers.h"
+
+static void SaWalkDup(const char *root, const char *rel_dir, SaDupCtx *ctx) {
+    static const char *const SKIP_DUP[] = { "vendor", "tests", "build" };
+    char full_dir[SA_PATH_CAP];
+    DIR *dir;
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, &ctx->fails)) return;
+    dir = opendir(full_dir);
+    if (dir == 0) return;
+    for (;;) {
+        struct dirent *ent = readdir(dir);
+        SaChildEntry ch;
+        if (ent == 0) break;
+        if (SaInList(ent->d_name, SKIP_DUP, sizeof(SKIP_DUP) / sizeof(SKIP_DUP[0]))) continue;
+        if (!SaStatChild(root, rel_dir, ent->d_name, &ch, &ctx->fails)) continue;
+        if (S_ISDIR(ch.st.st_mode)) SaWalkDup(root, ch.rel, ctx);
+        else if (S_ISREG(ch.st.st_mode) && SaHasAnySuffix(ent->d_name, SA_DUP_SUFFIXES,
+                sizeof(SA_DUP_SUFFIXES) / sizeof(SA_DUP_SUFFIXES[0]))) {
+            ctx->files += 1u;
+            SaExtractFuncsFromFile(ch.rel, ch.full, &ctx->funcs, &ctx->fn_count, &ctx->fn_cap);
+        }
+    }
+    (void)closedir(dir);
+}
 
 static int32_t SaCmdDup(const char *root, uint32_t min_lines, bool json_mode) {
     SaDupCtx ctx;
     size_t root_count = sizeof(SA_DUP_ROOTS) / sizeof(SA_DUP_ROOTS[0]);
     size_t idx;
     memset(&ctx, 0, sizeof(ctx));
-    for (idx = 0u; idx < root_count; ++idx) {
-        SaWalkDup(root, SA_DUP_ROOTS[idx],
-            &ctx.funcs, &ctx.fn_count, &ctx.fn_cap, &ctx.files, &ctx.fails);
-    }
+    for (idx = 0u; idx < root_count; ++idx) SaWalkDup(root, SA_DUP_ROOTS[idx], &ctx);
     for (idx = 0u; idx < ctx.fn_count; ++idx) sa_dup_win_fn(&ctx, (uint32_t)idx);
     for (idx = 0u; idx < ctx.wcap; ++idx) sa_dup_pair_bucket(&ctx, &ctx.wtab[idx]);
     sa_dup_free_wins(&ctx);
@@ -459,6 +459,12 @@ static int32_t SaCmdDup(const char *root, uint32_t min_lines, bool json_mode) {
     return ctx.fails > 0u ? 1 : 0;
 }
 
+static bool sa_skip_purity_dir(const char *rel_dir, const char *name) {
+    if (strcmp(name, ".git") == 0 || strcmp(name, "__pycache__") == 0) return true;
+    return rel_dir[0] == '\0' && SaInList(name, SA_PURITY_SKIP_DIRS,
+        sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0]));
+}
+
 static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fails) {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
@@ -467,20 +473,13 @@ static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fai
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
-        struct stat st;
+        SaChildEntry ch;
         if (ent == 0) break;
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (rel_dir[0] == '\0' && SaInList(ent->d_name, SA_PURITY_SKIP_DIRS,
-                sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0]))) continue;
-        if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, "__pycache__") == 0) continue;
-        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails)) continue;
-        if (!SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
-        if (lstat(child_full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) SaWalkPurityFiles(root, child_rel, fails);
-        else if (S_ISREG(st.st_mode) && SaHasAnySuffix(ent->d_name, SA_PURITY_FORBIDDEN_SUFFIXES,
+        if (sa_skip_purity_dir(rel_dir, ent->d_name) || !SaStatChild(root, rel_dir, ent->d_name, &ch, fails)) continue;
+        if (S_ISDIR(ch.st.st_mode)) SaWalkPurityFiles(root, ch.rel, fails);
+        else if (S_ISREG(ch.st.st_mode) && SaHasAnySuffix(ent->d_name, SA_PURITY_FORBIDDEN_SUFFIXES,
                 sizeof(SA_PURITY_FORBIDDEN_SUFFIXES) / sizeof(SA_PURITY_FORBIDDEN_SUFFIXES[0]))) {
-            printf("FAIL purity: forbidden C++/CUDA file %s\n", child_rel);
+            printf("FAIL purity: forbidden C++/CUDA file %s\n", ch.rel);
             *fails += 1u;
         }
     }
@@ -488,6 +487,8 @@ static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fai
 }
 
 typedef struct SaCppBlockState {
+    const char *rel;
+    size_t *fails;
     bool in_cpp;
     bool valid_extern;
     size_t cpp_start;
@@ -495,8 +496,7 @@ typedef struct SaCppBlockState {
     size_t body_lines;
 } SaCppBlockState;
 
-static void sa_purity_header_line(
-    const char *t, size_t tl, const char *rel, size_t line_no, SaCppBlockState *st, size_t *fails) {
+static void sa_purity_header_line(const char *t, size_t tl, size_t line_no, SaCppBlockState *st) {
     if (!st->in_cpp) {
         if (SaLineIsCppIf(t, tl)) {
             st->in_cpp = true;
@@ -518,8 +518,8 @@ static void sa_purity_header_line(
         st->cpp_depth -= 1u;
         if (st->cpp_depth == 0u) {
             if (!st->valid_extern || st->body_lines != 1u) {
-                printf("FAIL purity: %s:%zu: non-extern-\"C\" __cplusplus block\n", rel, st->cpp_start);
-                *fails += 1u;
+                printf("FAIL purity: %s:%zu: non-extern-\"C\" __cplusplus block\n", st->rel, st->cpp_start);
+                *st->fails += 1u;
             }
             st->in_cpp = false;
         }
@@ -533,7 +533,7 @@ static void sa_purity_header_line(
 
 static void SaCheckPurityHeader(const char *full_path, const char *rel, size_t *headers_checked, size_t *fails) {
     SaBuf buf;
-    SaCppBlockState st = { false, false, 0u, 0u, 0u };
+    SaCppBlockState st = { rel, fails, false, false, 0u, 0u, 0u };
     size_t i = 0u;
     size_t line_no = 1u;
     if (!SaReadFile(full_path, &buf)) return;
@@ -544,7 +544,7 @@ static void SaCheckPurityHeader(const char *full_path, const char *rel, size_t *
         size_t tl;
         while (i < buf.len && buf.data[i] != '\n') i += 1u;
         if (SaTrimLine(buf.data + ls, i - ls, &t, &tl))
-            sa_purity_header_line(t, tl, rel, line_no, &st, fails);
+            sa_purity_header_line(t, tl, line_no, &st);
         if (i < buf.len && buf.data[i] == '\n') i += 1u;
         line_no += 1u;
     }
@@ -564,17 +564,13 @@ static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *h
     if (dir == 0) return;
     for (;;) {
         struct dirent *ent = readdir(dir);
-        char child_rel[SA_PATH_CAP], child_full[SA_PATH_CAP * 2u];
-        struct stat st;
+        SaChildEntry ch;
         if (ent == 0) break;
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails)) continue;
-        if (strcmp(child_rel, "runtime/device/nvrm/vendor") == 0) continue;
-        if (!SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
-        if (lstat(child_full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) SaWalkPurityHeaders(root, child_rel, headers_checked, fails);
-        else if (S_ISREG(st.st_mode) && SaEndsWith(ent->d_name, ".h"))
-            SaCheckPurityHeader(child_full, child_rel, headers_checked, fails);
+        if (!SaStatChild(root, rel_dir, ent->d_name, &ch, fails)) continue;
+        if (strcmp(ch.rel, "runtime/device/nvrm/vendor") == 0) continue;
+        if (S_ISDIR(ch.st.st_mode)) SaWalkPurityHeaders(root, ch.rel, headers_checked, fails);
+        else if (S_ISREG(ch.st.st_mode) && SaEndsWith(ent->d_name, ".h"))
+            SaCheckPurityHeader(ch.full, ch.rel, headers_checked, fails);
     }
     (void)closedir(dir);
 }
@@ -644,6 +640,20 @@ static int32_t SaCmdPurity(const char *root) {
     return 0;
 }
 
+static int32_t SaDispatchCmd(const char *cmd, const char *root, uint32_t min_lines, bool json_mode) {
+    if (strcmp(cmd, "comments") == 0) return SaCmdComments(root);
+    if (strcmp(cmd, "defaults") == 0) return SaCmdDefaults(root);
+    if (strcmp(cmd, "size") == 0) return SaCmdSize(root);
+    if (strcmp(cmd, "dup") == 0) return SaCmdDup(root, min_lines, json_mode);
+    if (strcmp(cmd, "purity") == 0) return SaCmdPurity(root);
+    if (strcmp(cmd, "all") == 0) {
+        int32_t rc = SaCmdComments(root) | SaCmdDefaults(root) | SaCmdPurity(root) | SaCmdSize(root);
+        return rc != 0 ? 1 : 0;
+    }
+    fprintf(stderr, "sparkpipe_audit: unknown subcommand '%s'\n", cmd);
+    return 2;
+}
+
 int main(int argc, char **argv) {
     const char *root = ".";
     uint32_t min_lines = SA_DUP_DEFAULT_MIN;
@@ -666,19 +676,5 @@ int main(int argc, char **argv) {
             root = argv[i];
         }
     }
-    if (strcmp(argv[1], "comments") == 0) return SaCmdComments(root);
-    if (strcmp(argv[1], "defaults") == 0) return SaCmdDefaults(root);
-    if (strcmp(argv[1], "size") == 0) return SaCmdSize(root);
-    if (strcmp(argv[1], "dup") == 0) return SaCmdDup(root, min_lines, json_mode);
-    if (strcmp(argv[1], "purity") == 0) return SaCmdPurity(root);
-    if (strcmp(argv[1], "all") == 0) {
-        int32_t rc = 0;
-        rc |= SaCmdComments(root);
-        rc |= SaCmdDefaults(root);
-        rc |= SaCmdPurity(root);
-        rc |= SaCmdSize(root);
-        return rc != 0 ? 1 : 0;
-    }
-    fprintf(stderr, "sparkpipe_audit: unknown subcommand '%s'\n", argv[1]);
-    return 2;
+    return SaDispatchCmd(argv[1], root, min_lines, json_mode);
 }
