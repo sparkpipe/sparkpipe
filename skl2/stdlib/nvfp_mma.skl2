@@ -52,6 +52,16 @@ macro fp8_dot2(INIT, w0, sel, a_ptr, p) {
     acc = fma(sc, p_[0] + p_[1], acc);
 }
 
+@export macro vec4_scale(d, sc) {
+    d = pack_f32x4(d.x * sc, d.y * sc, d.z * sc, d.w * sc);
+}
+
+@export macro vec4_dot_bf16(acc, d, a) {
+    reg u32x2 a_ = a;
+    acc = fma(d.w, bf16_hi(a_[1]),
+        fma(d.z, bf16_lo(a_[1]), fma(d.y, bf16_hi(a_[0]), fma(d.x, bf16_lo(a_[0]), acc))));
+}
+
 @export macro gqa_bf16_load_pk(HD, src, lane, dst) {
     if constexpr (HD == 128) {
         reg u32x2 v_ = ldg64_persist(ptr_add(src, lane, 8));
@@ -328,4 +338,31 @@ macro nvfp_c4_quad_kh(a_base, sh_off, sc_raw, hi, acc) {
         nvfp_load_af(MF, stage_s, a_off0_, 1, af_);
         nvfp_c4_kh(MF, stage_s + b_row0_ + ((1 ^ b_swz_) << 4), sp1_, af_, acc);
     }
+}
+
+macro mla_vupd(k, off, keep, add, acc) {
+    unroll (i_ = 0..4) {
+        acc[off + (i_ << 1)] = fma(acc[off + (i_ << 1)], keep, add * bf16_lo(k[i_]));
+        acc[off + (i_ << 1) + 1] = fma(acc[off + (i_ << 1) + 1], keep, add * bf16_hi(k[i_]));
+    }
+}
+
+@export macro mla_accum(k0, k1, kr, sh_q, acc) {
+    reg f32 d0_ = lds32(sh_q, 512 + (lane_id() << 1)) * bf16_lo(kr);
+    reg f32 d1_ = lds32(sh_q, 513 + (lane_id() << 1)) * bf16_hi(kr);
+    unroll (u_ = 0..4) {
+        d0_ = fma(lds32(sh_q, (lane_id() << 3) + (u_ << 1)), bf16_lo(k0[u_]), d0_);
+        d1_ = fma(lds32(sh_q, (lane_id() << 3) + (u_ << 1) + 1), bf16_hi(k0[u_]), d1_);
+        d0_ = fma(lds32(sh_q, 256 + (lane_id() << 3) + (u_ << 1)), bf16_lo(k1[u_]), d0_);
+        d1_ = fma(lds32(sh_q, 257 + (lane_id() << 3) + (u_ << 1)), bf16_hi(k1[u_]), d1_);
+    }
+    d0_ = warp_sum(d0_ + d1_);
+    d1_ = maxf(acc[16], d0_);
+    reg f32 keep_ = (f32_as_u32(acc[16]) != 0xFF800000)
+        ? exp2_ftz((acc[16] - d1_) * 1.4426950408889634f) : 0.0f;
+    d0_ = exp2_ftz((d0_ - d1_) * 1.4426950408889634f);
+    acc[17] = fma(acc[17], keep_, d0_);
+    acc[16] = d1_;
+    mla_vupd(k0, 0, keep_, d0_, acc);
+    mla_vupd(k1, 8, keep_, d0_, acc);
 }
