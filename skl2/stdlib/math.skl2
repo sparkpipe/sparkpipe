@@ -809,9 +809,11 @@ import "stdlib/nvfp_mma.skl2";
 }
 
 @export macro gqa_row_kv_header(q_heads, kv_heads, qh, seq_of_row, row_pos, ctx_len, row, out_kv_h, out_seq, out_bound) {
-    reg u32 _g_ratio = 0; reg u32 _g_rem = 0; u32_divmod(q_heads, kv_heads, _g_ratio, _g_rem);
-    u32_divmod(qh, _g_ratio, out_kv_h, _g_rem);
-    row_ctx_bounds(seq_of_row, row_pos, ctx_len, row, out_seq, out_bound);
+    reg u32 _g_ratio = 0; reg u32 _g_rem = 0; reg u32 _kv_r = 0; reg u32 _sq_r = 0; reg u32 _bn_r = 0;
+    u32_divmod(q_heads, kv_heads, _g_ratio, _g_rem);
+    u32_divmod(qh, _g_ratio, _kv_r, _g_rem);
+    row_ctx_bounds(seq_of_row, row_pos, ctx_len, row, _sq_r, _bn_r);
+    out_kv_h = shfl_idx(_kv_r, 0); out_seq = shfl_idx(_sq_r, 0); out_bound = shfl_idx(_bn_r, 0);
 }
 
 macro warp_sig_load(IS_BF16, logits, idx, out_s) {
@@ -875,10 +877,9 @@ macro warp_sig_load(IS_BF16, logits, idx, out_s) {
 }
 @export macro nvfp4_w2_dot32(w_row, sc_row, a_row, chunks32, sub_lane, out_d) {
     out_d = 0.0f;
-    pipeline(4) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+    for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
         reg u32x4 _w1 = ldg128_stream(ptr_add(w_row, _b, 16));
-        reg u32 _bi = _b;
-        nvfp_one_w(out_d, ptr_add(sc_row, _bi, 2), _w1, ptr_add(a_row, _bi << 2, 16));
+        nvfp_one_w(out_d, ptr_add(sc_row, _b, 2), _w1, ptr_add(a_row, _b << 2, 16));
     }
 }
 @export macro online_softmax_step_f32(sc, rmax, rsum, out_rf, out_w) {

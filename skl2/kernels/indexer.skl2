@@ -377,14 +377,19 @@ macro glm52_idx_validate_view(index_view, index_query, head_weight, seq_of_row, 
     out_seq = 0xFFFFFFFF; if (valid != 0) { out_seq = ldg32_persist(ptr_add(seq_of_row, row, 4)); } out_ok = (valid == 0) ? 0 : ((out_seq < seq_cnt) ? 1 : 2);
 }
 macro glm52_idx_score_tile(HEAD_TILES, USE_SMEM_Q, s_q, index_view, qbase, head_weight, seq, deg, rk, gr, fk, soff, first, limit, bound, lane, grp, pr, qk_scale, scores, row, score_stride) {
-    reg u32 key = first + grp; reg u64 kslot = 0; reg u32 kok = 0; if (key < limit) { reg u32 sem = 0; kv_shard_local_pos(deg, rk, gr, key, sem); kv_shard_slot_addr(index_view, seq, (sem >= fk) ? (sem + soff) : sem, 256, kslot, kok); } reg f32x4 acc[HEAD_TILES]; unroll (ht = 0..HEAD_TILES) { acc[ht] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
-    for (ureg u32 st = 0; st < 8; st += 1) {
-        reg u32 kb0 = 0; reg u32 kb1 = 0;
-        if (kok != 0) { kb0 = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1), 2)); kb1 = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1) + 8, 2)); }
-        reg u32x2 bv = pack_u32x2(kb0, kb1);
-        unroll (ht = 0..HEAD_TILES) { if constexpr (USE_SMEM_Q == 1) { acc[ht] = hmma16816_bf16(lds128(s_q, ((((ht << 3) + st) << 5) + lane) << 2), bv, acc[ht]); } else { reg u64 top = ptr_add(qbase, ((ht << 4) + grp) * 128 + (st << 4) + (pr << 1), 2); reg u64 bot = ptr_add(top, 1024, 2); acc[ht] = hmma16816_bf16(pack_u32x4(ldg32_persist(top), ldg32_persist(bot), ldg32_persist(ptr_add(top, 8, 2)), ldg32_persist(ptr_add(bot, 8, 2))), bv, acc[ht]); } }
+    reg u32 key = first + grp; reg u64 kslot = 0; reg u32 kok = 0; if (key < limit) { reg u32 sem = 0; kv_shard_local_pos(deg, rk, gr, key, sem); kv_shard_slot_addr(index_view, seq, (sem >= fk) ? (sem + soff) : sem, 256, kslot, kok); }
+    reg f32 lo = 0.0f; reg f32 hi = 0.0f;
+    for (ureg u32 hb = 0; hb < HEAD_TILES; hb += 2) {
+        reg f32x4 acc[2]; unroll (ht = 0..2) { acc[ht] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+        for (ureg u32 st = 0; st < 8; st += 1) {
+            reg u32 kb0 = 0; reg u32 kb1 = 0;
+            if (kok != 0) { kb0 = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1), 2)); kb1 = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1) + 8, 2)); }
+            reg u32x2 bv = pack_u32x2(kb0, kb1);
+            unroll (ht = 0..2) { if constexpr (USE_SMEM_Q == 1) { acc[ht] = hmma16816_bf16(lds128(s_q, (((((hb + ht) << 3) + st) << 5) + lane) << 2), bv, acc[ht]); } else { reg u64 top = ptr_add(qbase, (((hb + ht) << 4) + grp) * 128 + (st << 4) + (pr << 1), 2); reg u64 bot = ptr_add(top, 1024, 2); acc[ht] = hmma16816_bf16(pack_u32x4(ldg32_persist(top), ldg32_persist(bot), ldg32_persist(ptr_add(top, 8, 2)), ldg32_persist(ptr_add(bot, 8, 2))), bv, acc[ht]); } }
+        }
+        unroll (ht = 0..2) { reg u32 wi_ = ((row * HEAD_TILES + hb + ht) << 4) + grp; reg f32 w0 = u32_as_f32(ldg32_persist(ptr_add(head_weight, wi_, 4))); reg f32 w1 = u32_as_f32(ldg32_persist(ptr_add(head_weight, wi_ + 8, 4))); lo = fma(w1, maxf(acc[ht][2], 0.0f), fma(w0, maxf(acc[ht][0], 0.0f), lo)); hi = fma(w1, maxf(acc[ht][3], 0.0f), fma(w0, maxf(acc[ht][1], 0.0f), hi)); }
     }
-    reg f32 lo = 0.0f; reg f32 hi = 0.0f; reg f32 w0 = 0.0f; reg f32 w1 = 0.0f; unroll (ht = 0..HEAD_TILES) { reg u32 wi_ = row * (HEAD_TILES << 4) + (ht << 4) + grp; w0 = u32_as_f32(ldg32_persist(ptr_add(head_weight, wi_, 4))); w1 = u32_as_f32(ldg32_persist(ptr_add(head_weight, wi_ + 8, 4))); lo = fma(w1, maxf(acc[ht][2], 0.0f), fma(w0, maxf(acc[ht][0], 0.0f), lo)); hi = fma(w1, maxf(acc[ht][3], 0.0f), fma(w0, maxf(acc[ht][1], 0.0f), hi)); } unroll (sh = 0..3) { lo = lo + shfl_xor(lo, 4 << sh); hi = hi + shfl_xor(hi, 4 << sh); }
+    unroll (sh = 0..3) { lo = lo + shfl_xor(lo, 4 << sh); hi = hi + shfl_xor(hi, 4 << sh); }
     if (grp == 0) { reg u32 written = first + (pr << 1); idx_d41_store_pair(scores, row, score_stride, written, (written < bound) ? f32_as_u32(lo * qk_scale) : 0xFF800000, (written + 1 < bound) ? f32_as_u32(hi * qk_scale) : 0xFF800000); }
 }
 macro glm52_idx_score_prep(index_view, fork_pos, slot_off_p, row, bound, score_stride, out_deg, out_rk, out_gr, out_limit, out_total_tiles, out_fk, out_soff) {

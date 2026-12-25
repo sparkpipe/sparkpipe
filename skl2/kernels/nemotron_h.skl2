@@ -11,14 +11,6 @@ macro nem_mamba_silu_gate(y_f32, proj_bf16, y_off, p_off, out_yg) {
     out_yg = _yv * _sg;
 }
 
-macro nem_fp8_dot16_unit(acc, vw, a0, a1) {
-    reg f32x4 _d0 = cvt_e4m3x4_f32x4(vw[0]);
-    reg f32x4 _d1 = cvt_e4m3x4_f32x4(vw[1]);
-    reg f32x4 _d2 = cvt_e4m3x4_f32x4(vw[2]);
-    reg f32x4 _d3 = cvt_e4m3x4_f32x4(vw[3]);
-    fp8_e4m3_dot16_dec_acc(acc, 1.0f, _d0, _d1, _d2, _d3, a0, a1);
-}
-
 macro nem_nvfp4_dot16_row(w_row, s_row, a_row, chunks16, sub, out_acc) {
     out_acc = 0.0f;
     for (reg u32 _c = sub; _c < chunks16; _c += 16) {
@@ -45,12 +37,17 @@ macro nem_codec_dot(CODEC, w_base, s_base, e_row, exp_id, local_experts, a_row, 
         lanes_reduce_sum(16, out_dot);
     } else if constexpr (CODEC == 1) {
         reg u64 _wr = ptr_add(w_base, e_row, in_dim);
-        reg u32 _c16 = in_dim >> 4;
-        for (reg u32 _c = sub; _c < _c16; _c += 16) {
-            reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _c << 1, 16));
-            reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_c << 1) + 1, 16));
-            reg u32x4 _vw = ldg128_stream(ptr_add(_wr, _c, 16));
-            nem_fp8_dot16_unit(out_dot, _vw, _a0, _a1);
+        ureg u32 _c8 = in_dim >> 3;
+        for (reg u32 _c = sub; _c < _c8; _c += 16) {
+            reg u32x2 _vw = ldg64_stream(ptr_add(_wr, _c, 8));
+            reg u32x4 _va = ldg128_persist(ptr_add(a_row, _c, 16));
+            unroll (h = 0..2) {
+                reg f32x4 _d = cvt_e4m3x4_f32x4(_vw[h]);
+                reg u32 _a0 = _va[h * 2];
+                reg u32 _a1 = _va[h * 2 + 1];
+                out_dot = fma(_d[0], bf16_lo(_a0), fma(_d[1], bf16_hi(_a0), out_dot));
+                out_dot = fma(_d[2], bf16_lo(_a1), fma(_d[3], bf16_hi(_a1), out_dot));
+            }
         }
         lanes_reduce_sum(16, out_dot);
         out_dot = out_dot * u32_as_f32(ldg32_persist(ptr_add(s_base, exp_id, 4)));
@@ -636,7 +633,7 @@ instantiate nem_moe_relu2_up_tpl<2> as nem_moe_relu2_up_nvfp4;
     reg u64 s_ptr = 0;
     if constexpr (CODEC >= 1) { s_ptr = down_scale; }
     reg f32 total = 0.0f;
-    for (reg u32 k = 0; k < top_k; k += 1) {
+    for (ureg u32 k = 0; k < top_k; k += 1) {
         reg u32 slot_id = row * top_k + k;
         reg u32 exp_id = ldg32_persist(ptr_add(route_idx, slot_id, 4));
         if (exp_id < local_experts) {

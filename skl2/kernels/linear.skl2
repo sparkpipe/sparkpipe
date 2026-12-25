@@ -176,20 +176,23 @@ macro staged_gate_norm_row(HEADS, ROUND_NORM, primary, gate, row, within, half_i
         if ((within & 1) == 0) { sts32(s_in, r * (HEADS * 64) + (h << 6) + (within >> 1), pack_u16x2(out16, other)); } barrier(); }
 }
 @pdl @concept(linear) template kernel[BLOCK256, REGS] staged_gate_out_gemv_tpl<HAS_NORM, HEADS, ROUND_NORM, RG, REGS>(global u32* primary, global u32* gate, if (HAS_NORM == 1) global f32* norm_w, global u32* out_weight, global u32* output, u32 rows, u32 hidden, if (HAS_NORM == 1) f32 eps) {
-    shared u32 s_in[RG * HEADS * 64]; if constexpr (HAS_NORM == 1) { shared f32 s_wsum[8]; } acqbulk(); reg u32 base_row = ctaid_y() * RG; if (base_row >= rows) { preexit(); return; }
-    reg u32 count = (rows - base_row < RG) ? (rows - base_row) : RG; reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    shared u32 s_in[RG * HEADS * 64]; if constexpr (HAS_NORM == 1) { shared f32 s_wsum[8]; } acqbulk(); ureg u32 base_row = ctaid_y() * RG; if (base_row >= rows) { preexit(); return; }
+    ureg u32 count = (rows - base_row < RG) ? (rows - base_row) : RG; reg u32 tid = tid_x(); ureg u32 wid = warp_id(); reg u32 lane = lane_id();
     if constexpr (HAS_NORM == 1) {
         reg u32 half_id = tid >> 7; reg u32 within = tid & 127; reg f32 nw = u32_as_f32(ldg32_persist(ptr_add(norm_w, within, 4)));
-        for (reg u32 r = 0; r < count; r += 1) { staged_gate_norm_row(HEADS, ROUND_NORM, primary, gate, base_row + r, within, half_id, within >> 5, lane, nw, eps, s_wsum, s_in, r); } } else {
-        for (reg u32 r = 0; r < count; r += 1) {
-            reg u32 rbase = (base_row + r) * (HEADS * 64);
+        for (ureg u32 r = 0; r < count; r += 1) { staged_gate_norm_row(HEADS, ROUND_NORM, primary, gate, base_row + r, within, half_id, within >> 5, lane, nw, eps, s_wsum, s_in, r); } } else {
+        for (ureg u32 r = 0; r < count; r += 1) {
+            ureg u32 rbase = (base_row + r) * (HEADS * 64);
             for (reg u32 i = tid; i < HEADS * 64; i += BLOCK256) {
                 reg u32 vv = ldg32_persist(ptr_add(primary, rbase + i, 4)); reg u32 gv = ldg32_persist(ptr_add(gate, rbase + i, 4)); reg f32 s0 = 0.0f; reg f32 s1 = 0.0f; sigmoid_exact_f32(bf16_lo(gv), s0);
                 sigmoid_exact_f32(bf16_hi(gv), s1); sts32(s_in, r * (HEADS * 64) + i, pack_bf16x2(bf16_lo(vv) * s0, bf16_hi(vv) * s1)); } }
         barrier(); }
-    unroll (pass = 0..4) {
-        reg u32 col = ((ctaid_x() << 2) + pass) * 8 + wid; reg u64 w0 = ptr_add(out_weight, ((col < hidden) ? col : 0) * (HEADS * 16), 16); reg f32 acc[RG]; unroll (r = 0..RG) { acc[r] = 0.0f; }
-        pipeline(RG == 1 ? 4 : 2) for (reg u32 c = lane; c < HEADS * 16; c += 32) { reg u32x4 vw = ldg128_stream(ptr_add(w0, c, 16)); unroll (r = 0..RG) { if (r < count) { bf16_dot8_acc(acc[r], vw, lds128(s_in, r * (HEADS * 64) + (c << 2))); } } }
+    for (ureg u32 pass = 0; pass < 4; pass += 1) {
+        ureg u32 col = ((ctaid_x() << 2) + pass) * 8 + wid; ureg u64 w0 = ptr_add(out_weight, ((col < hidden) ? col : 0) * (HEADS * 16), 16); reg f32 acc[RG]; unroll (r = 0..RG) { acc[r] = 0.0f; }
+        if constexpr (RG <= 8) {
+            pipeline(RG == 1 ? 4 : 2) for (reg u32 c = lane; c < HEADS * 16; c += 32) { reg u32x4 vw = ldg128_stream(ptr_add(w0, c, 16)); reg u32 ci = c; unroll (r = 0..RG) { if (r < count) { reg u32x4 va = lds128(s_in, r * (HEADS * 64) + (ci << 2)); bf16_dot8_regs(acc[r], vw, va); } } }
+        } else {
+            for (reg u32 c = lane; c < HEADS * 16; c += 32) { reg u32x4 vw = ldg128_stream(ptr_add(w0, c, 16)); unroll (r = 0..RG) { if (r < count) { reg u32x4 va = lds128(s_in, r * (HEADS * 64) + (c << 2)); bf16_dot8_regs(acc[r], vw, va); } } } }
         unroll (r = 0..RG) { if (r < count) { acc[r] = warp_sum(acc[r]); if (lane == 0 && col < hidden) { stg16(ptr_add(output, (base_row + r) * hidden + col, 2), f32_to_bf16(acc[r])); } } } }
     preexit();
 }
