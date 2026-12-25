@@ -623,7 +623,8 @@ static SparkStatus RegResolve(RegisterEntry *entry) {
 		entry->bundle = bundle;
 		return SPARK_STATUS_OK;
 	}
-	RegisterCubin *cubin = entry->overlaid != 0u ? &reg_ov.catalog.cubins[entry->cubin] : &entry->module->catalog.cubins[entry->cubin];
+	RegisterCubin *cubin = entry->overlaid != 0u ? &reg_ov.catalog.cubins[entry->cubin] :
+			&entry->module->catalog.cubins[entry->cubin];
 	if (cubin->library == 0 && SparkDeviceLibraryLoad(&cubin->library, cubin->path, REGISTER_OWNER) != SPARK_STATUS_OK)
 		SPARK_FAIL(SparkDeviceLastError()->status);
 	if (SparkDeviceKernelCreate(&entry->kernel, cubin->library, entry->name) != SPARK_STATUS_OK)

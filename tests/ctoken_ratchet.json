@@ -1694,12 +1694,12 @@
     },
     "runtime/device/nvrm/nvrm_register.c": {
       "tokens": 9689,
-      "lines": 1047,
-      "max_func_tokens": 682,
-      "max_func_lines": 61,
-      "long_lines": 73,
-      "max_line_chars": 175,
-      "packed_lines": 30
+      "lines": 1044,
+      "max_func_tokens": 405,
+      "max_func_lines": 43,
+      "long_lines": 0,
+      "max_line_chars": 120,
+      "packed_lines": 0
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "tokens": 10233,
