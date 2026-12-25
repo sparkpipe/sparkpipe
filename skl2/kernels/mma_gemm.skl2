@@ -85,11 +85,10 @@ macro exact_bf16_run_kloop(IS_SWIGLU, WARPS_M, RPG, NPG, sub, chunks, ffn_ch, w_
         pipeline for (reg u32 c = sub; c < chunks; c += 32) {
             exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[0], c, 16), g0); exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[1], c, 16), g1); exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[2], c, 16), g2); exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[3], c, 16), g3);
             exact_bf16_unpack8(g0, wf0); reg u32x4 a0 = ldg128_persist(ptr_add(a_row[0], c, 16)); reg u32x4 a1 = ldg128_persist(ptr_add(a_row[1], c, 16)); reg u32x4 a2 = ldg128_persist(ptr_add(a_row[2], c, 16));
-            reg u32x4 a3 = ldg128_persist(ptr_add(a_row[3], c, 16)); exact_bf16_dot1_packed(acc_g[0], wf0, a0); exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[0], c + ffn_ch, 16), up0); exact_bf16_dot1_packed(acc_g[1], wf0, a1);
-            exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[1], c + ffn_ch, 16), up1); exact_bf16_dot1_packed(acc_g[2], wf0, a2); exact_bf16_dot1_packed(acc_g[3], wf0, a3); exact_bf16_dot1_4rows(1, g1, wf0, a0, a1, a2, a3, acc_g);
-            exact_bf16_dot1_4rows(2, g2, wf0, a0, a1, a2, a3, acc_g); exact_bf16_dot1_4rows(0, up0, wf0, a0, a1, a2, a3, acc_u); exact_bf16_ldg_w_set(WARPS_M, ptr_add(w_row[2], c + ffn_ch, 16), up0);
-            exact_bf16_dot1_4rows(3, g3, wf0, a0, a1, a2, a3, acc_g); exact_bf16_dot1_4rows(1, up1, wf0, a0, a1, a2, a3, acc_u); exact_bf16_ldg_w_set(WARPS_M, ptr_add(w_row[3], c + ffn_ch, 16), up1);
-            exact_bf16_dot1_4rows(2, up0, wf0, a0, a1, a2, a3, acc_u); exact_bf16_dot1_4rows(3, up1, wf0, a0, a1, a2, a3, acc_u); } } }
+            reg u32x4 a3 = ldg128_persist(ptr_add(a_row[3], c, 16)); exact_bf16_dot1_packed(acc_g[0], wf0, a0); exact_bf16_dot1_packed(acc_g[1], wf0, a1); exact_bf16_dot1_packed(acc_g[2], wf0, a2);
+            exact_bf16_dot1_packed(acc_g[3], wf0, a3); exact_bf16_dot1_4rows(1, g1, wf0, a0, a1, a2, a3, acc_g); exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[0], c + ffn_ch, 16), up0); exact_bf16_dot1_4rows(2, g2, wf0, a0, a1, a2, a3, acc_g);
+            exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[1], c + ffn_ch, 16), up1); exact_bf16_dot1_4rows(3, g3, wf0, a0, a1, a2, a3, acc_g); exact_bf16_dot1_4rows(0, up0, wf0, a0, a1, a2, a3, acc_u); exact_bf16_ldg_w_set(WARPS_M, ptr_add(w_row[2], c + ffn_ch, 16), up0);
+            exact_bf16_dot1_4rows(1, up1, wf0, a0, a1, a2, a3, acc_u); exact_bf16_ldg_w_set(WARPS_M, ptr_add(w_row[3], c + ffn_ch, 16), up1); exact_bf16_dot1_4rows(2, up0, wf0, a0, a1, a2, a3, acc_u); exact_bf16_dot1_4rows(3, up1, wf0, a0, a1, a2, a3, acc_u); } } }
 @pdl @concept(linear) template kernel[WARPS_M * WARPS_N * 32, REGS] qwen_exact_bf16_tpl<IS_SWIGLU, WARPS_M, WARPS_N, RPG, NPG, REGS>(if (IS_SWIGLU == 0) blob[96, 8] args, if (IS_SWIGLU == 1) global u32* w_gate_up, if (IS_SWIGLU == 1) global u32* activation, if (IS_SWIGLU == 1) global u32* output, if (IS_SWIGLU == 1) u32 rows_in, if (IS_SWIGLU == 1) u32 input_dim_in, if (IS_SWIGLU == 1) u32 ffn_rows_in) {
     acqbulk(); ureg u32 bx = ctaid_x(); ureg u64 w_ptr = 0; ureg u64 o_ptr = 0; ureg u32 out_dim = 0; ureg u32 fb = 0; ureg u32 rows = 0; ureg u32 chunks = 0;
     if constexpr (IS_SWIGLU == 0) { exact_multi_select_part(args, bx, w_ptr, o_ptr, out_dim, fb); rows = param_u32(args, 88); chunks = param_u32(args, 92) >> 3; } else { rows = rows_in; chunks = input_dim_in >> 3; }
@@ -104,8 +103,8 @@ macro exact_bf16_run_kloop(IS_SWIGLU, WARPS_M, RPG, NPG, sub, chunks, ffn_ch, w_
     preexit(); }
 instantiate qwen_exact_bf16_tpl<0, 1, 4, 4, 4, 80> as qwen_exact_bf16_multi_w1x4_r4_n4; instantiate qwen_exact_bf16_tpl<0, 2, 4, 4, 4, 80> as qwen_exact_bf16_multi_w2x4_r4_n4;
 instantiate qwen_exact_bf16_tpl<0, 4, 2, 4, 4, 80> as qwen_exact_bf16_multi_w4x2_r4_n4; instantiate qwen_exact_bf16_tpl<0, 4, 2, 8, 2, 80> as qwen_exact_bf16_multi_w4x2_r8_n2;
-instantiate qwen_exact_bf16_tpl<1, 1, 4, 4, 4, 112> as qwen_exact_bf16_gate_up_swiglu_w1x4_r4_n4; instantiate qwen_exact_bf16_tpl<1, 2, 4, 4, 4, 112> as qwen_exact_bf16_gate_up_swiglu_w2x4_r4_n4;
-instantiate qwen_exact_bf16_tpl<1, 4, 2, 4, 4, 112> as qwen_exact_bf16_gate_up_swiglu_w4x2_r4_n4; instantiate qwen_exact_bf16_tpl<1, 4, 2, 8, 2, 112> as qwen_exact_bf16_gate_up_swiglu_w4x2_r8_n2;
+instantiate qwen_exact_bf16_tpl<1, 1, 4, 4, 4, 96> as qwen_exact_bf16_gate_up_swiglu_w1x4_r4_n4; instantiate qwen_exact_bf16_tpl<1, 2, 4, 4, 4, 96> as qwen_exact_bf16_gate_up_swiglu_w2x4_r4_n4;
+instantiate qwen_exact_bf16_tpl<1, 4, 2, 4, 4, 96> as qwen_exact_bf16_gate_up_swiglu_w4x2_r4_n4; instantiate qwen_exact_bf16_tpl<1, 4, 2, 8, 2, 104> as qwen_exact_bf16_gate_up_swiglu_w4x2_r8_n2;
 macro qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, wid, out_wm_r0, out_wn_n0) {
     reg u32 wm_ = (((THREADS / 32) / WARPS_M) == 1) ? wid : ((((THREADS / 32) / WARPS_M) == 2) ? (wid >> 1) : ((((THREADS / 32) / WARPS_M) == 4) ? (wid >> 2) : 0)); reg u32 wn_ = wid & (((THREADS / 32) / WARPS_M) - 1);
     out_wm_r0 = wm_ * (TILE_M / WARPS_M); out_wn_n0 = wn_ * (TILE_N / ((THREADS / 32) / WARPS_M)); }

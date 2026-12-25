@@ -317,14 +317,14 @@ macro gc4_kv_slot_write(
     preexit();
 }
 
-@pdl @concept(norm_rope) kernel[GC4_BLK128, 48] gc4_index_prep_store_128(
+@pdl @concept(norm_rope) kernel[GC4_BLK128, 40] gc4_index_prep_store_128(
     global u16* index_q, global u16* index_k, global u16* k_norm, global f32* index_weights, global f32* inv_freq,
     global u32* positions, global u32* store_pos, global u32* seq_of_row,
     blob[56, 8] index_view, u32 k_only, u32 index_heads, f32 wscale, f32 eps) {
     shared f32 s_k[128]; shared f32 red[4];
     acqbulk();
     reg u32 tid = tid_x();
-    reg u32 row = (k_only != 0) ? ctaid_x() : ctaid_y();
+    ureg u32 row = (k_only != 0) ? ctaid_x() : ctaid_y();
     reg f32 pos_f = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
     if (k_only != 0 || ctaid_x() == index_heads) {
         reg u64 slot = 0; reg u32 ok = 0;
@@ -381,7 +381,7 @@ macro gc4_kv_slot_write(
     preexit();
 }
 
-@pdl @concept(attention) kernel[GC4_BLK128, 80] gc4_mtp_ring_mla_attend_128(
+@pdl @concept(attention) kernel[GC4_BLK128, 40] gc4_mtp_ring_mla_attend_128(
     global u32* query_bf16, global u32* ring_kv, global u32* out_lat_bf16,
     u32 heads, u32 start_pos, u32 ctx_len, u32 window, f32 qk_scale) {
     shared f32 s_red[5];
@@ -528,21 +528,23 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
     preexit();
 }
 
-@pdl @concept(linear) kernel[GC4_BLK256, 48] gc4_uk_b1(
+@pdl @concept(linear) kernel[GC4_BLK256, 40] gc4_uk_b1(
     global u32* q_bf16, global u32* uk_bf16, global u32* positions,
     global f32* inv_freq, global u16* out_bf16
 ) {
     acqbulk();
-    reg u32 head = ctaid_y();
-    reg u32 wid = warp_id();
+    ureg u32 head = ctaid_y();
+    ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 sub = lane & 15;
     reg u32 o0 = (ctaid_x() << 5) + (wid << 2) + ((lane >> 4) << 1);
     reg u32x4 qv = ldg128_persist(ptr_add(q_bf16, head * 24 + sub, 16));
+    reg u32x4 w0 = ldg128_stream(ptr_add(uk_bf16, (head * 512 + o0) * 16 + sub, 16));
+    reg u32x4 w1 = ldg128_stream(ptr_add(uk_bf16, (head * 512 + o0 + 1) * 16 + sub, 16));
     reg f32 d0 = 0.0f;
     reg f32 d1 = 0.0f;
-    bf16_dot8_acc(d0, ldg128_stream(ptr_add(uk_bf16, (head * 512 + o0) * 16 + sub, 16)), qv);
-    bf16_dot8_acc(d1, ldg128_stream(ptr_add(uk_bf16, (head * 512 + o0 + 1) * 16 + sub, 16)), qv);
+    bf16_dot8_acc(d0, w0, qv);
+    bf16_dot8_acc(d1, w1, qv);
     lanes_reduce_sum(16, d0);
     lanes_reduce_sum(16, d1);
     if (sub == 0) {
@@ -559,22 +561,28 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
     preexit();
 }
 
-@pdl @concept(linear) kernel[GC4_BLK256, 48] gc4_uv_b1(
+@pdl @concept(linear) kernel[GC4_BLK256, 40] gc4_uv_b1(
     global u32* lat_bf16, global u32* uv_bf16, global u32* gate_bf16, global u16* out_bf16
 ) {
     acqbulk();
-    reg u32 head = ctaid_y();
-    reg u32 wid = warp_id();
+    ureg u32 head = ctaid_y();
+    ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    reg u32 o0 = (ctaid_x() << 4) + (wid << 1);
+    ureg u32 o0 = (ctaid_x() << 4) + (wid << 1);
+    ureg u64 w0_p = ptr_add(uv_bf16, (head * 128 + o0) * 64, 16);
+    ureg u64 w1_p = ptr_add(w0_p, 64, 16);
     reg u32x4 qv0 = ldg128_persist(ptr_add(lat_bf16, head * 64 + lane, 16));
     reg u32x4 qv1 = ldg128_persist(ptr_add(lat_bf16, head * 64 + 32 + lane, 16));
+    reg u32x4 w00 = ldg128_stream(ptr_add(w0_p, lane, 16));
+    reg u32x4 w01 = ldg128_stream(ptr_add(w0_p, 32 + lane, 16));
+    reg u32x4 w10 = ldg128_stream(ptr_add(w1_p, lane, 16));
+    reg u32x4 w11 = ldg128_stream(ptr_add(w1_p, 32 + lane, 16));
     reg f32 d0 = 0.0f;
     reg f32 d1 = 0.0f;
-    bf16_dot8_acc(d0, ldg128_stream(ptr_add(uv_bf16, (head * 128 + o0) * 64 + lane, 16)), qv0);
-    bf16_dot8_acc(d0, ldg128_stream(ptr_add(uv_bf16, (head * 128 + o0) * 64 + 32 + lane, 16)), qv1);
-    bf16_dot8_acc(d1, ldg128_stream(ptr_add(uv_bf16, (head * 128 + o0 + 1) * 64 + lane, 16)), qv0);
-    bf16_dot8_acc(d1, ldg128_stream(ptr_add(uv_bf16, (head * 128 + o0 + 1) * 64 + 32 + lane, 16)), qv1);
+    bf16_dot8_acc(d0, w00, qv0);
+    bf16_dot8_acc(d0, w01, qv1);
+    bf16_dot8_acc(d1, w10, qv0);
+    bf16_dot8_acc(d1, w11, qv1);
     warp_sum_down(d0);
     warp_sum_down(d1);
     if (lane == 0) {
