@@ -114,41 +114,61 @@ macro delta_store_out(buf_s, out_p, v_off) {
     }
 }
 
-macro delta_stage_vec(rh, desc, buf_s) {
+macro delta_stage_kq(k_p, q_p, qk_rh, buf_s) {
+    ureg u32 wid_ = warp_id();
+    if (wid_ == 0) {
+        delta_l2_smem(0, k_p, qk_rh, buf_s, 0);
+    }
+    if (wid_ == 1) {
+        delta_l2_smem(1, q_p, qk_rh, buf_s, 128);
+    }
+}
+
+macro delta_stage_v(v_ptr, v_s) {
+    reg u32x2 rv_ = ldg64_persist(v_ptr);
+    sts128(v_s, lane_id() << 2, pack_f32x4(
+        bf16_lo(rv_[0]), bf16_hi(rv_[0]), bf16_lo(rv_[1]), bf16_hi(rv_[1])));
+}
+
+macro delta_stage_vec(rh, desc, buf_s, v_s) {
     ureg u32 wid_ = warp_id();
     reg u32 lane_ = lane_id();
-    if (wid_ == 0) {
-        delta_l2_smem(0, param_u64(desc, 40), rh, buf_s, 0);
+    delta_stage_kq(param_u64(desc, 40), param_u64(desc, 32), rh, buf_s);
+    if (wid_ == 2) {
         reg u32 c0_ = lane_ << 2;
         sts128(buf_s, 256 + c0_, ldg128_persist(ptr_add(ptr_add(param_u64(desc, 56), rh, 512), c0_, 4)));
-    } else if (wid_ == 1) {
-        delta_l2_smem(1, param_u64(desc, 32), rh, buf_s, 128);
+    }
+    if (wid_ == 3 && lane_ < 4) {
+        reg u32 vo_ = (ctaid_z() << 4) + (lane_ << 2);
+        delta_stage_v(ptr_add(param_u64(desc, 48), rh * param_u32(desc, 100) * 128 + vo_, 2), v_s);
+        if (lane_ == 0) {
+            sts32(v_s, 16, u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 64), rh, 4))));
+        }
     }
     barrier();
 }
 
-macro delta_cf_from_v(v_ptr, wg, pr, cf) {
-    reg u32x2 vv_ = ldg64_persist(v_ptr);
+macro delta_cf_from_s(v_s, pr, cf) {
+    reg f32 w_ = lds32(v_s, 16);
+    reg f32x4 vv_ = lds128(v_s, (lane_id() & 3) << 2);
     cf = pack_f32x4(
-        wg * (bf16_lo(vv_[0]) - pr[0]), wg * (bf16_hi(vv_[0]) - pr[1]),
-        wg * (bf16_lo(vv_[1]) - pr[2]), wg * (bf16_hi(vv_[1]) - pr[3]));
+        w_ * (vv_[0] - pr[0]), w_ * (vv_[1] - pr[1]),
+        w_ * (vv_[2] - pr[2]), w_ * (vv_[3] - pr[3]));
 }
 
-macro delta_reg_step(desc, rh, sr, buf_s) {
-    delta_stage_vec(rh, desc, buf_s);
+macro delta_reg_step(desc, rh, sr, buf_s, v_s) {
+    delta_stage_vec(rh, desc, buf_s, v_s);
     reg f32x4 pr_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     delta_vec_pred(1, sr, buf_s, 0.0f, pr_);
-    reg u32 vo_ = (ctaid_z() << 4) + ((lane_id() & 3) << 2);
-    reg f32 wg_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 64), rh, 4)));
-    reg u64 vp_ = ptr_add(param_u64(desc, 48), rh * param_u32(desc, 100) * 128 + vo_, 2);
-    reg f32x4 cf_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    delta_cf_from_v(vp_, wg_, pr_, cf_);
+    reg f32x4 cf_ = pr_;
+    delta_cf_from_s(v_s, pr_, cf_);
     delta_vec_upd(1, sr, buf_s, cf_, 0.0f);
-    delta_store_out(buf_s, ptr_add(param_u64(desc, 72), rh, 256), vo_);
+    delta_store_out(buf_s, ptr_add(param_u64(desc, 72), rh, 256), (ctaid_z() << 4) + ((lane_id() & 3) << 2));
 }
 
 @pdl @concept(recurrent) kernel[BLOCK_DELTA, 40] sh_delta_reg_128(blob[128, 8] desc) {
     shared f32 buf_s[512];
+    shared f32 v_s[20];
     acqbulk();
     ureg u32 kh = param_u32(desc, 96);
     if (ctaid_x() >= param_u32(desc, 104) || ctaid_y() >= kh || ctaid_z() >= 8) {
@@ -177,7 +197,7 @@ macro delta_reg_step(desc, rh, sr, buf_s) {
             cur = ldg32_persist(ptr_add(param_u64(desc, 80), begin + step, 4));
         }
         ureg u32 rh = shfl_idx(cur, 0) * kh + head;
-        delta_reg_step(desc, rh, sr, buf_s);
+        delta_reg_step(desc, rh, sr, buf_s, v_s);
     }
     if (param_u32(desc, 108) != 0) {
         delta_reg_io(1, state_p, sr);
@@ -185,13 +205,10 @@ macro delta_reg_step(desc, rh, sr, buf_s) {
     preexit();
 }
 
-macro edge_stage_step(desc, row_u, qk_rh, buf_s) {
+macro edge_stage_step(desc, row_u, qk_rh, buf_s, v_s) {
     ureg u32 wid_ = warp_id();
-    if (wid_ == 0) {
-        delta_l2_smem(0, param_u64(desc, 48), qk_rh, buf_s, 0);
-    } else if (wid_ == 1) {
-        delta_l2_smem(1, param_u64(desc, 40), qk_rh, buf_s, 128);
-    } else if (wid_ == 2 && lane_id() == 0) {
+    delta_stage_kq(param_u64(desc, 48), param_u64(desc, 40), qk_rh, buf_s);
+    if (wid_ == 2 && lane_id() == 0) {
         ureg u32 heads_ = param_u32(desc, 112);
         ureg u32 head_ = ctaid_y();
         ureg u32 bab_ = row_u * (heads_ << 1);
@@ -202,28 +219,30 @@ macro edge_stage_step(desc, row_u, qk_rh, buf_s) {
         reg f32 bv_ = 0.0f;
         gdn_decay_f32(a_v_, bf16_lo(ldg16_persist(ptr_add(ba_p_, bab_ + heads_ + head_, 2))) + dt_v_, fac_);
         sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(ba_p_, bab_ + head_, 2))), bv_);
-        sts32(buf_s, 256, bv_);
-        sts32(buf_s, 257, fac_);
+        sts32(v_s, 16, bv_);
+        sts32(v_s, 17, fac_);
+    }
+    if (wid_ == 3 && lane_id() < 4) {
+        ureg u32 rh_ = row_u * param_u32(desc, 112) + ctaid_y();
+        delta_stage_v(ptr_add(ptr_add(param_u64(desc, 56), rh_, 256), (ctaid_z() << 4) + (lane_id() << 2), 2), v_s);
     }
     barrier();
 }
 
-macro delta_scalar_body(sr, buf_s, desc, row_u) {
-    ureg u32 heads_ = param_u32(desc, 112);
-    ureg u32 head_ = ctaid_y();
-    reg f32 bv_ = lds32(buf_s, 256);
-    reg f32 fac_r_ = lds32(buf_s, 257);
+macro delta_scalar_body(sr, buf_s, v_s, desc, row_u) {
+    reg f32 fac_r_ = lds32(v_s, 17);
     reg f32x4 pr_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     delta_vec_pred(0, sr, buf_s, fac_r_, pr_);
-    reg u32 vo_ = (ctaid_z() << 4) + ((lane_id() & 3) << 2);
-    ureg u32 rh_ = row_u * heads_ + head_;
-    reg f32x4 cf_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    delta_cf_from_v(ptr_add(ptr_add(param_u64(desc, 56), rh_, 256), vo_, 2), bv_, pr_, cf_);
+    reg f32x4 cf_ = pr_;
+    delta_cf_from_s(v_s, pr_, cf_);
     delta_vec_upd(0, sr, buf_s, cf_, fac_r_);
-    delta_store_out(buf_s, ptr_add(param_u64(desc, 88), rh_, 256), vo_);
+    ureg u32 rh_ = row_u * param_u32(desc, 112) + ctaid_y();
+    delta_store_out(buf_s, ptr_add(param_u64(desc, 88), rh_, 256), (ctaid_z() << 4) + ((lane_id() & 3) << 2));
 }
 
-macro edge_run_loop(desc, sr, buf_s, b0, cnt) {
+macro edge_run_loop(desc, sr, buf_s, v_s, rng) {
+    ureg u32 b0_ = shfl_idx(rng[0], 0);
+    ureg u32 cnt_ = shfl_idx(rng[1], 0);
     ureg u32 heads_ = param_u32(desc, 112);
     ureg u32 qkh_ = param_u32(desc, 108);
     reg u32 qk_r_ = 0;
@@ -231,22 +250,23 @@ macro edge_run_loop(desc, sr, buf_s, b0, cnt) {
     ureg u32 qk_h_ = shfl_idx(qk_r_, 0);
     ureg u64 sri_ = param_u64(desc, 96);
     ureg u32 hsri_ = shfl_idx(sri_[0] | sri_[1], 0);
-    for (ureg u32 st_ = 0; st_ < cnt; st_ += 1) {
+    for (ureg u32 st_ = 0; st_ < cnt_; st_ += 1) {
         if (st_ != 0) {
             barrier();
         }
-        reg u32 row_r_ = b0 + st_;
+        reg u32 row_r_ = b0_ + st_;
         if (hsri_ != 0) {
-            row_r_ = ldg32_persist(ptr_add(sri_, b0 + st_, 4));
+            row_r_ = ldg32_persist(ptr_add(sri_, b0_ + st_, 4));
         }
         ureg u32 row_u_ = shfl_idx(row_r_, 0);
-        edge_stage_step(desc, row_u_, row_u_ * qkh_ + qk_h_, buf_s);
-        delta_scalar_body(sr, buf_s, desc, row_u_);
+        edge_stage_step(desc, row_u_, row_u_ * qkh_ + qk_h_, buf_s, v_s);
+        delta_scalar_body(sr, buf_s, v_s, desc, row_u_);
     }
 }
 
 @pdl @concept(recurrent) kernel[BLOCK_DELTA, 40] qwen_edge_fast(blob[128, 8] desc) {
     shared f32 buf_s[512];
+    shared f32 v_s[20];
     acqbulk();
     ureg u32 seq = ctaid_x();
     ureg u32 head = ctaid_y();
@@ -266,9 +286,7 @@ macro edge_run_loop(desc, sr, buf_s, b0, cnt) {
     } else {
         gdn_edge_bounds(0, begin, end, param_u64(desc, 32), sri, hsri, b0_r, cnt_r);
     }
-    ureg u32 b0 = shfl_idx(b0_r, 0);
-    ureg u32 cnt = shfl_idx(cnt_r, 0);
-    if (cnt == 0) {
+    if (shfl_idx(cnt_r, 0) == 0) {
         preexit();
         return;
     }
@@ -276,7 +294,7 @@ macro edge_run_loop(desc, sr, buf_s, b0, cnt) {
     ureg u64 state_p = ptr_add(ptr_add(param_u64(desc, 0), slot_i, param_u32(desc, 104)), head, 65536);
     reg f32x4 sr[4];
     delta_reg_io(0, state_p, sr);
-    edge_run_loop(desc, sr, buf_s, b0, cnt);
+    edge_run_loop(desc, sr, buf_s, v_s, pack_u32x2(b0_r, cnt_r));
     if (param_u32(desc, 120) != 0) {
         delta_reg_io(1, state_p, sr);
     }

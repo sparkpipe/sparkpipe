@@ -100,7 +100,7 @@ macro qwen_red_loop(desc, base_ib, step_ib, n_sp) {
     reg f32 gsum_ = 0.0f;
     reg f32x4 v0_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     reg f32x4 v1_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    pipeline(2) for (reg u32 si_ = 0; si_ < n_sp; si_ += 1) {
+    pipeline(3) for (reg u32 si_ = 0; si_ < n_sp; si_ += 1) {
         reg u32x2 ml_ = ldg64_stream(ptr_add(part_p_, si_ * step_ib + 256, 4));
         reg u32x4 r0_ = ldg128_stream(ptr_add(part_p_, si_ * step_ib + lane8_, 4));
         reg u32x4 r1_ = ldg128_stream(ptr_add(part_p_, si_ * step_ib + lane8_ + 4, 4));
@@ -127,7 +127,7 @@ macro qwen_dyn_slen(limit, splits, out_slen) {
     }
 }
 
-@pdl @concept(attention) kernel[32, 48] qwen_red_w1(blob[64, 8] desc) {
+@pdl @concept(attention) kernel[32, 64] qwen_red_w1(blob[64, 8] desc) {
     acqbulk();
     ureg u32 head = ctaid_x();
     ureg u32 row = ctaid_y();
@@ -188,13 +188,14 @@ macro qwen_kv_sk_bounds(kv_view, desc, out_seq, out_lim, out_slen) {
 }
 
 macro qwen_kv_sk_init_q(desc, head, active, qf, acc) {
+    reg f32 sc_ = u32_as_f32(param_u32(desc, 56));
     reg u32x4 qv_ = pack_u32x4(0, 0, 0, 0);
     if (active != 0) {
         qv_ = ldg128_persist(ptr_add(param_u64(desc, 0), head * 32 + lane_id(), 16));
     }
     unroll (i_ = 0..4) {
-        qf[i_ * 2] = bf16_lo(qv_[i_]);
-        qf[i_ * 2 + 1] = bf16_hi(qv_[i_]);
+        qf[i_ * 2] = bf16_lo(qv_[i_]) * sc_;
+        qf[i_ * 2 + 1] = bf16_hi(qv_[i_]) * sc_;
         acc[i_ * 2] = 0.0f;
         acc[i_ * 2 + 1] = 0.0f;
     }
@@ -215,6 +216,7 @@ macro qwen_kv_sk_init_q(desc, head, active, qf, acc) {
     reg u32 lim_r = 0;
     reg u32 slen_r = 1;
     qwen_kv_sk_bounds(kv_view, desc, seq_r, lim_r, slen_r);
+    ureg u32 seq = shfl_idx(seq_r, 0);
     ureg u32 limit = shfl_idx(lim_r, 0);
     ureg u32 slen = shfl_idx(slen_r, 0);
     ureg u32 begin = ctaid_y() * slen;
@@ -235,8 +237,8 @@ macro qwen_kv_sk_init_q(desc, head, active, qf, acc) {
     qwen_kv_sk_init_q(desc, head, active, qf, acc);
     reg f32 rmax = u32_as_f32(0xFF800000);
     reg f32 rsum = 0.0f;
-    gqa_decode_loop(BLOCK_T, kv_view, shfl_idx(seq_r, 0), begin, end, limit, 0, ctaid_x(), kvh,
-        tid_x(), lane_id(), u32_as_f32(param_u32(desc, 56)), s_k, s_v, s_ok, qf, acc, rmax, rsum);
+    gqa_decode_loop(BLOCK_T, kv_view, seq, begin, end, limit, 0, ctaid_x(), kvh,
+        tid_x(), lane_id(), s_k, s_v, s_ok, qf, acc, rmax, rsum);
     if (active != 0) {
         gqa_store_split_partial(param_u64(desc, 8), param_u64(desc, 48), param_u64(desc, 40),
             0, head, heads, param_u32(desc, 68), ctaid_y(), begin, end, limit, lane_id(), acc, rmax, rsum);
