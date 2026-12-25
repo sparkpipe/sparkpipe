@@ -124,19 +124,18 @@ macro moe_nvfp_act(mode, gu, wt, lim, out_y) {
 
 macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
     ureg u32 n_dim_ = param_u32(desc, 84);
-    ureg u64 eb_ = mul_wide_u32(exp_i, n_dim_);
+    ureg u64 eb_ = mul_wide_u32(exp_i, n_dim_) + u32_to_u64(col0);
     ureg u64 w1e_ = ptr_add(param_u64(desc, 0), eb_, chunks << 4);
     ureg u64 w3e_ = ptr_add(param_u64(desc, 8), eb_, chunks << 4);
     ureg u64 s1e_ = ptr_add(param_u64(desc, 16), eb_, chunks << 1);
     ureg u64 s3e_ = ptr_add(param_u64(desc, 24), eb_, chunks << 1);
-    reg u32 w0_ = col0 * chunks;
     pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
-        reg u32x4 wg_ = ldg128_stream(ptr_add(w1e_, w0_ + c_, 16));
-        reg u32x4 wu_ = ldg128_stream(ptr_add(w3e_, w0_ + c_, 16));
+        reg u32x4 wg_ = ldg128_stream(ptr_add(w1e_, c_, 16));
+        reg u32x4 wu_ = ldg128_stream(ptr_add(w3e_, c_, 16));
         reg u32 ci_ = c_;
         reg u64 ap_ = ptr_add(param_u64(desc, 56), ci_ << 2, 16);
-        nvfp_one_w(gu[0], ptr_add(s1e_, w0_ + ci_, 2), wg_, ap_);
-        nvfp_one_w(gu[1], ptr_add(s3e_, w0_ + ci_, 2), wu_, ap_);
+        nvfp_one_w(gu[0], ptr_add(s1e_, ci_, 2), wg_, ap_);
+        nvfp_one_w(gu[1], ptr_add(s3e_, ci_, 2), wu_, ap_);
     }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);
@@ -146,7 +145,7 @@ macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
     acqbulk();
     ureg u32 route = ctaid_y();
     ureg u32 n_dim = param_u32(desc, 84);
-    reg u32 col0 = (ctaid_x() << 3) + warp_id();
+    ureg u32 col0 = (ctaid_x() << 3) + warp_id();
     ureg u32 exp_i = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 48), route, 4)), 0);
     if (col0 >= n_dim || exp_i >= param_u32(desc, 88)) {
         preexit();
@@ -157,7 +156,6 @@ macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
     gu[1] = 0.0f;
     moe_up_nvfp_loop(desc, exp_i, col0, param_u32(desc, 80) >> 5, gu);
     if (lane_id() == 0) {
-        reg u32 col = (ctaid_x() << 3) + warp_id();
         reg f32 gs1 = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), exp_i, 4)));
         reg f32 gs3 = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 40), exp_i, 4)));
         reg f32 wt = 1.0f;
@@ -169,7 +167,7 @@ macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
         gu[1] = gu[1] * gs3;
         reg f32 y = 0.0f;
         moe_nvfp_act(mode, gu, wt, u32_as_f32(param_u32(desc, 96)), y);
-        stg16(ptr_add(param_u64(desc, 72), route * n_dim + col, 2), f32_to_bf16(y));
+        stg16(ptr_add(param_u64(desc, 72), route * n_dim + col0, 2), f32_to_bf16(y));
     }
     preexit();
 }
@@ -192,17 +190,17 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
     ureg u32 inter_ = param_u32(desc, 72);
     ureg u32 ch_ = inter_ >> 5;
     ureg u32 col_ = ctaid_x();
-    reg u32 wrow_ = exp_i * hid_ + col_;
-    reg u64 wr_ = ptr_add(param_u64(desc, 0), wrow_ * ch_, 16);
-    reg u64 sr_ = ptr_add(param_u64(desc, 8), wrow_ * (inter_ >> 4), 1);
-    reg u64 ap_ = ptr_add(param_u64(desc, 24), r * inter_, 2);
+    ureg u32 wrow_ = exp_i * hid_ + col_;
+    ureg u64 wr_ = ptr_add(param_u64(desc, 0), wrow_ * ch_, 16);
+    ureg u64 sr_ = ptr_add(param_u64(desc, 8), wrow_ * (inter_ >> 4), 1);
+    ureg u64 ap_ = ptr_add(param_u64(desc, 24), r * inter_, 2);
     reg f32 part_ = 0.0f;
     if (ch_ <= 32) {
         if (lane_id() < ch_) {
             moe_nvfp_chunk(wr_, sr_, ap_, lane_id(), part_);
         }
     } else {
-        pipeline(2) for (reg u32 c_ = lane_id(); c_ < ch_; c_ += 32) {
+        pipeline(3) for (reg u32 c_ = lane_id(); c_ < ch_; c_ += 32) {
             moe_nvfp_chunk(wr_, sr_, ap_, c_, part_);
         }
     }
@@ -220,10 +218,10 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
     ureg u32 top_k = param_u32(desc, 64);
     ureg u32 loc_e = param_u32(desc, 68);
     ureg u32 flags = param_u32(desc, 80);
-    reg u32 wid = warp_id();
+    ureg u32 wid = warp_id();
     reg f32 tot = 0.0f;
-    for (reg u32 r = wid; r < top_k; r += 8) {
-        reg u32 exp_i = ldg32_persist(ptr_add(param_u64(desc, 32), r, 4));
+    for (ureg u32 r = wid; r < top_k; r += 8) {
+        ureg u32 exp_i = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 32), r, 4)), 0);
         if (exp_i < loc_e) {
             reg f32 wt = 1.0f;
             if ((flags & 2) != 0) {

@@ -2,7 +2,7 @@ import "stdlib/math.skl2";
 import "stdlib/mma.skl2";
 import "norm_rope.skl2";
 
-@concept(norm_rope) @pdl template kernel[320, 48] qwen_rms_fast_tpl<HAS_RES>(
+@concept(norm_rope) @pdl template kernel[320, 40] qwen_rms_fast_tpl<HAS_RES>(
     global u32* hidden_bf16, global u32* partial_bf16, global u32* weight_f32,
     global u32* normed_bf16, f32 epsilon
 ) {
@@ -37,10 +37,10 @@ import "norm_rope.skl2";
 instantiate qwen_rms_fast_tpl<0> as qwen_rms_fast;
 instantiate qwen_rms_fast_tpl<1> as qwen_res_rms_fast;
 
-@concept(norm_rope) @pdl template kernel[BLK, 48] qwen_head_norm_tpl<BLK>(blob[48, 8] desc) {
+@concept(norm_rope) @pdl template kernel[BLK, 40] qwen_head_norm_tpl<BLK>(blob[48, 8] desc) {
     acqbulk();
-    reg u32 head = (BLK == 32) ? ctaid_x() : ((ctaid_x() << 3) + warp_id());
-    reg u32 row = ctaid_y();
+    ureg u32 head = (BLK == 32) ? ctaid_x() : ((ctaid_x() << 3) + warp_id());
+    ureg u32 row = ctaid_y();
     ureg u32 rows = param_u32(desc, 32);
     ureg u32 heads = param_u32(desc, 36);
     if (row >= rows || head >= heads) {
@@ -80,11 +80,11 @@ instantiate qwen_rms_fast_tpl<1> as qwen_res_rms_fast;
 instantiate qwen_head_norm_tpl<32> as qwen_head_norm_w1;
 instantiate qwen_head_norm_tpl<256> as qwen_head_norm_w8;
 
-@concept(norm_rope) @pdl kernel[64, 48] qwen_swiglu_fast(
+@concept(norm_rope) @pdl kernel[64, 40] qwen_swiglu_fast(
     global u32* src, global u32* dst, u32 rows, u32 dim
 ) {
     acqbulk();
-    reg u32 row = ctaid_y();
+    ureg u32 row = ctaid_y();
     reg u32 v = (ctaid_x() << 6) + tid_x();
     if (row >= rows || v >= (dim >> 3)) {
         preexit();
