@@ -118,7 +118,7 @@ static SparkStatus Q38Weights(Q38State *st, const char *path)
 			{"mlp.gate_proj.weight", (uint64_t)Q38_MLP * Q38_HIDDEN, &w->gate}, {"mlp.up_proj.weight", (uint64_t)Q38_MLP * Q38_HIDDEN, &w->up},
 			{"mlp.down_proj.weight", (uint64_t)Q38_HIDDEN * Q38_MLP, &w->down},
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "qwen38 dspine", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "qwen38 dspine", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 		if ( s == SPARK_STATUS_OK ) { w->read = l < Q38_EARLY ? early + (uint64_t)l * Q38_CODE * Q38_HIDDEN : last_read; w->write = writes + (uint64_t)l * Q38_HIDDEN * Q38_RANK; }
 	}
 	SparkJsonDocumentDestroy(&doc);
@@ -172,7 +172,7 @@ static SparkStatus Q38Scratch(Q38State *st, uint64_t ctx_b)
 		!DSPARK_DEVICE(f->act, Q38_BLOCK * Q38_MLP) || !DSPARK_DEVICE(f->mlp, Q38_BLOCK * Q38_HIDDEN) || !DSPARK_DEVICE(f->raw, Q38_BLOCK * Q38_HIDDEN) || !DSPARK_DEVICE(f->rms, Q38_BLOCK) ||
 		!DSPARK_DEVICE(f->bridge_normed, Q38_BLOCK * Q38_HIDDEN) || !DSPARK_DEVICE(f->codes_projected, Q38_BLOCK * Q38_CODE) || !DSPARK_DEVICE(f->codes, Q38_BLOCK * Q38_CODE) || !DSPARK_DEVICE(f->packed, Q38_BLOCK * Q38_PACKED) ||
 		!DSPARK_DEVICE(f->message, Q38_BLOCK * Q38_RANK) || !DSPARK_DEVICE(f->delta, Q38_BLOCK * Q38_HIDDEN) || !DSPARK_DEVICE(f->normed, Q38_BLOCK * Q38_HIDDEN) || !DSPARK_DEVICE(f->y, Q38_BLOCK * Q38_HIDDEN) ||
-		!DSPARK_DEVICE(f->base, (uint64_t)Q38_BLOCK * Q38_VOCAB) || SparkDrafterTopkBf16Alloc(&f->topk_ws, Q38_DRAFTS) != SPARK_STATUS_OK || !DSPARK_DEVICE(f->pooled, Q38_DRAFTS * Q38_POOL) ||
+		!DSPARK_DEVICE(f->base, (uint64_t)Q38_BLOCK * Q38_VOCAB) || DrafterTopkBfAlloc(&f->topk_ws, Q38_DRAFTS) != SPARK_STATUS_OK || !DSPARK_DEVICE(f->pooled, Q38_DRAFTS * Q38_POOL) ||
 		!DSPARK_DEVICE(f->candidates, Q38_DRAFTS * Q38_LANES) || !DSPARK_DEVICE(f->table, Q38_DRAFTS * Q38_LANES) || !DSPARK_DEVICE(f->alt_table, Q38_DRAFTS * Q38_LANES) ||
 		!DSPARK_DEVICE(f->confidence, Q38_DRAFTS * Q38_LANES) || !DSPARK_DEVICE(f->alt_confidence, Q38_DRAFTS * Q38_LANES) || !DSPARK_DEVICE(f->refined_table, Q38_DRAFTS * Q38_LANES * Q38_LANES) )
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -190,7 +190,7 @@ static SparkStatus Q38IngestRows(DsparkRingSequence *seq, uint32_t rows, void *c
 		s = Q38Gemm(st, st->layers[l].k, st->features, st->keys_raw, rows, Q38_HIDDEN, Q38_KV_WIDTH);
 		if ( s == SPARK_STATUS_OK ) s = Q38Gemm(st, st->layers[l].v, st->features, st->values_raw, rows, Q38_HIDDEN, Q38_KV_WIDTH);
 		if ( s != SPARK_STATUS_OK ) break;
-		if ( DsparkLaunchHeadNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, st->keys_raw, st->layers[l].k_norm, st->rope_inverse, 1.0f, st->positions, rows, Q38_KV_HEADS, st->epsilon, (uint16_t *)0, seq->cache + (uint64_t)(2u * l) * Q38_LAYER_KV, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, st->stream) != SPARK_GPU_SUCCESS ||
+		if ( DsparkNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, st->keys_raw, st->layers[l].k_norm, st->rope_inverse, 1.0f, st->positions, rows, Q38_KV_HEADS, st->epsilon, (uint16_t *)0, seq->cache + (uint64_t)(2u * l) * Q38_LAYER_KV, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, st->stream) != SPARK_GPU_SUCCESS ||
 			DsparkLaunchStoreValuesRing(Q38_KV_WIDTH, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, st->values_raw, st->positions, (const uint64_t *)0, (const uint32_t *)0, 0ull, seq->cache + (uint64_t)(2u * l + 1u) * Q38_LAYER_KV, rows, st->stream) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	}
 	if ( s == SPARK_STATUS_OK && SparkGpuGetLastError() != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
@@ -229,8 +229,8 @@ static SparkStatus Q38RunForward(Q38State *st, uint32_t layers, uint32_t splits)
 		if ( s == SPARK_STATUS_OK ) s = Q38Gemm(st, w->k, f->x, f->k, Q38_BLOCK, Q38_HIDDEN, Q38_KV_WIDTH);
 		if ( s == SPARK_STATUS_OK ) s = Q38Gemm(st, w->v, f->x, f->v, Q38_BLOCK, Q38_HIDDEN, Q38_KV_WIDTH);
 		if ( s != SPARK_STATUS_OK ) break;
-		if ( DsparkLaunchHeadNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->q, w->q_norm, st->rope_inverse, 1.0f, f->draft->positions, Q38_BLOCK, Q38_HEADS, st->epsilon, f->q_roped, (uint16_t *)0, cp, &f->draft->block_at, 0ull, 0u, sm) != SPARK_GPU_SUCCESS ||
-			DsparkLaunchHeadNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->k, w->k_norm, st->rope_inverse, 1.0f, f->draft->positions, Q38_BLOCK, Q38_KV_HEADS, st->epsilon, (uint16_t *)0, (uint16_t *)0, cp, &f->draft->block_at, ko, 0u, sm) != SPARK_GPU_SUCCESS ||
+		if ( DsparkNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->q, w->q_norm, st->rope_inverse, 1.0f, f->draft->positions, Q38_BLOCK, Q38_HEADS, st->epsilon, f->q_roped, (uint16_t *)0, cp, &f->draft->block_at, 0ull, 0u, sm) != SPARK_GPU_SUCCESS ||
+			DsparkNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->k, w->k_norm, st->rope_inverse, 1.0f, f->draft->positions, Q38_BLOCK, Q38_KV_HEADS, st->epsilon, (uint16_t *)0, (uint16_t *)0, cp, &f->draft->block_at, ko, 0u, sm) != SPARK_GPU_SUCCESS ||
 			DsparkLaunchStoreValuesRing(Q38_KV_WIDTH, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, f->v, (const uint32_t *)0, cp, &f->draft->block_at, vo, (uint16_t *)0, Q38_BLOCK, sm) != SPARK_GPU_SUCCESS ||
 			(splits != 0u && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_attn_split_128, Q38_KV_HEADS, splits, Q38_ATTENTION_THREADS, 0u, sm, DA_P(f->q_roped), DA_P(cp), DA_P(&f->draft->start), DA_P(&f->draft->block_at), DA_P(&f->draft->masked), DA_P(f->draft->valid), DA_P(f->partials), DA_U64(ko), DA_U64(vo), DA_F32(st->softmax_scale)) != SPARK_GPU_SUCCESS) ||
 			DsparkLaunchAttentionMerge(Q38_HEADS, Q38_KV_HEADS, Q38_BLOCK, Q38_COLUMNS, Q38_HEAD_DIM, Q38_SPLITS, true, false, true, f->q_roped, (const uint16_t *)0, (const uint16_t *)0, ko, vo, cp, &f->draft->block_at, &f->draft->splits, st->softmax_scale, f->partials, f->attended, sm) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
@@ -252,7 +252,7 @@ static SparkStatus Q38RunForward(Q38State *st, uint32_t layers, uint32_t splits)
 static SparkStatus Q38Heads(Q38State *st, uint32_t greedy)
 {
 	Q38Forward *f = &st->forward; const SparkGpuStream sm = st->stream;
-	SparkStatus s = SparkDrafterTopkBf16Launch(f->base + Q38_VOCAB, Q38_DRAFTS, Q38_VOCAB, Q38_POOL, &f->topk_ws, f->pooled, sm);
+	SparkStatus s = DrafterTopkBfLaunch(f->base + Q38_VOCAB, Q38_DRAFTS, Q38_VOCAB, Q38_POOL, &f->topk_ws, f->pooled, sm);
 	if ( s != SPARK_STATUS_OK ) return s;
 	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_pool_256, Q38_DRAFTS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->pooled), DA_P(f->normed), DA_P(st->head), DA_P(f->candidates)) != SPARK_GPU_SUCCESS ||
 		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_greedy_table_256, Q38_DRAFTS, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(f->candidates), DA_P(f->raw), DA_P(f->rms), DA_P(f->packed), DA_P(st->norm), DA_P(st->head), DA_P(st->tg), DA_P(st->tsv), DA_P(st->gate_bias), DA_P(f->table), DA_P(f->alt_table), DA_P(f->confidence), DA_P(f->alt_confidence)) != SPARK_GPU_SUCCESS ||
@@ -285,7 +285,7 @@ static SparkStatus Q38ReplayCb(void *o) { Q38ReplayCtx *rc = (Q38ReplayCtx *)o; 
 static SparkStatus Q38Propose(void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
 	Q38State *st = (Q38State *)o; DsparkRingSequence *seq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, req->position > Q38_WINDOW ? req->position - Q38_WINDOW : 0u, Q38_DRAFTS, cap, st->stream, Q38CopyCb, st, &seq, &plan, count);
+	SparkStatus s = DraftProposeRingBegin(&st->ring, req, req->position > Q38_WINDOW ? req->position - Q38_WINDOW : 0u, Q38_DRAFTS, cap, st->stream, Q38CopyCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t greedy = req->sampling.inverse_temperature > 0.0f ? 0u : 1u;
 	s = Q38Prepare(st, seq, req->anchor_token_id, req->position, plan.checked, &req->sampling, plan.tree, &spl);

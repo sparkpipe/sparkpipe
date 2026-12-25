@@ -6,20 +6,20 @@
 SparkStatus SparkKvModelTableValidate(const SparkKvModelTable *table)
 {
     if (table == 0 || table->abi_version != SPARK_KV_MODEL_TABLE_ABI_VERSION ||
-        table->descriptor_bytes != SPARK_KV_MODEL_TABLE_BYTES ||
-        table->capacity_request.abi_version != SPARK_KV_CACHE_ABI_VERSION || table->capacity_request.descriptor_bytes !=
-            SPARK_KV_CACHE_CAPACITY_REQUEST_DESCRIPTOR_BYTES ||
-        table->arena_configuration.abi_version != SPARK_KV_CACHE_ABI_VERSION ||
-        table->arena_configuration.descriptor_bytes != SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES ||
-        table->page_store_config.abi_version != SPARK_KV_PAGE_STORE_ABI_VERSION ||
-        table->page_store_config.descriptor_bytes != SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES) {
+        table->descriptor_bytes != SPARK_KV_MODEL_TABLE_BYTES) { SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH); }
+    if (table->capacity_request.abi_version != SPARK_KV_CACHE_ABI_VERSION ||
+        table->capacity_request.descriptor_bytes != SPARK_KV_CACHE_CAPACITY_REQUEST_DESCRIPTOR_BYTES)
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    }
-    if (table->sequence_capacity == 0u || table->entry_capacity == 0u ||
-        table->hash_bucket_count == 0u || table->entries == 0 ||
-        table->sequences == 0 || table->hash_bucket_heads == 0 || table->entry_indices_by_logical_page == 0) {
+    if (table->arena_configuration.abi_version != SPARK_KV_CACHE_ABI_VERSION ||
+        table->arena_configuration.descriptor_bytes != SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES)
+        SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+    if (table->page_store_config.abi_version != SPARK_KV_PAGE_STORE_ABI_VERSION ||
+        table->page_store_config.descriptor_bytes != SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES)
+        SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+    if (table->sequence_capacity == 0u || table->entry_capacity == 0u || table->hash_bucket_count == 0u)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (table->entries == 0 || table->sequences == 0 || table->hash_bucket_heads == 0 ||
+        table->entry_indices_by_logical_page == 0) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     if (table->entry_capacity > table->arena_configuration.logical_block_count)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     return SPARK_STATUS_OK;

@@ -66,7 +66,7 @@ static inline LmScaleTensor LmScaleTensorBuild(const void *data, uint32_t encodi
 	return scale;
 }
 
-static inline LmScaleTensor LmScaleTensorBlockUe4m3F32Global(const void *block_data, const void *global_data, uint32_t group_count,
+static inline LmScaleTensor LmMFGlobal(const void *block_data, const void *global_data, uint32_t group_count,
 	uint32_t row_count, uint32_t input_dimension, uint32_t k_group_size)
 {
 	LmScaleTensor scale = LmScaleTensorBuild(block_data, LM_SCALE_ENCODING_UE4M3_F32_GLOBAL, group_count, row_count, input_dimension, 1u, k_group_size);
@@ -80,7 +80,7 @@ static inline LmScaleTensor LmScaleTensorBlockUe4m3F32Global(const void *block_d
 	return scale;
 }
 
-static inline LmScaleTensor LmScaleTensorBlockF32(const void *data, uint32_t group_count, uint32_t row_count,
+static inline LmScaleTensor LmScaleTensorF(const void *data, uint32_t group_count, uint32_t row_count,
 	uint32_t input_dimension, uint32_t row_group_size, uint32_t k_group_size)
 { return LmScaleTensorBuild(data, LM_SCALE_ENCODING_F32, group_count, row_count, input_dimension, row_group_size, k_group_size); }
 

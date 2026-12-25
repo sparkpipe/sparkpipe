@@ -41,7 +41,7 @@ static inline int32_t QwenBf16MmaRun(const QwenMmaDesc *d)
 {
 	const SparkGpuArg a[6] = {
 		SparkGpuArgP(d->w), SparkGpuArgP(d->src), SparkGpuArgP(d->dst),
-		SparkGpuArgU32(d->rows), SparkGpuArgU32(d->k), SparkGpuArgU32(d->n)
+		SparkGpuWord(d->rows), SparkGpuWord(d->k), SparkGpuWord(d->n)
 	};
 	LmWeightPrefetchNote(d->s, d->w, (uint64_t)d->n * d->k * sizeof(uint16_t));
 	if ( (d->n < 512u || (d->rows <= 32u && d->n < 1280u)) && (d->k % 256u) == 0u ) {

@@ -2355,7 +2355,7 @@ cudaError_t SparkTpLaunchMeshHardware(cudaStream_t stream,void *band,
     return cuda_stub_mesh_hardware_launch_result;
 }
 
-__attribute__((weak)) void SparkTpDeviceCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers)
+__attribute__((weak)) void TpCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers)
 {
     (void)launchers;
 }
@@ -2377,7 +2377,7 @@ static const SparkTpMeshLaunchers SparkTpMeshStubLaunchers =
 
 __attribute__((constructor)) static void SparkTpMeshStubLaunchersInstall(void)
 {
-    SparkTpDeviceCollectiveRegisterLaunchers(&SparkTpMeshStubLaunchers);
+    TpCollectiveRegisterLaunchers(&SparkTpMeshStubLaunchers);
 }
 
 cudaError_t cudaGetDriverEntryPointByVersion(const char *symbol,void **function,unsigned int cuda_version,unsigned long long flags,
@@ -2427,7 +2427,7 @@ cudaError_t cudaGetDriverEntryPointByVersion(const char *symbol,void **function,
 #include "sparkpipe/spark_gpu.h"
 
 SparkGpuError SparkGpuGetLastError(void) { return cudaGetLastError(); }
-SparkGpuError SparkGpuPeekAtLastError(void) { return cudaGetLastError(); }
+SparkGpuError GpuPeekLastError(void) { return cudaGetLastError(); }
 const char *SparkGpuGetErrorString(SparkGpuError error) { return cudaGetErrorString(error); }
 SparkGpuError SparkGpuGetDeviceCount(int *count) { return cudaGetDeviceCount(count); }
 SparkGpuError SparkGpuGetDevice(int *device) { return cudaGetDevice(device); }
@@ -2451,7 +2451,7 @@ SparkGpuError SparkGpuGetDeviceProperties(SparkGpuDeviceProperties *properties, 
     return SPARK_GPU_SUCCESS;
 }
 SparkGpuError SparkGpuDeviceGetAttribute(int *value, SparkGpuDeviceAttribute attribute, int device) { return cudaDeviceGetAttribute(value, (enum cudaDeviceAttr)attribute, device); }
-SparkGpuError SparkGpuDeviceGetStreamPriorityRange(int *least_priority, int *greatest_priority) { return cudaDeviceGetStreamPriorityRange(least_priority, greatest_priority); }
+SparkGpuError GpuStreamPriorityRange(int *least_priority, int *greatest_priority) { return cudaDeviceGetStreamPriorityRange(least_priority, greatest_priority); }
 SparkGpuError SparkGpuDeviceSynchronize(void) { return cudaDeviceSynchronize(); }
 SparkGpuError SparkGpuMemGetInfo(size_t *free_bytes, size_t *total_bytes) { return cudaMemGetInfo(free_bytes, total_bytes); }
 SparkGpuError SparkGpuMalloc(void **pointer, size_t bytes) { return cudaMalloc(pointer, bytes); }
@@ -2477,7 +2477,7 @@ SparkGpuError SparkGpuMemset(void *destination, int value, size_t bytes)
     return err != cudaSuccess ? err : cudaStreamSynchronize(0);
 }
 SparkGpuError SparkGpuMemsetAsync(void *destination, int value, size_t bytes, SparkGpuStream stream) { return cudaMemsetAsync(destination, value, bytes, (cudaStream_t)stream); }
-SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream)
+SparkGpuError GpuMemsetDAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream)
 {
     size_t row;
     for (row = 0u; row < height; ++row)
@@ -2487,7 +2487,7 @@ SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, 
     }
     return cudaSuccess;
 }
-SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, unsigned int flags) { cudaStream_t cs = 0; cudaError_t e = cudaStreamCreateWithFlags(&cs, flags); if (stream) *stream = (SparkGpuStream)cs; return e; }
+SparkGpuError GpuStreamCreateFlags(SparkGpuStream *stream, unsigned int flags) { cudaStream_t cs = 0; cudaError_t e = cudaStreamCreateWithFlags(&cs, flags); if (stream) *stream = (SparkGpuStream)cs; return e; }
 SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, unsigned int flags, int priority) { cudaStream_t cs = 0; cudaError_t e = cudaStreamCreateWithPriority(&cs, flags, priority); if (stream) *stream = (SparkGpuStream)cs; return e; }
 SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream) { return cudaStreamDestroy((cudaStream_t)stream); }
 SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream stream) { return cudaStreamSynchronize((cudaStream_t)stream); }
@@ -2512,4 +2512,4 @@ SparkGpuError SparkGpuGraphExecDestroy(SparkGpuGraphExec exec) { return cudaGrap
 SparkGpuError SparkGpuGraphDestroy(SparkGpuGraph graph) { return cudaGraphDestroy((cudaGraph_t)graph); }
 SparkGpuError SparkGpuFuncSetAttribute(const void *function, SparkGpuFunctionAttribute attribute, int value) { (void)function; (void)attribute; (void)value; return SPARK_GPU_SUCCESS; }
 SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, const void *function) { (void)function; if (attributes) memset(attributes, 0, sizeof(*attributes)); return SPARK_GPU_SUCCESS; }
-SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes) { (void)function; (void)block_threads; (void)shared_bytes; if (blocks) *blocks = 1; return SPARK_GPU_SUCCESS; }
+SparkGpuError GpuBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes) { (void)function; (void)block_threads; (void)shared_bytes; if (blocks) *blocks = 1; return SPARK_GPU_SUCCESS; }

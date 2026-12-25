@@ -217,7 +217,7 @@ int main(void)
 	assert(r_key == (const void *)0x1);
 
 	assert(SparkNvrmBundleOverrideDir(ov_dir) == SPARK_STATUS_OK);
-	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
+	assert(strcmp(SparkNvrmOverrideDirGet(), ov_dir) == 0);
 	assert(SparkNvrmBundleAcquireEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == NULL);
 
 	SparkSkl2Bundle tmp_b1, tmp_b2;
@@ -277,13 +277,13 @@ int main(void)
 
 	SparkNvrmBundleRegistryReset();
 	assert(setenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV, ov_dir, 1) == 0);
-	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
+	assert(strcmp(SparkNvrmOverrideDirGet(), ov_dir) == 0);
 	SparkNvrmBundle *emb_b = SparkNvrmBundleAcquireEmbedded("BetaSkl2", "sm_121a", names_b, 2u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb);
 	assert(emb_b != NULL && r_cb == tmp_b2.cubin_bytes);
 	unsetenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV);
 	SparkNvrmBundleRegistryReset();
 	assert(r_cubin[0] == tmp_b2.cubin[0] && r_man[0] == tmp_b2.manifest[0]);
-	SparkNvrmBundle *by_key = SparkNvrmBundleAcquireByKey(r_key);
+	SparkNvrmBundle *by_key = SparkNvrmBundleAcquireKey(r_key);
 	assert(by_key == emb_b);
 	SparkNvrmBundleRelease(by_key);
 	SparkNvrmBundleRelease(emb_b);

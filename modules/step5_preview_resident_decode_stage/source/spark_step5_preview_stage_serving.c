@@ -5,7 +5,7 @@
 #error "STEP5_PREVIEW_CONTRACT_SHA256, STEP5_PREVIEW_ADAPTER_ID and STEP5_PREVIEW_MODULE_TAG must identify the Step 5 build"
 #endif
 
-static void Step5PreviewServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void StepPreviewServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitFull(kv, tp_rank, tp_degree,
 		(uint64_t)SPARK_STEP5_PREVIEW_STAGE_PAGE_SLOTS * SPARK_STEP5_PREVIEW_STAGE_SLOT_BYTES,
@@ -15,7 +15,7 @@ static void Step5PreviewServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Sp
 		SPARK_STEP5_PREVIEW_STAGE_HEAD_DIM); SparkStageKvSetShard(kv, 1u, 0u, 1u);
 }
 
-static uint32_t Step5PreviewServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t StepServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
 	return SparkStageCollectiveWidthRows(rows, SPARK_STEP5_PREVIEW_STAGE_HIDDEN, SPARK_STEP5_PREVIEW_STAGE_HIDDEN);
@@ -29,7 +29,7 @@ static const SparkStageServingModel Step5PreviewStageServing =
 	.program = "step5_preview",
 	.contract_sha256 = STEP5_PREVIEW_CONTRACT_SHA256,
 	.module_tag = STEP5_PREVIEW_MODULE_TAG,
-	.runner_model = SparkStep5PreviewStageModel,
+	.runner_model = SparkStepPreviewStageModel,
 	.tp_degree = SPARK_STEP5_PREVIEW_STAGE_TP_DEGREE,
 	.layer_count = SPARK_STEP5_PREVIEW_STAGE_LAYERS,
 	.hidden = SPARK_STEP5_PREVIEW_STAGE_HIDDEN,
@@ -41,8 +41,8 @@ static const SparkStageServingModel Step5PreviewStageServing =
 	.speculative_tokens = SPARK_STEP5_PREVIEW_STAGE_MTP_LAYERS,
 	.cache_block_token_count = SPARK_STEP5_PREVIEW_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Step5PreviewServingKvLayout,
-	.collective_sequences = Step5PreviewServingCollectiveSequences,
+	.kv_layout = StepPreviewServingKv,
+	.collective_sequences = StepServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Step5PreviewStageServing)

@@ -14,7 +14,7 @@
 #error "MISTRAL4_1T_ADAPTER_ID, MISTRAL4_1T_MODEL_ID and MISTRAL4_1T_MODULE_TAG must name this build's adapter, served model and KV label"
 #endif
 
-static void Mistral4Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void MistralTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 		(uint64_t)SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS * SPARK_MISTRAL4_TP16_STAGE_KV_SLOT_BYTES,
@@ -44,7 +44,7 @@ static const SparkStageServingModel Mistral4Tp16StageServing =
 	.tree_slot_grain = SPARK_MISTRAL4_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Mistral4Tp16ServingKvLayout,
+	.kv_layout = MistralTpServingKv,
 	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 

@@ -29,35 +29,35 @@ typedef struct SparkGlm52ChatTemplateWriter
 	uint32_t text_bytes;
 } SparkGlm52ChatTemplateWriter;
 
-SparkStatus SparkGlm52ChatTemplateInitializeWriter(
+SparkStatus SparkGlmTemplateInitializeWriter(
 	SparkGlm52ChatTemplateWriter *writer,
 	char *text,
 	uint32_t text_capacity,
 	uint32_t text_bytes);
 
-SparkStatus SparkGlm52ChatTemplateAppend(
+SparkStatus SparkGlmChatTemplateAppend(
 	SparkGlm52ChatTemplateWriter *writer,
 	const char *text,
 	uint32_t text_bytes);
 
-SparkStatus SparkGlm52ChatTemplateBegin(
+SparkStatus SparkGlmChatTemplateBegin(
 	SparkGlm52ChatTemplateWriter *writer,
 	const char *reasoning_effort,
 	uint32_t flags);
 
-SparkStatus SparkGlm52ChatTemplateBeginMessage(
+SparkStatus SparkGlmTemplateBeginMessage(
 	SparkGlm52ChatTemplateWriter *writer,
 	SparkGlm52ChatTemplateRole role);
 
-SparkStatus SparkGlm52ChatTemplateEndMessage(
+SparkStatus SparkGlmTemplateEndMessage(
 	SparkGlm52ChatTemplateWriter *writer,
 	SparkGlm52ChatTemplateRole role);
 
-SparkStatus SparkGlm52ChatTemplateFinish(
+SparkStatus SparkGlmChatTemplateFinish(
 	SparkGlm52ChatTemplateWriter *writer,
 	uint32_t flags);
 
-SparkStatus SparkGlm52ChatTemplateRenderSimple(
+SparkStatus SparkGlmTemplateRenderSimple(
 	SparkGlm52ChatTemplateWriter *writer,
 	const char *prompt,
 	uint32_t prompt_bytes,

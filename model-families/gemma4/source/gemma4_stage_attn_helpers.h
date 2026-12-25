@@ -195,11 +195,11 @@ static inline SparkStatus GemmaLocalPrep(const GemmaAttnCtx *x)
 		SparkGpuArgP(kn), SparkGpuArgP(x->step->positions),
 		SparkGpuArgP(x->step->positions), SparkGpuArgP(x->step->sequence_of_row), SparkGpuArgP(x->inv_freq),
 		SparkGpuArgBuf(x->view, 56u, 8u), SparkGpuArgP(x->state->query), SparkGpuArgP(x->state->slot),
-		SparkGpuArgU32(x->rows), SparkGpuArgU32(x->heads), SparkGpuArgU32(x->kvh),
-		SparkGpuArgU32(c->tp_degree), SparkGpuArgU32(x->local_v), SparkGpuArgU32(x->q_first),
-		SparkGpuArgU32(x->rank_heads), SparkGpuArgU32(x->kv_first), SparkGpuArgU32(x->local_kvh),
-		SparkGpuArgU32(rw), SparkGpuArgU32(rp), SparkGpuArgF32(c->norm_epsilon),
-		SparkGpuArgF32(c->query_multiply), SparkGpuArgF32(rs), SparkGpuArgU32(x->prep_flags)
+		SparkGpuWord(x->rows), SparkGpuWord(x->heads), SparkGpuWord(x->kvh),
+		SparkGpuWord(c->tp_degree), SparkGpuWord(x->local_v), SparkGpuWord(x->q_first),
+		SparkGpuWord(x->rank_heads), SparkGpuWord(x->kv_first), SparkGpuWord(x->local_kvh),
+		SparkGpuWord(rw), SparkGpuWord(rp), SparkGpuArgF32(c->norm_epsilon),
+		SparkGpuArgF32(c->query_multiply), SparkGpuArgF32(rs), SparkGpuWord(x->prep_flags)
 	};
 	SparkGpuError pe;
 	CudaStageRowState(x->base, x->layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
@@ -239,12 +239,12 @@ static inline SparkStatus GemmaShardedPrep(const GemmaAttnCtx *x)
 		SparkGpuArgP(c->qk_norm_weighted ? x->layer->k_norm : 0), SparkGpuArgP(x->step->positions),
 		SparkGpuArgP(x->step->tree != 0u ? x->step->slots : x->step->positions),
 		SparkGpuArgP(x->step->sequence_of_row), SparkGpuArgP(x->inv_freq), SparkGpuArgBuf(x->view, 56u, 8u),
-		SparkGpuArgP(x->state->query), SparkGpuArgU32(x->rows), SparkGpuArgU32(x->heads),
-		SparkGpuArgU32(x->kvh), SparkGpuArgU32(c->tp_degree), SparkGpuArgU32(x->local_v),
-		SparkGpuArgU32(x->full ? GemmaFullRopeWidth(c) : x->hd),
-		SparkGpuArgU32(x->full ? c->full_rope_pairs : 0u), SparkGpuArgF32(c->norm_epsilon),
+		SparkGpuArgP(x->state->query), SparkGpuWord(x->rows), SparkGpuWord(x->heads),
+		SparkGpuWord(x->kvh), SparkGpuWord(c->tp_degree), SparkGpuWord(x->local_v),
+		SparkGpuWord(x->full ? GemmaFullRopeWidth(c) : x->hd),
+		SparkGpuWord(x->full ? c->full_rope_pairs : 0u), SparkGpuArgF32(c->norm_epsilon),
 		SparkGpuArgF32(c->query_multiply), SparkGpuArgF32(x->full ? c->full_rope_scale : 1.0f),
-		SparkGpuArgU32(x->prep_flags)
+		SparkGpuWord(x->prep_flags)
 	};
 	SparkGpuError pe;
 	CudaStageRowState(x->base, x->layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
@@ -262,10 +262,10 @@ static inline SparkStatus GemmaShardedFast(const GemmaAttnCtx *x, uint32_t fast_
 		SparkGpuArgBuf(x->view, 56u, 8u), SparkGpuArgP(x->state->query),
 		SparkGpuArgP(x->step->sequence_of_row), SparkGpuArgP(x->step->context_length),
 		SparkGpuArgP(x->step->positions), SparkGpuArgF32(c->attention_scale), SparkGpuArgP(x->state->send),
-		SparkGpuArgU64(x->stride), SparkGpuArgU32(x->rows), SparkGpuArgU32(x->window),
-		SparkGpuArgU32(x->kvh), SparkGpuArgU32(x->heads),
-		SparkGpuArgU32(LmGqaShardWidth(x->heads, x->hd, x->degree)),
-		SparkGpuArgU32(LmGqaShardRecordFloats(x->heads, x->hd, x->degree))
+		SparkGpuWide(x->stride), SparkGpuWord(x->rows), SparkGpuWord(x->window),
+		SparkGpuWord(x->kvh), SparkGpuWord(x->heads),
+		SparkGpuWord(LmGqaShardWidth(x->heads, x->hd, x->degree)),
+		SparkGpuWord(LmGqaShardRecordFloats(x->heads, x->hd, x->degree))
 	};
 	if ( Gemma4Skl2LaunchArgs(fast_id, x->rows, x->kvh, 1u, x->group * 32u, 1u, 0u, x->stream, da, 14u)
 		!= SPARK_GPU_SUCCESS )
@@ -282,9 +282,9 @@ static inline SparkStatus GemmaShardedAttend(const GemmaAttnCtx *x)
 	const bool use_fast = fast_id != (uint32_t)GEMMA4SKL2_COUNT && x->exact == 0u &&
 		x->step->tree == 0u && row_ok;
 	if ( use_fast ) return GemmaShardedFast(x, fast_id);
-	if ( LmGqaShardPartialLaunchC(c->page_slots,
+	if ( LmPartialLaunchC(c->page_slots,
 		c->page_slots * 2u * x->kvh * x->hd * (uint32_t)sizeof(uint16_t),
-		2u * x->kvh * x->hd * (uint32_t)sizeof(uint16_t), x->kvh, x->hd, x->hd, LmKvShardToAnyView(*x->view),
+		2u * x->kvh * x->hd * (uint32_t)sizeof(uint16_t), x->kvh, x->hd, x->hd, LmShardAnyView(*x->view),
 		x->state->query, x->heads, x->step->sequence_of_row, x->step->context_length, x->step->positions,
 		c->attention_scale, x->state->send, x->stride, x->rows, x->stream, 0, 0u, 1u, x->window,
 		x->step->tree ? x->step->fork_positions : 0, x->step->tree ? x->step->slot_offsets : 0)
@@ -316,9 +316,9 @@ static inline SparkStatus GemmaExactGateOut(const GemmaAttnCtx *x)
 	const SparkGpuArg a[10] = {
 		SparkGpuArgP(x->state->merged), SparkGpuArgP(x->state->gate_logits),
 		SparkGpuArgP(x->layer->out), SparkGpuArgP(x->state->partial),
-		SparkGpuArgU32(x->rows), SparkGpuArgU32(x->width), SparkGpuArgU32(c->hidden),
-		SparkGpuArgU32(x->hd), SparkGpuArgU32(x->gate_out),
-		SparkGpuArgU32(c->head_gate != 0u ? 1u : 0u)
+		SparkGpuWord(x->rows), SparkGpuWord(x->width), SparkGpuWord(c->hidden),
+		SparkGpuWord(x->hd), SparkGpuWord(x->gate_out),
+		SparkGpuWord(c->head_gate != 0u ? 1u : 0u)
 	};
 	if ( x->rows == 1u ) kid = (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r1;
 	else if ( x->rows <= 4u ) kid = (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r4;

@@ -13,7 +13,7 @@ static SparkStatus sp_validate_submit(
     SparkStatus st;
     if (pl == 0 || sub == 0) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     if (pl->failed_status != SPARK_STATUS_OK) { SPARK_RETURN((SparkStatus)pl->failed_status); }
-    st = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
+    st = SparkModelRuntimeSubmissionPrevalidated(
         pl->adapter_descriptor, &pl->runtime_limits, sub);
     if (st != SPARK_STATUS_OK) { SPARK_RETURN(st); }
     if (sub->submission_id <= pl->last_submission_id) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
@@ -25,17 +25,17 @@ static SparkStatus sp_check_cont(
     SparkStatus st = SPARK_STATUS_OK;
     uint32_t rank;
     if (plan->tokens_only != 0u) {
-        st = SparkModelResidentIpcCalculateTokenContinuationBytes(
+        st = IpcTokenContinuationBytes(
             sub->lane_count, &plan->message_bytes);
     } else if (plan->spans == 0u) {
         uint32_t tree_rows = (sub->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u
             ? sub->row_count : 0u;
-        st = SparkModelResidentIpcCalculateSubmitBytes(
+        st = IpcIpcSubmitBytes(
             sub->lane_count, sub->row_count, sub->cache_block_identity_count,
             sub->model_extension_bytes, tree_rows, &plan->message_bytes);
     }
     for (rank = 0u; st == SPARK_STATUS_OK && rank < pl->rank_count; rank++) {
-        st = SparkModelResidentClientCanQueueEncodedContinuation(
+        st = ClientQueueEncodedContinuation(
             pl->clients[rank], sub->submission_id, plan->message_bytes);
     }
     return st;
@@ -44,19 +44,19 @@ static SparkStatus sp_check_cont(
 static SparkStatus sp_encode_submit(
     SparkModelPipelineClient *pl, const SparkModelServingSubmission *sub, sp_submit_plan_t *plan) {
     if (plan->tokens_only != 0u) {
-        return SparkModelResidentIpcEncodeTokenContinuation(
+        return IpcEncodeTokenContinuation(
             sub, 1u, 1u, pl->message, pl->message_capacity, &plan->message_bytes);
     }
     if (plan->spans != 0u) {
         if (plan->continuation != 0u) {
-            return SparkModelResidentIpcEncodeSpanContinuation(
+            return IpcEncodeSpanContinuation(
                 sub, 1u, 1u, pl->message, pl->message_capacity, &plan->message_bytes);
         }
-        return SparkModelResidentIpcEncodeSpanPreparation(
+        return IpcEncodeSpanPreparation(
             sub, 1u, pl->message, pl->message_capacity, &plan->message_bytes);
     }
     if (plan->continuation != 0u) {
-        return SparkModelResidentIpcEncodeContinuation(
+        return IpcIpcEncodeContinuation(
             sub, 1u, 1u, pl->message, pl->message_capacity, &plan->message_bytes);
     }
     return SparkModelResidentIpcEncodePreparation(

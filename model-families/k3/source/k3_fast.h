@@ -31,7 +31,7 @@
 #define K3_STATIC_ASSERT static_assert
 #define K3_FAST_OK(e) ((e) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH)
 
-static inline int32_t K3MoeCellsMmaFastLaunch(const void *w1_weight, const void *w2_weight,
+static inline int32_t KMmaFastLaunch(const void *w1_weight, const void *w2_weight,
 	const uint16_t *latent_full_bf16, uint16_t *gate_up_bf16, uint16_t *intermediate_bf16, uint16_t *latent_bf16,
 	const uint32_t *group_row_offset, const uint32_t *route_source_token, const uint32_t *route_packed_row,
 	const float *route_weight, const uint32_t *active_experts, uint32_t rows, uint32_t packed_rows,
@@ -77,7 +77,7 @@ static inline int32_t K3MoeCellsMmaFastLaunch(const void *w1_weight, const void 
 	return LM_LAUNCH_OK;
 }
 
-static inline int32_t K3MoeCellsSkinnyFastLaunch(const void *w1_weight, const void *w2_weight,
+static inline int32_t KSkinnyFastLaunch(const void *w1_weight, const void *w2_weight,
 	const uint16_t *latent_full_bf16, uint16_t *gate_up_bf16, uint16_t *intermediate_bf16, uint16_t *latent_bf16,
 	const uint32_t *group_row_offset, const uint32_t *route_expert, const uint32_t *route_source_token,
 	const uint32_t *route_packed_row, const float *route_weight, const uint32_t *active_experts,
@@ -128,7 +128,7 @@ K3_STATIC_ASSERT(sizeof(K3SplitKTarget) == 40u && sizeof(K3SplitKArgs) == 128u &
 	offsetof(K3SplitKArgs, activation) == 112u && offsetof(K3SplitKArgs, scratch) == 120u,
 	"K3SplitKArgs layout matches skl2 blob[128, 8]");
 
-static inline int32_t K3SplitKMmaLaunch(const K3SplitKTarget *targets, uint32_t count, const uint16_t *activation,
+static inline int32_t KKMmaLaunch(const K3SplitKTarget *targets, uint32_t count, const uint16_t *activation,
 	float *scratch, uint32_t rows, uint32_t input_dim, uint32_t split_k, uint16_t *situ_out, SparkGpuStream stream)
 {
 	K3SplitKArgs args;
@@ -178,7 +178,7 @@ static inline int32_t K3WideMmaLaunch(const void *weight, const uint16_t *activa
 		(output_dim + 63u) / 64u, 1u, 1u, 0u, 1u, stream, weight, activation, output_bf16, rows, input_dim, output_dim));
 }
 
-static inline int32_t K3IndexQMmaWideSkipLaunch(const void *weight, const uint16_t *activation, uint16_t *output,
+static inline int32_t KWideSkipLaunch(const void *weight, const uint16_t *activation, uint16_t *output,
 	const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *positions,
 	uint32_t rows, SparkGpuStream stream)
 {
@@ -191,7 +191,7 @@ static inline int32_t K3IndexQMmaWideSkipLaunch(const void *weight, const uint16
 		sequence_of_row, context_length, positions, rows, K3_Q_LORA_RANK, K3_INDEX_QUERY, K3_INDEX_TOPK));
 }
 
-static inline int32_t K3KdaProjPrefillMmaLaunch(const K3KdaProjMmaArgs *args, SparkGpuStream stream)
+static inline int32_t KProjMmaLaunch(const K3KdaProjMmaArgs *args, SparkGpuStream stream)
 {
 	LmWeightPrefetchNote(stream, args->w_qkvb, (uint64_t)args->qkvb_n * K3_HIDDEN * sizeof(uint16_t));
 	LmWeightPrefetchNote(stream, args->w_gate, (uint64_t)args->gate_n * K3_HIDDEN * sizeof(uint16_t));
@@ -200,7 +200,7 @@ static inline int32_t K3KdaProjPrefillMmaLaunch(const K3KdaProjMmaArgs *args, Sp
 	return K3_FAST_OK(K3Skl2_k3_kda_proj_prefill_mma_128x128(tiles, 1u, 1u, 3u * 256u * 128u, 1u, stream, args, K3_HIDDEN));
 }
 
-static inline int32_t K3MoeDownRoutePrefillMmaLaunch(const void *w_down, const void *w_router, const uint16_t *activation,
+static inline int32_t KRouteMmaLaunch(const void *w_down, const void *w_router, const uint16_t *activation,
 	uint16_t *latent_bf16, float *router_f32, uint32_t rows, uint32_t down_n, uint32_t router_n, SparkGpuStream stream)
 {
 	LmWeightPrefetchNote(stream, w_down, (uint64_t)down_n * K3_HIDDEN * sizeof(uint16_t));
@@ -210,7 +210,7 @@ static inline int32_t K3MoeDownRoutePrefillMmaLaunch(const void *w_down, const v
 		w_down, w_router, activation, latent_bf16, router_f32, rows, K3_HIDDEN, down_n, router_n));
 }
 
-static inline int32_t K3SharedW1SituPrefillMmaLaunch(const void *weight, const uint16_t *activation, uint16_t *output_bf16,
+static inline int32_t KSituMmaLaunch(const void *weight, const uint16_t *activation, uint16_t *output_bf16,
 	uint32_t rows, uint32_t channels, SparkGpuStream stream)
 {
 	LmWeightPrefetchNote(stream, weight, (uint64_t)channels * 2u * K3_HIDDEN * sizeof(uint16_t));
@@ -222,7 +222,7 @@ static inline int32_t K3SharedW1SituPrefillMmaLaunch(const void *weight, const u
 		(float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA));
 }
 
-static inline int32_t K3RoutedUpAddPrefillMmaLaunch(const void *weight, const uint16_t *activation,
+static inline int32_t KAddMmaLaunch(const void *weight, const uint16_t *activation,
 	const uint16_t *addend_bf16, uint16_t *output_bf16, uint32_t rows, uint32_t input_dim, uint32_t output_dim, SparkGpuStream stream)
 {
 	LmWeightPrefetchNote(stream, weight, (uint64_t)output_dim * input_dim * sizeof(uint16_t));
@@ -231,7 +231,7 @@ static inline int32_t K3RoutedUpAddPrefillMmaLaunch(const void *weight, const ui
 		weight, activation, addend_bf16, output_bf16, rows, input_dim, output_dim));
 }
 
-static inline SparkGpuError K3LatentValueExpandLaunch(const uint8_t *keys, uint64_t key_source_stride, uint32_t sources,
+static inline SparkGpuError KValueExpandLaunch(const uint8_t *keys, uint64_t key_source_stride, uint32_t sources,
 	uint32_t keys_per_source, const uint16_t *weight_bf16, uint32_t heads, uint8_t *values, uint64_t value_source_stride, SparkGpuStream stream)
 {
 	if ( keys == 0 || weight_bf16 == 0 || values == 0 || sources == 0u || heads == 0u ||
@@ -246,7 +246,7 @@ static inline SparkGpuError K3LatentValueExpandLaunch(const uint8_t *keys, uint6
 		keys, key_source_stride, keys_per_source, weight_bf16, heads, values, value_source_stride, (uint64_t)heads * 128u, (uint64_t)128u);
 }
 
-static inline SparkGpuError K3LatentExpandPitchedLaunch(const uint8_t *keys, uint32_t key_count, const uint16_t *weight_bf16,
+static inline SparkGpuError KExpandPitchedLaunch(const uint8_t *keys, uint32_t key_count, const uint16_t *weight_bf16,
 	uint32_t heads, uint8_t *output, uint64_t key_pitch, uint64_t head_pitch, SparkGpuStream stream)
 {
 	if ( keys == 0 || weight_bf16 == 0 || output == 0 || heads == 0u || (uintptr_t)output % 4u != 0u || head_pitch < 128u ||
@@ -259,7 +259,7 @@ static inline SparkGpuError K3LatentExpandPitchedLaunch(const uint8_t *keys, uin
 		keys, (uint64_t)0u, key_count, weight_bf16, heads, output, (uint64_t)0u, key_pitch, head_pitch);
 }
 
-static inline SparkGpuError K3LatentRopeBroadcastLaunch(const uint8_t *keys, uint32_t key_count, uint32_t heads, uint8_t *output,
+static inline SparkGpuError KRopeBroadcastLaunch(const uint8_t *keys, uint32_t key_count, uint32_t heads, uint8_t *output,
 	uint64_t key_pitch, uint64_t head_pitch, uint64_t rope_offset, SparkGpuStream stream)
 {
 	if ( keys == 0 || output == 0 || heads == 0u || (uintptr_t)output % 4u != 0u || rope_offset % 2u != 0u ||
@@ -271,7 +271,7 @@ static inline SparkGpuError K3LatentRopeBroadcastLaunch(const uint8_t *keys, uin
 		keys, key_count, heads, output, key_pitch, head_pitch, rope_offset);
 }
 
-static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunchC(uint32_t slot_bytes, uint32_t page_slots,
+static inline SparkGpuError KSourcesLaunchC(uint32_t slot_bytes, uint32_t page_slots,
 	LmKvShardGatherView cache, uint32_t sources, uint64_t key_source_stride, const uint8_t *values, uint64_t value_source_stride,
 	const uint16_t *query_bf16, uint32_t heads_per_rank, const uint32_t *sequence_of_row, const uint32_t *context_length,
 	const uint32_t *row_position, float qk_scale, float *partials, uint64_t partial_source_stride, uint32_t rows, SparkGpuStream stream)
@@ -289,15 +289,15 @@ static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunchC(uint32_t slot_
 		heads_per_rank, sequence_of_row, context_length, row_position, qk_scale, partials, rows, key_source_stride, value_source_stride, partial_source_stride);
 }
 
-static inline SparkGpuError K3ExpandedGatherPrefillLaunchC(uint32_t slot_bytes, uint32_t page_slots, LmKvShardGatherView cache,
+static inline SparkGpuError KGatherLaunchC(uint32_t slot_bytes, uint32_t page_slots, LmKvShardGatherView cache,
 	const uint8_t *values, const uint16_t *query_bf16, uint32_t heads_per_rank, const uint32_t *sequence_of_row,
 	const uint32_t *context_length, const uint32_t *row_position, float qk_scale, float *partials, uint32_t rows, SparkGpuStream stream)
 {
-	return K3ExpandedGatherPrefillSourcesLaunchC(slot_bytes, page_slots, cache, 1u, 0u, values, 0u, query_bf16, heads_per_rank,
+	return KSourcesLaunchC(slot_bytes, page_slots, cache, 1u, 0u, values, 0u, query_bf16, heads_per_rank,
 		sequence_of_row, context_length, row_position, qk_scale, partials, 0u, rows, stream);
 }
 
-static inline SparkGpuError K3AttentionBlockPartialLaunch(const uint16_t *query_bf16, uint32_t heads, const uint32_t *row_position,
+static inline SparkGpuError KAttentionPartialLaunch(const uint16_t *query_bf16, uint32_t heads, const uint32_t *row_position,
 	uint32_t rows, const uint16_t *slots, uint64_t slot_pitch, uint32_t key_first, uint32_t key_count, float qk_scale,
 	float *send, uint64_t send_stride, SparkGpuStream stream)
 {

@@ -131,7 +131,7 @@ bool SparkWeightdIdentityEqual(const SparkWeightdIdentity *left, const SparkWeig
 SparkStatus SparkWeightdIpcValidateHeader(const SparkWeightdIpcHeader *header, uint32_t message_bytes,
     uint32_t expected_kind);
 
-SparkStatus SparkWeightdIpcValidateHeaderVersion(const SparkWeightdIpcHeader *header, uint32_t message_bytes,
+SparkStatus WeightdValidateHeaderVersion(const SparkWeightdIpcHeader *header, uint32_t message_bytes,
     uint32_t expected_kind, uint32_t abi_version);
 
 uint32_t SparkWeightdIpcAbiServed(uint32_t abi_version);
@@ -321,7 +321,7 @@ typedef struct SparkWeightdExportBatch {
     uint32_t chunk_indices[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
 } SparkWeightdExportBatch;
 
-SparkStatus SparkWeightdClientExportLeaseBatch(SparkWeightdClient *client,uint64_t arena_generation,
+SparkStatus WeightdExportLeaseBatch(SparkWeightdClient *client,uint64_t arena_generation,
     uint64_t lease_identifier,uint32_t batch_offset,SparkWeightdExportBatch *batch,uint64_t timeout_nanoseconds);
 
 SparkStatus SparkWeightdClientExportBatch(SparkWeightdClient *client, uint64_t arena_generation,
@@ -362,7 +362,7 @@ SparkStatus SparkWeightdMeshSetActivity(uint32_t lane,uint32_t active);
 
 SparkStatus SparkWeightdClientMeshMap(SparkWeightdClient *client, void **mapping,uint64_t timeout_nanoseconds);
 
-SparkStatus SparkWeightdClientMeshStagingMap(SparkWeightdClient *client, void **mapping,uint64_t timeout_nanoseconds);
+SparkStatus WeightdMeshStagingMap(SparkWeightdClient *client, void **mapping,uint64_t timeout_nanoseconds);
 
 typedef struct SparkWeightdKvPoolRequest {
     uint8_t key[SPARK_WEIGHTD_KV_POOL_KEY_BYTES];
@@ -419,24 +419,24 @@ typedef struct SparkWeightdKvPoolState {
     uint64_t kv_committed_bytes;
 } SparkWeightdKvPoolState;
 
-SparkStatus SparkWeightdClientKvPoolAttach(SparkWeightdClient *client,
+SparkStatus WeightdClientPoolAttach(SparkWeightdClient *client,
     const SparkWeightdKvPoolRequest *request,SparkWeightdKvPoolGrant *grant, uint64_t timeout_nanoseconds);
-SparkStatus SparkWeightdClientKvPoolExport(SparkWeightdClient *client,uint64_t pool_generation,
+SparkStatus WeightdClientPoolExport(SparkWeightdClient *client,uint64_t pool_generation,
     uint32_t first_chunk,uint32_t chunk_count,int32_t *fds,uint64_t timeout_nanoseconds);
-SparkStatus SparkWeightdClientKvPoolResize(SparkWeightdClient *client,uint64_t pool_generation,
+SparkStatus WeightdClientPoolResize(SparkWeightdClient *client,uint64_t pool_generation,
     uint32_t target_chunks,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds);
-SparkStatus SparkWeightdClientKvPoolStatus(SparkWeightdClient *client,uint64_t pool_generation,
+SparkStatus WeightdClientPoolStatus(SparkWeightdClient *client,uint64_t pool_generation,
     SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds);
-SparkStatus SparkWeightdClientKvSharedAttach(SparkWeightdClient *client,
+SparkStatus WeightdClientSharedAttach(SparkWeightdClient *client,
     const SparkWeightdKvSharedRequest *request,SparkWeightdKvSharedGrant *grant, uint64_t timeout_nanoseconds);
-uint64_t SparkWeightdServerKvCommittedBytes(const SparkWeightdServer *server);
+uint64_t WeightdKvCommittedBytes(const SparkWeightdServer *server);
 SparkStatus SparkWeightdMemInfoRead(const char *path,uint64_t *total_bytes,uint64_t *available_bytes);
 uint64_t SparkWeightdKvMemoryMargin(uint64_t total_bytes);
 SparkStatus SparkWeightdNodeMemoryAdmit(const char *meminfo_path,uint64_t bytes,const char *what,const char *model);
 SparkStatus SparkWeightdNodeMemoryLock(const char *lock_path,int32_t *lock_fd);
 void SparkWeightdNodeMemoryUnlock(int32_t lock_fd);
-uint64_t SparkWeightdServerKvMarginBytes(const SparkWeightdServer *server);
-uint32_t SparkWeightdServerKvPoolCount(const SparkWeightdServer *server);
+uint64_t WeightdKvMarginBytes(const SparkWeightdServer *server);
+uint32_t WeightdServerKvPool(const SparkWeightdServer *server);
 uint32_t SparkWeightdServerExpireKv(SparkWeightdServer *server,uint64_t now_ns);
 
 SparkStatus SparkWeightdClientLaneAcquire(SparkWeightdClient *client, uint32_t requested_lane,

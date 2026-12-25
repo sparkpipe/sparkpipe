@@ -220,8 +220,8 @@ static inline bool GlmExpertAlignedOk(const GlmMoeCtx *x)
     {
         return false;
     }
-    if (!LmIsAligned16(b->expert_w2_weight) || !LmIsAligned16(b->intermediate_bf16)
-        || !LmIsAligned16(b->expert_out_bf16))
+    if (!LmIsAlignedHalf(b->expert_w2_weight) || !LmIsAlignedHalf(b->intermediate_bf16)
+        || !LmIsAlignedHalf(b->expert_out_bf16))
     {
         return false;
     }
@@ -229,7 +229,7 @@ static inline bool GlmExpertAlignedOk(const GlmMoeCtx *x)
     {
         return LmIsAligned32(b->expert_w1_weight) && LmIsAligned32(b->normed_bf16);
     }
-    return LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->normed_bf16);
+    return LmIsAlignedHalf(b->expert_w1_weight) && LmIsAlignedHalf(b->normed_bf16);
 }
 
 static inline bool GlmFastPathReady(const GlmMoeCtx *x)
@@ -253,11 +253,11 @@ static inline int32_t GlmFastGateAct(const GlmMoeCtx *x)
 {
     const GlmBuffers *b = x->b;
     const GlmConfig *c = x->c;
-    if (b->row_exact || (!b->single_sequence_rows && x->rows < GlmStreamExpertW1RowsC(c)))
+    if (b->row_exact || (!b->single_sequence_rows && x->rows < GlmWRowsC(c)))
     {
         return GlmExactGateAct(x) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
     }
-    int32_t st = GlmMoeMmaW1ActLaunchC(b, x->packed, x->sms, x->stream);
+    int32_t st = GlmActLaunchC(b, x->packed, x->sms, x->stream);
     if (st != LM_LAUNCH_ERR_SHAPE)
     {
         return st;
@@ -322,7 +322,7 @@ static inline int32_t GlmSliceDown(const GlmMoeCtx *x)
         {
             return st;
         }
-        st = GlmMoeMmaW2LaunchSliceC(b, x->sms, tm, ct, cur, 0u, x->stream);
+        st = GlmLaunchSliceC(b, x->sms, tm, ct, cur, 0u, x->stream);
         if (st != LM_LAUNCH_OK)
         {
             return st;
@@ -351,7 +351,7 @@ static inline bool GlmSharedAlignedOk(const GlmMoeCtx *x)
     {
         return false;
     }
-    if (!LmIsAligned16(b->weights->shared_down.weight))
+    if (!LmIsAlignedHalf(b->weights->shared_down.weight))
     {
         return false;
     }
@@ -359,7 +359,7 @@ static inline bool GlmSharedAlignedOk(const GlmMoeCtx *x)
     {
         return LmIsAligned32(b->weights->shared_gate_up.weight) && LmIsAligned32(b->normed_bf16);
     }
-    return LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16);
+    return LmIsAlignedHalf(b->weights->shared_gate_up.weight) && LmIsAlignedHalf(b->normed_bf16);
 }
 
 static inline uint32_t GlmSharedTailKind(const GlmMoeCtx *x)
@@ -509,7 +509,7 @@ static inline int32_t GlmFastPath(const GlmMoeCtx *x, bool *done)
         {
             SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
         }
-        st = GlmMoeMmaW2LaunchSliceC(b, x->sms, tm, 0u, tnt, 1u, x->stream);
+        st = GlmLaunchSliceC(b, x->sms, tm, 0u, tnt, 1u, x->stream);
     }
     else
     {
@@ -548,7 +548,7 @@ static inline int32_t GlmFallbackPath(const GlmMoeCtx *x)
     {
         return st;
     }
-    if (b->expert_intermediate == 128u && LmIsAligned16(b->gate_up_bf16) && LmIsAligned16(b->intermediate_bf16))
+    if (b->expert_intermediate == 128u && LmIsAlignedHalf(b->gate_up_bf16) && LmIsAlignedHalf(b->intermediate_bf16))
     {
         const SparkGpuError se = Glm52Skl2_glm52_silu_mul_packed128_256(
             (x->packed + 15u) / 16u, 1u, 1u, 0u, 1u, x->stream,

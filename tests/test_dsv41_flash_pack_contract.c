@@ -66,7 +66,7 @@ static uint64_t kind_map_layer_bits(uint32_t layer_index)
 	{
 		if ( SparkDsv41FlashStagePackKindIsGlobal(kind) != 0u )
 			continue;
-		if ( SparkDsv41FlashStagePackKindInLayer(kind,layer_index) != 0u )
+		if ( Dsv41KindInLayer(kind,layer_index) != 0u )
 			bits |= UINT64_C(1) << kind;
 	}
 	return(bits);

@@ -445,8 +445,8 @@ static inline SparkStatus QwenSplitBatch(const QwenAttnCtx *a, uint32_t gi, uint
 		SparkGpuArgP(step->tree ? step->fork_positions + first : 0),
 		SparkGpuArgP(step->tree ? step->slot_offsets + first : 0),
 		SparkGpuArgF32(1.0f / sqrtf((float)c->head_dim)), SparkGpuArgP(st->send),
-		SparkGpuArgP(st->merged + (uint64_t)first * a->q_w), SparkGpuArgU32(cnt),
-		SparkGpuArgU32(c->heads), SparkGpuArgU32(c->kv_heads), SparkGpuArgU32(a->qkv_w >> 3u)
+		SparkGpuArgP(st->merged + (uint64_t)first * a->q_w), SparkGpuWord(cnt),
+		SparkGpuWord(c->heads), SparkGpuWord(c->kv_heads), SparkGpuWord(a->qkv_w >> 3u)
 	};
 	const SparkGpuError gs = QwenSkl2LaunchArgs(
 		kSplit[gi], cnt, c->kv_heads, QH_GQA_MAX_SPLITS, kBlk[gi], 1u, 0u, a->stream, sa, 15u);
@@ -503,8 +503,8 @@ static inline SparkStatus QwenDecodeDirect(const QwenAttnCtx *a, uint32_t gi)
 	const SparkGpuArg da[12] = {
 		SparkGpuArgBuf(a->view, 56u, 8u), SparkGpuArgP(st->attn_query), SparkGpuArgP(st->attn_local),
 		SparkGpuArgP(a->step->sequence_of_row), SparkGpuArgP(a->step->context_length), SparkGpuArgP(a->step->positions),
-		SparkGpuArgF32(1.0f / sqrtf((float)c->head_dim)), SparkGpuArgP(st->merged), SparkGpuArgU32(a->rows),
-		SparkGpuArgU32(c->heads), SparkGpuArgU32(c->kv_heads), SparkGpuArgU32(a->qkv_w >> 3u)
+		SparkGpuArgF32(1.0f / sqrtf((float)c->head_dim)), SparkGpuArgP(st->merged), SparkGpuWord(a->rows),
+		SparkGpuWord(c->heads), SparkGpuWord(c->kv_heads), SparkGpuWord(a->qkv_w >> 3u)
 	};
 	const SparkGpuError gs = QwenSkl2LaunchArgs(
 		kDir[gi], a->rows, c->kv_heads, 1u, kBlk[gi], 1u, 0u, a->stream, da, 12u);
@@ -620,8 +620,8 @@ static inline SparkStatus QwenDecodeMerge(const QwenAttnCtx *a, bool qkv_ng)
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( LmGqaShardPartialLaunchC(c->page_slots, c->page_slots * sb, sb, c->kv_heads, c->head_dim, c->head_dim,
-		LmKvShardToAnyView(*a->view), st->attn_query, c->heads, step->sequence_of_row, step->context_length,
+	if ( LmPartialLaunchC(c->page_slots, c->page_slots * sb, sb, c->kv_heads, c->head_dim, c->head_dim,
+		LmShardAnyView(*a->view), st->attn_query, c->heads, step->sequence_of_row, step->context_length,
 		step->positions, 1.0f / sqrtf((float)c->head_dim), st->send, a->stride, a->rows, a->stream,
 		mask, st->index_mask_words, c->index_ratio, 0u,
 		step->tree ? step->fork_positions : 0, step->tree ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )

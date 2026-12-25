@@ -5,7 +5,7 @@
   },
   "files": {
     "cache/kv_page_cache.c": {
-      "bare_int_types": 27,
+      "bare_int_types": 0,
       "hot_heap_allocs": 17
     },
     "cache/kv_page_store.c": {
@@ -13,19 +13,11 @@
       "hot_heap_allocs": 19
     },
     "cache/kv_snapshot.c": {
-      "bare_int_types": 37,
-      "hot_heap_allocs": 18
-    },
-    "cache/kv_snapshot_purge.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 2
-    },
-    "cache/prefix_cache.c": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 2
+      "bare_int_types": 0,
+      "hot_heap_allocs": 17
     },
     "deployment/src/spark_release.c": {
-      "bare_int_types": 5,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "deployment/tools/sparkpipe_release_manager.c": {
@@ -49,7 +41,7 @@
       "hot_heap_allocs": 1
     },
     "inference/runner/device_collective.c": {
-      "bare_int_types": 1,
+      "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
     "inference/runner/device_collective_tb5.c": {
@@ -57,7 +49,7 @@
       "hot_heap_allocs": 13
     },
     "inference/runner/device_collective_tcp.c": {
-      "bare_int_types": 14,
+      "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
     "inference/runner/device_stage_c.h": {
@@ -65,11 +57,11 @@
       "hot_heap_allocs": 1
     },
     "inference/runner/device_stage_model.c": {
-      "bare_int_types": 7,
+      "bare_int_types": 0,
       "hot_heap_allocs": 1
     },
     "inference/runner/device_stage_runner.c": {
-      "bare_int_types": 3,
+      "bare_int_types": 0,
       "hot_heap_allocs": 12
     },
     "inference/runner/draft_stage.h": {
@@ -97,7 +89,7 @@
       "hot_heap_allocs": 21
     },
     "model-families/dsv41_flash/device/dsv41_flash_device_stage.c": {
-      "bare_int_types": 4,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
@@ -201,7 +193,7 @@
       "hot_heap_allocs": 84
     },
     "node/model_residentd.c": {
-      "bare_int_types": 87,
+      "bare_int_types": 0,
       "hot_heap_allocs": 18
     },
     "node/weightd_mesh.c": {
@@ -209,11 +201,11 @@
       "hot_heap_allocs": 0
     },
     "ring/transport/tp_device_collective.c": {
-      "bare_int_types": 106,
+      "bare_int_types": 0,
       "hot_heap_allocs": 12
     },
     "ring/transport/weight_stream.c": {
-      "bare_int_types": 5,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "runtime/arena.h": {
@@ -229,7 +221,7 @@
       "hot_heap_allocs": 32
     },
     "runtime/device/host/device_host.c": {
-      "bare_int_types": 22,
+      "bare_int_types": 0,
       "hot_heap_allocs": 15
     },
     "runtime/device/nvrm/device_nvrm.c": {
@@ -265,8 +257,8 @@
       "hot_heap_allocs": 3
     },
     "runtime/json.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 22
+      "bare_int_types": 0,
+      "hot_heap_allocs": 18
     },
     "runtime/kv_device_copy.c": {
       "bare_int_types": 0,
@@ -277,7 +269,7 @@
       "hot_heap_allocs": 7
     },
     "runtime/model_pipeline_client.c": {
-      "bare_int_types": 13,
+      "bare_int_types": 0,
       "hot_heap_allocs": 25
     },
     "runtime/model_resident_client.c": {
@@ -305,7 +297,7 @@
       "hot_heap_allocs": 3
     },
     "runtime/row_file.c": {
-      "bare_int_types": 5,
+      "bare_int_types": 0,
       "hot_heap_allocs": 19
     },
     "runtime/spark_expert_working_set.c": {
@@ -313,7 +305,7 @@
       "hot_heap_allocs": 5
     },
     "runtime/spark_weightd.c": {
-      "bare_int_types": 206,
+      "bare_int_types": 0,
       "hot_heap_allocs": 51
     },
     "runtime/spark_weightd_attach.c": {
@@ -364,10 +356,6 @@
       "bare_int_types": 157,
       "hot_heap_allocs": 0
     },
-    "skl2/compiler_c/skl2_parse.c": {
-      "bare_int_types": 40,
-      "hot_heap_allocs": 0
-    },
     "skl2/compiler_c/skl2c_main.c": {
       "bare_int_types": 9,
       "hot_heap_allocs": 0
@@ -381,11 +369,11 @@
       "hot_heap_allocs": 13
     },
     "src/spark_sha256.c": {
-      "bare_int_types": 14,
+      "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
     "text/tokenizer.c": {
-      "bare_int_types": 9,
+      "bare_int_types": 0,
       "hot_heap_allocs": 85
     },
     "tools/metal_stage_run.c": {
@@ -393,12 +381,12 @@
       "hot_heap_allocs": 67
     },
     "tools/sparkpipe_audit.c": {
-      "bare_int_types": 65,
+      "bare_int_types": 0,
       "hot_heap_allocs": 13
     },
     "tools/sparkpipe_cli.c": {
-      "bare_int_types": 58,
-      "hot_heap_allocs": 24
+      "bare_int_types": 0,
+      "hot_heap_allocs": 16
     },
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
@@ -433,7 +421,7 @@
       "hot_heap_allocs": 14
     },
     "tools/sparkpipe_pack_nemotron.h": {
-      "bare_int_types": 5,
+      "bare_int_types": 0,
       "hot_heap_allocs": 50
     },
     "tools/sparkpipe_pack_nemotron_sigma.h": {
@@ -443,10 +431,6 @@
     "tools/sparkpipe_pack_qwen4.h": {
       "bare_int_types": 3,
       "hot_heap_allocs": 57
-    },
-    "tools/sparkpipe_registrar.c": {
-      "bare_int_types": 122,
-      "hot_heap_allocs": 0
     },
     "tools/sparkpipe_split.c": {
       "bare_int_types": 0,
@@ -461,7 +445,7 @@
       "hot_heap_allocs": 6
     },
     "tools/weightd_warm.c": {
-      "bare_int_types": 28,
+      "bare_int_types": 0,
       "hot_heap_allocs": 7
     }
   }

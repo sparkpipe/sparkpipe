@@ -33,7 +33,7 @@ static inline bool LmTileKIsSwizzleable(uint32_t tile_k, uint32_t element_bits)
 		&& LmSwizzleSpanFor(LmTileBytes(1u,tile_k,element_bits)) != 0u);
 }
 
-static inline bool LmTileKIsTmaLoadable(uint32_t tile_k, uint32_t element_bits, bool swizzled)
+static inline bool LmIsTmaLoadable(uint32_t tile_k, uint32_t element_bits, bool swizzled)
 {
 	return(((tile_k * element_bits) % 8u) == 0u
 		&& (swizzled == false || LmTileKIsSwizzleable(tile_k,element_bits)));
@@ -44,5 +44,5 @@ static inline uint32_t LmGridBlocksC(uint64_t elements,
 static inline uint32_t LmVecBlocksC(uint64_t elements,
 	uint32_t threads) { return (uint32_t)((((elements + 7u) >> 3u) + threads - 1u) / threads); }
 
-static inline bool LmIsAligned16(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }
+static inline bool LmIsAlignedHalf(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }
 static inline bool LmIsAligned32(const void *pointer) { return(((uintptr_t)pointer & 31u) == 0u); }

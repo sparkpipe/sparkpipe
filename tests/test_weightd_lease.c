@@ -129,13 +129,13 @@ int main(void)
 		assert(SparkWeightdLeaseAcquire(table,1u,0u,a,1u,&ids[0]) == SPARK_STATUS_OK);
 		assert(SparkWeightdLeaseAcquire(table,2u,1u,a,1u,&ids[1]) == SPARK_STATUS_OK);
 		assert(SparkWeightdLeaseAcquire(table,3u,SPARK_WEIGHTD_MESH_MAX_LANES,a,1u,&failed) == SPARK_STATUS_INVALID_ARGUMENT);
-		assert(SparkWeightdLeaseReleaseForLane(table,SPARK_WEIGHTD_MESH_MAX_LANES,&released) == SPARK_STATUS_INVALID_ARGUMENT);
+		assert(SparkWeightdLeaseReleaseLane(table,SPARK_WEIGHTD_MESH_MAX_LANES,&released) == SPARK_STATUS_INVALID_ARGUMENT);
 		assert(released == 0u);
-		assert(SparkWeightdLeaseReleaseForLane(table,SPARK_WEIGHTD_LANE_NONE,&released) == SPARK_STATUS_INVALID_ARGUMENT);
-		assert(SparkWeightdLeaseReleaseForLane(table,0u,&released) == SPARK_STATUS_OK && released == 1u);
+		assert(SparkWeightdLeaseReleaseLane(table,SPARK_WEIGHTD_LANE_NONE,&released) == SPARK_STATUS_INVALID_ARGUMENT);
+		assert(SparkWeightdLeaseReleaseLane(table,0u,&released) == SPARK_STATUS_OK && released == 1u);
 		assert(table->pins[1] == 1u);
-		assert(SparkWeightdLeaseReleaseForLane(table,0u,&released) == SPARK_STATUS_OK && released == 0u);
-		assert(SparkWeightdLeaseReleaseForLane(table,1u,&released) == SPARK_STATUS_OK && released == 1u);
+		assert(SparkWeightdLeaseReleaseLane(table,0u,&released) == SPARK_STATUS_OK && released == 0u);
+		assert(SparkWeightdLeaseReleaseLane(table,1u,&released) == SPARK_STATUS_OK && released == 1u);
 		assert(table->pins[1] == 0u);
 	}
 	table->next_identifier = UINT64_MAX;

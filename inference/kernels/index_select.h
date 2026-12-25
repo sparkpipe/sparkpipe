@@ -16,7 +16,7 @@ static inline uint32_t LmIndexSelectBitmapWords(uint32_t positions)
 	return (positions + 31u) / 32u;
 }
 
-static inline SparkGpuError LmIndexSelectLocalLaunchC(SparkKvShard shard, const float *scores, uint32_t score_stride, const uint32_t *sequence_of_row,
+static inline SparkGpuError LmLocalLaunchC(SparkKvShard shard, const float *scores, uint32_t score_stride, const uint32_t *sequence_of_row,
 	const uint32_t *context_length, const uint32_t *row_position, uint32_t keep, uint32_t dense_limit, uint32_t rows, void *candidates, LmFrameError *error,
 	SparkGpuStream stream)
 {

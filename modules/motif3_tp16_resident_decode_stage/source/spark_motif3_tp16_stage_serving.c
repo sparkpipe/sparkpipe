@@ -5,7 +5,7 @@
 #error "MOTIF3_TP16_CONTRACT_SHA256, MOTIF3_ADAPTER_ID and MOTIF3_MODULE_TAG must name this build"
 #endif
 
-static void Motif3Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void MotifTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
 		(uint64_t)SPARK_MOTIF3_TP16_STAGE_PAGE_SLOTS * SPARK_MOTIF3_TP16_STAGE_SLOT_BYTES,
@@ -33,7 +33,7 @@ static const SparkStageServingModel Motif3Tp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_MOTIF3_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Motif3Tp16ServingKvLayout,
+	.kv_layout = MotifTpServingKv,
 	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 

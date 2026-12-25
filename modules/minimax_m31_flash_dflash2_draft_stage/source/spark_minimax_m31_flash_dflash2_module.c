@@ -154,7 +154,7 @@ static SparkStatus Mm3DWeights(Mm3DState *st, const char *path)
 			{"mlp.up_proj.weight", (uint64_t)MM3D_MLP * MM3D_HIDDEN, &w->up},
 			{"mlp.down_proj.weight", (uint64_t)MM3D_HIDDEN * MM3D_MLP, &w->down},
 		};
-		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "minimax m31 flash dflash2", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
+		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "minimax m31 flash dflash2", "layers.%u.%s", l, ts, (uint32_t)(sizeof(ts) / sizeof(ts[0])));
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return s;
@@ -180,7 +180,7 @@ static SparkStatus Mm3DScratch(Mm3DState *st, uint64_t ctx_b)
 		!DSPARK_DEVICE(f->gate, MM3D_BLOCK * MM3D_MLP) || !DSPARK_DEVICE(f->up, MM3D_BLOCK * MM3D_MLP) ||
 		!DSPARK_DEVICE(f->act, MM3D_BLOCK * MM3D_MLP) || !DSPARK_DEVICE(f->mlp, MM3D_BLOCK * MM3D_HIDDEN) ||
 		!DSPARK_DEVICE(f->y, MM3D_BLOCK * MM3D_HIDDEN) || !DSPARK_DEVICE(f->logits, (uint64_t)MM3D_DRAFTS * MM3D_VOCAB) ||
-		SparkDrafterTopkBf16Alloc(&f->topk_ws, MM3D_DRAFTS) != SPARK_STATUS_OK ||
+		DrafterTopkBfAlloc(&f->topk_ws, MM3D_DRAFTS) != SPARK_STATUS_OK ||
 		!DSPARK_DEVICE(f->sel_hidden, MM3D_DRAFTS * MM3D_SELECTOR_RANK) || !DSPARK_DEVICE(f->candidates, MM3D_DRAFTS * st->top_k) ||
 		!DSPARK_DEVICE(f->unary, MM3D_DRAFTS * st->top_k) || !DSPARK_DEVICE(f->tail, MM3D_DRAFTS) ||
 		!DSPARK_DEVICE(f->edges, (uint64_t)MM3D_DRAFTS * st->top_k * st->top_k) )
@@ -314,7 +314,7 @@ static SparkStatus Mm3DHeads(Mm3DState *st)
 	Mm3DForward *f = &st->forward; const SparkGpuStream sm = st->stream; const uint16_t *rows = f->y + MM3D_HIDDEN;
 	SparkStatus s = DsparkGemm(st->head, rows, f->logits, MM3D_DRAFTS, MM3D_HIDDEN, MM3D_VOCAB, st->multiprocessors, sm);
 	if ( s == SPARK_STATUS_OK ) s = DsparkGemm(st->selector_hidden, rows, f->sel_hidden, MM3D_DRAFTS, MM3D_HIDDEN, MM3D_SELECTOR_RANK, st->multiprocessors, sm);
-	if ( s == SPARK_STATUS_OK ) s = SparkDrafterTopkBf16Launch(f->logits, MM3D_DRAFTS, MM3D_VOCAB, st->top_k, &f->topk_ws, f->candidates, sm);
+	if ( s == SPARK_STATUS_OK ) s = DrafterTopkBfLaunch(f->logits, MM3D_DRAFTS, MM3D_VOCAB, st->top_k, &f->topk_ws, f->candidates, sm);
 	if ( s != SPARK_STATUS_OK ) return s;
 	if ( MinimaxM31Skl2_mm3_draft_logits_summary_256(MM3D_DRAFTS, 1u, 1u, 0u, 1u, sm, f->logits, f->candidates, f->unary, f->tail, MM3D_VOCAB, st->top_k) != SPARK_GPU_SUCCESS ||
 		MinimaxM31Skl2_mm3_draft_lattice_256(MM3D_DRAFTS * st->top_k, 1u, 1u, 0u, 1u, sm, &f->draft->anchor, f->candidates, f->unary, f->sel_hidden, st->predecessors, st->successors, f->edges, st->top_k) != SPARK_GPU_SUCCESS ||
@@ -362,7 +362,7 @@ static SparkStatus Mm3DPropose(void *o, const SparkDraftServerRequest *req, Spar
 {
 	Mm3DState *st = (Mm3DState *)o; DsparkRingSequence *seq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
 	const uint64_t first = req->position > st->sliding - 1u ? req->position - (st->sliding - 1u) : 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, first, MM3D_DRAFTS, cap, st->stream, Mm3DCopyCb, st, &seq, &plan, count);
+	SparkStatus s = DraftProposeRingBegin(&st->ring, req, first, MM3D_DRAFTS, cap, st->stream, Mm3DCopyCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	s = Mm3DPrepare(st, seq, req->anchor_token_id, req->position, plan.checked, &req->sampling, plan.tree, &spl);
 	if ( s == SPARK_STATUS_OK ) { Mm3DReplayCtx rc = { st, spl }; s = SparkDrafterGraphRun(&st->graphs, st->stream, (uint64_t)spl, Mm3DReplayCb, &rc); }
@@ -375,7 +375,7 @@ static SparkStatus Mm3DPropose(void *o, const SparkDraftServerRequest *req, Spar
 
 SPARK_DRAFT_STAGE_EXPORT(mm3d, "minimax-m31-flash-dflash2", Mm3DOpen, Mm3DIngest, Mm3DPropose, Mm3DClose)
 
-__attribute__((visibility("default"))) SparkStatus spark_minimax_m31_flash_dflash2_cache(void *o, uint64_t id, uint32_t l, uint16_t *k, uint16_t *v, int64_t *pos)
+__attribute__((visibility("default"))) SparkStatus minimax_m_dflash_cache(void *o, uint64_t id, uint32_t l, uint16_t *k, uint16_t *v, int64_t *pos)
 {
 	Mm3DState *st = (Mm3DState *)o;
 	if ( st == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
@@ -393,7 +393,7 @@ static SparkStatus Mm3DRunDiag(Mm3DState *st, uint64_t id, uint32_t anchor, uint
 	return DsparkSettle(st->stream, s);
 }
 
-__attribute__((visibility("default"))) SparkStatus spark_minimax_m31_flash_dflash2_forward(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint16_t *y, uint64_t *ns)
+__attribute__((visibility("default"))) SparkStatus minimax_m_dflash_forward(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint16_t *y, uint64_t *ns)
 {
 	Mm3DState *st = (Mm3DState *)o; const uint64_t t0 = SparkMonotonicNs();
 	SparkStatus s = Mm3DRunDiag(st, id, anchor, pos, MM3D_LAYERS, SPARK_STATUS_NOT_FOUND);
@@ -401,7 +401,7 @@ __attribute__((visibility("default"))) SparkStatus spark_minimax_m31_flash_dflas
 	return s == SPARK_STATUS_OK && y != 0 ? DsparkReadback(y, st->forward.y, (size_t)MM3D_BLOCK * MM3D_HIDDEN * sizeof(uint16_t)) : s;
 }
 
-__attribute__((visibility("default"))) SparkStatus spark_minimax_m31_flash_dflash2_trace(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint32_t layers, float *h)
+__attribute__((visibility("default"))) SparkStatus minimax_m_dflash_trace(void *o, uint64_t id, uint32_t anchor, uint64_t pos, uint32_t layers, float *h)
 {
 	Mm3DState *st = (Mm3DState *)o;
 	if ( st == 0 || h == 0 || layers == 0u || layers > MM3D_LAYERS ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);

@@ -102,14 +102,14 @@ typedef struct SparkModelResidentCacheProbeReport {
 SparkStatus SparkModelResidentClientConnect(const SparkModelResidentClientConfiguration *configuration,
 	SparkModelResidentClient **client_out);
 void SparkModelResidentClientDestroy(SparkModelResidentClient *client);
-void SparkModelResidentClientFailStop(SparkModelResidentClient *client);
+void ClientClientFailStop(SparkModelResidentClient *client);
 SparkStatus SparkModelResidentClientPrepare(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelResidentClientCanQueueContinuation(const SparkModelResidentClient *client,
+SparkStatus ClientCanQueueContinuation(const SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission);
 SparkStatus SparkModelResidentClientContinue(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelResidentClientCanQueueEncodedContinuation(const SparkModelResidentClient *client,
+SparkStatus ClientQueueEncodedContinuation(const SparkModelResidentClient *client,
 	uint64_t submission_id, uint32_t message_bytes);
 SparkStatus SparkModelResidentClientQueueEncoded(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission, const void *message, uint32_t message_bytes);
@@ -118,19 +118,19 @@ SparkStatus SparkModelResidentClientCanQueueDecision(const SparkModelResidentCli
 SparkStatus SparkModelResidentClientCommit(SparkModelResidentClient *client, uint64_t submission_id);
 SparkStatus SparkModelResidentClientAbort(SparkModelResidentClient *client, uint64_t submission_id);
 SparkStatus SparkModelResidentClientProgress(SparkModelResidentClient *client, uint32_t maximum_message_count);
-uint64_t SparkModelResidentClientNextProgressNs(const SparkModelResidentClient *client);
-uint32_t SparkModelResidentClientNeedsProgress(const SparkModelResidentClient *client);
-SparkStatus SparkModelResidentClientGetPollDescriptor(const SparkModelResidentClient *client,
+uint64_t ClientNextProgressNs(const SparkModelResidentClient *client);
+uint32_t ClientClientNeedsProgress(const SparkModelResidentClient *client);
+SparkStatus ClientClientPollDescriptor(const SparkModelResidentClient *client,
 	SparkModelResidentClientPollDescriptor *descriptor);
-SparkStatus SparkModelResidentClientGetView(const SparkModelResidentClient *client, SparkModelResidentClientView *view);
-SparkStatus SparkModelResidentClientRequestStatus(SparkModelResidentClient *client);
-SparkStatus SparkModelResidentClientCacheHint(
+SparkStatus SparkModelClientGetView(const SparkModelResidentClient *client, SparkModelResidentClientView *view);
+SparkStatus ClientClientRequestStatus(SparkModelResidentClient *client);
+SparkStatus ClientClientCacheHint(
     SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelResidentClientGetStatus(
+SparkStatus SparkModelClientGetStatus(
     const SparkModelResidentClient *client,SparkModelResidentStatusReport *report);
-SparkStatus SparkModelResidentClientCacheProbe(
+SparkStatus ClientClientCacheProbe(
     SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkModelResidentClientGetCacheProbe(
+SparkStatus ClientCacheCacheProbe(
     const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report);
 
 #ifdef __cplusplus

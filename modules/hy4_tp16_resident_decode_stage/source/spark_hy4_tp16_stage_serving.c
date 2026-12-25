@@ -46,7 +46,7 @@
 #define SPARK_HY4_SERVING_TREE_GRAIN SPARK_HY4_TP16_STAGE_TP_DEGREE
 #endif
 
-static uint32_t Hy4Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t HyServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	const uint32_t deg = tp_degree != 0u ? tp_degree : 1u, rank_heads = (64u + deg - 1u) / deg, base = SparkStageCollectiveDoubleRows(rows, deg);
 	const uint64_t unit_bytes = (uint64_t)SPARK_HY4_SERVING_HIDDEN * 2u;
@@ -54,7 +54,7 @@ static uint32_t Hy4Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_deg
 	return idx_units > base ? idx_units : base;
 }
 
-static void Hy4Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void HyTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
 		(uint64_t)SPARK_HY4_TP16_STAGE_PAGE_SLOTS * SPARK_HY4_TP16_STAGE_KV_SLOT_BYTES,
@@ -84,8 +84,8 @@ static const SparkStageServingModel Hy4Tp16StageServing =
 	.tree_slot_grain = SPARK_HY4_SERVING_TREE_GRAIN,
 	.cache_block_token_count = SPARK_HY4_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Hy4Tp16ServingKvLayout,
-	.collective_sequences = Hy4Tp16ServingCollectiveSequences,
+	.kv_layout = HyTpServingKv,
+	.collective_sequences = HyServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Hy4Tp16StageServing)

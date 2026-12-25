@@ -35,13 +35,13 @@ static void K3ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKv
 	kv->arena_kv_head_count = 1u;
 	kv->arena_head_dim = SPARK_K3_MODEL_MLA_KV_A_DIMENSION;
 	kv->arena_bytes_per_scalar = SPARK_K3_KV_BYTES_PER_SCALAR;
-	SparkK3KvFillCapacityRequest(&kv->capacity_request);
+	K3KvFillCapacity(&kv->capacity_request);
 	kv->region_count = SPARK_K3_SERVING_KV_REGIONS;
 	if ( SPARK_K3_SERVING_KV_REGIONS > 1u )
 		SparkStageKvSetIndex(kv, (uint64_t)SPARK_K3_KV_PAGE_SLOTS * SPARK_K3_KV_INDEX_KEY_DIMENSION * SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR,
 			SPARK_K3_KV_MLA_LAYER_COUNT, SPARK_K3_KV_INDEX_KEY_DIMENSION, SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR);
 	if ( tp_degree > 1u )
-		kv->context_shard = SparkK3KvShardContext(tp_rank, tp_degree);
+		kv->context_shard = K3KvContext(tp_rank, tp_degree);
 }
 
 static const SparkStageServingModel K3StageServing =
@@ -65,7 +65,7 @@ static const SparkStageServingModel K3StageServing =
 	.cache_block_token_count = SPARK_K3_KV_PAGE_SLOTS,
 	.cache_checkpoint_token_count = SPARK_K3_KV_CHECKPOINT_TOKENS,
 	.kv_layout = K3ServingKvLayout,
-	.collective_sequences = SparkK3TpSequenceCapacity,
+	.collective_sequences = K3TpSeqCapacity,
 };
 
 SPARK_STAGE_SERVING_EXPORT(K3StageServing)

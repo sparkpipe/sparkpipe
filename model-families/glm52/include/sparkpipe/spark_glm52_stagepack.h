@@ -139,26 +139,26 @@ typedef struct SparkGlm52StagePackGeometry {
 #define SPARK_GLM52_STAGEPACK_HEADER_BYTES ((uint32_t)sizeof(SparkGlm52StagePackHeader))
 #define SPARK_GLM52_STAGEPACK_ENTRY_BYTES ((uint32_t)sizeof(SparkGlm52StagePackEntry))
 
-static inline uint32_t SparkGlm52StagePackLayerHasFullIndexer(uint32_t layer_index)
+static inline uint32_t Glm52HasFullIdx(uint32_t layer_index)
 {
     uint32_t grp = SPARK_GLM52_MODEL_DSA_INDEX_SHARE_GROUP_LAYER_COUNT;
     return (layer_index < 3u || (layer_index >= 6u && ((layer_index - 6u) % grp) == 0u))
         ? 1u : 0u;
 }
 
-static inline uint32_t SparkGlm52StagePackKindIsIndexer(uint32_t tensor_kind)
+static inline uint32_t Glm52KindIsIdx(uint32_t tensor_kind)
 {
     return (tensor_kind >= SPARK_GLM52_STAGEPACK_TENSOR_INDEX_Q &&
         tensor_kind <= SPARK_GLM52_STAGEPACK_TENSOR_INDEX_NORM_BIAS) ? 1u : 0u;
 }
 
-static inline uint32_t SparkGlm52StagePackKindIsNormGate(uint32_t tensor_kind)
+static inline uint32_t Glm52KindNormGate(uint32_t tensor_kind)
 {
     return (tensor_kind >= SPARK_GLM52_STAGEPACK_TENSOR_ATTN_NORM_GATE_DOWN &&
         tensor_kind <= SPARK_GLM52_STAGEPACK_TENSOR_POST_NORM_GATE_UP) ? 1u : 0u;
 }
 
-static inline uint32_t SparkGlm52StagePackTpShardsRows(uint32_t tensor_kind)
+static inline uint32_t Glm52ShardsRows(uint32_t tensor_kind)
 {
     switch (tensor_kind) {
     case SPARK_GLM52_STAGEPACK_TENSOR_EMBEDDING:
@@ -177,7 +177,7 @@ static inline uint32_t SparkGlm52StagePackTpShardsRows(uint32_t tensor_kind)
 #include "sparkpipe/family/stagepack/spark_stagepack_glm.h"
 #include "sparkpipe/family/stagepack/spark_stagepack_tp_shards_cols.h"
 
-static inline uint32_t SparkGlm52StagePackKindIsLinear(uint32_t tensor_kind)
+static inline uint32_t Glm52KindIsLinear(uint32_t tensor_kind)
 {
     switch (tensor_kind) {
     case SPARK_GLM52_STAGEPACK_TENSOR_Q_A:
@@ -220,10 +220,10 @@ static inline int32_t sg52_check_layer(
         (global == 0u && layer >= g->layers)) {
         return -2;
     }
-    if (SparkGlm52StagePackKindIsIndexer(kind) != 0u && g->has_indexer(layer) == 0u) {
+    if (Glm52KindIsIdx(kind) != 0u && g->has_indexer(layer) == 0u) {
         return -3;
     }
-    if (SparkGlm52StagePackKindIsNormGate(kind) != 0u &&
+    if (Glm52KindNormGate(kind) != 0u &&
         sg52_norm_gate_ok(g, kind, is_dense_layer) == 0u) {
         return -9;
     }
@@ -368,7 +368,7 @@ static inline int32_t sg52_apply_codec_tp(
     uint32_t tp_degree,
     SparkGlm52StagePackTensorShape *s)
 {
-    if (SparkGlm52StagePackKindIsLinear(kind) != 0u &&
+    if (Glm52KindIsLinear(kind) != 0u &&
         linear_codec != SPARK_WEIGHT_CODEC_BF16) {
         if (linear_codec != SPARK_WEIGHT_CODEC_FP8_E4M3) {
             return -8;
@@ -377,7 +377,7 @@ static inline int32_t sg52_apply_codec_tp(
         s->weight_codec = linear_codec;
         s->scale_encoding = SparkWeightCodecScaleEncoding(linear_codec);
     }
-    if (SparkGlm52StagePackTpShardsRows(kind) != 0u) {
+    if (Glm52ShardsRows(kind) != 0u) {
         if (s->rows == 0u || s->rows % tp_degree != 0u) {
             return -7;
         }
@@ -392,36 +392,32 @@ static inline int32_t sg52_apply_codec_tp(
     return 0;
 }
 
-static inline int32_t SparkGlm52StagePackExpectedShapeFor(
+typedef struct Glm52ShapeQuery {
+    uint32_t tensor_kind;
+    uint32_t layer_index;
+    uint32_t linear_codec;
+    uint32_t expert_codec;
+    uint32_t tp_degree;
+} Glm52ShapeQuery;
+
+static inline int32_t Glm52ShapeFor(
     const SparkGlm52StagePackGeometry *g,
-    uint32_t tensor_kind,
-    uint32_t layer_index,
-    uint32_t linear_codec,
-    uint32_t expert_codec,
-    uint32_t tp_degree,
+    const Glm52ShapeQuery *q,
     SparkGlm52StagePackTensorShape *shape)
 {
     int32_t rc;
-    if (g == 0 || shape == 0 ||
-        tensor_kind >= SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT || tp_degree == 0u) {
-        return -1;
-    }
+    if (g == 0 || q == 0 || shape == 0) { return -1; }
+    if (q->tensor_kind >= SPARK_GLM52_STAGEPACK_TENSOR_KIND_COUNT || q->tp_degree == 0u) { return -1; }
     memset(shape, 0, sizeof(*shape));
-    rc = sg52_check_layer(g, tensor_kind, layer_index);
-    if (rc != 0) {
-        return rc;
-    }
-    rc = sg52_attn_shape(g, tensor_kind, shape);
-    if (rc > 0) {
-        rc = sg52_ffn_idx_shape(g, tensor_kind, expert_codec, shape);
-    }
-    if (rc != 0) {
-        return rc;
-    }
-    return sg52_apply_codec_tp(tensor_kind, linear_codec, tp_degree, shape);
+    rc = sg52_check_layer(g, q->tensor_kind, q->layer_index);
+    if (rc != 0) { return rc; }
+    rc = sg52_attn_shape(g, q->tensor_kind, shape);
+    if (rc > 0) { rc = sg52_ffn_idx_shape(g, q->tensor_kind, q->expert_codec, shape); }
+    if (rc != 0) { return rc; }
+    return sg52_apply_codec_tp(q->tensor_kind, q->linear_codec, q->tp_degree, shape);
 }
 
-static inline const SparkGlm52StagePackGeometry *SparkGlm52StagePackGeometryGlm52(void)
+static inline const SparkGlm52StagePackGeometry *Glm52PackGeometry(void)
 {
     static const SparkGlm52StagePackGeometry geometry = {
         SPARK_GLM52_MODEL_LAYER_COUNT,
@@ -442,20 +438,14 @@ static inline const SparkGlm52StagePackGeometry *SparkGlm52StagePackGeometryGlm5
         SPARK_GLM52_MODEL_MOE_INTERMEDIATE_DIMENSION,
         SPARK_GLM52_MODEL_MOE_EXPERT_COUNT,
         0u,
-        SparkGlm52StagePackLayerHasFullIndexer
+        Glm52HasFullIdx
     };
     return &geometry;
 }
 
-static inline int32_t SparkGlm52StagePackExpectedShape(
-    uint32_t tensor_kind,
-    uint32_t layer_index,
-    uint32_t linear_codec,
-    uint32_t expert_codec,
-    uint32_t tp_degree,
+static inline int32_t Glm52ExpectedShape(
+    const Glm52ShapeQuery *q,
     SparkGlm52StagePackTensorShape *shape)
 {
-    return SparkGlm52StagePackExpectedShapeFor(
-        SparkGlm52StagePackGeometryGlm52(), tensor_kind, layer_index,
-        linear_codec, expert_codec, tp_degree, shape);
+    return Glm52ShapeFor(Glm52PackGeometry(), q, shape);
 }

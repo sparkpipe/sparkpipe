@@ -433,7 +433,7 @@ static SparkStatus Ds41ReplayCb(void *o)
 static SparkStatus Ds41Propose(void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
 	Ds41State *st = (Ds41State *)o; DsparkRingSequence *seq = 0; SparkDraftProposePlan plan;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, req->position > DS41_WINDOW ? req->position - DS41_WINDOW : 0u, DS41_BLOCK, cap, st->stream, Ds41CopyCb, st, &seq, &plan, count);
+	SparkStatus s = DraftProposeRingBegin(&st->ring, req, req->position > DS41_WINDOW ? req->position - DS41_WINDOW : 0u, DS41_BLOCK, cap, st->stream, Ds41CopyCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t greedy = req->sampling.inverse_temperature > 0.0f ? 0u : 1u;
 	s = Ds41FillDraft(st, seq, req->anchor_token_id, req->position, plan.tree, plan.drafts, &req->sampling);

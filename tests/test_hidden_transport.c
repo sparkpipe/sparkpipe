@@ -133,7 +133,7 @@ static void SparkTestInitializeEndpoint(
 static void SparkTestInitializeSparkHostRdmaEndpoint(
     SparkHiddenTransportEndpoint *endpoint)
 {
-    SparkHiddenTransportInitializeSparkHostRdmaEndpoint(
+    HiddenHostRdmaEndpoint(
         endpoint,
         SPARK_GLM52_MODEL_HIDDEN_DIMENSION,
         SPARK_TEST_HIDDEN_TRANSPORT_MAX_ACTIVE_SEQUENCE_COUNT,
@@ -238,9 +238,9 @@ static void SparkTestHiddenTransportValidatesEndpointAndPacket(void)
     assert(SparkHiddenTransportValidateEndpoint(&endpoint) ==
         SPARK_STATUS_INVALID_ARGUMENT);
     endpoint.sink_host = "node-beta";
-    assert(SparkHiddenTransportConfigureEndpointOpenTimeout(&endpoint,0u) ==
+    assert(HiddenEndpointOpenTimeout(&endpoint,0u) ==
         SPARK_STATUS_INVALID_ARGUMENT);
-    assert(SparkHiddenTransportConfigureEndpointOpenTimeout(&endpoint,25u) ==
+    assert(HiddenEndpointOpenTimeout(&endpoint,25u) ==
         SPARK_STATUS_OK);
     assert((endpoint.configuration_flags &
         SPARK_HIDDEN_TRANSPORT_ENDPOINT_FLAG_OPEN_TIMEOUT) != 0u);
@@ -327,7 +327,7 @@ static void SparkTestHiddenTransportRejectsMissingNativeBatch(void)
             hidden_payload,
             (uint64_t)packet_index + 1u);
     }
-    assert(SparkHiddenTransportValidatePacketBatch(
+    assert(HiddenValidatePacketBatch(
         &endpoint,
         packets,
         3u) == SPARK_STATUS_OK);
@@ -355,7 +355,7 @@ static void SparkTestHiddenTransportRejectsMissingNativeBatch(void)
         SPARK_STATUS_MODULE_NOT_VALIDATED);
     assert(g_test_hidden_transport_state.send_count == 1u);
     assert(g_test_hidden_transport_state.send_batch_count == 0u);
-    assert(SparkHiddenTransportPostReceiveBatch(session, packets, 3u) ==
+    assert(HiddenPostReceiveBatch(session, packets, 3u) ==
         SPARK_STATUS_MODULE_NOT_VALIDATED);
     assert(g_test_hidden_transport_state.receive_count == 1u);
     assert(g_test_hidden_transport_state.receive_batch_count == 0u);
@@ -400,7 +400,7 @@ static void SparkTestHiddenTransportUsesNativeBatchSubmission(void)
     assert(g_test_hidden_transport_state.send_count == 0u);
     assert(g_test_hidden_transport_state.send_batch_count == 1u);
     assert(g_test_hidden_transport_state.last_batch_packet_count == 2u);
-    assert(SparkHiddenTransportPostReceiveBatch(session, packets, 2u) ==
+    assert(HiddenPostReceiveBatch(session, packets, 2u) ==
         SPARK_STATUS_OK);
     assert(g_test_hidden_transport_state.receive_count == 0u);
     assert(g_test_hidden_transport_state.receive_batch_count == 1u);
@@ -424,14 +424,14 @@ static void SparkTestHiddenTransportCompletionQueuePreservesOrder(void)
         SPARK_TEST_HIDDEN_TRANSPORT_ACTIVE_SEQUENCE_COUNT];
     uint32_t packet_index;
 
-    SparkHiddenTransportCompletionQueueInitialize(&queue);
+    HiddenCompletionQueueInitialize(&queue);
     SparkTestInitializeEndpoint(&endpoint);
     for (packet_index = 0u; packet_index < 3u; ++packet_index)
     {
         SparkTestInitializePacket(
             &packet,&endpoint,hidden_payload,(uint64_t)packet_index + 31u);
         packet.token_index = packet_index + 7u;
-        assert(SparkHiddenTransportCompletionQueuePushPacket(
+        assert(HiddenQueuePushPacket(
             &queue,&packet,SPARK_STATUS_OK,packet_index + 1u) ==
             SPARK_STATUS_OK);
     }
@@ -440,14 +440,14 @@ static void SparkTestHiddenTransportCompletionQueuePreservesOrder(void)
     assert(queue.dropped_count == 0u);
     for (packet_index = 0u; packet_index < 3u; ++packet_index)
     {
-        assert(SparkHiddenTransportCompletionQueuePop(
+        assert(HiddenCompletionQueuePop(
             &queue,&completion) == SPARK_STATUS_OK);
         assert(completion.status == SPARK_STATUS_OK);
         assert(completion.sequence_id == (uint64_t)packet_index + 31u);
         assert(completion.token_index == packet_index + 7u);
         assert(completion.service_time_ns == packet_index + 1u);
     }
-    assert(SparkHiddenTransportCompletionQueuePop(
+    assert(HiddenCompletionQueuePop(
         &queue,&completion) == SPARK_STATUS_OK);
     assert(completion.status == SPARK_STATUS_BUSY);
 }
@@ -468,7 +468,7 @@ static void SparkTestHiddenTransportPersistentRingBackend(void)
     SparkTestInitializePacket(&packets[0], &endpoint, hidden_payload, 41u);
     SparkTestInitializePacket(&packets[1], &endpoint, hidden_payload, 42u);
 
-    assert(SparkHiddenTransportPersistentRingGetInterface(&transport_interface) ==
+    assert(HiddenPersistentRingInterface(&transport_interface) ==
         SPARK_STATUS_OK);
     assert(SparkHiddenTransportValidateInterface(
         &transport_interface,
@@ -491,7 +491,7 @@ static void SparkTestHiddenTransportPersistentRingBackend(void)
     assert(SparkHiddenTransportPoll(session, &completion) == SPARK_STATUS_OK);
     assert(completion.status == SPARK_STATUS_BUSY);
 
-    assert(SparkHiddenTransportPersistentRingGetStatistics(
+    assert(HiddenPersistentRingStatistics(
         session,
         &statistics) == SPARK_STATUS_OK);
     assert(statistics.abi_version == SPARK_HIDDEN_TRANSPORT_ABI_VERSION);
@@ -521,7 +521,7 @@ static void SparkTestHiddenTransportPersistentRingAccountsSidebandBytes(void)
     packet.sideband_kind = 1u;
     packet.sideband_bytes_per_sequence = SPARK_GLM52_MODEL_DSA_SELECTED_INDEX_BYTES;
 
-    assert(SparkHiddenTransportPersistentRingGetInterface(&transport_interface) ==
+    assert(HiddenPersistentRingInterface(&transport_interface) ==
         SPARK_STATUS_OK);
     assert(SparkHiddenTransportOpen(
         &endpoint,
@@ -612,19 +612,19 @@ static void SparkTestHiddenTransportValidatesSparkHostRdmaEndpoint(void)
     SparkTestInitializeSparkHostRdmaEndpoint(&endpoint);
     assert(endpoint.capability_flags ==
         SPARK_HIDDEN_TRANSPORT_REQUIRED_SPARK_HOST_RDMA_CAPS);
-    assert(SparkHiddenTransportValidateSparkHostRdmaEndpoint(&endpoint) ==
+    assert(HiddenTransportRdmaEndpoint(&endpoint) ==
         SPARK_STATUS_OK);
     endpoint.capability_flags &=
         ~SPARK_HIDDEN_TRANSPORT_CAP_CUDA_MAPPED_HOST_MEMORY;
-    assert(SparkHiddenTransportValidateSparkHostRdmaEndpoint(&endpoint) ==
+    assert(HiddenTransportRdmaEndpoint(&endpoint) ==
         SPARK_STATUS_INVALID_ARGUMENT);
     SparkTestInitializeSparkHostRdmaEndpoint(&endpoint);
     endpoint.capability_flags |= SPARK_HIDDEN_TRANSPORT_CAP_SIMULATION_ONLY;
-    assert(SparkHiddenTransportValidateSparkHostRdmaEndpoint(&endpoint) ==
+    assert(HiddenTransportRdmaEndpoint(&endpoint) ==
         SPARK_STATUS_INVALID_ARGUMENT);
     SparkTestInitializeSparkHostRdmaEndpoint(&endpoint);
     endpoint.transport_module_id = SPARK_HIDDEN_TRANSPORT_PERSISTENT_RING_MODULE_ID;
-    assert(SparkHiddenTransportValidateSparkHostRdmaEndpoint(&endpoint) ==
+    assert(HiddenTransportRdmaEndpoint(&endpoint) ==
         SPARK_STATUS_INVALID_ARGUMENT);
 }
 
@@ -637,17 +637,17 @@ static void SparkTestHiddenTransportSparkHostRdmaPreflight(void)
     rmdir(infiniband_path);
 
     SparkTestInitializeSparkHostRdmaEndpoint(&endpoint);
-    assert(SparkHiddenTransportSparkHostRdmaVerbsPreflight(
+    assert(HiddenRdmaVerbsPreflight(
         &endpoint,
         infiniband_path) == SPARK_STATUS_ROUTE_NOT_FOUND);
 
     assert(mkdir(infiniband_path, 0777) == 0);
-    assert(SparkHiddenTransportSparkHostRdmaVerbsPreflight(
+    assert(HiddenRdmaVerbsPreflight(
         &endpoint,
         infiniband_path) == SPARK_STATUS_OK);
 
     endpoint.transport_module_id = "spark.hidden_transport.not_spark_host_rdma.v1";
-    assert(SparkHiddenTransportSparkHostRdmaVerbsPreflight(
+    assert(HiddenRdmaVerbsPreflight(
         &endpoint,
         infiniband_path) == SPARK_STATUS_INVALID_ARGUMENT);
 

@@ -110,8 +110,9 @@ static void Gc4Shapes(void *raw)
 		.rope_original = (uint32_t)SPARK_GIGACHAT4_MODEL_YARN_ORIG, .norm_a_name = 1u };
 	state->gdn_shape = (SparkDeviceGatedDeltaShape){ .key_heads = v->gdn_k_heads / v->tp_degree, .value_heads = v->gdn_v_heads / v->tp_degree,
 		.key_dimension = GC4_GDN_K_DIM, .value_dimension = GC4_GDN_V_DIM, .conv_taps = GC4_GDN_CONV, .epsilon = GC4_EPS, .sigmoid_gate = 1u };
-	SparkRopeYarnRampTable(table, GC4_QK_ROPE, (float)SPARK_GIGACHAT4_MODEL_ROPE_THETA, (float)SPARK_GIGACHAT4_MODEL_YARN_FACTOR,
-		(float)SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST, (float)SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW, (uint32_t)SPARK_GIGACHAT4_MODEL_YARN_ORIG);
+	SparkRopeYarnRampTable(table, &(SparkRopeYarnRamp){ GC4_QK_ROPE, (float)SPARK_GIGACHAT4_MODEL_ROPE_THETA,
+		(float)SPARK_GIGACHAT4_MODEL_YARN_FACTOR, (float)SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST,
+		(float)SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW, (uint32_t)SPARK_GIGACHAT4_MODEL_YARN_ORIG });
 	state->index_query_rope = Gc4IndexRope(GC4_IDX_HEADS, table);
 	state->index_key_rope = Gc4IndexRope(1u, table);
 }
@@ -119,8 +120,8 @@ static void Gc4Shapes(void *raw)
 static uint32_t Gc4RecurrentPools(const void *raw, SparkDeviceStageRecurrentPlan *pools)
 {
 	const Gc4DeviceState *state = (const Gc4DeviceState *)raw;
-	pools[SPARK_DEVICE_GATED_DELTA_STATE_POOL] = (SparkDeviceStageRecurrentPlan){ state->v->gdn_layers, SparkDeviceGatedDeltaStateBytes(&state->gdn_shape) };
-	pools[SPARK_DEVICE_GATED_DELTA_WINDOW_POOL] = (SparkDeviceStageRecurrentPlan){ state->v->gdn_layers, SparkDeviceGatedDeltaWindowBytes(&state->gdn_shape) };
+	pools[SPARK_DEVICE_GATED_DELTA_STATE_POOL] = (SparkDeviceStageRecurrentPlan){ state->v->gdn_layers, DeviceGatedStateBytes(&state->gdn_shape) };
+	pools[SPARK_DEVICE_GATED_DELTA_WINDOW_POOL] = (SparkDeviceStageRecurrentPlan){ state->v->gdn_layers, DeviceGatedWindowBytes(&state->gdn_shape) };
 	return SPARK_DEVICE_GATED_DELTA_POOLS;
 }
 
@@ -133,13 +134,13 @@ static SparkStatus Gc4Configure(void *raw, const SparkStageRunnerModelOpen *requ
 	if ( v->heads % v->tp_degree != 0u || v->gdn_k_heads % v->tp_degree != 0u || v->gdn_v_heads % v->tp_degree != 0u )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_UNSUPPORTED, "gigachat4 tp_degree must divide attention and gdn heads");
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "full_layers", v->full_layers },
-		{ "gdn_layers", v->gdn_layers }, { "dense_layers", v->dense_layers }, { "vocab_rows", SparkCeilDivU32(GC4_VOCAB, v->tp_degree) },
+		{ "gdn_layers", v->gdn_layers }, { "dense_layers", v->dense_layers }, { "vocab_rows", SparkCeilDivWord(GC4_VOCAB, v->tp_degree) },
 		{ "experts", v->experts }, { "top_k", GC4_TOP_K }, { "moe_intermediate", v->moe_inter } };
 	SparkStatus status = SparkDeviceStageExpectConfig(s, cfg, sizeof(cfg) / sizeof(cfg[0]));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "dense_rows", &state->dense_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "shared_rows", &state->shared_rows));
-	SPARK_TRY(status, SparkNamedPackConfigU32(&s->pack, "local_experts", &state->local_experts));
-	if ( status == SPARK_STATUS_OK && SparkNamedPackConfigU32(&s->pack, "is_fp8", &state->is_fp8) != SPARK_STATUS_OK ) state->is_fp8 = 0u;
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "dense_rows", &state->dense_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "shared_rows", &state->shared_rows));
+	SPARK_TRY(status, NamedNamedConfigU(&s->pack, "local_experts", &state->local_experts));
+	if ( status == SPARK_STATUS_OK && NamedNamedConfigU(&s->pack, "is_fp8", &state->is_fp8) != SPARK_STATUS_OK ) state->is_fp8 = 0u;
 	if ( status == SPARK_STATUS_OK && (state->dense_rows == 0u || state->shared_rows == 0u || state->local_experts == 0u) )
 		return SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT, "gigachat4 pack needs nonzero dense_rows, shared_rows and local_experts");
 	return status;
@@ -168,8 +169,8 @@ static uint32_t Gc4ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ rows * mix * 2u, &state->gdn.mix }, { rows * gates * 2u, &state->gdn.gates },
 		{ SparkOpsDeltaScratchBytes(s->max_rows, state->gdn_shape.key_heads, state->gdn_shape.value_heads, GC4_GDN_K_DIM), &state->gdn.delta },
 		{ rows * vals * 2u, &state->gdn.core }, { rows * vals * 2u, &state->gdn.gated },
-		{ SparkDeviceGatedDeltaKeepBytes(&state->gdn_shape, s->verify_rows, v->gdn_layers), &state->gdn.keep },
-		{ SparkDeviceGatedDeltaSnapshotBytes(&state->gdn_shape), &state->gdn.snapshots },
+		{ DeviceGatedKeepBytes(&state->gdn_shape, s->verify_rows, v->gdn_layers), &state->gdn.keep },
+		{ DeviceDeltaSnapshotBytes(&state->gdn_shape), &state->gdn.snapshots },
 		{ rows * GC4_Q_LORA * 2u, &state->attn.query_lora }, { rows * heads * GC4_QK_DIM * 2u, &state->attn.query },
 		{ rows * GC4_SLOT * 2u, &state->attn.kv }, { rows * heads * GC4_V_DIM * 2u, &state->attn.gate },
 		{ rows * heads * GC4_SLOT * 2u, &state->attn.packed }, { attn_rec, &state->attn.records },
@@ -181,18 +182,18 @@ static uint32_t Gc4ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ SparkDeviceStageMax(dq_a, dq_b) * 2u, &s->dequant }
 	};
 	const uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, v->moe_inter, hidden, slices, count);
+	return DeviceAppendRoutedScratch(&state->experts, routes, v->moe_inter, hidden, slices, count);
 }
 
 static SparkStatus Gc4AfterReserve(void *raw, const SparkStageRunnerModelOpen *request)
 {
 	Gc4DeviceState *state = (Gc4DeviceState *)raw;
 	(void)request;
-	SparkDeviceLatentAttentionRopePrepare(&state->attn_shape, Gc4LocalHeads(state), &state->attn_rope);
+	DeviceAttentionRopePrepare(&state->attn_shape, Gc4LocalHeads(state), &state->attn_rope);
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus Gc4BindGatedNormGlobal(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, const char *prefix,
+static SparkStatus bind_gated_norm_global(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, const char *prefix,
 	uint32_t dim, Gc4GatedNormWeights *out)
 {
 	char name[96];
@@ -205,12 +206,12 @@ static SparkStatus Gc4BindGatedNormGlobal(SparkDeviceStage *s, const SparkStageR
 	return status;
 }
 
-static SparkStatus Gc4BindGatedNormLayer(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, uint32_t index,
+static SparkStatus bind_gated_norm_layer(SparkDeviceStage *s, const SparkStageRunnerDeviceWeights *weights, uint32_t index,
 	const char *prefix, uint32_t dim, Gc4GatedNormWeights *out)
 {
 	char full[96];
 	snprintf(full, sizeof(full), "layers.%u.%s", index, prefix);
-	return Gc4BindGatedNormGlobal(s, weights, full, dim, out);
+	return bind_gated_norm_global(s, weights, full, dim, out);
 }
 
 static SparkStatus Gc4BindExpert(Gc4DeviceState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t index, const char *name,
@@ -218,7 +219,7 @@ static SparkStatus Gc4BindExpert(Gc4DeviceState *state, const SparkStageRunnerDe
 {
 	SparkDeviceStage *s = &state->base.stage;
 	if ( state->is_fp8 != 0u )
-		return SparkDeviceStageBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+		return DeviceBindExpertMatrix(s, weights, index, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			state->local_experts, GC4_TOP_K, (uint64_t)state->local_experts * rows * columns,
 			(uint64_t)state->local_experts * rows * (columns / GC4_FP8_BLOCK) * sizeof(float), matrix);
 	SparkStatus status = SparkDeviceStageLayerTensor(s, weights, index, name, "bf16", (uint64_t)state->local_experts * rows * columns * 2u, &matrix->values);
@@ -234,10 +235,10 @@ static SparkStatus Gc4BindFullAttn(Gc4DeviceState *state, const SparkStageRunner
 	SparkDeviceStage *s = &state->base.stage;
 	const uint64_t hidden = state->v->hidden, lh = Gc4LocalHeads(state);
 	SparkStatus status = SparkDeviceStageLayerWeight(s, weights, i, "attn_q_a", GC4_Q_LORA, hidden, &l->attn.query_down);
-	SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "attn_q_a_norm", GC4_Q_LORA, &l->q_a_norm));
+	SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "attn_q_a_norm", GC4_Q_LORA, &l->q_a_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, i, "attn_q_b", lh * GC4_QK_DIM, GC4_Q_LORA, &l->attn.query));
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, i, "attn_kv_a", GC4_SLOT, hidden, &l->attn.kv));
-	SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "attn_kv_a_norm", GC4_KV_LORA, &l->kv_a_norm));
+	SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "attn_kv_a_norm", GC4_KV_LORA, &l->kv_a_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_uk", "bf16", lh * GC4_KV_LORA * GC4_QK_NOPE * 2u, &l->attn.key_up));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_uv", "bf16", lh * GC4_V_DIM * GC4_KV_LORA * 2u, &l->attn.value_up));
 	SPARK_TRY(status, SparkDeviceStageLayerWeight(s, weights, i, "attn_gate", lh * GC4_V_DIM, hidden, &l->attn.gate));
@@ -246,7 +247,7 @@ static SparkStatus Gc4BindFullAttn(Gc4DeviceState *state, const SparkStageRunner
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "index_k", "bf16", (uint64_t)GC4_IDX_DIM * hidden * 2u, &l->index_k));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "index_k_norm", "bf16", (uint64_t)GC4_IDX_DIM * 2u, &l->index_k_norm));
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "index_weights", "bf16", (uint64_t)GC4_IDX_HEADS * hidden * 2u, &l->index_weights));
-	SPARK_TRY(status, SparkDeviceStageNoteKvRead(s, 0u, (GC4_SLOT + GC4_KV_LORA) * sizeof(uint16_t)));
+	SPARK_TRY(status, SparkDeviceNoteKvRead(s, 0u, (GC4_SLOT + GC4_KV_LORA) * sizeof(uint16_t)));
 	return status;
 }
 
@@ -256,17 +257,17 @@ static SparkStatus Gc4BindWeights(void *raw, const SparkStageRunnerDeviceWeights
 	const Gc4DeviceVariant *v = state->v;
 	SparkDeviceStage *s = &state->base.stage;
 	uint32_t full_slot = 0u, gdn_slot = 0u;
-	SparkStatus status = Gc4BindGatedNormGlobal(s, weights, "final_norm", v->hidden, &state->final_norm);
+	SparkStatus status = bind_gated_norm_global(s, weights, "final_norm", v->hidden, &state->final_norm);
 	for ( uint32_t i = 0u; i < v->layers && status == SPARK_STATUS_OK; i++ )
 	{
 		Gc4DeviceLayer *l = &state->layers[i];
-		l->is_full = SparkGigaChat4IsFullAttn(i);
+		l->is_full = Gigachat4FullAttn(i);
 		l->full_slot = l->is_full != 0u ? full_slot++ : 0u;
 		l->gdn_slot = l->is_full == 0u ? gdn_slot++ : 0u;
-		status = Gc4BindGatedNormLayer(s, weights, i, "input_norm", v->hidden, &l->in_norm);
-		SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "post_attn_norm", v->hidden, &l->post_attn_norm));
-		SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "pre_mlp_norm", v->hidden, &l->pre_mlp_norm));
-		SPARK_TRY(status, Gc4BindGatedNormLayer(s, weights, i, "post_mlp_norm", v->hidden, &l->post_mlp_norm));
+		status = bind_gated_norm_layer(s, weights, i, "input_norm", v->hidden, &l->in_norm);
+		SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "post_attn_norm", v->hidden, &l->post_attn_norm));
+		SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "pre_mlp_norm", v->hidden, &l->pre_mlp_norm));
+		SPARK_TRY(status, bind_gated_norm_layer(s, weights, i, "post_mlp_norm", v->hidden, &l->post_mlp_norm));
 		if ( l->is_full != 0u ) SPARK_TRY(status, Gc4BindFullAttn(state, weights, i, l));
 		else SPARK_TRY(status, SparkDeviceGatedDeltaBind(s, weights, i, &state->gdn_shape, &l->gdn));
 		if ( i < v->dense_layers )
@@ -295,7 +296,7 @@ static SparkStatus Gc4GatedNorm(Gc4DeviceState *state, SparkDeviceQueue *q, Spar
 		.gate_head_stride = GC4_NORM_RANK, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
 	const SparkHeadGateParams g2 = { .rows = rows, .heads = 1u, .head_dimension = dim, .gate_stride = dim,
 		.gate_head_stride = dim, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
-	SparkStatus status = SparkOpsRmsNormBf16(s->ops, q, src, norm->weight, state->gn_hv, &rms);
+	SparkStatus status = OpsRmsNormBf(s->ops, q, src, norm->weight, state->gn_hv, &rms);
 	SPARK_TRY(status, SparkDeviceLinear(s, q, state->gn_hv, dim, norm->gate_up, state->gn_up, GC4_NORM_RANK, rows, dim, GC4_NORM_RANK));
 	SPARK_TRY(status, SparkOpsHeadGate(s->ops, q, state->gn_up, state->gn_up, &g1));
 	SPARK_TRY(status, SparkDeviceLinear(s, q, state->gn_up, GC4_NORM_RANK, norm->gate_down, state->gn_gate, dim, rows, GC4_NORM_RANK, dim));
@@ -350,9 +351,9 @@ static SparkStatus Gc4FullAttn(Gc4DeviceState *state, const SparkDeviceFrame *fr
 			SparkTensorSlice(state->attn.packed, out_at, state->attn.packed.bytes - out_at), lh * GC4_SLOT, rows, GC4_QK_NOPE, GC4_KV_LORA);
 	}
 	q_rope.rows = k_rope.rows = iq_rope.rows = ik_rope.rows = rows;
-	SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, q, state->attn.query, state->attn.query, frame->t.positions,
+	SPARK_TRY(status, OpsRmsNormRope(s->ops, q, state->attn.query, state->attn.query, frame->t.positions,
 		SparkTensorSlice(state->attn.packed, (uint64_t)GC4_KV_LORA * sizeof(uint16_t), state->attn.packed.bytes - (uint64_t)GC4_KV_LORA * sizeof(uint16_t)), &q_rope));
-	SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, q, state->attn.kv, state->attn.kv, frame->t.positions,
+	SPARK_TRY(status, OpsRmsNormRope(s->ops, q, state->attn.kv, state->attn.kv, frame->t.positions,
 		SparkTensorSlice(state->attn.kv, (uint64_t)GC4_KV_LORA * sizeof(uint16_t), state->attn.kv.bytes - (uint64_t)GC4_KV_LORA * sizeof(uint16_t)), &k_rope));
 	{
 		const SparkNormParams kv_rms = { .rows = rows, .dimension = GC4_KV_LORA, .input_stride = GC4_SLOT, .output_stride = GC4_KV_LORA, .epsilon = GC4_EPS };
@@ -360,7 +361,7 @@ static SparkStatus Gc4FullAttn(Gc4DeviceState *state, const SparkDeviceFrame *fr
 			.gate_head_stride = GC4_NORM_RANK, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
 		const SparkHeadGateParams g2 = { .rows = rows, .heads = 1u, .head_dimension = GC4_KV_LORA, .gate_stride = GC4_KV_LORA,
 			.gate_head_stride = GC4_KV_LORA, .activation = SPARK_HEAD_GATE_SIGMOID_BF16 };
-		SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, q, state->attn.kv, l->kv_a_norm.weight, state->gn_hv, &kv_rms));
+		SPARK_TRY(status, OpsRmsNormBf(s->ops, q, state->attn.kv, l->kv_a_norm.weight, state->gn_hv, &kv_rms));
 		SPARK_TRY(status, SparkDeviceLinear(s, q, state->gn_hv, GC4_KV_LORA, l->kv_a_norm.gate_up, state->gn_up, GC4_NORM_RANK, rows, GC4_KV_LORA, GC4_NORM_RANK));
 		SPARK_TRY(status, SparkOpsHeadGate(s->ops, q, state->gn_up, state->gn_up, &g1));
 		SPARK_TRY(status, SparkDeviceLinear(s, q, state->gn_up, GC4_NORM_RANK, l->kv_a_norm.gate_down, state->gn_gate, GC4_KV_LORA, rows, GC4_NORM_RANK, GC4_KV_LORA));
@@ -372,12 +373,12 @@ static SparkStatus Gc4FullAttn(Gc4DeviceState *state, const SparkDeviceFrame *fr
 			.value_stride = GC4_KV_LORA, .pool_pages = s->pool_pages };
 		const SparkHeadRopeParams copy_rope = { .rows = rows, .heads = 1u, .head_dimension = GC4_KV_LORA, .input_stride = GC4_KV_LORA,
 			.output_stride = GC4_SLOT, .input_head_stride = GC4_KV_LORA, .output_head_stride = GC4_SLOT, .plain = 1u, .scale = 1.0f };
-		SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, q, state->gn_hv, state->gn_hv, frame->t.positions, state->attn.kv, &copy_rope));
+		SPARK_TRY(status, OpsRmsNormRope(s->ops, q, state->gn_hv, state->gn_hv, frame->t.positions, state->attn.kv, &copy_rope));
 		paged.kv_heads = 1u;
 		SPARK_TRY(status, SparkOpsKvStore(s->ops, q, &paged, state->attn.kv, state->gn_hv, &store_k));
 	}
 	SPARK_TRY(status, SparkDeviceLinear(s, q, state->normed, hidden, l->index_k, state->index_key, GC4_IDX_DIM, rows, hidden, GC4_IDX_DIM));
-	SPARK_TRY(status, SparkOpsRmsNormBf16(s->ops, q, state->index_key, l->index_k_norm, state->index_key, &ik_norm));
+	SPARK_TRY(status, OpsRmsNormBf(s->ops, q, state->index_key, l->index_k_norm, state->index_key, &ik_norm));
 	SPARK_TRY(status, SparkIndexerStoreKeys(s->ops, q, &icache, state->index_key, 0, 0, &ik_rope, frame->t.sequence_of_row, frame->t.positions,
 		frame->t.tree != 0u ? frame->t.slots : frame->t.positions, &state->index_shape, rows));
 	if ( status == SPARK_STATUS_OK && sparse != 0u )
@@ -385,11 +386,11 @@ static SparkStatus Gc4FullAttn(Gc4DeviceState *state, const SparkDeviceFrame *fr
 		const uint32_t stride = SparkIndexerScoreStride(max_pos + 1u);
 		const SparkDeviceLatentSelection sel = { .sparse = 1u, .selected = state->selected, .topk = GC4_IDX_TOPK, .key_ratio = 1u };
 		status = SparkDeviceLinearWeight(s, q, state->attn.query_lora, GC4_Q_LORA, &l->index_q, state->index_query, GC4_IDX_WIDTH, rows, GC4_Q_LORA, GC4_IDX_WIDTH);
-		SPARK_TRY(status, SparkOpsHeadRmsNormRope(s->ops, q, state->index_query, state->index_query, frame->t.positions, state->index_query, &iq_rope));
+		SPARK_TRY(status, OpsRmsNormRope(s->ops, q, state->index_query, state->index_query, frame->t.positions, state->index_query, &iq_rope));
 		SPARK_TRY(status, SparkDeviceLinear(s, q, state->normed, hidden, l->index_weights, state->index_weights, GC4_IDX_HEADS, rows, hidden, GC4_IDX_HEADS));
 		SPARK_TRY(status, SparkIndexerSelect(s->ops, q, &icache, state->index_query, state->index_weights, frame->t.sequence_of_row,
 			frame->t.positions, SparkTensorSlice(state->index_scores, 0u, SparkIndexerScoreBytes(rows, stride)), state->selected, &state->index_shape, rows, stride));
-		SPARK_TRY(status, SparkDeviceLatentAttentionAttendSelected(s, q, &state->attn_shape, &frame->t, &l->attn, l->full_slot, &state->attn, &sel, state->attn.records, 0u, rows));
+		SPARK_TRY(status, DeviceAttentionAttendSelected(s, q, &state->attn_shape, &frame->t, &l->attn, l->full_slot, &state->attn, &sel, state->attn.records, 0u, rows));
 	}
 	else
 		SPARK_TRY(status, SparkDeviceLatentAttentionAttend(s, q, &state->attn_shape, &frame->t, &l->attn, l->full_slot, &state->attn, 0u, rows));
@@ -437,7 +438,7 @@ static SparkStatus Gc4Step(void *model, const SparkStageRunnerStep *step, SparkD
 				: Gc4MoeMlp(state, &frame, l);
 		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(status, Gc4GatedNorm(state, frame.queue, state->partial, v->hidden, &l->post_mlp_norm, frame.t.hidden, v->hidden, frame.t.rows, v->hidden, GC4_NORM_GATE, 1u));
-		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		SPARK_TRY(status, DeviceDeviceDoneDump(s, &frame, i));
 	}
 	SPARK_TRY(status, Gc4GatedNorm(state, frame.queue, frame.t.hidden, v->hidden, &state->final_norm, frame.t.hidden, v->hidden, frame.t.rows, v->hidden, GC4_NORM_GATE, 0u));
 	return status;
@@ -448,7 +449,7 @@ static SparkStatus Gc4Keep(void *model, const SparkStageRunnerStep *step, const 
 	Gc4DeviceState *state = (Gc4DeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	SparkDeviceKeepTensors keep;
-	SparkStatus status = SparkDeviceStageKeepIndexKv(s, queue, step, kept, state->v->full_layers, GC4_IDX_DIM);
+	SparkStatus status = DeviceKeepIndexKv(s, queue, step, kept, state->v->full_layers, GC4_IDX_DIM);
 	SPARK_TRY(status, SparkDeviceStageKeepTables(s, step, kept, &keep));
 	for ( uint32_t i = 0u; i < state->v->layers && status == SPARK_STATUS_OK; i++ )
 		if ( state->layers[i].is_full == 0u )
@@ -459,7 +460,7 @@ static SparkStatus Gc4Keep(void *model, const SparkStageRunnerStep *step, const 
 static const SparkDeviceStageSpec gc4_device_spec = { sizeof(Gc4DeviceState), 0u, Gc4PreInit, Gc4Shapes, Gc4Configure,
 	Gc4RecurrentPools, Gc4ScratchSlices, Gc4AfterReserve, Gc4BindWeights, 0, 0 };
 static SparkStatus Gc4BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return SparkDeviceStageModelBindDevice(&gc4_device_spec, m, w, g); }
+{ return DeviceDeviceBindDevice(&gc4_device_spec, m, w, g); }
 
 #define GC4_708B_V(tp) { (tp), SPARK_GIGACHAT4_708B_HIDDEN, SPARK_GIGACHAT4_708B_LAYERS, SPARK_GIGACHAT4_708B_FULL_LAYERS, \
 	SPARK_GIGACHAT4_708B_GDN_LAYERS, SPARK_GIGACHAT4_708B_DENSE_LAYERS, SPARK_GIGACHAT4_708B_DENSE_INTER, SPARK_GIGACHAT4_708B_MOE_INTER, \

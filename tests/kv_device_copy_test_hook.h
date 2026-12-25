@@ -58,8 +58,8 @@ static void SparkTestKvDeviceCopyComplete(SparkTestKvDeviceCopy *copy)
 		SparkTestKvDeviceCopyEntry *entry = &copy->entries[index];
 		if ( entry->active == 0u || entry->done != 0u )
 			continue;
-		assert(SparkKvCacheArenaResolveBlock(copy->arena,entry->source,&source) == SPARK_STATUS_OK);
-		assert(SparkKvCacheArenaResolveBlock(copy->arena,entry->destination,&destination) == SPARK_STATUS_OK);
+		assert(KvCacheArenaResolve(copy->arena,entry->source,&source) == SPARK_STATUS_OK);
+		assert(KvCacheArenaResolve(copy->arena,entry->destination,&destination) == SPARK_STATUS_OK);
 		memcpy((void *)destination.key_device_address,(const void *)source.key_device_address,(size_t)copy->arena->key_block_stride_bytes);
 		if ( source.value_device_address != 0u )
 			memcpy((void *)destination.value_device_address,(const void *)source.value_device_address,(size_t)copy->arena->value_block_stride_bytes);
@@ -78,8 +78,8 @@ static SparkStatus SparkTestKvDeviceCopyRetire(void *context,uint32_t require_al
 		SparkTestKvDeviceCopyEntry *entry = &copy->entries[index];
 		if ( entry->active == 0u || entry->done == 0u )
 			continue;
-		assert(SparkKvCacheArenaUnpinResidentBlock(copy->arena,entry->source) == SPARK_STATUS_OK);
-		assert(SparkKvCacheArenaUnpinResidentBlock(copy->arena,entry->destination) == SPARK_STATUS_OK);
+		assert(KvCacheArenaUnpin(copy->arena,entry->source) == SPARK_STATUS_OK);
+		assert(KvCacheArenaUnpin(copy->arena,entry->destination) == SPARK_STATUS_OK);
 		if ( entry->deferred != 0u )
 			assert(SparkKvCacheArenaFreeBlock(copy->arena,entry->destination) == SPARK_STATUS_OK);
 		entry->active = 0u;
@@ -125,7 +125,7 @@ static void SparkTestKvAttachDeviceCopy(SparkKvPageCache *cache,SparkTestKvDevic
 	hook.destination_pins = SparkTestKvDeviceCopyDestinationPins;
 	hook.defer_free = SparkTestKvDeviceCopyDeferFree;
 	hook.context = copy;
-	assert(SparkKvPageCacheAttachDeviceCopy(cache,&hook) == SPARK_STATUS_OK);
+	assert(KvAttachDeviceCopy(cache,&hook) == SPARK_STATUS_OK);
 }
 
 static void SparkTestKvDeviceCopySettle(SparkTestKvDeviceCopy *copy)

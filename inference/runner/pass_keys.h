@@ -35,7 +35,7 @@ static inline int32_t LmPassKeysGatherC(uint32_t slot_bytes, uint32_t page_slots
 		return(LM_LAUNCH_OK);
 	if ( x->store_sequence_of_row == 0 )
 		return(LM_LAUNCH_ERR_SHAPE);
-	if ( LmKvShardStoreLaunchC(
+	if ( LmStoreLaunchC(
 			x->store, (const uint16_t *)(latent_keys + (uint64_t)x->first_key * slot_bytes), x->store_sequence_of_row, x->pass_positions, x->pass_tokens,
 			slot_bytes / 2u, page_slots, page_bytes, slot_bytes, stream) != SPARK_GPU_SUCCESS )
 		return(LM_LAUNCH_ERR_LAUNCH);
@@ -49,7 +49,7 @@ static inline int32_t LmPassKeysGatherC(uint32_t slot_bytes, uint32_t page_slots
 	for (first_local = 0u; first_local < older_rows; first_local += chunk_rows)
 	{
 		const uint32_t count = older_rows - first_local < chunk_rows ? older_rows - first_local : chunk_rows;
-		if ( LmKvShardGatherPackRangeBaseLaunchC(x->store, x->older_sequence, x->older_offset, x->older_context, 1u, first_local, first_local + count, first_local, count,
+		if ( LmBaseLaunchC(x->store, x->older_sequence, x->older_offset, x->older_context, 1u, first_local, first_local + count, first_local, count,
 				x->older_send, page_slots, page_bytes, slot_bytes, stream) != SPARK_GPU_SUCCESS )
 			return(LM_LAUNCH_ERR_LAUNCH);
 		x->collective(x->context, (void *)(uintptr_t)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, count, slot_bytes / 2u, x->older_send, x->older_receive);

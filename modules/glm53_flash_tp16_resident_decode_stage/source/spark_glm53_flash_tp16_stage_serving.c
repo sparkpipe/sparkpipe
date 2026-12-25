@@ -18,14 +18,14 @@
 #error "GLM53_FLASH_PROGRAM and GLM53_FLASH_TP_DEGREE must be defined by the Makefile"
 #endif
 
-static uint32_t Glm53FlashServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t GlmServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	if ( tp_degree <= 1u ) return rows;
-	const uint32_t q = SparkGlm5NextKvShardQuerySequences(rows, tp_degree), p = SparkGlm5NextKvShardPartialSequences(rows, tp_degree, UINT32_MAX), d = 2u * rows, m = q > p ? q : p;
+	const uint32_t q = GlmNextKvQuerySeqs(rows, tp_degree), p = GlmNextKvPartSeqs(rows, tp_degree, UINT32_MAX), d = 2u * rows, m = q > p ? q : p;
 	return m > d ? m : d;
 }
 
-static void Glm53FlashTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void GlmTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
 		(uint64_t)SPARK_GLM53_FLASH_TP16_STAGE_PAGE_SLOTS * SPARK_GLM53_FLASH_TP16_STAGE_KV_SLOT_BYTES,
@@ -55,8 +55,8 @@ static const SparkStageServingModel Glm53FlashTp16StageServing =
 	.tree_slot_grain = SPARK_GLM5_NEXT_MODEL_INDEX_KPOOL * GLM53_FLASH_TP_DEGREE,
 	.cache_block_token_count = SPARK_GLM53_FLASH_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 4096u,
-	.kv_layout = Glm53FlashTp16ServingKvLayout,
-	.collective_sequences = Glm53FlashServingCollectiveSequences,
+	.kv_layout = GlmTpServingKv,
+	.collective_sequences = GlmServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Glm53FlashTp16StageServing)

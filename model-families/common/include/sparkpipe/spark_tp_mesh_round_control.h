@@ -104,20 +104,20 @@ static inline uint32_t SparkTpMeshTreeLevels(uint32_t d) {
 }
 static inline uint64_t SparkTpMeshDirectCapacity(uint64_t sb,
     uint32_t op) { return ((sb - 16u) / (op == 2u ? 8u : 2u)) & ~UINT64_C(3); }
-static inline uint64_t SparkTpMeshDirectLocalElements(uint64_t n, uint32_t d,
+static inline uint64_t TpMeshDirectElems(uint64_t n, uint32_t d,
     uint32_t op) { return op == 0u ? n / d : n; }
 static inline uint64_t SparkTpMeshDirectChunks(uint64_t n, uint32_t d, uint32_t op,
-    uint64_t sb) { return (SparkTpMeshDirectLocalElements(n,d,op) - 1u) / SparkTpMeshDirectCapacity(sb,op) + 1u; }
+    uint64_t sb) { return (TpMeshDirectElems(n,d,op) - 1u) / SparkTpMeshDirectCapacity(sb,op) + 1u; }
 static inline uint32_t SparkTpMeshDirectPipelined(uint64_t n, uint32_t d, uint32_t op,
     uint64_t sb) { return op == 0u && d != 0u &&
-    SparkTpMeshDirectLocalElements(n,d,op) > SparkTpMeshDirectCapacity(sb,op) ? 1u : 0u; }
+    TpMeshDirectElems(n,d,op) > SparkTpMeshDirectCapacity(sb,op) ? 1u : 0u; }
 static inline uint64_t SparkTpMeshPipelineChunks(uint64_t n, uint64_t hb) {
     const uint64_t c = hb / 2u;
     return c == 0u || n == 0u ? 0u : (n - 1u) / c + 1u;
 }
-static inline uint64_t SparkTpMeshPairFirstScatterWidth(uint64_t hb) { return hb / sizeof(float); }
-static inline uint64_t SparkTpMeshPairFirstScatterChunks(uint64_t seg, uint64_t hb) {
-    const uint64_t w = SparkTpMeshPairFirstScatterWidth(hb);
+static inline uint64_t TpMeshScatterWidth(uint64_t hb) { return hb / sizeof(float); }
+static inline uint64_t TpMeshScatterChunks(uint64_t seg, uint64_t hb) {
+    const uint64_t w = TpMeshScatterWidth(hb);
     return w == 0u || seg == 0u ? 0u : (seg - 1u) / w + 1u;
 }
 static inline uint64_t SparkTpMeshPipelineEarly(uint64_t r,
@@ -127,48 +127,52 @@ static inline uint64_t SparkTpMeshPipelineLate(uint64_t r,
     SPARK_TP_MESH_PIPELINE_NONE; }
 static inline uint64_t SparkTpMeshPipelineTaken(uint64_t l,
     uint64_t d) { return l >= d ? l - d : SPARK_TP_MESH_PIPELINE_NONE; }
-static inline uint32_t SparkTpMeshDirectPhasesPerChunk(uint64_t n, uint32_t d, uint32_t op,
+static inline uint32_t TpMeshChunkPhases(uint64_t n, uint32_t d, uint32_t op,
     uint32_t sr) { return sr != 0u && op == 1u && d >= SPARK_TP_MESH_RSAG_MIN_DEGREE && n >= (d >=
     SPARK_TP_MESH_RSAG_WIDE_DEGREE ? SPARK_TP_MESH_RSAG_MIN_ELEMENTS_WIDE : SPARK_TP_MESH_RSAG_MIN_ELEMENTS) ? 2u :
     1u; }
-static inline uint64_t SparkTpMeshAllToAllSliceElements(uint64_t sb,
+static inline uint64_t TpMeshAllSliceElems(uint64_t sb,
     uint32_t d) { return d == 0u || sb <= 16u ? 0u : (((sb - 16u) / d) & ~UINT64_C(15)) / 2u; }
-static inline uint64_t SparkTpMeshAllToAllChunks(uint64_t n, uint32_t d, uint64_t sb) {
-    const uint64_t s = SparkTpMeshAllToAllSliceElements(sb,d);
+static inline uint64_t TpMeshAllChunks(uint64_t n, uint32_t d, uint64_t sb) {
+    const uint64_t s = TpMeshAllSliceElems(sb,d);
     return s == 0u || n == 0u ? 0u : (n - 1u) / s + 1u;
 }
-static inline uint64_t SparkTpMeshAllToAllPeerChunks(uint64_t n, uint64_t ssb) {
+static inline uint64_t TpMeshPeerChunks(uint64_t n, uint64_t ssb) {
     const uint64_t s = ssb / 2u;
     return s == 0u || n == 0u ? 0u : (n - 1u) / s + 1u;
 }
-static inline uint32_t SparkTpMeshAllToAllPipelined(uint64_t n,
+static inline uint32_t TpMeshAllPipelined(uint64_t n,
     uint64_t hb) { return SparkTpMeshPipelineChunks(n,hb) >= 3u ? 1u : 0u; }
-static inline uint64_t SparkTpMeshDirectPeerCapacity(uint32_t d,
+static inline uint64_t TpMeshPeerCapacity(uint32_t d,
     uint64_t ssb) { return (uint64_t)d * ((ssb / 2u) & ~UINT64_C(3)); }
-static inline uint32_t SparkTpMeshDirectStaged(uint64_t sb, uint64_t ssb, uint32_t d, uint64_t n, uint32_t op,
-    uint32_t rs, uint32_t lr, uint32_t sr)
+typedef struct SparkTpMeshStageSpec {
+    uint64_t sb, ssb;
+    uint32_t d;
+    uint64_t n;
+    uint32_t op, rs, lr, sr;
+} SparkTpMeshStageSpec;
+static inline uint32_t SparkTpMeshDirectStaged(const SparkTpMeshStageSpec *s)
 {
-    const uint32_t peer = SparkTpMeshDirectPhasesPerChunk(n,d,op,sr) == 2u && (sr & SPARK_TP_MESH_ROUTES_PEER) != 0u ?
-        1u : 0u;
-    const uint64_t cap = peer != 0u ? SparkTpMeshDirectPeerCapacity(d,ssb) : SparkTpMeshDirectCapacity(sb,op);
-    return (op == SPARK_TP_MESH_OPERATION_ALL_GATHER || op == 1u) && rs == 1u && lr == 1u &&
-        SparkTpMeshDirectLocalElements(n,d,op) <= cap ? 1u : 0u;
+    const uint32_t peer = TpMeshChunkPhases(s->n,s->d,s->op,s->sr) == 2u && (s->sr & SPARK_TP_MESH_ROUTES_PEER) != 0u;
+    const uint64_t cap = peer ? TpMeshPeerCapacity(s->d,s->ssb) : SparkTpMeshDirectCapacity(s->sb,s->op);
+    return (s->op == SPARK_TP_MESH_OPERATION_ALL_GATHER || s->op == 1u) && s->rs == 1u && s->lr == 1u &&
+        TpMeshDirectElems(s->n,s->d,s->op) <= cap ? 1u : 0u;
 }
 static inline uint64_t SparkTpMeshScatterCapacity(uint64_t ssb) { return (ssb / 2u) & ~UINT64_C(3); }
 static inline uint64_t SparkTpMeshScatterChunks(uint64_t n, uint32_t d,
     uint64_t ssb) { return (n / d - 1u) / SparkTpMeshScatterCapacity(ssb) + 1u; }
 static inline uint32_t SparkTpMeshScatterPipelined(uint64_t n, uint32_t d,
     uint64_t hb) { return d != 0u && SparkTpMeshPipelineChunks(n / d,hb) >= 3u ? 1u : 0u; }
-static inline uint32_t SparkTpMeshScatterPairFirst(uint64_t n, uint32_t d,
+static inline uint32_t TpMeshPairScatter(uint64_t n, uint32_t d,
     uint64_t hb) { return d >= 4u && (d & 1u) == 0u && SparkTpMeshScatterPipelined(n,d,hb) != 0u ? 1u : 0u; }
-static inline uint32_t SparkTpMeshGatherPairFirst(uint64_t n, uint32_t d, uint64_t sb,
+static inline uint32_t TpMeshPairGather(uint64_t n, uint32_t d, uint64_t sb,
     uint64_t hb) { return d >= 4u && (d & 1u) == 0u && n % d == 0u && (n / d) % 4u == 0u &&
     SparkTpMeshDirectPipelined(n,d,SPARK_TP_MESH_OPERATION_ALL_GATHER,sb) != 0u && SparkTpMeshPipelineChunks(n / d,
         hb) >=
     3u ? 1u : 0u; }
-static inline uint32_t SparkTpMeshAllReducePairFirst(uint64_t n, uint32_t d, uint64_t sb,
-    uint64_t hb) { return d != 0u && n % (4u * (uint64_t)d) == 0u && SparkTpMeshScatterPairFirst(n,d,hb) != 0u &&
-    SparkTpMeshGatherPairFirst(n,d,sb,hb) != 0u ? 1u : 0u; }
+static inline uint32_t TpMeshPairReduce(uint64_t n, uint32_t d, uint64_t sb,
+    uint64_t hb) { return d != 0u && n % (4u * (uint64_t)d) == 0u && TpMeshPairScatter(n,d,hb) != 0u &&
+    TpMeshPairGather(n,d,sb,hb) != 0u ? 1u : 0u; }
 static inline uint64_t SparkTpMeshRsagSlice(uint64_t n, uint32_t d) { return ((n + d - 1u) / d + 3u) & ~UINT64_C(3); }
 static inline uint32_t SparkTpMeshTreeRoute(uint32_t rank, uint32_t d, uint32_t phase)
 {

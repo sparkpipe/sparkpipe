@@ -11,7 +11,7 @@
 #error "QWEN38_FLASH_ADAPTER_ID, QWEN38_FLASH_MODULE_TAG and QWEN38_FLASH_TP_DEGREE must name this build's adapter, KV label and rank count"
 #endif
 
-static void Qwen38FlashServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void QwenQwenServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_QWEN38_FLASH_STAGE_PAGE_SLOTS * SPARK_QWEN38_FLASH_STAGE_KV_SLOT_BYTES,
 		SPARK_QWEN38_FLASH_STAGE_KV_LAYERS, SPARK_QWEN38_FLASH_STAGE_KV_HEADS, SPARK_QWEN38_FLASH_STAGE_HEAD_DIM, SPARK_QWEN38_FLASH_STAGE_HEAD_DIM);
@@ -20,7 +20,7 @@ static void Qwen38FlashServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Spa
 		SPARK_QWEN38_FLASH_STAGE_KV_LAYERS);
 }
 
-static uint32_t Qwen38FlashServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t QwenServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	const uint64_t attention = (uint64_t)rows * SPARK_QWEN38_FLASH_STAGE_QKV_WIDTH;
 	const uint64_t candidates = (uint64_t)rows * tp_degree * SPARK_QWEN38_FLASH_STAGE_INDEX_BLOCKS * 4u;
@@ -48,8 +48,8 @@ static const SparkStageServingModel Qwen38FlashStageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_QWEN38_FLASH_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Qwen38FlashServingKvLayout,
-	.collective_sequences = Qwen38FlashServingCollectiveSequences,
+	.kv_layout = QwenQwenServingKv,
+	.collective_sequences = QwenServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Qwen38FlashStageServing)

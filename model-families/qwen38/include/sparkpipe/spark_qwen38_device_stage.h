@@ -7,13 +7,13 @@
 extern "C" {
 #endif
 
-const SparkStageRunnerModelInterface *SparkQwen38_27bDeviceStageModel(void);
+const SparkStageRunnerModelInterface *spark_qwen_device_stage_model(void);
 const SparkStageRunnerModelInterface *SparkQwen38_27bDeviceStageModelAt(uint32_t tp_degree);
-const SparkStageRunnerModelInterface *SparkDaisyrose27bDeviceStageModel(void);
+const SparkStageRunnerModelInterface *SparkDaisyroseDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkDaisyrose27bDeviceStageModelAt(uint32_t tp_degree);
-const SparkStageRunnerModelInterface *SparkMimo26DistillQwen9bDeviceStageModel(void);
+const SparkStageRunnerModelInterface *SparkMimoDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkMimo26DistillQwen9bDeviceStageModelAt(uint32_t tp_degree);
-const SparkStageRunnerModelInterface *SparkQwen38FlashDeviceStageModel(void);
+const SparkStageRunnerModelInterface *SparkQwenDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkQwen38FlashDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkQwen4_35bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkQwen38MaxDeviceStageModelAt(uint32_t tp_degree);

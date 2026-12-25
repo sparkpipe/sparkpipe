@@ -164,7 +164,7 @@ SparkStatus SparkWeightdClientMeshMap(SparkWeightdClient *client,void **mapping,
     return SPARK_STATUS_UNSUPPORTED;
 }
 
-SparkStatus SparkWeightdClientMeshStagingMap(SparkWeightdClient *client,void **mapping,uint64_t timeout)
+SparkStatus WeightdMeshStagingMap(SparkWeightdClient *client,void **mapping,uint64_t timeout)
 {
     (void)client; (void)timeout;
     *mapping = 0;
@@ -456,7 +456,7 @@ static SparkStatus FuzzCreateRank(uint32_t rank)
 	if ( status != SPARK_STATUS_OK )
 		return(status);
 	g_ranks[rank].rank = rank;
-	status = SparkTpDeviceCollectivePrepareReceiveBf16(
+	status = TpPrepareReceiveBf(
 	    &g_ranks[rank].collective, g_regions[rank], 1u, g_test_hidden, 0u, 0);
 	if ( status != SPARK_STATUS_OK )
 		return(status);
@@ -547,7 +547,7 @@ static void *FuzzRoundsMain(void *data)
     FuzzTask *task = data;
     SparkTpDeviceCollectiveSubmission submission;
     FuzzSubmission(task,&submission);
-    task->status = SparkTpDeviceCollectiveEnqueueRounds(&task->rank->collective,
+    task->status = TpCollectiveEnqueueRounds(&task->rank->collective,
         &submission,task->rounds);
     __sync_synchronize();
     task->done = 1u;
@@ -575,7 +575,7 @@ static void FuzzCancelAll(void)
 	uint32_t rank;
 	for ( rank = 0u; rank < g_rank_count; rank++ )
 		if ( g_ranks[rank].collective.implementation != 0 )
-			SparkTpDeviceCollectiveBroadcastCancel(&g_ranks[rank].collective);
+			TpCollectiveBroadcastCancel(&g_ranks[rank].collective);
 }
 
 static uint32_t FuzzWedge(const char *phase, uint64_t round, uint32_t rank)
@@ -584,7 +584,7 @@ static uint32_t FuzzWedge(const char *phase, uint64_t round, uint32_t rank)
 	fprintf(stderr,"WEDGE phase=%s round=%llu rank=%u\n", phase,
 	    (unsigned long long)round, rank);
 	if ( g_ranks[rank].collective.implementation != 0 )
-		SparkTpDeviceCollectiveGraphStuckDump(&g_ranks[rank].collective);
+		TpGraphStuckDump(&g_ranks[rank].collective);
 	FuzzCancelAll();
     fflush(stderr);
     _Exit(1);
@@ -771,7 +771,7 @@ static void FuzzS25S3(void)
 		    "device round loop status ok" );
 		CHECK( FuzzSumOk(rank, loop_last) != 0u,
 		    "device round loop sum correct" );
-		CHECK( SparkTpDeviceCollectiveDeviceRoundsDone(
+		CHECK( TpDeviceRoundsDone(
 		        &g_ranks[rank].collective) == loop_rounds,
 		    "device rounds_done advanced device-side" );
 		CHECK( g_ranks[rank].completion_count ==
@@ -803,11 +803,11 @@ static void FuzzS25S3(void)
 		{
 			CHECK( g_tasks[rank].status == SPARK_STATUS_BUSY,
 			    "cancelled device loop fails BUSY" );
-			cancelled_done = SparkTpDeviceCollectiveDeviceRoundsDone(
+			cancelled_done = TpDeviceRoundsDone(
 			    &g_ranks[rank].collective);
 			CHECK( cancelled_done < loop_rounds,
 			    "cancelled device loop completed fewer rounds" );
-			CHECK( SparkTpDeviceCollectiveGraphError(
+			CHECK( TpCollectiveGraphError(
 			        &g_ranks[rank].collective) == 0ull,
 			    "cancel is not a device error" );
 		}
@@ -822,7 +822,7 @@ static void FuzzS25S3(void)
 		{
 			CHECK( g_tasks[rank].status == SPARK_STATUS_BUSY,
 			    "unshipped device loop hits the deadline with BUSY" );
-			CHECK( SparkTpDeviceCollectiveGraphError(
+			CHECK( TpCollectiveGraphError(
 			        &g_ranks[rank].collective) != 0ull,
 			    "deadline failure is a loud device error" );
 		}
@@ -861,9 +861,9 @@ static void FuzzGraphPath(void)
     CHECK(FuzzRunSet(FuzzChainMain,request++,run,run_count,"graph-chain",0u,-1),
         "graph path starts from a shared request generation");
     g_capture_rank = 0u;
-	CHECK( SparkTpDeviceCollectiveArmCapture(&g_ranks[0].collective) == SPARK_STATUS_OK,
+	CHECK( TpCollectiveArmCapture(&g_ranks[0].collective) == SPARK_STATUS_OK,
 	    "arm capture on rank 0" );
-	CHECK( SparkTpDeviceCollectiveGraphPreLaunch(&g_ranks[0].collective,
+	CHECK( TpGraphPreLaunch(&g_ranks[0].collective,
 	    (void *)0x1) == SPARK_STATUS_OK, "graph pre-launch pads to capture parity" );
 	for ( i = 0u; i < 4u; i++ )
 	{
@@ -878,17 +878,17 @@ static void FuzzGraphPath(void)
 	}
 	CHECK( cuda_stub_mesh_seq_pad_calls - pad_calls < SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,
 	    "pre-launch pads fewer sequences than a rank's slot ring holds" );
-	progress = SparkTpDeviceCollectiveGraphProgress(&g_ranks[0].collective,0);
+	progress = TpCollectiveGraphProgress(&g_ranks[0].collective,0);
 	CHECK( progress != 0ull, "graph progress nonzero after capture-path rounds" );
-	CHECK( SparkTpDeviceCollectiveGraphError(&g_ranks[0].collective) == 0ull,
+	CHECK( TpCollectiveGraphError(&g_ranks[0].collective) == 0ull,
 	    "no graph error after capture-path rounds" );
-	SparkTpDeviceCollectiveDisarmCapture(&g_ranks[0].collective);
-	CHECK( SparkTpDeviceCollectiveDisarmCapture(&g_ranks[0].collective) == SPARK_STATUS_OK,
+	TpCollectiveDisarmCapture(&g_ranks[0].collective);
+	CHECK( TpCollectiveDisarmCapture(&g_ranks[0].collective) == SPARK_STATUS_OK,
 	    "disarm after capture rounds" );
     g_capture_rank = UINT32_MAX;
 	for ( i = 0u; i < run_count; i++ )
 	{
-		SparkTpDeviceCollectiveRoundStats(&g_ranks[i].collective,0,0,1u);
+		TpCollectiveRoundStats(&g_ranks[i].collective,0,0,1u);
 		g_ranks[i].completion_count = 0u;
 	}
 	g_broadcast_count = 0u;
@@ -921,7 +921,7 @@ static void FuzzBasic(void)
 	for ( rank = 0u; rank < run_count; rank++ )
 	{
 		uint64_t count = 0u;
-		SparkTpDeviceCollectiveRoundStats(&g_ranks[rank].collective,
+		TpCollectiveRoundStats(&g_ranks[rank].collective,
 		    &count, 0, 0u);
 		CHECK( count == 8u, "round stats advance (no rounds=0 wedge)" );
 	}
@@ -1205,7 +1205,7 @@ static void FuzzRejections(void)
     {
         SparkStatus expected = SPARK_STATUS_INVALID_ARGUMENT;
         SparkStatus status;
-        uint64_t before = SparkTpDeviceCollectiveRoundIndex(&task->rank->collective);
+        uint64_t before = TpCollectiveRoundIndex(&task->rank->collective);
         uint32_t published = cuda_stub_mesh_publish_calls;
         bad = valid;
         switch ( i )
@@ -1225,7 +1225,7 @@ static void FuzzRejections(void)
         }
         status = SparkTpDeviceCollectiveEnqueue(&task->rank->collective,&bad,g_operation);
         CHECK(status == expected,"malformed submission rejects at its validation boundary");
-        CHECK(SparkTpDeviceCollectiveRoundIndex(&task->rank->collective) == before &&
+        CHECK(TpCollectiveRoundIndex(&task->rank->collective) == before &&
             cuda_stub_mesh_publish_calls == published,"rejection preserves round and publication state");
         CHECK(task->record->count == 0u,"rejected descriptor never acquires callback ownership");
     }
@@ -1234,14 +1234,14 @@ static void FuzzRejections(void)
         const SparkTpDeviceCollectiveSubmission *truncated = (const void *)header;
         CHECK(SparkTpDeviceCollectiveEnqueue(&task->rank->collective,truncated,g_operation) ==
             SPARK_STATUS_ABI_MISMATCH,"truncated descriptor rejects before reading its missing body");
-        CHECK(SparkTpDeviceCollectiveEnqueueRounds(&task->rank->collective,truncated,1u) ==
+        CHECK(TpCollectiveEnqueueRounds(&task->rank->collective,truncated,1u) ==
             SPARK_STATUS_ABI_MISMATCH,"round-loop rejects truncated descriptor before copying it");
     }
     CHECK(SparkTpDeviceCollectiveEnqueue(&task->rank->collective,&valid,UINT32_MAX) ==
         SPARK_STATUS_INVALID_ARGUMENT,"unknown operation is not silently interpreted as sum");
-    CHECK(SparkTpDeviceCollectiveEnqueueRounds(&task->rank->collective,&valid,0u) ==
+    CHECK(TpCollectiveEnqueueRounds(&task->rank->collective,&valid,0u) ==
         SPARK_STATUS_INVALID_ARGUMENT,"zero device rounds reject");
-    CHECK(SparkTpDeviceCollectiveEnqueueRounds(&task->rank->collective,&valid,UINT32_MAX) ==
+    CHECK(TpCollectiveEnqueueRounds(&task->rank->collective,&valid,UINT32_MAX) ==
         SPARK_STATUS_CAPACITY_EXCEEDED,"round generation exhaustion rejects before device access");
     CHECK(SparkTpDeviceCollectiveChainKey(&task->rank->collective,
         SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX + 1u) == SPARK_STATUS_INVALID_ARGUMENT,
@@ -1264,18 +1264,18 @@ static void FuzzCompletionCapacity(void)
     for ( mode = 0u; mode < 2u; mode++ )
     {
         SparkStatus status;
-        uint64_t before = SparkTpDeviceCollectiveRoundIndex(&task->rank->collective);
+        uint64_t before = TpCollectiveRoundIndex(&task->rank->collective);
         uint32_t published = cuda_stub_mesh_publish_calls;
         task->argument = 1040000u + mode;
         FuzzSubmission(task,&submission);
         g_fail_collective_alloc = 1u;
         status = mode == 0u ? SparkTpDeviceCollectiveEnqueue(&task->rank->collective,
-            &submission,g_operation) : SparkTpDeviceCollectiveEnqueueRounds(
+            &submission,g_operation) : TpCollectiveEnqueueRounds(
                 &task->rank->collective,&submission,1u);
         CHECK(g_fail_collective_alloc == 0u,"completion reservation exercises the injected allocator failure");
         g_fail_collective_alloc = 0u;
         CHECK(status == SPARK_STATUS_CAPACITY_EXCEEDED,"completion OOM rejects before accepting ownership");
-        CHECK(SparkTpDeviceCollectiveRoundIndex(&task->rank->collective) == before &&
+        CHECK(TpCollectiveRoundIndex(&task->rank->collective) == before &&
             cuda_stub_mesh_publish_calls == published,"completion OOM cannot launch untracked device work");
         CHECK(task->record->count == 0u,"completion OOM cannot produce a callback");
     }
@@ -1302,29 +1302,29 @@ static void FuzzRegistrationOwnership(void)
         if ( status != SPARK_STATUS_OK ) _Exit(2);
     }
     cuda_stub_host_register_result = 2;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[0],g_regions[0],1u,
+    CHECK(TpPrepareReceiveBf(&owners[0],g_regions[0],1u,
         FUZZ_HIDDEN,0u,0) == SPARK_STATUS_IO_ERROR &&
         spark_stub_cuda_host_registered(g_regions[0]) == 0u,
         "registration failure cannot accept pageable mesh memory");
     cuda_stub_host_register_result = 0;
     calls = cuda_stub_host_register_calls;
     for ( index = 0u; index < 2u; index++ )
-        CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[index],g_regions[0],1u,
+        CHECK(TpPrepareReceiveBf(&owners[index],g_regions[0],1u,
             FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,"main and HC share the exact registered mapping");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[0],g_regions[0],1u,
+    CHECK(TpPrepareReceiveBf(&owners[0],g_regions[0],1u,
         FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK && cuda_stub_host_register_calls == calls + 1u,
         "same owner reprepare and shared owner perform one registration");
     CHECK(cuda_stub_host_register_flags == 3u,
         "shared mapping explicitly requests portable CUDA context access and device mapping");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[2],g_regions[1],1u,
+    CHECK(TpPrepareReceiveBf(&owners[2],g_regions[1],1u,
         FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK && cuda_stub_host_register_calls == calls + 2u &&
         spark_stub_cuda_host_registered(g_regions[0]) != 0u &&
         spark_stub_cuda_host_registered(g_regions[1]) != 0u,
         "distinct live mappings each have an independent CUDA registration");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[3],g_regions[0] + 4096u,1u,
+    CHECK(TpPrepareReceiveBf(&owners[3],g_regions[0] + 4096u,1u,
         FUZZ_HIDDEN,0u,0) == SPARK_STATUS_IO_ERROR,
         "partially overlapping registration is not borrowed from another owner");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[0],g_regions[1],1u,
+    CHECK(TpPrepareReceiveBf(&owners[0],g_regions[1],1u,
         FUZZ_HIDDEN,0u,0) == SPARK_STATUS_UNSUPPORTED,
         "bound collective rejects mapping replacement without changing ownership");
     calls = cuda_stub_host_unregister_calls;
@@ -1347,18 +1347,18 @@ static void FuzzRegistrationOwnership(void)
             {
                 cuda_stub_host_register_result = 1;
                 cuda_stub_pageable_coherent = 0;
-                CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&skip_owner,fresh,1u,
+                CHECK(TpPrepareReceiveBf(&skip_owner,fresh,1u,
                     FUZZ_HIDDEN,0u,0) == SPARK_STATUS_IO_ERROR,
                     "a refused registration on a device without coherent pageable access fails attach");
                 cuda_stub_pageable_coherent = 1;
                 skip_calls = cuda_stub_host_register_calls;
-                CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&skip_owner,fresh,1u,
+                CHECK(TpPrepareReceiveBf(&skip_owner,fresh,1u,
                     FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
                     "cudaErrorInvalidValue skips registration on the coherent host path");
                 CHECK(spark_stub_cuda_host_registered(fresh) == 0u &&
                     cuda_stub_host_register_calls == skip_calls + 1u,
                     "skip path attempts once, registers nothing, still owns the mapping");
-                CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&skip_owner,fresh,1u,
+                CHECK(TpPrepareReceiveBf(&skip_owner,fresh,1u,
                     FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK &&
                     cuda_stub_host_register_calls == skip_calls + 1u,
                     "skipped registration does not retry on reprepare");
@@ -1388,12 +1388,12 @@ static void FuzzRegistrationOwnership(void)
         submission.local_device = g_regions[0];
         submission.full_device = g_regions[1];
         submission.cuda_stream = (void *)0x1;
-        CHECK(SparkTpDeviceCollectiveSubmitBf16(&owners[1],&submission) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveEnqueueRounds(&owners[1],&submission,1u) == SPARK_STATUS_BUSY &&
+        CHECK(TpCollectiveSubmitBf(&owners[1],&submission) == SPARK_STATUS_BUSY &&
+            TpCollectiveEnqueueRounds(&owners[1],&submission,1u) == SPARK_STATUS_BUSY &&
             SparkTpDeviceCollectiveChainKey(&owners[1],1u) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveArmCapture(&owners[1]) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveGraphCancelSeed(&owners[1],(void *)0x1) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectivePrepareReceiveBf16(&owners[1],g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_BUSY,
+            TpCollectiveArmCapture(&owners[1]) == SPARK_STATUS_BUSY &&
+            TpGraphCancelSeed(&owners[1],(void *)0x1) == SPARK_STATUS_BUSY &&
+            TpPrepareReceiveBf(&owners[1],g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_BUSY,
             "retained destruction accepts only cleanup retry after stopping its completion worker");
         CHECK(g_activity_calls == activities && cuda_stub_mesh_publish_calls == published,
             "retained destruction cannot acquire a producer or launch unowned work");
@@ -1407,7 +1407,7 @@ static void FuzzRegistrationOwnership(void)
         "distinct mapping unregisters independently");
     CHECK(cudaHostRegister(g_regions[0],(size_t)SPARK_WEIGHTD_MESH_REGION_BYTES,0u) == 0,
         "external owner registers its mapping");
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&owners[3],g_regions[0],1u,
+    CHECK(TpPrepareReceiveBf(&owners[3],g_regions[0],1u,
         FUZZ_HIDDEN,0u,0) == SPARK_STATUS_IO_ERROR,
         "already registered external mapping requires explicit ownership rather than success fallback");
     calls = cuda_stub_host_unregister_calls;
@@ -1441,11 +1441,11 @@ static void FuzzPayloadCapacity(void)
     status = SparkTpDeviceCollectiveCreate(&config,&collective);
     CHECK(status == SPARK_STATUS_OK,"capacity probe creates its explicit geometry");
     if ( status != SPARK_STATUS_OK ) return;
-    CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,g_regions[0],1u,
+    CHECK(TpPrepareReceiveBf(&collective,g_regions[0],1u,
         config.local_hidden_dimension,0u,0) == SPARK_STATUS_OK,"capacity probe binds its real mesh region");
     task->argument = 1050000u;
     FuzzSubmission(task,&submission);
-    status = SparkTpDeviceCollectiveSubmitBf16(&collective,&submission);
+    status = TpCollectiveSubmitBf(&collective,&submission);
     CHECK(status != SPARK_STATUS_CAPACITY_EXCEEDED && status != SPARK_STATUS_OK &&
         cuda_stub_mesh_tree_calls == tree_calls + 1u &&
         cuda_stub_mesh_tree_elements == config.local_hidden_dimension,
@@ -1535,11 +1535,11 @@ static void FuzzActivityLifetime(void)
     calls = g_activity_calls;
     broadcasts = g_broadcast_count;
     cuda_stub_stream_query_result = 600;
-    CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[0].collective,(void *)0x1) ==
+    CHECK(TpCollectiveEndChain(&g_ranks[0].collective,(void *)0x1) ==
         SPARK_STATUS_BUSY,"pending GPU work cannot release the stream");
     CHECK(SparkTpDeviceCollectiveChainKey(&g_ranks[0].collective,FuzzRequests()) ==
         SPARK_STATUS_BUSY,"pending GPU work cannot rearm cancellation");
-    CHECK(SparkTpDeviceCollectiveGraphPreLaunch(&g_ranks[0].collective,(void *)0x2) ==
+    CHECK(TpGraphPreLaunch(&g_ranks[0].collective,(void *)0x2) ==
         SPARK_STATUS_BUSY,"another stream cannot inherit pending collective ownership");
     {
         void *owned = g_ranks[0].collective.implementation;
@@ -1552,18 +1552,18 @@ static void FuzzActivityLifetime(void)
     CHECK(spark_stub_cuda_host_registered(g_regions[0]) != 0u,
         "pending GPU work retains its CUDA host registration");
     cuda_stub_stream_query_result = 719;
-    CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[0].collective,(void *)0x1) ==
+    CHECK(TpCollectiveEndChain(&g_ranks[0].collective,(void *)0x1) ==
         SPARK_STATUS_IO_ERROR,"a failed GPU stream keeps its ownership");
     cuda_stub_stream_query_result = 0;
-    CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[0].collective,(void *)0x2) ==
+    CHECK(TpCollectiveEndChain(&g_ranks[0].collective,(void *)0x2) ==
         SPARK_STATUS_INVALID_ARGUMENT,"unrelated terminal stream cannot release ownership");
     ends = g_activity_ends;
     for ( rank = 0u; rank < count; rank++ )
-        CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[rank].collective,(void *)0x1) ==
+        CHECK(TpCollectiveEndChain(&g_ranks[rank].collective,(void *)0x1) ==
             SPARK_STATUS_OK,"a terminal stream ends its chain");
     CHECK(g_activity_calls == calls && g_activity_ends == ends,
         "a chain's end sends no mesh RPC and the session keeps its mesh activity");
-    CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[0].collective,(void *)0x1) ==
+    CHECK(TpCollectiveEndChain(&g_ranks[0].collective,(void *)0x1) ==
         SPARK_STATUS_OK && g_activity_calls == calls,"repeated local end sends no RPC");
     begins = g_activity_begins;
     CHECK(FuzzRunSet(FuzzChainMain,FuzzRequests(),run,count,"activity-chain",0u,-1),
@@ -1577,14 +1577,14 @@ static void FuzzActivityLifetime(void)
         CHECK(g_tasks[rank].status == SPARK_STATUS_OK && FuzzSumOk(rank,0u),
             "activity lifecycle preserves all rank contributions");
         if ( rank != 0u )
-            CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[rank].collective,(void *)0x1) ==
+            CHECK(TpCollectiveEndChain(&g_ranks[rank].collective,(void *)0x1) ==
                 SPARK_STATUS_OK,"a chain ends only after its numerical work");
     }
     CHECK(g_activity_begins == begins,"round submission does not start the activity again");
-    CHECK(SparkTpDeviceCollectiveGraphPreLaunch(&g_ranks[0].collective,0) ==
+    CHECK(TpGraphPreLaunch(&g_ranks[0].collective,0) ==
         SPARK_STATUS_OK,"terminal ownership may transfer explicitly to default CUDA stream");
     cuda_stub_stream_query_result = 600;
-    CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[0].collective,0) ==
+    CHECK(TpCollectiveEndChain(&g_ranks[0].collective,0) ==
         SPARK_STATUS_BUSY,"default CUDA stream also requires terminal query");
     cuda_stub_stream_query_result = 0;
     g_activity_fail = 1u;
@@ -1665,12 +1665,12 @@ static void FuzzMandatoryFaults(void)
             uint64_t held;
             FuzzCase("replayed-request-generation");
             for ( rank = 1u; rank < count; rank++ ) peers[peer_count++] = rank;
-            held = SparkTpDeviceCollectiveChainEpoch(&g_ranks[peers[0]].collective);
+            held = TpCollectiveChainEpoch(&g_ranks[peers[0]].collective);
             CHECK(FuzzRunSet(FuzzChainMain,request - 1u,peers,peer_count,"replayed-chain",scenario,-1),
                 "a replayed chain identity returns at once");
             for ( rank = 0u; rank < peer_count; rank++ )
                 CHECK(g_tasks[peers[rank]].status == SPARK_STATUS_OK &&
-                    SparkTpDeviceCollectiveChainEpoch(&g_ranks[peers[rank]].collective) == held,
+                    TpCollectiveChainEpoch(&g_ranks[peers[rank]].collective) == held,
                     "a replayed request keys the epoch it already holds");
         }
         else
@@ -2258,18 +2258,18 @@ static void FuzzMeshTopology(void)
     const uint32_t permuted[16] = {0u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,1u};
     const uint32_t invalid[][4] = {{4u,5u,6u,6u},{4u,5u,6u,16u},{0u,0u,1u,2u},{UINT32_MAX,1u,2u,3u}};
     FuzzCase("explicit-physical-rank-map-and-ordered-chain-metadata");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(3u,4u,identity,&topology) == SPARK_STATUS_OK &&
+    CHECK(SparkTpCollectiveMeshTopology(3u,4u,identity,&topology) == SPARK_STATUS_OK &&
         topology.physical_ranks[3] == 3u,"an identity map keeps every rank on its own host");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(0u,4u,0,&topology) == SPARK_STATUS_INVALID_ARGUMENT,
+    CHECK(SparkTpCollectiveMeshTopology(0u,4u,0,&topology) == SPARK_STATUS_INVALID_ARGUMENT,
         "a topology needs a rank map");
     for (uint32_t i=0u; i<sizeof(invalid)/sizeof(invalid[0]); i++)
-        CHECK(SparkTpDeviceCollectiveMeshTopology(0u,4u,invalid[i],&topology) == SPARK_STATUS_INVALID_ARGUMENT,
+        CHECK(SparkTpCollectiveMeshTopology(0u,4u,invalid[i],&topology) == SPARK_STATUS_INVALID_ARGUMENT,
             "a rank map with a repeated or out-of-mesh physical rank is refused");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(2u,4u,hosts4to7,&topology) == SPARK_STATUS_OK &&
+    CHECK(SparkTpCollectiveMeshTopology(2u,4u,hosts4to7,&topology) == SPARK_STATUS_OK &&
         topology.rank_count == 4u && topology.local_rank == 2u &&
         topology.physical_ranks[0] == 4u && topology.physical_ranks[2] == 6u,
         "logical TP4 can explicitly use physical hosts4 through7");
-    CHECK(SparkTpDeviceCollectiveMeshTopology(15u,16u,permuted,&topology) == SPARK_STATUS_OK &&
+    CHECK(SparkTpCollectiveMeshTopology(15u,16u,permuted,&topology) == SPARK_STATUS_OK &&
         topology.physical_ranks[1] == 2u && topology.physical_ranks[15] == 1u,
         "full permuted TP16 retains the explicit rank order");
     config.abi_version = SPARK_TP_DEVICE_COLLECTIVE_ABI_VERSION;
@@ -2283,7 +2283,7 @@ static void FuzzMeshTopology(void)
     config.operation_timeout_milli = FUZZ_ROUND_TIMEOUT_MS;
     g_connect_rank_hint = 1u;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&root) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectivePrepareReceiveBf16(&root,g_regions[1],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
+        TpPrepareReceiveBf(&root,g_regions[1],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
         "logical root binds physical peer1");
     implementation = root.implementation;
     CHECK(implementation != 0 && implementation->physical_peer_mask == 1u &&
@@ -2291,20 +2291,20 @@ static void FuzzMeshTopology(void)
     config.tp_rank = 1u;
     g_connect_rank_hint = 0u;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&peer) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectivePrepareReceiveBf16(&peer,g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
+        TpPrepareReceiveBf(&peer,g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
         "logical peer binds physical peer0");
     CHECK(SparkTpDeviceCollectiveChainKey(&root,777u) == SPARK_STATUS_OK &&
         SparkTpDeviceCollectiveChainKey(&peer,777u) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectiveChainEpoch(&root) == SparkTpDeviceCollectiveChainEpoch(&peer),
+        TpCollectiveChainEpoch(&root) == TpCollectiveChainEpoch(&peer),
         "ranks with one membership map derive one round tag from the request");
     SparkTpDeviceCollectiveDestroy(&peer);
     config.mesh_ranks[0] = 2u;
     CHECK(SparkTpDeviceCollectiveCreate(&config,&peer) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectivePrepareReceiveBf16(&peer,g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
+        TpPrepareReceiveBf(&peer,g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,
         "construct mismatched peer shape for cross-rank gate");
     CHECK(SparkTpDeviceCollectiveChainKey(&root,778u) == SPARK_STATUS_OK &&
         SparkTpDeviceCollectiveChainKey(&peer,778u) == SPARK_STATUS_OK &&
-        SparkTpDeviceCollectiveChainEpoch(&root) != SparkTpDeviceCollectiveChainEpoch(&peer),
+        TpCollectiveChainEpoch(&root) != TpCollectiveChainEpoch(&peer),
         "a different membership map derives a different round tag, so its rounds cannot pair");
     SparkTpDeviceCollectiveDestroy(&peer);
     SparkTpDeviceCollectiveDestroy(&root);
@@ -2337,7 +2337,7 @@ static void FuzzCellInitialization(void)
             "initialization fixture creates");
         if ( collective.implementation == 0 ) _Exit(2);
         implementation = collective.implementation;
-        CHECK(SparkTpDeviceCollectivePrepareReceiveBf16(&collective,g_regions[0],1u,
+        CHECK(TpPrepareReceiveBf(&collective,g_regions[0],1u,
             FUZZ_HIDDEN,0u,0) == SPARK_STATUS_OK,"initialization fixture prepares mapping");
         implementation->round_seq = 0x1234u;
         implementation->publish_ack_prev = (UINT64_C(37) << 32u) | 19u;
@@ -2392,17 +2392,17 @@ static void FuzzCellInitialization(void)
         {
             g_init_calls = 0u;
             g_init_fail_at = 3u;
-            CHECK(SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_CAPACITY_EXCEEDED &&
+            CHECK(TpCollectiveArmCapture(&collective) == SPARK_STATUS_CAPACITY_EXCEEDED &&
                 g_init_calls == 3u && implementation->capture_armed == 0u &&
                 implementation->f32_scratch == 0 && implementation->f32_scratch_bytes == 0u &&
                 spark_stub_cuda_outstanding_allocs() == baseline + 3u,
                 "capture scratch OOM leaves capture unarmed and preserves ready cells");
             g_init_fail_at = 0u;
-            CHECK(SparkTpDeviceCollectiveArmCapture(&collective) == SPARK_STATUS_OK &&
+            CHECK(TpCollectiveArmCapture(&collective) == SPARK_STATUS_OK &&
                 implementation->capture_armed != 0u && implementation->f32_scratch != 0 &&
                 implementation->f32_scratch_bytes == 2u * implementation->slot_bytes,
                 "capture retries successfully once scratch allocation is available");
-            CHECK(SparkTpDeviceCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,
+            CHECK(TpCollectiveDisarmCapture(&collective) == SPARK_STATUS_OK,
                 "successful capture preparation can disarm");
         }
         g_init_fail_at = 0u;

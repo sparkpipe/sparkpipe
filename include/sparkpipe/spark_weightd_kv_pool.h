@@ -67,7 +67,7 @@ void SparkWeightdKvPoolUnmap(SparkWeightdKvPoolMapping *mapping);
 SparkStatus SparkWeightdKvSharedAttach(
     const char *socket,const SparkWeightdKvSharedRequest *request,uint64_t timeout_nanoseconds,
         SparkWeightdKvSharedMapping *mapping);
-SparkStatus SparkWeightdKvSharedMapChunks(
+SparkStatus SparkWeightdSharedMapChunks(
     SparkWeightdKvSharedMapping *mapping,void *device_base,const uint64_t *chunk_offsets,uint64_t timeout_nanoseconds);
 void SparkWeightdKvSharedUnmap(SparkWeightdKvSharedMapping *mapping);
 SparkStatus SparkWeightdKvReserveAddress(uint64_t bytes,void **base_out);

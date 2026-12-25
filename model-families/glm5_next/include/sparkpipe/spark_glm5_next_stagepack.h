@@ -130,19 +130,19 @@ typedef struct Glm5NextPackShape {
 #define GLM5_NEXT_SPLIT_ROWS 1u
 #define GLM5_NEXT_SPLIT_COLUMNS 2u
 
-static inline uint32_t Glm5NextPackLayerIsDsa(uint32_t layer)
+static inline uint32_t GlmNextLayerDsa(uint32_t layer)
 {
     return layer < SPARK_GLM5_NEXT_MODEL_LAYER_COUNT &&
         !SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer) ? 1u : 0u;
 }
 
-static inline uint32_t Glm5NextPackLayerIsKda(uint32_t layer)
+static inline uint32_t GlmNextLayerKda(uint32_t layer)
 {
     return layer < SPARK_GLM5_NEXT_MODEL_LAYER_COUNT &&
         SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer) ? 1u : 0u;
 }
 
-static inline uint32_t g5n_is_dsa_kind(uint32_t kind)
+static inline uint32_t glm_next_dsa_kind(uint32_t kind)
 {
     if (kind >= GLM5_NEXT_T_Q_A && kind <= GLM5_NEXT_T_ATTN_OUTPUT) {
         return 1u;
@@ -154,7 +154,7 @@ static inline uint32_t g5n_is_dsa_kind(uint32_t kind)
         kind == GLM5_NEXT_T_INDEX_COMPRESS_GATE) ? 1u : 0u;
 }
 
-static inline uint32_t g5n_kind_allowed_layer(uint32_t kind, uint32_t layer, uint32_t mtp)
+static inline uint32_t glm_next_kind_layer(uint32_t kind, uint32_t layer, uint32_t mtp)
 {
     uint32_t dense = layer < SPARK_GLM5_NEXT_MODEL_FIRST_ROUTED_LAYER ? 1u : 0u;
     if (kind >= GLM5_NEXT_T_HC_ATTN_FN && kind <= GLM5_NEXT_T_HC_FFN_SCALE) {
@@ -172,7 +172,7 @@ static inline uint32_t g5n_kind_allowed_layer(uint32_t kind, uint32_t layer, uin
     return 1u;
 }
 
-static inline uint32_t Glm5NextPackKindAllowed(uint32_t kind, uint32_t layer)
+static inline uint32_t GlmNextKindAllowed(uint32_t kind, uint32_t layer)
 {
     const uint32_t mtp = layer == SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX ? 1u : 0u;
     if (kind <= GLM5_NEXT_T_LM_HEAD) {
@@ -181,13 +181,13 @@ static inline uint32_t Glm5NextPackKindAllowed(uint32_t kind, uint32_t layer)
     if (layer > SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX) {
         return 0u;
     }
-    if (g5n_is_dsa_kind(kind) != 0u) {
-        return (mtp != 0u || Glm5NextPackLayerIsDsa(layer) != 0u) ? 1u : 0u;
+    if (glm_next_dsa_kind(kind) != 0u) {
+        return (mtp != 0u || GlmNextLayerDsa(layer) != 0u) ? 1u : 0u;
     }
     if (kind >= GLM5_NEXT_T_KDA_QKV_BETA && kind <= GLM5_NEXT_T_KDA_OUT) {
-        return Glm5NextPackLayerIsKda(layer);
+        return GlmNextLayerKda(layer);
     }
-    return g5n_kind_allowed_layer(kind, layer, mtp);
+    return glm_next_kind_layer(kind, layer, mtp);
 }
 
 static const uint32_t g5n_shape_table[GLM5_NEXT_T_COUNT][5] = {
@@ -296,7 +296,7 @@ static const uint32_t g5n_shape_table[GLM5_NEXT_T_COUNT][5] = {
         SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE}
 };
 
-static inline uint32_t Glm5NextPackShapeOf(uint32_t kind, Glm5NextPackShape *shape)
+static inline uint32_t GlmNextPackShape(uint32_t kind, Glm5NextPackShape *shape)
 {
     if (kind >= GLM5_NEXT_T_COUNT) {
         return 0u;
@@ -374,7 +374,7 @@ static inline uint64_t g5n_expected_payload(
     return elems * 4u;
 }
 
-static inline int32_t Glm5NextPackEntryCheck(
+static inline int32_t GlmNextEntryCheck(
     const Glm5NextPackEntry *entry,
     uint32_t expert_codec,
     uint32_t tp_degree,
@@ -385,8 +385,8 @@ static inline int32_t Glm5NextPackEntryCheck(
     uint32_t enc;
     uint64_t payload;
     uint64_t scale;
-    if (tp_degree == 0u || Glm5NextPackShapeOf(entry->tensor_kind, &s) == 0u ||
-        Glm5NextPackKindAllowed(entry->tensor_kind, entry->layer_index) == 0u) {
+    if (tp_degree == 0u || GlmNextPackShape(entry->tensor_kind, &s) == 0u ||
+        GlmNextKindAllowed(entry->tensor_kind, entry->layer_index) == 0u) {
         return -1;
     }
     if (g5n_apply_split(&s, tp_degree) != 0) {

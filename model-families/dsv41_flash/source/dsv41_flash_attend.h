@@ -15,7 +15,7 @@
 #define D41A_WINDOW_TILES (D41A_WINDOW / D41A_TILE)
 #define D41A_FIXED_BYTES 77632u
 
-static inline uint64_t D41AttendSharedBytesC(uint32_t listed)
+static inline uint64_t DSharedBytesC(uint32_t listed)
 {
 	return (uint64_t)D41A_FIXED_BYTES + (uint64_t)listed * sizeof(uint32_t);
 }
@@ -32,7 +32,7 @@ static inline SparkGpuError D41AttendLaunchC(uint32_t page_slots, uint32_t slot_
 {
 	if ( dim != 512u || (qtiles != 1u && qtiles != 2u) )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	const uint64_t shared = D41AttendSharedBytesC(compressed != 0u && selected != 0 ? topk : 0u);
+	const uint64_t shared = DSharedBytesC(compressed != 0u && selected != 0 ? topk : 0u);
 	const uint32_t tree = (fork_positions != 0 || parent_rows != 0) ? 1u : 0u;
 	if ( live == 0u )
 		return SPARK_GPU_SUCCESS;
@@ -94,7 +94,7 @@ static inline SparkGpuError D41AttendLaunchC(uint32_t page_slots, uint32_t slot_
 		(const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, page_slots, slot_bytes);
 }
 
-static inline SparkGpuError D41AttendSplitDecodeLaunchC(uint32_t page_slots, uint32_t slot_bytes, uint32_t dim, uint32_t mode,
+static inline SparkGpuError DSplitLaunchC(uint32_t page_slots, uint32_t slot_bytes, uint32_t dim, uint32_t mode,
 	LmKvShardView cache, uint32_t compressed, const uint16_t *query, const uint32_t *sequence_of_row,
 	const uint32_t *length, const uint32_t *bound, const uint32_t *selected, uint32_t topk,
 	const uint16_t *wave_kv, uint16_t *ring, uint64_t ring_slot_stride, uint32_t ring_rows,

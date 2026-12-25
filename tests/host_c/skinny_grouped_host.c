@@ -51,7 +51,7 @@ static void HostRouteBuild(HostRoute *route, uint32_t tokens)
 static void HostGrouped(uint32_t single_row, const uint16_t *weight, const uint16_t *activation, uint16_t *output, const HostRoute *route, uint32_t packed_activation, uint32_t input, uint32_t outputs)
 {
 	int32_t status = single_row != 0u
-		? LmSkinnyGroupedSingleRowC(LM_FMT_BF16, weight, LmScaleTensorNone(), activation, output, route->offset, route->source, HOST_EXPERTS, route->pairs, packed_activation, input, outputs, 0)
+		? LmSingleRowC(LM_FMT_BF16, weight, LmScaleTensorNone(), activation, output, route->offset, route->source, HOST_EXPERTS, route->pairs, packed_activation, input, outputs, 0)
 		: LmSkinnyGroupedExpertsC(LM_FMT_BF16, weight, LmScaleTensorNone(), activation, output, route->offset, route->source, HOST_EXPERTS, route->pairs, packed_activation, input, outputs, 0, 0u);
 	assert(status == LM_LAUNCH_OK);
 }

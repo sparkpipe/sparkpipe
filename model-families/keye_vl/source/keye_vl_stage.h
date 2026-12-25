@@ -134,7 +134,7 @@ static inline SparkStatus KeyeAttention(KeyeState *s, const KeyeFrame *f, const 
 		if ( KeyeVlSkl2_glm52_kv_b_key_rope_b1_32(KEYE_KV_LORA / 16u, lh, 1u, 0u, 1u, stream, s->q, L->uk, step->positions, s->inv_freq, s->query, KEYE_QK_NOPE, KEYE_KV_LORA, KEYE_QK_DIM, 1u, 0u, 0.0f) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( LmPerHeadProjectChainLaunchC(KEYE_QK_NOPE, KEYE_KV_LORA, KEYE_QK_DIM, 0u, KEYE_SLOT, s->q, L->uk, s->query, lh, rows, stream, exact, prefill ? 1u : 0u) != SPARK_GPU_SUCCESS ||
+	else if ( LmChainLaunchC(KEYE_QK_NOPE, KEYE_KV_LORA, KEYE_QK_DIM, 0u, KEYE_SLOT, s->q, L->uk, s->query, lh, rows, stream, exact, prefill ? 1u : 0u) != SPARK_GPU_SUCCESS ||
 		LmExtractRopePerHeadLaunchC(LM_ROPE_INTERLEAVED, 1u, LM_ROPE_FP32, s->q, s->query, step->positions, lh, KEYE_QK_DIM, KEYE_QK_NOPE, KEYE_QK_ROPE, KEYE_ROPE_THETA, s->inv_freq, KEYE_SLOT, KEYE_KV_LORA, rows, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint32_t gather_ctx = (step->gather_context != 0u && step->gather_context <= s->context_capacity) ? step->gather_context : 0u;
@@ -148,23 +148,23 @@ static inline SparkStatus KeyeAttention(KeyeState *s, const KeyeFrame *f, const 
 		LmKvShardGatherAllView all_view;
 		memset(&all_view, 0, sizeof(all_view));
 		if ( KeyeVlSkl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream, step->sequence_of_row, gather_ctx, s->gather_seq, s->gather_offset, s->gather_context) != SPARK_GPU_SUCCESS ||
-			LmKvShardGatherPackRangeLaunchC(*kv_view, s->gather_seq, s->gather_offset, s->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, local_kv_keys, (uint8_t *)s->send, KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
+			LmRangeLaunchC(*kv_view, s->gather_seq, s->gather_offset, s->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, local_kv_keys, (uint8_t *)s->send, KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, s->send, s->gathered)) != SPARK_STATUS_OK ) return status;
-		if ( LmKvShardGatherAllViewInitC(&all_view, KEYE_PAGE_SLOTS, 1u, kv_view->pages, kv_view->shard, (const uint8_t *)s->gathered, kv_rank_stride, s->gather_offset, s->gather_context) != 0 )
+		if ( LmViewInitC(&all_view, KEYE_PAGE_SLOTS, 1u, kv_view->pages, kv_view->shard, (const uint8_t *)s->gathered, kv_rank_stride, s->gather_offset, s->gather_context) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmKvShardGatherAllToAnyView(all_view), s->query, (uint64_t)rows * lh * KEYE_SLOT, lh, lh, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), lh, 1u, rows, stream, 0, 0, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
-			LmLatentShardMergeLaunchC(KEYE_KV_LORA, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), 1u, lh, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
+		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmAllAnyView(all_view), s->query, (uint64_t)rows * lh * KEYE_SLOT, lh, lh, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), lh, 1u, rows, stream, 0, 0, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
+			LmMergeLaunchC(KEYE_KV_LORA, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(KEYE_KV_LORA), 1u, lh, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else
 	{
 		const uint64_t query_stride = (uint64_t)rows * lh * KEYE_SLOT;
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, lh * KEYE_SLOT, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
-		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmKvShardToAnyView(*kv_view), s->gathered, query_stride, lh, KEYE_HEADS, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, partial_stride, lh, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
+		if ( LmLatentShardAttendHeadsLaunchC(KEYE_PAGE_SLOTS, KEYE_KV_PAGE_BYTES, KEYE_KV_SLOT_BYTES, KEYE_KV_LORA, KEYE_QK_ROPE, LmShardAnyView(*kv_view), s->gathered, query_stride, lh, KEYE_HEADS, step->sequence_of_row, step->context_length, step->positions, 0, 0u, 0u, KEYE_MLA_SCALE, s->send, partial_stride, lh, 1u, rows, stream, 0, 0, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, s->send, s->received)) != SPARK_STATUS_OK ) return status;
-		if ( LmLatentShardMergeLaunchC(KEYE_KV_LORA, s->received, partial_stride, degree, lh, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
+		if ( LmMergeLaunchC(KEYE_KV_LORA, s->received, partial_stride, degree, lh, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	SparkGpuError uv_err = SPARK_GPU_SUCCESS;
@@ -177,7 +177,7 @@ static inline SparkStatus KeyeAttention(KeyeState *s, const KeyeFrame *f, const 
 	else if ( exact == 0u )
 		uv_err = KeyeVlSkl2_glm52_kv_b_value_mma_gate_128(KEYE_V_DIM / LM_PROJECT_MMA_OUTPUTS, lh, (rows + LM_PROJECT_MMA_ROWS - 1u) / LM_PROJECT_MMA_ROWS, 0u, 1u, stream, s->latent, L->uv, 0, s->value, lh, rows, KEYE_KV_LORA, KEYE_V_DIM, KEYE_V_DIM, 0u, 0u);
 	else
-		uv_err = LmPerHeadProjectChainLaunchC(KEYE_KV_LORA, KEYE_V_DIM, KEYE_KV_LORA, 0u, KEYE_V_DIM, s->latent, L->uv, s->value, lh, rows, stream, exact, prefill ? 1u : 0u);
+		uv_err = LmChainLaunchC(KEYE_KV_LORA, KEYE_V_DIM, KEYE_KV_LORA, 0u, KEYE_V_DIM, s->latent, L->uv, s->value, lh, rows, stream, exact, prefill ? 1u : 0u);
 	if ( uv_err != SPARK_GPU_SUCCESS || KeyeLinear(&L->o_proj, s->value, s->partial, rows, lh * KEYE_V_DIM, KEYE_HIDDEN, step, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
@@ -233,7 +233,7 @@ static inline SparkStatus KeyeMoeFfn(KeyeState *s, const KeyeFrame *f, const Key
 		KeyeExpertProj(s, &routes, &L->moe_w3, s->normed, s->expert_up, 0u, KEYE_HIDDEN, KEYE_MOE_INTER, exact, stream, pw) != LM_LAUNCH_OK ||
 		KeyeVlSkl2_ling_silu_clamp_packed_256(LmVecBlocksC(KEYE_MOE_INTER, KEYE_THREADS), routes_n, 1u, 0u, 1u, stream, s->expert_gate, s->expert_up, s->packed_weight, s->group_row_offset, s->local_experts, s->expert_act, KEYE_MOE_INTER, 0u, 3.4e38f) != SPARK_GPU_SUCCESS ||
 		KeyeExpertProj(s, &routes, &L->moe_w2, s->expert_act, s->expert_out, 1u, KEYE_MOE_INTER, KEYE_HIDDEN, exact, stream, pw) != LM_LAUNCH_OK ||
-		LmMoeLocalWeightedFinalizeLaunch(s->expert_out, s->route_packed_row, s->route_expert, s->route_weight, s->shared_out, s->partial, rows, KEYE_TOP_K, s->local_experts, KEYE_HIDDEN, stream) != SPARK_GPU_SUCCESS )
+		LmWeightedFinalizeLaunch(s->expert_out, s->route_packed_row, s->route_expert, s->route_weight, s->shared_out, s->partial, rows, KEYE_TOP_K, s->local_experts, KEYE_HIDDEN, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -244,7 +244,7 @@ static inline SparkStatus KeyeStepBegin(void *model, const SparkStageRunnerStep 
 	KeyeFrame *f = (KeyeFrame *)frame_void;
 	const CudaStageState *base = KeyeBaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)queue;
-	const SparkStatus st = CudaStageCheckTreeBeginC(step, false, 0);
+	const SparkStatus st = CudaTreeBeginC(step, false, 0);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -305,14 +305,14 @@ CUDA_STAGE_DEFINE_STEP(KeyeStepRun, KeyeStepBegin, KeyeStepLayer, KeyeStepEnd, K
 static inline SparkStatus KeyeKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	KeyeState *s = (KeyeState *)model;
-	return CudaStageKeepMoveTwoViewsC(KEYE_PAGE_SLOTS, KEYE_KV_SLOT_BYTES, s->kv_views, KEYE_LAYERS, KEYE_SLOT,
+	return CudaTwoViewsC(KEYE_PAGE_SLOTS, KEYE_KV_SLOT_BYTES, s->kv_views, KEYE_LAYERS, KEYE_SLOT,
 		0u, 0, 0u, 0u, KeyeBaseC(s), step, kept, stream_void, true);
 }
 
 static inline SparkStatus KeyeTapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	KeyeState *s = (KeyeState *)model;
-	return CudaStageTapPlanApplyC(KEYE_TAG, "a layer output is its bf16 residual before final RMSNorm", plan, s->tap_output, KEYE_LAYERS, &s->tap_slab, &s->tap_stride, 0);
+	return CudaTapApplyC(KEYE_TAG, "a layer output is its bf16 residual before final RMSNorm", plan, s->tap_output, KEYE_LAYERS, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t KeyeAccepts(const SparkStageRunnerConfiguration *cfg)

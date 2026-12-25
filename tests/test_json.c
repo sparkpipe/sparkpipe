@@ -115,7 +115,7 @@ int main(void)
 
     assert(SparkSha256Bytes("abc", 3u, sha256) == SPARK_STATUS_OK);
     assert(strcmp(sha256, ExpectedAbcSha256) == 0);
-    assert(SparkSha256HexIsValid(sha256));
+    assert(ShaHexIsValid(sha256));
 
     {
         static const char NulKeyJson[] = "{\"enable_thinking\\u0000injected\":true}";

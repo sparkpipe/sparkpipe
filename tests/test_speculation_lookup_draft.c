@@ -78,12 +78,12 @@ static void TestIndexTail(void)
 	uint32_t heads[8],chain[16],history[10] = {1u,2u,3u,4u,5u,6u,9u,1u,2u,3u},tail[2] = {4u,5u},miss[2] = {4u,7u};
 	Require(SparkSpeculationLookupIndexBind(&index,heads,8u,chain,16u,3u) == SPARK_STATUS_OK,"tail index binds");
 	Require(SparkSpeculationLookupIndexAppend(&index,history,10u) == SPARK_STATUS_OK,"tail history appends");
-	Require(SparkSpeculationLookupIndexFindTail(&index,history,tail,2u,8u,8u,&match) == SPARK_STATUS_OK && match.match_length == 5u && match.source_end == 4u &&
+	Require(SparkSpeculationIndexFindTail(&index,history,tail,2u,8u,8u,&match) == SPARK_STATUS_OK && match.match_length == 5u && match.source_end == 4u &&
 		history[match.source_end + 1u] == 6u,"drafted tokens complete an earlier occurrence and its continuation follows in the history");
-	Require(SparkSpeculationLookupIndexFindTail(&index,history,miss,2u,8u,8u,&match) == SPARK_STATUS_NOT_FOUND,"a tail that never occurred has no match");
-	Require(SparkSpeculationLookupIndexFindTail(&index,history,0,0u,8u,8u,&match) == SparkSpeculationLookupIndexFind(&index,history,8u,8u,&plain) &&
+	Require(SparkSpeculationIndexFindTail(&index,history,miss,2u,8u,8u,&match) == SPARK_STATUS_NOT_FOUND,"a tail that never occurred has no match");
+	Require(SparkSpeculationIndexFindTail(&index,history,0,0u,8u,8u,&match) == SparkSpeculationLookupIndexFind(&index,history,8u,8u,&plain) &&
 		match.match_length == plain.match_length && match.source_end == plain.source_end,"an empty tail finds what the plain lookup finds");
-	Require(SparkSpeculationLookupIndexFindTail(&index,history,0,2u,8u,8u,&match) == SPARK_STATUS_INVALID_ARGUMENT,"a tail length needs tail tokens");
+	Require(SparkSpeculationIndexFindTail(&index,history,0,2u,8u,8u,&match) == SPARK_STATUS_INVALID_ARGUMENT,"a tail length needs tail tokens");
 }
 
 static void TestIndexTailMatchesLinearScan(uint32_t alphabet,uint32_t seed)
@@ -118,7 +118,7 @@ static void TestIndexTailMatchesLinearScan(uint32_t alphabet,uint32_t seed)
 			if ( end == 0u )
 				break;
 		}
-		status = SparkSpeculationLookupIndexFindTail(&index,sequence,sequence + history_length,tail_length,MAXIMUM,UINT32_MAX,&match);
+		status = SparkSpeculationIndexFindTail(&index,sequence,sequence + history_length,tail_length,MAXIMUM,UINT32_MAX,&match);
 		if ( best_length == 0u )
 		{
 			Require(status == SPARK_STATUS_NOT_FOUND,"tail lookup finds nothing where the scan finds nothing");
@@ -154,14 +154,14 @@ static void TestIndexRanked(void)
 	Require(SparkSpeculationLookupIndexBind(&index,heads,64u,chain,64u,3u) == SPARK_STATUS_OK,"ranked: index binds");
 	Require(SparkSpeculationLookupIndexAppend(&index,history,25u) == SPARK_STATUS_OK,"ranked: history appends");
 	Require(SparkSpeculationLookupIndexFind(&index,history,8u,64u,&best) == SPARK_STATUS_OK,"ranked: a best match exists");
-	Require(SparkSpeculationLookupIndexFindRanked(&index,history,8u,64u,ranked,4u,&index_count) == SPARK_STATUS_OK && index_count == 3u,"ranked: every earlier occurrence is returned");
+	Require(SparkSpeculationIndexFindRanked(&index,history,8u,64u,ranked,4u,&index_count) == SPARK_STATUS_OK && index_count == 3u,"ranked: every earlier occurrence is returned");
 	Require(ranked[0].match_length == best.match_length && ranked[0].source_end == best.source_end,"ranked: the first entry is the single best match");
 	Require(ranked[0].source_end == 18u && ranked[1].source_end == 10u && ranked[2].source_end == 2u,"ranked: the most recent occurrence ranks first on a tie and older ones follow");
 	Require(history[ranked[0].source_end + 1u] == 10u && history[ranked[1].source_end + 1u] == 10u && history[ranked[0].source_end + 2u] == 41u && history[ranked[1].source_end + 2u] == 40u,
 		"ranked: the two most recent continuations diverge at the second token");
-	Require(SparkSpeculationLookupIndexFindRanked(&index,history,8u,64u,ranked,1u,&index_count) == SPARK_STATUS_OK && index_count == 1u && ranked[0].source_end == 18u,
+	Require(SparkSpeculationIndexFindRanked(&index,history,8u,64u,ranked,1u,&index_count) == SPARK_STATUS_OK && index_count == 1u && ranked[0].source_end == 18u,
 		"ranked: a capacity of one keeps the best match");
-	Require(SparkSpeculationLookupIndexFindRanked(&index,history,8u,64u,ranked,0u,&index_count) == SPARK_STATUS_INVALID_ARGUMENT,"ranked: zero capacity is refused");
+	Require(SparkSpeculationIndexFindRanked(&index,history,8u,64u,ranked,0u,&index_count) == SPARK_STATUS_INVALID_ARGUMENT,"ranked: zero capacity is refused");
 }
 
 int main(void)

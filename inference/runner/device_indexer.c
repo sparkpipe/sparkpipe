@@ -35,7 +35,8 @@ uint32_t SparkIndexerExpandWidth(const SparkIndexerShape *shape)
 	return(shape != 0 ? shape->topk * IndexerRatio(shape) + IndexerRatio(shape) - 1u : 0u);
 }
 
-static void IndexerParams(const SparkIndexerShape *shape, const SparkIndexerCache *cache, uint32_t rows, uint32_t score_stride, uint32_t gated,
+static void IndexerParams(const SparkIndexerShape *shape, const SparkIndexerCache *cache, uint32_t rows,
+	uint32_t score_stride, uint32_t gated,
 	SparkIndexerParams *params)
 {
 	memset(params,0,sizeof(*params));
@@ -48,7 +49,8 @@ static void IndexerParams(const SparkIndexerShape *shape, const SparkIndexerCach
 	params->topk = shape->topk;
 	params->key_ratio = IndexerRatio(shape);
 	params->query_stride = shape->query_stride != 0u ? shape->query_stride : shape->heads * shape->head_dimension;
-	params->weight_stride = shape->weight_shared != 0u ? 0u : shape->weight_stride != 0u ? shape->weight_stride : shape->heads;
+	params->weight_stride = shape->weight_shared != 0u ? 0u : shape->weight_stride !=
+		0u ? shape->weight_stride : shape->heads;
 	params->weight_f32 = shape->weight_f32 != 0u ? 1u : 0u;
 	params->heads_in_order = shape->heads_in_order != 0u ? 1u : 0u;
 	params->round_bf16 = shape->round_bf16 != 0u ? 1u : 0u;
@@ -75,7 +77,8 @@ uint64_t SparkIndexerCacheBytes(const SparkIndexerShape *shape, uint32_t pool_pa
 
 uint32_t SparkIndexerScoreStride(uint32_t positions)
 {
-	const uint64_t stride = ((uint64_t)positions + SPARK_INDEXER_SCORE_ALIGN - 1u) / SPARK_INDEXER_SCORE_ALIGN * SPARK_INDEXER_SCORE_ALIGN;
+	const uint64_t stride = ((uint64_t)positions + SPARK_INDEXER_SCORE_ALIGN - 1u) / SPARK_INDEXER_SCORE_ALIGN *
+		SPARK_INDEXER_SCORE_ALIGN;
 	return(positions != 0u && stride <= 0xffffffffu ? (uint32_t)stride : 0u);
 }
 
@@ -91,7 +94,7 @@ uint64_t SparkIndexerSelectedBytes(uint32_t rows, uint32_t topk)
 
 uint64_t SparkIndexerAttentionScratchBytes(uint32_t rows, uint32_t heads, uint32_t value_dimension, uint32_t topk)
 {
-	return(SparkOpsAttentionGatherScratchBytes(rows,heads,value_dimension,topk));
+	return(OpsAttentionScratchBytes(rows,heads,value_dimension,topk));
 }
 
 uint32_t SparkIndexerVisibleKeys(const SparkIndexerShape *shape, uint32_t position)
@@ -99,8 +102,10 @@ uint32_t SparkIndexerVisibleKeys(const SparkIndexerShape *shape, uint32_t positi
 	return(position == SPARK_INDEXER_NONE ? 0u : (position + 1u) / IndexerRatio(shape));
 }
 
-static SparkStatus IndexerStore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache, SparkTensor keys,
-	const SparkTensor *gates, const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope, SparkTensor sequence_of_row,
+static SparkStatus IndexerStore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
+	SparkTensor keys,
+	const SparkTensor *gates, const SparkTensor *norm_weight, const SparkTensor *norm_bias,
+		const SparkHeadRopeParams *rope, SparkTensor sequence_of_row,
 	SparkTensor rope_positions, SparkTensor store_positions, const SparkIndexerShape *shape, uint32_t rows)
 {
 	SparkIndexerParams params;
@@ -120,41 +125,54 @@ static SparkStatus IndexerStore(SparkDeviceOps *ops, SparkDeviceQueue *queue, co
 		params.rope_scale = rope->scale;
 		memcpy(params.inverse_frequency,rope->inverse_frequency,sizeof(params.inverse_frequency));
 	}
-	return(SparkOpsIndexerStoreKeys(ops,queue,keys,gates,norm_weight,norm_bias,sequence_of_row,rope_positions,store_positions,cache->page_table,cache->pool,
+	return(SparkOpsIndexerStoreKeys(ops,queue,keys,gates,norm_weight,norm_bias,sequence_of_row,rope_positions,
+		store_positions,cache->page_table,cache->pool,
 		&params));
 }
 
-SparkStatus SparkIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache, SparkTensor keys,
-	const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope, SparkTensor sequence_of_row,
+SparkStatus SparkIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
+	SparkTensor keys,
+	const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope,
+		SparkTensor sequence_of_row,
 	SparkTensor rope_positions, SparkTensor store_positions, const SparkIndexerShape *shape, uint32_t rows)
 {
-	return(IndexerStore(ops,queue,cache,keys,0,norm_weight,norm_bias,rope,sequence_of_row,rope_positions,store_positions,shape,rows));
+	return(IndexerStore(ops,queue,cache,keys,0,norm_weight,norm_bias,rope,sequence_of_row,rope_positions,store_positions,
+		shape,rows));
 }
 
-SparkStatus SparkIndexerStoreGatedKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache, SparkTensor keys,
-	SparkTensor gates, const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope, SparkTensor sequence_of_row,
+SparkStatus SparkIndexerStoreGatedKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
+	SparkTensor keys,
+	SparkTensor gates, const SparkTensor *norm_weight, const SparkTensor *norm_bias, const SparkHeadRopeParams *rope,
+		SparkTensor sequence_of_row,
 	SparkTensor rope_positions, SparkTensor store_positions, const SparkIndexerShape *shape, uint32_t rows)
 {
-	return(IndexerStore(ops,queue,cache,keys,&gates,norm_weight,norm_bias,rope,sequence_of_row,rope_positions,store_positions,shape,rows));
+	return(IndexerStore(ops,queue,cache,keys,&gates,norm_weight,norm_bias,rope,sequence_of_row,rope_positions,
+		store_positions,shape,rows));
 }
 
-SparkStatus SparkIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache, SparkTensor query,
+SparkStatus SparkIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
+	SparkTensor query,
 	SparkTensor head_weight, SparkTensor ape, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
 	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride)
 {
 	SparkIndexerParams params;
-	if ( IndexerShapeKnown(shape) == 0u || IndexerCacheKnown(cache) == 0u || rows == 0u || score_stride == 0u || IndexerRatio(shape) < 2u )
-		return(IndexerRefuse("score_pooled","a known index shape with at least two positions per pool, a configured cache, rows and a score stride"));
+	if ( IndexerShapeKnown(shape) == 0u || IndexerCacheKnown(cache) == 0u || rows == 0u || score_stride == 0u ||
+		IndexerRatio(shape) < 2u )
+		return(IndexerRefuse("score_pooled",
+			"a known index shape with at least two positions per pool, a configured cache, rows and a score stride"));
 	IndexerParams(shape,cache,rows,score_stride,1u,&params);
-	return(SparkOpsIndexerScorePooled(ops,queue,query,head_weight,ape,cache->pool,cache->page_table,sequence_of_row,row_positions,scores,&params));
+	return(SparkOpsIndexerScorePooled(ops,queue,query,head_weight,ape,cache->pool,cache->page_table,sequence_of_row,
+		row_positions,scores,&params));
 }
 
-SparkStatus SparkIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools, SparkTensor row_positions,
+SparkStatus SparkIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools,
+	SparkTensor row_positions,
 	SparkTensor selected, const SparkIndexerShape *shape, uint32_t rows, uint32_t width)
 {
 	SparkIndexerParams params;
 	if ( shape == 0 || rows == 0u || shape->topk == 0u || width < SparkIndexerExpandWidth(shape) )
-		return(IndexerRefuse("expand_pools","a shape with selected pools, rows and a width that holds every pool's positions and the open pool"));
+		return(IndexerRefuse("expand_pools",
+			"a shape with selected pools, rows and a width that holds every pool's positions and the open pool"));
 	memset(&params,0,sizeof(params));
 	params.rows = rows;
 	params.topk = shape->topk;
@@ -163,19 +181,24 @@ SparkStatus SparkIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	return(SparkOpsIndexerExpandPools(ops,queue,selected_pools,row_positions,selected,&params));
 }
 
-SparkStatus SparkIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache, SparkTensor query,
-	SparkTensor head_weight, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerShape *shape,
+SparkStatus SparkIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
+	SparkTensor query,
+	SparkTensor head_weight, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
+		const SparkIndexerShape *shape,
 	uint32_t rows, uint32_t score_stride)
 {
 	SparkIndexerParams params;
 	if ( IndexerShapeKnown(shape) == 0u || IndexerCacheKnown(cache) == 0u || rows == 0u || score_stride == 0u ||
 		(shape->round_bf16 != 0u && (shape->heads_in_order == 0u || shape->weight_scale != 0.0f)) )
-		return(IndexerRefuse("score","a known index shape, a configured cache, rows, a score stride and BF16 rounding only on the in-order head sum"));
+		return(IndexerRefuse("score",
+			"a known index shape, a configured cache, rows, a score stride and BF16 rounding only on the in-order head sum"));
 	IndexerParams(shape,cache,rows,score_stride,0u,&params);
-	return(SparkOpsIndexerScore(ops,queue,query,head_weight,cache->pool,cache->page_table,sequence_of_row,row_positions,scores,&params));
+	return(SparkOpsIndexerScore(ops,queue,query,head_weight,cache->pool,cache->page_table,sequence_of_row,row_positions,
+		scores,&params));
 }
 
-SparkStatus SparkIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor selected, uint32_t rows,
+SparkStatus SparkIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor selected,
+	uint32_t rows,
 	uint32_t score_stride, uint32_t topk)
 {
 	SparkIndexerParams params;
@@ -188,23 +211,29 @@ SparkStatus SparkIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spark
 	return(SparkOpsIndexerTopk(ops,queue,scores,selected,&params));
 }
 
-SparkStatus SparkIndexerSelect(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache, SparkTensor query,
-	SparkTensor head_weight, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, SparkTensor selected,
+SparkStatus SparkIndexerSelect(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkIndexerCache *cache,
+	SparkTensor query,
+	SparkTensor head_weight, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
+		SparkTensor selected,
 	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride)
 {
-	SparkStatus status = SparkIndexerScore(ops,queue,cache,query,head_weight,sequence_of_row,row_positions,scores,shape,rows,score_stride);
+	SparkStatus status =
+		SparkIndexerScore(ops,queue,cache,query,head_weight,sequence_of_row,row_positions,scores,shape,rows,score_stride);
 	if ( status != SPARK_STATUS_OK )
 		return(status);
 	return(SparkIndexerTopk(ops,queue,scores,selected,rows,score_stride,shape->topk));
 }
 
-SparkStatus SparkIndexerAttention(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, SparkTensor query, SparkTensor gate,
-	const SparkTensor *sinks, SparkTensor selected, uint32_t topk, uint32_t key_ratio, SparkTensor partial, SparkTensor output,
+SparkStatus SparkIndexerAttention(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged,
+	SparkTensor query, SparkTensor gate,
+	const SparkTensor *sinks, SparkTensor selected, uint32_t topk, uint32_t key_ratio, SparkTensor partial,
+		SparkTensor output,
 	const SparkAttentionParams *params)
 {
 	SparkAttentionParams launch;
 	if ( paged == 0 || params == 0 || topk == 0u || topk > SPARK_INDEXER_MAX_TOPK + SPARK_INDEXER_MAX_RATIO )
-		return(IndexerRefuse("attention","a paged cache, attention parameters and between 1 and 2048 selected keys, plus an expanded open pool"));
+		return(IndexerRefuse("attention",
+			"a paged cache, attention parameters and between 1 and 2048 selected keys, plus an expanded open pool"));
 	launch = *params;
 	launch.gather_keys = topk;
 	launch.gather_ratio = key_ratio != 0u ? key_ratio : 1u;
@@ -218,7 +247,8 @@ uint64_t SparkIndexerPoolWindowBytes(const SparkIndexerShape *shape)
 	return((uint64_t)(IndexerRatio(shape) - 1u) * shape->head_dimension * sizeof(uint16_t));
 }
 
-SparkStatus SparkIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences, SparkTensor keys,
+SparkStatus SparkIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window,
+	const SparkOpsSequences *sequences, SparkTensor keys,
 	SparkTensor pooled, const SparkIndexerShape *shape, uint32_t rows)
 {
 	SparkIndexerParams params;
@@ -228,18 +258,22 @@ SparkStatus SparkIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, S
 	return(SparkOpsIndexerPoolKeys(ops,queue,window,sequences,keys,pooled,&params));
 }
 
-uint64_t SparkIndexerAttentionExtraScratchBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window, uint32_t topk)
+uint64_t SparkIndexerExtraScratchBytes(uint32_t rows, uint32_t heads, uint32_t positions, uint32_t window,
+	uint32_t topk)
 {
-	return(SparkOpsAttentionExtraGatherScratchBytes(rows,heads,positions,window,topk));
+	return(OpsGatherScratchBytes(rows,heads,positions,window,topk));
 }
 
-SparkStatus SparkIndexerAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged, const SparkOpsPaged *extra,
-	SparkTensor query, const SparkTensor *sinks, SparkTensor selected, uint32_t topk, SparkTensor partial, SparkTensor output,
+SparkStatus SparkIndexerAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue, const SparkOpsPaged *paged,
+	const SparkOpsPaged *extra,
+	SparkTensor query, const SparkTensor *sinks, SparkTensor selected, uint32_t topk, SparkTensor partial,
+		SparkTensor output,
 	const SparkAttentionParams *params, const uint32_t *host_positions)
 {
 	SparkAttentionParams launch;
 	if ( paged == 0 || extra == 0 || params == 0 || topk == 0u || topk > SPARK_INDEXER_MAX_TOPK )
-		return(IndexerRefuse("attention_extra","both paged ranges, attention parameters and between 1 and 2048 selected keys"));
+		return(IndexerRefuse("attention_extra",
+			"both paged ranges, attention parameters and between 1 and 2048 selected keys"));
 	launch = *params;
 	launch.gather_keys = topk;
 	launch.gather_ratio = 1u;
@@ -248,18 +282,23 @@ SparkStatus SparkIndexerAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *qu
 
 uint32_t SparkIndexerBlockStride(uint32_t score_stride, uint32_t block_size)
 {
-	return(block_size != 0u ? SparkIndexerScoreStride((uint32_t)(((uint64_t)score_stride + block_size - 1u) / block_size)) : 0u);
+	return(block_size !=
+		0u ? SparkIndexerScoreStride((uint32_t)(((uint64_t)score_stride + block_size - 1u) / block_size)) : 0u);
 }
 
-SparkStatus SparkIndexerCandidateBlocks(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor row_positions, SparkTensor blocks,
-	SparkTensor candidates, const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride, uint32_t block_size, uint32_t block_stride,
+SparkStatus SparkIndexerCandidateBlocks(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores,
+	SparkTensor row_positions, SparkTensor blocks,
+	SparkTensor candidates, const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride, uint32_t block_size,
+		uint32_t block_stride,
 	uint32_t candidate_blocks)
 {
 	SparkIndexerParams params;
 	SparkStatus status;
-	if ( shape == 0 || rows == 0u || score_stride == 0u || block_size == 0u || block_stride == 0u || candidate_blocks == 0u ||
+	if ( shape == 0 || rows == 0u || score_stride == 0u || block_size == 0u || block_stride == 0u || candidate_blocks ==
+		0u ||
 		candidate_blocks > SPARK_INDEXER_MAX_TOPK )
-		return(IndexerRefuse("candidate_blocks","a shape, rows, a score stride, a block size and stride and between 1 and 2048 candidate blocks"));
+		return(IndexerRefuse("candidate_blocks",
+			"a shape, rows, a score stride, a block size and stride and between 1 and 2048 candidate blocks"));
 	memset(&params,0,sizeof(params));
 	params.rows = rows;
 	params.score_stride = score_stride;
@@ -272,12 +311,15 @@ SparkStatus SparkIndexerCandidateBlocks(SparkDeviceOps *ops, SparkDeviceQueue *q
 	return(SparkIndexerTopk(ops,queue,blocks,candidates,rows,block_stride,candidate_blocks));
 }
 
-SparkStatus SparkIndexerApplyCandidates(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor row_positions, SparkTensor candidates,
+SparkStatus SparkIndexerApplyCandidates(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores,
+	SparkTensor row_positions, SparkTensor candidates,
 	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride, uint32_t block_size, uint32_t candidate_blocks)
 {
 	SparkIndexerParams params;
-	if ( shape == 0 || rows == 0u || score_stride == 0u || block_size == 0u || candidate_blocks == 0u || candidate_blocks > SPARK_INDEXER_MAX_TOPK )
-		return(IndexerRefuse("apply_candidates","a shape, rows, a score stride, a block size and between 1 and 2048 candidate blocks"));
+	if ( shape == 0 || rows == 0u || score_stride == 0u || block_size == 0u || candidate_blocks == 0u ||
+		candidate_blocks > SPARK_INDEXER_MAX_TOPK )
+		return(IndexerRefuse("apply_candidates",
+			"a shape, rows, a score stride, a block size and between 1 and 2048 candidate blocks"));
 	memset(&params,0,sizeof(params));
 	params.rows = rows;
 	params.score_stride = score_stride;

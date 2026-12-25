@@ -40,7 +40,7 @@ static inline int32_t LmLocalExpertsRunC(LmWeightFormat fmt, uint32_t is_down, c
 	int32_t launch;
 	if ( routes->rows == 1u )
 	{
-		launch = LmSkinnyGroupedSingleRowC(fmt, weight, scale, activation, output, routes->group_row_offset, routes->route_source_token,
+		launch = LmSingleRowC(fmt, weight, scale, activation, output, routes->group_row_offset, routes->route_source_token,
 			routes->local_experts, routes->routes, is_down, input_dimension, output_dimension, stream);
 		if ( launch != LM_LAUNCH_ERR_SHAPE ) return launch;
 	}
@@ -53,7 +53,7 @@ static inline int32_t LmLocalExpertsRunC(LmWeightFormat fmt, uint32_t is_down, c
 	}
 	if ( m.cell_scales != 0u )
 	{
-		launch = LmCellMmaStridedExpertsC(fmt, weight, scale, activation, output, routes->group_row_offset,
+		launch = LmStridedExpertsC(fmt, weight, scale, activation, output, routes->group_row_offset,
 			is_down != 0u ? (const uint32_t *)0 : routes->route_source_token, routes->local_experts, routes->routes, is_down, input_dimension, output_dimension, stream);
 		if ( launch != LM_LAUNCH_ERR_SHAPE ) return launch;
 		LM_LOCAL_EXPERTS_REFUSE("expert cell kernel", routes, input_dimension, output_dimension, LM_LOCAL_EXPERTS_CELL_NEEDS);

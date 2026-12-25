@@ -374,19 +374,19 @@ struct SparkStageKvBinding {
 	atomic_ullong recurrent_staged_drops;
 };
 
-static inline uint32_t SparkStageKvBindingAddressablePageCount(const SparkStageKvBinding *binding)
+static inline uint32_t SparkStageKvPageCount(const SparkStageKvBinding *binding)
 {
 	return(binding->physical_page_count + binding->shared_page_count);
 }
 
 SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const SparkStageKvConfiguration *configuration);
-uint32_t SparkStageKvPoolMinimumChunks(uint32_t minimum,uint32_t chunks,uint32_t device_properties);
+uint32_t KvPoolMinimumChunks(uint32_t minimum,uint32_t chunks,uint32_t device_properties);
 void SparkStageKvBindingDestroy(SparkStageKvBinding *binding);
 SparkStatus SparkStageKvBindingAdmit(
     SparkStageKvBinding *binding,const SparkModelDriverAdmissionRequest *request,
         SparkModelDriverAdmissionDecision *decision);
 SparkStatus SparkStageKvBindingReset(SparkStageKvBinding *binding,uint64_t generation);
-SparkStatus SparkStageKvBindingAdmitReset(
+SparkStatus KvBindingAdmitReset(
     SparkStageKvBinding *binding,const SparkModelDriverAdmissionRequest *request,
         SparkModelDriverAdmissionDecision *decision,atomic_uint *slot_states,atomic_uint *lane_states,
         SparkDeviceQueue *queue);
@@ -398,36 +398,36 @@ SparkStatus SparkStageKvBindingClaim(
     SparkStageKvBinding *binding,const SparkModelDriverFrame *frame,uint32_t active_count,
         const uint32_t *row_resident_slots,const uint64_t *row_sequence_ids,const uint64_t *row_positions,
         const uint64_t *next_positions);
-SparkStatus SparkStageKvBindingUploadPageTables(
+SparkStatus KvUploadPageTables(
     SparkStageKvBinding *binding,const uint32_t *resident_slots,uint32_t lane_count,SparkDeviceQueue *queue);
 SparkStatus SparkStageKvBindingFinishAsync(
     SparkStageKvBinding *binding,uint32_t dispatch_slot,const SparkStageKvBindingCompletion *completion);
-SparkStatus SparkStageKvBindingFinishWait(
+SparkStatus KvBindingFinishWait(
     SparkStageKvBinding *binding,uint32_t dispatch_slot,const SparkStageKvBindingCompletion *completion);
-SparkStatus SparkStageKvBindingRecurrentRestore(
+SparkStatus KvBindingRecurrentRestore(
     SparkStageKvBinding *binding,const uint32_t *resident_slots,uint32_t lane_count,SparkDeviceQueue *queue);
-SparkStatus SparkStageKvBindingRecurrentCapture(
+SparkStatus KvBindingRecurrentCapture(
     SparkStageKvBinding *binding,const uint32_t *resident_slots,uint32_t lane_count,SparkDeviceQueue *queue);
-uint32_t SparkStageKvBindingResetIsNew(SparkStageKvBinding *binding,uint64_t generation);
-void SparkStageKvBindingTakeRecurrentCounters(SparkStageKvBinding *binding,SparkStageKvRecurrentCounters *counters);
-SparkStatus SparkStageKvBindingFenceExecution(SparkStageKvBinding *binding,SparkDeviceQueue *queue);
+uint32_t KvResetIsNew(SparkStageKvBinding *binding,uint64_t generation);
+void KvTakeRecurrentCounters(SparkStageKvBinding *binding,SparkStageKvRecurrentCounters *counters);
+SparkStatus KvBindingFenceExecution(SparkStageKvBinding *binding,SparkDeviceQueue *queue);
 SparkStatus SparkStageKvBindingQuiesce(SparkStageKvBinding *binding,uint64_t timeout_ns);
 void SparkStageKvBindingStop(SparkStageKvBinding *binding);
-SparkStatus SparkStageKvBindingSampleCounters(SparkStageKvBinding *binding,SparkStageKvBindingCounters *counters);
-SparkStatus SparkStageKvBindingPublishFrame(
+SparkStatus KvBindingSampleCounters(SparkStageKvBinding *binding,SparkStageKvBindingCounters *counters);
+SparkStatus KvBindingPublishFrame(
     SparkStageKvBinding *binding,SparkModelDriverFrame *frame,atomic_uint *lane_states);
-uint32_t SparkStageKvBindingResidentCount(const SparkStageKvBinding *binding);
+uint32_t SparkStageBindingResidentCount(const SparkStageKvBinding *binding);
 SparkStatus SparkStageKvLayoutDigest(
     const SparkStageKvLayoutIdentity *identity,uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES],
         const char **invalid_input);
-SparkStatus SparkStageKvBindingHoldSaves(SparkStageKvBinding *binding,uint32_t hold);
-SparkStatus SparkStageKvBindingHoldPoolGrowth(SparkStageKvBinding *binding,uint32_t hold);
-SparkStatus SparkStageKvBindingSaveAll(
+SparkStatus KvBindingHoldSaves(SparkStageKvBinding *binding,uint32_t hold);
+SparkStatus KvHoldPoolGrowth(SparkStageKvBinding *binding,uint32_t hold);
+SparkStatus KvBindingSaveAll(
     SparkStageKvBinding *binding,uint64_t deadline_ns,uint32_t *saved_out,uint32_t *unsaved_out,
         uint32_t *ineligible_out);
 void SparkStageKvBindingKvStoreCounters(SparkStageKvBinding *binding,SparkModelDriverKvStoreCounters *counters);
 
-static inline uint32_t SparkStageKvBindingContextSharded(const SparkStageKvConfiguration *configuration)
+static inline uint32_t SparkStageKvIsSharded(const SparkStageKvConfiguration *configuration)
 {
 	return(configuration->context_shard.degree > 1u ? 1u : 0u);
 }

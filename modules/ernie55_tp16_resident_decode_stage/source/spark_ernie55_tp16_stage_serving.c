@@ -14,13 +14,13 @@
 #error "ERNIE55_FLASH_ADAPTER_ID, ERNIE55_FLASH_MODEL_ID and ERNIE55_FLASH_MODULE_TAG must name this build's adapter, served model and KV label"
 #endif
 
-static uint32_t Ernie55Tp16CollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t ErnieTpCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
 	return SparkStageCollectiveWidthRows(rows, SPARK_ERNIE55_TP16_STAGE_HIDDEN * 4u, SPARK_ERNIE55_TP16_STAGE_HIDDEN);
 }
 
-static void Ernie55Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void ErnieTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 		(uint64_t)SPARK_ERNIE55_TP16_STAGE_PAGE_SLOTS * SPARK_ERNIE55_TP16_STAGE_KV_SLOT_BYTES,
@@ -50,8 +50,8 @@ static const SparkStageServingModel Ernie55Tp16StageServing =
 	.tree_slot_grain = 0u,
 	.cache_block_token_count = SPARK_ERNIE55_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Ernie55Tp16ServingKvLayout,
-	.collective_sequences = Ernie55Tp16CollectiveSequences,
+	.kv_layout = ErnieTpServingKv,
+	.collective_sequences = ErnieTpCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Ernie55Tp16StageServing)
