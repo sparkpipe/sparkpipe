@@ -66,9 +66,12 @@ static inline int32_t LmKvViewIsConfigured(LmKvView view)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmKvStoreLaunchC(LmKvView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row,
-	const uint32_t *position_of_row, uint32_t row_count, uint32_t elements, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, SparkGpuStream stream)
+	const uint32_t *position_of_row, uint32_t row_count, uint32_t elements, uint32_t page_slots, uint32_t page_bytes,
+		uint32_t slot_bytes, SparkGpuStream stream)
 {
-	struct { LmKvView pages; uint32_t degree, rank, grain; } single = { view, 1u, 0u, 1u };
+	struct { LmKvView pages;
+	uint32_t degree, rank, grain;
+	} single = { view, 1u, 0u, 1u };
 	return AttnSharedSkl2_sh_kv_shard_store_256(row_count, 1u, 1u, 0u, 1u, stream,
 		&single, rows_bf16, sequence_of_row, position_of_row, row_count, elements, page_slots, page_bytes, slot_bytes);
 }

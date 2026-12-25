@@ -21,7 +21,8 @@ static SparkStatus SparkGlm52ChatTemplateAppendLiteral(SparkGlm52ChatTemplateWri
 	return SparkGlm52ChatTemplateAppend(writer, text, (uint32_t)strlen(text));
 }
 
-SparkStatus SparkGlm52ChatTemplateInitializeWriter(SparkGlm52ChatTemplateWriter *writer, char *text, uint32_t text_capacity, uint32_t text_bytes)
+SparkStatus SparkGlm52ChatTemplateInitializeWriter(SparkGlm52ChatTemplateWriter *writer, char *text,
+	uint32_t text_capacity, uint32_t text_bytes)
 {
 	if ( writer == 0 || text_bytes > text_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -55,7 +56,8 @@ SparkStatus SparkGlm52ChatTemplateAppend(SparkGlm52ChatTemplateWriter *writer, c
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkGlm52ChatTemplateBegin(SparkGlm52ChatTemplateWriter *writer, const char *reasoning_effort, uint32_t flags)
+SparkStatus SparkGlm52ChatTemplateBegin(SparkGlm52ChatTemplateWriter *writer, const char *reasoning_effort,
+	uint32_t flags)
 {
 	SparkStatus status;
 	if ( writer == 0 || (flags & ~SPARK_GLM52_CHAT_TEMPLATE_KNOWN_FLAGS) != 0u )
@@ -115,10 +117,12 @@ SparkStatus SparkGlm52ChatTemplateFinish(SparkGlm52ChatTemplateWriter *writer, u
 	if ( status != SPARK_STATUS_OK )
 		return status;
 	return SparkGlm52ChatTemplateAppendLiteral(writer,
-		(flags & SPARK_GLM52_CHAT_TEMPLATE_FLAG_ENABLE_THINKING) != 0u ? SparkGlm52ChatTemplateThink : SparkGlm52ChatTemplateEmptyThink);
+		(flags & SPARK_GLM52_CHAT_TEMPLATE_FLAG_ENABLE_THINKING) != 0u ? SparkGlm52ChatTemplateThink :
+			SparkGlm52ChatTemplateEmptyThink);
 }
 
-SparkStatus SparkGlm52ChatTemplateRenderSimple(SparkGlm52ChatTemplateWriter *writer, const char *prompt, uint32_t prompt_bytes,
+SparkStatus SparkGlm52ChatTemplateRenderSimple(SparkGlm52ChatTemplateWriter *writer, const char *prompt,
+	uint32_t prompt_bytes,
 	const char *system_prompt, uint32_t system_prompt_bytes, const char *reasoning_effort, uint32_t flags)
 {
 	SparkStatus status;

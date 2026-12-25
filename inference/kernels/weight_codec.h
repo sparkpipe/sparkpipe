@@ -49,15 +49,21 @@ static inline LmScaleTensor LmWeightCodecScaleTensorC(
 	case SPARK_WEIGHT_CODEC_INT6:
 	case SPARK_WEIGHT_CODEC_INT7:
 	case SPARK_WEIGHT_CODEC_INT8:
-		enc = LM_SCALE_ENCODING_F32; grp = 32u; break;
+		enc = LM_SCALE_ENCODING_F32;
+		grp = 32u;
+		break;
 	case SPARK_WEIGHT_CODEC_FP8_E4M3:
-		enc = LM_SCALE_ENCODING_F32; grp = 128u; break;
+		enc = LM_SCALE_ENCODING_F32;
+		grp = 128u;
+		break;
 	case SPARK_WEIGHT_CODEC_NVFP4_E2M1:
 		return LmScaleTensorBlockUe4m3F32Global(
 			(const uint8_t *)data + ((uint64_t)group_count * sizeof(float)),
 			data, group_count, row_count, input_dimension, 16u);
 	case SPARK_WEIGHT_CODEC_MXFP4_E2M1:
-		enc = LM_SCALE_ENCODING_UE8M0; grp = 32u; break;
+		enc = LM_SCALE_ENCODING_UE8M0;
+		grp = 32u;
+		break;
 	default:
 		return LmScaleTensorInvalid(LM_SCALE_ENCODING_NONE);
 	}

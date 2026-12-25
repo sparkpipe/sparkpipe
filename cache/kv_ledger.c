@@ -24,7 +24,7 @@ uint64_t SparkKvLedgerProcessStart(uint32_t pid)
 {
 #if defined(__linux__)
 	char path[64],line[1024],*cursor;
-	unsigned long long start = 0u;
+	uint64_t start = 0u;
 	uint32_t field;
 	FILE *file;
 	(void)snprintf(path,sizeof(path),"/proc/%u/stat",pid);
@@ -145,7 +145,7 @@ SparkStatus SparkKvLedgerOpen(SparkKvLedger *ledger,const char *path,uint64_t qu
 		status = SPARK_STATUS_INTERNAL_ERROR;
 	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"kv ledger %s refused: status=%s (a ledger is %llu bytes of version %u)\n",path,SparkStatusToString(status),
-			(unsigned long long)sizeof(SparkKvLedgerFile),SPARK_KV_LEDGER_VERSION);
+			(uint64_t)sizeof(SparkKvLedgerFile),SPARK_KV_LEDGER_VERSION);
 		if ( file != 0 )
 			(void)munmap(file,sizeof(*file));
 		(void)close(ledger->descriptor);
@@ -275,7 +275,7 @@ SparkStatus SparkKvLedgerRecord(SparkKvLedger *ledger,const char *directory,uint
 	SparkKvLedgerUnlock(ledger);
 	if ( index == SPARK_KV_LEDGER_NO_SLOT && bytes != 0u ) {
 		fprintf(stderr,"kv ledger %s: all %u slots hold live or present stores; %s holds %llu uncounted bytes\n",ledger->path,SPARK_KV_LEDGER_SLOTS,directory,
-			(unsigned long long)bytes);
+			(uint64_t)bytes);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	return(SPARK_STATUS_OK);
