@@ -39,6 +39,21 @@
         },
         "sparkpipe_panel": {
           "eager": true
+        },
+        "list_live_models": {
+          "eager": true
+        },
+        "invoke_fleet_model": {
+          "eager": true
+        },
+        "reserve_fleets_for_job": {
+          "eager": true
+        },
+        "release_fleets": {
+          "eager": true
+        },
+        "get_rais_leverage_plan": {
+          "eager": true
         }
       }
     }

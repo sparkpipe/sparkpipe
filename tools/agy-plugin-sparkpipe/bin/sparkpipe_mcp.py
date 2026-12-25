@@ -20,7 +20,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import urllib.parse
 import uuid
 
-PLUGIN_VERSION = "1.0.0"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dynamic_mcp_registry import DynamicMcpRegistry
+from dsv41_mediator_mcp import PooledDsv41MediatorRouter  # noqa: E402
+
+PLUGIN_VERSION = "1.1.0"
 STATE_DIR = Path(os.environ.get("SPARKPIPE_STATE_DIR", os.path.expanduser("~/.sparkpipe")))
 CONFIG_PATH = STATE_DIR / "endpoints.json"
 KEYS_DIR = STATE_DIR / "keys"
@@ -586,7 +590,7 @@ def run_ask(args: Dict[str, Any]) -> str:
     eps = cfg.get("endpoints") or {}
     if ep_name not in eps:
         raise ValueError(f"Unknown endpoint {ep_name!r}. Configured: {', '.join(sorted(eps))}")
-    ep = eps[ep_name]
+    ep = dict(eps[ep_name], base_url=str(args["base_url_override"]).strip()) if args.get("base_url_override") else eps[ep_name]
     api_key, cred_src = resolve_credentials(ep_name, ep)
     base_url = str(ep.get("base_url") or "")
     is_local = _is_local_or_lan_url(base_url)
@@ -884,109 +888,279 @@ def run_configure(args: Dict[str, Any]) -> str:
     return run_status({"endpoint": name, "probe": False})
 
 
+
+_DYNAMIC_REGISTRY: Optional[DynamicMcpRegistry] = None
+
+
+def get_dynamic_registry() -> DynamicMcpRegistry:
+    global _DYNAMIC_REGISTRY
+    if _DYNAMIC_REGISTRY is None:
+        _DYNAMIC_REGISTRY = DynamicMcpRegistry()
+    return _DYNAMIC_REGISTRY
+
+
+def set_dynamic_registry(reg: Optional[DynamicMcpRegistry]) -> None:
+    global _DYNAMIC_REGISTRY
+    _DYNAMIC_REGISTRY = reg
+
+
+def run_list_live_models(args: Dict[str, Any]) -> str:
+    probe_sched = bool(args.get("probe_scheduler", False))
+    payload = get_dynamic_registry().list_live_models(probe_scheduler=probe_sched)
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def run_invoke_fleet_model(args: Dict[str, Any]) -> str:
+    return get_dynamic_registry().invoke_with_policy(args, run_ask)
+
+
+def run_reserve_fleets_for_job(args: Dict[str, Any]) -> str:
+    payload = get_dynamic_registry().reserve_fleets_for_job(
+        job_id=str(args.get("job_id") or "").strip(),
+        owner=str(args.get("owner") or "").strip(),
+        count=int(args.get("count", 1)),
+        job_kind=str(args.get("job_kind") or "kllm6_rollout").strip(),
+        duration_s=float(args.get("duration_s", 3600.0)),
+        preferred_fleets=args.get("preferred_fleets"),
+        storage_path=str(args.get("storage_path") or "/sparkdata/packs").strip(),
+        architecture_tag=str(args.get("architecture_tag") or "CENTAUR-KLLM-SPEC-6.0").strip(),
+        sync_scheduler=bool(args.get("sync_scheduler", False)),
+    )
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def run_release_fleets(args: Dict[str, Any]) -> str:
+    payload = get_dynamic_registry().release_fleets(
+        lease_id=str(args.get("lease_id") or "").strip(),
+        preempt_for_serving=bool(args.get("preempt_for_serving", False)),
+        simulated_preempt_s=float(args.get("simulated_preempt_s", 2.4)),
+        sync_scheduler=bool(args.get("sync_scheduler", False)),
+    )
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def run_get_rais_leverage_plan(args: Dict[str, Any]) -> str:
+    _ = args
+    payload = get_dynamic_registry().get_rais_leverage_plan()
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+_MEDIATOR_ROUTER: Optional[PooledDsv41MediatorRouter] = None
+
+
+def get_mediator_router() -> PooledDsv41MediatorRouter:
+    global _MEDIATOR_ROUTER
+    if _MEDIATOR_ROUTER is None:
+        _MEDIATOR_ROUTER = PooledDsv41MediatorRouter()
+    return _MEDIATOR_ROUTER
+
+
+def set_mediator_router(router: Optional[PooledDsv41MediatorRouter]) -> None:
+    global _MEDIATOR_ROUTER
+    _MEDIATOR_ROUTER = router
+
+
+def _med_json(fn_name: str, args: Dict[str, Any], with_ask: bool = False) -> str:
+    fn = getattr(get_mediator_router(), fn_name)
+    res = fn(args, ask_runner=run_ask) if with_ask else fn(args)
+    return json.dumps(res, indent=2, sort_keys=True)
+
+
+def run_dsv41_mediator_git_ops(args: Dict[str, Any]) -> str:
+    return _med_json("mediate_git_ops", args, True)
+
+
+def run_dsv41_mediator_build_distill(args: Dict[str, Any]) -> str:
+    return _med_json("mediate_build_distill", args, True)
+
+
+def run_dsv41_mediator_code_slice(args: Dict[str, Any]) -> str:
+    return _med_json("mediate_code_slice", args)
+
+
+def run_dsv41_mediator_soak_audit(args: Dict[str, Any]) -> str:
+    return _med_json("mediate_soak_audit", args)
+
+
+def run_memcore_cas_retrieve(args: Dict[str, Any]) -> str:
+    return _med_json("retrieve_memcore_cas", args)
+
+
+def _pr(t: str, d: str = "", **kw: Any) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"type": t, **kw}
+    if d:
+        out["description"] = d
+    return out
+
+
+def _arr(it: str = "string", d: str = "") -> Dict[str, Any]:
+    return _pr("array", d, items={"type": it})
+
+
+def _tdef(name: str, desc: str, props: Dict[str, Any], req: Optional[List[str]] = None) -> Dict[str, Any]:
+    sch: Dict[str, Any] = {"type": "object", "properties": props}
+    if req:
+        sch["required"] = req
+    return {"name": name, "description": desc, "inputSchema": sch}
+
+
+_MED_BASE = {"caller": _pr("string"), "session_key": _pr("string"), "memcore_host": _pr("string")}
+
 TOOLS: List[Dict[str, Any]] = [
-    {
-        "name": "sparkpipe_status",
-        "description": "Inspect configured SparkPipe endpoints, default model, credential status (masked), and live /v1/models residency across all Antigravity sessions.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "endpoint": {"type": "string", "description": "Optional endpoint name to inspect (e.g. 'pay', 'fleet1')."},
-                "probe": {"type": "boolean", "description": "Probe live GET /v1/models on configured endpoints (default true)."},
-            },
+    _tdef(
+        "sparkpipe_status",
+        "Inspect configured SparkPipe endpoints, default model, credential status (masked), and live /v1/models residency across all Antigravity sessions.",
+        {"endpoint": _pr("string", "Optional endpoint name."), "probe": _pr("boolean", "Probe live GET /v1/models (default true).")},
+    ),
+    _tdef(
+        "sparkpipe_configure",
+        "Add, update, or switch the default SparkPipe endpoint in ~/.sparkpipe/endpoints.json for all Antigravity sessions.",
+        {
+            "name": _pr("string", "Endpoint profile name."),
+            "base_url": _pr("string", "SparkPipe API base URL."),
+            "default_model": _pr("string", "Default model ID."),
+            "fleet": _pr("string", "Optional X-SparkPipe-Fleet target."),
+            "wire": _pr("string", "Wire protocol.", enum=["chat_completions", "messages"]),
+            "priority": _pr("string", "Default priority class.", enum=["interactive", "background"]),
+            "api_key_env": _pr("string", "Env var holding Bearer API key."),
+            "api_key_file": _pr("string", "Mode-0600 file holding Bearer API key."),
+            "set_default": _pr("boolean", "Set as global default (default true)."),
         },
-    },
-    {
-        "name": "sparkpipe_configure",
-        "description": "Add, update, or switch the default SparkPipe endpoint (base_url, default_model such as 'kimi-k3.1-pro' or 'glm-5.3', fleet, wire format, priority, or key file/env) in ~/.sparkpipe/endpoints.json for all Antigravity sessions.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Endpoint profile name (e.g. 'pay', 'fleet1', 'fleet2', 'local')."},
-                "base_url": {"type": "string", "description": "SparkPipe API base URL (e.g. 'https://sparkpipe.ai/pay/api' or 'http://127.0.0.1:15721')."},
-                "default_model": {"type": "string", "description": "Default model ID (e.g. 'kimi-k3.1-pro', 'kimi-k3', 'glm-5.3', 'glm-5.3-flash', 'deepseek-v4.1-flash', 'qwen3.8-max', or 'auto')."},
-                "fleet": {"type": "string", "description": "Optional X-SparkPipe-Fleet target (e.g. 'F1A')."},
-                "wire": {"type": "string", "enum": ["chat_completions", "messages"], "description": "Wire protocol ('chat_completions' or Anthropic 'messages')."},
-                "priority": {"type": "string", "enum": ["interactive", "background"], "description": "Default X-SparkPipe-Priority request class."},
-                "api_key_env": {"type": "string", "description": "Environment variable name holding the Bearer API key."},
-                "api_key_file": {"type": "string", "description": "Path to a mode-0600 file holding the Bearer API key."},
-                "set_default": {"type": "boolean", "description": "Set this endpoint as the global default (default true)."},
-            },
-            "required": ["name"],
+        ["name"],
+    ),
+    _tdef(
+        "sparkpipe_ask",
+        "Delegate a coding, auditing, SASS/C11 analysis, research, or second-opinion task to a SparkPipe model with direct disk 'files' slices.",
+        {
+            "prompt": _pr("string", "Task instructions."),
+            "files": _arr("string", "Local file paths (optional ':start-end')."),
+            "model": _pr("string", "Model ID override."),
+            "endpoint": _pr("string", "Endpoint override."),
+            "system": _pr("string", "Optional system prompt."),
+            "session_id": _pr("string", "Optional session_id for multi-turn continuation."),
+            "max_tokens": _pr("integer", "Max completion tokens (default 8192)."),
+            "temperature": _pr("number", "Sampling temperature (default 0.2)."),
+            "speculation": _pr("boolean", "Optional speculation toggle."),
+            "priority": _pr("string", enum=["interactive", "background"]),
+            "include_reasoning": _pr("boolean", "Include reasoning block (default false)."),
+            "output_file": _pr("string", "Optional local path to save full response."),
         },
-    },
-    {
-        "name": "sparkpipe_ask",
-        "description": "Delegate a coding, auditing, SASS/C11 analysis, research, or second-opinion task to a SparkPipe model (e.g. 'kimi-k3.1-pro', 'glm-5.3', 'deepseek-v4.1-flash') at zero Antigravity subagent credit cost. Pass local 'files' ('/abs/path' or '/abs/path:start-end') so the MCP server reads them directly from disk without spending Antigravity context tokens.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "prompt": {"type": "string", "description": "Task instructions and desired output format."},
-                "files": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (optionally with ':start-end' 1-based line ranges) read directly on disk and sent to SparkPipe."},
-                "model": {"type": "string", "description": "Model ID override (e.g. 'kimi-k3.1-pro', 'glm-5.3', 'glm-5.3-flash', 'deepseek-v4.1-flash', 'auto')."},
-                "endpoint": {"type": "string", "description": "Named SparkPipe endpoint override."},
-                "system": {"type": "string", "description": "Optional system prompt."},
-                "session_id": {"type": "string", "description": "Optional session_id from a prior call for prefix-cache-warm multi-turn continuation."},
-                "max_tokens": {"type": "integer", "description": "Maximum completion tokens (default 8192)."},
-                "temperature": {"type": "number", "description": "Sampling temperature (default 0.2)."},
-                "speculation": {"type": "boolean", "description": "Optional SparkPipe speculation toggle."},
-                "priority": {"type": "string", "enum": ["interactive", "background"], "description": "Request priority override."},
-                "include_reasoning": {"type": "boolean", "description": "Include chain-of-thought reasoning block in output (default false)."},
-                "output_file": {"type": "string", "description": "Optional local path to save the full verbatim response."},
-            },
-            "required": ["prompt"],
-        },
-    },
-    {
-        "name": "sparkpipe_fanout",
-        "description": "Run up to 16 independent SparkPipe tasks in parallel (map-reduce over files, modules, kernels, or bug classes) using SparkPipe's batch engine at zero Antigravity subagent credit cost.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "tasks": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "label": {"type": "string"},
-                            "prompt": {"type": "string"},
-                            "files": {"type": "array", "items": {"type": "string"}},
-                            "model": {"type": "string"},
-                            "endpoint": {"type": "string"},
-                            "system": {"type": "string"},
-                        },
-                        "required": ["label", "prompt"],
+        ["prompt"],
+    ),
+    _tdef(
+        "sparkpipe_fanout",
+        "Run up to 16 independent SparkPipe tasks in parallel using SparkPipe's batch engine.",
+        {
+            "tasks": _pr(
+                "array",
+                "1..16 parallel worker tasks.",
+                items={
+                    "type": "object",
+                    "properties": {
+                        "label": _pr("string"), "prompt": _pr("string"), "files": _arr("string"),
+                        "model": _pr("string"), "endpoint": _pr("string"), "system": _pr("string"),
                     },
-                    "description": "1..16 parallel worker tasks.",
+                    "required": ["label", "prompt"],
                 },
-                "shared_files": {"type": "array", "items": {"type": "string"}, "description": "Files prepended identically to every task (shares prefix cache across workers)."},
-                "shared_system": {"type": "string", "description": "Shared system prompt across tasks."},
-                "model": {"type": "string", "description": "Default model for tasks."},
-                "endpoint": {"type": "string", "description": "Default endpoint for tasks."},
-                "priority": {"type": "string", "enum": ["interactive", "background"]},
-                "max_concurrency": {"type": "integer", "description": "Max parallel requests (1..16, default 8)."},
-                "output_dir": {"type": "string", "description": "Optional directory where each task's full output is saved as <label>.md."},
-            },
-            "required": ["tasks"],
+            ),
+            "shared_files": _arr("string", "Files prepended to every task."),
+            "shared_system": _pr("string"),
+            "model": _pr("string"),
+            "endpoint": _pr("string"),
+            "priority": _pr("string", enum=["interactive", "background"]),
+            "max_concurrency": _pr("integer", "Max parallel requests (1..16, default 8)."),
+            "output_dir": _pr("string"),
         },
-    },
-    {
-        "name": "sparkpipe_panel",
-        "description": "Run a multi-model or multi-seat adversarial deliberation panel on SparkPipe (with Round 2 KEEP / CHALLENGE / VERDICT cross-reactions) for architecture decisions, plan reviews, and pre-commit pressure tests — no regional restrictions.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "prompt": {"type": "string", "description": "Decision, design, plan, or diff review prompt."},
-                "models": {"type": "array", "items": {"type": "string"}, "description": "Optional list of models (e.g. ['kimi-k3.1-pro', 'glm-5.3', 'deepseek-v4.1-flash'] or 'endpoint:model'). Defaults to a 3-lens panel on the active model."},
-                "files": {"type": "array", "items": {"type": "string"}, "description": "Local files or line ranges attached directly from disk."},
-                "cross_react": {"type": "boolean", "description": "Run Round 2 cross-reactions across panel seats (default true)."},
-                "endpoint": {"type": "string", "description": "Default SparkPipe endpoint."},
-                "max_tokens": {"type": "integer", "description": "Max tokens per seat in Round 1 (default 4096)."},
-                "output_file": {"type": "string", "description": "Optional path to save full panel transcript."},
-            },
-            "required": ["prompt"],
+        ["tasks"],
+    ),
+    _tdef(
+        "sparkpipe_panel",
+        "Run a multi-model or multi-seat adversarial deliberation panel on SparkPipe with Round 2 cross-reactions.",
+        {
+            "prompt": _pr("string", "Decision, design, plan, or diff review prompt."),
+            "models": _arr("string", "Optional list of models."),
+            "files": _arr("string", "Local files or line ranges."),
+            "cross_react": _pr("boolean", "Run Round 2 cross-reactions (default true)."),
+            "endpoint": _pr("string"),
+            "max_tokens": _pr("integer"),
+            "output_file": _pr("string"),
         },
-    },
+        ["prompt"],
+    ),
+    _tdef(
+        "list_live_models",
+        "List dynamic SparkPipe fleets, pinned dsv4.1-1214 & Dev F bughunter partitions, model_contracts/, kLLM 6.0 radar, Quad-5090 Spine offloads, and physical telemetry ($0.75/Spark-hr, 120 kW breaker, 93.0 C VBIOS thermal cutoff).",
+        {"probe_scheduler": _pr("boolean")},
+    ),
+    _tdef(
+        "invoke_fleet_model",
+        "Policy-enforced dynamic MCP model invocation across SparkPipe fleets (/sparkdata Zero-RAID exit 67, Fleet B lenovo9 high-prefill exclusion, fleet0 Models Dev isolation).",
+        {
+            "prompt": _pr("string"),
+            "model": _pr("string"),
+            "workload_class": _pr("string", enum=["interactive", "long_context_prefill", "decode_heavy", "speculative_verify"]),
+            "prompt_tokens": _pr("integer"),
+            "preferred_fleet": _pr("string"),
+            "speculative_verify": _pr("boolean"),
+            "storage_path": _pr("string"),
+            "owner": _pr("string"),
+            "files": _arr("string"),
+            "max_tokens": _pr("integer"),
+            "dry_run": _pr("boolean"),
+        },
+    ),
+    _tdef(
+        "reserve_fleets_for_job",
+        "Reserve 1..N dynamic SparkPipe fleets for kLLM 6.0 training/rollout/search or >=60 min thermal soak (<93.0 C VBIOS cutoff, <15 s preemption SLA).",
+        {
+            "job_id": _pr("string"),
+            "owner": _pr("string"),
+            "count": _pr("integer"),
+            "job_kind": _pr("string", enum=["inference_assist", "kllm6_rollout", "kllm6_learner", "thermal_soak"]),
+            "duration_s": _pr("number"),
+            "preferred_fleets": _arr("string"),
+            "storage_path": _pr("string"),
+            "architecture_tag": _pr("string"),
+            "sync_scheduler": _pr("boolean"),
+        },
+        ["job_id", "owner"],
+    ),
+    _tdef(
+        "release_fleets",
+        "Release or <15 s-preempt dynamic fleet reservations back to SparkPipe serving.",
+        {"lease_id": _pr("string"), "preempt_for_serving": _pr("boolean"), "sync_scheduler": _pr("boolean")},
+        ["lease_id"],
+    ),
+    _tdef(
+        "get_rais_leverage_plan",
+        "Compute de-Goodharted advisory RAIS-Core v2, RAIS-Live v2 contract coverage, and ranked actions toward RAIS 80.0.",
+        {},
+    ),
+    _tdef(
+        "dsv41_mediator_git_ops",
+        "Pooled dsv4.1-1214 Tool-Mediator git/PR/rebase/token-ratchet operation with session KV affinity, Spine memcore hydration, refactor_freeze, and 9-file sealed guard.",
+        {**_MED_BASE, "worktree": _pr("string"), "branch": _pr("string"), "operation": _pr("string"), "touched_files": _arr("string"), "diff_summary": _pr("string"), "dry_run": _pr("boolean")},
+    ),
+    _tdef(
+        "dsv41_mediator_build_distill",
+        "Distill remote build, compiler, or CI test logs via Pooled dsv4.1-1214 into root-cause lines.",
+        {**_MED_BASE, "target": _pr("string"), "log_text": _pr("string"), "dry_run": _pr("boolean")},
+        ["log_text"],
+    ),
+    _tdef(
+        "dsv41_mediator_code_slice",
+        "Codebase semantic/regex search and exact line-slice extraction routed with dsv4.1-1214 session affinity.",
+        {**_MED_BASE, "query": _pr("string"), "path": _pr("string"), "start_line": _pr("integer"), "end_line": _pr("integer"), "max_matches": _pr("integer")},
+    ),
+    _tdef(
+        "dsv41_mediator_soak_audit",
+        "Audit hardware thermal soak (<93.0 C VBIOS cutoff, >=60 min), /sparkdata Zero-RAID storage (exit 67), and 100 Gbps ProxyJump routing.",
+        {**_MED_BASE, "soak_minutes": _pr("number"), "node_temps_c": _arr("number"), "storage_path": _pr("string"), "rj45_down_nodes": _arr("string")},
+    ),
+    _tdef(
+        "memcore_cas_retrieve",
+        "Retrieve lens/AST slices or KV hydration descriptors from 100 Gbps Spine C11 memcore + Raw NVMe CAS (/srv/memcore-cas) on quad5090-1/2 (omen5090 excluded).",
+        {"memcore_host": _pr("string"), "cas_root": _pr("string"), "lens": _pr("string"), "query": _pr("string"), "cas_sha256": _pr("string"), "probe_live": _pr("boolean")},
+    ),
 ]
 
 TOOL_HANDLERS = {
@@ -995,6 +1169,16 @@ TOOL_HANDLERS = {
     "sparkpipe_ask": run_ask,
     "sparkpipe_fanout": run_fanout,
     "sparkpipe_panel": run_panel,
+    "list_live_models": run_list_live_models,
+    "invoke_fleet_model": run_invoke_fleet_model,
+    "reserve_fleets_for_job": run_reserve_fleets_for_job,
+    "release_fleets": run_release_fleets,
+    "get_rais_leverage_plan": run_get_rais_leverage_plan,
+    "dsv41_mediator_git_ops": run_dsv41_mediator_git_ops,
+    "dsv41_mediator_build_distill": run_dsv41_mediator_build_distill,
+    "dsv41_mediator_code_slice": run_dsv41_mediator_code_slice,
+    "dsv41_mediator_soak_audit": run_dsv41_mediator_soak_audit,
+    "memcore_cas_retrieve": run_memcore_cas_retrieve,
 }
 
 
@@ -1090,6 +1274,64 @@ def serve_mcp_stdio() -> int:
             stdout.flush()
 
 
+
+def create_mcp_http_server(host: str, port: int) -> socketserver.ThreadingMixIn:
+    class ThreadedMcpHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    class McpHTTPHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            pass
+
+        def _write_json(self, status: int, obj: Dict[str, Any]) -> None:
+            raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path in ("/health", "/mcp/health"):
+                self._write_json(200, {"status": "ok", "version": PLUGIN_VERSION, "tools": len(TOOLS)})
+            else:
+                self._write_json(404, {"error": "not_found"})
+
+        def do_POST(self) -> None:
+            if self.path not in ("/mcp", "/"):
+                self._write_json(404, {"error": "not_found"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                self._write_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+                return
+            reply = handle_mcp_request(msg if isinstance(msg, dict) else {})
+            if reply is None:
+                self.send_response(202)
+                self.end_headers()
+                return
+            self._write_json(200, reply)
+
+    return ThreadedMcpHTTPServer((host, port), McpHTTPHandler)
+
+
+def serve_mcp_http(bind_spec: str) -> int:
+    host, _, port_s = bind_spec.rpartition(":")
+    bind_host = host or "127.0.0.1"
+    bind_port = int(port_s or "8940")
+    srv = create_mcp_http_server(bind_host, bind_port)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
 def run_selftest() -> int:
     seen_reqs: List[Dict[str, Any]] = []
 
@@ -1163,7 +1405,9 @@ def run_selftest() -> int:
             r_init = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
             assert r_init and r_init["result"]["protocolVersion"] == "2025-03-26"
             r_list = handle_mcp_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-            assert r_list and len(r_list["result"]["tools"]) == 5
+            assert r_list and len(r_list["result"]["tools"]) == 15
+            r_dyn = handle_mcp_request({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_live_models", "arguments": {}}})
+            assert r_dyn and not r_dyn["result"]["isError"]
 
             run_configure({"name": "mock", "base_url": f"http://127.0.0.1:{port}/pay/api", "default_model": "unloaded-model", "set_default": True})
             st_out = run_status({"probe": True})
@@ -1193,6 +1437,7 @@ def main(argv: List[str]) -> int:
         return serve_mcp_stdio()
     parser = argparse.ArgumentParser(prog="sp", description="SparkPipe Endpoints MCP Server & CLI for Antigravity")
     parser.add_argument("--mcp", action="store_true", help="Run Stdio MCP JSON-RPC server")
+    parser.add_argument("--mcp-http", default="", help="Run Streamable-HTTP MCP JSON-RPC server on HOST:PORT")
     sub = parser.add_subparsers(dest="cmd")
 
     p_st = sub.add_parser("status", help="Show configured SparkPipe endpoints and live model residency")
@@ -1244,6 +1489,8 @@ def main(argv: List[str]) -> int:
     ns = parser.parse_args(argv[1:])
     if ns.mcp:
         return serve_mcp_stdio()
+    if ns.mcp_http:
+        return serve_mcp_http(ns.mcp_http)
     if ns.cmd == "selftest":
         return run_selftest()
     if ns.cmd in (None, "status"):

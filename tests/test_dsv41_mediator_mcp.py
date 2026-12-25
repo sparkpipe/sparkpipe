@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Unit and 4x concurrent integration tests for Pooled dsv4.1-1214 Tool-Mediator & Spine memcore CAS MCP Router."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import http.server
+import json
+from pathlib import Path
+import socketserver
+import sys
+import threading
+import unittest
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent
+PLUGIN_BIN = REPO_ROOT / "tools" / "agy-plugin-sparkpipe" / "bin"
+if PLUGIN_BIN.is_dir():
+    sys.path.insert(0, str(PLUGIN_BIN))
+else:
+    sys.path.insert(0, str(HERE))
+    REPO_ROOT = HERE
+
+import dynamic_mcp_registry as dmr  # noqa: E402
+import dsv41_mediator_mcp as dmm  # noqa: E402
+import sparkpipe_mcp as smcp  # noqa: E402
+
+
+class PooledDsv41MediatorMcpTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.router = dmm.PooledDsv41MediatorRouter(repo_root=REPO_ROOT)
+        smcp.set_mediator_router(self.router)
+
+    def tearDown(self) -> None:
+        smcp.set_mediator_router(None)
+
+    def test_omen5090_rejected_from_100g_spine_memcore_and_quad5090_18970_accepted(self) -> None:
+        with self.assertRaises(dmr.FleetPolicyError) as ctx:
+            dmm.validate_spine_memcore_host("omen5090")
+        self.assertIn("NO 100 Gbps", str(ctx.exception))
+
+        h1 = dmm.validate_spine_memcore_host("quad5090-1")
+        self.assertEqual(h1.spine_ip, "172.30.0.36")
+        self.assertEqual(h1.memcore_port, 18970)
+        self.assertEqual(h1.shadow_mcp_port, 18971)
+        self.assertEqual(h1.cas_root, "/srv/memcore-cas")
+        h2 = dmm.validate_spine_memcore_host("quad5090-2")
+        self.assertEqual(h2.spine_ip, "172.30.3.235")
+        self.assertEqual(h2.ram_gb, 256)
+        self.assertEqual(h2.nvme_tb, 32)
+
+        with self.assertRaises(dmr.FleetPolicyError):
+            dmm.validate_spine_memcore_host("quad5090-1", cas_path="/srv/memcore-cas-evil")
+
+    def test_soft_session_hash_affinity_and_stateless_memcore_failover(self) -> None:
+        r1 = self.router.route_session("dev-b:session-alpha", caller="dev-b")
+        r2 = self.router.route_session("dev-b:session-alpha", caller="dev-b")
+        self.assertEqual(r1["selected_slice"], r2["selected_slice"])
+        self.assertTrue(r1["affinity_hit"])
+        self.assertIsNone(r1["failover_from"])
+        self.assertFalse(r1["memcore_hydration"]["hydrated_on_failover"])
+        self.assertEqual(r1["memcore_hydration"]["spine_ip"], "172.30.0.36")
+        self.assertEqual(r1["memcore_hydration"]["memcore_url"], "http://172.30.0.36:18970")
+        self.assertEqual(r1["memcore_hydration"]["shadow_mcp_url"], "http://172.30.0.36:18971")
+        self.assertTrue(r1["memcore_hydration"]["omen5090_excluded"])
+
+        primary_slice = r1["selected_slice"]
+        self.router.set_slice_health(primary_slice, healthy=False)
+        failover = self.router.route_session(
+            "dev-b:session-alpha", caller="dev-b", memcore_host="quad5090-2"
+        )
+        self.assertNotEqual(failover["selected_slice"], primary_slice)
+        self.assertFalse(failover["affinity_hit"])
+        self.assertEqual(failover["failover_from"], primary_slice)
+        self.assertTrue(failover["memcore_hydration"]["hydrated_on_failover"])
+        self.assertEqual(failover["memcore_hydration"]["spine_ip"], "172.30.3.235")
+
+    def test_dynamic_burst_slice_absorbs_when_pinned_fleet_hits_vbios_cutoff(self) -> None:
+        for s in ("dsv41_flash_b", "dsv41_flash_c", "dsv41_flash_d", "dsv41_flash_e"):
+            self.router.set_slice_health(s, healthy=True, max_temp_c=93.5, hw_thermal_slowdown=1)
+        self.router.register_burst_slice(
+            "dsv41_burst_fleet6_0",
+            "http://127.0.0.1:18930",
+            ("spark60", "spark61", "spark62", "spark63"),
+        )
+        routed = self.router.route_session("manager:council-review", caller="manager")
+        self.assertEqual(routed["selected_slice"], "dsv41_burst_fleet6_0")
+        self.assertEqual(routed["selected_tier"], "dynamic_mcp_burst")
+
+    def test_five_mediator_mcp_tools_and_compression_telemetry(self) -> None:
+        r_list = smcp.handle_mcp_request({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+        names = {t["name"] for t in r_list["result"]["tools"]}
+        for expected in (
+            "dsv41_mediator_git_ops",
+            "dsv41_mediator_build_distill",
+            "dsv41_mediator_code_slice",
+            "dsv41_mediator_soak_audit",
+            "memcore_cas_retrieve",
+        ):
+            self.assertIn(expected, names)
+
+        bad_git = smcp.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "dsv41_mediator_git_ops",
+                "arguments": {"worktree": "/Users/mac/sparkpipe", "dry_run": True},
+            },
+        })
+        self.assertTrue(bad_git["result"]["isError"])
+
+        bad_sealed = smcp.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "dsv41_mediator_git_ops",
+                "arguments": {
+                    "worktree": "/tmp/neon-wt-dev-c",
+                    "touched_files": ["tools/cmetric.py"],
+                    "dry_run": True,
+                },
+            },
+        })
+        self.assertTrue(bad_sealed["result"]["isError"])
+
+        ok_git = smcp.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "dsv41_mediator_git_ops",
+                "arguments": {
+                    "caller": "dev-c",
+                    "worktree": "/tmp/neon-wt-dev-c",
+                    "operation": "token_ratchet_trim",
+                    "touched_files": ["inference/runner/stage_runner.c"],
+                    "diff_summary": "+int x;\n" * 300,
+                    "dry_run": True,
+                },
+            },
+        })
+        self.assertFalse(ok_git["result"]["isError"])
+        git_obj = json.loads(ok_git["result"]["content"][0]["text"])
+        self.assertTrue(git_obj["refactor_freeze_ok"])
+        self.assertTrue(git_obj["sealed_files_untouched"])
+        self.assertGreater(git_obj["compression_ratio"], 1.0)
+
+        verbose_log = ("INFO compile unit ok\n" * 200) + "inference/runner/stage_runner.c:975: error: ERRSITE status=1\n"
+        ok_distill = smcp.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "dsv41_mediator_build_distill",
+                "arguments": {
+                    "caller": "dev-f",
+                    "target": "light-tests",
+                    "log_text": verbose_log,
+                    "dry_run": True,
+                },
+            },
+        })
+        self.assertFalse(ok_distill["result"]["isError"])
+        dist_obj = json.loads(ok_distill["result"]["content"][0]["text"])
+        self.assertEqual(len(dist_obj["matched_error_lines"]), 1)
+        self.assertGreater(dist_obj["compression_ratio"], 5.0)
+
+        ok_soak = smcp.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "tools/call",
+            "params": {
+                "name": "dsv41_mediator_soak_audit",
+                "arguments": {
+                    "caller": "manager",
+                    "soak_minutes": 65,
+                    "node_temps_c": [65.1, 74.0, 84.0],
+                    "nvme_temps_c": [58.9, 63.9, 68.8],
+                    "hw_thermal_slowdown_count": 0,
+                    "storage_path": "/sparkdata/dsv41flash-1214.mxfp4.tp4",
+                    "rj45_down_nodes": ["spark75", "spark76", "spark77"],
+                },
+            },
+        })
+        self.assertFalse(ok_soak["result"]["isError"])
+        soak_obj = json.loads(ok_soak["result"]["content"][0]["text"])
+        self.assertTrue(soak_obj["certified"])
+        self.assertEqual(len(soak_obj["mgmt_100g_proxyjump_plan"]), 3)
+
+    def test_4x_concurrent_end_to_end_mcp_load_benchmark(self) -> None:
+        class MockSpineAndDsv41Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                body = json.dumps({"status": "ok", "service": "spine_memcore"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                if self.path == "/v1/client.lens":
+                    payload = {"ok": True, "lens_bytes": 384, "tier0": "CENTAUR-KLLM-SPEC-6.0", "omen5090_excluded": True}
+                else:
+                    payload = {
+                        "id": "cmpl-4x",
+                        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+                        "choices": [{"message": {"content": "- Root cause verified: 0 regressions."}}],
+                        "usage": {"prompt_tokens": 96, "completion_tokens": 12},
+                    }
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        class ThreadedHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        backend = ThreadedHTTP(("127.0.0.1", 0), MockSpineAndDsv41Handler)
+        b_port = backend.server_address[1]
+        threading.Thread(target=backend.serve_forever, daemon=True).start()
+
+        slices = tuple(
+            dmm.Dsv41SliceEndpoint(s.slice_id, f"http://127.0.0.1:{b_port}", s.ranks)
+            for s in dmm.DEFAULT_PINNED_DSV41_SLICES
+        )
+        live_router = dmm.PooledDsv41MediatorRouter(
+            slices=slices,
+            repo_root=REPO_ROOT,
+            pool_router_url=f"http://127.0.0.1:{b_port}",
+        )
+        smcp.set_mediator_router(live_router)
+        mcp_srv = smcp.create_mcp_http_server("127.0.0.1", 0)
+        m_port = mcp_srv.server_address[1]
+        threading.Thread(target=mcp_srv.serve_forever, daemon=True).start()
+
+        target_rel = "dsv41_mediator_mcp.py" if (REPO_ROOT / "dsv41_mediator_mcp.py").is_file() else "tools/agy-plugin-sparkpipe/bin/dsv41_mediator_mcp.py"
+        reqs = [
+            ("dev-a", "dsv41_mediator_git_ops", {
+                "caller": "dev-a",
+                "worktree": "/tmp/neon-wt-dev-a-mcp",
+                "operation": "pr_ratchet_check",
+                "touched_files": [target_rel],
+                "diff_summary": ("+line\n" * 400),
+                "dry_run": False,
+            }),
+            ("dev-b", "dsv41_mediator_build_distill", {
+                "caller": "dev-b",
+                "target": "host-tests",
+                "log_text": ("PASS unit check\n" * 350) + "stage_runner.c:687: error: ERRSITE mesh timeout\n",
+                "dry_run": False,
+            }),
+            ("dev-c", "dsv41_mediator_code_slice", {
+                "caller": "dev-c",
+                "path": target_rel,
+                "start_line": 1,
+                "end_line": 28,
+            }),
+            ("dev-d", "memcore_cas_retrieve", {
+                "memcore_host": "quad5090-1",
+                "lens": "dev-d",
+                "query": "StageRunnerCreateCollective",
+                "probe_live": True,
+                "memcore_url_override": f"http://127.0.0.1:{b_port}",
+                "shadow_mcp_url_override": f"http://127.0.0.1:{b_port}",
+            }),
+        ]
+
+        def call_mcp(idx_item: tuple[int, tuple[str, str, dict]]) -> dict:
+            idx, (_, tool_name, arguments) = idx_item
+            conn = http.client.HTTPConnection("127.0.0.1", m_port, timeout=10.0)
+            try:
+                rpc = json.dumps({
+                    "jsonrpc": "2.0",
+                    "id": 100 + idx,
+                    "method": "tools/call",
+                    "params": {"name": tool_name, "arguments": arguments},
+                }).encode("utf-8")
+                conn.request("POST", "/mcp", body=rpc, headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(resp.status, 200)
+                self.assertFalse(body["result"]["isError"])
+                return json.loads(body["result"]["content"][0]["text"])
+            finally:
+                conn.close()
+
+        try:
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                results = list(ex.map(call_mcp, enumerate(reqs)))
+            self.assertEqual(len(results), 4)
+            for out in results:
+                self.assertGreaterEqual(out["compression_ratio"], 1.0)
+                self.assertGreaterEqual(out["elapsed_ms"], 0.0)
+        finally:
+            mcp_srv.shutdown()
+            mcp_srv.server_close()
+            backend.shutdown()
+            backend.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
