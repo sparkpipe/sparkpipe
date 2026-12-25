@@ -52,6 +52,148 @@ macro fp8_dot2(INIT, w0, sel, a_ptr, p) {
     acc = fma(sc, p_[0] + p_[1], acc);
 }
 
+@export macro gqa_bf16_load_pk(HD, src, lane, dst) {
+    if constexpr (HD == 128) {
+        reg u32x2 v_ = ldg64_persist(ptr_add(src, lane, 8));
+        dst[0] = v_[0];
+        dst[1] = v_[1];
+    } else {
+        unroll (h_ = 0..(HD >> 8)) {
+            reg u32x4 v_ = ldg128_persist(ptr_add(src, (h_ << 5) + lane, 16));
+            unroll (k_ = 0..4) {
+                dst[(h_ << 2) + k_] = v_[k_];
+            }
+        }
+    }
+}
+
+@export macro gqa_bf16_qk_dot(HD, qv, k0, k1, out_sc) {
+    out_sc = 0.0f;
+    if constexpr (HD == 128) {
+        out_sc = fma(bf16_lo(qv[0]), bf16_lo(k0[0]),
+            fma(bf16_hi(qv[0]), bf16_hi(k0[0]),
+            fma(bf16_lo(qv[1]), bf16_lo(k0[1]), bf16_hi(qv[1]) * bf16_hi(k0[1]))));
+    } else {
+        unroll (k_ = 0..4) {
+            out_sc = fma(bf16_lo(qv[k_]), bf16_lo(k0[k_]),
+                fma(bf16_hi(qv[k_]), bf16_hi(k0[k_]), out_sc));
+            if constexpr (HD == 512) {
+                out_sc = fma(bf16_lo(qv[4 + k_]), bf16_lo(k1[k_]),
+                    fma(bf16_hi(qv[4 + k_]), bf16_hi(k1[k_]), out_sc));
+            }
+        }
+    }
+}
+
+@export macro gqa_bf16_v_acc(HD, v0, v1, rw, acc) {
+    if constexpr (HD == 128) {
+        acc[0] = fma(acc[0], rw[0], rw[1] * bf16_lo(v0[0]));
+        acc[1] = fma(acc[1], rw[0], rw[1] * bf16_hi(v0[0]));
+        acc[2] = fma(acc[2], rw[0], rw[1] * bf16_lo(v0[1]));
+        acc[3] = fma(acc[3], rw[0], rw[1] * bf16_hi(v0[1]));
+    } else {
+        unroll (k_ = 0..4) {
+            acc[k_ << 1] = fma(acc[k_ << 1], rw[0], rw[1] * bf16_lo(v0[k_]));
+            acc[(k_ << 1) + 1] = fma(acc[(k_ << 1) + 1], rw[0], rw[1] * bf16_hi(v0[k_]));
+            if constexpr (HD == 512) {
+                acc[8 + (k_ << 1)] = fma(acc[8 + (k_ << 1)], rw[0], rw[1] * bf16_lo(v1[k_]));
+                acc[9 + (k_ << 1)] = fma(acc[9 + (k_ << 1)], rw[0], rw[1] * bf16_hi(v1[k_]));
+            }
+        }
+    }
+}
+
+@export macro gqa_bf16_zero_acc(HD, acc) {
+    unroll (i_ = 0..(HD / 32)) {
+        acc[i_] = 0.0f;
+    }
+    acc[HD / 32] = u32_as_f32(0xFF800000);
+    acc[HD / 32 + 1] = 0.0f;
+}
+
+macro gqa_bf16_online(HD, sc, qk_scale, acc, rw) {
+    reg f32 s_ = warp_sum(sc) * qk_scale;
+    reg f32 top_ = maxf(acc[HD / 32], s_);
+    reg f32 keep_ = (f32_as_u32(acc[HD / 32]) != 0xFF800000)
+        ? exp2_ftz((acc[HD / 32] - top_) * 1.4426950408889634f) : 0.0f;
+    reg f32 add_ = exp2_ftz((s_ - top_) * 1.4426950408889634f);
+    acc[HD / 32 + 1] = fma(acc[HD / 32 + 1], keep_, add_);
+    acc[HD / 32] = top_;
+    rw[0] = keep_;
+    rw[1] = bf16_lo(f32_to_bf16(add_));
+}
+
+macro gqa_bf16_finish_512(qv, k0, k1, vpi_sc, acc) {
+    reg f32 sc_ = 0.0f;
+    reg f32 rw_[2];
+    gqa_bf16_qk_dot(512, qv, k0, k1, sc_);
+    gqa_bf16_online(512, sc_, u32_as_f32(vpi_sc[2]), acc, rw_);
+    reg u64 vpi_ = u64_pack(vpi_sc[0], vpi_sc[1]);
+    reg u32x4 v0_ = ldg128_stream(ptr_add(vpi_, lane_id(), 16));
+    reg u32x4 v1_ = ldg128_stream(ptr_add(vpi_, 32 + lane_id(), 16));
+    gqa_bf16_v_acc(512, v0_, v1_, rw_, acc);
+}
+
+@export macro gqa_bf16_step_slot(HD, qv, kp_vp, qk_scale, acc) {
+    reg f32 sc_ = 0.0f;
+    reg f32 rw_[2];
+    if constexpr (HD == 128) {
+        reg u32x2 k0_ = ldg64_stream(ptr_add(kp_vp[0], lane_id(), 8));
+        reg u32x2 v0_ = ldg64_stream(ptr_add(kp_vp[1], lane_id(), 8));
+        gqa_bf16_qk_dot(128, qv, k0_, k0_, sc_);
+        gqa_bf16_online(128, sc_, qk_scale, acc, rw_);
+        gqa_bf16_v_acc(128, v0_, v0_, rw_, acc);
+    } else if constexpr (HD == 256) {
+        reg u32x4 k0_ = ldg128_stream(ptr_add(kp_vp[0], lane_id(), 16));
+        gqa_bf16_qk_dot(256, qv, k0_, k0_, sc_);
+        gqa_bf16_online(256, sc_, qk_scale, acc, rw_);
+        k0_ = ldg128_stream(ptr_add(kp_vp[1], lane_id(), 16));
+        gqa_bf16_v_acc(256, k0_, k0_, rw_, acc);
+    } else {
+        reg u32x4 k0_ = ldg128_stream(ptr_add(kp_vp[0], lane_id(), 16));
+        reg u32x4 k1_ = ldg128_stream(ptr_add(kp_vp[0], 32 + lane_id(), 16));
+        reg u32 vps_[3];
+        vps_[0] = u64_lo(kp_vp[1]);
+        vps_[1] = u64_hi(kp_vp[1]);
+        vps_[2] = f32_as_u32(qk_scale);
+        gqa_bf16_finish_512(qv, k0_, k1_, vps_, acc);
+    }
+}
+
+@export macro gqa_bf16_page_pipe(HD, qv, kp_vp, meta, acc) {
+    reg f32 qk_s_ = u32_as_f32(meta[2]);
+    pipeline(2) for (reg u32 off_ = 0; off_ < meta[1]; off_ += 1) {
+        if constexpr (HD == 128) {
+            reg u32x2 k0_ = ldg64_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), lane_id(), 8));
+            reg u32x2 v0_ = ldg64_stream(ptr_add(ptr_add(kp_vp[1], off_, meta[0]), lane_id(), 8));
+            reg f32 sc_ = 0.0f;
+            reg f32 rw_[2];
+            gqa_bf16_qk_dot(128, qv, k0_, k0_, sc_);
+            gqa_bf16_online(128, sc_, qk_s_, acc, rw_);
+            gqa_bf16_v_acc(128, v0_, v0_, rw_, acc);
+        } else if constexpr (HD == 256) {
+            reg u32x4 k0_ = ldg128_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), lane_id(), 16));
+            reg u32 oi_ = off_;
+            reg f32 sc_ = 0.0f;
+            reg f32 rw_[2];
+            gqa_bf16_qk_dot(256, qv, k0_, k0_, sc_);
+            gqa_bf16_online(256, sc_, qk_s_, acc, rw_);
+            reg u32x4 v0_ = ldg128_stream(ptr_add(ptr_add(kp_vp[1], oi_, meta[0]), lane_id(), 16));
+            gqa_bf16_v_acc(256, v0_, v0_, rw_, acc);
+        } else {
+            reg u32x4 k0_ = ldg128_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), lane_id(), 16));
+            reg u32x4 k1_ = ldg128_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), 32 + lane_id(), 16));
+            reg u32 oi_ = off_;
+            reg u64 vpi_ = ptr_add(kp_vp[1], oi_, meta[0]);
+            reg u32 vps_[3];
+            vps_[0] = u64_lo(vpi_);
+            vps_[1] = u64_hi(vpi_);
+            vps_[2] = meta[2];
+            gqa_bf16_finish_512(qv, k0_, k1_, vps_, acc);
+        }
+    }
+}
+
 @export macro nvfp_sc_pack(sc_raw, sp0, sp1) {
     reg u32 m_ = sc_raw & 0x7F7F7F7F;
     m_ = m_ - (((m_ + 0x01010101) >> 7) & 0x01010101);
