@@ -60,21 +60,24 @@ import "stdlib/nvfp_mma.skl2";
 }
 @export macro kv_shard_slot_index_page(kv_view, seq, pos, page, slot_in_page, page_slots, out_idx, out_ok) {
     reg u32 _s_seq = seq; reg u32 _s_pos = pos; reg u32 _s_page = page; reg u32 _s_sip = slot_in_page; reg u32 _s_ps = page_slots;
-    out_ok = 0; out_idx = 0xFFFFFFFF; reg u32 pt_stride = param_u32(kv_view, 16); reg u32 seq_cnt = param_u32(kv_view, 20);
-    reg u32 pool_pages = param_u32(kv_view, 24); reg u32 degree = param_u32(kv_view, 40);
-    if (_s_seq < seq_cnt && _s_page < pt_stride) {
-        reg u32 owns = 1; reg u32 sip = _s_sip; reg u32 sh_page_slots = _s_ps;
-        if (degree > 1) {
-            reg u32 rank = param_u32(kv_view, 44); reg u32 grain = param_u32(kv_view, 48); reg u32 r_gr = 0; reg u32 r_dg = 0; u32_rcp(grain, r_gr); u32_rcp(degree, r_dg);
-            reg u32 qg = 0; reg u32 rg = 0; u32_divmod_rcp(_s_pos, grain, r_gr, qg, rg); reg u32 qd = 0; reg u32 owner = 0; u32_divmod_rcp(qg, degree, r_dg, qd, owner);
-            if (owner != rank) { owns = 0; } else {
-                reg u32 gq = 0; reg u32 gr = 0; u32_divmod_rcp(sip, grain, r_gr, gq, gr); reg u32 sq = 0; reg u32 sr = 0;
-                u32_divmod_rcp(gq, degree, r_dg, sq, sr); sip = sq * grain + gr; reg u32 psr = 0; u32_divmod_rcp(_s_ps, degree, r_dg, sh_page_slots, psr);
+    out_ok = 0; out_idx = 0xFFFFFFFF;
+    if (_s_seq < param_u32(kv_view, 20) && _s_page < param_u32(kv_view, 16)) {
+        if (param_u32(kv_view, 40) > 1) {
+            reg u32 r_gr = 0; reg u32 r_dg = 0; reg u32 _q = 0; reg u32 _r = 0;
+            u32_rcp(param_u32(kv_view, 48), r_gr); u32_rcp(param_u32(kv_view, 40), r_dg);
+            u32_divmod_rcp(_s_pos, param_u32(kv_view, 48), r_gr, _q, _r);
+            u32_divmod_rcp(_q, param_u32(kv_view, 40), r_dg, _q, _r);
+            if (_r != param_u32(kv_view, 44)) { _s_pos = 0; } else {
+                _s_pos = 1;
+                u32_divmod_rcp(_s_sip, param_u32(kv_view, 48), r_gr, _q, _r);
+                u32_divmod_rcp(_q, param_u32(kv_view, 40), r_dg, _s_sip, _q);
+                _s_sip = _s_sip * param_u32(kv_view, 48) + _r;
+                u32_divmod_rcp(_s_ps, param_u32(kv_view, 40), r_dg, _s_ps, _r);
             }
-        }
-        if (owns != 0) {
-            reg u64 pt_ptr = param_u64(kv_view, 8); reg u32 phys = ldg32_persist(ptr_add(pt_ptr, _s_seq * pt_stride + _s_page, 4));
-            if (phys < pool_pages) { out_idx = phys * sh_page_slots + sip; out_ok = 1; }
+        } else { _s_pos = 1; }
+        if (_s_pos != 0) {
+            _s_pos = ldg32_persist(ptr_add(param_u64(kv_view, 8), _s_seq * param_u32(kv_view, 16) + _s_page, 4));
+            if (_s_pos < param_u32(kv_view, 24)) { out_idx = _s_pos * _s_ps + _s_sip; out_ok = 1; }
         }
     }
 }
@@ -171,16 +174,19 @@ import "stdlib/nvfp_mma.skl2";
     reg f32 tot = shfl_idx(tree, 0) + 1.0e-20f; reg f32 inv_t = 0.0f; rcp_nr1_f32(tot, inv_t); div_nr1_f32(val, tot, inv_t, out_weight);
 }
 @export macro bf16_exact_2col_rows8(act_cnt, s_rows, activation, w0, w1, chunks, lane, a0, a1) {
-    reg u64 a_ptr[8];
-    unroll (r = 0..8) {
-        reg u32 sr = lds32(s_rows, 0); if (r < act_cnt) { sr = lds32(s_rows, r); }
-        a_ptr[r] = ptr_add(activation, sr * chunks, 16); a0[r] = 0.0f; a1[r] = 0.0f;
-    }
+    unroll (r = 0..8) { a0[r] = 0.0f; a1[r] = 0.0f; }
     for (reg u32 c = lane; c < chunks; c += 32) {
-        reg u32x4 vw0 = ldg128_stream(ptr_add(w0, c, 16)); reg u32x4 vw1 = ldg128_stream(ptr_add(w1, c, 16));
+        reg u32x4 vw = ldg128_stream(ptr_add(w0, c, 16));
+        reg u32x4 va;
         unroll (r = 0..8) {
             if (r < act_cnt) {
-                reg u32x4 va = ldg128_persist(ptr_add(a_ptr[r], c, 16)); bf16_dot8_acc(a0[r], vw0, va); bf16_dot8_acc(a1[r], vw1, va);
+                va = ldg128_persist(ptr_add(activation, lds32(s_rows, r) * chunks + c, 16)); bf16_dot8_regs(a0[r], vw, va);
+            }
+        }
+        vw = ldg128_stream(ptr_add(w1, c, 16));
+        unroll (r = 0..8) {
+            if (r < act_cnt) {
+                va = ldg128_persist(ptr_add(activation, lds32(s_rows, r) * chunks + c, 16)); bf16_dot8_regs(a1[r], vw, va);
             }
         }
     }
