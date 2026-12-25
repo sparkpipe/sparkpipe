@@ -49,8 +49,7 @@ uint64_t SparkWeightdPackCtimeNs(const struct stat *status)
 
 int32_t SparkWeightdPackStatSame(const struct stat *before, const struct stat *after)
 {
-	if (before->st_dev != after->st_dev ||
-		before->st_ino != after->st_ino ||
+	if (before->st_dev != after->st_dev || before->st_ino != after->st_ino ||
 		before->st_size != after->st_size) {
 		return 0;
 	}
@@ -73,9 +72,7 @@ static int32_t receipt_hex_valid(const char *hex, size_t length)
 		return 0;
 	}
 	for (size_t i = 0u; i < length; i++) {
-		int32_t is_num = (hex[i] >= '0' && hex[i] <= '9') ? 1 : 0;
-		int32_t is_hex = (hex[i] >= 'a' && hex[i] <= 'f') ? 1 : 0;
-		if (!is_num && !is_hex) {
+		if ((hex[i] < '0' || hex[i] > '9') && (hex[i] < 'a' || hex[i] > 'f')) {
 			return 0;
 		}
 	}
@@ -244,11 +241,24 @@ static int32_t receipt_file_trusted(const struct stat *info)
 	return (info->st_mode & (S_IWGRP | S_IWOTH)) == 0 ? 1 : 0;
 }
 
+static size_t receipt_read_all(int32_t fd, char *text, size_t capacity)
+{
+	size_t done = 0u;
+	while (done < capacity) {
+		ssize_t count = read(fd, text + done, capacity - done);
+		if (count > 0) {
+			done += (size_t)count;
+		} else if (count == 0 || errno != EINTR) {
+			break;
+		}
+	}
+	return done;
+}
+
 SparkStatus SparkWeightdReceiptLoad(const char *receipt_path, SparkWeightdReceipt *out)
 {
 	char text[SPARK_WEIGHTD_RECEIPT_BYTES_MAX + 1u];
 	struct stat info;
-	size_t done = 0u;
 	if (receipt_path == 0 || receipt_path[0] == 0 || out == 0) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
@@ -264,16 +274,7 @@ SparkStatus SparkWeightdReceiptLoad(const char *receipt_path, SparkWeightdReceip
 		(void)close(fd);
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	}
-	while (done < sizeof(text)) {
-		ssize_t count = read(fd, text + done, sizeof(text) - done);
-		if (count < 0 && errno == EINTR) {
-			continue;
-		}
-		if (count <= 0) {
-			break;
-		}
-		done += (size_t)count;
-	}
+	size_t done = receipt_read_all(fd, text, sizeof(text));
 	(void)close(fd);
 	if (done != (size_t)info.st_size || done >= sizeof(text)) {
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
@@ -284,8 +285,7 @@ SparkStatus SparkWeightdReceiptLoad(const char *receipt_path, SparkWeightdReceip
 
 static int32_t receipt_matches_stat(const SparkWeightdReceipt *rec, const struct stat *pack)
 {
-	if (rec->device != (uint64_t)pack->st_dev ||
-		rec->inode != (uint64_t)pack->st_ino ||
+	if (rec->device != (uint64_t)pack->st_dev || rec->inode != (uint64_t)pack->st_ino ||
 		rec->size != (uint64_t)pack->st_size) {
 		return 0;
 	}
@@ -392,13 +392,11 @@ static SparkStatus receipt_write_atomic(const char *path, const char *text, size
 	}
 	while (done < bytes) {
 		ssize_t count = write(fd, text + done, bytes - done);
-		if (count < 0 && errno == EINTR) {
-			continue;
-		}
-		if (count <= 0) {
+		if (count > 0) {
+			done += (size_t)count;
+		} else if (count == 0 || errno != EINTR) {
 			break;
 		}
-		done += (size_t)count;
 	}
 	if (done != bytes || fchmod(fd, 0644) != 0 || fsync(fd) != 0) {
 		done = 0u;
@@ -472,11 +470,12 @@ SparkStatus SparkWeightdReceiptRecord(const char *pack_path, int32_t fd,
 	char primary[SPARK_WEIGHTD_RECEIPT_PATH_BYTES];
 	char fallback[SPARK_WEIGHTD_RECEIPT_PATH_BYTES];
 	char text[SPARK_WEIGHTD_RECEIPT_BYTES_MAX + 1u];
-	SparkWeightdReceipt receipt;
 	struct stat current;
 	size_t bytes = 0u;
-	if (pack_path == 0 || fd < 0 || verified == 0 || role == 0 ||
-		!digests_args_valid(sha256_hex, ck128_hex)) {
+	if (pack_path == 0 || fd < 0 || verified == 0 || role == 0) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (!digests_args_valid(sha256_hex, ck128_hex)) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	if (fstat(fd, &current) != 0 || S_ISREG(current.st_mode) == 0 ||
@@ -487,13 +486,11 @@ SparkStatus SparkWeightdReceiptRecord(const char *pack_path, int32_t fd,
 	if (!receipt_settled(&current, now)) {
 		return SPARK_STATUS_BUSY;
 	}
-	memset(&receipt, 0, sizeof(receipt));
-	receipt.device = (uint64_t)current.st_dev;
-	receipt.inode = (uint64_t)current.st_ino;
-	receipt.size = (uint64_t)current.st_size;
-	receipt.mtime_ns = SparkWeightdPackMtimeNs(&current);
-	receipt.ctime_ns = SparkWeightdPackCtimeNs(&current);
-	receipt.verified_unix_ns = now;
+	SparkWeightdReceipt receipt = {
+		.device = (uint64_t)current.st_dev, .inode = (uint64_t)current.st_ino,
+		.size = (uint64_t)current.st_size, .mtime_ns = SparkWeightdPackMtimeNs(&current),
+		.ctime_ns = SparkWeightdPackCtimeNs(&current), .verified_unix_ns = now
+	};
 	if (sha256_hex != 0) {
 		memcpy(receipt.sha256, sha256_hex, sizeof(receipt.sha256));
 	}
