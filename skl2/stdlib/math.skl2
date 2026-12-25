@@ -802,40 +802,35 @@ import "stdlib/nvfp_mma.skl2";
     row_ctx_bounds(seq_of_row, row_pos, ctx_len, row, out_seq, out_bound);
 }
 
+macro warp_sig_load(IS_BF16, logits, idx, out_s) {
+    if constexpr (IS_BF16 == 1) { sigmoid_exact_f32(bf16_to_f32(ldg16_persist(ptr_add(logits, idx, 2))), out_s); }
+    else { sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(logits, idx, 4))), out_s); }
+}
+
 @export macro warp_sigmoid_topk_slots(IS_BF16, N_SLOTS, logits, bias_f32, row, experts, top_k, lane, ch_e, ch_w, inv_w) {
     reg f32 _sc[N_SLOTS];
-    ureg u32 _rbase = shfl_idx(row, 0) * experts;
+    ureg u32 _rbase = row * experts;
     unroll (j = 0..N_SLOTS) {
         reg u32 _e = lane + (j << 5); _sc[j] = u32_as_f32(0xFF800000);
         if (_e < experts) {
-            reg f32 _lv = 0.0f;
-            if constexpr (IS_BF16 == 1) { _lv = bf16_to_f32(ldg16_persist(ptr_add(logits, _rbase + _e, 2))); }
-            else { _lv = u32_as_f32(ldg32_persist(ptr_add(logits, _rbase + _e, 4))); }
-            reg f32 _sv = 0.0f; sigmoid_exact_f32(_lv, _sv);
-            _sc[j] = _sv + u32_as_f32(ldg32_persist(ptr_add(bias_f32, _e, 4)));
+            warp_sig_load(IS_BF16, logits, _rbase + _e, _sc[j]);
+            _sc[j] = _sc[j] + u32_as_f32(ldg32_persist(ptr_add(bias_f32, _e, 4)));
         }
     }
     ch_e = 0xFFFFFFFF; ch_w = 0.0f;
     for (ureg u32 _k = 0; _k < top_k; _k += 1) {
         reg f32 _bs = u32_as_f32(0xFF800000); reg u32 _bi = 0xFFFFFFFF;
-        unroll (j = 0..N_SLOTS) { reg u32 _e = lane + (j << 5); argmax_tiebreak_step(_sc[j], _e, _bs, _bi); }
+        unroll (j = 0..N_SLOTS) { argmax_tiebreak_step(_sc[j], lane + (j << 5), _bs, _bi); }
         warp_argmax_tiebreak(_bs, _bi); ureg u32 _wi = shfl_idx(_bi, 0);
         unroll (j = 0..N_SLOTS) { if (lane + (j << 5) == _wi) { _sc[j] = u32_as_f32(0xFF800000); } }
         if (lane == _k) { ch_e = _wi; }
     }
-    if (lane < top_k && ch_e < experts) {
-        reg f32 _lv = 0.0f;
-        if constexpr (IS_BF16 == 1) { _lv = bf16_to_f32(ldg16_persist(ptr_add(logits, _rbase + ch_e, 2))); }
-        else { _lv = u32_as_f32(ldg32_persist(ptr_add(logits, _rbase + ch_e, 4))); }
-        sigmoid_exact_f32(_lv, ch_w);
-    }
-    reg f32 _wsum = 0.0f;
-    for (ureg u32 _k = 0; _k < top_k; _k += 1) { _wsum = _wsum + shfl_idx(ch_w, _k); }
-    inv_w = 0.0f; rcp_nr2_f32(_wsum + 1.0e-20f, inv_w);
+    if (lane < top_k && ch_e < experts) { warp_sig_load(IS_BF16, logits, _rbase + ch_e, ch_w); }
+    inv_w = 0.0f; rcp_nr2_f32(warp_sum(ch_w) + 1.0e-20f, inv_w);
 }
 
 @export macro warp_sigmoid_topk_kernel_body(IS_BF16, N_SLOTS, EP_FILTER, logits, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, first_expert, local_experts) {
-    acqbulk(); reg u32 _row = ctaid_x(); reg u32 _lane = lane_id();
+    acqbulk(); ureg u32 _row = ctaid_x(); reg u32 _lane = lane_id();
     if (_row >= rows) { preexit(); return; }
     reg u32 _ce = 0xFFFFFFFF; reg f32 _cw = 0.0f; reg f32 _iw = 0.0f;
     warp_sigmoid_topk_slots(IS_BF16, N_SLOTS, logits, bias_f32, _row, experts, top_k, _lane, _ce, _cw, _iw);

@@ -332,7 +332,7 @@ instantiate mm3_sparse_gqa_tpl<1> as mm3_sparse_gqa_splitk;
 instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
 @pdl @concept(attention) kernel[128, 48] mm3_sparse_gqa_reduce(
     global f32* split_buf, global u16* out_bf16, u32 rows, u32 q_heads, u32 topk_blocks) {
-    acqbulk(); reg u32 row = ctaid_x(); reg u32 qh = ctaid_y();
+    acqbulk(); ureg u32 row = ctaid_x(); reg u32 qh = ctaid_y();
     if (row >= rows || qh >= q_heads) { preexit(); return; }
     reg u32 tid = tid_x(); reg u32 base = (row * q_heads + qh) * topk_blocks;
     reg f32 gmax = u32_as_f32(MM3_NEG_INF); reg f32 gsum = 0.0f; reg f32 acc = 0.0f;
@@ -370,7 +370,7 @@ instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
 @pdl @concept(route_topk) kernel[32, 48] mm3_moe_route_f32(
     global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
     u32 rows, u32 experts, u32 expert_first, u32 local_experts, u32 top_k, f32 route_scale) {
-    acqbulk(); reg u32 row = ctaid_x();
+    acqbulk(); ureg u32 row = ctaid_x();
     if (row >= rows) { preexit(); return; }
     reg u32 lane = lane_id();
     reg u32 ch_e = 0; reg f32 ch_w = 0.0f; reg f32 inv_w = 0.0f;
