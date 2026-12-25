@@ -52,23 +52,15 @@ static SparkStatus SparkCopyText(char *dst, uint32_t dst_bytes, const char *src)
 
 static SparkStatus SparkInitEndpoint(
 	SparkHiddenTransportEndpoint *ep, const SparkPipelineRuntimeRankPlan *p, const SparkEndpointSpec *sp) {
-	memset(ep, 0, sizeof(*ep));
-	ep->abi_version = SPARK_HIDDEN_TRANSPORT_ABI_VERSION;
-	ep->descriptor_bytes = SPARK_HIDDEN_TRANSPORT_ENDPOINT_BYTES;
-	ep->capability_flags = p->transport_capability_flags;
-	ep->hidden_dimension = p->boundary_element_count;
-	ep->bytes_per_sequence = (uint32_t)p->boundary_bytes_per_sequence;
-	ep->max_active_sequence_count = p->max_input_row_count;
-	ep->configuration_flags = SPARK_HIDDEN_TRANSPORT_ENDPOINT_FLAG_EXPLICIT_ROUTE_CONFIGURATION;
-	ep->local_rank_index = p->rank_index;
-	ep->source_rank_index = sp->src_rank;
-	ep->sink_rank_index = sp->dst_rank;
-	ep->control_port_base = p->transport_control_port_base;
-	ep->max_packet_bytes = sp->max_pkt;
-	ep->transport_module_id = p->transport_module_id;
-	ep->route_name = sp->route;
-	ep->source_host = sp->src_host;
-	ep->sink_host = sp->dst_host;
+	*ep = (SparkHiddenTransportEndpoint){ .abi_version = SPARK_HIDDEN_TRANSPORT_ABI_VERSION,
+		.descriptor_bytes = SPARK_HIDDEN_TRANSPORT_ENDPOINT_BYTES, .capability_flags = p->transport_capability_flags,
+		.hidden_dimension = p->boundary_element_count, .bytes_per_sequence = (uint32_t)p->boundary_bytes_per_sequence,
+		.max_active_sequence_count = p->max_input_row_count,
+		.configuration_flags = SPARK_HIDDEN_TRANSPORT_ENDPOINT_FLAG_EXPLICIT_ROUTE_CONFIGURATION,
+		.local_rank_index = p->rank_index, .source_rank_index = sp->src_rank, .sink_rank_index = sp->dst_rank,
+		.control_port_base = p->transport_control_port_base, .max_packet_bytes = sp->max_pkt,
+		.transport_module_id = p->transport_module_id, .route_name = sp->route,
+		.source_host = sp->src_host, .sink_host = sp->dst_host };
 	if ( ep->max_packet_bytes != ((uint64_t)ep->bytes_per_sequence + sp->sb_bytes) * ep->max_active_sequence_count )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	return SparkHiddenTransportValidateEndpoint(ep);
@@ -298,10 +290,20 @@ SparkStatus SparkPipelineFanoutRankPlan(
 	return st == SPARK_STATUS_OK ? SparkPipelineValidateRankPlan(descriptor, rank_plan) : st;
 }
 
+static SparkStatus SparkValMode(const SparkValCtx *c) {
+	const SparkPipelineRuntimeRankPlan *p = c->p;
+	uint32_t has_ht = (c->d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT) != 0u;
+	if ( c->hybrid != c->parallel && c->hybrid != 0u ) return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( c->parallel != 0u && c->hybrid == 0u && has_ht ) return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( c->hybrid != 0u && !has_ht ) return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( ((p->flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_FINAL_STAGE) != 0u) != (p->stage_index + 1u == p->stage_count) )
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus SparkValTopo(const SparkValCtx *c) {
 	const SparkModelServingAdapterDescriptor *d = c->d;
 	const SparkPipelineRuntimeRankPlan *p = c->p;
-	uint32_t has_ht = (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT) != 0u;
 	if ( p->rank_index >= d->stage_count || p->stage_index >= d->stage_count || p->stage_count != d->stage_count )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	if ( (p->flags & ~SPARK_PIPELINE_RUNTIME_RANK_KNOWN_FLAGS) != 0u || p->reserved0 != 0u )
@@ -315,12 +317,7 @@ static SparkStatus SparkValTopo(const SparkValCtx *c) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	if ( p->boundary_bytes_per_sequence != (uint64_t)d->boundary_element_count * d->boundary_element_bytes )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( c->hybrid != c->parallel && c->hybrid != 0u ) return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( c->parallel != 0u && c->hybrid == 0u && has_ht ) return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( c->hybrid != 0u && !has_ht ) return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( ((p->flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_FINAL_STAGE) != 0u) != (p->stage_index + 1u == p->stage_count) )
-		return SPARK_STATUS_INVALID_ARGUMENT;
-	return SPARK_STATUS_OK;
+	return SparkValMode(c);
 }
 
 static SparkStatus SparkValTexts(const SparkValCtx *c) {
