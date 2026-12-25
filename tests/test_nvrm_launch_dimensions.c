@@ -56,7 +56,7 @@ static int ProbeSentinelWord(uint32_t word)
 	for (index = 0u; index < PROBE_VALUES; index++)
 		if ( probe_words[index] == word )
 			return(1);
-	return(!NvrmBankWordClaimed(word));
+	return(!SparkNvrmBank0WordClaimed(word));
 }
 
 static int ProbeRun(Probe *probe, const uint32_t grid[3], const uint32_t block[3], uint32_t sentinels, uint32_t *values)

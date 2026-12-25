@@ -249,7 +249,7 @@ static inline SparkStatus K3StreamedCreate(const SparkStageRunnerStreamedPrefill
 	LmPassModelLayout layout = {
 		.tag = "sparkpipe_k3", .lazy_pack = lazy_pack, .own_pack_path = own_pack_path, .pack_file_bytes = module->pack.file_bytes,
 		.device = dispatch->device, .rank = rank, .layers = K3_LAYERS, .row_align = K3_STREAMED_ROW_ALIGN,
-		.hidden = K3_HIDDEN, .row_elements = K3_HIDDEN, .round_rows = K3TpSeqCapacity(dispatch->max_rows, dispatch->tp_degree),
+		.hidden = K3_HIDDEN, .row_elements = K3_HIDDEN, .round_rows = SparkK3TpSequenceCapacity(dispatch->max_rows, dispatch->tp_degree),
 		.tensors = tensors, .tensor_first = tensor_first, .experts_per_layer = experts_per_layer, .balances = balances,
 		.vocab_offset = vocab_offset, .vocab_bytes = vocab_bytes, .vocab_rows = vocab_rows
 	};
@@ -340,7 +340,7 @@ static inline SparkStatus K3StreamedLayerOp(void *model, LmPass *p, uint32_t lay
 		if ( s->dispatch->indexed != 0u ) { s->mla.index_store.pages = s->dispatch->index_cache[layer / 4u]; s->mla.index_store.shard = s->dispatch->buffers_host->kv_shard; }
 	}
 	if ( SparkGpuEventRecord(p->marks[layer][0], stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	status = LmPassCheck(p, KStreamedAttentionC(K3_STREAMED_HEADS, &s->b, s->shards,
+	status = LmPassCheck(p, K3StreamedLayerAttentionC(K3_STREAMED_HEADS, &s->b, s->shards,
 		kind == LM_LAYER_RECURRENT ? &s->states[(uint64_t)kda_index * K3_STREAMED_SHARDS] : 0, K3_STREAMED_SHARDS, &s->kda,
 		kind != LM_LAYER_RECURRENT ? &s->mla : 0, &s->join, layer, s->partial, s->hidden_accumulator, rows, mps, stream), "attention", layer);
 	if ( status != SPARK_STATUS_OK || SparkGpuEventRecord(p->marks[layer][1], stream) != SPARK_GPU_SUCCESS )
@@ -349,7 +349,7 @@ static inline SparkStatus K3StreamedLayerOp(void *model, LmPass *p, uint32_t lay
 		status = LmPassCheck(p, K3StreamedDenseMlpC(&s->b, s->shards, K3_STREAMED_SHARDS, s->partial, s->hidden_accumulator, rows, mps, stream), "dense MLP", layer);
 	else
 	{
-		status = LmPassCheck(p, KMoeBeginC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, rows * K3_TOP_K, mps, stream), "router", layer);
+		status = LmPassCheck(p, K3StreamedMoeBeginC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, rows * K3_TOP_K, mps, stream), "router", layer);
 		for ( uint32_t step = 0u; step < K3_STREAMED_SHARDS && status == SPARK_STATUS_OK; step++ )
 		{
 			const uint64_t item = (*expert_item)++;
@@ -370,7 +370,7 @@ static inline SparkStatus K3StreamedLayerOp(void *model, LmPass *p, uint32_t lay
 				status = LmPassReleaseExpert(p, held, stream);
 		}
 		if ( status == SPARK_STATUS_OK )
-			status = LmPassCheck(p, KMoeEndC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, mps, stream), "expert combine", layer);
+			status = LmPassCheck(p, K3StreamedMoeEndC(&s->b, s->shards, K3_STREAMED_SHARDS, &s->join, s->latent_accumulator, rows, mps, stream), "expert combine", layer);
 	}
 	return (status == SPARK_STATUS_OK && SparkGpuEventRecord(p->marks[layer][2], stream) != SPARK_GPU_SUCCESS) ? SPARK_STATUS_IO_ERROR : status;
 }
@@ -414,7 +414,7 @@ static inline SparkStatus K3StreamedBeginOp(void *model, LmPass *p, const SparkS
 	return K3StreamedStates(s, req->state_target, 0u, stream);
 }
 
-static inline SparkStatus KPassBeginOp(void *model, LmPass *p, const LmPassStep *step, SparkGpuStream stream)
+static inline SparkStatus K3StreamedPassBeginOp(void *model, LmPass *p, const LmPassStep *step, SparkGpuStream stream)
 {
 	K3Streamed *s = (K3Streamed *)model;
 	uint32_t *small = p->host_staging;
@@ -445,11 +445,11 @@ static inline SparkStatus KPassBeginOp(void *model, LmPass *p, const LmPassStep 
 	return SPARK_STATUS_OK;
 }
 
-static inline uint64_t KHelpCapacityOp(const void *m) { return ((const K3Streamed *)m)->mla.help_capacity; }
-static inline void KHelpChangedOp(void *m, LmPass *p) { ((K3Streamed *)m)->mla.help = p->balance.help_active != 0u ? p->balance.help : 0; }
+static inline uint64_t K3StreamedHelpCapacityOp(const void *m) { return ((const K3Streamed *)m)->mla.help_capacity; }
+static inline void K3StreamedHelpChangedOp(void *m, LmPass *p) { ((K3Streamed *)m)->mla.help = p->balance.help_active != 0u ? p->balance.help : 0; }
 static inline uint16_t *K3StreamedHiddenOp(const void *m) { return ((const K3Streamed *)m)->b.hidden_bf16; }
 
-static inline void KPassReportOp(void *model, LmPass *p, uint32_t pass)
+static inline void K3StreamedPassReportOp(void *model, LmPass *p, uint32_t pass)
 {
 	float gpu[4] = { 0.0f, 0.0f, 0.0f, 0.0f }, part;
 	(void)model;
@@ -470,8 +470,8 @@ static inline SparkStatus K3StreamedEndOp(void *m, LmPass *p, const SparkStageRu
 }
 
 static const LmPassModelOps kK3StreamedOps = {
-	K3StreamedBeginOp, KPassBeginOp, KHelpCapacityOp, KHelpChangedOp,
-	K3StreamedHiddenOp, K3StreamedLayerOp, KPassReportOp, K3StreamedEndOp
+	K3StreamedBeginOp, K3StreamedPassBeginOp, K3StreamedHelpCapacityOp, K3StreamedHelpChangedOp,
+	K3StreamedHiddenOp, K3StreamedLayerOp, K3StreamedPassReportOp, K3StreamedEndOp
 };
 
 static inline SparkStatus K3StreamedRun(K3Streamed *s, const SparkStageRunnerStreamedPrefill *req, const SparkStageRunnerServices *services, SparkGpuStream stream)

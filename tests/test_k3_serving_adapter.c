@@ -71,7 +71,7 @@ static int32_t TestK3Deployment(const char *path)
 	if ( TestK3Check(SparkModelResidentDeploymentLoad(path, &deployment) == SPARK_STATUS_OK,
 		"residentd's loader parses the deployment") != 0 )
 		return(1);
-	failures += TestK3Check(SparkResidentDeploymentValidateAdapter(&deployment,
+	failures += TestK3Check(SparkModelResidentDeploymentValidateForAdapter(&deployment,
 		SparkStageServingDescriptor()) == SPARK_STATUS_OK,
 		"residentd accepts the K3 deployment for the prefix-reusing adapter");
 	failures += TestK3Check(deployment.eos_token_count == 1u &&
@@ -80,13 +80,13 @@ static int32_t TestK3Deployment(const char *path)
 	zero_pages = deployment;
 	zero_pages.runtime_limits.kv_logical_page_capacity = 0u;
 	zero_pages.runtime_limits.kv_physical_page_capacity = 0u;
-	failures += TestK3Check(SparkResidentDeploymentValidateAdapter(&zero_pages,
+	failures += TestK3Check(SparkModelResidentDeploymentValidateForAdapter(&zero_pages,
 		SparkStageServingDescriptor()) != SPARK_STATUS_OK,
 		"zero KV page capacities are refused");
 	short_pages = deployment;
 	short_pages.runtime_limits.kv_physical_page_capacity =
 		deployment.runtime_limits.max_active_sequence_count - 1u;
-	failures += TestK3Check(SparkResidentDeploymentValidateAdapter(&short_pages,
+	failures += TestK3Check(SparkModelResidentDeploymentValidateForAdapter(&short_pages,
 		SparkStageServingDescriptor()) != SPARK_STATUS_OK,
 		"fewer physical pages than active sequences are refused");
 	SparkModelResidentDeploymentDestroy(&deployment);

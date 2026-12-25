@@ -46,7 +46,7 @@ static inline SparkGpuError LmHcMixC(uint32_t streams_count, uint32_t mixes, uin
 	return SPARK_GPU_SUCCESS;
 }
 
-static inline int32_t LmSinkhornMixesC(const uint16_t *streams, const float *fn, const float *scale, const float *base,
+static inline int32_t LmHcSinkhornMixes4C(const uint16_t *streams, const float *fn, const float *scale, const float *base,
 	float *partials, float *pre, float *post, float *comb, uint32_t rows, uint32_t width,
 	float rms_epsilon, uint32_t iterations, float epsilon, SparkGpuStream stream)
 {
@@ -73,7 +73,7 @@ static inline SparkGpuError LmHcPostBf16_4C(uint32_t dep, uint32_t rows, uint32_
 		out_bf16, snapshot_bf16, post_f32, comb_f32, streams_bf16, rows, width);
 }
 
-static inline SparkGpuError LmSourceMajorC(uint32_t dep, uint32_t rows, SparkGpuStream stream,
+static inline SparkGpuError LmHcPostF32SourceMajor4C(uint32_t dep, uint32_t rows, SparkGpuStream stream,
 	const uint16_t *sublayer, const float *post, const float *comb, uint16_t *streams, uint32_t width)
 {
 	return NormSkl2_draft_ds41_hc_post_256((width + 255u) / 256u, rows, 1u, 0u, dep, stream,

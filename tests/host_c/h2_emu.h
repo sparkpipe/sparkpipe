@@ -1268,13 +1268,13 @@ static inline float H2SkinnyDotRow(
 	{
 		const float *sf = (const float *)sc_row;
 		for ( k = 0u; k < in_dim; ++k )
-			acc = fmaf(EMFloat(w_row[k]) * sf[k / 128u], LmBf16ToFloat(act_row[k]), acc);
+			acc = fmaf(SparkMathE4m3ToFloat(w_row[k]) * sf[k / 128u], LmBf16ToFloat(act_row[k]), acc);
 		return acc;
 	}
 	if ( codec == 2u )
 	{
 		for ( k = 0u; k < in_dim; ++k )
-			acc = fmaf(EMFloat(w_row[k]) * UeMFloat(sc_row[k / 32u]), LmBf16ToFloat(act_row[k]), acc);
+			acc = fmaf(SparkMathE4m3ToFloat(w_row[k]) * SparkMathUe8m0ToFloat(sc_row[k / 32u]), LmBf16ToFloat(act_row[k]), acc);
 		return acc;
 	}
 	if ( codec == 3u )
@@ -1282,7 +1282,7 @@ static inline float H2SkinnyDotRow(
 		uint32_t blk;
 		for ( blk = 0u; blk < in_dim / 32u; ++blk )
 		{
-			const float sc = UeMFloat(sc_row[blk]);
+			const float sc = SparkMathUe8m0ToFloat(sc_row[blk]);
 			float sub = 0.0f;
 			uint32_t j;
 			for ( j = 0u; j < 32u; ++j )
@@ -1290,7 +1290,7 @@ static inline float H2SkinnyDotRow(
 				const uint32_t col = blk * 32u + j;
 				const uint8_t byte = w_row[col >> 1u];
 				const uint32_t nib = (col & 1u) != 0u ? (uint32_t)(byte >> 4u) : (uint32_t)(byte & 15u);
-				sub = fmaf(MathEMFloat(nib), LmBf16ToFloat(act_row[col]), sub);
+				sub = fmaf(SparkMathE2m1ToFloat(nib), LmBf16ToFloat(act_row[col]), sub);
 			}
 			acc = fmaf(sc, sub, acc);
 		}
@@ -1300,7 +1300,7 @@ static inline float H2SkinnyDotRow(
 		uint32_t blk;
 		for ( blk = 0u; blk < in_dim / 16u; ++blk )
 		{
-			const float sc = MathUeMFloat(sc_row[blk]) * gscale;
+			const float sc = SparkMathUe4m3ToFloat(sc_row[blk]) * gscale;
 			float sub = 0.0f;
 			uint32_t j;
 			for ( j = 0u; j < 16u; ++j )
@@ -1308,7 +1308,7 @@ static inline float H2SkinnyDotRow(
 				const uint32_t col = blk * 16u + j;
 				const uint8_t byte = w_row[col >> 1u];
 				const uint32_t nib = (col & 1u) != 0u ? (uint32_t)(byte >> 4u) : (uint32_t)(byte & 15u);
-				sub = fmaf(MathEMFloat(nib), LmBf16ToFloat(act_row[col]), sub);
+				sub = fmaf(SparkMathE2m1ToFloat(nib), LmBf16ToFloat(act_row[col]), sub);
 			}
 			acc = fmaf(sc, sub, acc);
 		}

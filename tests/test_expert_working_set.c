@@ -75,7 +75,7 @@ static void TestCreateAndAdd(void)
 	CHECK(SparkExpertWorkingSetCreate(&set,LAYERS,EXPERTS,STRIDE,8u,0,&pager) == SPARK_STATUS_INVALID_ARGUMENT);
 	CHECK(SparkExpertWorkingSetCreate(&set,LAYERS,EXPERTS,STRIDE,LAYERS * EXPERTS + 1u,PagerAcquire,&pager) == SPARK_STATUS_INVALID_ARGUMENT);
 	CHECK(SparkExpertWorkingSetCreate(&set,LAYERS,EXPERTS,STRIDE,5u,PagerAcquire,&pager) == SPARK_STATUS_OK);
-	CHECK(set.stride == 2u && SparkExpertWorkingCoverBytes(&set) == LAYERS * 2u * sizeof(uint32_t));
+	CHECK(set.stride == 2u && SparkExpertWorkingSetCoverBytes(&set) == LAYERS * 2u * sizeof(uint32_t));
 	CHECK(SparkExpertWorkingSetAdd(&set,&bad,1u) == SPARK_STATUS_INVALID_ARGUMENT && pager.calls == 0u);
 	CHECK(SparkExpertWorkingSetAdd(&set,keys,4u) == SPARK_STATUS_OK);
 	CHECK(set.key_count == 3u && set.generation == 1u && pager.calls == 1u);
@@ -90,9 +90,9 @@ static void TestCreateAndAdd(void)
 	keys[2] = 2u * STRIDE + 7u;
 	CHECK(SparkExpertWorkingSetAdd(&set,keys,3u) == SPARK_STATUS_CAPACITY_EXCEEDED && set.grow_denied == 2u && set.key_count == 3u);
 	CheckCoverHeld(&set,&pager);
-	CHECK(SparkExpertWorkingCheckAnchors(&set,0u,LAYERS,&missing) == SPARK_STATUS_UNSUPPORTED && missing == 2u);
-	CHECK(SparkExpertWorkingCheckAnchors(&set,0u,2u,&missing) == SPARK_STATUS_OK && missing == UINT32_MAX);
-	CHECK(SparkExpertWorkingCheckAnchors(&set,4u,2u,&missing) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(SparkExpertWorkingSetCheckAnchors(&set,0u,LAYERS,&missing) == SPARK_STATUS_UNSUPPORTED && missing == 2u);
+	CHECK(SparkExpertWorkingSetCheckAnchors(&set,0u,2u,&missing) == SPARK_STATUS_OK && missing == UINT32_MAX);
+	CHECK(SparkExpertWorkingSetCheckAnchors(&set,4u,2u,&missing) == SPARK_STATUS_INVALID_ARGUMENT);
 	SparkExpertWorkingSetDestroy(&set);
 	printf("ok add is atomic: invalid, denied and over-cap growth leave the cover unchanged; bits are set only after acquire\n");
 }

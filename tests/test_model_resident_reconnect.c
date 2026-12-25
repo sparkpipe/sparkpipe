@@ -276,7 +276,7 @@ static int32_t TestModelResidentAcceptHello(
 	SparkModelResidentIpcHello hello;
 	int32_t peer = accept(listener,0,0);
 	if ( peer < 0 || read(peer,&hello,sizeof(hello)) != (ssize_t)sizeof(hello) ||
-		IpcInitializeHelloAck(ack,hello.header.message_id,SPARK_STATUS_OK,hello.rank_index,hello.stage_index,7u,
+		SparkModelResidentIpcInitializeHelloAck(ack,hello.header.message_id,SPARK_STATUS_OK,hello.rank_index,hello.stage_index,7u,
 			hello.session_epoch,descriptor,limits,4096u) != SPARK_STATUS_OK ||
 		write(peer,ack,sizeof(*ack)) != (ssize_t)sizeof(*ack) )
 		_exit(2);
@@ -350,7 +350,7 @@ static void TestModelResidentMalformedStreamDrops(
 			nanosleep(&wait,0);
 	}
 	assert(status == SPARK_STATUS_SCHEMA_ERROR);
-	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 0u);
 	SparkModelResidentClientDestroy(client);
 	assert(kill(server,SIGKILL) == 0 || errno == ESRCH);
@@ -391,13 +391,13 @@ static void TestModelResidentBufferedMessageStaysRunnable(
 		snapshot.abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
 		snapshot.descriptor_bytes = SPARK_MODEL_SERVING_ADAPTER_SNAPSHOT_BYTES;
 		if ( read(peer,&request,sizeof(request)) != (ssize_t)sizeof(request) ||
-			IpcInitializeStatusReport(&reply,&request,SPARK_STATUS_OK,ack.client_generation,ack.rank_index,ack.stage_index,(uint32_t)getpid(),&snapshot) != SPARK_STATUS_OK ||
+			SparkModelResidentIpcInitializeStatusReport(&reply,&request,SPARK_STATUS_OK,ack.client_generation,ack.rank_index,ack.stage_index,(uint32_t)getpid(),&snapshot) != SPARK_STATUS_OK ||
 			write(peer,&reply,10u) != 10 )
 			_exit(3);
 		nanosleep(&gap,0);
 		if ( write(peer,(const uint8_t *)&reply + 10u,sizeof(reply) - 10u) != (ssize_t)(sizeof(reply) - 10u) ||
 			read(peer,&request,sizeof(request)) != (ssize_t)sizeof(request) ||
-			IpcInitializeStatusReport(&reply,&request,SPARK_STATUS_OK,ack.client_generation,ack.rank_index,ack.stage_index,(uint32_t)getpid(),&snapshot) != SPARK_STATUS_OK )
+			SparkModelResidentIpcInitializeStatusReport(&reply,&request,SPARK_STATUS_OK,ack.client_generation,ack.rank_index,ack.stage_index,(uint32_t)getpid(),&snapshot) != SPARK_STATUS_OK )
 			_exit(4);
 		bad = reply.header;
 		bad.message_bytes = bad_message_bytes;
@@ -410,31 +410,31 @@ static void TestModelResidentBufferedMessageStaysRunnable(
 	}
 	close(listener);
 	client = TestModelResidentConnectTo(path,descriptor,limits,&state);
-	assert(ClientClientRequestStatus(client) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientRequestStatus(client) == SPARK_STATUS_OK);
 	memset(&report,0,sizeof(report));
 	for (attempt=0u; attempt<400u && report.generation == 0u; attempt++)
 	{
 		struct timespec wait = {0,5000000};
 		assert(SparkModelResidentClientProgress(client,8u) == SPARK_STATUS_OK);
-		assert(SparkModelClientGetStatus(client,&report) == SPARK_STATUS_OK);
+		assert(SparkModelResidentClientGetStatus(client,&report) == SPARK_STATUS_OK);
 		if ( report.generation == 0u )
 			nanosleep(&wait,0);
 	}
 	assert(report.generation == 1u && report.residentd_pid == (uint32_t)server);
-	assert(ClientNextProgressNs(client) == 0u && ClientClientNeedsProgress(client) == 0u);
-	assert(ClientClientRequestStatus(client) == SPARK_STATUS_OK);
-	assert(ClientClientPollDescriptor(client,&poll_descriptor) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientNextProgressNs(client) == 0u && SparkModelResidentClientNeedsProgress(client) == 0u);
+	assert(SparkModelResidentClientRequestStatus(client) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientGetPollDescriptor(client,&poll_descriptor) == SPARK_STATUS_OK);
 	readable.fd = poll_descriptor.fd;
 	readable.events = POLLIN;
 	readable.revents = 0;
 	assert(poll(&readable,1u,2000) == 1);
 	assert(SparkModelResidentClientProgress(client,1u) == SPARK_STATUS_OK);
-	assert(SparkModelClientGetStatus(client,&report) == SPARK_STATUS_OK && report.generation == 2u);
+	assert(SparkModelResidentClientGetStatus(client,&report) == SPARK_STATUS_OK && report.generation == 2u);
 	readable.revents = 0;
 	assert(poll(&readable,1u,0) == 0);
-	assert(ClientNextProgressNs(client) == 1u && ClientClientNeedsProgress(client) == 1u);
+	assert(SparkModelResidentClientNextProgressNs(client) == 1u && SparkModelResidentClientNeedsProgress(client) == 1u);
 	assert(SparkModelResidentClientProgress(client,8u) == SPARK_STATUS_SCHEMA_ERROR);
-	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK && view.connected == 0u);
+	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK && view.connected == 0u);
 	SparkModelResidentClientDestroy(client);
 	assert(kill(server,SIGKILL) == 0 || errno == ESRCH);
 	assert(waitpid(server,&child_status,0) == server);
@@ -491,11 +491,11 @@ int main(void)
 	TestModelResidentWriteDeployment(deployment_path,endpoints);
 	SparkModelResidentDeploymentReset(&deployment);
 	assert(SparkModelResidentDeploymentLoad(deployment_path,&deployment) == SPARK_STATUS_OK);
-	node = SparkResidentDeploymentFindRank(&deployment,0u);
+	node = SparkModelResidentDeploymentFindRank(&deployment,0u);
 	assert(node != 0);
 	child = TestModelResidentStart(deployment_path,0u);
 	TestModelResidentWaitForSocket(socket_path);
-	assert(SparkModelFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
+	assert(SparkModelServingAdapterLoadInterfaceFromSharedObject(TEST_MODEL_SERVING_ADAPTER_PATH,SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,&adapter) == SPARK_STATUS_OK);
 	TestModelResidentMalformedStreamDrops(adapter.adapter_interface.descriptor,&deployment.runtime_limits);
 	TestModelResidentBufferedMessageStaysRunnable(adapter.adapter_interface.descriptor,&deployment.runtime_limits,1u);
 	TestModelResidentBufferedMessageStaysRunnable(adapter.adapter_interface.descriptor,&deployment.runtime_limits,0u);
@@ -523,9 +523,9 @@ int main(void)
 	assert(SparkModelResidentClientCommit(client,501u) == SPARK_STATUS_OK);
 	TestModelResidentWaitForCompletion(client,&state,1u);
 	assert(state.completion.submission_id == 501u);
-	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
 	uint64_t previous_generation = view.client_generation;
-	ClientClientFailStop(client);
+	SparkModelResidentClientFailStop(client);
 	status = SPARK_STATUS_IO_ERROR;
 	for (attempt=0u; attempt<TEST_MODEL_RESIDENT_RECONNECT_ATTEMPTS; attempt++)
 	{
@@ -536,7 +536,7 @@ int main(void)
 	}
 	assert(status == SPARK_STATUS_OK);
 	assert(kill(child,0) == 0);
-	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected != 0u && view.client_generation != previous_generation);
 	TestModelResidentBuildDecode(&submission,lanes,tokens,row_lanes,positions,sequences,502u);
 	assert(SparkModelResidentClientPrepare(client,&submission) == SPARK_STATUS_OK);
@@ -556,7 +556,7 @@ int main(void)
 		status_count++;
 	}
 	assert(status != SPARK_STATUS_OK);
-	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 0u);
 	unlink(socket_path);
 	{
@@ -580,7 +580,7 @@ int main(void)
 		nanosleep(&delay,0);
 	}
 	assert(status == SPARK_STATUS_OK);
-	assert(SparkModelClientGetView(client,&view) == SPARK_STATUS_OK);
+	assert(SparkModelResidentClientGetView(client,&view) == SPARK_STATUS_OK);
 	assert(view.connected == 1u);
 	TestModelResidentBuildDecode(&submission,lanes,tokens,row_lanes,positions,sequences,503u);
 	assert(SparkModelResidentClientPrepare(client,&submission) == SPARK_STATUS_OK);

@@ -258,7 +258,7 @@ static void EngineFill(TestEngine *engine,uint8_t seed)
 
 static uint64_t CommittedChunks(void)
 {
-	return(WeightdKvCommittedBytes(TestKvServer) / TEST_CHUNK_BYTES);
+	return(SparkWeightdServerKvCommittedBytes(TestKvServer) / TEST_CHUNK_BYTES);
 }
 
 static void TestPoolAtMinimumParksEveryPage(void)
@@ -282,8 +282,8 @@ static void TestHeldPoolGrowsOnlyAfterRelease(void)
 	TestPoolView a;
 	uint32_t round;
 	assert(SparkStageKvBindingInitialize(&ENGINE_A.binding,&ENGINE_A.configuration) == SPARK_STATUS_OK);
-	assert(KvHoldPoolGrowth(&ENGINE_A.binding,2u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(KvHoldPoolGrowth(&ENGINE_A.binding,1u) == SPARK_STATUS_OK);
+	assert(SparkStageKvBindingHoldPoolGrowth(&ENGINE_A.binding,2u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkStageKvBindingHoldPoolGrowth(&ENGINE_A.binding,1u) == SPARK_STATUS_OK);
 	for (round=0u; round<2u * TEST_LOGICAL; round++)
 	{
 		EnginePublish(&ENGINE_A,(uint8_t)(0x20u + round));
@@ -292,7 +292,7 @@ static void TestHeldPoolGrowsOnlyAfterRelease(void)
 	a = EngineView(&ENGINE_A);
 	assert(a.chunks == TEST_MINIMUM_CHUNKS && a.grows == 0u && a.pages < TEST_PHYSICAL && CommittedChunks() == TEST_MINIMUM_CHUNKS);
 	assert(ENGINE_A.binding.arena.park_backing_full_count == 0u && ENGINE_A.binding.arena.park_failure_count == 0u);
-	assert(KvHoldPoolGrowth(&ENGINE_A.binding,0u) == SPARK_STATUS_OK);
+	assert(SparkStageKvBindingHoldPoolGrowth(&ENGINE_A.binding,0u) == SPARK_STATUS_OK);
 	for (round=0u; round<TEST_WAIT_MS / 10u && a.chunks == TEST_MINIMUM_CHUNKS; round++)
 	{
 		EnginePublish(&ENGINE_A,(uint8_t)(0x80u + round));
@@ -393,10 +393,10 @@ static void TestVacatedPagesStillServe(void)
 
 static void TestWholePoolWithoutPageFallback(void)
 {
-	assert(KvPoolMinimumChunks(3u,8u,0u) == 3u);
-	assert(KvPoolMinimumChunks(3u,8u,SPARK_DEVICE_PROPERTY_UNIFIED_MEMORY | SPARK_DEVICE_PROPERTY_SHARED_ADDRESS) == 3u);
-	assert(KvPoolMinimumChunks(3u,8u,SPARK_DEVICE_PROPERTY_NO_PAGE_FALLBACK) == 8u);
-	assert(KvPoolMinimumChunks(8u,8u,SPARK_DEVICE_PROPERTY_NO_PAGE_FALLBACK) == 8u);
+	assert(SparkStageKvPoolMinimumChunks(3u,8u,0u) == 3u);
+	assert(SparkStageKvPoolMinimumChunks(3u,8u,SPARK_DEVICE_PROPERTY_UNIFIED_MEMORY | SPARK_DEVICE_PROPERTY_SHARED_ADDRESS) == 3u);
+	assert(SparkStageKvPoolMinimumChunks(3u,8u,SPARK_DEVICE_PROPERTY_NO_PAGE_FALLBACK) == 8u);
+	assert(SparkStageKvPoolMinimumChunks(8u,8u,SPARK_DEVICE_PROPERTY_NO_PAGE_FALLBACK) == 8u);
 	assert((SparkDeviceGetProperties()->properties & SPARK_DEVICE_PROPERTY_NO_PAGE_FALLBACK) == 0u);
 	printf("whole pool: a backend without a smaller-page fallback attaches every chunk of the pool as its minimum, so serving never maps another; other backends keep the slot-derived minimum\n");
 }

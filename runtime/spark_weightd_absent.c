@@ -91,7 +91,7 @@ SparkStatus SparkWeightdKvSharedAttach(
     SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 }
 
-SparkStatus SparkWeightdSharedMapChunks(
+SparkStatus SparkWeightdKvSharedMapChunks(
     SparkWeightdKvSharedMapping *mapping,
     void *device_base,
     const uint64_t *chunk_offsets,

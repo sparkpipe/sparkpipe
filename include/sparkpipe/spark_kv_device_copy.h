@@ -63,10 +63,10 @@ typedef struct SparkKvDeviceCopier {
 
 SparkStatus SparkKvDeviceCopierInitialize(SparkKvDeviceCopier *copier,
     const SparkKvDeviceCopyConfiguration *configuration);
-SparkStatus SparkKvCopierCopyPage(void *context, uint32_t source_logical_page, uint32_t destination_logical_page);
+SparkStatus SparkKvDeviceCopierCopyPage(void *context, uint32_t source_logical_page, uint32_t destination_logical_page);
 SparkStatus SparkKvDeviceCopierRetire(void *context, uint32_t require_all);
-uint32_t SparkKvCopierDestinationPins(void *context, uint32_t logical_page);
-SparkStatus SparkKvCopierDeferFree(void *context, uint32_t logical_page);
+uint32_t SparkKvDeviceCopierDestinationPins(void *context, uint32_t logical_page);
+SparkStatus SparkKvDeviceCopierDeferFree(void *context, uint32_t logical_page);
 SparkStatus SparkKvDeviceCopierFence(SparkKvDeviceCopier *copier, SparkDeviceQueue *queue);
 SparkStatus SparkKvDeviceCopierDrain(SparkKvDeviceCopier *copier);
 void SparkKvDeviceCopierDestroy(SparkKvDeviceCopier *copier);

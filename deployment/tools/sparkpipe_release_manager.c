@@ -167,7 +167,7 @@ static SparkStatus SparkReleaseManagerParseUrl(
     return SPARK_STATUS_OK;
 }
 
-static uint32_t url_path_is_manifest(const char *path)
+static uint32_t SparkReleaseManagerUrlPathIsManifest(const char *path)
 {
     const char *manifest_name;
     size_t path_length;
@@ -191,7 +191,7 @@ static uint32_t url_path_is_manifest(const char *path)
     return path_length == manifest_bytes || path[path_length - manifest_bytes - 1u] == '/' ? 1u : 0u;
 }
 
-static SparkStatus manager_build_url_path(
+static SparkStatus SparkReleaseManagerBuildUrlPath(
     const SparkReleaseManagerUrl *base_url,
     const char *relative_path,
     char *path,
@@ -204,7 +204,7 @@ static SparkStatus manager_build_url_path(
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
     base_path = base_url->path[0] == '\0' ? "/" : base_url->path;
-    if (url_path_is_manifest(base_path) != 0u)
+    if (SparkReleaseManagerUrlPathIsManifest(base_path) != 0u)
     {
         const char *slash;
 
@@ -319,7 +319,7 @@ static uint32_t SparkReleaseManagerAsciiLower(char c)
     return (c >= 'A' && c <= 'Z') ? (uint32_t)(c - 'A' + 'a') : (uint32_t)(unsigned char)c;
 }
 
-static SparkStatus manager_parse_content_length(
+static SparkStatus SparkReleaseManagerParseContentLength(
     const char *header,
     uint32_t *has_length_out,
     uint64_t *length_out)
@@ -362,7 +362,7 @@ static SparkStatus manager_parse_content_length(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus http_response_to_file(
+static SparkStatus SparkReleaseManagerReadHttpResponseToFile(
     int socket_fd,
     const char *output_path)
 {
@@ -443,7 +443,7 @@ static SparkStatus http_response_to_file(
                         unlink(output_path);
                         return SPARK_STATUS_NOT_FOUND;
                     }
-                    if (manager_parse_content_length(header,&has_content_length,&content_length) != SPARK_STATUS_OK)
+                    if (SparkReleaseManagerParseContentLength(header,&has_content_length,&content_length) != SPARK_STATUS_OK)
                     {
                         fclose(output);
                         unlink(output_path);
@@ -479,7 +479,7 @@ static SparkStatus http_response_to_file(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus http_get_to_file(
+static SparkStatus SparkReleaseManagerHttpGetToFile(
     const SparkReleaseManagerUrl *base_url,
     const char *relative_path,
     const char *output_path)
@@ -489,7 +489,7 @@ static SparkStatus http_get_to_file(
     int socket_fd;
     SparkStatus status;
 
-    status = manager_build_url_path(base_url,relative_path,path,sizeof(path));
+    status = SparkReleaseManagerBuildUrlPath(base_url,relative_path,path,sizeof(path));
     if (status != SPARK_STATUS_OK)
     {
         return status;
@@ -507,13 +507,13 @@ static SparkStatus http_get_to_file(
     status = SparkReleaseManagerWriteAll(socket_fd,request,strlen(request));
     if (status == SPARK_STATUS_OK)
     {
-        status = http_response_to_file(socket_fd,output_path);
+        status = SparkReleaseManagerReadHttpResponseToFile(socket_fd,output_path);
     }
     close(socket_fd);
     return status;
 }
 
-static SparkStatus download_release_to_staging(
+static SparkStatus SparkReleaseManagerDownloadReleaseToStaging(
     const char *release_url,
     const SparkReleaseManifest *manifest,
     const char *staging_directory)
@@ -564,7 +564,7 @@ static SparkStatus download_release_to_staging(
                 }
             }
         }
-        status = http_get_to_file(&base_url,manifest->files[file_index].path,destination_path);
+        status = SparkReleaseManagerHttpGetToFile(&base_url,manifest->files[file_index].path,destination_path);
         if (status != SPARK_STATUS_OK)
         {
             return status;
@@ -573,7 +573,7 @@ static SparkStatus download_release_to_staging(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus load_manifest_from_source(
+static SparkStatus SparkReleaseManagerLoadManifestFromSource(
     const SparkReleaseManagerAgentConfig *configuration,
     const char *manifest_path,
     SparkReleaseManifest *manifest)
@@ -594,7 +594,7 @@ static SparkStatus load_manifest_from_source(
         {
             return status;
         }
-        status = http_get_to_file(&base_url,"sparkpipe.json",manifest_path);
+        status = SparkReleaseManagerHttpGetToFile(&base_url,"sparkpipe.json",manifest_path);
         if (status != SPARK_STATUS_OK)
         {
             return status;
@@ -608,7 +608,7 @@ static SparkStatus load_manifest_from_source(
     return SparkReleaseManifestLoadFile(manifest_path,manifest);
 }
 
-static SparkStatus manager_prepare_source_directory(
+static SparkStatus SparkReleaseManagerPrepareSourceDirectory(
     const SparkReleaseManagerAgentConfig *configuration,
     const SparkReleaseManifest *manifest,
     const char **source_directory_out)
@@ -617,7 +617,7 @@ static SparkStatus manager_prepare_source_directory(
 
     if (configuration->release_url != 0)
     {
-        status = download_release_to_staging(configuration->release_url,manifest,configuration->staging_directory);
+        status = SparkReleaseManagerDownloadReleaseToStaging(configuration->release_url,manifest,configuration->staging_directory);
         if (status != SPARK_STATUS_OK)
         {
             return status;
@@ -629,7 +629,7 @@ static SparkStatus manager_prepare_source_directory(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus manager_read_pid_file(const char *pid_file,pid_t *pid_out)
+static SparkStatus SparkReleaseManagerReadPidFile(const char *pid_file,pid_t *pid_out)
 {
     char *text;
     size_t text_bytes;
@@ -670,7 +670,7 @@ static SparkStatus manager_read_pid_file(const char *pid_file,pid_t *pid_out)
     return SPARK_STATUS_OK;
 }
 
-static uint32_t manager_process_is_alive(pid_t pid)
+static uint32_t SparkReleaseManagerProcessIsAlive(pid_t pid)
 {
     if (pid <= 0)
     {
@@ -696,11 +696,11 @@ static SparkStatus SparkReleaseManagerStopRole(const SparkReleaseResolvedRole *r
     {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    if (manager_read_pid_file(resolved_role->pid_file,&pid) != SPARK_STATUS_OK)
+    if (SparkReleaseManagerReadPidFile(resolved_role->pid_file,&pid) != SPARK_STATUS_OK)
     {
         return SPARK_STATUS_OK;
     }
-    if (manager_process_is_alive(pid) == 0u)
+    if (SparkReleaseManagerProcessIsAlive(pid) == 0u)
     {
         unlink(resolved_role->pid_file);
         return SPARK_STATUS_OK;
@@ -709,7 +709,7 @@ static SparkStatus SparkReleaseManagerStopRole(const SparkReleaseResolvedRole *r
     deadline = SparkReleaseManagerMonotonicMilliseconds() + stop_grace_ms;
     while (SparkReleaseManagerMonotonicMilliseconds() < deadline)
     {
-        if (manager_process_is_alive(pid) == 0u)
+        if (SparkReleaseManagerProcessIsAlive(pid) == 0u)
         {
             unlink(resolved_role->pid_file);
             return SPARK_STATUS_OK;
@@ -724,7 +724,7 @@ static SparkStatus SparkReleaseManagerStopRole(const SparkReleaseResolvedRole *r
     return SPARK_STATUS_OK;
 }
 
-static uint32_t is_sha_256_hex(const char *text)
+static uint32_t SparkReleaseManagerIsSha256Hex(const char *text)
 {
     uint32_t index;
 
@@ -743,7 +743,7 @@ static uint32_t is_sha_256_hex(const char *text)
     return text[SPARK_SHA256_HEX_BYTES - 1u] == '\0' ? 1u : 0u;
 }
 
-static uint32_t role_manifest_state_path(
+static uint32_t SparkReleaseManagerBuildRoleManifestStatePath(
     const SparkReleaseManagerAgentConfig *configuration,
     const SparkReleaseRole *role,
     char *path,
@@ -758,7 +758,7 @@ static uint32_t role_manifest_state_path(
         configuration->state_directory,role->name) < (int)path_bytes ? 1u : 0u;
 }
 
-static void load_role_manifest_state(
+static void SparkReleaseManagerLoadRoleManifestState(
     SparkReleaseManagerAgentConfig *configuration,
     const SparkReleaseRole *role)
 {
@@ -766,7 +766,7 @@ static void load_role_manifest_state(
     char *data;
     size_t data_bytes;
 
-    if (role_manifest_state_path(
+    if (SparkReleaseManagerBuildRoleManifestStatePath(
             configuration,role,path,sizeof(path)) == 0u ||
         SparkReadEntireFile(path,&data,&data_bytes) != SPARK_STATUS_OK)
     {
@@ -777,7 +777,7 @@ static void load_role_manifest_state(
     {
         data[SPARK_SHA256_HEX_BYTES - 1u] = '\0';
     }
-    if (is_sha_256_hex(data) != 0u)
+    if (SparkReleaseManagerIsSha256Hex(data) != 0u)
     {
         SparkCopyString(configuration->active_manifest_sha256,
             sizeof(configuration->active_manifest_sha256),data);
@@ -786,7 +786,7 @@ static void load_role_manifest_state(
     free(data);
 }
 
-static SparkStatus manager_remember_role_manifest(
+static SparkStatus SparkReleaseManagerRememberRoleManifest(
     SparkReleaseManagerAgentConfig *configuration,
     const SparkReleaseRole *role,
     const char *manifest_sha256)
@@ -798,7 +798,7 @@ static SparkStatus manager_remember_role_manifest(
     SparkCopyString(configuration->active_manifest_sha256,
         sizeof(configuration->active_manifest_sha256),manifest_sha256);
     configuration->have_active_manifest = 1u;
-    if (role_manifest_state_path(
+    if (SparkReleaseManagerBuildRoleManifestStatePath(
             configuration,role,path,sizeof(path)) == 0u)
     {
         return SPARK_STATUS_OK;
@@ -812,7 +812,7 @@ static SparkStatus manager_remember_role_manifest(
     return SparkWriteEntireFileAtomically(path,state_text,strlen(state_text));
 }
 
-static int manager_move_above_stdio(int fd)
+static int SparkReleaseManagerMoveAboveStdio(int fd)
 {
     if (fd >= 0 && fd <= STDERR_FILENO)
     {
@@ -823,7 +823,7 @@ static int manager_move_above_stdio(int fd)
     return fd;
 }
 
-static SparkStatus manager_open_role_descriptors(
+static SparkStatus SparkReleaseManagerOpenRoleDescriptors(
     const SparkReleaseResolvedRole *resolved_role,
     int *null_fd_out,
     int *log_fd_out)
@@ -844,12 +844,12 @@ static SparkStatus manager_open_role_descriptors(
     {
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
-    *null_fd_out = manager_move_above_stdio(open("/dev/null",O_RDONLY));
+    *null_fd_out = SparkReleaseManagerMoveAboveStdio(open("/dev/null",O_RDONLY));
     if (*null_fd_out < 0)
     {
         return SPARK_STATUS_IO_ERROR;
     }
-    *log_fd_out = manager_move_above_stdio(open(log_path,O_WRONLY | O_CREAT | O_APPEND,0644));
+    *log_fd_out = SparkReleaseManagerMoveAboveStdio(open(log_path,O_WRONLY | O_CREAT | O_APPEND,0644));
     if (*log_fd_out < 0)
     {
         close(*null_fd_out);
@@ -880,7 +880,7 @@ static SparkStatus SparkReleaseManagerStartRole(const SparkReleaseResolvedRole *
     }
     null_fd = -1;
     log_fd = -1;
-    status = manager_open_role_descriptors(
+    status = SparkReleaseManagerOpenRoleDescriptors(
         resolved_role,
         &null_fd,
         &log_fd);
@@ -953,7 +953,7 @@ static SparkStatus SparkReleaseManagerStartRole(const SparkReleaseResolvedRole *
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *configuration)
+static SparkStatus SparkReleaseManagerRunAgentOnce(SparkReleaseManagerAgentConfig *configuration)
 {
     SparkReleaseManifest manifest;
     SparkReleaseNodeIdentity identity;
@@ -986,7 +986,7 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
             return SPARK_STATUS_CAPACITY_EXCEEDED;
         }
     }
-    status = load_manifest_from_source(configuration,manifest_path,&manifest);
+    status = SparkReleaseManagerLoadManifestFromSource(configuration,manifest_path,&manifest);
     if (status != SPARK_STATUS_OK)
     {
         return status;
@@ -1011,13 +1011,13 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
     {
         return status;
     }
-    load_role_manifest_state(configuration,role);
+    SparkReleaseManagerLoadRoleManifestState(configuration,role);
     role_alive = 0u;
     {
         pid_t existing_pid;
 
-        if (manager_read_pid_file(resolved_role.pid_file,&existing_pid) == SPARK_STATUS_OK &&
-            manager_process_is_alive(existing_pid) != 0u)
+        if (SparkReleaseManagerReadPidFile(resolved_role.pid_file,&existing_pid) == SPARK_STATUS_OK &&
+            SparkReleaseManagerProcessIsAlive(existing_pid) != 0u)
         {
             role_alive = 1u;
         }
@@ -1028,7 +1028,7 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
     {
         return SPARK_STATUS_OK;
     }
-    status = manager_prepare_source_directory(configuration,&manifest,&source_directory);
+    status = SparkReleaseManagerPrepareSourceDirectory(configuration,&manifest,&source_directory);
     if (status != SPARK_STATUS_OK)
     {
         return status;
@@ -1060,7 +1060,7 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
         (role->flags & (SPARK_RELEASE_ROLE_FLAG_RESTART_ON_UPDATE |
                         SPARK_RELEASE_ROLE_FLAG_REQUIRE_EXACT_GENERATION)) == 0u)
     {
-        status = manager_remember_role_manifest(
+        status = SparkReleaseManagerRememberRoleManifest(
             configuration,role,manifest_sha256);
         if (status != SPARK_STATUS_OK)
         {
@@ -1074,7 +1074,7 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
     {
         (void)SparkReleaseManagerStopRole(&resolved_role,manifest.stop_grace_ms);
     }
-    status = SparkReleaseResolvedCommandLine(&resolved_role,command_line,sizeof(command_line));
+    status = SparkReleaseFormatResolvedCommandLine(&resolved_role,command_line,sizeof(command_line));
     if (status == SPARK_STATUS_OK)
     {
         printf("sparkpipe_release_manager starting role=%s generation=%llu command=%s\n",
@@ -1083,7 +1083,7 @@ static SparkStatus manager_run_agent_once(SparkReleaseManagerAgentConfig *config
     status = SparkReleaseManagerStartRole(&resolved_role);
     if (status == SPARK_STATUS_OK)
     {
-        status = manager_remember_role_manifest(
+        status = SparkReleaseManagerRememberRoleManifest(
             configuration,role,manifest_sha256);
     }
     if (status == SPARK_STATUS_OK)
@@ -1183,7 +1183,7 @@ static int SparkReleaseManagerRunAgent(int argc,char **argv)
     }
     do
     {
-        status = manager_run_agent_once(&configuration);
+        status = SparkReleaseManagerRunAgentOnce(&configuration);
         if (status != SPARK_STATUS_OK)
         {
             fprintf(stderr,"sparkpipe_release_manager agent status=%d\n",(int)status);

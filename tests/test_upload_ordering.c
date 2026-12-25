@@ -36,7 +36,7 @@ int main(void)
 	spark_stub_cuda_discrete_ordering(1u);
 	if ( SparkGpuMalloc(&device, sizeof(pageable)) != SPARK_GPU_SUCCESS || SparkGpuMalloc(&other, sizeof(pageable)) != SPARK_GPU_SUCCESS ||
 		SparkGpuHostAlloc((void **)&pinned, sizeof(pageable), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS ||
-		GpuStreamCreateFlags(&stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS )
+		SparkGpuStreamCreateWithFlags(&stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS )
 	{
 		printf("FAIL setup\n");
 		return 1;

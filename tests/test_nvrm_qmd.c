@@ -387,11 +387,11 @@ static void TestBank0(const SparkNvrmCubinKernel *kernel)
 		"a launch without clusters fills the cluster words as clusters of one block: sizes 1, reciprocals 1.0, the grid in clusters and one rank");
 	CHECK(words[0] == 0u && words[187] == 0u && words[192] == 0u && words[209] == 0u && words[212] == 0u && words[215] == 0u && words[219] == 0u,
 		"the other driver words are zero");
-	CHECK(NvrmBankWordClaimed(216u) && NvrmBankWordClaimed(222u) && NvrmBankWordClaimed(188u) && NvrmBankWordClaimed(223u) &&
-		NvrmBankWordClaimed(210u) && NvrmBankWordClaimed(211u) && !NvrmBankWordClaimed(209u) && !NvrmBankWordClaimed(212u) &&
-		NvrmBankWordClaimed(168u) && NvrmBankWordClaimed(170u) && NvrmBankWordClaimed(172u) && NvrmBankWordClaimed(174u) &&
-		NvrmBankWordClaimed(176u) && NvrmBankWordClaimed(179u) && !NvrmBankWordClaimed(171u) && !NvrmBankWordClaimed(175u) &&
-		!NvrmBankWordClaimed(167u) && !NvrmBankWordClaimed(180u) && !NvrmBankWordClaimed(219u) && !NvrmBankWordClaimed(0u),
+	CHECK(SparkNvrmBank0WordClaimed(216u) && SparkNvrmBank0WordClaimed(222u) && SparkNvrmBank0WordClaimed(188u) && SparkNvrmBank0WordClaimed(223u) &&
+		SparkNvrmBank0WordClaimed(210u) && SparkNvrmBank0WordClaimed(211u) && !SparkNvrmBank0WordClaimed(209u) && !SparkNvrmBank0WordClaimed(212u) &&
+		SparkNvrmBank0WordClaimed(168u) && SparkNvrmBank0WordClaimed(170u) && SparkNvrmBank0WordClaimed(172u) && SparkNvrmBank0WordClaimed(174u) &&
+		SparkNvrmBank0WordClaimed(176u) && SparkNvrmBank0WordClaimed(179u) && !SparkNvrmBank0WordClaimed(171u) && !SparkNvrmBank0WordClaimed(175u) &&
+		!SparkNvrmBank0WordClaimed(167u) && !SparkNvrmBank0WordClaimed(180u) && !SparkNvrmBank0WordClaimed(219u) && !SparkNvrmBank0WordClaimed(0u),
 		"exactly the cluster, window, parameter address, last and launch-shape words are claimed");
 	{
 		const uint32_t cluster_grid[3] = {8u, 6u, 3u},cluster[3] = {2u, 3u, 1u},uneven[3] = {3u, 3u, 1u};

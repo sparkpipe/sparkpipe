@@ -75,7 +75,7 @@ static inline SparkStatus SparkServingCacheBuildRequest(const SparkServingCacheA
   if (status != SPARK_STATUS_OK) {
     return status;
   }
-  status = SparkModelDriverCacheLanes(
+  status = SparkModelServingAdapterBuildDriverCacheLanes(
     submission, cache->lanes, cache->lane_capacity, &count);
   if (status != SPARK_STATUS_OK) {
     return status;

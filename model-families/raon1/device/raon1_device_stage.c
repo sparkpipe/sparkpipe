@@ -72,8 +72,8 @@ static uint32_t Raon1RecurrentPools(const void *raw, SparkDeviceStageRecurrentPl
 {
 	const Raon1State *s = (const Raon1State *)raw;
 	if ( s->rda_layers == 0u ) return 0u;
-	pools[0] = (SparkDeviceStageRecurrentPlan){ s->rda_layers, DeviceDeltaStateBytes(&s->rda_shape) };
-	pools[1] = (SparkDeviceStageRecurrentPlan){ s->rda_layers, DeviceDeltaWindowBytes(&s->rda_shape) };
+	pools[0] = (SparkDeviceStageRecurrentPlan){ s->rda_layers, SparkDeviceChannelDeltaStateBytes(&s->rda_shape) };
+	pools[1] = (SparkDeviceStageRecurrentPlan){ s->rda_layers, SparkDeviceChannelDeltaWindowBytes(&s->rda_shape) };
 	return 2u;
 }
 
@@ -85,7 +85,7 @@ static SparkStatus Raon1Configure(void *raw, const SparkStageRunnerModelOpen *re
 	(void)request;
 	const SparkDeviceStageConfigValue cfg[] = { { "hidden", v->hidden }, { "layers", v->layers }, { "vocab", R1_VOCAB } };
 	SparkStatus st = SparkDeviceStageExpectConfig(s, cfg, 3u);
-	if ( st == SPARK_STATUS_OK && NamedNamedConfigU(&s->pack, "rda_mask", &state->rda_mask) == SPARK_STATUS_OK )
+	if ( st == SPARK_STATUS_OK && SparkNamedPackConfigU32(&s->pack, "rda_mask", &state->rda_mask) == SPARK_STATUS_OK )
 	{
 		uint32_t rc = 0u;
 		for ( uint32_t i = 0u; i < v->layers; i++ ) if ( ((state->rda_mask >> i) & 1u) != 0u ) rc++;
@@ -114,9 +114,9 @@ static uint32_t Raon1ScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	};
 	uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
 	if ( state->rda_layers > 0u )
-		count = DeviceChannelDeltaScratch(s, &state->rda_shape, state->rda_layers, 128u, &state->rda_scratch, slices, count);
+		count = SparkDeviceStageAppendChannelDeltaScratch(s, &state->rda_shape, state->rda_layers, 128u, &state->rda_scratch, slices, count);
 	if ( v->experts > 0u )
-		count = DeviceAppendRoutedScratch(&state->experts, rows * v->top_k, v->moe_inter, hidden, slices, count);
+		count = SparkDeviceStageAppendRoutedScratch(&state->experts, rows * v->top_k, v->moe_inter, hidden, slices, count);
 	return count;
 }
 
@@ -124,7 +124,7 @@ static SparkStatus Raon1AfterReserve(void *raw, const SparkStageRunnerModelOpen 
 {
 	Raon1State *s = (Raon1State *)raw;
 	(void)request;
-	DeviceAttentionRopePrepare(&s->mla_shape, s->local_mla_heads, &s->mla_rope);
+	SparkDeviceLatentAttentionRopePrepare(&s->mla_shape, s->local_mla_heads, &s->mla_rope);
 	return SPARK_STATUS_OK;
 }
 
@@ -250,21 +250,21 @@ static SparkStatus Raon1Step(void *model, const SparkStageRunnerStep *step, Spar
 	for ( uint32_t i = 0u; i < v->layers && st == SPARK_STATUS_OK; i++ )
 	{
 		const Raon1Layer *l = &state->layers[i];
-		st = OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->in_norm, state->normed, &norm);
+		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->in_norm, state->normed, &norm);
 		SPARK_TRY(st, l->is_rda != 0u
 			? SparkDeviceChannelDelta(s, frame.queue, &state->rda_shape, &frame.t, &l->rda, l->rda_slot, &state->rda_scratch, state->normed, state->partial)
 			: SparkDeviceLatentAttention(s, frame.queue, &state->mla_shape, &state->mla_rope, &frame.t, &l->mla, i, &state->mla_scratch, state->normed, state->partial));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
+		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, (v->experts == 0u || i < v->first_moe)
 			? Raon1SplitMlp(state, &frame, l->dense_gate, l->dense_up, l->dense_down, state->dense_rows, state->partial)
 			: Raon1Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, DeviceDeviceDoneDump(s, &frame, i));
+		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
 	}
-	SPARK_TRY(st, OpsRmsNormBf(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
+	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
 	return st;
 }
 
@@ -284,7 +284,7 @@ static SparkStatus Raon1KeepRows(void *model, const SparkStageRunnerStep *step, 
 static const SparkDeviceStageSpec raon1_device_spec = { sizeof(Raon1State), 0u, Raon1PreInit, Raon1Shapes, Raon1Configure,
 	Raon1RecurrentPools, Raon1ScratchSlices, Raon1AfterReserve, Raon1BindWeights, 0, 0 };
 static SparkStatus Raon1BindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
-{ return DeviceDeviceBindDevice(&raon1_device_spec, m, w, g); }
+{ return SparkDeviceStageModelBindDevice(&raon1_device_spec, m, w, g); }
 
 #define RAON1_MINI_V(tp) { "sparkpipe_raon1_mini_device", (tp), 2560u, 25u, 40u, 40u, 576u, 12032u, 1152u, 1152u, 128u, 6u, 1u, 0u, 0u }
 #define RAON1_NANO_V(tp) { "sparkpipe_raon1_nano_device", (tp), 1536u, 24u, 16u, 32u, 512u, 6144u, 0u, 0u, 0u, 0u, 24u, 1u, 256u }

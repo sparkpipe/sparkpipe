@@ -92,18 +92,18 @@ typedef struct SparkPipelineRuntimeRankPlan {
 #define SPARK_PIPELINE_RUNTIME_FANOUT_NODE_BYTES \
 	((uint32_t)sizeof(SparkPipelineRuntimeFanoutNode))
 
-SparkStatus SparkPipelineLinearRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkPipelineRuntimeBuildLinearRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeLinearNode *node, uint32_t max_active_sequence_count,
 	uint32_t max_input_row_count, uint32_t transport_capability_flags,
 	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineFanoutRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkPipelineRuntimeBuildFanoutRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeFanoutNode *node, uint32_t max_active_sequence_count,
 	uint32_t max_input_row_count, uint32_t transport_control_port_base, SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineHybridRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkPipelineRuntimeBuildHybridRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeLinearNode *node, uint32_t max_active_sequence_count,
 	uint32_t max_input_row_count, uint32_t transport_capability_flags,
 	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineValidateRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkPipelineRuntimeValidateRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan);
 SparkStatus SparkPipelineRuntimeBuildInputEndpoint(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan, SparkHiddenTransportEndpoint *endpoint);

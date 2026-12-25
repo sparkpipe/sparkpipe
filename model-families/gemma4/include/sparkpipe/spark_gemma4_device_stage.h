@@ -7,9 +7,9 @@
 extern "C" {
 #endif
 
-const SparkStageRunnerModelInterface *spark_gemma_device_stage_model(void);
-const SparkStageRunnerModelInterface *spark_b_device_stage_model(void);
-const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceModel(void);
+const SparkStageRunnerModelInterface *SparkGemma4_26bDeviceStageModel(void);
+const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModel(void);
+const SparkStageRunnerModelInterface *SparkMuseGlimmerDeviceStageModel(void);
 const SparkStageRunnerModelInterface *SparkGemma4_26bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkGemma4_31bDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkGemma4_12bDeviceStageModelAt(uint32_t tp_degree);

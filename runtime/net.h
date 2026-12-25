@@ -36,7 +36,7 @@ static inline int32_t SparkNetSetNonblocking(int32_t fd)
 	return 0;
 }
 
-static inline int32_t NetLowLatencyTcp(int32_t fd)
+static inline int32_t SparkNetConfigureLowLatencyTcp(int32_t fd)
 {
 	int32_t enabled;
 

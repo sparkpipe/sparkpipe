@@ -5,7 +5,7 @@
 #error "KEYE_VL_CONTRACT_SHA256, KEYE_VL_ADAPTER_ID and KEYE_VL_MODULE_TAG must name this build"
 #endif
 
-static void KeyeTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void KeyeVlTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 		(uint64_t)SPARK_KEYE_VL_MODEL_PAGE_SLOTS * SPARK_KEYE_VL_MODEL_KV_SLOT_BYTES,
@@ -33,7 +33,7 @@ static const SparkStageServingModel KeyeVlTp16StageServing =
 	.tree_slot_grain = SPARK_KEYE_VL_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_KEYE_VL_MODEL_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = KeyeTpServingKv,
+	.kv_layout = KeyeVlTp16ServingKvLayout,
 	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 

@@ -25,7 +25,7 @@ static SparkStatus smr_cli_recv(SparkModelResidentClient *c, uint32_t *drained, 
 		return SPARK_STATUS_OK;
 	}
 	if (got <= 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	ArmArmQuickAck(c->fd);
+	SparkModelResidentArmQuickAck(c->fd);
 	c->input_bytes += (uint32_t)got;
 	*drained = (uint32_t)got < req ? 1u : 0u;
 	return SPARK_STATUS_OK;

@@ -39,7 +39,7 @@ extern "C" {
     ratio) * SPARK_DSV41_FLASH_STAGE_SLOT_BYTES + 2u * SPARK_DSV41_FLASH_STAGE_HIDDEN - 1u) / \
 	(2u * SPARK_DSV41_FLASH_STAGE_HIDDEN))
 
-const SparkStageRunnerModelInterface *SparkDsvFlashStageModel(void);
+const SparkStageRunnerModelInterface *SparkDsv41FlashStageModel(void);
 
 #ifdef __cplusplus
 }

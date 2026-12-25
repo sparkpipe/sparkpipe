@@ -359,7 +359,7 @@ static void TestRefusedContinuationIsContained(SparkModelPipelineClient *pipelin
 	CHECK(SparkModelPipelineClientSubmit(pipeline,&other) == SPARK_STATUS_OK,"refused continuation: an unrelated step is in flight");
 	TestFireAllRanksResult(61u,SPARK_STATUS_OK);
 	TestFireAllRanksDecision(61u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT);
-	CHECK(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK && view.active_transaction_count != 0u,"refused continuation: the unrelated step is held");
+	CHECK(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK && view.active_transaction_count != 0u,"refused continuation: the unrelated step is held");
 	active = view.active_transaction_count;
 	TestLeaseSubmission(&submission,lanes,62u,11u,6101u);
 	continues = MockResidentClientCalls(0u,MOCK_CALL_CONTINUE);
@@ -369,7 +369,7 @@ static void TestRefusedContinuationIsContained(SparkModelPipelineClient *pipelin
 	completions = cb->completion_count;
 	TestFireAllRanksResult(62u,SPARK_STATUS_CAPACITY_EXCEEDED);
 	(void)SparkModelPipelineClientProgress(pipeline,8u);
-	CHECK(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_OK &&
+	CHECK(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_OK &&
 		view.connected_rank_count == TEST_RANKS && view.active_transaction_count == active,
 		"refused continuation: every rank refusing a continued step leaves the pipeline and the other step in flight up");
 	CHECK(cb->result_count == results + 1u && cb->last_submission_id == 62u && cb->last_result_status == SPARK_STATUS_CAPACITY_EXCEEDED,
@@ -398,7 +398,7 @@ static void TestRefusedContinuationIsContained(SparkModelPipelineClient *pipelin
 	MockResidentClientFireResult(0u,64u,SPARK_STATUS_CAPACITY_EXCEEDED);
 	for (rank=1u; rank<TEST_RANKS; rank++)
 		MockResidentClientFireResult(rank,64u,SPARK_STATUS_OK);
-	CHECK(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_CAPACITY_EXCEEDED,
+	CHECK(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK && view.failed_status == SPARK_STATUS_CAPACITY_EXCEEDED,
 		"split continuation: ranks that accepted a step another rank refused fail the pipeline");
 }
 
@@ -625,7 +625,7 @@ int main(void)
 	TestFireAllRanksDecision(1u, SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT);
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
 
-	fingerprint_a = PipelineClientSessionFingerprint(pipeline);
+	fingerprint_a = SparkModelPipelineClientSessionFingerprint(pipeline);
 
 	TestFireAllRanksCompletion(1u, SPARK_STATUS_OK, &cb);
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
@@ -639,7 +639,7 @@ int main(void)
 	MockResidentClientFireResult(0u, 2u, SPARK_STATUS_OK);
 	MockResidentClientFireResult(0u, 2u, SPARK_STATUS_OK);
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
-	CHECK( PipelinePipelineClientView(pipeline, &view) == SPARK_STATUS_OK &&
+	CHECK( SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
 		view.failed_status == SPARK_STATUS_OK &&
 		view.active_transaction_count == 1u,
 		"duplicate result is not fatal");
@@ -657,7 +657,7 @@ int main(void)
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
 	CHECK( cb.completion_count == 2u && cb.last_completion_status == SPARK_STATUS_OK,
 		"submission 2 completes once");
-	CHECK( PipelinePipelineClientView(pipeline, &view) == SPARK_STATUS_OK &&
+	CHECK( SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
 		view.failed_status == SPARK_STATUS_OK &&
 		view.active_transaction_count == 0u &&
 		view.completed_count == 2u,
@@ -665,7 +665,7 @@ int main(void)
 
 	MockResidentClientFireResult(0u, 3u, SPARK_STATUS_OK);
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
-	CHECK( PipelinePipelineClientView(pipeline, &view) == SPARK_STATUS_OK &&
+	CHECK( SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
 		view.failed_status == SPARK_STATUS_OK &&
 		view.active_transaction_count == 0u &&
 		cb.result_count == 2u,
@@ -680,7 +680,7 @@ int main(void)
 	MockResidentClientFireDecision(0u, 3u, SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT, SPARK_STATUS_OK);
 	MockResidentClientFireDecision(2u, 3u, SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT, SPARK_STATUS_OK);
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
-	CHECK( PipelinePipelineClientView(pipeline, &view) == SPARK_STATUS_OK &&
+	CHECK( SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
 		view.rejected_count == 1u && view.failed_status == SPARK_STATUS_OK &&
 		view.active_transaction_count == 0u,
 		"a rank's BUSY rejects the submission without failing the pipeline");
@@ -693,29 +693,29 @@ int main(void)
 	MockResidentClientFireResult(1u, 3u, SPARK_STATUS_OK);
 	MockResidentClientFireDecision(1u, 3u, SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT, SPARK_STATUS_OK);
 	(void)SparkModelPipelineClientProgress(pipeline, 8u);
-	CHECK( PipelinePipelineClientView(pipeline, &view) == SPARK_STATUS_OK &&
+	CHECK( SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
 		view.failed_status == SPARK_STATUS_OK && view.rejected_count == 1u &&
 		cb.result_count == 3u && cb.completion_count == 3u,
 		"late result and decision after invalidation are dropped and not fatal");
 
-	fingerprint_b = PipelineClientSessionFingerprint(pipeline);
+	fingerprint_b = SparkModelPipelineClientSessionFingerprint(pipeline);
 	CHECK( fingerprint_a == fingerprint_b, "fingerprint stable without disconnects");
 	TestBuildSubmission(&submission,lanes,4u);
 	CHECK(SparkModelPipelineClientSubmit(pipeline,&submission) == SPARK_STATUS_OK,
 		"submit before transport loss");
 	uint32_t completions_before = cb.completion_count;
 	MockResidentClientKill(1u);
-	CHECK(PipelineClientSessionFingerprint(pipeline) == fingerprint_b,
+	CHECK(SparkModelPipelineClientSessionFingerprint(pipeline) == fingerprint_b,
 		"disconnect does not publish a partial session");
 	CHECK(SparkModelPipelineClientRecover(pipeline) == SPARK_STATUS_IO_ERROR,
 		"recovery stays failed while a rank is unavailable");
 	CHECK(cb.completion_count == completions_before + 1u &&
 		cb.last_completion_status == SPARK_STATUS_IO_ERROR,
 		"lost submission completes with failure exactly once");
-	CHECK(PipelineClientSessionFingerprint(pipeline) == fingerprint_b &&
-		PipelineAllRanksReady(pipeline) == 0u,
+	CHECK(SparkModelPipelineClientSessionFingerprint(pipeline) == fingerprint_b &&
+		SparkModelPipelineClientAllRanksReady(pipeline) == 0u,
 		"partial reconnection retains old fingerprint and closed admission");
-	CHECK(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK &&
+	CHECK(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK &&
 		view.active_transaction_count == 0u,
 		"failed transaction accounting is released");
 	(void)SparkModelPipelineClientRecover(pipeline);
@@ -724,8 +724,8 @@ int main(void)
 	MockResidentClientRevive(1u);
 	CHECK(SparkModelPipelineClientRecover(pipeline) == SPARK_STATUS_OK,
 		"all ranks recover");
-	CHECK(PipelineClientSessionFingerprint(pipeline) != fingerprint_b &&
-		PipelineAllRanksReady(pipeline) != 0u,
+	CHECK(SparkModelPipelineClientSessionFingerprint(pipeline) != fingerprint_b &&
+		SparkModelPipelineClientAllRanksReady(pipeline) != 0u,
 		"complete new session publishes one fingerprint");
 
 	TestPrefillRowsTravelAsSpans(pipeline,&cb);

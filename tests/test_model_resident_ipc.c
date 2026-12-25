@@ -53,21 +53,21 @@ static void TestHello(void)
 	limits.kv_logical_page_capacity = 256u;
 	limits.kv_physical_page_capacity = 8u;
 	limits.output_vocabulary = 32000u;
-	assert(IpcIpcInitializeHello(&hello,7u,1u,1u,0x1234u,&descriptor) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcInitializeHello(&hello,7u,1u,1u,0x1234u,&descriptor) == SPARK_STATUS_OK);
 	assert(hello.session_epoch == 0x1234u);
-	assert(IpcIpcValidateHello(&hello,sizeof(hello),1u,1u,&descriptor) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateHello(&hello,sizeof(hello),1u,1u,&descriptor) == SPARK_STATUS_OK);
 	hello.model_revision[0] = 'x';
-	assert(IpcIpcValidateHello(&hello,sizeof(hello),1u,1u,&descriptor) == SPARK_STATUS_TARGET_MISMATCH);
+	assert(SparkModelResidentIpcValidateHello(&hello,sizeof(hello),1u,1u,&descriptor) == SPARK_STATUS_TARGET_MISMATCH);
 	hello.model_revision[0] = '\0';
 	hello.session_epoch = 0u;
-	assert(IpcIpcValidateHello(&hello,sizeof(hello),1u,1u,&descriptor) == SPARK_STATUS_TARGET_MISMATCH);
+	assert(SparkModelResidentIpcValidateHello(&hello,sizeof(hello),1u,1u,&descriptor) == SPARK_STATUS_TARGET_MISMATCH);
 	hello.session_epoch = 0x1234u;
-	assert(IpcInitializeHelloAck(&ack,7u,SPARK_STATUS_OK,1u,
+	assert(SparkModelResidentIpcInitializeHelloAck(&ack,7u,SPARK_STATUS_OK,1u,
 		1u,13u,0x1234u,&descriptor,&limits,0u) == SPARK_STATUS_OK);
-	assert(IpcValidateHelloAck(&ack,sizeof(ack),7u,1u,1u,0x1234u,&descriptor,&limits) == SPARK_STATUS_TARGET_MISMATCH);
-	assert(IpcInitializeHelloAck(&ack,7u,SPARK_STATUS_OK,1u,
+	assert(SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),7u,1u,1u,0x1234u,&descriptor,&limits) == SPARK_STATUS_TARGET_MISMATCH);
+	assert(SparkModelResidentIpcInitializeHelloAck(&ack,7u,SPARK_STATUS_OK,1u,
 		1u,13u,0x1234u,&descriptor,&limits,8192u) == SPARK_STATUS_OK);
-	assert(IpcValidateHelloAck(&ack,sizeof(ack),7u,1u,1u,0x1234u,&descriptor,&limits) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),7u,1u,1u,0x1234u,&descriptor,&limits) == SPARK_STATUS_OK);
 	assert(ack.max_sequence_positions == 8192u);
 	assert(ack.header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_HELLO_ACK);
 	assert(ack.client_generation == 13u);
@@ -85,23 +85,23 @@ static void TestHello(void)
 	assert(ack.input_sideband_bytes_per_sequence == 8192u);
 	assert(ack.output_sideband_kind == 0u);
 	ack.boundary_element_count++;
-	assert(IpcValidateHelloAck(&ack,sizeof(ack),7u,1u,1u,0x1234u,&descriptor,&limits) == SPARK_STATUS_TARGET_MISMATCH);
+	assert(SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),7u,1u,1u,0x1234u,&descriptor,&limits) == SPARK_STATUS_TARGET_MISMATCH);
 }
 
 static void TestSubmitResult(void)
 {
 	SparkModelResidentIpcSubmitResult result;
-	assert(IpcInitializeSubmitResult(&result,19u,88u,SPARK_STATUS_BUSY) == SPARK_STATUS_OK);
-	assert(IpcValidateSubmitResult(&result,sizeof(result),19u,88u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcInitializeSubmitResult(&result,19u,88u,SPARK_STATUS_BUSY) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateSubmitResult(&result,sizeof(result),19u,88u) == SPARK_STATUS_OK);
 	assert(result.status == SPARK_STATUS_BUSY);
-	assert(IpcValidateSubmitResult(&result,sizeof(result),19u,89u) == SPARK_STATUS_SCHEMA_ERROR);
-	assert(IpcInitializeSubmitResult(&result,20u,90u,SPARK_STATUS_NO_LANE) == SPARK_STATUS_OK);
-	assert(IpcValidateSubmitResult(&result,sizeof(result),20u,90u) == SPARK_STATUS_OK && result.status == SPARK_STATUS_NO_LANE);
-	assert(IpcInitializeSubmitResult(&result,21u,91u,SPARK_STATUS_EVICT_DENIED) == SPARK_STATUS_OK);
-	assert(IpcValidateSubmitResult(&result,sizeof(result),21u,91u) == SPARK_STATUS_OK && result.status == SPARK_STATUS_EVICT_DENIED);
-	assert(IpcInitializeSubmitResult(&result,22u,92u,(SparkStatus)(SPARK_STATUS_MAXIMUM + 1)) != SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateSubmitResult(&result,sizeof(result),19u,89u) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcInitializeSubmitResult(&result,20u,90u,SPARK_STATUS_NO_LANE) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateSubmitResult(&result,sizeof(result),20u,90u) == SPARK_STATUS_OK && result.status == SPARK_STATUS_NO_LANE);
+	assert(SparkModelResidentIpcInitializeSubmitResult(&result,21u,91u,SPARK_STATUS_EVICT_DENIED) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateSubmitResult(&result,sizeof(result),21u,91u) == SPARK_STATUS_OK && result.status == SPARK_STATUS_EVICT_DENIED);
+	assert(SparkModelResidentIpcInitializeSubmitResult(&result,22u,92u,(SparkStatus)(SPARK_STATUS_MAXIMUM + 1)) != SPARK_STATUS_OK);
 	result.status = (uint32_t)SPARK_STATUS_MAXIMUM + 1u;
-	assert(IpcValidateSubmitResult(&result,sizeof(result),21u,91u) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcValidateSubmitResult(&result,sizeof(result),21u,91u) == SPARK_STATUS_SCHEMA_ERROR);
 }
 
 static void TestDecision(void)
@@ -114,17 +114,17 @@ static void TestDecision(void)
 	submission.control_generation = 3u;
 	submission.transaction_id = 4u;
 	submission.dispatch_generation = 5u;
-	assert(IpcIpcInitializeDecision(&decision,20u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT,&submission) == SPARK_STATUS_OK);
-	assert(IpcIpcValidateDecision(&decision,sizeof(decision)) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcInitializeDecision(&decision,20u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT,&submission) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateDecision(&decision,sizeof(decision)) == SPARK_STATUS_OK);
 	assert(decision.header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_DECISION);
 	assert(decision.transaction_id == 4u);
 	assert(SparkModelResidentIpcInitializeDecisionResult(&result,&decision,SPARK_STATUS_OK) == SPARK_STATUS_OK);
 	assert(result.header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_DECISION_RESULT);
-	assert(IpcValidateDecisionResult(&result,sizeof(result),20u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT,&submission) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateDecisionResult(&result,sizeof(result),20u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT,&submission) == SPARK_STATUS_OK);
 	result.dispatch_generation++;
-	assert(IpcValidateDecisionResult(&result,sizeof(result),20u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT,&submission) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcValidateDecisionResult(&result,sizeof(result),20u,SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT,&submission) == SPARK_STATUS_SCHEMA_ERROR);
 	decision.decision = 0u;
-	assert(IpcIpcValidateDecision(&decision,sizeof(decision)) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcValidateDecision(&decision,sizeof(decision)) == SPARK_STATUS_SCHEMA_ERROR);
 }
 
 static void TestSubmissionRoundTrip(void)
@@ -190,7 +190,7 @@ static void TestSubmissionRoundTrip(void)
 	submission.row_sequence_ids = sequences;
 	submission.model_extension = extension;
 	assert(SparkModelResidentIpcEncodePreparation(&submission,5u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
 	assert(decoded.submission_id == 44u);
 	assert(decoded.lane_count == 2u);
 	assert(decoded.lanes[1].sequence_id == 32u);
@@ -210,7 +210,7 @@ static void TestSubmissionRoundTrip(void)
 		assert(SparkModelResidentIpcEncodePreparation(&submission,5u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
 		assert(((SparkModelResidentIpcSubmit *)buffer)->deadline_remaining_ns != 0u && ((SparkModelResidentIpcSubmit *)buffer)->deadline_remaining_ns <= UINT64_C(5000000000));
 		((SparkModelResidentIpcSubmit *)buffer)->deadline_remaining_ns = UINT64_C(2000000000);
-		assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
+		assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
 		assert(clock_gettime(CLOCK_MONOTONIC,&now) == 0);
 		after = (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
 		assert(decoded.deadline_time_ns >= before + UINT64_C(2000000000) && decoded.deadline_time_ns <= after + UINT64_C(2000000000));
@@ -222,22 +222,22 @@ static void TestSubmissionRoundTrip(void)
 	}
 	wire = (SparkModelResidentIpcSubmit *)buffer;
 	wire->header.abi_version--;
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_ABI_MISMATCH);
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_ABI_MISMATCH);
 	wire->header.abi_version = SPARK_MODEL_RESIDENT_IPC_ABI_VERSION;
 	assert(SparkModelResidentIpcEncodePreparation(&submission,6u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
 	assert(((const SparkModelResidentIpcHeader *)buffer)->kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE);
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
-	assert(IpcIpcEncodeContinuation(&submission,7u,13u,buffer,
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeContinuation(&submission,7u,13u,buffer,
 		sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
 	wire = (SparkModelResidentIpcSubmit *)buffer;
 	assert(wire->header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE);
 	assert(wire->client_generation == 13u);
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) ==
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) ==
 		SPARK_STATUS_OK);
 	wire->client_generation = 0u;
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) ==
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) ==
 		SPARK_STATUS_SCHEMA_ERROR);
-	assert(IpcIpcEncodeContinuation(&submission,7u,0u,buffer,
+	assert(SparkModelResidentIpcEncodeContinuation(&submission,7u,0u,buffer,
 		sizeof(buffer),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 	submission.hidden_input_address = buffer;
 	submission.hidden_input_bytes = sizeof(buffer);
@@ -251,7 +251,7 @@ static void TestSubmissionRoundTrip(void)
 	submission.boundary_sideband_input_bytes = 0u;
 	wire = (SparkModelResidentIpcSubmit *)buffer;
 	wire->row_positions_offset++;
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_SCHEMA_ERROR);
 	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH;
 	submission.tokens_per_sequence = submission.new_token_count = submission.row_count = submission.token_count = 0u;
 	for (uint32_t lane=0u; lane<2u; lane++)
@@ -262,7 +262,7 @@ static void TestSubmissionRoundTrip(void)
 	}
 	assert(SparkModelResidentIpcEncodePreparation(&submission,8u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
 	assert(((const SparkModelResidentIpcHeader *)buffer)->kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE);
-	assert(SparkModelIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeSubmission(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
 	assert(decoded.work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH);
 	assert(decoded.row_count == 0u && decoded.token_count == 0u && decoded.new_token_count == 0u && decoded.tokens_per_sequence == 0u);
 	assert(decoded.hidden_input_address == 0 && decoded.hidden_output_address == 0);
@@ -280,24 +280,24 @@ static void TestContinuationLease(void)
 	uint32_t order[2] = {1u,0u};
 	uint32_t index;
 	memset(leases,0,sizeof(leases));
-	assert(SparkContinuationLeaseDecodePosition(41u,1u,
+	assert(SparkModelContinuationLeaseDecodePosition(41u,1u,
 		&next_sequence_position) == SPARK_STATUS_OK);
 	assert(next_sequence_position == 41u);
-	assert(SparkContinuationLeaseDecodePosition(41u,8u,
+	assert(SparkModelContinuationLeaseDecodePosition(41u,8u,
 		&next_sequence_position) == SPARK_STATUS_OK);
 	assert(next_sequence_position == 48u);
-	assert(SparkContinuationLeaseDecodePosition(41u,0u,
+	assert(SparkModelContinuationLeaseDecodePosition(41u,0u,
 		&next_sequence_position) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkContinuationLeaseDecodePosition(UINT64_MAX,2u,
+	assert(SparkModelContinuationLeaseDecodePosition(UINT64_MAX,2u,
 		&next_sequence_position) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(SparkContinuationLeaseVerifyPosition(40u,3u,
+	assert(SparkModelContinuationLeaseVerifyPosition(40u,3u,
 		&next_sequence_position) == SPARK_STATUS_OK);
 	assert(next_sequence_position == 43u);
-	assert(SparkContinuationLeaseVerifyPosition(40u,0u,
+	assert(SparkModelContinuationLeaseVerifyPosition(40u,0u,
 		&next_sequence_position) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(SparkContinuationLeaseVerifyPosition(UINT64_MAX,1u,
+	assert(SparkModelContinuationLeaseVerifyPosition(UINT64_MAX,1u,
 		&next_sequence_position) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(SparkContinuationLeaseIsActive(&leases[0]) == 0u);
+	assert(SparkModelContinuationLeaseIsActive(&leases[0]) == 0u);
 	assert(SparkModelContinuationLeaseEstablish(&leases[0],7u,3u,41u,11u) ==
 		SPARK_STATUS_OK);
 	assert(SparkModelContinuationLeaseEstablish(&leases[1],7u,3u,99u,14u) ==
@@ -315,7 +315,7 @@ static void TestContinuationLease(void)
 	assert(SparkModelContinuationLeaseValidate(&leases[0],7u,3u,41u,11u) ==
 		SPARK_STATUS_SCHEMA_ERROR);
 	SparkModelContinuationLeaseInvalidate(&leases[0]);
-	assert(SparkContinuationLeaseIsActive(&leases[0]) == 0u);
+	assert(SparkModelContinuationLeaseIsActive(&leases[0]) == 0u);
 	assert(SparkModelContinuationLeaseValidate(&leases[0],7u,3u,41u,15u) ==
 		SPARK_STATUS_NOT_FOUND);
 }
@@ -347,8 +347,8 @@ static void TestCompletionRoundTrip(void)
 	completion.model_extension[1] = 9u;
 	for (index=0u; index<completion.token_count; index++)
 		completion.token_ids[index] = 700u + index;
-	assert(IpcIpcEncodeCompletion(&completion,9u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
-	assert(SparkModelIpcDecodeCompletion(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeCompletion(&completion,9u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeCompletion(buffer,message_bytes,&decoded) == SPARK_STATUS_OK);
 	assert(decoded.submission_id == 91u);
 	assert(decoded.dispatch_generation == 3u);
 	assert(decoded.transaction_id == 2u);
@@ -401,18 +401,18 @@ static void TestCompletionDecodeReplacesHeldCompletion(void)
 	TestCompletionFill(&large,512u,8u,64u,7u);
 	TestCompletionFill(&small,3u,2u,0u,11u);
 	memset(&held,0,sizeof(held));
-	assert(IpcIpcEncodeCompletion(&large,9u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcCompletionReplacing(buffer,message_bytes,&held) == SPARK_STATUS_OK);
-	assert(SparkModelIpcDecodeCompletion(buffer,message_bytes,&fresh) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeCompletion(&large,9u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeCompletionReplacing(buffer,message_bytes,&held) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeCompletion(buffer,message_bytes,&fresh) == SPARK_STATUS_OK);
 	assert(memcmp(&held,&fresh,sizeof(held)) == 0);
-	assert(IpcIpcEncodeCompletion(&small,10u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcCompletionReplacing(buffer,message_bytes,&held) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeCompletion(&small,10u,buffer,sizeof(buffer),&message_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeCompletionReplacing(buffer,message_bytes,&held) == SPARK_STATUS_OK);
 	memset(&fresh,0xa5,sizeof(fresh));
-	assert(SparkModelIpcDecodeCompletion(buffer,message_bytes,&fresh) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeCompletion(buffer,message_bytes,&fresh) == SPARK_STATUS_OK);
 	assert(memcmp(&held,&fresh,sizeof(held)) == 0);
 	buffer[message_bytes - 1u] ^= 0xffu;
 	((SparkModelResidentIpcCompletion *)buffer)->reserved = 1u;
-	assert(IpcIpcCompletionReplacing(buffer,message_bytes,&held) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcDecodeCompletionReplacing(buffer,message_bytes,&held) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(memcmp(&held,&fresh,sizeof(held)) == 0);
 }
 
@@ -463,18 +463,18 @@ static void TestStampedSubmissionMatchesDirectEncoding(void)
 	submission.row_lane_indices = row_lanes;
 	submission.row_positions = positions;
 	submission.row_sequence_ids = sequences;
-	assert(IpcIpcEncodeContinuation(&submission,17u,23u,encoded,sizeof(encoded),&encoded_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcEncodeContinuation(&submission,1u,1u,stamped,sizeof(stamped),&stamped_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeContinuation(&submission,17u,23u,encoded,sizeof(encoded),&encoded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeContinuation(&submission,1u,1u,stamped,sizeof(stamped),&stamped_bytes) == SPARK_STATUS_OK);
 	assert(stamped_bytes == encoded_bytes);
-	assert(IpcIpcStampSubmission(stamped,stamped_bytes,17u,23u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcStampSubmission(stamped,stamped_bytes,17u,23u) == SPARK_STATUS_OK);
 	assert(memcmp(stamped,encoded,encoded_bytes) == 0);
-	assert(IpcIpcStampSubmission(stamped,stamped_bytes,17u,0u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcIpcStampSubmission(stamped,stamped_bytes,0u,23u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcIpcStampSubmission(stamped,stamped_bytes - 4u,17u,23u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcStampSubmission(stamped,stamped_bytes,17u,0u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcStampSubmission(stamped,stamped_bytes,0u,23u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcStampSubmission(stamped,stamped_bytes - 4u,17u,23u) == SPARK_STATUS_INVALID_ARGUMENT);
 	assert(SparkModelResidentIpcEncodePreparation(&submission,17u,encoded,sizeof(encoded),&encoded_bytes) == SPARK_STATUS_OK);
 	assert(SparkModelResidentIpcEncodePreparation(&submission,1u,stamped,sizeof(stamped),&stamped_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcStampSubmission(stamped,stamped_bytes,17u,23u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcIpcStampSubmission(stamped,stamped_bytes,17u,0u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcStampSubmission(stamped,stamped_bytes,17u,23u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcStampSubmission(stamped,stamped_bytes,17u,0u) == SPARK_STATUS_OK);
 	assert(memcmp(stamped,encoded,encoded_bytes) == 0);
 }
 
@@ -547,43 +547,43 @@ static void TestTokenContinuationCarriesEveryLane(void)
 		previous[lane].context_token_count -= 8u;
 		previous[lane].state_target_token_count -= 8u;
 		previous[lane].input_token_id = 7u;
-		IpcIpcContinueToken(&lanes[lane],&token);
+		SparkModelResidentIpcContinueTokenOf(&lanes[lane],&token);
 		SparkModelServingLane rebuilt;
-		IpcIpcContinuedLane(&previous[lane],&token,77u,&rebuilt);
+		SparkModelResidentIpcContinuedLane(&previous[lane],&token,77u,&rebuilt);
 		assert(memcmp(&rebuilt,&lanes[lane],sizeof(rebuilt)) == 0);
 	}
-	assert(IpcIpcEncodeContinuation(&submission,13u,19u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
-	assert(IpcEncodeTokenContinuation(&submission,13u,19u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
-	assert(IpcTokenContinuationBytes(3u,&count) == SPARK_STATUS_OK && count == compact_bytes);
+	assert(SparkModelResidentIpcEncodeContinuation(&submission,13u,19u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeTokenContinuation(&submission,13u,19u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcCalculateTokenContinuationBytes(3u,&count) == SPARK_STATUS_OK && count == compact_bytes);
 	assert(compact_bytes - SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES == 3u * (uint32_t)sizeof(SparkModelResidentIpcContinueToken));
 	assert(full_bytes - SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES == 3u * (SPARK_MODEL_SERVING_LANE_BYTES + 2u * (uint32_t)sizeof(uint32_t) + 2u * (uint32_t)sizeof(uint64_t)));
-	assert(IpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_OK && count == 3u &&
+	assert(SparkModelResidentIpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_OK && count == 3u &&
 		tokens_view[2].input_token_id == 402u && tokens_view[1].resident_sequence_slot == 7u && tokens_view[0].sequence_position == 90u);
-	assert(IpcExpandTokenContinuation(compact,compact_bytes,previous,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandTokenContinuation(compact,compact_bytes,previous,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
 	assert(expanded_bytes == full_bytes);
 	assert(memcmp(expanded,full,full_bytes) == 0);
-	assert(SparkModelIpcDecodeSubmission(expanded,expanded_bytes,&decoded) == SPARK_STATUS_OK && decoded.lanes[1].cache_prefix_token_count == 64u);
-	assert(IpcIpcStampSubmission(compact,compact_bytes,14u,20u) == SPARK_STATUS_OK);
-	assert(IpcIpcStampSubmission(compact,compact_bytes,14u,0u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcExpandTokenContinuation(compact,compact_bytes - 8u,previous,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
-	assert(IpcExpandTokenContinuation(compact,compact_bytes,previous,expanded,full_bytes - 1u,&expanded_bytes) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	assert(SparkModelResidentIpcDecodeSubmission(expanded,expanded_bytes,&decoded) == SPARK_STATUS_OK && decoded.lanes[1].cache_prefix_token_count == 64u);
+	assert(SparkModelResidentIpcStampSubmission(compact,compact_bytes,14u,20u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcStampSubmission(compact,compact_bytes,14u,0u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcExpandTokenContinuation(compact,compact_bytes - 8u,previous,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandTokenContinuation(compact,compact_bytes,previous,expanded,full_bytes - 1u,&expanded_bytes) == SPARK_STATUS_CAPACITY_EXCEEDED);
 	((SparkModelResidentIpcSubmit *)compact)->flags = SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY;
-	assert(IpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
 	((SparkModelResidentIpcSubmit *)compact)->flags = 0u;
 	((SparkModelResidentIpcSubmit *)compact)->row_count = 2u;
-	assert(IpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
 	((SparkModelResidentIpcSubmit *)compact)->row_count = 3u;
 	((SparkModelResidentIpcSubmit *)compact)->client_generation = 0u;
-	assert(IpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
 	((SparkModelResidentIpcSubmit *)compact)->client_generation = 20u;
 	((SparkModelResidentIpcSubmit *)compact)->model_extension_offset = 0u;
-	assert(IpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
-	assert(SparkModelIpcDecodeSubmission(compact,compact_bytes,&decoded) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcTokenContinuationTokens(compact,compact_bytes,&tokens_view,&count) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcDecodeSubmission(compact,compact_bytes,&decoded) == SPARK_STATUS_SCHEMA_ERROR);
 	submission.flags = SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY;
-	assert(IpcEncodeTokenContinuation(&submission,13u,19u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcEncodeTokenContinuation(&submission,13u,19u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 	submission.flags = 0u;
 	submission.row_count = 2u;
-	assert(IpcEncodeTokenContinuation(&submission,13u,19u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcEncodeTokenContinuation(&submission,13u,19u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 }
 
 #define TEST_SPAN_CHUNK_ROWS 16384u
@@ -650,22 +650,22 @@ static void TestSpansRoundTrip(const SparkModelServingSubmission *submission,uin
 	if ( client_generation == 0u )
 	{
 		assert(SparkModelResidentIpcEncodePreparation(submission,21u,full,capacity,full_bytes) == SPARK_STATUS_OK);
-		assert(IpcEncodeSpanPreparation(submission,21u,compact,capacity,compact_bytes) == SPARK_STATUS_OK);
+		assert(SparkModelResidentIpcEncodeSpanPreparation(submission,21u,compact,capacity,compact_bytes) == SPARK_STATUS_OK);
 		assert(((const SparkModelResidentIpcHeader *)compact)->kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE_SPANS);
 	}
 	else
 	{
-		assert(IpcIpcEncodeContinuation(submission,21u,client_generation,full,capacity,full_bytes) == SPARK_STATUS_OK);
-		assert(IpcEncodeSpanContinuation(submission,21u,client_generation,compact,capacity,compact_bytes) == SPARK_STATUS_OK);
+		assert(SparkModelResidentIpcEncodeContinuation(submission,21u,client_generation,full,capacity,full_bytes) == SPARK_STATUS_OK);
+		assert(SparkModelResidentIpcEncodeSpanContinuation(submission,21u,client_generation,compact,capacity,compact_bytes) == SPARK_STATUS_OK);
 		assert(((const SparkModelResidentIpcHeader *)compact)->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_SPANS);
 	}
-	assert(IpcIpcSpanBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,&span_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcCalculateSpanBytes(submission->lane_count,submission->row_count,submission->cache_block_identity_count,submission->model_extension_bytes,&span_bytes) == SPARK_STATUS_OK);
 	assert(span_bytes == *compact_bytes && *compact_bytes < *full_bytes);
-	assert(SparkModelIpcDecodeSubmission(compact,*compact_bytes,&decoded) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcDecodeSubmission(compact,*compact_bytes,&decoded) == SPARK_STATUS_SCHEMA_ERROR);
 	memset(expanded,0xa5,capacity);
-	assert(IpcIpcExpandSpans(compact,*compact_bytes,expanded,capacity,&expanded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandSpans(compact,*compact_bytes,expanded,capacity,&expanded_bytes) == SPARK_STATUS_OK);
 	assert(expanded_bytes == *full_bytes && memcmp(expanded,full,*full_bytes) == 0);
-	assert(SparkModelIpcDecodeSubmission(expanded,expanded_bytes,&decoded) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcDecodeSubmission(expanded,expanded_bytes,&decoded) == SPARK_STATUS_OK);
 	assert(decoded.row_count == submission->row_count && decoded.lane_count == submission->lane_count);
 	for (uint32_t row=0u; row<submission->row_count; row++)
 		assert(decoded.token_ids[row] == submission->token_ids[row] && decoded.row_lane_indices[row] == submission->row_lane_indices[row] &&
@@ -691,7 +691,7 @@ static void TestSpansExpandToTheFullForm(void)
 	submission.model_extension_kind = 4u;
 	submission.model_extension_bytes = sizeof(extension);
 	submission.model_extension = extension;
-	assert(submission.row_count == 15u && IpcAreLaneSpans(&submission) == 1u);
+	assert(submission.row_count == 15u && SparkModelResidentIpcRowsAreLaneSpans(&submission) == 1u);
 	TestSpansRoundTrip(&submission,0u,full,compact,expanded,sizeof(full),&full_bytes,&compact_bytes);
 	assert(compact_bytes == SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES + 4u * SPARK_MODEL_SERVING_LANE_BYTES + 3u * (uint32_t)sizeof(SparkModelServingCacheIdentity) + 4u * 4u + 15u * 4u + 5u);
 	assert(full_bytes - compact_bytes == 15u * 20u - 4u * 4u);
@@ -738,41 +738,41 @@ static void TestRowsThatAreNotLaneSpansTravelWhole(void)
 	SparkModelServingLane lanes[2];
 	const uint32_t lane_rows[2] = {3u,3u};
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
-	assert(IpcAreLaneSpans(&submission) == 1u);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 1u);
 	row_lanes[2] = 1u;
 	row_lanes[3] = 0u;
 	positions[2] = lanes[1].sequence_position;
 	sequences[2] = lanes[1].sequence_id;
 	positions[3] = lanes[0].sequence_position + 2u;
 	sequences[3] = lanes[0].sequence_id;
-	assert(IpcAreLaneSpans(&submission) == 0u);
-	assert(IpcEncodeSpanPreparation(&submission,5u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 0u);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,5u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
 	positions[4] += 1u;
-	assert(IpcAreLaneSpans(&submission) == 0u);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 0u);
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
 	positions[0] += 1u;
 	positions[1] += 1u;
 	positions[2] += 1u;
-	assert(IpcAreLaneSpans(&submission) == 0u);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 0u);
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
 	sequences[5] = 99u;
-	assert(IpcAreLaneSpans(&submission) == 0u);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 0u);
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
 	row_lanes[5] = 2u;
-	assert(IpcAreLaneSpans(&submission) == 0u);
-	assert(IpcEncodeSpanContinuation(&submission,5u,3u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 0u);
+	assert(SparkModelResidentIpcEncodeSpanContinuation(&submission,5u,3u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
 	submission.flags = SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE;
 	submission.row_parent_rows = parents;
 	submission.row_slots = slots;
-	assert(IpcAreLaneSpans(&submission) == 0u);
-	assert(IpcEncodeSpanPreparation(&submission,5u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcRowsAreLaneSpans(&submission) == 0u);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,5u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
-	assert(IpcEncodeSpanContinuation(&submission,5u,0u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcEncodeSpanPreparation(&submission,0u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcEncodeSpanPreparation(&submission,5u,message,SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES,&message_bytes) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(IpcEncodeSpanPreparation(&submission,5u,message,sizeof(message),&message_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeSpanContinuation(&submission,5u,0u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,0u,message,sizeof(message),&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,5u,message,SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES,&message_bytes) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,5u,message,sizeof(message),&message_bytes) == SPARK_STATUS_OK);
 }
 
 static void TestMalformedSpansAreRefused(void)
@@ -785,54 +785,54 @@ static void TestMalformedSpansAreRefused(void)
 	SparkModelServingLane lanes[2];
 	const uint32_t lane_rows[2] = {2u,4u};
 	TestSpanBuild(&submission,lanes,lane_rows,2u,tokens,row_lanes,positions,sequences);
-	assert(IpcEncodeSpanPreparation(&submission,5u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,expanded_bytes - 1u,&expanded_bytes) == SPARK_STATUS_CAPACITY_EXCEEDED);
-	assert(IpcIpcExpandSpans(compact,compact_bytes - 4u,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,5u,compact,sizeof(compact),&compact_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,expanded_bytes - 1u,&expanded_bytes) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes - 4u,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	lane_rows_wire = (uint32_t *)(compact + wire->row_lane_indices_offset);
 	lane_rows_wire[0] = 3u;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	lane_rows_wire[1] = 3u;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
 	lane_rows_wire[0] = 2u;
 	lane_rows_wire[1] = 4u;
 	wire->token_ids_offset += 4u;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->token_ids_offset -= 4u;
 	wire->row_positions_offset = SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->row_positions_offset = compact_bytes;
 	wire->client_generation = 4u;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->client_generation = 0u;
 	wire->flags = SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->flags = 0u;
 	wire->token_count = wire->row_count + 1u;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->token_count = wire->row_count;
 	wire->header.kind = SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->header.kind = SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE_SPANS;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 	wire->header.kind = SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE_SPANS;
 	wire->header.abi_version -= 1u;
-	assert(IpcIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_ABI_MISMATCH);
+	assert(SparkModelResidentIpcExpandSpans(compact,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_ABI_MISMATCH);
 	wire->header.abi_version += 1u;
-	assert(IpcIpcStampSubmission(compact,compact_bytes,17u,9u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcEncodeSpanPreparation(&submission,1u,stamped,sizeof(stamped),&compact_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcStampSubmission(stamped,compact_bytes,17u,0u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcStampSubmission(compact,compact_bytes,17u,9u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcEncodeSpanPreparation(&submission,1u,stamped,sizeof(stamped),&compact_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcStampSubmission(stamped,compact_bytes,17u,0u) == SPARK_STATUS_OK);
 	assert(SparkModelResidentIpcEncodePreparation(&submission,17u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcExpandSpans(stamped,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandSpans(stamped,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
 	assert(expanded_bytes == full_bytes && memcmp(expanded,full,full_bytes) == 0);
-	assert(IpcEncodeSpanContinuation(&submission,1u,1u,stamped,sizeof(stamped),&compact_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcStampSubmission(stamped,compact_bytes,18u,0u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcIpcStampSubmission(stamped,compact_bytes,18u,23u) == SPARK_STATUS_OK);
-	assert(IpcIpcEncodeContinuation(&submission,18u,23u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
-	assert(IpcIpcExpandSpans(stamped,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeSpanContinuation(&submission,1u,1u,stamped,sizeof(stamped),&compact_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcStampSubmission(stamped,compact_bytes,18u,0u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcStampSubmission(stamped,compact_bytes,18u,23u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcEncodeContinuation(&submission,18u,23u,full,sizeof(full),&full_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcExpandSpans(stamped,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_OK);
 	assert(expanded_bytes == full_bytes && memcmp(expanded,full,full_bytes) == 0);
 	((SparkModelResidentIpcSubmit *)stamped)->client_generation = 0u;
-	assert(IpcIpcExpandSpans(stamped,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcExpandSpans(stamped,compact_bytes,expanded,sizeof(expanded),&expanded_bytes) == SPARK_STATUS_SCHEMA_ERROR);
 }
 
 static void TestSubmissionKinds(void)
@@ -843,19 +843,19 @@ static void TestSubmissionKinds(void)
 		SPARK_MODEL_RESIDENT_IPC_KIND_COMPLETION,SPARK_MODEL_RESIDENT_IPC_KIND_DECISION,SPARK_MODEL_RESIDENT_IPC_KIND_DECISION_RESULT,
 		SPARK_MODEL_RESIDENT_IPC_KIND_STATUS_REQUEST,SPARK_MODEL_RESIDENT_IPC_KIND_STATUS_REPORT,SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_HINT,16u};
 	for (uint32_t index=0u; index<sizeof(submissions) / sizeof(submissions[0]); index++)
-		assert(IpcIsSubmissionKind(submissions[index]) == 1u &&
-			IpcIsPreparationKind(submissions[index]) == (submissions[index] == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE || submissions[index] == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE_SPANS ? 1u : 0u));
+		assert(SparkModelResidentIpcIsSubmissionKind(submissions[index]) == 1u &&
+			SparkModelResidentIpcIsPreparationKind(submissions[index]) == (submissions[index] == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE || submissions[index] == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE_SPANS ? 1u : 0u));
 	for (uint32_t index=0u; index<sizeof(others) / sizeof(others[0]); index++)
-		assert(IpcIsSubmissionKind(others[index]) == 0u && IpcIsPreparationKind(others[index]) == 0u);
+		assert(SparkModelResidentIpcIsSubmissionKind(others[index]) == 0u && SparkModelResidentIpcIsPreparationKind(others[index]) == 0u);
 }
 
 static void TestIndependentPrefillMessageCapacity(void)
 {
 	uint32_t message_bytes;
-	assert(IpcIpcSubmitBytes(SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_CACHE_BLOCK_IDENTITY_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_TREE_ROW_COUNT,&message_bytes) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcCalculateSubmitBytes(SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_CACHE_BLOCK_IDENTITY_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_TREE_ROW_COUNT,&message_bytes) == SPARK_STATUS_OK);
 	assert(message_bytes > SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT * SPARK_MODEL_SERVING_LANE_BYTES);
-	assert(IpcIpcSubmitBytes(SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT + 1u,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,0u,SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,0u,&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcIpcSubmitBytes(SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT + 1u,0u,SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,0u,&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcCalculateSubmitBytes(SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT + 1u,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT,0u,SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,0u,&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcCalculateSubmitBytes(SPARK_MODEL_SERVING_ADAPTER_MAX_ACTIVE_SEQUENCE_COUNT,SPARK_MODEL_SERVING_ADAPTER_MAX_INPUT_ROW_COUNT + 1u,0u,SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,0u,&message_bytes) == SPARK_STATUS_INVALID_ARGUMENT);
 }
 
 static void TestCacheProbeWire(void)
@@ -865,25 +865,25 @@ static void TestCacheProbeWire(void)
 	SparkModelServingCacheIdentity identity;
 	SparkModelServingCacheProbe held = {4096u,2048u,4096u,4032u,4096u};
 	memset(&identity,0x5a,sizeof(identity));
-	assert(IpcInitializeCacheProbe(&probe,77u,&identity,4096u) == SPARK_STATUS_OK);
-	assert(IpcValidateCacheProbe(&probe,sizeof(probe)) == SPARK_STATUS_OK && probe.header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE);
-	assert(IpcInitializeCacheProbe(&probe,77u,&identity,0u) == SPARK_STATUS_INVALID_ARGUMENT);
-	assert(IpcInitializeCacheProbe(&probe,77u,&identity,4096u) == SPARK_STATUS_OK);
-	assert(IpcValidateCacheProbe(&probe,sizeof(probe) - 1u) != SPARK_STATUS_OK);
-	assert(IpcCacheProbeReport(&report,&probe,SPARK_STATUS_OK,5u,&held) == SPARK_STATUS_OK);
-	assert(IpcValidateProbeReport(&report,sizeof(report),77u,5u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcInitializeCacheProbe(&probe,77u,&identity,4096u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateCacheProbe(&probe,sizeof(probe)) == SPARK_STATUS_OK && probe.header.kind == SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE);
+	assert(SparkModelResidentIpcInitializeCacheProbe(&probe,77u,&identity,0u) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(SparkModelResidentIpcInitializeCacheProbe(&probe,77u,&identity,4096u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateCacheProbe(&probe,sizeof(probe) - 1u) != SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcInitializeCacheProbeReport(&report,&probe,SPARK_STATUS_OK,5u,&held) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcValidateCacheProbeReport(&report,sizeof(report),77u,5u) == SPARK_STATUS_OK);
 	assert(report.token_count == 4096u && memcmp(&report.identity,&identity,sizeof(identity)) == 0 && report.probe.resident_token_count == 2048u &&
 		report.probe.state_token_count == 4032u);
-	assert(IpcValidateProbeReport(&report,sizeof(report),78u,5u) == SPARK_STATUS_SCHEMA_ERROR);
-	assert(IpcValidateProbeReport(&report,sizeof(report),77u,6u) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcValidateCacheProbeReport(&report,sizeof(report),78u,5u) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcValidateCacheProbeReport(&report,sizeof(report),77u,6u) == SPARK_STATUS_SCHEMA_ERROR);
 	bad = report;
 	bad.probe.saved_token_count = 4097u;
-	assert(IpcValidateProbeReport(&bad,sizeof(bad),77u,5u) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcValidateCacheProbeReport(&bad,sizeof(bad),77u,5u) == SPARK_STATUS_SCHEMA_ERROR);
 	bad = report;
 	bad.probe.read_token_count = 4097u;
-	assert(IpcValidateProbeReport(&bad,sizeof(bad),77u,5u) == SPARK_STATUS_SCHEMA_ERROR);
-	assert(IpcIsSubmissionKind(SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE) == 0u &&
-		IpcIsSubmissionKind(SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE_REPORT) == 0u);
+	assert(SparkModelResidentIpcValidateCacheProbeReport(&bad,sizeof(bad),77u,5u) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkModelResidentIpcIsSubmissionKind(SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE) == 0u &&
+		SparkModelResidentIpcIsSubmissionKind(SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE_REPORT) == 0u);
 }
 
 int main(void)

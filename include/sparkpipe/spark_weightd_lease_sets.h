@@ -19,7 +19,7 @@ SparkStatus SparkWeightdLeaseSetsAcquire(
 SparkStatus SparkWeightdLeaseSetsRecord(SparkWeightdLeaseSets *sets,SparkWeightdMap *map,uint32_t set);
 SparkStatus SparkWeightdLeaseSetsRelease(
     SparkWeightdLeaseSets *sets,SparkWeightdMap *map,uint32_t set,uint64_t timeout);
-SparkStatus SparkWeightdSetsReleaseAll(SparkWeightdLeaseSets *sets,SparkWeightdMap *map,uint64_t timeout);
+SparkStatus SparkWeightdLeaseSetsReleaseAll(SparkWeightdLeaseSets *sets,SparkWeightdMap *map,uint64_t timeout);
 uint32_t SparkWeightdLeaseSetsHeld(const SparkWeightdLeaseSets *sets,uint32_t set);
 uint32_t SparkWeightdLeaseSetsCount(const SparkWeightdLeaseSets *sets);
 SparkStatus SparkWeightdLeaseSetsFit(

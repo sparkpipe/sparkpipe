@@ -27,8 +27,8 @@ void SparkSha256Finalize(SparkSha256Context *context, uint8_t digest[SPARK_SHA25
 void SparkSha256DigestToHex(const uint8_t digest[SPARK_SHA256_DIGEST_BYTES], char hex[SPARK_SHA256_HEX_BYTES]);
 SparkStatus SparkSha256Bytes(const void *data, size_t data_bytes, char hex[SPARK_SHA256_HEX_BYTES]);
 SparkStatus SparkSha256File(const char *path, char hex[SPARK_SHA256_HEX_BYTES]);
-bool ShaHexIsValid(const char *hex);
-SparkStatus ShaShaHexDigest(const char *hex, uint8_t digest[SPARK_SHA256_DIGEST_BYTES]);
+bool SparkSha256HexIsValid(const char *hex);
+SparkStatus SparkSha256HexToDigest(const char *hex, uint8_t digest[SPARK_SHA256_DIGEST_BYTES]);
 
 #ifdef __cplusplus
 }

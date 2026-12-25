@@ -76,7 +76,7 @@ SparkStatus SparkStageRunnerResetSlots(SparkStageRunner *runner,
 	return(test_reset_status);
 }
 
-uint32_t SparkRunnerKvCount(const SparkStageRunner *runner)
+uint32_t SparkStageRunnerKvLayerCount(const SparkStageRunner *runner)
 {
 	(void)runner;
 	return(test_kv_layers);
@@ -122,13 +122,13 @@ const uint16_t *SparkStageRunnerTapRows(const SparkStageRunner *runner, uint32_t
 	return(0);
 }
 
-uint32_t SparkRunnerTapFirstRow(const SparkStageRunner *runner)
+uint32_t SparkStageRunnerTapFirstRow(const SparkStageRunner *runner)
 {
 	(void)runner;
 	return(0u);
 }
 
-uint64_t SparkRunnerTakeCaptureNs(SparkStageRunner *runner)
+uint64_t SparkStageRunnerTakeCaptureNs(SparkStageRunner *runner)
 {
 	(void)runner;
 	return 0u;
@@ -140,13 +140,13 @@ uint32_t SparkStageRunnerVerifyCapable(const SparkStageRunner *runner)
 	return(test_recurrent_bytes == 0u ? 1u : 0u);
 }
 
-uint32_t SparkRunnerTreeVerifyCapable(const SparkStageRunner *runner)
+uint32_t SparkStageRunnerTreeVerifyCapable(const SparkStageRunner *runner)
 {
 	(void)runner;
 	return(1u);
 }
 
-uint32_t SparkRunnerTreeSlotGrain(const SparkStageRunner *runner)
+uint32_t SparkStageRunnerTreeSlotGrain(const SparkStageRunner *runner)
 {
 	(void)runner;
 	return(SPARK_K3_SERVING_TP_DEGREE);

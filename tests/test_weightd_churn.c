@@ -253,7 +253,7 @@ static void check_midbake_death(const char *socket_path,const char *path)
 			CUdeviceptr base;
 			CUmemAccessDesc access = {0};
 			uint32_t i;
-			assert(WeightdExportLeaseBatch(client,generation,acquired.lease_identifier,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+			assert(SparkWeightdClientExportLeaseBatch(client,generation,acquired.lease_identifier,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 			assert(batch.status == SPARK_STATUS_OK && batch.batch_count == 2u && batch.lease_chunk_count == 2u);
 			access.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
 			access.location.id = 0;

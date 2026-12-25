@@ -95,7 +95,7 @@ static inline SparkStatus GemmaMlpRouterFloat(GemmaMlpCtx *ctx)
 	const uint32_t tm = GemmaRouterTileM(ctx->rows);
 	const uint32_t th = GemmaRouterThreads(ctx->rows);
 	const uint32_t id = GemmaRouterTileId(ctx->rows);
-	if (GemmaUpActMma(tm, 32u, th, 0u, true, id,
+	if (GemmaLaunchGateUpActMma(tm, 32u, th, 0u, true, id,
 		ctx->layer->gate_up, ctx->layer->router_proj, ctx->state->normed,
 		ctx->state->intermediate, ctx->state->router_probs, ctx->rows,
 		cfg->hidden, ctx->ffn, cfg->experts, ctx->act_mode,
@@ -159,11 +159,11 @@ static inline SparkStatus GemmaMlpSkinnySplit(GemmaMlpCtx *ctx)
 		SparkGpuArgP(ctx->state->intermediate),
 		SparkGpuArgP(use_lg != 0u ? ctx->state->router_logits : 0),
 		SparkGpuArgP(use_pr != 0u ? ctx->state->router_probs : 0),
-		SparkGpuWord(ctx->rows),
-		SparkGpuWord(cfg->hidden),
-		SparkGpuWord(ctx->ffn),
-		SparkGpuWord(rt_ex),
-		SparkGpuWord(ctx->act_mode),
+		SparkGpuArgU32(ctx->rows),
+		SparkGpuArgU32(cfg->hidden),
+		SparkGpuArgU32(ctx->ffn),
+		SparkGpuArgU32(rt_ex),
+		SparkGpuArgU32(ctx->act_mode),
 		SparkGpuArgF32(ctx->layer->swiglu_limit)
 	};
 	const uint32_t grid_y = (ctx->rows + rm - 1u) / rm;
@@ -187,10 +187,10 @@ static inline SparkStatus GemmaMlpSkinnyAct(GemmaMlpCtx *ctx)
 		SparkGpuArgP(ctx->layer->gate_up),
 		SparkGpuArgP(ctx->state->normed),
 		SparkGpuArgP(ctx->state->intermediate),
-		SparkGpuWord(ctx->rows),
-		SparkGpuWord(ctx->cfg->hidden),
-		SparkGpuWord(ctx->ffn),
-		SparkGpuWord(ctx->act_mode),
+		SparkGpuArgU32(ctx->rows),
+		SparkGpuArgU32(ctx->cfg->hidden),
+		SparkGpuArgU32(ctx->ffn),
+		SparkGpuArgU32(ctx->act_mode),
 		SparkGpuArgF32(ctx->layer->swiglu_limit)
 	};
 	const uint32_t grid_x = (ctx->ffn + 3u) / 4u;
@@ -257,7 +257,7 @@ static inline SparkStatus GemmaMlpDenseMma(GemmaMlpCtx *ctx)
 		th = 64u;
 		id = (uint32_t)GEMMA4SKL2_g4_dense_gu_mma_32x16;
 	}
-	if (GemmaUpActMma(tm, tn, th, smem, false, id, ctx->layer->gate_up, 0,
+	if (GemmaLaunchGateUpActMma(tm, tn, th, smem, false, id, ctx->layer->gate_up, 0,
 		ctx->state->normed, ctx->state->intermediate, 0, rows, ctx->cfg->hidden, ffn,
 		0u, ctx->act_mode, ctx->layer->swiglu_limit, ctx->stream) != LM_LAUNCH_OK)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

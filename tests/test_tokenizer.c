@@ -269,7 +269,7 @@ static void SparkTestTokenizerEncodesBatch(void)
     text_bytes[0u] = 3u;
     texts[1u] = "xyz";
     text_bytes[1u] = 3u;
-    assert(SparkTokenizerBatchUtf8(
+    assert(SparkTokenizerEncodeBatchUtf8(
         &tokenizer,
         texts,
         text_bytes,
@@ -343,7 +343,7 @@ static void SparkTestTokenizerCompiledFileAndConfiguredBatch(void)
     batch_configuration.overflow_token_counts = overflow_counts;
     batch_configuration.invalid_segment_counts = invalid_counts;
     batch_configuration.worker_count = 2u;
-    assert(SparkTokenizerUtf8Configured(
+    assert(SparkTokenizerEncodeBatchUtf8Configured(
         &loaded_tokenizer,
         &batch_configuration) == SPARK_STATUS_OK);
     assert(token_counts[0u] == 1u);

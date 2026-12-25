@@ -43,9 +43,9 @@
 #define SPARK_MISTRAL4_MODEL_MTP_MARKOV_RANK 512u
 
 static inline uint32_t SparkMistral4IsNope(uint32_t layer) { return (layer % 4u) == 3u ? 1u : 0u; }
-static inline uint32_t Mistral4IsKvShared(uint32_t layer) { return (layer >= 39u && (layer % 4u) == 3u) ? 1u :
+static inline uint32_t SparkMistral4IsKvShared(uint32_t layer) { return (layer >= 39u && (layer % 4u) == 3u) ? 1u :
     0u; }
-static inline uint32_t Mistral4HasIndexer(uint32_t layer) { return (layer <= 16u || (layer % 4u) == 0u ||
+static inline uint32_t SparkMistral4HasFullIndexer(uint32_t layer) { return (layer <= 16u || (layer % 4u) == 0u ||
     (layer % 4u) == 3u) ? 1u : 0u; }
 
 #endif

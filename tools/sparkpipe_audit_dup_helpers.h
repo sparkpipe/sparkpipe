@@ -45,7 +45,7 @@ static void sa_dup_win_fn(SaDupCtx *ctx, uint32_t fn_idx) {
         }
         if (info >= 3u) {
             uint64_t h = SaFnv1a(wh, sizeof(wh));
-            SaWinTableInsert(&ctx->wtab, &ctx->wcap, &ctx->wused, h, ((uint64_t)fn_idx << 32u) | off);
+            SaWinTableInsert(&ctx->wtab, &ctx->wcap, &ctx->wused, h, fn_idx, off);
         }
     }
 }
@@ -76,7 +76,7 @@ static void sa_dup_pair_bucket(SaDupCtx *ctx, const SaWinBucket *wb) {
                 ob = tmp;
             }
             key = (((uint64_t)(fa + 1u)) << 32u) | (uint64_t)(fb + 1u);
-            SaPairTableInsert(&ctx->ptab, &ctx->pcap, &ctx->pused, key, ((uint64_t)oa << 32u) | ob);
+            SaPairTableInsert(&ctx->ptab, &ctx->pcap, &ctx->pused, key, oa, ob);
         }
     }
 }

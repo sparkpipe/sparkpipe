@@ -67,7 +67,7 @@ typedef struct SparkModulePublishReport {
     char stored_link_unit_path[SPARK_MODULE_PATH_BYTES];
 } SparkModulePublishReport;
 
-const char *SparkModuleKindToString(SparkModuleLinkUnitKind link_unit_kind);
+const char *SparkModuleLinkUnitKindToString(SparkModuleLinkUnitKind link_unit_kind);
 void SparkModuleArtifactReset(SparkModuleArtifact *artifact);
 SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request, SparkModulePublishReport *report,
     char *error_buffer, uint32_t error_buffer_bytes);

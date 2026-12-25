@@ -220,7 +220,7 @@ static inline SparkStatus Mm3LaunchMoeLarge(MinimaxM3State *s, const MinimaxM3La
 		e2 = MinimaxM31Skl2_mm3_moe_nvfp4_mma_w2_m64(gx_dn, 1u, 1u, 0u, 1u, stream, L->w2, L->w2_scale, L->w2, L->w2_scale, s->moe_inter, s->moe_packed_out, s->group_row_offset, s->route_source_token, MM3_LOCAL_EXPERTS, MM3_MOE_INTER, MM3_HIDDEN, MM3_ACT_ALPHA, MM3_ACT_LIMIT);
 	}
 	if ( e1 != SPARK_GPU_SUCCESS || e2 != SPARK_GPU_SUCCESS ||
-		LmWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, s->shared_out, s->delta_bf16, rows, MM3_TOP_K, MM3_LOCAL_EXPERTS, MM3_HIDDEN, stream) != SPARK_GPU_SUCCESS )
+		LmMoeLocalWeightedFinalizeLaunch(s->moe_packed_out, s->route_packed_row, s->route_idx, s->route_wt, s->shared_out, s->delta_bf16, rows, MM3_TOP_K, MM3_LOCAL_EXPERTS, MM3_HIDDEN, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -271,7 +271,7 @@ static inline SparkStatus Mm3StepBegin(void *model, const SparkStageRunnerStep *
 	const CudaStageState *b = Mm3BaseC(s);
 	if ( !step || step->rows == 0u || step->rows > b->max_rows || !step->hidden_bf16 || !step->positions || !step->context_length || !step->sequence_of_row || b->kv_attached == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	SparkStatus st = CudaTreeBeginC(step, false, 0);
+	SparkStatus st = CudaStageCheckTreeBeginC(step, false, 0);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( s->rope_uploaded == 0u )
 	{
@@ -332,13 +332,13 @@ CUDA_STAGE_DEFINE_STEP(Mm3Step, Mm3StepBegin, Mm3StepLayer, Mm3StepEnd, MinimaxM
 static inline SparkStatus Mm3TapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
-	return CudaTapApplyC(MM3_TAG, 0, plan, s->tap_output, MM3_LAYERS, &s->tap_slab, &s->tap_stride, &s->has_tap);
+	return CudaStageTapPlanApplyC(MM3_TAG, 0, plan, s->tap_output, MM3_LAYERS, &s->tap_slab, &s->tap_stride, &s->has_tap);
 }
 
 static inline SparkStatus Mm3KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream)
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
-	return CudaTwoViewsC(MM3_PAGE_SLOTS, MM3_KV_SLOT_BYTES, s->kv_views, MM3_LAYERS, 2u * MM3_KV_WIDTH,
+	return CudaStageKeepMoveTwoViewsC(MM3_PAGE_SLOTS, MM3_KV_SLOT_BYTES, s->kv_views, MM3_LAYERS, 2u * MM3_KV_WIDTH,
 		MM3_IDX_SLOT_BYTES, s->idx_kv_views, MM3_LAYERS, MM3_HEAD_DIM, Mm3BaseC(s), step, kept, stream, false);
 }
 

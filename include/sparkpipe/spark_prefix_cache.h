@@ -195,19 +195,19 @@ SparkStatus SparkPrefixCacheProbePrompt(SparkPrefixCache *cache, uint64_t sequen
 SparkStatus SparkPrefixCacheLookupPrompt(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
     uint32_t token_count, SparkPrefixCacheLookup *lookup);
 
-SparkStatus SparkProbeLogicalBlockTable(SparkPrefixCache *cache, const uint32_t *token_ids,
+SparkStatus SparkPrefixCacheProbeLogicalBlockTable(SparkPrefixCache *cache, const uint32_t *token_ids,
     uint32_t token_count,
     uint32_t *logical_block_indices, uint32_t logical_block_capacity,
     uint32_t *matched_token_count_out, uint32_t *logical_block_count_out);
 
-SparkStatus SparkPrefixPrefixPrefetchSources(SparkPrefixCache *cache,
+SparkStatus SparkPrefixCacheProbeReusablePrefixPrefetchSources(SparkPrefixCache *cache,
     const uint32_t *token_ids, uint32_t token_count,
     SparkKvCachePrefetchSourceBlock *source_blocks, uint32_t source_block_capacity,
     uint32_t *matched_token_count_out, uint32_t *source_block_count_out);
 
-SparkStatus SparkPrefixResetLookaheadProtection(SparkPrefixCache *cache);
+SparkStatus SparkPrefixCacheResetLookaheadProtection(SparkPrefixCache *cache);
 
-SparkStatus SparkPrefixProtectPromptLookahead(SparkPrefixCache *cache, const uint32_t *token_ids,
+SparkStatus SparkPrefixCacheProtectPromptLookahead(SparkPrefixCache *cache, const uint32_t *token_ids,
     uint32_t token_count,
     uint32_t demand_weight, uint32_t *protected_token_count_out, uint32_t *protected_block_count_out);
 
@@ -219,10 +219,10 @@ SparkStatus SparkPrefixCacheCancelReservation(SparkPrefixCache *cache, uint64_t 
 
 SparkStatus SparkPrefixCacheCommitPrompt(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
     uint32_t token_count, SparkPrefixCacheLookup *lookup);
-SparkStatus SparkPrefixCommitPromptAfter(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
+SparkStatus SparkPrefixCacheCommitPromptAfter(SparkPrefixCache *cache, uint64_t sequence_id, const uint32_t *token_ids,
     uint32_t committed_token_count, uint32_t token_count, SparkPrefixCacheLookup *lookup);
 
-SparkStatus SparkPrefixLogicalBlockTable(SparkPrefixCache *cache, uint64_t sequence_id, uint32_t token_count,
+SparkStatus SparkPrefixCacheBuildLogicalBlockTable(SparkPrefixCache *cache, uint64_t sequence_id, uint32_t token_count,
     uint32_t *logical_block_indices, uint32_t logical_block_capacity, uint32_t *logical_block_count_out);
 
 SparkStatus SparkPrefixCacheReleaseSequence(SparkPrefixCache *cache, uint64_t sequence_id);
@@ -248,7 +248,7 @@ SparkStatus SparkPrefixCacheClearResume(SparkPrefixCache *cache, const uint32_t 
 
 SparkStatus SparkPrefixCacheSupersedeResume(SparkPrefixCache *cache, const uint32_t *token_ids, uint32_t token_count,
     uint32_t recent_count, uint32_t anchor_token_count, uint32_t *superseded_out);
-uint32_t SparkPrefixResumeTokenCount(SparkPrefixCache *cache, const uint32_t *token_ids,
+uint32_t SparkPrefixCacheResumeTokenCount(SparkPrefixCache *cache, const uint32_t *token_ids,
     uint32_t matched_token_count);
 
 SparkStatus SparkPrefixCacheExportCommitted(const SparkPrefixCache *cache,

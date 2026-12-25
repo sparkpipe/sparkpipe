@@ -5,7 +5,7 @@
 #error "INKLING2_MINI_CONTRACT_SHA256 must identify the model contract"
 #endif
 
-static void InklingMiniServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Inkling2MiniServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitFull(kv, tp_rank, tp_degree,
 		(uint64_t)SPARK_INKLING2_MINI_STAGE_PAGE_SLOTS * SPARK_INKLING2_MINI_STAGE_SLOT_BYTES,
@@ -15,7 +15,7 @@ static void InklingMiniServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStag
 		SPARK_INKLING2_MINI_STAGE_HEAD_DIM);
 }
 
-static uint32_t InklingServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t Inkling2MiniServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
 	return SparkStageCollectiveWidthRows(rows, SPARK_INKLING2_MINI_STAGE_HIDDEN, SPARK_INKLING2_MINI_STAGE_HIDDEN);
@@ -41,8 +41,8 @@ static const SparkStageServingModel Inkling2MiniStageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_INKLING2_MINI_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = InklingMiniServingKv,
-	.collective_sequences = InklingServingCollectiveSequences,
+	.kv_layout = Inkling2MiniServingKvLayout,
+	.collective_sequences = Inkling2MiniServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Inkling2MiniStageServing)

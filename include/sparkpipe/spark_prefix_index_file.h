@@ -64,7 +64,7 @@ SparkStatus SparkPrefixIndexWriterStart(
     SparkPrefixIndexWriter *writer,const char *path,const uint8_t model_sha256[SPARK_SHA256_DIGEST_BYTES],
         uint32_t block_token_count,uint32_t record_capacity);
 uint32_t SparkPrefixIndexWriterIdle(SparkPrefixIndexWriter *writer);
-void SparkPrefixWriterWaitIdle(SparkPrefixIndexWriter *writer);
+void SparkPrefixIndexWriterWaitIdle(SparkPrefixIndexWriter *writer);
 SparkPrefixCacheCommittedRecord *SparkPrefixIndexWriterBuffer(SparkPrefixIndexWriter *writer);
 void SparkPrefixIndexWriterSubmit(SparkPrefixIndexWriter *writer,uint32_t record_count);
 void SparkPrefixIndexWriterStop(SparkPrefixIndexWriter *writer);

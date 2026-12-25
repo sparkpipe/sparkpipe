@@ -66,7 +66,7 @@
 static inline bool Step5IsCsa(uint32_t layer) { return (layer % STEP5_PERIOD) == 3u; }
 static inline uint32_t Step5CsaIndex(uint32_t layer) { return layer / STEP5_PERIOD; }
 static inline bool Step5IsDenseMlp(uint32_t layer) { return layer < 3u || layer == 91u; }
-static inline bool StepIsFpMoe(uint32_t layer) { return layer >= 3u && layer <= 87u; }
+static inline bool Step5IsFp8Moe(uint32_t layer) { return layer >= 3u && layer <= 87u; }
 
 typedef struct Step5AttnWeights {
 	const float *attn_norm, *mlp_norm, *q_norm, *k_norm, *ssmax_s;
@@ -254,7 +254,7 @@ static inline SparkStatus Step5StepLayer(void *model, void *frame_ptr, uint32_t 
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus StepRingResetTags(const Step5State *s, uint32_t seq_slot, SparkGpuStream stream)
+static inline SparkStatus Step5MtpRingResetTags(const Step5State *s, uint32_t seq_slot, SparkGpuStream stream)
 {
 	if ( !s->mtp_ring_tags ) return SPARK_STATUS_OK;
 	const uint64_t layer_tags = (uint64_t)Step5BaseC(s)->slots * STEP5_SLIDING_WINDOW;
@@ -358,7 +358,7 @@ static inline SparkStatus Step5KeepRows(void *model, const SparkStageRunnerStep 
 	const SparkStatus st = CudaStageKeepRowsCheck(b, step, kept);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( step->tree != 0u )
-		return CudaMoveViewsC(STEP5_PAGE_SLOTS, STEP5_KV_PAGE_BYTES, STEP5_KV_SLOT_BYTES, b, s->kv_views, STEP5_LAYERS, 2u * STEP5_KV_WIDTH, STEP5_VERIFY_ROWS, step, kept, stream, false);
+		return CudaStageKeepMoveViewsC(STEP5_PAGE_SLOTS, STEP5_KV_PAGE_BYTES, STEP5_KV_SLOT_BYTES, b, s->kv_views, STEP5_LAYERS, 2u * STEP5_KV_WIDTH, STEP5_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
 
@@ -376,7 +376,7 @@ static inline SparkStatus Step5MtpDraftImpl(void *model, const SparkStep5MtpDraf
 	if ( !prev_h ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkStatus st = SPARK_STATUS_OK;
 	if ( s->mtp_ring_pos != 0 && req->anchor_position < s->mtp_ring_pos[req->sequence_slot] )
-	{ if ( s->mtp_restore_mask != 0 ) s->mtp_restore_mask[req->sequence_slot] = 0u; s->mtp_ring_pos[req->sequence_slot] = 0u; st = StepRingResetTags(s, req->sequence_slot, stream); }
+	{ if ( s->mtp_restore_mask != 0 ) s->mtp_restore_mask[req->sequence_slot] = 0u; s->mtp_ring_pos[req->sequence_slot] = 0u; st = Step5MtpRingResetTags(s, req->sequence_slot, stream); }
 	else st = Step5MtpRestoreRejected(s, req->sequence_slot, stream);
 	const uint64_t slots = b->slots, slot_elems = (uint64_t)STEP5_LOCAL_KV_HEADS * 2u * STEP5_HEAD_DIM;
 	const uint64_t kv_layer = slots * STEP5_SLIDING_WINDOW * slot_elems, tag_layer = slots * STEP5_SLIDING_WINDOW;
@@ -451,7 +451,7 @@ static inline SparkStatus Step5MtpResetImpl(void *model, uint32_t seq_slot, void
 	for ( uint32_t m = 0u; m < s->mtp_layers; ++m )
 		if ( SparkGpuMemsetAsync(s->mtp_ring_kv + (uint64_t)m * layer_elems + (uint64_t)seq_slot * slot_elems, 0, (size_t)(slot_elems * sizeof(uint16_t)), stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return StepRingResetTags(s, seq_slot, stream);
+	return Step5MtpRingResetTags(s, seq_slot, stream);
 }
 
 static inline uint32_t Step5Accepts(const SparkStageRunnerConfiguration *cfg)
@@ -465,7 +465,7 @@ static inline SparkStatus Step5ConfigFn(void *model, const SparkStageRunnerConfi
 		{ "intermediate", STEP5_DENSE_INTER }, { "moe_intermediate", STEP5_MOE_INTER } };
 	const SparkStatus st = CUDA_STAGE_PACK_EXPECT(STEP5_TAG, &s->pack_state.pack, checks);
 	if ( st != SPARK_STATUS_OK ) return st;
-	s->mtp_layers = 0u; (void)NamedNamedConfigU(&s->pack_state.pack, "mtp_layers", &s->mtp_layers);
+	s->mtp_layers = 0u; (void)SparkNamedPackConfigU32(&s->pack_state.pack, "mtp_layers", &s->mtp_layers);
 	if ( s->mtp_layers > STEP5_MTP_LAYERS ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	const uint32_t slots = Step5BaseC(s)->slots;
 	s->csa_max_regions = slots <= 4u ? 16384u : (slots <= 16u ? 4096u : 1024u);
@@ -586,7 +586,7 @@ static inline SparkStatus Step5LayerTensorsFn(void *model, uint32_t index, CudaS
 {
 	Step5State *s = (Step5State *)model; Step5Layer *L = &s->layers[index];
 	const uint64_t H = STEP5_HIDDEN, b2 = sizeof(uint16_t), b4 = sizeof(float);
-	L->is_csa = Step5IsCsa(index) ? 1u : 0u; L->is_dense = Step5IsDenseMlp(index) ? 1u : 0u; L->is_fp8_moe = StepIsFpMoe(index) ? 1u : 0u;
+	L->is_csa = Step5IsCsa(index) ? 1u : 0u; L->is_dense = Step5IsDenseMlp(index) ? 1u : 0u; L->is_fp8_moe = Step5IsFp8Moe(index) ? 1u : 0u;
 	Step5AddAttnTensors(t, &L->attn, L->is_csa != 0u);
 	if ( L->is_dense != 0u ) {
 		CudaStageTensorsAdd(t, "mlp.gate_proj", "bf16", (uint64_t)STEP5_LOCAL_DENSE_INTER * H * b2, (const void **)&L->dense_gate, 0u);

@@ -251,17 +251,17 @@ static SparkStatus PackRootU32(const SparkNamedPack *pack, const char *object, c
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus NamedNamedConfigU(const SparkNamedPack *pack, const char *key, uint32_t *value)
+SparkStatus SparkNamedPackConfigU32(const SparkNamedPack *pack, const char *key, uint32_t *value)
 {
 	return PackRootU32(pack, "config", key, value);
 }
 
-SparkStatus NamedNamedFormatU(const SparkNamedPack *pack, const char *key, uint32_t *value)
+SparkStatus SparkNamedPackFormatU32(const SparkNamedPack *pack, const char *key, uint32_t *value)
 {
 	return PackRootU32(pack, "format", key, value);
 }
 
-SparkStatus NamedTensorFieldU(const SparkNamedPack *pack, const char *name,
+SparkStatus SparkNamedPackTensorFieldU32(const SparkNamedPack *pack, const char *name,
 	const char *object, const char *field, uint32_t *value)
 {
 	if (pack == 0 || pack->private_state == 0 || name == 0) {

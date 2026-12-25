@@ -30,7 +30,7 @@ static void SparkTestFirmwareDemoDescription(void)
     assert(strcmp(description.model_id, "sparkpipe.firmware.demo") == 0);
     assert(strcmp(description.model_revision, "1") == 0);
     assert(description.stage_count == 2u);
-    assert(ShaHexIsValid(description.source_sha256));
+    assert(SparkSha256HexIsValid(description.source_sha256));
 
     cpu_stage = SparkFindModelStage(&description, "cpu_stage");
     assert(cpu_stage != 0);

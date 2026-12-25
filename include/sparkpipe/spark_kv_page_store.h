@@ -125,23 +125,23 @@ SparkKvPageStore;
 
 SparkStatus SparkKvPageStoreInitialize(SparkKvPageStore *store, const SparkKvPageStoreConfiguration *configuration);
 void SparkKvPageStoreDestroy(SparkKvPageStore *store);
-SparkStatus SparkKvWaitForTransfers(SparkKvPageStore *store);
+SparkStatus SparkKvPageStoreWaitForTransfers(SparkKvPageStore *store);
 SparkStatus SparkKvPageStoreWriteback(void *context, uint32_t logical_page_index, uint32_t physical_page_index,
 	uint64_t generation, uintptr_t key_device_address, uint64_t key_bytes, uintptr_t value_device_address,
 	uint64_t value_bytes);
 SparkStatus SparkKvPageStorePrefetch(SparkKvPageStore *store, SparkKvCacheArena *arena, uint32_t logical_page_index);
-SparkStatus SparkKvStoreRecordDigest(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation,
+SparkStatus SparkKvPageStoreRecordDigest(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation,
 	uint8_t digest[SPARK_KV_PAGE_STORE_DIGEST_BYTES]);
 SparkStatus SparkKvPageStoreReadback(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation,
 	uintptr_t destination, uint64_t bytes);
 SparkStatus SparkKvPageStoreProgress(SparkKvPageStore *store, SparkKvCacheArena *arena, uint32_t maximum_job_count);
-SparkStatus SparkKvStoreValidateRecord(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
+SparkStatus SparkKvPageStoreValidateRecord(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
 SparkStatus SparkKvPageStoreSupersede(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
 SparkStatus SparkKvPageStoreReleaseIdle(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
 SparkStatus SparkKvPageStoreInvalidate(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation);
 SparkStatus SparkKvPageStoreRekey(SparkKvPageStore *store, uint32_t from_page, uint64_t from_generation,
 	uint32_t to_page, uint64_t to_generation);
-SparkStatus SparkKvStoreInvalidatePair(SparkKvPageStore *first, SparkKvPageStore *second,
+SparkStatus SparkKvPageStoreInvalidatePair(SparkKvPageStore *first, SparkKvPageStore *second,
     uint32_t logical_page_index,
 	uint64_t generation);
 

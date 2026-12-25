@@ -582,7 +582,7 @@ static const uint32_t bank0_dimension_words[6] = {
 	SPARK_NVRM_BANK0_WORD_GRID_X, SPARK_NVRM_BANK0_WORD_GRID_Y, SPARK_NVRM_BANK0_WORD_GRID_Z
 };
 
-int NvrmBankWordClaimed(uint32_t word)
+int SparkNvrmBank0WordClaimed(uint32_t word)
 {
 	uint32_t index;
 	if (Bank0InRange(word, BANK0_WINDOW_WORD_SHARED, 2u) != 0u ||

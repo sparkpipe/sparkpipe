@@ -10,7 +10,7 @@ static SparkGpuError TestCreateStream(SparkGpuStream *stream,unsigned int flags)
 	TestStreamCalls++;
 	if ( TestStreamCalls == TestStreamFailure )
 		return(SPARK_GPU_ERROR_MEMORY_ALLOCATION);
-	return(GpuStreamCreateFlags(stream,flags));
+	return(SparkGpuStreamCreateWithFlags(stream,flags));
 }
 
 static SparkGpuError TestCreatePriorityStream(SparkGpuStream *stream,unsigned int flags,int priority)
@@ -22,11 +22,11 @@ static SparkGpuError TestCreatePriorityStream(SparkGpuStream *stream,unsigned in
 }
 
 #define main SparkModelResidentdProgramMain
-#define GpuStreamCreateFlags TestCreateStream
+#define SparkGpuStreamCreateWithFlags TestCreateStream
 #define SparkGpuStreamCreateWithPriority TestCreatePriorityStream
 #include "../node/model_residentd.c"
 #undef SparkGpuStreamCreateWithPriority
-#undef GpuStreamCreateFlags
+#undef SparkGpuStreamCreateWithFlags
 #undef main
 
 typedef struct TestSession
@@ -146,7 +146,7 @@ static int TestAdopt(TestSession *test)
 	assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets) == 0);
 	assert(SparkModelResidentdSetNonblocking(sockets[0]) == 0);
 	test->runtime.candidate_fd = sockets[0];
-	assert(IpcIpcInitializeHello(&hello,1u,0u,0u,101u,
+	assert(SparkModelResidentIpcInitializeHello(&hello,1u,0u,0u,101u,
 		&test->descriptor) == SPARK_STATUS_OK);
 	assert(SparkModelResidentdAdoptCandidate(&test->runtime,&hello) == SPARK_STATUS_OK);
 	return(sockets[1]);
@@ -157,7 +157,7 @@ static void TestReadHello(TestSession *test,int peer)
 	SparkModelResidentIpcHelloAck ack;
 	assert(SparkModelResidentdWriteClient(&test->runtime) == SPARK_STATUS_OK);
 	assert(read(peer,&ack,sizeof(ack)) == sizeof(ack));
-	assert(IpcValidateHelloAck(&ack,sizeof(ack),1u,0u,0u,
+	assert(SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),1u,0u,0u,
 		101u,&test->descriptor,&test->runtime.runtime_limits) == SPARK_STATUS_OK);
 	assert(ack.status == SPARK_STATUS_OK && ack.client_generation == 8u);
 }
@@ -172,7 +172,7 @@ static void TestPartialReplyIsNotReplayed(void)
 	assert(setsockopt(old[0],SOL_SOCKET,SO_SNDBUF,&size,sizeof(size)) == 0);
 	test.runtime.client.fd = old[0];
 	memset(test.messages[1],0x5a,sizeof(test.messages[1]));
-	assert(ResidentdQueueRawLocked(&test.runtime,test.messages[1],
+	assert(SparkModelResidentdQueueRawLocked(&test.runtime,test.messages[1],
 		sizeof(test.messages[1])) == SPARK_STATUS_OK);
 	assert(SparkModelResidentdWriteClient(&test.runtime) == SPARK_STATUS_OK);
 	assert(test.outputs[0].sent_bytes != 0u);
@@ -207,7 +207,7 @@ static void TestHelloReportsSubmissionFloor(void)
 	assert(SparkModelResidentdProgressReset(&test.runtime) == SPARK_STATUS_OK);
 	assert(SparkModelResidentdWriteClient(&test.runtime) == SPARK_STATUS_OK);
 	assert(read(peer,&ack,sizeof(ack)) == sizeof(ack));
-	assert(IpcValidateHelloAck(&ack,sizeof(ack),1u,0u,0u,
+	assert(SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),1u,0u,0u,
 		101u,&test.descriptor,&test.runtime.runtime_limits) == SPARK_STATUS_OK);
 	assert(ack.status == SPARK_STATUS_OK && ack.submission_id_floor == 1000737u);
 	close(peer);
@@ -233,12 +233,12 @@ static void TestCompetingClientPreservesOwner(void)
 	test.route.active = 1u;
 	test.route.client_generation = 7u;
 	test.slot.lease.lease_client_generation = 7u;
-	assert(ResidentdQueueRawLocked(&test.runtime,&byte,1u) == SPARK_STATUS_OK);
-	assert(IpcIpcInitializeHello(&hello,1u,0u,0u,101u,
+	assert(SparkModelResidentdQueueRawLocked(&test.runtime,&byte,1u) == SPARK_STATUS_OK);
+	assert(SparkModelResidentIpcInitializeHello(&hello,1u,0u,0u,101u,
 		&test.descriptor) == SPARK_STATUS_OK);
 	assert(SparkModelResidentdAdoptCandidate(&test.runtime,&hello) == SPARK_STATUS_BUSY);
 	assert(read(candidate[1],&ack,sizeof(ack)) == sizeof(ack));
-	assert(IpcValidateHelloAck(&ack,sizeof(ack),1u,0u,0u,
+	assert(SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),1u,0u,0u,
 		101u,&test.descriptor,&test.runtime.runtime_limits) == SPARK_STATUS_OK);
 	assert(ack.status == SPARK_STATUS_BUSY);
 	assert(read(candidate[1],&byte,1u) == 0);
@@ -283,7 +283,7 @@ static void TestResetWaitsForOwnedRoute(void)
 	int peer = TestAdopt(&test);
 	assert(test.route.active != 0u && test.route.abandoned != 0u);
 	assert(test.slot.active_owner == 1u && test.route.resident_slots_claimed == 1u);
-	ResidentdReportStuckRoutes(&test.runtime);
+	SparkModelResidentdReportStuckRoutes(&test.runtime);
 	assert(test.route.active != 0u && test.slot.active_owner == 1u);
 	assert(SparkModelResidentdProgressReset(&test.runtime) == SPARK_STATUS_OK);
 	assert(test.reset_calls == 0u && test.runtime.client.output_count == 0u);
@@ -318,7 +318,7 @@ static void TestFatalProgressExits(void)
 	TestInitialize(&test);
 	test.progress_status = SPARK_STATUS_BUSY;
 	SparkModelResidentdStop = 0;
-	assert(ResidentdOpenWakePipe(&test.runtime) == SPARK_STATUS_OK);
+	assert(SparkModelResidentdOpenWakePipe(&test.runtime) == SPARK_STATUS_OK);
 	SparkModelResidentdWake(&test.runtime);
 	assert(SparkModelResidentdRun(&test.runtime) == SPARK_STATUS_OK);
 	close(test.runtime.wake_read_fd);
@@ -337,7 +337,7 @@ static void TestDisconnectDoesNotRaiseSigpipe(void)
 	assert(SparkModelResidentConfigureSocket(sockets[0]) == SPARK_STATUS_OK);
 	test.runtime.client.fd = sockets[0];
 	close(sockets[1]);
-	assert(ResidentdQueueRawLocked(&test.runtime,&message,sizeof(message)) == SPARK_STATUS_OK);
+	assert(SparkModelResidentdQueueRawLocked(&test.runtime,&message,sizeof(message)) == SPARK_STATUS_OK);
 	assert(SparkModelResidentdWriteClient(&test.runtime) == SPARK_STATUS_IO_ERROR);
 	SparkModelResidentdDetachClient(&test.runtime);
 	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
@@ -411,7 +411,7 @@ static void TestFailedRouteSettlesRanSlots(void)
 		test.slot.request_id = bound_before[index] != 0u ? 20u : 0u;
 		test.slot.request_generation = bound_before[index];
 		test.slot.sequence_id = bound_before[index] != 0u ? 30u : 0u;
-		assert(ResidentdFailedRouteLocked(&test.runtime,&test.route,SPARK_STATUS_OK) == SPARK_STATUS_OK);
+		assert(SparkModelResidentdCloseFailedRouteLocked(&test.runtime,&test.route,SPARK_STATUS_OK) == SPARK_STATUS_OK);
 		assert(test.route.active == 0u && test.slot.active_owner == 0u && test.route.resident_slots_claimed == 0u);
 		assert(test.slot.bound == bound_after[index]);
 		assert(test.slot.request_id == (bound_after[index] != 0u ? 20u : 0u) && test.slot.sequence_id == (bound_after[index] != 0u ? 30u : 0u));
@@ -454,7 +454,7 @@ static void TestCancelledAndExpiredRoutesAbortPreparedCache(void)
 	TestSetupCommittedRoute(&test,SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT,1u,0u);
 	assert(SparkModelResidentdApplyTransportCompletionLocked(&test.runtime,&completion,1u) == SPARK_STATUS_OK);
 	assert(test.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
-	assert(ResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(SparkModelResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
 	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
 	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
 	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
@@ -463,7 +463,7 @@ static void TestCancelledAndExpiredRoutesAbortPreparedCache(void)
 	test.route.deadline_completion_queued = 1u;
 	assert(SparkModelResidentdApplyTransportCompletionLocked(&test.runtime,&completion,1u) == SPARK_STATUS_OK);
 	assert(test.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
-	assert(ResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(SparkModelResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
 	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
 	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
 	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
@@ -486,7 +486,7 @@ static void TestCancelledAndExpiredRoutesAbortPreparedCache(void)
 	test.route.deadline_completion_queued = 1u;
 	assert(SparkModelResidentdFinishRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
 	assert(test.route.active != 0u && test.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
-	assert(ResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(SparkModelResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
 	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
 	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
 	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);

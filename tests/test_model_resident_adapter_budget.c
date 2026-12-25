@@ -76,7 +76,7 @@ static void TestBudgetSetup(TestBudgetFixture *fixture,uint32_t capability_flags
 	fixture->runtime.adapter_library.adapter_interface.descriptor = &fixture->descriptor;
 	fixture->runtime.adapter_library.adapter_interface.submit = TestBudgetSubmit;
 	TestBudgetCheck(pthread_mutex_init(&fixture->runtime.mutex,0) == 0,"the runtime mutex initializes");
-	TestBudgetCheck(ResidentdOpenWakePipe(&fixture->runtime) == SPARK_STATUS_OK,"the wake pipe opens");
+	TestBudgetCheck(SparkModelResidentdOpenWakePipe(&fixture->runtime) == SPARK_STATUS_OK,"the wake pipe opens");
 	TestBudgetRoute(fixture,1u,1u);
 	TestBudgetRoute(fixture,0u,2u);
 }

@@ -10,19 +10,24 @@
 #define SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH 8u
 
 typedef struct SparkDraftTreeBranch {
-  uint32_t fork_step, length, tokens[SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH];
+  uint32_t fork_step;
+  uint32_t length;
+  uint32_t tokens[SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH];
   float scores[SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH];
 } SparkDraftTreeBranch;
 
 typedef struct SparkDraftTreeRankCtx {
   const SparkDraftTreeBranch *branches;
-  uint32_t ranked[SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES], ranked_len[SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES];
+  uint32_t ranked[SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES];
+  uint32_t ranked_len[SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES];
   float ranked_expected[SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES];
   uint32_t used;
 } SparkDraftTreeRankCtx;
 
 static inline uint32_t sdt_clamp_trunk(uint32_t *lim, uint32_t trunk) {
-  if (*lim > SPARK_SPECULATION_TREE_FRAME_MAX_ROWS) *lim = SPARK_SPECULATION_TREE_FRAME_MAX_ROWS;
+  if (*lim > SPARK_SPECULATION_TREE_FRAME_MAX_ROWS) {
+    *lim = SPARK_SPECULATION_TREE_FRAME_MAX_ROWS;
+  }
   return trunk > *lim - 1u ? *lim - 1u : trunk;
 }
 
@@ -48,9 +53,13 @@ static inline uint32_t sdt_copy_trunk(SparkDraftBridgeNode *nodes, uint32_t src_
 
 static inline float sdt_score_branch(const SparkDraftTreeBranch *b,
   uint32_t gate, float min_score, uint32_t *out_len) {
-  uint32_t max_len = b->length, usable = 0u;
-  float path = 1.0f, expected = 0.0f;
-  if (max_len > SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH) max_len = SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH;
+  uint32_t max_len = b->length;
+  uint32_t usable = 0u;
+  float path = 1.0f;
+  float expected = 0.0f;
+  if (max_len > SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH) {
+    max_len = SPARK_DRAFT_TREE_MAX_BRANCH_LENGTH;
+  }
   if (max_len > gate - b->fork_step) {
     max_len = gate - b->fork_step;
   }
@@ -193,31 +202,24 @@ static inline void sdt_insert_alt(SparkDraftTreeBranch *cands,
   }
 }
 
-typedef struct SparkDraftTreeReq {
-  uint32_t anchor_token_id, source_bit;
-  const uint32_t *tokens;
-  const float *scores;
-  uint32_t trunk, requested_depth, node_limit;
-  float min_score;
-} SparkDraftTreeReq;
-typedef struct SparkDraftTreeBranches {
-  const SparkDraftTreeBranch *items;
-  uint32_t count;
-} SparkDraftTreeBranches;
-static inline uint32_t SparkDraftTreePackBranches(
-  const SparkDraftTreeReq *r, SparkDraftTreeBranches br, SparkDraftBridgeNode *nodes) {
-  uint32_t lim = r->node_limit;
-  if (lim == 0u) return 0u;
-  uint32_t trunk = sdt_clamp_trunk(&lim, r->trunk);
-  sdt_fill_root(nodes, r->anchor_token_id, r->source_bit);
-  uint32_t count = sdt_copy_trunk(nodes, r->source_bit, r->tokens, r->scores, trunk);
-  uint32_t gate = r->requested_depth > trunk ? r->requested_depth : trunk;
-  if (br.items == 0 || br.count == 0u || lim <= gate + 1u) return count;
+static inline uint32_t SparkDraftTreePackBranches(uint32_t anchor_token_id, uint32_t source_bit,
+  const uint32_t *tokens, const float *scores, const SparkDraftTreeBranch *branches, uint32_t branch_count,
+  uint32_t trunk, uint32_t requested_depth, uint32_t node_limit, float min_score, SparkDraftBridgeNode *nodes) {
+  if (node_limit == 0u) {
+    return 0u;
+  }
+  trunk = sdt_clamp_trunk(&node_limit, trunk);
+  sdt_fill_root(nodes, anchor_token_id, source_bit);
+  uint32_t count = sdt_copy_trunk(nodes, source_bit, tokens, scores, trunk);
+  uint32_t gate = requested_depth > trunk ? requested_depth : trunk;
+  if (branches == 0 || branch_count == 0u || node_limit <= gate + 1u) {
+    return count;
+  }
   SparkDraftTreeRankCtx ctx;
-  ctx.branches = br.items;
+  ctx.branches = branches;
   ctx.used = gate;
-  sdt_rank_all(&ctx, br.count, trunk, r->tokens, r->min_score);
-  return sdt_emit_all(&ctx, nodes, count, lim, r->source_bit);
+  sdt_rank_all(&ctx, branch_count, trunk, tokens, min_score);
+  return sdt_emit_all(&ctx, nodes, count, node_limit, source_bit);
 }
 
 typedef struct SparkDraftAltCtx {
@@ -238,22 +240,23 @@ static inline uint32_t sdt_gather_alts(SparkDraftTreeBranch *cands, const SparkD
   return used;
 }
 
-typedef struct SparkDraftTreeAlts {
-  const uint32_t *tokens;
-  const float *scores;
-} SparkDraftTreeAlts;
-static inline uint32_t SparkDraftTreePack(
-  const SparkDraftTreeReq *r, SparkDraftTreeAlts alts, SparkDraftBridgeNode *nodes) {
+static inline uint32_t SparkDraftTreePack(uint32_t anchor_token_id, uint32_t source_bit,
+  const uint32_t *tokens, const float *scores, const uint32_t *alt_tokens, const float *alt_scores,
+  uint32_t trunk, uint32_t requested_depth, uint32_t node_limit, float min_score, SparkDraftBridgeNode *nodes) {
   SparkDraftTreeBranch cands[SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES];
-  uint32_t used = 0u, lim = r->node_limit;
-  if (lim == 0u) return 0u;
-  uint32_t cap_tr = sdt_clamp_trunk(&lim, r->trunk);
-  uint32_t gate = r->requested_depth > cap_tr ? r->requested_depth : cap_tr;
-  if (alts.tokens != 0 && alts.scores != 0 && lim > gate + 1u) {
-    SparkDraftAltCtx ac = {r->tokens, alts.tokens, alts.scores, cap_tr, r->min_score};
+  uint32_t used = 0u;
+  uint32_t lim = node_limit;
+  if (lim == 0u) {
+    return 0u;
+  }
+  uint32_t cap_tr = sdt_clamp_trunk(&lim, trunk);
+  uint32_t gate = requested_depth > cap_tr ? requested_depth : cap_tr;
+  if (alt_tokens != 0 && alt_scores != 0 && lim > gate + 1u) {
+    SparkDraftAltCtx ac = {tokens, alt_tokens, alt_scores, cap_tr, min_score};
     used = sdt_gather_alts(cands, &ac);
   }
-  return SparkDraftTreePackBranches(r, (SparkDraftTreeBranches){cands, used}, nodes);
+  return SparkDraftTreePackBranches(anchor_token_id, source_bit, tokens, scores,
+    cands, used, trunk, requested_depth, node_limit, min_score, nodes);
 }
 
 #endif

@@ -201,13 +201,13 @@ SparkStatus SparkStageRunnerSubmit(SparkStageRunner *runner, const SparkStageRun
 SparkStatus SparkStageRunnerResetSlots(SparkStageRunner *runner, const uint32_t *slots, uint32_t count);
 SparkStatus SparkStageRunnerGetStats(const SparkStageRunner *runner, SparkStageRunnerStats *stats_out);
 void SparkStageRunnerDestroy(SparkStageRunner *runner);
-uint32_t SparkRunnerKvCount(const SparkStageRunner *runner);
+uint32_t SparkStageRunnerKvLayerCount(const SparkStageRunner *runner);
 SparkStatus SparkStageRunnerAttachKv(SparkStageRunner *runner, const SparkStageRunnerKv *kv);
 uint64_t SparkStageRunnerRecurrentBytes(const SparkStageRunner *runner);
 uint32_t SparkStageRunnerVerifyCapable(const SparkStageRunner *runner);
-uint32_t SparkRunnerTreeVerifyCapable(const SparkStageRunner *runner);
-uint32_t SparkRunnerTreeSlotGrain(const SparkStageRunner *runner);
-uint64_t SparkRunnerTakeCaptureNs(SparkStageRunner *runner);
+uint32_t SparkStageRunnerTreeVerifyCapable(const SparkStageRunner *runner);
+uint32_t SparkStageRunnerTreeSlotGrain(const SparkStageRunner *runner);
+uint64_t SparkStageRunnerTakeCaptureNs(SparkStageRunner *runner);
 SparkStatus SparkStageRunnerKeepRows(SparkStageRunner *runner, const uint32_t *kept, uint32_t sequences);
 SparkStatus SparkStageRunnerKeepPath(SparkStageRunner *runner, const uint32_t *path_rows, const uint32_t *path_begin,
     const uint32_t *kept, uint32_t sequences);
@@ -217,7 +217,7 @@ SparkStatus SparkStageRunnerSetTaps(SparkStageRunner *runner, const SparkStageRu
 SparkStatus SparkStageRunnerTapShape(const SparkStageRunner *runner, uint32_t *hidden, uint32_t *total_layers);
 const uint16_t *SparkStageRunnerTapRows(const SparkStageRunner *runner, uint32_t step, uint32_t rows,
     uint64_t *row_stride_elements);
-uint32_t SparkRunnerTapFirstRow(const SparkStageRunner *runner);
+uint32_t SparkStageRunnerTapFirstRow(const SparkStageRunner *runner);
 SparkStatus SparkStageRunnerRecurrentCopy(SparkStageRunner *runner, uint32_t to_buffer, uint32_t slot, void *buffer,
     uint64_t bytes, SparkDeviceQueue *queue);
 SparkStatus SparkStageRunnerPackIdentity(const SparkStageRunner *runner, uint8_t *digest, uint32_t digest_bytes);

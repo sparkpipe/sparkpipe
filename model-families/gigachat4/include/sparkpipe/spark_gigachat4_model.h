@@ -67,10 +67,10 @@
 #define SPARK_GIGACHAT4_708B_GDN_K_HEADS 32u
 #define SPARK_GIGACHAT4_708B_GDN_V_HEADS 64u
 
-static inline uint32_t Gigachat4FullAttn(uint32_t layer) { return (layer % SPARK_GIGACHAT4_MODEL_FULL_PERIOD) ==
+static inline uint32_t SparkGigaChat4IsFullAttn(uint32_t layer) { return (layer % SPARK_GIGACHAT4_MODEL_FULL_PERIOD) ==
     SPARK_GIGACHAT4_MODEL_FULL_PHASE ? 1u : 0u; }
-static inline uint32_t Gigachat4FullSlot(uint32_t layer) { return layer / SPARK_GIGACHAT4_MODEL_FULL_PERIOD; }
-static inline uint32_t Gigachat4GdnSlot(uint32_t layer) { return layer - ((layer +
+static inline uint32_t SparkGigaChat4FullSlot(uint32_t layer) { return layer / SPARK_GIGACHAT4_MODEL_FULL_PERIOD; }
+static inline uint32_t SparkGigaChat4GdnSlot(uint32_t layer) { return layer - ((layer +
     1u) / SPARK_GIGACHAT4_MODEL_FULL_PERIOD); }
 
 #endif

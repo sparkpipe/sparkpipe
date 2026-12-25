@@ -15,7 +15,7 @@ static uint32_t Axk2ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree
 	return share > dbl ? share : dbl;
 }
 
-static void AxkTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Axk2Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 		(uint64_t)SPARK_AXK2_TP16_STAGE_PAGE_SLOTS * SPARK_AXK2_TP16_STAGE_KV_SLOT_BYTES,
@@ -45,7 +45,7 @@ static const SparkStageServingModel Axk2Tp16StageServing =
 	.tree_slot_grain = SPARK_AXK2_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_AXK2_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = AxkTpServingKv,
+	.kv_layout = Axk2Tp16ServingKvLayout,
 	.collective_sequences = Axk2ServingCollectiveSequences,
 };
 

@@ -15,7 +15,7 @@
 
 static const SparkTpMeshLaunchers *SparkTpMeshLaunchersRegistered;
 
-void TpCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers)
+void SparkTpDeviceCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers)
 {
     if (launchers == 0 || launchers->abi_version != SPARK_TP_MESH_LAUNCHERS_ABI_VERSION ||
         launchers->descriptor_bytes != (uint32_t)sizeof(*launchers) || launchers->copy_down == 0 ||
@@ -159,9 +159,9 @@ typedef struct SparkTpDeviceCollectiveImplementation {
     uint64_t round_count;
 } SparkTpDeviceCollectiveImplementation;
 
-static uint32_t device_collective_pageable_coherent(void)
+static uint32_t SparkTpDeviceCollectivePageableCoherent(void)
 {
-    int32_t device = 0,pageable = 0,host_tables = 0;
+    int device = 0,pageable = 0,host_tables = 0;
     if ( SparkGpuGetDevice(&device) != 0 ||
          SparkGpuDeviceGetAttribute(&pageable,SPARK_GPU_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS,device) != 0 ||
          SparkGpuDeviceGetAttribute(&host_tables,SPARK_GPU_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES,device) != 0 )
@@ -172,10 +172,10 @@ static uint32_t device_collective_pageable_coherent(void)
 static pthread_mutex_t SparkTpDeviceCollectiveRegistrationLock = PTHREAD_MUTEX_INITIALIZER;
 static SparkTpDeviceCollectiveImplementation *SparkTpDeviceCollectiveRegisteredOwners;
 
-static SparkStatus device_collective_release_region(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectiveReleaseRegion(SparkTpDeviceCollectiveImplementation *implementation)
 {
     SparkTpDeviceCollectiveImplementation *owner,**link;
-    int32_t result = 0;
+    int result = 0;
     if ( implementation->mesh_buffer == 0 ) return SPARK_STATUS_OK;
     pthread_mutex_lock(&SparkTpDeviceCollectiveRegistrationLock);
     for ( link = &SparkTpDeviceCollectiveRegisteredOwners; *link != 0 && *link != implementation;
@@ -206,10 +206,10 @@ static SparkStatus device_collective_release_region(SparkTpDeviceCollectiveImple
     return SPARK_STATUS_OK;
 }
 
-static void device_collective_invoke_completion(const SparkTpDeviceCollectiveSubmission *submission,
+static void SparkTpDeviceCollectiveInvokeCompletion(const SparkTpDeviceCollectiveSubmission *submission,
     uint64_t ordinal, SparkStatus status);
 
-static void device_collective_queue_completion(SparkTpDeviceCollectiveImplementation *implementation,
+static void SparkTpDeviceCollectiveQueueCompletion(SparkTpDeviceCollectiveImplementation *implementation,
     SparkTpDeviceCollectiveCompletionNode *node)
 {
     pthread_mutex_lock(&implementation->completion_lock);
@@ -222,7 +222,7 @@ static void device_collective_queue_completion(SparkTpDeviceCollectiveImplementa
     pthread_mutex_unlock(&implementation->completion_lock);
 }
 
-static void *device_collective_completion_thread(void *argument)
+static void *SparkTpDeviceCollectiveCompletionThread(void *argument)
 {
     SparkTpDeviceCollectiveImplementation *implementation = (SparkTpDeviceCollectiveImplementation *)argument;
     for (;;) {
@@ -239,13 +239,13 @@ static void *device_collective_completion_thread(void *argument)
         if (implementation->completion_head == 0)
             implementation->completion_tail = 0;
         pthread_mutex_unlock(&implementation->completion_lock);
-        device_collective_invoke_completion(&node->submission, node->ordinal,node->status);
+        SparkTpDeviceCollectiveInvokeCompletion(&node->submission, node->ordinal,node->status);
         free(node);
     }
     return 0;
 }
 
-SparkStatus SparkTpCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
+SparkStatus SparkTpDeviceCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
     SparkTpDeviceCollectiveConfig *config)
 {
     if ( topology == 0 || config == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -254,7 +254,7 @@ SparkStatus SparkTpCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology
     return SPARK_STATUS_OK;
 }
 
-SparkStatus TpCollectiveSliceTopology(const SparkTpDeviceCollectiveTopology *source,
+SparkStatus SparkTpDeviceCollectiveSliceTopology(const SparkTpDeviceCollectiveTopology *source,
     uint32_t first_rank, uint32_t rank_count, SparkTpDeviceCollectiveTopology *destination)
 {
     SparkTpDeviceCollectiveTopology sliced;
@@ -283,7 +283,7 @@ SparkStatus TpCollectiveSliceTopology(const SparkTpDeviceCollectiveTopology *sou
     return SPARK_STATUS_OK;
 }
 
-static void device_collective_invoke_completion(const SparkTpDeviceCollectiveSubmission *submission,
+static void SparkTpDeviceCollectiveInvokeCompletion(const SparkTpDeviceCollectiveSubmission *submission,
     uint64_t ordinal, SparkStatus status)
 {
     SparkTpDeviceCollectiveCompletion completion;
@@ -304,39 +304,39 @@ static void device_collective_invoke_completion(const SparkTpDeviceCollectiveSub
     (1ull << SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE_BITS)
 #define SPARK_TP_DEVICE_COLLECTIVE_ROUND_SPIN_TIMEOUT_NS (120ull * 1000000000ull)
 
-static uint64_t collective_base_cell_offset(uint32_t band_index)
+static uint64_t SparkTpDeviceCollectiveBaseCellOffset(uint32_t band_index)
 {
     return SPARK_WEIGHTD_MESH_DOORBELL_OFFSET + (SPARK_WEIGHTD_MESH_DOORBELL_CELL_BASE + 2u * band_index) *
         SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES;
 }
 
-static uint64_t collective_cancel_cell_offset(uint32_t band_index)
+static uint64_t SparkTpDeviceCollectiveCancelCellOffset(uint32_t band_index)
 {
     return SPARK_WEIGHTD_MESH_DOORBELL_OFFSET + (SPARK_WEIGHTD_MESH_DOORBELL_CELL_CANCEL + 2u * band_index) *
         SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES;
 }
 
-static uint32_t device_collective_band_index(const SparkTpDeviceCollectiveImplementation *implementation)
+static uint32_t SparkTpDeviceCollectiveBandIndex(const SparkTpDeviceCollectiveImplementation *implementation)
 {
     return (uint32_t)(implementation->band_base / (SPARK_WEIGHTD_MESH_SLOT_BYTES * SPARK_WEIGHTD_MESH_SLOTS_PER_BAND));
 }
 
-static uint64_t collective_spin_budget_ns(const SparkTpDeviceCollectiveImplementation *implementation)
+static uint64_t SparkTpDeviceCollectiveSpinBudgetNs(const SparkTpDeviceCollectiveImplementation *implementation)
 {
     return implementation->round_timeout_ns < SPARK_TP_DEVICE_COLLECTIVE_ROUND_SPIN_TIMEOUT_NS ? implementation->round_timeout_ns : SPARK_TP_DEVICE_COLLECTIVE_ROUND_SPIN_TIMEOUT_NS;
 }
 
-static uint8_t *device_collective_peer_slot(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t rank, uint64_t parity)
+static uint8_t *SparkTpDeviceCollectivePeerSlot(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t rank, uint64_t parity)
 {
     return implementation->mesh_buffer + implementation->band_base + ((uint64_t)rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + parity) * implementation->slot_bytes;
 }
 
-static volatile uint64_t *device_collective_cancel_cell(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t band_index)
+static volatile uint64_t *SparkTpDeviceCollectiveCancelCell(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t band_index)
 {
-    return (volatile uint64_t *)(implementation->mesh_buffer + collective_cancel_cell_offset(band_index));
+    return (volatile uint64_t *)(implementation->mesh_buffer + SparkTpDeviceCollectiveCancelCellOffset(band_index));
 }
 
-SparkStatus SparkTpCollectiveMeshTopology(uint32_t rank,uint32_t degree,
+SparkStatus SparkTpDeviceCollectiveMeshTopology(uint32_t rank,uint32_t degree,
     const uint32_t *mesh_ranks,SparkWeightdMeshTopology *topology)
 {
     uint32_t seen = 0u;
@@ -356,7 +356,7 @@ SparkStatus SparkTpCollectiveMeshTopology(uint32_t rank,uint32_t degree,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_publish_base(
+static SparkStatus SparkTpDeviceCollectivePublishBase(
     SparkTpDeviceCollectiveImplementation *implementation,uint64_t offset,uint64_t value)
 {
     volatile uint64_t *cell = (volatile uint64_t *)(implementation->mesh_buffer+offset);
@@ -368,28 +368,28 @@ static SparkStatus device_collective_publish_base(
         implementation->physical_peer_mask,offset+8u,offset+8u,16u,value,offset, implementation->round_timeout_ns);
 }
 
-static SparkStatus device_collective_validate_base(
+static SparkStatus SparkTpDeviceCollectiveValidateBase(
     SparkTpDeviceCollectiveImplementation *implementation,volatile uint64_t *cell)
 {
     __sync_synchronize();
     if (cell[1] == implementation->packed_rank_map && cell[2] == implementation->tp_degree)
         return SPARK_STATUS_OK;
     fprintf(stderr,"MESH-TOPOLOGY-MISMATCH rank=%u local=%016llx/%u peer=%016llx/%llu\n",
-        implementation->tp_rank,(uint64_t)implementation->packed_rank_map,
-        implementation->tp_degree,(uint64_t)cell[1],(uint64_t)cell[2]);
+        implementation->tp_rank,(unsigned long long)implementation->packed_rank_map,
+        implementation->tp_degree,(unsigned long long)cell[1],(unsigned long long)cell[2]);
     SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 }
 
 static SparkStatus SparkTpDeviceCollectiveRebase(SparkTpDeviceCollectiveImplementation *implementation,
     uint32_t use_broadcast)
 {
-    uint32_t band_index = device_collective_band_index(implementation);
-    uint64_t base_offset = collective_base_cell_offset(band_index);
+    uint32_t band_index = SparkTpDeviceCollectiveBandIndex(implementation);
+    uint64_t base_offset = SparkTpDeviceCollectiveBaseCellOffset(band_index);
     volatile uint64_t *base_cell = (volatile uint64_t *)
         (implementation->mesh_buffer + base_offset);
     volatile uint64_t *cancel_cell = (volatile uint64_t *)
         (implementation->mesh_buffer +
-        collective_cancel_cell_offset(device_collective_band_index(implementation)));
+        SparkTpDeviceCollectiveCancelCellOffset(SparkTpDeviceCollectiveBandIndex(implementation)));
     uint64_t deadline = SparkMonotonicNs() + implementation->round_timeout_ns;
     implementation->cancel_seen = *cancel_cell;
     implementation->cancel_expected_seeded = 0u;
@@ -401,7 +401,7 @@ static SparkStatus SparkTpDeviceCollectiveRebase(SparkTpDeviceCollectiveImplemen
                 SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE_BITS) >
                 SPARK_TP_DEVICE_COLLECTIVE_CHAIN_ID_MASK ) {
             fprintf(stderr, "CKEY-RESET rank=0 poisoned epoch cell=%llu round_seq=%llu\n",
-                (uint64_t)*base_cell, (uint64_t)implementation->round_seq);
+                (unsigned long long)*base_cell, (unsigned long long)implementation->round_seq);
             *base_cell = 0ull;
             implementation->round_seq = 0ull;
             implementation->base_seen = 0ull;
@@ -411,15 +411,15 @@ static SparkStatus SparkTpDeviceCollectiveRebase(SparkTpDeviceCollectiveImplemen
             high = *base_cell;
         base = ((high / SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE) + 1ull) * SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE;
         fprintf(stderr,"CKEY-REBASE rank=%u band=%u base=%llu high=%llu round_seq=%llu cell_before=%llu\n",
-            implementation->tp_rank,band_index, (uint64_t)base,(uint64_t)high,
-            (uint64_t)implementation->round_seq, (uint64_t)*base_cell);
+            implementation->tp_rank,band_index, (unsigned long long)base,(unsigned long long)high,
+            (unsigned long long)implementation->round_seq, (unsigned long long)*base_cell);
         base_cell[1] = implementation->packed_rank_map;
         base_cell[2] = implementation->tp_degree;
         __sync_synchronize();
         *base_cell = base;
         if ( use_broadcast != 0u ) {
             __sync_synchronize();
-            SparkStatus status = device_collective_publish_base(implementation,base_offset,base);
+            SparkStatus status = SparkTpDeviceCollectivePublishBase(implementation,base_offset,base);
             if (status != SPARK_STATUS_OK) return status;
         }
         implementation->base_seen = base;
@@ -428,16 +428,16 @@ static SparkStatus SparkTpDeviceCollectiveRebase(SparkTpDeviceCollectiveImplemen
         while ( *base_cell == marker ) {
             if ( *cancel_cell != implementation->cancel_seen ) {
                 fprintf(stderr, "REBASE-CANCEL-QUIET rank=%u cell=%llu marker=%llu\n",
-                    implementation->tp_rank, (uint64_t)*base_cell, (uint64_t)marker);
+                    implementation->tp_rank, (unsigned long long)*base_cell, (unsigned long long)marker);
                 return SPARK_STATUS_BUSY;
             }
             if ( SparkMonotonicNs() >= deadline ) {
                 fprintf(stderr, "REBASE-TIMEOUT-QUIET rank=%u cell=%llu marker=%llu\n",
-                    implementation->tp_rank, (uint64_t)*base_cell, (uint64_t)marker);
+                    implementation->tp_rank, (unsigned long long)*base_cell, (unsigned long long)marker);
                 return SPARK_STATUS_BUSY;
             }
         }
-        SparkStatus status = device_collective_validate_base(implementation,base_cell);
+        SparkStatus status = SparkTpDeviceCollectiveValidateBase(implementation,base_cell);
         if (status != SPARK_STATUS_OK) return status;
         implementation->base_seen = *base_cell;
     }
@@ -447,19 +447,19 @@ static SparkStatus SparkTpDeviceCollectiveRebase(SparkTpDeviceCollectiveImplemen
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_ensure_cells(SparkTpDeviceCollectiveImplementation *implementation);
-static SparkStatus device_collective_prepare_hardware(SparkTpDeviceCollectiveImplementation *implementation);
+static SparkStatus SparkTpDeviceCollectiveEnsureCells(SparkTpDeviceCollectiveImplementation *implementation);
+static SparkStatus SparkTpDeviceCollectivePrepareHardware(SparkTpDeviceCollectiveImplementation *implementation);
 
-static SparkStatus device_collective_stream_terminal(SparkDeviceQueue *stream)
+static SparkStatus SparkTpDeviceCollectiveStreamTerminal(SparkDeviceQueue *stream)
 {
-    int32_t result;
+    int result;
     result = SparkGpuStreamQuery(stream);
     if ( result == SPARK_GPU_ERROR_NOT_READY ) return SPARK_STATUS_BUSY;
     if ( result != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_begin_activity(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectiveBeginActivity(SparkTpDeviceCollectiveImplementation *implementation)
 {
     SparkStatus status;
     if ( __atomic_load_n(&implementation->completion_stop,__ATOMIC_ACQUIRE) != 0u )
@@ -474,17 +474,17 @@ static SparkStatus device_collective_begin_activity(SparkTpDeviceCollectiveImple
     return status;
 }
 
-static SparkStatus device_collective_use_stream(SparkTpDeviceCollectiveImplementation *implementation,SparkDeviceQueue *stream)
+static SparkStatus SparkTpDeviceCollectiveUseStream(SparkTpDeviceCollectiveImplementation *implementation,SparkDeviceQueue *stream)
 {
     SparkStatus status;
     if ( implementation->seed_stream != 0 && implementation->seed_stream != stream && SparkGpuStreamSynchronize(implementation->seed_stream) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     implementation->seed_stream = 0;
     if ( implementation->active_stream_valid != 0u && implementation->active_stream != stream ) {
-        status = device_collective_stream_terminal(implementation->active_stream);
+        status = SparkTpDeviceCollectiveStreamTerminal(implementation->active_stream);
         if ( status != SPARK_STATUS_OK ) return status;
     }
-    status = device_collective_begin_activity(implementation);
+    status = SparkTpDeviceCollectiveBeginActivity(implementation);
     if ( status == SPARK_STATUS_OK ) {
         implementation->active_stream = stream;
         implementation->active_stream_valid = 1u;
@@ -492,7 +492,7 @@ static SparkStatus device_collective_use_stream(SparkTpDeviceCollectiveImplement
     return status;
 }
 
-static SparkStatus device_collective_end_activity(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectiveEndActivity(SparkTpDeviceCollectiveImplementation *implementation)
 {
     SparkStatus status;
     if ( implementation->mesh_activity_active == 0u ) return SPARK_STATUS_OK;
@@ -506,7 +506,7 @@ static SparkStatus device_collective_end_activity(SparkTpDeviceCollectiveImpleme
     return status;
 }
 
-SparkStatus TpCollectiveEndChain(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus SparkTpDeviceCollectiveEndChain(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     SparkStatus status;
@@ -514,14 +514,14 @@ SparkStatus TpCollectiveEndChain(SparkTpDeviceCollective *collective,SparkDevice
     implementation = collective->implementation;
     if ( implementation->active_stream_valid == 0u ) return SPARK_STATUS_OK;
     if ( implementation->active_stream != stream ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    status = device_collective_stream_terminal(stream);
+    status = SparkTpDeviceCollectiveStreamTerminal(stream);
     if ( status != SPARK_STATUS_OK ) return status;
     implementation->active_stream = implementation->seed_stream = 0;
     implementation->active_stream_valid = 0u;
     return SPARK_STATUS_OK;
 }
 
-static uint64_t device_collective_wave_epoch(
+static uint64_t SparkTpDeviceCollectiveWaveEpoch(
     const SparkTpDeviceCollectiveImplementation *implementation,uint64_t request_id)
 {
     uint64_t mix = implementation->packed_rank_map ^ ((uint64_t)implementation->tp_degree << 59u);
@@ -531,7 +531,7 @@ static uint64_t device_collective_wave_epoch(
     return 1ull + mix % SPARK_TP_DEVICE_COLLECTIVE_EPOCH_KEYS + request_id;
 }
 
-static SparkStatus device_collective_seed_epoch(
+static SparkStatus SparkTpDeviceCollectiveSeedEpoch(
     SparkTpDeviceCollectiveImplementation *implementation,uint64_t epoch,void *queue)
 {
     uint64_t *seed = (uint64_t *)(uintptr_t)(implementation->published_host_cell + SPARK_TP_MESH_ROUND_CONTROL_WORDS);
@@ -540,8 +540,8 @@ static SparkStatus device_collective_seed_epoch(
         (implementation->active_stream_valid != 0u ? implementation->active_stream : 0);
     const size_t first = SPARK_TP_MESH_ROUND_CONTROL_WORD_CANCEL_EXPECTED;
     const size_t count = SPARK_TP_MESH_ROUND_CONTROL_WORD_SHIPPED_CELL - first;
-    implementation->cancel_seen = *device_collective_cancel_cell(implementation,
-        device_collective_band_index(implementation));
+    implementation->cancel_seen = *SparkTpDeviceCollectiveCancelCell(implementation,
+        SparkTpDeviceCollectiveBandIndex(implementation));
     memset(seed + first,0,count * sizeof(uint64_t));
     seed[SPARK_TP_MESH_ROUND_CONTROL_WORD_CANCEL_EXPECTED] = implementation->cancel_seen;
     seed[SPARK_TP_MESH_ROUND_CONTROL_WORD_EPOCH] = epoch;
@@ -575,30 +575,30 @@ SparkStatus SparkTpDeviceCollectiveChainKeyQueue(SparkTpDeviceCollective *collec
     implementation = collective->implementation;
     if ( request_id > SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX ) {
         fprintf(stderr,"COLLECTIVE-EPOCH-RANGE rank=%u band=%u request=%llu limit=%llu: the rank's epochs are used up, restart the lane\n",
-            implementation->tp_rank,device_collective_band_index(implementation),(uint64_t)request_id,
-            (uint64_t)SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX);
+            implementation->tp_rank,SparkTpDeviceCollectiveBandIndex(implementation),(unsigned long long)request_id,
+            (unsigned long long)SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX);
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     if ( implementation->mesh_buffer == 0 || implementation->capture_armed != 0u )
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    epoch = device_collective_wave_epoch(implementation,request_id);
+    epoch = SparkTpDeviceCollectiveWaveEpoch(implementation,request_id);
     if ( epoch < implementation->chain_epoch ) {
         fprintf(stderr,"COLLECTIVE-EPOCH-FELL rank=%u band=%u request=%llu epoch=%llu last=%llu: request ids rise for as long as a rank lives\n",
-            implementation->tp_rank,device_collective_band_index(implementation),(uint64_t)request_id,
-            (uint64_t)epoch,(uint64_t)implementation->chain_epoch);
+            implementation->tp_rank,SparkTpDeviceCollectiveBandIndex(implementation),(unsigned long long)request_id,
+            (unsigned long long)epoch,(unsigned long long)implementation->chain_epoch);
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     status = implementation->active_stream_valid != 0u ?
-        device_collective_stream_terminal(implementation->active_stream) : SPARK_STATUS_OK;
+        SparkTpDeviceCollectiveStreamTerminal(implementation->active_stream) : SPARK_STATUS_OK;
     if ( status == SPARK_STATUS_OK && implementation->hardware_wait != 0u )
-        status = device_collective_prepare_hardware(implementation);
+        status = SparkTpDeviceCollectivePrepareHardware(implementation);
     if ( status == SPARK_STATUS_OK )
-        status = device_collective_begin_activity(implementation);
+        status = SparkTpDeviceCollectiveBeginActivity(implementation);
     if ( status == SPARK_STATUS_OK )
-        status = device_collective_ensure_cells(implementation);
+        status = SparkTpDeviceCollectiveEnsureCells(implementation);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( epoch != implementation->chain_epoch ) {
-        status = device_collective_seed_epoch(implementation,epoch,queue);
+        status = SparkTpDeviceCollectiveSeedEpoch(implementation,epoch,queue);
         if ( status != SPARK_STATUS_OK ) return status;
     }
     implementation->chain_key = (epoch << SPARK_TP_DEVICE_COLLECTIVE_CHAIN_ID_BITS) |
@@ -611,7 +611,7 @@ SparkStatus SparkTpDeviceCollectiveChainKey(SparkTpDeviceCollective *collective,
     return SparkTpDeviceCollectiveChainKeyQueue(collective,request_id,0);
 }
 
-static SparkStatus device_collective_ensure_cells(SparkTpDeviceCollectiveImplementation *implementation);
+static SparkStatus SparkTpDeviceCollectiveEnsureCells(SparkTpDeviceCollectiveImplementation *implementation);
 
 static uint32_t SparkTpDeviceCollectiveDeferred(const SparkTpDeviceCollectiveImplementation *implementation,const SparkTpDeviceCollectiveSubmission *submission)
 {
@@ -620,7 +620,7 @@ static uint32_t SparkTpDeviceCollectiveDeferred(const SparkTpDeviceCollectiveImp
 
 static const uint64_t spark_tp_mesh_record_zero[SPARK_TP_MESH_ROUND_CONTROL_RECORD_WORDS] = {0u,0u,0u,0u,0u,0u};
 
-static void device_collective_report_records(SparkTpDeviceCollectiveImplementation *implementation,volatile uint64_t *words)
+static void SparkTpDeviceCollectiveReportRecords(SparkTpDeviceCollectiveImplementation *implementation,volatile uint64_t *words)
 {
     uint32_t index;
     if ( SparkTpMeshRecordPrint(stderr,implementation->tp_rank,words) == 0u ) return;
@@ -631,11 +631,11 @@ static void device_collective_report_records(SparkTpDeviceCollectiveImplementati
         fprintf(stderr,"MESH-RECORD-CLEAR-FAIL rank=%u cuda=%s\n",implementation->tp_rank,SparkGpuGetErrorString(SparkGpuGetLastError()));
 }
 
-static SparkStatus device_collective_read_control(SparkTpDeviceCollectiveImplementation *implementation,SparkDeviceQueue *stream)
+static SparkStatus SparkTpDeviceCollectiveReadControl(SparkTpDeviceCollectiveImplementation *implementation,SparkDeviceQueue *stream)
 {
     if ( SparkGpuMemcpyAsync((void *)implementation->published_host_cell,implementation->round_control,SPARK_TP_MESH_ROUND_CONTROL_BYTES,SPARK_GPU_COPY_DEVICE_TO_HOST,stream) != 0 || SparkGpuStreamSynchronize(stream) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    device_collective_report_records(implementation,implementation->published_host_cell);
+    SparkTpDeviceCollectiveReportRecords(implementation,implementation->published_host_cell);
     memcpy(&implementation->round_control_host,(const void *)implementation->published_host_cell,sizeof(implementation->round_control_host));
     implementation->publish_ack_prev = implementation->round_control_host.round_seq;
     implementation->cell_mirror = implementation->round_control_host.seq;
@@ -643,22 +643,22 @@ static SparkStatus device_collective_read_control(SparkTpDeviceCollectiveImpleme
     return SPARK_STATUS_OK;
 }
 
-static uint32_t device_collective_slice_routes(const SparkTpDeviceCollectiveImplementation *implementation)
+static uint32_t SparkTpDeviceCollectiveSliceRoutes(const SparkTpDeviceCollectiveImplementation *implementation)
 {
     return(implementation->slice_routes);
 }
 
-static uint32_t collective_reduce_scatter_ready(const SparkTpDeviceCollectiveImplementation *implementation)
+static uint32_t SparkTpDeviceCollectiveReduceScatterReady(const SparkTpDeviceCollectiveImplementation *implementation)
 {
     return implementation->hardware_wait != 0u && implementation->mesh_device != 0 &&
-        (device_collective_slice_routes(implementation) & SPARK_TP_MESH_ROUTES_PEER) != 0u ? 1u : 0u;
+        (SparkTpDeviceCollectiveSliceRoutes(implementation) & SPARK_TP_MESH_ROUTES_PEER) != 0u ? 1u : 0u;
 }
 
-static uint32_t pair_all_reduce_fits(const SparkTpDeviceCollectiveImplementation *implementation,uint64_t elements)
+static uint32_t SparkTpDeviceCollectivePairAllReduceFits(const SparkTpDeviceCollectiveImplementation *implementation,uint64_t elements)
 {
-    return collective_reduce_scatter_ready(implementation) != 0u && implementation->pair_share != 0 &&
+    return SparkTpDeviceCollectiveReduceScatterReady(implementation) != 0u && implementation->pair_share != 0 &&
         elements / implementation->tp_degree <= implementation->pair_share_elements &&
-        TpMeshPairReduce(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ? 1u : 0u;
+        SparkTpMeshAllReducePairFirst(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ? 1u : 0u;
 }
 
 static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveImplementation *implementation,uint32_t operation,uint64_t elements,uint32_t rounds,uint32_t slice_routes,uint64_t *phases_out)
@@ -670,14 +670,14 @@ static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveIm
     phases = 2u * SparkTpMeshTreeLevels(implementation->tp_degree);
     if ( implementation->hardware_wait != 0u ) {
         chunks = SparkTpMeshDirectChunks(elements,implementation->tp_degree,operation,implementation->slot_bytes);
-        phases = TpMeshChunkPhases(elements,implementation->tp_degree,operation,slice_routes);
+        phases = SparkTpMeshDirectPhasesPerChunk(elements,implementation->tp_degree,operation,slice_routes);
         if ( SparkTpMeshDirectPipelined(elements,implementation->tp_degree,operation,implementation->slot_bytes) != 0u &&
              (slice_routes & SPARK_TP_MESH_ROUTES_PAIR) == 0u )
-            chunks = SparkTpMeshPipelineChunks(TpMeshDirectElems(elements,implementation->tp_degree,operation),
+            chunks = SparkTpMeshPipelineChunks(SparkTpMeshDirectLocalElements(elements,implementation->tp_degree,operation),
                 SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + ((slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u ? SPARK_TP_MESH_PAIR_FIRST_GATHER_EXTRA_ROUNDS : 1u);
         if ( phases == 2u && (slice_routes & SPARK_TP_MESH_ROUTES_PEER) != 0u )
-            chunks = (TpMeshDirectElems(elements,implementation->tp_degree,operation) - 1u) /
-                TpMeshPeerCapacity(implementation->tp_degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) + 1u;
+            chunks = (SparkTpMeshDirectLocalElements(elements,implementation->tp_degree,operation) - 1u) /
+                SparkTpMeshDirectPeerCapacity(implementation->tp_degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES) + 1u;
     }
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 ) {
         if ( elements < implementation->tp_degree ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -685,15 +685,15 @@ static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveIm
             SparkTpMeshPipelineChunks(elements / implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 1u :
             SparkTpMeshScatterChunks(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
         if ( (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u )
-            chunks = TpMeshScatterChunks(elements / implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 2u;
+            chunks = SparkTpMeshPairFirstScatterChunks(elements / implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 2u;
         phases = 1u;
     }
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL ) {
         chunks = (slice_routes & SPARK_TP_MESH_ROUTES_PEER) == 0u ?
-            TpMeshAllChunks(elements,implementation->tp_degree,implementation->slot_bytes) :
-            TpMeshAllPipelined(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ?
+            SparkTpMeshAllToAllChunks(elements,implementation->tp_degree,implementation->slot_bytes) :
+            SparkTpMeshAllToAllPipelined(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ?
             SparkTpMeshPipelineChunks(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) + 1u :
-            TpMeshPeerChunks(elements,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
+            SparkTpMeshAllToAllPeerChunks(elements,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
         phases = 1u;
         if ( chunks == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
@@ -703,7 +703,7 @@ static SparkStatus SparkTpDeviceCollectivePhases(const SparkTpDeviceCollectiveIm
     return SPARK_STATUS_OK;
 }
 
-static uint32_t device_collective_row_elements(const SparkTpDeviceCollectiveImplementation *implementation,
+static uint32_t SparkTpDeviceCollectiveRowElements(const SparkTpDeviceCollectiveImplementation *implementation,
     const SparkTpDeviceCollectiveSubmission *submission)
 {
     return submission->row_elements != 0u ? submission->row_elements : implementation->local_hidden_dimension;
@@ -713,7 +713,7 @@ static const char *const SparkTpDeviceCollectivePathNames[] = {
     "none","host-round","tree","direct","rsag-slice","rsag-peer","all-to-all-scatter","all-to-all-peer","reduce-scatter-peer","direct-pipelined","pair-gather",
     "reduce-scatter-pipelined","pair-first-reduce-scatter","pair-first-all-gather"};
 
-static void device_collective_log_path(SparkTpDeviceCollectiveImplementation *implementation,
+static void SparkTpDeviceCollectiveLogPath(SparkTpDeviceCollectiveImplementation *implementation,
     uint32_t operation,uint32_t path,uint64_t phases,uint64_t elements,uint32_t rows)
 {
     if ( operation > SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 || path >= 32u ||
@@ -721,12 +721,12 @@ static void device_collective_log_path(SparkTpDeviceCollectiveImplementation *im
         return;
     implementation->path_logged[operation] |= 1u << path;
     fprintf(stderr,"MESH-PATH rank=%u band=%u degree=%u operation=%u path=%s phases=%llu elements=%llu rows=%u capture=%u\n",
-        implementation->tp_rank,device_collective_band_index(implementation),implementation->tp_degree,operation,
-        SparkTpDeviceCollectivePathNames[path],(uint64_t)phases,(uint64_t)elements,rows,
+        implementation->tp_rank,SparkTpDeviceCollectiveBandIndex(implementation),implementation->tp_degree,operation,
+        SparkTpDeviceCollectivePathNames[path],(unsigned long long)phases,(unsigned long long)elements,rows,
         implementation->capture_armed);
 }
 
-static uint32_t device_collective_device_path(const SparkTpDeviceCollectiveImplementation *implementation,
+static uint32_t SparkTpDeviceCollectiveDevicePath(const SparkTpDeviceCollectiveImplementation *implementation,
     uint32_t operation,uint64_t elements,uint32_t slice_routes)
 {
     uint32_t peer = (slice_routes & SPARK_TP_MESH_ROUTES_PEER) != 0u ? 1u : 0u;
@@ -735,7 +735,7 @@ static uint32_t device_collective_device_path(const SparkTpDeviceCollectiveImple
         return (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u ? 12u :
             SparkTpMeshScatterPipelined(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u ? 11u : 8u;
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL ) return 6u + peer;
-    if ( TpMeshChunkPhases(elements,implementation->tp_degree,operation,slice_routes) == 2u )
+    if ( SparkTpMeshDirectPhasesPerChunk(elements,implementation->tp_degree,operation,slice_routes) == 2u )
         return 4u + peer;
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER && (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_FIRST) != 0u )
         return 13u;
@@ -746,11 +746,11 @@ static uint32_t device_collective_device_path(const SparkTpDeviceCollectiveImple
     return 3u;
 }
 
-static SparkStatus collective_prepare_device_rounds(SparkTpDeviceCollectiveImplementation *implementation,
+static SparkStatus SparkTpDeviceCollectivePrepareDeviceRounds(SparkTpDeviceCollectiveImplementation *implementation,
     const SparkTpDeviceCollectiveSubmission *submission,uint32_t operation,
     uint64_t elements,uint64_t phases,uint32_t slice_routes)
 {
-    device_collective_log_path(implementation,operation,device_collective_device_path(implementation,operation,elements,slice_routes),
+    SparkTpDeviceCollectiveLogPath(implementation,operation,SparkTpDeviceCollectiveDevicePath(implementation,operation,elements,slice_routes),
         phases,elements,submission->logical_sequence_count);
     if ( implementation->f32_scratch_bytes < implementation->slot_bytes ) {
         float *scratch;
@@ -769,14 +769,14 @@ static SparkStatus collective_prepare_device_rounds(SparkTpDeviceCollectiveImple
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus collective_run_device_rounds(SparkTpDeviceCollectiveImplementation *implementation,
+static SparkStatus SparkTpDeviceCollectiveRunDeviceRounds(SparkTpDeviceCollectiveImplementation *implementation,
     const SparkTpDeviceCollectiveSubmission *submission,uint32_t operation, uint32_t rounds,uint32_t stage)
 {
     uint64_t elements = submission->active_sequence_count;
-    int32_t launch_result;
+    int launch_result;
     uint64_t phases;
     SparkStatus status;
-    uint32_t band = device_collective_band_index(implementation),slice_routes = device_collective_slice_routes(implementation);
+    uint32_t band = SparkTpDeviceCollectiveBandIndex(implementation),slice_routes = SparkTpDeviceCollectiveSliceRoutes(implementation);
     implementation->stats_cached = 0u;
     implementation->settle_queued = 0u;
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER && implementation->pair_gather != 0u ) {
@@ -787,16 +787,16 @@ static SparkStatus collective_run_device_rounds(SparkTpDeviceCollectiveImplement
             implementation->pair_only_streak = (slice_routes & SPARK_TP_MESH_ROUTES_PAIR_ONLY) != 0u ? 1u : 0u;
     } else if ( stage != SPARK_TP_MESH_STAGE_PUBLISH )
         implementation->pair_only_streak = 0u;
-    if ( operation != 2u ) elements *= device_collective_row_elements(implementation,submission);
+    if ( operation != 2u ) elements *= SparkTpDeviceCollectiveRowElements(implementation,submission);
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 && implementation->pair_first != 0u && implementation->pair_link != 0u &&
-         TpMeshPairScatter(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
+         SparkTpMeshScatterPairFirst(elements,implementation->tp_degree,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
         slice_routes |= SPARK_TP_MESH_ROUTES_PAIR_FIRST;
     if ( operation == 0u ) {
         if ( elements > UINT64_MAX / implementation->tp_degree || submission->local_device == submission->full_device )
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         elements *= implementation->tp_degree;
-        if ( (slice_routes & SPARK_TP_MESH_ROUTES_PAIR) == 0u && implementation->pair_link != 0u && collective_reduce_scatter_ready(implementation) != 0u &&
-             TpMeshPairGather(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
+        if ( (slice_routes & SPARK_TP_MESH_ROUTES_PAIR) == 0u && implementation->pair_link != 0u && SparkTpDeviceCollectiveReduceScatterReady(implementation) != 0u &&
+             SparkTpMeshGatherPairFirst(elements,implementation->tp_degree,implementation->slot_bytes,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) != 0u )
             slice_routes |= SPARK_TP_MESH_ROUTES_PAIR_FIRST;
     }
     if ( operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 &&
@@ -807,7 +807,7 @@ static SparkStatus collective_run_device_rounds(SparkTpDeviceCollectiveImplement
     status = SparkTpDeviceCollectivePhases(implementation,operation,elements,rounds,slice_routes,&phases);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( stage != SPARK_TP_MESH_STAGE_COMPLETE )
-        status = collective_prepare_device_rounds(implementation,submission,operation,elements,phases,slice_routes);
+        status = SparkTpDeviceCollectivePrepareDeviceRounds(implementation,submission,operation,elements,phases,slice_routes);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( implementation->hardware_wait != 0u )
         launch_result = SparkTpMeshLaunchersRegistered->hardware(submission->cuda_stream,
@@ -826,7 +826,7 @@ static SparkStatus collective_run_device_rounds(SparkTpDeviceCollectiveImplement
             implementation->slot_bytes,SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,
             implementation->mesh_buffer + SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(band,implementation->tp_rank),
             implementation->mesh_buffer + SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band,implementation->tp_rank),
-            implementation->mesh_buffer + collective_cancel_cell_offset(band),
+            implementation->mesh_buffer + SparkTpDeviceCollectiveCancelCellOffset(band),
             implementation->round_control,implementation->tp_rank,implementation->tp_degree,
             submission->local_device,submission->full_device,implementation->f32_scratch, elements,operation,rounds,
             implementation->round_timeout_ns);
@@ -845,34 +845,34 @@ static SparkStatus collective_run_device_rounds(SparkTpDeviceCollectiveImplement
         implementation->deferred_rounds += rounds;
         return SPARK_STATUS_OK;
     }
-    status = device_collective_read_control(implementation,submission->cuda_stream);
+    status = SparkTpDeviceCollectiveReadControl(implementation,submission->cuda_stream);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( implementation->round_control_host.error_word != 0u || implementation->round_control_host.rounds_done != rounds ) {
         fprintf(stderr,"MESH-DEVICE-ROUND-FAILED rank=%u band=%u operation=%u rows=%u seq=%llu error=%llu diag=%llu done=%llu expected=%u\n",
             implementation->tp_rank,band,operation,submission->logical_sequence_count,
-            (uint64_t)implementation->round_control_host.seq,
-            (uint64_t)implementation->round_control_host.error_word,
-            (uint64_t)implementation->round_control_host.diag_word,
-            (uint64_t)implementation->round_control_host.rounds_done,rounds);
+            (unsigned long long)implementation->round_control_host.seq,
+            (unsigned long long)implementation->round_control_host.error_word,
+            (unsigned long long)implementation->round_control_host.diag_word,
+            (unsigned long long)implementation->round_control_host.rounds_done,rounds);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     return SPARK_STATUS_OK;
 }
 
-static uint64_t device_collective_round_bytes(const SparkTpDeviceCollectiveImplementation *implementation, const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
+static uint64_t SparkTpDeviceCollectiveRoundBytes(const SparkTpDeviceCollectiveImplementation *implementation, const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
 {
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 )
         return (uint64_t)submission->active_sequence_count * 8u;
-    return (uint64_t)submission->active_sequence_count * device_collective_row_elements(implementation,submission) * 2u;
+    return (uint64_t)submission->active_sequence_count * SparkTpDeviceCollectiveRowElements(implementation,submission) * 2u;
 }
 
-static uint32_t device_collective_host_round(const SparkTpDeviceCollectiveImplementation *implementation,const SparkTpDeviceCollectiveSubmission *submission,uint32_t operation_kind)
+static uint32_t SparkTpDeviceCollectiveHostRound(const SparkTpDeviceCollectiveImplementation *implementation,const SparkTpDeviceCollectiveSubmission *submission,uint32_t operation_kind)
 {
     return implementation->hardware_wait == 0u && submission->logical_sequence_count == 1u &&
-        device_collective_round_bytes(implementation,submission,operation_kind) + 16u <= implementation->slot_bytes ? 1u : 0u;
+        SparkTpDeviceCollectiveRoundBytes(implementation,submission,operation_kind) + 16u <= implementation->slot_bytes ? 1u : 0u;
 }
 
-static uint32_t collective_host_combine_missing(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t operation_kind)
+static uint32_t SparkTpDeviceCollectiveHostCombineMissing(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t operation_kind)
 {
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16 )
         return implementation->combine_bf16 == 0;
@@ -883,7 +883,7 @@ static uint32_t collective_host_combine_missing(const SparkTpDeviceCollectiveImp
     return 0u;
 }
 
-static SparkStatus device_collective_round_advance(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectiveRoundAdvance(SparkTpDeviceCollectiveImplementation *implementation)
 {
     SparkStatus rebase;
     if ( implementation->chain_key != 0ull ) {
@@ -902,42 +902,42 @@ static SparkStatus device_collective_round_advance(SparkTpDeviceCollectiveImplem
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_round_admit(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
+static SparkStatus SparkTpDeviceCollectiveRoundAdmit(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
 {
     SparkStatus status;
     if ( implementation->mesh_buffer == 0 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    if ( device_collective_host_round(implementation,submission,operation_kind) != 0u && collective_host_combine_missing(implementation,operation_kind) != 0u )
+    if ( SparkTpDeviceCollectiveHostRound(implementation,submission,operation_kind) != 0u && SparkTpDeviceCollectiveHostCombineMissing(implementation,operation_kind) != 0u )
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    status = device_collective_use_stream(implementation,submission->cuda_stream);
+    status = SparkTpDeviceCollectiveUseStream(implementation,submission->cuda_stream);
     if ( status != SPARK_STATUS_OK ) return status;
-    status = device_collective_round_advance(implementation);
+    status = SparkTpDeviceCollectiveRoundAdvance(implementation);
     if ( status != SPARK_STATUS_OK ) return status;
-    return device_collective_ensure_cells(implementation);
+    return SparkTpDeviceCollectiveEnsureCells(implementation);
 }
 
-static void report_wait_kernel_timeout(const SparkTpDeviceCollectiveImplementation *implementation, uint64_t slot_index)
+static void SparkTpDeviceCollectiveReportWaitKernelTimeout(const SparkTpDeviceCollectiveImplementation *implementation, uint64_t slot_index)
 {
     uint64_t kernel_error = 0ull, kernel_diag = 0ull;
     (void)SparkGpuMemcpy(&kernel_error,implementation->error_word,sizeof(kernel_error),SPARK_GPU_COPY_DEVICE_TO_HOST);
     (void)SparkGpuMemcpy(&kernel_diag,implementation->diag_word,sizeof(kernel_diag),SPARK_GPU_COPY_DEVICE_TO_HOST);
-    fprintf(stderr,"MESH-WAIT-KERNEL-TIMEOUT rank=%u slot=%llu err=%llu diag_peer=%llu ring=%llu slotidx=%llu want=%llu got=%llu\n",implementation->tp_rank,(uint64_t)slot_index,(uint64_t)kernel_error,(uint64_t)(kernel_diag >> 56),(uint64_t)((kernel_diag >> 48) & 0xffu),(uint64_t)((kernel_diag >> 32) & 0xffffu),(uint64_t)((kernel_diag >> 16) & 0xffffu),(uint64_t)(kernel_diag & 0xffffu));
+    fprintf(stderr,"MESH-WAIT-KERNEL-TIMEOUT rank=%u slot=%llu err=%llu diag_peer=%llu ring=%llu slotidx=%llu want=%llu got=%llu\n",implementation->tp_rank,(unsigned long long)slot_index,(unsigned long long)kernel_error,(unsigned long long)(kernel_diag >> 56),(unsigned long long)((kernel_diag >> 48) & 0xffu),(unsigned long long)((kernel_diag >> 32) & 0xffffu),(unsigned long long)((kernel_diag >> 16) & 0xffffu),(unsigned long long)(kernel_diag & 0xffffu));
 }
 
-static SparkStatus device_collective_round_captured(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t parity)
+static SparkStatus SparkTpDeviceCollectiveRoundCaptured(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t parity)
 {
-    uint32_t band_index = device_collective_band_index(implementation);
+    uint32_t band_index = SparkTpDeviceCollectiveBandIndex(implementation);
     uint64_t slot_index = (uint64_t)implementation->tp_rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + parity;
-    uint8_t *slot = device_collective_peer_slot(implementation,implementation->tp_rank,parity);
+    uint8_t *slot = SparkTpDeviceCollectivePeerSlot(implementation,implementation->tp_rank,parity);
     uint8_t *shipped = implementation->mesh_buffer + SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band_index,implementation->tp_rank);
     uint8_t *doorbell = implementation->mesh_buffer + SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(band_index,implementation->tp_rank);
-    volatile uint64_t *cancel = device_collective_cancel_cell(implementation,band_index);
+    volatile uint64_t *cancel = SparkTpDeviceCollectiveCancelCell(implementation,band_index);
     uint32_t peer_mask = ((1u << implementation->tp_degree) - 1u) & ~(1u << implementation->tp_rank);
     if ( SparkTpMeshLaunchersRegistered->copy_down(submission->cuda_stream,slot,submission->local_device,bytes,shipped,implementation->round_control,cancel,implementation->round_timeout_ns) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     if ( SparkTpMeshLaunchersRegistered->publish(submission->cuda_stream,doorbell,implementation->seq_cell,implementation->epoch_cell,implementation->round_seq_device,bytes,slot_index,(uint64_t)SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,slot + implementation->slot_bytes - 8u,implementation->error_word,peer_mask) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    if ( SparkTpMeshLaunchersRegistered->wait(submission->cuda_stream,implementation->mesh_buffer + implementation->band_base,implementation->slot_bytes,implementation->round_seq_device,SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,implementation->tp_rank,implementation->tp_degree,implementation->error_word,(uint64_t)collective_spin_budget_ns(implementation),implementation->diag_word,cancel,implementation->cancel_expected,implementation->arrival_ring) != 0 ) {
-        report_wait_kernel_timeout(implementation,slot_index);
+    if ( SparkTpMeshLaunchersRegistered->wait(submission->cuda_stream,implementation->mesh_buffer + implementation->band_base,implementation->slot_bytes,implementation->round_seq_device,SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,implementation->tp_rank,implementation->tp_degree,implementation->error_word,(unsigned long long)SparkTpDeviceCollectiveSpinBudgetNs(implementation),implementation->diag_word,cancel,implementation->cancel_expected,implementation->arrival_ring) != 0 ) {
+        SparkTpDeviceCollectiveReportWaitKernelTimeout(implementation,slot_index);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     implementation->capture_rounds++;
@@ -952,20 +952,20 @@ static uint64_t SparkTpDeviceCollectiveHeartbeat(uint64_t *heartbeat)
     return now_ns;
 }
 
-static SparkStatus round_wait_ship_ack(SparkTpDeviceCollectiveImplementation *implementation, uint32_t band_index, uint64_t slot_index, uint64_t deadline)
+static SparkStatus SparkTpDeviceCollectiveRoundWaitShipAck(SparkTpDeviceCollectiveImplementation *implementation, uint32_t band_index, uint64_t slot_index, uint64_t deadline)
 {
     volatile uint64_t *shipped_cell = (volatile uint64_t *)(implementation->mesh_buffer + SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band_index,implementation->tp_rank));
-    volatile uint64_t *cancel_cell = device_collective_cancel_cell(implementation,band_index);
+    volatile uint64_t *cancel_cell = SparkTpDeviceCollectiveCancelCell(implementation,band_index);
     uint64_t ship_heartbeat = SparkMonotonicNs(), now_ns;
     if ( implementation->publish_ack_prev == 0u ) return SPARK_STATUS_OK;
     while ( *shipped_cell != implementation->publish_ack_prev ) {
         now_ns = SparkTpDeviceCollectiveHeartbeat(&ship_heartbeat);
         if ( now_ns != 0ull )
-            fprintf(stderr,"ROUND-HEARTBEAT rank=%u phase=ship-ack elapsed_ms=%llu want=%llu got=%llu slot=%llu\n",implementation->tp_rank,(uint64_t)((now_ns - deadline + collective_spin_budget_ns(implementation)) / 1000000ull),(uint64_t)implementation->publish_ack_prev,(uint64_t)*shipped_cell,(uint64_t)slot_index);
+            fprintf(stderr,"ROUND-HEARTBEAT rank=%u phase=ship-ack elapsed_ms=%llu want=%llu got=%llu slot=%llu\n",implementation->tp_rank,(unsigned long long)((now_ns - deadline + SparkTpDeviceCollectiveSpinBudgetNs(implementation)) / 1000000ull),(unsigned long long)implementation->publish_ack_prev,(unsigned long long)*shipped_cell,(unsigned long long)slot_index);
         if ( *cancel_cell != implementation->cancel_seen ) {
             implementation->cancel_seen = *cancel_cell;
     implementation->cancel_expected_seeded = 0u;
-            fprintf(stderr,"MESH-SHIP-CANCEL rank=%u prev=%llu\n",implementation->tp_rank,(uint64_t)implementation->publish_ack_prev);
+            fprintf(stderr,"MESH-SHIP-CANCEL rank=%u prev=%llu\n",implementation->tp_rank,(unsigned long long)implementation->publish_ack_prev);
             return SPARK_STATUS_BUSY;
         }
         if ( SparkWeightdClientAlive(implementation->client) == 0u ) {
@@ -973,45 +973,45 @@ static SparkStatus round_wait_ship_ack(SparkTpDeviceCollectiveImplementation *im
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
         if ( SparkMonotonicNs() >= deadline ) {
-            fprintf(stderr,"MESH-SHIP-TIMEOUT rank=%u prev=%llu cell=%llu slot=%llu\n",implementation->tp_rank,(uint64_t)implementation->publish_ack_prev,(uint64_t)*shipped_cell,(uint64_t)slot_index);
+            fprintf(stderr,"MESH-SHIP-TIMEOUT rank=%u prev=%llu cell=%llu slot=%llu\n",implementation->tp_rank,(unsigned long long)implementation->publish_ack_prev,(unsigned long long)*shipped_cell,(unsigned long long)slot_index);
             return SPARK_STATUS_BUSY;
         }
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_round_readback(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t slot_index)
+static SparkStatus SparkTpDeviceCollectiveRoundReadback(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t slot_index)
 {
     uint64_t sync_started_ns = SparkMonotonicNs();
-    int32_t sync_failed = SparkGpuMemcpyAsync((void *)implementation->published_host_cell,implementation->round_control,SPARK_TP_MESH_ROUND_CONTROL_BYTES,SPARK_GPU_COPY_DEVICE_TO_HOST,submission->cuda_stream) != 0 || SparkGpuStreamSynchronize(submission->cuda_stream) != 0;
+    int sync_failed = SparkGpuMemcpyAsync((void *)implementation->published_host_cell,implementation->round_control,SPARK_TP_MESH_ROUND_CONTROL_BYTES,SPARK_GPU_COPY_DEVICE_TO_HOST,submission->cuda_stream) != 0 || SparkGpuStreamSynchronize(submission->cuda_stream) != 0;
     if ( SparkMonotonicNs() - sync_started_ns >= UINT64_C(5000000000) )
-        fprintf(stderr,"ROUND-HEARTBEAT rank=%u phase=stream-sync elapsed_ms=%llu failed=%d slot=%llu\n",implementation->tp_rank,(uint64_t)((SparkMonotonicNs() - sync_started_ns) / 1000000ull),sync_failed,(uint64_t)slot_index);
+        fprintf(stderr,"ROUND-HEARTBEAT rank=%u phase=stream-sync elapsed_ms=%llu failed=%d slot=%llu\n",implementation->tp_rank,(unsigned long long)((SparkMonotonicNs() - sync_started_ns) / 1000000ull),sync_failed,(unsigned long long)slot_index);
     if ( sync_failed ) {
-        fprintf(stderr,"MESH-READBACK-FAIL rank=%u bytes=%llu slot=%llu cuda=%s\n",implementation->tp_rank,(uint64_t)bytes,(uint64_t)slot_index,SparkGpuGetErrorString(SparkGpuGetLastError()));
+        fprintf(stderr,"MESH-READBACK-FAIL rank=%u bytes=%llu slot=%llu cuda=%s\n",implementation->tp_rank,(unsigned long long)bytes,(unsigned long long)slot_index,SparkGpuGetErrorString(SparkGpuGetLastError()));
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    device_collective_report_records(implementation,implementation->published_host_cell);
+    SparkTpDeviceCollectiveReportRecords(implementation,implementation->published_host_cell);
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_round_publish(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t parity, uint64_t *published)
+static SparkStatus SparkTpDeviceCollectiveRoundPublish(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t parity, uint64_t *published)
 {
-    uint32_t band_index = device_collective_band_index(implementation);
+    uint32_t band_index = SparkTpDeviceCollectiveBandIndex(implementation);
     uint64_t slot_index = (uint64_t)implementation->tp_rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + parity;
-    uint8_t *slot = device_collective_peer_slot(implementation,implementation->tp_rank,parity);
+    uint8_t *slot = SparkTpDeviceCollectivePeerSlot(implementation,implementation->tp_rank,parity);
     uint8_t *shipped = implementation->mesh_buffer + SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band_index,implementation->tp_rank);
     volatile uint64_t *entry = (volatile uint64_t *)(implementation->mesh_buffer + SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(band_index,implementation->tp_rank));
     uint32_t peer_mask = ((1u << implementation->tp_degree) - 1u) & ~(1u << implementation->tp_rank);
     SparkStatus status;
-    if ( SparkTpMeshLaunchersRegistered->copy_down(submission->cuda_stream,slot,submission->local_device,bytes,shipped,implementation->round_control,implementation->mesh_buffer + collective_cancel_cell_offset(band_index),implementation->round_timeout_ns) != 0 ) {
-        fprintf(stderr,"MESH-COPYDOWN-FAIL rank=%u bytes=%llu slot=%llu cuda=%s\n",implementation->tp_rank,(uint64_t)bytes,(uint64_t)slot_index,SparkGpuGetErrorString(SparkGpuGetLastError()));
+    if ( SparkTpMeshLaunchersRegistered->copy_down(submission->cuda_stream,slot,submission->local_device,bytes,shipped,implementation->round_control,implementation->mesh_buffer + SparkTpDeviceCollectiveCancelCellOffset(band_index),implementation->round_timeout_ns) != 0 ) {
+        fprintf(stderr,"MESH-COPYDOWN-FAIL rank=%u bytes=%llu slot=%llu cuda=%s\n",implementation->tp_rank,(unsigned long long)bytes,(unsigned long long)slot_index,SparkGpuGetErrorString(SparkGpuGetLastError()));
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     if ( SparkTpMeshLaunchersRegistered->publish(submission->cuda_stream,(volatile void *)entry,implementation->seq_cell,implementation->epoch_cell,implementation->round_seq_device,bytes,slot_index,(uint64_t)SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,slot + implementation->slot_bytes - 8u,implementation->error_word,peer_mask) != 0 ) {
-        fprintf(stderr,"MESH-PUBLISH-FAIL rank=%u bytes=%llu slot=%llu cuda=%s\n",implementation->tp_rank,(uint64_t)bytes,(uint64_t)slot_index,SparkGpuGetErrorString(SparkGpuGetLastError()));
+        fprintf(stderr,"MESH-PUBLISH-FAIL rank=%u bytes=%llu slot=%llu cuda=%s\n",implementation->tp_rank,(unsigned long long)bytes,(unsigned long long)slot_index,SparkGpuGetErrorString(SparkGpuGetLastError()));
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    status = device_collective_round_readback(implementation,submission,bytes,slot_index);
+    status = SparkTpDeviceCollectiveRoundReadback(implementation,submission,bytes,slot_index);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( implementation->published_host_cell[SPARK_TP_MESH_ROUND_CONTROL_WORD_ERROR] != 0u )
         return SPARK_STATUS_BUSY;
@@ -1021,34 +1021,34 @@ static SparkStatus device_collective_round_publish(SparkTpDeviceCollectiveImplem
     return SPARK_STATUS_OK;
 }
 
-static uint32_t device_collective_peer_rank(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t peer)
+static uint32_t SparkTpDeviceCollectivePeerRank(const SparkTpDeviceCollectiveImplementation *implementation, uint32_t peer)
 {
     return peer < implementation->tp_rank ? peer : peer + 1u;
 }
 
-static void collective_report_spin_timeout(const SparkTpDeviceCollectiveImplementation *implementation, const uint32_t *peer_passed, uint32_t peers_remaining, uint64_t published, uint64_t bytes, uint64_t slot_index)
+static void SparkTpDeviceCollectiveReportSpinTimeout(const SparkTpDeviceCollectiveImplementation *implementation, const uint32_t *peer_passed, uint32_t peers_remaining, uint64_t published, uint64_t bytes, uint64_t slot_index)
 {
     char missing[128];
     uint32_t missing_len = 0u, peer;
-    int32_t wrote;
+    int wrote;
     missing[0] = 0;
     for ( peer = 0u; peer < implementation->tp_degree - 1u; peer++ ) {
         if ( peer_passed[peer] != 0u ) continue;
-        wrote = snprintf(missing + missing_len,sizeof(missing) - missing_len,"%u ",device_collective_peer_rank(implementation,peer));
+        wrote = snprintf(missing + missing_len,sizeof(missing) - missing_len,"%u ",SparkTpDeviceCollectivePeerRank(implementation,peer));
         if ( wrote > 0 )
             missing_len += (uint32_t)wrote < sizeof(missing) - missing_len ? (uint32_t)wrote : sizeof(missing) - missing_len - 1u;
     }
-    fprintf(stderr,"MESH-SPIN-TIMEOUT rank=%u pub=%llu remaining=%u missing=%s bytes=%llu slot=%llu\n",implementation->tp_rank,(uint64_t)published,(uint32_t)peers_remaining,missing,(uint64_t)bytes,(uint64_t)slot_index);
+    fprintf(stderr,"MESH-SPIN-TIMEOUT rank=%u pub=%llu remaining=%u missing=%s bytes=%llu slot=%llu\n",implementation->tp_rank,(unsigned long long)published,(unsigned)peers_remaining,missing,(unsigned long long)bytes,(unsigned long long)slot_index);
 }
 
-static uint32_t device_collective_scan_peers(const SparkTpDeviceCollectiveImplementation *implementation, uint64_t parity, uint64_t published, uint32_t *peer_passed)
+static uint32_t SparkTpDeviceCollectiveScanPeers(const SparkTpDeviceCollectiveImplementation *implementation, uint64_t parity, uint64_t published, uint32_t *peer_passed)
 {
     uint32_t step, peer_rank, peer, passed = 0u;
     volatile uint64_t *end_word;
     for ( step = 1u; step < implementation->tp_degree; step++ ) {
         peer_rank = SparkWeightdMeshSchedulePeer(implementation->tp_rank,implementation->tp_degree,step);
         peer = peer_rank < implementation->tp_rank ? peer_rank : peer_rank - 1u;
-        end_word = (volatile uint64_t *)(device_collective_peer_slot(implementation,peer_rank,parity) + implementation->slot_bytes - 8u);
+        end_word = (volatile uint64_t *)(SparkTpDeviceCollectivePeerSlot(implementation,peer_rank,parity) + implementation->slot_bytes - 8u);
         if ( peer_passed[peer] == 0u && (*end_word >> 32ull) == (published >> 32ull) && *end_word >= published ) {
             peer_passed[peer] = 1u;
             passed++;
@@ -1057,22 +1057,22 @@ static uint32_t device_collective_scan_peers(const SparkTpDeviceCollectiveImplem
     return passed;
 }
 
-static SparkStatus collective_round_wait_peers(SparkTpDeviceCollectiveImplementation *implementation, uint64_t parity, uint64_t published, uint64_t bytes, uint64_t deadline)
+static SparkStatus SparkTpDeviceCollectiveRoundWaitPeers(SparkTpDeviceCollectiveImplementation *implementation, uint64_t parity, uint64_t published, uint64_t bytes, uint64_t deadline)
 {
-    uint32_t band_index = device_collective_band_index(implementation);
+    uint32_t band_index = SparkTpDeviceCollectiveBandIndex(implementation);
     uint64_t slot_index = (uint64_t)implementation->tp_rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + parity;
-    volatile uint64_t *cancel_cell = device_collective_cancel_cell(implementation,band_index);
+    volatile uint64_t *cancel_cell = SparkTpDeviceCollectiveCancelCell(implementation,band_index);
     uint32_t peers_remaining = implementation->tp_degree - 1u;
     uint32_t peer_passed[SPARK_TP_DEVICE_COLLECTIVE_MAX_DEGREE] = {0u};
     uint64_t wait_heartbeat = SparkMonotonicNs(), now_ns;
     while ( peers_remaining != 0u ) {
         now_ns = SparkTpDeviceCollectiveHeartbeat(&wait_heartbeat);
         if ( now_ns != 0ull )
-            fprintf(stderr,"ROUND-HEARTBEAT rank=%u phase=peer-wait remaining=%u elapsed_ms=%llu pub=%llu slot=%llu\n",implementation->tp_rank,(uint32_t)peers_remaining,(uint64_t)((now_ns - deadline + collective_spin_budget_ns(implementation)) / 1000000ull),(uint64_t)published,(uint64_t)slot_index);
+            fprintf(stderr,"ROUND-HEARTBEAT rank=%u phase=peer-wait remaining=%u elapsed_ms=%llu pub=%llu slot=%llu\n",implementation->tp_rank,(unsigned)peers_remaining,(unsigned long long)((now_ns - deadline + SparkTpDeviceCollectiveSpinBudgetNs(implementation)) / 1000000ull),(unsigned long long)published,(unsigned long long)slot_index);
         if ( *cancel_cell != implementation->cancel_seen ) {
             implementation->cancel_seen = *cancel_cell;
     implementation->cancel_expected_seeded = 0u;
-            fprintf(stderr,"MESH-CANCEL-ABORT rank=%u pub seq=%llu bytes=%llu slot=%llu\n",implementation->tp_rank,(uint64_t)published,(uint64_t)bytes,(uint64_t)slot_index);
+            fprintf(stderr,"MESH-CANCEL-ABORT rank=%u pub seq=%llu bytes=%llu slot=%llu\n",implementation->tp_rank,(unsigned long long)published,(unsigned long long)bytes,(unsigned long long)slot_index);
             return SPARK_STATUS_BUSY;
         }
         if ( SparkWeightdClientAlive(implementation->client) == 0u ) {
@@ -1080,39 +1080,39 @@ static SparkStatus collective_round_wait_peers(SparkTpDeviceCollectiveImplementa
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
         if ( SparkMonotonicNs() >= deadline ) {
-            collective_report_spin_timeout(implementation,peer_passed,peers_remaining,published,bytes,slot_index);
+            SparkTpDeviceCollectiveReportSpinTimeout(implementation,peer_passed,peers_remaining,published,bytes,slot_index);
             return SPARK_STATUS_BUSY;
         }
-        peers_remaining -= device_collective_scan_peers(implementation,parity,published,peer_passed);
+        peers_remaining -= SparkTpDeviceCollectiveScanPeers(implementation,parity,published,peer_passed);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_round_spin(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t parity)
+static SparkStatus SparkTpDeviceCollectiveRoundSpin(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint64_t bytes, uint64_t parity)
 {
-    uint64_t deadline = SparkMonotonicNs() + collective_spin_budget_ns(implementation);
+    uint64_t deadline = SparkMonotonicNs() + SparkTpDeviceCollectiveSpinBudgetNs(implementation);
     uint64_t slot_index = (uint64_t)implementation->tp_rank * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + parity;
     uint64_t published = 0ull;
     SparkStatus status;
     if ( bytes == 0ull || slot_index >= (uint64_t)SPARK_WEIGHTD_MESH_SLOTS_PER_BAND ) {
-        fprintf(stderr,"MESH-STAGING-BAD rank=%u bytes=%llu slot=%llu\n",implementation->tp_rank,(uint64_t)bytes,(uint64_t)slot_index);
+        fprintf(stderr,"MESH-STAGING-BAD rank=%u bytes=%llu slot=%llu\n",implementation->tp_rank,(unsigned long long)bytes,(unsigned long long)slot_index);
         return SPARK_STATUS_BUSY;
     }
-    status = round_wait_ship_ack(implementation,device_collective_band_index(implementation),slot_index,deadline);
+    status = SparkTpDeviceCollectiveRoundWaitShipAck(implementation,SparkTpDeviceCollectiveBandIndex(implementation),slot_index,deadline);
     if ( status != SPARK_STATUS_OK ) return status;
-    status = device_collective_round_publish(implementation,submission,bytes,parity,&published);
+    status = SparkTpDeviceCollectiveRoundPublish(implementation,submission,bytes,parity,&published);
     if ( status != SPARK_STATUS_OK ) return status;
-    return collective_round_wait_peers(implementation,parity,published,bytes,deadline);
+    return SparkTpDeviceCollectiveRoundWaitPeers(implementation,parity,published,bytes,deadline);
 }
 
-static void device_collective_peer_slots(const SparkTpDeviceCollectiveImplementation *implementation, uint64_t parity, const void **source_devices)
+static void SparkTpDeviceCollectivePeerSlots(const SparkTpDeviceCollectiveImplementation *implementation, uint64_t parity, const void **source_devices)
 {
     uint32_t peer;
     for ( peer = 0u; peer < implementation->tp_degree; peer++ )
-        source_devices[peer] = device_collective_peer_slot(implementation,peer,parity);
+        source_devices[peer] = SparkTpDeviceCollectivePeerSlot(implementation,peer,parity);
 }
 
-static SparkStatus device_collective_combine_serial(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind, uint64_t bytes, uint64_t parity)
+static SparkStatus SparkTpDeviceCollectiveCombineSerial(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind, uint64_t bytes, uint64_t parity)
 {
     uint32_t peer;
     uint8_t *source;
@@ -1120,61 +1120,61 @@ static SparkStatus device_collective_combine_serial(SparkTpDeviceCollectiveImple
     if ( SparkGpuMemsetAsync(submission->full_device,0,(size_t)bytes,submission->cuda_stream) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     for ( peer = 0u; peer < implementation->tp_degree; peer++ ) {
-        source = device_collective_peer_slot(implementation,peer,parity);
+        source = SparkTpDeviceCollectivePeerSlot(implementation,peer,parity);
         if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 )
             status = implementation->combine_u64_max(implementation->combine_context,(uint64_t *)submission->full_device,(const uint64_t *)source,submission->active_sequence_count,submission->cuda_stream);
         else
-            status = implementation->combine_bf16(implementation->combine_context,submission->full_device,source,submission->active_sequence_count,device_collective_row_elements(implementation,submission),submission->cuda_stream);
+            status = implementation->combine_bf16(implementation->combine_context,submission->full_device,source,submission->active_sequence_count,SparkTpDeviceCollectiveRowElements(implementation,submission),submission->cuda_stream);
         if ( status != SPARK_STATUS_OK ) return status;
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_round_combine(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind, uint64_t bytes, uint64_t parity)
+static SparkStatus SparkTpDeviceCollectiveRoundCombine(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind, uint64_t bytes, uint64_t parity)
 {
     const void *source_devices[SPARK_TP_DEVICE_COLLECTIVE_MAX_DEGREE];
     uint32_t reduce = operation_kind != SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64;
-    device_collective_peer_slots(implementation,parity,source_devices);
+    SparkTpDeviceCollectivePeerSlots(implementation,parity,source_devices);
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER )
-        return implementation->combine_gather_bf16(implementation->combine_context,submission->full_device,source_devices,implementation->tp_degree,submission->active_sequence_count,device_collective_row_elements(implementation,submission),submission->cuda_stream);
+        return implementation->combine_gather_bf16(implementation->combine_context,submission->full_device,source_devices,implementation->tp_degree,submission->active_sequence_count,SparkTpDeviceCollectiveRowElements(implementation,submission),submission->cuda_stream);
     if ( reduce != 0u && implementation->combine_fused_bf16 != 0 )
-        return implementation->combine_fused_bf16(implementation->combine_context,submission->full_device,source_devices,implementation->tp_degree,submission->active_sequence_count,device_collective_row_elements(implementation,submission),submission->cuda_stream);
-    return device_collective_combine_serial(implementation,submission,operation_kind,bytes,parity);
+        return implementation->combine_fused_bf16(implementation->combine_context,submission->full_device,source_devices,implementation->tp_degree,submission->active_sequence_count,SparkTpDeviceCollectiveRowElements(implementation,submission),submission->cuda_stream);
+    return SparkTpDeviceCollectiveCombineSerial(implementation,submission,operation_kind,bytes,parity);
 }
 
-static SparkStatus device_collective_run_round(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
+static SparkStatus SparkTpDeviceCollectiveRunRound(SparkTpDeviceCollectiveImplementation *implementation, SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
 {
-    uint64_t bytes = device_collective_round_bytes(implementation,submission,operation_kind);
+    uint64_t bytes = SparkTpDeviceCollectiveRoundBytes(implementation,submission,operation_kind);
     uint64_t parity;
-    SparkStatus status = device_collective_round_admit(implementation,submission,operation_kind);
+    SparkStatus status = SparkTpDeviceCollectiveRoundAdmit(implementation,submission,operation_kind);
     if ( status != SPARK_STATUS_OK ) return status;
-    if ( device_collective_host_round(implementation,submission,operation_kind) == 0u )
-        return collective_run_device_rounds(implementation,submission,operation_kind,1u,SPARK_TP_MESH_STAGE_ALL);
-    device_collective_log_path(implementation,operation_kind,1u,1u,bytes / 2u,submission->logical_sequence_count);
+    if ( SparkTpDeviceCollectiveHostRound(implementation,submission,operation_kind) == 0u )
+        return SparkTpDeviceCollectiveRunDeviceRounds(implementation,submission,operation_kind,1u,SPARK_TP_MESH_STAGE_ALL);
+    SparkTpDeviceCollectiveLogPath(implementation,operation_kind,1u,1u,bytes / 2u,submission->logical_sequence_count);
 #ifdef DEBUG
     if ( getenv("SPARK_TP_ROUND_TRACE") != 0 )
-        fprintf(stderr,"ROUND-TRACE rank=%u armed=%u mirror=%llu cap_rounds=%u cap_parity=%u ordinal=%llu\n",implementation->tp_rank,implementation->capture_armed,(uint64_t)implementation->cell_mirror,implementation->capture_rounds,implementation->capture_parity,(uint64_t)submission->ordinal);
+        fprintf(stderr,"ROUND-TRACE rank=%u armed=%u mirror=%llu cap_rounds=%u cap_parity=%u ordinal=%llu\n",implementation->tp_rank,implementation->capture_armed,(unsigned long long)implementation->cell_mirror,implementation->capture_rounds,implementation->capture_parity,(unsigned long long)submission->ordinal);
 #endif
     parity = (implementation->capture_armed != 0u ? implementation->cell_mirror + implementation->capture_rounds : implementation->cell_mirror) & (uint64_t)(SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u);
     if ( implementation->capture_armed != 0u )
-        status = device_collective_round_captured(implementation,submission,bytes,parity);
+        status = SparkTpDeviceCollectiveRoundCaptured(implementation,submission,bytes,parity);
     else
-        status = device_collective_round_spin(implementation,submission,bytes,parity);
+        status = SparkTpDeviceCollectiveRoundSpin(implementation,submission,bytes,parity);
     if ( status != SPARK_STATUS_OK ) return status;
-    status = device_collective_round_combine(implementation,submission,operation_kind,bytes,parity);
+    status = SparkTpDeviceCollectiveRoundCombine(implementation,submission,operation_kind,bytes,parity);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 && implementation->error_word != 0 && SparkTpMeshLaunchersRegistered->guard(submission->cuda_stream,implementation->error_word,submission->full_device) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_acquire_lane(const SparkTpDeviceCollectiveConfig *config,
+static SparkStatus SparkTpDeviceCollectiveAcquireLane(const SparkTpDeviceCollectiveConfig *config,
     SparkTpDeviceCollectiveImplementation *implementation)
 {
     SparkStatus status;
     uint32_t lane,requested = SPARK_WEIGHTD_LANE_NONE;
     SparkWeightdClient *owner = config->mesh_lane_client;
-    status = SparkTpCollectiveMeshTopology(config->tp_rank,config->tp_degree,
+    status = SparkTpDeviceCollectiveMeshTopology(config->tp_rank,config->tp_degree,
         config->mesh_ranks,&implementation->mesh_topology);
     if (status != SPARK_STATUS_OK) return status;
     for (uint32_t i=0u; i<config->tp_degree; i++) {
@@ -1203,7 +1203,7 @@ static SparkStatus device_collective_acquire_lane(const SparkTpDeviceCollectiveC
         owner == implementation->client ? "owned" : "borrowed");
     fprintf(stderr,"MESH-TOPOLOGY rank=%u degree=%u physical=%u map=%016llx peers=%04x\n",
         config->tp_rank,config->tp_degree,implementation->mesh_topology.physical_ranks[config->tp_rank],
-        (uint64_t)implementation->packed_rank_map,implementation->physical_peer_mask);
+        (unsigned long long)implementation->packed_rank_map,implementation->physical_peer_mask);
     return SPARK_STATUS_OK;
 }
 
@@ -1264,9 +1264,9 @@ SparkStatus SparkTpDeviceCollectiveCreate(const SparkTpDeviceCollectiveConfig *c
         free(implementation);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    status = device_collective_acquire_lane(config,implementation);
+    status = SparkTpDeviceCollectiveAcquireLane(config,implementation);
     if ( status != SPARK_STATUS_OK ) {
-        fprintf(stderr,"MESH-LANE-FAIL rank=%u band=%u status=%d\n", config->tp_rank,config->mesh_band_index,(int32_t)status);
+        fprintf(stderr,"MESH-LANE-FAIL rank=%u band=%u status=%d\n", config->tp_rank,config->mesh_band_index,(int)status);
         SparkWeightdClientClose(implementation->client);
         free(implementation);
         return status;
@@ -1285,7 +1285,7 @@ SparkStatus SparkTpDeviceCollectiveCreate(const SparkTpDeviceCollectiveConfig *c
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
     {
-        if ( pthread_create(&implementation->completion_thread,0, device_collective_completion_thread,
+        if ( pthread_create(&implementation->completion_thread,0, SparkTpDeviceCollectiveCompletionThread,
                 implementation) != 0 ) {
             pthread_cond_destroy(&implementation->completion_wake);
             pthread_mutex_destroy(&implementation->completion_lock);
@@ -1302,7 +1302,7 @@ SparkStatus SparkTpDeviceCollectiveCreate(const SparkTpDeviceCollectiveConfig *c
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_validate_submission(const SparkTpDeviceCollective *collective,
+static SparkStatus SparkTpDeviceCollectiveValidateSubmission(const SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission)
 {
     if ( collective == 0 || collective->implementation == 0 || submission == 0 )
@@ -1323,7 +1323,7 @@ static SparkStatus device_collective_validate_submission(const SparkTpDeviceColl
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus run_pair_all_reduce(SparkTpDeviceCollectiveImplementation *implementation,
+static SparkStatus SparkTpDeviceCollectiveRunPairAllReduce(SparkTpDeviceCollectiveImplementation *implementation,
     const SparkTpDeviceCollectiveSubmission *submission)
 {
     SparkTpDeviceCollectiveSubmission scatter = *submission,gather = *submission;
@@ -1332,15 +1332,15 @@ static SparkStatus run_pair_all_reduce(SparkTpDeviceCollectiveImplementation *im
     gather.local_device = implementation->pair_share;
     gather.active_sequence_count = 1u;
     gather.row_elements = (uint32_t)((uint64_t)submission->active_sequence_count *
-        device_collective_row_elements(implementation,submission) / implementation->tp_degree);
+        SparkTpDeviceCollectiveRowElements(implementation,submission) / implementation->tp_degree);
     implementation->pair_first = 1u;
-    status = device_collective_run_round(implementation,&scatter,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16);
+    status = SparkTpDeviceCollectiveRunRound(implementation,&scatter,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16);
     implementation->pair_first = 0u;
     return status == SPARK_STATUS_OK ?
-        device_collective_run_round(implementation,&gather,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER) : status;
+        SparkTpDeviceCollectiveRunRound(implementation,&gather,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER) : status;
 }
 
-static SparkStatus device_collective_submit_internal(SparkTpDeviceCollective *collective,
+static SparkStatus SparkTpDeviceCollectiveSubmitInternal(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
@@ -1349,7 +1349,7 @@ static SparkStatus device_collective_submit_internal(SparkTpDeviceCollective *co
     SparkStatus status;
     uint32_t pair,first,pair_sum;
 
-    status = device_collective_validate_submission(collective,submission);
+    status = SparkTpDeviceCollectiveValidateSubmission(collective,submission);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( operation_kind > SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16 )
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -1370,27 +1370,27 @@ static SparkStatus device_collective_submit_internal(SparkTpDeviceCollective *co
     }
     if ( implementation->mesh_buffer == 0 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     if ( implementation->split_state != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( pair_sum != 0u && pair_all_reduce_fits(implementation,
-            (uint64_t)submission->active_sequence_count * device_collective_row_elements(implementation,submission)) == 0u ) {
+    if ( pair_sum != 0u && SparkTpDeviceCollectivePairAllReduceFits(implementation,
+            (uint64_t)submission->active_sequence_count * SparkTpDeviceCollectiveRowElements(implementation,submission)) == 0u ) {
         fprintf(stderr,"TP-PAIR-ALL-REDUCE-REFUSED rank=%u degree=%u wait=%s routes=%u rows=%u row_elements=%u: it needs an even degree of 4 or more, "
             "hardware waits, peer routes and a pair-first size; the caller picks the operation\n",implementation->tp_rank,implementation->tp_degree,
-            implementation->hardware_wait != 0u ? "hardware" : "spin",device_collective_slice_routes(implementation),submission->active_sequence_count,
-            device_collective_row_elements(implementation,submission));
+            implementation->hardware_wait != 0u ? "hardware" : "spin",SparkTpDeviceCollectiveSliceRoutes(implementation),submission->active_sequence_count,
+            SparkTpDeviceCollectiveRowElements(implementation,submission));
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL &&
          submission->local_device == submission->full_device )
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL &&
-         device_collective_slice_routes(implementation) == 0u ) {
+         SparkTpDeviceCollectiveSliceRoutes(implementation) == 0u ) {
         fprintf(stderr,"TP-ALL-TO-ALL-UNSUPPORTED rank=%u wait=%s: the exchange needs hardware waits\n",
             implementation->tp_rank,implementation->hardware_wait != 0u ? "hardware" : "spin");
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
     if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 &&
-         collective_reduce_scatter_ready(implementation) == 0u ) {
+         SparkTpDeviceCollectiveReduceScatterReady(implementation) == 0u ) {
         fprintf(stderr,"TP-REDUCE-SCATTER-UNSUPPORTED rank=%u wait=%s routes=%u: the exchange needs hardware waits and peer routes\n",
-            implementation->tp_rank,implementation->hardware_wait != 0u ? "hardware" : "spin",device_collective_slice_routes(implementation));
+            implementation->tp_rank,implementation->hardware_wait != 0u ? "hardware" : "spin",SparkTpDeviceCollectiveSliceRoutes(implementation));
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
     if ( implementation->capture_armed == 0u && submission->completion_function == 0 &&
@@ -1408,8 +1408,8 @@ static SparkStatus device_collective_submit_internal(SparkTpDeviceCollective *co
         uint64_t round_start_ns = SparkMonotonicNs();
         implementation->pair_gather = pair;
         implementation->pair_first = first;
-        status = pair_sum != 0u ? run_pair_all_reduce(implementation,&round) :
-            device_collective_run_round(implementation,&round,operation_kind);
+        status = pair_sum != 0u ? SparkTpDeviceCollectiveRunPairAllReduce(implementation,&round) :
+            SparkTpDeviceCollectiveRunRound(implementation,&round,operation_kind);
         implementation->pair_gather = 0u;
         implementation->pair_first = 0u;
         implementation->round_ns_total += SparkMonotonicNs() - round_start_ns;
@@ -1417,35 +1417,38 @@ static SparkStatus device_collective_submit_internal(SparkTpDeviceCollective *co
     }
     if ( completion != 0 ) {
         if ( status == SPARK_STATUS_OK )
-            device_collective_queue_completion(implementation,completion);
+            SparkTpDeviceCollectiveQueueCompletion(implementation,completion);
         else
             free(completion);
     }
     return status;
 }
 
-SparkStatus TpCollectiveSubmitBf(SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectiveSubmitBf16(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission)
 {
-    return device_collective_submit_internal(collective,submission,
+    return SparkTpDeviceCollectiveSubmitInternal(collective,submission,
         SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16);
 }
 
-static uint32_t SparkTpDeviceCollectiveSplits(const SparkTpDeviceCollectiveImplementation *m,
-    const SparkTpDeviceCollectiveSubmission *s,uint32_t op)
+static uint32_t SparkTpDeviceCollectiveSplits(const SparkTpDeviceCollectiveImplementation *implementation,
+    const SparkTpDeviceCollectiveSubmission *submission,uint32_t operation_kind)
 {
-    if ( !m->capture_armed || !m->hardware_wait || !m->mesh_device || device_collective_host_round(m,s,op) ) return 0u;
-    return SparkTpMeshDirectStaged(&(SparkTpMeshStageSpec){ m->slot_bytes, SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,
-        m->tp_degree, (uint64_t)s->active_sequence_count * device_collective_row_elements(m,s) *
-        (op == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER ? m->tp_degree : 1u),
-        op, 1u, 1u, device_collective_slice_routes(m) });
+    uint64_t elements = (uint64_t)submission->active_sequence_count * SparkTpDeviceCollectiveRowElements(implementation,submission);
+    if ( implementation->capture_armed == 0u || implementation->hardware_wait == 0u || implementation->mesh_device == 0 ||
+         SparkTpDeviceCollectiveHostRound(implementation,submission,operation_kind) != 0u )
+        return 0u;
+    if ( operation_kind == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER )
+        elements *= implementation->tp_degree;
+    return SparkTpMeshDirectStaged(implementation->slot_bytes,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,implementation->tp_degree,elements,operation_kind,1u,1u,
+        SparkTpDeviceCollectiveSliceRoutes(implementation));
 }
 
 SparkStatus SparkTpDeviceCollectiveBegin(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
-    SparkStatus status = device_collective_validate_submission(collective,submission);
+    SparkStatus status = SparkTpDeviceCollectiveValidateSubmission(collective,submission);
     if ( status != SPARK_STATUS_OK ) return status;
     implementation = collective->implementation;
     if ( implementation->split_state != 0u || operation_kind > SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 )
@@ -1455,20 +1458,20 @@ SparkStatus SparkTpDeviceCollectiveBegin(SparkTpDeviceCollective *collective,
     implementation->split_state = 2u;
     if ( SparkTpDeviceCollectiveSplits(implementation,submission,operation_kind) == 0u )
         return SPARK_STATUS_OK;
-    status = device_collective_round_admit(implementation,&implementation->split_submission,operation_kind);
+    status = SparkTpDeviceCollectiveRoundAdmit(implementation,&implementation->split_submission,operation_kind);
     if ( status == SPARK_STATUS_OK )
-        status = collective_run_device_rounds(implementation,&implementation->split_submission,operation_kind,1u,SPARK_TP_MESH_STAGE_PUBLISH);
+        status = SparkTpDeviceCollectiveRunDeviceRounds(implementation,&implementation->split_submission,operation_kind,1u,SPARK_TP_MESH_STAGE_PUBLISH);
     implementation->split_state = status == SPARK_STATUS_OK ? 1u : 0u;
     return status;
 }
 
-uint32_t TpSupportsReduceScatter(const SparkTpDeviceCollective *collective)
+uint32_t SparkTpDeviceCollectiveSupportsReduceScatter(const SparkTpDeviceCollective *collective)
 {
     if ( collective == 0 || collective->implementation == 0 ) return 0u;
-    return collective_reduce_scatter_ready((const SparkTpDeviceCollectiveImplementation *)collective->implementation);
+    return SparkTpDeviceCollectiveReduceScatterReady((const SparkTpDeviceCollectiveImplementation *)collective->implementation);
 }
 
-uint32_t TpPairAllReduce(
+uint32_t SparkTpDeviceCollectiveSupportsPairAllReduce(
     const SparkTpDeviceCollective *collective,uint32_t rows,uint32_t row_elements)
 {
     const SparkTpDeviceCollectiveImplementation *implementation;
@@ -1476,7 +1479,7 @@ uint32_t TpPairAllReduce(
          row_elements > collective->local_hidden_dimension )
         return 0u;
     implementation = (const SparkTpDeviceCollectiveImplementation *)collective->implementation;
-    return pair_all_reduce_fits(implementation,
+    return SparkTpDeviceCollectivePairAllReduceFits(implementation,
         (uint64_t)rows * (row_elements != 0u ? row_elements : implementation->local_hidden_dimension));
 }
 
@@ -1499,8 +1502,8 @@ SparkStatus SparkTpDeviceCollectiveFinish(SparkTpDeviceCollective *collective)
     implementation->split_state = 0u;
     if ( state == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if ( state == 2u )
-        return device_collective_submit_internal(collective,&implementation->split_submission,implementation->split_operation);
-    status = collective_run_device_rounds(implementation,&implementation->split_submission,
+        return SparkTpDeviceCollectiveSubmitInternal(collective,&implementation->split_submission,implementation->split_operation);
+    status = SparkTpDeviceCollectiveRunDeviceRounds(implementation,&implementation->split_submission,
         implementation->split_operation,1u,SPARK_TP_MESH_STAGE_COMPLETE);
     implementation->round_count++;
     return status;
@@ -1509,10 +1512,10 @@ SparkStatus SparkTpDeviceCollectiveFinish(SparkTpDeviceCollective *collective)
 SparkStatus SparkTpDeviceCollectiveEnqueue(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind)
 {
-    return device_collective_submit_internal(collective,submission, operation_kind);
+    return SparkTpDeviceCollectiveSubmitInternal(collective,submission, operation_kind);
 }
 
-static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *collective,
+static SparkStatus SparkTpDeviceCollectiveEnqueueRoundsInternal(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission, uint32_t round_count)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
@@ -1524,7 +1527,7 @@ static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *c
     SparkStatus status;
     volatile uint64_t *cancel_cell;
 
-    status = device_collective_validate_submission(collective,submission);
+    status = SparkTpDeviceCollectiveValidateSubmission(collective,submission);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( round_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     implementation = collective->implementation;
@@ -1532,10 +1535,10 @@ static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *c
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     if ( implementation->capture_armed != 0u ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     if ( submission->completion_function == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( device_collective_host_round(implementation,submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16) != 0u &&
+    if ( SparkTpDeviceCollectiveHostRound(implementation,submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16) != 0u &&
          implementation->combine_bf16 == 0 )
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    status = device_collective_use_stream(implementation,submission->cuda_stream);
+    status = SparkTpDeviceCollectiveUseStream(implementation,submission->cuda_stream);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( implementation->chain_key == 0ull ) {
         fprintf(stderr, "MESH-ROUNDLOOP-REJECT rank=%u reason=no-chain-key\n", implementation->tp_rank);
@@ -1543,30 +1546,30 @@ static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *c
     }
     if ( implementation->round_index + (uint64_t)round_count >= (1ull << SPARK_TP_DEVICE_COLLECTIVE_CHAIN_ROUND_BITS) )
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    if ( device_collective_host_round(implementation,submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16) == 0u ) {
-        status = device_collective_ensure_cells(implementation);
+    if ( SparkTpDeviceCollectiveHostRound(implementation,submission,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16) == 0u ) {
+        status = SparkTpDeviceCollectiveEnsureCells(implementation);
         if ( status != SPARK_STATUS_OK ) return status;
         implementation->round_index += round_count;
         started_ns = SparkMonotonicNs();
-        status = collective_run_device_rounds(implementation,submission,
+        status = SparkTpDeviceCollectiveRunDeviceRounds(implementation,submission,
             SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16,round_count,SPARK_TP_MESH_STAGE_ALL);
         implementation->round_ns_total += SparkMonotonicNs() - started_ns;
         implementation->round_count += implementation->round_control_host.rounds_done;
         return status;
     }
     bytes = (uint64_t)submission->active_sequence_count *
-        device_collective_row_elements(implementation,submission) * 2u;
+        SparkTpDeviceCollectiveRowElements(implementation,submission) * 2u;
     if ( (bytes & 3ull) != 0ull ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     if ( implementation->mesh_buffer == 0 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    device_collective_log_path(implementation,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16,1u,round_count,bytes / 2u,
+    SparkTpDeviceCollectiveLogPath(implementation,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16,1u,round_count,bytes / 2u,
         submission->logical_sequence_count);
     {
-        SparkStatus ensure = device_collective_ensure_cells(implementation);
+        SparkStatus ensure = SparkTpDeviceCollectiveEnsureCells(implementation);
         if ( ensure != SPARK_STATUS_OK ) return ensure;
     }
-    band_index = device_collective_band_index(implementation);
+    band_index = SparkTpDeviceCollectiveBandIndex(implementation);
     parity = implementation->cell_mirror & (uint64_t)(SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u);
-    deadline = collective_spin_budget_ns(implementation);
+    deadline = SparkTpDeviceCollectiveSpinBudgetNs(implementation);
     memset(&implementation->round_control_host,0, sizeof(implementation->round_control_host));
     implementation->round_control_host.slot_cursor = parity;
     implementation->round_control_host.rounds_total = round_count;
@@ -1598,7 +1601,7 @@ static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *c
                 SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(band_index, implementation->tp_rank)),
             (void *)(implementation->mesh_buffer + SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band_index,
                     implementation->tp_rank)), (volatile void *)(implementation->mesh_buffer +
-                collective_cancel_cell_offset(band_index)), implementation->round_control,implementation->tp_rank,
+                SparkTpDeviceCollectiveCancelCellOffset(band_index)), implementation->round_control,implementation->tp_rank,
             implementation->tp_degree,submission->local_device, submission->full_device,bytes) != 0 ||
          SparkGpuStreamSynchronize(submission->cuda_stream) != 0 || SparkGpuMemcpy(&implementation->round_control_host,
              implementation->round_control, sizeof(implementation->round_control_host),
@@ -1607,13 +1610,13 @@ static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *c
             implementation->tp_rank,SparkGpuGetErrorString(SparkGpuGetLastError()));
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    device_collective_report_records(implementation,(volatile uint64_t *)(void *)&implementation->round_control_host);
+    SparkTpDeviceCollectiveReportRecords(implementation,(volatile uint64_t *)(void *)&implementation->round_control_host);
     implementation->round_ns_total += SparkMonotonicNs() - started_ns;
     implementation->round_count += implementation->round_control_host.rounds_done;
     implementation->publish_ack_prev = implementation->round_control_host.round_seq;
     implementation->round_seq = implementation->round_control_host.seq;
     implementation->cell_mirror = implementation->round_control_host.seq;
-    cancel_cell = (volatile uint64_t *)(implementation->mesh_buffer + collective_cancel_cell_offset(band_index));
+    cancel_cell = (volatile uint64_t *)(implementation->mesh_buffer + SparkTpDeviceCollectiveCancelCellOffset(band_index));
     if ( implementation->round_control_host.rounds_done >= round_count &&
          implementation->round_control_host.error_word == 0ull )
         status = SPARK_STATUS_OK;
@@ -1621,40 +1624,40 @@ static SparkStatus collective_enqueue_rounds_internal(SparkTpDeviceCollective *c
         implementation->cancel_seen = *cancel_cell;
     implementation->cancel_expected_seeded = 0u;
         fprintf(stderr, "MESH-ROUNDLOOP-CANCEL rank=%u rounds_done=%llu rounds_total=%u slot=%llu\n",
-            implementation->tp_rank, (uint64_t)implementation->round_control_host.rounds_done,
-            round_count, (uint64_t)implementation->round_control_host.slot_cursor);
+            implementation->tp_rank, (unsigned long long)implementation->round_control_host.rounds_done,
+            round_count, (unsigned long long)implementation->round_control_host.slot_cursor);
         status = SPARK_STATUS_BUSY;
     } else {
         fprintf(stderr, "MESH-ROUNDLOOP-INCOMPLETE rank=%u rounds_done=%llu rounds_total=%u error=%llu diag=%llu\n",
-            implementation->tp_rank, (uint64_t)implementation->round_control_host.rounds_done,
-            round_count, (uint64_t)implementation->round_control_host.error_word,
-            (uint64_t)implementation->round_control_host.diag_word);
+            implementation->tp_rank, (unsigned long long)implementation->round_control_host.rounds_done,
+            round_count, (unsigned long long)implementation->round_control_host.error_word,
+            (unsigned long long)implementation->round_control_host.diag_word);
         status = SPARK_STATUS_BUSY;
     }
     return status;
 }
 
-SparkStatus TpCollectiveEnqueueRounds(SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectiveEnqueueRounds(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission, uint32_t round_count)
 {
     SparkTpDeviceCollectiveCompletionNode *completion;
     SparkStatus status;
-    status = device_collective_validate_submission(collective,submission);
+    status = SparkTpDeviceCollectiveValidateSubmission(collective,submission);
     if ( status != SPARK_STATUS_OK ) return status;
     completion = calloc(1u,sizeof(*completion));
     if ( completion == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     completion->submission = *submission;
     completion->ordinal = submission->ordinal;
     completion->status = SPARK_STATUS_OK;
-    status = collective_enqueue_rounds_internal(collective, submission,round_count);
+    status = SparkTpDeviceCollectiveEnqueueRoundsInternal(collective, submission,round_count);
     if ( status == SPARK_STATUS_OK )
-        device_collective_queue_completion(collective->implementation, completion);
+        SparkTpDeviceCollectiveQueueCompletion(collective->implementation, completion);
     else
         free(completion);
     return status;
 }
 
-uint64_t TpDeviceRoundsDone(SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveDeviceRoundsDone(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t rounds_done = 0ull;
@@ -1668,7 +1671,7 @@ uint64_t TpDeviceRoundsDone(SparkTpDeviceCollective *collective)
     return(rounds_done);
 }
 
-static SparkStatus device_collective_pair_share(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectivePairShare(SparkTpDeviceCollectiveImplementation *implementation)
 {
     const uint64_t elements = (uint64_t)implementation->max_active_sequence_count * implementation->local_hidden_dimension / implementation->tp_degree;
     if ( implementation->tp_degree < 4u || (implementation->tp_degree & 1u) != 0u || implementation->pair_share != 0 || implementation->pair_link == 0u )
@@ -1676,20 +1679,20 @@ static SparkStatus device_collective_pair_share(SparkTpDeviceCollectiveImplement
     if ( SparkGpuMalloc((void **)&implementation->pair_share,(size_t)(elements * sizeof(uint16_t))) != 0 ) {
         implementation->pair_share = 0;
         fprintf(stderr,"MESH-PAIR-SHARE-FAIL rank=%u bytes=%llu: the pair-first all-reduce share does not fit\n",implementation->tp_rank,
-            (uint64_t)(elements * sizeof(uint16_t)));
+            (unsigned long long)(elements * sizeof(uint16_t)));
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
     implementation->pair_share_elements = elements;
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus device_collective_prepare_hardware(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectivePrepareHardware(SparkTpDeviceCollectiveImplementation *implementation)
 {
-    int32_t result;
+    int result;
     uint32_t band;
     SparkWeightdMeshWaitRequest *request;
     if ( implementation->hardware_wait == 0u ) return SPARK_STATUS_OK;
-    band = device_collective_band_index(implementation);
+    band = SparkTpDeviceCollectiveBandIndex(implementation);
     request = (SparkWeightdMeshWaitRequest *)(implementation->mesh_buffer +
         SPARK_WEIGHTD_MESH_WAIT_ENTRY(band,implementation->tp_rank));
     if ( request->request_id == UINT64_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -1710,27 +1713,27 @@ static SparkStatus device_collective_prepare_hardware(SparkTpDeviceCollectiveImp
         uint64_t capabilities = __atomic_load_n(&request->capabilities,__ATOMIC_ACQUIRE);
         if ( (capabilities & SPARK_WEIGHTD_MESH_CAPABILITIES) != SPARK_WEIGHTD_MESH_CAPABILITIES ) {
             fprintf(stderr,"MESH-CAPABILITY-MISSING rank=%u band=%u have=%llx need=%llx: the local weightd lacks a route the collective regimes use; every rank needs a weightd that advertises all of them\n",
-                implementation->tp_rank,band,(uint64_t)capabilities,(uint64_t)SPARK_WEIGHTD_MESH_CAPABILITIES);
+                implementation->tp_rank,band,(unsigned long long)capabilities,(unsigned long long)SPARK_WEIGHTD_MESH_CAPABILITIES);
             SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
         }
         implementation->pair_link = (capabilities & SPARK_WEIGHTD_MESH_CAPABILITY_PAIR_LINK) != 0u ? 1u : 0u;
     }
-    if ( implementation->staging_device != 0 ) return device_collective_pair_share(implementation);
+    if ( implementation->staging_device != 0 ) return SparkTpDeviceCollectivePairShare(implementation);
     if ( implementation->staging_mapping == 0 ) {
-        SparkStatus status = WeightdMeshStagingMap(implementation->lane_client != 0 ? implementation->lane_client : implementation->client,&implementation->staging_mapping,
+        SparkStatus status = SparkWeightdClientMeshStagingMap(implementation->lane_client != 0 ? implementation->lane_client : implementation->client,&implementation->staging_mapping,
             implementation->round_timeout_ns);
         if ( status != SPARK_STATUS_OK ) {
             implementation->staging_mapping = 0;
             fprintf(stderr,"MESH-STAGING-MAP-FAIL rank=%u status=%d: weightd advertises peer routes but the staging export failed\n",
-                implementation->tp_rank,(int32_t)status);
+                implementation->tp_rank,(int)status);
             return status;
         }
-        if ( device_collective_pageable_coherent() == 0u ) {
+        if ( SparkTpDeviceCollectivePageableCoherent() == 0u ) {
             result = SparkGpuHostRegister(implementation->staging_mapping,(size_t)SPARK_WEIGHTD_MESH_STAGING_BYTES,
                 SPARK_GPU_HOST_REGISTER_PORTABLE | SPARK_GPU_HOST_REGISTER_MAPPED);
             if ( result != 0 ) {
                 fprintf(stderr,"MESH-STAGING-REGISTER-FAIL rank=%u ptr=%p staging_bytes=%llu cuda=%d (%s): without pageable host access the staging export must be registered\n",
-                    implementation->tp_rank,implementation->staging_mapping,(uint64_t)SPARK_WEIGHTD_MESH_STAGING_BYTES,result,
+                    implementation->tp_rank,implementation->staging_mapping,(unsigned long long)SPARK_WEIGHTD_MESH_STAGING_BYTES,result,
                     SparkGpuGetErrorString(result));
                 (void)munmap(implementation->staging_mapping,SPARK_WEIGHTD_MESH_STAGING_BYTES);
                 implementation->staging_mapping = 0;
@@ -1743,8 +1746,8 @@ static SparkStatus device_collective_prepare_hardware(SparkTpDeviceCollectiveImp
     if ( result == 0 ) {
         implementation->slice_routes = SPARK_TP_MESH_ROUTES_SLICE | SPARK_TP_MESH_ROUTES_PEER;
         fprintf(stderr,"MESH-PEER-ROUTES rank=%u band=%u staging_bytes=%llu\n",implementation->tp_rank,band,
-            (uint64_t)SPARK_WEIGHTD_MESH_STAGING_BYTES);
-        return device_collective_pair_share(implementation);
+            (unsigned long long)SPARK_WEIGHTD_MESH_STAGING_BYTES);
+        return SparkTpDeviceCollectivePairShare(implementation);
     }
     implementation->staging_device = 0;
     fprintf(stderr,"MESH-WAIT-PREPARE-FAIL rank=%u cuda=%d (%s)\n",
@@ -1752,7 +1755,7 @@ static SparkStatus device_collective_prepare_hardware(SparkTpDeviceCollectiveImp
     SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
 
-SparkStatus TpCollectiveAttachMesh(SparkTpDeviceCollective *collective)
+SparkStatus SparkTpDeviceCollectiveAttachMesh(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     SparkStatus status;
@@ -1763,10 +1766,10 @@ SparkStatus TpCollectiveAttachMesh(SparkTpDeviceCollective *collective)
     status = SparkWeightdClientMeshMap(implementation->client,&implementation->owned_mesh_mapping,
         implementation->round_timeout_ns);
     if (status != SPARK_STATUS_OK) return status;
-    return TpPrepareReceiveBf(collective,implementation->owned_mesh_mapping,0u,0u,0u,0);
+    return SparkTpDeviceCollectivePrepareReceiveBf16(collective,implementation->owned_mesh_mapping,0u,0u,0u,0);
 }
 
-SparkStatus TpPrepareReceiveBf(SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectivePrepareReceiveBf16(SparkTpDeviceCollective *collective,
     void *receive_device, uint32_t active_sequence_count, uint32_t hidden_dimension, uint32_t step_index, SparkDeviceQueue *cuda_stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
@@ -1783,12 +1786,12 @@ SparkStatus TpPrepareReceiveBf(SparkTpDeviceCollective *collective,
         SparkStatus status = implementation->mesh_buffer == receive_device ? SPARK_STATUS_OK : SPARK_STATUS_UNSUPPORTED;
         pthread_mutex_unlock(&SparkTpDeviceCollectiveRegistrationLock);
         if ( status == SPARK_STATUS_OK )
-            status = device_collective_prepare_hardware(implementation);
+            status = SparkTpDeviceCollectivePrepareHardware(implementation);
         return status;
     }
     {
         SparkTpDeviceCollectiveImplementation *owner;
-        int32_t result = 0;
+        int result = 0;
         for ( owner = SparkTpDeviceCollectiveRegisteredOwners; owner != 0;
               owner = owner->registration_next )
             if ( owner->mesh_buffer == receive_device ) break;
@@ -1799,16 +1802,16 @@ SparkStatus TpPrepareReceiveBf(SparkTpDeviceCollective *collective,
                 SPARK_GPU_HOST_REGISTER_PORTABLE | SPARK_GPU_HOST_REGISTER_MAPPED);
             implementation->mesh_registered = result == 0 ? 1u : 0u;
         }
-        if ( result == 1 && device_collective_pageable_coherent() != 0u ) {
+        if ( result == 1 && SparkTpDeviceCollectivePageableCoherent() != 0u ) {
             fprintf(stderr,"MESH-REGISTER-SKIP ptr=%p region_bytes=%llu cuda=%d (%s) "
                 "coherent-host-path pageable_access=1 host_page_tables=1\n",
-                receive_device,(uint64_t)SPARK_WEIGHTD_MESH_REGION_BYTES, result,SparkGpuGetErrorString(result));
+                receive_device,(unsigned long long)SPARK_WEIGHTD_MESH_REGION_BYTES, result,SparkGpuGetErrorString(result));
             result = 0;
         }
         if ( result != 0 ) {
             pthread_mutex_unlock(&SparkTpDeviceCollectiveRegistrationLock);
             fprintf(stderr,"MESH-REGISTER-FAIL ptr=%p region_bytes=%llu cuda=%d (%s)\n",
-                receive_device,(uint64_t)SPARK_WEIGHTD_MESH_REGION_BYTES, result,SparkGpuGetErrorString(result));
+                receive_device,(unsigned long long)SPARK_WEIGHTD_MESH_REGION_BYTES, result,SparkGpuGetErrorString(result));
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
         implementation->mesh_buffer = receive_device;
@@ -1817,7 +1820,7 @@ SparkStatus TpPrepareReceiveBf(SparkTpDeviceCollective *collective,
     }
     pthread_mutex_unlock(&SparkTpDeviceCollectiveRegistrationLock);
     {
-        uint32_t band_index = device_collective_band_index(implementation);
+        uint32_t band_index = SparkTpDeviceCollectiveBandIndex(implementation);
         volatile uint64_t *entry = (volatile uint64_t *)
             (implementation->mesh_buffer + SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(band_index, implementation->tp_rank));
         uint32_t peer_rank;
@@ -1832,15 +1835,15 @@ SparkStatus TpPrepareReceiveBf(SparkTpDeviceCollective *collective,
         }
         for ( peer_rank = 0u; peer_rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND; peer_rank++ )
             for ( uint64_t parity = 0u; parity < SPARK_WEIGHTD_MESH_SLOTS_PER_RANK; parity++ )
-                *(volatile uint64_t *)(device_collective_peer_slot(implementation,peer_rank,parity) +
+                *(volatile uint64_t *)(SparkTpDeviceCollectivePeerSlot(implementation,peer_rank,parity) +
                     implementation->slot_bytes - 8u) = 0ull;
         __sync_synchronize();
         implementation->publish_ack_prev = entry[0] > entry[SPARK_WEIGHTD_MESH_DOORBELL_ALT_WORDS] ?
             entry[0] : entry[SPARK_WEIGHTD_MESH_DOORBELL_ALT_WORDS];
         implementation->base_seen = *(volatile uint64_t *)(implementation->mesh_buffer +
-            collective_base_cell_offset(band_index));
+            SparkTpDeviceCollectiveBaseCellOffset(band_index));
     }
-    return device_collective_prepare_hardware(implementation);
+    return SparkTpDeviceCollectivePrepareHardware(implementation);
 }
 
 SparkStatus SparkTpDeviceCollectiveReady(SparkTpDeviceCollective *collective)
@@ -1852,21 +1855,21 @@ SparkStatus SparkTpDeviceCollectiveReady(SparkTpDeviceCollective *collective)
     if ( implementation->hardware_wait == 0u || (implementation->mesh_device != 0 && implementation->staging_device != 0) )
         return SPARK_STATUS_OK;
     if ( implementation->mesh_buffer == 0 ) {
-        if ( implementation->owned_mesh_mapping == 0 ) return TpCollectiveAttachMesh(collective);
-        return TpPrepareReceiveBf(collective,implementation->owned_mesh_mapping,0u,0u,0u,0);
+        if ( implementation->owned_mesh_mapping == 0 ) return SparkTpDeviceCollectiveAttachMesh(collective);
+        return SparkTpDeviceCollectivePrepareReceiveBf16(collective,implementation->owned_mesh_mapping,0u,0u,0u,0);
     }
-    status = device_collective_prepare_hardware(implementation);
+    status = SparkTpDeviceCollectivePrepareHardware(implementation);
     return status;
 }
 
-static SparkStatus collective_discard_unready_cells(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectiveDiscardUnreadyCells(SparkTpDeviceCollectiveImplementation *implementation)
 {
     void **allocations[2] = {&implementation->round_control,&implementation->arrival_ring};
     const char *phases[2] = {"free-control","free-arrival"};
     SparkStatus status = SPARK_STATUS_OK;
     uint32_t index;
     for ( index = 0u; index < 2u; index++ ) {
-        int32_t result;
+        int result;
         if ( *allocations[index] == 0 ) continue;
         result = SparkGpuFree(*allocations[index]);
         if ( result == 0 ) *allocations[index] = 0;
@@ -1879,15 +1882,15 @@ static SparkStatus collective_discard_unready_cells(SparkTpDeviceCollectiveImple
     return status;
 }
 
-static SparkStatus device_collective_ensure_cells(SparkTpDeviceCollectiveImplementation *implementation)
+static SparkStatus SparkTpDeviceCollectiveEnsureCells(SparkTpDeviceCollectiveImplementation *implementation)
 {
     const char *phase;
-    int32_t result;
+    int result;
     uint64_t seed = implementation->round_seq;
     uint64_t zero_epoch = 0ull;
     uint8_t *control;
     if ( implementation->published_host_cell != 0 ) return SPARK_STATUS_OK;
-    if ( collective_discard_unready_cells(implementation) != SPARK_STATUS_OK )
+    if ( SparkTpDeviceCollectiveDiscardUnreadyCells(implementation) != SPARK_STATUS_OK )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     phase = "alloc-arrival";
     result = SparkGpuMalloc(&implementation->arrival_ring,256u * sizeof(uint64_t));
@@ -1918,10 +1921,10 @@ static SparkStatus device_collective_ensure_cells(SparkTpDeviceCollectiveImpleme
     {
         uint64_t shipped = implementation->hardware_wait != 0u && implementation->mesh_device != 0 ?
             (uint64_t)(uintptr_t)(implementation->mesh_device +
-                SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(device_collective_band_index(implementation),implementation->tp_rank)) : 0u;
+                SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(SparkTpDeviceCollectiveBandIndex(implementation),implementation->tp_rank)) : 0u;
         uint64_t cancel = implementation->hardware_wait != 0u && implementation->mesh_device != 0 ?
             (uint64_t)(uintptr_t)(implementation->mesh_device +
-                collective_cancel_cell_offset(device_collective_band_index(implementation))) : 0u;
+                SparkTpDeviceCollectiveCancelCellOffset(SparkTpDeviceCollectiveBandIndex(implementation))) : 0u;
         result = SparkGpuMemcpy(control + SPARK_TP_MESH_ROUND_CONTROL_WORD_SHIPPED_CELL * sizeof(uint64_t),
             &shipped,sizeof(uint64_t),SPARK_GPU_COPY_HOST_TO_DEVICE);
         if ( result == 0 )
@@ -1943,11 +1946,11 @@ static SparkStatus device_collective_ensure_cells(SparkTpDeviceCollectiveImpleme
 failed:
     fprintf(stderr,"[MESH-CELLS-FAIL] rank=%u phase=%s cuda=%d (%s)\n",
         implementation->tp_rank,phase,result,SparkGpuGetErrorString(result));
-    (void)collective_discard_unready_cells(implementation);
+    (void)SparkTpDeviceCollectiveDiscardUnreadyCells(implementation);
     SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
 
-SparkStatus TpCollectiveArmCapture(SparkTpDeviceCollective *collective)
+SparkStatus SparkTpDeviceCollectiveArmCapture(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t zero = 0u;
@@ -1955,11 +1958,11 @@ SparkStatus TpCollectiveArmCapture(SparkTpDeviceCollective *collective)
     implementation = collective->implementation;
     if ( implementation->mesh_buffer == 0 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     {
-        SparkStatus status = device_collective_begin_activity(implementation);
+        SparkStatus status = SparkTpDeviceCollectiveBeginActivity(implementation);
         if ( status != SPARK_STATUS_OK ) return status;
     }
     {
-        SparkStatus ensure = device_collective_ensure_cells(implementation);
+        SparkStatus ensure = SparkTpDeviceCollectiveEnsureCells(implementation);
         if ( ensure != SPARK_STATUS_OK ) return ensure;
     }
     if ( implementation->active_stream_valid != 0u && SparkGpuStreamSynchronize(implementation->active_stream) != 0 )
@@ -1969,10 +1972,10 @@ SparkStatus TpCollectiveArmCapture(SparkTpDeviceCollective *collective)
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     if ( implementation->f32_scratch == 0 && implementation->slot_bytes != 0u ) {
         uint64_t pre_bytes = 2ull * implementation->slot_bytes;
-        int32_t result = SparkGpuMalloc((void **)&implementation->f32_scratch,(size_t)pre_bytes);
+        int result = SparkGpuMalloc((void **)&implementation->f32_scratch,(size_t)pre_bytes);
         if ( result != 0 ) {
             fprintf(stderr,"[MESH-CAPTURE-FAIL] rank=%u phase=alloc-scratch bytes=%llu cuda=%d (%s)\n",
-                implementation->tp_rank,(uint64_t)pre_bytes,result,SparkGpuGetErrorString(result));
+                implementation->tp_rank,(unsigned long long)pre_bytes,result,SparkGpuGetErrorString(result));
             if ( result == 2 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
@@ -1989,7 +1992,7 @@ SparkStatus TpCollectiveArmCapture(SparkTpDeviceCollective *collective)
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus TpGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t cell = 0ull;
@@ -2001,7 +2004,7 @@ SparkStatus TpGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueu
     implementation = collective->implementation;
     if ( implementation->seq_cell == 0 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     {
-        SparkStatus status = device_collective_use_stream(implementation,stream);
+        SparkStatus status = SparkTpDeviceCollectiveUseStream(implementation,stream);
         if ( status != SPARK_STATUS_OK ) return status;
     }
     implementation->stats_cached = 0u;
@@ -2033,7 +2036,7 @@ SparkStatus TpGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueu
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus TpGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t *seed;
@@ -2056,7 +2059,7 @@ SparkStatus TpGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQue
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus TpCollectiveDisarmCapture(SparkTpDeviceCollective *collective)
+SparkStatus SparkTpDeviceCollectiveDisarmCapture(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t cell = 0u;
@@ -2076,7 +2079,7 @@ SparkStatus TpCollectiveDisarmCapture(SparkTpDeviceCollective *collective)
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus TpGraphSettleBegin(SparkTpDeviceCollective *collective,void *queue)
+SparkStatus SparkTpDeviceCollectiveGraphSettleBegin(SparkTpDeviceCollective *collective,void *queue)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     if ( collective == 0 || collective->implementation == 0 || queue == 0 )
@@ -2094,7 +2097,7 @@ SparkStatus TpGraphSettleBegin(SparkTpDeviceCollective *collective,void *queue)
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus TpGraphSettleFinish(SparkTpDeviceCollective *collective,uint64_t *error_out)
+SparkStatus SparkTpDeviceCollectiveGraphSettleFinish(SparkTpDeviceCollective *collective,uint64_t *error_out)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t cell;
@@ -2109,7 +2112,7 @@ SparkStatus TpGraphSettleFinish(SparkTpDeviceCollective *collective,uint64_t *er
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     implementation->settle_queued = 0u;
-    device_collective_report_records(implementation,implementation->published_host_cell);
+    SparkTpDeviceCollectiveReportRecords(implementation,implementation->published_host_cell);
     memcpy(&implementation->round_control_host,(const void *)implementation->published_host_cell,
         sizeof(implementation->round_control_host));
     cell = implementation->round_control_host.seq;
@@ -2123,12 +2126,12 @@ SparkStatus TpGraphSettleFinish(SparkTpDeviceCollective *collective,uint64_t *er
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus TpCollectiveGraphSettle(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream,uint64_t *error_out)
+SparkStatus SparkTpDeviceCollectiveGraphSettle(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream,uint64_t *error_out)
 {
     SparkStatus status;
     if ( error_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *error_out = 0ull;
-    status = TpGraphSettleBegin(collective,stream);
+    status = SparkTpDeviceCollectiveGraphSettleBegin(collective,stream);
     if ( status != SPARK_STATUS_OK ) {
         if ( status != SPARK_STATUS_INVALID_ARGUMENT )
             *error_out = 1ull;
@@ -2141,16 +2144,16 @@ SparkStatus TpCollectiveGraphSettle(SparkTpDeviceCollective *collective,SparkDev
         *error_out = 1ull;
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    return TpGraphSettleFinish(collective,error_out);
+    return SparkTpDeviceCollectiveGraphSettleFinish(collective,error_out);
 }
 
-uint64_t TpCollectiveChainEpoch(const SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveChainEpoch(const SparkTpDeviceCollective *collective)
 {
     if ( collective == 0 || collective->implementation == 0 ) return(0ull);
     return(((const SparkTpDeviceCollectiveImplementation *)collective->implementation)->chain_epoch);
 }
 
-uint64_t TpCollectiveRoundIndex(SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveRoundIndex(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     if ( collective == 0 || collective->implementation == 0 ) return(0ull);
@@ -2158,7 +2161,7 @@ uint64_t TpCollectiveRoundIndex(SparkTpDeviceCollective *collective)
     return(implementation->round_index);
 }
 
-SparkStatus TpCollectiveOperationTimeout(SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectiveSetOperationTimeout(SparkTpDeviceCollective *collective,
     uint32_t timeout_milli, uint32_t *previous_milli)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
@@ -2171,7 +2174,7 @@ SparkStatus TpCollectiveOperationTimeout(SparkTpDeviceCollective *collective,
     return(SPARK_STATUS_OK);
 }
 
-void TpCollectiveBroadcastCancel(SparkTpDeviceCollective *collective)
+void SparkTpDeviceCollectiveBroadcastCancel(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     volatile uint64_t *cancel_cell;
@@ -2179,20 +2182,20 @@ void TpCollectiveBroadcastCancel(SparkTpDeviceCollective *collective)
     implementation = collective->implementation;
     if ( implementation->mesh_buffer == 0 ) return;
     cancel_cell = (volatile uint64_t *)(implementation->mesh_buffer +
-        collective_cancel_cell_offset(device_collective_band_index(implementation)));
+        SparkTpDeviceCollectiveCancelCellOffset(SparkTpDeviceCollectiveBandIndex(implementation)));
     implementation->cancel_epoch++;
     *cancel_cell = implementation->cancel_epoch | ((uint64_t)implementation->tp_rank << 56);
     implementation->cancel_seen = *cancel_cell;
     implementation->cancel_expected_seeded = 0u;
     __sync_synchronize();
     {
-        uint64_t cancel_offset = collective_cancel_cell_offset(device_collective_band_index(implementation));
+        uint64_t cancel_offset = SparkTpDeviceCollectiveCancelCellOffset(SparkTpDeviceCollectiveBandIndex(implementation));
         (void)SparkWeightdClientMeshBroadcast(implementation->client, implementation->physical_peer_mask,
             cancel_offset,cancel_offset, 8u,0ull,0ull,implementation->round_timeout_ns);
     }
 }
 
-uint64_t TpCollectiveGraphProgress(SparkTpDeviceCollective *collective, uint64_t *cell_out)
+uint64_t SparkTpDeviceCollectiveGraphProgress(SparkTpDeviceCollective *collective, uint64_t *cell_out)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t round = 0ull;
@@ -2209,7 +2212,7 @@ uint64_t TpCollectiveGraphProgress(SparkTpDeviceCollective *collective, uint64_t
     return(round);
 }
 
-uint64_t TpGraphStuckDump(SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveGraphStuckDump(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     volatile uint64_t *entry;
@@ -2223,13 +2226,13 @@ uint64_t TpGraphStuckDump(SparkTpDeviceCollective *collective)
         return(0ull);
     parity = ((sequence & 0xffffffffull) > 0ull ? (sequence & 0xffffffffull) - 1ull : 0ull) &
         (uint64_t)(SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u);
-    band_index = device_collective_band_index(implementation);
+    band_index = SparkTpDeviceCollectiveBandIndex(implementation);
     entry = (volatile uint64_t *)(implementation->mesh_buffer + SPARK_WEIGHTD_MESH_DOORBELL_ENTRY(band_index,
             implementation->tp_rank));
     fprintf(stderr, "STUCK-TAILS rank=%u seq=%llu parity=%llu doorbell=(%llu,%llu,%llu) tails:",
-        implementation->tp_rank, (uint64_t)sequence,
-        (uint64_t)parity, (uint64_t)entry[0],(uint64_t)entry[1],
-        (uint64_t)entry[2]);
+        implementation->tp_rank, (unsigned long long)sequence,
+        (unsigned long long)parity, (unsigned long long)entry[0],(unsigned long long)entry[1],
+        (unsigned long long)entry[2]);
     for ( peer = 0u;
           peer < 16u && peer < implementation->tp_degree; peer++ ) {
         volatile uint64_t *end_word;
@@ -2240,13 +2243,13 @@ uint64_t TpGraphStuckDump(SparkTpDeviceCollective *collective)
         end_word = (volatile uint64_t *)(implementation->mesh_buffer + implementation->band_base +
             ((uint64_t)peer * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + parity) *
             SPARK_WEIGHTD_MESH_SLOT_BYTES + SPARK_WEIGHTD_MESH_SLOT_BYTES - 16u);
-        fprintf(stderr," %u:%llu/%llu",peer,(uint64_t)end_word[0],(uint64_t)end_word[1]);
+        fprintf(stderr," %u:%llu/%llu",peer,(unsigned long long)end_word[0],(unsigned long long)end_word[1]);
     }
     fprintf(stderr,"\n");
     return(sequence);
 }
 
-SparkStatus TpGraphArrivalDump(
+SparkStatus SparkTpDeviceCollectiveGraphArrivalDump(
     SparkTpDeviceCollective *collective,uint32_t rank)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
@@ -2279,15 +2282,15 @@ SparkStatus TpGraphArrivalDump(
             fprintf(stderr,
                 "COLLECTIVE-WAIT-END rank=%u slot_idx=%u elapsed_since_previous_wait_end_us=%llu gpu_timestamp_ns=%llu\n",
                 rank,index,
-                (uint64_t)((ring[index] - previous) / 1000ull),
-                (uint64_t)ring[index]);
+                (unsigned long long)((ring[index] - previous) / 1000ull),
+                (unsigned long long)ring[index]);
         previous = ring[index];
         printed++;
     }
     return(SPARK_STATUS_OK);
 }
 
-uint64_t TpCollectiveGraphDiag(SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveGraphDiag(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *imp;
     uint64_t diag = 0u;
@@ -2295,7 +2298,7 @@ uint64_t TpCollectiveGraphDiag(SparkTpDeviceCollective *collective)
     return SparkGpuMemcpy(&diag,imp->diag_word,sizeof(uint64_t),SPARK_GPU_COPY_DEVICE_TO_HOST) == 0 ? diag : 0ull;
 }
 
-uint64_t TpCollectiveGraphError(SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveGraphError(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *imp;
     uint64_t error = 0u;
@@ -2303,7 +2306,7 @@ uint64_t TpCollectiveGraphError(SparkTpDeviceCollective *collective)
     return SparkGpuMemcpy(&error,imp->error_word,sizeof(uint64_t),SPARK_GPU_COPY_DEVICE_TO_HOST) == 0 ? error : 1ull;
 }
 
-void TpClearGraphError(SparkTpDeviceCollective *collective)
+void SparkTpDeviceCollectiveClearGraphError(SparkTpDeviceCollective *collective)
 {
     SparkTpDeviceCollectiveImplementation *imp;
     uint64_t zero = 0u;
@@ -2319,12 +2322,12 @@ void SparkTpDeviceCollectiveDestroy(SparkTpDeviceCollective *collective)
     implementation = collective->implementation;
     {
         SparkStatus status = implementation->active_stream_valid != 0u ?
-            device_collective_stream_terminal(implementation->active_stream) : SPARK_STATUS_OK;
+            SparkTpDeviceCollectiveStreamTerminal(implementation->active_stream) : SPARK_STATUS_OK;
         if ( status == SPARK_STATUS_OK )
-            status = device_collective_end_activity(implementation);
+            status = SparkTpDeviceCollectiveEndActivity(implementation);
         if ( status != SPARK_STATUS_OK ) {
             fprintf(stderr,"COLLECTIVE-DESTROY-RETAIN rank=%u status=%d generation=%llu\n",
-                implementation->tp_rank,(int32_t)status, (uint64_t)implementation->mesh_activity_generation);
+                implementation->tp_rank,(int)status, (unsigned long long)implementation->mesh_activity_generation);
             return;
         }
     }
@@ -2336,7 +2339,7 @@ void SparkTpDeviceCollectiveDestroy(SparkTpDeviceCollective *collective)
         pthread_join(implementation->completion_thread,0);
         implementation->completion_thread_live = 0u;
     }
-    if ( device_collective_release_region(implementation) != SPARK_STATUS_OK ) return;
+    if ( SparkTpDeviceCollectiveReleaseRegion(implementation) != SPARK_STATUS_OK ) return;
     if ( SparkWeightdClientLaneUnbind(implementation->lane_client, implementation->mesh_band_index) != SPARK_STATUS_OK ) {
         fprintf(stderr,"COLLECTIVE-DESTROY-LANE-RETAIN rank=%u band=%u\n",
             implementation->tp_rank,implementation->mesh_band_index);
@@ -2380,7 +2383,7 @@ void SparkTpDeviceCollectiveDestroy(SparkTpDeviceCollective *collective)
     collective->implementation = 0;
 }
 
-SparkStatus TpCollectiveHardwareStats(SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectiveHardwareStats(SparkTpDeviceCollective *collective,
     SparkTpDeviceCollectiveHardwareTiming *timing_out)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
@@ -2391,7 +2394,7 @@ SparkStatus TpCollectiveHardwareStats(SparkTpDeviceCollective *collective,
     if ( implementation->hardware_wait == 0u || implementation->round_control == 0 )
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     if ( implementation->active_stream_valid != 0u ) {
-        status = device_collective_stream_terminal(implementation->active_stream);
+        status = SparkTpDeviceCollectiveStreamTerminal(implementation->active_stream);
         if ( status != SPARK_STATUS_OK ) return status;
     }
     if ( implementation->stats_cached != 0u ) {
@@ -2414,7 +2417,7 @@ SparkStatus TpCollectiveHardwareStats(SparkTpDeviceCollective *collective,
     return SPARK_STATUS_OK;
 }
 
-uint32_t TpCollectiveStreamOrdered(const SparkTpDeviceCollective *collective)
+uint32_t SparkTpDeviceCollectiveStreamOrdered(const SparkTpDeviceCollective *collective)
 {
     const SparkTpDeviceCollectiveImplementation *implementation;
     if ( collective == 0 || collective->implementation == 0 ) return 0u;
@@ -2422,13 +2425,13 @@ uint32_t TpCollectiveStreamOrdered(const SparkTpDeviceCollective *collective)
     return implementation->hardware_wait != 0u && implementation->mesh_buffer != 0 ? 1u : 0u;
 }
 
-uint32_t TpAllAllSupported(const SparkTpDeviceCollective *collective)
+uint32_t SparkTpDeviceCollectiveAllToAllSupported(const SparkTpDeviceCollective *collective)
 {
     if ( collective == 0 || collective->implementation == 0 ) return 0u;
-    return device_collective_slice_routes(collective->implementation);
+    return SparkTpDeviceCollectiveSliceRoutes(collective->implementation);
 }
 
-SparkStatus TpCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
+SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t expected;
@@ -2439,17 +2442,17 @@ SparkStatus TpCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,Spark
     expected = implementation->deferred_rounds;
     if ( expected == 0u ) return SPARK_STATUS_OK;
     implementation->deferred_rounds = 0u;
-    status = device_collective_read_control(implementation,stream);
+    status = SparkTpDeviceCollectiveReadControl(implementation,stream);
     if ( status != SPARK_STATUS_OK ) return status;
     if ( implementation->round_control_host.error_word == 0u && implementation->round_control_host.rounds_done == expected ) {
         implementation->stats_cached = 1u;
         return SPARK_STATUS_OK;
     }
-    fprintf(stderr,"MESH-DEFERRED-ROUNDS-FAILED rank=%u band=%u rounds=%llu done=%llu seq=%llu error=%llu diag=%llu\n",implementation->tp_rank,device_collective_band_index(implementation),(uint64_t)expected,(uint64_t)implementation->round_control_host.rounds_done,(uint64_t)implementation->round_control_host.seq,(uint64_t)implementation->round_control_host.error_word,(uint64_t)implementation->round_control_host.diag_word);
+    fprintf(stderr,"MESH-DEFERRED-ROUNDS-FAILED rank=%u band=%u rounds=%llu done=%llu seq=%llu error=%llu diag=%llu\n",implementation->tp_rank,SparkTpDeviceCollectiveBandIndex(implementation),(unsigned long long)expected,(unsigned long long)implementation->round_control_host.rounds_done,(unsigned long long)implementation->round_control_host.seq,(unsigned long long)implementation->round_control_host.error_word,(unsigned long long)implementation->round_control_host.diag_word);
     SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
 
-void TpCollectiveRoundStats(SparkTpDeviceCollective *collective, uint64_t *count_out, uint64_t *total_ns_out,
+void SparkTpDeviceCollectiveRoundStats(SparkTpDeviceCollective *collective, uint64_t *count_out, uint64_t *total_ns_out,
     uint32_t reset)
 {
     SparkTpDeviceCollectiveImplementation *implementation;

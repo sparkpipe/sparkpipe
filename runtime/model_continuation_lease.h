@@ -12,12 +12,12 @@ typedef struct SparkModelContinuationLease {
 } SparkModelContinuationLease;
 
 void SparkModelContinuationLeaseInvalidate(SparkModelContinuationLease *lease);
-uint32_t SparkContinuationLeaseIsActive(const SparkModelContinuationLease *lease);
+uint32_t SparkModelContinuationLeaseIsActive(const SparkModelContinuationLease *lease);
 SparkStatus SparkModelContinuationLeaseEstablish(SparkModelContinuationLease *lease,
 	uint64_t client_generation, uint64_t control_generation, uint64_t next_sequence_position, uint64_t step_generation);
-SparkStatus SparkContinuationLeaseDecodePosition(uint64_t context_token_count,
+SparkStatus SparkModelContinuationLeaseDecodePosition(uint64_t context_token_count,
 	uint32_t tokens_per_sequence, uint64_t *next_sequence_position);
-SparkStatus SparkContinuationLeaseVerifyPosition(uint64_t sequence_position,
+SparkStatus SparkModelContinuationLeaseVerifyPosition(uint64_t sequence_position,
 	uint32_t kept_token_count, uint64_t *next_sequence_position);
 SparkStatus SparkModelContinuationLeaseValidate(const SparkModelContinuationLease *lease,
 	uint64_t client_generation, uint64_t control_generation, uint64_t sequence_position, uint64_t step_generation);

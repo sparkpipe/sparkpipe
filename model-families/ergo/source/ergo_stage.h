@@ -154,18 +154,18 @@ static inline SparkStatus ErgoLaunchLocalPrefill(const ErgoState *s, const Spark
 		: (split_k ? (uint32_t)ERGOSKL2_g4_local_prefill_attn_128_q4_c : (uint32_t)ERGOSKL2_g4_local_prefill_attn_128_q4);
 	const SparkGpuArg a[19] = {
 		SparkGpuArgP(s->query), SparkGpuArgP(kv_prior), SparkGpuArgP(s->kv_cur), SparkGpuArgP(step->positions),
-		SparkGpuArgBuf(plan, 2572u, 4u), SparkGpuWord(step->rows), SparkGpuWord(ERGO_RANK_HEADS), SparkGpuWord(q_first),
-		SparkGpuWord(group), SparkGpuWord(kv_first), SparkGpuWord(window), SparkGpuArgF32(ERGO_ATTN_SCALE),
-		SparkGpuArgP(0), SparkGpuWord(0u), SparkGpuWord(0u), SparkGpuArgP(split_k ? 0 : s->merged),
-		SparkGpuWord(split_k ? kv_chunk / kv_tile : 0u), SparkGpuWord(split_k ? max_chunks : 1u), SparkGpuArgP(split_k ? s->received : 0)
+		SparkGpuArgBuf(plan, 2572u, 4u), SparkGpuArgU32(step->rows), SparkGpuArgU32(ERGO_RANK_HEADS), SparkGpuArgU32(q_first),
+		SparkGpuArgU32(group), SparkGpuArgU32(kv_first), SparkGpuArgU32(window), SparkGpuArgF32(ERGO_ATTN_SCALE),
+		SparkGpuArgP(0), SparkGpuArgU32(0u), SparkGpuArgU32(0u), SparkGpuArgP(split_k ? 0 : s->merged),
+		SparkGpuArgU32(split_k ? kv_chunk / kv_tile : 0u), SparkGpuArgU32(split_k ? max_chunks : 1u), SparkGpuArgP(split_k ? s->received : 0)
 	};
 	if ( ErgoSkl2LaunchArgs(kid, ERGO_RANK_HEADS, q_blocks, z_mult, q_warps * 32u, 1u, sh, stream, a, 19u) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( split_k )
 	{
 		const SparkGpuArg m[13] = { SparkGpuArgP(s->received), SparkGpuArgP(step->positions), SparkGpuArgBuf(plan, 2572u, 4u), SparkGpuArgP(0),
-			SparkGpuWord(step->rows), SparkGpuWord(ERGO_RANK_HEADS), SparkGpuWord(window), SparkGpuWord(kv_chunk), SparkGpuWord(max_chunks),
-			SparkGpuArgF32(ERGO_ATTN_SCALE), SparkGpuWord(0u), SparkGpuWord(0u), SparkGpuArgP(s->merged) };
+			SparkGpuArgU32(step->rows), SparkGpuArgU32(ERGO_RANK_HEADS), SparkGpuArgU32(window), SparkGpuArgU32(kv_chunk), SparkGpuArgU32(max_chunks),
+			SparkGpuArgF32(ERGO_ATTN_SCALE), SparkGpuArgU32(0u), SparkGpuArgU32(0u), SparkGpuArgP(s->merged) };
 		if ( ErgoSkl2LaunchArgs(ERGOSKL2_g4_local_prefill_merge_128, ERGO_RANK_HEADS, max_seq_rows, plan->count, ERGO_HEAD_DIM / 2u, 1u, 0u, stream, m, 13u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -187,8 +187,8 @@ static inline SparkStatus ErgoAttentionDecode(ErgoState *s, const SparkStageRunn
 		: ErgoSkl2_ergo_attn_prep_store_rope(gx, rows, 1u, 0u, 1u, stream, s->attn_gathered, L->q_norm, L->k_norm, step->positions, store_pos, step->sequence_of_row, t_hi, t_lo, view, s->query, rows, ERGO_HEADS, ERGO_KV_HEADS, degree, local_v4, ERGO_EPSILON);
 	CudaStageRowState(base, L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( pe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( LmPartialLaunchC(ERGO_PAGE_SLOTS, ERGO_KV_PAGE_BYTES, ERGO_KV_SLOT_BYTES, ERGO_KV_HEADS, ERGO_HEAD_DIM, ERGO_HEAD_DIM,
-			LmShardAnyView(*view), s->query, ERGO_HEADS, step->sequence_of_row, step->context_length, step->positions, ERGO_ATTN_SCALE,
+	if ( LmGqaShardPartialLaunchC(ERGO_PAGE_SLOTS, ERGO_KV_PAGE_BYTES, ERGO_KV_SLOT_BYTES, ERGO_KV_HEADS, ERGO_HEAD_DIM, ERGO_HEAD_DIM,
+			LmKvShardToAnyView(*view), s->query, ERGO_HEADS, step->sequence_of_row, step->context_length, step->positions, ERGO_ATTN_SCALE,
 			s->send, stride, rows, stream, 0, 0u, 1u, window, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, s->send, s->received)) != SPARK_STATUS_OK )
@@ -344,7 +344,7 @@ static inline SparkStatus ErgoStepBegin(void *model, const SparkStageRunnerStep 
 	ErgoFrame *f = (ErgoFrame *)frame_void;
 	const CudaStageState *base = ErgoBaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)queue;
-	SparkStatus status = CudaTreeBeginC(step, false, 0);
+	SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -410,14 +410,14 @@ static inline SparkStatus ErgoKeepRows(void *model, const SparkStageRunnerStep *
 {
 	ErgoState *s = (ErgoState *)model;
 	const uint32_t kv_elems = 2u * ERGO_KV_HEADS * ERGO_HEAD_DIM;
-	return CudaTwoViewsC(ERGO_PAGE_SLOTS, ERGO_KV_SLOT_BYTES, s->sliding_views, ERGO_SLIDING_LAYERS, kv_elems,
+	return CudaStageKeepMoveTwoViewsC(ERGO_PAGE_SLOTS, ERGO_KV_SLOT_BYTES, s->sliding_views, ERGO_SLIDING_LAYERS, kv_elems,
 		ERGO_KV_SLOT_BYTES, s->full_views, ERGO_FULL_LAYERS, kv_elems, ErgoBaseC(s), step, kept, stream_void, true);
 }
 
 static inline SparkStatus ErgoTapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	ErgoState *s = (ErgoState *)model;
-	return CudaTapApplyC(ERGO_TAG, "a layer output is its fp32 residual cast to bf16 after post_ffn_residual", plan, s->tap_output, ERGO_LAYERS, &s->tap_slab, &s->tap_stride, 0);
+	return CudaStageTapPlanApplyC(ERGO_TAG, "a layer output is its fp32 residual cast to bf16 after post_ffn_residual", plan, s->tap_output, ERGO_LAYERS, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t ErgoAccepts(const SparkStageRunnerConfiguration *cfg) { return cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16 ? 1u : 0u; }

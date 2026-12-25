@@ -26,7 +26,7 @@ typedef struct TcpMessage
 
 typedef struct TcpPeer
 {
-	int32_t fd;
+	int fd;
 	TcpMessage header_out;
 	TcpMessage header_in;
 	uint64_t sent;
@@ -51,15 +51,15 @@ static SparkStatus TcpRefuse(TcpCollective *tcp, const char *what)
 	return(SPARK_STATUS_IO_ERROR);
 }
 
-static int32_t TcpTune(int32_t fd)
+static int TcpTune(int fd)
 {
-	const int32_t one = 1, buffer = 8 << 20;
+	const int one = 1, buffer = 8 << 20;
 	(void)setsockopt(fd,SOL_SOCKET,SO_SNDBUF,&buffer,sizeof(buffer));
 	(void)setsockopt(fd,SOL_SOCKET,SO_RCVBUF,&buffer,sizeof(buffer));
 	return(setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof(one)));
 }
 
-static SparkStatus TcpWriteAll(int32_t fd, const void *data, size_t bytes)
+static SparkStatus TcpWriteAll(int fd, const void *data, size_t bytes)
 {
 	const uint8_t *cursor = (const uint8_t *)data;
 	while ( bytes != 0u )
@@ -76,7 +76,7 @@ static SparkStatus TcpWriteAll(int32_t fd, const void *data, size_t bytes)
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus TcpReadAll(int32_t fd, void *data, size_t bytes)
+static SparkStatus TcpReadAll(int fd, void *data, size_t bytes)
 {
 	uint8_t *cursor = (uint8_t *)data;
 	while ( bytes != 0u )
@@ -93,16 +93,16 @@ static SparkStatus TcpReadAll(int32_t fd, void *data, size_t bytes)
 	return(SPARK_STATUS_OK);
 }
 
-static int32_t TcpConnect(const char *host, uint16_t port)
+static int TcpConnect(const char *host, uint16_t port)
 {
 	struct addrinfo hints, *found = 0, *entry;
 	char service[16];
-	int32_t fd = -1;
+	int fd = -1;
 	const time_t deadline = time(0) + TCP_COLLECTIVE_CONNECT_SECONDS;
 	memset(&hints,0,sizeof(hints));
 	hints.ai_family = AF_UNSPEC;
 	hints.ai_socktype = SOCK_STREAM;
-	snprintf(service,sizeof(service),"%u",(uint32_t)port);
+	snprintf(service,sizeof(service),"%u",(unsigned)port);
 	while ( fd < 0 && time(0) < deadline )
 	{
 		if ( getaddrinfo(host,service,&hints,&found) == 0 )
@@ -167,7 +167,7 @@ static SparkStatus TcpMove(TcpCollective *tcp, uint64_t stride, uint64_t bytes)
 			if ( peer == tcp->rank || (link->sent == total && link->received == total) )
 				continue;
 			polls[count].fd = link->fd;
-			polls[count].events = (int16_t)((link->sent < total ? POLLOUT : 0) | (link->received < total ? POLLIN : 0));
+			polls[count].events = (short)((link->sent < total ? POLLOUT : 0) | (link->received < total ? POLLIN : 0));
 			polls[count].revents = 0;
 			map[count++] = peer;
 		}
@@ -271,9 +271,9 @@ SparkStatus SparkDeviceCollectiveTcpCreate(SparkDeviceCollective *collective, ui
 	uint16_t base_port)
 {
 	struct sockaddr_in6 address;
-	const int32_t one = 1;
+	const int one = 1;
 	TcpCollective *tcp;
-	int32_t listener = -1;
+	int listener = -1;
 	uint32_t peer, accepted;
 	SparkStatus status = SPARK_STATUS_OK;
 	memset(collective,0,sizeof(*collective));
@@ -295,7 +295,7 @@ SparkStatus SparkDeviceCollectiveTcpCreate(SparkDeviceCollective *collective, ui
 		address.sin6_port = htons((uint16_t)(base_port + rank));
 		listener = socket(AF_INET6,SOCK_STREAM,0);
 		if ( listener < 0 || setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one)) != 0 ||
-			bind(listener,(const struct sockaddr *)&address,sizeof(address)) != 0 || listen(listener,(int32_t)degree) != 0 )
+			bind(listener,(const struct sockaddr *)&address,sizeof(address)) != 0 || listen(listener,(int)degree) != 0 )
 			status = TcpRefuse(tcp,"cannot listen for the higher ranks");
 	}
 	for ( peer = 0u; status == SPARK_STATUS_OK && peer < rank; peer++ )
@@ -311,7 +311,7 @@ SparkStatus SparkDeviceCollectiveTcpCreate(SparkDeviceCollective *collective, ui
 	for ( accepted = rank + 1u; status == SPARK_STATUS_OK && accepted < degree; accepted++ )
 	{
 		TcpMessage hello;
-		const int32_t fd = accept(listener,0,0);
+		const int fd = accept(listener,0,0);
 		if ( fd < 0 || TcpTune(fd) != 0 || TcpReadAll(fd,&hello,sizeof(hello)) != SPARK_STATUS_OK || hello.magic != TCP_COLLECTIVE_MAGIC ||
 			hello.rank <= rank || hello.rank >= degree || tcp->peers[hello.rank].fd >= 0 )
 		{

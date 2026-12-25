@@ -21,7 +21,7 @@
 #define LM_PREFILL_UNION_THREADS 256u
 #define LM_PREFILL_UNION_WINDOW 32768u
 
-static inline uint32_t LmSharedBytesC(uint32_t dim, uint32_t queries)
+static inline uint32_t LmPrefillAttnSharedBytesC(uint32_t dim, uint32_t queries)
 {
 	return 2u * LM_PREFILL_ATTN_TILE * dim * 2u
 		+ 2u * queries * LM_PREFILL_ATTN_PARTIAL_STRIDE * 4u
@@ -31,7 +31,7 @@ static inline uint32_t LmSharedBytesC(uint32_t dim, uint32_t queries)
 		+ 2u * LM_PREFILL_ATTN_TILE * 4u;
 }
 
-static inline uint64_t LmUnionEntriesC(uint32_t queries, uint32_t table_blocks, uint32_t heads, uint32_t selected_count)
+static inline uint64_t LmPrefillSparseUnionEntriesC(uint32_t queries, uint32_t table_blocks, uint32_t heads, uint32_t selected_count)
 {
 	return heads == 0u || heads > queries ? 0u : (uint64_t)table_blocks * (queries / heads) * selected_count;
 }
@@ -40,7 +40,7 @@ static inline uint64_t LmUnionEntriesC(uint32_t queries, uint32_t table_blocks, 
 #include "inference/kernels/attn_shared_skl2.h"
 #include "inference/kernels/kv_shard.h"
 
-static inline SparkGpuError LmUnionLaunchC(
+static inline SparkGpuError LmPrefillSparseUnionLaunchC(
 	uint32_t rows_per_block, uint32_t selected_n, uint32_t blocks,
 	const uint32_t *selected, const uint32_t *row_position, uint32_t rows, const uint32_t *block_table,
 	uint32_t union_capacity, uint32_t *union_positions, uint8_t *union_masks, uint32_t *union_counts, SparkGpuStream stream)
@@ -49,7 +49,7 @@ static inline SparkGpuError LmUnionLaunchC(
 		selected, row_position, rows, block_table, union_capacity, union_positions, union_masks, union_counts, rows_per_block, selected_n);
 }
 
-static inline SparkGpuError LmLmLaunchC(
+static inline SparkGpuError LmPrefillBlockTableLaunchC(
 	uint32_t heads, uint32_t queries, LmKvView cache, const uint32_t *sequence_of_row, uint32_t rows,
 	uint32_t *block_table, uint32_t table_blocks, uint32_t *segment_ends, uint32_t segment_capacity, SparkGpuStream stream)
 {
@@ -62,7 +62,7 @@ static inline SparkGpuError LmLmLaunchC(
 		&cache, sequence_of_row, rows, block_table, table_blocks, segment_ends, segment_capacity, rpb);
 }
 
-static inline SparkGpuError LmAttentionLaunchC(
+static inline SparkGpuError LmLatentAttentionPrefillLaunchC(
 	uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, uint32_t queries,
 	const uint16_t *query_latent_bf16, const uint16_t *query_rope_bf16, LmKvView cache,
 	const uint32_t *sequence_of_row, const uint32_t *row_position, uint32_t heads, float qk_scale,
@@ -79,7 +79,7 @@ static inline SparkGpuError LmAttentionLaunchC(
 		(const uint32_t *)0, (const uint8_t *)0, (const uint32_t *)0, 0u, page_slots, page_bytes, slot_bytes);
 }
 
-static inline SparkGpuError LmSparseLaunchC(
+static inline SparkGpuError LmLatentAttentionSparsePrefillLaunchC(
 	uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, uint32_t selected_n, uint32_t queries,
 	const uint16_t *query_latent_bf16, const uint16_t *query_rope_bf16, LmKvView cache,
 	const uint32_t *sequence_of_row, const uint32_t *row_position, uint32_t heads, float qk_scale,
@@ -94,7 +94,7 @@ static inline SparkGpuError LmSparseLaunchC(
 		selected_positions == 0 || selected_count == 0u || union_positions == 0 || union_masks == 0 || union_counts == 0 ||
 		(block_table != 0 && table_blocks == 0u) || (uint64_t)blocks * capacity > union_entries || selected_count != selected_n )
 		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
-	const SparkGpuError err = LmUnionLaunchC(rpb, selected_n, blocks, selected_positions, row_position, rows, block_table,
+	const SparkGpuError err = LmPrefillSparseUnionLaunchC(rpb, selected_n, blocks, selected_positions, row_position, rows, block_table,
 		capacity, union_positions, union_masks, union_counts, stream);
 	if ( err != SPARK_GPU_SUCCESS )
 		return err;

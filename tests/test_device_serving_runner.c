@@ -129,14 +129,14 @@ SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_
 	return SPARK_STATUS_UNSUPPORTED;
 }
 
-SparkStatus SparkDeviceRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
+SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
 {
 	(void)runner;
 	(void)kv;
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence, SparkDeviceAddress buffer,
+SparkStatus SparkDeviceStageRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence, SparkDeviceAddress buffer,
 	uint64_t bytes)
 {
 	(void)runner;
@@ -208,15 +208,15 @@ static void TestCapability(void)
 	Check(Open(&runner, &keeping_model, 1u, 4096u) == SPARK_STATUS_OK, "a device stage that verifies trees opens");
 	Check(Fake(&runner)->external_kv == 1u, "serving opens the device runner on the binding's external KV");
 	Check(SparkStageRunnerVerifyCapable(&runner) == 1u, "a recurrent model that keeps rows verifies");
-	Check(SparkRunnerTreeVerifyCapable(&runner) == 1u, "a device stage whose runner verifies trees reports the tree capability");
-	Check(SparkRunnerTreeSlotGrain(&runner) == SPARK_DEVICE_RUNNER_TREE_SLOT_GRAIN, "the tree slot grain is the device runner's");
+	Check(SparkStageRunnerTreeVerifyCapable(&runner) == 1u, "a device stage whose runner verifies trees reports the tree capability");
+	Check(SparkStageRunnerTreeSlotGrain(&runner) == SPARK_DEVICE_RUNNER_TREE_SLOT_GRAIN, "the tree slot grain is the device runner's");
 	SparkStageRunnerDestroy(&runner);
 	Check(Open(&runner, &keeping_model, 0u, 4096u) == SPARK_STATUS_OK, "a device stage without tree frames opens");
-	Check(SparkRunnerTreeVerifyCapable(&runner) == 0u && SparkRunnerTreeSlotGrain(&runner) == 0u,
+	Check(SparkStageRunnerTreeVerifyCapable(&runner) == 0u && SparkStageRunnerTreeSlotGrain(&runner) == 0u,
 		"a runner without tree frames reports neither the capability nor a grain");
 	SparkStageRunnerDestroy(&runner);
 	Check(Open(&runner, &plain_model, 1u, 4096u) == SPARK_STATUS_OK, "a recurrent model without keep_rows opens");
-	Check(SparkStageRunnerVerifyCapable(&runner) == 0u && SparkRunnerTreeVerifyCapable(&runner) == 0u && SparkRunnerTreeSlotGrain(&runner) == 0u,
+	Check(SparkStageRunnerVerifyCapable(&runner) == 0u && SparkStageRunnerTreeVerifyCapable(&runner) == 0u && SparkStageRunnerTreeSlotGrain(&runner) == 0u,
 		"a model that cannot keep verified rows verifies neither chains nor trees");
 	SparkStageRunnerDestroy(&runner);
 }

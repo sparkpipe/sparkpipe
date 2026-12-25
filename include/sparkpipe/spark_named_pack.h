@@ -40,9 +40,9 @@ SparkStatus SparkNamedPackOpen(const char *path, uint32_t magic, uint32_t versio
 void SparkNamedPackClose(SparkNamedPack *pack);
 const struct SparkJsonDocument *SparkNamedPackDocument(const SparkNamedPack *pack);
 SparkStatus SparkNamedPackEntryLoad(const SparkNamedPack *pack, const char *name, SparkNamedPackEntry *entry);
-SparkStatus NamedNamedConfigU(const SparkNamedPack *pack, const char *key, uint32_t *value);
-SparkStatus NamedNamedFormatU(const SparkNamedPack *pack, const char *key, uint32_t *value);
-SparkStatus NamedTensorFieldU(const SparkNamedPack *pack, const char *name, const char *object,
+SparkStatus SparkNamedPackConfigU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
+SparkStatus SparkNamedPackFormatU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
+SparkStatus SparkNamedPackTensorFieldU32(const SparkNamedPack *pack, const char *name, const char *object,
 	const char *field, uint32_t *value);
 
 #ifdef __cplusplus

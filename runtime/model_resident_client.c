@@ -102,7 +102,7 @@ struct SparkModelResidentClient {
 	SparkModelServingCompletion *completion;
 };
 
-static SparkStatus SparkModelClientSetNonblocking(int32_t fd)
+static SparkStatus SparkModelResidentClientSetNonblocking(int32_t fd)
 {
 	int32_t flags;
 	flags = fcntl(fd,F_GETFL,0);
@@ -122,20 +122,20 @@ static SparkStatus SparkModelResidentClientWait(int32_t fd, int16_t events, uint
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientWriteFull(int32_t fd, const void *message, uint32_t message_bytes,
+static SparkStatus SparkModelResidentClientWriteFull(int32_t fd, const void *message, uint32_t message_bytes,
 	uint32_t timeout_ms)
 {
 	const SparkStatus status = SparkIoSendAllBefore(fd,message,message_bytes,SparkMonotonicNs() + (uint64_t)timeout_ms * UINT64_C(1000000));
 	return(status == SPARK_STATUS_BUSY ? SPARK_STATUS_IO_ERROR : status);
 }
 
-static SparkStatus ClientClientReadFull(int32_t fd, void *message, uint32_t message_bytes, uint32_t timeout_ms)
+static SparkStatus SparkModelResidentClientReadFull(int32_t fd, void *message, uint32_t message_bytes, uint32_t timeout_ms)
 {
 	const SparkStatus status = SparkIoRecvAllBefore(fd,message,message_bytes,SparkMonotonicNs() + (uint64_t)timeout_ms * UINT64_C(1000000));
 	return(status == SPARK_STATUS_BUSY ? SPARK_STATUS_IO_ERROR : status);
 }
 
-static SparkStatus ClientClientValidateConfiguration(const SparkModelResidentClientConfiguration *configuration)
+static SparkStatus SparkModelResidentClientValidateConfiguration(const SparkModelResidentClientConfiguration *configuration)
 {
 	SparkStatus status;
 	if ( configuration == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -156,9 +156,9 @@ static SparkStatus SparkModelResidentClientAllocate(const SparkModelResidentClie
 	SparkModelResidentClient *client;
 	uint32_t input_bytes,output_bytes;
 	SparkStatus status;
-	status = IpcIpcSubmitCapacity(&configuration->runtime_limits,&output_bytes);
+	status = SparkModelResidentIpcCalculateSubmitCapacity(&configuration->runtime_limits,&output_bytes);
 	if ( status == SPARK_STATUS_OK )
-		status = IpcIpcCompletionBytes(SparkModelServingAdapterCompletionTokenCapacity(configuration->adapter_descriptor),SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES,&input_bytes);
+		status = SparkModelResidentIpcCalculateCompletionBytes(SparkModelServingAdapterCompletionTokenCapacity(configuration->adapter_descriptor),SPARK_MODEL_SERVING_ADAPTER_MAX_EXTENSION_BYTES,SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES,&input_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	client = (SparkModelResidentClient *)calloc(1u,sizeof(*client));
 	if ( client == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -181,14 +181,14 @@ static SparkStatus SparkModelResidentClientAllocate(const SparkModelResidentClie
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientPrepareSocket(int32_t fd)
+static SparkStatus SparkModelResidentClientPrepareSocket(int32_t fd)
 {
 	SparkStatus status = SparkModelResidentConfigureSocket(fd);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(SparkModelClientSetNonblocking(fd));
+	return(SparkModelResidentClientSetNonblocking(fd));
 }
 
-static SparkStatus ClientClientFinishConnect(int32_t fd,
+static SparkStatus SparkModelResidentClientFinishConnect(int32_t fd,
 	const struct sockaddr *address, socklen_t address_bytes, uint32_t timeout_ms) {
 	int32_t error;
 	socklen_t error_bytes;
@@ -206,7 +206,7 @@ static SparkStatus ClientClientFinishConnect(int32_t fd,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientOpenUnix(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientOpenUnix(SparkModelResidentClient *client,
 	const SparkModelResidentEndpoint *endpoint, uint32_t timeout_ms)
 {
 	struct sockaddr_un address;
@@ -215,12 +215,12 @@ static SparkStatus ClientClientOpenUnix(SparkModelResidentClient *client,
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	client->fd = socket(AF_UNIX,SOCK_STREAM,0);
 	if ( client->fd < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	status = ClientClientPrepareSocket(client->fd);
+	status = SparkModelResidentClientPrepareSocket(client->fd);
 	if ( status == SPARK_STATUS_OK ) {
 		memset(&address,0,sizeof(address));
 		address.sun_family = AF_UNIX;
 		memcpy(address.sun_path,endpoint->unix_socket_path,strlen(endpoint->unix_socket_path) + 1u);
-		status = ClientClientFinishConnect(client->fd,(const struct sockaddr *)&address,sizeof(address),timeout_ms);
+		status = SparkModelResidentClientFinishConnect(client->fd,(const struct sockaddr *)&address,sizeof(address),timeout_ms);
 	}
 	if ( status != SPARK_STATUS_OK ) {
 		close(client->fd);
@@ -229,7 +229,7 @@ static SparkStatus ClientClientOpenUnix(SparkModelResidentClient *client,
 	SPARK_RETURN(status);
 }
 
-static SparkStatus ClientConnectTcpAddress(SparkModelResidentClient *client, int family, int socktype,
+static SparkStatus SparkModelResidentClientConnectTcpAddress(SparkModelResidentClient *client, int family, int socktype,
 	int protocol, const struct sockaddr *address, socklen_t address_length, uint32_t timeout_ms)
 {
 	SparkStatus status;
@@ -237,9 +237,9 @@ static SparkStatus ClientConnectTcpAddress(SparkModelResidentClient *client, int
 	if ( client->fd < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	status = SparkModelResidentConfigureTcp(client->fd);
 	if ( status == SPARK_STATUS_OK )
-		status = ClientClientPrepareSocket(client->fd);
+		status = SparkModelResidentClientPrepareSocket(client->fd);
 	if ( status == SPARK_STATUS_OK )
-		status = ClientClientFinishConnect(client->fd,address,address_length,timeout_ms);
+		status = SparkModelResidentClientFinishConnect(client->fd,address,address_length,timeout_ms);
 	if ( status != SPARK_STATUS_OK ) {
 		close(client->fd);
 		client->fd = -1;
@@ -247,7 +247,7 @@ static SparkStatus ClientConnectTcpAddress(SparkModelResidentClient *client, int
 	SPARK_RETURN(status);
 }
 
-static SparkStatus ClientClientOpenTcp(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientOpenTcp(SparkModelResidentClient *client,
 	const SparkModelResidentEndpoint *endpoint, uint32_t timeout_ms)
 {
 	struct sockaddr_in numeric;
@@ -258,7 +258,7 @@ static SparkStatus ClientClientOpenTcp(SparkModelResidentClient *client,
 	numeric.sin_family = AF_INET;
 	numeric.sin_port = htons(endpoint->tcp_port);
 	if ( inet_pton(AF_INET,endpoint->tcp_host,&numeric.sin_addr) == 1 )
-		return(ClientConnectTcpAddress(client,AF_INET,SOCK_STREAM,IPPROTO_TCP,(const struct sockaddr *)&numeric,(socklen_t)sizeof(numeric),timeout_ms));
+		return(SparkModelResidentClientConnectTcpAddress(client,AF_INET,SOCK_STREAM,IPPROTO_TCP,(const struct sockaddr *)&numeric,(socklen_t)sizeof(numeric),timeout_ms));
 	if ( snprintf(service,sizeof(service),"%u",endpoint->tcp_port) < 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&hints,0,sizeof(hints));
@@ -278,22 +278,22 @@ static SparkStatus ClientClientOpenTcp(SparkModelResidentClient *client,
 	if ( addresses == 0 ) SPARK_FAIL(SPARK_STATUS_ROUTE_NOT_FOUND);
 	status = SPARK_STATUS_IO_ERROR;
 	for (address=addresses; address!=0 && status!=SPARK_STATUS_OK; address=address->ai_next)
-		status = ClientConnectTcpAddress(client,address->ai_family,address->ai_socktype,address->ai_protocol,address->ai_addr,(socklen_t)address->ai_addrlen,timeout_ms);
+		status = SparkModelResidentClientConnectTcpAddress(client,address->ai_family,address->ai_socktype,address->ai_protocol,address->ai_addr,(socklen_t)address->ai_addrlen,timeout_ms);
 	freeaddrinfo(addresses);
 	SPARK_RETURN(status);
 }
 
-static SparkStatus ClientClientOpenEndpoint(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientOpenEndpoint(SparkModelResidentClient *client,
 	const SparkModelResidentEndpoint *endpoint, uint32_t timeout_ms)
 {
 	if ( endpoint->kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX )
-		return(ClientClientOpenUnix(client,endpoint,timeout_ms));
+		return(SparkModelResidentClientOpenUnix(client,endpoint,timeout_ms));
 	if ( endpoint->kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_TCP )
-		return(ClientClientOpenTcp(client,endpoint,timeout_ms));
+		return(SparkModelResidentClientOpenTcp(client,endpoint,timeout_ms));
 	SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 }
 
-static SparkStatus ClientResolveSessionEpoch(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientResolveSessionEpoch(SparkModelResidentClient *client,
 	const SparkModelResidentClientConfiguration *configuration)
 {
 	uint64_t now_ns;
@@ -316,19 +316,19 @@ static SparkStatus SparkModelResidentClientHandshake(SparkModelResidentClient *c
 	SparkModelResidentIpcHello hello;
 	SparkModelResidentIpcHelloAck ack;
 	SparkStatus status;
-	status = ClientResolveSessionEpoch(client,configuration);
+	status = SparkModelResidentClientResolveSessionEpoch(client,configuration);
 	if ( status == SPARK_STATUS_OK )
-		status = IpcIpcInitializeHello(&hello,1u,configuration->rank_index,configuration->stage_index,client->session_epoch,configuration->adapter_descriptor);
+		status = SparkModelResidentIpcInitializeHello(&hello,1u,configuration->rank_index,configuration->stage_index,client->session_epoch,configuration->adapter_descriptor);
 	if ( status == SPARK_STATUS_OK )
-		status = ClientClientWriteFull(client->fd,&hello,sizeof(hello),configuration->connect_timeout_ms);
+		status = SparkModelResidentClientWriteFull(client->fd,&hello,sizeof(hello),configuration->connect_timeout_ms);
 	if ( status == SPARK_STATUS_OK )
-		status = ClientClientReadFull(client->fd,&ack.header,sizeof(ack.header),configuration->connect_timeout_ms);
+		status = SparkModelResidentClientReadFull(client->fd,&ack.header,sizeof(ack.header),configuration->connect_timeout_ms);
 	if ( status == SPARK_STATUS_OK && ack.header.message_bytes != sizeof(ack) )
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK )
-		status = ClientClientReadFull(client->fd,(uint8_t *)&ack + sizeof(ack.header),sizeof(ack) - sizeof(ack.header),configuration->connect_timeout_ms);
+		status = SparkModelResidentClientReadFull(client->fd,(uint8_t *)&ack + sizeof(ack.header),sizeof(ack) - sizeof(ack.header),configuration->connect_timeout_ms);
 	if ( status == SPARK_STATUS_OK )
-		status = IpcValidateHelloAck(&ack,sizeof(ack),1u,configuration->rank_index,configuration->stage_index,client->session_epoch,configuration->adapter_descriptor,&configuration->runtime_limits);
+		status = SparkModelResidentIpcValidateHelloAck(&ack,sizeof(ack),1u,configuration->rank_index,configuration->stage_index,client->session_epoch,configuration->adapter_descriptor,&configuration->runtime_limits);
 	if ( status == SPARK_STATUS_OK && ack.status != SPARK_STATUS_OK )
 		status = (SparkStatus)ack.status;
 	if ( status == SPARK_STATUS_OK ) {
@@ -347,11 +347,11 @@ SparkStatus SparkModelResidentClientConnect(const SparkModelResidentClientConfig
 	if ( client_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*client_out = 0;
 	client = 0;
-	status = ClientClientValidateConfiguration(configuration);
+	status = SparkModelResidentClientValidateConfiguration(configuration);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelResidentClientAllocate(configuration,&client);
 	if ( status == SPARK_STATUS_OK )
-		status = ClientClientOpenEndpoint(client,&configuration->endpoint,configuration->connect_timeout_ms);
+		status = SparkModelResidentClientOpenEndpoint(client,&configuration->endpoint,configuration->connect_timeout_ms);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkModelResidentClientHandshake(client,configuration);
 	if ( status != SPARK_STATUS_OK ) {
@@ -389,7 +389,7 @@ void SparkModelResidentClientDestroy(SparkModelResidentClient *client)
 	free(client);
 }
 
-void ClientClientFailStop(SparkModelResidentClient *client)
+void SparkModelResidentClientFailStop(SparkModelResidentClient *client)
 {
 	if ( client == 0 || client->connected == 0u ) return;
 	client->connected = 0u;
@@ -413,7 +413,7 @@ void ClientClientFailStop(SparkModelResidentClient *client)
 	client->input_epoch++;
 }
 
-static SparkStatus ClientClientEnsureConnected(SparkModelResidentClient *client)
+static SparkStatus SparkModelResidentClientEnsureConnected(SparkModelResidentClient *client)
 {
 	SparkModelResidentClientConfiguration configuration;
 	SparkStatus status;
@@ -423,7 +423,7 @@ static SparkStatus ClientClientEnsureConnected(SparkModelResidentClient *client)
 	now_ns = SparkMonotonicNs();
 	if ( now_ns != 0u && client->reconnect_not_before_ns != 0u && now_ns < client->reconnect_not_before_ns )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	status = ClientClientOpenEndpoint(client,&client->endpoint, client->connect_timeout_ms);
+	status = SparkModelResidentClientOpenEndpoint(client,&client->endpoint, client->connect_timeout_ms);
 	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"client_reconnect_fail rank=%u status=%u\n", (unsigned)client->rank_index,(unsigned)status);
 		if ( now_ns != 0u ) {
@@ -479,7 +479,7 @@ static SparkStatus ClientClientEnsureConnected(SparkModelResidentClient *client)
 	return(SPARK_STATUS_OK);
 }
 
-static SparkModelResidentClientPending *ClientClientFindPending(SparkModelResidentClient *client,
+static SparkModelResidentClientPending *SparkModelResidentClientFindPending(SparkModelResidentClient *client,
 	uint64_t submission_id)
 {
 	uint32_t index;
@@ -489,7 +489,7 @@ static SparkModelResidentClientPending *ClientClientFindPending(SparkModelReside
 	return(0);
 }
 
-static const SparkModelResidentClientPending * ClientFindPendingConst(
+static const SparkModelResidentClientPending * SparkModelResidentClientFindPendingConst(
 		const SparkModelResidentClient *client, uint64_t submission_id)
 {
 	uint32_t index;
@@ -499,12 +499,12 @@ static const SparkModelResidentClientPending * ClientFindPendingConst(
 	return(0);
 }
 
-static SparkModelResidentClientPending *ClientClientReservePending(SparkModelResidentClient *client,
+static SparkModelResidentClientPending *SparkModelResidentClientReservePending(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission, uint32_t requires_decision)
 {
 	SparkModelResidentClientPending *pending;
 	uint32_t index;
-	if ( ClientClientFindPending(client,submission->submission_id) != 0 ) return(0);
+	if ( SparkModelResidentClientFindPending(client,submission->submission_id) != 0 ) return(0);
 	for (index=0u; index<client->queue_capacity; index++) {
 		pending = &client->pending[index];
 		if ( pending->active == 0u ) {
@@ -534,14 +534,14 @@ static SparkModelResidentClientPending *ClientClientReservePending(SparkModelRes
 
 static SparkStatus SparkModelResidentClientFlush(SparkModelResidentClient *client);
 
-static void ClientClientReleasePending(SparkModelResidentClient *client,
+static void SparkModelResidentClientReleasePending(SparkModelResidentClient *client,
 	SparkModelResidentClientPending *pending)
 {
 	memset(pending,0,sizeof(*pending));
 	client->pending_count--;
 }
 
-static SparkStatus ClientClientQueueSubmission(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientQueueSubmission(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission, uint32_t message_kind, const void *encoded, uint32_t encoded_bytes)
 {
 	SparkModelResidentClientPending *pending;
@@ -549,11 +549,11 @@ static SparkStatus ClientClientQueueSubmission(SparkModelResidentClient *client,
 	uint8_t *message;
 	uint32_t index,message_bytes;
 	SparkStatus status;
-	status = ClientClientEnsureConnected(client);
+	status = SparkModelResidentClientEnsureConnected(client);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( client->connected == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( encoded == 0 ) {
-		status = SparkModelRuntimeSubmissionPrevalidated(client->adapter_descriptor,&client->runtime_limits,submission);
+		status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(client->adapter_descriptor,&client->runtime_limits,submission);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	if ( submission->submission_id <= client->last_submission_id )
@@ -562,8 +562,8 @@ static SparkStatus ClientClientQueueSubmission(SparkModelResidentClient *client,
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	if ( encoded != 0 && encoded_bytes > client->output_message_capacity )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	pending = ClientClientReservePending(client,submission,
-		IpcIsPreparationKind(message_kind));
+	pending = SparkModelResidentClientReservePending(client,submission,
+		SparkModelResidentIpcIsPreparationKind(message_kind));
 	if ( pending == 0 ) SPARK_FAIL(SPARK_STATUS_DUPLICATE);
 	index = (client->output_head + client->output_count) % client->queue_capacity;
 	output = &client->outputs[index];
@@ -571,21 +571,21 @@ static SparkStatus ClientClientQueueSubmission(SparkModelResidentClient *client,
 	if ( encoded != 0 ) {
 		memcpy(message,encoded,encoded_bytes);
 		message_bytes = encoded_bytes;
-		status = IpcIpcStampSubmission(message,message_bytes,pending->message_id,
-			IpcIsPreparationKind(message_kind) == 0u ? client->client_generation : 0u);
+		status = SparkModelResidentIpcStampSubmission(message,message_bytes,pending->message_id,
+			SparkModelResidentIpcIsPreparationKind(message_kind) == 0u ? client->client_generation : 0u);
 	} else if ( message_kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE )
 		status = SparkModelResidentIpcEncodePreparation(submission,
 			pending->message_id,message,client->output_message_capacity, &message_bytes);
 	else
-		status = IpcIpcEncodeContinuation(submission, pending->message_id,client->client_generation,message,
+		status = SparkModelResidentIpcEncodeContinuation(submission, pending->message_id,client->client_generation,message,
 			client->output_message_capacity,&message_bytes);
 	if ( status != SPARK_STATUS_OK ) {
-		ClientClientReleasePending(client,pending);
+		SparkModelResidentClientReleasePending(client,pending);
 		SPARK_RETURN(status);
 	}
 	output->message_bytes = message_bytes;
 	output->sent_bytes = 0u;
-	pending->continued = IpcIsPreparationKind(message_kind) == 0u ? 1u : 0u;
+	pending->continued = SparkModelResidentIpcIsPreparationKind(message_kind) == 0u ? 1u : 0u;
 	client->output_count++;
 	client->submitted_count++;
 	client->last_submission_id = submission->submission_id;
@@ -593,20 +593,20 @@ static SparkStatus ClientClientQueueSubmission(SparkModelResidentClient *client,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientSubmitKind(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientSubmitKind(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission, uint32_t message_kind)
 {
 	if ( client == 0 || submission == 0 || submission->hidden_input_address != 0 || submission->hidden_input_bytes != 0u || submission->boundary_sideband_input_address != 0 || submission->boundary_sideband_input_bytes != 0u || submission->hidden_output_address != 0 || submission->hidden_output_bytes != 0u || submission->boundary_sideband_output_address != 0 || submission->boundary_sideband_output_bytes != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(ClientClientQueueSubmission(client,submission,message_kind,0,0u));
+	return(SparkModelResidentClientQueueSubmission(client,submission,message_kind,0,0u));
 }
 
 SparkStatus SparkModelResidentClientPrepare(SparkModelResidentClient *client, const SparkModelServingSubmission *submission)
 {
-	return(ClientClientSubmitKind(client,submission, SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE));
+	return(SparkModelResidentClientSubmitKind(client,submission, SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE));
 }
 
-SparkStatus ClientCanQueueContinuation(const SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientCanQueueContinuation(const SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission)
 {
 	uint32_t message_bytes;
@@ -615,14 +615,14 @@ SparkStatus ClientCanQueueContinuation(const SparkModelResidentClient *client,
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( (client->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CONTINUE_LEASE) == 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	status = SparkModelRuntimeSubmissionPrevalidated(
+	status = SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
 		client->adapter_descriptor,&client->runtime_limits,submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( submission->submission_id <= client->last_submission_id )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( client->output_count >= client->queue_capacity || client->pending_count >= client->queue_capacity )
 		SPARK_FAIL(SPARK_STATUS_BUSY);
-	status = IpcIpcSubmitBytes(submission->lane_count,
+	status = SparkModelResidentIpcCalculateSubmitBytes(submission->lane_count,
 		submission->row_count,submission->cache_block_identity_count,
 		submission->model_extension_bytes,(submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ? submission->row_count : 0u,&message_bytes);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -634,12 +634,12 @@ SparkStatus SparkModelResidentClientContinue(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission)
 {
 	SparkStatus status;
-	status = ClientCanQueueContinuation(client,submission);
+	status = SparkModelResidentClientCanQueueContinuation(client,submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(ClientClientSubmitKind(client,submission, SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE));
+	return(SparkModelResidentClientSubmitKind(client,submission, SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE));
 }
 
-SparkStatus ClientQueueEncodedContinuation(const SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientCanQueueEncodedContinuation(const SparkModelResidentClient *client,
 	uint64_t submission_id, uint32_t message_bytes)
 {
 	if ( client == 0 || client->connected == 0u || client->client_generation == 0u )
@@ -658,16 +658,16 @@ SparkStatus SparkModelResidentClientQueueEncoded(SparkModelResidentClient *clien
 {
 	const SparkModelResidentIpcHeader *header = (const SparkModelResidentIpcHeader *)message;
 	if ( client == 0 || submission == 0 || message == 0 || message_bytes < SPARK_MODEL_RESIDENT_IPC_SUBMIT_BYTES ||
-		IpcIsSubmissionKind(header->kind) == 0u )
+		SparkModelResidentIpcIsSubmissionKind(header->kind) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( IpcIsPreparationKind(header->kind) == 0u ) {
-		SparkStatus status = ClientQueueEncodedContinuation(client,submission->submission_id,message_bytes);
+	if ( SparkModelResidentIpcIsPreparationKind(header->kind) == 0u ) {
+		SparkStatus status = SparkModelResidentClientCanQueueEncodedContinuation(client,submission->submission_id,message_bytes);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
-	return(ClientClientQueueSubmission(client,submission,header->kind,message,message_bytes));
+	return(SparkModelResidentClientQueueSubmission(client,submission,header->kind,message,message_bytes));
 }
 
-static SparkStatus ClientClientQueueDecision(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientQueueDecision(SparkModelResidentClient *client,
 	SparkModelResidentClientPending *pending, uint32_t decision_kind)
 {
 	SparkModelResidentIpcDecision *decision;
@@ -687,7 +687,7 @@ static SparkStatus ClientClientQueueDecision(SparkModelResidentClient *client,
 	submission.transaction_id = pending->transaction_id;
 	submission.dispatch_generation = pending->dispatch_generation;
 	decision = (SparkModelResidentIpcDecision *)message;
-	status = IpcIpcInitializeDecision(decision,client->next_message_id,decision_kind,&submission);
+	status = SparkModelResidentIpcInitializeDecision(decision,client->next_message_id,decision_kind,&submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pending->decision_message_id = client->next_message_id++;
 	pending->decision_kind = decision_kind;
@@ -708,7 +708,7 @@ SparkStatus SparkModelResidentClientCanQueueDecision(const SparkModelResidentCli
 		(decision_kind != SPARK_MODEL_RESIDENT_IPC_DECISION_COMMIT &&
 		 decision_kind != SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	pending = ClientFindPendingConst(client,submission_id);
+	pending = SparkModelResidentClientFindPendingConst(client,submission_id);
 	if ( pending == 0 || pending->requires_decision == 0u || pending->prepared == 0u || pending->committed != 0u ||
 		pending->decision_kind != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -720,7 +720,7 @@ SparkStatus SparkModelResidentClientCanQueueDecision(const SparkModelResidentCli
 	submission.control_generation = pending->control_generation;
 	submission.transaction_id = pending->transaction_id;
 	submission.dispatch_generation = pending->dispatch_generation;
-	return(IpcIpcInitializeDecision(&decision, client->next_message_id,decision_kind,&submission));
+	return(SparkModelResidentIpcInitializeDecision(&decision, client->next_message_id,decision_kind,&submission));
 }
 
 static SparkStatus SparkResidentClientDecide(
@@ -732,11 +732,11 @@ static SparkStatus SparkResidentClientDecide(
 	SparkStatus status;
 	if ( client == 0 || client->connected == 0u || submission_id == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	pending = ClientClientFindPending(client, submission_id);
+	pending = SparkModelResidentClientFindPending(client, submission_id);
 	if ( pending == 0 || pending->requires_decision == 0u || pending->prepared == 0u ||
 		pending->committed != 0u || pending->decision_kind != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = ClientClientQueueDecision(client, pending, decision_kind);
+	status = SparkModelResidentClientQueueDecision(client, pending, decision_kind);
 	if ( status != SPARK_STATUS_OK )
 		SPARK_RETURN(status);
 	return SPARK_STATUS_OK;
@@ -771,16 +771,16 @@ static SparkStatus SparkModelResidentClientFlush(SparkModelResidentClient *clien
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientProcessResult(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientProcessResult(SparkModelResidentClient *client,
 	const SparkModelResidentIpcSubmitResult *result, uint32_t message_bytes)
 {
 	SparkModelResidentClientPending *pending;
 	SparkStatus status;
-	status = IpcIpcValidateHeader(result != 0 ? &result->header : 0,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_SUBMIT_RESULT,SPARK_MODEL_RESIDENT_IPC_SUBMIT_RESULT_BYTES);
+	status = SparkModelResidentIpcValidateHeader(result != 0 ? &result->header : 0,message_bytes,SPARK_MODEL_RESIDENT_IPC_KIND_SUBMIT_RESULT,SPARK_MODEL_RESIDENT_IPC_SUBMIT_RESULT_BYTES);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	pending = ClientClientFindPending(client,result->submission_id);
+	pending = SparkModelResidentClientFindPending(client,result->submission_id);
 	if ( pending == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	status = IpcValidateSubmitResult(result,message_bytes,pending->message_id,pending->submission_id);
+	status = SparkModelResidentIpcValidateSubmitResult(result,message_bytes,pending->message_id,pending->submission_id);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( pending->result_received != 0u ) SPARK_FAIL(SPARK_STATUS_DUPLICATE);
 	pending->result_received = 1u;
@@ -798,34 +798,34 @@ static SparkStatus ClientClientProcessResult(SparkModelResidentClient *client,
 		}
 	} else {
 		client->rejected_count++;
-		ClientClientReleasePending(client,pending);
+		SparkModelResidentClientReleasePending(client,pending);
 	}
 	if ( client->submit_result_function != 0 )
 		client->submit_result_function(client->submit_result_context,result->submission_id,status);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientProcessCompletion(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientProcessCompletion(SparkModelResidentClient *client,
 	const void *message, uint32_t message_bytes)
 {
 	SparkModelServingCompletion *completion = client->completion;
 	SparkModelResidentClientPending *pending;
 	SparkStatus status;
-	status = IpcIpcCompletionReplacing(message,message_bytes,completion);
+	status = SparkModelResidentIpcDecodeCompletionReplacing(message,message_bytes,completion);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	pending = ClientClientFindPending(client,completion->submission_id);
+	pending = SparkModelResidentClientFindPending(client,completion->submission_id);
 	if ( pending == 0 || pending->committed == 0u ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	status = SparkModelStageCompletionPrevalidated(client->adapter_descriptor,client->stage_index,pending->work_kind,pending->active_sequence_count,pending->tokens_per_sequence,&pending->residency,completion);
+	status = SparkModelServingAdapterValidateStageCompletionPrevalidated(client->adapter_descriptor,client->stage_index,pending->work_kind,pending->active_sequence_count,pending->tokens_per_sequence,&pending->residency,completion);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( ((const SparkModelResidentIpcHeader *)message)->message_id != pending->message_id || pending->request_id != completion->request_id || pending->sequence_id != completion->sequence_id || pending->sequence_position != completion->sequence_position || pending->control_generation != completion->control_generation || pending->transaction_id != completion->transaction_id || pending->dispatch_generation != completion->dispatch_generation || pending->request_generation != completion->request_generation || pending->step_generation != completion->step_generation )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	client->completed_count++;
-	ClientClientReleasePending(client,pending);
+	SparkModelResidentClientReleasePending(client,pending);
 	client->completion_function(client->completion_context,completion);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientProcessDecisionResult(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientProcessDecisionResult(SparkModelResidentClient *client,
 	const SparkModelResidentIpcDecisionResult *result, uint32_t message_bytes)
 {
 	SparkModelResidentClientPending *pending;
@@ -835,7 +835,7 @@ static SparkStatus ClientProcessDecisionResult(SparkModelResidentClient *client,
 	uint64_t submission_id;
 	uint32_t decision_kind,release;
 	SparkStatus status;
-	pending = result != 0 ? ClientClientFindPending(client,result->submission_id) : 0;
+	pending = result != 0 ? SparkModelResidentClientFindPending(client,result->submission_id) : 0;
 	if ( pending == 0 || pending->prepared == 0u || pending->decision_kind == 0u || pending->decision_result_received != 0u )
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	memset(&submission,0,sizeof(submission));
@@ -843,7 +843,7 @@ static SparkStatus ClientProcessDecisionResult(SparkModelResidentClient *client,
 	submission.control_generation = pending->control_generation;
 	submission.transaction_id = pending->transaction_id;
 	submission.dispatch_generation = pending->dispatch_generation;
-	status = IpcValidateDecisionResult(result,message_bytes,pending->decision_message_id,pending->decision_kind,&submission);
+	status = SparkModelResidentIpcValidateDecisionResult(result,message_bytes,pending->decision_message_id,pending->decision_kind,&submission);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pending->decision_result_received = 1u;
 	status = (SparkStatus)result->status;
@@ -862,18 +862,18 @@ static SparkStatus ClientProcessDecisionResult(SparkModelResidentClient *client,
 	callback = client->decision_result_function;
 	callback_context = client->decision_result_context;
 	if ( release != 0u )
-		ClientClientReleasePending(client,pending);
+		SparkModelResidentClientReleasePending(client,pending);
 	if ( callback != 0 )
 		callback(callback_context,submission_id,decision_kind,status);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientProcessStatus(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientProcessStatus(SparkModelResidentClient *client,
 	const SparkModelResidentIpcStatusReport *report, uint32_t message_bytes)
 {
 	SparkStatus status;
 	if ( client->status_outstanding == 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = IpcValidateStatusReport(report,message_bytes,client->status_message_id,client->rank_index,client->stage_index);
+	status = SparkModelResidentIpcValidateStatusReport(report,message_bytes,client->status_message_id,client->rank_index,client->stage_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	client->status_report.generation++;
 	client->status_report.received_ns = SparkMonotonicNs();
@@ -887,7 +887,7 @@ static SparkStatus ClientClientProcessStatus(SparkModelResidentClient *client,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus ClientClientRequestStatus(SparkModelResidentClient *client)
+SparkStatus SparkModelResidentClientRequestStatus(SparkModelResidentClient *client)
 {
 	SparkModelResidentClientOutput *output;
 	uint32_t index;
@@ -900,7 +900,7 @@ SparkStatus ClientClientRequestStatus(SparkModelResidentClient *client)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	index = (client->output_head + client->output_count) % client->queue_capacity;
 	output = &client->outputs[index];
-	status = IpcInitializeStatusRequest((SparkModelResidentIpcStatusRequest *)(client->output_storage + ((uint64_t)index * client->output_message_capacity)),client->next_message_id);
+	status = SparkModelResidentIpcInitializeStatusRequest((SparkModelResidentIpcStatusRequest *)(client->output_storage + ((uint64_t)index * client->output_message_capacity)),client->next_message_id);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	client->status_message_id = client->next_message_id++;
 	client->status_outstanding = 1u;
@@ -911,7 +911,7 @@ SparkStatus ClientClientRequestStatus(SparkModelResidentClient *client)
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus ClientClientCacheHint(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkModelResidentClientCacheHint(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
 {
 	SparkModelResidentClientOutput *output;
 	uint32_t index;
@@ -923,7 +923,7 @@ SparkStatus ClientClientCacheHint(SparkModelResidentClient *client,const SparkMo
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	index = (client->output_head + client->output_count) % client->queue_capacity;
 	output = &client->outputs[index];
-	status = IpcInitializeCacheHint((SparkModelResidentIpcCacheHint *)(client->output_storage + ((uint64_t)index * client->output_message_capacity)),client->next_message_id,identity,token_count);
+	status = SparkModelResidentIpcInitializeCacheHint((SparkModelResidentIpcCacheHint *)(client->output_storage + ((uint64_t)index * client->output_message_capacity)),client->next_message_id,identity,token_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	client->next_message_id++;
 	output->message_bytes = SPARK_MODEL_RESIDENT_IPC_CACHE_HINT_BYTES;
@@ -933,7 +933,7 @@ SparkStatus ClientClientCacheHint(SparkModelResidentClient *client,const SparkMo
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus ClientClientCacheProbe(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkModelResidentClientCacheProbe(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count)
 {
 	SparkModelResidentClientOutput *output;
 	uint32_t index;
@@ -946,7 +946,7 @@ SparkStatus ClientClientCacheProbe(SparkModelResidentClient *client,const SparkM
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	index = (client->output_head + client->output_count) % client->queue_capacity;
 	output = &client->outputs[index];
-	status = IpcInitializeCacheProbe((SparkModelResidentIpcCacheProbe *)(client->output_storage + ((uint64_t)index * client->output_message_capacity)),client->next_message_id,identity,token_count);
+	status = SparkModelResidentIpcInitializeCacheProbe((SparkModelResidentIpcCacheProbe *)(client->output_storage + ((uint64_t)index * client->output_message_capacity)),client->next_message_id,identity,token_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	client->probe_message_id = client->next_message_id++;
 	client->probe_outstanding = 1u;
@@ -957,12 +957,12 @@ SparkStatus ClientClientCacheProbe(SparkModelResidentClient *client,const SparkM
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientProcessCacheProbe(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientProcessCacheProbe(SparkModelResidentClient *client,
 	const SparkModelResidentIpcCacheProbeReport *report, uint32_t message_bytes)
 {
 	SparkStatus status;
 	if ( client->probe_outstanding == 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = IpcValidateProbeReport(report,message_bytes,client->probe_message_id,client->rank_index);
+	status = SparkModelResidentIpcValidateCacheProbeReport(report,message_bytes,client->probe_message_id,client->rank_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	client->probe_report.generation++;
 	client->probe_report.identity = report->identity;
@@ -973,39 +973,39 @@ static SparkStatus ClientProcessCacheProbe(SparkModelResidentClient *client,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus ClientCacheCacheProbe(const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report)
+SparkStatus SparkModelResidentClientGetCacheProbe(const SparkModelResidentClient *client,SparkModelResidentCacheProbeReport *report)
 {
 	if ( client == 0 || report == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*report = client->probe_report;
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelClientGetStatus(const SparkModelResidentClient *client,SparkModelResidentStatusReport *report)
+SparkStatus SparkModelResidentClientGetStatus(const SparkModelResidentClient *client,SparkModelResidentStatusReport *report)
 {
 	if ( client == 0 || report == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*report = client->status_report;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus ClientClientProcessMessage(SparkModelResidentClient *client,
+static SparkStatus SparkModelResidentClientProcessMessage(SparkModelResidentClient *client,
 	const void *message, uint32_t message_bytes)
 {
 	const SparkModelResidentIpcHeader *header;
 	header = (const SparkModelResidentIpcHeader *)message;
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_STATUS_REPORT )
-		return(ClientClientProcessStatus(client,(const SparkModelResidentIpcStatusReport *)message,message_bytes));
+		return(SparkModelResidentClientProcessStatus(client,(const SparkModelResidentIpcStatusReport *)message,message_bytes));
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_CACHE_PROBE_REPORT )
-		return(ClientProcessCacheProbe(client,(const SparkModelResidentIpcCacheProbeReport *)message,message_bytes));
+		return(SparkModelResidentClientProcessCacheProbe(client,(const SparkModelResidentIpcCacheProbeReport *)message,message_bytes));
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_SUBMIT_RESULT )
-		return(ClientClientProcessResult(client,(const SparkModelResidentIpcSubmitResult *)message,message_bytes));
+		return(SparkModelResidentClientProcessResult(client,(const SparkModelResidentIpcSubmitResult *)message,message_bytes));
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_COMPLETION )
-		return(ClientClientProcessCompletion(client,message,message_bytes));
+		return(SparkModelResidentClientProcessCompletion(client,message,message_bytes));
 	if ( header->kind == SPARK_MODEL_RESIDENT_IPC_KIND_DECISION_RESULT )
-		return(ClientProcessDecisionResult(client,(const SparkModelResidentIpcDecisionResult *)message,message_bytes));
+		return(SparkModelResidentClientProcessDecisionResult(client,(const SparkModelResidentIpcDecisionResult *)message,message_bytes));
 	SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 }
 
-static uint32_t ClientBufferedMessageBytes(const SparkModelResidentClient *client)
+static uint32_t SparkModelResidentClientBufferedMessageBytes(const SparkModelResidentClient *client)
 {
 	const SparkModelResidentIpcHeader *header = (const SparkModelResidentIpcHeader *)client->input;
 	if ( client->input_bytes < SPARK_MODEL_RESIDENT_IPC_HEADER_BYTES ) return(0u);
@@ -1019,7 +1019,7 @@ static SparkStatus SparkModelResidentClientRead(SparkModelResidentClient *client
 	uint32_t drained = 0u;
 	uint32_t processed = 0u;
 	while (processed < maximum_message_count) {
-		uint32_t n = ClientBufferedMessageBytes(client);
+		uint32_t n = SparkModelResidentClientBufferedMessageBytes(client);
 		uint32_t done = 0u;
 		SparkStatus st;
 		if (smr_cli_bad_len(client, n) != 0u) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -1039,30 +1039,30 @@ SparkStatus SparkModelResidentClientProgress(SparkModelResidentClient *client, u
 {
 	SparkStatus status;
 	if ( client == 0 || maximum_message_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = ClientClientEnsureConnected(client);
+	status = SparkModelResidentClientEnsureConnected(client);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkModelResidentClientFlush(client);
 	if ( status == SPARK_STATUS_OK ) {
 		status = SparkModelResidentClientRead(client,maximum_message_count);
 		if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_IO_ERROR ) {
 			fprintf(stderr, "client_stream_rejected rank=%u status=%u\n", (unsigned)client->rank_index,(unsigned)status);
-			ClientClientFailStop(client);
+			SparkModelResidentClientFailStop(client);
 			SPARK_RETURN(status);
 		}
 	}
 	if ( status == SPARK_STATUS_IO_ERROR ) {
 		fprintf(stderr, "client_connection_lost rank=%u\n", (unsigned)client->rank_index);
-		ClientClientFailStop(client);
+		SparkModelResidentClientFailStop(client);
 	}
 	SPARK_RETURN(status);
 }
 
-uint64_t ClientNextProgressNs(const SparkModelResidentClient *client)
+uint64_t SparkModelResidentClientNextProgressNs(const SparkModelResidentClient *client)
 {
 	uint32_t message_bytes;
 	if ( client == 0 ) return(0u);
 	if ( client->connected != 0u ) {
-		message_bytes = ClientBufferedMessageBytes(client);
+		message_bytes = SparkModelResidentClientBufferedMessageBytes(client);
 		return(client->input_bytes >= SPARK_MODEL_RESIDENT_IPC_HEADER_BYTES &&
 			(message_bytes < SPARK_MODEL_RESIDENT_IPC_HEADER_BYTES || message_bytes > client->input_capacity ||
 			 client->input_bytes >= message_bytes) ? 1u : 0u);
@@ -1070,13 +1070,13 @@ uint64_t ClientNextProgressNs(const SparkModelResidentClient *client)
 	return(client->reconnect_not_before_ns != 0u ? client->reconnect_not_before_ns : 1u);
 }
 
-uint32_t ClientClientNeedsProgress(const SparkModelResidentClient *client)
+uint32_t SparkModelResidentClientNeedsProgress(const SparkModelResidentClient *client)
 {
 	return(client == 0 || client->connected == 0u || client->output_count != 0u ||
-		ClientNextProgressNs(client) != 0u ? 1u : 0u);
+		SparkModelResidentClientNextProgressNs(client) != 0u ? 1u : 0u);
 }
 
-SparkStatus ClientClientPollDescriptor(const SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientGetPollDescriptor(const SparkModelResidentClient *client,
 	SparkModelResidentClientPollDescriptor *descriptor)
 {
 	if ( client == 0 || descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -1095,7 +1095,7 @@ SparkStatus ClientClientPollDescriptor(const SparkModelResidentClient *client,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelClientGetView(const SparkModelResidentClient *client, SparkModelResidentClientView *view)
+SparkStatus SparkModelResidentClientGetView(const SparkModelResidentClient *client, SparkModelResidentClientView *view)
 {
 	if ( client == 0 || view == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(view,0,sizeof(*view));

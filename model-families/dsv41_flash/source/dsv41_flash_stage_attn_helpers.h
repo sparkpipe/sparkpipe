@@ -131,19 +131,19 @@ static SparkStatus D41AttnQkv(const D41AttnWholeCtx *c)
 	{
 		uint8_t *const b = (uint8_t *)s->moe_send;
 		uint8_t *const sc = b + (uint64_t)c->own * D41_QLORA;
-		DNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, b, sc, s->kv, l->kv_norm,
+		D41QKvNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, b, sc, s->kv, l->kv_norm,
 			pos, c->freq, c->okv, c->own, c->stream, rsc);
 	}
 	else if (c->q_mx != 0u)
 	{
-		DNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, s->mx.codes, s->mx.scales,
+		D41QKvNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, s->mx.codes, s->mx.scales,
 			s->kv, l->kv_norm, pos, c->freq, c->wkv, c->rows, c->stream, rsc);
 	}
 	else
 	{
 		uint16_t *const qr_dst = c->own != 0u ? c->oqrq : s->qrq;
 		uint16_t *const kv_dst = c->own != 0u ? c->okv : c->wkv;
-		DNormRopeQdq(s->q_latent, l->q_norm, qr_dst, (uint8_t *)0, (uint8_t *)0,
+		D41QKvNormRopeQdq(s->q_latent, l->q_norm, qr_dst, (uint8_t *)0, (uint8_t *)0,
 			s->kv, l->kv_norm, pos, c->freq, kv_dst, c->proj, c->stream, rsc);
 	}
 	if (c->own == 0u)
@@ -159,7 +159,7 @@ static SparkStatus D41AttnQbCode(const D41AttnWholeCtx *c)
 	int32_t rc;
 	(void)D41UnpackQCodesLaunchC(D41_QLORA, D41Grid2(1u, c->rows), c->stream,
 		(const uint8_t *)s->moe_received, s->mx.codes, s->mx.scales, c->own, sb);
-	if (GpuPeekLastError() != SPARK_GPU_SUCCESS)
+	if (SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if (c->indexed != 0u)
 		rc = D41LinearPairMx(&l->q_b, &l->idx_q_b, &s->mx, s->q_local, s->idx_pack_local,
@@ -309,7 +309,7 @@ static SparkStatus D41AttnChunk(const D41AttnWholeCtx *c, uint32_t r0, uint32_t 
 	uint16_t *const gi = c->coded == 0u ? s->group_input : (uint16_t *)0;
 	uint8_t *const mc = c->coded != 0u ? c->mc : (uint8_t *)0;
 	const uint32_t mx_rows = c->coded != 0u ? c->rows : 0u;
-	if (DSplitLaunchC(c->kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, c->coded,
+	if (D41AttendSplitDecodeLaunchC(c->kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, c->coded,
 			s->latent_views[c->cache], c->ratio > 0u ? 1u : 0u, s->q_local, step->sequence_of_row,
 			c->len, c->bnd, s->selected, D41_INDEX_TOPK, c->wkv, c->ring, c->rstr, D41_RING_ROWS,
 			step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin,
@@ -341,7 +341,7 @@ static SparkStatus D41AttnSplit(const D41AttnWholeCtx *c)
 		D41RingStore(s, step, c->wkv, c->ring, 1u, 0u, step->commit, 0, 0, c->stream);
 	if (c->coded != 0u)
 	{
-		const SparkStatus st = DOaGroupsMx(s, c->l, c->mc, c->rows, c->sms, 1u, c->stream);
+		const SparkStatus st = D41LaunchOaGroupsMx(s, c->l, c->mc, c->rows, c->sms, 1u, c->stream);
 		if (st != SPARK_STATUS_OK)
 			return st;
 	}
@@ -388,7 +388,7 @@ static SparkStatus D41AttnMain(const D41AttnWholeCtx *c)
 	if (c->ratio > 0u)
 	{
 		if (LmLatentShardAttendHeadsLaunchC(c->kv_sl, c->kv_b, D41_SLOT_BYTES, D41_HEAD_DIM, 0u,
-				LmShardAnyView(s->latent_views[c->cache]), s->q_local, c->q_stride, D41_LOCAL_HEADS,
+				LmKvShardToAnyView(s->latent_views[c->cache]), s->q_local, c->q_stride, D41_LOCAL_HEADS,
 				D41_LOCAL_HEADS, step->sequence_of_row, c->len, c->bnd, s->selected, D41_INDEX_TOPK,
 				D41_INDEX_TOPK, c->qk_s, s->records_received, c->stride, D41_LOCAL_HEADS, 1u, c->rows,
 				c->stream, (const uint32_t *)0, (const uint32_t *)0, 4u, c->forks, c->offsets)
@@ -438,9 +438,9 @@ static SparkStatus D41AttnFinish(const D41AttnWholeCtx *c)
 	D41ModelState *const s = c->s;
 	const D41Layer *const l = c->l;
 	SparkStatus st;
-	if (D41OutputFuseAlt(s, c->rows, c->fused) != 0u)
+	if (D41OutputFuses(s, c->rows, c->fused) != 0u)
 	{
-		st = D41OutputFuseDelta(s, l, c->step, c->wkv, c->ring, c->stride, c->freq, c->stream);
+		st = D41OutputFused(s, l, c->step, c->wkv, c->ring, c->stride, c->freq, c->stream);
 		return st != SPARK_STATUS_OK ? st : D41OutputProject(s, l, c->index, c->rows, c->sms, c->stream);
 	}
 	D41RingStore(s, c->step, c->wkv, c->ring, 1u, 0u, c->step->commit, 0, 0, c->stream);
@@ -455,7 +455,7 @@ static SparkStatus D41AttnFinish(const D41AttnWholeCtx *c)
 		return st;
 	if (c->coded != 0u)
 	{
-		st = DOaGroupsMx(s, l, c->mc, c->rows, c->sms, c->rows <= 16u ? 1u : 0u, c->stream);
+		st = D41LaunchOaGroupsMx(s, l, c->mc, c->rows, c->sms, c->rows <= 16u ? 1u : 0u, c->stream);
 		return st != SPARK_STATUS_OK ? st : D41OutputProject(s, l, c->index, c->rows, c->sms, c->stream);
 	}
 	return D41AttnGroups(c);

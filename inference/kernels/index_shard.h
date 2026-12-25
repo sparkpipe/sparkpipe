@@ -13,7 +13,7 @@
 
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 
-static inline SparkGpuError LmCandidateLaunchC(SparkKvShard shard, const float *local_scores, uint32_t score_stride, const uint32_t *local_selected, uint32_t keep, uint32_t rows, void *candidates, SparkGpuStream stream)
+static inline SparkGpuError LmIndexShardCandidatePackLaunchC(SparkKvShard shard, const float *local_scores, uint32_t score_stride, const uint32_t *local_selected, uint32_t keep, uint32_t rows, void *candidates, SparkGpuStream stream)
 {
 	if ( local_scores == 0 || local_selected == 0 || candidates == 0 || rows == 0u || keep == 0u || score_stride == 0u || shard.degree == 0u || shard.grain == 0u )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
@@ -21,7 +21,7 @@ static inline SparkGpuError LmCandidateLaunchC(SparkKvShard shard, const float *
 		local_scores, local_selected, candidates, score_stride, keep, shard.degree, shard.rank, shard.grain);
 }
 
-static inline SparkGpuError LmScatterLaunchC(const void *gathered, uint64_t rank_stride_candidates, uint32_t degree, uint32_t keep, uint32_t rows, uint32_t score_stride, float *scores, SparkGpuStream stream)
+static inline SparkGpuError LmIndexShardCandidateScatterLaunchC(const void *gathered, uint64_t rank_stride_candidates, uint32_t degree, uint32_t keep, uint32_t rows, uint32_t score_stride, float *scores, SparkGpuStream stream)
 {
 	if ( gathered == 0 || scores == 0 || rows == 0u || keep == 0u || score_stride == 0u || degree == 0u || degree > SPARK_KV_SHARD_MAX_DEGREE || rank_stride_candidates < (uint64_t)rows * keep )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
@@ -29,7 +29,7 @@ static inline SparkGpuError LmScatterLaunchC(const void *gathered, uint64_t rank
 		gathered, scores, rank_stride_candidates, degree, keep, score_stride);
 }
 
-static inline SparkGpuError LmTopkLaunchC(uint32_t capacity, const void *gathered, uint64_t rank_stride_candidates, uint32_t degree, uint32_t keep, uint32_t rows, uint32_t positions, uint32_t k, uint32_t fill, uint32_t *selected, SparkGpuStream stream)
+static inline SparkGpuError LmIndexShardCandidateTopkLaunchC(uint32_t capacity, const void *gathered, uint64_t rank_stride_candidates, uint32_t degree, uint32_t keep, uint32_t rows, uint32_t positions, uint32_t k, uint32_t fill, uint32_t *selected, SparkGpuStream stream)
 {
 	if ( gathered == 0 || selected == 0 || rows == 0u || keep == 0u || k == 0u || k > capacity || k > 4096u || positions == 0u || degree == 0u || degree > SPARK_KV_SHARD_MAX_DEGREE || rank_stride_candidates < (uint64_t)rows * keep )
 		return SPARK_GPU_ERROR_INVALID_VALUE;

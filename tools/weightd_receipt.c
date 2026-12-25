@@ -35,7 +35,7 @@ static int32_t tool_digest(const char *pack, const char *given, char hex[65])
 {
 	SparkStatus status;
 	if (given != 0) {
-		if (ShaHexIsValid(given) == 0) {
+		if (SparkSha256HexIsValid(given) == 0) {
 			fprintf(stderr, "weightd_receipt: %s is not a lowercase sha256 hex digest\n", given);
 			return 2;
 		}

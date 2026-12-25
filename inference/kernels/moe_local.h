@@ -33,7 +33,7 @@ static inline SparkGpuError LmRouterSoftmaxLaunchC(const uint16_t *logits, float
 	return RouteSkl2_route_softmax_bf16_256(rows, 1u, 1u, 0u, 1u, stream, logits, probs, width);
 }
 
-static inline SparkGpuError LmWeightedFinalizeLaunch(const uint16_t *packed, const uint32_t *route_packed_row, const uint32_t *route_expert, const float *route_weight, const uint16_t *shared, uint16_t *output, uint32_t rows, uint32_t top_k, uint32_t local_experts, uint32_t width, SparkGpuStream stream)
+static inline SparkGpuError LmMoeLocalWeightedFinalizeLaunch(const uint16_t *packed, const uint32_t *route_packed_row, const uint32_t *route_expert, const float *route_weight, const uint16_t *shared, uint16_t *output, uint32_t rows, uint32_t top_k, uint32_t local_experts, uint32_t width, SparkGpuStream stream)
 {
 	uint32_t blocks;
 	if ( rows == 0u || width == 0u ) return SPARK_GPU_SUCCESS;
