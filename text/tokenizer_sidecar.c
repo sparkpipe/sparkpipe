@@ -26,6 +26,8 @@ typedef struct SidecarMatch {
 typedef struct SidecarEncCtx {
 	const SparkTokenizer *fast_tok;
 	const char *text;
+	uint32_t text_bytes;
+	uint32_t encode_flags;
 	uint32_t seg_flags;
 	SparkTokenizerWorkspace *ws;
 	SparkTokenizerEncoding *enc;
@@ -60,42 +62,31 @@ static SparkStatus SparkTokenizerSidecarDetectFormat(const char *asset_path, uin
 	read_bytes = fread(prefix, 1u, sizeof(prefix), file);
 	fclose(file);
 	if ( read_bytes == 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	if ( prefix[0] == (uint8_t)'{' ) {
-		*format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_HUGGINGFACE_JSON;
-		return SPARK_STATUS_OK;
-	}
-	if ( read_bytes >= sizeof(prefix) && look_like_compiled_magic(prefix) != 0u ) {
+	if ( prefix[0] == (uint8_t)'{' ) *format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_HUGGINGFACE_JSON;
+	else if ( read_bytes >= sizeof(prefix) && look_like_compiled_magic(prefix) != 0u )
 		*format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_COMPILED;
-		return SPARK_STATUS_OK;
-	}
-	*format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_TIKTOKEN_RANKS;
+	else *format_out = SPARK_TOKENIZER_SIDECAR_FORMAT_TIKTOKEN_RANKS;
 	return SPARK_STATUS_OK;
 }
 
 static SparkStatus sidecar_load_by_format(
 	SparkTokenizerSidecar *sidecar, const SparkTokenizerSidecarConfiguration *cfg) {
 	if ( cfg->format == SPARK_TOKENIZER_SIDECAR_FORMAT_HUGGINGFACE_JSON ) {
-		SparkTokenizerHuggingFaceJsonConfiguration c;
-		memset(&c, 0, sizeof(c));
-		c.abi_version = SPARK_TOKENIZER_ABI_VERSION;
-		c.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
-		c.tokenizer_json_path = cfg->asset_path;
+		SparkTokenizerHuggingFaceJsonConfiguration c = { .abi_version = SPARK_TOKENIZER_ABI_VERSION,
+			.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES,
+			.tokenizer_json_path = cfg->asset_path };
 		return SparkTokenizerLoadHuggingFaceJson(&sidecar->tokenizer, &c);
 	}
 	if ( cfg->format == SPARK_TOKENIZER_SIDECAR_FORMAT_TIKTOKEN_RANKS ) {
-		SparkTokenizerTiktokenRanksConfiguration c;
-		memset(&c, 0, sizeof(c));
-		c.abi_version = SPARK_TOKENIZER_ABI_VERSION;
-		c.descriptor_bytes = SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES;
-		c.ranks_path = cfg->asset_path;
+		SparkTokenizerTiktokenRanksConfiguration c = { .abi_version = SPARK_TOKENIZER_ABI_VERSION,
+			.descriptor_bytes = SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES,
+			.ranks_path = cfg->asset_path };
 		return SparkTokenizerLoadTiktokenRanks(&sidecar->tokenizer, &c);
 	}
 	if ( cfg->format == SPARK_TOKENIZER_SIDECAR_FORMAT_COMPILED ) {
-		SparkTokenizerCompiledFileConfiguration c;
-		memset(&c, 0, sizeof(c));
-		c.abi_version = SPARK_TOKENIZER_ABI_VERSION;
-		c.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
-		c.compiled_tokenizer_path = cfg->asset_path;
+		SparkTokenizerCompiledFileConfiguration c = { .abi_version = SPARK_TOKENIZER_ABI_VERSION,
+			.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES,
+			.compiled_tokenizer_path = cfg->asset_path };
 		return SparkTokenizerLoadCompiledFile(&sidecar->tokenizer, &c);
 	}
 	SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -123,8 +114,7 @@ SparkStatus SparkTokenizerSidecarLoad(
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( configuration->abi_version != SPARK_TOKENIZER_SIDECAR_ABI_VERSION ||
 		configuration->descriptor_bytes != SPARK_TOKENIZER_SIDECAR_CONFIGURATION_DESCRIPTOR_BYTES ||
-		configuration->format > SPARK_TOKENIZER_SIDECAR_FORMAT_COMPILED )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		configuration->format > SPARK_TOKENIZER_SIDECAR_FORMAT_COMPILED ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkTokenizerSidecarReset(sidecar);
 	format = configuration->format;
 	if ( format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO ) {
@@ -258,17 +248,14 @@ static uint32_t SidecarCanFastSplit(
 	if ( text_bytes == 0u || sidecar->tokenizer.special_token_count == 0u ) return 0u;
 	if ( (encode_flags & ~SPARK_TOKENIZER_ENCODE_KNOWN_FLAGS) != 0u ) return 0u;
 	if ( ws == 0 || ws->abi_version != SPARK_TOKENIZER_ABI_VERSION ||
-		ws->descriptor_bytes != SPARK_TOKENIZER_WORKSPACE_DESCRIPTOR_BYTES )
-		return 0u;
+		ws->descriptor_bytes != SPARK_TOKENIZER_WORKSPACE_DESCRIPTOR_BYTES ) return 0u;
 	if ( enc == 0 || enc->abi_version != SPARK_TOKENIZER_ABI_VERSION ||
-		enc->descriptor_bytes != SPARK_TOKENIZER_ENCODING_DESCRIPTOR_BYTES )
-		return 0u;
+		enc->descriptor_bytes != SPARK_TOKENIZER_ENCODING_DESCRIPTOR_BYTES ) return 0u;
 	return (enc->token_ids == 0 && enc->token_capacity != 0u) ? 0u : 1u;
 }
 
-static SparkStatus SidecarStartSplit(
-	SidecarEncCtx *ctx, SparkTokenizer *fast_tok, uint32_t encode_flags, uint32_t orig_add_prefix) {
-	uint32_t add_prefix = ((encode_flags & SPARK_TOKENIZER_ENCODE_FLAG_ADD_PREFIX_SPACE) != 0u ||
+static SparkStatus SidecarStartSplit(SidecarEncCtx *ctx, SparkTokenizer *fast_tok, uint32_t orig_add_prefix) {
+	uint32_t add_prefix = ((ctx->encode_flags & SPARK_TOKENIZER_ENCODE_FLAG_ADD_PREFIX_SPACE) != 0u ||
 		orig_add_prefix != 0u) && ctx->text[0] != ' ';
 	fast_tok->add_prefix_space = 0u;
 	ctx->enc->token_count = 0u;
@@ -289,49 +276,58 @@ static SparkStatus SidecarEmitMatch(
 	return SPARK_STATUS_OK;
 }
 
+static SparkStatus SidecarScanSpecials(
+	const SparkTokenizer *orig_tok, const SparkTokenizerSpecialFilter *filter,
+	SidecarEncCtx *ctx, SparkTokenizer *fast_tok, uint32_t *started_out) {
+	uint32_t pos = 0u, seg_start = 0u, started = 0u;
+	SparkStatus status;
+	while ( pos < ctx->text_bytes ) {
+		SidecarMatch m = { 0u, 0u, 0u };
+		if ( !sidecar_match_special_at(orig_tok, filter, ctx->text + pos, ctx->text_bytes - pos, &m) ) {
+			pos += 1u;
+			continue;
+		}
+		if ( started == 0u ) {
+			started = 1u;
+			status = SidecarStartSplit(ctx, fast_tok, orig_tok->add_prefix_space);
+			if ( status != SPARK_STATUS_OK ) return status;
+		}
+		status = SidecarEmitMatch(ctx, &m, seg_start, pos);
+		if ( status != SPARK_STATUS_OK ) return status;
+		pos += m.matched_bytes;
+		seg_start = pos;
+	}
+	*started_out = started;
+	if ( started == 0u ) return SPARK_STATUS_OK;
+	return SparkTokenizerSidecarAppendSegment(ctx, ctx->text + seg_start, ctx->text_bytes - seg_start);
+}
+
 SparkStatus SparkTokenizerSidecarEncodeText(
 	const SparkTokenizerSidecar *sidecar, const char *text, uint32_t text_bytes,
 	uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding) {
 	SparkTokenizerSpecialFilter filter;
 	SparkTokenizer fast_tok;
 	SidecarEncCtx ctx;
-	uint32_t pos = 0u, segment_start = 0u, started = 0u;
+	uint32_t started = 0u;
 	SparkStatus status;
 	if ( sidecar == 0 || sidecar->abi_version != SPARK_TOKENIZER_SIDECAR_ABI_VERSION ||
 		sidecar->descriptor_bytes != SPARK_TOKENIZER_SIDECAR_DESCRIPTOR_BYTES ||
-		sidecar->format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		sidecar->format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( text == 0 || !SidecarCanFastSplit(sidecar, text_bytes, encode_flags, workspace, encoding) )
 		return SparkTokenizerEncodeUtf8WithWorkspace(&sidecar->tokenizer, text, text_bytes, encode_flags, workspace,
-		encoding);
+			encoding);
 	SparkTokenizerSidecarBuildFilter(&sidecar->tokenizer,
 		(encode_flags & SPARK_TOKENIZER_ENCODE_FLAG_DISABLE_SPECIAL_TOKEN_MATCH) == 0u ? 1u : 0u, &filter);
 	fast_tok = sidecar->tokenizer;
 	fast_tok.special_token_count = 0u;
 	if ( filter.active_count == 0u )
 		return SparkTokenizerEncodeUtf8WithWorkspace(&fast_tok, text, text_bytes, encode_flags, workspace, encoding);
-	ctx = (SidecarEncCtx){ &fast_tok, text, encode_flags & ~SPARK_TOKENIZER_ENCODE_FLAG_ADD_PREFIX_SPACE,
-		workspace, encoding };
-	while ( pos < text_bytes ) {
-		SidecarMatch m = { 0u, 0u, 0u };
-		if ( !sidecar_match_special_at(&sidecar->tokenizer, &filter, text + pos, text_bytes - pos, &m) ) {
-			pos += 1u;
-			continue;
-		}
-		if ( started == 0u ) {
-			started = 1u;
-			status = SidecarStartSplit(&ctx, &fast_tok, encode_flags, sidecar->tokenizer.add_prefix_space);
-			if ( status != SPARK_STATUS_OK ) return status;
-		}
-		status = SidecarEmitMatch(&ctx, &m, segment_start, pos);
-		if ( status != SPARK_STATUS_OK ) return status;
-		pos += m.matched_bytes;
-		segment_start = pos;
-	}
+	ctx = (SidecarEncCtx){ &fast_tok, text, text_bytes, encode_flags,
+		encode_flags & ~SPARK_TOKENIZER_ENCODE_FLAG_ADD_PREFIX_SPACE, workspace, encoding };
+	status = SidecarScanSpecials(&sidecar->tokenizer, &filter, &ctx, &fast_tok, &started);
+	if ( status != SPARK_STATUS_OK ) return status;
 	if ( started == 0u )
 		return SparkTokenizerEncodeUtf8WithWorkspace(&fast_tok, text, text_bytes, encode_flags, workspace, encoding);
-	status = SparkTokenizerSidecarAppendSegment(&ctx, text + segment_start, text_bytes - segment_start);
-	if ( status != SPARK_STATUS_OK ) return status;
 	if ( encoding->overflow_token_count != 0u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return SPARK_STATUS_OK;
 }
@@ -354,8 +350,7 @@ SparkStatus SparkTokenizerSidecarDecodeText(
 	if ( text_bytes_out != 0 ) *text_bytes_out = 0u;
 	if ( sidecar == 0 || sidecar->abi_version != SPARK_TOKENIZER_SIDECAR_ABI_VERSION ||
 		sidecar->descriptor_bytes != SPARK_TOKENIZER_SIDECAR_DESCRIPTOR_BYTES ||
-		sidecar->format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		sidecar->format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( (token_count != 0u && token_ids == 0) || (stop_token_count != 0u && stop_token_ids == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	effective_count = SidecarTrimAtStop(token_ids, token_count, stop_token_ids, stop_token_count);
