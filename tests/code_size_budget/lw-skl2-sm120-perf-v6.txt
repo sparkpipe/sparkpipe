@@ -1,0 +1,2 @@
++2972
+RTX 5090 SM120 wave 6 SKL2 perf kernels (NVFP4 prefill GEMM exact bf16 scale/hmul2 + gscale epilogue hoist + 160-reg 128x128 & 96-reg b32 occupancy in stdlib/nvfp_mma.skl2; Gemma 4 REGS=40 4-warp split-K FFN g4_ffn_{nv,fp}_sk and long-context Split-KV g4_ask_*/g4_ared_* decode).

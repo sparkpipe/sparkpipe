@@ -56,9 +56,35 @@ static inline int32_t LmStageSoftcap(float *v, uint64_t n, float cap, float sc, 
 	return HEAD_SKL2_LAUNCH(1u, HEADSKL2_stage_softcap_pdl_f32, (uint32_t)(b < 4096u ? b : 4096u), 1u, LM_STAGE_HEAD_THREADS, 0u, s, SG_P(v), SG_U64(n), SG_F32(cap), SG_F32(sc)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
+static inline int32_t LmHeadFusedB1(
+	const LmStageHeadRows *h, const LmStageHeadCertified *c, SparkGpuStream s)
+{
+	if ( h->prenormed == 0u && (h->norm_f32 == 0u || ((uintptr_t)h->norm_weight & 31u) != 0u) )
+		return -1;
+	if ( h->hidden == 0u || h->hidden > 8192u || (h->hidden & 255u) != 0u )
+		return -1;
+	const void *src = h->prenormed != 0u ? h->normed_bf16 : h->hidden_bf16;
+	if ( (((uintptr_t)src | (uintptr_t)h->normed_bf16) & 15u) != 0u )
+		return -1;
+	const SlmFp8FusedArgs fa = {
+		s, src, h->prenormed != 0u ? 0 : h->norm_weight, h->normed_bf16, h->head_weight,
+		c->payload, c->scale, c->norm, c->scratch, c->candidates, c->screened,
+		h->output_token, h->output_score, h->rank_offset, h->vocab_slice_rows,
+		h->hidden, h->norm_round_first, h->epsilon
+	};
+	return SparkHeadFused(&fa) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
 static inline int32_t LmStageHeadCertifiedSlicePtr(const LmStageHeadRows *h, const LmStageHeadCertified *c, uint32_t r, SparkGpuStream s)
 {
 	if ( h->hidden_bf16 == 0 || h->normed_bf16 == 0 || (h->norm_weight == 0 && h->prenormed == 0u) || h->head_weight == 0 || h->output_token == 0 || h->output_score == 0 || c->payload == 0 || c->scale == 0 || c->norm == 0 || c->scratch == 0 || c->candidates == 0 || c->screened == 0 ) return LM_LAUNCH_ERR_SHAPE;
+	if ( r == 1u )
+	{
+		int32_t fr = LmHeadFusedB1(h, c, s);
+		if ( fr >= 0 )
+			return fr;
+	}
 	if ( LmStageNormRowsPtr(h, r, s) != LM_LAUNCH_OK ) return LM_LAUNCH_ERR_LAUNCH;
 	return SparkLmHostLaunchHeadCertifiedFp8RowsWithScore(s, h->normed_bf16, h->head_weight, c->payload, c->scale, c->norm, c->scratch, c->candidates, c->screened, h->output_token, h->output_score, h->rank_offset, r, h->vocab_slice_rows, h->hidden) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }

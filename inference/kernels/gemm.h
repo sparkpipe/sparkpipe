@@ -56,7 +56,7 @@ LmGemmArguments;
 static inline uint32_t LmLinearSkl2DenseId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
 {
 	static const uint32_t kIds[4][6] = {
-		{ LINEARSKL2_std_linear_skinny_dense_bf16_r1, LINEARSKL2_std_linear_skinny_dense_fp8_r1, LINEARSKL2_std_linear_skinny_dense_mxfp8_r1, LINEARSKL2_std_linear_skinny_dense_nvfp4_r1, LINEARSKL2_std_linear_skinny_dense_mxfp4_r1, LINEARSKL2_std_linear_skinny_dense_bf16_r1 },
+		{ LINEARSKL2_std_linear_skinny_dense_bf16_r1, LINEARSKL2_std_linear_fp8_b1, LINEARSKL2_std_linear_skinny_dense_mxfp8_r1, LINEARSKL2_std_linear_nvfp_b1, LINEARSKL2_std_linear_skinny_dense_mxfp4_r1, LINEARSKL2_std_linear_skinny_dense_bf16_r1 },
 		{ LINEARSKL2_std_linear_skinny_dense_bf16, LINEARSKL2_std_linear_skinny_dense_fp8, LINEARSKL2_std_linear_skinny_dense_mxfp8, LINEARSKL2_std_linear_skinny_dense_nvfp4, LINEARSKL2_std_linear_skinny_dense_mxfp4, LINEARSKL2_std_linear_skinny_dense_bf16 },
 		{ LINEARSKL2_std_linear_skinny_dense_bf16_r8, LINEARSKL2_std_linear_skinny_dense_fp8_r8, LINEARSKL2_std_linear_skinny_dense_mxfp8_r8, LINEARSKL2_std_linear_skinny_dense_nvfp4_r8, LINEARSKL2_std_linear_skinny_dense_mxfp4_r8, LINEARSKL2_std_linear_skinny_dense_bf16_r8 },
 		{ LINEARSKL2_std_linear_skinny_dense_bf16_r16, LINEARSKL2_std_linear_skinny_dense_fp8_r16, LINEARSKL2_std_linear_skinny_dense_mxfp8_r16, LINEARSKL2_std_linear_skinny_dense_nvfp4_r16, LINEARSKL2_std_linear_skinny_dense_mxfp4_r16, LINEARSKL2_std_linear_skinny_dense_bf16_r16 }
@@ -106,10 +106,10 @@ static inline uint32_t LmLinearSkl2GemmId(LmWeightFormat fmt)
 }
 static inline uint32_t LmLinearSkl2GemmQ128Id(LmWeightFormat fmt, uint32_t *smem_bytes)
 {
-	if ( fmt == LM_FMT_FP8 ) { *smem_bytes = 73728u; return LINEARSKL2_std_gemm_fp8_128x128; }
+	if ( fmt == LM_FMT_FP8 ) { *smem_bytes = 49152u; return LINEARSKL2_std_gemm_fp8_128x128; }
 	if ( fmt == LM_FMT_MXFP8 ) { *smem_bytes = 101376u; return LINEARSKL2_std_gemm_mxfp8_128x128; }
 	if ( fmt == LM_FMT_MXFP4 ) { *smem_bytes = 76800u; return LINEARSKL2_std_gemm_mxfp4_128x128; }
-	if ( fmt == LM_FMT_NVFP4 ) { *smem_bytes = 61440u; return LINEARSKL2_std_gemm_nvfp4_128x128; }
+	if ( fmt == LM_FMT_NVFP4 ) { *smem_bytes = 40960u; return LINEARSKL2_std_gemm_nvfp4_128x128; }
 	*smem_bytes = 0u; return UINT32_MAX;
 }
 

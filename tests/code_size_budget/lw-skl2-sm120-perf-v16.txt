@@ -1,0 +1,2 @@
++674
+RTX 5090 wave 16: fused dense NVFP4 W1+W3+ACT MMA (dense_gu_nvfp) wired for Qwen35/Qwen38/DaisyRose and Gemma4 NVFP4 prefill, 2-CTA/SM-aware QwenGdnChunkTier for 48-head models, and repo-wide DRY + Metal skl2 hygiene (-240 skl2 tokens).

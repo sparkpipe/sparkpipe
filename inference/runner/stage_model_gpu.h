@@ -109,7 +109,7 @@ static inline int32_t LmLinearDispatchC(LmWeightFormat fmt, const void *weight, 
 	uint16_t *dst_bf16, float *dst_f32, uint32_t rows, uint32_t input_dim, uint32_t output_dim,
 	bool force_stream, uint32_t row_exact, uint32_t sms, SparkGpuStream stream)
 {
-	if ( force_stream )
+	if ( force_stream && LmFormatInfo(fmt).stream_supported != 0u )
 	{
 		const int32_t status = LmStreamGemmDenseC(fmt, weight, scale, source, dst_bf16, dst_f32, rows, input_dim, output_dim, 0u, 0u, sms, stream);
 		if ( status != LM_LAUNCH_ERR_SHAPE ) return status;

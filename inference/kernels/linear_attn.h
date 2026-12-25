@@ -71,7 +71,7 @@ static inline SparkGpuError LmDeltaRuleLaunchC(uint32_t vd, uint32_t rows, uint8
 			uint32_t pad2;
 		} d = { sp, si, srb, src, q, k, v, fg, wg, o, sri, sb, 0u, kh, vhk, seq, cmt, 0u, 0u };
 		const SparkGpuArg ga[1] = { SparkGpuArgBuf(&d, 128u, 8u) };
-		return AttnSharedSkl2LaunchArgs(ATTNSHAREDSKL2_sh_delta_reg_128, seq, kh, 4u, 128u, 1u, 0u, sm, ga, 1u);
+		return AttnSharedSkl2LaunchArgs(ATTNSHAREDSKL2_sh_delta_reg_128, seq, kh, 8u, 128u, 1u, 0u, sm, ga, 1u);
 	}
 	return LmDeltaRuleColumnLaunchC(vd, sp, sb, si, srb, src, q, k, v, fg, wg, o, kh, vhk, seq, cmt, sri, sm, sl, ss, sn);
 }

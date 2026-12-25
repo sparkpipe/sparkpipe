@@ -1,0 +1,2 @@
++375
+Double SM120 occupancy (1 -> 2 CTAs/SM, 128 regs, 0 spills) for both std_gemm_multi_fp8_128x128 (48 KiB smem) and std_gemm_nvfp4_128x128 (40 KiB smem) via half-step NVFP4 dequantization in nvfp_mma.skl2 and direct std_gemm_q128_hmma_run delegation in mma_gemm.skl2.

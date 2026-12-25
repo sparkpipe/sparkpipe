@@ -1,0 +1,144 @@
+import "stdlib/math.skl2";
+import "moe_nvfp_b1.skl2";
+
+@pdl @concept(moe) template kernel[256, 40] ink2_up_tpl<IS_MXFP8>(blob[80, 8] desc) {
+    acqbulk();
+    ureg u32 slot = ctaid_x();
+    ureg u32 col = (ctaid_y() << 3) + warp_id();
+    ureg u32 experts = param_u32(desc, 56);
+    ureg u32 hidden = param_u32(desc, 60);
+    ureg u32 inter = param_u32(desc, 64);
+    ureg u32 exp_id = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 40), slot, 4)), 0);
+    if (col >= inter || exp_id >= experts) {
+        preexit();
+        return;
+    }
+    ureg u32 chunks16 = hidden >> 4;
+    ureg u32 wp = hidden >> (1 - IS_MXFP8);
+    ureg u32 sp = hidden >> (4 + IS_MXFP8);
+    ureg u64 eb = mul_wide_u32(exp_id, inter) + u32_to_u64(col);
+    ureg u64 w1e = ptr_add(param_u64(desc, 0), eb, wp);
+    ureg u64 w3e = ptr_add(param_u64(desc, 16), eb, wp);
+    ureg u64 act_b = param_u64(desc, 32);
+    reg f32 gu[2];
+    gu[0] = 0.0f;
+    gu[1] = 0.0f;
+    if constexpr (IS_MXFP8 == 0) {
+        ureg u64 s1e = ptr_add(ptr_add(param_u64(desc, 8), experts, 4), eb, sp);
+        ureg u64 s3e = ptr_add(ptr_add(param_u64(desc, 24), experts, 4), eb, sp);
+        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
+            reg u32x2 w1v = ldg64_stream(ptr_add(w1e, b, 8));
+            reg u32x2 w3v = ldg64_stream(ptr_add(w3e, b, 8));
+            reg u32 bi = b;
+            reg f32x4 sf;
+            nvfp4_sc4(ldg8_persist(ptr_add(s1e, bi, 1)), sf);
+            reg u32x4 a0 = ldg128_persist(ptr_add(act_b, bi << 1, 16));
+            reg u32x4 a1 = ldg128_persist(ptr_add(act_b, (bi << 1) + 1, 16));
+            reg f32 dg = 0.0f;
+            nvfp4_dot16_lowreg(w1v[0], w1v[1], a0, a1, dg);
+            gu[0] = fma(dg, sf.x, gu[0]);
+            nvfp4_sc4(ldg8_persist(ptr_add(s3e, bi, 1)), sf);
+            reg f32 du = 0.0f;
+            nvfp4_dot16_lowreg(w3v[0], w3v[1], a0, a1, du);
+            gu[1] = fma(du, sf.x, gu[1]);
+        }
+    } else {
+        ureg u64 s1e = ptr_add(param_u64(desc, 8), eb, sp);
+        ureg u64 s3e = ptr_add(param_u64(desc, 24), eb, sp);
+        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
+            reg u32x4 w1v = ldg128_stream(ptr_add(w1e, b, 16));
+            reg u32x4 w3v = ldg128_stream(ptr_add(w3e, b, 16));
+            reg u32 bi = b;
+            reg u64 ap = ptr_add(act_b, bi << 1, 16);
+            fp8_half(gu[0], u32_as_f32(ldg8_persist(ptr_add(s1e, bi >> 1, 1)) << 23), w1v, ap);
+            fp8_half(gu[1], u32_as_f32(ldg8_persist(ptr_add(s3e, bi >> 1, 1)) << 23), w3v, ap);
+        }
+    }
+    warp_sum_down(gu[0]);
+    warp_sum_down(gu[1]);
+    if (lane_id() == 0) {
+        if constexpr (IS_MXFP8 == 0) {
+            gu[0] = gu[0] * u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 8), exp_id, 4)));
+            gu[1] = gu[1] * u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 24), exp_id, 4)));
+        }
+        reg f32 y = 0.0f;
+        situ_exact_f32(gu[0], gu[1], u32_as_f32(param_u32(desc, 68)), u32_as_f32(param_u32(desc, 72)), y);
+        stg16(ptr_add(param_u64(desc, 48), slot * inter + col, 2), f32_to_bf16(y));
+    }
+    preexit();
+}
+
+instantiate ink2_up_tpl<0> as ink2_up_nvfp;
+instantiate ink2_up_tpl<1> as ink2_up_mxfp;
+
+@pdl @concept(moe) template kernel[256, 40] ink2_dn_tpl<IS_MXFP8>(blob[64, 8] desc) {
+    shared f32 s_p[8];
+    acqbulk();
+    ureg u32 col = ctaid_x();
+    ureg u32 hidden = param_u32(desc, 56);
+    if (col >= hidden) {
+        preexit();
+        return;
+    }
+    ureg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    ureg u32 experts = param_u32(desc, 48);
+    ureg u32 top_k = param_u32(desc, 52);
+    ureg u32 inter = param_u32(desc, 60);
+    reg f32 sum = 0.0f;
+    for (ureg u32 k = wid; k < top_k; k += 8) {
+        ureg u32 exp_id = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 24), k, 4)), 0);
+        if (exp_id < experts) {
+            reg f32 wt = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), k, 4)));
+            ureg u64 s2_h = param_u64(desc, 8);
+            ureg u64 s2_base = s2_h;
+            if constexpr (IS_MXFP8 == 0) {
+                wt = wt * u32_as_f32(ldg32_persist(ptr_add(s2_h, exp_id, 4)));
+                s2_base = ptr_add(s2_h, experts, 4);
+            }
+            ureg u64 row_idx = mul_wide_u32(exp_id, hidden) + u32_to_u64(col);
+            ureg u64 wr = ptr_add(param_u64(desc, 0), row_idx, inter >> (1 - IS_MXFP8));
+            ureg u64 sr = ptr_add(s2_base, row_idx, inter >> (4 + IS_MXFP8));
+            ureg u64 ar = ptr_add(param_u64(desc, 16), mul_wide_u32(k, inter), 2);
+            ureg u32 chunks16 = inter >> 4;
+            reg f32 acc = 0.0f;
+            if constexpr (IS_MXFP8 == 0) {
+                pipeline(4) for (reg u32 b = lane; b < chunks16; b += 32) {
+                    reg u32x2 wv = ldg64_stream(ptr_add(wr, b, 8));
+                    reg u32 bi = b;
+                    reg f32x4 sf;
+                    nvfp4_sc4(ldg8_persist(ptr_add(sr, bi, 1)), sf);
+                    reg u32x4 a0 = ldg128_persist(ptr_add(ar, bi << 1, 16));
+                    reg u32x4 a1 = ldg128_persist(ptr_add(ar, (bi << 1) + 1, 16));
+                    reg f32 d0 = 0.0f;
+                    nvfp4_dot16_lowreg(wv[0], wv[1], a0, a1, d0);
+                    acc = fma(d0, sf.x, acc);
+                }
+            } else {
+                pipeline(4) for (reg u32 b = lane; b < chunks16; b += 32) {
+                    reg u32x4 wv = ldg128_stream(ptr_add(wr, b, 16));
+                    reg u32 bi = b;
+                    reg f32 sc = u32_as_f32(ldg8_persist(ptr_add(sr, bi >> 1, 1)) << 23);
+                    fp8_half(acc, sc, wv, ptr_add(ar, bi << 1, 16));
+                }
+            }
+            warp_sum_down(acc);
+            sum = fma(acc, wt, sum);
+        }
+    }
+    if (lane == 0) {
+        sts32(s_p, wid, sum);
+    }
+    barrier();
+    if (tid_x() == 0) {
+        reg f32 tot = 0.0f;
+        unroll (w = 0..8) {
+            tot = tot + lds32(s_p, w);
+        }
+        stg16(ptr_add(param_u64(desc, 40), col, 2), f32_to_bf16(tot));
+    }
+    preexit();
+}
+
+instantiate ink2_dn_tpl<0> as ink2_dn_nvfp;
+instantiate ink2_dn_tpl<1> as ink2_dn_mxfp;

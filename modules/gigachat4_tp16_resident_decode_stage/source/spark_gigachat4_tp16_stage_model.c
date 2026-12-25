@@ -47,12 +47,16 @@ static const SparkGpuStageSpec kGc4Spec708b = {
 
 static SparkStatus Gc4Open37b(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *g)
 {
-	return SparkGpuStageOpen(&kGc4Spec37b, req, model, g);
+	const SparkStatus st = SparkGpuStageOpen(&kGc4Spec37b, req, model, g);
+	if ( st == SPARK_STATUS_OK ) g->sparse_context_threshold = GC4_IDX_TOPK;
+	return st;
 }
 
 static SparkStatus Gc4Open708b(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *g)
 {
-	return SparkGpuStageOpen(&kGc4Spec708b, req, model, g);
+	const SparkStatus st = SparkGpuStageOpen(&kGc4Spec708b, req, model, g);
+	if ( st == SPARK_STATUS_OK ) g->sparse_context_threshold = GC4_IDX_TOPK;
+	return st;
 }
 
 SPARK_GPU_STAGE_DEFINE_INTERFACE(SparkGigaChat437bTp16StageModel, "GC4-37B-STATE", "gigachat4_37b", "official",

@@ -1,0 +1,2 @@
++890
+Push all 8 B=1 skinny linear kernels (dense bf16/fp8/mxfp8/mxfp4/nvfp4, multi bf16/fp8, split bf16) from 56-62 regs (67% SM120 occupancy) to <=40 regs (6 CTAs/SM = 48 warps/SM = 100% SM120 occupancy, 0 spills) via skl2/stdlib/skinny_r1.skl2 single-row streaming dequant helpers and uniform descriptor state in skl2/kernels/linear.skl2.

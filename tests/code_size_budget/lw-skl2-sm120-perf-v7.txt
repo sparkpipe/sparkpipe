@@ -1,0 +1,2 @@
++2305
+RTX 5090 SM120 wave 7 SKL2 perf kernels (Raon-1 RDA/MLA multi-target projection fusion in raon1_fast_helpers.h + REGS=40 2-warp split-K fused B=1 SiTU/SiLU GLU raon1_{situ,silu}_glu in raon1_fast.skl2; GigaChat-4 long-context Split-KV MLA decode gc4_mla_sk + gc4_mla_red in gc4_fast.skl2).

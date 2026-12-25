@@ -1,2 +1,302 @@
-instantiate rmsnorm_fixed_pdl<1, 0> as rmsnorm_2560_exact;
-instantiate rmsnorm_fixed_pdl<1, 1> as fused_rmsnorm_2560_exact;
+import "stdlib/math.skl2";
+import "stdlib/mma.skl2";
+import "norm_rope.skl2";
+
+@concept(norm_rope) @pdl template kernel[320, 40] qwen_rms_fast_tpl<HAS_RES>(
+    global u32* hidden_bf16, global u32* partial_bf16, global u32* weight_f32,
+    global u32* normed_bf16, f32 epsilon
+) {
+    shared f32 red[10];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 vo = ctaid_x() * 320 + tid;
+    reg u32x4 sv = ldg128_stream(ptr_add(hidden_bf16, vo, 16));
+    if constexpr (HAS_RES == 1) {
+        reg u32x4 pv = ldg128_stream(ptr_add(partial_bf16, vo, 16));
+        bf16x8_add(sv, pv);
+        stg128(ptr_add(hidden_bf16, vo, 16), sv);
+    }
+    reg f32 sq = 0.0f;
+    bf16x8_sumsq(sv, sq);
+    reg f32 ws = warp_sum(sq);
+    if (lane_id() == 0) {
+        sts32(red, warp_id(), ws);
+    }
+    barrier();
+    reg f32 tot = 0.0f;
+    unroll (w = 0..10) {
+        tot = tot + lds32(red, w);
+    }
+    reg f32 sc = 0.0f;
+    rsqrt_exact_div(tot, 2560.0f, epsilon, sc);
+    bf16x8_scale_weight(1, 0, 0, sv, weight_f32, tid, sc);
+    stg128(ptr_add(normed_bf16, vo, 16), sv);
+    preexit();
+}
+
+instantiate qwen_rms_fast_tpl<0> as qwen_rms_fast;
+instantiate qwen_rms_fast_tpl<1> as qwen_res_rms_fast;
+
+@concept(norm_rope) @pdl template kernel[BLK, 40] qwen_head_norm_tpl<BLK>(blob[48, 8] desc) {
+    acqbulk();
+    ureg u32 head = (BLK == 32) ? ctaid_x() : ((ctaid_x() << 3) + warp_id());
+    ureg u32 row = ctaid_y();
+    ureg u32 rows = param_u32(desc, 32);
+    ureg u32 heads = param_u32(desc, 36);
+    if (row >= rows || head >= heads) {
+        preexit();
+        return;
+    }
+    reg u32 lane = lane_id();
+    ureg u64 in_ptr = param_u64(desc, 0);
+    ureg u64 gate_ptr = param_u64(desc, 8);
+    ureg u64 w_ptr = param_u64(desc, 16);
+    ureg u64 out_ptr = param_u64(desc, 24);
+    ureg u32 g_stride = param_u32(desc, 40);
+    ureg u32 g_off = param_u32(desc, 44);
+    reg u32 base = ((row * heads + head) << 7) + (lane << 2);
+    reg u32 gbase = row * g_stride + g_off + (head << 7) + (lane << 2);
+    reg u32x2 xv = ldg64_stream(ptr_add(in_ptr, base, 2));
+    reg f32 x0 = bf16_lo(xv[0]);
+    reg f32 x1 = bf16_hi(xv[0]);
+    reg f32 x2 = bf16_lo(xv[1]);
+    reg f32 x3 = bf16_hi(xv[1]);
+    reg f32 sq = warp_sum(fma(x0, x0, fma(x1, x1, fma(x2, x2, x3 * x3))));
+    reg f32 scale = rsqrt(fma(sq, 0.0078125f, 1.0e-6f));
+    reg u32x2 wv = ldg64_persist(ptr_add(w_ptr, lane << 2, 2));
+    reg u32x2 gv = ldg64_stream(ptr_add(gate_ptr, gbase, 2));
+    reg f32 o0 = 0.0f;
+    reg f32 o1 = 0.0f;
+    reg f32 o2 = 0.0f;
+    reg f32 o3 = 0.0f;
+    head_gate_apply(0, x0, scale, bf16_lo(wv[0]), bf16_lo(gv[0]), o0);
+    head_gate_apply(0, x1, scale, bf16_hi(wv[0]), bf16_hi(gv[0]), o1);
+    head_gate_apply(0, x2, scale, bf16_lo(wv[1]), bf16_lo(gv[1]), o2);
+    head_gate_apply(0, x3, scale, bf16_hi(wv[1]), bf16_hi(gv[1]), o3);
+    stg64(ptr_add(out_ptr, base, 2), pack_u32x2(pack_bf16x2(o0, o1), pack_bf16x2(o2, o3)));
+    preexit();
+}
+
+instantiate qwen_head_norm_tpl<32> as qwen_head_norm_w1;
+instantiate qwen_head_norm_tpl<256> as qwen_head_norm_w8;
+
+@concept(norm_rope) @pdl kernel[64, 40] qwen_swiglu_fast(
+    global u32* src, global u32* dst, u32 rows, u32 dim
+) {
+    acqbulk();
+    ureg u32 row = ctaid_y();
+    reg u32 v = (ctaid_x() << 6) + tid_x();
+    if (row >= rows || v >= (dim >> 3)) {
+        preexit();
+        return;
+    }
+    ureg u64 g_ptr = ptr_add(src, row, dim << 2);
+    ureg u64 u_ptr = ptr_add(g_ptr, dim, 2);
+    ureg u64 o_ptr = ptr_add(dst, row, dim << 1);
+    reg u32x4 gv = ldg128_stream(ptr_add(g_ptr, v, 16));
+    reg u32x4 uv = ldg128_stream(ptr_add(u_ptr, v, 16));
+    unroll (k = 0..4) {
+        reg f32 s0 = 0.0f;
+        reg f32 s1 = 0.0f;
+        silu_exact_f32(bf16_lo(gv[k]), s0);
+        silu_exact_f32(bf16_hi(gv[k]), s1);
+        gv[k] = pack_bf16x2(s0 * bf16_lo(uv[k]), s1 * bf16_hi(uv[k]));
+    }
+    stg128(ptr_add(o_ptr, v, 16), gv);
+    preexit();
+}
+
+macro fp8_gu_act_load(st_off, a_sm0, a_src, a_mask) {
+    unroll (q = 0..2) {
+        ldgsts128_z(st_off + a_sm0 + (q << 12), a_src[q], (a_mask >> q) & 1);
+        a_src[q] = ptr_add(a_src[q], 128, 2);
+    }
+}
+
+macro fp8_gu_wgt_load(st_off, b_sm0, b_src, b_mask, weight) {
+    unroll (q = 0..4) {
+        reg u32 ok = (b_mask >> q) & 1;
+        ldgsts128_z(st_off + b_sm0 + (q << 12), (ok != 0) ? b_src[q] : weight, ok);
+        b_src[q] = ptr_add(b_src[q], 128, 1);
+    }
+}
+
+macro fp8_gu_scale_pair(part, i, sg, su, acc) {
+    acc[i] = pack_f32x4(
+        fma(part[i][0], sg, acc[i][0]),
+        fma(part[i][1], su, acc[i][1]),
+        fma(part[i][2], sg, acc[i][2]),
+        fma(part[i][3], su, acc[i][3]));
+}
+
+macro fp8_gu_step(desc, st_off, kt, a_foff, acc) {
+    ureg u64 scale = param_u64(desc, 8);
+    ureg u32 k_tiles = param_u32(desc, 36) >> 7;
+    ureg u32 ffn_rows = param_u32(desc, 40);
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 col0 = (ctaid_y() << 6) + (wid << 3) + (lane & 3);
+    reg u32 c0 = (col0 < ffn_rows) ? col0 : 0;
+    reg u32 c1 = (col0 + 4 < ffn_rows) ? (col0 + 4) : 0;
+    reg u32 ks = k_tiles << 2;
+    reg f32 sg0 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, c0, ks), kt, 4)));
+    reg f32 su0 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, ffn_rows + c0, ks), kt, 4)));
+    reg f32 sg1 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, c1, ks), kt, 4)));
+    reg f32 su1 = u32_as_f32(ldg32_persist(ptr_add(ptr_add(scale, ffn_rows + c1, ks), kt, 4)));
+    reg u32 dmy[1];
+    dmy[0] = 0;
+    reg f32x4 part[4];
+    unroll (z = 0..4) {
+        part[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    unroll (step = 0..4) {
+        moe_fp8_mma_step_acc(0, 2, 2, st_off, st_off + 8192, a_foff, wid << 4, step, lane, dmy, part);
+    }
+    unroll (i = 0..2) {
+        fp8_gu_scale_pair(part, i * 2, sg0, su0, acc);
+        fp8_gu_scale_pair(part, i * 2 + 1, sg1, su1, acc);
+    }
+}
+
+macro fp8_gu_act_init(desc, a_sm0, a_src, a_mask) {
+    ureg u64 act = param_u64(desc, 16);
+    ureg u32 rows = param_u32(desc, 32);
+    ureg u32 k_dim = param_u32(desc, 36);
+    reg u32 tid = tid_x();
+    reg u32 ar0 = tid >> 4;
+    reg u32 ac0 = tid & 15;
+    reg u32 asw = (ac0 & 7) ^ (((ar0 & 1) << 2) | ((ar0 >> 1) & 3));
+    a_sm0 = (ar0 << 8) + ((ac0 >> 3) << 7) + (asw << 4);
+    a_mask = 0;
+    reg u32 row_base = ctaid_x() << 5;
+    unroll (q = 0..2) {
+        reg u32 r = row_base + ar0 + (q << 4);
+        reg u32 ok = (r < rows) ? 1 : 0;
+        a_src[q] = ptr_add(ptr_add(act, (ok != 0) ? r : 0, k_dim << 1), ac0 << 3, 2);
+        a_mask = a_mask | (ok << q);
+    }
+}
+
+macro fp8_gu_wgt_init(desc, b_sm0, b_src, b_mask) {
+    ureg u64 weight = param_u64(desc, 0);
+    ureg u32 k_dim = param_u32(desc, 36);
+    ureg u32 ffn_rows = param_u32(desc, 40);
+    reg u32 tid = tid_x();
+    reg u32 br0 = tid >> 3;
+    reg u32 bc0 = tid & 7;
+    reg u32 bsw = bc0 ^ (((br0 & 1) << 2) | ((br0 >> 1) & 3));
+    b_sm0 = 8192 + (br0 << 7) + (bsw << 4);
+    b_mask = 0;
+    reg u32 nbase = ctaid_y() << 6;
+    unroll (q = 0..4) {
+        reg u32 br = br0 + (q << 5);
+        reg u32 col_q = nbase + (br >> 1);
+        reg u32 ok_q = (col_q < ffn_rows) ? 1 : 0;
+        reg u32 wrow_q = ((br & 1) != 0) ? (ffn_rows + col_q) : col_q;
+        b_src[q] = ptr_add(ptr_add(weight, (ok_q != 0) ? wrow_q : 0, k_dim), bc0 << 4, 1);
+        b_mask = b_mask | (ok_q << q);
+    }
+}
+
+macro fp8_gu_store(desc, rr, col, pk0, pk1) {
+    ureg u32 rows_ = param_u32(desc, 32);
+    ureg u32 ffn_ = param_u32(desc, 40);
+    ureg u64 out_ = param_u64(desc, 24);
+    if ((lane_id() & 1) == 0 && col + 1 < ffn_) {
+        if (rr < rows_) {
+            stg32(ptr_add(ptr_add(out_, rr, ffn_ << 1), col, 2), pk0);
+        }
+        if (rr + 8 < rows_) {
+            stg32(ptr_add(ptr_add(out_, rr + 8, ffn_ << 1), col, 2), pk1);
+        }
+    }
+}
+
+macro fp8_gu_out(IS_G4, desc, row_base, nbase, acc) {
+    reg u32 lane = lane_id();
+    reg u32 cbase = nbase + (warp_id() << 3) + (lane & 3);
+    reg u32 r0 = row_base + (lane >> 2);
+    unroll (j = 0..2) {
+        reg u32 col = cbase + (j << 2);
+        unroll (i = 0..2) {
+            reg u32 b0 = 0;
+            reg u32 b1 = 0;
+            if constexpr (IS_G4 == 1) {
+                reg f32 y0 = 0.0f;
+                reg f32 y1 = 0.0f;
+                g4_dense_act_f32(param_u32(desc, 44), acc[i * 2 + j][0], acc[i * 2 + j][1],
+                    u32_as_f32(param_u32(desc, 48)), y0);
+                g4_dense_act_f32(param_u32(desc, 44), acc[i * 2 + j][2], acc[i * 2 + j][3],
+                    u32_as_f32(param_u32(desc, 48)), y1);
+                b0 = f32_to_bf16(y0);
+                b1 = f32_to_bf16(y1);
+            } else {
+                reg f32 s0 = 0.0f;
+                reg f32 s1 = 0.0f;
+                silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][0])), s0);
+                silu_exact_f32(bf16_lo(f32_to_bf16(acc[i * 2 + j][2])), s1);
+                b0 = f32_to_bf16(s0 * bf16_lo(f32_to_bf16(acc[i * 2 + j][1])));
+                b1 = f32_to_bf16(s1 * bf16_lo(f32_to_bf16(acc[i * 2 + j][3])));
+            }
+            reg u32 pk0 = b0 | (shfl_xor(b0, 1) << 16);
+            reg u32 pk1 = b1 | (shfl_xor(b1, 1) << 16);
+            fp8_gu_store(desc, r0 + (i << 4), col, pk0, pk1);
+        }
+    }
+}
+
+@concept(linear) @pdl template kernel[256, 128] fp8_gu_mma_tpl<IS_G4>(blob[56, 8] desc) {
+    acqbulk();
+    reg u32 row_base = ctaid_x() << 5;
+    reg u32 nbase = ctaid_y() << 6;
+    if (row_base >= param_u32(desc, 32) || nbase >= param_u32(desc, 40)) {
+        preexit();
+        return;
+    }
+    ureg u64 weight = param_u64(desc, 0);
+    reg u32 a_sm0 = 0;
+    reg u32 b_sm0 = 0;
+    reg u64 a_src[2];
+    reg u64 b_src[4];
+    reg u32 a_mask = 0;
+    reg u32 b_mask = 0;
+    fp8_gu_act_init(desc, a_sm0, a_src, a_mask);
+    fp8_gu_wgt_init(desc, b_sm0, b_src, b_mask);
+    reg u32 a_foff = 0;
+    moe_fp8_init_a_foff(0, lane_id(), a_foff);
+    reg f32x4 acc[4];
+    unroll (z = 0..4) {
+        acc[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    ureg u32 k_tiles = param_u32(desc, 36) >> 7;
+    if (k_tiles > 0) {
+        fp8_gu_act_load(0, a_sm0, a_src, a_mask);
+        fp8_gu_wgt_load(0, b_sm0, b_src, b_mask, weight);
+    }
+    ldgdepbar();
+    ureg u32 sp_off = 24576;
+    ureg u32 sc_off = 0;
+    for (ureg u32 kt = 0; kt < k_tiles; kt += 1) {
+        if (kt + 1 < k_tiles) {
+            fp8_gu_act_load(sp_off, a_sm0, a_src, a_mask);
+            fp8_gu_wgt_load(sp_off, b_sm0, b_src, b_mask, weight);
+            sp_off = 24576 - sp_off;
+            ldgdepbar();
+            depbar_le(1);
+        } else {
+            depbar_le(0);
+        }
+        barrier();
+        fp8_gu_step(desc, sc_off, kt, a_foff, acc);
+        sc_off = 24576 - sc_off;
+        if (kt + 1 < k_tiles) {
+            barrier();
+        }
+    }
+    depbar_le(0);
+    fp8_gu_out(IS_G4, desc, row_base, nbase, acc);
+    preexit();
+}
+
+instantiate fp8_gu_mma_tpl<0> as qwen_fp8_gu_mma;
+instantiate fp8_gu_mma_tpl<1> as g4_fp8_gu_mma;
