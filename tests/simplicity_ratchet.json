@@ -1404,15 +1404,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/json.c": {
-      "max_nesting": 5,
-      "max_cognitive": 33,
-      "max_params": 5,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/model_batch_engine.c": {
       "max_nesting": 4,
       "max_cognitive": 86,
@@ -1550,9 +1541,9 @@
     },
     "runtime/spark_weightd_map.c": {
       "max_nesting": 2,
-      "max_cognitive": 22,
+      "max_cognitive": 15,
       "max_params": 6,
-      "max_bool_ops": 4,
+      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

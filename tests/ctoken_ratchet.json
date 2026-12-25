@@ -1719,15 +1719,6 @@
       "max_line_chars": 296,
       "packed_lines": 13
     },
-    "runtime/json.c": {
-      "tokens": 5961,
-      "lines": 772,
-      "max_func_tokens": 519,
-      "max_func_lines": 68,
-      "long_lines": 29,
-      "max_line_chars": 198,
-      "packed_lines": 22
-    },
     "runtime/model_batch_engine.c": {
       "tokens": 46279,
       "lines": 3967,

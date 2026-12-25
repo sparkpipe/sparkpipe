@@ -254,7 +254,7 @@
     },
     "runtime/json.c": {
       "bare_int_types": 0,
-      "hot_heap_allocs": 22
+      "hot_heap_allocs": 18
     },
     "runtime/kv_device_copy.c": {
       "bare_int_types": 0,
