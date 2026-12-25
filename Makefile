@@ -411,12 +411,9 @@ SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
-<<<<<<< /tmp/neon-wt-dev-a-2967/Makefile
 	tests/test_dsv41_mediator_mcp.py \
 	tests/test_dynamic_mcp_fleet_router.py \
-=======
 	tests/test_dsv41_tp4_rollout.py \
->>>>>>> /tmp/_th42_2967_Makefile
 	tests/test_http_server_backlog.py \
 	tests/test_metal_all56_stages.py \
 	tests/test_metal_to_rais_jsonl.py \
