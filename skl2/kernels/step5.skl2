@@ -605,7 +605,7 @@ macro s5_radix_scatter(srow, dst, hist_regs, thresh, pos_thresh, topk, s_wc, wid
     }
     preexit();
 }
-@pdl @concept(route_topk) kernel[32, 64] step5_moe_route_f32(
+@pdl @concept(route_topk) kernel[32, 40] step5_moe_route_f32(
     global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale, u32 first_expert, u32 local_experts) {
     warp_sigmoid_topk_kernel_body(0, 12, 1, logits_f32, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, first_expert, local_experts);

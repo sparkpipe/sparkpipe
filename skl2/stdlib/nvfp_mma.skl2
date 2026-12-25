@@ -62,6 +62,17 @@ macro fp8_dot2(INIT, w0, sel, a_ptr, p) {
         fma(d.z, bf16_lo(a_[1]), fma(d.y, bf16_hi(a_[0]), fma(d.x, bf16_lo(a_[0]), acc))));
 }
 
+@export macro gqa_bf16_load_sm(src, s_q, qbase, lane) {
+    reg u32x4 q0_ = ldg128_persist(ptr_add(src, lane, 16));
+    unroll (k_ = 0..4) {
+        sts32(s_q, qbase + (k_ << 5) + lane, q0_[k_]);
+    }
+    q0_ = ldg128_persist(ptr_add(src, 32 + lane, 16));
+    unroll (k_ = 0..4) {
+        sts32(s_q, qbase + 128 + (k_ << 5) + lane, q0_[k_]);
+    }
+}
+
 @export macro gqa_bf16_load_pk(HD, src, lane, dst) {
     if constexpr (HD == 128) {
         reg u32x2 v_ = ldg64_persist(ptr_add(src, lane, 8));
@@ -113,6 +124,22 @@ macro fp8_dot2(INIT, w0, sel, a_ptr, p) {
     }
 }
 
+macro gqa_v_half(OFF, vp, off_l, rw, acc) {
+    reg u32x4 v_ = ldg128_stream(ptr_add(vp, off_l, 16));
+    unroll (k_ = 0..4) {
+        acc[OFF + (k_ << 1)] = fma(acc[OFF + (k_ << 1)], rw[0], rw[1] * bf16_lo(v_[k_]));
+        acc[OFF + (k_ << 1) + 1] = fma(acc[OFF + (k_ << 1) + 1], rw[0], rw[1] * bf16_hi(v_[k_]));
+    }
+}
+
+macro gqa_qk_sm(s_q, qbase, kv, sc) {
+    unroll (k_ = 0..4) {
+        reg u32 qw_ = lds32(s_q, qbase + (k_ << 5) + lane_id());
+        sc = fma(bf16_lo(qw_), bf16_lo(kv[k_]), sc);
+        sc = fma(bf16_hi(qw_), bf16_hi(kv[k_]), sc);
+    }
+}
+
 @export macro gqa_bf16_zero_acc(HD, acc) {
     unroll (i_ = 0..(HD / 32)) {
         acc[i_] = 0.0f;
@@ -129,24 +156,25 @@ macro gqa_bf16_online(HD, sc, qk_scale, acc, rw) {
     reg f32 add_ = exp2_ftz((s_ - top_) * 1.4426950408889634f);
     acc[HD / 32 + 1] = fma(acc[HD / 32 + 1], keep_, add_);
     acc[HD / 32] = top_;
-    rw[0] = keep_;
-    rw[1] = bf16_lo(f32_to_bf16(add_));
+    rw[0] = shfl_idx(keep_, 0);
+    rw[1] = shfl_idx(bf16_lo(f32_to_bf16(add_)), 0);
 }
 
-macro gqa_bf16_finish_512(qv, k0, k1, vpi_sc, acc) {
+macro gqa_bf16_finish_512(s_q, k0, k1, vpi_sc, acc) {
+    ureg u32 qb_ = warp_id() << 8;
     reg f32 sc_ = 0.0f;
-    reg f32 rw_[2];
-    gqa_bf16_qk_dot(512, qv, k0, k1, sc_);
+    gqa_qk_sm(s_q, qb_, k0, sc_);
+    gqa_qk_sm(s_q, qb_ + 128, k1, sc_);
+    ureg f32 rw_[2];
     gqa_bf16_online(512, sc_, u32_as_f32(vpi_sc[2]), acc, rw_);
-    reg u64 vpi_ = u64_pack(vpi_sc[0], vpi_sc[1]);
-    reg u32x4 v0_ = ldg128_stream(ptr_add(vpi_, lane_id(), 16));
-    reg u32x4 v1_ = ldg128_stream(ptr_add(vpi_, 32 + lane_id(), 16));
-    gqa_bf16_v_acc(512, v0_, v1_, rw_, acc);
+    ureg u64 vp_ = u64_pack(vpi_sc[0], vpi_sc[1]);
+    gqa_v_half(0, vp_, lane_id(), rw_, acc);
+    gqa_v_half(8, vp_, 32 + lane_id(), rw_, acc);
 }
 
 @export macro gqa_bf16_step_slot(HD, qv, kp_vp, qk_scale, acc) {
     reg f32 sc_ = 0.0f;
-    reg f32 rw_[2];
+    ureg f32 rw_[2];
     if constexpr (HD == 128) {
         reg u32x2 k0_ = ldg64_stream(ptr_add(kp_vp[0], lane_id(), 8));
         reg u32x2 v0_ = ldg64_stream(ptr_add(kp_vp[1], lane_id(), 8));
@@ -162,7 +190,7 @@ macro gqa_bf16_finish_512(qv, k0, k1, vpi_sc, acc) {
     } else {
         reg u32x4 k0_ = ldg128_stream(ptr_add(kp_vp[0], lane_id(), 16));
         reg u32x4 k1_ = ldg128_stream(ptr_add(kp_vp[0], 32 + lane_id(), 16));
-        reg u32 vps_[3];
+        ureg u32 vps_[3];
         vps_[0] = u64_lo(kp_vp[1]);
         vps_[1] = u64_hi(kp_vp[1]);
         vps_[2] = f32_as_u32(qk_scale);
@@ -171,35 +199,38 @@ macro gqa_bf16_finish_512(qv, k0, k1, vpi_sc, acc) {
 }
 
 @export macro gqa_bf16_page_pipe(HD, qv, kp_vp, meta, acc) {
-    reg f32 qk_s_ = u32_as_f32(meta[2]);
+    ureg f32 qk_s_ = u32_as_f32(meta[2]);
+    ureg u32 s16_ = meta[0] >> 4;
+    ureg u32 vo_ = 0;
     pipeline(2) for (reg u32 off_ = 0; off_ < meta[1]; off_ += 1) {
         if constexpr (HD == 128) {
             reg u32x2 k0_ = ldg64_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), lane_id(), 8));
             reg u32x2 v0_ = ldg64_stream(ptr_add(ptr_add(kp_vp[1], off_, meta[0]), lane_id(), 8));
             reg f32 sc_ = 0.0f;
-            reg f32 rw_[2];
+            ureg f32 rw_[2];
             gqa_bf16_qk_dot(128, qv, k0_, k0_, sc_);
             gqa_bf16_online(128, sc_, qk_s_, acc, rw_);
             gqa_bf16_v_acc(128, v0_, v0_, rw_, acc);
         } else if constexpr (HD == 256) {
             reg u32x4 k0_ = ldg128_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), lane_id(), 16));
-            reg u32 oi_ = off_;
             reg f32 sc_ = 0.0f;
-            reg f32 rw_[2];
+            ureg f32 rw_[2];
             gqa_bf16_qk_dot(256, qv, k0_, k0_, sc_);
             gqa_bf16_online(256, sc_, qk_s_, acc, rw_);
-            reg u32x4 v0_ = ldg128_stream(ptr_add(ptr_add(kp_vp[1], oi_, meta[0]), lane_id(), 16));
+            ureg u64 vpi_ = ptr_add(kp_vp[1], vo_, meta[0]);
+            reg u32x4 v0_ = ldg128_stream(ptr_add(vpi_, lane_id(), 16));
             gqa_bf16_v_acc(256, v0_, v0_, rw_, acc);
+            vo_ = vo_ + 1;
         } else {
-            reg u32x4 k0_ = ldg128_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), lane_id(), 16));
-            reg u32x4 k1_ = ldg128_stream(ptr_add(ptr_add(kp_vp[0], off_, meta[0]), 32 + lane_id(), 16));
-            reg u32 oi_ = off_;
-            reg u64 vpi_ = ptr_add(kp_vp[1], oi_, meta[0]);
-            reg u32 vps_[3];
+            reg u32x4 k0_ = ldg128_stream(ptr_add(kp_vp[0], off_ * s16_ + lane_id(), 16));
+            reg u32x4 k1_ = ldg128_stream(ptr_add(kp_vp[0], off_ * s16_ + 32 + lane_id(), 16));
+            ureg u64 vpi_ = ptr_add(kp_vp[1], vo_, meta[0]);
+            ureg u32 vps_[3];
             vps_[0] = u64_lo(vpi_);
             vps_[1] = u64_hi(vpi_);
             vps_[2] = meta[2];
             gqa_bf16_finish_512(qv, k0_, k1_, vps_, acc);
+            vo_ = vo_ + 1;
         }
     }
 }

@@ -668,7 +668,7 @@ instantiate ink2_fa_prefill_tc_tpl<1> as ink2_kv1_fa_prefill_tc;
     u32 rows, u32 experts, u32 top_k, f32 route_scale) {
     warp_sigmoid_topk_kernel_body(1, 4, 0, logits_bf16, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, 0, experts);
 }
-@pdl @concept(moe) kernel[32, 64] ink2_moe_route_e384_ep_f32(
+@pdl @concept(moe) kernel[32, 40] ink2_moe_route_e384_ep_f32(
     global u16* logits_bf16, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale, u32 first_expert, u32 local_experts) {
     warp_sigmoid_topk_kernel_body(1, 12, 1, logits_bf16, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, first_expert, local_experts);
