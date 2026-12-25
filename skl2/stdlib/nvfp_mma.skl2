@@ -471,3 +471,43 @@ macro mla_vupd(k, off, keep, add, acc) {
         mla_accum(k0_, k1_, kr_, sh_q, acc);
     }
 }
+
+@export macro bf4_dot_acc(acc, wv, va) {
+    acc = fma(bf16_lo(wv[0]), bf16_lo(va[0]), acc);
+    acc = fma(bf16_hi(wv[0]), bf16_hi(va[0]), acc);
+    acc = fma(bf16_lo(wv[1]), bf16_lo(va[1]), acc);
+    acc = fma(bf16_hi(wv[1]), bf16_hi(va[1]), acc);
+}
+
+@export macro bf4_fma_s(t, vv, ws) {
+    reg u32x2 v_ = vv;
+    reg f32 w_ = ws;
+    t[0] = fma(bf16_lo(v_[0]), w_, t[0]);
+    t[1] = fma(bf16_hi(v_[0]), w_, t[1]);
+    t[2] = fma(bf16_lo(v_[1]), w_, t[2]);
+    t[3] = fma(bf16_hi(v_[1]), w_, t[3]);
+}
+
+@export macro bf4_pack_out(t, h, out_v) {
+    out_v[h * 2] = pack_bf16x2(t[0], t[1]);
+    out_v[h * 2 + 1] = pack_bf16x2(t[2], t[3]);
+}
+
+@export macro bf4_zero(t) {
+    unroll (k_ = 0..4) {
+        t[k_] = 0.0f;
+    }
+}
+
+@export macro fp8_dot_regs(acc, sc, wv, ap, c) {
+    reg f32 p_ = 0.0f;
+    unroll (h_ = 0..4) {
+        reg u32x2 av_ = ldg64_persist(ptr_add(ap, (c << 2) + h_, 8));
+        reg f32x4 d_ = cvt_e4m3x4_f32x4(wv[h_]);
+        p_ = fma(d_[0], bf16_lo(av_[0]), p_);
+        p_ = fma(d_[1], bf16_hi(av_[0]), p_);
+        p_ = fma(d_[2], bf16_lo(av_[1]), p_);
+        p_ = fma(d_[3], bf16_hi(av_[1]), p_);
+    }
+    acc = fma(sc, p_, acc);
+}
