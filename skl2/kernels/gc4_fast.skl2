@@ -4,12 +4,13 @@ const GC4F_BLK256 = 256;
 const GC4F_BLK128 = 128;
 const GC4_MLA_PART_STRIDE = 516;
 
-macro gc4_mla_qload(query_bf16, head, tid, sh_q) {
-    reg u64 qb_ = ptr_add(query_bf16, head * 288, 4);
-    for (reg u32 i_ = tid; i_ < 288; i_ += GC4F_BLK256) {
-        reg u32 pk_ = ldg32_persist(ptr_add(qb_, i_, 4));
-        sts32(sh_q, i_ << 1, bf16_lo(pk_));
-        sts32(sh_q, (i_ << 1) + 1, bf16_hi(pk_));
+macro gc4_mla_qload(query_bf16, head, qk_sc, tid, sh_q) {
+    ureg u64 qb_ = ptr_add(query_bf16, head * 144, 8);
+    if (tid < 144) {
+        reg u32x2 pk_ = ldg64_persist(ptr_add(qb_, tid, 8));
+        sts128(sh_q, tid << 2, pack_f32x4(
+            bf16_lo(pk_[0]) * qk_sc, bf16_hi(pk_[0]) * qk_sc,
+            bf16_lo(pk_[1]) * qk_sc, bf16_hi(pk_[1]) * qk_sc));
     }
     barrier();
 }
@@ -35,7 +36,7 @@ macro gc4_mla_accum(k0, k1, kr, sh_q, acc) {
             d1_ = fma(q1_[(j_ << 1) + 1], bf16_hi(k1[u_ * 2 + j_]), d1_);
         }
     }
-    reg f32 sc_ = warp_sum(d0_ + d1_) * acc[18];
+    reg f32 sc_ = warp_sum(d0_ + d1_);
     reg f32 top_ = maxf(acc[16], sc_);
     reg f32 keep_ = (f32_as_u32(acc[16]) != 0xFF800000)
         ? exp2_ftz((acc[16] - top_) * 1.4426950408889634f) : 0.0f;
@@ -218,14 +219,13 @@ macro gc4_mla_sel(kv_view, sel_pos, umeta, sh_q, acc) {
             return;
         }
     }
-    gc4_mla_qload(query_bf16, head, tid, sh_q);
-    reg f32 acc[19];
+    gc4_mla_qload(query_bf16, head, qk_scale, tid, sh_q);
+    reg f32 acc[18];
     unroll (i = 0..16) {
         acc[i] = 0.0f;
     }
     acc[16] = u32_as_f32(0xFF800000);
     acc[17] = 0.0f;
-    acc[18] = qk_scale;
     if (seq < seq_cnt) {
         if (use_sel == 0) {
             gc4_mla_dense(kv_view, umeta, sh_q, acc);
@@ -268,10 +268,10 @@ instantiate gc4_mla_tpl<1> as gc4_mla_sk;
     }
     for (reg u32 s = 0; s < splits; s += 1) {
         reg u64 sp = ptr_add(pb, mul_wide_u32(s, GC4_MLA_PART_STRIDE), 4);
-        reg f32 l = u32_as_f32(ldg32_stream(ptr_add(sp, 513, 4)));
+        reg u32x2 ml = ldg64_stream(ptr_add(sp, 512, 4));
+        reg f32 l = u32_as_f32(ml[1]);
         if (l > 0.0f) {
-            reg f32 m = u32_as_f32(ldg32_stream(ptr_add(sp, 512, 4)));
-            reg f32 sc = exp2_ftz((m - gm) * 1.4426950408889634f);
+            reg f32 sc = exp2_ftz((u32_as_f32(ml[0]) - gm) * 1.4426950408889634f);
             gl = fma(l, sc, gl);
             reg u32x4 v = ldg128_stream(ptr_add(sp, tid << 2, 4));
             unroll (i = 0..4) {
