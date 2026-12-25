@@ -797,22 +797,39 @@ macro ink2_mma_epilogue(IS_MXFP8, FUSED, MAX_M_TILES, w1_scale_blob, w3_scale_bl
     unroll (m = 0..MAX_M_TILES) {
         if constexpr (IS_MXFP8 == 0) { acc0[m] = pack_f32x4(acc0[m][0] * g0, acc0[m][1] * g0, acc0[m][2] * g0, acc0[m][3] * g0); acc1[m] = pack_f32x4(acc1[m][0] * g1, acc1[m][1] * g1, acc1[m][2] * g1, acc1[m][3] * g1); }
         reg u32 r0 = first + (m << 4) + gid;
-        if constexpr (FUSED == 1) { ink2_mma_store_pair(1, output, r0, row_end, col, output_dim, acc0[m][0], acc0[m][1], acc1[m][0], acc1[m][1], gate_cap, up_cap); ink2_mma_store_pair(1, output, r0 + 8, row_end, col, output_dim, acc0[m][2], acc0[m][3], acc1[m][2], acc1[m][3], gate_cap, up_cap); }
-        else { ink2_mma_store_pair(0, output, r0, row_end, col, output_dim, acc0[m][0], acc0[m][1], 0.0f, 0.0f, gate_cap, up_cap); ink2_mma_store_pair(0, output, r0 + 8, row_end, col, output_dim, acc0[m][2], acc0[m][3], 0.0f, 0.0f, gate_cap, up_cap); ink2_mma_store_pair(0, output, r0, row_end, col + 8, output_dim, acc1[m][0], acc1[m][1], 0.0f, 0.0f, gate_cap, up_cap); ink2_mma_store_pair(0, output, r0 + 8, row_end, col + 8, output_dim, acc1[m][2], acc1[m][3], 0.0f, 0.0f, gate_cap, up_cap); }
+        unroll (ri = 0..2) {
+            reg u32 rr = r0 + (ri << 3);
+            if constexpr (FUSED == 1) {
+                ink2_mma_store_pair(1, output, rr, row_end, col, output_dim, acc0[m][ri * 2], acc0[m][ri * 2 + 1], acc1[m][ri * 2], acc1[m][ri * 2 + 1], gate_cap, up_cap);
+            } else {
+                ink2_mma_store_pair(0, output, rr, row_end, col, output_dim, acc0[m][ri * 2], acc0[m][ri * 2 + 1], 0.0f, 0.0f, gate_cap, up_cap);
+                ink2_mma_store_pair(0, output, rr, row_end, col + 8, output_dim, acc1[m][ri * 2], acc1[m][ri * 2 + 1], 0.0f, 0.0f, gate_cap, up_cap);
+            }
+        }
     } }
 @pdl @concept(moe) template kernel[256, REGS] ink2_moe_mma_tpl<IS_MXFP8, FUSED, MAX_M_TILES, K_HALF, STAGES, REGS>(
     global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob, global u32* act, global u32* output,
     global u32* group_row_offset, global u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 gate_cap, f32 up_cap) {
     shared u32 smem[STAGES * (MAX_M_TILES * (1024 >> K_HALF) + ((2048 >> K_HALF) << IS_MXFP8))];
-    acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 grp = 0; reg u32 row_begin = 0; reg u32 row_end = 0; reg u32 col_out = 0;
+    acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    ureg u32 grp = 0;
+    ureg u32 row_begin = 0;
+    ureg u32 row_end = 0;
+    reg u32 col_out = 0;
     reg u32 a_sm0 = 0; reg u32 b_sm0 = 0; reg u64 b_src[(2 >> K_HALF) << IS_MXFP8]; reg u32 b_mask = 0; reg u64 s0_row = w1_scale_blob; reg u64 s1_row = w3_scale_blob; reg u32 a_off0 = 0; reg u32 b_off0 = 0; reg u32 b_off1 = 0;
     nvfp4_moe_setup(IS_MXFP8, FUSED, K_HALF, MAX_M_TILES * (4096 >> K_HALF), w1, w3, w1_scale_blob, w3_scale_blob, group_row_offset, groups, input_dim, output_dim, tid, wid, lane, grp, row_begin, row_end, col_out, a_sm0, b_sm0, b_src, b_mask, s0_row, s1_row, a_off0, b_off0, b_off1);
-    reg u32 k_tiles = input_dim >> (7 - K_HALF); reg u32 sbase = smem_base(smem);
-    for (reg u32 first = row_begin; first < row_end; first += (MAX_M_TILES << 4)) {
+    ureg u32 id_u = input_dim;
+    ureg u32 od_u = output_dim;
+    ureg u32 k_tiles = id_u >> (7 - K_HALF);
+    ureg u32 sbase = smem_base(smem);
+    ureg u64 act_u = act;
+    ureg u64 rst_u = route_src;
+    ureg u64 out_u = output;
+    for (ureg u32 first = row_begin; first < row_end; first += (MAX_M_TILES << 4)) {
         reg u64 a_ptrs[MAX_M_TILES >> K_HALF]; reg u32 a_valid = 0; reg f32x4 acc0[MAX_M_TILES]; reg f32x4 acc1[MAX_M_TILES];
-        nvfp4_moe_init_a_ptrs(FUSED, MAX_M_TILES >> K_HALF, 4 + K_HALF, first, row_end, tid >> (4 - K_HALF), tid & ((16 >> K_HALF) - 1), act, route_src, input_dim, a_ptrs, a_valid);
+        nvfp4_moe_init_a_ptrs(FUSED, MAX_M_TILES >> K_HALF, 4 + K_HALF, first, row_end, tid >> (4 - K_HALF), tid & ((16 >> K_HALF) - 1), act_u, rst_u, id_u, a_ptrs, a_valid);
         nvfp4_moe_kloop(IS_MXFP8, K_HALF, MAX_M_TILES, STAGES, MAX_M_TILES * (4096 >> K_HALF) + ((8192 >> K_HALF) << IS_MXFP8), sbase, k_tiles, a_sm0, a_ptrs, a_valid, b_sm0, b_src, b_mask, s0_row, s1_row, a_off0, b_off0, b_off1, lane, acc0, acc1);
-        ink2_mma_epilogue(IS_MXFP8, FUSED, MAX_M_TILES, w1_scale_blob, w3_scale_blob, grp, output, first, row_end, col_out, output_dim, lane, acc0, acc1, gate_cap, up_cap);
+        ink2_mma_epilogue(IS_MXFP8, FUSED, MAX_M_TILES, w1_scale_blob, w3_scale_blob, grp, out_u, first, row_end, col_out, od_u, lane, acc0, acc1, gate_cap, up_cap);
         if (first + (MAX_M_TILES << 4) < row_end) { barrier(); }
     } preexit(); }
 instantiate ink2_moe_mma_tpl<0, 1, 1, 0, 3, 128> as ink2_moe_nvfp4_mma_w1w3_m16;
@@ -825,7 +842,7 @@ instantiate ink2_moe_mma_tpl<1, 1, 1, 0, 2, 128> as ink2_moe_mxfp8_mma_w1w3_m16;
 instantiate ink2_moe_mma_tpl<1, 0, 1, 0, 2, 128> as ink2_moe_mxfp8_mma_w2_m16;
 instantiate ink2_moe_mma_tpl<1, 1, 2, 0, 2, 128> as ink2_moe_mxfp8_mma_w1w3_m32;
 instantiate ink2_moe_mma_tpl<1, 0, 2, 0, 2, 128> as ink2_moe_mxfp8_mma_w2_m32;
-instantiate ink2_moe_mma_tpl<1, 1, 4, 1, 2, 128> as ink2_moe_mxfp8_mma_w1w3_m64;
+instantiate ink2_moe_mma_tpl<1, 1, 4, 1, 2, 80> as ink2_moe_mxfp8_mma_w1w3_m64;
 instantiate ink2_moe_mma_tpl<1, 0, 4, 1, 3, 128> as ink2_moe_mxfp8_mma_w2_m64;
 @pdl @concept(memory) template kernel[256, 32] ink2_tap_copy_tpl<IN_F32>(global u32* src, global u16* dst, u32 rows, u32 dim, u64 dst_stride) {
     acqbulk(); reg u32 row = ctaid_y(); reg u32 col = ctaid_x() * 256 + tid_x();
