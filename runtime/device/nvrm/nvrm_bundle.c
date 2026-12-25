@@ -527,71 +527,67 @@ static SparkStatus NvrmBundleEnsureEntryLocked(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkNvrmBundleRegisterPrefix(
-	const char *prefix,
-	const char *arch,
-	const char *const *names,
-	uint32_t kernel_count,
-	SparkNvrmBundleSlot **out_slot)
-{
+typedef struct BundlePrep {
 	char path[4096];
-	char arch_copy[SPARK_SKL2_BUNDLE_ARCH_LEN];
-	char **req_copy = NULL;
-	uint32_t req_count = 0u;
-	int32_t try_load = 0;
+	char arch[SPARK_SKL2_BUNDLE_ARCH_LEN];
+	char **req;
+	uint32_t req_count;
+	int32_t try_load;
+} BundlePrep;
+
+static SparkStatus bundle_prep_load(const BundleRegistryEntry *entry, BundlePrep *prep)
+{
+	const char *dir = NvrmBundleDirLocked();
+	if (dir == NULL || NvrmBundleBuildPath(dir, entry->prefix, prep->path, sizeof(prep->path)) == 0 ||
+		access(prep->path, R_OK) != 0) {
+		return SPARK_STATUS_OK;
+	}
+	snprintf(prep->arch, sizeof(prep->arch), "%s", entry->arch);
+	SparkStatus status = bundle_alloc_names(
+		(const char *const *)entry->required_names, entry->required_count,
+		&prep->req, &prep->req_count);
+	if (status == SPARK_STATUS_OK) {
+		prep->try_load = 1;
+	}
+	return status;
+}
+
+SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch,
+	const char *const *names, uint32_t kernel_count, SparkNvrmBundleSlot **out_slot)
+{
+	BundlePrep prep = {0};
 	BundleRegistryEntry *entry = NULL;
-	SparkNvrmBundleSlot *slot = NULL;
-	SparkStatus status;
 	if (prefix == NULL || prefix[0] == '\0' || strlen(prefix) >= sizeof(entry->prefix)) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
-	arch_copy[0] = '\0';
 	pthread_mutex_lock(&nvrm_bundle_reg_lock);
-	status = NvrmBundleEnsureEntryLocked(prefix, arch, names, kernel_count, &entry);
+	SparkStatus status = NvrmBundleEnsureEntryLocked(prefix, arch, names, kernel_count, &entry);
 	if (status != SPARK_STATUS_OK) {
 		pthread_mutex_unlock(&nvrm_bundle_reg_lock);
 		return status;
 	}
-	slot = &entry->slot;
-	if (out_slot != NULL) {
-		*out_slot = slot;
-	}
-	if (SparkNvrmBundleSlotActive(slot) == NULL) {
-		const char *dir = NvrmBundleDirLocked();
-		if (dir != NULL && NvrmBundleBuildPath(dir, entry->prefix, path, sizeof(path)) != 0 &&
-			access(path, R_OK) == 0) {
-			snprintf(arch_copy, sizeof(arch_copy), "%s", entry->arch);
-			status = bundle_alloc_names(
-				(const char *const *)entry->required_names, entry->required_count,
-				&req_copy, &req_count);
-			if (status == SPARK_STATUS_OK) {
-				try_load = 1;
-			}
-		}
-	}
+	SparkNvrmBundleSlot *slot = &entry->slot;
+	if (out_slot != NULL) *out_slot = slot;
+	if (SparkNvrmBundleSlotActive(slot) == NULL) status = bundle_prep_load(entry, &prep);
 	pthread_mutex_unlock(&nvrm_bundle_reg_lock);
-	if (try_load != 0) {
+	if (prep.try_load != 0) {
 		BundleSwapSpec spec = {
-			path, arch_copy[0] != '\0' ? arch_copy : NULL,
-			(const char *const *)req_copy, req_count
+			prep.path, prep.arch[0] != '\0' ? prep.arch : NULL,
+			(const char *const *)prep.req, prep.req_count
 		};
 		status = NvrmBundleSwapChecked(slot, &spec, NULL);
-		if (status == SPARK_STATUS_OK) {
+		if (status == SPARK_STATUS_OK)
 			(void)__atomic_add_fetch(&nvrm_bundle_reg_generation, 1u, __ATOMIC_ACQ_REL);
-		}
 	}
-	bundle_free_names(req_copy, req_count);
+	bundle_free_names(prep.req, prep.req_count);
 	return status;
 }
 
 SparkNvrmBundleSlot *SparkNvrmBundleFindPrefix(const char *prefix)
 {
-	BundleRegistryEntry *entry;
-	if (prefix == NULL || prefix[0] == '\0') {
-		return NULL;
-	}
+	if (prefix == NULL || prefix[0] == '\0') return NULL;
 	pthread_mutex_lock(&nvrm_bundle_reg_lock);
-	entry = NvrmBundleFindLocked(prefix);
+	BundleRegistryEntry *entry = NvrmBundleFindLocked(prefix);
 	pthread_mutex_unlock(&nvrm_bundle_reg_lock);
 	return entry != NULL ? &entry->slot : NULL;
 }

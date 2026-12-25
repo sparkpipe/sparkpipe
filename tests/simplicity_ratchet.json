@@ -1307,7 +1307,7 @@
     },
     "runtime/device/nvrm/nvrm_bundle.c": {
       "max_nesting": 3,
-      "max_cognitive": 17,
+      "max_cognitive": 16,
       "max_params": 9,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
