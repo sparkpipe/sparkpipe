@@ -570,13 +570,16 @@ macro r1_mla_page_scan(kv_view, seq, t_beg, t_end, sh_q, wid, lane, qk_scale, rm
         if (t_beg >= bound) {
             if (tid == 0) {
                 reg u64 po = ptr_add(partials, mul_wide_u32((row * heads + h) * splits + sp, R1_MLA_PART_STRIDE), 4);
-                stg32(po, R1_NEG_INF); stg32(ptr_add(po, 1, 4), 0);
+                stg64(po, pack_u32x2(R1_NEG_INF, 0));
             }
             preexit(); return;
         }
     }
     reg u64 qr = ptr_add(q_abs, mul_wide_u32(row * heads + h, 576), 2);
-    for (reg u32 i = tid; i < 576; i += 256) { sts32(sh_q, i, bf16_to_f32(ldg16_persist(ptr_add(qr, i, 2)))); }
+    if (tid < 144) {
+        reg u32x2 qv = ldg64_persist(ptr_add(qr, tid << 2, 2));
+        sts128(sh_q, tid << 2, pack_f32x4(bf16_lo(qv[0]), bf16_hi(qv[0]), bf16_lo(qv[1]), bf16_hi(qv[1])));
+    }
     barrier();
     reg u32 has_fk = fork_pos[0] | fork_pos[1];
     reg f32 rmax = u32_as_f32(R1_NEG_INF); reg f32 rsum = 0.0f;
@@ -603,7 +606,7 @@ macro r1_mla_page_scan(kv_view, seq, t_beg, t_end, sh_q, wid, lane, qk_scale, rm
     r1_mla_warp_merge(sh_m, sh_l, sh_o, wid, lane, tid, rmax, rsum, acc, gmax, gl, s0, s1);
     if constexpr (IS_SPLIT == 1) {
         reg u64 po = ptr_add(partials, mul_wide_u32((row * heads + h) * splits + ctaid_z(), R1_MLA_PART_STRIDE), 4);
-        if (tid == 0) { stg32(po, f32_as_u32(gmax)); stg32(ptr_add(po, 1, 4), f32_as_u32(gl)); }
+        if (tid == 0) { stg64(po, pack_u32x2(f32_as_u32(gmax), f32_as_u32(gl))); }
         stg32(ptr_add(po, 2 + tid, 4), f32_as_u32(s0));
         stg32(ptr_add(po, 258 + tid, 4), f32_as_u32(s1));
     } else {
@@ -616,7 +619,7 @@ macro r1_mla_page_scan(kv_view, seq, t_beg, t_end, sh_q, wid, lane, qk_scale, rm
 }
 instantiate raon1_mla_attn_tpl<1> as raon1_mla_splitk_256;
 instantiate raon1_mla_attn_tpl<0> as raon1_mla_prefill_256;
-@pdl @concept(attention) kernel[256, 64] raon1_mla_reduce_256(
+@pdl @concept(attention) kernel[256, 40] raon1_mla_reduce_256(
     global f32* partials, global u16* out_lat, u32 rows, u32 heads, u32 splits) {
     acqbulk();
     reg u32 row = ctaid_x(); reg u32 h = ctaid_y(); reg u32 tid = tid_x();
@@ -630,9 +633,10 @@ instantiate raon1_mla_attn_tpl<0> as raon1_mla_prefill_256;
     reg f32 gl = 0.0f; reg f32 v0 = 0.0f; reg f32 v1 = 0.0f;
     for (reg u32 s = 0; s < splits; s += 1) {
         reg u64 sp = ptr_add(pb, mul_wide_u32(s, R1_MLA_PART_STRIDE), 4);
-        reg f32 l = u32_as_f32(ldg32_stream(ptr_add(sp, 1, 4)));
+        reg u32x2 ml = ldg64_stream(sp);
+        reg f32 l = u32_as_f32(ml[1]);
         if (l > 0.0f) {
-            reg f32 sc = exp2_ftz((u32_as_f32(ldg32_stream(sp)) - gmax) * R1_LOG2E);
+            reg f32 sc = exp2_ftz((u32_as_f32(ml[0]) - gmax) * R1_LOG2E);
             gl = fma(l, sc, gl);
             v0 = fma(u32_as_f32(ldg32_stream(ptr_add(sp, 2 + tid, 4))), sc, v0);
             v1 = fma(u32_as_f32(ldg32_stream(ptr_add(sp, 258 + tid, 4))), sc, v1);

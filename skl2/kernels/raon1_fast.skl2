@@ -74,16 +74,13 @@ macro raon1_up_loop(desc, exp_i, col, gu) {
     ureg u64 w3e_ = ptr_add(param_u64(desc, 16), eb_, hidden_);
     ureg u64 s1e_ = ptr_add(param_u64(desc, 8), eb_, sp_);
     ureg u64 s3e_ = ptr_add(param_u64(desc, 24), eb_, sp_);
-    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
+    pipeline(3) for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
         reg u32x4 wg_ = ldg128_stream(ptr_add(w1e_, c_, 16));
         reg u32x4 wu_ = ldg128_stream(ptr_add(w3e_, c_, 16));
         reg u32 ci_ = c_;
-        reg u32 si_ = ci_ >> 1;
         reg u64 ap_ = ptr_add(param_u64(desc, 32), ci_ << 1, 16);
-        reg f32 s0_ = u32_as_f32(ldg8_persist(ptr_add(s1e_, si_, 1)) << 23);
-        fp8_half(gu[0], s0_, wg_, ap_);
-        reg f32 s1_ = u32_as_f32(ldg8_persist(ptr_add(s3e_, si_, 1)) << 23);
-        fp8_half(gu[1], s1_, wu_, ap_);
+        fp8_half(gu[0], u32_as_f32(ldg8_persist(ptr_add(s1e_, ci_ >> 1, 1)) << 23), wg_, ap_);
+        fp8_half(gu[1], u32_as_f32(ldg8_persist(ptr_add(s3e_, ci_ >> 1, 1)) << 23), wu_, ap_);
     }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);

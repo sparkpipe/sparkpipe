@@ -343,8 +343,8 @@ instantiate g4_ared_tpl<512, 56> as g4_ared_512;
 @pdl @concept(linear) template kernel[256, 40] g4_ffn_dec_tpl<IS_NVFP, SK4>(blob[64, 8] desc) {
     shared f32 s_gu[16];
     acqbulk();
-    reg u32 wid = warp_id();
-    reg u32 col = (SK4 == 1) ? ((ctaid_x() << 1) + (wid >> 2)) : ((ctaid_x() << 3) + wid);
+    ureg u32 wid = warp_id();
+    ureg u32 col = (SK4 == 1) ? ((ctaid_x() << 1) + (wid >> 2)) : ((ctaid_x() << 3) + wid);
     ureg u32 ffn = param_u32(desc, 44);
     if constexpr (SK4 == 0) {
         if (col >= ffn) {

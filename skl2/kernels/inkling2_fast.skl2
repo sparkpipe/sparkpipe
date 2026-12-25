@@ -45,16 +45,13 @@ import "moe_nvfp_b1.skl2";
     } else {
         ureg u64 s1e = ptr_add(param_u64(desc, 8), eb, sp);
         ureg u64 s3e = ptr_add(param_u64(desc, 24), eb, sp);
-        pipeline(2) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
+        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
             reg u32x4 w1v = ldg128_stream(ptr_add(w1e, b, 16));
             reg u32x4 w3v = ldg128_stream(ptr_add(w3e, b, 16));
             reg u32 bi = b;
-            reg u32 si = bi >> 1;
             reg u64 ap = ptr_add(act_b, bi << 1, 16);
-            reg f32 s1 = u32_as_f32(ldg8_persist(ptr_add(s1e, si, 1)) << 23);
-            fp8_half(gu[0], s1, w1v, ap);
-            reg f32 s3 = u32_as_f32(ldg8_persist(ptr_add(s3e, si, 1)) << 23);
-            fp8_half(gu[1], s3, w3v, ap);
+            fp8_half(gu[0], u32_as_f32(ldg8_persist(ptr_add(s1e, bi >> 1, 1)) << 23), w1v, ap);
+            fp8_half(gu[1], u32_as_f32(ldg8_persist(ptr_add(s3e, bi >> 1, 1)) << 23), w3v, ap);
         }
     }
     warp_sum_down(gu[0]);
