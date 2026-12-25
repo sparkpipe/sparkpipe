@@ -452,7 +452,7 @@ PYTHON_TESTS := \
 	tests/test_dry_law.py \
 	tests/test_no_symlinks.py \
 	tests/test_name_lengths.py \
-	tests/test_ci_lanes.py \
+	tests/test_ci_lanes.py tests/test_zero_cuda_deployment_gate.py \
 	tests/test_no_weight_links.py \
 	tests/test_device_stage_tables.py \
 	tests/test_geometry_required_switches.py \

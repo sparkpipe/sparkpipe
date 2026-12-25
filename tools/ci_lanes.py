@@ -97,6 +97,7 @@ ENGINE_PATHS = (
 )
 
 FAST_TESTS = (
+    "tests/test_zero_cuda_deployment_gate.py",
     "tests/test_ci_lanes.py",
     "tests/test_code_size.py",
     "tests/test_ctoken_limits.py",
