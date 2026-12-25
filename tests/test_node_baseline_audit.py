@@ -498,3 +498,33 @@ class GpuAuditTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_100g_mgmt_fallback_plan_routes_rj45_less_nodes_over_qsfp():
+    from tools.hosted_image.stage_baseline import build_100g_mgmt_fallback_plan
+
+    leaf = build_100g_mgmt_fallback_plan(
+        "10.10.205.0/24", ("10.10.205.28", "10.10.205.29"), "10.10.205.31"
+    )
+    assert not leaf["is_pod_gateway"]
+    assert "metric 900" in leaf["route_commands"][0]
+    assert "metric 910" in leaf["route_commands"][1]
+    assert "UseDNS no" in leaf["sshd_nodns_dropin"]
+    assert any("resolvectl dns enp1s0f0np0" in c for c in leaf["dns_commands"])
+
+    gw = build_100g_mgmt_fallback_plan(
+        "10.10.205.0/24", ("10.10.205.28", "10.10.205.29"), "10.10.205.28"
+    )
+    assert gw["is_pod_gateway"]
+    assert any("MASQUERADE" in c for c in gw["nat_commands"])
+
+
+def test_spine_100g_vs_non_100g_omen_role_separation():
+    from tools.hosted_image.stage_baseline import (
+        COLD_STORAGE_NON_100G_HOSTS,
+        SPINE_100G_MEMCORE_CAS_HOSTS,
+    )
+
+    assert SPINE_100G_MEMCORE_CAS_HOSTS == ("quad5090-1", "quad5090-2")
+    assert "omen5090" in COLD_STORAGE_NON_100G_HOSTS
+    assert "omen5090" not in SPINE_100G_MEMCORE_CAS_HOSTS

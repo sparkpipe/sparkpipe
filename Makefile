@@ -431,6 +431,7 @@ PYTHON_TESTS := \
 	tests/test_fleet_agent_compaction.py \
 	tests/test_ling_contract_freeze.py \
 	tests/test_code_size.py \
+	tests/test_run_1h_thermal_soak.py \
 	tests/test_ctoken_limits.py \
 	tests/test_simplicity.py \
 	tests/test_name_clarity.py \

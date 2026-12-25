@@ -124,6 +124,9 @@ FAST_TESTS = (
     "tests/test_package_manifest.py",
     "tests/test_name_lengths.py",
     "tests/test_upload_ordering_sites.py",
+    "tests/test_ds4_spark_brickproof.py",
+    "tests/test_node_baseline_audit.py",
+    "tests/test_run_1h_thermal_soak.py",
 )
 
 MARKDOWN = re.compile(r"""["'/]docs["'/]|[A-Za-z0-9_./-]+\.md\b|\bREADME\b|\bTECHDEBT\b""")
