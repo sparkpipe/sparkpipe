@@ -179,6 +179,14 @@
       "pod_b_c",
       "office_fleet0_window_exhaust"
     ],
+    "primary_pod_rail_interfaces": [
+      "enp1s0f0np0",
+      "enP2p1s0f0np0"
+    ],
+    "secondary_spine_uplink_interfaces": [
+      "enp1s0f1np1",
+      "enP2p1s0f1np1"
+    ],
     "leaf_switches": {
       "cisco0": {
         "zone": "office_fleet0_window_exhaust",
