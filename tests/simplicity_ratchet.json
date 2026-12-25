@@ -47,7 +47,7 @@
     },
     "cache/prefix_cache.c": {
       "max_nesting": 2,
-      "max_cognitive": 17,
+      "max_cognitive": 14,
       "max_params": 7,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
