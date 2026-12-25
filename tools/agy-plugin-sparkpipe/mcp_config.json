@@ -1,5 +1,23 @@
 {
   "mcpServers": {
+    "git_mediator": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/bin/neon_git_mediator_mcp.py",
+        "--mcp"
+      ],
+      "tools": {
+        "git_worktree_prepare": {
+          "eager": true
+        },
+        "git_preflight_and_ship": {
+          "eager": true
+        },
+        "git_rebase_and_ci_triage": {
+          "eager": true
+        }
+      }
+    },
     "endpoints": {
       "command": "python3",
       "args": [
