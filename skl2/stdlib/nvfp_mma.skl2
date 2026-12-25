@@ -397,3 +397,15 @@ macro mla_vupd(k, off, keep, add, acc) {
     mla_vupd(k0, 0, keep_, d0_, acc);
     mla_vupd(k1, 8, keep_, d0_, acc);
 }
+
+@export macro mla_page_scan(pbase, ntok, sh_q, acc) {
+    ureg u32 vo_ = warp_id();
+    pipeline(2) for (reg u32 t_ = warp_id(); t_ < ntok; t_ += 8) {
+        reg u32x4 k0_ = ldg128_stream(ptr_add(pbase, t_ * 1152 + (lane_id() << 4), 1));
+        reg u32x4 k1_ = ldg128_stream(ptr_add(pbase, t_ * 1152 + 512 + (lane_id() << 4), 1));
+        ureg u64 kp_ = ptr_add(pbase, vo_ * 1152 + 1024, 1);
+        vo_ += 8;
+        reg u32 kr_ = ldg32_stream(ptr_add(kp_, lane_id(), 4));
+        mla_accum(k0_, k1_, kr_, sh_q, acc);
+    }
+}

@@ -15,16 +15,6 @@ macro gc4_mla_qload(query_bf16, head, qk_sc, tid, sh_q) {
     barrier();
 }
 
-macro gc4_mla_page(pbase, rng, sh_q, acc) {
-    pipeline(2) for (reg u32 t_ = rng[0] + warp_id(); t_ < rng[1]; t_ += 8) {
-        reg u32x4 k0_ = ldg128_stream(ptr_add(pbase, t_ * 1152 + (lane_id() << 4), 1));
-        reg u32x4 k1_ = ldg128_stream(ptr_add(pbase, t_ * 1152 + 512 + (lane_id() << 4), 1));
-        reg u32 ti_ = t_;
-        reg u32 kr_ = ldg32_stream(ptr_add(pbase, ti_ * 1152 + 1024 + (lane_id() << 2), 1));
-        mla_accum(k0_, k1_, kr_, sh_q, acc);
-    }
-}
-
 macro gc4_mla_wadd(s_o, w, lane, sc, acc) {
     unroll (h_ = 0..2) {
         unroll (u_ = 0..2) {
@@ -114,10 +104,10 @@ macro gc4_mla_dense(kv_view, umeta, sh_q, acc) {
         ureg u32 phys_ = shfl_idx(ldg32_persist(ptr_add(pt_row_, pg_, 4)), 0);
         if (phys_ < param_u32(kv_view, 24)) {
             ureg u32 t0_ = pg_ << 6;
-            ureg u32 rng_[2];
-            rng_[0] = (umeta[2] > t0_) ? (umeta[2] - t0_) : 0;
-            rng_[1] = (umeta[3] < t0_ + 64) ? (umeta[3] - t0_) : 64;
-            gc4_mla_page(ptr_add(param_u64(kv_view, 0), phys_ << 6, 1152), rng_, sh_q, acc);
+            ureg u32 r0_ = (umeta[2] > t0_) ? (umeta[2] - t0_) : 0;
+            ureg u32 r1_ = (umeta[3] < t0_ + 64) ? (umeta[3] - t0_) : 64;
+            ureg u64 pb_ = ptr_add(param_u64(kv_view, 0), (phys_ << 6) + r0_, 1152);
+            mla_page_scan(pb_, r1_ - r0_, sh_q, acc);
         }
     }
 }
@@ -149,6 +139,24 @@ macro gc4_mla_sel(kv_view, sel_pos, umeta, sh_q, acc) {
     }
 }
 
+macro gc4_mla_store(SPLIT, out_lat, meta, active, acc) {
+    if (active != 0) {
+        if (warp_id() == 0) {
+            if constexpr (SPLIT == 1) {
+                reg u64 pb = ptr_add(out_lat, mul_wide_u32(meta[1], GC4_MLA_PART_STRIDE), 4);
+                gc4_mla_part(pb, lane_id(), acc);
+            } else {
+                gc4_mla_out(out_lat, meta[0], lane_id(), acc);
+            }
+        }
+    } else if constexpr (SPLIT == 1) {
+        if (tid_x() == 0) {
+            reg u64 pb0 = ptr_add(out_lat, mul_wide_u32(meta[1], GC4_MLA_PART_STRIDE), 4);
+            stg64(ptr_add(pb0, 512, 4), pack_u32x2(0xFF800000, 0));
+        }
+    }
+}
+
 @pdl @concept(attention) template kernel[GC4F_BLK256, REGS] gc4_mla_tpl<SPLIT, REGS>(
     blob[56, 8] kv_view, global u32* query_bf16, global u32* seq_of_row,
     global u32* ctx_len, global u32* row_pos, global u32* sel_pos,
@@ -160,9 +168,12 @@ macro gc4_mla_sel(kv_view, sel_pos, umeta, sh_q, acc) {
     acqbulk();
     ureg u32 head = ctaid_x();
     ureg u32 seq = shfl_idx(ldg32_persist(seq_of_row), 0);
-    reg u32 bnd_r = 0;
-    row_active_keys(0, seq_of_row, ctx_len, row_pos, bnd_r);
-    ureg u32 bound = shfl_idx(bnd_r, 0);
+    ureg u32 bound = 0;
+    if (seq < param_u32(kv_view, 20)) {
+        reg u32 bnd_r = 0;
+        row_active_keys(0, seq_of_row, ctx_len, row_pos, bnd_r);
+        bound = shfl_idx(bnd_r, 0);
+    }
     ureg u32 use_sel = (bound > topk && (sel_pos[0] | sel_pos[1]) != 0) ? 1 : 0;
     ureg u32 count = (use_sel != 0) ? topk : bound;
     ureg u32 seq_cnt = param_u32(kv_view, 20);
@@ -171,53 +182,51 @@ macro gc4_mla_sel(kv_view, sel_pos, umeta, sh_q, acc) {
     umeta[1] = bound;
     umeta[2] = 0;
     umeta[3] = count;
+    ureg u32 ometa[2];
+    ometa[0] = head;
+    ometa[1] = 0;
+    ureg u32 active = 1;
     if constexpr (SPLIT == 1) {
         ureg u32 sp = ctaid_y();
-        reg u32 chunk = 0;
-        reg u32 rem = 0;
-        u32_divmod(count + splits - 1, splits, chunk, rem);
-        ureg u32 chu = shfl_idx(chunk, 0);
+        ometa[1] = head * splits + sp;
+        ureg u32 chu = 0;
+        if (splits != 0) {
+            reg u32 chunk = 0;
+            reg u32 rem = 0;
+            u32_divmod(count + splits - 1, splits, chunk, rem);
+            chu = shfl_idx(chunk, 0);
+        }
         umeta[2] = sp * chu;
         umeta[3] = (umeta[2] + chu < count) ? (umeta[2] + chu) : count;
         if (umeta[2] >= count || seq >= seq_cnt) {
-            if (tid_x() == 0) {
-                reg u64 pb0 = ptr_add(
-                    out_lat_bf16, mul_wide_u32(head * splits + sp, GC4_MLA_PART_STRIDE), 4);
-                stg64(ptr_add(pb0, 512, 4), pack_u32x2(0xFF800000, 0));
-            }
-            preexit();
-            return;
+            active = 0;
         }
     }
-    gc4_mla_qload(query_bf16, head, qk_scale, tid_x(), sh_q);
+    if (active != 0) {
+        gc4_mla_qload(query_bf16, head, qk_scale, tid_x(), sh_q);
+    }
     reg f32 acc[18];
     unroll (i = 0..16) {
         acc[i] = 0.0f;
     }
     acc[16] = u32_as_f32(0xFF800000);
     acc[17] = 0.0f;
-    if (seq < seq_cnt) {
+    if (active != 0 && seq < seq_cnt) {
         if (use_sel == 0) {
             gc4_mla_dense(kv_view, umeta, sh_q, acc);
         } else {
             gc4_mla_sel(kv_view, sel_pos, umeta, sh_q, acc);
         }
     }
-    gc4_mla_merge(s_ml, s_o, tid_x(), acc);
-    if (warp_id() == 0) {
-        if constexpr (SPLIT == 1) {
-            reg u64 pb = ptr_add(
-                out_lat_bf16, mul_wide_u32(head * splits + ctaid_y(), GC4_MLA_PART_STRIDE), 4);
-            gc4_mla_part(pb, lane_id(), acc);
-        } else {
-            gc4_mla_out(out_lat_bf16, head, lane_id(), acc);
-        }
+    if (active != 0) {
+        gc4_mla_merge(s_ml, s_o, tid_x(), acc);
     }
+    gc4_mla_store(SPLIT, out_lat_bf16, ometa, active, acc);
     preexit();
 }
 
 instantiate gc4_mla_tpl<0, 48> as gc4_mla_b1;
-instantiate gc4_mla_tpl<1, 56> as gc4_mla_sk;
+instantiate gc4_mla_tpl<1, 48> as gc4_mla_sk;
 
 @pdl @concept(attention) kernel[GC4F_BLK128, 32] gc4_mla_red(
     global f32* partials, global u32* out_lat_bf16, u32 splits
