@@ -76,7 +76,7 @@ static SparkStatus M4dClose(void *o)
 	M4dState *st = (M4dState *)o;
 	if ( st == 0 ) return SPARK_STATUS_OK;
 	SparkDrafterGraphCacheDestroy(&st->graphs);
-	DrafterTopkBfFree(&st->topk_ws);
+	SparkDrafterTopkBf16Free(&st->topk_ws);
 	DsparkRingPoolDestroy(&st->ring);
 	void *const dev[] = {
 		st->draft, st->picks, st->ingest_ring_ptr, st->taps, st->main_raw, st->main_norm, st->kv_raw, st->rings,
@@ -151,7 +151,7 @@ static SparkStatus M4dLoadWeights(M4dState *st, const char *path)
 			{ "feed_forward.w2.weight", (uint64_t)M4D_HIDDEN * M4D_MLP, &L->w2 },
 			{ "feed_forward.w3.weight", (uint64_t)M4D_MLP * M4D_HIDDEN, &L->w3 },
 		};
-		s = DsparkLoadPrefixedBf(st->pack, &doc, base, "mistral4 dspark", "layers.%u.%s", l, sp, (uint32_t)(sizeof(sp) / sizeof(sp[0])));
+		s = DsparkLoadPrefixedBf16Table(st->pack, &doc, base, "mistral4 dspark", "layers.%u.%s", l, sp, (uint32_t)(sizeof(sp) / sizeof(sp[0])));
 	}
 	SparkJsonDocumentDestroy(&doc);
 	return s;
@@ -181,7 +181,7 @@ static SparkStatus M4dInit(void *o, const SparkDrafterModuleLane *lane)
 		!DSPARK_DEVICE(st->rnn_vec, M4D_MARKOV) || !DSPARK_DEVICE(st->mrow, M4D_CANDS) )
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	st->multiprocessors = (uint32_t)mps;
-	return DrafterTopkBfAlloc(&st->topk_ws, M4D_BLOCK);
+	return SparkDrafterTopkBf16Alloc(&st->topk_ws, M4D_BLOCK);
 }
 
 static uint32_t M4dCap(const void *o) { return ((const M4dState *)o)->ring.capacity; }
@@ -270,7 +270,7 @@ static SparkStatus M4dReplay(void *ctx)
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (s = DsparkGemm(L->wo, st->attn_v, st->proj, M4D_BLOCK, M4D_Q_WIDTH, M4D_HIDDEN, st->multiprocessors, sm)) != SPARK_STATUS_OK )
 			return s;
-		if ( DsparkResidualRmsBf(false, st->x, st->proj, L->ffn_norm, st->x, st->normed, M4D_BLOCK, M4D_HIDDEN, st->epsilon, sm) != SPARK_GPU_SUCCESS )
+		if ( DsparkLaunchResidualRmsBf16(false, st->x, st->proj, L->ffn_norm, st->x, st->normed, M4D_BLOCK, M4D_HIDDEN, st->epsilon, sm) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (s = DsparkGemm(L->w1, st->normed, st->gate, M4D_BLOCK, M4D_HIDDEN, M4D_MLP, st->multiprocessors, sm)) != SPARK_STATUS_OK ||
 			(s = DsparkGemm(L->w3, st->normed, st->up, M4D_BLOCK, M4D_HIDDEN, M4D_MLP, st->multiprocessors, sm)) != SPARK_STATUS_OK )
@@ -285,7 +285,7 @@ static SparkStatus M4dReplay(void *ctx)
 	if ( DsparkLaunchRmsBf16(false, st->x, st->final_norm, st->normed, M4D_BLOCK, M4D_HIDDEN, st->epsilon, sm) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (s = DsparkGemm(st->head, st->normed, st->logits, M4D_BLOCK, M4D_HIDDEN, M4D_VOCAB, st->multiprocessors, sm)) != SPARK_STATUS_OK ||
-		(s = DrafterTopkBfLaunch(st->logits, M4D_BLOCK, M4D_VOCAB, M4D_CANDS, &st->topk_ws, st->cands, sm)) != SPARK_STATUS_OK )
+		(s = SparkDrafterTopkBf16Launch(st->logits, M4D_BLOCK, M4D_VOCAB, M4D_CANDS, &st->topk_ws, st->cands, sm)) != SPARK_STATUS_OK )
 		return s;
 	for ( uint32_t step = 0u; step < M4D_BLOCK; ++step )
 	{
@@ -316,7 +316,7 @@ static SparkStatus M4dPropose(void *o, const SparkDraftServerRequest *req, Spark
 	DsparkRingSequence *seq = 0;
 	SparkDraftProposePlan plan;
 	const uint64_t first = req->position > M4D_WINDOW ? req->position - M4D_WINDOW : 0u;
-	SparkStatus s = DraftProposeRingBegin(&st->ring, req, first, M4D_BLOCK, cap, st->stream, M4dCopySlots, st, &seq, &plan, count);
+	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, first, M4D_BLOCK, cap, st->stream, M4dCopySlots, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	M4dDraft *hd = st->host_draft;
 	memset(hd, 0, sizeof(*hd));

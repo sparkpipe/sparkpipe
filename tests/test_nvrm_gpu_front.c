@@ -24,7 +24,7 @@ static void Unregistered(void)
 static void *OtherThread(void *context)
 {
 	SparkGpuError *seen = (SparkGpuError *)context;
-	seen[0] = GpuPeekLastError();
+	seen[0] = SparkGpuPeekAtLastError();
 	(void)SparkGpuStreamBeginCapture(0,SPARK_GPU_CAPTURE_MODE_THREAD_LOCAL);
 	seen[1] = SparkGpuGetLastError();
 	return(0);
@@ -56,10 +56,10 @@ int main(void)
 	const uint32_t grid[3] = {1u, 1u, 1u},block[3] = {32u, 1u, 1u};
 	SparkGpuError seen[2] = {SPARK_GPU_ERROR_UNKNOWN, SPARK_GPU_ERROR_UNKNOWN};
 	pthread_t other;
-	CHECK(SparkGpuGetLastError() == SPARK_GPU_SUCCESS && GpuPeekLastError() == SPARK_GPU_SUCCESS,"a thread starts with no last error");
+	CHECK(SparkGpuGetLastError() == SPARK_GPU_SUCCESS && SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS,"a thread starts with no last error");
 	CHECK(SparkNvrmLaunchPacked((const void *)Unregistered,grid,block,0u,0,0,0,0u,0u) == SPARK_GPU_ERROR_INVALID_VALUE &&
 		strstr(SparkDeviceLastError()->text,"no module registered") != 0,"a launch of a function no module registered is refused, saying so");
-	CHECK(GpuPeekLastError() == SPARK_GPU_ERROR_INVALID_VALUE && GpuPeekLastError() == SPARK_GPU_ERROR_INVALID_VALUE,
+	CHECK(SparkGpuPeekAtLastError() == SPARK_GPU_ERROR_INVALID_VALUE && SparkGpuPeekAtLastError() == SPARK_GPU_ERROR_INVALID_VALUE,
 		"Peek reads the last error without clearing it");
 	CHECK(pthread_create(&other,0,OtherThread,seen) == 0 && pthread_join(other,0) == 0 && seen[0] == SPARK_GPU_SUCCESS &&
 		seen[1] == SPARK_GPU_ERROR_NOT_SUPPORTED,"each thread keeps its own last error");
@@ -73,7 +73,7 @@ int main(void)
 		strstr(SparkDeviceLastError()->text,"cluster") != 0,"a cluster launch names a cluster of at least one block");
 	CHECK(SparkNvrmLaunchCluster((const void *)Unregistered,grid,block,2u,1u,0u,0,0,0,0u,0u) == SPARK_GPU_ERROR_INVALID_VALUE &&
 		strstr(SparkDeviceLastError()->text,"no module registered") != 0,"a cluster launch of a function no module registered is refused");
-	CHECK(NvrmSharedMemoryOpt((const void *)Unregistered,1024u) == SPARK_GPU_ERROR_INVALID_VALUE,"shared memory is granted only on an initialized device");
+	CHECK(SparkNvrmSharedMemoryOptIn((const void *)Unregistered,1024u) == SPARK_GPU_ERROR_INVALID_VALUE,"shared memory is granted only on an initialized device");
 	{
 		SparkGpuCaptureStatus status = SPARK_GPU_CAPTURE_STATUS_ACTIVE;
 		SparkGpuGraph graph = 0;

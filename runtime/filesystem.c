@@ -227,7 +227,7 @@ SparkStatus SparkCreateDirectories(const char *path)
     return SparkPathIsRealDirectory(mutable_path) ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
-bool SparkPathRealDirectoryTree(const char *path)
+bool SparkPathIsRealDirectoryTree(const char *path)
 {
     char mutable_path[SPARK_INTERNAL_PATH_BYTES];
     size_t path_length;

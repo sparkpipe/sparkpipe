@@ -108,14 +108,14 @@ typedef struct SparkModelResidentDeployment {
 void SparkModelResidentDeploymentReset(SparkModelResidentDeployment *deployment);
 void SparkModelResidentDeploymentDestroy(SparkModelResidentDeployment *deployment);
 SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResidentDeployment *deployment);
-SparkStatus SparkResidentDeploymentValidateAdapter(const SparkModelResidentDeployment *deployment,
+SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResidentDeployment *deployment,
 	const SparkModelServingAdapterDescriptor *descriptor);
-const SparkModelResidentDeploymentNode *SparkResidentDeploymentFindRank(
+const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(
     const SparkModelResidentDeployment *deployment,
 	uint32_t rank_index);
-const SparkModelResidentDeploymentNode *SparkResidentDeploymentFindStage(
+const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindStage(
 	const SparkModelResidentDeployment *deployment, uint32_t stage_index);
-SparkStatus SparkResidentDeploymentResolvePath(const SparkModelResidentDeploymentNode *node,
+SparkStatus SparkModelResidentDeploymentResolvePath(const SparkModelResidentDeploymentNode *node,
 	const char *relative_path, char *resolved_path, uint32_t resolved_path_bytes);
 
 #ifdef __cplusplus

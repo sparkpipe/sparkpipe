@@ -60,9 +60,9 @@ static void SparkTestInitializeRdmaIdentityPair(
 static void *SparkTestExchangeRdmaHello(void *context)
 {
     SparkTestRdmaHelloThread *thread = (SparkTestRdmaHelloThread *)context;
-    thread->status = SparkHiddenExchangeCompatibilityHello(
+    thread->status = SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(
         thread->fd,
-        SparkHiddenControlDeadlineNs(thread->timeout_milli),
+        SparkHiddenTransportRdmaControlDeadlineNs(thread->timeout_milli),
         &thread->identity,0);
     return 0;
 }
@@ -83,8 +83,8 @@ static void SparkTestRdmaHelloPair(
     thread.timeout_milli = 500u;
     thread.identity = *sink;
     assert(pthread_create(&thread_id,0,SparkTestExchangeRdmaHello,&thread) == 0);
-    status = SparkHiddenExchangeCompatibilityHello(sockets[0],
-        SparkHiddenControlDeadlineNs(500u),source,0);
+    status = SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(sockets[0],
+        SparkHiddenTransportRdmaControlDeadlineNs(500u),source,0);
     assert(pthread_join(thread_id,0) == 0);
     assert(status == expected);
     assert(thread.status == expected);
@@ -135,10 +135,10 @@ static void SparkTestRdmaV4HelloTimeoutAndNoSigpipe(void)
 
     SparkTestInitializeRdmaIdentityPair(&source,&sink);
     assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets) == 0);
-    before = SparkHiddenControlMonotonicNs();
-    status = SparkHiddenExchangeCompatibilityHello(sockets[0],
-        SparkHiddenControlDeadlineNs(25u),&source,0);
-    after = SparkHiddenControlMonotonicNs();
+    before = SparkHiddenTransportRdmaControlMonotonicNs();
+    status = SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(sockets[0],
+        SparkHiddenTransportRdmaControlDeadlineNs(25u),&source,0);
+    after = SparkHiddenTransportRdmaControlMonotonicNs();
     assert(status == SPARK_STATUS_BUSY);
     assert(after >= before + 15000000ull);
     assert(after < before + 500000000ull);
@@ -147,8 +147,8 @@ static void SparkTestRdmaV4HelloTimeoutAndNoSigpipe(void)
 
     assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets) == 0);
     close(sockets[1]);
-    status = SparkHiddenExchangeCompatibilityHello(sockets[0],
-        SparkHiddenControlDeadlineNs(25u),&source,0);
+    status = SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(sockets[0],
+        SparkHiddenTransportRdmaControlDeadlineNs(25u),&source,0);
     assert(status == SPARK_STATUS_IO_ERROR);
     close(sockets[0]);
 }
@@ -162,9 +162,9 @@ static void SparkTestRdmaSessionFenceIsPeerVisible(void)
     assert(send(sockets[1],"x",1u,MSG_NOSIGNAL) == 1);
     assert(recv(sockets[0],&byte,1u,0) == 1);
     assert(byte == 'x');
-    assert(SparkHiddenControlFenceSession(sockets[0]) ==
+    assert(SparkHiddenTransportRdmaControlFenceSession(sockets[0]) ==
         SPARK_STATUS_OK);
-    assert(SparkHiddenControlFenceSession(sockets[0]) ==
+    assert(SparkHiddenTransportRdmaControlFenceSession(sockets[0]) ==
         SPARK_STATUS_OK);
     assert(recv(sockets[0],&byte,1u,0) == 0);
     assert(recv(sockets[1],&byte,1u,0) == 0);

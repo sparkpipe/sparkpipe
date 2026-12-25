@@ -11,7 +11,7 @@
 #error "MINIMAX_M31_FLASH_MODULE_TAG must identify the module tag"
 #endif
 
-static void MinimaxMServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void MinimaxM31FlashServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitFull(kv, tp_rank, tp_degree,
 		(uint64_t)SPARK_MINIMAX_M31_FLASH_STAGE_PAGE_SLOTS * SPARK_MINIMAX_M31_FLASH_STAGE_KV_SLOT_BYTES,
@@ -47,7 +47,7 @@ static const SparkStageServingModel MinimaxM31FlashStageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_MINIMAX_M31_FLASH_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = MinimaxMServingKv,
+	.kv_layout = MinimaxM31FlashServingKvLayout,
 	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 

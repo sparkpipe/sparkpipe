@@ -78,7 +78,7 @@ static bool Dflash2EmitBf16(SpRankWriter *w, const SpCheckpoint *ckpt, const SpT
             return false;
         }
         for (uint64_t i = 0u; i < elems; ++i) {
-            buf[i] = SpSpFBf(SpLoadElementF32(raw, tm->dtype, (size_t)i));
+            buf[i] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)i));
         }
         size_t bytes = (size_t)elems * sizeof(uint16_t);
         bool ok = SpWriterAppendEntry(w, dst_name, "bf16", shape, tm->ndim, buf, bytes, false, 0.0f);

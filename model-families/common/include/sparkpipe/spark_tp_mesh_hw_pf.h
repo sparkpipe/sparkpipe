@@ -73,7 +73,7 @@ static inline SparkGpuError tp_pf_publish(
     r.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_PEER;
     r.fields.pair_first = 1u;
     uint32_t gmode = SPARK_TP_MESH_SHIP_GUARD | (round != 0u ? SPARK_TP_MESH_PUBLISH_SHIP_PRIOR : 0u);
-    SparkGpuError st = SparkTpMeshPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
+    SparkGpuError st = SparkTpMeshLaunchPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
     if (st != SPARK_GPU_SUCCESS) {
         return st;
     }
@@ -84,10 +84,8 @@ static inline SparkGpuError tp_pf_publish(
         return st;
     }
     uint32_t pmode = SPARK_TP_MESH_PUBLISH_HALF | SPARK_TP_MESH_PUBLISH_ARRIVAL;
-    SparkTpPublishSpec ps = {
-        step->local, 0u, 0u, db, r.word, 1u, 1u, c->req, pmode, r.fields.peer_mask, c->timeout_ns
-    };
-    return SparkTpHwPublishSingle(c, &ps);
+    return SparkTpHwPublishSingle(
+        c, step->local, 0u, 0u, db, r.word, 1u, 1u, c->req, pmode, r.fields.peer_mask, c->timeout_ns);
 }
 
 static inline SparkGpuError tp_pf_pair(
@@ -98,7 +96,7 @@ static inline SparkGpuError tp_pf_pair(
 {
     const uint64_t cnt = SparkTpMin64(p->total - round * p->width, p->width);
     uint32_t gmode = SPARK_TP_MESH_SHIP_GUARD | SPARK_TP_MESH_PUBLISH_SHIP_PRIOR;
-    SparkGpuError st = SparkTpMeshPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
+    SparkGpuError st = SparkTpMeshLaunchPublishGate(c->stream, c->req, c->ctrl, gmode, c->timeout_ns);
     if (st != SPARK_GPU_SUCCESS) {
         return st;
     }
@@ -195,9 +193,9 @@ static inline SparkGpuError SparkTpHwPfRound(
     uint32_t gather)
 {
     const uint64_t hb = SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES;
-    const uint64_t width = gather ? hb / sizeof(uint16_t) : TpMeshScatterWidth(hb);
+    const uint64_t width = gather ? hb / sizeof(uint16_t) : SparkTpMeshPairFirstScatterWidth(hb);
     const uint64_t chunks = gather
-        ? SparkTpMeshPipelineChunks(total, hb) : TpMeshScatterChunks(total, hb);
+        ? SparkTpMeshPipelineChunks(total, hb) : SparkTpMeshPairFirstScatterChunks(total, hb);
     const uint64_t rounds = chunks + (gather ? SPARK_TP_MESH_PAIR_FIRST_GATHER_EXTRA_ROUNDS : 2u);
     uint64_t published = 0u;
     SparkGpuError st = SPARK_GPU_SUCCESS;

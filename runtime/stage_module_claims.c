@@ -29,7 +29,7 @@ static SparkStatus ClaimConflictStatus(const uint32_t *indices, uint32_t claimed
     return SPARK_STATUS_BUSY;
 }
 
-SparkStatus SparkModuleIndexClaim(atomic_uint *index_states, uint32_t index_capacity,
+SparkStatus SparkStageModuleIndexSetClaim(atomic_uint *index_states, uint32_t index_capacity,
     const uint32_t *indices, uint32_t index_count)
 {
     if (index_states == 0 || indices == 0 || index_capacity == 0u) {
@@ -41,21 +41,21 @@ SparkStatus SparkModuleIndexClaim(atomic_uint *index_states, uint32_t index_capa
     for (uint32_t claimed_count = 0u; claimed_count < index_count; claimed_count++) {
         uint32_t index = indices[claimed_count];
         if (index >= index_capacity) {
-            SparkModuleIndexRelease(index_states, index_capacity, indices, claimed_count);
+            SparkStageModuleIndexSetRelease(index_states, index_capacity, indices, claimed_count);
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         }
         uint32_t expected_state = SPARK_STAGE_MODULE_SLOT_FREE;
         if (!atomic_compare_exchange_strong_explicit(&index_states[index], &expected_state,
                 claimed_count + 1u, memory_order_acquire, memory_order_relaxed)) {
             SparkStatus status = ClaimConflictStatus(indices, claimed_count, index);
-            SparkModuleIndexRelease(index_states, index_capacity, indices, claimed_count);
+            SparkStageModuleIndexSetRelease(index_states, index_capacity, indices, claimed_count);
             SPARK_RETURN(status);
         }
     }
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkModuleIndexClaimOrdinal(const atomic_uint *index_states, uint32_t index_capacity,
+SparkStatus SparkStageModuleIndexClaimOrdinal(const atomic_uint *index_states, uint32_t index_capacity,
     uint32_t index, uint32_t *ordinal_out)
 {
     if (index_states == 0 || ordinal_out == 0 || index >= index_capacity) {
@@ -73,25 +73,25 @@ SparkStatus SparkModuleIndexClaimOrdinal(const atomic_uint *index_states, uint32
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkStageClaimAndPrepare(atomic_uint *index_states,
+SparkStatus SparkStageModuleIndexSetClaimAndPrepare(atomic_uint *index_states,
     uint32_t index_capacity, const uint32_t *indices, uint32_t index_count,
     SparkStageModuleClaimedIndexPrepareFunction prepare_function, void *prepare_context)
 {
     if (prepare_function == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    SparkStatus status = SparkModuleIndexClaim(index_states, index_capacity, indices, index_count);
+    SparkStatus status = SparkStageModuleIndexSetClaim(index_states, index_capacity, indices, index_count);
     if (status != SPARK_STATUS_OK) {
         SPARK_RETURN(status);
     }
     status = prepare_function(prepare_context);
     if (status != SPARK_STATUS_OK) {
-        SparkModuleIndexRelease(index_states, index_capacity, indices, index_count);
+        SparkStageModuleIndexSetRelease(index_states, index_capacity, indices, index_count);
     }
     SPARK_RETURN(status);
 }
 
-void SparkModuleIndexRelease(atomic_uint *index_states, uint32_t index_capacity,
+void SparkStageModuleIndexSetRelease(atomic_uint *index_states, uint32_t index_capacity,
     const uint32_t *indices, uint32_t index_count)
 {
     if (index_states == 0 || indices == 0) {
@@ -105,7 +105,7 @@ void SparkModuleIndexRelease(atomic_uint *index_states, uint32_t index_capacity,
     }
 }
 
-void SparkStageStateArrayInitialize(atomic_uint *states, uint32_t state_count)
+void SparkStageModuleAtomicStateArrayInitialize(atomic_uint *states, uint32_t state_count)
 {
     if (states == 0) {
         return;
@@ -115,7 +115,7 @@ void SparkStageStateArrayInitialize(atomic_uint *states, uint32_t state_count)
     }
 }
 
-uint32_t SparkModuleSlotAvailableCount(const atomic_uint *slot_states, uint32_t slot_count)
+uint32_t SparkStageModuleSlotAvailableCount(const atomic_uint *slot_states, uint32_t slot_count)
 {
     if (slot_states == 0) {
         return 0u;

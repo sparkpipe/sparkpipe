@@ -5,7 +5,7 @@
 #error "KEXAONE2_TP16_CONTRACT_SHA256, KEXAONE2_TP_DEGREE, KEXAONE2_ADAPTER_ID and KEXAONE2_MODULE_TAG must identify this build"
 #endif
 
-static void KexaoneTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Kexaone2Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	const uint64_t page_bytes = (uint64_t)SPARK_KEXAONE2_TP16_STAGE_PAGE_SLOTS * SPARK_KEXAONE2_TP16_STAGE_SLOT_BYTES;
 	SparkStageKvInitFull(kv, tp_rank, tp_degree, page_bytes, SPARK_KEXAONE2_TP16_STAGE_SLIDING_LAYERS,
@@ -13,7 +13,7 @@ static void KexaoneTpServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageK
 	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, page_bytes, SPARK_KEXAONE2_TP16_STAGE_FULL_LAYERS);
 }
 
-static uint32_t KexaoneServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t Kexaone2Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
 	return SparkStageCollectiveWidthRows(rows, SPARK_KEXAONE2_TP16_STAGE_FUSED_WIDTH, SPARK_KEXAONE2_TP16_STAGE_HIDDEN);
@@ -39,8 +39,8 @@ static const SparkStageServingModel Kexaone2Tp16StageServing =
 	.tree_slot_grain = KEXAONE2_TP_DEGREE,
 	.cache_block_token_count = SPARK_KEXAONE2_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = KexaoneTpServingKv,
-	.collective_sequences = KexaoneServingCollectiveSequences,
+	.kv_layout = Kexaone2Tp16ServingKvLayout,
+	.collective_sequences = Kexaone2Tp16ServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Kexaone2Tp16StageServing)

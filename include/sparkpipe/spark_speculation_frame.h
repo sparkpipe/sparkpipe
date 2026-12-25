@@ -74,11 +74,11 @@ typedef struct SparkSpeculationFrameChoice {
 
 uint32_t SparkSpeculationFrameClass(uint32_t match_length, uint32_t sampled);
 uint32_t SparkSpeculationFrameModelClass(uint32_t sampled);
-uint32_t SparkSpeculationClassIsModel(uint32_t frame_class);
+uint32_t SparkSpeculationFrameClassIsModel(uint32_t frame_class);
 float SparkSpeculationFrameReach(float previous, float path, float observed, float predicted, float prior);
 uint32_t SparkSpeculationFrameDepthBucket(uint32_t draft_index);
 uint32_t SparkSpeculationFrameRowBucket(uint32_t rows);
-uint32_t SparkSpeculationRowBucketLimit(uint32_t bucket);
+uint32_t SparkSpeculationFrameRowBucketLimit(uint32_t bucket);
 uint32_t SparkSpeculationFrameContextBucket(uint32_t context);
 void SparkSpeculationHazardObserve(SparkSpeculationHazard *hazard, uint32_t drafts, uint32_t accepted, float decay);
 void SparkSpeculationHazardDecay(SparkSpeculationHazard *hazard, float decay);
@@ -93,12 +93,12 @@ void SparkSpeculationFrameObserveChain(SparkSpeculationFrameModel *model, uint32
 float SparkSpeculationFrameCost(const SparkSpeculationFrameModel *model, uint32_t rows, uint32_t context);
 float SparkSpeculationFrameTokenCost(const SparkSpeculationFrameModel *model, uint32_t context);
 float SparkSpeculationFrameSingleCost(const SparkSpeculationFrameModel *model, uint32_t context);
-void SparkSpeculationObserveBatchStep(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t steps,
+void SparkSpeculationFrameObserveBatchStep(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t steps,
     uint32_t context, uint64_t ns);
-void SparkSpeculationObserveBatchFrame(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows,
+void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows,
     uint32_t context, uint64_t ns);
 uint32_t SparkSpeculationFrameBatchObserved(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
-float SparkSpeculationBatchStepCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
+float SparkSpeculationFrameBatchStepCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
 float SparkSpeculationFrameBatchSpread(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context);
 float SparkSpeculationFrameBatchCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows,
     uint32_t context);

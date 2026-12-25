@@ -95,7 +95,7 @@ static uint32_t SparkCountStageOperations(const SparkModelStageDescription *stag
     return operation_count;
 }
 
-static SparkStatus add_unique_link_unit(SparkDriverBuildImage *driver_image,
+static SparkStatus SparkDriverBuildImageAddUniqueLinkUnit(SparkDriverBuildImage *driver_image,
     const SparkModuleArtifact *artifact)
 {
     uint32_t link_unit_index;
@@ -131,7 +131,7 @@ static void SparkHashTextField(SparkSha256Context *hash_context, const char *tex
     SparkSha256Update(hash_context,&SparkDriverHashFieldTerminator, sizeof(SparkDriverHashFieldTerminator));
 }
 
-static void u_int_32_field(SparkSha256Context *hash_context, uint32_t value)
+static void SparkHashUInt32Field(SparkSha256Context *hash_context, uint32_t value)
 {
     uint8_t encoded[sizeof(uint32_t)];
     encoded[0] = (uint8_t)(value >> 24u);
@@ -141,7 +141,7 @@ static void u_int_32_field(SparkSha256Context *hash_context, uint32_t value)
     SparkSha256Update(hash_context, encoded, sizeof(encoded));
 }
 
-static void u_int_64_field(SparkSha256Context *hash_context, uint64_t value)
+static void SparkHashUInt64Field(SparkSha256Context *hash_context, uint64_t value)
 {
     uint8_t encoded[sizeof(uint64_t)];
     uint32_t byte_index;
@@ -165,11 +165,11 @@ static SparkStatus SparkComputeCompiledProgramHash(const SparkDriverCompileReque
     SparkSha256Initialize(&hash_context);
     SparkHashTextField(&hash_context, SPARK_DRIVER_GENERATOR_ID);
     SparkHashTextField(&hash_context, SPARK_DRIVER_FIXED_LINK_CONTRACT);
-    u_int_32_field(&hash_context, SPARK_MODEL_DRIVER_ABI_VERSION);
-    u_int_32_field(&hash_context, SPARK_FIRMWARE_MODULE_ABI_VERSION);
+    SparkHashUInt32Field(&hash_context, SPARK_MODEL_DRIVER_ABI_VERSION);
+    SparkHashUInt32Field(&hash_context, SPARK_FIRMWARE_MODULE_ABI_VERSION);
     SparkHashTextField(&hash_context, request->compiler_path);
     SparkHashTextField(&hash_context, request->sparkpipe_include_directory);
-    u_int_32_field(&hash_context, request->extra_compiler_argument_count);
+    SparkHashUInt32Field(&hash_context, request->extra_compiler_argument_count);
     for (extra_argument_index = 0u; extra_argument_index < request->extra_compiler_argument_count;
          ++extra_argument_index) {
         SparkHashTextField(&hash_context, request->extra_compiler_arguments[extra_argument_index]);
@@ -183,35 +183,35 @@ static SparkStatus SparkComputeCompiledProgramHash(const SparkDriverCompileReque
         const SparkDriverBuildOperation *resolved_operation;
         resolved_operation = &driver_image->operations[operation_index];
         SparkHashTextField(&hash_context, resolved_operation->program->name);
-        u_int_32_field(&hash_context, resolved_operation->program->program_id);
-        u_int_32_field(&hash_context, resolved_operation->program->max_inflight);
-        u_int_32_field(&hash_context, (uint32_t)resolved_operation->program->completion_mode);
-        u_int_32_field(&hash_context, resolved_operation->program->scheduling.flags);
-        u_int_32_field(&hash_context, resolved_operation->program->scheduling.max_active_slots);
-        u_int_32_field(&hash_context, resolved_operation->program->scheduling.max_new_tokens);
-        u_int_32_field(&hash_context, resolved_operation->program->scheduling.max_resident_sequences);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.max_sequence_tokens);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.target_latency_ns);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.validated_latency_ns);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.resident_weight_bytes);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.resident_kv_bytes);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.static_workspace_bytes);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.device_memcpy_bytes_per_submit_ceiling);
-        u_int_64_field(&hash_context, resolved_operation->program->scheduling.host_staging_bytes_per_submit_ceiling);
-        u_int_32_field(&hash_context, resolved_operation->program->scheduling.private_queue_count);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->program_id);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->max_inflight);
+        SparkHashUInt32Field(&hash_context, (uint32_t)resolved_operation->program->completion_mode);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->scheduling.flags);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->scheduling.max_active_slots);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->scheduling.max_new_tokens);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->scheduling.max_resident_sequences);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.max_sequence_tokens);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.target_latency_ns);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.validated_latency_ns);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.resident_weight_bytes);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.resident_kv_bytes);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.static_workspace_bytes);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.device_memcpy_bytes_per_submit_ceiling);
+        SparkHashUInt64Field(&hash_context, resolved_operation->program->scheduling.host_staging_bytes_per_submit_ceiling);
+        SparkHashUInt32Field(&hash_context, resolved_operation->program->scheduling.private_queue_count);
         SparkHashTextField(&hash_context, resolved_operation->operation->name);
         SparkHashTextField(&hash_context, resolved_operation->operation->module_id);
         SparkHashTextField(&hash_context, resolved_operation->artifact.target);
         SparkHashTextField(&hash_context, resolved_operation->artifact.artifact_sha256);
-        u_int_32_field(&hash_context, (uint32_t)resolved_operation->artifact.link_unit_kind);
-        u_int_32_field(&hash_context, resolved_operation->artifact.module_abi_version);
+        SparkHashUInt32Field(&hash_context, (uint32_t)resolved_operation->artifact.link_unit_kind);
+        SparkHashUInt32Field(&hash_context, resolved_operation->artifact.module_abi_version);
         SparkHashTextField(&hash_context, resolved_operation->artifact.validation_recipe);
         SparkHashTextField(&hash_context, resolved_operation->artifact.initialize_symbol);
         SparkHashTextField(&hash_context, resolved_operation->artifact.execute_symbol);
         SparkHashTextField(&hash_context, resolved_operation->artifact.admit_symbol);
         SparkHashTextField(&hash_context, resolved_operation->artifact.snapshot_symbol);
         SparkHashTextField(&hash_context, resolved_operation->artifact.destroy_symbol);
-        u_int_32_field(&hash_context, resolved_operation->operation->configuration_json_bytes);
+        SparkHashUInt32Field(&hash_context, resolved_operation->operation->configuration_json_bytes);
         SparkSha256Update(&hash_context,
             resolved_operation->operation->configuration_json, resolved_operation->operation->configuration_json_bytes);
     }
@@ -294,7 +294,7 @@ static SparkStatus SparkResolveDriverBuildImage(const SparkModelStageDescription
                 SparkDriverBuildImageDestroy(driver_image);
                 SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
             }
-            status = add_unique_link_unit(driver_image, &resolved_operation->artifact);
+            status = SparkDriverBuildImageAddUniqueLinkUnit(driver_image, &resolved_operation->artifact);
             if (status != SPARK_STATUS_OK) {
                 SparkSetError(error_buffer, error_buffer_bytes, "cannot collect module link unit '%s'", resolved_operation->operation->module_id);
                 SparkDriverBuildImageDestroy(driver_image);
@@ -885,7 +885,7 @@ static const char *SparkDriverLinkUnitExtension(SparkModuleLinkUnitKind link_uni
     return 0;
 }
 
-static bool filename_is_content_addressed(const char *filename)
+static bool SparkDriverLinkUnitFilenameIsContentAddressed(const char *filename)
 {
     size_t character_index;
     char extension;
@@ -900,7 +900,7 @@ static bool filename_is_content_addressed(const char *filename)
     return filename[SPARK_SHA256_HEX_BYTES - 1u] == '.' && (extension == 'o' || extension == 'a');
 }
 
-static SparkStatus driver_link_unit_directory(const char *link_unit_directory,
+static SparkStatus SparkClearDriverLinkUnitDirectory(const char *link_unit_directory,
     char *error_buffer, uint32_t error_buffer_bytes)
 {
     DIR *directory;
@@ -917,7 +917,7 @@ static SparkStatus driver_link_unit_directory(const char *link_unit_directory,
         char link_unit_path[SPARK_DRIVER_COMPILER_PATH_BYTES];
         if (strcmp(directory_entry->d_name, ".") == 0 || strcmp(directory_entry->d_name, "..") == 0)
             continue;
-        if (!filename_is_content_addressed(directory_entry->d_name)) {
+        if (!SparkDriverLinkUnitFilenameIsContentAddressed(directory_entry->d_name)) {
             SparkSetError(error_buffer,
                 error_buffer_bytes, "driver link unit directory '%s' contains unexpected entry '%s'",
                 link_unit_directory, directory_entry->d_name);
@@ -961,7 +961,7 @@ static SparkStatus SparkCollectValidatedLinkUnits(const SparkDriverBuildImage *d
         SparkSetError(error_buffer, error_buffer_bytes, "cannot create driver link unit directory '%s'", link_unit_directory);
         return status;
     }
-    status = driver_link_unit_directory(link_unit_directory, error_buffer, error_buffer_bytes);
+    status = SparkClearDriverLinkUnitDirectory(link_unit_directory, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
     paths = (char **)calloc(driver_image->unique_link_unit_count, sizeof(*paths));
     if (paths == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1012,7 +1012,7 @@ fail:
     return status;
 }
 
-static void SparkDestroyLinkUnitPaths(char **paths, uint32_t path_count)
+static void SparkDestroyCollectedLinkUnitPaths(char **paths, uint32_t path_count)
 {
     uint32_t path_index;
     if (paths == 0) return;
@@ -1115,7 +1115,7 @@ static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriver
             "\"device_memcpy_bytes_per_submit_ceiling\": %llu, "
             "\"operation\": \"%s\", \"module_id\": \"%s\", \"configuration\": ", operation_index,
             program_name, resolved_operation->program->program_id, resolved_operation->program->max_inflight,
-            SparkProgramCompletionModeString(resolved_operation->program->completion_mode),
+            SparkModelProgramCompletionModeToString(resolved_operation->program->completion_mode),
             resolved_operation->program->scheduling.flags, resolved_operation->program->scheduling.max_active_slots,
             resolved_operation->program->scheduling.max_new_tokens,
             (unsigned long long)resolved_operation->program->scheduling.target_latency_ns,
@@ -1140,7 +1140,7 @@ static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriver
                     "\"destroy_symbol\": \"%s\", \"link_unit\": \"link_units/%s.%s\" }%s\n", target,
                     resolved_operation->artifact.module_abi_version, validation_recipe,
                     resolved_operation->artifact.artifact_sha256,
-                    SparkModuleKindToString(resolved_operation->artifact.link_unit_kind),
+                    SparkModuleLinkUnitKindToString(resolved_operation->artifact.link_unit_kind),
                     resolved_operation->artifact.initialize_symbol, resolved_operation->artifact.execute_symbol,
                     resolved_operation->artifact.admit_symbol, resolved_operation->artifact.snapshot_symbol,
                     resolved_operation->artifact.destroy_symbol, resolved_operation->artifact.artifact_sha256,
@@ -1244,7 +1244,7 @@ static SparkStatus SparkInvalidatePreviousDriverOutput(const char *output_direct
     status = SparkJoinPath(output_directory, SPARK_DRIVER_LINK_UNIT_DIRECTORY_NAME, link_unit_directory, sizeof(link_unit_directory));
     if (status != SPARK_STATUS_OK) return status;
     if (!SparkPathExists(link_unit_directory)) return SPARK_STATUS_OK;
-    return driver_link_unit_directory(link_unit_directory, error_buffer, error_buffer_bytes);
+    return SparkClearDriverLinkUnitDirectory(link_unit_directory, error_buffer, error_buffer_bytes);
 }
 
 static SparkStatus SparkValidateCompilerArguments(const char *const *extra_compiler_arguments,
@@ -1283,7 +1283,7 @@ static SparkStatus SparkValidateDriverCompileRequest(const SparkDriverCompileReq
         request->extra_compiler_argument_count, error_buffer, error_buffer_bytes);
 }
 
-static SparkStatus model_package_compile_request(const SparkModelPackageCompileRequest *request,
+static SparkStatus SparkValidateModelPackageCompileRequest(const SparkModelPackageCompileRequest *request,
     char *error_buffer, uint32_t error_buffer_bytes)
 {
     if (request == 0 || request->model_description_path == 0 ||
@@ -1369,7 +1369,7 @@ static SparkStatus SparkBuildLoadedModelStage(const SparkDriverCompileRequest *r
     memcpy(report->model_description_sha256, description->source_sha256, sizeof(report->model_description_sha256));
     memcpy(report->compiled_program_sha256, driver_image->compiled_program_sha256, sizeof(report->compiled_program_sha256));
 cleanup:
-    SparkDestroyLinkUnitPaths(collected_link_unit_paths, driver_image->unique_link_unit_count);
+    SparkDestroyCollectedLinkUnitPaths(collected_link_unit_paths, driver_image->unique_link_unit_count);
     if (status != SPARK_STATUS_OK) {
         SparkDriverBuildImageDestroy(driver_image);
         if (report->driver_path[0] != '\0') {
@@ -1554,7 +1554,7 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
     memset(report, 0, sizeof(*report));
     if (error_buffer != 0 && error_buffer_bytes != 0u)
         error_buffer[0] = '\0';
-    status = model_package_compile_request(request, error_buffer, error_buffer_bytes);
+    status = SparkValidateModelPackageCompileRequest(request, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
     status = SparkCreateDirectories(request->output_directory);
     if (status != SPARK_STATUS_OK) {

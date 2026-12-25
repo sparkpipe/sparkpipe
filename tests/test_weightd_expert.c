@@ -250,7 +250,7 @@ static SparkStatus SparkTestKvAttach(SparkWeightdClient *client,uint64_t bytes,S
     request.minimum_bytes = bytes;
     request.chunk_bytes = SPARK_TEST_CHUNK_BYTES;
     request.label = "kv-lend-lazy";
-    return(WeightdClientPoolAttach(client,&request,grant,SPARK_TEST_TIMEOUT_NS));
+    return(SparkWeightdClientKvPoolAttach(client,&request,grant,SPARK_TEST_TIMEOUT_NS));
 }
 
 static void SparkTestLazyKvLending(const SparkWeightdIdentity *first,const char *first_path,const SparkWeightdIdentity *second,const char *second_path)
@@ -271,7 +271,7 @@ static void SparkTestLazyKvLending(const SparkWeightdIdentity *first,const char 
     SparkTestLazyAttach(weights,first,first_path,3u * SPARK_TEST_CHUNK_BYTES,&attach);
     assert(attach.status == SPARK_STATUS_OK && attach.resident_bytes == SPARK_TEST_ARENA_BYTES);
     assert(SparkTestKvAttach(kv,5u * SPARK_TEST_CHUNK_BYTES,&grant) == SPARK_STATUS_OK && grant.chunk_count == 5u);
-    assert(WeightdKvCommittedBytes(server.server) == 5u * SPARK_TEST_CHUNK_BYTES);
+    assert(SparkWeightdServerKvCommittedBytes(server.server) == 5u * SPARK_TEST_CHUNK_BYTES);
     if (grant.metadata_fd >= 0)
         (void)close(grant.metadata_fd);
     SparkWeightdClientClose(kv);
@@ -284,7 +284,7 @@ static void SparkTestLazyKvLending(const SparkWeightdIdentity *first,const char 
         usleep(2000u);
     }
     assert(attach.status == SPARK_STATUS_OK && attach.arena_count == 2u && attach.resident_bytes == 2u * SPARK_TEST_ARENA_BYTES);
-    assert(WeightdKvCommittedBytes(server.server) == 0u && WeightdServerKvPool(server.server) == 0u);
+    assert(SparkWeightdServerKvCommittedBytes(server.server) == 0u && SparkWeightdServerKvPoolCount(server.server) == 0u);
     SparkWeightdClientClose(weights);
     SparkTestStopServer(&server,server_thread);
     (void)unlink(socket_path);

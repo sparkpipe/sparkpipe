@@ -27,7 +27,7 @@ static inline LmLatentShardSelection LmLatentShardDenseC(uint32_t hpr, const uin
 static inline uint64_t LmLatentShardListBytes(uint32_t n) { return ((uint64_t)n + LM_LATENT_SHARD_THREADS) * sizeof(uint32_t); }
 static inline uint32_t LmLatentShardPrefillSharedBytesC(uint32_t dim) { return 2u * 32u * dim * 2u + 2048u * 4u + 2560u + 256u * 4u; }
 static inline uint32_t LmLatentShardDecodeSplits(uint32_t r) { return r >= 16u ? 1u : 16u / r; }
-static inline uint64_t LmShardSplitFloats(uint32_t r, uint32_t th, uint32_t lat) { return (uint64_t)LmLatentShardDecodeSplits(r) * r * th * LM_LATENT_SHARD_RECORD_FLOATS(lat); }
+static inline uint64_t LmLatentShardDecodeSplitFloats(uint32_t r, uint32_t th, uint32_t lat) { return (uint64_t)LmLatentShardDecodeSplits(r) * r * th * LM_LATENT_SHARD_RECORD_FLOATS(lat); }
 
 static inline uint32_t LmLatentShardPrefillMultiprocessors(void)
 {
@@ -42,7 +42,7 @@ static inline uint32_t LmLatentShardPrefillMultiprocessors(void)
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
-static inline SparkGpuError LmRowsLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, uint32_t rpb, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, uint32_t th, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *pt, uint64_t prs, uint32_t rows, uint32_t spl, uint64_t sstr, SparkGpuStream sm, LmLatentShardSelection sel)
+static inline SparkGpuError LmLatentShardPrefillRowsLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, uint32_t rpb, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, uint32_t th, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *pt, uint64_t prs, uint32_t rows, uint32_t spl, uint64_t sstr, SparkGpuStream sm, LmLatentShardSelection sel)
 {
 	const uint32_t bh = LM_LATENT_SHARD_QUERIES / rpb, unsp = sel.selected_positions != 0 && sel.split_positions == 0 ? 1u : 0u;
 	const uint64_t sh = (uint64_t)LmLatentShardPrefillSharedBytesC(lat + rope) + (unsp != 0u ? (uint64_t)(sel.selected_count + 32u) * 4u : 0u);
@@ -57,35 +57,35 @@ static inline SparkGpuError LmRowsLaunchC(uint32_t ps, uint32_t pb, uint32_t sb,
 		: AttnSharedSkl2_sh_attn_latent_prefill_512_0(grps, blks, spl, (size_t)sh, 1u, sm, &cache, q, qrs, hpr, seq, ctx, rpos, sc, pt, prs, rows, spl, sstr, &sel, rpb, ps, pb, sb);
 }
 
-static inline SparkGpuError LmSplitLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *spt, uint64_t scap, float *pt, uint64_t prs, uint32_t rows, uint32_t spl, SparkGpuStream sm, const uint32_t *fp, const uint32_t *so)
+static inline SparkGpuError LmLatentShardSplitLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *spt, uint64_t scap, float *pt, uint64_t prs, uint32_t rows, uint32_t spl, SparkGpuStream sm, const uint32_t *fp, const uint32_t *so)
 {
 	const uint32_t th = hpr * cache.shard.degree; const uint64_t rf = (uint64_t)spl * th * LM_LATENT_SHARD_RECORD_FLOATS(lat);
 	if ( rows == 0u || spl == 0u || th == 0u || th % LM_LATENT_SHARD_QUERIES != 0u ) SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
-	if ( spl == 1u ) return LmRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q, qrs, hpr, th, seq, ctx, rpos, sc, pt, prs, rows, 1u, 0u, sm, LmLatentShardDenseC(hpr, fp, so));
+	if ( spl == 1u ) return LmLatentShardPrefillRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q, qrs, hpr, th, seq, ctx, rpos, sc, pt, prs, rows, 1u, 0u, sm, LmLatentShardDenseC(hpr, fp, so));
 	if ( spt == 0 || scap < rf ) SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
 	uint32_t ch = scap / rf < rows ? (uint32_t)(scap / rf) : rows;
 	for ( uint32_t f = 0u, cnt = 0u; f < rows; f += cnt )
 	{
 		cnt = rows - f < ch ? rows - f : ch;
 		const uint64_t srs = (uint64_t)cnt * hpr * LM_LATENT_SHARD_RECORD_FLOATS(lat), sstr = (uint64_t)cache.shard.degree * srs, rec = (uint64_t)f * hpr;
-		SparkGpuError e = LmRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q + rec * (lat + rope), qrs, hpr, th, seq + f, ctx, rpos + f, sc, spt, srs, cnt, spl, sstr, sm, LmLatentShardDenseC(hpr, fp != 0 ? fp + f : 0, so != 0 ? so + f : 0));
+		SparkGpuError e = LmLatentShardPrefillRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q + rec * (lat + rope), qrs, hpr, th, seq + f, ctx, rpos + f, sc, spt, srs, cnt, spl, sstr, sm, LmLatentShardDenseC(hpr, fp != 0 ? fp + f : 0, so != 0 ? so + f : 0));
 		if ( e == SPARK_GPU_SUCCESS ) e = AttnSharedSkl2_sh_attn_latent_split_merge_256(cnt, th, 1u, 0u, 1u, sm, spt, srs, sstr, spl, pt + rec * LM_LATENT_SHARD_RECORD_FLOATS(lat), prs, hpr, lat);
 		if ( e != SPARK_GPU_SUCCESS ) return e;
 	}
 	return SPARK_GPU_SUCCESS;
 }
 
-static inline SparkGpuError LmShardLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *spt, uint64_t scap, float *pt, uint64_t prs, uint32_t rows, SparkGpuStream sm)
+static inline SparkGpuError LmLatentShardDecodeLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *spt, uint64_t scap, float *pt, uint64_t prs, uint32_t rows, SparkGpuStream sm)
 {
 	const uint32_t th = hpr * cache.shard.degree, spl = rows != 0u ? LmLatentShardDecodeSplits(rows) : 1u;
-	if ( rows == 0u || rows >= LM_LATENT_SHARD_PREFILL_MIN_ROWS || th % LM_LATENT_SHARD_QUERIES != 0u || (spl > 1u && (spt == 0 || scap < LmShardSplitFloats(rows, th, lat))) ) SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
-	return LmSplitLaunchC(ps, pb, sb, lat, rope, cache, q, qrs, hpr, seq, ctx, rpos, sc, spt, scap, pt, prs, rows, spl, sm, 0, 0);
+	if ( rows == 0u || rows >= LM_LATENT_SHARD_PREFILL_MIN_ROWS || th % LM_LATENT_SHARD_QUERIES != 0u || (spl > 1u && (spt == 0 || scap < LmLatentShardDecodeSplitFloats(rows, th, lat))) ) SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	return LmLatentShardSplitLaunchC(ps, pb, sb, lat, rope, cache, q, qrs, hpr, seq, ctx, rpos, sc, spt, scap, pt, prs, rows, spl, sm, 0, 0);
 }
 
-static inline SparkGpuError LmGatherLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *pt, uint32_t rows, SparkGpuStream sm)
+static inline SparkGpuError LmLatentGatherPrefillLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *pt, uint32_t rows, SparkGpuStream sm)
 {
 	const uint32_t rpb = (hpr % 32u == 0u) ? 1u : (hpr % 16u == 0u) ? 2u : (hpr % 8u == 0u) ? 4u : (hpr % 4u == 0u) ? 8u : (hpr % 2u == 0u) ? 16u : 32u;
-	return LmRowsLaunchC(ps, pb, sb, lat, rope, rpb, cache, q, (uint64_t)rows * hpr * (lat + rope), hpr, hpr, seq, ctx, rpos, sc, pt, (uint64_t)rows * hpr * LM_LATENT_SHARD_RECORD_FLOATS(lat), rows, 1u, 0u, sm, LmLatentShardDenseC(hpr, 0, 0));
+	return LmLatentShardPrefillRowsLaunchC(ps, pb, sb, lat, rope, rpb, cache, q, (uint64_t)rows * hpr * (lat + rope), hpr, hpr, seq, ctx, rpos, sc, pt, (uint64_t)rows * hpr * LM_LATENT_SHARD_RECORD_FLOATS(lat), rows, 1u, 0u, sm, LmLatentShardDenseC(hpr, 0, 0));
 }
 
 static inline SparkGpuError LmLatentShardAttendHeadsLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, uint32_t th, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, const uint32_t *spos, uint32_t scnt, uint32_t dlim, float sc, float *pt, uint64_t prs, uint32_t rh, uint32_t rc, uint32_t rows, SparkGpuStream sm, const uint32_t *splp, const uint32_t *splo, uint32_t hpbl, const uint32_t *fp, const uint32_t *so)
@@ -95,10 +95,10 @@ static inline SparkGpuError LmLatentShardAttendHeadsLaunchC(uint32_t ps, uint32_
 	if ( rpos == 0 || (prs % 2u) != 0u ) LM_GPU_REFUSE("shard prefill attention: needs each row's position and an even partial stride (got %llu)\n", (unsigned long long)prs);
 	if ( LmLatentShardPrefillSharedBytesC(lat + rope) + list > LM_PREFILL_ATTN_SHARED_LIMIT ) LM_GPU_REFUSE("shard prefill attention: %u selected positions exceed shared memory limit %u\n", scnt, LM_PREFILL_ATTN_SHARED_LIMIT);
 	const LmLatentShardSelection sel = { spos, splp, splo, fp, so, scnt, dlim, rh, rc, 1u, pad, 0, 0, 0u };
-	return LmRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q, qrs, hpr, th, seq, ctx, rpos, sc, pt, prs, rows, 1u, 0u, sm, sel);
+	return LmLatentShardPrefillRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q, qrs, hpr, th, seq, ctx, rpos, sc, pt, prs, rows, 1u, 0u, sm, sel);
 }
 
-static inline SparkGpuError LmCoopLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, const uint32_t *spos, uint32_t scnt, uint32_t dlim, float sc, float *cp, uint64_t ccap, uint32_t *cd, uint32_t cde, float *pt, uint64_t prs, uint32_t rows, SparkGpuStream sm, const uint32_t *fp, const uint32_t *so, uint32_t cct)
+static inline SparkGpuError LmLatentShardAttendCoopLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, const uint32_t *spos, uint32_t scnt, uint32_t dlim, float sc, float *cp, uint64_t ccap, uint32_t *cd, uint32_t cde, float *pt, uint64_t prs, uint32_t rows, SparkGpuStream sm, const uint32_t *fp, const uint32_t *so, uint32_t cct)
 {
 	const uint32_t th = hpr * cache.shard.degree, gr = th < LM_LATENT_SHARD_QUERIES ? 1u : th / LM_LATENT_SHARD_QUERIES, pad = th < LM_LATENT_SHARD_QUERIES ? th : 0u;
 	const uint64_t rf = (uint64_t)gr * LM_LATENT_SHARD_COOP_MAX_SPLITS * LM_LATENT_SHARD_QUERIES * LM_LATENT_SHARD_RECORD_FLOATS(lat);
@@ -110,7 +110,7 @@ static inline SparkGpuError LmCoopLaunchC(uint32_t ps, uint32_t pb, uint32_t sb,
 	{
 		const uint32_t cnt = rows - f < ch ? rows - f : ch; const uint64_t rec = (uint64_t)f * hpr;
 		const LmLatentShardSelection sel = { spos != 0 ? spos + (uint64_t)f * scnt : 0, 0, 0, fp != 0 ? fp + f : 0, so != 0 ? so + f : 0, scnt, dlim, hpr, 1u, 1u, pad, cp, cd, cct };
-		SparkGpuError e = LmRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q + rec * (lat + rope), qrs, hpr, th, seq + f, ctx, rpos + f, sc, pt + rec * LM_LATENT_SHARD_RECORD_FLOATS(lat), prs, cnt, LM_LATENT_SHARD_COOP_MAX_SPLITS, 0u, sm, sel);
+		SparkGpuError e = LmLatentShardPrefillRowsLaunchC(ps, pb, sb, lat, rope, 1u, cache, q + rec * (lat + rope), qrs, hpr, th, seq + f, ctx, rpos + f, sc, pt + rec * LM_LATENT_SHARD_RECORD_FLOATS(lat), prs, cnt, LM_LATENT_SHARD_COOP_MAX_SPLITS, 0u, sm, sel);
 		if ( e != SPARK_GPU_SUCCESS ) return e;
 	}
 	return SPARK_GPU_SUCCESS;

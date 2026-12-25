@@ -381,7 +381,7 @@ static inline SparkStatus LmPassCreate(LmPass *p, const SparkStageRunnerStreamed
 	p->bounce = p->own_direct_fd >= 0 && (p->partner_direct_fd >= 0 || p->streams_experts == 0u) ? (uint8_t *)aligned_alloc(LM_PASS_DIRECT_ALIGN, (size_t)(LM_PASS_DIRECT_CHUNK + LM_PASS_DIRECT_ALIGN)) : 0;
 	p->stage_bounce = p->bounce != 0 ? (uint8_t *)aligned_alloc(LM_PASS_DIRECT_ALIGN, (size_t)(LM_PASS_DIRECT_CHUNK + LM_PASS_DIRECT_ALIGN)) : 0;
 	st = (p->partner_fd >= 0 || p->streams_experts == 0u) && p->own_fd >= 0 ? LmPassBuffers(p) : SPARK_STATUS_IO_ERROR;
-	if ( st == SPARK_STATUS_OK && (GpuStreamCreateFlags(&p->gather_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS || GpuStreamCreateFlags(&p->copy_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS) ) st = SPARK_STATUS_IO_ERROR;
+	if ( st == SPARK_STATUS_OK && (SparkGpuStreamCreateWithFlags(&p->gather_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS || SparkGpuStreamCreateWithFlags(&p->copy_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS) ) st = SPARK_STATUS_IO_ERROR;
 	for ( uint32_t i = 0u; st == SPARK_STATUS_OK && i < p->config.dense_buffers; i++ ) if ( SparkGpuEventCreateWithFlags(&p->dense_done[i], SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) st = SPARK_STATUS_IO_ERROR;
 	for ( uint32_t i = 0u; st == SPARK_STATUS_OK && i < p->config.expert_slots; i++ ) if ( SparkGpuEventCreateWithFlags(&p->slot_done[i], SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) st = SPARK_STATUS_IO_ERROR;
 	for ( uint32_t i = 0u; st == SPARK_STATUS_OK && i < p->layers * 3u; i++ ) if ( SparkGpuEventCreate(&p->marks[i / 3u][i % 3u]) != SPARK_GPU_SUCCESS ) st = SPARK_STATUS_IO_ERROR;

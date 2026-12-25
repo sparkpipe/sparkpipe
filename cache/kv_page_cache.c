@@ -14,20 +14,20 @@
 extern SparkStatus SparkKvPageStoreSample(const SparkKvPageStore *store,SparkKvPageStore *sample);
 extern SparkStatus SparkKvPageStoreListValidPages(const SparkKvPageStore *store,uint32_t limit,uint32_t *stack_pages,uint32_t stack_capacity,uint32_t **pages_out,uint32_t *count_out);
 
-static uint64_t page_cache_hash_identity(const SparkModelDriverCacheIdentity *identity, uint32_t token_count)
+static uint64_t SparkKvPageCacheHashIdentity(const SparkModelDriverCacheIdentity *identity, uint32_t token_count)
 {
-	uint64_t hash = SparkFnvHashBytes(SparkFnvInitWide(), identity->sha256, sizeof(identity->sha256));
-	return SparkFnvMixWide(SparkFnvHashWide(hash, token_count));
+	uint64_t hash = SparkFnv1a64Bytes(SparkFnv1a64Init(), identity->sha256, sizeof(identity->sha256));
+	return SparkFnv1a64Mix(SparkFnv1a64U64(hash, token_count));
 }
 
 static uint32_t SparkKvPageCacheBucket(const SparkKvPageCache *cache,
 	const SparkModelDriverCacheIdentity *identity, uint32_t token_count)
 {
-	return((uint32_t)(page_cache_hash_identity(identity,token_count) %
+	return((uint32_t)(SparkKvPageCacheHashIdentity(identity,token_count) %
 		cache->hash_bucket_count));
 }
 
-static uint32_t cache_configuration_is_valid(const SparkKvPageCacheConfiguration *configuration)
+static uint32_t SparkKvPageCacheConfigurationIsValid(const SparkKvPageCacheConfiguration *configuration)
 {
 	return(configuration != 0 && configuration->abi_version == SPARK_KV_PAGE_CACHE_ABI_VERSION &&
 		configuration->descriptor_bytes == SPARK_KV_PAGE_CACHE_CONFIGURATION_BYTES &&
@@ -43,7 +43,7 @@ static uint32_t cache_configuration_is_valid(const SparkKvPageCacheConfiguration
 		configuration->entry_indices_by_logical_page != 0 ? 1u : 0u);
 }
 
-static uint32_t page_cache_is_valid(const SparkKvPageCache *cache)
+static uint32_t SparkKvPageCacheIsValid(const SparkKvPageCache *cache)
 {
 	return(cache != 0 && cache->abi_version == SPARK_KV_PAGE_CACHE_ABI_VERSION &&
 		cache->descriptor_bytes == SPARK_KV_PAGE_CACHE_BYTES &&
@@ -52,22 +52,22 @@ static uint32_t page_cache_is_valid(const SparkKvPageCache *cache)
 		cache->hash_bucket_heads != 0 && cache->entry_indices_by_logical_page != 0 ? 1u : 0u);
 }
 
-SparkStatus KvAttachStateStore(SparkKvPageCache *cache,SparkKvPageStore *store,uint32_t anchor_token_count)
+SparkStatus SparkKvPageCacheAttachStateStore(SparkKvPageCache *cache,SparkKvPageStore *store,uint32_t anchor_token_count)
 {
-	if ( page_cache_is_valid(cache) == 0u || cache->page_store == 0 || cache->state_store != 0 || store == 0 || store == cache->page_store || store->abi_version != SPARK_KV_PAGE_STORE_ABI_VERSION || store->descriptor_bytes != SPARK_KV_PAGE_STORE_BYTES || store->worker_state == 0 || store->logical_page_capacity < cache->kv_cache_arena->logical_block_count ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->page_store == 0 || cache->state_store != 0 || store == 0 || store == cache->page_store || store->abi_version != SPARK_KV_PAGE_STORE_ABI_VERSION || store->descriptor_bytes != SPARK_KV_PAGE_STORE_BYTES || store->worker_state == 0 || store->logical_page_capacity < cache->kv_cache_arena->logical_block_count ||
 		anchor_token_count == 0u || anchor_token_count % cache->kv_cache_arena->block_token_count != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( cache->live_sequence_count != 0u || cache->published_page_count != 0u || store->backing_page_count != 0u )
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	cache->state_store = store;
 	cache->state_anchor_token_count = anchor_token_count;
-	return SPARK_STATUS_OK;
+	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkKvPageCacheInitialize(SparkKvPageCache *cache, const SparkKvPageCacheConfiguration *configuration)
 {
 	uint32_t index;
-	if ( cache == 0 || cache_configuration_is_valid(configuration) == 0u )
+	if ( cache == 0 || SparkKvPageCacheConfigurationIsValid(configuration) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(cache,0,sizeof(*cache));
 	cache->abi_version = SPARK_KV_PAGE_CACHE_ABI_VERSION;
@@ -103,15 +103,15 @@ SparkStatus SparkKvPageCacheInitialize(SparkKvPageCache *cache, const SparkKvPag
 		cache->hash_bucket_heads[index] = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	for (index=0u; index<cache->kv_cache_arena->logical_block_count; index++)
 		cache->entry_indices_by_logical_page[index] = SPARK_KV_PAGE_CACHE_NO_INDEX;
-	return SPARK_STATUS_OK;
+	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_relieve_backing(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count);
-static void page_cache_backing_outcome(SparkKvPageCache *cache,SparkStatus status,uint32_t backing_full);
-static uint32_t discard_instead_of_spill(SparkKvPageCache *cache,uint64_t slots_needed);
-static void cache_clear_sequence_keep(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence);
+static SparkStatus SparkKvPageCacheRelieveBacking(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count);
+static void SparkKvPageCacheBackingOutcome(SparkKvPageCache *cache,SparkStatus status,uint32_t backing_full);
+static uint32_t SparkKvPageCacheDiscardInsteadOfSpill(SparkKvPageCache *cache,uint64_t slots_needed);
+static void SparkKvPageCacheClearSequenceKeep(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence);
 
-static SparkStatus page_cache_prefetch_relieved(SparkKvPageCache *cache,const uint32_t *pages,uint32_t page_count,uint32_t page)
+static SparkStatus SparkKvPageCachePrefetchRelieved(SparkKvPageCache *cache,const uint32_t *pages,uint32_t page_count,uint32_t page)
 {
 	uint64_t before = cache->kv_cache_arena->park_backing_full_count,stalls = cache->kv_cache_arena->park_stall_count;
 	uint32_t backing_full = 0u;
@@ -120,17 +120,17 @@ static SparkStatus page_cache_prefetch_relieved(SparkKvPageCache *cache,const ui
 	while ( status == SPARK_STATUS_CAPACITY_EXCEEDED && cache->kv_cache_arena->park_backing_full_count != before ) {
 		backing_full = 1u;
 		before = cache->kv_cache_arena->park_backing_full_count;
-		if ( page_cache_relieve_backing(cache,pages,page_count) != SPARK_STATUS_OK ) break;
+		if ( SparkKvPageCacheRelieveBacking(cache,pages,page_count) != SPARK_STATUS_OK ) break;
 		status = SparkKvPageStorePrefetch(cache->page_store,cache->kv_cache_arena,pages[page]);
 	}
 	if ( status == SPARK_STATUS_IO_ERROR && cache->kv_cache_arena->park_stall_count != stalls &&
-		discard_instead_of_spill(cache,1u) != 0u )
+		SparkKvPageCacheDiscardInsteadOfSpill(cache,1u) != 0u )
 		status = SparkKvPageStorePrefetch(cache->page_store,cache->kv_cache_arena,pages[page]);
-	page_cache_backing_outcome(cache,status,backing_full);
-	return status;
+	SparkKvPageCacheBackingOutcome(cache,status,backing_full);
+	return(status);
 }
 
-static SparkStatus cache_ensure_resident_pages(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheEnsureResidentPages(SparkKvPageCache *cache,
 	const uint32_t *logical_page_indices, uint32_t logical_page_count)
 {
 	SparkKvCacheBlockView view;
@@ -142,20 +142,20 @@ static SparkStatus cache_ensure_resident_pages(SparkKvPageCache *cache,
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	for (page=0u; page<logical_page_count; page++) {
-		status = KvCacheArenaResolve(cache->kv_cache_arena, logical_page_indices[page],&view);
+		status = SparkKvCacheArenaResolveBlock(cache->kv_cache_arena, logical_page_indices[page],&view);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		if ( (view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u ) continue;
 		if ( cache->page_store == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
-		status = page_cache_prefetch_relieved(cache,logical_page_indices,logical_page_count,page);
+		status = SparkKvPageCachePrefetchRelieved(cache,logical_page_indices,logical_page_count,page);
 		if ( status == SPARK_STATUS_BUSY )
 			result = SPARK_STATUS_BUSY;
 		else if ( status != SPARK_STATUS_OK )
 			SPARK_RETURN(status);
 	}
-	return result;
+	return(result);
 }
 
-static void page_cache_lru_unlink(SparkKvPageCache *cache, uint32_t entry_index)
+static void SparkKvPageCacheLruUnlink(SparkKvPageCache *cache, uint32_t entry_index)
 {
 	SparkKvPageCacheEntry *entry;
 	entry = &cache->entries[entry_index];
@@ -171,7 +171,7 @@ static void page_cache_lru_unlink(SparkKvPageCache *cache, uint32_t entry_index)
 	entry->lru_next = SPARK_KV_PAGE_CACHE_NO_INDEX;
 }
 
-static void cache_lru_link_after(SparkKvPageCache *cache, uint32_t entry_index, uint32_t previous)
+static void SparkKvPageCacheLruLinkAfter(SparkKvPageCache *cache, uint32_t entry_index, uint32_t previous)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t next;
@@ -189,14 +189,14 @@ static void cache_lru_link_after(SparkKvPageCache *cache, uint32_t entry_index, 
 		cache->entries[next].lru_prev = entry_index;
 }
 
-static uint32_t page_cache_lru_predecessor(const SparkKvPageCache *cache, uint64_t epoch)
+static uint32_t SparkKvPageCacheLruPredecessor(const SparkKvPageCache *cache, uint64_t epoch)
 {
 	uint32_t forward,backward;
 	forward = cache->lru_head;
 	backward = cache->lru_tail;
 	for (;;) {
 		if ( backward == SPARK_KV_PAGE_CACHE_NO_INDEX || cache->entries[backward].last_used_epoch < epoch )
-			return backward;
+			return(backward);
 		if ( forward == SPARK_KV_PAGE_CACHE_NO_INDEX ) return(cache->lru_tail);
 		if ( cache->entries[forward].last_used_epoch > epoch ) return(cache->entries[forward].lru_prev);
 		backward = cache->entries[backward].lru_prev;
@@ -207,19 +207,19 @@ static uint32_t page_cache_lru_predecessor(const SparkKvPageCache *cache, uint64
 static void SparkKvPageCacheReference(SparkKvPageCache *cache, uint32_t entry_index)
 {
 	if ( cache->entries[entry_index].reference_count++ == 0u )
-		page_cache_lru_unlink(cache,entry_index);
+		SparkKvPageCacheLruUnlink(cache,entry_index);
 }
 
 static void SparkKvPageCacheDereference(SparkKvPageCache *cache, uint32_t entry_index)
 {
 	if ( --cache->entries[entry_index].reference_count == 0u )
-		cache_lru_link_after(cache,entry_index,page_cache_lru_predecessor(cache,cache->entries[entry_index].last_used_epoch));
+		SparkKvPageCacheLruLinkAfter(cache,entry_index,SparkKvPageCacheLruPredecessor(cache,cache->entries[entry_index].last_used_epoch));
 }
 
-static uint64_t page_cache_wall_seconds(void)
+static uint64_t SparkKvPageCacheWallSeconds(void)
 {
 	struct timespec now;
-	if ( clock_gettime(CLOCK_REALTIME,&now) != 0 ) return 0u;
+	if ( clock_gettime(CLOCK_REALTIME,&now) != 0 ) return(0u);
 	return((uint64_t)now.tv_sec);
 }
 
@@ -227,10 +227,10 @@ static void SparkKvPageCacheTouch(SparkKvPageCache *cache, uint32_t entry_index)
 {
 	cache->epoch++;
 	cache->entries[entry_index].last_used_epoch = cache->epoch;
-	cache->entries[entry_index].used_seconds = page_cache_wall_seconds();
+	cache->entries[entry_index].used_seconds = SparkKvPageCacheWallSeconds();
 	if ( cache->entries[entry_index].reference_count != 0u ) return;
-	page_cache_lru_unlink(cache,entry_index);
-	cache_lru_link_after(cache,entry_index,cache->lru_tail);
+	SparkKvPageCacheLruUnlink(cache,entry_index);
+	SparkKvPageCacheLruLinkAfter(cache,entry_index,cache->lru_tail);
 }
 
 static uint32_t SparkKvPageCacheReused(const SparkKvPageCache *cache,uint32_t entry_index)
@@ -238,7 +238,7 @@ static uint32_t SparkKvPageCacheReused(const SparkKvPageCache *cache,uint32_t en
 	return((cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) != 0u ? 1u : 0u);
 }
 
-static void page_cache_mark_reused(SparkKvPageCache *cache,uint32_t entry_index)
+static void SparkKvPageCacheMarkReused(SparkKvPageCache *cache,uint32_t entry_index)
 {
 	while ( entry_index < cache->entry_capacity && SparkKvPageCacheReused(cache,entry_index) == 0u ) {
 		cache->entries[entry_index].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED;
@@ -246,7 +246,7 @@ static void page_cache_mark_reused(SparkKvPageCache *cache,uint32_t entry_index)
 	}
 }
 
-static SparkKvPageCacheUnread *page_cache_unread_slot(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,uint32_t *tag)
+static SparkKvPageCacheUnread *SparkKvPageCacheUnreadSlot(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,uint32_t *tag)
 {
 	uint64_t value;
 	memcpy(&value,identity->sha256,sizeof(value));
@@ -255,29 +255,29 @@ static SparkKvPageCacheUnread *page_cache_unread_slot(SparkKvPageCache *cache,co
 	return(&cache->unread[(uint32_t)(value >> 32) & (cache->unread_capacity - 1u)]);
 }
 
-static void page_cache_remember_unread(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,uint64_t used_seconds)
+static void SparkKvPageCacheRememberUnread(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,uint64_t used_seconds)
 {
 	SparkKvPageCacheUnread *slot;
 	uint32_t tag;
 	if ( cache->unread == 0 ) return;
-	slot = page_cache_unread_slot(cache,identity,token_count,&tag);
+	slot = SparkKvPageCacheUnreadSlot(cache,identity,token_count,&tag);
 	slot->tag = tag;
 	slot->used_seconds = (uint32_t)used_seconds;
 }
 
-static uint32_t page_cache_take_unread(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+static uint32_t SparkKvPageCacheTakeUnread(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	SparkKvPageCacheUnread *slot;
 	uint32_t tag;
 	if ( cache->unread == 0 ) return(0u);
-	slot = page_cache_unread_slot(cache,identity,token_count,&tag);
+	slot = SparkKvPageCacheUnreadSlot(cache,identity,token_count,&tag);
 	if ( slot->tag != tag ) return(0u);
 	memset(slot,0,sizeof(*slot));
 	cache->unread_return_count++;
 	return(1u);
 }
 
-static uint32_t page_cache_find_entry(SparkKvPageCache *cache,
+static uint32_t SparkKvPageCacheFindEntry(SparkKvPageCache *cache,
 	const SparkModelDriverCacheIdentity *identity, uint32_t token_count, uint32_t record_stats)
 {
 	SparkKvPageCacheEntry *entry;
@@ -301,7 +301,7 @@ static uint32_t page_cache_find_entry(SparkKvPageCache *cache,
 	return(SPARK_KV_PAGE_CACHE_NO_INDEX);
 }
 
-static uint32_t cache_find_entry_const(const SparkKvPageCache *cache,
+static uint32_t SparkKvPageCacheFindEntryConst(const SparkKvPageCache *cache,
 	const SparkModelDriverCacheIdentity *identity, uint32_t token_count)
 {
 	const SparkKvPageCacheEntry *entry;
@@ -319,7 +319,7 @@ static uint32_t cache_find_entry_const(const SparkKvPageCache *cache,
 	return(SPARK_KV_PAGE_CACHE_NO_INDEX);
 }
 
-static void page_cache_unlink_entry(SparkKvPageCache *cache, uint32_t entry_index)
+static void SparkKvPageCacheUnlinkEntry(SparkKvPageCache *cache, uint32_t entry_index)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t bucket,*link;
@@ -335,13 +335,13 @@ static void page_cache_unlink_entry(SparkKvPageCache *cache, uint32_t entry_inde
 	}
 }
 
-static uint32_t page_cache_copy_pins(const SparkKvPageCache *cache,uint32_t logical_page_index)
+static uint32_t SparkKvPageCacheCopyPins(const SparkKvPageCache *cache,uint32_t logical_page_index)
 {
 	return(cache->device_copy.destination_pins != 0 ?
 		cache->device_copy.destination_pins(cache->device_copy.context,logical_page_index) : 0u);
 }
 
-static uint32_t page_cache_shared_slot(const SparkKvPageCache *cache,uint32_t logical_page_index)
+static uint32_t SparkKvPageCacheSharedSlot(const SparkKvPageCache *cache,uint32_t logical_page_index)
 {
 	const SparkKvCacheBlock *block;
 	if ( cache->shared_index == 0 || logical_page_index >= cache->kv_cache_arena->logical_block_count )
@@ -353,9 +353,9 @@ static uint32_t page_cache_shared_slot(const SparkKvPageCache *cache,uint32_t lo
 	return(block->resident_slot_index - cache->kv_cache_arena->shared_page_base);
 }
 
-static void page_cache_drop_shared(SparkKvPageCache *cache,uint32_t logical_page_index)
+static void SparkKvPageCacheDropShared(SparkKvPageCache *cache,uint32_t logical_page_index)
 {
-	uint32_t slot = page_cache_shared_slot(cache,logical_page_index);
+	uint32_t slot = SparkKvPageCacheSharedSlot(cache,logical_page_index);
 	if ( slot == SPARK_KV_SHARED_NO_SLOT ) return;
 	if ( SparkKvSharedIndexWriting(cache->shared_index,slot) != 0u )
 		SparkKvSharedIndexAbandon(cache->shared_index,slot);
@@ -364,29 +364,29 @@ static void page_cache_drop_shared(SparkKvPageCache *cache,uint32_t logical_page
 	cache->shared_generations[logical_page_index] = 0u;
 }
 
-static uint32_t cache_page_can_discard(const SparkKvPageCache *cache,uint32_t logical_page_index)
+static uint32_t SparkKvPageCachePageCanDiscard(const SparkKvPageCache *cache,uint32_t logical_page_index)
 {
 	const SparkKvCacheBlock *block;
 	uint32_t pins;
 	if ( logical_page_index >= cache->kv_cache_arena->logical_block_count ) return(0u);
-	pins = page_cache_copy_pins(cache,logical_page_index);
+	pins = SparkKvPageCacheCopyPins(cache,logical_page_index);
 	block = &cache->kv_cache_arena->blocks[logical_page_index];
 	return((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) != 0u && block->reference_count == 1u && block->residency_reference_count == pins && (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) == 0u &&
 		((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) == 0u || pins == 0u));
 }
 
-static SparkStatus cache_discard_logical_page(SparkKvPageCache *cache, uint32_t logical_page_index)
+static SparkStatus SparkKvPageCacheDiscardLogicalPage(SparkKvPageCache *cache, uint32_t logical_page_index)
 {
 	SparkKvCacheBlockView view;
 	SparkStatus status;
 	uint32_t pins;
-	pins = page_cache_copy_pins(cache,logical_page_index);
-	if ( cache_page_can_discard(cache,logical_page_index) == 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
+	pins = SparkKvPageCacheCopyPins(cache,logical_page_index);
+	if ( SparkKvPageCachePageCanDiscard(cache,logical_page_index) == 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	if ( cache->page_store != 0 && (cache->kv_cache_arena->blocks[logical_page_index].flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) == 0u ) {
-		status = KvCacheArenaResolve(cache->kv_cache_arena, logical_page_index,&view);
+		status = SparkKvCacheArenaResolveBlock(cache->kv_cache_arena, logical_page_index,&view);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		if ( cache->state_store != 0 )
-			status = SparkKvStoreInvalidatePair(cache->page_store,cache->state_store,logical_page_index,view.generation);
+			status = SparkKvPageStoreInvalidatePair(cache->page_store,cache->state_store,logical_page_index,view.generation);
 		else
 			status = SparkKvPageStoreInvalidate(cache->page_store,logical_page_index,view.generation);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -396,38 +396,38 @@ static SparkStatus cache_discard_logical_page(SparkKvPageCache *cache, uint32_t 
 	if ( pins != 0u )
 		return(cache->device_copy.defer_free(cache->device_copy.context,logical_page_index) == SPARK_STATUS_OK ?
 			SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR);
-	page_cache_drop_shared(cache,logical_page_index);
+	SparkKvPageCacheDropShared(cache,logical_page_index);
 	return(SparkKvCacheArenaFreeBlock(cache->kv_cache_arena,logical_page_index));
 }
 
 #define SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW 32u
 #define SPARK_KV_PAGE_CACHE_BUSY_VICTIMS 16u
 
-static uint32_t page_cache_save_eligible(const SparkKvPageCache *cache,uint32_t entry_index);
-static uint32_t page_cache_state_unsaved(const SparkKvPageCache *cache,uint32_t entry_index);
-static uint32_t cache_save_is_pending(const SparkKvPageCacheSnapshot *snapshot,uint32_t terminal);
-static SparkStatus page_cache_save_push(SparkKvPageCache *cache,uint32_t terminal);
-static uint32_t page_cache_entry_unsaved(const SparkKvPageCache *cache,uint32_t entry_index);
-static uint32_t cache_page_is_protected(const uint32_t *pages,uint32_t count,uint32_t page);
-static void cache_forget_saved_state(SparkKvPageCache *cache,uint32_t entry_index);
+static uint32_t SparkKvPageCacheSaveEligible(const SparkKvPageCache *cache,uint32_t entry_index);
+static uint32_t SparkKvPageCacheStateUnsaved(const SparkKvPageCache *cache,uint32_t entry_index);
+static uint32_t SparkKvPageCacheSaveIsPending(const SparkKvPageCacheSnapshot *snapshot,uint32_t terminal);
+static SparkStatus SparkKvPageCacheSavePush(SparkKvPageCache *cache,uint32_t terminal);
+static uint32_t SparkKvPageCacheEntryUnsaved(const SparkKvPageCache *cache,uint32_t entry_index);
+static uint32_t SparkKvPageCachePageIsProtected(const uint32_t *pages,uint32_t count,uint32_t page);
+static void SparkKvPageCacheForgetSavedState(SparkKvPageCache *cache,uint32_t entry_index);
 
-static uint32_t cache_discard_is_safe(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheDiscardIsSafe(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	if ( cache->snapshot == 0 || (cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) != 0u || SparkKvPageCacheReused(cache,entry_index) == 0u )
 		return(1u);
-	return(page_cache_save_eligible(cache,entry_index) == 0u ? 1u : 0u);
+	return(SparkKvPageCacheSaveEligible(cache,entry_index) == 0u ? 1u : 0u);
 }
 
-static uint32_t page_cache_select_victim(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count,uint32_t *unsaved_out)
+static uint32_t SparkKvPageCacheSelectVictim(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count,uint32_t *unsaved_out)
 {
 	uint32_t candidates[SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW],count = 0u,entry,index,best = SPARK_KV_PAGE_CACHE_NO_INDEX,best_safe = 0u,safe;
 	*unsaved_out = 0u;
 	for (entry=cache->lru_head; entry != SPARK_KV_PAGE_CACHE_NO_INDEX && count < SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW; entry=cache->entries[entry].lru_next)
-		if ( cache_page_can_discard(cache,cache->entries[entry].logical_page_index) != 0u &&
-			cache_page_is_protected(protected_pages,protected_count,cache->entries[entry].logical_page_index) == 0u )
+		if ( SparkKvPageCachePageCanDiscard(cache,cache->entries[entry].logical_page_index) != 0u &&
+			SparkKvPageCachePageIsProtected(protected_pages,protected_count,cache->entries[entry].logical_page_index) == 0u )
 			candidates[count++] = entry;
 	for (index=0u; index<count; index++) {
-		safe = cache_discard_is_safe(cache,candidates[index]);
+		safe = SparkKvPageCacheDiscardIsSafe(cache,candidates[index]);
 		if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX || cache->entries[candidates[index]].priority < cache->entries[best].priority ||
 			(cache->entries[candidates[index]].priority == cache->entries[best].priority && safe != 0u && best_safe == 0u) ) {
 			best = candidates[index];
@@ -436,14 +436,14 @@ static uint32_t page_cache_select_victim(SparkKvPageCache *cache,const uint32_t 
 	}
 	if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX ) return(best);
 	for (index=0u; index<count; index++)
-		if ( candidates[index] != best && cache_discard_is_safe(cache,candidates[index]) == 0u &&
-			cache_save_is_pending(cache->snapshot,candidates[index]) == 0u && page_cache_save_push(cache,candidates[index]) == SPARK_STATUS_OK )
+		if ( candidates[index] != best && SparkKvPageCacheDiscardIsSafe(cache,candidates[index]) == 0u &&
+			SparkKvPageCacheSaveIsPending(cache->snapshot,candidates[index]) == 0u && SparkKvPageCacheSavePush(cache,candidates[index]) == SPARK_STATUS_OK )
 			cache->snapshot->demote_queued_count++;
 	*unsaved_out = best_safe == 0u ? 1u : 0u;
 	return(best);
 }
 
-static uint32_t page_cache_resident_victim(const SparkKvPageCache *cache,uint32_t unread_only)
+static uint32_t SparkKvPageCacheResidentVictim(const SparkKvPageCache *cache,uint32_t unread_only)
 {
 	const SparkKvPageCacheEntry *entry,*victim;
 	uint32_t entry_index,logical_page_index,resident_slot,victim_index;
@@ -460,7 +460,7 @@ static uint32_t page_cache_resident_victim(const SparkKvPageCache *cache,uint32_
 		if ( entry_index >= cache->entry_capacity ) return(SPARK_KV_PAGE_CACHE_NO_INDEX);
 		entry = &cache->entries[entry_index];
 		if ( (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) == 0u ||
-			entry->reference_count != 0u || cache_page_can_discard(cache,entry->logical_page_index) == 0u ||
+			entry->reference_count != 0u || SparkKvPageCachePageCanDiscard(cache,entry->logical_page_index) == 0u ||
 			(unread_only != 0u && (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) != 0u) )
 			continue;
 		if ( victim == 0 || entry->priority < victim->priority ||
@@ -472,7 +472,7 @@ static uint32_t page_cache_resident_victim(const SparkKvPageCache *cache,uint32_
 	return(victim_index);
 }
 
-static SparkStatus evict_entry_in_chain(SparkKvPageCache *cache, uint32_t entry_index, uint32_t on_lru,
+static SparkStatus SparkKvPageCacheEvictEntryInChain(SparkKvPageCache *cache, uint32_t entry_index, uint32_t on_lru,
 	uint32_t relink_parent)
 {
 	SparkKvPageCacheEntry *entry;
@@ -483,16 +483,16 @@ static SparkStatus evict_entry_in_chain(SparkKvPageCache *cache, uint32_t entry_
 	if ( (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) == 0u || entry->reference_count != 0u )
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	parent = entry->parent_entry_index;
-	status = cache_discard_logical_page(cache,entry->logical_page_index);
+	status = SparkKvPageCacheDiscardLogicalPage(cache,entry->logical_page_index);
 	if ( status != SPARK_STATUS_OK ) {
 		if ( on_lru == 0u )
-			cache_lru_link_after(cache,entry_index,page_cache_lru_predecessor(cache,entry->last_used_epoch));
+			SparkKvPageCacheLruLinkAfter(cache,entry_index,SparkKvPageCacheLruPredecessor(cache,entry->last_used_epoch));
 		SPARK_RETURN(status);
 	}
 	cache->entry_indices_by_logical_page[entry->logical_page_index] = SPARK_KV_PAGE_CACHE_NO_INDEX;
-	page_cache_unlink_entry(cache,entry_index);
+	SparkKvPageCacheUnlinkEntry(cache,entry_index);
 	if ( on_lru != 0u )
-		page_cache_lru_unlink(cache,entry_index);
+		SparkKvPageCacheLruUnlink(cache,entry_index);
 	if ( parent != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		if ( parent >= cache->entry_capacity || cache->entries[parent].reference_count == 0u ||
 			(relink_parent == 0u && cache->entries[parent].reference_count != 1u) )
@@ -514,7 +514,7 @@ static SparkStatus evict_entry_in_chain(SparkKvPageCache *cache, uint32_t entry_
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_evict_entry(SparkKvPageCache *cache, uint32_t entry_index)
+static SparkStatus SparkKvPageCacheEvictEntry(SparkKvPageCache *cache, uint32_t entry_index)
 {
 	SparkModelDriverCacheIdentity identity;
 	uint32_t flags,token_count;
@@ -525,16 +525,16 @@ static SparkStatus page_cache_evict_entry(SparkKvPageCache *cache, uint32_t entr
 	token_count = cache->entries[entry_index].token_count;
 	identity = cache->entries[entry_index].identity;
 	used_seconds = cache->entries[entry_index].used_seconds;
-	status = evict_entry_in_chain(cache,entry_index,1u,1u);
+	status = SparkKvPageCacheEvictEntryInChain(cache,entry_index,1u,1u);
 	if ( status != SPARK_STATUS_OK || (flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) != 0u ) return(status);
 	if ( (flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_REUSED) == 0u )
 		cache->unread_discard_count++;
 	if ( (flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) == 0u )
-		page_cache_remember_unread(cache,&identity,token_count,used_seconds);
+		SparkKvPageCacheRememberUnread(cache,&identity,token_count,used_seconds);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_vacate_page(SparkKvPageCache *cache,uint32_t page)
+static SparkStatus SparkKvPageCacheVacatePage(SparkKvPageCache *cache,uint32_t page)
 {
 	SparkKvCacheArena *arena = cache->kv_cache_arena;
 	const SparkKvCacheBlock *block;
@@ -544,10 +544,10 @@ static SparkStatus page_cache_vacate_page(SparkKvPageCache *cache,uint32_t page)
 	block = &arena->blocks[page];
 	entry_index = cache->entry_indices_by_logical_page[page];
 	if ( entry_index < cache->entry_capacity && (cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) != 0u &&
-		cache->entries[entry_index].reference_count == 0u && cache_page_can_discard(cache,page) != 0u )
+		cache->entries[entry_index].reference_count == 0u && SparkKvPageCachePageCanDiscard(cache,page) != 0u )
 		discardable = 1u;
-	if ( discardable != 0u && cache_discard_is_safe(cache,entry_index) != 0u )
-		return(page_cache_evict_entry(cache,entry_index));
+	if ( discardable != 0u && SparkKvPageCacheDiscardIsSafe(cache,entry_index) != 0u )
+		return(SparkKvPageCacheEvictEntry(cache,entry_index));
 	if ( (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u || block->residency_reference_count != 0u )
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	status = SparkKvCacheArenaParkResidentBlock(arena,page);
@@ -555,15 +555,15 @@ static SparkStatus page_cache_vacate_page(SparkKvPageCache *cache,uint32_t page)
 		SPARK_RETURN(status);
 	if ( cache->snapshot != 0 )
 		cache->snapshot->evicted_unsaved_count++;
-	return(page_cache_evict_entry(cache,entry_index));
+	return(SparkKvPageCacheEvictEntry(cache,entry_index));
 }
 
-SparkStatus KvPageCacheVacate(SparkKvPageCache *cache,uint32_t limit,uint32_t *kept_limit,uint32_t *vacated_pages)
+SparkStatus SparkKvPageCacheVacateResident(SparkKvPageCache *cache,uint32_t limit,uint32_t *kept_limit,uint32_t *vacated_pages)
 {
 	SparkKvCacheArena *arena;
 	uint64_t held;
 	uint32_t slot,page;
-	if ( page_cache_is_valid(cache) == 0u || kept_limit == 0 || vacated_pages == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || kept_limit == 0 || vacated_pages == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	arena = cache->kv_cache_arena;
 	*vacated_pages = 0u;
@@ -571,7 +571,7 @@ SparkStatus KvPageCacheVacate(SparkKvPageCache *cache,uint32_t limit,uint32_t *k
 	while ( slot > limit ) {
 		page = arena->resident_slot_logical_block_indices[slot - 1u];
 		if ( page != SPARK_KV_CACHE_NO_BLOCK ) {
-			if ( page_cache_vacate_page(cache,page) != SPARK_STATUS_OK || arena->resident_slot_logical_block_indices[slot - 1u] != SPARK_KV_CACHE_NO_BLOCK )
+			if ( SparkKvPageCacheVacatePage(cache,page) != SPARK_STATUS_OK || arena->resident_slot_logical_block_indices[slot - 1u] != SPARK_KV_CACHE_NO_BLOCK )
 				break;
 			(*vacated_pages)++;
 		}
@@ -584,7 +584,7 @@ SparkStatus KvPageCacheVacate(SparkKvPageCache *cache,uint32_t limit,uint32_t *k
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t cache_page_is_protected(const uint32_t *pages,uint32_t count,uint32_t page)
+static uint32_t SparkKvPageCachePageIsProtected(const uint32_t *pages,uint32_t count,uint32_t page)
 {
 	uint32_t index;
 	for (index=0u; index<count; index++)
@@ -592,7 +592,7 @@ static uint32_t cache_page_is_protected(const uint32_t *pages,uint32_t count,uin
 	return(0u);
 }
 
-static uint32_t page_cache_yield_save(SparkKvPageCache *cache)
+static uint32_t SparkKvPageCacheYieldSave(SparkKvPageCache *cache)
 {
 	SparkKvPageCacheSnapshot *snapshot = cache->snapshot;
 	uint32_t index,terminal,best = 0u,chosen = SPARK_KV_PAGE_CACHE_NO_INDEX;
@@ -621,7 +621,7 @@ static uint32_t page_cache_yield_save(SparkKvPageCache *cache)
 	return(1u);
 }
 
-static SparkStatus cache_evict_unused_except(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
+static SparkStatus SparkKvPageCacheEvictUnusedExcept(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
 {
 	uint32_t held[SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES + SPARK_KV_PAGE_CACHE_BUSY_VICTIMS],count = protected_count,busy = 0u,entry,unsaved;
 	SparkStatus status;
@@ -630,12 +630,12 @@ static SparkStatus cache_evict_unused_except(SparkKvPageCache *cache,const uint3
 	if ( protected_count != 0u )
 		memcpy(held,protected_pages,(size_t)protected_count * sizeof(held[0]));
 	for (;;) {
-		entry = page_cache_select_victim(cache,held,count,&unsaved);
+		entry = SparkKvPageCacheSelectVictim(cache,held,count,&unsaved);
 		if ( entry == SPARK_KV_PAGE_CACHE_NO_INDEX ) {
-			if ( page_cache_yield_save(cache) != 0u ) continue;
+			if ( SparkKvPageCacheYieldSave(cache) != 0u ) continue;
 			return(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
-		status = page_cache_evict_entry(cache,entry);
+		status = SparkKvPageCacheEvictEntry(cache,entry);
 		if ( status == SPARK_STATUS_OK && unsaved != 0u )
 			cache->snapshot->evicted_unsaved_count++;
 		if ( status != SPARK_STATUS_BUSY || busy == SPARK_KV_PAGE_CACHE_BUSY_VICTIMS ) return(status);
@@ -644,38 +644,38 @@ static SparkStatus cache_evict_unused_except(SparkKvPageCache *cache,const uint3
 	}
 }
 
-SparkStatus KvCacheEvictUnused(SparkKvPageCache *cache)
+SparkStatus SparkKvPageCacheEvictUnused(SparkKvPageCache *cache)
 {
-	if ( page_cache_is_valid(cache) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(cache_evict_unused_except(cache,0,0u));
+	if ( SparkKvPageCacheIsValid(cache) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return(SparkKvPageCacheEvictUnusedExcept(cache,0,0u));
 }
 
-static uint32_t page_cache_holds_state(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheHoldsState(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	return((cache->entries[entry_index].flags & (SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS)) == SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID ? 1u : 0u);
 }
 
-static uint32_t page_cache_state_anchor(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheStateAnchor(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	return(cache->entries[entry_index].token_count % cache->state_anchor_token_count == 0u ? 1u : 0u);
 }
 
-static uint32_t page_cache_state_wanted(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheStateWanted(const SparkKvPageCache *cache,uint32_t entry_index)
 {
-	return((cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) != 0u || page_cache_state_anchor(cache,entry_index) != 0u ? 1u : 0u);
+	return((cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) != 0u || SparkKvPageCacheStateAnchor(cache,entry_index) != 0u ? 1u : 0u);
 }
 
-static uint32_t page_cache_state_unsaved(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheStateUnsaved(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	return((cache->entries[entry_index].flags & (SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE)) ==
 		SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID ? 1u : 0u);
 }
 
-static uint32_t page_cache_state_pinned(const SparkKvPageCache *cache,uint32_t entry_index,const uint32_t *protected_pages,uint32_t protected_count)
+static uint32_t SparkKvPageCacheStatePinned(const SparkKvPageCache *cache,uint32_t entry_index,const uint32_t *protected_pages,uint32_t protected_count)
 {
 	const SparkKvPageCacheSequence *sequence;
 	uint32_t index;
-	if ( cache_page_is_protected(protected_pages,protected_count,cache->entries[entry_index].logical_page_index) != 0u )
+	if ( SparkKvPageCachePageIsProtected(protected_pages,protected_count,cache->entries[entry_index].logical_page_index) != 0u )
 		return(1u);
 	if ( cache->snapshot != 0 && cache->snapshot->in_flight != 0u && cache->snapshot->in_flight_entry == entry_index )
 		return(1u);
@@ -687,7 +687,7 @@ static uint32_t page_cache_state_pinned(const SparkKvPageCache *cache,uint32_t e
 	return(0u);
 }
 
-static SparkStatus page_cache_release_state(SparkKvPageCache *cache,uint32_t entry_index,uint32_t forget_saved)
+static SparkStatus SparkKvPageCacheReleaseState(SparkKvPageCache *cache,uint32_t entry_index,uint32_t forget_saved)
 {
 	SparkKvPageCacheEntry *entry = &cache->entries[entry_index];
 	SparkStatus status = SparkKvPageStoreInvalidate(cache->state_store,entry->logical_page_index,cache->kv_cache_arena->blocks[entry->logical_page_index].generation);
@@ -695,25 +695,25 @@ static SparkStatus page_cache_release_state(SparkKvPageCache *cache,uint32_t ent
 	entry->flags = (entry->flags | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) & ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
 	cache->state_demoted_count++;
 	if ( forget_saved != 0u )
-		cache_forget_saved_state(cache,entry_index);
+		SparkKvPageCacheForgetSavedState(cache,entry_index);
 	return(status);
 }
 
-static SparkStatus page_cache_retain_states(SparkKvPageCache *cache,uint32_t entry_index)
+static SparkStatus SparkKvPageCacheRetainStates(SparkKvPageCache *cache,uint32_t entry_index)
 {
 	uint32_t ancestor,kept = 1u;
 	SparkStatus status;
-	if ( cache->state_store == 0 || page_cache_holds_state(cache,entry_index) == 0u )
+	if ( cache->state_store == 0 || SparkKvPageCacheHoldsState(cache,entry_index) == 0u )
 		return(SPARK_STATUS_OK);
 	for (ancestor=cache->entries[entry_index].parent_entry_index; ancestor != SPARK_KV_PAGE_CACHE_NO_INDEX; ancestor=cache->entries[ancestor].parent_entry_index) {
 		if ( ancestor >= cache->entry_capacity ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( page_cache_holds_state(cache,ancestor) == 0u || ++kept <= SPARK_KV_PAGE_CACHE_RECENT_STATES || page_cache_state_anchor(cache,ancestor) != 0u )
+		if ( SparkKvPageCacheHoldsState(cache,ancestor) == 0u || ++kept <= SPARK_KV_PAGE_CACHE_RECENT_STATES || SparkKvPageCacheStateAnchor(cache,ancestor) != 0u )
 			continue;
-		if ( page_cache_state_pinned(cache,ancestor,0,0u) != 0u ) {
+		if ( SparkKvPageCacheStatePinned(cache,ancestor,0,0u) != 0u ) {
 			cache->state_pinned_skip_count++;
 			continue;
 		}
-		status = page_cache_release_state(cache,ancestor,1u);
+		status = SparkKvPageCacheReleaseState(cache,ancestor,1u);
 		if ( status == SPARK_STATUS_BUSY )
 			cache->state_pinned_skip_count++;
 		else if ( status == SPARK_STATUS_OK )
@@ -724,7 +724,7 @@ static SparkStatus page_cache_retain_states(SparkKvPageCache *cache,uint32_t ent
 	return(SPARK_STATUS_OK);
 }
 
-static void cache_mark_live_states(SparkKvPageCache *cache)
+static void SparkKvPageCacheMarkLiveStates(SparkKvPageCache *cache)
 {
 	uint32_t index,entry,seen;
 	if ( ++cache->state_pass == 0u ) {
@@ -736,12 +736,12 @@ static void cache_mark_live_states(SparkKvPageCache *cache)
 		if ( cache->sequences[index].sequence_id == 0u ) continue;
 		seen = 0u;
 		for (entry=cache->sequences[index].terminal_entry_index; entry < cache->entry_capacity; entry=cache->entries[entry].parent_entry_index)
-			if ( page_cache_holds_state(cache,entry) != 0u && (++seen <= SPARK_KV_PAGE_CACHE_RECENT_STATES || page_cache_state_anchor(cache,entry) != 0u) )
+			if ( SparkKvPageCacheHoldsState(cache,entry) != 0u && (++seen <= SPARK_KV_PAGE_CACHE_RECENT_STATES || SparkKvPageCacheStateAnchor(cache,entry) != 0u) )
 				cache->entries[entry].state_mark = cache->state_pass;
 	}
 }
 
-static SparkStatus cache_append_state_entry(uint32_t **entries, uint32_t *count, uint32_t *capacity, uint32_t *stack_entries, uint32_t entry)
+static SparkStatus SparkKvPageCacheAppendStateEntry(uint32_t **entries, uint32_t *count, uint32_t *capacity, uint32_t *stack_entries, uint32_t entry)
 {
 	if ( *count == *capacity ) {
 		size_t next_capacity = *capacity != 0u ? (size_t)(*capacity) * 2u : 256u;
@@ -758,7 +758,7 @@ static SparkStatus cache_append_state_entry(uint32_t **entries, uint32_t *count,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus cache_collect_state_entries(const SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheCollectStateEntries(const SparkKvPageCache *cache,
 	uint32_t *stack_entries, uint32_t stack_capacity, uint32_t **entries_out, uint32_t *count_out)
 {
 	uint32_t stack_pages[256],*pages = stack_pages,page_count = 0u,index,entry;
@@ -771,8 +771,8 @@ static SparkStatus cache_collect_state_entries(const SparkKvPageCache *cache,
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	for (index=0u; index<page_count; index++) {
 		entry = cache->entry_indices_by_logical_page[pages[index]];
-		if ( entry >= cache->entry_capacity || page_cache_holds_state(cache,entry) == 0u ) continue;
-		status = cache_append_state_entry(&entries,&count,&capacity,stack_entries,entry);
+		if ( entry >= cache->entry_capacity || SparkKvPageCacheHoldsState(cache,entry) == 0u ) continue;
+		status = SparkKvPageCacheAppendStateEntry(&entries,&count,&capacity,stack_entries,entry);
 		if ( status != SPARK_STATUS_OK ) {
 			if ( pages != stack_pages ) free(pages);
 			SPARK_RETURN(status);
@@ -784,21 +784,21 @@ static SparkStatus cache_collect_state_entries(const SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheDemoteState(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
+SparkStatus SparkKvPageCacheDemoteState(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
 {
 	uint32_t stack_entries[256],*state_entries = stack_entries,state_count = 0u;
 	uint32_t tried[SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW],tried_count = 0u,attempt,item,entry,index,best,best_live = 0u,live,skip;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || cache->state_store == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	cache_mark_live_states(cache);
-	status = cache_collect_state_entries(cache,stack_entries,256u,&state_entries,&state_count);
+	SparkKvPageCacheMarkLiveStates(cache);
+	status = SparkKvPageCacheCollectStateEntries(cache,stack_entries,256u,&state_entries,&state_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	for (attempt=0u; attempt<SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW; attempt++) {
 		best = SPARK_KV_PAGE_CACHE_NO_INDEX;
 		for (item=0u; item<state_count; item++) {
 			entry = state_entries[item];
-			if ( page_cache_holds_state(cache,entry) == 0u || page_cache_state_pinned(cache,entry,protected_pages,protected_count) != 0u )
+			if ( SparkKvPageCacheHoldsState(cache,entry) == 0u || SparkKvPageCacheStatePinned(cache,entry,protected_pages,protected_count) != 0u )
 				continue;
 			for (index=0u,skip=0u; index<tried_count; index++)
 				skip |= tried[index] == entry ? 1u : 0u;
@@ -812,7 +812,7 @@ SparkStatus KvCacheDemoteState(SparkKvPageCache *cache,const uint32_t *protected
 			}
 		}
 		if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX ) break;
-		status = page_cache_release_state(cache,best,0u);
+		status = SparkKvPageCacheReleaseState(cache,best,0u);
 		if ( status == SPARK_STATUS_OK ) {
 			cache->state_pressure_demoted_count++;
 			if ( (best_live & 2u) != 0u )
@@ -834,21 +834,21 @@ SparkStatus KvCacheDemoteState(SparkKvPageCache *cache,const uint32_t *protected
 	SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 }
 
-void KvCacheSpillStates(SparkKvPageCache *cache)
+void SparkKvPageCacheSpillStates(SparkKvPageCache *cache)
 {
 	SparkKvPageStore sample;
 	uint32_t stack_entries[256],*state_entries = stack_entries,state_count = 0u;
 	uint32_t item,entry,best,held = 0u,ready = 0u,slots,headroom;
-	if ( page_cache_is_valid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0 ) return;
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0 ) return;
 	if ( SparkKvPageStoreSample(cache->state_store,&sample) != SPARK_STATUS_OK ) return;
 	slots = (uint32_t)(sample.maximum_backing_bytes / sample.page_bytes);
 	headroom = cache->sequence_capacity + 2u;
 	if ( sample.backing_page_count + headroom < slots ) return;
-	if ( cache_collect_state_entries(cache,stack_entries,256u,&state_entries,&state_count) != SPARK_STATUS_OK )
+	if ( SparkKvPageCacheCollectStateEntries(cache,stack_entries,256u,&state_entries,&state_count) != SPARK_STATUS_OK )
 		return;
 	for (item=0u; item<state_count; item++) {
 		entry = state_entries[item];
-		if ( page_cache_holds_state(cache,entry) == 0u ) continue;
+		if ( SparkKvPageCacheHoldsState(cache,entry) == 0u ) continue;
 		held++;
 		if ( (cache->entries[entry].flags & (SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE)) != 0u )
 			ready++;
@@ -857,8 +857,8 @@ void KvCacheSpillStates(SparkKvPageCache *cache)
 		best = SPARK_KV_PAGE_CACHE_NO_INDEX;
 		for (item=0u; item<state_count; item++) {
 			entry = state_entries[item];
-			if ( page_cache_state_unsaved(cache,entry) == 0u || (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) != 0u ||
-				SparkKvPageCacheReused(cache,entry) == 0u || page_cache_state_pinned(cache,entry,0,0u) != 0u || page_cache_save_eligible(cache,entry) == 0u )
+			if ( SparkKvPageCacheStateUnsaved(cache,entry) == 0u || (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) != 0u ||
+				SparkKvPageCacheReused(cache,entry) == 0u || SparkKvPageCacheStatePinned(cache,entry,0,0u) != 0u || SparkKvPageCacheSaveEligible(cache,entry) == 0u )
 				continue;
 			if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX || cache->entries[entry].last_used_epoch < cache->entries[best].last_used_epoch ||
 				(cache->entries[entry].last_used_epoch == cache->entries[best].last_used_epoch && entry < best) )
@@ -866,7 +866,7 @@ void KvCacheSpillStates(SparkKvPageCache *cache)
 		}
 		if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX ) break;
 		cache->entries[best].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
-		if ( cache_save_is_pending(cache->snapshot,best) == 0u && page_cache_save_push(cache,best) != SPARK_STATUS_OK )
+		if ( SparkKvPageCacheSaveIsPending(cache->snapshot,best) == 0u && SparkKvPageCacheSavePush(cache,best) != SPARK_STATUS_OK )
 			break;
 		cache->state_spill_queued_count++;
 		ready++;
@@ -875,7 +875,7 @@ void KvCacheSpillStates(SparkKvPageCache *cache)
 		free(state_entries);
 }
 
-static SparkStatus page_cache_relieve_backing(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
+static SparkStatus SparkKvPageCacheRelieveBacking(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
 {
 	SparkKvCacheArena *arena = cache->kv_cache_arena;
 	const SparkKvCacheBlock *block;
@@ -896,10 +896,10 @@ static SparkStatus page_cache_relieve_backing(SparkKvPageCache *cache,const uint
 			cache->backing_reclaim_count++;
 		SPARK_RETURN(status);
 	}
-	return(cache_evict_unused_except(cache,protected_pages,protected_count));
+	return(SparkKvPageCacheEvictUnusedExcept(cache,protected_pages,protected_count));
 }
 
-static void page_cache_backing_outcome(SparkKvPageCache *cache,SparkStatus status,uint32_t backing_full)
+static void SparkKvPageCacheBackingOutcome(SparkKvPageCache *cache,SparkStatus status,uint32_t backing_full)
 {
 	if ( status == SPARK_STATUS_OK ) {
 		cache->backing_full_logged = 0u;
@@ -912,20 +912,20 @@ static void page_cache_backing_outcome(SparkKvPageCache *cache,SparkStatus statu
 		uint32_t sampled = cache->page_store != 0 && SparkKvPageStoreSample(cache->page_store,&sample) == SPARK_STATUS_OK ? 1u : 0u;
 		fprintf(stderr,"KV-BACKING-FULL backing_pages=%u capacity=%llu reclaimed=%llu\n",
 			sampled != 0u ? sample.backing_page_count : 0u,
-			(uint64_t)(sampled != 0u ? sample.logical_page_capacity : 0u),
-			(uint64_t)cache->backing_reclaim_count);
+			(unsigned long long)(sampled != 0u ? sample.logical_page_capacity : 0u),
+			(unsigned long long)cache->backing_reclaim_count);
 	}
 	cache->backing_full_logged = 1u;
 }
 
-static SparkStatus page_cache_acquire_entry(SparkKvPageCache *cache, uint32_t *entry_index_out)
+static SparkStatus SparkKvPageCacheAcquireEntry(SparkKvPageCache *cache, uint32_t *entry_index_out)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t entry_index;
 	SparkStatus status;
 	entry_index = cache->free_entry_head;
 	if ( entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX ) {
-		status = cache_evict_unused_except(cache,0,0u);
+		status = SparkKvPageCacheEvictUnusedExcept(cache,0,0u);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		entry_index = cache->free_entry_head;
 	}
@@ -943,7 +943,7 @@ static SparkStatus page_cache_acquire_entry(SparkKvPageCache *cache, uint32_t *e
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t cache_entry_is_ancestor(const SparkKvPageCache *cache,
+static uint32_t SparkKvPageCacheEntryIsAncestor(const SparkKvPageCache *cache,
 	uint32_t terminal_entry_index, uint32_t ancestor_entry_index)
 {
 	while ( terminal_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
@@ -954,13 +954,13 @@ static uint32_t cache_entry_is_ancestor(const SparkKvPageCache *cache,
 	return(0u);
 }
 
-static SparkStatus cache_resolve_lane_prefix(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheResolveLanePrefix(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t record_stats, uint32_t *entry_index_out)
 {
 	uint32_t entry_index;
 	*entry_index_out = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	if ( (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) == 0u ) return(SPARK_STATUS_OK);
-	entry_index = page_cache_find_entry(cache,&lane->prefix_identity, lane->prefix_token_count,record_stats);
+	entry_index = SparkKvPageCacheFindEntry(cache,&lane->prefix_identity, lane->prefix_token_count,record_stats);
 	if ( entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX ||
 		((cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u && cache->state_store != 0) )
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
@@ -970,33 +970,33 @@ static SparkStatus cache_resolve_lane_prefix(SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t page_cache_sequence_at(const SparkKvPageCacheSequence *sequence, uint64_t position)
+static uint32_t SparkKvPageCacheSequenceAt(const SparkKvPageCacheSequence *sequence, uint64_t position)
 {
 	return(position == sequence->next_token_position ? 1u : 0u);
 }
 
-static SparkStatus CacheCheckSequence(const SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheValidateExistingSequence(const SparkKvPageCache *cache,
 	const SparkKvPageCacheSequence *sequence, const SparkModelDriverCacheLane *lane, uint32_t prefix_entry_index)
 {
-	if ( sequence->sequence_id != lane->sequence_id || page_cache_sequence_at(sequence,lane->sequence_position) == 0u )
+	if ( sequence->sequence_id != lane->sequence_id || SparkKvPageCacheSequenceAt(sequence,lane->sequence_position) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( prefix_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX &&
-		cache_entry_is_ancestor(cache,sequence->terminal_entry_index, prefix_entry_index) == 0u )
+		SparkKvPageCacheEntryIsAncestor(cache,sequence->terminal_entry_index, prefix_entry_index) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus cache_resolve_lane_chain(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheResolveLaneChain(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t record_stats, uint32_t *terminal_entry_index_out)
 {
 	SparkKvPageCacheSequence *sequence;
 	uint32_t prefix_entry_index;
 	SparkStatus status;
-	status = cache_resolve_lane_prefix(cache,lane,record_stats, &prefix_entry_index);
+	status = SparkKvPageCacheResolveLanePrefix(cache,lane,record_stats, &prefix_entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id ) {
-		status = CacheCheckSequence(cache,sequence,lane, prefix_entry_index);
+		status = SparkKvPageCacheValidateExistingSequence(cache,sequence,lane, prefix_entry_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		*terminal_entry_index_out = sequence->terminal_entry_index;
 		return(SPARK_STATUS_OK);
@@ -1009,20 +1009,20 @@ static SparkStatus cache_resolve_lane_chain(SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus resolve_lane_chain_const(const SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheResolveLaneChainConst(const SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *terminal_entry_index_out)
 {
 	const SparkKvPageCacheSequence *sequence;
 	uint32_t prefix_entry_index;
 	if ( (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) != 0u ) {
-		prefix_entry_index = cache_find_entry_const(cache, &lane->prefix_identity,lane->prefix_token_count);
+		prefix_entry_index = SparkKvPageCacheFindEntryConst(cache, &lane->prefix_identity,lane->prefix_token_count);
 		if ( prefix_entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	} else
 		prefix_entry_index = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id ) {
 		SparkStatus status;
-		status = CacheCheckSequence(cache,sequence,lane, prefix_entry_index);
+		status = SparkKvPageCacheValidateExistingSequence(cache,sequence,lane, prefix_entry_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		*terminal_entry_index_out = sequence->terminal_entry_index;
 		return(SPARK_STATUS_OK);
@@ -1035,7 +1035,7 @@ static SparkStatus resolve_lane_chain_const(const SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus cache_append_entry_pages(const SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheAppendEntryPages(const SparkKvPageCache *cache,
 	uint32_t terminal_entry_index, uint32_t *logical_page_indices, uint32_t logical_page_capacity, uint32_t *page_count_out)
 {
 	const SparkKvPageCacheEntry *entry;
@@ -1058,18 +1058,18 @@ static SparkStatus cache_append_entry_pages(const SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t page_cache_mutable_page(const SparkKvPageCacheSequence *sequence,uint32_t index)
+static uint32_t SparkKvPageCacheMutablePage(const SparkKvPageCacheSequence *sequence,uint32_t index)
 {
 	return(index == 0u ? sequence->mutable_logical_page_index : sequence->mutable_following_pages[index - 1u]);
 }
 
-static uint32_t page_cache_span_blocks(const SparkKvPageCache *cache,const SparkModelDriverCacheLane *lane)
+static uint32_t SparkKvPageCacheSpanBlocks(const SparkKvPageCache *cache,const SparkModelDriverCacheLane *lane)
 {
 	uint32_t block = cache->kv_cache_arena->block_token_count;
 	return((lane->context_token_count - 1u) / block - (uint32_t)lane->sequence_position / block + 1u);
 }
 
-static SparkStatus cache_append_mutable_page(const SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheAppendMutablePage(const SparkKvPageCache *cache,
 	const SparkKvPageCacheSequence *sequence, uint32_t *pages, uint32_t capacity, uint32_t *count)
 {
 	uint32_t index;
@@ -1089,7 +1089,7 @@ static SparkStatus cache_append_mutable_page(const SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvResolveLanePages(const SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheResolveLanePages(const SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *logical_page_indices,
 	uint32_t logical_page_capacity, uint32_t *logical_page_count_out)
 {
@@ -1098,26 +1098,26 @@ SparkStatus KvResolveLanePages(const SparkKvPageCache *cache,
 	SparkStatus status;
 	if ( logical_page_count_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*logical_page_count_out = 0u;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE) != 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity ||
 		(logical_page_capacity != 0u && logical_page_indices == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = resolve_lane_chain_const(cache,lane, &terminal_entry_index);
+	status = SparkKvPageCacheResolveLaneChainConst(cache,lane, &terminal_entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = cache_append_entry_pages(cache,terminal_entry_index,
+	status = SparkKvPageCacheAppendEntryPages(cache,terminal_entry_index,
 		logical_page_indices,logical_page_capacity,&page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id ) {
-		status = cache_append_mutable_page(cache,sequence,logical_page_indices,logical_page_capacity,&page_count);
+		status = SparkKvPageCacheAppendMutablePage(cache,sequence,logical_page_indices,logical_page_capacity,&page_count);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	*logical_page_count_out = page_count;
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvMutablePageDemand(const SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheGetLaneMutablePageDemand(const SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *mutable_page_demand_out)
 {
 	const SparkKvPageCacheSequence *sequence;
@@ -1125,16 +1125,16 @@ SparkStatus KvMutablePageDemand(const SparkKvPageCache *cache,
 	SparkStatus status;
 	if ( mutable_page_demand_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*mutable_page_demand_out = 0u;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE) != 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = resolve_lane_chain_const(cache,lane, &terminal_entry_index);
+	status = SparkKvPageCacheResolveLaneChainConst(cache,lane, &terminal_entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( lane->context_token_count == lane->sequence_position ) return(SPARK_STATUS_OK);
 	first_token = ((uint32_t)lane->sequence_position / cache->kv_cache_arena->block_token_count) *
 		cache->kv_cache_arena->block_token_count;
-	blocks = page_cache_span_blocks(cache,lane);
+	blocks = SparkKvPageCacheSpanBlocks(cache,lane);
 	if ( blocks > SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id && sequence->mutable_logical_page_index != SPARK_KV_CACHE_NO_BLOCK ) {
@@ -1150,7 +1150,7 @@ SparkStatus KvMutablePageDemand(const SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCachePrepareLane(SparkKvPageCache *cache,
+SparkStatus SparkKvPageCachePrepareLane(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *logical_page_indices,
 	uint32_t logical_page_capacity, uint32_t *logical_page_count_out)
 {
@@ -1159,33 +1159,33 @@ SparkStatus KvCachePrepareLane(SparkKvPageCache *cache,
 	SparkStatus status;
 	if ( logical_page_count_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*logical_page_count_out = 0u;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE) != 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity ||
 		(logical_page_capacity != 0u && logical_page_indices == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = cache_resolve_lane_chain(cache,lane,1u,&prefix_entry_index);
+	status = SparkKvPageCacheResolveLaneChain(cache,lane,1u,&prefix_entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
-	status = cache_append_entry_pages(cache,prefix_entry_index,
+	status = SparkKvPageCacheAppendEntryPages(cache,prefix_entry_index,
 		logical_page_indices,logical_page_capacity,&page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( sequence->sequence_id == lane->sequence_id ) {
-		status = cache_append_mutable_page(cache,sequence,logical_page_indices,logical_page_capacity,&page_count);
+		status = SparkKvPageCacheAppendMutablePage(cache,sequence,logical_page_indices,logical_page_capacity,&page_count);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
-	status = cache_ensure_resident_pages(cache,logical_page_indices, page_count);
+	status = SparkKvPageCacheEnsureResidentPages(cache,logical_page_indices, page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	*logical_page_count_out = page_count;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_trim_mutable(SparkKvPageCache *cache, SparkKvPageCacheSequence *sequence, uint32_t keep)
+static SparkStatus SparkKvPageCacheTrimMutable(SparkKvPageCache *cache, SparkKvPageCacheSequence *sequence, uint32_t keep)
 {
 	SparkStatus status;
 	while ( sequence->mutable_page_count > keep ) {
-		status = cache_discard_logical_page(cache,
-			page_cache_mutable_page(sequence,sequence->mutable_page_count - 1u));
+		status = SparkKvPageCacheDiscardLogicalPage(cache,
+			SparkKvPageCacheMutablePage(sequence,sequence->mutable_page_count - 1u));
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		sequence->mutable_page_count--;
 	}
@@ -1197,24 +1197,24 @@ static SparkStatus page_cache_trim_mutable(SparkKvPageCache *cache, SparkKvPageC
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_release_mutable(SparkKvPageCache *cache, SparkKvPageCacheSequence *sequence)
+static SparkStatus SparkKvPageCacheReleaseMutable(SparkKvPageCache *cache, SparkKvPageCacheSequence *sequence)
 {
-	return(page_cache_trim_mutable(cache,sequence,0u));
+	return(SparkKvPageCacheTrimMutable(cache,sequence,0u));
 }
 
-SparkStatus KvCacheReleaseLane(SparkKvPageCache *cache, uint32_t resident_sequence_slot, uint64_t sequence_id)
+SparkStatus SparkKvPageCacheReleaseLane(SparkKvPageCache *cache, uint32_t resident_sequence_slot, uint64_t sequence_id)
 {
 	SparkKvPageCacheSequence *sequence;
 	uint64_t generation;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || resident_sequence_slot >= cache->sequence_capacity || sequence_id == 0u )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || resident_sequence_slot >= cache->sequence_capacity || sequence_id == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	sequence = &cache->sequences[resident_sequence_slot];
 	if ( sequence->sequence_id == 0u ) return(SPARK_STATUS_OK);
 	if ( sequence->sequence_id != sequence_id ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( cache->live_sequence_count == 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	cache_clear_sequence_keep(cache,sequence);
-	status = page_cache_release_mutable(cache,sequence);
+	SparkKvPageCacheClearSequenceKeep(cache,sequence);
+	status = SparkKvPageCacheReleaseMutable(cache,sequence);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( sequence->terminal_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		if ( sequence->terminal_entry_index >= cache->entry_capacity ||
@@ -1232,13 +1232,13 @@ SparkStatus KvCacheReleaseLane(SparkKvPageCache *cache, uint32_t resident_sequen
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_bind_lane(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheBindLane(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t prefix_entry_index)
 {
 	SparkKvPageCacheSequence *sequence;
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	if ( sequence->sequence_id == lane->sequence_id )
-		return(CacheCheckSequence(cache,sequence,lane, prefix_entry_index));
+		return(SparkKvPageCacheValidateExistingSequence(cache,sequence,lane, prefix_entry_index));
 	if ( sequence->sequence_id != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	sequence->generation++;
 	if ( sequence->generation == 0u )
@@ -1254,40 +1254,40 @@ static SparkStatus page_cache_bind_lane(SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus cache_acquire_logical_page(SparkKvPageCache *cache,uint32_t *logical_page_index)
+static SparkStatus SparkKvPageCacheAcquireLogicalPage(SparkKvPageCache *cache,uint32_t *logical_page_index)
 {
 	SparkStatus status;
 	status = SparkKvCacheArenaAcquireBlock(cache->kv_cache_arena,logical_page_index);
-	if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && KvCacheEvictUnused(cache) == SPARK_STATUS_OK )
+	if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && SparkKvPageCacheEvictUnused(cache) == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaAcquireBlock(cache->kv_cache_arena,logical_page_index);
 	return(status);
 }
 
-static SparkStatus cache_mark_page_resident(SparkKvPageCache *cache,uint32_t logical_page_index)
+static SparkStatus SparkKvPageCacheMarkPageResident(SparkKvPageCache *cache,uint32_t logical_page_index)
 {
 	uint64_t before = cache->kv_cache_arena->park_backing_full_count,stalls = cache->kv_cache_arena->park_stall_count;
 	uint32_t victim,backing_full = 0u;
 	SparkStatus status;
-	(void)discard_instead_of_spill(cache,1u);
+	(void)SparkKvPageCacheDiscardInsteadOfSpill(cache,1u);
 	status = SparkKvCacheArenaMarkBlockResident(cache->kv_cache_arena,logical_page_index);
 	while ( status == SPARK_STATUS_CAPACITY_EXCEEDED && cache->kv_cache_arena->park_backing_full_count != before ) {
 		backing_full = 1u;
 		before = cache->kv_cache_arena->park_backing_full_count;
-		if ( page_cache_relieve_backing(cache,&logical_page_index,1u) != SPARK_STATUS_OK ) break;
+		if ( SparkKvPageCacheRelieveBacking(cache,&logical_page_index,1u) != SPARK_STATUS_OK ) break;
 		status = SparkKvCacheArenaMarkBlockResident(cache->kv_cache_arena,logical_page_index);
 	}
 	if ( status == SPARK_STATUS_IO_ERROR && cache->kv_cache_arena->park_stall_count != stalls &&
-		discard_instead_of_spill(cache,1u) != 0u )
+		SparkKvPageCacheDiscardInsteadOfSpill(cache,1u) != 0u )
 		status = SparkKvCacheArenaMarkBlockResident(cache->kv_cache_arena,logical_page_index);
-	page_cache_backing_outcome(cache,status,backing_full);
+	SparkKvPageCacheBackingOutcome(cache,status,backing_full);
 	if ( status != SPARK_STATUS_CAPACITY_EXCEEDED || backing_full != 0u ) return(status);
-	victim = page_cache_resident_victim(cache,0u);
-	if ( victim == SPARK_KV_PAGE_CACHE_NO_INDEX || page_cache_evict_entry(cache,victim) != SPARK_STATUS_OK )
+	victim = SparkKvPageCacheResidentVictim(cache,0u);
+	if ( victim == SPARK_KV_PAGE_CACHE_NO_INDEX || SparkKvPageCacheEvictEntry(cache,victim) != SPARK_STATUS_OK )
 		return(status);
 	return(SparkKvCacheArenaMarkBlockResident(cache->kv_cache_arena,logical_page_index));
 }
 
-static uint32_t cache_resident_live_pages(const SparkKvPageCache *cache)
+static uint32_t SparkKvPageCacheResidentLivePages(const SparkKvPageCache *cache)
 {
 	const SparkKvCacheArena *arena = cache->kv_cache_arena;
 	uint32_t slot,page,count = 0u;
@@ -1300,7 +1300,7 @@ static uint32_t cache_resident_live_pages(const SparkKvPageCache *cache)
 	return(count);
 }
 
-static uint32_t discard_instead_of_spill(SparkKvPageCache *cache,uint64_t slots_needed)
+static uint32_t SparkKvPageCacheDiscardInsteadOfSpill(SparkKvPageCache *cache,uint64_t slots_needed)
 {
 	SparkKvCacheArena *arena = cache->kv_cache_arena;
 	uint64_t free_slots;
@@ -1308,8 +1308,8 @@ static uint32_t discard_instead_of_spill(SparkKvPageCache *cache,uint64_t slots_
 	for (;;) {
 		free_slots = arena->resident_block_capacity > arena->resident_block_count ? arena->resident_block_capacity - arena->resident_block_count : 0u;
 		if ( free_slots >= slots_needed ) return(discarded);
-		victim = page_cache_resident_victim(cache,degraded == 0u ? 1u : 0u);
-		if ( victim == SPARK_KV_PAGE_CACHE_NO_INDEX || page_cache_evict_entry(cache,victim) != SPARK_STATUS_OK )
+		victim = SparkKvPageCacheResidentVictim(cache,degraded == 0u ? 1u : 0u);
+		if ( victim == SPARK_KV_PAGE_CACHE_NO_INDEX || SparkKvPageCacheEvictEntry(cache,victim) != SPARK_STATUS_OK )
 			return(discarded);
 		discarded++;
 		if ( degraded != 0u )
@@ -1317,7 +1317,7 @@ static uint32_t discard_instead_of_spill(SparkKvPageCache *cache,uint64_t slots_
 	}
 }
 
-static uint32_t cache_free_logical_pages(const SparkKvCacheArena *arena,uint32_t limit)
+static uint32_t SparkKvPageCacheFreeLogicalPages(const SparkKvCacheArena *arena,uint32_t limit)
 {
 	uint32_t page,count = 0u;
 	for (page=arena->free_logical_block_head; page < arena->logical_block_count && count < limit; page=arena->blocks[page].free_next)
@@ -1325,12 +1325,12 @@ static uint32_t cache_free_logical_pages(const SparkKvCacheArena *arena,uint32_t
 	return(count);
 }
 
-static SparkStatus page_cache_span_room(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence,uint32_t pages)
+static SparkStatus SparkKvPageCacheSpanRoom(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence,uint32_t pages)
 {
 	SparkKvCacheArena *arena = cache->kv_cache_arena;
 	uint64_t fixed = (uint64_t)arena->reserved_block_count + atomic_load(&arena->unassigned_resident_block_count) + pages;
 	uint32_t held[SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES],index;
-	if ( fixed + cache_resident_live_pages(cache) > arena->resident_block_capacity ) {
+	if ( fixed + SparkKvPageCacheResidentLivePages(cache) > arena->resident_block_capacity ) {
 		arena->resident_capacity_stall_count++;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -1339,42 +1339,42 @@ static SparkStatus page_cache_span_room(SparkKvPageCache *cache,const SparkKvPag
 	uint32_t backing_full = 0u;
 	SparkStatus status;
 	for (index=0u; index<sequence->mutable_page_count; index++)
-		held[index] = page_cache_mutable_page(sequence,index);
-	while ( fixed + arena->resident_block_count > arena->resident_block_capacity && cache_free_logical_pages(arena,pages) < pages &&
-		cache_evict_unused_except(cache,held,sequence->mutable_page_count) == SPARK_STATUS_OK )
+		held[index] = SparkKvPageCacheMutablePage(sequence,index);
+	while ( fixed + arena->resident_block_count > arena->resident_block_capacity && SparkKvPageCacheFreeLogicalPages(arena,pages) < pages &&
+		SparkKvPageCacheEvictUnusedExcept(cache,held,sequence->mutable_page_count) == SPARK_STATUS_OK )
 		;
 	if ( fixed + arena->resident_block_count <= arena->resident_block_capacity ) return(SPARK_STATUS_OK);
-	(void)discard_instead_of_spill(cache,fixed);
-	status = KvArenaTrimBlocks(arena,held,sequence->mutable_page_count,
+	(void)SparkKvPageCacheDiscardInsteadOfSpill(cache,fixed);
+	status = SparkKvCacheArenaTrimResidentBlocks(arena,held,sequence->mutable_page_count,
 		(uint32_t)(arena->resident_block_capacity - fixed),0);
 	while ( status == SPARK_STATUS_CAPACITY_EXCEEDED && arena->park_backing_full_count != before ) {
 		backing_full = 1u;
 		before = arena->park_backing_full_count;
-		if ( page_cache_relieve_backing(cache,held,sequence->mutable_page_count) != SPARK_STATUS_OK )
+		if ( SparkKvPageCacheRelieveBacking(cache,held,sequence->mutable_page_count) != SPARK_STATUS_OK )
 			break;
-		status = KvArenaTrimBlocks(arena,held,sequence->mutable_page_count,
+		status = SparkKvCacheArenaTrimResidentBlocks(arena,held,sequence->mutable_page_count,
 			(uint32_t)(arena->resident_block_capacity - fixed),0);
 	}
 	if ( status == SPARK_STATUS_IO_ERROR && arena->park_stall_count != stalls &&
-		discard_instead_of_spill(cache,fixed) != 0u )
-		status = KvArenaTrimBlocks(arena,held,sequence->mutable_page_count,
+		SparkKvPageCacheDiscardInsteadOfSpill(cache,fixed) != 0u )
+		status = SparkKvCacheArenaTrimResidentBlocks(arena,held,sequence->mutable_page_count,
 			(uint32_t)(arena->resident_block_capacity - fixed),0);
-	page_cache_backing_outcome(cache,status,backing_full);
+	SparkKvPageCacheBackingOutcome(cache,status,backing_full);
 	return(status);
 }
 
-static uint32_t page_cache_shared_eligible(const SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
+static uint32_t SparkKvPageCacheSharedEligible(const SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
 {
 	uint32_t terminal = sequence->terminal_entry_index;
 	if ( cache->shared_index == 0 ) return(0u);
 	if ( sequence->mutable_page_count != 0u )
-		return(page_cache_shared_slot(cache,page_cache_mutable_page(sequence,sequence->mutable_page_count - 1u)) != SPARK_KV_SHARED_NO_SLOT ? 1u : 0u);
+		return(SparkKvPageCacheSharedSlot(cache,SparkKvPageCacheMutablePage(sequence,sequence->mutable_page_count - 1u)) != SPARK_KV_SHARED_NO_SLOT ? 1u : 0u);
 	if ( terminal == SPARK_KV_PAGE_CACHE_NO_INDEX ) return(1u);
 	return(cache->entries[terminal].token_count % cache->kv_cache_arena->block_token_count == 0u &&
-		page_cache_shared_slot(cache,cache->entries[terminal].logical_page_index) != SPARK_KV_SHARED_NO_SLOT ? 1u : 0u);
+		SparkKvPageCacheSharedSlot(cache,cache->entries[terminal].logical_page_index) != SPARK_KV_SHARED_NO_SLOT ? 1u : 0u);
 }
 
-static SparkStatus page_cache_allocate_shared(SparkKvPageCache *cache,uint32_t *logical_page_index_out)
+static SparkStatus SparkKvPageCacheAllocateShared(SparkKvPageCache *cache,uint32_t *logical_page_index_out)
 {
 	uint64_t generation;
 	uint32_t slot,page = SPARK_KV_CACHE_NO_BLOCK;
@@ -1382,7 +1382,7 @@ static SparkStatus page_cache_allocate_shared(SparkKvPageCache *cache,uint32_t *
 	status = SparkKvSharedIndexReserve(cache->shared_index,&slot,&generation);
 	if ( status != SPARK_STATUS_OK ) return(status);
 	status = SparkKvCacheArenaAdoptSharedBlock(cache->kv_cache_arena,slot,&page);
-	if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && KvCacheEvictUnused(cache) == SPARK_STATUS_OK )
+	if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && SparkKvPageCacheEvictUnused(cache) == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaAdoptSharedBlock(cache->kv_cache_arena,slot,&page);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaRetainBlock(cache->kv_cache_arena,page);
@@ -1401,28 +1401,28 @@ static SparkStatus page_cache_allocate_shared(SparkKvPageCache *cache,uint32_t *
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_allocate_mutable(SparkKvPageCache *cache,SparkKvPageCacheSequence *sequence,uint32_t first_token_index)
+static SparkStatus SparkKvPageCacheAllocateMutable(SparkKvPageCache *cache,SparkKvPageCacheSequence *sequence,uint32_t first_token_index)
 {
 	uint32_t logical_page_index;
 	SparkStatus status;
 	if ( sequence->mutable_page_count >= SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	logical_page_index = SPARK_KV_CACHE_NO_BLOCK;
-	if ( page_cache_shared_eligible(cache,sequence) != 0u && page_cache_allocate_shared(cache,&logical_page_index) == SPARK_STATUS_OK )
+	if ( SparkKvPageCacheSharedEligible(cache,sequence) != 0u && SparkKvPageCacheAllocateShared(cache,&logical_page_index) == SPARK_STATUS_OK )
 		status = SPARK_STATUS_OK;
 	else {
 		logical_page_index = SPARK_KV_CACHE_NO_BLOCK;
-		status = cache_acquire_logical_page(cache,&logical_page_index);
+		status = SparkKvPageCacheAcquireLogicalPage(cache,&logical_page_index);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvCacheArenaRetainBlock(cache->kv_cache_arena,logical_page_index);
 		if ( status == SPARK_STATUS_OK )
-			status = cache_mark_page_resident(cache,logical_page_index);
+			status = SparkKvPageCacheMarkPageResident(cache,logical_page_index);
 	}
 	if ( status != SPARK_STATUS_OK ) {
 		if ( logical_page_index != SPARK_KV_CACHE_NO_BLOCK && logical_page_index < cache->kv_cache_arena->logical_block_count && cache->kv_cache_arena->blocks[logical_page_index].reference_count != 0u )
 			(void)SparkKvCacheArenaReleaseBlockReference(cache->kv_cache_arena,logical_page_index);
 		if ( logical_page_index != SPARK_KV_CACHE_NO_BLOCK ) {
-			page_cache_drop_shared(cache,logical_page_index);
+			SparkKvPageCacheDropShared(cache,logical_page_index);
 			(void)SparkKvCacheArenaFreeBlock(cache->kv_cache_arena,logical_page_index);
 		}
 		SPARK_RETURN(status);
@@ -1436,7 +1436,7 @@ static SparkStatus page_cache_allocate_mutable(SparkKvPageCache *cache,SparkKvPa
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_clone_mutable(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheCloneMutable(SparkKvPageCache *cache,
 	SparkKvPageCacheSequence *sequence, uint32_t first_token)
 {
 	uint32_t pages[2],physical,pinned = 0u,allocated = 0u;
@@ -1451,39 +1451,39 @@ static SparkStatus page_cache_clone_mutable(SparkKvPageCache *cache,
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	}
 	pages[0] = cache->entries[sequence->terminal_entry_index].logical_page_index;
-	status = cache_ensure_resident_pages(cache,pages,1u);
+	status = SparkKvPageCacheEnsureResidentPages(cache,pages,1u);
 	if ( status == SPARK_STATUS_OK )
-		status = CacheArenaPin(cache->kv_cache_arena,pages,1u,&physical);
+		status = SparkKvCacheArenaPinResidentTable(cache->kv_cache_arena,pages,1u,&physical);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pinned = 1u;
-	status = page_cache_allocate_mutable(cache,sequence,first_token);
+	status = SparkKvPageCacheAllocateMutable(cache,sequence,first_token);
 	if ( status == SPARK_STATUS_OK ) {
 		allocated = 1u;
 		pages[1] = sequence->mutable_logical_page_index;
-		status = CacheArenaPin(cache->kv_cache_arena,pages + 1u,1u,&physical);
+		status = SparkKvCacheArenaPinResidentTable(cache->kv_cache_arena,pages + 1u,1u,&physical);
 		if ( status == SPARK_STATUS_OK )
 			pinned++;
 	}
 	if ( status == SPARK_STATUS_OK )
 		status = cache->device_copy.copy_page(cache->device_copy.context,pages[0],pages[1]);
 	if ( status == SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
-	(void)CacheArenaUnpin(cache->kv_cache_arena,pages,pinned);
+	(void)SparkKvCacheArenaUnpinResidentTable(cache->kv_cache_arena,pages,pinned);
 	if ( allocated != 0u )
-		(void)page_cache_release_mutable(cache,sequence);
+		(void)SparkKvPageCacheReleaseMutable(cache,sequence);
 	SPARK_RETURN(status);
 }
 
-static void page_cache_save_read(SparkKvPageCache *cache,uint32_t entry_index)
+static void SparkKvPageCacheSaveRead(SparkKvPageCache *cache,uint32_t entry_index)
 {
 	if ( cache->snapshot == 0 || entry_index >= cache->entry_capacity ) return;
-	if ( cache->state_store != 0 && page_cache_state_unsaved(cache,entry_index) != 0u )
+	if ( cache->state_store != 0 && SparkKvPageCacheStateUnsaved(cache,entry_index) != 0u )
 		cache->entries[entry_index].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
-	if ( page_cache_entry_unsaved(cache,entry_index) != 0u && cache_save_is_pending(cache->snapshot,entry_index) == 0u &&
-		page_cache_save_eligible(cache,entry_index) != 0u )
-		(void)page_cache_save_push(cache,entry_index);
+	if ( SparkKvPageCacheEntryUnsaved(cache,entry_index) != 0u && SparkKvPageCacheSaveIsPending(cache->snapshot,entry_index) == 0u &&
+		SparkKvPageCacheSaveEligible(cache,entry_index) != 0u )
+		(void)SparkKvPageCacheSavePush(cache,entry_index);
 }
 
-static SparkStatus cache_begin_lane_internal(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheBeginLaneInternal(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *mutable_logical_page_index_out, uint32_t *mutation_flags_out)
 {
 	SparkKvPageCacheSequence *sequence;
@@ -1493,18 +1493,18 @@ static SparkStatus cache_begin_lane_internal(SparkKvPageCache *cache,
 	*mutable_logical_page_index_out = SPARK_KV_CACHE_NO_BLOCK;
 	if ( mutation_flags_out != 0 )
 		*mutation_flags_out = 0u;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE) != 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = cache_resolve_lane_chain(cache,lane,0u,&prefix_entry_index);
+	status = SparkKvPageCacheResolveLaneChain(cache,lane,0u,&prefix_entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	newly_bound = cache->sequences[lane->resident_sequence_slot].sequence_id == 0u ? 1u : 0u;
-	status = page_cache_bind_lane(cache,lane,prefix_entry_index);
+	status = SparkKvPageCacheBindLane(cache,lane,prefix_entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( newly_bound != 0u && prefix_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
-		page_cache_mark_reused(cache,prefix_entry_index);
-		page_cache_save_read(cache,prefix_entry_index);
+		SparkKvPageCacheMarkReused(cache,prefix_entry_index);
+		SparkKvPageCacheSaveRead(cache,prefix_entry_index);
 	}
 	mutation_flags = newly_bound != 0u ? SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE : 0u;
 	sequence = &cache->sequences[lane->resident_sequence_slot];
@@ -1516,7 +1516,7 @@ static SparkStatus cache_begin_lane_internal(SparkKvPageCache *cache,
 	}
 	first_token = ((uint32_t)lane->sequence_position / cache->kv_cache_arena->block_token_count) *
 		cache->kv_cache_arena->block_token_count;
-	blocks = page_cache_span_blocks(cache,lane);
+	blocks = SparkKvPageCacheSpanBlocks(cache,lane);
 	held = sequence->mutable_page_count;
 	if ( blocks > SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES || held > blocks ||
 		((lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY) != 0u ?
@@ -1524,27 +1524,27 @@ static SparkStatus cache_begin_lane_internal(SparkKvPageCache *cache,
 		 (lane->block_identity_count != 0u && lane->block_identity_count + 1u != blocks)) )
 		status = blocks > SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES ? SPARK_STATUS_UNSUPPORTED : SPARK_STATUS_INVALID_ARGUMENT;
 	else if ( blocks > 1u && held < blocks )
-		status = page_cache_span_room(cache,sequence,blocks - held);
+		status = SparkKvPageCacheSpanRoom(cache,sequence,blocks - held);
 	if ( status == SPARK_STATUS_OK && sequence->mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK ) {
-		status = lane->sequence_position == first_token ? page_cache_allocate_mutable(cache,sequence,first_token) :
-			page_cache_clone_mutable(cache,sequence,first_token);
+		status = lane->sequence_position == first_token ? SparkKvPageCacheAllocateMutable(cache,sequence,first_token) :
+			SparkKvPageCacheCloneMutable(cache,sequence,first_token);
 		if ( status == SPARK_STATUS_OK )
 			mutation_flags |= SPARK_KV_PAGE_CACHE_MUTATION_ALLOCATED_MUTABLE;
 	}
 	if ( status == SPARK_STATUS_OK && sequence->mutable_first_token_index != first_token )
 		status = SPARK_STATUS_INVALID_ARGUMENT;
 	while ( status == SPARK_STATUS_OK && sequence->mutable_page_count < blocks )
-		status = page_cache_allocate_mutable(cache,sequence,first_token);
+		status = SparkKvPageCacheAllocateMutable(cache,sequence,first_token);
 	for (index=0u; status == SPARK_STATUS_OK && index<sequence->mutable_page_count; index++)
-		if ( (cache->kv_cache_arena->blocks[page_cache_mutable_page(sequence,index)].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u )
+		if ( (cache->kv_cache_arena->blocks[SparkKvPageCacheMutablePage(sequence,index)].flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u )
 			status = SPARK_STATUS_CAPACITY_EXCEEDED;
 	if ( status == SPARK_STATUS_OK && held != 0u && sequence->mutable_page_count > held )
 		mutation_flags |= SPARK_KV_PAGE_CACHE_MUTATION_EXTENDED_MUTABLE;
 	if ( status != SPARK_STATUS_OK ) {
 		if ( sequence->mutable_page_count > held )
-			(void)page_cache_trim_mutable(cache,sequence,held);
+			(void)SparkKvPageCacheTrimMutable(cache,sequence,held);
 		if ( newly_bound != 0u )
-			(void)KvCacheReleaseLane(cache, lane->resident_sequence_slot,lane->sequence_id);
+			(void)SparkKvPageCacheReleaseLane(cache, lane->resident_sequence_slot,lane->sequence_id);
 		SPARK_RETURN(status);
 	}
 	sequence->mutable_block_identity_count = lane->block_identity_count;
@@ -1556,41 +1556,41 @@ static SparkStatus cache_begin_lane_internal(SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheBeginLane(SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheBeginLane(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *mutable_logical_page_index_out)
 {
-	return(cache_begin_lane_internal(cache,lane, mutable_logical_page_index_out,0));
+	return(SparkKvPageCacheBeginLaneInternal(cache,lane, mutable_logical_page_index_out,0));
 }
 
-SparkStatus KvBeginLaneTransaction(SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheBeginLaneTransaction(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *mutable_logical_page_index_out, uint32_t *mutation_flags_out)
 {
 	if ( mutation_flags_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(cache_begin_lane_internal(cache,lane, mutable_logical_page_index_out,mutation_flags_out));
+	return(SparkKvPageCacheBeginLaneInternal(cache,lane, mutable_logical_page_index_out,mutation_flags_out));
 }
 
-SparkStatus KvRollbackLaneTransaction(SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheRollbackLaneTransaction(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t mutation_flags)
 {
 	SparkKvPageCacheSequence *sequence;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(mutation_flags & ~SPARK_KV_PAGE_CACHE_KNOWN_MUTATIONS) != 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( mutation_flags == 0u ) return(SPARK_STATUS_OK);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
-	if ( sequence->sequence_id != lane->sequence_id || page_cache_sequence_at(sequence,lane->sequence_position) == 0u )
+	if ( sequence->sequence_id != lane->sequence_id || SparkKvPageCacheSequenceAt(sequence,lane->sequence_position) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( (mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE) != 0u )
-		return(KvCacheReleaseLane(cache, lane->resident_sequence_slot,lane->sequence_id));
+		return(SparkKvPageCacheReleaseLane(cache, lane->resident_sequence_slot,lane->sequence_id));
 	if ( (mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_ALLOCATED_MUTABLE) != 0u )
-		return(page_cache_release_mutable(cache,sequence));
+		return(SparkKvPageCacheReleaseMutable(cache,sequence));
 	if ( (mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_EXTENDED_MUTABLE) != 0u )
-		return(page_cache_trim_mutable(cache,sequence,1u));
+		return(SparkKvPageCacheTrimMutable(cache,sequence,1u));
 	return(SPARK_STATUS_OK);
 }
 
-static void page_cache_shift_mutable(const SparkKvPageCache *cache,SparkKvPageCacheSequence *sequence)
+static void SparkKvPageCacheShiftMutable(const SparkKvPageCache *cache,SparkKvPageCacheSequence *sequence)
 {
 	uint32_t index;
 	if ( sequence->mutable_page_count <= 1u ) {
@@ -1606,7 +1606,7 @@ static void page_cache_shift_mutable(const SparkKvPageCache *cache,SparkKvPageCa
 	sequence->mutable_page_count--;
 }
 
-static uint32_t page_cache_mutable_parent(const SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
+static uint32_t SparkKvPageCacheMutableParent(const SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
 {
 	uint32_t parent = sequence->terminal_entry_index;
 	if ( parent != SPARK_KV_PAGE_CACHE_NO_INDEX && cache->entries[parent].token_count > sequence->mutable_first_token_index )
@@ -1614,37 +1614,37 @@ static uint32_t page_cache_mutable_parent(const SparkKvPageCache *cache,const Sp
 	return(parent);
 }
 
-static void page_cache_publish_shared(SparkKvPageCache *cache,uint32_t entry_index)
+static void SparkKvPageCachePublishShared(SparkKvPageCache *cache,uint32_t entry_index)
 {
 	const SparkKvPageCacheEntry *entry = &cache->entries[entry_index];
 	SparkKvSharedIndexView parent_view;
-	SparkKvIndexParent parent = { SPARK_KV_SHARED_NO_SLOT, 0u };
-	uint32_t slot,parent_page;
-	slot = page_cache_shared_slot(cache,entry->logical_page_index);
+	uint64_t parent_generation = 0u;
+	uint32_t slot,parent_slot = SPARK_KV_SHARED_NO_SLOT,parent_page;
+	slot = SparkKvPageCacheSharedSlot(cache,entry->logical_page_index);
 	if ( slot == SPARK_KV_SHARED_NO_SLOT || (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PRIVATE) != 0u || SparkKvSharedIndexWriting(cache->shared_index,slot) == 0u )
 		return;
 	if ( entry->parent_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		parent_page = cache->entries[entry->parent_entry_index].logical_page_index;
-		parent.slot = page_cache_shared_slot(cache,parent_page);
-		if ( parent.slot == SPARK_KV_SHARED_NO_SLOT || SparkKvSharedIndexRead(cache->shared_index,parent.slot,&parent_view) == 0u ||
+		parent_slot = SparkKvPageCacheSharedSlot(cache,parent_page);
+		if ( parent_slot == SPARK_KV_SHARED_NO_SLOT || SparkKvSharedIndexRead(cache->shared_index,parent_slot,&parent_view) == 0u ||
 			parent_view.generation != cache->shared_generations[parent_page] )
 			return;
-		parent.generation = parent_view.generation;
+		parent_generation = parent_view.generation;
 	} else if ( entry->token_count > cache->kv_cache_arena->block_token_count )
 		return;
-	if ( SparkKvSharedIndexPublish(cache->shared_index,slot,entry->identity.sha256,entry->token_count,parent) == SPARK_STATUS_OK )
+	if ( SparkKvSharedIndexPublish(cache->shared_index,slot,entry->identity.sha256,entry->token_count,parent_slot,parent_generation) == SPARK_STATUS_OK )
 		cache->shared_published_count++;
 }
 
-static SparkStatus cache_publish_new_entry(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCachePublishNewEntry(SparkKvPageCache *cache,
 	SparkKvPageCacheSequence *sequence, uint32_t token_count, const SparkModelDriverCacheIdentity *identity)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t bucket,entry_index,parent;
 	SparkStatus status;
-	status = page_cache_acquire_entry(cache,&entry_index);
+	status = SparkKvPageCacheAcquireEntry(cache,&entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	parent = page_cache_mutable_parent(cache,sequence);
+	parent = SparkKvPageCacheMutableParent(cache,sequence);
 	if ( parent != sequence->terminal_entry_index ) {
 		SparkKvPageCacheDereference(cache,sequence->terminal_entry_index);
 		if ( parent != SPARK_KV_PAGE_CACHE_NO_INDEX )
@@ -1667,7 +1667,7 @@ static SparkStatus cache_publish_new_entry(SparkKvPageCache *cache,
 	cache->entry_indices_by_logical_page[entry->logical_page_index] = entry_index;
 	cache->epoch++;
 	entry->last_used_epoch = cache->epoch;
-	entry->used_seconds = page_cache_wall_seconds();
+	entry->used_seconds = SparkKvPageCacheWallSeconds();
 	entry->hash_next = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	if ( identity != 0 ) {
 		bucket = SparkKvPageCacheBucket(cache,&entry->identity,entry->token_count);
@@ -1675,23 +1675,23 @@ static SparkStatus cache_publish_new_entry(SparkKvPageCache *cache,
 		cache->hash_bucket_heads[bucket] = entry_index;
 	}
 	sequence->terminal_entry_index = entry_index;
-	page_cache_shift_mutable(cache,sequence);
+	SparkKvPageCacheShiftMutable(cache,sequence);
 	cache->published_page_count++;
-	page_cache_publish_shared(cache,entry_index);
-	if ( identity != 0 && page_cache_take_unread(cache,identity,token_count) != 0u )
-		page_cache_mark_reused(cache,entry_index);
+	SparkKvPageCachePublishShared(cache,entry_index);
+	if ( identity != 0 && SparkKvPageCacheTakeUnread(cache,identity,token_count) != 0u )
+		SparkKvPageCacheMarkReused(cache,entry_index);
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_publish_deduplicated(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCachePublishDeduplicated(SparkKvPageCache *cache,
 	SparkKvPageCacheSequence *sequence, uint32_t entry_index)
 {
 	SparkKvPageCacheEntry *entry;
 	SparkStatus status;
 	entry = &cache->entries[entry_index];
-	if ( entry->parent_entry_index != page_cache_mutable_parent(cache,sequence) )
+	if ( entry->parent_entry_index != SparkKvPageCacheMutableParent(cache,sequence) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = page_cache_release_mutable(cache,sequence);
+	status = SparkKvPageCacheReleaseMutable(cache,sequence);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( sequence->terminal_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		if ( cache->entries[sequence->terminal_entry_index].reference_count == 0u )
@@ -1704,7 +1704,7 @@ static SparkStatus page_cache_publish_deduplicated(SparkKvPageCache *cache,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_rekey_state(SparkKvPageCache *cache,uint32_t from_page,uint32_t entry_index)
+static SparkStatus SparkKvPageCacheRekeyState(SparkKvPageCache *cache,uint32_t from_page,uint32_t entry_index)
 {
 	SparkKvPageCacheEntry *entry = &cache->entries[entry_index];
 	SparkStatus status;
@@ -1713,46 +1713,46 @@ static SparkStatus page_cache_rekey_state(SparkKvPageCache *cache,uint32_t from_
 	if ( status != SPARK_STATUS_OK ) return(status);
 	entry->flags &= ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS;
 	cache->state_rekeyed_count++;
-	if ( cache->snapshot != 0 && page_cache_entry_unsaved(cache,entry_index) != 0u && cache_save_is_pending(cache->snapshot,entry_index) == 0u )
-		(void)page_cache_save_push(cache,entry_index);
+	if ( cache->snapshot != 0 && SparkKvPageCacheEntryUnsaved(cache,entry_index) != 0u && SparkKvPageCacheSaveIsPending(cache->snapshot,entry_index) == 0u )
+		(void)SparkKvPageCacheSavePush(cache,entry_index);
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t cache_publish_is_sealed(const SparkKvPageCache *cache,
+static uint32_t SparkKvPageCachePublishIsSealed(const SparkKvPageCache *cache,
 	const SparkKvPageCacheSequence *sequence, const SparkModelDriverCacheLane *lane)
 {
 	return(sequence->mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK &&
 		sequence->terminal_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX &&
 		(cache->state_store == 0 || (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS) != 0u) &&
-		cache_find_entry_const(cache,&lane->publish_identity,lane->publish_token_count) == sequence->terminal_entry_index ? 1u : 0u);
+		SparkKvPageCacheFindEntryConst(cache,&lane->publish_identity,lane->publish_token_count) == sequence->terminal_entry_index ? 1u : 0u);
 }
 
-static SparkStatus page_cache_publish_mutable(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCachePublishMutable(SparkKvPageCache *cache,
 	SparkKvPageCacheSequence *sequence, const SparkModelDriverCacheLane *lane)
 {
 	uint32_t entry_index,expected_parent_count,parent,stateless,rekeyed;
 	SparkStatus status;
-	if ( cache_publish_is_sealed(cache,sequence,lane) != 0u ) return(SPARK_STATUS_OK);
+	if ( SparkKvPageCachePublishIsSealed(cache,sequence,lane) != 0u ) return(SPARK_STATUS_OK);
 	if ( sequence->mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK || lane->publish_token_count == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	stateless = cache->state_store != 0 && (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_STATELESS) != 0u ? 1u : 0u;
 	if ( cache->state_store != 0 && stateless == 0u ) {
-		status = SparkKvStoreValidateRecord(cache->state_store,sequence->mutable_logical_page_index,cache->kv_cache_arena->blocks[sequence->mutable_logical_page_index].generation);
+		status = SparkKvPageStoreValidateRecord(cache->state_store,sequence->mutable_logical_page_index,cache->kv_cache_arena->blocks[sequence->mutable_logical_page_index].generation);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	expected_parent_count = ((lane->publish_token_count - 1u) /
 		cache->kv_cache_arena->block_token_count) * cache->kv_cache_arena->block_token_count;
-	parent = page_cache_mutable_parent(cache,sequence);
+	parent = SparkKvPageCacheMutableParent(cache,sequence);
 	if ( sequence->mutable_first_token_index != expected_parent_count ||
 		(parent == SPARK_KV_PAGE_CACHE_NO_INDEX) != (expected_parent_count == 0u) ||
 		(parent != SPARK_KV_PAGE_CACHE_NO_INDEX && cache->entries[parent].token_count != expected_parent_count) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	entry_index = page_cache_find_entry(cache,&lane->publish_identity, lane->publish_token_count,0u);
+	entry_index = SparkKvPageCacheFindEntry(cache,&lane->publish_identity, lane->publish_token_count,0u);
 	if ( entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
-		page_cache_mark_reused(cache,entry_index);
+		SparkKvPageCacheMarkReused(cache,entry_index);
 		rekeyed = 0u;
 		if ( stateless == 0u && cache->state_store != 0 && (cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u ) {
-			status = page_cache_rekey_state(cache,sequence->mutable_logical_page_index,entry_index);
+			status = SparkKvPageCacheRekeyState(cache,sequence->mutable_logical_page_index,entry_index);
 			if ( status == SPARK_STATUS_OK )
 				rekeyed = 1u;
 			else if ( status == SPARK_STATUS_NOT_FOUND || status == SPARK_STATUS_BUSY )
@@ -1760,26 +1760,26 @@ static SparkStatus page_cache_publish_mutable(SparkKvPageCache *cache,
 			else
 				SPARK_RETURN(status);
 		}
-		status = page_cache_publish_deduplicated(cache,sequence,entry_index);
+		status = SparkKvPageCachePublishDeduplicated(cache,sequence,entry_index);
 		if ( status == SPARK_STATUS_OK && rekeyed != 0u )
-			status = page_cache_retain_states(cache,entry_index);
+			status = SparkKvPageCacheRetainStates(cache,entry_index);
 		SPARK_RETURN(status);
 	}
-	status = cache_publish_new_entry(cache,sequence,lane->publish_token_count,&lane->publish_identity);
+	status = SparkKvPageCachePublishNewEntry(cache,sequence,lane->publish_token_count,&lane->publish_identity);
 	if ( status == SPARK_STATUS_OK && stateless != 0u )
 		cache->entries[sequence->terminal_entry_index].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS;
 	else if ( status == SPARK_STATUS_OK && cache->state_store != 0 )
-		status = page_cache_retain_states(cache,sequence->terminal_entry_index);
+		status = SparkKvPageCacheRetainStates(cache,sequence->terminal_entry_index);
 	SPARK_RETURN(status);
 }
 
-static SparkStatus page_cache_seal_deduplicated(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheSealDeduplicated(SparkKvPageCache *cache,
 	SparkKvPageCacheSequence *sequence, uint32_t entry_index)
 {
 	SparkStatus status;
-	if ( cache->entries[entry_index].parent_entry_index != page_cache_mutable_parent(cache,sequence) )
+	if ( cache->entries[entry_index].parent_entry_index != SparkKvPageCacheMutableParent(cache,sequence) )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = cache_discard_logical_page(cache,sequence->mutable_logical_page_index);
+	status = SparkKvPageCacheDiscardLogicalPage(cache,sequence->mutable_logical_page_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( sequence->terminal_entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		if ( cache->entries[sequence->terminal_entry_index].reference_count == 0u )
@@ -1788,12 +1788,12 @@ static SparkStatus page_cache_seal_deduplicated(SparkKvPageCache *cache,
 	}
 	SparkKvPageCacheReference(cache,entry_index);
 	sequence->terminal_entry_index = entry_index;
-	page_cache_shift_mutable(cache,sequence);
+	SparkKvPageCacheShiftMutable(cache,sequence);
 	cache->deduplicated_page_count++;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_seal_mutable(SparkKvPageCache *cache, SparkKvPageCacheSequence *sequence, uint32_t count)
+static SparkStatus SparkKvPageCacheSealMutable(SparkKvPageCache *cache, SparkKvPageCacheSequence *sequence, uint32_t count)
 {
 	const SparkModelDriverCacheIdentity *identity;
 	uint32_t sealed,token_count,entry_index,stateless,rekeyed;
@@ -1802,7 +1802,7 @@ static SparkStatus page_cache_seal_mutable(SparkKvPageCache *cache, SparkKvPageC
 	for (sealed=0u; sealed < count; sealed++) {
 		stateless = 0u;
 		if ( cache->state_store != 0 ) {
-			status = SparkKvStoreValidateRecord(cache->state_store,sequence->mutable_logical_page_index,cache->kv_cache_arena->blocks[sequence->mutable_logical_page_index].generation);
+			status = SparkKvPageStoreValidateRecord(cache->state_store,sequence->mutable_logical_page_index,cache->kv_cache_arena->blocks[sequence->mutable_logical_page_index].generation);
 			if ( status == SPARK_STATUS_NOT_FOUND )
 				stateless = 1u;
 			else if ( status != SPARK_STATUS_OK )
@@ -1810,13 +1810,13 @@ static SparkStatus page_cache_seal_mutable(SparkKvPageCache *cache, SparkKvPageC
 		}
 		token_count = sequence->mutable_first_token_index + cache->kv_cache_arena->block_token_count;
 		identity = sealed < sequence->mutable_block_identity_count ? &sequence->mutable_block_identities[sealed] : 0;
-		entry_index = identity != 0 ? page_cache_find_entry(cache,identity,token_count,0u) : SPARK_KV_PAGE_CACHE_NO_INDEX;
+		entry_index = identity != 0 ? SparkKvPageCacheFindEntry(cache,identity,token_count,0u) : SPARK_KV_PAGE_CACHE_NO_INDEX;
 		if ( entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX )
-			page_cache_mark_reused(cache,entry_index);
+			SparkKvPageCacheMarkReused(cache,entry_index);
 		rekeyed = 0u;
 		if ( entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX && stateless == 0u && cache->state_store != 0 &&
 			(cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u ) {
-			status = page_cache_rekey_state(cache,sequence->mutable_logical_page_index,entry_index);
+			status = SparkKvPageCacheRekeyState(cache,sequence->mutable_logical_page_index,entry_index);
 			if ( status == SPARK_STATUS_OK )
 				rekeyed = 1u;
 			else if ( status == SPARK_STATUS_NOT_FOUND || status == SPARK_STATUS_BUSY )
@@ -1825,15 +1825,15 @@ static SparkStatus page_cache_seal_mutable(SparkKvPageCache *cache, SparkKvPageC
 				SPARK_RETURN(status);
 		}
 		status = entry_index != SPARK_KV_PAGE_CACHE_NO_INDEX ?
-			page_cache_seal_deduplicated(cache,sequence,entry_index) :
-			cache_publish_new_entry(cache,sequence,token_count,identity);
+			SparkKvPageCacheSealDeduplicated(cache,sequence,entry_index) :
+			SparkKvPageCachePublishNewEntry(cache,sequence,token_count,identity);
 		if ( status == SPARK_STATUS_OK && rekeyed != 0u )
-			status = page_cache_retain_states(cache,entry_index);
+			status = SparkKvPageCacheRetainStates(cache,entry_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		if ( entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX && stateless != 0u )
 			cache->entries[sequence->terminal_entry_index].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS;
 		else if ( entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX && cache->state_store != 0 ) {
-			status = page_cache_retain_states(cache,sequence->terminal_entry_index);
+			status = SparkKvPageCacheRetainStates(cache,sequence->terminal_entry_index);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
 	}
@@ -1841,12 +1841,12 @@ static SparkStatus page_cache_seal_mutable(SparkKvPageCache *cache, SparkKvPageC
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus cache_mark_mutable_written(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
+static SparkStatus SparkKvPageCacheMarkMutableWritten(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
 {
 	uint32_t index;
 	SparkStatus status;
 	for (index=0u; index<sequence->mutable_page_count; index++) {
-		uint32_t page = page_cache_mutable_page(sequence,index);
+		uint32_t page = SparkKvPageCacheMutablePage(sequence,index);
 		if ( page < cache->kv_cache_arena->logical_block_count && (cache->kv_cache_arena->blocks[page].flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) != 0u ) { continue; }
 		if ( cache->page_store != 0 && page < cache->kv_cache_arena->logical_block_count ) {
 			status = SparkKvPageStoreSupersede(cache->page_store,page, cache->kv_cache_arena->blocks[page].generation);
@@ -1858,42 +1858,42 @@ static SparkStatus cache_mark_mutable_written(SparkKvPageCache *cache,const Spar
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheCompleteLane(SparkKvPageCache *cache, const SparkModelDriverCacheLane *lane)
+SparkStatus SparkKvPageCacheCompleteLane(SparkKvPageCache *cache, const SparkModelDriverCacheLane *lane)
 {
 	SparkKvPageCacheSequence *sequence;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(lane->flags & (SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_RELEASE | SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY)) != 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	sequence = &cache->sequences[lane->resident_sequence_slot];
-	if ( sequence->sequence_id != lane->sequence_id || page_cache_sequence_at(sequence,lane->sequence_position) == 0u )
+	if ( sequence->sequence_id != lane->sequence_id || SparkKvPageCacheSequenceAt(sequence,lane->sequence_position) == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( lane->context_token_count != lane->sequence_position &&
 		sequence->mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( lane->context_token_count != lane->sequence_position ) {
-		status = cache_mark_mutable_written(cache,sequence);
+		status = SparkKvPageCacheMarkMutableWritten(cache,sequence);
 		if ( status == SPARK_STATUS_OK )
-			status = page_cache_seal_mutable(cache,sequence,sequence->mutable_page_count - 1u);
+			status = SparkKvPageCacheSealMutable(cache,sequence,sequence->mutable_page_count - 1u);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	if ( (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH) != 0u ) {
 		if ( lane->publish_token_count != lane->context_token_count ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-		status = page_cache_publish_mutable(cache,sequence,lane);
+		status = SparkKvPageCachePublishMutable(cache,sequence,lane);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	sequence->next_token_position = lane->context_token_count;
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCompleteVerifyLane(SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheCompleteVerifyLane(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint64_t kept_context_token_count)
 {
 	SparkKvPageCacheSequence *sequence;
 	uint32_t block,first,full,keep,identities;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || SparkModelDriverCacheLaneIsValid(lane) == 0u ||
 		(lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_VERIFY) == 0u ||
 		lane->resident_sequence_slot >= cache->sequence_capacity ||
 		kept_context_token_count <= lane->sequence_position || kept_context_token_count > lane->context_token_count )
@@ -1901,7 +1901,7 @@ SparkStatus KvCompleteVerifyLane(SparkKvPageCache *cache,
 	sequence = &cache->sequences[lane->resident_sequence_slot];
 	block = cache->kv_cache_arena->block_token_count;
 	first = sequence->mutable_first_token_index;
-	if ( sequence->sequence_id != lane->sequence_id || page_cache_sequence_at(sequence,lane->sequence_position) == 0u ||
+	if ( sequence->sequence_id != lane->sequence_id || SparkKvPageCacheSequenceAt(sequence,lane->sequence_position) == 0u ||
 		sequence->mutable_logical_page_index == SPARK_KV_CACHE_NO_BLOCK ||
 		first != ((uint32_t)lane->sequence_position / block) * block )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -1910,19 +1910,19 @@ SparkStatus KvCompleteVerifyLane(SparkKvPageCache *cache,
 	identities = sequence->mutable_block_identity_count;
 	if ( keep > sequence->mutable_page_count || full > identities )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = page_cache_trim_mutable(cache,sequence,keep);
+	status = SparkKvPageCacheTrimMutable(cache,sequence,keep);
 	sequence->mutable_block_identity_count = identities;
 	if ( status == SPARK_STATUS_OK )
-		status = cache_mark_mutable_written(cache,sequence);
+		status = SparkKvPageCacheMarkMutableWritten(cache,sequence);
 	if ( status == SPARK_STATUS_OK )
-		status = page_cache_seal_mutable(cache,sequence,full);
+		status = SparkKvPageCacheSealMutable(cache,sequence,full);
 	sequence->mutable_block_identity_count = 0u;
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	sequence->next_token_position = (uint32_t)kept_context_token_count;
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheBuildLane(SparkKvPageCache *cache, uint32_t resident_sequence_slot, uint64_t sequence_id,
+SparkStatus SparkKvPageCacheBuildLaneTable(SparkKvPageCache *cache, uint32_t resident_sequence_slot, uint64_t sequence_id,
 	uint32_t *logical_page_indices, uint32_t logical_page_capacity, uint32_t *logical_page_count_out)
 {
 	SparkKvPageCacheSequence *sequence;
@@ -1930,21 +1930,21 @@ SparkStatus KvCacheBuildLane(SparkKvPageCache *cache, uint32_t resident_sequence
 	SparkStatus status;
 	if ( logical_page_count_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*logical_page_count_out = 0u;
-	if ( page_cache_is_valid(cache) == 0u || resident_sequence_slot >= cache->sequence_capacity || sequence_id == 0u ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || resident_sequence_slot >= cache->sequence_capacity || sequence_id == 0u ||
 		(logical_page_capacity != 0u && logical_page_indices == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	sequence = &cache->sequences[resident_sequence_slot];
 	if ( sequence->sequence_id != sequence_id ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	status = cache_append_entry_pages(cache, sequence->terminal_entry_index,logical_page_indices,
+	status = SparkKvPageCacheAppendEntryPages(cache, sequence->terminal_entry_index,logical_page_indices,
 		logical_page_capacity,&page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = cache_append_mutable_page(cache,sequence,logical_page_indices,logical_page_capacity,&page_count);
+	status = SparkKvPageCacheAppendMutablePage(cache,sequence,logical_page_indices,logical_page_capacity,&page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	*logical_page_count_out = page_count;
 	return(SPARK_STATUS_OK);
 }
 
-static void page_cache_stamp_keep(SparkKvPageCache *cache,const uint32_t *logical_pages,uint32_t page_count,uint32_t priority,uint64_t deadline_ns)
+static void SparkKvPageCacheStampKeep(SparkKvPageCache *cache,const uint32_t *logical_pages,uint32_t page_count,uint32_t priority,uint64_t deadline_ns)
 {
 	uint32_t index;
 	for (index=0u; index<page_count; index++)
@@ -1954,7 +1954,7 @@ static void page_cache_stamp_keep(SparkKvPageCache *cache,const uint32_t *logica
 		}
 }
 
-static void cache_clear_sequence_keep(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
+static void SparkKvPageCacheClearSequenceKeep(SparkKvPageCache *cache,const SparkKvPageCacheSequence *sequence)
 {
 	uint32_t entry_index,index,page;
 	for (entry_index=sequence->terminal_entry_index; entry_index < cache->entry_capacity; entry_index=cache->entries[entry_index].parent_entry_index) {
@@ -1965,7 +1965,7 @@ static void cache_clear_sequence_keep(SparkKvPageCache *cache,const SparkKvPageC
 		}
 	}
 	for (index=0u; index<sequence->mutable_page_count; index++) {
-		page = page_cache_mutable_page(sequence,index);
+		page = SparkKvPageCacheMutablePage(sequence,index);
 		if ( page < cache->kv_cache_arena->logical_block_count ) {
 			cache->kv_cache_arena->blocks[page].keep_priority = 0u;
 			cache->kv_cache_arena->blocks[page].keep_deadline_ns = 0u;
@@ -1973,18 +1973,18 @@ static void cache_clear_sequence_keep(SparkKvPageCache *cache,const SparkKvPageC
 	}
 }
 
-static SparkStatus cache_rollback_pinned_lane(SparkKvPageCache *cache,
+static SparkStatus SparkKvPageCacheRollbackPinnedLane(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, const uint32_t *logical_pages,
 	uint32_t pinned_count, uint32_t mutation_flags, SparkStatus failure)
 {
 	SparkStatus status;
-	status = CacheArenaUnpin(cache->kv_cache_arena,logical_pages,pinned_count);
+	status = SparkKvCacheArenaUnpinResidentTable(cache->kv_cache_arena,logical_pages,pinned_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = KvRollbackLaneTransaction(cache,lane,mutation_flags);
+	status = SparkKvPageCacheRollbackLaneTransaction(cache,lane,mutation_flags);
 	return(status == SPARK_STATUS_OK ? failure : status);
 }
 
-SparkStatus KvPinnedLaneTransaction(SparkKvPageCache *cache,
+SparkStatus SparkKvPageCacheBeginPinnedLaneTransaction(SparkKvPageCache *cache,
 	const SparkModelDriverCacheLane *lane, uint32_t *logical_pages, uint32_t *physical_pages, uint32_t page_capacity,
 	uint32_t *page_count_out, uint32_t *mutation_flags_out)
 {
@@ -1995,18 +1995,18 @@ SparkStatus KvPinnedLaneTransaction(SparkKvPageCache *cache,
 	*mutation_flags_out = 0u;
 	if ( logical_pages == 0 || physical_pages == 0 || page_capacity == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = KvCachePrepareLane(cache,lane,logical_pages,page_capacity,&prepared_count);
+	status = SparkKvPageCachePrepareLane(cache,lane,logical_pages,page_capacity,&prepared_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = CacheArenaPin(cache->kv_cache_arena,logical_pages,prepared_count,physical_pages);
+	status = SparkKvCacheArenaPinResidentTable(cache->kv_cache_arena,logical_pages,prepared_count,physical_pages);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pinned_count = prepared_count;
 	if ( prepared_count != 0u )
 		prepared_last = logical_pages[prepared_count - 1u];
-	status = KvBeginLaneTransaction(cache,lane,&mutable_page,&mutation_flags);
+	status = SparkKvPageCacheBeginLaneTransaction(cache,lane,&mutable_page,&mutation_flags);
 	if ( status == SPARK_STATUS_OK )
-		status = KvCacheBuildLane(cache,lane->resident_sequence_slot,lane->sequence_id,logical_pages,page_capacity,&page_count);
+		status = SparkKvPageCacheBuildLaneTable(cache,lane->resident_sequence_slot,lane->sequence_id,logical_pages,page_capacity,&page_count);
 	if ( status == SPARK_STATUS_OK && prepared_count != 0u && logical_pages[prepared_count - 1u] != prepared_last ) {
-		status = CacheArenaUnpin(cache->kv_cache_arena,&prepared_last,1u);
+		status = SparkKvCacheArenaUnpinResidentTable(cache->kv_cache_arena,&prepared_last,1u);
 		if ( status == SPARK_STATUS_OK ) {
 			prepared_count--;
 			pinned_count--;
@@ -2016,18 +2016,18 @@ SparkStatus KvPinnedLaneTransaction(SparkKvPageCache *cache,
 	if ( status == SPARK_STATUS_OK && page_count < prepared_count )
 		status = SPARK_STATUS_INTERNAL_ERROR;
 	if ( status == SPARK_STATUS_OK )
-		status = CacheArenaPin(cache->kv_cache_arena,logical_pages + prepared_count,(page_count - prepared_count),physical_pages + prepared_count);
+		status = SparkKvCacheArenaPinResidentTable(cache->kv_cache_arena,logical_pages + prepared_count,(page_count - prepared_count),physical_pages + prepared_count);
 	if ( status != SPARK_STATUS_OK )
-		return(cache_rollback_pinned_lane(cache,lane,logical_pages,pinned_count,mutation_flags,status));
-	page_cache_stamp_keep(cache,logical_pages,page_count,cache->admission_priority,cache->admission_deadline_ns);
+		return(SparkKvPageCacheRollbackPinnedLane(cache,lane,logical_pages,pinned_count,mutation_flags,status));
+	SparkKvPageCacheStampKeep(cache,logical_pages,page_count,cache->admission_priority,cache->admission_deadline_ns);
 	*page_count_out = page_count;
 	*mutation_flags_out = mutation_flags;
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvAttachDeviceCopy(SparkKvPageCache *cache,const SparkKvPageCacheDeviceCopy *copy)
+SparkStatus SparkKvPageCacheAttachDeviceCopy(SparkKvPageCache *cache,const SparkKvPageCacheDeviceCopy *copy)
 {
-	if ( page_cache_is_valid(cache) == 0u || copy == 0 || copy->copy_page == 0 || copy->retire_copies == 0 ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || copy == 0 || copy->copy_page == 0 || copy->retire_copies == 0 ||
 		copy->destination_pins == 0 || copy->defer_free == 0 || cache->device_copy.copy_page != 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( cache->live_sequence_count != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
@@ -2035,9 +2035,9 @@ SparkStatus KvAttachDeviceCopy(SparkKvPageCache *cache,const SparkKvPageCacheDev
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheAttachUnread(SparkKvPageCache *cache,SparkKvPageCacheUnread *slots,uint32_t capacity)
+SparkStatus SparkKvPageCacheAttachUnread(SparkKvPageCache *cache,SparkKvPageCacheUnread *slots,uint32_t capacity)
 {
-	if ( page_cache_is_valid(cache) == 0u || slots == 0 || capacity == 0u || (capacity & (capacity - 1u)) != 0u )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || slots == 0 || capacity == 0u || (capacity & (capacity - 1u)) != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(slots,0,(size_t)capacity * sizeof(*slots));
 	cache->unread = slots;
@@ -2047,13 +2047,13 @@ SparkStatus KvCacheAttachUnread(SparkKvPageCache *cache,SparkKvPageCacheUnread *
 
 SparkStatus SparkKvPageCacheAttachSnapshot(SparkKvPageCache *cache,SparkKvPageCacheSnapshot *snapshot)
 {
-	if ( page_cache_is_valid(cache) == 0u || cache->page_store == 0 || cache->snapshot != 0 || snapshot == 0 || snapshot->store == 0 || snapshot->store->abi_version != SPARK_KV_SNAPSHOT_ABI_VERSION || snapshot->page_capacity == 0u || snapshot->reserved0 != 0u || snapshot->links == 0 || snapshot->page == 0 || snapshot->pending_terminals == 0 || snapshot->pending_capacity == 0u || (cache->state_store != 0 && snapshot->state == 0) )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->page_store == 0 || cache->snapshot != 0 || snapshot == 0 || snapshot->store == 0 || snapshot->store->abi_version != SPARK_KV_SNAPSHOT_ABI_VERSION || snapshot->page_capacity == 0u || snapshot->reserved0 != 0u || snapshot->links == 0 || snapshot->page == 0 || snapshot->pending_terminals == 0 || snapshot->pending_capacity == 0u || (cache->state_store != 0 && snapshot->state == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	cache->snapshot = snapshot;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_snapshot_copy(SparkKvPageStore *store,uint32_t direction,uintptr_t device_address,uint8_t *host,uint64_t bytes)
+static SparkStatus SparkKvPageCacheSnapshotCopy(SparkKvPageStore *store,uint32_t direction,uintptr_t device_address,uint8_t *host,uint64_t bytes)
 {
 	if ( bytes == 0u ) return(SPARK_STATUS_OK);
 	if ( device_address == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -2066,22 +2066,22 @@ static SparkStatus page_cache_snapshot_copy(SparkKvPageStore *store,uint32_t dir
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_snapshot_page(SparkKvPageCache *cache,uint32_t direction,uint32_t logical_page_index,uint8_t *host)
+static SparkStatus SparkKvPageCacheSnapshotPage(SparkKvPageCache *cache,uint32_t direction,uint32_t logical_page_index,uint8_t *host)
 {
 	SparkKvCacheBlockView view;
 	SparkStatus status;
-	status = KvCacheArenaResolve(cache->kv_cache_arena,logical_page_index,&view);
+	status = SparkKvCacheArenaResolveBlock(cache->kv_cache_arena,logical_page_index,&view);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( view.key_block_stride_bytes + view.value_block_stride_bytes != cache->page_store->page_bytes ||
 		(view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u || direction != SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	status = page_cache_snapshot_copy(cache->page_store,direction,view.key_device_address,host,view.key_block_stride_bytes);
+	status = SparkKvPageCacheSnapshotCopy(cache->page_store,direction,view.key_device_address,host,view.key_block_stride_bytes);
 	if ( status == SPARK_STATUS_OK )
-		status = page_cache_snapshot_copy(cache->page_store,direction,view.value_device_address,host + view.key_block_stride_bytes,view.value_block_stride_bytes);
+		status = SparkKvPageCacheSnapshotCopy(cache->page_store,direction,view.value_device_address,host + view.key_block_stride_bytes,view.value_block_stride_bytes);
 	SPARK_RETURN(status);
 }
 
-static SparkStatus page_cache_write_state(SparkKvPageCache *cache,uint32_t logical_page_index,const uint8_t *host)
+static SparkStatus SparkKvPageCacheWriteState(SparkKvPageCache *cache,uint32_t logical_page_index,const uint8_t *host)
 {
 	const SparkKvCacheBlock *block = &cache->kv_cache_arena->blocks[logical_page_index];
 	SparkStatus status;
@@ -2089,20 +2089,20 @@ static SparkStatus page_cache_write_state(SparkKvPageCache *cache,uint32_t logic
 	for (;;) {
 		status = SparkKvPageStoreWriteback(cache->state_store,logical_page_index,block->resident_slot_index,block->generation,(uintptr_t)host,cache->state_store->page_bytes,0u,0u);
 		if ( status == SPARK_STATUS_OK ) {
-			KvCacheSpillStates(cache);
+			SparkKvPageCacheSpillStates(cache);
 			return(SPARK_STATUS_OK);
 		}
 		if ( status == SPARK_STATUS_BUSY )
-			status = SparkKvWaitForTransfers(cache->state_store);
+			status = SparkKvPageStoreWaitForTransfers(cache->state_store);
 		else if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && demotions++ < SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW )
-			status = KvCacheDemoteState(cache,&logical_page_index,1u);
+			status = SparkKvPageCacheDemoteState(cache,&logical_page_index,1u);
 		else
 			SPARK_RETURN(status);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 }
 
-static void page_cache_snapshot_key(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,uint32_t file_kind,SparkKvSnapshotKey *key)
+static void SparkKvPageCacheSnapshotKey(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,uint32_t file_kind,SparkKvSnapshotKey *key)
 {
 	memset(key,0,sizeof(*key));
 	memcpy(key->layout_sha256,cache->snapshot->layout_sha256,sizeof(key->layout_sha256));
@@ -2111,48 +2111,48 @@ static void page_cache_snapshot_key(const SparkKvPageCache *cache,const SparkMod
 	key->file_kind = file_kind;
 }
 
-static void page_cache_entry_key(const SparkKvPageCache *cache,uint32_t entry_index,uint32_t file_kind,SparkKvSnapshotKey *key)
+static void SparkKvPageCacheEntryKey(const SparkKvPageCache *cache,uint32_t entry_index,uint32_t file_kind,SparkKvSnapshotKey *key)
 {
-	page_cache_snapshot_key(cache,&cache->entries[entry_index].identity,cache->entries[entry_index].token_count,file_kind,key);
+	SparkKvPageCacheSnapshotKey(cache,&cache->entries[entry_index].identity,cache->entries[entry_index].token_count,file_kind,key);
 }
 
-static void page_cache_parent_key(const SparkKvPageCache *cache,uint32_t entry_index,SparkKvSnapshotKey *key)
+static void SparkKvPageCacheParentKey(const SparkKvPageCache *cache,uint32_t entry_index,SparkKvSnapshotKey *key)
 {
 	uint32_t parent = cache->entries[entry_index].parent_entry_index;
 	if ( parent == SPARK_KV_PAGE_CACHE_NO_INDEX )
 		memset(key,0,sizeof(*key));
 	else
-		page_cache_entry_key(cache,parent,SPARK_KV_SNAPSHOT_FILE_PAGES,key);
+		SparkKvPageCacheEntryKey(cache,parent,SPARK_KV_SNAPSHOT_FILE_PAGES,key);
 }
 
-static void cache_forget_saved_state(SparkKvPageCache *cache,uint32_t entry_index)
+static void SparkKvPageCacheForgetSavedState(SparkKvPageCache *cache,uint32_t entry_index)
 {
 	SparkKvSnapshotKey key;
 	if ( cache->snapshot == 0 || (cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE) == 0u )
 		return;
-	page_cache_entry_key(cache,entry_index,SPARK_KV_SNAPSHOT_FILE_STATE,&key);
+	SparkKvPageCacheEntryKey(cache,entry_index,SPARK_KV_SNAPSHOT_FILE_STATE,&key);
 	(void)SparkKvSnapshotRemove(cache->snapshot->store,&key);
 	cache->entries[entry_index].flags &= ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE;
 }
 
-static uint32_t page_cache_entry_unsaved(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheEntryUnsaved(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	uint32_t flags = cache->entries[entry_index].flags;
 	if ( (flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) == 0u ) return(0u);
 	if ( (flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) == 0u ) return(1u);
-	return(cache->state_store != 0 && page_cache_state_unsaved(cache,entry_index) != 0u && page_cache_state_wanted(cache,entry_index) != 0u ? 1u : 0u);
+	return(cache->state_store != 0 && SparkKvPageCacheStateUnsaved(cache,entry_index) != 0u && SparkKvPageCacheStateWanted(cache,entry_index) != 0u ? 1u : 0u);
 }
 
-static void page_cache_save_log(SparkKvPageCache *cache,SparkStatus status,uint32_t terminal)
+static void SparkKvPageCacheSaveLog(SparkKvPageCache *cache,SparkStatus status,uint32_t terminal)
 {
 	SparkKvPageCacheSnapshot *snapshot = cache->snapshot;
 	snapshot->save_failure_count++;
 	if ( status != snapshot->last_save_status )
-		fprintf(stderr,"KV-SNAPSHOT save status=%d tokens=%u failures=%llu\n",(int32_t)status,terminal < cache->entry_capacity ? cache->entries[terminal].token_count : 0u,(uint64_t)snapshot->save_failure_count);
+		fprintf(stderr,"KV-SNAPSHOT save status=%d tokens=%u failures=%llu\n",(int)status,terminal < cache->entry_capacity ? cache->entries[terminal].token_count : 0u,(unsigned long long)snapshot->save_failure_count);
 	snapshot->last_save_status = status;
 }
 
-static uint32_t cache_save_is_pending(const SparkKvPageCacheSnapshot *snapshot,uint32_t terminal)
+static uint32_t SparkKvPageCacheSaveIsPending(const SparkKvPageCacheSnapshot *snapshot,uint32_t terminal)
 {
 	uint32_t index;
 	for (index=0u; index<snapshot->pending_count; index++)
@@ -2161,13 +2161,13 @@ static uint32_t cache_save_is_pending(const SparkKvPageCacheSnapshot *snapshot,u
 	return(0u);
 }
 
-static SparkStatus page_cache_save_push(SparkKvPageCache *cache,uint32_t terminal)
+static SparkStatus SparkKvPageCacheSavePush(SparkKvPageCache *cache,uint32_t terminal)
 {
 	SparkKvPageCacheSnapshot *snapshot = cache->snapshot;
 	if ( snapshot->pending_count == snapshot->pending_capacity ) {
 		snapshot->save_skipped_count++;
 		if ( snapshot->full_logged == 0u )
-			fprintf(stderr,"KV-SNAPSHOT save queue full pending=%u skipped=%llu\n",snapshot->pending_count,(uint64_t)snapshot->save_skipped_count);
+			fprintf(stderr,"KV-SNAPSHOT save queue full pending=%u skipped=%llu\n",snapshot->pending_count,(unsigned long long)snapshot->save_skipped_count);
 		snapshot->full_logged = 1u;
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
@@ -2178,7 +2178,7 @@ static SparkStatus page_cache_save_push(SparkKvPageCache *cache,uint32_t termina
 	return(SPARK_STATUS_OK);
 }
 
-static void page_cache_save_pop(SparkKvPageCache *cache)
+static void SparkKvPageCacheSavePop(SparkKvPageCache *cache)
 {
 	SparkKvPageCacheSnapshot *snapshot = cache->snapshot;
 	uint32_t terminal = snapshot->pending_terminals[snapshot->pending_head];
@@ -2190,7 +2190,7 @@ static void page_cache_save_pop(SparkKvPageCache *cache)
 	SparkKvPageCacheDereference(cache,terminal);
 }
 
-static uint32_t page_cache_save_target(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheSaveTarget(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	while ( entry_index < cache->entry_capacity && (SparkKvPageCacheReused(cache,entry_index) == 0u ||
 		((cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u && cache->state_store != 0)) )
@@ -2198,44 +2198,44 @@ static uint32_t page_cache_save_target(const SparkKvPageCache *cache,uint32_t en
 	return(entry_index < cache->entry_capacity ? entry_index : SPARK_KV_PAGE_CACHE_NO_INDEX);
 }
 
-static void page_cache_mark_save(SparkKvPageCache *cache,uint32_t resident_sequence_slot)
+static void SparkKvPageCacheMarkSave(SparkKvPageCache *cache,uint32_t resident_sequence_slot)
 {
 	uint32_t terminal = cache->sequences[resident_sequence_slot].terminal_entry_index;
 	if ( cache->snapshot == 0 || terminal == SPARK_KV_PAGE_CACHE_NO_INDEX ) return;
 	if ( terminal >= cache->entry_capacity ) {
-		page_cache_save_log(cache,SPARK_STATUS_INTERNAL_ERROR,terminal);
+		SparkKvPageCacheSaveLog(cache,SPARK_STATUS_INTERNAL_ERROR,terminal);
 		return;
 	}
-	terminal = page_cache_save_target(cache,terminal);
+	terminal = SparkKvPageCacheSaveTarget(cache,terminal);
 	if ( terminal == SPARK_KV_PAGE_CACHE_NO_INDEX ) return;
-	if ( cache->state_store != 0 && page_cache_state_unsaved(cache,terminal) != 0u )
+	if ( cache->state_store != 0 && SparkKvPageCacheStateUnsaved(cache,terminal) != 0u )
 		cache->entries[terminal].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
-	if ( page_cache_entry_unsaved(cache,terminal) == 0u || cache_save_is_pending(cache->snapshot,terminal) != 0u )
+	if ( SparkKvPageCacheEntryUnsaved(cache,terminal) == 0u || SparkKvPageCacheSaveIsPending(cache->snapshot,terminal) != 0u )
 		return;
-	(void)page_cache_save_push(cache,terminal);
+	(void)SparkKvPageCacheSavePush(cache,terminal);
 }
 
-void KvCachePersistCheckpoint(SparkKvPageCache *cache,uint32_t resident_sequence_slot)
+void SparkKvPageCachePersistCheckpoint(SparkKvPageCache *cache,uint32_t resident_sequence_slot)
 {
 	uint32_t terminal;
-	if ( page_cache_is_valid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0 || resident_sequence_slot >= cache->sequence_capacity )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0 || resident_sequence_slot >= cache->sequence_capacity )
 		return;
 	terminal = cache->sequences[resident_sequence_slot].terminal_entry_index;
-	if ( terminal >= cache->entry_capacity || SparkKvPageCacheReused(cache,terminal) == 0u || page_cache_state_anchor(cache,terminal) != 0u ||
-		page_cache_state_unsaved(cache,terminal) == 0u )
+	if ( terminal >= cache->entry_capacity || SparkKvPageCacheReused(cache,terminal) == 0u || SparkKvPageCacheStateAnchor(cache,terminal) != 0u ||
+		SparkKvPageCacheStateUnsaved(cache,terminal) == 0u )
 		return;
 	cache->entries[terminal].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
 	cache->checkpoint_persist_count++;
-	if ( cache_save_is_pending(cache->snapshot,terminal) == 0u && page_cache_save_eligible(cache,terminal) != 0u )
-		(void)page_cache_save_push(cache,terminal);
+	if ( SparkKvPageCacheSaveIsPending(cache->snapshot,terminal) == 0u && SparkKvPageCacheSaveEligible(cache,terminal) != 0u )
+		(void)SparkKvPageCacheSavePush(cache,terminal);
 }
 
-SparkStatus KvCachePromoteState(SparkKvPageCache *cache,uint32_t logical_page_index)
+SparkStatus SparkKvPageCachePromoteState(SparkKvPageCache *cache,uint32_t logical_page_index)
 {
 	SparkKvPageCacheEntry *entry;
 	SparkStatus status;
 	uint32_t entry_index;
-	if ( page_cache_is_valid(cache) == 0u || cache->state_store == 0 || logical_page_index >= cache->kv_cache_arena->logical_block_count )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 || logical_page_index >= cache->kv_cache_arena->logical_block_count )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	entry_index = cache->entry_indices_by_logical_page[logical_page_index];
 	if ( entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX || entry_index >= cache->entry_capacity )
@@ -2245,14 +2245,14 @@ SparkStatus KvCachePromoteState(SparkKvPageCache *cache,uint32_t logical_page_in
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	entry->flags &= ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS;
 	cache->state_promoted_count++;
-	status = page_cache_retain_states(cache,entry_index);
+	status = SparkKvPageCacheRetainStates(cache,entry_index);
 	if ( status != SPARK_STATUS_OK || cache->snapshot == 0 ) SPARK_RETURN(status);
-	status = SparkKvPageCacheReused(cache,entry_index) == 0u || page_cache_entry_unsaved(cache,entry_index) == 0u || cache_save_is_pending(cache->snapshot,entry_index) != 0u ?
-		SPARK_STATUS_OK : page_cache_save_push(cache,entry_index);
+	status = SparkKvPageCacheReused(cache,entry_index) == 0u || SparkKvPageCacheEntryUnsaved(cache,entry_index) == 0u || SparkKvPageCacheSaveIsPending(cache->snapshot,entry_index) != 0u ?
+		SPARK_STATUS_OK : SparkKvPageCacheSavePush(cache,entry_index);
 	return(status == SPARK_STATUS_BUSY ? SPARK_STATUS_OK : status);
 }
 
-static SparkStatus page_cache_save_check(const SparkKvPageCache *cache,uint32_t entry_index)
+static SparkStatus SparkKvPageCacheSaveCheck(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	const SparkKvPageCacheEntry *entry = &cache->entries[entry_index];
 	uint32_t index;
@@ -2264,7 +2264,7 @@ static SparkStatus page_cache_save_check(const SparkKvPageCache *cache,uint32_t 
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t page_cache_save_eligible(const SparkKvPageCache *cache,uint32_t entry_index)
+static uint32_t SparkKvPageCacheSaveEligible(const SparkKvPageCache *cache,uint32_t entry_index)
 {
 	const SparkKvPageCacheEntry *entry = &cache->entries[entry_index];
 	uint32_t index;
@@ -2273,7 +2273,7 @@ static uint32_t page_cache_save_eligible(const SparkKvPageCache *cache,uint32_t 
 	return(entry->page_count != 0u && entry->page_count <= cache->snapshot->page_capacity ? 1u : 0u);
 }
 
-static int32_t cache_save_order_compare(const void *left,const void *right)
+static int SparkKvPageCacheSaveOrderCompare(const void *left,const void *right)
 {
 	const SparkKvPageCacheSaveOrder *a = left,*b = right;
 	if ( a->last_used_epoch != b->last_used_epoch )
@@ -2281,54 +2281,54 @@ static int32_t cache_save_order_compare(const void *left,const void *right)
 	return(a->entry_index < b->entry_index ? -1 : (a->entry_index > b->entry_index ? 1 : 0));
 }
 
-uint32_t KvCacheSaveParked(SparkKvPageCache *cache,uint32_t logical_page_index)
+uint32_t SparkKvPageCacheSaveParked(SparkKvPageCache *cache,uint32_t logical_page_index)
 {
 	uint32_t entry_index;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || logical_page_index >= cache->kv_cache_arena->logical_block_count )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || logical_page_index >= cache->kv_cache_arena->logical_block_count )
 		return(0u);
 	entry_index = cache->entry_indices_by_logical_page[logical_page_index];
-	if ( entry_index >= cache->entry_capacity || SparkKvPageCacheReused(cache,entry_index) == 0u || page_cache_entry_unsaved(cache,entry_index) == 0u ||
+	if ( entry_index >= cache->entry_capacity || SparkKvPageCacheReused(cache,entry_index) == 0u || SparkKvPageCacheEntryUnsaved(cache,entry_index) == 0u ||
 		((cache->entries[entry_index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) != 0u && cache->state_store != 0) ||
-		cache_save_is_pending(cache->snapshot,entry_index) != 0u || page_cache_save_eligible(cache,entry_index) == 0u ||
-		cache->snapshot->pending_count == cache->snapshot->pending_capacity || page_cache_save_push(cache,entry_index) != SPARK_STATUS_OK )
+		SparkKvPageCacheSaveIsPending(cache->snapshot,entry_index) != 0u || SparkKvPageCacheSaveEligible(cache,entry_index) == 0u ||
+		cache->snapshot->pending_count == cache->snapshot->pending_capacity || SparkKvPageCacheSavePush(cache,entry_index) != SPARK_STATUS_OK )
 		return(0u);
 	cache->snapshot->park_save_queued_count++;
 	return(1u);
 }
 
-void KvPersistAllStates(SparkKvPageCache *cache)
+void SparkKvPageCachePersistAllStates(SparkKvPageCache *cache)
 {
 	uint32_t entry;
-	if ( page_cache_is_valid(cache) == 0u || cache->state_store == 0 ) return;
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 ) return;
 	for (entry=0u; entry<cache->entry_capacity; entry++)
-		if ( page_cache_state_unsaved(cache,entry) != 0u )
+		if ( SparkKvPageCacheStateUnsaved(cache,entry) != 0u )
 			cache->entries[entry].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
 }
 
-SparkStatus KvMarkAllUnsaved(SparkKvPageCache *cache,SparkKvPageCacheSaveOrder *order,uint32_t order_capacity,uint32_t *marked_out,uint32_t *deferred_out,uint32_t *ineligible_out)
+SparkStatus SparkKvPageCacheMarkAllUnsaved(SparkKvPageCache *cache,SparkKvPageCacheSaveOrder *order,uint32_t order_capacity,uint32_t *marked_out,uint32_t *deferred_out,uint32_t *ineligible_out)
 {
 	uint32_t entry,count = 0u,index,marked = 0u,deferred = 0u,ineligible = 0u;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || order == 0 || order_capacity < cache->entry_capacity || marked_out == 0 || deferred_out == 0 || ineligible_out == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || order == 0 || order_capacity < cache->entry_capacity || marked_out == 0 || deferred_out == 0 || ineligible_out == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (entry=0u; entry<cache->entry_capacity; entry++) {
-		if ( page_cache_entry_unsaved(cache,entry) == 0u || cache_save_is_pending(cache->snapshot,entry) != 0u )
+		if ( SparkKvPageCacheEntryUnsaved(cache,entry) == 0u || SparkKvPageCacheSaveIsPending(cache->snapshot,entry) != 0u )
 			continue;
-		if ( page_cache_save_eligible(cache,entry) == 0u ) {
+		if ( SparkKvPageCacheSaveEligible(cache,entry) == 0u ) {
 			ineligible++;
 			continue;
 		}
 		order[count++] = (SparkKvPageCacheSaveOrder){.last_used_epoch=cache->entries[entry].last_used_epoch,.entry_index=entry};
 	}
-	qsort(order,count,sizeof(order[0]),cache_save_order_compare);
+	qsort(order,count,sizeof(order[0]),SparkKvPageCacheSaveOrderCompare);
 	for (index=0u; index<count; index++) {
-		if ( cache_save_is_pending(cache->snapshot,order[index].entry_index) != 0u || page_cache_entry_unsaved(cache,order[index].entry_index) == 0u )
+		if ( SparkKvPageCacheSaveIsPending(cache->snapshot,order[index].entry_index) != 0u || SparkKvPageCacheEntryUnsaved(cache,order[index].entry_index) == 0u )
 			continue;
 		if ( cache->snapshot->pending_count == cache->snapshot->pending_capacity ) {
 			deferred += count - index;
 			break;
 		}
-		status = page_cache_save_push(cache,order[index].entry_index);
+		status = SparkKvPageCacheSavePush(cache,order[index].entry_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		marked++;
 	}
@@ -2338,14 +2338,14 @@ SparkStatus KvMarkAllUnsaved(SparkKvPageCache *cache,SparkKvPageCacheSaveOrder *
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvPageCacheUnsaved(const SparkKvPageCache *cache,uint32_t *unsaved_out,uint32_t *ineligible_out)
+SparkStatus SparkKvPageCacheCountUnsaved(const SparkKvPageCache *cache,uint32_t *unsaved_out,uint32_t *ineligible_out)
 {
 	uint32_t entry,unsaved = 0u,ineligible = 0u;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || unsaved_out == 0 || ineligible_out == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || unsaved_out == 0 || ineligible_out == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (entry=0u; entry<cache->entry_capacity; entry++) {
-		if ( page_cache_entry_unsaved(cache,entry) == 0u ) continue;
-		if ( page_cache_save_eligible(cache,entry) != 0u )
+		if ( SparkKvPageCacheEntryUnsaved(cache,entry) == 0u ) continue;
+		if ( SparkKvPageCacheSaveEligible(cache,entry) != 0u )
 			unsaved++;
 		else
 			ineligible++;
@@ -2355,16 +2355,16 @@ SparkStatus KvPageCacheUnsaved(const SparkKvPageCache *cache,uint32_t *unsaved_o
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_save_source(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work)
+static SparkStatus SparkKvPageCacheSaveSource(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work)
 {
 	SparkKvCacheBlockView view;
-	SparkStatus status = KvCacheArenaResolve(cache->kv_cache_arena,work->logical_page_index,&view);
+	SparkStatus status = SparkKvCacheArenaResolveBlock(cache->kv_cache_arena,work->logical_page_index,&view);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( view.key_block_stride_bytes + view.value_block_stride_bytes != cache->page_store->page_bytes )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	work->generation = view.generation;
 	if ( (view.flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u ) {
-		status = KvCacheArenaPin(cache->kv_cache_arena,work->logical_page_index);
+		status = SparkKvCacheArenaPinResidentBlock(cache->kv_cache_arena,work->logical_page_index);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		work->pinned = 1u;
 		work->source = SPARK_KV_PAGE_CACHE_SAVE_DEVICE;
@@ -2379,14 +2379,14 @@ static SparkStatus page_cache_save_source(SparkKvPageCache *cache,SparkKvPageCac
 	return(SPARK_STATUS_OK);
 }
 
-static void cache_save_drop_head(SparkKvPageCache *cache,SparkStatus status)
+static void SparkKvPageCacheSaveDropHead(SparkKvPageCache *cache,SparkStatus status)
 {
 	SparkKvPageCacheSnapshot *snapshot = cache->snapshot;
-	page_cache_save_log(cache,status,snapshot->pending_terminals[snapshot->pending_head]);
-	page_cache_save_pop(cache);
+	SparkKvPageCacheSaveLog(cache,status,snapshot->pending_terminals[snapshot->pending_head]);
+	SparkKvPageCacheSavePop(cache);
 }
 
-static uint32_t cache_save_unsaved_entry(SparkKvPageCache *cache,uint32_t terminal,uint32_t *file_kind)
+static uint32_t SparkKvPageCacheSaveUnsavedEntry(SparkKvPageCache *cache,uint32_t terminal,uint32_t *file_kind)
 {
 	SparkKvSnapshotKey key;
 	uint32_t index,topmost = SPARK_KV_PAGE_CACHE_NO_INDEX,page_missing,state_missing;
@@ -2394,13 +2394,13 @@ static uint32_t cache_save_unsaved_entry(SparkKvPageCache *cache,uint32_t termin
 	for (index=terminal; index != SPARK_KV_PAGE_CACHE_NO_INDEX && index < cache->entry_capacity; index=cache->entries[index].parent_entry_index) {
 		page_missing = (cache->entries[index].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) == 0u ? 1u : 0u;
 		if ( page_missing == 0u ) {
-			page_cache_entry_key(cache,index,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
+			SparkKvPageCacheEntryKey(cache,index,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 			if ( SparkKvSnapshotContains(cache->snapshot->store,&key) == 0u ) {
 				cache->entries[index].flags &= ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED;
 				page_missing = 1u;
 			}
 		}
-		state_missing = cache->state_store != 0 && page_cache_state_unsaved(cache,index) != 0u && page_cache_state_wanted(cache,index) != 0u ? 1u : 0u;
+		state_missing = cache->state_store != 0 && SparkKvPageCacheStateUnsaved(cache,index) != 0u && SparkKvPageCacheStateWanted(cache,index) != 0u ? 1u : 0u;
 		if ( page_missing == 0u && state_missing == 0u ) break;
 		topmost = index;
 		*file_kind = page_missing != 0u ? SPARK_KV_SNAPSHOT_FILE_PAGES : SPARK_KV_SNAPSHOT_FILE_STATE;
@@ -2408,18 +2408,18 @@ static uint32_t cache_save_unsaved_entry(SparkKvPageCache *cache,uint32_t termin
 	return(topmost);
 }
 
-static uint32_t page_cache_saved_flag(uint32_t file_kind)
+static uint32_t SparkKvPageCacheSavedFlag(uint32_t file_kind)
 {
 	return(file_kind == SPARK_KV_SNAPSHOT_FILE_STATE ? SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE : SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED);
 }
 
-static SparkStatus page_cache_save_begin(SparkKvPageCache *cache,uint32_t entry_index,uint32_t file_kind,SparkKvPageCacheSaveWork *work)
+static SparkStatus SparkKvPageCacheSaveBegin(SparkKvPageCache *cache,uint32_t entry_index,uint32_t file_kind,SparkKvPageCacheSaveWork *work)
 {
 	uint32_t kind = file_kind == SPARK_KV_SNAPSHOT_FILE_STATE ? SPARK_KV_PAGE_CACHE_SNAPSHOT_KIND_STATE : SPARK_KV_PAGE_CACHE_SNAPSHOT_KIND_PAGES;
 	uint64_t bytes = file_kind == SPARK_KV_SNAPSHOT_FILE_STATE ? cache->state_store->page_bytes : cache->page_store->page_bytes;
 	SparkKvSnapshotKey key,parent;
-	page_cache_entry_key(cache,entry_index,file_kind,&key);
-	page_cache_parent_key(cache,entry_index,&parent);
+	SparkKvPageCacheEntryKey(cache,entry_index,file_kind,&key);
+	SparkKvPageCacheParentKey(cache,entry_index,&parent);
 	return(SparkKvSnapshotWriteBegin(cache->snapshot->store,&key,&parent,&kind,&bytes,1u,cache->entries[entry_index].used_seconds,&work->ticket));
 }
 
@@ -2427,26 +2427,26 @@ static SparkStatus page_cache_save_begin(SparkKvPageCache *cache,uint32_t entry_
 
 static void SparkKvPageCacheResave(SparkKvPageCache *cache,uint32_t entry_index,uint32_t file_kind,SparkStatus status)
 {
-	cache->entries[entry_index].flags &= ~page_cache_saved_flag(file_kind);
-	page_cache_save_log(cache,status,entry_index);
-	if ( status == SPARK_STATUS_IO_ERROR && cache_save_is_pending(cache->snapshot,entry_index) == 0u && page_cache_save_eligible(cache,entry_index) != 0u &&
-		page_cache_save_push(cache,entry_index) == SPARK_STATUS_OK )
+	cache->entries[entry_index].flags &= ~SparkKvPageCacheSavedFlag(file_kind);
+	SparkKvPageCacheSaveLog(cache,status,entry_index);
+	if ( status == SPARK_STATUS_IO_ERROR && SparkKvPageCacheSaveIsPending(cache->snapshot,entry_index) == 0u && SparkKvPageCacheSaveEligible(cache,entry_index) != 0u &&
+		SparkKvPageCacheSavePush(cache,entry_index) == SPARK_STATUS_OK )
 		cache->snapshot->write_resaved_count++;
 }
 
-static void cache_take_failed_writes(SparkKvPageCache *cache)
+static void SparkKvPageCacheTakeFailedWrites(SparkKvPageCache *cache)
 {
 	static const uint32_t kinds[2] = {SPARK_KV_SNAPSHOT_FILE_PAGES,SPARK_KV_SNAPSHOT_FILE_STATE};
 	SparkKvSnapshotKey keys[SPARK_KV_PAGE_CACHE_FAILED_WRITE_BATCH],key;
 	SparkStatus statuses[SPARK_KV_PAGE_CACHE_FAILED_WRITE_BATCH];
 	uint32_t count,index,entry,kind,lost = 0u,batch_lost;
 	do {
-		count = SparkKvTakeFailedWrites(cache->snapshot->store,keys,statuses,SPARK_KV_PAGE_CACHE_FAILED_WRITE_BATCH,&batch_lost);
+		count = SparkKvSnapshotTakeFailedWrites(cache->snapshot->store,keys,statuses,SPARK_KV_PAGE_CACHE_FAILED_WRITE_BATCH,&batch_lost);
 		lost += batch_lost;
 		for (index=0u; index<count; index++) {
 			cache->snapshot->write_failed_count++;
-			entry = cache_find_entry_const(cache,(const SparkModelDriverCacheIdentity *)(const void *)keys[index].identity_sha256,keys[index].token_count);
-			if ( entry < cache->entry_capacity && (cache->entries[entry].flags & page_cache_saved_flag(keys[index].file_kind)) != 0u )
+			entry = SparkKvPageCacheFindEntryConst(cache,(const SparkModelDriverCacheIdentity *)(const void *)keys[index].identity_sha256,keys[index].token_count);
+			if ( entry < cache->entry_capacity && (cache->entries[entry].flags & SparkKvPageCacheSavedFlag(keys[index].file_kind)) != 0u )
 				SparkKvPageCacheResave(cache,entry,keys[index].file_kind,statuses[index]);
 		}
 	}
@@ -2456,48 +2456,48 @@ static void cache_take_failed_writes(SparkKvPageCache *cache)
 	cache->snapshot->write_failed_count += lost;
 	for (entry=0u; entry<cache->entry_capacity; entry++)
 		for (kind=0u; kind<2u; kind++) {
-			if ( (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) == 0u || (cache->entries[entry].flags & page_cache_saved_flag(kinds[kind])) == 0u )
+			if ( (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) == 0u || (cache->entries[entry].flags & SparkKvPageCacheSavedFlag(kinds[kind])) == 0u )
 				continue;
-			page_cache_entry_key(cache,entry,kinds[kind],&key);
+			SparkKvPageCacheEntryKey(cache,entry,kinds[kind],&key);
 			if ( SparkKvSnapshotContains(cache->snapshot->store,&key) == 0u )
 				SparkKvPageCacheResave(cache,entry,kinds[kind],SPARK_STATUS_IO_ERROR);
 		}
 }
 
-SparkStatus KvCacheSaveTake(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work)
+SparkStatus SparkKvPageCacheSaveTake(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work)
 {
 	SparkKvPageCacheSnapshot *snapshot;
 	uint32_t terminal,entry_index,file_kind;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || work == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || work == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	snapshot = cache->snapshot;
 	if ( snapshot->in_flight != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
-	cache_take_failed_writes(cache);
+	SparkKvPageCacheTakeFailedWrites(cache);
 	while ( snapshot->pending_count != 0u ) {
 		terminal = snapshot->pending_terminals[snapshot->pending_head];
 		if ( snapshot->head_start_ns == 0u ) {
 			snapshot->head_start_ns = SparkMonotonicNs();
 			snapshot->head_saved_pages = 0u;
 		}
-		entry_index = cache_save_unsaved_entry(cache,terminal,&file_kind);
+		entry_index = SparkKvPageCacheSaveUnsavedEntry(cache,terminal,&file_kind);
 		if ( entry_index == SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 			if ( snapshot->head_saved_pages != 0u ) {
 				snapshot->save_count++;
 				snapshot->save_ns += SparkMonotonicNs() - snapshot->head_start_ns;
 			}
-			page_cache_save_pop(cache);
+			SparkKvPageCacheSavePop(cache);
 			continue;
 		}
-		status = page_cache_save_check(cache,entry_index);
+		status = SparkKvPageCacheSaveCheck(cache,entry_index);
 		if ( status != SPARK_STATUS_OK ) {
-			cache_save_drop_head(cache,status);
+			SparkKvPageCacheSaveDropHead(cache,status);
 			continue;
 		}
 		memset(work,0,sizeof(*work));
-		status = page_cache_save_begin(cache,entry_index,file_kind,work);
+		status = SparkKvPageCacheSaveBegin(cache,entry_index,file_kind,work);
 		if ( status == SPARK_STATUS_DUPLICATE ) {
-			cache->entries[entry_index].flags |= page_cache_saved_flag(file_kind);
+			cache->entries[entry_index].flags |= SparkKvPageCacheSavedFlag(file_kind);
 			continue;
 		}
 		if ( status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING ) {
@@ -2505,7 +2505,7 @@ SparkStatus KvCacheSaveTake(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *wo
 			SPARK_FAIL(SPARK_STATUS_BUSY);
 		}
 		if ( status != SPARK_STATUS_OK ) {
-			cache_save_drop_head(cache,status);
+			SparkKvPageCacheSaveDropHead(cache,status);
 			continue;
 		}
 		work->terminal_entry_index = terminal;
@@ -2517,12 +2517,12 @@ SparkStatus KvCacheSaveTake(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *wo
 			work->state = (uint8_t *)work->ticket.segments[0].data;
 			status = SPARK_STATUS_OK;
 		} else {
-			status = page_cache_save_source(cache,work);
+			status = SparkKvPageCacheSaveSource(cache,work);
 			work->page = (uint8_t *)work->ticket.segments[0].data;
 		}
 		if ( status != SPARK_STATUS_OK ) {
 			SparkKvSnapshotWriteCancel(snapshot->store,&work->ticket);
-			cache_save_drop_head(cache,status);
+			SparkKvPageCacheSaveDropHead(cache,status);
 			continue;
 		}
 		if ( cache->write_meter != 0 )
@@ -2534,16 +2534,16 @@ SparkStatus KvCacheSaveTake(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *wo
 	return(SPARK_STATUS_NOT_FOUND);
 }
 
-SparkStatus KvCacheSaveFinish(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work,SparkStatus copy_status)
+SparkStatus SparkKvPageCacheSaveFinish(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work,SparkStatus copy_status)
 {
 	SparkKvPageCacheSnapshot *snapshot;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || work == 0 || cache->snapshot->in_flight == 0u )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || work == 0 || cache->snapshot->in_flight == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	snapshot = cache->snapshot;
 	status = SPARK_STATUS_OK;
 	if ( work->pinned != 0u )
-		status = KvCacheArenaUnpin(cache->kv_cache_arena,work->logical_page_index);
+		status = SparkKvCacheArenaUnpinResidentBlock(cache->kv_cache_arena,work->logical_page_index);
 	work->pinned = 0u;
 	if ( status == SPARK_STATUS_OK )
 		status = copy_status;
@@ -2554,94 +2554,94 @@ SparkStatus KvCacheSaveFinish(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *
 	snapshot->in_flight = 0u;
 	if ( status != SPARK_STATUS_OK ) {
 		if ( snapshot->pending_count != 0u && snapshot->pending_terminals[snapshot->pending_head] == work->terminal_entry_index )
-			cache_save_drop_head(cache,status);
+			SparkKvPageCacheSaveDropHead(cache,status);
 		else
-			page_cache_save_log(cache,status,work->terminal_entry_index);
+			SparkKvPageCacheSaveLog(cache,status,work->terminal_entry_index);
 		SPARK_RETURN(status);
 	}
-	cache->entries[work->entry_index].flags |= page_cache_saved_flag(work->file_kind);
+	cache->entries[work->entry_index].flags |= SparkKvPageCacheSavedFlag(work->file_kind);
 	snapshot->save_page_count++;
 	snapshot->head_saved_pages++;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_read_backing(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation,uint8_t *host)
+static SparkStatus SparkKvPageCacheReadBacking(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation,uint8_t *host)
 {
 	SparkStatus status = SparkKvPageStoreReadback(store,logical_page_index,generation,(uintptr_t)host,store->page_bytes);
 	while ( status == SPARK_STATUS_BUSY ) {
-		status = SparkKvWaitForTransfers(store);
+		status = SparkKvPageStoreWaitForTransfers(store);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvPageStoreReadback(store,logical_page_index,generation,(uintptr_t)host,store->page_bytes);
 	}
 	SPARK_RETURN(status);
 }
 
-SparkStatus KvCacheSaveCopy(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work)
+SparkStatus SparkKvPageCacheSaveCopy(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work)
 {
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || work == 0 || (work->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE ? work->state == 0 || cache->state_store == 0 : work->page == 0) )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || work == 0 || (work->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE ? work->state == 0 || cache->state_store == 0 : work->page == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( work->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE )
-		return(page_cache_read_backing(cache->state_store,work->logical_page_index,work->generation,work->state));
+		return(SparkKvPageCacheReadBacking(cache->state_store,work->logical_page_index,work->generation,work->state));
 	if ( work->source == SPARK_KV_PAGE_CACHE_SAVE_DEVICE ) {
-		status = page_cache_snapshot_copy(cache->page_store,SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST,work->key_device_address,work->page,work->key_bytes);
+		status = SparkKvPageCacheSnapshotCopy(cache->page_store,SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST,work->key_device_address,work->page,work->key_bytes);
 		if ( status == SPARK_STATUS_OK )
-			status = page_cache_snapshot_copy(cache->page_store,SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST,work->value_device_address,work->page + work->key_bytes,work->value_bytes);
+			status = SparkKvPageCacheSnapshotCopy(cache->page_store,SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST,work->value_device_address,work->page + work->key_bytes,work->value_bytes);
 	} else
-		status = page_cache_read_backing(cache->page_store,work->logical_page_index,work->generation,work->page);
+		status = SparkKvPageCacheReadBacking(cache->page_store,work->logical_page_index,work->generation,work->page);
 	SPARK_RETURN(status);
 }
 
-SparkStatus KvCacheSaveDrain(SparkKvPageCache *cache)
+SparkStatus SparkKvPageCacheSaveDrain(SparkKvPageCache *cache)
 {
 	SparkKvPageCacheSaveWork work;
 	SparkStatus status;
 	for (;;) {
-		status = KvCacheSaveTake(cache,&work);
+		status = SparkKvPageCacheSaveTake(cache,&work);
 		if ( status == SPARK_STATUS_NOT_FOUND ) return(SPARK_STATUS_OK);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-		(void)KvCacheSaveFinish(cache,&work,KvCacheSaveCopy(cache,&work));
+		(void)SparkKvPageCacheSaveFinish(cache,&work,SparkKvPageCacheSaveCopy(cache,&work));
 	}
 }
 
-uint32_t KvCacheSavePending(const SparkKvPageCache *cache)
+uint32_t SparkKvPageCacheSavePending(const SparkKvPageCache *cache)
 {
 	return(cache != 0 && cache->snapshot != 0 ? cache->snapshot->pending_count : 0u);
 }
 
-void KvSaveCancelAll(SparkKvPageCache *cache)
+void SparkKvPageCacheSaveCancelAll(SparkKvPageCache *cache)
 {
 	uint32_t count;
 	if ( cache == 0 || cache->snapshot == 0 || cache->snapshot->in_flight != 0u ) return;
 	count = cache->snapshot->pending_count;
 	while ( cache->snapshot->pending_count != 0u )
-		page_cache_save_pop(cache);
+		SparkKvPageCacheSavePop(cache);
 	cache->snapshot->save_cancelled_count += count;
 }
 
-SparkStatus KvCacheSavePrefix(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkKvPageCacheSavePrefix(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	uint32_t entry,index;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || identity == 0 || token_count == 0u )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || identity == 0 || token_count == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	entry = cache_find_entry_const(cache,identity,token_count);
+	entry = SparkKvPageCacheFindEntryConst(cache,identity,token_count);
 	if ( entry == SPARK_KV_PAGE_CACHE_NO_INDEX ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	for (index=entry; cache->state_store != 0 && index != SPARK_KV_PAGE_CACHE_NO_INDEX && index < cache->entry_capacity; index=cache->entries[index].parent_entry_index)
-		if ( page_cache_state_unsaved(cache,index) != 0u )
+		if ( SparkKvPageCacheStateUnsaved(cache,index) != 0u )
 			cache->entries[index].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
 	for (index=entry; index != SPARK_KV_PAGE_CACHE_NO_INDEX && index < cache->entry_capacity; index=cache->entries[index].parent_entry_index) {
-		if ( page_cache_entry_unsaved(cache,index) == 0u || cache_save_is_pending(cache->snapshot,index) != 0u )
+		if ( SparkKvPageCacheEntryUnsaved(cache,index) == 0u || SparkKvPageCacheSaveIsPending(cache->snapshot,index) != 0u )
 			continue;
-		status = page_cache_save_push(cache,index);
+		status = SparkKvPageCacheSavePush(cache,index);
 		if ( status == SPARK_STATUS_OK )
-			status = KvCacheSaveDrain(cache);
+			status = SparkKvPageCacheSaveDrain(cache);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
-	return(KvCacheSaveDrain(cache));
+	return(SparkKvPageCacheSaveDrain(cache));
 }
 
-static SparkStatus page_cache_validate_chain(const SparkKvPageCache *cache,const SparkKvPageCacheSnapshotLink *links,uint32_t page_count,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+static SparkStatus SparkKvPageCacheValidateChain(const SparkKvPageCache *cache,const SparkKvPageCacheSnapshotLink *links,uint32_t page_count,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	uint32_t index,block = cache->kv_cache_arena->block_token_count;
 	if ( page_count == 0u || links[page_count - 1u].token_count != token_count || memcmp(&links[page_count - 1u].identity,identity,sizeof(*identity)) != 0 )
@@ -2653,24 +2653,24 @@ static SparkStatus page_cache_validate_chain(const SparkKvPageCache *cache,const
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_import_page(SparkKvPageCache *cache,const SparkKvPageCacheSnapshotLink *link,uint32_t parent,uint32_t page_count,const uint8_t *payload,const uint8_t *state,uint32_t *entry_index_out)
+static SparkStatus SparkKvPageCacheImportPage(SparkKvPageCache *cache,const SparkKvPageCacheSnapshotLink *link,uint32_t parent,uint32_t page_count,const uint8_t *payload,const uint8_t *state,uint32_t *entry_index_out)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t entry_index,page = SPARK_KV_CACHE_NO_BLOCK,bucket;
 	SparkStatus status;
-	status = page_cache_acquire_entry(cache,&entry_index);
+	status = SparkKvPageCacheAcquireEntry(cache,&entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	status = cache_acquire_logical_page(cache,&page);
+	status = SparkKvPageCacheAcquireLogicalPage(cache,&page);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaRetainBlock(cache->kv_cache_arena,page);
 	if ( status == SPARK_STATUS_OK )
-		status = cache_mark_page_resident(cache,page);
+		status = SparkKvPageCacheMarkPageResident(cache,page);
 	if ( status == SPARK_STATUS_OK )
-		status = page_cache_snapshot_page(cache,SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE,page,(uint8_t *)payload);
+		status = SparkKvPageCacheSnapshotPage(cache,SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE,page,(uint8_t *)payload);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaMarkBlockDirty(cache->kv_cache_arena,page);
 	if ( status == SPARK_STATUS_OK && state != 0 )
-		status = page_cache_write_state(cache,page,state);
+		status = SparkKvPageCacheWriteState(cache,page,state);
 	if ( status == SPARK_STATUS_OK && cache->entry_indices_by_logical_page[page] != SPARK_KV_PAGE_CACHE_NO_INDEX )
 		status = SPARK_STATUS_INTERNAL_ERROR;
 	if ( status != SPARK_STATUS_OK ) {
@@ -2693,7 +2693,7 @@ static SparkStatus page_cache_import_page(SparkKvPageCache *cache,const SparkKvP
 	cache->entry_indices_by_logical_page[page] = entry_index;
 	cache->epoch++;
 	entry->last_used_epoch = cache->epoch;
-	entry->used_seconds = page_cache_wall_seconds();
+	entry->used_seconds = SparkKvPageCacheWallSeconds();
 	bucket = SparkKvPageCacheBucket(cache,&entry->identity,entry->token_count);
 	entry->hash_next = cache->hash_bucket_heads[bucket];
 	cache->hash_bucket_heads[bucket] = entry_index;
@@ -2702,7 +2702,7 @@ static SparkStatus page_cache_import_page(SparkKvPageCache *cache,const SparkKvP
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_restore_outcome(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,SparkStatus status,SparkKvPageCacheRestoreJob *job)
+static SparkStatus SparkKvPageCacheRestoreOutcome(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,SparkStatus status,SparkKvPageCacheRestoreJob *job)
 {
 	if ( status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND || status == SPARK_STATUS_HASH_MISMATCH )
 		return(status);
@@ -2713,10 +2713,10 @@ static SparkStatus page_cache_restore_outcome(SparkKvSnapshotStore *store,const 
 	return(SPARK_STATUS_NOT_FOUND);
 }
 
-SparkStatus KvCacheRestoreBegin(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkKvPageCacheRestoreBegin(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	uint32_t existing;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 || job == 0 || identity == 0 || token_count == 0u || job->links == 0 || job->page == 0 ||
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 || job == 0 || identity == 0 || token_count == 0u || job->links == 0 || job->page == 0 ||
 		(cache->state_store != 0 && job->state == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	job->identity = *identity;
@@ -2725,7 +2725,7 @@ SparkStatus KvCacheRestoreBegin(SparkKvPageCache *cache,SparkKvPageCacheRestoreJ
 	job->parent = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	job->need = SPARK_KV_PAGE_CACHE_RESTORE_DONE;
 	job->start_ns = SparkMonotonicNs();
-	existing = cache_find_entry_const(cache,identity,token_count);
+	existing = SparkKvPageCacheFindEntryConst(cache,identity,token_count);
 	if ( existing != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		if ( (cache->entries[existing].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) == 0u || cache->state_store == 0 ) return(SPARK_STATUS_OK);
 		SparkKvPageCacheReference(cache,existing);
@@ -2739,9 +2739,9 @@ SparkStatus KvCacheRestoreBegin(SparkKvPageCache *cache,SparkKvPageCacheRestoreJ
 	return(SPARK_STATUS_PENDING);
 }
 
-SparkStatus KvCacheAttachShared(SparkKvPageCache *cache,struct SparkKvSharedIndex *index,uint64_t *generations,uint32_t *chain_slots,uint64_t *chain_generations,uint32_t chain_capacity)
+SparkStatus SparkKvPageCacheAttachShared(SparkKvPageCache *cache,struct SparkKvSharedIndex *index,uint64_t *generations,uint32_t *chain_slots,uint64_t *chain_generations,uint32_t chain_capacity)
 {
-	if ( page_cache_is_valid(cache) == 0u || index == 0 || generations == 0 || index->slots == 0 || chain_slots == 0 || chain_generations == 0 || chain_capacity == 0u )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || index == 0 || generations == 0 || index->slots == 0 || chain_slots == 0 || chain_generations == 0 || chain_capacity == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( cache->state_store != 0 || cache->shared_index != 0 || cache->kv_cache_arena->shared_page_count != index->slot_count )
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
@@ -2754,17 +2754,17 @@ SparkStatus KvCacheAttachShared(SparkKvPageCache *cache,struct SparkKvSharedInde
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus cache_import_shared_page(SparkKvPageCache *cache,const SparkKvSharedIndexView *view,uint32_t slot,uint32_t parent,uint32_t page_count,uint32_t *entry_index_out)
+static SparkStatus SparkKvPageCacheImportSharedPage(SparkKvPageCache *cache,const SparkKvSharedIndexView *view,uint32_t slot,uint32_t parent,uint32_t page_count,uint32_t *entry_index_out)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t entry_index,page = SPARK_KV_CACHE_NO_BLOCK,bucket;
 	SparkStatus status;
-	status = page_cache_acquire_entry(cache,&entry_index);
+	status = SparkKvPageCacheAcquireEntry(cache,&entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkKvSharedIndexAcquire(cache->shared_index,slot,view->generation);
 	if ( status == SPARK_STATUS_OK ) {
 		status = SparkKvCacheArenaAdoptSharedBlock(cache->kv_cache_arena,slot,&page);
-		if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && KvCacheEvictUnused(cache) == SPARK_STATUS_OK )
+		if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && SparkKvPageCacheEvictUnused(cache) == SPARK_STATUS_OK )
 			status = SparkKvCacheArenaAdoptSharedBlock(cache->kv_cache_arena,slot,&page);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkKvCacheArenaRetainBlock(cache->kv_cache_arena,page);
@@ -2797,39 +2797,39 @@ static SparkStatus cache_import_shared_page(SparkKvPageCache *cache,const SparkK
 	cache->entry_indices_by_logical_page[page] = entry_index;
 	cache->epoch++;
 	entry->last_used_epoch = cache->epoch;
-	entry->used_seconds = page_cache_wall_seconds();
+	entry->used_seconds = SparkKvPageCacheWallSeconds();
 	bucket = SparkKvPageCacheBucket(cache,&entry->identity,entry->token_count);
 	entry->hash_next = cache->hash_bucket_heads[bucket];
 	cache->hash_bucket_heads[bucket] = entry_index;
 	cache->published_page_count++;
 	cache->shared_imported_page_count++;
-	page_cache_mark_reused(cache,entry_index);
+	SparkKvPageCacheMarkReused(cache,entry_index);
 	*entry_index_out = entry_index;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus page_cache_shared_miss(SparkKvPageCache *cache)
+static SparkStatus SparkKvPageCacheSharedMiss(SparkKvPageCache *cache)
 {
 	cache->shared_import_miss_count++;
 	return(SPARK_STATUS_NOT_FOUND);
 }
 
-SparkStatus KvCacheImportShared(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkKvPageCacheImportShared(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	SparkKvSharedIndexView view;
 	SparkModelDriverCacheIdentity link;
 	uint64_t parent_generation;
 	uint32_t depth = 0u,slot,level,existing,parent = SPARK_KV_PAGE_CACHE_NO_INDEX,created,block,child_tokens;
 	SparkStatus status = SPARK_STATUS_OK;
-	if ( page_cache_is_valid(cache) == 0u || identity == 0 || token_count == 0u )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || identity == 0 || token_count == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( cache->shared_index == 0 ) return(SPARK_STATUS_NOT_FOUND);
-	if ( cache_find_entry_const(cache,identity,token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX )
+	if ( SparkKvPageCacheFindEntryConst(cache,identity,token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX )
 		return(SPARK_STATUS_OK);
 	block = cache->kv_cache_arena->block_token_count;
 	slot = SparkKvSharedIndexFind(cache->shared_index,identity->sha256,token_count,&view);
 	if ( slot == SPARK_KV_SHARED_NO_SLOT || (token_count - 1u) / block + 1u > cache->shared_chain_capacity )
-		return(page_cache_shared_miss(cache));
+		return(SparkKvPageCacheSharedMiss(cache));
 	for (;;) {
 		cache->shared_chain_slots[depth] = slot;
 		cache->shared_chain_generations[depth] = view.generation;
@@ -2840,17 +2840,17 @@ SparkStatus KvCacheImportShared(SparkKvPageCache *cache,const SparkModelDriverCa
 		slot = view.parent_slot;
 		if ( depth == cache->shared_chain_capacity || SparkKvSharedIndexRead(cache->shared_index,slot,&view) == 0u || view.generation != parent_generation ||
 			view.token_count % block != 0u || view.token_count >= child_tokens || child_tokens - view.token_count > block )
-			return(page_cache_shared_miss(cache));
+			return(SparkKvPageCacheSharedMiss(cache));
 	}
 	if ( view.token_count > block || (token_count - 1u) / block + 1u != depth )
-		return(page_cache_shared_miss(cache));
+		return(SparkKvPageCacheSharedMiss(cache));
 	for (level=depth; level-- > 0u && status == SPARK_STATUS_OK;) {
 		if ( SparkKvSharedIndexRead(cache->shared_index,cache->shared_chain_slots[level],&view) == 0u || view.generation != cache->shared_chain_generations[level] ) {
 			status = SPARK_STATUS_NOT_FOUND;
 			break;
 		}
 		memcpy(link.sha256,view.identity,sizeof(link.sha256));
-		existing = cache_find_entry_const(cache,&link,view.token_count);
+		existing = SparkKvPageCacheFindEntryConst(cache,&link,view.token_count);
 		if ( existing != SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 			if ( cache->entries[existing].parent_entry_index != parent )
 				status = SPARK_STATUS_NOT_FOUND;
@@ -2862,33 +2862,33 @@ SparkStatus KvCacheImportShared(SparkKvPageCache *cache,const SparkModelDriverCa
 			}
 			continue;
 		}
-		status = cache_import_shared_page(cache,&view,cache->shared_chain_slots[level],parent,depth - level,&created);
+		status = SparkKvPageCacheImportSharedPage(cache,&view,cache->shared_chain_slots[level],parent,depth - level,&created);
 		if ( status == SPARK_STATUS_OK )
 			parent = created;
 	}
 	if ( parent != SPARK_KV_PAGE_CACHE_NO_INDEX )
 		SparkKvPageCacheDereference(cache,parent);
-	if ( status != SPARK_STATUS_OK ) return(page_cache_shared_miss(cache));
+	if ( status != SPARK_STATUS_OK ) return(SparkKvPageCacheSharedMiss(cache));
 	cache->shared_import_count++;
 	return(SPARK_STATUS_OK);
 }
 
-uint32_t KvCacheHasEntry(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+uint32_t SparkKvPageCacheHasEntry(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
-	return(cache_find_entry_const(cache,identity,token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX ? 1u : 0u);
+	return(SparkKvPageCacheFindEntryConst(cache,identity,token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX ? 1u : 0u);
 }
 
-uint32_t KvCachePrefixReady(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+uint32_t SparkKvPageCachePrefixReady(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
-	uint32_t existing = cache_find_entry_const(cache,identity,token_count);
+	uint32_t existing = SparkKvPageCacheFindEntryConst(cache,identity,token_count);
 	return(existing != SPARK_KV_PAGE_CACHE_NO_INDEX && ((cache->entries[existing].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) == 0u || cache->state_store == 0) ? 1u : 0u);
 }
 
-static void page_cache_probe_store(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,SparkModelDriverCacheProbe *probe)
+static void SparkKvPageCacheProbeStore(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,SparkModelDriverCacheProbe *probe)
 {
 	SparkKvSnapshotKey key,parent,state_key;
 	uint32_t depth,state = 0u;
-	page_cache_snapshot_key(cache,identity,token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
+	SparkKvPageCacheSnapshotKey(cache,identity,token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 	for (depth=0u; depth<cache->snapshot->page_capacity; depth++) {
 		if ( SparkKvSnapshotParent(cache->snapshot->store,&key,&parent) != SPARK_STATUS_OK ) return;
 		if ( state == 0u ) {
@@ -2906,22 +2906,22 @@ static void page_cache_probe_store(const SparkKvPageCache *cache,const SparkMode
 	}
 }
 
-void KvCacheProbePrefix(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,SparkModelDriverCacheProbe *probe)
+void SparkKvPageCacheProbePrefix(const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,SparkModelDriverCacheProbe *probe)
 {
 	const SparkKvPageCacheEntry *entry;
 	SparkKvSnapshotKey key;
-	uint32_t index = cache_find_entry_const(cache,identity,token_count),tokens,saved = 0u,visited = 0u;
+	uint32_t index = SparkKvPageCacheFindEntryConst(cache,identity,token_count),tokens,saved = 0u,visited = 0u;
 	memset(probe,0,sizeof(*probe));
 	if ( index == SPARK_KV_PAGE_CACHE_NO_INDEX ) {
 		if ( cache->snapshot != 0 )
-			page_cache_probe_store(cache,identity,token_count,probe);
+			SparkKvPageCacheProbeStore(cache,identity,token_count,probe);
 		return;
 	}
 	probe->held_token_count = token_count;
 	for (; index != SPARK_KV_PAGE_CACHE_NO_INDEX && index < cache->entry_capacity && visited <= cache->entry_capacity; visited++) {
 		entry = &cache->entries[index];
 		tokens = entry->token_count - (entry->parent_entry_index < cache->entry_capacity ? cache->entries[entry->parent_entry_index].token_count : 0u);
-		if ( probe->state_token_count == 0u && (cache->state_store == 0 || page_cache_holds_state(cache,index) != 0u) )
+		if ( probe->state_token_count == 0u && (cache->state_store == 0 || SparkKvPageCacheHoldsState(cache,index) != 0u) )
 			probe->state_token_count = entry->token_count;
 		if ( probe->read_token_count == 0u && SparkKvPageCacheReused(cache,index) != 0u )
 			probe->read_token_count = entry->token_count;
@@ -2930,7 +2930,7 @@ void KvCacheProbePrefix(const SparkKvPageCache *cache,const SparkModelDriverCach
 			cache->kv_cache_arena->blocks[entry->logical_page_index].resident_slot_index != SPARK_KV_CACHE_NO_RESIDENT_SLOT )
 			probe->resident_token_count += tokens;
 		if ( cache->snapshot != 0 && (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) != 0u )
-			page_cache_entry_key(cache,index,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
+			SparkKvPageCacheEntryKey(cache,index,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 		if ( cache->snapshot == 0 || (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) == 0u || SparkKvSnapshotStored(cache->snapshot->store,&key) == 0u )
 			saved = 0u;
 		else if ( saved == 0u )
@@ -2940,14 +2940,14 @@ void KvCacheProbePrefix(const SparkKvPageCache *cache,const SparkModelDriverCach
 	probe->saved_token_count = saved;
 }
 
-SparkStatus KvRestoreReadChain(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
+SparkStatus SparkKvPageCacheRestoreReadChain(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
 {
 	SparkKvPageCacheSnapshotLink swap;
 	SparkKvSnapshotKey key,parent;
 	uint32_t depth = 0u,index;
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( job->need == SPARK_KV_PAGE_CACHE_RESTORE_NEED_STATE && job->parent != SPARK_KV_PAGE_CACHE_NO_INDEX ) return(SPARK_STATUS_OK);
-	page_cache_snapshot_key(cache,&job->identity,job->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
+	SparkKvPageCacheSnapshotKey(cache,&job->identity,job->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 	for (;;) {
 		if ( depth >= cache->snapshot->page_capacity ) {
 			status = SPARK_STATUS_VALIDATION_FAILED;
@@ -2968,17 +2968,17 @@ SparkStatus KvRestoreReadChain(const SparkKvPageCache *cache,SparkKvPageCacheRes
 	}
 	job->page_count = depth;
 	if ( status == SPARK_STATUS_OK )
-		status = page_cache_validate_chain(cache,job->links,job->page_count,&job->identity,job->token_count);
-	return(page_cache_restore_outcome(cache->snapshot->store,&key,status,job));
+		status = SparkKvPageCacheValidateChain(cache,job->links,job->page_count,&job->identity,job->token_count);
+	return(SparkKvPageCacheRestoreOutcome(cache->snapshot->store,&key,status,job));
 }
 
-SparkStatus KvCacheRestoreAdvance(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
+SparkStatus SparkKvPageCacheRestoreAdvance(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
 {
 	const SparkKvPageCacheSnapshotLink *link;
 	uint32_t existing;
 	while ( job->next_page < job->page_count ) {
 		link = &job->links[job->next_page];
-		existing = cache_find_entry_const(cache,&link->identity,link->token_count);
+		existing = SparkKvPageCacheFindEntryConst(cache,&link->identity,link->token_count);
 		if ( existing == SPARK_KV_PAGE_CACHE_NO_INDEX ) break;
 		if ( cache->entries[existing].parent_entry_index != job->parent )
 			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
@@ -2997,7 +2997,7 @@ SparkStatus KvCacheRestoreAdvance(SparkKvPageCache *cache,SparkKvPageCacheRestor
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheRestoreRead(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
+SparkStatus SparkKvPageCacheRestoreRead(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
 {
 	const SparkKvPageCacheSnapshotLink *link;
 	SparkKvSnapshotKey key;
@@ -3009,7 +3009,7 @@ SparkStatus KvCacheRestoreRead(const SparkKvPageCache *cache,SparkKvPageCacheRes
 	page_wanted = job->need == SPARK_KV_PAGE_CACHE_RESTORE_NEED_PAGE ? 1u : 0u;
 	link = &job->links[page_wanted != 0u ? job->next_page : job->page_count - 1u];
 	state_wanted = cache->state_store != 0 && (page_wanted == 0u || job->next_page + 1u == job->page_count) ? 1u : 0u;
-	page_cache_snapshot_key(cache,&link->identity,link->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
+	SparkKvPageCacheSnapshotKey(cache,&link->identity,link->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 	if ( page_wanted != 0u ) {
 		status = SparkKvSnapshotReadSegment(cache->snapshot->store,&key,0u,SPARK_KV_PAGE_CACHE_SNAPSHOT_KIND_PAGES,job->page,cache->page_store->page_bytes,&bytes);
 		if ( status == SPARK_STATUS_OK && bytes != cache->page_store->page_bytes )
@@ -3021,10 +3021,10 @@ SparkStatus KvCacheRestoreRead(const SparkKvPageCache *cache,SparkKvPageCacheRes
 		if ( status == SPARK_STATUS_OK && bytes != cache->state_store->page_bytes )
 			status = SPARK_STATUS_VALIDATION_FAILED;
 	}
-	return(page_cache_restore_outcome(cache->snapshot->store,&key,status,job));
+	return(SparkKvPageCacheRestoreOutcome(cache->snapshot->store,&key,status,job));
 }
 
-SparkStatus KvCacheRestoreApply(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
+SparkStatus SparkKvPageCacheRestoreApply(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job)
 {
 	const SparkKvPageCacheSnapshotLink *link;
 	uint32_t created,with_state;
@@ -3032,28 +3032,28 @@ SparkStatus KvCacheRestoreApply(SparkKvPageCache *cache,SparkKvPageCacheRestoreJ
 	if ( job->need == SPARK_KV_PAGE_CACHE_RESTORE_NEED_STATE ) {
 		if ( job->parent == SPARK_KV_PAGE_CACHE_NO_INDEX || (cache->entries[job->parent].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) == 0u )
 			return(SPARK_STATUS_OK);
-		status = page_cache_write_state(cache,cache->entries[job->parent].logical_page_index,job->state);
+		status = SparkKvPageCacheWriteState(cache,cache->entries[job->parent].logical_page_index,job->state);
 		if ( status == SPARK_STATUS_OK ) {
 			cache->entries[job->parent].flags = (cache->entries[job->parent].flags & ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS) | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE;
-			page_cache_mark_reused(cache,job->parent);
-			status = page_cache_retain_states(cache,job->parent);
+			SparkKvPageCacheMarkReused(cache,job->parent);
+			status = SparkKvPageCacheRetainStates(cache,job->parent);
 		}
 		SPARK_RETURN(status == SPARK_STATUS_CAPACITY_EXCEEDED ? SPARK_STATUS_NOT_FOUND : status);
 	}
 	if ( job->need != SPARK_KV_PAGE_CACHE_RESTORE_NEED_PAGE || job->next_page >= job->page_count )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	link = &job->links[job->next_page];
-	if ( cache_find_entry_const(cache,&link->identity,link->token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX )
+	if ( SparkKvPageCacheFindEntryConst(cache,&link->identity,link->token_count) != SPARK_KV_PAGE_CACHE_NO_INDEX )
 		return(SPARK_STATUS_OK);
 	with_state = job->next_page + 1u == job->page_count && cache->state_store != 0 ? 1u : 0u;
-	status = page_cache_import_page(cache,link,job->parent,job->next_page + 1u,job->page,with_state != 0u ? job->state : 0,&created);
+	status = SparkKvPageCacheImportPage(cache,link,job->parent,job->next_page + 1u,job->page,with_state != 0u ? job->state : 0,&created);
 	if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && with_state != 0u )
 		status = SPARK_STATUS_NOT_FOUND;
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	cache->entries[created].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED | (with_state != 0u ? SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE : 0u);
-	page_cache_mark_reused(cache,created);
+	SparkKvPageCacheMarkReused(cache,created);
 	if ( with_state != 0u ) {
-		status = page_cache_retain_states(cache,created);
+		status = SparkKvPageCacheRetainStates(cache,created);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	job->parent = created;
@@ -3063,7 +3063,7 @@ SparkStatus KvCacheRestoreApply(SparkKvPageCache *cache,SparkKvPageCacheRestoreJ
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheRestoreFinish(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,SparkStatus status)
+SparkStatus SparkKvPageCacheRestoreFinish(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,SparkStatus status)
 {
 	SparkKvPageCacheSnapshot *snapshot = cache->snapshot;
 	if ( job->parent != SPARK_KV_PAGE_CACHE_NO_INDEX )
@@ -3071,12 +3071,12 @@ SparkStatus KvCacheRestoreFinish(SparkKvPageCache *cache,SparkKvPageCacheRestore
 	job->parent = SPARK_KV_PAGE_CACHE_NO_INDEX;
 	if ( job->read_errors != 0u ) {
 		snapshot->restore_read_error_count += job->read_errors;
-		fprintf(stderr,"KV-SNAPSHOT restore read_error tokens=%u read_errors=%llu\n",job->token_count,(uint64_t)snapshot->restore_read_error_count);
+		fprintf(stderr,"KV-SNAPSHOT restore read_error tokens=%u read_errors=%llu\n",job->token_count,(unsigned long long)snapshot->restore_read_error_count);
 	}
 	if ( status == SPARK_STATUS_HASH_MISMATCH ) {
 		snapshot->restore_corrupt_count++;
 		if ( (snapshot->restore_corrupt_count & (snapshot->restore_corrupt_count - 1u)) == 0u )
-			fprintf(stderr,"KV-SNAPSHOT restore corrupt tokens=%u corrupt=%llu\n",job->token_count,(uint64_t)snapshot->restore_corrupt_count);
+			fprintf(stderr,"KV-SNAPSHOT restore corrupt tokens=%u corrupt=%llu\n",job->token_count,(unsigned long long)snapshot->restore_corrupt_count);
 		status = SPARK_STATUS_NOT_FOUND;
 	}
 	if ( status == SPARK_STATUS_NOT_FOUND ) {
@@ -3086,7 +3086,7 @@ SparkStatus KvCacheRestoreFinish(SparkKvPageCache *cache,SparkKvPageCacheRestore
 	snapshot->last_restore_status = status;
 	if ( status != SPARK_STATUS_OK ) {
 		snapshot->restore_failure_count++;
-		fprintf(stderr,"KV-SNAPSHOT restore status=%d tokens=%u failures=%llu\n",(int32_t)status,job->token_count,(uint64_t)snapshot->restore_failure_count);
+		fprintf(stderr,"KV-SNAPSHOT restore status=%d tokens=%u failures=%llu\n",(int)status,job->token_count,(unsigned long long)snapshot->restore_failure_count);
 		SPARK_RETURN(status);
 	}
 	snapshot->restore_count++;
@@ -3094,27 +3094,27 @@ SparkStatus KvCacheRestoreFinish(SparkKvPageCache *cache,SparkKvPageCacheRestore
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheRestorePrefix(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
+SparkStatus SparkKvPageCacheRestorePrefix(SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count)
 {
 	SparkKvPageCacheRestoreJob job;
 	SparkStatus status;
-	if ( page_cache_is_valid(cache) == 0u || cache->snapshot == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->snapshot == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&job,0,sizeof(job));
 	job.links = cache->snapshot->links;
 	job.page = cache->snapshot->page;
 	job.state = cache->snapshot->state;
-	status = KvCacheRestoreBegin(cache,&job,identity,token_count);
+	status = SparkKvPageCacheRestoreBegin(cache,&job,identity,token_count);
 	if ( status != SPARK_STATUS_PENDING ) return(status);
-	status = KvRestoreReadChain(cache,&job);
+	status = SparkKvPageCacheRestoreReadChain(cache,&job);
 	while ( status == SPARK_STATUS_OK ) {
-		status = KvCacheRestoreAdvance(cache,&job);
+		status = SparkKvPageCacheRestoreAdvance(cache,&job);
 		if ( status != SPARK_STATUS_OK || job.need == SPARK_KV_PAGE_CACHE_RESTORE_DONE ) break;
-		status = KvCacheRestoreRead(cache,&job);
+		status = SparkKvPageCacheRestoreRead(cache,&job);
 		if ( status == SPARK_STATUS_OK )
-			status = KvCacheRestoreApply(cache,&job);
+			status = SparkKvPageCacheRestoreApply(cache,&job);
 	}
-	return(KvCacheRestoreFinish(cache,&job,status));
+	return(SparkKvPageCacheRestoreFinish(cache,&job,status));
 }
 
 typedef struct SparkKvPageCacheExportItem {
@@ -3122,7 +3122,7 @@ typedef struct SparkKvPageCacheExportItem {
 	uint32_t entry_index;
 } SparkKvPageCacheExportItem;
 
-static int32_t cache_export_item_compare(const void *left,const void *right)
+static int SparkKvPageCacheExportItemCompare(const void *left,const void *right)
 {
 	const SparkKvPageCacheExportItem *a = (const SparkKvPageCacheExportItem *)left;
 	const SparkKvPageCacheExportItem *b = (const SparkKvPageCacheExportItem *)right;
@@ -3130,14 +3130,14 @@ static int32_t cache_export_item_compare(const void *left,const void *right)
 	return(a->entry_index < b->entry_index ? -1 : (a->entry_index > b->entry_index ? 1 : 0));
 }
 
-SparkStatus KvPageCacheExport(const SparkKvPageCache *cache,SparkKvPageCacheResidentRecord *records,uint32_t capacity,uint32_t *count_out)
+SparkStatus SparkKvPageCacheExportResident(const SparkKvPageCache *cache,SparkKvPageCacheResidentRecord *records,uint32_t capacity,uint32_t *count_out)
 {
 	const SparkKvCacheArena *arena;
 	const SparkKvPageCacheEntry *entry;
 	const SparkKvCacheBlock *block;
 	SparkKvPageCacheExportItem *items;
 	uint32_t *record_of_slot,slots,slot,page,index,item_count = 0u,count = 0u,parent,parent_record;
-	if ( page_cache_is_valid(cache) == 0u || records == 0 || count_out == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || records == 0 || count_out == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*count_out = 0u;
 	arena = cache->kv_cache_arena;
@@ -3169,7 +3169,7 @@ SparkStatus KvPageCacheExport(const SparkKvPageCache *cache,SparkKvPageCacheResi
 		item_count++;
 	}
 	if ( item_count > 1u )
-		qsort(items,item_count,sizeof(items[0]),cache_export_item_compare);
+		qsort(items,item_count,sizeof(items[0]),SparkKvPageCacheExportItemCompare);
 	for (slot=0u; slot<item_count && count<capacity; slot++) {
 		index = items[slot].entry_index;
 		entry = &cache->entries[index];
@@ -3205,7 +3205,7 @@ SparkStatus KvPageCacheExport(const SparkKvPageCache *cache,SparkKvPageCacheResi
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t cache_resident_record_fits(const SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *record,uint32_t parent)
+static uint32_t SparkKvPageCacheResidentRecordFits(const SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *record,uint32_t parent)
 {
 	const SparkKvCacheArena *arena = cache->kv_cache_arena;
 	uint32_t block = arena->block_token_count;
@@ -3217,21 +3217,21 @@ static uint32_t cache_resident_record_fits(const SparkKvPageCache *cache,const S
 		return(0u);
 	if ( record->resident_slot >= arena->resident_block_capacity || arena->resident_slot_logical_block_indices[record->resident_slot] != SPARK_KV_CACHE_NO_BLOCK )
 		return(0u);
-	return(cache_find_entry_const(cache,&record->identity,record->token_count) == SPARK_KV_PAGE_CACHE_NO_INDEX ? 1u : 0u);
+	return(SparkKvPageCacheFindEntryConst(cache,&record->identity,record->token_count) == SPARK_KV_PAGE_CACHE_NO_INDEX ? 1u : 0u);
 }
 
-static SparkStatus page_cache_adopt_one(SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *record,uint32_t parent,uint32_t *entry_index_out)
+static SparkStatus SparkKvPageCacheAdoptOne(SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *record,uint32_t parent,uint32_t *entry_index_out)
 {
 	SparkKvPageCacheEntry *entry;
 	uint32_t entry_index,page = SPARK_KV_CACHE_NO_BLOCK,bucket;
 	SparkStatus status;
-	status = page_cache_acquire_entry(cache,&entry_index);
+	status = SparkKvPageCacheAcquireEntry(cache,&entry_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkKvCacheArenaAcquireBlock(cache->kv_cache_arena,&page);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaRetainBlock(cache->kv_cache_arena,page);
 	if ( status == SPARK_STATUS_OK )
-		status = KvArenaAdoptSlot(cache->kv_cache_arena,page,record->resident_slot);
+		status = SparkKvCacheArenaAdoptResidentSlot(cache->kv_cache_arena,page,record->resident_slot);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvCacheArenaMarkBlockDirty(cache->kv_cache_arena,page);
 	if ( status == SPARK_STATUS_OK && cache->entry_indices_by_logical_page[page] != SPARK_KV_PAGE_CACHE_NO_INDEX )
@@ -3249,7 +3249,7 @@ static SparkStatus page_cache_adopt_one(SparkKvPageCache *cache,const SparkKvPag
 	entry->flags = SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID | record->flags | (cache->state_store != 0 ? SPARK_KV_PAGE_CACHE_ENTRY_FLAG_STATELESS : 0u);
 	if ( cache->snapshot != 0 && (entry->flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED) != 0u ) {
 		SparkKvSnapshotKey key;
-		page_cache_snapshot_key(cache,&record->identity,record->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
+		SparkKvPageCacheSnapshotKey(cache,&record->identity,record->token_count,SPARK_KV_SNAPSHOT_FILE_PAGES,&key);
 		if ( SparkKvSnapshotContains(cache->snapshot->store,&key) == 0u )
 			entry->flags &= ~SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED;
 	}
@@ -3273,11 +3273,11 @@ static SparkStatus page_cache_adopt_one(SparkKvPageCache *cache,const SparkKvPag
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvPageCacheAdopt(SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *records,uint32_t count,uint32_t *adopted_out)
+SparkStatus SparkKvPageCacheAdoptResident(SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *records,uint32_t count,uint32_t *adopted_out)
 {
 	uint32_t *entry_of,index,parent,adopted = 0u;
 	SparkStatus status = SPARK_STATUS_OK;
-	if ( page_cache_is_valid(cache) == 0u || (records == 0 && count != 0u) || adopted_out == 0 )
+	if ( SparkKvPageCacheIsValid(cache) == 0u || (records == 0 && count != 0u) || adopted_out == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*adopted_out = 0u;
 	if ( count == 0u ) return(SPARK_STATUS_OK);
@@ -3292,8 +3292,8 @@ SparkStatus KvPageCacheAdopt(SparkKvPageCache *cache,const SparkKvPageCacheResid
 				continue;
 			parent = entry_of[records[index].parent_record];
 		}
-		if ( cache_resident_record_fits(cache,&records[index],parent) == 0u ) continue;
-		status = page_cache_adopt_one(cache,&records[index],parent,&entry_of[index]);
+		if ( SparkKvPageCacheResidentRecordFits(cache,&records[index],parent) == 0u ) continue;
+		status = SparkKvPageCacheAdoptOne(cache,&records[index],parent,&entry_of[index]);
 		if ( status == SPARK_STATUS_OK )
 			adopted++;
 	}
@@ -3330,7 +3330,7 @@ static uint32_t SparkKvLaneTransactionMatches(const SparkKvLaneTransaction *owne
 	return(memcmp(&saved->residency,&request->residency,sizeof(saved->residency)) == 0 && SparkKvLaneContentEqual(&owner->lane,lane) != 0u);
 }
 
-static void lane_transactions_next_epoch(SparkKvLaneTransactions *transactions)
+static void SparkKvLaneTransactionsNextEpoch(SparkKvLaneTransactions *transactions)
 {
 	uint32_t index;
 	transactions->validation_epoch++;
@@ -3344,10 +3344,10 @@ static void lane_transactions_next_epoch(SparkKvLaneTransactions *transactions)
 static SparkStatus SparkKvLaneTransactionsValidate(SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
 {
 	uint32_t index,slot;
-	if ( transactions == 0 || page_cache_is_valid(transactions->cache) == 0u || transactions->lanes == 0 || transactions->logical_pages == 0 || transactions->physical_pages == 0 || transactions->page_capacity == 0u || request == 0 || request->program_id == 0u || request->cache_lane_count == 0u || request->cache_lane_count > transactions->cache->sequence_capacity )
+	if ( transactions == 0 || SparkKvPageCacheIsValid(transactions->cache) == 0u || transactions->lanes == 0 || transactions->logical_pages == 0 || transactions->physical_pages == 0 || transactions->page_capacity == 0u || request == 0 || request->program_id == 0u || request->cache_lane_count == 0u || request->cache_lane_count > transactions->cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( SparkModelDriverAdmissionRequestIsValid(request) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	lane_transactions_next_epoch(transactions);
+	SparkKvLaneTransactionsNextEpoch(transactions);
 	for (index=0u; index<request->cache_lane_count; index++) {
 		slot = request->cache_lanes[index].resident_sequence_slot;
 		if ( slot >= transactions->cache->sequence_capacity ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -3362,10 +3362,10 @@ static SparkStatus SparkKvLaneTransactionAbort(SparkKvLaneTransactions *transact
 {
 	SparkStatus status;
 	uint64_t offset = ((uint64_t)owner->lane.resident_sequence_slot * transactions->page_capacity);
-	status = CacheArenaUnpin(transactions->cache->kv_cache_arena,transactions->logical_pages + offset,owner->page_count);
+	status = SparkKvCacheArenaUnpinResidentTable(transactions->cache->kv_cache_arena,transactions->logical_pages + offset,owner->page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	owner->page_count = 0u;
-	status = KvRollbackLaneTransaction(transactions->cache,&owner->lane,owner->mutation_flags);
+	status = SparkKvPageCacheRollbackLaneTransaction(transactions->cache,&owner->lane,owner->mutation_flags);
 	if ( status == SPARK_STATUS_OK )
 		owner->phase = SPARK_KV_LANE_TRANSACTION_EMPTY;
 	SPARK_RETURN(status);
@@ -3380,21 +3380,21 @@ static SparkStatus SparkKvLaneTransactionsRequire(SparkKvLaneTransactions *trans
 		if ( owner->phase != phase ) {
 #ifdef DEBUG
 			fprintf(stderr,"ADMIT9-KVPHASE slot=%u owner_phase=%u want_phase=%u owner_req=%llu owner_seq=%llu req=%llu seq=%llu pos=%u\n",
-				(uint32_t)request->cache_lanes[index].resident_sequence_slot, (uint32_t)owner->phase,(uint32_t)phase,
-				(uint64_t)owner->request.request_id, (uint64_t)owner->lane.sequence_id,
-				(uint64_t)request->request_id, (uint64_t)request->sequence_id,
-				(uint32_t)request->cache_lanes[index].sequence_position);
+				(unsigned)request->cache_lanes[index].resident_sequence_slot, (unsigned)owner->phase,(unsigned)phase,
+				(unsigned long long)owner->request.request_id, (unsigned long long)owner->lane.sequence_id,
+				(unsigned long long)request->request_id, (unsigned long long)request->sequence_id,
+				(unsigned)request->cache_lanes[index].sequence_position);
 #endif
 			SPARK_FAIL(owner->phase == SPARK_KV_LANE_TRANSACTION_EMPTY ? SPARK_STATUS_VALIDATION_FAILED : SPARK_STATUS_BUSY);
 		}
 		if ( SparkKvLaneTransactionMatches(owner,request,&request->cache_lanes[index]) == 0u ) {
 #ifdef DEBUG
 			fprintf(stderr,"ADMIT9-KVMATCH slot=%u owner_req=%llu owner_sub=%llu owner_seq=%llu req=%llu sub=%llu seq=%llu phase=%u\n",
-				(uint32_t)request->cache_lanes[index].resident_sequence_slot,
-				(uint64_t)owner->request.request_id, (uint64_t)owner->request.submission_id,
-				(uint64_t)owner->request.sequence_id, (uint64_t)request->request_id,
-				(uint64_t)request->submission_id, (uint64_t)request->sequence_id,
-				(uint32_t)owner->phase);
+				(unsigned)request->cache_lanes[index].resident_sequence_slot,
+				(unsigned long long)owner->request.request_id, (unsigned long long)owner->request.submission_id,
+				(unsigned long long)owner->request.sequence_id, (unsigned long long)request->request_id,
+				(unsigned long long)request->submission_id, (unsigned long long)request->sequence_id,
+				(unsigned)owner->phase);
 #endif
 			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 		}
@@ -3402,7 +3402,7 @@ static SparkStatus SparkKvLaneTransactionsRequire(SparkKvLaneTransactions *trans
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus lane_transactions_prepare_lanes(SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
+static SparkStatus SparkKvLaneTransactionsPrepareLanes(SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
 {
 	SparkKvLaneTransaction *owner;
 	const SparkModelDriverCacheLane *lane;
@@ -3419,14 +3419,14 @@ static SparkStatus lane_transactions_prepare_lanes(SparkKvLaneTransactions *tran
 		lane = &request->cache_lanes[index];
 		if ( (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) == 0u || lane->prefix_token_count == 0u || transactions->cache->sequences[lane->resident_sequence_slot].sequence_id == lane->sequence_id )
 			continue;
-		status = KvCacheImportShared(transactions->cache,&lane->prefix_identity,lane->prefix_token_count);
+		status = SparkKvPageCacheImportShared(transactions->cache,&lane->prefix_identity,lane->prefix_token_count);
 		if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND ) SPARK_RETURN(status);
 	}
 	for (index=0u; transactions->cache->snapshot != 0 && transactions->restore_async == 0u && index<request->cache_lane_count; index++) {
 		lane = &request->cache_lanes[index];
 		if ( (lane->flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) == 0u || lane->prefix_token_count == 0u || transactions->cache->sequences[lane->resident_sequence_slot].sequence_id == lane->sequence_id )
 			continue;
-		status = KvCacheRestorePrefix(transactions->cache,&lane->prefix_identity,lane->prefix_token_count);
+		status = SparkKvPageCacheRestorePrefix(transactions->cache,&lane->prefix_identity,lane->prefix_token_count);
 		if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND ) SPARK_RETURN(status);
 	}
 	for (index=0u; index<request->cache_lane_count; index++) {
@@ -3437,7 +3437,7 @@ static SparkStatus lane_transactions_prepare_lanes(SparkKvLaneTransactions *tran
 			status = SPARK_STATUS_INVALID_ARGUMENT;
 			break;
 		}
-		status = KvPinnedLaneTransaction(transactions->cache,lane,transactions->logical_pages + offset,transactions->physical_pages + offset,transactions->page_capacity,&owner->page_count,&owner->mutation_flags);
+		status = SparkKvPageCacheBeginPinnedLaneTransaction(transactions->cache,lane,transactions->logical_pages + offset,transactions->physical_pages + offset,transactions->page_capacity,&owner->page_count,&owner->mutation_flags);
 		if ( status != SPARK_STATUS_OK ) break;
 		owner->request = *request;
 		owner->request.cache_lanes = 0;
@@ -3458,7 +3458,7 @@ static SparkStatus lane_transactions_prepare_lanes(SparkKvLaneTransactions *tran
 	SPARK_RETURN(status);
 }
 
-static uint32_t new_work_can_wait(const SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
+static uint32_t SparkKvLaneTransactionsNewWorkCanWait(const SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
 {
 	uint32_t slot,index,member;
 	for (index=0u; index<request->cache_lane_count; index++)
@@ -3476,10 +3476,10 @@ static uint32_t new_work_can_wait(const SparkKvLaneTransactions *transactions,co
 static SparkStatus SparkKvLaneTransactionsPrepare(SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
 {
 	uint64_t backing_full_before = transactions->cache->backing_full_count,stalls_before = transactions->cache->kv_cache_arena->park_stall_count;
-	SparkStatus status = lane_transactions_prepare_lanes(transactions,request);
+	SparkStatus status = SparkKvLaneTransactionsPrepareLanes(transactions,request);
 	uint32_t backing_full = status == SPARK_STATUS_CAPACITY_EXCEEDED && transactions->cache->backing_full_count != backing_full_before ? 1u : 0u;
 	uint32_t stalled = status == SPARK_STATUS_IO_ERROR && transactions->cache->kv_cache_arena->park_stall_count != stalls_before ? 1u : 0u;
-	if ( (backing_full == 0u && stalled == 0u) || new_work_can_wait(transactions,request) == 0u )
+	if ( (backing_full == 0u && stalled == 0u) || SparkKvLaneTransactionsNewWorkCanWait(transactions,request) == 0u )
 		return(status);
 	if ( backing_full != 0u )
 		transactions->cache->backing_full_queued_count++;
@@ -3504,8 +3504,8 @@ static SparkStatus SparkKvLaneTransactionsRelease(SparkKvLaneTransactions *trans
 	for (index=0u; index<request->cache_lane_count; index++) {
 		lane = &request->cache_lanes[index];
 		if ( transactions->cache->sequences[lane->resident_sequence_slot].sequence_id == 0u ) continue;
-		page_cache_mark_save(transactions->cache,lane->resident_sequence_slot);
-		status = KvCacheReleaseLane(transactions->cache,lane->resident_sequence_slot,lane->sequence_id);
+		SparkKvPageCacheMarkSave(transactions->cache,lane->resident_sequence_slot);
+		status = SparkKvPageCacheReleaseLane(transactions->cache,lane->resident_sequence_slot,lane->sequence_id);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	return(SPARK_STATUS_OK);
@@ -3593,12 +3593,12 @@ static SparkStatus SparkKvLaneTransactionFinish(SparkKvLaneTransactions *transac
 	SparkModelDriverCacheLane lane;
 	SparkStatus status,release_status;
 	uint64_t offset;
-	if ( transactions == 0 || page_cache_is_valid(transactions->cache) == 0u || transactions->lanes == 0 || resident_slot >= transactions->cache->sequence_capacity )
+	if ( transactions == 0 || SparkKvPageCacheIsValid(transactions->cache) == 0u || transactions->lanes == 0 || resident_slot >= transactions->cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	owner = &transactions->lanes[resident_slot];
 	if ( owner->phase != SPARK_KV_LANE_TRANSACTION_EXECUTING ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	offset = ((uint64_t)resident_slot * transactions->page_capacity);
-	status = CacheArenaUnpin(transactions->cache->kv_cache_arena,transactions->logical_pages + offset,owner->page_count);
+	status = SparkKvCacheArenaUnpinResidentTable(transactions->cache->kv_cache_arena,transactions->logical_pages + offset,owner->page_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	owner->page_count = 0u;
 	lane = owner->lane;
@@ -3611,20 +3611,20 @@ static SparkStatus SparkKvLaneTransactionFinish(SparkKvLaneTransactions *transac
 		lane.context_token_count += extra_tokens;
 		transactions->cache->admission_priority = owner->request.priority;
 		transactions->cache->admission_deadline_ns = owner->request.deadline_time_ns;
-		status = kept_context != 0 ? KvCompleteVerifyLane(transactions->cache,&lane,*kept_context) :
-			KvCacheCompleteLane(transactions->cache,&lane);
+		status = kept_context != 0 ? SparkKvPageCacheCompleteVerifyLane(transactions->cache,&lane,*kept_context) :
+			SparkKvPageCacheCompleteLane(transactions->cache,&lane);
 		if ( status == SPARK_STATUS_OK && (lane.flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PUBLISH) != 0u )
-			page_cache_mark_save(transactions->cache,resident_slot);
+			SparkKvPageCacheMarkSave(transactions->cache,resident_slot);
 	}
 	if ( status != SPARK_STATUS_OK ) {
-		release_status = KvCacheReleaseLane(transactions->cache,resident_slot,lane.sequence_id);
+		release_status = SparkKvPageCacheReleaseLane(transactions->cache,resident_slot,lane.sequence_id);
 		if ( release_status != SPARK_STATUS_OK ) return(release_status);
 	}
 	owner->phase = SPARK_KV_LANE_TRANSACTION_EMPTY;
 	SPARK_RETURN(status);
 }
 
-static SparkStatus LaneDropCompleted(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus failure)
+static SparkStatus SparkKvLaneTransactionsDiscardCompleted(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus failure)
 {
 	SparkKvLaneTransaction *owner;
 	SparkStatus status;
@@ -3634,7 +3634,7 @@ static SparkStatus LaneDropCompleted(SparkKvLaneTransactions *transactions,const
 		owner = &transactions->lanes[slot];
 		if ( owner->phase != SPARK_KV_LANE_TRANSACTION_EMPTY || transactions->cache->sequences[slot].sequence_id == 0u )
 			continue;
-		status = KvCacheReleaseLane(transactions->cache,slot,owner->lane.sequence_id);
+		status = SparkKvPageCacheReleaseLane(transactions->cache,slot,owner->lane.sequence_id);
 		if ( status != SPARK_STATUS_OK ) {
 			owner->phase = SPARK_KV_LANE_TRANSACTION_EXECUTING;
 			failure = status;
@@ -3643,31 +3643,31 @@ static SparkStatus LaneDropCompleted(SparkKvLaneTransactions *transactions,const
 	return(failure);
 }
 
-static SparkStatus lane_transactions_finish_lanes(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,uint32_t extra_tokens,const uint64_t *kept_contexts);
+static SparkStatus SparkKvLaneTransactionsFinishLanes(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,uint32_t extra_tokens,const uint64_t *kept_contexts);
 
 SparkStatus SparkKvLaneTransactionsFinish(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,uint32_t extra_tokens)
 {
-	return(lane_transactions_finish_lanes(transactions,resident_slots,lane_count,execution_status,extra_tokens,0));
+	return(SparkKvLaneTransactionsFinishLanes(transactions,resident_slots,lane_count,execution_status,extra_tokens,0));
 }
 
-SparkStatus KvTransactionsFinishVerify(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,const uint64_t *kept_contexts)
+SparkStatus SparkKvLaneTransactionsFinishVerify(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,const uint64_t *kept_contexts)
 {
 	if ( kept_contexts == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(lane_transactions_finish_lanes(transactions,resident_slots,lane_count,execution_status,0u,kept_contexts));
+	return(SparkKvLaneTransactionsFinishLanes(transactions,resident_slots,lane_count,execution_status,0u,kept_contexts));
 }
 
-static SparkStatus lane_transactions_finish_lanes(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,uint32_t extra_tokens,const uint64_t *kept_contexts)
+static SparkStatus SparkKvLaneTransactionsFinishLanes(SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,SparkStatus execution_status,uint32_t extra_tokens,const uint64_t *kept_contexts)
 {
 	uint32_t index,slot;
 	const SparkModelDriverAdmissionRequest *request;
 	SparkStatus status,result = execution_status;
-	if ( transactions == 0 || page_cache_is_valid(transactions->cache) == 0u || transactions->lanes == 0 || resident_slots == 0 || lane_count == 0u || lane_count > transactions->cache->sequence_capacity )
+	if ( transactions == 0 || SparkKvPageCacheIsValid(transactions->cache) == 0u || transactions->lanes == 0 || resident_slots == 0 || lane_count == 0u || lane_count > transactions->cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( resident_slots[0] >= transactions->cache->sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	request = &transactions->lanes[resident_slots[0]].request;
 	if ( request->cache_lane_count != lane_count ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	lane_transactions_next_epoch(transactions);
+	SparkKvLaneTransactionsNextEpoch(transactions);
 	for (index=0u; index<lane_count; index++) {
 		slot = resident_slots[index];
 		if ( slot >= transactions->cache->sequence_capacity || transactions->lanes[slot].phase != SPARK_KV_LANE_TRANSACTION_EXECUTING || transactions->lanes[slot].validation_epoch == transactions->validation_epoch )
@@ -3682,11 +3682,11 @@ static SparkStatus lane_transactions_finish_lanes(SparkKvLaneTransactions *trans
 			result = status;
 	}
 	if ( result != SPARK_STATUS_OK )
-		return(LaneDropCompleted(transactions,resident_slots,lane_count,result));
+		return(SparkKvLaneTransactionsDiscardCompleted(transactions,resident_slots,lane_count,result));
 	return(result);
 }
 
-static SparkStatus cache_evict_unreferenced_chains(SparkKvPageCache *cache)
+static SparkStatus SparkKvPageCacheEvictUnreferencedChains(SparkKvPageCache *cache)
 {
 	uint32_t index,entry,parent;
 	SparkStatus status;
@@ -3694,7 +3694,7 @@ static SparkStatus cache_evict_unreferenced_chains(SparkKvPageCache *cache)
 		entry = index;
 		while ( entry != SPARK_KV_PAGE_CACHE_NO_INDEX && (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_VALID) != 0u && cache->entries[entry].reference_count == 0u ) {
 			parent = cache->entries[entry].parent_entry_index;
-			status = page_cache_evict_entry(cache,entry);
+			status = SparkKvPageCacheEvictEntry(cache,entry);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 			entry = parent;
 		}
@@ -3705,24 +3705,24 @@ static SparkStatus cache_evict_unreferenced_chains(SparkKvPageCache *cache)
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheReleaseSequences(SparkKvPageCache *cache)
+SparkStatus SparkKvPageCacheReleaseSequences(SparkKvPageCache *cache)
 {
 	SparkStatus status;
 	uint32_t slot;
-	if ( page_cache_is_valid(cache) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( SparkKvPageCacheIsValid(cache) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (slot=0u; slot<cache->sequence_capacity; slot++)
 		if ( cache->sequences[slot].sequence_id != 0u ) {
-			status = KvCacheReleaseLane(cache,slot,cache->sequences[slot].sequence_id);
+			status = SparkKvPageCacheReleaseLane(cache,slot,cache->sequences[slot].sequence_id);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus KvCacheReleaseAll(SparkKvPageCache *cache)
+SparkStatus SparkKvPageCacheReleaseAll(SparkKvPageCache *cache)
 {
-	SparkStatus status = KvCacheReleaseSequences(cache);
+	SparkStatus status = SparkKvPageCacheReleaseSequences(cache);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	return(cache_evict_unreferenced_chains(cache));
+	return(SparkKvPageCacheEvictUnreferencedChains(cache));
 }
 
 SparkStatus SparkKvLaneTransactionsReset(SparkKvLaneTransactions *transactions)
@@ -3730,7 +3730,7 @@ SparkStatus SparkKvLaneTransactionsReset(SparkKvLaneTransactions *transactions)
 	SparkKvPageCache *cache;
 	SparkStatus status;
 	uint32_t slot;
-	if ( transactions == 0 || page_cache_is_valid(transactions->cache) == 0u || transactions->lanes == 0 || transactions->logical_pages == 0 || transactions->physical_pages == 0 || transactions->page_capacity == 0u )
+	if ( transactions == 0 || SparkKvPageCacheIsValid(transactions->cache) == 0u || transactions->lanes == 0 || transactions->logical_pages == 0 || transactions->physical_pages == 0 || transactions->page_capacity == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	cache = transactions->cache;
 	for (slot=0u; slot<cache->sequence_capacity; slot++)
@@ -3747,5 +3747,5 @@ SparkStatus SparkKvLaneTransactionsReset(SparkKvLaneTransactions *transactions)
 		status = cache->device_copy.retire_copies(cache->device_copy.context,1u);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
-	return(KvCacheReleaseSequences(cache));
+	return(SparkKvPageCacheReleaseSequences(cache));
 }

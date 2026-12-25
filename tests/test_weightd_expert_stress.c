@@ -179,7 +179,7 @@ static int lease_serves(SparkWeightdClient *client,uint64_t generation,uint64_t 
 	uint32_t index,found,exact = 1u;
 	assert(expected != 0);
 	memset(&batch,0,sizeof(batch));
-	assert(WeightdExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
+	assert(SparkWeightdClientExportLeaseBatch(client,generation,lease,0u,&batch,TIMEOUT) == SPARK_STATUS_OK);
 	if ( batch.status != SPARK_STATUS_OK || batch.batch_count != count || batch.lease_chunk_count != count || batch.chunk_bytes != CHUNK )
 	{
 		for (index=0u; index<batch.batch_count; index++)

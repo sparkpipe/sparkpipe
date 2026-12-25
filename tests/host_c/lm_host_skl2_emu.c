@@ -49,7 +49,7 @@ void LmHostResetLaunchCount(void)
 }
 
 SparkGpuError SparkGpuGetLastError(void) { return SPARK_GPU_SUCCESS; }
-SparkGpuError GpuPeekLastError(void) { return SPARK_GPU_SUCCESS; }
+SparkGpuError SparkGpuPeekAtLastError(void) { return SPARK_GPU_SUCCESS; }
 const char *SparkGpuGetErrorString(SparkGpuError error) { return error == SPARK_GPU_SUCCESS ? "ok" : "error"; }
 SparkGpuError SparkGpuGetDeviceCount(int *count) { if ( count != 0 ) *count = 1; return SPARK_GPU_SUCCESS; }
 SparkGpuError SparkGpuGetDevice(int *device) { if ( device != 0 ) *device = 0; return SPARK_GPU_SUCCESS; }
@@ -69,7 +69,7 @@ SparkGpuError SparkGpuDeviceGetAttribute(int *value, SparkGpuDeviceAttribute att
 	return SPARK_GPU_SUCCESS;
 }
 
-SparkGpuError GpuBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes)
+SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes)
 {
 	(void)function; (void)block_threads; (void)shared_bytes;
 	if ( blocks != 0 )

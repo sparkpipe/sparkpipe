@@ -8,7 +8,7 @@
 #define SPARK_DSV41_FLASH_TP16_MAX_ROWS (SPARK_DSV41_FLASH_STAGE_KV_DEGREE == 16u ? 2048u : SPARK_STAGE_SERVING_MAX_ROWS)
 #define SPARK_DSV41_FLASH_TP16_ENGRAM_WIDTH (24u * 256u)
 
-static void DsvDsvServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Dsv41FlashServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	const uint32_t caches = SPARK_DSV41_FLASH_STAGE_RATIO2_CACHES + SPARK_DSV41_FLASH_STAGE_RATIO1_CACHES;
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
@@ -22,7 +22,7 @@ static void DsvDsvServingKv(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvCo
 		tp_degree == 16u && SPARK_DSV41_FLASH_STAGE_KV_DEGREE == 16u ? tp_rank : 0u, SPARK_DSV41_FLASH_STAGE_SHARD_GRAIN);
 }
 
-static uint32_t DsvServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t Dsv41FlashServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
 {
 	const uint64_t engram = ((uint64_t)rows * SPARK_DSV41_FLASH_TP16_ENGRAM_WIDTH + SPARK_DSV41_FLASH_STAGE_HIDDEN - 1u) /
 		SPARK_DSV41_FLASH_STAGE_HIDDEN;
@@ -46,7 +46,7 @@ static const SparkStageServingModel Dsv41FlashStageServing =
 	.program = "dsv41_flash",
 	.contract_sha256 = DSV41_FLASH_CONTRACT_SHA256,
 	.module_tag = DSV41_FLASH_MODULE_TAG,
-	.runner_model = SparkDsvFlashStageModel,
+	.runner_model = SparkDsv41FlashStageModel,
 	.tp_degree = SPARK_DSV41_FLASH_STAGE_TP_DEGREE,
 	.layer_count = 40u,
 	.hidden = SPARK_DSV41_FLASH_STAGE_HIDDEN,
@@ -58,8 +58,8 @@ static const SparkStageServingModel Dsv41FlashStageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_DSV41_FLASH_STAGE_PAGE_TOKENS,
 	.cache_checkpoint_token_count = 1048576u,
-	.kv_layout = DsvDsvServingKv,
-	.collective_sequences = DsvServingCollectiveSequences,
+	.kv_layout = Dsv41FlashServingKvLayout,
+	.collective_sequences = Dsv41FlashServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Dsv41FlashStageServing)

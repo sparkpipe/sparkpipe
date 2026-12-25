@@ -221,7 +221,7 @@ static inline SparkStatus Gc4PrepQuery(const Gc4AttnCtx *c)
 		}
 		return SPARK_STATUS_OK;
 	}
-	if ( LmChainLaunchC(GC4_QK_NOPE, GC4_KV_LORA, GC4_QK_DIM, 0u, GC4_SLOT,
+	if ( LmPerHeadProjectChainLaunchC(GC4_QK_NOPE, GC4_KV_LORA, GC4_QK_DIM, 0u, GC4_SLOT,
 			s->q, L->uk, s->query, lh, rows, stream, c->exact, prefill_flag) != SPARK_GPU_SUCCESS )
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -289,7 +289,7 @@ static inline SparkStatus Gc4GatherIdx(const Gc4AttnCtx *c)
 	const uint32_t keep = score_stride < GC4_IDX_TOPK ? score_stride : GC4_IDX_TOPK;
 	uint8_t *cand_local = (uint8_t *)s->received;
 	SparkStatus status;
-	if ( LmScoreLaunchC(GC4_PAGE_SLOTS, GC4_IDX_SLOT_BYTES, GC4_IDX_HEADS,
+	if ( LmWeightedSparseScoreLaunchC(GC4_PAGE_SLOTS, GC4_IDX_SLOT_BYTES, GC4_IDX_HEADS,
 			GC4_IDX_DIM, 0u, 1u, 0, *c->iv, s->idx_q, s->idx_weights,
 			step->sequence_of_row, step->context_length, step->positions, c->rows,
 			score_stride, GC4_IDX_QK_SCALE, s->idx_scores, stream, 0, 0,
@@ -297,7 +297,7 @@ static inline SparkStatus Gc4GatherIdx(const Gc4AttnCtx *c)
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( LmLocalLaunchC(c->iv->shard, s->idx_scores, score_stride,
+	if ( LmIndexSelectLocalLaunchC(c->iv->shard, s->idx_scores, score_stride,
 			step->sequence_of_row, step->context_length, step->positions, keep,
 			GC4_IDX_TOPK, c->rows, cand_local, Gc4Base(s)->kv_error, stream) != SPARK_GPU_SUCCESS )
 	{
@@ -334,7 +334,7 @@ static inline SparkStatus Gc4GatherPack(const Gc4AttnCtx *c)
 	if ( GigaChat4Skl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream,
 			step->sequence_of_row, c->gather_ctx, s->gather_seq, s->gather_offset,
 			s->gather_context) != SPARK_GPU_SUCCESS ||
-		LmRangeLaunchC(*c->kv_view, s->gather_seq, s->gather_offset,
+		LmKvShardGatherPackRangeLaunchC(*c->kv_view, s->gather_seq, s->gather_offset,
 			s->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, c->local_kv_keys,
 			(uint8_t *)s->send, GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES,
 			GC4_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
@@ -358,14 +358,14 @@ static inline SparkStatus Gc4GatherAttend(const Gc4AttnCtx *c)
 	const uint32_t *split_off = c->host_dense ? 0 : s->split_offsets;
 	LmKvShardGatherAllView all_view;
 	memset(&all_view, 0, sizeof(all_view));
-	if ( LmViewInitC(&all_view, GC4_PAGE_SLOTS, 1u, c->kv_view->pages,
+	if ( LmKvShardGatherAllViewInitC(&all_view, GC4_PAGE_SLOTS, 1u, c->kv_view->pages,
 			c->kv_view->shard, (const uint8_t *)s->gathered, c->kv_rank_stride,
 			s->gather_offset, s->gather_context) != 0 )
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( LmLatentShardAttendHeadsLaunchC(GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES,
-			GC4_KV_LORA, GC4_QK_ROPE, LmAllAnyView(all_view), s->query,
+			GC4_KV_LORA, GC4_QK_ROPE, LmKvShardGatherAllToAnyView(all_view), s->query,
 			q_stride, c->lh, c->lh, step->sequence_of_row, step->context_length,
 			step->positions, sel, GC4_IDX_TOPK, GC4_IDX_TOPK, GC4_MLA_SCALE, s->send,
 			rec_stride, c->lh, 1u, c->rows, stream, split_pos, split_off,
@@ -373,7 +373,7 @@ static inline SparkStatus Gc4GatherAttend(const Gc4AttnCtx *c)
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( LmMergeLaunchC(GC4_KV_LORA, s->send, rec_stride, 1u, c->lh,
+	if ( LmLatentShardMergeLaunchC(GC4_KV_LORA, s->send, rec_stride, 1u, c->lh,
 			s->latent, c->rows, stream, 0) != SPARK_GPU_SUCCESS )
 	{
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -407,12 +407,12 @@ static inline SparkStatus Gc4StdScore(const Gc4AttnCtx *c, uint64_t cand_offset,
 	const SparkStageRunnerStep *step = c->step;
 	const uint32_t *forks = step->tree != 0u ? step->fork_positions : 0;
 	const uint32_t *offs = step->tree != 0u ? step->slot_offsets : 0;
-	if ( LmScoreLaunchC(GC4_PAGE_SLOTS, GC4_IDX_SLOT_BYTES, GC4_IDX_HEADS, GC4_IDX_DIM,
+	if ( LmWeightedSparseScoreLaunchC(GC4_PAGE_SLOTS, GC4_IDX_SLOT_BYTES, GC4_IDX_HEADS, GC4_IDX_DIM,
 			0u, 1u, 0, *c->iv, s->idx_q, s->idx_weights, step->sequence_of_row, step->context_length,
 			step->positions, c->rows, score_stride, GC4_IDX_QK_SCALE, s->idx_scores, c->stream,
 			forks, offs, GC4_IDX_TOPK) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( LmLocalLaunchC(c->iv->shard, s->idx_scores, score_stride, step->sequence_of_row,
+	if ( LmIndexSelectLocalLaunchC(c->iv->shard, s->idx_scores, score_stride, step->sequence_of_row,
 			step->context_length, step->positions, keep, GC4_IDX_TOPK, c->rows,
 			(uint8_t *)s->query + cand_offset, Gc4Base(s)->kv_error, c->stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -514,7 +514,7 @@ static inline SparkStatus Gc4RunStd(const Gc4AttnCtx *c)
 			c->v->hidden, s->query, s->gathered);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( LmLatentShardAttendHeadsLaunchC(GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES,
-			GC4_KV_LORA, GC4_QK_ROPE, LmShardAnyView(*c->kv_view), s->gathered, query_stride,
+			GC4_KV_LORA, GC4_QK_ROPE, LmKvShardToAnyView(*c->kv_view), s->gathered, query_stride,
 			c->lh, c->v->heads, step->sequence_of_row, step->context_length, step->positions, sel,
 			GC4_IDX_TOPK, GC4_IDX_TOPK, GC4_MLA_SCALE, s->send, c->partial_stride, c->lh, 1u,
 			c->rows, stream, split_pos, split_off, 4u, forks, offs) != SPARK_GPU_SUCCESS )
@@ -522,7 +522,7 @@ static inline SparkStatus Gc4RunStd(const Gc4AttnCtx *c)
 	status = CudaStageRound(c->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL,
 		(uint32_t)(c->partial_stride / c->record_unit), 0u, s->send, s->received);
 	if ( status != SPARK_STATUS_OK ) return status;
-	if ( LmMergeLaunchC(GC4_KV_LORA, s->received, c->partial_stride, c->degree,
+	if ( LmLatentShardMergeLaunchC(GC4_KV_LORA, s->received, c->partial_stride, c->degree,
 			c->lh, s->latent, c->rows, stream, 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
@@ -566,7 +566,7 @@ static inline SparkStatus Gc4OutProj(const Gc4AttnCtx *c)
 			(c->rows + LM_PROJECT_MMA_ROWS - 1u) / LM_PROJECT_MMA_ROWS, 0u, 1u, c->stream,
 			s->latent, L->uv, 0, s->value, c->lh, c->rows, GC4_KV_LORA, GC4_V_DIM, GC4_V_DIM, 0u, 0u);
 	else
-		uv_err = LmChainLaunchC(GC4_KV_LORA, GC4_V_DIM, GC4_KV_LORA, 0u, GC4_V_DIM,
+		uv_err = LmPerHeadProjectChainLaunchC(GC4_KV_LORA, GC4_V_DIM, GC4_KV_LORA, 0u, GC4_V_DIM,
 			s->latent, L->uv, s->value, c->lh, c->rows, c->stream, c->exact, c->prefill ? 1u : 0u);
 	if ( uv_err != SPARK_GPU_SUCCESS ||
 		GigaChat4Skl2_ling_output_gate_256(c->rows, 1u, 1u, 0u, 1u, c->stream, s->value, s->o_gate,

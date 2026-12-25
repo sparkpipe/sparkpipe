@@ -8,7 +8,7 @@ _Static_assert(STEP5_VOCAB % STEP5_TP == 0u, "vocab divides TP");
 _Static_assert(STEP5_EXPERTS % STEP5_TP == 0u, "experts divide TP");
 _Static_assert(STEP5_DENSE_INTER % STEP5_TP == 0u, "dense intermediate divides TP");
 
-const SparkStageRunnerModelInterface *SparkStepPreviewStageModel(void)
+const SparkStageRunnerModelInterface *SparkStep5PreviewStageModel(void)
 {
 	static const SparkStageRunnerModelInterface kInterface = SPARK_GPU_STAGE_INTERFACE_BASE(
 		STEP5_TAG, STEP5_NAME, "official", Step5Open, SparkGpuStageDenseManifest, Step5Bind, Step5Step,
@@ -17,12 +17,12 @@ const SparkStageRunnerModelInterface *SparkStepPreviewStageModel(void)
 	return &kInterface;
 }
 
-SparkStatus StepPreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request, SparkStep5MtpDraftResult *result, void *queue)
+SparkStatus SparkStep5PreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request, SparkStep5MtpDraftResult *result, void *queue)
 { return Step5MtpDraftImpl(model, request, result, queue); }
 
-SparkStatus StepPreviewMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position, const uint32_t *draft_tokens,
+SparkStatus SparkStep5PreviewMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position, const uint32_t *draft_tokens,
 	const uint32_t *target_tokens, uint32_t draft_count, SparkStep5MtpVerifyResult *result)
 { return Step5MtpVerifyImpl(model, sequence_slot, anchor_position, draft_tokens, target_tokens, draft_count, result); }
 
-SparkStatus StepPreviewMtpReset(void *model, uint32_t sequence_slot, void *queue)
+SparkStatus SparkStep5PreviewMtpReset(void *model, uint32_t sequence_slot, void *queue)
 { return Step5MtpResetImpl(model, sequence_slot, queue); }

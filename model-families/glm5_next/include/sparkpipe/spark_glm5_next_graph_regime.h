@@ -11,28 +11,28 @@
 #define SPARK_GLM5_NEXT_GRAPH_REGIME_COUNT 3u
 #define SPARK_GLM5_NEXT_GRAPH_CONTEXT_MARGIN 256u
 
-static inline uint32_t Glm5NextPosBound(uint32_t context)
+static inline uint32_t SparkGlm5NextAttentionPositionBound(uint32_t context)
 {
 	return(context > SPARK_GLM5_NEXT_MODEL_INDEX_TOP_K ? SPARK_GLM5_NEXT_MODEL_INDEX_TOP_K : context);
 }
 
-static inline uint32_t Glm5NextAttnSplit(uint32_t context,uint32_t split_threshold)
+static inline uint32_t SparkGlm5NextAttentionSplit(uint32_t context,uint32_t split_threshold)
 {
-	return(LmLatentAttentionContextSplits(Glm5NextPosBound(context),split_threshold));
+	return(LmLatentAttentionContextSplits(SparkGlm5NextAttentionPositionBound(context),split_threshold));
 }
 
-static inline uint32_t Glm5NextGraphRegime(uint32_t context,uint32_t split_threshold)
+static inline uint32_t SparkGlm5NextGraphRegime(uint32_t context,uint32_t split_threshold)
 {
 	if ( context > SPARK_GLM5_NEXT_MODEL_INDEX_TOP_K )
 		return(SPARK_GLM5_NEXT_GRAPH_REGIME_SELECTED);
-	return(Glm5NextAttnSplit(context,split_threshold) != 0u ? SPARK_GLM5_NEXT_GRAPH_REGIME_SPLIT :
+	return(SparkGlm5NextAttentionSplit(context,split_threshold) != 0u ? SPARK_GLM5_NEXT_GRAPH_REGIME_SPLIT :
     SPARK_GLM5_NEXT_GRAPH_REGIME_UNSPLIT);
 }
 
-static inline uint32_t Glm5NextGraphBound(uint32_t context,uint32_t split_threshold,uint32_t max_positions)
+static inline uint32_t SparkGlm5NextGraphBound(uint32_t context,uint32_t split_threshold,uint32_t max_positions)
 {
 	uint32_t regime,bound;
-	regime = Glm5NextGraphRegime(context,split_threshold);
+	regime = SparkGlm5NextGraphRegime(context,split_threshold);
 	bound = context + SPARK_GLM5_NEXT_GRAPH_CONTEXT_MARGIN;
 	if ( regime == SPARK_GLM5_NEXT_GRAPH_REGIME_UNSPLIT )
 		bound = split_threshold != 0u && split_threshold <= SPARK_GLM5_NEXT_MODEL_INDEX_TOP_K ? split_threshold - 1u :

@@ -80,7 +80,7 @@ SparkStatus SparkLoadModelDescription(const char *path, SparkModelDescription *d
 const SparkModelStageDescription *SparkFindModelStage(const SparkModelDescription *description, const char *stage_name);
 const SparkModelProgramDescription *SparkFindModelProgram(const SparkModelStageDescription *stage,
     const char *program_name);
-const char *SparkProgramCompletionModeString(SparkModelProgramCompletionMode completion_mode);
+const char *SparkModelProgramCompletionModeToString(SparkModelProgramCompletionMode completion_mode);
 
 #ifdef __cplusplus
 }

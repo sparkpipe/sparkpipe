@@ -202,7 +202,7 @@ typedef struct SparkTokenizer {
 
 void SparkTokenizerReset(SparkTokenizer *tokenizer);
 
-SparkStatus SparkTokenizerNfcUtf8(const char *text, uint32_t text_bytes, char **normalized_out,
+SparkStatus SparkTokenizerNormalizeNfcUtf8(const char *text, uint32_t text_bytes, char **normalized_out,
     uint32_t *normalized_bytes_out);
 
 SparkStatus SparkTokenizerSplitUtf8(const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
@@ -240,11 +240,11 @@ SparkStatus SparkTokenizerEncodeUtf8WithWorkspace(const SparkTokenizer *tokenize
     uint32_t text_bytes,
     uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding);
 
-SparkStatus SparkTokenizerBatchUtf8(const SparkTokenizer *tokenizer,
+SparkStatus SparkTokenizerEncodeBatchUtf8(const SparkTokenizer *tokenizer,
     const char *const *texts, const uint32_t *text_bytes, uint32_t text_count, uint32_t encode_flags,
     uint32_t *token_ids, uint32_t token_stride, uint32_t *token_counts, uint32_t *overflow_token_counts);
 
-SparkStatus SparkTokenizerUtf8Configured(const SparkTokenizer *tokenizer,
+SparkStatus SparkTokenizerEncodeBatchUtf8Configured(const SparkTokenizer *tokenizer,
     const SparkTokenizerBatchEncodeConfiguration *configuration);
 
 SparkStatus SparkTokenizerDecodeTokenIds(const SparkTokenizer *tokenizer, const uint32_t *token_ids,

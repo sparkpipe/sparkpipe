@@ -735,7 +735,7 @@ static void SparkTestServedAbiVersions(void)
     assert(SparkTestRawExchange(fd, &request, &ack, sizeof(ack)) == (ssize_t)sizeof(ack));
     assert(ack.header.abi_version == SPARK_WEIGHTD_IPC_ABI_VERSION && ack.header.kind == SPARK_WEIGHTD_IPC_KIND_HELLO_ACK &&
         ack.header.request_id == 7u && ack.status == SPARK_STATUS_OK);
-    assert(WeightdValidateHeaderVersion(&ack.header, sizeof(ack),
+    assert(SparkWeightdIpcValidateHeaderVersion(&ack.header, sizeof(ack),
         SPARK_WEIGHTD_IPC_KIND_HELLO_ACK, SPARK_WEIGHTD_IPC_ABI_VERSION) == SPARK_STATUS_OK);
     SparkTestRawFrame(&request, SPARK_WEIGHTD_IPC_ABI_VERSION, SPARK_WEIGHTD_IPC_KIND_MESH_MAP, 8u);
     memset(&map, 0, sizeof(map));
@@ -752,7 +752,7 @@ static void SparkTestServedAbiVersions(void)
     SparkTestRawFrame(&request, SPARK_WEIGHTD_IPC_ABI_VERSION + 1u, SPARK_WEIGHTD_IPC_KIND_HELLO, 1u);
     SparkTestExpectConnectionClosed(socket_path, &request, sizeof(request));
     SparkTestConnect(&client, socket_path, 0ull);
-    assert(WeightdMeshStagingMap(client, &mapping, SPARK_TEST_TIMEOUT_NS) ==
+    assert(SparkWeightdClientMeshStagingMap(client, &mapping, SPARK_TEST_TIMEOUT_NS) ==
         SPARK_STATUS_INVALID_ARGUMENT);
     assert(mapping == 0);
     SparkWeightdClientClose(client);
@@ -1166,7 +1166,7 @@ static SparkStatus SparkTestKvAttachSized(SparkWeightdClient *client,uint8_t key
     request.chunk_bytes = chunk_bytes;
     request.metadata_bytes = metadata_bytes;
     request.label = "kvpool-test";
-    return(WeightdClientPoolAttach(client,&request,grant,SPARK_TEST_TIMEOUT_NS));
+    return(SparkWeightdClientKvPoolAttach(client,&request,grant,SPARK_TEST_TIMEOUT_NS));
 }
 
 static SparkStatus SparkTestKvAttach(SparkWeightdClient *client,uint8_t key_byte,uint64_t bytes,uint64_t minimum_bytes,uint64_t metadata_bytes,SparkWeightdKvPoolGrant *grant)
@@ -1185,7 +1185,7 @@ static void SparkTestKvExportCloses(SparkWeightdClient *client,uint64_t generati
 {
     int fds[SPARK_WEIGHTD_KV_POOL_EXPORT_MAX];
     uint32_t index;
-    assert(WeightdClientPoolExport(client,generation,first_chunk,chunk_count,fds,SPARK_TEST_TIMEOUT_NS) == expected);
+    assert(SparkWeightdClientKvPoolExport(client,generation,first_chunk,chunk_count,fds,SPARK_TEST_TIMEOUT_NS) == expected);
     for (index = 0u; expected == SPARK_STATUS_OK && index < chunk_count; index++)
     {
         assert(fds[index] >= 0);
@@ -1235,16 +1235,16 @@ static void SparkTestKvPools(void)
     SparkTestKvExportCloses(first,generation,1u,1u,SPARK_STATUS_OK);
     SparkTestKvExportCloses(first,generation,1u,2u,SPARK_STATUS_INVALID_ARGUMENT);
     SparkTestKvExportCloses(first,generation + 99u,0u,1u,SPARK_STATUS_NOT_FOUND);
-    assert(WeightdClientPoolResize(first,generation,3u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_INVALID_ARGUMENT);
-    assert(WeightdClientPoolResize(first,generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolResize(first,generation,3u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_INVALID_ARGUMENT);
+    assert(SparkWeightdClientKvPoolResize(first,generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(state.chunk_count == 1u && state.wanted_chunks == 0u && state.kv_committed_bytes == SPARK_TEST_KV_CHUNK_BYTES);
     SparkTestKvExportCloses(first,generation,1u,1u,SPARK_STATUS_INVALID_ARGUMENT);
-    assert(WeightdClientPoolResize(first,generation,2u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolResize(first,generation,2u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(state.chunk_count == 2u && state.wanted_chunks == 0u && state.kv_committed_bytes == 2u * SPARK_TEST_KV_CHUNK_BYTES);
     SparkTestKvExportCloses(first,generation,0u,2u,SPARK_STATUS_OK);
     assert(pwrite(grant.metadata_fd,"kvmeta",6u,0) == 6);
     SparkTestKvGrantClose(&grant);
-    assert(WeightdServerKvPool(context.server) == 1u && WeightdKvCommittedBytes(context.server) == 2u * SPARK_TEST_KV_CHUNK_BYTES);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 1u && SparkWeightdServerKvCommittedBytes(context.server) == 2u * SPARK_TEST_KV_CHUNK_BYTES);
 
     SparkTestConnect(&second,socket_path,0ull);
     assert(SparkTestKvAttach(second,0x31,SPARK_TEST_KV_CHUNK_BYTES + 1u,SPARK_TEST_KV_CHUNK_BYTES,4096u,&other) == SPARK_STATUS_BUSY);
@@ -1257,16 +1257,16 @@ static void SparkTestKvPools(void)
     assert(SparkTestKvAttach(second,0x32,2u * SPARK_TEST_KV_CHUNK_BYTES,2u * SPARK_TEST_KV_CHUNK_BYTES,0u,&other) == SPARK_STATUS_OK);
     assert(other.reattached == 0u && other.chunk_capacity == 2u && other.chunk_count == 1u && other.kv_committed_bytes == 3u * SPARK_TEST_KV_CHUNK_BYTES);
     other_generation = other.pool_generation;
-    assert(WeightdClientPoolResize(second,other_generation,2u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolResize(second,other_generation,2u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(state.chunk_count == 1u && state.wanted_chunks == 1u);
-    assert(WeightdClientPoolStatus(first,generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolStatus(first,generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(state.chunk_count == 2u && state.chunk_capacity == 2u && state.reclaim_wanted_bytes == SPARK_TEST_KV_CHUNK_BYTES && state.kv_committed_bytes == 3u * SPARK_TEST_KV_CHUNK_BYTES);
-    assert(WeightdClientPoolStatus(second,generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_NOT_FOUND);
-    assert(WeightdClientPoolResize(first,generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolStatus(second,generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_NOT_FOUND);
+    assert(SparkWeightdClientKvPoolResize(first,generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(state.chunk_count == 1u && state.kv_committed_bytes == 2u * SPARK_TEST_KV_CHUNK_BYTES);
-    assert(WeightdClientPoolResize(second,other_generation,2u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolResize(second,other_generation,2u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(state.chunk_count == 2u && state.wanted_chunks == 0u && state.kv_committed_bytes == 3u * SPARK_TEST_KV_CHUNK_BYTES);
-    assert(WeightdClientPoolStatus(first,generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.reclaim_wanted_bytes == 0u);
+    assert(SparkWeightdClientKvPoolStatus(first,generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.reclaim_wanted_bytes == 0u);
     SparkTestKvGrantClose(&other);
     SparkWeightdClientClose(second);
     second = 0;
@@ -1313,21 +1313,21 @@ static void SparkTestKvPools(void)
     }
     for (index = 0u; index < 500u && grant.chunk_count < 3u; index++)
     {
-        assert(WeightdClientPoolResize(third,grant.pool_generation,3u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+        assert(SparkWeightdClientKvPoolResize(third,grant.pool_generation,3u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
         grant.chunk_count = state.chunk_count;
         usleep(2000u);
     }
-    assert(grant.reattached == 0u && grant.chunk_count == 3u && WeightdKvCommittedBytes(context.server) == 3u * SPARK_TEST_KV_CHUNK_BYTES);
-    assert(WeightdServerKvPool(context.server) == 1u);
+    assert(grant.reattached == 0u && grant.chunk_count == 3u && SparkWeightdServerKvCommittedBytes(context.server) == 3u * SPARK_TEST_KV_CHUNK_BYTES);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 1u);
     {
         SparkWeightdKvPoolDropResult drop;
         SparkWeightdClient *dropper = 0;
-        uint64_t committed = WeightdKvCommittedBytes(context.server);
+        uint64_t committed = SparkWeightdServerKvCommittedBytes(context.server);
         SparkTestConnect(&dropper,socket_path,0ull);
         assert(SparkWeightdClientKvPoolDrop(dropper,"another-label",&drop,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK &&
             drop.released_count == 0u && drop.busy_count == 0u);
         assert(SparkWeightdClientKvPoolDrop(dropper,"kvpool-test",&drop,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK &&
-            drop.released_count == 0u && drop.busy_count == 1u && WeightdServerKvPool(context.server) == 1u);
+            drop.released_count == 0u && drop.busy_count == 1u && SparkWeightdServerKvPoolCount(context.server) == 1u);
         SparkTestKvGrantClose(&grant);
         SparkWeightdClientClose(third);
         third = 0;
@@ -1339,7 +1339,7 @@ static void SparkTestKvPools(void)
             usleep(2000u);
         }
         assert(drop.released_count == 1u && drop.released_bytes == committed &&
-            WeightdServerKvPool(context.server) == 0u && WeightdKvCommittedBytes(context.server) == 0u);
+            SparkWeightdServerKvPoolCount(context.server) == 0u && SparkWeightdServerKvCommittedBytes(context.server) == 0u);
         assert(SparkWeightdClientKvPoolDrop(dropper,"",&drop,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_INVALID_ARGUMENT);
         SparkWeightdClientClose(dropper);
     }
@@ -1454,7 +1454,7 @@ static void SparkTestKvLending(void)
     SparkTestAttach(small_holder,&small,&attach);
     assert(attach.status == SPARK_STATUS_OK && attach.arena_count == 2u && attach.resident_bytes == 5u * chunk);
     text = SparkTestCaptureKvAttach(lender,0x61,6u * chunk,6u * chunk,SPARK_STATUS_OK,&lent);
-    assert(lent.chunk_count == 6u && lent.chunk_capacity == 6u && WeightdKvCommittedBytes(context.server) == 6u * chunk);
+    assert(lent.chunk_count == 6u && lent.chunk_capacity == 6u && SparkWeightdServerKvCommittedBytes(context.server) == 6u * chunk);
     assert(SparkWeightdServerArenaCount(context.server) == 1u && SparkWeightdServerResidentBytes(context.server) == chunk);
     (void)snprintf(expected,sizeof(expected),"kv_committed=%llu kv_reserve=%llu kv_limit=%llu margin_bytes=",(unsigned long long)(6u * chunk),(unsigned long long)(3u * chunk),
         (unsigned long long)(7u * chunk));
@@ -1467,14 +1467,14 @@ static void SparkTestKvLending(void)
     SparkTestDetachCold(weights,attach.arena_generation);
     assert(SparkTestKvAttach(keeper,0x62,chunk,chunk,0u,&kept) == SPARK_STATUS_OK);
     assert(kept.chunk_count == 1u && kept.chunk_capacity == 1u && kept.pool_generation > lent.pool_generation);
-    assert(WeightdServerKvPool(context.server) == 2u && WeightdKvCommittedBytes(context.server) == 7u * chunk);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 2u && SparkWeightdServerKvCommittedBytes(context.server) == 7u * chunk);
     assert(SparkWeightdServerArenaCount(context.server) == 1u && SparkWeightdServerResidentBytes(context.server) == chunk);
     SparkTestKvGrantClose(&kept);
 
     TestStderrCaptureBegin(&capture);
     SparkTestAttach(weights,&big,&attach);
     text = TestStderrCaptureEnd(&capture);
-    assert(attach.status == SPARK_STATUS_CAPACITY_EXCEEDED && WeightdKvCommittedBytes(context.server) == 7u * chunk);
+    assert(attach.status == SPARK_STATUS_CAPACITY_EXCEEDED && SparkWeightdServerKvCommittedBytes(context.server) == 7u * chunk);
     (void)snprintf(expected,sizeof(expected),"kv_committed=%llu kv_reserve=%llu held by KV pools",(unsigned long long)(7u * chunk),(unsigned long long)(3u * chunk));
     assert(strstr(text,"weightd attach refused: model=kv-lend-big") != 0 && strstr(text,expected) != 0);
     free(text);
@@ -1483,8 +1483,8 @@ static void SparkTestKvLending(void)
     lender = 0;
     SparkTestAttachEventually(weights,&big,&attach);
     assert(attach.loaded_from_pack == 1u && attach.arena_count == 2u);
-    assert(WeightdServerKvPool(context.server) == 1u && WeightdKvCommittedBytes(context.server) == chunk);
-    assert(WeightdClientPoolStatus(keeper,kept.pool_generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.chunk_count == 1u);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 1u && SparkWeightdServerKvCommittedBytes(context.server) == chunk);
+    assert(SparkWeightdClientKvPoolStatus(keeper,kept.pool_generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.chunk_count == 1u);
 
     SparkWeightdClientClose(weights);
     SparkWeightdClientClose(small_holder);
@@ -1530,13 +1530,13 @@ static void SparkTestKvLendingFullArenaTable(void)
     for (index = 0u; index + 1u < SPARK_WEIGHTD_ARENA_COUNT_MAX; index++)
         SparkTestDetachCold(lanes[index / SPARK_WEIGHTD_ATTACHES_PER_CONNECTION_MAX],generations[index]);
     assert(SparkTestKvAttach(kv,0x71,5u * chunk,5u * chunk,0u,&grant) == SPARK_STATUS_OK);
-    assert(grant.chunk_count == 5u && WeightdKvCommittedBytes(context.server) == 5u * chunk);
+    assert(grant.chunk_count == 5u && SparkWeightdServerKvCommittedBytes(context.server) == 5u * chunk);
     assert(SparkWeightdServerArenaCount(context.server) == SPARK_WEIGHTD_ARENA_COUNT_MAX - 4u && SparkWeightdServerResidentBytes(context.server) == 3u * chunk);
     SparkTestDetachCold(lanes[1],generations[SPARK_WEIGHTD_ARENA_COUNT_MAX - 1u]);
     SparkTestAttach(lanes[1],&requests[SPARK_WEIGHTD_ARENA_COUNT_MAX - 1u],&result);
     assert(result.status == SPARK_STATUS_OK && result.loaded_from_pack == 0u && result.arena_generation == generations[SPARK_WEIGHTD_ARENA_COUNT_MAX - 1u]);
 
-    assert(WeightdClientPoolResize(kv,grant.pool_generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.chunk_count == 1u);
+    assert(SparkWeightdClientKvPoolResize(kv,grant.pool_generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.chunk_count == 1u);
     for (index = 0u; index < 4u; index++)
     {
         SparkTestAttach(lanes[0],&requests[index],&result);
@@ -1552,8 +1552,8 @@ static void SparkTestKvLendingFullArenaTable(void)
     assert(result.status == SPARK_STATUS_OK && result.loaded_from_pack == 1u);
     SparkTestDetachCold(lanes[1],result.arena_generation);
 
-    assert(WeightdClientPoolResize(kv,grant.pool_generation,5u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
-    assert(state.chunk_count == 5u && state.wanted_chunks == 0u && WeightdKvCommittedBytes(context.server) == 5u * chunk);
+    assert(SparkWeightdClientKvPoolResize(kv,grant.pool_generation,5u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(state.chunk_count == 5u && state.wanted_chunks == 0u && SparkWeightdServerKvCommittedBytes(context.server) == 5u * chunk);
     assert(SparkWeightdServerResidentBytes(context.server) == 3u * chunk && SparkWeightdServerArenaCount(context.server) == SPARK_WEIGHTD_ARENA_COUNT_MAX - 4u);
     SparkTestAttach(lanes[1],&requests[11],&result);
     assert(result.status == SPARK_STATUS_OK && result.loaded_from_pack == 0u && result.arena_generation == generations[11]);
@@ -1583,7 +1583,7 @@ static char *SparkTestCaptureKvResize(SparkWeightdClient *client,uint64_t genera
 {
     TestStderrCapture capture;
     TestStderrCaptureBegin(&capture);
-    assert(WeightdClientPoolResize(client,generation,target,state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+    assert(SparkWeightdClientKvPoolResize(client,generation,target,state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     return(TestStderrCaptureEnd(&capture));
 }
 
@@ -1610,7 +1610,7 @@ static void SparkTestKvMemoryMargin(void)
     SparkTestPackRequest(pack_path,71u,chunk,"kv-margin",&small);
     (void)unlink(socket_path);
     SparkTestStartServerReserve(&context,&thread,socket_path,16u * chunk,2u * chunk);
-    assert(WeightdKvMarginBytes(context.server) == margin);
+    assert(SparkWeightdServerKvMarginBytes(context.server) == margin);
     SparkTestConnect(&weights,socket_path,0ull);
     SparkTestConnect(&kv,socket_path,0ull);
     SparkTestConnect(&late,socket_path,0ull);
@@ -1618,7 +1618,7 @@ static void SparkTestKvMemoryMargin(void)
     assert(attach.status == SPARK_STATUS_OK);
 
     assert(SparkTestKvAttach(kv,0x81,16u * chunk,chunk,0u,&grant) == SPARK_STATUS_OK);
-    assert(grant.chunk_capacity == 16u && grant.chunk_count == 1u && WeightdKvCommittedBytes(context.server) == chunk);
+    assert(grant.chunk_capacity == 16u && grant.chunk_count == 1u && SparkWeightdServerKvCommittedBytes(context.server) == chunk);
     text = SparkTestCaptureKvResize(kv,grant.pool_generation,16u,&state);
     assert(state.chunk_count == 4u && state.wanted_chunks == 12u);
     (void)snprintf(expected,sizeof(expected),"chunks=1->4 of 16 wanted=12 reason=memory_margin");
@@ -1632,14 +1632,14 @@ static void SparkTestKvMemoryMargin(void)
 
     SparkTestWriteMeminfo(meminfo,total,margin + 64u * chunk);
     text = SparkTestCaptureKvResize(kv,grant.pool_generation,16u,&state);
-    assert(state.chunk_count == 15u && state.wanted_chunks == 1u && WeightdKvCommittedBytes(context.server) == 15u * chunk);
+    assert(state.chunk_count == 15u && state.wanted_chunks == 1u && SparkWeightdServerKvCommittedBytes(context.server) == 15u * chunk);
     assert(strstr(text,"chunks=7->15 of 16 wanted=1 reason=kv_limit") != 0);
     free(text);
 
-    assert(WeightdClientPoolResize(kv,grant.pool_generation,8u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.chunk_count == 8u);
+    assert(SparkWeightdClientKvPoolResize(kv,grant.pool_generation,8u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && state.chunk_count == 8u);
     SparkTestWriteMeminfo(meminfo,total,margin - 1u);
     text = SparkTestCaptureKvAttach(late,0x82,2u * chunk,chunk,SPARK_STATUS_OK,&starved);
-    assert(starved.chunk_count == 0u && WeightdKvCommittedBytes(context.server) == 8u * chunk);
+    assert(starved.chunk_count == 0u && SparkWeightdServerKvCommittedBytes(context.server) == 8u * chunk);
     assert(strstr(text,"chunks=0->0 of 2 wanted=1 reason=memory_margin") != 0);
     free(text);
     text = SparkTestCaptureKvResize(kv,grant.pool_generation,16u,&state);
@@ -1793,20 +1793,20 @@ static void SparkTestKvDetachedRetention(void)
     SparkTestConnect(&attached,socket_path,0ull);
     assert(SparkTestKvAttach(detached,0x41,SPARK_TEST_KV_CHUNK_BYTES,SPARK_TEST_KV_CHUNK_BYTES,4096u,&grant) == SPARK_STATUS_OK);
     assert(SparkTestKvAttach(attached,0x42,SPARK_TEST_KV_CHUNK_BYTES,SPARK_TEST_KV_CHUNK_BYTES,4096u,&kept) == SPARK_STATUS_OK);
-    assert(WeightdServerKvPool(context.server) == 2u);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 2u);
     SparkTestKvGrantClose(&grant);
     closed_ns = SparkTestMonotonicNs();
     SparkWeightdClientClose(detached);
     detached = 0;
     for (index = 0u; index < 2u; index++)
-        assert(WeightdClientPoolStatus(attached,kept.pool_generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+        assert(SparkWeightdClientKvPoolStatus(attached,kept.pool_generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     __atomic_store_n(&context.stop,1,__ATOMIC_SEQ_CST);
     assert(pthread_join(thread,0) == 0 && context.run_status == SPARK_STATUS_OK);
-    assert(WeightdServerKvPool(context.server) == 2u);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 2u);
     assert(SparkWeightdServerExpireKv(context.server,closed_ns + (SPARK_KV_DETACHED_POOL_SECONDS - 1u) * second_ns) == 0u);
-    assert(WeightdServerKvPool(context.server) == 2u);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 2u);
     assert(SparkWeightdServerExpireKv(context.server,SparkTestMonotonicNs() + SPARK_KV_DETACHED_POOL_SECONDS * second_ns) == 1u);
-    assert(WeightdServerKvPool(context.server) == 1u && WeightdKvCommittedBytes(context.server) == SPARK_TEST_KV_CHUNK_BYTES);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 1u && SparkWeightdServerKvCommittedBytes(context.server) == SPARK_TEST_KV_CHUNK_BYTES);
     assert(SparkWeightdServerExpireKv(context.server,SparkTestMonotonicNs() + 30u * SPARK_KV_DETACHED_POOL_SECONDS * second_ns) == 0u);
     SparkTestKvGrantClose(&kept);
     SparkWeightdClientClose(attached);
@@ -1821,7 +1821,7 @@ static void SparkTestKvDetachedRetention(void)
     assert(SparkTestKvAttach(detached,0x43,SPARK_TEST_KV_CHUNK_BYTES,SPARK_TEST_KV_CHUNK_BYTES,4096u,&grant) == SPARK_STATUS_OK && grant.reattached == 1u);
     SparkTestKvGrantClose(&grant);
     for (index = 0u; index < 2u; index++)
-        assert(WeightdClientPoolStatus(detached,grant.pool_generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
+        assert(SparkWeightdClientKvPoolStatus(detached,grant.pool_generation,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     __atomic_store_n(&context.stop,1,__ATOMIC_SEQ_CST);
     assert(pthread_join(thread,0) == 0 && context.run_status == SPARK_STATUS_OK);
     assert(SparkWeightdServerExpireKv(context.server,SparkTestMonotonicNs() + 30u * SPARK_KV_DETACHED_POOL_SECONDS * second_ns) == 0u);
@@ -1843,7 +1843,7 @@ static SparkStatus SparkTestKvSharedAttach(SparkWeightdClient *client,uint8_t ke
     request.page_bytes = page_bytes;
     request.alignment_pages = page_bytes >= SPARK_TEST_KV_CHUNK_BYTES ? 1u : (uint32_t)(SPARK_TEST_KV_CHUNK_BYTES / page_bytes);
     request.label = "kvshared-test";
-    return(WeightdClientSharedAttach(client,&request,grant,SPARK_TEST_TIMEOUT_NS));
+    return(SparkWeightdClientKvSharedAttach(client,&request,grant,SPARK_TEST_TIMEOUT_NS));
 }
 
 #define SparkTestAwait(condition) do { uint32_t spark_test_waited; for (spark_test_waited = 0u; !(condition) && spark_test_waited < 5000u; spark_test_waited++) { struct timespec spark_test_pause = {0,1000000}; (void)nanosleep(&spark_test_pause,0); } assert(condition); } while (0)
@@ -1854,7 +1854,7 @@ static SparkStatus SparkTestUnderFdCeiling(SparkStatus (*attach)(SparkWeightdCli
     SparkWeightdKvPoolState settled;
     SparkStatus status;
     int lowest;
-    assert(WeightdClientPoolStatus(client,0u,&settled,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_NOT_FOUND);
+    assert(SparkWeightdClientKvPoolStatus(client,0u,&settled,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_NOT_FOUND);
     lowest = dup(0);
     assert(lowest >= 0 && close(lowest) == 0 && getrlimit(RLIMIT_NOFILE,&saved) == 0);
     ceiling = saved;
@@ -1970,7 +1970,7 @@ static void SparkTestKvSharedPools(void)
     SparkTestStartServerReserve(&context,&thread,socket_path,8u * SPARK_TEST_KV_CHUNK_BYTES,4u * SPARK_TEST_KV_CHUNK_BYTES);
     SparkTestConnect(&first,socket_path,0ull);
     TestStderrCaptureBegin(&capture);
-    assert(SparkTestKvSharedAttach(first,0x51,0x6c,page_bytes,&refused) == SPARK_STATUS_UNSUPPORTED && WeightdServerKvPool(context.server) == 0u);
+    assert(SparkTestKvSharedAttach(first,0x51,0x6c,page_bytes,&refused) == SPARK_STATUS_UNSUPPORTED && SparkWeightdServerKvPoolCount(context.server) == 0u);
     output = TestStderrCaptureEnd(&capture);
     assert(strstr(output,"weightd kv shared pool off label=kvshared-test") != 0 && strstr(output,"ERRSITE") == 0);
     free(output);
@@ -2001,14 +2001,14 @@ static void SparkTestKvSharedPools(void)
     assert(SparkTestKvAttach(third,0x51,SPARK_TEST_KV_CHUNK_BYTES,SPARK_TEST_KV_CHUNK_BYTES,0u,&private_grant) == SPARK_STATUS_BUSY);
     SparkTestKvExportCloses(second,grant.pool_generation,0u,2u,SPARK_STATUS_OK);
     SparkTestKvExportCloses(third,grant.pool_generation,0u,1u,SPARK_STATUS_NOT_FOUND);
-    assert(WeightdClientPoolResize(first,grant.pool_generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_INVALID_ARGUMENT);
+    assert(SparkWeightdClientKvPoolResize(first,grant.pool_generation,1u,&state,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_INVALID_ARGUMENT);
     owner_map = mmap(0,(size_t)grant.metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,grant.metadata_fd,0);
     member_map = mmap(0,(size_t)joined.metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,joined.metadata_fd,0);
     assert(owner_map != MAP_FAILED && member_map != MAP_FAILED);
-    assert(SparkKvSharedIndexAttach(&owner,(SparkKvIndexRegion){owner_map,grant.metadata_bytes},grant.holder,page_bytes,layout) == SPARK_STATUS_OK && owner.slot_count == 8u);
-    assert(SparkKvSharedIndexAttach(&member,(SparkKvIndexRegion){member_map,joined.metadata_bytes},joined.holder,page_bytes,layout) == SPARK_STATUS_OK);
+    assert(SparkKvSharedIndexAttach(&owner,owner_map,grant.metadata_bytes,grant.holder,page_bytes,layout) == SPARK_STATUS_OK && owner.slot_count == 8u);
+    assert(SparkKvSharedIndexAttach(&member,member_map,joined.metadata_bytes,joined.holder,page_bytes,layout) == SPARK_STATUS_OK);
     assert(SparkKvSharedIndexReserve(&member,&ready,&generation) == SPARK_STATUS_OK);
-    assert(SparkKvSharedIndexPublish(&member,ready,identity,64u,(SparkKvIndexParent){SPARK_KV_SHARED_NO_SLOT,0u}) == SPARK_STATUS_OK);
+    assert(SparkKvSharedIndexPublish(&member,ready,identity,64u,SPARK_KV_SHARED_NO_SLOT,0u) == SPARK_STATUS_OK);
     assert(SparkKvSharedIndexReserve(&member,&writing,&generation) == SPARK_STATUS_OK);
     assert(atomic_load(&owner.slots[ready].state) == SPARK_KV_SHARED_SLOT_READY && atomic_load(&owner.slots[writing].state) == SPARK_KV_SHARED_SLOT_WRITING);
     SparkWeightdClientClose(second);
@@ -2021,21 +2021,21 @@ static void SparkTestKvSharedPools(void)
     (void)close(refused.metadata_fd);
     SparkWeightdClientClose(second);
     second = 0;
-    SparkTestAwait(__builtin_popcountll(atomic_load(&owner.slots[ready].holders)) == 0 && WeightdServerKvPool(context.server) == 1u);
-    assert(WeightdKvCommittedBytes(context.server) == 2u * SPARK_TEST_KV_CHUNK_BYTES);
+    SparkTestAwait(__builtin_popcountll(atomic_load(&owner.slots[ready].holders)) == 0 && SparkWeightdServerKvPoolCount(context.server) == 1u);
+    assert(SparkWeightdServerKvCommittedBytes(context.server) == 2u * SPARK_TEST_KV_CHUNK_BYTES);
     SparkWeightdClientClose(first);
     first = 0;
-    SparkTestAwait(WeightdServerKvPool(context.server) == 1u && WeightdKvCommittedBytes(context.server) == 2u * SPARK_TEST_KV_CHUNK_BYTES);
+    SparkTestAwait(SparkWeightdServerKvPoolCount(context.server) == 1u && SparkWeightdServerKvCommittedBytes(context.server) == 2u * SPARK_TEST_KV_CHUNK_BYTES);
     SparkTestConnect(&first,socket_path,0ull);
     assert(SparkTestKvSharedAttach(first,0x51,0x6c,page_bytes,&again) == SPARK_STATUS_OK && again.created == 0u && again.pool_generation == grant.pool_generation);
     assert(atomic_load(&owner.slots[ready].state) == SPARK_KV_SHARED_SLOT_READY);
     (void)close(again.metadata_fd);
     SparkWeightdClientClose(first);
     first = 0;
-    SparkTestAwait(WeightdServerKvPool(context.server) == 1u);
+    SparkTestAwait(SparkWeightdServerKvPoolCount(context.server) == 1u);
     SparkTestConnect(&first,socket_path,0ull);
     assert(SparkTestKvAttach(first,0x52,3u * SPARK_TEST_KV_CHUNK_BYTES,3u * SPARK_TEST_KV_CHUNK_BYTES,0u,&private_grant) == SPARK_STATUS_OK);
-    assert(WeightdServerKvPool(context.server) == 1u && WeightdKvCommittedBytes(context.server) == 3u * SPARK_TEST_KV_CHUNK_BYTES);
+    assert(SparkWeightdServerKvPoolCount(context.server) == 1u && SparkWeightdServerKvCommittedBytes(context.server) == 3u * SPARK_TEST_KV_CHUNK_BYTES);
     (void)munmap(owner_map,(size_t)grant.metadata_bytes);
     (void)munmap(member_map,(size_t)joined.metadata_bytes);
     (void)close(grant.metadata_fd);

@@ -89,28 +89,28 @@ SparkStatus SparkModelPipelineClientConnect(const SparkModelPipelineClientConfig
 void SparkModelPipelineClientDestroy(SparkModelPipelineClient *pipeline);
 SparkStatus SparkModelPipelineClientSubmit(SparkModelPipelineClient *pipeline,
 	const SparkModelServingSubmission *submission);
-uint64_t PipelineClientControlGeneration(const SparkModelPipelineClient *pipeline);
-uint32_t PipelineAllRanksReady(const SparkModelPipelineClient *pipeline);
-uint64_t PipelineClientSessionFingerprint(const SparkModelPipelineClient *pipeline);
-uint64_t PipelineClientSubmissionFloor(const SparkModelPipelineClient *pipeline);
+uint64_t SparkModelPipelineClientControlGeneration(const SparkModelPipelineClient *pipeline);
+uint32_t SparkModelPipelineClientAllRanksReady(const SparkModelPipelineClient *pipeline);
+uint64_t SparkModelPipelineClientSessionFingerprint(const SparkModelPipelineClient *pipeline);
+uint64_t SparkModelPipelineClientSubmissionFloor(const SparkModelPipelineClient *pipeline);
 SparkStatus SparkModelPipelineClientRecover(SparkModelPipelineClient *pipeline);
 SparkStatus SparkModelPipelineClientProgress(SparkModelPipelineClient *pipeline,
     uint32_t maximum_message_count_per_rank);
-uint64_t PipelineNextProgressNs(const SparkModelPipelineClient *pipeline);
-SparkStatus PipelineClientPollDescriptors(const SparkModelPipelineClient *pipeline,
+uint64_t SparkModelPipelineClientNextProgressNs(const SparkModelPipelineClient *pipeline);
+SparkStatus SparkModelPipelineClientGetPollDescriptors(const SparkModelPipelineClient *pipeline,
 	SparkModelResidentClientPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
-SparkStatus PipelinePipelineClientView(const SparkModelPipelineClient *pipeline,
+SparkStatus SparkModelPipelineClientGetView(const SparkModelPipelineClient *pipeline,
     SparkModelPipelineClientView *view);
-const SparkModelServingAdapterDescriptor *PipelineClientAdapterDescriptor(
+const SparkModelServingAdapterDescriptor *SparkModelPipelineClientGetAdapterDescriptor(
 	const SparkModelPipelineClient *pipeline);
-SparkStatus PipelineClientRequestStatus(SparkModelPipelineClient *pipeline);
-SparkStatus PipelineClientCacheHint(
+SparkStatus SparkModelPipelineClientRequestStatus(SparkModelPipelineClient *pipeline);
+SparkStatus SparkModelPipelineClientCacheHint(
     SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus PipelineClientCacheProbe(
+SparkStatus SparkModelPipelineClientCacheProbe(
     SparkModelPipelineClient *pipeline,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
-SparkStatus PipelineRankCacheProbe(
+SparkStatus SparkModelPipelineClientGetRankCacheProbe(
     const SparkModelPipelineClient *pipeline,uint32_t rank_index,SparkModelResidentCacheProbeReport *report);
-SparkStatus PipelineClientRankStatus(const SparkModelPipelineClient *pipeline,
+SparkStatus SparkModelPipelineClientGetRankStatus(const SparkModelPipelineClient *pipeline,
 	uint32_t rank_index, SparkModelResidentStatusReport *report);
 
 #ifdef __cplusplus

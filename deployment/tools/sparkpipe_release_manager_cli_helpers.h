@@ -145,7 +145,7 @@ static int32_t CliRunPlan(int32_t argc, char **argv) {
         status = CliResolvePlan(&manifest, &id, role_name, &role, &resolved);
     }
     if (status == SPARK_STATUS_OK) {
-        status = SparkReleaseResolvedCommandLine(&resolved, cmd, sizeof(cmd));
+        status = SparkReleaseFormatResolvedCommandLine(&resolved, cmd, sizeof(cmd));
     }
     if (status != SPARK_STATUS_OK) {
         return CliFail("plan", status);

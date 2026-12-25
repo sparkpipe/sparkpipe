@@ -122,14 +122,14 @@ static inline float NemBitsToF32(uint32_t bits)
 static inline uint32_t NemReadU32Opt(const SparkNamedPack *pack, const char *key, uint32_t def_val)
 {
 	uint32_t v = def_val;
-	(void)NamedNamedConfigU(pack, key, &v);
+	(void)SparkNamedPackConfigU32(pack, key, &v);
 	return v;
 }
 
-static inline float NemFBitsOpt(const SparkNamedPack *pack, const char *key, float def_val)
+static inline float NemReadF32BitsOpt(const SparkNamedPack *pack, const char *key, float def_val)
 {
 	uint32_t bits = 0u;
-	if ( NamedNamedConfigU(pack, key, &bits) == SPARK_STATUS_OK ) return NemBitsToF32(bits);
+	if ( SparkNamedPackConfigU32(pack, key, &bits) == SPARK_STATUS_OK ) return NemBitsToF32(bits);
 	return def_val;
 }
 
@@ -155,23 +155,14 @@ static inline SparkStatus NemRunLinear(const NemLinear *w, const uint16_t *src, 
 			: NemotronHSkl2_nem_fp8_tensor_linear_256(rows, gy, 1u, 0u, 1u, stream, w->weight, w->scale, src, dst_bf16, rows, K, N);
 		return e == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 	}
-	if ( !dst_bf16 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( dst_bf16 == 0 ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	return NemotronHSkl2_nem_nvfp4_linear_256(rows, gy, 1u, 0u, 1u, stream, w->weight, w->scale, src, dst_bf16, rows, K, N) == SPARK_GPU_SUCCESS
 		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
-typedef struct NemPack {
-	const SparkNamedPack *p;
-	SparkWeightdLazyPack *lp;
-} NemPack;
-static inline SparkStatus NemBind(NemPack np, const char *n, const char *k, uint64_t b, const void **o)
-{
-	return SparkNamedPackBindSized(np.p, np.lp, (SparkNamedPackKey){NEM_TAG, n, k}, b, o);
-}
 static inline SparkStatus NemBindLinear(const SparkNamedPack *pack, SparkWeightdLazyPack *lp, const char *prefix,
 	const char *name, uint32_t out_dim, uint32_t in_dim, NemLinear *out)
 {
-	NemPack np = {pack, lp};
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES], skey[128];
 	SparkNamedPackEntry entry;
 	snprintf(key, sizeof(key), "%s%s", prefix, name);
@@ -180,14 +171,14 @@ static inline SparkStatus NemBindLinear(const SparkNamedPack *pack, SparkWeightd
 	if ( strcmp(entry.kind, "bf16") == 0 )
 	{
 		out->codec = NEM_CODEC_BF16;
-		return NemBind(np, key, "bf16", (uint64_t)out_dim * in_dim * sizeof(uint16_t), &out->weight);
+		return SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "bf16", (uint64_t)out_dim * in_dim * sizeof(uint16_t), &out->weight);
 	}
 	snprintf(skey, sizeof(skey), "%s.scale", key);
 	if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
 	{
 		out->codec = NEM_CODEC_FP8_TENSOR;
-		if ( NemBind(np, key, "fp8_e4m3", (uint64_t)out_dim * in_dim, &out->weight) != SPARK_STATUS_OK ||
-			NemBind(np, skey, "f32", sizeof(float), &out->scale) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "fp8_e4m3", (uint64_t)out_dim * in_dim, &out->weight) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, skey, "f32", sizeof(float), &out->scale) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		return SPARK_STATUS_OK;
 	}
@@ -196,8 +187,8 @@ static inline SparkStatus NemBindLinear(const SparkNamedPack *pack, SparkWeightd
 		const uint64_t w_bytes = (uint64_t)out_dim * (in_dim / 2u);
 		const uint64_t s_bytes = sizeof(float) + (uint64_t)out_dim * (in_dim / 16u);
 		out->codec = NEM_CODEC_NVFP4;
-		if ( NemBind(np, key, "nvfp4", w_bytes, &out->weight) != SPARK_STATUS_OK ||
-			NemBind(np, skey, "u8", s_bytes, &out->scale) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "nvfp4", w_bytes, &out->weight) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, skey, "u8", s_bytes, &out->scale) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		return SPARK_STATUS_OK;
 	}
@@ -207,7 +198,6 @@ static inline SparkStatus NemBindLinear(const SparkNamedPack *pack, SparkWeightd
 static inline SparkStatus NemBindMoeExperts(const SparkNamedPack *pack, SparkWeightdLazyPack *lp, const char *prefix,
 	const NemConfig *c, NemLayer *L)
 {
-	NemPack np = {pack, lp};
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES], dkey[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	char uskey[SPARK_NAMED_PACK_MAX_NAME_BYTES], dskey[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	SparkNamedPackEntry entry;
@@ -220,28 +210,28 @@ static inline SparkStatus NemBindMoeExperts(const SparkNamedPack *pack, SparkWei
 	if ( strcmp(entry.kind, "bf16") == 0 )
 	{
 		L->moe_codec = NEM_CODEC_BF16;
-		if ( NemBind(np, key, "bf16", loc * inter * dim * sizeof(uint16_t), (const void **)&L->moe_up_w) != SPARK_STATUS_OK ||
-			NemBind(np, dkey, "bf16", loc * dim * inter * sizeof(uint16_t), (const void **)&L->moe_down_w) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "bf16", loc * inter * dim * sizeof(uint16_t), (const void **)&L->moe_up_w) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, dkey, "bf16", loc * dim * inter * sizeof(uint16_t), (const void **)&L->moe_down_w) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		return SPARK_STATUS_OK;
 	}
 	if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
 	{
 		L->moe_codec = NEM_CODEC_FP8_TENSOR;
-		if ( NemBind(np, key, "fp8_e4m3", loc * inter * dim, (const void **)&L->moe_up_w) != SPARK_STATUS_OK ||
-			NemBind(np, uskey, "f32", loc * sizeof(float), (const void **)&L->moe_up_s) != SPARK_STATUS_OK ||
-			NemBind(np, dkey, "fp8_e4m3", loc * dim * inter, (const void **)&L->moe_down_w) != SPARK_STATUS_OK ||
-			NemBind(np, dskey, "f32", loc * sizeof(float), (const void **)&L->moe_down_s) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "fp8_e4m3", loc * inter * dim, (const void **)&L->moe_up_w) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, uskey, "f32", loc * sizeof(float), (const void **)&L->moe_up_s) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, dkey, "fp8_e4m3", loc * dim * inter, (const void **)&L->moe_down_w) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, dskey, "f32", loc * sizeof(float), (const void **)&L->moe_down_s) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		return SPARK_STATUS_OK;
 	}
 	if ( strcmp(entry.kind, "nvfp4") == 0 )
 	{
 		L->moe_codec = NEM_CODEC_NVFP4;
-		if ( NemBind(np, key, "nvfp4", loc * inter * (dim / 2u), (const void **)&L->moe_up_w) != SPARK_STATUS_OK ||
-			NemBind(np, uskey, "u8", loc * sizeof(float) + loc * inter * (dim / 16u), (const void **)&L->moe_up_s) != SPARK_STATUS_OK ||
-			NemBind(np, dkey, "nvfp4", loc * dim * (inter / 2u), (const void **)&L->moe_down_w) != SPARK_STATUS_OK ||
-			NemBind(np, dskey, "u8", loc * sizeof(float) + loc * dim * (inter / 16u), (const void **)&L->moe_down_s) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "nvfp4", loc * inter * (dim / 2u), (const void **)&L->moe_up_w) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, uskey, "u8", loc * sizeof(float) + loc * inter * (dim / 16u), (const void **)&L->moe_up_s) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, dkey, "nvfp4", loc * dim * (inter / 2u), (const void **)&L->moe_down_w) != SPARK_STATUS_OK ||
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, dskey, "u8", loc * sizeof(float) + loc * dim * (inter / 16u), (const void **)&L->moe_down_s) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		return SPARK_STATUS_OK;
 	}
@@ -251,14 +241,13 @@ static inline SparkStatus NemBindMoeExperts(const SparkNamedPack *pack, SparkWei
 static inline SparkStatus NemBindBlock(const SparkNamedPack *pack, SparkWeightdLazyPack *lp, const NemConfig *c,
 	const char *prefix, uint32_t btype, uint32_t type_idx, NemLayer *L)
 {
-	NemPack np = {pack, lp};
 	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	SparkNamedPackEntry entry;
 	const uint64_t H = c->hidden, b2 = sizeof(uint16_t), b4 = sizeof(float);
 	L->block_type = btype;
 	L->type_index = type_idx;
 	snprintf(key, sizeof(key), "%snorm", prefix);
-	if ( NemBind(np, key, "bf16", H * b2, (const void **)&L->norm) != SPARK_STATUS_OK )
+	if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "bf16", H * b2, (const void **)&L->norm) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( btype == NEM_BLK_MAMBA )
 	{
@@ -266,23 +255,23 @@ static inline SparkStatus NemBindBlock(const SparkNamedPack *pack, SparkWeightdL
 			NemBindLinear(pack, lp, prefix, "mamba.out_proj", c->hidden, c->local_d_inner, &L->out_proj) != SPARK_STATUS_OK )
 			return SPARK_STATUS_PARSE_ERROR;
 		snprintf(key, sizeof(key), "%smamba.conv_w", prefix);
-		if ( NemBind(np, key, "bf16", (uint64_t)c->local_conv_dim * c->conv_kernel * b2, (const void **)&L->conv_w) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "bf16", (uint64_t)c->local_conv_dim * c->conv_kernel * b2, (const void **)&L->conv_w) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		snprintf(key, sizeof(key), "%smamba.conv_b", prefix);
 		if ( SparkNamedPackEntryLoad(pack, key, &entry) == SPARK_STATUS_OK &&
-			NemBind(np, key, "bf16", (uint64_t)c->local_conv_dim * b2, (const void **)&L->conv_b) != SPARK_STATUS_OK )
+			SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "bf16", (uint64_t)c->local_conv_dim * b2, (const void **)&L->conv_b) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		snprintf(key, sizeof(key), "%smamba.a_log", prefix);
-		if ( NemBind(np, key, "f32", (uint64_t)c->local_mamba_heads * b4, (const void **)&L->a_log) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "f32", (uint64_t)c->local_mamba_heads * b4, (const void **)&L->a_log) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		snprintf(key, sizeof(key), "%smamba.d", prefix);
-		if ( NemBind(np, key, "f32", (uint64_t)c->local_mamba_heads * b4, (const void **)&L->d_skip) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "f32", (uint64_t)c->local_mamba_heads * b4, (const void **)&L->d_skip) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		snprintf(key, sizeof(key), "%smamba.dt_bias", prefix);
-		if ( NemBind(np, key, "f32", (uint64_t)c->local_mamba_heads * b4, (const void **)&L->dt_bias) != SPARK_STATUS_OK )
+		if ( SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "f32", (uint64_t)c->local_mamba_heads * b4, (const void **)&L->dt_bias) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		snprintf(key, sizeof(key), "%smamba.norm", prefix);
-		return NemBind(np, key, "bf16", (uint64_t)c->local_d_inner * b2, (const void **)&L->mamba_norm);
+		return SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "bf16", (uint64_t)c->local_d_inner * b2, (const void **)&L->mamba_norm);
 	}
 	if ( btype == NEM_BLK_ATTN )
 	{
@@ -304,9 +293,9 @@ static inline SparkStatus NemBindBlock(const SparkNamedPack *pack, SparkWeightdL
 		return SPARK_STATUS_PARSE_ERROR;
 	snprintf(key, sizeof(key), "%smoe.router_bias", prefix);
 	if ( SparkNamedPackEntryLoad(pack, key, &entry) == SPARK_STATUS_OK &&
-		NemBind(np, key, "f32", (uint64_t)c->n_routed_experts * b4, (const void **)&L->router_bias) != SPARK_STATUS_OK )
+		SparkNamedPackBindSized(pack, lp, NEM_TAG, key, "f32", (uint64_t)c->n_routed_experts * b4, (const void **)&L->router_bias) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-	L->has_latent = c->moe_latent_size ? 1u : 0u;
+	L->has_latent = c->moe_latent_size != 0u ? 1u : 0u;
 	if ( L->has_latent != 0u &&
 		(NemBindLinear(pack, lp, prefix, "moe.fc1_latent", c->moe_latent_size, c->hidden, &L->fc1_latent) != SPARK_STATUS_OK ||
 		NemBindLinear(pack, lp, prefix, "moe.fc2_latent", c->hidden, c->moe_latent_size, &L->fc2_latent) != SPARK_STATUS_OK) )
@@ -328,10 +317,10 @@ static inline SparkStatus NemRunMamba(NemState *s, const NemLayer *L, const Spar
 	const uint64_t s_stride = (uint64_t)b->slots * c->local_mamba_heads * c->mamba_head_dim * c->ssm_state_size;
 	uint16_t *c_st = s->conv_state + (uint64_t)m_idx * c_stride;
 	float *s_st = s->ssm_state + (uint64_t)m_idx * s_stride;
-	const uint32_t *sl = step->tree ? step->state_loads : 0;
-	const uint32_t *ss = step->tree ? step->state_saves : 0;
-	uint16_t *csnap = step->tree ? s->conv_snapshots : 0;
-	float *ssnap = step->tree ? s->ssm_snapshots : 0;
+	const uint32_t *sl = step->tree != 0u ? step->state_loads : 0;
+	const uint32_t *ss = step->tree != 0u ? step->state_saves : 0;
+	uint16_t *csnap = step->tree != 0u ? s->conv_snapshots : 0;
+	float *ssnap = step->tree != 0u ? s->ssm_snapshots : 0;
 	if ( NemRunLinear(&L->in_proj, s->norm_bf16, s->mamba_proj_bf16, 0, rows, c->hidden, c->local_proj_dim, sms, stream) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( step->commit == 0u && rows <= NEM_VERIFY_ROWS && s->replay_proj != 0 )
@@ -437,8 +426,8 @@ static inline SparkStatus NemRunMoe(NemState *s, const NemLayer *L, uint32_t row
 		NemotronHSkl2_nem_moe_sigmoid_group_topk_256(rows, 1u, 1u, 0u, 1u, stream, s->router_logits_f32, L->router_bias, s->route_idx, s->route_wt, rows, c->n_routed_experts, c->top_k, c->n_group, c->topk_group, c->norm_topk_prob, c->route_scale, first_e, c->local_experts) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint16_t *exp_in = s->norm_bf16;
-	uint16_t *exp_out = L->has_latent ? s->latent_out_bf16 : s->proj_bf16;
-	if ( L->has_latent )
+	uint16_t *exp_out = L->has_latent != 0u ? s->latent_out_bf16 : s->proj_bf16;
+	if ( L->has_latent != 0u )
 	{
 		if ( NemRunLinear(&L->fc1_latent, s->norm_bf16, s->latent_in_bf16, 0, rows, c->hidden, c->moe_latent_size, sms, stream) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -448,7 +437,7 @@ static inline SparkStatus NemRunMoe(NemState *s, const NemLayer *L, uint32_t row
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( L->has_latent != 0u && NemRunLinear(&L->fc2_latent, s->latent_out_bf16, s->proj_bf16, 0, rows, c->moe_latent_size, c->hidden, sms, stream) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( c->share_inter )
+	if ( c->share_inter != 0u )
 	{
 		const uint32_t sh_elems = rows * c->local_share_inter, h_elems = rows * c->hidden;
 		if ( NemRunLinear(&L->share_up, s->norm_bf16, s->share_act_bf16, 0, rows, c->hidden, c->local_share_inter, sms, stream) != SPARK_STATUS_OK ||
@@ -470,7 +459,7 @@ static inline SparkStatus NemStepBegin(void *model, const SparkStageRunnerStep *
 		step->rows == 0u || step->rows > b->max_rows || step->sequences == 0u || step->sequences > b->slots ||
 		(s->cfg.attn_layers > 0u && b->kv_attached == 0u) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( CudaTreeBeginC(step, s->cfg.mamba_layers > 0u, s->ssm_snapshots) != SPARK_STATUS_OK )
+	if ( CudaStageCheckTreeBeginC(step, s->cfg.mamba_layers > 0u, s->ssm_snapshots) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	if ( s->cfg.use_rope != 0u && s->rope_uploaded == 0u )
 	{
@@ -498,9 +487,9 @@ static inline SparkStatus NemStepLayer(void *model, void *frame_ptr, uint32_t la
 	if ( L->block_type == NEM_BLK_MAMBA ) st = NemRunMamba(s, L, step, stream);
 	else if ( L->block_type == NEM_BLK_ATTN )
 	{
-		const uint32_t *spos = step->tree ? step->slots : step->positions;
-		const uint32_t *fpos = step->tree ? step->fork_positions : 0;
-		const uint32_t *soff = step->tree ? step->slot_offsets : 0;
+		const uint32_t *spos = step->tree != 0u ? step->slots : step->positions;
+		const uint32_t *fpos = step->tree != 0u ? step->fork_positions : 0;
+		const uint32_t *soff = step->tree != 0u ? step->slot_offsets : 0;
 		st = NemRunAttn(s, L, &s->kv_views[L->type_index], step->sequence_of_row, step->context_length, step->positions, spos, fpos, soff, rows, step->multiprocessors, stream);
 	}
 	else if ( L->block_type == NEM_BLK_MLP ) st = NemRunDenseMlp(s, L, rows, step->multiprocessors, stream);
@@ -570,7 +559,7 @@ static inline SparkStatus NemKeepRows(void *model, const SparkStageRunnerStep *s
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( step->tree != 0u && c->attn_layers > 0u )
-		return CudaMoveViewsC(NEM_PAGE_SLOTS, s->kv_page_bytes, s->kv_slot_bytes, b, s->kv_views, c->attn_layers, 2u * c->kv_width, NEM_VERIFY_ROWS, step, kept, stream, false);
+		return CudaStageKeepMoveViewsC(NEM_PAGE_SLOTS, s->kv_page_bytes, s->kv_slot_bytes, b, s->kv_views, c->attn_layers, 2u * c->kv_width, NEM_VERIFY_ROWS, step, kept, stream, false);
 	return CudaStageLaunched();
 }
 
@@ -600,9 +589,9 @@ static inline SparkStatus NemMtpDraftImpl(void *model, const SparkNemotronHMtpDr
 	if ( !s || !req || !out || c->mtp_layers == 0u || req->sequence_slot >= b->slots ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(out, 0, sizeof(*out));
 	if ( NemEnsureMtpKvPt(s, stream) != SPARK_STATUS_OK ) return SPARK_STATUS_IO_ERROR;
-	const uint32_t max_d = c->mtp_use_repeated ? NEM_MAX_MTP_DEPTH : c->mtp_layers;
+	const uint32_t max_d = c->mtp_use_repeated != 0u ? NEM_MAX_MTP_DEPTH : c->mtp_layers;
 	const uint32_t count = req->draft_count < max_d ? req->draft_count : max_d;
-	if ( !count ) return SPARK_STATUS_OK;
+	if ( count == 0u ) return SPARK_STATUS_OK;
 	const uint32_t vocab_off = b->tp_rank * c->local_vocab;
 	const uint16_t *prev_h = req->anchor_hidden_bf16 != 0 ? req->anchor_hidden_bf16 : s->mtp_anchor_bf16;
 	uint32_t cur_tok = req->anchor_token, cur_pos = req->anchor_position;
@@ -611,7 +600,7 @@ static inline SparkStatus NemMtpDraftImpl(void *model, const SparkNemotronHMtpDr
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for ( uint32_t m = 0u; m < count; ++m )
 	{
-		const uint32_t m_phys = c->mtp_use_repeated ? 0u : m;
+		const uint32_t m_phys = c->mtp_use_repeated != 0u ? 0u : m;
 		const uint32_t base_sub = m_phys * c->mtp_sublayers;
 		const NemMtpSub *first = &s->mtp[base_sub];
 		s->h_mtp_tok = cur_tok; s->h_mtp_pos = cur_pos % NEM_MTP_KV_WINDOW; s->h_mtp_ctx = s->h_mtp_pos + 1u;
@@ -707,16 +696,16 @@ static inline SparkStatus NemConfigFn(void *model, const SparkStageRunnerConfigu
 	c->ssm_state_size = NemReadU32Opt(p, "ssm_state_size", 128u); c->n_groups = NemReadU32Opt(p, "n_groups", 8u);
 	c->conv_kernel = NemReadU32Opt(p, "conv_kernel", 4u); c->num_attn_heads = NemReadU32Opt(p, "num_attention_heads", 32u);
 	c->num_kv_heads = NemReadU32Opt(p, "num_key_value_heads", 2u); c->head_dim = NemReadU32Opt(p, "head_dim", NEM_HEAD_DIM);
-	c->use_rope = NemReadU32Opt(p, "use_rope", 0u); c->rotary_dim = NemReadU32Opt(p, "rotary_dim", c->use_rope ? c->head_dim : 0u);
+	c->use_rope = NemReadU32Opt(p, "use_rope", 0u); c->rotary_dim = NemReadU32Opt(p, "rotary_dim", c->use_rope != 0u ? c->head_dim : 0u);
 	c->dense_inter = NemReadU32Opt(p, "intermediate_size", 0u); c->moe_latent_size = NemReadU32Opt(p, "moe_latent_size", 0u);
 	c->moe_inter = NemReadU32Opt(p, "moe_intermediate_size", 0u); c->share_inter = NemReadU32Opt(p, "moe_shared_expert_intermediate_size", 0u);
 	c->n_routed_experts = NemReadU32Opt(p, "n_routed_experts", 0u); c->top_k = NemReadU32Opt(p, "num_experts_per_tok", 0u);
 	c->n_group = NemReadU32Opt(p, "n_group", 1u); c->topk_group = NemReadU32Opt(p, "topk_group", 1u);
 	c->norm_topk_prob = NemReadU32Opt(p, "norm_topk_prob", 1u); c->mtp_layers = NemReadU32Opt(p, "mtp_layers", 0u);
 	c->mtp_sublayers = NemReadU32Opt(p, "mtp_sublayers", 0u); c->mtp_use_repeated = NemReadU32Opt(p, "mtp_use_repeated_layer", 0u);
-	c->eps = NemFBitsOpt(p, "eps_bits", 1.0e-5f); c->rope_theta = NemFBitsOpt(p, "rope_theta_bits", 500000.0f);
-	c->route_scale = NemFBitsOpt(p, "routed_scaling_bits", 1.0f); c->dt_min = NemFBitsOpt(p, "dt_min_bits", 0.0f);
-	c->dt_max = NemFBitsOpt(p, "dt_max_bits", 1.0e30f);
+	c->eps = NemReadF32BitsOpt(p, "eps_bits", 1.0e-5f); c->rope_theta = NemReadF32BitsOpt(p, "rope_theta_bits", 500000.0f);
+	c->route_scale = NemReadF32BitsOpt(p, "routed_scaling_bits", 1.0f); c->dt_min = NemReadF32BitsOpt(p, "dt_min_bits", 0.0f);
+	c->dt_max = NemReadF32BitsOpt(p, "dt_max_bits", 1.0e30f);
 	if ( c->mamba_num_heads == 0u || (c->mamba_num_heads % NEM_TP) != 0u || c->mamba_head_dim == 0u || c->ssm_state_size == 0u ||
 		c->n_groups == 0u || ((c->n_groups % NEM_TP) != 0u && (NEM_TP % c->n_groups) != 0u) || ((c->mamba_num_heads * c->mamba_head_dim) % c->n_groups) != 0u ||
 		c->conv_kernel == 0u || c->num_attn_heads == 0u || (c->num_attn_heads % NEM_TP) != 0u || c->num_kv_heads == 0u ||
@@ -740,7 +729,7 @@ static inline SparkStatus NemConfigFn(void *model, const SparkStageRunnerConfigu
 	c->local_dense_inter = c->dense_inter / NEM_TP;
 	c->local_share_inter = c->share_inter / NEM_TP;
 	c->local_experts = c->n_routed_experts / NEM_TP;
-	c->expert_dim = c->moe_latent_size ? c->moe_latent_size : c->hidden;
+	c->expert_dim = c->moe_latent_size != 0u ? c->moe_latent_size : c->hidden;
 	c->mamba_layers = 0u; c->attn_layers = 0u; c->moe_layers = 0u; c->mlp_layers = 0u;
 	for ( uint32_t l = 0u; l < c->layers; ++l )
 	{
@@ -762,7 +751,7 @@ static inline SparkStatus NemConfigFn(void *model, const SparkStageRunnerConfigu
 	for ( uint32_t j = 0u; j < c->mtp_sublayers; ++j )
 	{
 		c->mtp_block_type[j] = (uint8_t)((mtp_word >> (j * 2u)) & 3u);
-		if ( c->mtp_block_type[j] == NEM_BLK_ATTN ) s->mtp_attn_count += (c->mtp_use_repeated ? 1u : c->mtp_layers);
+		if ( c->mtp_block_type[j] == NEM_BLK_ATTN ) s->mtp_attn_count += (c->mtp_use_repeated != 0u ? 1u : c->mtp_layers);
 	}
 	s->kv_slot_bytes = c->local_kv_heads * c->head_dim * 2u * (uint32_t)sizeof(uint16_t);
 	s->kv_page_bytes = s->kv_slot_bytes * NEM_PAGE_SLOTS;
@@ -777,8 +766,8 @@ static inline SparkStatus NemHeadFn(void *model, SparkStageRunnerModelGeometry *
 	g->hidden = c->hidden; g->vocab = c->vocab; g->total_layers = c->layers; g->layer_count = c->layers; g->rms_epsilon = c->eps;
 	g->kv_layer_count = c->attn_layers; g->kv_layer_page_bytes = c->attn_layers > 0u ? s->kv_page_bytes : 0u; g->kv_shard = (SparkKvShard){ 1u, 0u, 1u };
 	g->tree_verify = 1u; g->head_prenormed = 1u; g->logit_softcap = 0.0f; g->logit_scale = 1.0f;
-	if ( SparkNamedPackTensorRange(p, (SparkNamedPackKey){NEM_TAG, "embed", "bf16"}, (SparkNamedPackRange){&g->embed_offset, &g->embed_bytes, &g->embed_rows}) != SPARK_STATUS_OK ||
-		SparkNamedPackTensorRange(p, (SparkNamedPackKey){NEM_TAG, "head", "bf16"}, (SparkNamedPackRange){&g->head_offset, &g->head_bytes, &g->head_rows}) != SPARK_STATUS_OK )
+	if ( SparkNamedPackTensorRange(p, NEM_TAG, "embed", "bf16", &g->embed_offset, &g->embed_bytes, &g->embed_rows) != SPARK_STATUS_OK ||
+		SparkNamedPackTensorRange(p, NEM_TAG, "head", "bf16", &g->head_offset, &g->head_bytes, &g->head_rows) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( g->embed_rows != c->local_vocab || g->head_rows != c->local_vocab ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 	return SPARK_STATUS_OK;
@@ -816,7 +805,7 @@ static inline uint64_t NemPlanFn(void *model, uint8_t *base, uint32_t lane)
 	const uint64_t mtp_pt_b = (lane == 0u && s->mtp_attn_count > 0u) ? slots * (NEM_MTP_KV_WINDOW / NEM_PAGE_SLOTS) * sizeof(uint32_t) : 0u;
 	const uint32_t has_mtp = c->mtp_layers > 0u ? 1u : 0u;
 	const CudaStageSlice plan[] = {
-		{ (void **)&s->inv_freq, c->use_rope ? (uint64_t)(c->rotary_dim / 2u) * b4 : 0u },
+		{ (void **)&s->inv_freq, c->use_rope != 0u ? (uint64_t)(c->rotary_dim / 2u) * b4 : 0u },
 		{ (void **)&s->conv_state, conv_b }, { (void **)&s->ssm_state, ssm_b },
 		{ (void **)&s->conv_snapshots, csnap_b }, { (void **)&s->ssm_snapshots, ssnap_b },
 		{ (void **)&s->replay_proj, rep_b },
@@ -840,11 +829,11 @@ static inline uint64_t NemPlanFn(void *model, uint8_t *base, uint32_t lane)
 		{ (void **)&s->route_idx, rtk * sizeof(uint32_t) }, { (void **)&s->route_wt, rtk * b4 },
 		{ (void **)&s->moe_inter_bf16, rtk * c->moe_inter * b2 },
 		{ (void **)&s->mtp_anchor_bf16, (lane == 0u && has_mtp != 0u) ? rows * H * b2 : 0u },
-		{ (void **)&s->mtp_h_bf16, has_mtp ? H * b2 : 0u },
-		{ (void **)&s->mtp_emb_bf16, has_mtp ? H * b2 : 0u },
-		{ (void **)&s->mtp_eh_bf16, has_mtp ? 2u * H * b2 : 0u },
-		{ (void **)&s->mtp_logits_f32, has_mtp ? (uint64_t)c->local_vocab * b4 : 0u },
-		{ (void **)&s->mtp_val_f32, has_mtp ? b4 : 0u },
+		{ (void **)&s->mtp_h_bf16, has_mtp != 0u ? H * b2 : 0u },
+		{ (void **)&s->mtp_emb_bf16, has_mtp != 0u ? H * b2 : 0u },
+		{ (void **)&s->mtp_eh_bf16, has_mtp != 0u ? 2u * H * b2 : 0u },
+		{ (void **)&s->mtp_logits_f32, has_mtp != 0u ? (uint64_t)c->local_vocab * b4 : 0u },
+		{ (void **)&s->mtp_val_f32, has_mtp != 0u ? b4 : 0u },
 		{ (void **)&s->mtp_tok_u32, has_mtp != 0u ? sizeof(uint32_t) : 0u },
 		{ (void **)&s->mtp_seq_u32, has_mtp != 0u ? sizeof(uint32_t) : 0u },
 		{ (void **)&s->mtp_pos_u32, has_mtp != 0u ? sizeof(uint32_t) : 0u },
@@ -861,7 +850,7 @@ static inline SparkStatus NemUploadFn(void *model)
 	const CudaStageState *b = NemBaseC(s);
 	s->rope_uploaded = 0u;
 	s->mtp_pt_uploaded = 0u;
-	if ( c->use_rope )
+	if ( c->use_rope != 0u )
 	{
 		const uint32_t half = c->rotary_dim / 2u;
 		for ( uint32_t i = 0u; i < half; ++i )
@@ -873,7 +862,7 @@ static inline SparkStatus NemUploadFn(void *model)
 		const uint64_t layer_b = (uint64_t)b->slots * NEM_MTP_KV_WINDOW * s->kv_slot_bytes;
 		const SparkKvShard sh = { 1u, 0u, 1u };
 		for ( uint32_t a = 0u; a < s->mtp_attn_count; ++a )
-			if ( ShardViewInitC(&s->mtp_kv_views[a], NEM_PAGE_SLOTS, 1u, (uint8_t *)s->mtp_kv_pool + (uint64_t)a * layer_b,
+			if ( LmKvShardViewInitC(&s->mtp_kv_views[a], NEM_PAGE_SLOTS, 1u, (uint8_t *)s->mtp_kv_pool + (uint64_t)a * layer_b,
 				s->mtp_kv_pt, pgs, b->slots, b->slots * pgs, b->kv_error, sh) != 0 )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -889,16 +878,12 @@ static inline SparkStatus NemBind(void *model, SparkWeightdLazyPack *lp, SparkSt
 	SparkNamedPackEntry entry;
 	uint32_t m_i = 0u, a_i = 0u, e_i = 0u, d_i = 0u, ma_i = 0u;
 	(void)geometry;
-	if ( SparkNamedPackBindSized(p, lp,
-	    (SparkNamedPackKey){NEM_TAG, "head_norm", "bf16"},
-	    (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&s->norm_f) != SPARK_STATUS_OK )
+	if ( SparkNamedPackBindSized(p, lp, NEM_TAG, "head_norm", "bf16", (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&s->norm_f) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( c->mtp_layers > 0u )
 	{
 		const char *head_key = SparkNamedPackEntryLoad(p, "head_fp8", &entry) == SPARK_STATUS_OK ? "head_fp8" : "head";
-		if ( SparkNamedPackBindSized(p, lp,
-		    (SparkNamedPackKey){NEM_TAG, "embed", "bf16"},
-		    (uint64_t)c->local_vocab * c->hidden * sizeof(uint16_t), (const void **)&s->embed_tokens) != SPARK_STATUS_OK ||
+		if ( SparkNamedPackBindSized(p, lp, NEM_TAG, "embed", "bf16", (uint64_t)c->local_vocab * c->hidden * sizeof(uint16_t), (const void **)&s->embed_tokens) != SPARK_STATUS_OK ||
 			NemBindLinear(p, lp, "", head_key, c->local_vocab, c->hidden, &s->lm_head) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	}
@@ -919,28 +904,22 @@ static inline SparkStatus NemBind(void *model, SparkWeightdLazyPack *lp, SparkSt
 		ms->has_fusion = local_j == 0u ? 1u : 0u;
 		ms->has_final_norm = (local_j + 1u == c->mtp_sublayers) ? 1u : 0u;
 		ms->attn_slot = bt == NEM_BLK_ATTN ? ma_i++ : 0u;
-		if ( ms->has_fusion )
+		if ( ms->has_fusion != 0u )
 		{
 			snprintf(key, sizeof(key), "%senorm", prefix);
-			if ( SparkNamedPackBindSized(p, lp,
-			    (SparkNamedPackKey){NEM_TAG, key, "bf16"},
-			    (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&ms->enorm) != SPARK_STATUS_OK )
+			if ( SparkNamedPackBindSized(p, lp, NEM_TAG, key, "bf16", (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&ms->enorm) != SPARK_STATUS_OK )
 				SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 			snprintf(key, sizeof(key), "%shnorm", prefix);
-			if ( SparkNamedPackBindSized(p, lp,
-			    (SparkNamedPackKey){NEM_TAG, key, "bf16"},
-			    (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&ms->hnorm) != SPARK_STATUS_OK )
+			if ( SparkNamedPackBindSized(p, lp, NEM_TAG, key, "bf16", (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&ms->hnorm) != SPARK_STATUS_OK )
 				SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 			if ( NemBindLinear(p, lp, prefix, "eh_proj", c->hidden, 2u * c->hidden, &ms->eh_proj) != SPARK_STATUS_OK )
 				SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		}
-		if ( ms->has_final_norm )
+		if ( ms->has_final_norm != 0u )
 		{
 			snprintf(key, sizeof(key), "%sfinal_norm", prefix);
 			if ( SparkNamedPackEntryLoad(p, key, &entry) == SPARK_STATUS_OK &&
-				SparkNamedPackBindSized(p, lp,
-				    (SparkNamedPackKey){NEM_TAG, key, "bf16"},
-				    (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&ms->final_norm) != SPARK_STATUS_OK )
+				SparkNamedPackBindSized(p, lp, NEM_TAG, key, "bf16", (uint64_t)c->hidden * sizeof(uint16_t), (const void **)&ms->final_norm) != SPARK_STATUS_OK )
 				SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		}
 		const SparkStatus st = NemBindBlock(p, lp, c, prefix, bt, ms->attn_slot, &ms->blk);
@@ -953,11 +932,11 @@ static inline SparkStatus NemAttachKv(void *model, const SparkStageRunnerKv *kv)
 {
 	NemState *s = (NemState *)model;
 	CudaStageState *b = &s->pack_state.base;
-	if ( !s->cfg.attn_layers ) { b->kv_attached = 1u; return SPARK_STATUS_OK; }
+	if ( s->cfg.attn_layers == 0u ) { b->kv_attached = 1u; return SPARK_STATUS_OK; }
 	if ( !kv || kv->layer_count != s->cfg.attn_layers || kv->layer_page_bytes != s->kv_page_bytes || kv->sequence_count > b->slots )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t l = 0u; l < s->cfg.attn_layers; ++l )
-		if ( ShardViewInitC(&s->kv_views[l], NEM_PAGE_SLOTS, 1u, kv->pool + (uint64_t)l * kv->layer_stride_bytes,
+		if ( LmKvShardViewInitC(&s->kv_views[l], NEM_PAGE_SLOTS, 1u, kv->pool + (uint64_t)l * kv->layer_stride_bytes,
 			kv->page_table, kv->page_table_stride, kv->sequence_count, kv->pool_page_count, b->kv_error, kv->context_shard) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	b->kv_attached = 1u;

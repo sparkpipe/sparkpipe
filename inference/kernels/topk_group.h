@@ -4,7 +4,7 @@
 #include "inference/kernels/topk.h"
 #include "sparkpipe/spark_gpu.h"
 
-static inline SparkGpuError LmLimitedLaunchC(uint32_t rows, uint32_t experts, uint32_t groups, uint32_t topk_groups, uint32_t topk,
+static inline SparkGpuError LmTopkGroupLimitedLaunchC(uint32_t rows, uint32_t experts, uint32_t groups, uint32_t topk_groups, uint32_t topk,
 	const float *logits, const float *selection_bias, uint32_t *out_indices, float *out_values, float scale, uint32_t *fault, SparkGpuStream stream)
 {
 	if ( rows == 0u || logits == 0 || out_indices == 0 || out_values == 0 || fault == 0 ||

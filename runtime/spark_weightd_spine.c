@@ -267,7 +267,7 @@ static uint32_t spine_load_args_ok(
 	if (pack_path == 0 || fd < 0 || manifest == 0) {
 		return 0u;
 	}
-	if (sha256 == 0 || ShaHexIsValid(sha256) == 0) {
+	if (sha256 == 0 || SparkSha256HexIsValid(sha256) == 0) {
 		return 0u;
 	}
 	if (pack_bytes == 0u || pack_bytes > INT64_MAX) {

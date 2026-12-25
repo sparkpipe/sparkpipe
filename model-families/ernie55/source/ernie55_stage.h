@@ -238,7 +238,7 @@ static inline SparkStatus E55HcaAttention(E55State *s, const E55Frame *f, const 
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, s->send, s->received)) != SPARK_STATUS_OK )
 		return status;
-	if ( LmMergeLaunchC(E55_HCA_DIM, s->received, partial_stride, degree, E55_LOCAL_HEADS, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
+	if ( LmLatentShardMergeLaunchC(E55_HCA_DIM, s->received, partial_stride, degree, E55_LOCAL_HEADS, s->latent, rows, stream, 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = E55RunVha(s, L, s->latent, rows, E55_HCA_DIM, E55_HCA_NOPE, 1u, step, stream)) != SPARK_STATUS_OK )
 		return status;
@@ -318,7 +318,7 @@ static inline SparkStatus E55DsaAttention(E55State *s, const E55Frame *f, const 
 		if ( Ernie55Skl2_glm52_kv_b_key_rope_b1_32(E55_KV_LORA / 16u, E55_LOCAL_HEADS, 1u, 0u, 1u, stream, s->q, L->uk, step->positions, s->dsa_inv_freq, s->query, E55_MLA_NOPE, E55_KV_LORA, E55_MLA_QK, 1u, 0u, 0.0f) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( LmChainLaunchC(E55_MLA_NOPE, E55_KV_LORA, E55_MLA_QK, 0u, E55_SLOT, s->q, L->uk, s->query, E55_LOCAL_HEADS, rows, stream, exact, prefill ? 1u : 0u) != SPARK_GPU_SUCCESS ||
+	else if ( LmPerHeadProjectChainLaunchC(E55_MLA_NOPE, E55_KV_LORA, E55_MLA_QK, 0u, E55_SLOT, s->q, L->uk, s->query, E55_LOCAL_HEADS, rows, stream, exact, prefill ? 1u : 0u) != SPARK_GPU_SUCCESS ||
 		Ernie55Skl2_glm52_prefill_extract_rope_256((rows + 1u) / 2u, 1u, 1u, 0u, 1u, stream, s->q, s->query, step->positions, s->dsa_inv_freq, rows, E55_MLA_QK, E55_MLA_NOPE, E55_SLOT, E55_KV_LORA, 0.0f, 1u) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint32_t gather_ctx = step->gather_context != 0u && step->gather_context <= s->context_capacity ? step->gather_context : 0u;
@@ -332,8 +332,8 @@ static inline SparkStatus E55DsaAttention(E55State *s, const E55Frame *f, const 
 		const uint64_t cand_offset = query_stride * sizeof(uint16_t);
 		const uint32_t gather_units = (uint32_t)((cand_offset + (uint64_t)rows * keep * LM_INDEX_SHARD_CANDIDATE_BYTES + unit_bytes - 1u) / unit_bytes);
 		if ( Ernie55Skl2_e55_sub_clamp_u32_256((rows + E55_THREADS - 1u) / E55_THREADS, 1u, 1u, 0u, 1u, stream, step->positions, s->idx_positions, rows, E55_SWA) != SPARK_GPU_SUCCESS ||
-			LmScoreLaunchC(E55_PAGE_SLOTS, E55_INDEX_SLOT_BYTES, E55_IDX_HEADS, E55_IDX_DIM, 0u, 1u, 0, *iv, s->idx_q, s->idx_weights, step->sequence_of_row, step->context_length, s->idx_positions, rows, score_stride, 1.0f, s->idx_scores, stream, 0, 0, E55_IDX_TOPK) != SPARK_GPU_SUCCESS ||
-			LmLocalLaunchC(iv->shard, s->idx_scores, score_stride, step->sequence_of_row, step->context_length, s->idx_positions, keep, E55_IDX_TOPK, rows, (uint8_t *)s->query + cand_offset, E55Base(s)->kv_error, stream) != SPARK_GPU_SUCCESS )
+			LmWeightedSparseScoreLaunchC(E55_PAGE_SLOTS, E55_INDEX_SLOT_BYTES, E55_IDX_HEADS, E55_IDX_DIM, 0u, 1u, 0, *iv, s->idx_q, s->idx_weights, step->sequence_of_row, step->context_length, s->idx_positions, rows, score_stride, 1.0f, s->idx_scores, stream, 0, 0, E55_IDX_TOPK) != SPARK_GPU_SUCCESS ||
+			LmIndexSelectLocalLaunchC(iv->shard, s->idx_scores, score_stride, step->sequence_of_row, step->context_length, s->idx_positions, keep, E55_IDX_TOPK, rows, (uint8_t *)s->query + cand_offset, E55Base(s)->kv_error, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
 		query_stride = (uint64_t)gather_units * E55_HIDDEN;
@@ -343,10 +343,10 @@ static inline SparkStatus E55DsaAttention(E55State *s, const E55Frame *f, const 
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, E55_LOCAL_HEADS * E55_SLOT, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
-	if ( LmLatentShardAttendHeadsLaunchC(E55_PAGE_SLOTS, E55_KV_PAGE_BYTES, E55_KV_SLOT_BYTES, E55_KV_LORA, E55_ROPE, LmShardAnyView(*kv_view), s->gathered, query_stride, E55_LOCAL_HEADS, E55_HEADS, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->merged_sel, E55_IDX_MERGED, E55_IDX_MERGED, E55_MLA_SCALE, s->send, partial_stride, E55_LOCAL_HEADS, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS )
+	if ( LmLatentShardAttendHeadsLaunchC(E55_PAGE_SLOTS, E55_KV_PAGE_BYTES, E55_KV_SLOT_BYTES, E55_KV_LORA, E55_ROPE, LmKvShardToAnyView(*kv_view), s->gathered, query_stride, E55_LOCAL_HEADS, E55_HEADS, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->merged_sel, E55_IDX_MERGED, E55_IDX_MERGED, E55_MLA_SCALE, s->send, partial_stride, E55_LOCAL_HEADS, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, s->send, s->received)) != SPARK_STATUS_OK ) return status;
-	if ( LmMergeLaunchC(E55_KV_LORA, s->received, partial_stride, degree, E55_LOCAL_HEADS, s->latent, rows, stream, L->attn_sink) != SPARK_GPU_SUCCESS )
+	if ( LmLatentShardMergeLaunchC(E55_KV_LORA, s->received, partial_stride, degree, E55_LOCAL_HEADS, s->latent, rows, stream, L->attn_sink) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	SparkGpuError uv_err = SPARK_GPU_SUCCESS;
 	if ( rows == 1u && !prefill )
@@ -354,7 +354,7 @@ static inline SparkStatus E55DsaAttention(E55State *s, const E55Frame *f, const 
 	else if ( exact == 0u )
 		uv_err = Ernie55Skl2_glm52_kv_b_value_mma_gate_128(E55_MLA_V / LM_PROJECT_MMA_OUTPUTS, E55_LOCAL_HEADS, (rows + LM_PROJECT_MMA_ROWS - 1u) / LM_PROJECT_MMA_ROWS, 0u, 1u, stream, s->latent, L->uv, 0, s->value, E55_LOCAL_HEADS, rows, E55_KV_LORA, E55_MLA_V, E55_MLA_V, 0u, 0u);
 	else
-		uv_err = LmChainLaunchC(E55_KV_LORA, E55_MLA_V, E55_KV_LORA, 0u, E55_MLA_V, s->latent, L->uv, s->value, E55_LOCAL_HEADS, rows, stream, exact, prefill ? 1u : 0u);
+		uv_err = LmPerHeadProjectChainLaunchC(E55_KV_LORA, E55_MLA_V, E55_KV_LORA, 0u, E55_MLA_V, s->latent, L->uv, s->value, E55_LOCAL_HEADS, rows, stream, exact, prefill ? 1u : 0u);
 	if ( uv_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = E55RunVha(s, L, s->value, rows, E55_MLA_V, 0u, 2u, step, stream)) != SPARK_STATUS_OK ) return status;
 	if ( E55Fp8Linear(&L->wo_b, s->value, s->partial, rows, E55_LOCAL_HEADS * E55_MLA_V, E55_HIDDEN, step, stream) != LM_LAUNCH_OK )
@@ -508,7 +508,7 @@ static inline SparkStatus E55KeepRows(void *model, const SparkStageRunnerStep *s
 static inline SparkStatus E55TapPlan(void *model, const SparkStageRunnerTapPlan *plan)
 {
 	E55State *s = (E55State *)model;
-	return CudaTapApplyC(E55_TAG, "layer outputs are the mean of the 4 hyper-connection streams after ffn mhc post", plan, s->tap_output, E55_LAYERS, &s->tap_slab, &s->tap_stride, 0);
+	return CudaStageTapPlanApplyC(E55_TAG, "layer outputs are the mean of the 4 hyper-connection streams after ffn mhc post", plan, s->tap_output, E55_LAYERS, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t E55Accepts(const SparkStageRunnerConfiguration *cfg)
@@ -537,7 +537,7 @@ static inline SparkStatus E55ConfigCheck(void *model, const SparkStageRunnerConf
 	if ( strcmp(entry.kind, "mxfp4_e2m1") == 0 ) s->expert_codec = SPARK_WEIGHT_CODEC_MXFP4_E2M1;
 	else if ( strcmp(entry.kind, "fp8_e4m3") == 0 ) s->expert_codec = SPARK_WEIGHT_CODEC_FP8_E4M3;
 	else SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
-	if ( NamedNamedConfigU(&s->pack.pack, "has_flashindexer", &fi_flag) == SPARK_STATUS_OK ) s->has_flashindexer = fi_flag != 0u ? 1u : 0u;
+	if ( SparkNamedPackConfigU32(&s->pack.pack, "has_flashindexer", &fi_flag) == SPARK_STATUS_OK ) s->has_flashindexer = fi_flag != 0u ? 1u : 0u;
 	s->dense_rows = E55_DENSE_INTER / cfg->tp_degree;
 	s->shared_rows = E55_SHARED_INTER / cfg->tp_degree;
 	s->latent_rows = E55_MOE_LATENT / cfg->tp_degree;

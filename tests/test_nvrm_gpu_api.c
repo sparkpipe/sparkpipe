@@ -109,7 +109,7 @@ static void Test2D(SparkGpuStream stream)
 	memset(target,0xee,sizeof(target));
 	CHECK(SparkGpuMalloc((void **)&device,API_ROWS * API_WIDTH) == SPARK_GPU_SUCCESS,"allocate a packed 2D buffer");
 	CHECK(SparkGpuMemcpy2DAsync(device,API_WIDTH,source,API_PITCH,API_WIDTH,API_ROWS,SPARK_GPU_COPY_HOST_TO_DEVICE,stream) == SPARK_GPU_SUCCESS &&
-		GpuMemsetDAsync(device,API_WIDTH,0x11,8u,API_ROWS,stream) == SPARK_GPU_SUCCESS &&
+		SparkGpuMemset2DAsync(device,API_WIDTH,0x11,8u,API_ROWS,stream) == SPARK_GPU_SUCCESS &&
 		SparkGpuMemcpy2DAsync(target,API_PITCH,device,API_WIDTH,API_WIDTH,API_ROWS,SPARK_GPU_COPY_DEVICE_TO_HOST,stream) == SPARK_GPU_SUCCESS &&
 		SparkGpuStreamSynchronize(stream) == SPARK_GPU_SUCCESS,"pitched 2D copies both ways around a pitched 2D fill");
 	for (row = 0u; row < API_ROWS; row++)
@@ -136,14 +136,14 @@ static void TestStreamsAndEvents(void)
 	uint8_t *device = 0,*pinned = 0;
 	int least = 7,greatest = 7;
 	float milliseconds = -1.0f;
-	CHECK(GpuStreamCreateFlags(&blocking,0u) == SPARK_GPU_ERROR_NOT_SUPPORTED && SparkGpuGetLastError() == SPARK_GPU_ERROR_NOT_SUPPORTED,
+	CHECK(SparkGpuStreamCreateWithFlags(&blocking,0u) == SPARK_GPU_ERROR_NOT_SUPPORTED && SparkGpuGetLastError() == SPARK_GPU_ERROR_NOT_SUPPORTED,
 		"a blocking stream is refused: there is no legacy default stream to synchronise it with");
-	CHECK(GpuStreamPriorityRange(&least,&greatest) == SPARK_GPU_SUCCESS && least == 0 && greatest == 0,
+	CHECK(SparkGpuDeviceGetStreamPriorityRange(&least,&greatest) == SPARK_GPU_SUCCESS && least == 0 && greatest == 0,
 		"the device reports one stream priority: the range is 0 to 0");
 	CHECK(SparkGpuStreamCreateWithPriority(&blocking,SPARK_GPU_STREAM_NON_BLOCKING,-1) == SPARK_GPU_ERROR_NOT_SUPPORTED &&
 		strstr(SparkDeviceLastError()->text,"one stream priority") != 0 && SparkGpuGetLastError() == SPARK_GPU_ERROR_NOT_SUPPORTED,
 		"a priority outside the range is refused rather than ignored");
-	CHECK(GpuStreamCreateFlags(&first,SPARK_GPU_STREAM_NON_BLOCKING) == SPARK_GPU_SUCCESS &&
+	CHECK(SparkGpuStreamCreateWithFlags(&first,SPARK_GPU_STREAM_NON_BLOCKING) == SPARK_GPU_SUCCESS &&
 		SparkGpuStreamCreateWithPriority(&second,SPARK_GPU_STREAM_NON_BLOCKING,0) == SPARK_GPU_SUCCESS,"create two non-blocking streams, one at the default priority");
 	CHECK(SparkGpuEventCreate(&start) == SPARK_GPU_SUCCESS && SparkGpuEventCreate(&stop) == SPARK_GPU_SUCCESS &&
 		SparkGpuEventCreateWithFlags(&ready,SPARK_GPU_EVENT_DISABLE_TIMING) == SPARK_GPU_SUCCESS,"create events");
@@ -342,7 +342,7 @@ int main(void)
 		printf("SKIP test_nvrm_gpu_api (no open kernel module on this host)\n");
 		return(0);
 	}
-	CHECK(GpuStreamCreateFlags(&stream,SPARK_GPU_STREAM_NON_BLOCKING) == SPARK_GPU_SUCCESS && SparkDeviceGetProperties() != 0,
+	CHECK(SparkGpuStreamCreateWithFlags(&stream,SPARK_GPU_STREAM_NON_BLOCKING) == SPARK_GPU_SUCCESS && SparkDeviceGetProperties() != 0,
 		"the first call initializes the device");
 	TestMemory(stream);
 	TestPageable(stream);

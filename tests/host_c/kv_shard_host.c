@@ -93,16 +93,16 @@ static void HostGatherKeys(
 	{
 		LmKvShardView local;
 		shard.rank = rank;
-		HostCheck(ShardViewInitC(&local, HOST_PAGE, 1u, shards[rank], table, pages_per_sequence, test.rows, pages, error, shard) == 0, "pack view");
-		HostCheck(LmRangeLaunchC(local, list, offset, context, sequence_count, 0u, LM_KV_SHARD_KEYS_ALL, most, keys + (uint64_t)rank * total * slot_bytes, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "pack launch");
+		HostCheck(LmKvShardViewInitC(&local, HOST_PAGE, 1u, shards[rank], table, pages_per_sequence, test.rows, pages, error, shard) == 0, "pack view");
+		HostCheck(LmKvShardGatherPackRangeLaunchC(local, list, offset, context, sequence_count, 0u, LM_KV_SHARD_KEYS_ALL, most, keys + (uint64_t)rank * total * slot_bytes, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "pack launch");
 	}
 	for ( rank = 0u; rank < test.degree; rank++ )
 		for ( source = 0u; source < test.degree; source++ )
 		{
 			LmKvShardGatherView view;
 			shard.rank = source;
-			HostCheck(GatherViewInitC(&view, HOST_PAGE, 1u, pages_view, shard, keys + (uint64_t)source * total * slot_bytes, offset, context) == 0, "gather view");
-			HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmGatherAnyView(view),
+			HostCheck(LmKvShardGatherViewInitC(&view, HOST_PAGE, 1u, pages_view, shard, keys + (uint64_t)source * total * slot_bytes, offset, context) == 0, "gather view");
+			HostCheck(LmLatentShardPartialHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmKvShardGatherToAnyView(view),
 				query + (uint64_t)rank * query_stride, (uint64_t)test.rows * test.heads_per_rank * width, test.heads_per_rank, test.heads_per_rank,
 				sequences, contexts, row_position, selected, HOST_SELECTED, HOST_DENSE_LIMIT, scale,
 				gathered_receive + ((uint64_t)rank * test.degree + source) * rank_stride,
@@ -226,14 +226,14 @@ static void HostRunCase(HostCase test, uint32_t rope)
 		shards[rank] = (uint8_t *)calloc(1u, shard_sizes[rank]);
 		shard_bytes += shard_sizes[rank];
 		HostCheck((uint64_t)shard_sizes[rank] * test.degree == rep_bytes, "per-rank KV bytes are total / degree");
-		HostCheck(ShardViewInitC(&local, HOST_PAGE, 1u, shards[rank], table, pages_per_sequence, test.rows, pages, &error, shard) == 0, "shard view");
+		HostCheck(LmKvShardViewInitC(&local, HOST_PAGE, 1u, shards[rank], table, pages_per_sequence, test.rows, pages, &error, shard) == 0, "shard view");
 		HostCheck(H2KvShardReplicaViewInit(&replica, HOST_PAGE, 1u, view, shard) == 0, "replica view");
-		HostCheck(LmStoreLaunchC(local, values, token_sequence, token_position, (uint32_t)tokens, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "shard store launch");
+		HostCheck(LmKvShardStoreLaunchC(local, values, token_sequence, token_position, (uint32_t)tokens, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "shard store launch");
 		for ( idx64 = 0u; idx64 < tokens; idx64++ )
 		{
 			uint32_t pos = token_position[idx64], seq_row = token_sequence[idx64];
 			const uint8_t *full = replicated + (uint64_t)table[seq_row * pages_per_sequence + pos / HOST_PAGE] * page_bytes + (uint64_t)(pos % HOST_PAGE) * slot_bytes;
-			const uint8_t *part = shards[rank] + (uint64_t)table[seq_row * pages_per_sequence + pos / HOST_PAGE] * SparkKvShardPageBytes(shard, HOST_PAGE, slot_bytes) + (uint64_t)SparkKvShardPageSlot(shard, HOST_PAGE, pos) * slot_bytes;
+			const uint8_t *part = shards[rank] + (uint64_t)table[seq_row * pages_per_sequence + pos / HOST_PAGE] * SparkKvShardPageBytes(shard, HOST_PAGE, slot_bytes) + (uint64_t)SparkKvShardSlotInPage(shard, HOST_PAGE, pos) * slot_bytes;
 			if ( SparkKvShardOwns(shard, pos) == 0u )
 				continue;
 			owned_tokens++;
@@ -243,10 +243,10 @@ static void HostRunCase(HostCase test, uint32_t rope)
 				break;
 			}
 		}
-		HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, H2KvShardReplicaToAnyView(replica),
+		HostCheck(LmLatentShardPartialHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, H2KvShardReplicaToAnyView(replica),
 			query, query_stride, test.heads_per_rank, heads, sequences, contexts, row_position, selected, HOST_SELECTED, HOST_DENSE_LIMIT, scale,
 			oracle_send + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.heads_per_rank, 1u, test.rows, 0, 0, 0, 4u, 0, 0) == SPARK_GPU_SUCCESS, "oracle partial launch");
-		HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmShardAnyView(local),
+		HostCheck(LmLatentShardPartialHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmKvShardToAnyView(local),
 			query, query_stride, test.heads_per_rank, heads, sequences, contexts, row_position, selected, HOST_SELECTED, HOST_DENSE_LIMIT, scale,
 			shard_send + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.heads_per_rank, 1u, test.rows, 0, 0, 0, 4u, 0, 0) == SPARK_GPU_SUCCESS, "shard partial launch");
 	}
@@ -265,11 +265,11 @@ static void HostRunCase(HostCase test, uint32_t rope)
 		uint32_t source;
 		for ( source = 0u; source < test.degree; source++ )
 			memcpy(receive + ((uint64_t)rank * test.degree + source) * rank_stride, shard_send + ((uint64_t)source * test.degree + rank) * rank_stride, (size_t)rank_stride * sizeof(float));
-		HostCheck(LmMergeLaunchC(HOST_LATENT, receive + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.degree, test.heads_per_rank, shard_out + (uint64_t)rank * test.rows * test.heads_per_rank * HOST_LATENT, test.rows, 0, 0) == SPARK_GPU_SUCCESS, "merge after all-to-all");
-		HostCheck(LmMergeLaunchC(HOST_LATENT, shard_send + (uint64_t)rank * rank_stride, (uint64_t)test.degree * rank_stride, test.degree, test.heads_per_rank, gather_out + (uint64_t)rank * test.rows * test.heads_per_rank * HOST_LATENT, test.rows, 0, 0) == SPARK_GPU_SUCCESS, "merge after all-gather");
+		HostCheck(LmLatentShardMergeLaunchC(HOST_LATENT, receive + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.degree, test.heads_per_rank, shard_out + (uint64_t)rank * test.rows * test.heads_per_rank * HOST_LATENT, test.rows, 0, 0) == SPARK_GPU_SUCCESS, "merge after all-to-all");
+		HostCheck(LmLatentShardMergeLaunchC(HOST_LATENT, shard_send + (uint64_t)rank * rank_stride, (uint64_t)test.degree * rank_stride, test.degree, test.heads_per_rank, gather_out + (uint64_t)rank * test.rows * test.heads_per_rank * HOST_LATENT, test.rows, 0, 0) == SPARK_GPU_SUCCESS, "merge after all-gather");
 		for ( source = 0u; source < test.degree; source++ )
 			memcpy(receive + ((uint64_t)rank * test.degree + source) * rank_stride, oracle_send + ((uint64_t)source * test.degree + rank) * rank_stride, (size_t)rank_stride * sizeof(float));
-		HostCheck(LmMergeLaunchC(HOST_LATENT, receive + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.degree, test.heads_per_rank, oracle_out + (uint64_t)rank * test.rows * test.heads_per_rank * HOST_LATENT, test.rows, 0, 0) == SPARK_GPU_SUCCESS, "oracle merge");
+		HostCheck(LmLatentShardMergeLaunchC(HOST_LATENT, receive + (uint64_t)rank * test.degree * rank_stride, rank_stride, test.degree, test.heads_per_rank, oracle_out + (uint64_t)rank * test.rows * test.heads_per_rank * HOST_LATENT, test.rows, 0, 0) == SPARK_GPU_SUCCESS, "oracle merge");
 	}
 	HostCheck(memcmp(oracle_out, shard_out, out_u16s * 2u) == 0, "merged output equals the oracle bit for bit");
 	HostCheck(memcmp(gather_out, shard_out, out_u16s * 2u) == 0, "all-gather and all-to-all layouts merge to the same bits");
@@ -395,10 +395,10 @@ static void HostForeign(uint32_t rope)
 	LmKvShardView view;
 	SparkKvShard shard = { 2u, 0u, 1u };
 	LmKvAccessErrorReset(&error);
-	HostCheck(ShardViewInitC(&view, HOST_PAGE, 1u, pool, &table, 1u, 1u, 1u, &error, shard) == 0, "foreign view");
-	HostCheck(LmStoreLaunchC(view, query, &sequence, &position, 1u, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "foreign store launch");
+	HostCheck(LmKvShardViewInitC(&view, HOST_PAGE, 1u, pool, &table, 1u, 1u, 1u, &error, shard) == 0, "foreign view");
+	HostCheck(LmKvShardStoreLaunchC(view, query, &sequence, &position, 1u, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "foreign store launch");
 	HostCheck(error.error_code == LM_FRAME_ERROR_NONE, "a store of a foreign position is skipped, not written");
-	HostCheck(LmHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmShardAnyView(view),
+	HostCheck(LmLatentShardPartialHeadsLaunchC(HOST_PAGE, page_bytes, slot_bytes, HOST_LATENT, rope, LmKvShardToAnyView(view),
 		query, (uint64_t)width, 1u, 2u, &sequence, &context, &position, list, 1u, 0u, 1.0f,
 		partials, (uint64_t)LM_LATENT_SHARD_RECORD_FLOATS(HOST_LATENT), 1u, 1u, 1u, 0, 0, 0, 1u, 0, 0) == SPARK_GPU_SUCCESS, "foreign partial launch");
 	HostCheck(error.error_code == LM_FRAME_ERROR_NONE, "a selected foreign position is left to its owner");

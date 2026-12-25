@@ -90,7 +90,7 @@ static void TestModelBatchSchedulerMixedLanes(uint32_t total,uint32_t kind,const
 	for (index=0u; index<expected_count; index++)
 	{
 		queued[kind] = total;
-		width = BatchSchedulerMixedLane(queued,maximum,inflight,kind,13u);
+		width = SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,kind,13u);
 		assert(width == expected[index]);
 		total -= width;
 		inflight[kind]++;
@@ -103,46 +103,46 @@ static void TestModelBatchSchedulerKinds(void)
 	uint32_t bypass[5] = {0u},minimum[5] = {0u,16u,16u,1u},queued[5] = {0u,16u,16u,1u};
 	uint32_t index,next;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_DECODE);
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_DECODE);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
 	memset(bypass,0,sizeof(bypass));
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 1u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 16u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_RELEASE] = 1u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,1u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_DECODE);
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,1u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,1u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,1u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_DECODE);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,1u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,1u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	memset(bypass,0,sizeof(bypass));
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 1u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 16u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_RELEASE] = 1u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_DECODE;
 	for (index=0u; index<14u; index++)
-		assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) != SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+		assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) != SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	memset(queued,0,sizeof(queued));
 	memset(bypass,0,sizeof(bypass));
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 1u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
 	for (index=0u; index<13u; index++)
-		assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == 0u);
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+		assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == 0u);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	bypass[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
-	assert(BatchChooseWorkKind(queued,minimum,1u,0u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,0u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	bypass[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
-	assert(BatchChooseWorkKind(queued,minimum,0u,0u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,0u,0u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 14u;
 	bypass[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
-	assert(BatchChooseWorkKind(queued,minimum,0u,0u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,0u,0u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_RELEASE] = 1u;
 	bypass[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 12u;
-	assert(BatchChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,1u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_RELEASE);
 	assert(bypass[SPARK_MODEL_SERVING_WORK_KIND_DECODE] == 0u);
 }
 
@@ -171,21 +171,21 @@ static void TestModelBatchSchedulerCacheCapacity(void)
 	}
 	assert(SparkModelBatchSchedulerPlanCacheBoundLaneCount(1024u,4096u,
 		inflight) == 0u);
-	assert(BatchFitsPageCapacity(128u,1u,128u,1u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(128u,1u,128u,1u) ==
 		1u);
-	assert(BatchFitsPageCapacity(128u,1u,128u,2u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(128u,1u,128u,2u) ==
 		0u);
-	assert(BatchFitsPageCapacity(128u,1u,1u,128u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(128u,1u,1u,128u) ==
 		0u);
-	assert(BatchFitsPageCapacity(128u,2u,1u,128u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(128u,2u,1u,128u) ==
 		1u);
-	assert(BatchFitsPageCapacity(64u,1u,63u,2u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(64u,1u,63u,2u) ==
 		0u);
-	assert(BatchFitsPageCapacity(64u,2u,63u,2u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(64u,2u,63u,2u) ==
 		1u);
-	assert(BatchFitsPageCapacity(128u,1u,1u,129u) ==
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(128u,1u,1u,129u) ==
 		0u);
-	assert(BatchFitsPageCapacity(128u,0u,4096u,
+	assert(SparkModelBatchSchedulerRequestFitsPageCapacity(128u,0u,4096u,
 		4096u) == 1u);
 	seed = UINT32_C(0x7f4a7c15);
 	for (iteration=0u; iteration<100000u; iteration++)
@@ -225,47 +225,47 @@ static void TestModelBatchSchedulerPolicy(void)
 	TestModelBatchSchedulerMixedLanes(104u,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,b104,5u);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 3u;
 	maximum[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 4u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,2u) == 3u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,2u) == 3u);
 	maximum[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 24u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 92u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 128u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 92u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 92u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_RELEASE] = 92u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_DECODE,13u) == 24u);
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_RELEASE,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_DECODE,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_RELEASE,13u) == 24u);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 1024u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 0u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_RELEASE] = 0u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 48u;
 	queued[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 72u;
 	inflight[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 10u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_DECODE,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 24u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_DECODE,13u) == 24u);
 	inflight[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 13u;
-	assert(BatchSchedulerMixedLane(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 0u);
+	assert(SparkModelBatchSchedulerPlanMixedLaneCount(queued,maximum,inflight,SPARK_MODEL_SERVING_WORK_KIND_PREFILL,13u) == 0u);
 	queued[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 	next = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
-	assert(BatchChooseWorkKind(queued,minimum,1u,10u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_DECODE);
-	assert(BatchSchedulerPipelineDepth(SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT,16u,0u) == 1u);
-	assert(BatchSchedulerPipelineDepth(SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP |
+	assert(SparkModelBatchSchedulerChooseWorkKind(queued,minimum,1u,10u,13u,&next,bypass) == SPARK_MODEL_SERVING_WORK_KIND_DECODE);
+	assert(SparkModelBatchSchedulerPipelineDepth(SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT,16u,0u) == 1u);
+	assert(SparkModelBatchSchedulerPipelineDepth(SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP |
 		SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT |
 		SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,16u,4u) == 4u);
-	assert(BatchSchedulerPipelineDepth(SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP |
+	assert(SparkModelBatchSchedulerPipelineDepth(SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP |
 		SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT |
 		SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HIDDEN_TRANSPORT,16u,16u) == 1u);
-	assert(BatchSchedulerPipelineDepth(0u,3u,0u) == 3u);
+	assert(SparkModelBatchSchedulerPipelineDepth(0u,3u,0u) == 3u);
 	memset(inflight,0,sizeof(inflight));
 	inflight[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 3u;
-	assert(BatchSchedulerWaveOpen(inflight,1u) == 1u);
+	assert(SparkModelBatchSchedulerDecodeWaveOpen(inflight,1u) == 1u);
 	inflight[SPARK_MODEL_SERVING_WORK_KIND_DECODE] = 1u;
-	assert(BatchSchedulerWaveOpen(inflight,1u) == 0u);
-	assert(BatchSchedulerWaveOpen(inflight,3u) == 1u);
+	assert(SparkModelBatchSchedulerDecodeWaveOpen(inflight,1u) == 0u);
+	assert(SparkModelBatchSchedulerDecodeWaveOpen(inflight,3u) == 1u);
 	TestModelBatchSchedulerKinds();
 	TestModelBatchSchedulerCacheCapacity();
 }
@@ -733,7 +733,7 @@ static void TestModelPipelineDecisionQueueSaturation(
 		SPARK_STATUS_OK);
 	assert(SparkModelPipelineClientSubmit(pipeline,&submissions[1u]) ==
 		SPARK_STATUS_OK);
-	assert(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK);
 	assert(view.active_continue_lease_count == 0u);
 	assert(view.continued_count == 0u);
 	TestModelPipelineWaitForCompletion(pipeline,state,2u);
@@ -760,7 +760,7 @@ static void TestModelPipelineDecisionQueueSaturation(
 	assert(SparkModelPipelineClientSubmit(pipeline,&submissions[2u]) ==
 		SPARK_STATUS_OK);
 	TestModelPipelineWaitForCompletion(pipeline,state,3u);
-	assert(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK);
 	assert(view.continued_count == 1u);
 	assert(view.active_continue_lease_count == 2u);
 	TestModelPipelineBuildRelease(&submissions[3u],&lanes[3u][0u],404u);
@@ -777,7 +777,7 @@ static void TestModelPipelineDecisionQueueSaturation(
 	assert(SparkModelPipelineClientSubmit(pipeline,&submissions[4u]) ==
 		SPARK_STATUS_OK);
 	TestModelPipelineWaitForCompletion(pipeline,state,5u);
-	assert(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK);
 	assert(view.continued_count == 3u);
 	assert(view.active_continue_lease_count == 0u);
 }
@@ -990,7 +990,7 @@ static void TestModelBatchWaitIdle(
 			fprintf(stderr,"batch wait failed status=%u attempt=%u completed=%u\n",
 				(uint32_t)status,attempt,completed_count);
 		assert(status == SPARK_STATUS_OK);
-		assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+		assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 		assert(view.kv_physical_page_capacity == 0u ||
 			view.inflight_kv_page_count <= view.kv_physical_page_capacity);
 		if ( view.live_request_count == 0u && view.completed_request_count == completed_count )
@@ -1026,7 +1026,7 @@ static void TestModelBatchWaitShutdown(SparkModelBatchEngine *engine)
 	for (attempt=0u; attempt<10000u; attempt++)
 	{
 		assert(SparkModelBatchEngineProgress(engine,4u) == SPARK_STATUS_OK);
-		assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+		assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 		if ( view.live_request_count == 0u && view.inflight_submission_count == 0u )
 			return;
 		nanosleep(&delay,0);
@@ -1053,7 +1053,7 @@ static void TestModelBatchEngineRun(
 	(void)TestModelBatchSubmit(engine,1002u,2002u,prompt_b,2u,2u);
 	third = TestModelBatchSubmit(engine,1003u,2003u,prompt_long,15u,1u);
 	assert(SparkModelBatchEngineProgress(engine,2u) == SPARK_STATUS_OK);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.inflight_submission_count >= 1u && view.inflight_submission_count <= 2u);
 	TestModelBatchWaitIdle(engine,3u);
 	assert(state.accepted_count == 3u);
@@ -1086,7 +1086,7 @@ static void TestModelBatchEngineRun(
 	assert(state.accepted_count == 4u);
 	assert(state.token_count == 6u);
 	assert(state.completed_count == 4u);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.live_request_count == 0u);
 	assert(view.failed_status == SPARK_STATUS_OK);
 	assert(view.pipeline.active_transaction_count == 0u);
@@ -1096,10 +1096,10 @@ static void TestModelBatchEngineRun(
 	assert(state.accepted_count == 5u);
 	assert(state.cancelled_count == 1u);
 	assert(SparkModelBatchEngineCancel(engine,cancelled) == SPARK_STATUS_NOT_FOUND);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.live_request_count == 0u);
 	assert(view.cancelled_request_count == 1u);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	assert(SparkModelBatchEngineDestroy(engine) == SPARK_STATUS_OK);
 	memset(&state,0,sizeof(state));
 	eos_deployment = *deployment;
@@ -1116,7 +1116,7 @@ static void TestModelBatchEngineRun(
 	assert(state.completed_count == 1u);
 	assert(state.cancelled_count == 0u);
 	assert(state.error_count == 0u);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.emitted_token_count == 1u);
 	assert(view.pipeline.submitted_count == 2u);
 	assert(SparkModelBatchEngineDestroy(engine) == SPARK_STATUS_OK);
@@ -1129,7 +1129,7 @@ static void TestModelBatchEngineRun(
 	assert(state.token_count == 4u);
 	assert(state.completed_count == 2u);
 	assert(state.error_count == 0u);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.live_request_count == 0u);
 	assert(view.failed_status == SPARK_STATUS_OK);
 	assert(SparkModelBatchEngineDestroy(engine) == SPARK_STATUS_OK);
@@ -1147,18 +1147,18 @@ static void TestModelBatchEngineShutdown(
 	(void)TestModelBatchSubmit(engine,1101u,2101u,prompt,1u,4u);
 	assert(SparkModelBatchEngineDestroy(engine) == SPARK_STATUS_BUSY);
 	assert(SparkModelBatchEngineProgress(engine,1u) == SPARK_STATUS_OK);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.inflight_submission_count == 1u);
 	TestModelBatchWaitForToken(engine,&state);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.inflight_submission_count == 1u);
-	assert(BatchEngineBeginShutdown(engine) == SPARK_STATUS_PENDING);
+	assert(SparkModelBatchEngineBeginShutdown(engine) == SPARK_STATUS_PENDING);
 	assert(SparkModelBatchEngineDestroy(engine) == SPARK_STATUS_BUSY);
 	TestModelBatchWaitShutdown(engine);
 	assert(state.completed_count == 0u);
 	assert(state.cancelled_count == 1u);
 	assert(state.error_count == 0u);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.admission_open == 0u);
 	assert(view.pipeline.submitted_count == 3u);
 	assert(SparkModelBatchEngineDestroy(engine) == SPARK_STATUS_OK);
@@ -1178,7 +1178,7 @@ static void TestModelBatchEnginePriority(
 	high = TestModelBatchSubmitPriority(engine,1299u,2299u,prompt,1u,1u,100u);
 	assert(SparkModelBatchEngineProgress(engine,1u) == SPARK_STATUS_OK);
 	assert(SparkModelBatchEngineCancel(engine,high) == SPARK_STATUS_PENDING);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	TestModelBatchWaitIdle(engine,16u);
 	assert(state.accepted_count == 17u);
 	assert(state.token_count == 17u);
@@ -1211,7 +1211,7 @@ static void TestModelBatchEngineDeadlineOrder(
 	assert(SparkModelBatchEngineProgress(engine,1u) == SPARK_STATUS_OK);
 	assert(SparkModelBatchEngineCancel(engine,urgent) == SPARK_STATUS_PENDING);
 	assert(SparkModelBatchEngineCancel(engine,relaxed) == SPARK_STATUS_PENDING);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	TestModelBatchWaitIdle(engine,16u);
 	assert(state.accepted_count == 18u);
 	assert(state.first_prefill_lane_count == 16u);
@@ -1256,9 +1256,9 @@ static void TestModelBatchEngineResidentQueue(
 	engine = TestModelBatchConnectCapacity(deployment,&state,0u,0u,32u,48u);
 	for (index=0u; index<48u; index++)
 		(void)TestModelBatchSubmit(engine,1401u + index,2401u + index,prompt,1u,index >= 8u && index < 16u ? 2u : 1u);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	assert(SparkModelBatchEngineProgress(engine,2u) == SPARK_STATUS_OK);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.request_capacity == 48u);
 	assert(view.inflight_submission_count == 2u);
 	TestModelBatchWaitIdle(engine,48u);
@@ -1301,7 +1301,7 @@ static void TestModelBatchEngineDeepQueue(
 	engine = TestModelBatchConnectCapacity(deployment,&state,0u,0u,32u,1024u);
 	for (index=0u; index<1024u; index++)
 		(void)TestModelBatchSubmit(engine,10001u + index,20001u + index,prompt,1u,1u);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	TestModelBatchWaitIdle(engine,1024u);
 	assert(state.accepted_count == 1024u);
 	assert(state.token_count == 1024u);
@@ -1322,7 +1322,7 @@ static void TestModelBatchEnginePrefixReuse(
 	TestModelBatchWaitIdle(engine,1u);
 	second_prefill = UINT32_MAX;
 	(void)TestModelBatchSubmit(engine,3002u,4002u,prompt,9u,1u);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	TestModelBatchWaitIdle(engine,2u);
 	for (index=0u; index<state.submission_count; index++)
 		if ( state.submission_work_kinds[index] == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
@@ -1359,7 +1359,7 @@ static void TestModelBatchEngineCachePageBudget(
 	uint32_t index,lane,page_lanes,shared_lanes,full,own,widest;
 	uint32_t prompt[13] = {11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u};
 	memset(&state,0,sizeof(state));
-	full = BatchSchedulerRequestPage(4u,13u,2u);
+	full = SparkModelBatchSchedulerRequestPageCount(4u,13u,2u);
 	own = full - 12u / 4u;
 	page_lanes = deployment->runtime_limits.kv_physical_page_capacity / full;
 	shared_lanes = 1u + (deployment->runtime_limits.kv_physical_page_capacity - full) / own;
@@ -1368,7 +1368,7 @@ static void TestModelBatchEngineCachePageBudget(
 	for (lane=0u; lane<32u; lane++)
 		(void)TestModelBatchSubmit(engine,5001u + lane,6001u + lane,prompt,
 			13u,2u);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	TestModelBatchWaitIdle(engine,32u);
 	widest = 0u;
 	for (index=0u; index<state.submission_count; index++)
@@ -1435,7 +1435,7 @@ static void TestModelBatchEngineContinuous(
 	(void)TestModelBatchSubmit(engine,1603u,2603u,prompt,1u,2u);
 	(void)TestModelBatchSubmit(engine,1604u,2604u,prompt,1u,2u);
 	assert(SparkModelBatchEngineProgress(engine,1u) == SPARK_STATUS_OK);
-	assert(BatchBatchEngineView(engine,&view) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineGetView(engine,&view) == SPARK_STATUS_OK);
 	assert(view.inflight_submission_count == 2u);
 	TestModelBatchWaitIdle(engine,4u);
 	assert(state.accepted_count == 4u);
@@ -1460,7 +1460,7 @@ static void TestModelBatchEngineContinuous(
 	engine = TestModelBatchConnectCapacity(deployment,&state,0u,0u,32u,24u);
 	for (index=0u; index<20u; index++)
 		(void)TestModelBatchSubmit(engine,1701u + index,2701u + index,prompt,1u,1u);
-	assert(BatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
+	assert(SparkModelBatchEngineCloseAdmission(engine) == SPARK_STATUS_OK);
 	TestModelBatchWaitIdle(engine,20u);
 	assert(state.accepted_count == 20u);
 	assert(state.token_count == 20u);
@@ -1881,7 +1881,7 @@ static void TestModelPipelineCachePublish(SparkModelPipelineClient *pipeline,
     assert(SparkModelPipelineClientSubmit(pipeline,&submission) == SPARK_STATUS_OK);
     TestModelPipelineWaitForCompletion(pipeline,state,1u);
     assert(state->completions[0].status == SPARK_STATUS_OK);
-    assert(PipelinePipelineClientView(pipeline,&before) == SPARK_STATUS_OK);
+    assert(SparkModelPipelineClientGetView(pipeline,&before) == SPARK_STATUS_OK);
     assert(before.active_continue_lease_count == 1u);
     TestModelPipelineBuildRelease(&submission,lanes,302u);
     submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH;
@@ -1898,7 +1898,7 @@ static void TestModelPipelineCachePublish(SparkModelPipelineClient *pipeline,
     assert(state->completions[1].tokens_per_sequence == 0u);
     for (rank=0u; rank<TEST_MODEL_PIPELINE_RANK_COUNT; rank++)
         TestModelPipelineAssertStageCompletion(state,&submission,rank);
-    assert(PipelinePipelineClientView(pipeline,&after) == SPARK_STATUS_OK);
+    assert(SparkModelPipelineClientGetView(pipeline,&after) == SPARK_STATUS_OK);
     assert(after.active_continue_lease_count == before.active_continue_lease_count);
     assert(after.continued_count == before.continued_count);
     submission.submission_id = 303u;
@@ -1931,7 +1931,7 @@ static void TestModelPipelineCachePublish(SparkModelPipelineClient *pipeline,
     assert(SparkModelPipelineClientSubmit(pipeline,&submission) == SPARK_STATUS_OK);
     TestModelPipelineWaitForCompletion(pipeline,state,6u);
     assert(state->completions[5].status == SPARK_STATUS_OK);
-    assert(PipelinePipelineClientView(pipeline,&after) == SPARK_STATUS_OK);
+    assert(SparkModelPipelineClientGetView(pipeline,&after) == SPARK_STATUS_OK);
     assert(after.active_continue_lease_count == 0u);
 }
 
@@ -1973,8 +1973,8 @@ int main(void)
 	TestModelPipelineWriteDeployment(deployment_path,endpoints);
 	SparkModelResidentDeploymentReset(&deployment);
 	assert(SparkModelResidentDeploymentLoad(deployment_path,&deployment) == SPARK_STATUS_OK);
-	assert(SparkResidentDeploymentFindRank(&deployment,1u)->stage_index == 2u);
-	assert(SparkResidentDeploymentFindStage(&deployment,1u)->rank_index == 2u);
+	assert(SparkModelResidentDeploymentFindRank(&deployment,1u)->stage_index == 2u);
+	assert(SparkModelResidentDeploymentFindStage(&deployment,1u)->rank_index == 2u);
 	TestModelPipelineRejectMissingClientRuntimeRoot(&deployment,&state);
 	for (rank=0u; rank<TEST_MODEL_PIPELINE_RANK_COUNT; rank++)
 		children[rank] = TestModelPipelineStartResident(deployment_path,rank);
@@ -2003,9 +2003,9 @@ int main(void)
 	memset(&state,0,sizeof(state));
 	pipeline = TestModelPipelineConnect(&deployment,&state);
 	state.pipeline = pipeline;
-	assert(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK);
 	assert(view.failed_stage_index == SPARK_MODEL_PIPELINE_CLIENT_INVALID_STAGE_INDEX);
-	assert(PipelineClientPollDescriptors(pipeline,poll_descriptors,TEST_MODEL_PIPELINE_RANK_COUNT,&descriptor_count) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetPollDescriptors(pipeline,poll_descriptors,TEST_MODEL_PIPELINE_RANK_COUNT,&descriptor_count) == SPARK_STATUS_OK);
 	assert(descriptor_count == TEST_MODEL_PIPELINE_RANK_COUNT);
 	TestModelPipelineBuildSubmission(&submissions[0],lanes[0],tokens[0],row_lanes[0],positions[0],sequences[0],501u);
 	TestModelPipelineBuildPrefill(&submissions[1],lanes[1],tokens[1],row_lanes[1],positions[1],sequences[1],502u);
@@ -2097,7 +2097,7 @@ int main(void)
 	assert(state.completions[7].token_count == 2u);
 	assert(state.completions[7].token_ids[0] == 4200u);
 	assert(state.completions[7].token_ids[1] == 4201u);
-	assert(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK);
 	assert(view.rank_count == TEST_MODEL_PIPELINE_RANK_COUNT);
 	assert(view.connected_rank_count == TEST_MODEL_PIPELINE_RANK_COUNT);
 	assert(view.active_transaction_count == 0u);
@@ -2120,7 +2120,7 @@ int main(void)
 	assert(state.completions[8].submission_id == 509u);
 	assert(state.completions[8].status == SPARK_STATUS_SCHEMA_ERROR);
 	assert(state.completions[8].completion_flags == 0u);
-	assert(PipelinePipelineClientView(pipeline,&view) == SPARK_STATUS_OK);
+	assert(SparkModelPipelineClientGetView(pipeline,&view) == SPARK_STATUS_OK);
 	assert(view.active_transaction_count == 0u);
 	assert(view.failed_status == SPARK_STATUS_SCHEMA_ERROR);
 	assert(view.failed_stage_index == 2u);

@@ -154,7 +154,7 @@ SparkStatus SparkKvSnapshotParent(
 uint32_t SparkKvSnapshotContains(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
 uint32_t SparkKvSnapshotStored(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
 SparkStatus SparkKvSnapshotWriteCommit(SparkKvSnapshotStore *store,SparkKvSnapshotWriteTicket *ticket);
-uint32_t SparkKvTakeFailedWrites(
+uint32_t SparkKvSnapshotTakeFailedWrites(
     SparkKvSnapshotStore *store,SparkKvSnapshotKey *keys,SparkStatus *statuses,uint32_t capacity,uint32_t *lost_out);
 void SparkKvSnapshotWriteCancel(SparkKvSnapshotStore *store,SparkKvSnapshotWriteTicket *ticket);
 SparkStatus SparkKvSnapshotFlush(SparkKvSnapshotStore *store);
@@ -167,8 +167,8 @@ SparkStatus SparkKvSnapshotReadSegment(
     SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,uint32_t segment_index,uint32_t kind,void *data,
         uint64_t capacity,uint64_t *bytes_out);
 SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
-uint32_t SparkKvCacheFileName(const char *name);
-uint32_t SparkKvIsShardName(const char *name);
+uint32_t SparkKvSnapshotIsCacheFileName(const char *name);
+uint32_t SparkKvSnapshotIsShardName(const char *name);
 SparkStatus SparkKvSnapshotPurgeDirectory(
     SparkKvLedger *ledger,const char *directory,SparkKvSnapshotPurgeResult *result);
 SparkStatus SparkKvSnapshotPurgeTree(SparkKvLedger *ledger,const char *root,SparkKvSnapshotPurgeResult *result);

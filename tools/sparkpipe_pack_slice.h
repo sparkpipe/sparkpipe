@@ -35,7 +35,7 @@ static void SpPackFp8Group(
     const float *row, uint8_t *dst, uint32_t c0, uint32_t c1, float inv) {
     uint32_t c;
     for (c = c0; c < c1; ++c) {
-        dst[c] = FFpEM(row[c] * inv);
+        dst[c] = SpF32ToFp8E4M3(row[c] * inv);
     }
 }
 
@@ -43,7 +43,7 @@ static void SpPackFp4Group(
     const float *row, uint8_t *dst, uint32_t c0, uint32_t c1, float inv) {
     uint32_t c;
     for (c = c0; c < c1; ++c) {
-        uint8_t nib = SpFpEM(row[c] * inv);
+        uint8_t nib = SpF32ToFp4E2M1(row[c] * inv);
         size_t dst_idx = (size_t)(c / 2u);
         if ((c & 1u) == 0u) {
             dst[dst_idx] |= nib;
@@ -62,8 +62,8 @@ static void SpPackNvfpRow(
         uint32_t c1 = SpGroupEnd(c0, SP_NVFP4_GROUP, cols);
         float amax = SpGroupAmax(row, c0, c1);
         float raw_s = amax > 0.0f ? (amax / (SP_FP4_E2M1_MAX * gscale)) : 1.0f;
-        uint8_t fp8_s = FFpEM(raw_s);
-        float eff_s = SpEMF(fp8_s) * gscale;
+        uint8_t fp8_s = SpF32ToFp8E4M3(raw_s);
+        float eff_s = SpFp8E4M3ToF32(fp8_s) * gscale;
         srow[g] = fp8_s;
         SpPackFp4Group(row, qrow, c0, c1, eff_s > 0.0f ? (1.0f / eff_s) : 1.0f);
     }
@@ -99,7 +99,7 @@ static bool sp_alloc_pack_bf16(const SpSliceSpec *spec, bool is_2d) {
     shape[0] = is_2d ? spec->rows : spec->cols;
     shape[1] = spec->cols;
     for (i = 0u; i < count; ++i) {
-        out[i] = SpSpFBf(spec->vals[i]);
+        out[i] = SpF32ToBf16(spec->vals[i]);
     }
     ok = SpWriterAppendEntry(
         spec->w, spec->name, "bf16", shape, shape_count,
@@ -154,8 +154,8 @@ static void SpPackMxRow(
         uint32_t c0 = g * SP_MX_GROUP;
         uint32_t c1 = SpGroupEnd(c0, SP_MX_GROUP, cols);
         float amax = SpGroupAmax(row, c0, c1);
-        uint8_t ue = SpFUeM(amax > 0.0f ? (amax / qmax) : 1.0f);
-        float inv = 1.0f / SpUeMF(ue);
+        uint8_t ue = SpF32ToUe8m0(amax > 0.0f ? (amax / qmax) : 1.0f);
+        float inv = 1.0f / SpUe8m0ToF32(ue);
         srow[g] = ue;
         if (is_fp4) {
             SpPackFp4Group(row, qrow, c0, c1, inv);

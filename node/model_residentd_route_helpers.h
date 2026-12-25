@@ -60,7 +60,7 @@ static SparkStatus RouteHandleWait(
     SparkStatus status = SPARK_STATUS_OK;
     pthread_mutex_lock(&runtime->mutex);
     if (route->active != 0u && route->state == state) {
-        status = ResidentdTransportRouteLocked(runtime, route, state);
+        status = SparkModelResidentdExpireTransportRouteLocked(runtime, route, state);
         if (RouteNeedsWaitCancel(runtime, route) != 0u) {
             route->transport_cancelled = 1u;
             route->deadline_wait_state = state;
@@ -110,7 +110,7 @@ static SparkStatus RouteHandlePrep(
 static SparkStatus RouteHandleReadyInput(
     SparkModelResidentdRuntime *runtime, SparkModelResidentdRoute *route, uint32_t state, uint32_t *again) {
     uint32_t cancelled = 0u;
-    SparkStatus status = ResidentdCancelReadyRoute(runtime, route, state, &cancelled);
+    SparkStatus status = SparkModelResidentdCancelReadyRoute(runtime, route, state, &cancelled);
     if (cancelled != 0u) {
         *again = 1u;
         return SPARK_STATUS_OK;
@@ -156,7 +156,7 @@ static SparkStatus RouteHandleReadyAdapter(
     uint32_t *again) {
     uint32_t cancelled = 0u;
     uint32_t submitted = 0u;
-    SparkStatus status = ResidentdCancelReadyRoute(
+    SparkStatus status = SparkModelResidentdCancelReadyRoute(
         runtime, route, SPARK_MODEL_RESIDENTD_ROUTE_READY_ADAPTER, &cancelled);
     if (cancelled != 0u) {
         *again = 1u;
@@ -207,7 +207,7 @@ static SparkStatus RouteHandleReadyDone(
     pthread_mutex_unlock(&runtime->mutex);
     status = SparkModelResidentdFinishRoute(runtime, route);
     if (status == SPARK_STATUS_OK && failed != 0u) {
-        status = ResidentdCheckLaneFatal(runtime);
+        status = SparkModelResidentdCheckLaneFatal(runtime);
     }
     SPARK_RETURN(status);
 }
@@ -222,7 +222,7 @@ static SparkStatus RouteDispatchState(
         return SPARK_STATUS_OK;
     }
     if (state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED) {
-        return ResidentdFinalizeFailedRoute(runtime, route);
+        return SparkModelResidentdFinalizeFailedRoute(runtime, route);
     }
     if (state == SPARK_MODEL_RESIDENTD_ROUTE_CONTINUATION_PREPARING) {
         return RouteHandlePrep(runtime, route, budget, again);

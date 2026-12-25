@@ -38,12 +38,12 @@ SparkStatus SparkDeviceStageOpen(SparkDeviceStage *stage, const SparkDeviceStage
 	if ( (status = SparkNamedPackOpen(c->rank_pack_path,SPARK_NAMED_PACK_MAGIC,SPARK_NAMED_PACK_VERSION,shape->pack_alignment,&stage->pack)) != SPARK_STATUS_OK )
 		return(SparkDeviceStageRefuse(stage,status,"cannot open the rank pack"));
 	stage->pack_open = 1u; stage->pack_bytes = stage->pack.file_bytes;
-	if ( NamedNamedFormatU(&stage->pack,"alignment",&alignment) != SPARK_STATUS_OK || alignment != shape->pack_alignment )
+	if ( SparkNamedPackFormatU32(&stage->pack,"alignment",&alignment) != SPARK_STATUS_OK || alignment != shape->pack_alignment )
 	{
 		fprintf(stderr,"%s: the pack does not declare the model's %u-byte payload alignment\n",shape->tag,shape->pack_alignment);
 		return(SPARK_STATUS_TARGET_MISMATCH);
 	}
-	if ( NamedNamedConfigU(&stage->pack,"tp_degree",&degree) != SPARK_STATUS_OK || NamedNamedConfigU(&stage->pack,"tp_rank",&rank) != SPARK_STATUS_OK )
+	if ( SparkNamedPackConfigU32(&stage->pack,"tp_degree",&degree) != SPARK_STATUS_OK || SparkNamedPackConfigU32(&stage->pack,"tp_rank",&rank) != SPARK_STATUS_OK )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_PARSE_ERROR,"the pack configuration lacks its topology"));
 	if ( degree != c->tp_degree || rank != c->tp_rank )
 	{
@@ -61,7 +61,7 @@ SparkStatus SparkDeviceStageExpectConfig(SparkDeviceStage *stage, const SparkDev
 	for ( index = 0u; index < count; index++ )
 	{
 		value = 0u;
-		if ( NamedNamedConfigU(&stage->pack,values[index].key,&value) != SPARK_STATUS_OK )
+		if ( SparkNamedPackConfigU32(&stage->pack,values[index].key,&value) != SPARK_STATUS_OK )
 		{
 			fprintf(stderr,"%s: the pack configuration lacks %s\n",stage->shape->tag,values[index].key);
 			return(SPARK_STATUS_PARSE_ERROR);
@@ -96,7 +96,7 @@ SparkStatus SparkDeviceStageReserve(SparkDeviceStage *stage, uint64_t scratch_by
 	{
 		const uint64_t total_req = scratch_bytes > UINT64_MAX - state_bytes ? UINT64_MAX : scratch_bytes + state_bytes;
 		fprintf(stderr,"%s: state %llu bytes is over the %llu-byte budget (rows %u, slots %u)\n",stage->shape->tag,
-			(uint64_t)total_req,(uint64_t)state_budget_bytes,stage->max_rows,stage->slots);
+			(unsigned long long)total_req,(unsigned long long)state_budget_bytes,stage->max_rows,stage->slots);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	return(SPARK_STATUS_OK);
@@ -119,7 +119,7 @@ SparkStatus SparkDeviceStageEntry(SparkDeviceStage *stage, const char *name, con
 SparkStatus SparkDeviceStageGeometry(SparkDeviceStage *stage, SparkStageRunnerModelGeometry *geometry)
 {
 	const SparkDeviceStageShape *shape = stage->shape;
-	const uint32_t slice = SparkCeilDivWord(shape->vocab,stage->tp_degree);
+	const uint32_t slice = SparkCeilDivU32(shape->vocab,stage->tp_degree);
 	const uint64_t table_bytes = (uint64_t)slice * shape->hidden * 2u;
 	uint32_t embed_rows = 0u, head_rows = 0u;
 	SparkStatus status;
@@ -161,7 +161,7 @@ SparkStatus SparkDeviceStageTensor(SparkDeviceStage *stage, const SparkStageRunn
 		offset % 16u != 0u || offset > UINT64_MAX - weights->pack_address )
 	{
 		fprintf(stderr,"%s: pack tensor %s holds %llu bytes at %llu; the model needs %llu aligned bytes inside the pack\n",stage->shape->tag,name,
-			(uint64_t)bytes,(uint64_t)offset,(uint64_t)expected_bytes);
+			(unsigned long long)bytes,(unsigned long long)offset,(unsigned long long)expected_bytes);
 		return(SPARK_STATUS_SCHEMA_ERROR);
 	}
 	if ( (status = SparkDeviceResolve(weights->pack_address + offset,bytes,&range)) != SPARK_STATUS_OK )
@@ -274,7 +274,7 @@ static SparkStatus StageResolve(const SparkDeviceStage *stage, const void *addre
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes)
+SparkStatus SparkDeviceStageNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes)
 {
 	uint32_t index;
 	for ( index = 0u; index < stage->kv_read_count && stage->kv_reads[index].window != window; index++ ) continue;
@@ -483,9 +483,9 @@ static SparkStatus StageRound(SparkDeviceStage *stage, SparkDeviceQueue *queue, 
 }
 
 SparkStatus SparkDeviceStageAllReduce(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count)
-{ return(SparkDeviceAllReduceWidth(stage,queue,rows,count,stage->shape->hidden)); }
+{ return(SparkDeviceStageAllReduceWidth(stage,queue,rows,count,stage->shape->hidden)); }
 
-SparkStatus SparkDeviceAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width)
+SparkStatus SparkDeviceStageAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width)
 {
 	if ( stage->tp_degree <= 1u ) return(SPARK_STATUS_OK);
 	if ( width == 0u || rows.bytes < (uint64_t)count * width * sizeof(uint16_t) )
@@ -493,12 +493,12 @@ SparkStatus SparkDeviceAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue 
 	return(StageRound(stage,queue,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16,count,width == stage->shape->hidden ? 0u : width,rows,rows));
 }
 
-SparkStatus SparkDeviceReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count)
+SparkStatus SparkDeviceStageAllReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count)
 {
 	const uint64_t elements = (uint64_t)count * stage->shape->hidden;
 	if ( count == 0u || partial.bytes < elements * sizeof(float) || rows.bytes < elements * sizeof(uint16_t) )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"an FP32 all-reduce reads whole FP32 rows and writes whole BF16 rows"));
-	if ( stage->tp_degree <= 1u ) return(OpsRankSumF(stage->ops,queue,partial,rows,1u,elements));
+	if ( stage->tp_degree <= 1u ) return(SparkOpsRankSumF32(stage->ops,queue,partial,rows,1u,elements));
 	return(StageRound(stage,queue,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_F32,count,0u,partial,rows));
 }
 
@@ -651,7 +651,7 @@ void SparkDeviceStageReport(void *model, uint32_t rank)
 {
 	const SparkDeviceStage *stage = (const SparkDeviceStage *)model;
 	fprintf(stderr,"DEVICE-STAGE tag=%s rank=%u scratch_bytes=%llu recurrent_bytes=%llu slots=%u rows=%u positions=%u\n",stage->shape->tag,rank,
-		(uint64_t)stage->scratch_bytes,(uint64_t)((uint64_t)stage->slots * SparkDeviceStageRecurrentBytes(stage)),
+		(unsigned long long)stage->scratch_bytes,(unsigned long long)((uint64_t)stage->slots * SparkDeviceStageRecurrentBytes(stage)),
 		stage->slots,stage->max_rows,stage->max_positions);
 }
 

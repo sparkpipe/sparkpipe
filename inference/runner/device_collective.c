@@ -55,7 +55,7 @@ static SparkStatus LocalExchange(void *context, uint32_t rank, SparkDeviceQueue 
 	uint32_t peer;
 	if ( status != SPARK_STATUS_OK )
 	{
-		fprintf(stderr,"device_collective: rank %u cannot enter the exchange (status %d)\n",rank,(int32_t)status);
+		fprintf(stderr,"device_collective: rank %u cannot enter the exchange (status %d)\n",rank,(int)status);
 		LocalAbort(local);
 		return(status);
 	}

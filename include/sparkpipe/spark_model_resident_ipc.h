@@ -255,98 +255,98 @@ typedef struct SparkModelResidentIpcCompletion {
 #define SPARK_MODEL_RESIDENT_IPC_COMPLETION_BYTES \
 	((uint32_t)sizeof(SparkModelResidentIpcCompletion))
 
-SparkStatus IpcIpcValidateHeader(const SparkModelResidentIpcHeader *header,
+SparkStatus SparkModelResidentIpcValidateHeader(const SparkModelResidentIpcHeader *header,
 	uint32_t message_bytes, uint32_t expected_kind, uint32_t expected_descriptor_bytes);
-SparkStatus IpcIpcInitializeHello(SparkModelResidentIpcHello *hello,
+SparkStatus SparkModelResidentIpcInitializeHello(SparkModelResidentIpcHello *hello,
 	uint64_t message_id, uint32_t rank_index, uint32_t stage_index, uint64_t session_epoch,
 	const SparkModelServingAdapterDescriptor *descriptor);
-SparkStatus IpcIpcValidateHello(const SparkModelResidentIpcHello *hello,
+SparkStatus SparkModelResidentIpcValidateHello(const SparkModelResidentIpcHello *hello,
 	uint32_t message_bytes, uint32_t rank_index,
 	uint32_t stage_index, const SparkModelServingAdapterDescriptor *descriptor);
-SparkStatus IpcInitializeHelloAck(SparkModelResidentIpcHelloAck *ack,
+SparkStatus SparkModelResidentIpcInitializeHelloAck(SparkModelResidentIpcHelloAck *ack,
 	uint64_t message_id, SparkStatus status, uint32_t rank_index, uint32_t stage_index,
 	uint64_t client_generation, uint64_t session_epoch,
 	const SparkModelServingAdapterDescriptor *descriptor, const SparkModelServingRuntimeLimits *runtime_limits,
 	uint32_t max_sequence_positions);
-SparkStatus IpcValidateHelloAck(const SparkModelResidentIpcHelloAck *ack,
+SparkStatus SparkModelResidentIpcValidateHelloAck(const SparkModelResidentIpcHelloAck *ack,
 	uint32_t message_bytes, uint64_t message_id, uint32_t rank_index, uint32_t stage_index,
 	uint64_t session_epoch, const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingRuntimeLimits *runtime_limits);
-SparkStatus IpcInitializeSubmitResult(SparkModelResidentIpcSubmitResult *result,
+SparkStatus SparkModelResidentIpcInitializeSubmitResult(SparkModelResidentIpcSubmitResult *result,
 	uint64_t message_id, uint64_t submission_id, SparkStatus status);
-SparkStatus IpcValidateSubmitResult(const SparkModelResidentIpcSubmitResult *result,
+SparkStatus SparkModelResidentIpcValidateSubmitResult(const SparkModelResidentIpcSubmitResult *result,
 	uint32_t message_bytes, uint64_t message_id, uint64_t submission_id);
-SparkStatus IpcInitializeStatusRequest(SparkModelResidentIpcStatusRequest *request,
+SparkStatus SparkModelResidentIpcInitializeStatusRequest(SparkModelResidentIpcStatusRequest *request,
     uint64_t message_id);
-SparkStatus IpcInitializeCacheProbe(SparkModelResidentIpcCacheProbe *probe,
+SparkStatus SparkModelResidentIpcInitializeCacheProbe(SparkModelResidentIpcCacheProbe *probe,
 	uint64_t message_id, const SparkModelServingCacheIdentity *identity, uint32_t token_count);
-SparkStatus IpcValidateCacheProbe(const void *message, uint32_t message_bytes);
-SparkStatus IpcCacheProbeReport(SparkModelResidentIpcCacheProbeReport *report,
+SparkStatus SparkModelResidentIpcValidateCacheProbe(const void *message, uint32_t message_bytes);
+SparkStatus SparkModelResidentIpcInitializeCacheProbeReport(SparkModelResidentIpcCacheProbeReport *report,
 	const SparkModelResidentIpcCacheProbe *request, SparkStatus status,
 	uint32_t rank_index, const SparkModelServingCacheProbe *probe);
-SparkStatus IpcValidateProbeReport(const SparkModelResidentIpcCacheProbeReport *report,
+SparkStatus SparkModelResidentIpcValidateCacheProbeReport(const SparkModelResidentIpcCacheProbeReport *report,
 	uint32_t message_bytes, uint64_t message_id, uint32_t rank_index);
-SparkStatus IpcInitializeCacheHint(SparkModelResidentIpcCacheHint *hint,
+SparkStatus SparkModelResidentIpcInitializeCacheHint(SparkModelResidentIpcCacheHint *hint,
 	uint64_t message_id, const SparkModelServingCacheIdentity *identity, uint32_t token_count);
-SparkStatus IpcValidateCacheHint(const void *message, uint32_t message_bytes);
-SparkStatus IpcInitializeStatusReport(SparkModelResidentIpcStatusReport *report,
+SparkStatus SparkModelResidentIpcValidateCacheHint(const void *message, uint32_t message_bytes);
+SparkStatus SparkModelResidentIpcInitializeStatusReport(SparkModelResidentIpcStatusReport *report,
 	const SparkModelResidentIpcStatusRequest *request, SparkStatus status, uint64_t client_generation, uint32_t rank_index,
 	uint32_t stage_index, uint32_t residentd_pid, const SparkModelServingAdapterSnapshot *adapter_snapshot);
-SparkStatus IpcValidateStatusReport(const SparkModelResidentIpcStatusReport *report,
+SparkStatus SparkModelResidentIpcValidateStatusReport(const SparkModelResidentIpcStatusReport *report,
 	uint32_t message_bytes, uint64_t message_id, uint32_t rank_index, uint32_t stage_index);
-SparkStatus IpcIpcInitializeDecision(SparkModelResidentIpcDecision *decision,
+SparkStatus SparkModelResidentIpcInitializeDecision(SparkModelResidentIpcDecision *decision,
 	uint64_t message_id, uint32_t decision_kind, const SparkModelServingSubmission *submission);
-SparkStatus IpcIpcValidateDecision(const SparkModelResidentIpcDecision *decision,
+SparkStatus SparkModelResidentIpcValidateDecision(const SparkModelResidentIpcDecision *decision,
     uint32_t message_bytes);
 SparkStatus SparkModelResidentIpcInitializeDecisionResult(SparkModelResidentIpcDecisionResult *result,
 	const SparkModelResidentIpcDecision *decision, SparkStatus status);
-SparkStatus IpcValidateDecisionResult(const SparkModelResidentIpcDecisionResult *result,
+SparkStatus SparkModelResidentIpcValidateDecisionResult(const SparkModelResidentIpcDecisionResult *result,
 	uint32_t message_bytes, uint64_t message_id, uint32_t decision_kind, const SparkModelServingSubmission *submission);
-SparkStatus IpcIpcSubmitBytes(uint32_t lane_count,
+SparkStatus SparkModelResidentIpcCalculateSubmitBytes(uint32_t lane_count,
 	uint32_t row_count, uint32_t cache_block_identity_count, uint32_t model_extension_bytes, uint32_t tree_row_count,
 	uint32_t *message_bytes_out);
-SparkStatus IpcIpcSubmitCapacity(const SparkModelServingRuntimeLimits *runtime_limits,
+SparkStatus SparkModelResidentIpcCalculateSubmitCapacity(const SparkModelServingRuntimeLimits *runtime_limits,
 	uint32_t *message_bytes_out);
-SparkStatus IpcIpcStampSubmission(void *message_buffer, uint32_t message_bytes, uint64_t message_id,
+SparkStatus SparkModelResidentIpcStampSubmission(void *message_buffer, uint32_t message_bytes, uint64_t message_id,
 	uint64_t client_generation);
 SparkStatus SparkModelResidentIpcEncodePreparation(const SparkModelServingSubmission *submission,
 	uint64_t message_id, void *message_buffer, uint32_t message_capacity, uint32_t *message_bytes_out);
-SparkStatus IpcIpcEncodeContinuation(const SparkModelServingSubmission *submission,
+SparkStatus SparkModelResidentIpcEncodeContinuation(const SparkModelServingSubmission *submission,
 	uint64_t message_id, uint64_t client_generation, void *message_buffer, uint32_t message_capacity,
 	uint32_t *message_bytes_out);
-void IpcIpcContinueToken(const SparkModelServingLane *lane, SparkModelResidentIpcContinueToken *token);
-void IpcIpcContinuedLane(const SparkModelServingLane *previous,
+void SparkModelResidentIpcContinueTokenOf(const SparkModelServingLane *lane, SparkModelResidentIpcContinueToken *token);
+void SparkModelResidentIpcContinuedLane(const SparkModelServingLane *previous,
 	const SparkModelResidentIpcContinueToken *token, uint64_t step_generation, SparkModelServingLane *lane);
-SparkStatus IpcTokenContinuationBytes(uint32_t lane_count, uint32_t *message_bytes_out);
-SparkStatus IpcEncodeTokenContinuation(const SparkModelServingSubmission *submission,
+SparkStatus SparkModelResidentIpcCalculateTokenContinuationBytes(uint32_t lane_count, uint32_t *message_bytes_out);
+SparkStatus SparkModelResidentIpcEncodeTokenContinuation(const SparkModelServingSubmission *submission,
 	uint64_t message_id, uint64_t client_generation, void *message_buffer, uint32_t message_capacity,
 	uint32_t *message_bytes_out);
-SparkStatus IpcTokenContinuationTokens(const void *message_buffer,
+SparkStatus SparkModelResidentIpcTokenContinuationTokens(const void *message_buffer,
 	uint32_t message_bytes, const SparkModelResidentIpcContinueToken **tokens_out, uint32_t *token_count_out);
-SparkStatus IpcExpandTokenContinuation(const void *message_buffer,
+SparkStatus SparkModelResidentIpcExpandTokenContinuation(const void *message_buffer,
 	uint32_t message_bytes, const SparkModelServingLane *previous_lanes, void *expanded_buffer, uint32_t expanded_capacity,
 	uint32_t *expanded_bytes_out);
-uint32_t IpcIsSubmissionKind(uint32_t kind);
-uint32_t IpcIsPreparationKind(uint32_t kind);
-uint32_t IpcAreLaneSpans(const SparkModelServingSubmission *submission);
-SparkStatus IpcIpcSpanBytes(uint32_t lane_count,
+uint32_t SparkModelResidentIpcIsSubmissionKind(uint32_t kind);
+uint32_t SparkModelResidentIpcIsPreparationKind(uint32_t kind);
+uint32_t SparkModelResidentIpcRowsAreLaneSpans(const SparkModelServingSubmission *submission);
+SparkStatus SparkModelResidentIpcCalculateSpanBytes(uint32_t lane_count,
 	uint32_t row_count, uint32_t cache_block_identity_count, uint32_t model_extension_bytes, uint32_t *message_bytes_out);
-SparkStatus IpcEncodeSpanPreparation(const SparkModelServingSubmission *submission,
+SparkStatus SparkModelResidentIpcEncodeSpanPreparation(const SparkModelServingSubmission *submission,
 	uint64_t message_id, void *message_buffer, uint32_t message_capacity, uint32_t *message_bytes_out);
-SparkStatus IpcEncodeSpanContinuation(const SparkModelServingSubmission *submission,
+SparkStatus SparkModelResidentIpcEncodeSpanContinuation(const SparkModelServingSubmission *submission,
 	uint64_t message_id, uint64_t client_generation, void *message_buffer, uint32_t message_capacity,
 	uint32_t *message_bytes_out);
-SparkStatus IpcIpcExpandSpans(const void *message_buffer, uint32_t message_bytes, void *expanded_buffer,
+SparkStatus SparkModelResidentIpcExpandSpans(const void *message_buffer, uint32_t message_bytes, void *expanded_buffer,
 	uint32_t expanded_capacity, uint32_t *expanded_bytes_out);
-SparkStatus SparkModelIpcDecodeSubmission(const void *message_buffer,
+SparkStatus SparkModelResidentIpcDecodeSubmission(const void *message_buffer,
 	uint32_t message_bytes, SparkModelServingSubmission *submission_out);
-SparkStatus IpcIpcCompletionBytes(uint32_t token_count,
+SparkStatus SparkModelResidentIpcCalculateCompletionBytes(uint32_t token_count,
 	uint32_t model_extension_bytes, uint32_t logprob_entry_count, uint32_t *message_bytes_out);
-SparkStatus IpcIpcEncodeCompletion(const SparkModelServingCompletion *completion,
+SparkStatus SparkModelResidentIpcEncodeCompletion(const SparkModelServingCompletion *completion,
 	uint64_t message_id, void *message_buffer, uint32_t message_capacity, uint32_t *message_bytes_out);
-SparkStatus SparkModelIpcDecodeCompletion(const void *message_buffer,
+SparkStatus SparkModelResidentIpcDecodeCompletion(const void *message_buffer,
 	uint32_t message_bytes, SparkModelServingCompletion *completion_out);
-SparkStatus IpcIpcCompletionReplacing(const void *message_buffer,
+SparkStatus SparkModelResidentIpcDecodeCompletionReplacing(const void *message_buffer,
 	uint32_t message_bytes, SparkModelServingCompletion *completion);
 
 #ifdef __cplusplus

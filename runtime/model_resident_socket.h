@@ -19,7 +19,7 @@ static inline SparkStatus SparkModelResidentConfigureSocket(int32_t fd)
     return SPARK_STATUS_OK;
 }
 
-static inline void ArmArmQuickAck(int32_t fd)
+static inline void SparkModelResidentArmQuickAck(int32_t fd)
 {
 #if defined(TCP_QUICKACK)
     int32_t enabled = 1;
@@ -47,6 +47,6 @@ static inline SparkStatus SparkModelResidentConfigureTcp(int32_t fd)
         setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval)) != 0 ||
         setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count)) != 0)
         return SPARK_STATUS_IO_ERROR;
-    ArmArmQuickAck(fd);
+    SparkModelResidentArmQuickAck(fd);
     return SPARK_STATUS_OK;
 }

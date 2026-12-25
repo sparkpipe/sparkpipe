@@ -190,25 +190,25 @@ extern "C" {
 int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizing,
 	uint32_t sequences, uint32_t max_rows, uint32_t attention_rows, uint32_t kv_pages_per_view,
 	uint64_t kv_page_bytes, uint32_t tp_degree, uint32_t tp_rank, const SparkK3ScratchWidths *widths, int32_t device);
-int32_t KDispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, uint32_t layer_count,
+int32_t SparkK3DispatchScratchWidths(SparkK3Pack *pack, uint32_t first_layer, uint32_t layer_count,
 	uint32_t tp_degree, SparkK3ScratchWidths *widths);
 void SparkK3DispatchDestroy(SparkK3Dispatch *d);
-int32_t KDispatchAttachKv(SparkK3Dispatch *d, uint8_t *pool, uint64_t layer_stride_bytes, uint8_t *index_pool,
+int32_t SparkK3DispatchAttachKv(SparkK3Dispatch *d, uint8_t *pool, uint64_t layer_stride_bytes, uint8_t *index_pool,
     uint64_t index_layer_stride_bytes,
 	const uint32_t *page_table, uint32_t page_table_stride, uint32_t pool_page_count, uint32_t sequence_count);
-int32_t KDispatchEnableIndex(SparkK3Dispatch *d);
-int32_t KDispatchResetSlot(SparkK3Dispatch *d, uint32_t slot,
+int32_t SparkK3DispatchEnableIndex(SparkK3Dispatch *d);
+int32_t SparkK3DispatchResetSlot(SparkK3Dispatch *d, uint32_t slot,
 	uint32_t tp_degree, SparkGpuStream stream);
 
-int32_t KDispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack,
+int32_t SparkK3DispatchBindWeights(SparkK3Dispatch *d, SparkK3Pack *pack,
 	SparkK3BoundLayer *bounds, uint32_t layer_count,
 	SparkWeightdLazyPack *lazy);
 
-int32_t KDispatchShardRows(SparkK3Dispatch *d, uint32_t rows);
+int32_t SparkK3DispatchShardRows(SparkK3Dispatch *d, uint32_t rows);
 int32_t SparkK3DispatchStep(SparkK3Dispatch *d, const SparkK3StepInput *in,
 	uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t packed_rows,
 	uint32_t context, uint32_t multiprocessors, SparkGpuStream stream);
-int32_t KDispatchEnableVerify(SparkK3Dispatch *d, uint32_t rows);
+int32_t SparkK3DispatchEnableVerify(SparkK3Dispatch *d, uint32_t rows);
 int32_t SparkK3DispatchKeep(SparkK3Dispatch *d, const uint32_t *sequence_row_begin,
     const uint32_t *sequence_row_indices,
 	const uint32_t *state_index, const uint32_t *kept, uint32_t sequences, uint32_t rows, uint32_t multiprocessors,

@@ -23,7 +23,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgP(const void *x) {
     a.align = (uint16_t)sizeof(void *);
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuWord(uint32_t x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgU32(uint32_t x) {
     SparkGpuArg a;
     a.v.u64 = 0u;
     a.v.u32 = x;
@@ -32,7 +32,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuWord(uint32_t x) {
     a.align = 4u;
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuWide(uint64_t x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgU64(uint64_t x) {
     SparkGpuArg a;
     a.v.u64 = x;
     a.ext = 0;
@@ -49,7 +49,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgF32(float x) {
     a.align = 4u;
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuByte(uint8_t x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgU8(uint8_t x) {
     SparkGpuArg a;
     a.v.u64 = 0u;
     a.v.u8 = x;
@@ -67,10 +67,10 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgBuf(const void *p, uint16_t bytes, uint16_t 
     return a;
 }
 #define SG_P(x) SparkGpuArgP((const void *)(x))
-#define SG_U32(x) SparkGpuWord((uint32_t)(x))
-#define SG_U64(x) SparkGpuWide((uint64_t)(x))
+#define SG_U32(x) SparkGpuArgU32((uint32_t)(x))
+#define SG_U64(x) SparkGpuArgU64((uint64_t)(x))
 #define SG_F32(x) SparkGpuArgF32((float)(x))
-#define SG_U8(x) SparkGpuByte((uint8_t)(x))
+#define SG_U8(x) SparkGpuArgU8((uint8_t)(x))
 #define SG_V(x) SparkGpuArgBuf(&(x), (uint16_t)sizeof(x), 8u)
 #define SG_V_ALIGN(x, al) SparkGpuArgBuf(&(x), (uint16_t)sizeof(x), (uint16_t)(al))
 #ifdef __cplusplus

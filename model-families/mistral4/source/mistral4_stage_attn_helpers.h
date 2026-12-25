@@ -156,7 +156,7 @@ static inline SparkStatus MaPrepQuery(const M4AttnCtx *c) {
     const uint32_t pf = c->prefill ? 1u : 0u;
 
     if (c->is_nope != 0u) {
-        if (LmChainLaunchC(
+        if (LmPerHeadProjectChainLaunchC(
                 M4_QK_NOPE_NOPE, M4_LATENT, M4_HEAD_DIM, 0u, M4_LATENT,
                 s->q, L->uk, s->query, M4_LOCAL_HEADS, c->rows, c->stream, c->exact, pf) != SPARK_GPU_SUCCESS) {
             SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -172,7 +172,7 @@ static inline SparkStatus MaPrepQuery(const M4AttnCtx *c) {
         }
         return SPARK_STATUS_OK;
     }
-    if (LmChainLaunchC(
+    if (LmPerHeadProjectChainLaunchC(
             M4_QK_NOPE_ROPE, M4_LATENT, M4_HEAD_DIM, 0u, M4_SLOT,
             s->q, L->uk, s->query, M4_LOCAL_HEADS, c->rows, c->stream, c->exact, pf) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -248,14 +248,14 @@ static inline SparkStatus MaGatherIdx(const M4AttnCtx *c) {
     if (!c->run_idx) {
         return SPARK_STATUS_OK;
     }
-    if (LmScoreLaunchC(
+    if (LmWeightedSparseScoreLaunchC(
             M4_PAGE_SLOTS, M4_INDEX_SLOT_BYTES, M4_INDEX_HEADS, M4_INDEX_DIM, 0u, 1u, 0,
             *iv, s->idx_q, s->idx_weights, c->step->sequence_of_row, c->step->context_length,
             c->step->positions, c->rows, stride, 1.0f, s->idx_scores, c->stream, 0, 0,
             M4_INDEX_TOPK) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    if (LmLocalLaunchC(
+    if (LmIndexSelectLocalLaunchC(
             iv->shard, s->idx_scores, stride, c->step->sequence_of_row, c->step->context_length,
             c->step->positions, keep, M4_INDEX_TOPK, c->rows, (uint8_t *)s->received,
             M4Base(s)->kv_error, c->stream) != SPARK_GPU_SUCCESS) {
@@ -278,7 +278,7 @@ static inline SparkStatus MaGatherPack(const M4AttnCtx *c, LmKvShardGatherAllVie
             s->gather_seq, s->gather_offset, s->gather_context) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    if (LmRangeLaunchC(
+    if (LmKvShardGatherPackRangeLaunchC(
             *c->kv_view, s->gather_seq, s->gather_offset, s->gather_context, 1u, 0u,
             LM_KV_SHARD_KEYS_ALL, c->local_keys, (uint8_t *)s->send,
             M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, c->stream) != SPARK_GPU_SUCCESS) {
@@ -290,7 +290,7 @@ static inline SparkStatus MaGatherPack(const M4AttnCtx *c, LmKvShardGatherAllVie
     if (status != SPARK_STATUS_OK) {
         return status;
     }
-    if (LmViewInitC(
+    if (LmKvShardGatherAllViewInitC(
             all_view, M4_PAGE_SLOTS, 1u, c->kv_view->pages, c->kv_view->shard,
             (const uint8_t *)s->gathered, c->kv_stride, s->gather_offset, s->gather_context) != 0) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -318,13 +318,13 @@ static inline SparkStatus MaGatherAttend(const M4AttnCtx *c) {
     }
     if (LmLatentShardAttendHeadsLaunchC(
             M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, M4_LATENT, c->rope_dim,
-            LmAllAnyView(all_view), s->query, q_stride, M4_LOCAL_HEADS, M4_LOCAL_HEADS,
+            LmKvShardGatherAllToAnyView(all_view), s->query, q_stride, M4_LOCAL_HEADS, M4_LOCAL_HEADS,
             c->step->sequence_of_row, c->step->context_length, c->step->positions,
             sel, M4_INDEX_TOPK, M4_INDEX_TOPK, M4_QK_SCALE, s->send, p_stride,
             M4_LOCAL_HEADS, 1u, c->rows, c->stream, sp, so, 4u, 0, 0) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    if (LmMergeLaunchC(
+    if (LmLatentShardMergeLaunchC(
             M4_LATENT, s->send, p_stride, 1u, M4_LOCAL_HEADS, s->latent, c->rows, c->stream, 0) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
@@ -389,7 +389,7 @@ static inline SparkStatus MaShardIdx(const M4AttnCtx *c, uint64_t *query_stride)
     if (MaScoreShard(c, iv, stride) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    if (LmLocalLaunchC(
+    if (LmIndexSelectLocalLaunchC(
             iv->shard, s->idx_scores, stride, st->sequence_of_row, st->context_length,
             st->positions, keep, M4_INDEX_TOPK, c->rows, (uint8_t *)s->query + cand_off,
             M4Base(s)->kv_error, c->stream) != SPARK_GPU_SUCCESS) {
@@ -413,7 +413,7 @@ static inline SparkStatus MaShardLaunch(const M4AttnCtx *c, uint64_t q_stride) {
 
     if (LmLatentShardAttendHeadsLaunchC(
             M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, M4_LATENT, c->rope_dim,
-            LmShardAnyView(*c->kv_view), s->gathered, q_stride,
+            LmKvShardToAnyView(*c->kv_view), s->gathered, q_stride,
             M4_LOCAL_HEADS, M4_LOCAL_HEADS * c->degree, st->sequence_of_row,
             st->context_length, st->positions, sel, M4_INDEX_TOPK, M4_INDEX_TOPK,
             M4_QK_SCALE, s->send, c->partial_stride, M4_LOCAL_HEADS, 1u, c->rows,
@@ -448,7 +448,7 @@ static inline SparkStatus MaShardAttend(const M4AttnCtx *c) {
     if (status != SPARK_STATUS_OK) {
         return status;
     }
-    if (LmMergeLaunchC(
+    if (LmLatentShardMergeLaunchC(
             M4_LATENT, s->received, c->partial_stride, c->degree, M4_LOCAL_HEADS,
             s->latent, c->rows, c->stream, 0) != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -498,7 +498,7 @@ static inline SparkStatus MaRunValue(const M4AttnCtx *c) {
             s->latent, L->uv, 0, s->value, M4_LOCAL_HEADS, c->rows,
             M4_LATENT, M4_V_DIM, M4_V_DIM, 0u, 0u);
     } else {
-        uv_err = LmChainLaunchC(
+        uv_err = LmPerHeadProjectChainLaunchC(
             M4_LATENT, M4_V_DIM, M4_LATENT, 0u, M4_V_DIM,
             s->latent, L->uv, s->value, M4_LOCAL_HEADS, c->rows, c->stream, c->exact, pf);
     }

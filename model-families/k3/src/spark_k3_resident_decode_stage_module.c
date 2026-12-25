@@ -45,7 +45,7 @@ SparkStatus SparkK3ModuleInitialize(SparkK3ModuleState *state,
 	}
 	state->first_layer = first_layer;
 	state->layer_count = layer_count;
-	K3SlicePoolSizing(first_layer, layer_count, &state->sizing);
+	SparkK3PoolSizingForSlice(first_layer, layer_count, &state->sizing);
 	for ( layer = first_layer; layer < first_layer + layer_count; layer++ )
 	{
 		status = SparkK3BindLayer(&state->pack, layer,

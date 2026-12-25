@@ -214,28 +214,28 @@ static inline D41Grid D41ItemGridC(uint32_t blocks, uint32_t items)
 	((cpb) == 4u ? ((mr) == 0u ? D41_G(D41Skl2_d41_cell_fp4_gemv_c4_m0, g, s, __VA_ARGS__, e, id, od, sl) : D41_G(D41Skl2_d41_cell_fp4_gemv_c4_m1, g, s, __VA_ARGS__, e, id, od, sl)) \
 	             : ((mr) == 0u ? D41_G(D41Skl2_d41_cell_fp4_gemv_c8_m0, g, s, __VA_ARGS__, e, id, od, sl) : D41_G(D41Skl2_d41_cell_fp4_gemv_c8_m1, g, s, __VA_ARGS__, e, id, od, sl)))
 
-static inline SparkGpuError DMoveLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint32_t *seq, const uint32_t *pos, const uint32_t *pr, const uint32_t *pc, const uint32_t *sl, uint32_t r, uint32_t el)
+static inline SparkGpuError D41CompressedPathMoveLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint32_t *seq, const uint32_t *pos, const uint32_t *pr, const uint32_t *pc, const uint32_t *sl, uint32_t r, uint32_t el)
 { return D41_G(D41Skl2_d41_compressed_path_move_256, g, s, &v, seq, pos, pr, pc, sl, r, el, ps, sb); }
 
-static inline SparkGpuError NgramHashLaunchC(D41Grid g, SparkGpuStream s, const uint32_t *t, const int32_t *tm, const uint32_t *pos, const uint32_t *pr, const uint32_t *rs, const int32_t *h, uint32_t hs, const int64_t *m, const int64_t *p, const int64_t *o, int64_t *ids, uint32_t rows, uint32_t ord, uint32_t hds, int32_t pad)
+static inline SparkGpuError D41TreeNgramHashLaunchC(D41Grid g, SparkGpuStream s, const uint32_t *t, const int32_t *tm, const uint32_t *pos, const uint32_t *pr, const uint32_t *rs, const int32_t *h, uint32_t hs, const int64_t *m, const int64_t *p, const int64_t *o, int64_t *ids, uint32_t rows, uint32_t ord, uint32_t hds, int32_t pad)
 { return D41_G(D41Skl2_d41_tree_ngram_hash_64, g, s, t, tm, pos, pr, rs, h, hs, m, p, o, ids, rows, ord, hds, (uint32_t)pad); }
 
-static inline SparkGpuError DHashLaunchC(D41Grid g, SparkGpuStream s, const uint32_t *t, const int32_t *tm, const uint32_t *pos, const uint32_t *rl, const uint32_t *ro, const uint32_t *srb, const uint32_t *sri, const uint32_t *rs, const int32_t *h, uint32_t hs, const int64_t *m, const int64_t *p, const int64_t *o, int64_t *ids, uint32_t rows, uint32_t ord, uint32_t hds, int32_t pad, int32_t bt, uint32_t bf)
+static inline SparkGpuError D41NgramHashLaunchC(D41Grid g, SparkGpuStream s, const uint32_t *t, const int32_t *tm, const uint32_t *pos, const uint32_t *rl, const uint32_t *ro, const uint32_t *srb, const uint32_t *sri, const uint32_t *rs, const int32_t *h, uint32_t hs, const int64_t *m, const int64_t *p, const int64_t *o, int64_t *ids, uint32_t rows, uint32_t ord, uint32_t hds, int32_t pad, int32_t bt, uint32_t bf)
 { return D41_G(D41Skl2_ngram_hash_64, g, s, t, tm, pos, rl, ro, srb, sri, rs, h, hs, m, p, o, ids, rows, ord, hds, (uint32_t)pad, (uint32_t)bt, bf); }
 
-static inline SparkGpuError DCompressedLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint16_t *lat, const uint16_t *ik, const uint32_t *er, const uint32_t *seq, uint32_t iw)
+static inline SparkGpuError D41StoreCompressedLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint16_t *lat, const uint16_t *ik, const uint32_t *er, const uint32_t *seq, uint32_t iw)
 { return D41_G(D41Skl2_d41_store_compressed_256, g, s, &v, lat, ik, er, seq, iw, ps, sb); }
 
-static inline SparkGpuError DStoreLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint16_t *lat, const uint16_t *ik, const uint16_t *kn, const uint32_t *pos, int32_t sh, const float *fq, const uint32_t *er, const uint32_t *seq, uint32_t iw, float eps)
+static inline SparkGpuError D41CompressFinishStoreLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint16_t *lat, const uint16_t *ik, const uint16_t *kn, const uint32_t *pos, int32_t sh, const float *fq, const uint32_t *er, const uint32_t *seq, uint32_t iw, float eps)
 { return D41_G(D41Skl2_d41_compress_finish_store_256, g, s, &v, lat, ik, kn, pos, sh, fq, er, seq, iw, eps, ps, sb); }
 
-static inline SparkGpuError KeysMxfpLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint32_t *seq, const uint32_t *len, uint32_t st, uint32_t *oc, uint32_t *os)
+static inline SparkGpuError D41PackIndexKeysMxfp4LaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, LmKvShardView v, const uint32_t *seq, const uint32_t *len, uint32_t st, uint32_t *oc, uint32_t *os)
 { return D41_G(D41Skl2_d41_pack_index_keys_mxfp4_256, g, s, &v, seq, len, st, oc, os, ps, sb); }
 
-static inline SparkGpuError DMxfpLaunchC(uint32_t r16, D41Grid g, SparkGpuStream s, const uint32_t *qc, const uint32_t *qs, const uint16_t *hw, const uint32_t *kc, const uint32_t *ks, SparkKvShard sh, const uint32_t *seq, const uint32_t *len, const uint32_t *rb, const uint8_t *bm, uint32_t bs, uint32_t rows, uint32_t ss, float *sc, uint32_t dl)
+static inline SparkGpuError D41IndexScoreMxfp4LaunchC(uint32_t r16, D41Grid g, SparkGpuStream s, const uint32_t *qc, const uint32_t *qs, const uint16_t *hw, const uint32_t *kc, const uint32_t *ks, SparkKvShard sh, const uint32_t *seq, const uint32_t *len, const uint32_t *rb, const uint8_t *bm, uint32_t bs, uint32_t rows, uint32_t ss, float *sc, uint32_t dl)
 { return r16 != 0u ? D41_G(D41Skl2_d41_index_score_mxfp4_bf16, g, s, qc, qs, hw, kc, ks, &sh, seq, len, rb, bm, bs, rows, ss, sc, dl) : D41_G(D41Skl2_d41_index_score_mxfp4_f32, g, s, qc, qs, hw, kc, ks, &sh, seq, len, rb, bm, bs, rows, ss, sc, dl); }
 
-static inline SparkGpuError DDirectLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, const uint16_t *iq, const uint16_t *hw, LmKvShardView iv, const uint32_t *seq, const uint32_t *cl, const uint32_t *rp, const uint8_t *bm, uint32_t bs, uint32_t rows, uint32_t ss, float qk, float *sc, const uint32_t *fp, const uint32_t *so, uint32_t dl)
+static inline SparkGpuError D41IndexScoreDirectLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, const uint16_t *iq, const uint16_t *hw, LmKvShardView iv, const uint32_t *seq, const uint32_t *cl, const uint32_t *rp, const uint8_t *bm, uint32_t bs, uint32_t rows, uint32_t ss, float qk, float *sc, const uint32_t *fp, const uint32_t *so, uint32_t dl)
 { return D41_G(D41Skl2_d41_index_score_direct_256, g, s, iq, hw, &iv, seq, cl, rp, bm, bs, rows, ss, qk, sc, fp, so, dl, ps, sb); }
 
 static inline SparkGpuError D41InitRecords(float *records, uint64_t destination_stride, uint32_t rows, uint32_t heads_per_destination, uint32_t destinations, SparkGpuStream stream)
@@ -269,7 +269,7 @@ static inline void D41SharedPart(uint32_t part, uint32_t parts, uint32_t granule
 	*width = (base + (part < extra ? 1u : 0u)) * granule;
 }
 
-static inline uint32_t DDBackupC(uint32_t ranks, uint32_t experts, uint32_t local, uint32_t copies,
+static inline uint32_t D41BackupPlanForC(uint32_t ranks, uint32_t experts, uint32_t local, uint32_t copies,
 	const uint32_t *base_pair, const uint32_t *routes, const uint16_t *sole, const uint8_t *owner,
 	const uint8_t *backup, const uint16_t *expert_at, uint32_t limit, uint16_t *quota, uint32_t *pair)
 {
@@ -350,7 +350,7 @@ static inline uint32_t DDBackupC(uint32_t ranks, uint32_t experts, uint32_t loca
 	return any;
 }
 
-static inline SparkGpuError DExactLaunchC(const float *scores, uint32_t rows, uint32_t n, uint32_t k, uint32_t *out_indices,
+static inline SparkGpuError D41TopkExactLaunchC(const float *scores, uint32_t rows, uint32_t n, uint32_t k, uint32_t *out_indices,
 	SparkGpuStream stream, const uint32_t *seq, const uint32_t *len, const uint32_t *bound, uint32_t dense_limit,
 	uint32_t pool_stride, float *topk_values, uint32_t *topk_positions, uint64_t topk_entries)
 {
@@ -401,7 +401,7 @@ typedef struct D41CellMxCodes
 static inline uint64_t D41CellPackBytes(uint32_t groups, uint32_t out_dim, uint32_t in_dim)
 { return (uint64_t)groups * (in_dim / 32u) * (out_dim / 16u) * 17u * 16u; }
 
-static inline int32_t DDCellMxfp(const void *payload, const void *scales, void *cells, uint32_t groups, uint32_t out_dim, uint32_t in_dim, SparkGpuStream stream)
+static inline int32_t D41CellPackMxfp4(const void *payload, const void *scales, void *cells, uint32_t groups, uint32_t out_dim, uint32_t in_dim, SparkGpuStream stream)
 {
 	if ( payload == 0 || scales == 0 || cells == 0 || groups == 0u || out_dim == 0u || in_dim == 0u || (out_dim % 16u) != 0u || (in_dim % 32u) != 0u || (((uintptr_t)cells) & 15u) != 0u )
 		return LM_LAUNCH_ERR_SHAPE;
@@ -436,7 +436,7 @@ static inline int32_t D41MxGemmValidate(const uint8_t *act, const uint8_t *act_s
 	return LM_LAUNCH_OK;
 }
 
-static inline int32_t DGemmLaunchTile(uint32_t id, uint32_t tile_m, uint32_t tile_n, const D41MxGemmDesc *desc,
+static inline int32_t D41MxGemmLaunchTile(uint32_t id, uint32_t tile_m, uint32_t tile_n, const D41MxGemmDesc *desc,
 	uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t grid_cap, SparkGpuStream stream)
 {
 	const uint64_t tiles = (uint64_t)((rows + tile_m - 1u) / tile_m) * ((out_dim + tile_n - 1u) / tile_n) * desc->count;
@@ -465,10 +465,10 @@ static inline int32_t D41MxGemmDispatch(const D41MxGemmDesc *desc, uint16_t *out
 	else if ( t128 >= 2u * sms && (t128 >= 4u * sms || (t128 % sms) == 0u) ) { tm = 128u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_128x128; }
 	else if ( (uint64_t)((rows + 63u) / 64u) * n128 >= 2u * sms ) { tm = 64u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_64x128; }
 	else if ( (uint64_t)((rows + 63u) / 64u) * n64 < sms && rows <= 64u ) { tm = 32u; tn = 32u; id = D41SKL2_d41_mx_gemm_dense_32x32; }
-	return DGemmLaunchTile(id, tm, tn, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	return D41MxGemmLaunchTile(id, tm, tn, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
 }
 
-static inline int32_t DGemmDenseGrid(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
+static inline int32_t D41MxGemmDenseGrid(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
 	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t out_col, uint32_t sms, uint32_t grid_limit, SparkGpuStream stream)
 {
 	const uint32_t stride = out_stride != 0u ? out_stride : out_dim;
@@ -483,7 +483,7 @@ static inline int32_t DGemmDenseGrid(const uint8_t *act, const uint8_t *act_s, c
 
 static inline int32_t D41MxGemmDense(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
 	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t out_col, uint32_t sms, SparkGpuStream stream)
-{ return DGemmDenseGrid(act, act_s, w, ws, out, rows, in_dim, out_dim, out_stride, out_col, sms, sms, stream); }
+{ return D41MxGemmDenseGrid(act, act_s, w, ws, out, rows, in_dim, out_dim, out_stride, out_col, sms, sms, stream); }
 
 static inline int32_t D41MxGemmGrouped(const uint8_t *const *act, const uint8_t *const *act_s, const uint8_t *const *w, const uint8_t *const *ws,
 	const uint32_t *out_col, uint32_t count, uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t sms, SparkGpuStream stream)
@@ -505,7 +505,7 @@ static inline int32_t D41MxGemmGrouped(const uint8_t *const *act, const uint8_t 
 static inline D41CellMxCodes D41CellMxPacked(const uint8_t *codes, const uint8_t *code_scales, uint32_t input_dimension)
 { D41CellMxCodes mx = { codes, code_scales, input_dimension, input_dimension / 32u, 0, 0 }; return mx; }
 
-static inline int32_t DExpertsSplitC(const void *weight, const void *upper, uint32_t split, const D41CellMxCodes *mx,
+static inline int32_t D41CellMxExpertsSplitC(const void *weight, const void *upper, uint32_t split, const D41CellMxCodes *mx,
 	uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows,
 	uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, SparkGpuStream stream)
 {
@@ -538,14 +538,14 @@ static inline int32_t DExpertsSplitC(const void *weight, const void *upper, uint
 		sh = tile_m == 32u ? 38656u : (tile_m == 64u ? 51200u : 76288u);
 	}
 	const SparkGpuArg ga[16] = {
-		SparkGpuArgP(weight), SparkGpuArgP(upper), SparkGpuWord(up_split), SparkGpuArgP(mx->codes), SparkGpuArgP(mx->scales),
-		SparkGpuWord((uint32_t)mx->code_stride), SparkGpuWord((uint32_t)mx->scale_stride), SparkGpuArgP(output_bf16),
+		SparkGpuArgP(weight), SparkGpuArgP(upper), SparkGpuArgU32(up_split), SparkGpuArgP(mx->codes), SparkGpuArgP(mx->scales),
+		SparkGpuArgU32((uint32_t)mx->code_stride), SparkGpuArgU32((uint32_t)mx->scale_stride), SparkGpuArgP(output_bf16),
 		SparkGpuArgP(mx->output_rows), SparkGpuArgP(mx->mapped_output), SparkGpuArgP(group_row_offset), SparkGpuArgP(route_source_token),
-		SparkGpuWord(groups), SparkGpuWord(activation_packed), SparkGpuWord(input_dimension), SparkGpuWord(output_dimension)
+		SparkGpuArgU32(groups), SparkGpuArgU32(activation_packed), SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension)
 	};
 	return D41Skl2LaunchArgs(id, gx, 1u, 1u, 256u, 1u, sh, stream, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t D41CellMxExperts(const void *w, const uint8_t *c, const uint8_t *cs, uint16_t *ob, const uint32_t *gro, const uint32_t *rst,
 	uint32_t g, uint32_t pr, uint32_t ap, uint32_t id, uint32_t od, SparkGpuStream s)
-{ const D41CellMxCodes mx = D41CellMxPacked(c, cs, id); return DExpertsSplitC(w, 0, 0u, &mx, ob, gro, rst, g, pr, ap, id, od, s); }
+{ const D41CellMxCodes mx = D41CellMxPacked(c, cs, id); return D41CellMxExpertsSplitC(w, 0, 0u, &mx, ob, gro, rst, g, pr, ap, id, od, s); }

@@ -67,7 +67,7 @@ static SparkStatus Gc4mNormRun(const Gc4mNorm *n, const uint16_t *src, uint16_t 
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus GcNormResAdd(const Gc4mNorm *n, const uint16_t *src, uint16_t *res, uint32_t rows, uint32_t dim, float eps, SparkGpuStream sm)
+static SparkStatus Gc4mNormResAdd(const Gc4mNorm *n, const uint16_t *src, uint16_t *res, uint32_t rows, uint32_t dim, float eps, SparkGpuStream sm)
 {
 	if ( GigaChat4Skl2_gc4_gated_norm_res_add_256(rows, 1u, 1u, 0u, 1u, sm, src, res, n->w, n->gu, n->gd, res, rows, dim, dim, 0u, eps, SPARK_GIGACHAT4_MODEL_NORM_GATE_WEIGHT) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -343,14 +343,14 @@ static SparkStatus Gc4mRunStep(Gc4mState *st, DsparkRingSequence *seq, const uin
 		GigaChat4Skl2_ling_output_gate_256(1u, 1u, 1u, 0u, 1u, sm, st->attn_v, st->o_gate_buf, st->heads * GC4M_V_DIM) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (s = Gc4mLinear(&st->o_proj, st->attn_v, st->proj, 1u, st->heads * GC4M_V_DIM, H, mps, sm)) != SPARK_STATUS_OK ||
-		(s = GcNormResAdd(&st->post_attn_norm, st->proj, st->h_cur, 1u, H, st->epsilon, sm)) != SPARK_STATUS_OK ||
+		(s = Gc4mNormResAdd(&st->post_attn_norm, st->proj, st->h_cur, 1u, H, st->epsilon, sm)) != SPARK_STATUS_OK ||
 		(s = Gc4mNormRun(&st->pre_mlp_norm, st->h_cur, st->normed, 1u, H, H, 0u, st->epsilon, SPARK_GIGACHAT4_MODEL_NORM_GATE_WEIGHT, sm)) != SPARK_STATUS_OK ||
 		(s = DsparkGemm(st->ffn_gu, st->normed, st->gate_up, 1u, H, 2u * st->dense_inter, mps, sm)) != SPARK_STATUS_OK )
 		return s;
 	if ( GigaChat4Skl2_ling_silu_mul_limit_256(1u, 1u, 1u, 0u, 1u, sm, st->gate_up, st->inter, st->dense_inter, 4u, SPARK_GIGACHAT4_MODEL_SWIGLU_LIMIT) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (s = DsparkGemm(st->ffn_down, st->inter, st->proj, 1u, st->dense_inter, H, mps, sm)) != SPARK_STATUS_OK ||
-		(s = GcNormResAdd(&st->post_mlp_norm, st->proj, st->h_cur, 1u, H, st->epsilon, sm)) != SPARK_STATUS_OK ||
+		(s = Gc4mNormResAdd(&st->post_mlp_norm, st->proj, st->h_cur, 1u, H, st->epsilon, sm)) != SPARK_STATUS_OK ||
 		(s = Gc4mNormRun(&st->head_norm, st->h_cur, st->normed, 1u, H, H, 0u, st->epsilon, SPARK_GIGACHAT4_MODEL_NORM_GATE_WEIGHT, sm)) != SPARK_STATUS_OK ||
 		(s = DsparkGemm(st->head, st->normed, st->logits, 1u, H, GC4M_VOCAB, mps, sm)) != SPARK_STATUS_OK )
 		return s;
@@ -370,7 +370,7 @@ static SparkStatus Gc4mPropose(void *o, const SparkDraftServerRequest *req, Spar
 	SparkDraftProposePlan plan;
 	Gc4mPicks picks;
 	const uint64_t first = req->position >= GC4M_WINDOW ? req->position - (GC4M_WINDOW - 1u) : 0u;
-	SparkStatus s = DraftProposeRingBegin(&st->ring, req, first, GC4M_MAX_STEPS, cap, st->stream, Gc4mCopySlots, st, &seq, &plan, count);
+	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, first, GC4M_MAX_STEPS, cap, st->stream, Gc4mCopySlots, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t seq_idx = (uint32_t)(seq - st->ring.sequences);
 	const uint32_t steps = plan.drafts < GC4M_MAX_STEPS ? plan.drafts : GC4M_MAX_STEPS;

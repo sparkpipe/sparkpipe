@@ -24,7 +24,7 @@
 #define SPARK_K3_KV_KDA_SLOT_BYTES SPARK_K3_MODEL_KDA_SLOT_BYTES
 #define SPARK_K3_KV_CHECKPOINT_TOKENS 16384u
 
-static inline void K3KvFillCapacity(
+static inline void SparkK3KvFillCapacityRequest(
 	SparkKvCacheCapacityRequest *request)
 {
 	request->abi_version = SPARK_KV_CACHE_ABI_VERSION;

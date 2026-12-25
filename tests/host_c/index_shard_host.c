@@ -71,7 +71,7 @@ static void HostMergeCase(uint32_t context, uint32_t degree, uint32_t levels)
 			for ( local = 0u; local < SparkKvShardLocalKeys(shard, bound[row]); local++ )
 				scores[(uint64_t)row * stride + local] = dense[(uint64_t)row * context + SparkKvShardLocalPosition(shard, local)];
 		HostTopk(scores, rows, stride, keep, local_selected);
-		HostCheck(LmCandidateLaunchC(shard, scores, stride, local_selected, keep, rows,
+		HostCheck(LmIndexShardCandidatePackLaunchC(shard, scores, stride, local_selected, keep, rows,
 			gathered + (uint64_t)rank * rows * keep * 2u, 0) == SPARK_GPU_SUCCESS, "candidate pack launch");
 	}
 	for ( index = 0u; index < total_cands; index++ )
@@ -83,7 +83,7 @@ static void HostMergeCase(uint32_t context, uint32_t degree, uint32_t levels)
 			break;
 		}
 	}
-	HostCheck(LmScatterLaunchC(gathered, (uint64_t)rows * keep, degree, keep, rows, context, merged, 0) == SPARK_GPU_SUCCESS, "candidate scatter launch");
+	HostCheck(LmIndexShardCandidateScatterLaunchC(gathered, (uint64_t)rows * keep, degree, keep, rows, context, merged, 0) == SPARK_GPU_SUCCESS, "candidate scatter launch");
 	HostTopk(merged, rows, context, HOST_SELECTED, result);
 	HostCheck(memcmp(reference, result, (size_t)((uint64_t)rows * HOST_SELECTED * sizeof(uint32_t))) == 0, "the merged per-rank candidates select exactly the replicated top-k");
 	printf("%s merge %s: keep %u of stride %u\n", host_failures == 0 ? "PASS" : "FAIL", label, keep, stride);
@@ -134,9 +134,9 @@ static void HostCandidateTopkCase(uint32_t capacity, uint32_t degree, uint32_t k
 			gathered[off + 1u] = pool[index];
 		}
 	}
-	HostCheck(LmScatterLaunchC(gathered, (uint64_t)rows * keep, degree, keep, rows, positions, dense, 0) == SPARK_GPU_SUCCESS, "dense candidate scatter launch");
+	HostCheck(LmIndexShardCandidateScatterLaunchC(gathered, (uint64_t)rows * keep, degree, keep, rows, positions, dense, 0) == SPARK_GPU_SUCCESS, "dense candidate scatter launch");
 	HostTopk(dense, rows, positions, k, reference);
-	HostCheck(LmTopkLaunchC(capacity, gathered, (uint64_t)rows * keep, degree, keep, rows, positions, k, fill, result, 0) == SPARK_GPU_SUCCESS, "candidate top-k launch");
+	HostCheck(LmIndexShardCandidateTopkLaunchC(capacity, gathered, (uint64_t)rows * keep, degree, keep, rows, positions, k, fill, result, 0) == SPARK_GPU_SUCCESS, "candidate top-k launch");
 	for ( row = 0u; row < rows; row++ )
 	{
 		uint32_t ec = 0u, gc = 0u;
@@ -240,9 +240,9 @@ static void HostGatherCase(uint32_t width, uint32_t degree, const uint32_t *cont
 		uint8_t *pool = (uint8_t *)calloc(1u, (size_t)SparkKvShardPoolBytes(shard, HOST_PAGE, slot_bytes, pages));
 		LmKvShardView local;
 		shard.rank = rank;
-		HostCheck(ShardViewInitC(&local, HOST_PAGE, 1u, pool, table, pages_per_sequence, sequences, pages, &error, shard) == 0, "shard view");
-		HostCheck(LmStoreLaunchC(local, rows_bf16, token_sequence, token_position, total_toks, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "shard store launch");
-		HostCheck(LmRangeLaunchC(local, list, offset, context, sequences, 0u, LM_KV_SHARD_KEYS_ALL, most_keys, packed + section, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "gather pack launch");
+		HostCheck(LmKvShardViewInitC(&local, HOST_PAGE, 1u, pool, table, pages_per_sequence, sequences, pages, &error, shard) == 0, "shard view");
+		HostCheck(LmKvShardStoreLaunchC(local, rows_bf16, token_sequence, token_position, total_toks, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "shard store launch");
+		HostCheck(LmKvShardGatherPackRangeLaunchC(local, list, offset, context, sequences, 0u, LM_KV_SHARD_KEYS_ALL, most_keys, packed + section, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "gather pack launch");
 		for ( chunk = 0u; chunk < chunks; chunk++ )
 			memcpy(keys + (chunk * degree + rank) * chunk_bytes, packed + chunk * chunk_bytes, (size_t)chunk_bytes);
 		free(pool);
@@ -277,7 +277,7 @@ static void HostSectionLayouts(void)
 		for ( c = 0u; c < 3u; c++ )
 			for ( k = 0u; k < (uint32_t)(sizeof(keys) / sizeof(keys[0])); k++ )
 			{
-				SparkKvShardSectionLayout layout = SparkKvShardBuildLayout(keys[k], slots[s], 12288u, aligns[s], caps[c]);
+				SparkKvShardSectionLayout layout = SparkKvShardSectionLayoutBuild(keys[k], slots[s], 12288u, aligns[s], caps[c]);
 				if ( caps[c] < aligns[s] )
 				{
 					ok &= layout.chunks == 0u ? 1u : 0u;
@@ -289,13 +289,13 @@ static void HostSectionLayouts(void)
 					(uint64_t)(layout.chunks - 1u) * layout.chunk_bytes < keys[k] * slots[s] + (uint64_t)aligns[s] * 12288u * layout.chunks ? 1u : 0u;
 			}
 	HostCheck(ok != 0u, "section layouts: whole slots per chunk, aligned units under the cap, balanced chunks that cover every key");
-	HostCheck(SparkKvShardBuildLayout(10912u, 1152u, 12288u, 3u, 1023u).chunks == 1u &&
-		SparkKvShardBuildLayout(10913u, 1152u, 12288u, 3u, 1023u).chunks == 2u,
+	HostCheck(SparkKvShardSectionLayoutBuild(10912u, 1152u, 12288u, 3u, 1023u).chunks == 1u &&
+		SparkKvShardSectionLayoutBuild(10913u, 1152u, 12288u, 3u, 1023u).chunks == 2u,
 		"one 1023-unit chunk holds 10912 latent keys; the next key opens a second chunk");
 	for ( k = 0u; k < 3u; k++ )
 	{
 		SparkKvShard shard = { 16u, 0u, 1u };
-		SparkKvShardSectionLayout layout = SparkKvShardBuildLayout(keys[k + 5u], 1152u, 12288u, 3u, 1023u);
+		SparkKvShardSectionLayout layout = SparkKvShardSectionLayoutBuild(keys[k + 5u], 1152u, 12288u, 3u, 1023u);
 		uint32_t position, bad = 0u;
 		for ( position = 0u; position < (uint32_t)(keys[k + 5u] * 16u); position += 37u )
 		{
@@ -357,7 +357,7 @@ static void HostRemapCase(uint32_t width, uint32_t degree, uint32_t first, uint3
 	HostCheck(LmKvViewInitialize(&view, replicated, table, pages, 1u, pages, &error) == 0, "remap replicated view");
 	HostCheck(LmKvStoreLaunchC(view, values, token_sequence, token_position, context, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "remap replicated store");
 	keys_cnt = SparkKvShardGatherKeys(shard, old_bound);
-	layout = SparkKvShardBuildLayout(keys_cnt, slot_bytes, 12288u, align, cap_units);
+	layout = SparkKvShardSectionLayoutBuild(keys_cnt, slot_bytes, 12288u, align, cap_units);
 	pool_bytes = (uint64_t)degree * layout.chunks * layout.chunk_bytes;
 	received_bytes = pool_bytes + (uint64_t)total_rows * slot_bytes;
 	packed = (uint8_t *)malloc((size_t)((uint64_t)layout.chunks * layout.chunk_bytes + slot_bytes));
@@ -369,10 +369,10 @@ static void HostRemapCase(uint32_t width, uint32_t degree, uint32_t first, uint3
 		uint8_t *pool = (uint8_t *)calloc(1u, (size_t)SparkKvShardPoolBytes(shard, HOST_PAGE, slot_bytes, pages));
 		LmKvShardView local;
 		shard.rank = rank;
-		HostCheck(ShardViewInitC(&local, HOST_PAGE, 1u, pool, table, pages, 1u, pages, &error, shard) == 0, "remap shard view");
-		HostCheck(LmStoreLaunchC(local, values, token_sequence, token_position, context, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "remap shard store");
+		HostCheck(LmKvShardViewInitC(&local, HOST_PAGE, 1u, pool, table, pages, 1u, pages, &error, shard) == 0, "remap shard view");
+		HostCheck(LmKvShardStoreLaunchC(local, values, token_sequence, token_position, context, width, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "remap shard store");
 		if ( keys_cnt != 0u )
-			HostCheck(LmRangeLaunchC(local, list, offset, old_arr, 1u, 0u, LM_KV_SHARD_KEYS_ALL, keys_cnt, packed, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "old-context pack launch");
+			HostCheck(LmKvShardGatherPackRangeLaunchC(local, list, offset, old_arr, 1u, 0u, LM_KV_SHARD_KEYS_ALL, keys_cnt, packed, HOST_PAGE, page_bytes, slot_bytes, 0) == SPARK_GPU_SUCCESS, "old-context pack launch");
 		for ( chunk = 0u; chunk < layout.chunks; chunk++ )
 			memcpy(received + (chunk * degree + rank) * layout.chunk_bytes, packed + chunk * layout.chunk_bytes, (size_t)layout.chunk_bytes);
 		free(pool);
@@ -382,8 +382,8 @@ static void HostRemapCase(uint32_t width, uint32_t degree, uint32_t first, uint3
 		memcpy(wave_rows + (uint64_t)index * width, values + (uint64_t)wave_position[index] * width, (size_t)width * 2u);
 	memcpy(received + pool_bytes, wave_rows, (size_t)((uint64_t)total_rows * slot_bytes));
 	shard.rank = 0u;
-	HostCheck(ShardRemapLaunchC(shard, layout, old_arr, capacity, remap, 0) == SPARK_GPU_SUCCESS, "old-context remap launch");
-	HostCheck(LmRemapLaunchC(wave_position, total_rows, (uint32_t)(pool_bytes / slot_bytes), capacity, remap, &error, 0) == SPARK_GPU_SUCCESS, "row overlay launch");
+	HostCheck(LmKvShardRemapLaunchC(shard, layout, old_arr, capacity, remap, 0) == SPARK_GPU_SUCCESS, "old-context remap launch");
+	HostCheck(LmKvRowsRemapLaunchC(wave_position, total_rows, (uint32_t)(pool_bytes / slot_bytes), capacity, remap, &error, 0) == SPARK_GPU_SUCCESS, "row overlay launch");
 	HostCheck(LmKvViewInitialize(&remapped, received, remap, capacity, 1u, (uint32_t)(received_bytes / slot_bytes), &error) == 0, "remap view");
 	for ( position = 0u; position < context; position++ )
 	{

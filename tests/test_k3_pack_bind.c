@@ -204,18 +204,18 @@ static int32_t TestK3PackAndBind(const char *path)
 		pack.config.hidden == SPARK_K3_MODEL_HIDDEN_DIMENSION &&
 		pack.config.experts == SPARK_K3_MODEL_MOE_EXPERT_COUNT,
 		"the manifest config and the aligned payload base are read");
-	failures += TestK3Check(SparkKPackLoadEntry(&pack, "model.layers.1.expert_w1_weight",
+	failures += TestK3Check(SparkK3PackLoadEntry(&pack, "model.layers.1.expert_w1_weight",
 		&entry) == SPARK_STATUS_OK && entry.kind == SPARK_K3_PACK_KIND_MXFP4_WS_INTERLEAVED_V1 &&
 		entry.bytes == TEST_K3_TENSOR_BYTES && entry.shape_count == 2u &&
 		entry.shape[0] == 4u && entry.shape[1] == 8u &&
 		entry.payload_offset % TEST_K3_TENSOR_BYTES == 0u,
 		"an interleaved expert entry resolves with its kind, extent and shape");
-	failures += TestK3Check(SparkKPackLoadEntry(&pack, "model.layers.0.kda_gate_up_weight",
+	failures += TestK3Check(SparkK3PackLoadEntry(&pack, "model.layers.0.kda_gate_up_weight",
 		&entry) == SPARK_STATUS_NOT_FOUND, "the retired low-rank gate name is absent");
-	failures += TestK3Check(SparkKInterleaveTileK(&pack,
+	failures += TestK3Check(SparkK3PackLoadInterleaveTileK(&pack,
 		"model.layers.1.expert_w1_weight", &tile_k) == SPARK_STATUS_OK && tile_k == 32u,
 		"the interleave tile_k is read from the manifest");
-	failures += TestK3Check(SparkKInterleaveTileK(&pack,
+	failures += TestK3Check(SparkK3PackLoadInterleaveTileK(&pack,
 		"model.layers.1.router_weight", &tile_k) == SPARK_STATUS_VALIDATION_FAILED,
 		"a tensor without an interleave block has no tile_k");
 	failures += TestK3Check(SparkK3BindLayer(&pack, 0u, &bound) == SPARK_STATUS_OK &&
@@ -267,9 +267,9 @@ static int32_t TestK3RefusedPacks(const char *path)
 		SparkK3PackOpen(path, &pack) == SPARK_STATUS_OK, "a truncated pack opens its manifest");
 	if ( pack.private_state != 0 )
 	{
-		failures += TestK3Check(SparkKPackLoadEntry(&pack, "model.layers.3.routed_norm_weight",
+		failures += TestK3Check(SparkK3PackLoadEntry(&pack, "model.layers.3.routed_norm_weight",
 			&entry) == SPARK_STATUS_VALIDATION_FAILED &&
-			SparkKPackLoadEntry(&pack, "model.layers.0.attn_norm_weight", &entry) ==
+			SparkK3PackLoadEntry(&pack, "model.layers.0.attn_norm_weight", &entry) ==
 			SPARK_STATUS_OK, "an entry past the end of the file is refused");
 		SparkK3PackClose(&pack);
 	}
@@ -317,7 +317,7 @@ static int32_t TestK3ModuleSlices(const char *path)
 	failures += TestK3Check(SparkK3ModuleInitialize(&state, path, 1u, 4u) ==
 		SPARK_STATUS_VALIDATION_FAILED, "a shifted slice is refused");
 	spec = TestK3Spec(SPARK_K3_MODEL_LAYER_COUNT - 4u, 4u);
-	K3SlicePoolSizing(spec.first_layer, spec.layers, &expected);
+	SparkK3PoolSizingForSlice(spec.first_layer, spec.layers, &expected);
 	failures += TestK3Check(TestK3WritePack(path, &spec) &&
 		SparkK3ModuleInitialize(&state, path, SPARK_K3_MODULE_DERIVE_SLICE,
 		SPARK_K3_MODULE_DERIVE_SLICE) == SPARK_STATUS_OK && state.bound_count == 4u &&
@@ -356,7 +356,7 @@ static int32_t TestK3RealPack(const char *path)
 		return(1);
 	first_layer = state.first_layer;
 	layer_count = state.layer_count;
-	K3SlicePoolSizing(first_layer, layer_count, &expected);
+	SparkK3PoolSizingForSlice(first_layer, layer_count, &expected);
 	failures += TestK3Check(state.pack.config.hidden == SPARK_K3_MODEL_HIDDEN_DIMENSION &&
 		state.pack.config.experts == SPARK_K3_MODEL_MOE_EXPERT_COUNT &&
 		state.pack.config.kda_heads == SPARK_K3_MODEL_KDA_HEAD_COUNT,

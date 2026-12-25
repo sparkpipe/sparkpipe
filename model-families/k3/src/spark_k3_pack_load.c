@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static SparkStatus k_3_pack_read_config(const SparkNamedPack *named, SparkK3PackConfig *config)
+static SparkStatus SparkK3PackReadConfig(const SparkNamedPack *named, SparkK3PackConfig *config)
 {
 	static const char *const names[] =
 	{
@@ -17,7 +17,7 @@ static SparkStatus k_3_pack_read_config(const SparkNamedPack *named, SparkK3Pack
 	uint32_t values[19];
 	for ( uint32_t index = 0u; index < 19u; index++ )
 	{
-		if ( NamedNamedConfigU(named, names[index], &values[index]) != SPARK_STATUS_OK )
+		if ( SparkNamedPackConfigU32(named, names[index], &values[index]) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	config->hidden = values[0];
@@ -59,7 +59,7 @@ SparkStatus SparkK3PackOpen(const char *path, SparkK3Pack *pack)
 	status = SparkNamedPackOpen(path, SPARK_K3_PACK_MAGIC, SPARK_K3_PACK_FORMAT_VERSION, SPARK_K3_PACK_ALIGNMENT,
 		&pack->private_state->named);
 	if ( status == SPARK_STATUS_OK )
-		status = k_3_pack_read_config(&pack->private_state->named, &pack->config);
+		status = SparkK3PackReadConfig(&pack->private_state->named, &pack->config);
 	if ( status != SPARK_STATUS_OK )
 	{
 		SparkK3PackClose(pack);
@@ -80,7 +80,7 @@ void SparkK3PackClose(SparkK3Pack *pack)
 	pack->private_state = 0;
 }
 
-SparkStatus SparkKPackLoadEntry(SparkK3Pack *pack, const char *name, SparkK3PackEntry *entry)
+SparkStatus SparkK3PackLoadEntry(SparkK3Pack *pack, const char *name, SparkK3PackEntry *entry)
 {
 	SparkNamedPackEntry named;
 	SparkStatus status;
@@ -106,9 +106,9 @@ SparkStatus SparkKPackLoadEntry(SparkK3Pack *pack, const char *name, SparkK3Pack
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkKInterleaveTileK(SparkK3Pack *pack, const char *name, uint32_t *tile_k)
+SparkStatus SparkK3PackLoadInterleaveTileK(SparkK3Pack *pack, const char *name, uint32_t *tile_k)
 {
 	if ( pack == 0 || pack->private_state == 0 || name == 0 || tile_k == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(NamedTensorFieldU(&pack->private_state->named, name, "interleave", "tile_k", tile_k));
+	return(SparkNamedPackTensorFieldU32(&pack->private_state->named, name, "interleave", "tile_k", tile_k));
 }

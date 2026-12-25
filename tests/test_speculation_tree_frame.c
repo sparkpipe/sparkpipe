@@ -126,14 +126,14 @@ static void TestDraftTreePackContract(void)
 	SparkDraftBridgeNode nodes[32];
 	uint32_t parents[32], node_tokens[32], count, index;
 	SparkSpeculationTreeLayout layout;
-	count = SparkDraftTreePack(&(SparkDraftTreeReq){7u, 2u, tokens, scores, 5u, 5u, 6u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeAlts){alts, alt_scores}, nodes);
+	count = SparkDraftTreePack(7u, 2u, tokens, scores, alts, alt_scores, 5u, 5u, 6u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 6u);
 	assert(nodes[0].token_id == 7u && nodes[0].parent_index == SPARK_DRAFT_BRIDGE_ROOT_PARENT_INDEX && nodes[0].depth == 0u && nodes[0].score == 1.0f);
 	for (index=0u; index<5u; index++)
 		assert(nodes[index + 1u].token_id == tokens[index] && nodes[index + 1u].parent_index == index && nodes[index + 1u].depth == index + 1u);
-	count = SparkDraftTreePack(&(SparkDraftTreeReq){7u, 2u, tokens, scores, 5u, 8u, 9u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeAlts){alts, alt_scores}, nodes);
+	count = SparkDraftTreePack(7u, 2u, tokens, scores, alts, alt_scores, 5u, 8u, 9u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 6u);
-	count = SparkDraftTreePack(&(SparkDraftTreeReq){7u, 2u, tokens, scores, 5u, 5u, 10u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeAlts){alts, alt_scores}, nodes);
+	count = SparkDraftTreePack(7u, 2u, tokens, scores, alts, alt_scores, 5u, 5u, 10u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 9u);
 	assert(nodes[6].token_id == 102u && nodes[6].parent_index == 2u && nodes[6].depth == 3u && fabsf(nodes[6].score - 0.35f) < 1e-6f);
 	assert(nodes[7].token_id == 104u && nodes[7].parent_index == 4u && nodes[7].depth == 5u && fabsf(nodes[7].score - 0.35f) < 1e-6f);
@@ -145,7 +145,7 @@ static void TestDraftTreePackContract(void)
 	}
 	assert(SparkSpeculationTreeLayoutBuild(parents,node_tokens,count,100u,16u,&layout) == SPARK_STATUS_OK);
 	assert(layout.branches == 3u && layout.trunk_depth == 5u);
-	count = SparkDraftTreePack(&(SparkDraftTreeReq){7u, 4u, tokens, scores, 15u, 15u, SPARK_SPECULATION_TREE_FRAME_MAX_ROWS, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeAlts){alts, alt_scores}, nodes);
+	count = SparkDraftTreePack(7u, 4u, tokens, scores, alts, alt_scores, 15u, 15u, SPARK_SPECULATION_TREE_FRAME_MAX_ROWS, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 16u + SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES);
 	assert(nodes[16].token_id == 110u && nodes[16].parent_index == 10u && nodes[16].depth == 11u);
 	assert(nodes[17].token_id == 102u && nodes[17].parent_index == 2u && nodes[17].depth == 3u);
@@ -225,11 +225,11 @@ static void TestDraftTreePackBranchesContract(void)
 	candidates[7].scores[1] = 0.80f;
 	candidates[7].scores[2] = 0.80f;
 	candidates[7].scores[3] = 0.80f;
-	count = SparkDraftTreePackBranches(&(SparkDraftTreeReq){7u, 1u, tokens, scores, 7u, 7u, 8u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeBranches){candidates, 8u}, nodes);
+	count = SparkDraftTreePackBranches(7u, 1u, tokens, scores, candidates, 8u, 7u, 7u, 8u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 8u);
-	count = SparkDraftTreePackBranches(&(SparkDraftTreeReq){7u, 1u, tokens, scores, 7u, 10u, 11u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeBranches){candidates, 8u}, nodes);
+	count = SparkDraftTreePackBranches(7u, 1u, tokens, scores, candidates, 8u, 7u, 10u, 11u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 8u);
-	count = SparkDraftTreePackBranches(&(SparkDraftTreeReq){7u, 1u, tokens, scores, 7u, 7u, 32u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeBranches){candidates, 8u}, nodes);
+	count = SparkDraftTreePackBranches(7u, 1u, tokens, scores, candidates, 8u, 7u, 7u, 32u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 19u);
 	assert(nodes[8].token_id == 200u && nodes[8].parent_index == 1u && nodes[8].depth == 2u);
 	assert(nodes[9].token_id == 201u && nodes[9].parent_index == 8u && nodes[9].depth == 3u);
@@ -283,7 +283,7 @@ static void TestDraftTreePackBranchesContract(void)
 		}
 	}
 	assert(walked == 5u && total_walked_nodes == 11u);
-	count = SparkDraftTreePackBranches(&(SparkDraftTreeReq){7u, 1u, tokens, scores, 7u, 7u, 10u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE}, (SparkDraftTreeBranches){candidates, 8u}, nodes);
+	count = SparkDraftTreePackBranches(7u, 1u, tokens, scores, candidates, 8u, 7u, 7u, 10u, SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE, nodes);
 	assert(count == 10u);
 	assert(nodes[8].token_id == 200u && nodes[8].parent_index == 1u && nodes[8].depth == 2u);
 	assert(nodes[9].token_id == 201u && nodes[9].parent_index == 8u && nodes[9].depth == 3u);

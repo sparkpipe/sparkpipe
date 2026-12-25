@@ -34,7 +34,7 @@ SparkStatus SparkWeightdLeaseTableDestroy(SparkWeightdLeaseTable *table);
 SparkStatus SparkWeightdLeaseAcquire(
     SparkWeightdLeaseTable *table,uint64_t owner,uint32_t lane,const SparkWeightdExpertKey *keys,uint32_t count,
         uint64_t *identifier);
-SparkStatus SparkWeightdLeaseReleaseLane(SparkWeightdLeaseTable *table,uint32_t lane,uint32_t *released_count);
+SparkStatus SparkWeightdLeaseReleaseForLane(SparkWeightdLeaseTable *table,uint32_t lane,uint32_t *released_count);
 const SparkWeightdLease *SparkWeightdLeaseFind(const SparkWeightdLeaseTable *table,uint64_t owner,uint64_t identifier);
 SparkStatus SparkWeightdLeaseRelease(SparkWeightdLeaseTable *table,uint64_t owner,uint64_t identifier);
 SparkStatus SparkWeightdLeaseReleaseOwner(SparkWeightdLeaseTable *table,uint64_t owner);

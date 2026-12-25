@@ -148,7 +148,7 @@ static inline int32_t HyDispatchMultiLinearMma(bool fp8_f32, const HyScaled *wei
 	if ( use_128 ) { tm = 128u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_128x128 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_128x128; }
 	else if ( rows <= 16u ) { tm = 16u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_16x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_16x64; }
 	else if ( rows <= 48u || n64 * ((rows + 63u) / 64u) < 48u ) { tm = 32u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_32x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_32x64; }
-	const SparkGpuArg a[4] = { SparkGpuArgBuf(&args, 136u, 8u), SparkGpuArgP(source), SparkGpuWord(rows), SparkGpuWord(K) };
+	const SparkGpuArg a[4] = { SparkGpuArgBuf(&args, 136u, 8u), SparkGpuArgP(source), SparkGpuArgU32(rows), SparkGpuArgU32(K) };
 	const uint32_t sh = (use_128 && !fp8_f32) ? 101376u : stg * (tm * 256u + tile_n * 128u);
 	return Hy4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, args.tp[args.cnt], 1u, 256u, 1u, sh, stream, a, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
@@ -372,11 +372,11 @@ static inline SparkStatus HyDispatchFusedMoePair(const HyConfig *g, bool fp8_f32
 	const SparkGpuArg a1[13] = {
 		SparkGpuArgP(layer->moe_w1.weight), SparkGpuArgP(layer->moe_w1.scale), SparkGpuArgP(layer->moe_w3.weight), SparkGpuArgP(layer->moe_w3.scale),
 		SparkGpuArgP(normed), SparkGpuArgP(state->packed_weight), SparkGpuArgP(state->route_source_token), SparkGpuArgP(state->group_row_offset),
-		SparkGpuArgP(state->expert_act), SparkGpuWord(g->local_experts), SparkGpuWord(moe_h), SparkGpuWord(g->moe_inter), SparkGpuArgF32(g->swiglu_limit)
+		SparkGpuArgP(state->expert_act), SparkGpuArgU32(g->local_experts), SparkGpuArgU32(moe_h), SparkGpuArgU32(g->moe_inter), SparkGpuArgF32(g->swiglu_limit)
 	};
 	const SparkGpuArg a2[8] = {
 		SparkGpuArgP(layer->moe_w2.weight), SparkGpuArgP(layer->moe_w2.scale), SparkGpuArgP(state->expert_act),
-		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->expert_out), SparkGpuWord(g->local_experts), SparkGpuWord(g->moe_inter), SparkGpuWord(moe_h)
+		SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->expert_out), SparkGpuArgU32(g->local_experts), SparkGpuArgU32(g->moe_inter), SparkGpuArgU32(moe_h)
 	};
 	if ( Hy4Skl2LaunchArgs(kId1[fp8_f32 ? 1u : 0u][idx], b1, 1u, 1u, 256u, 1u, sh1, stream, a1, 13u) != SPARK_GPU_SUCCESS ||
 		Hy4Skl2LaunchArgs(kId2[fp8_f32 ? 1u : 0u][idx], b2, 1u, 1u, 256u, 1u, sh2, stream, a2, 8u) != SPARK_GPU_SUCCESS )
@@ -561,7 +561,7 @@ static inline SparkStatus HyStepBegin(void *model, const SparkStageRunnerStep *s
 	HyFrame *frame = (HyFrame *)frame_void;
 	const CudaStageState *base = HyBaseC(state);
 	const HyConfig *g = HyCfg(state);
-	SparkStatus status = CudaTreeBeginC(step, false, 0);
+	SparkStatus status = CudaStageCheckTreeBeginC(step, false, 0);
 	if ( status != SPARK_STATUS_OK ) return status;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences > base->slots ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	frame->step = step; frame->stream = (SparkGpuStream)queue;
@@ -639,7 +639,7 @@ static inline SparkStatus HyKeepRows(void *model, const SparkStageRunnerStep *st
 {
 	HyState *state = (HyState *)model;
 	const HyConfig *g = HyCfg(state);
-	SparkStatus st = CudaTwoViewsC(g->page_slots, HyKvSlotBytes(g), state->kv_views, g->layers, HySlot(g),
+	SparkStatus st = CudaStageKeepMoveTwoViewsC(g->page_slots, HyKvSlotBytes(g), state->kv_views, g->layers, HySlot(g),
 		HyIndexSlotBytes(g), state->index_views, HyIndexKvLayers(g), g->index_dim, HyBaseC(state), step, kept, stream_void, true);
 	if ( st == SPARK_STATUS_OK && g->engram_layers != 0u )
 	{
@@ -795,7 +795,7 @@ static inline SparkStatus HyAddScaled(HyState *state, CudaStageTensors *t, uint3
 		if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
 		{
 			field->codec = HY_CODEC_FP8_BLOCK128;
-			return CudaAddFpChecked(t, g->tag, index, name, rows, cols, HY_FP8_BLOCK, &field->weight, &field->scale);
+			return CudaStageTensorsAddFp8BlockChecked(t, g->tag, index, name, rows, cols, HY_FP8_BLOCK, &field->weight, &field->scale);
 		}
 	}
 	if ( cols % HY_SCALE_GROUP != 0u )
