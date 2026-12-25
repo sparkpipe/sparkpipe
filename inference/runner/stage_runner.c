@@ -91,9 +91,7 @@ static int StageRunnerGpuAllocList(const StageRunnerGpuAllocSpec *specs, uint32_
 		if ( specs[i].bytes != 0u && SparkGpuMalloc(specs[i].ptr, (size_t)specs[i].bytes) != SPARK_GPU_SUCCESS ) return 0;
 	return 1;
 }
-
 static uint32_t StageRunnerGrid256(uint32_t n) { const uint64_t b = ((uint64_t)n + 255u) >> 8u; return b > 65535u ? 65535u : (uint32_t)b; }
-
 static SparkStatus StageRunnerCombineGatherBf16(void *combine_context, void *destination_device, const void *const *source_devices,
 	uint32_t source_count, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
@@ -110,7 +108,6 @@ static SparkStatus StageRunnerCombineGatherBf16(void *combine_context, void *des
 	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_gather_stripes_bf16, 1, StageRunnerGrid256((uint32_t)elements_per_rank), source_count, 1u, 256u, stream_handle,
 		SG_V(sources), SG_P(destination_device), SG_U32(source_count), SG_U32((uint32_t)elements_per_rank)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
-
 static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context, void *destination_device, const void *const *source_devices,
 	uint32_t source_count, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
@@ -122,7 +119,6 @@ static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context, void *de
 	return SparkTpLaunchSumRanksF32(stream_handle, destination_device, source_devices, source_count, (uint32_t)elements) == SPARK_GPU_SUCCESS ?
 		SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
-
 static SparkStatus StageRunnerCombineBf16(void *combine_context, void *destination_device, const void *source_device,
 	uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
@@ -132,7 +128,6 @@ static SparkStatus StageRunnerCombineBf16(void *combine_context, void *destinati
 	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_pair_bf16, 0, StageRunnerGrid256((uint32_t)elements), 1u, 1u, 256u, stream_handle,
 		SG_P(source_device), SG_P(destination_device), SG_U32((uint32_t)elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
-
 static SparkStatus StageRunnerCombineTp4Bf16(void *combine_context, void *destination_device, const void *const rank_devices[4], uint32_t tp_rank,
 	uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
@@ -144,7 +139,6 @@ static SparkStatus StageRunnerCombineTp4Bf16(void *combine_context, void *destin
 		SG_P(rank_devices[0]), SG_P(rank_devices[1]), SG_P(rank_devices[2]), SG_P(rank_devices[3]),
 		SG_P(destination_device), SG_U32((uint32_t)elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
-
 static SparkStatus StageRunnerCombineU64Max(void *combine_context, uint64_t *destination_device, const uint64_t *source_device,
 	uint32_t element_count, SparkDeviceQueue *stream_handle)
 {
@@ -226,10 +220,8 @@ static SparkStatus StageRunnerPrepareOutputs(SparkStageRunnerState *state, const
 	if ( status == SPARK_STATUS_OK ) *(volatile uint32_t *)state->route_fault_host = 0u;
 	return status != SPARK_STATUS_OK ? status : StageRunnerAllocateDistribution(state, runner, configuration);
 }
-
 static uint64_t StageRunnerStrayBit(const SparkStageRunnerState *state, uint32_t layer, uint32_t expert)
 { return (uint64_t)layer * state->geometry.experts + (uint64_t)expert; }
-
 static void SparkStageRunnerStrayAccount(SparkStageRunnerState *state, const SparkWeightdExpertKey *keys, uint32_t count)
 {
 	if ( state == 0 || state->stray_head_bits == 0 || keys == 0 ) return;
@@ -242,7 +234,6 @@ static void SparkStageRunnerStrayAccount(SparkStageRunnerState *state, const Spa
 		if ( (state->stray_head_bits[bit >> 3] & mask) == 0u ) { state->stray_count++; state->stray_seen_bits[bit >> 3] |= mask; }
 	}
 }
-
 static SparkStatus SparkStageRunnerStrayLoad(SparkStageRunnerState *state, const char *path)
 {
 	FILE *input;
@@ -266,7 +257,6 @@ static SparkStatus SparkStageRunnerStrayLoad(SparkStageRunnerState *state, const
 	fprintf(stderr, "sparkpipe_stage_runner: stray accounting armed head_keys=%u wset=%s\n", loaded, path);
 	return SPARK_STATUS_OK;
 }
-
 static void SparkStageRunnerStrayReport(const SparkStageRunnerState *state)
 {
 	uint64_t unique = 0u;
@@ -278,9 +268,7 @@ static void SparkStageRunnerStrayReport(const SparkStageRunnerState *state)
 		(unsigned long long)state->stray_selections, (unsigned long long)state->stray_count,
 		state->stray_selections != 0u ? (double)state->stray_count / (double)state->stray_selections : 0.0, (unsigned long long)unique, state->stray_head_keys);
 }
-
 static void StageRunnerEmbedCompletion(void *context, const SparkTpDeviceCollectiveCompletion *completion) { (void)context; (void)completion; }
-
 static SparkGpuError StageRunnerCopy(void *destination, const void *source, uint64_t bytes, SparkGpuStream stream)
 {
 	const SparkGpuError error = SparkGpuMemcpyAsync(destination, source, (size_t)bytes, SPARK_GPU_COPY_DEFAULT, stream);
@@ -319,7 +307,7 @@ static SparkStatus StageRunnerEnqueueGuarded(SparkStageRunnerState *state, const
 
 static SparkStatus StageRunnerMeshReady(SparkStageRunnerState *state, uint32_t rank, uint32_t timeout_milli)
 {
-	const uint64_t started = SparkMonotonicNs(), limit = (uint64_t)(timeout_milli != 0u ? timeout_milli : 300000u) * 1000000ull;
+	const uint64_t started = SparkMonotonicNs(), limit = (uint64_t)(timeout_milli ? timeout_milli : 300000u) * 1000000ull;
 	const struct timespec pause = {0, 20000000};
 	SparkStatus status;
 	uint32_t waited = 0u;
@@ -327,20 +315,21 @@ static SparkStatus StageRunnerMeshReady(SparkStageRunnerState *state, uint32_t r
 	{
 		if ( SparkMonotonicNs() - started > limit )
 		{
-			fprintf(stderr, "MESH-ATTACH-TIMEOUT rank=%u waited_ms=%llu: the local weightd's mesh did not become ready\n", rank,
+			fprintf(stderr, "MESH-ATTACH-TIMEOUT rank=%u waited_ms=%llu: weightd mesh not ready\n", rank,
 				(unsigned long long)((SparkMonotonicNs() - started) / 1000000ull));
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
-		waited = 1u; (void)nanosleep(&pause, 0);
+		waited = 1u;
+		(void)nanosleep(&pause, 0);
 	}
-	if ( status == SPARK_STATUS_OK && waited != 0u )
+	if ( status == SPARK_STATUS_OK && waited )
 		fprintf(stderr, "MESH-READY rank=%u waited_ms=%llu\n", rank, (unsigned long long)((SparkMonotonicNs() - started) / 1000000ull));
 	return status;
 }
 
 static SparkStatus StageRunnerVerifyCollectives(SparkStageRunnerState *state, SparkGpuStream stream)
 {
-	const SparkStatus status = state->device_collective_created != 0 ? SparkTpDeviceCollectiveVerifyDeferred(&state->device_collective, stream) : SPARK_STATUS_OK;
+	const SparkStatus status = state->device_collective_created ? SparkTpDeviceCollectiveVerifyDeferred(&state->device_collective, stream) : SPARK_STATUS_OK;
 	if ( status != SPARK_STATUS_OK ) fprintf(stderr, "sparkpipe_stage_runner: deferred collective rounds failed status=%d\n", (int)status);
 	return status;
 }
@@ -482,7 +471,7 @@ static SparkStatus StageRunnerRoundService(void *context, SparkDeviceQueue *stre
 static uint32_t StageRunnerPublishedService(void *context)
 {
 	SparkStageRunnerState *state = (SparkStageRunnerState *)context;
-	return state->device_collective_created != 0 ? SparkTpDeviceCollectivePublished(&state->device_collective) : 0u;
+	return state->device_collective_created ? SparkTpDeviceCollectivePublished(&state->device_collective) : 0u;
 }
 
 static void StageRunnerFailService(void *context, SparkStatus status)
@@ -653,7 +642,7 @@ static SparkStatus StageRunnerAttachWeights(SparkStageRunnerState *state, const 
 	state->weights = configuration->weights; state->rank_pack_path = configuration->rank_pack_path;
 	state->pass_pool_cap_bytes = configuration->streamed_prefill.expert_pool_cap_bytes;
 	state->kv_pool_hold = configuration->kv_pool_hold; state->kv_pool_context = configuration->kv_pool_context;
-	if ( state->pass_pool_cap_bytes != 0u && state->weights.expert_pool_cap_bytes != 0u )
+	if ( state->pass_pool_cap_bytes && state->weights.expert_pool_cap_bytes )
 	{
 		fprintf(stderr, "sparkpipe_stage_runner: a lane that switches to a %llu-byte expert pool for its streamed prefills starts with the whole arena, not a %llu-byte cap\n",
 			(unsigned long long)state->pass_pool_cap_bytes, (unsigned long long)state->weights.expert_pool_cap_bytes);
@@ -683,14 +672,19 @@ static SparkStatus StageRunnerCreateCollective(SparkStageRunnerState *state, con
 	SparkTpMeshFastLaunchersInstall();
 	state->device_collective_created = 1;
 	state->device_collective_deferred = device_config.wait_mode == SPARK_TP_DEVICE_COLLECTIVE_WAIT_HARDWARE ? 1u : 0u;
-	if ( state->lazy_pack != 0 && state->lazy_pack->attached.mesh_send_buffer_addr != 0 )
-		status = SparkTpDeviceCollectivePrepareReceiveBf16(&state->device_collective, (void *)(uintptr_t)state->lazy_pack->attached.mesh_send_buffer_addr, 0u,0u,0u,0u);
-	if ( (status == SPARK_STATUS_OK || status == SPARK_STATUS_BUSY) && state->device_collective_deferred != 0u )
+	if ( state->lazy_pack && state->lazy_pack->attached.mesh_send_buffer_addr )
+	{
+		void *send_buf = (void *)(uintptr_t)state->lazy_pack->attached.mesh_send_buffer_addr;
+		status = SparkTpDeviceCollectivePrepareReceiveBf16(&state->device_collective, send_buf, 0u, 0u, 0u, 0u);
+		if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_BUSY )
+			fprintf(stderr, "sparkpipe_stage_runner: mesh attach err rank=%u (check weightd)\n", device_config.tp_rank);
+	}
+	if ( (status == SPARK_STATUS_OK || status == SPARK_STATUS_BUSY) && state->device_collective_deferred )
 		status = StageRunnerMeshReady(state, device_config.tp_rank, device_config.connect_timeout_milli);
 	if ( status == SPARK_STATUS_OK && state->tp_degree >= STAGE_RUNNER_SPLIT_SUM_MIN_DEGREE )
 	{
 		state->sum_share_elements = (uint64_t)device_config.max_active_sequence_count * state->geometry.hidden / state->tp_degree;
-		if ( state->sum_share_elements != 0u && SparkGpuMalloc((void **)&state->sum_share, (size_t)state->sum_share_elements * sizeof(uint16_t)) != SPARK_GPU_SUCCESS )
+		if ( state->sum_share_elements && SparkGpuMalloc((void **)&state->sum_share, (size_t)state->sum_share_elements * sizeof(uint16_t)) != SPARK_GPU_SUCCESS )
 		{ state->sum_share = 0; state->sum_share_elements = 0u; status = SPARK_STATUS_CAPACITY_EXCEEDED; }
 	}
 	if ( status == SPARK_STATUS_OK ) StageRunnerSumSelection(state, device_config.max_active_sequence_count);
@@ -699,10 +693,10 @@ static SparkStatus StageRunnerCreateCollective(SparkStageRunnerState *state, con
 
 static SparkStatus StageRunnerSliceHead(SparkStageRunnerState *state, const SparkStageRunner *runner)
 {
-	if ( runner->owns_embedding != 0u && StageRunnerSlice(state, state->geometry.embed_offset, state->geometry.embed_bytes, &state->embed_weight) != SPARK_STATUS_OK )
+	if ( runner->owns_embedding && StageRunnerSlice(state, state->geometry.embed_offset, state->geometry.embed_bytes, &state->embed_weight) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-	if ( runner->owns_final_head == 0u ) return SPARK_STATUS_OK;
-	if ( (state->geometry.head_prenormed == 0u && StageRunnerSlice(state, state->geometry.head_norm_offset, state->geometry.head_norm_bytes, &state->head_norm_weight) != SPARK_STATUS_OK) ||
+	if ( !runner->owns_final_head ) return SPARK_STATUS_OK;
+	if ( (!state->geometry.head_prenormed && StageRunnerSlice(state, state->geometry.head_norm_offset, state->geometry.head_norm_bytes, &state->head_norm_weight) != SPARK_STATUS_OK) ||
 		StageRunnerSlice(state, state->geometry.head_offset, state->geometry.head_bytes, &state->head_weight) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	return SPARK_STATUS_OK;
@@ -713,7 +707,7 @@ static SparkStatus StageRunnerCreateHead(SparkStageRunnerState *state, const Spa
 	const uint64_t shard_rows = state->vocab_slice_rows, dim = state->geometry.hidden;
 	const uint64_t scratch_rows = state->head_capacity < 64u ? state->head_capacity : 64u;
 	if ( StageRunnerSliceHead(state, runner) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-	if ( runner->owns_final_head == 0u ) return SPARK_STATUS_OK;
+	if ( !runner->owns_final_head ) return SPARK_STATUS_OK;
 	state->head_scratch_capacity = (uint32_t)scratch_rows; if ( (dim % 256u) != 0u ) return SPARK_STATUS_OK;
 	const StageRunnerGpuAllocSpec specs[] = {
 		{ (void **)&state->head_certified_fp8_payload, shard_rows * dim },
@@ -981,7 +975,7 @@ static SparkStatus StageRunnerAllocateDistribution(SparkStageRunnerState *state,
 	{ fprintf(stderr, "sparkpipe_stage_runner: distribution refused: vocab %u exceeds %u ranks of %llu head rows\n", state->vocab, runner->tp_degree, (unsigned long long)slice); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
 	state->distribution_sub_rows = 1u;
 	state->distribution_chunk_rows = (uint32_t)(rows < 32u ? rows : 32u);
-	if ( runner->tp_degree > 1u && state->device_collective_created != 0 )
+	if ( runner->tp_degree > 1u && state->device_collective_created )
 	{
 		const uint32_t elements = 2u * (uint32_t)slice;
 		uint32_t sub_rows;
@@ -1085,7 +1079,7 @@ static SparkStatus StageRunnerDistribution(SparkStageRunnerState *state, const S
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( tp == 1u )
 			status = StageRunnerSampleDistribution(state, state->distribution_logits, (uint64_t)rows * slice, slice, slice, first, rows, stream);
-		else if ( state->device_collective_created != 0 )
+		else if ( state->device_collective_created )
 		{
 			SparkTpDeviceCollectiveSubmission submission;
 			StageRunnerSubmissionInit(&submission, state->device_collective_deferred, state, stream, rows * state->distribution_sub_rows, state->distribution_logits, state->distribution_gathered, state->tp_next_ordinal++);
@@ -1118,7 +1112,7 @@ static SparkStatus StageRunnerCheckResident(SparkStageRunnerState *state)
 static SparkStatus StageRunnerChainBegin(SparkStageRunnerState *state, uint64_t request_id)
 {
 	SparkStatus status = StageRunnerVerifyCollectives(state, state->stream);
-	if ( status == SPARK_STATUS_OK && state->device_collective_created != 0 )
+	if ( status == SPARK_STATUS_OK && state->device_collective_created )
 		status = SparkTpDeviceCollectiveChainKeyQueue(&state->device_collective, request_id, (void *)state->stream);
 	return status;
 }
@@ -1126,7 +1120,7 @@ static SparkStatus StageRunnerChainBegin(SparkStageRunnerState *state, uint64_t 
 static SparkStatus StageRunnerChainEnd(SparkStageRunnerState *state, SparkGpuStream stream)
 {
 	SparkStatus status = StageRunnerVerifyCollectives(state, stream);
-	if ( status == SPARK_STATUS_OK && state->device_collective_created != 0 )
+	if ( status == SPARK_STATUS_OK && state->device_collective_created )
 		status = SparkTpDeviceCollectiveEndChain(&state->device_collective, stream);
 	return status;
 }
@@ -1574,7 +1568,7 @@ static uint32_t StageRunnerGraphSlot(uint32_t key, uint32_t rows, uint32_t sampl
 { return (((last_rows != 0u ? 2u : 0u) + (sampled != 0u ? 1u : 0u)) * STAGE_RUNNER_GRAPH_KEYS + key - 1u) * STAGE_RUNNER_GRAPH_ROWS + rows - 1u; }
 
 static uint32_t StageRunnerGraphCollectiveReady(const SparkStageRunnerState *state)
-{ return state->device_collective_created != 0 ? (state->device_collective_deferred != 0u ? 1u : 0u) : (state->tp_degree == 1u ? 1u : 0u); }
+{ return state->device_collective_created ? (state->device_collective_deferred != 0u ? 1u : 0u) : (state->tp_degree == 1u ? 1u : 0u); }
 
 static uint32_t StageRunnerGraphEligible(const SparkStageRunnerState *state, const SparkStageRunner *runner, uint32_t key, uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t tree, uint32_t last_rows_only)
 {
@@ -1696,9 +1690,9 @@ static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkSta
 	StageRunnerGraphEvictLru(state, slot);
 	const uint64_t avail_before = StageRunnerMemInfo(0);
 	LmWeightPrefetchPlan *prefetch = StageRunnerGraphPrefetch(state, slot);
-	if ( state->device_collective_created != 0 ) SparkTpMeshFastHybridPreMap(stream);
+	if ( state->device_collective_created ) SparkTpMeshFastHybridPreMap(stream);
 	SparkStatus status = prefetch == 0 ? SPARK_STATUS_CAPACITY_EXCEEDED :
-		state->device_collective_created != 0 ? SparkTpDeviceCollectiveArmCapture(&state->device_collective) : SPARK_STATUS_OK;
+		state->device_collective_created ? SparkTpDeviceCollectiveArmCapture(&state->device_collective) : SPARK_STATUS_OK;
 	memset(&info, 0, sizeof(info));
 	if ( status == SPARK_STATUS_OK ) status = SparkDeviceProgramRecord(state->queue, "stage runner decode step");
 	if ( status == SPARK_STATUS_OK )
@@ -1709,7 +1703,7 @@ static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkSta
 		if ( status == SPARK_STATUS_OK ) status = finished;
 		if ( LmWeightPrefetchDisarm(prefetch, status == SPARK_STATUS_OK ? 1u : 0u) != SPARK_GPU_SUCCESS && status == SPARK_STATUS_OK ) status = SPARK_STATUS_CAPACITY_EXCEEDED;
 	}
-	if ( state->device_collective_created != 0 ) (void)SparkTpDeviceCollectiveDisarmCapture(&state->device_collective);
+	if ( state->device_collective_created ) (void)SparkTpDeviceCollectiveDisarmCapture(&state->device_collective);
 	if ( status == SPARK_STATUS_OK && program != 0 ) status = SparkDeviceProgramGetInfo(program, &info);
 	if ( status != SPARK_STATUS_OK || program == 0 || prefetch == 0 || prefetch->dropped != 0u )
 	{
@@ -1737,8 +1731,8 @@ static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkSta
 
 static SparkStatus StageRunnerGraphLaunch(SparkStageRunnerState *state, SparkDeviceProgram *program, SparkGpuStream stream)
 {
-	SparkStatus status = state->device_collective_created != 0 ? SparkTpDeviceCollectiveGraphPreLaunch(&state->device_collective, stream) : SPARK_STATUS_OK;
-	if ( status == SPARK_STATUS_OK && state->device_collective_created != 0 ) status = SparkTpDeviceCollectiveGraphCancelSeed(&state->device_collective, stream);
+	SparkStatus status = state->device_collective_created ? SparkTpDeviceCollectiveGraphPreLaunch(&state->device_collective, stream) : SPARK_STATUS_OK;
+	if ( status == SPARK_STATUS_OK && state->device_collective_created ) status = SparkTpDeviceCollectiveGraphCancelSeed(&state->device_collective, stream);
 	const uint64_t started = SparkMonotonicNs();
 	if ( status == SPARK_STATUS_OK ) status = SparkDeviceProgramRun(program, state->queue, 0, 0u);
 	state->timing_graph_ns += SparkMonotonicNs() - started; state->timing_graph_steps++;
@@ -1748,7 +1742,7 @@ static SparkStatus StageRunnerGraphLaunch(SparkStageRunnerState *state, SparkDev
 }
 
 static SparkStatus StageRunnerGraphSettleBegin(SparkStageRunnerState *state, SparkGpuStream stream)
-{ return state->graph_launched != 0u && state->device_collective_created != 0 ? SparkTpDeviceCollectiveGraphSettleBegin(&state->device_collective, (void *)stream) : SPARK_STATUS_OK; }
+{ return state->graph_launched != 0u && state->device_collective_created ? SparkTpDeviceCollectiveGraphSettleBegin(&state->device_collective, (void *)stream) : SPARK_STATUS_OK; }
 
 static SparkStatus StageRunnerGraphSettleFinish(SparkStageRunnerState *state)
 {
@@ -1766,7 +1760,7 @@ static void StageRunnerTiming(SparkStageRunnerState *state, uint32_t rank, uint6
 {
 	SparkTpDeviceCollectiveHardwareTiming step;
 	state->timing_submit_ns += submit_ns; state->timing_steps += steps_run;
-	if ( state->device_collective_created != 0 && SparkTpDeviceCollectiveHardwareStats(&state->device_collective, &step) == SPARK_STATUS_OK )
+	if ( state->device_collective_created && SparkTpDeviceCollectiveHardwareStats(&state->device_collective, &step) == SPARK_STATUS_OK )
 	{
 		state->timing_wait.source_wait_ns += step.source_wait_ns; state->timing_wait.peer_wait_ns += step.peer_wait_ns;
 		state->timing_wait.copy_ns += step.copy_ns; state->timing_wait.combine_ns += step.combine_ns;
@@ -2123,7 +2117,7 @@ SparkStatus SparkStageRunnerSubmit(SparkStageRunner *runner, const SparkStageRun
 	{
 		if ( state->dispatch_queued != 0u || state->graph_launched != 0u ) StageRunnerSettleDispatch(state);
 		state->graph_launched = 0u;
-		if ( state->device_collective_created != 0 )
+		if ( state->device_collective_created )
 		{
 			if ( SparkTpDeviceCollectiveEndChain(&state->device_collective, state->stream) == SPARK_STATUS_BUSY )
 			{ StageRunnerSettleDispatch(state); (void)SparkTpDeviceCollectiveEndChain(&state->device_collective, state->stream); }
@@ -2416,7 +2410,7 @@ void SparkStageRunnerDestroy(SparkStageRunner *runner)
 	state->queue = 0; StageRunnerDestroyLanes(state); StageRunnerGraphPrefetchFree(state); StageRunnerTapFree(state); SparkStageRunnerStrayReport(state);
 	free(state->deferred_tokens); free(state->step_frame); free(state->stray_head_bits); free(state->stray_seen_bits);
 	state->stray_head_bits = 0; state->stray_seen_bits = 0;
-	if ( state->device_collective_created != 0 )
+	if ( state->device_collective_created )
 	{
 		SparkTpDeviceCollectiveDestroy(&state->device_collective);
 		if ( state->device_collective.implementation != 0 ) return;

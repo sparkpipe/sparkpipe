@@ -505,13 +505,13 @@
       "packed_lines": 24
     },
     "inference/runner/stage_runner.c": {
-      "tokens": 31106,
-      "lines": 2452,
+      "tokens": 31082,
+      "lines": 2446,
       "max_func_tokens": 1442,
       "max_func_lines": 90,
-      "long_lines": 506,
+      "long_lines": 503,
       "max_line_chars": 357,
-      "packed_lines": 215
+      "packed_lines": 214
     },
     "inference/runner/stage_serving_adapter.c": {
       "tokens": 19288,

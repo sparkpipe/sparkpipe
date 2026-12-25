@@ -639,6 +639,7 @@ PYTHON_TESTS := \
 	tests/test_model_api_accept.py \
 	tests/test_model_api_cancel.py \
 	tests/test_model_api_utf8.py \
+	tests/test_dsv41_tp4_rollout.py \
 	tests/test_no_python_in_production.py \
 	tests/test_gen_geometry_header.py \
 	tests/test_motif_schedule.py \
