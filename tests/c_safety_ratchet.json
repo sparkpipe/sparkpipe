@@ -96,10 +96,6 @@
       "bare_int_types": 26,
       "hot_heap_allocs": 21
     },
-    "model-families/dsv41_flash/device/dsv41_flash_device_stage.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 4
-    },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
       "bare_int_types": 16,
       "hot_heap_allocs": 26
@@ -196,10 +192,6 @@
       "bare_int_types": 54,
       "hot_heap_allocs": 12
     },
-    "node/model_api.c": {
-      "bare_int_types": 190,
-      "hot_heap_allocs": 84
-    },
     "node/model_residentd.c": {
       "bare_int_types": 87,
       "hot_heap_allocs": 18
@@ -219,10 +211,6 @@
     "runtime/arena.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "runtime/chat_template.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 5
     },
     "runtime/device/device.c": {
       "bare_int_types": 6,
@@ -253,7 +241,7 @@
       "hot_heap_allocs": 26
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
-      "bare_int_types": 43,
+      "bare_int_types": 42,
       "hot_heap_allocs": 24
     },
     "runtime/device/program.c": {
@@ -311,10 +299,6 @@
     "runtime/spark_expert_working_set.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 5
-    },
-    "runtime/spark_weightd.c": {
-      "bare_int_types": 206,
-      "hot_heap_allocs": 51
     },
     "runtime/spark_weightd_attach.c": {
       "bare_int_types": 0,
@@ -383,10 +367,6 @@
     "src/spark_sha256.c": {
       "bare_int_types": 14,
       "hot_heap_allocs": 2
-    },
-    "text/tokenizer.c": {
-      "bare_int_types": 9,
-      "hot_heap_allocs": 85
     },
     "tools/metal_stage_run.c": {
       "bare_int_types": 28,

@@ -610,7 +610,7 @@ static SparkStatus SparkKvCacheArenaEvictResidentBlock(SparkKvCacheArena *arena,
         if (status == SPARK_STATUS_IO_ERROR) {
             block->flags |= SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED;
             arena->park_failure_count += 1u;
-            fprintf(stderr, "KV-PARK-FAILED page=%u generation=%llu failures=%llu\n", block->logical_block_index,
+            fprintf(stderr, "KV-PARK-FAILED page=%u generation=%lu failures=%lu\n", block->logical_block_index,
                 (uint64_t)block->generation, (uint64_t)arena->park_failure_count);
             return status;
         }
@@ -707,7 +707,7 @@ static SparkStatus SparkKvCacheArenaTrimResidentBlocksWithPrefetchProtection(Spa
         if (status == SPARK_STATUS_IO_ERROR && last_resort == 0u) continue;
         if (status == SPARK_STATUS_IO_ERROR) {
             arena->park_stall_count += 1u;
-            fprintf(stderr, "KV-PARK-STALLED page=%u park_failed=%u stalls=%llu\n", victim->logical_block_index,
+            fprintf(stderr, "KV-PARK-STALLED page=%u park_failed=%u stalls=%lu\n", victim->logical_block_index,
                 SparkKvCacheArenaParkFailedCount(arena), (uint64_t)arena->park_stall_count);
             if (arena->park_degraded == 0u) {
                 arena->park_degraded = 1u;

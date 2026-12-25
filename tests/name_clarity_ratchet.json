@@ -1083,13 +1083,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "node/model_api.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "node/model_batch.c": {
       "long_func_names": 0,
       "max_func_name_chars": 19,
@@ -1259,9 +1252,9 @@
       "sibling_collisions": 0
     },
     "runtime/model_resident_ipc.c": {
-      "long_func_names": 23,
+      "long_func_names": 20,
       "max_func_name_chars": 52,
-      "wordy_func_names": 59,
+      "wordy_func_names": 43,
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
@@ -1315,10 +1308,10 @@
       "sibling_collisions": 0
     },
     "runtime/pipeline_runtime.c": {
-      "long_func_names": 3,
-      "max_func_name_chars": 44,
-      "wordy_func_names": 19,
-      "max_func_name_words": 8,
+      "long_func_names": 0,
+      "max_func_name_chars": 39,
+      "wordy_func_names": 6,
+      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "runtime/prefix_index_file.c": {
@@ -1338,8 +1331,8 @@
     "runtime/spark_weightd.c": {
       "long_func_names": 0,
       "max_func_name_chars": 36,
-      "wordy_func_names": 54,
-      "max_func_name_words": 7,
+      "wordy_func_names": 15,
+      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "runtime/spark_weightd_absent.c": {
@@ -1735,11 +1728,11 @@
       "sibling_collisions": 0
     },
     "text/tokenizer.c": {
-      "long_func_names": 16,
-      "max_func_name_chars": 49,
-      "wordy_func_names": 63,
-      "max_func_name_words": 9,
-      "sibling_collisions": 2
+      "long_func_names": 0,
+      "max_func_name_chars": 39,
+      "wordy_func_names": 5,
+      "max_func_name_words": 7,
+      "sibling_collisions": 0
     },
     "text/tokenizer_sidecar.c": {
       "long_func_names": 1,

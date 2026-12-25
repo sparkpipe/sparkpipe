@@ -1,0 +1,80 @@
+#ifndef SPARKPIPE_JSON_OBJ_ITER_H
+#define SPARKPIPE_JSON_OBJ_ITER_H
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sparkpipe/spark_json.h"
+
+typedef struct SparkDynText {
+	char *bytes;
+	size_t length, capacity;
+} SparkDynText;
+
+static inline void spark_dyn_text_free(SparkDynText *t)
+{
+	free(t->bytes);
+	t->bytes = 0;
+	t->length = 0u;
+	t->capacity = 0u;
+}
+
+static inline int32_t spark_dyn_text_grow_alloc(SparkDynText *t, size_t needed)
+{
+	size_t cap = t->capacity != 0u ? t->capacity : 256u;
+	char *grown;
+	while (needed > cap)
+		cap = cap <= SIZE_MAX / 2u ? cap * 2u : needed;
+	grown = (char *)realloc(t->bytes, cap);
+	if (grown == 0)
+		return 0;
+	t->bytes = grown;
+	t->capacity = cap;
+	return 1;
+}
+
+static inline int32_t spark_dyn_text_push_bytes(SparkDynText *t, const char *s, size_t n)
+{
+	if (s == 0)
+		return 1;
+	if (n > SIZE_MAX - 1u || t->length > SIZE_MAX - 1u - n)
+		return 0;
+	if (t->length + n + 1u > t->capacity && !spark_dyn_text_grow_alloc(t, t->length + n + 1u))
+		return 0;
+	if (n != 0u)
+		memcpy(t->bytes + t->length, s, n);
+	t->length += n;
+	t->bytes[t->length] = '\0';
+	return 1;
+}
+
+static inline int32_t spark_dyn_text_push_cstr(SparkDynText *t, const char *s)
+{
+	return s == 0 ? 1 : spark_dyn_text_push_bytes(t, s, strlen(s));
+}
+
+static inline int32_t spark_json_next_obj_key(
+	const SparkJsonDocument *doc, int32_t obj_tok, int32_t after_val)
+{
+	int32_t end_pos = doc->tokens[obj_tok].end;
+	int32_t val_end = doc->tokens[after_val].end;
+	int32_t idx = after_val + 1;
+	while (idx < (int32_t)doc->token_count && doc->tokens[idx].start < val_end)
+		idx++;
+	if (idx < (int32_t)doc->token_count && doc->tokens[idx].start < end_pos &&
+		doc->tokens[idx].parent == obj_tok)
+		return idx;
+	return -1;
+}
+
+static inline int32_t spark_json_tok_is_null(const SparkJsonDocument *doc, int32_t tok)
+{
+	size_t n = sizeof("null") - 1u;
+	if (tok < 0 || !SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_PRIMITIVE))
+		return 0;
+	return ((size_t)(doc->tokens[tok].end - doc->tokens[tok].start) == n &&
+		strncmp(doc->text + doc->tokens[tok].start, "null", n) == 0) ? 1 : 0;
+}
+
+#endif

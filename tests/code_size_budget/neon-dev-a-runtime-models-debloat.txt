@@ -1,0 +1,2 @@
++27863
+AXIOM-001 C11 <=60L/<=5-param/<=15-cog decomposition, 1==1 DRY modularization, and native C11 OpenAI tool calling.

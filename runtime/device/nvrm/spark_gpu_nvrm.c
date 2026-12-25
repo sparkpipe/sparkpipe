@@ -945,7 +945,7 @@ SparkGpuError SparkGpuStreamEndCapture(SparkGpuStream stream, SparkGpuGraph *gra
 	return(SPARK_GPU_SUCCESS);
 }
 
-SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, unsigned long long flags)
+SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, uint64_t flags)
 {
 	struct SparkNvrmGpuGraphExec *created;
 	if ( exec == 0 || graph == 0 || graph->program == 0 || flags != 0u )

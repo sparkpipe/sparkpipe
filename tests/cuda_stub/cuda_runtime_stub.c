@@ -2504,7 +2504,7 @@ SparkGpuError SparkGpuEventRecord(SparkGpuEvent event, SparkGpuStream stream) { 
 SparkGpuError SparkGpuEventQuery(SparkGpuEvent event) { return cudaEventQuery((cudaEvent_t)event); }
 SparkGpuError SparkGpuEventSynchronize(SparkGpuEvent event) { return cudaEventSynchronize((cudaEvent_t)event); }
 SparkGpuError SparkGpuEventElapsedTime(float *milliseconds, SparkGpuEvent start, SparkGpuEvent stop) { return cudaEventElapsedTime(milliseconds, (cudaEvent_t)start, (cudaEvent_t)stop); }
-SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, unsigned long long flags) { cudaGraphExec_t ce = 0; cudaError_t e = cudaGraphInstantiate(&ce, (cudaGraph_t)graph, flags); if (exec) *exec = (SparkGpuGraphExec)ce; return e; }
+SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, uint64_t flags) { cudaGraphExec_t ce = 0; cudaError_t e = cudaGraphInstantiate(&ce, (cudaGraph_t)graph, flags); if (exec) *exec = (SparkGpuGraphExec)ce; return e; }
 SparkGpuError SparkGpuGraphUpload(SparkGpuGraphExec exec, SparkGpuStream stream) { return cudaGraphUpload((cudaGraphExec_t)exec, (cudaStream_t)stream); }
 SparkGpuError SparkGpuGraphLaunch(SparkGpuGraphExec exec, SparkGpuStream stream) { return cudaGraphLaunch((cudaGraphExec_t)exec, (cudaStream_t)stream); }
 SparkGpuError SparkGpuGraphGetNodes(SparkGpuGraph graph, SparkGpuGraphNode *nodes, size_t *count) { (void)graph; (void)nodes; if (count) *count = 0u; return SPARK_GPU_SUCCESS; }
