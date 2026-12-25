@@ -9,6 +9,7 @@
     out_q = (dv_ >= 2) ? qv_ : ((dv_ == 1) ? nv_ : 0xFFFFFFFF); out_r = (dv_ >= 2) ? rv_ : ((dv_ == 1) ? 0 : nv_); }
 @export macro u32_divmod(num, den, out_q, out_r) { reg u32 nv = num; reg u32 dv = den;
     if (const_p2(dv) != 0) { out_q = nv >> ctz(dv); out_r = nv & (dv - 1); } else { reg u32 rx_ = 0; u32_rcp(dv, rx_); u32_divmod_rcp(nv, dv, rx_, out_q, out_r); } }
+import "stdlib/nvfp_mma.skl2";
 @export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
 @export macro block_sum_128_exact(val, red4, wid, lane, out_sum) {
     reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(red4, wid, ws_); } barrier();
@@ -695,23 +696,14 @@
     }
 }
 @export macro nvfp4_gu1r(w1g, s1g, w3g, s3g, wo, a_row, chunks32, sub_lane, g, u) {
-    g = 0.0f; u = 0.0f;
-    pipeline(2) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
-        reg u32x4 _gw = ldg128_stream(ptr_add(w1g, wo + _b, 16));
-        reg u32x4 _uw = ldg128_stream(ptr_add(w3g, wo + _b, 16));
+    g = 0.0f; u = 0.0f; reg u32 _wo = wo;
+    pipeline(3) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+        reg u32x4 _gw = ldg128_stream(ptr_add(w1g, _wo + _b, 16));
+        reg u32x4 _uw = ldg128_stream(ptr_add(w3g, _wo + _b, 16));
         reg u32 _bi = _b;
-        reg u32 _sc0 = ldg16_persist(ptr_add(s1g, wo + _bi, 2));
-        reg u32 _sc1 = ldg16_persist(ptr_add(s3g, wo + _bi, 2));
-        reg f32x4 _sf; nvfp4_sc4(pack_u16x2(_sc0, _sc1), _sf);
-        unroll (h_ = 0..2) {
-            reg f32 gp0 = 0.0f; reg f32 gp1 = 0.0f; reg f32 up0 = 0.0f; reg f32 up1 = 0.0f;
-            reg u32x4 _a = ldg128_persist(ptr_add(a_row, (_bi << 2) + (h_ << 1), 16));
-            nvfp4_dot8(_gw[h_ << 1], _a, gp0, gp1); nvfp4_dot8(_uw[h_ << 1], _a, up0, up1);
-            _a = ldg128_persist(ptr_add(a_row, (_bi << 2) + (h_ << 1) + 1, 16));
-            nvfp4_dot8(_gw[(h_ << 1) + 1], _a, gp0, gp1); nvfp4_dot8(_uw[(h_ << 1) + 1], _a, up0, up1);
-            g = fma(gp0 + gp1, (h_ == 0) ? _sf.x : _sf.y, g);
-            u = fma(up0 + up1, (h_ == 0) ? _sf.z : _sf.w, u);
-        }
+        reg u64 _ap = ptr_add(a_row, _bi << 2, 16);
+        nvfp_one_w(g, ptr_add(s1g, _wo + _bi, 2), _gw, _ap);
+        nvfp_one_w(u, ptr_add(s3g, _wo + _bi, 2), _uw, _ap);
     }
 }
 @export macro nvfp4_w1w3_2r(w1_0, s1_0, w3_0, s3_0, w1_1, s1_1, w3_1, s3_1, a_row, chunks32, sub_lane, g0, u0, g1, u1) {
@@ -870,17 +862,10 @@
 }
 @export macro nvfp4_w2_dot32(w_row, sc_row, a_row, chunks32, sub_lane, out_d) {
     out_d = 0.0f;
-    pipeline(2) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+    pipeline(4) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
         reg u32x4 _w1 = ldg128_stream(ptr_add(w_row, _b, 16));
         reg u32 _bi = _b;
-        reg u32 _sc1 = ldg16_persist(ptr_add(sc_row, _bi, 2));
-        reg f32x4 _sf; nvfp4_sc4(_sc1, _sf); reg f32 _d0 = 0.0f;
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _bi << 2, 16));
-        reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_bi << 2) + 1, 16));
-        nvfp4_dot16_lowreg(_w1[0], _w1[1], _a0, _a1, _d0); out_d = fma(_d0, _sf.x, out_d);
-        _a0 = ldg128_persist(ptr_add(a_row, (_bi << 2) + 2, 16));
-        _a1 = ldg128_persist(ptr_add(a_row, (_bi << 2) + 3, 16));
-        nvfp4_dot16_lowreg(_w1[2], _w1[3], _a0, _a1, _d0); out_d = fma(_d0, _sf.y, out_d);
+        nvfp_one_w(out_d, ptr_add(sc_row, _bi, 2), _w1, ptr_add(a_row, _bi << 2, 16));
     }
 }
 @export macro online_softmax_step_f32(sc, rmax, rsum, out_rf, out_w) {

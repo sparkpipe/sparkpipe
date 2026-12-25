@@ -1,3 +1,57 @@
+macro nvfp_dot2(INIT, w_word, sh, a_ptr, p) {
+    reg u32 a_ = ldg32_persist(a_ptr);
+    reg f32x2 d_ = cvt_e2m1x2_f32x2(w_word >> sh);
+    if constexpr (INIT == 1) {
+        p[0] = d_.x * bf16_lo(a_);
+        p[1] = d_.y * bf16_hi(a_);
+    } else {
+        p[0] = fma(d_.x, bf16_lo(a_), p[0]);
+        p[1] = fma(d_.y, bf16_hi(a_), p[1]);
+    }
+}
+
+@export macro nvfp_half(acc, sc, w0, w1, ap) {
+    reg f32 p_[2];
+    nvfp_dot2(1, w0, 0, ap, p_);
+    unroll (k_ = 1..4) {
+        nvfp_dot2(0, w0, k_ << 3, ptr_add(ap, k_, 4), p_);
+    }
+    unroll (k_ = 0..4) {
+        nvfp_dot2(0, w1, k_ << 3, ptr_add(ap, 4 + k_, 4), p_);
+    }
+    acc = fma(sc, p_[0] + p_[1], acc);
+}
+
+@export macro nvfp_one_w(acc, sc_p, wv, ap) {
+    reg u32 m_ = ldg16_persist(sc_p) & 0x7F7F;
+    m_ = m_ - (((m_ + 0x0101) >> 7) & 0x0101);
+    nvfp_half(acc, cvt_e4m3x4_f32x4(m_).x, wv[0], wv[1], ap);
+    nvfp_half(acc, cvt_e4m3x4_f32x4(m_ >> 8).x, wv[2], wv[3], ptr_add(ap, 2, 16));
+}
+
+macro fp8_dot2(INIT, w0, sel, a_ptr, p) {
+    reg u32 a_ = ldg32_persist(a_ptr);
+    reg u32 d_ = cvt_e4m3x2_bf16x2(w0, sel);
+    if constexpr (INIT == 1) {
+        p[0] = bf16_lo(d_) * bf16_lo(a_);
+        p[1] = bf16_hi(d_) * bf16_hi(a_);
+    } else {
+        p[0] = fma(bf16_lo(d_), bf16_lo(a_), p[0]);
+        p[1] = fma(bf16_hi(d_), bf16_hi(a_), p[1]);
+    }
+}
+
+@export macro fp8_half(acc, sc, wv, ap) {
+    reg f32 p_[2];
+    fp8_dot2(1, wv[0], 0x1404, ap, p_);
+    fp8_dot2(0, wv[0], 0x3424, ptr_add(ap, 1, 4), p_);
+    unroll (k_ = 1..4) {
+        fp8_dot2(0, wv[k_], 0x1404, ptr_add(ap, k_ << 1, 4), p_);
+        fp8_dot2(0, wv[k_], 0x3424, ptr_add(ap, (k_ << 1) + 1, 4), p_);
+    }
+    acc = fma(sc, p_[0] + p_[1], acc);
+}
+
 @export macro nvfp_sc_pack(sc_raw, sp0, sp1) {
     reg u32 m_ = sc_raw & 0x7F7F7F7F;
     m_ = m_ - (((m_ + 0x01010101) >> 7) & 0x01010101);
@@ -76,14 +130,14 @@ macro nvfp_c4_kh(MF, sh_off, sc_p, af, acc) {
     }
 }
 
-macro nvfp_sc_half(sc_raw, hi, sp) {
+@export macro nvfp_sc_half(sc_raw, hi, sp) {
     reg u32 m_ = (hi == 0) ? (sc_raw & 0x7F7F) : ((sc_raw >> 16) & 0x7F7F);
     m_ = m_ - (((m_ + 0x0101) >> 7) & 0x0101);
     reg f32x4 f_ = cvt_e4m3x4_f32x4(m_);
     sp = pack_bf16x2(f_[0], f_[1]);
 }
 
-macro nvfp_w_sub(w0, w1, sh, sc_rep, out_b) {
+@export macro nvfp_w_sub(w0, w1, sh, sc_rep, out_b) {
     reg u32 p_ = ((w0 >> sh) & 0xFF) | (((w1 >> sh) & 0xFF) << 8);
     reg f32x4 f_ = cvt_e2m1x4_f32x4(p_, 0);
     out_b = pack_u32x2(
