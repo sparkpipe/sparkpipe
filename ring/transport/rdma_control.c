@@ -91,6 +91,17 @@ static SparkStatus rdma_control_wait(int32_t fd, int16_t events, uint64_t deadli
     }
 }
 
+static SparkStatus rdma_control_handle_io_error(int32_t fd, int16_t events, uint64_t deadline_ns)
+{
+    if (errno == EINTR) {
+        return SPARK_STATUS_OK;
+    }
+    if (errno != EAGAIN && errno != EWOULDBLOCK) {
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
+    return rdma_control_wait(fd, events, deadline_ns);
+}
+
 SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
     int32_t fd,
     void *buffer,
@@ -99,10 +110,7 @@ SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
 {
     uint8_t *cursor = (uint8_t *)buffer;
     uint64_t done = 0u;
-    if (fd < 0 || buffer == 0) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (bytes == 0u || deadline_ns == 0u) {
+    if (fd < 0 || buffer == 0 || bytes == 0u || deadline_ns == 0u) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     while (done < bytes) {
@@ -114,14 +122,8 @@ SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
         if (result == 0) {
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
-        if (errno == EINTR) {
-            continue;
-        }
-        if (errno != EAGAIN && errno != EWOULDBLOCK) {
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        }
         {
-            SparkStatus status = rdma_control_wait(fd, POLLIN, deadline_ns);
+            SparkStatus status = rdma_control_handle_io_error(fd, POLLIN, deadline_ns);
             if (status != SPARK_STATUS_OK) {
                 return status;
             }
@@ -142,10 +144,7 @@ SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
 #ifdef MSG_NOSIGNAL
     send_flags = MSG_NOSIGNAL;
 #endif
-    if (fd < 0 || buffer == 0) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (bytes == 0u || deadline_ns == 0u) {
+    if (fd < 0 || buffer == 0 || bytes == 0u || deadline_ns == 0u) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     while (done < bytes) {
@@ -157,14 +156,8 @@ SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
         if (result == 0) {
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
-        if (errno == EINTR) {
-            continue;
-        }
-        if (errno != EAGAIN && errno != EWOULDBLOCK) {
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        }
         {
-            SparkStatus status = rdma_control_wait(fd, POLLOUT, deadline_ns);
+            SparkStatus status = rdma_control_handle_io_error(fd, POLLOUT, deadline_ns);
             if (status != SPARK_STATUS_OK) {
                 return status;
             }

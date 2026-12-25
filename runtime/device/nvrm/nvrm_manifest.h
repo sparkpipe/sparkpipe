@@ -43,11 +43,14 @@ typedef struct SparkNvrmManifest {
 	uint32_t kernel_capacity;
 } SparkNvrmManifest;
 
-SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char *owner, SparkNvrmManifest *manifest);
-const SparkNvrmManifestKernel *SparkNvrmManifestKernelNamed(const SparkNvrmManifest *manifest, const char *name);
+SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char *owner,
+	SparkNvrmManifest *manifest);
+const SparkNvrmManifestKernel *SparkNvrmManifestKernelNamed(const SparkNvrmManifest *manifest,
+	const char *name);
 uint32_t SparkNvrmManifestParameterEnd(const SparkNvrmManifestKernel *kernel);
 uint32_t SparkNvrmManifestStackNeed(const SparkNvrmManifestKernel *kernel);
-SparkStatus SparkNvrmManifestCheck(const SparkNvrmManifest *manifest, const uint8_t *blob, uint64_t bytes, const SparkNvrmCubin *cubin, const char *owner);
+SparkStatus SparkNvrmManifestCheck(const SparkNvrmManifest *manifest, const uint8_t *blob, uint64_t bytes,
+	const SparkNvrmCubin *cubin, const char *owner);
 void SparkNvrmManifestRelease(SparkNvrmManifest *manifest);
 
 #ifdef __cplusplus

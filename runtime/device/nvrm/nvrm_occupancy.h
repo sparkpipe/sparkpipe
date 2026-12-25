@@ -22,8 +22,9 @@ typedef struct SparkNvrmOccupancyLimits {
 	uint32_t shared_unit;
 } SparkNvrmOccupancyLimits;
 
-uint32_t SparkNvrmOccupancy(const SparkNvrmOccupancyLimits *limits, uint32_t threads, uint32_t registers_per_thread, uint32_t shared_bytes);
-int SparkNvrmOccupancyLimitsOf(SparkNvrmOccupancyLimits *limits);
+uint32_t SparkNvrmOccupancy(const SparkNvrmOccupancyLimits *limits, uint32_t threads,
+	uint32_t registers_per_thread, uint32_t shared_bytes);
+int32_t SparkNvrmOccupancyLimitsOf(SparkNvrmOccupancyLimits *limits);
 
 #ifdef __cplusplus
 }

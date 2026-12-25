@@ -29,12 +29,13 @@ typedef struct SparkNvrmBundle
 typedef struct SparkNvrmBundleSlot
 {
 	pthread_mutex_t lock;
-	int lock_initialized;
+	int32_t lock_initialized;
 	SparkNvrmBundle *active;
 	uint64_t generation;
 } SparkNvrmBundleSlot;
 
-SparkStatus SparkNvrmRegisterImage(const SparkNvrmMemoryImage *image, const char *owner, SparkDeviceLibrary **out_library);
+SparkStatus SparkNvrmRegisterImage(const SparkNvrmMemoryImage *image, const char *owner,
+	SparkDeviceLibrary **out_library);
 SparkStatus SparkNvrmBundleLoad(const char *path, SparkNvrmBundle *out);
 SparkStatus SparkNvrmBundleLoadMemory(const uint8_t *data, size_t data_bytes, SparkNvrmBundle *out);
 void SparkNvrmBundleUnload(SparkNvrmBundle *bundle);
@@ -54,10 +55,12 @@ SparkNvrmBundle *SparkNvrmBundleSlotAcquire(SparkNvrmBundleSlot *slot);
 SparkStatus SparkNvrmBundleOverrideDir(const char *dir);
 const char *SparkNvrmBundleOverrideDirGet(void);
 size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap);
-SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count, SparkNvrmBundleSlot **out_slot);
+SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch, const char *const *names,
+	uint32_t kernel_count, SparkNvrmBundleSlot **out_slot);
 SparkNvrmBundleSlot *SparkNvrmBundleFindPrefix(const char *prefix);
-SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count,
-	const void **key_io, const uint8_t **cubin_io, uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);
+SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(const char *prefix, const char *arch,
+	const char *const *names, uint32_t kernel_count, const void **key_io, const uint8_t **cubin_io,
+	uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);
 SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key);
 SparkNvrmBundle *SparkNvrmBundleAcquireForKernel(const char *kernel_name);
 SparkStatus SparkNvrmBundleReloadAll(SparkGpuStream stream);
