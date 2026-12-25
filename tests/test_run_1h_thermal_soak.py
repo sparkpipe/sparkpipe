@@ -325,5 +325,81 @@ class ThermalSoakTest(unittest.TestCase):
             self.assertEqual(hits, [], f"Duplicate literal(s) in {rel}: {hits}")
 
 
+    def test_dynamic_lldp_prioritizes_primary_100g_pod_leaf_rails_over_secondary_spine_cisco0(self) -> None:
+        pol = SOAK._pol
+        self.assertEqual(pol.PRIMARY_POD_RAIL_INTERFACES, ("enp1s0f0np0", "enP2p1s0f0np0"))
+        self.assertEqual(pol.SECONDARY_SPINE_UPLINK_INTERFACES, ("enp1s0f1np1", "enP2p1s0f1np1"))
+        self.assertIn("ciscoa", pol.DC_POD_LEAF_SWITCHES)
+        self.assertNotIn("cisco0", pol.DC_POD_LEAF_SWITCHES)
+
+        # Real dual-homed spark1e LLDP output (even with enp1s0f1np1->cisco0 listed before enp1s0f0np0->ciscoa,
+        # plus 10G ciscoe and sibling CX-7 spark1e self-peer frames).
+        spark1e_lldp = "\n".join((
+            "lldp.enP7s7.chassis.name=ciscoe",
+            "lldp.enP7s7.port.descr=Ethernet1/31",
+            "lldp.enp1s0f1np1.chassis.name=spark1e",
+            "lldp.enp1s0f1np1.port.descr=enP2p1s0f1np1",
+            "lldp.enp1s0f1np1.chassis.name=cisco0",
+            "lldp.enp1s0f1np1.port.descr=Ethernet1/7",
+            "lldp.enp1s0f0np0.chassis.name=spark1e",
+            "lldp.enp1s0f0np0.port.descr=enP2p1s0f0np0",
+            "lldp.enp1s0f0np0.chassis.name=ciscoa",
+            "lldp.enp1s0f0np0.port.descr=Ethernet1/1",
+            "lldp.enP2p1s0f0np0.chassis.name=ciscoa",
+            "lldp.enP2p1s0f0np0.port.descr=Ethernet1/1",
+            "lldp.enP2p1s0f1np1.chassis.name=cisco0",
+            "lldp.enP2p1s0f1np1.port.descr=Ethernet1/7",
+        ))
+        self.assertEqual(pol.select_lldp_leaf(spark1e_lldp), ("ciscoa", "Ethernet1/1"))
+        cls_1e = pol.classify_spark_node("spark1e", lldp_neighbors=spark1e_lldp)
+        self.assertEqual((cls_1e["fleet"], cls_1e["pod_id"], cls_1e["zone_id"]), ("fleet1", "pod_1_2", "pod_1_2"))
+        self.assertTrue(cls_1e["datacenter_breaker_domain"])
+
+        # Fallback when rail 0 is down and only rail 2 (enP2p1s0f0np0 -> ciscoa) + secondary Spine (enp1s0f1np1 -> cisco0) report.
+        rail2_only = {
+            "enp1s0f1np1": {"sw": "cisco0", "port": "Ethernet1/7"},
+            "enP2p1s0f0np0": {"sw": "ciscoa", "port": "Ethernet1/1"},
+        }
+        self.assertEqual(pol.select_lldp_leaf(rail2_only), ("ciscoa", "Ethernet1/1"))
+
+        # Primary pod rail (enp1s0f0np0) takes precedence over secondary port (enp1s0f1np1) across DC pod leaf switches.
+        dual_dc = {
+            "enp1s0f1np1": ("ciscoa", "Ethernet1/2"),
+            "enp1s0f0np0": ("ciscoc", "Ethernet1/31"),
+        }
+        self.assertEqual(pol.classify_spark_node("spark20", lldp_neighbors=dual_dc)["pod_id"], "pod_b_c")
+
+        # True Office fleet0 Sparks (only cisco0/crs804 neighbors) stay in office_fleet0_window_exhaust.
+        office_lldp = "lldp.enp1s0f1np1.chassis.name=cisco0\nlldp.enp1s0f1np1.port.descr=Ethernet1/3\n"
+        cls_f0 = pol.classify_spark_node("spark0", lldp_neighbors=office_lldp)
+        self.assertEqual((cls_f0["fleet"], cls_f0["zone_id"], cls_f0["datacenter_breaker_domain"]), ("fleet0", "office_fleet0_window_exhaust", False))
+
+        # Full 48-Spark live sweep simulation across pod_1_2 (32) + fleet0 (16), including dual-homed spark1e:
+        sweep_lldp = {}
+        for sp in pol.PHYSICAL_FLEETS["fleet0"]["sparks"].split():
+            sweep_lldp[sp] = office_lldp
+        for idx, sp in enumerate(pol.PHYSICAL_FLEETS["fleet1"]["sparks"].split()):
+            pnum = 1 + 2 * idx
+            sweep_lldp[sp] = spark1e_lldp if sp == "spark1e" else f"lldp.enp1s0f0np0.chassis.name=ciscoa\nlldp.enp1s0f0np0.port.id=Ethernet1/{pnum}\n"
+        for idx, sp in enumerate(pol.PHYSICAL_FLEETS["fleet2"]["sparks"].split()):
+            pnum = 2 + 2 * idx
+            sweep_lldp[sp] = f"lldp.enp1s0f0np0.chassis.name=ciscoa\nlldp.enp1s0f0np0.port.id=Ethernet1/{pnum}\n"
+
+        recs, bucket_counts = pol.classify_lldp_zone_buckets(sweep_lldp)
+        self.assertEqual(bucket_counts, {"office_fleet0_window_exhaust": 16, "pod_1_2": 32})
+        self.assertEqual(recs["spark1e"]["zone_id"], "pod_1_2")
+
+        dyn_fleets = SOAK.default_datacenter_fleets(include_office_fleet0=True, lldp_by_host=sweep_lldp)
+        dyn_plan = SOAK.build_soak_execution_plan(dyn_fleets, SOAK.SoakConfig(rma_spark_restored=False))
+        self.assertEqual(dyn_plan["zone_active_counts"]["pod_1_2"], 32)
+        self.assertEqual(dyn_plan["zone_active_counts"]["office_fleet0_window_exhaust"], 16)
+
+        # AXIOM-001 DRY: rail interface literals live solely in ops_hardware_policy.json, never duplicated in Python modules.
+        for rel in ("tools/fleet/ops_hardware_policy.py", "tools/fleet/run_1h_thermal_soak.py"):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            for nic in pol.LLDP_POD_PROBE_INTERFACES:
+                self.assertNotIn(nic, src, f"Duplicate NIC literal {nic} in {rel}")
+
+
 if __name__ == "__main__":
     unittest.main()
