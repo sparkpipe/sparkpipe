@@ -7,7 +7,7 @@ set -uo pipefail
 : "${SPARK_FLEET_HUB:?set SPARK_FLEET_HUB to the host holding the fleet heartbeats}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 failures=0
-for test in test_expert_io_perf test_jit_kv_page_fault test_lossless_doorbell; do
+for test in test_zero_cuda_deployment_gate test_expert_io_perf test_jit_kv_page_fault test_lossless_doorbell; do
     if python3 "$root/tests/$test.py" "$SPARK_FLEET_NODE"; then
         echo "PASS $test node=$SPARK_FLEET_NODE"
     else
