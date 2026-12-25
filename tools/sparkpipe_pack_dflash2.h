@@ -29,6 +29,9 @@ static const char *Dflash2Kind(SpSrcDtype dtype)
     }
 }
 
+#define SpDflash2SrcKind Dflash2Kind
+#define SpDflash2EmitTargetBf16 Dflash2EmitBf16
+
 static const SpTensorMeta *Dflash2FindFirst(const SpCheckpoint *ckpt, const char *override_name,
     const char *const *candidates, size_t count, bool required)
 {

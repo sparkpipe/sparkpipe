@@ -56,24 +56,27 @@ typedef struct SparkNvrmLaunchRequest {
 	SparkNvrmQmdCache *qmd_cache;
 } SparkNvrmLaunchRequest;
 
-SparkStatus SparkNvrmProgramLoad(SparkNvrmGpu *gpu, const uint8_t *blob, uint64_t bytes, const char *manifest, uint64_t manifest_bytes,
-	SparkNvrmProgram *program, const char *owner);
-SparkStatus SparkNvrmProgramLoadFile(SparkNvrmGpu *gpu, const char *path, SparkNvrmProgram *program, const char *owner);
+SparkStatus SparkNvrmProgramLoad(SparkNvrmGpu *gpu, const uint8_t *blob, uint64_t bytes,
+	const char *manifest, uint64_t manifest_bytes, SparkNvrmProgram *program, const char *owner);
+SparkStatus SparkNvrmProgramLoadFile(SparkNvrmGpu *gpu, const char *path, SparkNvrmProgram *program,
+	const char *owner);
 void SparkNvrmProgramRelease(SparkNvrmGpu *gpu, SparkNvrmProgram *program);
 uint8_t *SparkNvrmReadFile(const char *path, uint64_t *bytes);
 uint32_t SparkNvrmLaunchSlotBytes(const SparkNvrmCubinKernel *kernel);
 SparkStatus SparkNvrmKernelRunnable(const SparkNvrmCubinKernel *kernel, const char *owner);
-SparkStatus SparkNvrmLaunchClusterShape(const SparkNvrmLaunchRequest *request, uint32_t cluster[3], const char *owner);
+SparkStatus SparkNvrmLaunchClusterShape(const SparkNvrmLaunchRequest *request, uint32_t cluster[3],
+	const char *owner);
 uint32_t SparkNvrmLatchSegment(void);
 SparkStatus SparkNvrmLatchRangeTake(uint32_t count, uint32_t *base, const char *owner);
 void SparkNvrmLatchRangeGive(uint32_t base, uint32_t count);
 void SparkNvrmLatchSegmentSet(uint32_t launches);
 void SparkNvrmLaunchWords(uint32_t *words, uint64_t slot_address);
-SparkStatus SparkNvrmLaunchDescribe(const SparkNvrmGpu *gpu, const SparkNvrmProgram *program, const SparkNvrmLaunchRequest *request, const char *owner);
-SparkStatus SparkNvrmLaunchQueue(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const SparkNvrmProgram *program, const SparkNvrmLaunchRequest *request,
-	const char *owner);
-SparkStatus SparkNvrmLaunch(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const SparkNvrmProgram *program, const SparkNvrmLaunchRequest *request,
-	uint64_t *value, const char *owner);
+SparkStatus SparkNvrmLaunchDescribe(const SparkNvrmGpu *gpu, const SparkNvrmProgram *program,
+	const SparkNvrmLaunchRequest *request, const char *owner);
+SparkStatus SparkNvrmLaunchQueue(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
+	const SparkNvrmProgram *program, const SparkNvrmLaunchRequest *request, const char *owner);
+SparkStatus SparkNvrmLaunch(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const SparkNvrmProgram *program,
+	const SparkNvrmLaunchRequest *request, uint64_t *value, const char *owner);
 
 #ifdef __cplusplus
 }

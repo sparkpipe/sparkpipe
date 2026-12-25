@@ -4,6 +4,7 @@
 #include "sparkpipe/spark_status.h"
 #include "sparkpipe/spark_weightd.h"
 #include <errno.h>
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +38,25 @@ static const char *const ms_peer_names[] = {
 static const char *const ms_busy_names[] = {
     "none", "activity", "rpc", "buffer", "pending", "wait", "doorbell"
 };
+
+typedef struct MsOptions {
+    const char *socket_path;
+    uint32_t timeout;
+    uint32_t mask;
+    uint32_t lane;
+} MsOptions;
+
+typedef struct MsWaitState {
+    const char *socket_path;
+    uint64_t started;
+    uint64_t deadline;
+    uint64_t gen;
+    uint32_t mask;
+    uint32_t lane;
+    uint32_t outcome;
+    uint32_t answered;
+    SparkWeightdIpcMeshStatusResult res;
+} MsWaitState;
 
 static uint64_t ms_now(void)
 {
@@ -118,18 +138,16 @@ static void ms_print_peers(const SparkWeightdIpcMeshStatusResult *res)
         ms_peer_text(p->state, text, sizeof(text));
         printf("%s{\"rank\":%u,\"state\":\"%s\",\"record_status\":\"%s\","
             "\"qp_flags\":%u,\"second_port\":%s,\"degraded\":%s,"
-            "\"wired_boot_ns\":%llu,\"record_boot_ns\":%llu,"
-            "\"since_mono_ns\":%llu,\"last_ok_mono_ns\":%llu,"
-            "\"last_err_mono_ns\":%llu,\"send_pending\":%u,"
+            "\"wired_boot_ns\":%" PRIu64 ",\"record_boot_ns\":%" PRIu64 ","
+            "\"since_mono_ns\":%" PRIu64 ",\"last_ok_mono_ns\":%" PRIu64 ","
+            "\"last_err_mono_ns\":%" PRIu64 ",\"send_pending\":%u,"
             "\"rpc_pending\":%u,\"cq_err_since_ok\":%u}",
             i != 0u ? "," : "", i, text,
             SparkStatusToString((SparkStatus)p->record_status),
             p->qp_flags, second, deg,
-            (unsigned long long)p->wired_boot_ns,
-            (unsigned long long)p->record_boot_ns,
-            (unsigned long long)p->since_mono_ns,
-            (unsigned long long)p->last_ok_mono_ns,
-            (unsigned long long)p->last_err_mono_ns,
+            p->wired_boot_ns, p->record_boot_ns,
+            p->since_mono_ns, p->last_ok_mono_ns,
+            p->last_err_mono_ns,
             p->send_pending, p->rpc_pending, p->cq_err_since_ok);
     }
 }
@@ -176,15 +194,15 @@ static void ms_print_json(const SparkWeightdIpcMeshStatusResult *res)
     } else {
         printf("\"pair_rank\":%u,", res->pair_rank);
     }
-    printf("\"degraded_mask\":\"0x%04x\",\"daemon_generation\":%llu,"
-        "\"boot_ns\":%llu,\"mesh_generation\":%llu,\"now_mono_ns\":%llu,"
-        "\"ready_since_mono_ns\":%llu,\"counters\":{",
-        ms_degraded(res, 0xffffu), (unsigned long long)res->daemon_generation,
-        (unsigned long long)res->boot_ns, (unsigned long long)res->mesh_generation,
-        (unsigned long long)res->now_mono_ns, (unsigned long long)res->ready_since_mono_ns);
+    printf("\"degraded_mask\":\"0x%04x\",\"daemon_generation\":%" PRIu64 ","
+        "\"boot_ns\":%" PRIu64 ",\"mesh_generation\":%" PRIu64 ","
+        "\"now_mono_ns\":%" PRIu64 ",\"ready_since_mono_ns\":%" PRIu64 ",\"counters\":{",
+        ms_degraded(res, 0xffffu), res->daemon_generation,
+        res->boot_ns, res->mesh_generation,
+        res->now_mono_ns, res->ready_since_mono_ns);
     for (i = 0u; i < SPARK_WEIGHTD_MESH_STATUS_COUNTERS; i++) {
-        printf("%s\"%s\":%llu", i != 0u ? "," : "", ms_counter_names[i],
-            (unsigned long long)res->counters[i]);
+        printf("%s\"%s\":%" PRIu64, i != 0u ? "," : "", ms_counter_names[i],
+            res->counters[i]);
     }
     ms_print_peers(res);
     ms_print_lanes(res);
@@ -212,10 +230,10 @@ static void ms_print_unmet(
         ms_peer_text(p->state, text, sizeof(text));
         fprintf(stderr,
             "MESH-STATUS-PEER rank=%u state=%s record_status=%s "
-            "wired_boot_ns=%llu record_boot_ns=%llu age_ms=%llu cq_err_since_ok=%u\n",
+            "wired_boot_ns=%" PRIu64 " record_boot_ns=%" PRIu64
+            " age_ms=%" PRIu64 " cq_err_since_ok=%u\n",
             rank, text, SparkStatusToString((SparkStatus)p->record_status),
-            (unsigned long long)p->wired_boot_ns, (unsigned long long)p->record_boot_ns,
-            (unsigned long long)age_ms, p->cq_err_since_ok);
+            p->wired_boot_ns, p->record_boot_ns, age_ms, p->cq_err_since_ok);
     }
     if (lane != MESH_STATUS_NO_LANE) {
         fprintf(stderr,
@@ -298,8 +316,8 @@ static int32_t ms_check_answer(
         return MESH_STATUS_EXIT_DISABLED;
     }
     if (*gen_io != 0u && res->daemon_generation != *gen_io) {
-        fprintf(stderr, "MESH-STATUS-DAEMON-RESTART previous=%llu current=%llu\n",
-            (unsigned long long)*gen_io, (unsigned long long)res->daemon_generation);
+        fprintf(stderr, "MESH-STATUS-DAEMON-RESTART previous=%" PRIu64 " current=%" PRIu64 "\n",
+            *gen_io, res->daemon_generation);
     }
     *gen_io = res->daemon_generation;
     if ((mask & ~res->rank_mask) != 0u) {
@@ -336,48 +354,61 @@ static void ms_sleep_until(uint64_t deadline)
     }
 }
 
+static void ms_print_ready(const MsWaitState *state)
+{
+    uint64_t waited_ms = (ms_now() - state->started) / UINT64_C(1000000);
+    printf("MESH-STATUS-READY rank=%u mask=0x%04x wired=0x%04x "
+        "daemon_generation=%" PRIu64 " boot_ns=%" PRIu64
+        " mesh_generation=%" PRIu64 " waited_ms=%" PRIu64 "\n",
+        state->res.local_rank, state->mask, state->res.wired_mask,
+        state->res.daemon_generation, state->res.boot_ns,
+        state->res.mesh_generation, waited_ms);
+}
+
+static int32_t ms_wait_step(MsWaitState *state)
+{
+    uint64_t now = ms_now();
+    uint64_t att = state->deadline > now ? state->deadline - now : 0u;
+    int32_t rc;
+    att = att < MESH_STATUS_ATTEMPT_NS ? att : MESH_STATUS_ATTEMPT_NS;
+    att = att > MESH_STATUS_ATTEMPT_MIN_NS ? att : MESH_STATUS_ATTEMPT_MIN_NS;
+    (void)SparkWeightdMeshStatusQuery(state->socket_path, att, &state->res, &state->outcome);
+    if (state->outcome == SPARK_WEIGHTD_MESH_QUERY_UNSERVED ||
+        state->outcome == SPARK_WEIGHTD_MESH_QUERY_INCOMPATIBLE ||
+        state->outcome == SPARK_WEIGHTD_MESH_QUERY_FAULT) {
+        return ms_outcome_exit(state->outcome, state->socket_path);
+    }
+    state->answered = state->outcome == SPARK_WEIGHTD_MESH_QUERY_ANSWERED ? 1u : 0u;
+    if (state->answered == 0u) {
+        return -1;
+    }
+    rc = ms_check_answer(&state->res, state->socket_path, state->mask, state->lane, &state->gen);
+    if (rc == MESH_STATUS_EXIT_MET) {
+        ms_print_ready(state);
+    }
+    return rc;
+}
+
 static int32_t ms_wait(const char *socket_path, uint64_t timeout_ns, uint32_t mask, uint32_t lane)
 {
-    SparkWeightdIpcMeshStatusResult res;
-    uint64_t started = ms_now();
-    uint64_t deadline = started + timeout_ns;
-    uint64_t gen = 0u;
-    uint32_t outcome = 0u;
-    uint32_t answered = 0u;
+    MsWaitState state;
+    memset(&state, 0, sizeof(state));
+    state.socket_path = socket_path;
+    state.started = ms_now();
+    state.deadline = state.started + timeout_ns;
+    state.mask = mask;
+    state.lane = lane;
     for (;;) {
-        uint64_t now = ms_now();
-        uint64_t att = deadline > now ? deadline - now : 0u;
-        att = att < MESH_STATUS_ATTEMPT_NS ? att : MESH_STATUS_ATTEMPT_NS;
-        att = att > MESH_STATUS_ATTEMPT_MIN_NS ? att : MESH_STATUS_ATTEMPT_MIN_NS;
-        (void)SparkWeightdMeshStatusQuery(socket_path, att, &res, &outcome);
-        if (outcome == SPARK_WEIGHTD_MESH_QUERY_UNSERVED ||
-            outcome == SPARK_WEIGHTD_MESH_QUERY_INCOMPATIBLE ||
-            outcome == SPARK_WEIGHTD_MESH_QUERY_FAULT) {
-            return ms_outcome_exit(outcome, socket_path);
+        int32_t rc = ms_wait_step(&state);
+        if (rc >= 0) {
+            return rc;
         }
-        answered = outcome == SPARK_WEIGHTD_MESH_QUERY_ANSWERED ? 1u : 0u;
-        if (answered != 0u) {
-            int32_t rc = ms_check_answer(&res, socket_path, mask, lane, &gen);
-            if (rc == MESH_STATUS_EXIT_MET) {
-                printf("MESH-STATUS-READY rank=%u mask=0x%04x wired=0x%04x "
-                    "daemon_generation=%llu boot_ns=%llu mesh_generation=%llu waited_ms=%llu\n",
-                    res.local_rank, mask, res.wired_mask,
-                    (unsigned long long)res.daemon_generation,
-                    (unsigned long long)res.boot_ns,
-                    (unsigned long long)res.mesh_generation,
-                    (unsigned long long)((ms_now() - started) / UINT64_C(1000000)));
-                return rc;
+        ms_sleep_until(state.deadline);
+        if (ms_now() >= state.deadline) {
+            if (state.answered == 0u) {
+                return ms_outcome_exit(state.outcome, socket_path);
             }
-            if (rc >= 0) {
-                return rc;
-            }
-        }
-        ms_sleep_until(deadline);
-        if (ms_now() >= deadline) {
-            if (answered == 0u) {
-                return ms_outcome_exit(outcome, socket_path);
-            }
-            ms_print_unmet(&res, mask, lane);
+            ms_print_unmet(&state.res, mask, lane);
             return MESH_STATUS_EXIT_TIMEOUT;
         }
     }
@@ -391,42 +422,48 @@ static int32_t ms_usage(const char *program)
     return MESH_STATUS_EXIT_USAGE;
 }
 
+static int32_t ms_parse_arg(const char *flag, const char *val, MsOptions *opt)
+{
+    if (strcmp(flag, "--socket") == 0 && val != 0 && val[0] != '\0') {
+        opt->socket_path = val;
+        return 1;
+    }
+    if (strcmp(flag, "--timeout") == 0) {
+        return ms_parse_u32(val, 1ull, 86400ull, &opt->timeout);
+    }
+    if (strcmp(flag, "--wait-lane-peers") == 0) {
+        return ms_parse_u32(val, 1ull, 0xffffull, &opt->mask);
+    }
+    if (strcmp(flag, "--lane") == 0) {
+        return ms_parse_u32(val, 0ull, SPARK_WEIGHTD_MESH_MAX_LANES - 1u, &opt->lane);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     SparkWeightdIpcMeshStatusResult res;
-    const char *socket_path = 0;
-    uint32_t timeout = 0u;
-    uint32_t mask = 0u;
-    uint32_t lane = MESH_STATUS_NO_LANE;
+    MsOptions opt = {0, 0u, 0u, MESH_STATUS_NO_LANE};
     uint32_t outcome = 0u;
     int32_t i;
     for (i = 1; i < argc; i += 2) {
         const char *val = i + 1 < argc ? argv[i + 1] : 0;
-        if (strcmp(argv[i], "--socket") == 0 && val != 0 && val[0] != '\0') {
-            socket_path = val;
-        } else if (strcmp(argv[i], "--timeout") == 0 &&
-            ms_parse_u32(val, 1ull, 86400ull, &timeout) != 0) {
-            continue;
-        } else if (strcmp(argv[i], "--wait-lane-peers") == 0 &&
-            ms_parse_u32(val, 1ull, 0xffffull, &mask) != 0) {
-            continue;
-        } else if (strcmp(argv[i], "--lane") == 0 &&
-            ms_parse_u32(val, 0ull, SPARK_WEIGHTD_MESH_MAX_LANES - 1u, &lane) != 0) {
-            continue;
-        } else {
-            return (int)ms_usage(argv[0]);
+        if (ms_parse_arg(argv[i], val, &opt) == 0) {
+            return ms_usage(argv[0]);
         }
     }
-    if (socket_path == 0 || timeout == 0u || (lane != MESH_STATUS_NO_LANE && mask == 0u)) {
-        return (int)ms_usage(argv[0]);
+    if (opt.socket_path == 0 || opt.timeout == 0u ||
+        (opt.lane != MESH_STATUS_NO_LANE && opt.mask == 0u)) {
+        return ms_usage(argv[0]);
     }
-    if (mask != 0u) {
-        return (int)ms_wait(socket_path, (uint64_t)timeout * UINT64_C(1000000000), mask, lane);
+    if (opt.mask != 0u) {
+        return ms_wait(opt.socket_path, (uint64_t)opt.timeout * UINT64_C(1000000000),
+            opt.mask, opt.lane);
     }
     (void)SparkWeightdMeshStatusQuery(
-        socket_path, (uint64_t)timeout * UINT64_C(1000000000), &res, &outcome);
+        opt.socket_path, (uint64_t)opt.timeout * UINT64_C(1000000000), &res, &outcome);
     if (outcome != SPARK_WEIGHTD_MESH_QUERY_ANSWERED) {
-        return (int)ms_outcome_exit(outcome, socket_path);
+        return ms_outcome_exit(outcome, opt.socket_path);
     }
     ms_print_json(&res);
     return res.status == SPARK_STATUS_OK || res.status == SPARK_STATUS_UNSUPPORTED

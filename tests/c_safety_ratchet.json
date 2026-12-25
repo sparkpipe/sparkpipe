@@ -266,7 +266,7 @@
     },
     "runtime/arena.h": {
       "bare_int_types": 0,
-      "hot_heap_allocs": 4
+      "hot_heap_allocs": 3
     },
     "runtime/chat_template.c": {
       "bare_int_types": 0,
@@ -276,14 +276,6 @@
       "bare_int_types": 6,
       "hot_heap_allocs": 32
     },
-    "runtime/device/device_backend.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/embedded_manifest_args.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/host/device_host.c": {
       "bare_int_types": 22,
       "hot_heap_allocs": 15
@@ -292,41 +284,21 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/launch_nvrm.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_address.c": {
-      "bare_int_types": 8,
+      "bare_int_types": 0,
       "hot_heap_allocs": 4
     },
     "runtime/device/nvrm/nvrm_bundle.c": {
       "bare_int_types": 7,
       "hot_heap_allocs": 15
     },
-    "runtime/device/nvrm/nvrm_bundle.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_cubin.c": {
       "bare_int_types": 2,
       "hot_heap_allocs": 8
     },
-    "runtime/device/nvrm/nvrm_fault.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "bare_int_types": 17,
       "hot_heap_allocs": 6
-    },
-    "runtime/device/nvrm/nvrm_gpu.h": {
-      "bare_int_types": 8,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_host.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/nvrm_launch.c": {
       "bare_int_types": 3,
@@ -336,14 +308,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 3
     },
-    "runtime/device/nvrm/nvrm_names.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_occupancy.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_pages.c": {
       "bare_int_types": 16,
       "hot_heap_allocs": 5
@@ -352,39 +316,11 @@
       "bare_int_types": 2,
       "hot_heap_allocs": 0
     },
-    "runtime/device/nvrm/nvrm_qmd.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_register.c": {
       "bare_int_types": 32,
       "hot_heap_allocs": 26
     },
-    "runtime/device/nvrm/nvrm_register.h": {
-      "bare_int_types": 17,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_rm.c": {
-      "bare_int_types": 15,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_rm.h": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_share.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_submit.c": {
-      "bare_int_types": 4,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_wait.c": {
-      "bare_int_types": 9,
-      "hot_heap_allocs": 0
-    },
-    "runtime/device/nvrm/nvrm_wait.h": {
       "bare_int_types": 4,
       "hot_heap_allocs": 0
     },
@@ -392,16 +328,12 @@
       "bare_int_types": 43,
       "hot_heap_allocs": 24
     },
-    "runtime/device/nvrm/spark_gpu_nvrm.h": {
-      "bare_int_types": 44,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/program.c": {
-      "bare_int_types": 1,
+      "bare_int_types": 0,
       "hot_heap_allocs": 16
     },
     "runtime/filesystem.c": {
-      "bare_int_types": 8,
+      "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
     "runtime/json.c": {
@@ -449,15 +381,15 @@
       "hot_heap_allocs": 55
     },
     "runtime/prefix_index_file.c": {
-      "bare_int_types": 8,
-      "hot_heap_allocs": 5
+      "bare_int_types": 0,
+      "hot_heap_allocs": 3
     },
     "runtime/row_file.c": {
       "bare_int_types": 5,
       "hot_heap_allocs": 19
     },
     "runtime/spark_expert_working_set.c": {
-      "bare_int_types": 1,
+      "bare_int_types": 0,
       "hot_heap_allocs": 5
     },
     "runtime/spark_weightd.c": {
@@ -477,7 +409,7 @@
       "hot_heap_allocs": 8
     },
     "runtime/spark_weightd_lazy_pack.c": {
-      "bare_int_types": 11,
+      "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
     "runtime/spark_weightd_lease.c": {
@@ -497,8 +429,8 @@
       "hot_heap_allocs": 7
     },
     "runtime/spark_weightd_receipt.c": {
-      "bare_int_types": 16,
-      "hot_heap_allocs": 2
+      "bare_int_types": 0,
+      "hot_heap_allocs": 1
     },
     "runtime/spark_weightd_spine.c": {
       "bare_int_types": 0,
@@ -584,10 +516,6 @@
       "bare_int_types": 9,
       "hot_heap_allocs": 85
     },
-    "tools/mesh_status.c": {
-      "bare_int_types": 24,
-      "hot_heap_allocs": 0
-    },
     "tools/metal_stage_run.c": {
       "bare_int_types": 28,
       "hot_heap_allocs": 67
@@ -617,7 +545,7 @@
       "hot_heap_allocs": 22
     },
     "tools/sparkpipe_pack_gemma4.h": {
-      "bare_int_types": 3,
+      "bare_int_types": 0,
       "hot_heap_allocs": 13
     },
     "tools/sparkpipe_pack_gigachat4.h": {
@@ -633,15 +561,15 @@
       "hot_heap_allocs": 17
     },
     "tools/sparkpipe_pack_keye_vl.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 3
+      "bare_int_types": 0,
+      "hot_heap_allocs": 2
     },
     "tools/sparkpipe_pack_ling.h": {
       "bare_int_types": 5,
       "hot_heap_allocs": 23
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
-      "bare_int_types": 5,
+      "bare_int_types": 0,
       "hot_heap_allocs": 9
     },
     "tools/sparkpipe_pack_mistral4.h": {
@@ -671,14 +599,6 @@
     "tools/sparkpipe_split.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "tools/sparkpipe_telemetryd.c": {
-      "bare_int_types": 23,
-      "hot_heap_allocs": 0
-    },
-    "tools/sparkpipe_tokenize_prompt.c": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 0
     },
     "tools/sparkpipe_tool_file.h": {
       "bare_int_types": 0,

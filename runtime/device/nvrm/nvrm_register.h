@@ -15,16 +15,24 @@ extern "C" {
 typedef struct SparkNvrmModule SparkNvrmModule;
 
 typedef struct SparkNvrmDim {
-	unsigned int x;
-	unsigned int y;
-	unsigned int z;
+	uint32_t x;
+	uint32_t y;
+	uint32_t z;
 } SparkNvrmDim;
+
+typedef struct SparkNvrmMemoryImage {
+	const uint8_t *cubin;
+	uint64_t cubin_bytes;
+	const char *manifest;
+	uint64_t manifest_bytes;
+} SparkNvrmMemoryImage;
 
 SparkStatus SparkNvrmRegisterModule(const char *path, SparkNvrmModule **module);
 SparkStatus SparkNvrmModuleStatus(const SparkNvrmModule *module, const char **failure);
 uint32_t SparkNvrmModuleKernelCount(const SparkNvrmModule *module);
 SparkStatus SparkNvrmRegisterFunction(SparkNvrmModule *module, const void *host, const char *name);
-SparkStatus SparkNvrmRegisterVariable(SparkNvrmModule *module, const void *host, const char *name, uint64_t bytes, uint32_t managed);
+SparkStatus SparkNvrmRegisterVariable(SparkNvrmModule *module, const void *host, const char *name,
+	uint64_t bytes, uint32_t managed);
 SparkStatus SparkNvrmRegisteredName(const void *host, const char **name);
 SparkStatus SparkNvrmRegisteredKernel(const void *host, SparkDeviceKernel **kernel);
 SparkStatus SparkNvrmRegisteredResolve(const void *host, const char **name, SparkDeviceKernel **kernel);
@@ -39,24 +47,29 @@ void SparkNvrmKernelSetOverlayIndex(SparkDeviceKernel *kernel, int32_t overlay_i
 int32_t SparkNvrmKernelOverlayIndex(const SparkDeviceKernel *kernel);
 SparkStatus SparkNvrmRegisteredVariable(const void *host);
 SparkStatus SparkNvrmRegisteredRelease(void);
-SparkStatus SparkNvrmKernelResources(const SparkDeviceKernel *kernel, uint32_t *registers, uint32_t *stack_bytes, uint32_t *shared_bytes);
-typedef struct SparkNvrmMemoryImage { const uint8_t *cubin; uint64_t cubin_bytes; const char *manifest; uint64_t manifest_bytes; } SparkNvrmMemoryImage;
+SparkStatus SparkNvrmKernelResources(const SparkDeviceKernel *kernel, uint32_t *registers,
+	uint32_t *stack_bytes, uint32_t *shared_bytes);
 void SparkNvrmMemoryLibrarySet(const SparkNvrmMemoryImage *image);
 
 void **__cudaRegisterFatBinary(void *fat_binary);
 void __cudaRegisterFatBinaryEnd(void **handle);
 void __cudaUnregisterFatBinary(void **handle);
-void __cudaRegisterFunction(void **handle, const char *host, char *device, const char *name, int thread_limit, void *thread, void *group,
-	void *block, void *grid, int *warp);
-void __cudaRegisterVar(void **handle, char *host, char *device, const char *name, int external, size_t bytes, int constant, int global);
-void __cudaRegisterManagedVar(void **handle, void **host, char *device, const char *name, int external, size_t bytes, int constant, int global);
+void __cudaRegisterFunction(void **handle, const char *host, char *device, const char *name,
+	int32_t thread_limit, void *thread, void *group, void *block, void *grid, int32_t *warp);
+void __cudaRegisterVar(void **handle, char *host, char *device, const char *name, int32_t external,
+	size_t bytes, int32_t constant, int32_t global);
+void __cudaRegisterManagedVar(void **handle, void **host, char *device, const char *name, int32_t external,
+	size_t bytes, int32_t constant, int32_t global);
 char __cudaInitModule(void **handle);
-unsigned __cudaPushCallConfiguration(SparkNvrmDim grid, SparkNvrmDim block, size_t shared, void *stream);
-int __cudaPopCallConfiguration(SparkNvrmDim *grid, SparkNvrmDim *block, size_t *shared, void *stream);
-int __cudaGetKernel(void **kernel, const void *function);
-int __cudaLaunchKernel(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream);
-int __cudaLaunchKernel_ptsz(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream);
-int cudaLaunchKernel(const void *function, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared, void *stream);
+uint32_t __cudaPushCallConfiguration(SparkNvrmDim grid, SparkNvrmDim block, size_t shared, void *stream);
+int32_t __cudaPopCallConfiguration(SparkNvrmDim *grid, SparkNvrmDim *block, size_t *shared, void *stream);
+int32_t __cudaGetKernel(void **kernel, const void *function);
+int32_t __cudaLaunchKernel(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments,
+	size_t shared, void *stream);
+int32_t __cudaLaunchKernel_ptsz(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments,
+	size_t shared, void *stream);
+int32_t cudaLaunchKernel(const void *function, SparkNvrmDim grid, SparkNvrmDim block, void **arguments,
+	size_t shared, void *stream);
 
 #ifdef __cplusplus
 }

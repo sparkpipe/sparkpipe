@@ -25,7 +25,7 @@ typedef struct SparkNvrmWait {
 	uint32_t sleep_ns;
 	uint32_t sleeps;
 	uint32_t tracking;
-	int slack;
+	int32_t slack;
 	uint64_t predicted_ns;
 	uint32_t napping;
 } SparkNvrmWait;
@@ -37,9 +37,9 @@ typedef struct SparkNvrmWaitHistory {
 } SparkNvrmWaitHistory;
 
 void SparkNvrmWaitBegin(SparkNvrmWait *wait);
-int SparkNvrmWaitPace(SparkNvrmWait *wait, uint64_t timeout_ns);
-int SparkNvrmWaitDue(SparkNvrmWait *wait, uint64_t every_ns);
-int SparkNvrmWaitStalled(SparkNvrmWait *wait, uint64_t progress, uint64_t stall_ns);
+int32_t SparkNvrmWaitPace(SparkNvrmWait *wait, uint64_t timeout_ns);
+int32_t SparkNvrmWaitDue(SparkNvrmWait *wait, uint64_t every_ns);
+int32_t SparkNvrmWaitStalled(SparkNvrmWait *wait, uint64_t progress, uint64_t stall_ns);
 void SparkNvrmWaitEnd(SparkNvrmWait *wait);
 uint64_t SparkNvrmWaitPredict(const SparkNvrmWaitHistory *history);
 void SparkNvrmWaitLearn(SparkNvrmWaitHistory *history, const SparkNvrmWait *wait);
