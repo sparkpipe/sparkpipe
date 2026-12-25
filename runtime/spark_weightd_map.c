@@ -118,29 +118,31 @@ static SparkStatus map_unmap_regions(SparkWeightdMap *map)
 	return SPARK_STATUS_OK;
 }
 
+static SparkStatus map_free_chunks(SparkWeightdMap *map)
+{
+	for (uint32_t i = 0u; map->handles != 0 && i < map->chunk_count; i++) {
+		SparkDeviceMemoryHandle h = map->handles[i];
+		if (h == 0u) continue;
+		if (SparkDeviceMemoryRelease(h) != SPARK_STATUS_OK)
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		for (uint32_t j = i; j < map->chunk_count; j++) {
+			if (map->handles[j] == h) map->handles[j] = 0;
+		}
+	}
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus map_release_handles(SparkWeightdMap *map)
 {
-	uint32_t i, j;
 	if (map->epoch_handle != 0) {
-		if (SparkDeviceMemoryRelease(
-			SparkWeightdMemoryOf(map->epoch_handle)) != SPARK_STATUS_OK)
+		if (SparkDeviceMemoryRelease(SparkWeightdMemoryOf(map->epoch_handle)) != SPARK_STATUS_OK)
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		map->epoch_handle = 0;
 	}
-	for (i = 0u; map->handles != 0 && i < map->chunk_count; i++) {
-		SparkDeviceMemoryHandle handle = map->handles[i];
-		if (handle == 0u)
-			continue;
-		if (SparkDeviceMemoryRelease(handle) != SPARK_STATUS_OK)
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		for (j = i; j < map->chunk_count; j++) {
-			if (map->handles[j] == handle)
-				map->handles[j] = 0;
-		}
-	}
-	for (i = 0u; map->slot_handles != 0 && i < map->slot_count; i++) {
-		if (map->slot_handles[i] == 0)
-			continue;
+	SparkStatus st = map_free_chunks(map);
+	if (st != SPARK_STATUS_OK) return st;
+	for (uint32_t i = 0u; map->slot_handles != 0 && i < map->slot_count; i++) {
+		if (map->slot_handles[i] == 0) continue;
 		if (SparkDeviceMemoryRelease(map->slot_handles[i]) != SPARK_STATUS_OK)
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		map->slot_handles[i] = 0;
@@ -207,50 +209,46 @@ static SparkStatus map_init_device(SparkWeightdMap *map)
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus map_alloc_slots(SparkWeightdMap *map, uint32_t slot_count)
+static SparkStatus map_alloc_slots(SparkWeightdMap *map, const SparkWeightdSlotBatch *b)
 {
-	uint32_t i;
+	if (b->chunk_bytes != map->chunk_bytes || b->slot_count > map->chunk_count)
+		return SPARK_STATUS_SCHEMA_ERROR;
 	if (map->slot_handles != 0)
-		return SPARK_STATUS_OK;
-	map->slot_handles = calloc(slot_count, sizeof(*map->slot_handles));
+		return b->slot_count == map->slot_count ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
+	map->slot_handles = calloc(b->slot_count, sizeof(*map->slot_handles));
 	map->chunk_slots = malloc(map->chunk_count * sizeof(*map->chunk_slots));
 	if (map->slot_handles == 0 || map->chunk_slots == 0)
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
-	map->slot_count = slot_count;
-	for (i = 0u; i < map->chunk_count; i++)
+	map->slot_count = b->slot_count;
+	for (uint32_t i = 0u; i < map->chunk_count; i++)
 		map->chunk_slots[i] = SPARK_WEIGHTD_SLOT_NONE;
 	return SPARK_STATUS_OK;
+}
+
+static SparkStatus map_import_fds(SparkWeightdMap *map, const SparkWeightdSlotBatch *b,
+	uint32_t offset, SparkStatus status)
+{
+	for (uint32_t i = 0u; i < b->batch_count; i++) {
+		if (status == SPARK_STATUS_OK &&
+			SparkDeviceMemoryImport(&map->slot_handles[offset + i], b->fds[i], "weightd map slot") != SPARK_STATUS_OK)
+			status = SPARK_STATUS_IO_ERROR;
+		(void)close(b->fds[i]);
+	}
+	return status;
 }
 
 static SparkStatus map_import_slots(SparkWeightdMap *map)
 {
 	SparkWeightdSlotBatch batch;
-	SparkStatus status;
-	uint32_t offset = 0u, i;
+	uint32_t offset = 0u;
 	do {
-		status = SparkWeightdClientSlotExportBatch(map->client, map->generation,
+		SparkStatus status = SparkWeightdClientSlotExportBatch(map->client, map->generation,
 			offset, &batch, SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS);
-		if (status != SPARK_STATUS_OK)
-			SPARK_RETURN(status);
-		if (batch.status != SPARK_STATUS_OK)
-			return batch.status;
-		if (batch.slot_count == 0u && offset == 0u)
-			return SPARK_STATUS_OK;
-		if (batch.chunk_bytes != map->chunk_bytes ||
-			batch.slot_count > map->chunk_count ||
-			(map->slot_count != 0u && batch.slot_count != map->slot_count))
-			status = SPARK_STATUS_SCHEMA_ERROR;
-		if (status == SPARK_STATUS_OK)
-			status = map_alloc_slots(map, batch.slot_count);
-		for (i = 0u; i < batch.batch_count; i++) {
-			if (status == SPARK_STATUS_OK &&
-				SparkDeviceMemoryImport(&map->slot_handles[offset + i],
-					batch.fds[i], "weightd map slot") != SPARK_STATUS_OK)
-				status = SPARK_STATUS_IO_ERROR;
-			(void)close(batch.fds[i]);
-		}
-		if (status != SPARK_STATUS_OK)
-			SPARK_RETURN(status);
+		if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+		if (batch.status != SPARK_STATUS_OK) return batch.status;
+		if (batch.slot_count == 0u && offset == 0u) return SPARK_STATUS_OK;
+		status = map_import_fds(map, &batch, offset, map_alloc_slots(map, &batch));
+		if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
 		offset += batch.batch_count;
 	} while (offset < map->slot_count);
 	fprintf(stderr,
@@ -501,48 +499,43 @@ SparkStatus SparkWeightdMapRelease(SparkWeightdMap *map, uint64_t identifier,
 	return status;
 }
 
+static SparkStatus map_check_recorded(SparkWeightdMap *map, uint64_t id)
+{
+	if (pthread_mutex_lock(&map->client_lock) != 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	SparkWeightdMapSlot *slot = map_slot(map, id);
+	SparkStatus st = (slot == 0) ? SPARK_STATUS_NOT_FOUND :
+		(slot->state != MAP_RECORDED ? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_OK);
+	(void)pthread_mutex_unlock(&map->client_lock);
+	return st;
+}
+
 SparkStatus SparkWeightdMapReleaseCompleted(SparkWeightdMap *map,
 	uint64_t identifier, uint64_t timeout)
 {
 	const struct timespec pause = { 0, MAP_COMPLETION_POLL_NS };
-	SparkWeightdMapSlot *slot;
-	uint64_t started = SparkMonotonicNs(), deadline, remaining;
+	uint64_t started = SparkMonotonicNs(), remaining;
 	SparkStatus status = map_context(map);
-	if (status != SPARK_STATUS_OK)
-		SPARK_RETURN(status);
+	if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
 	if (started == 0u || timeout == 0u || timeout > (UINT64_MAX - started) ||
 		map->client_lock_initialized == 0u)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	deadline = started + timeout;
-	if (pthread_mutex_lock(&map->client_lock) != 0)
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	slot = map_slot(map, identifier);
-	if (slot == 0 || slot->state != MAP_RECORDED) {
-		status = slot == 0 ?
-			SPARK_STATUS_NOT_FOUND : SPARK_STATUS_INVALID_ARGUMENT;
-		(void)pthread_mutex_unlock(&map->client_lock);
-		SPARK_FAIL(status);
-	}
-	(void)pthread_mutex_unlock(&map->client_lock);
+	status = map_check_recorded(map, identifier);
+	if (status != SPARK_STATUS_OK) SPARK_FAIL(status);
+	uint64_t deadline = started + timeout;
 	for (;;) {
-		uint32_t still_recorded = 0u;
 		if (map_remaining(deadline, &remaining) != SPARK_STATUS_OK) {
-			uint64_t waited = SparkMonotonicNs() - started;
 			fprintf(stderr,
 				"MAP-RELEASE-WAIT-EXPIRED id=%" PRIu64 " waited_ns=%" PRIu64
 				": the GPU work recorded for this lease did not complete; "
-				"the lease stays held\n", identifier, waited);
+				"the lease stays held\n", identifier, SparkMonotonicNs() - started);
 			SPARK_FAIL(SPARK_STATUS_BUSY);
 		}
-		if (pthread_mutex_lock(&map->client_lock) != 0)
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if (pthread_mutex_lock(&map->client_lock) != 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		status = map_release_locked(map, identifier, remaining);
-		slot = map_slot(map, identifier);
-		if (slot != 0 && slot->state == MAP_RECORDED)
-			still_recorded = 1u;
+		SparkWeightdMapSlot *slot = map_slot(map, identifier);
+		uint32_t held = (slot != 0 && slot->state == MAP_RECORDED) ? 1u : 0u;
 		(void)pthread_mutex_unlock(&map->client_lock);
-		if (status != SPARK_STATUS_BUSY || still_recorded == 0u)
-			SPARK_RETURN(status);
+		if (status != SPARK_STATUS_BUSY || held == 0u) SPARK_RETURN(status);
 		(void)nanosleep(&pause, 0);
 	}
 }
@@ -811,9 +804,8 @@ SparkStatus SparkWeightdMapResident(SparkWeightdMap *map, uint64_t timeout,
 	(void)pthread_mutex_unlock(&map->client_lock);
 	if (status != SPARK_STATUS_OK)
 		SPARK_RETURN(status);
-	if (map->pool_mapped != 0u && map->base != 0u && res.fixed_pool != 0u &&
-		res.group_count != 0u && res.present_count == res.group_count)
-		*resident = 1u;
+	if (map->pool_mapped != 0u && map->base != 0u && res.fixed_pool != 0u)
+		*resident = (res.group_count != 0u && res.present_count == res.group_count) ? 1u : 0u;
 	return SPARK_STATUS_OK;
 }
 
