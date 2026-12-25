@@ -22,7 +22,8 @@ static inline SparkGpuError LmLatentShardSplitLaunch(
 		shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.grain == 0u || selected_count > LM_LATENT_SHARD_LIST_CAPACITY )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	return AttnSharedSkl2_sh_attn_latent_shard_split_256(rows, 1u, 1u, 0u, 1u, stream,
-		shard.degree, shard.rank, shard.grain, selected_positions, selected_count, row_position, split_positions, split_offsets);
+		shard.degree, shard.rank, shard.grain, selected_positions, selected_count, row_position, split_positions,
+			split_offsets);
 }
 
 static inline SparkGpuError LmLatentShardPartialHeadsLaunchC(
@@ -50,25 +51,42 @@ static inline SparkGpuError LmLatentShardPartialHeadsLaunchC(
 	const uint32_t gx = total_heads / per_block;
 	if ( rope == 64u )
 		return per_block == 2u
-			? AttnSharedSkl2_sh_attn_latent_partial_512_64_h2(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16, query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions, selected_count, dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions, split_offsets, fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes)
-			: AttnSharedSkl2_sh_attn_latent_partial_512_64_h1(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16, query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions, selected_count, dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions, split_offsets, fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes);
+			? AttnSharedSkl2_sh_attn_latent_partial_512_64_h2(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16,
+				query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions,
+				selected_count, dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions,
+				split_offsets, fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes)
+			: AttnSharedSkl2_sh_attn_latent_partial_512_64_h1(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16,
+				query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions,
+				selected_count, dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions,
+				split_offsets, fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes);
 	return per_block == 2u
-		? AttnSharedSkl2_sh_attn_latent_partial_512_0_h2(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16, query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions, selected_count, dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions, split_offsets, fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes)
-		: AttnSharedSkl2_sh_attn_latent_partial_512_0_h1(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16, query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions, selected_count, dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions, split_offsets, fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes);
+		? AttnSharedSkl2_sh_attn_latent_partial_512_0_h2(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16,
+			query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions, selected_count,
+			dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions, split_offsets,
+			fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes)
+		: AttnSharedSkl2_sh_attn_latent_partial_512_0_h1(gx, rows, 1u, shared, 1u, stream, &any_cache, query_bf16,
+			query_rank_stride, heads_per_rank, sequence_of_row, context_length, row_position, selected_positions, selected_count,
+			dense_limit, qk_scale, partials, partial_rank_stride, record_heads, record_copies, split_positions, split_offsets,
+			fork_positions, slot_offsets, page_slots, page_bytes, slot_bytes);
 }
 
-static inline SparkGpuError LmLatentShardFoldLaunchC(uint32_t latent, const float *partials, uint64_t source_stride, uint32_t sources, uint32_t heads_per_rank, float *running, uint32_t rows, uint32_t first, SparkGpuStream stream)
+static inline SparkGpuError LmLatentShardFoldLaunchC(uint32_t latent, const float *partials, uint64_t source_stride,
+	uint32_t sources, uint32_t heads_per_rank, float *running, uint32_t rows, uint32_t first, SparkGpuStream stream)
 {
-	if ( rows == 0u || heads_per_rank == 0u || sources == 0u || sources > SPARK_KV_SHARD_MAX_DEGREE || partials == 0 || running == 0 ||
+	if ( rows == 0u || heads_per_rank == 0u || sources == 0u || sources > SPARK_KV_SHARD_MAX_DEGREE || partials == 0 ||
+		running == 0 ||
 		source_stride < (uint64_t)rows * heads_per_rank * LM_LATENT_SHARD_RECORD_FLOATS(latent) )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	return AttnSharedSkl2_sh_attn_latent_fold_256(rows, heads_per_rank, 1u, 0u, 1u, stream,
 		partials, source_stride, sources, heads_per_rank, running, latent, first);
 }
 
-static inline SparkGpuError LmLatentShardMergeLaunchC(uint32_t latent, const float *partials, uint64_t source_stride, uint32_t sources, uint32_t heads_per_rank, uint16_t *output_bf16, uint32_t rows, SparkGpuStream stream, const float *sinks)
+static inline SparkGpuError LmLatentShardMergeLaunchC(uint32_t latent, const float *partials, uint64_t source_stride,
+	uint32_t sources, uint32_t heads_per_rank, uint16_t *output_bf16, uint32_t rows, SparkGpuStream stream,
+	const float *sinks)
 {
-	if ( rows == 0u || heads_per_rank == 0u || sources == 0u || sources > SPARK_KV_SHARD_MAX_DEGREE || partials == 0 || output_bf16 == 0 ||
+	if ( rows == 0u || heads_per_rank == 0u || sources == 0u || sources > SPARK_KV_SHARD_MAX_DEGREE || partials == 0 ||
+		output_bf16 == 0 ||
 		source_stride < (uint64_t)rows * heads_per_rank * LM_LATENT_SHARD_RECORD_FLOATS(latent) )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	return AttnSharedSkl2_sh_attn_latent_merge_256(rows, heads_per_rank, 1u, 0u, 1u, stream,

@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -75,7 +76,7 @@ static void *wd_mesh_thread_fn(void *arg)
     return 0;
 }
 
-static void wd_signal(int sig)
+static void wd_signal(int32_t sig)
 {
     (void)sig;
     wd_stop = 1;
@@ -93,13 +94,13 @@ static void wd_kv_purge_once(void)
         return;
     }
     fprintf(stderr,
-        "weightd kv purge root=%s status=%s stores=%u busy=%u uncounted=%u "
-        "deleted_temporaries=%llu deleted_bytes=%llu failed_unlinks=%u "
-        "node_used=%llu of %llu\n",
+        "weightd kv purge root=%s status=%s stores=%" PRIu32 " busy=%" PRIu32 " uncounted=%" PRIu32 " "
+        "deleted_temporaries=%" PRIu64 " deleted_bytes=%" PRIu64 " failed_unlinks=%" PRIu32 " "
+        "node_used=%" PRIu64 " of %" PRIu64 "\n",
         wd_kv_root, SparkStatusToString(status), res.stores, res.busy_stores,
-        res.uncounted_stores, (unsigned long long)res.deleted_files,
-        (unsigned long long)res.deleted_bytes, res.failed_unlinks,
-        (unsigned long long)usage.used_bytes, (unsigned long long)usage.quota_bytes);
+        res.uncounted_stores, (uint64_t)res.deleted_files,
+        (uint64_t)res.deleted_bytes, res.failed_unlinks,
+        (uint64_t)usage.used_bytes, (uint64_t)usage.quota_bytes);
 }
 
 static void *wd_kv_purge_thread(void *arg)
@@ -125,7 +126,7 @@ static SparkStatus wd_kv_purge_start(void)
     if (status != SPARK_STATUS_OK) {
         fprintf(stderr,
             "weightd kv purge: no node KV root (status=%s): %s must be an existing "
-            "folder, and without it uid %u needs a home directory; startup failed\n",
+            "folder, and without it uid %" PRIu32 " needs a home directory; startup failed\n",
             SparkStatusToString(status), SPARK_KV_NODE_ROOT_VARIABLE,
             (uint32_t)geteuid());
         SPARK_RETURN(status);
@@ -141,17 +142,16 @@ static SparkStatus wd_kv_purge_start(void)
         SPARK_RETURN(status);
     }
     fprintf(stderr,
-        "weightd kv ledger %s: node quota %llu bytes for the node's own KV on disk, "
-        "shared by every lane\n", ledger_path,
-        (unsigned long long)SPARK_KV_NODE_QUOTA_BYTES);
+        "weightd kv ledger %s: node quota %" PRIu64 " bytes for the node's own KV on disk, "
+        "shared by every lane\n", ledger_path, (uint64_t)SPARK_KV_NODE_QUOTA_BYTES);
     if (pthread_create(&purge_thread, 0, wd_kv_purge_thread, 0) != 0) {
         fprintf(stderr, "weightd kv purge: thread create failed; startup failed\n");
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
     fprintf(stderr,
-        "weightd kv purge: every %u s under %s, leftover temporaries are deleted "
+        "weightd kv purge: every %" PRIu32 " s under %s, leftover temporaries are deleted "
         "and closed stores are counted; no cache file is deleted for its age\n",
-        SPARK_KV_PURGE_SECONDS, wd_kv_root);
+        (uint32_t)SPARK_KV_PURGE_SECONDS, wd_kv_root);
     return SPARK_STATUS_OK;
 }
 
@@ -186,8 +186,8 @@ static void wd_usage(const char *prog)
     fprintf(stderr,
         "usage: %s --socket <path> [--device-bytes-max <bytes>]\n"
         "  --socket <path>           unix listen path (SPARK_WEIGHTD_SOCKET)\n"
-        "  --device-bytes-max <n>    arena ceiling bytes (default %llu)\n"
-        "  --mesh-rank <n>           mesh rank 0..%u\n"
+        "  --device-bytes-max <n>    arena ceiling bytes (default %" PRIu64 ")\n"
+        "  --mesh-rank <n>           mesh rank 0..%" PRIu32 "\n"
         "  --mesh-rank-mask <mask>   participant rank mask\n"
         "  --mesh-interface <name>   verbs device name\n"
         "  --mesh-sgid-index <n>     source GID index 0..255\n"
@@ -200,7 +200,7 @@ static void wd_usage(const char *prog)
         "  --kv-reserve-bytes <n>\n"
         "  --latch-port <n>          loopback port (default 61900)\n"
         "  --mesh-doorbell-cpu <n>   doorbell thread CPU\n",
-        prog, (unsigned long long)SPARK_WEIGHTD_DEVICE_BYTES_MAX_DEFAULT,
+        prog, (uint64_t)SPARK_WEIGHTD_DEVICE_BYTES_MAX_DEFAULT,
         (uint32_t)SPARK_WEIGHTD_MESH_RANKS - 1u);
 }
 
@@ -225,49 +225,6 @@ static int32_t wd_latch_bind(uint16_t port)
     return fd;
 }
 
-static SparkStatus wd_latch(const char *flag_value)
-{
-    uint16_t port = SPARK_WEIGHTD_LATCH_PORT_DEFAULT;
-    const char *text = flag_value != 0 ? flag_value : getenv("SPARK_WEIGHTD_LATCH_PORT");
-    if (text != 0) {
-        char *end = 0;
-        uint64_t val;
-        errno = 0;
-        val = strtoull(text, &end, 10);
-        if (errno != 0 || end == text || *end != '\0' || text[0] == '-' ||
-            val == 0ull || val > UINT16_MAX) {
-            fprintf(stderr, "weightd: invalid latch port '%s'\n", text);
-            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        }
-        port = (uint16_t)val;
-    }
-    wd_latch_fd = wd_latch_bind(port);
-    if (wd_latch_fd < 0) {
-        fprintf(stderr, "weightd latch: cannot own port %u: %s; existing owner untouched\n",
-            (uint32_t)port, strerror(errno));
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    fprintf(stderr, "weightd latch: acquired port %u\n", (uint32_t)port);
-    return SPARK_STATUS_OK;
-}
-
-static int32_t wd_parse_byte(
-    const char *prog,
-    const char *flag,
-    const char *text,
-    uint32_t *out)
-{
-    char *end = 0;
-    uint64_t parsed = strtoull(text, &end, 10);
-    if (end == text || *end != '\0' || text[0] == '-' || parsed > 255ull) {
-        fprintf(stderr, "weightd: bad %s '%s' (need 0..255)\n", flag, text);
-        wd_usage(prog);
-        return 0;
-    }
-    *out = (uint32_t)parsed;
-    return 1;
-}
-
 static int32_t wd_parse_u64(const char *text, uint64_t *out)
 {
     char *end = 0;
@@ -281,6 +238,44 @@ static int32_t wd_parse_u64(const char *text, uint64_t *out)
         return 0;
     }
     *out = parsed;
+    return 1;
+}
+
+static SparkStatus wd_latch(const char *flag_value)
+{
+    uint16_t port = SPARK_WEIGHTD_LATCH_PORT_DEFAULT;
+    const char *text = flag_value != 0 ? flag_value : getenv("SPARK_WEIGHTD_LATCH_PORT");
+    if (text != 0) {
+        uint64_t val = 0ull;
+        if (wd_parse_u64(text, &val) == 0 || val == 0ull || val > UINT16_MAX) {
+            fprintf(stderr, "weightd: invalid latch port '%s'\n", text);
+            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+        }
+        port = (uint16_t)val;
+    }
+    wd_latch_fd = wd_latch_bind(port);
+    if (wd_latch_fd < 0) {
+        fprintf(stderr, "weightd latch: cannot own port %" PRIu32 ": %s; existing owner untouched\n",
+            (uint32_t)port, strerror(errno));
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
+    fprintf(stderr, "weightd latch: acquired port %" PRIu32 "\n", (uint32_t)port);
+    return SPARK_STATUS_OK;
+}
+
+static int32_t wd_parse_byte(
+    const char *prog,
+    const char *flag,
+    const char *text,
+    uint32_t *out)
+{
+    uint64_t parsed = 0ull;
+    if (wd_parse_u64(text, &parsed) == 0 || parsed > 255ull) {
+        fprintf(stderr, "weightd: bad %s '%s' (need 0..255)\n", flag, text);
+        wd_usage(prog);
+        return 0;
+    }
+    *out = (uint32_t)parsed;
     return 1;
 }
 
@@ -327,19 +322,16 @@ static int32_t wd_kv_settings(int32_t argc, char **argv, WdCliOpts *opts)
 static int32_t wd_doorbell_cpu(const char *flag_value)
 {
     const char *text = flag_value != 0 ? flag_value : getenv("SPARK_WEIGHTD_MESH_DOORBELL_CPU");
-    char *end = 0;
     int64_t cpus;
-    uint64_t parsed;
+    uint64_t parsed = 0ull;
     wd_mesh.doorbell_cpu = -1;
     if (text == 0) {
         return 0;
     }
     cpus = (int64_t)sysconf(_SC_NPROCESSORS_CONF);
-    parsed = strtoull(text, &end, 10);
-    if (end == text || *end != '\0' || text[0] == '-' ||
-        cpus <= 0 || parsed >= (uint64_t)cpus) {
-        fprintf(stderr, "weightd: bad mesh doorbell cpu '%s' (0..%lld)\n",
-            text, (long long)(cpus - 1));
+    if (wd_parse_u64(text, &parsed) == 0 || cpus <= 0 || parsed >= (uint64_t)cpus) {
+        fprintf(stderr, "weightd: bad mesh doorbell cpu '%s' (0..%" PRId64 ")\n",
+            text, cpus - 1);
         return 2;
     }
     wd_mesh.doorbell_cpu = (int32_t)parsed;
@@ -373,6 +365,25 @@ static int32_t wd_fallbacks(WdCliOpts *opts)
     return 0;
 }
 
+static int32_t wd_parse_rank_mask(const char *val, uint32_t *mesh_fields)
+{
+    char *end = 0;
+    uint64_t v;
+    errno = 0;
+    v = strtoull(val, &end, 0);
+    if (errno != 0 || end == val || *end != '\0') {
+        fprintf(stderr, "weightd: bad --mesh-rank-mask '%s'\n", val);
+        return 2;
+    }
+    if (v >= (1ull << SPARK_WEIGHTD_MESH_RANKS) || __builtin_popcount((uint32_t)v) < 2) {
+        fprintf(stderr, "weightd: bad --mesh-rank-mask '%s'\n", val);
+        return 2;
+    }
+    wd_mesh.rank_mask = (uint32_t)v;
+    *mesh_fields |= 8u;
+    return 0;
+}
+
 static int32_t wd_parse_mesh_arg(
     const char *prog,
     const char *flag,
@@ -380,9 +391,8 @@ static int32_t wd_parse_mesh_arg(
     uint32_t *mesh_fields)
 {
     if (strcmp(flag, "--mesh-rank") == 0) {
-        char *end = 0;
-        uint64_t v = strtoull(val, &end, 10);
-        if (end == val || *end != '\0' || val[0] == '-' || v >= SPARK_WEIGHTD_MESH_RANKS) {
+        uint64_t v = 0ull;
+        if (wd_parse_u64(val, &v) == 0 || v >= SPARK_WEIGHTD_MESH_RANKS) {
             fprintf(stderr, "weightd: bad --mesh-rank '%s'\n", val);
             wd_usage(prog);
             return 2;
@@ -392,19 +402,7 @@ static int32_t wd_parse_mesh_arg(
         return 0;
     }
     if (strcmp(flag, "--mesh-rank-mask") == 0) {
-        char *end = 0;
-        uint64_t v;
-        errno = 0;
-        v = strtoull(val, &end, 0);
-        if (errno != 0 || end == val || *end != '\0' ||
-            v >= (1ull << SPARK_WEIGHTD_MESH_RANKS) ||
-            __builtin_popcount((uint32_t)v) < 2) {
-            fprintf(stderr, "weightd: bad --mesh-rank-mask '%s'\n", val);
-            return 2;
-        }
-        wd_mesh.rank_mask = (uint32_t)v;
-        *mesh_fields |= 8u;
-        return 0;
+        return wd_parse_rank_mask(val, mesh_fields);
     }
     if (strcmp(flag, "--mesh-interface") == 0) {
         if (val[0] == '\0') {
@@ -532,25 +530,9 @@ static int32_t wd_parse_cli(int32_t argc, char **argv, WdCliOpts *opts)
     return 0;
 }
 
-static int32_t wd_validate_opts(const char *prog, int32_t argc, char **argv, WdCliOpts *opts)
+static int32_t wd_validate_mesh_flags(const char *prog, const WdCliOpts *opts)
 {
     const char *problem = 0;
-    if (opts->mesh_fields != 0u && (opts->mesh_fields != 15u ||
-        (wd_mesh.rank_mask & (1u << wd_mesh.rank)) == 0u)) {
-        fprintf(stderr, "weightd: mesh identity incomplete or rank outside group\n");
-        return 2;
-    }
-    if (wd_fallbacks(opts) != 0 || wd_kv_settings(argc, argv, opts) != 0) {
-        return 2;
-    }
-    if (opts->kv_shared_bytes > opts->kv_reserve_bytes) {
-        fprintf(stderr, "weightd: kv shared window exceeds kv reserve\n");
-        return 2;
-    }
-    if (opts->kv_reserve_bytes >= opts->device_bytes_max) {
-        fprintf(stderr, "weightd: kv reserve leaves no arena room\n");
-        return 2;
-    }
     if (wd_mesh.pair_fields != 0u &&
         (wd_mesh.pair_fields != 3u || opts->mesh_fields != 15u)) {
         problem = "--mesh-pair-* flags go together and need the mesh flags";
@@ -568,6 +550,27 @@ static int32_t wd_validate_opts(const char *prog, int32_t argc, char **argv, WdC
         SparkWeightdMeshUseSecondRail();
     }
     return 0;
+}
+
+static int32_t wd_validate_opts(const char *prog, int32_t argc, char **argv, WdCliOpts *opts)
+{
+    if (opts->mesh_fields != 0u && (opts->mesh_fields != 15u ||
+        (wd_mesh.rank_mask & (1u << wd_mesh.rank)) == 0u)) {
+        fprintf(stderr, "weightd: mesh identity incomplete or rank outside group\n");
+        return 2;
+    }
+    if (wd_fallbacks(opts) != 0 || wd_kv_settings(argc, argv, opts) != 0) {
+        return 2;
+    }
+    if (opts->kv_shared_bytes > opts->kv_reserve_bytes) {
+        fprintf(stderr, "weightd: kv shared window exceeds kv reserve\n");
+        return 2;
+    }
+    if (opts->kv_reserve_bytes >= opts->device_bytes_max) {
+        fprintf(stderr, "weightd: kv reserve leaves no arena room\n");
+        return 2;
+    }
+    return wd_validate_mesh_flags(prog, opts);
 }
 
 static int32_t wd_run_server(const WdCliOpts *opts)
@@ -610,12 +613,11 @@ static int32_t wd_run_server(const WdCliOpts *opts)
         SparkWeightdServerDestroy(server);
         return 1;
     }
-    printf("spark_weightd ready unix=%s ceiling=%llu kv_reserve=%llu "
-        "arena_ceiling=%llu load_pace_per_second=%llu kv_shared_window=%llu\n",
-        opts->socket_path, (unsigned long long)opts->device_bytes_max,
-        (unsigned long long)opts->kv_reserve_bytes,
-        (unsigned long long)(opts->device_bytes_max - opts->kv_reserve_bytes),
-        (unsigned long long)opts->load_pace_bps, (unsigned long long)opts->kv_shared_bytes);
+    printf("spark_weightd ready unix=%s ceiling=%" PRIu64 " kv_reserve=%" PRIu64 " "
+        "arena_ceiling=%" PRIu64 " load_pace_per_second=%" PRIu64 " kv_shared_window=%" PRIu64 "\n",
+        opts->socket_path, opts->device_bytes_max, opts->kv_reserve_bytes,
+        opts->device_bytes_max - opts->kv_reserve_bytes,
+        opts->load_pace_bps, opts->kv_shared_bytes);
     fflush(stdout);
     status = SparkWeightdServerRun(server, &wd_stop);
     wd_stop_mesh();
@@ -626,8 +628,8 @@ static int32_t wd_run_server(const WdCliOpts *opts)
         fprintf(stderr, "weightd run=%s\n", SparkStatusToString(status));
         return 1;
     }
-    fprintf(stderr, "spark_weightd stopped arenas=%u bytes=%llu\n",
-        arena_count, (unsigned long long)resident_bytes);
+    fprintf(stderr, "spark_weightd stopped arenas=%" PRIu32 " bytes=%" PRIu64 "\n",
+        arena_count, resident_bytes);
     return 0;
 }
 
@@ -641,11 +643,11 @@ int main(int argument_count, char **arguments)
     opts.device_bytes_max = SPARK_WEIGHTD_DEVICE_BYTES_MAX_DEFAULT;
     rc = wd_parse_cli((int32_t)argument_count, arguments, &opts);
     if (rc != 0) {
-        return rc < 0 ? 0 : (int)rc;
+        return rc < 0 ? 0 : rc;
     }
     rc = wd_validate_opts(arguments[0], (int32_t)argument_count, arguments, &opts);
     if (rc != 0) {
-        return (int)rc;
+        return rc;
     }
     signal(SIGINT, wd_signal);
     signal(SIGTERM, wd_signal);
@@ -653,5 +655,5 @@ int main(int argument_count, char **arguments)
     if (status != SPARK_STATUS_OK) {
         return status == SPARK_STATUS_INVALID_ARGUMENT ? 2 : 1;
     }
-    return (int)wd_run_server(&opts);
+    return wd_run_server(&opts);
 }

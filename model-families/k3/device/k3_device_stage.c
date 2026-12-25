@@ -229,7 +229,7 @@ static SparkTensor K3DeviceRows(SparkTensor tensor, uint32_t first, uint32_t row
 static SparkStatus K3DeviceCopy(K3DeviceContext *c, SparkTensor from, SparkTensor to)
 { const uint64_t bytes = (uint64_t)c->t.rows * K3_HIDDEN * sizeof(uint16_t); return SparkDeviceCopy(c->queue, SparkTensorSlice(to, 0u, bytes).range, SparkTensorSlice(from, 0u, bytes).range, bytes); }
 static SparkStatus K3DeviceFailure(K3DeviceContext *c, uint32_t layer, const char *phase, SparkStatus status)
-{ fprintf(stderr, "k3 device stage: %s failed at layer %u (status %d)\n", phase, layer, (int)status); SPARK_FAIL(c->status != SPARK_STATUS_OK ? c->status : status); }
+{ fprintf(stderr, "k3 device stage: %s failed at layer %u (status %d)\n", phase, layer, (int32_t)status); SPARK_FAIL(c->status != SPARK_STATUS_OK ? c->status : status); }
 static bool K3DeviceSparse(const SparkDeviceStepTensors *t)
 { for ( uint32_t r = 0u; t->host_positions != 0 && r < t->rows; r++ ) if ( t->host_positions[r] >= K3_INDEX_TOPK ) return true; return false; }
 

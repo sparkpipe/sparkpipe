@@ -7,7 +7,7 @@
 
 static uint64_t SparkKvCacheMulU64(uint64_t left, uint64_t right) { uint64_t out = 0u; return __builtin_mul_overflow(left, right, &out) ? 0u : out; }
 
-static int SparkKvCacheFp8BytesChecked(uint64_t elements, uint32_t block_size, uint64_t *out)
+static int32_t SparkKvCacheFp8BytesChecked(uint64_t elements, uint32_t block_size, uint64_t *out)
 {
 	uint64_t sc = 0u;
 	return !__builtin_mul_overflow(SparkCeilDivU64(elements, (uint64_t)block_size), (uint64_t)sizeof(float), &sc) && !__builtin_add_overflow(elements, sc, out);
@@ -611,7 +611,7 @@ static SparkStatus SparkKvCacheArenaEvictResidentBlock(SparkKvCacheArena *arena,
             block->flags |= SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED;
             arena->park_failure_count += 1u;
             fprintf(stderr, "KV-PARK-FAILED page=%u generation=%llu failures=%llu\n", block->logical_block_index,
-                (unsigned long long)block->generation, (unsigned long long)arena->park_failure_count);
+                (uint64_t)block->generation, (uint64_t)arena->park_failure_count);
             return status;
         }
         if (status == SPARK_STATUS_CAPACITY_EXCEEDED) {
@@ -708,7 +708,7 @@ static SparkStatus SparkKvCacheArenaTrimResidentBlocksWithPrefetchProtection(Spa
         if (status == SPARK_STATUS_IO_ERROR) {
             arena->park_stall_count += 1u;
             fprintf(stderr, "KV-PARK-STALLED page=%u park_failed=%u stalls=%llu\n", victim->logical_block_index,
-                SparkKvCacheArenaParkFailedCount(arena), (unsigned long long)arena->park_stall_count);
+                SparkKvCacheArenaParkFailedCount(arena), (uint64_t)arena->park_stall_count);
             if (arena->park_degraded == 0u) {
                 arena->park_degraded = 1u;
                 arena->park_degraded_count += 1u;
@@ -1677,7 +1677,7 @@ static SparkStatus SparkKvCacheAsyncPrefetchBackendResolveSource(const SparkKvCa
     *file_offset_out = offset_bytes;
     if ((backend->flags & SPARK_KV_CACHE_PREFETCH_BACKEND_FLAG_MEMORY_SOURCE) != 0u) {
         if (base == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        *memory_source_out = (const void *)((const unsigned char *)base + offset_bytes);
+        *memory_source_out = (const void *)((const uint8_t *)base + offset_bytes);
     } else {
         *memory_source_out = 0;
     }

@@ -18,8 +18,9 @@ bool SparkPathIsRealDirectoryTree(const char *path);
 SparkStatus SparkRemoveDirectoryTree(const char *path);
 SparkStatus SparkJoinPath(const char *left, const char *right, char *path, uint32_t path_bytes);
 bool SparkPathIsNormalized(const char *path, bool absolute);
-SparkStatus SparkResolveRuntimePath(const char *runtime_root, const char *relative_path, char *path, uint32_t path_bytes);
+SparkStatus SparkResolveRuntimePath(const char *runtime_root, const char *relative_path, char *path,
+	uint32_t path_bytes);
 bool SparkPathExists(const char *path);
-SparkStatus SparkRunProcess(const char *executable, char *const arguments[], int *exit_code);
+SparkStatus SparkRunProcess(const char *executable, char *const arguments[], int32_t *exit_code);
 SparkStatus SparkCopyString(char *destination, uint32_t destination_bytes, const char *source);
 bool SparkCIdentifierIsValid(const char *identifier, bool allow_empty);

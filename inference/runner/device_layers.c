@@ -272,7 +272,7 @@ SparkStatus SparkDeviceAttentionBind(SparkDeviceStage *stage, const SparkStageRu
 	if ( shape->gate_projection != 0u ) DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,gate,SparkDeviceAttentionQueryWidth(shape) / degree,hidden,&bound->gate));
 	if ( shape->head_gate != 0u ) DL_OK(SparkDeviceStageLayerWeight(stage,weights,layer,gate,SparkDeviceAttentionHeadGateRows(shape,degree),hidden,&bound->gate));
 	if ( shape->qk_weightless == 0u && shape->qk_plain == 0u ) {
-		char kq[64]; SparkNamedPackEntry e; snprintf(kq,sizeof(kq),"layers.%u.%s",layer,q_norm); const int fb = SparkNamedPackEntryLoad(&stage->pack,kq,&e) != SPARK_STATUS_OK;
+		char kq[64]; SparkNamedPackEntry e; snprintf(kq,sizeof(kq),"layers.%u.%s",layer,q_norm); const int32_t fb = SparkNamedPackEntryLoad(&stage->pack,kq,&e) != SPARK_STATUS_OK;
 		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,fb ? "q_norm" : q_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->q_norm));
 		DL_OK(SparkDeviceStageLayerTensor(stage,weights,layer,fb ? "k_norm" : k_norm,"f32",(uint64_t)shape->head_dimension * 4u,&bound->k_norm));
 	}

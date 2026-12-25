@@ -26,9 +26,9 @@ typedef struct MslCtx {
     uint32_t smem_bytes;
     uint32_t dyn_base;
     uint32_t var_seq;
-    int uses_smem;
-    int uses_dyn_smem;
-    int cur_line;
+    int32_t uses_smem;
+    int32_t uses_dyn_smem;
+    int32_t cur_line;
     Skl2Buf *out;
 } MslCtx;
 
@@ -56,7 +56,7 @@ static const char *msl_vec_lane_type(const char *vt) {
     return "u32";
 }
 
-static int msl_field_idx(const char *f) {
+static int32_t msl_field_idx(const char *f) {
     if (f[0] == 'x' && f[1] == '\0') return 0;
     if (f[0] == 'y' && f[1] == '\0') return 1;
     if (f[0] == 'z' && f[1] == '\0') return 2;
@@ -88,7 +88,7 @@ static const char *msl_bind(MslCtx *mc, const char *name, const char *vtype) {
     return v->cname;
 }
 
-static int msl_has_prefix(const char *s, const char *p) { size_t n = strlen(p); return strncmp(s, p, n) == 0; }
+static int32_t msl_has_prefix(const char *s, const char *p) { size_t n = strlen(p); return strncmp(s, p, n) == 0; }
 
 static void msl_scan_expr(const Skl2Expr *e, void *raw) {
     MslCtx *mc = (MslCtx *)raw;
@@ -136,7 +136,7 @@ static void msl_collect_stmts(MslCtx *mc, const Skl2StmtList *stmts) {
             Skl2MetaVal sv, ev, ivm;
             if (skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &sv) &&
                 skl2_try_eval_meta(mc->a, st->e2, &mc->consts, &ev)) {
-                int had = skl2_map_has(&mc->consts, st->name);
+                int32_t had = skl2_map_has(&mc->consts, st->name);
                 void *old = skl2_map_get(&mc->consts, st->name);
                 memset(&ivm, 0, sizeof(ivm));
                 ivm.kind = META_INT;
@@ -762,7 +762,7 @@ static const char *msl_call_async_mma(MslCtx *mc, const char *name, Skl2Expr *co
     }
     if (strcmp(name, "qmma_mxf8_e4m3") == 0 || strcmp(name, "qmma_mxf8_e2m1") == 0 || strcmp(name, "omma_mxf4") == 0) {
         Skl2MetaVal cmv, bamv, bbmv;
-        int cz = skl2_try_eval_meta(mc->a, args[2], &mc->consts, &cmv) && cmv.kind == META_INT && cmv.ival == 0;
+        int32_t cz = skl2_try_eval_meta(mc->a, args[2], &mc->consts, &cmv) && cmv.kind == META_INT && cmv.ival == 0;
         const char *cc = cz ? "skl2_pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f)" : msl_emit_expr(mc, args[2], &t2);
         uint32_t ba = (argc > 5u && skl2_try_eval_meta(mc->a, args[5], &mc->consts, &bamv)) ? (uint32_t)bamv.ival : 0u;
         uint32_t bb = (argc > 6u && skl2_try_eval_meta(mc->a, args[6], &mc->consts, &bbmv)) ? (uint32_t)bbmv.ival : 0u;
@@ -833,7 +833,7 @@ static const char *msl_call_simd_atom(MslCtx *mc, const char *name, Skl2Expr *co
 
 static const char *msl_call_alu(MslCtx *mc, const char *name, Skl2Expr *const *args, size_t argc, const char **out_vt) {
     const char *t0 = NULL, *t1 = NULL, *t2 = NULL;
-    static const struct { const char *n, *tpl, *vt; int arg_f; } kUn[] = {
+    static const struct { const char *n, *tpl, *vt; int32_t arg_f; } kUn[] = {
         {"fabsf", "fabs(float(%s))", "f32", 1}, {"rcp", "skl2_rcp(float(%s))", "f32", 1},
         {"rsqrt", "skl2_rsqrt(float(%s))", "f32", 1}, {"exp2_ftz", "skl2_exp2_ftz(float(%s))", "f32", 1},
         {"lg2_ftz", "skl2_lg2_ftz(float(%s))", "f32", 1}, {"sin_ftz", "skl2_sin_ftz(float(%s))", "f32", 1},
@@ -930,7 +930,7 @@ static const char *msl_emit_call(MslCtx *mc, const char *name, Skl2Expr *const *
 static const char *msl_emit_bin(MslCtx *mc, const Skl2Expr *e, const char **out_vt) {
     const char *lt = NULL, *rt = NULL;
     const char *lc = msl_emit_expr(mc, e->a, &lt), *rc = msl_emit_expr(mc, e->b, &rt), *op = e->op;
-    int is_cmp = strcmp(op, "<") == 0 || strcmp(op, "<=") == 0 || strcmp(op, ">") == 0 ||
+    int32_t is_cmp = strcmp(op, "<") == 0 || strcmp(op, "<=") == 0 || strcmp(op, ">") == 0 ||
                  strcmp(op, ">=") == 0 || strcmp(op, "==") == 0 || strcmp(op, "!=") == 0;
     if (is_cmp) {
         *out_vt = "u32";
@@ -1119,7 +1119,7 @@ static void msl_emit_stmts(MslCtx *mc, const Skl2StmtList *stmts, const char *in
             Skl2MetaVal sv, ev, ivm;
             (void)skl2_try_eval_meta(mc->a, st->e1, &mc->consts, &sv);
             (void)skl2_try_eval_meta(mc->a, st->e2, &mc->consts, &ev);
-            int had = skl2_map_has(&mc->consts, st->name);
+            int32_t had = skl2_map_has(&mc->consts, st->name);
             void *old = skl2_map_get(&mc->consts, st->name);
             memset(&ivm, 0, sizeof(ivm));
             ivm.kind = META_INT;
@@ -1201,12 +1201,12 @@ static void msl_emit_kernel(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *p
     }
     msl_collect_stmts(&mc, &kdef->body);
     mc.dyn_base = (mc.smem_bytes + 15u) & ~15u;
-    int use_spill = mc.dyn_base > 24576u;
+    int32_t use_spill = mc.dyn_base > 24576u;
     char sn[65];
     sklc_nvrm_short_name(kdef->name, sn);
     if (img->max_threads > 0u) skl2_buf_printf(out, "[[max_total_threads_per_threadgroup(%u)]]\n", img->max_threads);
     skl2_buf_printf(out, "kernel void %s(", sn);
-    int need_comma = 0;
+    int32_t need_comma = 0;
     if (kdef->param_count > 0u) {
         skl2_buf_puts(out, "constant uchar *_pbuf [[buffer(0)]]");
         need_comma = 1;

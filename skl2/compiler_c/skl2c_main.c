@@ -3,31 +3,56 @@
 #include <sys/stat.h>
 #include <unistd.h>
 static void write_if_changed(const char *path, const void *data, size_t len) {
-    size_t old_len = 0u; char *old = skl2_read_file(path, &old_len);
-    if (old != NULL) { int same = old_len == len && (len == 0u || memcmp(old, data, len) == 0); skl2_xfree(old); if (same) return; }
+    size_t old_len = 0u;
+    char *old = skl2_read_file(path, &old_len);
+    if (old != NULL) { int same = old_len == len && (len == 0u || memcmp(old, data, len) == 0);
+    skl2_xfree(old);
+    if (same) return; }
     char tmp_path[SKL2_PATH_CAP + 64u];
     int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (long)getpid());
-    if (n < 0 || (size_t)n >= sizeof(tmp_path)) { fprintf(stderr, "skl2c: output path too long: '%s'\n", path); exit(1); }
+    if (n < 0 || (size_t)n >= sizeof(tmp_path)) { fprintf(stderr, "skl2c: output path too long: '%s'\n", path);
+    exit(1); }
     FILE *wf = fopen(tmp_path, "wb");
-    if (wf == NULL) { fprintf(stderr, "skl2c: cannot write '%s': %s\n", tmp_path, strerror(errno)); exit(1); }
-    if (len > 0u && fwrite(data, 1u, len, wf) != len) { fclose(wf); remove(tmp_path); fprintf(stderr, "skl2c: short write to '%s'\n", tmp_path); exit(1); }
-    if (fclose(wf) != 0) { remove(tmp_path); fprintf(stderr, "skl2c: close failed for '%s': %s\n", tmp_path, strerror(errno)); exit(1); }
-    if (rename(tmp_path, path) != 0) { remove(tmp_path); fprintf(stderr, "skl2c: cannot rename '%s' to '%s': %s\n", tmp_path, path, strerror(errno)); exit(1); } }
-static int dir_exists(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
+    if (wf == NULL) { fprintf(stderr, "skl2c: cannot write '%s': %s\n", tmp_path, strerror(errno));
+    exit(1); }
+    if (len > 0u && fwrite(data, 1u, len, wf) != len) { fclose(wf);
+    remove(tmp_path);
+    fprintf(stderr, "skl2c: short write to '%s'\n", tmp_path);
+    exit(1); }
+    if (fclose(wf) != 0) { remove(tmp_path);
+    fprintf(stderr, "skl2c: close failed for '%s': %s\n", tmp_path, strerror(errno));
+    exit(1); }
+    if (rename(tmp_path, path) != 0) { remove(tmp_path);
+    fprintf(stderr, "skl2c: cannot rename '%s' to '%s': %s\n", tmp_path, path, strerror(errno));
+    exit(1);
+    } }
+static int dir_exists(const char *path) { struct stat st;
+return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
 static void find_skl2_root(const char *argv0, char *out, size_t cap) {
     char rp[SKL2_PATH_CAP];
-    if (dir_exists("skl2/models") && dir_exists("skl2/stdlib")) { snprintf(out, cap, "%s", realpath("skl2", rp) != NULL ? rp : "skl2"); return; }
+    if (dir_exists("skl2/models") && dir_exists("skl2/stdlib")) { snprintf(out, cap, "%s",
+    	realpath("skl2", rp) != NULL ? rp : "skl2");
+    return; }
     if (argv0 != NULL && realpath(argv0, rp) != NULL)
         for (int up = 0; up < 4; ++up) {
-            char *sl = strrchr(rp, '/'); if (sl == NULL) break;
-            *sl = '\0'; char cand[SKL2_PATH_CAP + 32u];
-            if (snprintf(cand, sizeof(cand), "%s/skl2/models", rp) < (int)sizeof(cand) && dir_exists(cand)) { if (snprintf(out, cap, "%s/skl2", rp) < (int)cap) return; break; }
-            if (snprintf(cand, sizeof(cand), "%s/models", rp) < (int)sizeof(cand) && dir_exists(cand)) { if (snprintf(out, cap, "%s", rp) < (int)cap) return; break; } }
+            char *sl = strrchr(rp, '/');
+            if (sl == NULL) break;
+            *sl = '\0';
+            char cand[SKL2_PATH_CAP + 32u];
+            if (snprintf(cand, sizeof(cand), "%s/skl2/models", rp) < (int)sizeof(cand) &&
+            	dir_exists(cand)) { if (snprintf(out, cap, "%s/skl2", rp) < (int)cap) return;
+            break; }
+            if (snprintf(cand, sizeof(cand), "%s/models", rp) < (int)sizeof(cand) &&
+            	dir_exists(cand)) { if (snprintf(out, cap, "%s", rp) < (int)cap) return;
+            break;
+            } }
     snprintf(out, cap, "skl2"); }
 static void append_skl2_glob(Skl2Arena *a, const char *dir, Skl2Vec *out) {
     DIR *dp = opendir(dir);
     if (dp == NULL) return;
-    Skl2Vec tmp; skl2_vec_init(&tmp); struct dirent *de;
+    Skl2Vec tmp;
+    skl2_vec_init(&tmp);
+    struct dirent *de;
     while ((de = readdir(dp)) != NULL) {
         size_t n = strlen(de->d_name);
         if (n > 5u && strcmp(de->d_name + n - 5u, ".skl2") == 0)
@@ -37,9 +62,13 @@ static void append_skl2_glob(Skl2Arena *a, const char *dir, Skl2Vec *out) {
     for (size_t i = 0u; i < tmp.len; ++i) skl2_vec_push(out, tmp.items[i]);
     skl2_vec_free(&tmp); }
 static void emit_deps_file(const char *deps_path, const char *target, const Skl2Vec *files) {
-    Skl2Buf b; skl2_buf_init(&b); skl2_buf_printf(&b, "%s:", target);
+    Skl2Buf b;
+    skl2_buf_init(&b);
+    skl2_buf_printf(&b, "%s:", target);
     for (size_t i = 0u; i < files->len; ++i) skl2_buf_printf(&b, " %s", (const char *)files->items[i]);
-    skl2_buf_push_u8(&b, '\n'); write_if_changed(deps_path, b.data, b.len); skl2_buf_free(&b); }
+    skl2_buf_push_u8(&b, '\n');
+    write_if_changed(deps_path, b.data, b.len);
+    skl2_buf_free(&b); }
 typedef struct {
     Skl2Arena arena;
     Skl2Err err;

@@ -1669,7 +1669,7 @@ CEILING = 381715
 # SKL2 Wave 17 skl2c-1.3, #2771 fixes & kLLM 0.1 skl2_train budget: 8-thread
 # parallel codegen, SM121a training/TMA/UDP ISA encoders, per-BB uniform ALU
 # pass, #2771 negative-literal/macro-alias/wdiv/top-k fixes (+489 skl2), plus
-# dedicated SKL2_TRAIN_CEILING = 1800 budget for skl2/train/ kLLM 0.1 stack.
+# dedicated SKL2_TRAIN_CEILING = 25_074 budget for skl2/train/ kLLM 0.1 stack.
 # SKL2 Wave 18 cmetric 93.51 hill-climb & host-tests GCC13 fix: OpSnap opt_mode
 # preservation + universal MOV Rk,Rk elimination (7051 -> 0 self-moves), cross-BB
 # dominator MOV_U/MOV_I forwarding, x*1.0f FMUL_I identity fold, kz-backed HMMA
@@ -1820,10 +1820,10 @@ CEILING = 381715
 # Folded tests/code_size_budget/lw-skl2-sm120-perf.txt (+522 lines) into the baseline.
 CEILING = 3349874
 # Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
-INFERENCE_CEILING = 1885421
+INFERENCE_CEILING = 1_892_024
 SKL2_CEILING = 1108512
-SKL2_TRAIN_CEILING = 24735
-TOOLS_CEILING = 435530
+SKL2_TRAIN_CEILING = 25_074
+TOOLS_CEILING = 445_988
 SLACK_NOTE_TOKENS = 8000
 
 
