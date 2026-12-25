@@ -1,6 +1,7 @@
 #include <math.h>
 #include "inference/runner/device_indexer.h"
 #include "inference/runner/device_stage_c.h"
+#include "sparkpipe/spark_device_stage_common.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_dsv41_flash_device_stage.h"
 #include "sparkpipe/spark_rope_plan.h"
@@ -33,21 +34,8 @@
 #define D4P_ROUTE_SCALE 2.5f
 #define D4P_SWIGLU_LIMIT 10.0f
 
-typedef struct D4pTBind
-{
-	const char *name;
-	const char *kind;
-	uint64_t bytes;
-	SparkTensor *out;
-} D4pTBind;
-
-typedef struct D4pWBind
-{
-	const char *name;
-	uint32_t rows;
-	uint32_t cols;
-	SparkDeviceWeight *out;
-} D4pWBind;
+typedef SdsTensorSpec D4pTBind;
+typedef SdsWeightSpec D4pWBind;
 
 typedef struct D4pLayer
 {
@@ -103,12 +91,8 @@ static SparkIndexerShape D4pIdxShape(void)
 
 static SparkHeadRopeParams D4pTailRope(uint32_t heads, uint32_t width, const float *table, float sign)
 {
-	SparkHeadRopeParams p = { .heads = heads, .head_dimension = D4P_ROPE, .rope_dimension = D4P_ROPE,
-		.input_stride = heads * width, .output_stride = heads * width, .input_offset = width - D4P_ROPE,
-		.input_head_stride = width, .output_head_stride = width, .plain = 1u, .interleaved = 1u, .scale = 1.0f };
-	for ( uint32_t k = 0u; k < D4P_ROPE / 2u; k++ )
-		p.inverse_frequency[k] = sign * table[k];
-	return p;
+	const SdsTailRopeSpec spec = { heads, width, D4P_ROPE, table, sign };
+	return SdsTailRope(&spec);
 }
 
 static void D4pInit(void *raw, const void *variant)
@@ -379,12 +363,8 @@ static SparkStatus D4pTail(D4pState *s, const SparkDeviceFrame *f, const SparkHe
 static SparkStatus D4pStoreKv(D4pState *s, const SparkDeviceFrame *f, uint32_t kv_layer,
 	SparkTensor rows, SparkTensor pos, uint32_t skip)
 {
-	SparkOpsPaged paged = SparkDeviceStagePaged(&s->base.stage, &f->t, kv_layer);
-	const SparkKvParams p = { .rows = f->t.rows, .kv_heads = 1u, .head_dimension = D4P_HEAD_DIM,
-		.key_stride = D4P_HEAD_DIM, .value_stride = D4P_HEAD_DIM, .page_slots = paged.page_slots,
-		.pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages, .skip = skip };
-	paged.positions = pos;
-	return SparkOpsKvStore(s->base.stage.ops, f->queue, &paged, rows, rows, &p);
+	const SdsSingleKvReq req = { &s->base.stage, f, kv_layer, D4P_HEAD_DIM, rows, pos, skip };
+	return SdsStoreSingleKv(&req);
 }
 
 static SparkTensor D4pKeepSlice(SparkTensor t, uint32_t idx, uint64_t per_layer)
@@ -617,14 +597,16 @@ static SparkStatus D4pMoe(D4pState *s, const SparkDeviceFrame *f, uint32_t i)
 		.output_stride = sr, .limit = D4P_SWIGLU_LIMIT };
 	SparkRouteParams route;
 	SparkStatus status = D4pRoute(s, f, i, &route);
-	SPARK_TRY(status, SparkDeviceRoutedFfn(st, f->queue, &ffn, rows, &l->gate, &l->up, &l->down, &s->experts, s->normed));
+	SPARK_TRY(status, SparkDeviceRoutedFfn(st, f->queue, &ffn, rows, &l->gate, &l->up, &l->down, &s->experts,
+		s->normed));
 	SPARK_TRY(status, SparkDeviceLinearWeight(st, f->queue, s->normed, D4P_HIDDEN, &l->shared_gate_up,
 		s->ffn.gate_up, 2u * sr, rows, D4P_HIDDEN, 2u * sr));
 	SPARK_TRY(status, SparkOpsGatedMul(st->ops, f->queue, s->ffn.gate_up, s->ffn.act,
 		&gated, SPARK_GATED_SILU_GATE_LIMIT));
 	SPARK_TRY(status, SparkDeviceLinearWeight(st, f->queue, s->ffn.act, sr, &l->shared_down,
 		s->shared_out, D4P_HIDDEN, rows, sr, D4P_HIDDEN));
-	SPARK_TRY(status, SparkOpsRouteCombineShared(st->ops, f->queue, s->experts.out, s->shared_out, s->partial, &route));
+	SPARK_TRY(status, SparkOpsRouteCombineShared(st->ops, f->queue, s->experts.out, s->shared_out, s->partial,
+		&route));
 	SPARK_TRY(status, SparkDeviceStageAllReduce(st, f->queue, s->partial, rows));
 	return status;
 }
@@ -666,8 +648,10 @@ static SparkStatus D4pStep(void *model, const SparkStageRunnerStep *step, SparkD
 	status = SparkDeviceStageHyperExpand(st, f.queue, f.t.hidden, s->streams, f.t.rows, D4P_STREAMS, D4P_HIDDEN);
 	const SparkCompressParams p128 = { .rows = f.t.rows, .ratio = 128u };
 	const SparkCompressParams p4 = { .rows = f.t.rows, .ratio = 4u };
-	SPARK_TRY(status, SparkOpsCompressedPositions(st->ops, f.queue, f.t.positions, s->store[0], s->rope[0], s->last[0], &p128));
-	SPARK_TRY(status, SparkOpsCompressedPositions(st->ops, f.queue, f.t.positions, s->store[1], s->rope[1], s->last[1], &p4));
+	SPARK_TRY(status, SparkOpsCompressedPositions(st->ops, f.queue, f.t.positions, s->store[0], s->rope[0], s->last[0],
+		&p128));
+	SPARK_TRY(status, SparkOpsCompressedPositions(st->ops, f.queue, f.t.positions, s->store[1], s->rope[1], s->last[1],
+		&p4));
 	const SparkHcParams hcp = D4pHcParams(&f, SPARK_HC_COMB_MIXES);
 	const SparkHcParams hch = D4pHcParams(&f, D4P_STREAMS);
 	for ( uint32_t i = 0u; i < D4P_LAYERS && status == SPARK_STATUS_OK; i++ )
@@ -705,7 +689,8 @@ static SparkStatus D4pKeepLayer(D4pState *s, SparkDeviceQueue *queue, const Spar
 		&keep->sequences, frame->positions, &keep->kept_rows, s->idx_k, &icp);
 }
 
-static SparkStatus D4pKeep(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
+static SparkStatus D4pKeep(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,
+	SparkDeviceQueue *queue)
 {
 	D4pState *s = (D4pState *)model;
 	SparkDeviceStage *st = &s->base.stage;

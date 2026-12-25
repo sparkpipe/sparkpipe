@@ -1,5 +1,6 @@
 #include <math.h>
 #include "inference/runner/device_stage_c.h"
+#include "sparkpipe/spark_device_stage_common.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_longcat_device_stage.h"
 
@@ -8,7 +9,8 @@
 
 static const uint32_t kHidden = 6144u, kVocab = 131072u, kHeads = 64u, kQLora = 1536u, kLatent = 512u;
 static const uint32_t kNope = 128u, kRope = 64u, kQkDim = 192u, kValueDim = 128u, kSlot = 576u;
-static const uint32_t kDenseInter = 16384u, kMoeInter = 2048u, kRealExperts = 512u, kTotalExperts = 768u, kTopK = 12u;
+static const uint32_t kDenseInter = 16384u, kMoeInter = 2048u, kRealExperts = 512u, kTotalExperts = 768u,
+	kTopK = 12u;
 static const float kEps = 1.0e-6f;
 
 typedef struct LongcatLayer
@@ -42,7 +44,8 @@ static void LongcatShapes(void *raw)
 	s->dense_rows = kDenseInter / s->tp_degree;
 	s->local_experts = kRealExperts / s->tp_degree;
 	s->base.shape = (SparkDeviceStageShape){ .tag = "sparkpipe_longcat_device", .hidden = kHidden, .vocab = kVocab,
-		.layers = LC_LAYERS, .kv_layers = LC_LAYERS, .kv_heads = 1u, .kv_head_dimension = kSlot, .pack_alignment = LC_ALIGN,
+		.layers = LC_LAYERS, .kv_layers = LC_LAYERS, .kv_heads = 1u, .kv_head_dimension = kSlot,
+			.pack_alignment = LC_ALIGN,
 		.epsilon = kEps, .projection = SPARK_PROJECTION_GEMV, .prenormed_head = 1u };
 	s->attention_shape = (SparkDeviceLatentAttentionShape){ .heads = kHeads, .nope = kNope, .rope = kRope,
 		.latent = kLatent,
@@ -71,11 +74,13 @@ static uint32_t LongcatScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 	const SparkDeviceStageSlice plan[] = {
 		{ rows * kHidden * 2u, &state->normed }, { rows * kHidden * 2u, &state->partial }, { rows * kHidden * 2u,
 			&state->dense_out },
-		{ rows * kTotalExperts * sizeof(float), &state->router_logits }, { rows * kQLora * 2u, &state->attention.query_lora },
+		{ rows * kTotalExperts * sizeof(float), &state->router_logits }, { rows * kQLora * 2u,
+			&state->attention.query_lora },
 		{ rows * heads * kQkDim * 2u, &state->attention.query }, { rows * kSlot * 2u, &state->attention.kv },
 		{ rows * heads * kSlot * 2u, &state->attention.packed },
 		{ SparkOpsAttentionScratchBytes(s->max_rows, lh, kLatent, s->max_positions), &state->attention.records },
-		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u, &state->attention.value },
+		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u,
+			&state->attention.value },
 		{ rows * 2u * state->dense_rows * 2u, &state->ffn_scratch.gate_up },
 		{ rows * state->dense_rows * 2u, &state->ffn_scratch.act },
 		{ SparkDeviceStageMax(2u * state->dense_rows,
@@ -98,10 +103,11 @@ static SparkStatus LongcatBindExpert(LongcatState *state, const SparkStageRunner
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertFp8(s, w, i, name, le, kTopK, rows, cols, SPARK_FP8_SCALE_K, m) == SPARK_STATUS_OK )
+	if ( SparkDeviceStageBindExpertFp8(s, w, i, name, le, kTopK, rows, cols, SPARK_FP8_SCALE_K,
+		m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)state->local_experts * rows * cols * 2u,
-		&m->values);
+	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16",
+		(uint64_t)state->local_experts * rows * cols * 2u, &m->values);
 	m->codec = SPARK_WEIGHT_CODEC_BF16;
 	m->scale = (SparkTensor){ 0 };
 	m->scale_group = 0u;
@@ -121,10 +127,9 @@ static SparkStatus LongcatBindWeights(void *raw, const SparkStageRunnerDeviceWei
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
 		SPARK_TRY(st, SparkDeviceLatentAttentionBind(s, w, i, &state->attention_shape, &l->attention));
 		SPARK_TRY(st, SparkDeviceFfnBind(s, w, i, state->dense_rows, &l->dense));
-		SPARK_TRY(st,
-			SparkDeviceStageLayerTensor(s, w, i, "router", "bf16", (uint64_t)kTotalExperts * kHidden * 2u, &l->router));
-		SPARK_TRY(st,
-			SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32", (uint64_t)kTotalExperts * sizeof(float),
+		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router", "bf16", (uint64_t)kTotalExperts * kHidden * 2u,
+			&l->router));
+		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32", (uint64_t)kTotalExperts * sizeof(float),
 			&l->router_bias));
 		SPARK_TRY(st, LongcatBindExpert(state, w, i, "moe_w1", kMoeInter, kHidden, &l->gate));
 		SPARK_TRY(st, LongcatBindExpert(state, w, i, "moe_w3", kMoeInter, kHidden, &l->up));
@@ -136,21 +141,17 @@ static SparkStatus LongcatBindWeights(void *raw, const SparkStageRunnerDeviceWei
 static SparkStatus LongcatMoe(LongcatState *state, const SparkDeviceFrame *frame, const LongcatLayer *l)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t rows = frame->t.rows;
-	const SparkDeviceRoutedFfnShape ffn = { state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU, 1u, 0.0f, 0.0f, 0u };
 	SparkRouteParams route;
-	SparkStatus st = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router, l->router_bias,
-		state->router_logits,
-		&state->experts, rows, kHidden, kTotalExperts, state->local_experts, kTopK, state->tp_degree, 1.0f, 1u, 0u, 0u, 0u,
-			kHidden, &route);
-	SPARK_TRY(st,
-		SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->gate, &l->up, &l->down, &state->experts, state->normed));
-	SPARK_TRY(st,
-		SparkDeviceGatedFfn(s, frame->queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame->t, &l->dense,
+	const SdsSigmoidMoeReq req = {
+		s, frame->queue, state->normed, l->router, l->router_bias,
+		state->router_logits, &state->experts, &l->gate, &l->up, &l->down,
+		frame->t.rows, kHidden, kTotalExperts, state->local_experts,
+		kTopK, kMoeInter, state->tp_degree, 1u
+	};
+	SparkStatus st = SdsSigmoidMoeRoute(&req, &route);
+	SPARK_TRY(st, SparkDeviceGatedFfn(s, frame->queue, state->dense_rows, SPARK_GATED_SILU, 0.0f, &frame->t, &l->dense,
 		&state->ffn_scratch, state->normed, state->dense_out));
-	SPARK_TRY(st,
-		SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->dense_out, state->partial, &route));
-	return st;
+	return SdsCombineSharedMoe(&req, state->dense_out, state->partial, &route, st);
 }
 
 static SparkStatus LongcatStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
@@ -160,20 +161,17 @@ static SparkStatus LongcatStep(void *model, const SparkStageRunnerStep *step, Sp
 	SparkDeviceFrame frame;
 	SparkStatus st = SparkDeviceStageBeginFrame(s, step, queue, &frame);
 	const SparkNormParams norm = SparkDeviceStageNormParams(frame.t.rows, kHidden, kEps);
+	SdsLatentStepCtx ctx;
+	SdsBindLatentBase(&ctx, s, &frame, &norm);
+	SdsBindLatentAttn(&ctx, &state->attention_shape, &state->rope, &state->attention);
+	ctx.normed = state->normed;
+	ctx.partial = state->partial;
 	for ( uint32_t i = 0u; i < LC_LAYERS && st == SPARK_STATUS_OK; i++ )
 	{
 		const LongcatLayer *l = &state->layers[i];
-		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->input_norm, state->normed, &norm);
-		SPARK_TRY(st,
-			SparkDeviceLatentAttention(s, frame.queue, &state->attention_shape, &state->rope, &frame.t, &l->attention, i,
-			&state->attention, state->normed, state->partial));
-		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
+		st = SdsRunLatentSublayer(&ctx, l->input_norm, l->post_norm, &l->attention, i);
 		SPARK_TRY(st, LongcatMoe(state, &frame, l));
-		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
+		st = SdsFinishLatentLayer(&ctx, st, i);
 	}
 	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->final_norm, frame.t.hidden, &norm));
 	return st;
@@ -182,7 +180,8 @@ static SparkStatus LongcatStep(void *model, const SparkStageRunnerStep *step, Sp
 static const SparkDeviceStageSpec lc_device_spec = { sizeof(LongcatState), 1u, LongcatPreInit, LongcatShapes,
 	LongcatConfigure,
 	0, LongcatScratchSlices, LongcatAfterReserve, LongcatBindWeights, 0, 0 };
-static SparkStatus LongcatBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
+static SparkStatus LongcatBindDevice(void *m, const SparkStageRunnerDeviceWeights *w,
+	SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&lc_device_spec, m, w, g); }
 
 static const uint32_t lc_tp_degrees[4] = { 1u, 2u, 4u, 8u };

@@ -36,6 +36,7 @@ SPARKPIPE_RUNTIME_SOURCES := \
 	runtime/chat_template.c \
 	runtime/model_continuation_lease.c \
 	runtime/model_resident_ipc.c \
+	runtime/model_resident_ipc_codec.c \
 	runtime/model_resident_client.c \
 	runtime/model_pipeline_client.c \
 	$(SPARKPIPE_WEIGHTD_SOURCES) \

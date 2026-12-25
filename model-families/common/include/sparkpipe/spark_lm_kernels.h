@@ -1,14 +1,9 @@
 #pragma once
 #include <stdint.h>
-#include "sparkpipe/spark_head_screen.h"
+#include "sparkpipe/spark_lm_kernels_defs.h"
 #include "sparkpipe/spark_gpu.h"
 #include "inference/kernels/head_skl2.h"
 
-#define SPARK_LM_CTA_THREADS 256u
-#define SPARK_LM_CTA_WARPS 8u
-#define SPARK_LM_HEAD_CERTIFIED_FP8_THREADS 1024u
-#define SPARK_LM_HEAD_CERTIFIED_FP8_WARPS 32u
-#define SPARK_LM_HEAD_CERTIFIED_FP8_ROWS 8u
 
 static inline SparkGpuError SparkLmHostLaunchHeadCertifiedFp8Quantize(
     SparkGpuStream stream,
@@ -37,28 +32,12 @@ static inline SparkGpuError SparkLmHostLaunchHeadCertifiedFp8Quantize(
         SG_U32(candidate_count), SG_U32(hidden_dimension));
 }
 
-typedef struct SparkLmHeadCertifiedFp8Scratch {
-    float *coarse_scores;
-    float *bounds;
-    float *hidden_norms;
-    float *partial_scores;
-    uint32_t *partial_candidates;
-} SparkLmHeadCertifiedFp8Scratch;
-
 static inline SparkLmHeadCertifiedFp8Scratch SparkLmHeadCertifiedFp8ScratchView(
     void *scratch,
     uint32_t vocabulary_count,
     uint32_t hidden_dimension)
 {
-    SparkLmHeadCertifiedFp8Scratch view;
-    view.coarse_scores = (float *)scratch;
-    view.bounds = view.coarse_scores + vocabulary_count;
-    view.hidden_norms = view.bounds + vocabulary_count;
-    view.partial_scores = view.hidden_norms +
-        (hidden_dimension / SPARK_HEAD_CERTIFIED_FP8_GROUP_SIZE);
-    view.partial_candidates = (uint32_t *)(view.partial_scores +
-        SPARK_HEAD_CERTIFIED_FP8_PARTIAL_COUNT);
-    return view;
+    return SlmFp8ScratchView(scratch, vocabulary_count, hidden_dimension);
 }
 
 typedef struct SlmFp8LaunchArgs {

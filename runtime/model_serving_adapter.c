@@ -647,7 +647,7 @@ static SparkStatus SparkModelServingAdapterValidateVerifyRows(const SparkModelSe
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( SparkModelServingVerifyPublishLane(submission) != UINT32_MAX ) {
         fprintf(stderr,
-            "serving adapter: verify submission %llu refused: lane %u publishes cache blocks, and a verify frame's rows past the accepted ones are not part of the sequence\n",
+            "serving adapter: verify submission %lu refused: lane %u publishes cache blocks, and a verify frame's rows past the accepted ones are not part of the sequence\n",
 			(uint64_t)submission->submission_id,SparkModelServingVerifyPublishLane(submission));
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
