@@ -714,7 +714,7 @@ instantiate ink2_elem_tpl<3, 32> as ink2_copy_f32;
 }
 macro ink2_w1w3_mxfp8_1r(w1_e, s1_e, w3_e, s3_e, wo, a_row, ch16, sub_lane, g0, u0) {
     g0 = 0.0f; u0 = 0.0f; reg u32 _wo = wo;
-    pipeline(3) for (reg u32 _c = sub_lane; _c < ch16; _c += 8) {
+    pipeline(2) for (reg u32 _c = sub_lane; _c < ch16; _c += 8) {
         reg u32x4 _w1 = ldg128_stream(ptr_add(w1_e, _wo + _c, 16));
         reg u32x4 _w3 = ldg128_stream(ptr_add(w3_e, _wo + _c, 16));
         reg u32 _ci = _c;
@@ -761,8 +761,8 @@ macro ink2_w2_dot1(IS_MXFP8, w_e, sc_e, wo, a_row, ch_n, sub_lane, acc0) {
         reg u32 or_ = (ctaid_y() << 5) + (tid_x() >> 3);
         if ((tid_x() & 7) == 0 && or_ < inter) { reg f32 y = 0.0f; situ_exact_f32(acc_g, acc_u, gate_cap, up_cap, y); stg16(ptr_add(out_inter_bf16, ctaid_x() * inter + or_, 2), f32_to_bf16(y)); }
     } preexit(); }
-instantiate ink2_moe_w1w3_tpl<0, 48> as ink2_moe_nvfp4_w1w3;
-instantiate ink2_moe_w1w3_tpl<1, 48> as ink2_moe_mxfp8_w1w3;
+instantiate ink2_moe_w1w3_tpl<0, 40> as ink2_moe_nvfp4_w1w3;
+instantiate ink2_moe_w1w3_tpl<1, 40> as ink2_moe_mxfp8_w1w3;
 @pdl @concept(moe) template kernel[256, REGS] ink2_moe_w2_acc_tpl<IS_MXFP8, REGS>(
     global u8* w2, global u8* w2_scale_blob, global u32* inter_bf16, global u32* route_idx, global f32* route_wt,
     global u16* out_bf16, u32 rows, u32 experts, u32 top_k, u32 hidden, u32 inter) {

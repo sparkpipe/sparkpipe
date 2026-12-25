@@ -696,14 +696,17 @@ import "stdlib/nvfp_mma.skl2";
     }
 }
 @export macro nvfp4_gu1r(w1g, s1g, w3g, s3g, wo, a_row, chunks32, sub_lane, g, u) {
-    g = 0.0f; u = 0.0f; reg u32 _wo = wo;
-    pipeline(3) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
-        reg u32x4 _gw = ldg128_stream(ptr_add(w1g, _wo + _b, 16));
-        reg u32x4 _uw = ldg128_stream(ptr_add(w3g, _wo + _b, 16));
-        reg u32 _bi = _b;
-        reg u64 _ap = ptr_add(a_row, _bi << 2, 16);
-        nvfp_one_w(g, ptr_add(s1g, _wo + _bi, 2), _gw, _ap);
-        nvfp_one_w(u, ptr_add(s3g, _wo + _bi, 2), _uw, _ap);
+    g = 0.0f; u = 0.0f;
+    if (chunks32 != 0) {
+        reg u32 _wo = wo; reg u32 _vo = sub_lane;
+        pipeline(2) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+            reg u32x4 _gw = ldg128_stream(ptr_add(w1g, _wo + _b, 16));
+            reg u32x4 _uw = ldg128_stream(ptr_add(w3g, _wo + _b, 16));
+            reg u64 _ap = ptr_add(a_row, _vo << 2, 16);
+            nvfp_one_w(g, ptr_add(s1g, _wo + _vo, 2), _gw, _ap);
+            nvfp_one_w(u, ptr_add(s3g, _wo + _vo, 2), _uw, _ap);
+            _vo = _vo + 16;
+        }
     }
 }
 @export macro nvfp4_w1w3_2r(w1_0, s1_0, w3_0, s3_0, w1_1, s1_1, w3_1, s3_1, a_row, chunks32, sub_lane, g0, u0, g1, u1) {
@@ -854,13 +857,12 @@ macro warp_sig_load(IS_BF16, logits, idx, out_s) {
     ureg f32 _g3 = u32_as_f32(shfl_idx(ldg32_persist(ptr_add(w3_sc, _eu, 4)), 0));
     ureg u64 _w1g = ptr_add(w1, _mr, hidden >> 1); ureg u64 _s1g = ptr_add(ptr_add(w1_sc, local_experts, 4), _mr, hidden >> 4);
     ureg u64 _w3g = ptr_add(w3, _mr, hidden >> 1); ureg u64 _s3g = ptr_add(ptr_add(w3_sc, local_experts, 4), _mr, hidden >> 4);
-    reg f32 _ag0 = 0.0f; reg f32 _au0 = 0.0f; reg f32 _ag1 = 0.0f; reg f32 _au1 = 0.0f;
-    nvfp4_gu1r(_w1g, _s1g, _w3g, _s3g, r0 * _c32, _ar, _c32, sub_lane, _ag0, _au0);
-    lanes_reduce_sum(16, _ag0); lanes_reduce_sum(16, _au0);
-    og0 = _ag0 * _g1; ou0 = _au0 * _g3;
-    nvfp4_gu1r(_w1g, _s1g, _w3g, _s3g, r1 * _c32, _ar, _c32, sub_lane, _ag1, _au1);
-    lanes_reduce_sum(16, _ag1); lanes_reduce_sum(16, _au1);
-    og1 = _ag1 * _g1; ou1 = _au1 * _g3;
+    nvfp4_gu1r(_w1g, _s1g, _w3g, _s3g, r0 * _c32, _ar, _c32, sub_lane, og0, ou0);
+    lanes_reduce_sum(16, og0); lanes_reduce_sum(16, ou0);
+    og0 = og0 * _g1; ou0 = ou0 * _g3;
+    nvfp4_gu1r(_w1g, _s1g, _w3g, _s3g, r1 * _c32, _ar, _c32, sub_lane, og1, ou1);
+    lanes_reduce_sum(16, og1); lanes_reduce_sum(16, ou1);
+    og1 = og1 * _g1; ou1 = ou1 * _g3;
 }
 @export macro nvfp4_w2_dot32(w_row, sc_row, a_row, chunks32, sub_lane, out_d) {
     out_d = 0.0f;

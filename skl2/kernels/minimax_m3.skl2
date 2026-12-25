@@ -382,7 +382,7 @@ instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
     }
     preexit();
 }
-@pdl @concept(moe) kernel[256, 80] mm3_moe_nvfp4_w1w3(
+@pdl @concept(moe) kernel[256, 40] mm3_moe_nvfp4_w1w3(
     global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob,
     global u32* act_bf16, global u32* route_idx, global u16* out_inter_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter, f32 alpha, f32 limit) {
