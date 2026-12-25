@@ -64,7 +64,7 @@ static int32_t SpNemPickConfigObj(const SparkJsonDocument *doc, int32_t root)
     return root;
 }
 
-static bool SpNemIsNemotronConfig(const char *source_dir)
+static bool SpNemConfigMatch(const char *source_dir)
 {
     char cfg_path[SP_PATH_CAP];
     SparkJsonDocument doc;
@@ -381,7 +381,7 @@ static bool SpBfTensorQ(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *
     free(bf); return ok;
 }
 
-static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
+static bool SpNemEmitTensor(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
     const SpTensorMeta *tm, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads)
 { return SpBfTensorQ(writers, tp, ckpt, tm, dst_name, mode, rows, cols, kv_heads, SPARK_WEIGHT_CODEC_BF16); }
 
@@ -837,13 +837,13 @@ static bool SpNemEmitHead(SpRankWriter *writers, uint32_t tp, const SpCheckpoint
     if (c->head_is_embed)
     {
         tw = SpNemFind(ckpt, c->embed_name);
-        return tw != 0 && SpNemEmitBf16Tensor(writers, tp, ckpt, tw, "head", 1u, c->vocab, c->hidden, 0u);
+        return tw != 0 && SpNemEmitTensor(writers, tp, ckpt, tw, "head", 1u, c->vocab, c->hidden, 0u);
     }
     snprintf(wkey, sizeof(wkey), "%s.weight", c->head_base);
     tw = SpNemFind(ckpt, wkey);
     if (tw == 0) return false;
     if (tw->dtype != SP_DTYPE_F8_E4M3)
-        return SpNemEmitBf16Tensor(writers, tp, ckpt, tw, "head", 1u, c->vocab, c->hidden, 0u);
+        return SpNemEmitTensor(writers, tp, ckpt, tw, "head", 1u, c->vocab, c->hidden, 0u);
     c->has_fp8 = true;
     snprintf(skey, sizeof(skey), "%s.weight_scale", c->head_base);
     ts = SpNemFindOpt(ckpt, skey);
@@ -969,7 +969,7 @@ static int32_t SpPackNemotronRunQ(const char *source_dir, const char *out_dir, c
         if ((writers[r].payload_fp = fopen(writers[r].payload_path, "wb")) == 0) { ok = false; break; }
     }
     te = SpNemFind(&ckpt, cfg.embed_name);
-    if (ok) ok = (te != 0) && SpNemEmitBf16Tensor(writers, tp, &ckpt, te, "embed", 1u, cfg.vocab, cfg.hidden, 0u);
+    if (ok) ok = (te != 0) && SpNemEmitTensor(writers, tp, &ckpt, te, "embed", 1u, cfg.vocab, cfg.hidden, 0u);
     if (ok) ok = SpNemEmitHead(writers, tp, &ckpt, &cfg);
     if (ok) ok = SpEmitConvertedD(writers, tp, &ckpt, cfg.norm_f_name, "head_norm", cfg.hidden, false, false);
     for (l = 0u; ok && l < cfg.layers; ++l)

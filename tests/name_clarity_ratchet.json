@@ -606,13 +606,6 @@
       "wordy_func_names": 2,
       "max_func_name_words": 7,
       "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_nemotron.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 21,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
     }
   }
 }

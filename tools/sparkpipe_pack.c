@@ -2324,7 +2324,7 @@ static bool SpDsaKvB(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx,
     return SpEmitMlaKvB(w, ckpt, wn, sn, dst_uk, dst_uv, heads, h0, lh, qk_nope, v_dim, latent);
 }
 
-static bool SpNemIsNemotronConfig(const char *source_dir);
+static bool SpNemConfigMatch(const char *source_dir);
 static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp, int32_t only_rank);
 #include "sparkpipe_pack_nemotron_sigma.h"
 
@@ -2349,7 +2349,7 @@ static int SpCmdPack(int argc, char **argv)
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
         else { fprintf(stderr, "sparkpipe_pack pack: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir != 0 && out_dir != 0 && SpIsSafeName(pack_name) && SpNemIsNemotronConfig(source_dir))
+    if (source_dir != 0 && out_dir != 0 && SpIsSafeName(pack_name) && SpNemConfigMatch(source_dir))
         return SpPackNemotronRun(source_dir, out_dir, pack_name, tp, -1);
     if (source_dir != 0 && out_dir != 0 && contract_path == 0 && SpNsigIsSourceDir(source_dir))
     {
