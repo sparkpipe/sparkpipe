@@ -1,0 +1,422 @@
+{
+  "schema": "sparkpipe.ops_hardware_policy.v3",
+  "axiom": "AXIOM-001 (100% DRY: single canonical hardware, thermal, electrical, RMA, physical switch-port single-tunnel 6-pod topology, and NVRM+skl2 soak policy)",
+  "thermal": {
+    "gb10_vbios_max_operating_c": 95.0,
+    "lenovo_gb10_vbios_max_operating_c": 96.0,
+    "gb10_thermal_cutoff_c": 93.0,
+    "gb10_preempt_shed_c": 91.0,
+    "retired_forbidden_cutoffs_c": [
+      72.0
+    ],
+    "nvme_composite_guard_c": 70.0,
+    "nvme_wctemp_emergency_stop_c": 83.0,
+    "nvme_cctemp_critical_c": 85.0
+  },
+  "clocks_and_resources": {
+    "spark_gpu_clock_cap_mhz": 2200,
+    "static_hugepages_1g_count": 104,
+    "disk_utilization_ceiling_pct": 85.0,
+    "grace_arm_cpu_cores": 20
+  },
+  "electrical": {
+    "dc_spark_breaker_ceiling_kw": 120.0,
+    "facility_breaker_ceiling_kw": 150.0,
+    "max_facility_sparks": 512,
+    "non_gpu_idle_soc_w": 22.0,
+    "non_gpu_cpu_full_delta_w": 68.0,
+    "non_gpu_full_load_w": 90.0,
+    "ac_dc_psu_efficiency": 0.9,
+    "expected_gpu_soak_die_w_range": [
+      88.0,
+      110.0
+    ],
+    "expected_full_soak_wall_w_range": [
+      200.0,
+      220.0
+    ],
+    "retired_underload_cpu_delta_w": 42.0,
+    "retired_office_breaker_kw": 30.0
+  },
+  "soak_certification": {
+    "min_certified_soak_seconds": 3600.0,
+    "preseal_baseline_soak_seconds": 1200.0,
+    "burn_worker_min_duration_sec": 4200.0,
+    "min_roofline_tflops_ratio": 0.85,
+    "min_gate_s2_cpu_util_pct": 70.0,
+    "default_target_tflops_per_spark": 44.0,
+    "nvrm_skl2_gemm_dim": 4096,
+    "nvrm_skl2_async_queues": 2,
+    "nvrm_skl2_batch_per_queue": 32,
+    "nvrm_skl2_working_set_slots": 4,
+    "nvrm_skl2_primary_kernel": "qwen_bf16_dense_mma_128x64",
+    "nvrm_skl2_fallback_kernel": "mma_bf16_gemm_bf16"
+  },
+  "timeouts": {
+    "default_command_timeout_sec": 120,
+    "soak_node_probe_timeout_sec": 120
+  },
+  "workload_and_roster_guards": {
+    "excluded_high_intensity_prefill_nodes": [
+      "lenovo9"
+    ],
+    "node_hostname_aliases": {
+      "cube-04fc": "sparkc0"
+    },
+    "dc_lenovo_table_helpers": {
+      "lenovo7": {
+        "table": "Table_11",
+        "fleet": "fleet11",
+        "pod": "pod_b_c",
+        "zone": "pod_b_c",
+        "tunnel": "single_hot_tunnel",
+        "leaf_switch": "ciscod",
+        "mgmt_switch": "cisco2"
+      },
+      "lenovo8": {
+        "table": "Table_12",
+        "fleet": "fleet12",
+        "pod": "pod_b_c",
+        "zone": "pod_b_c",
+        "tunnel": "single_hot_tunnel",
+        "leaf_switch": "cisco4",
+        "mgmt_switch": "cisco4"
+      },
+      "lenovo9": {
+        "table": "Table_11",
+        "fleet": "fleet11",
+        "pod": "pod_b_c",
+        "zone": "pod_b_c",
+        "tunnel": "single_hot_tunnel",
+        "leaf_switch": "ciscof",
+        "mgmt_switch": "cisco4",
+        "high_intensity_prefill_allowed": false
+      }
+    },
+    "confirmed_h3c_rma_nodes": [
+      "spark4d"
+    ],
+    "pending_oobe_key_drop_nodes": [
+      "sparkc0"
+    ],
+    "non_rma_decommissioned_nodes": [],
+    "loose_rj45_100g_fallback_monitored_nodes": [
+      "spark39",
+      "spark83",
+      "spark96"
+    ],
+    "cold_archive_only_zero_hot_listener_nodes": [
+      "omen5090"
+    ],
+    "protected_workload_leases": [
+      "kllm-5.4-fleet5",
+      "kllm-epo-bdds",
+      "static:deepseek-v4.1-flash:0"
+    ],
+    "fleet_b_aliases": [
+      "fleet_b",
+      "fleetb",
+      "0xb",
+      "fleet11",
+      "fleet_11"
+    ]
+  },
+  "spine_100g_services": {
+    "quad5090-1": {
+      "spine_ip": "10.10.254.1",
+      "lan_ip": "172.30.0.36",
+      "tailscale_ip": "100.84.14.59",
+      "memcore_port": 18970,
+      "mcp_port": 18971,
+      "draftd_ports": [
+        7721,
+        7722,
+        7751,
+        7752
+      ]
+    },
+    "quad5090-2": {
+      "spine_ip": "10.10.254.2",
+      "lan_ip": "172.30.3.235",
+      "tailscale_ip": "100.110.88.108",
+      "memcore_port": 18970,
+      "mcp_port": 18971,
+      "draftd_ports": [
+        7711,
+        7712,
+        7791,
+        7792,
+        7811,
+        7812
+      ]
+    }
+  },
+  "dsv41_flash_tp4_active_upstreams": [
+    "http://127.0.0.1:18919",
+    "http://127.0.0.1:18910",
+    "http://127.0.0.1:18911",
+    "http://127.0.0.1:18913"
+  ],
+  "topology": {
+    "placement_authority": "physical_switch_and_table_lldp",
+    "datacenter_tunnel_id": "single_hot_tunnel",
+    "datacenter_tunnel_layout": "Window || Fleet 1+2 | Fleet 3+4 || Fleet 5+6 | Fleet 7+8 || Fleet 9+A | Fleet B+C",
+    "office_zone_id": "office_fleet0_window_exhaust",
+    "pods_order": [
+      "pod_1_2",
+      "pod_3_4",
+      "pod_5_6",
+      "pod_7_8",
+      "pod_9_a",
+      "pod_b_c"
+    ],
+    "zones_order": [
+      "pod_1_2",
+      "pod_3_4",
+      "pod_5_6",
+      "pod_7_8",
+      "pod_9_a",
+      "pod_b_c",
+      "office_fleet0_window_exhaust"
+    ],
+    "leaf_switches": {
+      "cisco0": {
+        "zone": "office_fleet0_window_exhaust",
+        "odd_fleet": "fleet0",
+        "even_fleet": "fleet0"
+      },
+      "crs804": {
+        "zone": "office_fleet0_window_exhaust",
+        "odd_fleet": "fleet0",
+        "even_fleet": "fleet0"
+      },
+      "ciscoa": {
+        "zone": "pod_1_2",
+        "odd_fleet": "fleet1",
+        "even_fleet": "fleet2"
+      },
+      "cisco8": {
+        "zone": "pod_3_4",
+        "odd_fleet": "fleet3",
+        "even_fleet": "fleet4"
+      },
+      "ciscob": {
+        "zone": "pod_5_6",
+        "odd_fleet": "fleet5",
+        "even_fleet": "fleet6"
+      },
+      "ciscod": {
+        "zone": "pod_7_8",
+        "odd_fleet": "fleet7",
+        "even_fleet": "fleet8"
+      },
+      "cisco9": {
+        "zone": "pod_9_a",
+        "odd_fleet": "fleet9",
+        "even_fleet": "fleet10"
+      },
+      "ciscoc": {
+        "zone": "pod_b_c",
+        "odd_fleet": "fleet12",
+        "even_fleet": "fleet11"
+      }
+    },
+    "zones": {
+      "office_fleet0_window_exhaust": {
+        "fleets": [
+          "fleet0"
+        ],
+        "leaf_switch": "cisco0",
+        "tunnel": null,
+        "datacenter_breaker_domain": false
+      },
+      "pod_1_2": {
+        "fleets": [
+          "fleet1",
+          "fleet2"
+        ],
+        "tables": [
+          "Table_01",
+          "Table_02"
+        ],
+        "leaf_switch": "ciscoa",
+        "tunnel": "single_hot_tunnel",
+        "window_pair_rank": 1,
+        "datacenter_breaker_domain": true
+      },
+      "pod_3_4": {
+        "fleets": [
+          "fleet3",
+          "fleet4"
+        ],
+        "tables": [
+          "Table_03",
+          "Table_04"
+        ],
+        "leaf_switch": "cisco8",
+        "tunnel": "single_hot_tunnel",
+        "window_pair_rank": 2,
+        "datacenter_breaker_domain": true
+      },
+      "pod_5_6": {
+        "fleets": [
+          "fleet5",
+          "fleet6"
+        ],
+        "tables": [
+          "Table_05",
+          "Table_06"
+        ],
+        "leaf_switch": "ciscob",
+        "tunnel": "single_hot_tunnel",
+        "window_pair_rank": 3,
+        "datacenter_breaker_domain": true
+      },
+      "pod_7_8": {
+        "fleets": [
+          "fleet7",
+          "fleet8"
+        ],
+        "tables": [
+          "Table_07",
+          "Table_08"
+        ],
+        "leaf_switch": "ciscod",
+        "tunnel": "single_hot_tunnel",
+        "window_pair_rank": 4,
+        "datacenter_breaker_domain": true
+      },
+      "pod_9_a": {
+        "fleets": [
+          "fleet9",
+          "fleet10"
+        ],
+        "tables": [
+          "Table_09",
+          "Table_10"
+        ],
+        "leaf_switch": "cisco9",
+        "tunnel": "single_hot_tunnel",
+        "window_pair_rank": 5,
+        "datacenter_breaker_domain": true
+      },
+      "pod_b_c": {
+        "fleets": [
+          "fleet11",
+          "fleet12"
+        ],
+        "tables": [
+          "Table_11",
+          "Table_12"
+        ],
+        "leaf_switch": "ciscoc",
+        "tunnel": "single_hot_tunnel",
+        "window_pair_rank": 6,
+        "datacenter_breaker_domain": true
+      }
+    },
+    "physical_fleets": {
+      "fleet0": {
+        "table": "Office_Table",
+        "zone": "office_fleet0_window_exhaust",
+        "leaf_switch": "cisco0",
+        "port_group": "odd",
+        "sparks": "spark0 spark1 spark2 spark3 spark4 spark5 spark6 spark7 spark8 spark9 sparka sparkb sparkc sparkd sparke sparkf"
+      },
+      "fleet1": {
+        "table": "Table_01",
+        "zone": "pod_1_2",
+        "leaf_switch": "ciscoa",
+        "port_group": "odd",
+        "sparks": "spark1e spark1c spark1d spark18 spark16 spark17 spark2f spark31 spark32 spark2d spark36 spark33 spark2c spark28 spark34 spark22"
+      },
+      "fleet2": {
+        "table": "Table_02",
+        "zone": "pod_1_2",
+        "leaf_switch": "ciscoa",
+        "port_group": "even",
+        "sparks": "spark1a spark1b spark19 spark21 spark20 spark1f spark2e spark23 spark30 spark26 spark27 spark2b spark25 spark2a spark37 spark24"
+      },
+      "fleet3": {
+        "table": "Table_03",
+        "zone": "pod_3_4",
+        "leaf_switch": "cisco8",
+        "port_group": "odd",
+        "sparks": "spark38 spark15 spark3c spark12 spark3b spark35 spark13 spark3d spark40 spark41 spark11 spark10 spark39 spark50 spark3e spark42"
+      },
+      "fleet4": {
+        "table": "Table_04",
+        "zone": "pod_3_4",
+        "leaf_switch": "cisco8",
+        "port_group": "even",
+        "sparks": "spark14 spark29 spark4e spark4f spark4a spark4b spark6d spark4c spark46 spark47 spark45 spark49 spark48 spark43 spark44 spark51"
+      },
+      "fleet5": {
+        "table": "Table_05",
+        "zone": "pod_5_6",
+        "leaf_switch": "ciscob",
+        "port_group": "odd",
+        "protected_lease": "kllm-5.4-fleet5",
+        "sparks": "spark52 spark63 spark57 spark60 spark53 spark61 spark5a spark5c spark5f spark62 spark55 spark56 spark58 spark6a spark70 spark6f"
+      },
+      "fleet6": {
+        "table": "Table_06",
+        "zone": "pod_5_6",
+        "leaf_switch": "ciscob",
+        "port_group": "even",
+        "sparks": "spark95 spark98 spark9d sparka5 spark99 spark9f sparka3 spark9e spark9b sparka0 sparka4 spark9c sparka9 sparkb9 sparka6 sparkb8"
+      },
+      "fleet7": {
+        "table": "Table_07",
+        "zone": "pod_7_8",
+        "leaf_switch": "ciscod",
+        "port_group": "odd",
+        "sparks": "spark3a spark65 spark68 spark66 spark71 spark72 spark80 spark59 spark5d spark83 spark69 spark7e spark64 spark54 spark3f"
+      },
+      "fleet8": {
+        "table": "Table_08",
+        "zone": "pod_7_8",
+        "leaf_switch": "ciscod",
+        "port_group": "even",
+        "sparks": "spark76 spark75 spark74 spark7a spark73 spark81 spark7f spark7b spark7d spark77 spark7c spark67 spark79 spark5b spark5e spark6c"
+      },
+      "fleet9": {
+        "table": "Table_09",
+        "zone": "pod_9_a",
+        "leaf_switch": "cisco9",
+        "port_group": "odd",
+        "sparks": "spark6b spark6e spark93 spark8e spark90 spark86 spark8f spark8c spark8a spark87 spark8b spark8d spark84 spark88 spark92 spark89"
+      },
+      "fleet10": {
+        "table": "Table_10",
+        "zone": "pod_9_a",
+        "leaf_switch": "cisco9",
+        "port_group": "even",
+        "sparks": "sparka8 sparka7 sparka2 sparkbd sparkbf sparka1 sparkba sparkbe sparkb1 sparkaf sparkac sparkb7 sparkbc sparkbb sparkaa sparkb6"
+      },
+      "fleet11": {
+        "table": "Table_11",
+        "zone": "pod_b_c",
+        "leaf_switch": "ciscoc",
+        "port_group": "even",
+        "sparks": "sparkb3 sparkb5 spark94 sparkab sparkce sparkcb sparkae sparkca sparkcc sparkcf sparkc7 sparkc9 spark9a sparkb4 sparkad sparkb0"
+      },
+      "fleet12": {
+        "table": "Table_12",
+        "zone": "pod_b_c",
+        "leaf_switch": "ciscoc",
+        "port_group": "odd",
+        "sparks": "spark85 spark91 spark96 spark97 sparkb2 sparkcd sparkc6 sparkc1 sparkc3 sparkc8 sparkc0 sparkc2 sparkc4 sparkc5 spark82 spark78"
+      }
+    }
+  },
+  "nvrm_skl2_workload": {
+    "dim": 4096,
+    "async_queues": 2,
+    "batch_per_queue": 32,
+    "working_set_slots": 4,
+    "kernel": "qwen_bf16_dense_mma_128x64",
+    "fallback_kernel": "mma_bf16_gemm_bf16",
+    "cpu_threads": 20
+  }
+}

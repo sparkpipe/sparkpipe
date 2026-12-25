@@ -23,6 +23,14 @@ import tempfile
 
 
 SELF_SOURCE = "tools/devcycle/ds4_spark_brickproof.py"
+_POLICY_JSON = Path(__file__).resolve().parents[2] / "tools/fleet/ops_hardware_policy.json" if "__file__" in globals() else Path()
+_POLICY_DATA = json.loads(_POLICY_JSON.read_text(encoding="utf-8")) if _POLICY_JSON.is_file() else None
+if "DEFAULT_COMMAND_TIMEOUT_SEC" not in globals():
+    DEFAULT_COMMAND_TIMEOUT_SEC = int(_POLICY_DATA["timeouts"]["default_command_timeout_sec"]) if _POLICY_DATA else None
+if "_POLICY_BREAKER_KW" not in globals():
+    _POLICY_BREAKER_KW = float(_POLICY_DATA["electrical"]["dc_spark_breaker_ceiling_kw"]) if _POLICY_DATA else 0.0
+if "_POLICY_CLOCK_CAP_MHZ" not in globals():
+    _POLICY_CLOCK_CAP_MHZ = int(_POLICY_DATA["clocks_and_resources"]["spark_gpu_clock_cap_mhz"]) if _POLICY_DATA else 0
 DEFAULT_NODES = tuple(f"spark{rank:x}" for rank in range(16))
 DEFAULT_SPARKPIPE_REPO = Path.home() / "sparkpipe"
 DEFAULT_RECOVERY_IDENTITY = Path.home() / ".ssh" / "sparkpipe_fleet_root"
@@ -217,10 +225,10 @@ RestartSec=2s
 WantedBy=multi-user.target
 """
 
-SPARK_BREAKER_CEILING_KW = 120.0
+SPARK_BREAKER_CEILING_KW = _POLICY_BREAKER_KW
 FACILITY_BREAKER_CEILING_KW = 150.0
 MAX_FACILITY_SPARKS = 512
-SPARK_GPU_CLOCK_CAP_MHZ = 2200
+SPARK_GPU_CLOCK_CAP_MHZ = _POLICY_CLOCK_CAP_MHZ
 STATIC_HUGEPAGES_1G_COUNT = 104
 DISK_UTILIZATION_CEILING_PCT = 85.0
 
@@ -280,7 +288,7 @@ class BrickproofError(RuntimeError):
     pass
 
 
-def run(argv: list[str],input_bytes: bytes | None = None,timeout: int = 120,check: bool = True,env: dict[str,str] | None = None) -> subprocess.CompletedProcess[bytes]:
+def run(argv: list[str],input_bytes: bytes | None = None,timeout: int = DEFAULT_COMMAND_TIMEOUT_SEC,check: bool = True,env: dict[str,str] | None = None) -> subprocess.CompletedProcess[bytes]:
     try:
         result = subprocess.run(argv,input=input_bytes,stdin=None if input_bytes is not None else subprocess.DEVNULL,capture_output=True,timeout=timeout,env=env)
     except FileNotFoundError:
@@ -291,7 +299,7 @@ def run(argv: list[str],input_bytes: bytes | None = None,timeout: int = 120,chec
     return(result)
 
 
-def command(argv: list[str],timeout: int = 120,check: bool = True) -> str:
+def command(argv: list[str],timeout: int = DEFAULT_COMMAND_TIMEOUT_SEC,check: bool = True) -> str:
     return(run(argv,timeout=timeout,check=check).stdout.decode("utf-8",errors="replace").strip())
 
 
@@ -1468,7 +1476,7 @@ def remote_apply(payload: dict[str,object]) -> dict[str,object]:
     layout_created = install_node_layout(node_id,payload["node_layout_roots"])
     time_sync_restarted = False if staged else heal_time_sync()
     if not staged:
-        run([NETWORK_MANAGER_RUNTIME,"--network-manager"],timeout=120)
+        run([NETWORK_MANAGER_RUNTIME,"--network-manager"],timeout=DEFAULT_COMMAND_TIMEOUT_SEC)
     atomic_write(Path("/etc/systemd/system/user-1000.slice.d/20-ds4-brickproof.conf"),USER_SLICE,0o644)
     atomic_write(Path("/etc/default/earlyoom"),EARLYOOM_DEFAULT,0o644)
     atomic_write(Path("/etc/sysctl.d/90-sparkpipe-no-thrash.conf"),NO_THRASH_SYSCTL,0o644)
@@ -1491,7 +1499,7 @@ def remote_apply(payload: dict[str,object]) -> dict[str,object]:
     snap_units_retired = retire_stale_snap_units() + reset_vanished_failed_units()
     enable_policy_services(rank,node_id)
     stop_vendor_update_service()
-    run([DMA_GUARD_RUNTIME,"install","--notify",HUB_NOTIFY],timeout=120)
+    run([DMA_GUARD_RUNTIME,"install","--notify",HUB_NOTIFY],timeout=DEFAULT_COMMAND_TIMEOUT_SEC)
     run(["systemctl","start","logrotate.service"])
     return({"ceph_changes":ceph_changes,"layout_created":layout_created,"snap_units_retired":snap_units_retired,"time_sync_restarted":time_sync_restarted,"efi_boot_order_changed":efi_boot_order_changed,"grub_changed":grub_changed,"identity_changed":identity_changed,"keys_changed":keys_changed,"sshd_hardening_changed":sshd_hardening_changed,"memory_current_before":memory_current,"profile":"staged" if staged else "fleet","source_commit":payload["source_commit"]})
 
@@ -2042,7 +2050,7 @@ def recovery_network_for_node(node: str) -> dict[str,str]:
     })
 
 
-def ssh(host: str,*argv: str,input_bytes: bytes | None = None,timeout: int = 120,check: bool = True) -> subprocess.CompletedProcess[bytes]:
+def ssh(host: str,*argv: str,input_bytes: bytes | None = None,timeout: int = DEFAULT_COMMAND_TIMEOUT_SEC,check: bool = True) -> subprocess.CompletedProcess[bytes]:
     return(run(["ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=8",host,*argv],input_bytes=input_bytes,timeout=timeout,check=check))
 
 
@@ -2051,7 +2059,7 @@ def remote_action(host: str,action: str,payload: dict[str,object]) -> dict[str,o
         raise BrickproofError(f"unknown remote action {action}")
     node_payload = dict(payload)
     node_payload["recovery_network"] = recovery_network_for_node(host)
-    script = str(node_payload.pop("remote_script"))
+    script = f"DEFAULT_COMMAND_TIMEOUT_SEC = {DEFAULT_COMMAND_TIMEOUT_SEC}\n_POLICY_BREAKER_KW = {_POLICY_BREAKER_KW}\n_POLICY_CLOCK_CAP_MHZ = {_POLICY_CLOCK_CAP_MHZ}\n" + str(node_payload.pop("remote_script"))
     request = json.dumps({"payload":node_payload,"script":script},sort_keys=True).encode("utf-8")
     result = ssh(host,"sudo","-n","python3","-I","-c",shlex.quote(REMOTE_BOOTSTRAP),action,input_bytes=request,timeout=1200)
     document = json.loads(result.stdout.decode("utf-8"))
