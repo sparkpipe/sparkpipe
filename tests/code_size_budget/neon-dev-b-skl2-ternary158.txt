@@ -1,0 +1,2 @@
++1548
+Add 0-ULP 1.58-bit ternary matmul-free SWAR linear & MLGRU draftd SKL2 kernels and Makefile PYTHON_TESTS registration.
