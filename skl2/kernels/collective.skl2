@@ -1032,10 +1032,10 @@ macro tp_hw_publish_multi(cell, ctrl, gate, pay, source, bytes, tail_p, slot, ta
 instantiate tp_hw_publish_t<0> as tp_hw_publish;
 instantiate tp_hw_publish_t<1> as tp_hw_publish_wide;
 macro tp_sum_vec_bf16(WIDE256, band, slot_b, spr, ring, deg, src_idx, out_v) {
-    reg f32 sum_[WIDE256 != 0 ? 16 : 8]; unroll (k_ = 0..(WIDE256 != 0 ? 16 : 8)) { sum_[k_] = 0.0f; }
-    reg u64 st_ = spr * slot_b; reg u64 bs_ = ptr_add(band, ring * slot_b + (src_idx << 1), 1);
-    if constexpr (WIDE256 != 0) { pipeline(2) for (reg u32 p_ = 0; p_ < deg; p_ += 1) { reg u32x8 vp_ = ldg256_sys(ptr_add(bs_, u32_to_u64(p_) * st_, 1)); mesh_accum_u256_bf16(sum_, vp_); } mesh_pack_u256_bf16(sum_, out_v); }
-    else { pipeline(3) for (reg u32 p_ = 0; p_ < deg; p_ += 1) { reg u32x4 vp_ = ldg128_sys(ptr_add(bs_, u32_to_u64(p_) * st_, 1)); mesh_accum_u128_bf16(sum_, vp_); } mesh_pack_u128_bf16(sum_, out_v); } }
+    ureg u64 st_ = spr * slot_b; reg u64 bs_ = ptr_add(band, ring * slot_b + (src_idx << 1), 1); reg u32x4 lo_;
+    unroll (h_ = 0..(WIDE256 + 1)) { reg f32 sum_[8]; unroll (k_ = 0..8) { sum_[k_] = 0.0f; }
+        for (ureg u32 p_ = 0; p_ < deg; p_ += 1) { mesh_accum_u128_bf16(sum_, ldg128_sys(ptr_add(ptr_add(bs_, h_ << 4, 1), p_, st_))); }
+        if constexpr (WIDE256 == 0) { mesh_pack_u128_bf16(sum_, out_v); } else if constexpr (h_ == 0) { mesh_pack_u128_bf16(sum_, lo_); } else { reg u32x4 hi_; mesh_pack_u128_bf16(sum_, hi_); out_v = pack_u32x8(lo_.x, lo_.y, lo_.z, lo_.w, hi_.x, hi_.y, hi_.z, hi_.w); } } }
 macro tp_direct_gather_peer(band, slot_b, spr, ring, out_p, loc_el, begin, cnt, op, pk_first, skip_p, pr_v, ln, lns) {
     reg u64 st_ = 0; reg u64 len_ = cnt; if (op == 7) { mesh_slice_bounds(pr_v, loc_el, cnt, st_, len_); }
     if (pr_v != skip_p && len_ != 0) { reg u64 dp_ = ptr_add(out_p, ((op == 0 ? (u32_to_u64(pr_v) * loc_el) : st_) + begin) << 1, 1);
@@ -1059,7 +1059,7 @@ macro tp_direct_reduce_body(band, slot_b, spr, ring, deg, out_p, begin, op, firs
     for (reg u64 i_ = ln; i_ < octs_; i_ += lns) { reg u32x8 v_; tp_sum_vec_bf16(1, band, slot_b, spr, ring, deg, base_ + (i_ << 4), v_); stg256(ptr_add(out16_, i_ << 5, 1), v_); if (next_dst != 0) { stg256_sys(ptr_add(next_dst, i_ << 5, 1), v_); } }
     reg u64 done_ = octs_ << 4; reg u32 al16_ = (u64_lo(band) | u64_lo(slot_b) | u64_lo(ptr_add(out16_, done_ << 1, 1)) | u64_lo(ptr_add(next_dst, done_ << 1, 1))) & 15;
     reg u64 quads_ = (op == 1 && al16_ == 0 && (u64_lo(base_ + done_) & 7) == 0) ? ((span - done_) >> 3) : 0;
-    for (reg u64 i_ = ln; i_ < quads_; i_ += lns) { reg u32x4 v_; tp_sum_vec_bf16(0, band, slot_b, spr, ring, deg, base_ + done_ + (i_ << 3), v_); stg128(ptr_add(out16_, (done_ + (i_ << 3)) << 1, 1), v_); if (next_dst != 0) { stg128_sys(ptr_add(next_dst, (done_ + (i_ << 3)) << 1, 1), v_); } }
+    for (reg u64 i_ = ln; i_ < quads_; i_ += lns) { reg u64 el_ = done_ + (i_ << 3); reg u32x4 v_; tp_sum_vec_bf16(0, band, slot_b, spr, ring, deg, base_ + el_, v_); stg128(ptr_add(out16_, el_ << 1, 1), v_); if (next_dst != 0) { stg128_sys(ptr_add(next_dst, el_ << 1, 1), v_); } }
     tp_direct_reduce_tail(band, slot_b, spr, ring, deg, out_p, begin, op, first, span, done_ + (quads_ << 3), pk_first, next_dst, ln, lns); }
 macro tp_hw_direct_body(band, slot_b, spr, ring, rank, deg, out_p, loc_el, begin, cnt, op, first, span, pk_first, skip_p, next_dst, BLK) {
     reg u64 ln_ = u32_to_u64(ctaid_x() * BLK + tid_x()); reg u64 lns_ = u32_to_u64(grid_x() * BLK);

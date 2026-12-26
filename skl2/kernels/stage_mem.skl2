@@ -704,9 +704,9 @@ instantiate route_build_fast_tpl<1, 513> as ling_route_build_256;
     acqbulk(); reg u32 tok = (IS_T224 == 1) ? ctaid_x() : ((ctaid_x() << 2) + warp_id()); if (tok >= tokens) { preexit(); return; }
     if constexpr (IS_T224 == 1) {
         reg u32 tid = tid_x(); if (tid < 16) { reg u32 slot = (tok << 4) + tid; sts32(s_pr, tid, ldg32_persist(ptr_add(route_packed_row, slot, 4))); sts32(s_rw, tid, u32_as_f32(ldg32_persist(ptr_add(route_weight, slot, 4)))); }
-        barrier(); reg u32 e0 = tid << 3; reg u32 e1 = (tid + 224) << 3; reg f32 t0[8]; reg f32 t1[8]; unroll (k = 0..8) { t0[k] = 0.0f; t1[k] = 0.0f; }
-        unroll (rt = 0..16) { reg u32 rbase = lds32(s_pr, rt) * total_cols; reg f32 rw = lds32(s_rw, rt); bf16x8_fma_scalar(t0, ldg128_stream(ptr_add(packed_bf16, rbase + e0, 2)), rw); bf16x8_fma_scalar(t1, ldg128_stream(ptr_add(packed_bf16, rbase + e1, 2)), rw); }
-        reg u32x4 o0; reg u32x4 o1; bf16x8_pack_f32(t0, o0); bf16x8_pack_f32(t1, o1); stg128(ptr_add(output_bf16, tok * total_cols + e0, 2), o0); stg128(ptr_add(output_bf16, tok * total_cols + e1, 2), o1);
+        barrier(); for (ureg u32 p = 0; p < 2; p += 1) { reg u32 e0 = (tid + p * 224) << 3; reg f32 t0[8]; unroll (k = 0..8) { t0[k] = 0.0f; }
+            for (ureg u32 rt = 0; rt < 16; rt += 1) { reg u32 rbase = lds32(s_pr, rt) * total_cols; reg f32 rw = lds32(s_rw, rt); bf16x8_fma_scalar(t0, ldg128_stream(ptr_add(packed_bf16, rbase + e0, 2)), rw); }
+            reg u32x4 o0; bf16x8_pack_f32(t0, o0); stg128(ptr_add(output_bf16, tok * total_cols + e0, 2), o0); }
     } else {
         reg u32 lane = lane_id(); reg u32 my_pr = 0; reg f32 my_rw = 0.0f;
         if (lane < 16) { my_pr = ldg32_persist(ptr_add(route_packed_row, (tok << 4) + lane, 4)); my_rw = u32_as_f32(ldg32_persist(ptr_add(route_weight, (tok << 4) + lane, 4))); }
