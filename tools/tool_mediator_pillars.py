@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Authoritative Six-Pillar enforcement primitives for CI, Fleet Lanes & Tool-Mediator MCP.
 
-Implements zero-ambiguity contracts for E33 (I33), E34 (I34), F7, F8, F9, and F10.
+Implements zero-ambiguity contracts for E33 (I33), E34 (I34), F7..F11, T13, and X8.
 """
 from __future__ import annotations
 
@@ -15,6 +15,11 @@ MAX_DIGEST_BYTES: int = 960
 LENOVO9_MAX_PREFILL_TOKENS: int = 32_768
 SHA40_HEX_LEN: int = 40
 SHA256_HEX_LEN: int = 64
+MIN_ELASTIC_FLEETS: int = 1
+MAX_ELASTIC_FLEETS: int = 32
+SPARKS_PER_FLEET: int = 16
+LANES_PER_FLEET: int = 32
+MAX_ENGRAM_VAULT_BYTES: int = 2 * 1024**5
 
 FLEET5_PROTECTED_NODES: Tuple[str, ...] = (
     tuple(f"spark5{i:x}" for i in range(16)) + ("fleet5", "kllm-5.4-fleet5")
@@ -191,3 +196,63 @@ def mcp_shadow_manager_emit_digest(
         payload["receipt_uri"] = uri[:64]
         encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return encoded
+
+
+def sparkpipe_mcp_select_tp4_mediator(
+    candidates: Iterable[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    best_id = ""
+    best_score = -1.0
+    for item in candidates:
+        mid = str(item.get("model_id") or "").strip()
+        healthy = item.get("healthy") is True
+        schema_ok = item.get("distilled_schema_ok") is True
+        tp_deg = item.get("tp_degree", 0)
+        score = float(item.get("crucible_score", -1.0))
+        if not mid or not healthy or not schema_ok or tp_deg != 4 or score < 0.0:
+            continue
+        if score > best_score or (score == best_score and (not best_id or mid < best_id)):
+            best_score = score
+            best_id = mid
+    if not best_id:
+        return {"ok": False, "reason": "no_qualified_tp4_mediator", "invariant": "T13"}
+    return {
+        "crucible_score": round(best_score, 4),
+        "invariant": "T13",
+        "ok": True,
+        "selected_model": best_id,
+    }
+
+
+def spark_topology_scale_fleets(fleet_count: int, engram_bytes: int) -> Dict[str, Any]:
+    if not isinstance(fleet_count, int) or fleet_count < MIN_ELASTIC_FLEETS or fleet_count > MAX_ELASTIC_FLEETS:
+        return {"ok": False, "reason": "fleet_count_out_of_range", "invariant": "F11"}
+    if not isinstance(engram_bytes, int) or engram_bytes <= 0 or engram_bytes > MAX_ENGRAM_VAULT_BYTES:
+        return {"ok": False, "reason": "engram_vault_out_of_bounds", "invariant": "F11"}
+    return {
+        "invariant": "F11",
+        "ok": True,
+        "puct_lanes": fleet_count * LANES_PER_FLEET,
+        "sparks": fleet_count * SPARKS_PER_FLEET,
+    }
+
+
+def verify_prompt_intent_bitemporal(
+    prompt_ts: int,
+    tx_ts: int,
+    valid_from: int,
+    intent_kind: str,
+    latest_directive_ts: int,
+) -> Dict[str, Any]:
+    kind = (intent_kind or "").strip().lower()
+    if kind not in ("directive_supersede", "additive_goal", "hypothetical_query"):
+        return {"ok": False, "reason": "invalid_intent_kind", "invariant": "X8"}
+    if prompt_ts <= 0 or tx_ts < prompt_ts or valid_from != prompt_ts:
+        return {"ok": False, "reason": "valid_from_must_equal_prompt_ts", "invariant": "X8"}
+    supersedes_active = (kind == "directive_supersede") and (prompt_ts >= latest_directive_ts)
+    return {
+        "invariant": "X8",
+        "ok": True,
+        "supersedes_active": supersedes_active,
+        "valid_from": valid_from,
+    }

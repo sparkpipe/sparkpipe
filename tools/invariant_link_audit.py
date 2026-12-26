@@ -24,7 +24,8 @@ DEFAULT_LINKS = "docs/invariant_links.json"
 
 BARE_FAMILIES = set("CETVMNKXBF")
 MARKED_ONLY_DIRS = ("coq/UFC/",)
-REQUIRED_FIRST_PASS = ("E33", "E34", "F7", "F8", "F9", "F10")
+ACTIVE_CODEBASE_FAMILIES = frozenset("EKMBTFX")
+REQUIRED_FIRST_PASS = ("E33", "E34", "F7", "F8", "F9", "F10", "F11", "T13", "X8")
 SKIP_DIRS = {".git", ".audit", "build", "__pycache__", ".pytest_cache", "vendor", "node_modules"}
 
 ID_BARE_RE = re.compile(r"(?<![\w.-])([CETVMNKXBF][0-9]{1,2}|I(?:0[1-9]|[1-4][0-9]|50))(?![\w-])")
@@ -189,7 +190,7 @@ def _audit_one_proof_file(
     for ident in sorted(h_bare | h_marked):
         if ident in known:
             file_links.setdefault(ident, set()).add(rel)
-        elif ident in h_marked or (strict_bare and ident[0] in "EKMBTFI"):
+        elif ident in h_marked or (strict_bare and (ident[0] in ACTIVE_CODEBASE_FAMILIES or ident[0] == "I")):
             errors.append(f"{rel}: header cites unknown invariant {ident}")
     for decl in d_re.finditer(text):
         name = decl.group(2)
@@ -204,7 +205,7 @@ def _audit_one_proof_file(
         for ident in sorted(d_bare | d_marked):
             if ident in known:
                 thm_links.setdefault(ident, set()).add(f"{rel}:{name}")
-            elif ident in d_marked or (strict_bare and ident[0] in "EKMBTFI"):
+            elif ident in d_marked or (strict_bare and (ident[0] in ACTIVE_CODEBASE_FAMILIES or ident[0] == "I")):
                 errors.append(f"{rel}:{name} cites unknown invariant {ident}")
     return thm_links, file_links, errors
 
@@ -350,7 +351,7 @@ def build_six_pillar_matrix(
             top = cdef.split("/", 1)[0]
             dir_invs.setdefault(top, set()).add(ident)
     if any(ident.startswith("F") or ident in ("E33", "E34") for ident in invariants_out):
-        dir_invs.setdefault("tools", set()).update(("E33", "E34", "F7", "F8", "F9", "F10"))
+        dir_invs.setdefault("tools", set()).update(("E33", "E34", "F7", "F8", "F9", "F10", "F11", "T13", "X8"))
     matrix: Dict[str, Dict[str, Any]] = {}
     for dname in candidate_dirs:
         if not (root / dname).is_dir():

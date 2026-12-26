@@ -1,6 +1,6 @@
 /-
 Six-Pillar Mechanized Formal Proofs for Cross-Repo CI & Tool-Mediator MCP.
-Covers invariants E33 (I33), E34 (I34), F7, F8, F9, and F10 on Plane-C Lean 4 (m5u2).
+Covers invariants E33 (I33), E34 (I34), F7..F11, T13, and X8 on Plane-C Lean 4 (m5u2).
 Zero sorry, zero unapproved axiom declarations (B3).
 -/
 
@@ -202,5 +202,49 @@ theorem f10_percentile_ordering (p50 rawP95 : Nat) :
     p50 ≤ f10ClampP95 p50 rawP95 := by
   unfold f10ClampP95
   split <;> omega
+
+
+def f11ScaleSparks (fleets : Nat) : Nat := fleets * 16
+def f11ScaleLanes (fleets : Nat) : Nat := fleets * 32
+
+/-- Theorem for F11: elastic 1..32 Fleet allocation maps monotonically onto 16..512 Sparks
+    and 32..1024 deep PUCT lanes without ABI discontinuity. -/
+theorem f11_elastic_fleet_scaling_monotone (f1 f2 : Nat)
+    (h1 : 1 ≤ f1) (hle : f1 ≤ f2) (h32 : f2 ≤ 32) :
+    16 ≤ f11ScaleSparks f1 ∧ f11ScaleSparks f1 ≤ f11ScaleSparks f2 ∧
+    f11ScaleSparks f2 ≤ 512 ∧ f11ScaleLanes f1 ≤ f11ScaleLanes f2 ∧
+    f11ScaleLanes f2 ≤ 1024 := by
+  unfold f11ScaleSparks f11ScaleLanes
+  omega
+
+def t13SelectBestScore (s1 s2 : Nat) : Nat :=
+  if s1 ≤ s2 then s2 else s1
+
+/-- Theorem for T13: hot-rotatable TP4 context-shielding mediator selection picks a crucible
+    score at least as high as every competing qualified TP4 candidate. -/
+theorem t13_tp4_mediator_select_optimal (s1 s2 : Nat) :
+    s1 ≤ t13SelectBestScore s1 s2 ∧ s2 ≤ t13SelectBestScore s1 s2 := by
+  unfold t13SelectBestScore
+  constructor
+  · split <;> omega
+  · split <;> omega
+
+def x8CanSupersedeDirective (isDirective : Bool) (promptTs txTs validFrom latestTs : Nat) : Bool :=
+  isDirective && (validFrom == promptTs) && decide (promptTs ≤ txTs) && decide (latestTs ≤ promptTs)
+
+/-- Theorem for X8: backfilled user prompts bind valid_from strictly to original prompt timestamp
+    and never overwrite a newer architectural directive (promptTs < latestTs). -/
+theorem x8_backfilled_prompt_preserves_newer_directive
+    (isDir : Bool) (promptTs txTs validFrom latestTs : Nat)
+    (holder : promptTs < latestTs ∨ validFrom ≠ promptTs) :
+    x8CanSupersedeDirective isDir promptTs txTs validFrom latestTs = false := by
+  unfold x8CanSupersedeDirective
+  cases holder with
+  | inl hlt =>
+    have hnot : decide (latestTs ≤ promptTs) = false := decide_eq_false (by omega)
+    simp [hnot]
+  | inr hneq =>
+    have hbeq : (validFrom == promptTs) = false := beq_false_of_ne hneq
+    simp [hbeq]
 
 end SparkPipe.ToolMediatorPillars

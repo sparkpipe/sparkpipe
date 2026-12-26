@@ -1,4 +1,5 @@
 #pragma once
+#include <inttypes.h>
 
 #include "sparkpipe/spark_ernie55_model.h"
 

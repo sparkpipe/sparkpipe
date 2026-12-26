@@ -1051,10 +1051,7 @@
         "tools/tool_mediator_pillars.py:mcp_shadow_manager_emit_digest"
       ],
       "family": "F",
-      "files": [
-        "proofs/ToolMediatorPillars.lean",
-        "proofs/ToolMediatorPillars.v"
-      ],
+      "files": [],
       "proof_harnesses": [
         "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
       ],
@@ -1069,11 +1066,37 @@
         "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
       ],
       "theorems": [
-        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
         "proofs/ToolMediatorPillars.lean:f10_digest_budget_and_monotone_telemetry",
         "proofs/ToolMediatorPillars.lean:f10_percentile_ordering",
         "proofs/ToolMediatorPillars.v:f10_digest_budget_and_monotone_telemetry",
         "proofs/ToolMediatorPillars.v:f10_percentile_ordering"
+      ]
+    },
+    "F11": {
+      "alias": null,
+      "code": [
+        "spark_topology_scale_fleets"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:spark_topology_scale_fleets"
+      ],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:f11_elastic_fleet_scaling_monotone",
+        "proofs/ToolMediatorPillars.v:f11_elastic_fleet_scaling_monotone"
       ]
     },
     "F2": {
@@ -1195,10 +1218,7 @@
         "tools/tool_mediator_pillars.py:fleet_m5u_schedule_partition"
       ],
       "family": "F",
-      "files": [
-        "proofs/ToolMediatorPillars.lean",
-        "proofs/ToolMediatorPillars.v"
-      ],
+      "files": [],
       "proof_harnesses": [
         "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
       ],
@@ -1211,7 +1231,6 @@
         "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
       ],
       "theorems": [
-        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
         "proofs/ToolMediatorPillars.lean:f8_m5u_partition_disjoint",
         "proofs/ToolMediatorPillars.lean:f8_planec_never_touches_metal_reserved",
         "proofs/ToolMediatorPillars.v:f8_m5u_partition_disjoint",
@@ -1229,10 +1248,7 @@
         "tools/tool_mediator_pillars.py:normalize_repo_url"
       ],
       "family": "F",
-      "files": [
-        "proofs/ToolMediatorPillars.lean",
-        "proofs/ToolMediatorPillars.v"
-      ],
+      "files": [],
       "proof_harnesses": [
         "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
       ],
@@ -1246,7 +1262,6 @@
         "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
       ],
       "theorems": [
-        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
         "proofs/ToolMediatorPillars.lean:f9_frozen_or_oversized_rejected",
         "proofs/ToolMediatorPillars.lean:f9_mediator_dispatch_idempotent",
         "proofs/ToolMediatorPillars.v:f9_frozen_or_oversized_rejected",
@@ -1726,6 +1741,55 @@
       "tests": [],
       "theorems": []
     },
+    "T13": {
+      "alias": null,
+      "code": [
+        "sparkpipe_mcp_select_tp4_mediator"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:sparkpipe_mcp_select_tp4_mediator"
+      ],
+      "family": "T",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:t13_tp4_mediator_select_optimal",
+        "proofs/ToolMediatorPillars.v:t13_tp4_mediator_select_optimal"
+      ]
+    },
+    "T14": {
+      "alias": null,
+      "code": [
+        "sp_bh_compute_canonical_ast_mdl"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
     "T2": {
       "alias": null,
       "code": [
@@ -1851,6 +1915,159 @@
       ],
       "tests": [],
       "theorems": []
+    },
+    "X1": {
+      "alias": null,
+      "code": [
+        "kllm_extract_facets",
+        "td_parse_exported_sig"
+      ],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X2": {
+      "alias": null,
+      "code": [
+        "td_probe_patent_verifier"
+      ],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X3": {
+      "alias": null,
+      "code": [
+        "memcore_deadend_record",
+        "td_probe_patent_verifier"
+      ],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X4": {
+      "alias": null,
+      "code": [],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X5": {
+      "alias": null,
+      "code": [],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X6": {
+      "alias": null,
+      "code": [],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X7": {
+      "alias": null,
+      "code": [
+        "kllm6_rlvr_apply_trap_loss_mask"
+      ],
+      "code_defs": [],
+      "family": "X",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit"
+      ],
+      "theorems": []
+    },
+    "X8": {
+      "alias": null,
+      "code": [
+        "memcore_bitemporal_query",
+        "memcore_fact_supersede",
+        "verify_prompt_intent_bitemporal"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:verify_prompt_intent_bitemporal"
+      ],
+      "family": "X",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_invariant_link_audit.py:test_live_repository_six_pillar_audit",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:x8_backfilled_prompt_preserves_newer_directive",
+        "proofs/ToolMediatorPillars.v:x8_backfilled_prompt_preserves_newer_directive"
+      ]
     }
   },
   "schema": "sparkpipe.six_pillar_invariant_links.v2",
@@ -2045,13 +2262,16 @@
         "E33",
         "E34",
         "F10",
+        "F11",
         "F7",
         "F8",
-        "F9"
+        "F9",
+        "T13",
+        "X8"
       ],
       "populated_vertices": 6,
-      "proof_count": 25,
-      "test_count": 4,
+      "proof_count": 31,
+      "test_count": 5,
       "vertices": {
         "BH_V_CODE": true,
         "BH_V_EXT": true,
@@ -2080,11 +2300,11 @@
   "summary": {
     "complete_six_pillar_dirs": 1,
     "directories_audited": 14,
-    "total_invariants": 108,
-    "with_code_anchors": 94,
-    "with_code_defs": 8,
-    "with_formal_theorems": 7,
-    "with_proof_harnesses": 6,
-    "with_tests": 15
+    "total_invariants": 119,
+    "with_code_anchors": 102,
+    "with_code_defs": 11,
+    "with_formal_theorems": 10,
+    "with_proof_harnesses": 9,
+    "with_tests": 26
   }
 }

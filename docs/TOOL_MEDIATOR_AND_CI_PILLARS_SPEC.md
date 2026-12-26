@@ -41,4 +41,15 @@ Authoritative `BH_V_SPEC` contract for Cross-Repo CI (`tools/ci_lanes.py`, `tool
 
 ## 4. Cross-Repo Unified Invariant Linker (`BH_V_INV`, `B1`, `B3`)
 
-- `tools/invariant_link_audit.py` parses `docs/UNIFIED_CODEBASE_INVARIANTS.md` (`108` invariants across `E`, `K`, `M`, `B`, `T`, `F`), expands `I01..I50 <-> E1..E50` aliases, extracts theorem citations from both Rocq 9 (`.v`) and Lean 4 (`.lean`) while enforcing `B3` zero-`Admitted` / zero-`sorry` / zero-unapproved-`Axiom` soundness, links `[code: fn_a, fn_b]` symbols to source definitions (`BH_V_CODE`), `proof_*` harnesses (`BH_V_PROOF`), and `test_*` call graphs (`BH_V_TEST`), and emits `docs/invariant_links.json` including the per-directory `BH_V_EXT..BH_V_CODE` Six-Pillar completeness matrix.
+- `tools/invariant_link_audit.py` parses `docs/UNIFIED_CODEBASE_INVARIANTS.md` (`119` invariants across `E`, `K`, `M`, `B`, `T`, `F`, `X`), expands `I01..I50 <-> E1..E50` aliases, extracts theorem citations from both Rocq 9 (`.v`) and Lean 4 (`.lean`) while enforcing `B3` zero-`Admitted` / zero-`sorry` / zero-unapproved-`Axiom` soundness, links `[code: fn_a, fn_b]` symbols to source definitions (`BH_V_CODE`), `proof_*` harnesses (`BH_V_PROOF`), and `test_*` call graphs (`BH_V_TEST`), and emits `docs/invariant_links.json` including the per-directory `BH_V_EXT..BH_V_CODE` Six-Pillar completeness matrix.
+
+## 5. Rotatable TP4 Context-Shielding Mediator, Elastic 1-to-32 Fleet Scaling & Prompt-Intent Bitemporal Fidelity (`T13`, `T14`, `F11`, `X1..X8`)
+
+1. **Hierarchical Model-Agnostic TP4 Context-Shielding Mediator (`T13`)** — `[code: sparkpipe_mcp_select_tp4_mediator]`
+   - Selects the highest M0/MCP crucible-scored healthy TP4 candidate (`tp_degree == 4`, `healthy is True`, `distilled_schema_ok is True`, `crucible_score >= 0.0`) with deterministic lexicographic tie-breaking, failing closed when zero healthy TP4 slots qualify.
+2. **Polyglot Strict-Style Internalization (`T14`)** — `[code: sp_bh_compute_canonical_ast_mdl]`
+   - Enforces `AXIOM-001` 100% DRY, zero dead wrappers, zero source comments in C11/`skl2`, and `>= 80%` mutant-killing test discipline across C11, `skl2`, Lean 4, Rocq 9, Python tooling, and formal/patent specifications.
+3. **Elastic 1-to-32 Fleet & Petabyte-Engram Scaling (`F11`)** — `[code: spark_topology_scale_fleets]`
+   - Exposes a continuous `1..32` Fleet (`16..512` Spark, `32..1,024` PUCT lane) allocation contract backed by `<= 2 PB` striped NVMe/Engram storage without model ABI discontinuity.
+4. **Domain Transducers & Chronological Prompt-Intent Bitemporal Ingestion (`X1..X8`)** — `[code: verify_prompt_intent_bitemporal, memcore_bitemporal_query, memcore_fact_supersede]`
+   - Binds `valid_from` strictly to the original prompt timestamp (`valid_from == prompt_ts <= tx_ts`, never ingestion `tx_time`) and separates `directive_supersede`, `additive_goal`, and `hypothetical_query` intents so backfilled older prompts (`prompt_ts < latest_directive_ts`) never overwrite newer decisions.

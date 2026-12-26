@@ -25,6 +25,9 @@ from tool_mediator_pillars import (  # noqa: E402
     normalize_repo_url,
     spark_ci_verify_dual_gates,
     spark_manifest_verify_digest,
+    spark_topology_scale_fleets,
+    sparkpipe_mcp_select_tp4_mediator,
+    verify_prompt_intent_bitemporal,
 )
 
 VALID_SHA40 = "17cd8299dd37358761eb07fe53dd08ceab0468e3"
@@ -91,8 +94,20 @@ def proof_f7_f8_f9_f10_lattice() -> None:
     assert r2["ok"] is True and r2["replayed"] is True
     assert r1["receipt_sha256"] == r2["receipt_sha256"]
     assert r1["repo_url"] == "https://github.com/experiencenow-ai/centaur.git"
-    dig = mcp_shadow_manager_emit_digest({"calls": 4, "errors": 1}, {"calls": 9, "errors": 2}, (1.2, 9.8, 3.4), "gdrive://r" * 80)
+    dig = mcp_shadow_manager_emit_digest(
+        {"calls": 4, "errors": 1}, {"calls": 9, "errors": 2}, (1.2, 9.8, 3.4), "gdrive://r" * 80
+    )
     assert len(dig.encode("utf-8")) <= MAX_DIGEST_BYTES
+    s_med = sparkpipe_mcp_select_tp4_mediator([
+        {"model_id": "dsv4.1-1214", "healthy": True, "distilled_schema_ok": True,
+         "tp_degree": 4, "crucible_score": 91.2},
+        {"model_id": "next-tp4", "healthy": True, "distilled_schema_ok": True, "tp_degree": 4, "crucible_score": 94.5},
+    ])
+    assert s_med["ok"] is True and s_med["selected_model"] == "next-tp4"
+    s_fl = spark_topology_scale_fleets(32, 1024**5)
+    assert s_fl["ok"] is True and s_fl["sparks"] == 512 and s_fl["puct_lanes"] == 1024
+    s_x8 = verify_prompt_intent_bitemporal(1000, 2000, 1000, "directive_supersede", 1500)
+    assert s_x8["ok"] is True and s_x8["supersedes_active"] is False
 
 
 def run_adversarial_oracle(mod: Any) -> None:
@@ -121,7 +136,8 @@ def run_adversarial_oracle(mod: Any) -> None:
     assert mod.fleet_policy_check_protected_lanes("spark50", "test_sync", 0)["allowed"] is False
     assert mod.fleet_policy_check_protected_lanes("spark5f", "health_probe", 0)["allowed"] is True
     assert mod.fleet_policy_check_protected_lanes("lenovo9", "prefill", LENOVO9_MAX_PREFILL_TOKENS)["allowed"] is True
-    assert mod.fleet_policy_check_protected_lanes("lenovo9", "prefill", LENOVO9_MAX_PREFILL_TOKENS + 1)["allowed"] is False
+    over_lenovo = LENOVO9_MAX_PREFILL_TOKENS + 1
+    assert mod.fleet_policy_check_protected_lanes("lenovo9", "prefill", over_lenovo)["allowed"] is False
     assert mod.fleet_policy_check_protected_lanes("spark2", "prefill", -1)["allowed"] is False
     assert mod.fleet_policy_check_protected_lanes("", "prefill", 0)["allowed"] is False
 
@@ -137,7 +153,8 @@ def run_adversarial_oracle(mod: Any) -> None:
     assert mod.fleet_m5u_schedule_partition("spark0", "lean4")["allowed"] is False
 
     # F9 Tool-Mediator bounds, freeze, URL strip, and replay idempotence
-    assert mod.normalize_repo_url("https://github.com/experiencenow-ai/centaur.git///") == "https://github.com/experiencenow-ai/centaur.git"
+    expected_ct = "https://github.com/experiencenow-ai/centaur.git"
+    assert mod.normalize_repo_url("https://github.com/experiencenow-ai/centaur.git///") == expected_ct
     rcache: dict[str, dict[str, Any]] = {}
     base_req = {
         "caller_id": "dev-d",
@@ -176,6 +193,51 @@ def run_adversarial_oracle(mod: Any) -> None:
     assert parsed["delta_calls"] == 15 and parsed["delta_errors"] == 0
     assert 0.0 <= parsed["p50_ms"] <= parsed["p95_ms"]
     assert parsed["p50_ms"] == 4.0 and parsed["p95_ms"] == 100.0
+
+    # T13 rotatable TP4 context-shielding mediator checks
+    cands = [
+        {"model_id": "m-bad-tp", "healthy": True, "distilled_schema_ok": True,
+         "tp_degree": 2, "crucible_score": 99.0},
+        {"model_id": "m-unhealthy", "healthy": False, "distilled_schema_ok": True,
+         "tp_degree": 4, "crucible_score": 99.0},
+        {"model_id": "m-bad-schema", "healthy": True, "distilled_schema_ok": False,
+         "tp_degree": 4, "crucible_score": 99.0},
+        {"model_id": "m-neg", "healthy": True, "distilled_schema_ok": True, "tp_degree": 4, "crucible_score": -0.1},
+        {"model_id": "dsv4.1-1214", "healthy": True, "distilled_schema_ok": True,
+         "tp_degree": 4, "crucible_score": 88.5},
+        {"model_id": "glm-5.4-tp4", "healthy": True, "distilled_schema_ok": True,
+         "tp_degree": 4, "crucible_score": 92.0},
+    ]
+    sel = mod.sparkpipe_mcp_select_tp4_mediator(cands)
+    assert sel["ok"] is True and sel["selected_model"] == "glm-5.4-tp4" and sel["crucible_score"] == 92.0
+    tie = mod.sparkpipe_mcp_select_tp4_mediator([
+        {"model_id": "b-tp4", "healthy": True, "distilled_schema_ok": True, "tp_degree": 4, "crucible_score": 90.0},
+        {"model_id": "a-tp4", "healthy": True, "distilled_schema_ok": True, "tp_degree": 4, "crucible_score": 90.0},
+    ])
+    assert tie["ok"] is True and tie["selected_model"] == "a-tp4"
+    assert mod.sparkpipe_mcp_select_tp4_mediator([])["ok"] is False
+
+    # F11 elastic 1..32 Fleet & <= 2 PB Engram scaling checks
+    f1 = mod.spark_topology_scale_fleets(1, 1)
+    assert f1["ok"] is True and f1["sparks"] == 16 and f1["puct_lanes"] == 32
+    f32 = mod.spark_topology_scale_fleets(32, 2 * 1024**5)
+    assert f32["ok"] is True and f32["sparks"] == 512 and f32["puct_lanes"] == 1024
+    assert mod.spark_topology_scale_fleets(0, 1024)["ok"] is False
+    assert mod.spark_topology_scale_fleets(33, 1024)["ok"] is False
+    assert mod.spark_topology_scale_fleets(4, 0)["ok"] is False
+    assert mod.spark_topology_scale_fleets(4, 2 * 1024**5 + 1)["ok"] is False
+
+    # X8 prompt-intent bitemporal ingestion checks
+    x_old = mod.verify_prompt_intent_bitemporal(100, 500, 100, "directive_supersede", 200)
+    assert x_old["ok"] is True and x_old["supersedes_active"] is False
+    x_new = mod.verify_prompt_intent_bitemporal(200, 200, 200, "directive_supersede", 200)
+    assert x_new["ok"] is True and x_new["supersedes_active"] is True
+    x_add = mod.verify_prompt_intent_bitemporal(300, 400, 300, "additive_goal", 200)
+    assert x_add["ok"] is True and x_add["supersedes_active"] is False
+    assert mod.verify_prompt_intent_bitemporal(300, 400, 400, "directive_supersede", 200)["ok"] is False
+    assert mod.verify_prompt_intent_bitemporal(500, 400, 500, "directive_supersede", 200)["ok"] is False
+    assert mod.verify_prompt_intent_bitemporal(0, 400, 0, "directive_supersede", 200)["ok"] is False
+    assert mod.verify_prompt_intent_bitemporal(100, 400, 100, "unknown_kind", 200)["ok"] is False
 
 
 def _generate_ast_mutants(src: str) -> List[Tuple[str, ast.Module]]:
