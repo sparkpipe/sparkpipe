@@ -171,7 +171,8 @@ typedef struct SparkRouteParams
 	uint32_t topk_groups;
 	uint32_t tree_sum;
 	uint32_t score;
-	uint32_t pad[3];
+	uint32_t identity_from;
+	uint32_t pad[2];
 } SparkRouteParams;
 
 typedef struct SparkScaleParams
@@ -450,6 +451,7 @@ typedef struct SparkHcParams
 #define SPARK_QDQ_BLOCK(format) ((format) == SPARK_QDQ_FP4 ? 16u : 32u)
 #define SPARK_ROUTE_SCORE_SIGMOID 0u
 #define SPARK_ROUTE_SCORE_SQRT_SOFTPLUS 1u
+#define SPARK_ROUTE_SCORE_SOFTMAX 2u
 #define SPARK_KV_SKIP 0xffffffffu
 
 typedef struct SparkQdqParams

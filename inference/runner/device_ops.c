@@ -1287,8 +1287,8 @@ static SparkStatus OpsRouteScored(SparkDeviceOps *ops, SparkDeviceQueue *queue, 
 		{"experts",experts,(uint64_t)params->rows * params->top_k * 4u},
 		{"weights",weights,(uint64_t)params->rows * params->top_k * 4u},
 		{pinned != 0 ? "pinned experts" : 0,pinned != 0 ? *pinned : experts,(uint64_t)params->rows * params->top_k * 4u});
-	if ( params->score != SPARK_ROUTE_SCORE_SIGMOID && params->score != SPARK_ROUTE_SCORE_SQRT_SOFTPLUS )
-		return OpsRefuse("route_sigmoid","the expert score is a sigmoid or the square root of a softplus");
+	if ( params->score > SPARK_ROUTE_SCORE_SOFTMAX )
+		return OpsRefuse("route_sigmoid","the expert score is sigmoid, softmax, or sqrt-softplus");
 	const SparkDeviceBinding bindings[5] = { OpsBind(logits,OPS_R),OpsBind(bias,OPS_R),OpsBind(experts,OPS_W),OpsBind(weights,OPS_W),
 		OpsBind(pinned != 0 ? *pinned : experts,OPS_R) };
 	const SparkOpsKernel kernel = pinned != 0 ?

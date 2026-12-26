@@ -1410,7 +1410,7 @@ QWEN38_DEVICE_OBJECT := build/metal/qwen38_device_stage.o
 
 $(QWEN38_DEVICE_OBJECT): $(QWEN38_DEVICE_SOURCES) $(QWEN38_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(QWEN38_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(QWEN38_DEVICE_SOURCES) -o $@
 QWEN38_27B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen38_27b_bf16_tp1_metal_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 $(QWEN38_27B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN38_27B_TP16_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
@@ -1485,7 +1485,7 @@ GLM5_NEXT_DEVICE_OBJECT := build/metal/glm5_next_device_stage.o
 
 $(GLM5_NEXT_DEVICE_OBJECT): $(GLM5_NEXT_DEVICE_SOURCES) $(GLM5_NEXT_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(GLM5_NEXT_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(GLM5_NEXT_DEVICE_SOURCES) -o $@
 
 GLM52_DEVICE_SOURCES := model-families/glm52/device/glm52_device_stage.c
 GLM52_DEVICE_HEADERS := model-families/glm52/include/sparkpipe/spark_glm52_family.h model-families/glm52/include/sparkpipe/spark_glm52_device_stage.h \
@@ -1516,7 +1516,7 @@ K3_DEVICE_OBJECT := build/metal/k3_device_stage.o
 
 $(K3_DEVICE_OBJECT): $(K3_DEVICE_SOURCES) $(K3_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(K3_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(K3_DEVICE_SOURCES) -o $@
 
 MOTIF_DEVICE_SOURCES := model-families/motif/device/motif_device_stage.c
 MOTIF_DEVICE_HEADERS := model-families/motif/include/sparkpipe/spark_motif_family.h model-families/motif/include/sparkpipe/spark_motif_device_stage.h \
@@ -1535,7 +1535,7 @@ KEYE_VL_DEVICE_OBJECT := build/metal/keye_vl_device_stage.o
 
 $(KEYE_VL_DEVICE_OBJECT): $(KEYE_VL_DEVICE_SOURCES) $(KEYE_VL_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CC) $(CORE_INCLUDE_FLAGS) $(KEYE_VL_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(KEYE_VL_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(KEYE_VL_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(KEYE_VL_DEVICE_SOURCES) -o $@
 
 GIGACHAT4_DEVICE_SOURCES := model-families/gigachat4/device/gigachat4_device_stage.c
 GIGACHAT4_DEVICE_HEADERS := model-families/gigachat4/include/sparkpipe/spark_gigachat4_device_stage.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h

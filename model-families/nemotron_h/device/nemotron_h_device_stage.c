@@ -164,29 +164,12 @@ static SparkTensor NemHKeepSlab(const NemHState *s, uint32_t slot, uint32_t loc_
 static SparkStatus NemHBindExpert(NemHState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
 	const char *name, uint32_t le, uint32_t top_k, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m) {
 	SparkDeviceStage *s = &state->base.stage;
-	char sc_name[64];
-	snprintf(sc_name, sizeof(sc_name), "%s.scale", name);
-	if ( SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u,
-		&m->values) == SPARK_STATUS_OK ) {
-		m->codec = SPARK_WEIGHT_CODEC_BF16;
-		m->scale = (SparkTensor){ 0 };
-		m->scale_group = 0u;
-		SparkDeviceStageNoteRouted(s, m->values.bytes, le, top_k);
+	const SdsExpertReq br = { s, w, i, name, rows, cols, le, top_k, 128u, 0u };
+	if ( SdsBindRoutedExpert(&br, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
-	}
-	if ( SparkDeviceStageLayerTensor(s, w, i, name, "nvfp4", (uint64_t)le * rows * (cols / 2u),
-		&m->values) == SPARK_STATUS_OK ) {
-		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, sc_name, "u8",
-			(uint64_t)le * (sizeof(float) + rows * (cols / 16u)), &m->scale);
-		if ( st == SPARK_STATUS_OK ) {
-			m->codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1;
-			m->scale_group = 16u;
-			m->global = SparkTensorSlice(m->scale, 0u, (uint64_t)le * sizeof(float));
-			m->scale = SparkTensorSlice(m->scale, (uint64_t)le * sizeof(float), (uint64_t)le * rows * (cols / 16u));
-			SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes + m->global.bytes, le, top_k);
-		}
-		return st;
-	}
+	const SdsNvfp4Req nr = { s, w, i, name, "nvfp4", "u8", rows, cols, le, top_k };
+	if ( SdsBindNvfp4Expert(&nr, m) == SPARK_STATUS_OK )
+		return SPARK_STATUS_OK;
 	return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 		le, top_k, (uint64_t)le * rows * cols, (uint64_t)le * sizeof(float), m);
 }
