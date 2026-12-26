@@ -20,7 +20,7 @@ macro conv_parent_tap(CFG, am, pptrs, pcfg, out_tap) {
 }
 
 macro conv_serial_ld_state(CFG, sptrs, scfg, tw, tap) {
-    conv_load_4w_arr(CFG & 1, 1, sptrs[0], scfg[0], tw);
+    conv_load_4weights_arr(CFG & 1, 1, sptrs[0], scfg[0], tw);
     acqbulk();
     reg u32 bnd_[2];
     rec_seq_bounds(scfg[1], sptrs[1], sptrs[2], bnd_);
@@ -51,14 +51,14 @@ macro conv_serial_emit(CFG, tv_u, tw, eptrs, ecfg) {
     unroll (i_ = 0..4) { tv_[i_] = bf16_lo(tv_u[i_]); }
     reg u32 out_b_ = 0;
     if constexpr ((CFG & 1) == 1) {
-        conv_tap4_swish_v(1, ecfg[4], tv_, tw, out_b_);
+        conv_tap4_swish_arr(1, ecfg[4], tv_, tw, out_b_);
         reg u32 rcw_[3];
         rcw_[0] = ecfg[0];
         rcw_[1] = ecfg[1];
         rcw_[2] = ecfg[2];
         kda_write_split(eptrs, rcw_, out_b_);
     } else {
-        conv_tap4_swish_v(0, (((CFG >> 1) & 1) == 0) ? 1 : 0, tv_, tw, out_b_);
+        conv_tap4_swish_arr(0, (((CFG >> 1) & 1) == 0) ? 1 : 0, tv_, tw, out_b_);
         stg16(ptr_add(ptr_add(eptrs[3], ecfg[0], ecfg[3]), ecfg[1], 2), out_b_);
     }
 }
@@ -226,7 +226,7 @@ macro gdn_serial_conv_loop(cptrs, ccfg, tw, tap) {
         reg f32 tv_[4];
         unroll (i_ = 0..4) { tv_[i_] = bf16_lo(tap[i_]); }
         reg u32 out_b_ = 0;
-        conv_tap4_swish_v(0, 1, tv_, tw, out_b_);
+        conv_tap4_swish_arr(0, 1, tv_, tw, out_b_);
         reg u32 scfg_[6];
         scfg_[0] = ccfg[4];
         scfg_[1] = ccfg[7];
@@ -275,7 +275,7 @@ macro conv_pf_cmp_stage(pptrs, pcfg, tw, tile) {
             reg f32 tv_[4];
             unroll (k_ = 0..4) { tv_[k_] = bf16_lo(lds32(tile, ((off_ + k_) << 5) + ln_)); }
             reg u32 ob_ = 0;
-            conv_tap4_swish_v(0, 1, tv_, tw, ob_);
+            conv_tap4_swish_arr(0, 1, tv_, tw, ob_);
             if (pcfg[6] < pcfg[7]) {
                 stg16(ptr_add(ptr_add(pptrs[3], rw_, pcfg[7] << 1), pcfg[6], 2), ob_);
             } else if (pcfg[6] < (pcfg[7] << 1)) {

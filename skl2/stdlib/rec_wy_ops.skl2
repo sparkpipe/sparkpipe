@@ -29,13 +29,11 @@ macro wy_seq_bounds(srb, total_rows, out_bc) {
 }
 
 macro wy_merge_fma4(IS_SH, j_t, cc, a, m) {
-    reg u32 str_ = (IS_SH == 1) ? 132 : 128;
-    reg u32 o0_ = (IS_SH == 1) ? 4224 : WY_CARRIED;
-    reg u32 o1_ = (IS_SH == 1) ? 0 : WY_KEY;
-    reg u32 o2_ = (IS_SH == 1) ? 2112 : WY_QUERY;
-    reg f32x4 w4_ = dyn_lds128_f32(o0_ + (j_t & 0xFFFF) * str_ + cc);
-    reg f32x4 k4_ = dyn_lds128_f32(o1_ + (j_t >> 16) * str_ + cc);
-    reg f32x4 q4_ = dyn_lds128_f32(o2_ + (j_t >> 16) * str_ + cc);
+    reg u32 j_ = (j_t & 0xFFFF) * ((IS_SH == 1) ? 132 : 128) + cc;
+    reg u32 t_ = (j_t >> 16) * ((IS_SH == 1) ? 132 : 128) + cc;
+    reg f32x4 w4_ = dyn_lds128_f32(((IS_SH == 1) ? 4224 : WY_CARRIED) + j_);
+    reg f32x4 k4_ = dyn_lds128_f32(((IS_SH == 1) ? 0 : WY_KEY) + t_);
+    reg f32x4 q4_ = dyn_lds128_f32(((IS_SH == 1) ? 2112 : WY_QUERY) + t_);
     unroll (d_ = 0..4) {
         a[d_] = fma(k4_[d_], w4_[d_], a[d_]);
         m[d_] = fma(q4_[d_], w4_[d_], m[d_]);
@@ -73,26 +71,22 @@ macro wy_merge_dot_acc(CFG, j_ml, out_sa, out_sm) {
 }
 
 macro wy_merge_store_am(IS_SH, j_i, t_i, sa, sm) {
-    reg u32 oa_ = (IS_SH == 1) ? 8448 : WY_TRI_A;
-    reg u32 om_ = (IS_SH == 1) ? 8704 : WY_TRI_M;
-    reg u32 ob_ = (IS_SH == 1) ? 10368 : WY_BETA;
-    reg u32 st_ = (IS_SH == 1) ? 16 : 33;
-    dyn_sts32(oa_ + t_i * st_ + j_i, f32_as_u32(dyn_lds32_f32(ob_ + t_i) * sa));
-    dyn_sts32(om_ + t_i * st_ + j_i, f32_as_u32(sm));
+    reg u32 off_ = t_i * ((IS_SH == 1) ? 16 : 33) + j_i;
+    dyn_sts32(((IS_SH == 1) ? 8448 : WY_TRI_A) + off_,
+        f32_as_u32(dyn_lds32_f32(((IS_SH == 1) ? 10368 : WY_BETA) + t_i) * sa));
+    dyn_sts32(((IS_SH == 1) ? 8704 : WY_TRI_M) + off_, f32_as_u32(sm));
 }
 
 macro wy_merge_dots(CFG, tid, chunk_rows) {
-    reg u32 nh_ = CFG & 31;
-    reg u32 ssh_ = (CFG >> 5) & 7;
-    reg u32 lsh_ = (CFG >> 8) & 15;
-    reg u32 pair_ = tid >> lsh_;
-    reg u32 mlane_ = tid & ((1 << lsh_) - 1);
-    if (((tid & 0xFFFFFFE0) >> lsh_) < (nh_ << ssh_)) {
-        reg u32 blk_ = pair_ >> (ssh_ << 1);
-        reg u32 at_ = pair_ & ((1 << (ssh_ << 1)) - 1);
-        reg u32 ji_ = (blk_ << (ssh_ + 1)) + (at_ >> ssh_);
-        reg u32 ti_ = (blk_ << (ssh_ + 1)) + (1 << ssh_) + (at_ & ((1 << ssh_) - 1));
-        reg u32 active_ = (pair_ < (nh_ << ssh_) && ti_ < chunk_rows) ? 1 : 0;
+    reg u32 pair_ = tid >> ((CFG >> 8) & 15);
+    reg u32 mlane_ = tid & ((1 << ((CFG >> 8) & 15)) - 1);
+    if (((tid & 0xFFFFFFE0) >> ((CFG >> 8) & 15)) < ((CFG & 31) << ((CFG >> 5) & 7))) {
+        reg u32 blk_ = pair_ >> (((CFG >> 5) & 7) << 1);
+        reg u32 at_ = pair_ & ((1 << (((CFG >> 5) & 7) << 1)) - 1);
+        reg u32 b0_ = blk_ << (((CFG >> 5) & 7) + 1);
+        reg u32 ji_ = b0_ + (at_ >> ((CFG >> 5) & 7));
+        reg u32 ti_ = b0_ + (1 << ((CFG >> 5) & 7)) + (at_ & ((1 << ((CFG >> 5) & 7)) - 1));
+        reg u32 active_ = (pair_ < ((CFG & 31) << ((CFG >> 5) & 7)) && ti_ < chunk_rows) ? 1 : 0;
         reg f32 sa_ = 0.0f;
         reg f32 sm_ = 0.0f;
         if (active_ != 0) { wy_merge_dot_acc(CFG, ji_ | (ti_ << 16) | (mlane_ << 24), sa_, sm_); }
@@ -107,15 +101,12 @@ macro wy_merge_dots(CFG, tid, chunk_rows) {
 
 macro wy_merge_scale_tail(CFG, fst, dim, fl, fr) {
     reg f32x4 pr_ = pack_f32x4(fl[0] * fr[0], fl[1] * fr[1], fl[2] * fr[2], fl[3] * fr[3]);
-    reg u32 o3_ = (((CFG >> 8) & 1) == 1) ? 10384 : WY_FORGET;
-    reg u32 o4_ = (((CFG >> 8) & 1) == 1) ? 9344 : WY_FTMP;
-    reg u32 o5_ = (((CFG >> 8) & 1) == 1) ? 9216 : WY_TAIL;
     if constexpr (((CFG >> 4) & 1) == 1) {
-        dyn_sts128(o5_ + dim, pr_);
+        dyn_sts128(((((CFG >> 8) & 1) == 1) ? 9216 : WY_TAIL) + dim, pr_);
     } else if constexpr (((CFG >> 3) & 1) == 1) {
-        dyn_sts128(o3_ + (fst << 7) + dim, pr_);
+        dyn_sts128(((((CFG >> 8) & 1) == 1) ? 10384 : WY_FORGET) + (fst << 7) + dim, pr_);
     } else {
-        dyn_sts128(o4_ + ((fst >> ((CFG & 7) + 1)) << 7) + dim, pr_);
+        dyn_sts128(((((CFG >> 8) & 1) == 1) ? 9344 : WY_FTMP) + ((fst >> ((CFG & 7) + 1)) << 7) + dim, pr_);
     }
 }
 
@@ -124,30 +115,34 @@ macro wy_merge_mul_sts(dst_off, src_off, f) {
     dyn_sts128(dst_off, pack_f32x4(v_[0] * f[0], v_[1] * f[1], v_[2] * f[2], v_[3] * f[3]));
 }
 
-macro wy_merge_scale_idx(CFG, idx_in) {
-    reg u32 ssh_ = CFG & 7;
-    reg u32 sh_ = (CFG >> 8) & 1;
-    reg u32 str_ = (sh_ == 1) ? 132 : 128;
-    reg u32 f0_ = (sh_ == 1) ? 10384 : WY_FORGET;
-    reg u32 f1_ = (sh_ == 1) ? 9344 : WY_FTMP;
-    reg u32 fb_ = (((CFG >> 3) & 1) == 1) ? f1_ : f0_;
+macro wy_scale_row_pair(CFG, STR, FB, idx_in) {
     reg u32 hf_ = idx_in >> 5;
     reg u32 dim_ = (idx_in & 31) << 2;
-    reg u32 fst_ = (hf_ >> ssh_) << (ssh_ + 1);
-    reg u32 rm_ = hf_ & ((1 << ssh_) - 1);
-    reg u32 lft_ = (fst_ + rm_) * str_ + dim_;
-    reg u32 rgt_ = (fst_ + rm_ + (1 << ssh_)) * str_ + dim_;
-    reg u32 il_ = (((CFG >> 3) & 1) == 1) ? (fst_ >> ssh_) : fst_;
-    reg u32 ir_ = (((CFG >> 3) & 1) == 1) ? ((fst_ >> ssh_) + 1) : (fst_ + (1 << ssh_));
-    reg f32x4 fr_ = dyn_lds128_f32(fb_ + (ir_ << 7) + dim_);
-    reg f32x4 fl_ = dyn_lds128_f32(fb_ + (il_ << 7) + dim_);
-    reg u32 c_off_ = ((sh_ == 1) ? 4224 : WY_CARRIED) + lft_;
-    reg u32 k_off_ = ((sh_ == 1) ? 0 : WY_KEY) + rgt_;
-    reg u32 q_off_ = ((sh_ == 1) ? 2112 : WY_QUERY) + rgt_;
+    reg u32 fst_ = (hf_ >> (CFG & 7)) << ((CFG & 7) + 1);
+    reg u32 rm_ = hf_ & ((1 << (CFG & 7)) - 1);
+    reg u32 lft_ = (fst_ + rm_) * STR + dim_;
+    reg u32 rgt_ = lft_ + ((1 << (CFG & 7)) * STR);
+    reg u32 il_ = (((CFG >> 3) & 1) == 1) ? (fst_ >> (CFG & 7)) : fst_;
+    reg u32 ir_ = (((CFG >> 3) & 1) == 1) ? (il_ + 1) : (fst_ + (1 << (CFG & 7)));
+    reg f32x4 fr_ = dyn_lds128_f32(FB + (ir_ << 7) + dim_);
+    reg f32x4 fl_ = dyn_lds128_f32(FB + (il_ << 7) + dim_);
+    reg u32 c_off_ = ((STR == 132) ? 4224 : WY_CARRIED) + lft_;
+    reg u32 k_off_ = ((STR == 132) ? 0 : WY_KEY) + rgt_;
+    reg u32 q_off_ = ((STR == 132) ? 2112 : WY_QUERY) + rgt_;
     wy_merge_mul_sts(c_off_, c_off_, fr_);
     wy_merge_mul_sts(k_off_, k_off_, fl_);
     wy_merge_mul_sts(q_off_, q_off_, fl_);
     if (rm_ == 0) { wy_merge_scale_tail(CFG, fst_, dim_, fl_, fr_); }
+}
+
+macro wy_merge_scale_idx(CFG, idx_in) {
+    if constexpr (((CFG >> 3) & 1) == 1) {
+        wy_scale_row_pair(CFG, (((CFG >> 8) & 1) == 1) ? 132 : 128,
+            (((CFG >> 8) & 1) == 1) ? 9344 : WY_FTMP, idx_in);
+    } else {
+        wy_scale_row_pair(CFG, (((CFG >> 8) & 1) == 1) ? 132 : 128,
+            (((CFG >> 8) & 1) == 1) ? 10384 : WY_FORGET, idx_in);
+    }
 }
 
 macro wy_merge_scale(CFG, tid) {
@@ -189,7 +184,7 @@ macro wy_prep_load_norm(pptrs, pcfg) {
             reg u32 rh_ = row_ * pcfg[5] + pcfg[4];
             reg f32x4 nk_;
             reg f32x4 nq_;
-            chunk_load_norm_kq(rh_, c0_, pptrs, nk_, nq_);
+            chunk_norm_kq_p(u64_pack(rh_, c0_), pptrs[0], pptrs[1], nk_, nq_);
             reg u32x4 fg_ = ldg128_persist(ptr_add(ptr_add(pptrs[3], rh_, 512), c0_, 4));
             reg f32 dg_ = warp_sum(fma(nk_[0], nq_[0], fma(nk_[1], nq_[1], fma(nk_[2], nq_[2], nk_[3] * nq_[3]))));
             dyn_sts128(WY_CARRIED + bo_, nk_);

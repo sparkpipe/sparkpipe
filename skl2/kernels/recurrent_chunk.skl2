@@ -383,8 +383,7 @@ instantiate kda_win_cmt_tpl<0> as ling_kda_window_commit_256;
         for (ureg u32 first = 0; first < u_cnt; first += 16) {
             ureg u32 rows = (u_cnt - first < 16) ? (u_cnt - first) : 16;
             if (first != 0) { barrier(); }
-            unroll (ru = 0..2) {
-                reg u32 rw = wid_u + (ru << 3);
+            for (ureg u32 rw = wid_u; rw < 16; rw += 8) {
                 if (rw < rows) {
                     reg u32 r_idx = 0;
                     conv_row_at(u_beg + first + rw, u_sri, sri_u, r_idx);

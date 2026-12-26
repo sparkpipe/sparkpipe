@@ -28,7 +28,7 @@ macro kda_prep_conv_loop(kptrs, kcfg, slot, tw) {
         tv_[2] = bf16_lo(t2_);
         tv_[3] = bf16_lo(t3_);
         reg u32 ob_ = 0;
-        conv_tap4_swish_v(1, (kcfg[4] >> 2) & 1, tv_, tw, ob_);
+        conv_tap4_swish_arr(1, (kcfg[4] >> 2) & 1, tv_, tw, ob_);
         reg u32 rcw_[3];
         rcw_[0] = row_;
         rcw_[1] = kcfg[8];
@@ -49,7 +49,7 @@ macro kda_prep_conv_blk(kptrs, kcfg) {
             reg u64 slot_ = ptr_add(ptr_add(kptrs[3], ldg32_persist(ptr_add(kptrs[4], seq_, 4)), kcfg[0] << 3), ch_,
                 8);
             reg f32 tw_[4];
-            conv_load_4w_arr(0, 1, kptrs[9], ch_, tw_);
+            conv_load_4weights_arr(0, 1, kptrs[9], ch_, tw_);
             kcfg[6] = bnd_[0];
             kcfg[7] = bnd_[1];
             kcfg[8] = ch_;
@@ -162,7 +162,7 @@ macro kda_pf_conv_blk(pptrs, pcfg) {
         reg u64 slot_ = ptr_add(ptr_add(pptrs[3], ldg32_persist(pptrs[4]), pcfg[2] << 3), ch_, 8);
         reg u64 qkv_ch_ = ptr_add(pptrs[5], ch_, 2);
         reg f32 tw_[4];
-        conv_load_4w_arr(0, 1, pptrs[6], ch_, tw_);
+        conv_load_4weights_arr(0, 1, pptrs[6], ch_, tw_);
         reg u32 t_[4];
         t_[0] = 0;
         kda_pf_init_taps(slot_, qkv_ch_, pcfg[2] << 1, pcfg[0], t_);
@@ -174,7 +174,7 @@ macro kda_pf_conv_blk(pptrs, pcfg) {
             reg f32 tv_[4];
             unroll (k_ = 0..4) { tv_[k_] = bf16_lo(t_[k_]); }
             reg u32 ob_ = 0;
-            conv_tap4_swish_v(1, pcfg[5] & 1, tv_, tw_, ob_);
+            conv_tap4_swish_arr(1, pcfg[5] & 1, tv_, tw_, ob_);
             reg u32 rcw_[3];
             rcw_[0] = r_;
             rcw_[1] = ch_;

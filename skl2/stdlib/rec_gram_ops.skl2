@@ -1,9 +1,5 @@
 import "stdlib/rec_conv_tiled_ops.skl2";
 
-macro chunk_load_norm_kq(qk_rh, c0, kq_ptrs, nk, nq) {
-    chunk_norm_kq_p(u64_pack(qk_rh, c0), kq_ptrs[0], kq_ptrs[1], nk, nq);
-}
-
 macro gdn_chunk_ld_val(COL_SLICE, rw, c0, v_ptr, col_base) {
     if (c0 < COL_SLICE) {
         reg u32x2 rv_ = ldg64_stream(ptr_add(v_ptr, col_base + c0, 2));
@@ -215,13 +211,14 @@ macro gdn_gram_zero_hi(G_OFF) {
 }
 
 macro gdn_gram_tri_store(G_OFF, T_OFF, bj, x) {
-    reg u32 wid_ = warp_id();
     reg u32 ln_ = lane_id();
-    unroll (t_ = 0..16) {
-        if (wid_ == 0) {
+    if (warp_id() == 0) {
+        unroll (t_ = 0..16) {
             dyn_sts32(T_OFF + (t_ << 5) + ln_, f32_as_u32(x[t_] * bj));
             dyn_sts32(T_OFF + (t_ << 5) + 16 + ln_, 0);
-        } else {
+        }
+    } else {
+        unroll (t_ = 0..16) {
             dyn_sts32(G_OFF + (t_ << 5) + 16 + ln_, f32_as_u32(x[t_]));
             dyn_sts32(T_OFF + ((16 + t_) << 5) + 16 + ln_, f32_as_u32(x[t_] * bj));
         }

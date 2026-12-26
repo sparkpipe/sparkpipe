@@ -188,11 +188,11 @@ macro sh_dc_u_mma(p, u) {
 }
 
 macro sh_dc_solve_w0(CFG, rows, wv, p, u) {
-    if constexpr (((CFG >> 12) & 15) > 1) {
-        unroll (ks_ = 0..(((CFG >> 12) & 15) - 1)) {
-            recurrent_reduce_io(2, 2,
-                ((((CFG >> 12) & 15) == 2) ? 10384 : 12432) + (wv * (((CFG >> 12) & 15) - 1) + ks_) * 256, p,
-                lane_id());
+    if constexpr (((CFG >> 12) & 15) == 2) {
+        recurrent_reduce_io(2, 2, 10384 + wv * 256, p, lane_id());
+    } else if constexpr (((CFG >> 12) & 15) > 2) {
+        for (ureg u32 ks_ = 0; ks_ < (((CFG >> 12) & 15) - 1); ks_ += 1) {
+            recurrent_reduce_io(2, 2, 12432 + (wv * (((CFG >> 12) & 15) - 1) + ks_) * 256, p, lane_id());
         }
     }
     sh_dc_sub_p(CFG & 255, rows, (wv << 4) + (lane_id() >> 2), p);
@@ -203,20 +203,25 @@ macro sh_dc_solve_w0(CFG, rows, wv, p, u) {
     }
 }
 
+macro sh_dc_accum_out_reduce(CFG, wv, o) {
+    if constexpr (((CFG >> 12) & 15) == 2) {
+        recurrent_reduce_io(2, 2, 10384 + (((CFG >> 8) & 15) + wv) * 256, o, lane_id());
+    } else if constexpr (((CFG >> 12) & 15) > 2) {
+        for (ureg u32 ks_ = 0; ks_ < (((CFG >> 12) & 15) - 1); ks_ += 1) {
+            recurrent_reduce_io(2, 2,
+                12432 + ((((CFG >> 8) & 15) + wv) * (((CFG >> 12) & 15) - 1) + ks_) * 256, o, lane_id());
+        }
+    }
+}
+
 macro sh_dc_solve_core(CFG, rows, p, o, u) {
     reg u32 wv_ = warp_id() >> ((CFG >> 16) & 7);
     reg u32 wk_ = warp_id() & (((CFG >> 12) & 15) - 1);
     unroll (ct_ = 0..2) { u[ct_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     if (wk_ == 0) {
         sh_dc_solve_w0(CFG, rows, wv_, p, u);
-    } else if constexpr (((CFG >> 12) & 15) > 1) {
-        if (wk_ == 1) {
-            unroll (ks_ = 0..(((CFG >> 12) & 15) - 1)) {
-                recurrent_reduce_io(2, 2,
-                    ((((CFG >> 12) & 15) == 2) ? 10384 : 12432)
-                        + ((((CFG >> 8) & 15) + wv_) * (((CFG >> 12) & 15) - 1) + ks_) * 256, o, lane_id());
-            }
-        }
+    } else if (wk_ == 1) {
+        sh_dc_accum_out_reduce(CFG, wv_, o);
     }
     if constexpr (((CFG >> 12) & 15) > 1) {
         barrier();

@@ -121,7 +121,7 @@ instantiate delta_rule_reg40_tpl<1, 1, 8> as kda_delta_rule_reg_128;
     set_arr_tri(sptrs, 0, sequence_row_indices, ptr_add(input_bf16, cl[0], 2), 0);
     if constexpr (IS_SPLIT != 0) { sptrs[2] = replay_qkv; }
     sptrs[3] = u64_pack(sr_ch[2], sr_ch[3]);
-    reg u32 scfg[10];
+    reg u32 scfg[11];
     set_arr_tri(scfg, 1, sequence_row_indices[0] | sequence_row_indices[1], channels << 1, channels << 1);
     if constexpr (IS_SPLIT == 1) { scfg[2] = input_stride << 1; }
     set_arr_pair(scfg, 4, sr_ch[0], sr_ch[1]);
@@ -135,7 +135,7 @@ instantiate delta_rule_reg40_tpl<1, 1, 8> as kda_delta_rule_reg_128;
     while (base + 64 < end) {
         scfg[0] = base;
         scfg[6] = 64;
-        conv_tiled_step_all(IS_SPLIT | (W_F32 << 2) | (DIL << 3) | (((IS_SPLIT == 0 && W_F32 == 0) ? 2 : 4) << 6),
+        conv_tiled_step_all(IS_SPLIT | (W_F32 << 2) | (DIL << 3) | (((DIL == 1) ? 2 : 0) << 6),
             sptrs, scfg, tile, tw);
         tc[2] = 64;
         conv_tiled_tail_sync(DIL << 1, tile, slot, tc);
