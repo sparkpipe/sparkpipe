@@ -104,9 +104,9 @@ def pack_rank(store, variant, tp, rank, out_path):
             emit_linear(w, store, lp + "self_attn.g_proj", f"layers.{i}.mla_gate", 96 * 128, H, h0 * 128, mla_h * 128, 0, H)
             emit_linear(w, store, lp + "self_attn.o_proj", f"layers.{i}.mla_out", H, 96 * 128, 0, H, h0 * 128, mla_h * 128)
             if has_idx:
-                emit_linear(w, store, lp + "self_attn.indexer.wq_b", f"layers.{i}.mla_index_q", 64 * 128, 1536, 0, 64 * 128, 0, 1536)
+                emit_linear(w, store, lp + "self_attn.indexer.wq_b", f"layers.{i}.mla_index_q", 32 * 128, 1536, 0, 32 * 128, 0, 1536)
                 emit_linear(w, store, lp + "self_attn.indexer.wk", f"layers.{i}.mla_index_k", 128, H, 0, 128, 0, H)
-                emit_linear(w, store, lp + "self_attn.indexer.weights_proj", f"layers.{i}.mla_index_w", 64, H, 0, 64, 0, H)
+                emit_linear(w, store, lp + "self_attn.indexer.weights_proj", f"layers.{i}.mla_index_w", 32, H, 0, 32, 0, H)
                 w.add(f"layers.{i}.mla_index_norm", "f32", [128], store.to_f32_bytes(lp + "self_attn.indexer.k_norm.weight"))
                 w.add(f"layers.{i}.mla_index_norm_bias", "f32", [128], store.to_f32_bytes(lp + "self_attn.indexer.k_norm.bias"))
 
@@ -132,7 +132,7 @@ def pack_rank(store, variant, tp, rank, out_path):
         "ffn_rows": dense_r, "shared_rows": shared_r, "moe_rows": moe_r, "latent_rows": ls,
     }
     if has_idx:
-        cfg.update({"index_topk": 2048, "index_heads": 64, "index_dim": 128})
+        cfg.update({"index_topk": 2048, "index_heads": 32, "index_dim": 128})
     w.finalize(cfg)
 
 
