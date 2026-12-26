@@ -147,11 +147,12 @@ macro hc_sinkhorn_finish_chunk(counters, chunk, arrivals, warp_step, partials, s
 }
 macro hc_collapse_norm_block(THREADS, streams, collapse_pre, norm, x, xq, mx_codes, mx_scales, row, rms_eps, s_row, s_red, tid, wid, lane) {
     if (grid_x() != 0) {
-        reg f32 p[4]; unroll (si = 0..4) { p[si] = u32_as_f32(ldg32_persist(ptr_add(collapse_pre, row * 4 + si, 4))); } ureg u64 st0 = ptr_add(streams, row, HC_D41_FLAT * 2);
+        ureg u64 st0 = ptr_add(streams, row, HC_D41_FLAT * 2);
         for (reg u32 q = tid; q < HC_D41_OCTETS; q += THREADS) {
-            reg u64 sq = ptr_add(st0, q, 16); reg u32x4 b0 = ldg128_persist(sq); reg u32x4 b1 = ldg128_persist(ptr_add(sq, HC_D41_HIDDEN, 2)); reg u32x4 b2 = ldg128_persist(ptr_add(sq, HC_D41_HIDDEN * 2, 2)); reg u32x4 b3 = ldg128_persist(ptr_add(sq, HC_D41_HIDDEN * 3, 2)); reg u32x4 pk;
-            unroll (k = 0..4) { pk[k] = pack_bf16x2(fma(p[3], bf16_lo(b3[k]), fma(p[2], bf16_lo(b2[k]), fma(p[1], bf16_lo(b1[k]), p[0] * bf16_lo(b0[k])))), fma(p[3], bf16_hi(b3[k]), fma(p[2], bf16_hi(b2[k]), fma(p[1], bf16_hi(b1[k]), p[0] * bf16_hi(b0[k]))))); }
-            sts128(s_row, q << 2, pk); } }
+            reg u64 sq = ptr_add(st0, q, 16); reg f32 acc_[8]; unroll (k = 0..8) { acc_[k] = 0.0f; }
+            unroll (si = 0..4) { reg f32 pv = u32_as_f32(ldg32_persist(ptr_add(collapse_pre, row * 4 + si, 4))); reg u32x4 b_ = ldg128_persist(ptr_add(sq, HC_D41_HIDDEN * si, 2));
+                unroll (k = 0..4) { acc_[k * 2] = fma(pv, bf16_lo(b_[k]), acc_[k * 2]); acc_[k * 2 + 1] = fma(pv, bf16_hi(b_[k]), acc_[k * 2 + 1]); } }
+            reg u32x4 pk; unroll (k = 0..4) { pk[k] = pack_bf16x2(acc_[k * 2], acc_[k * 2 + 1]); } sts128(s_row, q << 2, pk); } }
     barrier();
     unroll (pass = 0..((THREADS == 128) ? 2 : 1)) {
         reg f32 acc = 0.0f; for (reg u32 off = 0; off < 2560; off += 128) { reg u32 w0 = lds32(s_row, off + (pass << 6) + (tid >> 1)); reg f32 a = ((tid & 1) == 0) ? bf16_lo(w0) : bf16_hi(w0); acc = fma(a, a, acc); }
