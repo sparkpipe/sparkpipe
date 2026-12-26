@@ -65,6 +65,8 @@ LIGHT_PATHS = (
     ".github/CODEOWNERS",
     "tools/ci_lanes.py",
     "tests/test_ci_lanes.py",
+    "tests/test_tool_mediator_pillars.py",
+    "tests/test_invariant_link_audit.py",
 )
 
 ENGINE_PATHS = (
@@ -90,6 +92,8 @@ ENGINE_PATHS = (
     "scripts/*",
     "skl2/*",
     "src/*",
+    "proofs/*",
+    "*/proofs/*",
     "tests/*",
     "text/*",
     "tools/*",
