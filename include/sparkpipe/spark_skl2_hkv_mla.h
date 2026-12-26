@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define SPARK_HKV_BOX_BYTES 1156u
-#define SPARK_HKV_BLOCK_DIRECT_BYTES 12288u
+#define SPARK_HKV_BLOCK_DIRECT_BYTES 0x3000u
 #define SPARK_HKV_PART_STRIDE_U32 516u
 
 typedef struct SparkSkl2HkvBox {
