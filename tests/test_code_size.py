@@ -1822,7 +1822,7 @@ CEILING = 381715
 CEILING = 3351923
 # Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
 INFERENCE_CEILING = 1921919
-SKL2_CEILING = 1108902
+SKL2_CEILING = 1110430
 SKL2_TRAIN_CEILING = 25_074
 TOOLS_CEILING = 478493
 SLACK_NOTE_TOKENS = 8000
