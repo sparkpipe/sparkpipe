@@ -55,7 +55,7 @@ def make_spec(model_name, src_dir):
         top_k=int(cfg["num_experts_per_tok"]), moe_inter=int(cfg["moe_intermediate_size"]),
         dense_inter=int(cfg["intermediate_size"]),
         index_heads=int(cfg.get("index_n_heads", 64)), index_dim=int(cfg.get("index_head_dim", 128)),
-        norm_gate_rank=int(cfg.get("norm_gate_rank", 16)), has_indexer=lambda i: True,
+        norm_gate_rank=int(cfg.get("gated_norm_rank", cfg.get("norm_gate_rank", 16))), has_indexer=lambda i: True,
     )
 
 
@@ -255,12 +255,15 @@ class PackWriter:
         if pad:
             self.fp.write(b"\x00" * pad)
             self.offset += pad
-        self.fp.write(data)
+        n = len(data)
+        chunk = 16 * 1024 * 1024
+        for off in range(0, n, chunk):
+            self.fp.write(data[off:off + chunk])
         self.tensors[name] = {
-            "offset": self.offset, "bytes": len(data), "align": ALIGN,
+            "offset": self.offset, "bytes": n, "align": ALIGN,
             "kind": kind, "shape": list(shape),
         }
-        self.offset += len(data)
+        self.offset += n
 
     def finalize(self, config):
         self.fp.flush()

@@ -711,7 +711,7 @@ static bool SpQ4PackRank(const SpCheckpoint *ckpt, const SpQwen4Cfg *c, const ch
             "\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"vocab\":%u,\"vocab_first\":%u,\"vocab_rows\":%u,"
             "\"full_period\":%u,\"full_phase\":%u,\"experts\":%u,\"local_experts\":%u,\"expert_first\":%u,\"top_k\":%u,"
             "\"moe_inter\":%u,\"shared_rows\":%u,\"hc_streams\":%u,\"hc_lowrank\":%u,\"index_heads\":%u,\"index_dim\":%u,"
-            "\"index_budget\":%u,\"index_ratio\":%u,\"ple_layer\":%u,\"ple_eos\":%u,\"ple_table_first\":%u,\"ple_table_rows\":%u,\"ple_shard_rows\":%u",
+            "\"index_budget\":%u,\"index_ratio\":%u,\"ple_layer\":%u,\"ple_eos\":%u,\"ple_table_first\":%u,\"ple_table_rows\":%u,\"ple_shard_rows\":%u,\"attn_rank_heads\":0",
             tp, rank, H, c->layers, c->vocab, rank * vr, vr, c->full_period, c->full_phase, c->experts, c->experts / tp,
             rank * (c->experts / tp), c->top_k, c->moe_inter, sr, c->hc_streams, c->hc_lowrank, c->index_heads, c->index_dim,
             c->index_budget, c->index_ratio, c->ple_layer, c->ple_eos, rank * ple_rows, ple_rows, c->ple_shard_rows);

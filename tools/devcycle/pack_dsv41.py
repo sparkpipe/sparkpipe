@@ -130,8 +130,8 @@ def pack_engram(store, out_path):
         _, wsh, wv = store.view(wk)
         _, ssh, sv = store.view(sk)
         rows.append(wsh[0])
-        w.add(f"engram.{idx}.payload", "fp8", list(wsh), bytes(wv))
-        w.add(f"engram.{idx}.scale", "e8m0", list(ssh), bytes(sv))
+        w.add(f"engram.{idx}.payload", "fp8", list(wsh), wv)
+        w.add(f"engram.{idx}.scale", "e8m0", list(ssh), sv)
     w.finalize({"engram_rows_0": rows[0], "engram_rows_1": rows[1]})
     return rows
 
