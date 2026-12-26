@@ -33,10 +33,10 @@ typedef struct SparkSkl2HkvBlockDirect {
 } SparkSkl2HkvBlockDirect;
 
 typedef struct SparkHkvSplitReq {
-    uint32_t n_queries;
-    uint32_t n_cand_blocks;
-    uint32_t target_cores;
-    uint32_t direct_aligned;
+    size_t n_queries;
+    uint64_t n_cand_blocks;
+    size_t target_cores;
+    uintptr_t direct_aligned;
     uint32_t sm_scale_bits;
 } SparkHkvSplitReq;
 
@@ -46,6 +46,7 @@ typedef struct SparkHkvSplitPlan {
     uint32_t reduce_grid_x;
     uint32_t total_part_u32;
     uint64_t cfg_packed;
+    uint32_t agx_tile_lanes[SPARK_HKV_Q_TILE_AGX];
 } SparkHkvSplitPlan;
 
 static inline uint64_t hkv_mla_pack_cfg(
@@ -62,22 +63,23 @@ static inline int32_t hkv_mla_plan_splitk(const SparkHkvSplitReq *req, SparkHkvS
     if (req == NULL || out_plan == NULL || req->n_queries == 0u || req->n_cand_blocks == 0u) {
         return -1;
     }
-    gx = (req->n_queries + SPARK_HKV_Q_TILE_AGX - 1u) / SPARK_HKV_Q_TILE_AGX;
-    if (req->target_cores > gx) {
-        splits = (req->target_cores + gx - 1u) / gx;
+    gx = ((uint32_t)req->n_queries + SPARK_HKV_Q_TILE_AGX - 1u) / SPARK_HKV_Q_TILE_AGX;
+    if ((uint32_t)req->target_cores > gx) {
+        splits = ((uint32_t)req->target_cores + gx - 1u) / gx;
     }
-    if (splits > req->n_cand_blocks) {
-        splits = req->n_cand_blocks;
+    if (splits > (uint32_t)req->n_cand_blocks) {
+        splits = (uint32_t)req->n_cand_blocks;
     }
     if (splits > 64u) {
         splits = 64u;
     }
     out_plan->grid_x = gx;
     out_plan->grid_y_splits = splits;
-    out_plan->reduce_grid_x = req->n_queries;
-    out_plan->total_part_u32 = req->n_queries * splits * SPARK_HKV_PART_STRIDE_U32;
+    out_plan->reduce_grid_x = (uint32_t)req->n_queries;
+    out_plan->total_part_u32 = (uint32_t)req->n_queries * splits * SPARK_HKV_PART_STRIDE_U32;
     out_plan->cfg_packed = hkv_mla_pack_cfg(
-        req->n_cand_blocks, req->n_queries, req->direct_aligned, req->sm_scale_bits);
+        (uint32_t)req->n_cand_blocks, (uint32_t)req->n_queries,
+        (uint32_t)(req->direct_aligned != 0u ? 1u : 0u), (uint32_t)req->sm_scale_bits);
     return 0;
 }
 
