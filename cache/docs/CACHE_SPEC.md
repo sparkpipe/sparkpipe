@@ -1,0 +1,5 @@
+# KV Cache, CoW Residency & Snapshot Continuation Specification (`BH_V_SPEC`)
+
+1. **Whole-State Table & Arena Validation (`E24`)**: `SparkKvModelTableValidate` enforces ABI version `2`, matching sub-descriptor sizes across `SparkKvCacheCapacityRequest`, `SparkKvCacheConfiguration`, and `SparkKvPageStoreConfiguration`, non-null index tables, and `entry_capacity <= logical_block_count`. `SparkKvBackendInitialize` destroys the initialized page store if `SparkKvPageCacheInitialize` fails.
+2. **Disjoint CoW Residency & Layered Page Geometry (`E25`)**: `SparkKvPageStoreCopyLayered` validates direction flags (`DEVICE_TO_HOST`, `HOST_TO_DEVICE`), `physical_page < page_count`, overflow-free `layer_page_bytes * page_count <= layer_stride_bytes`, and per-layer callback completion; pinned pages (`1 < pin`) fork to strictly disjoint targets.
+3. **24-Hour Continuation Window (`E27`)**: Restored snapshot prefixes enforce the `86,400,000 ms` retention window and exact byte conservation across layered copies.
