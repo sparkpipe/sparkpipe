@@ -111,14 +111,16 @@ static void *StageServingAddress(const SparkDeviceBuffer *b) { return (void *)(u
 static uint32_t *StageServingSmallHost(const SparkStageServingState *s, uint32_t off) { return StageServingWords(&s->small_meta_host) + off; }
 static const uint32_t *StageServingSmallDevice(const SparkStageServingState *s, uint32_t off)
 { return (const uint32_t *)(uintptr_t)(s->small_meta_device.device + (uint64_t)off * sizeof(uint32_t)); }
-static uint32_t *StageServingPosHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_POS_OFF) : StageServingWords(&s->positions_host); }
-static uint32_t *StageServingContextHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_CTX_OFF) : StageServingWords(&s->context_host); }
-static uint32_t *StageServingStateHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_STATE_OFF) : StageServingWords(&s->state_host); }
-static uint32_t *StageServingRunsHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_RUNS_OFF) : StageServingWords(&s->runs_host); }
-static uint32_t *StageServingSeqslotHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_SEQSLOT_OFF) : StageServingWords(&s->seqslot_host); }
-static uint32_t *StageServingOrderHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_ORDER_OFF) : StageServingWords(&s->order_host); }
-static uint32_t *StageServingSlotsHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_SLOTS_OFF) : StageServingWords(&s->slots_host); }
-static uint32_t *StageServingParentHost(const SparkStageServingState *s) { return s->small_frame != 0u ? StageServingSmallHost(s, STAGE_SERVING_SMALL_PARENT_OFF) : StageServingWords(&s->parent_host); }
+static uint32_t *StageServingMetaWords(const SparkStageServingState *s, uint32_t off, const SparkDeviceBuffer *b)
+{ return s->small_frame != 0u ? StageServingSmallHost(s, off) : StageServingWords(b); }
+static uint32_t *StageServingPosHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_POS_OFF, &s->positions_host); }
+static uint32_t *StageServingContextHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_CTX_OFF, &s->context_host); }
+static uint32_t *StageServingStateHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_STATE_OFF, &s->state_host); }
+static uint32_t *StageServingRunsHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_RUNS_OFF, &s->runs_host); }
+static uint32_t *StageServingSeqslotHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_SEQSLOT_OFF, &s->seqslot_host); }
+static uint32_t *StageServingOrderHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_ORDER_OFF, &s->order_host); }
+static uint32_t *StageServingSlotsHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_SLOTS_OFF, &s->slots_host); }
+static uint32_t *StageServingParentHost(const SparkStageServingState *s) { return StageServingMetaWords(s, STAGE_SERVING_SMALL_PARENT_OFF, &s->parent_host); }
 static const uint32_t *StageServingMetaDev(const SparkStageServingState *s, uint32_t off, const SparkDeviceBuffer *b)
 { return s->small_frame != 0u ? StageServingSmallDevice(s, off) : (const uint32_t *)StageServingAddress(b); }
 static uint32_t StageServingOwnPack(uint32_t runner_flags) { return (runner_flags & SPARK_STAGE_RUNNER_FLAG_OWN_PACK) != 0u ? 1u : 0u; }
@@ -132,7 +134,6 @@ static SparkStatus StageServingCheckOwnPack(const SparkStageServingState *state)
 	fprintf(stderr, "%s adapter: the runner's own-pack flag %u disagrees with its implementation's %u\n", state->model->module_tag, StageServingOwnPack(state->runner.flags), StageServingOwnPack(state->implementation_flags));
 	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 }
-
 static SparkStatus StageServingU32Member(const SparkStageServingState *state, SparkJsonDocument *doc, int32_t object, const char *where, const char *name, uint32_t *value)
 {
 	const int32_t token = SparkJsonFindObjectMember(doc, object, name);
@@ -140,7 +141,6 @@ static SparkStatus StageServingU32Member(const SparkStageServingState *state, Sp
 	fprintf(stderr, "%s adapter: %s needs \"%s\", an unsigned 32-bit integer\n", state->model->module_tag, where, name);
 	SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 }
-
 static SparkStatus StageServingOptionalU32Member(const SparkStageServingState *state, SparkJsonDocument *doc, int32_t object, const char *where, const char *name, uint32_t absent, uint32_t *value)
 { if ( SparkJsonFindObjectMember(doc, object, name) >= 0 ) return StageServingU32Member(state, doc, object, where, name, value); *value = absent; return SPARK_STATUS_OK; }
 
@@ -154,7 +154,6 @@ static SparkStatus StageServingWeightdHandoff(SparkStageServingState *state)
 	config->weights.socket_path = state->weightd_socket_path; memcpy(config->weights.pack_sha256, digest, SPARK_STAGE_RUNNER_DIGEST_HEX + 1u);
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingParseWeights(SparkStageServingState *state, SparkJsonDocument *doc, int32_t root)
 {
 	SparkStageRunnerWeights *weights = &state->runner_config.weights;
@@ -168,7 +167,6 @@ static SparkStatus StageServingParseWeights(SparkStageServingState *state, Spark
 	weights->read_only = share >= 0 ? 1u : 0u;
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingKnownMembers(const SparkStageServingState *state, SparkJsonDocument *doc, int32_t object, const char *where, const char *const *names, uint32_t count)
 {
 	int32_t unknown = -1; char *key = 0;
@@ -177,7 +175,6 @@ static SparkStatus StageServingKnownMembers(const SparkStageServingState *state,
 	fprintf(stderr, "%s adapter: %s has the unknown member \"%s\"; a stage config carries only the members this adapter reads\n", state->model->module_tag, where, key != 0 ? key : "?");
 	free(key); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 }
-
 static SparkStatus StageServingCopyMember(SparkJsonDocument *doc, int32_t object, const char *name, char **out)
 { const int32_t token = SparkJsonFindObjectMember(doc, object, name); return token < 0 ? SPARK_STATUS_OK : (SparkJsonCopyString(doc, token, out) == SPARK_STATUS_OK ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR); }
 
@@ -209,7 +206,6 @@ static SparkStatus StageServingParseStreamed(SparkStageServingState *state, Spar
 	{ fprintf(stderr, "%s adapter: streamed_prefill.expert_pool_cap_bytes is the expert pool the lane switches to for a streamed prefill, a positive byte count; leave it out to keep one pool\n", state->model->module_tag); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingLoadMeshRanks(SparkStageServingState *state, SparkJsonDocument *doc, int32_t dev)
 {
 	const int32_t ranks = SparkJsonFindObjectMember(doc, dev, "mesh_ranks");
@@ -227,7 +223,6 @@ static SparkStatus StageServingLoadMeshRanks(SparkStageServingState *state, Spar
 	}
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingLoadDeviceCollective(SparkStageServingState *state, SparkJsonDocument *doc, int32_t dev)
 {
 	static const char *const members[] = { "wait_mode","connect_timeout_milli","operation_timeout_milli","mesh_lane","mesh_ranks" };
@@ -262,7 +257,6 @@ static SparkStatus StageServingLoadDeviceCollective(SparkStageServingState *stat
 	state->device_collective_present = 1;
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingParseTaps(SparkStageServingState *state, SparkJsonDocument *doc, int32_t taps)
 {
 	static const char tap_final[] = "final";
@@ -313,7 +307,6 @@ static SparkStatus StageServingParseTaps(SparkStageServingState *state, SparkJso
 	free(entries);
 	return SPARK_STATUS_OK;
 }
-
 static int StageServingTapConnect(const char *endpoint, int timeout_ms)
 {
 	char host[64], *end = 0;
@@ -349,7 +342,6 @@ static int StageServingTapConnect(const char *endpoint, int timeout_ms)
 #endif
 	return fd;
 }
-
 static int StageServingTapSend(int fd, const uint8_t *data, size_t bytes)
 {
 	while ( bytes != 0u )
@@ -361,7 +353,6 @@ static int StageServingTapSend(int fd, const uint8_t *data, size_t bytes)
 	}
 	return 0;
 }
-
 static void *StageServingTapWorker(void *arg)
 {
 	SparkStageServingState *s = (SparkStageServingState *)arg;
@@ -382,7 +373,6 @@ static void *StageServingTapWorker(void *arg)
 	pthread_mutex_unlock(&s->tap_lock);
 	return 0;
 }
-
 static int StageServingTapWait(SparkStageServingState *s)
 {
 	if ( s->tap_thread_live == 0u ) return 0;
@@ -392,7 +382,6 @@ static int StageServingTapWait(SparkStageServingState *s)
 	pthread_mutex_unlock(&s->tap_lock);
 	return failed != 0u ? -1 : 0;
 }
-
 static int StageServingTapFlush(SparkStageServingState *state)
 {
 	if ( state->tap_socket < 0 || state->tap_buffered == 0u ) { state->tap_buffered = 0u; return 0; }
@@ -411,7 +400,6 @@ static int StageServingTapFlush(SparkStageServingState *state)
 	state->tap_buffered = 0u; pthread_mutex_unlock(&state->tap_lock);
 	return failed != 0u ? -1 : 0;
 }
-
 static int StageServingTapWrite(SparkStageServingState *state, const void *data, size_t bytes)
 {
 	if ( state->tap_socket < 0 ) return fwrite(data, 1u, bytes, state->tap_out) == bytes ? 0 : -1;
@@ -426,7 +414,6 @@ static int StageServingTapWrite(SparkStageServingState *state, const void *data,
 	memcpy(state->tap_buffer + state->tap_buffered, data, bytes); state->tap_buffered += bytes;
 	return 0;
 }
-
 static uint32_t StageServingTapOpen(const SparkStageServingState *s) { return s->tap_out != 0 || s->tap_socket >= 0 ? 1u : 0u; }
 static const char *StageServingTapName(const SparkStageServingState *s) { return s->tap_file != 0 ? s->tap_file : s->tap_stream != 0 ? s->tap_stream : ""; }
 
@@ -437,7 +424,6 @@ static void StageServingTapClose(SparkStageServingState *state)
 	if ( state->tap_socket >= 0 ) (void)close(state->tap_socket);
 	state->tap_out = 0; state->tap_socket = -1; state->tap_buffered = 0u;
 }
-
 static void StageServingTapStreamDrop(SparkStageServingState *state)
 { StageServingTapClose(state); state->tap_stream_down = 1u; state->tap_retry_ns = SparkMonotonicNs() + STAGE_SERVING_TAP_RETRY_NS; }
 
@@ -461,7 +447,6 @@ static uint32_t StageServingTapStreamConnect(SparkStageServingState *state, int 
 	if ( state->tap_stream_down != 0u ) fprintf(stderr, "%s adapter: tap stream %s connected again\n", state->model->module_tag, state->tap_stream);
 	state->tap_stream_down = 0u; return 1u;
 }
-
 static SparkStatus StageServingOpenTaps(SparkStageServingState *state)
 {
 	const uint32_t capture = state->runner_config.tp_rank == state->tap_rank ? 1u : 0u;
@@ -497,7 +482,6 @@ static SparkStatus StageServingOpenTaps(SparkStageServingState *state)
 		(unsigned long long)state->tap_fingerprint);
 	return SPARK_STATUS_OK;
 }
-
 static void StageServingTapEmit(SparkStageServingState *state, const SparkModelServingSubmission *submission, uint32_t rows, uint32_t active,
 	uint32_t steps, const uint32_t *kept)
 {
@@ -553,7 +537,6 @@ static void StageServingTapEmit(SparkStageServingState *state, const SparkModelS
 	if ( state->tap_socket >= 0 && StageServingTapFlush(state) != 0 )
 	{ fprintf(stderr, "%s adapter: tap stream %s send failed after %llu bytes: %s; taps pause and the stream reconnects\n", state->model->module_tag, state->tap_stream, (unsigned long long)state->tap_written, strerror(errno)); StageServingTapStreamDrop(state); }
 }
-
 static SparkStatus StageServingParse(SparkStageServingState *state, const SparkModelServingAdapterConfiguration *configuration,
 	SparkJsonDocument *doc, int32_t root)
 {
@@ -618,7 +601,6 @@ static SparkStatus StageServingParse(SparkStageServingState *state, const SparkM
 	}
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingAcquireLane(SparkStageServingState *state)
 {
 	SparkTpDeviceCollectiveConfig *config = &state->device_config;
@@ -640,7 +622,6 @@ static SparkStatus StageServingAcquireLane(SparkStageServingState *state)
 	config->mesh_lane_client = state->lane_client;
 	return SPARK_STATUS_OK;
 }
-
 static SparkStatus StageServingLoadConfiguration(SparkStageServingState *state, const SparkModelServingAdapterConfiguration *configuration)
 {
 	SparkStageRunnerConfiguration *config = &state->runner_config;
@@ -666,7 +647,6 @@ static SparkStatus StageServingLoadConfiguration(SparkStageServingState *state, 
 	config->device_collective = &state->device_config;
 	return SPARK_STATUS_OK;
 }
-
 static void StageServingDestroy(void *adapter_state);
 static SparkStatus StageServingDeviceWait(const SparkStageServingState *state, SparkDeviceQueue *queue, const char *site);
 
@@ -679,7 +659,6 @@ static SparkStatus StageServingFlushKeep(SparkStageServingState *state, const ch
 	if ( status == SPARK_STATUS_OK ) status = SparkStageRunnerCheck(&state->runner);
 	return status;
 }
-
 static SparkStatus StageServingRecurrentCopy(void *context, uint32_t direction, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *queue)
 {
 	SparkStageServingState *state = (SparkStageServingState *)context;
@@ -693,7 +672,6 @@ static SparkStatus StageServingRecurrentCopy(void *context, uint32_t direction, 
 	}
 	return SparkStageRunnerRecurrentCopy(&state->runner, direction == SPARK_STAGE_KV_RECURRENT_TO_BUFFER ? 1u : 0u, slot, buffer, bytes, queue);
 }
-
 static SparkStatus StageServingDriverAdmit(void *driver_instance, const SparkModelDriverAdmissionRequest *request, SparkModelDriverAdmissionDecision *decision)
 { return SparkStageKvBindingAdmit(&((SparkStageServingState *)driver_instance)->kv, request, decision); }
 
@@ -745,7 +723,6 @@ static SparkStatus StageServingBindKv(SparkStageServingState *state, const Spark
 	}
 	return SparkStageRunnerAttachKv(&state->runner, &attach);
 }
-
 static SparkServingCacheAdmission StageServingCacheContext(SparkStageServingState *state, SparkModelDriverCacheLane *lanes)
 {
 	return (SparkServingCacheAdmission){ .program_id = STAGE_SERVING_PROGRAM_ID, .lane_capacity = SPARK_STAGE_SERVING_MAX_LANES,
@@ -768,13 +745,11 @@ static SparkStatus StageServingPrepareContinuity(void *context)
 	return SparkStageKvBindingContinuity(&c->state->kv, c->state->lane_states, c->rows, c->active, c->row_slots, c->row_sequence_ids,
 		c->row_positions, c->state->tree_frame != 0u ? c->state->lane_contexts : 0, c->bound, c->sequence_ids, c->next_positions);
 }
-
 static void StageServingPublishCompletion(void *context, const SparkModelDriverCompletion *completion)
 {
 	SparkStageServingState *state = (SparkStageServingState *)context;
 	state->publish_completion = *completion; state->publish_completed = 1u;
 }
-
 static void StageServingBuildFrame(const SparkStageServingState *state, const SparkModelServingSubmission *s,
 	SparkModelDriverCacheLane *lanes, uint32_t lane_count, SparkModelDriverFrame *frame)
 {
@@ -784,7 +759,6 @@ static void StageServingBuildFrame(const SparkStageServingState *state, const Sp
 		.flags = SparkModelServingSubmissionFrameFlags(s), .driver_dispatch_slot = SPARK_MODEL_DRIVER_INVALID_DISPATCH_SLOT,
 		.execution_stream = state->runner_config.execution_stream, .residency = s->residency, .cache_lane_count = lane_count, .cache_lanes = lanes };
 }
-
 static SparkStatus StageServingAdmitFrame(SparkStageServingState *state, const SparkModelServingSubmission *submission, SparkModelDriverFrame *frame)
 {
 	SparkModelDriverAdmissionRequest request;
@@ -797,7 +771,6 @@ static SparkStatus StageServingAdmitFrame(SparkStageServingState *state, const S
 	StageServingBuildFrame(state, submission, state->cache_lanes, lane_count, frame);
 	return SparkAdmissionEvaluateAndApply(&StageServingDriver, state, &request, frame, &decision);
 }
-
 static void StageServingBufferPlan(SparkStageServingState *state, SparkStageServingBuffer *plan)
 {
 	const uint64_t r = state->max_rows, l = state->runner_config.max_active_sequence_count;
@@ -816,7 +789,6 @@ static void StageServingBufferPlan(SparkStageServingState *state, SparkStageServ
 	};
 	memcpy(plan, plans, sizeof(plans));
 }
-
 static SparkStatus StageServingDeviceWait(const SparkStageServingState *state, SparkDeviceQueue *queue, const char *site)
 {
 	const SparkDeviceError *error;
@@ -825,7 +797,6 @@ static SparkStatus StageServingDeviceWait(const SparkStageServingState *state, S
 	fprintf(stderr, "%s adapter: %s device wait failed: %s %s code=%d: %s\n", state->model->module_tag, site, error->operation, error->owner, (int)error->backend_code, error->text);
 	SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
-
 static SparkStatus StageServingAllocate(SparkStageServingState *state)
 {
 	SparkStageServingBuffer plan[STAGE_SERVING_BUFFERS];
@@ -997,10 +968,10 @@ static SparkStatus StageServingGroupRows(SparkStageServingState *state, const Sp
 	{
 		SparkSpeculationTreeLayout layout;
 		uint32_t *slot_table = StageServingSlotsHost(state), *parent = StageServingParentHost(state);
-		uint32_t *fork = state->small_frame != 0u ? StageServingSmallHost(state, STAGE_SERVING_SMALL_FORK_OFF) : StageServingWords(&state->fork_host);
-		uint32_t *offset = state->small_frame != 0u ? StageServingSmallHost(state, STAGE_SERVING_SMALL_OFFSET_OFF) : StageServingWords(&state->offset_host);
-		uint32_t *loads = state->small_frame != 0u ? StageServingSmallHost(state, STAGE_SERVING_SMALL_LOADS_OFF) : StageServingWords(&state->loads_host);
-		uint32_t *saves = state->small_frame != 0u ? StageServingSmallHost(state, STAGE_SERVING_SMALL_SAVES_OFF) : StageServingWords(&state->saves_host);
+		uint32_t *fork = StageServingMetaWords(state, STAGE_SERVING_SMALL_FORK_OFF, &state->fork_host);
+		uint32_t *offset = StageServingMetaWords(state, STAGE_SERVING_SMALL_OFFSET_OFF, &state->offset_host);
+		uint32_t *loads = StageServingMetaWords(state, STAGE_SERVING_SMALL_LOADS_OFF, &state->loads_host);
+		uint32_t *saves = StageServingMetaWords(state, STAGE_SERVING_SMALL_SAVES_OFF, &state->saves_host);
 		if ( lanes != 1u || submission->row_parent_rows == 0 || submission->row_slots == 0 || submission->token_ids == 0 || rows > SPARK_SPECULATION_TREE_FRAME_MAX_ROWS ||
 			SparkSpeculationTreeLayoutBuild(submission->row_parent_rows, submission->token_ids, rows, (uint32_t)submission->lanes[0].sequence_position, state->model->tree_slot_grain, &layout) != SPARK_STATUS_OK ||
 			SparkSpeculationTreeLayoutMatches(&layout, submission->row_positions, submission->row_slots, rows) != SPARK_STATUS_OK )
@@ -1029,6 +1000,17 @@ static void StageServingPublishHost(SparkStageServingState *state, uint64_t elap
 	state->publish_host_ns = 0u; state->publish_host_lanes = 0u; state->publish_host_count = 0u;
 }
 
+static SparkStatus StageServingResetUnbound(SparkStageServingState *state, const SparkModelServingSubmission *submission, const uint32_t *slots)
+{
+	uint32_t reset_slots[SPARK_STAGE_SERVING_MAX_LANES];
+	uint32_t count = 0u;
+	const uint32_t rel = submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ? 1u : 0u;
+	for ( uint32_t lane = 0u; lane < submission->active_sequence_count; ++lane )
+		if ( rel != 0u || atomic_load_explicit(&state->kv.lane_bound[slots[lane]], memory_order_acquire) == 0u )
+			reset_slots[count++] = slots[lane];
+	return count != 0u ? SparkStageRunnerResetSlots(&state->runner, reset_slots, count) : SPARK_STATUS_OK;
+}
+
 static SparkStatus StageServingSubmitNonRow(SparkStageServingState *state, const SparkModelServingSubmission *submission)
 {
 	SparkModelServingCompletion completion;
@@ -1045,7 +1027,10 @@ static SparkStatus StageServingSubmitNonRow(SparkStageServingState *state, const
 		status = SparkStageKvBindingPublishFrame(&state->kv, &frame, state->lane_states);
 		if ( status == SPARK_STATUS_OK && (state->publish_completed == 0u || state->publish_completion.status != SPARK_STATUS_OK) )
 			status = state->publish_completed == 0u ? SPARK_STATUS_INTERNAL_ERROR : state->publish_completion.status;
-		if ( status == SPARK_STATUS_OK ) StageServingPublishHost(state, SparkMonotonicNs() - publish_started, submission->active_sequence_count);
+		if ( status == SPARK_STATUS_OK )
+			status = StageServingResetUnbound(state, submission, slots);
+		if ( status == SPARK_STATUS_OK )
+			StageServingPublishHost(state, SparkMonotonicNs() - publish_started, submission->active_sequence_count);
 	}
 	else
 	{
@@ -1296,17 +1281,23 @@ static SparkStatus StageServingComplete(SparkStageServingState *state, const Spa
 	return SPARK_STATUS_OK;
 }
 
+static SparkStatus StageServingResetFresh(SparkStageServingState *state, const uint32_t *slots, const uint8_t *bound, uint32_t active)
+{
+	uint32_t fresh[SPARK_STAGE_SERVING_MAX_LANES];
+	uint32_t count = 0u;
+	for ( uint32_t lane = 0u; lane < active; ++lane )
+		if ( bound[lane] == 0u )
+			fresh[count++] = slots[lane];
+	return count != 0u ? SparkStageRunnerResetSlots(&state->runner, fresh, count) : SPARK_STATUS_OK;
+}
+
 static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServingSubmission *submission)
 {
 	SparkStageServingState *state = (SparkStageServingState *)adapter_state;
 	SparkStageRunnerDispatch dispatch = { 0 };
 	SparkModelDriverFrame frame;
-	uint32_t *row_slots = state != 0 ? state->row_slots : 0;
 	uint8_t bound[SPARK_STAGE_SERVING_MAX_LANES];
 	uint64_t sequence_ids[SPARK_STAGE_SERVING_MAX_LANES], next_positions[SPARK_STAGE_SERVING_MAX_LANES], marks[6], keep_ns = 0u;
-	uint32_t *distribution_rows = state != 0 ? state->distribution_rows : 0, *distribution_positions = state != 0 ? state->distribution_positions : 0;
-	uint32_t *distribution_lanes = state != 0 ? state->distribution_lanes : 0;
-	SparkRowSampling *distribution_rules = state != 0 ? state->distribution_rules : 0;
 	SparkSamplingLogprob distribution_logprobs[SPARK_STAGE_SERVING_MAX_LANES * SPARK_SAMPLING_MAX_LOGPROBS] = { 0 };
 	uint32_t rows, active = 0u, distribution_count = 0u, logprob_stride = 0u, steps = 1u, kept[SPARK_STAGE_SERVING_MAX_LANES] = { 0u };
 	const uint32_t verify = submission != 0 && (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u ? 1u : 0u;
@@ -1314,10 +1305,13 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 	SparkDeviceQueue *queue;
 	marks[0] = SparkMonotonicNs();
 	if ( (status = StageServingValidateSubmission(state, submission)) != SPARK_STATUS_OK ) return status;
-	if ( SparkModelServingVerifyPublishLane(submission) != UINT32_MAX )
+	uint32_t *row_slots = state->row_slots, *distribution_rows = state->distribution_rows;
+	uint32_t *distribution_positions = state->distribution_positions, *distribution_lanes = state->distribution_lanes;
+	SparkRowSampling *distribution_rules = state->distribution_rules;
+	const uint32_t bad_lane = SparkModelServingVerifyPublishLane(submission);
+	if ( bad_lane != UINT32_MAX )
 	{
-		fprintf(stderr, "%s adapter: submit refused: lane %u of a verify frame publishes cache blocks, and its recurrent state would be captured before keep_rows\n",
-			state->model->module_tag, SparkModelServingVerifyPublishLane(submission));
+		fprintf(stderr, "%s adapter: submit refused: lane %u of a verify frame publishes cache blocks, and its recurrent state would be captured before keep_rows\n", state->model->module_tag, bad_lane);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	if ( SparkModelServingWorkKindUsesRows(submission->work_kind) == 0u ) return StageServingSubmitNonRow(state, submission);
@@ -1354,7 +1348,10 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 	if ( (status = SparkStageKvBindingClaim(&state->kv, &frame, active, row_slots, state->row_sequence_ids, state->row_positions, next_positions)) != SPARK_STATUS_OK )
 	{ SparkStageModuleIndexSetRelease(state->lane_states, SPARK_STAGE_SERVING_MAX_LANES, row_slots, active); return status; }
 	status = SparkStageKvBindingFenceExecution(&state->kv, queue);
-	if ( status == SPARK_STATUS_OK ) status = SparkStageKvBindingRecurrentRestore(&state->kv, row_slots, active, queue);
+	if ( status == SPARK_STATUS_OK )
+		status = StageServingResetFresh(state, row_slots, bound, active);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkStageKvBindingRecurrentRestore(&state->kv, row_slots, active, queue);
 	if ( status == SPARK_STATUS_OK ) status = SparkStageKvBindingUploadPageTables(&state->kv, row_slots, active, queue);
 	if ( status == SPARK_STATUS_OK ) status = StageServingCopyInputs(state, queue, rows, active);
 	if ( status == SPARK_STATUS_OK )

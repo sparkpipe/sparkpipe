@@ -26,7 +26,39 @@ import dsv41_mediator_mcp as dmm  # noqa: E402
 import sparkpipe_mcp as smcp  # noqa: E402
 
 
+
+
+def run_hot_rotatable_tp4_mediator_checks():
+    import importlib.util as _ilu, pathlib as _pl, sys as _sys
+    mod_file = _pl.Path(__file__).resolve().parents[1] / "tools/agy-plugin-sparkpipe/bin/dsv41_mediator_mcp.py"
+    mod_dir = str(mod_file.parent)
+    if mod_dir not in _sys.path:
+        _sys.path.insert(0, mod_dir)
+    spec = _ilu.spec_from_file_location("dsv41_mediator_mcp_rot", str(mod_file))
+    mod = _ilu.module_from_spec(spec)
+    _sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    slot = mod.Tp4MediatorSlot()
+    b0 = slot.active_binding()
+    assert b0["active_model_id"] == "deepseek-v4.1-flash"
+    ling_ready = mod.Tp4MediatorCandidate("ling-3.3-flash", "http://100.123.97.61:8634", "ling33_flash", 0.985, 250.0, 0.93, True, True, True, 4, 46.0)
+    b1 = slot.register_candidate(ling_ready)
+    assert b1["active_model_id"] == "ling-3.3-flash"
+    r_pin = slot.hot_rotate("deepseek-v4.1-flash")
+    assert r_pin["active_model_id"] == "deepseek-v4.1-flash" and r_pin["rotated"] is True
+    r_auto = slot.hot_rotate("")
+    assert r_auto["active_model_id"] == "ling-3.3-flash"
+    ling_degraded = mod.Tp4MediatorCandidate("ling-3.3-flash", "http://100.123.97.61:8634", "ling33_flash", 0.985, 250.0, 0.93, True, False, True, 4, 94.5)
+    b2 = slot.register_candidate(ling_degraded)
+    assert b2["active_model_id"] == "deepseek-v4.1-flash"
+    shielded = slot.shield_envelope("X" * 4096)
+    assert len(shielded.encode("utf-8")) <= 960
+
+
 class PooledDsv41MediatorMcpTests(unittest.TestCase):
+    def test_tp4_mediator_hot_rotation(self):
+        run_hot_rotatable_tp4_mediator_checks()
+
     def setUp(self) -> None:
         self.router = dmm.PooledDsv41MediatorRouter(repo_root=REPO_ROOT)
         smcp.set_mediator_router(self.router)
