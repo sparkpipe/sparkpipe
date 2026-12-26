@@ -506,10 +506,10 @@
     },
     "inference/runner/stage_serving_adapter.c": {
       "tokens": 19288,
-      "lines": 1567,
-      "max_func_tokens": 1698,
+      "lines": 1564,
+      "max_func_tokens": 1689,
       "max_func_lines": 128,
-      "long_lines": 313,
+      "long_lines": 309,
       "max_line_chars": 348,
       "packed_lines": 117
     },
@@ -1855,8 +1855,8 @@
       "packed_lines": 0
     },
     "runtime/stage_kv_binding.c": {
-      "tokens": 35654,
-      "lines": 3697,
+      "tokens": 35528,
+      "lines": 3671,
       "max_func_tokens": 1103,
       "max_func_lines": 122,
       "long_lines": 377,
