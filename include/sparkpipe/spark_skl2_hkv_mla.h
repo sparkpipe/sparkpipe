@@ -4,32 +4,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SPARK_HKV_DC_DIM 512u
-#define SPARK_HKV_PE_DIM 64u
-#define SPARK_HKV_HEAD_DIM 576u
-#define SPARK_HKV_BLOCK_TOKENS 16u
 #define SPARK_HKV_BOX_BYTES 1156u
-#define SPARK_HKV_BLOCK_RAW_BYTES 9344u
 #define SPARK_HKV_BLOCK_DIRECT_BYTES 12288u
 #define SPARK_HKV_PART_STRIDE_U32 516u
-#define SPARK_HKV_Q_TILE_AGX 8u
 
 typedef struct SparkSkl2HkvBox {
-    int8_t c_min[SPARK_HKV_DC_DIM];
-    int8_t c_max[SPARK_HKV_DC_DIM];
-    int8_t pe_min[SPARK_HKV_PE_DIM];
-    int8_t pe_max[SPARK_HKV_PE_DIM];
-    uint16_t c_scale_f16;
-    uint16_t pe_scale_f16;
+    int8_t c_min[512], c_max[512], pe_min[64], pe_max[64];
+    uint16_t c_scale_f16, pe_scale_f16;
 } SparkSkl2HkvBox;
 
 typedef struct SparkSkl2HkvBlockDirect {
-    int8_t c_kv[SPARK_HKV_BLOCK_TOKENS * SPARK_HKV_DC_DIM];
-    int8_t k_pe[SPARK_HKV_BLOCK_TOKENS * SPARK_HKV_PE_DIM];
-    uint16_t c_scale_f16[SPARK_HKV_BLOCK_TOKENS];
-    uint16_t pe_scale_f16[SPARK_HKV_BLOCK_TOKENS];
-    uint32_t token_slot_meta[SPARK_HKV_BLOCK_TOKENS];
-    uint8_t direct_pad[SPARK_HKV_BLOCK_DIRECT_BYTES - SPARK_HKV_BLOCK_RAW_BYTES];
+    int8_t c_kv[8192], k_pe[1024];
+    uint16_t c_scale_f16[16], pe_scale_f16[16];
+    uint32_t token_slot_meta[16];
+    uint8_t direct_pad[2944];
 } SparkSkl2HkvBlockDirect;
 
 typedef struct SparkHkvSplitReq {
@@ -41,45 +29,38 @@ typedef struct SparkHkvSplitReq {
 } SparkHkvSplitReq;
 
 typedef struct SparkHkvSplitPlan {
-    uint32_t grid_x;
-    uint32_t grid_y_splits;
-    uint32_t reduce_grid_x;
-    uint32_t total_part_u32;
+    uint32_t grid_x, grid_y_splits, reduce_grid_x, total_part_u32;
     uint64_t cfg_packed;
-    uint32_t agx_tile_lanes[SPARK_HKV_Q_TILE_AGX];
+    uint32_t agx_tile_lanes[8];
 } SparkHkvSplitPlan;
 
 static inline uint64_t hkv_mla_pack_cfg(
-    uint32_t n_cand_blocks, uint32_t n_queries, uint32_t direct_aligned, uint32_t sm_scale_bits) {
-    uint64_t lo = (uint64_t)(n_cand_blocks & 0xFFFFu)
-        | ((uint64_t)(n_queries & 0xFFFu) << 16u)
-        | ((uint64_t)(direct_aligned != 0u ? 1u : 0u) << 28u);
-    return lo | ((uint64_t)sm_scale_bits << 32u);
+    uint32_t n_cand, uint32_t n_q, uintptr_t direct_al, uint32_t sm_bits) {
+    return (uint64_t)(n_cand & 0xFFFFu) | ((uint64_t)(n_q & 0xFFFu) << 16u)
+        | ((uint64_t)(direct_al != 0u ? 1u : 0u) << 28u) | ((uint64_t)sm_bits << 32u);
 }
 
-static inline int32_t hkv_mla_plan_splitk(const SparkHkvSplitReq *req, SparkHkvSplitPlan *out_plan) {
-    uint32_t gx = 0u;
-    uint32_t splits = 1u;
-    if (req == NULL || out_plan == NULL || req->n_queries == 0u || req->n_cand_blocks == 0u) {
+static inline int32_t hkv_mla_plan_splitk(const SparkHkvSplitReq *req, SparkHkvSplitPlan *out) {
+    uint32_t gx = 0u, sp = 1u;
+    if (!req || !out || req->n_queries == 0u || req->n_cand_blocks == 0u) {
         return -1;
     }
-    gx = ((uint32_t)req->n_queries + SPARK_HKV_Q_TILE_AGX - 1u) / SPARK_HKV_Q_TILE_AGX;
-    if ((uint32_t)req->target_cores > gx) {
-        splits = ((uint32_t)req->target_cores + gx - 1u) / gx;
+    gx = (uint32_t)((req->n_queries + 7u) >> 3u);
+    if (req->target_cores > gx) {
+        sp = (uint32_t)((req->target_cores + gx - 1u) / gx);
     }
-    if (splits > (uint32_t)req->n_cand_blocks) {
-        splits = (uint32_t)req->n_cand_blocks;
+    if (sp > req->n_cand_blocks) {
+        sp = (uint32_t)req->n_cand_blocks;
     }
-    if (splits > 64u) {
-        splits = 64u;
+    if (sp > 64u) {
+        sp = 64u;
     }
-    out_plan->grid_x = gx;
-    out_plan->grid_y_splits = splits;
-    out_plan->reduce_grid_x = (uint32_t)req->n_queries;
-    out_plan->total_part_u32 = (uint32_t)req->n_queries * splits * SPARK_HKV_PART_STRIDE_U32;
-    out_plan->cfg_packed = hkv_mla_pack_cfg(
-        (uint32_t)req->n_cand_blocks, (uint32_t)req->n_queries,
-        (uint32_t)(req->direct_aligned != 0u ? 1u : 0u), (uint32_t)req->sm_scale_bits);
+    out->grid_x = gx;
+    out->grid_y_splits = sp;
+    out->reduce_grid_x = (uint32_t)req->n_queries;
+    out->total_part_u32 = (uint32_t)req->n_queries * sp * 516u;
+    out->cfg_packed = hkv_mla_pack_cfg(
+        (uint32_t)req->n_cand_blocks, (uint32_t)req->n_queries, req->direct_aligned, req->sm_scale_bits);
     return 0;
 }
 
