@@ -1,0 +1,2 @@
++3074
+Add model-neutral <=40-GPR 0-ULP NVFP4 E2M1 group-16 dequant-GEMV (B=1 & K=6 MTP) and SWA-128 absorbed-MLA ring SKL2 kernels + C11 launch planner.
