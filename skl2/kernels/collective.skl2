@@ -269,7 +269,7 @@ macro mesh_peer_stage_copy(IS_2D, band, slot_bytes, staging, stg_slot_elems, loc
         if constexpr (IS_2D == 0) { if (peer == rank) { mesh_own_slot(band, lds64(s64, 2), slot_bytes, 0, dst_); } } reg u64 lane_ = u32_to_u64(ctaid_x() * 256 + tid_x());
         if (len_ != 0) { mesh_copy_halves(dst_, ptr_add(local, first_ << 1, 1), len_, lane_, u32_to_u64(grid_x() * 256), 0); }
         if (lds32(s32, 3) != 0 && (IS_2D == 1 || peer != rank) && lane_ == 0) { stg64_sys(ptr_add(dst_, db_bytes, 1), lds64(s64, 1)); } } membar_sys(); }
-@concept(allreduce) @pdl template kernel[256, 80] mesh_fast_stage_wide_t<IS_2D>(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, global u16* staging, u64 stg_slot_elems, global u16* local, global u64* mbox, if (IS_2D == 0) u32 degree, u32 rank, u64 total_count, if (IS_2D == 0) u64 src_stride, u64 slice, u64 db_bytes, u64 route, u64 timeout_ns, if (IS_2D == 0) u32 mode, if (IS_2D == 0) u32 copy_self, if (IS_2D == 0) u32 allow_compact, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 hband) {
+@concept(allreduce) @pdl template kernel[256, 56] mesh_fast_stage_wide_t<IS_2D>(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, global u16* staging, u64 stg_slot_elems, global u16* local, global u64* mbox, if (IS_2D == 0) u32 degree, u32 rank, u64 total_count, if (IS_2D == 0) u64 src_stride, u64 slice, u64 db_bytes, u64 route, u64 timeout_ns, if (IS_2D == 0) u32 mode, if (IS_2D == 0) u32 copy_self, if (IS_2D == 0) u32 allow_compact, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 hband) {
     shared u64 s64[4]; shared u32 s32[5]; shared u32 s_hyb[48]; acqbulk(); reg u32 by = ctaid_y(); reg u32 stripe = ctaid_x(); reg u32 tid = tid_x(); reg u32 target_c = 0; reg u32 peer = by;
     if constexpr (IS_2D == 1) { reg u32 col = rank & 3; target_c = by < col ? by : (by + 1); peer = ((rank >> 2) << 2) | target_c; }
     if (tid == 0) { reg u32 ldr = (by == 0 && stripe == 0) ? 1 : 0;
@@ -377,14 +377,14 @@ instantiate mesh_fast_stream_reduce<16, 0, 0> as mesh_fast_stream_ar_d16_w0;
 instantiate mesh_fast_stream_reduce<4, 0, 1> as mesh_fast_rsag_stream_d4_w0;
 instantiate mesh_fast_stream_reduce<4, 1, 1> as mesh_fast_rsag_stream_d4_w1;
 instantiate mesh_fast_stream_reduce<16, 0, 1> as mesh_fast_rsag_stream_d16_w0;
-@concept(allreduce) @pdl kernel[128, 96] mesh_fast_rsag_wide_reduce_publish(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, u32 rank, u32 degree, u64 timeout_ns, global u16* output, u64 begin, u64 first, u64 span, u64 next_db, u64 next_route, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 hband) {
-    shared u32 s_hyb[48]; shared u32 s_last[1]; acqbulk(); if (ldg64_sys(ptr_add(control, 64, 1)) != 0) { preexit(); return; } reg u64 stride = slots_per_rank * slot_bytes;
+@concept(allreduce) @pdl kernel[128, 56] mesh_fast_rsag_wide_reduce_publish(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, u32 rank, u32 degree, u64 timeout_ns, global u16* output, u64 begin, u64 first, u64 span, u64 next_db, u64 next_route, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 hband) {
+    shared u32 s_hyb[48]; shared u32 s_last[1]; acqbulk(); if (ldg64_sys(ptr_add(control, 64, 1)) != 0) { preexit(); return; } ureg u64 stride = slots_per_rank * slot_bytes;
     reg u64 ring = 0; reg u64 next_seq = 0; reg u64 next_slot = 0; reg u32 next_ovf = 0; reg u64 next_dst = 0;
     mesh_rsag_combine_prologue(band, slot_bytes, slots_per_rank, control, rank, ring, next_seq, next_slot, next_ovf, next_dst);
     reg u32 tid = tid_x(); reg u64 base = ptr_add(band, ring * slot_bytes, 1);
-    reg u64 out_p = ptr_add(output, (begin + first) << 1, 1); reg u64 lane = u32_to_u64(ctaid_x() * 128 + tid); reg u64 lanes = u32_to_u64(grid_x() * 128); reg u64 quads = span >> 3;
+    ureg u64 out_p = ptr_add(output, (begin + first) << 1, 1); reg u64 lane = u32_to_u64(ctaid_x() * 128 + tid); ureg u64 lanes = u32_to_u64(grid_x() * 128); ureg u64 quads = span >> 3;
     for (reg u64 q = lane; q < quads; q += lanes) { reg f32 s[8]; unroll (k_ = 0..8) { s[k_] = 0.0f; }
-        pipeline(3) for (reg u32 p = 0; p < degree; p += 1) { reg u32x4 vp_ = ldg128_sys(ptr_add(base, u32_to_u64(p) * stride + (q << 4), 1)); mesh_accum_u128_bf16(s, vp_); }
+        for (ureg u32 p = 0; p < degree; p += 1) { reg u32x4 vp_ = ldg128_sys(ptr_add(base, u32_to_u64(p) * stride + (q << 4), 1)); mesh_accum_u128_bf16(s, vp_); }
         reg u32x4 pk; mesh_pack_u128_bf16(s, pk); stg128(ptr_add(out_p, q << 4, 1), pk); if (next_dst != 0) { stg128_sys(ptr_add(next_dst, q << 4, 1), pk); } }
     for (reg u64 i = (quads << 3) + lane; i < span; i += lanes) { reg f32 acc = 0.0f; for (reg u32 p = 0; p < degree; p += 1) { acc = acc + bf16_to_f32(ldg16_sys(ptr_add(base, u32_to_u64(p) * stride + (i << 1), 1))); }
         reg u32 h = f32_to_bf16(acc); stg16(ptr_add(out_p, i << 1, 1), h); if (next_dst != 0) { stg16_sys(ptr_add(next_dst, i << 1, 1), h); } }

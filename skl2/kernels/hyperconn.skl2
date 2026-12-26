@@ -401,7 +401,7 @@ instantiate hc_post4_vec_tpl<0> as motif_hc_post_inplace_256; instantiate hc_pos
 instantiate hy4_hc_elem_tpl<0> as hy4_hc_expand_256; instantiate hy4_hc_elem_tpl<1> as hy4_hc_post_256; instantiate hy4_hc_elem_tpl<2> as hc_inject_256;
 macro hy4_hc_post_load(HAS_POST, st4, part4, kv, vecs, sp_arr, r_idx, out_raw) {
     out_raw = ldg128_stream(ptr_add(st4, kv, 16));
-    if constexpr (HAS_POST == 1) { reg u32 st = 0; reg u32 v = 0; u32_divmod(kv, vecs, st, v); reg u32x4 pv = ldg128_persist(ptr_add(part4, v, 16)); reg f32 sp = lds32(sp_arr, (r_idx << 2) + st); unroll (k = 0..4) { out_raw[k] = pack_bf16x2(fma(sp, bf16_lo(pv[k]), bf16_lo(out_raw[k])), fma(sp, bf16_hi(pv[k]), bf16_hi(out_raw[k]))); } stg128(ptr_add(st4, kv, 16), out_raw); }
+    if constexpr (HAS_POST == 1) { reg u32 st = 0; reg u32 v = 0; u32_divmod(kv, vecs, st, v); reg f32 sp = lds32(sp_arr, (r_idx << 2) + st); unroll (h = 0..2) { reg u32x2 pv = ldg64_persist(ptr_add(part4, (v << 1) + h, 8)); unroll (k = 0..2) { out_raw[(h << 1) + k] = pack_bf16x2(fma(sp, bf16_lo(pv[k]), bf16_lo(out_raw[(h << 1) + k])), fma(sp, bf16_hi(pv[k]), bf16_hi(out_raw[(h << 1) + k]))); } } stg128(ptr_add(st4, kv, 16), out_raw); }
 }
 macro hy4_hc_dot8_f4(xv, f0, f1, acc_d) { reg u32x4 _s_f0 = f0; reg u32x4 _s_f1 = f1; unroll (k_ = 0..2) { acc_d = fma(bf16_lo(xv[k_]), u32_as_f32(_s_f0[k_ * 2]), acc_d); acc_d = fma(bf16_hi(xv[k_]), u32_as_f32(_s_f0[k_ * 2 + 1]), acc_d); acc_d = fma(bf16_lo(xv[k_ + 2]), u32_as_f32(_s_f1[k_ * 2]), acc_d); acc_d = fma(bf16_hi(xv[k_ + 2]), u32_as_f32(_s_f1[k_ * 2 + 1]), acc_d); } }
 macro hy4_hc_post_dot_small_body(HAS_POST, streams, post_in, partial_in, fn, hc_partial, s_x, s_p, vecs, flat_vecs, steps, mix, lane16, lane256, tid) {
@@ -416,8 +416,11 @@ macro hy4_hc_post_dot_small_body(HAS_POST, streams, post_in, partial_in, fn, hc_
     }
     reg u64 hp_r = ptr_add(hc_partial, row, 9216); stg32(ptr_add(hp_r, (mix << 8) + lane256, 4), f32_as_u32(dot)); if (mix == 0) { stg32(ptr_add(hp_r, 2048 + lane256, 4), f32_as_u32(sq)); }
 }
-macro hy4_dot_tile(s_x, f0, f1, cnt, mix, lane16, dot, sq) {
-    unroll (r = 0..8) { if (r < cnt) { reg u32x4 xv = lds128(s_x, ((r << 4) + lane16) << 2); hy4_hc_dot8_f4(xv, f0, f1, dot[r]); if (mix == 0) { bf16x8_sumsq(xv, sq[r]); } } } }
+macro hy4_dot_pair(w, f0, f1, mix, dot_r, sq_r) { reg f32 x0 = bf16_lo(w); reg f32 x1 = bf16_hi(w); dot_r = fma(x1, u32_as_f32(f1), fma(x0, u32_as_f32(f0), dot_r)); if (mix == 0) { sq_r = fma(x1, x1, fma(x0, x0, sq_r)); } }
+macro hy4_dot_tile(s_x, fn, fo, cnt, mix, lane16, dot, sq) {
+    unroll (h = 0..2) {
+        reg u32x4 fv = ldg128_persist(ptr_add(fn, fo + h, 16));
+        unroll (r = 0..8) { if (r < cnt) { reg u32x2 xv = lds64(s_x, (((r << 4) + lane16) << 2) + (h << 1)); hy4_dot_pair(xv[0], fv[0], fv[1], mix, dot[r], sq[r]); hy4_dot_pair(xv[1], fv[2], fv[3], mix, dot[r], sq[r]); } } } }
 macro hy4_hc_post_dot_tile_body(HAS_POST, streams, post_in, partial_in, fn, hc_partial, s_x, s_p, vecs, flat_vecs, steps, rows, mix, lane256) {
     ureg u32 rb = ctaid_x() << 3; ureg u32 cnt = (rb < rows) ? ((rows - rb < 8) ? (rows - rb) : 8) : 0; if (cnt == 0) { preexit(); return; }
     if constexpr (HAS_POST == 1) { if (tid_x() < (cnt << 2)) { sts32(s_p, tid_x(), u32_as_f32(ldg32_persist(ptr_add(ptr_add(post_in, rb, 16), tid_x(), 4)))); } barrier(); }
@@ -426,9 +429,7 @@ macro hy4_hc_post_dot_tile_body(HAS_POST, streams, post_in, partial_in, fn, hc_p
         reg u32 kv = (st << 8) + lane256;
         if (kv < flat_vecs && mix < cnt) { reg u32 rm = rb + mix; reg u32x4 rv; hy4_hc_post_load(HAS_POST, ptr_add(streams, rm, fvb), ptr_add(partial_in, rm, vb), kv, vecs, s_p, mix, rv); sts128(s_x, ((mix << 4) + (lane256 & 15)) << 2, rv); }
         barrier();
-        if (kv < flat_vecs) {
-            reg u32 fo = (mix * flat_vecs + kv) << 1; reg u32x4 f0 = ldg128_persist(ptr_add(fn, fo, 16)); reg u32x4 f1 = ldg128_persist(ptr_add(fn, fo + 1, 16));
-            hy4_dot_tile(s_x, f0, f1, cnt, mix, lane256 & 15, dot, sq); }
+        if (kv < flat_vecs) { hy4_dot_tile(s_x, fn, (mix * flat_vecs + kv) << 1, cnt, mix, lane256 & 15, dot, sq); }
         if (st + 1 < steps) { barrier(); } }
     unroll (r = 0..8) { if (r < cnt) { reg u64 hp_r = ptr_add(hc_partial, rb + r, 9216); stg32(ptr_add(hp_r, (mix << 8) + lane256, 4), f32_as_u32(dot[r])); if (mix == 0) { stg32(ptr_add(hp_r, 2048 + lane256, 4), f32_as_u32(sq[r])); } } } }
 @pdl @concept(norm) template kernel[HC_BLK128, REGS] hy4_hc_post_dot_tpl<HAS_POST, IS_TILE, REGS>(global u32* streams, if (HAS_POST == 1) global f32* post_in, if (HAS_POST == 1) global u32* partial_in, global f32* fn, global f32* hc_partial, u32 width, if (IS_TILE == 1) u32 rows) {
@@ -439,7 +440,7 @@ macro hy4_hc_post_dot_tile_body(HAS_POST, streams, post_in, partial_in, fn, hc_p
     else { hy4_hc_post_dot_tile_body(HAS_POST, streams, (HAS_POST == 1) ? post_in : fn, (HAS_POST == 1) ? partial_in : streams, fn, hc_partial, s_x, s_p, vecs, flat_vecs, steps, rows, mix, lane256); }
     preexit(); }
 instantiate hy4_hc_post_dot_tpl<0, 0, 40> as hy4_hc_post_dot_small_p0; instantiate hy4_hc_post_dot_tpl<1, 0, 40> as hy4_hc_post_dot_small_p1;
-instantiate hy4_hc_post_dot_tpl<0, 1, 40> as hy4_hc_post_dot_tile_p0; instantiate hy4_hc_post_dot_tpl<1, 1, 48> as hy4_hc_post_dot_tile_p1;
+instantiate hy4_hc_post_dot_tpl<0, 1, 40> as hy4_hc_post_dot_tile_p0; instantiate hy4_hc_post_dot_tpl<1, 1, 40> as hy4_hc_post_dot_tile_p1;
 macro hy4_hc_mix_gates(s_red, width, base, scale, norm_eps, hc_eps, post_mag, s_w, post_out, row) {
     reg f32 tot[9]; unroll (m = 0..9) { tot[m] = 0.0f; unroll (w = 0..8) { tot[m] = tot[m] + lds32(s_red, (m << 3) + w); } }
     reg f32 inv = 0.0f; rsqrt_exact_div(tot[8], u32_to_f32(width << 2), norm_eps, inv); reg f32 sc0 = u32_as_f32(ldg32_persist(scale)); reg f32 sc1 = u32_as_f32(ldg32_persist(ptr_add(scale, 1, 4)));
