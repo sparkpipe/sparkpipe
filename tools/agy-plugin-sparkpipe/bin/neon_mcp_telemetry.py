@@ -1,7 +1,17 @@
 #!/usr/bin/env python3
 """Telemetry counters, URL normalizer, and 60s /srv/mirrors auto-sync guard for Spine Git/CI MCP."""
-import collections, os, re, socket, subprocess, threading, time
+import collections, os, re, socket, subprocess, sys, threading, time
 from pathlib import Path
+
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
+if _TOOLS_ROOT not in sys.path:
+    sys.path.insert(0, _TOOLS_ROOT)
+from tool_mediator_pillars import (  # noqa: E402
+    mcp_mediator_dispatch_audited,
+    mcp_shadow_manager_emit_digest,
+    normalize_repo_url,
+    quantile_ms as _pct_ms,
+)
 
 MIRROR_SYNC_INTERVAL_SEC = 60.0
 KNOWN_MIRROR_SLUGS = {"sparkpipe": "sparkpipe/sparkpipe", "centaur": "experiencenow-ai/centaur"}
@@ -15,15 +25,6 @@ _MIRROR_LAST_SYNC = {}
 _MIRROR_STOP_EVT = None
 _MIRROR_STATE = {"running": False, "cycles": 0, "last_sync_ts": 0.0, "synced": []}
 
-def normalize_repo_url(raw_url):
-    u = str(raw_url or "").strip().rstrip("/")
-    return re.sub(r"/+\.git$", ".git", u)
-
-def _pct_ms(samples, q):
-    if not samples: return 0.0
-    arr = sorted(samples)
-    idx = min(len(arr) - 1, max(0, int(round((len(arr) - 1) * q))))
-    return round(arr[idx], 2)
 
 def _bump_bucket(table, key, latency_ms, is_error):
     rec = table.get(key)
@@ -63,7 +64,10 @@ def _format_bucket_map(table, filt=""):
         if filt and filt not in k: continue
         rec = table[k]
         lats = list(rec["lat"])
-        out[k] = {"calls": rec["calls"], "errors": rec["errors"], "p50_ms": _pct_ms(lats, 0.50), "p95_ms": _pct_ms(lats, 0.95)}
+        out[k] = {
+            "calls": rec["calls"], "errors": rec["errors"],
+            "p50_ms": _pct_ms(lats, 0.50), "p95_ms": _pct_ms(lats, 0.95),
+        }
     return out
 
 def get_telemetry_snapshot(server_name, tool_filter="", include_types=True):
@@ -77,7 +81,11 @@ def get_telemetry_snapshot(server_name, tool_filter="", include_types=True):
         "ok": True, "tool": "mcp_tool_telemetry_stats", "server": server_name,
         "uptime_s": round(time.monotonic() - _BOOT_MONO, 1),
         "total_calls": tot_c, "total_errors": tot_e, "by_tool": by_tool,
-        "mirror_autosync": {"interval_s": int(MIRROR_SYNC_INTERVAL_SEC), "cycles": _MIRROR_STATE["cycles"], "running": _MIRROR_STATE["running"]},
+        "mirror_autosync": {
+            "cycles": _MIRROR_STATE["cycles"],
+            "interval_s": int(MIRROR_SYNC_INTERVAL_SEC),
+            "running": _MIRROR_STATE["running"],
+        },
     }
     if include_types: snap["dsv41_by_type"] = by_type
     return snap
@@ -135,7 +143,8 @@ def refresh_mirror_if_stale(mirror, remote_url="", max_age_sec=MIRROR_SYNC_INTER
         if not force and (time.time() - _MIRROR_LAST_SYNC.get(key, 0.0)) < max_age_sec:
             return False
         args = []
-        has_auth = bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or (Path.home() / ".config/gh/hosts.yml").is_file())
+        gh_hosts = (Path.home() / ".config/gh/hosts.yml").is_file()
+        has_auth = bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or gh_hosts)
         if up_url.startswith("https://github.com/") and has_auth:
             args.extend(["-c", f"credential.helper=!{_gh_bin_path()} auth git-credential"])
         fspec = "+refs/heads/main:refs/heads/main" if is_gh else "+refs/heads/*:refs/heads/*"

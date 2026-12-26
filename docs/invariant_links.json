@@ -1,0 +1,2090 @@
+{
+  "aliases": {
+    "I01": "E1",
+    "I02": "E2",
+    "I03": "E3",
+    "I04": "E4",
+    "I05": "E5",
+    "I06": "E6",
+    "I07": "E7",
+    "I08": "E8",
+    "I09": "E9",
+    "I10": "E10",
+    "I11": "E11",
+    "I12": "E12",
+    "I13": "E13",
+    "I14": "E14",
+    "I15": "E15",
+    "I16": "E16",
+    "I17": "E17",
+    "I18": "E18",
+    "I19": "E19",
+    "I20": "E20",
+    "I21": "E21",
+    "I22": "E22",
+    "I23": "E23",
+    "I24": "E24",
+    "I25": "E25",
+    "I26": "E26",
+    "I27": "E27",
+    "I28": "E28",
+    "I29": "E29",
+    "I30": "E30",
+    "I31": "E31",
+    "I32": "E32",
+    "I33": "E33",
+    "I34": "E34",
+    "I35": "E35",
+    "I36": "E36",
+    "I37": "E37",
+    "I38": "E38",
+    "I39": "E39",
+    "I40": "E40",
+    "I41": "E41",
+    "I42": "E42",
+    "I43": "E43",
+    "I44": "E44",
+    "I45": "E45",
+    "I46": "E46",
+    "I47": "E47",
+    "I48": "E48",
+    "I49": "E49",
+    "I50": "E50"
+  },
+  "generated_by": "tools/invariant_link_audit.py",
+  "invariants": {
+    "B1": {
+      "alias": null,
+      "code": [
+        "count_populated_vertices",
+        "sp_bh_synthesize_pillars"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_weightd_mesh_mock.c:test_slot_lifetimes"
+      ],
+      "theorems": []
+    },
+    "B10": {
+      "alias": null,
+      "code": [
+        "sp_bh_emit_oracle_trajectory"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "B2": {
+      "alias": null,
+      "code": [
+        "sp_bh_verify_earned_pillar"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_tool_mediator_pillars.py:test_b2_earned_differential_mutant_kill_threshold_ge_80pct"
+      ],
+      "theorems": []
+    },
+    "B3": {
+      "alias": null,
+      "code": [
+        "sp_bh_verify_formal_proof"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes"
+      ]
+    },
+    "B4": {
+      "alias": null,
+      "code": [
+        "sp_bh_compute_canonical_ast_mdl"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_weightd_mesh_mock.c:test_tp16_20us_phase3_hybrid"
+      ],
+      "theorems": []
+    },
+    "B5": {
+      "alias": null,
+      "code": [
+        "sp_bh_mesh_verify_pillars",
+        "sp_bh_sandbox_exec"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "B6": {
+      "alias": null,
+      "code": [
+        "mesh_add_cex",
+        "mesh_triage_cex"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "B7": {
+      "alias": null,
+      "code": [
+        "pex_mark_cited_rules"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "B8": {
+      "alias": null,
+      "code": [
+        "sp_bh_bv_smt_check_fn"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "B9": {
+      "alias": null,
+      "code": [
+        "sp_bh_verify_sealed_referee"
+      ],
+      "code_defs": [],
+      "family": "B",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E1": {
+      "alias": "I01",
+      "code": [
+        "spark_driver_validate_contract",
+        "spark_engine_open"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping"
+      ],
+      "theorems": []
+    },
+    "E10": {
+      "alias": "I10",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E11": {
+      "alias": "I11",
+      "code": [
+        "spark_engine_retain_session"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E12": {
+      "alias": "I12",
+      "code": [
+        "StageServingSubmitNonRow",
+        "spark_slot_acquire",
+        "spark_slot_release"
+      ],
+      "code_defs": [
+        "inference/runner/stage_serving_adapter.c:StageServingSubmitNonRow"
+      ],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E13": {
+      "alias": "I13",
+      "code": [
+        "spark_fence_retire_resources"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E14": {
+      "alias": "I14",
+      "code": [
+        "spark_completion_publish_ordered"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E15": {
+      "alias": "I15",
+      "code": [
+        "spark_request_cancel_drain"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E16": {
+      "alias": "I16",
+      "code": [
+        "spark_engine_coordinated_reset"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E17": {
+      "alias": "I17",
+      "code": [
+        "spark_admission_check_progress"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E18": {
+      "alias": "I18",
+      "code": [
+        "spark_batch_pack_arbitrary"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E19": {
+      "alias": "I19",
+      "code": [
+        "spark_batch_verify_launch_reuse"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E2": {
+      "alias": "I02",
+      "code": [
+        "spark_scheduler_step",
+        "spark_stage_submit_frame"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E20": {
+      "alias": "I20",
+      "code": [
+        "spark_scheduler_fair_chunk"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E21": {
+      "alias": "I21",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E22": {
+      "alias": "I22",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E23": {
+      "alias": "I23",
+      "code": [
+        "spark_prefix_cache_lookup"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E24": {
+      "alias": "I24",
+      "code": [
+        "SparkStageKvBindingPublishFrame",
+        "spark_cache_restore_complete_state"
+      ],
+      "code_defs": [
+        "runtime/stage_kv_binding.c:SparkStageKvBindingPublishFrame"
+      ],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E25": {
+      "alias": "I25",
+      "code": [
+        "spark_kv_evict_unreferenced",
+        "spark_kv_page_cow",
+        "spark_kv_page_pin"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E26": {
+      "alias": "I26",
+      "code": [
+        "spark_cache_tx_abort",
+        "spark_cache_tx_commit",
+        "spark_cache_tx_prepare"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E27": {
+      "alias": "I27",
+      "code": [
+        "spark_cache_expire_24h",
+        "spark_cache_verify_continuation"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E28": {
+      "alias": "I28",
+      "code": [
+        "spark_expert_pack_open_strict"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E29": {
+      "alias": "I29",
+      "code": [
+        "spark_weightd_lease_experts",
+        "spark_weightd_reclaim"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E3": {
+      "alias": "I03",
+      "code": [
+        "spark_config_validate_strict"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E30": {
+      "alias": "I30",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E31": {
+      "alias": "I31",
+      "code": [
+        "spark_ledger_audit_live",
+        "spark_ledger_reserve"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E32": {
+      "alias": "I32",
+      "code": [
+        "spark_ledger_release_verified"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E33": {
+      "alias": "I33",
+      "code": [
+        "spark_manifest_verify_digest"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:spark_manifest_verify_digest"
+      ],
+      "family": "E",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_e33_e34_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping",
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:e33_dirty_or_symlink_rejected",
+        "proofs/ToolMediatorPillars.lean:e33_zero_drift_admission_sound",
+        "proofs/ToolMediatorPillars.v:e33_dirty_or_symlink_rejected",
+        "proofs/ToolMediatorPillars.v:e33_zero_drift_admission_sound"
+      ]
+    },
+    "E34": {
+      "alias": "I34",
+      "code": [
+        "light_tests",
+        "spark_ci_verify_dual_gates"
+      ],
+      "code_defs": [
+        "tools/ci_lanes.py:light_tests",
+        "tools/tool_mediator_pillars.py:spark_ci_verify_dual_gates"
+      ],
+      "family": "E",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_e33_e34_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping",
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:e34_dual_gate_conjunction",
+        "proofs/ToolMediatorPillars.lean:e34_independent_failure_preserved",
+        "proofs/ToolMediatorPillars.v:e34_dual_gate_conjunction",
+        "proofs/ToolMediatorPillars.v:e34_independent_failure_preserved"
+      ]
+    },
+    "E35": {
+      "alias": "I35",
+      "code": [
+        "spark_topology_step"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E36": {
+      "alias": "I36",
+      "code": [
+        "spark_collective_fixed_order_sum",
+        "spark_collective_select_regime"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E37": {
+      "alias": "I37",
+      "code": [
+        "spark_collective_retire_step"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E38": {
+      "alias": "I38",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E39": {
+      "alias": "I39",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E4": {
+      "alias": "I04",
+      "code": [
+        "spark_deployment_validate_budget"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E40": {
+      "alias": "I40",
+      "code": [
+        "spark_numeric_gate_verify"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E41": {
+      "alias": "I41",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E42": {
+      "alias": "I42",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E43": {
+      "alias": "I43",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E44": {
+      "alias": "I44",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E45": {
+      "alias": "I45",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E46": {
+      "alias": "I46",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E47": {
+      "alias": "I47",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E48": {
+      "alias": "I48",
+      "code": [
+        "spark_ast_verify_zero_comments"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E49": {
+      "alias": "I49",
+      "code": [
+        "spark_eos_retire_sequence",
+        "spark_eos_validate_startup"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E5": {
+      "alias": "I05",
+      "code": [
+        "spark_abi_verify_version"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E50": {
+      "alias": "I50",
+      "code": [
+        "spark_collective_submit_logical_batch"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping"
+      ],
+      "theorems": []
+    },
+    "E6": {
+      "alias": "I06",
+      "code": [
+        "spark_topology_dispatch"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E7": {
+      "alias": "I07",
+      "code": [
+        "spark_backend_vtable_check"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E8": {
+      "alias": "I08",
+      "code": [],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "E9": {
+      "alias": "I09",
+      "code": [
+        "spark_device_fence_poll"
+      ],
+      "code_defs": [],
+      "family": "E",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping"
+      ],
+      "theorems": []
+    },
+    "F1": {
+      "alias": null,
+      "code": [
+        "fleet_verify_node_baseline"
+      ],
+      "code_defs": [],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "F10": {
+      "alias": null,
+      "code": [
+        "mcp_shadow_manager_emit_digest",
+        "record_tool_telemetry"
+      ],
+      "code_defs": [
+        "tools/agy-plugin-sparkpipe/bin/neon_mcp_telemetry.py:record_tool_telemetry",
+        "tools/tool_mediator_pillars.py:mcp_shadow_manager_emit_digest"
+      ],
+      "family": "F",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping",
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_neon_git_mediator_mcp.py:test_mcp_tool_telemetry_stats_counters_and_percentiles",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:f10_digest_budget_and_monotone_telemetry",
+        "proofs/ToolMediatorPillars.lean:f10_percentile_ordering",
+        "proofs/ToolMediatorPillars.v:f10_digest_budget_and_monotone_telemetry",
+        "proofs/ToolMediatorPillars.v:f10_percentile_ordering"
+      ]
+    },
+    "F2": {
+      "alias": null,
+      "code": [
+        "fleet_verify_no_symlinks"
+      ],
+      "code_defs": [],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [
+        "tests/test_skl2c.py:test_wave3_cta_ret_div_policy_tags_and_mcp_regressions"
+      ],
+      "theorems": []
+    },
+    "F3": {
+      "alias": null,
+      "code": [
+        "fleet_cgroup_reconcile_ledger"
+      ],
+      "code_defs": [],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "F4": {
+      "alias": null,
+      "code": [
+        "fleet_verify_release_manifest"
+      ],
+      "code_defs": [],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "F5": {
+      "alias": null,
+      "code": [
+        "fleet_thermal_governor_step"
+      ],
+      "code_defs": [],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "F6": {
+      "alias": null,
+      "code": [
+        "fleet_verify_omen5090_cold"
+      ],
+      "code_defs": [],
+      "family": "F",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "F7": {
+      "alias": null,
+      "code": [
+        "fleet_policy_check_protected_lanes"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:fleet_policy_check_protected_lanes"
+      ],
+      "family": "F",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:f7_fleet5_and_lenovo9_isolation",
+        "proofs/ToolMediatorPillars.v:f7_fleet5_and_lenovo9_isolation"
+      ]
+    },
+    "F8": {
+      "alias": null,
+      "code": [
+        "fleet_m5u_schedule_partition"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:fleet_m5u_schedule_partition"
+      ],
+      "family": "F",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:f8_m5u_partition_disjoint",
+        "proofs/ToolMediatorPillars.lean:f8_planec_never_touches_metal_reserved",
+        "proofs/ToolMediatorPillars.v:f8_m5u_partition_disjoint",
+        "proofs/ToolMediatorPillars.v:f8_planec_never_touches_metal_reserved"
+      ]
+    },
+    "F9": {
+      "alias": null,
+      "code": [
+        "mcp_mediator_dispatch_audited",
+        "normalize_repo_url"
+      ],
+      "code_defs": [
+        "tools/tool_mediator_pillars.py:mcp_mediator_dispatch_audited",
+        "tools/tool_mediator_pillars.py:normalize_repo_url"
+      ],
+      "family": "F",
+      "files": [
+        "proofs/ToolMediatorPillars.lean",
+        "proofs/ToolMediatorPillars.v"
+      ],
+      "proof_harnesses": [
+        "tests/test_tool_mediator_pillars.py:proof_f7_f8_f9_f10_lattice"
+      ],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_invariant_link_audit.py:test_alias_normalization_and_reverse_mapping",
+        "tests/test_invariant_link_audit.py:test_lean_and_rocq_parsing_and_b3_soundness_gate",
+        "tests/test_tool_mediator_pillars.py:test_f7_f8_f9_f10_lanes_m5u_mediator_and_digest"
+      ],
+      "theorems": [
+        "proofs/ToolMediatorPillars.lean:MaxMcpContentBytes",
+        "proofs/ToolMediatorPillars.lean:f9_frozen_or_oversized_rejected",
+        "proofs/ToolMediatorPillars.lean:f9_mediator_dispatch_idempotent",
+        "proofs/ToolMediatorPillars.v:f9_frozen_or_oversized_rejected",
+        "proofs/ToolMediatorPillars.v:f9_mediator_replay_idempotent"
+      ]
+    },
+    "K1": {
+      "alias": null,
+      "code": [
+        "skl2_verify_zero_cuda_elf"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K10": {
+      "alias": null,
+      "code": [
+        "skl2_quant_gemm_launch"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K11": {
+      "alias": null,
+      "code": [
+        "skl2_graph_patch_expert_ptrs"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K12": {
+      "alias": null,
+      "code": [
+        "skl2_persistent_queue_step"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K13": {
+      "alias": null,
+      "code": [
+        "skl2_spec_verify_tree_m16"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K14": {
+      "alias": null,
+      "code": [
+        "skl2c_ast_mdl_score"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K2": {
+      "alias": null,
+      "code": [
+        "skl2c_regalloc_verify_zero_spill"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K3": {
+      "alias": null,
+      "code": [
+        "skl2c_liveness_analyze",
+        "skl2c_ssa_verify_dominance"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K4": {
+      "alias": null,
+      "code": [
+        "skl2c_encode_insn",
+        "skl2c_isel_lower"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K5": {
+      "alias": null,
+      "code": [
+        "skl2c_barrier_verify_uniform",
+        "skl2c_smem_alias_check"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K6": {
+      "alias": null,
+      "code": [
+        "skl2_parity_verify_kernel"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K7": {
+      "alias": null,
+      "code": [
+        "skl2_launch_validate_sig"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K8": {
+      "alias": null,
+      "code": [
+        "skl2c_lower_tail_predicates"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "K9": {
+      "alias": null,
+      "code": [
+        "skl2_reduce_deterministic"
+      ],
+      "code_defs": [],
+      "family": "K",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M1": {
+      "alias": null,
+      "code": [
+        "memcore_bitemporal_query",
+        "memcore_fact_supersede"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M10": {
+      "alias": null,
+      "code": [
+        "memcore_epoch_enter",
+        "memcore_epoch_reclaim"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M11": {
+      "alias": null,
+      "code": [
+        "memcore_arena_slice_checked"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M12": {
+      "alias": null,
+      "code": [
+        "memcore_cold_archive_flock_sync"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M2": {
+      "alias": null,
+      "code": [
+        "memcore_wal_append_quorum",
+        "memcore_wal_recover"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M3": {
+      "alias": null,
+      "code": [
+        "memcore_cas_get_verified",
+        "memcore_lens_emit_sha256"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [
+        "tests/test_ds4_spark_brickproof.py:test_stale_crashloop_residentd_detection_and_remediation"
+      ],
+      "theorems": []
+    },
+    "M4": {
+      "alias": null,
+      "code": [
+        "memcore_rs28_4_encode",
+        "memcore_rs28_4_reconstruct"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M5": {
+      "alias": null,
+      "code": [
+        "memcore_csr_lookup_fast",
+        "memcore_kv_splice_inject"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M6": {
+      "alias": null,
+      "code": [
+        "memcore_deadend_probe",
+        "memcore_deadend_record"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M7": {
+      "alias": null,
+      "code": [
+        "memcore_lens_pack_deterministic"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M8": {
+      "alias": null,
+      "code": [
+        "memcore_quarantine_gate_promote"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "M9": {
+      "alias": null,
+      "code": [
+        "memcore_policy_check_promotion"
+      ],
+      "code_defs": [],
+      "family": "M",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T1": {
+      "alias": null,
+      "code": [
+        "spark_megatron_skl2_dispatch"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T10": {
+      "alias": null,
+      "code": [
+        "kllm6_engram_prefetch_6layer"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T11": {
+      "alias": null,
+      "code": [
+        "kllm6_council_adjudicate_disagreement"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T12": {
+      "alias": null,
+      "code": [
+        "kllm6_corpus_verify_decontam"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "house",
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T2": {
+      "alias": null,
+      "code": [
+        "skl2_train_verify_backward_adjoint"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T3": {
+      "alias": null,
+      "code": [
+        "kllm6_upcycle_init_zero_drift"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T4": {
+      "alias": null,
+      "code": [
+        "skl2_flash_kl_forward_backward"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T5": {
+      "alias": null,
+      "code": [
+        "kllm6_zero3_step_ram_resident"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T6": {
+      "alias": null,
+      "code": [
+        "kllm6_actor_dual_slot_flip"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T7": {
+      "alias": null,
+      "code": [
+        "kllm6_rlvr_apply_trap_loss_mask"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T8": {
+      "alias": null,
+      "code": [
+        "kllm6_rlvr_score_six_vertex"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    },
+    "T9": {
+      "alias": null,
+      "code": [
+        "kllm6_puct_expand_pruned"
+      ],
+      "code_defs": [],
+      "family": "T",
+      "files": [],
+      "proof_harnesses": [],
+      "provenance": [
+        "proved",
+        "spec"
+      ],
+      "tests": [],
+      "theorems": []
+    }
+  },
+  "schema": "sparkpipe.six_pillar_invariant_links.v2",
+  "six_pillar_matrix": {
+    "cache": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "config": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "deployment": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "include": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "inference": {
+      "complete": false,
+      "invariants": [
+        "E12"
+      ],
+      "populated_vertices": 4,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": true,
+        "BH_V_EXT": true,
+        "BH_V_INV": true,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "model-families": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "node": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "ring": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "runtime": {
+      "complete": false,
+      "invariants": [
+        "E24"
+      ],
+      "populated_vertices": 4,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": true,
+        "BH_V_EXT": true,
+        "BH_V_INV": true,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "skl2": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "src": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "text": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    },
+    "tools": {
+      "complete": true,
+      "invariants": [
+        "E33",
+        "E34",
+        "F10",
+        "F7",
+        "F8",
+        "F9"
+      ],
+      "populated_vertices": 6,
+      "proof_count": 25,
+      "test_count": 4,
+      "vertices": {
+        "BH_V_CODE": true,
+        "BH_V_EXT": true,
+        "BH_V_INV": true,
+        "BH_V_PROOF": true,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": true
+      }
+    },
+    "validation": {
+      "complete": false,
+      "invariants": [],
+      "populated_vertices": 2,
+      "proof_count": 0,
+      "test_count": 0,
+      "vertices": {
+        "BH_V_CODE": false,
+        "BH_V_EXT": true,
+        "BH_V_INV": false,
+        "BH_V_PROOF": false,
+        "BH_V_SPEC": true,
+        "BH_V_TEST": false
+      }
+    }
+  },
+  "summary": {
+    "complete_six_pillar_dirs": 1,
+    "directories_audited": 14,
+    "total_invariants": 108,
+    "with_code_anchors": 94,
+    "with_code_defs": 8,
+    "with_formal_theorems": 7,
+    "with_proof_harnesses": 6,
+    "with_tests": 15
+  }
+}
