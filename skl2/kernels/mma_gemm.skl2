@@ -56,38 +56,35 @@ macro exact_bf16_run_kloop(IS_SWIGLU, WARPS_M, RPG, NPG, sub, chunks, ffn_ch, w_
         unroll (r = 0..RPG) { exact_bf16_dot8(acc_g[r], g0, a_row[r], ci); }
         unroll (n = 1..NPG) {
             exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[n], ci, 16), gn);
-            unroll (r = 0..RPG) { exact_bf16_dot8(acc_g[n * RPG + r], gn, a_row[r], ci); }
-        }
+            unroll (r = 0..RPG) { exact_bf16_dot8(acc_g[n * RPG + r], gn, a_row[r], ci); } }
         if constexpr (IS_SWIGLU == 1) {
             unroll (n = 0..NPG) {
                 exact_bf16_ldg_w(WARPS_M, ptr_add(w_row[n], ci + ffn_ch, 16), uv);
-                unroll (r = 0..RPG) { exact_bf16_dot8(acc_u[n * RPG + r], uv, a_row[r], ci); }
-            }
-        }
-    }
-}
+                unroll (r = 0..RPG) { exact_bf16_dot8(acc_u[n * RPG + r], uv, a_row[r], ci); } } } } }
 @pdl @concept(linear) template kernel[WARPS_M * WARPS_N * 32, REGS] qwen_exact_bf16_tpl<IS_SWIGLU, WARPS_M, WARPS_N, RPG, NPG, REGS>(if (IS_SWIGLU == 0) blob[96, 8] args, if (IS_SWIGLU == 1) global u32* w_gate_up, if (IS_SWIGLU == 1) global u32* activation, if (IS_SWIGLU == 1) global u32* output, if (IS_SWIGLU == 1) u32 rows_in, if (IS_SWIGLU == 1) u32 input_dim_in, if (IS_SWIGLU == 1) u32 ffn_rows_in) {
     acqbulk(); ureg u32 bx = ctaid_x(); ureg u64 w_ptr = 0; ureg u64 o_ptr = 0; ureg u32 out_dim = 0; ureg u32 fb = 0; ureg u32 rows = 0; ureg u32 chunks = 0;
     if constexpr (IS_SWIGLU == 0) { exact_multi_select_part(args, bx, w_ptr, o_ptr, out_dim, fb); rows = param_u32(args, 88); chunks = param_u32(args, 92) >> 3; } else { rows = rows_in; chunks = input_dim_in >> 3; }
     ureg u32 wid = warp_id(); ureg u32 gr0 = ctaid_y() * (WARPS_M * RPG) + ((WARPS_N == 4) ? (wid >> 2) : (wid >> 1)) * RPG; ureg u32 gn0 = (bx - fb) * (WARPS_N * NPG) + (wid & (WARPS_N - 1)) * NPG;
-    ureg u32 row_cnt = (gr0 < rows) ? (((rows - gr0) > RPG) ? RPG : (rows - gr0)) : 0; if (row_cnt == 0) { preexit(); return; } reg f32 acc_g[16];
-    unroll (i = 0..NPG * RPG) { acc_g[i] = 0.0f; } ureg u64 a_row[RPG]; ureg u64 w_row[NPG];
+    ureg u32 row_cnt = (gr0 < rows) ? (((rows - gr0) > RPG) ? RPG : (rows - gr0)) : 0; if (row_cnt == 0) { preexit(); return; } ureg u64 a_row[RPG];
     if constexpr (IS_SWIGLU == 0) {
+        reg f32 acc_g[16]; unroll (i = 0..NPG * RPG) { acc_g[i] = 0.0f; } ureg u64 w_row[NPG];
         unroll (r = 0..RPG) { a_row[r] = ptr_add(param_u64(args, 80), ((r < row_cnt) ? (gr0 + r) : gr0) * chunks, 16); } unroll (n = 0..NPG) { w_row[n] = ptr_add(w_ptr, ((gn0 + n < out_dim) ? (gn0 + n) : 0) * chunks, 16); }
         exact_bf16_run_kloop(0, WARPS_M, RPG, NPG, lane_id(), chunks, 0, w_row, a_row, acc_g, acc_g);
         exact_bf16_reduce_store(0, RPG, NPG, acc_g, acc_g, o_ptr, (gr0 << 9) | (row_cnt << 5) | lane_id(), gn0, out_dim);
     } else {
-        reg f32 acc_u[16]; unroll (i = 0..NPG * RPG) { acc_u[i] = 0.0f; }
-        unroll (r = 0..RPG) { a_row[r] = ptr_add(activation, ((r < row_cnt) ? (gr0 + r) : gr0) * chunks, 16); } unroll (n = 0..NPG) { w_row[n] = ptr_add(w_gate_up, ((gn0 + n < ffn_rows_in) ? (gn0 + n) : 0) * chunks, 16); }
+        unroll (r = 0..RPG) { a_row[r] = ptr_add(activation, ((r < row_cnt) ? (gr0 + r) : gr0) * chunks, 16); }
         ureg u64 out_u = output; ureg u32 ff_u = ffn_rows_in; ureg u32 ffn_ch = ff_u * chunks;
-        exact_bf16_run_kloop(1, WARPS_M, RPG, NPG, lane_id(), chunks, ffn_ch, w_row, a_row, acc_g, acc_u);
-        exact_bf16_reduce_store(1, RPG, NPG, acc_g, acc_u, out_u, (gr0 << 9) | (row_cnt << 5) | lane_id(), gn0, ff_u);
+        for (ureg u32 np = 0; np < 2; np += 1) {
+            ureg u32 gn_p = gn0 + np * (NPG >> 1); reg f32 acc_g[8]; reg f32 acc_u[8]; unroll (i = 0..(NPG >> 1) * RPG) { acc_g[i] = 0.0f; acc_u[i] = 0.0f; }
+            ureg u64 w_sub[NPG >> 1]; unroll (n = 0..(NPG >> 1)) { w_sub[n] = ptr_add(w_gate_up, ((gn_p + n < ff_u) ? (gn_p + n) : 0) * chunks, 16); }
+            exact_bf16_run_kloop(1, WARPS_M, RPG, NPG >> 1, lane_id(), chunks, ffn_ch, w_sub, a_row, acc_g, acc_u);
+            exact_bf16_reduce_store(1, RPG, NPG >> 1, acc_g, acc_u, out_u, (gr0 << 9) | (row_cnt << 5) | lane_id(), gn_p, ff_u); }
     }
     preexit(); }
 instantiate qwen_exact_bf16_tpl<0, 1, 4, 4, 4, 40> as qwen_exact_bf16_multi_w1x4_r4_n4; instantiate qwen_exact_bf16_tpl<0, 2, 4, 4, 4, 40> as qwen_exact_bf16_multi_w2x4_r4_n4;
 instantiate qwen_exact_bf16_tpl<0, 4, 2, 4, 4, 40> as qwen_exact_bf16_multi_w4x2_r4_n4; instantiate qwen_exact_bf16_tpl<0, 4, 2, 8, 2, 40> as qwen_exact_bf16_multi_w4x2_r8_n2;
-instantiate qwen_exact_bf16_tpl<1, 1, 4, 4, 4, 56> as qwen_exact_bf16_gate_up_swiglu_w1x4_r4_n4; instantiate qwen_exact_bf16_tpl<1, 2, 4, 4, 4, 56> as qwen_exact_bf16_gate_up_swiglu_w2x4_r4_n4;
-instantiate qwen_exact_bf16_tpl<1, 4, 2, 4, 4, 56> as qwen_exact_bf16_gate_up_swiglu_w4x2_r4_n4; instantiate qwen_exact_bf16_tpl<1, 4, 2, 8, 2, 56> as qwen_exact_bf16_gate_up_swiglu_w4x2_r8_n2;
+instantiate qwen_exact_bf16_tpl<1, 1, 4, 4, 4, 40> as qwen_exact_bf16_gate_up_swiglu_w1x4_r4_n4; instantiate qwen_exact_bf16_tpl<1, 2, 4, 4, 4, 40> as qwen_exact_bf16_gate_up_swiglu_w2x4_r4_n4;
+instantiate qwen_exact_bf16_tpl<1, 4, 2, 4, 4, 40> as qwen_exact_bf16_gate_up_swiglu_w4x2_r4_n4; instantiate qwen_exact_bf16_tpl<1, 4, 2, 8, 2, 40> as qwen_exact_bf16_gate_up_swiglu_w4x2_r8_n2;
 macro qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, wid, out_wm_r0, out_wn_n0) {
     reg u32 wm_ = (((THREADS / 32) / WARPS_M) == 1) ? wid : ((((THREADS / 32) / WARPS_M) == 2) ? (wid >> 1) : ((((THREADS / 32) / WARPS_M) == 4) ? (wid >> 2) : 0)); reg u32 wn_ = wid & (((THREADS / 32) / WARPS_M) - 1);
     out_wm_r0 = wm_ * (TILE_M / WARPS_M); out_wn_n0 = wn_ * (TILE_N / ((THREADS / 32) / WARPS_M)); }
