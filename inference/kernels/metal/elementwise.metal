@@ -645,11 +645,19 @@ kernel void spark_route_combine_weighted_shared(constant SparkRouteParams &p [[b
 	if ( index + 8u <= p.width && (p.width & 7u) == 0u && (((ulong)expert_out | (ulong)sh | (ulong)dst) & 15ul) == 0ul )
 	{
 		float4 tl = float4(0.0f), th = float4(0.0f);
+		float id_w = p.identity_from == 0u ? 1.0f : 0.0f;
 		#pragma clang loop unroll_count(4)
 		for ( uint k = 0u; k < p.top_k; k++ )
 		{
 			const ulong route = (ulong)row * p.top_k + k;
-			const float4 w = float4(weights[route]);
+			const float rw = weights[route];
+			if ( rw < 0.0f )
+			{
+				if ( p.first_expert == 0u )
+					id_w -= rw;
+				continue;
+			}
+			const float4 w = float4(rw);
 			float4 el, eh;
 			SparkUnpack8(*(device const uint4 *)(expert_out + route * p.width + index), el, eh);
 			tl = fma(el, w, tl);
@@ -657,18 +665,25 @@ kernel void spark_route_combine_weighted_shared(constant SparkRouteParams &p [[b
 		}
 		float4 sl, shv;
 		SparkUnpack8(*(device const uint4 *)sh, sl, shv);
-		*(device uint4 *)dst = SparkPack8(tl + sl, th + shv);
+		*(device uint4 *)dst = SparkPack8(fma(sl, float4(id_w), tl), fma(shv, float4(id_w), th));
 		return;
 	}
 	for ( uint c = 0u; c < 8u && index + c < p.width; c++ )
 	{
-		float total = 0.0f;
+		float total = 0.0f, id_w = p.identity_from == 0u ? 1.0f : 0.0f;
 		for ( uint k = 0u; k < p.top_k; k++ )
 		{
 			const ulong route = (ulong)row * p.top_k + k;
-			total = fma(SparkMathBf16ToFloat(expert_out[route * p.width + index + c]), weights[route], total);
+			const float rw = weights[route];
+			if ( rw < 0.0f )
+			{
+				if ( p.first_expert == 0u )
+					id_w -= rw;
+			}
+			else
+				total = fma(SparkMathBf16ToFloat(expert_out[route * p.width + index + c]), rw, total);
 		}
-		total += SparkMathBf16ToFloat(sh[c]);
+		total = fma(SparkMathBf16ToFloat(sh[c]), id_w, total);
 		dst[c] = SparkMathFloatToBf16(total);
 	}
 }
@@ -740,10 +755,14 @@ static inline void SparkRouteScoredWeights(constant SparkRouteParams &p, threadg
 	else
 		for ( uint pick = 0u; pick < p.top_k; pick++ )
 			total += score[chosen[pick]];
+	const bool raw = p.score == SPARK_ROUTE_SCORE_SOFTMAX && p.tree_sum == 0u;
+	const float mul = raw ? p.scale : (p.scale / (total + 1e-20f));
 	for ( uint pick = 0u; pick < p.top_k; pick++ )
 	{
-		experts[(ulong)row * p.top_k + pick] = chosen[pick];
-		weights[(ulong)row * p.top_k + pick] = score[chosen[pick]] / (total + 1e-20f) * p.scale;
+		const uint e = chosen[pick];
+		const float w = score[e] * mul;
+		experts[(ulong)row * p.top_k + pick] = e;
+		weights[(ulong)row * p.top_k + pick] = (p.identity_from != 0u && e >= p.identity_from) ? -w : w;
 	}
 }
 
@@ -760,7 +779,7 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 	threadgroup uint chosen[SPARK_ROUTE_MAX_TOP_K];
 	threadgroup float group_score[SPARK_ROUTE_MAX_GROUPS];
 	threadgroup uint group_open[SPARK_ROUTE_MAX_GROUPS];
-	if ( p.experts <= threads )
+	if ( p.experts <= threads && p.score != SPARK_ROUTE_SCORE_SOFTMAX )
 	{
 		float my_sel = -INFINITY;
 		if ( tid < p.experts )
@@ -879,7 +898,37 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 			SparkRouteScoredWeights(p, score, chosen, experts, weights, row);
 		return;
 	}
-	SparkRouteScores<SCORE>(p, logits, bias, score, selection, row, tid, threads);
+	if ( SCORE == SPARK_ROUTE_SCORE_SIGMOID && p.score == SPARK_ROUTE_SCORE_SOFTMAX )
+	{
+		float mx = -INFINITY;
+		for ( uint e = tid; e < p.experts; e += threads )
+			mx = max(mx, logits[(ulong)row * p.logit_stride + e]);
+		mx = simd_max(mx);
+		if ( lane == 0u )
+			simd_value[0][simd] = mx;
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+		mx = simd_max(lane < simds ? simd_value[0][lane] : -INFINITY);
+		float sm = 0.0f;
+		for ( uint e = tid; e < p.experts; e += threads )
+		{
+			const float ev = exp(logits[(ulong)row * p.logit_stride + e] - mx);
+			score[e] = ev;
+			sm += ev;
+		}
+		sm = simd_sum(sm);
+		if ( lane == 0u )
+			simd_value[0][simd] = sm;
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+		const float inv_sm = 1.0f / simd_sum(lane < simds ? simd_value[0][lane] : 0.0f);
+		for ( uint e = tid; e < p.experts; e += threads )
+		{
+			const float v = score[e] * inv_sm;
+			score[e] = v;
+			selection[e] = v + bias[e];
+		}
+	}
+	else
+		SparkRouteScores<SCORE>(p, logits, bias, score, selection, row, tid, threads);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	if ( p.groups > 1u )
 	{

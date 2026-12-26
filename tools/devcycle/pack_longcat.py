@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 import argparse
+import array
+import math
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pack_glm52 import PackWriter, Store, emit_gate_up, emit_linear
+from pack_glm52 import PackWriter, Store, emit_gate_up, emit_linear, f32_to_bf16_u16
+
+
+def scaled_bf16_bytes(store, key, scale):
+    fvals = array.array("f")
+    fvals.frombytes(store.to_f32_bytes(key))
+    return array.array("H", (f32_to_bf16_u16(v * scale) for v in fvals)).tobytes()
 
 
 def pack_rank(store, tp, rank, out_path):
@@ -14,7 +22,10 @@ def pack_rank(store, tp, rank, out_path):
     vr = (V + tp - 1) // tp
     lh = 64 // tp
     h0 = rank * lh
-    dense_r = 16384 // tp
+    dense_inter = 12288
+    dense_r = dense_inter // tp
+    q_scale = math.sqrt(H / 1536.0)
+    kv_scale = math.sqrt(H / 512.0)
     real_e = 512
     tot_e = 768
     loc_e = real_e // tp
@@ -28,20 +39,22 @@ def pack_rank(store, tp, rank, out_path):
 
     for i in range(L):
         lp = f"model.layers.{i}."
-        w.add(f"layers.{i}.input_norm", "bf16", [H], store.to_bf16_bytes(lp + "input_layernorm.0.weight"))
-        w.add(f"layers.{i}.post_norm", "bf16", [H], store.to_bf16_bytes(lp + "post_attention_layernorm.0.weight"))
+        for sub in (0, 1):
+            w.add(f"layers.{i}.input_norm_{sub}", "bf16", [H], store.to_bf16_bytes(lp + f"input_layernorm.{sub}.weight"))
+            w.add(f"layers.{i}.post_norm_{sub}", "bf16", [H], store.to_bf16_bytes(lp + f"post_attention_layernorm.{sub}.weight"))
 
-        ap = lp + "self_attn.0."
-        emit_linear(w, store, ap + "q_a_proj", f"layers.{i}.attn_q_a", 1536, H, 0, 1536, 0, H)
-        w.add(f"layers.{i}.attn_q_a_norm", "bf16", [1536], store.to_bf16_bytes(ap + "q_a_layernorm.weight"))
-        emit_linear(w, store, ap + "q_b_proj", f"layers.{i}.attn_q_b", 64 * 192, 1536, h0 * 192, lh * 192, 0, 1536)
-        emit_linear(w, store, ap + "kv_a_proj_with_mqa", f"layers.{i}.attn_kv_a", 576, H, 0, 576, 0, H)
-        w.add(f"layers.{i}.attn_kv_a_norm", "bf16", [512], store.to_bf16_bytes(ap + "kv_a_layernorm.weight"))
-        store.emit_mla_kv_b(w, ap + "kv_b_proj", f"layers.{i}.attn_uk", f"layers.{i}.attn_uv", 64, h0, lh, 128, 128, 512)
-        emit_linear(w, store, ap + "o_proj", f"layers.{i}.attn_out", H, 64 * 128, 0, H, h0 * 128, lh * 128)
+            ap = lp + f"self_attn.{sub}."
+            dp = f"layers.{i}.attn{sub}_"
+            emit_linear(w, store, ap + "q_a_proj", dp + "q_a", 1536, H, 0, 1536, 0, H)
+            w.add(dp + "q_a_norm", "bf16", [1536], scaled_bf16_bytes(store, ap + "q_a_layernorm.weight", q_scale))
+            emit_linear(w, store, ap + "q_b_proj", dp + "q_b", 64 * 192, 1536, h0 * 192, lh * 192, 0, 1536)
+            emit_linear(w, store, ap + "kv_a_proj_with_mqa", dp + "kv_a", 576, H, 0, 576, 0, H)
+            w.add(dp + "kv_a_norm", "bf16", [512], scaled_bf16_bytes(store, ap + "kv_a_layernorm.weight", kv_scale))
+            store.emit_mla_kv_b(w, ap + "kv_b_proj", dp + "uk", dp + "uv", 64, h0, lh, 128, 128, 512)
+            emit_linear(w, store, ap + "o_proj", dp + "out", H, 64 * 128, 0, H, h0 * 128, lh * 128)
 
-        emit_gate_up(w, store, lp + "mlps.0.gate_proj", lp + "mlps.0.up_proj", f"layers.{i}.ffn_gate_up", 16384, H, rank * dense_r, dense_r)
-        emit_linear(w, store, lp + "mlps.0.down_proj", f"layers.{i}.ffn_down", H, 16384, 0, H, rank * dense_r, dense_r)
+            emit_gate_up(w, store, lp + f"mlps.{sub}.gate_proj", lp + f"mlps.{sub}.up_proj", f"layers.{i}.ffn{sub}_gate_up", dense_inter, H, rank * dense_r, dense_r)
+            emit_linear(w, store, lp + f"mlps.{sub}.down_proj", f"layers.{i}.ffn{sub}_down", H, dense_inter, 0, H, rank * dense_r, dense_r)
 
         w.add(f"layers.{i}.router", "bf16", [tot_e, H], store.to_bf16_bytes(lp + "mlp.router.classifier.weight"))
         w.add(f"layers.{i}.router_bias", "f32", [tot_e], store.to_f32_bytes(lp + "mlp.router.e_score_correction_bias"))

@@ -1,6 +1,7 @@
 #include <math.h>
 #include "inference/runner/device_indexer.h"
 #include "inference/runner/device_stage_c.h"
+#include "sparkpipe/spark_device_stage_common.h"
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_hy4_device_stage.h"
 #include "sparkpipe/spark_hy4_family.h"
@@ -126,18 +127,11 @@ static SparkStatus Hy4fAfterReserve(void *raw, const SparkStageRunnerModelOpen *
 static SparkStatus Hy4fBindExpert(Hy4fState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
 	const char *name, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
 {
-	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
-			le, kTopK, (uint64_t)le * rows * cols, (uint64_t)le * rows * (cols / H4F_FP8_BLOCK) * sizeof(float),
-				m) == SPARK_STATUS_OK )
+	SdsExpertReq req = { &state->base.stage, w, i, name, rows, cols, state->local_experts, kTopK, H4F_FP8_BLOCK, 1u };
+	if ( SdsBindRoutedExpert(&req, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u, &m->values);
-	m->codec = SPARK_WEIGHT_CODEC_BF16;
-	m->scale = (SparkTensor){ 0 };
-	m->scale_group = 0u;
-	if ( st == SPARK_STATUS_OK ) SparkDeviceStageNoteRouted(s, m->values.bytes, le, kTopK);
-	return st;
+	req.is_fp8 = 0u;
+	return SdsBindRoutedExpert(&req, m);
 }
 
 static SparkStatus Hy4fBindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)

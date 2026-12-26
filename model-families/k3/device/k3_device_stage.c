@@ -69,20 +69,8 @@ static bool K3DeviceIsBoundary(uint32_t layer) { return (layer % K3_ATTNRES_BLOC
 static void K3DevicePreInit(void *raw,
 	const void *variant) { ((K3DeviceState *)raw)->v = (const K3DeviceVariant *)variant; }
 
-static SparkStatus K3BindTensors(SparkDeviceStage *st, const SparkStageRunnerDeviceWeights *w, uint32_t l,
-	const K3TensorBind *b, uint32_t n)
-{ SparkStatus s = SPARK_STATUS_OK;
-	for ( uint32_t i = 0u; i < n && s == SPARK_STATUS_OK; i++ ) s = SparkDeviceStageLayerTensor(st, w, l, b[i].name,
-		b[i].kind, b[i].bytes, b[i].out);
-	return s;
-}
-static SparkStatus K3BindWeights(SparkDeviceStage *st, const SparkStageRunnerDeviceWeights *w, uint32_t l,
-	const K3WeightBind *b, uint32_t n)
-{ SparkStatus s = SPARK_STATUS_OK;
-	for ( uint32_t i = 0u; i < n && s == SPARK_STATUS_OK; i++ ) s = SparkDeviceStageLayerWeight(st, w, l, b[i].name,
-		b[i].rows, b[i].cols, b[i].out);
-	return s;
-}
+#define K3BindTensors SdsBindLayerTensors
+#define K3BindWeights SdsBindLayerWeights
 
 static void K3DeviceShapes(void *raw)
 {
