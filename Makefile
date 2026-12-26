@@ -569,6 +569,7 @@ PYTHON_TESTS := \
 	tests/test_skl2c.py \
 	tests/test_skl2_metal.py \
 	tests/test_skl2_cpu_exec.py \
+	tests/test_skl2_hkv_dcbox_mla.py \
 	tests/test_u32_divmod.py \
 	tests/test_glm_row_shard_host.py \
 	tests/test_hidden_transport_host_rdma_load.py \
