@@ -53,12 +53,12 @@ macro gemv_fp4_body(IS_NV, E, w_r0, w_r1, scales_ptr, gscale_ptr, act_bf16, aux_
     pipeline(2) for (reg u32 c = lane; c < chunks; c += LANES) {
         reg u32x8 w0 = ldg256_stream(ptr_add(w_r0, c, 32));
         reg u32 sc0 = 0; reg u32 sc1 = 0;
-        if constexpr (IS_NV == 1) { sc0 = ldg32_stream(ptr_add(s_r0, vo, 4)); sc1 = ldg32_stream(ptr_add(s_r1, vo, 4)); } else { sc0 = ldg16_stream(ptr_add(s_r0, vo, 2)); sc1 = ldg16_stream(ptr_add(s_r1, vo, 2)); }
+        if constexpr (IS_NV == 1) { nvfp4_clamp_bits(ldg32_stream(ptr_add(s_r0, vo, 4)), 0x7F7F7F7F, 0x01010101, sc0); nvfp4_clamp_bits(ldg32_stream(ptr_add(s_r1, vo, 4)), 0x7F7F7F7F, 0x01010101, sc1); } else { sc0 = ldg16_stream(ptr_add(s_r0, vo, 2)); sc1 = ldg16_stream(ptr_add(s_r1, vo, 2)); }
         unroll (g = 0..(IS_NV == 1 ? 4 : 2)) {
             reg f32 p0 = 0.0f; reg f32 q0 = 0.0f; reg f32 sg0 = 0.0f; reg f32 sg1 = 0.0f;
             if constexpr (IS_NV == 1) {
                 reg u32x2 w1g = ldg64_stream(ptr_add(w_r1, (vo << 2) + g, 8));
-                nvfp4_ue4m3_decode(sc0 >> (g << 3), 1.0f, sg0); nvfp4_ue4m3_decode(sc1 >> (g << 3), 1.0f, sg1);
+                reg f32x4 sv_ = cvt_e4m3x4_f32x4(((sc0 >> (g << 3)) & 0xFF) | (((sc1 >> (g << 3)) & 0xFF) << 8)); sg0 = sv_[0]; sg1 = sv_[1];
                 unroll (u = 0..2) { fp4_dot8_pair(p0, q0, w0[g * 2 + u], w1g[u], ptr_add(act_bf16, (vo << 3) + g * 2 + u, 16)); } } else {
                 reg u32x4 w1g = ldg128_stream(ptr_add(w_r1, (vo << 1) + g, 16));
                 unroll (u = 0..4) { fp4_dot8_pair(p0, q0, w0[g * 4 + u], w1g[u], ptr_add(act_bf16, (vo << 3) + g * 4 + u, 16)); }
@@ -676,12 +676,21 @@ macro std_skinny_row_ptr(IS_DENSE, STRIDE, r, cnt, a_base, row_bytes, ap, c_off,
 macro std_skinny_d4_rows(IS_DENSE, ROWS, d, a_base, row_bytes, ap, cnt, q_off, acc) {
     unroll (r_ = 0..ROWS) { reg u64 rp_ = a_base; std_skinny_row_ptr(IS_DENSE, 8, r_, cnt, a_base, row_bytes, ap, q_off, rp_); vec4_dot_bf16(acc[r_], d, ldg64_persist(rp_)); }
 }
+macro std_skinny_d8_rows(ROWS, e0, e1, sc, a_base, row_bytes, ap, cnt, q_off, acc) {
+    reg f32x4 d0_ = e0; vec4_scale(d0_, sc); reg f32x4 d1_ = e1; vec4_scale(d1_, sc);
+    unroll (r_ = 0..ROWS) { reg u64 rp_ = a_base; std_skinny_row_ptr(1, 16, r_, cnt, a_base, row_bytes, ap, q_off, rp_); reg u32x4 av_ = ldg128_persist(rp_); vec4_dot_bf16(acc[r_], d0_, lo_u32x2(av_)); vec4_dot_bf16(acc[r_], d1_, hi_u32x2(av_)); }
+}
 macro std_skinny_mxfp4_rows(IS_DENSE, IS_NVFP, ROWS, wv, sc_row, sc_f, a_base, row_bytes, ap, cnt, t_idx, acc) {
-    reg f32 sc_ = sc_f;
-    unroll (h_ = 0..4) {
-        if constexpr (IS_NVFP == 1 && (h_ == 0 || h_ == 2)) { reg u32 sb_ = ldg8_persist(ptr_add(sc_row, (t_idx << 1) + (h_ >> 1), 1)) & 0x7F; sc_ = cvt_e4m3x4_f32x4(sb_ - (((sb_ + 1) >> 7) & 1)).x; }
-        reg f32x4 d_ = cvt_e2m1x4_f32x4(wv[h_], 0); vec4_scale(d_, sc_); std_skinny_d4_rows(IS_DENSE, ROWS, d_, a_base, row_bytes, ap, cnt, (t_idx << 3) + (h_ << 1), acc);
-        d_ = cvt_e2m1x4_f32x4(wv[h_], 16); vec4_scale(d_, sc_); std_skinny_d4_rows(IS_DENSE, ROWS, d_, a_base, row_bytes, ap, cnt, (t_idx << 3) + (h_ << 1) + 1, acc); } }
+    if constexpr (IS_DENSE == 1) {
+        reg f32 s0_ = sc_f; reg f32 s1_ = sc_f;
+        if constexpr (IS_NVFP == 1) { reg u32 sp_ = 0; nvfp4_clamp_bits(ldg16_persist(ptr_add(sc_row, t_idx, 2)), 0x7F7F, 0x0101, sp_); reg f32x4 sv_ = cvt_e4m3x4_f32x4(sp_); s0_ = sv_[0]; s1_ = sv_[1]; }
+        unroll (h_ = 0..4) { std_skinny_d8_rows(ROWS, cvt_e2m1x4_f32x4(wv[h_], 0), cvt_e2m1x4_f32x4(wv[h_], 16), (h_ < 2) ? s0_ : s1_, a_base, row_bytes, ap, cnt, (t_idx << 2) + h_, acc); }
+    } else {
+        reg f32 sc_ = sc_f;
+        unroll (h_ = 0..4) {
+            if constexpr (IS_NVFP == 1 && (h_ == 0 || h_ == 2)) { reg u32 sb_ = ldg8_persist(ptr_add(sc_row, (t_idx << 1) + (h_ >> 1), 1)) & 0x7F; sc_ = cvt_e4m3x4_f32x4(sb_ - (((sb_ + 1) >> 7) & 1)).x; }
+            reg f32x4 d_ = cvt_e2m1x4_f32x4(wv[h_], 0); vec4_scale(d_, sc_); std_skinny_d4_rows(0, ROWS, d_, a_base, row_bytes, ap, cnt, (t_idx << 3) + (h_ << 1), acc);
+            d_ = cvt_e2m1x4_f32x4(wv[h_], 16); vec4_scale(d_, sc_); std_skinny_d4_rows(0, ROWS, d_, a_base, row_bytes, ap, cnt, (t_idx << 3) + (h_ << 1) + 1, acc); } } }
 macro std_skinny_rows4_init_ap(act, idx_b, act_pk, rb, cnt, in_dim, ap, acc) {
     unroll (r_ = 0..4) { reg u32 pk_ = (r_ < cnt) ? (rb + r_) : rb; reg u32 sr_ = pk_; if (act_pk == 0) { sr_ = ldg32_persist(ptr_add(idx_b, pk_, 4)); } ap[r_] = ptr_add(act, sr_, in_dim << 1); acc[r_] = 0.0f; }
 }
@@ -696,7 +705,8 @@ macro std_skinny_dot_step(IS_DENSE, CODEC, ROWS, w_row, sc_row, a_base, row_byte
             unroll (r = 0..ROWS) { reg u64 rp_ = a_base; std_skinny_row_ptr(0, 16, r, cnt, a_base, row_bytes, ap, ci_, rp_); bf16_dot8_acc(acc[r], wv, ldg128_persist(rp_)); } } }
     else if constexpr (CODEC == 1 || CODEC == 2) {
         reg f32 sc = 1.0f; fp8_load_sc(CODEC == 1 ? 1 : 0, sc_row, ci_, sc);
-        unroll (h_ = 0..4) { reg f32x4 d_ = cvt_e4m3x4_f32x4(wv[h_]); vec4_scale(d_, sc); std_skinny_d4_rows(IS_DENSE, ROWS, d_, a_base, row_bytes, ap, cnt, (ci_ << 2) + h_, acc); } }
+        if constexpr (IS_DENSE == 1) { unroll (h_ = 0..2) { std_skinny_d8_rows(ROWS, cvt_e4m3x4_f32x4(wv[h_ << 1]), cvt_e4m3x4_f32x4(wv[(h_ << 1) + 1]), sc, a_base, row_bytes, ap, cnt, (ci_ << 1) + h_, acc); } }
+        else { unroll (h_ = 0..4) { reg f32x4 d_ = cvt_e4m3x4_f32x4(wv[h_]); vec4_scale(d_, sc); std_skinny_d4_rows(0, ROWS, d_, a_base, row_bytes, ap, cnt, (ci_ << 2) + h_, acc); } } }
     else if constexpr (CODEC == 3) { reg f32 sc = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, ci_, 1))); std_skinny_mxfp4_rows(IS_DENSE, 0, ROWS, wv, sc_row, sc, a_base, row_bytes, ap, cnt, ci_, acc); }
     else { std_skinny_mxfp4_rows(IS_DENSE, 1, ROWS, wv, sc_row, 1.0f, a_base, row_bytes, ap, cnt, ci_, acc); }
 }
@@ -770,23 +780,15 @@ macro std_skinny_multi_sel(CODEC, desc, bx, skip_seq, skip_ctx, skip_pos, skip_m
     reg u32 p4 = (part < 4) ? (part << 2) : 0; reg u32 p8 = p4 << 1; weight = param_u64(desc, p8); out_bf16 = param_u64(desc, 32 + p8); out_f32 = param_u64(desc, 64 + p8);
     out_dim = param_u32(desc, 128 + p4); out_stride = param_u32(desc, 144 + p4); out_col_off = param_u32(desc, 160 + p4); if constexpr (CODEC != 0) { scale_data = param_u64(desc, 96 + p8); sc_row_stride = param_u32(desc, 176 + p4); }
 }
-macro std_skinny_multi_fp8_run(ROWS, weight, scale_data, act, out_bf16, out_f32, r0, cnt, in_dim, out_stride, out_col_off, sc_row_stride, col, lane) {
-    ureg u32 chunks = in_dim >> 4; ureg u32 has_f32 = ((out_f32[0] | out_f32[1]) != 0) ? 1 : 0; ureg u64 w_row = ptr_add(weight, col, chunks << 4); ureg u64 sc_row = 0; ureg u32 gscale = 0x3F800000;
-    std_skinny_init_sc(0, 1, scale_data, scale_data, 0, col, 0, sc_row_stride, sc_row, gscale); std_skinny_run_dense(1, ROWS, w_row, sc_row, gscale, act, out_bf16, out_f32, has_f32, r0, cnt, in_dim, chunks, out_stride, out_col_off, col, 0); }
 @pdl @concept(linear) template kernel[BLOCK256, REGS] std_linear_skinny_multi_tpl<CODEC, ROWS, REGS>(blob[216, 8] desc, global u16* act, global u32* skip_seq, global u32* skip_ctx, global u32* skip_pos, u32 skip_max, u32 rows, u32 in_dim) {
-    if constexpr (CODEC == 1 && ROWS >= 4) {
-        ureg u32 bx = ctaid_x(); ureg u32 r0 = ctaid_y() * ROWS; ureg u32 part = 0; ureg u32 p_blk0 = 0; acqbulk();
-        ureg u64 weight = 0; ureg u64 out_bf16 = 0; ureg u64 out_f32 = 0; ureg u64 scale_data = 0; ureg u32 out_dim = 0; ureg u32 out_stride = 0; ureg u32 out_col_off = 0; ureg u32 sc_row_stride = 0;
-        std_skinny_multi_sel(1, desc, bx, skip_seq, skip_ctx, skip_pos, skip_max, rows, part, p_blk0, weight, out_bf16, out_f32, scale_data, out_dim, out_stride, out_col_off, sc_row_stride);
-        ureg u32 col = ((bx - p_blk0) << 3) + warp_id();
-        if (col < out_dim && r0 < rows) {
-            if constexpr (ROWS == 16) { ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS; std_skinny_multi_fp8_run(16, weight, scale_data, act, out_bf16, out_f32, r0, cnt, in_dim, out_stride, out_col_off, sc_row_stride, col, 0); }
-            else { reg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS; std_skinny_multi_fp8_run(ROWS, weight, scale_data, act, out_bf16, out_f32, r0, cnt, in_dim, out_stride, out_col_off, sc_row_stride, col, 0); } }
-    } else {
-        acqbulk(); ureg u32 bx = ctaid_x(); ureg u32 part = 0; ureg u32 p_blk0 = 0; ureg u64 weight = 0; ureg u64 out_bf16 = 0; ureg u64 out_f32 = 0; ureg u64 scale_data = 0; ureg u32 out_dim = 0; ureg u32 out_stride = 0; ureg u32 out_col_off = 0; ureg u32 sc_row_stride = 0;
-        std_skinny_multi_sel(CODEC, desc, bx, skip_seq, skip_ctx, skip_pos, skip_max, rows, part, p_blk0, weight, out_bf16, out_f32, scale_data, out_dim, out_stride, out_col_off, sc_row_stride);
-        ureg u32 col = ((bx - p_blk0) << 3) + warp_id(); ureg u32 r0 = ctaid_y() * ROWS;
-        if (col < out_dim && r0 < rows) { ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS; ureg u32 chunks = in_dim >> ((CODEC == 0) ? 3 : 4); ureg u32 has_f32 = ((out_f32[0] | out_f32[1]) != 0) ? 1 : 0; ureg u64 w_row = ptr_add(weight, col, chunks << 4); ureg u64 sc_row = 0; ureg u32 gscale = 0x3F800000; std_skinny_init_sc(0, CODEC, scale_data, scale_data, 0, col, 0, sc_row_stride, sc_row, gscale); std_skinny_run_dense(CODEC, ROWS, w_row, sc_row, gscale, act, out_bf16, out_f32, has_f32, r0, cnt, in_dim, chunks, out_stride, out_col_off, col, 0); } }
+    acqbulk(); ureg u32 bx = ctaid_x(); ureg u32 part = 0; ureg u32 p_blk0 = 0;
+    ureg u64 weight = 0; ureg u64 out_bf16 = 0; ureg u64 out_f32 = 0; ureg u64 scale_data = 0; ureg u32 out_dim = 0; ureg u32 out_stride = 0; ureg u32 out_col_off = 0; ureg u32 sc_row_stride = 0;
+    std_skinny_multi_sel(CODEC, desc, bx, skip_seq, skip_ctx, skip_pos, skip_max, rows, part, p_blk0, weight, out_bf16, out_f32, scale_data, out_dim, out_stride, out_col_off, sc_row_stride);
+    ureg u32 col = ((bx - p_blk0) << 3) + warp_id(); ureg u32 r0 = ctaid_y() * ROWS;
+    if (col < out_dim && r0 < rows) {
+        ureg u32 cnt = (rows - r0 < ROWS) ? (rows - r0) : ROWS; ureg u32 chunks = in_dim >> ((CODEC == 0) ? 3 : 4); ureg u32 has_f32 = ((out_f32[0] | out_f32[1]) != 0) ? 1 : 0; ureg u64 w_row = ptr_add(weight, col, chunks << 4); ureg u64 sc_row = 0; ureg u32 gscale = 0x3F800000;
+        std_skinny_init_sc(0, CODEC, scale_data, scale_data, 0, col, 0, sc_row_stride, sc_row, gscale);
+        std_skinny_run_dense(CODEC, ROWS, w_row, sc_row, gscale, act, out_bf16, out_f32, has_f32, r0, cnt, in_dim, chunks, out_stride, out_col_off, col, 0); }
     preexit();
 }
 instantiate std_linear_skinny_multi_tpl<0, 1, 40> as std_linear_skinny_multi_bf16_r1; instantiate std_linear_skinny_multi_tpl<0, 4, 40> as std_linear_skinny_multi_bf16_r4; instantiate std_linear_skinny_multi_tpl<0, 8, 40> as std_linear_skinny_multi_bf16_r8; instantiate std_linear_skinny_multi_tpl<0, 16, 40> as std_linear_skinny_multi_bf16_r16;
