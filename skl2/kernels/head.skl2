@@ -160,9 +160,6 @@ macro head_cert_mma_stage(TILE_M, TILE_N, THREADS, sa_base, sb_base, sm_sc, sm_c
         sts32(sm_sc, sc_st + (n << 1), s0); sts32(sm_sc, sc_st + (n << 1) + 1, s1); sts32(sm_cn, sc_st + (n << 1), c0); sts32(sm_cn, sc_st + (n << 1) + 1, c1); } }
 macro head_cert_mma_compute(TILE_M, TILE_N, WARP_N, NF, sa_base, sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, kt, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd) {
     reg u32 a_row = (warp_m << 4) + (lane & 15); reg u32 a_rb = sa_base + cur * (TILE_M << 7) + (a_row << 7); reg u32 b_off = cur * (TILE_N << 4); reg u32 sc_off = cur * (TILE_N << 1); reg u32 q1 = quad & 1;
-    reg f32 hn0_0 = 0.0f; reg f32 hn0_1 = 0.0f; if (r0 < rows) { reg u64 hp0 = ptr_add(hidden_norm_f32, u32_to_u64(r0) * row_stride + u32_to_u64(kt << 1), 4); hn0_0 = u32_as_f32(ldg32_persist(hp0)); hn0_1 = u32_as_f32(ldg32_persist(ptr_add(hp0, 1, 4))); }
-    reg f32 hn1_0 = 0.0f; reg f32 hn1_1 = 0.0f; if (r0 + 8 < rows) { reg u64 hp1 = ptr_add(hidden_norm_f32, u32_to_u64(r0 + 8) * row_stride + u32_to_u64(kt << 1), 4); hn1_0 = u32_as_f32(ldg32_persist(hp1)); hn1_1 = u32_as_f32(ldg32_persist(ptr_add(hp1, 1, 4))); }
-    if constexpr (NF <= 2) { reg f32x4 scv[NF]; reg f32x4 cnv[NF]; unroll (j = 0..NF) { reg u32 s_i = sc_off + ((warp_n * WARP_N + (j << 3) + (quad << 1)) << 1); scv[j] = lds128(sm_sc, s_i); cnv[j] = lds128(sm_cn, s_i); } }
     unroll (g = 0..2) {
         reg f32x4 gdot[NF]; unroll (j = 0..NF) { gdot[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
         unroll (ks = 0..2) {
@@ -172,14 +169,16 @@ macro head_cert_mma_compute(TILE_M, TILE_N, WARP_N, NF, sa_base, sm_b, sm_sc, sm
                 reg u32 rb0[2]; reg u32 rb1[2]; unroll (s = 0..2) { reg u32 bk = b_off + ((warp_n * WARP_N + (((jh << 1) + s) << 3) + qrow) << 4) + (kstep << 2) + (quad >> 1); rb0[s] = lds32(sm_b, bk); rb1[s] = lds32(sm_b, bk + 2); }
                 unroll (s = 0..2) { reg u32x2 bf = cvt_e4m3x4_bf16x4((q1 == 0) ? prmt_i(rb0[s], rb1[s], 0x5410) : prmt_i(rb0[s], rb1[s], 0x7632));
                     gdot[(jh << 1) + s] = hmma16816_bf16(fa, bf, gdot[(jh << 1) + s]); } } }
-        reg f32 hn0 = (g == 0) ? hn0_0 : hn0_1; reg f32 hn1 = (g == 0) ? hn1_0 : hn1_1;
-        if constexpr (NF <= 2) {
-            unroll (j = 0..NF) { acc[j] = pack_f32x4(fma(gdot[j][0], scv[j][g], acc[j][0]), fma(gdot[j][1], scv[j][g + 2], acc[j][1]), fma(gdot[j][2], scv[j][g], acc[j][2]), fma(gdot[j][3], scv[j][g + 2], acc[j][3])); bnd[j] = pack_f32x4(fma(cnv[j][g], hn0, bnd[j][0]), fma(cnv[j][g + 2], hn0, bnd[j][1]), fma(cnv[j][g], hn1, bnd[j][2]), fma(cnv[j][g + 2], hn1, bnd[j][3])); }
-        } else {
-            reg f32 sc0[NF]; reg f32 sc1[NF]; unroll (j = 0..NF) { reg u32 s_i = sc_off + ((warp_n * WARP_N + (j << 3) + (quad << 1)) << 1) + g; sc0[j] = lds32(sm_sc, s_i); sc1[j] = lds32(sm_sc, s_i + 2); }
-            unroll (j = 0..NF) { acc[j] = pack_f32x4(fma(gdot[j][0], sc0[j], acc[j][0]), fma(gdot[j][1], sc1[j], acc[j][1]), fma(gdot[j][2], sc0[j], acc[j][2]), fma(gdot[j][3], sc1[j], acc[j][3])); }
-            reg f32 cn0[NF]; reg f32 cn1[NF]; unroll (j = 0..NF) { reg u32 c_i = sc_off + ((warp_n * WARP_N + (j << 3) + (quad << 1)) << 1) + g; cn0[j] = lds32(sm_cn, c_i); cn1[j] = lds32(sm_cn, c_i + 2); }
-            unroll (j = 0..NF) { bnd[j] = pack_f32x4(fma(cn0[j], hn0, bnd[j][0]), fma(cn1[j], hn0, bnd[j][1]), fma(cn0[j], hn1, bnd[j][2]), fma(cn1[j], hn1, bnd[j][3])); } } } }
+        unroll (j = 0..NF) {
+            reg u32 s_i = sc_off + ((warp_n * WARP_N + (j << 3) + (quad << 1)) << 1) + g;
+            reg f32 sc0 = lds32(sm_sc, s_i); reg f32 sc1 = lds32(sm_sc, s_i + 2);
+            acc[j] = pack_f32x4(fma(gdot[j][0], sc0, acc[j][0]), fma(gdot[j][1], sc1, acc[j][1]), fma(gdot[j][2], sc0, acc[j][2]), fma(gdot[j][3], sc1, acc[j][3])); }
+        reg f32 hn0 = 0.0f; if (r0 < rows) { hn0 = u32_as_f32(ldg32_persist(ptr_add(hidden_norm_f32, u32_to_u64(r0) * row_stride + u32_to_u64((kt << 1) + g), 4))); }
+        reg f32 hn1 = 0.0f; if (r0 + 8 < rows) { hn1 = u32_as_f32(ldg32_persist(ptr_add(hidden_norm_f32, u32_to_u64(r0 + 8) * row_stride + u32_to_u64((kt << 1) + g), 4))); }
+        unroll (j = 0..NF) {
+            reg u32 c_i = sc_off + ((warp_n * WARP_N + (j << 3) + (quad << 1)) << 1) + g;
+            reg f32 cn0 = lds32(sm_cn, c_i); reg f32 cn1 = lds32(sm_cn, c_i + 2);
+            bnd[j] = pack_f32x4(fma(cn0, hn0, bnd[j][0]), fma(cn1, hn0, bnd[j][1]), fma(cn0, hn1, bnd[j][2]), fma(cn1, hn1, bnd[j][3])); } } }
 macro head_cert_mma_store_row(coarse_scores, bounds, row, rows, c, cand_cnt, row_stride, a0, a1, b0, b1, bsc) {
     if (row < rows && c < cand_cnt) {
         reg u64 off = u32_to_u64(row) * row_stride + u32_to_u64(c); reg u32 nb0 = 0; head_nextafter_up_u32(b0 * bsc, nb0);
@@ -190,23 +189,25 @@ macro head_cert_mma_store_row(coarse_scores, bounds, row, rows, c, cand_cnt, row
     reg u32 tid = tid_x(); ureg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 cta = ctaid_x(); acqbulk(); reg u32 n_block = 0; reg u32 m_block = 0; u32_divmod(cta, (rows + TILE_M - 1) >> M_SHIFT, n_block, m_block);
     ureg u32 row0 = shfl_idx(m_block << M_SHIFT, 0); ureg u32 col0 = shfl_idx(n_block * TILE_N, 0); if (row0 >= rows || col0 >= candidate_count) { preexit(); return; }
     reg u32 qrow = lane >> 2; reg u32 quad = lane & 3;
-    ureg u32 warp_m = wid >> WN_SHIFT; ureg u32 warp_n = wid & ((1 << WN_SHIFT) - 1); ureg u32 k_tiles = hidden_dimension >> 6; ureg u32 total_grps = hidden_dimension >> 5; reg u32 r0 = row0 + (warp_m << 4) + qrow;
+    ureg u32 rows_u = rows; ureg u32 cand_u = candidate_count; ureg u32 hdim_u = hidden_dimension; ureg u64 rstr_u = row_stride;
+    ureg u64 hb_u = hidden_bf16; ureg u64 sp_u = shadow_payload; ureg u64 ss_u = shadow_scale_f32; ureg u64 cn_u = cert_norm_f32; ureg u64 hn_u = hidden_norm_f32;
+    ureg u32 warp_m = wid >> WN_SHIFT; ureg u32 warp_n = wid & ((1 << WN_SHIFT) - 1); ureg u32 k_tiles = hdim_u >> 6; ureg u32 total_grps = hdim_u >> 5; reg u32 r0 = row0 + (warp_m << 4) + qrow;
     reg f32x4 acc[(TILE_N >> WN_SHIFT) >> 3]; reg f32x4 bnd[(TILE_N >> WN_SHIFT) >> 3];
     unroll (j = 0..((TILE_N >> WN_SHIFT) >> 3)) { acc[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); bnd[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
-    if (k_tiles > 0) { head_cert_mma_stage(TILE_M, TILE_N, THREADS, smem_base(sm_a), smem_base(sm_b), sm_sc, sm_cn, hidden_bf16, shadow_payload, shadow_scale_f32, cert_norm_f32, row0, col0, rows, candidate_count, hidden_dimension, total_grps, 0, 0, tid); }
+    if (k_tiles > 0) { head_cert_mma_stage(TILE_M, TILE_N, THREADS, smem_base(sm_a), smem_base(sm_b), sm_sc, sm_cn, hb_u, sp_u, ss_u, cn_u, row0, col0, rows_u, cand_u, hdim_u, total_grps, 0, 0, tid); }
     ureg u32 cur = 0;
     for (ureg u32 kt = 0; kt + 1 < k_tiles; kt += 1) {
-        head_cert_mma_stage(TILE_M, TILE_N, THREADS, smem_base(sm_a), smem_base(sm_b), sm_sc, sm_cn, hidden_bf16, shadow_payload, shadow_scale_f32, cert_norm_f32, row0, col0, rows, candidate_count, hidden_dimension, total_grps, cur ^ 1, kt + 1, tid); depbar_le(1);
-        barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N >> WN_SHIFT, (TILE_N >> WN_SHIFT) >> 3, smem_base(sm_a), sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, kt, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd);
+        head_cert_mma_stage(TILE_M, TILE_N, THREADS, smem_base(sm_a), smem_base(sm_b), sm_sc, sm_cn, hb_u, sp_u, ss_u, cn_u, row0, col0, rows_u, cand_u, hdim_u, total_grps, cur ^ 1, kt + 1, tid); depbar_le(1);
+        barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N >> WN_SHIFT, (TILE_N >> WN_SHIFT) >> 3, smem_base(sm_a), sm_b, sm_sc, sm_cn, hn_u, r0, rows_u, rstr_u, kt, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd);
         cur = cur ^ 1; barrier(); }
-    if (k_tiles > 0) { depbar_le(0); barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N >> WN_SHIFT, (TILE_N >> WN_SHIFT) >> 3, smem_base(sm_a), sm_b, sm_sc, sm_cn, hidden_norm_f32, r0, rows, row_stride, k_tiles - 1, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd); }
+    if (k_tiles > 0) { depbar_le(0); barrier(); head_cert_mma_compute(TILE_M, TILE_N, TILE_N >> WN_SHIFT, (TILE_N >> WN_SHIFT) >> 3, smem_base(sm_a), sm_b, sm_sc, sm_cn, hn_u, r0, rows_u, rstr_u, k_tiles - 1, cur, warp_m, warp_n, lane, qrow, quad, acc, bnd); }
     reg f32 g = 0.0f; head_cert_gamma_f32(total_grps + 6, g); reg f32 bsc = 1.0f + g;
     unroll (j = 0..((TILE_N >> WN_SHIFT) >> 3)) {
         reg u32 c = col0 + warp_n * (TILE_N >> WN_SHIFT) + (j << 3) + (quad << 1);
-        head_cert_mma_store_row(coarse_scores, bounds, r0, rows, c, candidate_count, row_stride, acc[j][0], acc[j][1], bnd[j][0], bnd[j][1], bsc);
-        head_cert_mma_store_row(coarse_scores, bounds, r0 + 8, rows, c, candidate_count, row_stride, acc[j][2], acc[j][3], bnd[j][2], bnd[j][3], bsc); } preexit(); }
-instantiate head_certified_fp8_score_mma_t<16, 4, 64, 128, 1, 2, 64> as head_certified_fp8_score_mma_16x64;
-instantiate head_certified_fp8_score_mma_t<32, 5, 64, 256, 2, 2, 64> as head_certified_fp8_score_mma_32x64;
+        head_cert_mma_store_row(coarse_scores, bounds, r0, rows_u, c, cand_u, rstr_u, acc[j][0], acc[j][1], bnd[j][0], bnd[j][1], bsc);
+        head_cert_mma_store_row(coarse_scores, bounds, r0 + 8, rows_u, c, cand_u, rstr_u, acc[j][2], acc[j][3], bnd[j][2], bnd[j][3], bsc); } preexit(); }
+instantiate head_certified_fp8_score_mma_t<16, 4, 64, 128, 1, 2, 48> as head_certified_fp8_score_mma_16x64;
+instantiate head_certified_fp8_score_mma_t<32, 5, 64, 256, 2, 2, 48> as head_certified_fp8_score_mma_32x64;
 instantiate head_certified_fp8_score_mma_t<64, 6, 64, 256, 4, 1, 80> as head_certified_fp8_score_mma_64x64;
 macro head_screen_compact_chunk(WARPS, keep, idx, out_ids, s_wcnt, s_cur, wid, lane) {
     reg u32 mask_ = ballot(keep != 0); reg u32 loff_ = popc(mask_ & ((1 << lane) - 1)); if (lane == 0) { sts32(s_wcnt, wid, popc(mask_)); } barrier();

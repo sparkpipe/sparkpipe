@@ -517,16 +517,15 @@ macro draft_ms_gqa64_stage(MODE, s_kv, s_vis, hk, hv, valid, tfirst, stop, maske
     }
 }
 
-macro draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, wid, lane, scale, q0, q1, rmax, rsum, a0, a1) {
-    reg u32 wbit = 1 << wid;
+macro draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, wid, lane, scale, qp, rmax, rsum, a0, a1) {
+    ureg u32 wbit = 1 << wid;
     reg f32 sc_l = u32_as_f32(MS_NEG_INF);
-    for (reg u32 t = 0; t < tkeys; t += 1) {
+    for (ureg u32 t = 0; t < tkeys; t += 1) {
         reg u32 kp = lds32(s_kv, (t << 5) + lane);
-        reg f32 dot = warp_sum(fma(q0, bf16_lo(kp), q1 * bf16_hi(kp)));
+        reg f32 dot = warp_sum(fma(bf16_lo(qp), bf16_lo(kp), bf16_hi(qp) * bf16_hi(kp)));
         if (lane == t) {
             reg u32 vis = lds32(s_vis, t);
-            reg u32 ok = (MODE == 2) ? (vis & wbit) : vis;
-            if (ok != 0) { sc_l = dot * scale; }
+            if ((MODE == 2 ? vis & wbit : vis) != 0) { sc_l = dot * scale; }
         }
     }
     reg f32 tmax = warp_max(sc_l); reg f32 nxt = maxf(rmax, tmax);
@@ -534,51 +533,54 @@ macro draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, wid, lane, scale, q0, 
     reg f32 wt = 0.0f; if (lane < tkeys && sc_l != u32_as_f32(MS_NEG_INF)) { exp_exact_f32(sc_l - nxt, wt); }
     rsum = fma(rsum, carry, warp_sum(wt));
     a0 = a0 * carry; a1 = a1 * carry; rmax = nxt;
-    for (reg u32 t = 0; t < tkeys; t += 1) {
+    for (ureg u32 t = 0; t < tkeys; t += 1) {
         reg f32 w = shfl_idx(wt, t);
         reg u32 vp = lds32(s_kv, 1024 + (t << 5) + lane);
         a0 = fma(w, bf16_lo(vp), a0); a1 = fma(w, bf16_hi(vp), a1);
     }
 }
 
-@concept(attention) @pdl template kernel[256, 80] draft_ms_split_gqa64_tpl<MODE>(
+@concept(attention) @pdl template kernel[256, 40] draft_ms_split_gqa64_tpl<MODE>(
     global u32* q, global u64* cache_ptr, global u32* p_first, global u32* p_end, global u32* p_masked,
     global u8* valid, global u32* unused_rpos, global f32* partials,
     u64 kv_off, u64 layer_kv, u32 heads, u32 kv_heads, u32 q_groups, u32 block_sz, u32 cols,
     u32 split_keys, u32 splits_stride, f32 scale) {
     shared u32 s_kv[2048]; shared u32 s_vis[32]; acqbulk();
-    reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 tid = tid_x(); reg u32 split = ctaid_y();
-    reg u32 kv_h = 0; reg u32 qg = 0; u32_divmod(ctaid_x(), q_groups, kv_h, qg);
-    reg u32 grp = 0; reg u32 rem_ = 0; u32_divmod(heads, kv_heads, grp, rem_);
-    reg u32 q_base = kv_h * grp + (qg << 2);
-    reg u32 first = ldg32_persist(p_first) + split * split_keys;
-    reg u32 end = ldg32_persist(p_end);
-    reg u32 stop = (first + split_keys < end) ? (first + split_keys) : end;
-    reg u32 masked = ldg32_persist(p_masked);
-    reg u64 hk = ptr_add(ldg64_u64(cache_ptr), kv_off + u32_to_u64((kv_h * cols) << 6), 2);
-    reg u64 hv = ptr_add(hk, layer_kv, 2);
-    reg f32 q0[4]; reg f32 q1[4]; reg f32 rmax[4]; reg f32 rsum[4]; reg f32 a0[4]; reg f32 a1[4];
+    reg u32 lane = lane_id();
+    reg u32 kvh_r = 0; reg u32 qg_r = 0; u32_divmod(ctaid_x(), q_groups, kvh_r, qg_r);
+    ureg u32 kv_h = shfl_idx(kvh_r, 0);
+    ureg u32 qg = shfl_idx(qg_r, 0);
+    u32_divmod(heads, kv_heads, kvh_r, qg_r);
+    ureg u32 q_base = kv_h * shfl_idx(kvh_r, 0) + (qg << 2);
+    ureg u32 first = shfl_idx(ldg32_persist(p_first), 0) + ctaid_y() * split_keys;
+    ureg u32 end = shfl_idx(ldg32_persist(p_end), 0);
+    ureg u32 stop = first + split_keys < end ? first + split_keys : end;
+    ureg u32 masked = shfl_idx(ldg32_persist(p_masked), 0);
+    reg u64 cp_r = ldg64_u64(cache_ptr);
+    ureg u64 hk = ptr_add(u64_pack(shfl_idx(cp_r[0], 0), shfl_idx(cp_r[1], 0)),
+        kv_off + u32_to_u64(kv_h * cols << 6), 2);
+    ureg u64 hv = ptr_add(hk, layer_kv, 2);
+    reg u32 qp[4]; reg f32 rmax[4]; reg f32 rsum[4]; reg f32 a0[4]; reg f32 a1[4];
     unroll (g = 0..4) {
-        q0[g] = 0.0f; q1[g] = 0.0f; rmax[g] = u32_as_f32(MS_NEG_INF); rsum[g] = 0.0f; a0[g] = 0.0f; a1[g] = 0.0f;
-        if (wid < block_sz) {
-            reg u32 qp = ldg32_persist(ptr_add(q, (((wid * heads + q_base + g) << 6) + (lane << 1)), 2));
-            q0[g] = bf16_lo(qp); q1[g] = bf16_hi(qp);
+        qp[g] = 0; rmax[g] = u32_as_f32(MS_NEG_INF); rsum[g] = 0.0f; a0[g] = 0.0f; a1[g] = 0.0f;
+        if (warp_id() < block_sz) {
+            qp[g] = ldg32_persist(ptr_add(q, ((warp_id() * heads + q_base + g) << 6) + (lane << 1), 2));
         }
     }
-    for (reg u32 tfirst = first; tfirst < stop; tfirst += 32) {
-        reg u32 tkeys = (stop - tfirst < 32) ? (stop - tfirst) : 32;
-        draft_ms_gqa64_stage(MODE, s_kv, s_vis, hk, hv, valid, tfirst, stop, masked, tid);
+    for (ureg u32 tfirst = first; tfirst < stop; tfirst += 32) {
+        ureg u32 tkeys = stop - tfirst < 32 ? stop - tfirst : 32;
+        draft_ms_gqa64_stage(MODE, s_kv, s_vis, hk, hv, valid, tfirst, stop, masked, tid_x());
         barrier();
-        if (wid < block_sz) {
+        if (warp_id() < block_sz) {
             unroll (g = 0..4) {
-                draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, wid, lane, scale, q0[g], q1[g], rmax[g], rsum[g], a0[g], a1[g]);
+                draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, warp_id(), lane, scale, qp[g], rmax[g], rsum[g], a0[g], a1[g]);
             }
         }
         barrier();
     }
-    if (wid < block_sz) {
+    if (warp_id() < block_sz) {
         unroll (g = 0..4) {
-            reg u64 out_p = ptr_add(partials, ((q_base + g) * splits_stride + split) * block_sz + wid, 264);
+            ureg u64 out_p = ptr_add(partials, ((q_base + g) * splits_stride + ctaid_y()) * block_sz + warp_id(), 264);
             stg32(ptr_add(out_p, lane << 1, 4), f32_as_u32(a0[g]));
             stg32(ptr_add(out_p, (lane << 1) + 1, 4), f32_as_u32(a1[g]));
             if (lane == 0) { stg32(ptr_add(out_p, 64, 4), f32_as_u32(rmax[g])); stg32(ptr_add(out_p, 65, 4), f32_as_u32(rsum[g])); }

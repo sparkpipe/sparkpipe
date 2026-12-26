@@ -224,7 +224,7 @@ macro mm3_idx_scan_warps(idx_kv_view, s_q, s_wsc, s_wid, seq, num_blocks, bound,
         sts32(s_wsc, tid, u32_as_f32(MM3_NEG_INF)); sts32(s_wid, tid, 0xFFFFFFFF);
     }
     barrier();
-    reg u32 has_fork = ((fork_positions[0] | fork_positions[1]) != 0) ? 1 : 0;
+    reg u32 has_fork = fork_positions[0] | fork_positions[1];
     reg u32 fork_p = 0xFFFFFFFF; reg u32 slot_off = 0;
     if (has_fork != 0) { fork_p = ldg32_persist(ptr_add(fork_positions, row, 4)); slot_off = ldg32_persist(ptr_add(slot_offsets, row, 4)); }
     reg u32 q_blk = ldg32_persist(ptr_add(row_pos, row, 4)) >> 7;
@@ -234,13 +234,13 @@ macro mm3_idx_scan_warps(idx_kv_view, s_q, s_wsc, s_wid, seq, num_blocks, bound,
     preexit();
 }
 macro mm3_gqa_block_loop(kv_view, seq, kv_h, kv_heads, blk, bound, has_fork, fork_p, slot_off, k_beg, k_end_rel, lane, q0, q1, q2, q3, qk_scale, rmax, rsum, a0, a1, a2, a3) {
-    reg u32 _k0 = blk << 7; reg u32 _kend = (_k0 + 128 < bound) ? (_k0 + 128) : bound;
-    reg u32 _sb = kv_heads * 512; reg u32 _koff = kv_h * 128 + (lane << 2); reg u32 _voff = (kv_heads + kv_h) * 128 + (lane << 2);
-    reg u32 _fast = (has_fork == 0 || _kend <= fork_p) ? 1 : 0;
+    ureg u32 _k0 = blk << 7; ureg u32 _kend = (_k0 + 128 < bound) ? (_k0 + 128) : bound;
+    ureg u32 _sb = kv_heads * 512; reg u32 _koff = kv_h * 128 + (lane << 2); reg u32 _voff = (kv_heads + kv_h) * 128 + (lane << 2);
+    ureg u32 _fast = (has_fork == 0 || _kend <= fork_p) ? 1 : 0;
     reg u64 _pbase = 0; reg u32 _pok = 0;
     if (_fast != 0) { kv_shard_slot_addr_page(kv_view, seq, _k0, blk, 0, MM3_PAGE_SLOTS, _sb, _pbase, _pok); }
-    for (reg u32 _r = k_beg; _r < k_end_rel; _r += 1) {
-        reg u32 _k = _k0 + _r;
+    for (ureg u32 _r = k_beg; _r < k_end_rel; _r += 1) {
+        ureg u32 _k = _k0 + _r;
         if (_k < _kend) {
             reg u64 _sl = _pbase; reg u32 _ok = _pok;
             if (_fast != 0) { _sl = ptr_add(_pbase, _r, _sb); }
@@ -283,24 +283,28 @@ macro mm3_gqa_load_q4(q_bf16, row, q_heads, qh, lane, q0, q1, q2, q3, rmax, rsum
     q0 = bf16_lo(_qv[0]); q1 = bf16_hi(_qv[0]); q2 = bf16_lo(_qv[1]); q3 = bf16_hi(_qv[1]);
     rmax = u32_as_f32(MM3_NEG_INF); rsum = 0.0f; a0 = 0.0f; a1 = 0.0f; a2 = 0.0f; a3 = 0.0f;
 }
-@pdl @concept(attention) template kernel[128, 80] mm3_sparse_gqa_tpl<SPLITK>(
+@pdl @concept(attention) template kernel[128, 48] mm3_sparse_gqa_tpl<SPLITK>(
     blob[56, 8] kv_view, global u16* q_bf16, global u32* topk_buf, global u32* seq_of_row,
     global u32* ctx_len, global u32* row_pos, global u32* fork_positions, global u32* slot_offsets,
     if (SPLITK == 1) global f32* split_buf, if (SPLITK == 0) global u16* out_bf16,
     u32 rows, u32 q_heads, u32 kv_heads, u32 topk_blocks, f32 qk_scale) {
     shared f32 s_acc[512]; shared f32 s_ms[8]; acqbulk();
-    reg u32 row = ctaid_x(); reg u32 qh = ctaid_y(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 tid = tid_x();
+    ureg u32 row = ctaid_x(); ureg u32 qh = ctaid_y(); ureg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 tid = tid_x();
     if (row >= rows || qh >= q_heads) { preexit(); return; }
-    reg u32 kv_h = 0; reg u32 seq = 0; reg u32 bound = 0;
+    ureg u32 kv_h = 0; ureg u32 seq = 0; ureg u32 bound = 0;
     gqa_row_kv_header(q_heads, kv_heads, qh, seq_of_row, row_pos, ctx_len, row, kv_h, seq, bound);
-    reg u32 has_fork = ((fork_positions[0] | fork_positions[1]) != 0) ? 1 : 0;
-    reg u32 fork_p = 0xFFFFFFFF; reg u32 slot_off = 0;
-    if (has_fork != 0) { fork_p = ldg32_persist(ptr_add(fork_positions, row, 4)); slot_off = ldg32_persist(ptr_add(slot_offsets, row, 4)); }
-    reg u32 tk_base = (row * kv_heads + kv_h) * topk_blocks;
+    ureg u32 has_fork = fork_positions[0] | fork_positions[1];
+    ureg u32 fork_p = 0xFFFFFFFF;
+    ureg u32 slot_off = 0;
+    if (has_fork != 0) {
+        fork_p = shfl_idx(ldg32_persist(ptr_add(fork_positions, row, 4)), 0);
+        slot_off = shfl_idx(ldg32_persist(ptr_add(slot_offsets, row, 4)), 0);
+    }
+    ureg u32 tk_base = (row * kv_heads + kv_h) * topk_blocks;
     reg f32 q0 = 0.0f; reg f32 q1 = 0.0f; reg f32 q2 = 0.0f; reg f32 q3 = 0.0f;
     reg f32 rmax = 0.0f; reg f32 rsum = 0.0f; reg f32 a0 = 0.0f; reg f32 a1 = 0.0f; reg f32 a2 = 0.0f; reg f32 a3 = 0.0f;
     if constexpr (SPLITK == 1) {
-        reg u32 sp = ctaid_z();
+        ureg u32 sp = ctaid_z();
         reg u32 blk = ldg32_persist(ptr_add(topk_buf, tk_base + sp, 4));
         reg u64 dst = ptr_add(split_buf, mul_wide_u32((row * q_heads + qh) * topk_blocks + sp, 130), 4);
         if (blk == 0xFFFFFFFF) {
@@ -315,8 +319,8 @@ macro mm3_gqa_load_q4(q_bf16, row, q_heads, qh, lane, q0, q1, q2, q3, rmax, rsum
         if (tid == 0) { stg32(ptr_add(dst, 128, 4), f32_as_u32(gmax)); stg32(ptr_add(dst, 129, 4), f32_as_u32(gsum)); }
     } else {
         mm3_gqa_load_q4(q_bf16, row, q_heads, qh, lane, q0, q1, q2, q3, rmax, rsum, a0, a1, a2, a3);
-        for (reg u32 sp = wid; sp < topk_blocks; sp += 4) {
-            reg u32 blk = ldg32_persist(ptr_add(topk_buf, tk_base + sp, 4));
+        for (ureg u32 sp = wid; sp < topk_blocks; sp += 4) {
+            ureg u32 blk = shfl_idx(ldg32_persist(ptr_add(topk_buf, tk_base + sp, 4)), 0);
             if (blk != 0xFFFFFFFF) {
                 mm3_gqa_block_loop(kv_view, seq, kv_h, kv_heads, blk, bound, has_fork, fork_p, slot_off, 0, 128, lane, q0, q1, q2, q3, qk_scale, rmax, rsum, a0, a1, a2, a3);
             }
@@ -332,7 +336,7 @@ instantiate mm3_sparse_gqa_tpl<1> as mm3_sparse_gqa_splitk;
 instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
 @pdl @concept(attention) kernel[128, 48] mm3_sparse_gqa_reduce(
     global f32* split_buf, global u16* out_bf16, u32 rows, u32 q_heads, u32 topk_blocks) {
-    acqbulk(); reg u32 row = ctaid_x(); reg u32 qh = ctaid_y();
+    acqbulk(); ureg u32 row = ctaid_x(); reg u32 qh = ctaid_y();
     if (row >= rows || qh >= q_heads) { preexit(); return; }
     reg u32 tid = tid_x(); reg u32 base = (row * q_heads + qh) * topk_blocks;
     reg f32 gmax = u32_as_f32(MM3_NEG_INF); reg f32 gsum = 0.0f; reg f32 acc = 0.0f;
@@ -370,7 +374,7 @@ instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
 @pdl @concept(route_topk) kernel[32, 48] mm3_moe_route_f32(
     global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
     u32 rows, u32 experts, u32 expert_first, u32 local_experts, u32 top_k, f32 route_scale) {
-    acqbulk(); reg u32 row = ctaid_x();
+    acqbulk(); ureg u32 row = ctaid_x();
     if (row >= rows) { preexit(); return; }
     reg u32 lane = lane_id();
     reg u32 ch_e = 0; reg f32 ch_w = 0.0f; reg f32 inv_w = 0.0f;
@@ -382,7 +386,7 @@ instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
     }
     preexit();
 }
-@pdl @concept(moe) kernel[256, 80] mm3_moe_nvfp4_w1w3(
+@pdl @concept(moe) kernel[256, 40] mm3_moe_nvfp4_w1w3(
     global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob,
     global u32* act_bf16, global u32* route_idx, global u16* out_inter_bf16,
     u32 rows, u32 local_experts, u32 top_k, u32 hidden, u32 inter, f32 alpha, f32 limit) {

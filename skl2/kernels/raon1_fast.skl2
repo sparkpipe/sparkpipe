@@ -409,16 +409,6 @@ macro r1m_epilogue(IS_SITU, desc, bases, acc_g, acc_u) {
 instantiate raon1_glu_mma_tpl<0> as raon1_silu_mma;
 instantiate raon1_glu_mma_tpl<1> as raon1_situ_mma;
 
-macro r1f_mla_page(pbase, ntok, sh_q, acc) {
-    pipeline(2) for (reg u32 t_ = warp_id(); t_ < ntok; t_ += 8) {
-        reg u32x4 k0_ = ldg128_stream(ptr_add(pbase, t_ * R1_MLA_SLOT_BYTES + (lane_id() << 4), 1));
-        reg u32x4 k1_ = ldg128_stream(ptr_add(pbase, t_ * R1_MLA_SLOT_BYTES + 512 + (lane_id() << 4), 1));
-        reg u32 ti_ = t_;
-        reg u32 kpe_ = ldg32_stream(ptr_add(pbase, ti_ * R1_MLA_SLOT_BYTES + 1024 + (lane_id() << 2), 1));
-        mla_accum(k0_, k1_, kpe_, sh_q, acc);
-    }
-}
-
 macro r1f_mla_bounds(IS_SPLIT, desc, out_seq, out_tb, out_te) {
     out_seq = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 8), ctaid_x(), 4)), 0);
     ureg u32 pos_ = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 24), ctaid_x(), 4)), 0);
@@ -452,8 +442,7 @@ macro r1f_mla_scan(kv_view, bnd, sh_q, acc) {
             ureg u32 r0_ = (bnd[1] > t0_) ? (bnd[1] - t0_) : 0;
             ureg u32 r1_ = (bnd[2] < t0_ + 128) ? (bnd[2] - t0_) : 128;
             ureg u64 pb_ = ptr_add(param_u64(kv_view, 0), (phys_ << 7) + r0_, R1_MLA_SLOT_BYTES);
-            ureg u32 nt_ = r1_ - r0_;
-            r1f_mla_page(pb_, nt_, sh_q, acc);
+            mla_page_scan(pb_, r1_ - r0_, sh_q, acc);
         }
     }
 }
@@ -500,9 +489,9 @@ macro r1f_mla_store(IS_SPLIT, desc, out_v) {
     }
     ureg u32 bnd[3];
     r1f_mla_bounds(IS_SPLIT, desc, bnd[0], bnd[1], bnd[2]);
-    reg u64 qr = ptr_add(param_u64(desc, 0), mul_wide_u32(ctaid_x() * param_u32(desc, 44) + ctaid_y(), 144), 8);
-    reg f32 qks = u32_as_f32(param_u32(desc, 52));
     if (tid_x() < 144) {
+        ureg u64 qr = ptr_add(param_u64(desc, 0), mul_wide_u32(ctaid_x() * param_u32(desc, 44) + ctaid_y(), 144), 8);
+        reg f32 qks = u32_as_f32(param_u32(desc, 52));
         reg u32x2 pk = ldg64_persist(ptr_add(qr, tid_x(), 8));
         sts128(sh_q, tid_x() << 2, pack_f32x4(
             bf16_lo(pk[0]) * qks, bf16_hi(pk[0]) * qks,
@@ -529,5 +518,5 @@ macro r1f_mla_store(IS_SPLIT, desc, out_v) {
     preexit();
 }
 
-instantiate raon1_mla_fast_tpl<1, 56> as raon1_mla_sk_fast;
+instantiate raon1_mla_fast_tpl<1, 48> as raon1_mla_sk_fast;
 instantiate raon1_mla_fast_tpl<0, 48> as raon1_mla_pf_fast;

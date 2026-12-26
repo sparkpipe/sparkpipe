@@ -61,7 +61,8 @@ macro fp8_b1_chunk(w_row, sc_row, act_p, c, acc) {
             pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
                 reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
                 reg u32 ci = c;
-                bf16_dot8_acc(acc, wv, ldg128_persist(ptr_add(act, ci, 16)));
+                reg u32x4 av = ldg128_persist(ptr_add(act, ci, 16));
+                bf16_dot8_regs(acc, wv, av);
             }
         }
         warp_sum_down(acc);
@@ -130,9 +131,11 @@ instantiate std_linear_b1_tpl<2, 1> as std_linear_bf16_sk4;
 instantiate std_linear_swiglu_q_tpl<0> as std_linear_swiglu_nvfp;
 instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
 
-macro swiglu_bf16_dot2(acc, w, a) {
-    acc = fma(bf16_lo(w), bf16_lo(a), acc);
-    acc = fma(bf16_hi(w), bf16_hi(a), acc);
+macro swiglu_bf16_dot4(acc, w0, w1, a) {
+    acc = fma(bf16_lo(w0), bf16_lo(a[0]), acc);
+    acc = fma(bf16_hi(w0), bf16_hi(a[0]), acc);
+    acc = fma(bf16_lo(w1), bf16_lo(a[1]), acc);
+    acc = fma(bf16_hi(w1), bf16_hi(a[1]), acc);
 }
 
 @pdl @concept(linear) kernel[BLOCK256, 40] std_linear_swiglu_bf16(
@@ -150,15 +153,17 @@ macro swiglu_bf16_dot2(acc, w, a) {
     ureg u32 chunks = in_dim >> 3;
     ureg u64 wg = ptr_add(weight, col, chunks << 4);
     ureg u64 wu = ptr_add(wg, ffn_rows * chunks, 16);
+    ureg u64 act_u = act;
     pipeline(3) for (reg u32 c = lane_id(); c < chunks; c += 32) {
         reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
         reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
-        reg u32 ci = c;
-        unroll (k = 0..4) {
-            reg u32 ak = ldg32_persist(ptr_add(act, (ci << 2) + k, 4));
-            swiglu_bf16_dot2(ag, v0[k], ak);
-            swiglu_bf16_dot2(au, v1[k], ak);
-        }
+        reg u32 ci = c << 1;
+        reg u32x2 a0 = ldg64_persist(ptr_add(act_u, ci, 8));
+        swiglu_bf16_dot4(ag, v0[0], v0[1], a0);
+        swiglu_bf16_dot4(au, v1[0], v1[1], a0);
+        a0 = ldg64_persist(ptr_add(act_u, ci + 1, 8));
+        swiglu_bf16_dot4(ag, v0[2], v0[3], a0);
+        swiglu_bf16_dot4(au, v1[2], v1[3], a0);
     }
     warp_sum_down(ag);
     warp_sum_down(au);
