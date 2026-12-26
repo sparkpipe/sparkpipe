@@ -1818,7 +1818,8 @@ CEILING = 381715
 # numbers, string/char literals, operators, punctuators; whitespace, blank lines, and
 # comments are ignored so reformatting/wrapping lines changes the count by ZERO).
 # Folded tests/code_size_budget/lw-skl2-sm120-perf.txt (+522 lines) into the baseline.
-CEILING = 3349874
+# Spine Git/CI MCP v1.4.0: trailing-slash URL sanitizer, 16 MiB Content-Length guard, 60s mirror autosync, and mcp_tool_telemetry_stats.
+CEILING = 3351923
 # Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
 INFERENCE_CEILING = 1919911
 SKL2_CEILING = 1108512

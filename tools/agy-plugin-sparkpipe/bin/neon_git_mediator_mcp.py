@@ -1,34 +1,39 @@
 #!/usr/bin/env python3
-"""Fast <=960 B Git/Worktree/Ratchet/CI Endpoints for 100G Spine dsv4.1-1214 Tool-Mediator MCP."""
+"""Fast <=960 B Git/Worktree/Ratchet/CI/Telemetry Endpoints for 100G Spine dsv4.1-1214 Tool-Mediator MCP."""
 import argparse, concurrent.futures as cf, hashlib, http.client, http.server
 import json, os, re, socket, socketserver, subprocess, sys, time
 from pathlib import Path
+
+_SELF_DIR = str(Path(__file__).resolve().parent)
+if _SELF_DIR not in sys.path:
+    sys.path.insert(0, _SELF_DIR)
+import neon_mcp_telemetry as _tlm
+from neon_mcp_telemetry import (
+    GH_URL_SLUG_RE, MIRROR_SYNC_INTERVAL_SEC, _MIRROR_LAST_SYNC,
+    normalize_repo_url as _normalize_repo_url, record_tool_telemetry,
+    refresh_mirror_if_stale, reset_tool_telemetry, start_mirror_autosync_timer, sync_all_mirrors,
+)
+
 SERVER_NAME = "sparkpipe-git-mediator"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 AXIOM_ID = "AXIOM-001"
 LAW_ID = "100%_DRY_ZERO_DEBT"
 MAX_MCP_BYTES = 960
+MAX_CONTENT_LENGTH_BYTES = 16 * 1024 * 1024
 FROZEN_PATHS = (
     os.path.join("/Users/mac", "sparkpipe"), os.path.join("/Users/mac", "centaur"),
     os.path.join("/srv/workspace", "sparkpipe"), os.path.join("/srv/workspace", "centaur"),
 )
 SEALED_FILES = (
-    "tests/cmetric_lib.py",
-    "tests/mmetric_lib.py",
-    "tools/cmetric.py",
-    "tools/mmetric.py",
-    "site/rais.js",
-    "site/rais-data.json",
-    "model_contracts/must_work_targets.json",
-    "tests/test_no_cheating.py",
+    "tests/cmetric_lib.py", "tests/mmetric_lib.py", "tools/cmetric.py",
+    "tools/mmetric.py", "site/rais.js", "site/rais-data.json",
+    "model_contracts/must_work_targets.json", "tests/test_no_cheating.py",
     "memcore/src/longmem_metrics.c",
 )
 SPINE_HOSTS = {"quad5090-1": "10.10.254.1", "quad5090-2": "10.10.254.2"}
 SPINE_ALIASES = {
-    "10.10.254.1": "quad5090-1",
-    "10.10.254.2": "quad5090-2",
-    "172.30.0.36": "quad5090-1",
-    "172.30.3.235": "quad5090-2",
+    "10.10.254.1": "quad5090-1", "10.10.254.2": "quad5090-2",
+    "172.30.0.36": "quad5090-1", "172.30.3.235": "quad5090-2",
 }
 FAIL_LINE_RE = re.compile(
     r"(^FAIL\b|\bNEW VIOLATION\b|\bREGRESSION\b|\berror:|AssertionError|"
@@ -80,19 +85,27 @@ GIT_MEDIATOR_TOOLS = [
             },
         },
     },
+    {
+        "name": "mcp_tool_telemetry_stats",
+        "description": "Read-only MCP + dsv4.1 tool-call telemetry counters (calls, errors, p50/p95 ms by tool).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"tool_filter": {"type": "string"}, "include_types": {"type": "boolean"}},
+        },
+    },
 ]
+def get_telemetry_snapshot(tool_filter="", include_types=True):
+    return _tlm.get_telemetry_snapshot(SERVER_NAME, tool_filter=tool_filter, include_types=include_types)
+def mcp_tool_telemetry_stats(args):
+    a = args if isinstance(args, dict) else {}
+    return _pack_under_1kb(get_telemetry_snapshot(a.get("tool_filter", ""), a.get("include_types", True) is not False))
 def _clean_slug(val, fallback="dev-d"):
     out = SLUG_RE.sub("-", str(val or "").strip()).strip("-")
     return out if out else fallback
 def _git_ident(dev):
     clean = _clean_slug(dev)
     name, mail = f"Autonomous Neon {clean}", f"neon-{clean}@sparkpipe.local"
-    return {
-        "GIT_AUTHOR_NAME": name,
-        "GIT_AUTHOR_EMAIL": mail,
-        "GIT_COMMITTER_NAME": name,
-        "GIT_COMMITTER_EMAIL": mail,
-    }
+    return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": mail, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": mail}
 def _gh_bin():
     cand = str(Path.home() / ".local" / "bin" / "gh")
     return cand if os.path.isfile(cand) else "gh"
@@ -117,25 +130,15 @@ def _run(cmd, cwd=None, timeout=25.0, extra_env=None):
     lbin = str(Path.home() / ".local" / "bin")
     std_path = "/usr/lib/ccache:/opt/homebrew/opt/ccache/libexec:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     env = {
-        **os.environ,
-        "PATH": f"{lbin}:{std_path}:{os.environ.get('PATH', '')}",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GH_PROMPT_DISABLED": "1",
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "safe.directory",
-        "GIT_CONFIG_VALUE_0": "*",
+        **os.environ, "PATH": f"{lbin}:{std_path}:{os.environ.get('PATH', '')}",
+        "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*",
     }
-    if extra_env:
-        env.update(extra_env)
+    if extra_env: env.update(extra_env)
     try:
         proc = subprocess.run(
-            cmd,
-            shell=isinstance(cmd, str),
-            cwd=str(cwd) if cwd else None,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
+            cmd, shell=isinstance(cmd, str), cwd=str(cwd) if cwd else None,
+            env=env, capture_output=True, text=True, timeout=timeout,
         )
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
@@ -154,12 +157,17 @@ def _check_not_frozen(worktree):
                     return f"refactor_freeze violation: {worktree} touches protected {frozen}"
     return None
 def _resolve_repo(repo_arg):
-    clean = str(repo_arg or "sparkpipe").strip()
-    local_p = Path(clean)
-    if clean.startswith(("/", ".")) or local_p.exists():
-        rp = local_p.resolve()
-        is_bare = (rp / "objects").is_dir()
-        return local_p.stem or "local", str(rp), (rp if is_bare else None)
+    clean = _normalize_repo_url(repo_arg or "sparkpipe")
+    m_gh = GH_URL_SLUG_RE.match(clean)
+    if m_gh:
+        clean = m_gh.group(1)
+    else:
+        local_p = Path(clean)
+        if clean.startswith(("/", ".")) or local_p.exists():
+            rp = local_p.resolve()
+            is_bare = (rp / "objects").is_dir()
+            return local_p.stem or "local", str(rp), (rp if is_bare else None)
+        clean = re.sub(r"\.git$", "", clean, flags=re.I).strip("/")
     low = clean.lower()
     if low in ("sparkpipe", "sparkpipe/sparkpipe"):
         slug, short = "sparkpipe/sparkpipe", "sparkpipe"
@@ -173,13 +181,18 @@ def _resolve_repo(repo_arg):
     else:
         h = Path.home()
         cands = (
-            Path("/srv/mirrors") / f"{short}.git",
-            h / f"{short}.git",
+            Path("/srv/mirrors") / f"{short}.git", h / f"{short}.git",
             h / ".cache" / "neon-git-mirrors" / f"{slug.replace('/', '_')}.git",
             Path("/home/user") / f"{short}.git",
         )
     mirror = next((p for p in cands if (p / "objects").is_dir()), None)
     return slug, f"https://github.com/{slug}.git", mirror
+def _sanitize_worktree_origin(wt):
+    rem = _run("git config --get remote.origin.url", cwd=wt, timeout=3.0)[1].strip()
+    norm = _normalize_repo_url(rem)
+    if rem and norm != rem:
+        _run(["git", "remote", "set-url", "origin", norm], cwd=wt, timeout=3.0)
+    return norm
 def _resolve_spine(spine_host, seed):
     self_h = socket.gethostname().split(".")[0].lower()
     default_h = self_h if self_h in SPINE_HOSTS else "quad5090-1"
@@ -197,6 +210,18 @@ def _pack_under_1kb(payload, limit=MAX_MCP_BYTES):
     dump = lambda obj: json.dumps(obj, separators=(",", ":"), ensure_ascii=True)
     raw = dump(data)
     if len(raw.encode("utf-8")) <= limit: return raw
+    if "dsv41_by_type" in data:
+        data["dsv41_by_type"] = dict(list((data.get("dsv41_by_type") or {}).items())[:4])
+        raw = dump(data)
+        if len(raw.encode("utf-8")) <= limit: return raw
+    if "by_tool" in data and isinstance(data["by_tool"], dict):
+        items = sorted(data["by_tool"].items(), key=lambda kv: -kv[1].get("calls", 0))
+        while items and len(raw.encode("utf-8")) > limit:
+            items = items[:-1]
+            data["by_tool"] = dict(items)
+            data.pop("dsv41_by_type", None)
+            raw = dump(data)
+        if len(raw.encode("utf-8")) <= limit: return raw
     for key in ("failures", "issues", "conflicts"):
         if isinstance(data.get(key), list):
             data[key] = [str(x)[:120] for x in data[key][:3]]
@@ -222,13 +247,13 @@ def _pack_under_1kb(payload, limit=MAX_MCP_BYTES):
     return dump({"ok": bool(data.get("ok")), "tool": "", "err": ""})
 def _ensure_excludes(wt):
     excl = wt / ".git" / "info" / "exclude"
-    if not excl.parent.is_dir():
-        return
+    if not excl.parent.is_dir(): return
     cur = excl.read_text(encoding="utf-8", errors="ignore") if excl.is_file() else ""
     extra = [pat for pat in (".neon/", "tools_local/") if pat not in cur.splitlines()]
     if extra:
         excl.write_text(cur.rstrip("\n") + "\n" + "\n".join(extra) + "\n", encoding="utf-8")
-def _sync_from_mirror(wt, mirror):
+def _sync_from_mirror(wt, mirror, remote_url=""):
+    refresh_mirror_if_stale(mirror, remote_url=remote_url)
     alt = wt / ".git" / "objects" / "info" / "alternates"
     if alt.parent.is_dir():
         obj_dir = str((mirror / "objects").resolve())
@@ -237,9 +262,9 @@ def _sync_from_mirror(wt, mirror):
             alt.write_text((cur.rstrip("\n") + "\n" + obj_dir + "\n").lstrip("\n"), encoding="utf-8")
     _run(["git", "fetch", str(mirror), "+refs/heads/*:refs/remotes/origin/*"], cwd=wt, timeout=8.0)
 def _fetch_base_ref(wt, base, mirror=None, prefer_mirror=False):
+    rem = _sanitize_worktree_origin(wt)
     if mirror is not None:
-        _sync_from_mirror(wt, mirror)
-    rem = _run("git config --get remote.origin.url", cwd=wt, timeout=3.0)[1].strip()
+        _sync_from_mirror(wt, mirror, remote_url=rem)
     is_gh = rem.startswith(("https://github.com/", "http://github.com/", "git@github.com:"))
     ref_name = f"refs/remotes/origin/{base}"
     has_orig = lambda: _run(["git", "show-ref", "--verify", "--quiet", ref_name], cwd=wt, timeout=3.0)[0] == 0
@@ -252,18 +277,21 @@ def _fetch_base_ref(wt, base, mirror=None, prefer_mirror=False):
     rc2, _, err2 = _run(["git", "fetch", "--prune", "origin", base], cwd=wt, timeout=15.0)
     return (0, "FETCH_HEAD", "") if rc2 == 0 else (rc or rc2, base, err or err2)
 def _init_clone_if_needed(wt, mirror, remote_url):
+    remote_url = _normalize_repo_url(remote_url)
     if (wt / ".git").exists():
+        _sanitize_worktree_origin(wt)
         if mirror is not None:
-            _sync_from_mirror(wt, mirror)
+            _sync_from_mirror(wt, mirror, remote_url=remote_url)
             return 0, "", True
         alt = wt / ".git" / "objects" / "info" / "alternates"
         has_alt = alt.is_file() and bool(alt.read_text(encoding="utf-8", errors="ignore").strip())
         return 0, "", has_alt
     wt.parent.mkdir(parents=True, exist_ok=True)
     if mirror is not None:
+        refresh_mirror_if_stale(mirror, remote_url=remote_url)
         rc, _, _ = _run(["git", "clone", "--shared", "--no-checkout", str(mirror), str(wt)], timeout=20.0)
         if rc == 0:
-            _sync_from_mirror(wt, mirror)
+            _sync_from_mirror(wt, mirror, remote_url=remote_url)
             _run(["git", "remote", "set-url", "origin", remote_url], cwd=wt, timeout=5.0)
             return 0, "", True
     if remote_url.startswith("https://github.com/") and not _github_direct_ok():
@@ -278,10 +306,7 @@ def _checkout_worktree_branch(wt, base, branch, mirror, args):
         has_rem = _run(["git", "show-ref", "--verify", "--quiet", rem_ref], cwd=wt, timeout=5.0)[0] == 0
         base_ref = rem_ref if has_rem else "HEAD"
     has_br = _run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=wt, timeout=5.0)[0] == 0
-    if args.get("reset_to_base") or not has_br:
-        co_cmd = ["git", "checkout", "-B", branch, base_ref]
-    else:
-        co_cmd = ["git", "checkout", branch]
+    co_cmd = ["git", "checkout", "-B", branch, base_ref] if (args.get("reset_to_base") or not has_br) else ["git", "checkout", branch]
     rc_co, _, err_co = _run(co_cmd, cwd=wt, timeout=15.0)
     return rc_co, base_ref, (err_co or err_f).strip()[-200:]
 def git_worktree_prepare(args):
@@ -304,8 +329,7 @@ def git_worktree_prepare(args):
     wt = Path(wt_str)
     rc_cl, err_cl, used_mirror = _init_clone_if_needed(wt, mirror, remote_url)
     if rc_cl != 0:
-        err_tail = err_cl.strip()[-200:]
-        return _pack_under_1kb({"ok": False, "tool": "git_worktree_prepare", "repo": slug, "err": err_tail})
+        return _pack_under_1kb({"ok": False, "tool": "git_worktree_prepare", "repo": slug, "err": err_cl.strip()[-200:]})
     rc_co, base_ref, err_msg = _checkout_worktree_branch(wt, base, branch, mirror, args)
     if rc_co != 0:
         return _pack_under_1kb({"ok": False, "tool": "git_worktree_prepare", "wt": str(wt), "err": err_msg})
@@ -315,32 +339,17 @@ def git_worktree_prepare(args):
     st_lines = _run("git status --porcelain", cwd=wt, timeout=8.0)[1].splitlines()
     dirty = len([ln for ln in st_lines if ln.strip()])
     return _pack_under_1kb({
-        "ok": True,
-        "tool": "git_worktree_prepare",
-        "repo": slug,
-        "dev": dev,
-        "wt": str(wt),
-        "branch": branch,
-        "base_sha": base_sha,
-        "head_sha": head_sha,
-        "mirror": used_mirror,
-        "dirty": dirty,
-        "spine": spine,
-        "ms": int((time.monotonic() - t0) * 1000),
+        "ok": True, "tool": "git_worktree_prepare", "repo": slug, "dev": dev,
+        "wt": str(wt), "branch": branch, "base_sha": base_sha, "head_sha": head_sha,
+        "mirror": used_mirror, "dirty": dirty, "spine": spine, "ms": int((time.monotonic() - t0) * 1000),
     })
 BARE_INT_DECL_RE = re.compile(
     r"\b(?:unsigned|signed)\s+(?:long\s+long|long|short|int)\b|"
     r"\b(?:long\s+long|long|short|int|unsigned)\b"
 )
 MAIN_ENTRY_RE = re.compile(r"\bint\s+main\s*\([^)]*\)")
-STRUCT_BLOCK_RE = re.compile(
-    r"\b(?:typedef\s+)?(?:struct|enum)\s+[A-Za-z_][A-Za-z0-9_]*\s*\{([^}]{24,2400})\}",
-    re.S,
-)
-SKL2_DEF_RE = re.compile(
-    r"\b(?:kernel|macro)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*\{([^}]{32,3200})\}",
-    re.S,
-)
+STRUCT_BLOCK_RE = re.compile(r"\b(?:typedef\s+)?(?:struct|enum)\s+[A-Za-z_][A-Za-z0-9_]*\s*\{([^}]{24,2400})\}", re.S)
+SKL2_DEF_RE = re.compile(r"\b(?:kernel|macro)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*\{([^}]{32,3200})\}", re.S)
 DATA_ARRAY_RE = re.compile(r"=\s*\{([^{}]{48,2400})\}\s*;", re.S)
 def _norm_dry_sig(raw):
     s = re.sub(r"\s+", " ", raw).strip()
@@ -530,8 +539,7 @@ def _run_repo_ratchets(wt, touched, test_cmd):
     ]
     active = [(n, c) for n, c, en in specs if en]
     for n, _, en in specs:
-        if not en:
-            gates[n] = "skip"
+        if not en: gates[n] = "skip"
     with cf.ThreadPoolExecutor(max_workers=max(1, len(active))) as pool:
         futs = {n: pool.submit(_run, c, wt, 40.0, None) for n, c in active}
         for n, _ in active:
@@ -555,18 +563,13 @@ def _upsert_github_pr(wt, repo_slug, branch, base, dev, title, body):
         num = prs[0].get("number")
         if title or body:
             cmd = [gh, "pr", "edit", str(num), "-R", repo_slug]
-            if title:
-                cmd.extend(["--title", title])
-            if body:
-                cmd.extend(["--body", body])
+            if title: cmd.extend(["--title", title])
+            if body: cmd.extend(["--body", body])
             _run(cmd, cwd=wt, timeout=12.0)
         return True, {"pr": num, "url": prs[0].get("url")}, None
     pr_t = title or branch
     pr_b = body or f"Automated PR from `{dev}` on `{branch}`."
-    create_cmd = [
-        gh, "pr", "create", "-R", repo_slug, "--head", branch,
-        "--base", base, "--title", pr_t, "--body", pr_b,
-    ]
+    create_cmd = [gh, "pr", "create", "-R", repo_slug, "--head", branch, "--base", base, "--title", pr_t, "--body", pr_b]
     rc_n, out_n, err_n = _run(create_cmd, cwd=wt, timeout=18.0)
     if rc_n != 0: return False, {}, f"pr_create_failed:{err_n.strip()[-140:]}"
     url = out_n.strip().splitlines()[-1] if out_n.strip() else ""
@@ -577,25 +580,18 @@ def _commit_and_ship(wt, dev, base, commit_msg, ship, pr_title, pr_body):
     if commit_msg:
         _run("git add -A", cwd=wt, timeout=10.0)
         if _run("git diff --cached --quiet", cwd=wt, timeout=5.0)[0] != 0:
-            rc_c, _, err_c = _run(
-                ["git", "commit", "-m", commit_msg],
-                cwd=wt,
-                timeout=15.0,
-                extra_env=_git_ident(dev),
-            )
+            rc_c, _, err_c = _run(["git", "commit", "-m", commit_msg], cwd=wt, timeout=15.0, extra_env=_git_ident(dev))
             if rc_c != 0: return False, meta, f"commit_failed:{err_c.strip()[-140:]}"
             meta["committed"] = True
     if not ship: return True, meta, None
+    rem = _sanitize_worktree_origin(wt)
     branch = _run("git rev-parse --abbrev-ref HEAD", cwd=wt, timeout=5.0)[1].strip()
     rc_p, _, err_p = _run(["git", "push", "-u", "origin", f"HEAD:refs/heads/{branch}"], cwd=wt, timeout=35.0)
     if rc_p != 0: return False, meta, f"push_failed:{err_p.strip()[-140:]}"
     meta["shipped"] = True
-    rem = _run("git config --get remote.origin.url", cwd=wt, timeout=5.0)[1].strip()
     m_repo = re.search(r"github\.com[:/]([^/]+/[^/.]+)", rem)
     if not m_repo: return True, meta, None
-    ok_pr, pr_meta, pr_err = _upsert_github_pr(
-        wt, m_repo.group(1), branch, base, dev, pr_title or commit_msg, pr_body
-    )
+    ok_pr, pr_meta, pr_err = _upsert_github_pr(wt, m_repo.group(1), branch, base, dev, pr_title or commit_msg, pr_body)
     meta.update(pr_meta)
     return ok_pr, meta, pr_err
 def git_preflight_and_ship(args):
@@ -604,8 +600,7 @@ def git_preflight_and_ship(args):
     if freeze_err: return _pack_under_1kb({"ok": False, "tool": "git_preflight_and_ship", "err": freeze_err})
     wt = Path(wt_str)
     if not (wt / ".git").exists():
-        err_res = {"ok": False, "tool": "git_preflight_and_ship", "wt": wt_str, "err": "worktree missing .git"}
-        return _pack_under_1kb(err_res)
+        return _pack_under_1kb({"ok": False, "tool": "git_preflight_and_ship", "wt": wt_str, "err": "worktree missing .git"})
     dev = _clean_slug(args.get("dev"), "dev-d")
     base = str(args.get("base") or "main").strip() or "main"
     orig_ref = f"refs/remotes/origin/{base}"
@@ -619,30 +614,19 @@ def git_preflight_and_ship(args):
     ship_meta = {}
     if ok and (args.get("commit_msg") or args.get("ship")):
         ok_s, ship_meta, ship_err = _commit_and_ship(
-            wt,
-            dev,
-            base,
-            str(args.get("commit_msg") or "").strip(),
-            bool(args.get("ship")),
-            str(args.get("pr_title") or "").strip(),
-            str(args.get("pr_body") or "").strip(),
+            wt, dev, base, str(args.get("commit_msg") or "").strip(),
+            bool(args.get("ship")), str(args.get("pr_title") or "").strip(), str(args.get("pr_body") or "").strip(),
         )
         if not ok_s and ship_err:
             ok = False
             issues.append(ship_err)
     res = {
-        "ok": ok,
-        "tool": "git_preflight_and_ship",
-        "axiom": AXIOM_ID,
-        "law": LAW_ID,
-        "wt": str(wt),
-        "branch": _run("git rev-parse --abbrev-ref HEAD", cwd=wt, timeout=5.0)[1].strip(),
+        "ok": ok, "tool": "git_preflight_and_ship", "axiom": AXIOM_ID, "law": LAW_ID,
+        "wt": str(wt), "branch": _run("git rev-parse --abbrev-ref HEAD", cwd=wt, timeout=5.0)[1].strip(),
         "sha": _run("git rev-parse --short=12 HEAD", cwd=wt, timeout=5.0)[1].strip(),
-        "gates": gates,
-        "issues": issues,
+        "gates": gates, "issues": issues,
     }
-    if tok:
-        res["tok"] = tok
+    if tok: res["tok"] = tok
     res.update({k: v for k, v in ship_meta.items() if v})
     return _pack_under_1kb(res)
 def _synthesize_fix_hint(failures, conflicts, merge_state, bad_checks=()):
@@ -658,19 +642,17 @@ def _synthesize_fix_hint(failures, conflicts, merge_state, bad_checks=()):
     if merge_state == "dirty": return "Branch has merge conflicts with base; rebase onto origin/main."
     if failures: return f"Fix root error: {failures[0][:110]}"
     if bad_checks:
-        checks_str = ", ".join(bad_checks[:3])
-        return f"Failed CI checks ({checks_str}); run git_preflight_and_ship in worktree to reproduce."
+        return f"Failed CI checks ({', '.join(bad_checks[:3])}); run git_preflight_and_ship in worktree to reproduce."
     return "All checked gates clean."
 def _query_dsv41_hint(prompt):
+    ts = time.monotonic()
     body = json.dumps({
         "model": "deepseek-v4.1-flash",
         "messages": [
             {"role": "system", "content": "Reply with ONE <=18-word root-cause fix instruction."},
             {"role": "user", "content": prompt[:1200]},
         ],
-        "max_tokens": 64,
-        "temperature": 0.0,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "max_tokens": 64, "temperature": 0.0, "chat_template_kwargs": {"enable_thinking": False},
     }).encode("utf-8")
     for host in ("127.0.0.1", "10.10.254.1", "10.10.254.2", "100.123.97.61"):
         conn = http.client.HTTPConnection(host, 8633, timeout=1.5)
@@ -680,11 +662,14 @@ def _query_dsv41_hint(prompt):
             if resp.status == 200:
                 obj = json.loads(resp.read(32768).decode("utf-8", errors="replace"))
                 txt = ((obj.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-                if txt.strip(): return " ".join(txt.strip().split())[:135]
+                if txt.strip():
+                    record_tool_telemetry("dsv41:git_ci_hint", (time.monotonic() - ts) * 1000.0, is_error=False)
+                    return " ".join(txt.strip().split())[:135]
         except Exception:
             pass
         finally:
             conn.close()
+    record_tool_telemetry("dsv41:git_ci_hint", (time.monotonic() - ts) * 1000.0, is_error=True)
     return None
 def _rebase_worktree(wt, base, dev="dev-d", mirror=None):
     rc_f, target, err_f = _fetch_base_ref(wt, base, mirror=mirror, prefer_mirror=_is_spine_node())
@@ -706,11 +691,10 @@ def _gh_json(args, timeout=12.0):
 def _mirror_pr_triage(slug, mirror, pr_num, branch, base, failures):
     url = f"https://github.com/{slug}/pull/{pr_num}" if pr_num else ""
     if mirror is None: return pr_num, "", url, "clean", {}, failures
+    refresh_mirror_if_stale(mirror, remote_url=f"https://github.com/{slug}.git")
     cands = []
-    if pr_num:
-        cands.append(f"refs/pull/{pr_num}/head")
-    if branch:
-        cands.extend((f"refs/heads/{branch}", f"refs/remotes/origin/{branch}", branch))
+    if pr_num: cands.append(f"refs/pull/{pr_num}/head")
+    if branch: cands.extend((f"refs/heads/{branch}", f"refs/remotes/origin/{branch}", branch))
     sha = ""
     for ref in cands:
         rc, out, _ = _run(["git", f"--git-dir={mirror}", "rev-parse", "--verify", "--quiet", ref], timeout=4.0)
@@ -757,8 +741,7 @@ def _fetch_github_pr_triage(slug, mirror, pr_num, branch, base, failures):
 def _triage_local_worktree(wt_str, branch, base, dev, mirror, do_rebase):
     freeze_err = _check_not_frozen(wt_str)
     if freeze_err:
-        err_p = {"ok": False, "tool": "git_rebase_and_ci_triage", "err": freeze_err}
-        return branch, None, [], "", _pack_under_1kb(err_p)
+        return branch, None, [], "", _pack_under_1kb({"ok": False, "tool": "git_rebase_and_ci_triage", "err": freeze_err})
     wt = Path(wt_str)
     if not (wt / ".git").exists(): return branch, None, [], "", None
     branch = branch or _run("git rev-parse --abbrev-ref HEAD", cwd=wt, timeout=5.0)[1].strip()
@@ -795,60 +778,46 @@ def git_rebase_and_ci_triage(args):
             slug, mirror, pr_num, branch, base, failures
         )
         sha = gh_sha or sha
-        if not conflicts:
-            merge_state = gh_state
+        if not conflicts: merge_state = gh_state
     bad_states = ("failure", "timed_out", "cancelled", "action_required", "conflict")
     bad_list = [k for k, v in checks_map.items() if v in bad_states]
-    ok = (
-        (rebased is not False)
-        and not conflicts
-        and not bad_list
-        and not failures
-        and merge_state not in ("dirty", "conflict")
-    )
+    ok = (rebased is not False) and not conflicts and not bad_list and not failures and merge_state not in ("dirty", "conflict")
     fix = _synthesize_fix_hint(failures, conflicts, merge_state, bad_list)
     if args.get("mediate_llm") and (failures or conflicts or bad_list):
-        llm_q = (
-            f"repo={slug} pr={pr_num} state={merge_state} "
-            f"bad_checks={bad_list} conflicts={conflicts} failures={failures}"
-        )
+        llm_q = f"repo={slug} pr={pr_num} state={merge_state} bad_checks={bad_list} conflicts={conflicts} failures={failures}"
         fix = _query_dsv41_hint(llm_q) or fix
-    res = {
-        "ok": ok,
-        "tool": "git_rebase_and_ci_triage",
-        "repo": slug,
-        "mergeable": merge_state,
-        "checks": checks_map,
-        "failures": failures,
-        "fix": fix,
-    }
+    res = {"ok": ok, "tool": "git_rebase_and_ci_triage", "repo": slug, "mergeable": merge_state, "checks": checks_map, "failures": failures, "fix": fix}
     for k, v in (("pr", pr_num), ("url", pr_url), ("sha", sha), ("conflicts", conflicts)):
-        if v:
-            res[k] = v
-    if rebased is not None:
-        res["rebased"] = rebased
+        if v: res[k] = v
+    if rebased is not None: res["rebased"] = rebased
     return _pack_under_1kb(res)
 GIT_MEDIATOR_HANDLERS = {
     "git_worktree_prepare": git_worktree_prepare,
     "git_preflight_and_ship": git_preflight_and_ship,
     "git_rebase_and_ci_triage": git_rebase_and_ci_triage,
+    "mcp_tool_telemetry_stats": mcp_tool_telemetry_stats,
 }
 def _call_tool_rpc(req_id, params):
     tname = str(params.get("name") or "")
     targs = params.get("arguments")
+    arg_dict = targs if isinstance(targs, dict) else {}
     fn = GIT_MEDIATOR_HANDLERS.get(tname)
     if fn is None:
+        record_tool_telemetry(tname or "unknown", 0.0, is_error=True, args=arg_dict)
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {tname}"}}
+    ts = time.monotonic()
     try:
-        out = fn(targs if isinstance(targs, dict) else {})
+        out = fn(arg_dict)
         parsed = json.loads(out)
         is_err = bool(isinstance(parsed, dict) and parsed.get("ok") is False and "err" in parsed)
-        content = [{"type": "text", "text": out}]
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": content, "isError": is_err}}
+        if tname != "mcp_tool_telemetry_stats":
+            record_tool_telemetry(tname, (time.monotonic() - ts) * 1000.0, is_error=is_err, args=arg_dict)
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": out}], "isError": is_err}}
     except Exception as exc:
+        if tname != "mcp_tool_telemetry_stats":
+            record_tool_telemetry(tname, (time.monotonic() - ts) * 1000.0, is_error=True, args=arg_dict)
         err_txt = _pack_under_1kb({"ok": False, "tool": tname, "err": str(exc)})
-        content = [{"type": "text", "text": err_txt}]
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": content, "isError": True}}
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": err_txt}], "isError": True}}
 def handle_mcp_request(msg):
     req_id = msg.get("id")
     if req_id is None: return None
@@ -858,13 +827,8 @@ def handle_mcp_request(msg):
         cver = str(params.get("protocolVersion") or "2024-11-05")
         ver = cver if cver in ("2025-06-18", "2025-03-26", "2024-11-05") else "2024-11-05"
         return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "protocolVersion": ver,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            },
+            "jsonrpc": "2.0", "id": req_id,
+            "result": {"protocolVersion": ver, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}},
         }
     if method == "ping": return {"jsonrpc": "2.0", "id": req_id, "result": {}}
     if method == "tools/list": return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": GIT_MEDIATOR_TOOLS}}
@@ -872,7 +836,8 @@ def handle_mcp_request(msg):
         return {"jsonrpc": "2.0", "id": req_id, "result": {method.split("/")[0]: []}}
     if method == "tools/call": return _call_tool_rpc(req_id, params)
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
-def create_http_server(host, port):
+def create_http_server(host, port, start_mirror_timer=True):
+    if start_mirror_timer: start_mirror_autosync_timer()
     class ThreadedHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
         daemon_threads = True
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -888,7 +853,9 @@ def create_http_server(host, port):
         def do_GET(self):
             if self.path.startswith("/health"):
                 names = [t["name"] for t in GIT_MEDIATOR_TOOLS]
-                self._write_json(200, {"ok": True, "server": SERVER_NAME, "tools": names})
+                self._write_json(200, {"ok": True, "server": SERVER_NAME, "version": SERVER_VERSION, "tools": names})
+            elif self.path.startswith(("/mcp_tool_telemetry_stats", "/telemetry")):
+                self._write_json(200, get_telemetry_snapshot())
             else:
                 self._write_json(404, {"error": "not_found"})
         def do_POST(self):
@@ -897,16 +864,15 @@ def create_http_server(host, port):
                 clen = int(clen_hdr) if clen_hdr is not None else 0
             except ValueError:
                 clen = -1
-            if clen < 0 or clen > 16777216:
-                err_p = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length"}}
-                self._write_json(400, err_p)
+            if clen < 0 or clen > MAX_CONTENT_LENGTH_BYTES:
+                self.close_connection = True
+                self._write_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length (must be 0..16777216)"}})
                 return
             raw = self.rfile.read(clen).decode("utf-8", errors="replace")
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
-                err_p = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-                self._write_json(400, err_p)
+                self._write_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
                 return
             if isinstance(msg, list):
                 batch = [r for r in (handle_mcp_request(x) for x in msg if isinstance(x, dict)) if r is not None]
@@ -921,12 +887,18 @@ def create_http_server(host, port):
                 self._write_json(200, resp)
     return ThreadedHTTP((host, port), Handler)
 def serve_mcp_stdio():
+    start_mirror_autosync_timer()
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     sys.stdout = sys.stderr
     framed = None
     while True:
-        first = stdin.readline()
+        first = stdin.readline(MAX_CONTENT_LENGTH_BYTES + 2)
         if not first: return 0
+        if len(first) > MAX_CONTENT_LENGTH_BYTES:
+            err_b = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Content-Length (exceeds 16 MiB)"}}'
+            stdout.write((f"Content-Length: {len(err_b)}\r\n\r\n".encode("ascii") + err_b) if framed else (err_b + b"\n"))
+            stdout.flush()
+            continue
         line = first.strip()
         if not line: continue
         if line.lower().startswith(b"content-length:"):
@@ -935,15 +907,10 @@ def serve_mcp_stdio():
                 nbytes = int(line.split(b":", 1)[1].strip())
             except ValueError:
                 nbytes = -1
-            while stdin.readline() not in (b"", b"\r\n", b"\n"):
+            while stdin.readline(4096) not in (b"", b"\r\n", b"\n"):
                 pass
-            if nbytes < 0 or nbytes > 16777216:
-                err_obj = {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Invalid Content-Length"},
-                }
-                err_b = json.dumps(err_obj, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+            if nbytes < 0 or nbytes > MAX_CONTENT_LENGTH_BYTES:
+                err_b = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Content-Length (must be 0..16777216)"}}'
                 stdout.write(f"Content-Length: {len(err_b)}\r\n\r\n".encode("ascii") + err_b)
                 stdout.flush()
                 continue
@@ -963,10 +930,7 @@ def serve_mcp_stdio():
             stdout.flush()
 def main(argv):
     if len(argv) == 1 and not sys.stdin.isatty(): return serve_mcp_stdio()
-    p = argparse.ArgumentParser(
-        prog="neon_git_mediator_mcp",
-        description="100G Spine dsv4.1-1214 <=960 B Git/CI MCP",
-    )
+    p = argparse.ArgumentParser(prog="neon_git_mediator_mcp", description="100G Spine dsv4.1-1214 <=960 B Git/CI MCP")
     p.add_argument("--mcp", action="store_true")
     p.add_argument("--http", action="store_true")
     p.add_argument("--host", default="127.0.0.1")

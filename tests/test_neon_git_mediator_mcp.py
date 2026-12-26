@@ -10,14 +10,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 CANDIDATE_DIRS = [
+    HERE,
     REPO_ROOT / "tools" / "agy-plugin-sparkpipe" / "bin",
     HERE.parent / "output",
-    HERE,
 ]
 for cand in CANDIDATE_DIRS:
     if (cand / "neon_git_mediator_mcp.py").is_file():
@@ -48,6 +49,9 @@ def _git(cwd: Path, *args: str) -> str:
 
 class NeonGitMediatorMcpTests(unittest.TestCase):
     def setUp(self) -> None:
+        self._old_disable_timer = os.environ.get("NEON_DISABLE_MIRROR_TIMER")
+        os.environ["NEON_DISABLE_MIRROR_TIMER"] = "1"
+        ngm.reset_tool_telemetry()
         self._tmp = tempfile.TemporaryDirectory(prefix="neon_git_mcp_test_")
         self.tmp = Path(self._tmp.name)
         self.origin = self.tmp / "origin.git"
@@ -83,8 +87,13 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         _git(seed, "add", "-A")
         _git(seed, "commit", "-m", "initial main")
         _git(seed, "push", "-u", "origin", "main")
+        self.seed = seed
 
     def tearDown(self) -> None:
+        if self._old_disable_timer is None:
+            os.environ.pop("NEON_DISABLE_MIRROR_TIMER", None)
+        else:
+            os.environ["NEON_DISABLE_MIRROR_TIMER"] = self._old_disable_timer
         self._tmp.cleanup()
 
     def test_mcp_tools_list_and_streamable_http_endpoint(self) -> None:
@@ -94,7 +103,12 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         names = [t["name"] for t in listed["result"]["tools"]]
         self.assertEqual(
             names,
-            ["git_worktree_prepare", "git_preflight_and_ship", "git_rebase_and_ci_triage"],
+            [
+                "git_worktree_prepare",
+                "git_preflight_and_ship",
+                "git_rebase_and_ci_triage",
+                "mcp_tool_telemetry_stats",
+            ],
         )
 
         srv = ngm.create_http_server("127.0.0.1", 0)
@@ -107,7 +121,7 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
             hresp = conn.getresponse()
             self.assertEqual(hresp.status, 200)
             hobj = json.loads(hresp.read().decode("utf-8"))
-            self.assertEqual(len(hobj["tools"]), 3)
+            self.assertEqual(len(hobj["tools"]), 4)
 
             body = json.dumps({
                 "jsonrpc": "2.0",
@@ -129,6 +143,28 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_trailing_slash_repo_urls_and_existing_origin_healing(self) -> None:
+        slug, rem, _ = ngm._resolve_repo("https://github.com/experiencenow-ai/centaur.git/")
+        self.assertEqual(slug, "experiencenow-ai/centaur")
+        self.assertEqual(rem, "https://github.com/experiencenow-ai/centaur.git")
+
+        slug2, rem2, _ = ngm._resolve_repo("https://github.com/sparkpipe/sparkpipe///")
+        self.assertEqual(slug2, "sparkpipe/sparkpipe")
+        self.assertEqual(rem2, "https://github.com/sparkpipe/sparkpipe.git")
+
+        wt = self.tmp / "wt_trailing_slash"
+        prep = json.loads(ngm.git_worktree_prepare({
+            "repo": f"{self.origin}/",
+            "dev": "dev-c",
+            "topic": "slash",
+            "worktree": str(wt),
+        }))
+        self.assertTrue(prep["ok"])
+        _git(wt, "remote", "set-url", "origin", f"{self.origin}///")
+        healed = ngm._sanitize_worktree_origin(wt)
+        self.assertEqual(healed, str(self.origin.resolve()))
+        self.assertFalse(_git(wt, "config", "--get", "remote.origin.url").endswith("/"))
 
     def test_worktree_prepare_blocks_refactor_freeze_and_omen5090_spine(self) -> None:
         for frozen in (os.path.join("/Users/mac", "sparkpipe"), os.path.join("/srv/workspace", "centaur", "sub")):
@@ -209,6 +245,96 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
                 os.environ.pop("NEON_OFFLINE_MIRROR", None)
             else:
                 os.environ["NEON_OFFLINE_MIRROR"] = old_offline
+
+    def test_mirror_60s_autosync_timer_and_stale_guard(self) -> None:
+        mirrors = self.tmp / "mirrors_auto"
+        mirrors.mkdir()
+        sp_mirror = mirrors / "sparkpipe.git"
+        _git(self.tmp, "clone", "--bare", f"{self.origin}/", str(sp_mirror))
+
+        (self.seed / "tools" / "app.py").write_text("X = 42\n", encoding="utf-8")
+        _git(self.seed, "add", "-A")
+        _git(self.seed, "commit", "-m", "advance upstream main")
+        _git(self.seed, "push", "origin", "main")
+        new_main = _git(self.seed, "rev-parse", "HEAD")
+
+        ngm._MIRROR_LAST_SYNC.clear()
+        stamp = sp_mirror / ".neon_autosync_ts"
+        if stamp.exists():
+            stamp.unlink()
+
+        old_dis = os.environ.pop("NEON_DISABLE_MIRROR_TIMER", None)
+        try:
+            stop_evt = ngm.start_mirror_autosync_timer(interval_sec=0.05, mirror_root=mirrors)
+            self.assertIsNotNone(stop_evt)
+            deadline = time.monotonic() + 3.0
+            mirror_head = ""
+            while time.monotonic() < deadline:
+                mirror_head = _git(self.tmp, f"--git-dir={sp_mirror}", "rev-parse", "refs/heads/main")
+                if mirror_head == new_main:
+                    break
+                time.sleep(0.05)
+            stop_evt.set()
+            self.assertEqual(mirror_head, new_main)
+            self.assertFalse(ngm.refresh_mirror_if_stale(sp_mirror, max_age_sec=60.0, force=False))
+        finally:
+            if old_dis is not None:
+                os.environ["NEON_DISABLE_MIRROR_TIMER"] = old_dis
+
+    def test_mcp_tool_telemetry_stats_counters_and_percentiles(self) -> None:
+        ngm.reset_tool_telemetry()
+        for lat in (10.0, 20.0, 30.0, 40.0, 100.0):
+            ngm.record_tool_telemetry("memcore_get_lens", lat, is_error=False, args={"use_dsv41_mediator": True})
+        ngm.record_tool_telemetry("dsv41_offload_assistant", 55.0, is_error=False, args={"role": "ops_telemetry"})
+        ngm.record_tool_telemetry("dsv41_offload_assistant", 85.0, is_error=True, args={"role": "code_anticheat"})
+
+        wt = self.tmp / "wt_telem"
+        rpc = ngm.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 301,
+            "method": "tools/call",
+            "params": {
+                "name": "git_worktree_prepare",
+                "arguments": {"repo": str(self.origin), "dev": "dev-d", "topic": "telem", "worktree": str(wt)},
+            },
+        })
+        self.assertFalse(rpc["result"]["isError"])
+
+        stat_rpc = ngm.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 302,
+            "method": "tools/call",
+            "params": {"name": "mcp_tool_telemetry_stats", "arguments": {}},
+        })
+        stat_txt = stat_rpc["result"]["content"][0]["text"]
+        self.assertLessEqual(len(stat_txt.encode("utf-8")), 960)
+        snap = json.loads(stat_txt)
+        self.assertTrue(snap["ok"])
+        self.assertEqual(snap["by_tool"]["memcore_get_lens"]["calls"], 5)
+        self.assertEqual(snap["by_tool"]["memcore_get_lens"]["p50_ms"], 30.0)
+        self.assertEqual(snap["by_tool"]["memcore_get_lens"]["p95_ms"], 100.0)
+        self.assertEqual(snap["by_tool"]["dsv41_offload_assistant"]["calls"], 2)
+        self.assertEqual(snap["by_tool"]["dsv41_offload_assistant"]["errors"], 1)
+        self.assertEqual(snap["by_tool"]["git_worktree_prepare"]["calls"], 1)
+        self.assertEqual(snap["dsv41_by_type"]["dsv41:ops_telemetry"]["calls"], 1)
+        self.assertEqual(snap["dsv41_by_type"]["dsv41:code_anticheat"]["errors"], 1)
+        self.assertEqual(snap["dsv41_by_type"]["dsv41:mediator:memcore_get_lens"]["calls"], 5)
+
+        srv = ngm.create_http_server("127.0.0.1", 0, start_mirror_timer=False)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            conn.request("GET", "/mcp_tool_telemetry_stats")
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            http_snap = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(http_snap["total_calls"], 8)
+            conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
     def test_preflight_catches_sealed_files_ratchets_and_commits_cleanly_under_1kb(self) -> None:
         wt = self.tmp / "neon-wt-dev-d-pre"
@@ -292,20 +418,19 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         self.assertGreaterEqual(len(tri["failures"]), 2)
         self.assertIn("PYTHON_TESTS", tri["fix"])
 
-
     def test_unicode_pack_under_960_bytes_invariant(self) -> None:
         uni = "\u2014\U0001f680" * 400
         packed = ngm._pack_under_1kb({"ok": False, "tool": "\u2014" * 40, "err": uni, "failures": [uni]})
         self.assertLessEqual(len(packed.encode("utf-8")), 960)
         self.assertFalse(json.loads(packed)["ok"])
 
-    def test_invalid_content_length_returns_clean_jsonrpc_400(self) -> None:
-        srv = ngm.create_http_server("127.0.0.1", 0)
+    def test_invalid_and_oversized_16mib_content_length_returns_clean_jsonrpc_400(self) -> None:
+        srv = ngm.create_http_server("127.0.0.1", 0, start_mirror_timer=False)
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
         try:
-            for bad_cl in ("not-an-int", "-5"):
+            for bad_cl in ("not-an-int", "-5", str(16 * 1024 * 1024 + 1)):
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
                 conn.putrequest("POST", "/mcp")
                 conn.putheader("Content-Type", "application/json")
@@ -322,10 +447,15 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
 
         mcp_script = Path(ngm.__file__).resolve()
         ping_b = b'{"jsonrpc":"2.0","id":42,"method":"ping"}'
-        stdin_payload = b"Content-Length: bogus\r\n\r\n" + f"Content-Length: {len(ping_b)}\r\n\r\n".encode("ascii") + ping_b
+        stdin_payload = (
+            b"Content-Length: bogus\r\n\r\n"
+            + b"Content-Length: 16777217\r\n\r\n"
+            + f"Content-Length: {len(ping_b)}\r\n\r\n".encode("ascii")
+            + ping_b
+        )
         proc = subprocess.run([sys.executable, str(mcp_script), "--mcp"], input=stdin_payload, capture_output=True, timeout=8.0)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn(b"Invalid Content-Length", proc.stdout)
+        self.assertGreaterEqual(proc.stdout.count(b"Invalid Content-Length"), 2)
         self.assertIn(b'"id":42', proc.stdout)
 
     def test_zero_grandfathering_blocks_ratchet_growth_and_1000_line_files(self) -> None:
@@ -365,6 +495,7 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         joined = " ".join(res.get("issues") or [])
         self.assertIn("dry_dup_struct_or_enum", joined)
         self.assertIn("dry_dup_skl2_kernel_or_macro", joined)
+
 
 if __name__ == "__main__":
     unittest.main(argv=sys.argv[:1])
