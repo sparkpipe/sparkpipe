@@ -1,9 +1,9 @@
 import "stdlib/math.skl2";
-import "recurrent.skl2";
+import "stdlib/conv_ops.skl2";
 
-macro delta_reg_io(IS_STORE, state_p, sr) {
+macro delta_reg_tile_io(IS_STORE, state_p, col_off, sr) {
     reg u32 k0_ = (warp_id() << 5) + (lane_id() >> 2);
-    reg u32 vo_ = (ctaid_z() << 4) + ((lane_id() & 3) << 2);
+    reg u32 vo_ = col_off + ((lane_id() & 3) << 2);
     unroll (r_ = 0..4) {
         reg u64 rp_ = ptr_add(state_p, ((k0_ + (r_ << 3)) << 7) + vo_, 4);
         if constexpr (IS_STORE == 1) {
@@ -17,10 +17,16 @@ macro delta_reg_io(IS_STORE, state_p, sr) {
     }
 }
 
+macro delta_reg_io(IS_STORE, state_p, sr) {
+    delta_reg_tile_io(IS_STORE, state_p, ctaid_z() << 4, sr);
+}
+
 macro delta_reg_bounds(desc, seq, begin, count, has_sri) {
     reg u32 end_ = 0;
-    conv_nonempty_bounds(seq, param_u64(desc, 16), param_u64(desc, 24), param_u64(desc, 80),
-        begin, end_, count, has_sri);
+    conv_seq_bounds(seq, param_u64(desc, 16), param_u64(desc, 24), begin, end_);
+    conv_require_span(begin, end_, count);
+    ureg u64 sri_ = param_u64(desc, 80);
+    has_sri = sri_[0] | sri_[1];
 }
 
 macro delta_reg_state_p(desc, seq, head, out_p) {
@@ -278,14 +284,16 @@ macro edge_run_loop(desc, sr, buf_s, v_s, rng) {
     reg u32 end = 0;
     conv_seq_bounds(seq, param_u64(desc, 16), param_u64(desc, 24), begin, end);
     ureg u64 sri = param_u64(desc, 96);
-    reg u32 hsri = sri[0] | sri[1];
-    reg u32 b0_r = begin;
-    reg u32 cnt_r = 0;
+    reg u32 pos0_ = 0;
+    gdn_first_pos(begin, param_u64(desc, 32), sri, pos0_);
+    reg u32 ec_[2];
     if (param_u32(desc, 124) != 0) {
-        gdn_edge_bounds(1, begin, end, param_u64(desc, 32), sri, hsri, b0_r, cnt_r);
+        gdn_edge_span(1, begin, end - begin, pos0_, ec_);
     } else {
-        gdn_edge_bounds(0, begin, end, param_u64(desc, 32), sri, hsri, b0_r, cnt_r);
+        gdn_edge_span(0, begin, end - begin, pos0_, ec_);
     }
+    reg u32 b0_r = ec_[0];
+    reg u32 cnt_r = ec_[1];
     if (shfl_idx(cnt_r, 0) == 0) {
         preexit();
         return;
@@ -303,35 +311,64 @@ macro edge_run_loop(desc, sr, buf_s, v_s, rng) {
 
 @pdl @concept(recurrent) kernel[BLOCK_CONV, 40] qwen_gdn_conv_128(blob[104, 8] desc) {
     shared u32 tile[4192];
-    ureg u32 gdn_qk = param_u32(desc, 80);
-    ureg u32 gdn_v = param_u32(desc, 84);
-    reg u32 channels = (gdn_qk << 1) + gdn_v;
-    reg u32 lane = 0;
-    reg u32 ch = 0;
-    reg u32 live = 0;
+    reg u32 channels = (param_u32(desc, 80) << 1) + param_u32(desc, 84);
     reg f32 tw[4];
-    conv_tiled_prologue(0, param_u32(desc, 92), channels, param_u64(desc, 40), lane, ch, live, tw);
+    conv_tiled_head(0, param_u32(desc, 92), channels, param_u64(desc, 40), tw);
+    reg u32 ch = (ctaid_y() << 5) + lane_id();
+    reg u32 live = (ch < channels) ? 1 : 0;
     ureg u32 seq = ctaid_x();
-    ureg u32 group = warp_id();
-    reg u32 begin = 0;
+    reg u32 bcnt[2];
     reg u32 end = 0;
-    conv_seq_bounds(seq, param_u64(desc, 16), param_u64(desc, 24), begin, end);
-    if (begin >= end) {
-        preexit();
-        return;
-    }
-    reg u32 count = end - begin;
-    ureg u64 sri = param_u64(desc, 72);
-    reg u32 hsri = sri[0] | sri[1];
+    conv_seq_bounds(seq, param_u64(desc, 16), param_u64(desc, 24), bcnt[0], end);
+    conv_require_span(bcnt[0], end, bcnt[1]);
     ureg u64 slot = ptr_add(param_u64(desc, 0), ldg32_persist(ptr_add(param_u64(desc, 8), seq, 4)), channels << 3);
-    conv_prefill_load_stage(group, live, 0, count, begin, hsri, sri, slot,
-        param_u64(desc, 32), param_u32(desc, 88), ch, lane, tile);
-    conv_prefill_compute_stage(group, live, count, begin, hsri, sri, tile, lane,
-        tw[0], tw[1], tw[2], tw[3], ch, gdn_qk, gdn_v,
-        param_u64(desc, 48), param_u64(desc, 56), param_u64(desc, 64));
+    conv_tiled_init_win(1, live, slot, ch, tile);
+    conv_pf_load_desc(desc, bcnt[1], bcnt[0], ch, tile);
+    conv_pf_comp_desc(desc, bcnt, ch, tw, tile);
     if (param_u32(desc, 96) != 0) {
         barrier();
-        conv_tiled_tail_sync(1, 1, tile, slot, ch, lane, group, live, count, 1);
+        conv_tail_commit(1, tile, slot, ch, (live != 0) ? bcnt[1] : 0);
     }
     preexit();
 }
+
+
+@pdl @concept(recurrent) template kernel[BLOCK_T, 32] p4a_helmholtz_tpl<BLOCK_T, ROWS_PER_CTA>(
+    global f32* input_x, global f32* sigma_modes, global f32* output_y, u32 rows, u32 modes) {
+    acqbulk();
+    ureg u32 row = ctaid_x() * ROWS_PER_CTA + warp_id();
+    if (row >= rows) {
+        preexit();
+        return;
+    }
+    reg u32 c0 = lane_id() << 2;
+    reg u32x4 xr = ldg128_persist(ptr_add(ptr_add(input_x, row, 512), c0, 4));
+    reg f32x4 xv = pack_f32x4(u32_as_f32(xr[0]), u32_as_f32(xr[1]), u32_as_f32(xr[2]), u32_as_f32(xr[3]));
+    reg f32x4 yv = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg f32 inv258 = 0.003875968992248062f;
+    reg f32 t0 = u32_to_f32(c0 + 1) * inv258;
+    reg f32 t1 = u32_to_f32(c0 + 2) * inv258;
+    reg f32 t2 = u32_to_f32(c0 + 3) * inv258;
+    reg f32 t3 = u32_to_f32(c0 + 4) * inv258;
+    reg f32x4 sp = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg f32x4 sc = pack_f32x4(sin_ftz(t0), sin_ftz(t1), sin_ftz(t2), sin_ftz(t3));
+    reg f32x4 c2 = pack_f32x4(
+        2.0f * cos_ftz(t0), 2.0f * cos_ftz(t1), 2.0f * cos_ftz(t2), 2.0f * cos_ftz(t3));
+    for (ureg u32 m = 0; m < modes; m += 1) {
+        reg f32 sig = u32_as_f32(ldg32_persist(ptr_add(sigma_modes, m, 4))) * 0.015503875968992248f;
+        reg f32 dl = fma(xv[0], sc[0], fma(xv[1], sc[1], fma(xv[2], sc[2], xv[3] * sc[3])));
+        reg f32 zm = warp_sum(dl) * sig;
+        yv = pack_f32x4(
+            fma(zm, sc[0], yv[0]), fma(zm, sc[1], yv[1]),
+            fma(zm, sc[2], yv[2]), fma(zm, sc[3], yv[3]));
+        reg f32x4 sn = pack_f32x4(
+            fma(c2[0], sc[0], 0.0f - sp[0]), fma(c2[1], sc[1], 0.0f - sp[1]),
+            fma(c2[2], sc[2], 0.0f - sp[2]), fma(c2[3], sc[3], 0.0f - sp[3]));
+        sp = sc;
+        sc = sn;
+    }
+    stg128_stream(ptr_add(ptr_add(output_y, row, 512), c0, 4), yv);
+    preexit();
+}
+
+instantiate p4a_helmholtz_tpl<128, 4> as p4a_kda_helmholtz_reg_128;

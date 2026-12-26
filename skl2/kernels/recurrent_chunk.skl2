@@ -1,0 +1,421 @@
+import "stdlib/math.skl2";
+import "stdlib/conv_ops.skl2";
+import "stdlib/mma.skl2";
+import "stdlib/delta_ops.skl2";
+import "stdlib/rec_conv_tiled_ops.skl2";
+import "stdlib/rec_edge_ops.skl2";
+import "stdlib/rec_gram_ops.skl2";
+import "stdlib/rec_chunk_ops.skl2";
+import "stdlib/rec_wy_ops.skl2";
+import "stdlib/rec_kda_ops.skl2";
+import "stdlib/rec_sh_chunk_ops.skl2";
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, REGS] qwen_gdn_scalar_chunk_tpl<COL_SLICE, V_PASSES, REGS>(
+    global u32* state_pool, u32 slot_bytes, global u32* state_index,
+    global u32* sequence_row_begin, global u32* sequence_row_count, global u32* positions,
+    global u32* query_qk, global u32* key_qk, global u32* value_bf16, global u32* ba_bf16,
+    global u32* a_log, global u32* dt_bias, global u32* output_bf16,
+    u32 qk_heads, u32 heads, u32 sequences, u32 commit, global u32* sequence_row_indices) {
+    ureg u32 col_cta = ctaid_z() * (COL_SLICE * V_PASSES);
+    gdn_load_adt_pk(ctaid_y(), (sequences & 0xFFFFF) | (heads << 20), col_cta, a_log, dt_bias);
+    reg f32 a_raw = u32_as_f32(ldg32_persist(ptr_add(a_log, ctaid_y(), 4)));
+    reg u32 dt_raw = ldg32_persist(ptr_add(dt_bias, ctaid_y(), 4));
+    acqbulk();
+    reg u64 adt_pk = u64_pack(f32_as_u32(exp2_ftz(a_raw * 1.4426950408889634f)), dt_raw);
+    reg u64 be_pk = 0;
+    gdn_seq_beg_end(ctaid_x(), sequence_row_begin, sequence_row_count, be_pk);
+    reg u32 hsri_r = (sequence_row_indices != 0) ? 1 : 0;
+    reg u64 bc_pk = 0;
+    gdn_align_be(be_pk, hsri_r, positions, sequence_row_indices, bc_pk);
+    ureg u32 u_beg = shfl_idx(u64_lo(bc_pk), 0);
+    ureg u32 u_cnt = shfl_idx(u64_hi(bc_pk), 0);
+    if (u_cnt == 0) {
+        preexit();
+        return;
+    }
+    reg u32 qkh_r = 0;
+    gdn_qk_head_of(ctaid_y(), heads, qk_heads, qkh_r);
+    ureg u32 qkh_pk = shfl_idx(qkh_r | (qk_heads << 16), 0);
+    ureg u64 k_u = key_qk;
+    ureg u64 q_u = query_qk;
+    ureg u64 out_u = output_bf16;
+    ureg u64 state_u = ptr_add(ptr_add(state_pool, ldg32_persist(ptr_add(state_index, ctaid_x(), 4)), slot_bytes),
+        ctaid_y(), 65536);
+    reg u32 wv_r = (COL_SLICE == 16) ? 0 : ((COL_SLICE == 32) ? (warp_id() >> 2) : (warp_id() >> 1));
+    reg u32 wk_r = warp_id() & ((128 / COL_SLICE) - 1);
+    ureg u32 meta_u = shfl_idx(hsri_r | (commit << 1) | (wv_r << 2) | (wk_r << 5) | (ctaid_y() << 8) | (heads << 20),
+        0);
+    for (ureg u32 vp = 0; vp < V_PASSES; vp += 1) {
+        if constexpr (V_PASSES > 1) {
+            if (vp != 0) { barrier(); }
+        }
+        ureg u32 cb = col_cta + vp * COL_SLICE;
+        reg f32x4 s[COL_SLICE >> 3];
+        reg u32 m0 = meta_u;
+        gdn_state_io_wv((COL_SLICE >> 3) << 1, state_u,
+            (((m0 >> 5) & 7) * ((COL_SLICE >> 3) << 3)) | ((cb + (((m0 >> 2) & 7) << 4) + (lane_id() >> 2)) << 16), s);
+        for (ureg u32 first = 0; first < u_cnt; first += 32) {
+            ureg u32 rows = (u_cnt - first < 32) ? (u_cnt - first) : 32;
+            if (first != 0) { barrier(); }
+            reg u64 ometa = u64_pack(u_beg + first,
+                rows | ((meta_u & 1) << 8) | ((((meta_u >> 8) & 0x3FF) | ((meta_u >> 20) << 10)) << 12));
+            gdn_chunk_ld_kq(ometa, qkh_pk, k_u, q_u, sequence_row_indices);
+            gdn_chunk_ld_vals(COL_SLICE, ometa, cb, sequence_row_indices, value_bf16);
+            if constexpr (COL_SLICE <= 32) {
+                gdn_chunk_ld_gates(8704, ometa, adt_pk, sequence_row_indices, ba_bf16);
+                barrier();
+                gdn_chunk_gram_solve(8704, 10752, rows);
+                gdn_lo_apply(COL_SLICE | ((128 / COL_SLICE) << 8) | ((COL_SLICE >> 3) << 12),
+                    rows | (cb << 8),
+                    ((meta_u >> 8) & 0xFFF) | ((meta_u >> 20) << 16)
+                        | (((first + 32 < u_cnt || ((meta_u >> 1) & 1) != 0) ? 1 : 0) << 31),
+                    out_u, s);
+            } else {
+                gdn_chunk_ld_gates(12288, ometa, adt_pk, sequence_row_indices, ba_bf16);
+                barrier();
+                gdn_chunk_gram_solve(12288, 14336, rows);
+                gdn_chunk_apply_hi(COL_SLICE | ((128 / COL_SLICE) << 8) | ((COL_SLICE >> 3) << 12),
+                    rows | (cb << 8),
+                    ((meta_u >> 8) & 0xFFF) | ((meta_u >> 20) << 16)
+                        | (((first + 32 < u_cnt || ((meta_u >> 1) & 1) != 0) ? 1 : 0) << 31),
+                    out_u, s);
+            }
+        }
+        reg u32 m1 = meta_u;
+        if (((m1 >> 1) & 1) != 0) {
+            gdn_state_io_wv(1 | ((COL_SLICE >> 3) << 1), state_u,
+                (((m1 >> 5) & 7) * ((COL_SLICE >> 3) << 3)) | ((cb + (((m1 >> 2) & 7) << 4) + (lane_id() >> 2)) << 16),
+                s);
+        }
+    }
+    preexit();
+}
+instantiate qwen_gdn_scalar_chunk_tpl<16, 1, 80> as qwen_gdn_scalar_chunk_128_128_16_pdl;
+instantiate qwen_gdn_scalar_chunk_tpl<32, 1, 80> as qwen_gdn_scalar_chunk_128_128_32_pdl;
+instantiate qwen_gdn_scalar_chunk_tpl<64, 1, 96> as qwen_gdn_scalar_chunk_128_128_64_pdl;
+instantiate qwen_gdn_scalar_chunk_tpl<64, 2, 112> as qwen_gdn_scalar_chunk_128_128_128_pdl;
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, 128] wy_prepare_tpl<TAG>(
+    global u32* sequence_row_begin, global u32* sequence_row_indices,
+    global u16* query_bf16, global u16* key_bf16, global u16* value_bf16,
+    global f32* forget_gate, global f32* write_gate, global f32* workspace,
+    u32 heads, u32 num_chunks, u32 total_rows) {
+    acqbulk();
+    reg u32 chunk = ctaid_x();
+    reg u32 head = ctaid_y();
+    reg u32 tid = tid_x();
+    reg u32 bc[2];
+    wy_seq_bounds(sequence_row_begin, total_rows, bc);
+    reg u32 first = chunk << 5;
+    reg u32 rem = (first < bc[1]) ? (bc[1] - first) : 0;
+    reg u32 crows = (rem < 32) ? rem : 32;
+    reg u32 ch_h = chunk * heads + head;
+    reg u32 n_h = num_chunks * heads;
+    reg u64 w_out = ptr_add(workspace, ch_h, 16384);
+    reg u64 u_out = ptr_add(w_out, n_h, 16384);
+    reg u64 qeff_out = ptr_add(u_out, n_h, 16384);
+    reg u64 ointra_out = ptr_add(qeff_out, n_h, 16384);
+    reg u64 pptrs[8];
+    set_arr_tri(pptrs, 0, key_bf16, query_bf16, sequence_row_indices);
+    set_arr_tri(pptrs, 3, forget_gate, write_gate, value_bf16);
+    set_arr_pair(pptrs, 6, ptr_add(ointra_out, n_h, 16384), ptr_add(ptr_add(workspace, n_h * 5, 16384), ch_h, 512));
+    reg u32 pcfg[6];
+    set_arr_tri(pcfg, 0, crows, bc[0], first);
+    set_arr_tri(pcfg, 3, sequence_row_indices[0] | sequence_row_indices[1], head, heads);
+    wy_prep_load_norm(pptrs, pcfg);
+    wy_prep_merge_stage(0 | (4 << 3), tid, crows);
+    wy_prep_merge_stage(1 | (3 << 3) | (1 << 7), tid, crows);
+    wy_prep_merge_stage(2 | (2 << 3), tid, crows);
+    wy_prep_merge_stage(3 | (1 << 3) | (1 << 7), tid, crows);
+    wy_prep_merge_stage(4 | (0 << 3) | (2 << 7), tid, crows);
+    wy_prep_solve_stage(pptrs, pcfg);
+    reg u64 wu_ab[2];
+    set_arr_pair(wu_ab, 0, w_out, u_out);
+    wy_prep_mma_pass(0, warp_id() << 4, crows, wu_ab);
+    reg u64 qo_ab[2];
+    set_arr_pair(qo_ab, 0, qeff_out, ointra_out);
+    wy_prep_mma_pass(1, warp_id() << 4, crows, qo_ab);
+    preexit();
+}
+instantiate wy_prepare_tpl<0> as g5n_kda_wy_prepare_256;
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, 128] wy_state_tpl<TAG>(
+    global u8* state_pool, u32 slot_bytes, global u32* state_index,
+    global u32* sequence_row_begin, global u32* sequence_row_indices,
+    global f32* workspace, global u16* output_bf16, u32 heads, u32 num_chunks, u32 total_rows, u32 commit) {
+    acqbulk();
+    reg u32 head = ctaid_x();
+    reg u32 col_base = ctaid_y() << 4;
+    reg u32 tid = tid_x();
+    reg u32 k_base = warp_id() << 4;
+    reg u32 v0 = col_base + (lane_id() >> 2);
+    reg u32 bc[2];
+    wy_seq_bounds(sequence_row_begin, total_rows, bc);
+    if (bc[1] == 0 || num_chunks == 0) {
+        preexit();
+        return;
+    }
+    reg u64 state_p = ptr_add(ptr_add(state_pool, ldg32_persist(state_index), slot_bytes), head, 65536);
+    reg u32 kv[3];
+    set_arr_tri(kv, 0, k_base, v0, v0 + 8);
+    reg f32x4 s[2];
+    recurrent_state_io(4, state_p, kv, s);
+    reg u32 n_h = num_chunks * heads;
+    reg u64 wptrs[8];
+    set_arr_pair(wptrs, 6, sequence_row_indices, output_bf16);
+    reg u32 wcfg[8];
+    wcfg[1] = bc[0];
+    set_arr_tri(wcfg, 3, sequence_row_indices[0] | sequence_row_indices[1], head, heads);
+    set_arr_pair(wcfg, 6, v0, v0 + 8);
+    for (reg u32 ch = 0; ch < num_chunks; ch += 1) {
+        reg u32 first = ch << 5;
+        reg u32 rem = (first < bc[1]) ? (bc[1] - first) : 0;
+        wcfg[0] = (rem < 32) ? rem : 32;
+        wcfg[2] = first;
+        reg u32 ch_h = ch * heads + head;
+        wptrs[0] = ptr_add(workspace, ch_h, 16384);
+        wptrs[1] = ptr_add(wptrs[0], n_h, 16384);
+        wptrs[2] = ptr_add(wptrs[1], n_h, 16384);
+        wptrs[3] = ptr_add(wptrs[2], n_h, 16384);
+        wptrs[4] = ptr_add(wptrs[3], n_h, 16384);
+        wptrs[5] = ptr_add(ptr_add(workspace, n_h * 5, 16384), ch_h, 512);
+        wy_state_async_stage(col_base, wptrs);
+        reg f32x4 u_sub[4];
+        reg f32x4 o_sub[4];
+        wy_state_mma_reduce(k_base, s, u_sub, o_sub);
+        reg u32 need_upd = (ch + 1 < num_chunks || commit != 0) ? 1 : 0;
+        if (need_upd != 0) {
+            for (reg u32 idx = tid; idx < 1024; idx += 256) {
+                reg u32 bo = ((idx >> 5) << 7) + ((idx & 31) << 2);
+                ldgsts128_z((WYS_W + bo) << 2, ptr_add(wptrs[4], bo, 4), 1);
+            }
+            ldgdepbar();
+        }
+        wy_state_finish_w01(wptrs, wcfg, u_sub, o_sub);
+        if (need_upd != 0) {
+            depbar_le(0);
+            barrier();
+            wy_state_update_s(k_base, u_sub, s);
+            if (ch + 1 < num_chunks) { barrier(); }
+        }
+    }
+    if (commit != 0) { recurrent_state_io(5, state_p, kv, s); }
+    preexit();
+}
+instantiate wy_state_tpl<0> as g5n_kda_wy_state_256;
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, 96] kda_prep_ser_tpl<TAG>(
+    global u16* window, global u32* state_index, global u32* seq_row_begin, global u32* seq_row_indices,
+    global u16* qkv, global u16* conv_w, global u16* decay_logit, global f32* dt_bias, global f32* a_log,
+    global u16* beta, global u32* beta_w, global u32* normed, global u16* query, global u16* key, global u16* value,
+    global f32* retention, global f32* write_gate, global u16* replay_qkv, global f32* replay_ret,
+    global f32* replay_wg,
+    u32 channels, u32 width, u32 heads, u32 hidden, u32 sequences, u32 rows, u32 commit, u32 flags, f32 lower_b) {
+    acqbulk();
+    reg u32 blk = ctaid_y();
+    reg u32 conv_blks = (channels + 255) >> 8;
+    reg u32 has_rr = replay_ret[0] | replay_ret[1];
+    if (blk < conv_blks) {
+        reg u64 kptrs[10];
+        set_arr_tri(kptrs, 0, query, key, value);
+        set_arr_tri(kptrs, 3, window, state_index, seq_row_begin);
+        set_arr_tri(kptrs, 6, seq_row_indices, qkv, replay_qkv);
+        kptrs[9] = conv_w;
+        reg u32 kcfg[9];
+        set_arr_tri(kcfg, 0, channels, width, sequences);
+        set_arr_tri(kcfg, 3, commit, flags, replay_qkv[0] | replay_qkv[1]);
+        kda_prep_conv_blk(kptrs, kcfg);
+    } else {
+        reg u32 db = blk - conv_blks;
+        reg u32 rps = 0;
+        reg u32 rrem = 0;
+        u32_divmod(rows + sequences - 1, sequences, rps, rrem);
+        reg u32 r0 = ctaid_x() * rps;
+        reg u32 r1 = (r0 + rps < rows) ? (r0 + rps) : rows;
+        reg u64 rptrs[5];
+        set_arr_tri(rptrs, 0, decay_logit, dt_bias, a_log);
+        set_arr_pair(rptrs, 3, retention, replay_ret);
+        reg u32 rcfg[5];
+        set_arr_tri(rcfg, 0, (db << 8) + tid_x(), width, r0);
+        set_arr_pair(rcfg, 3, r1, has_rr);
+        kda_prep_ret_blk(rptrs, rcfg, lower_b);
+        if (db == 0) {
+            reg u64 bptrs[5];
+            set_arr_tri(bptrs, 0, beta, beta_w, normed);
+            set_arr_pair(bptrs, 3, write_gate, replay_wg);
+            reg u32 bcfg[6];
+            set_arr_tri(bcfg, 0, heads, hidden, r0);
+            set_arr_tri(bcfg, 3, r1, flags, has_rr);
+            kda_prep_beta_blk(bptrs, bcfg);
+        }
+    }
+    preexit();
+}
+instantiate kda_prep_ser_tpl<0> as ling_kda_prep_serial_256;
+
+@pdl @concept(recurrent) template kernel[BLK, 48] ling_kda_gates_tpl<FUSE_BETA, BLK>(
+    global u16* decay_logit, global f32* dt_bias, global f32* a_log, global u16* beta,
+    global u32* beta_w, global u32* normed, global f32* retention, global f32* write_gate,
+    global f32* replay_ret, global f32* replay_wg, u32 width, u32 heads, u32 hidden, u32 rows, u32 doubled,
+    f32 lower_b) {
+    if constexpr (FUSE_BETA == 1) { shared u32 s_x[2048]; }
+    acqbulk();
+    reg u32 row = ctaid_x();
+    if (row >= rows) {
+        preexit();
+        return;
+    }
+    reg u32 has_rr = replay_ret[0] | replay_ret[1];
+    reg u64 rptrs[5];
+    set_arr_tri(rptrs, 0, decay_logit, dt_bias, a_log);
+    set_arr_pair(rptrs, 3, retention, replay_ret);
+    reg u32 rcfg[3];
+    set_arr_tri(rcfg, 0, row, width, has_rr);
+    kda_gates_ret_loop(BLK, rptrs, rcfg, lower_b);
+    if constexpr (FUSE_BETA == 0) {
+        for (reg u32 h = tid_x(); h < heads; h += BLK) {
+            reg u64 bi = mul_wide_u32(row, heads) + u32_to_u64(h);
+            reg f32 wg = 0.0f;
+            kda_beta_val(ldg16_persist(ptr_add(beta, bi, 2)), doubled, wg);
+            stg32(ptr_add(write_gate, bi, 4), f32_as_u32(wg));
+            if (has_rr != 0) { stg32(ptr_add(replay_wg, bi, 4), f32_as_u32(wg)); }
+        }
+    } else {
+        reg u64 bptrs[5];
+        set_arr_tri(bptrs, 0, beta, beta_w, normed);
+        set_arr_pair(bptrs, 3, write_gate, replay_wg);
+        reg u32 bcfg[5];
+        set_arr_tri(bcfg, 0, row, heads, hidden);
+        set_arr_pair(bcfg, 3, doubled, has_rr);
+        kda_gates_beta_fuse(BLK, bptrs, bcfg, s_x);
+    }
+    preexit();
+}
+instantiate ling_kda_gates_tpl<0, 64> as ling_kda_gates_64;
+instantiate ling_kda_gates_tpl<1, 256> as ling_kda_gates_beta_256;
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, 64] kda_conv_gates_pf_tpl<TAG>(
+    global u16* window, global u32* state_index, global u16* qkv, global u16* conv_w,
+    global u16* decay_logit, global f32* dt_bias, global f32* a_log, global u16* beta,
+    global u16* query, global u16* key, global u16* value, global f32* retention, global f32* write_gate,
+    u32 channels, u32 width, u32 heads, u32 rows, u32 flags, f32 lower_b) {
+    acqbulk();
+    reg u32 r0 = ctaid_x() << 5;
+    reg u32 r1 = (r0 + 32 < rows) ? (r0 + 32) : rows;
+    if (ctaid_y() < ((channels + 255) >> 8)) {
+        reg u64 pptrs[7];
+        set_arr_tri(pptrs, 0, query, key, value);
+        set_arr_tri(pptrs, 3, window, state_index, qkv);
+        pptrs[6] = conv_w;
+        reg u32 pcfg[6];
+        set_arr_tri(pcfg, 0, r0, r1, channels);
+        set_arr_tri(pcfg, 3, width, rows, flags);
+        kda_pf_conv_blk(pptrs, pcfg);
+    } else {
+        reg u64 gptrs[6];
+        set_arr_tri(gptrs, 0, decay_logit, dt_bias, a_log);
+        set_arr_tri(gptrs, 3, beta, retention, write_gate);
+        reg u32 gcfg[5];
+        set_arr_tri(gcfg, 0, r0, r1, width);
+        set_arr_pair(gcfg, 3, heads, flags);
+        kda_pf_gates_blk(gptrs, gcfg, lower_b);
+    }
+    preexit();
+}
+instantiate kda_conv_gates_pf_tpl<0> as ling_kda_conv_gates_prefill_256;
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, 40] kda_win_cmt_tpl<TAG>(
+    global u16* window, global u32* state_index, global u16* qkv, u32 channels, u32 rows) {
+    acqbulk();
+    reg u32 ch = ctaid_x() * BLOCK_CONV + tid_x();
+    if (ch < channels && rows > 0) {
+        reg u64 slot = ptr_add(ptr_add(window, ldg32_persist(state_index), channels << 3), ch, 8);
+        kda_win_commit_ch(slot, ptr_add(qkv, ch, 2), channels << 1, rows);
+    }
+    preexit();
+}
+instantiate kda_win_cmt_tpl<0> as ling_kda_window_commit_256;
+
+@pdl @concept(recurrent) template kernel[BLOCK_CONV, MAX_REGS] sh_delta_rule_chunk_tpl<COL_SLICE, V_GROUPS, K_SPLIT,
+    KS_SH, K_BLOCKS, V_PASSES, MAX_REGS>(
+    global u32* state_pool, u32 slot_bytes, global u32* state_index,
+    global u32* sequence_row_begin, global u32* sequence_row_count,
+    global u32* query_bf16, global u32* key_bf16, global u32* value_bf16,
+    global u32* forget_gate, global u32* write_gate, global u32* output_bf16,
+    u32 key_heads, u32 value_heads_per_key, u32 sequences, u32 commit, global u32* sequence_row_indices) {
+    ureg u32 seq = ctaid_x();
+    ureg u32 head = ctaid_y();
+    ureg u32 col_cta = ctaid_z() * (COL_SLICE * V_PASSES);
+    acqbulk();
+    if (seq >= sequences || head >= key_heads || col_cta >= 128) {
+        preexit();
+        return;
+    }
+    reg u64 bnd_p[3];
+    set_arr_tri(bnd_p, 0, sequence_row_begin, sequence_row_count, sequence_row_indices);
+    reg u32 bcs[4];
+    rec_nonempty_bounds(seq, bnd_p, bcs);
+    ureg u32 u_beg = shfl_idx(bcs[0], 0);
+    ureg u32 u_cnt = shfl_idx(bcs[2], 0);
+    ureg u32 u_sri = shfl_idx(bcs[3], 0);
+    ureg u64 state_u = ptr_add(ptr_add(state_pool, ldg32_persist(ptr_add(state_index, seq, 4)), slot_bytes),
+        head, 65536);
+    ureg u32 wid_u = warp_id();
+    ureg u32 kh_u = shfl_idx(key_heads, 0);
+    ureg u32 vhk_u = shfl_idx(value_heads_per_key, 0);
+    ureg u32 cmt_u = shfl_idx(commit, 0);
+    ureg u32 kbase = (wid_u & (K_SPLIT - 1)) * (K_BLOCKS * 8);
+    ureg u64 k_u = key_bf16;
+    ureg u64 q_u = query_bf16;
+    ureg u64 v_u = value_bf16;
+    ureg u64 fg_u = forget_gate;
+    ureg u64 wg_u = write_gate;
+    ureg u64 out_u = ptr_add(output_bf16, head, 256);
+    ureg u64 sri_u = sequence_row_indices;
+    for (ureg u32 vp = 0; vp < V_PASSES; vp += 1) {
+        if constexpr (V_PASSES > 1) {
+            if (vp != 0) { barrier(); }
+        }
+        ureg u32 cb = col_cta + vp * COL_SLICE;
+        ureg u32 cv_u = cb + ((wid_u >> KS_SH) << 4);
+        reg f32x4 s[K_BLOCKS];
+        gdn_state_io_wv(K_BLOCKS << 1, state_u, kbase | ((cv_u + (lane_id() >> 2)) << 16), s);
+        for (ureg u32 first = 0; first < u_cnt; first += 16) {
+            ureg u32 rows = (u_cnt - first < 16) ? (u_cnt - first) : 16;
+            if (first != 0) { barrier(); }
+            unroll (ru = 0..2) {
+                reg u32 rw = wid_u + (ru << 3);
+                if (rw < rows) {
+                    reg u32 r_idx = 0;
+                    conv_row_at(u_beg + first + rw, u_sri, sri_u, r_idx);
+                    reg u32 rh = r_idx * kh_u + head;
+                    sh_dc_stage_kq(rw, rh, k_u, q_u, fg_u);
+                    sh_dc_stage_vw(COL_SLICE, rw | (rh << 5), cb | (vhk_u << 16), v_u, wg_u);
+                } else {
+                    sh_dc_zero_kq_row(rw, lane_id() << 2, lane_id());
+                }
+            }
+            barrier();
+            sh_dc_merge_four(rows, (wid_u << 5) + lane_id());
+            if constexpr (K_BLOCKS == 8) { sh_dc_tri_solve7(rows); }
+            reg f32x4 u_a[2];
+            reg f32x4 o_a[2];
+            unroll (sp = 0..1) {
+                reg f32x4 p_t[2];
+                sh_dc_tri_and_qk(V_GROUPS | (K_SPLIT << 4) | (KS_SH << 8) | (K_BLOCKS << 11), rows, s, p_t, o_a);
+                sh_dc_solve_core(COL_SLICE | (V_GROUPS << 8) | (K_SPLIT << 12) | (KS_SH << 16), rows, p_t, o_a,
+                    u_a);
+            }
+            sh_dc_maybe_wmma(K_SPLIT, rows, o_a, u_a);
+            sh_dc_maybe_emit(K_SPLIT | (rows << 4) | (u_sri << 12) | (kh_u << 20), u_beg + first, sri_u,
+                ptr_add(out_u, cv_u + (lane_id() >> 2), 2), o_a);
+            if (first + 16 < u_cnt || cmt_u != 0) { sh_dc_update_state(K_BLOCKS, kbase, u_a, s); }
+        }
+        if (cmt_u != 0) { gdn_state_io_wv(1 | (K_BLOCKS << 1), state_u, kbase | ((cv_u + (lane_id() >> 2)) << 16), s); }
+    }
+    preexit();
+}
+instantiate sh_delta_rule_chunk_tpl<16, 1, 8, 3, 2, 1, 64> as sh_delta_rule_chunk_16;
+instantiate sh_delta_rule_chunk_tpl<32, 2, 4, 2, 4, 1, 80> as sh_delta_rule_chunk_32;
+instantiate sh_delta_rule_chunk_tpl<64, 4, 2, 1, 8, 1, 80> as sh_delta_rule_chunk_64;
+instantiate sh_delta_rule_chunk_tpl<64, 4, 2, 1, 8, 2, 80> as sh_delta_rule_chunk_128;

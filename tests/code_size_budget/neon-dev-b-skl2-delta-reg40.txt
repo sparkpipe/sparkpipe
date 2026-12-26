@@ -1,0 +1,2 @@
++4695
+Modularize recurrent.skl2 into AXIOM-001-zero-debt stdlib modules and ratchet sh_delta_rule_column_128 + delta_rule_decode1_* to <=40 GPRs / 1536 B SMEM (48 warps/SM).

@@ -388,7 +388,7 @@
       "packed_lines": 21
     },
     "inference/runner/device_ops.c": {
-      "tokens": 30316,
+      "tokens": 30310,
       "lines": 1778,
       "max_func_tokens": 953,
       "max_func_lines": 63,
@@ -712,7 +712,7 @@
       "packed_lines": 0
     },
     "model-families/hy4/device/hy4_flash_device_stage.c": {
-      "tokens": 3344,
+      "tokens": 3249,
       "lines": 226,
       "max_func_tokens": 757,
       "max_func_lines": 39,
@@ -748,7 +748,7 @@
       "packed_lines": 15
     },
     "model-families/k3/device/k3_device_stage.c": {
-      "tokens": 5971,
+      "tokens": 5886,
       "lines": 418,
       "max_func_tokens": 673,
       "max_func_lines": 44,
@@ -1009,7 +1009,7 @@
       "packed_lines": 6
     },
     "model-families/step5/device/step5_device_stage.c": {
-      "tokens": 3969,
+      "tokens": 3773,
       "lines": 268,
       "max_func_tokens": 731,
       "max_func_lines": 37,
@@ -1909,11 +1909,11 @@
       "packed_lines": 17
     },
     "skl2/kernels/attention.skl2": {
-      "tokens": 122051,
-      "lines": 2335,
+      "tokens": 121628,
+      "lines": 2324,
       "max_func_tokens": 1123,
       "max_func_lines": 18,
-      "long_lines": 1430,
+      "long_lines": 1428,
       "max_line_chars": 855,
       "packed_lines": 1287
     },
@@ -1927,13 +1927,13 @@
       "packed_lines": 24
     },
     "skl2/kernels/collective.skl2": {
-      "tokens": 51480,
-      "lines": 1262,
+      "tokens": 51227,
+      "lines": 1261,
       "max_func_tokens": 663,
       "max_func_lines": 16,
-      "long_lines": 768,
+      "long_lines": 765,
       "max_line_chars": 569,
-      "packed_lines": 722
+      "packed_lines": 718
     },
     "skl2/kernels/ergo.skl2": {
       "tokens": 4329,
@@ -1945,11 +1945,11 @@
       "packed_lines": 37
     },
     "skl2/kernels/ernie55.skl2": {
-      "tokens": 11930,
+      "tokens": 11875,
       "lines": 808,
       "max_func_tokens": 875,
       "max_func_lines": 56,
-      "long_lines": 43,
+      "long_lines": 39,
       "max_line_chars": 265,
       "packed_lines": 123
     },
@@ -1963,58 +1963,58 @@
       "packed_lines": 43
     },
     "skl2/kernels/head.skl2": {
-      "tokens": 33585,
+      "tokens": 33158,
       "lines": 766,
-      "max_func_tokens": 1235,
+      "max_func_tokens": 1120,
       "max_func_lines": 22,
-      "long_lines": 429,
+      "long_lines": 427,
       "max_line_chars": 566,
-      "packed_lines": 456
+      "packed_lines": 455
     },
     "skl2/kernels/hyperconn.skl2": {
-      "tokens": 24961,
+      "tokens": 24935,
       "lines": 635,
-      "max_func_tokens": 957,
+      "max_func_tokens": 955,
       "max_func_lines": 22,
-      "long_lines": 315,
+      "long_lines": 308,
       "max_line_chars": 610,
-      "packed_lines": 336
+      "packed_lines": 333
     },
     "skl2/kernels/indexer.skl2": {
-      "tokens": 30200,
+      "tokens": 30198,
       "lines": 691,
       "max_func_tokens": 886,
       "max_func_lines": 24,
-      "long_lines": 335,
-      "max_line_chars": 732,
+      "long_lines": 331,
+      "max_line_chars": 668,
       "packed_lines": 339
     },
     "skl2/kernels/inkling2.skl2": {
-      "tokens": 18714,
+      "tokens": 18682,
       "lines": 822,
       "max_func_tokens": 1016,
       "max_func_lines": 39,
-      "long_lines": 128,
-      "max_line_chars": 496,
-      "packed_lines": 245
+      "long_lines": 127,
+      "max_line_chars": 283,
+      "packed_lines": 239
     },
     "skl2/kernels/linear.skl2": {
-      "tokens": 30613,
+      "tokens": 29886,
       "lines": 754,
-      "max_func_tokens": 652,
-      "max_func_lines": 20,
-      "long_lines": 407,
+      "max_func_tokens": 573,
+      "max_func_lines": 15,
+      "long_lines": 379,
       "max_line_chars": 778,
-      "packed_lines": 377
+      "packed_lines": 365
     },
     "skl2/kernels/minimax_m3.skl2": {
-      "tokens": 12609,
+      "tokens": 12604,
       "lines": 707,
       "max_func_tokens": 592,
       "max_func_lines": 38,
-      "long_lines": 65,
+      "long_lines": 64,
       "max_line_chars": 243,
-      "packed_lines": 183
+      "packed_lines": 181
     },
     "skl2/kernels/mistral4.skl2": {
       "tokens": 6137,
@@ -2026,53 +2026,53 @@
       "packed_lines": 80
     },
     "skl2/kernels/mma_gemm.skl2": {
-      "tokens": 46545,
-      "lines": 1129,
+      "tokens": 46268,
+      "lines": 1125,
       "max_func_tokens": 1004,
       "max_func_lines": 24,
-      "long_lines": 621,
+      "long_lines": 612,
       "max_line_chars": 505,
-      "packed_lines": 573
+      "packed_lines": 563
     },
     "skl2/kernels/moe_mma.skl2": {
-      "tokens": 72790,
-      "lines": 1574,
-      "max_func_tokens": 1054,
+      "tokens": 67442,
+      "lines": 1524,
+      "max_func_tokens": 946,
       "max_func_lines": 19,
-      "long_lines": 945,
+      "long_lines": 882,
       "max_line_chars": 662,
-      "packed_lines": 885
+      "packed_lines": 827
     },
     "skl2/kernels/moe_route.skl2": {
-      "tokens": 30560,
+      "tokens": 30556,
       "lines": 906,
       "max_func_tokens": 806,
       "max_func_lines": 30,
-      "long_lines": 407,
+      "long_lines": 401,
       "max_line_chars": 909,
-      "packed_lines": 414
+      "packed_lines": 407
     },
     "skl2/kernels/muse_spark.skl2": {
-      "tokens": 11556,
+      "tokens": 11553,
       "lines": 746,
       "max_func_tokens": 809,
       "max_func_lines": 57,
       "long_lines": 24,
       "max_line_chars": 160,
-      "packed_lines": 155
+      "packed_lines": 152
     },
     "skl2/kernels/mxfp_gemm.skl2": {
-      "tokens": 16781,
+      "tokens": 16778,
       "lines": 412,
       "max_func_tokens": 925,
       "max_func_lines": 26,
-      "long_lines": 234,
+      "long_lines": 232,
       "max_line_chars": 588,
       "packed_lines": 194
     },
     "skl2/kernels/nemotron_h.skl2": {
-      "tokens": 10227,
-      "lines": 757,
+      "tokens": 10219,
+      "lines": 754,
       "max_func_tokens": 615,
       "max_func_lines": 46,
       "long_lines": 22,
@@ -2089,31 +2089,22 @@
       "packed_lines": 69
     },
     "skl2/kernels/norm_rope.skl2": {
-      "tokens": 40075,
+      "tokens": 40073,
       "lines": 969,
       "max_func_tokens": 855,
       "max_func_lines": 39,
-      "long_lines": 495,
+      "long_lines": 493,
       "max_line_chars": 711,
-      "packed_lines": 522
+      "packed_lines": 520
     },
     "skl2/kernels/raon1.skl2": {
-      "tokens": 13198,
+      "tokens": 13195,
       "lines": 835,
       "max_func_tokens": 656,
       "max_func_lines": 47,
-      "long_lines": 32,
+      "long_lines": 28,
       "max_line_chars": 238,
-      "packed_lines": 118
-    },
-    "skl2/kernels/recurrent.skl2": {
-      "tokens": 38680,
-      "lines": 710,
-      "max_func_tokens": 1526,
-      "max_func_lines": 25,
-      "long_lines": 434,
-      "max_line_chars": 788,
-      "packed_lines": 387
+      "packed_lines": 99
     },
     "skl2/kernels/route_quant.skl2": {
       "tokens": 13935,
@@ -2125,16 +2116,16 @@
       "packed_lines": 204
     },
     "skl2/kernels/stage_mem.skl2": {
-      "tokens": 47211,
+      "tokens": 46968,
       "lines": 1107,
       "max_func_tokens": 858,
       "max_func_lines": 26,
-      "long_lines": 565,
+      "long_lines": 563,
       "max_line_chars": 818,
-      "packed_lines": 569
+      "packed_lines": 567
     },
     "skl2/kernels/step5.skl2": {
-      "tokens": 11297,
+      "tokens": 11281,
       "lines": 744,
       "max_func_tokens": 655,
       "max_func_lines": 44,
@@ -2161,13 +2152,13 @@
       "packed_lines": 2
     },
     "skl2/stdlib/allreduce_ops.skl2": {
-      "tokens": 13710,
-      "lines": 713,
+      "tokens": 13707,
+      "lines": 710,
       "max_func_tokens": 547,
       "max_func_lines": 22,
-      "long_lines": 141,
+      "long_lines": 138,
       "max_line_chars": 271,
-      "packed_lines": 218
+      "packed_lines": 215
     },
     "skl2/stdlib/codecs.skl2": {
       "tokens": 144,
@@ -2197,13 +2188,13 @@
       "packed_lines": 7
     },
     "skl2/stdlib/math.skl2": {
-      "tokens": 20993,
+      "tokens": 20927,
       "lines": 895,
-      "max_func_tokens": 787,
+      "max_func_tokens": 701,
       "max_func_lines": 25,
-      "long_lines": 200,
+      "long_lines": 193,
       "max_line_chars": 465,
-      "packed_lines": 371
+      "packed_lines": 358
     },
     "skl2/stdlib/mma.skl2": {
       "tokens": 8871,

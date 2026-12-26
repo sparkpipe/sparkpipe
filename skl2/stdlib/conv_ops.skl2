@@ -1,0 +1,222 @@
+import "stdlib/math.skl2";
+
+@export const BLOCK_CONV = 256;
+@export const BLOCK_DELTA = 128;
+
+@export macro conv_seq_bounds(seq, srb, src, out_beg, out_end) {
+    out_beg = seq;
+    out_end = seq + 1;
+    if ((srb[0] | srb[1]) != 0) {
+        out_beg = ldg32_persist(ptr_add(srb, seq, 4));
+        out_end = ldg32_persist(ptr_add(srb, seq + 1, 4));
+    }
+    if ((src[0] | src[1]) != 0) {
+        out_end = out_beg + ldg32_persist(ptr_add(src, seq, 4));
+    }
+}
+
+@export macro conv_require_span(beg, end, out_cnt) {
+    if (end <= beg) {
+        preexit();
+        return;
+    }
+    out_cnt = end - beg;
+}
+
+@export macro conv_tap4_swish_arr(RT_RND, DO_RND, tv, tw, out_b) {
+    reg f32 tot_ = tv[0] * tw[0];
+    tot_ = fma(tv[1], tw[1], tot_);
+    tot_ = fma(tv[2], tw[2], tot_);
+    tot_ = fma(tv[3], tw[3], tot_);
+    reg f32 tr_ = tot_;
+    if constexpr (RT_RND == 1) {
+        if (DO_RND != 0) {
+            tr_ = bf16_lo(f32_to_bf16(tot_));
+        }
+    } else if constexpr (DO_RND == 1) {
+        tr_ = bf16_lo(f32_to_bf16(tot_));
+    }
+    reg f32 sr_ = 0.0f;
+    sigmoid_exact_f32(tr_, sr_);
+    out_b = f32_to_bf16(tr_ * sr_);
+}
+
+@export macro conv_load_4weights_arr(W_F32, live, weight, ch, tw) {
+    tw[0] = 0.0f;
+    tw[1] = 0.0f;
+    tw[2] = 0.0f;
+    tw[3] = 0.0f;
+    if (live != 0) {
+        if constexpr (W_F32 == 1) {
+            reg u32x4 w4_ = ldg128_persist(ptr_add(weight, ch, 16));
+            tw[0] = u32_as_f32(w4_[0]);
+            tw[1] = u32_as_f32(w4_[1]);
+            tw[2] = u32_as_f32(w4_[2]);
+            tw[3] = u32_as_f32(w4_[3]);
+        } else {
+            reg u32x2 w2_ = ldg64_persist(ptr_add(weight, ch, 8));
+            tw[0] = bf16_lo(w2_[0]);
+            tw[1] = bf16_hi(w2_[0]);
+            tw[2] = bf16_lo(w2_[1]);
+            tw[3] = bf16_hi(w2_[1]);
+        }
+    }
+}
+
+@export macro conv_tiled_init_win(DIL, live, slot, ch, tile) {
+    if (warp_id() == 0 && live != 0) {
+        reg u32 ln_ = lane_id();
+        if constexpr (DIL == 1) {
+            reg u32x2 w_ = ldg64_stream(ptr_add(slot, ch, 8));
+            sts32(tile, ln_, w_[0] >> 16);
+            sts32(tile, 32 + ln_, w_[1] & 0xFFFF);
+            sts32(tile, 64 + ln_, w_[1] >> 16);
+        } else {
+            unroll (tp_ = 0..(3 * DIL)) {
+                sts32(tile, (tp_ << 5) + ln_, ldg16_stream(ptr_add(slot, ch * (3 * DIL + 1) + 1 + tp_, 2)));
+            }
+        }
+    }
+}
+
+@export macro conv_tiled_head(W_F32, seqs, channels, weight, tw) {
+    if (ctaid_x() >= seqs) {
+        acqbulk();
+        preexit();
+        return;
+    }
+    reg u32 ch_ = (ctaid_y() << 5) + lane_id();
+    conv_load_4weights_arr(W_F32, (ch_ < channels) ? 1 : 0, weight, ch_, tw);
+    acqbulk();
+}
+
+@export macro conv_tail_commit(DIL, tile, slot, ch, eff_cnt) {
+    if (warp_id() == 0 && eff_cnt != 0) {
+        reg u32 ln_ = lane_id();
+        if constexpr (DIL == 1) {
+            reg u32 c0_ = lds32(tile, ((eff_cnt - 1) << 5) + ln_);
+            reg u32 c1_ = lds32(tile, (eff_cnt << 5) + ln_);
+            reg u32 c2_ = lds32(tile, ((eff_cnt + 1) << 5) + ln_);
+            reg u32 c3_ = lds32(tile, ((eff_cnt + 2) << 5) + ln_);
+            stg64(ptr_add(slot, ch, 8), pack_u32x2(pack_u16x2(c0_, c1_), pack_u16x2(c2_, c3_)));
+        } else {
+            unroll (tp_ = 0..(3 * DIL + 1)) {
+                stg16(ptr_add(slot, ch * (3 * DIL + 1) + tp_, 2), lds32(tile, ((eff_cnt - 1 + tp_) << 5) + ln_));
+            }
+        }
+    }
+}
+
+@export macro conv_tail_shift(DIL, tile, count, live) {
+    reg u32 ln_ = lane_id();
+    reg u32 h_[3 * DIL];
+    unroll (tp_ = 0..(3 * DIL)) {
+        h_[tp_] = 0;
+    }
+    if (warp_id() == 0 && live != 0) {
+        unroll (tp_ = 0..(3 * DIL)) {
+            h_[tp_] = lds32(tile, ((count + tp_) << 5) + ln_);
+        }
+    }
+    barrier();
+    if (warp_id() == 0 && live != 0) {
+        unroll (tp_ = 0..(3 * DIL)) {
+            sts32(tile, (tp_ << 5) + ln_, h_[tp_]);
+        }
+    }
+}
+
+@export macro conv_pf_swish_at(tile, off, tw, out_b) {
+    reg u32 ln_ = lane_id();
+    reg f32 tv_[4];
+    tv_[0] = bf16_lo(lds32(tile, (off << 5) + ln_));
+    tv_[1] = bf16_lo(lds32(tile, ((off + 1) << 5) + ln_));
+    tv_[2] = bf16_lo(lds32(tile, ((off + 2) << 5) + ln_));
+    tv_[3] = bf16_lo(lds32(tile, ((off + 3) << 5) + ln_));
+    conv_tap4_swish_arr(0, 1, tv_, tw, out_b);
+}
+
+@export macro gdn_qk_head_of(head, heads, qk_heads, out_qk_head) {
+    reg u32 rep_ = 1;
+    reg u32 rep_r_ = 0;
+    u32_divmod(heads, qk_heads, rep_, rep_r_);
+    reg u32 qk_r_ = 0;
+    u32_divmod(head, rep_, out_qk_head, qk_r_);
+}
+
+@export macro gdn_first_pos(beg, positions, sri, out_pos0) {
+    reg u32 r0_ = beg;
+    if ((sri[0] | sri[1]) != 0) {
+        r0_ = ldg32_persist(ptr_add(sri, beg, 4));
+    }
+    out_pos0 = 0;
+    if ((positions[0] | positions[1]) != 0) {
+        out_pos0 = ldg32_persist(ptr_add(positions, r0_, 4));
+    }
+}
+
+@export macro gdn_edge_span(PRE_EDGE, beg, cnt, pos0, out_ec) {
+    out_ec[0] = beg;
+    out_ec[1] = 0;
+    if (cnt > 0) {
+        reg u32 rem_ = pos0 & 31;
+        reg u32 cap_ = (32 - rem_ < cnt) ? (32 - rem_) : cnt;
+        reg u32 lead_ = (rem_ != 0) ? cap_ : 0;
+        reg u32 mid_ = lead_ + ((cnt - lead_) & 0xFFFFFFE0);
+        if constexpr (PRE_EDGE == 1) {
+            out_ec[0] = beg;
+            out_ec[1] = lead_;
+        } else {
+            out_ec[0] = beg + mid_;
+            out_ec[1] = cnt - mid_;
+        }
+    }
+}
+
+@export macro conv_pf_row_at(base, off, sri, out_rw) {
+    out_rw = base + off;
+    if ((sri[0] | sri[1]) != 0) {
+        out_rw = ldg32_persist(ptr_add(sri, base + off, 4));
+    }
+}
+
+@export macro conv_pf_load_desc(desc, count, begin, ch, tile) {
+    reg u32 chs_ = (param_u32(desc, 80) << 1) + param_u32(desc, 84);
+    reg u64 in_ch_ = ptr_add(param_u64(desc, 32), ch, 2);
+    reg u32 row_b_ = param_u32(desc, 88) << 1;
+    reg u64 sri_ = param_u64(desc, 72);
+    for (reg u32 off_ = warp_id(); off_ < count; off_ += 8) {
+        if (ch < chs_) {
+            reg u32 rw_ = 0;
+            conv_pf_row_at(begin, off_, sri_, rw_);
+            sts32(tile, ((3 + off_) << 5) + lane_id(), ldg16_persist(ptr_add(in_ch_, rw_, row_b_)));
+        }
+    }
+    barrier();
+}
+
+@export macro conv_pf_store_split(desc, rw, ch, gdn_qk, ob) {
+    if (ch < gdn_qk) {
+        stg16(ptr_add(ptr_add(param_u64(desc, 48), rw, gdn_qk << 1), ch, 2), ob);
+    } else if (ch < (gdn_qk << 1)) {
+        stg16(ptr_add(ptr_add(param_u64(desc, 56), rw, gdn_qk << 1), ch - gdn_qk, 2), ob);
+    } else {
+        reg u32 gv_ = param_u32(desc, 84);
+        stg16(ptr_add(ptr_add(param_u64(desc, 64), rw, gv_ << 1), ch - (gdn_qk << 1), 2), ob);
+    }
+}
+
+@export macro conv_pf_comp_desc(desc, bcnt, ch, tw, tile) {
+    reg u32 gqk_ = param_u32(desc, 80);
+    reg u32 chs_ = (gqk_ << 1) + param_u32(desc, 84);
+    reg u64 sri_ = param_u64(desc, 72);
+    for (reg u32 off_ = warp_id(); off_ < bcnt[1]; off_ += 8) {
+        if (ch < chs_) {
+            reg u32 rw_ = 0;
+            conv_pf_row_at(bcnt[0], off_, sri_, rw_);
+            reg u32 ob_ = 0;
+            conv_pf_swish_at(tile, off_, tw, ob_);
+            conv_pf_store_split(desc, rw_, ch, gqk_, ob_);
+        }
+    }
+}
