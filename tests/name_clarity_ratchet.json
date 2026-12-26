@@ -1422,7 +1422,7 @@
     "skl2/kernels/attention.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 33,
-      "wordy_func_names": 50,
+      "wordy_func_names": 49,
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
@@ -1492,7 +1492,7 @@
     "skl2/kernels/linear.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 31,
-      "wordy_func_names": 11,
+      "wordy_func_names": 10,
       "max_func_name_words": 11,
       "sibling_collisions": 0
     },
@@ -1520,7 +1520,7 @@
     "skl2/kernels/moe_mma.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 31,
-      "wordy_func_names": 89,
+      "wordy_func_names": 83,
       "max_func_name_words": 10,
       "sibling_collisions": 0
     },
@@ -1548,7 +1548,7 @@
     "skl2/kernels/nemotron_h.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 30,
-      "wordy_func_names": 8,
+      "wordy_func_names": 7,
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
@@ -1573,13 +1573,6 @@
       "max_func_name_words": 10,
       "sibling_collisions": 0
     },
-    "skl2/kernels/recurrent.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 38,
-      "wordy_func_names": 11,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
     "skl2/kernels/route_quant.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 29,
@@ -1590,7 +1583,7 @@
     "skl2/kernels/stage_mem.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 35,
-      "wordy_func_names": 24,
+      "wordy_func_names": 22,
       "max_func_name_words": 9,
       "sibling_collisions": 0
     },

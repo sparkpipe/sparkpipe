@@ -1,0 +1,516 @@
+import "stdlib/rec_chunk_ops.skl2";
+
+const WY_CARRIED = 0;
+const WY_KEY = 4096;
+const WY_QUERY = 8192;
+const WY_FORGET = 12288;
+const WY_FTMP = 16384;
+const WY_TRI_A = 18432;
+const WY_TRI_M = 19488;
+const WY_TRI_X = 20544;
+const WY_TAIL = 21600;
+const WY_BETA = 21728;
+const WYS_W = 0;
+const WYS_QEFF = 4096;
+const WYS_UIN = 8192;
+const WYS_OIN = 8704;
+const WYS_TAIL = 9216;
+const WYS_RED0 = 9344;
+const WYS_RED1 = 12928;
+
+macro wy_seq_bounds(srb, total_rows, out_bc) {
+    out_bc[0] = 0;
+    reg u32 end_ = total_rows;
+    if ((srb[0] | srb[1]) != 0) {
+        out_bc[0] = ldg32_persist(srb);
+        end_ = ldg32_persist(ptr_add(srb, 1, 4));
+    }
+    out_bc[1] = (end_ > out_bc[0]) ? (end_ - out_bc[0]) : 0;
+}
+
+macro wy_merge_fma4(IS_SH, j_t, cc, a, m) {
+    reg u32 str_ = (IS_SH == 1) ? 132 : 128;
+    reg u32 o0_ = (IS_SH == 1) ? 4224 : WY_CARRIED;
+    reg u32 o1_ = (IS_SH == 1) ? 0 : WY_KEY;
+    reg u32 o2_ = (IS_SH == 1) ? 2112 : WY_QUERY;
+    reg f32x4 w4_ = dyn_lds128_f32(o0_ + (j_t & 0xFFFF) * str_ + cc);
+    reg f32x4 k4_ = dyn_lds128_f32(o1_ + (j_t >> 16) * str_ + cc);
+    reg f32x4 q4_ = dyn_lds128_f32(o2_ + (j_t >> 16) * str_ + cc);
+    unroll (d_ = 0..4) {
+        a[d_] = fma(k4_[d_], w4_[d_], a[d_]);
+        m[d_] = fma(q4_[d_], w4_[d_], m[d_]);
+    }
+}
+
+macro wy_zero_pair4(a, m) {
+    a[0] = 0.0f;
+    a[1] = 0.0f;
+    a[2] = 0.0f;
+    a[3] = 0.0f;
+    m[0] = 0.0f;
+    m[1] = 0.0f;
+    m[2] = 0.0f;
+    m[3] = 0.0f;
+}
+
+macro wy_merge_loop_acc(CFG, jt, ml, a, m) {
+    for (reg u32 vi_ = 0; vi_ < (32 >> ((CFG >> 8) & 15)); vi_ += 1) {
+        wy_merge_fma4((CFG >> 12) & 1, jt, ((vi_ << ((CFG >> 8) & 15)) + ml) << 2, a, m);
+    }
+}
+
+macro wy_merge_dot_acc(CFG, j_ml, out_sa, out_sm) {
+    reg f32 a_[4];
+    reg f32 m_[4];
+    wy_zero_pair4(a_, m_);
+    if constexpr ((32 >> ((CFG >> 8) & 15)) == 1) {
+        wy_merge_fma4((CFG >> 12) & 1, j_ml & 0x00FFFFFF, (j_ml >> 24) << 2, a_, m_);
+    } else {
+        wy_merge_loop_acc(CFG, j_ml & 0x00FFFFFF, j_ml >> 24, a_, m_);
+    }
+    out_sa = (a_[0] + a_[1]) + (a_[2] + a_[3]);
+    out_sm = (m_[0] + m_[1]) + (m_[2] + m_[3]);
+}
+
+macro wy_merge_store_am(IS_SH, j_i, t_i, sa, sm) {
+    reg u32 oa_ = (IS_SH == 1) ? 8448 : WY_TRI_A;
+    reg u32 om_ = (IS_SH == 1) ? 8704 : WY_TRI_M;
+    reg u32 ob_ = (IS_SH == 1) ? 10368 : WY_BETA;
+    reg u32 st_ = (IS_SH == 1) ? 16 : 33;
+    dyn_sts32(oa_ + t_i * st_ + j_i, f32_as_u32(dyn_lds32_f32(ob_ + t_i) * sa));
+    dyn_sts32(om_ + t_i * st_ + j_i, f32_as_u32(sm));
+}
+
+macro wy_merge_dots(CFG, tid, chunk_rows) {
+    reg u32 nh_ = CFG & 31;
+    reg u32 ssh_ = (CFG >> 5) & 7;
+    reg u32 lsh_ = (CFG >> 8) & 15;
+    reg u32 pair_ = tid >> lsh_;
+    reg u32 mlane_ = tid & ((1 << lsh_) - 1);
+    if (((tid & 0xFFFFFFE0) >> lsh_) < (nh_ << ssh_)) {
+        reg u32 blk_ = pair_ >> (ssh_ << 1);
+        reg u32 at_ = pair_ & ((1 << (ssh_ << 1)) - 1);
+        reg u32 ji_ = (blk_ << (ssh_ + 1)) + (at_ >> ssh_);
+        reg u32 ti_ = (blk_ << (ssh_ + 1)) + (1 << ssh_) + (at_ & ((1 << ssh_) - 1));
+        reg u32 active_ = (pair_ < (nh_ << ssh_) && ti_ < chunk_rows) ? 1 : 0;
+        reg f32 sa_ = 0.0f;
+        reg f32 sm_ = 0.0f;
+        if (active_ != 0) { wy_merge_dot_acc(CFG, ji_ | (ti_ << 16) | (mlane_ << 24), sa_, sm_); }
+        unroll (sh_ = 0..((CFG >> 8) & 15)) {
+            sa_ = sa_ + shfl_xor(sa_, 1 << sh_);
+            sm_ = sm_ + shfl_xor(sm_, 1 << sh_);
+        }
+        if (mlane_ == 0 && active_ != 0) { wy_merge_store_am((CFG >> 12) & 1, ji_, ti_, sa_, sm_); }
+    }
+    barrier();
+}
+
+macro wy_merge_scale_tail(CFG, fst, dim, fl, fr) {
+    reg f32x4 pr_ = pack_f32x4(fl[0] * fr[0], fl[1] * fr[1], fl[2] * fr[2], fl[3] * fr[3]);
+    reg u32 o3_ = (((CFG >> 8) & 1) == 1) ? 10384 : WY_FORGET;
+    reg u32 o4_ = (((CFG >> 8) & 1) == 1) ? 9344 : WY_FTMP;
+    reg u32 o5_ = (((CFG >> 8) & 1) == 1) ? 9216 : WY_TAIL;
+    if constexpr (((CFG >> 4) & 1) == 1) {
+        dyn_sts128(o5_ + dim, pr_);
+    } else if constexpr (((CFG >> 3) & 1) == 1) {
+        dyn_sts128(o3_ + (fst << 7) + dim, pr_);
+    } else {
+        dyn_sts128(o4_ + ((fst >> ((CFG & 7) + 1)) << 7) + dim, pr_);
+    }
+}
+
+macro wy_merge_mul_sts(dst_off, src_off, f) {
+    reg f32x4 v_ = dyn_lds128_f32(src_off);
+    dyn_sts128(dst_off, pack_f32x4(v_[0] * f[0], v_[1] * f[1], v_[2] * f[2], v_[3] * f[3]));
+}
+
+macro wy_merge_scale_idx(CFG, idx_in) {
+    reg u32 ssh_ = CFG & 7;
+    reg u32 sh_ = (CFG >> 8) & 1;
+    reg u32 str_ = (sh_ == 1) ? 132 : 128;
+    reg u32 f0_ = (sh_ == 1) ? 10384 : WY_FORGET;
+    reg u32 f1_ = (sh_ == 1) ? 9344 : WY_FTMP;
+    reg u32 fb_ = (((CFG >> 3) & 1) == 1) ? f1_ : f0_;
+    reg u32 hf_ = idx_in >> 5;
+    reg u32 dim_ = (idx_in & 31) << 2;
+    reg u32 fst_ = (hf_ >> ssh_) << (ssh_ + 1);
+    reg u32 rm_ = hf_ & ((1 << ssh_) - 1);
+    reg u32 lft_ = (fst_ + rm_) * str_ + dim_;
+    reg u32 rgt_ = (fst_ + rm_ + (1 << ssh_)) * str_ + dim_;
+    reg u32 il_ = (((CFG >> 3) & 1) == 1) ? (fst_ >> ssh_) : fst_;
+    reg u32 ir_ = (((CFG >> 3) & 1) == 1) ? ((fst_ >> ssh_) + 1) : (fst_ + (1 << ssh_));
+    reg f32x4 fr_ = dyn_lds128_f32(fb_ + (ir_ << 7) + dim_);
+    reg f32x4 fl_ = dyn_lds128_f32(fb_ + (il_ << 7) + dim_);
+    reg u32 c_off_ = ((sh_ == 1) ? 4224 : WY_CARRIED) + lft_;
+    reg u32 k_off_ = ((sh_ == 1) ? 0 : WY_KEY) + rgt_;
+    reg u32 q_off_ = ((sh_ == 1) ? 2112 : WY_QUERY) + rgt_;
+    wy_merge_mul_sts(c_off_, c_off_, fr_);
+    wy_merge_mul_sts(k_off_, k_off_, fl_);
+    wy_merge_mul_sts(q_off_, q_off_, fl_);
+    if (rm_ == 0) { wy_merge_scale_tail(CFG, fst_, dim_, fl_, fr_); }
+}
+
+macro wy_merge_scale(CFG, tid) {
+    if constexpr (((CFG >> 5) & 7) == 1) {
+        wy_merge_scale_idx(CFG & 0xFF1F, tid);
+    } else {
+        for (reg u32 idx_ = tid; idx_ < (((CFG >> 5) & 7) << 8); idx_ += 256) {
+            wy_merge_scale_idx(CFG & 0xFF1F, idx_);
+        }
+    }
+    barrier();
+}
+
+macro wy_prep_merge_stage(CFG, tid, chunk_rows) {
+    wy_merge_dots(16 | ((CFG & 7) << 5) | (((CFG >> 3) & 15) << 8), tid, chunk_rows);
+    wy_merge_scale((CFG & 7) | (((CFG >> 7) & 3) << 3) | (2 << 5), tid);
+}
+
+macro wy_prep_zero_row(rw, bo, ln) {
+    reg f32x4 z4_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    dyn_sts128(WY_CARRIED + bo, z4_);
+    dyn_sts128(WY_KEY + bo, z4_);
+    dyn_sts128(WY_QUERY + bo, z4_);
+    dyn_sts128(WY_FORGET + bo, pack_f32x4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (ln == 0) {
+        dyn_sts32(WY_TRI_M + rw * 33 + rw, 0);
+        dyn_sts32(WY_BETA + rw, 0);
+    }
+}
+
+macro wy_prep_load_norm(pptrs, pcfg) {
+    reg u32 ln_ = lane_id();
+    reg u32 c0_ = ln_ << 2;
+    for (reg u32 rw_ = warp_id(); rw_ < 32; rw_ += 8) {
+        reg u32 bo_ = (rw_ << 7) + c0_;
+        if (rw_ < pcfg[0]) {
+            reg u32 row_ = 0;
+            conv_row_at(pcfg[1] + pcfg[2] + rw_, pcfg[3], pptrs[2], row_);
+            reg u32 rh_ = row_ * pcfg[5] + pcfg[4];
+            reg f32x4 nk_;
+            reg f32x4 nq_;
+            chunk_load_norm_kq(rh_, c0_, pptrs, nk_, nq_);
+            reg u32x4 fg_ = ldg128_persist(ptr_add(ptr_add(pptrs[3], rh_, 512), c0_, 4));
+            reg f32 dg_ = warp_sum(fma(nk_[0], nq_[0], fma(nk_[1], nq_[1], fma(nk_[2], nq_[2], nk_[3] * nq_[3]))));
+            dyn_sts128(WY_CARRIED + bo_, nk_);
+            dyn_sts128(WY_KEY + bo_, pack_f32x4(
+                nk_[0] * u32_as_f32(fg_[0]), nk_[1] * u32_as_f32(fg_[1]),
+                nk_[2] * u32_as_f32(fg_[2]), nk_[3] * u32_as_f32(fg_[3])));
+            dyn_sts128(WY_QUERY + bo_, pack_f32x4(
+                nq_[0] * u32_as_f32(fg_[0]), nq_[1] * u32_as_f32(fg_[1]),
+                nq_[2] * u32_as_f32(fg_[2]), nq_[3] * u32_as_f32(fg_[3])));
+            dyn_sts128(WY_FORGET + bo_, fg_);
+            if (ln_ == 0) {
+                dyn_sts32(WY_TRI_M + rw_ * 33 + rw_, f32_as_u32(dg_));
+                dyn_sts32(WY_BETA + rw_, ldg32_persist(ptr_add(pptrs[4], rh_, 4)));
+            }
+        } else {
+            wy_prep_zero_row(rw_, bo_, ln_);
+        }
+    }
+    barrier();
+}
+
+macro wy_prep_tri_w0(chunk_rows) {
+    reg u32 ln_ = lane_id();
+    for (reg u32 t_ = 0; t_ < 32; t_ += 1) {
+        reg f32 val_ = 0.0f;
+        if (t_ == ln_) {
+            if (t_ < chunk_rows) { val_ = dyn_lds32_f32(WY_BETA + t_); }
+        } else if (t_ > ln_ && t_ < chunk_rows) {
+            for (reg u32 j_ = ln_; j_ < t_; j_ += 1) {
+                val_ = fma(-dyn_lds32_f32(WY_TRI_A + t_ * 33 + j_), dyn_lds32_f32(WY_TRI_X + j_ * 33 + ln_), val_);
+            }
+        }
+        dyn_sts32(WY_TRI_X + t_ * 33 + ln_, f32_as_u32(val_));
+    }
+}
+
+macro wy_prep_stage_v_hi(pptrs, pcfg) {
+    reg u32 wt_ = tid_x() - 32;
+    for (reg u32 idx_ = wt_; idx_ < 1024; idx_ += 224) {
+        reg u32 t_ = idx_ >> 5;
+        reg u32 cc_ = (idx_ & 31) << 2;
+        stg128(ptr_add(pptrs[6], (t_ << 7) + cc_, 4), dyn_lds128(WY_CARRIED + (t_ << 7) + cc_));
+        if (t_ < pcfg[0]) {
+            reg u32 row_ = 0;
+            conv_row_at(pcfg[1] + pcfg[2] + t_, pcfg[3], pptrs[2], row_);
+            reg u32x2 rv_ = ldg64_persist(ptr_add(ptr_add(pptrs[5], row_ * pcfg[5] + pcfg[4], 256), cc_, 2));
+            dyn_sts128(WY_FORGET + (t_ << 7) + cc_, pack_f32x4(bf16_lo(rv_[0]), bf16_hi(rv_[0]), bf16_lo(rv_[1]),
+                bf16_hi(rv_[1])));
+        } else {
+            dyn_sts128(WY_FORGET + (t_ << 7) + cc_, pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f));
+        }
+    }
+    if (wt_ < 32) { stg128(ptr_add(pptrs[7], wt_, 16), dyn_lds128(WY_TAIL + (wt_ << 2))); }
+}
+
+macro wy_prep_solve_stage(pptrs, pcfg) {
+    if (warp_id() == 0) {
+        wy_prep_tri_w0(pcfg[0]);
+    } else {
+        wy_prep_stage_v_hi(pptrs, pcfg);
+    }
+    barrier();
+}
+
+macro wy_tri_elem(IS_PASS2, r, k, chunk_rows, out_v) {
+    if constexpr (IS_PASS2 == 0) {
+        out_v = dyn_lds32_f32(WY_TRI_X + r * 33 + k);
+    } else {
+        out_v = 0.0f;
+        if (k <= r && r < chunk_rows) { out_v = dyn_lds32_f32(WY_TRI_M + r * 33 + k); }
+    }
+}
+
+macro wy_prep_mma_accum(IS_PASS2, d0, chunk_rows, acc_w, acc_u) {
+    reg u32 gid_ = lane_id() >> 2;
+    reg u32 tg_ = lane_id() & 3;
+    for (reg u32 kb_ = 0; kb_ < 4; kb_ += 1) {
+        reg u32 k0_ = (kb_ << 3) + tg_;
+        reg u32 k1_ = k0_ + 4;
+        reg u32x4 awh_[2];
+        reg u32x4 awl_[2];
+        unroll (mb_ = 0..2) {
+            reg u32 r0_ = (mb_ << 4) + gid_;
+            reg f32 e0_ = 0.0f;
+            reg f32 e1_ = 0.0f;
+            reg f32 e2_ = 0.0f;
+            reg f32 e3_ = 0.0f;
+            wy_tri_elem(IS_PASS2, r0_, k0_, chunk_rows, e0_);
+            wy_tri_elem(IS_PASS2, r0_ + 8, k0_, chunk_rows, e1_);
+            wy_tri_elem(IS_PASS2, r0_, k1_, chunk_rows, e2_);
+            wy_tri_elem(IS_PASS2, r0_ + 8, k1_, chunk_rows, e3_);
+            tf32_split_a4(e0_, e1_, e2_, e3_, awh_[mb_], awl_[mb_]);
+        }
+        unroll (nb_ = 0..2) {
+            reg u32 dc_ = d0 + (nb_ << 3) + gid_;
+            reg u32x2 bkh_;
+            reg u32x2 bkl_;
+            reg u32x2 bvh_;
+            reg u32x2 bvl_;
+            tf32_split_b2(dyn_lds32_f32(WY_KEY + (k0_ << 7) + dc_), dyn_lds32_f32(WY_KEY + (k1_ << 7) + dc_), bkh_,
+                bkl_);
+            tf32_split_b2(dyn_lds32_f32(WY_FORGET + (k0_ << 7) + dc_), dyn_lds32_f32(WY_FORGET + (k1_ << 7) + dc_),
+                bvh_, bvl_);
+            unroll (mb_ = 0..2) {
+                tf32_mma_fp32_pair(acc_w[mb_ * 2 + nb_], awh_[mb_], awl_[mb_], bkh_, bkl_, acc_u[mb_ * 2 + nb_],
+                    awh_[mb_], awl_[mb_], bvh_, bvl_);
+            }
+        }
+    }
+}
+
+macro wy_prep_sts_wu(r0, dc, aw, au) {
+    reg u32 b0_ = (r0 << 7) + dc;
+    reg u32 b1_ = ((r0 + 8) << 7) + dc;
+    dyn_sts32(WY_KEY + b0_, f32_as_u32(aw[0]));
+    dyn_sts32(WY_KEY + b0_ + 1, f32_as_u32(aw[1]));
+    dyn_sts32(WY_KEY + b1_, f32_as_u32(aw[2]));
+    dyn_sts32(WY_KEY + b1_ + 1, f32_as_u32(aw[3]));
+    dyn_sts32(WY_FORGET + b0_, f32_as_u32(au[0]));
+    dyn_sts32(WY_FORGET + b0_ + 1, f32_as_u32(au[1]));
+    dyn_sts32(WY_FORGET + b1_, f32_as_u32(au[2]));
+    dyn_sts32(WY_FORGET + b1_ + 1, f32_as_u32(au[3]));
+}
+
+macro wy_prep_emit_cell(IS_PASS2, r_dc, out_ab, aw, au) {
+    reg u32 r0_ = r_dc[0];
+    reg u32 dc_ = r_dc[1];
+    reg u32 b0_ = (r0_ << 7) + dc_;
+    reg u32 b1_ = ((r0_ + 8) << 7) + dc_;
+    if constexpr (IS_PASS2 == 0) {
+        wy_prep_sts_wu(r0_, dc_, aw, au);
+        stg64(ptr_add(out_ab[0], b0_, 4), pack_u32x2(f32_as_u32(aw[0]), f32_as_u32(aw[1])));
+        stg64(ptr_add(out_ab[0], b1_, 4), pack_u32x2(f32_as_u32(aw[2]), f32_as_u32(aw[3])));
+    } else {
+        reg f32 q00_ = dyn_lds32_f32(WY_QUERY + b0_) - aw[0];
+        reg f32 q01_ = dyn_lds32_f32(WY_QUERY + b0_ + 1) - aw[1];
+        reg f32 q10_ = dyn_lds32_f32(WY_QUERY + b1_) - aw[2];
+        reg f32 q11_ = dyn_lds32_f32(WY_QUERY + b1_ + 1) - aw[3];
+        stg64(ptr_add(out_ab[0], b0_, 4), pack_u32x2(f32_as_u32(q00_), f32_as_u32(q01_)));
+        stg64(ptr_add(out_ab[0], b1_, 4), pack_u32x2(f32_as_u32(q10_), f32_as_u32(q11_)));
+    }
+    stg64(ptr_add(out_ab[1], b0_, 4), pack_u32x2(f32_as_u32(au[0]), f32_as_u32(au[1])));
+    stg64(ptr_add(out_ab[1], b1_, 4), pack_u32x2(f32_as_u32(au[2]), f32_as_u32(au[3])));
+}
+
+macro wy_prep_mma_pass(IS_PASS2, d0, chunk_rows, out_ab) {
+    reg f32x4 acc_w_[4];
+    reg f32x4 acc_u_[4];
+    unroll (i_ = 0..4) {
+        acc_w_[i_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        acc_u_[i_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    wy_prep_mma_accum(IS_PASS2, d0, chunk_rows, acc_w_, acc_u_);
+    if constexpr (IS_PASS2 == 0) { barrier(); }
+    reg u32 gid_ = lane_id() >> 2;
+    reg u32 tg_ = lane_id() & 3;
+    unroll (mb_ = 0..2) {
+        unroll (nb_ = 0..2) {
+            reg u32 r_dc_[2];
+            r_dc_[0] = (mb_ << 4) + gid_;
+            r_dc_[1] = d0 + (nb_ << 3) + (tg_ << 1);
+            wy_prep_emit_cell(IS_PASS2, r_dc_, out_ab, acc_w_[mb_ * 2 + nb_], acc_u_[mb_ * 2 + nb_]);
+        }
+    }
+    if constexpr (IS_PASS2 == 0) { barrier(); }
+}
+
+macro recurrent_reduce_io(IS_STORE, CT, base_off, mat, lane) {
+    unroll (ct_ = 0..CT) {
+        unroll (e_ = 0..4) {
+            reg u32 off_ = base_off + (((ct_ << 2) + e_) << 5) + lane;
+            if constexpr (IS_STORE == 1) {
+                dyn_sts32(off_, f32_as_u32(mat[ct_][e_]));
+            } else if constexpr (IS_STORE == 2) {
+                mat[ct_][e_] = mat[ct_][e_] + dyn_lds32_f32(off_);
+            } else {
+                mat[ct_][e_] = dyn_lds32_f32(off_);
+            }
+        }
+    }
+}
+
+macro wy_state_async_stage(col_base, wptrs) {
+    reg u32 tid_ = tid_x();
+    for (reg u32 idx_ = tid_; idx_ < 1024; idx_ += 256) {
+        reg u32 bo_ = ((idx_ >> 5) << 7) + ((idx_ & 31) << 2);
+        ldgsts128_z((WYS_W + bo_) << 2, ptr_add(wptrs[0], bo_, 4), 1);
+        ldgsts128_z((WYS_QEFF + bo_) << 2, ptr_add(wptrs[2], bo_, 4), 1);
+    }
+    ldgdepbar();
+    if (tid_ < 128) {
+        reg u32 t_ = tid_ >> 2;
+        reg u32 cc_ = (tid_ & 3) << 2;
+        ldgsts128_z((WYS_UIN + (t_ << 4) + cc_) << 2, ptr_add(wptrs[1], (t_ << 7) + col_base + cc_, 4), 1);
+        ldgsts128_z((WYS_OIN + (t_ << 4) + cc_) << 2, ptr_add(wptrs[3], (t_ << 7) + col_base + cc_, 4), 1);
+    }
+    if (tid_ < 32) { ldgsts128_z((WYS_TAIL + (tid_ << 2)) << 2, ptr_add(wptrs[5], tid_, 16), 1); }
+    ldgdepbar();
+    depbar_le(1);
+    barrier();
+}
+
+macro wy_state_mma_reduce(k_base, s, u_sub, o_sub) {
+    reg u32 wid_ = warp_id();
+    reg u32 ln_ = lane_id();
+    reg u32 gid_ = ln_ >> 2;
+    reg u32 tg_ = ln_ & 3;
+    reg u32 kp_ = (gid_ >> 1) + ((gid_ & 1) << 2);
+    unroll (ct_ = 0..4) {
+        u_sub[ct_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        o_sub[ct_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    unroll (kb_ = 0..2) {
+        reg u32x4 ah_;
+        reg u32x4 al_;
+        tf32_split_a4(s[kb_][0], s[kb_][2], s[kb_][1], s[kb_][3], ah_, al_);
+        reg u32 k0_ = k_base + (kb_ << 3) + tg_;
+        reg u32 k1_ = k0_ + 4;
+        unroll (ct_ = 0..4) {
+            reg u32 wr_ = (ct_ << 3) + kp_;
+            reg u32 qr_ = (ct_ << 3) + gid_;
+            reg u32x2 bwh_;
+            reg u32x2 bwl_;
+            reg u32x2 bqh_;
+            reg u32x2 bql_;
+            tf32_split_b2(dyn_lds32_f32(WYS_W + (wr_ << 7) + k0_), dyn_lds32_f32(WYS_W + (wr_ << 7) + k1_), bwh_,
+                bwl_);
+            tf32_split_b2(dyn_lds32_f32(WYS_QEFF + (qr_ << 7) + k0_), dyn_lds32_f32(WYS_QEFF + (qr_ << 7) + k1_),
+                bqh_, bql_);
+            tf32_mma_fp32_pair(u_sub[ct_], ah_, al_, bwh_, bwl_, o_sub[ct_], ah_, al_, bqh_, bql_);
+        }
+    }
+    if (wid_ > 0) { recurrent_reduce_io(1, 4, WYS_RED0 + (wid_ - 1) * 512, u_sub, ln_); }
+    if (wid_ != 1) { recurrent_reduce_io(1, 4, WYS_RED1 + ((wid_ == 0) ? 0 : (wid_ - 1)) * 512, o_sub, ln_); }
+    depbar_le(0);
+    barrier();
+}
+
+macro wy_state_w0_u(chunk_rows, u_sub) {
+    reg u32 ln_ = lane_id();
+    reg u32 gid_ = ln_ >> 2;
+    reg u32 tg_ = ln_ & 3;
+    unroll (ks_ = 0..7) { recurrent_reduce_io(2, 4, WYS_RED0 + ks_ * 512, u_sub, ln_); }
+    unroll (ct_ = 0..4) {
+        reg u32 t0_ = (ct_ << 3) + tg_;
+        reg u32 t1_ = t0_ + 4;
+        reg f32 u0_ = 0.0f;
+        reg f32 u2_ = 0.0f;
+        reg f32 u1_ = 0.0f;
+        reg f32 u3_ = 0.0f;
+        if (t0_ < chunk_rows) {
+            u0_ = dyn_lds32_f32(WYS_UIN + (t0_ << 4) + gid_) - u_sub[ct_][0];
+            u2_ = dyn_lds32_f32(WYS_UIN + (t0_ << 4) + gid_ + 8) - u_sub[ct_][2];
+        }
+        if (t1_ < chunk_rows) {
+            u1_ = dyn_lds32_f32(WYS_UIN + (t1_ << 4) + gid_) - u_sub[ct_][1];
+            u3_ = dyn_lds32_f32(WYS_UIN + (t1_ << 4) + gid_ + 8) - u_sub[ct_][3];
+        }
+        u_sub[ct_] = pack_f32x4(u0_, u1_, u2_, u3_);
+    }
+    recurrent_reduce_io(1, 4, WYS_RED0, u_sub, ln_);
+}
+
+macro wy_state_emit_row(r_off, wptrs, wcfg, o0, o2) {
+    if (r_off < wcfg[0]) {
+        reg u32 gid_ = lane_id() >> 2;
+        reg u32 row_ = 0;
+        conv_row_at(wcfg[1] + wcfg[2] + r_off, wcfg[3], wptrs[6], row_);
+        reg u64 out_r_ = ptr_add(wptrs[7], row_ * wcfg[5] + wcfg[4], 256);
+        stg16(ptr_add(out_r_, wcfg[6], 2), f32_to_bf16(dyn_lds32_f32(WYS_OIN + (r_off << 4) + gid_) + o0));
+        stg16(ptr_add(out_r_, wcfg[7], 2), f32_to_bf16(dyn_lds32_f32(WYS_OIN + (r_off << 4) + gid_ + 8) + o2));
+    }
+}
+
+macro wy_state_w1_o(wptrs, wcfg, o_sub) {
+    reg u32 ln_ = lane_id();
+    reg u32 tg_ = ln_ & 3;
+    unroll (ks_ = 0..7) { recurrent_reduce_io(2, 4, WYS_RED1 + ks_ * 512, o_sub, ln_); }
+    unroll (ct_ = 0..4) {
+        reg u32 cev_ = (ct_ << 3) + (tg_ << 1);
+        wy_state_emit_row(cev_, wptrs, wcfg, o_sub[ct_][0], o_sub[ct_][2]);
+        wy_state_emit_row(cev_ + 1, wptrs, wcfg, o_sub[ct_][1], o_sub[ct_][3]);
+    }
+}
+
+macro wy_state_finish_w01(wptrs, wcfg, u_sub, o_sub) {
+    reg u32 wid_ = warp_id();
+    if (wid_ == 0) {
+        wy_state_w0_u(wcfg[0], u_sub);
+    } else if (wid_ == 1) {
+        wy_state_w1_o(wptrs, wcfg, o_sub);
+    }
+}
+
+macro wy_state_update_s(k_base, u_sub, s) {
+    reg u32 ln_ = lane_id();
+    reg u32 gid_ = ln_ >> 2;
+    reg u32 tg_ = ln_ & 3;
+    reg u32 kp_ = (gid_ >> 1) + ((gid_ & 1) << 2);
+    if (warp_id() > 0) { recurrent_reduce_io(0, 4, WYS_RED0, u_sub, ln_); }
+    reg u32x4 auh_[4];
+    reg u32x4 aul_[4];
+    unroll (ct_ = 0..4) { tf32_split_a4(u_sub[ct_][0], u_sub[ct_][2], u_sub[ct_][1], u_sub[ct_][3], auh_[ct_],
+        aul_[ct_]); }
+    unroll (kb_ = 0..2) {
+        reg f32 t0_ = dyn_lds32_f32(WYS_TAIL + k_base + (kb_ << 3) + tg_);
+        reg f32 t1_ = dyn_lds32_f32(WYS_TAIL + k_base + (kb_ << 3) + tg_ + 4);
+        s[kb_] = pack_f32x4(s[kb_][0] * t0_, s[kb_][1] * t1_, s[kb_][2] * t0_, s[kb_][3] * t1_);
+    }
+    reg u32 kc0_ = k_base + kp_;
+    reg u32 kc1_ = kc0_ + 8;
+    unroll (ct_ = 0..4) {
+        reg u32 j0_ = (ct_ << 3) + tg_;
+        reg u32x2 bh0_;
+        reg u32x2 bl0_;
+        reg u32x2 bh1_;
+        reg u32x2 bl1_;
+        tf32_split_b2(dyn_lds32_f32(WYS_W + (j0_ << 7) + kc0_), dyn_lds32_f32(WYS_W + ((j0_ + 4) << 7) + kc0_), bh0_,
+            bl0_);
+        tf32_split_b2(dyn_lds32_f32(WYS_W + (j0_ << 7) + kc1_), dyn_lds32_f32(WYS_W + ((j0_ + 4) << 7) + kc1_), bh1_,
+            bl1_);
+        tf32_mma_fp32_pair(s[0], auh_[ct_], aul_[ct_], bh0_, bl0_, s[1], auh_[ct_], aul_[ct_], bh1_, bl1_);
+    }
+}

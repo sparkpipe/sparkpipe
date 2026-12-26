@@ -1,0 +1,331 @@
+import "stdlib/rec_conv_tiled_ops.skl2";
+
+macro conv_serial_guard_exit(cond) {
+    if (cond != 0) {
+        acqbulk();
+        preexit();
+        return;
+    }
+}
+
+macro conv_parent_tap(CFG, am, pptrs, pcfg, out_tap) {
+    reg u32 span_ = CFG & 31;
+    if (am[0] != 0xFFFFFFFF) {
+        out_tap = ldg16_stream(ptr_add(ptr_add(pptrs[0], am[0], pcfg[0]), pcfg[1], 2));
+        if constexpr ((CFG >> 5) == 1) { am[0] = ldg32_persist(ptr_add(pptrs[1], am[0], 4)); }
+    } else {
+        if (am[1] == span_) { am[1] = pcfg[2]; }
+        out_tap = ldg16_stream(ptr_add(pptrs[2], pcfg[1] * span_ + pcfg[3] + am[1], 2));
+    }
+}
+
+macro conv_serial_ld_state(CFG, sptrs, scfg, tw, tap) {
+    conv_load_4w_arr(CFG & 1, 1, sptrs[0], scfg[0], tw);
+    acqbulk();
+    reg u32 bnd_[2];
+    rec_seq_bounds(scfg[1], sptrs[1], sptrs[2], bnd_);
+    if (bnd_[1] <= bnd_[0]) {
+        preexit();
+        return;
+    }
+    scfg[3] = bnd_[0];
+    scfg[4] = bnd_[1];
+    reg u32 dil_ = CFG >> 1;
+    reg u64 sl_ = ptr_add(sptrs[4], ldg32_persist(ptr_add(sptrs[3], scfg[1], 4)), scfg[2] * ((3 * dil_ + 1) << 1));
+    sptrs[5] = sl_;
+    if constexpr ((CFG >> 1) == 1) {
+        reg u32x2 sw_ = ldg64_stream(ptr_add(sl_, scfg[0], 8));
+        tap[0] = sw_[0] & 0xFFFF;
+        tap[1] = sw_[0] >> 16;
+        tap[2] = sw_[1] & 0xFFFF;
+        tap[3] = sw_[1] >> 16;
+    } else {
+        unroll (tp_ = 0..(3 * (CFG >> 1) + 1)) {
+            tap[tp_] = ldg16_stream(ptr_add(sl_, scfg[0] * (3 * (CFG >> 1) + 1) + tp_, 2));
+        }
+    }
+}
+
+macro conv_serial_emit(CFG, tv_u, tw, eptrs, ecfg) {
+    reg f32 tv_[4];
+    unroll (i_ = 0..4) { tv_[i_] = bf16_lo(tv_u[i_]); }
+    reg u32 out_b_ = 0;
+    if constexpr ((CFG & 1) == 1) {
+        conv_tap4_swish_v(1, ecfg[4], tv_, tw, out_b_);
+        reg u32 rcw_[3];
+        rcw_[0] = ecfg[0];
+        rcw_[1] = ecfg[1];
+        rcw_[2] = ecfg[2];
+        kda_write_split(eptrs, rcw_, out_b_);
+    } else {
+        conv_tap4_swish_v(0, (((CFG >> 1) & 1) == 0) ? 1 : 0, tv_, tw, out_b_);
+        stg16(ptr_add(ptr_add(eptrs[3], ecfg[0], ecfg[3]), ecfg[1], 2), out_b_);
+    }
+}
+
+
+macro conv_serial_fast_unit(CFG, tw, eptrs, ecfg, tap) {
+    while (ecfg[5] + 3 < ecfg[6]) {
+        reg u32 r_[4];
+        reg u32 x_[4];
+        unroll (u_ = 0..4) {
+            conv_row_at(ecfg[5] + u_, ecfg[7], eptrs[4], r_[u_]);
+            x_[u_] = ldg16_stream(ptr_add(ptr_add(eptrs[5], r_[u_], ecfg[3]), ecfg[1], 2));
+        }
+        tap[0] = x_[0];
+        reg u32 tv_[4];
+        ecfg[0] = r_[0];
+        tv_[0] = tap[1];
+        tv_[1] = tap[2];
+        tv_[2] = tap[3];
+        tv_[3] = tap[0];
+        conv_serial_emit(CFG, tv_, tw, eptrs, ecfg);
+        ecfg[0] = r_[1];
+        tv_[0] = tap[2];
+        tv_[1] = tap[3];
+        tv_[2] = tap[0];
+        tv_[3] = x_[1];
+        conv_serial_emit(CFG, tv_, tw, eptrs, ecfg);
+        ecfg[0] = r_[2];
+        tv_[0] = tap[3];
+        tv_[1] = tap[0];
+        tv_[2] = x_[1];
+        tv_[3] = x_[2];
+        conv_serial_emit(CFG, tv_, tw, eptrs, ecfg);
+        ecfg[0] = r_[3];
+        tv_[0] = tap[0];
+        tv_[1] = x_[1];
+        tv_[2] = x_[2];
+        tv_[3] = x_[3];
+        conv_serial_emit(CFG, tv_, tw, eptrs, ecfg);
+        tap[1] = x_[1];
+        tap[2] = x_[2];
+        tap[3] = x_[3];
+        ecfg[5] = ecfg[5] + 4;
+    }
+}
+
+macro conv_serial_fast_wide(CFG, tw, eptrs, ecfg, tap) {
+    while (ecfg[5] + 3 * (CFG >> 2) < ecfg[6]) {
+        unroll (s_ = 0..(3 * (CFG >> 2) + 1)) {
+            reg u32 rw_ = 0;
+            conv_row_at(ecfg[5] + s_, ecfg[7], eptrs[4], rw_);
+            tap[s_] = ldg16_stream(ptr_add(ptr_add(eptrs[5], rw_, ecfg[3]), ecfg[1], 2));
+            reg u32 tv_[4];
+            tv_[0] = tap[(s_ + 1 >= 3 * (CFG >> 2) + 1) ? (s_ - 3 * (CFG >> 2)) : (s_ + 1)];
+            tv_[1] = tap[(s_ + 1 + (CFG >> 2) >= 3 * (CFG >> 2) + 1) ? (s_ - 2 * (CFG >> 2)) : (s_ + 1 + (CFG >> 2))];
+            tv_[2] = tap[(s_ + 1 + 2 * (CFG >> 2) >= 3 * (CFG >> 2) + 1)
+                ? (s_ - (CFG >> 2)) : (s_ + 1 + 2 * (CFG >> 2))];
+            tv_[3] = tap[s_];
+            ecfg[0] = rw_;
+            conv_serial_emit(CFG & 3, tv_, tw, eptrs, ecfg);
+        }
+        ecfg[5] = ecfg[5] + (3 * (CFG >> 2) + 1);
+    }
+}
+
+macro conv_serial_tail_loop(CFG, tw, eptrs, ecfg, tap) {
+    reg u32 dil_ = CFG >> 2;
+    reg u32 span_ = 3 * dil_ + 1;
+    while (ecfg[5] < ecfg[6]) {
+        reg u32 row_ = 0;
+        conv_row_at(ecfg[5], ecfg[7], eptrs[4], row_);
+        if (ecfg[8] != 0) {
+            reg u32 am_[2];
+            am_[0] = row_;
+            am_[1] = span_;
+            reg u64 pptrs_[3];
+            pptrs_[0] = eptrs[5];
+            pptrs_[1] = eptrs[6];
+            pptrs_[2] = eptrs[7];
+            unroll (k_ = 0..(3 * (CFG >> 2) + 1)) {
+                reg u32 pcfg_[4];
+                pcfg_[0] = ecfg[3];
+                pcfg_[1] = ecfg[1];
+                pcfg_[2] = k_;
+                pcfg_[3] = 3 * dil_ - k_;
+                conv_parent_tap((3 * (CFG >> 2) + 1) | (((k_ < 3 * (CFG >> 2)) ? 1 : 0) << 5), am_, pptrs_, pcfg_,
+                    tap[3 * (CFG >> 2) - k_]);
+            }
+        } else {
+            unroll (k_ = 0..(3 * (CFG >> 2))) { tap[k_] = tap[k_ + 1]; }
+            tap[3 * (CFG >> 2)] = ldg16_stream(ptr_add(ptr_add(eptrs[5], row_, ecfg[3]), ecfg[1], 2));
+        }
+        reg u32 tv_[4];
+        tv_[0] = tap[0];
+        tv_[1] = tap[CFG >> 2];
+        tv_[2] = tap[2 * (CFG >> 2)];
+        tv_[3] = tap[3 * (CFG >> 2)];
+        ecfg[0] = row_;
+        conv_serial_emit(CFG & 3, tv_, tw, eptrs, ecfg);
+        ecfg[5] = ecfg[5] + 1;
+    }
+}
+
+macro gdn_write_gates(rhh, gptrs, adt) {
+    reg u32 row_ = rhh[0];
+    reg u32 head_ = rhh[1];
+    reg u32 heads_ = rhh[2];
+    reg u32 ln_ = lane_id();
+    reg f32 fac_ = 0.0f;
+    if (ln_ == 0) {
+        reg u32 bb_ = row_ * (heads_ << 1);
+        gdn_decay_f32(adt[0], bf16_lo(ldg16_stream(ptr_add(gptrs[0], bb_ + heads_ + head_, 2))) + adt[1], fac_);
+        reg f32 beta_ = 0.0f;
+        sigmoid_exact_f32(bf16_lo(ldg16_stream(ptr_add(gptrs[0], bb_ + head_, 2))), beta_);
+        stg32(ptr_add(gptrs[2], row_ * heads_ + head_, 4), f32_as_u32(beta_));
+    }
+    reg u32 fb_ = f32_as_u32(shfl_idx(fac_, 0));
+    stg128(ptr_add(gptrs[1], ((row_ * heads_ + head_) << 5) + ln_, 16), pack_u32x4(fb_, fb_, fb_, fb_));
+}
+
+macro gdn_serial_gate_blk(gptrs, gcfg) {
+    reg u32 head_ = (gcfg[1] - gcfg[2]) * 8 + warp_id();
+    acqbulk();
+    if (head_ < gcfg[3]) {
+        reg u32 bnd_[2];
+        rec_seq_bounds(gcfg[0], gptrs[3], gptrs[4], bnd_);
+        reg f32 adt_[2];
+        adt_[0] = u32_as_f32(ldg32_persist(ptr_add(gptrs[5], head_, 4)));
+        adt_[1] = u32_as_f32(ldg32_persist(ptr_add(gptrs[6], head_, 4)));
+        reg u32 rhh_[3];
+        rhh_[1] = head_;
+        rhh_[2] = gcfg[3];
+        for (reg u32 ord_ = bnd_[0]; ord_ < bnd_[1]; ord_ += 1) {
+            conv_row_at(ord_, gcfg[4], gptrs[7], rhh_[0]);
+            gdn_write_gates(rhh_, gptrs, adt_);
+        }
+    }
+    preexit();
+}
+
+macro gdn_split_store_out(sptrs, scfg, out_b) {
+    reg u32 ch_ = scfg[0];
+    reg u32 gqk_ = scfg[1];
+    if (ch_ < gqk_) {
+        ureg u64 qd_ = ptr_add(ptr_add(sptrs[0], scfg[3] * scfg[4] + (ch_ >> 7) * scfg[5], 256), ch_ & 127, 2);
+        for (ureg u32 r_ = 0; r_ < scfg[5]; r_ += 1) { stg16(ptr_add(qd_, r_, 256), out_b); }
+    } else if (ch_ < (gqk_ << 1)) {
+        reg u32 kc_ = ch_ - gqk_;
+        ureg u64 kd_ = ptr_add(ptr_add(sptrs[1], scfg[3] * scfg[4] + (kc_ >> 7) * scfg[5], 256), kc_ & 127, 2);
+        for (ureg u32 r_ = 0; r_ < scfg[5]; r_ += 1) { stg16(ptr_add(kd_, r_, 256), out_b); }
+    } else {
+        stg16(ptr_add(ptr_add(sptrs[2], scfg[3], scfg[2] << 1), ch_ - (gqk_ << 1), 2), out_b);
+    }
+}
+
+macro gdn_serial_conv_loop(cptrs, ccfg, tw, tap) {
+    for (reg u32 ord_ = ccfg[0]; ord_ < ccfg[1]; ord_ += 1) {
+        reg u32 row_ = 0;
+        conv_row_at(ord_, ccfg[2], cptrs[3], row_);
+        tap[0] = tap[1];
+        tap[1] = tap[2];
+        tap[2] = tap[3];
+        tap[3] = ldg16_stream(ptr_add(ptr_add(cptrs[4], row_, ccfg[3] << 1), ccfg[4], 2));
+        if (ccfg[5] != 0) { stg16(ptr_add(ptr_add(cptrs[5], row_, ccfg[6] << 1), ccfg[4], 2), tap[3]); }
+        reg f32 tv_[4];
+        unroll (i_ = 0..4) { tv_[i_] = bf16_lo(tap[i_]); }
+        reg u32 out_b_ = 0;
+        conv_tap4_swish_v(0, 1, tv_, tw, out_b_);
+        reg u32 scfg_[6];
+        scfg_[0] = ccfg[4];
+        scfg_[1] = ccfg[7];
+        scfg_[2] = ccfg[8];
+        scfg_[3] = row_;
+        scfg_[4] = ccfg[9];
+        scfg_[5] = ccfg[10];
+        gdn_split_store_out(cptrs, scfg_, out_b_);
+    }
+}
+
+macro conv_pf_load_halo(pptrs, pcfg, tile) {
+    if (pcfg[1] == 0) {
+        conv_tiled_init_win(1, 1, pptrs[1], pcfg[6], tile);
+    } else {
+        reg u32 ln_ = lane_id();
+        unroll (tp_ = 0..3) {
+            reg u32 hr_ = 0;
+            conv_row_at(pcfg[3] - 3 + tp_, pcfg[4], pptrs[0], hr_);
+            sts32(tile, (tp_ << 5) + ln_, ldg16_persist(ptr_add(ptr_add(pptrs[2], hr_, pcfg[5] << 1), pcfg[6], 2)));
+        }
+    }
+}
+
+macro conv_pf_load_stage(pptrs, pcfg, tile) {
+    reg u32 grp_ = warp_id();
+    if (grp_ == 0 && pcfg[0] != 0) { conv_pf_load_halo(pptrs, pcfg, tile); }
+    reg u32 ln_ = lane_id();
+    for (reg u32 off_ = grp_; off_ < pcfg[2]; off_ += 8) {
+        if (pcfg[0] != 0) {
+            reg u32 rw_ = 0;
+            conv_row_at(pcfg[3] + off_, pcfg[4], pptrs[0], rw_);
+            sts32(tile, ((3 + off_) << 5) + ln_, ldg16_persist(ptr_add(ptr_add(pptrs[2], rw_, pcfg[5] << 1), pcfg[6],
+                2)));
+        }
+    }
+    barrier();
+}
+
+macro conv_pf_cmp_stage(pptrs, pcfg, tw, tile) {
+    reg u32 ln_ = lane_id();
+    for (reg u32 off_ = warp_id(); off_ < pcfg[2]; off_ += 8) {
+        if (pcfg[0] != 0) {
+            reg u32 rw_ = 0;
+            conv_row_at(pcfg[3] + off_, pcfg[4], pptrs[0], rw_);
+            reg f32 tv_[4];
+            unroll (k_ = 0..4) { tv_[k_] = bf16_lo(lds32(tile, ((off_ + k_) << 5) + ln_)); }
+            reg u32 ob_ = 0;
+            conv_tap4_swish_v(0, 1, tv_, tw, ob_);
+            if (pcfg[6] < pcfg[7]) {
+                stg16(ptr_add(ptr_add(pptrs[3], rw_, pcfg[7] << 1), pcfg[6], 2), ob_);
+            } else if (pcfg[6] < (pcfg[7] << 1)) {
+                stg16(ptr_add(ptr_add(pptrs[4], rw_, pcfg[7] << 1), pcfg[6] - pcfg[7], 2), ob_);
+            } else {
+                stg16(ptr_add(ptr_add(pptrs[5], rw_, pcfg[8] << 1), pcfg[6] - (pcfg[7] << 1), 2), ob_);
+            }
+        }
+    }
+}
+
+macro conv_win_pick_prev(pv, idx, out_v) {
+    reg u32 w_ = (idx < 2) ? pv[0] : pv[1];
+    out_v = ((idx & 1) == 0) ? (w_ & 0xFFFF) : (w_ >> 16);
+}
+
+macro conv_win_commit_tail(iptrs, icfg, slot) {
+    reg u32 o_[4];
+    if (icfg[2] >= 4) {
+        unroll (tp_ = 0..4) {
+            reg u32 r_ = 0;
+            conv_row_at(icfg[1] - 4 + tp_, icfg[3], iptrs[0], r_);
+            o_[tp_] = ldg16_persist(ptr_add(ptr_add(iptrs[1], r_, icfg[4] << 1), icfg[5], 2));
+        }
+    } else {
+        reg u32x2 pv_ = ldg64_stream(ptr_add(slot, icfg[5], 8));
+        unroll (tp_ = 0..4) {
+            reg u32 idx_ = icfg[2] + tp_;
+            if (idx_ < 4) {
+                conv_win_pick_prev(pv_, idx_, o_[tp_]);
+            } else {
+                reg u32 r_ = 0;
+                conv_row_at(icfg[0] + idx_ - 4, icfg[3], iptrs[0], r_);
+                o_[tp_] = ldg16_persist(ptr_add(ptr_add(iptrs[1], r_, icfg[4] << 1), icfg[5], 2));
+            }
+        }
+    }
+    stg64(ptr_add(slot, icfg[5], 8), pack_u32x2(pack_u16x2(o_[0], o_[1]), pack_u16x2(o_[2], o_[3])));
+}
+
+macro gdn_expand_qk_loop(eptrs, ecfg) {
+    for (reg u32 c_ = tid_x(); c_ < ecfg[0]; c_ += BLOCK_CONV) {
+        reg u32 h_ = c_ >> 4;
+        reg u32 wi_ = c_ & 15;
+        reg u32x4 qv_ = ldg128_stream(ptr_add(eptrs[0], c_, 16));
+        reg u32x4 kv_ = ldg128_stream(ptr_add(eptrs[0], ecfg[0] + c_, 16));
+        for (reg u32 r_ = 0; r_ < ecfg[1]; r_ += 1) {
+            reg u32 d_ = ((h_ * ecfg[1] + r_) << 4) + wi_;
+            stg128(ptr_add(eptrs[1], d_, 16), qv_);
+            stg128(ptr_add(eptrs[2], d_, 16), kv_);
+        }
+    }
+}

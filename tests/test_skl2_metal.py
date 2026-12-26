@@ -234,6 +234,7 @@ int main() {{
             companions = {
                 "attn_tp1.skl2": ["attention.skl2"],
                 "delta_reg.skl2": ["recurrent.skl2"],
+                "recurrent_chunk.skl2": ["recurrent.skl2"],
                 "head_screen.skl2": ["head.skl2"],
                 "norm_fast.skl2": ["norm_rope.skl2"],
                 "skinny_swiglu.skl2": ["linear.skl2"],
