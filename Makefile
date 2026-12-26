@@ -412,7 +412,7 @@ SHELL_TESTS := \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
 	tests/test_skl2_six_pillars_gate.py \
-	tests/test_tool_mediator_pillars.py \
+	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
 	tests/test_dynamic_mcp_fleet_router.py \

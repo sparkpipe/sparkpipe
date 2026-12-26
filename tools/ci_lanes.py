@@ -66,6 +66,7 @@ LIGHT_PATHS = (
     "tools/ci_lanes.py",
     "tests/test_ci_lanes.py",
     "tests/test_tool_mediator_pillars.py",
+    "tests/test_shadow_manager_tp4_t13.py",
     "tests/test_invariant_link_audit.py",
 )
 
