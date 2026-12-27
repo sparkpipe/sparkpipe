@@ -1111,25 +1111,11 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "ring/transport/rdma_control.c": {
-      "long_func_names": 8,
-      "max_func_name_chars": 52,
-      "wordy_func_names": 8,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "long_func_names": 11,
       "max_func_name_chars": 46,
       "wordy_func_names": 93,
       "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "ring/transport/tp_device_collective_absent.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 36,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
       "sibling_collisions": 0
     },
     "runtime/chat_template.c": {
@@ -1678,26 +1664,12 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "src/spark_orchestrator.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 39,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "src/spark_score_dump.c": {
       "long_func_names": 0,
       "max_func_name_chars": 28,
       "wordy_func_names": 1,
       "max_func_name_words": 6,
       "sibling_collisions": 1
-    },
-    "src/spark_sha256.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 13,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
     },
     "src/spark_tap_stream_reader.c": {
       "long_func_names": 0,

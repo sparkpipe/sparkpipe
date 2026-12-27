@@ -352,14 +352,6 @@
       "bare_int_types": 813,
       "hot_heap_allocs": 0
     },
-    "src/spark_orchestrator.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 13
-    },
-    "src/spark_sha256.c": {
-      "bare_int_types": 14,
-      "hot_heap_allocs": 2
-    },
     "tools/metal_stage_run.c": {
       "bare_int_types": 28,
       "hot_heap_allocs": 67
@@ -404,10 +396,6 @@
       "bare_int_types": 3,
       "hot_heap_allocs": 57
     },
-    "tools/sparkpipe_registrar.c": {
-      "bare_int_types": 122,
-      "hot_heap_allocs": 0
-    },
     "tools/sparkpipe_split.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
@@ -419,10 +407,6 @@
     "tools/token_prompts.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 6
-    },
-    "tools/weightd_warm.c": {
-      "bare_int_types": 28,
-      "hot_heap_allocs": 7
     }
   }
 }

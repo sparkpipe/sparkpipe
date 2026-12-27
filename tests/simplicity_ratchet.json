@@ -1386,15 +1386,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "ring/transport/pack_window.c": {
-      "max_nesting": 1,
-      "max_cognitive": 10,
-      "max_params": 7,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/tp_device_collective.c": {
       "max_nesting": 3,
       "max_cognitive": 39,
@@ -2178,28 +2169,10 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "src/spark_orchestrator.c": {
-      "max_nesting": 3,
-      "max_cognitive": 31,
-      "max_params": 6,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "src/spark_score_dump.c": {
       "max_nesting": 2,
       "max_cognitive": 15,
       "max_params": 6,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "src/spark_sha256.c": {
-      "max_nesting": 4,
-      "max_cognitive": 36,
-      "max_params": 3,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
@@ -2329,24 +2302,6 @@
       "max_bool_ops": 31,
       "max_ternary_depth": 2,
       "assign_in_cond": 5,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_registrar.c": {
-      "max_nesting": 3,
-      "max_cognitive": 48,
-      "max_params": 5,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
-    "tools/weightd_warm.c": {
-      "max_nesting": 2,
-      "max_cognitive": 15,
-      "max_params": 6,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     }
   }

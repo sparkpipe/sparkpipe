@@ -2277,24 +2277,6 @@
       "max_line_chars": 94,
       "packed_lines": 1
     },
-    "src/spark_orchestrator.c": {
-      "tokens": 3481,
-      "lines": 533,
-      "max_func_tokens": 751,
-      "max_func_lines": 103,
-      "long_lines": 13,
-      "max_line_chars": 184,
-      "packed_lines": 0
-    },
-    "src/spark_sha256.c": {
-      "tokens": 3565,
-      "lines": 510,
-      "max_func_tokens": 548,
-      "max_func_lines": 72,
-      "long_lines": 1,
-      "max_line_chars": 123,
-      "packed_lines": 0
-    },
     "src/spark_speculation_tree_frame.c": {
       "tokens": 1070,
       "lines": 112,
@@ -2438,24 +2420,6 @@
       "long_lines": 98,
       "max_line_chars": 246,
       "packed_lines": 84
-    },
-    "tools/sparkpipe_registrar.c": {
-      "tokens": 7325,
-      "lines": 896,
-      "max_func_tokens": 820,
-      "max_func_lines": 85,
-      "long_lines": 7,
-      "max_line_chars": 167,
-      "packed_lines": 11
-    },
-    "tools/weightd_warm.c": {
-      "tokens": 4936,
-      "lines": 730,
-      "max_func_tokens": 323,
-      "max_func_lines": 44,
-      "long_lines": 7,
-      "max_line_chars": 209,
-      "packed_lines": 0
     }
   }
 }
