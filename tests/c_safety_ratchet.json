@@ -304,10 +304,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
-    "runtime/spark_weightd_direct.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 7
-    },
     "runtime/spark_weightd_kv_pool.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 8
@@ -315,10 +311,6 @@
     "runtime/spark_weightd_lazy_pack.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "runtime/spark_weightd_lease.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 5
     },
     "runtime/spark_weightd_manifest.c": {
       "bare_int_types": 0,
