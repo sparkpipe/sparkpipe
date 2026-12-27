@@ -1,3 +1,6 @@
+#ifndef SPARKPIPE_AUDIT_SCAN_HELPERS_H
+#define SPARKPIPE_AUDIT_SCAN_HELPERS_H
+
 typedef struct {
     const char *rel;
     const char *src;
@@ -9,27 +12,17 @@ typedef struct {
     size_t fails;
 } SaScanCtx;
 
-static bool sa_scan_alloc_bufs(SaScanCtx *ctx, size_t raw_len, bool full_checks) {
-    char *spliced = (char *)malloc(raw_len + 1u);
-    size_t *lmap = (size_t *)malloc((raw_len + 1u) * sizeof(*lmap));
-    char *blk = full_checks ? (char *)malloc(raw_len + 1u) : 0;
-
-    if (spliced == 0 || lmap == 0 || (full_checks && blk == 0)) {
-        free(spliced);
-        free(lmap);
-        free(blk);
+static bool sa_scan_bind_bufs(SaScanCtx *ctx, size_t raw_len, bool full_checks) {
+    if (raw_len + 1u > sizeof(g_sa_scan_src) || raw_len + 1u > SA_LMAP_CAP) {
         return false;
     }
-    ctx->src = spliced;
-    ctx->lmap = lmap;
-    ctx->blk = blk;
+    ctx->src = g_sa_scan_src;
+    ctx->lmap = g_sa_scan_lmap;
+    ctx->blk = full_checks ? g_sa_scan_blk : 0;
     return true;
 }
 
-static void sa_scan_free_bufs(SaScanCtx *ctx) {
-    free((char *)ctx->src);
-    free(ctx->lmap);
-    free(ctx->blk);
+static void sa_scan_clear_bufs(SaScanCtx *ctx) {
     ctx->src = 0;
     ctx->lmap = 0;
     ctx->blk = 0;
@@ -242,3 +235,5 @@ static void sa_scan_directives(SaScanCtx *ctx, size_t line_base) {
         }
     }
 }
+
+#endif

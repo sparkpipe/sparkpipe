@@ -54,42 +54,6 @@
       "assign_in_cond": 6,
       "goto_count": 0
     },
-    "include/sparkpipe/spark_kv_shard.h": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 9,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "include/sparkpipe/spark_kv_shared_index.h": {
-      "max_nesting": 2,
-      "max_cognitive": 10,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "include/sparkpipe/spark_row_layout.h": {
-      "max_nesting": 1,
-      "max_cognitive": 14,
-      "max_params": 8,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "include/sparkpipe/spark_tp_chain_graph.h": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/attn.h": {
       "max_nesting": 1,
       "max_cognitive": 8,
@@ -1762,24 +1726,6 @@
       "max_bool_ops": 9,
       "max_ternary_depth": 2,
       "assign_in_cond": 4,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_audit.c": {
-      "max_nesting": 5,
-      "max_cognitive": 57,
-      "max_params": 7,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 6,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_cli.c": {
-      "max_nesting": 6,
-      "max_cognitive": 60,
-      "max_params": 9,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 2,
       "goto_count": 0
     },
     "tools/sparkpipe_pack.c": {
