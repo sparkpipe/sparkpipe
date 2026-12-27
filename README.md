@@ -13,7 +13,7 @@ enough for models that normally need a datacenter server, but only if the
 fleet behaves like one machine. SparkPipe is the software that makes it
 behave that way.
 
-It is written from scratch in C and CUDA. The GEMM, attention, MoE and
+It is written from scratch in C11 and SKL2. The GEMM, attention, MoE and
 collective kernels, the RDMA transport, the tokenizer, the scheduler and the
 cache all live in this tree. There is no third-party inference framework or
 kernel library.

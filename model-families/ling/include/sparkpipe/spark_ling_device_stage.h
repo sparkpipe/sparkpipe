@@ -11,6 +11,7 @@ const SparkStageRunnerModelInterface *SparkLing3FlashDeviceStageModelAt(uint32_t
 const SparkStageRunnerModelInterface *SparkLing3FinDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkLing31FlashDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkLing32FlashDeviceStageModelAt(uint32_t tp_degree);
+const SparkStageRunnerModelInterface *SparkLing33FlashDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkLingSante31FlashDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkLing32AirDeviceStageModelAt(uint32_t tp_degree);
 const SparkStageRunnerModelInterface *SparkLingSante31AirVlDeviceStageModelAt(uint32_t tp_degree);

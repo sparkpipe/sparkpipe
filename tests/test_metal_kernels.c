@@ -7689,6 +7689,160 @@ static void TestIndexerScorePooled(void)
 	SparkDeviceFree(&scores);
 }
 
+static void TestIndexerScorePooledNorm(void)
+{
+	enum { DIM = 128u, HEADS = 32u, RATIO = 4u, ROPE = 64u, CONTEXT = 256u, SEQUENCES = 2u, ROWS = 4u, SLOTS = 64u };
+	static const uint32_t sequence_init[ROWS] = { 0u, 0u, 1u, 1u }, position_init[ROWS] = { 255u, 130u, 7u, 2u };
+	const uint32_t pages = (CONTEXT + SLOTS - 1u) / SLOTS, pool_pages = SEQUENCES * pages, pitch = 2u * DIM, stride = SparkIndexerScoreStride(CONTEXT / RATIO);
+	SparkIndexerShape shape;
+	SparkIndexerCache cache;
+	SparkHeadRopeParams rope;
+	SparkDeviceBuffer pool, table, query, weights, ape, norm_w, norm_b, sequence, positions, scores;
+	uint16_t *pv = (uint16_t *)Shared(&pool,(uint64_t)pool_pages * SLOTS * pitch * 2u,"indexer pooled norm pool");
+	uint32_t *tv = (uint32_t *)Shared(&table,pool_pages * 4u,"indexer pooled norm table");
+	uint16_t *qv = (uint16_t *)Shared(&query,(uint64_t)ROWS * HEADS * DIM * 2u,"indexer pooled norm query");
+	uint16_t *wv = (uint16_t *)Shared(&weights,ROWS * HEADS * 2u,"indexer pooled norm weights");
+	float *av = (float *)Shared(&ape,RATIO * DIM * 4u,"indexer pooled norm ape");
+	float *nw = (float *)Shared(&norm_w,DIM * 4u,"indexer pooled norm w");
+	float *nb = (float *)Shared(&norm_b,DIM * 4u,"indexer pooled norm b");
+	uint32_t *sq = (uint32_t *)Shared(&sequence,ROWS * 4u,"indexer pooled norm sequence");
+	uint32_t *ps = (uint32_t *)Shared(&positions,ROWS * 4u,"indexer pooled norm positions");
+	float *sv = (float *)Shared(&scores,SparkIndexerScoreBytes(ROWS,stride),"indexer pooled norm scores");
+	double *expect = (double *)malloc((uint64_t)ROWS * stride * sizeof(double)), *bound = (double *)malloc((uint64_t)ROWS * stride * sizeof(double));
+	Check clean, corrupted;
+	uint32_t pass, row, pooled, h, d, i;
+	FillBf16(pv,(uint64_t)pool_pages * SLOTS * pitch,1.0);
+	FillBf16(qv,(uint64_t)ROWS * HEADS * DIM,1.0);
+	FillBf16(wv,ROWS * HEADS,0.125);
+	for ( i = 0u; i < RATIO * DIM; i++ )
+		av[i] = (float)(0.5 * Normal());
+	for ( d = 0u; d < DIM; d++ )
+	{
+		nw[d] = (float)(0.8 + 0.4 * ((double)(d % 7u) / 6.0));
+		nb[d] = (float)(-0.2 + 0.4 * ((double)(d % 5u) / 4.0));
+	}
+	for ( i = 0u; i < pool_pages; i++ )
+		tv[i] = pool_pages - 1u - i;
+	for ( row = 0u; row < ROWS; row++ )
+	{
+		sq[row] = sequence_init[row];
+		ps[row] = position_init[row];
+	}
+	memset(&shape,0,sizeof(shape));
+	shape.heads = HEADS;
+	shape.head_dimension = DIM;
+	shape.key_norm = SPARK_INDEXER_NORM_LAYER;
+	shape.key_norm_epsilon = 1.0e-6f;
+	shape.score_scale = 1.0f;
+	shape.topk = 512u;
+	shape.key_ratio = RATIO;
+	shape.weight_scale = 1.0f;
+	memset(&rope,0,sizeof(rope));
+	rope.heads = 1u;
+	rope.head_dimension = rope.rope_dimension = ROPE;
+	rope.interleaved = 1u;
+	rope.rope_rounding = SPARK_ROPE_ROUNDING_TERMS;
+	rope.scale = 1.0f;
+	for ( i = 0u; i < ROPE / 2u; i++ )
+		rope.inverse_frequency[i] = (float)(1.0 / pow(20000000.0,(double)(2u * i) / (double)ROPE));
+	memset(&cache,0,sizeof(cache));
+	cache.pool = Whole(&pool);
+	cache.page_table = Whole(&table);
+	cache.page_slots = SLOTS;
+	cache.pages_per_sequence = pages;
+	cache.pool_pages = pool_pages;
+	cache.sequences = SEQUENCES;
+	for ( row = 0u; row < ROWS; row++ )
+		for ( pooled = 0u; pooled < (position_init[row] + 1u) / RATIO; pooled++ )
+		{
+			double key[DIM], normed[DIM], rot[DIM], mean = 0.0, var = 0.0, inv, total = 0.0, magnitude = 0.0;
+			for ( d = 0u; d < DIM; d++ )
+			{
+				double logits[RATIO], top = -INFINITY, sum = 0.0;
+				const uint16_t *slot[RATIO];
+				for ( i = 0u; i < RATIO; i++ )
+				{
+					const uint32_t position = pooled * RATIO + i;
+					slot[i] = pv + (uint64_t)tv[sequence_init[row] * pages + position / SLOTS] * SLOTS * pitch + (uint64_t)(position % SLOTS) * pitch;
+					logits[i] = Bf16(slot[i][DIM + d]) + (double)av[i * DIM + d];
+					top = fmax(top,logits[i]);
+				}
+				for ( i = 0u; i < RATIO; i++ )
+					sum += exp(logits[i] - top);
+				key[d] = 0.0;
+				for ( i = 0u; i < RATIO; i++ )
+					key[d] += exp(logits[i] - top) / sum * Bf16(slot[i][d]);
+				key[d] = Bf16(ToBf16((float)key[d]));
+				mean += key[d];
+			}
+			mean /= (double)DIM;
+			for ( d = 0u; d < DIM; d++ )
+				var += (key[d] - mean) * (key[d] - mean);
+			inv = 1.0 / sqrt(var / (double)DIM + (double)shape.key_norm_epsilon);
+			for ( d = 0u; d < DIM; d++ )
+				normed[d] = Bf16(ToBf16((float)((key[d] - mean) * inv * (double)nw[d] + (double)nb[d])));
+			for ( d = 0u; d < DIM; d++ )
+				rot[d] = normed[d];
+			for ( i = 0u; i < ROPE / 2u; i++ )
+			{
+				const double ang = (double)(pooled * RATIO) * (double)rope.inverse_frequency[i];
+				const double c = cos(ang), s = sin(ang), a = normed[2u * i], b = normed[2u * i + 1u];
+				rot[2u * i] = Bf16(ToBf16((float)(a * c - b * s)));
+				rot[2u * i + 1u] = Bf16(ToBf16((float)(b * c + a * s)));
+			}
+			for ( h = 0u; h < HEADS; h++ )
+			{
+				const uint16_t *q = qv + ((uint64_t)row * HEADS + h) * DIM;
+				double dot = 0.0, span = 0.0;
+				for ( d = 0u; d < DIM; d++ )
+				{
+					dot += Bf16(q[d]) * rot[d];
+					span += fabs(Bf16(q[d])) * fabs(rot[d]);
+				}
+				total += fmax(dot,0.0) * Bf16(wv[row * HEADS + h]);
+				magnitude += span * fabs(Bf16(wv[row * HEADS + h]));
+			}
+			expect[row * stride + pooled] = total;
+			bound[row * stride + pooled] = 0.005 * magnitude + 1.0e-3;
+		}
+	const SparkTensor tw = Whole(&norm_w), tb = Whole(&norm_b);
+	const SparkIndexerPooledNorm pnorm = { &tw, &tb, &rope };
+	for ( pass = 0u; pass < 2u; pass++ )
+	{
+		Check *check = pass == 0u ? &clean : &corrupted;
+		memset(check,0,sizeof(*check));
+		if ( pass == 1u )
+			for ( d = 0u; d < 4u; d++ )
+				nw[d] += 8.0f;
+		if ( !Run(SparkIndexerScorePooledNorm(&ops,queue,&cache,Whole(&query),Whole(&weights),Whole(&ape),&pnorm,Whole(&sequence),Whole(&positions),Whole(&scores),&shape,ROWS,
+			stride),"indexer_score_pooled_norm") )
+			break;
+		for ( row = 0u; row < ROWS; row++ )
+			for ( pooled = 0u; pooled < stride; pooled++ )
+			{
+				const float got = sv[(uint64_t)row * stride + pooled];
+				if ( pooled < (position_init[row] + 1u) / RATIO )
+					Observe(check,got,expect[row * stride + pooled],bound[row * stride + pooled]);
+				else
+					Observe(check,isinf(got) && got < 0.0f ? 0.0 : 1.0,0.0,0.0);
+			}
+	}
+	Report("indexer_score_pooled_norm","4 rows, 32 heads x 128, pools of 4 + LayerNorm + leading interleaved RoPE",&clean,&corrupted,
+		"post-pool LayerNorm and leading interleaved RoPE at block start position; -inf past closed pools; control perturbs norm weight");
+	free(expect);
+	free(bound);
+	SparkDeviceFree(&pool);
+	SparkDeviceFree(&table);
+	SparkDeviceFree(&query);
+	SparkDeviceFree(&weights);
+	SparkDeviceFree(&ape);
+	SparkDeviceFree(&norm_w);
+	SparkDeviceFree(&norm_b);
+	SparkDeviceFree(&sequence);
+	SparkDeviceFree(&positions);
+	SparkDeviceFree(&scores);
+}
+
 static void TestIndexerAttentionExtra(uint32_t heads)
 {
 	enum { DIM = 512u, CONTEXT = 3000u, ROWS = 4u, RATIO = 4u, WINDOW = 128u, CHOSEN = 400u, LATE = 2u, TOPK = 512u, COMPRESSED = CONTEXT / RATIO };
@@ -8215,6 +8369,7 @@ int main(int argc, char **argv)
 	TestIndexerStoreKeys(SPARK_INDEXER_NORM_NONE,0u,0u);
 	TestIndexerPoolKeys();
 	TestIndexerScorePooled();
+	TestIndexerScorePooledNorm();
 	TestIndexerAttentionExtra(16u);
 	TestIndexerCandidates();
 	TestPolyNorm(5u,1280u,0u,1u,1e6);

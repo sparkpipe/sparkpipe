@@ -1,460 +1,179 @@
+#include "sparkpipe_registrar_wire.h"
 
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <signal.h>
-#include <stdarg.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <time.h>
-#include <limits.h>
-#include <unistd.h>
-#include <dirent.h>
-
-#define SPARK_REGISTRAR_MAX_MEMBERS 64
-#define SPARK_REGISTRAR_MAX_CONNS 160
-#define SPARK_REGISTRAR_MSG_MAX 256
-#define SPARK_REGISTRAR_MAX_STALE 16
-#define SPARK_REGISTRAR_WIRE "SPGA"
-#define SPARK_REGISTRAR_GO_WIRE "SPGG"
-
-typedef struct {
-    int fd;
-    int peer;
-    int is_client;
-    int sent_announce;
-    size_t len;
-    char buf[SPARK_REGISTRAR_MSG_MAX];
-    long long deadline_ms;
-} conn;
-
-typedef struct {
-    pid_t pid;
-    long long term_deadline_ms;
-    int immune_logged;
-    int immune;
-} stale_entry;
-
-static struct {
-    int rank;
-    int member_count;
-    char hosts[SPARK_REGISTRAR_MAX_MEMBERS][256];
-    int ports[SPARK_REGISTRAR_MAX_MEMBERS];
-    uint64_t expected_mask;
-    int is_expected[SPARK_REGISTRAR_MAX_MEMBERS];
-    int leader_rank;
-    int port_base;
-    long long timeout_ms;
-    long long announce_ms;
-    long long term_wait_ms;
-    char deployment_cwd[4096];
-    char daemon_name[256];
-} cfg;
-
-static struct {
-    uint64_t my_view;
-    pid_t my_stale_pid;
-    int my_stale_immune;
-    uint64_t peer_view[SPARK_REGISTRAR_MAX_MEMBERS];
-    int peer_view_seen[SPARK_REGISTRAR_MAX_MEMBERS];
-    pid_t peer_stale[SPARK_REGISTRAR_MAX_MEMBERS];
-    int peer_stale_immune[SPARK_REGISTRAR_MAX_MEMBERS];
-    int peer_stale_seen[SPARK_REGISTRAR_MAX_MEMBERS];
-    uint64_t unexpected_seen;
-    int go_received;
-    int go_from;
-    uint64_t go_sent;
-    int ready_logged;
-    int listen_fd;
-    conn conns[SPARK_REGISTRAR_MAX_CONNS];
-    stale_entry stale[SPARK_REGISTRAR_MAX_STALE];
-    int stale_count;
-} st;
-
-static long long now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static long long g_log_t0 = -1;
-
-static void log_prefix(void) {
-    long long now = now_ms();
-    if (g_log_t0 < 0) g_log_t0 = now;
-    printf("[+%lld.%03lld] ", (now - g_log_t0) / 1000,
-           (now - g_log_t0) % 1000);
-}
-
-static void log_line(const char *fmt, ...) {
-    va_list ap;
-    log_prefix();
-    printf("registrar ");
-    va_start(ap, fmt);
-    vprintf(fmt, ap);
-    va_end(ap);
-    printf("\n");
-    fflush(stdout);
-}
-
-static void die_usage(const char *message) {
-    fprintf(stderr, "registrar fatal: %s\n", message);
-    exit(2);
-}
-
-static void append_fmt(char *out, size_t out_size, size_t *used, const char *fmt, ...) {
-    if (out_size == 0 || *used >= out_size) return;
-    size_t rem = out_size - *used;
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(out + *used, rem, fmt, ap);
-    va_end(ap);
-    if (n < 0) return;
-    if ((size_t)n >= rem) *used = out_size - 1;
-    else *used += (size_t)n;
-}
-
-static void format_set(uint64_t mask, char *out, size_t out_size) {
-    size_t used = 0;
-    append_fmt(out, out_size, &used, "[");
-    int first = 1;
-    for (int r = 0; r < SPARK_REGISTRAR_MAX_MEMBERS; r++) {
-        if (!(mask & ((uint64_t)1 << r))) continue;
-        append_fmt(out, out_size, &used, "%s%d", first ? "" : ",", r);
-        first = 0;
-        if (used + 16 >= out_size) break;
-    }
-    append_fmt(out, out_size, &used, "]");
-}
-
-static int parse_rank_list(const char *csv, uint64_t *mask, int *leader) {
-    const char *p = csv;
-    if (*p == '\0') return -1;
-    while (*p) {
-        char *end = NULL;
-        if (*p < '0' || *p > '9') return -1;
-        errno = 0; long value = strtol(p, &end, 10);
-        if (errno != 0 || end == p || value < 0 || value >= SPARK_REGISTRAR_MAX_MEMBERS || (*end != '\0' && *end != ',') || (*end == ',' && end[1] == '\0')) return -1;
-        *mask |= (uint64_t)1 << value;
-        if (*leader < 0 || value < *leader) *leader = (int)value;
-        p = (*end == ',') ? end + 1 : end;
-    }
-    return 0;
-}
-
-static long long parse_i64_arg(const char *s, long long lo, long long hi) {
-    char *end = NULL;
-    if (s == NULL || s[0] < '0' || s[0] > '9') die_usage("numeric flag malformed");
-    errno = 0; long long v = strtoll(s, &end, 10);
-    if (errno != 0 || end == s || *end != '\0' || v < lo || v > hi) die_usage("numeric flag out of range");
-    return v;
-}
-
-static void parse_args(int argc, char **argv) {
-    const char *hosts_csv = NULL, *subset_csv = NULL;
-    int rank_set = 0;
-    cfg.port_base = 22480; cfg.timeout_ms = 120000; cfg.announce_ms = 250; cfg.term_wait_ms = 15000;
-    snprintf(cfg.daemon_name, sizeof(cfg.daemon_name), "sparkpipe_model_residentd");
-
-    for (int i = 1; i < argc; i++) {
-        const char *a = argv[i];
-        if (!strcmp(a, "--rank") && i + 1 < argc) { cfg.rank = (int)parse_i64_arg(argv[++i], 0, SPARK_REGISTRAR_MAX_MEMBERS - 1); rank_set = 1; }
-        else if (!strcmp(a, "--hosts") && i + 1 < argc) hosts_csv = argv[++i];
-        else if (!strcmp(a, "--port-base") && i + 1 < argc) cfg.port_base = (int)parse_i64_arg(argv[++i], 1, 65535);
-        else if (!strcmp(a, "--timeout-ms") && i + 1 < argc) cfg.timeout_ms = parse_i64_arg(argv[++i], 1, LLONG_MAX / 2);
-        else if (!strcmp(a, "--announce-ms") && i + 1 < argc) cfg.announce_ms = parse_i64_arg(argv[++i], 1, LLONG_MAX / 2);
-        else if (!strcmp(a, "--term-wait-ms") && i + 1 < argc) cfg.term_wait_ms = parse_i64_arg(argv[++i], 0, LLONG_MAX / 2);
-        else if (!strcmp(a, "--deployment-cwd") && i + 1 < argc) snprintf(cfg.deployment_cwd, sizeof(cfg.deployment_cwd), "%s", argv[++i]);
-        else if (!strcmp(a, "--daemon-name") && i + 1 < argc) snprintf(cfg.daemon_name, sizeof(cfg.daemon_name), "%s", argv[++i]);
-        else if (!strcmp(a, "--expect-subset") && i + 1 < argc) subset_csv = argv[++i];
-        else die_usage(a);
-    }
-    if (!rank_set) die_usage("--rank is required");
-    if (hosts_csv == NULL) die_usage("--hosts is required (the launch table)");
-
-    char csv_copy[4096];
-    snprintf(csv_copy, sizeof(csv_copy), "%s", hosts_csv);
-    char *save = NULL;
-    for (char *tok = strtok_r(csv_copy, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
-        if (cfg.member_count >= SPARK_REGISTRAR_MAX_MEMBERS) die_usage("too many hosts (max 64)");
-        if (cfg.port_base + cfg.member_count > 65535) die_usage("--port-base + host count exceeds 65535");
-        snprintf(cfg.hosts[cfg.member_count], sizeof(cfg.hosts[0]), "%s", tok);
-        cfg.ports[cfg.member_count] = cfg.port_base + cfg.member_count;
-        cfg.member_count++;
-    }
-    if (cfg.member_count == 0) die_usage("--hosts parsed to zero members");
-    if (cfg.rank >= cfg.member_count) die_usage("--rank outside the launch table");
-
-    cfg.expected_mask = 0;
-    cfg.leader_rank = -1;
-    if (subset_csv != NULL) {
-        if (parse_rank_list(subset_csv, &cfg.expected_mask, &cfg.leader_rank) != 0)
-            die_usage("--expect-subset malformed");
-        if (!(cfg.expected_mask & ((uint64_t)1 << cfg.rank)))
-            die_usage("--rank not in --expect-subset");
-    } else {
-        for (int r = 0; r < cfg.member_count; r++)
-            cfg.expected_mask |= (uint64_t)1 << r;
-        cfg.leader_rank = 0;
-    }
-    for (int r = 0; r < cfg.member_count; r++)
-        cfg.is_expected[r] = (cfg.expected_mask >> r) & 1u;
-}
-
-static int set_nonblocking(int fd) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0) return -1;
-    return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-}
-
-static void open_listen(void) {
-    st.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (st.listen_fd < 0) { log_line("fatal socket errno=%d", errno); exit(2); }
-    int one = 1;
-    setsockopt(st.listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons((uint16_t)cfg.ports[cfg.rank]);
-    if (bind(st.listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        log_line("fatal bind port=%d errno=%d", cfg.ports[cfg.rank], errno);
-        exit(2);
-    }
-    if (listen(st.listen_fd, 64) != 0) { perror("listen"); exit(2); }
-    set_nonblocking(st.listen_fd);
-}
-
-static conn *conn_slot(void) {
-    for (int i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++)
-        if (st.conns[i].fd < 0) return &st.conns[i];
-    return NULL;
-}
-
-static void conn_close(conn *c) {
-    if (c->fd >= 0) close(c->fd);
-    c->fd = -1;
-    c->peer = -1;
-    c->is_client = 0;
-    c->sent_announce = 0;
-    c->len = 0;
-    c->deadline_ms = 0;
-}
-
-static void compose_announce(char *out, size_t out_size) {
-    snprintf(out, out_size, "%s %d %016llx %ld %d\n", SPARK_REGISTRAR_WIRE,
-             cfg.rank, (unsigned long long)st.my_view,
-             (long)st.my_stale_pid, st.my_stale_immune);
-}
-
-static void merge_announce(int rank, uint64_t view, pid_t stale_pid,
-                           int immune, int from_client_conn) {
-    (void)from_client_conn;
-    if (rank < 0 || rank >= cfg.member_count) return;
-    if (!cfg.is_expected[rank]) {
-        if (!(st.unexpected_seen & ((uint64_t)1 << rank))) {
-            st.unexpected_seen |= (uint64_t)1 << rank;
-            log_line("unexpected_announce rank=%d from_rank=%d not_in_expected=1",
-                     cfg.rank, rank);
-        }
-        return;
-    }
-    if (rank != cfg.rank) {
-        uint64_t old_view = st.peer_view[rank];
-        pid_t old_pid = st.peer_stale[rank];
-        int old_imm = st.peer_stale_immune[rank];
-        int old_seen = st.peer_view_seen[rank];
-        st.peer_view[rank] = view;
-        st.peer_view_seen[rank] = 1;
-        st.peer_stale[rank] = stale_pid;
-        st.peer_stale_immune[rank] = immune;
-        st.peer_stale_seen[rank] = 1;
-        if (!old_seen) {
-            char text[512];
-            format_set(view, text, sizeof(text));
-            log_line("peer_seen rank=%d peer=%d view=%s stale=%ld", cfg.rank,
-                     rank, text, (long)stale_pid);
-        } else if (old_view != view) {
-            char text[512];
-            format_set(view, text, sizeof(text));
-            log_line("peer_view rank=%d peer=%d now=%s", cfg.rank, rank, text);
-        }
-        if (old_seen && (old_pid != stale_pid || old_imm != immune))
-            log_line("peer_stale rank=%d peer=%d pid=%ld immune=%d", cfg.rank,
-                     rank, (long)stale_pid, immune);
-        if (!(st.my_view & ((uint64_t)1 << rank))) {
-            st.my_view |= (uint64_t)1 << rank;
-            char text[512];
-            format_set(st.my_view, text, sizeof(text));
-            log_line("view rank=%d now=%s", cfg.rank, text);
-        }
-    }
-}
-
-static void parse_line(const char *line) {
-    unsigned long long view = 0;
-    int rank = -1, immune = 0;
-    long pid = 0;
-    if (sscanf(line, SPARK_REGISTRAR_WIRE " %d %llx %ld %d", &rank, &view,
-               &pid, &immune) == 4) {
-        merge_announce(rank, (uint64_t)view, (pid_t)pid, immune, 0);
-        return;
-    }
-    int from = -1;
-    if (sscanf(line, SPARK_REGISTRAR_GO_WIRE " %d", &from) == 1) {
-        if (!st.go_received) {
-            st.go_received = 1;
-            st.go_from = from;
-        }
-    }
-}
-
-static int dial_peer(int peer_rank, long long deadline_ms, conn *c) {
-    struct addrinfo hints, *res = NULL;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    char port_text[16];
-    snprintf(port_text, sizeof(port_text), "%d", cfg.ports[peer_rank]);
-    if (getaddrinfo(cfg.hosts[peer_rank], port_text, &hints, &res) != 0 ||
-        res == NULL)
-        return -1;
-    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (fd < 0) { freeaddrinfo(res); return -1; }
-    set_nonblocking(fd);
-    int rc = connect(fd, res->ai_addr, res->ai_addrlen);
-    freeaddrinfo(res);
-    if (rc != 0 && errno != EINPROGRESS) { close(fd); return -1; }
-    c->fd = fd;
-    c->peer = peer_rank;
-    c->is_client = 1;
-    c->sent_announce = 0;
-    c->len = 0;
-    c->deadline_ms = deadline_ms;
-    return 0;
-}
-
-static int proc_alive_and_matching(pid_t pid) {
-    char path[64], link[PATH_MAX], state = 'R';
-    snprintf(path, sizeof(path), "/proc/%ld/stat", (long)pid);
-    FILE *f = fopen(path, "r");
-    if (f == NULL) return 0;
+static int32_t proc_not_zombie(pid_t pid)
+{
+    char path[64];
     char line[1024];
+    char state = 'R';
+    FILE *f;
+    snprintf(path, sizeof(path), "/proc/%" PRId64 "/stat", (int64_t)pid);
+    f = fopen(path, "r");
+    if (f == NULL) return 0;
     memset(line, 0, sizeof(line));
     if (fgets(line, sizeof(line), f) != NULL) {
-        char *close_paren = strrchr(line, ')');
-        if (close_paren != NULL && close_paren[1] != '\0' && close_paren[2] != '\0')
-            state = close_paren[2];
+        char *cp = strrchr(line, ')');
+        if (cp != NULL && cp[1] != '\0' && cp[2] != '\0') state = cp[2];
     }
     fclose(f);
-    if (state == 'Z') return 0;
-    snprintf(path, sizeof(path), "/proc/%ld/exe", (long)pid);
-    ssize_t n = readlink(path, link, sizeof(link) - 1);
-    if (n < 0) return 0;
-    link[n] = '\0';
-    const char *base = strrchr(link, '/');
-    base = base ? base + 1 : link;
-    if (strcmp(base, cfg.daemon_name) != 0) return 0;
-    if (cfg.deployment_cwd[0] == '\0') return 0;
-    snprintf(path, sizeof(path), "/proc/%ld/cwd", (long)pid);
-    n = readlink(path, link, sizeof(link) - 1);
-    if (n < 0) return 0;
-    link[n] = '\0';
-    return strcmp(link, cfg.deployment_cwd) == 0;
+    return state != 'Z' ? 1 : 0;
 }
 
-static void stale_scan(long long now) {
-    if (cfg.deployment_cwd[0] == '\0') return;
-    pid_t found[SPARK_REGISTRAR_MAX_STALE];
-    int found_count = 0;
+static int32_t proc_alive_and_matching(pid_t pid)
+{
+    char path[64];
+    char link[PATH_MAX];
+    ssize_t n;
+    const char *base;
+    if (cfg.deployment_cwd[0] == '\0' || !proc_not_zombie(pid)) return 0;
+    snprintf(path, sizeof(path), "/proc/%" PRId64 "/exe", (int64_t)pid);
+    n = readlink(path, link, sizeof(link) - 1u);
+    if (n < 0) return 0;
+    link[n] = '\0';
+    base = strrchr(link, '/');
+    base = base != NULL ? base + 1 : link;
+    if (strcmp(base, cfg.daemon_name) != 0) return 0;
+    snprintf(path, sizeof(path), "/proc/%" PRId64 "/cwd", (int64_t)pid);
+    n = readlink(path, link, sizeof(link) - 1u);
+    if (n < 0) return 0;
+    link[n] = '\0';
+    return strcmp(link, cfg.deployment_cwd) == 0 ? 1 : 0;
+}
+
+static int32_t parse_proc_pid(const char *name, pid_t *pid_out)
+{
+    char *pend = NULL;
+    int64_t pv;
+    if (name[0] < '0' || name[0] > '9') return 0;
+    errno = 0;
+    pv = (int64_t)strtoll(name, &pend, 10);
+    if (errno != 0 || pend == name || *pend != '\0') return 0;
+    if (pv <= 0 || pv > INT32_MAX) return 0;
+    *pid_out = (pid_t)pv;
+    return 1;
+}
+
+static int32_t collect_matching_procs(pid_t found[SPARK_REGISTRAR_MAX_STALE])
+{
+    int32_t count = 0;
     DIR *dir = opendir("/proc");
-    if (dir == NULL) return;
-    struct dirent *de;
-    while ((de = readdir(dir)) != NULL) {
-        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-        char *pend = NULL; errno = 0; long pv = strtol(de->d_name, &pend, 10);
-        if (errno != 0 || pend == de->d_name || *pend != '\0' || pv <= 0 || pv > INT_MAX) continue;
-        pid_t pid = (pid_t)pv;
-        if (pid == getpid()) continue;
-        if (!proc_alive_and_matching(pid)) continue;
-        if (found_count < SPARK_REGISTRAR_MAX_STALE) found[found_count++] = pid;
+    if (dir == NULL) return 0;
+    for (;;) {
+        struct dirent *de = readdir(dir);
+        pid_t pid = 0;
+        if (de == NULL) break;
+        if (!parse_proc_pid(de->d_name, &pid) || pid == getpid()) continue;
+        if (proc_alive_and_matching(pid) && count < SPARK_REGISTRAR_MAX_STALE) found[count++] = pid;
     }
     closedir(dir);
+    return count;
+}
 
-    for (int i = 0; i < found_count; i++) {
-        int known = 0;
-        for (int j = 0; j < st.stale_count; j++)
-            if (st.stale[j].pid == found[i]) { known = 1; break; }
-        if (known) continue;
+static int32_t stale_pid_known(pid_t pid)
+{
+    int32_t j;
+    for (j = 0; j < st.stale_count; j++)
+        if (st.stale[j].pid == pid) return 1;
+    return 0;
+}
+
+static void register_new_stale(
+    const pid_t *found,
+    int32_t found_count,
+    int64_t now)
+{
+    int32_t i;
+    for (i = 0; i < found_count; i++) {
+        stale_entry *e;
+        int32_t was_killed;
+        if (stale_pid_known(found[i])) continue;
         if (st.stale_count >= SPARK_REGISTRAR_MAX_STALE) break;
-        stale_entry *e = &st.stale[st.stale_count++];
+        e = &st.stale[st.stale_count++];
         e->pid = found[i];
         e->immune = 0;
         e->immune_logged = 0;
         e->term_deadline_ms = now + cfg.term_wait_ms;
-        log_line("stale rank=%d pid=%ld cwd=%s daemon=%s", cfg.rank,
-                 (long)e->pid, cfg.deployment_cwd, cfg.daemon_name);
-        int was_killed = (kill(e->pid, SIGTERM) == 0);
-        log_line("stale_term rank=%d pid=%ld sent=%d", cfg.rank, (long)e->pid,
-                 was_killed);
+        log_line("stale rank=%d pid=%" PRId64 " cwd=%s daemon=%s",
+            cfg.rank, (int64_t)e->pid, cfg.deployment_cwd, cfg.daemon_name);
+        was_killed = kill(e->pid, SIGTERM) == 0 ? 1 : 0;
+        log_line("stale_term rank=%d pid=%" PRId64 " sent=%d",
+            cfg.rank, (int64_t)e->pid, was_killed);
     }
+}
 
-    for (int j = st.stale_count - 1; j >= 0; j--) {
+static void prune_or_mark_stale(int64_t now)
+{
+    int32_t j;
+    for (j = st.stale_count - 1; j >= 0; j--) {
         if (!proc_alive_and_matching(st.stale[j].pid)) {
-            log_line("stale_clear rank=%d pid=%ld", cfg.rank,
-                     (long)st.stale[j].pid);
+            log_line("stale_clear rank=%d pid=%" PRId64,
+                cfg.rank, (int64_t)st.stale[j].pid);
             memmove(&st.stale[j], &st.stale[j + 1],
-                    sizeof(stale_entry) * (size_t)(st.stale_count - j - 1));
+                sizeof(stale_entry) * (size_t)(st.stale_count - j - 1));
             st.stale_count--;
         } else if (now >= st.stale[j].term_deadline_ms) {
             st.stale[j].immune = 1;
             if (!st.stale[j].immune_logged) {
                 st.stale[j].immune_logged = 1;
-                log_line("stale_immune rank=%d pid=%ld term_wait_ms=%lld "
-                         "action=operator_required", cfg.rank,
-                         (long)st.stale[j].pid, cfg.term_wait_ms);
+                log_line("stale_immune rank=%d pid=%" PRId64
+                         " term_wait_ms=%" PRId64 " action=operator_required",
+                    cfg.rank, (int64_t)st.stale[j].pid, cfg.term_wait_ms);
             }
         }
     }
+}
+
+static void stale_scan(int64_t now)
+{
+    pid_t found[SPARK_REGISTRAR_MAX_STALE];
+    int32_t found_count, j;
+    if (cfg.deployment_cwd[0] == '\0') return;
+    found_count = collect_matching_procs(found);
+    register_new_stale(found, found_count, now);
+    prune_or_mark_stale(now);
     st.my_stale_pid = st.stale_count > 0 ? st.stale[0].pid : 0;
     st.my_stale_immune = 0;
-    for (int j = 0; j < st.stale_count; j++)
+    for (j = 0; j < st.stale_count; j++)
         if (st.stale[j].immune) st.my_stale_immune = 1;
 }
 
-static int three_levels_met(void) {
-    if (st.my_view != cfg.expected_mask) return 0;
-    if (st.my_stale_pid != 0) return 0;
-    for (int r = 0; r < cfg.member_count; r++) {
+static int32_t three_levels_met(void)
+{
+    int32_t r;
+    if (st.my_view != cfg.expected_mask || st.my_stale_pid != 0) return 0;
+    for (r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r] || r == cfg.rank) continue;
-        if (!st.peer_view_seen[r] || st.peer_view[r] != cfg.expected_mask)
-            return 0;
+        if (!st.peer_view_seen[r] || st.peer_view[r] != cfg.expected_mask) return 0;
         if (!st.peer_stale_seen[r] || st.peer_stale[r] != 0) return 0;
     }
     return 1;
 }
 
-static int write_all_fd(int fd, const char *buf, size_t len, long long deadline_ms) {
-    size_t sent = 0;
+static int32_t poll_writable_until(int32_t fd, int64_t deadline_ms)
+{
+    int64_t rem = deadline_ms - now_ms();
+    struct pollfd pfd = {.fd = fd, .events = POLLOUT, .revents = 0};
+    if (rem <= 0) return -1;
+    if (poll(&pfd, 1u, (int32_t)rem) <= 0 || (pfd.revents & POLLOUT) == 0) return -1;
+    if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) return -1;
+    return 0;
+}
+
+static int32_t write_all_fd(
+    int32_t fd,
+    const char *buf,
+    size_t len,
+    int64_t deadline_ms)
+{
+    size_t sent = 0u;
     while (sent < len) {
         ssize_t n = write(fd, buf + sent, len - sent);
-        if (n > 0) { sent += (size_t)n; continue; }
+        if (n > 0) {
+            sent += (size_t)n;
+            continue;
+        }
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            long long rem = deadline_ms - now_ms();
-            struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
-            if (rem <= 0 || poll(&pfd, 1, (int)rem) <= 0 || !(pfd.revents & POLLOUT) ||
-                (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))
-                return -1;
+            if (poll_writable_until(fd, deadline_ms) != 0) return -1;
             continue;
         }
         return -1;
@@ -462,137 +181,151 @@ static int write_all_fd(int fd, const char *buf, size_t len, long long deadline_
     return 0;
 }
 
-static int send_go_once(int peer_rank, long long deadline_ms) {
-    if (st.go_sent & ((uint64_t)1 << peer_rank)) return 0;
-    conn *c = conn_slot();
-    if (c == NULL || dial_peer(peer_rank, deadline_ms, c) != 0) return -1;
-    char msg[SPARK_REGISTRAR_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%s %d\n", SPARK_REGISTRAR_GO_WIRE, cfg.rank);
-    long long rem = deadline_ms - now_ms();
-    struct pollfd pfd = { .fd = c->fd, .events = POLLOUT, .revents = 0 };
-    int err = 0;
+static int32_t socket_connect_ok(int32_t fd, int64_t deadline_ms)
+{
+    int32_t err = 0;
     socklen_t elen = sizeof(err);
-    if (rem <= 0 || poll(&pfd, 1, (int)rem) <= 0 || !(pfd.revents & POLLOUT) ||
-        (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ||
-        getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0 ||
+    if (poll_writable_until(fd, deadline_ms) != 0) return 0;
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0) return 0;
+    return err == 0 ? 1 : 0;
+}
+
+static int32_t send_go_once(int32_t peer_rank, int64_t deadline_ms)
+{
+    conn *c;
+    char msg[SPARK_REGISTRAR_MSG_MAX];
+    if ((st.go_sent & (1ULL << peer_rank)) != 0u) return 0;
+    c = conn_slot();
+    if (c == NULL || dial_peer(peer_rank, deadline_ms, c) != 0) return -1;
+    snprintf(msg, sizeof(msg), "%s %d\n", SPARK_REGISTRAR_GO_WIRE, cfg.rank);
+    if (!socket_connect_ok(c->fd, deadline_ms) ||
         write_all_fd(c->fd, msg, strlen(msg), deadline_ms) != 0) {
         conn_close(c);
         return -1;
     }
-    st.go_sent |= (uint64_t)1 << peer_rank;
+    st.go_sent |= 1ULL << peer_rank;
     conn_close(c);
     return 0;
 }
 
-static void go_relay(long long now) {
-    int sent = 0, need = 0;
-    for (int r = 0; r < cfg.member_count; r++) {
+static int32_t go_relay_pass(int64_t base_ms)
+{
+    int32_t gained = 0, r;
+    for (r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r] || r == cfg.rank) continue;
-        need++;
+        if ((st.go_sent & (1ULL << r)) == 0u && send_go_once(r, base_ms + 300) == 0) gained++;
     }
-    for (int attempt = 0; attempt < 3 && sent < need; attempt++) {
-        long long t = attempt == 0 ? now : now_ms();
-        for (int r = 0; r < cfg.member_count; r++) {
-            if (!cfg.is_expected[r] || r == cfg.rank) continue;
-            if (st.go_sent & ((uint64_t)1 << r)) continue;
-            if (send_go_once(r, t + 300) == 0) sent++;
-        }
-    }
-    log_line("relay_go rank=%d sent=%d members=%d", cfg.rank, sent,
-             cfg.member_count);
+    return gained;
 }
 
-static void fail_loud(long long elapsed, int go_wait) {
-    int expected_count = 0, view_count = 0, peer_views = 0, stale_clear = 0;
-    for (int r = 0; r < cfg.member_count; r++) {
+static void go_relay(int64_t now)
+{
+    int32_t sent = 0, need = 0, r, attempt;
+    for (r = 0; r < cfg.member_count; r++)
+        if (cfg.is_expected[r] && r != cfg.rank) need++;
+    for (attempt = 0; attempt < 3 && sent < need; attempt++)
+        sent += go_relay_pass(attempt == 0 ? now : now_ms());
+    log_line("relay_go rank=%d sent=%d members=%d",
+        cfg.rank, sent, cfg.member_count);
+}
+
+static int32_t peer_has_full_view(int32_t r)
+{
+    if (r == cfg.rank) return st.my_view == cfg.expected_mask ? 1 : 0;
+    return (st.peer_view_seen[r] && st.peer_view[r] == cfg.expected_mask) ? 1 : 0;
+}
+
+static int32_t peer_is_stale_clear(int32_t r)
+{
+    if (r == cfg.rank) return 0;
+    return (st.peer_stale_seen[r] && st.peer_stale[r] == 0) ? 1 : 0;
+}
+
+static void print_fail_summary(int64_t elapsed, int32_t go_wait)
+{
+    int32_t expected_count = 0, view_count = 0, peer_views = 0, stale_clear = 0, r;
+    for (r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r]) continue;
         expected_count++;
-        if (st.my_view & ((uint64_t)1 << r)) view_count++;
-        if (r == cfg.rank) {
-            if (st.my_view == cfg.expected_mask) peer_views++;
-        } else if (st.peer_view_seen[r] && st.peer_view[r] == cfg.expected_mask) {
-            peer_views++;
-        }
+        view_count += (st.my_view & (1ULL << r)) != 0u ? 1 : 0;
+        peer_views += peer_has_full_view(r);
+        stale_clear += peer_is_stale_clear(r);
     }
-    for (int r = 0; r < cfg.member_count; r++)
-        if (cfg.is_expected[r] && r != cfg.rank && st.peer_stale_seen[r] &&
-            st.peer_stale[r] == 0)
-            stale_clear++;
-
     log_prefix();
-    printf("REGISTRAR FAIL rank=%d host=%s after_ms=%lld view=%d/%d "
-           "peer_views=%d/%d stale_clear=%d/%d go_wait=%d\n",
-           cfg.rank, cfg.hosts[cfg.rank], elapsed, view_count,
-           expected_count, peer_views, expected_count,
-           st.my_stale_pid == 0 ? stale_clear + 1 : stale_clear,
-           expected_count, go_wait);
+    printf("REGISTRAR FAIL rank=%d host=%s after_ms=%" PRId64
+           " view=%d/%d peer_views=%d/%d"
+           " stale_clear=%d/%d go_wait=%d\n",
+        cfg.rank, cfg.hosts[cfg.rank], elapsed,
+        view_count, expected_count, peer_views, expected_count,
+        st.my_stale_pid == 0 ? stale_clear + 1 : stale_clear,
+        expected_count, go_wait);
     fflush(stdout);
+}
 
-    char line[2048];
-    size_t used = 0;
-    append_fmt(line, sizeof(line), &used, "FAIL_DIFF rank=%d ", cfg.rank);
+static void append_fail_views(char *line, size_t line_sz, size_t *used)
+{
     char set_text[512];
-
     uint64_t missing = cfg.expected_mask & ~st.my_view;
-    if (missing) {
+    int32_t partial = 0, r;
+    if (missing != 0u) {
         format_set(missing, set_text, sizeof(set_text));
-        append_fmt(line, sizeof(line), &used, "MISSING: %s ", set_text);
+        append_fmt(line, line_sz, used, "MISSING: %s ", set_text);
     }
-    int partial = 0;
-    append_fmt(line, sizeof(line), &used, "PARTIAL-VIEW:");
-    for (int r = 0; r < cfg.member_count; r++) {
-        if (!cfg.is_expected[r] || r == cfg.rank) continue;
-        if (!st.peer_view_seen[r]) continue;
+    append_fmt(line, line_sz, used, "PARTIAL-VIEW:");
+    for (r = 0; r < cfg.member_count; r++) {
+        if (!cfg.is_expected[r] || r == cfg.rank || !st.peer_view_seen[r]) continue;
         if (st.peer_view[r] == cfg.expected_mask) continue;
         format_set(st.peer_view[r], set_text, sizeof(set_text));
-        append_fmt(line, sizeof(line), &used, " %d->%s", r, set_text);
+        append_fmt(line, line_sz, used, " %d->%s", r, set_text);
         partial = 1;
     }
-    if (!partial)
-        append_fmt(line, sizeof(line), &used, " none");
-    int stale_listed = 0;
-    append_fmt(line, sizeof(line), &used, " STALE:");
-    if (st.my_stale_pid != 0 && !st.my_stale_immune) {
-        append_fmt(line, sizeof(line), &used, " %d->%ld",
-                   cfg.rank, (long)st.my_stale_pid);
-        stale_listed = 1;
+    if (!partial) append_fmt(line, line_sz, used, " none");
+}
+
+static void append_fail_stale_kind(
+    char *line,
+    size_t line_sz,
+    size_t *used,
+    const char *header,
+    int32_t want_immune)
+{
+    int32_t listed = 0, r;
+    append_fmt(line, line_sz, used, " %s", header);
+    if (st.my_stale_pid != 0 && (st.my_stale_immune != 0) == (want_immune != 0)) {
+        append_fmt(line, line_sz, used, " %d->%" PRId64,
+            cfg.rank, (int64_t)st.my_stale_pid);
+        listed = 1;
     }
-    for (int r = 0; r < cfg.member_count; r++) {
+    for (r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r] || r == cfg.rank) continue;
         if (!st.peer_stale_seen[r] || st.peer_stale[r] == 0) continue;
-        if (st.peer_stale_immune[r]) continue;
-        append_fmt(line, sizeof(line), &used, " %d->%ld",
-                   r, (long)st.peer_stale[r]);
-        stale_listed = 1;
+        if ((st.peer_stale_immune[r] != 0) != (want_immune != 0)) continue;
+        append_fmt(line, line_sz, used, " %d->%" PRId64,
+            r, (int64_t)st.peer_stale[r]);
+        listed = 1;
     }
-    if (!stale_listed)
-        append_fmt(line, sizeof(line), &used, " none");
-    append_fmt(line, sizeof(line), &used, " STALE-IMMUNE:");
-    int immune_listed = 0;
-    if (st.my_stale_pid != 0 && st.my_stale_immune) {
-        append_fmt(line, sizeof(line), &used, " %d->%ld",
-                   cfg.rank, (long)st.my_stale_pid);
-        immune_listed = 1;
-    }
-    for (int r = 0; r < cfg.member_count; r++) {
-        if (!cfg.is_expected[r] || r == cfg.rank) continue;
-        if (!st.peer_stale_seen[r] || !st.peer_stale_immune[r]) continue;
-        append_fmt(line, sizeof(line), &used, " %d->%ld",
-                   r, (long)st.peer_stale[r]);
-        immune_listed = 1;
-    }
-    if (!immune_listed)
-        append_fmt(line, sizeof(line), &used, " none");
+    if (!listed) append_fmt(line, line_sz, used, " none");
+}
+
+static void fail_loud(int64_t elapsed, int32_t go_wait)
+{
+    char line[2048];
+    size_t used = 0u;
+    print_fail_summary(elapsed, go_wait);
+    append_fmt(line, sizeof(line), &used, "FAIL_DIFF rank=%d ", cfg.rank);
+    append_fail_views(line, sizeof(line), &used);
+    append_fail_stale_kind(line, sizeof(line), &used, "STALE:", 0);
+    append_fail_stale_kind(line, sizeof(line), &used, "STALE-IMMUNE:", 1);
     log_prefix();
     printf("REGISTRAR %s\n", line);
     fflush(stdout);
 }
 
-static void verify_cleanslate_proc(void) {
-    if (cfg.deployment_cwd[0] == '\0') {
-        return;
-    }
-    DIR *procd = opendir("/proc");
+static void verify_cleanslate_proc(void)
+{
+    DIR *procd;
+    if (cfg.deployment_cwd[0] == '\0') return;
+    procd = opendir("/proc");
     if (procd == NULL) {
         log_line("fatal rank=%d /proc_unavailable cleanslate cannot be "
                  "verified; refusing to run", cfg.rank);
@@ -601,56 +334,55 @@ static void verify_cleanslate_proc(void) {
     closedir(procd);
 }
 
-static void init_registrar(int32_t argc, char **argv) {
+static void init_registrar(int32_t argc, char **argv)
+{
+    char members_text[1024];
+    const char *cs;
+    int32_t i;
     signal(SIGPIPE, SIG_IGN);
     parse_args(argc, argv);
     memset(&st, 0, sizeof(st));
     st.listen_fd = -1;
-    for (int32_t i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
+    for (i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++)
         st.conns[i].fd = -1;
-    }
     open_listen();
     verify_cleanslate_proc();
-    st.my_view = (uint64_t)1 << cfg.rank;
-    char members_text[1024];
+    st.my_view = 1ULL << cfg.rank;
     format_set(cfg.expected_mask, members_text, sizeof(members_text));
-    const char *cs = cfg.deployment_cwd[0] != '\0' ? "enabled" : "disabled";
-    log_line("start rank=%d host=%s port=%d leader=%d expected=%s "
-             "deployment_cwd=%s daemon=%s cleanslate=%s announce_ms=%lld "
-             "timeout_ms=%lld term_wait_ms=%lld",
-             cfg.rank, cfg.hosts[cfg.rank], cfg.ports[cfg.rank],
-             cfg.leader_rank, members_text, cfg.deployment_cwd,
-             cfg.daemon_name, cs,
-             cfg.announce_ms, cfg.timeout_ms, cfg.term_wait_ms);
+    cs = cfg.deployment_cwd[0] != '\0' ? "enabled" : "disabled";
+    log_line("start rank=%d host=%s port=%d leader=%d"
+             " expected=%s deployment_cwd=%s daemon=%s cleanslate=%s "
+             "announce_ms=%" PRId64 " timeout_ms=%" PRId64 " term_wait_ms=%" PRId64,
+        cfg.rank, cfg.hosts[cfg.rank], cfg.ports[cfg.rank],
+        cfg.leader_rank, members_text, cfg.deployment_cwd,
+        cfg.daemon_name, cs,
+        cfg.announce_ms, cfg.timeout_ms, cfg.term_wait_ms);
 }
 
-static int32_t has_live_client_conn(int32_t rank) {
-    for (int32_t i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
+static int32_t has_live_client_conn(int32_t rank)
+{
+    int32_t i;
+    for (i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
         conn *c = &st.conns[i];
-        if (c->fd >= 0 && c->is_client && c->peer == rank) {
-            return 1;
-        }
+        if (c->fd >= 0 && c->is_client && c->peer == rank) return 1;
     }
     return 0;
 }
 
-static void dial_missing_peers(int64_t now) {
-    for (int32_t r = 0; r < cfg.member_count; r++) {
-        if (!cfg.is_expected[r] || r == cfg.rank) {
-            continue;
-        }
-        if (has_live_client_conn(r)) {
-            continue;
-        }
-        conn *c = conn_slot();
-        if (c == NULL) {
-            continue;
-        }
+static void dial_missing_peers(int64_t now)
+{
+    int32_t r;
+    for (r = 0; r < cfg.member_count; r++) {
+        conn *c;
+        if (!cfg.is_expected[r] || r == cfg.rank || has_live_client_conn(r)) continue;
+        c = conn_slot();
+        if (c == NULL) continue;
         (void)dial_peer(r, now + 750, c);
     }
 }
 
-static int32_t handle_three_levels_met(int64_t now) {
+static int32_t handle_three_levels_met(int64_t now)
+{
     const char *cs = cfg.deployment_cwd[0] != '\0' ? "enabled" : "disabled";
     if (cfg.rank == cfg.leader_rank) {
         char text[512];
@@ -669,12 +401,11 @@ static int32_t handle_three_levels_met(int64_t now) {
     return -1;
 }
 
-static int32_t check_ready_or_exit(int64_t now, int64_t elapsed) {
+static int32_t check_ready_or_exit(int64_t now, int64_t elapsed)
+{
     if (!st.go_received && three_levels_met()) {
         int32_t done = handle_three_levels_met(now);
-        if (done >= 0) {
-            return done;
-        }
+        if (done >= 0) return done;
     }
     if (st.go_received) {
         log_line("GO rank=%d by=%d", cfg.rank, st.go_from);
@@ -690,25 +421,22 @@ static int32_t check_ready_or_exit(int64_t now, int64_t elapsed) {
     return -1;
 }
 
-static int32_t build_poll_set(struct pollfd *pfds, conn **mapping, int64_t now) {
-    int32_t n = 0;
+static int32_t build_poll_set(struct pollfd *pfds, conn **mapping, int64_t now)
+{
+    int32_t n = 0, i;
     pfds[n].fd = st.listen_fd;
     pfds[n].events = POLLIN;
     pfds[n].revents = 0;
     n++;
-    for (int32_t i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
+    for (i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++) {
         conn *c = &st.conns[i];
-        if (c->fd < 0) {
-            continue;
-        }
+        int16_t events = POLLIN;
+        if (c->fd < 0) continue;
         if (now >= c->deadline_ms) {
             conn_close(c);
             continue;
         }
-        int16_t events = POLLIN;
-        if (c->is_client && !c->sent_announce) {
-            events = POLLOUT;
-        }
+        if (c->is_client && !c->sent_announce) events = POLLOUT;
         pfds[n].fd = c->fd;
         pfds[n].events = (int16_t)(events | POLLHUP | POLLERR | POLLNVAL);
         pfds[n].revents = 0;
@@ -718,26 +446,28 @@ static int32_t build_poll_set(struct pollfd *pfds, conn **mapping, int64_t now) 
     return n;
 }
 
-static void client_send_announce(conn *c) {
+static void client_send_announce(conn *c)
+{
     int32_t err = 0;
-    socklen_t elen = (socklen_t)sizeof(err);
+    socklen_t elen = sizeof(err);
+    char msg[SPARK_REGISTRAR_MSG_MAX];
     getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &elen);
     if (err != 0) {
         conn_close(c);
         return;
     }
-    char msg[SPARK_REGISTRAR_MSG_MAX];
     compose_announce(msg, sizeof(msg));
     if (write_all_fd(c->fd, msg, strlen(msg), now_ms() + 300) != 0) {
         conn_close(c);
         return;
     }
     c->sent_announce = 1;
-    c->len = 0;
+    c->len = 0u;
     c->deadline_ms = now_ms() + 750;
 }
 
-static void finish_conn_line(conn *c, int32_t is_server) {
+static void finish_conn_line(conn *c, int32_t is_server)
+{
     parse_line(c->buf);
     if (is_server) {
         char reply[SPARK_REGISTRAR_MSG_MAX];
@@ -747,41 +477,40 @@ static void finish_conn_line(conn *c, int32_t is_server) {
     conn_close(c);
 }
 
-static void read_conn_line(conn *c, int32_t is_server) {
+static void read_conn_line(conn *c, int32_t is_server)
+{
     char chunk[SPARK_REGISTRAR_MSG_MAX];
-    ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1);
+    ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1u);
+    ssize_t space;
+    char *nl;
     if (r < 0) {
-        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-            return;
-        }
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) return;
         conn_close(c);
         return;
     }
     if (r == 0) {
-        if (!is_server && c->len > 0) {
+        if (!is_server && c->len > 0u) {
             c->buf[c->len] = '\0';
             parse_line(c->buf);
         }
         conn_close(c);
         return;
     }
-    ssize_t space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
-    if (r > space) {
-        r = space;
-    }
+    space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
+    if (r > space) r = space;
     memcpy(c->buf + c->len, chunk, (size_t)r);
     c->len += (size_t)r;
     c->buf[c->len] = '\0';
-    char *nl = strchr(c->buf, '\n');
+    nl = strchr(c->buf, '\n');
     if (nl != NULL) {
         *nl = '\0';
         finish_conn_line(c, is_server);
-    } else if (c->len >= sizeof(c->buf) - 1) {
+    } else if (c->len >= sizeof(c->buf) - 1u)
         conn_close(c);
-    }
 }
 
-static void handle_client_event(conn *c, int16_t re) {
+static void handle_client_event(conn *c, int16_t re)
+{
     if ((re & POLLOUT) != 0 && !c->sent_announce) {
         client_send_announce(c);
         return;
@@ -791,7 +520,7 @@ static void handle_client_event(conn *c, int16_t re) {
         return;
     }
     if ((re & POLLHUP) != 0) {
-        if (c->sent_announce && c->len > 0) {
+        if (c->sent_announce && c->len > 0u) {
             c->buf[c->len] = '\0';
             parse_line(c->buf);
         }
@@ -799,20 +528,18 @@ static void handle_client_event(conn *c, int16_t re) {
     }
 }
 
-static void handle_server_event(conn *c, int16_t re) {
+static void handle_server_event(conn *c, int16_t re)
+{
     if ((re & POLLIN) != 0) {
         read_conn_line(c, 1);
         return;
     }
-    if ((re & POLLHUP) != 0) {
-        conn_close(c);
-    }
+    if ((re & POLLHUP) != 0) conn_close(c);
 }
 
-static void handle_conn_event(conn *c, int16_t re) {
-    if (c->fd < 0) {
-        return;
-    }
+static void handle_conn_event(conn *c, int16_t re)
+{
+    if (c->fd < 0) return;
     if ((re & (POLLERR | POLLNVAL)) != 0) {
         conn_close(c);
         return;
@@ -824,16 +551,15 @@ static void handle_conn_event(conn *c, int16_t re) {
     handle_server_event(c, re);
 }
 
-static void accept_new_conns(void) {
+static void accept_new_conns(void)
+{
     for (;;) {
-        int32_t fd = (int32_t)accept(st.listen_fd, NULL, NULL);
-        if (fd < 0) {
-            break;
-        }
+        int32_t fd = accept(st.listen_fd, NULL, NULL), one = 1;
+        conn *c;
+        if (fd < 0) break;
         set_nonblocking(fd);
-        int32_t one = 1;
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, (socklen_t)sizeof(one));
-        conn *c = conn_slot();
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        c = conn_slot();
         if (c == NULL) {
             close(fd);
             continue;
@@ -842,43 +568,35 @@ static void accept_new_conns(void) {
         c->peer = -1;
         c->is_client = 0;
         c->sent_announce = 0;
-        c->len = 0;
+        c->len = 0u;
         c->deadline_ms = now_ms() + 1000;
     }
 }
 
-static void poll_step(int64_t now, int64_t next_announce) {
+static void poll_step(int64_t now, int64_t next_announce)
+{
     struct pollfd pfds[SPARK_REGISTRAR_MAX_CONNS + 1];
     conn *mapping[SPARK_REGISTRAR_MAX_CONNS + 1];
     int32_t n = build_poll_set(pfds, mapping, now);
     int64_t wait = next_announce - now;
-    if (wait > 50) {
-        wait = 50;
-    }
-    if (wait < 0) {
-        wait = 0;
-    }
-    int32_t rc = (int32_t)poll(pfds, (nfds_t)n, (int32_t)wait);
-    if (rc < 0 && errno != EINTR) {
-        log_line("poll_error errno=%d", errno);
-    }
-    for (int32_t i = 1; i < n; i++) {
+    int32_t rc, i;
+    if (wait > 50) wait = 50;
+    if (wait < 0) wait = 0;
+    rc = poll(pfds, (nfds_t)n, (int32_t)wait);
+    if (rc < 0 && errno != EINTR) log_line("poll_error errno=%d", errno);
+    for (i = 1; i < n; i++)
         handle_conn_event(mapping[i], (int16_t)pfds[i].revents);
-    }
-    if ((pfds[0].revents & POLLIN) != 0) {
-        accept_new_conns();
-    }
+    if ((pfds[0].revents & POLLIN) != 0) accept_new_conns();
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv)
+{
+    int64_t t0, next_announce = 0, last_stale_scan = -1000000;
     init_registrar((int32_t)argc, argv);
-    int64_t t0 = now_ms();
-    int64_t next_announce = 0;
-    int64_t last_stale_scan = -1000000;
-
+    t0 = now_ms();
     for (;;) {
-        int64_t now = now_ms();
-        int64_t elapsed = now - t0;
+        int64_t now = now_ms(), elapsed = now - t0;
+        int32_t exit_code;
         if (now - last_stale_scan >= cfg.announce_ms) {
             stale_scan(now);
             last_stale_scan = now;
@@ -887,10 +605,8 @@ int main(int argc, char **argv) {
             next_announce = now + cfg.announce_ms;
             dial_missing_peers(now);
         }
-        int32_t exit_code = check_ready_or_exit(now, elapsed);
-        if (exit_code >= 0) {
-            return exit_code;
-        }
+        exit_code = check_ready_or_exit(now, elapsed);
+        if (exit_code >= 0) return exit_code;
         poll_step(now, next_announce);
     }
 }

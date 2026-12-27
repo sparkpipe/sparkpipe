@@ -107,22 +107,12 @@ static float read_float_le(const uint8_t *src)
 	return val;
 }
 
-static SparkDraftServer *server_alloc(void)
+static SparkDraftServer *ds_create_state(void)
 {
 	return (SparkDraftServer *)calloc(1u, sizeof(SparkDraftServer));
 }
 
-static uint8_t *buf_alloc(size_t bytes)
-{
-	return (uint8_t *)malloc(bytes);
-}
-
-static uint8_t *reply_alloc_grow(uint8_t *ptr, size_t bytes)
-{
-	return (uint8_t *)realloc(ptr, bytes);
-}
-
-static void server_free(SparkDraftServer *srv)
+static void ds_destroy_state(SparkDraftServer *srv)
 {
 	free(srv->body);
 	free(srv->rx_buffer);
@@ -266,14 +256,7 @@ static SparkStatus ensure_reply_space(SparkDraftServer *srv,
 	if (reply_fits(srv, record_bytes)) {
 		return SPARK_STATUS_OK;
 	}
-	const uint64_t needed = srv->reply_bytes + record_bytes;
-	uint8_t *grown = needed >= srv->reply_bytes
-		? reply_alloc_grow(srv->reply, (size_t)needed) : 0;
-	if (grown != 0) {
-		srv->reply = grown;
-		srv->reply_capacity = needed;
-		return SPARK_STATUS_OK;
-	}
+
 	if (srv->reply_bytes != 0u) {
 		send_reply(srv);
 		if (srv->socket_fd == DRAFT_SERVER_CLOSED) {
@@ -644,12 +627,13 @@ static int32_t ds_init_buffers(SparkDraftServer *srv, const SparkDraftServerConf
 {
 	srv->body_capacity = (uint64_t)config->max_committed_tokens * sizeof(uint32_t) +
 		(uint64_t)config->max_tap_rows * config->tap_row_bytes;
-	srv->reply_capacity = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES +
+	const uint64_t one_reply = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES +
 		(uint64_t)config->max_nodes * SPARK_DRAFT_BRIDGE_NODE_RECORD_BYTES +
 		SPARK_DRAFT_BRIDGE_RESPONSE_FOOTER_BYTES;
-	srv->body = buf_alloc((size_t)srv->body_capacity);
-	srv->rx_buffer = buf_alloc(DRAFT_SERVER_RX_BUFFER_BYTES);
-	srv->reply = buf_alloc((size_t)srv->reply_capacity);
+	srv->reply_capacity = (uint64_t)SPARK_DRAFT_BRIDGE_MAX_PIPELINE * one_reply;
+	srv->body = (uint8_t *)malloc((size_t)srv->body_capacity);
+	srv->rx_buffer = (uint8_t *)malloc(DRAFT_SERVER_RX_BUFFER_BYTES);
+	srv->reply = (uint8_t *)malloc((size_t)srv->reply_capacity);
 	return srv->body != 0 && srv->rx_buffer != 0 && srv->reply != 0;
 }
 
@@ -688,7 +672,7 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config,
 	if (server_out == 0 || !config_valid(config)) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	SparkDraftServer *srv = server_alloc();
+	SparkDraftServer *srv = ds_create_state();
 	if (srv == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -724,7 +708,7 @@ void SparkDraftServerDestroy(SparkDraftServer *server)
 	if (server->listen_fd != DRAFT_SERVER_CLOSED) {
 		(void)close(server->listen_fd);
 	}
-	server_free(server);
+	ds_destroy_state(server);
 }
 
 uint32_t SparkDraftServerPort(const SparkDraftServer *server)

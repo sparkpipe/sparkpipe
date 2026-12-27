@@ -446,12 +446,9 @@ static SparkStatus wd_attach_premap_load(WdAttachCtx *ctx, SparkWeightdArena *ar
         status = wd_pack_verified_load(&args);
     }
 #endif
-    if (status == SPARK_STATUS_OK && fused_spine == 0u) {
-        if (wd_always_preload_spine() != 0u || arena->pool_export_handle == 0) {
-            status = SparkWeightdPreloadSpine(ctx->server, arena, ctx->pack_fd);
-        } else {
-            status = SparkWeightdPreloadSpine(ctx->server, arena, ctx->pack_fd);
-        }
+    if (status == SPARK_STATUS_OK && fused_spine == 0u &&
+        (wd_always_preload_spine() != 0u || arena->pool_export_handle != 0)) {
+        status = SparkWeightdPreloadSpine(ctx->server, arena, ctx->pack_fd);
     }
     if (status != SPARK_STATUS_OK) {
         return status;
