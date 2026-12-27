@@ -224,10 +224,6 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/nvrm_address.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 4
-    },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "bare_int_types": 2,
       "hot_heap_allocs": 0
