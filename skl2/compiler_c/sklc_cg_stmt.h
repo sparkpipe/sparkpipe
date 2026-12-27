@@ -508,7 +508,34 @@ static void cg_for_analyze_div(KernelCompiler *kc, const Skl2Stmt *st, Val *ivar
     lc->lwdiv = lwdiv;
 }
 
+static void cg_hoist_sr_item(KernelCompiler *kc, const Skl2Map *sr, const char *nm, uint8_t kd, uint32_t id) {
+    if (skl2_map_has(sr, nm) && !skl2_map_has(&kc->cached_sr, nm) && kc_get_uni(kc, kd, id, 1u) < 0) {
+        (void)get_sr(kc, nm, NULL);
+    }
+}
+
+static void cg_prehoist_overflow_sr(KernelCompiler *kc, const Skl2Stmt *st) {
+    static const char *const nms[7] = {"ctaid_x", "ctaid_y", "ctaid_z", "ntid_x", "ntid_y", "grid_x", "grid_y"};
+    static const uint32_t ids[7] = {
+        ISA_SR_CTAID_X, ISA_SR_CTAID_Y, ISA_SR_CTAID_Z,
+        ISA_C0_NTID_X, ISA_C0_NTID_Y, ISA_C0_NCTAID_X, ISA_C0_NCTAID_Y};
+    Skl2Map uid;
+    Skl2Map usr;
+    if (kc->bssy_depth != 0u || kc->div_depth != 0u || kc->kdef->regs < 56u) {
+        return;
+    }
+    skl2_map_init(&uid);
+    skl2_map_init(&usr);
+    collect_stmt_uses(st, &uid, &usr);
+    for (uint32_t idx = 0u; idx < 7u; ++idx) {
+        cg_hoist_sr_item(kc, &usr, nms[idx], (idx < 3u) ? 2u : 1u, ids[idx]);
+    }
+    skl2_map_free(&uid);
+    skl2_map_free(&usr);
+}
+
 static void cg_stmt_for(KernelCompiler *kc, const Skl2Stmt *st) {
+    cg_prehoist_overflow_sr(kc, st);
     CgLoopCtx lc = {0};
     int32_t cond_true = 0;
     push_scope(kc);
@@ -546,6 +573,7 @@ static void cg_stmt_for(KernelCompiler *kc, const Skl2Stmt *st) {
 }
 
 static void cg_stmt_while(KernelCompiler *kc, const Skl2Stmt *st) {
+    cg_prehoist_overflow_sr(kc, st);
     Skl2MetaVal cv;
     Skl2MetaVal vcv;
     CgLoopCtx lc = {0};
@@ -615,6 +643,7 @@ static void cg_stmt_if(KernelCompiler *kc, const Skl2Stmt *st) {
         pop_scope(kc);
         return;
     }
+    cg_prehoist_overflow_sr(kc, st);
     compile_runtime_if(kc, st->e1, &st->body, &st->else_body);
 }
 
