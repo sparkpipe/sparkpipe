@@ -1647,15 +1647,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/prefix_index_file.c": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 7,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
     "runtime/row_file.c": {
       "max_nesting": 3,
       "max_cognitive": 43,
