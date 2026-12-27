@@ -93,7 +93,8 @@ static inline SparkStatus SparkSkl2BundleVerify(const SparkSkl2Bundle *bundle)
     uint64_t rem = (uint64_t)bundle->raw_bytes - payload_offset;
     uint64_t kt = (uint64_t)bundle->header.kernel_table_bytes;
     uint64_t mb = bundle->header.manifest_bytes, cb = bundle->header.cubin_bytes;
-    if (kt > rem || mb > rem - kt || cb != rem - kt - mb || mb < 2u || cb == 0u) return SPARK_STATUS_PARSE_ERROR;
+    if (kt > rem || mb > rem - kt || cb != rem - kt - mb || mb < 2u || cb == 0u ||
+        mb > (uint64_t)SIZE_MAX || cb > (uint64_t)SIZE_MAX) return SPARK_STATUS_PARSE_ERROR;
     const uint8_t *mp = bundle->raw + payload_offset + kt;
     if (memchr(mp, '\0', (size_t)mb) != mp + mb - 1u) return SPARK_STATUS_PARSE_ERROR;
     size_t sha_off = offsetof(SparkSkl2BundleHeader, sha256), sha_end = sha_off + sizeof(kZeros);
@@ -185,8 +186,8 @@ static inline SparkStatus SparkSkl2BundleOpen(const char *path, SparkSkl2Bundle 
         fclose(f);
         return SPARK_STATUS_IO_ERROR;
     }
-    int64_t sz = (int64_t)ftell(f);
-    if (sz <= 0) {
+    int64_t sz_l = (int64_t)ftell(f);
+    if (sz_l <= 0 || (uint64_t)sz_l > (uint64_t)SIZE_MAX) {
         fclose(f);
         return SPARK_STATUS_PARSE_ERROR;
     }
@@ -194,7 +195,7 @@ static inline SparkStatus SparkSkl2BundleOpen(const char *path, SparkSkl2Bundle 
         fclose(f);
         return SPARK_STATUS_IO_ERROR;
     }
-    size_t n = (size_t)sz;
+    size_t n = (size_t)sz_l;
     uint8_t *buf = (uint8_t *)malloc(n);
     if (buf == NULL) {
         fclose(f);
