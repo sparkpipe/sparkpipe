@@ -52,20 +52,18 @@ macro gc4_gnorm_reg_up(src_row, norm_w, gate_up, chunks, inv, r0, r1, lane, a0, 
     }
 }
 
-macro gc4_gd_dot16(gd_ptr, j, s_gate, out_d) {
-    reg u32 j2_ = j << 1;
+macro gc4_gd_dot16(gd_ptr, j, sg0, sg1, out_d) {
     out_d = 0.0f;
-    reg u32x4 g_ = ldg128_persist(ptr_add(gd_ptr, j2_, 16));
-    reg u32x4 sg_ = lds128(s_gate, 0);
-    bf16_dot8_acc(out_d, g_, sg_);
-    g_ = ldg128_persist(ptr_add(gd_ptr, j2_ + 1, 16));
-    sg_ = lds128(s_gate, 4);
-    bf16_dot8_acc(out_d, g_, sg_);
+    reg u32x8 g_ = ldg256_persist(ptr_add(gd_ptr, j, 32));
+    bf16_dot8_acc(out_d, pack_u32x4(g_[0], g_[1], g_[2], g_[3]), sg0);
+    bf16_dot8_acc(out_d, pack_u32x4(g_[4], g_[5], g_[6], g_[7]), sg1);
 }
 
 macro gc4_gnorm_dn_pass(
     HAS_RES, USE_SMEM, src_row, res_row, norm_w, gate_down, dst_row, dim, inv,
     gate_scale, s_gate, s_hv, tid) {
+    reg u32x4 sg0_ = lds128(s_gate, 0);
+    reg u32x4 sg1_ = lds128(s_gate, 4);
     for (reg u32 j_ = tid; j_ < dim; j_ += GC4_BLK256) {
         reg f32 hv_ = 0.0f;
         if constexpr (USE_SMEM == 1) {
@@ -77,7 +75,7 @@ macro gc4_gnorm_dn_pass(
             hv_ = bf16_lo(f32_to_bf16(xs_ * inv * ws_));
         }
         reg f32 d_ = 0.0f;
-        gc4_gd_dot16(gate_down, j_, s_gate, d_);
+        gc4_gd_dot16(gate_down, j_, sg0_, sg1_, d_);
         reg f32 sg_ = 0.0f;
         sigmoid_exact_f32(d_, sg_);
         reg f32 ov_ = hv_ * gate_scale * bf16_lo(f32_to_bf16(sg_));
@@ -188,6 +186,8 @@ macro gc4_norm_p1(
         (warp_id() << 1) + 1, s_hv, tid_, lane_id(), a0_, a1_);
     gc4_gate_red(a0_, a1_, s_gate);
     out_sq2 = 0.0f;
+    reg u32x4 sg0_ = lds128(s_gate, 0);
+    reg u32x4 sg1_ = lds128(s_gate, 4);
     for (ureg u32 base_ = 0; base_ < dim; base_ += GC4_BLK256) {
         reg u32 j_ = base_ + tid_;
         reg f32 rv_ = 0.0f;
@@ -195,7 +195,7 @@ macro gc4_norm_p1(
             reg u32 hp_ = lds32(s_hv, j_ >> 1);
             reg f32 hv_ = ((j_ & 1) != 0) ? bf16_hi(hp_) : bf16_lo(hp_);
             reg f32 d_ = 0.0f;
-            gc4_gd_dot16(post_gd, j_, s_gate, d_);
+            gc4_gd_dot16(post_gd, j_, sg0_, sg1_, d_);
             reg f32 sg_ = 0.0f;
             sigmoid_exact_f32(d_, sg_);
             reg f32 ov_ = bf16_lo(ldg16_stream(ptr_add(rrow, j_, 2))) +

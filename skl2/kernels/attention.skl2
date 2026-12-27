@@ -1016,11 +1016,17 @@ macro g4_head_norm_vec(HD, in_v, weight, out_v, lane, eps, head_mul, weighted, r
 macro g4_rope_reg_1slot(out_v, inv_freq, fpos, rope_scale, rope_w, lane) {
     reg u32 hv_ = rope_w >> 4; reg u32x4 pt_; if (hv_ == 4) { unroll (k_ = 0..4) { pt_[k_] = shfl_xor(out_v[0][k_], 4); } } else if (hv_ == 8) { unroll (k_ = 0..4) { pt_[k_] = shfl_xor(out_v[0][k_], 8); } } else { unroll (k_ = 0..4) { pt_[k_] = shfl_xor(out_v[0][k_], 16); } }
     if (lane < (hv_ << 1)) {
-        reg u32 is_hi_ = (lane >= hv_) ? 1 : 0; reg u32 pbase_ = (lane & (hv_ - 1)) << 3;
-        unroll (k_ = 0..4) {
-            reg f32 m0_ = bf16_lo(out_v[0][k_]); reg f32 m1_ = bf16_hi(out_v[0][k_]); reg f32 o0_ = bf16_lo(pt_[k_]); reg f32 o1_ = bf16_hi(pt_[k_]); reg f32 lo0_ = (is_hi_ != 0) ? o0_ : m0_; reg f32 hi0_ = (is_hi_ != 0) ? m0_ : o0_;
-            reg f32 lo1_ = (is_hi_ != 0) ? o1_ : m1_; reg f32 hi1_ = (is_hi_ != 0) ? m1_ : o1_; g4_rope_pair_scaled_f32(lo0_, hi0_, fpos * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pbase_ + k_ * 2, 4))), rope_scale, lo0_, hi0_);
-            g4_rope_pair_scaled_f32(lo1_, hi1_, fpos * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pbase_ + k_ * 2 + 1, 4))), rope_scale, lo1_, hi1_); out_v[0][k_] = pack_bf16x2((is_hi_ != 0) ? hi0_ : lo0_, (is_hi_ != 0) ? hi1_ : lo1_);
+        reg u32 is_hi_ = (lane >= hv_) ? 1 : 0; reg u32 pbase_ = (lane & (hv_ - 1)) << 1;
+        unroll (h_ = 0..2) {
+            reg u32x4 fq_ = ldg128_persist(ptr_add(inv_freq, pbase_ + h_, 16));
+            unroll (j_ = 0..2) {
+                reg u32 ov_ = out_v[0][h_ * 2 + j_]; reg u32 pv_ = pt_[h_ * 2 + j_];
+                reg f32 m0_ = bf16_lo(ov_); reg f32 m1_ = bf16_hi(ov_); reg f32 o0_ = bf16_lo(pv_); reg f32 o1_ = bf16_hi(pv_);
+                reg f32 lo0_ = (is_hi_ != 0) ? o0_ : m0_; reg f32 hi0_ = (is_hi_ != 0) ? m0_ : o0_; reg f32 lo1_ = (is_hi_ != 0) ? o1_ : m1_; reg f32 hi1_ = (is_hi_ != 0) ? m1_ : o1_;
+                g4_rope_pair_scaled_f32(lo0_, hi0_, fpos * u32_as_f32(fq_[j_ * 2]), rope_scale, lo0_, hi0_);
+                g4_rope_pair_scaled_f32(lo1_, hi1_, fpos * u32_as_f32(fq_[j_ * 2 + 1]), rope_scale, lo1_, hi1_);
+                out_v[0][h_ * 2 + j_] = pack_bf16x2((is_hi_ != 0) ? hi0_ : lo0_, (is_hi_ != 0) ? hi1_ : lo1_);
+            }
         }
     }
 }
