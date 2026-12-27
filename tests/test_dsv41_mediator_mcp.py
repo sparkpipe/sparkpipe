@@ -353,7 +353,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 pass
 
             def do_GET(self) -> None:
-                raw = json.dumps({"object": "list", "data": [{"id": "deepseek-v4.1-flash", "resident": True}]}).encode("utf-8")
+                raw = json.dumps({"object": "list", "data": [{"id": "deepseek-v4.1-flash", "resident": True, "active_replicas": 4}]}).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
@@ -363,6 +363,13 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
             def do_POST(self) -> None:
                 ln = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(ln).decode("utf-8")) if ln > 0 else {}
+                if any("TRIGGER_SSE_ERR" in str(m.get("content")) for m in (body.get("messages") or [])):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b': sparkpipe-prefill\n\ndata: {"error":{"code":"upstream_error","message":"All deepseek-v4.1-flash replicas unreachable"}}\n\ndata: [DONE]\n\n')
+                    self.wfile.flush()
+                    return
                 if self.path == "/mcp":
                     if body.get("id") is None:
                         self.send_response(202)
@@ -475,6 +482,21 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 self.assertEqual(len(sids), 25)
                 self.assertTrue(all(b.get("sparkpipe") == {"fleet": "all"} for b in seen_bodies))
                 self.assertTrue(all(h.get("x-sparkpipe-tenant-id") == "ext-cem" for h in seen_headers))
+
+                # Auto-concurrency detects active_replicas=4 when max_concurrency is omitted
+                smcp._MODELS_CACHE.clear()
+                auto_out = smcp.run_fanout({
+                    "tasks": tasks[:8],
+                    "endpoint": "dsv41_mock",
+                    "model": "deepseek-v4.1-flash",
+                    "summary_only": True,
+                    "skip_clean": True,
+                })
+                self.assertIn("concurrency=4", auto_out)
+
+                # Router mid-stream SSE data: {"error": ...} is never swallowed as empty 200 OK
+                err_out = smcp.run_ask({"endpoint": "dsv41_mock", "model": "deepseek-v4.1-flash", "prompt": "TRIGGER_SSE_ERR"})
+                self.assertIn("SparkPipe error [502 upstream_error]", err_out)
 
                 bridge = sob.OmniBridgeClient(urls=[f"http://127.0.0.1:{port}/mcp"], token="tok1", db_path=tpath / "mc.db")
                 b_out = bridge.batch_store.batch_check_and_upsert({

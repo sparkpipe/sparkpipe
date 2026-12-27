@@ -43,14 +43,8 @@ CLEAN_TASK_RE = re.compile(r"(?:^\s*(?:\[?CLEAN\]?|NO_BUGS|NO_FINDINGS|0\s+findi
 
 
 def _is_local_or_lan_url(base_url: str) -> bool:
-    host = (urllib.parse.urlsplit((base_url or "").strip()).hostname or "").lower()
-    if not host:
-        return False
-    if host in ("127.0.0.1", "localhost", "::1"):
-        return True
-    if host.startswith(("10.", "100.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.", "spark-", "dgx-")):
-        return True
-    return host.endswith((".local", ".lan", ".internal", ".ts.net"))
+    h = (urllib.parse.urlsplit((base_url or "").strip()).hostname or "").lower()
+    return bool(h) and (h in ("127.0.0.1", "localhost", "::1") or h.startswith(("10.", "100.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.", "spark-", "dgx-")) or h.endswith((".local", ".lan", ".internal", ".ts.net")))
 
 
 def _ensure_private_dir(path: Path) -> None:
@@ -67,14 +61,8 @@ def _atomic_write_private(path: Path, text: str) -> None:
     try:
         os.chmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
+            fh.write(text); fh.flush(); os.fsync(fh.fileno())
         os.replace(tmp_name, path)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -88,38 +76,24 @@ def _ep_entry(model: str, fleet: str, pay_kf: str, base_url: str = "https://spar
 
 
 def _default_config() -> Dict[str, Any]:
-    pay_kf = str(KEYS_DIR / "pay.key")
-    eps = {
-        "all": _ep_entry("kimi-k3.1-pro", "all", pay_kf),
-        "dsv41": _ep_entry("deepseek-v4.1-flash", "all", pay_kf),
-        "fleet1": _ep_entry("kimi-k3.1-pro", "fleet1", pay_kf),
-        "fleet2": _ep_entry("qwen3.8-27b-fp8", "fleet2", pay_kf),
-        "pay": _ep_entry("auto", "", pay_kf),
-    }
-    return {"default_endpoint": "all", "default_model": "kimi-k3.1-pro", "endpoints": eps}
+    kf = str(KEYS_DIR / "pay.key")
+    return {"default_endpoint": "all", "default_model": "kimi-k3.1-pro", "endpoints": {"all": _ep_entry("kimi-k3.1-pro", "all", kf), "dsv41": _ep_entry("deepseek-v4.1-flash", "all", kf), "fleet1": _ep_entry("kimi-k3.1-pro", "fleet1", kf), "fleet2": _ep_entry("qwen3.8-27b-fp8", "fleet2", kf), "pay": _ep_entry("auto", "", kf)}}
 
 
 def load_config() -> Dict[str, Any]:
     defaults = _default_config()
     if not CONFIG_PATH.exists():
-        save_config(defaults)
-        return defaults
+        save_config(defaults); return defaults
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return defaults
-        data.setdefault("default_endpoint", "all")
-        data.setdefault("default_model", "kimi-k3.1-pro")
-        if not isinstance(data.get("endpoints"), dict) or not data["endpoints"]:
+        data.setdefault("default_endpoint", "all"); data.setdefault("default_model", "kimi-k3.1-pro")
+        eps = data.get("endpoints")
+        if not isinstance(eps, dict) or not eps:
             data["endpoints"] = defaults["endpoints"]
-        else:
-            changed = False
-            for req_ep, req_val in defaults["endpoints"].items():
-                if req_ep not in data["endpoints"]:
-                    data["endpoints"][req_ep] = req_val
-                    changed = True
-            if changed:
-                save_config(data)
+        elif missing := {k: v for k, v in defaults["endpoints"].items() if k not in eps}:
+            eps.update(missing); save_config(data)
         return data
     except Exception:
         return defaults
@@ -130,17 +104,12 @@ def save_config(cfg: Dict[str, Any]) -> None:
 
 
 def _read_dotenv_key(env_path: Path, key_name: str) -> str:
-    if not env_path.is_file():
-        return ""
     try:
-        for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            if k.strip() == key_name:
-                val = v.strip()
-                return val[1:-1] if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"') else val
+        for raw in (env_path.read_text(encoding="utf-8", errors="replace").splitlines() if env_path.is_file() else []):
+            if (ln := raw.strip()) and not ln.startswith("#") and "=" in ln:
+                k, v = ln.split("=", 1)
+                if k.strip() == key_name:
+                    return v.strip().strip("'\"")
     except OSError:
         pass
     return ""
@@ -383,8 +352,8 @@ def call_sparkpipe_once(
                         continue
                     if not isinstance(ev, dict):
                         continue
-                    if ev.get("type") == "error" or (event_type == "error" and "error" in ev):
-                        raise _parse_error_payload(409, data_str)
+                    if ev.get("type") == "error" or ("error" in ev and "choices" not in ev and "content" not in ev and "delta" not in ev):
+                        raise _parse_error_payload(409 if event_type == "error" else 502, data_str)
                     if isinstance(ev.get("model"), str) and ev["model"]:
                         actual_model = ev["model"]
                     if wire == "messages":
@@ -458,24 +427,39 @@ def call_sparkpipe_once(
     raise SparkPipeCallError(429, "busy", "Endpoint remained busy after retries")
 
 
-_AUTO_MODEL_CACHE: Dict[str, Tuple[float, str]] = {}
+_MODELS_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+
+
+def _cached_models(ep_name: str, ep: Dict[str, Any], api_key: str) -> List[Dict[str, Any]]:
+    now = time.monotonic()
+    if (hit := _MODELS_CACHE.get(ep_name)) and now - hit[0] < 60.0:
+        return hit[1]
+    try:
+        st_m, m_obj = http_get_json(ep, api_key, "/v1/models", timeout=3.0)
+        if st_m == 200 and isinstance(m_obj, dict) and isinstance(m_obj.get("data"), list):
+            rows = [x for x in m_obj["data"] if isinstance(x, dict)]
+            _MODELS_CACHE[ep_name] = (now, rows)
+            return rows
+    except Exception:
+        pass
+    return []
 
 
 def _resolve_auto_model(ep_name: str, ep: Dict[str, Any], api_key: str) -> str:
-    now = time.monotonic()
-    if (cached := _AUTO_MODEL_CACHE.get(ep_name)) and now - cached[0] < 60.0:
-        return cached[1]
-    try:
-        st_m, m_obj = http_get_json(ep, api_key, "/v1/models", timeout=4.0)
-        if st_m == 200 and isinstance(m_obj, dict) and isinstance(m_obj.get("data"), list) and m_obj["data"]:
-            res_m = [str(x.get("id")) for x in m_obj["data"] if isinstance(x, dict) and x.get("resident") and x.get("id") and not str(x.get("id")).endswith("-bulk")]
-            any_m = [str(x.get("id")) for x in m_obj["data"] if isinstance(x, dict) and x.get("id") and not str(x.get("id")).endswith("-bulk")]
-            chosen = (res_m or any_m or ["kimi-k3"])[0]
-            _AUTO_MODEL_CACHE[ep_name] = (now, chosen)
-            return chosen
-    except Exception:
-        pass
-    return "kimi-k3"
+    rows = [x for x in _cached_models(ep_name, ep, api_key) if x.get("id") and not str(x["id"]).endswith("-bulk")]
+    res_m = [str(x["id"]) for x in rows if x.get("resident")]
+    return (res_m or [str(x["id"]) for x in rows] or ["kimi-k3"])[0]
+
+
+def _detect_active_replicas(ep_name: str, model: str) -> int:
+    cfg = load_config()
+    en = ep_name or str(cfg.get("default_endpoint") or "all")
+    ep = (cfg.get("endpoints") or {}).get(en) or {}
+    for x in _cached_models(en, ep, resolve_credentials(en, ep)[0]):
+        if not model or x.get("id") == model or model in (x.get("aliases") or []):
+            if (r := int(x.get("active_replicas") or x.get("replicas") or 0)) > 0:
+                return r
+    return 0
 
 
 def run_ask(args: Dict[str, Any]) -> str:
@@ -488,11 +472,7 @@ def run_ask(args: Dict[str, Any]) -> str:
     api_key, cred_src = resolve_credentials(ep_name, ep)
     base_url = str(ep.get("base_url") or "")
     if not api_key and not _is_local_or_lan_url(base_url):
-        return (
-            f"SparkPipe endpoint '{ep_name}' ({base_url}) has no API key configured ({cred_src}).\n"
-            f"Run in terminal: `~/.gemini/config/plugins/sparkpipe/bin/sp login {ep_name}` "
-            f"(or configure a LAN/tunnel endpoint via `sparkpipe_configure`)."
-        )
+        return f"SparkPipe endpoint '{ep_name}' ({base_url}) has no API key configured ({cred_src}).\nRun in terminal: `~/.gemini/config/plugins/sparkpipe/bin/sp login {ep_name}` (or configure a LAN/tunnel endpoint via `sparkpipe_configure`)."
 
     explicit_model = str(args.get("model") or "").strip()
     model = explicit_model or str(ep.get("default_model") or cfg.get("default_model") or "auto")
@@ -524,7 +504,7 @@ def run_ask(args: Dict[str, Any]) -> str:
         res = _invoke(model)
     except (http.client.HTTPException, ConnectionError, OSError) as net_exc:
         if str(ep.get("fleet") or "").strip() in ("", "all"):
-            _AUTO_MODEL_CACHE.pop(ep_name, None)
+            _MODELS_CACHE.pop(ep_name, None)
             time.sleep(0.05)
             try:
                 res = _invoke(_resolve_auto_model(ep_name, ep, api_key) if not explicit_model or explicit_model == "auto" else model)
@@ -538,15 +518,13 @@ def run_ask(args: Dict[str, Any]) -> str:
                 res = _invoke("kimi-k3")
             except SparkPipeCallError as exc2:
                 if exc2.status == 409 and exc2.code == "model_not_loaded" and exc2.resident and not explicit_model:
-                    _AUTO_MODEL_CACHE[ep_name] = (time.monotonic(), exc2.resident[0])
                     res = _invoke(exc2.resident[0])
                 else:
                     return f"SparkPipe error [{exc2.status} {exc2.code}] on {ep_name}/kimi-k3: {exc2}" + (f" (resident models: {', '.join(exc2.resident)})" if exc2.resident else "")
         elif exc.status == 409 and exc.code == "model_not_loaded" and exc.resident and (not explicit_model or explicit_model == "auto"):
-            _AUTO_MODEL_CACHE[ep_name] = (time.monotonic(), exc.resident[0])
             res = _invoke(exc.resident[0])
         elif exc.status == 409 and exc.code == "fleet_rented" and not str(ep.get("fleet") or "").strip():
-            _AUTO_MODEL_CACHE.pop(ep_name, None)
+            _MODELS_CACHE.pop(ep_name, None)
             res = _invoke(model)
         else:
             return f"SparkPipe error [{exc.status} {exc.code}] on {ep_name}/{model}: {exc}" + (f" (resident models: {', '.join(exc.resident)})" if exc.resident else "")
@@ -591,8 +569,9 @@ def run_fanout(args: Dict[str, Any]) -> str:
     raw_out_dir = str(args.get("output_dir") or "").strip()
     if not raw_out_dir and (summary_only or reduce_dsv41):
         raw_out_dir = str(STATE_DIR / "fanout" / f"run_{run_id}")
-    default_conc = min(24, len(tasks)) if len(tasks) > 8 else 8
-    conc = max(1, min(MAX_FANOUT_CONCURRENCY, int(args.get("max_concurrency", default_conc))))
+    live_reps = _detect_active_replicas(default_ep, default_model) if not args.get("max_concurrency") else 0
+    default_conc = min(len(tasks), live_reps) if live_reps > 0 else (min(24, len(tasks)) if len(tasks) > 8 else 8)
+    conc = max(1, min(MAX_FANOUT_CONCURRENCY, int(args.get("max_concurrency") or default_conc)))
     t0, wall_s = time.monotonic(), max(15.0, float(args.get("timeout_seconds", 135.0)))
     def_toks = 1280 if summary_only else 4096
 
@@ -647,11 +626,7 @@ def run_fanout(args: Dict[str, Any]) -> str:
     body_out = reduced_block if reduced_block else ("\n".join(digest_items) if digest_items else "- All tasks reported CLEAN.")
     out_bytes = len(body_out.encode("utf-8"))
     ratio = round(raw_bytes / max(1, out_bytes), 2) if raw_bytes else 1.0
-    return (
-        f"Completed {len(tasks)} SparkPipe tasks (concurrency={min(conc, len(tasks))}, "
-        f"clean_filtered={clean_count}, raw_bytes={raw_bytes}, digest_bytes={out_bytes}, compression={ratio}x, "
-        f"output_dir={raw_out_dir}):\n{body_out}"
-    )
+    return f"Completed {len(tasks)} SparkPipe tasks (concurrency={min(conc, len(tasks))}, clean_filtered={clean_count}, raw_bytes={raw_bytes}, digest_bytes={out_bytes}, compression={ratio}x, output_dir={raw_out_dir}):\n{body_out}"
 
 
 PANEL_LENSES = [
@@ -786,8 +761,7 @@ def get_dynamic_registry() -> DynamicMcpRegistry:
     return _DYNAMIC_REGISTRY
 
 def set_dynamic_registry(reg: Optional[DynamicMcpRegistry]) -> None:
-    global _DYNAMIC_REGISTRY
-    _DYNAMIC_REGISTRY = reg
+    global _DYNAMIC_REGISTRY; _DYNAMIC_REGISTRY = reg
 
 def get_mediator_router() -> PooledDsv41MediatorRouter:
     global _MEDIATOR_ROUTER
@@ -795,8 +769,7 @@ def get_mediator_router() -> PooledDsv41MediatorRouter:
     return _MEDIATOR_ROUTER
 
 def set_mediator_router(router: Optional[PooledDsv41MediatorRouter]) -> None:
-    global _MEDIATOR_ROUTER
-    _MEDIATOR_ROUTER = router
+    global _MEDIATOR_ROUTER; _MEDIATOR_ROUTER = router
 
 def get_omni_client() -> OmniBridgeClient:
     global _OMNI_CLIENT
@@ -807,20 +780,15 @@ def _med_json(fn_name: str, args: Dict[str, Any], with_ask: bool = False) -> str
     fn = getattr(get_mediator_router(), fn_name)
     return json.dumps(fn(args, ask_runner=run_ask) if with_ask else fn(args), indent=2, sort_keys=True)
 
-
 def run_memcore_batch_check_and_upsert(args: Dict[str, Any]) -> str:
     cli = get_omni_client()
-    sync_fn = cli._call_remote_tool_best_effort if bool(args.get("sync_spine", True)) else None
-    return json.dumps(cli.batch_store.batch_check_and_upsert(args, spine_caller=sync_fn), indent=2, sort_keys=True)
-
+    return json.dumps(cli.batch_store.batch_check_and_upsert(args, spine_caller=(cli._call_remote_tool_best_effort if bool(args.get("sync_spine", True)) else None)), indent=2, sort_keys=True)
 
 def _pr(t: str, d: str = "", **kw: Any) -> Dict[str, Any]:
     return {"type": t, **({"description": d} if d else {}), **kw}
 
-
 def _arr(it: str = "string", d: str = "") -> Dict[str, Any]:
     return _pr("array", d, items={"type": it})
-
 
 def _tdef(name: str, desc: str, props: Dict[str, Any], req: Optional[List[str]] = None) -> Dict[str, Any]:
     return {"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, **({"required": req} if req else {})}}
