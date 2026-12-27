@@ -134,9 +134,7 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
     barrier();
     if (tid_x() == 0) {
         reg f32 tot = 0.0f;
-        unroll (w = 0..8) {
-            tot = tot + lds32(s_p, w);
-        }
+        smem_sum8_f32(s_p, 0, tot);
         stg16(ptr_add(param_u64(desc, 40), col, 2), f32_to_bf16(tot));
     }
     preexit();

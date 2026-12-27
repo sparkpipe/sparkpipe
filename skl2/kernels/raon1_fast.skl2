@@ -192,11 +192,12 @@ macro raon1_rda_step(sh_buf, st, v0, out_v) {
             st[r_][2] * fv_[2], st[r_][3] * fv_[3]);
     }
     reg f32x4 kv_ = lds128(sh_buf, 128 + l4_);
+    reg f32x4 vv_ = lds128(sh_buf, 256 + v0);
     reg f32 bt_ = lds32(sh_buf, 512);
     unroll (r_ = 0..4) {
         reg f32 p_ = fma(st[r_][0], kv_[0], fma(st[r_][1], kv_[1], fma(st[r_][2], kv_[2], st[r_][3] * kv_[3])));
         reg f32 pr_ = warp_sum(p_);
-        reg f32 cf_ = bt_ * (lds32(sh_buf, 256 + v0 + r_) - pr_);
+        reg f32 cf_ = bt_ * (vv_[r_] - pr_);
         st[r_] = pack_f32x4(
             fma(cf_, kv_[0], st[r_][0]), fma(cf_, kv_[1], st[r_][1]),
             fma(cf_, kv_[2], st[r_][2]), fma(cf_, kv_[3], st[r_][3]));

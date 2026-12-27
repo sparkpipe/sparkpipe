@@ -1025,20 +1025,13 @@ macro g4_rope_reg_1slot(out_v, inv_freq, fpos, rope_scale, rope_w, lane) {
                 reg f32 lo0_ = (is_hi_ != 0) ? o0_ : m0_; reg f32 hi0_ = (is_hi_ != 0) ? m0_ : o0_; reg f32 lo1_ = (is_hi_ != 0) ? o1_ : m1_; reg f32 hi1_ = (is_hi_ != 0) ? m1_ : o1_;
                 g4_rope_pair_scaled_f32(lo0_, hi0_, fpos * u32_as_f32(fq_[j_ * 2]), rope_scale, lo0_, hi0_);
                 g4_rope_pair_scaled_f32(lo1_, hi1_, fpos * u32_as_f32(fq_[j_ * 2 + 1]), rope_scale, lo1_, hi1_);
-                out_v[0][h_ * 2 + j_] = pack_bf16x2((is_hi_ != 0) ? hi0_ : lo0_, (is_hi_ != 0) ? hi1_ : lo1_);
-            }
-        }
-    }
-}
+                out_v[0][h_ * 2 + j_] = pack_bf16x2((is_hi_ != 0) ? hi0_ : lo0_, (is_hi_ != 0) ? hi1_ : lo1_); } } } }
 macro g4_rope_reg_2slot(out_v, inv_freq, fpos, rope_scale, rot_pairs, lane) {
     reg u32 pbase_ = lane << 3;
     if (rot_pairs == 0 || pbase_ < rot_pairs) {
         unroll (k_ = 0..4) {
             reg f32 lo0_ = bf16_lo(out_v[0][k_]); reg f32 lo1_ = bf16_hi(out_v[0][k_]); reg f32 hi0_ = bf16_lo(out_v[1][k_]); reg f32 hi1_ = bf16_hi(out_v[1][k_]); if (rot_pairs == 0 || pbase_ + k_ * 2 < rot_pairs) { g4_rope_pair_scaled_f32(lo0_, hi0_, fpos * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pbase_ + k_ * 2, 4))), rope_scale, lo0_, hi0_); }
-            if (rot_pairs == 0 || pbase_ + k_ * 2 + 1 < rot_pairs) { g4_rope_pair_scaled_f32(lo1_, hi1_, fpos * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pbase_ + k_ * 2 + 1, 4))), rope_scale, lo1_, hi1_); } out_v[0][k_] = pack_bf16x2(lo0_, lo1_); out_v[1][k_] = pack_bf16x2(hi0_, hi1_);
-        }
-    }
-}
+            if (rot_pairs == 0 || pbase_ + k_ * 2 + 1 < rot_pairs) { g4_rope_pair_scaled_f32(lo1_, hi1_, fpos * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pbase_ + k_ * 2 + 1, 4))), rope_scale, lo1_, hi1_); } out_v[0][k_] = pack_bf16x2(lo0_, lo1_); out_v[1][k_] = pack_bf16x2(hi0_, hi1_); } } }
 macro g4_rope_in_reg(HD, out_v, inv_freq, fpos, rope_scale, rope_w, rot_pairs, lane) { if constexpr (HD <= 256) { g4_rope_reg_1slot(out_v, inv_freq, fpos, rope_scale, rope_w, lane); } else { g4_rope_reg_2slot(out_v, inv_freq, fpos, rope_scale, rot_pairs, lane); } }
 macro g4_prep_load_head(HD, gathered, rows, row, tp_deg, local_v, base_v, lane, out_v) { unroll (s_ = 0..((HD == 512) ? 2 : 1)) { reg u32 c_ = s_ * 32 + lane; if (c_ < (HD >> 3)) { g4_load_rank_major8(gathered, rows, row, tp_deg, local_v, base_v + c_, out_v[s_]); } else { out_v[s_] = pack_u32x4(0, 0, 0, 0); } } }
 macro g4_prep_store_head(HD, dst_base, lane, val_v) { unroll (s_ = 0..((HD == 512) ? 2 : 1)) { reg u32 c_ = s_ * 32 + lane; if (c_ < (HD >> 3)) { stg128(ptr_add(dst_base, c_, 16), val_v[s_]); } } }
