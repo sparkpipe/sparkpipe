@@ -1683,24 +1683,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/spark_weightd_direct.c": {
-      "max_nesting": 3,
-      "max_cognitive": 15,
-      "max_params": 8,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/spark_weightd_lease.c": {
-      "max_nesting": 3,
-      "max_cognitive": 10,
-      "max_params": 7,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/spark_weightd_lease_sets.c": {
       "max_nesting": 2,
       "max_cognitive": 12,
