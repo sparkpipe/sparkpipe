@@ -1,15 +1,8 @@
 #pragma once
 
-#include <sys/mman.h>
-
-static void *NsigMap(size_t n)
+static void nsig_release_pack(void *slab, char *cfg, SpRankWriter *w)
 {
-    void *p = n ? mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : 0;
-    return p == MAP_FAILED ? 0 : p;
-}
-
-static void nsig_release_pack(char *cfg, SpRankWriter *w)
-{
+    free(slab);
     free(cfg);
     if (w) {
         free(w->entries);
@@ -51,7 +44,7 @@ static bool SpNsigIsSourceDir(const char *source_dir)
         return false;
     snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
     bool ok = SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) == SPARK_STATUS_OK && SpNsigIsConfig(cfg_raw, cfg_len);
-    nsig_release_pack(cfg_raw, 0);
+    nsig_release_pack(0, cfg_raw, 0);
     return ok;
 }
 
@@ -71,29 +64,52 @@ static bool NsigNormalizeRow(const uint8_t *raw, SpSrcDtype dtype, float *row, u
     return true;
 }
 
-static bool SpNsigEmitUnitEmbed(SpRankWriter *w, const SpCheckpoint *ckpt, const SpTensorMeta *tm)
+static bool nsig_init_pool(
+    const SpCheckpoint *ckpt, const char *cfg_raw, size_t cfg_len, float **embed_out, char **wrap_out)
+{
+    static const char pfx[] = "{\"checkpoint_config\":";
+    const SpTensorMeta *tm = SpFindTensor(ckpt, "replaid_embedding_matrix.matrix");
+    uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
+    uint64_t elems64 = 0u;
+    if (!tm) {
+        fprintf(stderr, "sparkpipe_pack nemotron_sigma: missing replaid_embedding_matrix.matrix\n");
+        return false;
+    }
+    if (!SpTensorShapeSpan(tm, shape, &elems64) || tm->ndim != 2u)
+        return false;
+    if (!tm->shape[0] || !tm->shape[1] || elems64 > (uint64_t)((SIZE_MAX - cfg_len - 64u) / sizeof(float)))
+        return false;
+    size_t ebytes = (size_t)elems64 * sizeof(float);
+    size_t plen = sizeof(pfx) - 1u;
+    uint8_t *slab = (uint8_t *)malloc(ebytes + plen + cfg_len + 2u);
+    if (!slab)
+        return false;
+    char *wrap = (char *)(slab + ebytes);
+    memcpy(wrap, pfx, plen);
+    memcpy(wrap + plen, cfg_raw, cfg_len);
+    wrap[plen + cfg_len] = '}';
+    wrap[plen + cfg_len + 1u] = '\0';
+    *embed_out = (float *)(void *)slab;
+    *wrap_out = wrap;
+    return true;
+}
+
+static bool SpNsigEmitUnitEmbed(SpRankWriter *w, const SpCheckpoint *ckpt, const SpTensorMeta *tm, float *buf)
 {
     uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
     uint64_t elems64 = 0u;
-    if (!SpTensorShapeSpan(tm, shape, &elems64) || tm->ndim != 2u)
-        return false;
-    if (!tm->shape[0] || !tm->shape[1] || elems64 > (uint64_t)(SIZE_MAX / sizeof(float)))
+    if (!buf || !SpTensorShapeSpan(tm, shape, &elems64) || tm->ndim != 2u)
         return false;
     const uint8_t *raw = SpTensorTypedRaw(ckpt, tm, elems64, false);
-    size_t nbytes = (size_t)elems64 * sizeof(float);
-    float *buf = raw ? (float *)NsigMap(nbytes) : 0;
-    if (!buf)
+    if (!raw)
         return false;
     for (uint32_t r = 0u; r < shape[0]; ++r) {
         size_t off = (size_t)r * shape[1];
-        if (!NsigNormalizeRow(raw, tm->dtype, buf + off, shape[1], off)) {
-            (void)munmap(buf, nbytes);
+        if (!NsigNormalizeRow(raw, tm->dtype, buf + off, shape[1], off))
             return false;
-        }
     }
-    bool ok = SpWriterAppendEntry(w, "replaid_embedding_matrix.matrix", "f32", shape, 2u, buf, nbytes, false, 0.0f);
-    (void)munmap(buf, nbytes);
-    return ok;
+    return SpWriterAppendEntry(
+        w, "replaid_embedding_matrix.matrix", "f32", shape, 2u, buf, (size_t)elems64 * sizeof(float), false, 0.0f);
 }
 
 static bool SpNsigEmitGammaBounds(SpRankWriter *w, const SpCheckpoint *ckpt)
@@ -117,11 +133,11 @@ static bool SpNsigEmitGammaBounds(SpRankWriter *w, const SpCheckpoint *ckpt)
     return SpWriterAppendEntry(w, "gamma_bounds.endpoint_values", "f32", shape, 1u, vals, sizeof(vals), false, 0.0f);
 }
 
-static bool SpNsigEmitTensor(SpRankWriter *w, const SpCheckpoint *ckpt, const SpTensorMeta *tm)
+static bool SpNsigEmitTensor(SpRankWriter *w, const SpCheckpoint *ckpt, const SpTensorMeta *tm, float *embed_buf)
 {
     uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
     if (!strcmp(tm->name, "replaid_embedding_matrix.matrix"))
-        return SpNsigEmitUnitEmbed(w, ckpt, tm);
+        return SpNsigEmitUnitEmbed(w, ckpt, tm, embed_buf);
     if (!strcmp(tm->name, "gamma_bounds.endpoint_values") ||
         !strcmp(tm->name, "gamma_bounds.gamma_0") || !strcmp(tm->name, "gamma_bounds.gamma_1"))
         return true;
@@ -151,41 +167,19 @@ static bool NsigBuildOutPaths(SpRankWriter *w, const char *out_arg, const char *
     return nf > 0 && (size_t)nf < sizeof(w->final_path) && np > 0 && (size_t)np < sizeof(w->payload_path);
 }
 
-static bool NsigWriteAllTensors(SpRankWriter *w, const SpCheckpoint *ckpt)
+static bool NsigWriteAllTensors(SpRankWriter *w, const SpCheckpoint *ckpt, float *embed_buf)
 {
-    bool has_emb = false;
     for (size_t ti = 0u; ti < ckpt->tensor_count; ++ti) {
-        if (!strcmp(ckpt->tensors[ti].name, "replaid_embedding_matrix.matrix"))
-            has_emb = true;
-        if (!SpNsigEmitTensor(w, ckpt, &ckpt->tensors[ti]))
+        if (!SpNsigEmitTensor(w, ckpt, &ckpt->tensors[ti], embed_buf))
             return false;
-    }
-    if (!has_emb) {
-        fprintf(stderr, "sparkpipe_pack nemotron_sigma: missing replaid_embedding_matrix.matrix\n");
-        return false;
     }
     return SpNsigEmitGammaBounds(w, ckpt);
 }
 
-static bool NsigFinalizePack(SpRankWriter *w, const char *cfg_raw, size_t cfg_len)
-{
-    static const char pfx[] = "{\"checkpoint_config\":";
-    size_t plen = sizeof(pfx) - 1u, mbytes = plen + cfg_len + 2u;
-    char *wrap = (char *)NsigMap(mbytes);
-    if (!wrap)
-        return false;
-    memcpy(wrap, pfx, plen);
-    memcpy(wrap + plen, cfg_raw, cfg_len);
-    wrap[plen + cfg_len] = '}';
-    wrap[plen + cfg_len + 1u] = '\0';
-    bool ok = SpWriterFinalizeWithConfig(w, wrap, SP_CODEC_BF16);
-    (void)munmap(wrap, mbytes);
-    return ok;
-}
-
 static int32_t SpPackNemotronSigma(const char *source_dir, const char *out_arg, const char *pack_name)
 {
-    char cfg_path[SP_PATH_CAP], *cfg_raw = 0;
+    char cfg_path[SP_PATH_CAP], *cfg_raw = 0, *wrap_cfg = 0;
+    float *embed_buf = 0;
     size_t cfg_len = 0u;
     SpCheckpoint ckpt = {0};
     SpRankWriter w = {0};
@@ -193,21 +187,23 @@ static int32_t SpPackNemotronSigma(const char *source_dir, const char *out_arg, 
     if (nc <= 0 || (size_t)nc >= sizeof(cfg_path) ||
         SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK || !SpNsigIsConfig(cfg_raw, cfg_len)) {
         fprintf(stderr, "sparkpipe_pack nemotron_sigma: %s is not a nemotron_labs_sigma config\n", cfg_path);
-        nsig_release_pack(cfg_raw, 0);
+        nsig_release_pack(0, cfg_raw, 0);
         return 1;
     }
-    if (!SpCheckpointLoad(source_dir, &ckpt) || !NsigBuildOutPaths(&w, out_arg, pack_name)) {
-        nsig_release_pack(cfg_raw, 0);
+    if (!SpCheckpointLoad(source_dir, &ckpt) || !NsigBuildOutPaths(&w, out_arg, pack_name) ||
+        !nsig_init_pool(&ckpt, cfg_raw, cfg_len, &embed_buf, &wrap_cfg)) {
+        nsig_release_pack(embed_buf, cfg_raw, 0);
         SpCheckpointDestroy(&ckpt);
         return 1;
     }
     w.payload_fp = fopen(w.payload_path, "wb");
-    bool ok = w.payload_fp && NsigWriteAllTensors(&w, &ckpt) && NsigFinalizePack(&w, cfg_raw, cfg_len);
+    bool ok = w.payload_fp && NsigWriteAllTensors(&w, &ckpt, embed_buf) &&
+        SpWriterFinalizeWithConfig(&w, wrap_cfg, SP_CODEC_BF16);
     if (!ok)
         SpWriterCleanupPayload(&w);
     else
         printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
-    nsig_release_pack(cfg_raw, &w);
+    nsig_release_pack(embed_buf, cfg_raw, &w);
     SpCheckpointDestroy(&ckpt);
     return ok ? 0 : 1;
 }
