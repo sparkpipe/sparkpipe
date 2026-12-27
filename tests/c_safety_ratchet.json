@@ -364,10 +364,6 @@
       "bare_int_types": 14,
       "hot_heap_allocs": 2
     },
-    "tools/metal_stage_run.c": {
-      "bare_int_types": 28,
-      "hot_heap_allocs": 67
-    },
     "tools/sparkpipe_audit.c": {
       "bare_int_types": 65,
       "hot_heap_allocs": 13

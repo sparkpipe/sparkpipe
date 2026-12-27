@@ -1377,15 +1377,6 @@
       "assign_in_cond": 4,
       "goto_count": 3
     },
-    "ring/transport/hidden_transport.c": {
-      "max_nesting": 2,
-      "max_cognitive": 16,
-      "max_params": 5,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/pack_window.c": {
       "max_nesting": 1,
       "max_cognitive": 10,
@@ -2239,15 +2230,6 @@
       "max_bool_ops": 11,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "tools/metal_stage_run.c": {
-      "max_nesting": 3,
-      "max_cognitive": 80,
-      "max_params": 9,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 4,
       "goto_count": 0
     },
     "tools/sparkpipe_audit.c": {

@@ -215,11 +215,11 @@ typedef SparkStatus (*SparkHiddenTransportSendFunction)(void *transport_state,
     const SparkHiddenTransportPacket *packet);
 typedef SparkStatus (*SparkHiddenTransportPollFunction)(void *transport_state,
     SparkHiddenTransportCompletion *completion);
-typedef SparkStatus (*SparkHiddenTransportPostReceiveBatchFunction)(void *transport_state,
+typedef SparkStatus (*SparkHtPostRecvBatchFunction)(void *transport_state,
     SparkHiddenTransportPacket *packets, uint32_t packet_count);
 typedef SparkStatus (*SparkHiddenTransportSendBatchFunction)(void *transport_state,
     const SparkHiddenTransportPacket *packets, uint32_t packet_count);
-typedef SparkStatus (*SparkHiddenTransportGetPollDescriptorsFunction)(void *transport_state,
+typedef SparkStatus (*SparkHtGetPollFdsFunction)(void *transport_state,
     SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
 
 typedef SparkStatus (*SparkHiddenTransportSendFixedFunction)(void *transport_state,
@@ -241,9 +241,9 @@ typedef struct SparkHiddenTransportInterface {
     SparkHiddenTransportPostReceiveFunction post_receive;
     SparkHiddenTransportSendFunction send;
     SparkHiddenTransportPollFunction poll;
-    SparkHiddenTransportPostReceiveBatchFunction post_receive_batch;
+    SparkHtPostRecvBatchFunction post_receive_batch;
     SparkHiddenTransportSendBatchFunction send_batch;
-    SparkHiddenTransportGetPollDescriptorsFunction get_poll_descriptors;
+    SparkHtGetPollFdsFunction get_poll_descriptors;
     SparkHiddenTransportRegisterPersistentReceiveFunction
         register_persistent_receive;
     SparkHiddenTransportPersistentRemoteCreditReadyFunction
@@ -275,15 +275,15 @@ typedef struct SparkHiddenTransportDynamicLibrary {
 } SparkHiddenTransportDynamicLibrary;
 
 SparkStatus SparkHiddenTransportValidateEndpoint(const SparkHiddenTransportEndpoint *endpoint);
-SparkStatus SparkHiddenTransportConfigureEndpointOpenTimeout(SparkHiddenTransportEndpoint *endpoint,
+SparkStatus SparkHtSetOpenTimeout(SparkHiddenTransportEndpoint *endpoint,
     uint32_t timeout_milli);
 SparkStatus SparkHiddenTransportValidatePacket(const SparkHiddenTransportEndpoint *endpoint,
     const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportValidatePacketBatch(const SparkHiddenTransportEndpoint *endpoint,
+SparkStatus SparkHtCheckPktBatch(const SparkHiddenTransportEndpoint *endpoint,
     const SparkHiddenTransportPacket *packets, uint32_t packet_count);
 SparkStatus SparkHiddenTransportValidateInterface(const SparkHiddenTransportInterface *transport_interface,
     uint32_t required_capability_flags);
-SparkStatus SparkHiddenTransportLoadInterfaceFromSharedObject(const char *shared_object_path,
+SparkStatus SparkHtLoadSharedLib(const char *shared_object_path,
     uint32_t required_capability_flags, SparkHiddenTransportDynamicLibrary *library);
 void SparkHiddenTransportUnloadInterface(SparkHiddenTransportDynamicLibrary *library);
 
@@ -294,30 +294,47 @@ void SparkHiddenTransportClose(SparkHiddenTransportSession *session);
 SparkStatus SparkHiddenTransportPostReceive(SparkHiddenTransportSession *session, SparkHiddenTransportPacket *packet);
 SparkStatus SparkHiddenTransportSend(SparkHiddenTransportSession *session, const SparkHiddenTransportPacket *packet);
 SparkStatus SparkHiddenTransportCancel(SparkHiddenTransportSession *session, const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportPostReceiveBatch(SparkHiddenTransportSession *session,
+SparkStatus SparkHtPostRecvBatch(SparkHiddenTransportSession *session,
     SparkHiddenTransportPacket *packets, uint32_t packet_count);
 SparkStatus SparkHiddenTransportSendBatch(SparkHiddenTransportSession *session,
     const SparkHiddenTransportPacket *packets, uint32_t packet_count);
 SparkStatus SparkHiddenTransportPoll(SparkHiddenTransportSession *session, SparkHiddenTransportCompletion *completion);
-SparkStatus SparkHiddenTransportGetPollDescriptors(SparkHiddenTransportSession *session,
+SparkStatus SparkHtGetPollFds(SparkHiddenTransportSession *session,
     SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
-void SparkHiddenTransportCompletionQueueInitialize(SparkHiddenTransportCompletionQueue *queue);
-uint32_t SparkHiddenTransportCompletionQueueIsFull(const SparkHiddenTransportCompletionQueue *queue);
-SparkStatus SparkHiddenTransportCompletionQueuePush(SparkHiddenTransportCompletionQueue *queue,
+void SparkHtCqInit(SparkHiddenTransportCompletionQueue *queue);
+uint32_t SparkHtCqIsFull(const SparkHiddenTransportCompletionQueue *queue);
+SparkStatus SparkHtCqPush(SparkHiddenTransportCompletionQueue *queue,
     const SparkHiddenTransportCompletion *completion);
-SparkStatus SparkHiddenTransportCompletionQueuePushPacket(SparkHiddenTransportCompletionQueue *queue,
+SparkStatus SparkHtCqPushPkt(SparkHiddenTransportCompletionQueue *queue,
     const SparkHiddenTransportPacket *packet, SparkStatus status, uint64_t service_time_ns);
-SparkStatus SparkHiddenTransportCompletionQueuePop(SparkHiddenTransportCompletionQueue *queue,
+SparkStatus SparkHtCqPop(SparkHiddenTransportCompletionQueue *queue,
     SparkHiddenTransportCompletion *completion);
-SparkStatus SparkHiddenTransportPersistentRingGetInterface(SparkHiddenTransportInterface *transport_interface);
-SparkStatus SparkHiddenTransportPersistentRingGetStatistics(SparkHiddenTransportSession *session,
+SparkStatus SparkHtRingIface(SparkHiddenTransportInterface *transport_interface);
+SparkStatus SparkHtRingStats(SparkHiddenTransportSession *session,
     SparkHiddenTransportPersistentRingStatistics *statistics);
-void SparkHiddenTransportInitializeSparkHostRdmaEndpoint(SparkHiddenTransportEndpoint *endpoint,
+void SparkHtInitRdmaEp(SparkHiddenTransportEndpoint *endpoint,
     uint32_t hidden_dimension, uint32_t max_active_sequence_count, uint64_t validated_latency_ns,
         const char *route_name);
-SparkStatus SparkHiddenTransportValidateSparkHostRdmaEndpoint(const SparkHiddenTransportEndpoint *endpoint);
-SparkStatus SparkHiddenTransportSparkHostRdmaVerbsPreflight(const SparkHiddenTransportEndpoint *endpoint,
+SparkStatus SparkHtCheckRdmaEp(const SparkHiddenTransportEndpoint *endpoint);
+SparkStatus SparkHtRdmaPreflight(const SparkHiddenTransportEndpoint *endpoint,
     const char *infiniband_sysfs_path);
+
+
+#define SparkHiddenTransportConfigureEndpointOpenTimeout SparkHtSetOpenTimeout
+#define SparkHiddenTransportValidatePacketBatch SparkHtCheckPktBatch
+#define SparkHiddenTransportLoadInterfaceFromSharedObject SparkHtLoadSharedLib
+#define SparkHiddenTransportPostReceiveBatch SparkHtPostRecvBatch
+#define SparkHiddenTransportGetPollDescriptors SparkHtGetPollFds
+#define SparkHiddenTransportCompletionQueueInitialize SparkHtCqInit
+#define SparkHiddenTransportCompletionQueueIsFull SparkHtCqIsFull
+#define SparkHiddenTransportCompletionQueuePushPacket SparkHtCqPushPkt
+#define SparkHiddenTransportCompletionQueuePush SparkHtCqPush
+#define SparkHiddenTransportCompletionQueuePop SparkHtCqPop
+#define SparkHiddenTransportPersistentRingGetInterface SparkHtRingIface
+#define SparkHiddenTransportPersistentRingGetStatistics SparkHtRingStats
+#define SparkHiddenTransportInitializeSparkHostRdmaEndpoint SparkHtInitRdmaEp
+#define SparkHiddenTransportValidateSparkHostRdmaEndpoint SparkHtCheckRdmaEp
+#define SparkHiddenTransportSparkHostRdmaVerbsPreflight SparkHtRdmaPreflight
 
 #ifdef __cplusplus
 }

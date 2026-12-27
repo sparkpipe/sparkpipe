@@ -5205,7 +5205,7 @@ kernel[32, 32] c15_moe_wide_ptr(global u64* out, global u8* w1, u32 grp, u32 n_d
 
         msr_src = (ROOT / "tools" / "metal_stage_run.c").read_text(encoding="utf-8")
         p_s = msr_src.index("typedef struct RunOptions")
-        p_e = msr_src.index("\n}\n", msr_src.index("static int ParseOptions")) + 3
+        p_e = msr_src.index("\n}\n", msr_src.index("static int32_t ParseOptions")) + 3
         msr_c = td_p / "c15_msr.c"
         msr_bin = td_p / "c15_msr"
         msr_c.write_text(
@@ -5220,7 +5220,7 @@ kernel[32, 32] c15_moe_wide_ptr(global u64* out, global u8* w1, u32 grp, u32 n_d
             '#define RUN_FRAME_SIZES 7u\n'
             '#define SPARK_DEVICE_STAGE_VERIFY_ROWS 64u\n'
             + msr_src[p_s:msr_src.index("static uint64_t NowNs")]
-            + msr_src[msr_src.index("static int ParseU32Flag"):p_e]
+            + msr_src[msr_src.index("static int32_t ParseU32Flag"):p_e]
             + '\nint main(void) {\n'
             '    RunOptions opt;\n'
             '    char *ok_argv[] = {"msr", "--pack", "p.sp", "--prompts", "q.json", "--mode", "bench", "--out", "o.json", "--prefill-rows", "512", "--batches", "1,4,8"};\n'
