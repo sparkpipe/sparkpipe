@@ -14,26 +14,45 @@ extern "C" {
 
 typedef struct SparkRowFile SparkRowFile;
 
-typedef struct SparkRowFileOptions {
+typedef struct SparkRowFileOptions
+{
 	uint64_t offset;
 	uint64_t rows;
-	uint32_t row_bytes;
-	uint32_t cache_rows;
+	uint64_t row_bytes;
+	uint64_t cache_rows;
 	uint32_t workers;
-	uint32_t buffered;
+	uint8_t buffered;
 } SparkRowFileOptions;
 
-typedef struct SparkRowFileCounters {
+typedef struct SparkRowFileCounters
+{
 	uint64_t requested;
 	uint64_t cached;
 	uint64_t read;
+	uint64_t row_bytes;
+	uint32_t workers;
+	uint8_t buffered;
+	uint16_t flags;
 } SparkRowFileCounters;
 
-SparkStatus SparkRowFileOpen(const char *path, const SparkRowFileOptions *options, SparkRowFile **file);
+typedef struct SparkRowFileRequest
+{
+	const int64_t *ids;
+	uint64_t count;
+	int64_t first_id;
+	uint8_t *out;
+	uint64_t out_stride;
+} SparkRowFileRequest;
+
+SparkStatus SparkRowFileOpen(
+	const char *path, const SparkRowFileOptions *options, SparkRowFile **file);
 void SparkRowFileClose(SparkRowFile *file);
-SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t count, int64_t first_id, uint8_t *out,
-    uint64_t out_stride);
+SparkStatus SparkRowFileFetchReq(SparkRowFile *file, const SparkRowFileRequest *req);
 void SparkRowFileCount(SparkRowFile *file, SparkRowFileCounters *counters);
+
+#define SparkRowFileFetch(file, ids, count, first_id, out, out_stride) \
+	SparkRowFileFetchReq((file), \
+		&(const SparkRowFileRequest){(ids), (count), (first_id), (out), (out_stride)})
 
 #ifdef __cplusplus
 }

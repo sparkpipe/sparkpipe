@@ -27,4 +27,3 @@
 1 node/weightd_spawn.c: fread uses a direct size/count literal
 1 qualification/dsv4/performance/tp4_b1_20260814/indexer_post_fusion_probe_da7f/probe.cu: GLM model literal 12288 is outside the model contract
 4 src/spark_ck128.c: memcpy uses a direct size/count literal
-1 tools/weightd_warm.c: memcpy uses a direct size/count literal
