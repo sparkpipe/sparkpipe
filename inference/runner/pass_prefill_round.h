@@ -81,7 +81,10 @@ static inline SparkStatus LmPassVerifyLanding(
 				rd->tag, b->op, b->cnt, bad);
 			return(SPARK_STATUS_VALIDATION_FAILED);
 		}
-		{ const struct timespec ts_ = {0, 1000000}; (void)nanosleep(&ts_, 0); }
+		{
+			const struct timespec ts_ = {0, 1000000};
+			(void)nanosleep(&ts_, 0);
+		}
 	}
 }
 

@@ -1,5 +1,8 @@
 #ifndef SPARKPIPE_INFERENCE_RUNNER_PASS_PREFILL_H
 #define SPARKPIPE_INFERENCE_RUNNER_PASS_PREFILL_H
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <inttypes.h>
 
 #include "inference/runner/pass_prefill_types.h"

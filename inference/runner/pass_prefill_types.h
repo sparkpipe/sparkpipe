@@ -1,5 +1,8 @@
 #ifndef SPARKPIPE_INFERENCE_RUNNER_PASS_PREFILL_TYPES_H
 #define SPARKPIPE_INFERENCE_RUNNER_PASS_PREFILL_TYPES_H
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <assert.h>
 #include <errno.h>
