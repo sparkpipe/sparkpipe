@@ -830,10 +830,10 @@ $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_arena.h tools/sparkpipe_pack_ernie55_ops.h tools/sparkpipe_pack_hy4_flash_ops.h tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_gemma4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h tools/sparkpipe_pack_gigachat4.h tools/sparkpipe_pack_hy4_flash.h tools/sparkpipe_pack_beam.h tools/sparkpipe_pack_keye_vl.h tools/sparkpipe_pack_ling.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h model-families/beam/include/sparkpipe/spark_beam_model.h model-families/keye_vl/include/sparkpipe/spark_keye_vl_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/mistral4/include -Imodel-families/ernie55/include -Imodel-families/gigachat4/include -Imodel-families/beam/include -Imodel-families/keye_vl/include $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
-build/sparkpipe_audit: tools/sparkpipe_audit.c | build
+build/sparkpipe_audit: tools/sparkpipe_audit.c $(wildcard tools/sparkpipe_audit_*.h) | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
 
-build/sparkpipe_cli: tools/sparkpipe_cli.c | build
+build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h | build
 	$(CC) $(CFLAGS) tools/sparkpipe_cli.c -o $@
 
 build/sparkpipe_telemetryd: tools/sparkpipe_telemetryd.c | build
