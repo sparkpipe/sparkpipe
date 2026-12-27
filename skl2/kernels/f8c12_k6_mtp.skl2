@@ -1,0 +1,93 @@
+import "stdlib/math.skl2";
+
+macro mtp_pair_dec(lut_s, low_pair, nib_pair, wt0, wt1) {
+    reg u32 lo0 = low_pair & 0xFF;
+    reg u32 lo1 = (low_pair >> 8) & 0xFF;
+    reg u32 ex0 = lds32(lut_s, nib_pair & 0xF);
+    reg u32 ex1 = lds32(lut_s, (nib_pair >> 4) & 0xF);
+    reg u32 bf0 = ((lo0 & 0x80) << 8) | ex0 | (lo0 & 0x7F);
+    reg u32 bf1 = ((lo1 & 0x80) << 8) | ex1 | (lo1 & 0x7F);
+    wt0 = u32_as_f32(bf0 << 16);
+    wt1 = u32_as_f32(bf1 << 16);
+}
+
+macro mtp_pair_fma(lut_s, low_pair, nib_pair, act_pair, acc_out) {
+    reg f32 wt0 = 0.0f;
+    reg f32 wt1 = 0.0f;
+    mtp_pair_dec(lut_s, low_pair, nib_pair, wt0, wt1);
+    acc_out = fma(wt0, bf16_lo(act_pair), acc_out);
+    acc_out = fma(wt1, bf16_hi(act_pair), acc_out);
+}
+
+macro mtp_grp_dot(lut_s, low8, nib8, act_ptr, acc_out) {
+    reg u32x4 act_vec = ldg128_persist(act_ptr);
+    mtp_pair_fma(lut_s, low8[0], nib8, act_vec[0], acc_out);
+    mtp_pair_fma(lut_s, low8[0] >> 16, nib8 >> 8, act_vec[1], acc_out);
+    mtp_pair_fma(lut_s, low8[1], nib8 >> 16, act_vec[2], acc_out);
+    mtp_pair_fma(lut_s, low8[1] >> 16, nib8 >> 24, act_vec[3], acc_out);
+}
+
+macro mtp_lut_load(lut_s, lut_g) {
+    if (tid_x() < 16) {
+        sts32(lut_s, tid_x(), ldg32_persist(ptr_add(lut_g, tid_x(), 4)));
+    }
+    barrier();
+}
+
+@pdl template kernel[BLOCK, 40] mtp_verify_tpl<BLOCK, ROWS>(
+    global u32* w_striped,
+    global u32* exp_lut,
+    global u32* esc_meta,
+    global u32* x_bf16,
+    global f32* y_logits,
+    u32 n_vocab,
+    u32 k_groups
+) {
+    shared u32 lut_s[16];
+    acqbulk();
+    mtp_lut_load(lut_s, exp_lut);
+    ureg u32 row_u = ctaid_x() * (BLOCK >> 5) + warp_id();
+    if (row_u < n_vocab) {
+        ureg u32 sb_cnt = (k_groups + 31) >> 5;
+        ureg u64 w_row = ptr_add(w_striped, mul_wide_u32(row_u, sb_cnt), 384);
+        reg f32 acc[ROWS];
+        unroll (r_idx = 0..ROWS) {
+            acc[r_idx] = 0.0f;
+        }
+        for (reg u32 grp = lane_id(); grp < k_groups; grp += 32) {
+            reg u32 sb_idx = grp >> 5;
+            reg u32 ln_idx = grp & 31;
+            reg u64 sb_ptr = ptr_add(w_row, sb_idx, 384);
+            reg u32x2 low8 = ldg64_stream(ptr_add(sb_ptr, ln_idx, 8));
+            reg u32 nib8 = ldg32_stream(ptr_add(ptr_add(sb_ptr, 256, 1), ln_idx, 4));
+            unroll (r_idx = 0..ROWS) {
+                reg u64 act_base = ptr_add(x_bf16, mul_wide_u32(r_idx, k_groups), 16);
+                reg u64 act_ptr = ptr_add(act_base, grp, 16);
+                mtp_grp_dot(lut_s, low8, nib8, act_ptr, acc[r_idx]);
+            }
+        }
+        reg u32 esc_pair = ldg32_stream(ptr_add(esc_meta, row_u << 1, 4));
+        reg u32 esc_delta_bits = ldg32_stream(ptr_add(esc_meta, (row_u << 1) + 1, 4));
+        if (esc_pair != 0xFFFFFFFF && lane_id() == 0) {
+            reg f32 delta_w = u32_as_f32(esc_delta_bits);
+            reg u32 pair_idx = esc_pair >> 1;
+            unroll (r_idx = 0..ROWS) {
+                reg u64 xp_off = mul_wide_u32(r_idx, k_groups << 2) + u32_to_u64(pair_idx);
+                reg u32 x_word = ldg32_persist(ptr_add(x_bf16, xp_off, 4));
+                reg f32 x_elem = (esc_pair & 1) == 0 ? bf16_lo(x_word) : bf16_hi(x_word);
+                acc[r_idx] = fma(delta_w, x_elem, acc[r_idx]);
+            }
+        }
+        unroll (r_idx = 0..ROWS) {
+            reg f32 row_sum = warp_sum(acc[r_idx]);
+            if (lane_id() == 0) {
+                reg u64 out_off = mul_wide_u32(r_idx, n_vocab) + u32_to_u64(row_u);
+                stg32(ptr_add(y_logits, out_off, 4), row_sum);
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate mtp_verify_tpl<128, 1> as std_linear_f8c12_mtp_verify_k1;
+instantiate mtp_verify_tpl<128, 6> as std_linear_f8c12_mtp_verify_k6;
