@@ -1,0 +1,220 @@
+import "stdlib/math.skl2";
+import "stdlib/mma.skl2";
+import "stdlib/idx_radix_ops.skl2";
+import "stdlib/idx_hy4_ops.skl2";
+import "stdlib/idx_pool_ops.skl2";
+
+macro idx_qmma_flag_check(CFG, rptrs, qcfg, s_flag, s_any) {
+    reg u32 tid_ = tid_x();
+    reg u32 tm_ = CFG & 255;
+    if (tid_ < tm_) {
+        reg u32 sp_ = 0;
+        if (qcfg[0] + tid_ < qcfg[2]) {
+            reg u32 val_ = 0;
+            if constexpr ((CFG >> 8) != 0) {
+                idx_row_blocks(rptrs, qcfg[0] + tid_, qcfg[5], val_);
+            } else {
+                row_active_keys(qcfg[0] + tid_, rptrs[0], rptrs[1], rptrs[2], val_);
+            }
+            sp_ = (val_ > qcfg[6]) ? 1 : 0;
+        }
+        sts32(s_flag, tid_, sp_);
+    }
+    barrier();
+    if (tid_ == 0) {
+        reg u32 any_ = 0;
+        for (reg u32 i_ = 0; i_ < tm_; i_ += 1) { any_ = any_ | lds32(s_flag, i_); }
+        sts32(s_any, 0, any_);
+    }
+    barrier();
+}
+
+macro hy_qmma_store(TILE_M, output, mcfg, wm_wn, acc) {
+    reg u32 lane_ = lane_id();
+    reg u32 r0_ = mcfg[0] + wm_wn[0] + (lane_ >> 2);
+    unroll (j_ = 0..(TILE_M >> 4)) {
+        reg u32 c0_ = mcfg[1] + wm_wn[1] + (j_ << 3) + ((lane_ & 3) << 1);
+        if (c0_ < mcfg[4]) {
+            if (r0_ < mcfg[2]) { store_bf16_pair_tail(output, r0_, c0_, mcfg[4], acc[j_][0], acc[j_][1]); }
+            if (r0_ + 8 < mcfg[2]) { store_bf16_pair_tail(output, r0_ + 8, c0_, mcfg[4], acc[j_][2], acc[j_][3]); }
+        }
+    }
+}
+
+macro hy_qmma_kloop(CFG, ptrs, icfg, ccfg, acc) {
+    reg u32 sbase_ = ccfg[4];
+    reg u32 sb_sz_ = ccfg[0];
+    reg u32 k_tiles_ = ccfg[3];
+    reg u32 cur_ = 0;
+    for (reg u32 kt_ = 0; kt_ < k_tiles_; kt_ += 1) {
+        if (kt_ + 1 < k_tiles_) {
+            icfg[0] = sbase_ + (cur_ ^ 1) * sb_sz_;
+            icfg[6] = kt_ + 1;
+            hy_idx_mma_issue(CFG & 15, CFG >> 4, ptrs, icfg);
+            depbar_le(1);
+        } else {
+            depbar_le(0);
+        }
+        barrier();
+        ccfg[0] = sbase_ + cur_ * sb_sz_;
+        ccfg[4] = kt_;
+        hy_idx_mma_cons(CFG & 15, CFG >> 4, ptrs[2], ccfg, acc);
+        cur_ = cur_ ^ 1;
+        if (kt_ + 1 < k_tiles_) { barrier(); }
+    }
+}
+
+macro hy_qmma_loop_and_store(CODEC, TILE_M, ptrs, mcfg, smem) {
+    reg u32 wid_ = warp_id();
+    reg u32 wm_wn_[2];
+    wm_wn_[0] = (TILE_M >> 5) * ((wid_ >> 2) << 4);
+    wm_wn_[1] = (TILE_M == 32) ? ((wid_ & 3) << 4) : (wid_ << 3);
+    reg u32 sbase_ = smem_base(smem);
+    reg u32 k_tiles_ = mcfg[3] >> (6 + ((CODEC + 1) >> 1));
+    reg f32x4 acc_[TILE_M >> 4];
+    unroll (z_ = 0..(TILE_M >> 4)) { acc_[z_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    reg u32 sb_sz_ = (TILE_M << 7) * (1 + ((CODEC + 1) >> 1)) + 8192;
+    reg u32 icfg_[7];
+    icfg_[1] = mcfg[0];
+    icfg_[2] = mcfg[1];
+    icfg_[3] = mcfg[2];
+    icfg_[4] = mcfg[3];
+    icfg_[5] = mcfg[4];
+    if (k_tiles_ > 0) {
+        icfg_[0] = sbase_;
+        icfg_[6] = 0;
+        hy_idx_mma_issue(CODEC, TILE_M, ptrs, icfg_);
+    }
+    reg u32 ccfg_[7];
+    ccfg_[1] = mcfg[1];
+    ccfg_[2] = mcfg[4];
+    ccfg_[3] = k_tiles_;
+    ccfg_[5] = wm_wn_[0];
+    ccfg_[6] = wm_wn_[1];
+    ccfg_[4] = sbase_;
+    ccfg_[0] = sb_sz_;
+    hy_qmma_kloop(CODEC | (TILE_M << 4), ptrs, icfg_, ccfg_, acc_);
+    depbar_le(0);
+    hy_qmma_store(TILE_M, ptrs[3], mcfg, wm_wn_, acc_);
+}
+
+macro idx_qfp8_amax(sp, per_l, min_floor, out_sc_inv) {
+    reg f32 amax_ = 0.0f;
+    for (reg u32 i_ = 0; i_ < per_l; i_ += 4) {
+        reg u32x2 rw_ = ldg64_persist(ptr_add(sp, i_, 2));
+        amax_ = maxf(amax_, maxf(maxf(fabsf(bf16_lo(rw_[0])), fabsf(bf16_hi(rw_[0]))),
+            maxf(fabsf(bf16_lo(rw_[1])), fabsf(bf16_hi(rw_[1])))));
+    }
+    amax_ = warp_max(amax_);
+    reg f32 ratio_ = 0.0f;
+    div_nr1_f32(maxf(amax_, min_floor), 448.0f, 1.0f / 448.0f, ratio_);
+    out_sc_inv[0] = u32_as_f32((f32_as_u32(ratio_) + 0x007FFFFF) & 0xFF800000);
+    out_sc_inv[1] = u32_as_f32(0x7F000000 - f32_as_u32(out_sc_inv[0]));
+}
+
+macro idx_quant_fp8_body(IS_QUERY, ptrs, qcfg) {
+    reg u32 item_ = (ctaid_x() << 3) + warp_id();
+    reg u32 lane_ = lane_id();
+    if (item_ >= qcfg[0]) {
+        preexit();
+        return;
+    }
+    reg u32 per_l_ = qcfg[1] >> 5;
+    reg u64 sp_ = ptr_add(ptrs[0], item_ * qcfg[1] + lane_ * per_l_, 2);
+    reg f32 sc_inv_[2];
+    idx_qfp8_amax(sp_, per_l_, (IS_QUERY == 1) ? 1.0e-10f : 1.0e-4f, sc_inv_);
+    reg u64 dp_ = ptr_add(ptrs[2], item_ * qcfg[1] + lane_ * per_l_, 1);
+    for (reg u32 i_ = 0; i_ < per_l_; i_ += 4) {
+        reg u32x2 rw_ = ldg64_persist(ptr_add(sp_, i_, 2));
+        reg f32 v0_ = bf16_lo(rw_[0]) * sc_inv_[1];
+        reg f32 v1_ = bf16_hi(rw_[0]) * sc_inv_[1];
+        reg f32 v2_ = bf16_lo(rw_[1]) * sc_inv_[1];
+        reg f32 v3_ = bf16_hi(rw_[1]) * sc_inv_[1];
+        if constexpr (IS_QUERY == 1) {
+            v0_ = minf(maxf(v0_, -448.0f), 448.0f);
+            v1_ = minf(maxf(v1_, -448.0f), 448.0f);
+            v2_ = minf(maxf(v2_, -448.0f), 448.0f);
+            v3_ = minf(maxf(v3_, -448.0f), 448.0f);
+        }
+        stg32(ptr_add(dp_, i_, 1), pack_u16x2(cvt_f32x2_e4m3x2(v0_, v1_), cvt_f32x2_e4m3x2(v2_, v3_)));
+    }
+    if (lane_ == 0) {
+        if constexpr (IS_QUERY == 1) {
+            reg f32 hw_ = bf16_lo(ldg16_persist(ptr_add(ptrs[1], item_, 2)));
+            stg32(ptr_add(ptrs[3], item_, 4), f32_as_u32(hw_ * sc_inv_[0] * u32_as_f32(qcfg[2])));
+        } else {
+            stg32(ptr_add(ptrs[3], item_, 4), f32_as_u32(sc_inv_[0]));
+        }
+    }
+}
+
+macro hy_exp_one_item(rec_grps, rpb, idx, out_val) {
+    reg u32 gi_ = idx >> 2;
+    reg u32 sub_ = idx & 3;
+    out_val = 0xFFFFFFFF;
+    if (gi_ < rpb[3]) {
+        reg u32 g_ = ldg32_persist(ptr_add(rec_grps, rpb[0] * rpb[3] + gi_, 4));
+        if (g_ != 0xFFFFFFFF) { out_val = (g_ << 2) + sub_; }
+    } else if (gi_ == rpb[3]) {
+        reg u32 t_ = ((rpb[1] >> 2) << 2) + sub_;
+        if (t_ <= rpb[1] && t_ < rpb[2]) { out_val = t_; }
+    }
+}
+
+macro hy_expand_groups_body(ptrs, ecfg) {
+    reg u32 row_ = ctaid_x();
+    reg u32 tid_ = tid_x();
+    idx_exit_ge(row_, ecfg[0]);
+    reg u32 bound_ = 0;
+    row_active_keys(row_, ptrs[1], ptrs[2], ptrs[3], bound_);
+    reg u32 pos_ = ldg32_persist(ptr_add(ptrs[3], row_, 4));
+    if (bound_ <= ecfg[2]) {
+        for (reg u32 i_ = tid_; i_ < ecfg[2]; i_ += IDX_BLK256) {
+            stg32(ptr_add(ptrs[4], row_ * ecfg[2] + i_, 4), (i_ < bound_) ? i_ : 0xFFFFFFFF);
+        }
+        preexit();
+        return;
+    }
+    reg u32 rpb_[4];
+    idx_set4(rpb_, row_, pos_, bound_, ecfg[1]);
+    for (reg u32 i_ = tid_; i_ < ecfg[2]; i_ += IDX_BLK256) {
+        reg u32 val_ = 0xFFFFFFFF;
+        hy_exp_one_item(ptrs[0], rpb_, i_, val_);
+        stg32(ptr_add(ptrs[4], row_ * ecfg[2] + i_, 4), val_);
+    }
+}
+
+macro pool_load_rdy_flag(rptr, fl_ls, tid, out_rdy) {
+    reg u32 pi_ = fl_ls[0] + tid;
+    out_rdy = 0;
+    if (pi_ < fl_ls[1]) { out_rdy = ldg32_persist(ptr_add(rptr, pi_, 4)); }
+}
+
+macro pool_stage_mode_one(kr_ptrs, fl_ls, s_meta, pkey) {
+    reg u32 tid_ = tid_x();
+    if (tid_ < 32) {
+        reg u32 rdy_ = 0;
+        pool_load_rdy_flag(kr_ptrs[1], fl_ls, tid_, rdy_);
+        sts32(s_meta, 256 + tid_, rdy_);
+    }
+    barrier();
+    for (reg u32 it_ = tid_; it_ < 1024; it_ += 256) {
+        reg u32 lp_ = it_ >> 5;
+        if (lds32(s_meta, 256 + lp_) != 0) {
+            sts128(pkey, it_ << 2,
+                ldg128_persist(ptr_add(kr_ptrs[0], ((fl_ls[0] + lp_) << 7) + ((it_ & 31) << 2), 4)));
+        }
+    }
+    barrier();
+}
+
+macro pool_stage_mode_two(kr_ptrs, fl_ls) {
+    reg u32 tid_ = tid_x();
+    if (tid_ < 64) {
+        reg u32 rdy_ = 0;
+        pool_load_rdy_flag(kr_ptrs[1], fl_ls, tid_, rdy_);
+        dyn_sts32(19072 + tid_, rdy_);
+    }
+    barrier();
+    pool_mma_keys(kr_ptrs[0], fl_ls[0]);
+}

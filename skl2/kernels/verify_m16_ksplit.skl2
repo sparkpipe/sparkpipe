@@ -1,5 +1,4 @@
 import "stdlib/math.skl2";
-
 macro vf_add4(a, b, o) {
     o = pack_f32x4(a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]);
 }

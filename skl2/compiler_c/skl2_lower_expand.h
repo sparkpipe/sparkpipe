@@ -41,10 +41,12 @@ static void expand_macro_call(
     map_copy_vals(rename, &sub_ren, NULL);
     size_t acap = md->param_count ? md->param_count : 1u;
     Skl2Expr **sargs = ARENA_ARR(ex->a, Skl2Expr *, acap);
+    ex->in_macro_arg++;
     for (size_t p = 0u; p < md->param_count; ++p) {
         sargs[p] = sub_expr(ex, st->e1->args[p], rename, ln);
         skl2_map_set(&sub_ren, md->params[p], sargs[p]);
     }
+    ex->in_macro_arg--;
     check_macro_arg_aliasing(ex, md, &sub_ren, sargs, ln);
     rename_macro_locals(ex, md, &sub_ren);
     if (ex->mdepth >= 63u) {
@@ -79,8 +81,10 @@ static void expand_reg_array(
         pfx = skl2_arena_sprintf(ex->a, "__ra%u_%s", ++ex->uid, nm);
     }
     int64_t *nptr = ARENA_NEW(ex->a, int64_t);
+    Skl2RegArr *rai = ARENA_NEW(ex->a, Skl2RegArr);
     *nptr = szv;
-    skl2_map_set(&ex->active_arrays, nm, (void *)pfx);
+    *rai = (Skl2RegArr){ pfx, szv };
+    skl2_map_set(&ex->active_arrays, nm, rai);
     skl2_map_set(&ex->all_arrays, pfx, nptr);
     for (int64_t k = 0; k < szv; ++k) {
         Skl2Stmt *ns = mk_stmt(ex->a, STMT_DECL, ln);

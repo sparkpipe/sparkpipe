@@ -1863,33 +1863,6 @@
       "max_line_chars": 370,
       "packed_lines": 39
     },
-    "skl2/compiler_c/skl2_lex.c": {
-      "tokens": 7321,
-      "lines": 462,
-      "max_func_tokens": 578,
-      "max_func_lines": 37,
-      "long_lines": 26,
-      "max_line_chars": 203,
-      "packed_lines": 74
-    },
-    "skl2/compiler_c/skl2_lower.c": {
-      "tokens": 34818,
-      "lines": 1833,
-      "max_func_tokens": 1642,
-      "max_func_lines": 78,
-      "long_lines": 221,
-      "max_line_chars": 568,
-      "packed_lines": 419
-    },
-    "skl2/compiler_c/skl2_parse.c": {
-      "tokens": 10887,
-      "lines": 568,
-      "max_func_tokens": 1381,
-      "max_func_lines": 67,
-      "long_lines": 80,
-      "max_line_chars": 219,
-      "packed_lines": 163
-    },
     "skl2/compiler_c/sklc_codegen.c": {
       "tokens": 173950,
       "lines": 5203,
@@ -1898,15 +1871,6 @@
       "long_lines": 1836,
       "max_line_chars": 861,
       "packed_lines": 1918
-    },
-    "skl2/compiler_c/sklc_metal.c": {
-      "tokens": 12294,
-      "lines": 1262,
-      "max_func_tokens": 1293,
-      "max_func_lines": 67,
-      "long_lines": 176,
-      "max_line_chars": 290,
-      "packed_lines": 17
     },
     "skl2/kernels/attention.skl2": {
       "tokens": 121429,
@@ -1979,15 +1943,6 @@
       "long_lines": 308,
       "max_line_chars": 610,
       "packed_lines": 333
-    },
-    "skl2/kernels/indexer.skl2": {
-      "tokens": 30198,
-      "lines": 691,
-      "max_func_tokens": 886,
-      "max_func_lines": 24,
-      "long_lines": 331,
-      "max_line_chars": 668,
-      "packed_lines": 339
     },
     "skl2/kernels/inkling2.skl2": {
       "tokens": 18682,

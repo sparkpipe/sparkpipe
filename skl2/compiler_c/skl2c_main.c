@@ -5,12 +5,12 @@
 static void write_if_changed(const char *path, const void *data, size_t len) {
     size_t old_len = 0u;
     char *old = skl2_read_file(path, &old_len);
-    if (old != NULL) { int same = old_len == len && (len == 0u || memcmp(old, data, len) == 0);
+    if (old != NULL) { int32_t same = old_len == len && (len == 0u || memcmp(old, data, len) == 0);
     skl2_xfree(old);
     if (same) return; }
     char tmp_path[SKL2_PATH_CAP + 64u];
-    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (long)getpid());
-    if (n < 0 || (size_t)n >= sizeof(tmp_path)) { fprintf(stderr, "skl2c: output path too long: '%s'\n", path);
+    int32_t n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (int64_t)getpid());
+    if (n < 0 || (size_t)n >= sizeof(tmp_path)) { fprintf(stderr, "skl2c: output path too int64_t: '%s'\n", path);
     exit(1); }
     FILE *wf = fopen(tmp_path, "wb");
     if (wf == NULL) { fprintf(stderr, "skl2c: cannot write '%s': %s\n", tmp_path, strerror(errno));
@@ -26,41 +26,75 @@ static void write_if_changed(const char *path, const void *data, size_t len) {
     fprintf(stderr, "skl2c: cannot rename '%s' to '%s': %s\n", tmp_path, path, strerror(errno));
     exit(1);
     } }
-static int dir_exists(const char *path) { struct stat st;
+static int32_t dir_exists(const char *path) { struct stat st;
 return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
+static int32_t try_root_cand(const char *base, const char *sub, char *out, size_t cap) {
+    char cand[SKL2_PATH_CAP + 32u];
+    int32_t n = snprintf(cand, sizeof(cand), "%s%s/models", base, sub);
+    if (n < 0 || n >= (int32_t)sizeof(cand) || !dir_exists(cand)) {
+        return 0;
+    }
+    int32_t w = snprintf(out, cap, "%s%s", base, sub);
+    return (w >= 0 && w < (int32_t)cap) ? 1 : -1;
+}
+
+static int32_t scan_parent_roots(char *rp, char *out, size_t cap) {
+    for (int32_t up = 0; up < 4; ++up) {
+        char *sl = strrchr(rp, '/');
+        if (sl == NULL) {
+            return 0;
+        }
+        *sl = '\0';
+        int32_t r1 = try_root_cand(rp, "/skl2", out, cap);
+        if (r1 != 0) {
+            return r1 > 0 ? 1 : 0;
+        }
+        int32_t r2 = try_root_cand(rp, "", out, cap);
+        if (r2 != 0) {
+            return r2 > 0 ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
 static void find_skl2_root(const char *argv0, char *out, size_t cap) {
     char rp[SKL2_PATH_CAP];
-    if (dir_exists("skl2/models") && dir_exists("skl2/stdlib")) { snprintf(out, cap, "%s",
-    	realpath("skl2", rp) != NULL ? rp : "skl2");
-    return; }
-    if (argv0 != NULL && realpath(argv0, rp) != NULL)
-        for (int up = 0; up < 4; ++up) {
-            char *sl = strrchr(rp, '/');
-            if (sl == NULL) break;
-            *sl = '\0';
-            char cand[SKL2_PATH_CAP + 32u];
-            if (snprintf(cand, sizeof(cand), "%s/skl2/models", rp) < (int)sizeof(cand) &&
-            	dir_exists(cand)) { if (snprintf(out, cap, "%s/skl2", rp) < (int)cap) return;
-            break; }
-            if (snprintf(cand, sizeof(cand), "%s/models", rp) < (int)sizeof(cand) &&
-            	dir_exists(cand)) { if (snprintf(out, cap, "%s", rp) < (int)cap) return;
-            break;
-            } }
-    snprintf(out, cap, "skl2"); }
+    if (dir_exists("skl2/models") && dir_exists("skl2/stdlib")) {
+        snprintf(out, cap, "%s", realpath("skl2", rp) != NULL ? rp : "skl2");
+        return;
+    }
+    if (argv0 != NULL && realpath(argv0, rp) != NULL && scan_parent_roots(rp, out, cap)) {
+        return;
+    }
+    snprintf(out, cap, "skl2");
+}
+
 static void append_skl2_glob(Skl2Arena *a, const char *dir, Skl2Vec *out) {
     DIR *dp = opendir(dir);
-    if (dp == NULL) return;
+    if (dp == NULL) {
+        return;
+    }
     Skl2Vec tmp;
     skl2_vec_init(&tmp);
-    struct dirent *de;
-    while ((de = readdir(dp)) != NULL) {
+    for (;;) {
+        struct dirent *de = readdir(dp);
+        if (de == NULL) {
+            break;
+        }
         size_t n = strlen(de->d_name);
-        if (n > 5u && strcmp(de->d_name + n - 5u, ".skl2") == 0)
-            skl2_vec_push(&tmp, skl2_arena_sprintf(a, "%s/%s", dir, de->d_name)); }
+        if (n > 5u && strcmp(de->d_name + n - 5u, ".skl2") == 0) {
+            skl2_vec_push(&tmp, skl2_arena_sprintf(a, "%s/%s", dir, de->d_name));
+        }
+    }
     closedir(dp);
-    if (tmp.len > 1u) qsort(tmp.items, tmp.len, sizeof(void *), skl2_str_cmp_ptr);
-    for (size_t i = 0u; i < tmp.len; ++i) skl2_vec_push(out, tmp.items[i]);
-    skl2_vec_free(&tmp); }
+    if (tmp.len > 1u) {
+        qsort(tmp.items, tmp.len, sizeof(void *), skl2_str_cmp_ptr);
+    }
+    for (size_t i = 0u; i < tmp.len; ++i) {
+        skl2_vec_push(out, tmp.items[i]);
+    }
+    skl2_vec_free(&tmp);
+}
 static void emit_deps_file(const char *deps_path, const char *target, const Skl2Vec *files) {
     Skl2Buf b;
     skl2_buf_init(&b);
@@ -302,9 +336,14 @@ static void load_and_verify_unit(Skl2CliCtx *ctx) {
     if (ctx->verify_lock_path == NULL) {
         return;
     }
-    char *ltxt = skl2_read_file(ctx->verify_lock_path, NULL);
+    size_t llen = 0u;
+    char *ltxt = skl2_read_file(ctx->verify_lock_path, &llen);
     if (ltxt == NULL) {
         skl2_fail(&ctx->err, "E_IO", ctx->verify_lock_path, 1, "cannot read lockfile");
+    }
+    if (llen > 0u && memchr(ltxt, '\0', llen) != NULL) {
+        skl2_xfree(ltxt);
+        skl2_fail(&ctx->err, "E_LOCKFILE", ctx->verify_lock_path, 1, "embedded NUL byte in lockfile");
     }
     skl2_verify_lockfile(&ctx->arena, &ctx->err, ctx->unit, ltxt);
     skl2_xfree(ltxt);
@@ -592,8 +631,15 @@ static void print_stats(const Skl2CliCtx *ctx, Skl2KernelImage **images, size_t 
     }
 }
 
+static int32_t can_emit_empty_metal(const Skl2CliCtx *ctx) {
+    if (strcmp(ctx->arch, "metal4.0") != 0) {
+        return 0;
+    }
+    return ctx->only_list.len == 0u && ctx->model_plan == NULL && ctx->prim_list.len == 0u;
+}
+
 static void compile_and_emit(Skl2CliCtx *ctx, Skl2LoweredProg *prog) {
-    if (prog->kernel_count == 0u) {
+    if (prog->kernel_count == 0u && !can_emit_empty_metal(ctx)) {
         skl2_fail(&ctx->err, "E_EMPTY", "<cli>", 1, "no kernels selected to compile");
     }
     size_t img_count = 0u;
