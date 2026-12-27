@@ -84,7 +84,7 @@ macro attn_shard_compact_block(CHECK_SENT, deg, rk, gr, sel_ptr, sel_cnt, bound,
         if (keep_ != 0) { dyn_sts32(list_base_u32 + out_cnt + bef_ + popc(mask_ & ((1 << lane) - 1)), val_); } out_cnt = out_cnt + tot_; barrier(); } }
 @pdl @concept(attention) kernel[BLOCK, 40] latent_attn_decode_512_64(global u32* q_nope_bf16, global u32* q_rope_bf16, global u32* kv_nope_bf16, global u32* kv_rope_bf16, global u16* out_bf16, u32 num_heads, u32 kv_len, f32 scale) {
     shared f32 smem_max[8]; shared f32 smem_sum[8]; shared f32 smem_out[4096]; ureg u32 head = ctaid_x(); acqbulk(); if (head >= num_heads) { preexit(); return; } ureg u32 wid = warp_id();
-    if (wid == 0) { reg u32x8 qnp_s = ldg256_persist(ptr_add(ptr_add(q_nope_bf16, head * 32, 32), lane_id(), 32)); unroll (h = 0..2) { sts128_u4_f32(smem_out, (lane_id() << 3) + (h << 2), qnp_s, h * 4); } } barrier();
+    if (wid == 0) { reg u32x8 qnp_s = ldg256_persist(ptr_add(ptr_add(q_nope_bf16, head * 32, 32), lane_id(), 32)); unroll (h = 0..2) { sts128_u4(smem_out, (lane_id() << 3) + (h << 2), qnp_s, h * 4); } } barrier();
     reg u32 qrp = ldg32_persist(ptr_add(ptr_add(q_rope_bf16, head * 4, 32), lane_id(), 4)); ureg u32 slog2_u = shfl_idx(f32_as_u32(scale * 1.4426950408889634f), 0); ureg u32 kvl_u = kv_len; ureg u64 kn_b = kv_nope_bf16; ureg u64 kr_b = kv_rope_bf16; reg f32 acc[16]; unroll (i = 0..16) { acc[i] = 0.0f; } reg f32 m_val = -1.0e30f; reg f32 l_val = 0.0f;
     for (ureg u32 tok = wid; tok < kvl_u; tok += WARPS) {
         reg u32x8 kn = ldg256_stream(ptr_add(ptr_add(kn_b, tok, 1024), lane_id(), 32)); reg u32 kr = ldg32_stream(ptr_add(ptr_add(kr_b, tok, 128), lane_id(), 4));

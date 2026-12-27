@@ -10,7 +10,7 @@
     reg f32x4 _v = dyn_lds128_f32(off);
     out_s = ((_v[0] + _v[1]) + _v[2]) + _v[3];
 }
-@export macro sts128_u4_f32(sm, off, arr, idx) {
+@export macro sts128_u4(sm, off, arr, idx) {
     sts128(sm, off, pack_f32x4(
         u32_as_f32(arr[idx]), u32_as_f32(arr[idx + 1]),
         u32_as_f32(arr[idx + 2]), u32_as_f32(arr[idx + 3])

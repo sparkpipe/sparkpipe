@@ -577,7 +577,17 @@ macro draft_branch_insert(step, at, sc, branches, branch_len, bfork, blen, btoks
     preexit(); }
 macro draft_partials_exp_sum(partials, blocks, top, tid, stride, out_lsum) { out_lsum = 0.0f; for (reg u32 b_ = tid; b_ < blocks; b_ += stride) { reg f32 pt_ = u32_as_f32(ldg32_persist(ptr_add(partials, b_ << 1, 4))); if (pt_ != u32_as_f32(0xFF800000)) { reg f32 ex_ = 0.0f; exp_exact_f32(pt_ - top, ex_); out_lsum = fma(u32_as_f32(ldg32_persist(ptr_add(partials, (b_ << 1) + 1, 4))), ex_, out_lsum); } } }
 macro draft_ds41_prev_tok(step, greedy, anchor_ptr, p_keys, p_toks, out_prev) { if (step == 0) { out_prev = ldg32_persist(anchor_ptr); } else if (greedy != 0) { out_prev = 0xFFFFFFFF - u64_lo(ldg64_u64(ptr_add(p_keys, step - 1, 8))); } else { out_prev = ldg32_persist(ptr_add(p_toks, step - 1, 4)); } }
-macro draft_ds41_mhead_dot(pk, emb, emb_off, lane, out_dot) { out_dot = 0.0f; unroll (w_ = 0..4) { out_dot = fma(bf16_lo(pk[w_]), lds32(emb, emb_off + (lane << 3) + (w_ << 1)), out_dot); out_dot = fma(bf16_hi(pk[w_]), lds32(emb, emb_off + (lane << 3) + (w_ << 1) + 1), out_dot); } out_dot = warp_sum(out_dot); }
+macro draft_ds41_mhead_dot(pk, emb, emb_off, lane, out_dot) {
+    out_dot = 0.0f;
+    unroll (h_ = 0..2) {
+        reg f32x4 ev_ = lds128(emb, emb_off + (lane << 3) + (h_ << 2));
+        unroll (j_ = 0..2) {
+            reg u32 pw_ = pk[h_ * 2 + j_];
+            out_dot = fma(bf16_hi(pw_), ev_[j_ * 2 + 1], fma(bf16_lo(pw_), ev_[j_ * 2], out_dot));
+        }
+    }
+    out_dot = warp_sum(out_dot);
+}
 macro draft_ds41_markov_reduce(greedy, need_sm, step, s_b0, s_b1, s_top, s_sum, f0, s0, top, sum, partials, p_keys, p_alt_keys) {
     for (reg u32 i_ = 1; i_ < 8; i_ += 1) {
         if (need_sm != 0) { draft_softmax_merge(top, sum, lds32(s_top, i_), lds32(s_sum, i_)); }
