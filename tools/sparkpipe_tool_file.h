@@ -5,6 +5,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+static inline char *tool_file_alloc(size_t bytes)
+{
+	return (char *)malloc(bytes);
+}
+
+static inline void tool_file_free(char *text)
+{
+	free(text);
+}
+
 static inline char *SparkToolReadWholeFile(const char *path, uint32_t *text_bytes_out)
 {
 	FILE *file;
@@ -29,7 +39,7 @@ static inline char *SparkToolReadWholeFile(const char *path, uint32_t *text_byte
 		fclose(file);
 		return 0;
 	}
-	text = (char *)malloc((size_t)file_bytes + 1u);
+	text = tool_file_alloc((size_t)file_bytes + 1u);
 	if (text == 0) {
 		fclose(file);
 		return 0;
@@ -37,7 +47,7 @@ static inline char *SparkToolReadWholeFile(const char *path, uint32_t *text_byte
 	read_bytes = fread(text, 1u, (size_t)file_bytes, file);
 	fclose(file);
 	if (read_bytes != (size_t)file_bytes) {
-		free(text);
+		tool_file_free(text);
 		return 0;
 	}
 	text[file_bytes] = '\0';
