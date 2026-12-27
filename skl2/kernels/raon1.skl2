@@ -775,7 +775,7 @@ instantiate raon1_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
             ureg u64 we = ptr_add(w2, er, inter); ureg u64 se = ptr_add(s2, er, inter >> 5);
             ureg u64 ar = ptr_add(inter_bf16, mul_wide_u32(slot, inter), 2);
             reg f32 dot = 0.0f;
-            pipeline(3) for (reg u32 c = sw[2]; c < ch16; c += 16) {
+            pipeline(2) for (reg u32 c = sw[2]; c < ch16; c += 16) {
                 reg u32x4 _w = ldg128_stream(ptr_add(we, wo + c, 16));
                 reg u32 ci = c;
                 reg f32 _sc = u32_as_f32(ldg8_persist(ptr_add(se, (wo + ci) >> 1, 1)) << 23);

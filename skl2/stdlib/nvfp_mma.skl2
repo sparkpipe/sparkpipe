@@ -15,6 +15,13 @@ macro nvfp_dot8_a(INIT, w, a, p) {
     }
 }
 
+macro nvfp_wide_dot8(OFF, w, a, p) {
+    unroll (k_ = 0..4) {
+        reg f32x2 d_ = cvt_e2m1x2_f32x2(w >> (k_ << 3));
+        bf16_pair_acc((OFF == 0 && k_ == 0) ? 1 : 0, d_.x, d_.y, a[OFF + k_], p);
+    }
+}
+
 @export macro nvfp_half(acc, sc, w0, w1, ap) {
     reg f32 p_[2];
     reg u32x4 a_ = ldg128_persist(ap);
@@ -28,10 +35,11 @@ macro nvfp_dot8_a(INIT, w, a, p) {
     reg u32 m_ = ldg16_persist(sc_p) & 0x7F7F;
     m_ = m_ - (((m_ + 0x0101) >> 7) & 0x0101);
     unroll (h_ = 0..2) {
-        nvfp_half(
-            acc, cvt_e4m3x4_f32x4(m_ >> (h_ << 3)).x,
-            wv[h_ << 1], wv[(h_ << 1) + 1], ptr_add(ap, h_ << 1, 16)
-        );
+        reg f32 p_[2];
+        reg u32x8 a_ = ldg256_persist(ptr_add(ap, h_, 32));
+        nvfp_wide_dot8(0, wv[h_ << 1], a_, p_);
+        nvfp_wide_dot8(4, wv[(h_ << 1) + 1], a_, p_);
+        acc = fma(cvt_e4m3x4_f32x4(m_ >> (h_ << 3)).x, p_[0] + p_[1], acc);
     }
 }
 
@@ -58,31 +66,29 @@ macro fp8_dot2_a(INIT, w0, sel, a_u32, p) {
     bf16_pair_acc(INIT, bf16_lo(d_), bf16_hi(d_), a_u32, p);
 }
 
-macro fp8_dot8_a(INIT, w0, w1, a, p) {
-    fp8_dot2_a(INIT, w0, 0x1404, a[0], p);
-    fp8_dot2_a(0, w0, 0x3424, a[1], p);
-    fp8_dot2_a(0, w1, 0x1404, a[2], p);
-    fp8_dot2_a(0, w1, 0x3424, a[3], p);
+macro fp8_dot8_h(OFF, w0, w1, a, p) {
+    fp8_dot2_a((OFF == 0) ? 1 : 0, w0, 0x1404, a[OFF], p);
+    fp8_dot2_a(0, w0, 0x3424, a[OFF + 1], p);
+    fp8_dot2_a(0, w1, 0x1404, a[OFF + 2], p);
+    fp8_dot2_a(0, w1, 0x3424, a[OFF + 3], p);
 }
 
 @export macro fp8_half(acc, sc, wv, ap) {
     reg f32 p_[2];
-    reg u32x4 a_ = ldg128_persist(ap);
-    fp8_dot8_a(1, wv[0], wv[1], a_, p_);
-    a_ = ldg128_persist(ptr_add(ap, 1, 16));
-    fp8_dot8_a(0, wv[2], wv[3], a_, p_);
+    reg u32x8 a_ = ldg256_persist(ap);
+    fp8_dot8_h(0, wv[0], wv[1], a_, p_);
+    fp8_dot8_h(4, wv[2], wv[3], a_, p_);
     acc = fma(sc, p_[0] + p_[1], acc);
 }
 
 @export macro fp8_pair_w(gu, sc, wg, wu, ap) {
     reg f32 pg_[2];
     reg f32 pu_[2];
-    reg u32x4 a_ = ldg128_persist(ap);
-    fp8_dot8_a(1, wg[0], wg[1], a_, pg_);
-    fp8_dot8_a(1, wu[0], wu[1], a_, pu_);
-    a_ = ldg128_persist(ptr_add(ap, 1, 16));
-    fp8_dot8_a(0, wg[2], wg[3], a_, pg_);
-    fp8_dot8_a(0, wu[2], wu[3], a_, pu_);
+    reg u32x8 a_ = ldg256_persist(ap);
+    fp8_dot8_h(0, wg[0], wg[1], a_, pg_);
+    fp8_dot8_h(0, wu[0], wu[1], a_, pu_);
+    fp8_dot8_h(4, wg[2], wg[3], a_, pg_);
+    fp8_dot8_h(4, wu[2], wu[3], a_, pu_);
     reg u32x2 sv_ = sc;
     gu[0] = fma(u32_as_f32(sv_[0]), pg_[0] + pg_[1], gu[0]);
     gu[1] = fma(u32_as_f32(sv_[1]), pu_[0] + pu_[1], gu[1]);
