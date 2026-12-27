@@ -202,54 +202,66 @@ typedef struct SparkTokenizer {
 
 void SparkTokenizerReset(SparkTokenizer *tokenizer);
 
-SparkStatus SparkTokenizerNormalizeNfcUtf8(const char *text, uint32_t text_bytes, char **normalized_out,
-    uint32_t *normalized_bytes_out);
+typedef struct {
+    const char *s;
+    uint32_t n;
+} SparkTokSpanArg;
 
-SparkStatus SparkTokenizerSplitUtf8(const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
-    uint32_t *piece_ends, uint32_t piece_capacity, uint32_t *piece_count_out);
+typedef struct {
+    char *s;
+    uint32_t cap, *out;
+} SparkTokOutArg;
+
+SparkStatus SparkTokNormalizeNfc(const char *text, uint32_t text_bytes, char **normalized_out,
+    uint32_t *normalized_bytes_out);
+#define SparkTokenizerNormalizeNfcUtf8 SparkTokNormalizeNfc
+
+SparkStatus SparkTokSplit(const SparkTokenizer *tok, SparkTokSpanArg src,
+    uint32_t *ends, uint32_t cap, uint32_t *cnt);
+#define SparkTokenizerSplitUtf8(t, s, n, e, c, o) \
+    SparkTokSplit((t), (SparkTokSpanArg){(s), (n)}, (e), (c), (o))
 
 void SparkTokenizerDestroy(SparkTokenizer *tokenizer);
-
 void SparkTokenizerEncodingReset(SparkTokenizerEncoding *encoding);
-
 void SparkTokenizerWorkspaceReset(SparkTokenizerWorkspace *workspace);
-
 void SparkTokenizerWorkspaceDestroy(SparkTokenizerWorkspace *workspace);
+SparkStatus SparkTokenizerWorkspaceInitialize(
+    SparkTokenizerWorkspace *workspace, uint32_t maximum_symbol_count);
+SparkStatus SparkTokenizerFindTokenId(
+    const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes, uint32_t *token_id_out);
 
-SparkStatus SparkTokenizerWorkspaceInitialize(SparkTokenizerWorkspace *workspace, uint32_t maximum_symbol_count);
+SparkStatus SparkTokLoadHfJson(
+    SparkTokenizer *tokenizer, const SparkTokenizerHuggingFaceJsonConfiguration *configuration);
+#define SparkTokenizerLoadHuggingFaceJson SparkTokLoadHfJson
 
-SparkStatus SparkTokenizerFindTokenId(const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
-    uint32_t *token_id_out);
-
-SparkStatus SparkTokenizerLoadHuggingFaceJson(SparkTokenizer *tokenizer,
-    const SparkTokenizerHuggingFaceJsonConfiguration *configuration);
-
-SparkStatus SparkTokenizerLoadTiktokenRanks(SparkTokenizer *tokenizer,
-    const SparkTokenizerTiktokenRanksConfiguration *configuration);
-
-SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer,
-    const SparkTokenizerCompiledFileConfiguration *configuration);
-
-SparkStatus SparkTokenizerSaveCompiledFile(const SparkTokenizer *tokenizer,
-    const SparkTokenizerCompiledFileConfiguration *configuration);
-
-SparkStatus SparkTokenizerEncodeUtf8(const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
+SparkStatus SparkTokenizerLoadTiktokenRanks(
+    SparkTokenizer *tokenizer, const SparkTokenizerTiktokenRanksConfiguration *configuration);
+SparkStatus SparkTokenizerLoadCompiledFile(
+    SparkTokenizer *tokenizer, const SparkTokenizerCompiledFileConfiguration *configuration);
+SparkStatus SparkTokenizerSaveCompiledFile(
+    const SparkTokenizer *tokenizer, const SparkTokenizerCompiledFileConfiguration *configuration);
+SparkStatus SparkTokenizerEncodeUtf8(
+    const SparkTokenizer *tokenizer, const char *text, uint32_t text_bytes,
     uint32_t encode_flags, SparkTokenizerEncoding *encoding);
 
-SparkStatus SparkTokenizerEncodeUtf8WithWorkspace(const SparkTokenizer *tokenizer, const char *text,
-    uint32_t text_bytes,
-    uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding);
+SparkStatus SparkTokEncodeWs(const SparkTokenizer *tok, SparkTokSpanArg src,
+    uint32_t flags, SparkTokenizerWorkspace *ws, SparkTokenizerEncoding *enc);
+#define SparkTokenizerEncodeUtf8WithWorkspace(t, s, n, f, w, e) \
+    SparkTokEncodeWs((t), (SparkTokSpanArg){(s), (n)}, (f), (w), (e))
 
-SparkStatus SparkTokenizerEncodeBatchUtf8(const SparkTokenizer *tokenizer,
-    const char *const *texts, const uint32_t *text_bytes, uint32_t text_count, uint32_t encode_flags,
-    uint32_t *token_ids, uint32_t token_stride, uint32_t *token_counts, uint32_t *overflow_token_counts);
+SparkStatus SparkTokEncodeBatchCfg(
+    const SparkTokenizer *tokenizer, const SparkTokenizerBatchEncodeConfiguration *configuration);
+#define SparkTokenizerEncodeBatchUtf8Configured SparkTokEncodeBatchCfg
+#define SparkTokenizerEncodeBatchUtf8(t, ts, nb, n, f, id, st, tc, oc) \
+    SparkTokEncodeBatchCfg((t), &(SparkTokenizerBatchEncodeConfiguration){ \
+        SPARK_TOKENIZER_ABI_VERSION, SPARK_TOKENIZER_BATCH_ENCODE_CONFIGURATION_DESCRIPTOR_BYTES, \
+        (ts), (nb), (n), (f), (id), (st), (tc), (oc), 0, \
+        (n) >= 2u ? SPARK_TOKENIZER_MAX_PARALLEL_WORKER_COUNT : 1u, 0u, 0u})
 
-SparkStatus SparkTokenizerEncodeBatchUtf8Configured(const SparkTokenizer *tokenizer,
-    const SparkTokenizerBatchEncodeConfiguration *configuration);
-
-SparkStatus SparkTokenizerDecodeTokenIds(const SparkTokenizer *tokenizer, const uint32_t *token_ids,
-    uint32_t token_count,
-    uint32_t decode_flags, char *text, uint32_t text_capacity, uint32_t *text_bytes_out);
+SparkStatus SparkTokDecodeIds(const SparkTokenizer *tok, const uint32_t *ids,
+    uint32_t cnt, uint32_t flags, SparkTokOutArg out);
+#define SparkTokenizerDecodeTokenIds(t, id, n, f, s, c, o) \
+    SparkTokDecodeIds((t), (id), (n), (f), (SparkTokOutArg){(s), (c), (o)})
 
 #ifdef __cplusplus
 }

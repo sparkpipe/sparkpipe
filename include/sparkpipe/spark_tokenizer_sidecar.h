@@ -40,19 +40,46 @@ typedef struct SparkTokenizerSidecar {
     SparkTokenizer tokenizer;
 } SparkTokenizerSidecar;
 
+typedef struct SparkTokEncodeReq {
+    const char *text;
+    SparkTokenizerWorkspace *workspace;
+    uint32_t text_bytes;
+    uint32_t encode_flags;
+} SparkTokEncodeReq;
+
+typedef struct SparkTokDecodeReq {
+    const uint32_t *token_ids;
+    const uint32_t *stop_token_ids;
+    char *text;
+    uint32_t token_count;
+    uint32_t stop_token_count;
+    uint32_t decode_flags;
+    uint32_t text_capacity;
+} SparkTokDecodeReq;
+
 void SparkTokenizerSidecarReset(SparkTokenizerSidecar *sidecar);
-
 void SparkTokenizerSidecarUnload(SparkTokenizerSidecar *sidecar);
-
-SparkStatus SparkTokenizerSidecarLoad(SparkTokenizerSidecar *sidecar,
+SparkStatus SparkTokenizerSidecarLoad(
+    SparkTokenizerSidecar *sidecar,
     const SparkTokenizerSidecarConfiguration *configuration);
 
-SparkStatus SparkTokenizerSidecarEncodeText(const SparkTokenizerSidecar *sidecar, const char *text, uint32_t text_bytes,
-    uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding);
+SparkStatus SparkTokSidecarEncode(
+    const SparkTokenizerSidecar *sidecar,
+    const SparkTokEncodeReq *req,
+    SparkTokenizerEncoding *encoding);
 
-SparkStatus SparkTokenizerSidecarDecodeText(const SparkTokenizerSidecar *sidecar,
-    const uint32_t *token_ids, uint32_t token_count, const uint32_t *stop_token_ids, uint32_t stop_token_count,
-    uint32_t decode_flags, char *text, uint32_t text_capacity, uint32_t *text_bytes_out);
+SparkStatus SparkTokSidecarDecode(
+    const SparkTokenizerSidecar *sidecar,
+    const SparkTokDecodeReq *req,
+    uint32_t *text_bytes_out);
+
+#ifndef __cplusplus
+#define SparkTokenizerSidecarEncodeText(sc, txt, bytes, flags, ws, enc) \
+    SparkTokSidecarEncode((sc), &(const SparkTokEncodeReq){(txt), (ws), (bytes), (flags)}, (enc))
+#define SparkTokenizerSidecarDecodeText(sc, ids, cnt, sids, scnt, flags, txt, cap, out) \
+    SparkTokSidecarDecode( \
+        (sc), &(const SparkTokDecodeReq){(ids), (sids), (txt), (cnt), (scnt), (flags), (cap)}, (out))
+#endif
 
 #ifdef __cplusplus
 }

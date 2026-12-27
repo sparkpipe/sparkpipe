@@ -47,15 +47,18 @@ typedef struct SparkTapStreamReaderStats {
 	uint64_t bytes;
 } SparkTapStreamReaderStats;
 
-SparkStatus SparkTapStreamReaderParseEntries(const char *text, SparkTapStreamEntry *entries, uint32_t capacity,
+SparkStatus SparkTapReaderParse(const char *text, SparkTapStreamEntry *entries, uint32_t capacity,
     uint32_t *count_out);
+#define SparkTapStreamReaderParseEntries SparkTapReaderParse
 SparkStatus SparkTapStreamReaderCreate(const SparkTapStreamReaderConfig *config, SparkTapStreamReader **reader_out);
 void SparkTapStreamReaderDestroy(SparkTapStreamReader *reader);
 uint32_t SparkTapStreamReaderPort(const SparkTapStreamReader *reader);
-uint32_t SparkTapStreamReaderPollFds(const SparkTapStreamReader *reader, int32_t *fds, uint32_t *events,
+uint32_t SparkTapReaderPoll(const SparkTapStreamReader *reader, int32_t *fds, uint32_t *events,
     uint64_t *deadline_ns);
+#define SparkTapStreamReaderPollFds SparkTapReaderPoll
 SparkStatus SparkTapStreamReaderAdvance(SparkTapStreamReader *reader, SparkTapStreamReaderFrame *frame_out);
-void SparkTapStreamReaderGetStats(const SparkTapStreamReader *reader, SparkTapStreamReaderStats *stats_out);
+void SparkTapReaderStats(const SparkTapStreamReader *reader, SparkTapStreamReaderStats *stats_out);
+#define SparkTapStreamReaderGetStats SparkTapReaderStats
 
 #ifdef __cplusplus
 }

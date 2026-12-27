@@ -137,7 +137,7 @@ SparkStatus SparkReleaseManifestParseText(
     SparkReleaseManifest *manifest);
 SparkStatus SparkReleaseManifestValidate(
     const SparkReleaseManifest *manifest);
-SparkStatus SparkReleaseManifestFindRoleForNode(
+SparkStatus SparkReleaseFindNodeRole(
     const SparkReleaseManifest *manifest,
     const SparkReleaseNodeIdentity *identity,
     const char *preferred_role_name,
@@ -152,16 +152,21 @@ SparkStatus SparkReleaseResolveInstallRoot(
     const SparkReleaseNodeIdentity *identity,
     char *install_root,
     uint32_t install_root_bytes);
-SparkStatus SparkReleaseSyncFilesFromDirectory(
+SparkStatus SparkReleaseSyncDirectory(
     const SparkReleaseManifest *manifest,
     const char *release_directory,
     const char *install_directory_override,
     SparkReleaseSyncResult *result);
 SparkStatus SparkReleaseWriteExampleManifest(const char *path);
-SparkStatus SparkReleaseFormatResolvedCommandLine(
+SparkStatus SparkReleaseFormatCommand(
     const SparkReleaseResolvedRole *resolved_role,
     char *text,
     uint32_t text_bytes);
+
+
+#define SparkReleaseManifestFindRoleForNode SparkReleaseFindNodeRole
+#define SparkReleaseSyncFilesFromDirectory SparkReleaseSyncDirectory
+#define SparkReleaseFormatResolvedCommandLine SparkReleaseFormatCommand
 
 #ifdef __cplusplus
 }
