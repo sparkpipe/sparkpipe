@@ -661,14 +661,24 @@ instantiate d41_exchange_totals_tpl<4, 384> as d41_exchange_totals_r4_e384;
 instantiate d41_exchange_totals_tpl<16, 384> as d41_exchange_totals_r16_e384;
 macro stg_topk_run16(IS_FINAL, ck, ci, wid, lane, s_wk, s_wi, out_chosen, out_last_k) {
     for (reg u32 rd = 0; rd < 16; rd += 1) {
-        reg u32 bk = 0; reg u32 bi = 0; unroll (sl = 0..4) { u32_argmax_step(ck[sl], ci[sl], bk, bi); } warp_argmax_u32(bk, bi); unroll (sl = 0..4) { if (ck[sl] == bk && ci[sl] == bi) { ck[sl] = 0; ci[sl] = 0; } }
-        if constexpr (IS_FINAL == 0) { if (lane == 0) { sts32(s_wk, (wid << 4) + rd, bk); sts32(s_wi, (wid << 4) + rd, bi); } } else { out_last_k = bk; if (lane == rd) { out_chosen = STG_NO_ROW - bi; } } } }
+        reg u32 bk = 0; reg u32 bi = 0;
+        if constexpr (IS_FINAL == 0) {
+            unroll (sl = 0..4) { u32_argmax_step(ck[sl], STG_NO_ROW - ((wid << 7) + lane + (sl << 5)), bk, bi); }
+            warp_argmax_u32(bk, bi);
+            unroll (sl = 0..4) { if (ck[sl] == bk && (STG_NO_ROW - ((wid << 7) + lane + (sl << 5))) == bi) { ck[sl] = 0; } }
+            if (lane == 0) { sts32(s_wk, (wid << 4) + rd, bk); sts32(s_wi, (wid << 4) + rd, bi); }
+        } else {
+            unroll (sl = 0..4) { u32_argmax_step(ck[sl], ci[sl], bk, bi); }
+            warp_argmax_u32(bk, bi);
+            unroll (sl = 0..4) { if (ck[sl] == bk && ci[sl] == bi) { ck[sl] = 0; ci[sl] = 0; } }
+            out_last_k = bk; if (lane == rd) { out_chosen = STG_NO_ROW - bi; }
+        } } }
 @pdl @concept(route_topk) kernel[BLOCK, 80] k3_topk_route_build_row1_256(global f32* router_logits, global f32* router_bias, global u32* route_expert, global f32* route_weight, global u32* route_fault, global u32* group_row_offset, global u32* route_packed_row, global u32* route_source_token, global u32* active_experts, u32 experts, f32 scale) {
     shared u32 s_wk[128]; shared u32 s_wi[128]; shared u32 sel[16]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 has_bias = router_bias[0] | router_bias[1];
     reg u32 ck[4]; reg u32 ci[4]; reg u32 chosen = 0; reg u32 last_k = 0;
     unroll (sl = 0..4) {
         reg u32 idx = (wid << 7) + lane + (sl << 5); ck[sl] = 0; ci[sl] = 0;
-        if (idx < experts) { reg f32 sg = 0.0f; sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(router_logits, idx, 4))), sg); reg f32 bv = 0.0f; if (has_bias != 0) { bv = u32_as_f32(ldg32_persist(ptr_add(router_bias, idx, 4))); } route_f32_sort_key(sg + bv, ck[sl]); ci[sl] = STG_NO_ROW - idx; } }
+        if (idx < experts) { reg f32 sg = 0.0f; sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(router_logits, idx, 4))), sg); reg f32 bv = 0.0f; if (has_bias != 0) { bv = u32_as_f32(ldg32_persist(ptr_add(router_bias, idx, 4))); } route_f32_sort_key(sg + bv, ck[sl]); } }
     stg_topk_run16(0, ck, ci, wid, lane, s_wk, s_wi, chosen, last_k); barrier();
     if (wid == 0) {
         unroll (sl = 0..4) { ck[sl] = lds32(s_wk, lane + (sl << 5)); ci[sl] = lds32(s_wi, lane + (sl << 5)); }

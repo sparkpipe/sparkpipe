@@ -254,15 +254,6 @@ static inline void SparkRouteWeights(constant SparkRouteParams &p, threadgroup c
 	}
 }
 
-static inline bool SparkRouteAbove(float first, uint first_index, float second, uint second_index)
-{
-	if ( isnan(first) != isnan(second) )
-		return isnan(second);
-	if ( !isnan(first) && first != second )
-		return first > second;
-	return first_index < second_index;
-}
-
 kernel void spark_route_topk(constant SparkRouteParams &p [[buffer(0)]], device const ushort *logits [[buffer(1)]],
 	device const float *expert_scale [[buffer(2)]], device uint *experts [[buffer(3)]], device float *weights [[buffer(4)]],
 	device atomic_uint *error [[buffer(5)]], uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]],
@@ -270,60 +261,37 @@ kernel void spark_route_topk(constant SparkRouteParams &p [[buffer(0)]], device 
 {
 	threadgroup float scratch[32];
 	threadgroup float probability[SPARK_ROUTE_MAX_EXPERTS];
-	threadgroup uchar used[SPARK_ROUTE_MAX_EXPERTS];
-	threadgroup float simd_value[32];
-	threadgroup uint simd_index[32];
+	threadgroup uint used_bits[SPARK_ROUTE_MAX_EXPERTS / 32u];
+	threadgroup ulong simd_best[32];
 	threadgroup uint chosen[SPARK_ROUTE_MAX_TOP_K];
 	SparkRouteProbabilities(p, logits + (ulong)row * p.logit_stride, probability, scratch, error, row, tid, threads, lane, simd, simds);
-	for ( uint i = tid; i < p.experts; i += threads )
-		used[i] = 0u;
+	for ( uint w = tid; w < (p.experts + 31u) / 32u; w += threads )
+		used_bits[w] = 0u;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
 	for ( uint pick = 0u; pick < p.top_k; pick++ )
 	{
-		float best_val = 0.0f;
-		uint best_idx = 0xffffffffu;
+		ulong best = 0ul;
 		for ( uint i = tid; i < p.experts; i += threads )
 		{
-			if ( used[i] != 0u )
+			if ( SparkBitsetTest(used_bits, i) )
 				continue;
-			const float v = probability[i];
-			if ( best_idx == 0xffffffffu || SparkRouteAbove(v, i, best_val, best_idx) )
-			{
-				best_val = v;
-				best_idx = i;
-			}
+			const ulong cand = SparkPackScoreIndex64(probability[i], i);
+			if ( cand > best )
+				best = cand;
 		}
-		for ( uint offset = 16u; offset > 0u; offset >>= 1u )
-		{
-			const float ov = simd_shuffle_xor(best_val, offset);
-			const uint oi = simd_shuffle_xor(best_idx, offset);
-			if ( oi != 0xffffffffu && (best_idx == 0xffffffffu || SparkRouteAbove(ov, oi, best_val, best_idx)) )
-			{
-				best_val = ov;
-				best_idx = oi;
-			}
-		}
+		best = SparkSimdMaxU64(best);
 		if ( lane == 0u )
-		{
-			simd_value[simd] = best_val;
-			simd_index[simd] = best_idx;
-		}
+			simd_best[simd] = best;
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		if ( tid == 0u )
 		{
-			float tv = simd_value[0];
-			uint ti = simd_index[0];
+			ulong top = simd_best[0];
 			for ( uint other = 1u; other < simds; other++ )
-			{
-				const uint oi = simd_index[other];
-				if ( oi != 0xffffffffu && (ti == 0xffffffffu || SparkRouteAbove(simd_value[other], oi, tv, ti)) )
-				{
-					tv = simd_value[other];
-					ti = oi;
-				}
-			}
+				if ( simd_best[other] > top )
+					top = simd_best[other];
+			const uint ti = SparkUnpackIndex64(top);
 			chosen[pick] = ti;
-			used[ti] = 1u;
+			SparkBitsetSet(used_bits, ti);
 		}
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 	}
@@ -579,11 +547,10 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 {
 	threadgroup float score[SPARK_ROUTE_MAX_EXPERTS];
 	threadgroup float selection[SPARK_ROUTE_MAX_EXPERTS];
-	threadgroup float simd_value[2][32];
-	threadgroup uint simd_index[2][32];
+	threadgroup ulong simd_best[2][32];
 	threadgroup uint chosen[SPARK_ROUTE_MAX_TOP_K];
 	threadgroup float group_score[SPARK_ROUTE_MAX_GROUPS];
-	threadgroup uint group_open[SPARK_ROUTE_MAX_GROUPS];
+	threadgroup uint group_open_bits[1];
 	if ( p.experts <= threads )
 	{
 		float my_sel = -INFINITY;
@@ -600,28 +567,18 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 		if ( p.groups > 1u )
 		{
 			const uint per_group = p.experts / p.groups;
+			if ( tid == 0u )
+				group_open_bits[0] = 0u;
 			if ( per_group == 32u )
 			{
 				if ( simd < p.groups )
 				{
-					float v1 = my_sel;
-					uint i1 = lane;
-					for ( uint offset = 16u; offset > 0u; offset >>= 1u )
-					{
-						const float ov = simd_shuffle_xor(v1, offset);
-						const uint oi = simd_shuffle_xor(i1, offset);
-						if ( ov > v1 || (ov == v1 && oi < i1) )
-						{
-							v1 = ov;
-							i1 = oi;
-						}
-					}
+					const ulong top1 = SparkSimdMaxU64(SparkPackScoreIndex64(my_sel, lane));
+					const uint i1 = SparkUnpackIndex64(top1);
+					const float v1 = simd_broadcast(my_sel, i1);
 					const float v2 = simd_max(lane == i1 ? -INFINITY : my_sel);
 					if ( lane == 0u )
-					{
 						group_score[simd] = v1 + v2;
-						group_open[simd] = 0u;
-					}
 				}
 				threadgroup_barrier(mem_flags::mem_threadgroup);
 			}
@@ -643,7 +600,6 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 							second = value;
 					}
 					group_score[tid] = first + second;
-					group_open[tid] = 0u;
 				}
 				threadgroup_barrier(mem_flags::mem_threadgroup);
 			}
@@ -652,49 +608,26 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 				{
 					uint best = p.groups;
 					for ( uint candidate = 0u; candidate < p.groups; candidate++ )
-						if ( group_open[candidate] == 0u && (best == p.groups || group_score[candidate] > group_score[best]) )
+						if ( !SparkBitsetTest(group_open_bits, candidate) && (best == p.groups || group_score[candidate] > group_score[best]) )
 							best = candidate;
-					group_open[best] = 1u;
+					SparkBitsetSet(group_open_bits, best);
 				}
 			threadgroup_barrier(mem_flags::mem_threadgroup);
-			if ( tid < p.experts && group_open[tid / per_group] == 0u )
+			if ( tid < p.experts && !SparkBitsetTest(group_open_bits, tid / per_group) )
 				my_sel = -INFINITY;
 		}
+		ulong my_key = tid < p.experts ? SparkPackScoreIndex64(my_sel, tid) : 0ul;
 		for ( uint pick = 0u; pick < p.top_k; pick++ )
 		{
-			float value = my_sel;
-			uint index = tid < p.experts ? tid : 0xffffffffu;
-			for ( uint offset = 16u; offset > 0u; offset >>= 1u )
-			{
-				const float other_value = simd_shuffle_xor(value, offset);
-				const uint other_index = simd_shuffle_xor(index, offset);
-				if ( other_value > value || (other_value == value && other_index < index) )
-				{
-					value = other_value;
-					index = other_index;
-				}
-			}
-			const uint buf = pick & 1u;
+			const ulong best = SparkSimdMaxU64(my_key);
+			const uint buf = pick % 2u;
 			if ( lane == 0u )
-			{
-				simd_value[buf][simd] = value;
-				simd_index[buf][simd] = index;
-			}
+				simd_best[buf][simd] = best;
 			threadgroup_barrier(mem_flags::mem_threadgroup);
-			float gval = lane < simds ? simd_value[buf][lane] : -INFINITY;
-			uint gidx = lane < simds ? simd_index[buf][lane] : 0xffffffffu;
-			for ( uint offset = 16u; offset > 0u; offset >>= 1u )
-			{
-				const float ov = simd_shuffle_xor(gval, offset);
-				const uint oi = simd_shuffle_xor(gidx, offset);
-				if ( ov > gval || (ov == gval && oi < gidx) )
-				{
-					gval = ov;
-					gidx = oi;
-				}
-			}
+			const ulong gbest = SparkSimdMaxU64(lane < simds ? simd_best[buf][lane] : 0ul);
+			const uint gidx = SparkUnpackIndex64(gbest);
 			if ( tid == gidx )
-				my_sel = -INFINITY;
+				my_key = 0ul;
 			if ( tid == 0u )
 				chosen[pick] = gidx;
 		}
@@ -708,6 +641,8 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 	if ( p.groups > 1u )
 	{
 		const uint per_group = p.experts / p.groups;
+		if ( tid == 0u )
+			group_open_bits[0] = 0u;
 		if ( tid < p.groups )
 		{
 			float first = -INFINITY, second = -INFINITY;
@@ -723,7 +658,6 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 					second = value;
 			}
 			group_score[tid] = first + second;
-			group_open[tid] = 0u;
 		}
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		if ( tid == 0u )
@@ -731,52 +665,36 @@ kernel void spark_route_scored_topk(constant SparkRouteParams &p [[buffer(0)]], 
 			{
 				uint best = p.groups;
 				for ( uint candidate = 0u; candidate < p.groups; candidate++ )
-					if ( group_open[candidate] == 0u && (best == p.groups || group_score[candidate] > group_score[best]) )
+					if ( !SparkBitsetTest(group_open_bits, candidate) && (best == p.groups || group_score[candidate] > group_score[best]) )
 						best = candidate;
-				group_open[best] = 1u;
+				SparkBitsetSet(group_open_bits, best);
 			}
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		for ( uint expert = tid; expert < p.experts; expert += threads )
-			if ( group_open[expert / per_group] == 0u )
+			if ( !SparkBitsetTest(group_open_bits, expert / per_group) )
 				selection[expert] = -INFINITY;
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 	}
 	for ( uint pick = 0u; pick < p.top_k; pick++ )
 	{
-		float value = -INFINITY;
-		uint index = 0xffffffffu;
+		ulong best = 0ul;
 		for ( uint expert = tid; expert < p.experts; expert += threads )
-			if ( selection[expert] > value || (selection[expert] == value && expert < index) )
-			{
-				value = selection[expert];
-				index = expert;
-			}
-		for ( uint offset = 16u; offset > 0u; offset >>= 1u )
 		{
-			const float other_value = simd_shuffle_xor(value, offset);
-			const uint other_index = simd_shuffle_xor(index, offset);
-			if ( other_value > value || (other_value == value && other_index < index) )
-			{
-				value = other_value;
-				index = other_index;
-			}
+			const ulong cand = SparkPackScoreIndex64(selection[expert], expert);
+			if ( cand > best )
+				best = cand;
 		}
+		best = SparkSimdMaxU64(best);
 		if ( lane == 0u )
-		{
-			simd_value[0][simd] = value;
-			simd_index[0][simd] = index;
-		}
+			simd_best[0][simd] = best;
 		threadgroup_barrier(mem_flags::mem_threadgroup);
 		if ( tid == 0u )
 		{
-			value = simd_value[0][0];
-			index = simd_index[0][0];
+			ulong top = simd_best[0][0];
 			for ( uint other = 1u; other < simds; other++ )
-				if ( simd_value[0][other] > value || (simd_value[0][other] == value && simd_index[0][other] < index) )
-				{
-					value = simd_value[0][other];
-					index = simd_index[0][other];
-				}
+				if ( simd_best[0][other] > top )
+					top = simd_best[0][other];
+			const uint index = SparkUnpackIndex64(top);
 			chosen[pick] = index;
 			selection[index] = -INFINITY;
 		}

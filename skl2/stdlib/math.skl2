@@ -248,6 +248,18 @@
     reg u32 b = f32_as_u32(val_f);
     if ((b & 0x7FFFFFFF) > 0x7F800000) { out_key = 0; } else { out_key = b ^ (((b >> 31) != 0) ? 0xFFFFFFFF : 0x80000000); }
 }
+@export macro route_bf16_sort_key_idx(raw_bf16, idx, out_packed) {
+    reg u32 b_ = raw_bf16 & 0xFFFF;
+    if ((b_ & 0x7FFF) > 0x7F80) { out_packed = 0; }
+    else {
+        if (b_ == 0x8000) { b_ = 0; }
+        reg u32 ord_ = b_ ^ (((b_ >> 15) != 0) ? 0xFFFF : 0x8000);
+        out_packed = (ord_ << 16) | ((0xFFFF - idx) & 0xFFFF);
+    }
+}
+@export macro warp_argmax_packed_u32(best_p) {
+    unroll (d_ = 0..5) { reg u32 op_ = shfl_xor(best_p, 16 >> d_); if (op_ > best_p) { best_p = op_; } }
+}
 @export macro u32_argmax_step(ck, ci, bk, bi) { reg u32 _s_ci = ci; reg u32 _s_ck = ck; if (_s_ck > bk) { bk = _s_ck; bi = _s_ci; } else if (_s_ck == bk) { if (_s_ci > bi) { bk = _s_ck; bi = _s_ci; } } }
 @export macro warp_argmax_u32(bk, bi) {
     unroll (d_ = 0..5) { reg u32 ok_ = shfl_xor(bk, 16 >> d_); reg u32 oi_ = shfl_xor(bi, 16 >> d_); u32_argmax_step(ok_, oi_, bk, bi); }

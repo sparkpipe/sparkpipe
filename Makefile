@@ -525,6 +525,7 @@ TEST_NAMES := \
     test_kv_geometry \
     test_mma_fragment_mapping \
     test_weight_codec \
+    test_bitpack \
     test_stage_kv_layout_digest \
     test_stage_kv_binding \
     test_stage_kv_pool_resize \
@@ -2407,6 +2408,9 @@ build/test_orchestrator: tests/test_orchestrator.c $(TEST_SUPPORT_OBJECT) $(TEST
 
 build/test_weight_codec: tests/test_weight_codec.c include/sparkpipe/spark_weight_codec.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_bitpack: tests/test_bitpack.c include/sparkpipe/spark_bitpack.h include/sparkpipe/spark_speculation_tree_frame.h include/sparkpipe/spark_kv_cache.h include/sparkpipe/spark_kv_page_cache.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 TEST_EXCLUDE ?=
 

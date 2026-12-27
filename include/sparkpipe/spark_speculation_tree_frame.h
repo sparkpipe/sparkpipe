@@ -13,12 +13,16 @@ extern "C" {
 #define SPARK_SPECULATION_TREE_FRAME_NO_ROW UINT32_MAX
 
 typedef struct SparkSpeculationTreeRow {
-	uint32_t depth;
-	uint32_t branch;
+	uint32_t depth : 16;
+	uint32_t branch : 16;
 	uint32_t slot;
 	uint32_t fork_position;
 	uint32_t slot_offset;
 } SparkSpeculationTreeRow;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(SparkSpeculationTreeRow) == 16u, "SparkSpeculationTreeRow must pack to 16 bytes");
+#endif
 
 typedef struct SparkSpeculationTreeLayout {
 	uint32_t rows;

@@ -525,7 +525,8 @@ kernel void spark_indexer_topk(constant SparkIndexerParams &p [[buffer(0)]], dev
 		state[SPARK_INDEXER_TOPK_SEEN] = 0u;
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint pass = 0u; pass < 32u / SPARK_INDEXER_TOPK_RADIX_BITS; pass++ )
+	const uint passes = p.round_bf16 != 0u ? 2u : (32u / SPARK_INDEXER_TOPK_RADIX_BITS);
+	for ( uint pass = 0u; pass < passes; pass++ )
 	{
 		const uint shift = 32u - SPARK_INDEXER_TOPK_RADIX_BITS * (pass + 1u);
 		for ( uint i = tid; i < SPARK_INDEXER_TOPK_BUCKETS; i += threads )

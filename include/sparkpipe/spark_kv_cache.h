@@ -263,7 +263,8 @@ typedef struct SparkKvCacheAsyncPrefetchBackend {
 typedef struct SparkKvCacheBlock {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
-    uint32_t flags;
+    uint32_t flags : 16;
+    uint32_t keep_priority : 16;
     uint32_t logical_block_index;
     uint32_t token_capacity;
     uint32_t reference_count;
@@ -275,8 +276,6 @@ typedef struct SparkKvCacheBlock {
     uint64_t last_used_epoch;
     uintptr_t key_device_address;
     uintptr_t value_device_address;
-    uint32_t keep_priority;
-    uint32_t keep_reserved;
     uint64_t keep_deadline_ns;
 } SparkKvCacheBlock;
 

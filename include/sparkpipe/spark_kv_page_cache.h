@@ -36,7 +36,9 @@ extern "C" {
 	 SPARK_KV_PAGE_CACHE_MUTATION_EXTENDED_MUTABLE)
 
 typedef struct SparkKvPageCacheEntry {
-	uint32_t flags;
+	uint32_t flags : 8;
+	uint32_t priority : 8;
+	uint32_t state_mark : 16;
 	uint32_t token_count;
 	uint32_t page_count;
 	uint32_t parent_entry_index;
@@ -46,8 +48,6 @@ typedef struct SparkKvPageCacheEntry {
 	uint32_t free_next;
 	uint32_t lru_prev;
 	uint32_t lru_next;
-	uint32_t priority;
-	uint32_t state_mark;
 	uint64_t last_used_epoch;
 	uint64_t used_seconds;
 	SparkModelDriverCacheIdentity identity;

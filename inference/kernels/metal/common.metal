@@ -80,3 +80,82 @@ static inline float SparkFp8Block(constant SparkGemvParams &p, device const ucha
 	return(MX ? SparkMathUe8m0ToFloat(scale[row * p.scale_stride + k / SPARK_MXFP8_GROUP]) :
 		((device const float *)scale)[row * p.scale_stride + k / SPARK_FP8_SCALE_K]);
 }
+
+union SparkF32BitsMetal
+{
+	float value;
+	uint raw;
+	struct
+	{
+		uint mantissa : 23;
+		uint exponent : 8;
+		uint sign : 1;
+	} fields;
+};
+
+union SparkKeyIndex64Metal
+{
+	ulong raw;
+	struct
+	{
+		uint inv_idx;
+		uint ord_key;
+	} fields;
+};
+
+static inline uint SparkF32ToOrderedMetal(float value)
+{
+	SparkF32BitsMetal bits;
+	bits.value = value;
+	if ( bits.fields.exponent == 0xFFu && bits.fields.mantissa != 0u )
+		return 1u;
+	if ( bits.fields.exponent == 0u && bits.fields.mantissa == 0u )
+		bits.fields.sign = 0u;
+	if ( bits.fields.sign != 0u )
+		return ~bits.raw;
+	bits.fields.sign = 1u;
+	return bits.raw;
+}
+
+static inline ulong SparkPackScoreIndex64(float value, uint index)
+{
+	SparkKeyIndex64Metal packed;
+	packed.fields.ord_key = SparkF32ToOrderedMetal(value);
+	packed.fields.inv_idx = 0xFFFFFFFFu - index;
+	return packed.raw;
+}
+
+static inline uint SparkUnpackIndex64(ulong packed_raw)
+{
+	SparkKeyIndex64Metal packed;
+	packed.raw = packed_raw;
+	return 0xFFFFFFFFu - packed.fields.inv_idx;
+}
+
+static inline ulong SparkSimdMaxU64(ulong value)
+{
+	for ( uint offset = 16u; offset > 0u; offset /= 2u )
+	{
+		const ulong other = simd_shuffle_xor(value, offset);
+		if ( other > value )
+			value = other;
+	}
+	return value;
+}
+
+static inline ulong SparkSimdSumU64(ulong value)
+{
+	for ( uint offset = 16u; offset > 0u; offset /= 2u )
+		value += simd_shuffle_xor(value, offset);
+	return value;
+}
+
+static inline bool SparkBitsetTest(threadgroup const uint *words, uint index)
+{
+	return (words[index / 32u] & (1u << (index % 32u))) != 0u;
+}
+
+static inline void SparkBitsetSet(threadgroup uint *words, uint index)
+{
+	words[index / 32u] |= (1u << (index % 32u));
+}

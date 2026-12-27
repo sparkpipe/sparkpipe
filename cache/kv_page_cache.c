@@ -727,7 +727,7 @@ static SparkStatus SparkKvPageCacheRetainStates(SparkKvPageCache *cache,uint32_t
 static void SparkKvPageCacheMarkLiveStates(SparkKvPageCache *cache)
 {
 	uint32_t index,entry,seen;
-	if ( ++cache->state_pass == 0u ) {
+	if ( cache->state_pass >= UINT16_MAX || ++cache->state_pass == 0u ) {
 		for (entry=0u; entry<cache->entry_capacity; entry++)
 			cache->entries[entry].state_mark = 0u;
 		cache->state_pass = 1u;

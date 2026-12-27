@@ -17,66 +17,43 @@ struct SparkSampleScratch
 	threadgroup uint *unique_weighted;
 	threadgroup atomic_uint *picked_count;
 	uint tid;
+	uint lane;
+	uint simd;
+	uint simds;
 };
 
 static inline float SparkSampleMax(thread const SparkSampleScratch &s, float value)
 {
-	s.values[s.tid] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride )
-			s.values[s.tid] = fmax(s.values[s.tid],s.values[s.tid + stride]);
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const float result = s.values[0];
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return SparkGroupMax(value, s.values, s.lane, s.simd, s.simds);
 }
 
 static inline float SparkSampleSum(thread const SparkSampleScratch &s, float value)
 {
-	s.values[s.tid] = value;
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride )
-			s.values[s.tid] += s.values[s.tid + stride];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const float result = s.values[0];
-	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return SparkGroupSum(value, s.values, s.lane, s.simd, s.simds);
 }
 
 static inline ulong SparkSampleMaxKey(thread const SparkSampleScratch &s, ulong key)
 {
-	s.keys[s.tid] = key;
+	key = SparkSimdMaxU64(key);
+	if ( s.lane == 0u )
+		s.keys[s.simd] = key;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride && s.keys[s.tid + stride] > s.keys[s.tid] )
-			s.keys[s.tid] = s.keys[s.tid + stride];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const ulong result = s.keys[0];
+	ulong total = s.lane < s.simds ? s.keys[s.lane] : 0ul;
+	total = SparkSimdMaxU64(total);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return total;
 }
 
 static inline ulong SparkSampleSumKey(thread const SparkSampleScratch &s, ulong value)
 {
-	s.keys[s.tid] = value;
+	value = SparkSimdSumU64(value);
+	if ( s.lane == 0u )
+		s.keys[s.simd] = value;
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	for ( uint stride = SPARK_SAMPLE_THREADS / 2u; stride > 0u; stride >>= 1u )
-	{
-		if ( s.tid < stride )
-			s.keys[s.tid] += s.keys[s.tid + stride];
-		threadgroup_barrier(mem_flags::mem_threadgroup);
-	}
-	const ulong result = s.keys[0];
+	ulong total = s.lane < s.simds ? s.keys[s.lane] : 0ul;
+	total = SparkSimdSumU64(total);
 	threadgroup_barrier(mem_flags::mem_threadgroup);
-	return result;
+	return total;
 }
 
 static inline void SparkSampleCount(thread const SparkSampleScratch &s, uint digit, ulong weight)
@@ -235,10 +212,11 @@ static inline void SparkSampleTopLogprobs(thread const SparkSampleScratch &s, de
 
 kernel void spark_sample_rows(constant SparkSampleParams &p [[buffer(0)]], device const float *logits [[buffer(1)]],
 	device const SparkSampleRow *rows [[buffer(2)]], device uint *tokens [[buffer(3)]], device float *chosen_logits [[buffer(4)]],
-	device SparkSampleLogprob *logprobs [[buffer(5)]], uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]])
+	device SparkSampleLogprob *logprobs [[buffer(5)]], uint row [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+	uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
-	threadgroup float values[SPARK_SAMPLE_THREADS];
-	threadgroup ulong keys[SPARK_SAMPLE_THREADS];
+	threadgroup float values[32];
+	threadgroup ulong keys[32];
 	threadgroup atomic_uint low[SPARK_SAMPLE_DIGITS];
 	threadgroup atomic_uint high[SPARK_SAMPLE_DIGITS];
 	threadgroup ulong choice[2];
@@ -247,7 +225,7 @@ kernel void spark_sample_rows(constant SparkSampleParams &p [[buffer(0)]], devic
 	threadgroup atomic_uint unique_count[1];
 	threadgroup uint unique_weighted[1];
 	threadgroup atomic_uint picked_count[1];
-	const SparkSampleScratch s = { values, keys, low, high, choice, picked, unique_key, unique_count, unique_weighted, picked_count, tid };
+	const SparkSampleScratch s = { values, keys, low, high, choice, picked, unique_key, unique_count, unique_weighted, picked_count, tid, lane, simd, simds };
 	if ( row >= p.rows )
 		return;
 	const SparkSampleRow rule = rows[row];
