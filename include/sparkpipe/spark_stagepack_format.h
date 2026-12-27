@@ -1,8 +1,8 @@
 #ifndef SPARKPIPE_SPARK_STAGEPACK_FORMAT_H
 #define SPARKPIPE_SPARK_STAGEPACK_FORMAT_H
 
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,26 +20,39 @@ extern "C" {
 #define SPARK_STAGEPACK_FORMAT_LAYER_CLASS_GDN_LAYER 2u
 #define SPARK_STAGEPACK_FORMAT_LAYER_CLASS_ATTN_LAYER 3u
 
-typedef enum SparkStagePackCommonTensorKind {
-	SPARK_STAGEPACK_TENSOR_ATTENTION_NORM = 3, SPARK_STAGEPACK_TENSOR_MLP_NORM = 4,
-	SPARK_STAGEPACK_TENSOR_MOE_GATE = 5, SPARK_STAGEPACK_TENSOR_MOE_W1 = 6,
-	SPARK_STAGEPACK_TENSOR_MOE_W3 = 7, SPARK_STAGEPACK_TENSOR_MOE_DOWN = 8,
-	SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE = 9, SPARK_STAGEPACK_TENSOR_MOE_SHARED_UP = 10,
-	SPARK_STAGEPACK_TENSOR_MOE_SHARED_DOWN = 11, SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE_WEIGHT = 12,
-	SPARK_STAGEPACK_TENSOR_GDN_QKV = 13, SPARK_STAGEPACK_TENSOR_GDN_GATE = 14,
-	SPARK_STAGEPACK_TENSOR_GDN_BETA = 15, SPARK_STAGEPACK_TENSOR_GDN_DECAY = 16,
-	SPARK_STAGEPACK_TENSOR_GDN_OUTPUT = 17, SPARK_STAGEPACK_TENSOR_GDN_CONV_WEIGHT = 18,
-	SPARK_STAGEPACK_TENSOR_GDN_A_LOG = 19, SPARK_STAGEPACK_TENSOR_GDN_DT_BIAS = 20, SPARK_STAGEPACK_TENSOR_GDN_NORM = 21
+typedef enum SparkStagePackCommonTensorKind
+{
+	SPARK_STAGEPACK_TENSOR_ATTENTION_NORM = 3,
+	SPARK_STAGEPACK_TENSOR_MLP_NORM = 4,
+	SPARK_STAGEPACK_TENSOR_MOE_GATE = 5,
+	SPARK_STAGEPACK_TENSOR_MOE_W1 = 6,
+	SPARK_STAGEPACK_TENSOR_MOE_W3 = 7,
+	SPARK_STAGEPACK_TENSOR_MOE_DOWN = 8,
+	SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE = 9,
+	SPARK_STAGEPACK_TENSOR_MOE_SHARED_UP = 10,
+	SPARK_STAGEPACK_TENSOR_MOE_SHARED_DOWN = 11,
+	SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE_WEIGHT = 12,
+	SPARK_STAGEPACK_TENSOR_GDN_QKV = 13,
+	SPARK_STAGEPACK_TENSOR_GDN_GATE = 14,
+	SPARK_STAGEPACK_TENSOR_GDN_BETA = 15,
+	SPARK_STAGEPACK_TENSOR_GDN_DECAY = 16,
+	SPARK_STAGEPACK_TENSOR_GDN_OUTPUT = 17,
+	SPARK_STAGEPACK_TENSOR_GDN_CONV_WEIGHT = 18,
+	SPARK_STAGEPACK_TENSOR_GDN_A_LOG = 19,
+	SPARK_STAGEPACK_TENSOR_GDN_DT_BIAS = 20,
+	SPARK_STAGEPACK_TENSOR_GDN_NORM = 21
 } SparkStagePackCommonTensorKind;
 
-typedef struct SparkStagePackTensorShape {
+typedef struct SparkStagePackTensorShape
+{
 	uint32_t rows;
 	uint32_t columns;
 	uint32_t natural_format;
 	uint32_t layer_class;
 } SparkStagePackTensorShape;
 
-typedef struct SparkStagePackGeometryTable {
+typedef struct SparkStagePackGeometryTable
+{
 	uint32_t norm_width;
 	uint32_t hidden_dimension;
 	uint32_t routed_expert_count;
@@ -53,13 +66,19 @@ typedef struct SparkStagePackGeometryTable {
 
 void SparkStagePackShapeInit(SparkStagePackTensorShape *shape);
 
-int32_t SparkStagePackShapeEveryLayerCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
+int32_t SparkStageShapeLayer(
+	uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
 	SparkStagePackTensorShape *shape);
 
-int32_t SparkStagePackShapeGdnCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
+int32_t SparkStageShapeGdn(
+	uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
 	SparkStagePackTensorShape *shape);
 
-typedef struct SparkStagePackHeaderCommon {
+#define SparkStagePackShapeEveryLayerCommon SparkStageShapeLayer
+#define SparkStagePackShapeGdnCommon SparkStageShapeGdn
+
+typedef struct SparkStagePackHeaderCommon
+{
 	uint32_t magic;
 	uint32_t format_version;
 	uint32_t header_bytes;
@@ -92,8 +111,8 @@ typedef struct SparkStagePackHeaderCommon {
 
 #define SPARK_STAGEPACK_HEADER_BYTES 120u
 #define SPARK_STAGEPACK_HEADER_FIELD_PROOF(family_type, field) \
-	_Static_assert(offsetof(family_type,field) == \
-		offsetof(SparkStagePackHeaderCommon,field), \
+	_Static_assert(offsetof(family_type, field) == \
+		offsetof(SparkStagePackHeaderCommon, field), \
 		"stage pack header layout drift: " #family_type "." #field);
 
 #define SPARK_STAGEPACK_HEADER_LAYOUT_PROOF(family_type) \
@@ -130,8 +149,11 @@ typedef struct SparkStagePackHeaderCommon {
 		SPARK_STAGEPACK_HEADER_FIELD_PROOF(family_type, file_bytes) \
 	}
 
-int32_t SparkStagePackHeaderMatches(const SparkStagePackHeaderCommon *file_header,
+int32_t SparkStageHeaderMatch(
+	const SparkStagePackHeaderCommon *file_header,
 	const SparkStagePackHeaderCommon *expected);
+
+#define SparkStagePackHeaderMatches SparkStageHeaderMatch
 
 #ifdef __cplusplus
 }
