@@ -62,8 +62,8 @@ macro b1_store_out(out_bf16, out_f32, idx, val) {
         }
         barrier();
         if ((wid & 3) == 0 && lane_id() == 0 && col < out_dim) {
-            reg f32 tot = (lds32(s_p, wid) + lds32(s_p, wid + 1)) +
-                (lds32(s_p, wid + 2) + lds32(s_p, wid + 3));
+            reg f32 tot = 0.0f;
+            smem_sum4_pair(s_p, wid, tot);
             if constexpr (FMT == 0) {
                 tot = tot * u32_as_f32(ldg32_persist(scale_global));
             }

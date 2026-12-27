@@ -335,7 +335,9 @@ macro gc4_kv_slot_write(
             if (lane_id() == 0) { sts32(red, warp_id(), wq); }
             barrier();
             reg f32 inv = 0.0f;
-            rsqrt_exact_div((lds32(red, 0) + lds32(red, 1)) + (lds32(red, 2) + lds32(red, 3)), 128.0f, eps, inv);
+            reg f32 s_r = 0.0f;
+            smem_sum4_pair(red, 0, s_r);
+            rsqrt_exact_div(s_r, 128.0f, eps, inv);
             sts32(s_k, tid, bf16_lo(f32_to_bf16(kv * inv)) * bf16_lo(ldg16_persist(ptr_add(k_norm, tid, 2))));
             barrier();
             if (tid < 32) {
@@ -416,7 +418,9 @@ macro gc4_kv_slot_write(
         if (lane == 0) { sts32(s_red, wid, dot); }
         barrier();
         if (tid == 0) {
-            sts32(s_red, 4, ((lds32(s_red, 0) + lds32(s_red, 1)) + (lds32(s_red, 2) + lds32(s_red, 3))) * qk_scale);
+            reg f32 s_r = 0.0f;
+            smem_sum4_pair(s_red, 0, s_r);
+            sts32(s_red, 4, s_r * qk_scale);
         }
         barrier();
         reg f32 sc = lds32(s_red, 4);

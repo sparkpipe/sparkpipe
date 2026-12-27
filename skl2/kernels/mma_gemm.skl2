@@ -146,11 +146,11 @@ macro qsmalln_issue(FUSED, TILE_M, dst_base, kt, a_sm, b_sm, a_src, b_src, a_mas
     ldgdepbar(); }
 macro qsmalln_st(DYN_SMEM, smem, off, val) { if constexpr (DYN_SMEM == 1) { dyn_sts32(off, f32_as_u32(val)); } else { sts32(smem, off, f32_as_u32(val)); } }
 macro qsmalln_store_red(DYN_SMEM, smem, rbase, v0, v1) {
-    qsmalln_st(DYN_SMEM, smem, rbase, v0[0]); qsmalln_st(DYN_SMEM, smem, rbase + 1, v0[1]); qsmalln_st(DYN_SMEM, smem, rbase + 128, v0[2]); qsmalln_st(DYN_SMEM, smem, rbase + 129, v0[3]); qsmalln_st(DYN_SMEM, smem, rbase + 8, v1[0]);
-    qsmalln_st(DYN_SMEM, smem, rbase + 9, v1[1]); qsmalln_st(DYN_SMEM, smem, rbase + 136, v1[2]); qsmalln_st(DYN_SMEM, smem, rbase + 137, v1[3]); }
-macro qsmalln_sum4(DYN_SMEM, smem, base, step, out_s) {
-    if constexpr (DYN_SMEM == 1) { out_s = dyn_lds32_f32(base) + dyn_lds32_f32(base + step) + dyn_lds32_f32(base + step * 2) + dyn_lds32_f32(base + step * 3); }
-    else { out_s = u32_as_f32(lds32(smem, base)) + u32_as_f32(lds32(smem, base + step)) + u32_as_f32(lds32(smem, base + step * 2)) + u32_as_f32(lds32(smem, base + step * 3)); } }
+    qsmalln_st(DYN_SMEM, smem, rbase, v0[0]); qsmalln_st(DYN_SMEM, smem, rbase + 4, v0[1]); qsmalln_st(DYN_SMEM, smem, rbase + 512, v0[2]); qsmalln_st(DYN_SMEM, smem, rbase + 516, v0[3]); qsmalln_st(DYN_SMEM, smem, rbase + 32, v1[0]);
+    qsmalln_st(DYN_SMEM, smem, rbase + 36, v1[1]); qsmalln_st(DYN_SMEM, smem, rbase + 544, v1[2]); qsmalln_st(DYN_SMEM, smem, rbase + 548, v1[3]); }
+macro qsmalln_sum4(DYN_SMEM, smem, base, out_s) {
+    if constexpr (DYN_SMEM == 1) { reg f32x4 v_ = dyn_lds128_f32(base); out_s = ((v_[0] + v_[1]) + v_[2]) + v_[3]; }
+    else { reg u32x4 v_ = lds128(smem, base); out_s = ((u32_as_f32(v_[0]) + u32_as_f32(v_[1])) + u32_as_f32(v_[2])) + u32_as_f32(v_[3]); } }
 macro qsmalln_kstep(FUSED, MF, st, a_off, bg_off, bu_off, acc_g, acc_u) {
     unroll (ks = 0..4) {
         reg u32x4 bg = ldsm_x4(st + (bg_off[0] ^ (ks << 5))); reg u32x4 bu = pack_u32x4(0, 0, 0, 0); if constexpr (FUSED == 1) { bu = ldsm_x4(st + (bu_off[0] ^ (ks << 5))); }
@@ -171,14 +171,14 @@ macro qsmalln_kstep(FUSED, MF, st, a_off, bg_off, bu_off, acc_g, acc_u) {
         qsmalln_kstep(FUSED, TILE_M / 16, st, a_off, bg_off, bu_off, acc_g, acc_u); cur = cur ^ 1; }
     depbar_le(0); barrier();
     unroll (i = 0..(TILE_M / 16)) {
-        reg u32 rb = (wid * TILE_M + (i << 4) + (lane >> 2)) * 16 + ((lane & 3) << 1); qsmalln_store_red(DYN_SMEM, smem, rb, acc_g[i * 2], acc_g[i * 2 + 1]);
+        reg u32 rb = ((((i << 4) + (lane >> 2)) * 16 + ((lane & 3) << 1)) << 2) + wid; qsmalln_store_red(DYN_SMEM, smem, rb, acc_g[i * 2], acc_g[i * 2 + 1]);
         if constexpr (FUSED == 1) { qsmalln_store_red(1, smem, TILE_M * 64 + rb, acc_u[i * 2], acc_u[i * 2 + 1]); } }
     barrier();
     for (reg u32 idx = tid; idx < TILE_M * 16; idx += 128) {
         reg u32 r = idx >> 4; reg u32 c = idx & 15;
         if (row0 + r < rows && col0 + c < n_dim) {
-            reg f32 sg = 0.0f; qsmalln_sum4(DYN_SMEM, smem, idx, TILE_M * 16, sg);
-            if constexpr (FUSED == 1) { reg f32 su = 0.0f; qsmalln_sum4(1, smem, TILE_M * 64 + idx, TILE_M * 16, su); reg f32 sv = 0.0f; silu_exact_f32(bf16_lo(f32_to_bf16(sg)), sv); sg = sv * bf16_lo(f32_to_bf16(su)); }
+            reg f32 sg = 0.0f; qsmalln_sum4(DYN_SMEM, smem, idx << 2, sg);
+            if constexpr (FUSED == 1) { reg f32 su = 0.0f; qsmalln_sum4(1, smem, TILE_M * 64 + (idx << 2), su); reg f32 sv = 0.0f; silu_exact_f32(bf16_lo(f32_to_bf16(sg)), sv); sg = sv * bf16_lo(f32_to_bf16(su)); }
             stg16(ptr_add(ptr_add(output, row0 + r, n_dim << 1), col0 + c, 2), f32_to_bf16(sg)); } }
     preexit(); }
 instantiate qwen_bf16_smalln_mma_tpl<16, 0, 0, 96> as qwen_bf16_smalln_mma_16; instantiate qwen_bf16_smalln_mma_tpl<32, 1, 0, 112> as qwen_bf16_smalln_mma_wide_32;
