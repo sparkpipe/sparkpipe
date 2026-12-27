@@ -135,7 +135,8 @@ macro g4f_gqa_merge(HD, s_ml, s_o, ms, acc) {
         reg f32x4 mv_[2];
         reg f32x4 lv_[2];
         reg f32 gm_ = u32_as_f32(0xFF800000);
-        smem_ml8_load(s_ml, s_ml, 8, mv_, lv_, gm_);
+        smem_max8_load(s_ml, mv_, gm_);
+        smem_load8(s_ml, 8, lv_);
         reg f32 gl_ = 0.0f;
         unroll (i_ = 0..(HD / 32)) {
             acc[i_] = 0.0f;

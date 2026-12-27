@@ -7,13 +7,14 @@
         }
     }
 }
-@export macro smem_ml8_load(sm_m, sm_l, off_l, mv, lv, out_gm) {
-    mv[0] = lds128(sm_m, 0);
-    mv[1] = lds128(sm_m, 4);
-    lv[0] = lds128(sm_l, off_l);
-    lv[1] = lds128(sm_l, (off_l) + 4);
+@export macro smem_load8(sm, off, dst) {
+    dst[0] = lds128(sm, off);
+    dst[1] = lds128(sm, (off) + 4);
+}
+@export macro smem_max8_load(sm, dst, out_gm) {
+    smem_load8(sm, 0, dst);
     unroll (_w = 0..8) {
-        out_gm = maxf(out_gm, mv[_w >> 2][_w & 3]);
+        out_gm = maxf(out_gm, dst[_w >> 2][_w & 3]);
     }
 }
 @export macro sts128_f4(sm, off, a, b) {

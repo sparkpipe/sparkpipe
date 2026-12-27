@@ -497,7 +497,8 @@ macro r1_mla_warp_merge(sh_m, sh_l, sh_o, wid, lane, tid, rmax, rsum, acc, out_g
     barrier();
     reg f32x4 mv[2]; reg f32x4 lv[2];
     out_gm = u32_as_f32(R1_NEG_INF);
-    smem_ml8_load(sh_m, sh_l, 0, mv, lv, out_gm);
+    smem_max8_load(sh_m, mv, out_gm);
+    smem_load8(sh_l, 0, lv);
     out_gl = 0.0f; out_s0 = 0.0f; out_s1 = 0.0f;
     unroll (w = 0..8) {
         reg f32 lw = lv[w >> 2][w & 3];
