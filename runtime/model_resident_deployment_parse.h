@@ -356,7 +356,7 @@ static SparkStatus mrd_copy_nullable(
 	}
 	tok_ptr = &ctx->doc->tokens[tok];
 	if (tok_ptr->end - tok_ptr->start == 4 &&
-		memcmp(ctx->doc->text + tok_ptr->start, "null", 4u) == 0) {
+		memcmp(ctx->doc->text + tok_ptr->start, "null", sizeof("null") - 1u) == 0) {
 		return SPARK_STATUS_OK;
 	}
 	SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);

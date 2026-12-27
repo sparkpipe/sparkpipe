@@ -93,7 +93,7 @@
       "hot_heap_allocs": 26
     },
     "inference/runner/stage_serving_adapter.c": {
-      "bare_int_types": 26,
+      "bare_int_types": 19,
       "hot_heap_allocs": 21
     },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
@@ -224,10 +224,6 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/nvrm_address.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 4
-    },
     "runtime/device/nvrm/nvrm_gpu.c": {
       "bare_int_types": 2,
       "hot_heap_allocs": 0
@@ -251,10 +247,6 @@
     "runtime/filesystem.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "runtime/json.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 22
     },
     "runtime/kv_device_copy.c": {
       "bare_int_types": 0,
@@ -380,25 +372,13 @@
       "bare_int_types": 60,
       "hot_heap_allocs": 158
     },
-    "tools/sparkpipe_pack_dflash2.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 6
-    },
     "tools/sparkpipe_pack_gemma4.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 13
     },
-    "tools/sparkpipe_pack_hy4_flash.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 1
-    },
     "tools/sparkpipe_pack_inkling2.h": {
       "bare_int_types": 3,
       "hot_heap_allocs": 17
-    },
-    "tools/sparkpipe_pack_keye_vl.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
       "bare_int_types": 0,

@@ -2,472 +2,589 @@
 
 #include <string.h>
 
-static const uint16_t SparkSpeculationFrameCandidates[] = { 1u, 2u, 3u, 5u, 7u, 11u, 15u, 23u, 31u, 47u, 63u, 95u, 127u, 191u, 255u };
+#define SPARK_SPECULATION_FRAME_COLD_RATIO 1.4f
 
-static uint32_t SparkSpeculationFrameLog2Ceil(uint32_t value) {
-	uint32_t bits = 0u;
-	if ( value <= 1u ) return(0u);
-	for (value--; value != 0u; value >>= 1u) bits++;
-	return(bits);
+static const uint16_t s_cands[] = {
+	1u, 2u, 3u, 5u, 7u, 11u, 15u, 23u, 31u, 47u, 63u, 95u, 127u, 191u, 255u
+};
+
+typedef struct FrameCtx {
+	const SparkSpeculationFrameModel *m;
+	const SparkSpeculationHazard *eh, *rh;
+	const SparkSpeculationFrameRequest *req;
+	uint32_t lanes;
+} FrameCtx;
+
+static uint32_t FrameLogCeil(uint32_t v)
+{
+	uint32_t b = 0u;
+	if (v <= 1u)
+		return 0u;
+	for (v--; v; v >>= 1u)
+		b++;
+	return b;
 }
 
-uint32_t SparkSpeculationFrameClass(uint32_t match_length, uint32_t sampled) {
-	uint32_t match_class = match_length < 4u ? 0u : match_length < 8u ? 1u : match_length < 16u ? 2u : match_length < 32u ? 3u : match_length < 64u ? 4u : 5u;
-	return(match_class + (sampled != 0u ? SPARK_SPECULATION_FRAME_MATCH_CLASSES : 0u));
+uint32_t SparkSpeculationFrameClass(uint32_t n, uint32_t sampled)
+{
+	uint32_t mc = n < 4u ? 0u : n < 8u ? 1u : n < 16u ? 2u : n < 32u ? 3u : n < 64u ? 4u : 5u;
+	return mc + (sampled ? SPARK_SPECULATION_FRAME_MATCH_CLASSES : 0u);
 }
 
-uint32_t SparkSpeculationFrameModelClass(uint32_t sampled) { return(2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES + (sampled != 0u ? 1u : 0u)); }
-float SparkSpeculationFrameReach(float previous, float path, float observed, float predicted, float prior) {
-	const float reach = path * (observed + prior) / (predicted + prior);
-	return(reach < previous ? reach : previous);
+uint32_t SparkSpeculationFrameModelClass(uint32_t sampled)
+{
+	return 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES + (sampled ? 1u : 0u);
 }
 
-uint32_t SparkSpeculationFrameClassIsModel(uint32_t frame_class) {
-	return(frame_class >= 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && frame_class < SPARK_SPECULATION_FRAME_CLASSES ? 1u : 0u);
+float SparkSpeculationFrameReach(float prev, float path, float obs, float pred, float prior)
+{
+	float r = path * (obs + prior) / (pred + prior);
+	return r < prev ? r : prev;
 }
-uint32_t SparkSpeculationFrameDepthBucket(uint32_t draft_index) {
-	uint32_t bucket = SparkSpeculationFrameLog2Ceil(draft_index);
-	return(bucket < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_DEPTH_BUCKETS - 1u);
+
+uint32_t SparkSpeculationClassIsModel(uint32_t fc)
+{
+	return fc >= 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && fc < SPARK_SPECULATION_FRAME_CLASSES;
+}
+
+uint32_t SparkSpeculationFrameDepthBucket(uint32_t idx)
+{
+	uint32_t b = FrameLogCeil(idx);
+	return b < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS ? b : SPARK_SPECULATION_FRAME_DEPTH_BUCKETS - 1u;
 }
 
 uint32_t SparkSpeculationFrameRowBucket(uint32_t rows)
 {
-	uint32_t bucket;
-	if ( rows <= SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS ) return(rows != 0u ? rows - 1u : 0u);
-	bucket = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 5u + SparkSpeculationFrameLog2Ceil(rows);
-	return(bucket < SPARK_SPECULATION_FRAME_ROW_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_ROW_BUCKETS - 1u);
+	uint32_t b;
+	if (rows <= SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS)
+		return rows ? rows - 1u : 0u;
+	b = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 5u + FrameLogCeil(rows);
+	return b < SPARK_SPECULATION_FRAME_ROW_BUCKETS ? b : SPARK_SPECULATION_FRAME_ROW_BUCKETS - 1u;
 }
 
-uint32_t SparkSpeculationFrameRowBucketLimit(uint32_t bucket)
+uint32_t SparkSpeculationRowBucketMax(uint32_t b)
 {
-	if ( bucket >= SPARK_SPECULATION_FRAME_ROW_BUCKETS ) bucket = SPARK_SPECULATION_FRAME_ROW_BUCKETS - 1u;
-	if ( bucket < SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS ) return(bucket + 1u);
-	return(SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS << (bucket - SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS + 1u));
+	if (b >= SPARK_SPECULATION_FRAME_ROW_BUCKETS)
+		b = SPARK_SPECULATION_FRAME_ROW_BUCKETS - 1u;
+	if (b < SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS)
+		return b + 1u;
+	return SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS <<
+		(b - SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS + 1u);
 }
 
-uint32_t SparkSpeculationFrameContextBucket(uint32_t context)
+uint32_t SparkSpeculationFrameContextBucket(uint32_t ctx)
 {
-	uint32_t bucket = SparkSpeculationFrameLog2Ceil(context == 0u ? 0u : 1u + (context - 1u) / 2048u);
-	return(bucket < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
+	uint32_t b = FrameLogCeil(!ctx ? 0u : 1u + (ctx - 1u) / 2048u);
+	return b < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS ? b : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u;
 }
 
-void SparkSpeculationHazardObserve(SparkSpeculationHazard *hazard, uint32_t drafts, uint32_t accepted, float decay)
+void SparkSpeculationHazardDecay(SparkSpeculationHazard *h, float decay)
 {
-	uint32_t bucket,index,tested;
-	if ( hazard == 0 || drafts == 0u || accepted > drafts ) return;
-	for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; bucket++) {
-		hazard->risk[bucket] *= decay;
-		hazard->events[bucket] *= decay;
+	uint32_t b;
+	if (!h)
+		return;
+	for (b = 0u; b < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; b++) {
+		h->risk[b] *= decay;
+		h->events[b] *= decay;
 	}
-	tested = accepted + 1u < drafts ? accepted + 1u : drafts;
-	for (index=1u; index<=tested; index++)
-		hazard->risk[SparkSpeculationFrameDepthBucket(index)] += 1.0f;
-	if ( accepted < drafts )
-		hazard->events[SparkSpeculationFrameDepthBucket(accepted + 1u)] += 1.0f;
-	hazard->frames++;
+	h->frames++;
 }
 
-void SparkSpeculationHazardDecay(SparkSpeculationHazard *hazard, float decay)
+void SparkSpeculationHazardObserve(
+	SparkSpeculationHazard *h, uint32_t drafts, uint32_t acc, float decay)
 {
-	uint32_t bucket;
-	if ( hazard == 0 ) return;
-	for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; bucket++) {
-		hazard->risk[bucket] *= decay;
-		hazard->events[bucket] *= decay;
+	uint32_t i, tested;
+	if (!h || !drafts || acc > drafts)
+		return;
+	SparkSpeculationHazardDecay(h, decay);
+	tested = acc + 1u < drafts ? acc + 1u : drafts;
+	for (i = 1u; i <= tested; i++)
+		h->risk[SparkSpeculationFrameDepthBucket(i)] += 1.0f;
+	if (acc < drafts)
+		h->events[SparkSpeculationFrameDepthBucket(acc + 1u)] += 1.0f;
+}
+
+void SparkSpeculationHazardObserveNode(SparkSpeculationHazard *h, uint32_t depth, uint32_t rej)
+{
+	if (!h || !depth)
+		return;
+	h->risk[SparkSpeculationFrameDepthBucket(depth)] += 1.0f;
+	if (rej)
+		h->events[SparkSpeculationFrameDepthBucket(depth)] += 1.0f;
+}
+
+static void HazardTable(
+	const SparkSpeculationHazard *eng, const SparkSpeculationHazard *req, float *tbl)
+{
+	float prev = SPARK_SPECULATION_FRAME_HAZARD_PRIOR, eh;
+	uint32_t b;
+	for (b = 0u; b < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; b++) {
+		eh = eng ? (eng->events[b] + prev) / (eng->risk[b] + 1.0f) : prev;
+		prev = eh;
+		tbl[b] = req ? (req->events[b] + SPARK_SPECULATION_FRAME_REQUEST_WEIGHT * eh) /
+			(req->risk[b] + SPARK_SPECULATION_FRAME_REQUEST_WEIGHT) : eh;
+		if (tbl[b] > 1.0f)
+			tbl[b] = 1.0f;
 	}
-	hazard->frames++;
 }
 
-void SparkSpeculationHazardObserveNode(SparkSpeculationHazard *hazard, uint32_t depth, uint32_t rejected)
+float SparkSpeculationHazardAt(
+	const SparkSpeculationHazard *eng, const SparkSpeculationHazard *req, uint32_t b)
 {
-	if ( hazard == 0 || depth == 0u ) return;
-	hazard->risk[SparkSpeculationFrameDepthBucket(depth)] += 1.0f;
-	if ( rejected != 0u )
-		hazard->events[SparkSpeculationFrameDepthBucket(depth)] += 1.0f;
+	float tbl[SPARK_SPECULATION_FRAME_DEPTH_BUCKETS];
+	HazardTable(eng, req, tbl);
+	return tbl[b < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS ? b : SPARK_SPECULATION_FRAME_DEPTH_BUCKETS - 1u];
 }
 
-static void SparkSpeculationHazardTable(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request, float *table)
+float SparkSpeculationFrameExpected(
+	const SparkSpeculationHazard *eng, const SparkSpeculationHazard *req, uint32_t drafts)
 {
-	float previous = SPARK_SPECULATION_FRAME_HAZARD_PRIOR,engine_hazard;
-	uint32_t bucket;
-	for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; bucket++) {
-		engine_hazard = engine != 0 ? (engine->events[bucket] + previous) / (engine->risk[bucket] + 1.0f) : previous;
-		previous = engine_hazard;
-		table[bucket] = request != 0 ?
-			(request->events[bucket] + SPARK_SPECULATION_FRAME_REQUEST_WEIGHT * engine_hazard) / (request->risk[bucket] + SPARK_SPECULATION_FRAME_REQUEST_WEIGHT) :
-			engine_hazard;
-		if ( table[bucket] > 1.0f )
-			table[bucket] = 1.0f;
+	float tbl[SPARK_SPECULATION_FRAME_DEPTH_BUCKETS], surv = 1.0f, exp_tok = 1.0f;
+	uint32_t i;
+	HazardTable(eng, req, tbl);
+	for (i = 1u; i <= drafts; i++) {
+		surv *= 1.0f - tbl[SparkSpeculationFrameDepthBucket(i)];
+		exp_tok += surv;
 	}
+	return exp_tok;
 }
 
-float SparkSpeculationHazardAt(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request, uint32_t bucket)
+static void CostUpdate(SparkSpeculationCost *c, float rows, float ns, float w)
 {
-	float table[SPARK_SPECULATION_FRAME_DEPTH_BUCKETS];
-	SparkSpeculationHazardTable(engine,request,table);
-	return(table[bucket < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_DEPTH_BUCKETS - 1u]);
+	c->ns += w * (ns - c->ns);
+	c->rows += w * (rows - c->rows);
+	c->samples += 1.0f;
 }
 
-float SparkSpeculationFrameExpected(const SparkSpeculationHazard *engine, const SparkSpeculationHazard *request, uint32_t drafts)
+static void CostObserve(SparkSpeculationCost *c, float rows, float ns)
 {
-	float table[SPARK_SPECULATION_FRAME_DEPTH_BUCKETS],survival = 1.0f,expected = 1.0f;
-	uint32_t index;
-	SparkSpeculationHazardTable(engine,request,table);
-	for (index=1u; index<=drafts; index++) {
-		survival *= 1.0f - table[SparkSpeculationFrameDepthBucket(index)];
-		expected += survival;
-	}
-	return(expected);
+	float w = (!c->samples || (c->samples == 1.0f && ns < c->ns)) ?
+		1.0f : SPARK_SPECULATION_FRAME_COST_WEIGHT;
+	CostUpdate(c, rows, ns, w);
 }
 
-#define SPARK_SPECULATION_FRAME_COLD_RATIO 1.4f
-
-static void SparkSpeculationCostUpdate(SparkSpeculationCost *cost, float rows, float ns, float weight)
+static uint32_t CostUsable(const SparkSpeculationCost *c, uint64_t obs, uint32_t fresh)
 {
-	cost->ns += weight * (ns - cost->ns);
-	cost->rows += weight * (rows - cost->rows);
-	cost->samples += 1.0f;
+	return c->samples != 0.0f && (!fresh || obs - c->seen <= SPARK_SPECULATION_FRAME_STALE_FRAMES);
 }
 
-static void SparkSpeculationCostObserve(SparkSpeculationCost *cost, float rows, float ns)
+void SparkSpeculationFrameObserveFrame(
+	SparkSpeculationFrameModel *m, uint32_t rows, uint32_t ctx, uint64_t ns)
 {
-	const float weight = (cost->samples == 0.0f || (cost->samples == 1.0f && ns < cost->ns)) ? 1.0f : SPARK_SPECULATION_FRAME_COST_WEIGHT;
-	SparkSpeculationCostUpdate(cost,rows,ns,weight);
-}
-
-static uint32_t SparkSpeculationCostUsable(const SparkSpeculationCost *cost, uint64_t observed, uint32_t fresh)
-{
-	if ( cost->samples == 0.0f ) return(0u);
-	return(fresh == 0u || observed - cost->seen <= SPARK_SPECULATION_FRAME_STALE_FRAMES ? 1u : 0u);
-}
-
-void SparkSpeculationFrameObserveFrame(SparkSpeculationFrameModel *model, uint32_t rows, uint32_t context, uint64_t ns)
-{
-	uint32_t bucket;
-	SparkSpeculationCost *cost;
+	uint32_t b;
+	SparkSpeculationCost *c;
 	float prior;
-	if ( model == 0 || rows == 0u || ns == 0u ) return;
-	bucket = SparkSpeculationFrameContextBucket(context);
-	cost = &model->frame[bucket][SparkSpeculationFrameRowBucket(rows)];
-	prior = (cost->samples == 0.0f && cost->seen == 0u) ? SparkSpeculationFrameCost(model,rows,context) : 0.0f;
-	if ( prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior ) {
-		cost->seen = model->observed[bucket] + 1u;
+	if (!m || !rows || !ns)
+		return;
+	b = SparkSpeculationFrameContextBucket(ctx);
+	c = &m->frame[b][SparkSpeculationFrameRowBucket(rows)];
+	prior = (!c->samples && !c->seen) ? SparkSpeculationFrameCost(m, rows, ctx) : 0.0f;
+	if (prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior) {
+		c->seen = m->observed[b] + 1u;
 		return;
 	}
-	model->observed[bucket]++;
-	if ( SparkSpeculationCostUsable(cost,model->observed[bucket],1u) == 0u )
-		cost->samples = 0.0f;
-	SparkSpeculationCostObserve(cost,(float)rows,(float)ns);
-	cost->seen = model->observed[bucket];
+	m->observed[b]++;
+	if (!CostUsable(c, m->observed[b], 1u))
+		c->samples = 0.0f;
+	CostObserve(c, (float)rows, (float)ns);
+	c->seen = m->observed[b];
 }
 
-void SparkSpeculationFrameObserveChain(SparkSpeculationFrameModel *model, uint32_t steps, uint32_t context, uint64_t ns)
+void SparkSpeculationFrameObserveChain(
+	SparkSpeculationFrameModel *m, uint32_t steps, uint32_t ctx, uint64_t ns)
 {
-	const uint32_t bucket = SparkSpeculationFrameContextBucket(context);
-	if ( model == 0 || steps == 0u || ns == 0u ) return;
-	if ( steps == 1u )
-		SparkSpeculationCostObserve(&model->single[bucket],1.0f,(float)ns);
+	uint32_t b = SparkSpeculationFrameContextBucket(ctx);
+	if (!m || !steps || !ns)
+		return;
+	if (steps == 1u)
+		CostObserve(&m->single[b], 1.0f, (float)ns);
 	else
-		SparkSpeculationCostObserve(&model->token[bucket],1.0f,(float)ns / (float)steps);
+		CostObserve(&m->token[b], 1.0f, (float)ns / (float)steps);
 }
 
-static float SparkSpeculationCostNearest(const SparkSpeculationCost *costs, uint32_t context)
+static float CostNearest(const SparkSpeculationCost *costs, uint32_t ctx)
 {
-	const uint32_t bucket = SparkSpeculationFrameContextBucket(context);
-	uint32_t distance;
-	for (distance=0u; distance<SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; distance++) {
-		if ( bucket + distance < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS && costs[bucket + distance].samples != 0.0f )
-			return(costs[bucket + distance].ns);
-		if ( distance <= bucket && costs[bucket - distance].samples != 0.0f )
-			return(costs[bucket - distance].ns);
+	uint32_t b = SparkSpeculationFrameContextBucket(ctx), d;
+	for (d = 0u; d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; d++) {
+		if (b + d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS && costs[b + d].samples != 0.0f)
+			return costs[b + d].ns;
+		if (d <= b && costs[b - d].samples != 0.0f)
+			return costs[b - d].ns;
 	}
-	return(0.0f);
+	return 0.0f;
 }
 
-float SparkSpeculationFrameTokenCost(const SparkSpeculationFrameModel *model, uint32_t context)
+float SparkSpeculationFrameTokenCost(const SparkSpeculationFrameModel *m, uint32_t ctx)
 {
-	float cost;
-	if ( model == 0 ) return(0.0f);
-	cost = SparkSpeculationCostNearest(model->token,context);
-	return(cost != 0.0f ? cost : SparkSpeculationCostNearest(model->single,context));
+	float c = m ? CostNearest(m->token, ctx) : 0.0f;
+	return !m || c != 0.0f ? c : CostNearest(m->single, ctx);
 }
 
-float SparkSpeculationFrameSingleCost(const SparkSpeculationFrameModel *model, uint32_t context)
+float SparkSpeculationFrameSingleCost(const SparkSpeculationFrameModel *m, uint32_t ctx)
 {
-	float cost;
-	if ( model == 0 ) return(0.0f);
-	cost = SparkSpeculationCostNearest(model->single,context);
-	return(cost != 0.0f ? cost : SparkSpeculationCostNearest(model->token,context));
+	float c = m ? CostNearest(m->single, ctx) : 0.0f;
+	return !m || c != 0.0f ? c : CostNearest(m->token, ctx);
 }
 
-void SparkSpeculationFrameObserveBatchStep(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t steps, uint32_t context, uint64_t ns)
+void SparkSpeculationObserveBatchStep(
+	SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t steps, uint32_t ctx, uint64_t ns)
 {
-	if ( model == 0 || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES || steps == 0u || ns == 0u )
+	if (!m || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES)
 		return;
-	SparkSpeculationCostObserve(&model->batch_step[SparkSpeculationFrameContextBucket(context)][lanes - 1u],(float)lanes,(float)ns / (float)steps);
+	if (steps && ns)
+		CostObserve(&m->batch_step[SparkSpeculationFrameContextBucket(ctx)][lanes - 1u],
+			(float)lanes, (float)ns / (float)steps);
 }
 
-void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows, uint32_t context, uint64_t ns)
+static void BatchAnchorUpdate(
+	SparkSpeculationCost *anc, float step, uint32_t lanes, float fns, uint64_t obs)
 {
-	uint32_t bucket;
-	SparkSpeculationCost *cost,*anchor;
-	float step,prior,weight,cand;
-	if ( model == 0 || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES || rows <= lanes || ns == 0u )
+	float cand = fns > step ? 0.5f * (step + fns) : step;
+	if (!(step > 0.0f))
 		return;
-	bucket = SparkSpeculationFrameContextBucket(context);
-	if ( model->batch_lanes[bucket] != lanes ) {
-		memset(model->batch_frame[bucket],0,sizeof(model->batch_frame[bucket]));
-		model->batch_observed[bucket] = 0u;
-		model->batch_lanes[bucket] = lanes;
+	if (!anc->samples)
+		*anc = (SparkSpeculationCost){ step, (float)lanes, 1.0f, obs };
+	else if (anc->samples == 1.0f && cand < anc->ns)
+		anc->ns = cand;
+}
+
+static float BatchWeight(const SparkSpeculationCost *c, float fns)
+{
+	if (!c->samples || (c->samples == 1.0f && fns < c->ns))
+		return 1.0f;
+	if (fns > SPARK_SPECULATION_FRAME_COLD_RATIO * c->ns)
+		return SPARK_SPECULATION_FRAME_COST_WEIGHT;
+	return fns > c->ns ? 0.5f : 0.25f;
+}
+
+void SparkSpeculationObserveBatchFrame(
+	SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t rows, uint32_t ctx, uint64_t ns)
+{
+	uint32_t b;
+	SparkSpeculationCost *c, *anc;
+	float step, prior, fns = (float)ns;
+	if (!m || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES)
+		return;
+	if (rows <= lanes || !ns)
+		return;
+	b = SparkSpeculationFrameContextBucket(ctx);
+	if (m->batch_lanes[b] != lanes) {
+		memset(m->batch_frame[b], 0, sizeof(m->batch_frame[b]));
+		m->batch_observed[b] = 0u;
+		m->batch_lanes[b] = lanes;
 	}
-	cost = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(rows)];
-	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
-	prior = (cost->samples == 0.0f && cost->seen == 0u && (step > 0.0f || model->batch_observed[bucket] != 0u)) ? SparkSpeculationFrameBatchCost(model,lanes,rows,context) : 0.0f;
-	if ( prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior ) {
-		cost->seen = model->batch_observed[bucket] + 1u;
+	c = &m->batch_frame[b][SparkSpeculationFrameRowBucket(rows)];
+	step = SparkSpeculationBatchStepCost(m, lanes, ctx);
+	prior = (!c->samples && !c->seen && (step > 0.0f || m->batch_observed[b])) ?
+		SparkSpeculationFrameBatchCost(m, lanes, rows, ctx) : 0.0f;
+	if (prior > 0.0f && fns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior) {
+		c->seen = m->batch_observed[b] + 1u;
 		return;
 	}
-	model->batch_observed[bucket]++;
-	if ( step == 0.0f )
-		step = SparkSpeculationFrameTokenCost(model,context);
-	anchor = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(lanes)];
-	if ( SparkSpeculationCostUsable(cost,model->batch_observed[bucket],1u) == 0u )
-		cost->samples = 0.0f;
-	if ( step > 0.0f ) {
-		cand = (float)ns > step ? 0.5f * (step + (float)ns) : step;
-		if ( anchor->samples == 0.0f )
-			*anchor = (SparkSpeculationCost){ step, (float)lanes, 1.0f, model->batch_observed[bucket] };
-		else if ( anchor->samples == 1.0f && cost->samples == 1.0f && (float)ns < cost->ns && cand < anchor->ns )
-			anchor->ns = cand;
+	m->batch_observed[b]++;
+	if (step == 0.0f)
+		step = SparkSpeculationFrameTokenCost(m, ctx);
+	anc = &m->batch_frame[b][SparkSpeculationFrameRowBucket(lanes)];
+	if (!CostUsable(c, m->batch_observed[b], 1u))
+		c->samples = 0.0f;
+	if (!anc->samples || (c->samples == 1.0f && fns < c->ns))
+		BatchAnchorUpdate(anc, step, lanes, fns, m->batch_observed[b]);
+	CostUpdate(c, (float)rows, fns, BatchWeight(c, fns));
+	c->seen = m->batch_observed[b];
+}
+
+static uint32_t FrameBatchSlot(
+	const SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t ctx)
+{
+	uint32_t b = SparkSpeculationFrameContextBucket(ctx), d;
+	if (!m || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES)
+		return SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS;
+	for (d = 0u; d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; d++) {
+		if (b + d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS &&
+			m->batch_lanes[b + d] == lanes && m->batch_observed[b + d])
+			return b + d;
+		if (d && d <= b && m->batch_lanes[b - d] == lanes && m->batch_observed[b - d])
+			return b - d;
 	}
-	if ( cost->samples == 0.0f || (cost->samples == 1.0f && (float)ns < cost->ns) )
-		weight = 1.0f;
-	else if ( (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * cost->ns )
-		weight = SPARK_SPECULATION_FRAME_COST_WEIGHT;
-	else
-		weight = (float)ns > cost->ns ? 0.5f : 0.25f;
-	SparkSpeculationCostUpdate(cost,(float)rows,(float)ns,weight);
-	cost->seen = model->batch_observed[bucket];
+	return SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS;
 }
 
-static uint32_t SparkSpeculationFrameBatchSlot(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context)
+uint32_t SparkSpeculationFrameBatchObserved(
+	const SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t ctx)
 {
-	const uint32_t bucket = SparkSpeculationFrameContextBucket(context);
-	uint32_t distance;
-	for (distance=0u; model != 0 && lanes >= 2u && lanes <= SPARK_SPECULATION_FRAME_BATCH_LANES && distance<SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; distance++) {
-		if ( bucket + distance < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS && model->batch_lanes[bucket + distance] == lanes && model->batch_observed[bucket + distance] != 0u )
-			return(bucket + distance);
-		if ( distance != 0u && distance <= bucket && model->batch_lanes[bucket - distance] == lanes && model->batch_observed[bucket - distance] != 0u )
-			return(bucket - distance);
+	return FrameBatchSlot(m, lanes, ctx) < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS;
+}
+
+float SparkSpeculationBatchStepCost(
+	const SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t ctx)
+{
+	uint32_t b = SparkSpeculationFrameContextBucket(ctx), d;
+	if (!m || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES)
+		return 0.0f;
+	for (d = 0u; d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; d++) {
+		if (b + d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS &&
+			m->batch_step[b + d][lanes - 1u].samples != 0.0f)
+			return m->batch_step[b + d][lanes - 1u].ns;
+		if (d && d <= b && m->batch_step[b - d][lanes - 1u].samples != 0.0f)
+			return m->batch_step[b - d][lanes - 1u].ns;
 	}
-	return(SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS);
+	return 0.0f;
 }
 
-uint32_t SparkSpeculationFrameBatchObserved(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context)
+static float ExtrapolateBelow(
+	const SparkSpeculationCost *row, uint32_t bl, float rows, uint64_t obs, uint32_t fresh)
 {
-	return(SparkSpeculationFrameBatchSlot(model,lanes,context) < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS ? 1u : 0u);
-}
-
-float SparkSpeculationFrameBatchStepCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context)
-{
-	const uint32_t bucket = SparkSpeculationFrameContextBucket(context);
-	uint32_t distance;
-	if ( model == 0 || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES ) return(0.0f);
-	for (distance=0u; distance<SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; distance++) {
-		if ( bucket + distance < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS && model->batch_step[bucket + distance][lanes - 1u].samples != 0.0f )
-			return(model->batch_step[bucket + distance][lanes - 1u].ns);
-		if ( distance != 0u && distance <= bucket && model->batch_step[bucket - distance][lanes - 1u].samples != 0.0f )
-			return(model->batch_step[bucket - distance][lanes - 1u].ns);
+	uint32_t i;
+	for (i = bl; i-- > 0u;) {
+		if (!CostUsable(&row[i], obs, fresh) || !(row[i].rows < row[bl].rows))
+			continue;
+		float span = row[bl].rows - row[i].rows, raw = (row[bl].ns - row[i].ns) / span, cap, sl;
+		if (raw < 0.0f && rows > 16.0f)
+			continue;
+		cap = row[bl].ns / (span < 4.0f ? row[bl].rows + 8.0f : row[bl].rows);
+		sl = raw > cap ? cap : raw;
+		return row[bl].ns + (sl > 0.0f ? sl : 0.0f) * (rows - row[bl].rows);
 	}
-	return(0.0f);
+	return row[bl].ns * (rows + 8.0f) / (row[bl].rows + 8.0f);
 }
 
-static float SparkSpeculationFrameRowEstimate(const SparkSpeculationCost *row, float rows, uint64_t observed, uint32_t fresh)
+static float FrameRowEstimate(
+	const SparkSpeculationCost *row, float rows, uint64_t obs, uint32_t fresh)
 {
-	int32_t below = -1,above = -1;
-	uint32_t bucket = SparkSpeculationFrameRowBucket((uint32_t)rows),index;
-	if ( SparkSpeculationCostUsable(&row[bucket],observed,fresh) != 0u && row[bucket].rows == rows )
-		return(row[bucket].ns);
-	for (index=0u; index<SPARK_SPECULATION_FRAME_ROW_BUCKETS; index++)
-		if ( SparkSpeculationCostUsable(&row[index],observed,fresh) != 0u ) {
-			if ( row[index].rows <= rows )
-				below = (int32_t)index;
-			else if ( above < 0 )
-				above = (int32_t)index;
+	int32_t bl = -1, ab = -1;
+	uint32_t b = SparkSpeculationFrameRowBucket((uint32_t)rows), i;
+	if (CostUsable(&row[b], obs, fresh) && row[b].rows == rows)
+		return row[b].ns;
+	for (i = 0u; i < SPARK_SPECULATION_FRAME_ROW_BUCKETS; i++)
+		if (CostUsable(&row[i], obs, fresh)) {
+			if (row[i].rows <= rows)
+				bl = (int32_t)i;
+			else if (ab < 0)
+				ab = (int32_t)i;
 		}
-	if ( below >= 0 && above >= 0 )
-		return(row[below].ns + (row[above].ns - row[below].ns) * (rows - row[below].rows) / (row[above].rows - row[below].rows));
-	if ( below >= 0 ) {
-		for (index=(uint32_t)below; index-- > 0u;)
-			if ( SparkSpeculationCostUsable(&row[index],observed,fresh) != 0u && row[index].rows < row[below].rows ) {
-				const float span = row[below].rows - row[index].rows, raw = (row[below].ns - row[index].ns) / span;
-				if ( raw < 0.0f && rows > 16.0f ) continue;
-				const float cap = span < 4.0f ? row[below].ns / (row[below].rows + 8.0f) : row[below].ns / row[below].rows;
-				const float slope = raw > cap ? cap : raw;
-				return(row[below].ns + (slope > 0.0f ? slope : 0.0f) * (rows - row[below].rows));
-			}
-		return(row[below].ns * (rows + 8.0f) / (row[below].rows + 8.0f));
+	if (bl >= 0 && ab >= 0)
+		return row[bl].ns + (row[ab].ns - row[bl].ns) *
+			(rows - row[bl].rows) / (row[ab].rows - row[bl].rows);
+	if (bl >= 0)
+		return ExtrapolateBelow(row, (uint32_t)bl, rows, obs, fresh);
+	return ab >= 0 ? row[ab].ns * (rows + 8.0f) / (row[ab].rows + 8.0f) : 0.0f;
+}
+
+static float FrameRowCost(const SparkSpeculationCost *row, float rows, uint64_t obs)
+{
+	float all = FrameRowEstimate(row, rows, obs, 0u), fr = FrameRowEstimate(row, rows, obs, 1u);
+	return fr != 0.0f && fr < all ? fr : all;
+}
+
+float SparkSpeculationFrameCost(
+	const SparkSpeculationFrameModel *m, uint32_t rows, uint32_t ctx)
+{
+	uint32_t b = SparkSpeculationFrameContextBucket(ctx), d;
+	float c;
+	if (!m || !rows)
+		return 0.0f;
+	for (d = 0u; d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; d++) {
+		c = b + d < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS ?
+			FrameRowCost(m->frame[b + d], (float)rows, m->observed[b + d]) : 0.0f;
+		if (c != 0.0f)
+			return c;
+		c = d && d <= b ? FrameRowCost(m->frame[b - d], (float)rows, m->observed[b - d]) : 0.0f;
+		if (c != 0.0f)
+			return c;
 	}
-	if ( above >= 0 ) return(row[above].ns * (rows + 8.0f) / (row[above].rows + 8.0f));
-	return(0.0f);
+	return SparkSpeculationFrameSingleCost(m, ctx) * (1.0f + (float)(rows - 1u) / 8.0f);
 }
 
-static float SparkSpeculationFrameRowCost(const SparkSpeculationCost *row, float rows, uint64_t observed)
+float SparkSpeculationFrameBatchSpread(
+	const SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t ctx)
 {
-	const float all = SparkSpeculationFrameRowEstimate(row,rows,observed,0u);
-	const float fresh = SparkSpeculationFrameRowEstimate(row,rows,observed,1u);
-	return(fresh != 0.0f && fresh < all ? fresh : all);
+	float step, single;
+	if (lanes < 2u)
+		return 0.0f;
+	step = SparkSpeculationBatchStepCost(m, lanes, ctx);
+	single = SparkSpeculationFrameCost(m, lanes, ctx);
+	return step != 0.0f && single != 0.0f && step > single ? step - single : 0.0f;
 }
 
-float SparkSpeculationFrameCost(const SparkSpeculationFrameModel *model, uint32_t rows, uint32_t context)
+static uint32_t FrameHasRows(const SparkSpeculationFrameModel *m, uint32_t min_rows)
 {
-	const uint32_t bucket = SparkSpeculationFrameContextBucket(context);
-	uint32_t distance;
-	float cost,single;
-	if ( model == 0 || rows == 0u ) return(0.0f);
-	for (distance=0u; distance<SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; distance++) {
-		if ( bucket + distance < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS &&
-			(cost = SparkSpeculationFrameRowCost(model->frame[bucket + distance],(float)rows,model->observed[bucket + distance])) != 0.0f )
-			return(cost);
-		if ( distance != 0u && distance <= bucket &&
-			(cost = SparkSpeculationFrameRowCost(model->frame[bucket - distance],(float)rows,model->observed[bucket - distance])) != 0.0f )
-			return(cost);
+	uint32_t c, b;
+	for (c = 0u; m && c < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; c++)
+		for (b = 0u; b < SPARK_SPECULATION_FRAME_ROW_BUCKETS; b++)
+			if (CostUsable(&m->frame[c][b], m->observed[c], 0u) &&
+				m->frame[c][b].rows >= (float)min_rows)
+				return 1u;
+	return 0u;
+}
+
+float SparkSpeculationFrameBatchCost(
+	const SparkSpeculationFrameModel *m, uint32_t lanes, uint32_t rows, uint32_t ctx)
+{
+	uint32_t slot;
+	float c, step, base;
+	if (lanes < 2u)
+		return SparkSpeculationFrameCost(m, rows, ctx);
+	slot = rows >= lanes ? FrameBatchSlot(m, lanes, ctx) : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS;
+	if (slot < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS) {
+		c = FrameRowEstimate(m->batch_frame[slot], (float)rows, m->batch_observed[slot], 1u);
+		if (c == 0.0f)
+			c = FrameRowEstimate(m->batch_frame[slot], (float)rows, m->batch_observed[slot], 0u);
+		if (c != 0.0f)
+			return c;
 	}
-	single = SparkSpeculationFrameSingleCost(model,context);
-	return(single * (1.0f + (float)(rows - 1u) / 8.0f));
-}
-
-float SparkSpeculationFrameBatchSpread(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t context)
-{
-	float step,single;
-	if ( lanes < 2u ) return(0.0f);
-	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
-	single = SparkSpeculationFrameCost(model,lanes,context);
-	return(step != 0.0f && single != 0.0f && step > single ? step - single : 0.0f);
-}
-
-static uint32_t SparkSpeculationFrameHasRows(const SparkSpeculationFrameModel *model, uint32_t min_rows)
-{
-	uint32_t ctx,bucket;
-	if ( model == 0 ) return(0u);
-	for (ctx=0u; ctx<SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS; ctx++)
-		for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_ROW_BUCKETS; bucket++)
-			if ( SparkSpeculationCostUsable(&model->frame[ctx][bucket],model->observed[ctx],0u) != 0u && model->frame[ctx][bucket].rows >= (float)min_rows )
-				return(1u);
-	return(0u);
-}
-
-float SparkSpeculationFrameBatchCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows, uint32_t context)
-{
-	const uint32_t slot = lanes >= 2u && rows >= lanes ? SparkSpeculationFrameBatchSlot(model,lanes,context) : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS;
-	float cost,step,base;
-	if ( lanes < 2u ) return(SparkSpeculationFrameCost(model,rows,context));
-	if ( slot < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS &&
-		((cost = SparkSpeculationFrameRowEstimate(model->batch_frame[slot],(float)rows,model->batch_observed[slot],1u)) != 0.0f ||
-		 (cost = SparkSpeculationFrameRowEstimate(model->batch_frame[slot],(float)rows,model->batch_observed[slot],0u)) != 0.0f) )
-		return(cost);
-	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
-	base = SparkSpeculationFrameHasRows(model,lanes) != 0u ? SparkSpeculationFrameCost(model,lanes,context) : 0.0f;
-	if ( base != 0.0f && (step == 0.0f || base <= step) && (cost = SparkSpeculationFrameCost(model,rows,context)) != 0.0f )
-		return(cost + SparkSpeculationFrameBatchSpread(model,lanes,context));
-	if ( step != 0.0f && rows >= lanes ) return(step * (1.0f + (float)(rows - lanes) / (float)(2u * lanes)));
-	cost = SparkSpeculationFrameCost(model,rows,context);
-	return(cost != 0.0f ? cost + SparkSpeculationFrameBatchSpread(model,lanes,context) : 0.0f);
+	step = SparkSpeculationBatchStepCost(m, lanes, ctx);
+	base = FrameHasRows(m, lanes) ? SparkSpeculationFrameCost(m, lanes, ctx) : 0.0f;
+	c = SparkSpeculationFrameCost(m, rows, ctx);
+	if (base != 0.0f && (step == 0.0f || base <= step) && c != 0.0f)
+		return c + SparkSpeculationFrameBatchSpread(m, lanes, ctx);
+	if (step != 0.0f && rows >= lanes)
+		return step * (1.0f + (float)(rows - lanes) / (float)(2u * lanes));
+	return c != 0.0f ? c + SparkSpeculationFrameBatchSpread(m, lanes, ctx) : 0.0f;
 }
 
 float SparkSpeculationFrameScore(float rate, float cost, float plain_ns, uint32_t lanes)
 {
-	float excess;
-	if ( !(rate > 0.0f) ) return(0.0f);
-	if ( !(plain_ns > 0.0f) || cost <= plain_ns ) return(rate);
-	if ( lanes > 1u ) return(rate / (0.25f + 0.75f * cost / plain_ns));
-	excess = cost / plain_ns - 2.0f;
-	return(excess > 0.0f ? rate / (1.0f + 0.25f * excess * excess) : rate);
+	float ex;
+	if (!(rate > 0.0f))
+		return 0.0f;
+	if (!(plain_ns > 0.0f) || cost <= plain_ns)
+		return rate;
+	if (lanes > 1u)
+		return rate / (0.25f + 0.75f * cost / plain_ns);
+	ex = cost / plain_ns - 2.0f;
+	return ex > 0.0f ? rate / (1.0f + 0.25f * ex * ex) : rate;
 }
 
-static uint32_t SparkSpeculationFrameFreeDrafts(const SparkSpeculationFrameModel *model, const SparkSpeculationFrameRequest *request, uint32_t lanes,
-	uint32_t feasible, float chain_token_ns)
+static uint32_t FrameFreeDrafts(const FrameCtx *x, uint32_t feasible, float chain_ns)
 {
-	const float plain = request->base_rows != 0u ? SparkSpeculationFrameBatchCost(model,lanes,request->base_rows + 1u,request->context) : chain_token_ns;
-	uint32_t drafts,free_drafts = 1u;
-	float cost;
-	if ( plain == 0.0f ) return(1u);
-	for (drafts=2u; drafts<=feasible; drafts++) {
-		cost = SparkSpeculationFrameBatchCost(model,lanes,request->base_rows + drafts + 1u,request->context);
-		if ( cost > 0.0f && cost <= SPARK_SPECULATION_FRAME_MARGIN * plain )
-			free_drafts = drafts;
+	float plain = x->req->base_rows ?
+		SparkSpeculationFrameBatchCost(x->m, x->lanes, x->req->base_rows + 1u, x->req->context) :
+		chain_ns;
+	uint32_t d, best = 1u;
+	if (plain == 0.0f)
+		return 1u;
+	for (d = 2u; d <= feasible; d++) {
+		float c = SparkSpeculationFrameBatchCost(
+			x->m, x->lanes, x->req->base_rows + d + 1u, x->req->context);
+		if (c > 0.0f && c <= SPARK_SPECULATION_FRAME_MARGIN * plain)
+			best = d;
 	}
-	return(free_drafts);
+	return best;
 }
 
-static void SparkSpeculationFrameProbe(const SparkSpeculationFrameModel *model, const SparkSpeculationHazard *engine_hazard, const SparkSpeculationHazard *request_hazard,
-	const SparkSpeculationFrameRequest *request, uint32_t lanes, uint32_t limit, SparkSpeculationFrameChoice *choice) {
-	uint32_t drafts = SparkSpeculationFrameFreeDrafts(model,request,lanes,limit,choice->chain_token_ns);
-	float cost;
-	if ( drafts > SPARK_SPECULATION_FRAME_PROBE_DRAFTS ) drafts = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
-	cost = SparkSpeculationFrameBatchCost(model,lanes,request->base_rows + drafts + 1u,request->context);
-	if ( request->cost_cap_ns != 0.0f && cost > request->cost_cap_ns ) { choice->drafts = 0u; choice->expected_tokens = 0.0f; choice->frame_ns = 0.0f; return; }
-	choice->drafts = drafts; choice->probe = 1u;
-	choice->expected_tokens = SparkSpeculationFrameExpected(engine_hazard,request_hazard,drafts); choice->frame_ns = cost;
-}
-
-const SparkSpeculationHazard *SparkSpeculationFrameClassHazard(const SparkSpeculationFrameModel *model, uint32_t frame_class, uint32_t inherit)
+static void FrameProbe(const FrameCtx *x, uint32_t lim, SparkSpeculationFrameChoice *ch)
 {
-	uint32_t base = frame_class >= SPARK_SPECULATION_FRAME_MATCH_CLASSES ? SPARK_SPECULATION_FRAME_MATCH_CLASSES : 0u, fallback = frame_class;
-	if ( inherit != 0u && frame_class < 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && model->classes[frame_class].frames == 0u )
-		while ( fallback > base )
-			if ( model->classes[--fallback].frames != 0u ) return(&model->classes[fallback]);
-	return(&model->classes[frame_class]);
-}
-
-void SparkSpeculationFrameChoose(const SparkSpeculationFrameModel *model, const SparkSpeculationHazard *request_hazard,
-	const SparkSpeculationFrameRequest *request, SparkSpeculationFrameChoice *choice)
-{
-	const SparkSpeculationHazard *engine_hazard;
-	const uint32_t candidate_count = (uint32_t)(sizeof(SparkSpeculationFrameCandidates) / sizeof(SparkSpeculationFrameCandidates[0]));
-	float best_score = 0.0f,expected,cost,plain_ns;
-	uint32_t index,drafts,feasible,pass,lanes,frame_class;
-	memset(choice,0,sizeof(*choice));
-	if ( model == 0 || request == 0 || request->feasible == 0u ) return;
-	feasible = request->feasible < SPARK_SPECULATION_FRAME_MAX_DRAFTS ? request->feasible : SPARK_SPECULATION_FRAME_MAX_DRAFTS;
-	choice->chain_token_ns = SparkSpeculationFrameTokenCost(model,request->context);
-	if ( choice->chain_token_ns == 0.0f && request->base_rows == 0u ) return;
-	lanes = request->lanes > 1u ? request->lanes : 1u;
-	frame_class = SparkSpeculationFrameClass(request->match_length,request->sampled);
-	engine_hazard = SparkSpeculationFrameClassHazard(model,frame_class,lanes == 1u && feasible > 8u ? 1u : 0u);
-	if ( engine_hazard != &model->classes[frame_class] && feasible > SPARK_SPECULATION_FRAME_PROBE_DRAFTS )
-		feasible = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
-	if ( engine_hazard->frames == 0u ) {
-		SparkSpeculationFrameProbe(model,engine_hazard,request_hazard,request,lanes,feasible,choice);
+	uint32_t d = FrameFreeDrafts(x, lim, ch->chain_token_ns);
+	float c;
+	if (d > SPARK_SPECULATION_FRAME_PROBE_DRAFTS)
+		d = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
+	c = SparkSpeculationFrameBatchCost(x->m, x->lanes, x->req->base_rows + d + 1u, x->req->context);
+	if (x->req->cost_cap_ns != 0.0f && c > x->req->cost_cap_ns) {
+		ch->drafts = 0u;
+		ch->expected_tokens = 0.0f;
+		ch->frame_ns = 0.0f;
 		return;
 	}
-	if ( request_hazard != 0 && request->proven_drafts != 0u && SPARK_SPECULATION_FRAME_GROWTH * request->proven_drafts < feasible )
-		feasible = SPARK_SPECULATION_FRAME_GROWTH * request->proven_drafts;
-	plain_ns = request->base_rows != 0u ? SparkSpeculationFrameBatchCost(model,lanes,request->base_rows + 1u,request->context) : choice->chain_token_ns;
-	for (pass=request->minimum != 0u ? 0u : 1u; pass<2u && choice->drafts == 0u; pass++)
-		for (index=0u; index<=candidate_count; index++) {
-			float rate,score;
-			if ( index == candidate_count && choice->drafts != 0u && feasible > 3u ) continue;
-			drafts = index < candidate_count ? SparkSpeculationFrameCandidates[index] : feasible;
-			if ( drafts > feasible || (pass == 0u && drafts < request->minimum) ) continue;
-			cost = SparkSpeculationFrameBatchCost(model,lanes,request->base_rows + drafts + 1u,request->context);
-			if ( cost == 0.0f || (request->cost_cap_ns != 0.0f && cost > request->cost_cap_ns) ) continue;
-			expected = SparkSpeculationFrameExpected(engine_hazard,request_hazard,drafts);
-			rate = (request->base_tokens + expected) / cost;
-			if ( request->base_rows != 0u ? plain_ns != 0.0f && rate * plain_ns <= request->base_tokens + 1.0f : rate * choice->chain_token_ns < SPARK_SPECULATION_FRAME_MARGIN )
-				continue;
-			score = SparkSpeculationFrameScore(rate,cost,plain_ns,lanes);
-			if ( score > best_score ) {
-				best_score = score;
-				choice->drafts = drafts;
-				choice->expected_tokens = expected;
-				choice->frame_ns = cost;
-			}
-		}
-	if ( choice->drafts == 0u && engine_hazard != &model->classes[frame_class] && model->classes[frame_class].frames == 0u )
-		SparkSpeculationFrameProbe(model,&model->classes[frame_class],request_hazard,request,lanes,feasible,choice);
-	else if ( choice->drafts == 0u && request_hazard != 0 && request_hazard->frames == 0u && (request->match_length >= 8u || engine_hazard->frames < 4u) )
-		SparkSpeculationFrameProbe(model,engine_hazard,request_hazard,request,lanes,feasible,choice);
-	else if ( choice->drafts != 0u && request_hazard != 0 && request->proven_drafts == 0u )
-		SparkSpeculationFrameProbe(model,engine_hazard,request_hazard,request,lanes,choice->drafts,choice);
+	ch->drafts = d;
+	ch->probe = 1u;
+	ch->expected_tokens = SparkSpeculationFrameExpected(x->eh, x->rh, d);
+	ch->frame_ns = c;
+}
+
+const SparkSpeculationHazard *SparkSpeculationFrameClassHazard(
+	const SparkSpeculationFrameModel *m, uint32_t fc, uint32_t inherit)
+{
+	uint32_t base = fc >= SPARK_SPECULATION_FRAME_MATCH_CLASSES ?
+		SPARK_SPECULATION_FRAME_MATCH_CLASSES : 0u, fb = fc;
+	if (inherit && fc < 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && !m->classes[fc].frames)
+		while (fb > base)
+			if (m->classes[--fb].frames)
+				return &m->classes[fb];
+	return &m->classes[fc];
+}
+
+static void FrameEvalOne(
+	const FrameCtx *x, uint32_t d, float plain_ns, float *best, SparkSpeculationFrameChoice *ch)
+{
+	const SparkSpeculationFrameRequest *r = x->req;
+	float c = SparkSpeculationFrameBatchCost(x->m, x->lanes, r->base_rows + d + 1u, r->context);
+	float exp_tok, rate, sc;
+	if (c == 0.0f || (r->cost_cap_ns != 0.0f && c > r->cost_cap_ns))
+		return;
+	exp_tok = SparkSpeculationFrameExpected(x->eh, x->rh, d);
+	rate = (r->base_tokens + exp_tok) / c;
+	if (r->base_rows ? (plain_ns != 0.0f && rate * plain_ns <= r->base_tokens + 1.0f) :
+		(rate * ch->chain_token_ns < SPARK_SPECULATION_FRAME_MARGIN))
+		return;
+	sc = SparkSpeculationFrameScore(rate, c, plain_ns, x->lanes);
+	if (sc > *best) {
+		*best = sc;
+		ch->drafts = d;
+		ch->expected_tokens = exp_tok;
+		ch->frame_ns = c;
+	}
+}
+
+static void FrameSearch(
+	const FrameCtx *x, uint32_t feas, uint32_t min_d, float plain_ns, SparkSpeculationFrameChoice *ch)
+{
+	uint32_t n = (uint32_t)(sizeof(s_cands) / sizeof(s_cands[0])), i, d;
+	float best = 0.0f;
+	for (i = 0u; i <= n; i++) {
+		if (i == n && ch->drafts && feas > 3u)
+			continue;
+		d = i < n ? s_cands[i] : feas;
+		if (d <= feas && d >= min_d)
+			FrameEvalOne(x, d, plain_ns, &best, ch);
+	}
+}
+
+static void FrameTailProbe(
+	const FrameCtx *x, uint32_t fc, uint32_t feas, SparkSpeculationFrameChoice *ch)
+{
+	if (!ch->drafts && x->eh != &x->m->classes[fc] && !x->m->classes[fc].frames) {
+		FrameCtx own = *x;
+		own.eh = &x->m->classes[fc];
+		FrameProbe(&own, feas, ch);
+	} else if (!ch->drafts && x->rh && !x->rh->frames) {
+		if (x->req->match_length >= 8u || x->eh->frames < 4u)
+			FrameProbe(x, feas, ch);
+	} else if (ch->drafts && x->rh && !x->req->proven_drafts) {
+		FrameProbe(x, ch->drafts, ch);
+	}
+}
+
+void SparkSpeculationFrameChoose(
+	const SparkSpeculationFrameModel *m, const SparkSpeculationHazard *rh,
+	const SparkSpeculationFrameRequest *r, SparkSpeculationFrameChoice *ch)
+{
+	FrameCtx x;
+	uint32_t feas, fc;
+	float plain_ns;
+	memset(ch, 0, sizeof(*ch));
+	if (!m || !r || !r->feasible)
+		return;
+	feas = r->feasible < SPARK_SPECULATION_FRAME_MAX_DRAFTS ?
+		r->feasible : SPARK_SPECULATION_FRAME_MAX_DRAFTS;
+	ch->chain_token_ns = SparkSpeculationFrameTokenCost(m, r->context);
+	if (ch->chain_token_ns == 0.0f && !r->base_rows)
+		return;
+	x = (FrameCtx){ m, 0, rh, r, r->lanes > 1u ? r->lanes : 1u };
+	fc = SparkSpeculationFrameClass(r->match_length, r->sampled);
+	x.eh = SparkSpeculationFrameClassHazard(m, fc, x.lanes == 1u && feas > 8u);
+	if (x.eh != &m->classes[fc] && feas > SPARK_SPECULATION_FRAME_PROBE_DRAFTS)
+		feas = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
+	if (!x.eh->frames) {
+		FrameProbe(&x, feas, ch);
+		return;
+	}
+	if (rh && r->proven_drafts && SPARK_SPECULATION_FRAME_GROWTH * r->proven_drafts < feas)
+		feas = SPARK_SPECULATION_FRAME_GROWTH * r->proven_drafts;
+	plain_ns = r->base_rows ? SparkSpeculationFrameBatchCost(
+		m, x.lanes, r->base_rows + 1u, r->context) : ch->chain_token_ns;
+	if (r->minimum)
+		FrameSearch(&x, feas, r->minimum, plain_ns, ch);
+	if (!ch->drafts)
+		FrameSearch(&x, feas, 0u, plain_ns, ch);
+	FrameTailProbe(&x, fc, feas, ch);
 }
