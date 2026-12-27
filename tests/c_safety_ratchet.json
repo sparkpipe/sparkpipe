@@ -24,14 +24,6 @@
       "bare_int_types": 2,
       "hot_heap_allocs": 2
     },
-    "deployment/src/spark_release.c": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 4
-    },
-    "deployment/tools/sparkpipe_release_manager.c": {
-      "bare_int_types": 43,
-      "hot_heap_allocs": 2
-    },
     "inference/kernels/attn_shard_prefill.h": {
       "bare_int_types": 2,
       "hot_heap_allocs": 0
