@@ -370,19 +370,12 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
     if (SK4 == 0 || col < ffn) {
         ureg u32 chunks = param_u32(desc, 40) >> ((IS_NVFP == 1) ? 5 : 4);
         if constexpr (SK4 == 1) {
-            reg u32 w0 = col * chunks;
-            ureg u32 wu_off = ffn * chunks;
+            reg u32x2 woff = pack_u32x2(col * chunks, ffn * chunks);
             pipeline(2) for (reg u32 c = ((wid & 3) << 5) + lane_id(); c < chunks; c += 128) {
-                if constexpr (IS_NVFP == 1) {
-                    moe_nvfp_pair_step(desc, w0, wu_off, c, gu);
-                } else {
-                    fp8_pair_step(desc, w0, wu_off, c, gu);
-                }
+                pair_step_q(1 - IS_NVFP, desc, woff, c, gu);
             }
-        } else if constexpr (IS_NVFP == 1) {
-            moe_nvfp_pair(desc, col, chunks, gu);
         } else {
-            fp8_pair_loop(desc, col, chunks, gu);
+            pair_loop_q(1 - IS_NVFP, desc, col, chunks, gu);
         }
         warp_sum_down(gu[0]);
         warp_sum_down(gu[1]);
@@ -395,23 +388,21 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
         barrier();
         if ((wid & 3) == 0 && lane_id() == 0 && col < ffn) {
             reg u32 b = (wid >> 2) << 2;
-            gu[0] = (lds32(s_gu, b) + lds32(s_gu, b + 1)) + (lds32(s_gu, b + 2) + lds32(s_gu, b + 3));
-            gu[1] = (lds32(s_gu, 8 + b) + lds32(s_gu, 9 + b)) + (lds32(s_gu, 10 + b) + lds32(s_gu, 11 + b));
-            reg f32 gs = 1.0f;
-            if constexpr (IS_NVFP == 1) {
-                gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
-            }
-            reg f32 y = 0.0f;
-            g4_dense_act_f32(param_u32(desc, 48), gu[0] * gs, gu[1] * gs, u32_as_f32(param_u32(desc, 52)), y);
-            stg16(ptr_add(param_u64(desc, 32), col, 2), f32_to_bf16(y));
+            gu[0] = (lds32(s_gu, b) + lds32(s_gu, b + 1)) +
+                (lds32(s_gu, b + 2) + lds32(s_gu, b + 3));
+            gu[1] = (lds32(s_gu, 8 + b) + lds32(s_gu, 9 + b)) +
+                (lds32(s_gu, 10 + b) + lds32(s_gu, 11 + b));
         }
-    } else if (lane_id() == 0) {
+    }
+    if (lane_id() == 0 && (SK4 == 0 || ((wid & 3) == 0 && col < ffn))) {
         reg f32 gs = 1.0f;
         if constexpr (IS_NVFP == 1) {
             gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
         }
         reg f32 y = 0.0f;
-        g4_dense_act_f32(param_u32(desc, 48), gu[0] * gs, gu[1] * gs, u32_as_f32(param_u32(desc, 52)), y);
+        g4_dense_act_f32(
+            param_u32(desc, 48), gu[0] * gs, gu[1] * gs, u32_as_f32(param_u32(desc, 52)), y
+        );
         stg16(ptr_add(param_u64(desc, 32), col, 2), f32_to_bf16(y));
     }
     preexit();

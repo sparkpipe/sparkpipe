@@ -533,7 +533,7 @@ macro moe_cell_skinny_loop(BATCH, base, tile_stride, t0, t1, sub, act, srow, in_
     if (start >= end) { preexit(); return; } ureg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 sub = lane & 15; reg u32 half = lane >> 4; reg u64 base = ptr_add(ptr_add(weight, group, group_bytes), half * cells_param + nb, 272);
     ureg u32 t0 = (k_tiles * wid) >> 2; ureg u32 t1 = (k_tiles * (wid + 1)) >> 2; ureg u32 t_str = (cells_param << 1) * 272;
     for (ureg u32 first = start; first < end; first += BATCH) {
-        ureg u32 cnt = (end - first < BATCH) ? (end - first) : BATCH; reg u32 srow[BATCH]; reg f32 acc[BATCH];
+        ureg u32 cnt = (end - first < BATCH) ? (end - first) : BATCH; ureg u32 srow[BATCH]; reg f32 acc[BATCH];
         unroll (r = 0..BATCH) { srow[r] = 0; if (r < cnt) { srow[r] = ldg32_persist(ptr_add(route_source_token, first + r, 4)); } }
         moe_cell_skinny_loop(BATCH, base, t_str, t0, t1, sub, activation, srow, input_dim, cnt, acc);
         unroll (r = 0..BATCH) { if (r < cnt) { sts32(partial, ((wid * BATCH + r) << 5) + lane, acc[r]); } } barrier();
@@ -663,9 +663,11 @@ macro g5n_w1_fp8_col(BATCH, STRIDE, OFF, wp, sp, act, srow, cnt, hidden, c, acc)
     reg u32x4 vw_ = ldg128_stream(ptr_add(wp, c, 16)); reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sp, c >> 3, 4)));
     unroll (r_ = 0..BATCH) { if (r_ < cnt) { fp8_dot_regs(acc[r_ * STRIDE + OFF], sc_, vw_, ptr_add(act, srow[r_], hidden << 1), c); } } }
 macro g5n_w1_nv4_col(BATCH, wp, sp, gsc, act, srow, cnt, hidden, c, acc) {
-    reg u32x4 vw_ = ldg128_stream(ptr_add(wp, c, 16)); reg f32 s0_ = 1.0f; reg f32 s1_ = 1.0f;
-    nvfp4_ue4m3_decode(ldg8_persist(ptr_add(sp, c << 1, 1)), gsc, s0_); nvfp4_ue4m3_decode(ldg8_persist(ptr_add(sp, (c << 1) + 1, 1)), gsc, s1_);
-    unroll (r_ = 0..BATCH) { if (r_ < cnt) { reg u64 ap_ = ptr_add(ptr_add(act, srow[r_], hidden << 1), c << 2, 16); nvfp_half(acc[r_], s0_, vw_[0], vw_[1], ap_); nvfp_half(acc[r_], s1_, vw_[2], vw_[3], ptr_add(ap_, 2, 16)); } } }
+    reg f32 s_ = 1.0f;
+    unroll (h_ = 0..2) {
+        reg u32x2 vw_ = ldg64_stream(ptr_add(wp, (c << 1) + h_, 8));
+        nvfp4_ue4m3_decode(ldg8_persist(ptr_add(sp, (c << 1) + h_, 1)), gsc, s_);
+        unroll (r_ = 0..BATCH) { if (r_ < cnt) { nvfp_half(acc[r_], s_, vw_[0], vw_[1], ptr_add(ptr_add(act, srow[r_], hidden << 1), (c << 2) + (h_ << 1), 16)); } } } }
 macro g5n_w1_bf16_col(BATCH, STRIDE, OFF, wp, act, srow, cnt, hidden, c, acc) {
     reg u32x4 vw_ = ldg128_stream(ptr_add(wp, c, 16));
     unroll (r_ = 0..BATCH) { if (r_ < cnt) { reg u32x4 va_ = ldg128_persist(ptr_add(ptr_add(act, srow[r_], hidden << 1), c, 16)); bf16_dot8_regs(acc[r_ * STRIDE + OFF], vw_, va_); } } }
@@ -678,7 +680,7 @@ macro moe_g5n_w1_dot_rows(C, BATCH, exp_w1, exp_s1, exp, experts, exp_base, hidd
             g5n_w1_fp8_col(BATCH, 1, 0, wu_b, su_b, act, srow, cnt, hidden, c, a_up);
             g5n_w1_fp8_col(BATCH, 1, 0, wg_b, sg_b, act, srow, cnt, hidden, c, a_gt); } }
     else if constexpr (C.code == 3) {
-        reg f32 gsc = u32_as_f32(ldg32_persist(ptr_add(exp_s1, exp, 4))); ureg u64 sb = ptr_add(exp_s1, experts, 4);
+        ureg f32 gsc = u32_as_f32(ldg32_persist(ptr_add(exp_s1, exp, 4))); ureg u64 sb = ptr_add(exp_s1, experts, 4);
         ureg u64 wu_b = ptr_add(exp_w1, eb_ + ch, hidden >> 1); ureg u64 wg_b = ptr_add(exp_w1, eb_ + inter + ch, hidden >> 1);
         ureg u64 su_b = ptr_add(sb, eb_ + ch, hidden >> 4); ureg u64 sg_b = ptr_add(sb, eb_ + inter + ch, hidden >> 4);
         for (reg u32 c = lane; c < (hidden >> 5); c += 32) {

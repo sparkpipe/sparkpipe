@@ -702,18 +702,17 @@ import "stdlib/nvfp_mma.skl2";
     }
 }
 @export macro nvfp4_gu1r(w1g, s1g, w3g, s3g, wo, a_row, chunks32, sub_lane, g, u) {
-    g = 0.0f; u = 0.0f;
+    reg f32 gu_[2]; gu_[0] = 0.0f; gu_[1] = 0.0f;
     if (chunks32 != 0) {
-        reg u32 _wo = wo; reg u32 _vo = sub_lane;
-        pipeline(2) for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
+        reg u32 _wo = wo;
+        for (reg u32 _b = sub_lane; _b < chunks32; _b += 16) {
             reg u32x4 _gw = ldg128_stream(ptr_add(w1g, _wo + _b, 16));
             reg u32x4 _uw = ldg128_stream(ptr_add(w3g, _wo + _b, 16));
-            reg u64 _ap = ptr_add(a_row, _vo << 2, 16);
-            nvfp_one_w(g, ptr_add(s1g, _wo + _vo, 2), _gw, _ap);
-            nvfp_one_w(u, ptr_add(s3g, _wo + _vo, 2), _uw, _ap);
-            _vo = _vo + 16;
+            reg u64 _sp[2]; _sp[0] = ptr_add(s1g, _wo + _b, 2); _sp[1] = ptr_add(s3g, _wo + _b, 2);
+            nvfp_pair_w(gu_, _sp, _gw, _uw, ptr_add(a_row, _b << 2, 16));
         }
     }
+    g = gu_[0]; u = gu_[1];
 }
 @export macro nvfp4_w1w3_2r(w1_0, s1_0, w3_0, s3_0, w1_1, s1_1, w3_1, s3_1, a_row, chunks32, sub_lane, g0, u0, g1, u1) {
     nvfp4_gu1r(w1_0, s1_0, w3_0, s3_0, 0, a_row, chunks32, sub_lane, g0, u0);

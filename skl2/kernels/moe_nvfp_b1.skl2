@@ -3,36 +3,59 @@ import "stdlib/mma.skl2";
 import "stdlib/nvfp_mma.skl2";
 
 @export macro fp8_pair(gu, sc, wg, wu, ap) {
-    fp8_half(gu[0], sc[0], wg, ap);
-    fp8_half(gu[1], sc[1], wu, ap);
+    fp8_pair_w(gu, pack_u32x2(f32_as_u32(sc[0]), f32_as_u32(sc[1])), wg, wu, ap);
 }
 
-@export macro fp8_pair_step(desc, w0, wu_off, c, gu) {
-    reg u32x4 wg_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + c, 16));
-    reg u32x4 wu_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + wu_off + c, 16));
+@export macro pair_step_q(IS_FP8, desc, woff, c, gu) {
+    reg u32x4 wg_ = ldg128_stream(ptr_add(param_u64(desc, 0), woff[0] + c, 16));
+    reg u32x4 wu_ = ldg128_stream(ptr_add(param_u64(desc, 0), woff[0] + woff[1] + c, 16));
     reg u32 ci_ = c;
-    reg u32 si_ = (w0 + ci_) >> 3;
-    reg u64 ap_ = ptr_add(param_u64(desc, 24), ci_ << 1, 16);
-    reg f32 sg_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 8), si_, 4)));
-    fp8_half(gu[0], sg_, wg_, ap_);
-    reg f32 su_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 8), si_ + (wu_off >> 3), 4)));
-    fp8_half(gu[1], su_, wu_, ap_);
+    ureg u64 sb_ = param_u64(desc, 8);
+    if constexpr (IS_FP8 == 1) {
+        reg u32 si_ = (woff[0] + ci_) >> 3;
+        fp8_pair_w(
+            gu,
+            pack_u32x2(
+                ldg32_persist(ptr_add(sb_, si_, 4)),
+                ldg32_persist(ptr_add(sb_, si_ + (woff[1] >> 3), 4))
+            ),
+            wg_, wu_, ptr_add(param_u64(desc, 24), ci_ << 1, 16)
+        );
+    } else {
+        reg u64 sp_[2];
+        sp_[0] = ptr_add(sb_, woff[0] + ci_, 2);
+        sp_[1] = ptr_add(sb_, woff[0] + woff[1] + ci_, 2);
+        nvfp_pair_w(gu, sp_, wg_, wu_, ptr_add(param_u64(desc, 24), ci_ << 2, 16));
+    }
 }
 
-@export macro fp8_pair_loop(desc, col, chunks, gu) {
+@export macro pair_loop_q(IS_FP8, desc, col, chunks, gu) {
     ureg u32 w0_ = shfl_idx(col, 0) * chunks;
     ureg u32 wu_off_ = param_u32(desc, 44) * chunks;
     ureg u64 wgp_ = ptr_add(param_u64(desc, 0), w0_, 16);
     ureg u64 wup_ = ptr_add(wgp_, wu_off_, 16);
-    ureg u64 sgp_ = ptr_add(param_u64(desc, 8), w0_ >> 3, 4);
-    ureg u64 sup_ = ptr_add(sgp_, wu_off_ >> 3, 4);
-    pipeline(3) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    ureg u64 sgp_ = ptr_add(param_u64(desc, 8), (IS_FP8 == 1) ? (w0_ >> 3) : w0_, (IS_FP8 == 1) ? 4 : 2);
+    ureg u64 sup_ = ptr_add(sgp_, (IS_FP8 == 1) ? (wu_off_ >> 3) : wu_off_, (IS_FP8 == 1) ? 4 : 2);
+    ureg u64 act_ = param_u64(desc, 24);
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wg_ = ldg128_stream(ptr_add(wgp_, c_, 16));
         reg u32x4 wu_ = ldg128_stream(ptr_add(wup_, c_, 16));
         reg u32 ci_ = c_;
-        reg u64 ap_ = ptr_add(param_u64(desc, 24), ci_ << 1, 16);
-        fp8_half(gu[0], u32_as_f32(ldg32_persist(ptr_add(sgp_, ci_ >> 3, 4))), wg_, ap_);
-        fp8_half(gu[1], u32_as_f32(ldg32_persist(ptr_add(sup_, ci_ >> 3, 4))), wu_, ap_);
+        if constexpr (IS_FP8 == 1) {
+            fp8_pair_w(
+                gu,
+                pack_u32x2(
+                    ldg32_persist(ptr_add(sgp_, ci_ >> 3, 4)),
+                    ldg32_persist(ptr_add(sup_, ci_ >> 3, 4))
+                ),
+                wg_, wu_, ptr_add(act_, ci_ << 1, 16)
+            );
+        } else {
+            reg u64 sp_[2];
+            sp_[0] = ptr_add(sgp_, ci_, 2);
+            sp_[1] = ptr_add(sup_, ci_, 2);
+            nvfp_pair_w(gu, sp_, wg_, wu_, ptr_add(act_, ci_ << 2, 16));
+        }
     }
 }
 
@@ -40,32 +63,6 @@ import "stdlib/nvfp_mma.skl2";
     reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c, 16));
     reg u32 ci_ = c;
     nvfp_one_w(acc, ptr_add(sc_row, ci_, 2), wv_, ptr_add(act_p, ci_ << 2, 16));
-}
-
-@export macro moe_nvfp_pair_step(desc, w0, wu_off, c, gu) {
-    reg u32x4 wg_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + c, 16));
-    reg u32x4 wu_ = ldg128_stream(ptr_add(param_u64(desc, 0), w0 + wu_off + c, 16));
-    reg u32 ci_ = c;
-    reg u64 ap_ = ptr_add(param_u64(desc, 24), ci_ << 2, 16);
-    nvfp_one_w(gu[0], ptr_add(param_u64(desc, 8), w0 + ci_, 2), wg_, ap_);
-    nvfp_one_w(gu[1], ptr_add(param_u64(desc, 8), w0 + wu_off + ci_, 2), wu_, ap_);
-}
-
-@export macro moe_nvfp_pair(desc, col, chunks, gu) {
-    ureg u32 w0_ = shfl_idx(col, 0) * chunks;
-    ureg u32 wu_off_ = param_u32(desc, 44) * chunks;
-    ureg u64 wgp_ = ptr_add(param_u64(desc, 0), w0_, 16);
-    ureg u64 wup_ = ptr_add(wgp_, wu_off_, 16);
-    ureg u64 sgp_ = ptr_add(param_u64(desc, 8), w0_, 2);
-    ureg u64 sup_ = ptr_add(sgp_, wu_off_, 2);
-    pipeline(3) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
-        reg u32x4 wg_ = ldg128_stream(ptr_add(wgp_, c_, 16));
-        reg u32x4 wu_ = ldg128_stream(ptr_add(wup_, c_, 16));
-        reg u32 ci_ = c_;
-        reg u64 ap_ = ptr_add(param_u64(desc, 24), ci_ << 2, 16);
-        nvfp_one_w(gu[0], ptr_add(sgp_, ci_, 2), wg_, ap_);
-        nvfp_one_w(gu[1], ptr_add(sup_, ci_, 2), wu_, ap_);
-    }
 }
 
 macro moe_nvfp_act(mode, gu, wt, lim, out_y) {
@@ -85,13 +82,15 @@ macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
     ureg u64 w3e_ = ptr_add(param_u64(desc, 8), eb_, chunks << 4);
     ureg u64 s1e_ = ptr_add(param_u64(desc, 16), eb_, chunks << 1);
     ureg u64 s3e_ = ptr_add(param_u64(desc, 24), eb_, chunks << 1);
-    pipeline(3) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+    ureg u64 act_ = param_u64(desc, 56);
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
         reg u32x4 wg_ = ldg128_stream(ptr_add(w1e_, c_, 16));
         reg u32x4 wu_ = ldg128_stream(ptr_add(w3e_, c_, 16));
         reg u32 ci_ = c_;
-        reg u64 ap_ = ptr_add(param_u64(desc, 56), ci_ << 2, 16);
-        nvfp_one_w(gu[0], ptr_add(s1e_, ci_, 2), wg_, ap_);
-        nvfp_one_w(gu[1], ptr_add(s3e_, ci_, 2), wu_, ap_);
+        reg u64 sp_[2];
+        sp_[0] = ptr_add(s1e_, ci_, 2);
+        sp_[1] = ptr_add(s3e_, ci_, 2);
+        nvfp_pair_w(gu, sp_, wg_, wu_, ptr_add(act_, ci_ << 2, 16));
     }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);

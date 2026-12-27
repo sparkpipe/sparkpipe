@@ -726,15 +726,15 @@ instantiate ink2_elem_tpl<3, 32> as ink2_copy_f32;
     preexit();
 }
 macro ink2_w1w3_mxfp8_1r(w1_e, s1_e, w3_e, s3_e, wo, a_row, ch16, sub_lane, g0, u0) {
-    g0 = 0.0f; u0 = 0.0f; reg u32 _wo = wo;
+    reg f32 gu_[2]; gu_[0] = 0.0f; gu_[1] = 0.0f; reg u32 _wo = wo;
     pipeline(2) for (reg u32 _c = sub_lane; _c < ch16; _c += 8) {
         reg u32x4 _w1 = ldg128_stream(ptr_add(w1_e, _wo + _c, 16));
         reg u32x4 _w3 = ldg128_stream(ptr_add(w3_e, _wo + _c, 16));
         reg u32 _ci = _c;
-        reg u64 _ap = ptr_add(a_row, _ci << 1, 16);
-        fp8_half(g0, u32_as_f32(ldg8_persist(ptr_add(s1_e, (_wo + _ci) >> 1, 1)) << 23), _w1, _ap);
-        fp8_half(u0, u32_as_f32(ldg8_persist(ptr_add(s3_e, (_wo + _ci) >> 1, 1)) << 23), _w3, _ap);
-    } }
+        reg u32 _si = (_wo + _ci) >> 1;
+        fp8_pair_w(gu_, pack_u32x2(ldg8_persist(ptr_add(s1_e, _si, 1)) << 23, ldg8_persist(ptr_add(s3_e, _si, 1)) << 23), _w1, _w3, ptr_add(a_row, _ci << 1, 16));
+    }
+    g0 = gu_[0]; u0 = gu_[1]; }
 macro ink2_w2_dot1(IS_MXFP8, w_e, sc_e, wo, a_row, ch_n, sub_lane, acc0) {
     acc0 = 0.0f;
     if constexpr (IS_MXFP8 == 1) {
