@@ -102,6 +102,15 @@ int32_t main(void)
     expect(build(128u, 64u, 1u, 16u, 128u,
         LM_TM_BITS_FP8, &plan) == LM_TM_ERR_BOX_EXCEEDS,
         "K tile wider than tensor rejected");
+    expect(build(128u, 6144u, 1u, 16u, 0x80000040u,
+        LM_TM_BITS_BF16, &plan) == LM_TM_ERR_BOX_EXCEEDS,
+        "32-bit box byte wrap rejected");
+    expect(build(128u, (UINT64_MAX / 8u) + 16u, 1u, 16u, 64u,
+        LM_TM_BITS_BF16, &plan) == LM_TM_ERR_OVERFLOW,
+        "64-bit column bit overflow rejected");
+    expect(build((UINT64_MAX / 6144u) + 2u, 6144u, 4u, 16u, 128u,
+        LM_TM_BITS_FP8, &plan) == LM_TM_ERR_OVERFLOW,
+        "64-bit rank-3 TMA stride overflow rejected");
 
     printf("\n%s (%d failing checks)\n",
         failures == 0 ? "PASS" : "FAIL", failures);

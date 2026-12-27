@@ -413,7 +413,6 @@ SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
-	tests/test_release_rt03_11_14.py \
 	tests/test_skl2_six_pillars_gate.py \
 	tests/test_skl2_order_reductions_cpu.py \
 	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
@@ -608,6 +607,8 @@ PYTHON_TESTS := \
 	tests/test_model_swap_drain_quiet.py \
 	tests/test_model_swap_force.py \
 	tests/test_model_swap_deactivate.py \
+	tests/test_release_rt03_11_14.py \
+	tests/test_audit1_sp02_03_05_07.py \
 	tests/test_model_swap_token.py \
 	tests/test_swap_token_shell.py \
 	tests/test_chat_frontend_switch_now.py \
@@ -1580,7 +1581,7 @@ $(foreach fam,$(NEW_METAL_FAMILIES),$(eval $(call NEW_METAL_DEVICE_RULE,$(fam)))
 ALL_METAL_DEVICE_OBJECTS := $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(HY4_FLASH_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(DSV4_PRO_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(KEYE_VL_DEVICE_OBJECT) $(GIGACHAT4_DEVICE_OBJECT) $(NEW_METAL_DEVICE_OBJECTS)
 ALL_METAL_DEVICE_INCLUDE_FLAGS := $(QWEN38_DEVICE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(KEYE_VL_DEVICE_INCLUDE_FLAGS) $(GIGACHAT4_DEVICE_INCLUDE_FLAGS) $(NEW_METAL_DEVICE_INCLUDE_FLAGS)
 
-build/metal_stage_run: tools/metal_stage_run.c tools/metal_stage_run_common.h tools/metal_stage_run_bench.h tools/metal_stage_run_spec.h tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(ALL_METAL_DEVICE_OBJECTS) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
+build/metal_stage_run: tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(ALL_METAL_DEVICE_OBJECTS) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) $(METAL_SKL2_BUNDLES) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(ALL_METAL_DEVICE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(ALL_METAL_DEVICE_OBJECTS) $(DEVICE_RUNNER_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP metal_stage_run (no Metal device library)"; fi
 
 build/test_device_contract: tests/test_device_contract.c $(DEVICE_HOST_LIBRARY) | build

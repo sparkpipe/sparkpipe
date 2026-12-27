@@ -23,13 +23,6 @@
 		} \
 	} while (0)
 
-typedef struct LaunchImageSpec {
-	const uint8_t *blob;
-	uint64_t bytes;
-	const char *manifest;
-	uint64_t manifest_bytes;
-} LaunchImageSpec;
-
 static void *launch_alloc_bytes(size_t size)
 {
 	return malloc(size);
@@ -45,7 +38,7 @@ static void launch_free_ptr(void *ptr)
 	free(ptr);
 }
 
-static SparkStatus LaunchManifest(SparkNvrmProgram *program, const LaunchImageSpec *spec, const char *owner)
+static SparkStatus LaunchManifest(SparkNvrmProgram *program, const SparkNvrmProgramImage *spec, const char *owner)
 {
 	uint32_t index;
 	LAUNCH_TRY(SparkNvrmManifestParse(spec->manifest, spec->manifest_bytes, owner, &program->manifest));
@@ -87,21 +80,17 @@ static SparkStatus LaunchRelocateProgram(SparkNvrmGpu *gpu, SparkNvrmProgram *pr
 	return status;
 }
 
-SparkStatus SparkNvrmProgramLoad(
+SparkStatus SparkNvrmProgramLoadImage(
 	SparkNvrmGpu *gpu,
-	const uint8_t *blob,
-	uint64_t bytes,
-	const char *manifest,
-	uint64_t manifest_bytes,
+	const SparkNvrmProgramImage *image,
 	SparkNvrmProgram *program,
 	const char *owner)
 {
-	LaunchImageSpec spec = {blob, bytes, manifest, manifest_bytes};
 	SparkStatus status;
 	memset(program, 0, sizeof(*program));
 	program->code.map_fd = -1;
-	LAUNCH_TRY(SparkNvrmCubinParse(blob, bytes, owner, &program->cubin));
-	status = LaunchManifest(program, &spec, owner);
+	LAUNCH_TRY(SparkNvrmCubinParse(image->blob, image->bytes, owner, &program->cubin));
+	status = LaunchManifest(program, image, owner);
 	if (status == SPARK_STATUS_OK) {
 		status = SparkNvrmMemoryAllocate(
 			gpu, program->cubin.image_bytes + SPARK_NVRM_PROGRAM_PAD, SPARK_NVRM_MEMORY_HOST, &program->code, owner);
@@ -226,7 +215,11 @@ SparkStatus SparkNvrmKernelRunnable(const SparkNvrmCubinKernel *kernel, const ch
 
 uint32_t SparkNvrmLaunchSlotBytes(const SparkNvrmCubinKernel *kernel)
 {
-	uint64_t aligned = (kernel->bank[0].bytes + SPARK_NVRM_BANK_ALIGN - 1u) /
+	uint64_t aligned = 0u;
+	if (kernel == 0 || kernel->bank[0].bytes > SPARK_NVRM_CUBIN_BANK_MAX_BYTES) {
+		return SPARK_NVRM_SLOT_RING_BYTES + SPARK_NVRM_QMD_ALIGN;
+	}
+	aligned = (kernel->bank[0].bytes + SPARK_NVRM_BANK_ALIGN - 1u) /
 		SPARK_NVRM_BANK_ALIGN * SPARK_NVRM_BANK_ALIGN;
 	return SPARK_NVRM_LAUNCH_QMD_BYTES + (uint32_t)aligned;
 }
@@ -381,7 +374,12 @@ static SparkStatus LaunchCheck(
 	uint32_t cluster[3],
 	const char *owner)
 {
-	if (request->kernel == 0 || request->slot == 0 || (request->slot_address & (SPARK_NVRM_QMD_ALIGN - 1u)) != 0u ||
+	if (request == 0 || request->kernel == 0 || request->slot == 0) {
+		return LaunchRefuse(
+			owner, "a launch needs a kernel and a 256-byte aligned slot for its descriptor and constant bank 0");
+	}
+	if ((request->slot_address & (SPARK_NVRM_QMD_ALIGN - 1u)) != 0u ||
+		request->slot_bytes > SPARK_NVRM_SLOT_RING_BYTES ||
 		request->slot_bytes < SparkNvrmLaunchSlotBytes(request->kernel)) {
 		return LaunchRefuse(
 			owner, "a launch needs a kernel and a 256-byte aligned slot for its descriptor and constant bank 0");
@@ -659,14 +657,15 @@ static uint32_t LaunchComputeReady(const SparkNvrmGpu *gpu, const SparkNvrmChann
 	return channel->local_address == gpu->local_memory.address ? 1u : 0u;
 }
 
-SparkStatus SparkNvrmLaunch(
-	SparkNvrmGpu *gpu,
-	SparkNvrmChannel *channel,
-	const SparkNvrmProgram *program,
+SparkStatus SparkNvrmLaunchRun(
+	const SparkNvrmLaunchTarget *target,
 	const SparkNvrmLaunchRequest *request,
 	uint64_t *value,
 	const char *owner)
 {
+	SparkNvrmGpu *gpu = target->gpu;
+	SparkNvrmChannel *channel = target->channel;
+	const SparkNvrmProgram *program = target->program;
 	SparkNvrmLaunchRequest ordered = *request;
 	const uint64_t bound = channel->local_address;
 	const uint32_t ready = LaunchComputeReady(gpu, channel);

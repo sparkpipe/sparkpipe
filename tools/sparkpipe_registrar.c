@@ -1,3 +1,5 @@
+#include <signal.h>
+
 #include "sparkpipe_registrar_wire.h"
 
 static int32_t proc_not_zombie(pid_t pid)
@@ -193,11 +195,13 @@ static int32_t socket_connect_ok(int32_t fd, int64_t deadline_ms)
 static int32_t send_go_once(int32_t peer_rank, int64_t deadline_ms)
 {
     conn *c;
+    char payload[64];
     char msg[SPARK_REGISTRAR_MSG_MAX];
     if ((st.go_sent & (1ULL << peer_rank)) != 0u) return 0;
     c = conn_slot();
     if (c == NULL || dial_peer(peer_rank, deadline_ms, c) != 0) return -1;
-    snprintf(msg, sizeof(msg), "%s %d\n", SPARK_REGISTRAR_GO_WIRE, cfg.rank);
+    snprintf(payload, sizeof(payload), "%s %d", SPARK_REGISTRAR_GO_WIRE, cfg.rank);
+    sign_and_frame(payload, msg, sizeof(msg));
     if (!socket_connect_ok(c->fd, deadline_ms) ||
         write_all_fd(c->fd, msg, strlen(msg), deadline_ms) != 0) {
         conn_close(c);
@@ -341,6 +345,7 @@ static void init_registrar(int32_t argc, char **argv)
     int32_t i;
     signal(SIGPIPE, SIG_IGN);
     parse_args(argc, argv);
+    load_hmac_key();
     memset(&st, 0, sizeof(st));
     st.listen_fd = -1;
     for (i = 0; i < SPARK_REGISTRAR_MAX_CONNS; i++)

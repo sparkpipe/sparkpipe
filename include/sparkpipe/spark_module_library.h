@@ -17,9 +17,13 @@ extern "C" {
 #define SPARK_MODULE_TARGET_BYTES 128u
 #define SPARK_MODULE_PATH_BYTES 1024u
 #define SPARK_MODULE_RECIPE_BYTES 256u
+#define SPARK_MODULE_MAX_VALIDATOR_ARGS 256u
+#define SPARK_MODULE_RECORD_MAX_BYTES 32768u
+#define SPARK_MODULE_JSON_MAX_TOKENS 256u
 
 typedef enum SparkModuleLinkUnitKind {
-    SPARK_MODULE_LINK_UNIT_RELOCATABLE_OBJECT = 1, SPARK_MODULE_LINK_UNIT_STATIC_ARCHIVE = 2
+    SPARK_MODULE_LINK_UNIT_RELOCATABLE_OBJECT = 1,
+    SPARK_MODULE_LINK_UNIT_STATIC_ARCHIVE = 2
 } SparkModuleLinkUnitKind;
 
 typedef struct SparkModuleArtifact {
@@ -67,17 +71,36 @@ typedef struct SparkModulePublishReport {
     char stored_link_unit_path[SPARK_MODULE_PATH_BYTES];
 } SparkModulePublishReport;
 
-const char *SparkModuleLinkUnitKindToString(SparkModuleLinkUnitKind link_unit_kind);
+typedef struct SparkModuleResolveRequest {
+    const char *library_root;
+    const char *module_id;
+    const char *target;
+    SparkModuleArtifact *artifact;
+    char *error_buffer;
+    uint32_t error_buffer_bytes;
+} SparkModuleResolveRequest;
+
+const char *SparkModuleLinkKindStr(SparkModuleLinkUnitKind link_unit_kind);
 void SparkModuleArtifactReset(SparkModuleArtifact *artifact);
-SparkStatus SparkPublishValidatedModule(const SparkModulePublishRequest *request, SparkModulePublishReport *report,
-    char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkResolveValidatedModule(const char *library_root, const char *module_id, const char *target,
-    SparkModuleArtifact *artifact, char *error_buffer, uint32_t error_buffer_bytes);
-SparkStatus SparkLoadModuleArtifactRecord(const char *record_path, SparkModuleArtifact *artifact, char *error_buffer,
+SparkStatus SparkPublishValidatedModule(
+    const SparkModulePublishRequest *request,
+    SparkModulePublishReport *report,
+    char *error_buffer,
+    uint32_t error_buffer_bytes);
+SparkStatus SparkResolveModuleRequest(const SparkModuleResolveRequest *request);
+SparkStatus SparkLoadModuleArtifactRecord(
+    const char *record_path,
+    SparkModuleArtifact *artifact,
+    char *error_buffer,
     uint32_t error_buffer_bytes);
 
 #ifdef __cplusplus
 }
 #endif
+
+#define SparkModuleLinkUnitKindToString SparkModuleLinkKindStr
+#define SparkResolveValidatedModule(root, mod_id, tgt, art, err, err_cap) \
+    SparkResolveModuleRequest(&(const SparkModuleResolveRequest){ \
+        (root), (mod_id), (tgt), (art), (err), (err_cap) })
 
 #endif

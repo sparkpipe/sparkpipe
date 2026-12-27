@@ -16,10 +16,6 @@
       "bare_int_types": 37,
       "hot_heap_allocs": 18
     },
-    "cache/kv_snapshot_purge.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 2
-    },
     "cache/prefix_cache.c": {
       "bare_int_types": 2,
       "hot_heap_allocs": 2
@@ -104,10 +100,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 9
     },
-    "model-families/k3/src/spark_k3_pack_load.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
-    },
     "model-families/muse_spark/source/muse_spark_stage.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 4
@@ -132,10 +124,6 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 2
     },
-    "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 2
-    },
     "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
@@ -147,14 +135,6 @@
     "modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
-    },
-    "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 6
-    },
-    "modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 10
     },
     "modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c": {
       "bare_int_types": 1,
@@ -192,10 +172,6 @@
       "bare_int_types": 15,
       "hot_heap_allocs": 43
     },
-    "runtime/device/nvrm/nvrm_gpu.c": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 0
-    },
     "runtime/device/nvrm/nvrm_qmd.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
@@ -227,10 +203,6 @@
     "runtime/pack/driver_compiler.c": {
       "bare_int_types": 31,
       "hot_heap_allocs": 57
-    },
-    "runtime/pack/module_library.c": {
-      "bare_int_types": 8,
-      "hot_heap_allocs": 55
     },
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
@@ -267,10 +239,6 @@
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
       "hot_heap_allocs": 158
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 17
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "bare_int_types": 5,

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SPARKPIPE_RUNTIME_DEVICE_NVRM_NVRM_GPU_H
+#define SPARKPIPE_RUNTIME_DEVICE_NVRM_NVRM_GPU_H
 
 #include <stdint.h>
 
@@ -22,6 +23,8 @@ extern "C" {
 #define SPARK_NVRM_MARK_TIME_OFFSET 16u
 #define SPARK_NVRM_HUGE_WAIT_NS 60000000000ull
 #define SPARK_NVRM_HUGE_POLL_NS 10000000ull
+#define SPARK_NVRM_CUBIN_BANK_MAX_BYTES 65536u
+#define SPARK_NVRM_SLOT_RING_BYTES (16u << 20)
 
 typedef struct SparkNvrmHugeSource {
 	const char *buddyinfo;
@@ -68,6 +71,7 @@ typedef struct SparkNvrmSegment {
 	uint64_t start;
 	uint64_t end;
 	uint64_t value;
+	SparkNvrmEngine engine;
 } SparkNvrmSegment;
 
 typedef struct SparkNvrmMemory {
@@ -218,14 +222,71 @@ SparkStatus SparkNvrmChannelSync(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, u
 void SparkNvrmGpuClose(SparkNvrmGpu *gpu);
 SparkStatus SparkNvrmMemoryAllocate(SparkNvrmGpu *gpu, uint64_t bytes, SparkNvrmMemoryKind kind,
 	SparkNvrmMemory *memory, const char *owner);
-SparkStatus SparkNvrmMemoryAttach(SparkNvrmGpu *gpu, void *host, uint64_t bytes, SparkNvrmMemoryKind kind,
-	SparkNvrmMemory *memory, const char *owner);
+typedef struct SparkNvrmMemoryAttachSpec {
+	void *host;
+	uint64_t bytes;
+	SparkNvrmMemoryKind kind;
+	SparkNvrmMemory *memory;
+} SparkNvrmMemoryAttachSpec;
+
+typedef struct SparkNvrmSysAllocReq {
+	uint64_t bytes;
+	uint64_t page_bytes;
+	SparkNvrmMemoryKind kind;
+	uint32_t *handle;
+} SparkNvrmSysAllocReq;
+
+typedef struct SparkNvrmCpuMapReq {
+	uint32_t handle;
+	uint64_t offset;
+	uint64_t bytes;
+	uint32_t read_only;
+	void *target;
+	int32_t *fd;
+} SparkNvrmCpuMapReq;
+
+typedef struct SparkNvrmGpuMapReq {
+	uint64_t address;
+	uint64_t bytes;
+	uint32_t handle;
+	uint64_t offset;
+	uint32_t read_only;
+} SparkNvrmGpuMapReq;
+
+typedef struct SparkNvrmMethodPush {
+	SparkNvrmChannel *channel;
+	uint32_t subchannel;
+	uint32_t method;
+	const uint32_t *values;
+	uint32_t count;
+} SparkNvrmMethodPush;
+
+typedef struct SparkNvrmSegmentReq {
+	SparkNvrmChannel *channel;
+	uint64_t address;
+	uint64_t words;
+	uint64_t done_address;
+	uint64_t done_value;
+} SparkNvrmSegmentReq;
+
+typedef struct SparkNvrmSyncPoint {
+	SparkNvrmChannel *channel;
+	uint64_t address;
+	uint64_t payload;
+	uint64_t *value;
+} SparkNvrmSyncPoint;
+
+SparkStatus SparkNvrmAttachMem(SparkNvrmGpu *gpu, const SparkNvrmMemoryAttachSpec *spec, const char *owner);
+#define SparkNvrmMemoryAttach(gpu, host, bytes, kind, memory, owner) \
+	SparkNvrmAttachMem((gpu), &(const SparkNvrmMemoryAttachSpec){(host), (bytes), (kind), (memory)}, (owner))
 void SparkNvrmMemoryRelease(SparkNvrmGpu *gpu, SparkNvrmMemory *memory);
 uint32_t SparkNvrmSystemPageBytes(uint64_t bytes);
-uint32_t SparkNvrmWriteBackPageBytes(uint64_t bytes);
+uint32_t SparkNvrmWbPageBytes(uint64_t bytes);
+#define SparkNvrmWriteBackPageBytes(bytes) SparkNvrmWbPageBytes(bytes)
 int32_t SparkNvrmModuleZeroesMemory(const char *parameters_path);
-SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t page_bytes,
-	SparkNvrmMemoryKind kind, uint32_t *handle, const char *owner);
+SparkStatus SparkNvrmSysAlloc(SparkNvrmGpu *gpu, const SparkNvrmSysAllocReq *req, const char *owner);
+#define SparkNvrmSystemAllocate(gpu, bytes, page_bytes, kind, handle, owner) \
+	SparkNvrmSysAlloc((gpu), &(const SparkNvrmSysAllocReq){(bytes), (page_bytes), (kind), (handle)}, (owner))
 uint32_t SparkNvrmFreeHugeBlocks(const char *buddyinfo, uint64_t page_bytes, uint64_t huge_bytes, uint64_t *blocks);
 uint32_t SparkNvrmHugePagesAvailable(uint64_t bytes);
 uint64_t SparkNvrmHugePagesPull(uint64_t blocks);
@@ -235,10 +296,12 @@ SparkStatus SparkNvrmVideoAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t p
 	uint32_t *handle, const char *owner);
 SparkNvrmMemoryKind SparkNvrmLaunchControlKind(const SparkNvrmGpu *gpu);
 SparkStatus SparkNvrmVideoBytes(SparkNvrmGpu *gpu, uint64_t *heap_bytes, uint64_t *free_bytes, const char *owner);
-SparkStatus SparkNvrmSystemMapToCpu(SparkNvrmGpu *gpu, uint32_t handle, uint64_t offset, uint64_t bytes,
-	uint32_t read_only, void *target, int32_t *fd, const char *owner);
-SparkStatus SparkNvrmGpuMap(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes, uint32_t handle,
-	uint64_t offset, uint32_t read_only, const char *owner);
+SparkStatus SparkNvrmMapSysCpu(SparkNvrmGpu *gpu, const SparkNvrmCpuMapReq *req, const char *owner);
+#define SparkNvrmSystemMapToCpu(gpu, handle, offset, bytes, ro, target, fd, owner) \
+	SparkNvrmMapSysCpu((gpu), &(const SparkNvrmCpuMapReq){(handle), (offset), (bytes), (ro), (target), (fd)}, (owner))
+SparkStatus SparkNvrmMapGpuRange(SparkNvrmGpu *gpu, const SparkNvrmGpuMapReq *req, const char *owner);
+#define SparkNvrmGpuMap(gpu, addr, bytes, handle, off, ro, owner) \
+	SparkNvrmMapGpuRange((gpu), &(const SparkNvrmGpuMapReq){(addr), (bytes), (handle), (off), (ro)}, (owner))
 void SparkNvrmGpuUnmap(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes, uint32_t handle);
 SparkStatus SparkNvrmShareExport(SparkNvrmGpu *gpu, uint32_t handle, int32_t *fd, const char *owner);
 SparkStatus SparkNvrmShareImport(SparkNvrmGpu *gpu, int32_t fd, uint32_t *handle, uint64_t *bytes, const char *owner);
@@ -246,12 +309,14 @@ uint32_t SparkNvrmMethodHeader(uint32_t subchannel, uint32_t method, uint32_t co
 void SparkNvrmWaitIdleWords(uint32_t *words);
 void SparkNvrmSemaphoreWords(uint32_t *words, uint64_t address, uint64_t value,
 	SparkNvrmSemaphoreOperation operation);
-SparkStatus SparkNvrmPush(SparkNvrmChannel *channel, uint32_t subchannel, uint32_t method,
-	const uint32_t *values, uint32_t count, const char *owner);
+SparkStatus SparkNvrmPushMethod(const SparkNvrmMethodPush *push, const char *owner);
+#define SparkNvrmPush(ch, sub, mth, vals, cnt, own) \
+	SparkNvrmPushMethod(&(const SparkNvrmMethodPush){(ch), (sub), (mth), (vals), (cnt)}, (own))
 SparkStatus SparkNvrmPushWords(SparkNvrmChannel *channel, const uint32_t *words, uint32_t count, const char *owner);
 SparkStatus SparkNvrmSubmit(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const char *owner);
-SparkStatus SparkNvrmSubmitSegment(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t address, uint64_t words,
-	uint64_t done_address, uint64_t done_value, const char *owner);
+SparkStatus SparkNvrmSubmitSeg(SparkNvrmGpu *gpu, const SparkNvrmSegmentReq *req, const char *owner);
+#define SparkNvrmSubmitSegment(gpu, ch, addr, words, daddr, dval, own) \
+	SparkNvrmSubmitSeg((gpu), &(const SparkNvrmSegmentReq){(ch), (addr), (words), (daddr), (dval)}, (own))
 SparkStatus SparkNvrmSemaphoreRelease(SparkNvrmChannel *channel, uint64_t address, uint64_t value,
 	uint32_t timestamp, const char *owner);
 SparkStatus SparkNvrmSemaphoreAcquire(SparkNvrmChannel *channel, uint64_t address, uint64_t value, const char *owner);
@@ -273,10 +338,12 @@ SparkStatus SparkNvrmOpEnd(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, SparkNv
 	uint64_t *value, const char *owner);
 void SparkNvrmOpAbandon(SparkNvrmChannel *channel);
 SparkStatus SparkNvrmOpFinishHost(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t *value, const char *owner);
-SparkStatus SparkNvrmMark(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t address, uint64_t payload,
-	uint64_t *value, const char *owner);
-SparkStatus SparkNvrmAwait(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t address, uint64_t payload,
-	uint64_t *value, const char *owner);
+SparkStatus SparkNvrmMarkPoint(SparkNvrmGpu *gpu, const SparkNvrmSyncPoint *point, const char *owner);
+#define SparkNvrmMark(gpu, ch, addr, pay, val, own) \
+	SparkNvrmMarkPoint((gpu), &(const SparkNvrmSyncPoint){(ch), (addr), (pay), (val)}, (own))
+SparkStatus SparkNvrmAwaitPoint(SparkNvrmGpu *gpu, const SparkNvrmSyncPoint *point, const char *owner);
+#define SparkNvrmAwait(gpu, ch, addr, pay, val, own) \
+	SparkNvrmAwaitPoint((gpu), &(const SparkNvrmSyncPoint){(ch), (addr), (pay), (val)}, (own))
 SparkStatus SparkNvrmCopy(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t destination, uint64_t source,
 	uint64_t bytes, uint64_t *value, const char *owner);
 SparkStatus SparkNvrmFill(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t destination, uint8_t byte,
@@ -284,4 +351,6 @@ SparkStatus SparkNvrmFill(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif
