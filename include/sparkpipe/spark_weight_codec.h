@@ -17,7 +17,7 @@ typedef enum SparkWeightScaleEncoding {
 typedef enum SparkWeightCodec {
 	SPARK_WEIGHT_CODEC_NONE = 0, SPARK_WEIGHT_CODEC_BF16 = 1, SPARK_WEIGHT_CODEC_INT6 = 2, SPARK_WEIGHT_CODEC_INT7 = 3,
 	SPARK_WEIGHT_CODEC_INT8 = 4, SPARK_WEIGHT_CODEC_FP8_E4M3 = 5,
-	SPARK_WEIGHT_CODEC_NVFP4_E2M1 = 6, SPARK_WEIGHT_CODEC_MXFP4_E2M1 = 7
+	SPARK_WEIGHT_CODEC_NVFP4_E2M1 = 6, SPARK_WEIGHT_CODEC_MXFP4_E2M1 = 7, SPARK_WEIGHT_CODEC_F8C12 = 8
 } SparkWeightCodec;
 
 typedef enum SparkActivationCodec {
@@ -36,7 +36,7 @@ static inline uint32_t SparkActivationCodecGroupSize(uint32_t codec)
 
 static inline uint32_t SparkWeightCodecIsKnown(uint32_t codec)
 {
-	return(codec >= SPARK_WEIGHT_CODEC_BF16 && codec <= SPARK_WEIGHT_CODEC_MXFP4_E2M1 ? 1u : 0u);
+	return(codec >= SPARK_WEIGHT_CODEC_BF16 && codec <= SPARK_WEIGHT_CODEC_F8C12 ? 1u : 0u);
 }
 
 static inline uint32_t SparkWeightCodecStoredBits(uint32_t codec)
@@ -49,6 +49,7 @@ static inline uint32_t SparkWeightCodecStoredBits(uint32_t codec)
 	case SPARK_WEIGHT_CODEC_FP8_E4M3: return(8u);
 	case SPARK_WEIGHT_CODEC_NVFP4_E2M1:
 	case SPARK_WEIGHT_CODEC_MXFP4_E2M1: return(4u);
+	case SPARK_WEIGHT_CODEC_F8C12: return(12u);
 	default: return(0u);
 	}
 }
@@ -56,7 +57,8 @@ static inline uint32_t SparkWeightCodecStoredBits(uint32_t codec)
 static inline uint32_t SparkWeightCodecScaleEncoding(uint32_t codec)
 {
 	switch ( codec ) {
-	case SPARK_WEIGHT_CODEC_BF16: return(SPARK_WEIGHT_SCALE_ENCODING_NONE);
+	case SPARK_WEIGHT_CODEC_BF16:
+	case SPARK_WEIGHT_CODEC_F8C12: return(SPARK_WEIGHT_SCALE_ENCODING_NONE);
 	case SPARK_WEIGHT_CODEC_INT6:
 	case SPARK_WEIGHT_CODEC_INT7:
 	case SPARK_WEIGHT_CODEC_INT8:
@@ -70,7 +72,8 @@ static inline uint32_t SparkWeightCodecScaleEncoding(uint32_t codec)
 static inline uint32_t SparkWeightCodecScaleGroupSize(uint32_t codec)
 {
 	switch ( codec ) {
-	case SPARK_WEIGHT_CODEC_BF16: return(0u);
+	case SPARK_WEIGHT_CODEC_BF16:
+	case SPARK_WEIGHT_CODEC_F8C12: return(0u);
 	case SPARK_WEIGHT_CODEC_INT6: return(32u);
 	case SPARK_WEIGHT_CODEC_INT7:
 	case SPARK_WEIGHT_CODEC_INT8:
@@ -110,7 +113,7 @@ static inline uint64_t SparkWeightCodecScaleBytes(uint32_t codec,uint64_t groups
 	uint32_t block,bytes;
 	block = SparkWeightCodecScaleGroupSize(codec);
 	bytes = SparkWeightScaleEncodingBytes(SparkWeightCodecScaleEncoding(codec));
-	if ( codec == SPARK_WEIGHT_CODEC_BF16 ) return(0u);
+	if ( codec == SPARK_WEIGHT_CODEC_BF16 || codec == SPARK_WEIGHT_CODEC_F8C12 ) return(0u);
 	if ( block == 0u || bytes == 0u || groups == 0u || rows == 0u || columns == 0u ) return(0u);
 	blocks = (columns + block - 1u) / block;
 	if ( groups > (UINT64_MAX / rows) || groups * rows > (UINT64_MAX / blocks) ) return(0u);
