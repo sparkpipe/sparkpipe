@@ -1,0 +1,2 @@
++2827
+Partition D Wave-7 zero-ratchet decomposition across 4 public headers (spark_tp_chain_graph.h, spark_kv_shard.h, spark_row_layout.h, spark_kv_shared_index.h) with C11 request structs + macro wrappers and zero-heap static-BSS refactoring of tools/sparkpipe_cli.c and tools/sparkpipe_audit.c (burning 15 ratchet entries, 37 hot-path heap allocs, and 123 bare int types to 0).
