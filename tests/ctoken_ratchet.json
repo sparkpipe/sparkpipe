@@ -1856,7 +1856,7 @@
     },
     "runtime/stage_kv_binding.c": {
       "tokens": 35528,
-      "lines": 3671,
+      "lines": 3685,
       "max_func_tokens": 1103,
       "max_func_lines": 122,
       "long_lines": 377,

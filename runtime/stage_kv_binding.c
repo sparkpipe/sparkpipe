@@ -342,18 +342,24 @@ static SparkStatus SparkStageKvBindingAttachCopier(SparkStageKvBinding *binding)
 	SparkKvPageCacheDeviceCopy hook;
 	uint32_t region;
 	SparkStatus status;
-	copy = (SparkKvDeviceCopyConfiguration){ .module_tag = binding->module_tag, .queue = binding->copy_queue, .arena = &binding->arena,
-		.physical_page_count = binding->physical_page_count + binding->shared_page_count, .region_count = binding->region_count,
+	copy = (SparkKvDeviceCopyConfiguration){ .module_tag = binding->module_tag,
+		.queue = binding->copy_queue, .arena = &binding->arena,
+		.physical_page_count = binding->physical_page_count + binding->shared_page_count,
+			.region_count = binding->region_count,
 		.pending_capacity = 2u * binding->resident_sequence_capacity };
 	for (region=0u; region<binding->region_count; region++)
 		copy.regions[region] = (SparkKvDeviceCopyRegion){ .layout = binding->regions[region].layout == SPARK_STAGE_KV_REGION_PAGE_MAJOR ? SPARK_KV_DEVICE_COPY_PAGE_MAJOR : SPARK_KV_DEVICE_COPY_LAYER_MAJOR,
-			.layer_count = binding->regions[region].layer_count, .base = SparkStageKvBindingPoolRange(binding,(uintptr_t)binding->region_base[region]),
-			.layer_page_bytes = binding->regions[region].layer_page_bytes, .layer_stride_bytes = binding->region_layer_stride_bytes[region] };
+			.layer_count = binding->regions[region].layer_count,
+				.base = SparkStageKvBindingPoolRange(binding,(uintptr_t)binding->region_base[region]),
+			.layer_page_bytes = binding->regions[region].layer_page_bytes,
+				.layer_stride_bytes = binding->region_layer_stride_bytes[region] };
 	status = SparkKvDeviceCopierInitialize(&binding->copier,&copy);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	binding->copier_initialized = 1u;
-	hook = (SparkKvPageCacheDeviceCopy){ .copy_page = SparkKvDeviceCopierCopyPage, .retire_copies = SparkKvDeviceCopierRetire,
-		.destination_pins = SparkKvDeviceCopierDestinationPins, .defer_free = SparkKvDeviceCopierDeferFree, .context = &binding->copier };
+	hook = (SparkKvPageCacheDeviceCopy){ .copy_page = SparkKvDeviceCopierCopyPage,
+		.retire_copies = SparkKvDeviceCopierRetire,
+		.destination_pins = SparkKvDeviceCopierDestinationPins, .defer_free = SparkKvDeviceCopierDeferFree,
+			.context = &binding->copier };
 	return(SparkKvPageCacheAttachDeviceCopy(&binding->page_cache,&hook));
 }
 
@@ -755,7 +761,8 @@ static SparkStatus SparkStageKvBindingLayout(SparkStageKvBinding *binding,const 
 		fprintf(stderr,"%s kv binding refused: cannot hash the driver binary status=%s\n",binding->module_tag,SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
-	identity = (SparkStageKvLayoutIdentity){ .model_id = configuration->model_id, .model_revision = configuration->model_revision,
+	identity = (SparkStageKvLayoutIdentity){ .model_id = configuration->model_id,
+		.model_revision = configuration->model_revision,
 		.expert_codec = configuration->expert_codec, .kv_codec = configuration->kv_codec, .context_shard = configuration->context_shard,
 		.block_token_count = binding->block_token_count, .region_count = binding->region_count, .page_bytes = binding->page_bytes,
 		.state_page_bytes = binding->page_cache.state_store != 0 ? binding->page_cache.state_store->page_bytes : 0u };

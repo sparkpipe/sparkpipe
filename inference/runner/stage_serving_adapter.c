@@ -342,64 +342,7 @@ static int StageServingTapConnect(const char *endpoint, int timeout_ms)
 #endif
 	return fd;
 }
-static int StageServingTapSend(int fd, const uint8_t *data, size_t bytes)
-{
-	while ( bytes != 0u )
-	{
-		const ssize_t sent = send(fd, data, bytes, STAGE_SERVING_TAP_SEND_FLAGS);
-		if ( sent < 0 && errno == EINTR ) continue;
-		if ( sent <= 0 ) return -1;
-		data += sent; bytes -= (size_t)sent;
-	}
-	return 0;
-}
-static void *StageServingTapWorker(void *arg)
-{
-	SparkStageServingState *s = (SparkStageServingState *)arg;
-	pthread_mutex_lock(&s->tap_lock);
-	while ( s->tap_thread_stop == 0u )
-	{
-		while ( s->tap_async_bytes == 0u && s->tap_thread_stop == 0u ) pthread_cond_wait(&s->tap_cond, &s->tap_lock);
-		if ( s->tap_async_bytes != 0u )
-		{
-			const size_t n = s->tap_async_bytes; const int fd = s->tap_socket; const uint8_t *buf = s->tap_async_buf;
-			pthread_mutex_unlock(&s->tap_lock);
-			const int rc = fd >= 0 ? StageServingTapSend(fd, buf, n) : -1;
-			pthread_mutex_lock(&s->tap_lock);
-			if ( rc != 0 ) s->tap_async_failed = 1u;
-			s->tap_async_bytes = 0u; pthread_cond_broadcast(&s->tap_cond);
-		}
-	}
-	pthread_mutex_unlock(&s->tap_lock);
-	return 0;
-}
-static int StageServingTapWait(SparkStageServingState *s)
-{
-	if ( s->tap_thread_live == 0u ) return 0;
-	pthread_mutex_lock(&s->tap_lock);
-	while ( s->tap_async_bytes != 0u ) pthread_cond_wait(&s->tap_cond, &s->tap_lock);
-	const uint32_t failed = s->tap_async_failed; s->tap_async_failed = 0u;
-	pthread_mutex_unlock(&s->tap_lock);
-	return failed != 0u ? -1 : 0;
-}
-static int StageServingTapFlush(SparkStageServingState *state)
-{
-	if ( state->tap_socket < 0 || state->tap_buffered == 0u ) { state->tap_buffered = 0u; return 0; }
-	if ( state->tap_thread_live == 0u || state->tap_buffered < 4096u )
-	{ const int rc = StageServingTapWait(state) != 0 ? -1 : StageServingTapSend(state->tap_socket, state->tap_buffer, state->tap_buffered); state->tap_buffered = 0u; return rc; }
-	pthread_mutex_lock(&state->tap_lock);
-	while ( state->tap_async_bytes != 0u ) pthread_cond_wait(&state->tap_cond, &state->tap_lock);
-	const uint32_t failed = state->tap_async_failed; state->tap_async_failed = 0u;
-	if ( failed == 0u )
-	{
-		uint8_t *tb = state->tap_buffer; const size_t tc = state->tap_cap;
-		state->tap_buffer = state->tap_async_buf; state->tap_cap = state->tap_async_cap;
-		state->tap_async_buf = tb; state->tap_async_cap = tc; state->tap_async_bytes = state->tap_buffered;
-		pthread_cond_signal(&state->tap_cond);
-	}
-	state->tap_buffered = 0u; pthread_mutex_unlock(&state->tap_lock);
-	return failed != 0u ? -1 : 0;
-}
+#include "stage_serving_tap_io.h"
 static int StageServingTapWrite(SparkStageServingState *state, const void *data, size_t bytes)
 {
 	if ( state->tap_socket < 0 ) return fwrite(data, 1u, bytes, state->tap_out) == bytes ? 0 : -1;
@@ -1303,13 +1246,11 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 	const uint32_t verify = submission != 0 && (submission->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY) != 0u ? 1u : 0u;
 	SparkStatus status, finished;
 	SparkDeviceQueue *queue;
-	marks[0] = SparkMonotonicNs();
-	if ( (status = StageServingValidateSubmission(state, submission)) != SPARK_STATUS_OK ) return status;
+	marks[0] = SparkMonotonicNs(); if ( (status = StageServingValidateSubmission(state, submission)) != SPARK_STATUS_OK ) return status;
 	uint32_t *row_slots = state->row_slots, *distribution_rows = state->distribution_rows;
 	uint32_t *distribution_positions = state->distribution_positions, *distribution_lanes = state->distribution_lanes;
 	SparkRowSampling *distribution_rules = state->distribution_rules;
-	const uint32_t bad_lane = SparkModelServingVerifyPublishLane(submission);
-	if ( bad_lane != UINT32_MAX )
+	const uint32_t bad_lane = SparkModelServingVerifyPublishLane(submission); if ( bad_lane != UINT32_MAX )
 	{
 		fprintf(stderr, "%s adapter: submit refused: lane %u of a verify frame publishes cache blocks, and its recurrent state would be captured before keep_rows\n", state->model->module_tag, bad_lane);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
