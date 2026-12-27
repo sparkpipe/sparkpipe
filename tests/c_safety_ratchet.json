@@ -248,10 +248,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
-    "runtime/kv_device_copy.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
-    },
     "runtime/model_batch_engine.c": {
       "bare_int_types": 58,
       "hot_heap_allocs": 7
@@ -275,10 +271,6 @@
     "runtime/pack/module_library.c": {
       "bare_int_types": 8,
       "hot_heap_allocs": 55
-    },
-    "runtime/prefix_index_file.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 3
     },
     "runtime/row_file.c": {
       "bare_int_types": 5,
