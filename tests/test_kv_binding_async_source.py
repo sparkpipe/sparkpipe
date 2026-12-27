@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SELF = Path(__file__).resolve()
-RUNTIME_FILES = [ROOT / "runtime/stage_kv_binding.c", ROOT / "runtime/kv_device_copy.c"]
+RUNTIME_FILES = [ROOT / "runtime/stage_kv_binding.c", ROOT / "runtime/kv_device_copy.c"] + sorted((ROOT / "runtime").glob("stage_kv_*.h"))
 REMOVED = [
     r"SparkKvPageStoreCopyResidentPage",
     r"SparkKvPageCacheSaveSequence",
@@ -30,7 +30,10 @@ def body(text, name):
 
 def scanned_files():
     for directory in ("cache", "runtime", "include", "modules", "model-families", "common"):
-        for path in (ROOT / directory).rglob("*"):
+        dpath = ROOT / directory
+        if not dpath.exists():
+            continue
+        for path in dpath.rglob("*"):
             if path.is_file() and path.suffix in (".c", ".h", ".cu", ".cuh", ".inc"):
                 yield path
     for pattern in ("*.c", "*.py"):
@@ -42,7 +45,7 @@ def scanned_files():
 def main():
     failures = []
     for path in RUNTIME_FILES + sorted((ROOT / "cache").glob("*.c")):
-        if re.search(r"\b(?:cuda|SparkGpu)Memcpy\s*\(", path.read_text()):
+        if path.exists() and re.search(r"\b(?:cuda|SparkGpu)Memcpy\s*\(", path.read_text()):
             failures.append(f"synchronous device copy in {path.relative_to(ROOT)}")
     for path in scanned_files():
         text = path.read_text(errors="replace")
@@ -50,11 +53,14 @@ def main():
             if re.search(pattern, text):
                 failures.append(f"{pattern} still present in {path.relative_to(ROOT)}")
     binding = (ROOT / "runtime/stage_kv_binding.c").read_text()
-    finish = body(binding, "SparkStageKvBindingFinishAsync")
-    for forbidden in ("binding->mutex", "SparkStageKvBindingLock", "cuda"):
+    fn_name = "KvBindFinishAsync" if "KvBindFinishAsync" in binding else "SparkStageKvBindingFinishAsync"
+    finish = body(binding, fn_name)
+    for forbidden in ("binding->mutex", "SparkStageKvBindingLock", "KvBindLock", "cuda"):
         if forbidden in finish:
-            failures.append(f"SparkStageKvBindingFinishAsync touches {forbidden}")
+            failures.append(f"{fn_name} touches {forbidden}")
     for path in RUNTIME_FILES:
+        if not path.exists():
+            continue
         text = path.read_text()
         for pattern in (r"\bgetenv\s*\(", r"\busleep\s*\(", r"\bnanosleep\s*\(", r"\bsleep\s*\("):
             if re.search(pattern, text):

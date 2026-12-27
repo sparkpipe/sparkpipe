@@ -72,10 +72,6 @@
       "bare_int_types": 70,
       "hot_heap_allocs": 26
     },
-    "inference/runner/stage_serving_adapter.c": {
-      "bare_int_types": 19,
-      "hot_heap_allocs": 21
-    },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
       "bare_int_types": 16,
       "hot_heap_allocs": 26
@@ -231,10 +227,6 @@
     "runtime/pack/module_library.c": {
       "bare_int_types": 8,
       "hot_heap_allocs": 55
-    },
-    "runtime/stage_kv_binding.c": {
-      "bare_int_types": 127,
-      "hot_heap_allocs": 124
     },
     "skl2/compiler_c/skl2_lex.c": {
       "bare_int_types": 38,
