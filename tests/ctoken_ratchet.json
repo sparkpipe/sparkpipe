@@ -2205,15 +2205,6 @@
       "max_line_chars": 154,
       "packed_lines": 67
     },
-    "skl2/train/train_collective.skl2": {
-      "tokens": 1109,
-      "lines": 98,
-      "max_func_tokens": 275,
-      "max_func_lines": 22,
-      "long_lines": 1,
-      "max_line_chars": 132,
-      "packed_lines": 5
-    },
     "skl2/train/train_elem_bwd.skl2": {
       "tokens": 1926,
       "lines": 160,
@@ -2222,15 +2213,6 @@
       "long_lines": 1,
       "max_line_chars": 124,
       "packed_lines": 11
-    },
-    "skl2/train/train_gemm_bwd.skl2": {
-      "tokens": 4451,
-      "lines": 322,
-      "max_func_tokens": 381,
-      "max_func_lines": 30,
-      "long_lines": 10,
-      "max_line_chars": 185,
-      "packed_lines": 41
     },
     "skl2/train/train_loss.skl2": {
       "tokens": 1006,
@@ -2249,15 +2231,6 @@
       "long_lines": 1,
       "max_line_chars": 176,
       "packed_lines": 8
-    },
-    "skl2/train/train_optim.skl2": {
-      "tokens": 2124,
-      "lines": 136,
-      "max_func_tokens": 873,
-      "max_func_lines": 40,
-      "long_lines": 5,
-      "max_line_chars": 226,
-      "packed_lines": 24
     },
     "skl2/train/train_stdlib.skl2": {
       "tokens": 866,
