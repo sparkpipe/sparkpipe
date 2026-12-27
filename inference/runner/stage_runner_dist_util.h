@@ -53,7 +53,7 @@ static uint32_t StageRunnerDistEntryOk(
 	uint32_t words)
 {
 	const uint32_t row = dispatch->distribution_rows[entry];
-	const SparkSamplingRule *rule = &dispatch->distribution_rules[entry];
+	const SparkRowSampling *rule = &dispatch->distribution_rules[entry];
 	if ( row >= dispatch->row_count || SparkSamplingRuleValid(rule) == 0u )
 		return 0u;
 	if ( SparkSamplingRuleNeedsDistribution(rule) == 0u )

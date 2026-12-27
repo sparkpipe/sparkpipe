@@ -1773,15 +1773,6 @@
       "max_line_chars": 302,
       "packed_lines": 13
     },
-    "runtime/json.c": {
-      "tokens": 5969,
-      "lines": 772,
-      "max_func_tokens": 519,
-      "max_func_lines": 68,
-      "long_lines": 29,
-      "max_line_chars": 198,
-      "packed_lines": 22
-    },
     "runtime/model_batch_engine.c": {
       "tokens": 46255,
       "lines": 3963,
@@ -1808,15 +1799,6 @@
       "long_lines": 40,
       "max_line_chars": 565,
       "packed_lines": 0
-    },
-    "runtime/model_resident_deployment.c": {
-      "tokens": 7838,
-      "lines": 994,
-      "max_func_tokens": 666,
-      "max_func_lines": 59,
-      "long_lines": 39,
-      "max_line_chars": 283,
-      "packed_lines": 2
     },
     "runtime/model_serving_adapter.c": {
       "tokens": 8124,
@@ -2214,15 +2196,6 @@
       "max_line_chars": 154,
       "packed_lines": 67
     },
-    "skl2/train/train_collective.skl2": {
-      "tokens": 1109,
-      "lines": 98,
-      "max_func_tokens": 275,
-      "max_func_lines": 22,
-      "long_lines": 1,
-      "max_line_chars": 132,
-      "packed_lines": 5
-    },
     "skl2/train/train_elem_bwd.skl2": {
       "tokens": 1926,
       "lines": 160,
@@ -2231,15 +2204,6 @@
       "long_lines": 1,
       "max_line_chars": 124,
       "packed_lines": 11
-    },
-    "skl2/train/train_gemm_bwd.skl2": {
-      "tokens": 4451,
-      "lines": 322,
-      "max_func_tokens": 381,
-      "max_func_lines": 30,
-      "long_lines": 10,
-      "max_line_chars": 185,
-      "packed_lines": 41
     },
     "skl2/train/train_loss.skl2": {
       "tokens": 1006,
@@ -2258,15 +2222,6 @@
       "long_lines": 1,
       "max_line_chars": 176,
       "packed_lines": 8
-    },
-    "skl2/train/train_optim.skl2": {
-      "tokens": 2124,
-      "lines": 136,
-      "max_func_tokens": 873,
-      "max_func_lines": 40,
-      "long_lines": 5,
-      "max_line_chars": 226,
-      "packed_lines": 24
     },
     "skl2/train/train_stdlib.skl2": {
       "tokens": 866,
@@ -2295,15 +2250,6 @@
       "max_line_chars": 123,
       "packed_lines": 0
     },
-    "src/spark_speculation_frame.c": {
-      "tokens": 4830,
-      "lines": 473,
-      "max_func_tokens": 660,
-      "max_func_lines": 51,
-      "long_lines": 41,
-      "max_line_chars": 175,
-      "packed_lines": 3
-    },
     "src/spark_speculation_tree_frame.c": {
       "tokens": 1070,
       "lines": 112,
@@ -2311,15 +2257,6 @@
       "max_func_lines": 55,
       "long_lines": 6,
       "max_line_chars": 176,
-      "packed_lines": 0
-    },
-    "src/spark_status.c": {
-      "tokens": 201,
-      "lines": 99,
-      "max_func_tokens": 191,
-      "max_func_lines": 97,
-      "long_lines": 0,
-      "max_line_chars": 51,
       "packed_lines": 0
     },
     "text/tokenizer_sidecar.c": {
@@ -2394,15 +2331,6 @@
       "max_line_chars": 447,
       "packed_lines": 116
     },
-    "tools/sparkpipe_pack_ernie55.h": {
-      "tokens": 7642,
-      "lines": 668,
-      "max_func_tokens": 482,
-      "max_func_lines": 31,
-      "long_lines": 0,
-      "max_line_chars": 119,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_pack_gemma4.h": {
       "tokens": 4702,
       "lines": 241,
@@ -2421,15 +2349,6 @@
       "max_line_chars": 84,
       "packed_lines": 0
     },
-    "tools/sparkpipe_pack_hy4_flash.h": {
-      "tokens": 6902,
-      "lines": 620,
-      "max_func_tokens": 767,
-      "max_func_lines": 46,
-      "long_lines": 0,
-      "max_line_chars": 120,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_pack_inkling2.h": {
       "tokens": 6856,
       "lines": 483,
@@ -2438,15 +2357,6 @@
       "long_lines": 10,
       "max_line_chars": 145,
       "packed_lines": 20
-    },
-    "tools/sparkpipe_pack_ling.h": {
-      "tokens": 6139,
-      "lines": 393,
-      "max_func_tokens": 497,
-      "max_func_lines": 35,
-      "long_lines": 0,
-      "max_line_chars": 119,
-      "packed_lines": 0
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
       "tokens": 3893,
@@ -2483,15 +2393,6 @@
       "long_lines": 98,
       "max_line_chars": 246,
       "packed_lines": 84
-    },
-    "tools/sparkpipe_pack_raon1.h": {
-      "tokens": 6723,
-      "lines": 469,
-      "max_func_tokens": 606,
-      "max_func_lines": 44,
-      "long_lines": 0,
-      "max_line_chars": 86,
-      "packed_lines": 0
     },
     "tools/sparkpipe_registrar.c": {
       "tokens": 7325,
