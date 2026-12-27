@@ -335,6 +335,8 @@ def call_sparkpipe_once(
             if "text/event-stream" in ctype:
                 event_type = ""
                 while raw_line := resp.readline():
+                    if time.monotonic() - t0 > timeout:
+                        raise TimeoutError(f"SSE exceeded {timeout:.0f}s")
                     line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
                     if not line or line.startswith(":"):
                         continue
