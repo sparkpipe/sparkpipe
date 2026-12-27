@@ -2117,7 +2117,7 @@
     },
     "skl2/train/spark_megatron_skl2_bridge.c": {
       "max_nesting": 2,
-      "max_cognitive": 12,
+      "max_cognitive": 11,
       "max_params": 8,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
@@ -2152,8 +2152,8 @@
       "goto_count": 0
     },
     "skl2/train/train_gemm_bwd.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 23,
+      "max_nesting": 3,
+      "max_cognitive": 18,
       "max_params": 15,
       "max_bool_ops": 3,
       "max_ternary_depth": 1,
@@ -2179,8 +2179,8 @@
       "goto_count": 0
     },
     "skl2/train/train_optim.skl2": {
-      "max_nesting": 3,
-      "max_cognitive": 13,
+      "max_nesting": 2,
+      "max_cognitive": 8,
       "max_params": 16,
       "max_bool_ops": 1,
       "max_ternary_depth": 1,
