@@ -246,7 +246,7 @@ def format_file_attachments(files: Optional[List[str]]) -> str:
         selected = [f"{ln}: {lines[ln - 1]}" for ln in range(lo, hi + 1)] if lo <= hi and lines else []
         span = f"#L{lo}-L{hi}" if start_ln is not None else f" (1..{len(lines)})"
         blocks.append(f'<file path="{p.resolve()}{span}">\n' + "\n".join(selected) + "\n</file>")
-    return "\n\n".join(blocks)
+    return ("[All requested files are attached inline below; do not emit bash/file tool calls to read them.]\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
 def _load_session(session_id: str) -> Optional[Dict[str, Any]]:
