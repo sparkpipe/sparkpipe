@@ -72,24 +72,6 @@
       "assign_in_cond": 6,
       "goto_count": 0
     },
-    "deployment/src/spark_release.c": {
-      "max_nesting": 2,
-      "max_cognitive": 72,
-      "max_params": 7,
-      "max_bool_ops": 8,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 16
-    },
-    "deployment/tools/sparkpipe_release_manager.c": {
-      "max_nesting": 5,
-      "max_cognitive": 49,
-      "max_params": 4,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
     "include/sparkpipe/spark_draft_tree_pack.h": {
       "max_nesting": 2,
       "max_cognitive": 8,

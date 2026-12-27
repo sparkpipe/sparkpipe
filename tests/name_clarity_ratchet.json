@@ -47,20 +47,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "deployment/src/spark_release.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 6,
-      "max_func_name_words": 7,
-      "sibling_collisions": 1
-    },
-    "deployment/tools/sparkpipe_release_manager.c": {
-      "long_func_names": 5,
-      "max_func_name_chars": 45,
-      "wordy_func_names": 17,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "include/sparkpipe/spark_core_util.h": {
       "long_func_names": 0,
       "max_func_name_chars": 22,
