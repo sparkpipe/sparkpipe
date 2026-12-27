@@ -204,10 +204,6 @@
       "bare_int_types": 106,
       "hot_heap_allocs": 12
     },
-    "ring/transport/weight_stream.c": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 4
-    },
     "runtime/arena.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3

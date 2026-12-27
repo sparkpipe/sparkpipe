@@ -4,40 +4,47 @@
 
 #define SPARK_TP_CHAIN_MAX_GENERATION (UINT64_MAX >> 16u)
 
-static inline SparkStatus SparkTpChainOrdinal(
-	uint64_t chain_id,
-	uint32_t lane_count,
-	uint32_t credits_per_lane,
-	uint32_t operation_capacity,
-	uint32_t operation_index,
-	uint64_t *ordinal)
+typedef struct SparkTpOrdinalReq {
+	uint64_t chain_id;
+	uint32_t lane_count;
+	uint32_t credits_per_lane;
+	uint32_t operation_capacity;
+	uint32_t operation_index;
+} SparkTpOrdinalReq;
+
+static inline SparkStatus SparkTpOrdinalCompute(
+	const SparkTpOrdinalReq *r, uint64_t *ordinal)
 {
-	uint64_t epoch;
-	uint64_t generation;
-	uint64_t credits;
-	uint64_t lane;
-	if (ordinal == 0 || chain_id == 0u || lane_count == 0u) {
+	uint64_t epoch, generation, credits, lane, max_epoch;
+	if (ordinal == 0 || r == 0 || r->chain_id == 0u || r->lane_count == 0u) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
-	if (credits_per_lane == 0u || operation_capacity == 0u) {
+	if (r->credits_per_lane == 0u || r->operation_capacity == 0u) {
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
-	if (operation_index >= operation_capacity) {
+	if (r->operation_index >= r->operation_capacity) {
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	}
-	epoch = chain_id / lane_count;
-	lane = chain_id % lane_count;
-	credits = (uint64_t)lane_count * credits_per_lane;
-	if (epoch > ((SPARK_TP_CHAIN_MAX_GENERATION - 1u - operation_index) / operation_capacity)) {
+	epoch = r->chain_id / r->lane_count;
+	lane = r->chain_id % r->lane_count;
+	credits = (uint64_t)r->lane_count * r->credits_per_lane;
+	max_epoch = (SPARK_TP_CHAIN_MAX_GENERATION - 1u - r->operation_index) / r->operation_capacity;
+	if (epoch > max_epoch) {
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	}
-	generation = (epoch * operation_capacity) + operation_index;
+	generation = (epoch * r->operation_capacity) + r->operation_index;
 	if (credits > (UINT64_MAX / (generation + 1u))) {
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	}
-	*ordinal = (generation * credits) + (lane * credits_per_lane) + (operation_index % credits_per_lane);
+	*ordinal = (generation * credits) + (lane * r->credits_per_lane) +
+		(r->operation_index % r->credits_per_lane);
 	return SPARK_STATUS_OK;
 }
+
+#ifndef __cplusplus
+#define SparkTpChainOrdinal(cid, lanes, cpl, cap, idx, ord) \
+	SparkTpOrdinalCompute(&(const SparkTpOrdinalReq){(cid), (lanes), (cpl), (cap), (idx)}, (ord))
+#endif
 
 static inline uint64_t SparkTpChainIdCapacity(uint32_t lane_count, uint32_t operation_capacity)
 {
