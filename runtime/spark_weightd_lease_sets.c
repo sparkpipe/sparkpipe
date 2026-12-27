@@ -84,8 +84,7 @@ SparkStatus SparkWeightdLeaseSetsDestroy(SparkWeightdLeaseSets *sets)
 	for (set = 0u; set < sets->set_count; set++)
 		if (SparkWeightdLeaseSetsHeld(sets, set))
 			SPARK_FAIL(SPARK_STATUS_BUSY);
-	if (sets->slab_bytes)
-		munmap(sets, sets->slab_bytes);
+	munmap(sets, sets->slab_bytes);
 	return SPARK_STATUS_OK;
 }
 
@@ -122,7 +121,9 @@ SparkStatus SparkWeightdLeaseSetsRelease(SparkWeightdLeaseSets *sets,
 	SparkStatus st, res = SPARK_STATUS_OK;
 	uint64_t now = SparkMonotonicNs();
 	uint32_t slot;
-	if (!sets || set >= sets->set_count || !timeout || !now || timeout > UINT64_MAX - now)
+	if (!sets || set >= sets->set_count || !timeout)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (!now || timeout > UINT64_MAX - now)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if (!SparkWeightdLeaseSetsHeld(sets, set))
 		return SPARK_STATUS_OK;

@@ -2,418 +2,337 @@
 #include "sparkpipe/spark_error_site.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
-static uint32_t KvRegionValid(
-	const SparkKvDeviceCopyRegion *region,
-	uint32_t physical_page_count)
+static uint32_t KvRegionValid(const SparkKvDeviceCopyRegion *reg, uint32_t pages)
 {
-	uint32_t valid_layout =
-		region->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR ||
-		region->layout == SPARK_KV_DEVICE_COPY_LAYER_MAJOR;
-	if (valid_layout == 0u || region->base.buffer == 0) {
+	uint32_t ok = reg->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR ||
+		reg->layout == SPARK_KV_DEVICE_COPY_LAYER_MAJOR;
+	if (!ok || !reg->base.buffer || !reg->layer_count || !reg->layer_page_bytes)
 		return 0u;
-	}
-	if (region->layer_count == 0u || region->layer_page_bytes == 0u) {
+	if (reg->layer_page_bytes > UINT64_MAX / reg->layer_count ||
+		reg->layer_page_bytes > UINT64_MAX / pages)
 		return 0u;
-	}
-	if (region->layer_page_bytes > UINT64_MAX / region->layer_count ||
-		region->layer_page_bytes > UINT64_MAX / physical_page_count) {
+	if (reg->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR)
+		return reg->layer_page_bytes * reg->layer_count <= UINT64_MAX / pages;
+	if (reg->layer_stride_bytes < reg->layer_page_bytes * pages)
 		return 0u;
-	}
-	if (region->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR) {
-		return (region->layer_page_bytes * region->layer_count <=
-			UINT64_MAX / physical_page_count) ? 1u : 0u;
-	}
-	if (region->layer_stride_bytes < region->layer_page_bytes * physical_page_count) {
-		return 0u;
-	}
-	return (region->layer_stride_bytes <= UINT64_MAX / region->layer_count) ? 1u : 0u;
+	return reg->layer_stride_bytes <= UINT64_MAX / reg->layer_count;
 }
 
-static void KvReleaseEvents(SparkKvDeviceCopier *copier)
+static void KvReleaseEvents(SparkKvDeviceCopier *c)
 {
-	uint32_t index;
-	if (copier->pending != 0) {
-		for (index = 0u; index < copier->pending_capacity; index++) {
-			if (copier->pending[index].event != 0) {
-				(void)SparkDeviceEventDestroy(copier->pending[index].event);
-			}
+	if (c->pending) {
+		for (uint32_t i = 0u; i < c->pending_capacity; i++) {
+			if (c->pending[i].event)
+				SparkDeviceEventDestroy(c->pending[i].event);
 		}
 	}
-	if (copier->fence_event != 0) {
-		(void)SparkDeviceEventDestroy(copier->fence_event);
-	}
-	free(copier->pending);
+	if (c->fence_event)
+		SparkDeviceEventDestroy(c->fence_event);
+	if (c->pending && c->slab_bytes)
+		munmap(c->pending, c->slab_bytes);
+	c->pending = 0;
+	c->slab_bytes = 0u;
 }
 
 static uint32_t KvConfigValid(const SparkKvDeviceCopyConfiguration *cfg)
 {
-	uint32_t index;
-	if (cfg == 0 || cfg->queue == 0 || cfg->arena == 0) {
+	if (!cfg || !cfg->queue || !cfg->arena)
 		return 0u;
-	}
-	if (cfg->region_count == 0u || cfg->region_count > SPARK_KV_DEVICE_COPY_MAX_REGIONS) {
+	if (!cfg->region_count || cfg->region_count > SPARK_KV_DEVICE_COPY_MAX_REGIONS)
 		return 0u;
-	}
-	if (cfg->pending_capacity == 0u || cfg->physical_page_count == 0u) {
+	if (!cfg->pending_capacity || !cfg->physical_page_count)
 		return 0u;
-	}
-	for (index = 0u; index < cfg->region_count; index++) {
-		if (KvRegionValid(&cfg->regions[index], cfg->physical_page_count) == 0u) {
+	for (uint32_t i = 0u; i < cfg->region_count; i++) {
+		if (!KvRegionValid(&cfg->regions[i], cfg->physical_page_count))
 			return 0u;
-		}
 	}
 	return 1u;
 }
 
 SparkStatus SparkKvDeviceCopierInitialize(
-	SparkKvDeviceCopier *copier,
-	const SparkKvDeviceCopyConfiguration *configuration)
+	SparkKvDeviceCopier *c,
+	const SparkKvDeviceCopyConfiguration *cfg)
 {
-	uint32_t index;
-	if (copier == 0 || KvConfigValid(configuration) == 0u) {
+	size_t slab;
+	void *mem;
+	if (!c || !KvConfigValid(cfg))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	memset(copier, 0, sizeof(*copier));
-	copier->module_tag = configuration->module_tag != 0 ? configuration->module_tag : "kv";
-	copier->queue = configuration->queue;
-	copier->arena = configuration->arena;
-	copier->physical_page_count = configuration->physical_page_count;
-	copier->region_count = configuration->region_count;
-	memcpy(copier->regions, configuration->regions, sizeof(copier->regions));
-	copier->pending_capacity = configuration->pending_capacity;
-	copier->pending = (SparkKvDeviceCopyPending *)calloc(
-		copier->pending_capacity, sizeof(*copier->pending));
-	if (copier->pending == 0) {
-		memset(copier, 0, sizeof(*copier));
+	memset(c, 0, sizeof(*c));
+	c->module_tag = cfg->module_tag ? cfg->module_tag : "kv";
+	c->queue = cfg->queue;
+	c->arena = cfg->arena;
+	c->physical_page_count = cfg->physical_page_count;
+	c->region_count = cfg->region_count;
+	memcpy(c->regions, cfg->regions, sizeof(c->regions));
+	c->pending_capacity = cfg->pending_capacity;
+	slab = ((size_t)c->pending_capacity * sizeof(*c->pending) + 4095u) & ~(size_t)4095u;
+	mem = mmap(0, slab, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (mem == MAP_FAILED) {
+		memset(c, 0, sizeof(*c));
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	for (index = 0u; index <= copier->pending_capacity; index++) {
-		SparkDeviceEvent **target = index < copier->pending_capacity
-			? &copier->pending[index].event
-			: &copier->fence_event;
-		if (SparkDeviceEventCreate(target) != SPARK_STATUS_OK) {
+	c->pending = mem;
+	c->slab_bytes = slab;
+	for (uint32_t i = 0u; i <= c->pending_capacity; i++) {
+		SparkDeviceEvent **dst = i < c->pending_capacity ? &c->pending[i].event : &c->fence_event;
+		if (SparkDeviceEventCreate(dst) != SPARK_STATUS_OK) {
 			fprintf(
-				stderr,
-				"%s kv copy-on-write event create failed device=%s\n",
-				copier->module_tag,
-				SparkDeviceLastError()->text);
-			KvReleaseEvents(copier);
-			memset(copier, 0, sizeof(*copier));
+				stderr, "%s kv copy-on-write event create failed device=%s\n",
+				c->module_tag, SparkDeviceLastError()->text);
+			KvReleaseEvents(c);
+			memset(c, 0, sizeof(*c));
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 	}
 	return SPARK_STATUS_OK;
 }
 
-static uint32_t KvBlockPinned(const SparkKvDeviceCopier *copier, uint32_t logical_page)
+static uint32_t KvBlockPinned(const SparkKvDeviceCopier *c, uint32_t page)
 {
-	const SparkKvCacheBlock *block;
-	if (logical_page >= copier->arena->logical_block_count) {
+	const SparkKvCacheBlock *blk;
+	if (page >= c->arena->logical_block_count)
 		return 0u;
-	}
-	block = &copier->arena->blocks[logical_page];
-	if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u) {
-		return 0u;
-	}
-	return block->residency_reference_count >= 1u ? 1u : 0u;
+	blk = &c->arena->blocks[page];
+	return (blk->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) && blk->residency_reference_count >= 1u;
 }
 
-static SparkDeviceRange KvOffsetRange(const SparkKvDeviceCopyRegion *region, uint64_t offset)
+static SparkDeviceRange KvOffsetRange(const SparkKvDeviceCopyRegion *reg, uint64_t off)
 {
-	SparkDeviceRange range = region->base;
-	range.offset += offset;
-	return range;
+	SparkDeviceRange r = reg->base;
+	r.offset += off;
+	return r;
 }
 
 static SparkStatus KvCopyRegion(
-	SparkDeviceQueue *queue,
-	const SparkKvDeviceCopyRegion *region,
-	uint32_t src_slot,
-	uint32_t dst_slot)
+	SparkDeviceQueue *q,
+	const SparkKvDeviceCopyRegion *reg,
+	uint32_t src,
+	uint32_t dst)
 {
-	uint64_t page_bytes = region->layer_page_bytes * region->layer_count;
-	uint32_t layer;
-	if (region->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR) {
+	uint64_t bytes = reg->layer_page_bytes * reg->layer_count;
+	if (reg->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR)
 		return SparkDeviceCopy(
-			queue,
-			KvOffsetRange(region, (uint64_t)dst_slot * page_bytes),
-			KvOffsetRange(region, (uint64_t)src_slot * page_bytes),
-			page_bytes);
-	}
-	for (layer = 0u; layer < region->layer_count; layer++) {
-		uint64_t layer_base = (uint64_t)layer * region->layer_stride_bytes;
-		SparkStatus status = SparkDeviceCopy(
-			queue,
-			KvOffsetRange(region, layer_base + (uint64_t)dst_slot * region->layer_page_bytes),
-			KvOffsetRange(region, layer_base + (uint64_t)src_slot * region->layer_page_bytes),
-			region->layer_page_bytes);
-		if (status != SPARK_STATUS_OK) {
-			return status;
-		}
+			q, KvOffsetRange(reg, (uint64_t)dst * bytes),
+			KvOffsetRange(reg, (uint64_t)src * bytes), bytes);
+	for (uint32_t l = 0u; l < reg->layer_count; l++) {
+		uint64_t base = (uint64_t)l * reg->layer_stride_bytes;
+		SparkStatus st = SparkDeviceCopy(
+			q,
+			KvOffsetRange(reg, base + (uint64_t)dst * reg->layer_page_bytes),
+			KvOffsetRange(reg, base + (uint64_t)src * reg->layer_page_bytes),
+			reg->layer_page_bytes);
+		if (st != SPARK_STATUS_OK)
+			return st;
 	}
 	return SPARK_STATUS_OK;
 }
 
 static SparkStatus KvEnqueueCopy(
-	SparkKvDeviceCopier *copier,
-	uint32_t src_slot,
-	uint32_t dst_slot,
+	SparkKvDeviceCopier *c,
+	uint32_t src,
+	uint32_t dst,
 	uint64_t *bytes_out)
 {
-	uint32_t index;
 	*bytes_out = 0u;
-	for (index = 0u; index < copier->region_count; index++) {
-		const SparkKvDeviceCopyRegion *region = &copier->regions[index];
-		SparkStatus status = KvCopyRegion(copier->queue, region, src_slot, dst_slot);
-		*bytes_out += region->layer_page_bytes * region->layer_count;
-		if (status != SPARK_STATUS_OK) {
-			return status;
-		}
+	for (uint32_t i = 0u; i < c->region_count; i++) {
+		const SparkKvDeviceCopyRegion *reg = &c->regions[i];
+		SparkStatus st = KvCopyRegion(c->queue, reg, src, dst);
+		*bytes_out += reg->layer_page_bytes * reg->layer_count;
+		if (st != SPARK_STATUS_OK)
+			return st;
 	}
 	return SPARK_STATUS_OK;
 }
 
 static uint32_t KvResolvePair(
-	const SparkKvDeviceCopier *copier,
+	const SparkKvDeviceCopier *c,
 	uint32_t src_page,
 	uint32_t dst_page,
-	uint32_t slots_out[2])
+	uint32_t slots[2])
 {
-	SparkKvCacheBlockView src_view;
-	SparkKvCacheBlockView dst_view;
-	if (copier == 0 || copier->pending == 0) {
+	SparkKvCacheBlockView sv;
+	SparkKvCacheBlockView dv;
+	if (!c || !c->pending)
 		return 0u;
-	}
-	if (SparkKvCacheArenaResolveBlock(copier->arena, src_page, &src_view) != SPARK_STATUS_OK ||
-		SparkKvCacheArenaResolveBlock(copier->arena, dst_page, &dst_view) != SPARK_STATUS_OK) {
+	if (SparkKvCacheArenaResolveBlock(c->arena, src_page, &sv) != SPARK_STATUS_OK ||
+		SparkKvCacheArenaResolveBlock(c->arena, dst_page, &dv) != SPARK_STATUS_OK)
 		return 0u;
-	}
-	if (KvBlockPinned(copier, src_page) == 0u || KvBlockPinned(copier, dst_page) == 0u) {
+	if (!KvBlockPinned(c, src_page) || !KvBlockPinned(c, dst_page))
 		return 0u;
-	}
-	if (src_view.resident_slot_index >= copier->physical_page_count ||
-		dst_view.resident_slot_index >= copier->physical_page_count) {
+	if (sv.resident_slot_index >= c->physical_page_count ||
+		dv.resident_slot_index >= c->physical_page_count)
 		return 0u;
-	}
-	slots_out[0] = src_view.resident_slot_index;
-	slots_out[1] = dst_view.resident_slot_index;
+	slots[0] = sv.resident_slot_index;
+	slots[1] = dv.resident_slot_index;
 	return 1u;
 }
 
-static SparkKvDeviceCopyPending *KvFindFreeSlot(SparkKvDeviceCopier *copier)
+static SparkKvDeviceCopyPending *KvFindFreeSlot(SparkKvDeviceCopier *c)
 {
-	uint32_t index;
-	for (index = 0u; index < copier->pending_capacity; index++) {
-		if (copier->pending[index].active == 0u) {
-			return &copier->pending[index];
-		}
+	for (uint32_t i = 0u; i < c->pending_capacity; i++) {
+		if (!c->pending[i].active)
+			return &c->pending[i];
 	}
 	return 0;
 }
 
-SparkStatus SparkKvDeviceCopierCopyPage(
-	void *context,
-	uint32_t source_logical_page,
-	uint32_t destination_logical_page)
+SparkStatus SparkKvCopierCopy(void *context, uint32_t src_page, uint32_t dst_page)
 {
-	SparkKvDeviceCopier *copier = (SparkKvDeviceCopier *)context;
-	SparkKvDeviceCopyPending *entry;
+	SparkKvDeviceCopier *c = context;
+	SparkKvDeviceCopyPending *ent;
 	uint32_t slots[2];
 	uint64_t bytes = 0u;
-	SparkStatus status;
-	if (KvResolvePair(copier, source_logical_page, destination_logical_page, slots) == 0u) {
+	SparkStatus st;
+	if (!KvResolvePair(c, src_page, dst_page, slots))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (c->pending_count == c->pending_capacity) {
+		st = SparkKvDeviceCopierRetire(c, 0u);
+		if (st != SPARK_STATUS_OK)
+			SPARK_RETURN(st);
 	}
-	if (copier->pending_count == copier->pending_capacity) {
-		status = SparkKvDeviceCopierRetire(copier, 0u);
-		if (status != SPARK_STATUS_OK) {
-			SPARK_RETURN(status);
-		}
-	}
-	if (copier->pending_count == copier->pending_capacity) {
-		copier->busy_count++;
-		if (copier->full_logged == 0u) {
-			fprintf(stderr, "%s kv copy-on-write pending full capacity=%u\n",
-				copier->module_tag, copier->pending_capacity);
-		}
-		copier->full_logged = 1u;
+	if (c->pending_count == c->pending_capacity) {
+		c->busy_count++;
+		if (!c->full_logged)
+			fprintf(stderr, "%s kv copy-on-write pending full capacity=%u\n", c->module_tag, c->pending_capacity);
+		c->full_logged = 1u;
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
-	entry = KvFindFreeSlot(copier);
-	if (entry == 0) {
+	ent = KvFindFreeSlot(c);
+	if (!ent)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	status = KvEnqueueCopy(copier, slots[0], slots[1], &bytes);
-	if (status == SPARK_STATUS_OK) {
-		status = SparkDeviceEventRecord(entry->event, copier->queue);
-	}
-	if (status == SPARK_STATUS_OK) {
-		status = SparkDeviceEventRecord(copier->fence_event, copier->queue);
-	}
-	if (status != SPARK_STATUS_OK) {
-		fprintf(stderr, "%s kv copy-on-write enqueue failed source=%u destination=%u device=%s\n",
-			copier->module_tag, source_logical_page, destination_logical_page,
-			SparkDeviceLastError()->text);
-		(void)SparkDeviceQueueWait(copier->queue, SPARK_DEVICE_WAIT_FOREVER);
+	st = KvEnqueueCopy(c, slots[0], slots[1], &bytes);
+	if (st == SPARK_STATUS_OK)
+		st = SparkDeviceEventRecord(ent->event, c->queue);
+	if (st == SPARK_STATUS_OK)
+		st = SparkDeviceEventRecord(c->fence_event, c->queue);
+	if (st != SPARK_STATUS_OK) {
+		fprintf(
+			stderr, "%s kv copy-on-write enqueue failed source=%u destination=%u device=%s\n",
+			c->module_tag, src_page, dst_page, SparkDeviceLastError()->text);
+		SparkDeviceQueueWait(c->queue, SPARK_DEVICE_WAIT_FOREVER);
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	entry->source_logical_page = source_logical_page;
-	entry->destination_logical_page = destination_logical_page;
-	entry->free_destination = 0u;
-	entry->active = 1u;
-	copier->pending_count++;
-	copier->copy_count++;
-	copier->copy_bytes += bytes;
+	ent->source_logical_page = src_page;
+	ent->destination_logical_page = dst_page;
+	ent->free_destination = 0u;
+	ent->active = 1u;
+	c->pending_count++;
+	c->copy_count++;
+	c->copy_bytes += bytes;
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus KvRetireEntry(SparkKvDeviceCopier *copier, SparkKvDeviceCopyPending *entry)
+static SparkStatus KvRetireEntry(SparkKvDeviceCopier *c, SparkKvDeviceCopyPending *ent)
 {
-	SparkStatus src_status =
-		SparkKvCacheArenaUnpinResidentBlock(copier->arena, entry->source_logical_page);
-	SparkStatus dst_status =
-		SparkKvCacheArenaUnpinResidentBlock(copier->arena, entry->destination_logical_page);
-	SparkStatus free_status = SPARK_STATUS_OK;
-	if (dst_status == SPARK_STATUS_OK && entry->free_destination != 0u) {
-		free_status = SparkKvCacheArenaFreeBlock(copier->arena, entry->destination_logical_page);
-		if (free_status != SPARK_STATUS_OK) {
+	SparkStatus s1 = SparkKvCacheArenaUnpinResidentBlock(c->arena, ent->source_logical_page);
+	SparkStatus s2 = SparkKvCacheArenaUnpinResidentBlock(c->arena, ent->destination_logical_page);
+	SparkStatus s3 = SPARK_STATUS_OK;
+	if (s2 == SPARK_STATUS_OK && ent->free_destination) {
+		s3 = SparkKvCacheArenaFreeBlock(c->arena, ent->destination_logical_page);
+		if (s3 != SPARK_STATUS_OK)
 			fprintf(
-				stderr,
-				"%s kv copy-on-write retire free failed page=%u status=%s\n",
-				copier->module_tag,
-				entry->destination_logical_page,
-				SparkStatusToString(free_status));
-		}
+				stderr, "%s kv copy-on-write retire free failed page=%u status=%s\n",
+				c->module_tag, ent->destination_logical_page, SparkStatusToString(s3));
 	}
-	entry->active = 0u;
-	entry->free_destination = 0u;
-	copier->pending_count--;
-	copier->retire_count++;
-	copier->full_logged = 0u;
-	if (src_status != SPARK_STATUS_OK ||
-		dst_status != SPARK_STATUS_OK ||
-		free_status != SPARK_STATUS_OK) {
+	ent->active = 0u;
+	ent->free_destination = 0u;
+	c->pending_count--;
+	c->retire_count++;
+	c->full_logged = 0u;
+	if (s1 != SPARK_STATUS_OK || s2 != SPARK_STATUS_OK || s3 != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
 	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkKvDeviceCopierRetire(void *context, uint32_t require_all)
 {
-	SparkKvDeviceCopier *copier = (SparkKvDeviceCopier *)context;
-	SparkStatus result = SPARK_STATUS_OK;
-	uint32_t index;
-	if (copier == 0 || copier->pending == 0) {
+	SparkKvDeviceCopier *c = context;
+	SparkStatus res = SPARK_STATUS_OK;
+	if (!c || !c->pending)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	for (index = 0u; index < copier->pending_capacity; index++) {
-		SparkKvDeviceCopyPending *entry = &copier->pending[index];
-		SparkStatus status;
-		if (entry->active == 0u) {
+	for (uint32_t i = 0u; i < c->pending_capacity; i++) {
+		SparkKvDeviceCopyPending *ent = &c->pending[i];
+		SparkStatus st;
+		if (!ent->active)
 			continue;
-		}
-		status = SparkDeviceEventQuery(entry->event);
-		if (status == SPARK_STATUS_OK) {
-			status = KvRetireEntry(copier, entry);
-			if (status != SPARK_STATUS_OK) {
-				SPARK_RETURN(status);
-			}
-		} else if (status == SPARK_STATUS_PENDING) {
-			if (require_all != 0u) {
-				result = SPARK_STATUS_BUSY;
-			}
+		st = SparkDeviceEventQuery(ent->event);
+		if (st == SPARK_STATUS_OK) {
+			st = KvRetireEntry(c, ent);
+			if (st != SPARK_STATUS_OK)
+				SPARK_RETURN(st);
+		} else if (st == SPARK_STATUS_PENDING) {
+			if (require_all)
+				res = SPARK_STATUS_BUSY;
 		} else {
 			fprintf(
-				stderr,
-				"%s kv copy-on-write event failed page=%u device=%s\n",
-				copier->module_tag,
-				entry->destination_logical_page,
-				SparkDeviceLastError()->text);
+				stderr, "%s kv copy-on-write event failed page=%u device=%s\n",
+				c->module_tag, ent->destination_logical_page, SparkDeviceLastError()->text);
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 	}
-	SPARK_RETURN(result);
+	SPARK_RETURN(res);
 }
 
-uint32_t SparkKvDeviceCopierDestinationPins(void *context, uint32_t logical_page)
+uint32_t SparkKvCopierPins(void *context, uint32_t page)
 {
-	SparkKvDeviceCopier *copier = (SparkKvDeviceCopier *)context;
-	uint32_t index;
+	SparkKvDeviceCopier *c = context;
 	uint32_t pins = 0u;
-	if (copier == 0 || copier->pending == 0) {
+	if (!c || !c->pending)
 		return 0u;
-	}
-	for (index = 0u; index < copier->pending_capacity; index++) {
-		const SparkKvDeviceCopyPending *entry = &copier->pending[index];
-		if (entry->active != 0u &&
-			entry->free_destination == 0u &&
-			entry->destination_logical_page == logical_page) {
+	for (uint32_t i = 0u; i < c->pending_capacity; i++) {
+		const SparkKvDeviceCopyPending *ent = &c->pending[i];
+		if (ent->active && !ent->free_destination && ent->destination_logical_page == page)
 			pins++;
-		}
 	}
 	return pins;
 }
 
-SparkStatus SparkKvDeviceCopierDeferFree(void *context, uint32_t logical_page)
+SparkStatus SparkKvCopierDefer(void *context, uint32_t page)
 {
-	SparkKvDeviceCopier *copier = (SparkKvDeviceCopier *)context;
-	uint32_t index;
-	if (copier == 0 || copier->pending == 0) {
+	SparkKvDeviceCopier *c = context;
+	if (!c || !c->pending)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	for (index = 0u; index < copier->pending_capacity; index++) {
-		SparkKvDeviceCopyPending *entry = &copier->pending[index];
-		if (entry->active != 0u &&
-			entry->free_destination == 0u &&
-			entry->destination_logical_page == logical_page) {
-			entry->free_destination = 1u;
-			copier->deferred_free_count++;
+	for (uint32_t i = 0u; i < c->pending_capacity; i++) {
+		SparkKvDeviceCopyPending *ent = &c->pending[i];
+		if (ent->active && !ent->free_destination && ent->destination_logical_page == page) {
+			ent->free_destination = 1u;
+			c->deferred_free_count++;
 			return SPARK_STATUS_OK;
 		}
 	}
 	SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 }
 
-SparkStatus SparkKvDeviceCopierFence(SparkKvDeviceCopier *copier, SparkDeviceQueue *queue)
+SparkStatus SparkKvDeviceCopierFence(SparkKvDeviceCopier *c, SparkDeviceQueue *q)
 {
-	if (copier == 0 || copier->fence_event == 0 || queue == 0) {
+	if (!c || !c->fence_event || !q)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (SparkDeviceQueueWaitEvent(queue, copier->fence_event) != SPARK_STATUS_OK) {
-		fprintf(
-			stderr,
-			"%s kv copy-on-write fence failed device=%s\n",
-			copier->module_tag,
-			SparkDeviceLastError()->text);
+	if (SparkDeviceQueueWaitEvent(q, c->fence_event) != SPARK_STATUS_OK) {
+		fprintf(stderr, "%s kv copy-on-write fence failed device=%s\n", c->module_tag, SparkDeviceLastError()->text);
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvDeviceCopierDrain(SparkKvDeviceCopier *copier)
+SparkStatus SparkKvDeviceCopierDrain(SparkKvDeviceCopier *c)
 {
-	uint32_t index;
-	if (copier == 0 || copier->pending == 0) {
+	if (!c || !c->pending)
 		return SPARK_STATUS_OK;
-	}
-	for (index = 0u; index < copier->pending_capacity; index++) {
-		if (copier->pending[index].active != 0u &&
-			SparkDeviceEventWait(
-				copier->pending[index].event, SPARK_DEVICE_WAIT_FOREVER) != SPARK_STATUS_OK) {
+	for (uint32_t i = 0u; i < c->pending_capacity; i++) {
+		if (c->pending[i].active &&
+			SparkDeviceEventWait(c->pending[i].event, SPARK_DEVICE_WAIT_FOREVER) != SPARK_STATUS_OK)
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		}
 	}
-	return SparkKvDeviceCopierRetire(copier, 1u);
+	return SparkKvDeviceCopierRetire(c, 1u);
 }
 
-void SparkKvDeviceCopierDestroy(SparkKvDeviceCopier *copier)
+void SparkKvDeviceCopierDestroy(SparkKvDeviceCopier *c)
 {
-	if (copier == 0) {
+	if (!c)
 		return;
-	}
-	KvReleaseEvents(copier);
-	memset(copier, 0, sizeof(*copier));
+	KvReleaseEvents(c);
+	memset(c, 0, sizeof(*c));
 }

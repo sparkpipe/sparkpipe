@@ -132,7 +132,7 @@ void SparkCk128Finalize(SparkCk128Context *context, uint8_t digest[16])
     memcpy(digest + 8, &context->h2, 8);
 }
 
-void SparkCk128DigestToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BYTES])
+void SparkCk128ToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BYTES])
 {
     static const char digits[] = "0123456789abcdef";
     uint32_t index;

@@ -9,7 +9,6 @@
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -50,7 +49,6 @@ struct SparkWeightdMap {
 	uint32_t *chunk_slot_pool;
 	uint32_t *chunk_slots;
 	uint8_t *mapped;
-	uint32_t client_lock_initialized;
 	uint32_t chunk_count;
 	uint32_t pool_mapped;
 	uint32_t read_only;
@@ -64,7 +62,7 @@ struct SparkWeightdMap {
 
 static int32_t lock_ok(SparkWeightdMap *m)
 {
-	return m->client_lock_initialized && pthread_mutex_lock(&m->client_lock) == 0;
+	return pthread_mutex_lock(&m->client_lock) == 0;
 }
 
 static SparkStatus map_remaining(uint64_t deadline, uint64_t *rem)
@@ -157,7 +155,6 @@ static SparkStatus map_release_handles(SparkWeightdMap *m)
 
 static SparkStatus map_free_initial(SparkWeightdMap *m)
 {
-	size_t bytes;
 	uint32_t i;
 	SparkStatus st = map_unmap_regions(m);
 	if (st != SPARK_STATUS_OK)
@@ -177,11 +174,8 @@ static SparkStatus map_free_initial(SparkWeightdMap *m)
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		m->slots[i].event = 0;
 	}
-	if (m->client_lock_initialized)
-		pthread_mutex_destroy(&m->client_lock);
-	bytes = m->slab_bytes;
-	if (bytes)
-		munmap(m, bytes);
+	pthread_mutex_destroy(&m->client_lock);
+	munmap(m, m->slab_bytes);
 	return SPARK_STATUS_OK;
 }
 
@@ -308,7 +302,6 @@ static SparkWeightdMap *map_alloc_struct(uint32_t n)
 		return 0;
 	}
 	m->slab_bytes = bytes;
-	m->client_lock_initialized = 1u;
 	m->owners = (uint64_t *)(m + 1);
 	m->handles = (SparkDeviceMemoryHandle *)(m->owners + n);
 	m->slot_pool = m->handles + n;
@@ -418,29 +411,26 @@ SparkStatus SparkWeightdMapDestroy(SparkWeightdMap *m)
 	SparkStatus st = map_context(m);
 	if (st != SPARK_STATUS_OK)
 		SPARK_RETURN(st);
-	if (m->client_lock_initialized && pthread_mutex_lock(&m->client_lock) != 0)
+	if (!lock_ok(m))
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for (i = 0u; i < MAP_LEASE_COUNT; i++)
 		if (m->slots[i].state != MAP_EMPTY) {
-			if (m->client_lock_initialized)
-				pthread_mutex_unlock(&m->client_lock);
+			pthread_mutex_unlock(&m->client_lock);
 			SPARK_FAIL(SPARK_STATUS_BUSY);
 		}
 	m->failure = SPARK_STATUS_IO_ERROR;
-	if (m->client_lock_initialized)
-		pthread_mutex_unlock(&m->client_lock);
+	pthread_mutex_unlock(&m->client_lock);
 	if (map_free_initial(m) != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus map_drop_slot(SparkWeightdMap *m, uint32_t slot)
+static void map_drop_slot(SparkWeightdMap *m, uint32_t slot)
 {
 	uint64_t mask = ~(UINT64_C(1) << slot);
 	uint32_t i;
 	for (i = 0u; i < m->chunk_count; i++)
 		m->owners[i] &= mask;
-	return SPARK_STATUS_OK;
 }
 
 static SparkStatus map_release_locked(SparkWeightdMap *m, uint64_t id, uint64_t timeout)
@@ -462,12 +452,7 @@ static SparkStatus map_release_locked(SparkWeightdMap *m, uint64_t id, uint64_t 
 			return ready == SPARK_GPU_ERROR_NOT_READY ? SPARK_STATUS_BUSY : SPARK_STATUS_IO_ERROR;
 	}
 	s->state = MAP_RETIRING;
-	st = map_drop_slot(m, (uint32_t)(s - m->slots));
-	if (st != SPARK_STATUS_OK) {
-		fprintf(stderr, "MAP-RELEASE-SLOT-ERROR id=%" PRIu64 " status=%" PRId32
-			" — scoped, map stays usable\n", id, (int32_t)st);
-		SPARK_RETURN(st);
-	}
+	map_drop_slot(m, (uint32_t)(s - m->slots));
 	st = SparkWeightdClientRelease(m->client, m->generation, id, &res, timeout);
 	if (st != SPARK_STATUS_OK && st != SPARK_STATUS_NOT_FOUND)
 		SPARK_RETURN(st);
@@ -479,9 +464,9 @@ static SparkStatus map_release_locked(SparkWeightdMap *m, uint64_t id, uint64_t 
 SparkStatus SparkWeightdMapRelease(SparkWeightdMap *m, uint64_t id, uint64_t timeout)
 {
 	SparkStatus st;
-	if (!m || !m->client_lock_initialized)
+	if (!m)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (pthread_mutex_lock(&m->client_lock) != 0)
+	if (!lock_ok(m))
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	st = map_release_locked(m, id, timeout);
 	pthread_mutex_unlock(&m->client_lock);
@@ -522,7 +507,7 @@ SparkStatus SparkWeightdMapReleaseCompleted(SparkWeightdMap *m, uint64_t id, uin
 	SparkStatus st = map_context(m);
 	if (st != SPARK_STATUS_OK)
 		SPARK_RETURN(st);
-	if (!start || !timeout || timeout > UINT64_MAX - start || !m->client_lock_initialized)
+	if (!start || !timeout || timeout > UINT64_MAX - start)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	st = check_recorded(m, id);
 	if (st != SPARK_STATUS_OK)
