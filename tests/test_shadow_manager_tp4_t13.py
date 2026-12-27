@@ -144,6 +144,24 @@ class TestShadowManagerTp4T13(unittest.TestCase):
             r5 = call("dsv41_offload_assistant", {"role": "ops_telemetry", "raw_text": "t5", "tp4_mediator_model": "dsv41-flash"}, {"X-SparkPipe-Tenant-Id": "t-pin", "X-SparkPipe-TP4-Mediator-Model": "Hy4.1-Flash-INT4"})
             self.assertEqual(r5["served_model"], "dsv41-flash")
             self.assertEqual(r5["tp4_mediator_override_source"], "call_arg")
+            r6 = call("dsv41_offload_assistant", {"role": "code_anticheat", "payload_text": "int x = 1;"})
+            self.assertTrue(r6["ok"])
+            r_batch = call("memcore_batch_check_and_upsert", {
+                "scope": "ext-cem",
+                "repo_sha": "e745b2d626",
+                "upsert_completed": [{"path": "df/programs/AUCTIONS.c", "sha256": "abc123", "shapes": ["S1", "S3"]}],
+                "upsert_dead_ends": [{"dead_end_key": "fp:2d-array-inner", "pattern": "merged[64][2]", "reason": "outer bound is 64"}],
+                "check_files": [
+                    {"path": "df/programs/AUCTIONS.c", "sha256": "abc123", "shapes": ["S1", "S3"]},
+                    {"path": "df/programs/PERP.c", "sha256": "def456", "shapes": ["S1", "S5"]},
+                ],
+            })
+            self.assertTrue(r_batch["ok"])
+            self.assertEqual(r_batch["coverage"]["checked_already_covered"], 1)
+            self.assertEqual(r_batch["coverage"]["unvisited_count"], 1)
+            self.assertEqual(r_batch["coverage"]["unvisited"][0]["path"], "df/programs/PERP.c")
+            r_dead = call("memcore_check_dead_end", {"query": "merged", "scope": "ext-cem"})
+            self.assertTrue(r_dead["ok"])
             hs.shutdown()
             rs.shutdown()
             ms.shutdown()

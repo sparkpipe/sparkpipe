@@ -1824,7 +1824,8 @@ CEILING = 3351923
 INFERENCE_CEILING = 1924720
 SKL2_CEILING = 1110430
 SKL2_TRAIN_CEILING = 25_074
-TOOLS_CEILING = 479236
+# SparkPipe MCP v1.2.0: sparkpipe_omni_bridge, 24x TP4 dsv4.1 fanout summary/reducer & (tenant_id, session_id) KV affinity, and memcore_batch_check_and_upsert (+3478 tools).
+TOOLS_CEILING = 482714
 SLACK_NOTE_TOKENS = 8000
 
 
