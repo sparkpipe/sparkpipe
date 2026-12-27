@@ -215,14 +215,10 @@ class LocalMemcoreBatchStore:
         }
 
 
+_S: Dict[str, str] = {"type": "string"}
 _FILE_ITEM_PROPS: Dict[str, Any] = {
-    "path": {"type": "string"},
-    "file_path": {"type": "string"},
-    "sha256": {"type": "string"},
-    "shapes": {"type": "array", "items": {"type": "string"}},
-    "notes": {"type": "string"},
-    "worker": {"type": "string"},
-    "findings_count": {"type": "integer"},
+    "path": _S, "file_path": _S, "sha256": _S, "notes": _S, "worker": _S,
+    "shapes": {"type": "array", "items": _S}, "findings_count": {"type": "integer"},
 }
 
 BATCH_TOOL_SCHEMA: Dict[str, Any] = {
@@ -231,15 +227,12 @@ BATCH_TOOL_SCHEMA: Dict[str, Any] = {
     "inputSchema": {
         "type": "object",
         "properties": {
-            "scope": {"type": "string"},
-            "repo_sha": {"type": "string"},
-            "query": {"type": "string"},
-            "include_active_state": {"type": "boolean"},
-            "sync_spine": {"type": "boolean"},
+            "scope": _S, "repo_sha": _S, "query": _S,
+            "include_active_state": {"type": "boolean"}, "sync_spine": {"type": "boolean"},
             "check_files": {"type": "array", "items": {"type": "object", "properties": _FILE_ITEM_PROPS}},
             "upsert_completed": {"type": "array", "items": {"type": "object", "properties": _FILE_ITEM_PROPS}},
-            "upsert_slots": {"type": "array", "items": {"type": "object", "properties": {"slot_key": {"type": "string"}, "kind": {"type": "string"}, "value": {"type": "string"}}}},
-            "upsert_dead_ends": {"type": "array", "items": {"type": "object", "properties": {"dead_end_key": {"type": "string"}, "signature": {"type": "string"}, "pattern": {"type": "string"}, "file_path": {"type": "string"}, "reason": {"type": "string"}}}},
+            "upsert_slots": {"type": "array", "items": {"type": "object", "properties": {"slot_key": _S, "kind": _S, "value": _S}}},
+            "upsert_dead_ends": {"type": "array", "items": {"type": "object", "properties": {"dead_end_key": _S, "signature": _S, "pattern": _S, "file_path": _S, "reason": _S}}},
         },
     },
 }
