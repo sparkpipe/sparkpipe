@@ -272,10 +272,6 @@
       "bare_int_types": 8,
       "hot_heap_allocs": 55
     },
-    "runtime/row_file.c": {
-      "bare_int_types": 5,
-      "hot_heap_allocs": 19
-    },
     "runtime/spark_expert_working_set.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 5
@@ -295,10 +291,6 @@
     "runtime/spark_weightd_manifest.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 9
-    },
-    "runtime/spark_weightd_receipt.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 1
     },
     "runtime/spark_weightd_spine.c": {
       "bare_int_types": 0,

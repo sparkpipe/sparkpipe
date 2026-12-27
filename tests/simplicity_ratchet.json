@@ -1593,15 +1593,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/row_file.c": {
-      "max_nesting": 3,
-      "max_cognitive": 43,
-      "max_params": 6,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/spark_expert_working_set.c": {
       "max_nesting": 2,
       "max_cognitive": 15,
@@ -1632,15 +1623,6 @@
     "runtime/spark_weightd_map.c": {
       "max_nesting": 2,
       "max_cognitive": 22,
-      "max_params": 6,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/spark_weightd_receipt.c": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
       "max_params": 6,
       "max_bool_ops": 4,
       "max_ternary_depth": 1,
