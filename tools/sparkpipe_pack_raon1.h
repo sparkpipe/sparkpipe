@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sparkpipe_pack_arena.h"
+
 typedef struct SpR1Cfg {
 	uint32_t hidden;
 	uint32_t layers;
@@ -34,6 +36,7 @@ typedef struct R1Ctx {
 	SpRankWriter *w;
 	const SpCheckpoint *ckpt;
 	const SpR1Cfg *cfg;
+	SpPackArena *ar;
 	uint32_t rank;
 	uint32_t tp;
 } R1Ctx;
@@ -66,28 +69,7 @@ typedef struct R1ExpBuf {
 	uint32_t src_sp;
 } R1ExpBuf;
 
-typedef struct R1PackArgs {
-	const char *source_dir;
-	const char *out_dir;
-	const char *pack_name;
-	uint32_t tp;
-	int32_t only_rank;
-} R1PackArgs;
-
-static void *r1_alloc(size_t bytes)
-{
-	return malloc(bytes);
-}
-
-static void *r1_alloc_zero(size_t count, size_t size)
-{
-	return calloc(count, size);
-}
-
-static void r1_free(void *ptr)
-{
-	free(ptr);
-}
+typedef SpPackCliArgs R1PackArgs;
 
 static uint32_t r1_f32_bits(float v)
 {
@@ -169,12 +151,15 @@ static bool r1_parse_masks(const SparkJsonDocument *doc, int32_t root,
 	c->steer_mask = r1_parse_bitmask(doc, steer, "layers", 0u);
 	const int32_t tok = SparkJsonFindObjectMember(doc, steer, "default");
 	const int32_t al = SparkJsonFindObjectMember(doc, steer, "alpha");
-	char *def_eff = 0;
-	if (tok >= 0 && al >= 0 &&
-		SparkJsonCopyString(doc, tok, &def_eff) == SPARK_STATUS_OK) {
-		ok = SpR1JsonF32(doc, al, def_eff, &c->effort_alpha) && ok;
+	if (tok >= 0 && al >= 0 && SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_STRING)) {
+		const size_t slen = (size_t)(doc->tokens[tok].end - doc->tokens[tok].start);
+		char def_eff[64];
+		if (slen < sizeof(def_eff)) {
+			memcpy(def_eff, doc->text + doc->tokens[tok].start, slen);
+			def_eff[slen] = '\0';
+			ok = SpR1JsonF32(doc, al, def_eff, &c->effort_alpha) && ok;
+		}
 	}
-	r1_free(def_eff);
 	return ok;
 }
 
@@ -205,36 +190,37 @@ static bool r1_cfg_valid(const SpR1Cfg *c)
 		((c->layers * c->ple_dim) % c->hidden) == 0u;
 }
 
+static bool r1_check_mtype(const SparkJsonDocument *doc, int32_t root, const char *path, SpR1Cfg *c)
+{
+	const int32_t tok = SparkJsonFindObjectMember(doc, root, "model_type");
+	const bool is_mini = tok >= 0 && SparkJsonStringEquals(doc, tok, "raon1_mini");
+	const bool is_nano = tok >= 0 && SparkJsonStringEquals(doc, tok, "raon1_nano");
+	if (!is_mini && !is_nano) {
+		fprintf(stderr, "sparkpipe_pack pack-raon1: unsupported model_type in %s\n", path);
+		return false;
+	}
+	snprintf(c->default_name, sizeof(c->default_name), "%s",
+		is_mini ? "raon1_mini" : "raon1_nano");
+	return true;
+}
+
 static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
 {
 	char path[SP_PATH_CAP];
 	SparkJsonDocument doc;
-	char *mtype = 0;
-	char *act = 0;
-	memset(c, 0, sizeof(*c));
-	c->rms_eps = 1.0e-5f;
-	c->mla_eps = 1.0e-6f;
-	c->mhc_eps = 1.0e-5f;
-	c->route_scale = 1.0f;
-	c->effort_alpha = 0.0f;
-	c->tap_streams = 4u;
+	*c = (SpR1Cfg){ .tap_streams = 4u, .rms_eps = 1.0e-5f, .mla_eps = 1.0e-6f,
+		.mhc_eps = 1.0e-5f, .route_scale = 1.0f };
 	snprintf(path, sizeof(path), "%s/config.json", source_dir);
 	SparkJsonDocumentReset(&doc);
 	if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) {
 		return false;
 	}
 	const int32_t root = SparkJsonGetRootToken(&doc);
-	int32_t tok = SparkJsonFindObjectMember(&doc, root, "model_type");
-	if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK ||
-		(strcmp(mtype, "raon1_mini") != 0 && strcmp(mtype, "raon1_nano") != 0)) {
-		fprintf(stderr, "sparkpipe_pack pack-raon1: unsupported model_type in %s\n",
-			path);
-		r1_free(mtype);
+	if (!r1_check_mtype(&doc, root, path, c)) {
 		SparkJsonDocumentDestroy(&doc);
 		return false;
 	}
-	snprintf(c->default_name, sizeof(c->default_name), "%s", mtype);
-	r1_free(mtype);
+	int32_t tok;
 	const SpJsonU32Field uf[] = {
 		{ "hidden_size", &c->hidden },
 		{ "num_hidden_layers", &c->layers },
@@ -251,14 +237,10 @@ static bool r1_parse_config(const char *source_dir, SpR1Cfg *c)
 	if (tok >= 0 && SparkJsonGetBoolean(&doc, tok, &bv) == SPARK_STATUS_OK) {
 		c->is_tied = bv ? 1u : 0u;
 	}
-	ok = SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps) && ok;
-	ok = SpR1JsonF32(&doc, root, "mla_latent_norm_eps", &c->mla_eps) && ok;
 	tok = SparkJsonFindObjectMember(&doc, root, "hidden_act");
-	if (tok >= 0 && SparkJsonCopyString(&doc, tok, &act) == SPARK_STATUS_OK &&
-		strcmp(act, "situ") == 0) {
-		c->use_situ = 1u;
-	}
-	r1_free(act);
+	c->use_situ = (tok >= 0 && SparkJsonStringEquals(&doc, tok, "situ")) ? 1u : 0u;
+	ok = SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps) &&
+		SpR1JsonF32(&doc, root, "mla_latent_norm_eps", &c->mla_eps) && ok;
 	ok = r1_parse_moe_cfg(&doc, root, c) && ok;
 	ok = r1_parse_masks(&doc, root, c) && ok;
 	SparkJsonDocumentDestroy(&doc);
@@ -282,20 +264,20 @@ static bool r1_load_vec(const SpCheckpoint *ckpt, const char *name,
 	return true;
 }
 
-static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
+static bool r1_emit_mhc_phi(const R1Ctx *ctx, uint32_t l, const char *src_site,
 	const char *dst_site)
 {
 	char sn[SP_NAME_CAP];
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	const uint32_t cols = 4u * ctx->cfg->hidden;
-	uint16_t *phi = (uint16_t *)r1_alloc_zero((size_t)18u * cols, sizeof(uint16_t));
+	const size_t bytes = (size_t)18u * cols * sizeof(uint16_t);
+	uint16_t *phi = (uint16_t *)sp_pack_arena_take(ctx->ar, bytes, true);
 	if (phi == 0) {
 		return false;
 	}
 	uint32_t sh_phi[2] = { 18u, cols };
-	bool ok = true;
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_pre", l, src_site);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi);
+	bool ok = SpR1CopyBf16Rows(ctx->ckpt, sn, 4u, cols, 0u, 4u, phi);
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.phi_post", l, src_site);
 	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, 4u, cols, 0u, 4u,
 		phi + (size_t)4u * cols);
@@ -303,9 +285,17 @@ static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
 	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, 9u, cols, 0u, 9u,
 		phi + (size_t)8u * cols);
 	snprintf(dn, sizeof(dn), "layers.%u.%s.phi", l, dst_site);
-	ok = ok && SpWriterAppendEntry(ctx->w, dn, "bf16", sh_phi, 2u, phi,
-		(size_t)18u * cols * sizeof(uint16_t), false, 0.0f);
-	r1_free(phi);
+	ok = ok && SpWriterAppendEntry(ctx->w, dn, "bf16", sh_phi, 2u, phi, bytes, false, 0.0f);
+	sp_pack_arena_put(ctx->ar, phi);
+	return ok;
+}
+
+static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
+	const char *dst_site)
+{
+	char sn[SP_NAME_CAP];
+	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	bool ok = r1_emit_mhc_phi(ctx, l, src_site, dst_site);
 	float param[21];
 	uint32_t sh_p[1] = { 21u };
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s.alpha_pre", l, src_site);
@@ -327,10 +317,23 @@ static bool r1_emit_mhc(const R1Ctx *ctx, uint32_t l, const char *src_site,
 		sizeof(param), false, 0.0f);
 }
 
+static bool r1_emit_l_rows(const R1Ctx *ctx, uint32_t l, const char *s_sfx,
+	const char *d_sfx, const uint32_t dm[5])
+{
+	char sn[SP_NAME_CAP];
+	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	snprintf(sn, sizeof(sn), "model.layers.%u.%s", l, s_sfx);
+	snprintf(dn, sizeof(dn), "layers.%u.%s", l, d_sfx);
+	if (dm[4] == 2u) {
+		return SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, dm[0], dm[1], dm[2], dm[3]);
+	}
+	return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, dm[0], dm[1], dm[2], dm[3], dm[4] != 0u);
+}
+
 static bool r1_emit_cat_rows(const R1Ctx *ctx, const R1CatSpec *sp)
 {
-	uint16_t *buf = (uint16_t *)r1_alloc(
-		(size_t)sp->count * sp->rows * sp->cols * sizeof(uint16_t));
+	const size_t nbytes = (size_t)sp->count * sp->rows * sp->cols * sizeof(uint16_t);
+	uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, nbytes, false);
 	if (buf == 0) {
 		return false;
 	}
@@ -342,7 +345,7 @@ static bool r1_emit_cat_rows(const R1Ctx *ctx, const R1CatSpec *sp)
 	}
 	ok = ok && SpWriterAppendEntry(ctx->w, sp->dst_name, "bf16", sh, 2u, buf,
 		(size_t)sp->count * sp->rows * sp->cols * sizeof(uint16_t), false, 0.0f);
-	r1_free(buf);
+	sp_pack_arena_put(ctx->ar, buf);
 	return ok;
 }
 
@@ -371,13 +374,10 @@ static bool r1_emit_rda_qkv(const R1Ctx *ctx, uint32_t l)
 	snprintf(dn, sizeof(dn), "layers.%u.rda.conv", l);
 	const R1CatSpec cnv = { qkv_s, 3u, dn, proj, 4u, h0 * 128u, lp };
 	ok = ok && r1_emit_cat_rows(ctx, &cnv);
-	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.f_a_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.rda.fa", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, 128u, h, 0u, 128u, false);
-	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.f_b_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.rda.fb", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s0, dn, proj, 128u,
-		h0 * 128u, lp, false);
+	const uint32_t fa_d[5] = { 128u, h, 0u, 128u, 0u };
+	const uint32_t fb_d[5] = { proj, 128u, h0 * 128u, lp, 0u };
+	ok = ok && r1_emit_l_rows(ctx, l, "self_attn.f_a_proj.weight", "rda.fa", fa_d) &&
+		r1_emit_l_rows(ctx, l, "self_attn.f_b_proj.weight", "rda.fb", fb_d);
 	snprintf(s0, sizeof(s0), "model.layers.%u.self_attn.b_proj.weight", l);
 	snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.rda_w_proj.weight", l);
 	snprintf(dn, sizeof(dn), "layers.%u.rda.bw", l);
@@ -414,29 +414,35 @@ static bool r1_emit_rda(const R1Ctx *ctx, uint32_t l)
 	return ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, s0, dn, h, proj, h0 * 128u, lp);
 }
 
-static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
-	uint32_t lh)
+static void r1_transpose_kvb(const uint16_t *kvb, uint16_t *kt, uint16_t *vv, uint32_t lh)
 {
-	char sn[SP_NAME_CAP];
-	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_b_proj.weight", l);
-	uint16_t *kvb = (uint16_t *)r1_alloc((size_t)lh * 256u * 512u * sizeof(uint16_t));
-	uint16_t *kt = (uint16_t *)r1_alloc_zero((size_t)lh * 512u * 128u, sizeof(uint16_t));
-	uint16_t *vv = (uint16_t *)r1_alloc_zero((size_t)lh * 128u * 512u, sizeof(uint16_t));
-	bool ok = kvb != 0 && kt != 0 && vv != 0;
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u,
-		h0 * 256u, lh * 256u, kvb);
-	for (uint32_t hi = 0u; ok && hi < lh; ++hi) {
+	for (uint32_t hi = 0u; hi < lh; ++hi) {
 		const uint16_t *uk = kvb + (size_t)hi * 256u * 512u;
-		const uint16_t *uv = uk + (size_t)128u * 512u;
 		uint16_t *dkt = kt + (size_t)hi * 512u * 128u;
 		for (uint32_t d = 0u; d < 128u; ++d) {
 			for (uint32_t j = 0u; j < 512u; ++j) {
 				dkt[(size_t)j * 128u + d] = uk[(size_t)d * 512u + j];
 			}
 		}
-		memcpy(vv + (size_t)hi * 128u * 512u, uv,
+		memcpy(vv + (size_t)hi * 128u * 512u, uk + (size_t)128u * 512u,
 			(size_t)128u * 512u * sizeof(uint16_t));
+	}
+}
+
+static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0, uint32_t lh)
+{
+	char sn[SP_NAME_CAP];
+	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	const size_t half_b = (size_t)lh * 128u * 512u * sizeof(uint16_t);
+	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_b_proj.weight", l);
+	uint16_t *kvb = (uint16_t *)sp_pack_arena_take(ctx->ar, 2u * half_b, false);
+	uint16_t *kt = (uint16_t *)sp_pack_arena_take(ctx->ar, half_b, true);
+	uint16_t *vv = (uint16_t *)sp_pack_arena_take(ctx->ar, half_b, true);
+	bool ok = kvb != 0 && kt != 0 && vv != 0 &&
+		SpR1CopyBf16Rows(ctx->ckpt, sn, ctx->cfg->mla_heads * 256u, 512u,
+			h0 * 256u, lh * 256u, kvb);
+	if (ok) {
+		r1_transpose_kvb(kvb, kt, vv, lh);
 	}
 	uint32_t sh_kt[2] = { lh * 512u, 128u };
 	uint32_t sh_v[2] = { lh * 128u, 512u };
@@ -446,9 +452,9 @@ static bool r1_emit_mla_kvb(const R1Ctx *ctx, uint32_t l, uint32_t h0,
 	snprintf(dn, sizeof(dn), "layers.%u.mla.kvb_v", l);
 	ok = ok && SpWriterAppendEntry(ctx->w, dn, "bf16", sh_v, 2u, vv,
 		(size_t)lh * 128u * 512u * sizeof(uint16_t), false, 0.0f);
-	r1_free(kvb);
-	r1_free(kt);
-	r1_free(vv);
+	sp_pack_arena_put(ctx->ar, kvb);
+	sp_pack_arena_put(ctx->ar, kt);
+	sp_pack_arena_put(ctx->ar, vv);
 	return ok;
 }
 
@@ -458,36 +464,21 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 	const uint32_t lh = (c->mla_heads + ctx->tp - 1u) / ctx->tp;
 	const uint32_t h0 = ctx->rank * lh;
 	const uint32_t h = c->hidden;
-	char sn[SP_NAME_CAP];
-	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_a_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.qa", l);
-	bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, h,
-		0u, c->q_lora, false);
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_a_layernorm.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.qn", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->q_lora, 1u,
-		0u, c->q_lora, true);
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.q_b_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.qb", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 192u,
-		c->q_lora, h0 * 192u, lh * 192u, false);
-	snprintf(sn, sizeof(sn),
-		"model.layers.%u.self_attn.kv_a_proj_with_mqa.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.kva", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, 576u, h, 0u, 576u, false);
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.kv_a_layernorm.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.kvn", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, 512u, 1u, 0u, 512u, true);
-	ok = ok && r1_emit_mla_kvb(ctx, l, h0, lh);
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.g_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.g", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->mla_heads * 128u, h,
-		h0 * 128u, lh * 128u, false);
-	snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.o_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.mla.o", l);
-	return ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
-		c->mla_heads * 128u, h0 * 128u, lh * 128u);
+	const uint32_t qa[5] = { c->q_lora, h, 0u, c->q_lora, 0u };
+	const uint32_t qn[5] = { c->q_lora, 1u, 0u, c->q_lora, 1u };
+	const uint32_t qb[5] = { c->mla_heads * 192u, c->q_lora, h0 * 192u, lh * 192u, 0u };
+	const uint32_t kva[5] = { 576u, h, 0u, 576u, 0u };
+	const uint32_t kvn[5] = { 512u, 1u, 0u, 512u, 1u };
+	const uint32_t gp[5] = { c->mla_heads * 128u, h, h0 * 128u, lh * 128u, 0u };
+	const uint32_t op[5] = { h, c->mla_heads * 128u, h0 * 128u, lh * 128u, 2u };
+	return r1_emit_l_rows(ctx, l, "self_attn.q_a_proj.weight", "mla.qa", qa) &&
+		r1_emit_l_rows(ctx, l, "self_attn.q_a_layernorm.weight", "mla.qn", qn) &&
+		r1_emit_l_rows(ctx, l, "self_attn.q_b_proj.weight", "mla.qb", qb) &&
+		r1_emit_l_rows(ctx, l, "self_attn.kv_a_proj_with_mqa.weight", "mla.kva", kva) &&
+		r1_emit_l_rows(ctx, l, "self_attn.kv_a_layernorm.weight", "mla.kvn", kvn) &&
+		r1_emit_mla_kvb(ctx, l, h0, lh) &&
+		r1_emit_l_rows(ctx, l, "self_attn.g_proj.weight", "mla.g", gp) &&
+		r1_emit_l_rows(ctx, l, "self_attn.o_proj.weight", "mla.o", op);
 }
 
 static bool r1_fp_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts,
@@ -544,15 +535,12 @@ static bool r1_emit_experts(const R1Ctx *ctx, uint32_t l,
 	eb.src_sp = eb.src_c / 32u;
 	const size_t w_tot = (size_t)le * eb.out_r * eb.in_c;
 	const size_t s_tot = (size_t)le * eb.out_r * eb.sc_p;
-	eb.wb = (uint8_t *)r1_alloc_zero(w_tot, 1u);
-	eb.sb = (uint8_t *)r1_alloc(s_tot);
-	if (eb.wb == 0 || eb.sb == 0) {
-		r1_free(eb.wb);
-		r1_free(eb.sb);
-		return false;
+	eb.wb = (uint8_t *)sp_pack_arena_take(ctx->ar, (w_tot) * (1u), true);
+	eb.sb = (uint8_t *)sp_pack_arena_take(ctx->ar, s_tot, false);
+	bool ok = eb.wb != 0 && eb.sb != 0;
+	if (ok) {
+		memset(eb.sb, 0x7Fu, s_tot);
 	}
-	memset(eb.sb, 0x7Fu, s_tot);
-	bool ok = true;
 	for (uint32_t ei = 0u; ok && ei < le; ++ei) {
 		ok = r1_copy_expert(ctx, l, sp, &eb, ei);
 	}
@@ -566,8 +554,8 @@ static bool r1_emit_experts(const R1Ctx *ctx, uint32_t l,
 		w_tot, false, 0.0f);
 	ok = ok && SpWriterAppendEntry(ctx->w, dns, "u8", sh_s, 3u, eb.sb,
 		s_tot, false, 0.0f);
-	r1_free(eb.wb);
-	r1_free(eb.sb);
+	sp_pack_arena_put(ctx->ar, eb.wb);
+	sp_pack_arena_put(ctx->ar, eb.sb);
 	return ok;
 }
 
@@ -586,21 +574,11 @@ static bool r1_emit_moe_ffn(const R1Ctx *ctx, uint32_t l)
 	snprintf(dn, sizeof(dn), "layers.%u.moe.bias", l);
 	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts, 0u,
 		c->experts, 0u);
-	snprintf(sn, sizeof(sn),
-		"model.layers.%u.moe.shared_experts.gate_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_gate", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
-		h, ctx->rank * lsi, lsi, false);
-	snprintf(sn, sizeof(sn),
-		"model.layers.%u.moe.shared_experts.up_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_up", l);
-	ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, c->src_shared_inter,
-		h, ctx->rank * lsi, lsi, false);
-	snprintf(sn, sizeof(sn),
-		"model.layers.%u.moe.shared_experts.down_proj.weight", l);
-	snprintf(dn, sizeof(dn), "layers.%u.moe.sh_down", l);
-	ok = ok && SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, h,
-		c->src_shared_inter, ctx->rank * lsi, lsi);
+	const uint32_t sh_gu[5] = { c->src_shared_inter, h, ctx->rank * lsi, lsi, 0u };
+	const uint32_t sh_dn[5] = { h, c->src_shared_inter, ctx->rank * lsi, lsi, 2u };
+	ok = ok && r1_emit_l_rows(ctx, l, "moe.shared_experts.gate_proj.weight", "moe.sh_gate", sh_gu) &&
+		r1_emit_l_rows(ctx, l, "moe.shared_experts.up_proj.weight", "moe.sh_up", sh_gu) &&
+		r1_emit_l_rows(ctx, l, "moe.shared_experts.down_proj.weight", "moe.sh_down", sh_dn);
 	const R1ExpertSpec e1 = { "gate_proj", "w1", "s1", false };
 	const R1ExpertSpec e3 = { "up_proj", "w3", "s3", false };
 	const R1ExpertSpec e2 = { "down_proj", "w2", "s2", true };
@@ -734,12 +712,12 @@ static bool r1_finish_rank(SpRankWriter *w, const SpR1Cfg *c, uint32_t tp,
 	if (!ok) {
 		SpWriterCleanupPayload(w);
 	}
-	r1_free(w->entries);
+	sp_writer_destroy(w);
 	return ok;
 }
 
 static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
-	const R1PackArgs *args, uint32_t rank)
+	const R1PackArgs *args, uint32_t rank, SpPackArena *ar)
 {
 	SpRankWriter w;
 	const uint32_t tp = args->tp;
@@ -751,7 +729,8 @@ static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
 		"%s/%s.tp%u.rank%02u.pack.payload",
 		args->out_dir, args->pack_name, tp, rank);
 	w.payload_fp = fopen(w.payload_path, "wb");
-	const R1Ctx ctx = { &w, ckpt, c, rank, tp };
+	sp_pack_arena_reset(ar);
+	const R1Ctx ctx = { &w, ckpt, c, ar, rank, tp };
 	bool ok = w.payload_fp != 0 && r1_emit_rank_head(&ctx);
 	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
 		ok = r1_emit_layer(&ctx, l);
@@ -759,55 +738,13 @@ static bool r1_pack_rank(const SpCheckpoint *ckpt, const SpR1Cfg *c,
 	return r1_finish_rank(&w, c, tp, rank, ok);
 }
 
-static bool r1_apply_cli_flag(const char *flag, const char *val, R1PackArgs *a)
-{
-	if (strcmp(flag, "--source") == 0) {
-		a->source_dir = val;
-		return true;
-	}
-	if (strcmp(flag, "--out") == 0) {
-		a->out_dir = val;
-		return true;
-	}
-	if (strcmp(flag, "--name") == 0) {
-		a->pack_name = val;
-		return true;
-	}
-	if (strcmp(flag, "--tp") == 0) {
-		return SpParseArgU32(val, &a->tp);
-	}
-	if (strcmp(flag, "--rank") == 0) {
-		return SpParseRankArg(val, &a->only_rank);
-	}
-	fprintf(stderr, "sparkpipe_pack pack-raon1: unexpected argument %s\n", flag);
-	return false;
-}
-
 static bool r1_parse_cli(int32_t argc, char **argv, R1PackArgs *a)
 {
-	a->source_dir = 0;
-	a->out_dir = 0;
-	a->pack_name = 0;
-	a->tp = 16u;
-	a->only_rank = -1;
-	for (int32_t i = 0; i < argc; i += 2) {
-		if (i + 1 >= argc) {
-			fprintf(stderr, "sparkpipe_pack pack-raon1: unexpected argument %s\n",
-				argv[i]);
-			return false;
-		}
-		if (!r1_apply_cli_flag(argv[i], argv[i + 1], a)) {
-			return false;
-		}
-	}
-	const bool tp_ok = a->tp >= 1u && a->tp <= 16u &&
-		(a->tp & (a->tp - 1u)) == 0u;
-	if (a->source_dir == 0 || a->out_dir == 0 || !tp_ok ||
-		a->only_rank >= (int32_t)a->tp) {
-		fprintf(stderr, "usage: sparkpipe_pack pack-raon1 --source <dir> "
-			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");
+	SpPackCliCommon c = { 0 };
+	if (!sp_pack_parse_cli(argc, argv, "pack-raon1", 0, &c)) {
 		return false;
 	}
+	*a = (R1PackArgs){ c.source_dir, c.out_dir, c.pack_name, c.tp, c.rank };
 	return true;
 }
 
@@ -847,10 +784,12 @@ static int32_t SpCmdPackRaon1(int32_t argc, char **argv)
 	}
 	const uint32_t r_beg = a.only_rank >= 0 ? (uint32_t)a.only_rank : 0u;
 	const uint32_t r_end = a.only_rank >= 0 ? (uint32_t)a.only_rank + 1u : a.tp;
-	bool ok = true;
+	SpPackArena ar;
+	bool ok = sp_pack_arena_init(&ar, 0u);
 	for (uint32_t r = r_beg; ok && r < r_end; ++r) {
-		ok = r1_pack_rank(&ckpt, &cfg, &a, r);
+		ok = r1_pack_rank(&ckpt, &cfg, &a, r, &ar);
 	}
+	sp_pack_arena_destroy(&ar);
 	SpCheckpointDestroy(&ckpt);
 	return ok ? 0 : 1;
 }

@@ -33,20 +33,18 @@ static void wd_srv_publish(SparkWeightdServer *server) {
 static uint32_t wd_srv_expire_kv(SparkWeightdServer *server, uint64_t now_ns) {
     const uint64_t limit_ns = SPARK_KV_DETACHED_POOL_SECONDS * UINT64_C(1000000000);
     uint32_t released = 0u;
-    if (server == 0) {
+    if (!server)
         return 0u;
-    }
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_KV_POOL_COUNT_MAX; i++) {
         const SparkWeightdKvPool *pool = &server->kv_pools[i];
-        if (wd_kv_is_detached_cand(pool, 0) == 0u || pool->detached_ns == 0u) {
+        if (wd_kv_is_detached_cand(pool, 0) == 0u || !pool->detached_ns)
             continue;
-        }
         if (now_ns >= pool->detached_ns + limit_ns) {
             wd_kv_pool_release(server, i, "detached_retention");
             released++;
         }
     }
-    if (released != 0u) {
+    if (released) {
         wd_srv_publish(server);
     }
     return released;
@@ -69,16 +67,15 @@ static void wd_srv_complete_work(SparkWeightdServer *server) {
     conn->request_ready = 0u;
     conn->request_bytes = 0u;
     conn->response_written = 0u;
-    if (conn->response_bytes == 0u) {
+    if (!conn->response_bytes)
         conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
-    }
     wd_srv_publish(server);
     atomic_store_explicit(&server->dispatch_state, 0u, memory_order_release);
 }
 
 static void wd_release_conn_lanes(SparkWeightdServer *server, SparkWeightdConnection *conn) {
     uint16_t self_owner = (uint16_t)(conn - server->connections) + 1u;
-    if (conn->lane_mask == 0u) {
+    if (!conn->lane_mask) {
         return;
     }
     wd_lane_lock(server);
@@ -96,7 +93,7 @@ static void wd_srv_close_conn(SparkWeightdServer *server, uint32_t conn_idx) {
     SparkWeightdConnection *conn = &server->connections[conn_idx];
     atomic_store_explicit(&conn->serving_until_ns, 0u, memory_order_release);
     wd_lane_lock(server);
-    if (conn->mesh_active != 0u) {
+    if (conn->mesh_active) {
         server->orphan_lanes |= (uint16_t)(1u << conn->mesh_lane);
         (void)SparkWeightdMeshSetActivity(conn->mesh_lane, 0u);
         fprintf(stderr,
@@ -109,22 +106,20 @@ static void wd_srv_close_conn(SparkWeightdServer *server, uint32_t conn_idx) {
     wd_lane_unlock(server);
     if (conn->owner != 0u && conn->attach_count != 0u) {
         for (uint32_t a = 0u; a < server->arena_count; a++) {
-            if (server->arenas[a].leases != 0) {
+            if (server->arenas[a].leases != 0)
                 (void)SparkWeightdLeaseReleaseOwner(server->arenas[a].leases, conn->owner);
-            }
         }
     }
     while (conn->attach_count != 0u) {
         wd_detach_release(server, conn, 0u);
     }
     wd_kv_detach_conn(server, conn_idx);
-    if (conn->fd >= 0) {
+    if (conn->fd >= 0)
         (void)close(conn->fd);
-    }
     wd_release_conn_lanes(server, conn);
     wd_close_staged_fds(conn);
     conn->fd = -1;
-    conn->peer_pid = 0u;
+    __atomic_store_n(&conn->peer_pid, 0u, __ATOMIC_RELEASE);
     conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
     conn->hello_done = 0u;
     conn->abi_version = 0u;
@@ -156,11 +151,10 @@ static ssize_t wd_sendmsg_with_fds(SparkWeightdConnection *conn) {
 }
 
 static ssize_t wd_flush_step_io(SparkWeightdConnection *conn) {
-    if (conn->response_fd_count != 0u) {
+    if (conn->response_fd_count) {
         ssize_t n = wd_sendmsg_with_fds(conn);
-        if (n >= 0) {
+        if (n >= 0)
             wd_close_staged_fds(conn);
-        }
         return n;
     }
     return write(conn->fd, conn->response + conn->response_written,
@@ -171,9 +165,8 @@ static SparkStatus wd_srv_flush_resp(SparkWeightdConnection *conn) {
     while (conn->response_written < conn->response_bytes) {
         ssize_t chunk = wd_flush_step_io(conn);
         if (chunk < 0) {
-            if (errno == EINTR) {
+            if (errno == EINTR)
                 continue;
-            }
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 SPARK_FAIL(SPARK_STATUS_PENDING);
             }
@@ -192,9 +185,8 @@ static uint32_t wd_req_header_valid(const SparkWeightdConnection *conn,
         SparkWeightdIpcAbiServed(hdr->abi_version) == 0u) {
         return 0u;
     }
-    if (conn->abi_version != 0u && conn->abi_version != hdr->abi_version) {
+    if (conn->abi_version != 0u && conn->abi_version != hdr->abi_version)
         return 0u;
-    }
     if (wd_kind_result_kind(hdr->kind) == 0u ||
         hdr->body_bytes > SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX - SPARK_WEIGHTD_IPC_HEADER_BYTES) {
         return 0u;
@@ -203,9 +195,8 @@ static uint32_t wd_req_header_valid(const SparkWeightdConnection *conn,
 }
 
 static uint32_t wd_is_fast_inline_kind(uint32_t kind) {
-    if (kind == SPARK_WEIGHTD_IPC_KIND_HELLO || kind == SPARK_WEIGHTD_IPC_KIND_MESH_WRITE) {
+    if (kind == SPARK_WEIGHTD_IPC_KIND_HELLO || kind == SPARK_WEIGHTD_IPC_KIND_MESH_WRITE)
         return 1u;
-    }
     if (kind == SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST ||
         kind == SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY ||
         kind == SPARK_WEIGHTD_IPC_KIND_MESH_STATUS) {
@@ -217,17 +208,15 @@ static uint32_t wd_is_fast_inline_kind(uint32_t kind) {
 static uint32_t wd_consume_req_bytes(SparkWeightdServer *server, SparkWeightdConnection *conn) {
     const SparkWeightdIpcHeader *hdr = (const SparkWeightdIpcHeader *)conn->request;
     uint32_t expected;
-    if (conn->request_bytes < SPARK_WEIGHTD_IPC_HEADER_BYTES) {
+    if (conn->request_bytes < SPARK_WEIGHTD_IPC_HEADER_BYTES)
         return 1u;
-    }
     if (wd_req_header_valid(conn, hdr) == 0u) {
         conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
         return 0u;
     }
     expected = SPARK_WEIGHTD_IPC_HEADER_BYTES + hdr->body_bytes;
-    if (conn->request_bytes < expected) {
+    if (conn->request_bytes < expected)
         return 1u;
-    }
     if (conn->request_bytes > expected) {
         fprintf(stderr,
             "weightd connection closed: %u bytes arrived for a %u-byte kind %u request; "
@@ -249,7 +238,7 @@ static uint32_t wd_consume_req_bytes(SparkWeightdServer *server, SparkWeightdCon
     conn->response_bytes = SparkWeightdServerDispatch(server, conn, conn->request, conn->response);
     conn->response_written = 0u;
     conn->request_bytes = 0u;
-    if (conn->response_bytes == 0u) {
+    if (!conn->response_bytes) {
         conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
         return 0u;
     }
@@ -258,16 +247,14 @@ static uint32_t wd_consume_req_bytes(SparkWeightdServer *server, SparkWeightdCon
 
 static void SparkWeightdServerHandleReadable(SparkWeightdServer *server,
     SparkWeightdConnection *conn) {
-    while (conn->request_ready == 0u && conn->response_bytes == 0u) {
+    while (!conn->request_ready && !conn->response_bytes) {
         ssize_t chunk = recv(conn->fd, conn->request + conn->request_bytes,
             sizeof(conn->request) - conn->request_bytes, 0);
         if (chunk < 0) {
-            if (errno == EINTR) {
+            if (errno == EINTR)
                 continue;
-            }
-            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
                 conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
-            }
             return;
         }
         if (chunk == 0) {
@@ -283,17 +270,15 @@ static void SparkWeightdServerHandleReadable(SparkWeightdServer *server,
 
 static uint32_t SparkWeightdServerClosable(SparkWeightdServer *server, uint32_t conn_idx) {
     const SparkWeightdConnection *conn = &server->connections[conn_idx];
-    if (conn->state != SPARK_WEIGHTD_CONNECTION_CLOSED || conn->fd < 0) {
+    if (conn->state != SPARK_WEIGHTD_CONNECTION_CLOSED || conn->fd < 0)
         return 0u;
-    }
-    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u) {
+    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u)
         return 1u;
-    }
     if (server->dispatch_connection == conn_idx || conn->attach_count != 0u ||
         conn->kv_pool_count != 0u) {
         return 0u;
     }
-    return conn->lane_mask == 0u && conn->mesh_active == 0u ? 1u : 0u;
+    return !conn->lane_mask && !conn->mesh_active ? 1u : 0u;
 }
 
 static SparkStatus wd_submit_ready_conn(SparkWeightdServer *server) {
@@ -302,9 +287,8 @@ static SparkStatus wd_submit_ready_conn(SparkWeightdServer *server) {
         uint32_t idx = (server->dispatch_next + off) % SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
         SparkWeightdConnection *conn = &server->connections[idx];
         SparkStatus st;
-        if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN || conn->request_ready == 0u) {
+        if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN || !conn->request_ready)
             continue;
-        }
         server->dispatch_connection = idx;
         server->dispatch_next = (idx + 1u) % SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
         atomic_store_explicit(&server->dispatch_state, 1u, memory_order_release);
@@ -323,7 +307,7 @@ static SparkStatus wd_srv_flush_dispatch(SparkWeightdServer *server) {
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
         uint32_t active = busy != 0u && server->dispatch_connection == i ? 1u : 0u;
-        if (conn->state == SPARK_WEIGHTD_CONNECTION_OPEN && active == 0u &&
+        if (conn->state == SPARK_WEIGHTD_CONNECTION_OPEN && !active &&
             conn->response_bytes != 0u && wd_srv_flush_resp(conn) == SPARK_STATUS_IO_ERROR) {
             conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
         }
@@ -333,9 +317,8 @@ static SparkStatus wd_srv_flush_dispatch(SparkWeightdServer *server) {
             wd_srv_close_conn(server, i);
         }
     }
-    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u) {
+    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u)
         return wd_submit_ready_conn(server);
-    }
     return SPARK_STATUS_OK;
 }
 
@@ -350,7 +333,7 @@ static uint32_t wd_build_poll_fds(SparkWeightdServer *server, struct pollfd *pfd
             break;
         }
     }
-    if (listen_polled != 0u) {
+    if (listen_polled) {
         pfds[count].fd = server->listen_fd;
         pfds[count].events = POLLIN;
         pfds[count].revents = 0;
@@ -363,13 +346,11 @@ static uint32_t wd_build_poll_fds(SparkWeightdServer *server, struct pollfd *pfd
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
         int16_t events;
-        if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN) {
+        if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN)
             continue;
-        }
         events = conn->request_ready != 0u ? 0 : POLLIN;
-        if (conn->response_bytes != 0u && !(busy != 0u && server->dispatch_connection == i)) {
+        if (conn->response_bytes != 0u && !(busy != 0u && server->dispatch_connection == i))
             events = (int16_t)(events | POLLOUT);
-        }
         pfds[count].fd = conn->fd;
         pfds[count].events = events;
         pfds[count].revents = 0;
@@ -383,16 +364,14 @@ static void wd_accept_pending(SparkWeightdServer *server) {
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
         int32_t fd;
-        if (conn->fd >= 0) {
+        if (conn->fd >= 0)
             continue;
-        }
         fd = accept(server->listen_fd, 0, 0);
-        if (fd < 0) {
+        if (fd < 0)
             break;
-        }
         (void)fcntl(fd, F_SETFL, O_NONBLOCK);
         conn->fd = fd;
-        conn->peer_pid = SparkWeightdConnectionPeerPid(fd);
+        __atomic_store_n(&conn->peer_pid, SparkWeightdConnectionPeerPid(fd), __ATOMIC_RELEASE);
         conn->state = SPARK_WEIGHTD_CONNECTION_OPEN;
         conn->hello_done = 0u;
         conn->abi_version = 0u;
@@ -409,12 +388,10 @@ static void wd_service_polled_conns(SparkWeightdServer *server, const struct pol
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
         int16_t revents;
-        if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN) {
+        if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN)
             continue;
-        }
-        if (poll_index >= poll_count || pfds[poll_index].fd != conn->fd) {
+        if (poll_index >= poll_count || pfds[poll_index].fd != conn->fd)
             continue;
-        }
         revents = pfds[poll_index++].revents;
         if ((revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
             conn->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
@@ -431,7 +408,7 @@ static SparkStatus wd_srv_step(SparkWeightdServer *server) {
     uint32_t poll_idx = 0u;
     int32_t rc;
     SparkStatus st;
-    if (server == 0) {
+    if (!server) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     wd_srv_complete_work(server);
@@ -440,18 +417,16 @@ static SparkStatus wd_srv_step(SparkWeightdServer *server) {
         SPARK_RETURN(st);
     }
     SparkWeightdMeshPoll();
-    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u) {
+    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u)
         (void)wd_srv_expire_kv(server, wd_now_ns());
-    }
     poll_count = wd_build_poll_fds(server, pfds, &listen_polled);
     rc = poll(pfds, (nfds_t)poll_count, (int32_t)SPARK_WEIGHTD_SERVER_POLL_TIMEOUT_MS);
     if (rc < 0) {
-        if (errno == EINTR) {
+        if (errno == EINTR)
             return SPARK_STATUS_OK;
-        }
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    if (listen_polled != 0u) {
+    if (listen_polled) {
         if ((pfds[0].revents & POLLIN) != 0) {
             wd_accept_pending(server);
         }
@@ -471,9 +446,8 @@ static SparkStatus wd_srv_init_meminfo(SparkWeightdServer *inst, const char *cfg
     const char *meminfo = cfg_meminfo != 0 ? cfg_meminfo : SPARK_WEIGHTD_MEMINFO_PATH;
     uint64_t total = 0u;
     uint64_t avail = 0u;
-    if (strlen(meminfo) >= sizeof(inst->meminfo_path)) {
+    if (strlen(meminfo) >= sizeof(inst->meminfo_path))
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
     memcpy(inst->meminfo_path, meminfo, strlen(meminfo) + 1u);
     inst->config.meminfo_path = inst->meminfo_path;
     inst->kv_margin_bytes = SparkWeightdMemInfoRead(meminfo, &total, &avail) == SPARK_STATUS_OK
@@ -494,25 +468,20 @@ static SparkStatus wd_srv_init_meminfo(SparkWeightdServer *inst, const char *cfg
 }
 
 static void wd_srv_close_fds_handles(SparkWeightdServer *server) {
-    if (server->listen_fd >= 0) {
+    if (server->listen_fd >= 0)
         (void)close(server->listen_fd);
-    }
-    if (server->dispatch_notify[0] >= 0) {
+    if (server->dispatch_notify[0] >= 0)
         (void)close(server->dispatch_notify[0]);
-    }
-    if (server->dispatch_notify[1] >= 0) {
+    if (server->dispatch_notify[1] >= 0)
         (void)close(server->dispatch_notify[1]);
-    }
-    if (server->bound != 0u) {
+    if (server->bound)
         (void)unlink(server->config.socket_path);
-    }
-    if (server->lane_lock_initialized != 0u) {
+    if (server->lane_lock_initialized)
         (void)pthread_mutex_destroy(&server->lane_lock);
-    }
 }
 
 static void wd_srv_destroy_free(SparkWeightdServer *server) {
-    if (server == 0) {
+    if (!server) {
         return;
     }
     if (server->worker != 0) {
@@ -536,9 +505,8 @@ static void wd_srv_destroy_free(SparkWeightdServer *server) {
         wd_kv_pool_release(server, i, "daemon_exit");
     }
 #ifdef SPARK_WD_HAS_HOLD
-    for (uint32_t i = 0u; i < server->held_pack_count; i++) {
+    for (uint32_t i = 0u; i < server->held_pack_count; i++)
         (void)SparkDeviceMemoryRelease(server->held_packs[i].memory);
-    }
     server->held_pack_count = 0u;
 #endif
     wd_srv_close_fds_handles(server);
@@ -548,12 +516,10 @@ static void wd_srv_destroy_free(SparkWeightdServer *server) {
 static uint32_t wd_srv_cfg_valid(const SparkWeightdServerConfig *cfg,
     SparkWeightdServer **srv_out) {
     struct sockaddr_un addr;
-    if (cfg == 0 || srv_out == 0 || cfg->socket_path == 0 || cfg->socket_path[0] == '\0') {
+    if (cfg == 0 || srv_out == 0 || cfg->socket_path == 0 || cfg->socket_path[0] == '\0')
         return 0u;
-    }
-    if (strlen(cfg->socket_path) >= sizeof(addr.sun_path) || cfg->device_bytes_max == 0ull) {
+    if (strlen(cfg->socket_path) >= sizeof(addr.sun_path) || cfg->device_bytes_max == 0ull)
         return 0u;
-    }
     return cfg->kv_reserve_bytes < cfg->device_bytes_max ? 1u : 0u;
 }
 
@@ -584,7 +550,7 @@ static SparkStatus wd_srv_create_init(const SparkWeightdServerConfig *cfg,
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     inst = (SparkWeightdServer *)calloc(1u, sizeof(*inst));
-    if (inst == 0) {
+    if (!inst) {
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
     inst->config = *cfg;
@@ -618,25 +584,39 @@ static SparkStatus wd_srv_create_init(const SparkWeightdServerConfig *cfg,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus wd_srv_listen(SparkWeightdServer *server) {
-    struct sockaddr_un address;
-    if (server == 0 || server->listen_fd >= 0) {
+static SparkStatus wd_unlink_stale_sock(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+    if (!S_ISSOCK(st.st_mode) || st.st_uid != geteuid())
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    (void)unlink(server->socket_path);
+    return unlink(path) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+}
+
+static SparkStatus wd_srv_listen(SparkWeightdServer *server) {
+    struct sockaddr_un addr = {0};
+    if (!server || server->listen_fd >= 0)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    size_t plen = strlen(server->socket_path);
+    if (!plen || plen >= sizeof(addr.sun_path))
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    SparkStatus ust = wd_unlink_stale_sock(server->socket_path);
+    if (ust != SPARK_STATUS_OK)
+        SPARK_FAIL(ust);
     server->listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (server->listen_fd < 0) {
+    if (server->listen_fd < 0)
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    memset(&address, 0, sizeof(address));
-    address.sun_family = AF_UNIX;
-    memcpy(address.sun_path, server->socket_path, strlen(server->socket_path) + 1u);
-    if (bind(server->listen_fd, (const struct sockaddr *)&address, sizeof(address)) != 0 ||
-        listen(server->listen_fd, (int32_t)SPARK_WEIGHTD_CONNECTION_COUNT_MAX) != 0 ||
-        fcntl(server->listen_fd, F_SETFL, O_NONBLOCK) != 0) {
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, server->socket_path, plen + 1u);
+    mode_t old_mask = umask(0077);
+    int32_t brc = bind(server->listen_fd, (const struct sockaddr *)&addr, sizeof(addr));
+    (void)umask(old_mask);
+    if (brc != 0 || listen(server->listen_fd, (int32_t)SPARK_WEIGHTD_CONNECTION_COUNT_MAX) != 0
+        || fcntl(server->listen_fd, F_SETFL, O_NONBLOCK) != 0) {
         (void)close(server->listen_fd);
         server->listen_fd = -1;
-        (void)unlink(server->socket_path);
+        if (brc == 0)
+            (void)unlink(server->socket_path);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     server->bound = 1u;

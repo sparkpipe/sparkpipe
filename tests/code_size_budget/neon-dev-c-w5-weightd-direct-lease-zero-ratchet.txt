@@ -1,0 +1,2 @@
++613
+Zero-ratchet streaming cursor and single-slab init-time arena refactor of runtime/spark_weightd_direct.c and runtime/spark_weightd_lease.c (reconciling #3006 mainline inference baseline).
