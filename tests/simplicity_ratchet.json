@@ -342,15 +342,6 @@
       "assign_in_cond": 1,
       "goto_count": 0
     },
-    "inference/kernels/tensor_map.h": {
-      "max_nesting": 0,
-      "max_cognitive": 15,
-      "max_params": 2,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/topk.h": {
       "max_nesting": 0,
       "max_cognitive": 5,

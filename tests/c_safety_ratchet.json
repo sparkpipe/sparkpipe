@@ -100,10 +100,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 9
     },
-    "model-families/k3/src/spark_k3_pack_load.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
-    },
     "model-families/muse_spark/source/muse_spark_stage.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 4

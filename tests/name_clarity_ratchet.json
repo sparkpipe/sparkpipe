@@ -236,13 +236,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "inference/kernels/tensor_map.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 26,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "inference/kernels/topk_exact.h": {
       "long_func_names": 0,
       "max_func_name_chars": 22,
@@ -626,13 +619,6 @@
       "max_func_name_chars": 21,
       "wordy_func_names": 2,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/k3/src/spark_k3_pack_load.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "wordy_func_names": 3,
-      "max_func_name_words": 8,
       "sibling_collisions": 0
     },
     "model-families/ling/source/ling_stage.h": {
