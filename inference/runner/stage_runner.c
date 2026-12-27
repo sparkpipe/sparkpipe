@@ -263,7 +263,7 @@ static void SparkStageRunnerStrayReport(const SparkStageRunnerState *state)
 	if ( state == 0 || state->stray_head_bits == 0 ) return;
 	if ( state->stray_seen_bits != 0 )
 		for ( uint32_t i = 0u; i < state->stray_bit_bytes; ++i )
-			for ( uint8_t w = state->stray_seen_bits[i]; w != 0u; w >>= 1 ) unique += w & 1u;
+			unique += (uint64_t)__builtin_popcount((unsigned)state->stray_seen_bits[i]);
 	fprintf(stderr, "STAGE-STRAY-RECEIPT selections=%llu strays=%llu stray_rate=%.4f unique_stray_pairs=%llu head_keys=%u\n",
 		(unsigned long long)state->stray_selections, (unsigned long long)state->stray_count,
 		state->stray_selections != 0u ? (double)state->stray_count / (double)state->stray_selections : 0.0, (unsigned long long)unique, state->stray_head_keys);
@@ -1015,19 +1015,38 @@ static SparkStatus StageRunnerAllocateDistribution(SparkStageRunnerState *state,
 	return SPARK_STATUS_OK;
 }
 
+static uint32_t StageRunnerRowSeen(uint64_t *seen, uint32_t words, uint32_t row)
+{
+	const uint32_t word = row >> 6;
+	const uint64_t bit = UINT64_C(1) << (row & 63u);
+	if ( word >= words ) return 2u;
+	if ( (seen[word] & bit) != 0u ) return 1u;
+	seen[word] |= bit;
+	return 0u;
+}
+
 static SparkStatus StageRunnerValidateDistribution(const SparkStageRunnerState *state, const SparkStageRunner *runner, const SparkStageRunnerDispatch *dispatch)
 {
+	uint64_t seen[64];
 	uint32_t logprobs = 0u;
+	const uint32_t words = (dispatch->row_count + 63u) >> 6;
 	if ( dispatch->distribution_count == 0u ) return SPARK_STATUS_OK;
 	if ( runner->owns_final_head == 0u || state->distribution_capacity == 0u || dispatch->distribution_count > dispatch->row_count ||
 		dispatch->distribution_count > state->distribution_capacity || dispatch->distribution_rows == 0 || dispatch->distribution_positions == 0 || dispatch->distribution_rules == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( words <= 64u ) memset(seen, 0, (size_t)words * sizeof(uint64_t));
 	for ( uint32_t entry = 0u; entry < dispatch->distribution_count; ++entry )
 	{
-		if ( dispatch->distribution_rows[entry] >= dispatch->row_count || SparkSamplingRuleValid(&dispatch->distribution_rules[entry]) == 0u ||
+		const uint32_t row = dispatch->distribution_rows[entry];
+		if ( row >= dispatch->row_count || SparkSamplingRuleValid(&dispatch->distribution_rules[entry]) == 0u ||
 			SparkSamplingRuleNeedsDistribution(&dispatch->distribution_rules[entry]) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		for ( uint32_t other = 0u; other < entry; ++other )
-			if ( dispatch->distribution_rows[other] == dispatch->distribution_rows[entry] ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( words <= 64u )
+		{
+			if ( StageRunnerRowSeen(seen, words, row) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		}
+		else
+			for ( uint32_t other = 0u; other < entry; ++other )
+				if ( dispatch->distribution_rows[other] == row ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		logprobs |= dispatch->distribution_rules[entry].logprobs;
 	}
 	return logprobs != 0u && dispatch->distribution_logprobs == 0 ? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_OK;

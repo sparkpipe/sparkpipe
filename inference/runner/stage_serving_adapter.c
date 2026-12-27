@@ -817,18 +817,37 @@ static void StageServingDestroy(void *adapter_state)
 	free(state->streamed_partner_pack); free(state->streamed_fabric_device); free(state->streamed_pair_device); free(state);
 }
 
+static uint32_t StageServingSlotSeen(uint64_t *seen, uint32_t words, uint32_t slot)
+{
+	const uint32_t word = slot >> 6;
+	const uint64_t bit = UINT64_C(1) << (slot & 63u);
+	if ( word >= words ) return 2u;
+	if ( (seen[word] & bit) != 0u ) return 1u;
+	seen[word] |= bit;
+	return 0u;
+}
+
 static SparkStatus StageServingReleaseSlots(const SparkStageServingState *state, const SparkModelServingSubmission *submission, uint32_t *slots)
 {
+	uint64_t seen[64];
 	const uint32_t count = submission->active_sequence_count;
-	if ( submission->row_count != 0u || count > SPARK_STAGE_SERVING_MAX_LANES || count > state->runner_config.max_active_sequence_count ||
+	const uint32_t capacity = state->runner_config.max_active_sequence_count;
+	const uint32_t words = (capacity + 63u) >> 6;
+	if ( submission->row_count != 0u || count > SPARK_STAGE_SERVING_MAX_LANES || count > capacity ||
 		(count != 0u && (submission->lanes == 0 || submission->lane_count < count)) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( words <= 64u ) memset(seen, 0, (size_t)words * sizeof(uint64_t));
 	for ( uint32_t lane = 0u; lane < count; ++lane )
 	{
 		const uint32_t slot = submission->lanes[lane].resident_sequence_slot;
-		if ( slot >= state->runner_config.max_active_sequence_count ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		for ( uint32_t earlier = 0u; earlier < lane; ++earlier )
-			if ( submission->lanes[earlier].resident_sequence_slot == slot ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( slot >= capacity ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( words <= 64u )
+		{
+			if ( StageServingSlotSeen(seen, words, slot) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		}
+		else
+			for ( uint32_t earlier = 0u; earlier < lane; ++earlier )
+				if ( submission->lanes[earlier].resident_sequence_slot == slot ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		if ( slots != 0 ) slots[lane] = slot;
 	}
 	return SPARK_STATUS_OK;
@@ -878,14 +897,22 @@ static SparkStatus StageServingGroupRows(SparkStageServingState *state, const Sp
 		state->small_meta_host.host != 0 && state->small_meta_device.device != 0u ? 1u : 0u;
 	uint32_t *positions = StageServingPosHost(state), *context = StageServingContextHost(state), *slot_of_row = StageServingStateHost(state);
 	uint32_t *begin = StageServingRunsHost(state), *order = StageServingOrderHost(state), *slots = StageServingSeqslotHost(state);
+	uint64_t seen[64];
+	const uint32_t words = (capacity + 63u) >> 6;
 	memset(context, 0, (uint64_t)capacity * sizeof(uint32_t));
 	memset(begin, 0, ((uint64_t)lanes + 1u) * sizeof(uint32_t));
+	if ( words <= 64u ) memset(seen, 0, (size_t)words * sizeof(uint64_t));
 	for ( lane = 0u; lane < lanes; ++lane )
 	{
 		slots[lane] = submission->lanes != 0 ? submission->lanes[lane].resident_sequence_slot : lane;
 		target[lane] = submission->lanes != 0 ? submission->lanes[lane].state_target_token_count : 0u;
 		if ( slots[lane] >= capacity ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
-		for ( i = 0u; i < lane; ++i ) if ( slots[i] == slots[lane] ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+		if ( words <= 64u )
+		{
+			if ( StageServingSlotSeen(seen, words, slots[lane]) != 0u ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+		}
+		else
+			for ( i = 0u; i < lane; ++i ) if ( slots[i] == slots[lane] ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	for ( i = 0u; i < rows; ++i )
 	{
