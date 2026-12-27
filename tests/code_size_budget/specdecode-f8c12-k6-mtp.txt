@@ -1,0 +1,2 @@
++6460
+Track 8 K=6 F8C12 lossless BF16 lm_head/MTP verifier (0-ULP SM120/SM121, zero heap, fail-closed SPARK_FAIL).
