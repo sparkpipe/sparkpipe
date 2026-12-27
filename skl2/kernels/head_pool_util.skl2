@@ -1,0 +1,47 @@
+macro draft_q38_pool_rank(exct, srtd, chsn, tid) {
+    if (tid < 64) {
+        reg f32 val_ = lds32(exct, tid);
+        reg u32 rk_ = 0;
+        for (reg u32 o_ = 0; o_ < 64; o_ += 1) {
+            reg f32 ov_ = lds32(exct, o_);
+            if (ov_ > val_ || (ov_ == val_ && o_ < tid)) {
+                rk_ = rk_ + 1;
+            }
+        }
+        if (rk_ < 16) {
+            sts32(chsn, rk_, lds32(srtd, tid));
+        }
+    }
+    barrier();
+}
+
+macro draft_rank_u32_smem(arr, n, tid, out_val, out_rk) {
+    out_val = lds32(arr, tid);
+    out_rk = 0;
+    for (reg u32 o_ = 0; o_ < n; o_ += 1) {
+        if (lds32(arr, o_) < out_val) {
+            out_rk = out_rk + 1;
+        }
+    }
+}
+
+macro draft_q38_pool_dot(own, wt, lane, out_dot) {
+    reg f32 acc_ = 0.0f;
+    if (((own[0] | wt[0]) & 15) == 0) {
+        pipeline(2) for (reg u32 v_ = lane; v_ < 640; v_ += 32) {
+            reg u32x4 ov_ = ldg128_persist(ptr_add(own, v_, 16));
+            reg u32x4 wv_ = ldg128_persist(ptr_add(wt, v_, 16));
+            unroll (k_ = 0..4) {
+                acc_ = fma(bf16_lo(ov_[k_]), bf16_lo(wv_[k_]), acc_);
+                acc_ = fma(bf16_hi(ov_[k_]), bf16_hi(wv_[k_]), acc_);
+            }
+        }
+    } else {
+        for (reg u32 i_ = lane; i_ < 5120; i_ += 32) {
+            reg f32 a_ = bf16_lo(ldg16_persist(ptr_add(own, i_, 2)));
+            reg f32 b_ = bf16_lo(ldg16_persist(ptr_add(wt, i_, 2)));
+            acc_ = fma(a_, b_, acc_);
+        }
+    }
+    out_dot = warp_sum(acc_);
+}

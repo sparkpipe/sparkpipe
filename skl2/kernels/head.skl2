@@ -1,4 +1,5 @@
 import "stdlib/math.skl2";
+import "head_pool_util.skl2";
 const BLOCK = 256;
 macro head_cert_prologue(BATCHED, rows, out_row, out_tid, out_wid, out_lane) { acqbulk(); out_row = 0; if constexpr (BATCHED == 1) { out_row = ctaid_y(); if (out_row >= rows) { preexit(); return; } } out_tid = tid_x(); out_wid = warp_id(); out_lane = lane_id(); }
 macro head_fp8_dot4(sv_w, h0, h1, a0, a1) { reg f32x4 ev_ = cvt_e4m3x4_f32x4(sv_w); a0 = fma(bf16_lo(h0), ev_[0], a0); a1 = fma(bf16_hi(h0), ev_[1], a1); a0 = fma(bf16_lo(h1), ev_[2], a0); a1 = fma(bf16_hi(h1), ev_[3], a1); }
@@ -725,23 +726,46 @@ macro draft_g53f_walk_branch(step, runner, lane, sub, candidates, tail, edges, p
         if (wc[0] == 0) { reg f32 cs = 0.0f; exp_exact_f32(cval - norm, cs); reg f32 rs = 0.0f; exp_exact_f32(ruval - norm, rs); stg32(ptr_add(p_toks, step, 4), ldg32_persist(ptr_add(candidates, (step << 4) + choice, 4))); stg32(ptr_add(p_sc, step, 4), f32_as_u32(cs)); stg32(ptr_add(p_btoks, step << 2, 4), ldg32_persist(ptr_add(candidates, (step << 4) + runner, 4))); stg32(ptr_add(p_bsc, step << 2, 4), f32_as_u32(rs)); }
         if (wc[5] != 0) { draft_g53f_walk_branch(step, runner, wc[0], wc[1], candidates, tail, edges, p_btoks, p_bsc); } prev = choice; }
     preexit(); }
-macro draft_q38_pool_rank(exct, srtd, chsn, tid) { if (tid < 64) { reg f32 val_ = lds32(exct, tid); reg u32 rk_ = 0; for (reg u32 o_ = 0; o_ < 64; o_ += 1) { reg f32 ov_ = lds32(exct, o_); if (ov_ > val_ || (ov_ == val_ && o_ < tid)) { rk_ = rk_ + 1; } } if (rk_ < 16) { sts32(chsn, rk_, lds32(srtd, tid)); } } barrier(); }
-macro draft_rank_u32_smem(arr, n, tid, out_val, out_rk) { out_val = lds32(arr, tid); out_rk = 0; for (reg u32 o_ = 0; o_ < n; o_ += 1) { if (lds32(arr, o_) < out_val) { out_rk = out_rk + 1; } } }
 @concept(head) @pdl kernel[256, 64] draft_q38_pool_256(global u32* pooled, global u32* normed, global u32* head, global u32* candidates) {
-    shared u32 chsn[16]; shared u32 toks[64]; shared u32 srtd[64]; shared f32 exct[64]; acqbulk();
-    reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg u64 own = ptr_add(normed, (row + 1) * 5120, 2); if (tid < 64) { sts32(toks, tid, ldg32_persist(ptr_add(pooled, (row << 6) + tid, 4))); } barrier();
-    if (tid < 64) { reg u32 tv = 0; reg u32 rk = 0; draft_rank_u32_smem(toks, 64, tid, tv, rk); sts32(srtd, rk, tv); } barrier();
+    shared u32 chsn[16];
+    shared u32 toks[64];
+    shared u32 srtd[64];
+    shared f32 exct[64];
+    acqbulk();
+    reg u32 row = ctaid_x();
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u64 own = ptr_add(normed, (row + 1) * 5120, 2);
+    if (tid < 64) {
+        sts32(toks, tid, ldg32_persist(ptr_add(pooled, (row << 6) + tid, 4)));
+    }
+    barrier();
+    if (tid < 64) {
+        reg u32 tv = 0;
+        reg u32 rk = 0;
+        draft_rank_u32_smem(toks, 64, tid, tv, rk);
+        sts32(srtd, rk, tv);
+    }
+    barrier();
     for (reg u32 it = wid; it < 64; it += 8) {
-        reg u64 wt = ptr_add(head, lds32(srtd, it) * 5120, 2); reg f32 dot = 0.0f;
-        if (((own[0] | wt[0]) & 15) == 0) {
-            pipeline(2) for (reg u32 v = lane; v < 640; v += 32) {
-                reg u32x4 ov = ldg128_persist(ptr_add(own, v, 16)); reg u32x4 wv = ldg128_persist(ptr_add(wt, v, 16));
-                unroll (k = 0..4) { dot = fma(bf16_lo(ov[k]), bf16_lo(wv[k]), dot); dot = fma(bf16_hi(ov[k]), bf16_hi(wv[k]), dot); } }
-        } else { for (reg u32 i = lane; i < 5120; i += 32) { dot = fma(bf16_lo(ldg16_persist(ptr_add(own, i, 2))), bf16_lo(ldg16_persist(ptr_add(wt, i, 2))), dot); } }
-        dot = warp_sum(dot); if (lane == 0) { sts32(exct, it, bf16_lo(f32_to_bf16(dot))); } }
-    barrier(); draft_q38_pool_rank(exct, srtd, chsn, tid);
-    if (tid < 16) { reg u32 cv = 0; reg u32 rk = 0; draft_rank_u32_smem(chsn, 16, tid, cv, rk); stg32(ptr_add(candidates, (row << 4) + rk, 4), cv); } preexit(); }
+        reg u64 wt = ptr_add(head, lds32(srtd, it) * 5120, 2);
+        reg f32 dot = 0.0f;
+        draft_q38_pool_dot(own, wt, lane, dot);
+        if (lane == 0) {
+            sts32(exct, it, bf16_lo(f32_to_bf16(dot)));
+        }
+    }
+    barrier();
+    draft_q38_pool_rank(exct, srtd, chsn, tid);
+    if (tid < 16) {
+        reg u32 cv = 0;
+        reg u32 rk = 0;
+        draft_rank_u32_smem(chsn, 16, tid, cv, rk);
+        stg32(ptr_add(candidates, (row << 4) + rk, 4), cv);
+    }
+    preexit();
+}
 macro draft_q38_greedy_pick(sc, scale, row, tid, table, alt_table, conf, alt_conf) {
     reg f32 div_ = maxf(scale, 1.0e-6f); reg f32 inv_d_ = 0.0f; rcp_nr1_f32(div_, inv_d_); reg f32 best_ = lds32(sc, tid << 4); reg f32 sec_ = u32_as_f32(0xFF800000); reg u32 pk_ = 0; reg u32 apk_ = 1;
     for (reg u32 c_ = 1; c_ < 16; c_ += 1) { reg f32 v_ = lds32(sc, (tid << 4) + c_); if (v_ > best_) { sec_ = best_; apk_ = pk_; best_ = v_; pk_ = c_; } else if (v_ > sec_) { sec_ = v_; apk_ = c_; } }
