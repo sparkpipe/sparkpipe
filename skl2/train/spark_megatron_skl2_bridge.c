@@ -515,7 +515,7 @@ static SparkStatus br_launch_gqa_tree(const Skl2TrainBridge *b, SparkDeviceQueue
     }
     const uint64_t *srcs[3] = { m0, m1, m2 };
     uint32_t n64[3] = { 3u, 6u, 6u };
-    memcpy(buf + 3, srcs[mode], n64[mode] * 8u);
+    memcpy(buf + 3, srcs[mode], n64[mode] * sizeof(uint64_t));
     struct {
         uint32_t ql, kl, h, kh, gs, pl, md;
         float sc;
