@@ -93,7 +93,7 @@
       "hot_heap_allocs": 26
     },
     "inference/runner/stage_serving_adapter.c": {
-      "bare_int_types": 26,
+      "bare_int_types": 19,
       "hot_heap_allocs": 21
     },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {

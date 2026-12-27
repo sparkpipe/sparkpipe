@@ -1,0 +1,17 @@
+macro set_arr_pair(dst, base, a, b) {
+    dst[base] = a;
+    dst[base + 1] = b;
+}
+
+macro set_arr_tri(dst, base, a, b, c) {
+    dst[base] = a;
+    dst[base + 1] = b;
+    dst[base + 2] = c;
+}
+
+macro gdn_cta_head_guard(gptrs, seqs_hds, col_b, adt, bcs) {
+    reg u32 gcfg_[5];
+    set_arr_tri(gcfg_, 0, ctaid_x(), ctaid_y(), seqs_hds & 0xFFFFF);
+    set_arr_pair(gcfg_, 3, seqs_hds >> 20, (col_b >= 128) ? 1 : 0);
+    gdn_seq_head_guard(gptrs, gcfg_, adt, bcs);
+}
