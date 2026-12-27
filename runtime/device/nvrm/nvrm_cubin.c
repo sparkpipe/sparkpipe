@@ -144,7 +144,8 @@ static SparkStatus CubinHeader(CubinReader *reader, uint64_t *section_offset, ui
 {
 	const uint8_t *blob = reader->blob;
 	uint64_t table_bytes;
-	if (reader->bytes < ELF_HEADER_BYTES || memcmp(blob, "\177ELF", 4u) != 0) {
+	static const uint8_t elf_magic[4] = { 0x7fu, 'E', 'L', 'F' };
+	if (reader->bytes < ELF_HEADER_BYTES || memcmp(blob, elf_magic, sizeof(elf_magic)) != 0) {
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "not an ELF image");
 	}
 	if (blob[4] != ELF_CLASS_64 || blob[5] != ELF_DATA_LITTLE) {
