@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SPARKPIPE_RUNTIME_DEVICE_NVRM_NVRM_LAUNCH_H
+#define SPARKPIPE_RUNTIME_DEVICE_NVRM_NVRM_LAUNCH_H
 
 #include <stdint.h>
 
@@ -24,6 +25,8 @@ typedef struct SparkNvrmProgram {
 	SparkNvrmCubin cubin;
 	SparkNvrmManifest manifest;
 	SparkNvrmMemory code;
+	SparkNvrmEngine engine_tag;
+	uint64_t image_tag;
 } SparkNvrmProgram;
 
 typedef struct SparkNvrmQmdCache {
@@ -56,8 +59,26 @@ typedef struct SparkNvrmLaunchRequest {
 	SparkNvrmQmdCache *qmd_cache;
 } SparkNvrmLaunchRequest;
 
-SparkStatus SparkNvrmProgramLoad(SparkNvrmGpu *gpu, const uint8_t *blob, uint64_t bytes,
-	const char *manifest, uint64_t manifest_bytes, SparkNvrmProgram *program, const char *owner);
+typedef struct SparkNvrmProgramImage {
+	const uint8_t *blob;
+	uint64_t bytes;
+	const char *manifest;
+	uint64_t manifest_bytes;
+	SparkNvrmEngine engine_tag;
+} SparkNvrmProgramImage;
+
+typedef struct SparkNvrmLaunchTarget {
+	SparkNvrmGpu *gpu;
+	SparkNvrmChannel *channel;
+	const SparkNvrmProgram *program;
+	SparkNvrmEngine engine;
+} SparkNvrmLaunchTarget;
+
+SparkStatus SparkNvrmProgramLoadImage(SparkNvrmGpu *gpu, const SparkNvrmProgramImage *image,
+	SparkNvrmProgram *program, const char *owner);
+#define SparkNvrmProgramLoad(gpu, blob, bytes, man, mbytes, prog, own) \
+	SparkNvrmProgramLoadImage((gpu), \
+		&(const SparkNvrmProgramImage){(blob), (bytes), (man), (mbytes), SPARK_NVRM_ENGINE_COMPUTE}, (prog), (own))
 SparkStatus SparkNvrmProgramLoadFile(SparkNvrmGpu *gpu, const char *path, SparkNvrmProgram *program,
 	const char *owner);
 void SparkNvrmProgramRelease(SparkNvrmGpu *gpu, SparkNvrmProgram *program);
@@ -75,9 +96,14 @@ SparkStatus SparkNvrmLaunchDescribe(const SparkNvrmGpu *gpu, const SparkNvrmProg
 	const SparkNvrmLaunchRequest *request, const char *owner);
 SparkStatus SparkNvrmLaunchQueue(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
 	const SparkNvrmProgram *program, const SparkNvrmLaunchRequest *request, const char *owner);
-SparkStatus SparkNvrmLaunch(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const SparkNvrmProgram *program,
+SparkStatus SparkNvrmLaunchRun(const SparkNvrmLaunchTarget *target,
 	const SparkNvrmLaunchRequest *request, uint64_t *value, const char *owner);
+#define SparkNvrmLaunch(gpu, ch, prog, req, val, own) \
+	SparkNvrmLaunchRun(\
+		&(const SparkNvrmLaunchTarget){(gpu), (ch), (prog), SPARK_NVRM_ENGINE_COMPUTE}, (req), (val), (own))
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif

@@ -1602,15 +1602,6 @@
       "max_line_chars": 219,
       "packed_lines": 11
     },
-    "runtime/device/nvrm/nvrm_gpu.c": {
-      "tokens": 6215,
-      "lines": 695,
-      "max_func_tokens": 456,
-      "max_func_lines": 40,
-      "long_lines": 0,
-      "max_line_chars": 79,
-      "packed_lines": 0
-    },
     "runtime/device/nvrm/nvrm_register.c": {
       "tokens": 9695,
       "lines": 1047,
