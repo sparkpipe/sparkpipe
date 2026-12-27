@@ -5,35 +5,31 @@ static SparkStatus wd_mesh_act_owner_ok(const SparkWeightdServer *srv,
     const SparkWeightdConnection *conn, const SparkWeightdIpcMeshActivity *act) {
     uint16_t self_owner = (uint16_t)(conn - srv->connections) + 1u;
     uint16_t lane_owner = act->lane < SPARK_WEIGHTD_MESH_MAX_LANES ? srv->lane_owner[act->lane] : 0u;
-    if (act->generation == 0u || act->active > 1u || lane_owner == 0u) {
+    if (!act->generation || act->active > 1u || !lane_owner)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
-    if (lane_owner != self_owner &&
-        (conn->peer_pid == 0u || srv->connections[lane_owner - 1u].peer_pid != conn->peer_pid)) {
+    uint64_t self_pid = __atomic_load_n(&conn->peer_pid, __ATOMIC_ACQUIRE);
+    if (lane_owner != self_owner
+        && (!self_pid || __atomic_load_n(&srv->connections[lane_owner - 1u].peer_pid, __ATOMIC_ACQUIRE) != self_pid))
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
     return SPARK_STATUS_OK;
 }
 
 static SparkStatus wd_mesh_act_check(const SparkWeightdServer *srv,
     const SparkWeightdConnection *conn, const SparkWeightdIpcMeshActivity *act) {
     SparkStatus st = wd_mesh_act_owner_ok(srv, conn, act);
-    if (st != SPARK_STATUS_OK) {
+    if (st != SPARK_STATUS_OK)
         return st;
-    }
-    if (act->active == 0u) {
-        if (conn->mesh_active == 0u || act->generation != conn->mesh_generation ||
+    if (!act->active) {
+        if (!conn->mesh_active || act->generation != conn->mesh_generation ||
             act->lane != conn->mesh_lane) {
             return SPARK_STATUS_INVALID_ARGUMENT;
         }
         return SPARK_STATUS_OK;
     }
-    if ((srv->orphan_lanes & (1u << act->lane)) != 0u) {
+    if ((srv->orphan_lanes & (1u << act->lane)) != 0u)
         return SPARK_STATUS_IO_ERROR;
-    }
-    if (conn->mesh_active != 0u) {
+    if (conn->mesh_active)
         return act->generation == conn->mesh_generation ? SPARK_STATUS_DUPLICATE : SPARK_STATUS_BUSY;
-    }
     return act->generation > conn->mesh_generation ? SPARK_STATUS_OK : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
@@ -73,7 +69,7 @@ static uint32_t wd_on_mesh_status(WdDispatchCtx *d) {
     res->pid = (uint32_t)getpid();
     res->daemon_generation = d->server->daemon_generation;
     res->pair_rank = UINT32_MAX;
-    if (query->reserved != 0u || query->layout == 0u) {
+    if (query->reserved != 0u || !query->layout) {
         res->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return sizeof(*res);
     }
@@ -87,9 +83,8 @@ static uint32_t wd_on_mesh_status(WdDispatchCtx *d) {
 
 static uint32_t wd_mesh_range_inside(uint64_t offset, uint64_t length,
     uint64_t first, uint64_t end) {
-    if (offset < first || length > end - first) {
+    if (offset < first || length > end - first)
         return 0u;
-    }
     return offset - first <= end - first - length ? 1u : 0u;
 }
 
@@ -121,12 +116,12 @@ static uint32_t wd_mesh_range_in_band(uint64_t offset, uint64_t length, uint32_t
 static SparkStatus SparkWeightdMeshRangeAllowed(const SparkWeightdConnection *conn,
     const char *what, uint64_t offset, uint64_t length) {
     uint32_t lane = SPARK_WEIGHTD_MESH_MAX_LANES;
-    if (conn->mesh_active != 0u) {
+    if (conn->mesh_active) {
         lane = conn->mesh_lane;
     } else if (conn->lane_mask != 0u && (conn->lane_mask & (conn->lane_mask - 1u)) == 0u) {
         lane = (uint32_t)__builtin_ctz(conn->lane_mask);
     }
-    if (length == 0u || wd_mesh_range_inside(offset, length, 0u, SPARK_WEIGHTD_MESH_REGION_BYTES) == 0u) {
+    if (!length || wd_mesh_range_inside(offset, length, 0u, SPARK_WEIGHTD_MESH_REGION_BYTES) == 0u) {
         fprintf(stderr,
             "weightd mesh request refused: %s offset=%" PRIu64 " length=%" PRIu64 " "
             "lies outside the %" PRIu64 "-byte registered region\n",
@@ -158,9 +153,8 @@ static uint32_t wd_on_mesh_write(WdDispatchCtx *d) {
     memset(res, 0, sizeof(*res));
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
     st = SparkWeightdMeshRangeAllowed(d->conn, "write source", wr->source_offset, wr->length);
-    if (st == SPARK_STATUS_OK) {
+    if (st == SPARK_STATUS_OK)
         st = SparkWeightdMeshRangeAllowed(d->conn, "write destination", wr->remote_offset, wr->length);
-    }
     if (st != SPARK_STATUS_OK) {
         res->status = (uint32_t)st;
         return sizeof(*res);
@@ -204,9 +198,8 @@ static uint32_t wd_on_detach(WdDispatchCtx *d) {
     res->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
     for (uint32_t i = 0u; i < d->conn->attach_count; i++) {
         uint32_t slot;
-        if (d->conn->attaches[i].arena_generation != det->arena_generation) {
+        if (d->conn->attaches[i].arena_generation != det->arena_generation)
             continue;
-        }
         slot = d->conn->attaches[i].arena_slot;
         if (slot < d->server->arena_count &&
             wd_arena_has_owner_leases(&d->server->arenas[slot], d->conn->owner) != 0u) {
@@ -235,17 +228,22 @@ static uint32_t wd_on_mesh_map_kind(WdDispatchCtx *d, uint32_t staging) {
     uint32_t status = (uint32_t)SPARK_STATUS_OK;
     memset(d->resp, 0, size);
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
-    if (d->conn->lane_mask == 0u) {
+    if (!d->conn->lane_mask)
         status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-    } else if (SparkWeightdMeshReady() == 0u) {
+    else if (d->conn->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX)
+        status = (uint32_t)SPARK_STATUS_CAPACITY_EXCEEDED;
+    else if (!SparkWeightdMeshReady())
         status = (uint32_t)SPARK_STATUS_BUSY;
-    } else {
-        fd = staging != 0u ? SparkWeightdMeshStagingFd() : SparkWeightdMeshBufferFd();
-        if (fd < 0) {
-            status = (uint32_t)(staging != 0u ? SPARK_STATUS_UNSUPPORTED : SPARK_STATUS_IO_ERROR);
+    else {
+        fd = staging ? SparkWeightdMeshStagingFd() : SparkWeightdMeshBufferFd();
+        if (fd < 0)
+            status = (uint32_t)(staging ? SPARK_STATUS_UNSUPPORTED : SPARK_STATUS_IO_ERROR);
+        else if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+            (void)close(fd);
+            status = (uint32_t)SPARK_STATUS_IO_ERROR;
         } else {
             d->conn->response_fds[d->conn->response_fd_count++] = fd;
-            if (staging != 0u) {
+            if (staging) {
                 SparkWeightdIpcMeshStagingMapResult *r = (SparkWeightdIpcMeshStagingMapResult *)d->resp;
                 r->capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES;
                 r->bytes = SPARK_WEIGHTD_MESH_STAGING_BYTES;
@@ -256,7 +254,7 @@ static uint32_t wd_on_mesh_map_kind(WdDispatchCtx *d, uint32_t staging) {
             }
         }
     }
-    if (staging != 0u) {
+    if (staging) {
         ((SparkWeightdIpcMeshStagingMapResult *)d->resp)->status = status;
     } else {
         ((SparkWeightdIpcMeshMapResult *)d->resp)->status = status;
@@ -267,21 +265,18 @@ static uint32_t wd_on_mesh_map_kind(WdDispatchCtx *d, uint32_t staging) {
 static void wd_claim_lane_locked(SparkWeightdServer *srv, SparkWeightdConnection *conn,
     const SparkWeightdIpcLaneAcquire *acq, SparkWeightdIpcLaneAcquireResult *res) {
     for (uint32_t lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++) {
-        if (srv->lane_owner[lane] != 0u) {
+        if (srv->lane_owner[lane] != 0u)
             continue;
-        }
-        if (acq->requested_lane != SPARK_WEIGHTD_LANE_NONE && acq->requested_lane != lane) {
+        if (acq->requested_lane != SPARK_WEIGHTD_LANE_NONE && acq->requested_lane != lane)
             continue;
-        }
-        if ((srv->orphan_lanes & (1u << lane)) != 0u && acq->topology.rank_count == 0u) {
+        if ((srv->orphan_lanes & (1u << lane)) != 0u && !acq->topology.rank_count) {
             res->status = (uint32_t)SPARK_STATUS_BUSY;
             continue;
         }
-        if (acq->topology.rank_count != 0u) {
+        if (acq->topology.rank_count) {
             res->status = (uint32_t)SparkWeightdMeshLaneConfigure(lane, &acq->topology);
-            if (res->status != (uint32_t)SPARK_STATUS_OK) {
+            if (res->status != (uint32_t)SPARK_STATUS_OK)
                 break;
-            }
         }
         srv->orphan_lanes &= (uint16_t)~(1u << lane);
         srv->lane_owner[lane] = (uint16_t)(conn - srv->connections) + 1u;
@@ -294,10 +289,9 @@ static void wd_claim_lane_locked(SparkWeightdServer *srv, SparkWeightdConnection
 
 static uint32_t wd_lane_acq_valid(const SparkWeightdIpcLaneAcquire *acq) {
     const SparkWeightdMeshTopology empty_top = {0};
-    if (acq->reserved != 0u) {
+    if (acq->reserved)
         return 0u;
-    }
-    if (acq->topology.rank_count == 0u &&
+    if (!acq->topology.rank_count &&
         memcmp(&acq->topology, &empty_top, sizeof(empty_top)) != 0) {
         return 0u;
     }
@@ -315,7 +309,7 @@ static uint32_t wd_on_lane_acquire(WdDispatchCtx *d) {
         res->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return sizeof(*res);
     }
-    if (d->conn->lane_mask != 0u) {
+    if (d->conn->lane_mask) {
         res->status = (uint32_t)SPARK_STATUS_DUPLICATE;
         return sizeof(*res);
     }
@@ -355,7 +349,7 @@ static uint32_t wd_on_evict(WdDispatchCtx *d) {
     wd_lane_lock(d->server);
     target_owner = d->server->lane_owner[req->target_lane];
     wd_lane_unlock(d->server);
-    if (released == 0u && target_owner == 0u) {
+    if (!released && !target_owner) {
         res->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return sizeof(*res);
     }
@@ -372,7 +366,7 @@ static uint32_t wd_on_residency(WdDispatchCtx *d) {
     SparkWeightdArena *arena = wd_attached_arena(d->server, d->conn, req->arena_generation);
     memset(res, 0, sizeof(*res));
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
-    if (arena == 0 || arena->lazy == 0u || arena->experts == 0) {
+    if (!arena || !arena->lazy || arena->experts == 0) {
         res->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return sizeof(*res);
     }
@@ -395,7 +389,7 @@ static uint32_t wd_on_epoch_export(WdDispatchCtx *d) {
     SparkWeightdArena *arena = wd_attached_arena(d->server, d->conn, req->arena_generation);
     memset(res, 0, sizeof(*res));
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
-    if (arena == 0 || arena->epoch_handle == 0 ||
+    if (!arena || arena->epoch_handle == 0 ||
         wd_export_one(d->conn, arena->epoch_handle) != SPARK_STATUS_OK) {
         if (arena != 0 && arena->epoch_handle != 0) {
             wd_close_staged_fds(d->conn);
@@ -415,10 +409,9 @@ static uint32_t wd_reclaim_matching(WdDispatchCtx *d, const char *pack_sha256) {
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
     for (uint32_t i = d->server->arena_count; i > 0u; i--) {
         SparkWeightdArena *arena = &d->server->arenas[i - 1u];
-        if (pack_sha256 != 0 && strcmp(arena->identity.pack_sha256, pack_sha256) != 0) {
+        if (pack_sha256 != 0 && strcmp(arena->identity.pack_sha256, pack_sha256) != 0)
             continue;
-        }
-        if (arena->refcount == 0u && wd_arena_has_leases(arena) == 0u) {
+        if (!arena->refcount && wd_arena_has_leases(arena) == 0u) {
             wd_free_arena_slot(d->server, i - 1u);
         } else {
             res->busy_arena_count++;
@@ -441,9 +434,8 @@ static uint32_t wd_reclaim_matching(WdDispatchCtx *d, const char *pack_sha256) {
 static SparkWeightdHeldPack *wd_held_find(SparkWeightdServer *server,
     const SparkWeightdIdentity *identity) {
     for (uint32_t i = 0u; i < server->held_pack_count; i++) {
-        if (SparkWeightdIdentityEqual(&server->held_packs[i].identity, identity)) {
+        if (SparkWeightdIdentityEqual(&server->held_packs[i].identity, identity))
             return &server->held_packs[i];
-        }
     }
     return 0;
 }
@@ -457,9 +449,8 @@ static SparkStatus wd_held_stream_host(SparkWeightdServer *server, const char *p
     uint32_t mapped = 0u;
     WdPackLoadArgs args;
     SparkStatus st = wd_dev_granularity(1u, &gran);
-    if (st != SPARK_STATUS_OK || gran == 0u || fstat(pack_fd, &before) != 0) {
+    if (st != SPARK_STATUS_OK || !gran || fstat(pack_fd, &before) != 0)
         return SPARK_STATUS_IO_ERROR;
-    }
     alloc_bytes = (identity->arena_bytes + gran - 1u) / gran * gran;
     st = SparkDeviceAddressReserve(&address, alloc_bytes, "weightd held pack");
     if (st == SPARK_STATUS_OK) {
@@ -498,17 +489,14 @@ static SparkStatus wd_held_admit_alloc(SparkWeightdServer *server,
     uint64_t gran = 0u;
     uint64_t alloc_bytes;
     SparkStatus st = wd_dev_open();
-    if (st != SPARK_STATUS_OK) {
+    if (st != SPARK_STATUS_OK)
         return st;
-    }
-    if (wd_dev_granularity(1u, &gran) != SPARK_STATUS_OK || gran == 0u) {
+    if (wd_dev_granularity(1u, &gran) != SPARK_STATUS_OK || !gran)
         return SPARK_STATUS_UNSUPPORTED;
-    }
     alloc_bytes = (identity->arena_bytes + gran - 1u) / gran * gran;
     st = wd_node_mem_admit(server, alloc_bytes, "held pack", identity->model);
-    if (st != SPARK_STATUS_OK) {
+    if (st != SPARK_STATUS_OK)
         return st;
-    }
     st = SparkDeviceMemoryCreateHost(mem_out, alloc_bytes, "weightd held pack");
     if (st == SPARK_STATUS_UNSUPPORTED) {
         fprintf(stderr, "weightd hold refused: model=%s: %s\n",
@@ -535,24 +523,20 @@ static SparkStatus wd_held_create(SparkWeightdServer *server, const char *pack_p
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
     pack_fd = open(pack_path, O_RDONLY | O_CLOEXEC);
-    if (pack_fd < 0) {
+    if (pack_fd < 0)
         return errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR;
-    }
     if (fstat(pack_fd, &before) != 0 || S_ISREG(before.st_mode) == 0 ||
         before.st_size < 0 || (uint64_t)before.st_size != identity->arena_bytes) {
         st = SPARK_STATUS_INVALID_ARGUMENT;
     }
-    if (st == SPARK_STATUS_OK) {
+    if (st == SPARK_STATUS_OK)
         st = wd_held_admit_alloc(server, identity, &alloc_bytes, &memory);
-    }
-    if (st == SPARK_STATUS_OK) {
+    if (st == SPARK_STATUS_OK)
         st = wd_held_stream_host(server, pack_path, pack_fd, identity, memory);
-    }
     (void)close(pack_fd);
     if (st != SPARK_STATUS_OK) {
-        if (memory != 0u) {
+        if (memory)
             (void)SparkDeviceMemoryRelease(memory);
-        }
         SPARK_RETURN(st);
     }
     held = &server->held_packs[server->held_pack_count++];
@@ -591,16 +575,14 @@ static uint32_t wd_on_hold(WdDispatchCtx *d) {
             res->first_hold = 1u;
         }
     }
-    if (st == SPARK_STATUS_OK && d->conn->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX) {
+    if (st == SPARK_STATUS_OK && d->conn->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX)
         st = SPARK_STATUS_CAPACITY_EXCEEDED;
-    }
     if (st == SPARK_STATUS_OK) {
         int32_t fd = -1;
         if (SparkDeviceMemoryExport(held->memory, &fd) != SPARK_STATUS_OK ||
             fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
-            if (fd >= 0) {
+            if (fd >= 0)
                 (void)close(fd);
-            }
             st = SPARK_STATUS_IO_ERROR;
         } else {
             d->conn->response_fds[d->conn->response_fd_count++] = fd;
@@ -624,9 +606,8 @@ static uint32_t wd_on_reclaim_pack(WdDispatchCtx *d) {
     uint32_t bad = 0u;
     memcpy(pack_sha256, rec->pack_sha256, sizeof(pack_sha256));
     for (uint32_t i = 0u; i < sizeof(rec->reserved); i++) {
-        if (rec->reserved[i] != 0u) {
+        if (rec->reserved[i] != 0u)
             bad = 1u;
-        }
     }
     if (bad != 0u || pack_sha256[SPARK_WEIGHTD_SHA256_HEX_BYTES - 1u] != '\0' ||
         !SparkSha256HexIsValid(pack_sha256)) {
@@ -674,12 +655,10 @@ static uint32_t wd_dispatch_kv_mesh(WdDispatchCtx *d, uint32_t kind) {
 }
 
 static uint32_t wd_dispatch_kind(WdDispatchCtx *d, uint32_t kind) {
-    if (kind == SPARK_WEIGHTD_IPC_KIND_HELLO) {
+    if (kind == SPARK_WEIGHTD_IPC_KIND_HELLO)
         return wd_on_hello(d);
-    }
-    if (d->conn->hello_done == 0u) {
+    if (!d->conn->hello_done)
         return 0u;
-    }
     switch (kind) {
         case SPARK_WEIGHTD_IPC_KIND_ATTACH:
             return wd_on_attach(d);
