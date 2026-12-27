@@ -1,6 +1,6 @@
 import "train_stdlib.skl2";
 
-macro adamw_repack_mxfp8_warp(w_val, live_codes, live_scales, blk, lane) {
+macro adamw_repack_oct(w_val, live_codes, live_scales, blk, lane) {
     reg f32 amax = warp_max(fabsf(w_val));
     reg u32 ue8 = pow2_ceil_e8m0_bits(amax);
     reg f32 sc = ue8m0_to_f32(ue8);
@@ -17,7 +17,7 @@ macro adamw_repack_mxfp8_warp(w_val, live_codes, live_scales, blk, lane) {
     }
 }
 
-macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
+macro adamw_repack_nib(w_val, live_codes, live_scales, blk, lane) {
     reg f32 amax = warp_max(fabsf(w_val));
     reg u32 ue8 = pow2_ceil_e8m0_bits(amax * 74.66666412353516f);
     reg f32 sc = ue8m0_to_f32(ue8);
@@ -36,7 +36,20 @@ macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
     }
 }
 
-@pdl @concept(train_optim) kernel[256, 64] adamw_master_f32_repack_mxfp(
+macro adamw_elem_math(st, h_lo, h_hi) {
+    reg f32 g = st[1] * h_hi[3];
+    reg f32 mn = fma(h_lo[1], st[2], (1.0f - h_lo[1]) * g);
+    reg f32 vn = fma(h_lo[2], st[3], (1.0f - h_lo[2]) * (g * g));
+    reg f32 sv = 0.0f;
+    sqrt_train_f32(vn * h_hi[1], sv);
+    reg f32 inv_d = 0.0f;
+    rcp_nr2_f32(sv + h_lo[3], inv_d);
+    st[0] = fma(st[0], 1.0f - h_lo[0] * h_hi[2], -(h_lo[0] * (mn * h_hi[0]) * inv_d));
+    st[2] = mn;
+    st[3] = vn;
+}
+
+@pdl @concept(train_optim) template kernel[256, 64] adamw_repack_tpl<MODE>(
     global f32* master_w, global f32* grad_f32, global f32* exp_avg, global f32* exp_avg_sq,
     global u8* live_codes, global u8* live_scales, u32 numel, f32 lr, f32 beta1, f32 beta2,
     f32 bc1_inv, f32 bc2_inv, f32 eps, f32 weight_decay, f32 grad_scale, u32 repack_mode) {
@@ -56,28 +69,27 @@ macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
     reg f32 w_new = 0.0f;
     if (lane < (numel - base_blk)) {
         reg u32 idx = base_blk + lane;
-        reg f32 w = u32_as_f32(ldg32_persist(ptr_add(master_w, idx, 4)));
-        reg f32 g = u32_as_f32(ldg32_persist(ptr_add(grad_f32, idx, 4))) * grad_scale;
-        reg f32 m = u32_as_f32(ldg32_persist(ptr_add(exp_avg, idx, 4)));
-        reg f32 v = u32_as_f32(ldg32_persist(ptr_add(exp_avg_sq, idx, 4)));
-        reg f32 m_n = fma(beta1, m, (1.0f - beta1) * g);
-        reg f32 v_n = fma(beta2, v, (1.0f - beta2) * (g * g));
-        reg f32 v_hat_sqrt = 0.0f;
-        sqrt_train_f32(v_n * bc2_inv, v_hat_sqrt);
-        reg f32 inv_den = 0.0f;
-        rcp_nr2_f32(v_hat_sqrt + eps, inv_den);
-        w_new = fma(w, 1.0f - lr * weight_decay, -(lr * (m_n * bc1_inv) * inv_den));
-        stg32(ptr_add(master_w, idx, 4), f32_as_u32(w_new));
-        stg32(ptr_add(exp_avg, idx, 4), f32_as_u32(m_n));
-        stg32(ptr_add(exp_avg_sq, idx, 4), f32_as_u32(v_n));
+        reg f32 st[4];
+        st[0] = u32_as_f32(ldg32_persist(ptr_add(master_w, idx, 4)));
+        st[1] = u32_as_f32(ldg32_persist(ptr_add(grad_f32, idx, 4)));
+        st[2] = u32_as_f32(ldg32_persist(ptr_add(exp_avg, idx, 4)));
+        st[3] = u32_as_f32(ldg32_persist(ptr_add(exp_avg_sq, idx, 4)));
+        reg f32x4 h_lo = pack_f32x4(lr, beta1, beta2, eps);
+        reg f32x4 h_hi = pack_f32x4(bc1_inv, bc2_inv, weight_decay, grad_scale);
+        adamw_elem_math(st, h_lo, h_hi);
+        w_new = st[0];
+        stg32(ptr_add(master_w, idx, 4), f32_as_u32(st[0]));
+        stg32(ptr_add(exp_avg, idx, 4), f32_as_u32(st[2]));
+        stg32(ptr_add(exp_avg_sq, idx, 4), f32_as_u32(st[3]));
     }
     if (repack_mode == 1) {
-        adamw_repack_mxfp8_warp(w_new, live_codes, live_scales, blk, lane);
+        adamw_repack_oct(w_new, live_codes, live_scales, blk, lane);
     } else if (repack_mode == 2) {
-        adamw_repack_mxfp4_warp(w_new, live_codes, live_scales, blk, lane);
+        adamw_repack_nib(w_new, live_codes, live_scales, blk, lane);
     }
     preexit();
 }
+instantiate adamw_repack_tpl<0> as adamw_master_f32_repack_mxfp;
 
 @pdl @concept(train_optim) kernel[256, 32] grad_norm_sq_f32(
     global f32* grad_f32, global f32* out_sq_f32, u32 numel) {
@@ -109,47 +121,63 @@ macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
     preexit();
 }
 
-macro adamw_one_elem(
-    w_in, g_in, m_in, v_in, lr, beta1, beta2, bc1_inv, bc2_inv, eps, wd, g_sc,
-    w_out, m_out, v_out) {
-    reg f32 g = g_in * g_sc;
-    m_out = fma(beta1, m_in, (1.0f - beta1) * g);
-    v_out = fma(beta2, v_in, (1.0f - beta2) * (g * g));
-    reg f32 sv = 0.0f;
-    sqrt_train_f32(v_out * bc2_inv, sv);
-    reg f32 inv_d = 0.0f;
-    rcp_nr2_f32(sv + eps, inv_d);
-    w_out = fma(w_in, 1.0f - lr * wd, -(lr * (m_out * bc1_inv) * inv_d));
+macro adamw_vec_quad(ptrs, live_bf, cfg, h_lo, h_hi) {
+    reg u64 pp = ptr_add(ptrs[0], cfg[0], 16);
+    reg u64 gp = ptr_add(ptrs[1], cfg[0], 16);
+    reg u64 mp = ptr_add(ptrs[2], cfg[0], 16);
+    reg u64 vp = ptr_add(ptrs[3], cfg[0], 16);
+    reg u32x4 wv = ldg128_stream(pp);
+    reg u32x4 gv = ldg128_stream(gp);
+    reg u32x4 mv = ldg128_stream(mp);
+    reg u32x4 vv = ldg128_stream(vp);
+    reg f32 wo[4];
+    reg f32 mo[4];
+    reg f32 vo[4];
+    unroll (k = 0..4) {
+        reg f32 st[4];
+        st[0] = u32_as_f32(wv[k]);
+        st[1] = u32_as_f32(gv[k]);
+        st[2] = u32_as_f32(mv[k]);
+        st[3] = u32_as_f32(vv[k]);
+        adamw_elem_math(st, h_lo, h_hi);
+        wo[k] = st[0];
+        mo[k] = st[2];
+        vo[k] = st[3];
+    }
+    stg128(mp, pack_u32x4(f32_as_u32(mo[0]), f32_as_u32(mo[1]), f32_as_u32(mo[2]), f32_as_u32(mo[3])));
+    stg128(vp, pack_u32x4(f32_as_u32(vo[0]), f32_as_u32(vo[1]), f32_as_u32(vo[2]), f32_as_u32(vo[3])));
+    stg128(gp, pack_u32x4(0, 0, 0, 0));
+    stg128(pp, pack_u32x4(f32_as_u32(wo[0]), f32_as_u32(wo[1]), f32_as_u32(wo[2]), f32_as_u32(wo[3])));
+    if (cfg[1] != 0) {
+        stg64(ptr_add(live_bf, cfg[0], 8), pack_u32x2(pack_bf16x2(wo[0], wo[1]), pack_bf16x2(wo[2], wo[3])));
+    }
 }
 
-macro adamw_scalar_tail(
-    master_w, grad_f32, exp_avg, exp_avg_sq, live_bf16x2, base, rem, has_bf16,
-    lr, beta1, beta2, bc1_inv, bc2_inv, eps, wd, gs) {
-    reg u32 k_lim = (rem < 4) ? rem : 4;
+macro adamw_tail_loop(ptrs, live_bf, cfg, h_lo, h_hi) {
+    reg u32 k_lim = (cfg[1] < 4) ? cfg[1] : 4;
     for (reg u32 k = 0; k < k_lim; k += 1) {
-        reg u32 idx = base + k;
-        reg u64 pp = ptr_add(master_w, idx, 4);
-        reg u64 gp = ptr_add(grad_f32, idx, 4);
-        reg u64 mp = ptr_add(exp_avg, idx, 4);
-        reg u64 vp = ptr_add(exp_avg_sq, idx, 4);
-        reg f32 wo = 0.0f;
-        reg f32 mo = 0.0f;
-        reg f32 vo = 0.0f;
-        adamw_one_elem(
-            u32_as_f32(ldg32_stream(pp)), u32_as_f32(ldg32_stream(gp)),
-            u32_as_f32(ldg32_stream(mp)), u32_as_f32(ldg32_stream(vp)),
-            lr, beta1, beta2, bc1_inv, bc2_inv, eps, wd, gs, wo, mo, vo);
-        stg32(mp, f32_as_u32(mo));
-        stg32(vp, f32_as_u32(vo));
+        reg u32 idx = cfg[0] + k;
+        reg u64 pp = ptr_add(ptrs[0], idx, 4);
+        reg u64 gp = ptr_add(ptrs[1], idx, 4);
+        reg u64 mp = ptr_add(ptrs[2], idx, 4);
+        reg u64 vp = ptr_add(ptrs[3], idx, 4);
+        reg f32 st[4];
+        st[0] = u32_as_f32(ldg32_stream(pp));
+        st[1] = u32_as_f32(ldg32_stream(gp));
+        st[2] = u32_as_f32(ldg32_stream(mp));
+        st[3] = u32_as_f32(ldg32_stream(vp));
+        adamw_elem_math(st, h_lo, h_hi);
+        stg32(mp, f32_as_u32(st[2]));
+        stg32(vp, f32_as_u32(st[3]));
         stg32(gp, 0);
-        stg32(pp, f32_as_u32(wo));
-        if (has_bf16 != 0) {
-            stg16(ptr_add(live_bf16x2, idx, 2), f32_to_bf16(wo));
+        stg32(pp, f32_as_u32(st[0]));
+        if (cfg[2] != 0) {
+            stg16(ptr_add(live_bf, idx, 2), f32_to_bf16(st[0]));
         }
     }
 }
 
-@pdl @concept(train_optim) kernel[256, 72] adamw_step_bf16_shadow(
+@pdl @concept(train_optim) template kernel[256, 72] adamw_shadow_tpl<MODE>(
     global f32* master_w, global f32* grad_f32, global f32* exp_avg, global f32* exp_avg_sq,
     global u32* live_bf16x2, u32 numel, f32 lr, f32 beta1, f32 beta2,
     f32 bc1_inv, f32 bc2_inv, f32 eps, f32 weight_decay, f32 grad_scale) {
@@ -161,39 +189,21 @@ macro adamw_scalar_tail(
         return;
     }
     reg u32 rem = numel - base;
-    reg u32 has_bf16 = ((live_bf16x2[0] | live_bf16x2[1]) != 0) ? 1 : 0;
+    reg u32 has_bf = ((live_bf16x2[0] | live_bf16x2[1]) != 0) ? 1 : 0;
+    reg u64 ptrs[4];
+    ptrs[0] = ptr_add(master_w, 0, 1);
+    ptrs[1] = ptr_add(grad_f32, 0, 1);
+    ptrs[2] = ptr_add(exp_avg, 0, 1);
+    ptrs[3] = ptr_add(exp_avg_sq, 0, 1);
+    reg f32x4 h_lo = pack_f32x4(lr, beta1, beta2, eps);
+    reg f32x4 h_hi = pack_f32x4(bc1_inv, bc2_inv, weight_decay, grad_scale);
     if (rem >= 4 && ((master_w[0] | grad_f32[0] | exp_avg[0] | exp_avg_sq[0]) & 15) == 0) {
-        reg u64 pp = ptr_add(master_w, q, 16);
-        reg u64 gp = ptr_add(grad_f32, q, 16);
-        reg u64 mp = ptr_add(exp_avg, q, 16);
-        reg u64 vp = ptr_add(exp_avg_sq, q, 16);
-        reg u32x4 wv = ldg128_stream(pp);
-        reg u32x4 gv = ldg128_stream(gp);
-        reg u32x4 mv = ldg128_stream(mp);
-        reg u32x4 vv = ldg128_stream(vp);
-        reg f32 wo[4];
-        reg f32 mo[4];
-        reg f32 vo[4];
-        unroll (k = 0..4) {
-            wo[k] = 0.0f;
-            mo[k] = 0.0f;
-            vo[k] = 0.0f;
-            adamw_one_elem(
-                u32_as_f32(wv[k]), u32_as_f32(gv[k]), u32_as_f32(mv[k]), u32_as_f32(vv[k]),
-                lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale,
-                wo[k], mo[k], vo[k]);
-        }
-        stg128(mp, pack_u32x4(f32_as_u32(mo[0]), f32_as_u32(mo[1]), f32_as_u32(mo[2]), f32_as_u32(mo[3])));
-        stg128(vp, pack_u32x4(f32_as_u32(vo[0]), f32_as_u32(vo[1]), f32_as_u32(vo[2]), f32_as_u32(vo[3])));
-        stg128(gp, pack_u32x4(0, 0, 0, 0));
-        stg128(pp, pack_u32x4(f32_as_u32(wo[0]), f32_as_u32(wo[1]), f32_as_u32(wo[2]), f32_as_u32(wo[3])));
-        if (has_bf16 != 0) {
-            stg64(ptr_add(live_bf16x2, q, 8), pack_u32x2(pack_bf16x2(wo[0], wo[1]), pack_bf16x2(wo[2], wo[3])));
-        }
+        reg u32x2 vcfg = pack_u32x2(q, has_bf);
+        adamw_vec_quad(ptrs, live_bf16x2, vcfg, h_lo, h_hi);
     } else {
-        adamw_scalar_tail(
-            master_w, grad_f32, exp_avg, exp_avg_sq, live_bf16x2, base, rem, has_bf16,
-            lr, beta1, beta2, bc1_inv, bc2_inv, eps, weight_decay, grad_scale);
+        reg u32x4 tcfg = pack_u32x4(base, rem, has_bf, 0);
+        adamw_tail_loop(ptrs, live_bf16x2, tcfg, h_lo, h_hi);
     }
     preexit();
 }
+instantiate adamw_shadow_tpl<0> as adamw_step_bf16_shadow;

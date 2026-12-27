@@ -7,6 +7,12 @@
 #define SKL2_MAX_GRID_X      0x7FFFFFFFu
 #define SKL2_MAX_GRID_YZ     65535u
 
+#define BR_EXPORT(ret, sym, sig, expr) \
+    ret sym sig { return expr; }
+
+#define BR_EXPORT_VOID(sym, sig, stmt) \
+    void sym sig { stmt; }
+
 typedef struct {
     Skl2TrainKernelId id;
     SparkDeviceGrid groups;
@@ -33,6 +39,38 @@ typedef struct {
     uint32_t is_rs;
 } BrMeshArgs;
 
+typedef struct {
+    SparkDeviceAddress route_global;
+    SparkDeviceAddress expert_counts;
+    uint32_t total_routes;
+    uint32_t experts;
+} BrHistArgs;
+
+typedef struct {
+    SparkDeviceAddress expert_counts;
+    SparkDeviceAddress bias_f32;
+    uint32_t total_routes;
+    uint32_t experts;
+    float step_size;
+    float clamp_abs;
+} BrBiasArgs;
+
+typedef struct {
+    SparkDeviceAddress src_f32;
+    SparkDeviceAddress dst_bf16x2;
+    uint32_t rows;
+    uint32_t k_dim;
+    uint32_t k_pad_pairs;
+} BrPackPadArgs;
+
+typedef struct {
+    SparkDeviceAddress src;
+    SparkDeviceAddress dst;
+    uint32_t n_elem;
+    uint32_t pad_elem;
+    float scale;
+} BrArQuadArgs;
+
 static const char *const kTrainKernelNames[SKL2_TRAIN_KERNEL_COUNT] = {
     "swiglu_bwd_bf16", "rope_bwd_exact", "fused_residual_rmsnorm_bwd_f32",
     "fused_chunked_vocab_ce_kl_bwd", "adamw_master_f32_repack_mxfp",
@@ -48,11 +86,11 @@ static const char *const kTrainKernelNames[SKL2_TRAIN_KERNEL_COUNT] = {
     "ar_pack_f32_to_bf16_sys", "ar_accum_bf16_sys", "ar_unpack_bf16_sys_to_f32"
 };
 
-const char *Skl2TrainKernelName(Skl2TrainKernelId id) {
+static const char *br_kernel_name(Skl2TrainKernelId id) {
     return ((uint32_t)id < (uint32_t)SKL2_TRAIN_KERNEL_COUNT) ? kTrainKernelNames[id] : NULL;
 }
 
-void Skl2TrainBridgeClose(Skl2TrainBridge *bridge) {
+static void br_bridge_close(Skl2TrainBridge *bridge) {
     if (!bridge) return;
     for (uint32_t i = 0u; i < (uint32_t)SKL2_TRAIN_KERNEL_COUNT; ++i) {
         if (bridge->kernels[i]) {
@@ -66,7 +104,7 @@ void Skl2TrainBridgeClose(Skl2TrainBridge *bridge) {
     }
 }
 
-SparkStatus Skl2TrainBridgeOpen(Skl2TrainBridge *bridge, const char *cubin_path) {
+static SparkStatus br_bridge_open(Skl2TrainBridge *bridge, const char *cubin_path) {
     if (!bridge || !cubin_path || !cubin_path[0]) return SPARK_STATUS_INVALID_ARGUMENT;
     memset(bridge, 0, sizeof(*bridge));
     SparkStatus st = SparkDeviceLibraryLoad(&bridge->library, cubin_path, "skl2_train_kllm01");
@@ -74,14 +112,14 @@ SparkStatus Skl2TrainBridgeOpen(Skl2TrainBridge *bridge, const char *cubin_path)
     for (uint32_t i = 0u; i < (uint32_t)SKL2_TRAIN_KERNEL_COUNT; ++i) {
         st = SparkDeviceKernelCreate(&bridge->kernels[i], bridge->library, kTrainKernelNames[i]);
         if (st != SPARK_STATUS_OK) {
-            Skl2TrainBridgeClose(bridge);
+            br_bridge_close(bridge);
             return st;
         }
     }
     return SPARK_STATUS_OK;
 }
 
-SparkStatus Skl2TrainValidateArenaBinding(const Skl2TrainArenaBinding *binding) {
+static SparkStatus br_arena_valid(const Skl2TrainArenaBinding *binding) {
     if (!binding || !binding->master_f32) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!binding->numel || binding->numel > (uint64_t)SKL2_MAX_ADAMW_NUMEL) {
         return SPARK_STATUS_INVALID_ARGUMENT;
@@ -102,7 +140,7 @@ static bool br_any_zero(const SparkDeviceAddress *addrs, uint32_t n) {
     return false;
 }
 
-static uint32_t br_ceil_div_u32(uint32_t n, uint32_t d) {
+static uint32_t br_ceil_div(uint32_t n, uint32_t d) {
     return n ? (((n - 1u) / d) + 1u) : 0u;
 }
 
@@ -138,7 +176,7 @@ static SparkStatus br_launch_raw(const Skl2TrainBridge *bridge, SparkDeviceQueue
     return SparkDeviceKernelLaunch(queue, bridge->kernels[spec->id], &launch);
 }
 
-SparkStatus Skl2TrainLaunchSwigluBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_swiglu_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2SwigluBwdArgs *args) {
     if (!args || !args->rows || !args->inter_dim) return SPARK_STATUS_INVALID_ARGUMENT;
     uint64_t total = (uint64_t)args->rows * (uint64_t)args->inter_dim;
@@ -152,7 +190,7 @@ SparkStatus Skl2TrainLaunchSwigluBwd(const Skl2TrainBridge *bridge, SparkDeviceQ
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchRopeBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_rope_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2RopeBwdArgs *args) {
     if (!args || !args->rows || !args->heads) return SPARK_STATUS_INVALID_ARGUMENT;
     if (args->head_dim < 2u || (args->head_dim & 1u)) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -170,7 +208,7 @@ SparkStatus Skl2TrainLaunchRopeBwd(const Skl2TrainBridge *bridge, SparkDeviceQue
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchRmsnormBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_rmsnorm_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2RmsnormBwdArgs *args) {
     if (!args || !args->rows) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!args->dim || args->eps < 0.0f) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -188,7 +226,7 @@ SparkStatus Skl2TrainLaunchRmsnormBwd(const Skl2TrainBridge *bridge, SparkDevice
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchMoeCombineBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_moe_combine(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2MoeCombineBwdArgs *args) {
     if (!args || !args->tokens) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!args->top_k || !args->hidden) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -205,36 +243,34 @@ SparkStatus Skl2TrainLaunchMoeCombineBwd(const Skl2TrainBridge *bridge, SparkDev
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchMoeExpertHist(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    SparkDeviceAddress route_global, SparkDeviceAddress expert_counts, uint32_t total_routes,
-    uint32_t experts) {
-    if (!total_routes || !experts) return SPARK_STATUS_INVALID_ARGUMENT;
+static SparkStatus br_moe_hist(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const BrHistArgs *a) {
+    if (!a->total_routes || !a->experts) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
         uint64_t rg, ec;
         uint32_t tr, ex;
-    } p = { route_global, expert_counts, total_routes, experts };
+    } p = { a->route_global, a->expert_counts, a->total_routes, a->experts };
     BrLaunchSpec s = {
-        SKL2_TRAIN_K_MOE_HIST, { br_ceil_div_u32(total_routes, 256u), 1u, 1u }, 256u, 24u, 2u, &p
+        SKL2_TRAIN_K_MOE_HIST, { br_ceil_div(a->total_routes, 256u), 1u, 1u }, 256u, 24u, 2u, &p
     };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchMoeRouterBiasAuxfree(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, SparkDeviceAddress expert_counts, SparkDeviceAddress bias_f32,
-    uint32_t total_routes, uint32_t experts, float step_size, float clamp_abs) {
-    if (!experts || clamp_abs < 0.0f) return SPARK_STATUS_INVALID_ARGUMENT;
+static SparkStatus br_moe_bias(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const BrBiasArgs *a) {
+    if (!a->experts || a->clamp_abs < 0.0f) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
         uint64_t ec, bf;
         uint32_t tr, ex;
         float ss, ca;
-    } p = { expert_counts, bias_f32, total_routes, experts, step_size, clamp_abs };
+    } p = { a->expert_counts, a->bias_f32, a->total_routes, a->experts, a->step_size, a->clamp_abs };
     BrLaunchSpec s = {
-        SKL2_TRAIN_K_MOE_BIAS_AUXFREE, { br_ceil_div_u32(experts, 256u), 1u, 1u }, 256u, 32u, 2u, &p
+        SKL2_TRAIN_K_MOE_BIAS_AUXFREE, { br_ceil_div(a->experts, 256u), 1u, 1u }, 256u, 32u, 2u, &p
     };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchGdnKdaBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_gdn_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2GdnKdaBwdArgs *args) {
     if (!args || !args->seq_len) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
@@ -251,8 +287,8 @@ SparkStatus Skl2TrainLaunchGdnKdaBwd(const Skl2TrainBridge *bridge, SparkDeviceQ
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchMxfp8TransposeQuant(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, const Skl2Mxfp8TransposeQuantArgs *args) {
+static SparkStatus br_trans_quant(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const Skl2Mxfp8TransposeQuantArgs *args) {
     if (!args || !args->rows || !args->cols) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
         uint64_t s, dc, ds;
@@ -261,12 +297,12 @@ SparkStatus Skl2TrainLaunchMxfp8TransposeQuant(const Skl2TrainBridge *bridge,
         args->src_f32, args->dst_codes, args->dst_scales,
         args->rows, args->cols, args->seed_lo, args->seed_hi
     };
-    SparkDeviceGrid g = { br_ceil_div_u32(args->cols, 32u), br_ceil_div_u32(args->rows, 32u), 1u };
+    SparkDeviceGrid g = { br_ceil_div(args->cols, 32u), br_ceil_div(args->rows, 32u), 1u };
     BrLaunchSpec s = { SKL2_TRAIN_K_MXFP8_TRANSPOSE_QUANT, g, 256u, 40u, 3u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchVocabCeKlBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_vocab_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2VocabCeKlArgs *args) {
     if (!args || !args->rows || !args->vocab) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!args->dlogits_f32 || !args->loss_out) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -286,10 +322,10 @@ SparkStatus Skl2TrainLaunchVocabCeKlBwd(const Skl2TrainBridge *bridge, SparkDevi
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchAdamwRepack(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_adamw_repack(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2AdamwStepArgs *args) {
     if (!args) return SPARK_STATUS_INVALID_ARGUMENT;
-    SparkStatus st = Skl2TrainValidateArenaBinding(&args->arena);
+    SparkStatus st = br_arena_valid(&args->arena);
     if (st != SPARK_STATUS_OK) return st;
     uint32_t n_u32 = (uint32_t)args->arena.numel;
     struct {
@@ -303,7 +339,7 @@ SparkStatus Skl2TrainLaunchAdamwRepack(const Skl2TrainBridge *bridge, SparkDevic
         args->lr, args->beta1, args->beta2, args->bc1_inv, args->bc2_inv,
         args->eps, args->weight_decay, args->grad_scale, args->arena.repack_mode
     };
-    uint32_t gx = br_ceil_div_u32(br_ceil_div_u32(n_u32, 32u), 8u);
+    uint32_t gx = br_ceil_div(br_ceil_div(n_u32, 32u), 8u);
     BrLaunchSpec s = { SKL2_TRAIN_K_ADAMW_REPACK, { gx, 1u, 1u }, 256u, 88u, 4u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
@@ -327,17 +363,7 @@ static SparkStatus br_launch_flash_mla(const Skl2TrainBridge *b, SparkDeviceQueu
     return br_launch_raw(b, q, &s);
 }
 
-SparkStatus Skl2TrainLaunchFlashMlaFwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    const Skl2FlashMlaBwdArgs *args) {
-    return br_launch_flash_mla(bridge, queue, args, 0u);
-}
-
-SparkStatus Skl2TrainLaunchFlashMlaBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    const Skl2FlashMlaBwdArgs *args) {
-    return br_launch_flash_mla(bridge, queue, args, 1u);
-}
-
-SparkStatus Skl2TrainLaunchGroupedMoeBwdDx(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_moe_input_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2GroupedMmaDesc *desc) {
     if (!desc || !desc->experts) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!desc->k_dim || !desc->m_padded) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -350,13 +376,13 @@ SparkStatus Skl2TrainLaunchGroupedMoeBwdDx(const Skl2TrainBridge *bridge, SparkD
         desc->group_off, desc->out_f32, desc->experts, desc->n_dim, desc->k_dim, 0u
     };
     SparkDeviceGrid g = {
-        br_ceil_div_u32(desc->k_dim, 8u), br_ceil_div_u32(desc->m_padded, 16u), desc->experts
+        br_ceil_div(desc->k_dim, 8u), br_ceil_div(desc->m_padded, 16u), desc->experts
     };
     BrLaunchSpec s = { SKL2_TRAIN_K_GROUPED_MOE_BWD_DX, g, 32u, 60u, 6u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchGroupedMoeBwdDw(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_moe_weight_bwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2GroupedMmaDesc *desc) {
     if (!desc || !desc->experts) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!desc->n_dim || !desc->k_dim) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -373,7 +399,7 @@ SparkStatus Skl2TrainLaunchGroupedMoeBwdDw(const Skl2TrainBridge *bridge, SparkD
         desc->out_f32, desc->experts, desc->n_dim, desc->k_dim, desc->m_padded, desc->split_k, 0u
     };
     SparkDeviceGrid g = {
-        br_ceil_div_u32(desc->k_dim, 8u), br_ceil_div_u32(desc->n_dim, 16u), (uint32_t)gz
+        br_ceil_div(desc->k_dim, 8u), br_ceil_div(desc->n_dim, 16u), (uint32_t)gz
     };
     BrLaunchSpec s = { SKL2_TRAIN_K_GROUPED_MOE_BWD_DW, g, 32u, 60u, 5u, &p };
     return br_launch_raw(bridge, queue, &s);
@@ -400,23 +426,9 @@ static SparkStatus br_launch_mesh(const Skl2TrainBridge *bridge, SparkDeviceQueu
     p.rnk = m->rank;
     Skl2TrainKernelId kid = m->is_rs ? SKL2_TRAIN_K_MESH_REDUCE_SCATTER_F32 : SKL2_TRAIN_K_MESH_ALLREDUCE_F32;
     BrLaunchSpec s = {
-        kid, { br_ceil_div_u32(m->cnt, 256u), 1u, 1u }, 256u, m->is_rs ? 148u : 144u, 0u, &p
+        kid, { br_ceil_div(m->cnt, 256u), 1u, 1u }, 256u, m->is_rs ? 148u : 144u, 0u, &p
     };
     return br_launch_raw(bridge, queue, &s);
-}
-
-SparkStatus Skl2TrainLaunchDeterministicAllreduceF32(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, const SparkDeviceAddress *peer_srcs, uint32_t degree,
-    SparkDeviceAddress dst_f32, uint32_t count) {
-    BrMeshArgs m = { peer_srcs, dst_f32, degree, 0u, count, 0u };
-    return br_launch_mesh(bridge, queue, &m);
-}
-
-SparkStatus Skl2TrainLaunchDeterministicReduceScatterF32(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, const SparkDeviceAddress *peer_srcs, uint32_t degree,
-    uint32_t rank, SparkDeviceAddress dst_shard_f32, uint32_t shard_count) {
-    BrMeshArgs m = { peer_srcs, dst_shard_f32, degree, rank, shard_count, 1u };
-    return br_launch_mesh(bridge, queue, &m);
 }
 
 static bool br_embed_valid(const Skl2EmbedKtokEngramArgs *a) {
@@ -445,22 +457,12 @@ static SparkStatus br_launch_embed(const Skl2TrainBridge *bridge, SparkDeviceQue
     };
     Skl2TrainKernelId kid = bwd ? SKL2_TRAIN_K_EMBED_KTOK_ENGRAM_BWD : SKL2_TRAIN_K_EMBED_KTOK_ENGRAM_FWD;
     BrLaunchSpec s = {
-        kid, { args->n_rows, br_ceil_div_u32(args->d_model, 256u), 1u }, 256u, 72u, 0u, &p
+        kid, { args->n_rows, br_ceil_div(args->d_model, 256u), 1u }, 256u, 72u, 0u, &p
     };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchEmbedKtokEngramFwd(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, const Skl2EmbedKtokEngramArgs *args) {
-    return br_launch_embed(bridge, queue, args, 0u);
-}
-
-SparkStatus Skl2TrainLaunchEmbedKtokEngramBwd(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, const Skl2EmbedKtokEngramArgs *args) {
-    return br_launch_embed(bridge, queue, args, 1u);
-}
-
-SparkStatus Skl2TrainLaunchGradNormSqF32(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_grad_norm(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     SparkDeviceAddress grad_f32, SparkDeviceAddress out_sq_f32, uint32_t numel) {
     if (!numel) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
@@ -468,12 +470,12 @@ SparkStatus Skl2TrainLaunchGradNormSqF32(const Skl2TrainBridge *bridge, SparkDev
         uint32_t n, pad;
     } p = { grad_f32, out_sq_f32, numel, 0u };
     BrLaunchSpec s = {
-        SKL2_TRAIN_K_GRAD_NORM_SQ_F32, { br_ceil_div_u32(numel, 1024u), 1u, 1u }, 256u, 20u, 2u, &p
+        SKL2_TRAIN_K_GRAD_NORM_SQ_F32, { br_ceil_div(numel, 1024u), 1u, 1u }, 256u, 20u, 2u, &p
     };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchAdamwBf16Shadow(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_adamw_shadow(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2AdamwBf16ShadowArgs *args) {
     if (!args || !args->numel) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
@@ -486,7 +488,7 @@ SparkStatus Skl2TrainLaunchAdamwBf16Shadow(const Skl2TrainBridge *bridge, SparkD
         args->eps, args->weight_decay, args->grad_scale, 0.0f
     };
     BrLaunchSpec s = {
-        SKL2_TRAIN_K_ADAMW_BF16_SHADOW, { br_ceil_div_u32(args->numel, 1024u), 1u, 1u }, 256u, 76u, 4u, &p
+        SKL2_TRAIN_K_ADAMW_BF16_SHADOW, { br_ceil_div(args->numel, 1024u), 1u, 1u }, 256u, 76u, 4u, &p
     };
     return br_launch_raw(bridge, queue, &s);
 }
@@ -527,38 +529,22 @@ static SparkStatus br_launch_gqa_tree(const Skl2TrainBridge *b, SparkDeviceQueue
     Skl2TrainKernelId kids[3] = {
         SKL2_TRAIN_K_GQA_SPECTREE_FWD, SKL2_TRAIN_K_GQA_SPECTREE_BWD_DQ, SKL2_TRAIN_K_GQA_SPECTREE_BWD_DKV
     };
-    SparkDeviceGrid g = { br_ceil_div_u32(lens[mode], 8u), hds[mode], a->batch_size };
+    SparkDeviceGrid g = { br_ceil_div(lens[mode], 8u), hds[mode], a->batch_size };
     BrLaunchSpec s = { kids[mode], g, 256u, szs[mode], 0u, buf };
     return br_launch_raw(b, q, &s);
 }
 
-SparkStatus Skl2TrainLaunchGqaSpectreeFwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    const Skl2GqaSpectreeArgs *args) {
-    return br_launch_gqa_tree(bridge, queue, args, 0u);
-}
-
-SparkStatus Skl2TrainLaunchGqaSpectreeBwdDq(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    const Skl2GqaSpectreeArgs *args) {
-    return br_launch_gqa_tree(bridge, queue, args, 1u);
-}
-
-SparkStatus Skl2TrainLaunchGqaSpectreeBwdDkv(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    const Skl2GqaSpectreeArgs *args) {
-    return br_launch_gqa_tree(bridge, queue, args, 2u);
-}
-
-SparkStatus Skl2TrainLaunchBf16PackPad64(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    SparkDeviceAddress src_f32, SparkDeviceAddress dst_bf16x2, uint32_t rows, uint32_t k_dim,
-    uint32_t k_pad_pairs) {
-    uint64_t pad_cols = (uint64_t)k_pad_pairs << 1u;
-    if (!rows || !k_dim || pad_cols < k_dim) return SPARK_STATUS_INVALID_ARGUMENT;
+static SparkStatus br_pack_pad(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const BrPackPadArgs *a) {
+    uint64_t pad_cols = (uint64_t)a->k_pad_pairs << 1u;
+    if (!a->rows || !a->k_dim || pad_cols < a->k_dim) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
         uint64_t s, d;
         uint32_t r, k, kp, pad;
-    } p = { src_f32, dst_bf16x2, rows, k_dim, k_pad_pairs, 0u };
+    } p = { a->src_f32, a->dst_bf16x2, a->rows, a->k_dim, a->k_pad_pairs, 0u };
     SparkDeviceGrid g = {
         (uint32_t)(((pad_cols - 1ull) >> 9u) + 1ull),
-        (rows > SKL2_MAX_GRID_YZ) ? SKL2_MAX_GRID_YZ : rows, 1u
+        (a->rows > SKL2_MAX_GRID_YZ) ? SKL2_MAX_GRID_YZ : a->rows, 1u
     };
     BrLaunchSpec s = { SKL2_TRAIN_K_BF16_PACK_PAD64, g, 128u, 28u, 2u, &p };
     return br_launch_raw(bridge, queue, &s);
@@ -574,26 +560,12 @@ static SparkStatus br_launch_trans(const Skl2TrainBridge *bridge, SparkDeviceQue
         uint64_t s, d;
         uint32_t rk, cr, kp, pad;
     } p = { a->src, a->dst, a->rows_k, a->cols_r, a->k_pad_pairs, 0u };
-    SparkDeviceGrid g = { br_ceil_div_u32(a->cols_r, 32u), (uint32_t)gy64, 1u };
+    SparkDeviceGrid g = { br_ceil_div(a->cols_r, 32u), (uint32_t)gy64, 1u };
     BrLaunchSpec s = { id, g, 256u, 28u, 2u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchF32TransPad64Bf16(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    SparkDeviceAddress src_f32, SparkDeviceAddress dst_bf16x2, uint32_t src_rows_k,
-    uint32_t src_cols_r, uint32_t k_pad_pairs) {
-    BrTransArgs a = { src_f32, dst_bf16x2, src_rows_k, src_cols_r, k_pad_pairs };
-    return br_launch_trans(bridge, queue, SKL2_TRAIN_K_F32_TRANS_PAD64_BF16, &a);
-}
-
-SparkStatus Skl2TrainLaunchBf16TransPad64(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    SparkDeviceAddress src_bf16, SparkDeviceAddress dst_bf16x2, uint32_t src_rows_k,
-    uint32_t src_cols_r, uint32_t k_pad_pairs) {
-    BrTransArgs a = { src_bf16, dst_bf16x2, src_rows_k, src_cols_r, k_pad_pairs };
-    return br_launch_trans(bridge, queue, SKL2_TRAIN_K_BF16_TRANS_PAD64, &a);
-}
-
-SparkStatus Skl2TrainLaunchQmmaNtBf16F32(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_qmma_nt(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     const Skl2QmmaBf16GemmArgs *args) {
     if (!args || !args->m_dim || !args->n_dim) return SPARK_STATUS_INVALID_ARGUMENT;
     if (!args->k_pad64 || (args->k_pad64 & 63u)) return SPARK_STATUS_INVALID_ARGUMENT;
@@ -606,7 +578,7 @@ SparkStatus Skl2TrainLaunchQmmaNtBf16F32(const Skl2TrainBridge *bridge, SparkDev
         args->a_bf16, args->b_bf16, args->c_f32,
         args->m_dim, args->n_dim, args->k_pad64, args->alpha, args->beta, 0u
     };
-    SparkDeviceGrid g = { br_ceil_div_u32(args->m_dim, 64u), br_ceil_div_u32(args->n_dim, 64u), 1u };
+    SparkDeviceGrid g = { br_ceil_div(args->m_dim, 64u), br_ceil_div(args->n_dim, 64u), 1u };
     BrLaunchSpec s = { SKL2_TRAIN_K_QMMA_NT_BF16_F32, g, 128u, 44u, 3u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
@@ -628,35 +600,24 @@ static SparkStatus br_launch_graft(const Skl2TrainBridge *bridge, SparkDeviceQue
         args->k_dim, args->block_shift_or_signed, mid, args->alpha, args->beta, 0u
     };
     Skl2TrainKernelId kid = is_int4 ? SKL2_TRAIN_K_GRAFT_GEMM_INT4_NT_FWD : SKL2_TRAIN_K_GRAFT_GEMM_FP8_NT_FWD;
-    SparkDeviceGrid g = { br_ceil_div_u32(args->n_dim, 16u), br_ceil_div_u32(args->m_dim, 32u), 1u };
+    SparkDeviceGrid g = { br_ceil_div(args->n_dim, 16u), br_ceil_div(args->m_dim, 32u), 1u };
     BrLaunchSpec s = { kid, g, 256u, 60u, 4u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchGraftGemmFp8NtFwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
-    const Skl2GraftGemmArgs *args) {
-    return br_launch_graft(bridge, queue, args, 0u);
-}
-
-SparkStatus Skl2TrainLaunchGraftGemmInt4NtFwd(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, const Skl2GraftGemmArgs *args) {
-    return br_launch_graft(bridge, queue, args, 1u);
-}
-
-SparkStatus Skl2TrainLaunchArPackF32ToBf16Sys(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, SparkDeviceAddress src_f32, SparkDeviceAddress dst_bf16,
-    uint32_t n_elem, uint32_t pad_elem) {
-    if (!n_elem || pad_elem < n_elem) return SPARK_STATUS_INVALID_ARGUMENT;
+static SparkStatus br_ar_pack(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const BrArQuadArgs *a) {
+    if (!a->n_elem || a->pad_elem < a->n_elem) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
         uint64_t s, d;
         uint32_t n, pe;
-    } p = { src_f32, dst_bf16, n_elem, pad_elem };
-    uint32_t gx = br_grid_cap((((uint64_t)pad_elem - 1ull) >> 2u) + 1ull, 256u);
+    } p = { a->src, a->dst, a->n_elem, a->pad_elem };
+    uint32_t gx = br_grid_cap((((uint64_t)a->pad_elem - 1ull) >> 2u) + 1ull, 256u);
     BrLaunchSpec s = { SKL2_TRAIN_K_AR_PACK_BF16_SYS, { gx, 1u, 1u }, 256u, 24u, 2u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchArAccumBf16Sys(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+static SparkStatus br_ar_accum(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
     SparkDeviceAddress acc_bf16x2, SparkDeviceAddress peer_bf16x2, uint32_t n_octs) {
     if (!n_octs) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
@@ -669,16 +630,129 @@ SparkStatus Skl2TrainLaunchArAccumBf16Sys(const Skl2TrainBridge *bridge, SparkDe
     return br_launch_raw(bridge, queue, &s);
 }
 
-SparkStatus Skl2TrainLaunchArUnpackBf16SysToF32(const Skl2TrainBridge *bridge,
-    SparkDeviceQueue *queue, SparkDeviceAddress src_bf16, SparkDeviceAddress dst_f32,
-    uint32_t n_elem, float scale) {
-    if (!n_elem) return SPARK_STATUS_INVALID_ARGUMENT;
+static SparkStatus br_ar_unpack(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const BrArQuadArgs *a) {
+    if (!a->n_elem) return SPARK_STATUS_INVALID_ARGUMENT;
     struct {
         uint64_t s, d;
         uint32_t n;
         float sc;
-    } p = { src_bf16, dst_f32, n_elem, scale };
-    uint32_t gx = br_grid_cap((((uint64_t)n_elem - 1ull) >> 2u) + 1ull, 256u);
+    } p = { a->src, a->dst, a->n_elem, a->scale };
+    uint32_t gx = br_grid_cap((((uint64_t)a->n_elem - 1ull) >> 2u) + 1ull, 256u);
     BrLaunchSpec s = { SKL2_TRAIN_K_AR_UNPACK_BF16_SYS, { gx, 1u, 1u }, 256u, 24u, 2u, &p };
     return br_launch_raw(bridge, queue, &s);
 }
+
+BR_EXPORT(const char *, Skl2TrainKernelName, (Skl2TrainKernelId id), br_kernel_name(id))
+BR_EXPORT_VOID(Skl2TrainBridgeClose, (Skl2TrainBridge *bridge), br_bridge_close(bridge))
+BR_EXPORT(SparkStatus, Skl2TrainBridgeOpen, (Skl2TrainBridge *bridge, const char *cubin_path),
+    br_bridge_open(bridge, cubin_path))
+BR_EXPORT(SparkStatus, Skl2TrainValidateArenaBinding, (const Skl2TrainArenaBinding *binding),
+    br_arena_valid(binding))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchSwigluBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2SwigluBwdArgs *a),
+    br_swiglu_bwd(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchRopeBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2RopeBwdArgs *a),
+    br_rope_bwd(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchRmsnormBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2RmsnormBwdArgs *a),
+    br_rmsnorm_bwd(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchVocabCeKlBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2VocabCeKlArgs *a),
+    br_vocab_bwd(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchAdamwRepack,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2AdamwStepArgs *a),
+    br_adamw_repack(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchMoeCombineBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2MoeCombineBwdArgs *a),
+    br_moe_combine(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchMoeExpertHist,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress rg, SparkDeviceAddress ec,
+        uint32_t tr, uint32_t ex),
+    br_moe_hist(b, q, &(BrHistArgs){ rg, ec, tr, ex }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchMoeRouterBiasAuxfree,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress ec, SparkDeviceAddress bf,
+        uint32_t tr, uint32_t ex, float ss, float ca),
+    br_moe_bias(b, q, &(BrBiasArgs){ ec, bf, tr, ex, ss, ca }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchFlashMlaFwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2FlashMlaBwdArgs *a),
+    br_launch_flash_mla(b, q, a, 0u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchFlashMlaBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2FlashMlaBwdArgs *a),
+    br_launch_flash_mla(b, q, a, 1u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGdnKdaBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GdnKdaBwdArgs *a),
+    br_gdn_bwd(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchMxfp8TransposeQuant,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2Mxfp8TransposeQuantArgs *a),
+    br_trans_quant(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGroupedMoeBwdDx,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GroupedMmaDesc *d),
+    br_moe_input_bwd(b, q, d))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGroupedMoeBwdDw,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GroupedMmaDesc *d),
+    br_moe_weight_bwd(b, q, d))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchDeterministicAllreduceF32,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const SparkDeviceAddress *peers, uint32_t deg,
+        SparkDeviceAddress dst, uint32_t cnt),
+    br_launch_mesh(b, q, &(BrMeshArgs){ peers, dst, deg, 0u, cnt, 0u }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchDeterministicReduceScatterF32,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const SparkDeviceAddress *peers, uint32_t deg,
+        uint32_t rank, SparkDeviceAddress dst, uint32_t cnt),
+    br_launch_mesh(b, q, &(BrMeshArgs){ peers, dst, deg, rank, cnt, 1u }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchEmbedKtokEngramFwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2EmbedKtokEngramArgs *a),
+    br_launch_embed(b, q, a, 0u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchEmbedKtokEngramBwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2EmbedKtokEngramArgs *a),
+    br_launch_embed(b, q, a, 1u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGradNormSqF32,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress g, SparkDeviceAddress out,
+        uint32_t n),
+    br_grad_norm(b, q, g, out, n))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchAdamwBf16Shadow,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2AdamwBf16ShadowArgs *a),
+    br_adamw_shadow(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGqaSpectreeFwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GqaSpectreeArgs *a),
+    br_launch_gqa_tree(b, q, a, 0u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGqaSpectreeBwdDq,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GqaSpectreeArgs *a),
+    br_launch_gqa_tree(b, q, a, 1u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGqaSpectreeBwdDkv,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GqaSpectreeArgs *a),
+    br_launch_gqa_tree(b, q, a, 2u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchBf16PackPad64,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress s, SparkDeviceAddress d,
+        uint32_t r, uint32_t k, uint32_t kp),
+    br_pack_pad(b, q, &(BrPackPadArgs){ s, d, r, k, kp }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchF32TransPad64Bf16,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress s, SparkDeviceAddress d,
+        uint32_t rk, uint32_t cr, uint32_t kp),
+    br_launch_trans(b, q, SKL2_TRAIN_K_F32_TRANS_PAD64_BF16, &(BrTransArgs){ s, d, rk, cr, kp }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchBf16TransPad64,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress s, SparkDeviceAddress d,
+        uint32_t rk, uint32_t cr, uint32_t kp),
+    br_launch_trans(b, q, SKL2_TRAIN_K_BF16_TRANS_PAD64, &(BrTransArgs){ s, d, rk, cr, kp }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchQmmaNtBf16F32,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2QmmaBf16GemmArgs *a),
+    br_qmma_nt(b, q, a))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGraftGemmFp8NtFwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GraftGemmArgs *a),
+    br_launch_graft(b, q, a, 0u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchGraftGemmInt4NtFwd,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, const Skl2GraftGemmArgs *a),
+    br_launch_graft(b, q, a, 1u))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchArPackF32ToBf16Sys,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress s, SparkDeviceAddress d,
+        uint32_t n, uint32_t pe),
+    br_ar_pack(b, q, &(BrArQuadArgs){ s, d, n, pe, 0.0f }))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchArAccumBf16Sys,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress a, SparkDeviceAddress p,
+        uint32_t no),
+    br_ar_accum(b, q, a, p, no))
+BR_EXPORT(SparkStatus, Skl2TrainLaunchArUnpackBf16SysToF32,
+    (const Skl2TrainBridge *b, SparkDeviceQueue *q, SparkDeviceAddress s, SparkDeviceAddress d,
+        uint32_t n, float sc),
+    br_ar_unpack(b, q, &(BrArQuadArgs){ s, d, n, 0u, sc }))
