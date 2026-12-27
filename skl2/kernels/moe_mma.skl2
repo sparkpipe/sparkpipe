@@ -534,11 +534,11 @@ macro moe_cell_skinny_loop(BATCH, base, tile_stride, t0, t1, sub, act, srow, in_
         ureg u32 cnt = (end - first < BATCH) ? (end - first) : BATCH; ureg u32 srow[BATCH]; reg f32 acc[BATCH];
         unroll (r = 0..BATCH) { srow[r] = 0; if (r < cnt) { srow[r] = ldg32_persist(ptr_add(route_source_token, first + r, 4)); } }
         moe_cell_skinny_loop(BATCH, base, t_str, t0, t1, sub, activation, srow, input_dim, cnt, acc);
-        unroll (r = 0..BATCH) { if (r < cnt) { sts32(partial, ((wid * BATCH + r) << 5) + lane, acc[r]); } } barrier();
+        unroll (r = 0..BATCH) { if (r < cnt) { sts32(partial, (((r << 5) + lane) << 2) + wid, acc[r]); } } barrier();
         if (wid == 0) {
             unroll (r = 0..BATCH) {
                 if (r < cnt) {
-                    reg f32 tot = lds32(partial, (r << 5) + lane); unroll (w = 1..4) { tot = tot + lds32(partial, ((w * BATCH + r) << 5) + lane); } reg u32 bf = f32_to_bf16(tot); reg u32 other = shfl_xor(bf, 16);
+                    reg f32 tot = 0.0f; smem_sum4_f32(partial, ((r << 5) + lane) << 2, tot); reg u32 bf = f32_to_bf16(tot); reg u32 other = shfl_xor(bf, 16);
                     if (half == 0) { reg f32 ov = 0.0f; situ_exact_f32(bf16_lo(bf), bf16_lo(other), beta, lin_beta, ov); stg16(ptr_add(ptr_add(output_bf16, first + r, out_dim << 1), (nb << 4) + sub, 2), f32_to_bf16(ov)); } } } }
         barrier(); }
     preexit(); }
@@ -838,7 +838,7 @@ instantiate moe_g5n_w2_finalize_tpl<0, FP8_E4M3, 0, 48> as glm52_moe_small_w2_fi
         if (r < cnt) {
             reg f32 sdot = 0.0f; if constexpr (IS_FP8 == 1) { reg u32x4 alo_ = lds128(s_sh, (r << 6) + (lane << 3)); reg u32x4 ahi_ = lds128(s_sh, (r << 6) + (lane << 3) + 4); moe_fp8_dot16_dec(d0, d1, d2, d3, alo_, ahi_, sdot); sdot = oct_sum(fma(sw_sc, sdot, 0.0f)); } else { bf16_dot8_wf_acc(sdot, swf, lds128(s_sh, (r << 6) + (lane << 2))); lanes_reduce_sum(16, sdot); }
             if (lane == 0) {
-                reg f32 acc = 0.0f; unroll (k = 0..8) { acc = fma(bf16_lo(ldg16_stream(ptr_add(ptr_add(expert_out, lds32(s_pr, (r << 3) + k), hid << 1), out_col, 2))), lds32(s_wt, (r << 3) + k), acc); }
+                reg f32 acc = 0.0f; unroll (h = 0..4) { reg u32x2 pr_ = lds64(s_pr, (r << 3) + (h << 1)); reg u32x2 wt_ = lds64(s_wt, (r << 3) + (h << 1)); unroll (k = 0..2) { acc = fma(bf16_lo(ldg16_stream(ptr_add(ptr_add(expert_out, pr_[k], hid << 1), out_col, 2))), u32_as_f32(wt_[k]), acc); } }
                 stg16(ptr_add(ptr_add(out_bf16, r0 + r, hid << 1), out_col, 2), f32_to_bf16(bf16_lo(f32_to_bf16(acc)) + bf16_lo(f32_to_bf16(sdot)))); } } }
     preexit(); }
 instantiate moe_g5n_shared_down_finalize_exact_r8_tpl<1, 0, 64> as g5n_shared_down_finalize_exact_r8; instantiate moe_g5n_shared_down_finalize_exact_r8_tpl<0, 0, 64> as glm52_shared_down_finalize_exact_r8; instantiate moe_g5n_shared_down_finalize_exact_r8_tpl<0, 1, 80> as glm52_shared_down_finalize_fp8_r8;

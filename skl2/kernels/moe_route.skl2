@@ -108,12 +108,14 @@ macro moe_d41_router_gate_split(MAX_R, router_w, x, router_logits, rows, counter
     unroll (r = 0..MAX_R) {
         reg u32 rr = (r < rows) ? r : 0; reg u64 xr = ptr_add(x, rr * D41R_CHUNKS + first, 16); reg f32 s = 0.0f;
         bf16_dot8_acc(s, w0, ldg128_persist(ptr_add(xr, lane, 16))); bf16_dot8_acc(s, w1, ldg128_persist(ptr_add(xr, lane + 32, 16)));
-        if (lane < 16) { bf16_dot8_acc(s, w2, ldg128_persist(ptr_add(xr, lane + 64, 16))); } s = warp_sum(s); if (lane == 0) { sts32(s_part, wid * 16 + r, s); }
+        if (lane < 16) { bf16_dot8_acc(s, w2, ldg128_persist(ptr_add(xr, lane + 64, 16))); } s = warp_sum(s); if (lane == 0) { sts32(s_part, (r << 3) + wid, s); }
     }
     barrier();
     if (wid == 0 && lane < rows) {
         reg u32 valid = 1; if ((row_valid[0] | row_valid[1]) != 0) { if (ldg32_persist(ptr_add(row_valid, lane, 4)) == 0) { valid = 0; } }
-        reg f32 tot = 0.0f; if (valid != 0) { unroll (w = 0..8) { tot = tot + lds32(s_part, w * 16 + lane); } } stg32(ptr_add(router_logits, lane * D41R_EXPERTS + e, 4), f32_as_u32(tot));
+        reg f32 tot = 0.0f;
+        if (valid != 0) { smem_sum8_f32(s_part, lane << 3, tot); }
+        stg32(ptr_add(router_logits, lane * D41R_EXPERTS + e, 4), f32_as_u32(tot));
     }
     fused_last_arrival(counter, D41R_EXPERTS, tid, s_last, out_last);
 }

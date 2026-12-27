@@ -2,6 +2,10 @@
     reg f32x4 _v = lds128(sm, off);
     out_s = (_v[0] + _v[1]) + (_v[2] + _v[3]);
 }
+@export macro smem_sum4_f32(sm, off, out_s) {
+    reg f32x4 _v = lds128(sm, off);
+    out_s = ((_v[0] + _v[1]) + _v[2]) + _v[3];
+}
 @export macro smem_sum4_u32(sm, off, out_s) {
     reg u32x4 _v = lds128(sm, off);
     out_s = ((u32_as_f32(_v[0]) + u32_as_f32(_v[1])) + u32_as_f32(_v[2])) + u32_as_f32(_v[3]);
