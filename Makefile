@@ -493,6 +493,7 @@ TEST_NAMES := \
     test_stage_module_claims \
     test_weightd \
     test_weightd_lease \
+    test_slot_pool \
     test_weightd_pool_bytes \
     test_weightd_working_set \
     test_weightd_held_pack \
@@ -2209,8 +2210,11 @@ build/sparkpipe_mesh_status: tools/mesh_status.c $(DEVICE_NVRM_INPUTS) $(RUNTIME
 build/weightdctl: tools/weightdctl.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/test_weightd_lease: tests/test_weightd_lease.c runtime/spark_weightd_lease.c runtime/spark_weightd_manifest.c include/sparkpipe/spark_weightd_lease.h include/sparkpipe/spark_weightd_manifest.h | build
+build/test_weightd_lease: tests/test_weightd_lease.c runtime/spark_weightd_lease.c runtime/spark_weightd_manifest.c include/sparkpipe/spark_weightd_lease.h include/sparkpipe/spark_weightd_manifest.h include/sparkpipe/spark_slot_pool.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_weightd_lease.c runtime/spark_weightd_lease.c runtime/spark_weightd_manifest.c $(LDFLAGS) -o $@
+
+build/test_slot_pool: tests/test_slot_pool.c include/sparkpipe/spark_slot_pool.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_slot_pool.c $(LDFLAGS) -o $@
 
 build/test_weightd_pool_bytes: tests/test_weightd_pool_bytes.c runtime/spark_weightd_manifest.c include/sparkpipe/spark_weightd_manifest.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_weightd_pool_bytes.c runtime/spark_weightd_manifest.c $(LDFLAGS) -o $@

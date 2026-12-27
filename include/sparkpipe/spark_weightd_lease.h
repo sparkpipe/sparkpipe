@@ -1,4 +1,5 @@
 #pragma once
+#include "sparkpipe/spark_slot_pool.h"
 #include "sparkpipe/spark_weightd_manifest.h"
 
 #define SPARK_WEIGHTD_LEASE_COUNT_MAX 256u
@@ -22,6 +23,9 @@ typedef struct SparkWeightdLeaseTable {
 	const SparkWeightdManifest *manifest;
 	uint32_t *pins;
 	uint64_t next_identifier;
+	SparkSlotPool pool;
+	uint32_t pool_next_free[SPARK_WEIGHTD_LEASE_COUNT_MAX];
+	uint64_t pool_active_words[SPARK_SLOT_POOL_WORDS(SPARK_WEIGHTD_LEASE_COUNT_MAX)];
 	SparkWeightdLease leases[SPARK_WEIGHTD_LEASE_COUNT_MAX];
 } SparkWeightdLeaseTable;
 

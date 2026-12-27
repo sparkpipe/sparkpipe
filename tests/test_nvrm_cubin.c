@@ -614,12 +614,135 @@ static void TestRefusals(void)
 	CHECK(SparkNvrmCubinParse((const uint8_t *)"\177ELF",4u,"synthetic",0) == SPARK_STATUS_INVALID_ARGUMENT,"a parse without an output is refused");
 }
 
+static void TestManyKernelShortNames(void)
+{
+	const uint32_t kernel_count = 160u;
+	const char *long_symbol = "k_000_long_symbol_name_that_exceeds_the_device_kernel_name_limit_and_gets_hashed_0123456789abcdef";
+	char long_short[SPARK_NVRM_SHORT_NAME_BYTES];
+	uint32_t duplicate_mode;
+	SparkNvrmShortName(long_symbol,long_short);
+	for (duplicate_mode = 0u; duplicate_mode < 2u; duplicate_mode++) {
+		const uint32_t section_count = 5u + (kernel_count * 3u);
+		const uint32_t symbol_count = 1u + kernel_count;
+		const size_t max_bytes = 256u * 1024u;
+		uint8_t *buf = (uint8_t *)calloc(1u,max_bytes);
+		SectionSpec *sections = (SectionSpec *)calloc(section_count,sizeof(*sections));
+		uint32_t *section_name_offsets = (uint32_t *)calloc(section_count,sizeof(*section_name_offsets));
+		char *shstr = (char *)calloc(1u,16384u);
+		char *strtab = (char *)calloc(1u,16384u);
+		uint8_t *symbols = (uint8_t *)calloc(symbol_count,24u);
+		uint8_t *nv_info = (uint8_t *)calloc(kernel_count,24u);
+		uint8_t kernel_info[16],text[64],bank[SPARK_NVRM_BANK0_DRIVER_BYTES + 16u];
+		uint32_t used = 64u,shstr_used = 1u,strtab_used = 1u,nv_info_used = 0u,index,table;
+		SparkNvrmCubin cubin;
+		SparkStatus status;
+		CHECK(buf != 0 && sections != 0 && section_name_offsets != 0 && shstr != 0 && strtab != 0 && symbols != 0 && nv_info != 0,
+			"allocated multi-kernel synthetic cubin buffers");
+		if ( buf == 0 || sections == 0 || section_name_offsets == 0 || shstr == 0 || strtab == 0 || symbols == 0 || nv_info == 0 ) {
+			free(buf); free(sections); free(section_name_offsets); free(shstr); free(strtab); free(symbols); free(nv_info);
+			return;
+		}
+		memset(text,0xa5,sizeof(text));
+		memset(bank,0,sizeof(bank));
+		memset(kernel_info,0,sizeof(kernel_info));
+		kernel_info[0] = 3u; kernel_info[1] = 0x1bu; PutLe(kernel_info + 2u,0xffu,2u);
+		kernel_info[4] = 4u; kernel_info[5] = 0x0au; PutLe(kernel_info + 6u,8u,2u);
+		PutLe(kernel_info + 8u,2u,4u); PutLe(kernel_info + 12u,SPARK_NVRM_BANK0_DRIVER_BYTES,2u); PutLe(kernel_info + 14u,16u,2u);
+		sections[1] = (SectionSpec){".shstrtab",3u,0u,0u,0u,0u,0u,0u,1u,0u};
+		for (index = 0u; index < kernel_count; index++) {
+			char sym[160],sec_text[192],sec_const[192],sec_info[192];
+			const uint32_t sym_index = 1u + index;
+			const uint32_t text_sec = 5u + (index * 3u);
+			const uint32_t const_sec = text_sec + 1u;
+			const uint32_t info_sec = text_sec + 2u;
+			uint32_t sym_off;
+			if ( index == 0u )
+				snprintf(sym,sizeof(sym),"%s",long_symbol);
+			else if ( duplicate_mode != 0u && index == kernel_count - 1u )
+				snprintf(sym,sizeof(sym),"%s",long_short);
+			else
+				snprintf(sym,sizeof(sym),"k_%03u",index);
+			snprintf(sec_text,sizeof(sec_text),".text.%s",sym);
+			snprintf(sec_const,sizeof(sec_const),".nv.constant0.%s",sym);
+			snprintf(sec_info,sizeof(sec_info),".nv.info.%s",sym);
+			sym_off = AppendName(strtab,&strtab_used,sym);
+			PutLe(symbols + (sym_index * 24u),sym_off,4u);
+			symbols[(sym_index * 24u) + 4u] = 0x12u;
+			PutLe(symbols + (sym_index * 24u) + 6u,text_sec,2u);
+			nv_info_used += Record(nv_info + nv_info_used,0x2fu,sym_index,24u);
+			nv_info_used += Record(nv_info + nv_info_used,0x12u,sym_index,32u);
+			used = (used + 127u) / 128u * 128u;
+			memcpy(buf + used,text,sizeof(text));
+			sections[text_sec] = (SectionSpec){0,1u,6u,0u,used,sizeof(text),3u,0u,128u,0u};
+			used += (uint32_t)sizeof(text);
+			section_name_offsets[text_sec] = AppendName(shstr,&shstr_used,sec_text);
+			used = (used + 3u) / 4u * 4u;
+			memcpy(buf + used,bank,sizeof(bank));
+			sections[const_sec] = (SectionSpec){0,1u,2u,0u,used,sizeof(bank),0u,text_sec,4u,0u};
+			used += (uint32_t)sizeof(bank);
+			section_name_offsets[const_sec] = AppendName(shstr,&shstr_used,sec_const);
+			used = (used + 3u) / 4u * 4u;
+			memcpy(buf + used,kernel_info,sizeof(kernel_info));
+			sections[info_sec] = (SectionSpec){0,0x70000000u,0u,0u,used,sizeof(kernel_info),3u,text_sec,4u,0u};
+			used += (uint32_t)sizeof(kernel_info);
+			section_name_offsets[info_sec] = AppendName(shstr,&shstr_used,sec_info);
+		}
+		sections[2] = (SectionSpec){".strtab",3u,0u,0u,used,strtab_used,0u,0u,1u,0u};
+		memcpy(buf + used,strtab,strtab_used); used += strtab_used;
+		used = (used + 7u) / 8u * 8u;
+		sections[3] = (SectionSpec){".symtab",2u,0u,0u,used,(uint64_t)symbol_count * 24u,2u,1u,8u,24u};
+		memcpy(buf + used,symbols,(size_t)symbol_count * 24u); used += symbol_count * 24u;
+		used = (used + 3u) / 4u * 4u;
+		sections[4] = (SectionSpec){".nv.info",0x70000000u,0u,0u,used,nv_info_used,3u,0u,4u,0u};
+		memcpy(buf + used,nv_info,nv_info_used); used += nv_info_used;
+		section_name_offsets[1] = AppendName(shstr,&shstr_used,".shstrtab");
+		section_name_offsets[2] = AppendName(shstr,&shstr_used,".strtab");
+		section_name_offsets[3] = AppendName(shstr,&shstr_used,".symtab");
+		section_name_offsets[4] = AppendName(shstr,&shstr_used,".nv.info");
+		sections[1].offset = used; sections[1].bytes = shstr_used;
+		memcpy(buf + used,shstr,shstr_used); used += shstr_used;
+		used = (used + 7u) / 8u * 8u;
+		table = used;
+		used += section_count * 64u;
+		for (index = 1u; index < section_count; index++) {
+			uint8_t *at = buf + table + (index * 64u);
+			PutLe(at,section_name_offsets[index],4u);
+			PutLe(at + 4u,sections[index].type,4u);
+			PutLe(at + 8u,sections[index].flags,8u);
+			PutLe(at + 16u,sections[index].address,8u);
+			PutLe(at + 24u,sections[index].offset,8u);
+			PutLe(at + 32u,sections[index].bytes,8u);
+			PutLe(at + 40u,sections[index].link,4u);
+			PutLe(at + 44u,sections[index].info,4u);
+			PutLe(at + 48u,sections[index].align,8u);
+			PutLe(at + 56u,sections[index].entry,8u);
+		}
+		memcpy(buf,"\177ELF",4u);
+		buf[4] = 2u; buf[5] = 1u; buf[6] = 1u;
+		PutLe(buf + 16u,1u,2u); PutLe(buf + 18u,190u,2u);
+		PutLe(buf + 40u,table,8u); PutLe(buf + 52u,64u,2u); PutLe(buf + 58u,64u,2u);
+		PutLe(buf + 60u,section_count,2u); PutLe(buf + 62u,1u,2u);
+		status = SparkNvrmCubinParse(buf,used,"many",&cubin);
+		if ( duplicate_mode == 0u ) {
+			CHECK(status == SPARK_STATUS_OK && cubin.kernel_count == kernel_count &&
+				SparkNvrmCubinKernelNamed(&cubin,long_symbol) != 0 && SparkNvrmCubinKernelNamed(&cubin,"k_159") != 0,
+				"a 160-kernel image parses via the heap short-name hash table");
+			SparkNvrmCubinRelease(&cubin);
+		} else {
+			CHECK(status == SPARK_STATUS_PARSE_ERROR && strstr(SparkDeviceLastError()->text,"short name") != 0,
+				"two kernels sharing a short name in a 160-kernel image are refused");
+		}
+		free(buf); free(sections); free(section_name_offsets); free(shstr); free(strtab); free(symbols); free(nv_info);
+	}
+}
+
 int main(void)
 {
 	TestFixture();
 	TestManifest();
 	TestRelocations();
 	TestRefusals();
+	TestManyKernelShortNames();
 	if ( failures != 0 )
 	{
 		printf("\nFAIL (%d)\n",failures);

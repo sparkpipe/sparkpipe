@@ -8,6 +8,7 @@
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_sha256.h"
 #include "sparkpipe/spark_ck128.h"
+#include "sparkpipe/spark_slot_pool.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -70,12 +71,23 @@ struct SparkKvPageStoreWorker {
 	pthread_cond_t condition;
 	SparkKvPageStore *store;
 	SparkKvPageStoreJob *jobs;
+	SparkSlotPool job_pool;
+	uint32_t *job_next_free;
+	uint64_t *job_active_words;
+	SparkSlotSet queued_jobs;
+	uint64_t *queued_job_words;
+	uint32_t active_job_count;
 	uint32_t mutex_initialized;
 	uint32_t condition_initialized;
 	uint32_t thread_started;
 	uint32_t stop;
 	uint32_t next_job_index;
 	uint32_t backing_slot_capacity;
+	uint32_t free_backing_head;
+	uint32_t *free_backing_next;
+	SparkSlotSet reclaim_pending_slots;
+	uint64_t *reclaim_pending_words;
+	uint32_t reclaiming_slot_count;
 	uint8_t *slot_digests;
 	uint32_t *backing_slots_by_logical_page;
 	uint32_t *logical_pages_by_backing_slot;
@@ -556,15 +568,53 @@ static SparkStatus SparkKvPageStoreExecuteJob(SparkKvPageStore *store, SparkKvPa
 	SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 }
 
+static void SparkKvPageStorePushFreeBackingSlotLocked(SparkKvPageStoreWorker *worker, uint32_t backing_slot_index)
+{
+	worker->free_backing_next[backing_slot_index] = worker->free_backing_head;
+	worker->free_backing_head = backing_slot_index;
+}
+
+static SparkKvPageStoreJob *SparkKvPageStoreAllocJobLocked(SparkKvPageStoreWorker *worker)
+{
+	uint32_t slot;
+	if ( SparkSlotPoolAcquire(&worker->job_pool,&slot) == 0u ) return(0);
+	return(&worker->jobs[slot]);
+}
+
+static void SparkKvPageStoreActivateJobLocked(SparkKvPageStoreWorker *worker, uint32_t job_index)
+{
+	SparkKvPageStoreJob *job = &worker->jobs[job_index];
+	(void)SparkSlotSetRemove(&worker->queued_jobs,job_index);
+	job->state = SPARK_KV_PAGE_STORE_JOB_ACTIVE;
+	worker->active_job_count++;
+}
+
+static void SparkKvPageStoreCompleteJobLocked(SparkKvPageStoreWorker *worker, SparkKvPageStoreJob *job)
+{
+	uint32_t slot = (uint32_t)(job - worker->jobs);
+	if ( job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE && worker->active_job_count != 0u )
+		worker->active_job_count--;
+	else if ( job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED )
+		(void)SparkSlotSetRemove(&worker->queued_jobs,slot);
+	job->state = SPARK_KV_PAGE_STORE_JOB_COMPLETE;
+}
+
+static void SparkKvPageStoreFreeJobLocked(SparkKvPageStoreWorker *worker, SparkKvPageStoreJob *job)
+{
+	uint32_t slot = (uint32_t)(job - worker->jobs);
+	if ( job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED )
+		(void)SparkSlotSetRemove(&worker->queued_jobs,slot);
+	else if ( job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE && worker->active_job_count != 0u )
+		worker->active_job_count--;
+	memset(job,0,sizeof(*job));
+	(void)SparkSlotPoolRelease(&worker->job_pool,slot);
+}
+
 static uint32_t SparkKvPageStoreFindQueuedJob(SparkKvPageStoreWorker *worker)
 {
-	uint32_t index,job_index;
-	for (index=0u; index<worker->store->transfer_capacity; index++) {
-		job_index = (worker->next_job_index + index) %
-			worker->store->transfer_capacity;
-		if ( worker->jobs[job_index].state == SPARK_KV_PAGE_STORE_JOB_QUEUED ) return(job_index);
-	}
-	return(worker->store->transfer_capacity);
+	uint32_t job_index;
+	job_index = SparkSlotSetNextWrap(&worker->queued_jobs,worker->next_job_index);
+	return(job_index != SPARK_SLOT_POOL_NONE ? job_index : worker->store->transfer_capacity);
 }
 
 static SparkStatus SparkKvPageStoreReleaseBackingSlotLocked(SparkKvPageStoreWorker *worker,
@@ -585,9 +635,12 @@ static SparkStatus SparkKvPageStoreReleaseBackingSlotLocked(SparkKvPageStoreWork
 	if ( (store->flags & SPARK_KV_PAGE_STORE_FLAG_MEMORY) != 0u &&
 		store->page_bytes >= SPARK_KV_PAGE_STORE_DIRECT_IO_ALIGNMENT ) {
 		worker->slot_reclaim_pending[backing_slot_index] = 1u;
+		(void)SparkSlotSetAdd(&worker->reclaim_pending_slots,backing_slot_index);
 		(void)pthread_cond_broadcast(&worker->condition);
+		return(SPARK_STATUS_OK);
 	}
 #endif
+	SparkKvPageStorePushFreeBackingSlotLocked(worker,backing_slot_index);
 	return(SPARK_STATUS_OK);
 }
 
@@ -600,31 +653,28 @@ static void SparkKvPageStoreForgetWriteFailureLocked(SparkKvPageStore *store, ui
 
 static uint32_t SparkKvPageStoreFindFreeBackingSlotLocked(SparkKvPageStoreWorker *worker, uint32_t *reclaiming_out)
 {
-	uint32_t index,pending = SPARK_KV_CACHE_NO_BLOCK;
-	*reclaiming_out = 0u;
-	for (index=0u; index<worker->backing_slot_capacity; index++) {
-		if ( worker->logical_pages_by_backing_slot[index] != SPARK_KV_CACHE_NO_BLOCK ) continue;
-		if ( worker->slot_reclaim_pending[index] == 0u ) return(index);
-		if ( worker->slot_reclaim_pending[index] == 1u && pending == SPARK_KV_CACHE_NO_BLOCK )
-			pending = index;
-		else if ( worker->slot_reclaim_pending[index] == 2u )
-			*reclaiming_out = 1u;
+	uint32_t slot;
+	*reclaiming_out = worker->reclaiming_slot_count != 0u ? 1u : 0u;
+	if ( worker->free_backing_head != SPARK_SLOT_POOL_NONE ) {
+		slot = worker->free_backing_head;
+		worker->free_backing_head = worker->free_backing_next[slot];
+		worker->free_backing_next[slot] = SPARK_SLOT_POOL_NONE;
+		return(slot);
 	}
-	if ( pending != SPARK_KV_CACHE_NO_BLOCK ) {
-		worker->slot_reclaim_pending[pending] = 0u;
-		return(pending);
+	slot = SparkSlotSetNext(&worker->reclaim_pending_slots,0u);
+	if ( slot != SPARK_SLOT_POOL_NONE ) {
+		(void)SparkSlotSetRemove(&worker->reclaim_pending_slots,slot);
+		worker->slot_reclaim_pending[slot] = 0u;
+		return(slot);
 	}
 	return(SPARK_KV_CACHE_NO_BLOCK);
 }
 
 static uint32_t SparkKvPageStoreFindReclaimSlot(const SparkKvPageStoreWorker *worker)
 {
-	uint32_t index;
-	for (index=0u; index<worker->backing_slot_capacity; index++)
-		if ( worker->logical_pages_by_backing_slot[index] == SPARK_KV_CACHE_NO_BLOCK &&
-			worker->slot_reclaim_pending[index] == 1u )
-			return(index);
-	return(worker->backing_slot_capacity);
+	uint32_t slot;
+	slot = SparkSlotSetNext(&worker->reclaim_pending_slots,0u);
+	return(slot != SPARK_SLOT_POOL_NONE ? slot : worker->backing_slot_capacity);
 }
 
 static void SparkKvPageStoreRecordJob(SparkKvPageStoreWorker *worker, SparkKvPageStoreJob *job, SparkStatus status)
@@ -638,12 +688,14 @@ static void SparkKvPageStoreRecordJob(SparkKvPageStoreWorker *worker, SparkKvPag
 		job->terminal_status = SPARK_STATUS_NOT_FOUND;
 	} else if ( job->superseded != 0u && job->direction == SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE ) {
 		uint32_t index,still_reading = 0u;
-		for (index=0u; index<store->transfer_capacity; index++) {
+		for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u)) {
 			const SparkKvPageStoreJob *other = &worker->jobs[index];
 			if ( other != job && (other->state == SPARK_KV_PAGE_STORE_JOB_QUEUED || other->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE) &&
 				other->direction == SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE && other->logical_page_index == job->logical_page_index &&
-				other->backing_slot_index == job->backing_slot_index )
+				other->backing_slot_index == job->backing_slot_index ) {
 				still_reading = 1u;
+				break;
+			}
 		}
 		if ( still_reading == 0u && job->logical_page_index < store->logical_page_capacity &&
 			worker->backing_slots_by_logical_page[job->logical_page_index] == job->backing_slot_index )
@@ -674,7 +726,7 @@ static void SparkKvPageStoreRecordJob(SparkKvPageStoreWorker *worker, SparkKvPag
 			(void)SparkKvPageStoreReleaseBackingSlotLocked(worker,job->logical_page_index,job->backing_slot_index);
 		job->terminal_status = SPARK_STATUS_NOT_FOUND;
 	}
-	job->state = SPARK_KV_PAGE_STORE_JOB_COMPLETE;
+	SparkKvPageStoreCompleteJobLocked(worker,job);
 }
 
 static void *SparkKvPageStoreWorkerMain(void *context)
@@ -701,7 +753,9 @@ static void *SparkKvPageStoreWorkerMain(void *context)
 			break;
 		}
 		if ( job_index == worker->store->transfer_capacity ) {
+			(void)SparkSlotSetRemove(&worker->reclaim_pending_slots,reclaim_slot);
 			worker->slot_reclaim_pending[reclaim_slot] = 2u;
+			worker->reclaiming_slot_count++;
 			(void)pthread_mutex_unlock(&worker->mutex);
 #if defined(__linux__) && defined(FALLOC_FL_PUNCH_HOLE) && defined(FALLOC_FL_KEEP_SIZE)
 			(void)fallocate(worker->store->file_descriptor,FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
@@ -709,12 +763,14 @@ static void *SparkKvPageStoreWorkerMain(void *context)
 #endif
 			(void)pthread_mutex_lock(&worker->mutex);
 			worker->slot_reclaim_pending[reclaim_slot] = 0u;
+			worker->reclaiming_slot_count--;
+			SparkKvPageStorePushFreeBackingSlotLocked(worker,reclaim_slot);
 			(void)pthread_cond_broadcast(&worker->condition);
 			(void)pthread_mutex_unlock(&worker->mutex);
 			continue;
 		}
 		job = &worker->jobs[job_index];
-		job->state = SPARK_KV_PAGE_STORE_JOB_ACTIVE;
+		SparkKvPageStoreActivateJobLocked(worker,job_index);
 		worker->next_job_index = (job_index + 1u) % worker->store->transfer_capacity;
 		(void)pthread_mutex_unlock(&worker->mutex);
 		status = SparkKvPageStoreExecuteJob(worker->store,job);
@@ -759,6 +815,11 @@ static void SparkKvPageStoreWorkerDestroy(SparkKvPageStore *store)
 	if ( worker->mutex_initialized != 0u )
 		(void)pthread_mutex_destroy(&worker->mutex);
 	free(worker->jobs);
+	free(worker->job_next_free);
+	free(worker->job_active_words);
+	free(worker->queued_job_words);
+	free(worker->free_backing_next);
+	free(worker->reclaim_pending_words);
 	free(worker->slot_digests);
 	free(worker->slot_reclaim_pending);
 	free(worker->logical_pages_by_backing_slot);
@@ -771,23 +832,44 @@ static SparkStatus SparkKvPageStoreWorkerInitialize(SparkKvPageStore *store)
 {
 	SparkKvPageStoreWorker *worker;
 	uint64_t backing_slot_capacity;
+	uint32_t index,job_words,backing_words;
 	worker = (SparkKvPageStoreWorker *)calloc(1u,sizeof(*worker));
 	if ( worker == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	store->worker_state = worker;
 	worker->store = store;
 	worker->jobs = (SparkKvPageStoreJob *)calloc(store->transfer_capacity, sizeof(worker->jobs[0]));
+	job_words = SPARK_SLOT_POOL_WORDS(store->transfer_capacity);
+	worker->job_next_free = (uint32_t *)malloc((size_t)store->transfer_capacity * sizeof(uint32_t));
+	worker->job_active_words = (uint64_t *)calloc(job_words,sizeof(uint64_t));
+	worker->queued_job_words = (uint64_t *)calloc(job_words,sizeof(uint64_t));
 	backing_slot_capacity = store->maximum_backing_bytes / store->page_bytes;
 	if ( backing_slot_capacity > store->logical_page_capacity )
 		backing_slot_capacity = store->logical_page_capacity;
 	worker->backing_slot_capacity = (uint32_t)backing_slot_capacity;
+	backing_words = SPARK_SLOT_POOL_WORDS(worker->backing_slot_capacity);
+	worker->free_backing_next = (uint32_t *)malloc((size_t)(worker->backing_slot_capacity != 0u ? worker->backing_slot_capacity : 1u) * sizeof(uint32_t));
+	worker->reclaim_pending_words = (uint64_t *)calloc(backing_words != 0u ? backing_words : 1u,sizeof(uint64_t));
 	worker->backing_slots_by_logical_page = (uint32_t *)malloc((uint64_t)store->logical_page_capacity * sizeof(uint32_t));
 	worker->logical_pages_by_backing_slot = (uint32_t *)malloc((uint64_t)worker->backing_slot_capacity * sizeof(uint32_t));
 	worker->slot_digests = (uint8_t *)calloc(worker->backing_slot_capacity,SPARK_SHA256_DIGEST_BYTES);
 	worker->slot_reclaim_pending = (uint8_t *)calloc(worker->backing_slot_capacity,sizeof(uint8_t));
-	if ( worker->jobs == 0 || worker->backing_slots_by_logical_page == 0 ||
+	if ( worker->jobs == 0 || worker->job_next_free == 0 || worker->job_active_words == 0 ||
+		worker->queued_job_words == 0 || worker->free_backing_next == 0 || worker->reclaim_pending_words == 0 ||
+		worker->backing_slots_by_logical_page == 0 ||
 		worker->logical_pages_by_backing_slot == 0 || worker->slot_digests == 0 || worker->slot_reclaim_pending == 0 ||
 		pthread_mutex_init(&worker->mutex,0) != 0 )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	SparkSlotPoolInit(&worker->job_pool,store->transfer_capacity,worker->job_next_free,worker->job_active_words);
+	SparkSlotSetInit(&worker->queued_jobs,store->transfer_capacity,worker->queued_job_words);
+	SparkSlotSetInit(&worker->reclaim_pending_slots,worker->backing_slot_capacity,worker->reclaim_pending_words);
+	if ( worker->backing_slot_capacity == 0u ) {
+		worker->free_backing_head = SPARK_SLOT_POOL_NONE;
+	} else {
+		for (index = 0u; (index + 1u) < worker->backing_slot_capacity; index++)
+			worker->free_backing_next[index] = index + 1u;
+		worker->free_backing_next[worker->backing_slot_capacity - 1u] = SPARK_SLOT_POOL_NONE;
+		worker->free_backing_head = 0u;
+	}
 	memset(worker->backing_slots_by_logical_page,0xff, (uint64_t)store->logical_page_capacity * sizeof(uint32_t));
 	memset(worker->logical_pages_by_backing_slot,0xff, (uint64_t)worker->backing_slot_capacity * sizeof(uint32_t));
 	if ( (store->flags & SPARK_KV_PAGE_STORE_FLAG_MEMORY) != 0u ) {
@@ -853,20 +935,12 @@ void SparkKvPageStoreDestroy(SparkKvPageStore *store)
 SparkStatus SparkKvPageStoreWaitForTransfers(SparkKvPageStore *store)
 {
 	SparkKvPageStoreWorker *worker;
-	uint32_t index;
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( SparkKvPageStoreIsValid(store) == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	for (;;) {
-		uint32_t busy = 0u;
-		for (index=0u; index<store->transfer_capacity; index++)
-			if ( worker->jobs[index].state == SPARK_KV_PAGE_STORE_JOB_QUEUED || worker->jobs[index].state == SPARK_KV_PAGE_STORE_JOB_ACTIVE )
-				busy = 1u;
-		for (index=0u; busy == 0u && index<worker->backing_slot_capacity; index++)
-			if ( worker->slot_reclaim_pending[index] == 2u )
-				busy = 1u;
-		if ( busy == 0u ) break;
+	while ( SparkSlotSetCount(&worker->queued_jobs) != 0u || worker->active_job_count != 0u ||
+		worker->reclaiming_slot_count != 0u ) {
 		if ( pthread_cond_wait(&worker->condition,&worker->mutex) != 0 ) {
 			status = SPARK_STATUS_INTERNAL_ERROR;
 			break;
@@ -881,7 +955,7 @@ static SparkKvPageStoreJob *SparkKvPageStoreFindJob(SparkKvPageStoreWorker *work
 {
 	SparkKvPageStoreJob *job;
 	uint32_t index;
-	for (index=0u; index<worker->store->transfer_capacity; index++) {
+	for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u)) {
 		job = &worker->jobs[index];
 		if ( job->state != SPARK_KV_PAGE_STORE_JOB_FREE && job->direction == direction &&
 			job->logical_page_index == logical_page_index && job->generation == generation )
@@ -890,18 +964,12 @@ static SparkKvPageStoreJob *SparkKvPageStoreFindJob(SparkKvPageStoreWorker *work
 	return(0);
 }
 
-static SparkKvPageStoreJob *SparkKvPageStoreFindFreeJob(SparkKvPageStoreWorker *worker)
-{
-	uint32_t index;
-	for (index=0u; index<worker->store->transfer_capacity; index++)
-		if ( worker->jobs[index].state == SPARK_KV_PAGE_STORE_JOB_FREE ) return(&worker->jobs[index]);
-	return(0);
-}
-
 static void SparkKvPageStoreQueueJob(SparkKvPageStoreWorker *worker, SparkKvPageStoreJob *job)
 {
+	uint32_t slot = (uint32_t)(job - worker->jobs);
 	job->state = SPARK_KV_PAGE_STORE_JOB_QUEUED;
 	job->terminal_status = SPARK_STATUS_BUSY;
+	(void)SparkSlotSetAdd(&worker->queued_jobs,slot);
 	(void)pthread_cond_broadcast(&worker->condition);
 }
 
@@ -922,13 +990,13 @@ SparkStatus SparkKvPageStoreWriteback(void *context, uint32_t logical_page_index
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	job = SparkKvPageStoreFindJob(worker, SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST,logical_page_index,generation);
 	if ( job != 0 && job->superseded != 0u && job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE ) {
-		memset(job,0,sizeof(*job));
+		SparkKvPageStoreFreeJobLocked(worker,job);
 		job = 0;
 	}
 	if ( job != 0 ) {
 		status = job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE ? job->terminal_status : SPARK_STATUS_BUSY;
 		if ( job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE ) {
-			memset(job,0,sizeof(*job));
+			SparkKvPageStoreFreeJobLocked(worker,job);
 			SparkKvPageStoreForgetWriteFailureLocked(store,logical_page_index);
 		}
 		(void)pthread_mutex_unlock(&worker->mutex);
@@ -953,7 +1021,7 @@ SparkStatus SparkKvPageStoreWriteback(void *context, uint32_t logical_page_index
 		(void)pthread_mutex_unlock(&worker->mutex);
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
-	job = SparkKvPageStoreFindFreeJob(worker);
+	job = SparkKvPageStoreAllocJobLocked(worker);
 	if ( job == 0 ) {
 		(void)pthread_mutex_unlock(&worker->mutex);
 		SPARK_FAIL(SPARK_STATUS_BUSY);
@@ -970,7 +1038,7 @@ SparkStatus SparkKvPageStoreWriteback(void *context, uint32_t logical_page_index
 		uint32_t reclaiming = 0u;
 		job->backing_slot_index = SparkKvPageStoreFindFreeBackingSlotLocked(worker,&reclaiming);
 		if ( job->backing_slot_index == SPARK_KV_CACHE_NO_BLOCK ) {
-			memset(job,0,sizeof(*job));
+			SparkKvPageStoreFreeJobLocked(worker,job);
 			(void)pthread_mutex_unlock(&worker->mutex);
 			return(reclaiming != 0u ? SPARK_STATUS_BUSY : SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
@@ -997,12 +1065,12 @@ static SparkStatus SparkKvPageStoreReadbackLocked(SparkKvPageStoreWorker *worker
 		if ( job->read_kind != SPARK_KV_PAGE_STORE_READ_BUFFER || job->key_device_address != destination || job->state != SPARK_KV_PAGE_STORE_JOB_COMPLETE )
 			SPARK_FAIL(SPARK_STATUS_BUSY);
 		status = job->terminal_status;
-		memset(job,0,sizeof(*job));
+		SparkKvPageStoreFreeJobLocked(worker,job);
 		SPARK_RETURN(status);
 	}
 	if ( store->valid_pages[logical_page_index] != SPARK_KV_PAGE_STORE_PAGE_VALID || store->generations[logical_page_index] != generation || worker->backing_slots_by_logical_page[logical_page_index] == SPARK_KV_CACHE_NO_BLOCK )
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	job = SparkKvPageStoreFindFreeJob(worker);
+	job = SparkKvPageStoreAllocJobLocked(worker);
 	if ( job == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	job->direction = SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE;
 	job->read_kind = SPARK_KV_PAGE_STORE_READ_BUFFER;
@@ -1078,7 +1146,7 @@ static SparkStatus SparkKvPageStoreFinishPrefetch(SparkKvPageStore *store,
 		SPARK_RETURN(status);
 	}
 	completed = *job;
-	memset(job,0,sizeof(*job));
+	SparkKvPageStoreFreeJobLocked(worker,job);
 	(void)pthread_mutex_unlock(&worker->mutex);
 	SparkKvPageStoreBuildCompletedPlan(&completed,&plan);
 	status = completed.terminal_status;
@@ -1117,7 +1185,7 @@ static SparkStatus SparkKvPageStoreStartPrefetch(SparkKvPageStore *store,
 		worker->backing_slots_by_logical_page[logical_page_index] == SPARK_KV_CACHE_NO_BLOCK )
 		result = SPARK_STATUS_NOT_FOUND;
 	else if ( SparkKvPageStoreFindJob(worker,SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE,logical_page_index,plan.blocks[0u].generation) == 0 )
-		job = SparkKvPageStoreFindFreeJob(worker);
+		job = SparkKvPageStoreAllocJobLocked(worker);
 	if ( job != 0 ) {
 		job->direction = SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE;
 		job->read_kind = SPARK_KV_PAGE_STORE_READ_ARENA;
@@ -1154,7 +1222,7 @@ SparkStatus SparkKvPageStoreProgress(SparkKvPageStore *store, SparkKvCacheArena 
 	while ( completed_count < maximum_job_count ) {
 		if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		job = 0;
-		for (index=0u; index<store->transfer_capacity; index++)
+		for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u))
 			if ( worker->jobs[index].state ==
 				SPARK_KV_PAGE_STORE_JOB_COMPLETE && worker->jobs[index].read_kind != SPARK_KV_PAGE_STORE_READ_BUFFER ) {
 				job = &worker->jobs[index];
@@ -1162,7 +1230,7 @@ SparkStatus SparkKvPageStoreProgress(SparkKvPageStore *store, SparkKvCacheArena 
 			}
 		if ( job != 0 ) {
 			completed = *job;
-			memset(job,0,sizeof(*job));
+			SparkKvPageStoreFreeJobLocked(worker,job);
 		}
 		(void)pthread_mutex_unlock(&worker->mutex);
 		if ( job == 0 ) break;
@@ -1187,7 +1255,7 @@ static SparkStatus SparkKvPageStoreCanInvalidateLocked(SparkKvPageStoreWorker *w
 	SparkKvPageStore *store = worker->store;
 	SparkKvPageStoreJob *job;
 	uint32_t backing_slot_index,index;
-	for (index=0u; index<store->transfer_capacity; index++) {
+	for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u)) {
 		job = &worker->jobs[index];
 		if ( job->state != SPARK_KV_PAGE_STORE_JOB_FREE && job->logical_page_index == logical_page_index &&
 			!(job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE && job->direction == SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST) )
@@ -1210,11 +1278,11 @@ static void SparkKvPageStoreFreeCompletedWritesLocked(SparkKvPageStoreWorker *wo
 {
 	SparkKvPageStoreJob *job;
 	uint32_t index;
-	for (index=0u; index<worker->store->transfer_capacity; index++) {
+	for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u)) {
 		job = &worker->jobs[index];
 		if ( job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE &&
 			job->direction == SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST && job->logical_page_index == logical_page_index )
-			memset(job,0,sizeof(*job));
+			SparkKvPageStoreFreeJobLocked(worker,job);
 	}
 }
 
@@ -1269,10 +1337,12 @@ SparkStatus SparkKvPageStoreRekey(SparkKvPageStore *store,uint32_t from_page,uin
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	for (index=0u; index<store->transfer_capacity; index++)
+	for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u))
 		if ( worker->jobs[index].state != SPARK_KV_PAGE_STORE_JOB_FREE &&
-			(worker->jobs[index].logical_page_index == from_page || worker->jobs[index].logical_page_index == to_page) )
+			(worker->jobs[index].logical_page_index == from_page || worker->jobs[index].logical_page_index == to_page) ) {
 			status = SPARK_STATUS_BUSY;
+			break;
+		}
 	slot = worker->backing_slots_by_logical_page[from_page];
 	if ( status == SPARK_STATUS_NOT_FOUND && store->valid_pages[from_page] == SPARK_KV_PAGE_STORE_PAGE_VALID && store->generations[from_page] == from_generation &&
 		slot < worker->backing_slot_capacity && worker->logical_pages_by_backing_slot[slot] == from_page &&
@@ -1362,18 +1432,19 @@ SparkStatus SparkKvPageStoreSupersede(SparkKvPageStore *store,uint32_t logical_p
 	if ( job != 0 && job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED ) {
 		if ( job->reserves_backing_page != 0u )
 			status = SparkKvPageStoreReleaseBackingSlotLocked(worker,logical_page_index,job->backing_slot_index);
-		memset(job,0,sizeof(*job));
+		SparkKvPageStoreFreeJobLocked(worker,job);
+		cancelled = 1u;
 	} else if ( job != 0 && job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE ) {
 		job->superseded = 1u;
 		active = 1u;
 	} else if ( job != 0 )
-		memset(job,0,sizeof(*job));
-	for (index=0u; index<store->transfer_capacity; index++) {
+		SparkKvPageStoreFreeJobLocked(worker,job);
+	for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u)) {
 		SparkKvPageStoreJob *read_job = &worker->jobs[index];
 		if ( read_job->direction != SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE || read_job->logical_page_index != logical_page_index || read_job->generation != generation ) { continue; }
 		if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED || (read_job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE && read_job->read_kind == SPARK_KV_PAGE_STORE_READ_BUFFER) ) {
-			if ( read_job->read_kind == SPARK_KV_PAGE_STORE_READ_BUFFER ) { memset(read_job,0,sizeof(*read_job)); }
-			else { read_job->terminal_status = SPARK_STATUS_NOT_FOUND; read_job->state = SPARK_KV_PAGE_STORE_JOB_COMPLETE; }
+			if ( read_job->read_kind == SPARK_KV_PAGE_STORE_READ_BUFFER ) { SparkKvPageStoreFreeJobLocked(worker,read_job); }
+			else { read_job->terminal_status = SPARK_STATUS_NOT_FOUND; SparkKvPageStoreCompleteJobLocked(worker,read_job); }
 			cancelled = 1u;
 		} else if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE ) { read_job->superseded = 1u; active = 1u; }
 	}
@@ -1400,10 +1471,12 @@ SparkStatus SparkKvPageStoreReleaseIdle(SparkKvPageStore *store,uint32_t logical
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	status = SPARK_STATUS_NOT_FOUND;
-	for (index=0u; index<store->transfer_capacity; index++)
+	for (index=SparkSlotPoolNextActive(&worker->job_pool,0u); index!=SPARK_SLOT_POOL_NONE; index=SparkSlotPoolNextActive(&worker->job_pool,index + 1u))
 		if ( worker->jobs[index].state != SPARK_KV_PAGE_STORE_JOB_FREE &&
-			worker->jobs[index].logical_page_index == logical_page_index )
+			worker->jobs[index].logical_page_index == logical_page_index ) {
 			status = SPARK_STATUS_BUSY;
+			break;
+		}
 	if ( status == SPARK_STATUS_NOT_FOUND && store->valid_pages[logical_page_index] == SPARK_KV_PAGE_STORE_PAGE_VALID &&
 		store->generations[logical_page_index] == generation &&
 		worker->backing_slots_by_logical_page[logical_page_index] != SPARK_KV_CACHE_NO_BLOCK )

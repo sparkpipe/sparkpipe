@@ -12,15 +12,14 @@ SparkStatus SparkWeightdLeaseTableCreate(const SparkWeightdManifest *manifest,Sp
 	table->pins = calloc(manifest->group_count + 1u,sizeof(*table->pins));
 	if ( table->pins == 0 ) { free(table); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	table->manifest = manifest; table->next_identifier = 1u;
+	SparkSlotPoolInit(&table->pool,SPARK_WEIGHTD_LEASE_COUNT_MAX,table->pool_next_free,table->pool_active_words);
 	*out = table;
 	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkWeightdLeaseTableDestroy(SparkWeightdLeaseTable *table) {
-	uint32_t i;
 	if ( table == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++)
-		if ( table->leases[i].count != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
+	if ( SparkSlotPoolActiveCount(&table->pool) != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	free(table->pins); free(table);
 	return(SPARK_STATUS_OK);
 }
@@ -72,19 +71,21 @@ static SparkStatus prepare_groups(SparkWeightdLeaseTable *table,SparkWeightdLeas
 }
 
 SparkStatus SparkWeightdLeaseAcquire(SparkWeightdLeaseTable *table,uint64_t owner,uint32_t lane,const SparkWeightdExpertKey *keys,uint32_t count,uint64_t *identifier) {
-	SparkWeightdLease *lease = 0;
+	SparkWeightdLease *lease;
 	SparkStatus status;
-	uint32_t i,unique;
+	uint32_t i,slot,unique;
 	if ( identifier == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*identifier = 0u;
 	if ( table == 0 || owner == 0u || keys == 0 || count == 0u || count > SPARK_WEIGHTD_LEASE_GROUPS_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( lane != SPARK_WEIGHTD_LANE_NONE && lane >= SPARK_WEIGHTD_MESH_MAX_LANES ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( table->next_identifier == UINT64_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++)
-		if ( table->leases[i].count == 0u ) { lease = &table->leases[i]; break; }
-	if ( lease == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
+	if ( SparkSlotPoolAcquire(&table->pool,&slot) == 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
+	lease = &table->leases[slot];
 	status = prepare_groups(table,lease,keys,count,&unique);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) {
+		(void)SparkSlotPoolRelease(&table->pool,slot);
+		SPARK_RETURN(status);
+	}
 	for (i=0u; i<unique; i++) table->pins[lease->groups[i]]++;
 	lease->count = unique; lease->owner = owner; lease->lane = lane; lease->identifier = table->next_identifier++;
 	*identifier = lease->identifier;
@@ -94,22 +95,24 @@ SparkStatus SparkWeightdLeaseAcquire(SparkWeightdLeaseTable *table,uint64_t owne
 const SparkWeightdLease *SparkWeightdLeaseFind(const SparkWeightdLeaseTable *table,uint64_t owner,uint64_t identifier) {
 	uint32_t i;
 	if ( table == 0 || owner == 0u || identifier == 0u ) return(0);
-	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++)
-		if ( table->leases[i].count != 0u && table->leases[i].owner == owner && table->leases[i].identifier == identifier ) return(&table->leases[i]);
+	for (i=SparkSlotPoolNextActive(&table->pool,0u); i!=SPARK_SLOT_POOL_NONE; i=SparkSlotPoolNextActive(&table->pool,i + 1u))
+		if ( table->leases[i].owner == owner && table->leases[i].identifier == identifier ) return(&table->leases[i]);
 	return(0);
 }
 
 SparkStatus SparkWeightdLeaseRelease(SparkWeightdLeaseTable *table,uint64_t owner,uint64_t identifier) {
 	const SparkWeightdLease *found;
 	SparkWeightdLease *lease;
-	uint32_t i;
+	uint32_t i,slot;
 	found = SparkWeightdLeaseFind(table,owner,identifier);
 	if ( found == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	lease = &table->leases[found - table->leases];
+	slot = (uint32_t)(found - table->leases);
+	lease = &table->leases[slot];
 	for (i=0u; i<lease->count; i++)
 		if ( table->pins[lease->groups[i]] == 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for (i=0u; i<lease->count; i++) table->pins[lease->groups[i]]--;
 	lease->count = 0u; lease->owner = 0u; lease->lane = SPARK_WEIGHTD_LANE_NONE; lease->identifier = 0u;
+	(void)SparkSlotPoolRelease(&table->pool,slot);
 	return(SPARK_STATUS_OK);
 }
 
@@ -121,8 +124,8 @@ SparkStatus SparkWeightdLeaseReleaseForLane(SparkWeightdLeaseTable *table,uint32
 	*released_count = 0u;
 	if ( table == 0 || lane >= SPARK_WEIGHTD_MESH_MAX_LANES ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	released = 0u;
-	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++) {
-		if ( table->leases[i].count == 0u || table->leases[i].lane != lane ) continue;
+	for (i=SparkSlotPoolNextActive(&table->pool,0u); i!=SPARK_SLOT_POOL_NONE; i=SparkSlotPoolNextActive(&table->pool,i + 1u)) {
+		if ( table->leases[i].lane != lane ) continue;
 		identifier = table->leases[i].identifier; status = SparkWeightdLeaseRelease(table,table->leases[i].owner,identifier);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		released++;
@@ -155,8 +158,8 @@ SparkStatus SparkWeightdLeaseReleaseOwner(SparkWeightdLeaseTable *table,uint64_t
 	uint32_t i;
 	if ( table == 0 || owner == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	result = SPARK_STATUS_OK;
-	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++) {
-		if ( table->leases[i].count != 0u && table->leases[i].owner == owner ) {
+	for (i=SparkSlotPoolNextActive(&table->pool,0u); i!=SPARK_SLOT_POOL_NONE; i=SparkSlotPoolNextActive(&table->pool,i + 1u)) {
+		if ( table->leases[i].owner == owner ) {
 			status = SparkWeightdLeaseRelease(table,owner,table->leases[i].identifier);
 			if ( status != SPARK_STATUS_OK ) result = status;
 		}

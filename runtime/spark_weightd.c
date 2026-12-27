@@ -536,9 +536,10 @@ static SparkWeightdArena *SparkWeightdServerFindArena(SparkWeightdServer *server
 
 static uint32_t SparkWeightdArenaHasOwnerLeases(const SparkWeightdArena *arena,uint64_t owner) {
 	uint32_t i;
-	if ( arena->leases == 0 ) return(0u);
-	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++)
-		if ( arena->leases->leases[i].count != 0u && (owner == 0u || arena->leases->leases[i].owner == owner) ) return(1u);
+	if ( arena->leases == 0 || SparkSlotPoolActiveCount(&arena->leases->pool) == 0u ) return(0u);
+	if ( owner == 0u ) return(1u);
+	for (i=SparkSlotPoolNextActive(&arena->leases->pool,0u); i!=SPARK_SLOT_POOL_NONE; i=SparkSlotPoolNextActive(&arena->leases->pool,i + 1u))
+		if ( arena->leases->leases[i].owner == owner ) return(1u);
 	return(0u);
 }
 

@@ -456,15 +456,47 @@ static SparkStatus CubinRelocations(const CubinReader *reader, SparkNvrmCubin *c
 	return(SPARK_STATUS_OK);
 }
 
+static uint64_t CubinShortNameHash(const char *name)
+{
+	uint64_t hash = UINT64_C(14695981039346656037);
+	while ( *name != '\0' ) {
+		hash ^= (uint64_t)(uint8_t)(*name++);
+		hash *= UINT64_C(1099511628211);
+	}
+	return(hash);
+}
+
 static SparkStatus CubinShortNames(const CubinReader *reader, SparkNvrmCubin *cubin)
 {
-	uint32_t index,other;
-	for (index = 0u; index < cubin->kernel_count; index++) {
-		SparkNvrmShortName(cubin->kernels[index].symbol,cubin->kernels[index].name);
-		for (other = 0u; other < index; other++)
-			if ( strcmp(cubin->kernels[other].name,cubin->kernels[index].name) == 0 )
-				CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"two kernels of the image share one short name");
+	uint32_t stack_slots[256];
+	uint32_t *slots = stack_slots;
+	uint32_t index,table_size = 64u,mask;
+	if ( cubin->kernel_count == 0u ) return(SPARK_STATUS_OK);
+	if ( cubin->kernel_count > (UINT32_MAX / 4u) )
+		CUBIN_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,reader,"too many kernels for the short-name index");
+	while ( table_size < cubin->kernel_count * 2u )
+		table_size *= 2u;
+	if ( table_size > (sizeof(stack_slots) / sizeof(stack_slots[0])) ) {
+		slots = (uint32_t *)malloc((size_t)table_size * sizeof(*slots));
+		if ( slots == 0 )
+			CUBIN_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,reader,"out of host memory for the short-name index");
 	}
+	memset(slots,0xff,(size_t)table_size * sizeof(*slots));
+	mask = table_size - 1u;
+	for (index = 0u; index < cubin->kernel_count; index++) {
+		uint32_t bucket;
+		SparkNvrmShortName(cubin->kernels[index].symbol,cubin->kernels[index].name);
+		bucket = (uint32_t)(CubinShortNameHash(cubin->kernels[index].name) & mask);
+		while ( slots[bucket] != UINT32_MAX ) {
+			if ( strcmp(cubin->kernels[slots[bucket]].name,cubin->kernels[index].name) == 0 ) {
+				if ( slots != stack_slots ) free(slots);
+				CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"two kernels of the image share one short name");
+			}
+			bucket = (bucket + 1u) & mask;
+		}
+		slots[bucket] = index;
+	}
+	if ( slots != stack_slots ) free(slots);
 	for (index = 0u; index < cubin->kernel_count; index++)
 		cubin->kernels[index].symbol = 0;
 	return(SPARK_STATUS_OK);
