@@ -219,12 +219,12 @@ static bool SaIsRawPrefix(const char *buf, size_t quote_pos)
         return true;
     }
     if (len == 2u) {
-        if (memcmp(buf + start, "LR", 2u) == 0 || memcmp(buf + start, "uR", 2u) == 0) {
+        if (memcmp(buf + start, "LR", strlen("LR")) == 0 || memcmp(buf + start, "uR", strlen("uR")) == 0) {
             return true;
         }
-        return memcmp(buf + start, "UR", 2u) == 0;
+        return memcmp(buf + start, "UR", strlen("UR")) == 0;
     }
-    return len == 3u && memcmp(buf + start, "u8R", 3u) == 0;
+    return len == 3u && memcmp(buf + start, "u8R", strlen("u8R")) == 0;
 }
 
 static bool SaIsDigitSep(const char *buf, size_t tick_pos)

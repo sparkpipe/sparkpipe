@@ -301,11 +301,11 @@ static void sa_accum_size_file(
         return;
     }
     n = SaCountFileLines(child_full, fails);
-    if (strncmp(child_rel, "skl2/", 5u) == 0) {
+    if (strncmp(child_rel, "skl2/", strlen("skl2/")) == 0) {
         counts->skl2 += n;
-    } else if (strncmp(child_rel, "tools/", 6u) == 0) {
+    } else if (strncmp(child_rel, "tools/", strlen("tools/")) == 0) {
         counts->tools += n;
-    } else if (strncmp(child_rel, "runtime/device/nvrm/vendor/", 27u) == 0) {
+    } else if (strncmp(child_rel, "runtime/device/nvrm/vendor/", strlen("runtime/device/nvrm/vendor/")) == 0) {
         counts->vendor += n;
     } else {
         counts->inference += n;
@@ -533,7 +533,7 @@ typedef struct SaCppBlockState {
 
 static bool sa_is_extern_c_body(const char *t, size_t tl)
 {
-    if (tl == 12u && memcmp(t, "extern \"C\" {", 12u) == 0) {
+    if (tl == strlen("extern \"C\" {") && memcmp(t, "extern \"C\" {", tl) == 0) {
         return true;
     }
     return tl == 1u && t[0] == '}';

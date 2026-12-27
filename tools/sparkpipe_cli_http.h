@@ -177,9 +177,9 @@ static int32_t parse_http_url(const char *raw, const char *default_path, sp_url_
         return -1;
     }
     memset(out, 0, sizeof(*out));
-    if (strncmp(p, http_pfx, 7u) == 0) {
+    if (strncmp(p, http_pfx, strlen(http_pfx)) == 0) {
         p += 7u;
-    } else if (strncmp(p, https_pfx, 8u) == 0) {
+    } else if (strncmp(p, https_pfx, strlen(https_pfx)) == 0) {
         fprintf(stderr, "sparkpipe_cli: ht" "tps requires a local TLS proxy; pass an ht" "tp:// endpoint\n");
         return -1;
     }
@@ -473,7 +473,7 @@ static int32_t parse_http_status_line(const char *raw, int32_t *code_out)
     int32_t code = 0;
     uint32_t digits = 0u;
 
-    if (strncmp(p, "HTTP/", 5u) != 0) {
+    if (strncmp(p, "HTTP/", strlen("HTTP/")) != 0) {
         return -1;
     }
     p += 5u;
