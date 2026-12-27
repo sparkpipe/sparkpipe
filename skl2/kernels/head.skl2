@@ -473,7 +473,7 @@ macro draft_topk_p3_scan_emit(gt_b, eq_b, idx_base, wid, lane, tid, s_sg, s_se, 
     reg u32 my_g_ = popc(gt_b); reg u32 my_e_ = popc(eq_b); reg u32 wg_ = my_g_; reg u32 we_ = my_e_;
     warp_prefix_u32(wg_, lane); warp_prefix_u32(we_, lane); if (lane == 31) { sts32(s_sg, wid, wg_); sts32(s_se, wid, we_); } barrier();
     reg u32 gb_ = wg_ - my_g_; reg u32 eb_ = we_ - my_e_; reg u32 gt_ = 0; reg u32 et_ = 0;
-    for (reg u32 w_ = 0; w_ < 8; w_ += 1) { reg u32 sg_ = lds32(s_sg, w_); reg u32 se_ = lds32(s_se, w_); if (w_ < wid) { gb_ = gb_ + sg_; eb_ = eb_ + se_; } gt_ = gt_ + sg_; et_ = et_ + se_; }
+    smem_scan8_u32(s_sg, 0, wid, gb_, gt_); smem_scan8_u32(s_se, 0, wid, eb_, et_);
     reg u32 rem_ = lds32(s_st, 2);
     if ((gt_b | eq_b) != 0) {
         reg u32 pos_ = lds32(s_st, 1) + gb_ + ((eb_ < rem_) ? eb_ : rem_); reg u32 eu_ = eb_;

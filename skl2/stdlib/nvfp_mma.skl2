@@ -6,6 +6,38 @@
     reg f32x4 _v = lds128(sm, off);
     out_s = ((_v[0] + _v[1]) + _v[2]) + _v[3];
 }
+@export macro smem_scan8_u32(sm, off, wid, pfx, tot) {
+    unroll (_h = 0..2) {
+        reg u32x4 _v = lds128(sm, (off) + (_h << 2));
+        unroll (_w = 0..4) {
+            if (((_h << 2) + _w) < wid) { pfx = pfx + _v[_w]; }
+            tot = tot + _v[_w];
+        }
+    }
+}
+@export macro smem_pfx8_u32(sm, off, wid, pfx) {
+    unroll (_h = 0..2) {
+        reg u32x4 _v = lds128(sm, (off) + (_h << 2));
+        unroll (_w = 0..4) {
+            if (((_h << 2) + _w) < wid) { pfx = pfx + _v[_w]; }
+        }
+    }
+}
+@export macro bf16_warp_dot(a_ptr, b_ptr, dim, lane, out_sum) {
+    out_sum = 0.0f;
+    if (((dim & 7) | (a_ptr[0] & 15) | (b_ptr[0] & 15)) == 0) {
+        pipeline(2) for (reg u32 _c = lane; _c < (dim >> 3); _c += 32) {
+            reg u32x4 _vb = ldg128_stream(ptr_add(b_ptr, _c, 16));
+            reg u32x4 _va = ldg128_persist(ptr_add(a_ptr, _c, 16));
+            bf16_dot8_regs(out_sum, _vb, _va);
+        }
+    } else {
+        for (reg u32 _e = lane; _e < dim; _e += 32) {
+            out_sum = fma(bf16_lo(ldg16_persist(ptr_add(a_ptr, _e, 2))),
+                bf16_lo(ldg16_stream(ptr_add(b_ptr, _e, 2))), out_sum);
+        }
+    }
+}
 @export macro smem_sum4_u32(sm, off, out_s) {
     reg u32x4 _v = lds128(sm, off);
     out_s = ((u32_as_f32(_v[0]) + u32_as_f32(_v[1])) + u32_as_f32(_v[2])) + u32_as_f32(_v[3]);

@@ -187,7 +187,7 @@ macro rq_gate_pick_one(scores, bias_f32, chosen, expert_count, pick, ninf, out_b
 @pdl @concept(route_topk) kernel[BLOCK, 48] d41_gate_256(global u32* input_bf16, global u32* weight_bf16, global f32* bias_f32, global u32* indices_out, global f32* weights_out, u32 expert_count, u32 dimension, u32 topk, f32 route_scale) {
     shared f32 scores[512]; shared u32 chosen[16]; acqbulk(); reg u32 lane = lane_id();
     for (reg u32 exp = warp_id(); exp < expert_count; exp += 8) {
-        reg f32 total = 0.0f; reg u64 wp = ptr_add(weight_bf16, exp, dimension << 1); for (reg u32 e = lane; e < dimension; e += 32) { total = fma(bf16_lo(ldg16_persist(ptr_add(input_bf16, e, 2))), bf16_lo(ldg16_stream(ptr_add(wp, e, 2))), total); }
+        reg f32 total = 0.0f; reg u64 wp = ptr_add(weight_bf16, exp, dimension << 1); bf16_warp_dot(input_bf16, wp, dimension, lane, total);
         warp_sum_down(total); if (lane == 0) { reg f32 sp = 0.0f; reg f32 sq = 0.0f; softplus_exact_f32(total, sp); sqrt_nr1_f32(maxf(sp, 0.0f), sq); sts32(scores, exp, sq); }
     }
     barrier();
@@ -310,7 +310,7 @@ macro rq_topk_emit4(MODE, kv, base_idx, eff_n, mask, prefix, need, first, tid, s
     unroll (ti_ = 0..4) { if (base_idx + ti_ < eff_n) { reg u32 km_ = kv[ti_] & mask; if (km_ > prefix) { ge_ = ge_ | (1 << ti_); gc_ = gc_ + 1; } else if (km_ == prefix) { ge_ = ge_ | (16 << ti_); ec_ = ec_ + 1; } } }
     reg u32 gi_ = gc_; reg u32 ei_ = ec_; warp_prefix_u32(gi_, lane); warp_prefix_u32(ei_, lane); if (lane == 31) { sts32(s_mem, 4116 + wid, gi_); sts32(s_mem, 4124 + wid, ei_); } barrier();
     reg u32 gb_ = gi_ - gc_; reg u32 eb_ = ei_ - ec_; reg u32 gtot_ = 0; reg u32 etot_ = 0;
-    unroll (w_ = 0..8) { reg u32 gw_ = lds32(s_mem, 4116 + w_); reg u32 ew_ = lds32(s_mem, 4124 + w_); if (w_ < wid) { gb_ = gb_ + gw_; eb_ = eb_ + ew_; } gtot_ = gtot_ + gw_; etot_ = etot_ + ew_; }
+    smem_scan8_u32(s_mem, 4116, wid, gb_, gtot_); smem_scan8_u32(s_mem, 4124, wid, eb_, etot_);
     reg u32 rem_ = (need > seen_eq) ? (need - seen_eq) : 0; reg u32 em_ = emitted;
     unroll (ti_ = 0..4) {
         reg u32 gv_ = (ge_ >> ti_) & 1; reg u32 ev_ = (ge_ >> (ti_ + 4)) & 1; reg u32 do_w_ = 0; reg u32 sl_ = 0;
