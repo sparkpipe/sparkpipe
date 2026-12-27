@@ -461,10 +461,10 @@ import "stdlib/nvfp_mma.skl2";
     unroll (h = 0..2) {
         reg u32x4 wv_ = ldg128_persist(ptr_add(w_ptr, (v_idx << 1) + h, 16));
         unroll (j = 0..2) {
-            reg u32 k_ = (h << 1) + j; reg u32 p_ = v_in[k_]; reg f32 y0_ = 0.0f; reg f32 y1_ = 0.0f;
-            g4_norm_gain_rt(round_first, bf16_lo(p_), scale, u32_as_f32(wv_[j << 1]), y0_);
-            g4_norm_gain_rt(round_first, bf16_hi(p_), scale, u32_as_f32(wv_[(j << 1) + 1]), y1_);
-            ov_[k_] = pack_bf16x2(y0_, y1_);
+            reg u32 p_ = v_in[h * 2 + j]; reg f32 y0_ = 0.0f; reg f32 y1_ = 0.0f;
+            g4_norm_gain_rt(round_first, bf16_lo(p_), scale, u32_as_f32(wv_[j * 2]), y0_);
+            g4_norm_gain_rt(round_first, bf16_hi(p_), scale, u32_as_f32(wv_[j * 2 + 1]), y1_);
+            ov_[h * 2 + j] = pack_bf16x2(y0_, y1_);
         }
     }
     stg128(ptr_add(dst_row, v_idx, 16), ov_);
@@ -473,11 +473,11 @@ import "stdlib/nvfp_mma.skl2";
     unroll (h = 0..2) {
         reg u32 vi_ = (v_idx << 1) + h; reg u32x2 rv_ = ldg64_stream(ptr_add(res_row, vi_, 8)); reg u32x4 pw_ = ldg128_persist(ptr_add(pw_ptr, vi_, 16));
         unroll (j = 0..2) {
-            reg u32 k_ = (h << 1) + j; reg u32 p_ = p_in[k_]; reg u32 r_ = rv_[j]; reg u32 j2_ = j << 1;
-            reg f32 a0_ = bf16_lo(f32_to_bf16(bf16_lo(r_) + bf16_lo(f32_to_bf16(bf16_lo(p_) * scale * u32_as_f32(pw_[j2_])))));
-            reg f32 a1_ = bf16_lo(f32_to_bf16(bf16_hi(r_) + bf16_lo(f32_to_bf16(bf16_hi(p_) * scale * u32_as_f32(pw_[j2_ + 1])))));
+            reg u32 p_ = p_in[h * 2 + j]; reg u32 r_ = rv_[j];
+            reg f32 a0_ = bf16_lo(f32_to_bf16(bf16_lo(r_) + bf16_lo(f32_to_bf16(bf16_lo(p_) * scale * u32_as_f32(pw_[j * 2])))));
+            reg f32 a1_ = bf16_lo(f32_to_bf16(bf16_hi(r_) + bf16_lo(f32_to_bf16(bf16_hi(p_) * scale * u32_as_f32(pw_[j * 2 + 1])))));
             if (has_scalar != 0) { a0_ = a0_ * mult; a1_ = a1_ * mult; }
-            out_v[k_] = pack_bf16x2(a0_, a1_);
+            out_v[h * 2 + j] = pack_bf16x2(a0_, a1_);
         }
     }
 }

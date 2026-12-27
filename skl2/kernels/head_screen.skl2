@@ -389,11 +389,10 @@ macro head_rescore_cta(desc, s_bs, s_bc, fb, fc) {
     ureg u64 wp_ = param_u64(desc, 8);
     ureg u64 ip_ = param_u64(desc, 16);
     ureg u32 prs_ = dim_ >> 1;
-    ureg u32 prs4_ = prs_ & 0xFFFFFF80;
     for (ureg u32 sl_ = bx_ * 8 + warp_id(); sl_ < cnt_; sl_ += 256) {
         reg u32 cand_ = ldg32_stream(ptr_add(ip_, sl_, 4));
         reg f32 sc_ = 0.0f;
-        head_rescore_dot_warp(wp_, cand_, dim_ << 1, lane_id(), prs_, prs4_, dim_, sc_);
+        head_rescore_dot_warp(wp_, cand_, dim_ << 1, lane_id(), prs_, dim_, sc_);
         if (lane_id() == 0) {
             argmax_tiebreak_step(sc_, cand_, fb, fc);
         }
