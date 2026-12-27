@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "sparkpipe/spark_row_file.h"
 #include "sparkpipe/spark_error_site.h"
 
@@ -34,7 +37,7 @@ typedef struct SparkRowFileMiss
 typedef struct SparkRowFileSpan
 {
 	uint64_t first;
-	uint64_t bytes;
+	uint32_t bytes;
 	uint64_t miss_begin;
 	uint64_t miss_end;
 } SparkRowFileSpan;
@@ -529,7 +532,7 @@ static uint64_t SparkRowFilePlanSpans(SparkRowFile *file, uint64_t count)
 		if ( RowFileTryMergeSpan(prev, first, last, at) != 0 )
 			continue;
 		file->spans[spans].first = first;
-		file->spans[spans].bytes = last - first;
+		file->spans[spans].bytes = (uint32_t)(last - first);
 		file->spans[spans].miss_begin = at;
 		file->spans[spans].miss_end = at + 1u;
 		++spans;
@@ -619,6 +622,7 @@ static SparkStatus row_file_open_fd_init(
 	SparkRowFile *file, const char *path, uint32_t buffered)
 {
 	struct stat status;
+	(void)buffered;
 #if defined(O_DIRECT)
 	file->descriptor = open(path, O_RDONLY | O_CLOEXEC | (buffered != 0u ? 0 : O_DIRECT));
 #else

@@ -30,7 +30,7 @@ typedef struct StreamSlot {
     uint8_t *buffer;
     uint64_t chunk;
     uint64_t length;
-    uint32_t state;
+    uint8_t state;
     SparkStatus status;
 } StreamSlot;
 

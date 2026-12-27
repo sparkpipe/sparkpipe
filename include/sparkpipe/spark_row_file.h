@@ -18,10 +18,10 @@ typedef struct SparkRowFileOptions
 {
 	uint64_t offset;
 	uint64_t rows;
-	uint32_t row_bytes;
-	uint32_t cache_rows;
+	uint64_t row_bytes;
+	uint64_t cache_rows;
 	uint32_t workers;
-	uint32_t buffered;
+	uint8_t buffered;
 } SparkRowFileOptions;
 
 typedef struct SparkRowFileCounters
@@ -29,6 +29,10 @@ typedef struct SparkRowFileCounters
 	uint64_t requested;
 	uint64_t cached;
 	uint64_t read;
+	uint64_t row_bytes;
+	uint32_t workers;
+	uint8_t buffered;
+	uint16_t flags;
 } SparkRowFileCounters;
 
 typedef struct SparkRowFileRequest

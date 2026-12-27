@@ -42,7 +42,7 @@ typedef struct SparkWeightdStreamStats {
     uint64_t elapsed_ns;
     uint64_t wait_ns;
     uint64_t sink_ns;
-    uint32_t direct;
+    uint8_t direct;
 } SparkWeightdStreamStats;
 
 typedef struct SparkWeightdReceiptRecordCtx {

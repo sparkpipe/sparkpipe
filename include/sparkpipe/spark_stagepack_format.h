@@ -47,8 +47,8 @@ typedef struct SparkStagePackTensorShape
 {
 	uint32_t rows;
 	uint32_t columns;
-	uint32_t natural_format;
-	uint32_t layer_class;
+	uint16_t natural_format;
+	uint8_t layer_class;
 } SparkStagePackTensorShape;
 
 typedef struct SparkStagePackGeometryTable
