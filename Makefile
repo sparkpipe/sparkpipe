@@ -607,6 +607,8 @@ PYTHON_TESTS := \
 	tests/test_model_swap_drain_quiet.py \
 	tests/test_model_swap_force.py \
 	tests/test_model_swap_deactivate.py \
+	tests/test_release_rt03_11_14.py \
+	tests/test_audit1_sp02_03_05_07.py \
 	tests/test_model_swap_token.py \
 	tests/test_swap_token_shell.py \
 	tests/test_chat_frontend_switch_now.py \
