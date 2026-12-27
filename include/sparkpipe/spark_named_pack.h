@@ -17,33 +17,48 @@ extern "C" {
 #define SPARK_NAMED_PACK_MAX_SHAPE 4u
 
 typedef struct SparkNamedPackEntry {
-	char name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	char kind[SPARK_NAMED_PACK_MAX_KIND_BYTES];
-	uint64_t payload_offset;
-	uint64_t bytes;
-	uint32_t shape_count;
-	uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
+    char name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    char kind[SPARK_NAMED_PACK_MAX_KIND_BYTES];
+    uint64_t payload_offset;
+    uint64_t bytes;
+    uint32_t shape_count;
+    uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
 } SparkNamedPackEntry;
 
 typedef struct SparkNamedPack {
-	uint64_t file_bytes;
-	uint64_t payload_base;
-	uint32_t magic;
-	uint32_t version;
-	struct SparkNamedPackPrivate *private_state;
+    uint64_t file_bytes;
+    uint64_t payload_base;
+    uint32_t magic;
+    uint32_t version;
+    struct SparkNamedPackPrivate *private_state;
 } SparkNamedPack;
 
 struct SparkJsonDocument;
 
-SparkStatus SparkNamedPackOpen(const char *path, uint32_t magic, uint32_t version, uint32_t alignment,
+SparkStatus SparkNamedPackOpen(
+    const char *path,
+    uint32_t magic,
+    uint32_t version,
+    uint32_t alignment,
     SparkNamedPack *pack);
 void SparkNamedPackClose(SparkNamedPack *pack);
 const struct SparkJsonDocument *SparkNamedPackDocument(const SparkNamedPack *pack);
-SparkStatus SparkNamedPackEntryLoad(const SparkNamedPack *pack, const char *name, SparkNamedPackEntry *entry);
-SparkStatus SparkNamedPackConfigU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
-SparkStatus SparkNamedPackFormatU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
-SparkStatus SparkNamedPackTensorFieldU32(const SparkNamedPack *pack, const char *name, const char *object,
-	const char *field, uint32_t *value);
+SparkStatus SparkNamedPackEntryLoad(
+    const SparkNamedPack *pack,
+    const char *name,
+    SparkNamedPackEntry *entry);
+SparkStatus SparkPackConfigU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
+SparkStatus SparkPackFormatU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
+SparkStatus SparkPackTensorU32(
+    const SparkNamedPack *pack,
+    const char *name,
+    const char *object,
+    const char *field,
+    uint32_t *value);
+
+#define SparkNamedPackConfigU32 SparkPackConfigU32
+#define SparkNamedPackFormatU32 SparkPackFormatU32
+#define SparkNamedPackTensorFieldU32 SparkPackTensorU32
 
 #ifdef __cplusplus
 }

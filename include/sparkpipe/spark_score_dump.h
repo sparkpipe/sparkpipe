@@ -134,8 +134,19 @@ SparkStatus SparkScoreDumpShard(uint32_t vocabulary, uint32_t tp_degree, uint32_
 
 SparkStatus SparkScoreDumpKeysInitialize(SparkScoreDumpKeys *keys, uint32_t slot_count, uint32_t position_count);
 void SparkScoreDumpKeysDestroy(SparkScoreDumpKeys *keys);
-uint32_t SparkScoreDumpKeysAdvance(SparkScoreDumpKeys *keys, uint32_t slot, uint64_t sequence_id, uint32_t position,
-    uint32_t token, uint64_t *key);
+typedef struct SparkScoreKeyStep {
+	uint64_t sequence_id;
+	uint64_t *key_out;
+	uint32_t slot;
+	uint32_t position;
+	uint32_t token;
+} SparkScoreKeyStep;
+
+uint32_t SparkScoreKeysStep(SparkScoreDumpKeys *keys, const SparkScoreKeyStep *step);
+#ifndef __cplusplus
+#define SparkScoreDumpKeysAdvance(keys, slot, seq_id, pos, tok, key_out) \
+	SparkScoreKeysStep((keys), &(const SparkScoreKeyStep){(seq_id), (key_out), (slot), (pos), (tok)})
+#endif
 
 SparkStatus SparkScoreDumpTableLoad(const char *path, const char *magic, uint32_t require_ids,
     SparkScoreDumpTable *table);
@@ -146,8 +157,9 @@ const uint32_t *SparkScoreDumpTableFind(const SparkScoreDumpTable *table, uint64
 SparkStatus SparkScoreDumpOpen(const SparkScoreDumpConfig *config, SparkScoreDumpWriter *writer);
 SparkStatus SparkScoreDumpWriteRow(SparkScoreDumpWriter *writer, const SparkScoreDumpRowRecord *row,
     const uint32_t *probe_ids, const float *probe_logits);
-SparkStatus SparkScoreDumpWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
+SparkStatus SparkScoreWriteTier(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
     const float *logits);
+#define SparkScoreDumpWriteTier2 SparkScoreWriteTier
 void SparkScoreDumpNoteWave(SparkScoreDumpWriter *writer, uint32_t skipped);
 void SparkScoreDumpFail(SparkScoreDumpWriter *writer);
 SparkStatus SparkScoreDumpClose(SparkScoreDumpWriter *writer);

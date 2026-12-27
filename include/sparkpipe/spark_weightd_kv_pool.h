@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SPARKPIPE_SPARK_WEIGHTD_KV_POOL_H
+#define SPARKPIPE_SPARK_WEIGHTD_KV_POOL_H
 
 #include <stdint.h>
 
@@ -51,7 +52,8 @@ typedef struct SparkWeightdKvSharedMapping {
     int32_t device;
 } SparkWeightdKvSharedMapping;
 
-SparkStatus SparkWeightdKvPoolGranularity(uint64_t *bytes);
+SparkStatus SparkWeightdKvGranularity(uint64_t *bytes);
+#define SparkWeightdKvPoolGranularity SparkWeightdKvGranularity
 SparkStatus SparkWeightdKvPoolMap(
     const char *socket,const SparkWeightdKvPoolRequest *request,const uint64_t *chunk_offsets,
         uint64_t timeout_nanoseconds,SparkWeightdKvPoolMapping *mapping);
@@ -67,12 +69,15 @@ void SparkWeightdKvPoolUnmap(SparkWeightdKvPoolMapping *mapping);
 SparkStatus SparkWeightdKvSharedAttach(
     const char *socket,const SparkWeightdKvSharedRequest *request,uint64_t timeout_nanoseconds,
         SparkWeightdKvSharedMapping *mapping);
-SparkStatus SparkWeightdKvSharedMapChunks(
+SparkStatus SparkWeightdKvMapChunks(
     SparkWeightdKvSharedMapping *mapping,void *device_base,const uint64_t *chunk_offsets,uint64_t timeout_nanoseconds);
+#define SparkWeightdKvSharedMapChunks SparkWeightdKvMapChunks
 void SparkWeightdKvSharedUnmap(SparkWeightdKvSharedMapping *mapping);
 SparkStatus SparkWeightdKvReserveAddress(uint64_t bytes,void **base_out);
 void SparkWeightdKvFreeAddress(void *base,uint64_t bytes);
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif

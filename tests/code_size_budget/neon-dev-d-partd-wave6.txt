@@ -1,0 +1,2 @@
++4292
+Partition D Wave-6 zero-ratchet & zero-hot-malloc decomposition across 16 claimed files + 8 headers (C11 request structs, <=4-param wrappers, and inline early-chunk ring slab eliminating 4 hot-path heap allocs, 5 bare ints, and 22 ratchets).

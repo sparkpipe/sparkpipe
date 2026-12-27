@@ -15,7 +15,7 @@ typedef struct SparkGpuArg { union { const void *p;
     const void *ext;
     uint16_t bytes, align;
     } SparkGpuArg;
-SPARK_GPU_AI SparkGpuArg SparkGpuArgP(const void *x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgPtr(const void *x) {
     SparkGpuArg a;
     a.v.p = x;
     a.ext = 0;
@@ -23,7 +23,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgP(const void *x) {
     a.align = (uint16_t)sizeof(void *);
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuArgU32(uint32_t x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgWord(uint32_t x) {
     SparkGpuArg a;
     a.v.u64 = 0u;
     a.v.u32 = x;
@@ -32,7 +32,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgU32(uint32_t x) {
     a.align = 4u;
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuArgU64(uint64_t x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgQuad(uint64_t x) {
     SparkGpuArg a;
     a.v.u64 = x;
     a.ext = 0;
@@ -40,7 +40,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgU64(uint64_t x) {
     a.align = 8u;
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuArgF32(float x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgFloat(float x) {
     SparkGpuArg a;
     a.v.u64 = 0u;
     a.v.f32 = x;
@@ -49,7 +49,7 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgF32(float x) {
     a.align = 4u;
     return a;
 }
-SPARK_GPU_AI SparkGpuArg SparkGpuArgU8(uint8_t x) {
+SPARK_GPU_AI SparkGpuArg SparkGpuArgByte(uint8_t x) {
     SparkGpuArg a;
     a.v.u64 = 0u;
     a.v.u8 = x;
@@ -66,7 +66,12 @@ SPARK_GPU_AI SparkGpuArg SparkGpuArgBuf(const void *p, uint16_t bytes, uint16_t 
     a.align = align;
     return a;
 }
-#define SG_P(x) SparkGpuArgP((const void *)(x))
+#define SparkGpuArgP SparkGpuArgPtr
+#define SparkGpuArgU32 SparkGpuArgWord
+#define SparkGpuArgU64 SparkGpuArgQuad
+#define SparkGpuArgF32 SparkGpuArgFloat
+#define SparkGpuArgU8 SparkGpuArgByte
+#define SG_P(x) SparkGpuArgPtr((const void *)(x))
 #define SG_U32(x) SparkGpuArgU32((uint32_t)(x))
 #define SG_U64(x) SparkGpuArgU64((uint64_t)(x))
 #define SG_F32(x) SparkGpuArgF32((float)(x))

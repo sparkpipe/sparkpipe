@@ -106,6 +106,8 @@ struct SparkDeviceProgram {
 	uint32_t place_count;
 	uint32_t place_capacity;
 	uint32_t scratch_bytes;
+	uint8_t *scratch;
+	void *launch_arena;
 	uint64_t digest;
 	void *backend;
 	SparkDeviceProgram *next;
