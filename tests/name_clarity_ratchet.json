@@ -1608,13 +1608,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "tools/sparkpipe_pack_mistral4.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 23,
-      "wordy_func_names": 6,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "tools/sparkpipe_pack_nemotron.h": {
       "long_func_names": 0,
       "max_func_name_chars": 21,
