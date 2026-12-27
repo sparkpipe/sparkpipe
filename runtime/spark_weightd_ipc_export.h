@@ -2,20 +2,17 @@
 #define SPARKPIPE_WEIGHTD_IPC_EXPORT_H
 
 static void wd_close_staged_fds(SparkWeightdConnection *connection) {
-    for (uint32_t i = 0u; i < connection->response_fd_count; i++) {
+    for (uint32_t i = 0u; i < connection->response_fd_count; i++)
         (void)close(connection->response_fds[i]);
-    }
     connection->response_fd_count = 0u;
 }
 
 static SparkStatus wd_export_one(SparkWeightdConnection *connection, void *handle) {
     int32_t fd = -1;
-    if (connection->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX) {
+    if (connection->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX)
         return SPARK_STATUS_CAPACITY_EXCEEDED;
-    }
-    if (wd_dev_export_fd(handle, &fd) != SPARK_STATUS_OK || fd < 0) {
+    if (wd_dev_export_fd(handle, &fd) != SPARK_STATUS_OK || fd < 0)
         return SPARK_STATUS_IO_ERROR;
-    }
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
         (void)close(fd);
         return SPARK_STATUS_IO_ERROR;
@@ -30,7 +27,7 @@ static void wd_export_batch(SparkWeightdServer *server, SparkWeightdConnection *
     uint32_t count;
     result->arena_generation = request->arena_generation;
     result->batch_offset = request->batch_offset;
-    if (arena == 0) {
+    if (!arena) {
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return;
     }
@@ -39,9 +36,8 @@ static void wd_export_batch(SparkWeightdServer *server, SparkWeightdConnection *
         return;
     }
     count = arena->chunk_count - request->batch_offset;
-    if (count > SPARK_WEIGHTD_EXPORT_BATCH_MAX) {
+    if (count > SPARK_WEIGHTD_EXPORT_BATCH_MAX)
         count = SPARK_WEIGHTD_EXPORT_BATCH_MAX;
-    }
     for (uint32_t i = 0u; i < count; i++) {
         if (arena->chunk_handles[request->batch_offset + i] == 0) {
             result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
@@ -85,7 +81,7 @@ static void wd_export_lease(SparkWeightdServer *server, SparkWeightdConnection *
     res->base.batch_offset = req->batch_offset;
     res->lease_identifier = req->lease_identifier;
     res->base.status = (uint32_t)SPARK_STATUS_NOT_FOUND;
-    if (arena == 0 || arena->lazy == 0u) {
+    if (!arena || !arena->lazy) {
         return;
     }
     lease = SparkWeightdLeaseFind(arena->leases, conn->owner, req->lease_identifier);
@@ -111,9 +107,8 @@ static void wd_export_lease(SparkWeightdServer *server, SparkWeightdConnection *
     res->lease_chunk_count = count;
     for (uint32_t i = 0u;
          i < arena->chunk_count && conn->response_fd_count < SPARK_WEIGHTD_EXPORT_BATCH_MAX; i++) {
-        if (arena->needed_chunks[i] == 0u || ordinal++ < req->batch_offset) {
+        if (arena->needed_chunks[i] == 0u || ordinal++ < req->batch_offset)
             continue;
-        }
         res->chunk_indices[conn->response_fd_count] = i;
         if (arena->chunk_handles[i] == 0 ||
             wd_export_one(conn, arena->chunk_handles[i]) != SPARK_STATUS_OK) {
@@ -137,15 +132,13 @@ static uint32_t wd_on_slot_export(WdDispatchCtx *d) {
     res->arena_generation = req->arena_generation;
     res->slot_offset = req->slot_offset;
     res->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
-    if (arena == 0 || arena->lazy == 0u) {
+    if (!arena || !arena->lazy)
         return sizeof(*res);
-    }
     res->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-    if (req->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK) {
+    if (req->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK)
         return sizeof(*res);
-    }
     if ((arena->slot_count != 0u && req->slot_offset >= arena->slot_count) ||
-        (arena->slot_count == 0u && req->slot_offset != 0u)) {
+        (!arena->slot_count && req->slot_offset != 0u)) {
         return sizeof(*res);
     }
     res->chunk_bytes = arena->chunk_bytes;
@@ -168,9 +161,8 @@ static SparkStatus wd_fill_lease_slots(const SparkWeightdArena *arena, uint32_t 
     uint32_t ordinal = 0u;
     for (uint32_t i = 0u;
          i < arena->chunk_count && res->batch_count < SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX; i++) {
-        if (arena->needed_chunks[i] == 0u || ordinal++ < batch_offset) {
+        if (arena->needed_chunks[i] == 0u || ordinal++ < batch_offset)
             continue;
-        }
         if (arena->chunk_slots[i] >= arena->slot_count) {
             res->batch_count = 0u;
             return SPARK_STATUS_IO_ERROR;
@@ -194,25 +186,21 @@ static uint32_t wd_on_lease_slots(WdDispatchCtx *d) {
     res->lease_identifier = req->lease_identifier;
     res->batch_offset = req->batch_offset;
     res->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
-    if (arena == 0 || arena->lazy == 0u) {
+    if (!arena || !arena->lazy)
         return sizeof(*res);
-    }
     lease = SparkWeightdLeaseFind(arena->leases, d->conn->owner, req->lease_identifier);
-    if (lease == 0) {
+    if (lease == 0)
         return sizeof(*res);
-    }
     if (arena->slot_handles == 0) {
         res->status = (uint32_t)SPARK_STATUS_UNSUPPORTED;
         return sizeof(*res);
     }
     res->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-    if (req->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK) {
+    if (req->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK)
         return sizeof(*res);
-    }
     count = wd_count_lease_chunks(arena, lease);
-    if (count == 0u || req->batch_offset >= count) {
+    if (!count || req->batch_offset >= count)
         return sizeof(*res);
-    }
     res->lease_chunk_count = count;
     res->status = (uint32_t)wd_fill_lease_slots(arena, req->batch_offset, res);
     return sizeof(*res);
@@ -220,10 +208,13 @@ static uint32_t wd_on_lease_slots(WdDispatchCtx *d) {
 
 static uint32_t wd_on_hello(WdDispatchCtx *d) {
     SparkWeightdIpcHelloAck *ack = (SparkWeightdIpcHelloAck *)d->resp;
-    if (d->conn->hello_done != 0u || d->server->next_owner == UINT64_MAX) {
-        return 0u;
-    }
-    d->conn->owner = ++d->server->next_owner;
+    uint64_t cur = __atomic_load_n(&d->server->next_owner, __ATOMIC_RELAXED);
+    do {
+        if (d->conn->hello_done || cur == UINT64_MAX)
+            return 0u;
+    } while (!__atomic_compare_exchange_n(
+        &d->server->next_owner, &cur, cur + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
+    d->conn->owner = cur + 1u;
     d->conn->hello_done = 1u;
     SparkWeightdBuildHeader(d->resp, d->res_kind, d->req_id);
     ack->daemon_generation = d->server->daemon_generation;
@@ -280,19 +271,16 @@ static SparkStatus wd_run_acquire_record(WdDispatchCtx *d, SparkWeightdArena *ar
     const SparkWeightdIpcAcquire *acq, uint64_t *lease_id_out) {
     WdAcquireReq req = { d->server, d->conn, arena, acq->keys, acq->count };
     SparkStatus st;
-    if (acq->reserved0 != 0u) {
+    if (acq->reserved0)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
     st = wd_acquire_wset(&req, lease_id_out);
-    if (st != SPARK_STATUS_OK) {
+    if (st != SPARK_STATUS_OK)
         return st;
-    }
     st = wd_record_wset_alloc(arena, acq->keys, acq->count);
     if (st != SPARK_STATUS_OK) {
         SparkStatus rl = SparkWeightdLeaseRelease(arena->leases, d->conn->owner, *lease_id_out);
-        if (rl != SPARK_STATUS_OK) {
+        if (rl != SPARK_STATUS_OK)
             arena->failure_status = rl;
-        }
         *lease_id_out = 0u;
     }
     return st;

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "sparkpipe_pack_arena.h"
+
+static SpPackArena g_dflash2_ar;
+
 typedef struct Dflash2Args
 {
     const char *draft_dir;
@@ -73,16 +77,21 @@ static bool Dflash2EmitBf16(SpRankWriter *w, const SpCheckpoint *ckpt, const SpT
         return SpWriterAppendEntry(w, dst_name, "bf16", shape, tm->ndim, raw, bytes, false, 0.0f);
     }
     if (tm->dtype == SP_DTYPE_F32 || tm->dtype == SP_DTYPE_F16) {
-        uint16_t *buf = (uint16_t *)malloc((size_t)elems * sizeof(uint16_t));
-        if (buf == 0) {
+        const bool temp_ar = (g_dflash2_ar.base == 0);
+        const size_t bytes = (size_t)elems * sizeof(uint16_t);
+        if (temp_ar && !sp_pack_arena_init(&g_dflash2_ar, bytes + 128u)) {
             return false;
         }
-        for (uint64_t i = 0u; i < elems; ++i) {
+        uint16_t *buf = (uint16_t *)sp_pack_arena_take(&g_dflash2_ar, bytes, false);
+        bool ok = (buf != 0);
+        for (uint64_t i = 0u; ok && i < elems; ++i) {
             buf[i] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)i));
         }
-        size_t bytes = (size_t)elems * sizeof(uint16_t);
-        bool ok = SpWriterAppendEntry(w, dst_name, "bf16", shape, tm->ndim, buf, bytes, false, 0.0f);
-        free(buf);
+        ok = ok && SpWriterAppendEntry(w, dst_name, "bf16", shape, tm->ndim, buf, bytes, false, 0.0f);
+        sp_pack_arena_put(&g_dflash2_ar, buf);
+        if (temp_ar) {
+            sp_pack_arena_destroy(&g_dflash2_ar);
+        }
         return ok;
     }
     fprintf(stderr, "sparkpipe_pack pack-dflash2: unsupported target dtype %s for %s\n",
@@ -233,7 +242,7 @@ static bool Dflash2Finalize(SpRankWriter *w, const char *cfg_raw)
     if (ok) {
         printf("WROTE %s tensors=%zu\n", w->final_path, w->entry_count);
     }
-    free(cfg_json);
+    sp_heap_str_destroy(cfg_json);
     return ok;
 }
 
@@ -252,10 +261,12 @@ static int32_t SpCmdPackDflash2(int32_t argc, char **argv)
     memset(&draft_ckpt, 0, sizeof(draft_ckpt));
     memset(&target_ckpt, 0, sizeof(target_ckpt));
     memset(&w, 0, sizeof(w));
-    if (!Dflash2PrepPaths(&args, &w, &cfg_raw, &cfg_len) ||
+    if (!sp_pack_arena_init(&g_dflash2_ar, 0u) ||
+        !Dflash2PrepPaths(&args, &w, &cfg_raw, &cfg_len) ||
         !SpCheckpointLoad(args.draft_dir, &draft_ckpt) ||
         !SpCheckpointLoad(args.target_dir, &target_ckpt)) {
-        free(cfg_raw);
+        sp_heap_str_destroy(cfg_raw);
+        sp_pack_arena_destroy(&g_dflash2_ar);
         SpCheckpointDestroy(&draft_ckpt);
         SpCheckpointDestroy(&target_ckpt);
         return 1;
@@ -268,8 +279,9 @@ static int32_t SpCmdPackDflash2(int32_t argc, char **argv)
     if (!ok) {
         SpWriterCleanupPayload(&w);
     }
-    free(cfg_raw);
-    free(w.entries);
+    sp_heap_str_destroy(cfg_raw);
+    sp_writer_destroy(&w);
+    sp_pack_arena_destroy(&g_dflash2_ar);
     SpCheckpointDestroy(&target_ckpt);
     SpCheckpointDestroy(&draft_ckpt);
     return ok ? 0 : 1;

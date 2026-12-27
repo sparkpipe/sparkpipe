@@ -16,20 +16,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifndef MAP_ANONYMOUS
-#ifdef MAP_ANON
-#define MAP_ANONYMOUS MAP_ANON
-#else
-#define MAP_ANONYMOUS 0x20
-#endif
-#endif
-
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW 0
 #endif
 
 typedef struct RelMappedText {
-    char *data;
+    const char *data;
     size_t mapped_bytes;
     uint32_t text_bytes;
 } RelMappedText;
@@ -304,9 +296,7 @@ static SparkStatus rel_opt_flag(const SparkJsonDocument *doc, int32_t obj_idx, c
 static SparkStatus rel_map_file_ro(const char *path, RelMappedText *out) {
     struct stat st;
     int32_t fd;
-    size_t map_bytes;
     void *region;
-    size_t done = 0u;
     memset(out, 0, sizeof(*out));
     fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
@@ -316,46 +306,29 @@ static SparkStatus rel_map_file_ro(const char *path, RelMappedText *out) {
         close(fd);
         return SPARK_STATUS_IO_ERROR;
     }
-    if ((uint64_t)st.st_size > (uint64_t)UINT32_MAX) {
+    if ((uint64_t)st.st_size > (uint64_t)INT32_MAX) {
         close(fd);
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
-    map_bytes = (size_t)st.st_size + 1u;
-    region = mmap(NULL, map_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (region == MAP_FAILED) {
+    if (st.st_size == 0) {
         close(fd);
-        return SPARK_STATUS_CAPACITY_EXCEEDED;
+        out->data = "";
+        return SPARK_STATUS_OK;
     }
-    while (done < (size_t)st.st_size) {
-        ssize_t got = read(fd, (uint8_t *)region + done, (size_t)st.st_size - done);
-        if (got < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            munmap(region, map_bytes);
-            close(fd);
-            return SPARK_STATUS_IO_ERROR;
-        }
-        if (got == 0) {
-            break;
-        }
-        done += (size_t)got;
-    }
+    region = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (done != (size_t)st.st_size) {
-        munmap(region, map_bytes);
+    if (region == MAP_FAILED) {
         return SPARK_STATUS_IO_ERROR;
     }
-    ((char *)region)[done] = '\0';
-    out->data = (char *)region;
-    out->mapped_bytes = map_bytes;
-    out->text_bytes = (uint32_t)done;
+    out->data = (const char *)region;
+    out->mapped_bytes = (size_t)st.st_size;
+    out->text_bytes = (uint32_t)st.st_size;
     return SPARK_STATUS_OK;
 }
 
 static void rel_unmap_file_ro(RelMappedText *mapped) {
     if (mapped->data != NULL && mapped->mapped_bytes != 0u) {
-        (void)munmap(mapped->data, mapped->mapped_bytes);
+        (void)munmap((void *)(uintptr_t)mapped->data, mapped->mapped_bytes);
     }
     memset(mapped, 0, sizeof(*mapped));
 }
