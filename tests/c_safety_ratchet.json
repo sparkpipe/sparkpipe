@@ -152,10 +152,6 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 2
     },
-    "modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 3
-    },
     "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 2
@@ -171,10 +167,6 @@
     "modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
-    },
-    "modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 2
     },
     "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
       "bare_int_types": 1,
@@ -415,10 +407,6 @@
     "tools/sparkpipe_split.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "tools/sparkpipe_tool_file.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
     },
     "tools/token_prompts.c": {
       "bare_int_types": 0,

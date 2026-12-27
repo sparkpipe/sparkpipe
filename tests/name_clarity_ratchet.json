@@ -831,13 +831,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 16,
-      "wordy_func_names": 5,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c": {
       "long_func_names": 0,
       "max_func_name_chars": 30,

@@ -1107,15 +1107,6 @@
       "max_line_chars": 126,
       "packed_lines": 0
     },
-    "modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c": {
-      "tokens": 7639,
-      "lines": 499,
-      "max_func_tokens": 2251,
-      "max_func_lines": 103,
-      "long_lines": 100,
-      "max_line_chars": 314,
-      "packed_lines": 4
-    },
     "modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_model.c": {
       "tokens": 73,
       "lines": 9,
@@ -1411,15 +1402,6 @@
       "max_func_lines": 0,
       "long_lines": 1,
       "max_line_chars": 127,
-      "packed_lines": 0
-    },
-    "modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c": {
-      "tokens": 4454,
-      "lines": 337,
-      "max_func_tokens": 1436,
-      "max_func_lines": 75,
-      "long_lines": 42,
-      "max_line_chars": 201,
       "packed_lines": 0
     },
     "modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_model.c": {

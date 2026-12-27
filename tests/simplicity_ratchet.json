@@ -1233,15 +1233,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c": {
-      "max_nesting": 3,
-      "max_cognitive": 69,
-      "max_params": 9,
-      "max_bool_ops": 51,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 15,
-      "goto_count": 0
-    },
     "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
       "max_nesting": 3,
       "max_cognitive": 54,
@@ -1276,15 +1267,6 @@
       "max_bool_ops": 36,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c": {
-      "max_nesting": 3,
-      "max_cognitive": 36,
-      "max_params": 5,
-      "max_bool_ops": 31,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 9,
       "goto_count": 0
     },
     "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
