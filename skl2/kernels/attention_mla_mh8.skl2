@@ -1,0 +1,128 @@
+import "stdlib/math.skl2";
+
+macro attn_pv_pair(ah, b4, o_lo, o_hi) {
+    reg u32x4 _s_b4 = b4;
+    o_lo = hmma16816_bf16(ah, lo_u32x2(_s_b4), o_lo);
+    o_hi = hmma16816_bf16(ah, hi_u32x2(_s_b4), o_hi);
+}
+
+macro attn_score_store4(ADD, base, stride, sc) {
+    if constexpr (ADD == 0) {
+        dyn_sts32(base, f32_as_u32(sc[0]));
+        dyn_sts32(base + 1, f32_as_u32(sc[1]));
+        dyn_sts32(base + stride, f32_as_u32(sc[2]));
+        dyn_sts32(base + stride + 1, f32_as_u32(sc[3]));
+    } else {
+        dyn_sts32(base, f32_as_u32(dyn_lds32_f32(base) + sc[0]));
+        dyn_sts32(base + 1, f32_as_u32(dyn_lds32_f32(base + 1) + sc[1]));
+        dyn_sts32(base + stride, f32_as_u32(dyn_lds32_f32(base + stride) + sc[2]));
+        dyn_sts32(base + stride + 1, f32_as_u32(dyn_lds32_f32(base + stride + 1) + sc[3]));
+    }
+}
+
+macro attn_mla_rescale_acc(resc_w, lane, out_t) {
+    reg f32 lo_s_ = dyn_lds32_f32(resc_w + (lane >> 2));
+    reg f32 hi_s_ = dyn_lds32_f32(resc_w + (lane >> 2) + 8);
+    if (lo_s_ != 1.0f || hi_s_ != 1.0f) {
+        unroll (f_ = 0..8) {
+            out_t[f_][0] *= lo_s_;
+            out_t[f_][1] *= lo_s_;
+            out_t[f_][2] *= hi_s_;
+            out_t[f_][3] *= hi_s_;
+        }
+    }
+}
+
+macro plan_read_u32(plan, base_off, idx, out_val) {
+    reg u32 _pi = idx;
+    out_val = param_u32(plan, base_off + ((_pi < 64) ? (_pi << 2) : 0));
+}
+
+
+macro mla_mh8_step(q_all, kv, st, acc) {
+    reg f32 d0 = fma(q_all[0], kv[0], q_all[16] * kv[16]);
+    reg f32 d1 = fma(q_all[1], kv[1], q_all[17] * kv[17]);
+    reg f32 d2 = q_all[2] * kv[2];
+    reg f32 d3 = q_all[3] * kv[3];
+    unroll (g = 1..4) {
+        d0 = fma(q_all[g * 4], kv[g * 4], d0);
+        d1 = fma(q_all[g * 4 + 1], kv[g * 4 + 1], d1);
+        d2 = fma(q_all[g * 4 + 2], kv[g * 4 + 2], d2);
+        d3 = fma(q_all[g * 4 + 3], kv[g * 4 + 3], d3);
+    }
+    reg f32 logit = warp_sum((d0 + d1) + (d2 + d3));
+    reg f32 m_new = maxf(st[0], logit);
+    reg f32 alpha = exp2_ftz(st[0] - m_new);
+    reg f32 p = exp2_ftz(logit - m_new);
+    st[1] = fma(st[1], alpha, p);
+    st[0] = m_new;
+    unroll (i = 0..16) {
+        acc[i] = fma(p, kv[i], acc[i] * alpha);
+    }
+}
+macro mla_mh8_stage_kv(kv_ptrs, tok_cfg, smem_kv_nope, smem_kv_rope) {
+    if (tok_cfg[0] < tok_cfg[1]) {
+        reg u32 wid = warp_id();
+        reg u32 lane = lane_id();
+        reg u32x8 kn_in = ldg256_stream(ptr_add(kv_ptrs[0], tok_cfg[0], 1024));
+        reg u32 kr_in = ldg32_stream(ptr_add(kv_ptrs[1], tok_cfg[0], 128));
+        reg u32 sb = (wid << 8) + (lane << 3);
+        unroll (k = 0..8) {
+            sts32(smem_kv_nope, sb + k, kn_in[k]);
+        }
+        sts32(smem_kv_rope, (wid << 5) + lane, kr_in);
+    }
+}
+
+macro attn_scalar_online_step(sc, rmax, rsum, out_keep, out_wt) {
+    reg f32 _s_sc = sc;
+    reg f32 top_ = maxf(rmax, _s_sc);
+    out_keep = (f32_as_u32(rmax) != 0xFF800000) ? exp2_ftz((rmax - top_) * 1.4426950408889634f) : 0.0f;
+    reg f32 add_ = exp2_ftz((_s_sc - top_) * 1.4426950408889634f);
+    out_wt = bf16_lo(f32_to_bf16(add_));
+    rsum = fma(rsum, out_keep, add_);
+    rmax = top_;
+}
+
+macro sh_gqa_load_qv_step(qb0, qb1, m_bits, st, out_qv) {
+    reg u32 q00_ = ldg32_persist(ptr_add(qb0, st << 3, 4));
+    reg u32 q02_ = ldg32_persist(ptr_add(qb0, (st << 3) + 4, 4));
+    reg u32 q11_ = ldg32_persist(ptr_add(qb1, st << 3, 4));
+    reg u32 q13_ = ldg32_persist(ptr_add(qb1, (st << 3) + 4, 4));
+    reg u32 m0_ = m_bits & 2;
+    reg u32 m1_ = m_bits & 4;
+    out_qv = pack_u32x4((m0_ != 0) ? q00_ : 0, (m1_ != 0) ? q11_ : 0, (m0_ != 0) ? q02_ : 0, (m1_ != 0) ? q13_ : 0);
+}
+
+macro mla_mh8_tile(smem_kv_nope, smem_kv_rope, q_all, st, acc) {
+    reg u32 lane = lane_id();
+    reg u32 t0 = f32_as_u32(st[2]);
+    reg u32 kv_len = f32_as_u32(st[3]);
+    unroll (t = 0..8) {
+        if (t0 + t < kv_len) {
+            reg u32 sb = (t << 8) + (lane << 3);
+            reg u32 kr = lds32(smem_kv_rope, (t << 5) + lane);
+            reg f32 kv[18];
+            unroll (i = 0..8) {
+                reg u32 w_ = lds32(smem_kv_nope, sb + i);
+                kv[i * 2] = bf16_lo(w_);
+                kv[i * 2 + 1] = bf16_hi(w_);
+            }
+            kv[16] = bf16_lo(kr);
+            kv[17] = bf16_hi(kr);
+            mla_mh8_step(q_all, kv, st, acc);
+        }
+    }
+}
+
+macro mla_mh8_init_q(q_nope_bf16, q_rope_bf16, head, slog2, q_all) {
+    reg u32 lane = lane_id();
+    reg u32x8 qnp = ldg256_persist(ptr_add(ptr_add(q_nope_bf16, head * 32, 32), lane, 32));
+    reg u32 qrp = ldg32_persist(ptr_add(ptr_add(q_rope_bf16, head * 4, 32), lane, 4));
+    unroll (i = 0..8) {
+        q_all[i * 2] = bf16_lo(qnp[i]) * slog2;
+        q_all[i * 2 + 1] = bf16_hi(qnp[i]) * slog2;
+    }
+    q_all[16] = bf16_lo(qrp) * slog2;
+    q_all[17] = bf16_hi(qrp) * slog2;
+}
