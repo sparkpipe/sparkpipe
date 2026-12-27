@@ -459,34 +459,25 @@ import "stdlib/nvfp_mma.skl2";
 @export macro g4_norm_store_vec(v_in, w_ptr, v_idx, scale, round_first, dst_row) {
     reg u32x4 ov_;
     unroll (h = 0..2) {
-        reg u32x4 wv_ = ldg128_persist(ptr_add(w_ptr, v_idx * 2 + h, 16));
+        reg u32x4 wv_ = ldg128_persist(ptr_add(w_ptr, (v_idx << 1) + h, 16));
         unroll (j = 0..2) {
-            reg u32 p_ = v_in[h * 2 + j];
-            reg f32 y0_ = 0.0f;
-            reg f32 y1_ = 0.0f;
-            g4_norm_gain_rt(round_first, bf16_lo(p_), scale, u32_as_f32(wv_[j * 2]), y0_);
-            g4_norm_gain_rt(round_first, bf16_hi(p_), scale, u32_as_f32(wv_[j * 2 + 1]), y1_);
-            ov_[h * 2 + j] = pack_bf16x2(y0_, y1_);
+            reg u32 k_ = (h << 1) + j; reg u32 p_ = v_in[k_]; reg f32 y0_ = 0.0f; reg f32 y1_ = 0.0f;
+            g4_norm_gain_rt(round_first, bf16_lo(p_), scale, u32_as_f32(wv_[j << 1]), y0_);
+            g4_norm_gain_rt(round_first, bf16_hi(p_), scale, u32_as_f32(wv_[(j << 1) + 1]), y1_);
+            ov_[k_] = pack_bf16x2(y0_, y1_);
         }
     }
     stg128(ptr_add(dst_row, v_idx, 16), ov_);
 }
 @export macro g4_post_add_vec(p_in, res_row, pw_ptr, v_idx, scale, has_scalar, mult, out_v) {
     unroll (h = 0..2) {
-        reg u32x2 rv_ = ldg64_stream(ptr_add(res_row, v_idx * 2 + h, 8));
-        reg u32x4 pw_ = ldg128_persist(ptr_add(pw_ptr, v_idx * 2 + h, 16));
+        reg u32 vi_ = (v_idx << 1) + h; reg u32x2 rv_ = ldg64_stream(ptr_add(res_row, vi_, 8)); reg u32x4 pw_ = ldg128_persist(ptr_add(pw_ptr, vi_, 16));
         unroll (j = 0..2) {
-            reg u32 p_ = p_in[h * 2 + j];
-            reg u32 r_ = rv_[j];
-            reg f32 q0_ = bf16_lo(f32_to_bf16(bf16_lo(p_) * scale * u32_as_f32(pw_[j * 2])));
-            reg f32 q1_ = bf16_lo(f32_to_bf16(bf16_hi(p_) * scale * u32_as_f32(pw_[j * 2 + 1])));
-            reg f32 a0_ = bf16_lo(f32_to_bf16(bf16_lo(r_) + q0_));
-            reg f32 a1_ = bf16_lo(f32_to_bf16(bf16_hi(r_) + q1_));
-            if (has_scalar != 0) {
-                a0_ = a0_ * mult;
-                a1_ = a1_ * mult;
-            }
-            out_v[h * 2 + j] = pack_bf16x2(a0_, a1_);
+            reg u32 k_ = (h << 1) + j; reg u32 p_ = p_in[k_]; reg u32 r_ = rv_[j]; reg u32 j2_ = j << 1;
+            reg f32 a0_ = bf16_lo(f32_to_bf16(bf16_lo(r_) + bf16_lo(f32_to_bf16(bf16_lo(p_) * scale * u32_as_f32(pw_[j2_])))));
+            reg f32 a1_ = bf16_lo(f32_to_bf16(bf16_hi(r_) + bf16_lo(f32_to_bf16(bf16_hi(p_) * scale * u32_as_f32(pw_[j2_ + 1])))));
+            if (has_scalar != 0) { a0_ = a0_ * mult; a1_ = a1_ * mult; }
+            out_v[k_] = pack_bf16x2(a0_, a1_);
         }
     }
 }
@@ -728,14 +719,6 @@ import "stdlib/nvfp_mma.skl2";
     reg f32 p0 = 0.0f; reg f32 p1 = 0.0f; reg f32 p2 = 0.0f; reg f32 p3 = 0.0f;
     unroll (j = 0..4) { reg f32x4 d = (j < 2) ? cvt_e2m1x4_f32x4(w0, (j & 1) << 4) : cvt_e2m1x4_f32x4(w1, (j & 1) << 4); reg u32 v0 = av[j << 1]; reg u32 v1 = av[(j << 1) + 1]; p0 = fma(d.x, bf16_lo(v0), p0); p1 = fma(d.y, bf16_hi(v0), p1); p2 = fma(d.z, bf16_lo(v1), p2); p3 = fma(d.w, bf16_hi(v1), p3); }
     out_d = (p0 + p1) + (p2 + p3);
-}
-@export macro nvfp4_dot8(w, a, p0, p1) {
-    unroll (j_ = 0..2) {
-        reg f32x4 d_ = cvt_e2m1x4_f32x4(w, j_ << 4);
-        reg u32 v0_ = a[j_ << 1]; reg u32 v1_ = a[(j_ << 1) + 1];
-        p0 = fma(d_.x, bf16_lo(v0_), p0); p1 = fma(d_.y, bf16_hi(v0_), p1);
-        p0 = fma(d_.z, bf16_lo(v1_), p0); p1 = fma(d_.w, bf16_hi(v1_), p1);
-    }
 }
 @export macro nvfp4_gu1r(w1g, s1g, w3g, s3g, wo, a_row, chunks32, sub_lane, g, u) {
     reg f32 gu_[2]; gu_[0] = 0.0f; gu_[1] = 0.0f;

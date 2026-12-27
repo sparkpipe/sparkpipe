@@ -513,19 +513,12 @@ macro mx4_dot32(acc, sc, wv, ap) {
     reg f32 _s_sc = sc; nvfp_half(acc, _s_sc, wv[0], wv[1], ap); nvfp_half(acc, _s_sc, wv[2], wv[3], ptr_add(ap, 2, 16)); }
 macro fp8_sm_dot(acc, sc, vw, s_act, off) {
     reg f32 p_ = 0.0f;
-    unroll (h_ = 0..2) {
-        reg u32x4 av_ = lds128(s_act, off + (h_ << 2));
-        unroll (j_ = 0..2) {
-            reg f32x4 d_ = cvt_e4m3x4_f32x4(vw[h_ * 2 + j_]);
-            p_ = fma(d_[0], bf16_lo(av_[j_ * 2]), p_); p_ = fma(d_[1], bf16_hi(av_[j_ * 2]), p_);
-            p_ = fma(d_[2], bf16_lo(av_[j_ * 2 + 1]), p_); p_ = fma(d_[3], bf16_hi(av_[j_ * 2 + 1]), p_); } }
+    unroll (h_ = 0..2) { reg u32x4 av_ = lds128(s_act, off + (h_ << 2)); unroll (j_ = 0..2) { reg f32x4 d_ = cvt_e4m3x4_f32x4(vw[h_ * 2 + j_]); p_ = fma(d_[0], bf16_lo(av_[j_ * 2]), p_); p_ = fma(d_[1], bf16_hi(av_[j_ * 2]), p_); p_ = fma(d_[2], bf16_lo(av_[j_ * 2 + 1]), p_); p_ = fma(d_[3], bf16_hi(av_[j_ * 2 + 1]), p_); } }
     acc = fma(sc, p_, acc); }
 macro nv4_sm_half(acc, sc, w0, w1, s_buf, off) {
-    reg f32 p_ = 0.0f;
-    reg u32x4 a_ = lds128(s_buf, off);
+    reg f32 p_ = 0.0f; reg u32x4 a_ = lds128(s_buf, off);
     unroll (k_ = 0..4) { reg f32x2 d_ = cvt_e2m1x2_f32x2(w0 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_[k_]), p_); p_ = fma(d_.y, bf16_hi(a_[k_]), p_); }
-    a_ = lds128(s_buf, off + 4);
-    unroll (k_ = 0..4) { reg f32x2 d_ = cvt_e2m1x2_f32x2(w1 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_[k_]), p_); p_ = fma(d_.y, bf16_hi(a_[k_]), p_); }
+    a_ = lds128(s_buf, off + 4); unroll (k_ = 0..4) { reg f32x2 d_ = cvt_e2m1x2_f32x2(w1 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_[k_]), p_); p_ = fma(d_.y, bf16_hi(a_[k_]), p_); }
     acc = fma(sc, p_, acc); }
 macro moe_cell_skinny_loop(BATCH, base, tile_stride, t0, t1, sub, act, srow, in_dim, cnt, acc) {
     unroll (r = 0..BATCH) { acc[r] = 0.0f; }

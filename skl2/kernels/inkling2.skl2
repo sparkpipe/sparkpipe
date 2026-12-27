@@ -160,8 +160,8 @@ instantiate ink2_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
         if ((mode & 1) != 0) { v = v * u32_as_f32(ldg32_persist(ptr_add(scale_f32, head * head_dim + tid, 4))); } }
     reg f32 sq = v * v; reg u32 wid = warp_id(); reg u32 lane = lane_id();
     warp_sum_down(sq); if (lane == 0) { sts32(sh_red, wid, sq); } barrier();
-    reg f32x4 rv = lds128(sh_red, 0);
-    reg f32 tot = (((rv[0] + rv[1]) + rv[2]) + rv[3]);
+    reg f32 tot = 0.0f;
+    smem_sum4_pair(sh_red, 0, tot);
     if (tid < head_dim) {
         reg f32 factor = 1.0f;
         if ((mode & 4) != 0) { rsqrt_exact_div(tot, u32_to_f32(head_dim), eps, factor); }
@@ -727,13 +727,14 @@ instantiate ink2_elem_tpl<3, 32> as ink2_copy_f32;
     preexit();
 }
 macro ink2_w1w3_mxfp8_1r(w1_e, s1_e, w3_e, s3_e, wo, a_row, ch16, sub_lane, g0, u0) {
-    reg f32 gu_[2]; gu_[0] = 0.0f; gu_[1] = 0.0f; reg u32 _wo = wo;
+    reg f32 gu_[2]; gu_[0] = 0.0f; gu_[1] = 0.0f;
     pipeline(2) for (reg u32 _c = sub_lane; _c < ch16; _c += 8) {
-        reg u32x4 _w1 = ldg128_stream(ptr_add(w1_e, _wo + _c, 16));
-        reg u32x4 _w3 = ldg128_stream(ptr_add(w3_e, _wo + _c, 16));
+        reg u32x4 _w1 = ldg128_stream(ptr_add(w1_e, wo + _c, 16));
+        reg u32x4 _w3 = ldg128_stream(ptr_add(w3_e, wo + _c, 16));
         reg u32 _ci = _c;
-        reg u32 _si = (_wo + _ci) >> 1;
-        fp8_pair_w(gu_, pack_u32x2(ldg8_persist(ptr_add(s1_e, _si, 1)) << 23, ldg8_persist(ptr_add(s3_e, _si, 1)) << 23), _w1, _w3, ptr_add(a_row, _ci << 1, 16));
+        reg u32 _si = (wo + _ci) >> 1;
+        fp8_pair_w(gu_, pack_u32x2(ldg8_persist(ptr_add(s1_e, _si, 1)) << 23, ldg8_persist(ptr_add(s3_e, _si, 1)) << 23),
+            _w1, _w3, ptr_add(a_row, _ci << 1, 16));
     }
     g0 = gu_[0]; u0 = gu_[1]; }
 macro ink2_w2_dot1(IS_MXFP8, w_e, sc_e, wo, a_row, ch_n, sub_lane, acc0) {
@@ -822,7 +823,8 @@ macro ink2_mma_epilogue(IS_MXFP8, FUSED, MAX_M_TILES, w1_scale_blob, w3_scale_bl
         }
     } }
 @pdl @concept(moe) template kernel[256, REGS] ink2_moe_mma_tpl<IS_MXFP8, FUSED, MAX_M_TILES, K_HALF, STAGES, REGS>(
-    global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob, global u32* act, global u32* output,
+    global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob,
+    global u32* act, global u32* output,
     global u32* group_row_offset, global u32* route_src, u32 groups, u32 input_dim, u32 output_dim, f32 gate_cap, f32 up_cap) {
     shared u32 smem[STAGES * (MAX_M_TILES * (1024 >> K_HALF) + ((2048 >> K_HALF) << IS_MXFP8))];
     acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();

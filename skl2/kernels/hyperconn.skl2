@@ -41,12 +41,12 @@ instantiate hc_inject_norm_tpl<0, 1, 64> as hc_group_rmsnorm_256_w2048; instanti
     reg f32 acc[RG]; unroll (r = 0..RG) { acc[r] = 0.0f; }
     pipeline(RG == 1 ? 3 : 2) for (reg u32 c = tid_x(); c < chunks; c += THREADS) { reg u32x4 vw = ldg128_stream(ptr_add(w0, c, 16)); reg u32 ci = c; if constexpr (RG == 1) { bf16_dot8_acc(acc[0], vw, ldg128_persist(ptr_add(a_base, ci, 16))); } else { reg f32 wf_[8]; bf16_unpack8_f32(vw, wf_); reg u64 ac = ptr_add(a_base, ci, 16); unroll (r = 0..RG) { bf16_dot8_wf_acc(acc[r], wf_, ldg128_persist((r > 0 && r < count) ? ptr_add(ac, r, row_b) : ac)); } } }
     unroll (r = 0..RG) { acc[r] = warp_sum(acc[r]); } reg f32 s_f = u32_to_f32(streams); reg f32 inv_s = 0.0f; rcp_nr1_f32(s_f, inv_s);
-    if constexpr (THREADS > 32) { if (lane_id() == 0) { unroll (r = 0..RG) { sts32(partial, warp_id() * RG + r, acc[r]); } } barrier(); }
+    if constexpr (THREADS > 32) { if (lane_id() == 0) { unroll (r = 0..RG) { sts32(partial, r * (THREADS / 32) + warp_id(), acc[r]); } } barrier(); }
     if (tid_x() == 0) {
         unroll (r = 0..RG) {
             reg f32 sum = acc[r];
-            if constexpr (THREADS == 256 && RG == 1) { smem_sum8_f32(partial, 0, sum); }
-            else if constexpr (THREADS > 32) { sum = lds32(partial, r); unroll (w = 1..(THREADS / 32)) { sum = sum + lds32(partial, w * RG + r); } }
+            if constexpr (THREADS == 256) { smem_sum8_f32(partial, r << 3, sum); }
+            else if constexpr (THREADS == 128) { smem_sum4_pair(partial, r << 2, sum); }
             if (r < count) { reg f32 v0 = bf16_lo(f32_to_bf16(sum)); if (n0 < low_rank) { reg f32 gv = 0.0f; hyper_gate_f32(v0, s_f, inv_s, gv); stg16(ptr_add(ptr_add(hc_low, first_row + r, low_rank << 1), n0, 2), f32_to_bf16(gv)); } else { reg f32 iv = 0.0f; hyper_inject_weight_f32(v0, s_f, inv_s, iv); stg32(ptr_add(ptr_add(hc_inject, first_row + r, streams << 2), n0 - low_rank, 4), f32_as_u32(iv)); } }
         }
     }

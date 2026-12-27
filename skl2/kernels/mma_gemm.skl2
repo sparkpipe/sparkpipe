@@ -149,8 +149,8 @@ macro qsmalln_store_red(DYN_SMEM, smem, rbase, v0, v1) {
     qsmalln_st(DYN_SMEM, smem, rbase, v0[0]); qsmalln_st(DYN_SMEM, smem, rbase + 4, v0[1]); qsmalln_st(DYN_SMEM, smem, rbase + 512, v0[2]); qsmalln_st(DYN_SMEM, smem, rbase + 516, v0[3]); qsmalln_st(DYN_SMEM, smem, rbase + 32, v1[0]);
     qsmalln_st(DYN_SMEM, smem, rbase + 36, v1[1]); qsmalln_st(DYN_SMEM, smem, rbase + 544, v1[2]); qsmalln_st(DYN_SMEM, smem, rbase + 548, v1[3]); }
 macro qsmalln_sum4(DYN_SMEM, smem, base, out_s) {
-    if constexpr (DYN_SMEM == 1) { reg f32x4 v_ = dyn_lds128_f32(base); out_s = ((v_[0] + v_[1]) + v_[2]) + v_[3]; }
-    else { reg u32x4 v_ = lds128(smem, base); out_s = ((u32_as_f32(v_[0]) + u32_as_f32(v_[1])) + u32_as_f32(v_[2])) + u32_as_f32(v_[3]); } }
+    if constexpr (DYN_SMEM == 1) { dyn_sum4_f32(base, out_s); }
+    else { smem_sum4_u32(smem, base, out_s); } }
 macro qsmalln_kstep(FUSED, MF, st, a_off, bg_off, bu_off, acc_g, acc_u) {
     unroll (ks = 0..4) {
         reg u32x4 bg = ldsm_x4(st + (bg_off[0] ^ (ks << 5))); reg u32x4 bu = pack_u32x4(0, 0, 0, 0); if constexpr (FUSED == 1) { bu = ldsm_x4(st + (bu_off[0] ^ (ks << 5))); }
@@ -171,7 +171,7 @@ macro qsmalln_kstep(FUSED, MF, st, a_off, bg_off, bu_off, acc_g, acc_u) {
         qsmalln_kstep(FUSED, TILE_M / 16, st, a_off, bg_off, bu_off, acc_g, acc_u); cur = cur ^ 1; }
     depbar_le(0); barrier();
     unroll (i = 0..(TILE_M / 16)) {
-        reg u32 rb = ((((i << 4) + (lane >> 2)) * 16 + ((lane & 3) << 1)) << 2) + wid; qsmalln_store_red(DYN_SMEM, smem, rb, acc_g[i * 2], acc_g[i * 2 + 1]);
+        reg u32 rb = (((i << 4) + (lane >> 2)) << 6) + ((lane & 3) << 3) + wid; qsmalln_store_red(DYN_SMEM, smem, rb, acc_g[i * 2], acc_g[i * 2 + 1]);
         if constexpr (FUSED == 1) { qsmalln_store_red(1, smem, TILE_M * 64 + rb, acc_u[i * 2], acc_u[i * 2 + 1]); } }
     barrier();
     for (reg u32 idx = tid; idx < TILE_M * 16; idx += 128) {
@@ -356,8 +356,7 @@ macro k3_situ_store_pair(out_ptr, r, col, channels, g0, g1, u0, u1, beta, lin_be
         if (param_u32(args, 80) > 1 && (col >> 6) >= t1_ft) {
             ft = t1_ft; tgt_n = param_u32(args, 64); stride = param_u32(args, 68); coff = param_u32(args, 72); f32_nz = param_u32(args, 56) | param_u32(args, 60); of32 = param_u64(args, 56); ob16 = param_u64(args, 48); }
         reg u32 local_c = col - (ft << 6); if (local_c >= tgt_n) { preexit(); return; } reg u32 split_k = param_u32(args, 96); reg u32 tc4 = total_cols << 2; reg u64 src = ptr_add(ptr_add(param_u64(args, 120), row, tc4), col, 4);
-        reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
-        pipeline(2) for (reg u32 sk = 0; sk < split_k; sk += 1) { reg u32x2 v = ldg64_stream(ptr_add(src, sk * rows, tc4)); s0 = s0 + u32_as_f32(v[0]); s1 = s1 + u32_as_f32(v[1]); }
+        reg f32 s0 = 0.0f; reg f32 s1 = 0.0f; pipeline(2) for (reg u32 sk = 0; sk < split_k; sk += 1) { reg u32x2 v = ldg64_stream(ptr_add(src, sk * rows, tc4)); s0 = s0 + u32_as_f32(v[0]); s1 = s1 + u32_as_f32(v[1]); }
         reg u32 oc = coff + local_c; reg u32 rem_ = tgt_n - local_c;
         if (f32_nz != 0) { k3_mma_store_f32_pair(ptr_add(of32, oc, 4), row, stride << 2, rem_, s0, s1); }
         else { k3_mma_store_bf16_pair(ptr_add(ob16, row, stride << 1), oc, rem_, pack_bf16x2(s0, s1)); } } else {
