@@ -1,0 +1,2 @@
++3598
+Add Ling-3.3-flash support: post-pool LayerNorm and leading interleaved RoPE in spark_indexer_score_pooled (+2801 inference) plus layer_group_size array, w_kc/w_vc transpose, and CSA indexer packing in pack-ling (+743 tools).
