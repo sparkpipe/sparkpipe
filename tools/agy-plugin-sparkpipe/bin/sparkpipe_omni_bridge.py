@@ -20,10 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-TAILSCALE_SPINE_MCP_URLS: Tuple[str, ...] = (
-    "http://100.84.14.59:18971/mcp",
-    "http://100.110.88.108:18971/mcp",
-)
+TAILSCALE_SPINE_HOSTS: Tuple[str, ...] = ("100.84.14.59", "100.110.88.108")
 
 
 def _state_dir() -> Path:
@@ -31,25 +28,19 @@ def _state_dir() -> Path:
 
 
 def _load_omni_token(state_dir: Optional[Path] = None) -> str:
-    env_tok = os.environ.get("SPARKPIPE_MCP_DEV_TOKEN", "").strip()
-    if env_tok:
+    if env_tok := os.environ.get("SPARKPIPE_MCP_DEV_TOKEN", "").strip():
         return env_tok
     kf = (state_dir or _state_dir()) / "keys" / "omni_dev.key"
-    if kf.is_file():
-        return kf.read_text(encoding="utf-8", errors="replace").strip()
-    return ""
+    return kf.read_text(encoding="utf-8", errors="replace").strip() if kf.is_file() else ""
 
 
 def resolve_omni_urls(state_dir: Optional[Path] = None) -> Tuple[List[str], str]:
     tok = _load_omni_token(state_dir)
-    explicit = os.environ.get("SPARKPIPE_OMNI_MCP_URL", "").strip()
-    if explicit:
+    if explicit := os.environ.get("SPARKPIPE_OMNI_MCP_URL", "").strip():
         return [explicit], tok
-    urls: List[str] = []
     if tok:
-        urls.append(f"https://sparkpipe.ai/mcp_dev_{tok}/v1")
-    urls.extend(TAILSCALE_SPINE_MCP_URLS)
-    return urls, tok
+        return [*(f"http://{h}:18972/mcp_dev_{tok}/v1" for h in TAILSCALE_SPINE_HOSTS), f"https://sparkpipe.ai/mcp_dev_{tok}/v1"], tok
+    return [f"http://{h}:18971/mcp" for h in TAILSCALE_SPINE_HOSTS], ""
 
 
 def normalize_spine_tool_args(tool_name: str, raw_args: Dict[str, Any]) -> Dict[str, Any]:
@@ -71,6 +62,8 @@ def normalize_spine_tool_args(tool_name: str, raw_args: Dict[str, Any]) -> Dict[
         sym = ad.get("symbol_or_pattern") if ad.get("symbol_or_pattern") is not None else ad.get("query")
         if sym is not None:
             ad.setdefault("symbol_or_pattern", str(sym))
+    elif tool_name == "memcore_get_lens" and not ad.get("max_budget_bytes"):
+        ad["max_budget_bytes"] = 16384
     return ad
 
 
@@ -254,14 +247,17 @@ BATCH_TOOL_SCHEMA: Dict[str, Any] = {
 
 class OmniBridgeClient:
     def __init__(self, urls: Optional[List[str]] = None, token: str = "", db_path: Optional[Path] = None, timeout: float = 30.0) -> None:
+        self._explicit = urls is not None
         resolved_urls, resolved_tok = resolve_omni_urls()
-        self.urls = list(urls or resolved_urls)
+        self.urls = list(urls) if urls is not None else resolved_urls
         self.token = token if urls is not None else resolved_tok
         self.timeout = timeout
         self.session_id: Optional[str] = None
         self.batch_store = LocalMemcoreBatchStore(db_path)
 
     def _post_raw(self, payload: Dict[str, Any]) -> Tuple[int, str, Optional[Dict[str, Any]]]:
+        if not self._explicit:
+            self.urls, self.token = resolve_omni_urls()
         raw = json.dumps(payload).encode("utf-8")
         last_err = "no omni urls configured"
         for url in self.urls:
@@ -296,7 +292,7 @@ class OmniBridgeClient:
             except urllib.error.HTTPError as exc:
                 eb = exc.read().decode("utf-8", errors="replace")[:400]
                 last_err = f"HTTP {exc.code} on {url}: {eb}"
-                if exc.code in (401, 403) and len(self.urls) > 1:
+                if exc.code in (401, 403, 404, 502, 503, 504) and len(self.urls) > 1:
                     continue
             except Exception as exc:
                 last_err = f"{url}: {exc}"
