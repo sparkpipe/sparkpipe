@@ -59,14 +59,24 @@ static int32_t compare_group(const void *a, const void *b)
 	return left->kind < right->kind ? -1 : (left->kind > right->kind ? 1 : 0);
 }
 
+static void *manifest_open_array(size_t count, size_t elem)
+{
+	return calloc(count, elem);
+}
+
+static void manifest_free_ptr(void *ptr)
+{
+	free(ptr);
+}
+
 void SparkWeightdManifestDestroy(SparkWeightdManifest *manifest)
 {
 	if (manifest == 0) {
 		return;
 	}
-	free(manifest->ranges);
-	free(manifest->groups);
-	free(manifest->spine);
+	manifest_free_ptr(manifest->ranges);
+	manifest_free_ptr(manifest->groups);
+	manifest_free_ptr(manifest->spine);
 	memset(manifest, 0, sizeof(*manifest));
 }
 
@@ -83,7 +93,7 @@ static SparkStatus read_ranges(FILE *file, uint64_t pack_bytes, SparkWeightdMani
 		range->kind = read_u32_le(record + 8u);
 		range->offset = read_u64_le(record + 16u);
 		range->bytes = read_u64_le(record + 24u);
-		memcpy(range->digest, record + 32u, 16u);
+		memcpy(range->digest, record + 32u, sizeof(range->digest));
 		if (read_u32_le(record + 12u) != 0u || range->bytes == 0u ||
 			range->bytes > SPARK_WEIGHTD_EXPERT_BYTES_MAX) {
 			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
@@ -101,7 +111,7 @@ static SparkStatus read_ranges(FILE *file, uint64_t pack_bytes, SparkWeightdMani
 static SparkStatus build_spine(SparkWeightdManifest *out, uint64_t pack_bytes)
 {
 	uint64_t cursor = 0u;
-	out->spine = (SparkWeightdSpan *)calloc(out->range_count + 1u, sizeof(*out->spine));
+	out->spine = (SparkWeightdSpan *)manifest_open_array(out->range_count + 1u, sizeof(*out->spine));
 	if (out->spine == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -190,8 +200,8 @@ static SparkStatus load_manifest(const char *path, FILE *file, uint64_t pack_byt
 			(uint64_t)SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	out->ranges = (SparkWeightdRange *)calloc(out->range_count + 1u, sizeof(*out->ranges));
-	out->groups = (SparkWeightdRangeGroup *)calloc(out->range_count + 1u, sizeof(*out->groups));
+	out->ranges = (SparkWeightdRange *)manifest_open_array(out->range_count + 1u, sizeof(*out->ranges));
+	out->groups = (SparkWeightdRangeGroup *)manifest_open_array(out->range_count + 1u, sizeof(*out->groups));
 	if (out->ranges == 0 || out->groups == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -346,7 +356,7 @@ static SparkStatus count_manifest_chunks(const SparkWeightdManifest *manifest,
 	if (manifest->range_count == 0u) {
 		return SPARK_STATUS_OK;
 	}
-	ChunkSpan *spans = (ChunkSpan *)calloc(manifest->range_count, sizeof(*spans));
+	ChunkSpan *spans = (ChunkSpan *)manifest_open_array(manifest->range_count, sizeof(*spans));
 	if (spans == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -357,7 +367,7 @@ static SparkStatus count_manifest_chunks(const SparkWeightdManifest *manifest,
 			continue;
 		}
 		if (range->bytes == 0u || range->bytes > (UINT64_MAX - range->offset)) {
-			free(spans);
+			manifest_free_ptr(spans);
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
 		spans[count].first = range->offset / chunk_bytes;
@@ -366,7 +376,7 @@ static SparkStatus count_manifest_chunks(const SparkWeightdManifest *manifest,
 	}
 	qsort(spans, count, sizeof(*spans), compare_chunk_span);
 	*chunks_out = sum_merged_spans(spans, count);
-	free(spans);
+	manifest_free_ptr(spans);
 	return SPARK_STATUS_OK;
 }
 

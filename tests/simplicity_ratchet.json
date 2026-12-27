@@ -912,7 +912,7 @@
     "model-families/k3/device/k3_device_stage.c": {
       "max_nesting": 4,
       "max_cognitive": 28,
-      "max_params": 5,
+      "max_params": 4,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
@@ -1683,15 +1683,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/spark_expert_working_set.c": {
-      "max_nesting": 2,
-      "max_cognitive": 15,
-      "max_params": 7,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/spark_weightd.c": {
       "max_nesting": 2,
       "max_cognitive": 8,
@@ -1761,15 +1752,6 @@
       "max_params": 11,
       "max_bool_ops": 11,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/stage_module_claims.c": {
-      "max_nesting": 2,
-      "max_cognitive": 9,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -1910,7 +1892,7 @@
     },
     "skl2/kernels/hyperconn.skl2": {
       "max_nesting": 4,
-      "max_cognitive": 27,
+      "max_cognitive": 26,
       "max_params": 20,
       "max_bool_ops": 1,
       "max_ternary_depth": 2,
@@ -2063,8 +2045,8 @@
     },
     "skl2/kernels/stage_mem.skl2": {
       "max_nesting": 4,
-      "max_cognitive": 42,
-      "max_params": 27,
+      "max_cognitive": 35,
+      "max_params": 23,
       "max_bool_ops": 2,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,

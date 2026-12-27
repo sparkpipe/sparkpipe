@@ -93,7 +93,7 @@
       "hot_heap_allocs": 26
     },
     "inference/runner/stage_serving_adapter.c": {
-      "bare_int_types": 26,
+      "bare_int_types": 19,
       "hot_heap_allocs": 21
     },
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
@@ -276,10 +276,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 41
     },
-    "runtime/named_pack.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 8
-    },
     "runtime/pack/driver_compiler.c": {
       "bare_int_types": 31,
       "hot_heap_allocs": 57
@@ -296,21 +292,9 @@
       "bare_int_types": 5,
       "hot_heap_allocs": 19
     },
-    "runtime/spark_expert_working_set.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 5
-    },
-    "runtime/spark_weightd_attach.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
-    },
     "runtime/spark_weightd_direct.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 7
-    },
-    "runtime/spark_weightd_kv_pool.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 8
     },
     "runtime/spark_weightd_lazy_pack.c": {
       "bare_int_types": 0,
@@ -320,10 +304,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 5
     },
-    "runtime/spark_weightd_manifest.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 9
-    },
     "runtime/spark_weightd_receipt.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 1
@@ -331,10 +311,6 @@
     "runtime/spark_weightd_spine.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "runtime/spark_weightd_worker.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 1
     },
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
