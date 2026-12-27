@@ -444,14 +444,14 @@ macro hy4_hc_post_dot_tile_body(HAS_POST, streams, post_in, partial_in, fn, hc_p
 instantiate hy4_hc_post_dot_tpl<0, 0, 40> as hy4_hc_post_dot_small_p0; instantiate hy4_hc_post_dot_tpl<1, 0, 40> as hy4_hc_post_dot_small_p1;
 instantiate hy4_hc_post_dot_tpl<0, 1, 40> as hy4_hc_post_dot_tile_p0; instantiate hy4_hc_post_dot_tpl<1, 1, 40> as hy4_hc_post_dot_tile_p1;
 macro hy4_hc_mix_gates(s_red, width, base, scale, norm_eps, hc_eps, post_mag, s_w, post_out, row) {
-    reg f32 tot[9]; unroll (m = 0..9) { tot[m] = 0.0f; unroll (w = 0..8) { tot[m] = tot[m] + lds32(s_red, (m << 3) + w); } }
+    reg f32 tot[9]; unroll (m = 0..9) { smem_sum8_f32(s_red, m << 3, tot[m]); }
     reg f32 inv = 0.0f; rsqrt_exact_div(tot[8], u32_to_f32(width << 2), norm_eps, inv); reg f32 sc0 = u32_as_f32(ldg32_persist(scale)); reg f32 sc1 = u32_as_f32(ldg32_persist(ptr_add(scale, 1, 4)));
     unroll (s = 0..4) {
         reg f32 sg0 = 0.0f; sigmoid_exact_f32(fma(tot[s] * inv, sc0, u32_as_f32(ldg32_persist(ptr_add(base, s, 4)))), sg0); sts32(s_w, s, sg0 + hc_eps);
         reg f32 sg1 = 0.0f; sigmoid_exact_f32(fma(tot[4 + s] * inv, sc1, u32_as_f32(ldg32_persist(ptr_add(base, 4 + s, 4)))), sg1); stg32(ptr_add(post_out, (row << 2) + s, 4), f32_as_u32(post_mag * sg1 + hc_eps)); } }
 macro hy4_hc_load_st(FROM_SMEM, st4, idx, out_v) { if constexpr (FROM_SMEM == 1) { out_v = dyn_lds128(idx << 2); } else { out_v = ldg128_stream(ptr_add(st4, idx, 16)); } }
 macro hy4_hc_mix_norm_epilogue(FROM_SMEM, st4, s_w, norm_w, out4, sq_wave, norm_red, width, norm_eps, tid, wid, lane) {
-    reg f32 wr[4]; unroll (s = 0..4) { wr[s] = lds32(s_w, s); } ureg u32 vecs = width >> 3; reg u32x4 staged[4]; reg f32 total_sq = 0.0f;
+    reg f32x4 wr = lds128(s_w, 0); ureg u32 vecs = width >> 3; reg u32x4 staged[4]; reg f32 total_sq = 0.0f;
     unroll (sl = 0..4) {
         ureg u32 wb = sl << 11;
         if (wb < width) {
@@ -473,7 +473,7 @@ macro hy4_hc_mix_norm_epilogue(FROM_SMEM, st4, s_w, norm_w, out4, sq_wave, norm_
     } else {
         if constexpr (MODE == 1) {
             if (tid < 4) { sts32(s_p, tid, u32_as_f32(ldg32_persist(ptr_add(ptr_add(post_in, row, 16), tid, 4)))); } barrier();
-            reg f32 p[4]; unroll (s = 0..4) { p[s] = lds32(s_p, s); } ureg u64 part4 = ptr_add(partial_in, row, vecs << 4);
+            reg f32x4 p = lds128(s_p, 0); ureg u64 part4 = ptr_add(partial_in, row, vecs << 4);
             for (reg u32 v = tid; v < vecs; v += 256) {
                 reg u32x4 pv = ldg128_stream(ptr_add(part4, v, 16));
                 unroll (s = 0..4) { reg u32 kv = s * vecs + v; reg u32x4 sv = ldg128_stream(ptr_add(st4, kv, 16)); unroll (k = 0..4) { sv[k] = pack_bf16x2(fma(p[s], bf16_lo(pv[k]), bf16_lo(sv[k])), fma(p[s], bf16_hi(pv[k]), bf16_hi(sv[k]))); } stg128(ptr_add(st4, kv, 16), sv); dyn_sts128(kv << 2, sv); } }
@@ -495,7 +495,7 @@ instantiate hy4_hc_mix_tpl<0, 40> as hy4_hc_fused_single_pass_p0; instantiate hy
 @concept(hyperconn) @pdl template kernel[256, 64] draft_ds41_collapse_rms_tpl<IS_QDQ>(global u32* streams, global f32* pre_rows, global u32* weight, global u32* out0, global u32* out1, u32 hidden, f32 eps) {
     shared f32 red[8]; shared f32 pre[4]; acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x();
     reg u64 src = ptr_add(streams, row, hidden << 3); reg u64 o0r = ptr_add(out0, row, hidden << 1); reg u64 o1r = ptr_add(out1, row, hidden << 1); if (tid < 4) { sts32(pre, tid, u32_as_f32(ldg32_persist(ptr_add(ptr_add(pre_rows, row, 16), tid, 4)))); } barrier();
-    reg f32 p0 = lds32(pre, 0); reg f32 p1 = lds32(pre, 1); reg f32 p2 = lds32(pre, 2); reg f32 p3 = lds32(pre, 3); reg f32 tot = 0.0f;
+    reg f32x4 pv = lds128(pre, 0); reg f32 p0 = pv[0]; reg f32 p1 = pv[1]; reg f32 p2 = pv[2]; reg f32 p3 = pv[3]; reg f32 tot = 0.0f;
     for (reg u32 i = tid; i < hidden; i += 256) {
         reg f32 c = fma(p3, bf16_lo(ldg16_persist(ptr_add(src, hidden * 3 + i, 2))), fma(p2, bf16_lo(ldg16_persist(ptr_add(src, (hidden << 1) + i, 2))), fma(p1, bf16_lo(ldg16_persist(ptr_add(src, hidden + i, 2))), p0 * bf16_lo(ldg16_persist(ptr_add(src, i, 2))))));
         reg u32 c16 = f32_to_bf16(c); if constexpr (IS_QDQ == 0) { stg16(ptr_add(o0r, i, 2), c16); } reg f32 cf = bf16_lo(c16); tot = fma(cf, cf, tot); }
