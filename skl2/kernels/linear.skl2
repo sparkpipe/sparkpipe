@@ -3,12 +3,6 @@ import "stdlib/epilogues.skl2";
 import "stdlib/math.skl2";
 import "stdlib/skinny_r1.skl2";
 const LANES = 32; const BLOCK128 = 128; const BLOCK256 = 256;
-macro bf16_dot4_half(a0, b0, w0, w1, ap) {
-    unroll (k = 0..4) {
-        reg u32x2 av_ = ldg64_persist(ptr_add(ap, k, 8));
-        unroll (j = 0..2) {
-            a0 = fma(bf16_hi(w0[k * 2 + j]), bf16_hi(av_[j]), fma(bf16_lo(w0[k * 2 + j]), bf16_lo(av_[j]), a0));
-            b0 = fma(bf16_hi(w1[k * 2 + j]), bf16_hi(av_[j]), fma(bf16_lo(w1[k * 2 + j]), bf16_lo(av_[j]), b0)); } } }
 macro fp4_dot8_pair(p0, q0, w0_w, w1_w, ap) {
     reg u32x4 av_ = ldg128_persist(ap);
     unroll (k = 0..2) {
@@ -26,13 +20,16 @@ macro apply_epilogue_and_store(E, out_ptr, aux_ptr, out_idx, val) {
 macro gemv_warp_store_pair(E, out_bf16, aux_bf16, base_o, v0, v1, lane) {
     reg f32 t0_ = warp_sum(v0); reg f32 t1_ = warp_sum(v1); if (lane == 0) { apply_epilogue_and_store(E, out_bf16, aux_bf16, base_o, t0_); apply_epilogue_and_store(E, out_bf16, aux_bf16, base_o + 1, t1_); } }
 macro gemv_bf16_body(E, BATCH_M, w_r0, w_r1, act_bf16, aux_bf16, out_bf16, chunks, out_dim, out_col_off, row0, lane) {
+    ureg u32 ch8 = chunks << 1;
     unroll (m = 0..BATCH_M) {
-        ureg u64 a_m = ptr_add(act_bf16, m * chunks, 32); reg f32 a0 = 0.0f; reg f32 b0 = 0.0f; reg u32 vo = lane;
-        pipeline(2) for (reg u32 c = lane; c < chunks; c += LANES) {
-            reg u32x8 w0 = ldg256_stream(ptr_add(w_r0, c, 32));
-            reg u64 ap = ptr_add(a_m, vo, 32);
-            reg u32x8 w1 = ldg256_stream(ptr_add(w_r1, vo, 32)); vo = vo + LANES;
-            bf16_dot4_half(a0, b0, w0, w1, ap); }
+        ureg u64 a_m = ptr_add(act_bf16, m * chunks, 32); reg f32 a0 = 0.0f; reg f32 b0 = 0.0f;
+        pipeline(2) for (reg u32 c = lane; c < ch8; c += LANES) {
+            reg u32x4 w0 = ldg128_stream(ptr_add(w_r0, c, 16));
+            reg u32x4 w1 = ldg128_stream(ptr_add(w_r1, c, 16));
+            reg u32 ci = c;
+            reg u32x4 av = ldg128_persist(ptr_add(a_m, ci, 16));
+            bf16_dot8_regs(a0, w0, av);
+            bf16_dot8_regs(b0, w1, av); }
         gemv_warp_store_pair(E, out_bf16, aux_bf16, m * out_dim + out_col_off + row0, a0, b0, lane); }
 }
 macro gemv_fp8_body(E, w_r0, w_r1, scales_ptr, act_bf16, aux_bf16, out_bf16, chunks, out_col_off, row0, lane) {
@@ -151,10 +148,10 @@ macro skinny_multi_sel4(multi, part, o0, o1, o2, o3, v0, v1, v2, v3) {
             for (reg u32 c = first + lane_id(); c < last; c += 32) {
                 reg u32x4 vw = ldg128_stream(ptr_add(wp, c, 16));
                 unroll (r = 0..RG) { if (r < count) { reg u32x4 va = ldg128_persist(ptr_add(act_u, (base_row + r) * chunks + c, 16)); bf16_dot8_regs(acc[r], vw, va); } } } }
-        unroll (r = 0..RG) { acc[r] = warp_sum(acc[r]); if (lane_id() == 0) { sts32(partial, (wid * 2 + p) * RG + r, acc[r]); } } }
+        unroll (r = 0..RG) { acc[r] = warp_sum(acc[r]); if (lane_id() == 0) { sts32(partial, ((r * 2 + p) << 3) + wid, acc[r]); } } }
     barrier();
     if (tid_x() < count) {
-        reg f32 gv = 0.0f; reg f32 uv = 0.0f; reg f32 out_v = 0.0f; unroll (w = 0..8) { gv = gv + lds32(partial, (w * 2) * RG + tid_x()); uv = uv + lds32(partial, (w * 2 + 1) * RG + tid_x()); }
+        reg f32 gv = 0.0f; reg f32 uv = 0.0f; reg f32 out_v = 0.0f; smem_sum8_f32(partial, tid_x() << 4, gv); smem_sum8_f32(partial, (tid_x() << 4) + 8, uv);
         situ_exact_f32(bf16_lo(f32_to_bf16(gv)), bf16_lo(f32_to_bf16(uv)), beta, lin_beta, out_v); stg16(ptr_add(output_bf16, (base_row + tid_x()) * ch_u + c0, 2), f32_to_bf16(out_v)); }
     preexit();
 }
@@ -790,8 +787,8 @@ instantiate std_linear_skinny_multi_tpl<1, 1, 40> as std_linear_skinny_multi_fp8
     ureg u32 end = (chunks * (wid + 1)) >> 3; ureg u32 row_b = in_dim << 1; ureg u64 w_row = ptr_add(weight, col, chunks << 4); ureg u64 a_base = ptr_add(act, r0, row_b); reg f32 acc[ROWS]; unroll (r = 0..ROWS) { acc[r] = 0.0f; }
     if constexpr (ROWS == 1) { skinny_bf16_loop(2, w_row, a_base, in_dim, acc[0]); }
     else { pipeline((ROWS <= 4) ? 4 : 2) for (reg u32 c = first + lane; c < end; c += 32) { reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16)); reg u32 ci = c; reg u64 ac = ptr_add(a_base, ci, 16); unroll (r = 0..ROWS) { reg u64 rp = ac; if constexpr (r > 0) { rp = ptr_add(ac, (r < cnt) ? r : 0, row_b); } reg u32x4 av = ldg128_persist(rp); bf16_dot8_regs(acc[r], wv, av); } } }
-    unroll (r = 0..ROWS) { if (r < cnt) { reg f32 s = warp_sum(acc[r]); if (lane == 0) { sts32(s_part, wid * ROWS + r, s); } } } barrier();
-    if (wid == 0 && lane < cnt) { reg f32 tot = 0.0f; unroll (w = 0..8) { tot = tot + lds32(s_part, w * ROWS + lane); } skinny_store_out(out_f32, out_bf16, r0 + lane, out_row_stride, out_col_off + col, tot); } preexit();
+    unroll (r = 0..ROWS) { if (r < cnt) { reg f32 s = warp_sum(acc[r]); if (lane == 0) { sts32(s_part, (r << 3) + wid, s); } } } barrier();
+    if (wid == 0 && lane < cnt) { reg f32 tot = 0.0f; smem_sum8_f32(s_part, lane << 3, tot); skinny_store_out(out_f32, out_bf16, r0 + lane, out_row_stride, out_col_off + col, tot); } preexit();
 }
 instantiate std_linear_skinny_split_bf16_tpl<1, 40> as std_linear_skinny_split_bf16_r1; instantiate std_linear_skinny_split_bf16_tpl<4, 40> as std_linear_skinny_split_bf16_256; instantiate std_linear_skinny_split_bf16_tpl<8, 40> as std_linear_skinny_split_bf16_r8; instantiate std_linear_skinny_split_bf16_tpl<16, 40> as std_linear_skinny_split_bf16_r16;
 macro std_skinny_cell_ap(act_u, rst_u, ap_u, rb, cnt, id_u, ap, acc) {
@@ -809,8 +806,8 @@ macro std_skinny_cell_kloop(ROWS, base, ts, kt, kgrp, sub, ap, cnt, acc) {
         ureg u32 cnt = (r_end - rb < 4) ? (r_end - rb) : 4; ureg u64 ap[4]; reg f32 acc[4]; std_skinny_cell_ap(act_u, rst_u, ap_u, rb, cnt, id_u, ap, acc);
         if (cnt == 1) { std_skinny_cell_kloop(1, base, tile_stride, kt_u, kgrp, sub, ap, 1, acc); }
         else { std_skinny_cell_kloop(4, base, tile_stride, kt_u, kgrp, sub, ap, cnt, acc); }
-        unroll (r = 0..4) { sts32(red, (r << 8) + tid, acc[r]); } barrier();
-        if (kgrp < cnt) { reg f32 tot = 0.0f; unroll (k = 0..16) { tot = tot + lds32(red, (kgrp << 8) + (k << 4) + sub); } stg16(ptr_add(ptr_add(out_u, rb + kgrp, od_u << 1), (cell << 4) + sub, 2), f32_to_bf16(tot)); }
+        unroll (r = 0..4) { sts32(red, (r << 8) + (sub << 4) + kgrp, acc[r]); } barrier();
+        if (kgrp < cnt) { reg f32 tot = 0.0f; reg u32 rb_o = (kgrp << 8) + (sub << 4); unroll (h = 0..4) { reg f32x4 rv = lds128(red, rb_o + (h << 2)); unroll (e = 0..4) { tot = tot + rv[e]; } } stg16(ptr_add(ptr_add(out_u, rb + kgrp, od_u << 1), (cell << 4) + sub, 2), f32_to_bf16(tot)); }
         if (rb + 4 < r_end) { barrier(); } }
     preexit();
 }

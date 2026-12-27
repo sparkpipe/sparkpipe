@@ -116,13 +116,6 @@ instantiate std_linear_b1_tpl<2, 1> as std_linear_bf16_sk4;
 instantiate std_linear_swiglu_q_tpl<0> as std_linear_swiglu_nvfp;
 instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
 
-macro swiglu_bf16_dot(N, acc, w, a) {
-    unroll (k_ = 0..N) {
-        acc = fma(bf16_lo(w[k_]), bf16_lo(a[k_]), acc);
-        acc = fma(bf16_hi(w[k_]), bf16_hi(a[k_]), acc);
-    }
-}
-
 @pdl @concept(linear) kernel[BLOCK256, 40] std_linear_swiglu_bf16(
     global u8* weight, global u16* act, global u16* out_bf16,
     u32 in_dim, u32 ffn_rows
@@ -139,24 +132,13 @@ macro swiglu_bf16_dot(N, acc, w, a) {
     ureg u64 wg = ptr_add(weight, col, chunks << 4);
     ureg u64 wu = ptr_add(wg, ffn_rows * chunks, 16);
     ureg u64 act_u = act;
-    if (((wg[0] | wu[0] | act_u[0]) & 31) == 0 && (in_dim & 15) == 0) {
-        ureg u32 chunks16 = in_dim >> 4;
-        pipeline(2) for (reg u32 c = lane_id(); c < chunks16; c += 32) {
-            reg u32x8 v_ = ldg256_stream(ptr_add(wg, c, 32));
-            reg u32 ci = c;
-            reg u32x8 a_ = ldg256_persist(ptr_add(act_u, ci, 32));
-            swiglu_bf16_dot(8, ag, v_, a_);
-            v_ = ldg256_stream(ptr_add(wu, ci, 32));
-            swiglu_bf16_dot(8, au, v_, a_);
-        }
-    } else {
-        for (reg u32 c = lane_id(); c < chunks; c += 32) {
-            reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
-            reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
-            reg u32x4 a_ = ldg128_persist(ptr_add(act_u, c, 16));
-            swiglu_bf16_dot(4, ag, v0, a_);
-            swiglu_bf16_dot(4, au, v1, a_);
-        }
+    pipeline(2) for (reg u32 c = lane_id(); c < chunks; c += 32) {
+        reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
+        reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
+        reg u32 ci = c;
+        reg u32x4 a_ = ldg128_persist(ptr_add(act_u, ci, 16));
+        bf16_dot8_regs(ag, v0, a_);
+        bf16_dot8_regs(au, v1, a_);
     }
     warp_sum_down(ag);
     warp_sum_down(au);
