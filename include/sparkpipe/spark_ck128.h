@@ -16,4 +16,5 @@ typedef struct SparkCk128Context {
 void SparkCk128Initialize(SparkCk128Context *context);
 void SparkCk128Update(SparkCk128Context *context, const void *data, size_t bytes);
 void SparkCk128Finalize(SparkCk128Context *context, uint8_t digest[16]);
-void SparkCk128DigestToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BYTES]);
+void SparkCk128ToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BYTES]);
+#define SparkCk128DigestToHex SparkCk128ToHex

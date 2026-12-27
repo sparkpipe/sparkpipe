@@ -78,38 +78,37 @@ void SparkScoreDumpKeysDestroy(SparkScoreDumpKeys *keys) {
     sd_free_keys(keys);
 }
 
-uint32_t SparkScoreDumpKeysAdvance(SparkScoreDumpKeys *keys, uint32_t slot, uint64_t sequence_id, uint32_t position,
-                                   uint32_t token, uint64_t *key) {
-    if (keys == NULL || key == NULL || keys->keys == NULL) {
+uint32_t SparkScoreKeysStep(SparkScoreDumpKeys *keys, const SparkScoreKeyStep *step) {
+    if (keys == NULL || step == NULL || step->key_out == NULL || keys->keys == NULL) {
         return 0u;
     }
-    if (slot >= keys->slot_count || position >= keys->position_count) {
+    if (step->slot >= keys->slot_count || step->position >= keys->position_count) {
         return 0u;
     }
-    uint64_t *row = keys->keys + (uint64_t)slot * keys->position_count;
+    uint64_t *row = keys->keys + (uint64_t)step->slot * keys->position_count;
     uint64_t previous = SPARK_SCORE_DUMP_KEY_SEED;
-    if (position != 0u) {
-        if (position > keys->known[slot] || keys->sequences[slot] != sequence_id) {
-            keys->known[slot] = 0u;
-            keys->sequences[slot] = sequence_id;
+    if (step->position != 0u) {
+        if (step->position > keys->known[step->slot] || keys->sequences[step->slot] != step->sequence_id) {
+            keys->known[step->slot] = 0u;
+            keys->sequences[step->slot] = step->sequence_id;
             return 0u;
         }
-        previous = row[position - 1u];
+        previous = row[step->position - 1u];
     }
-    row[position] = SparkScoreDumpKeyNext(previous, token);
-    keys->known[slot] = position + 1u;
-    keys->sequences[slot] = sequence_id;
-    *key = row[position];
+    row[step->position] = SparkScoreDumpKeyNext(previous, step->token);
+    keys->known[step->slot] = step->position + 1u;
+    keys->sequences[step->slot] = step->sequence_id;
+    *step->key_out = row[step->position];
     return 1u;
 }
 
-static uint64_t sd_load64(const uint8_t *bytes) {
+static uint64_t sd_read_quad(const uint8_t *bytes) {
     uint64_t value = 0u;
     memcpy(&value, bytes, sizeof(value));
     return value;
 }
 
-static uint32_t sd_load32(const uint8_t *bytes) {
+static uint32_t sd_read_word(const uint8_t *bytes) {
     uint32_t value = 0u;
     memcpy(&value, bytes, sizeof(value));
     return value;
@@ -194,12 +193,13 @@ static SparkStatus sd_check_table_entries(const SparkScoreDumpTable *table) {
     size_t hdr_bytes = sizeof(SparkScoreDumpProbeHeader);
     for (uint64_t index = 0u; index < table->entry_count; index++) {
         const uint8_t *entry = table->bytes + hdr_bytes + index * table->entry_bytes;
-        if (sd_load32(entry + 12u) > table->id_width) {
+        if (sd_read_word(entry + 12u) > table->id_width) {
             return SPARK_STATUS_SCHEMA_ERROR;
         }
         if (index > 0u) {
             const uint8_t *prev = entry - table->entry_bytes;
-            int32_t cmp = sd_entry_cmp(sd_load64(prev), sd_load32(prev + 8u), sd_load64(entry), sd_load32(entry + 8u));
+            int32_t cmp = sd_entry_cmp(
+                sd_read_quad(prev), sd_read_word(prev + 8u), sd_read_quad(entry), sd_read_word(entry + 8u));
             if (cmp >= 0) {
                 return SPARK_STATUS_SCHEMA_ERROR;
             }
@@ -243,10 +243,10 @@ const uint32_t *SparkScoreDumpTableFind(const SparkScoreDumpTable *table, uint64
     while (low < high) {
         uint64_t middle = low + (high - low) / 2u;
         const uint8_t *entry = table->bytes + sizeof(SparkScoreDumpProbeHeader) + middle * table->entry_bytes;
-        int32_t order = sd_entry_cmp(sd_load64(entry), sd_load32(entry + 8u), key, position);
+        int32_t order = sd_entry_cmp(sd_read_quad(entry), sd_read_word(entry + 8u), key, position);
         if (order == 0) {
             if (id_count != NULL) {
-                *id_count = sd_load32(entry + 12u);
+                *id_count = sd_read_word(entry + 12u);
             }
             return (const uint32_t *)(const void *)(entry + SPARK_SCORE_DUMP_TABLE_ENTRY_FIXED_BYTES);
         }
@@ -425,7 +425,7 @@ SparkStatus SparkScoreDumpWriteRow(SparkScoreDumpWriter *writer, const SparkScor
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkScoreDumpWriteTier2(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
+SparkStatus SparkScoreWriteTier(SparkScoreDumpWriter *writer, uint64_t key, uint32_t position,
                                      const float *logits) {
     if (writer == NULL || writer->tier2 == NULL || logits == NULL) {
         return SPARK_STATUS_INVALID_ARGUMENT;
