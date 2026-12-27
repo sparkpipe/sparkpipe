@@ -1435,7 +1435,7 @@ static SparkStatus SparkWeightdAcquireBudget(SparkWeightdServer *server,SparkWei
 				cfirst = (uint32_t)(vr->offset / arena->chunk_bytes);
 				clast = (uint32_t)((vr->offset + vr->bytes - 1u) / arena->chunk_bytes);
 				for ( ci = cfirst; ci <= clast; ++ci )
-					if ( arena->needed_chunks[ci] != 0u && arena->chunk_handles[ci] == 0 && arena->chunk_refs[ci] == 0u ) {
+					if ( arena->needed_chunks[ci] == 1u && arena->chunk_handles[ci] == 0 && arena->chunk_refs[ci] == 0u ) {
 						arena->needed_chunks[ci] = 2u;
 						freed_needed += arena->chunk_bytes;
 					}
