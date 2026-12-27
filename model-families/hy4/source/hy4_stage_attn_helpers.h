@@ -160,7 +160,7 @@ static inline SparkStatus HyAttnProjectQ(const HyAttnCtx *ctx) {
     if (norm_err != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    const LmLaunchStatus lin_err = HyLinear(
+    const int32_t lin_err = HyLinear(
         &ctx->layer->q_b, st->q_resid, st->q,
         ctx->rows, g->q_lora, ctx->rank_heads * ctx->qk_dim,
         ctx->step, ctx->stream, 0u);
@@ -249,7 +249,7 @@ static inline SparkStatus HyAttnRunIndexQ(const HyAttnCtx *ctx) {
     if (!ctx->prefill_unified && ctx->exact == 0u && ctx->rows <= 64u) {
         return HyAttnIndexQSkip(ctx, true);
     }
-    const LmLaunchStatus err = HyLinear(
+    const int32_t err = HyLinear(
         &ctx->layer->index_q, ctx->state->q_resid, ctx->state->index_q,
         ctx->rows, ctx->cfg->q_lora, ctx->idx_w, ctx->step, ctx->stream, 0u);
     if (err != LM_LAUNCH_OK) {
@@ -883,7 +883,7 @@ static inline SparkStatus HyAttnValueOut(const HyAttnCtx *ctx) {
     if (uv_err != SPARK_GPU_SUCCESS) {
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-    const LmLaunchStatus out_err = HyLinear(
+    const int32_t out_err = HyLinear(
         &ctx->layer->out, st->value, st->partial,
         ctx->rows, ctx->rank_heads * g->value_dim, g->hidden,
         ctx->step, ctx->stream, 0u);

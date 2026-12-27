@@ -1377,15 +1377,6 @@
       "assign_in_cond": 4,
       "goto_count": 3
     },
-    "ring/transport/draft_bridge.c": {
-      "max_nesting": 3,
-      "max_cognitive": 21,
-      "max_params": 15,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/hidden_transport.c": {
       "max_nesting": 2,
       "max_cognitive": 16,
@@ -2214,24 +2205,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "src/spark_speculation_frame.c": {
-      "max_nesting": 2,
-      "max_cognitive": 44,
-      "max_params": 7,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 5,
-      "goto_count": 0
-    },
-    "src/spark_speculation_lookup_draft.c": {
-      "max_nesting": 3,
-      "max_cognitive": 26,
-      "max_params": 7,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "src/spark_speculation_tree_frame.c": {
       "max_nesting": 2,
       "max_cognitive": 31,
@@ -2295,15 +2268,6 @@
       "assign_in_cond": 8,
       "goto_count": 13
     },
-    "tools/sparkpipe_pack_beam.h": {
-      "max_nesting": 3,
-      "max_cognitive": 15,
-      "max_params": 5,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "tools/sparkpipe_pack_gemma4.h": {
       "max_nesting": 2,
       "max_cognitive": 24,
@@ -2329,15 +2293,6 @@
       "max_bool_ops": 11,
       "max_ternary_depth": 1,
       "assign_in_cond": 2,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_pack_keye_vl.h": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 5,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "tools/sparkpipe_pack_minimax_m3.h": {
