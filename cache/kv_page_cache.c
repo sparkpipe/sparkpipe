@@ -784,46 +784,103 @@ static SparkStatus SparkKvPageCacheCollectStateEntries(const SparkKvPageCache *c
 	return(SPARK_STATUS_OK);
 }
 
+typedef struct SparkKvStateCandidate {
+	uint32_t entry;
+	uint32_t live;
+	uint64_t epoch;
+} SparkKvStateCandidate;
+
+static uint32_t SparkKvStateCandidateWorse(const SparkKvStateCandidate *a, const SparkKvStateCandidate *b)
+{
+	if ( a->live != b->live ) return(a->live > b->live ? 1u : 0u);
+	if ( a->epoch != b->epoch ) return(a->epoch > b->epoch ? 1u : 0u);
+	return(a->entry > b->entry ? 1u : 0u);
+}
+
+static void SparkKvStateMaxHeapSiftDown(SparkKvStateCandidate *heap, uint32_t count, uint32_t root)
+{
+	for (;;) {
+		uint32_t worst = root;
+		uint32_t left = root * 2u + 1u;
+		uint32_t right = left + 1u;
+		SparkKvStateCandidate tmp;
+		if ( left < count && SparkKvStateCandidateWorse(&heap[left], &heap[worst]) != 0u )
+			worst = left;
+		if ( right < count && SparkKvStateCandidateWorse(&heap[right], &heap[worst]) != 0u )
+			worst = right;
+		if ( worst == root ) return;
+		tmp = heap[root];
+		heap[root] = heap[worst];
+		heap[worst] = tmp;
+		root = worst;
+	}
+}
+
+static void SparkKvStateTopKPush(SparkKvStateCandidate *heap, uint32_t *count, uint32_t cap, SparkKvStateCandidate item)
+{
+	if ( cap == 0u ) return;
+	if ( *count < cap ) {
+		uint32_t idx = (*count)++;
+		heap[idx] = item;
+		while ( idx > 0u ) {
+			uint32_t parent = (idx - 1u) / 2u;
+			SparkKvStateCandidate tmp;
+			if ( SparkKvStateCandidateWorse(&heap[idx], &heap[parent]) == 0u ) break;
+			tmp = heap[parent];
+			heap[parent] = heap[idx];
+			heap[idx] = tmp;
+			idx = parent;
+		}
+	} else if ( SparkKvStateCandidateWorse(&heap[0], &item) != 0u ) {
+		heap[0] = item;
+		SparkKvStateMaxHeapSiftDown(heap, *count, 0u);
+	}
+}
+
+static void SparkKvStateTopKSortAsc(SparkKvStateCandidate *heap, uint32_t count)
+{
+	uint32_t i;
+	for ( i = count; i > 1u; --i ) {
+		SparkKvStateCandidate tmp = heap[0];
+		heap[0] = heap[i - 1u];
+		heap[i - 1u] = tmp;
+		SparkKvStateMaxHeapSiftDown(heap, i - 1u, 0u);
+	}
+}
+
 SparkStatus SparkKvPageCacheDemoteState(SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count)
 {
 	uint32_t stack_entries[256],*state_entries = stack_entries,state_count = 0u;
-	uint32_t tried[SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW],tried_count = 0u,attempt,item,entry,index,best,best_live = 0u,live,skip;
+	SparkKvStateCandidate top[SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW];
+	uint32_t top_count = 0u,item,entry,attempt;
 	SparkStatus status;
 	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkKvPageCacheMarkLiveStates(cache);
 	status = SparkKvPageCacheCollectStateEntries(cache,stack_entries,256u,&state_entries,&state_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	for (attempt=0u; attempt<SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW; attempt++) {
-		best = SPARK_KV_PAGE_CACHE_NO_INDEX;
-		for (item=0u; item<state_count; item++) {
-			entry = state_entries[item];
-			if ( SparkKvPageCacheHoldsState(cache,entry) == 0u || SparkKvPageCacheStatePinned(cache,entry,protected_pages,protected_count) != 0u )
-				continue;
-			for (index=0u,skip=0u; index<tried_count; index++)
-				skip |= tried[index] == entry ? 1u : 0u;
-			if ( skip != 0u ) continue;
-			live = (cache->entries[entry].state_mark == cache->state_pass ? 1u : 0u) | ((cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE) != 0u ? 0u : 2u);
-			if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX || live < best_live ||
-				(live == best_live && (cache->entries[entry].last_used_epoch < cache->entries[best].last_used_epoch ||
-					(cache->entries[entry].last_used_epoch == cache->entries[best].last_used_epoch && entry < best))) ) {
-				best = entry;
-				best_live = live;
-			}
-		}
-		if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX ) break;
-		status = SparkKvPageCacheReleaseState(cache,best,0u);
+	for (item=0u; item<state_count; item++) {
+		SparkKvStateCandidate cand;
+		entry = state_entries[item];
+		if ( SparkKvPageCacheHoldsState(cache,entry) == 0u || SparkKvPageCacheStatePinned(cache,entry,protected_pages,protected_count) != 0u )
+			continue;
+		cand.entry = entry;
+		cand.live = (cache->entries[entry].state_mark == cache->state_pass ? 1u : 0u) | ((cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE) != 0u ? 0u : 2u);
+		cand.epoch = cache->entries[entry].last_used_epoch;
+		SparkKvStateTopKPush(top, &top_count, SPARK_KV_PAGE_CACHE_DEMOTE_WINDOW, cand);
+	}
+	SparkKvStateTopKSortAsc(top, top_count);
+	for (attempt=0u; attempt<top_count; attempt++) {
+		status = SparkKvPageCacheReleaseState(cache,top[attempt].entry,0u);
 		if ( status == SPARK_STATUS_OK ) {
 			cache->state_pressure_demoted_count++;
-			if ( (best_live & 2u) != 0u )
+			if ( (top[attempt].live & 2u) != 0u )
 				cache->state_dropped_unsaved_count++;
 			if ( state_entries != stack_entries )
 				free(state_entries);
 			return(SPARK_STATUS_OK);
 		}
-		if ( status == SPARK_STATUS_BUSY )
-			tried[tried_count++] = best;
-		else if ( status != SPARK_STATUS_NOT_FOUND ) {
+		if ( status != SPARK_STATUS_BUSY && status != SPARK_STATUS_NOT_FOUND ) {
 			if ( state_entries != stack_entries )
 				free(state_entries);
 			SPARK_RETURN(status);
@@ -838,7 +895,8 @@ void SparkKvPageCacheSpillStates(SparkKvPageCache *cache)
 {
 	SparkKvPageStore sample;
 	uint32_t stack_entries[256],*state_entries = stack_entries,state_count = 0u;
-	uint32_t item,entry,best,held = 0u,ready = 0u,slots,headroom;
+	SparkKvStateCandidate stack_top[64],*top = stack_top;
+	uint32_t top_count = 0u,need,item,entry,held = 0u,ready = 0u,slots,headroom;
 	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0 ) return;
 	if ( SparkKvPageStoreSample(cache->state_store,&sample) != SPARK_STATUS_OK ) return;
 	slots = (uint32_t)(sample.maximum_backing_bytes / sample.page_bytes);
@@ -853,24 +911,41 @@ void SparkKvPageCacheSpillStates(SparkKvPageCache *cache)
 		if ( (cache->entries[entry].flags & (SPARK_KV_PAGE_CACHE_ENTRY_FLAG_SAVED_STATE | SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE)) != 0u )
 			ready++;
 	}
-	while ( ready < headroom && ready < held && cache->snapshot->pending_count < cache->snapshot->pending_capacity ) {
-		best = SPARK_KV_PAGE_CACHE_NO_INDEX;
-		for (item=0u; item<state_count; item++) {
-			entry = state_entries[item];
-			if ( SparkKvPageCacheStateUnsaved(cache,entry) == 0u || (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) != 0u ||
-				SparkKvPageCacheReused(cache,entry) == 0u || SparkKvPageCacheStatePinned(cache,entry,0,0u) != 0u || SparkKvPageCacheSaveEligible(cache,entry) == 0u )
-				continue;
-			if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX || cache->entries[entry].last_used_epoch < cache->entries[best].last_used_epoch ||
-				(cache->entries[entry].last_used_epoch == cache->entries[best].last_used_epoch && entry < best) )
-				best = entry;
+	if ( ready >= headroom || ready >= held || cache->snapshot->pending_count >= cache->snapshot->pending_capacity ) {
+		if ( state_entries != stack_entries ) free(state_entries);
+		return;
+	}
+	need = headroom - ready;
+	if ( held - ready < need ) need = held - ready;
+	if ( cache->snapshot->pending_capacity - cache->snapshot->pending_count < need )
+		need = cache->snapshot->pending_capacity - cache->snapshot->pending_count;
+	if ( need > 64u ) {
+		top = (SparkKvStateCandidate *)malloc((size_t)need * sizeof(*top));
+		if ( top == 0 ) {
+			if ( state_entries != stack_entries ) free(state_entries);
+			return;
 		}
-		if ( best == SPARK_KV_PAGE_CACHE_NO_INDEX ) break;
-		cache->entries[best].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
-		if ( SparkKvPageCacheSaveIsPending(cache->snapshot,best) == 0u && SparkKvPageCacheSavePush(cache,best) != SPARK_STATUS_OK )
+	}
+	for (item=0u; item<state_count; item++) {
+		SparkKvStateCandidate cand;
+		entry = state_entries[item];
+		if ( SparkKvPageCacheStateUnsaved(cache,entry) == 0u || (cache->entries[entry].flags & SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE) != 0u ||
+			SparkKvPageCacheReused(cache,entry) == 0u || SparkKvPageCacheStatePinned(cache,entry,0,0u) != 0u || SparkKvPageCacheSaveEligible(cache,entry) == 0u )
+			continue;
+		cand.entry = entry;
+		cand.live = 0u;
+		cand.epoch = cache->entries[entry].last_used_epoch;
+		SparkKvStateTopKPush(top, &top_count, need, cand);
+	}
+	SparkKvStateTopKSortAsc(top, top_count);
+	for (item=0u; item<top_count; item++) {
+		entry = top[item].entry;
+		cache->entries[entry].flags |= SPARK_KV_PAGE_CACHE_ENTRY_FLAG_PERSIST_STATE;
+		if ( SparkKvPageCacheSaveIsPending(cache->snapshot,entry) == 0u && SparkKvPageCacheSavePush(cache,entry) != SPARK_STATUS_OK )
 			break;
 		cache->state_spill_queued_count++;
-		ready++;
 	}
+	if ( top != stack_top ) free(top);
 	if ( state_entries != stack_entries )
 		free(state_entries);
 }
@@ -3460,17 +3535,42 @@ static SparkStatus SparkKvLaneTransactionsPrepareLanes(SparkKvLaneTransactions *
 
 static uint32_t SparkKvLaneTransactionsNewWorkCanWait(const SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)
 {
-	uint32_t slot,index,member;
+	uint64_t stack_mask[16];
+	uint64_t *lane_mask = stack_mask;
+	uint32_t words = (transactions->cache->sequence_capacity + 63u) / 64u;
+	uint32_t slot,index,found = 0u;
 	for (index=0u; index<request->cache_lane_count; index++)
 		if ( transactions->cache->sequences[request->cache_lanes[index].resident_sequence_slot].sequence_id == request->cache_lanes[index].sequence_id )
 			return(0u);
+	if ( words <= 16u )
+		memset(lane_mask, 0, (size_t)words * sizeof(uint64_t));
+	else {
+		lane_mask = (uint64_t *)calloc((size_t)words, sizeof(uint64_t));
+		if ( lane_mask == 0 ) {
+			uint32_t member;
+			for (slot=0u; slot<transactions->cache->sequence_capacity; slot++) {
+				if ( transactions->cache->sequences[slot].sequence_id == 0u ) continue;
+				for (member=0u,index=0u; index<request->cache_lane_count; index++)
+					member |= request->cache_lanes[index].resident_sequence_slot == slot ? 1u : 0u;
+				if ( member == 0u ) return(1u);
+			}
+			return(0u);
+		}
+	}
+	for (index=0u; index<request->cache_lane_count; index++) {
+		uint32_t s = request->cache_lanes[index].resident_sequence_slot;
+		if ( s < transactions->cache->sequence_capacity )
+			lane_mask[s / 64u] |= (UINT64_C(1) << (s % 64u));
+	}
 	for (slot=0u; slot<transactions->cache->sequence_capacity; slot++) {
 		if ( transactions->cache->sequences[slot].sequence_id == 0u ) continue;
-		for (member=0u,index=0u; index<request->cache_lane_count; index++)
-			member |= request->cache_lanes[index].resident_sequence_slot == slot ? 1u : 0u;
-		if ( member == 0u ) return(1u);
+		if ( (lane_mask[slot / 64u] & (UINT64_C(1) << (slot % 64u))) == 0u ) {
+			found = 1u;
+			break;
+		}
 	}
-	return(0u);
+	if ( lane_mask != stack_mask ) free(lane_mask);
+	return(found);
 }
 
 static SparkStatus SparkKvLaneTransactionsPrepare(SparkKvLaneTransactions *transactions,const SparkModelDriverAdmissionRequest *request)

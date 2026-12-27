@@ -1331,14 +1331,6 @@ static SparkStatus SparkWeightdEvictGroup(SparkWeightdServer *server,SparkWeight
 	return(SPARK_STATUS_OK);
 }
 
-static uint64_t SparkWeightdAcquisitionBytes(const SparkWeightdArena *arena) {
-	uint64_t bytes = arena->pool_committed_bytes;
-	uint32_t i;
-	for (i=0u; i<arena->chunk_count; i++)
-		if ( arena->needed_chunks[i] != 0u && arena->chunk_handles[i] == 0 ) bytes += arena->chunk_bytes;
-	return(bytes);
-}
-
 static void SparkWeightdLogMemoryHolders(const SparkWeightdServer *server,const SparkWeightdArena *arena,const char *reason,uint64_t need) {
 	uint32_t i;
 	fprintf(stderr,"weightd acquire refused (%s): model=%s gen=%llu need=%llu resident=%llu ceiling=%llu holders:",
@@ -1351,34 +1343,105 @@ static void SparkWeightdLogMemoryHolders(const SparkWeightdServer *server,const 
 		    fprintf(stderr,"\n");
 }
 
+static uint32_t SparkWeightdVictimBefore(const SparkWeightdArena *arena, uint32_t a, uint32_t b)
+{
+	if ( arena->experts[a].last_use_ns != arena->experts[b].last_use_ns )
+		return(arena->experts[a].last_use_ns < arena->experts[b].last_use_ns ? 1u : 0u);
+	return(a < b ? 1u : 0u);
+}
+
+static void SparkWeightdVictimHeapSiftDown(const SparkWeightdArena *arena, uint32_t *heap, uint32_t count, uint32_t root)
+{
+	for (;;) {
+		uint32_t best = root;
+		uint32_t left = root * 2u + 1u;
+		uint32_t right = left + 1u;
+		uint32_t tmp;
+		if ( left < count && SparkWeightdVictimBefore(arena, heap[left], heap[best]) != 0u )
+			best = left;
+		if ( right < count && SparkWeightdVictimBefore(arena, heap[right], heap[best]) != 0u )
+			best = right;
+		if ( best == root ) return;
+		tmp = heap[root];
+		heap[root] = heap[best];
+		heap[best] = tmp;
+		root = best;
+	}
+}
+
 static SparkStatus SparkWeightdAcquireBudget(SparkWeightdServer *server,SparkWeightdArena *arena) {
-	uint64_t retained = 0u,other = server->resident_bytes - SparkWeightdArenaResidentBytes(arena),bytes,oldest,budget;
-	uint32_t i,victim;
+	uint64_t retained = 0u,other = server->resident_bytes - SparkWeightdArenaResidentBytes(arena),new_needed = 0u,bytes,budget,ceiling;
+	uint32_t stack_heap[512],*heap = stack_heap,heap_count = 0u,i,victim;
 	SparkStatus status;
 	budget = arena->pool_export_handle != 0
 	    ? (arena->chunk_bytes * (uint64_t)arena->chunk_count)
 	    : arena->expert_pool_bytes;
+	ceiling = SparkWeightdArenaCeiling(server);
 	memset(arena->needed_chunks,0,arena->chunk_count);
 	for (i=0u; i<arena->manifest.group_count; i++)
 		if ( arena->leases->pins[i] != 0u ) SparkWeightdMarkGroupChunks(arena,i);
-	for (i=0u; i<arena->chunk_count; i++)
-		if ( arena->needed_chunks[i] != 0u ) retained += arena->chunk_bytes;
-	if ( retained > budget || other > SparkWeightdArenaCeiling(server) || retained > (SparkWeightdArenaCeiling(server) - other) ) {
+	for (i=0u; i<arena->chunk_count; i++) {
+		if ( arena->needed_chunks[i] != 0u ) {
+			retained += arena->chunk_bytes;
+			if ( arena->chunk_handles[i] == 0 ) new_needed += arena->chunk_bytes;
+		}
+	}
+	if ( retained > budget || other > ceiling || retained > (ceiling - other) ) {
 		SparkWeightdLogMemoryHolders(server,arena,"budget",retained);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
+	bytes = arena->pool_committed_bytes + new_needed;
+	if ( (bytes <= arena->preload_chunk_bytes ||
+	    bytes - arena->preload_chunk_bytes <= arena->expert_pool_bytes) && bytes <= (ceiling - other) )
+		return(SPARK_STATUS_OK);
+	if ( arena->manifest.group_count > 512u ) {
+		heap = (uint32_t *)malloc((size_t)arena->manifest.group_count * sizeof(uint32_t));
+		if ( heap == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	for (i=0u; i<arena->manifest.group_count; i++)
+		if ( arena->experts[i].present != 0u && arena->leases->pins[i] == 0u )
+			heap[heap_count++] = i;
+	for (i=heap_count / 2u; i>0u; i--)
+		SparkWeightdVictimHeapSiftDown(arena, heap, heap_count, i - 1u);
 	for (;;) {
-		bytes = SparkWeightdAcquisitionBytes(arena);
+		bytes = arena->pool_committed_bytes + new_needed;
 		if ( (bytes <= arena->preload_chunk_bytes ||
-		    bytes - arena->preload_chunk_bytes <= arena->expert_pool_bytes) && bytes <= (SparkWeightdArenaCeiling(server) - other) ) return(SPARK_STATUS_OK);
-		victim = arena->manifest.group_count; oldest = UINT64_MAX;
-		for (i=0u; i<arena->manifest.group_count; i++)
-			if ( arena->experts[i].present != 0u && arena->leases->pins[i] == 0u && (victim == arena->manifest.group_count || arena->experts[i].last_use_ns < oldest) ) {
-				victim = i; oldest = arena->experts[i].last_use_ns;
+		    bytes - arena->preload_chunk_bytes <= arena->expert_pool_bytes) && bytes <= (ceiling - other) ) {
+			if ( heap != stack_heap ) free(heap);
+			return(SPARK_STATUS_OK);
+		}
+		if ( heap_count == 0u ) {
+			if ( heap != stack_heap ) free(heap);
+			SparkWeightdLogMemoryHolders(server,arena,"no_victim",bytes);
+			return(SPARK_STATUS_CAPACITY_EXCEEDED);
+		}
+		victim = heap[0];
+		heap_count--;
+		if ( heap_count > 0u ) {
+			heap[0] = heap[heap_count];
+			SparkWeightdVictimHeapSiftDown(arena, heap, heap_count, 0u);
+		}
+		{
+			const SparkWeightdRangeGroup *vg = &arena->manifest.groups[victim];
+			uint32_t ri, ci, cfirst, clast;
+			uint64_t freed_needed = 0u;
+			status = SparkWeightdEvictGroup(server,arena,victim);
+			if ( status != SPARK_STATUS_OK ) {
+				if ( heap != stack_heap ) free(heap);
+				SPARK_RETURN(status);
 			}
-		if ( victim == arena->manifest.group_count ) { SparkWeightdLogMemoryHolders(server,arena,"no_victim",bytes); return(SPARK_STATUS_CAPACITY_EXCEEDED); }
-		status = SparkWeightdEvictGroup(server,arena,victim);
-		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+			for ( ri = 0u; ri < vg->range_count; ++ri ) {
+				const SparkWeightdRange *vr = &arena->manifest.ranges[vg->first_range + ri];
+				cfirst = (uint32_t)(vr->offset / arena->chunk_bytes);
+				clast = (uint32_t)((vr->offset + vr->bytes - 1u) / arena->chunk_bytes);
+				for ( ci = cfirst; ci <= clast; ++ci )
+					if ( arena->needed_chunks[ci] != 0u && arena->chunk_handles[ci] == 0 && arena->chunk_refs[ci] == 0u ) {
+						arena->needed_chunks[ci] = 2u;
+						freed_needed += arena->chunk_bytes;
+					}
+			}
+			new_needed += freed_needed;
+		}
 	}
 }
 

@@ -3,6 +3,7 @@
 #include "sparkpipe/spark_io.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static uint64_t SparkKvCacheMulU64(uint64_t left, uint64_t right) { uint64_t out = 0u; return __builtin_mul_overflow(left, right, &out) ? 0u : out; }
@@ -495,28 +496,6 @@ static SparkStatus SparkKvCacheArenaAssignResidentSlot(SparkKvCacheArena *arena,
     SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 }
 
-static uint32_t SparkKvCachePrefetchPlanContainsBlock(const SparkKvCachePrefetchPlan *prefetch_plan,
-    uint32_t logical_block_index)
-{
-    uint32_t block_index;
-
-    if (prefetch_plan == 0) return 0u;
-    for (block_index = 0u;
-         block_index < prefetch_plan->prefetch_block_count;
-         ++block_index) {
-        if (prefetch_plan->blocks[block_index].logical_block_index == logical_block_index) return 1u;
-    }
-    return 0u;
-}
-
-static uint32_t SparkKvCacheBlockIsProtectedFromResidentEviction(const SparkKvCachePrefetchPlan *prefetch_plan,
-    const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count, uint32_t logical_block_index)
-{
-    return SparkKvCachePrefetchPlanContainsBlock(prefetch_plan,
-            logical_block_index) || SparkKvProtectedBlockListContainsBlock(
-            protected_logical_block_indices, protected_logical_block_count, logical_block_index);
-}
-
 static int64_t SparkKvCacheReuseValueKeepness(const SparkKvCacheArena *arena, const SparkKvCacheBlock *block)
 {
     uint64_t age;
@@ -556,16 +535,80 @@ static uint32_t SparkKvCacheBlockIsBetterEvictionVictim(const SparkKvCacheArena 
     return block->last_used_epoch < victim->last_used_epoch;
 }
 
-static SparkKvCacheBlock *SparkKvCacheArenaSelectResidentEvictionVictim(SparkKvCacheArena *arena,
-    const SparkKvCachePrefetchPlan *prefetch_plan, const uint32_t *protected_logical_block_indices,
-    uint32_t protected_logical_block_count, uint32_t park_failed)
+static void SparkKvBitsetSet(uint64_t *bits, uint32_t index)
 {
-    SparkKvCacheBlock *victim;
-    uint32_t logical_block_index,resident_slot_index;
-    int64_t victim_keepness;
+    bits[index / 64u] |= (UINT64_C(1) << (index % 64u));
+}
 
-    victim = 0;
-    victim_keepness = 0;
+static uint32_t SparkKvBitsetTest(const uint64_t *bits, uint32_t index)
+{
+    return (bits[index / 64u] & (UINT64_C(1) << (index % 64u))) != 0u ? 1u : 0u;
+}
+
+typedef struct SparkKvEvictCandidate {
+    uint32_t logical_block_index;
+    uint32_t park_failed;
+    int64_t keepness;
+} SparkKvEvictCandidate;
+
+static uint32_t SparkKvEvictCandidateBefore(const SparkKvCacheArena *arena,
+    const SparkKvEvictCandidate *left, const SparkKvEvictCandidate *right)
+{
+    const SparkKvCacheBlock *lb;
+    const SparkKvCacheBlock *rb;
+    if (left->park_failed != right->park_failed)
+        return left->park_failed < right->park_failed ? 1u : 0u;
+    lb = &arena->blocks[left->logical_block_index];
+    rb = &arena->blocks[right->logical_block_index];
+    if (SparkKvCacheBlockIsBetterEvictionVictim(arena, rb, right->keepness, lb) != 0u)
+        return 1u;
+    if (SparkKvCacheBlockIsBetterEvictionVictim(arena, lb, left->keepness, rb) != 0u)
+        return 0u;
+    return lb->resident_slot_index < rb->resident_slot_index ? 1u : 0u;
+}
+
+static void SparkKvEvictHeapSiftDown(const SparkKvCacheArena *arena, SparkKvEvictCandidate *heap,
+    uint32_t count, uint32_t root)
+{
+    for (;;) {
+        uint32_t best = root;
+        uint32_t left = root * 2u + 1u;
+        uint32_t right = left + 1u;
+        SparkKvEvictCandidate tmp;
+        if (left < count && SparkKvEvictCandidateBefore(arena, &heap[left], &heap[best]) != 0u)
+            best = left;
+        if (right < count && SparkKvEvictCandidateBefore(arena, &heap[right], &heap[best]) != 0u)
+            best = right;
+        if (best == root)
+            return;
+        tmp = heap[root];
+        heap[root] = heap[best];
+        heap[best] = tmp;
+        root = best;
+    }
+}
+
+static void SparkKvEvictHeapSiftUp(const SparkKvCacheArena *arena, SparkKvEvictCandidate *heap, uint32_t idx)
+{
+    while (idx > 0u) {
+        uint32_t parent = (idx - 1u) / 2u;
+        SparkKvEvictCandidate tmp;
+        if (SparkKvEvictCandidateBefore(arena, &heap[idx], &heap[parent]) == 0u)
+            return;
+        tmp = heap[parent];
+        heap[parent] = heap[idx];
+        heap[idx] = tmp;
+        idx = parent;
+    }
+}
+
+static SparkKvCacheBlock *SparkKvCacheArenaSelectResidentEvictionVictimBitset(SparkKvCacheArena *arena,
+    const uint64_t *protected_bits, uint32_t protected_words, uint32_t park_failed)
+{
+    SparkKvCacheBlock *victim = 0;
+    uint32_t logical_block_index, resident_slot_index;
+    int64_t victim_keepness = 0;
+
     for (resident_slot_index = 0u;
          resident_slot_index < arena->resident_block_capacity;
          ++resident_slot_index) {
@@ -580,8 +623,7 @@ static SparkKvCacheBlock *SparkKvCacheArenaSelectResidentEvictionVictim(SparkKvC
             (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u || block->residency_reference_count != 0u ||
             ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED) != 0u) != (park_failed != 0u) ||
             (arena->evict_function == 0 && block->reference_count != 0u) ||
-            SparkKvCacheBlockIsProtectedFromResidentEviction(prefetch_plan,
-                protected_logical_block_indices, protected_logical_block_count, logical_block_index)) {
+            (protected_words != 0u && SparkKvBitsetTest(protected_bits, logical_block_index) != 0u)) {
             continue;
         }
         if (victim == 0 || SparkKvCacheBlockIsBetterEvictionVictim(arena, victim, victim_keepness, block)) {
@@ -674,7 +716,15 @@ static SparkStatus SparkKvCacheArenaTrimResidentBlocksWithPrefetchProtection(Spa
     const SparkKvCachePrefetchPlan *prefetch_plan, const uint32_t *protected_logical_block_indices,
     uint32_t protected_logical_block_count, uint32_t target_resident_block_count, uint32_t *evicted_block_count_out)
 {
-    uint32_t evicted_block_count;
+    uint64_t stack_protected[1024];
+    uint64_t *protected_bits = 0;
+    uint32_t protected_words = 0u;
+    SparkKvEvictCandidate stack_heap[256];
+    SparkKvEvictCandidate *heap = 0;
+    uint32_t heap_count = 0u;
+    uint32_t use_heap = 0u;
+    uint32_t evicted_block_count = 0u;
+    uint32_t i;
     SparkStatus status;
 
     status = SparkKvCacheArenaValidate(arena);
@@ -683,28 +733,138 @@ static SparkStatus SparkKvCacheArenaTrimResidentBlocksWithPrefetchProtection(Spa
         target_resident_block_count > arena->resident_block_capacity) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
+    if (arena->resident_block_count <= target_resident_block_count) {
+        if (evicted_block_count_out != 0)
+            *evicted_block_count_out = 0u;
+        return SPARK_STATUS_OK;
+    }
 
-    evicted_block_count = 0u;
+    if ((prefetch_plan != 0 && prefetch_plan->prefetch_block_count != 0u) || protected_logical_block_count != 0u) {
+        protected_words = (arena->logical_block_count + 63u) / 64u;
+        if (protected_words <= 1024u) {
+            protected_bits = stack_protected;
+            memset(protected_bits, 0, (size_t)protected_words * sizeof(uint64_t));
+        } else {
+            protected_bits = (uint64_t *)calloc((size_t)protected_words, sizeof(uint64_t));
+            if (protected_bits == 0)
+                SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+        }
+        if (prefetch_plan != 0) {
+            for (i = 0u; i < prefetch_plan->prefetch_block_count; ++i) {
+                uint32_t idx = prefetch_plan->blocks[i].logical_block_index;
+                if (idx < arena->logical_block_count)
+                    SparkKvBitsetSet(protected_bits, idx);
+            }
+        }
+        for (i = 0u; i < protected_logical_block_count; ++i) {
+            uint32_t idx = protected_logical_block_indices[i];
+            if (idx < arena->logical_block_count)
+                SparkKvBitsetSet(protected_bits, idx);
+        }
+    }
+
+    if (arena->resident_block_count - target_resident_block_count > 1u && arena->resident_block_capacity > 0u) {
+        if (arena->resident_block_capacity <= 256u)
+            heap = stack_heap;
+        else
+            heap = (SparkKvEvictCandidate *)malloc((size_t)arena->resident_block_capacity * sizeof(*heap));
+        if (heap != 0) {
+            use_heap = 1u;
+            for (i = 0u; i < arena->resident_block_capacity; ++i) {
+                uint32_t logical = arena->resident_slot_logical_block_indices[i];
+                SparkKvCacheBlock *block;
+                uint32_t pf;
+                if (logical == SPARK_KV_CACHE_NO_BLOCK) continue;
+                if (logical >= arena->logical_block_count) {
+                    heap_count = 0u;
+                    break;
+                }
+                block = &arena->blocks[logical];
+                pf = (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED) != 0u ? 1u : 0u;
+                if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u ||
+                    (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u ||
+                    (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u ||
+                    block->residency_reference_count != 0u ||
+                    (pf != 0u && arena->evict_function == 0) ||
+                    (arena->evict_function == 0 && block->reference_count != 0u) ||
+                    (protected_words != 0u && SparkKvBitsetTest(protected_bits, logical) != 0u)) {
+                    continue;
+                }
+                heap[heap_count].logical_block_index = logical;
+                heap[heap_count].park_failed = pf;
+                heap[heap_count].keepness = SparkKvCacheReuseValueKeepness(arena, block);
+                heap_count++;
+            }
+            for (i = heap_count / 2u; i > 0u; --i)
+                SparkKvEvictHeapSiftDown(arena, heap, heap_count, i - 1u);
+        }
+    }
+
     while (arena->resident_block_count > target_resident_block_count) {
-        SparkKvCacheBlock *victim;
-        uint32_t last_resort;
+        SparkKvCacheBlock *victim = 0;
+        uint32_t last_resort = 0u;
 
-        victim = SparkKvCacheArenaSelectResidentEvictionVictim(arena, prefetch_plan, protected_logical_block_indices,
-            protected_logical_block_count, 0u);
-        last_resort = 0u;
-        if (victim == 0 && arena->evict_function != 0) {
-            victim = SparkKvCacheArenaSelectResidentEvictionVictim(arena,
-                prefetch_plan, protected_logical_block_indices, protected_logical_block_count, 1u);
-            last_resort = victim != 0 ? 1u : 0u;
+        if (use_heap != 0u) {
+            while (heap_count > 0u) {
+                SparkKvEvictCandidate top = heap[0];
+                SparkKvCacheBlock *cand;
+                uint32_t pf;
+                heap_count--;
+                if (heap_count > 0u) {
+                    heap[0] = heap[heap_count];
+                    SparkKvEvictHeapSiftDown(arena, heap, heap_count, 0u);
+                }
+                cand = &arena->blocks[top.logical_block_index];
+                pf = (cand->flags & SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED) != 0u ? 1u : 0u;
+                if ((cand->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u ||
+                    (cand->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u ||
+                    (cand->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u ||
+                    cand->residency_reference_count != 0u ||
+                    (arena->evict_function == 0 && cand->reference_count != 0u)) {
+                    continue;
+                }
+                if (pf != top.park_failed) {
+                    if (pf == 0u || arena->evict_function != 0) {
+                        top.park_failed = pf;
+                        heap[heap_count] = top;
+                        SparkKvEvictHeapSiftUp(arena, heap, heap_count);
+                        heap_count++;
+                    }
+                    continue;
+                }
+                victim = cand;
+                last_resort = pf;
+                break;
+            }
+        } else {
+            victim = SparkKvCacheArenaSelectResidentEvictionVictimBitset(arena, protected_bits, protected_words, 0u);
+            last_resort = 0u;
+            if (victim == 0 && arena->evict_function != 0) {
+                victim = SparkKvCacheArenaSelectResidentEvictionVictimBitset(arena, protected_bits, protected_words, 1u);
+                last_resort = victim != 0 ? 1u : 0u;
+            }
         }
         if (victim == 0) {
             arena->resident_capacity_stall_count += 1u;
             if (evicted_block_count_out != 0)
                 *evicted_block_count_out = evicted_block_count;
+            if (heap != 0 && heap != stack_heap) free(heap);
+            if (protected_bits != 0 && protected_bits != stack_protected) free(protected_bits);
             SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
         }
         status = SparkKvCacheArenaEvictResidentBlock(arena, victim);
-        if (status == SPARK_STATUS_IO_ERROR && last_resort == 0u) continue;
+        if (status == SPARK_STATUS_IO_ERROR && last_resort == 0u) {
+            if (use_heap != 0u && arena->evict_function != 0 &&
+                (victim->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) != 0u &&
+                (victim->flags & SPARK_KV_CACHE_BLOCK_FLAG_PARK_FAILED) != 0u) {
+                heap[heap_count].logical_block_index = victim->logical_block_index;
+                heap[heap_count].park_failed = 1u;
+                heap[heap_count].keepness = SparkKvCacheReuseValueKeepness(arena, victim);
+                SparkKvEvictHeapSiftUp(arena, heap, heap_count);
+                heap_count++;
+            }
+            continue;
+        }
         if (status == SPARK_STATUS_IO_ERROR) {
             arena->park_stall_count += 1u;
             fprintf(stderr, "KV-PARK-STALLED page=%u park_failed=%u stalls=%llu\n", victim->logical_block_index,
@@ -718,11 +878,15 @@ static SparkStatus SparkKvCacheArenaTrimResidentBlocksWithPrefetchProtection(Spa
         if (status != SPARK_STATUS_OK) {
             if (evicted_block_count_out != 0)
                 *evicted_block_count_out = evicted_block_count;
+            if (heap != 0 && heap != stack_heap) free(heap);
+            if (protected_bits != 0 && protected_bits != stack_protected) free(protected_bits);
             return status;
         }
         evicted_block_count += 1u;
     }
 
+    if (heap != 0 && heap != stack_heap) free(heap);
+    if (protected_bits != 0 && protected_bits != stack_protected) free(protected_bits);
     if (evicted_block_count_out != 0)
         *evicted_block_count_out = evicted_block_count;
     return SPARK_STATUS_OK;
