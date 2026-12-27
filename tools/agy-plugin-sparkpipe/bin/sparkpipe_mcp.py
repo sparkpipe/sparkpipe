@@ -504,13 +504,13 @@ def run_ask(args: Dict[str, Any]) -> str:
 
     try:
         res = _invoke(model)
-    except (http.client.HTTPException, ConnectionError, OSError) as net_exc:
-        if str(ep.get("fleet") or "").strip() in ("", "all"):
+    except (http.client.HTTPException, OSError) as net_exc:
+        if not isinstance(net_exc, TimeoutError) and str(ep.get("fleet", "")).strip() in ("", "all"):
             _MODELS_CACHE.pop(ep_name, None)
             time.sleep(0.05)
             try:
                 res = _invoke(_resolve_auto_model(ep_name, ep, api_key) if not explicit_model or explicit_model == "auto" else model)
-            except (http.client.HTTPException, ConnectionError, OSError) as net_exc2:
+            except (http.client.HTTPException, OSError) as net_exc2:
                 return f"SparkPipe connection interrupted on {ep_name}/{model}: {net_exc2}"
         else:
             return f"SparkPipe connection interrupted on {ep_name}/{model}: {net_exc}"
@@ -525,7 +525,7 @@ def run_ask(args: Dict[str, Any]) -> str:
                     return f"SparkPipe error [{exc2.status} {exc2.code}] on {ep_name}/kimi-k3: {exc2}" + (f" (resident models: {', '.join(exc2.resident)})" if exc2.resident else "")
         elif exc.status == 409 and exc.code == "model_not_loaded" and exc.resident and (not explicit_model or explicit_model == "auto"):
             res = _invoke(exc.resident[0])
-        elif exc.status == 409 and exc.code == "fleet_rented" and not str(ep.get("fleet") or "").strip():
+        elif exc.status == 409 and exc.code == "fleet_rented" and not str(ep.get("fleet", "")).strip():
             _MODELS_CACHE.pop(ep_name, None)
             res = _invoke(model)
         else:
