@@ -155,6 +155,40 @@ static void TestArgumentRefusals(uint64_t granularity)
 	CHECK(SparkDeviceAddressRelease(0u,granularity) == SPARK_STATUS_INVALID_ARGUMENT,"release of a range needs the range");
 }
 
+static void TestHandleIntegrity(uint64_t granularity)
+{
+	SparkDeviceMemoryHandle first = 0u, second = 0u, forged = 0u;
+	SparkDeviceAddress reserved = 0u;
+	char tmp_path[] = "/tmp/spk_rt07_XXXXXX";
+	int witness_fd = mkstemp(tmp_path), exported = -1;
+	uint8_t byte = 0x5au;
+	CHECK(witness_fd >= 0 && unlink(tmp_path) == 0 && ftruncate(witness_fd, (off_t)granularity) == 0 &&
+		write(witness_fd, &byte, 1u) == 1, "prepare an open regular-file witness descriptor");
+	forged = (SparkDeviceMemoryHandle)witness_fd + 1u;
+	CHECK(SparkDeviceAddressReserve(&reserved, granularity, "rt07") == SPARK_STATUS_OK, "reserve one granule");
+	CHECK(SparkDeviceMemoryExport(forged, &exported) == SPARK_STATUS_INVALID_ARGUMENT && exported == -1,
+		"export refuses a forged raw-descriptor handle");
+	CHECK(SparkDeviceMemoryMap(reserved, granularity, forged, 0u, SPARK_DEVICE_ACCESS_DEVICE_READ) == SPARK_STATUS_INVALID_ARGUMENT,
+		"map refuses a forged raw-descriptor handle");
+	CHECK(SparkDeviceMemoryRelease(forged) == SPARK_STATUS_INVALID_ARGUMENT,
+		"release refuses a forged raw-descriptor handle without closing the witness");
+	CHECK(pread(witness_fd, &byte, 1u, 0) == 1 && byte == 0x5au, "witness descriptor remains open and intact");
+	CHECK(SparkDeviceMemoryCreate(&first, granularity, "rt07 first") == SPARK_STATUS_OK && first != 0u,
+		"create first generation-tagged handle");
+	CHECK(SparkDeviceMemoryRelease(first) == SPARK_STATUS_OK, "first release succeeds");
+	CHECK(SparkDeviceMemoryRelease(first) == SPARK_STATUS_INVALID_ARGUMENT, "double release fails closed");
+	CHECK(SparkDeviceMemoryCreate(&second, granularity, "rt07 second") == SPARK_STATUS_OK && second != 0u && second != first,
+		"reallocated handle carries a distinct generation tag");
+	CHECK(SparkDeviceMemoryExport(first, &exported) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SparkDeviceMemoryRelease(first) == SPARK_STATUS_INVALID_ARGUMENT,
+		"stale generation handle cannot export or release the new allocation");
+	CHECK(SparkDeviceMemoryRelease(second) == SPARK_STATUS_OK &&
+		SparkDeviceAddressRelease(reserved, granularity) == SPARK_STATUS_OK,
+		"clean up second allocation and reservation");
+	if ( witness_fd >= 0 )
+		(void)close(witness_fd);
+}
+
 static void TestExportImport(const char *self, uint64_t bytes)
 {
 	SparkDeviceMemoryHandle memory = 0u;
@@ -340,6 +374,7 @@ int main(int argc, char **argv)
 	if ( minimum != 0u && recommended >= minimum )
 	{
 		TestArgumentRefusals(minimum);
+		TestHandleIntegrity(minimum);
 		TestExportImport(argv[0],4u * recommended);
 		TestChunkedMapping(recommended);
 		TestPartlyMappedReservation(recommended);

@@ -3,939 +3,937 @@
 #include "sparkpipe/spark_clock.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-
 #include "runtime/device/device_backend.h"
 
 #define HOST_CONSTANT_BYTES 4096u
-
-typedef enum HostMemoryKind {
-	HOST_MEMORY_ANONYMOUS = 1, HOST_MEMORY_HEAP = 2, HOST_MEMORY_BORROWED = 3, HOST_MEMORY_FILE = 4
-} HostMemoryKind;
+#define HOST_INSTANCE 1u
+#define HOST_REC_GRAN (2ull << 20)
+#define HOST_MEM_SLOTS 16384u
 
 typedef struct HostAllocation {
-	HostMemoryKind kind;
 	uint8_t *data;
-	void *mapping;
-	uint64_t mapping_bytes;
-	void *reservation;
-	uint64_t reservation_bytes;
+	void *mapping, *reservation;
+	uint64_t mapping_bytes, reservation_bytes;
 } HostAllocation;
 
 typedef enum HostOperationKind {
-	HOST_OPERATION_COPY = 1, HOST_OPERATION_FILL = 2, HOST_OPERATION_CALLBACK = 3, HOST_OPERATION_RECORD = 4,
-	HOST_OPERATION_WAIT = 5
+	HOST_OP_COPY = 1, HOST_OP_FILL = 2, HOST_OP_CALLBACK = 3, HOST_OP_RECORD = 4, HOST_OP_WAIT = 5
 } HostOperationKind;
 
 typedef struct HostEvent {
 	pthread_mutex_t mutex;
 	pthread_cond_t done;
-	uint64_t recorded;
-	uint64_t completed;
-	uint64_t timestamp_ns;
+	uint64_t recorded, completed, timestamp_ns;
 } HostEvent;
 
 typedef struct HostOperation {
 	HostOperationKind kind;
-	uint64_t sequence;
-	uint8_t *destination;
+	uint64_t sequence, bytes, generation;
+	uint8_t *destination, value;
 	const uint8_t *source;
-	uint64_t bytes;
-	uint8_t value;
 	SparkDeviceHostFunction function;
 	void *context;
 	HostEvent *event;
-	uint64_t generation;
 	struct HostOperation *next;
 } HostOperation;
 
 typedef struct HostQueue {
 	pthread_t thread;
 	pthread_mutex_t mutex;
-	pthread_cond_t wake;
-	pthread_cond_t progress;
-	HostOperation *head;
-	HostOperation *tail;
+	pthread_cond_t wake, progress;
+	HostOperation *head, *tail, *free_ops;
 	uint64_t completed;
 	uint32_t stop;
 } HostQueue;
 
+typedef struct HostRange {
+	uint64_t base, bytes;
+	uint32_t writable;
+} HostRange;
+
+typedef struct HostRanges {
+	HostRange *ranges;
+	uint32_t count, capacity;
+} HostRanges;
+
+typedef struct HostMemSlot {
+	int32_t fd_plus1;
+	uint32_t gen;
+	uint64_t bytes;
+} HostMemSlot;
+
 static _Atomic uint64_t host_page_bytes = 4096u;
-static uint64_t HostPageBytes(void) { uint64_t p = atomic_load_explicit(&host_page_bytes,memory_order_relaxed); return(p != 0u ? p : 4096u); }
-
-static void HostDeadline(uint64_t timeout_ns, struct timespec *deadline)
-{
-	uint64_t nanoseconds;
-	clock_gettime(CLOCK_REALTIME,deadline);
-	if ( timeout_ns > 3153600000000000000ull )
-		timeout_ns = 3153600000000000000ull;
-	nanoseconds = (uint64_t)deadline->tv_nsec + timeout_ns % 1000000000ull;
-	deadline->tv_sec += (time_t)(timeout_ns / 1000000000ull + nanoseconds / 1000000000ull);
-	deadline->tv_nsec = (long)(nanoseconds % 1000000000ull);
-}
-
-static uint64_t HostRound(uint64_t bytes) { uint64_t p = HostPageBytes(); return(bytes == 0u || bytes > (uint64_t)SIZE_MAX - (p - 1u) ? 0u : (bytes + p - 1u) / p * p); }
-
-SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *configuration, SparkDeviceProperties *properties)
-{
-	long page = sysconf(_SC_PAGESIZE);
-	long processors = sysconf(_SC_NPROCESSORS_ONLN);
-	long pages = sysconf(_SC_PHYS_PAGES);
-	uint64_t p = page > 0 ? (uint64_t)page : 4096u;
-	if ( configuration->ordinal != 0u )
-		return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"initialize","",0,"the host backend has one device, ordinal 0"));
-	atomic_store_explicit(&host_page_bytes,p,memory_order_relaxed);
-	snprintf(properties->backend,sizeof(properties->backend),"%s","host");
-	snprintf(properties->target,sizeof(properties->target),"%s","host");
-	snprintf(properties->name,sizeof(properties->name),"%s","host queues");
-	properties->page_bytes = (uint32_t)p;
-	properties->compute_units = processors > 0 ? (uint32_t)processors : 1u;
-	properties->simd_width = 32u;
-	properties->memory_budget_bytes = configuration->memory_budget_bytes != 0u ? configuration->memory_budget_bytes :
-		(pages > 0 ? (uint64_t)pages * p : 0u);
-	properties->max_buffer_bytes = 1ull << 44;
-	properties->properties = SPARK_DEVICE_PROPERTY_PROGRAMS;
-	properties->max_constant_bytes = HOST_CONSTANT_BYTES;
-	return(SPARK_STATUS_OK);
-}
-
-SparkStatus SparkDeviceBackendShutdown(void) { return(SPARK_STATUS_OK); }
-
-#define HOST_INSTANCE 1u
-#define HOST_RECOMMENDED_GRANULARITY (2ull << 20)
-
-typedef struct HostRange { uint64_t base, bytes; uint32_t writable; } HostRange;
-typedef struct HostRanges { HostRange *ranges; uint32_t count, capacity; } HostRanges;
-
 static pthread_mutex_t host_shared_mutex = PTHREAD_MUTEX_INITIALIZER;
-static HostRanges host_reservations;
-static HostRanges host_mappings;
+static HostRanges host_reservations, host_mappings;
+static HostMemSlot host_mem[HOST_MEM_SLOTS];
 static uint32_t host_shared_serial;
 
-SparkStatus SparkDeviceBackendThreadInstance(SparkDeviceInstance *instance) { *instance = HOST_INSTANCE; return(SPARK_STATUS_OK); }
-
-SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance instance)
-{
-	if ( instance != HOST_INSTANCE )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"thread_bind","",0,"not the instance this device layer returned"));
-	return(SPARK_STATUS_OK);
+static SparkStatus HostBad(const char *op, const char *own, int32_t err, const char *msg) {
+	return SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT, op, own, err, msg);
 }
 
-static uint32_t HostAligned(uint64_t value) { return(value % HostPageBytes() == 0u ? 1u : 0u); }
+static SparkStatus HostOom(const char *op, const char *own) {
+	return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, op, own, ENOMEM, "out of host memory");
+}
 
-static int32_t HostRangeAt(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t exact)
-{
-	uint32_t index;
-	for (index=0u; index<ranges->count; index++) {
-		const HostRange *range = &ranges->ranges[index];
-		if ( exact != 0u ? range->base == base && range->bytes == bytes : base >= range->base && bytes <= range->bytes && base - range->base <= range->bytes - bytes )
-			return((int32_t)index);
+static SparkStatus HostUnsup(const char *op, const char *own, const char *msg) {
+	return SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED, op, own, 0, msg);
+}
+
+static void *HostAnonMap(size_t bytes) {
+	void *p = bytes ? mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
+	return p == MAP_FAILED ? 0 : p;
+}
+
+static uint64_t HostPageBytes(void) {
+	uint64_t p = atomic_load_explicit(&host_page_bytes, memory_order_relaxed);
+	return p ? p : 4096u;
+}
+
+static void HostDeadline(uint64_t timeout_ns, struct timespec *dl) {
+	clock_gettime(CLOCK_REALTIME, dl);
+	if (timeout_ns > 3153600000000000000ull)
+		timeout_ns = 3153600000000000000ull;
+	uint64_t ns = (uint64_t)dl->tv_nsec + timeout_ns % 1000000000ull;
+	dl->tv_sec += (time_t)(timeout_ns / 1000000000ull + ns / 1000000000ull);
+	dl->tv_nsec = (int64_t)(ns % 1000000000ull);
+}
+
+static uint64_t HostRound(uint64_t bytes) {
+	uint64_t p = HostPageBytes();
+	return !bytes || bytes > (uint64_t)SIZE_MAX - (p - 1u) ? 0u : (bytes + p - 1u) / p * p;
+}
+
+SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *cfg, SparkDeviceProperties *props) {
+	int64_t page = (int64_t)sysconf(_SC_PAGESIZE), cpus = (int64_t)sysconf(_SC_NPROCESSORS_ONLN);
+	int64_t pages = (int64_t)sysconf(_SC_PHYS_PAGES);
+	uint64_t p = page > 0 ? (uint64_t)page : 4096u;
+	if (cfg->ordinal)
+		return SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND, "initialize", "", 0,
+			"the host backend has one device, ordinal 0");
+	atomic_store_explicit(&host_page_bytes, p, memory_order_relaxed);
+	snprintf(props->backend, sizeof(props->backend), "%s", "host");
+	snprintf(props->target, sizeof(props->target), "%s", "host");
+	snprintf(props->name, sizeof(props->name), "%s", "host queues");
+	props->page_bytes = (uint32_t)p;
+	props->compute_units = cpus > 0 ? (uint32_t)cpus : 1u;
+	props->simd_width = 32u;
+	props->memory_budget_bytes = cfg->memory_budget_bytes
+		? cfg->memory_budget_bytes : (pages > 0 ? (uint64_t)pages * p : 0u);
+	props->max_buffer_bytes = 1ull << 44;
+	props->properties = SPARK_DEVICE_PROPERTY_PROGRAMS;
+	props->max_constant_bytes = HOST_CONSTANT_BYTES;
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkDeviceBackendShutdown(void) {
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkDeviceBackendThreadInstance(SparkDeviceInstance *instance) {
+	*instance = HOST_INSTANCE;
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance instance) {
+	return instance == HOST_INSTANCE ? SPARK_STATUS_OK
+		: HostBad("thread_bind", "", 0, "not the instance this device layer returned");
+}
+
+static uint32_t HostAligned(uint64_t value) {
+	return value % HostPageBytes() == 0u;
+}
+
+static uint32_t HostRangeContains(const HostRange *r, uint64_t base, uint64_t bytes) {
+	return base >= r->base && bytes <= r->bytes && base - r->base <= r->bytes - bytes;
+}
+
+static int32_t HostRangeAt(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t exact) {
+	for (uint32_t i = 0u; i < ranges->count; i++) {
+		const HostRange *r = &ranges->ranges[i];
+		if (exact ? (r->base == base && r->bytes == bytes) : HostRangeContains(r, base, bytes))
+			return (int32_t)i;
 	}
-	return(-1);
+	return -1;
 }
 
-static uint32_t HostRangeOverlaps(const HostRanges *ranges, uint64_t base, uint64_t bytes)
-{
-	uint32_t index;
-	if ( bytes == 0u ) return(0u);
-	for (index=0u; index<ranges->count; index++) {
-		const HostRange *r = &ranges->ranges[index];
-		if ( r->bytes != 0u && (base <= r->base ? r->base - base < bytes : base - r->base < r->bytes) ) return(1u);
-	}
-	return(0u);
+static uint32_t HostPairOverlaps(uint64_t a, uint64_t an, uint64_t b, uint64_t bn) {
+	return an && bn && (a <= b ? b - a < an : a - b < bn);
 }
 
-static uint32_t HostRangeAdd(HostRanges *ranges, uint64_t base, uint64_t bytes)
-{
-	if ( ranges->count == ranges->capacity ) {
-		const size_t cur_cap = ranges->capacity;
-		if ( ranges->capacity > UINT32_MAX / 2u || cur_cap > SIZE_MAX / (2u * sizeof(HostRange)) ) { return(0u); }
-		const uint32_t capacity = ranges->capacity != 0u ? ranges->capacity * 2u : 16u;
-		HostRange *grown = (HostRange *)realloc(ranges->ranges,(size_t)capacity * sizeof(*grown));
-		if ( grown == 0 ) return(0u);
+static uint32_t HostRangeOverlaps(const HostRanges *ranges, uint64_t base, uint64_t bytes) {
+	for (uint32_t i = 0u; bytes && i < ranges->count; i++)
+		if (HostPairOverlaps(base, bytes, ranges->ranges[i].base, ranges->ranges[i].bytes))
+			return 1u;
+	return 0u;
+}
+
+static uint32_t HostRangeAdd(HostRanges *ranges, uint64_t base, uint64_t bytes) {
+	if (ranges->count == ranges->capacity) {
+		size_t cur = ranges->capacity;
+		if (ranges->capacity > UINT32_MAX / 2u || cur > SIZE_MAX / (2u * sizeof(HostRange)))
+			return 0u;
+		uint32_t cap = ranges->capacity ? ranges->capacity * 2u : 16u;
+		HostRange *grown = HostAnonMap((size_t)cap * sizeof(*grown));
+		if (!grown)
+			return 0u;
+		if (ranges->ranges) {
+			memcpy(grown, ranges->ranges, cur * sizeof(*grown));
+			munmap(ranges->ranges, cur * sizeof(*grown));
+		}
 		ranges->ranges = grown;
-		ranges->capacity = capacity;
+		ranges->capacity = cap;
 	}
-	ranges->ranges[ranges->count].base = base;
-	ranges->ranges[ranges->count].bytes = bytes;
-	ranges->ranges[ranges->count].writable = 0u;
-	ranges->count++;
-	return(1u);
+	ranges->ranges[ranges->count++] = (HostRange){base, bytes, 0u};
+	return 1u;
 }
 
-static void HostRangeRemove(HostRanges *ranges, uint32_t index)
-{
-	ranges->ranges[index] = ranges->ranges[ranges->count - 1u];
-	ranges->count--;
+static void HostRangeRemove(HostRanges *ranges, uint32_t index) {
+	ranges->ranges[index] = ranges->ranges[--ranges->count];
 }
 
-static uint32_t HostMappingsCover(uint64_t base, uint64_t bytes)
-{
+static uint32_t HostMappingsCover(uint64_t base, uint64_t bytes) {
 	uint64_t covered = 0u;
-	uint32_t index;
-	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
-	for (index=0u; index<host_mappings.count; index++) {
-		const HostRange *range = &host_mappings.ranges[index];
-		if ( range->bytes != 0u && (base <= range->base ? range->base - base < bytes : base - range->base < range->bytes) ) {
-			if ( range->base < base || range->bytes > bytes - (range->base - base) ) return(0u);
-			covered += range->bytes;
+	if (!bytes || base > UINT64_MAX - bytes)
+		return 0u;
+	for (uint32_t i = 0u; i < host_mappings.count; i++) {
+		const HostRange *r = &host_mappings.ranges[i];
+		if (HostPairOverlaps(base, bytes, r->base, r->bytes)) {
+			if (r->base < base || r->bytes > bytes - (r->base - base))
+				return 0u;
+			covered += r->bytes;
 		}
 	}
-	return(covered == bytes ? 1u : 0u);
+	return covered == bytes;
 }
 
-static uint32_t HostMappingsSpan(uint64_t base, uint64_t bytes)
-{
-	uint64_t covered = 0u, limit;
-	uint32_t index;
-	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
-	limit = base + bytes;
-	for (index=0u; index<host_mappings.count; index++) {
-		const HostRange *range = &host_mappings.ranges[index];
-		const uint64_t r_end = range->bytes <= UINT64_MAX - range->base ? range->base + range->bytes : UINT64_MAX;
-		const uint64_t start = range->base > base ? range->base : base, end = r_end < limit ? r_end : limit;
-		if ( end > start ) covered += end - start;
+static uint32_t HostMappingsSpan(uint64_t base, uint64_t bytes) {
+	if (!bytes || base > UINT64_MAX - bytes)
+		return 0u;
+	uint64_t covered = 0u, limit = base + bytes;
+	for (uint32_t i = 0u; i < host_mappings.count; i++) {
+		const HostRange *r = &host_mappings.ranges[i];
+		uint64_t r_end = r->bytes <= UINT64_MAX - r->base ? r->base + r->bytes : UINT64_MAX;
+		uint64_t start = r->base > base ? r->base : base, end = r_end < limit ? r_end : limit;
+		if (end > start)
+			covered += end - start;
 	}
-	return(covered == bytes ? 1u : 0u);
+	return covered == bytes;
 }
 
-static int HostMemoryFd(SparkDeviceMemoryHandle memory)
-{
-	return(memory > 0u && memory <= (SparkDeviceMemoryHandle)INT32_MAX + 1u ? (int)(memory - 1u) : -1);
+static SparkDeviceMemoryHandle HostMemInsert(int32_t fd, uint64_t bytes) {
+	for (uint32_t i = 0u; i < HOST_MEM_SLOTS; i++) {
+		HostMemSlot *s = &host_mem[i];
+		if (!s->fd_plus1) {
+			s->gen = s->gen + 1u ? s->gen + 1u : 1u;
+			s->fd_plus1 = fd + 1;
+			s->bytes = bytes;
+			return ((uint64_t)s->gen << 32) | (i + 1u);
+		}
+	}
+	return 0u;
 }
 
-static uint64_t HostMemoryBytes(int fd)
-{
-	struct stat status;
-	return(fd >= 0 && fstat(fd,&status) == 0 && status.st_size > 0 ? (uint64_t)status.st_size : 0u);
+static HostMemSlot *HostMemLookup(SparkDeviceMemoryHandle h) {
+	uint32_t raw = (uint32_t)h, gen = (uint32_t)(h >> 32);
+	if (!raw || !gen || raw - 1u >= HOST_MEM_SLOTS)
+		return 0;
+	HostMemSlot *s = &host_mem[raw - 1u];
+	return s->fd_plus1 > 0 && s->gen == gen && s->bytes ? s : 0;
 }
 
-SparkStatus SparkDeviceBackendMemoryGranularity(uint32_t granularity, uint64_t *bytes)
-{
+static uint32_t HostImportStatValid(const struct stat *st) {
+	if (st->st_size <= 0 || !HostAligned((uint64_t)st->st_size))
+		return 0u;
+	if (S_ISDIR(st->st_mode) || S_ISFIFO(st->st_mode) || S_ISSOCK(st->st_mode))
+		return 0u;
+	return !S_ISCHR(st->st_mode) && !S_ISBLK(st->st_mode);
+}
+
+SparkStatus SparkDeviceBackendMemoryGranularity(uint32_t granularity, uint64_t *bytes) {
 	uint64_t p = HostPageBytes();
-	*bytes = granularity == SPARK_DEVICE_GRANULARITY_RECOMMENDED && HOST_RECOMMENDED_GRANULARITY > p ? HOST_RECOMMENDED_GRANULARITY : p;
-	return(SPARK_STATUS_OK);
+	*bytes = granularity == SPARK_DEVICE_GRANULARITY_RECOMMENDED && HOST_REC_GRAN > p ? HOST_REC_GRAN : p;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendMemoryCreate(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
-{
+SparkStatus SparkDeviceBackendMemoryCreate(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner) {
 	char name[32];
-	int fd;
-	if ( bytes == 0u || HostAligned(bytes) == 0u )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_create",owner,0,"the size is not a multiple of the minimum granularity"));
-	snprintf(name,sizeof(name),"/spk%ld.%u",(long)getpid(),__atomic_add_fetch(&host_shared_serial,1u,__ATOMIC_RELAXED));
-	fd = shm_open(name,O_RDWR | O_CREAT | O_EXCL,0600);
-	if ( fd < 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"memory_create",owner,errno,"shm_open failed"));
-	(void)shm_unlink(name);
-	if ( ftruncate(fd,(off_t)bytes) != 0 ) {
-		const int error = errno;
-		(void)close(fd);
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"memory_create",owner,error,"ftruncate of the shared memory failed"));
+	if (!bytes || !HostAligned(bytes))
+		return HostBad("memory_create", owner, 0, "the size is not a multiple of the minimum granularity");
+	snprintf(name, sizeof(name), "/spk%jd.%u", (intmax_t)getpid(),
+		__atomic_add_fetch(&host_shared_serial, 1u, __ATOMIC_RELAXED));
+	int32_t fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+	if (fd < 0)
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "memory_create", owner, errno, "shm_open failed");
+	shm_unlink(name);
+	if (ftruncate(fd, (off_t)bytes)) {
+		int32_t err = errno;
+		close(fd);
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "memory_create", owner, err,
+			"ftruncate of the shared memory failed");
 	}
-	*memory = (SparkDeviceMemoryHandle)fd + 1u;
-	return(SPARK_STATUS_OK);
+	pthread_mutex_lock(&host_shared_mutex);
+	SparkDeviceMemoryHandle h = HostMemInsert(fd, bytes);
+	pthread_mutex_unlock(&host_shared_mutex);
+	if (!h) {
+		close(fd);
+		return HostOom("memory_create", owner);
+	}
+	*memory = h;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendMemoryRelease(SparkDeviceMemoryHandle memory)
-{
-	const int fd = HostMemoryFd(memory);
-	if ( HostMemoryBytes(fd) == 0u || close(fd) != 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_release","",errno,"not a memory handle"));
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendMemoryRelease(SparkDeviceMemoryHandle memory) {
+	int32_t fd = -1;
+	pthread_mutex_lock(&host_shared_mutex);
+	HostMemSlot *s = HostMemLookup(memory);
+	if (s) {
+		fd = s->fd_plus1 - 1;
+		s->fd_plus1 = 0;
+		s->bytes = 0u;
+		s->gen = s->gen + 1u ? s->gen + 1u : 1u;
+	}
+	pthread_mutex_unlock(&host_shared_mutex);
+	if (fd < 0 || close(fd))
+		return HostBad("memory_release", "", fd < 0 ? EBADF : errno, "not a memory handle");
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendMemoryExport(SparkDeviceMemoryHandle memory, int *fd)
-{
-	const int own = HostMemoryFd(memory);
-	const int exported = HostMemoryBytes(own) != 0u ? dup(own) : -1;
-	if ( exported < 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_export","",errno,"not a memory handle"));
-	*fd = exported;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendMemoryExport(SparkDeviceMemoryHandle memory, int32_t *fd) {
+	int32_t out = -1, err = EBADF;
+	pthread_mutex_lock(&host_shared_mutex);
+	HostMemSlot *s = HostMemLookup(memory);
+	if (s) {
+		out = dup(s->fd_plus1 - 1);
+		if (out < 0)
+			err = errno;
+	}
+	pthread_mutex_unlock(&host_shared_mutex);
+	if (out < 0)
+		return HostBad("memory_export", "", err, "not a memory handle");
+	*fd = out;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *memory, int fd, const char *owner)
-{
-	const int imported = HostMemoryBytes(fd) != 0u ? dup(fd) : -1;
-	if ( imported < 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_import",owner,errno,"not an exported memory file descriptor"));
-	*memory = (SparkDeviceMemoryHandle)imported + 1u;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *memory, int32_t fd, const char *owner) {
+	struct stat st;
+	if (fd < 0 || fstat(fd, &st) || !HostImportStatValid(&st))
+		return HostBad("memory_import", owner, EBADF, "not an exported memory file descriptor");
+	int32_t imp = dup(fd);
+	if (imp < 0)
+		return HostBad("memory_import", owner, errno, "not an exported memory file descriptor");
+	pthread_mutex_lock(&host_shared_mutex);
+	SparkDeviceMemoryHandle h = HostMemInsert(imp, (uint64_t)st.st_size);
+	pthread_mutex_unlock(&host_shared_mutex);
+	if (!h) {
+		close(imp);
+		return HostOom("memory_import", owner);
+	}
+	*memory = h;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner)
-{
+SparkStatus SparkBackendMemCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes, const char *owner) {
 	(void)memory;
 	(void)bytes;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"memory_create_host",owner,0,"the host backend has no exportable host memory"));
+	return HostUnsup("memory_create_host", owner, "the host backend has no exportable host memory");
 }
 
-SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *address, uint64_t bytes, const char *owner)
-{
-	void *base;
-	uint32_t recorded;
-	if ( bytes == 0u || (uint64_t)(size_t)bytes != bytes || HostAligned(bytes) == 0u ) {
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"address_reserve",owner,0,"the size is not a multiple of the minimum granularity")); }
-	base = mmap(0,(size_t)bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON | MAP_NORESERVE,-1,0);
-	if ( base == MAP_FAILED )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"address_reserve",owner,errno,"mmap of the reservation failed"));
+SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *address, uint64_t bytes, const char *owner) {
+	if (!bytes || (uint64_t)(size_t)bytes != bytes || !HostAligned(bytes))
+		return HostBad("address_reserve", owner, 0, "the size is not a multiple of the minimum granularity");
+	void *base = mmap(0, (size_t)bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+	if (base == MAP_FAILED)
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "address_reserve", owner, errno,
+			"mmap of the reservation failed");
 	pthread_mutex_lock(&host_shared_mutex);
-	recorded = HostRangeAdd(&host_reservations,(uint64_t)(uintptr_t)base,bytes);
+	uint32_t ok = HostRangeAdd(&host_reservations, (uint64_t)(uintptr_t)base, bytes);
 	pthread_mutex_unlock(&host_shared_mutex);
-	if ( recorded == 0u ) {
-		(void)munmap(base,(size_t)bytes);
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"address_reserve",owner,ENOMEM,"out of host memory for the reservation record"));
+	if (!ok) {
+		munmap(base, (size_t)bytes);
+		return HostOom("address_reserve", owner);
 	}
 	*address = (SparkDeviceAddress)(uintptr_t)base;
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendAddressRelease(SparkDeviceAddress address, uint64_t bytes)
-{
-	SparkStatus status = SPARK_STATUS_OK;
-	int32_t index;
+SparkStatus SparkDeviceBackendAddressRelease(SparkDeviceAddress address, uint64_t bytes) {
+	SparkStatus st = SPARK_STATUS_OK;
 	pthread_mutex_lock(&host_shared_mutex);
-	index = HostRangeAt(&host_reservations,address,bytes,1u);
-	if ( index < 0 )
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"address_release","",0,"not a reserved range");
-	else if ( HostRangeOverlaps(&host_mappings,address,bytes) != 0u )
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"address_release","",0,"the range still has mappings");
-	else if ( munmap((void *)(uintptr_t)address,(size_t)bytes) != 0 )
-		status = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"address_release","",errno,"munmap of the reservation failed");
+	int32_t idx = HostRangeAt(&host_reservations, address, bytes, 1u);
+	if (idx < 0)
+		st = HostBad("address_release", "", 0, "not a reserved range");
+	else if (HostRangeOverlaps(&host_mappings, address, bytes))
+		st = HostBad("address_release", "", 0, "the range still has mappings");
+	else if (munmap((void *)(uintptr_t)address, (size_t)bytes))
+		st = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR, "address_release", "", errno, "munmap failed");
 	else
-		HostRangeRemove(&host_reservations,(uint32_t)index);
+		HostRangeRemove(&host_reservations, (uint32_t)idx);
 	pthread_mutex_unlock(&host_shared_mutex);
-	return(status);
+	return st;
 }
 
-SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t bytes, SparkDeviceMemoryHandle memory, uint64_t offset, uint32_t access)
-{
-	const int fd = HostMemoryFd(memory);
-	const uint64_t object_bytes = HostMemoryBytes(fd);
-	const int protection = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u ? PROT_READ | PROT_WRITE : PROT_READ;
-	SparkStatus status = SPARK_STATUS_OK;
-	pthread_mutex_lock(&host_shared_mutex);
-	if ( object_bytes == 0u ) {
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"not a memory handle");
-	} else if ( bytes == 0u || (uint64_t)(size_t)bytes != bytes || HostAligned(address) == 0u || HostAligned(bytes) == 0u || HostAligned(offset) == 0u || offset > object_bytes || bytes > object_bytes - offset ) {
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is unaligned or runs past the memory");
-	} else if ( HostRangeAt(&host_reservations,address,bytes,0u) < 0 ) {
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is not inside one reservation");
-	} else if ( HostRangeOverlaps(&host_mappings,address,bytes) != 0u ) {
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is already mapped");
-	} else if ( mmap((void *)(uintptr_t)address,(size_t)bytes,protection,MAP_SHARED | MAP_FIXED,fd,(off_t)offset) == MAP_FAILED ) {
-		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"memory_map","",errno,"mmap of the memory failed");
-	} else if ( HostRangeAdd(&host_mappings,address,bytes) == 0u ) {
-		(void)mmap((void *)(uintptr_t)address,(size_t)bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE,-1,0);
-		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"memory_map","",ENOMEM,"out of host memory for the mapping record");
-	} else {
-		host_mappings.ranges[host_mappings.count - 1u].writable = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u ? 1u : 0u; }
-	pthread_mutex_unlock(&host_shared_mutex);
-	return(status);
+static uint32_t HostMapRangeValid(SparkDeviceAddress a, uint64_t n, uint64_t off, uint64_t total) {
+	if (!n || (uint64_t)(size_t)n != n)
+		return 0u;
+	if (!HostAligned(a) || !HostAligned(n) || !HostAligned(off))
+		return 0u;
+	return off <= total && n <= total - off;
 }
 
-SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t bytes)
-{
-	SparkStatus status = SPARK_STATUS_OK;
-	uint32_t index = 0u;
+SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t bytes,
+	SparkDeviceMemoryHandle memory, uint64_t offset, uint32_t access) {
+	uint32_t wr = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u;
+	SparkStatus st = SPARK_STATUS_OK;
 	pthread_mutex_lock(&host_shared_mutex);
-	if ( HostMappingsCover(address,bytes) == 0u )
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_unmap","",0,"the range is not exactly a set of whole mappings");
-	else if ( mmap((void *)(uintptr_t)address,(size_t)bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE,-1,0) == MAP_FAILED )
-		status = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"memory_unmap","",errno,"restoring the reservation failed");
-	while ( status == SPARK_STATUS_OK && index < host_mappings.count ) {
-		const HostRange *range = &host_mappings.ranges[index];
-		if ( range->base >= address && range->base < address + bytes )
-			HostRangeRemove(&host_mappings,index);
+	HostMemSlot *s = HostMemLookup(memory);
+	if (!s)
+		st = HostBad("memory_map", "", 0, "not a memory handle");
+	else if (!HostMapRangeValid(address, bytes, offset, s->bytes))
+		st = HostBad("memory_map", "", 0, "the range is unaligned or runs past the memory");
+	else if (HostRangeAt(&host_reservations, address, bytes, 0u) < 0)
+		st = HostBad("memory_map", "", 0, "the range is not inside one reservation");
+	else if (HostRangeOverlaps(&host_mappings, address, bytes))
+		st = HostBad("memory_map", "", 0, "the range is already mapped");
+	else if (mmap((void *)(uintptr_t)address, (size_t)bytes, wr ? (PROT_READ | PROT_WRITE) : PROT_READ,
+		MAP_SHARED | MAP_FIXED, s->fd_plus1 - 1, (off_t)offset) == MAP_FAILED)
+		st = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "memory_map", "", errno, "mmap failed");
+	else if (!HostRangeAdd(&host_mappings, address, bytes)) {
+		mmap((void *)(uintptr_t)address, (size_t)bytes, PROT_NONE,
+			MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+		st = HostOom("memory_map", "");
+	} else
+		host_mappings.ranges[host_mappings.count - 1u].writable = wr;
+	pthread_mutex_unlock(&host_shared_mutex);
+	return st;
+}
+
+SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t bytes) {
+	SparkStatus st = SPARK_STATUS_OK;
+	uint32_t i = 0u;
+	pthread_mutex_lock(&host_shared_mutex);
+	if (!HostMappingsCover(address, bytes))
+		st = HostBad("memory_unmap", "", 0, "the range is not exactly a set of whole mappings");
+	else if (mmap((void *)(uintptr_t)address, (size_t)bytes, PROT_NONE,
+		MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0) == MAP_FAILED)
+		st = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR, "memory_unmap", "", errno, "restore failed");
+	while (st == SPARK_STATUS_OK && i < host_mappings.count) {
+		if (host_mappings.ranges[i].base >= address && host_mappings.ranges[i].base < address + bytes)
+			HostRangeRemove(&host_mappings, i);
 		else
-			index++;
+			i++;
 	}
 	pthread_mutex_unlock(&host_shared_mutex);
-	return(status);
+	return st;
 }
 
-static SparkStatus HostReserve(SparkDeviceAllocation *allocation, HostAllocation *host, const char *operation)
-{
-	host->reservation_bytes = HostRound(allocation->bytes);
-	host->reservation = host->reservation_bytes != 0u ? mmap(0,(size_t)host->reservation_bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON,-1,0) : MAP_FAILED;
-	if ( host->reservation == MAP_FAILED ) {
-		host->reservation = 0;
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,allocation->owner,host->reservation_bytes != 0u ? errno : ENOMEM,"cannot reserve the device address range"));
+static void HostReleaseRecord(HostAllocation *h) {
+	if (h->reservation)
+		munmap(h->reservation, (size_t)h->reservation_bytes);
+	if (h->mapping)
+		munmap(h->mapping, (size_t)h->mapping_bytes);
+	munmap(h, sizeof(*h));
+}
+
+static SparkStatus HostReserve(SparkDeviceAllocation *a, HostAllocation *h, const char *op) {
+	h->reservation_bytes = HostRound(a->bytes);
+	h->reservation = h->reservation_bytes
+		? mmap(0, (size_t)h->reservation_bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
+	if (h->reservation == MAP_FAILED) {
+		int32_t err = h->reservation_bytes ? errno : ENOMEM;
+		h->reservation = 0;
+		HostReleaseRecord(h);
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, op, a->owner, err, "reserve failed");
 	}
-	allocation->device = (SparkDeviceAddress)(uintptr_t)host->reservation;
-	return(SPARK_STATUS_OK);
+	a->device = (SparkDeviceAddress)(uintptr_t)h->reservation;
+	a->host = a->space == SPARK_DEVICE_SPACE_DEVICE_PRIVATE ? 0 : h->data;
+	a->backend = h;
+	return SPARK_STATUS_OK;
 }
 
-static void HostReleaseRecord(HostAllocation *host)
-{
-	if ( host->reservation != 0 )
-		munmap(host->reservation,(size_t)host->reservation_bytes);
-	if ( host->kind == HOST_MEMORY_ANONYMOUS || host->kind == HOST_MEMORY_FILE ) {
-		if ( host->mapping != 0 )
-			munmap(host->mapping,(size_t)host->mapping_bytes);
-	} else if ( host->kind == HOST_MEMORY_HEAP )
-		free(host->data);
-	free(host);
-}
-
-SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation)
-{
-	HostAllocation *host = (HostAllocation *)calloc(1u,sizeof(*host));
-	SparkStatus status;
-	if ( host == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",allocation->owner,ENOMEM,"out of host memory"));
-	if ( allocation->space == SPARK_DEVICE_SPACE_HOST_PAGEABLE ) {
-		host->kind = HOST_MEMORY_HEAP;
-		host->data = (uint8_t *)calloc(1u,(size_t)allocation->bytes);
-		if ( host->data == 0 ) {
-			HostReleaseRecord(host);
-			return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",allocation->owner,ENOMEM,"out of host memory"));
+SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *a) {
+	HostAllocation *h = HostAnonMap(sizeof(*h));
+	if (!h)
+		return HostOom("allocate", a->owner);
+	if (a->space == SPARK_DEVICE_SPACE_HOST_PAGEABLE) {
+		uint64_t nb = a->bytes ? a->bytes : 1u;
+		h->mapping_bytes = (uint64_t)(size_t)nb == nb ? nb : 0u;
+		h->mapping = HostAnonMap((size_t)h->mapping_bytes);
+		if (!h->mapping) {
+			HostReleaseRecord(h);
+			return HostOom("allocate", a->owner);
 		}
-		allocation->host = host->data;
-		allocation->device = 0u;
-		allocation->backend = host;
-		return(SPARK_STATUS_OK);
+		a->host = h->data = h->mapping;
+		a->device = 0u;
+		a->backend = h;
+		return SPARK_STATUS_OK;
 	}
-	host->kind = HOST_MEMORY_ANONYMOUS;
-	host->mapping_bytes = HostRound(allocation->bytes);
-	host->mapping = host->mapping_bytes != 0u ? mmap(0,(size_t)host->mapping_bytes,PROT_READ | PROT_WRITE,MAP_PRIVATE | MAP_ANON,-1,0) : MAP_FAILED;
-	if ( host->mapping == MAP_FAILED ) {
-		int err = host->mapping_bytes != 0u ? errno : ENOMEM;
-		host->mapping = 0; HostReleaseRecord(host);
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",allocation->owner,err,"out of host memory"));
+	h->mapping_bytes = HostRound(a->bytes);
+	h->mapping = HostAnonMap((size_t)h->mapping_bytes);
+	if (!h->mapping) {
+		int32_t err = h->mapping_bytes ? errno : ENOMEM;
+		HostReleaseRecord(h);
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "allocate", a->owner, err, "out of host memory");
 	}
-	host->data = (uint8_t *)host->mapping;
-	status = HostReserve(allocation,host,"allocate");
-	if ( status != SPARK_STATUS_OK ) {
-		HostReleaseRecord(host);
-		return(status);
-	}
-	allocation->host = allocation->space == SPARK_DEVICE_SPACE_DEVICE_PRIVATE ? 0 : host->data;
-	allocation->backend = host;
-	return(SPARK_STATUS_OK);
+	h->data = h->mapping;
+	return HostReserve(a, h, "allocate");
 }
 
-SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *allocation, void *memory)
-{
-	HostAllocation *host = (HostAllocation *)calloc(1u,sizeof(*host));
-	SparkStatus status;
-	if ( host == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"register",allocation->owner,ENOMEM,"out of host memory"));
-	host->kind = HOST_MEMORY_BORROWED;
-	host->data = (uint8_t *)memory;
-	status = HostReserve(allocation,host,"register");
-	if ( status != SPARK_STATUS_OK ) {
-		HostReleaseRecord(host);
-		return(status);
-	}
-	allocation->host = memory;
-	allocation->backend = host;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *a, void *memory) {
+	HostAllocation *h = HostAnonMap(sizeof(*h));
+	if (!h)
+		return HostOom("register", a->owner);
+	h->data = memory;
+	return HostReserve(a, h, "register");
 }
 
-SparkStatus SparkDeviceBackendAdopt(SparkDeviceAllocation *allocation)
-{
-	HostAllocation *host;
-	uint32_t mapped;
+static uint32_t HostCanAdopt(const SparkDeviceAllocation *a) {
+	if (a->host || a->space != SPARK_DEVICE_SPACE_DEVICE_PRIVATE)
+		return 0u;
+	return HostMappingsSpan(a->device, a->bytes) || HostRangeAt(&host_reservations, a->device, a->bytes, 0u) >= 0;
+}
+
+SparkStatus SparkDeviceBackendAdopt(SparkDeviceAllocation *a) {
 	pthread_mutex_lock(&host_shared_mutex);
-	mapped = allocation->host == 0 && allocation->space == SPARK_DEVICE_SPACE_DEVICE_PRIVATE &&
-		(HostMappingsSpan(allocation->device,allocation->bytes) != 0u || HostRangeAt(&host_reservations,allocation->device,allocation->bytes,0u) >= 0) ? 1u : 0u;
+	uint32_t ok = HostCanAdopt(a);
 	pthread_mutex_unlock(&host_shared_mutex);
-	if ( mapped == 0u )
-		return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"adopt",allocation->owner,0,
-			"the host backend adopts only device-private ranges inside one of its reservations or across its mappings"));
-	host = (HostAllocation *)calloc(1u,sizeof(*host));
-	if ( host == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"adopt",allocation->owner,ENOMEM,"out of host memory"));
-	host->kind = HOST_MEMORY_BORROWED;
-	host->data = (uint8_t *)(uintptr_t)allocation->device;
-	allocation->backend = host;
-	return(SPARK_STATUS_OK);
+	if (!ok)
+		return HostUnsup("adopt", a->owner, "range outside host reservations and mappings");
+	HostAllocation *h = HostAnonMap(sizeof(*h));
+	if (!h)
+		return HostOom("adopt", a->owner);
+	h->data = (uint8_t *)(uintptr_t)a->device;
+	a->backend = h;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd, uint64_t offset)
-{
-	HostAllocation *host = (HostAllocation *)calloc(1u,sizeof(*host));
+SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *a, int32_t fd, uint64_t offset) {
+	HostAllocation *h = HostAnonMap(sizeof(*h));
 	uint64_t p = HostPageBytes(), aligned = offset / p * p;
-	SparkStatus status;
-	if ( host == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"map_file",allocation->owner,ENOMEM,"out of host memory"));
-	host->kind = HOST_MEMORY_FILE;
-	host->mapping_bytes = offset - aligned <= UINT64_MAX - allocation->bytes ? HostRound(offset - aligned + allocation->bytes) : 0u;
-	host->mapping = host->mapping_bytes != 0u ? mmap(0,(size_t)host->mapping_bytes,PROT_READ,MAP_SHARED,fd,(off_t)aligned) : MAP_FAILED;
-	if ( host->mapping == MAP_FAILED ) {
-		int error = host->mapping_bytes != 0u ? errno : ENOMEM;
-		host->mapping = 0; HostReleaseRecord(host);
-		return(SparkDeviceRecordError(error == ENOMEM ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_INVALID_ARGUMENT,
-			"map_file",allocation->owner,error,"cannot map the file range"));
+	if (!h)
+		return HostOom("map_file", a->owner);
+	h->mapping_bytes = offset - aligned <= UINT64_MAX - a->bytes ? HostRound(offset - aligned + a->bytes) : 0u;
+	h->mapping = h->mapping_bytes
+		? mmap(0, (size_t)h->mapping_bytes, PROT_READ, MAP_SHARED, fd, (off_t)aligned) : MAP_FAILED;
+	if (h->mapping == MAP_FAILED) {
+		int32_t err = h->mapping_bytes ? errno : ENOMEM;
+		h->mapping = 0;
+		HostReleaseRecord(h);
+		return SparkDeviceRecordError(err == ENOMEM ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_INVALID_ARGUMENT,
+			"map_file", a->owner, err, "cannot map the file range");
 	}
-	host->data = (uint8_t *)host->mapping + (offset - aligned);
-	status = HostReserve(allocation,host,"map_file");
-	if ( status != SPARK_STATUS_OK ) {
-		HostReleaseRecord(host);
-		return(status);
-	}
-	allocation->host = host->data;
-	allocation->backend = host;
-	return(SPARK_STATUS_OK);
+	h->data = (uint8_t *)h->mapping + (offset - aligned);
+	return HostReserve(a, h, "map_file");
 }
 
-void SparkDeviceBackendRelease(SparkDeviceAllocation *allocation)
-{
-	if ( allocation->backend != 0 )
-		HostReleaseRecord((HostAllocation *)allocation->backend);
-	allocation->backend = 0;
+void SparkDeviceBackendRelease(SparkDeviceAllocation *a) {
+	if (a->backend)
+		HostReleaseRecord(a->backend);
+	a->backend = 0;
 }
 
-static void HostRun(HostQueue *queue, HostOperation *operation)
-{
-	if ( operation->kind == HOST_OPERATION_COPY )
-		memcpy(operation->destination,operation->source,(size_t)operation->bytes);
-	else if ( operation->kind == HOST_OPERATION_FILL )
-		memset(operation->destination,operation->value,(size_t)operation->bytes);
-	else if ( operation->kind == HOST_OPERATION_CALLBACK )
-		operation->function(operation->context);
-	else if ( operation->kind == HOST_OPERATION_RECORD ) {
-		pthread_mutex_lock(&queue->mutex);
-		queue->completed = operation->sequence;
-		pthread_cond_broadcast(&queue->progress);
-		pthread_mutex_unlock(&queue->mutex);
-		pthread_mutex_lock(&operation->event->mutex);
-		if ( operation->event->completed < operation->generation ) {
-			operation->event->completed = operation->generation;
-			operation->event->timestamp_ns = SparkMonotonicNs();
+static void HostRun(HostQueue *q, HostOperation *op) {
+	if (op->kind == HOST_OP_COPY)
+		memcpy(op->destination, op->source, (size_t)op->bytes);
+	else if (op->kind == HOST_OP_FILL)
+		memset(op->destination, op->value, (size_t)op->bytes);
+	else if (op->kind == HOST_OP_CALLBACK)
+		op->function(op->context);
+	else if (op->kind == HOST_OP_RECORD) {
+		pthread_mutex_lock(&q->mutex);
+		q->completed = op->sequence;
+		pthread_cond_broadcast(&q->progress);
+		pthread_mutex_unlock(&q->mutex);
+		pthread_mutex_lock(&op->event->mutex);
+		if (op->event->completed < op->generation) {
+			op->event->completed = op->generation;
+			op->event->timestamp_ns = SparkMonotonicNs();
 		}
-		pthread_cond_broadcast(&operation->event->done);
-		pthread_mutex_unlock(&operation->event->mutex);
-	} else if ( operation->kind == HOST_OPERATION_WAIT ) {
-		pthread_mutex_lock(&operation->event->mutex);
-		while ( operation->event->completed < operation->generation )
-			pthread_cond_wait(&operation->event->done,&operation->event->mutex);
-		pthread_mutex_unlock(&operation->event->mutex);
+		pthread_cond_broadcast(&op->event->done);
+		pthread_mutex_unlock(&op->event->mutex);
+	} else if (op->kind == HOST_OP_WAIT) {
+		pthread_mutex_lock(&op->event->mutex);
+		while (op->event->completed < op->generation)
+			pthread_cond_wait(&op->event->done, &op->event->mutex);
+		pthread_mutex_unlock(&op->event->mutex);
 	}
 }
 
-static void *HostWorker(void *argument)
-{
-	HostQueue *queue = (HostQueue *)argument;
-	pthread_mutex_lock(&queue->mutex);
-	for ( ;; ) {
-		HostOperation *operation;
-		while ( queue->head == 0 && queue->stop == 0u )
-			pthread_cond_wait(&queue->wake,&queue->mutex);
-		if ( queue->head == 0 ) break;
-		operation = queue->head;
-		queue->head = operation->next;
-		if ( queue->head == 0 )
-			queue->tail = 0;
-		pthread_mutex_unlock(&queue->mutex);
-		HostRun(queue,operation);
-		pthread_mutex_lock(&queue->mutex);
-		queue->completed = operation->sequence;
-		pthread_cond_broadcast(&queue->progress);
-		free(operation);
+static void *HostWorker(void *arg) {
+	HostQueue *q = arg;
+	pthread_mutex_lock(&q->mutex);
+	for (;;) {
+		while (!q->head && !q->stop)
+			pthread_cond_wait(&q->wake, &q->mutex);
+		if (!q->head)
+			break;
+		HostOperation *op = q->head;
+		q->head = op->next;
+		if (!q->head)
+			q->tail = 0;
+		pthread_mutex_unlock(&q->mutex);
+		HostRun(q, op);
+		pthread_mutex_lock(&q->mutex);
+		q->completed = op->sequence;
+		op->next = q->free_ops;
+		q->free_ops = op;
+		pthread_cond_broadcast(&q->progress);
 	}
-	pthread_mutex_unlock(&queue->mutex);
-	return(0);
+	pthread_mutex_unlock(&q->mutex);
+	return 0;
 }
 
-SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue)
-{
-	HostQueue *host = (HostQueue *)calloc(1u,sizeof(*host));
-	int error;
-	if ( host == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"queue_create",queue->owner,ENOMEM,"out of host memory"));
-	pthread_mutex_init(&host->mutex,0);
-	pthread_cond_init(&host->wake,0);
-	pthread_cond_init(&host->progress,0);
-	error = pthread_create(&host->thread,0,HostWorker,host);
-	if ( error != 0 ) {
-		pthread_cond_destroy(&host->progress);
-		pthread_cond_destroy(&host->wake);
-		pthread_mutex_destroy(&host->mutex);
-		free(host);
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"queue_create",queue->owner,error,"cannot start the queue worker"));
+static void HostUnmapOps(HostOperation *op) {
+	while (op) {
+		HostOperation *next = op->next;
+		munmap(op, sizeof(*op));
+		op = next;
 	}
-	queue->backend = host;
-	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceBackendQueueAdopt(SparkDeviceQueue *queue, void *native)
-{
+SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue) {
+	HostQueue *h = HostAnonMap(sizeof(*h));
+	if (!h)
+		return HostOom("queue_create", queue->owner);
+	pthread_mutex_init(&h->mutex, 0);
+	pthread_cond_init(&h->wake, 0);
+	pthread_cond_init(&h->progress, 0);
+	int32_t err = pthread_create(&h->thread, 0, HostWorker, h);
+	if (err) {
+		pthread_cond_destroy(&h->progress);
+		pthread_cond_destroy(&h->wake);
+		pthread_mutex_destroy(&h->mutex);
+		munmap(h, sizeof(*h));
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, "queue_create", queue->owner, err,
+			"cannot start the queue worker");
+	}
+	queue->backend = h;
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkDeviceBackendQueueAdopt(SparkDeviceQueue *queue, void *native) {
 	(void)native;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"queue_adopt",queue->owner,0,"the host backend runs only the queues it created"));
+	return HostUnsup("queue_adopt", queue->owner, "the host backend runs only the queues it created");
 }
 
-void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue)
-{
-	HostQueue *host = (HostQueue *)queue->backend;
-	if ( host == 0 ) return;
-	pthread_mutex_lock(&host->mutex);
-	host->stop = 1u;
-	pthread_cond_broadcast(&host->wake);
-	pthread_mutex_unlock(&host->mutex);
-	pthread_join(host->thread,0);
-	pthread_cond_destroy(&host->progress);
-	pthread_cond_destroy(&host->wake);
-	pthread_mutex_destroy(&host->mutex);
-	free(host);
+void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue) {
+	HostQueue *h = queue->backend;
+	if (!h)
+		return;
+	pthread_mutex_lock(&h->mutex);
+	h->stop = 1u;
+	pthread_cond_broadcast(&h->wake);
+	pthread_mutex_unlock(&h->mutex);
+	pthread_join(h->thread, 0);
+	HostUnmapOps(h->head);
+	HostUnmapOps(h->free_ops);
+	pthread_cond_destroy(&h->progress);
+	pthread_cond_destroy(&h->wake);
+	pthread_mutex_destroy(&h->mutex);
+	munmap(h, sizeof(*h));
 	queue->backend = 0;
 }
 
-static SparkStatus HostEnqueue(SparkDeviceQueue *queue, HostOperation *operation, const char *name)
-{
-	HostQueue *host = (HostQueue *)queue->backend;
-	HostOperation *copy = (HostOperation *)malloc(sizeof(*copy));
-	if ( copy == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,name,queue->owner,ENOMEM,"out of host memory"));
-	*copy = *operation;
-	copy->sequence = queue->submitted;
-	copy->next = 0;
-	pthread_mutex_lock(&host->mutex);
-	if ( host->tail != 0 )
-		host->tail->next = copy;
+static SparkStatus HostEnqueue(SparkDeviceQueue *queue, const HostOperation *op, const char *name) {
+	HostQueue *h = queue->backend;
+	pthread_mutex_lock(&h->mutex);
+	HostOperation *c = h->free_ops;
+	if (c)
+		h->free_ops = c->next;
 	else
-		host->head = copy;
-	host->tail = copy;
-	pthread_cond_signal(&host->wake);
-	pthread_mutex_unlock(&host->mutex);
-	return(SPARK_STATUS_OK);
+		c = HostAnonMap(sizeof(*c));
+	if (!c) {
+		pthread_mutex_unlock(&h->mutex);
+		return HostOom(name, queue->owner);
+	}
+	*c = *op;
+	c->sequence = queue->submitted;
+	c->next = 0;
+	if (h->tail)
+		h->tail->next = c;
+	else
+		h->head = c;
+	h->tail = c;
+	pthread_cond_signal(&h->wake);
+	pthread_mutex_unlock(&h->mutex);
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection direction,
-	const SparkDeviceAllocation *destination, uint64_t destination_offset,
-	const SparkDeviceAllocation *source, uint64_t source_offset, uint64_t bytes)
-{
-	HostOperation operation;
-	(void)direction;
-	memset(&operation,0,sizeof(operation));
-	operation.kind = HOST_OPERATION_COPY;
-	operation.destination = ((HostAllocation *)destination->backend)->data + destination_offset;
-	operation.source = ((HostAllocation *)source->backend)->data + source_offset;
-	operation.bytes = bytes;
-	return(HostEnqueue(queue,&operation,"copy"));
+static uint8_t *HostPtr(const SparkDeviceAllocation *a, uint64_t off) {
+	HostAllocation *h = a ? a->backend : 0;
+	return h ? h->data + off : (uint8_t *)(uintptr_t)off;
 }
 
-static uint32_t HostSpanned(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t write)
-{
+SparkStatus SparkBackendCopy(SparkDeviceQueue *queue, const SparkBackendCopySpec *s) {
+	HostOperation op = {
+		.kind = HOST_OP_COPY, .destination = HostPtr(s->destination, s->destination_offset),
+		.source = HostPtr(s->source, s->source_offset), .bytes = s->bytes
+	};
+	return HostEnqueue(queue, &op, "copy");
+}
+
+static uint32_t HostSpanStep(const HostRanges *ranges, uint64_t *reached, uint32_t write) {
+	for (uint32_t i = 0u; i < ranges->count; i++) {
+		const HostRange *r = &ranges->ranges[i];
+		if ((!write || r->writable) && r->base <= *reached && *reached - r->base < r->bytes) {
+			*reached = r->bytes <= UINT64_MAX - r->base ? r->base + r->bytes : UINT64_MAX;
+			return 1u;
+		}
+	}
+	return 0u;
+}
+
+static uint32_t HostSpanned(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t write) {
 	uint64_t reached = base;
-	uint32_t index,moved = 1u;
-	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
-	while ( reached < base + bytes && moved != 0u ) {
-		moved = 0u;
-		for (index=0u; index<ranges->count && moved == 0u; index++) {
-			const HostRange *range = &ranges->ranges[index];
-			if ( range->base <= reached && reached - range->base < range->bytes && (write == 0u || range->writable != 0u) ) {
-				reached = range->bytes <= UINT64_MAX - range->base ? range->base + range->bytes : UINT64_MAX;
-				moved = 1u;
-			}
-		}
+	if (!bytes || base > UINT64_MAX - bytes)
+		return 0u;
+	while (reached < base + bytes && HostSpanStep(ranges, &reached, write)) {
 	}
-	return(reached >= base + bytes ? 1u : 0u);
+	return reached >= base + bytes;
 }
 
-uint32_t SparkDeviceBackendAddressMapped(SparkDeviceAddress address, uint64_t bytes, uint32_t write)
-{
-	uint32_t mapped;
+uint32_t SparkDeviceBackendAddressMapped(SparkDeviceAddress address, uint64_t bytes, uint32_t write) {
 	pthread_mutex_lock(&host_shared_mutex);
-	mapped = HostSpanned(&host_mappings,address,bytes,write);
+	uint32_t m = HostSpanned(&host_mappings, address, bytes, write);
 	pthread_mutex_unlock(&host_shared_mutex);
-	return(mapped);
+	return m;
 }
 
-uint32_t SparkDeviceBackendAddressOwned(SparkDeviceAddress address, uint64_t bytes)
-{
-	uint32_t owned;
+uint32_t SparkDeviceBackendAddressOwned(SparkDeviceAddress address, uint64_t bytes) {
 	pthread_mutex_lock(&host_shared_mutex);
-	owned = HostRangeOverlaps(&host_reservations,address,bytes);
+	uint32_t owned = HostRangeOverlaps(&host_reservations, address, bytes);
 	pthread_mutex_unlock(&host_shared_mutex);
-	return(owned);
+	return owned;
 }
 
-SparkStatus SparkDeviceBackendCopyMapped(SparkDeviceQueue *queue, const SparkDeviceAllocation *destination, uint64_t destination_at,
-	const SparkDeviceAllocation *source, uint64_t source_at, uint64_t bytes)
-{
-	HostOperation operation;
-	memset(&operation,0,sizeof(operation));
-	operation.kind = HOST_OPERATION_COPY;
-	operation.destination = destination != 0 ? ((HostAllocation *)destination->backend)->data + destination_at : (uint8_t *)(uintptr_t)destination_at;
-	operation.source = source != 0 ? ((HostAllocation *)source->backend)->data + source_at : (const uint8_t *)(uintptr_t)source_at;
-	operation.bytes = bytes;
-	return(HostEnqueue(queue,&operation,"copy_addresses"));
+SparkStatus SparkBackendCopyMap(SparkDeviceQueue *queue, const SparkBackendCopySpec *s) {
+	HostOperation op = {
+		.kind = HOST_OP_COPY, .destination = HostPtr(s->destination, s->destination_offset),
+		.source = HostPtr(s->source, s->source_offset), .bytes = s->bytes
+	};
+	return HostEnqueue(queue, &op, "copy_addresses");
 }
 
-SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAllocation *destination, uint64_t offset, uint8_t value, uint64_t bytes)
-{
-	HostOperation operation;
-	memset(&operation,0,sizeof(operation));
-	operation.kind = HOST_OPERATION_FILL;
-	operation.destination = ((HostAllocation *)destination->backend)->data + offset;
-	operation.value = value;
-	operation.bytes = bytes;
-	return(HostEnqueue(queue,&operation,"fill"));
+SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *q, const SparkDeviceAllocation *dst,
+	uint64_t off, uint8_t val, uint64_t bytes) {
+	HostOperation op = {
+		.kind = HOST_OP_FILL, .destination = HostPtr(dst, off), .value = val, .bytes = bytes
+	};
+	return HostEnqueue(q, &op, "fill");
 }
 
-SparkStatus SparkDeviceBackendQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function, void *context)
-{
-	HostOperation operation;
-	memset(&operation,0,sizeof(operation));
-	operation.kind = HOST_OPERATION_CALLBACK;
-	operation.function = function;
-	operation.context = context;
-	return(HostEnqueue(queue,&operation,"host_callback"));
+SparkStatus SparkBackendQueueCallback(SparkDeviceQueue *q, SparkDeviceHostFunction fn, void *ctx) {
+	HostOperation op = { .kind = HOST_OP_CALLBACK, .function = fn, .context = ctx };
+	return HostEnqueue(q, &op, "host_callback");
 }
 
-SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequence, uint64_t timeout_ns)
-{
-	HostQueue *host = (HostQueue *)queue->backend;
-	struct timespec deadline;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( timeout_ns != 0u && timeout_ns != SPARK_DEVICE_WAIT_FOREVER )
-		HostDeadline(timeout_ns,&deadline);
-	pthread_mutex_lock(&host->mutex);
-	while ( host->completed < sequence ) {
-		if ( timeout_ns == 0u ) {
-			status = SPARK_STATUS_PENDING;
-			break;
-		}
-		if ( timeout_ns == SPARK_DEVICE_WAIT_FOREVER )
-			pthread_cond_wait(&host->progress,&host->mutex);
-		else if ( pthread_cond_timedwait(&host->progress,&host->mutex,&deadline) == ETIMEDOUT && host->completed < sequence ) {
-			status = SPARK_STATUS_PENDING;
-			break;
-		}
+static SparkStatus HostWaitCond(pthread_cond_t *c, pthread_mutex_t *m,
+	const uint64_t *done, uint64_t target, uint64_t timeout_ns) {
+	struct timespec dl;
+	if (timeout_ns && timeout_ns != SPARK_DEVICE_WAIT_FOREVER)
+		HostDeadline(timeout_ns, &dl);
+	while (*done < target) {
+		if (!timeout_ns)
+			return SPARK_STATUS_PENDING;
+		if (timeout_ns == SPARK_DEVICE_WAIT_FOREVER)
+			pthread_cond_wait(c, m);
+		else if (pthread_cond_timedwait(c, m, &dl) == ETIMEDOUT && *done < target)
+			return SPARK_STATUS_PENDING;
 	}
-	pthread_mutex_unlock(&host->mutex);
-	return(status);
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t capturing)
-{
+SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *q, uint64_t seq, uint64_t timeout_ns) {
+	HostQueue *h = q->backend;
+	pthread_mutex_lock(&h->mutex);
+	SparkStatus st = HostWaitCond(&h->progress, &h->mutex, &h->completed, seq, timeout_ns);
+	pthread_mutex_unlock(&h->mutex);
+	return st;
+}
+
+SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *q, uint32_t capturing) {
 	(void)capturing;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"queue_capture",queue->owner,0,"the host backend records no queue into a graph"));
+	return HostUnsup("queue_capture", q->owner, "the host backend records no queue into a graph");
 }
 
-uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
-{
-	(void)queue;
-	(void)target_sequence;
-	return(0u);
+uint32_t SparkBackendQueueDrain(SparkDeviceQueue *q, uint64_t *seq) {
+	(void)q;
+	(void)seq;
+	return 0u;
 }
 
-uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *queue)
-{
-	HostQueue *host = (HostQueue *)queue->backend;
-	uint64_t completed;
-	pthread_mutex_lock(&host->mutex);
-	completed = host->completed;
-	pthread_mutex_unlock(&host->mutex);
-	return(completed);
+uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *q) {
+	HostQueue *h = q->backend;
+	pthread_mutex_lock(&h->mutex);
+	uint64_t c = h->completed;
+	pthread_mutex_unlock(&h->mutex);
+	return c;
 }
 
-SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *event)
-{
-	HostEvent *host = (HostEvent *)calloc(1u,sizeof(*host));
-	if ( host == 0 )
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"event_create","",ENOMEM,"out of host memory"));
-	pthread_mutex_init(&host->mutex,0);
-	pthread_cond_init(&host->done,0);
-	event->backend = host;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *event) {
+	HostEvent *h = HostAnonMap(sizeof(*h));
+	if (!h)
+		return HostOom("event_create", "");
+	pthread_mutex_init(&h->mutex, 0);
+	pthread_cond_init(&h->done, 0);
+	event->backend = h;
+	return SPARK_STATUS_OK;
 }
 
-void SparkDeviceBackendEventDestroy(SparkDeviceEvent *event)
-{
-	HostEvent *host = (HostEvent *)event->backend;
-	if ( host == 0 ) return;
-	pthread_cond_destroy(&host->done);
-	pthread_mutex_destroy(&host->mutex);
-	free(host);
+void SparkDeviceBackendEventDestroy(SparkDeviceEvent *event) {
+	HostEvent *h = event->backend;
+	if (!h)
+		return;
+	pthread_cond_destroy(&h->done);
+	pthread_mutex_destroy(&h->mutex);
+	munmap(h, sizeof(*h));
 	event->backend = 0;
 }
 
-SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQueue *queue)
-{
-	HostEvent *host = (HostEvent *)event->backend;
-	HostOperation operation;
-	SparkStatus status;
-	memset(&operation,0,sizeof(operation));
-	operation.kind = HOST_OPERATION_RECORD;
-	operation.event = host;
-	pthread_mutex_lock(&host->mutex);
-	operation.generation = ++host->recorded;
-	pthread_mutex_unlock(&host->mutex);
-	status = HostEnqueue(queue,&operation,"event_record");
-	if ( status != SPARK_STATUS_OK ) {
-		pthread_mutex_lock(&host->mutex);
-		host->recorded--;
-		pthread_mutex_unlock(&host->mutex);
+SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQueue *q) {
+	HostEvent *h = event->backend;
+	pthread_mutex_lock(&h->mutex);
+	uint64_t gen = ++h->recorded;
+	pthread_mutex_unlock(&h->mutex);
+	HostOperation op = { .kind = HOST_OP_RECORD, .event = h, .generation = gen };
+	SparkStatus st = HostEnqueue(q, &op, "event_record");
+	if (st != SPARK_STATUS_OK) {
+		pthread_mutex_lock(&h->mutex);
+		h->recorded--;
+		pthread_mutex_unlock(&h->mutex);
 	}
-	return(status);
+	return st;
 }
 
-SparkStatus SparkDeviceBackendQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event)
-{
-	HostEvent *host = (HostEvent *)event->backend;
-	HostOperation operation;
-	memset(&operation,0,sizeof(operation));
-	operation.kind = HOST_OPERATION_WAIT;
-	operation.event = host;
-	pthread_mutex_lock(&host->mutex);
-	operation.generation = host->recorded;
-	pthread_mutex_unlock(&host->mutex);
-	return(HostEnqueue(queue,&operation,"queue_wait_event"));
+SparkStatus SparkBackendQueueWaitEvt(SparkDeviceQueue *q, SparkDeviceEvent *event) {
+	HostEvent *h = event->backend;
+	pthread_mutex_lock(&h->mutex);
+	uint64_t gen = h->recorded;
+	pthread_mutex_unlock(&h->mutex);
+	HostOperation op = { .kind = HOST_OP_WAIT, .event = h, .generation = gen };
+	return HostEnqueue(q, &op, "queue_wait_event");
 }
 
-SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *event, uint64_t timeout_ns)
-{
-	HostEvent *host = (HostEvent *)event->backend;
-	struct timespec deadline;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( timeout_ns != 0u && timeout_ns != SPARK_DEVICE_WAIT_FOREVER )
-		HostDeadline(timeout_ns,&deadline);
-	pthread_mutex_lock(&host->mutex);
-	while ( host->completed < host->recorded ) {
-		if ( timeout_ns == 0u ) {
-			status = SPARK_STATUS_PENDING;
-			break;
-		}
-		if ( timeout_ns == SPARK_DEVICE_WAIT_FOREVER )
-			pthread_cond_wait(&host->done,&host->mutex);
-		else if ( pthread_cond_timedwait(&host->done,&host->mutex,&deadline) == ETIMEDOUT && host->completed < host->recorded ) {
-			status = SPARK_STATUS_PENDING;
-			break;
-		}
-	}
-	pthread_mutex_unlock(&host->mutex);
-	return(status);
+SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *event, uint64_t timeout_ns) {
+	HostEvent *h = event->backend;
+	pthread_mutex_lock(&h->mutex);
+	SparkStatus st = HostWaitCond(&h->done, &h->mutex, &h->completed, h->recorded, timeout_ns);
+	pthread_mutex_unlock(&h->mutex);
+	return st;
 }
 
-SparkStatus SparkDeviceBackendEventElapsed(SparkDeviceEvent *start, SparkDeviceEvent *stop, uint64_t *nanoseconds)
-{
-	HostEvent *first = (HostEvent *)start->backend, *second = (HostEvent *)stop->backend;
-	uint64_t begin, end;
-	pthread_mutex_lock(&first->mutex);
-	begin = first->timestamp_ns;
-	pthread_mutex_unlock(&first->mutex);
-	pthread_mutex_lock(&second->mutex);
-	end = second->timestamp_ns;
-	pthread_mutex_unlock(&second->mutex);
-	if ( end < begin )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_elapsed","",0,"the stop event completed before the start event"));
-	*nanoseconds = end - begin;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendEventElapsed(SparkDeviceEvent *start, SparkDeviceEvent *stop, uint64_t *ns) {
+	HostEvent *a = start->backend, *b = stop->backend;
+	pthread_mutex_lock(&a->mutex);
+	uint64_t t0 = a->timestamp_ns;
+	pthread_mutex_unlock(&a->mutex);
+	pthread_mutex_lock(&b->mutex);
+	uint64_t t1 = b->timestamp_ns;
+	pthread_mutex_unlock(&b->mutex);
+	if (t1 < t0)
+		return HostBad("event_elapsed", "", 0, "the stop event completed before the start event");
+	*ns = t1 - t0;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *library, const char *path)
-{
+SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *lib, const char *path) {
 	(void)path;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"library_load",library->owner,0,"the host backend loads no device kernel libraries"));
+	return HostUnsup("library_load", lib->owner, "the host backend loads no device kernel libraries");
 }
 
-void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library)
-{
-	library->backend = 0;
+void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *lib) {
+	lib->backend = 0;
 }
 
-SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name, char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
-{
-	(void)library;
+SparkStatus SparkBackendKernelShort(SparkDeviceLibrary *lib, const char *name,
+	char out[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u]) {
+	(void)lib;
 	(void)name;
-	(void)short_name;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_create",0,0,"the host backend takes kernel names of at most 64 bytes"));
+	(void)out;
+	return HostUnsup("kernel_create", 0, "the host backend takes kernel names of at most 64 bytes");
 }
 
-SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char *name)
-{
-	(void)kernel;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_create",name,0,"the host backend creates no device kernels"));
+SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *k, const char *name) {
+	(void)k;
+	return HostUnsup("kernel_create", name, "the host backend creates no device kernels");
 }
 
-void SparkDeviceBackendKernelDestroy(SparkDeviceKernel *kernel)
-{
-	kernel->backend = 0;
+void SparkDeviceBackendKernelDestroy(SparkDeviceKernel *k) {
+	k->backend = 0;
 }
 
-SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkDeviceKernel *kernel, const SparkDeviceLaunch *launch,
-	SparkDeviceAllocation *const *allocations)
-{
-	(void)queue;
-	(void)launch;
-	(void)allocations;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_launch",kernel->name,0,"the host backend launches no device kernels"));
+SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *q, const SparkDeviceKernel *k,
+	const SparkDeviceLaunch *l, SparkDeviceAllocation *const *a) {
+	(void)q;
+	(void)l;
+	(void)a;
+	return HostUnsup("kernel_launch", k->name, "the host backend launches no device kernels");
 }
 
-uint32_t SparkDeviceBackendProgramNative(void)
-{
-	return(0u);
+uint32_t SparkDeviceBackendProgramNative(void) {
+	return 0u;
 }
 
-SparkStatus SparkDeviceBackendProgramReplay(SparkDeviceQueue *queue)
-{
-	(void)queue;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendProgramReplay(SparkDeviceQueue *q) {
+	(void)q;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendProgramBegin(SparkDeviceQueue *queue, SparkDeviceProgram *program)
-{
-	(void)queue;
-	(void)program;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendProgramBegin(SparkDeviceQueue *q, SparkDeviceProgram *p) {
+	(void)q;
+	(void)p;
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceBackendProgramPatch(SparkDeviceQueue *queue, SparkDeviceProgram *program, SparkDevicePlace *place)
-{
-	(void)queue;
-	(void)place;
-	return(SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR,"program_patch",program->name,0,"this backend records programs in the device layer"));
+SparkStatus SparkDeviceBackendProgramPatch(SparkDeviceQueue *q, SparkDeviceProgram *p, SparkDevicePlace *pl) {
+	(void)q;
+	(void)pl;
+	return SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR, "program_patch", p->name, 0,
+		"this backend records programs in the device layer");
 }
 
-SparkStatus SparkDeviceBackendProgramEnd(SparkDeviceQueue *queue, SparkDeviceProgram *program)
-{
-	(void)queue;
-	return(SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR,"program_finish",program->name,0,"this backend records programs in the device layer"));
+SparkStatus SparkDeviceBackendProgramEnd(SparkDeviceQueue *q, SparkDeviceProgram *p) {
+	(void)q;
+	return SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR, "program_finish", p->name, 0,
+		"this backend records programs in the device layer");
 }
 
-SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDeviceQueue *queue, const uint64_t *values)
-{
-	(void)queue;
-	(void)values;
-	return(SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR,"program_run",program->name,0,"this backend replays programs in the device layer"));
+SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *p, SparkDeviceQueue *q, const uint64_t *v) {
+	(void)q;
+	(void)v;
+	return SparkDeviceRecordError(SPARK_STATUS_INTERNAL_ERROR, "program_run", p->name, 0,
+		"this backend replays programs in the device layer");
 }
 
-uint32_t SparkDeviceBackendProgramLowersCopies(void)
-{
-	return(0u);
+uint32_t SparkBackendProgCopies(void) {
+	return 0u;
 }
 
-SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *queue, SparkDeviceProgram *program)
-{
-	(void)queue;
-	(void)program;
-	return(SPARK_STATUS_OK);
+SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *q, SparkDeviceProgram *p) {
+	(void)q;
+	(void)p;
+	return SPARK_STATUS_OK;
 }
 
-void SparkDeviceBackendProgramRelease(SparkDeviceProgram *program)
-{
-	(void)program;
+void SparkDeviceBackendProgramRelease(SparkDeviceProgram *p) {
+	(void)p;
 }
 
-uint32_t SparkDeviceBackendTensorMapOnDevice(void)
-{
-	return(0u);
+uint32_t SparkBackendTmapOnDev(void) {
+	return 0u;
 }
 
-SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count, SparkDeviceTensorMap *maps, const char *owner)
-{
-	(void)requests;
-	(void)count;
-	(void)maps;
-	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"tensor_map",owner,0,"the host backend has no tensor maps"));
+SparkStatus SparkBackendTmapEncode(const SparkDeviceTensorMapRequest *r, uint32_t n,
+	SparkDeviceTensorMap *m, const char *owner) {
+	(void)r;
+	(void)n;
+	(void)m;
+	return HostUnsup("tensor_map", owner, "the host backend has no tensor maps");
 }

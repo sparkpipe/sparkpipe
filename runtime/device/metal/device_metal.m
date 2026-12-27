@@ -901,10 +901,11 @@ void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue)
 	queue->backend = 0;
 }
 
-SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection direction,
-	const SparkDeviceAllocation *destination, uint64_t destination_offset,
-	const SparkDeviceAllocation *source, uint64_t source_offset, uint64_t bytes)
+SparkStatus SparkBackendCopy(SparkDeviceQueue *queue, const SparkBackendCopySpec *spec)
 {
+	const SparkDeviceDirection direction = spec->direction;
+	const SparkDeviceAllocation *destination = spec->destination, *source = spec->source;
+	const uint64_t destination_offset = spec->destination_offset, source_offset = spec->source_offset, bytes = spec->bytes;
 	MetalQueue *metal = (MetalQueue *)queue->backend;
 	const MetalAllocation *target = (const MetalAllocation *)destination->backend, *origin = (const MetalAllocation *)source->backend;
 	SparkStatus status = SPARK_STATUS_OK;
@@ -1739,14 +1740,9 @@ uint32_t SparkDeviceBackendAddressOwned(SparkDeviceAddress address, uint64_t byt
 	return(0u);
 }
 
-SparkStatus SparkDeviceBackendCopyMapped(SparkDeviceQueue *queue, const SparkDeviceAllocation *destination, uint64_t destination_at,
-	const SparkDeviceAllocation *source, uint64_t source_at, uint64_t bytes)
+SparkStatus SparkBackendCopyMap(SparkDeviceQueue *queue, const SparkBackendCopySpec *spec)
 {
-	(void)destination;
-	(void)destination_at;
-	(void)source;
-	(void)source_at;
-	(void)bytes;
+	(void)spec;
 	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"copy_addresses",queue->owner,0,"the Metal backend has no shared device memory yet"));
 }
 

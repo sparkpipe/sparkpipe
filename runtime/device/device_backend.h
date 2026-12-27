@@ -143,107 +143,105 @@ struct SparkDeviceKernel {
 	char name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u];
 };
 
-SparkStatus SparkDeviceRecordError(SparkStatus status, const char *operation, const char *owner,
-	int32_t backend_code, const char *text);
+#define SparkDeviceBackendMemoryCreateHost SparkBackendMemCreateHost
+#define SparkDeviceBackendQueueNeedsDrain SparkBackendQueueDrain
+#define SparkDeviceBackendQueueHostCallback SparkBackendQueueCallback
+#define SparkDeviceBackendQueueWaitEvent SparkBackendQueueWaitEvt
+#define SparkDeviceBackendKernelShortName SparkBackendKernelShort
+#define SparkDeviceBackendProgramLowersCopies SparkBackendProgCopies
+#define SparkDeviceBackendTensorMapOnDevice SparkBackendTmapOnDev
+#define SparkDeviceBackendTensorMapEncode SparkBackendTmapEncode
 
-SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *configuration,
-	SparkDeviceProperties *properties);
+typedef struct SparkBackendCopySpec {
+	SparkDeviceDirection direction;
+	const SparkDeviceAllocation *destination;
+	uint64_t destination_offset;
+	const SparkDeviceAllocation *source;
+	uint64_t source_offset;
+	uint64_t bytes;
+} SparkBackendCopySpec;
+
+SparkStatus SparkDeviceRecordError(SparkStatus, const char *, const char *, int32_t, const char *);
+SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *, SparkDeviceProperties *);
 SparkStatus SparkDeviceBackendShutdown(void);
-SparkStatus SparkDeviceBackendThreadInstance(SparkDeviceInstance *instance);
-SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance instance);
-
-SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation);
-SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *allocation, void *host);
-SparkStatus SparkDeviceBackendAdopt(SparkDeviceAllocation *allocation);
-SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int32_t fd, uint64_t offset);
-void SparkDeviceBackendRelease(SparkDeviceAllocation *allocation);
-
-SparkStatus SparkDeviceBackendMemoryGranularity(uint32_t granularity, uint64_t *bytes);
-SparkStatus SparkDeviceBackendMemoryCreate(SparkDeviceMemoryHandle *memory, uint64_t bytes,
-	const char *owner);
-SparkStatus SparkDeviceBackendMemoryCreateHost(SparkDeviceMemoryHandle *memory, uint64_t bytes,
-	const char *owner);
-SparkStatus SparkDeviceBackendMemoryRelease(SparkDeviceMemoryHandle memory);
-SparkStatus SparkDeviceBackendMemoryExport(SparkDeviceMemoryHandle memory, int32_t *fd);
-SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *memory, int32_t fd,
-	const char *owner);
-SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *address, uint64_t bytes,
-	const char *owner);
-SparkStatus SparkDeviceBackendAddressRelease(SparkDeviceAddress address, uint64_t bytes);
-SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t bytes,
-	SparkDeviceMemoryHandle memory, uint64_t offset, uint32_t access);
-SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t bytes);
-uint32_t SparkDeviceBackendAddressMapped(SparkDeviceAddress address, uint64_t bytes, uint32_t write);
-uint32_t SparkDeviceBackendAddressOwned(SparkDeviceAddress address, uint64_t bytes);
-SparkStatus SparkDeviceBackendCopyMapped(SparkDeviceQueue *queue,
-	const SparkDeviceAllocation *destination, uint64_t destination_at,
-	const SparkDeviceAllocation *source, uint64_t source_at, uint64_t bytes);
-
-SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *queue, SparkDeviceDirection direction,
-	const SparkDeviceAllocation *destination, uint64_t destination_offset,
-	const SparkDeviceAllocation *source, uint64_t source_offset, uint64_t bytes);
-SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAllocation *destination,
-	uint64_t offset, uint8_t value, uint64_t bytes);
-
-SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue);
-SparkStatus SparkDeviceBackendQueueAdopt(SparkDeviceQueue *queue, void *native);
-void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue);
-SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequence, uint64_t timeout_ns);
-uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence);
-uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *queue);
-SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t capturing);
-SparkStatus SparkDeviceBackendQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHostFunction function,
-	void *context);
-
-SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *event);
-void SparkDeviceBackendEventDestroy(SparkDeviceEvent *event);
-SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQueue *queue);
-SparkStatus SparkDeviceBackendQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent *event);
-SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *event, uint64_t timeout_ns);
-SparkStatus SparkDeviceBackendEventElapsed(SparkDeviceEvent *start, SparkDeviceEvent *stop,
-	uint64_t *nanoseconds);
-
-SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *library, const char *path);
-void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library);
-SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char *name);
-SparkStatus SparkDeviceBackendKernelShortName(SparkDeviceLibrary *library, const char *name,
-	char short_name[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u]);
-void SparkDeviceBackendKernelDestroy(SparkDeviceKernel *kernel);
-SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *queue, const SparkDeviceKernel *kernel,
-	const SparkDeviceLaunch *launch, SparkDeviceAllocation *const *allocations);
-
+SparkStatus SparkDeviceBackendThreadInstance(SparkDeviceInstance *);
+SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance);
+SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *);
+SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *, void *);
+SparkStatus SparkDeviceBackendAdopt(SparkDeviceAllocation *);
+SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *, int32_t, uint64_t);
+void SparkDeviceBackendRelease(SparkDeviceAllocation *);
+SparkStatus SparkDeviceBackendMemoryGranularity(uint32_t, uint64_t *);
+SparkStatus SparkDeviceBackendMemoryCreate(SparkDeviceMemoryHandle *, uint64_t, const char *);
+SparkStatus SparkBackendMemCreateHost(SparkDeviceMemoryHandle *, uint64_t, const char *);
+SparkStatus SparkDeviceBackendMemoryRelease(SparkDeviceMemoryHandle);
+SparkStatus SparkDeviceBackendMemoryExport(SparkDeviceMemoryHandle, int32_t *);
+SparkStatus SparkDeviceBackendMemoryImport(SparkDeviceMemoryHandle *, int32_t, const char *);
+SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *, uint64_t, const char *);
+SparkStatus SparkDeviceBackendAddressRelease(SparkDeviceAddress, uint64_t);
+SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress, uint64_t, SparkDeviceMemoryHandle, uint64_t, uint32_t);
+SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress, uint64_t);
+uint32_t SparkDeviceBackendAddressMapped(SparkDeviceAddress, uint64_t, uint32_t);
+uint32_t SparkDeviceBackendAddressOwned(SparkDeviceAddress, uint64_t);
+#if __has_include("nvrm_release.h")
+SparkStatus SparkDeviceBackendCopyMapped(SparkDeviceQueue *, const SparkDeviceAllocation *, uint64_t,
+	const SparkDeviceAllocation *, uint64_t, uint64_t);
+SparkStatus SparkDeviceBackendCopy(SparkDeviceQueue *, SparkDeviceDirection, const SparkDeviceAllocation *,
+	uint64_t, const SparkDeviceAllocation *, uint64_t, uint64_t);
+#else
+SparkStatus SparkBackendCopyMap(SparkDeviceQueue *, const SparkBackendCopySpec *);
+SparkStatus SparkBackendCopy(SparkDeviceQueue *, const SparkBackendCopySpec *);
+#define SparkDeviceBackendCopyMapped(q, d, da, s, sa, n) \
+	SparkBackendCopyMap((q), &(const SparkBackendCopySpec){SPARK_DEVICE_DEVICE_TO_DEVICE, (d), (da), (s), (sa), (n)})
+#define SparkDeviceBackendCopy(q, dir, d, doff, s, soff, n) \
+	SparkBackendCopy((q), &(const SparkBackendCopySpec){(dir), (d), (doff), (s), (soff), (n)})
+#endif
+SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *, const SparkDeviceAllocation *, uint64_t, uint8_t, uint64_t);
+SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *);
+SparkStatus SparkDeviceBackendQueueAdopt(SparkDeviceQueue *, void *);
+void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *);
+SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *, uint64_t, uint64_t);
+uint32_t SparkBackendQueueDrain(SparkDeviceQueue *, uint64_t *);
+uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *);
+SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *, uint32_t);
+SparkStatus SparkBackendQueueCallback(SparkDeviceQueue *, SparkDeviceHostFunction, void *);
+SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *);
+void SparkDeviceBackendEventDestroy(SparkDeviceEvent *);
+SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *, SparkDeviceQueue *);
+SparkStatus SparkBackendQueueWaitEvt(SparkDeviceQueue *, SparkDeviceEvent *);
+SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *, uint64_t);
+SparkStatus SparkDeviceBackendEventElapsed(SparkDeviceEvent *, SparkDeviceEvent *, uint64_t *);
+SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *, const char *);
+void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *);
+SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *, const char *);
+SparkStatus SparkBackendKernelShort(SparkDeviceLibrary *, const char *, char[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u]);
+void SparkDeviceBackendKernelDestroy(SparkDeviceKernel *);
+SparkStatus SparkDeviceBackendKernelLaunch(SparkDeviceQueue *, const SparkDeviceKernel *,
+	const SparkDeviceLaunch *, SparkDeviceAllocation *const *);
 uint32_t SparkDeviceBackendProgramNative(void);
-SparkStatus SparkDeviceBackendProgramReplay(SparkDeviceQueue *queue);
-SparkStatus SparkDeviceBackendProgramBegin(SparkDeviceQueue *queue, SparkDeviceProgram *program);
-SparkStatus SparkDeviceBackendProgramPatch(SparkDeviceQueue *queue, SparkDeviceProgram *program,
-	SparkDevicePlace *place);
-SparkStatus SparkDeviceBackendProgramEnd(SparkDeviceQueue *queue, SparkDeviceProgram *program);
-SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *queue, SparkDeviceProgram *program);
-uint32_t SparkDeviceBackendProgramLowersCopies(void);
+SparkStatus SparkDeviceBackendProgramReplay(SparkDeviceQueue *);
+SparkStatus SparkDeviceBackendProgramBegin(SparkDeviceQueue *, SparkDeviceProgram *);
+SparkStatus SparkDeviceBackendProgramPatch(SparkDeviceQueue *, SparkDeviceProgram *, SparkDevicePlace *);
+SparkStatus SparkDeviceBackendProgramEnd(SparkDeviceQueue *, SparkDeviceProgram *);
+SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *, SparkDeviceProgram *);
+uint32_t SparkBackendProgCopies(void);
 #define SPARK_DEVICE_PROGRAM_OP_COPY 0u
 #define SPARK_DEVICE_PROGRAM_OP_FILL 1u
-SparkDeviceKernel *SparkDeviceProgramOpHold(uint32_t op, const char **failure);
-void SparkDeviceProgramOpRelease(SparkDeviceKernel *kernel);
-SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDeviceQueue *queue,
-	const uint64_t *values);
-void SparkDeviceBackendProgramRelease(SparkDeviceProgram *program);
-
-SparkStatus SparkDeviceProgramAppend(SparkDeviceProgram *program, const SparkDeviceNode *node,
-	const char *operation);
-SparkDeviceRange SparkDeviceNodeRange(const SparkDeviceNode *node, uint32_t which);
-SparkStatus SparkDeviceProgramPlace(SparkDeviceProgram *program, const SparkDevicePatch *patch,
-	SparkDevicePlace *place, const char *owner);
-uint64_t SparkDeviceProgramDigest(const SparkDeviceProgram *program);
-void SparkDeviceProgramFree(SparkDeviceProgram *program);
-SparkStatus SparkDeviceProgramValues(const SparkDeviceProgram *program, const uint64_t *values,
-	uint64_t *placed, const char *owner);
-SparkStatus SparkDeviceProgramReplay(SparkDeviceProgram *program, SparkDeviceQueue *queue,
-	const uint64_t *placed);
-uint32_t SparkDeviceBackendTensorMapOnDevice(void);
-SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest *requests, uint32_t count,
-	SparkDeviceTensorMap *maps, const char *owner);
-void SparkDeviceProgramPatchLaunch(const SparkDeviceProgram *program, uint32_t node,
-	const uint64_t *placed, SparkDeviceLaunch *launch, uint8_t *scratch);
+SparkDeviceKernel *SparkDeviceProgramOpHold(uint32_t, const char **);
+void SparkDeviceProgramOpRelease(SparkDeviceKernel *);
+SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *, SparkDeviceQueue *, const uint64_t *);
+void SparkDeviceBackendProgramRelease(SparkDeviceProgram *);
+SparkStatus SparkDeviceProgramAppend(SparkDeviceProgram *, const SparkDeviceNode *, const char *);
+SparkDeviceRange SparkDeviceNodeRange(const SparkDeviceNode *, uint32_t);
+SparkStatus SparkDeviceProgramPlace(SparkDeviceProgram *, const SparkDevicePatch *, SparkDevicePlace *, const char *);
+uint64_t SparkDeviceProgramDigest(const SparkDeviceProgram *);
+void SparkDeviceProgramFree(SparkDeviceProgram *);
+SparkStatus SparkDeviceProgramValues(const SparkDeviceProgram *, const uint64_t *, uint64_t *, const char *);
+SparkStatus SparkDeviceProgramReplay(SparkDeviceProgram *, SparkDeviceQueue *, const uint64_t *);
+uint32_t SparkBackendTmapOnDev(void);
+SparkStatus SparkBackendTmapEncode(const SparkDeviceTensorMapRequest *, uint32_t, SparkDeviceTensorMap *, const char *);
+void SparkDeviceProgramPatchLaunch(const SparkDeviceProgram *, uint32_t, const uint64_t *,
+	SparkDeviceLaunch *, uint8_t *);
 
 #ifdef __cplusplus
 }
