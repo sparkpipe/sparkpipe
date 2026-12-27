@@ -396,15 +396,6 @@
       "max_line_chars": 130,
       "packed_lines": 0
     },
-    "inference/runner/device_stage_c.h": {
-      "tokens": 4065,
-      "lines": 379,
-      "max_func_tokens": 289,
-      "max_func_lines": 29,
-      "long_lines": 60,
-      "max_line_chars": 172,
-      "packed_lines": 6
-    },
     "inference/runner/device_stage_model.c": {
       "tokens": 8143,
       "lines": 662,
@@ -432,15 +423,6 @@
       "max_line_chars": 196,
       "packed_lines": 35
     },
-    "inference/runner/draft_stage.h": {
-      "tokens": 1819,
-      "lines": 126,
-      "max_func_tokens": 163,
-      "max_func_lines": 18,
-      "long_lines": 26,
-      "max_line_chars": 244,
-      "packed_lines": 9
-    },
     "inference/runner/mesh_fast_kernels.h": {
       "tokens": 13489,
       "lines": 615,
@@ -449,24 +431,6 @@
       "long_lines": 194,
       "max_line_chars": 502,
       "packed_lines": 67
-    },
-    "inference/runner/pass_keys.h": {
-      "tokens": 521,
-      "lines": 62,
-      "max_func_tokens": 390,
-      "max_func_lines": 35,
-      "long_lines": 6,
-      "max_line_chars": 168,
-      "packed_lines": 0
-    },
-    "inference/runner/pass_prefill.h": {
-      "tokens": 13160,
-      "lines": 711,
-      "max_func_tokens": 1993,
-      "max_func_lines": 79,
-      "long_lines": 179,
-      "max_line_chars": 359,
-      "packed_lines": 146
     },
     "inference/runner/stage_model_gpu.h": {
       "tokens": 8429,

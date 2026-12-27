@@ -52,10 +52,6 @@
       "bare_int_types": 14,
       "hot_heap_allocs": 2
     },
-    "inference/runner/device_stage_c.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 1
-    },
     "inference/runner/device_stage_model.c": {
       "bare_int_types": 7,
       "hot_heap_allocs": 1
@@ -64,17 +60,9 @@
       "bare_int_types": 3,
       "hot_heap_allocs": 12
     },
-    "inference/runner/draft_stage.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 1
-    },
     "inference/runner/mesh_fast_kernels.h": {
       "bare_int_types": 3,
       "hot_heap_allocs": 0
-    },
-    "inference/runner/pass_prefill.h": {
-      "bare_int_types": 39,
-      "hot_heap_allocs": 18
     },
     "inference/runner/stage_model_gpu.h": {
       "bare_int_types": 15,

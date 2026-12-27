@@ -477,15 +477,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/runner/device_stage_c.h": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 20,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/runner/device_stage_model.c": {
       "max_nesting": 3,
       "max_cognitive": 34,
@@ -504,15 +495,6 @@
       "assign_in_cond": 3,
       "goto_count": 0
     },
-    "inference/runner/draft_stage.h": {
-      "max_nesting": 1,
-      "max_cognitive": 12,
-      "max_params": 11,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/runner/mesh_fast_kernels.h": {
       "max_nesting": 3,
       "max_cognitive": 56,
@@ -520,24 +502,6 @@
       "max_bool_ops": 7,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/runner/pass_keys.h": {
-      "max_nesting": 1,
-      "max_cognitive": 15,
-      "max_params": 6,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/runner/pass_prefill.h": {
-      "max_nesting": 3,
-      "max_cognitive": 104,
-      "max_params": 7,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 5,
       "goto_count": 0
     },
     "inference/runner/stage_model_gpu.h": {
