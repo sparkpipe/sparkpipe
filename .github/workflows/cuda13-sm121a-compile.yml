@@ -152,7 +152,7 @@ jobs:
                   s = s[:-4]
               if len(s) >= 3:
                   stems.add(s)
-          heavy = {"build/test_draftd_engine", "build/test_weightd_map", "build/test_model_batch_engine_mock", "build/test_model_batch_engine_mock_debug"}
+          heavy = {"build/test_draftd_engine", "build/test_model_batch_engine_mock", "build/test_model_batch_engine_mock_debug"}
           mf = Path("Makefile").read_text(encoding="utf-8", errors="replace")
           cbins = []
           for m in re.finditer(r"^(build/test_[A-Za-z0-9_]+)\s*:\s*([^\n]+)", mf, re.M):
@@ -186,12 +186,24 @@ jobs:
       - name: Verify formal proof registries and fixed-width C11 BitVec models
         run: |
           python3 -c '
+          import shutil, subprocess
           from pathlib import Path
-          for d in ("cache/proofs", "runtime/proofs", "text/proofs"):
+          expected = {
+              "cache/proofs": ("SparkCacheInvariantsE24E25E27.lean", "BitVec 32", "e25_bv32_cow_no_alias"),
+              "runtime/proofs": ("SparkRuntimeInvariantsE11E12E13.lean", "BitVec 64", "e13_bv64_pacer_deadline_monotone"),
+              "text/proofs": ("SparkTextTokenizerE49.lean", "BitVec 32", "e49_bv32_hangul_nfc_bijection"),
+              "ring/proofs": ("SparkRingCollectives.lean", "BitVec 64", "e37_bv64_region_sum_no_wrap"),
+          }
+          lean_bin = shutil.which("lean")
+          for d, (fname, bv_ty, thm) in expected.items():
               p = Path(d)
-              assert (p / "AXIOM_REGISTRY.md").is_file(), f"missing {d}/AXIOM_REGISTRY.md"
-              assert list(p.glob("*.lean")), f"missing Lean proofs in {d}"
-          e49 = Path("text/proofs/SparkTextTokenizerE49.lean").read_text()
-          assert "BitVec 32" in e49 and "e49_bv32_hangul_nfc_bijection" in e49
-          print("PASS formal proof registries & BitVec 32 C11 models verified")
+              reg = (p / "AXIOM_REGISTRY.md").read_text()
+              assert "SP-11" in reg, f"missing SP-11 fixed-width C11 semantics note in {d}/AXIOM_REGISTRY.md"
+              lf = p / fname
+              ltxt = lf.read_text()
+              assert bv_ty in ltxt and thm in ltxt, f"missing {bv_ty}/{thm} in {lf}"
+              assert "sorry" not in ltxt and "axiom " not in ltxt, f"unproved axiom/sorry in {lf}"
+              if lean_bin:
+                  subprocess.run([lean_bin, str(lf)], check=True)
+          print("PASS 4/4 formal proof registries & fixed-width C11 BitVec 32/64 models verified")
           '

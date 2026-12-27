@@ -2,8 +2,12 @@
 #include "sparkpipe/spark_error_site.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
+#include <sched.h>
+#include <stdalign.h>
 #include <stdatomic.h>
+#include "spark_hex.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -253,15 +257,7 @@ void SparkSha256FormatHex(
     const uint8_t digest[SPARK_SHA256_DIGEST_BYTES],
     char hex[SPARK_SHA256_HEX_BYTES])
 {
-    static const char HexDigits[] = "0123456789abcdef";
-    uint32_t idx;
-
-    if (digest == 0 || hex == 0) return;
-    for (idx = 0u; idx < SPARK_SHA256_DIGEST_BYTES; ++idx) {
-        hex[idx * 2u] = HexDigits[digest[idx] >> 4u];
-        hex[(idx * 2u) + 1u] = HexDigits[digest[idx] & 0x0fu];
-    }
-    hex[SPARK_SHA256_HEX_BYTES - 1u] = '\0';
+    spark_hex_encode_lower(digest, SPARK_SHA256_DIGEST_BYTES, hex);
 }
 
 SparkStatus SparkSha256Bytes(
@@ -280,24 +276,42 @@ SparkStatus SparkSha256Bytes(
     return SPARK_STATUS_OK;
 }
 
+#define SPARK_SHA256_STREAM_ACTIVE 0
+#define SPARK_SHA256_STREAM_EOF 1
+#define SPARK_SHA256_STREAM_ERROR 2
+
 typedef struct SparkSha256FilePipeline {
     int32_t fd;
     pthread_t reader_thread;
-    int32_t reader_started;
-    pthread_mutex_t mutex;
-    pthread_cond_t progress;
+    alignas(64) _Atomic uint64_t filled_count;
+    alignas(64) _Atomic uint64_t hashed_count;
+    alignas(64) _Atomic int32_t stream_state;
     uint8_t buffers[SPARK_SHA256_PIPE_BUFFERS][SPARK_SHA256_PIPE_BUF_BYTES];
     size_t buffer_bytes[SPARK_SHA256_PIPE_BUFFERS];
-    uint64_t filled_count, hashed_count;
-    int32_t end_of_file, failure;
 } SparkSha256FilePipeline;
 
-static size_t pread_pipe_slot(SparkSha256FilePipeline *pipe, uint64_t fill_idx)
+static void sha256_spsc_pause(uint32_t *spins)
+{
+    if (*spins < 64u) {
+        *spins += 1u;
+        atomic_signal_fence(memory_order_seq_cst);
+        return;
+    }
+    *spins = 0u;
+    (void)sched_yield();
+}
+
+static size_t pread_pipe_slot(SparkSha256FilePipeline *pipe, uint64_t fill_idx, int32_t *next_state)
 {
     uint8_t *dst = pipe->buffers[fill_idx % SPARK_SHA256_PIPE_BUFFERS];
     uint64_t base_off = fill_idx * (uint64_t)SPARK_SHA256_PIPE_BUF_BYTES;
     size_t read_bytes = 0u;
 
+    *next_state = SPARK_SHA256_STREAM_ACTIVE;
+    if (base_off > (uint64_t)INT64_MAX - (uint64_t)SPARK_SHA256_PIPE_BUF_BYTES) {
+        *next_state = SPARK_SHA256_STREAM_ERROR;
+        return 0u;
+    }
     while (read_bytes < (size_t)SPARK_SHA256_PIPE_BUF_BYTES) {
         ssize_t chunk = pread(pipe->fd, dst + read_bytes,
             (size_t)SPARK_SHA256_PIPE_BUF_BYTES - read_bytes,
@@ -306,11 +320,10 @@ static size_t pread_pipe_slot(SparkSha256FilePipeline *pipe, uint64_t fill_idx)
             read_bytes += (size_t)chunk;
             continue;
         }
-        if (chunk < 0 && errno == EINTR) continue;
-        if (chunk < 0) {
-            pipe->failure = 1;
-        } else
-            pipe->end_of_file = 1;
+        if (chunk < 0 && errno == EINTR) {
+            continue;
+        }
+        *next_state = chunk < 0 ? SPARK_SHA256_STREAM_ERROR : SPARK_SHA256_STREAM_EOF;
         break;
     }
     return read_bytes;
@@ -322,24 +335,40 @@ static void *pipe_reader_main(void *argument)
     uint64_t fill_idx = 0u;
 
     for (;;) {
+        uint32_t spins = 0u;
+        int32_t next_state = SPARK_SHA256_STREAM_ACTIVE;
         size_t got;
-        pthread_mutex_lock(&pipe->mutex);
-        while (pipe->failure == 0 &&
-               fill_idx >= pipe->hashed_count + SPARK_SHA256_PIPE_BUFFERS) {
-            pthread_cond_wait(&pipe->progress, &pipe->mutex);
+        while (fill_idx - atomic_load_explicit(&pipe->hashed_count, memory_order_acquire) >=
+               SPARK_SHA256_PIPE_BUFFERS) {
+            sha256_spsc_pause(&spins);
         }
-        pthread_mutex_unlock(&pipe->mutex);
-        if (pipe->failure != 0) break;
-        got = pread_pipe_slot(pipe, fill_idx);
-        pthread_mutex_lock(&pipe->mutex);
+        got = pread_pipe_slot(pipe, fill_idx, &next_state);
         pipe->buffer_bytes[fill_idx % SPARK_SHA256_PIPE_BUFFERS] = got;
-        pipe->filled_count = fill_idx + 1u;
-        pthread_cond_broadcast(&pipe->progress);
-        pthread_mutex_unlock(&pipe->mutex);
-        if (pipe->end_of_file != 0 || pipe->failure != 0) break;
-        fill_idx++;
+        fill_idx += 1u;
+        atomic_store_explicit(&pipe->filled_count, fill_idx, memory_order_release);
+        if (next_state != SPARK_SHA256_STREAM_ACTIVE) {
+            atomic_store_explicit(&pipe->stream_state, next_state, memory_order_release);
+        }
+        if (next_state != SPARK_SHA256_STREAM_ACTIVE) {
+            break;
+        }
     }
     return 0;
+}
+
+static bool wait_next_filled_slot(SparkSha256FilePipeline *pipe, uint64_t hash_idx)
+{
+    uint32_t spins = 0u;
+
+    for (;;) {
+        if (atomic_load_explicit(&pipe->filled_count, memory_order_acquire) > hash_idx) {
+            return true;
+        }
+        if (atomic_load_explicit(&pipe->stream_state, memory_order_acquire) != SPARK_SHA256_STREAM_ACTIVE) {
+            return atomic_load_explicit(&pipe->filled_count, memory_order_acquire) > hash_idx;
+        }
+        sha256_spsc_pause(&spins);
+    }
 }
 
 static void drain_pipe_chunks(SparkSha256FilePipeline *pipe, SparkSha256Context *ctx)
@@ -347,27 +376,14 @@ static void drain_pipe_chunks(SparkSha256FilePipeline *pipe, SparkSha256Context 
     uint64_t hash_idx = 0u;
     void *reader_res = 0;
 
-    for (;;) {
-        const uint8_t *data;
-        size_t bytes;
-        pthread_mutex_lock(&pipe->mutex);
-        while (pipe->hashed_count == pipe->filled_count &&
-               pipe->end_of_file == 0 && pipe->failure == 0) {
-            pthread_cond_wait(&pipe->progress, &pipe->mutex);
+    while (wait_next_filled_slot(pipe, hash_idx)) {
+        size_t slot = (size_t)(hash_idx % SPARK_SHA256_PIPE_BUFFERS);
+        size_t bytes = pipe->buffer_bytes[slot];
+        if (bytes > 0u) {
+            SparkSha256Update(ctx, pipe->buffers[slot], bytes);
         }
-        if (pipe->hashed_count == pipe->filled_count) {
-            pthread_mutex_unlock(&pipe->mutex);
-            break;
-        }
-        data = pipe->buffers[hash_idx % SPARK_SHA256_PIPE_BUFFERS];
-        bytes = pipe->buffer_bytes[hash_idx % SPARK_SHA256_PIPE_BUFFERS];
-        pthread_mutex_unlock(&pipe->mutex);
-        SparkSha256Update(ctx, data, bytes);
-        hash_idx++;
-        pthread_mutex_lock(&pipe->mutex);
-        pipe->hashed_count = hash_idx;
-        pthread_cond_broadcast(&pipe->progress);
-        pthread_mutex_unlock(&pipe->mutex);
+        hash_idx += 1u;
+        atomic_store_explicit(&pipe->hashed_count, hash_idx, memory_order_release);
     }
     (void)pthread_join(pipe->reader_thread, &reader_res);
 }
@@ -375,32 +391,41 @@ static void drain_pipe_chunks(SparkSha256FilePipeline *pipe, SparkSha256Context 
 static void read_pipe_sync(SparkSha256FilePipeline *pipe, SparkSha256Context *ctx)
 {
     uint64_t slot = 0u;
-    while (pipe->end_of_file == 0 && pipe->failure == 0) {
-        size_t got = pread_pipe_slot(pipe, slot);
-        if (got > 0u) SparkSha256Update(ctx, pipe->buffers[slot % SPARK_SHA256_PIPE_BUFFERS], got);
-        slot++;
+    int32_t st = SPARK_SHA256_STREAM_ACTIVE;
+
+    while (st == SPARK_SHA256_STREAM_ACTIVE) {
+        size_t got = pread_pipe_slot(pipe, slot, &st);
+        if (got > 0u) {
+            SparkSha256Update(ctx, pipe->buffers[slot % SPARK_SHA256_PIPE_BUFFERS], got);
+        }
+        slot += 1u;
     }
+    atomic_store_explicit(&pipe->stream_state, st, memory_order_relaxed);
 }
 
 static SparkStatus hash_file_piped(int32_t fd, SparkSha256Context *context)
 {
     SparkSha256FilePipeline pipe;
+    int32_t final_state;
 
-    memset(&pipe, 0, sizeof(pipe));
-    if (pthread_mutex_init(&pipe.mutex, 0) != 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    if (pthread_cond_init(&pipe.progress, 0) != 0) {
-        pthread_mutex_destroy(&pipe.mutex);
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    if (fd < 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
+    memset(&pipe, 0, sizeof(pipe));
     pipe.fd = fd;
+    atomic_init(&pipe.filled_count, 0u);
+    atomic_init(&pipe.hashed_count, 0u);
+    atomic_init(&pipe.stream_state, SPARK_SHA256_STREAM_ACTIVE);
     if (pthread_create(&pipe.reader_thread, 0, pipe_reader_main, &pipe) == 0) {
-        pipe.reader_started = 1;
         drain_pipe_chunks(&pipe, context);
-    } else
+    } else {
         read_pipe_sync(&pipe, context);
-    pthread_cond_destroy(&pipe.progress);
-    pthread_mutex_destroy(&pipe.mutex);
-    return pipe.failure != 0 ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_OK;
+    }
+    final_state = atomic_load_explicit(&pipe.stream_state, memory_order_acquire);
+    if (final_state == SPARK_SHA256_STREAM_ERROR) {
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
+    return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkSha256File(const char *path, char hex[SPARK_SHA256_HEX_BYTES])

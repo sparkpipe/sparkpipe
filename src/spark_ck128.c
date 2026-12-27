@@ -1,6 +1,7 @@
 #include "sparkpipe/spark_ck128.h"
 
 #include <string.h>
+#include "spark_hex.h"
 
 static uint64_t SparkCk128Rotl64(uint64_t x, int8_t r)
 {
@@ -134,14 +135,5 @@ void SparkCk128Finalize(SparkCk128Context *context, uint8_t digest[16])
 
 void SparkCk128ToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BYTES])
 {
-    static const char digits[] = "0123456789abcdef";
-    uint32_t index;
-
-    if (digest == 0 || hex == 0) return;
-
-    for (index = 0u; index < 16u; index++) {
-        hex[index * 2u] = digits[digest[index] >> 4];
-        hex[index * 2u + 1u] = digits[digest[index] & 0x0f];
-    }
-    hex[32] = '\0';
+    spark_hex_encode_lower(digest, 16u, hex);
 }
