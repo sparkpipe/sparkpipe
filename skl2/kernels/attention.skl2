@@ -88,7 +88,7 @@ macro attn_shard_compact_block(CHECK_SENT, deg, rk, gr, sel_ptr, sel_cnt, bound,
     }
     if (active != 0) {
         reg f32 inv_l = rcp(st[1]); reg u64 obase = ptr_add(out_bf16, head * 512 + (lane << 4), 2);
-        unroll (i = 0..16) { stg16(ptr_add(obase, i, 2), f32_to_bf16(acc[i] * inv_l)); }
+        mla_store_out(obase, inv_l, acc);
     }
     preexit();
 }
