@@ -73,7 +73,7 @@ static void registrar_b2s_compress(RegistrarBlake2s *ctx, uint32_t last_flag)
     uint32_t words[16];
     uint32_t work[16];
     size_t idx;
-    memcpy(words, ctx->block, 64u);
+    memcpy(words, ctx->block, sizeof(words));
     for (idx = 0u; idx < 8u; idx++) {
         work[idx] = ctx->state[idx];
         work[idx + 8u] = REGISTRAR_B2S_IV[idx];
@@ -125,7 +125,7 @@ static void registrar_b2s_final(RegistrarBlake2s *ctx, uint8_t *digest32)
     while (ctx->block_len < 64u)
         ctx->block[ctx->block_len++] = 0u;
     registrar_b2s_compress(ctx, 0xFFFFFFFFu);
-    memcpy(digest32, ctx->state, 32u);
+    memcpy(digest32, ctx->state, sizeof(ctx->state));
 }
 
 static void registrar_mac_hex(
