@@ -2304,15 +2304,6 @@
       "max_line_chars": 123,
       "packed_lines": 0
     },
-    "src/spark_speculation_frame.c": {
-      "tokens": 4830,
-      "lines": 473,
-      "max_func_tokens": 660,
-      "max_func_lines": 51,
-      "long_lines": 41,
-      "max_line_chars": 175,
-      "packed_lines": 3
-    },
     "src/spark_speculation_tree_frame.c": {
       "tokens": 1070,
       "lines": 112,
