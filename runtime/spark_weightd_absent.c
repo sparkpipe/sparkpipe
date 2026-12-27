@@ -2,7 +2,7 @@
 #include "sparkpipe/spark_weightd_kv_pool.h"
 #include "sparkpipe/spark_error_site.h"
 
-SparkStatus SparkWeightdKvPoolGranularity(uint64_t *bytes)
+SparkStatus SparkWeightdKvGranularity(uint64_t *bytes)
 {
     (void)bytes;
     SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
@@ -91,7 +91,7 @@ SparkStatus SparkWeightdKvSharedAttach(
     SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 }
 
-SparkStatus SparkWeightdKvSharedMapChunks(
+SparkStatus SparkWeightdKvMapChunks(
     SparkWeightdKvSharedMapping *mapping,
     void *device_base,
     const uint64_t *chunk_offsets,

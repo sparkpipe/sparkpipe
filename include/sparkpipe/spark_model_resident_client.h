@@ -4,6 +4,7 @@
 
 #include "sparkpipe/spark_model_resident_endpoint.h"
 #include "sparkpipe/spark_model_resident_ipc.h"
+#include "sparkpipe/spark_poll_descriptor.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,12 +41,7 @@ typedef struct SparkModelResidentClientConfiguration {
 	void *completion_context;
 } SparkModelResidentClientConfiguration;
 
-typedef struct SparkModelResidentClientPollDescriptor {
-	uint32_t abi_version;
-	uint32_t descriptor_bytes;
-	int32_t fd;
-	uint32_t events;
-} SparkModelResidentClientPollDescriptor;
+typedef SparkPollDescriptor SparkModelResidentClientPollDescriptor;
 
 typedef struct SparkModelResidentClientView {
 	uint32_t abi_version;

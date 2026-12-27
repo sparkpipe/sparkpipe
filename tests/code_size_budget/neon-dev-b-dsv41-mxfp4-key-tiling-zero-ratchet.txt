@@ -1,0 +1,2 @@
++6404
+Wave 3B zero-ratchet modular split of route_quant.skl2 + mxfp_gemm.skl2 (-30,713 ratchet tokens -> 0) and >48K-token 256-aligned MXFP4 key_offset + score_row_stride tiled indexer kernels.

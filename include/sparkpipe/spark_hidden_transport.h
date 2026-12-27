@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "sparkpipe/spark_device.h"
+#include "sparkpipe/spark_poll_descriptor.h"
 #include "sparkpipe/spark_status.h"
 
 #ifdef __cplusplus
@@ -182,12 +183,7 @@ typedef struct SparkHiddenTransportPersistentRingStatistics {
     uint32_t queue_depth;
 } SparkHiddenTransportPersistentRingStatistics;
 
-typedef struct SparkHiddenTransportPollDescriptor {
-    uint32_t abi_version;
-    uint32_t descriptor_bytes;
-    int32_t fd;
-    uint32_t events;
-} SparkHiddenTransportPollDescriptor;
+typedef SparkPollDescriptor SparkHiddenTransportPollDescriptor;
 
 typedef SparkStatus (*SparkHiddenTransportRegisterPersistentReceiveFunction)(void *transport_state,
     uint32_t credit_index, SparkHiddenTransportPacket *packet_template);

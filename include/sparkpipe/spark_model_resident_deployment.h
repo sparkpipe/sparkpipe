@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "sparkpipe/spark_model_resident_endpoint.h"
@@ -97,6 +98,8 @@ typedef struct SparkModelResidentDeployment {
 	uint32_t max_sequence_positions;
 	uint32_t request_inflight_budget_ms;
 	uint32_t reserved;
+	void *string_arena;
+	size_t string_arena_bytes;
 	SparkModelResidentChatTemplate chat_template;
 	SparkModelResidentDeploymentNode nodes[
 		SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT];
@@ -105,18 +108,33 @@ typedef struct SparkModelResidentDeployment {
 #define SPARK_MODEL_RESIDENT_DEPLOYMENT_BYTES \
 	((uint32_t)sizeof(SparkModelResidentDeployment))
 
-void SparkModelResidentDeploymentReset(SparkModelResidentDeployment *deployment);
-void SparkModelResidentDeploymentDestroy(SparkModelResidentDeployment *deployment);
-SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResidentDeployment *deployment);
-SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResidentDeployment *deployment,
+void SparkResidentDeployReset(SparkModelResidentDeployment *deployment);
+void SparkResidentDeployDestroy(SparkModelResidentDeployment *deployment);
+SparkStatus SparkResidentDeployLoad(
+	const char *path,
+	SparkModelResidentDeployment *deployment);
+SparkStatus SparkResidentDeployCheckAdapter(
+	const SparkModelResidentDeployment *deployment,
 	const SparkModelServingAdapterDescriptor *descriptor);
-const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(
-    const SparkModelResidentDeployment *deployment,
+const SparkModelResidentDeploymentNode *SparkResidentDeployFindRank(
+	const SparkModelResidentDeployment *deployment,
 	uint32_t rank_index);
-const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindStage(
-	const SparkModelResidentDeployment *deployment, uint32_t stage_index);
-SparkStatus SparkModelResidentDeploymentResolvePath(const SparkModelResidentDeploymentNode *node,
-	const char *relative_path, char *resolved_path, uint32_t resolved_path_bytes);
+const SparkModelResidentDeploymentNode *SparkResidentDeployFindStage(
+	const SparkModelResidentDeployment *deployment,
+	uint32_t stage_index);
+SparkStatus SparkResidentDeployResolvePath(
+	const SparkModelResidentDeploymentNode *node,
+	const char *relative_path,
+	char *resolved_path,
+	uint32_t resolved_path_bytes);
+
+#define SparkModelResidentDeploymentReset SparkResidentDeployReset
+#define SparkModelResidentDeploymentDestroy SparkResidentDeployDestroy
+#define SparkModelResidentDeploymentLoad SparkResidentDeployLoad
+#define SparkModelResidentDeploymentValidateForAdapter SparkResidentDeployCheckAdapter
+#define SparkModelResidentDeploymentFindRank SparkResidentDeployFindRank
+#define SparkModelResidentDeploymentFindStage SparkResidentDeployFindStage
+#define SparkModelResidentDeploymentResolvePath SparkResidentDeployResolvePath
 
 #ifdef __cplusplus
 }
