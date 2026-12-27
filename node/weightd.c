@@ -241,6 +241,22 @@ static int32_t wd_parse_u64(const char *text, uint64_t *out)
     return 1;
 }
 
+static int32_t wd_latch_acquire(uint16_t port)
+{
+    if (port == 0u) {
+        fprintf(stderr, "weightd latch: port must be nonzero\n");
+        return -1;
+    }
+    wd_latch_fd = wd_latch_bind(port);
+    if (wd_latch_fd < 0) {
+        fprintf(stderr, "weightd latch: cannot own port %" PRIu32 ": %s; existing owner untouched\n",
+            (uint32_t)port, strerror(errno));
+        return -1;
+    }
+    fprintf(stderr, "weightd latch: acquired port %" PRIu32 "\n", (uint32_t)port);
+    return 1;
+}
+
 static SparkStatus wd_latch(const char *flag_value)
 {
     uint16_t port = SPARK_WEIGHTD_LATCH_PORT_DEFAULT;
@@ -253,13 +269,8 @@ static SparkStatus wd_latch(const char *flag_value)
         }
         port = (uint16_t)val;
     }
-    wd_latch_fd = wd_latch_bind(port);
-    if (wd_latch_fd < 0) {
-        fprintf(stderr, "weightd latch: cannot own port %" PRIu32 ": %s; existing owner untouched\n",
-            (uint32_t)port, strerror(errno));
+    if (wd_latch_acquire(port) < 0)
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    fprintf(stderr, "weightd latch: acquired port %" PRIu32 "\n", (uint32_t)port);
     return SPARK_STATUS_OK;
 }
 
@@ -330,7 +341,7 @@ static int32_t wd_doorbell_cpu(const char *flag_value)
     }
     cpus = (int64_t)sysconf(_SC_NPROCESSORS_CONF);
     if (wd_parse_u64(text, &parsed) == 0 || cpus <= 0 || parsed >= (uint64_t)cpus) {
-        fprintf(stderr, "weightd: bad mesh doorbell cpu '%s' (0..%" PRId64 ")\n",
+        fprintf(stderr, "weightd: bad mesh doorbell cpu '%s' (SPARK_WEIGHTD_MESH_DOORBELL_CPU, 0..%" PRId64 ")\n",
             text, cpus - 1);
         return 2;
     }
@@ -657,3 +668,7 @@ int main(int argument_count, char **arguments)
     }
     return wd_run_server(&opts);
 }
+
+#define spark_weightd_latch_fd wd_latch_fd
+#define SparkWeightdLatchBind wd_latch_bind
+#define SparkWeightdLatchAcquire wd_latch_acquire

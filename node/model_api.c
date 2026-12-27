@@ -1,3 +1,4 @@
+#define MODEL_API_MAIN_TU 1
 #include "model_api_comp_helpers.h"
 
 static int32_t api_parse_identity(const char *text, SparkModelServingCacheIdentity *identity)
@@ -24,7 +25,7 @@ typedef struct ApiCacheReq {
 
 static void api_cache_req_free(ApiCacheReq *cr)
 {
-	free(cr->tokens);
+	api_arena_release(cr->tokens);
 	cr->tokens = 0;
 }
 
@@ -32,12 +33,12 @@ static int32_t api_parse_cache_req_alloc(
 	int32_t fd, char *body, uint32_t body_len, ApiCacheReq *cr)
 {
 	SparkJsonDocument doc;
-	char *id_text = 0;
+	void *scratch = 0;
+	char id_text[128];
 	int32_t root;
 	int32_t m;
-	memset(&doc, 0, sizeof(doc));
 	memset(cr, 0, sizeof(*cr));
-	if (SparkJsonParseText(body, body_len, &doc) != SPARK_STATUS_OK) {
+	if (api_json_parse_arena(body, body_len, &doc, &scratch) != SPARK_STATUS_OK) {
 		send_response(fd, 400, "{\"error\":\"invalid json\"}");
 		return 0;
 	}
@@ -45,16 +46,15 @@ static int32_t api_parse_cache_req_alloc(
 	if (root >= 0)
 		cr->token_count = parse_token_array(&doc, root, "prompt_token_ids", &cr->tokens);
 	m = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "identity") : -1;
-	if (m >= 0 && cr->tokens == 0 && SparkJsonTokenIsType(&doc, m, SPARK_JSON_TOKEN_STRING) &&
-		SparkJsonCopyString(&doc, m, &id_text) == SPARK_STATUS_OK) {
+	if (m >= 0 && cr->tokens == 0 &&
+		node_json_decode_cstr(&doc, m, id_text, sizeof(id_text)) == SPARK_STATUS_OK) {
 		int32_t tc_m = SparkJsonFindObjectMember(&doc, root, "token_count");
 		if (api_parse_identity(id_text, &cr->identity) != 0 &&
 			SparkJsonGetUInt32(&doc, tc_m, &cr->token_count) == SPARK_STATUS_OK &&
 			cr->token_count != 0u)
 			cr->by_identity = 1u;
 	}
-	free(id_text);
-	SparkJsonDocumentDestroy(&doc);
+	api_arena_release(scratch);
 	if ((cr->tokens == 0) == (cr->by_identity == 0u)) {
 		api_cache_req_free(cr);
 		send_response(fd, 400,

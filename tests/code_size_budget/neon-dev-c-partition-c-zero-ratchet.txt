@@ -1,0 +1,2 @@
++14498
+Partition C zero-grandfathering decomposition of node/weightd_mesh.c, node/model_residentd.c, node/model_api.c, and node/draftd.c into 17 zero-ratchet C11 headers plus SP-01 MCP hardening

@@ -1,7 +1,7 @@
 #ifndef MODEL_API_WORKER_H
 #define MODEL_API_WORKER_H
 
-#include "model_api_types.h"
+#include "model_api_arena.h"
 
 static void api_logf(const char *format, ...)
 {
@@ -168,14 +168,14 @@ static void api_request_destroy(ApiRequest *req)
 {
 	pthread_mutex_destroy(&req->mutex);
 	pthread_cond_destroy(&req->cond);
-	free(req->stop_tokens);
-	free(req->prompt_tokens);
-	free(req->output_token_ids);
-	free(req->token_ready_ns);
-	free(req->tokens_json);
-	free(req->logprobs);
-	free(req->tool_schema);
-	free(req);
+	api_arena_release(req->stop_tokens);
+	api_arena_release(req->prompt_tokens);
+	api_arena_release(req->output_token_ids);
+	api_arena_release(req->token_ready_ns);
+	api_arena_release(req->tokens_json);
+	api_arena_release(req->logprobs);
+	api_arena_release(req->tool_schema);
+	api_arena_release(req);
 }
 
 static void api_refresh_queue_tail(void)

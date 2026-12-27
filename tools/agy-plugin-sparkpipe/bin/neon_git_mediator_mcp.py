@@ -48,7 +48,7 @@ _GH_CACHE = [0.0, False]
 GIT_MEDIATOR_TOOLS = [
     {
         "name": "git_worktree_prepare",
-        "description": "Create or refresh /tmp/neon-wt-<dev>-<topic> from /srv/mirrors/*.git with <=960 B JSON.",
+        "description": "Create or refresh /srv/worktrees/neon-wt-<dev>-<topic> from /srv/mirrors/*.git with <=960 B JSON.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -321,7 +321,7 @@ def git_worktree_prepare(args):
         topic_in = tail[len(dev) + 1 :] if tail.startswith(dev + "-") else tail
     topic = _clean_slug(topic_in, "work")[:40]
     branch = raw_branch or f"neon/{dev}-{topic}"
-    wt_str = str(args.get("worktree") or f"/tmp/neon-wt-{dev}-{topic}").strip()
+    wt_str = str(args.get("worktree") or f"/srv/worktrees/neon-wt-{dev}-{topic}").strip()
     freeze_err = _check_not_frozen(wt_str)
     if freeze_err: return _pack_under_1kb({"ok": False, "tool": "git_worktree_prepare", "err": freeze_err})
     spine, spine_err = _resolve_spine(args.get("spine_host"), f"{dev}:{slug}:{branch}")

@@ -1,5 +1,6 @@
 #ifndef MODEL_API_TOOLS_H
 #define MODEL_API_TOOLS_H
+#include "model_api_arena.h"
 
 #include "runtime/json_obj_iter.h"
 #include "model_api_tok_cache.h"
@@ -44,18 +45,56 @@ typedef struct ApiToolSseState {
 
 static void api_ptr_free(void *ptr)
 {
-	free(ptr);
+	api_arena_release(ptr);
 }
 
-#define api_dyn_buf_free spark_dyn_text_free
-#define api_dyn_push_bytes spark_dyn_text_push_bytes
-#define api_dyn_push_cstr spark_dyn_text_push_cstr
+static void api_dyn_buf_free(ApiDynBuf *t)
+{
+	api_arena_release(t->bytes);
+	t->bytes = 0;
+	t->length = 0u;
+	t->capacity = 0u;
+}
+
+static int32_t api_dyn_grow_arena(ApiDynBuf *t, size_t needed)
+{
+	size_t cap = t->capacity != 0u ? t->capacity : 256u;
+	char *grown;
+	while (needed > cap)
+		cap = cap <= SIZE_MAX / 2u ? cap * 2u : needed;
+	grown = (char *)api_arena_grow(t->bytes, t->capacity, cap);
+	if (grown == 0)
+		return 0;
+	t->bytes = grown;
+	t->capacity = cap;
+	return 1;
+}
+
+static int32_t api_dyn_push_bytes(ApiDynBuf *t, const char *s, size_t n)
+{
+	if (s == 0)
+		return 1;
+	if (n > SIZE_MAX - 1u || t->length > SIZE_MAX - 1u - n)
+		return 0;
+	if (t->length + n + 1u > t->capacity && !api_dyn_grow_arena(t, t->length + n + 1u))
+		return 0;
+	if (n != 0u)
+		memcpy(t->bytes + t->length, s, n);
+	t->length += n;
+	t->bytes[t->length] = '\0';
+	return 1;
+}
+
+static int32_t api_dyn_push_cstr(ApiDynBuf *t, const char *s)
+{
+	return s == 0 ? 1 : api_dyn_push_bytes(t, s, strlen(s));
+}
 
 static int32_t api_dyn_push_escaped(ApiDynBuf *b, const char *s, size_t n)
 {
 	size_t worst = n * 6u + 8u;
 	size_t elen = 0u;
-	if (b->length + worst > b->capacity && !spark_dyn_text_grow_alloc(b, b->length + worst))
+	if (b->length + worst > b->capacity && !api_dyn_grow_arena(b, b->length + worst))
 		return 0;
 	if (!SparkJsonAppendEscaped(b->bytes + b->length, b->capacity - b->length, &elen, s, n))
 		return 0;
@@ -66,7 +105,7 @@ static int32_t api_dyn_push_escaped(ApiDynBuf *b, const char *s, size_t n)
 
 static char *api_slice_dup_alloc(const char *s, size_t n)
 {
-	char *out = (char *)malloc(n + 1u);
+	char *out = (char *)api_arena_alloc(n + 1u);
 	if (out == 0)
 		return 0;
 	if (n != 0u)
@@ -117,9 +156,7 @@ static int32_t api_copy_ident_trunc_alloc(
 {
 	char *tmp = 0;
 	uint32_t len = 0u;
-	if (tok < 0 || !SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_STRING))
-		return 0;
-	if (SparkJsonCopyStringBytes(doc, tok, &tmp, &len) != SPARK_STATUS_OK)
+	if (tok < 0 || api_json_copy_bytes_arena(doc, tok, &tmp, &len) != SPARK_STATUS_OK)
 		return 0;
 	if (len >= cap)
 		len = (uint32_t)(cap - 1u);
@@ -204,7 +241,7 @@ static ApiToolSchema *api_tool_schema_parse_alloc(const SparkJsonDocument *doc, 
 	uint32_t i;
 	if (choice_none != 0u || (has_tools == 0u && has_hist == 0u))
 		return 0;
-	schema = (ApiToolSchema *)calloc(1u, sizeof(*schema));
+	schema = (ApiToolSchema *)api_arena_calloc(1u, sizeof(*schema));
 	if (schema == 0)
 		return 0;
 	schema->parse_enabled = 1u;
@@ -325,16 +362,16 @@ static int32_t api_valid_json_number(const char *s, size_t n, uint32_t int_only)
 static int32_t api_valid_json_compound_alloc(const char *s, size_t n, SparkJsonTokenType kind)
 {
 	SparkJsonDocument doc;
+	void *scratch = 0;
 	int32_t root;
 	int32_t ok = 0;
 	if (n < 2u)
 		return 0;
-	memset(&doc, 0, sizeof(doc));
-	if (SparkJsonParseText(s, n, &doc) == SPARK_STATUS_OK) {
+	if (api_json_parse_arena(s, n, &doc, &scratch) == SPARK_STATUS_OK) {
 		root = SparkJsonGetRootToken(&doc);
 		ok = (root >= 0 && SparkJsonTokenIsType(&doc, root, kind)) ? 1 : 0;
 	}
-	SparkJsonDocumentDestroy(&doc);
+	api_arena_release(scratch);
 	return ok;
 }
 
@@ -525,43 +562,50 @@ static char *api_extract_json_args_alloc(const SparkJsonDocument *doc, int32_t f
 	if (args < 0)
 		args = SparkJsonFindObjectMember(doc, fn_obj, "parameters");
 	if (args >= 0 && SparkJsonTokenIsType(doc, args, SPARK_JSON_TOKEN_STRING))
-		(void)SparkJsonCopyStringBytes(doc, args, &args_str, &alen);
+		(void)api_json_copy_bytes_arena(doc, args, &args_str, &alen);
 	else if (args >= 0 && SparkJsonTokenIsType(doc, args, SPARK_JSON_TOKEN_OBJECT))
-		(void)SparkJsonCopyRawValue(doc, args, &args_str, &alen);
+		(void)api_json_copy_raw_arena(doc, args, &args_str, &alen);
 	else
 		args_str = api_slice_dup_alloc("{}", 2u);
 	return args_str;
+}
+
+static char *api_extract_json_fname(
+	const ApiToolSchema *schema, const SparkJsonDocument *doc, int32_t fn_obj)
+{
+	int32_t nm = SparkJsonFindObjectMember(doc, fn_obj, "name");
+	char *raw_name = 0;
+	uint32_t nlen = 0u;
+	char *fname = 0;
+	if (nm >= 0 && api_json_copy_bytes_arena(doc, nm, &raw_name, &nlen) == SPARK_STATUS_OK)
+		fname = api_normalize_func_name_alloc(schema, (ApiSlice){raw_name, nlen});
+	api_ptr_free(raw_name);
+	return fname;
 }
 
 static int32_t api_parse_json_call_alloc(
 	const ApiToolSchema *schema, ApiSlice blk, ApiParsedTools *pt)
 {
 	SparkJsonDocument doc;
+	void *scratch = 0;
 	int32_t root;
 	int32_t fn_obj;
-	int32_t nm;
-	char *raw_name = 0;
-	uint32_t nlen = 0u;
 	char *fname = 0;
-	char *args_str;
+	char *args_str = 0;
 	api_trim_slice(&blk);
 	if (blk.len < 2u || blk.ptr[0] != '{')
 		return 0;
-	memset(&doc, 0, sizeof(doc));
-	if (SparkJsonParseText(blk.ptr, blk.len, &doc) != SPARK_STATUS_OK) {
-		SparkJsonDocumentDestroy(&doc);
+	if (api_json_parse_arena(blk.ptr, blk.len, &doc, &scratch) != SPARK_STATUS_OK)
 		return 0;
-	}
 	root = SparkJsonGetRootToken(&doc);
-	fn_obj = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "function") : -1;
-	if (fn_obj < 0 || !SparkJsonTokenIsType(&doc, fn_obj, SPARK_JSON_TOKEN_OBJECT))
+	fn_obj = SparkJsonFindObjectMember(&doc, root, "function");
+	if (!SparkJsonTokenIsType(&doc, fn_obj, SPARK_JSON_TOKEN_OBJECT))
 		fn_obj = root;
-	nm = fn_obj >= 0 ? SparkJsonFindObjectMember(&doc, fn_obj, "name") : -1;
-	if (nm >= 0 && SparkJsonCopyStringBytes(&doc, nm, &raw_name, &nlen) == SPARK_STATUS_OK)
-		fname = api_normalize_func_name_alloc(schema, (ApiSlice){raw_name, nlen});
-	api_ptr_free(raw_name);
-	args_str = fn_obj >= 0 ? api_extract_json_args_alloc(&doc, fn_obj) : 0;
-	SparkJsonDocumentDestroy(&doc);
+	if (fn_obj >= 0) {
+		fname = api_extract_json_fname(schema, &doc, fn_obj);
+		args_str = api_extract_json_args_alloc(&doc, fn_obj);
+	}
+	api_arena_release(scratch);
 	return api_record_call_alloc(pt, fname, args_str);
 }
 
@@ -712,8 +756,8 @@ static void api_parsed_tools_free(ApiParsedTools *pt)
 {
 	uint32_t i;
 	for (i = 0u; i < pt->call_count; i++) {
-		free(pt->calls[i].name);
-		free(pt->calls[i].args_json);
+		api_arena_release(pt->calls[i].name);
+		api_arena_release(pt->calls[i].args_json);
 	}
 	memset(pt, 0, sizeof(*pt));
 }

@@ -70,7 +70,7 @@ static int32_t json_member(const SparkJsonDocument *doc, int32_t obj,
 	return SparkJsonFindObjectMember(doc, obj, name);
 }
 
-static SparkStatus json_u32(const SparkJsonDocument *doc, int32_t obj,
+static SparkStatus json_read_uint(const SparkJsonDocument *doc, int32_t obj,
 	const char *name, uint32_t *value)
 {
 	int32_t tok = json_member(doc, obj, name);
@@ -79,7 +79,7 @@ static SparkStatus json_u32(const SparkJsonDocument *doc, int32_t obj,
 	return SparkJsonGetUInt32(doc, tok, value);
 }
 
-static SparkStatus json_u64(const SparkJsonDocument *doc, int32_t obj,
+static SparkStatus json_read_wide(const SparkJsonDocument *doc, int32_t obj,
 	const char *name, uint64_t *value)
 {
 	int32_t tok = json_member(doc, obj, name);
@@ -189,13 +189,13 @@ static SparkStatus parse_request(const SparkJsonDocument *doc, int32_t obj,
 	req->descriptor_bytes = SPARK_MODEL_BATCH_SUBMIT_REQUEST_BYTES;
 	req->top_p = 1.0f;
 	if (status == SPARK_STATUS_OK)
-		status = json_u64(doc, obj, "request_id", &req->request_id);
+		status = json_read_wide(doc, obj, "request_id", &req->request_id);
 	if (status == SPARK_STATUS_OK)
-		status = json_u64(doc, obj, "sequence_id", &req->sequence_id);
+		status = json_read_wide(doc, obj, "sequence_id", &req->sequence_id);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, obj, "priority", &req->priority);
+		status = json_read_uint(doc, obj, "priority", &req->priority);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, obj, "output_token_budget",
+		status = json_read_uint(doc, obj, "output_token_budget",
 			&req->output_token_budget);
 	if (status != SPARK_STATUS_OK)
 		SPARK_RETURN(status);
@@ -322,27 +322,27 @@ static SparkStatus parse_file_fields(const SparkJsonDocument *doc, int32_t root,
 	status = SparkJsonValidateObjectMembersExact(doc, root, kBatchFileMembers,
 		member_n);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "schema_version", &schema_ver);
+		status = json_read_uint(doc, root, "schema_version", &schema_ver);
 	if (status == SPARK_STATUS_OK &&
 		schema_ver != SPARK_MODEL_BATCH_FILE_SCHEMA_VERSION)
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "connect_timeout_ms",
+		status = json_read_uint(doc, root, "connect_timeout_ms",
 			&file->engine.connect_timeout_ms);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "request_capacity",
+		status = json_read_uint(doc, root, "request_capacity",
 			&file->engine.request_capacity);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "max_context_tokens",
+		status = json_read_uint(doc, root, "max_context_tokens",
 			&file->engine.max_context_tokens);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "max_prefill_rows_per_submission",
+		status = json_read_uint(doc, root, "max_prefill_rows_per_submission",
 			&file->engine.max_prefill_rows_per_submission);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "maximum_messages_per_rank_per_progress",
+		status = json_read_uint(doc, root, "maximum_messages_per_rank_per_progress",
 			&file->engine.maximum_messages_per_rank_per_progress);
 	if (status == SPARK_STATUS_OK)
-		status = json_u32(doc, root, "maximum_new_submissions_per_progress",
+		status = json_read_uint(doc, root, "maximum_new_submissions_per_progress",
 			&file->maximum_new_submissions_per_progress);
 	SPARK_RETURN(status);
 }
@@ -394,25 +394,22 @@ static const char *event_name(uint32_t kind)
 	}
 }
 
-static int32_t alloc_output_buf(BatchOutput *output, size_t bytes)
+static SparkStatus init_output_arena(const BatchFile *file, BatchOutput *output)
 {
-	size_t cap, req;
-	uint8_t *grown;
-	if (bytes <= output->pending_output_capacity - output->pending_output_bytes)
-		return 0;
-	if (bytes > SIZE_MAX - output->pending_output_bytes)
-		return -1;
-	req = output->pending_output_bytes + bytes;
-	cap = output->pending_output_capacity != 0u ?
-		output->pending_output_capacity : 4096u;
-	while (cap < req)
-		cap = cap > SIZE_MAX / 2u ? req : cap * 2u;
-	grown = (uint8_t *)realloc(output->pending_output, cap);
-	if (grown == 0)
-		return -1;
-	output->pending_output = grown;
+	uint64_t total_ev = 4u;
+	size_t cap;
+	for (uint32_t i = 0u; i < file->request_count; i++)
+		total_ev += (uint64_t)file->requests[i].request.output_token_budget + 4u;
+	if (total_ev > 131072u)
+		total_ev = 131072u;
+	cap = (size_t)total_ev * 512u;
+	if (cap < 262144u)
+		cap = 262144u;
+	output->pending_output = (uint8_t *)calloc(cap, 1u);
+	if (output->pending_output == 0)
+		return SPARK_STATUS_CAPACITY_EXCEEDED;
 	output->pending_output_capacity = cap;
-	return 0;
+	return SPARK_STATUS_OK;
 }
 
 static void flush_output(BatchOutput *output)
@@ -466,7 +463,9 @@ static void write_event(void *event_context, const SparkModelBatchEvent *ev)
 	BatchOutput *output = (BatchOutput *)event_context;
 	char line[768];
 	int32_t len = format_event(ev, line, sizeof(line));
-	if (len < 0 || alloc_output_buf(output, (size_t)len) != 0)
+	if (output->pending_output_bytes != 0u)
+		flush_output(output);
+	if (len < 0 || (size_t)len > output->pending_output_capacity - output->pending_output_bytes)
 		output->write_failed = 1u;
 	else {
 		memcpy(output->pending_output + output->pending_output_bytes, line,
@@ -545,15 +544,15 @@ static int32_t write_stage_profile(const BatchOutput *output)
 
 static int32_t write_json_str(const char *text)
 {
-	char *escaped = SparkJsonEscapeString(text);
-	int32_t result = 0;
-	if (escaped == 0)
+	char escaped[8192];
+	size_t len = 0u;
+	if (text == 0 || !SparkJsonAppendEscaped(escaped, sizeof(escaped), &len,
+		text, strlen(text)))
 		return -1;
 	if (fputc('"', stdout) == EOF || fputs(escaped, stdout) == EOF ||
 		fputc('"', stdout) == EOF)
-		result = -2;
-	free_buffer(escaped);
-	return result;
+		return -2;
+	return 0;
 }
 
 static int32_t write_quant_arm(const SparkQuantArm *arm)
@@ -661,17 +660,41 @@ static SparkStatus step_sequential(SparkModelBatchEngine *engine,
 	SPARK_RETURN(status);
 }
 
-static SparkStatus run_batch(SparkModelBatchEngine *engine, BatchFile *file,
-	BatchOutput *output, uint32_t *submitted_count, uint32_t admission_closed)
+static SparkStatus wait_batch_poll(SparkModelBatchEngine *engine)
 {
 	SparkModelResidentClientPollDescriptor
 		descs[SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS];
+	uint32_t desc_count = 0u;
+	SparkStatus status = SparkModelBatchEngineGetPollDescriptors(engine, descs,
+		SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS, &desc_count);
+	if (status == SPARK_STATUS_OK && poll_engine(descs, desc_count,
+		SparkModelBatchEngineNextProgressNs(engine)) < 0)
+		return SPARK_STATUS_IO_ERROR;
+	return status;
+}
+
+static SparkStatus check_batch_idle(SparkModelBatchEngine *engine)
+{
 	SparkModelBatchEngineView view;
-	uint32_t desc_count, submitted = *submitted_count;
+	SparkStatus status = SparkModelBatchEngineGetView(engine, &view);
+	if (status == SPARK_STATUS_OK &&
+		(view.live_request_count != 0u || view.inflight_submission_count != 0u))
+		return SPARK_STATUS_BUSY;
+	return status;
+}
+
+static uint32_t batch_done(const BatchFile *file, const BatchOutput *output)
+{
+	return (output->terminal_count >= file->request_count ||
+		output->write_failed != 0u) ? 1u : 0u;
+}
+
+static SparkStatus run_batch(SparkModelBatchEngine *engine, BatchFile *file,
+	BatchOutput *output, uint32_t *submitted_count, uint32_t admission_closed)
+{
+	uint32_t submitted = *submitted_count;
 	SparkStatus status = SPARK_STATUS_OK;
-	while (status == SPARK_STATUS_OK &&
-		output->terminal_count < file->request_count &&
-		output->write_failed == 0u) {
+	while (status == SPARK_STATUS_OK && batch_done(file, output) == 0u) {
 		status = step_sequential(engine, file, output, &submitted,
 			&admission_closed);
 		if (status != SPARK_STATUS_OK)
@@ -680,25 +703,15 @@ static SparkStatus run_batch(SparkModelBatchEngine *engine, BatchFile *file,
 		status = SparkModelBatchEngineProgress(engine,
 			file->maximum_new_submissions_per_progress);
 		flush_output(output);
-		if (status != SPARK_STATUS_OK ||
-			output->terminal_count == file->request_count ||
-			output->write_failed != 0u)
+		if (status != SPARK_STATUS_OK || batch_done(file, output) != 0u)
 			break;
 		if (file->sequential_submissions != 0u &&
-			submitted < file->request_count &&
 			output->terminal_count == submitted)
 			continue;
-		status = SparkModelBatchEngineGetPollDescriptors(engine, descs,
-			SPARK_MODEL_BATCH_ENGINE_MAX_POLL_DESCRIPTORS, &desc_count);
-		if (status == SPARK_STATUS_OK && poll_engine(descs, desc_count,
-			SparkModelBatchEngineNextProgressNs(engine)) < 0)
-			status = SPARK_STATUS_IO_ERROR;
+		status = wait_batch_poll(engine);
 	}
 	if (status == SPARK_STATUS_OK)
-		status = SparkModelBatchEngineGetView(engine, &view);
-	if (status == SPARK_STATUS_OK &&
-		(view.live_request_count != 0u || view.inflight_submission_count != 0u))
-		status = SPARK_STATUS_BUSY;
+		status = check_batch_idle(engine);
 	SPARK_RETURN(status);
 }
 
@@ -880,6 +893,8 @@ int main(int argc, char **argv)
 		status = load_batch_file(args.batch_path, &file);
 	if (status == SPARK_STATUS_OK)
 		status = apply_env_flags(&file);
+	if (status == SPARK_STATUS_OK)
+		status = init_output_arena(&file, &output);
 	if (status == SPARK_STATUS_OK && args.profile_stages != 0u)
 		status = init_stage_profile(&file, dep.node_count, &output);
 	if (status == SPARK_STATUS_OK)

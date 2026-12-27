@@ -134,10 +134,10 @@ static int32_t api_finish_tool_stream_alloc(ApiToolSseState *st)
 
 static void api_stream_close_bufs(ApiToolSseState *st)
 {
-	free(st->stream.pending);
-	free(st->stream.piece);
-	free(st->stream.escaped);
-	free(st->stream.event);
+	api_arena_release(st->stream.pending);
+	api_arena_release(st->stream.piece);
+	api_arena_release(st->stream.escaped);
+	api_arena_release(st->stream.event);
 	api_dyn_buf_free(&st->raw);
 }
 

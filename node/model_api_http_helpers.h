@@ -136,13 +136,13 @@ static int32_t api_http_buf_alloc(ApiHttpReq *req)
 {
 	memset(req, 0, sizeof(*req));
 	req->buf_cap = API_MAX_HEADER + 1u;
-	req->buf = (char *)malloc(req->buf_cap);
+	req->buf = (char *)api_arena_alloc(req->buf_cap);
 	return req->buf != 0 ? 1 : 0;
 }
 
 static void api_http_buf_free(ApiHttpReq *req)
 {
-	free(req->buf);
+	api_arena_release(req->buf);
 	req->buf = 0;
 }
 
@@ -151,7 +151,7 @@ static int32_t api_http_buf_grow_alloc(ApiHttpReq *req, size_t need)
 	char *grown;
 	if (need <= req->buf_cap)
 		return 1;
-	grown = (char *)realloc(req->buf, need);
+	grown = (char *)api_arena_grow(req->buf, req->buf_cap, need);
 	if (grown == 0)
 		return 0;
 	req->buf = grown;
@@ -291,12 +291,12 @@ static int32_t api_read_http_req(int32_t fd, ApiHttpReq *req)
 
 static uint32_t *api_token_buf_alloc(uint32_t count)
 {
-	return (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
+	return (uint32_t *)api_arena_alloc((size_t)count * sizeof(uint32_t));
 }
 
 static void api_token_buf_free(uint32_t *tokens)
 {
-	free(tokens);
+	api_arena_release(tokens);
 }
 
 static uint32_t parse_token_array(
@@ -666,10 +666,10 @@ static int32_t api_stream_open(int32_t fd, ApiStream *stream, const ApiRequest *
 	stream->event_capacity = stream->escaped_capacity +
 		(size_t)API_STREAM_BATCH_TOKENS * 12u +
 		api_logprobs_json_capacity(req, API_STREAM_BATCH_TOKENS) + 512u + API_CACHE_JSON_BYTES;
-	stream->pending = (char *)malloc(stream->pending_capacity);
-	stream->piece = (char *)malloc(stream->piece_capacity);
-	stream->escaped = (char *)malloc(stream->escaped_capacity);
-	stream->event = (char *)malloc(stream->event_capacity);
+	stream->pending = (char *)api_arena_alloc(stream->pending_capacity);
+	stream->piece = (char *)api_arena_alloc(stream->piece_capacity);
+	stream->escaped = (char *)api_arena_alloc(stream->escaped_capacity);
+	stream->event = (char *)api_arena_alloc(stream->event_capacity);
 	if (stream->pending == 0 || stream->piece == 0 ||
 		stream->escaped == 0 || stream->event == 0)
 		return 0;

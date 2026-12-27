@@ -27,6 +27,7 @@ typedef struct ApiPromptInput {
 	char *text;
 	uint32_t bytes;
 	uint32_t chat;
+	uint32_t tpl_heap;
 	uint32_t suffix_off;
 	uint32_t *prompt;
 	uint32_t prompt_len;
@@ -189,11 +190,11 @@ static void api_tok_slot_store_alloc(
 	uint32_t i;
 	if (in->bytes < 1024u || in->bytes > (1u << 20) || count == 0u)
 		return;
-	tc = (char *)malloc(in->bytes);
-	kc = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
+	tc = (char *)api_arena_alloc(in->bytes);
+	kc = (uint32_t *)api_arena_alloc((size_t)count * sizeof(uint32_t));
 	if (tc == 0 || kc == 0) {
-		free(tc);
-		free(kc);
+		api_arena_release(tc);
+		api_arena_release(kc);
 		return;
 	}
 	memcpy(tc, in->text, in->bytes);
@@ -209,8 +210,8 @@ static void api_tok_slot_store_alloc(
 		if (ApiTokCache[i].tick < ApiTokCache[vic].tick)
 			vic = i;
 	}
-	free(ApiTokCache[vic].text);
-	free(ApiTokCache[vic].tokens);
+	api_arena_release(ApiTokCache[vic].text);
+	api_arena_release(ApiTokCache[vic].tokens);
 	ApiTokCache[vic] = (ApiTokCacheSlot){
 		h, ++ApiTokCacheTick, tc, kc, in->bytes, count, in->chat, in->suffix_off,
 		opt->cache_point_count == 1u ? opt->cache_points[0] : 0u, opt->cache_point_min_advance,
@@ -228,7 +229,7 @@ static int32_t api_tok_exact_hit_alloc(
 		return 0;
 	if (memcmp(e->text, in->text, in->bytes) != 0)
 		return 0;
-	dst = (uint32_t *)malloc(((size_t)e->count + pfx_n) * sizeof(uint32_t));
+	dst = (uint32_t *)api_arena_alloc(((size_t)e->count + pfx_n) * sizeof(uint32_t));
 	if (dst == 0)
 		return 0;
 	e->tick = ++ApiTokCacheTick;
@@ -259,8 +260,8 @@ static void api_tok_prefix_cand_alloc(
 		return;
 	if (memcmp(e->text, in->text, e->bytes) != 0)
 		return;
-	free(base->toks);
-	base->toks = (uint32_t *)malloc((size_t)e->count * sizeof(uint32_t));
+	api_arena_release(base->toks);
+	base->toks = (uint32_t *)api_arena_alloc((size_t)e->count * sizeof(uint32_t));
 	if (base->toks != 0) {
 		memcpy(base->toks, e->tokens, (size_t)e->count * sizeof(uint32_t));
 		base->cnt = e->count;
@@ -304,12 +305,12 @@ static int32_t api_tok_splice_tail_alloc(
 	uint32_t tail_b = in->bytes - back;
 	SparkTokenizerWorkspace ws;
 	SparkTokenizerEncoding tenc;
-	uint32_t *tail_ids = (uint32_t *)malloc(((size_t)tail_b + 1u) * sizeof(uint32_t));
+	uint32_t *tail_ids = (uint32_t *)api_arena_alloc(((size_t)tail_b + 1u) * sizeof(uint32_t));
 	uint32_t k_hit = 0u;
 	uint32_t *dst = 0;
 	if (tail_ids == 0 || !api_workspace_acquire(&ws, tail_b + 1u)) {
-		free(base->toks);
-		free(tail_ids);
+		api_arena_release(base->toks);
+		api_arena_release(tail_ids);
 		return 0;
 	}
 	SparkTokenizerEncodingReset(&tenc);
@@ -319,7 +320,7 @@ static int32_t api_tok_splice_tail_alloc(
 		SPARK_STATUS_OK)
 		k_hit = api_tok_unique_overlap(base->toks, base->cnt, tail_ids, tenc.token_count);
 	if (k_hit != 0u)
-		dst = (uint32_t *)malloc(
+		dst = (uint32_t *)api_arena_alloc(
 			((size_t)(base->cnt - k_hit) + tenc.token_count + pfx_n) * sizeof(uint32_t));
 	if (dst != 0) {
 		uint32_t tot = base->cnt - k_hit + tenc.token_count;
@@ -333,16 +334,16 @@ static int32_t api_tok_splice_tail_alloc(
 		if (in->chat != 0u && opt->cache_point_count == 0u && in->suffix_off < in->bytes)
 			api_set_chat_cache_pt(in, pfx_n, &ws, &fenc, opt);
 		api_workspace_release(&ws);
-		free(base->toks);
-		free(tail_ids);
+		api_arena_release(base->toks);
+		api_arena_release(tail_ids);
 		api_tok_slot_store_alloc(in, dst + pfx_n, tot, opt);
 		in->prompt = dst;
 		in->prompt_len = tot + pfx_n;
 		return 1;
 	}
 	api_workspace_release(&ws);
-	free(base->toks);
-	free(tail_ids);
+	api_arena_release(base->toks);
+	api_arena_release(tail_ids);
 	return 0;
 }
 
@@ -358,7 +359,7 @@ static int32_t api_tok_cache_alloc(ApiPromptInput *in, uint32_t pfx_n, ApiOption
 	for (i = 0u; i < 8u; ++i) {
 		if (api_tok_exact_hit_alloc(&ApiTokCache[i], h, pfx_n, in, opt)) {
 			pthread_mutex_unlock(&ApiWorkspacePoolMutex);
-			free(base.toks);
+			api_arena_release(base.toks);
 			return 1;
 		}
 		api_tok_prefix_cand_alloc(&ApiTokCache[i], in, &base);
@@ -369,10 +370,19 @@ static int32_t api_tok_cache_alloc(ApiPromptInput *in, uint32_t pfx_n, ApiOption
 	return api_tok_splice_tail_alloc(in, pfx_n, opt, &base);
 }
 
+static void api_chat_tpl_release(char *ptr)
+{
+	(free)(ptr);
+}
+
 static void api_prompt_text_free(ApiPromptInput *in)
 {
-	free(in->text);
+	if (in->tpl_heap != 0u)
+		api_chat_tpl_release(in->text);
+	else
+		api_arena_release(in->text);
 	in->text = 0;
+	in->tpl_heap = 0u;
 }
 
 static int32_t api_encode_prompt_alloc(ApiPromptInput *in, ApiOptions *options)
@@ -393,10 +403,10 @@ static int32_t api_encode_prompt_alloc(ApiPromptInput *in, ApiOptions *options)
 		api_prompt_text_free(in);
 		return 1;
 	}
-	prompt = (uint32_t *)malloc(((size_t)in->bytes + 1u + pfx_n) * sizeof(uint32_t));
+	prompt = (uint32_t *)api_arena_alloc(((size_t)in->bytes + 1u + pfx_n) * sizeof(uint32_t));
 	if (prompt == 0 || !api_workspace_acquire(&ws, in->bytes + 1u)) {
 		api_prompt_text_free(in);
-		free(prompt);
+		api_arena_release(prompt);
 		send_response(in->fd, 500, "{\"error\":\"oom\"}");
 		return 0;
 	}
@@ -413,7 +423,7 @@ static int32_t api_encode_prompt_alloc(ApiPromptInput *in, ApiOptions *options)
 	api_prompt_text_free(in);
 	if (st != SPARK_STATUS_OK) {
 		char err[160];
-		free(prompt);
+		api_arena_release(prompt);
 		(void)snprintf(err, sizeof(err),
 			"{\"error\":{\"message\":\"tokenizer sidecar failed to encode the prompt "
 			"(status %u)\",\"type\":\"invalid_request_error\",\"code\":\"encode_failed\"}}",

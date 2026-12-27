@@ -265,6 +265,7 @@ static void api_init_boot(int32_t argc, char **argv)
 	int32_t pid = (int32_t)getpid();
 	(void)snprintf(ApiBootTag, sizeof(ApiBootTag), "%" PRId32, pid);
 	(void)snprintf(ApiBootId, sizeof(ApiBootId), "%" PRId32 "-%" PRId64, pid, (int64_t)time(0));
+	api_arena_init_pool();
 	api_init_binary_sha256(argc > 0 ? argv[0] : 0);
 }
 #endif

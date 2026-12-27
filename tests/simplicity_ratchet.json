@@ -912,7 +912,7 @@
     "model-families/k3/device/k3_device_stage.c": {
       "max_nesting": 4,
       "max_cognitive": 28,
-      "max_params": 5,
+      "max_params": 4,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
@@ -1340,42 +1340,6 @@
       "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
-    },
-    "node/draftd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 31,
-      "max_params": 6,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 5,
-      "goto_count": 0
-    },
-    "node/model_batch.c": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 5,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "node/model_residentd.c": {
-      "max_nesting": 3,
-      "max_cognitive": 47,
-      "max_params": 7,
-      "max_bool_ops": 8,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "node/weightd_mesh.c": {
-      "max_nesting": 4,
-      "max_cognitive": 59,
-      "max_params": 11,
-      "max_bool_ops": 17,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 4,
-      "goto_count": 3
     },
     "ring/transport/draft_bridge.c": {
       "max_nesting": 3,
@@ -1910,7 +1874,7 @@
     },
     "skl2/kernels/hyperconn.skl2": {
       "max_nesting": 4,
-      "max_cognitive": 27,
+      "max_cognitive": 26,
       "max_params": 20,
       "max_bool_ops": 1,
       "max_ternary_depth": 2,
@@ -2063,8 +2027,8 @@
     },
     "skl2/kernels/stage_mem.skl2": {
       "max_nesting": 4,
-      "max_cognitive": 42,
-      "max_params": 27,
+      "max_cognitive": 35,
+      "max_params": 23,
       "max_bool_ops": 2,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,

@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import getpass
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -42,13 +43,29 @@ FILE_SPEC_RE = re.compile(r"^(.*?)(?::|#L?)(\d+)(?:-(?:L)?(\d+))?$")
 CLEAN_TASK_RE = re.compile(r"^\s*(?:\[?CLEAN\]?|NO_BUGS|NO_FINDINGS|0\s+findings)\b", re.I)
 
 
+_TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _is_local_or_lan_url(base_url: str) -> bool:
-    host = (urllib.parse.urlsplit((base_url or "").strip()).hostname or "").lower()
+    try:
+        host = (urllib.parse.urlsplit((base_url or "").strip()).hostname or "").strip().lower()
+    except ValueError:
+        return False
     if not host:
         return False
-    if host in ("127.0.0.1", "localhost", "::1"):
+    try:
+        ip = ipaddress.ip_address(host)
+        return bool(
+            ip.is_loopback
+            or ip.is_private
+            or ip.is_link_local
+            or (isinstance(ip, ipaddress.IPv4Address) and ip in _TAILSCALE_CGNAT)
+        )
+    except ValueError:
+        pass
+    if host == "localhost":
         return True
-    if host.startswith(("10.", "100.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.", "spark-", "dgx-")):
+    if "." not in host and host.startswith(("spark-", "dgx-")):
         return True
     return host.endswith((".local", ".lan", ".internal", ".ts.net"))
 
@@ -241,7 +258,28 @@ def format_file_attachments(files: Optional[List[str]]) -> str:
                 p = cand
                 start_ln = int(m.group(2))
                 end_ln = int(m.group(3)) if m.group(3) else start_ln
-        if not p.is_file():
+        if ".." in p.parts:
+            raise ValueError(f"SP-01: path traversal not permitted in file attachment: {spec!r}")
+        resolved_p = p.resolve()
+        state_root = STATE_DIR.resolve()
+        if resolved_p == state_root or state_root in resolved_p.parents:
+            raise ValueError(f"SP-01: refusing state/credential directory file attachment: {spec!r}")
+        ws_env = os.environ.get("SPARKPIPE_MCP_WORKSPACE_ROOT", "").strip()
+        if ws_env:
+            allowed_roots = (Path(ws_env).resolve(),)
+        else:
+            allowed_roots = (
+                Path.cwd().resolve(),
+                Path("/srv/worktrees").resolve() if Path("/srv/worktrees").exists() else Path.cwd().resolve(),
+                Path(tempfile.gettempdir()).resolve(),
+            )
+        if not any(resolved_p == ar or ar in resolved_p.parents for ar in allowed_roots):
+            raise ValueError(f"SP-01: file attachment {spec!r} resolves outside permitted workspace roots")
+        if any(part.startswith(".") for part in resolved_p.parts):
+            raise ValueError(f"SP-01: refusing hidden dotfile or dot-directory attachment: {spec!r}")
+        if resolved_p.name.lower().endswith(".key"):
+            raise ValueError(f"SP-01: refusing key file attachment: {spec!r}")
+        if not resolved_p.is_file():
             raise FileNotFoundError(f"File not found: {spec}")
         raw_bytes = p.read_bytes()
         if len(raw_bytes) > MAX_FILE_BYTES and start_ln is None:
@@ -490,8 +528,21 @@ def run_ask(args: Dict[str, Any]) -> str:
     eps = cfg.get("endpoints") or {}
     if ep_name not in eps:
         raise ValueError(f"Unknown endpoint {ep_name!r}. Configured: {', '.join(sorted(eps))}")
-    ep = dict(eps[ep_name], base_url=str(args["base_url_override"]).strip()) if args.get("base_url_override") else eps[ep_name]
+    raw_ep = eps[ep_name]
+    override_url = str(args.get("base_url_override") or "").strip()
+    ep = dict(raw_ep, base_url=override_url) if override_url else raw_ep
     api_key, cred_src = resolve_credentials(ep_name, ep)
+    if override_url and api_key:
+        orig_sp = urllib.parse.urlsplit(str(raw_ep.get("base_url") or "").strip())
+        over_sp = urllib.parse.urlsplit(override_url)
+        if (over_sp.scheme.lower(), (over_sp.hostname or "").lower(), over_sp.port) != (
+            orig_sp.scheme.lower(),
+            (orig_sp.hostname or "").lower(),
+            over_sp.port,
+        ):
+            raise ValueError(
+                f"SP-01: refusing base_url_override {override_url!r} to different origin while endpoint {ep_name!r} credentials ({cred_src}) are attached"
+            )
     base_url = str(ep.get("base_url") or "")
     if not api_key and not _is_local_or_lan_url(base_url):
         return (

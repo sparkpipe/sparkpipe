@@ -88,10 +88,10 @@ static void api_stream_close(
 	}
 	if (alive != 0)
 		(void)send_all(fd, done, sizeof(done) - 1u);
-	free(stream->pending);
-	free(stream->piece);
-	free(stream->escaped);
-	free(stream->event);
+	api_arena_release(stream->pending);
+	api_arena_release(stream->piece);
+	api_arena_release(stream->escaped);
+	api_arena_release(stream->event);
 }
 
 typedef struct ApiCompBuffers {
@@ -119,10 +119,10 @@ static SparkStatus api_comp_buf_alloc(ApiCompBuffers *b, const ApiRequest *req)
 	b->esc_cap = (size_t)b->text_cap * 6u + 8u;
 	b->lp_cap = api_logprobs_json_capacity(req, req->output_token_count) + 1u;
 	b->resp_cap = (size_t)req->tokens_json_len + b->esc_cap + b->lp_cap + 384u + API_CACHE_JSON_BYTES;
-	b->text = (char *)malloc(b->text_cap);
-	b->escaped = (char *)malloc(b->esc_cap);
-	b->response = (char *)malloc(b->resp_cap);
-	b->logprobs = (char *)malloc(b->lp_cap);
+	b->text = (char *)api_arena_alloc(b->text_cap);
+	b->escaped = (char *)api_arena_alloc(b->esc_cap);
+	b->response = (char *)api_arena_alloc(b->resp_cap);
+	b->logprobs = (char *)api_arena_alloc(b->lp_cap);
 	if (b->text == 0 || b->escaped == 0 || b->response == 0 || b->logprobs == 0)
 		return SPARK_STATUS_INTERNAL_ERROR;
 	b->logprobs[0] = '\0';
@@ -134,10 +134,10 @@ static SparkStatus api_comp_buf_alloc(ApiCompBuffers *b, const ApiRequest *req)
 
 static void api_comp_buf_free(ApiCompBuffers *b)
 {
-	free(b->text);
-	free(b->escaped);
-	free(b->response);
-	free(b->logprobs);
+	api_arena_release(b->text);
+	api_arena_release(b->escaped);
+	api_arena_release(b->response);
+	api_arena_release(b->logprobs);
 }
 
 static SparkStatus api_format_tool_comp_alloc(
@@ -156,7 +156,7 @@ static SparkStatus api_format_tool_comp_alloc(
 	api_parsed_tools_free(&pt);
 	need = strlen(msg) + strlen(usage) + (size_t)req->tokens_json_len + b->lp_cap + 256u;
 	if (need > b->resp_cap) {
-		char *grown = (char *)realloc(b->response, need);
+		char *grown = (char *)api_arena_grow(b->response, b->resp_cap, need);
 		if (grown == 0) {
 			api_ptr_free(msg);
 			return SPARK_STATUS_INTERNAL_ERROR;
@@ -269,23 +269,23 @@ static void api_stream(int32_t fd, ApiRequest *req, int32_t chat_format)
 
 static int32_t api_parse_chat_thinking(const SparkJsonDocument *doc, int32_t root, bool *thinking)
 {
-	static const char *const kwargs_members[] = {"enable_thinking"};
 	int32_t kwargs = root >= 0 ? SparkJsonFindObjectMember(doc, root, "chat_template_kwargs") : -1;
+	int32_t member;
 	*thinking = false;
 	if (kwargs < 0)
 		return 1;
-	if (SparkJsonValidateObjectMembersExact(doc, kwargs, kwargs_members, 1u) != SPARK_STATUS_OK)
+	if (!SparkJsonTokenIsType(doc, kwargs, SPARK_JSON_TOKEN_OBJECT) ||
+		doc->tokens[kwargs].child_count != 2u)
 		return 0;
-	return SparkJsonGetBoolean(
-		doc, SparkJsonFindObjectMember(doc, kwargs, "enable_thinking"), thinking) == SPARK_STATUS_OK;
+	member = SparkJsonFindObjectMember(doc, kwargs, "enable_thinking");
+	return member >= 0 && SparkJsonGetBoolean(doc, member, thinking) == SPARK_STATUS_OK;
 }
 
 static void api_prompt_input_free(ApiPromptInput *in)
 {
-	free(in->prompt);
-	free(in->text);
+	api_arena_release(in->prompt);
+	api_prompt_text_free(in);
 	in->prompt = 0;
-	in->text = 0;
 }
 
 static int32_t api_parse_prompt_fields(
@@ -297,7 +297,6 @@ static int32_t api_parse_prompt_fields(
 	if (SparkJsonFindObjectMember(doc, root, "prompt_token_ids") >= 0) {
 		in->prompt_len = parse_token_array(doc, root, "prompt_token_ids", &in->prompt);
 		if (in->prompt_len == 0u) {
-			SparkJsonDocumentDestroy(doc);
 			send_response(in->fd, 400,
 				"{\"error\":{\"message\":\"prompt_token_ids must be a non-empty array "
 				"of valid token ids\",\"type\":\"invalid_request_error\","
@@ -306,9 +305,7 @@ static int32_t api_parse_prompt_fields(
 		}
 	}
 	pm = SparkJsonFindObjectMember(doc, root, "prompt");
-	if (pm >= 0 && (!SparkJsonTokenIsType(doc, pm, SPARK_JSON_TOKEN_STRING) ||
-		SparkJsonCopyStringBytes(doc, pm, &in->text, &in->bytes) != SPARK_STATUS_OK)) {
-		SparkJsonDocumentDestroy(doc);
+	if (pm >= 0 && api_json_copy_bytes_arena(doc, pm, &in->text, &in->bytes) != SPARK_STATUS_OK) {
 		api_prompt_input_free(in);
 		send_response(in->fd, 400,
 			"{\"error\":{\"message\":\"prompt must be a string\","
@@ -332,13 +329,13 @@ static int32_t api_render_chat_if_needed(
 		in->text = chat_text;
 		in->bytes = chat_bytes;
 		in->chat = 1u;
+		in->tpl_heap = 1u;
 		return 1;
 	}
 	if (out == SPARK_CHAT_TEMPLATE_NOT_CHAT)
 		return 1;
 	{
 		char error_body[512];
-		SparkJsonDocumentDestroy(doc);
 		(void)snprintf(error_body, sizeof(error_body),
 			"{\"error\":{\"message\":\"%s\",\"type\":\"invalid_request_error\","
 			"\"code\":\"%s\"}}",
@@ -362,12 +359,12 @@ static int32_t api_parse_stops_alloc(
 		return 1;
 	stop_len = parse_token_array(doc, root, "stop_token_ids", &stops);
 	if (stop_len == 0u || stop_len > API_MAX_STOP_TOKENS) {
-		free(stops);
+		api_arena_release(stops);
 		return 0;
 	}
 	memcpy(stops_out, stops, (size_t)stop_len * sizeof(uint32_t));
 	*count_out = stop_len;
-	free(stops);
+	api_arena_release(stops);
 	return 1;
 }
 
@@ -398,7 +395,7 @@ typedef struct ApiParsedComp {
 static void api_parsed_comp_free(ApiParsedComp *pc)
 {
 	api_prompt_input_free(&pc->in);
-	free(pc->tool_schema);
+	api_arena_release(pc->tool_schema);
 	pc->tool_schema = 0;
 }
 
@@ -425,23 +422,14 @@ static int32_t api_parse_max_tokens_opt(const SparkJsonDocument *doc, int32_t ro
 	return (pc->max_tokens >= 1u && pc->max_tokens <= API_MAX_OUTPUT_TOKENS) ? 1 : 0;
 }
 
-static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsedComp *pc)
+static int32_t api_check_comp_fields(SparkJsonDocument *doc, int32_t root, ApiParsedComp *pc)
 {
-	SparkJsonDocument doc;
-	int32_t root;
 	bool thinking = false;
-	memset(&doc, 0, sizeof(doc));
-	if (SparkJsonParseText(body, body_len, &doc) != SPARK_STATUS_OK) {
-		send_response(pc->in.fd, 400, "{\"error\":\"invalid json\"}");
+	if (!api_parse_prompt_fields(doc, root, &pc->in))
 		return 0;
-	}
-	root = SparkJsonGetRootToken(&doc);
-	if (!api_parse_prompt_fields(&doc, root, &pc->in))
-		return 0;
-	if (!api_parse_chat_thinking(&doc, root, &thinking) ||
+	if (!api_parse_chat_thinking(doc, root, &thinking) ||
 		((pc->in.text != 0 || pc->in.prompt != 0) &&
-			SparkJsonFindObjectMember(&doc, root, "chat_template_kwargs") >= 0)) {
-		SparkJsonDocumentDestroy(&doc);
+			SparkJsonFindObjectMember(doc, root, "chat_template_kwargs") >= 0)) {
 		api_parsed_comp_free(pc);
 		send_response(pc->in.fd, 400,
 			"{\"error\":{\"message\":\"chat_template_kwargs applies only to messages and "
@@ -449,11 +437,10 @@ static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsed
 			"\"type\":\"invalid_request_error\",\"code\":\"invalid_option\"}}");
 		return 0;
 	}
-	if (!api_render_chat_if_needed(&doc, root, thinking, &pc->in))
+	if (!api_render_chat_if_needed(doc, root, thinking, &pc->in))
 		return 0;
-	pc->tool_schema = pc->in.chat != 0u ? api_tool_schema_parse_alloc(&doc, root) : 0;
-	if (!api_parse_stops_alloc(&doc, root, pc->stops, &pc->stop_count)) {
-		SparkJsonDocumentDestroy(&doc);
+	pc->tool_schema = pc->in.chat != 0u ? api_tool_schema_parse_alloc(doc, root) : 0;
+	if (!api_parse_stops_alloc(doc, root, pc->stops, &pc->stop_count)) {
 		api_parsed_comp_free(pc);
 		send_response(pc->in.fd, 400,
 			"{\"error\":{\"message\":\"stop_token_ids must be an array of at most 16 token ids\","
@@ -461,16 +448,14 @@ static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsed
 		return 0;
 	}
 	api_merge_chat_stops(pc->in.chat, pc->stops, &pc->stop_count);
-	if (!api_parse_max_tokens_opt(&doc, root, pc)) {
-		SparkJsonDocumentDestroy(&doc);
+	if (!api_parse_max_tokens_opt(doc, root, pc)) {
 		api_parsed_comp_free(pc);
 		send_response(pc->in.fd, 400,
 			"{\"error\":{\"message\":\"max_tokens must be an integer from 1 to 131072\","
 			"\"type\":\"invalid_request_error\"}}");
 		return 0;
 	}
-	if (!api_parse_serving_options(&doc, root, &pc->opt)) {
-		SparkJsonDocumentDestroy(&doc);
+	if (!api_parse_serving_options(doc, root, &pc->opt)) {
 		api_parsed_comp_free(pc);
 		send_response(pc->in.fd, 400,
 			"{\"error\":{\"message\":\"stream must be a boolean; priority, deadline_ms and "
@@ -480,8 +465,21 @@ static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsed
 			"at most 20\",\"type\":\"invalid_request_error\",\"code\":\"invalid_option\"}}");
 		return 0;
 	}
-	SparkJsonDocumentDestroy(&doc);
 	return 1;
+}
+
+static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsedComp *pc)
+{
+	SparkJsonDocument doc;
+	void *scratch = 0;
+	int32_t ok;
+	if (api_json_parse_arena(body, body_len, &doc, &scratch) != SPARK_STATUS_OK) {
+		send_response(pc->in.fd, 400, "{\"error\":\"invalid json\"}");
+		return 0;
+	}
+	ok = api_check_comp_fields(&doc, SparkJsonGetRootToken(&doc), pc);
+	api_arena_release(scratch);
+	return ok;
 }
 
 static int32_t api_prepare_comp_prompt(ApiParsedComp *pc)
@@ -532,16 +530,16 @@ static int32_t api_prepare_comp_prompt(ApiParsedComp *pc)
 static int32_t api_req_buffers_alloc(ApiRequest *req, const ApiParsedComp *pc)
 {
 	int32_t ok = 1;
-	req->output_token_ids = (uint32_t *)malloc((size_t)pc->max_tokens * sizeof(uint32_t));
-	req->token_ready_ns = (uint64_t *)malloc((size_t)pc->max_tokens * sizeof(uint64_t));
+	req->output_token_ids = (uint32_t *)api_arena_alloc((size_t)pc->max_tokens * sizeof(uint32_t));
+	req->token_ready_ns = (uint64_t *)api_arena_alloc((size_t)pc->max_tokens * sizeof(uint64_t));
 	req->tokens_json_capacity =
 		(size_t)pc->max_tokens * API_TOKEN_TEXT_BYTES + API_TOKEN_TEXT_BYTES;
-	req->tokens_json = (char *)malloc(req->tokens_json_capacity);
+	req->tokens_json = (char *)api_arena_alloc(req->tokens_json_capacity);
 	if (pc->opt.logprobs != 0u)
-		req->logprobs = (SparkSamplingLogprob *)malloc(
+		req->logprobs = (SparkSamplingLogprob *)api_arena_alloc(
 			(size_t)pc->max_tokens * pc->opt.logprobs * sizeof(req->logprobs[0]));
 	if (pc->stop_count != 0u)
-		req->stop_tokens = (uint32_t *)malloc((size_t)pc->stop_count * sizeof(uint32_t));
+		req->stop_tokens = (uint32_t *)api_arena_alloc((size_t)pc->stop_count * sizeof(uint32_t));
 	if (req->output_token_ids == 0 || req->token_ready_ns == 0 || req->tokens_json == 0)
 		ok = 0;
 	if ((pc->opt.logprobs != 0u && req->logprobs == 0) ||
@@ -552,16 +550,16 @@ static int32_t api_req_buffers_alloc(ApiRequest *req, const ApiParsedComp *pc)
 
 static ApiRequest *api_request_create(ApiParsedComp *pc)
 {
-	ApiRequest *req = (ApiRequest *)calloc(1u, sizeof(*req));
+	ApiRequest *req = (ApiRequest *)api_arena_calloc(1u, sizeof(*req));
 	if (req == 0)
 		return 0;
 	if (!api_req_buffers_alloc(req, pc)) {
-		free(req->output_token_ids);
-		free(req->token_ready_ns);
-		free(req->tokens_json);
-		free(req->logprobs);
-		free(req->stop_tokens);
-		free(req);
+		api_arena_release(req->output_token_ids);
+		api_arena_release(req->token_ready_ns);
+		api_arena_release(req->tokens_json);
+		api_arena_release(req->logprobs);
+		api_arena_release(req->stop_tokens);
+		api_arena_release(req);
 		return 0;
 	}
 	req->tokens_json[0] = '\0';

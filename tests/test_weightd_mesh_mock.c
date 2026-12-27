@@ -2325,7 +2325,7 @@ static void test_mesh_lane_protocol(void)
                         "reversed job startup preserves coordinator lane across ranks");
                     out = SPARK_WEIGHTD_LANE_NONE;
                     CHECK(SparkWeightdClientLaneAcquire(clients[rank][ordered],
-                        lanes[count],0,&out,timeout) == SPARK_STATUS_DUPLICATE &&
+                        lanes[count < 4u ? count : ((ordered + 1u) & 3u)],0,&out,timeout) == SPARK_STATUS_DUPLICATE &&
                         out == SPARK_WEIGHTD_LANE_NONE,
                         "duplicate acquisition cannot reserve a second lane");
                 }
