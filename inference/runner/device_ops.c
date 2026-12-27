@@ -54,7 +54,7 @@ static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] =
 	"spark_indexer_score_pooled","spark_indexer_expand_pools","spark_indexer_pool_keys","spark_attention_decode_extra_gather_d512",
 	"spark_indexer_block_max","spark_indexer_candidate_mask","spark_gemm_rows64",
 	"spark_attention_decode_gqa4_d256","spark_attention_decode_gqa6_d256","spark_attention_decode_gqa4_d128",
-	"spark_decode_f8c12_dense","spark_decode_f8c12_escapes"
+	"spark_decode_f8c12_dense","spark_decode_f8c12_escapes","spark_gather_f8c12_rows","spark_gemv_f8c12_r1"
 };
 
 typedef struct OpsNeedSpec
@@ -562,7 +562,7 @@ SparkStatus SparkOpsDecodeF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, Sp
 		return(OpsRefuse("decode_f8c12","high_base <= 120 and escape_count <= element_count are required"));
 	count = (uint64_t)params->element_count;
 	escape_count = (uint64_t)params->escape_count;
-	encoded_bytes = 32ull + count + ((count + 1ull) >> 1) + escape_count * 6ull;
+	encoded_bytes = 32ull + count + ((count + 1ull) / 2ull) + escape_count * 6ull;
 	if ( count == 0u )
 	{
 		OPS_CHECK("decode_f8c12",{"encoded",encoded,encoded_bytes});
@@ -589,6 +589,50 @@ SparkStatus SparkOpsLinearF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, Sp
 	if ( status != SPARK_STATUS_OK )
 		return(status);
 	return(SparkOpsLinear(ops,queue,x,dequant,y,gemv_params));
+}
+
+static uint64_t OpsF8c12StripedBytes(const SparkF8c12StripedParams *params)
+{
+	uint64_t total_elements = (uint64_t)params->row_count * (uint64_t)params->row_elements;
+	uint64_t desc_bytes = (uint64_t)params->row_count * 16ull;
+	uint64_t nibble_bytes = (uint64_t)params->row_count * (uint64_t)params->row_nibble_bytes;
+	uint64_t escape_bytes = (uint64_t)params->total_escapes * 6ull;
+	return 32ull + desc_bytes + total_elements + nibble_bytes + escape_bytes;
+}
+
+SparkStatus SparkOpsGatherF8c12Rows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor row_indices,
+	SparkTensor output, const SparkF8c12StripedParams *params)
+{
+	SparkDeviceBinding bindings[3];
+	uint64_t encoded_bytes;
+	if ( params == 0 || params->row_count == 0u || params->row_elements == 0u || params->out_rows == 0u ||
+		params->row_nibble_bytes != (uint32_t)(((uint64_t)params->row_elements + 1ull) / 2ull) )
+		return(OpsRefuse("gather_f8c12_rows","positive row_count, row_elements, out_rows and canonical row_nibble_bytes are required"));
+	encoded_bytes = OpsF8c12StripedBytes(params);
+	OPS_CHECK("gather_f8c12_rows",{"encoded",encoded,encoded_bytes},{"row_indices",row_indices,(uint64_t)params->out_rows * sizeof(uint32_t)},
+		{"output",output,(uint64_t)params->out_rows * (uint64_t)params->row_elements * sizeof(uint16_t)});
+	bindings[0] = OpsBind(encoded,OPS_R);
+	bindings[1] = OpsBind(row_indices,OPS_R);
+	bindings[2] = OpsBind(output,OPS_W);
+	return(OpsLaunch(ops,queue,SPARK_OPS_GATHER_F8C12_ROWS,params->out_rows,1u,1u,256u,params,sizeof(*params),bindings,3u));
+}
+
+SparkStatus SparkOpsGemvF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor x,
+	SparkTensor output, const SparkF8c12StripedParams *params)
+{
+	SparkDeviceBinding bindings[3];
+	uint64_t encoded_bytes;
+	if ( params == 0 || params->row_count == 0u || params->row_elements == 0u ||
+		params->row_nibble_bytes != (uint32_t)(((uint64_t)params->row_elements + 1ull) / 2ull) )
+		return(OpsRefuse("gemv_f8c12","positive row_count, row_elements and canonical row_nibble_bytes are required"));
+	encoded_bytes = OpsF8c12StripedBytes(params);
+	OPS_CHECK("gemv_f8c12",{"encoded",encoded,encoded_bytes},{"input",x,(uint64_t)params->row_elements * sizeof(uint16_t)},
+		{"output",output,(uint64_t)params->row_count * sizeof(uint16_t)});
+	bindings[0] = OpsBind(encoded,OPS_R);
+	bindings[1] = OpsBind(x,OPS_R);
+	bindings[2] = OpsBind(output,OPS_W);
+	return(OpsLaunch(ops,queue,SPARK_OPS_GEMV_F8C12_R1,(params->row_count + SPARK_GEMV_OUTPUTS - 1u) / SPARK_GEMV_OUTPUTS,1u,1u,128u,
+		params,sizeof(*params),bindings,3u));
 }
 
 SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences,

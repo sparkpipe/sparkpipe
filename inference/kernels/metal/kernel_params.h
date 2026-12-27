@@ -525,4 +525,14 @@ typedef struct SparkF8c12Params
 	uint32_t pad;
 } SparkF8c12Params;
 
+typedef struct SparkF8c12StripedParams
+{
+	uint32_t row_count;
+	uint32_t row_elements;
+	uint32_t row_nibble_bytes;
+	uint32_t total_escapes;
+	uint32_t out_rows;
+	uint32_t pad[3];
+} SparkF8c12StripedParams;
+
 #endif

@@ -10,7 +10,7 @@ primitive std.linear @v1 {
         load_w = ldg256_stream;
         load_a = ldg256_persist;
         max_batch = 8;
-        codecs = [BF16, FP8_E4M3, MXFP4_UE8M0, NVFP4_UE4M3];
+        codecs = [BF16, FP8_E4M3, MXFP4_UE8M0, NVFP4_UE4M3, F8C12];
     }
     variant mma_gemm {
         kernel = mma_bf16_gemm_bf16;

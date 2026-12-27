@@ -184,6 +184,8 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
 	SPARK_OPS_DECODE_F8C12_DENSE,
 	SPARK_OPS_DECODE_F8C12_ESCAPES,
+	SPARK_OPS_GATHER_F8C12_ROWS,
+	SPARK_OPS_GEMV_F8C12_R1,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -265,6 +267,10 @@ SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 SparkStatus SparkOpsDecodeF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor output, const SparkF8c12Params *params);
 SparkStatus SparkOpsLinearF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor encoded, SparkTensor dequant,
 	SparkTensor y, const SparkF8c12Params *f8c12_params, const SparkGemvParams *gemv_params);
+SparkStatus SparkOpsGatherF8c12Rows(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor row_indices,
+	SparkTensor output, const SparkF8c12StripedParams *params);
+SparkStatus SparkOpsGemvF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor x,
+	SparkTensor output, const SparkF8c12StripedParams *params);
 SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences,
 	SparkTensor input, SparkTensor weight, SparkTensor output, const SparkConvParams *params);
 SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,
