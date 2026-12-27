@@ -81,5 +81,27 @@ class SparkpipeMcpSp01Tests(unittest.TestCase):
             self.assertIn("SP-01", str(ctx.exception))
 
 
+    def test_mediator_and_shadow_mgr_never_emit_empty_session_id(self) -> None:
+        import dsv41_mediator_mcp as dmod
+
+        captured = []
+        def fake_ask(req):
+            captured.append(dict(req))
+            return "CLEAN"
+
+        out = dmod.PooledDsv41MediatorRouter._invoke_or_plan(
+            {"selected_url": None, "pool_router_url": None, "session_key": "", "caller": "default"},
+            fake_ask,
+            "sys",
+            "usr",
+        )
+        self.assertEqual(out, "CLEAN")
+        self.assertTrue(captured and captured[0]["session_id"].startswith("med_"))
+
+        router = dmod.PooledDsv41MediatorRouter(repo_root=REPO_ROOT)
+        res = router.mediate_git_ops({})
+        self.assertTrue(str(res.get("worktree", "")).startswith("/srv/worktrees/"))
+
+
 if __name__ == "__main__":
     unittest.main()

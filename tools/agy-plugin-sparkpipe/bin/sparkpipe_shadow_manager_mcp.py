@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, List, Optional
 import urllib.error
 import urllib.request
+import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from sparkpipe_omni_bridge import BATCH_TOOL_SCHEMA, LocalMemcoreBatchStore
@@ -291,7 +292,7 @@ class Dsv41AssistantPool:
         self.endpoints = list(dict.fromkeys(eps))
         plan = resolve_tp4_mediator_model(self, tp4_override_args)
         ord_eps = [self.endpoints[(lane_index + i) % len(self.endpoints)] for i in range(len(self.endpoints))]
-        lane_sid = f"{plan['session_id']}:lane{lane_index}" if plan["session_id"] else ""
+        lane_sid = f"{plan['session_id'] or ('sm_' + uuid.uuid4().hex[:16])}:lane{lane_index}"
         errs: List[str] = []
         t0 = time.monotonic()
         for m in plan["model_chain"]:

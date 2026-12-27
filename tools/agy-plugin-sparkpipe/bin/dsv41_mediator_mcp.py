@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pooled dsv4.1-1214 Tool-Mediator & Spine memcore CAS MCP Router."""
 from __future__ import annotations
+import uuid
 
 from dataclasses import dataclass
 import hashlib
@@ -265,7 +266,7 @@ class PooledDsv41MediatorRouter:
 
     def mediate_git_ops(self, args: Dict[str, Any], ask_runner: Optional[Callable[[Dict[str, Any]], str]] = None) -> Dict[str, Any]:
         t0 = time.monotonic()
-        worktree = str(args.get("worktree") or "/tmp/neon-wt-dev-a").strip()
+        worktree = str(args.get("worktree") or "/srv/worktrees/neon-wt-dev-a").strip()
         op = str(args.get("operation") or "pr_ratchet_check").strip()
         touched = [str(p).strip() for p in (args.get("touched_files") or []) if str(p).strip()]
         diff_text = str(args.get("diff_summary") or "")
@@ -491,7 +492,7 @@ class PooledDsv41MediatorRouter:
             "prompt": user_prompt,
             "system": system_role,
             "model": "deepseek-v4.1-flash",
-            "session_id": re.sub(r"[^A-Za-z0-9_.-]", "_", str(route.get("session_key") or "")),
+            "session_id": re.sub(r"[^A-Za-z0-9_.-]", "_", str(route.get("session_key") or "")).strip("_") or f"med_{uuid.uuid4().hex[:16]}",
             "tenant_id": str(route.get("caller") or "default"),
             "max_tokens": max_tokens,
             "temperature": 0.1,
