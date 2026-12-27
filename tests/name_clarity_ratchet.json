@@ -1384,33 +1384,12 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "skl2/compiler_c/skl2_lex.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 22,
-      "wordy_func_names": 4,
-      "max_func_name_words": 6,
-      "sibling_collisions": 3
-    },
-    "skl2/compiler_c/skl2_lower.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "skl2/compiler_c/sklc_codegen.c": {
       "long_func_names": 0,
       "max_func_name_chars": 26,
       "wordy_func_names": 2,
       "max_func_name_words": 7,
       "sibling_collisions": 10
-    },
-    "skl2/compiler_c/sklc_isa_sm121.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "wordy_func_names": 15,
-      "max_func_name_words": 10,
-      "sibling_collisions": 24
     },
     "skl2/kernels/attention.skl2": {
       "long_func_names": 0,
@@ -1466,13 +1445,6 @@
       "max_func_name_chars": 29,
       "wordy_func_names": 6,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/indexer.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 32,
-      "wordy_func_names": 18,
-      "max_func_name_words": 8,
       "sibling_collisions": 0
     },
     "skl2/kernels/inkling2.skl2": {

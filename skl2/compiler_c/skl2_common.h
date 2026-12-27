@@ -1,3 +1,6 @@
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 #ifndef SKL2_COMMON_H
 #define SKL2_COMMON_H
 #ifndef _POSIX_C_SOURCE
@@ -323,10 +326,11 @@ void skl2_buf_init(Skl2Buf *b);
 void skl2_buf_free(Skl2Buf *b);
 void skl2_buf_reserve(Skl2Buf *b, size_t extra);
 void skl2_buf_push(Skl2Buf *b, const void *data, size_t n);
-void skl2_buf_push_u8(Skl2Buf *b, uint8_t v);
-void skl2_buf_push_u16(Skl2Buf *b, uint16_t v);
-void skl2_buf_push_u32(Skl2Buf *b, uint32_t v);
-void skl2_buf_push_u64(Skl2Buf *b, uint64_t v);
+void skl2_buf_put_le(Skl2Buf *b, uint64_t v, size_t n);
+#define skl2_buf_push_u8(b, v) skl2_buf_put_le((b), (uint8_t)(v), 1u)
+#define skl2_buf_push_u16(b, v) skl2_buf_put_le((b), (uint16_t)(v), 2u)
+#define skl2_buf_push_u32(b, v) skl2_buf_put_le((b), (uint32_t)(v), 4u)
+#define skl2_buf_push_u64(b, v) skl2_buf_put_le((b), (uint64_t)(v), 8u)
 void skl2_buf_push_zeros(Skl2Buf *b, size_t n);
 void skl2_buf_puts(Skl2Buf *b, const char *s);
 void skl2_buf_printf(Skl2Buf *b, const char *fmt, ...);
@@ -366,13 +370,47 @@ static inline int32_t skl2_meta_truthy(const Skl2MetaVal *v) {
     if (v->kind == META_STR) return v->sval != NULL && v->sval[0] != '\0';
     return v->kind == META_DICT;
 }
-void skl2_fail(Skl2Err *err, const char *code, const char *file, int32_t line, const char *fmt, ...);
+typedef struct {
+    const char *code;
+    const char *file;
+    int32_t line;
+} Skl2FailLoc;
+void skl2_fail_loc(Skl2Err *err, Skl2FailLoc loc, const char *fmt, ...);
+#define skl2_fail(e, c, f, l, ...) \
+    skl2_fail_loc((e), (Skl2FailLoc){ (c), (f), (l) }, __VA_ARGS__)
+enum {
+    SKL2_MAX_AST_DEPTH = 128u,
+    SKL2_MAX_WALK_DEPTH = 256u
+};
+typedef struct {
+    const char *data;
+    size_t len;
+} Skl2SrcSlice;
+typedef struct {
+    const char *pfx;
+    int64_t len;
+} Skl2RegArr;
+Skl2Tok *skl2_tokenize_slice(Skl2Arena *a, Skl2Err *err, Skl2SrcSlice src, const char *file, size_t *out_count);
 Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *file, size_t *out_count);
+Skl2Unit *skl2_parse_slice(Skl2Arena *a, Skl2Err *err, Skl2SrcSlice src, const char *file);
 Skl2Unit *skl2_parse_file(Skl2Arena *a, Skl2Err *err, const char *src, const char *file);
-Skl2Unit *skl2_load_unit(Skl2Arena *a, Skl2Err *err, const char **paths, size_t path_count, const char **search_roots,
-	size_t root_count);
-int32_t skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2MetaVal *out, char *errbuf,
-	size_t errcap);
+typedef struct {
+    const char **paths;
+    size_t path_count;
+    const char **roots;
+    size_t root_count;
+} Skl2LoadReq;
+Skl2Unit *skl2_load_unit_req(Skl2Arena *a, Skl2Err *err, const Skl2LoadReq *req);
+#define skl2_load_unit(a, e, p, pn, r, rn) \
+    skl2_load_unit_req((a), (e), &(Skl2LoadReq){ (p), (pn), (r), (rn) })
+typedef struct {
+    char *buf;
+    size_t cap;
+} Skl2ErrBuf;
+int32_t skl2_eval_meta_buf(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env,
+    Skl2MetaVal *out, Skl2ErrBuf eb);
+#define skl2_eval_meta(a, e, env, out, b, c) \
+    skl2_eval_meta_buf((a), (e), (env), (out), (Skl2ErrBuf){ (b), (c) })
 int32_t skl2_try_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2MetaVal *out);
 int32_t skl2_expr_equal(const Skl2Expr *a, const Skl2Expr *b);
 int32_t skl2_fnmatch(const char *pat, const char *str);
@@ -380,37 +418,114 @@ void skl2_cid(const char *s, char *out, size_t cap);
 void skl2_cid_upper(const char *s, char *out, size_t cap);
 void skl2_check_anti_slop(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, int32_t allow_unused_lib);
 void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *out_json);
-Skl2LoweredProg *skl2_lower_unit(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const Skl2Map *only_set,
-	const Skl2Map *renames, int32_t allow_unused_lib);
-Skl2ModelPlan *skl2_resolve_models(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char **model_names,
-	size_t model_count);
-const char *skl2_resolve_version(Skl2Err *err, const Skl2Map *table, const char *name, const char *version,
-	const char *kind, void **out_obj);
-void skl2_select_primitive_kernels(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char **prim_specs,
-	size_t spec_count, const Skl2Map *avail, Skl2Map *out_picked);
-void skl2_match_bundle_patterns(const Skl2Map *avail, Skl2KvVal *const *patterns, size_t pat_count,
-	Skl2Map *out_picked);
-void skl2_build_lockfile_json(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char **model_names,
-	size_t model_count, Skl2Buf *out_json);
+typedef struct {
+    const Skl2Unit *unit;
+    const Skl2Map *only_set;
+    const Skl2Map *renames;
+    int32_t allow_unused_lib;
+} Skl2LowerReq;
+Skl2LoweredProg *skl2_lower_unit_req(Skl2Arena *a, Skl2Err *err, const Skl2LowerReq *req);
+#define skl2_lower_unit(a, e, u, os, rn, al) \
+    skl2_lower_unit_req((a), (e), &(Skl2LowerReq){ (u), (os), (rn), (al) })
+Skl2ModelPlan *skl2_resolve_models(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit,
+    const char **model_names, size_t model_count);
+typedef struct {
+    const Skl2Map *table;
+    const char *name;
+    const char *version;
+    const char *kind;
+} Skl2VerReq;
+const char *skl2_resolve_ver_req(Skl2Err *err, const Skl2VerReq *req, void **out_obj);
+#define skl2_resolve_version(e, t, n, v, k, o) \
+    skl2_resolve_ver_req((e), &(Skl2VerReq){ (t), (n), (v), (k) }, (o))
+typedef struct {
+    const Skl2Unit *unit;
+    const char **prim_specs;
+    size_t spec_count;
+    const Skl2Map *avail;
+    Skl2Map *out_picked;
+} Skl2PrimSelReq;
+void skl2_select_prim_req(Skl2Arena *a, Skl2Err *err, const Skl2PrimSelReq *req);
+#define skl2_select_primitive_kernels(a, e, u, ps, sc, av, op) \
+    skl2_select_prim_req((a), (e), &(Skl2PrimSelReq){ (u), (ps), (sc), (av), (op) })
+void skl2_match_bundle_patterns(const Skl2Map *avail, Skl2KvVal *const *patterns,
+    size_t pat_count, Skl2Map *out_picked);
+typedef struct {
+    const Skl2Unit *unit;
+    const char **model_names;
+    size_t model_count;
+} Skl2LockReq;
+void skl2_build_lock_req(Skl2Arena *a, Skl2Err *err, const Skl2LockReq *req, Skl2Buf *out_json);
+#define skl2_build_lockfile_json(a, e, u, mn, mc, oj) \
+    skl2_build_lock_req((a), (e), &(Skl2LockReq){ (u), (mn), (mc) }, (oj))
 void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *lock_json_text);
-void skl2_emit_model_plan_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json);
-void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *prim_name,
-	const char *version, const Skl2ModelPlan *plan, const char *fallback_include, Skl2Buf *out);
-void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count,
-	const Skl2ModelPlan *plan, const char *arch, const Skl2Unit *unit, Skl2Buf *out);
-void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count,
-	const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix,
-	const char *arch, Skl2Buf *out);
+void skl2_emit_plan_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json);
+#define skl2_emit_model_plan_json skl2_emit_plan_json
+typedef struct {
+    const Skl2Unit *unit;
+    const char *prim_name;
+    const char *version;
+    const Skl2ModelPlan *plan;
+    const char *fallback_include;
+} Skl2PolHdrReq;
+void skl2_emit_pol_hdr(Skl2Arena *a, Skl2Err *err, const Skl2PolHdrReq *req, Skl2Buf *out);
+#define skl2_emit_policy_header(a, e, u, pn, v, pl, fb, o) \
+    skl2_emit_pol_hdr((a), (e), &(Skl2PolHdrReq){ (u), (pn), (v), (pl), (fb) }, (o))
+typedef struct {
+    Skl2KernelImage *const *images;
+    size_t count;
+    const Skl2ModelPlan *plan;
+    const char *arch;
+    const Skl2Unit *unit;
+} Skl2CHdrReq;
+void skl2_emit_c_hdr(Skl2Arena *a, Skl2Err *err, const Skl2CHdrReq *req, Skl2Buf *out);
+#define skl2_emit_c_header(a, e, im, n, pl, ar, u, o) \
+    skl2_emit_c_hdr((a), (e), &(Skl2CHdrReq){ (im), (n), (pl), (ar), (u) }, (o))
+typedef struct {
+    Skl2KernelImage *const *images;
+    size_t count;
+    const uint8_t *cubin;
+    size_t cubin_len;
+    const char *manifest;
+    size_t manifest_len;
+    const char *prefix;
+    const char *arch;
+} Skl2EmbedHdrReq;
+void skl2_emit_embed_hdr(Skl2Arena *a, Skl2Err *err, const Skl2EmbedHdrReq *req, Skl2Buf *out);
+#define skl2_emit_embedded_c_header(a, e, im, n, cb, cl, mf, ml, pf, ar, o) \
+    skl2_emit_embed_hdr((a), (e), &(Skl2EmbedHdrReq){ (im), (n), (cb), (cl), (mf), (ml), (pf), (ar) }, (o))
 void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out);
 Skl2KernelImage **sklc_compile_program(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog,
 	int32_t strict_reg_budget, size_t *out_count);
 Skl2KernelImage **sklc_compile_metal_program(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog, Skl2Buf *out_msl,
 	size_t *out_count);
 void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const char *arch, Skl2Buf *out_cubin);
-void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
-	const char *source_label, const uint8_t *source_bytes, size_t source_len, const char *arch, Skl2Buf *out_manifest);
+typedef struct {
+    Skl2KernelImage *const *images;
+    size_t count;
+    const uint8_t *cubin;
+    size_t cubin_len;
+    const char *source_label;
+    const uint8_t *source_bytes;
+    size_t source_len;
+    const char *arch;
+} SklcManifestReq;
+void sklc_build_manifest_req(const SklcManifestReq *req, Skl2Buf *out_manifest);
+#define sklc_build_manifest(im, n, cb, cl, sl, sb, sbl, ar, om) \
+    sklc_build_manifest_req(&(SklcManifestReq){ (im), (n), (cb), (cl), (sl), (sb), (sbl), (ar) }, (om))
 void sklc_nvrm_short_name(const char *name, char out[65]);
-void sklc_emit_bundle(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin,
-	size_t cubin_len, const char *manifest, size_t manifest_len, const char *arch, const char *prim_name,
-	const char *prim_version, Skl2Buf *out_bundle);
+typedef struct {
+    Skl2KernelImage *const *images;
+    size_t count;
+    const uint8_t *cubin;
+    size_t cubin_len;
+    const char *manifest;
+    size_t manifest_len;
+    const char *arch;
+    const char *prim_name;
+    const char *prim_version;
+} SklcBundleReq;
+void sklc_emit_bundle_req(Skl2Err *err, const SklcBundleReq *req, Skl2Buf *out_bundle);
+#define sklc_emit_bundle(er, im, n, cb, cl, mf, ml, ar, pn, pv, ob) \
+    sklc_emit_bundle_req((er), &(SklcBundleReq){ (im), (n), (cb), (cl), (mf), (ml), (ar), (pn), (pv) }, (ob))
 #endif

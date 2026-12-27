@@ -1755,42 +1755,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/compiler_c/skl2_lex.c": {
-      "max_nesting": 3,
-      "max_cognitive": 38,
-      "max_params": 6,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/compiler_c/skl2_lower.c": {
-      "max_nesting": 5,
-      "max_cognitive": 112,
-      "max_params": 12,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
-    "skl2/compiler_c/skl2_parse.c": {
-      "max_nesting": 4,
-      "max_cognitive": 56,
-      "max_params": 11,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/compiler_c/skl2c_main.c": {
-      "max_nesting": 3,
-      "max_cognitive": 21,
-      "max_params": 4,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
     "skl2/compiler_c/sklc_codegen.c": {
       "max_nesting": 7,
       "max_cognitive": 340,
@@ -1799,33 +1763,6 @@
       "max_ternary_depth": 3,
       "assign_in_cond": 18,
       "goto_count": 1
-    },
-    "skl2/compiler_c/sklc_elf.c": {
-      "max_nesting": 3,
-      "max_cognitive": 12,
-      "max_params": 11,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/compiler_c/sklc_isa_sm121.c": {
-      "max_nesting": 1,
-      "max_cognitive": 4,
-      "max_params": 12,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/compiler_c/sklc_metal.c": {
-      "max_nesting": 4,
-      "max_cognitive": 79,
-      "max_params": 6,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 5,
-      "goto_count": 0
     },
     "skl2/kernels/attention.skl2": {
       "max_nesting": 5,
@@ -1895,15 +1832,6 @@
       "max_cognitive": 26,
       "max_params": 20,
       "max_bool_ops": 1,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/indexer.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 49,
-      "max_params": 30,
-      "max_bool_ops": 3,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
       "goto_count": 0
