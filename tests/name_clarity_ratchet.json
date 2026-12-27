@@ -1139,13 +1139,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 1
     },
-    "runtime/pack/module_library.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 4,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "runtime/pipeline_runtime.c": {
       "long_func_names": 0,
       "max_func_name_chars": 39,

@@ -1359,15 +1359,6 @@
       "assign_in_cond": 1,
       "goto_count": 24
     },
-    "runtime/pack/module_library.c": {
-      "max_nesting": 2,
-      "max_cognitive": 52,
-      "max_params": 8,
-      "max_bool_ops": 8,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 20
-    },
     "runtime/pipeline_runtime.c": {
       "max_nesting": 1,
       "max_cognitive": 15,

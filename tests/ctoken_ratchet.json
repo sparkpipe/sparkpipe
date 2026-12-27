@@ -1638,15 +1638,6 @@
       "max_line_chars": 237,
       "packed_lines": 7
     },
-    "runtime/pack/module_library.c": {
-      "tokens": 5998,
-      "lines": 925,
-      "max_func_tokens": 1004,
-      "max_func_lines": 151,
-      "long_lines": 7,
-      "max_line_chars": 125,
-      "packed_lines": 0
-    },
     "runtime/stage_kv_binding.c": {
       "tokens": 35528,
       "lines": 3678,
