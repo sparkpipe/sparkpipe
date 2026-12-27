@@ -21,6 +21,10 @@ typedef struct SpLingCfg {
     uint32_t shared_inter;
     uint32_t experts;
     uint32_t top_k;
+    uint32_t index_ratio;
+    uint32_t index_heads;
+    uint32_t index_dim;
+    uint32_t index_topk;
 } SpLingCfg;
 
 typedef struct LingCtx {
@@ -58,6 +62,11 @@ typedef struct LingSharedMeta {
     const SpTensorMeta *tds;
 } LingSharedMeta;
 
+typedef struct LingMetaPair {
+    const SpTensorMeta *tw;
+    const SpTensorMeta *ts;
+} LingMetaPair;
+
 static void *ling_alloc_raw(size_t bytes) {
     return malloc(bytes);
 }
@@ -70,11 +79,21 @@ static void ling_free(void *ptr) {
     free(ptr);
 }
 
-static bool ling_cfg_valid(const SpLingCfg *c) {
-    if (c->hidden == 0u || (c->hidden % 32u) != 0u || c->layers == 0u || c->dense_layers > c->layers) {
+static bool ling_cfg_dims_ok(const SpLingCfg *c) {
+    if (c->hidden == 0u || (c->hidden % 32u) != 0u) {
         return false;
     }
-    if (c->vocab == 0u || c->mla_heads == 0u || c->kda_dim == 0u || c->conv == 0u) {
+    if (c->layers == 0u || c->dense_layers > c->layers) {
+        return false;
+    }
+    if (c->vocab == 0u || c->mla_heads == 0u) {
+        return false;
+    }
+    return c->kda_dim != 0u && c->conv != 0u;
+}
+
+static bool ling_cfg_valid(const SpLingCfg *c) {
+    if (!ling_cfg_dims_ok(c)) {
         return false;
     }
     if (c->kv_lora == 0u || (c->qk_nope + c->qk_rope) == 0u || c->v_dim == 0u) {
@@ -89,9 +108,8 @@ static bool ling_cfg_valid(const SpLingCfg *c) {
     return c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts;
 }
 
-static bool ling_model_type_ok(const char *mtype) {
-    return strcmp(mtype, "bailing_hybrid") == 0 || strcmp(mtype, "bailing_moe_v3_vl") == 0 ||
-           strcmp(mtype, "bailing_moe") == 0;
+static bool ling_model_type_ok(const char *m) {
+    return strcmp(m, "bailing_hybrid") == 0 || strcmp(m, "bailing_moe_v3_vl") == 0 || strcmp(m, "bailing_moe") == 0;
 }
 
 static bool ling_parse_q_lora(const SparkJsonDocument *doc, int32_t tc, SpLingCfg *c) {
@@ -100,12 +118,38 @@ static bool ling_parse_q_lora(const SparkJsonDocument *doc, int32_t tc, SpLingCf
         return true;
     }
     const size_t len = (size_t)(doc->tokens[qtok].end - doc->tokens[qtok].start);
-    const bool is_null = SparkJsonTokenIsType(doc, qtok, SPARK_JSON_TOKEN_PRIMITIVE) && len == sizeof("null") - 1u &&
-                         memcmp(doc->text + doc->tokens[qtok].start, "null", len) == 0;
-    if (is_null) {
+    const size_t null_len = sizeof("null") - 1u;
+    if (SparkJsonTokenIsType(doc, qtok, SPARK_JSON_TOKEN_PRIMITIVE) && len == null_len &&
+        memcmp(doc->text + doc->tokens[qtok].start, "null", null_len) == 0) {
         return true;
     }
     return SpR1JsonU32(doc, tc, "q_lora_rank", &c->q_lora);
+}
+
+static bool ling_parse_period(const SparkJsonDocument *doc, int32_t tc, SpLingCfg *c) {
+    const int32_t tok = SparkJsonFindObjectMember(doc, tc, "layer_group_size");
+    if (tok < 0) {
+        return true;
+    }
+    if (!SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_ARRAY)) {
+        return SpR1JsonU32(doc, tc, "layer_group_size", &c->period);
+    }
+    const uint32_t count = SparkJsonGetArrayElementCount(doc, tok);
+    if (count == 0u) {
+        return false;
+    }
+    int32_t elem = SparkJsonGetArrayElementFirst(doc, tok);
+    for (uint32_t i = 0u; i < count && elem >= 0; ++i) {
+        uint32_t val = 0u;
+        if (SparkJsonGetUInt32(doc, elem, &val) != SPARK_STATUS_OK) {
+            return false;
+        }
+        if (c->period == 0u && val == 0u) {
+            c->period = i + 1u;
+        }
+        elem = SparkJsonGetArrayElementNext(doc, tok, elem);
+    }
+    return c->period != 0u;
 }
 
 static bool ling_parse_fields(const SparkJsonDocument *doc, int32_t tc, SpLingCfg *c) {
@@ -114,7 +158,6 @@ static bool ling_parse_fields(const SparkJsonDocument *doc, int32_t tc, SpLingCf
         { "num_hidden_layers", &c->layers },
         { "first_k_dense_replace", &c->dense_layers },
         { "vocab_size", &c->vocab },
-        { "layer_group_size", &c->period },
         { "num_attention_heads", &c->mla_heads },
         { "head_dim", &c->kda_dim },
         { "short_conv_kernel_size", &c->conv },
@@ -127,8 +170,13 @@ static bool ling_parse_fields(const SparkJsonDocument *doc, int32_t tc, SpLingCf
         { "moe_shared_expert_intermediate_size", &c->shared_inter },
         { "num_experts", &c->experts },
         { "num_experts_per_tok", &c->top_k },
+        { "index_compress_ratio", &c->index_ratio },
+        { "index_n_heads", &c->index_heads },
+        { "index_head_dim", &c->index_dim },
+        { "index_topk", &c->index_topk },
     };
-    return SpJsonU32Fields(doc, tc, uf, sizeof(uf) / sizeof(uf[0])) && ling_parse_q_lora(doc, tc, c);
+    return SpJsonU32Fields(doc, tc, uf, sizeof(uf) / sizeof(uf[0])) && ling_parse_period(doc, tc, c) &&
+           ling_parse_q_lora(doc, tc, c);
 }
 
 static bool ling_parse_config(const char *source_dir, SpLingCfg *c) {
@@ -184,12 +232,39 @@ static bool ling_emit_linear(const LingCtx *ctx, const char *pfx, const char *ds
                            ling_is_fp_weight(ctx->ckpt, pfx));
 }
 
+static bool ling_emit_l_lin(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
+                            const LingRect *r) {
+    char s[SP_NAME_CAP];
+    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
+    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    return ling_emit_linear(ctx, s, d, r);
+}
+
+static bool ling_emit_l_f32(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
+                            const LingRect *r) {
+    char s[SP_NAME_CAP];
+    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
+    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    return SpR1EmitF32(ctx->w, ctx->ckpt, s, d, r->tot_r, r->r0, r->nr, r->nc);
+}
+
+static bool ling_emit_l_bf16(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
+                             const LingRect *r) {
+    char s[SP_NAME_CAP];
+    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
+    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, r->tot_r, r->tot_c, r->r0, r->nr, r->c0 != 0u);
+}
+
 static bool ling_emit_qkv_fp(const LingCtx *ctx, uint32_t l, const char *dst, uint32_t r0, uint32_t loc_w) {
     static const char *const kParts[3] = { "q_proj", "k_proj", "v_proj" };
     const uint32_t h = ctx->cfg->hidden;
     const uint32_t tot_w = ctx->cfg->kda_heads * ctx->cfg->kda_dim;
     const uint32_t sc_c = (h + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-    uint8_t *wb = (uint8_t *)ling_alloc_raw((size_t)3u * loc_w * h * sizeof(uint8_t));
+    uint8_t *wb = (uint8_t *)ling_alloc_raw((size_t)3u * loc_w * h);
     float *sb = (float *)ling_alloc_raw((size_t)3u * loc_w * sc_c * sizeof(float));
     uint32_t sh_w[2] = { 3u * loc_w, h };
     uint32_t sh_s[2] = { 3u * loc_w, sc_c };
@@ -262,10 +337,7 @@ static bool ling_shared_ok(const SpCheckpoint *ckpt, const SpTensorMeta *tw, con
     if (SpTensorTypedRaw(ckpt, tw, elems, true) == NULL) {
         return false;
     }
-    if (tw->dtype == SP_DTYPE_F8_E4M3 && SpTensorTypedRaw(ckpt, ts, sc_elems, false) == NULL) {
-        return false;
-    }
-    return true;
+    return tw->dtype != SP_DTYPE_F8_E4M3 || SpTensorTypedRaw(ckpt, ts, sc_elems, false) != NULL;
 }
 
 static bool ling_find_shared_meta(const LingCtx *ctx, uint32_t l, LingSharedMeta *m) {
@@ -273,24 +345,17 @@ static bool ling_find_shared_meta(const LingCtx *ctx, uint32_t l, LingSharedMeta
     const uint32_t sh_inter = ctx->cfg->shared_inter;
     const uint32_t blk = SP_FP8_E4M3_GROUP;
     const uint64_t sc_n = (uint64_t)((sh_inter + blk - 1u) / blk) * ((h + blk - 1u) / blk);
-    char gw[SP_NAME_CAP];
-    char gs[SP_NAME_CAP];
-    char uw[SP_NAME_CAP];
-    char us[SP_NAME_CAP];
-    char dw[SP_NAME_CAP];
-    char ds[SP_NAME_CAP];
-    snprintf(gw, sizeof(gw), "model.layers.%u.mlp.shared_experts.gate_proj.weight", l);
-    snprintf(gs, sizeof(gs), "model.layers.%u.mlp.shared_experts.gate_proj.weight_scale_inv", l);
-    snprintf(uw, sizeof(uw), "model.layers.%u.mlp.shared_experts.up_proj.weight", l);
-    snprintf(us, sizeof(us), "model.layers.%u.mlp.shared_experts.up_proj.weight_scale_inv", l);
-    snprintf(dw, sizeof(dw), "model.layers.%u.mlp.shared_experts.down_proj.weight", l);
-    snprintf(ds, sizeof(ds), "model.layers.%u.mlp.shared_experts.down_proj.weight_scale_inv", l);
-    m->tgw = SpE55Need(ctx->ckpt, gw);
-    m->tgs = SpFindTensor(ctx->ckpt, gs);
-    m->tuw = SpE55Need(ctx->ckpt, uw);
-    m->tus = SpFindTensor(ctx->ckpt, us);
-    m->tdw = SpE55Need(ctx->ckpt, dw);
-    m->tds = SpFindTensor(ctx->ckpt, ds);
+    const char *p[3] = { "gate_proj", "up_proj", "down_proj" };
+    const SpTensorMeta **w[3] = { &m->tgw, &m->tuw, &m->tdw };
+    const SpTensorMeta **s[3] = { &m->tgs, &m->tus, &m->tds };
+    char wn[SP_NAME_CAP];
+    char sn[SP_NAME_CAP];
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        snprintf(wn, sizeof(wn), "model.layers.%u.mlp.shared_experts.%s.weight", l, p[i]);
+        snprintf(sn, sizeof(sn), "model.layers.%u.mlp.shared_experts.%s.weight_scale_inv", l, p[i]);
+        *w[i] = SpE55Need(ctx->ckpt, wn);
+        *s[i] = SpFindTensor(ctx->ckpt, sn);
+    }
     return ling_shared_ok(ctx->ckpt, m->tgw, m->tgs, (uint64_t)sh_inter * h, sc_n) &&
            ling_shared_ok(ctx->ckpt, m->tuw, m->tus, (uint64_t)sh_inter * h, sc_n) &&
            ling_shared_ok(ctx->ckpt, m->tdw, m->tds, (uint64_t)h * sh_inter, sc_n);
@@ -362,11 +427,6 @@ static bool ling_mx_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts, size
     return (tw->data_end - tw->data_begin) == one_wb && (ts->data_end - ts->data_begin) == one_sb;
 }
 
-typedef struct LingMetaPair {
-    const SpTensorMeta *tw;
-    const SpTensorMeta *ts;
-} LingMetaPair;
-
 static bool ling_fetch_mx_pair(const LingCtx *ctx, uint32_t l, const char *part, uint32_t exp_id, LingMetaPair *out) {
     char wn[SP_NAME_CAP];
     char sn[SP_NAME_CAP];
@@ -423,31 +483,68 @@ static bool ling_emit_mx_experts(const LingCtx *ctx, uint32_t l, const char *par
     return ok;
 }
 
+static bool ling_emit_head_t(const LingCtx *ctx, uint32_t l, const char *src_sfx, const char *dst_sfx,
+                             const LingRect *r) {
+    char s[SP_NAME_CAP];
+    char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    snprintf(s, sizeof(s), "model.layers.%u.%s", l, src_sfx);
+    snprintf(d, sizeof(d), "layers.%u.%s", l, dst_sfx);
+    const SpTensorMeta *tm = NULL;
+    const uint8_t *raw = SpNeedFloatRaw(ctx->ckpt, s, (uint64_t)r->tot_r * r->c0 * r->nc, &tm);
+    uint16_t *buf = raw ? (uint16_t *)ling_alloc_raw((size_t)r->nr * r->nc * r->c0 * sizeof(uint16_t)) : NULL;
+    uint32_t sh[3] = { r->nr, r->nc, r->c0 };
+    if (!buf) {
+        return false;
+    }
+    for (uint32_t h = 0u; h < r->nr; ++h) {
+        for (uint32_t i = 0u; i < r->c0; ++i) {
+            for (uint32_t o = 0u; o < r->nc; ++o) {
+                const size_t si = ((size_t)(r->r0 + h) * r->c0 + i) * r->nc + o;
+                buf[((size_t)h * r->nc + o) * r->c0 + i] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, si));
+            }
+        }
+    }
+    const size_t nbytes = (size_t)r->nr * r->nc * r->c0 * sizeof(uint16_t);
+    const bool ok = SpWriterAppendEntry(ctx->w, d, "bf16", sh, 3u, buf, nbytes, false, 0.0f);
+    ling_free(buf);
+    return ok;
+}
+
+static bool ling_emit_csa_indexer(const LingCtx *ctx, uint32_t l) {
+    const SpLingCfg *c = ctx->cfg;
+    const uint32_t h = c->hidden;
+    const uint32_t q_in = c->q_lora != 0u ? c->q_lora : h;
+    const uint32_t iw = c->index_heads * c->index_dim;
+    const LingRect rq = { iw, q_in, 0u, iw, 0u, q_in };
+    const LingRect rk = { c->index_dim, h, 0u, c->index_dim, 0u, h };
+    const LingRect rw = { c->index_heads, h, 0u, c->index_heads, 0u, h };
+    const LingRect rn = { c->index_dim, 0u, 0u, c->index_dim, 0u, 0u };
+    const LingRect ra = { c->index_ratio * c->index_dim, 0u, 0u, c->index_ratio, 0u, c->index_dim };
+    bool ok = ling_emit_l_lin(ctx, l, "attention.indexer.wq_b", "index_q", &rq) &&
+              ling_emit_l_lin(ctx, l, "attention.indexer.wk", "index_k", &rk) &&
+              ling_emit_l_lin(ctx, l, "attention.indexer.wk_gate", "index_k_gate", &rk);
+    ok = ok && ling_emit_l_lin(ctx, l, "attention.indexer.weights_proj", "index_weights", &rw);
+    ok = ok && ling_emit_l_f32(ctx, l, "attention.indexer.k_norm.weight", "index_k_norm", &rn);
+    ok = ok && ling_emit_l_f32(ctx, l, "attention.indexer.k_norm.bias", "index_k_bias", &rn);
+    return ok && ling_emit_l_f32(ctx, l, "attention.indexer.wk_gate_ape", "index_k_ape", &ra);
+}
+
 static bool ling_emit_mla_q(const LingCtx *ctx, uint32_t l) {
     const SpLingCfg *c = ctx->cfg;
     const uint32_t h = c->hidden;
     const uint32_t lh = c->mla_heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
     const uint32_t qk = c->qk_nope + c->qk_rope;
-    char s1[SP_NAME_CAP];
-    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     if (c->q_lora != 0u) {
         const LingRect qa = { c->q_lora, h, 0u, c->q_lora, 0u, h };
+        const LingRect qn = { c->q_lora, 0u, 0u, c->q_lora, 0u, 0u };
         const LingRect qb = { c->mla_heads * qk, c->q_lora, h0 * qk, lh * qk, 0u, c->q_lora };
-        snprintf(s1, sizeof(s1), "model.layers.%u.attention.q_a_proj", l);
-        snprintf(d1, sizeof(d1), "layers.%u.mla_q_a", l);
-        bool ok = ling_emit_linear(ctx, s1, d1, &qa);
-        snprintf(s1, sizeof(s1), "model.layers.%u.attention.q_a_layernorm.weight", l);
-        snprintf(d1, sizeof(d1), "layers.%u.mla_q_norm", l);
-        ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->q_lora, 0u, c->q_lora, 0u);
-        snprintf(s1, sizeof(s1), "model.layers.%u.attention.q_b_proj", l);
-        snprintf(d1, sizeof(d1), "layers.%u.mla_q_b", l);
-        return ok && ling_emit_linear(ctx, s1, d1, &qb);
+        return ling_emit_l_lin(ctx, l, "attention.q_a_proj", "mla_q_a", &qa) &&
+               ling_emit_l_f32(ctx, l, "attention.q_a_layernorm.weight", "mla_q_norm", &qn) &&
+               ling_emit_l_lin(ctx, l, "attention.q_b_proj", "mla_q_b", &qb);
     }
     const LingRect qp = { c->mla_heads * qk, h, h0 * qk, lh * qk, 0u, h };
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.q_proj", l);
-    snprintf(d1, sizeof(d1), "layers.%u.mla_q", l);
-    return ling_emit_linear(ctx, s1, d1, &qp);
+    return ling_emit_l_lin(ctx, l, "attention.q_proj", "mla_q", &qp);
 }
 
 static bool ling_emit_mla(const LingCtx *ctx, uint32_t l) {
@@ -456,28 +553,33 @@ static bool ling_emit_mla(const LingCtx *ctx, uint32_t l) {
     const uint32_t lh = c->mla_heads / ctx->tp;
     const uint32_t h0 = ctx->rank * lh;
     const uint32_t slot = c->kv_lora + c->qk_rope;
+    const LingRect kva = { slot, h, 0u, slot, 0u, h };
+    const LingRect kvn = { c->kv_lora, 0u, 0u, c->kv_lora, 0u, 0u };
+    const LingRect gate_r = { c->mla_heads, h, h0, lh, 0u, 0u };
+    const LingRect out_r = { h, c->mla_heads * c->v_dim, 0u, h, h0 * c->v_dim, lh * c->v_dim };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = ling_emit_mla_q(ctx, l);
-    const LingRect kva = { slot, h, 0u, slot, 0u, h };
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.kv_a_proj_with_mqa", l);
-    snprintf(d1, sizeof(d1), "layers.%u.mla_kv_a", l);
-    ok = ok && ling_emit_linear(ctx, s1, d1, &kva);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.kv_a_layernorm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.mla_kv_norm", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->kv_lora, 0u, c->kv_lora, 0u);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.kv_b_proj", l);
-    snprintf(d1, sizeof(d1), "layers.%u.mla_uk", l);
-    snprintf(d2, sizeof(d2), "layers.%u.mla_uv", l);
-    ok = ok && SpE55EmitDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->mla_heads, h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.g_proj.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.mla_gate", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->mla_heads, h, h0, lh, false);
-    const LingRect out_r = { h, c->mla_heads * c->v_dim, 0u, h, h0 * c->v_dim, lh * c->v_dim };
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.dense", l);
-    snprintf(d1, sizeof(d1), "layers.%u.mla_out", l);
-    return ok && ling_emit_linear(ctx, s1, d1, &out_r);
+    bool ok = ling_emit_mla_q(ctx, l) && ling_emit_l_lin(ctx, l, "attention.kv_a_proj_with_mqa", "mla_kv_a", &kva) &&
+              ling_emit_l_f32(ctx, l, "attention.kv_a_layernorm.weight", "mla_kv_norm", &kvn);
+    snprintf(s1, sizeof(s1), "model.layers.%u.attention.w_kc", l);
+    if (ok && SpFindTensor(ctx->ckpt, s1) != NULL) {
+        const LingRect rkc = { c->mla_heads, 0u, h0, lh, c->qk_nope, c->kv_lora };
+        const LingRect rvc = { c->mla_heads, 0u, h0, lh, c->kv_lora, c->v_dim };
+        ok = ling_emit_head_t(ctx, l, "attention.w_kc", "mla_uk", &rkc) &&
+             ling_emit_head_t(ctx, l, "attention.w_vc", "mla_uv", &rvc);
+    } else if (ok) {
+        snprintf(s1, sizeof(s1), "model.layers.%u.attention.kv_b_proj", l);
+        snprintf(d1, sizeof(d1), "layers.%u.mla_uk", l);
+        snprintf(d2, sizeof(d2), "layers.%u.mla_uv", l);
+        ok = SpE55EmitDsaKvB(ctx->w, ctx->ckpt, s1, d1, d2, c->mla_heads, h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
+    }
+    ok = ok && ling_emit_l_bf16(ctx, l, "attention.g_proj.weight", "mla_gate", &gate_r);
+    ok = ok && ling_emit_l_lin(ctx, l, "attention.dense", "mla_out", &out_r);
+    if (ok && c->index_ratio > 1u) {
+        ok = ling_emit_csa_indexer(ctx, l);
+    }
+    return ok;
 }
 
 static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
@@ -489,31 +591,18 @@ static bool ling_emit_kda(const LingCtx *ctx, uint32_t l) {
     const uint32_t r0 = ctx->rank * kda_w;
     const LingRect fg = { kda_tot, h, r0, kda_w, 0u, h };
     const LingRect out_r = { h, kda_tot, 0u, h, r0, kda_w };
-    char s1[SP_NAME_CAP];
-    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    bool ok = ling_emit_kda_qkv(ctx, l, r0, kda_w);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.f_proj", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_f", l);
-    ok = ok && ling_emit_linear(ctx, s1, d1, &fg);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.g_proj", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_g", l);
-    ok = ok && ling_emit_linear(ctx, s1, d1, &fg);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.b_proj.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_beta", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, h, ctx->rank * kda_rh, kda_rh, false);
+    const LingRect beta_r = { c->kda_heads, h, ctx->rank * kda_rh, kda_rh, 0u, 0u };
+    const LingRect alog_r = { c->kda_heads, 0u, ctx->rank * kda_rh, kda_rh, 0u, 0u };
+    const LingRect dt_r = { kda_tot, 0u, r0, kda_w, 0u, 0u };
+    const LingRect onorm_r = { c->kda_dim, 1u, 0u, c->kda_dim, 1u, 0u };
+    bool ok = ling_emit_kda_qkv(ctx, l, r0, kda_w) && ling_emit_l_lin(ctx, l, "attention.f_proj", "kda_f", &fg);
+    ok = ok && ling_emit_l_lin(ctx, l, "attention.g_proj", "kda_g", &fg);
+    ok = ok && ling_emit_l_bf16(ctx, l, "attention.b_proj.weight", "kda_beta", &beta_r);
     ok = ok && ling_emit_kda_conv(ctx, l, r0, kda_w);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.A_log", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_a_log", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->kda_heads, ctx->rank * kda_rh, kda_rh, 0u);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.dt_bias", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_dt_bias", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, kda_tot, r0, kda_w, 0u);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_norm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_norm", l);
-    ok = ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->kda_dim, 1u, 0u, c->kda_dim, true);
-    snprintf(s1, sizeof(s1), "model.layers.%u.attention.o_proj", l);
-    snprintf(d1, sizeof(d1), "layers.%u.kda_out", l);
-    return ok && ling_emit_linear(ctx, s1, d1, &out_r);
+    ok = ok && ling_emit_l_f32(ctx, l, "attention.A_log", "kda_a_log", &alog_r);
+    ok = ok && ling_emit_l_f32(ctx, l, "attention.dt_bias", "kda_dt_bias", &dt_r);
+    ok = ok && ling_emit_l_bf16(ctx, l, "attention.o_norm.weight", "kda_norm", &onorm_r);
+    return ok && ling_emit_l_lin(ctx, l, "attention.o_proj", "kda_out", &out_r);
 }
 
 static bool ling_emit_moe(const LingCtx *ctx, uint32_t l) {
@@ -523,14 +612,12 @@ static bool ling_emit_moe(const LingCtx *ctx, uint32_t l) {
     const uint32_t exp0 = ctx->rank * le;
     const uint32_t sh_real = c->shared_inter / ctx->tp;
     const uint32_t sh_pad = ((sh_real + 63u) / 64u) * 64u;
+    const LingRect rr = { c->experts, h, 0u, c->experts, 0u, 0u };
+    const LingRect rb = { c->experts, 0u, 0u, c->experts, 0u, 0u };
     char s1[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.router", l);
-    bool ok = SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, d1, c->experts, h, 0u, c->experts, false);
-    snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.expert_bias", l);
-    snprintf(d1, sizeof(d1), "layers.%u.expert_bias", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
+    bool ok = ling_emit_l_bf16(ctx, l, "mlp.gate.weight", "router", &rr) &&
+              ling_emit_l_f32(ctx, l, "mlp.gate.expert_bias", "expert_bias", &rb);
     snprintf(s1, sizeof(s1), "model.layers.%u.mlp.experts.0.gate_proj.weight", l);
     const SpTensorMeta *ep = SpE55Need(ctx->ckpt, s1);
     if (!ok || !ep) {
@@ -558,15 +645,9 @@ static bool ling_emit_layer(const LingCtx *ctx, uint32_t l) {
     const SpLingCfg *c = ctx->cfg;
     const uint32_t h = c->hidden;
     const uint32_t ffn_r = c->dense_inter / ctx->tp;
-    char s1[SP_NAME_CAP];
-    char s2[SP_NAME_CAP];
-    char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(s1, sizeof(s1), "model.layers.%u.input_layernorm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.input_norm", l);
-    bool ok = SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
-    snprintf(s1, sizeof(s1), "model.layers.%u.post_attention_layernorm.weight", l);
-    snprintf(d1, sizeof(d1), "layers.%u.post_norm", l);
-    ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, s1, d1, h, 0u, h, 0u);
+    const LingRect nr = { h, 0u, 0u, h, 0u, 0u };
+    bool ok = ling_emit_l_f32(ctx, l, "input_layernorm.weight", "input_norm", &nr) &&
+              ling_emit_l_f32(ctx, l, "post_attention_layernorm.weight", "post_norm", &nr);
     if (!ok) {
         return false;
     }
@@ -575,27 +656,22 @@ static bool ling_emit_layer(const LingCtx *ctx, uint32_t l) {
         return false;
     }
     if (l < c->dense_layers) {
+        char s1[SP_NAME_CAP];
+        char s2[SP_NAME_CAP];
+        char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
         const LingRect dn = { h, c->dense_inter, 0u, h, ctx->rank * ffn_r, ffn_r };
         snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate_proj", l);
         snprintf(s2, sizeof(s2), "model.layers.%u.mlp.up_proj", l);
         snprintf(d1, sizeof(d1), "layers.%u.ffn_gate_up", l);
-        ok = SpKeyeEmitGateUp(ctx->w, ctx->ckpt, s1, s2, d1, c->dense_inter, h, ctx->rank * ffn_r, ffn_r,
-                              ling_is_fp_weight(ctx->ckpt, s1));
-        snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj", l);
-        snprintf(d1, sizeof(d1), "layers.%u.ffn_down", l);
-        return ok && ling_emit_linear(ctx, s1, d1, &dn);
+        return SpKeyeEmitGateUp(ctx->w, ctx->ckpt, s1, s2, d1, c->dense_inter, h, ctx->rank * ffn_r, ffn_r,
+                                ling_is_fp_weight(ctx->ckpt, s1)) &&
+               ling_emit_l_lin(ctx, l, "mlp.down_proj", "ffn_down", &dn);
     }
     return ling_emit_moe(ctx, l);
 }
 
 static const char *ling_codec_name(SpCodec codec) {
-    if (codec == SP_CODEC_MXFP4) {
-        return "mxfp4";
-    }
-    if (codec == SP_CODEC_FP8_E4M3) {
-        return "fp8";
-    }
-    return "bf16";
+    return codec == SP_CODEC_MXFP4 ? "mxfp4" : codec == SP_CODEC_FP8_E4M3 ? "fp8" : "bf16";
 }
 
 static bool ling_open_rank_writer(SpRankWriter *w, const LingPackArgs *args, uint32_t rank, const char *cname) {
@@ -660,12 +736,7 @@ static bool ling_tp_valid(uint32_t tp) {
 }
 
 static bool ling_parse_cli(int32_t argc, char **argv, LingPackArgs *a) {
-    a->source_dir = NULL;
-    a->out_dir = NULL;
-    a->pack_name = "ling";
-    a->tp = 16u;
-    a->only_rank = -1;
-    a->codec = SP_CODEC_BF16;
+    *a = (LingPackArgs){ NULL, NULL, "ling", 16u, -1, SP_CODEC_BF16 };
     bool aok = true;
     for (int32_t i = 0; i < argc; ++i) {
         if (i + 1 >= argc) {
@@ -713,8 +784,7 @@ static int32_t SpCmdPackLing(int32_t argc, char **argv) {
         return 1;
     }
     if (!ling_dims_divisible(&c, a.tp)) {
-        fprintf(stderr, "sparkpipe_pack pack-ling: invalid tp=%u rank=%" PRId32 " for Ling geometry\n", a.tp,
-                a.only_rank);
+        fprintf(stderr, "sparkpipe_pack pack-ling: invalid tp=%u for Ling geometry\n", a.tp);
         return 1;
     }
     SpCheckpoint ckpt;

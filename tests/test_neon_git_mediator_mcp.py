@@ -163,7 +163,7 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         self.assertTrue(prep["ok"])
         _git(wt, "remote", "set-url", "origin", f"{self.origin}///")
         healed = ngm._sanitize_worktree_origin(wt)
-        self.assertEqual(healed, str(self.origin.resolve()))
+        self.assertEqual(Path(healed).resolve(), self.origin.resolve())
         self.assertFalse(_git(wt, "config", "--get", "remote.origin.url").endswith("/"))
 
     def test_worktree_prepare_blocks_refactor_freeze_and_omen5090_spine(self) -> None:

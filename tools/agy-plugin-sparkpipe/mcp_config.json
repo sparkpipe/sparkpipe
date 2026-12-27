@@ -15,8 +15,18 @@
         },
         "git_rebase_and_ci_triage": {
           "eager": true
+        },
+        "mcp_tool_telemetry_stats": {
+          "eager": true
         }
       }
+    },
+    "omni": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/bin/sparkpipe_omni_bridge.py",
+        "--mcp"
+      ]
     },
     "endpoints": {
       "command": "python3",
@@ -53,6 +63,24 @@
           "eager": true
         },
         "get_rais_leverage_plan": {
+          "eager": true
+        },
+        "dsv41_mediator_git_ops": {
+          "eager": true
+        },
+        "dsv41_mediator_build_distill": {
+          "eager": true
+        },
+        "dsv41_mediator_code_slice": {
+          "eager": true
+        },
+        "dsv41_mediator_soak_audit": {
+          "eager": true
+        },
+        "memcore_cas_retrieve": {
+          "eager": true
+        },
+        "memcore_batch_check_and_upsert": {
           "eager": true
         }
       }

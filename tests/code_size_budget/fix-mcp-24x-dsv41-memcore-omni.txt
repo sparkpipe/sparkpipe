@@ -1,0 +1,2 @@
++3478
+SparkPipe MCP v1.2.0: sparkpipe-omni stdio/Streamable-HTTP bridge with Spine schema compatibility, 24x TP4 dsv4.1 fanout summary/reducer & (tenant_id, session_id) KV affinity, external repo workdir slicing, and memcore_batch_check_and_upsert.

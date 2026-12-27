@@ -94,6 +94,10 @@ SparkStatus SparkIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue
 	SparkTensor query,
 	SparkTensor head_weight, SparkTensor ape, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
 	const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride);
+SparkStatus SparkIndexerScorePooledNorm(SparkDeviceOps *ops, SparkDeviceQueue *queue,
+	const SparkIndexerCache *cache, SparkTensor query, SparkTensor head_weight, SparkTensor ape,
+	const SparkIndexerPooledNorm *norm, SparkTensor sequence_of_row, SparkTensor row_positions,
+	SparkTensor scores, const SparkIndexerShape *shape, uint32_t rows, uint32_t score_stride);
 SparkStatus SparkIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools,
 	SparkTensor row_positions,
 	SparkTensor selected, const SparkIndexerShape *shape, uint32_t rows, uint32_t width);
