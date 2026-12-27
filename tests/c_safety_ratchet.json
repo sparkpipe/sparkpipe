@@ -1,4 +1,8 @@
 {
+  "limits": {
+    "bare_int_types": 0,
+    "hot_heap_allocs": 0
+  },
   "files": {
     "cache/kv_page_cache.c": {
       "bare_int_types": 27,
@@ -284,9 +288,5 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 6
     }
-  },
-  "limits": {
-    "bare_int_types": 0,
-    "hot_heap_allocs": 0
   }
 }
