@@ -1,14 +1,11 @@
 #pragma once
 
-static void nsig_release_pack(void *slab, char *cfg, SpRankWriter *w)
-{
-    free(slab);
-    free(cfg);
-    if (w) {
-        free(w->entries);
-        w->entries = 0;
-    }
-}
+typedef struct NsigPackCtx {
+    SpCheckpoint ckpt;
+    SpRankWriter w;
+    float *embed_buf;
+    char *wrap_cfg;
+} NsigPackCtx;
 
 static bool NsigHasArch(const SparkJsonDocument *doc, int32_t root)
 {
@@ -24,27 +21,34 @@ static bool NsigHasArch(const SparkJsonDocument *doc, int32_t root)
     return false;
 }
 
+static bool NsigDocMatches(const SparkJsonDocument *doc)
+{
+    int32_t root = SparkJsonGetRootToken(doc);
+    int32_t tok = SparkJsonFindObjectMember(doc, root, "model_type");
+    return (tok >= 0 && SparkJsonStringEquals(doc, tok, "nemotron_labs_sigma")) || NsigHasArch(doc, root);
+}
+
 static bool SpNsigIsConfig(const char *cfg_raw, size_t cfg_len)
 {
     SparkJsonDocument doc = {0};
     if (!cfg_raw || !cfg_len || SparkJsonParseText(cfg_raw, cfg_len, &doc) != SPARK_STATUS_OK)
         return false;
-    int32_t root = SparkJsonGetRootToken(&doc);
-    int32_t tok = SparkJsonFindObjectMember(&doc, root, "model_type");
-    bool ok = (tok >= 0 && SparkJsonStringEquals(&doc, tok, "nemotron_labs_sigma")) || NsigHasArch(&doc, root);
+    bool ok = NsigDocMatches(&doc);
     SparkJsonDocumentDestroy(&doc);
     return ok;
 }
 
 static bool SpNsigIsSourceDir(const char *source_dir)
 {
-    char cfg_path[SP_PATH_CAP], *cfg_raw = 0;
-    size_t cfg_len = 0u;
+    char cfg_path[SP_PATH_CAP];
+    SparkJsonDocument doc = {0};
     if (!source_dir)
         return false;
-    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
-    bool ok = SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) == SPARK_STATUS_OK && SpNsigIsConfig(cfg_raw, cfg_len);
-    nsig_release_pack(0, cfg_raw, 0);
+    int32_t n = (int32_t)snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
+    if (n <= 0 || (size_t)n >= sizeof(cfg_path) || SparkJsonLoadFile(cfg_path, &doc) != SPARK_STATUS_OK)
+        return false;
+    bool ok = NsigDocMatches(&doc);
+    SparkJsonDocumentDestroy(&doc);
     return ok;
 }
 
@@ -64,20 +68,49 @@ static bool NsigNormalizeRow(const uint8_t *raw, SpSrcDtype dtype, float *row, u
     return true;
 }
 
-static bool nsig_init_pool(
-    const SpCheckpoint *ckpt, const char *cfg_raw, size_t cfg_len, float **embed_out, char **wrap_out)
+static bool NsigBuildOutPaths(SpRankWriter *w, const char *out_arg, const char *pack_name)
+{
+    size_t n = strlen(out_arg);
+    bool is_file = (n >= 3u && !strcmp(out_arg + n - 3u, ".sp")) || (n >= 5u && !strcmp(out_arg + n - 5u, ".pack"));
+    int32_t nf, np;
+    if (is_file) {
+        nf = (int32_t)snprintf(w->final_path, sizeof(w->final_path), "%s", out_arg);
+        np = (int32_t)snprintf(w->payload_path, sizeof(w->payload_path), "%s.payload", out_arg);
+    } else {
+        if (!SpMakeDirs(out_arg))
+            return false;
+        nf = (int32_t)snprintf(w->final_path, sizeof(w->final_path), "%s/%s.bf16.tp1.rank0.sp", out_arg, pack_name);
+        np = (int32_t)snprintf(w->payload_path, sizeof(w->payload_path),
+            "%s/%s.bf16.tp1.rank0.sp.payload", out_arg, pack_name);
+    }
+    return nf > 0 && (size_t)nf < sizeof(w->final_path) && np > 0 && (size_t)np < sizeof(w->payload_path);
+}
+
+static void nsig_ctx_destroy(NsigPackCtx *ctx)
+{
+    if (!ctx)
+        return;
+    if (ctx->w.payload_fp)
+        SpWriterCleanupPayload(&ctx->w);
+    free(ctx->embed_buf);
+    free(ctx->w.entries);
+    SpCheckpointDestroy(&ctx->ckpt);
+    *ctx = (NsigPackCtx){0};
+}
+
+static bool nsig_alloc_slab(NsigPackCtx *ctx, const char *cfg_raw, size_t cfg_len)
 {
     static const char pfx[] = "{\"checkpoint_config\":";
-    const SpTensorMeta *tm = SpFindTensor(ckpt, "replaid_embedding_matrix.matrix");
+    const SpTensorMeta *tm = SpFindTensor(&ctx->ckpt, "replaid_embedding_matrix.matrix");
     uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
     uint64_t elems64 = 0u;
     if (!tm) {
         fprintf(stderr, "sparkpipe_pack nemotron_sigma: missing replaid_embedding_matrix.matrix\n");
         return false;
     }
-    if (!SpTensorShapeSpan(tm, shape, &elems64) || tm->ndim != 2u)
+    if (!SpTensorShapeSpan(tm, shape, &elems64) || tm->ndim != 2u || !shape[0] || !shape[1])
         return false;
-    if (!tm->shape[0] || !tm->shape[1] || elems64 > (uint64_t)((SIZE_MAX - cfg_len - 64u) / sizeof(float)))
+    if (elems64 > (uint64_t)((SIZE_MAX - cfg_len - 64u) / sizeof(float)))
         return false;
     size_t ebytes = (size_t)elems64 * sizeof(float);
     size_t plen = sizeof(pfx) - 1u;
@@ -89,9 +122,34 @@ static bool nsig_init_pool(
     memcpy(wrap + plen, cfg_raw, cfg_len);
     wrap[plen + cfg_len] = '}';
     wrap[plen + cfg_len + 1u] = '\0';
-    *embed_out = (float *)(void *)slab;
-    *wrap_out = wrap;
+    ctx->embed_buf = (float *)(void *)slab;
+    ctx->wrap_cfg = wrap;
     return true;
+}
+
+static bool nsig_ctx_init(NsigPackCtx *ctx, const char *source_dir, const char *out_arg, const char *pack_name)
+{
+    char cfg_path[SP_PATH_CAP], *cfg_raw = 0;
+    size_t cfg_len = 0u;
+    *ctx = (NsigPackCtx){0};
+    int32_t nc = (int32_t)snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
+    if (nc <= 0 || (size_t)nc >= sizeof(cfg_path) ||
+        SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK || !SpNsigIsConfig(cfg_raw, cfg_len)) {
+        fprintf(stderr, "sparkpipe_pack nemotron_sigma: %s is not a nemotron_labs_sigma config\n", cfg_path);
+        free(cfg_raw);
+        return false;
+    }
+    bool ok = SpCheckpointLoad(source_dir, &ctx->ckpt) &&
+        nsig_alloc_slab(ctx, cfg_raw, cfg_len) &&
+        NsigBuildOutPaths(&ctx->w, out_arg, pack_name);
+    free(cfg_raw);
+    if (ok) {
+        ctx->w.payload_fp = fopen(ctx->w.payload_path, "wb");
+        ok = ctx->w.payload_fp != 0;
+    }
+    if (!ok)
+        nsig_ctx_destroy(ctx);
+    return ok;
 }
 
 static bool SpNsigEmitUnitEmbed(SpRankWriter *w, const SpCheckpoint *ckpt, const SpTensorMeta *tm, float *buf)
@@ -149,24 +207,6 @@ static bool SpNsigEmitTensor(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
         ckpt->shards[tm->shard_index].base + tm->data_begin, (size_t)(tm->data_end - tm->data_begin), false, 0.0f);
 }
 
-static bool NsigBuildOutPaths(SpRankWriter *w, const char *out_arg, const char *pack_name)
-{
-    size_t n = strlen(out_arg);
-    bool is_file = (n >= 3u && !strcmp(out_arg + n - 3u, ".sp")) || (n >= 5u && !strcmp(out_arg + n - 5u, ".pack"));
-    int32_t nf, np;
-    if (is_file) {
-        nf = (int32_t)snprintf(w->final_path, sizeof(w->final_path), "%s", out_arg);
-        np = (int32_t)snprintf(w->payload_path, sizeof(w->payload_path), "%s.payload", out_arg);
-    } else {
-        if (!SpMakeDirs(out_arg))
-            return false;
-        nf = (int32_t)snprintf(w->final_path, sizeof(w->final_path), "%s/%s.bf16.tp1.rank0.sp", out_arg, pack_name);
-        np = (int32_t)snprintf(w->payload_path, sizeof(w->payload_path),
-            "%s/%s.bf16.tp1.rank0.sp.payload", out_arg, pack_name);
-    }
-    return nf > 0 && (size_t)nf < sizeof(w->final_path) && np > 0 && (size_t)np < sizeof(w->payload_path);
-}
-
 static bool NsigWriteAllTensors(SpRankWriter *w, const SpCheckpoint *ckpt, float *embed_buf)
 {
     for (size_t ti = 0u; ti < ckpt->tensor_count; ++ti) {
@@ -178,33 +218,16 @@ static bool NsigWriteAllTensors(SpRankWriter *w, const SpCheckpoint *ckpt, float
 
 static int32_t SpPackNemotronSigma(const char *source_dir, const char *out_arg, const char *pack_name)
 {
-    char cfg_path[SP_PATH_CAP], *cfg_raw = 0, *wrap_cfg = 0;
-    float *embed_buf = 0;
-    size_t cfg_len = 0u;
-    SpCheckpoint ckpt = {0};
-    SpRankWriter w = {0};
-    int32_t nc = (int32_t)snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
-    if (nc <= 0 || (size_t)nc >= sizeof(cfg_path) ||
-        SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK || !SpNsigIsConfig(cfg_raw, cfg_len)) {
-        fprintf(stderr, "sparkpipe_pack nemotron_sigma: %s is not a nemotron_labs_sigma config\n", cfg_path);
-        nsig_release_pack(0, cfg_raw, 0);
+    NsigPackCtx ctx;
+    if (!nsig_ctx_init(&ctx, source_dir, out_arg, pack_name))
         return 1;
-    }
-    if (!SpCheckpointLoad(source_dir, &ckpt) || !NsigBuildOutPaths(&w, out_arg, pack_name) ||
-        !nsig_init_pool(&ckpt, cfg_raw, cfg_len, &embed_buf, &wrap_cfg)) {
-        nsig_release_pack(embed_buf, cfg_raw, 0);
-        SpCheckpointDestroy(&ckpt);
-        return 1;
-    }
-    w.payload_fp = fopen(w.payload_path, "wb");
-    bool ok = w.payload_fp && NsigWriteAllTensors(&w, &ckpt, embed_buf) &&
-        SpWriterFinalizeWithConfig(&w, wrap_cfg, SP_CODEC_BF16);
+    bool ok = NsigWriteAllTensors(&ctx.w, &ctx.ckpt, ctx.embed_buf) &&
+        SpWriterFinalizeWithConfig(&ctx.w, ctx.wrap_cfg, SP_CODEC_BF16);
     if (!ok)
-        SpWriterCleanupPayload(&w);
+        SpWriterCleanupPayload(&ctx.w);
     else
-        printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
-    nsig_release_pack(embed_buf, cfg_raw, &w);
-    SpCheckpointDestroy(&ckpt);
+        printf("WROTE %s tensors=%zu\n", ctx.w.final_path, ctx.w.entry_count);
+    nsig_ctx_destroy(&ctx);
     return ok ? 0 : 1;
 }
 

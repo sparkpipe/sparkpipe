@@ -241,8 +241,10 @@ uint64_t SparkDeviceProgramDigest(const SparkDeviceProgram *program)
 	return d;
 }
 
-static void program_free_state(SparkDeviceProgram *p)
+static void program_destroy_state(SparkDeviceProgram *p)
 {
+	if (!p)
+		return;
 	ProgramArenaChunk *chunk = (ProgramArenaChunk *)p->launch_arena;
 	while (chunk) {
 		ProgramArenaChunk *next = chunk->next;
@@ -258,7 +260,7 @@ static void program_free_state(SparkDeviceProgram *p)
 
 void SparkDeviceProgramFree(SparkDeviceProgram *p)
 {
-	program_free_state(p);
+	program_destroy_state(p);
 }
 
 SparkStatus SparkDeviceProgramValues(
