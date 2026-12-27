@@ -14,7 +14,8 @@ extern "C" {
 #define SPARK_PACK_WINDOW_MAX_EXPERT_SLOTS 64u
 #define SPARK_PACK_WINDOW_STAGES 3u
 
-typedef SparkStatus (*SparkPackWindowRead)(void *context, uint64_t pack_offset, uint64_t bytes, uint8_t *destination);
+typedef SparkStatus (*SparkPackWindowRead)(void *context, uint64_t pack_offset,
+    uint64_t bytes, uint8_t *destination);
 
 typedef struct SparkPackWindowRange {
 	uint64_t offset;
@@ -58,16 +59,30 @@ typedef struct SparkPackWindow {
 	SparkWeightStreamBlock last_rotation;
 } SparkPackWindow;
 
-uint64_t SparkPackWindowRegionBytes(uint32_t ranks, uint32_t dense_buffers, uint64_t dense_capacity,
-    uint32_t expert_slots, uint64_t expert_capacity);
-SparkStatus SparkPackWindowInitialize(SparkPackWindow *window, const SparkPackWindowConfig *config);
+typedef struct SparkPackExpertStep {
+	const SparkPackWindowLayer *layer;
+	uint32_t step;
+	uint32_t slot;
+	uint32_t tag;
+} SparkPackExpertStep;
+
+uint64_t SparkPackWindowRegionBytes(uint32_t ranks, uint32_t dense_buffers,
+    uint64_t dense_capacity, uint32_t expert_slots, uint64_t expert_capacity);
+SparkStatus SparkPackWindowInitialize(SparkPackWindow *window,
+    const SparkPackWindowConfig *config);
 uint64_t SparkPackWindowDenseBytes(const SparkPackWindowLayer *layer);
-SparkStatus SparkPackWindowDense(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t buffer,
+SparkStatus SparkPackWindowDense(SparkPackWindow *window,
+    const SparkPackWindowLayer *layer, uint32_t buffer,
     uint32_t tag, uint8_t **rank_base);
-void SparkPackWindowUseStage(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t stage);
-SparkStatus SparkPackWindowExpertStep(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t step,
-    uint32_t slot, uint32_t tag, uint32_t *source,
-	const uint8_t **block);
+void SparkPackWindowUseStage(SparkPackWindow *window,
+    const SparkPackWindowLayer *layer, uint32_t stage);
+SparkStatus SparkPackWindowStep(SparkPackWindow *window,
+    const SparkPackExpertStep *args, uint32_t *source,
+    const uint8_t **block);
+
+#define SparkPackWindowExpertStep(win, lay, stp, slt, tg, src, blk) \
+    SparkPackWindowStep((win), \
+        &(const SparkPackExpertStep){(lay), (stp), (slt), (tg)}, (src), (blk))
 
 #ifdef __cplusplus
 }

@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "sparkpipe/spark_weightd_worker.h"
 #include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
@@ -67,6 +70,11 @@ static void worker_free(SparkWeightdWorker *worker)
 	free(worker);
 }
 
+static SparkWeightdWorker *worker_create_state(void)
+{
+	return calloc(1u, sizeof(SparkWeightdWorker));
+}
+
 static SparkStatus worker_init_sync(SparkWeightdWorker *worker)
 {
 	if (pthread_mutex_init(&worker->mutex, 0) != 0) {
@@ -100,7 +108,7 @@ SparkStatus SparkWeightdWorkerCreate(SparkWeightdWorker **out)
 		SparkDeviceThreadInstance(&instance) != SPARK_STATUS_OK) {
 		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
 	}
-	worker = calloc(1u, sizeof(*worker));
+	worker = worker_create_state();
 	if (worker == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}

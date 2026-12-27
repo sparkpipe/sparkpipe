@@ -248,10 +248,7 @@ static void wd_free_arena_slot(SparkWeightdServer *server, uint32_t slot) {
     }
     server->resident_bytes -= resident;
     free(server->arenas[slot].experts);
-    if (server->arenas[slot].leases != 0) {
-        free(server->arenas[slot].leases->pins);
-        free(server->arenas[slot].leases);
-    }
+    SparkWeightdLeaseTableFree(server->arenas[slot].leases);
     SparkWeightdManifestDestroy(&server->arenas[slot].manifest);
     free(server->arenas[slot].needed_chunks);
     free(server->arenas[slot].created_chunks);

@@ -376,6 +376,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weightd_receipt \
     test_weightd_expert \
     test_weightd_map \
+    test_weightd_spine_lazy \
     test_expert_working_set \
     test_weightd_mesh_mock \
     test_weight_stream_links \
@@ -405,7 +406,7 @@ TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5
-TEST_NAMES += test_skl2_bundle test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
+TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
 SHELL_TESTS := \
@@ -837,6 +838,9 @@ build/sparkpipe_cli: tools/sparkpipe_cli.c | build
 
 build/sparkpipe_telemetryd: tools/sparkpipe_telemetryd.c | build
 	$(CC) $(CFLAGS) tools/sparkpipe_telemetryd.c -o $@
+
+build/test_skl2_train_bridge: tests/test_skl2_train_bridge.c skl2/train/spark_megatron_skl2_bridge.c skl2/train/spark_megatron_skl2_bridge.h | build
+	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/train tests/test_skl2_train_bridge.c skl2/train/spark_megatron_skl2_bridge.c -o $@
 
 build/test_skl2_bundle: tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c include/sparkpipe/spark_skl2_bundle.h runtime/device/nvrm/nvrm_bundle.h | build $(SKL2C_BIN)
 	$(CC) $(CFLAGS) -I. -Iinclude -Iruntime/device/nvrm tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c -o $@
@@ -2359,6 +2363,9 @@ build/test_expert_working_set: tests/test_expert_working_set.c $(RUNTIME_LIBRARY
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
 build/test_weightd_map: tests/test_weightd_map.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
+
+build/test_weightd_spine_lazy: tests/test_weightd_spine_lazy.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
 build/test_weightd_mesh_mock: tests/test_weightd_mesh_mock.c node/weightd_mesh.c tests/ibv_stub/verbs.c tests/cuda_stub/cuda_runtime_stub.c tests/ibv_stub/infiniband/verbs.h tests/ibv_stub/sys/mman.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
