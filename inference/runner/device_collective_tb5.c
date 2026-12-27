@@ -719,7 +719,7 @@ static void Tb5Abort(void *context) {
 	const uint8_t byte = 1u;
 	if ( ctx == 0 ) return;
 	atomic_store(&ctx->aborted, 1u);
-	if ( ctx->abort_pipe[1] >= 0 ) (void)write(ctx->abort_pipe[1], &byte, 1u);
+	if ( ctx->abort_pipe[1] >= 0 && write(ctx->abort_pipe[1], &byte, 1u) < 0 ) {}
 }
 SparkStatus SparkDeviceCollectiveTb5Create(SparkDeviceCollective *collective, uint32_t degree, uint32_t rank, const char *const *hosts, uint16_t base_port) {
 	Tb5Context *ctx;

@@ -566,3 +566,79 @@ def _probe_spine_memcore(
         out["shadow_mcp_http_status"] = 0
         out["shadow_mcp_error"] = str(exc)
     return out
+
+
+class Tp4MediatorCandidate:
+
+    def __init__(self, model_id, endpoint_url, family='tp4', accuracy=0.95, tok_s=180.0, cache_hit=0.85, native_tools=True, zero_bleed=True, healthy=True, ranks=4, max_temp_c=48.0):
+        self.model_id = str(model_id)
+        self.endpoint_url = str(endpoint_url)
+        self.family = str(family)
+        self.accuracy = float(accuracy)
+        self.tok_s = float(tok_s)
+        self.cache_hit = float(cache_hit)
+        self.native_tools = bool(native_tools)
+        self.zero_bleed = bool(zero_bleed)
+        self.healthy = bool(healthy)
+        self.ranks = int(ranks)
+        self.max_temp_c = float(max_temp_c)
+
+    def eligible(self, cutoff_c=93.0):
+        return self.healthy and self.native_tools and self.zero_bleed and (self.ranks >= 4) and (self.max_temp_c < cutoff_c)
+
+    def rank_key(self):
+        return (round(self.accuracy, 4), round(self.tok_s, 2), round(self.cache_hit, 4))
+
+class Tp4MediatorSlot:
+
+    def __init__(self, candidates=None, max_context_bytes=960):
+        import os as _os, threading as _th
+        self._lock = _th.RLock()
+        self.max_context_bytes = int(max_context_bytes)
+        base = list(candidates) if candidates else [Tp4MediatorCandidate('deepseek-v4.1-flash', 'http://100.123.97.61:8633', 'dsv41_flash', 0.965, 210.0, 0.9, True, True, True, 4, 45.0), Tp4MediatorCandidate('ling-3.3-flash', 'http://100.123.97.61:8634', 'ling33_flash', 0.985, 245.0, 0.92, True, True, False, 0, 44.0)]
+        self._by_id = {c.model_id: c for c in base}
+        pin = _os.environ.get('SPARKPIPE_TP4_MEDIATOR_MODEL', '').strip()
+        self._pinned = pin if pin in self._by_id else None
+        self._active_id = self._select_id()
+
+    def _select_id(self):
+        if self._pinned and self._by_id[self._pinned].eligible():
+            return self._pinned
+        elig = [c for c in self._by_id.values() if c.eligible()]
+        if not elig:
+            raise RuntimeError('no eligible TP4 tool-mediator candidate available')
+        elig.sort(key=lambda c: c.rank_key(), reverse=True)
+        return elig[0].model_id
+
+    def register_candidate(self, cand):
+        with self._lock:
+            self._by_id[cand.model_id] = cand
+            self._active_id = self._select_id()
+            return self.active_binding()
+
+    def hot_rotate(self, prefer_model_id=None):
+        with self._lock:
+            prev_id = self._active_id
+            if prefer_model_id is not None:
+                if prefer_model_id == '':
+                    self._pinned = None
+                elif prefer_model_id in self._by_id and self._by_id[prefer_model_id].eligible():
+                    self._pinned = prefer_model_id
+                else:
+                    raise RuntimeError(f'candidate {prefer_model_id!r} ineligible for TP4 mediator rotation')
+            self._active_id = self._select_id()
+            b = self.active_binding()
+            b['rotated_from'] = prev_id
+            b['rotated'] = prev_id != self._active_id
+            return b
+
+    def shield_envelope(self, raw_text):
+        b = str(raw_text or '').encode('utf-8')
+        if len(b) <= self.max_context_bytes:
+            return b.decode('utf-8', errors='replace')
+        return b[:self.max_context_bytes - 16].decode('utf-8', errors='ignore') + '...[distilled]'
+
+    def active_binding(self):
+        with self._lock:
+            c = self._by_id[self._active_id]
+            return {'active_model_id': c.model_id, 'endpoint_url': c.endpoint_url, 'family': c.family, 'rank_key': list(c.rank_key()), 'context_shield_max_bytes': self.max_context_bytes}

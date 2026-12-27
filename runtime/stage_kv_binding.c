@@ -342,28 +342,18 @@ static SparkStatus SparkStageKvBindingAttachCopier(SparkStageKvBinding *binding)
 	SparkKvPageCacheDeviceCopy hook;
 	uint32_t region;
 	SparkStatus status;
-	memset(&copy,0,sizeof(copy));
-	copy.module_tag = binding->module_tag;
-	copy.queue = binding->copy_queue;
-	copy.arena = &binding->arena;
-	copy.physical_page_count = binding->physical_page_count + binding->shared_page_count;
-	copy.region_count = binding->region_count;
-	for (region=0u; region<binding->region_count; region++) {
-		copy.regions[region].layout = binding->regions[region].layout == SPARK_STAGE_KV_REGION_PAGE_MAJOR ? SPARK_KV_DEVICE_COPY_PAGE_MAJOR : SPARK_KV_DEVICE_COPY_LAYER_MAJOR;
-		copy.regions[region].layer_count = binding->regions[region].layer_count;
-		copy.regions[region].base = SparkStageKvBindingPoolRange(binding,(uintptr_t)binding->region_base[region]);
-		copy.regions[region].layer_page_bytes = binding->regions[region].layer_page_bytes;
-		copy.regions[region].layer_stride_bytes = binding->region_layer_stride_bytes[region];
-	}
-	copy.pending_capacity = 2u * binding->resident_sequence_capacity;
+	copy = (SparkKvDeviceCopyConfiguration){ .module_tag = binding->module_tag, .queue = binding->copy_queue, .arena = &binding->arena,
+		.physical_page_count = binding->physical_page_count + binding->shared_page_count, .region_count = binding->region_count,
+		.pending_capacity = 2u * binding->resident_sequence_capacity };
+	for (region=0u; region<binding->region_count; region++)
+		copy.regions[region] = (SparkKvDeviceCopyRegion){ .layout = binding->regions[region].layout == SPARK_STAGE_KV_REGION_PAGE_MAJOR ? SPARK_KV_DEVICE_COPY_PAGE_MAJOR : SPARK_KV_DEVICE_COPY_LAYER_MAJOR,
+			.layer_count = binding->regions[region].layer_count, .base = SparkStageKvBindingPoolRange(binding,(uintptr_t)binding->region_base[region]),
+			.layer_page_bytes = binding->regions[region].layer_page_bytes, .layer_stride_bytes = binding->region_layer_stride_bytes[region] };
 	status = SparkKvDeviceCopierInitialize(&binding->copier,&copy);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	binding->copier_initialized = 1u;
-	hook.copy_page = SparkKvDeviceCopierCopyPage;
-	hook.retire_copies = SparkKvDeviceCopierRetire;
-	hook.destination_pins = SparkKvDeviceCopierDestinationPins;
-	hook.defer_free = SparkKvDeviceCopierDeferFree;
-	hook.context = &binding->copier;
+	hook = (SparkKvPageCacheDeviceCopy){ .copy_page = SparkKvDeviceCopierCopyPage, .retire_copies = SparkKvDeviceCopierRetire,
+		.destination_pins = SparkKvDeviceCopierDestinationPins, .defer_free = SparkKvDeviceCopierDeferFree, .context = &binding->copier };
 	return(SparkKvPageCacheAttachDeviceCopy(&binding->page_cache,&hook));
 }
 
@@ -765,19 +755,14 @@ static SparkStatus SparkStageKvBindingLayout(SparkStageKvBinding *binding,const 
 		fprintf(stderr,"%s kv binding refused: cannot hash the driver binary status=%s\n",binding->module_tag,SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
+	identity = (SparkStageKvLayoutIdentity){ .model_id = configuration->model_id, .model_revision = configuration->model_revision,
+		.expert_codec = configuration->expert_codec, .kv_codec = configuration->kv_codec, .context_shard = configuration->context_shard,
+		.block_token_count = binding->block_token_count, .region_count = binding->region_count, .page_bytes = binding->page_bytes,
+		.state_page_bytes = binding->page_cache.state_store != 0 ? binding->page_cache.state_store->page_bytes : 0u };
 	memset(identity.driver_sha256,1,SPARK_SHA256_DIGEST_BYTES);
-	identity.model_id = configuration->model_id;
-	identity.model_revision = configuration->model_revision;
 	memcpy(identity.pack_sha256,configuration->pack_sha256,SPARK_SHA256_DIGEST_BYTES);
 	memcpy(identity.contract_sha256,configuration->contract_sha256,SPARK_SHA256_DIGEST_BYTES);
-	identity.expert_codec = configuration->expert_codec;
-	identity.kv_codec = configuration->kv_codec;
-	identity.context_shard = configuration->context_shard;
-	identity.block_token_count = binding->block_token_count;
-	identity.region_count = binding->region_count;
 	memcpy(identity.regions,binding->regions,sizeof(identity.regions));
-	identity.page_bytes = binding->page_bytes;
-	identity.state_page_bytes = binding->page_cache.state_store != 0 ? binding->page_cache.state_store->page_bytes : 0u;
 	status = SparkStageKvLayoutDigest(&identity,binding->layout_sha256,&invalid);
 	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"%s kv binding refused: layout digest input %s is invalid\n",binding->module_tag,invalid != 0 ? invalid : "identity");
@@ -816,11 +801,11 @@ static SparkStatus SparkStageKvBindingAttachSnapshot(SparkStageKvBinding *bindin
 {
 	uint64_t matching = 0u,foreign = 0u;
 	SparkStatus status;
-	binding->snapshot_links = (SparkKvPageCacheSnapshotLink *)calloc(binding->pages_per_sequence,sizeof(*binding->snapshot_links));
-	binding->snapshot_pending = (uint32_t *)calloc(binding->logical_page_count,sizeof(*binding->snapshot_pending));
+	binding->snapshot_links = calloc(binding->pages_per_sequence,sizeof(*binding->snapshot_links));
+	binding->snapshot_pending = calloc(binding->logical_page_count,sizeof(*binding->snapshot_pending));
 	if ( binding->page_cache.state_store != 0 )
 		binding->snapshot_state = (uint8_t *)malloc((size_t)binding->page_cache.state_store->page_bytes);
-	binding->save_order = (SparkKvPageCacheSaveOrder *)calloc(binding->logical_page_count,sizeof(*binding->save_order));
+	binding->save_order = calloc(binding->logical_page_count,sizeof(*binding->save_order));
 	status = SparkStageKvBindingPin(binding,&binding->snapshot_page,binding->page_bytes);
 	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"%s kv binding refused: cannot pin snapshot page status=%s\n",binding->module_tag,SparkStatusToString(status));
@@ -831,15 +816,10 @@ static SparkStatus SparkStageKvBindingAttachSnapshot(SparkStageKvBinding *bindin
 		fprintf(stderr,"%s kv binding refused: cannot allocate snapshot buffers\n",binding->module_tag);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	memset(&binding->snapshot,0,sizeof(binding->snapshot));
-	binding->snapshot.store = &binding->snapshot_store;
+	binding->snapshot = (SparkKvPageCacheSnapshot){ .store = &binding->snapshot_store, .page_capacity = binding->pages_per_sequence,
+		.links = binding->snapshot_links, .page = binding->snapshot_page.host, .state = binding->snapshot_state,
+		.pending_terminals = binding->snapshot_pending, .pending_capacity = binding->logical_page_count };
 	memcpy(binding->snapshot.layout_sha256,binding->layout_sha256,SPARK_SHA256_DIGEST_BYTES);
-	binding->snapshot.page_capacity = binding->pages_per_sequence;
-	binding->snapshot.links = binding->snapshot_links;
-	binding->snapshot.page = (uint8_t *)binding->snapshot_page.host;
-	binding->snapshot.state = binding->snapshot_state;
-	binding->snapshot.pending_terminals = binding->snapshot_pending;
-	binding->snapshot.pending_capacity = binding->logical_page_count;
 	status = SparkKvPageCacheAttachSnapshot(&binding->page_cache,&binding->snapshot);
 	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"%s kv binding refused: snapshot attach status=%s\n",binding->module_tag,SparkStatusToString(status));
@@ -889,18 +869,19 @@ static const char *SparkStageKvBindingMissingIdentity(const SparkStageKvConfigur
 
 static SparkStatus SparkStageKvBindingAllocateStates(SparkStageKvBinding *binding)
 {
-	binding->lane_state_slots = (SparkDeviceBuffer *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_state_slots));
-	binding->lane_staged_in_map = (uint8_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_staged_in_map));
-	binding->lane_state_use_epoch = (uint64_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_state_use_epoch));
-	binding->lane_state_in_use = (uint32_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_state_in_use));
-	binding->state_staging = (uint8_t *)malloc((size_t)binding->recurrent.lane_bytes);
-	binding->lane_state_flags = (uint8_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_state_flags));
-	binding->lane_held_digests = (uint8_t *)calloc(binding->resident_sequence_capacity,SPARK_KV_PAGE_STORE_DIGEST_BYTES);
-	binding->lane_held_pages = (uint32_t *)malloc((size_t)binding->resident_sequence_capacity * sizeof(*binding->lane_held_pages));
-	binding->lane_held_generations = (uint64_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_held_generations));
-	binding->lane_staged_pages = (uint32_t *)malloc((size_t)binding->resident_sequence_capacity * sizeof(*binding->lane_staged_pages));
-	binding->lane_staged_generations = (uint64_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_staged_generations));
-	binding->lane_staged_sequences = (uint64_t *)calloc(binding->resident_sequence_capacity,sizeof(*binding->lane_staged_sequences));
+	const uint32_t cap = binding->resident_sequence_capacity;
+	binding->lane_state_slots = calloc(cap,sizeof(*binding->lane_state_slots));
+	binding->lane_staged_in_map = calloc(cap,sizeof(*binding->lane_staged_in_map));
+	binding->lane_state_use_epoch = calloc(cap,sizeof(*binding->lane_state_use_epoch));
+	binding->lane_state_in_use = calloc(cap,sizeof(*binding->lane_state_in_use));
+	binding->state_staging = malloc((size_t)binding->recurrent.lane_bytes);
+	binding->lane_state_flags = calloc(cap,sizeof(*binding->lane_state_flags));
+	binding->lane_held_digests = calloc(cap,SPARK_KV_PAGE_STORE_DIGEST_BYTES);
+	binding->lane_held_pages = malloc((size_t)cap * sizeof(*binding->lane_held_pages));
+	binding->lane_held_generations = calloc(cap,sizeof(*binding->lane_held_generations));
+	binding->lane_staged_pages = malloc((size_t)cap * sizeof(*binding->lane_staged_pages));
+	binding->lane_staged_generations = calloc(cap,sizeof(*binding->lane_staged_generations));
+	binding->lane_staged_sequences = calloc(cap,sizeof(*binding->lane_staged_sequences));
 	if ( binding->lane_state_slots == 0 || binding->lane_staged_in_map == 0 ||
 		binding->lane_state_use_epoch == 0 || binding->lane_state_in_use == 0 ||
 		binding->state_staging == 0 || binding->lane_state_flags == 0 ||
@@ -929,19 +910,11 @@ static SparkStatus SparkStageKvBindingAllocateStates(SparkStageKvBinding *bindin
 
 static SparkStatus SparkStageKvBindingAttachStates(SparkStageKvBinding *binding,const SparkStageKvConfiguration *configuration)
 {
-	SparkKvPageStoreConfiguration store;
 	SparkStatus status;
-	memset(&store,0,sizeof(store));
-	store.abi_version = SPARK_KV_PAGE_STORE_ABI_VERSION;
-	store.descriptor_bytes = SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES;
-	store.flags = SPARK_KV_PAGE_STORE_FLAG_MEMORY;
-	store.logical_page_capacity = binding->logical_page_count;
-	store.transfer_capacity = 1u;
-	store.page_bytes = binding->recurrent.lane_bytes;
-	store.maximum_backing_bytes = (uint64_t)binding->state_slot_count * binding->recurrent.lane_bytes;
-	store.backing_path = "sparkpipe-kv-recurrent-state";
-	store.staging_address = binding->state_staging;
-	store.staging_bytes = binding->recurrent.lane_bytes;
+	SparkKvPageStoreConfiguration store = { .abi_version = SPARK_KV_PAGE_STORE_ABI_VERSION, .descriptor_bytes = SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES,
+		.flags = SPARK_KV_PAGE_STORE_FLAG_MEMORY, .logical_page_capacity = binding->logical_page_count, .transfer_capacity = 1u,
+		.page_bytes = binding->recurrent.lane_bytes, .maximum_backing_bytes = (uint64_t)binding->state_slot_count * binding->recurrent.lane_bytes,
+		.backing_path = "sparkpipe-kv-recurrent-state", .staging_address = binding->state_staging, .staging_bytes = binding->recurrent.lane_bytes };
 	if ( configuration->recurrent.checkpoint_token_count == 0u || configuration->recurrent.checkpoint_token_count % binding->block_token_count != 0u ) {
 		fprintf(stderr,"%s kv binding refused: recurrent checkpoints need a checkpoint stride that is a whole number of %u-token pages, got %u, so long conversations would keep no resume point older than the newest %u\n",
 			binding->module_tag,binding->block_token_count,configuration->recurrent.checkpoint_token_count,SPARK_KV_PAGE_CACHE_RECENT_STATES);
@@ -3021,6 +2994,17 @@ static SparkStatus SparkStageKvBindingApplyCompletion(SparkStageKvBinding *bindi
 	return(result);
 }
 
+static void StageKvZeroStaging(SparkStageKvBinding *binding,const uint32_t *indices,uint32_t count)
+{
+	const size_t stride = (size_t)binding->recurrent.lane_bytes;
+	uint32_t lane;
+	if ( binding->lane_state_slots == 0 || stride == 0u )
+		return;
+	for (lane=0u; lane<count; lane++)
+		if ( indices[lane] < binding->resident_sequence_capacity && binding->lane_state_slots[indices[lane]].host != 0 )
+			memset(binding->lane_state_slots[indices[lane]].host,0,stride);
+}
+
 static SparkStatus SparkStageKvBindingPublishStates(SparkStageKvBinding *binding,const uint32_t *indices,uint32_t lane_count,uint64_t *held)
 {
 	SparkStatus status,result;
@@ -3051,6 +3035,7 @@ static SparkStatus SparkStageKvBindingPublishStates(SparkStageKvBinding *binding
 	if ( raced == 0u )
 		SparkStageKvPersistCheckpoints(binding,indices,lane_count,status != SPARK_STATUS_OK ? status : result);
 	SparkStageKvClearSlotStates(binding,indices,lane_count,SPARK_STAGE_KV_LANE_STATE_CAPTURED | SPARK_STAGE_KV_LANE_STATE_RESTORE_READY);
+	StageKvZeroStaging(binding,indices,lane_count);
 	SPARK_RETURN(status != SPARK_STATUS_OK ? status : result);
 }
 
@@ -3105,14 +3090,9 @@ SparkStatus SparkStageKvBindingPublishFrame(SparkStageKvBinding *binding,SparkMo
 	}
 	free(indices);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	memset(&completion,0,sizeof(completion));
-	completion.status = SPARK_STATUS_OK;
-	completion.request_id = frame->request_id;
-	completion.sequence_id = frame->sequence_id;
-	completion.sequence_position = frame->sequence_position;
-	completion.program_id = frame->program_id;
-	completion.driver_dispatch_slot = frame->driver_dispatch_slot;
-	completion.residency = frame->residency;
+	completion = (SparkModelDriverCompletion){ .status = SPARK_STATUS_OK, .request_id = frame->request_id,
+		.sequence_id = frame->sequence_id, .sequence_position = frame->sequence_position, .program_id = frame->program_id,
+		.driver_dispatch_slot = frame->driver_dispatch_slot, .residency = frame->residency };
 	frame->completion_function(frame->completion_context,&completion);
 	return(SPARK_STATUS_OK);
 }
@@ -3676,14 +3656,8 @@ SparkStatus SparkStageKvBindingSampleCounters(SparkStageKvBinding *binding,Spark
 	SparkStageKvBindingCounters sample;
 	if ( binding == 0 || counters == 0 || binding->sync_initialized == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	memset(&sample,0,sizeof(sample));
 	(void)pthread_mutex_lock(&binding->completion_mutex);
-	sample.entry_count = binding->counters.entry_count;
-	sample.entry_total_ns = binding->counters.entry_total_ns;
-	sample.entry_max_ns = binding->counters.entry_max_ns;
-	sample.completion_count = binding->counters.completion_count;
-	sample.completion_queue_total_ns = binding->counters.completion_queue_total_ns;
-	sample.completion_queue_max_ns = binding->counters.completion_queue_max_ns;
+	sample = binding->counters;
 	(void)pthread_mutex_unlock(&binding->completion_mutex);
 	(void)pthread_mutex_lock(&binding->mutex);
 	memcpy(sample.lock_sites,binding->counters.lock_sites,sizeof(sample.lock_sites));
