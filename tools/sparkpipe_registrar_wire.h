@@ -22,9 +22,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "sparkpipe_registrar_hmac.h"
+
 #define SPARK_REGISTRAR_MAX_MEMBERS 64
 #define SPARK_REGISTRAR_MAX_CONNS 160
-#define SPARK_REGISTRAR_MSG_MAX 256
+#define SPARK_REGISTRAR_MSG_MAX 320
 #define SPARK_REGISTRAR_MAX_STALE 16
 #define SPARK_REGISTRAR_WIRE "SPGA"
 #define SPARK_REGISTRAR_GO_WIRE "SPGG"
@@ -51,6 +53,11 @@ static struct {
     int64_t timeout_ms, announce_ms, term_wait_ms;
     char deployment_cwd[4096];
     char daemon_name[256];
+    char bind_host[256];
+    char key_file[1024];
+    int32_t allow_wildcard;
+    uint8_t hmac_key[32];
+    size_t hmac_key_len;
 } cfg;
 
 static struct {
@@ -64,7 +71,7 @@ static struct {
     uint64_t unexpected_seen;
     int32_t go_received, go_from;
     uint64_t go_sent;
-    int32_t ready_logged, listen_fd;
+    int32_t ready_logged, auth_reject_logged, listen_fd;
     conn conns[SPARK_REGISTRAR_MAX_CONNS];
     stale_entry stale[SPARK_REGISTRAR_MAX_STALE];
     int32_t stale_count;
@@ -243,6 +250,14 @@ static int32_t parse_string_flag(
         raw->subset_csv = val;
         return 1;
     }
+    if (strcmp(a, "--bind") == 0) {
+        snprintf(cfg.bind_host, sizeof(cfg.bind_host), "%s", val);
+        return 1;
+    }
+    if (strcmp(a, "--hmac-key-file") == 0) {
+        snprintf(cfg.key_file, sizeof(cfg.key_file), "%s", val);
+        return 1;
+    }
     return 0;
 }
 
@@ -291,9 +306,16 @@ static void parse_args(int32_t argc, char **argv)
     cfg.timeout_ms = 120000;
     cfg.announce_ms = 250;
     cfg.term_wait_ms = 15000;
+    const char *bind_env = getenv("SPARK_REGISTRAR_BIND");
     snprintf(cfg.daemon_name, sizeof(cfg.daemon_name), "sparkpipe_model_residentd");
+    if (bind_env != NULL && bind_env[0] != '\0')
+        snprintf(cfg.bind_host, sizeof(cfg.bind_host), "%s", bind_env);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
+        if (strcmp(a, "--allow-wildcard-bind") == 0) {
+            cfg.allow_wildcard = 1;
+            continue;
+        }
         if (i + 1 < argc &&
             (parse_numeric_flag(a, argv[i + 1], &raw) ||
              parse_string_flag(a, argv[i + 1], &raw))) {
@@ -315,20 +337,81 @@ static int32_t set_nonblocking(int32_t fd)
     return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
+static int32_t read_trimmed_secret(const char *path, char *out, size_t cap)
+{
+    FILE *fp = fopen(path, "r");
+    char *got;
+    size_t len;
+    if (fp == NULL) return -1;
+    got = fgets(out, (int32_t)cap, fp);
+    fclose(fp);
+    if (got == NULL) return -1;
+    len = strlen(out);
+    while (len > 0u && (out[len - 1u] == '\n' || out[len - 1u] == '\r' || out[len - 1u] == ' '))
+        out[--len] = '\0';
+    return len > 0u ? 0 : -1;
+}
+
+static void store_hmac_secret(const char *raw_secret)
+{
+    size_t len = strlen(raw_secret);
+    cfg.hmac_key_len = len > 32u ? 32u : len;
+    memset(cfg.hmac_key, 0, sizeof(cfg.hmac_key));
+    memcpy(cfg.hmac_key, raw_secret, cfg.hmac_key_len);
+}
+
+static void load_hmac_key(void)
+{
+    char secret_buf[256];
+    const char *env_key = getenv("SPARK_REGISTRAR_HMAC_KEY");
+    const char *key_path = cfg.key_file[0] != '\0' ? cfg.key_file : getenv("SPARK_REGISTRAR_KEY_FILE");
+    if (key_path != NULL && key_path[0] != '\0') {
+        if (read_trimmed_secret(key_path, secret_buf, sizeof(secret_buf)) != 0)
+            die_usage("cannot read HMAC key file");
+        store_hmac_secret(secret_buf);
+        return;
+    }
+    if (env_key != NULL && env_key[0] != '\0') {
+        store_hmac_secret(env_key);
+        return;
+    }
+    if (read_trimmed_secret("/proc/sys/kernel/random/boot_id", secret_buf, sizeof(secret_buf)) == 0 ||
+        read_trimmed_secret("/etc/machine-id", secret_buf, sizeof(secret_buf)) == 0) {
+        store_hmac_secret(secret_buf);
+        return;
+    }
+    die_usage("per-boot HMAC key unavailable");
+}
+
+static void resolve_bind_addr(struct sockaddr_in *addr_out)
+{
+    const char *target = cfg.bind_host[0] != '\0' ? cfg.bind_host : cfg.hosts[cfg.rank];
+    struct addrinfo hints;
+    struct addrinfo *res = NULL;
+    char port_text[16];
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    snprintf(port_text, sizeof(port_text), "%d", cfg.ports[cfg.rank]);
+    if (getaddrinfo(target, port_text, &hints, &res) != 0 || res == NULL)
+        die_usage("cannot resolve bind address");
+    memcpy(addr_out, res->ai_addr, sizeof(*addr_out));
+    freeaddrinfo(res);
+    if (!cfg.allow_wildcard && ntohl(addr_out->sin_addr.s_addr) == INADDR_ANY)
+        die_usage("wildcard 0.0.0.0 bind refused");
+}
+
 static void open_listen(void)
 {
     int32_t one = 1;
     struct sockaddr_in addr;
+    resolve_bind_addr(&addr);
     st.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (st.listen_fd < 0) {
         log_line("fatal socket errno=%d", errno);
         exit(2);
     }
     setsockopt(st.listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons((uint16_t)cfg.ports[cfg.rank]);
     if (bind(st.listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         log_line("fatal bind port=%d errno=%d",
             cfg.ports[cfg.rank], errno);
@@ -360,12 +443,21 @@ static void conn_close(conn *c)
     c->deadline_ms = 0;
 }
 
+static void sign_and_frame(const char *payload, char *out, size_t out_size)
+{
+    char mac_hex[65];
+    registrar_mac_hex(cfg.hmac_key, cfg.hmac_key_len, payload, strlen(payload), mac_hex);
+    snprintf(out, out_size, "%s %s\n", payload, mac_hex);
+}
+
 static void compose_announce(char *out, size_t out_size)
 {
-    snprintf(out, out_size,
-        "%s %d %016" PRIx64 " %" PRId64 " %d\n",
+    char payload[192];
+    snprintf(payload, sizeof(payload),
+        "%s %d %016" PRIx64 " %" PRId64 " %d",
         SPARK_REGISTRAR_WIRE, cfg.rank, st.my_view,
         (int64_t)st.my_stale_pid, st.my_stale_immune);
+    sign_and_frame(payload, out, out_size);
 }
 
 static void record_peer_announce(
@@ -421,24 +513,51 @@ static void merge_announce(
     if (rank != cfg.rank) record_peer_announce(rank, view, stale_pid, immune);
 }
 
-static void parse_line(const char *line)
+static void log_auth_reject_once(const char *reason)
+{
+    if (st.auth_reject_logged) return;
+    st.auth_reject_logged = 1;
+    log_line("auth_reject rank=%d reason=%s", cfg.rank, reason);
+}
+
+static void dispatch_verified_line(const char *payload)
 {
     uint64_t view = 0u;
-    int32_t rank = -1, immune = 0;
+    int32_t rank = -1, immune = 0, from = -1;
     int64_t pid = 0;
-    int32_t from = -1;
-    if (sscanf(line,
-            SPARK_REGISTRAR_WIRE " %d %" SCNx64 " %" SCNd64 " %d",
-            &rank, &view, &pid, &immune) == 4) {
+    char extra = '\0';
+    if (sscanf(payload,
+            SPARK_REGISTRAR_WIRE " %d %" SCNx64 " %" SCNd64 " %d%c",
+            &rank, &view, &pid, &immune, &extra) == 4) {
         merge_announce(rank, view, (pid_t)pid, immune);
         return;
     }
-    if (sscanf(line, SPARK_REGISTRAR_GO_WIRE " %d", &from) == 1) {
+    if (sscanf(payload, SPARK_REGISTRAR_GO_WIRE " %d%c", &from, &extra) == 1) {
         if (!st.go_received) {
             st.go_received = 1;
             st.go_from = from;
         }
     }
+}
+
+static void parse_line(const char *line)
+{
+    const char *sep = strrchr(line, ' ');
+    size_t payload_len = (sep != NULL && sep > line) ? (size_t)(sep - line) : 0u;
+    char expected_mac[65];
+    char payload[224];
+    if (payload_len == 0u || payload_len >= sizeof(payload) || strlen(sep + 1) != 64u) {
+        log_auth_reject_once("missing_hmac");
+        return;
+    }
+    registrar_mac_hex(cfg.hmac_key, cfg.hmac_key_len, line, payload_len, expected_mac);
+    if (!registrar_verify_mac(sep + 1, expected_mac)) {
+        log_auth_reject_once("invalid_hmac");
+        return;
+    }
+    memcpy(payload, line, payload_len);
+    payload[payload_len] = '\0';
+    dispatch_verified_line(payload);
 }
 
 static int32_t dial_peer(int32_t peer_rank, int64_t deadline_ms, conn *c)
