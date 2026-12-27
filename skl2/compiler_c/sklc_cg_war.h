@@ -77,9 +77,6 @@ static void war_ctx_alloc_smem(SmemWarCtx *c) {
 
 static void war_ctx_init(SmemWarCtx *c, KernelCompiler *kc) {
     memset(c, 0, sizeof(*c));
-    if (kc->smem.len > 32u) {
-        skl2_fail(kc->err, "E_COMPLEXITY", kc->file, 1, "shared symbol count %zu exceeds 32", kc->smem.len);
-    }
     c->kc = kc;
     c->ns = kc->smem.len;
     c->nb0 = 1u;
@@ -132,8 +129,7 @@ static void war_scan_block(SmemWarCtx *c, size_t b) {
     for (i = c->g.blk_s[b]; i < c->g.blk_e[b]; ++i) {
         const CodeOp *op = c->kc->ops[i];
         uint32_t sym = (op->f >> 2u) & 63u;
-        int32_t st_ld = op->kind == OP_LDGSTS128 || op->kind == OP_LDGSTS32;
-        int32_t is_st = op->kind == OP_STS || st_ld || op->kind == OP_UTMALDG_2D;
+        int32_t is_st = op->kind == OP_STS || op->kind == OP_LDGSTS128 || op->kind == OP_LDGSTS32;
         if (op->kind == OP_BAR_SYNC || op->kind == OP_UCGABAR_WAIT) {
             c->bhas_bar[b] = 1u;
         }
@@ -514,8 +510,7 @@ static int32_t war_step_smem_blk(SmemWarCtx *c, size_t b, size_t ph) {
         uint32_t sym = (op->f >> 2u) & 63u;
         int32_t md = war_op_mode(c, op, sym, tsh);
         int32_t is_ld = op->kind == OP_LDS_W || op->kind == OP_LDSM_X4 || op->kind == OP_LDSM_X2;
-        int32_t st_ld = op->kind == OP_LDGSTS128 || op->kind == OP_LDGSTS32;
-        int32_t is_st = op->kind == OP_STS || st_ld || op->kind == OP_UTMALDG_2D;
+        int32_t is_st = op->kind == OP_STS || op->kind == OP_LDGSTS128 || op->kind == OP_LDGSTS32;
         if (op->kind == OP_BAR_SYNC || op->kind == OP_UCGABAR_WAIT) {
             war_step_bar(c, &loc);
         } else if (is_ld) {

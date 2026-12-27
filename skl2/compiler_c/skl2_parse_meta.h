@@ -3,7 +3,6 @@ typedef struct {
     const Skl2Map *env;
     char *errbuf;
     size_t errcap;
-    uint32_t depth;
 } MetaEvalCtx;
 
 static int32_t eval_meta_ctx(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2MetaVal *out);
@@ -298,55 +297,42 @@ static int32_t eval_meta_bin(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2Meta
     return meta_set_err_op(ctx, "non-const bin op ", e->op);
 }
 
-static int32_t eval_meta_compound(const MetaEvalCtx *sub, const Skl2Expr *e, Skl2MetaVal *out) {
-    if (e->kind == EXPR_IDENT) {
-        return eval_meta_ident(sub, e->sval, out);
-    }
-    if (e->kind == EXPR_FIELD) {
-        return eval_meta_field(sub, e, out);
-    }
-    if (e->kind == EXPR_UN) {
-        return eval_meta_unary(sub, e, out);
-    }
-    if (e->kind == EXPR_TERNARY) {
-        Skl2MetaVal cv;
-        if (!eval_meta_ctx(sub, e->a, &cv)) {
-            return 0;
-        }
-        return eval_meta_ctx(sub, skl2_meta_truthy(&cv) ? e->b : e->c, out);
-    }
-    if (e->kind == EXPR_BIN) {
-        return eval_meta_bin(sub, e, out);
-    }
-    return meta_set_err(sub, "non-const expr");
-}
-
 static int32_t eval_meta_ctx(const MetaEvalCtx *ctx, const Skl2Expr *e, Skl2MetaVal *out) {
     memset(out, 0, sizeof(*out));
     if (e == NULL) {
         return meta_set_err(ctx, "null expr");
     }
-    if (ctx->depth > SKL2_MAX_AST_DEPTH) {
-        return meta_set_err(ctx, "meta expression nesting exceeds 128 levels");
-    }
-    if (e->kind == EXPR_INT) {
+    switch (e->kind) {
+    case EXPR_INT:
         out->kind = META_INT;
         out->ival = e->ival;
         out->is_u64 = e->is_u64;
         out->explicit_u = e->explicit_u;
         return 1;
-    }
-    if (e->kind == EXPR_FLOAT) {
+    case EXPR_FLOAT:
         out->kind = META_FLOAT;
         out->fval = e->fval;
         return 1;
-    }
-    if (e->kind == EXPR_STR) {
+    case EXPR_STR:
         out->kind = META_STR;
         out->sval = e->sval;
         return 1;
+    case EXPR_IDENT:
+        return eval_meta_ident(ctx, e->sval, out);
+    case EXPR_FIELD:
+        return eval_meta_field(ctx, e, out);
+    case EXPR_UN:
+        return eval_meta_unary(ctx, e, out);
+    case EXPR_TERNARY: {
+        Skl2MetaVal cv;
+        if (!eval_meta_ctx(ctx, e->a, &cv)) {
+            return 0;
+        }
+        return eval_meta_ctx(ctx, skl2_meta_truthy(&cv) ? e->b : e->c, out);
     }
-    MetaEvalCtx sub = *ctx;
-    sub.depth = ctx->depth + 1u;
-    return eval_meta_compound(&sub, e, out);
+    case EXPR_BIN:
+        return eval_meta_bin(ctx, e, out);
+    default:
+        return meta_set_err(ctx, "non-const expr");
+    }
 }

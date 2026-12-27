@@ -8,13 +8,6 @@
 #define CR(st, w, r) isa_ctrl_bits((st), 0, 7u, 7u, (w), (r))
 #define C0(st, w) CR((st), (w), 0u)
 
-#define HU(i) ((uint32_t)a_[(i)])
-#define HI(i) ((int32_t)a_[(i)])
-#define HS(i) ((int64_t)a_[(i)])
-#define U_(i) ((uint32_t)in->u[(i)])
-#define I_(i) ((int32_t)in->u[(i)])
-#define S_(i) ((int64_t)in->u[(i)])
-
 static uint64_t pred_bits(uint32_t pred, int32_t neg)
 {
     return ((uint64_t)(neg ? 1u : 0u) << 3u) | (uint64_t)(pred & 0x7u);
@@ -34,14 +27,8 @@ uint32_t isa_f32_bits(double value)
     return bits;
 }
 
-uint64_t isa_ctrl_pack(const uint32_t *c_)
+uint64_t isa_ctrl_bits(uint32_t stall, int32_t yield_flag, uint32_t wr, uint32_t rd, uint32_t wait, uint32_t reuse)
 {
-    uint32_t stall = (uint32_t)c_[0];
-    int32_t yield_flag = (int32_t)c_[1];
-    uint32_t wr = (uint32_t)c_[2];
-    uint32_t rd = (uint32_t)c_[3];
-    uint32_t wait = (uint32_t)c_[4];
-    uint32_t reuse = (uint32_t)c_[5];
     if (stall == 0u || stall > 11u) {
         yield_flag = 1;
     }
@@ -50,504 +37,789 @@ uint64_t isa_ctrl_pack(const uint32_t *c_)
         | (((uint64_t)(wait & 0x3Fu)) << 52u) | (((uint64_t)(reuse & 0xFu)) << 58u);
 }
 
-static Skl2Insn isa_hlp_sr(const uint64_t *a_)
+static Skl2Insn enc_s2(uint64_t opc, uint32_t d, uint32_t sr, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return mk(a_[0] | B8(HU(1), 16), B8(HU(2), 8) | CTRL(HU(4), HU(3), 7u, HU(5)));
+    return mk(opc | B8(d, 16), B8(sr, 8) | CTRL(st, wr, 7u, w));
 }
 
-static Skl2Insn isa_hlp_mov(const uint64_t *a_)
+static Skl2Insn enc_mov(uint64_t opc, uint64_t hi, uint32_t rd, uint64_t op2, uint32_t pred, int32_t neg, uint32_t st,
+    uint32_t w)
 {
-    return mk(a_[0] | PRED(HU(4), HI(5)) | B8(HU(2), 16) | (a_[3] << 32u), a_[1] | C0(HU(6), HU(7)));
+    return mk(opc | PRED(pred, neg) | B8(rd, 16) | (op2 << 32u), hi | C0(st, w));
 }
 
-static Skl2Insn isa_hlp_rr(const uint64_t *a_)
+static Skl2Insn enc_rr(uint64_t opc, uint64_t hi, uint32_t rd, uint32_t rb, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return mk(a_[0] | B8(HU(2), 16) | B8(HU(3), 32), a_[1] | CTRL(HU(5), HU(4), 7u, HU(6)));
+    return mk(opc | B8(rd, 16) | B8(rb, 32), hi | CTRL(st, wr, 7u, w));
 }
 
-static Skl2Insn isa_hlp_iadd(const uint64_t *a_)
+static Skl2Insn enc_iadd3(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint32_t rc, int32_t neg_a,
+    int32_t neg_b, uint32_t pred, int32_t neg, uint32_t st, uint32_t w, uint32_t r)
 {
-    uint64_t lo = a_[0] | PRED(HU(7), HI(8)) | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u) | (HI(6)
-        ? (1ull << 63u) : 0ull);
-    uint64_t hi = 0x07FFE000ull | B8(HU(4), 0) | (HI(5) ? (1ull << 8u) : 0ull) | isa_ctrl_bits(HU(9), 0, 7u,
-        7u, HU(10), HU(11));
+    uint64_t lo = opc | PRED(pred, neg) | B8(rd, 16) | B8(ra, 24) | (op2 << 32u) | (neg_b ? (1ull << 63u) : 0ull);
+    uint64_t hi = 0x07FFE000ull | B8(rc, 0) | (neg_a ? (1ull << 8u) : 0ull) | isa_ctrl_bits(st, 0, 7u, 7u, w, r);
     return mk(lo, hi);
 }
 
-static Skl2Insn isa_hlp_imad(const uint64_t *a_)
+static Skl2Insn enc_imad(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint32_t rc, uint32_t st, uint32_t w,
+    uint32_t r)
 {
-    return mk(a_[0] | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), 0x078E0000ull | B8(HU(4), 0)
-        | isa_ctrl_bits(HU(5), 0, 7u, 7u, HU(6), HU(7)));
+    return mk(opc | B8(rd, 16) | B8(ra, 24) | (op2 << 32u),
+        0x078E0000ull | B8(rc, 0) | isa_ctrl_bits(st, 0, 7u, 7u, w, r));
 }
 
-static Skl2Insn isa_hlp_shf(const uint64_t *a_)
+static Skl2Insn enc_shf(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint64_t hi, uint32_t rc, uint32_t st,
+    uint32_t w, uint32_t r)
 {
-    return mk(a_[0] | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), a_[4] | B8(HU(5), 0)
-        | isa_ctrl_bits(HU(6), 0, 7u, 7u, HU(7), HU(8)));
+    return mk(opc | B8(rd, 16) | B8(ra, 24) | (op2 << 32u), hi | B8(rc, 0) | isa_ctrl_bits(st, 0, 7u, 7u, w, r));
 }
 
-static Skl2Insn isa_hlp_lop(const uint64_t *a_)
+static Skl2Insn enc_lop3(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint32_t rc, uint32_t lut, uint32_t pd,
+    uint32_t st, uint32_t w, uint32_t r)
 {
-    uint64_t hi = 0x07800000ull | (((uint64_t)(HU(6) & 0x7u)) << 17u) | B8(HU(5), 8) | B8(HU(4), 0)
-        | isa_ctrl_bits(HU(7), 0, 7u, 7u, HU(8), HU(9));
-    return mk(a_[0] | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), hi);
+    uint64_t hi = 0x07800000ull | (((uint64_t)(pd & 0x7u)) << 17u) | B8(lut, 8) | B8(rc, 0)
+        | isa_ctrl_bits(st, 0, 7u, 7u, w, r);
+    return mk(opc | B8(rd, 16) | B8(ra, 24) | (op2 << 32u), hi);
 }
 
-static Skl2Insn isa_hlp_isetp(const uint64_t *a_)
+static Skl2Insn enc_isetp(uint64_t opc, uint32_t pd, uint32_t ra, uint64_t op2, uint32_t cmp_op, int32_t is_u,
+    uint32_t st, uint32_t w, uint32_t r)
 {
-    uint64_t hi = 0x03F00070ull | (((uint64_t)(HU(1) & 0x7u)) << 17u) | (((uint64_t)(HU(4) & 0x7u)) << 12u)
-        | ((HI(5) ? 0ull : 1ull) << 9u) | isa_ctrl_bits(HU(6), 0, 7u, 7u, HU(7), HU(8));
-    return mk(a_[0] | B8(HU(2), 24) | (a_[3] << 32u), hi);
+    uint64_t hi = 0x03F00070ull | (((uint64_t)(pd & 0x7u)) << 17u) | (((uint64_t)(cmp_op & 0x7u)) << 12u)
+        | ((is_u ? 0ull : 1ull) << 9u) | isa_ctrl_bits(st, 0, 7u, 7u, w, r);
+    return mk(opc | B8(ra, 24) | (op2 << 32u), hi);
 }
 
-static Skl2Insn isa_hlp_fsetp(const uint64_t *a_)
+static Skl2Insn enc_fsetp(uint64_t opc, uint32_t pd, uint32_t ra, uint64_t op2, uint32_t cmp_op, uint32_t st,
+    uint32_t w, uint32_t r)
 {
-    uint64_t hi = 0x03F00000ull | (((uint64_t)(HU(1) & 0x7u)) << 17u) | (((uint64_t)(HU(4) & 0xFu)) << 12u)
-        | CR(HU(5), HU(6), HU(7));
-    return mk(a_[0] | B8(HU(2), 24) | (a_[3] << 32u), hi);
+    uint64_t hi = 0x03F00000ull | (((uint64_t)(pd & 0x7u)) << 17u) | (((uint64_t)(cmp_op & 0xFu)) << 12u)
+        | CR(st, w, r);
+    return mk(opc | B8(ra, 24) | (op2 << 32u), hi);
 }
 
-static Skl2Insn isa_hlp_sel(const uint64_t *a_)
+static Skl2Insn enc_sel(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint32_t sp, int32_t neg_sp, uint32_t st,
+    uint32_t w, uint32_t r)
 {
-    uint64_t hi = (((uint64_t)(HI(5) ? 1u : 0u)) << 26u) | (((uint64_t)(HU(4) & 0x7u)) << 23u) | CR(HU(6),
-        HU(7), HU(8));
-    return mk(a_[0] | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), hi);
+    uint64_t hi = (((uint64_t)(neg_sp ? 1u : 0u)) << 26u) | (((uint64_t)(sp & 0x7u)) << 23u) | CR(st, w, r);
+    return mk(opc | B8(rd, 16) | B8(ra, 24) | (op2 << 32u), hi);
 }
 
-static Skl2Insn isa_hlp_ffma(const uint64_t *a_)
+static Skl2Insn enc_ffma(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint32_t rc, uint32_t pred, int32_t neg,
+    uint32_t st, uint32_t w, uint32_t reuse)
 {
-    return mk(a_[0] | PRED(HU(5), HI(6)) | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), B8(HU(4), 0)
-        | CR(HU(7), HU(8), HU(9)));
+    return mk(opc | PRED(pred, neg) | B8(rd, 16) | B8(ra, 24) | (op2 << 32u), B8(rc, 0) | CR(st, w, reuse));
 }
 
-static Skl2Insn isa_hlp_fmul(const uint64_t *a_)
+static Skl2Insn enc_fmul(uint64_t opc, uint32_t rd, uint32_t ra, uint64_t op2, uint64_t hi, uint32_t pred, int32_t neg,
+    uint32_t st, uint32_t w, uint32_t r)
 {
-    return mk(a_[0] | PRED(HU(5), HI(6)) | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), a_[4] | CR(HU(7),
-        HU(8), HU(9)));
+    return mk(opc | PRED(pred, neg) | B8(rd, 16) | B8(ra, 24) | (op2 << 32u), hi | CR(st, w, r));
 }
 
-static Skl2Insn isa_hlp_fpack(const uint64_t *a_)
+static Skl2Insn enc_f2fp(uint32_t rd, uint32_t ra, uint32_t rb, uint64_t hi, uint32_t st, uint32_t w, uint32_t r)
 {
-    return mk(0x723Eull | B8(HU(0), 16) | B8(HU(1), 24) | B8(HU(2), 32), a_[3] | CR(HU(4), HU(5), HU(6)));
+    return mk(0x723Eull | B8(rd, 16) | B8(ra, 24) | B8(rb, 32), hi | CR(st, w, r));
 }
 
-static Skl2Insn isa_hlp_shfl(const uint64_t *a_)
+static Skl2Insn enc_shfl(uint32_t rd, uint32_t ra, uint32_t d, uint32_t clamp, uint64_t mode, uint32_t wr, uint32_t st,
+    uint32_t w)
 {
-    uint64_t lo = 0x7F89ull | B8(HU(0), 16) | B8(HU(1), 24) | (((uint64_t)(HU(3) & 0x1Fu)) << 40u)
-        | (((uint64_t)(HU(2) & 0x1Fu)) << 53u) | (a_[4] << 58u);
-    return mk(lo, 0x000E0000ull | CTRL(HU(6), HU(5), 7u, HU(7)));
+    uint64_t lo = 0x7F89ull | B8(rd, 16) | B8(ra, 24) | (((uint64_t)(clamp & 0x1Fu)) << 40u)
+        | (((uint64_t)(d & 0x1Fu)) << 53u) | (mode << 58u);
+    return mk(lo, 0x000E0000ull | CTRL(st, wr, 7u, w));
 }
 
-static Skl2Insn isa_hlp_ldsm(const uint64_t *a_)
+static Skl2Insn enc_ldsm(uint32_t rd, uint32_t ra, int32_t off, uint64_t hi, uint32_t wr, uint32_t rd_bar, uint32_t st,
+    uint32_t w)
 {
-    return mk(0x783Bull | B8(HU(0), 16) | B8(HU(1), 24) | B24(HI(2), 40), a_[3] | CTRL(HU(6), HU(4), HU(5),
-        HU(7)));
+    return mk(0x783Bull | B8(rd, 16) | B8(ra, 24) | B24(off, 40), hi | CTRL(st, wr, rd_bar, w));
 }
 
-static Skl2Insn isa_hlp_qmma(const uint64_t *a_)
+static Skl2Insn enc_mma_sf(uint64_t opc, uint64_t hi_base, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc,
+    uint32_t rsa, uint32_t rsb, uint32_t ur_sel, uint32_t st, uint32_t w)
 {
-    uint64_t lo = a_[0] | B8(HU(2), 16) | B8(HU(3), 24) | B8(HU(4), 32) | B8(HU(6), 40) | B8(HU(7), 52)
-        | (((uint64_t)(HU(8) & 0x7u)) << 60u);
-    uint64_t hi = a_[1] | (((uint64_t)((HU(8) >> 3u) & 0x1Fu)) << 9u) | B8(HU(5), 0) | C0(HU(9), HU(10));
+    uint64_t lo = opc | B8(rd, 16) | B8(ra, 24) | B8(rb, 32) | B8(rsa, 40) | B8(rsb, 52)
+        | (((uint64_t)(ur_sel & 0x7u)) << 60u);
+    uint64_t hi = hi_base | (((uint64_t)((ur_sel >> 3u) & 0x1Fu)) << 9u) | B8(rc, 0) | C0(st, w);
     return mk(lo, hi);
 }
 
-static Skl2Insn isa_hlp_async(const uint64_t *a_)
+static Skl2Insn enc_ldgsts(uint64_t hi_base, uint32_t r_smem, uint32_t r_gaddr, uint32_t ur_desc, int32_t off,
+    uint32_t pred, int32_t neg, uint32_t zfill_pred, uint32_t rd_bar, uint32_t st, uint32_t w)
 {
-    if (HI(4) < -0x800 || HI(4) > 0x7FF) { abort();
-    } return mk(0x0FAEull | PRED(HU(5), HI(6)) | B8(HU(1), 16) | B8(HU(2), 24)
-        | (((uint64_t)((uint32_t)HI(4) & 0xFFFu)) << 32u), a_[0] | (((uint64_t)(HU(7) & 7u)) << 23u)
-        | B8(HU(3), 0) | CTRL(HU(9), 7u, HU(8), HU(10)));
+    if (off < -0x800 || off > 0x7FF) {
+        abort();
+    }
+    return mk(0x0FAEull | PRED(pred, neg) | B8(r_smem, 16) | B8(r_gaddr, 24)
+        | (((uint64_t)((uint32_t)off & 0xFFFu)) << 32u),
+        hi_base | (((uint64_t)(zfill_pred & 7u)) << 23u) | B8(ur_desc, 0) | CTRL(st, 7u, rd_bar, w));
 }
 
-static Skl2Insn isa_hlp_uadd(const uint64_t *a_)
+Skl2Insn isa_encode_nop(uint32_t st, int32_t yf, uint32_t w)
 {
-    uint64_t fwd[12] = { a_[0], a_[1], a_[2], a_[3], a_[4], a_[5], a_[6], a_[7], a_[8], a_[9], a_[10], 0u };
-    Skl2Insn r = isa_hlp_iadd(fwd);
-    r.hi ^= (0x07FFE000ull ^ 0x0FFFE000ull);
-    return r;
+    return mk(0x7918ull, isa_ctrl_bits(st, yf, 7u, 7u, w, 0u));
 }
 
-static Skl2Insn isa_hlp_umad(const uint64_t *a_)
+Skl2Insn isa_encode_exit(uint32_t p, int32_t n, uint32_t st, int32_t yf, uint32_t w)
 {
-    return mk(a_[0] | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), 0x0F8E0200ull | B8(HU(4), 0) | C0(HU(5),
-        HU(6)));
+    return mk(0x94Dull | PRED(p, n), 0x03800000ull | isa_ctrl_bits(st, yf, 7u, 7u, w, 0u));
 }
 
-static Skl2Insn isa_hlp_ulop(const uint64_t *a_)
+Skl2Insn isa_encode_bra(int64_t d, uint32_t p, int32_t n, uint32_t st, int32_t yf, uint32_t w)
 {
-    return mk(a_[0] | B8(HU(1), 16) | B8(HU(2), 24) | (a_[3] << 32u), 0x0F8E0000ull | B8(HU(5), 8) | B8(HU(4),
-        0) | C0(HU(6), HU(7)));
-}
-
-static Skl2Insn isa_hlp_usetp(const uint64_t *a_)
-{
-    uint64_t hi = 0x0BF00070ull | (((uint64_t)(HU(1) & 0x7u)) << 17u) | (((uint64_t)(HU(4) & 0x7u)) << 12u)
-        | ((HI(5) ? 0ull : 1ull) << 9u) | C0(HU(6), HU(7));
-    return mk(a_[0] | B8(HU(2), 24) | (a_[3] << 32u), hi);
-}
-
-#define enc_s2(a0, a1, a2, a3, a4, a5) isa_hlp_sr((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), (a5) })
-#define enc_mov(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_mov((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (uint64_t)(int32_t)(a5), (a6), (a7) })
-#define enc_rr(a0, a1, a2, a3, a4, a5, a6) \
-    isa_hlp_rr((const uint64_t[]){ (a0), (a1), (a2), \
-        (a3), (a4), (a5), (a6) })
-#define enc_iadd3(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) \
-    isa_hlp_iadd((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), (uint64_t)(int32_t)(a5), \
-        (uint64_t)(int32_t)(a6), (a7), (uint64_t)(int32_t)(a8), (a9), (a10), (a11) })
-#define enc_imad(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_imad((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (a5), (a6), (a7) })
-#define enc_shf(a0, a1, a2, a3, a4, a5, a6, a7, a8) \
-    isa_hlp_shf((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (a5), (a6), (a7), (a8) })
-#define enc_lop3(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) \
-    isa_hlp_lop((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), \
-        (a5), (a6), (a7), (a8), (a9) })
-#define enc_isetp(a0, a1, a2, a3, a4, a5, a6, a7, a8) \
-    isa_hlp_isetp((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (uint64_t)(int32_t)(a5), (a6), (a7), (a8) })
-#define enc_fsetp(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_fsetp((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (a5), (a6), (a7) })
-#define enc_sel(a0, a1, a2, a3, a4, a5, a6, a7, a8) \
-    isa_hlp_sel((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (uint64_t)(int32_t)(a5), (a6), (a7), (a8) })
-#define enc_ffma(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) \
-    isa_hlp_ffma((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), \
-        (a5), (uint64_t)(int32_t)(a6), (a7), (a8), (a9) })
-#define enc_fmul(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) \
-    isa_hlp_fmul((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), \
-        (a5), (uint64_t)(int32_t)(a6), (a7), (a8), (a9) })
-#define enc_f2fp(a0, a1, a2, a3, a4, a5, a6) \
-    isa_hlp_fpack((const uint64_t[]){ (a0), (a1), (a2), \
-        (a3), (a4), (a5), (a6) })
-#define enc_shfl(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_shfl((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (a5), (a6), (a7) })
-#define enc_ldsm(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_ldsm((const uint64_t[]){ (a0), (a1), (uint64_t)(int32_t)(a2), (a3), \
-        (a4), (a5), (a6), (a7) })
-#define enc_mma_sf(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) \
-    isa_hlp_qmma((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), \
-        (a5), (a6), (a7), (a8), (a9), (a10) })
-#define enc_ldgsts(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) \
-    isa_hlp_async((const uint64_t[]){ (a0), (a1), (a2), (a3), (uint64_t)(int32_t)(a4), \
-        (a5), (uint64_t)(int32_t)(a6), (a7), (a8), (a9), (a10) })
-#define enc_uiadd3(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) \
-    isa_hlp_uadd((const uint64_t[]){ (a0), (a1), (a2), (a3), (a4), \
-        (uint64_t)(int32_t)(a5), (uint64_t)(int32_t)(a6), (a7), (uint64_t)(int32_t)(a8), (a9), (a10) })
-#define enc_uimad(a0, a1, a2, a3, a4, a5, a6) \
-    isa_hlp_umad((const uint64_t[]){ (a0), (a1), (a2), \
-        (a3), (a4), (a5), (a6) })
-#define enc_ulop3(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_ulop((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (a5), (a6), (a7) })
-#define enc_uisetp(a0, a1, a2, a3, a4, a5, a6, a7) \
-    isa_hlp_usetp((const uint64_t[]){ (a0), (a1), (a2), (a3), \
-        (a4), (uint64_t)(int32_t)(a5), (a6), (a7) })
-
-static Skl2Insn isa_op_alpha(const SklcIsaArgs *in)
-{
-    return mk(0x7918ull, isa_ctrl_bits(U_(0), I_(1), 7u, 7u, U_(2), 0u));
-}
-
-static Skl2Insn isa_op_bravo(const SklcIsaArgs *in)
-{
-    return mk(0x94Dull | PRED(U_(0), I_(1)), 0x03800000ull | isa_ctrl_bits(U_(2), I_(3), 7u, 7u, U_(4), 0u));
-}
-
-static Skl2Insn isa_op_charlie(const SklcIsaArgs *in)
-{
-    uint64_t o = (uint64_t)(S_(0) >> 2);
-    uint64_t lo = 0x947ull | PRED(U_(1), I_(2)) | ((o & 0xFFull) << 16u) | (((o >> 8u) & 0x3FFFFFFFull) << 34u);
-    uint64_t hi = 0x03800000ull | ((o >> 38u) & 0x3FFFFull) | isa_ctrl_bits(U_(3), I_(4), 7u, 7u, U_(5), 0u);
+    uint64_t o = (uint64_t)(d >> 2);
+    uint64_t lo = 0x947ull | PRED(p, n) | ((o & 0xFFull) << 16u) | (((o >> 8u) & 0x3FFFFFFFull) << 34u);
+    uint64_t hi = 0x03800000ull | ((o >> 38u) & 0x3FFFFull) | isa_ctrl_bits(st, yf, 7u, 7u, w, 0u);
     return mk(lo, hi);
 }
 
-static Skl2Insn isa_op_delta(const SklcIsaArgs *in)
+Skl2Insn isa_encode_bra_u(int64_t d, uint32_t up, int32_t un, uint32_t st, int32_t yf, uint32_t w)
 {
-    uint64_t o = (uint64_t)(S_(0) >> 2);
-    uint64_t lo = 0x7547ull | ((o & 0xFFull) << 16u) | (pred_bits(U_(1), I_(2)) << 24u) | (1ull << 32u)
+    uint64_t o = (uint64_t)(d >> 2);
+    uint64_t lo = 0x7547ull | ((o & 0xFFull) << 16u) | (pred_bits(up, un) << 24u) | (1ull << 32u)
         | (((o >> 8u) & 0x3FFFFFFFull) << 34u);
-    uint64_t hi = 0x0B800000ull | ((o >> 38u) & 0x3FFFFull) | isa_ctrl_bits(U_(3), I_(4), 7u, 7u, U_(5), 0u);
+    uint64_t hi = 0x0B800000ull | ((o >> 38u) & 0x3FFFFull) | isa_ctrl_bits(st, yf, 7u, 7u, w, 0u);
     return mk(lo, hi);
 }
 
-static Skl2Insn isa_op_echo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_bar_sync(uint32_t bar, uint32_t st, uint32_t w)
 {
-    return mk(0x7B1Dull | (((uint64_t)(U_(0) & 0xFu)) << 24u), isa_ctrl_bits(U_(1), 1, 7u, 7u, U_(2), 0u));
+    return mk(0x7B1Dull | (((uint64_t)(bar & 0xFu)) << 24u), isa_ctrl_bits(st, 1, 7u, 7u, w, 0u));
 }
 
-static Skl2Insn isa_op_foxtrot(const SklcIsaArgs *in)
+Skl2Insn isa_encode_warpsync_all(uint32_t st, uint32_t w)
 {
-    return mk(0x7948ull, 0x03800000ull | C0(U_(0), U_(1)));
+    return mk(0x7948ull, 0x03800000ull | C0(st, w));
 }
 
-static Skl2Insn isa_op_golf(const SklcIsaArgs *in)
+Skl2Insn isa_encode_bssy(int64_t d, uint32_t bar, uint32_t st, uint32_t w)
 {
-    uint64_t lo = 0x7945ull | (((uint64_t)(U_(1) & 0xFu)) << 16u) | (((uint64_t)S_(0) & 0xFFFFFFFFull) << 32u);
-    return mk(lo, 0x03800200ull | C0(U_(2), U_(3)));
+    uint64_t lo = 0x7945ull | (((uint64_t)(bar & 0xFu)) << 16u) | (((uint64_t)d & 0xFFFFFFFFull) << 32u);
+    return mk(lo, 0x03800200ull | C0(st, w));
 }
 
-static Skl2Insn isa_op_hotel(const SklcIsaArgs *in)
+Skl2Insn isa_encode_bsync(uint32_t bar, uint32_t st, uint32_t w)
 {
-    return mk(0x7941ull | (((uint64_t)(U_(0) & 0xFu)) << 16u), 0x03800200ull | C0(U_(1), U_(2)));
+    return mk(0x7941ull | (((uint64_t)(bar & 0xFu)) << 16u), 0x03800200ull | C0(st, w));
 }
 
-static Skl2Insn isa_op_india(const SklcIsaArgs *in)
+Skl2Insn isa_encode_acqbulk(uint32_t st, uint32_t w)
 {
-    return mk(0x782Eull, C0(U_(0), U_(1)));
+    return mk(0x782Eull, C0(st, w));
 }
 
-static Skl2Insn isa_op_juliet(const SklcIsaArgs *in)
+Skl2Insn isa_encode_preexit(uint32_t st, uint32_t w)
 {
-    return mk(0x782Dull, C0(U_(0), U_(1)));
+    return mk(0x782Dull, C0(st, w));
 }
 
-static Skl2Insn isa_op_kilo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_s2r(uint32_t rd, uint32_t sr, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return enc_s2(0x7919ull, U_(0), U_(1), U_(2), U_(3), U_(4));
+    return enc_s2(0x7919ull, rd, sr, wr, st, w);
 }
 
-static Skl2Insn isa_op_lima(const SklcIsaArgs *in)
+Skl2Insn isa_encode_s2ur(uint32_t urd, uint32_t sr, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return enc_s2(0x79C3ull, U_(0), U_(1), U_(2), U_(3), U_(4));
+    return enc_s2(0x79C3ull, urd, sr, wr, st, w);
 }
 
-static Skl2Insn isa_fn_alpha(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ldc(uint32_t rd, uint32_t ra, uint32_t off, uint32_t width, uint32_t wr, uint32_t rd_bar,
+    uint32_t st, uint32_t w)
 {
-    uint64_t lo = 0x7B82ull | B8(U_(0), 16) | B8(U_(1), 24) | (((uint64_t)(U_(2) & 0xFFFCu)) << 38u);
-    return mk(lo, (U_(3) == 64u ? 0x0A00ull : 0x0800ull) | CTRL(U_(6), U_(4), U_(5), U_(7)));
+    uint64_t lo = 0x7B82ull | B8(rd, 16) | B8(ra, 24) | (((uint64_t)(off & 0xFFFCu)) << 38u);
+    return mk(lo, (width == 64u ? 0x0A00ull : 0x0800ull) | CTRL(st, wr, rd_bar, w));
 }
 
-static Skl2Insn isa_fn_bravo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ldcu(uint32_t urd, uint32_t off, uint32_t width, uint32_t wr, uint32_t st, uint32_t w)
 {
     uint64_t sz = 0x0800ull;
-    if (U_(2) == 128u) { sz = 0x0C00ull;
-    } else if (U_(2) == 64u) { sz = 0x0A00ull;
-    } uint64_t eo = ((((uint64_t)(U_(1) >> 3u)) & 0xFFFFull) << 1u) | ((uint64_t)((U_(1) >> 2u) & 1u));
-    return mk(0x77ACull | B8(U_(0), 16) | (0xFFull << 24u) | (eo << 39u), 0x08000000ull | sz | CTRL(U_(4),
-        U_(3), 7u, U_(5)));
+    if (width == 128u) {
+        sz = 0x0C00ull;
+    } else if (width == 64u) {
+        sz = 0x0A00ull;
+    }
+    uint64_t eo = ((((uint64_t)(off >> 3u)) & 0xFFFFull) << 1u) | ((uint64_t)((off >> 2u) & 1u));
+    return mk(0x77ACull | B8(urd, 16) | (0xFFull << 24u) | (eo << 39u), 0x08000000ull | sz | CTRL(st, wr, 7u, w));
 }
 
-static Skl2Insn isa_fn_charlie(const SklcIsaArgs *in)
+Skl2Insn isa_encode_mov_r(uint32_t rd, uint32_t rb, uint32_t p, int32_t n, uint32_t st, uint32_t w)
 {
-    return enc_mov(0x202ull, 0xF00ull, U_(0), U_(1) & 0xFFu, U_(2), I_(3), U_(4), U_(5));
+    return enc_mov(0x202ull, 0xF00ull, rd, rb & 0xFFu, p, n, st, w);
 }
 
-static Skl2Insn isa_fn_delta(const SklcIsaArgs *in)
+Skl2Insn isa_encode_mov_i(uint32_t rd, uint32_t imm32, uint32_t p, int32_t n, uint32_t st, uint32_t w)
 {
-    return enc_mov(0x802ull, 0xF00ull, U_(0), U_(1), U_(2), I_(3), U_(4), U_(5));
+    return enc_mov(0x802ull, 0xF00ull, rd, imm32, p, n, st, w);
 }
 
-static Skl2Insn isa_fn_echo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_mov_u(uint32_t rd, uint32_t urb, uint32_t p, int32_t n, uint32_t st, uint32_t w)
 {
-    return enc_mov(0xC02ull, 0x08000F00ull, U_(0), U_(1) & 0xFFu, U_(2), I_(3), U_(4), U_(5));
+    return enc_mov(0xC02ull, 0x08000F00ull, rd, urb & 0xFFu, p, n, st, w);
 }
 
-static Skl2Insn isa_fn_foxtrot(const SklcIsaArgs *in)
+Skl2Insn isa_encode_cs2r(uint32_t rd, uint32_t sr, uint32_t st, uint32_t w)
 {
-    return mk(0x7805ull | B8(U_(0), 16), B8(U_(1), 8) | C0(U_(2), U_(3)));
+    return mk(0x7805ull | B8(rd, 16), B8(sr, 8) | C0(st, w));
 }
 
-static Skl2Insn isa_fn_golf(const SklcIsaArgs *in)
+Skl2Insn isa_encode_vote_any(uint32_t rd, uint32_t pp, int32_t neg_p, uint32_t st, uint32_t w)
 {
-    uint64_t hi = 0x000E0100ull | (((uint64_t)(I_(2) ? 1u : 0u)) << 26u)
-        | (((uint64_t)(U_(1) & 0x7u)) << 23u) | C0(U_(3), U_(4));
-    return mk(0x7806ull | B8(U_(0), 16), hi);
+    uint64_t hi = 0x000E0100ull | (((uint64_t)(neg_p ? 1u : 0u)) << 26u) | (((uint64_t)(pp & 0x7u)) << 23u)
+        | C0(st, w);
+    return mk(0x7806ull | B8(rd, 16), hi);
 }
 
-static Skl2Insn isa_fn_hotel(const SklcIsaArgs *in)
+Skl2Insn isa_encode_popc(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return enc_rr(0x7309ull, 0ull, U_(0), U_(1), U_(2), U_(3), U_(4));
+    return enc_rr(0x7309ull, 0ull, rd, rb, wr, st, w);
 }
 
-static Skl2Insn isa_fn_india(const SklcIsaArgs *in)
+Skl2Insn isa_encode_brev(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return enc_rr(0x7301ull, 0ull, U_(0), U_(1), U_(2), U_(3), U_(4));
+    return enc_rr(0x7301ull, 0ull, rd, rb, wr, st, w);
 }
 
-static Skl2Insn isa_fn_juliet(const SklcIsaArgs *in)
+Skl2Insn isa_encode_flo_u32_sh(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t st, uint32_t w)
 {
-    return enc_rr(0x7300ull, 0x000E0400ull, U_(0), U_(1), U_(2), U_(3), U_(4));
+    return enc_rr(0x7300ull, 0x000E0400ull, rd, rb, wr, st, w);
 }
 
-static Skl2Insn isa_fn_kilo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_nanosleep(uint32_t imm32, uint32_t st, uint32_t w)
 {
-    return mk(0x795Dull | (((uint64_t)U_(0)) << 32u), 0x03800000ull | C0(U_(1), U_(2)));
+    return mk(0x795Dull | (((uint64_t)imm32) << 32u), 0x03800000ull | C0(st, w));
 }
 
-static Skl2Insn isa_fn_lima(const SklcIsaArgs *in)
+static Skl2Insn enc_uiadd3(uint64_t opc, uint32_t urd, uint32_t ura, uint64_t op2, uint32_t urc, int32_t na, int32_t nb,
+    uint32_t up, int32_t un, uint32_t st, uint32_t w)
 {
-    return mk(0x7882ull | B8(U_(0), 16) | (((uint64_t)U_(1)) << 32u), C0(U_(2), U_(3)));
+    uint64_t lo = opc | PRED(up, un) | B8(urd, 16) | B8(ura, 24) | (op2 << 32u) | (nb ? (1ull << 63u) : 0ull);
+    uint64_t hi = 0x0FFFE000ull | B8(urc, 0) | (na ? (1ull << 8u) : 0ull) | C0(st, w);
+    return mk(lo, hi);
 }
 
-static Skl2Insn isa_em_alpha(const SklcIsaArgs *in)
+static Skl2Insn enc_uimad(uint64_t opc, uint32_t urd, uint32_t ura, uint64_t op2, uint32_t urc, uint32_t st, uint32_t w)
 {
-    return mk(0x7C82ull | B8(U_(0), 16) | B8(U_(1), 32), 0x08000000ull | C0(U_(2), U_(3)));
+    return mk(opc | B8(urd, 16) | B8(ura, 24) | (op2 << 32u), 0x0F8E0200ull | B8(urc, 0) | C0(st, w));
 }
 
-static Skl2Insn isa_em_bravo(const SklcIsaArgs *in)
+static Skl2Insn enc_ulop3(uint64_t opc, uint32_t urd, uint32_t ura, uint64_t op2, uint32_t urc, uint32_t lut,
+    uint32_t st, uint32_t w)
 {
-    return mk(0x2CAull | PRED(U_(2), I_(3)) | B8(U_(0), 16) | B8(U_(1), 24), 0x000E0000ull | C0(U_(4), U_(5)));
+    return mk(opc | B8(urd, 16) | B8(ura, 24) | (op2 << 32u), 0x0F8E0000ull | B8(lut, 8) | B8(urc, 0) | C0(st, w));
 }
 
-static Skl2Insn isa_em_charlie(const SklcIsaArgs *in)
+static Skl2Insn enc_uisetp(uint64_t opc, uint32_t upd, uint32_t ura, uint64_t op2, uint32_t cmp, int32_t is_u,
+    uint32_t st, uint32_t w)
 {
-    return mk(0x7291ull | B8(U_(0), 16) | B8(U_(1), 24) | B8(U_(2), 32), 0x0F8E00FFull
-        | (((uint64_t)(U_(3) & 0x1Fu)) << 11u) | C0(U_(4), U_(5)));
+    uint64_t hi = 0x0BF00070ull | (((uint64_t)(upd & 0x7u)) << 17u) | (((uint64_t)(cmp & 0x7u)) << 12u)
+        | ((is_u ? 0ull : 1ull) << 9u) | C0(st, w);
+    return mk(opc | B8(ura, 24) | (op2 << 32u), hi);
 }
 
-static Skl2Insn isa_em_delta(const SklcIsaArgs *in)
+Skl2Insn isa_encode_umov_i(uint32_t urd, uint32_t imm32, uint32_t st, uint32_t w)
 {
-    return enc_uiadd3(0x290ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), I_(4), I_(5), U_(6), I_(7), U_(8), U_(9));
+    return mk(0x7882ull | B8(urd, 16) | (((uint64_t)imm32) << 32u), C0(st, w));
 }
 
-static Skl2Insn isa_em_echo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_umov_r(uint32_t urd, uint32_t urb, uint32_t st, uint32_t w)
 {
-    return enc_uiadd3(0x890ull, U_(0), U_(1), U_(2), U_(3), I_(4), 0, U_(5), I_(6), U_(7), U_(8));
+    return mk(0x7C82ull | B8(urd, 16) | B8(urb, 32), 0x08000000ull | C0(st, w));
 }
 
-static Skl2Insn isa_em_foxtrot(const SklcIsaArgs *in)
+Skl2Insn isa_encode_r2ur(uint32_t urd, uint32_t ra, uint32_t p, int32_t n, uint32_t st, uint32_t w)
 {
-    return enc_uimad(0x72A4ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), U_(4), U_(5));
+    return mk(0x2CAull | PRED(p, n) | B8(urd, 16) | B8(ra, 24), 0x000E0000ull | C0(st, w));
 }
 
-static Skl2Insn isa_em_golf(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ulea_shl(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t sh, uint32_t st, uint32_t w)
 {
-    return enc_uimad(0x78A4ull, U_(0), U_(1), U_(2), U_(3), U_(4), U_(5));
+    return mk(0x7291ull | B8(urd, 16) | B8(ura, 24) | B8(urb, 32),
+        0x0F8E00FFull | (((uint64_t)(sh & 0x1Fu)) << 11u) | C0(st, w));
 }
 
-static Skl2Insn isa_em_hotel(const SklcIsaArgs *in)
+Skl2Insn isa_encode_uiadd3_r(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t urc, int32_t na, int32_t nb,
+    uint32_t up, int32_t un, uint32_t st, uint32_t w)
 {
-    return mk(0x7899ull | B8(U_(0), 16) | B8(U_(1), 24) | (((uint64_t)(U_(2) & 0x1Fu)) << 32u), 0x08000600ull
-        | B8(U_(3), 0) | C0(U_(4), U_(5)));
+    return enc_uiadd3(0x290ull, urd, ura, urb & 0xFFu, urc, na, nb, up, un, st, w);
 }
 
-static Skl2Insn isa_em_india(const SklcIsaArgs *in)
+Skl2Insn isa_encode_uiadd3_i(uint32_t urd, uint32_t ura, uint32_t imm32, uint32_t urc, int32_t na, uint32_t up,
+    int32_t un, uint32_t st, uint32_t w)
 {
-    uint64_t hi = (I_(3) ? 0x08011400ull : 0x08011600ull) | B8(U_(2), 0) | C0(U_(4), U_(5));
-    return mk(0x7899ull | B8(U_(0), 16) | (0xFFull << 24u) | (((uint64_t)(U_(1) & 0x1Fu)) << 32u), hi);
+    return enc_uiadd3(0x890ull, urd, ura, imm32, urc, na, 0, up, un, st, w);
 }
 
-static Skl2Insn isa_em_juliet(const SklcIsaArgs *in)
+Skl2Insn isa_encode_uimad_r(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t urc, uint32_t st, uint32_t w)
 {
-    return enc_ulop3(0x7292ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), U_(4), U_(5), U_(6));
+    return enc_uimad(0x72A4ull, urd, ura, urb & 0xFFu, urc, st, w);
 }
 
-static Skl2Insn isa_em_kilo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_uimad_i(uint32_t urd, uint32_t ura, uint32_t imm32, uint32_t urc, uint32_t st, uint32_t w)
 {
-    return enc_ulop3(0x7892ull, U_(0), U_(1), U_(2), U_(3), U_(4), U_(5), U_(6));
+    return enc_uimad(0x78A4ull, urd, ura, imm32, urc, st, w);
 }
 
-static Skl2Insn isa_em_lima(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ushf_l_i(uint32_t urd, uint32_t ura, uint32_t sh, uint32_t urc, uint32_t st, uint32_t w)
 {
-    return enc_uisetp(0x728Cull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), I_(4), U_(5), U_(6));
+    return mk(0x7899ull | B8(urd, 16) | B8(ura, 24) | (((uint64_t)(sh & 0x1Fu)) << 32u),
+        0x08000600ull | B8(urc, 0) | C0(st, w));
 }
 
-static Skl2Insn isa_gn_alpha(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ushf_r_i(uint32_t urd, uint32_t sh, uint32_t urc, int32_t sgn, uint32_t st, uint32_t w)
 {
-    return enc_uisetp(0x788Cull, U_(0), U_(1), U_(2), U_(3), I_(4), U_(5), U_(6));
+    uint64_t hi = (sgn ? 0x08011400ull : 0x08011600ull) | B8(urc, 0) | C0(st, w);
+    return mk(0x7899ull | B8(urd, 16) | (0xFFull << 24u) | (((uint64_t)(sh & 0x1Fu)) << 32u), hi);
 }
 
-static Skl2Insn isa_gn_bravo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ulop3_r(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t urc, uint32_t lut, uint32_t st,
+    uint32_t w)
 {
-    return enc_iadd3(0x210ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), I_(4), I_(5), U_(6), I_(7), U_(8), U_(9),
-        U_(10));
+    return enc_ulop3(0x7292ull, urd, ura, urb & 0xFFu, urc, lut, st, w);
 }
 
-static Skl2Insn isa_gn_charlie(const SklcIsaArgs *in)
+Skl2Insn isa_encode_ulop3_i(uint32_t urd, uint32_t ura, uint32_t imm32, uint32_t urc, uint32_t lut, uint32_t st,
+    uint32_t w)
 {
-    return enc_iadd3(0x810ull, U_(0), U_(1), U_(2), U_(3), I_(4), 0, U_(5), I_(6), U_(7), U_(8), U_(9));
+    return enc_ulop3(0x7892ull, urd, ura, imm32, urc, lut, st, w);
 }
 
-static Skl2Insn isa_gn_delta(const SklcIsaArgs *in)
+Skl2Insn isa_encode_uisetp_r(uint32_t upd, uint32_t ura, uint32_t urb, uint32_t cmp, int32_t is_u, uint32_t st,
+    uint32_t w)
 {
-    uint64_t lo = 0x7235ull | B8(U_(0), 16) | B8(U_(1), 24) | B8(U_(2), 32) | (I_(4) ? (1ull << 63u) : 0ull);
-    return mk(lo, 0x078E0200ull | (I_(3) ? (1ull << 8u) : 0ull) | C0(U_(5), U_(6)));
+    return enc_uisetp(0x728Cull, upd, ura, urb & 0xFFu, cmp, is_u, st, w);
 }
 
-static Skl2Insn isa_gn_echo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_uisetp_i(uint32_t upd, uint32_t ura, uint32_t imm32, uint32_t cmp, int32_t is_u, uint32_t st,
+    uint32_t w)
 {
-    return enc_imad(0x7824ull, U_(0), U_(1), U_(2), U_(3), U_(4), U_(5), U_(6));
+    return enc_uisetp(0x788Cull, upd, ura, imm32, cmp, is_u, st, w);
 }
 
-static Skl2Insn isa_gn_foxtrot(const SklcIsaArgs *in)
+Skl2Insn isa_encode_iadd3_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, int32_t na, int32_t nb, uint32_t p,
+    int32_t n, uint32_t st, uint32_t w, uint32_t r)
 {
-    return enc_imad(0x7224ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), U_(4), U_(5), U_(6));
+    return enc_iadd3(0x210ull, rd, ra, rb & 0xFFu, rc, na, nb, p, n, st, w, r);
 }
 
-static Skl2Insn isa_gn_golf(const SklcIsaArgs *in)
+Skl2Insn isa_encode_iadd3_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t rc, int32_t na, uint32_t p, int32_t n,
+    uint32_t st, uint32_t w, uint32_t r)
 {
-    return enc_imad(0x7825ull, U_(0), U_(1), U_(2), U_(3), U_(4), U_(5), U_(6));
+    return enc_iadd3(0x810ull, rd, ra, imm32, rc, na, 0, p, n, st, w, r);
 }
 
-static Skl2Insn isa_gn_hotel(const SklcIsaArgs *in)
+Skl2Insn isa_encode_iadd64(uint32_t rd, uint32_t ra, uint32_t rb, int32_t na, int32_t nb, uint32_t st, uint32_t w)
 {
-    return enc_imad(0x7225ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), U_(4), U_(5), U_(6));
+    uint64_t lo = 0x7235ull | B8(rd, 16) | B8(ra, 24) | B8(rb, 32) | (nb ? (1ull << 63u) : 0ull);
+    return mk(lo, 0x078E0200ull | (na ? (1ull << 8u) : 0ull) | C0(st, w));
 }
 
-static Skl2Insn isa_gn_india(const SklcIsaArgs *in)
+Skl2Insn isa_encode_imad_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t rc, uint32_t st, uint32_t w, uint32_t r)
 {
-    return enc_shf(0x7819ull, U_(0), 0xFFu, U_(1), I_(5) ? 0x00011400ull : 0x00011600ull, U_(2), U_(3), U_(4),
-        U_(6));
+    return enc_imad(0x7824ull, rd, ra, imm32, rc, st, w, r);
 }
 
-static Skl2Insn isa_gn_juliet(const SklcIsaArgs *in)
+Skl2Insn isa_encode_imad_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t st, uint32_t w, uint32_t r)
 {
-    return enc_shf(0x7219ull, U_(0), 0xFFu, U_(1) & 0xFFu, I_(5) ? 0x00011400ull : 0x00011600ull, U_(2), U_(3),
-        U_(4), U_(6));
+    return enc_imad(0x7224ull, rd, ra, rb & 0xFFu, rc, st, w, r);
 }
 
-static Skl2Insn isa_gn_kilo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_imad_wide_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t rc, uint32_t st, uint32_t w,
+    uint32_t r)
 {
-    return enc_shf(0x7819ull, U_(0), U_(1), U_(2), I_(4) ? 0x00010600ull : 0x00000600ull, U_(3), U_(5), U_(6),
-        U_(7));
+    return enc_imad(0x7825ull, rd, ra, imm32, rc, st, w, r);
 }
 
-static Skl2Insn isa_gn_lima(const SklcIsaArgs *in)
+Skl2Insn isa_encode_imad_wide_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t st, uint32_t w,
+    uint32_t r)
 {
-    return enc_shf(0x7219ull, U_(0), U_(1), U_(2) & 0xFFu, 0x00000600ull, U_(3), U_(4), U_(5), U_(6));
+    return enc_imad(0x7225ull, rd, ra, rb & 0xFFu, rc, st, w, r);
 }
 
-static Skl2Insn isa_mk_alpha(const SklcIsaArgs *in)
+Skl2Insn isa_encode_shf_r_u32_hi_i(uint32_t rd, uint32_t sh, uint32_t rc, uint32_t st, uint32_t w, int32_t sgn,
+    uint32_t r)
 {
-    return enc_lop3(0x7812ull, U_(0), U_(1), U_(2), U_(3), U_(4), U_(5), U_(6), U_(7), U_(8));
+    return enc_shf(0x7819ull, rd, 0xFFu, sh, sgn ? 0x00011400ull : 0x00011600ull, rc, st, w, r);
 }
 
-static Skl2Insn isa_mk_bravo(const SklcIsaArgs *in)
+Skl2Insn isa_encode_shf_r_u32_hi_r(uint32_t rd, uint32_t rs, uint32_t rc, uint32_t st, uint32_t w, int32_t sgn,
+    uint32_t r)
 {
-    return enc_lop3(0x7212ull, U_(0), U_(1), U_(2) & 0xFFu, U_(3), U_(4), U_(5), U_(6), U_(7), U_(8));
+    return enc_shf(0x7219ull, rd, 0xFFu, rs & 0xFFu, sgn ? 0x00011400ull : 0x00011600ull, rc, st, w, r);
 }
 
-#include "sklc_isa_sm121_mem.h"
-
-typedef Skl2Insn (*SklcIsaFn)(const SklcIsaArgs *);
-static const SklcIsaFn kIsaFns[] = {
-    isa_op_alpha, isa_op_bravo, isa_op_charlie, isa_op_delta, isa_op_echo, isa_op_foxtrot,
-    isa_op_golf, isa_op_hotel, isa_op_india, isa_op_juliet, isa_op_kilo, isa_op_lima,
-    isa_fn_alpha, isa_fn_bravo, isa_fn_charlie, isa_fn_delta, isa_fn_echo, isa_fn_foxtrot,
-    isa_fn_golf, isa_fn_hotel, isa_fn_india, isa_fn_juliet, isa_fn_kilo, isa_fn_lima,
-    isa_em_alpha, isa_em_bravo, isa_em_charlie, isa_em_delta, isa_em_echo, isa_em_foxtrot,
-    isa_em_golf, isa_em_hotel, isa_em_india, isa_em_juliet, isa_em_kilo, isa_em_lima,
-    isa_gn_alpha, isa_gn_bravo, isa_gn_charlie, isa_gn_delta, isa_gn_echo, isa_gn_foxtrot,
-    isa_gn_golf, isa_gn_hotel, isa_gn_india, isa_gn_juliet, isa_gn_kilo, isa_gn_lima,
-    isa_mk_alpha, isa_mk_bravo, isa_mk_charlie, isa_mk_delta, isa_mk_echo, isa_mk_foxtrot,
-    isa_mk_golf, isa_mk_hotel, isa_mk_india, isa_mk_juliet, isa_mk_kilo, isa_mk_lima,
-    isa_ix_alpha, isa_ix_bravo, isa_ix_charlie, isa_ix_delta, isa_ix_echo, isa_ix_foxtrot,
-    isa_ix_golf, isa_ix_hotel, isa_ix_india, isa_ix_juliet, isa_ix_kilo, isa_ix_lima,
-    isa_kx_alpha, isa_kx_bravo, isa_kx_charlie, isa_kx_delta, isa_kx_echo, isa_kx_foxtrot,
-    isa_kx_golf, isa_kx_hotel, isa_kx_india, isa_kx_juliet, isa_kx_kilo, isa_kx_lima,
-    isa_rx_alpha, isa_rx_bravo, isa_rx_charlie, isa_rx_delta, isa_rx_echo, isa_rx_foxtrot,
-    isa_rx_golf, isa_rx_hotel, isa_rx_india, isa_rx_juliet, isa_rx_kilo, isa_rx_lima,
-    isa_tx_alpha, isa_tx_bravo, isa_tx_charlie, isa_tx_delta, isa_tx_echo, isa_tx_foxtrot,
-    isa_tx_golf, isa_tx_hotel, isa_tx_india, isa_tx_juliet, isa_tx_kilo, isa_tx_lima
-};
-
-Skl2Insn sklc_isa_emit(uint32_t op, const SklcIsaArgs *in)
+Skl2Insn isa_encode_shf_l_i(uint32_t rd, uint32_t ra, uint32_t sh, uint32_t rc, int32_t hi, uint32_t st, uint32_t w,
+    uint32_t r)
 {
-    return kIsaFns[op](in);
+    return enc_shf(0x7819ull, rd, ra, sh, hi ? 0x00010600ull : 0x00000600ull, rc, st, w, r);
+}
+
+Skl2Insn isa_encode_shf_l_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_shf(0x7219ull, rd, ra, rb & 0xFFu, 0x00000600ull, rc, st, w, r);
+}
+
+Skl2Insn isa_encode_lop3_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t rc, uint32_t lut, uint32_t pd,
+    uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_lop3(0x7812ull, rd, ra, imm32, rc, lut, pd, st, w, r);
+}
+
+Skl2Insn isa_encode_lop3_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t lut, uint32_t pd, uint32_t st,
+    uint32_t w, uint32_t r)
+{
+    return enc_lop3(0x7212ull, rd, ra, rb & 0xFFu, rc, lut, pd, st, w, r);
+}
+
+Skl2Insn isa_encode_prmt_i(uint32_t rd, uint32_t ra, uint32_t sel16, uint32_t rc, uint32_t st, uint32_t w, uint32_t r)
+{
+    uint64_t lo = 0x7816ull | B8(rd, 16) | B8(ra, 24) | (((uint64_t)(sel16 & 0xFFFFu)) << 32u);
+    return mk(lo, B8(rc, 0) | CR(st, w, r));
+}
+
+Skl2Insn isa_encode_isetp_r(uint32_t pd, uint32_t ra, uint32_t rb, uint32_t cmp, int32_t is_u, uint32_t st, uint32_t w,
+    uint32_t r)
+{
+    return enc_isetp(0x720Cull, pd, ra, rb & 0xFFu, cmp, is_u, st, w, r);
+}
+
+Skl2Insn isa_encode_isetp_i(uint32_t pd, uint32_t ra, uint32_t imm32, uint32_t cmp, int32_t is_u, uint32_t st,
+    uint32_t w, uint32_t r)
+{
+    return enc_isetp(0x780Cull, pd, ra, imm32, cmp, is_u, st, w, r);
+}
+
+Skl2Insn isa_encode_fsetp_r(uint32_t pd, uint32_t ra, uint32_t rb, uint32_t cmp, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_fsetp(0x720Bull, pd, ra, rb & 0xFFu, cmp, st, w, r);
+}
+
+Skl2Insn isa_encode_fsetp_i(uint32_t pd, uint32_t ra, double fval, uint32_t cmp, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_fsetp(0x780Bull, pd, ra, isa_f32_bits(fval), cmp, st, w, r);
+}
+
+Skl2Insn isa_encode_sel_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t sp, int32_t neg_sp, uint32_t st,
+    uint32_t w, uint32_t r)
+{
+    return enc_sel(0x7807ull, rd, ra, imm32, sp, neg_sp, st, w, r);
+}
+
+Skl2Insn isa_encode_sel_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t sp, int32_t neg_sp, uint32_t st, uint32_t w,
+    uint32_t r)
+{
+    return enc_sel(0x7207ull, rd, ra, rb & 0xFFu, sp, neg_sp, st, w, r);
+}
+
+Skl2Insn isa_encode_i2fp_u32(uint32_t rd, uint32_t rb, uint32_t st, uint32_t w)
+{
+    return enc_rr(0x7245ull, 0x00201000ull, rd, rb, 7u, st, w);
+}
+
+Skl2Insn isa_encode_ffma_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t p, int32_t n, uint32_t st,
+    uint32_t w, uint32_t reuse)
+{
+    return enc_ffma(0x223ull, rd, ra, rb & 0xFFu, rc, p, n, st, w, reuse);
+}
+
+Skl2Insn isa_encode_ffma_i(uint32_t rd, uint32_t ra, double fval, uint32_t rc, uint32_t p, int32_t n, uint32_t st,
+    uint32_t w, uint32_t reuse)
+{
+    return enc_ffma(0x823ull, rd, ra, isa_f32_bits(fval), rc, p, n, st, w, reuse);
+}
+
+Skl2Insn isa_encode_fadd_r(uint32_t rd, uint32_t ra, uint32_t rb, int32_t na, int32_t nb, int32_t aa, uint32_t p,
+    int32_t n, uint32_t st, uint32_t w, uint32_t r)
+{
+    uint64_t lo = 0x221ull | PRED(p, n) | B8(rd, 16) | B8(ra, 24) | B8(rb, 32) | (nb ? (1ull << 63u) : 0ull);
+    uint64_t hi = (na ? (1ull << 8u) : 0ull) | (aa ? (1ull << 9u) : 0ull) | CR(st, w, r);
+    return mk(lo, hi);
+}
+
+Skl2Insn isa_encode_fadd_i(uint32_t rd, uint32_t ra, double fval, int32_t aa, uint32_t p, int32_t n, uint32_t st,
+    uint32_t w, uint32_t r)
+{
+    uint64_t lo = 0x421ull | PRED(p, n) | B8(rd, 16) | B8(ra, 24) | (((uint64_t)isa_f32_bits(fval)) << 32u);
+    return mk(lo, (aa ? (1ull << 9u) : 0ull) | CR(st, w, r));
+}
+
+Skl2Insn isa_encode_fmul_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t p, int32_t n, uint32_t st, uint32_t w,
+    uint32_t r)
+{
+    return enc_fmul(0x220ull, rd, ra, rb & 0xFFu, 0x00400000ull, p, n, st, w, r);
+}
+
+Skl2Insn isa_encode_fmul_i(uint32_t rd, uint32_t ra, double fval, uint32_t p, int32_t n, int32_t rz, uint32_t st,
+    uint32_t w, uint32_t r)
+{
+    return enc_fmul(0x820ull, rd, ra, isa_f32_bits(fval), rz ? 0x0040C000ull : 0x00400000ull, p, n, st, w, r);
+}
+
+Skl2Insn isa_encode_fmnmx_r(uint32_t rd, uint32_t ra, uint32_t rb, int32_t is_max, int32_t aa, int32_t ab, uint32_t st,
+    uint32_t w, uint32_t r)
+{
+    uint64_t lo = 0x7209ull | B8(rd, 16) | B8(ra, 24) | B8(rb, 32) | (ab ? (1ull << 62u) : 0ull);
+    uint64_t hi = (is_max ? 0x07800000ull : 0x03800000ull) | (aa ? (1ull << 9u) : 0ull) | CR(st, w, r);
+    return mk(lo, hi);
+}
+
+Skl2Insn isa_encode_mufu(uint32_t rd, uint32_t rb, uint32_t op, uint32_t wr, uint32_t st, uint32_t w)
+{
+    return enc_rr(0x7308ull, (uint64_t)op, rd, rb, wr, st, w);
+}
+
+Skl2Insn isa_encode_f2fp_bf16_pack(uint32_t rd, uint32_t rhi, uint32_t rlo, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_f2fp(rd, rhi, rlo, 0x000010FFull, st, w, r);
+}
+
+Skl2Insn isa_encode_f2fp_e4m3_pack(uint32_t rd, uint32_t rhi, uint32_t rlo, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_f2fp(rd, rhi, rlo, 0x048070FFull, st, w, r);
+}
+
+Skl2Insn isa_encode_f2fp_e2m1_pack(uint32_t rd, uint32_t rhi, uint32_t rlo, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_f2fp(rd, rhi, rlo, 0x042070FFull, st, w, r);
+}
+
+Skl2Insn isa_encode_f2fp_e2m1_unpack(uint32_t rd, uint32_t rb, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_f2fp(rd, 0xFFu, rb, 0x020402FFull, st, w, r);
+}
+
+Skl2Insn isa_encode_f2fp_e4m3_unpack(uint32_t rd, uint32_t rb, int32_t hi, uint32_t st, uint32_t w, uint32_t r)
+{
+    return enc_f2fp(rd, 0xFFu, rb, hi ? 0x030006FFull : 0x020006FFull, st, w, r);
+}
+
+Skl2Insn isa_encode_hadd2_f32_half(uint32_t rd, uint32_t rb, int32_t hi, uint32_t st, uint32_t w, uint32_t r)
+{
+    uint64_t lo = 0x7230ull | B8(rd, 16) | (0xFFull << 24u) | B8(rb, 32) | ((hi ? 0x30ull : 0x20ull) << 56u);
+    return mk(lo, 0x00004100ull | CR(st, w, r));
+}
+
+Skl2Insn isa_encode_hmul2_bf16_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t st, uint32_t w, uint32_t r)
+{
+    return mk(0x7832ull | B8(rd, 16) | B8(ra, 24) | (((uint64_t)imm32) << 32u), 0x00200000ull | CR(st, w, r));
+}
+
+Skl2Insn isa_encode_hmul2_bf16_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t st, uint32_t w, uint32_t r)
+{
+    return mk(0x7232ull | B8(rd, 16) | B8(ra, 24) | B8(rb, 32), 0x00200000ull | CR(st, w, r));
+}
+
+Skl2Insn isa_encode_shfl_bfly(uint32_t rd, uint32_t ra, uint32_t lx, uint32_t cl, uint32_t wr, uint32_t st, uint32_t w)
+{
+    return enc_shfl(rd, ra, lx, cl, 0x3ull, wr, st, w);
+}
+
+Skl2Insn isa_encode_shfl_down(uint32_t rd, uint32_t ra, uint32_t d, uint32_t cl, uint32_t wr, uint32_t st, uint32_t w)
+{
+    return enc_shfl(rd, ra, d, cl, 0x2ull, wr, st, w);
+}
+
+Skl2Insn isa_encode_shfl_up(uint32_t rd, uint32_t ra, uint32_t d, uint32_t cl, uint32_t wr, uint32_t st, uint32_t w)
+{
+    return enc_shfl(rd, ra, d, cl, 0x1ull, wr, st, w);
+}
+
+Skl2Insn isa_encode_shfl_idx(uint32_t rd, uint32_t ra, uint32_t lr, uint32_t cl, uint32_t wr, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x7589ull | B8(rd, 16) | B8(ra, 24) | B8(lr, 32) | (((uint64_t)(cl & 0x1Fu)) << 40u);
+    return mk(lo, 0x000E0000ull | CTRL(st, wr, 7u, w));
+}
+
+Skl2Insn isa_encode_ldg(uint32_t rd, uint32_t raddr, uint32_t ur_desc, uint32_t wb, uint32_t cache, int32_t off,
+    uint32_t p, int32_t n, uint32_t wr, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x981ull | PRED(p, n) | B8(rd, 16) | B8(raddr, 24) | B8(ur_desc, 32) | B24(off, 40);
+    return mk(lo, (uint64_t)cache | (uint64_t)wb | CTRL(st, wr, rd_bar, w));
+}
+
+Skl2Insn isa_encode_ldg256(uint32_t rd_lo, uint32_t rd_hi, uint32_t raddr, uint32_t ur_desc, uint32_t pol, uint32_t p,
+    int32_t n, uint32_t wr, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x97Eull | PRED(p, n) | B8(rd_lo, 16) | B8(raddr, 24) | B8(ur_desc, 32) | (0xFEull << 56u);
+    return mk(lo, (uint64_t)pol | B8(rd_hi, 0) | CTRL(st, wr, rd_bar, w));
+}
+
+Skl2Insn isa_encode_stg(uint32_t raddr, uint32_t rval, uint32_t ur_desc, uint32_t wb, uint32_t cache, int32_t off,
+    uint32_t p, int32_t n, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x986ull | PRED(p, n) | B8(raddr, 24) | B8(rval, 32) | B24(off, 40);
+    return mk(lo, (uint64_t)cache | (uint64_t)wb | B8(ur_desc, 0) | CTRL(st, 7u, rd_bar, w));
+}
+
+Skl2Insn isa_encode_stg256(uint32_t raddr, uint32_t rval_lo, uint32_t rval_hi, uint32_t ur_desc, int32_t strong_sys,
+    uint32_t p, int32_t n, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x97Full | PRED(p, n) | B8(rval_hi, 16) | B8(raddr, 24) | B8(rval_lo, 32) | (0xF8ull << 56u);
+    uint64_t hi = (strong_sys ? 0x0F135800ull : 0x0F121800ull) | B8(ur_desc, 0) | CTRL(st, 7u, rd_bar, w);
+    return mk(lo, hi);
+}
+
+Skl2Insn isa_encode_lds_w(uint32_t rd, uint32_t raddr, uint32_t ur_base, int32_t off, uint32_t wbits, uint32_t wr,
+    uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x7984ull | B8(rd, 16) | B8(raddr, 24) | B8(ur_base, 32) | B24(off, 40);
+    return mk(lo, (uint64_t)wbits | CTRL(st, wr, rd_bar, w));
+}
+
+Skl2Insn isa_encode_sts(uint32_t raddr, uint32_t rval, int32_t off, uint32_t p, int32_t n, int32_t w128, int32_t w64,
+    uint32_t ur_base, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t sz = 0x00000800ull;
+    if (w128) {
+        sz = 0x00000C00ull;
+    } else if (w64) {
+        sz = 0x00000A00ull;
+    }
+    uint64_t opc = ur_base != ISA_URZ ? 0x988ull : 0x388ull;
+    uint64_t hi_u = ur_base != ISA_URZ ? (0x08000000ull | B8(ur_base, 0)) : 0ull;
+    return mk(opc | PRED(p, n) | B8(raddr, 24) | B8(rval, 32) | B24(off, 40), hi_u | sz | CTRL(st, 7u, rd_bar, w));
+}
+
+Skl2Insn isa_encode_ldsm_x4(uint32_t rd, uint32_t ra, int32_t tr, int32_t off, uint32_t wr, uint32_t rb, uint32_t st,
+    uint32_t w)
+{
+    return enc_ldsm(rd, ra, off, tr ? 0x00004200ull : 0x00000200ull, wr, rb, st, w);
+}
+
+Skl2Insn isa_encode_ldsm_x2(uint32_t rd, uint32_t ra, int32_t off, uint32_t wr, uint32_t rb, uint32_t st, uint32_t w)
+{
+    return enc_ldsm(rd, ra, off, 0x00000100ull, wr, rb, st, w);
+}
+
+Skl2Insn isa_encode_hmma_16816_f32_bf16(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, int32_t tf32, uint32_t st,
+    uint32_t w)
+{
+    uint64_t hi = (tf32 ? 0x00081000ull : 0x00041800ull) | B8(rc, 0) | C0(st, w);
+    return mk(0x723Cull | B8(rd, 16) | B8(ra, 24) | B8(rb, 32), hi);
+}
+
+Skl2Insn isa_encode_qmma_sf(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t rsa, uint32_t rsb,
+    uint32_t ur_sel, int32_t e2m1_b, uint32_t st, uint32_t w)
+{
+    return enc_mma_sf(0x747Aull, e2m1_b ? 0x00208000ull : 0ull, rd, ra, rb, rc, rsa, rsb, ur_sel, st, w);
+}
+
+Skl2Insn isa_encode_omma_sf_mxf4(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t rsa, uint32_t rsb,
+    uint32_t ur_sel, uint32_t st, uint32_t w)
+{
+    return enc_mma_sf(0x747Full, 0x00080000ull, rd, ra, rb, rc, rsa, rsb, ur_sel, st, w);
+}
+
+Skl2Insn isa_encode_ldgsts128(uint32_t rs, uint32_t rg, uint32_t ud, int32_t off, uint32_t p, int32_t n, uint32_t zp,
+    uint32_t rb, uint32_t st, uint32_t w)
+{
+    return enc_ldgsts(0x08181800ull, rs, rg, ud, off, p, n, zp, rb, st, w);
+}
+
+Skl2Insn isa_encode_ldgsts32(uint32_t rs, uint32_t rg, uint32_t ud, int32_t off, uint32_t p, int32_t n, uint32_t zp,
+    uint32_t rb, uint32_t st, uint32_t w)
+{
+    return enc_ldgsts(0x081A1000ull, rs, rg, ud, off, p, n, zp, rb, st, w);
+}
+
+Skl2Insn isa_encode_ldgdepbar(uint32_t wr, uint32_t st, uint32_t w)
+{
+    return mk(0x79AFull, CTRL(st, wr, 7u, w));
+}
+
+Skl2Insn isa_encode_depbar_le(uint32_t cnt, uint32_t st, uint32_t w)
+{
+    return mk(0x791Aull | (0x8000ull << 32u) | (((uint64_t)(cnt & 0x3Fu)) << 38u), C0(st, w));
+}
+
+Skl2Insn isa_encode_membar(uint32_t mode, uint32_t st, uint32_t w)
+{
+    return mk(0x7992ull, (uint64_t)mode | C0(st, w));
+}
+
+Skl2Insn isa_encode_errbar(uint32_t st, uint32_t w)
+{
+    return mk(0x79ABull, C0(st, w));
+}
+
+Skl2Insn isa_encode_cgaerrbar(uint32_t st, uint32_t w)
+{
+    return mk(0x75ABull, C0(st, w));
+}
+
+Skl2Insn isa_encode_ucgabar_arv(uint32_t st, uint32_t w)
+{
+    return mk(0x79C7ull, 0x08000000ull | C0(st, w));
+}
+
+Skl2Insn isa_encode_ucgabar_wait(uint32_t st, uint32_t w)
+{
+    return mk(0x7DC7ull, 0x08000000ull | C0(st, w));
+}
+
+Skl2Insn isa_encode_ld_generic_32(uint32_t rd, uint32_t raddr, uint32_t ur_desc, uint32_t wr, uint32_t rb, uint32_t st,
+    uint32_t w)
+{
+    return mk(0x7980ull | B8(rd, 16) | B8(raddr, 24) | B8(ur_desc, 32), 0x0C101900ull | CTRL(st, wr, rb, w));
+}
+
+Skl2Insn isa_encode_cctl_ivall(uint32_t st, uint32_t w)
+{
+    return mk(0x00000000FF00798Full, 0x02000000ull | C0(st, w));
+}
+
+Skl2Insn isa_encode_atomg_u32(uint32_t rd, uint32_t raddr, uint32_t rval, uint32_t ur_desc, uint32_t op_bits,
+    uint32_t p, int32_t n, uint32_t wr, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x9A8ull | PRED(p, n) | B8(rd, 16) | B8(raddr, 24) | B8(rval, 32) | (1ull << 63u);
+    return mk(lo, (uint64_t)op_bits | B8(ur_desc, 0) | CTRL(st, wr, rd_bar, w));
+}
+
+Skl2Insn isa_encode_atomg_cas_u64(uint32_t rd, uint32_t raddr, uint32_t rcmp, uint32_t rval, int32_t off, uint32_t p,
+    int32_t n, uint32_t wr, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x03A9ull | PRED(p, n) | B8(rd, 16) | B8(raddr, 24) | B8(rcmp, 32) | B16(off, 40);
+    return mk(lo, 0x001EE500ull | B8(rval, 0) | CTRL(st, wr, rd_bar, w));
+}
+
+Skl2Insn isa_encode_atomg_fp_add(uint32_t rd, uint32_t raddr, uint32_t rval, uint32_t ur_desc, int32_t is_bf16x2,
+    uint32_t p, int32_t n, uint32_t wr, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x9A3ull | PRED(p, n) | B8(rd, 16) | B8(raddr, 24) | B8(rval, 32) | (1ull << 63u);
+    uint64_t hi = (is_bf16x2 ? 0x0C1EE700ull : 0x0C1EF300ull) | B8(ur_desc, 0) | CTRL(st, wr, rd_bar, w);
+    return mk(lo, hi);
+}
+
+Skl2Insn isa_encode_redg_fp_add(uint32_t raddr, uint32_t rval, uint32_t ur_desc, int32_t is_bf16x2, uint32_t p,
+    int32_t n, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x9A6ull | PRED(p, n) | B8(raddr, 24) | B8(rval, 32);
+    uint64_t hi = (is_bf16x2 ? 0x0C12E700ull : 0x0C12F300ull) | B8(ur_desc, 0) | CTRL(st, 7u, rd_bar, w);
+    return mk(lo, hi);
+}
+
+Skl2Insn isa_encode_utmaldg_2d(uint32_t ur_sm4, uint32_t ur_tmap2, uint32_t p, int32_t n, uint32_t rd_bar, uint32_t st,
+    uint32_t w)
+{
+    return mk(0x5B4ull | PRED(p, n) | B8(ur_tmap2, 24) | B8(ur_sm4, 32), 0x08008000ull | CTRL(st, 7u, rd_bar, w));
+}
+
+Skl2Insn isa_encode_syncs_exch64(uint32_t ur_mb, uint32_t ur_val2, uint32_t rd_bar, uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x75B2ull | (0xFFull << 16u) | B8(ur_mb, 24) | B8(ur_val2, 32);
+    return mk(lo, 0x08000100ull | CTRL(st, 7u, rd_bar, w));
+}
+
+Skl2Insn isa_encode_syncs_arrive_tx(uint32_t ur_mb, uint32_t r_tx, uint32_t p, int32_t n, uint32_t rd_bar, uint32_t st,
+    uint32_t w)
+{
+    uint64_t lo = 0x9A7ull | PRED(p, n) | (0xFFull << 16u) | (0xFFull << 24u) | B8(r_tx, 32);
+    return mk(lo, 0x08000000ull | B8(ur_mb, 0) | CTRL(st, 7u, rd_bar, w));
+}
+
+Skl2Insn isa_encode_syncs_trywait(uint32_t pd, uint32_t ur_mb, uint32_t r_par31, uint32_t wr, uint32_t rd_bar,
+    uint32_t st, uint32_t w)
+{
+    uint64_t lo = 0x75A7ull | B8(pd & 7u, 16) | (0xFFull << 24u) | B8(r_par31, 32);
+    return mk(lo, 0x08001100ull | B8(ur_mb, 0) | CTRL(st, wr, rd_bar, w));
 }

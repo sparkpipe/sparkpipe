@@ -1,4 +1,4 @@
-@export macro draft_q38_pool_rank(exct, srtd, chsn, tid) {
+macro draft_q38_pool_rank(exct, srtd, chsn, tid) {
     if (tid < 64) {
         reg f32 val_ = lds32(exct, tid);
         reg u32 rk_ = 0;
@@ -15,7 +15,7 @@
     barrier();
 }
 
-@export macro draft_rank_u32_smem(arr, n, tid, out_val, out_rk) {
+macro draft_rank_u32_smem(arr, n, tid, out_val, out_rk) {
     out_val = lds32(arr, tid);
     out_rk = 0;
     for (reg u32 o_ = 0; o_ < n; o_ += 1) {
@@ -25,7 +25,7 @@
     }
 }
 
-@export macro draft_q38_pool_dot(own, wt, lane, out_dot) {
+macro draft_q38_pool_dot(own, wt, lane, out_dot) {
     reg f32 acc_ = 0.0f;
     if (((own[0] | wt[0]) & 15) == 0) {
         pipeline(2) for (reg u32 v_ = lane; v_ < 640; v_ += 32) {

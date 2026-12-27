@@ -855,25 +855,23 @@ static void append_kernel_manifest(Skl2Buf *out_manifest, const Skl2KernelImage 
     }
 }
 
-void sklc_build_manifest_req(const SklcManifestReq *r, Skl2Buf *out_manifest)
+void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
+    const char *source_label, const uint8_t *source_bytes, size_t source_len, const char *arch, Skl2Buf *out_manifest)
 {
     const char *canon = "sm_121a";
-    (void)sklc_arch_info(r->arch, NULL, &canon, NULL);
+    (void)sklc_arch_info(arch, NULL, &canon, NULL);
     char src_sha[SKL2_SHA256_HEX_LEN];
     char cub_sha[SKL2_SHA256_HEX_LEN];
-    const uint8_t *sb = r->source_bytes != NULL ? r->source_bytes : (const uint8_t *)"";
-    const uint8_t *cb = r->cubin != NULL ? r->cubin : (const uint8_t *)"";
-    skl2_sha256_hex(sb, r->source_len, src_sha);
-    skl2_sha256_hex(cb, r->cubin_len, cub_sha);
+    skl2_sha256_hex(source_bytes != NULL ? source_bytes : (const uint8_t *)"", source_len, src_sha);
+    skl2_sha256_hex(cubin != NULL ? cubin : (const uint8_t *)"", cubin_len, cub_sha);
     skl2_buf_printf(out_manifest, "nvcc sklc-4.0\nflags --arch %s\nsource %s %s\ncubin %s %zu\n",
-        canon, r->source_label, src_sha, cub_sha, r->cubin_len);
-    size_t alloc_n = r->count > 0u ? r->count : 1u;
-    Skl2KernelImage **sorted = (Skl2KernelImage **)skl2_xmalloc(alloc_n * sizeof(Skl2KernelImage *));
-    for (size_t i = 0u; i < r->count; ++i) {
-        sorted[i] = r->images[i];
+        canon, source_label, src_sha, cub_sha, cubin_len);
+    Skl2KernelImage **sorted = (Skl2KernelImage **)skl2_xmalloc((count > 0u ? count : 1u) * sizeof(Skl2KernelImage *));
+    for (size_t i = 0u; i < count; ++i) {
+        sorted[i] = images[i];
     }
-    sort_kernel_images(sorted, r->count);
-    for (size_t i = 0u; i < r->count; ++i) {
+    sort_kernel_images(sorted, count);
+    for (size_t i = 0u; i < count; ++i) {
         append_kernel_manifest(out_manifest, sorted[i]);
     }
     skl2_xfree(sorted);
@@ -890,47 +888,41 @@ static void push_checked_str(Skl2Err *err, Skl2Buf *b, const char *s, size_t n)
     skl2_buf_push(b, tmp, n);
 }
 
-static void build_bundle_kt(Skl2Err *err, const SklcBundleReq *r, Skl2Buf *kt) {
-    int32_t bad_cnt = r->count == 0u || r->count > SPARK_SKL2_BUNDLE_MAX_KERNELS;
-    if (bad_cnt || r->manifest_len == 0u || r->cubin_len == 0u || r->manifest_len == SIZE_MAX) {
-        skl2_fail(err, "E_ELF", "<elf>", 1, "bundle kernel/payload counts out of bounds");
-    }
-    skl2_buf_init(kt);
-    for (size_t i = 0u; i < r->count; ++i) {
-        skl2_buf_push(kt, r->images[i]->name, strlen(r->images[i]->name));
-        skl2_buf_push_u8(kt, 0u);
-    }
-    if (kt->len > UINT32_MAX) {
-        skl2_buf_free(kt);
-        skl2_fail(err, "E_ELF", "<elf>", 1, "bundle section size overflow");
-    }
-}
-
-void sklc_emit_bundle_req(Skl2Err *err, const SklcBundleReq *r, Skl2Buf *out_bundle)
+void sklc_emit_bundle(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin,
+    size_t cubin_len, const char *manifest, size_t manifest_len, const char *arch, const char *prim_name,
+    const char *prim_version, Skl2Buf *out_bundle)
 {
     const char *canon = "sm_121a";
-    if (!sklc_arch_info(r->arch, NULL, &canon, NULL)) {
-        skl2_fail(err, "E_ARCH", "<cli>", 1, "unsupported arch: %s", r->arch);
+    if (!sklc_arch_info(arch, NULL, &canon, NULL)) {
+        skl2_fail(err, "E_ARCH", "<cli>", 1, "unsupported arch: %s", arch);
+    }
+    int32_t bad_cnt = count == 0u || count > SPARK_SKL2_BUNDLE_MAX_KERNELS;
+    if (bad_cnt || manifest_len == 0u || cubin_len == 0u) {
+        skl2_fail(err, "E_ELF", "<elf>", 1, "bundle kernel/payload counts out of bounds");
     }
     Skl2Buf kt;
-    build_bundle_kt(err, r, &kt);
+    skl2_buf_init(&kt);
+    for (size_t i = 0u; i < count; ++i) {
+        skl2_buf_push(&kt, images[i]->name, strlen(images[i]->name));
+        skl2_buf_push_u8(&kt, 0u);
+    }
     static const uint8_t kMagic[SPARK_SKL2_BUNDLE_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
     size_t base_off = out_bundle->len;
     skl2_buf_push(out_bundle, kMagic, sizeof(kMagic));
     skl2_buf_push_u32(out_bundle, SPARK_SKL2_BUNDLE_VERSION);
     skl2_buf_push_u32(out_bundle, (uint32_t)sizeof(SparkSkl2BundleHeader));
     push_checked_str(err, out_bundle, canon, SPARK_SKL2_BUNDLE_ARCH_LEN);
-    push_checked_str(err, out_bundle, r->prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
-    push_checked_str(err, out_bundle, r->prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
+    push_checked_str(err, out_bundle, prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
+    push_checked_str(err, out_bundle, prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
     skl2_buf_push_zeros(out_bundle, SPARK_SHA256_DIGEST_BYTES);
-    skl2_buf_push_u32(out_bundle, (uint32_t)r->count);
+    skl2_buf_push_u32(out_bundle, (uint32_t)count);
     skl2_buf_push_u32(out_bundle, (uint32_t)kt.len);
-    skl2_buf_push_u64(out_bundle, (uint64_t)r->manifest_len + 1u);
-    skl2_buf_push_u64(out_bundle, (uint64_t)r->cubin_len);
+    skl2_buf_push_u64(out_bundle, (uint64_t)manifest_len + 1u);
+    skl2_buf_push_u64(out_bundle, (uint64_t)cubin_len);
     skl2_buf_push(out_bundle, kt.data, kt.len);
-    skl2_buf_push(out_bundle, r->manifest, r->manifest_len);
+    skl2_buf_push(out_bundle, manifest, manifest_len);
     skl2_buf_push_u8(out_bundle, 0u);
-    skl2_buf_push(out_bundle, r->cubin, r->cubin_len);
+    skl2_buf_push(out_bundle, cubin, cubin_len);
     SparkSha256Context sha;
     uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
     SparkSha256Initialize(&sha);

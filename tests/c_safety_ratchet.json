@@ -248,10 +248,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
-    "runtime/json.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 22
-    },
     "runtime/kv_device_copy.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 2
@@ -335,6 +331,22 @@
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
       "hot_heap_allocs": 124
+    },
+    "skl2/compiler_c/skl2_lex.c": {
+      "bare_int_types": 38,
+      "hot_heap_allocs": 4
+    },
+    "skl2/compiler_c/skl2_lower.c": {
+      "bare_int_types": 157,
+      "hot_heap_allocs": 0
+    },
+    "skl2/compiler_c/skl2_parse.c": {
+      "bare_int_types": 40,
+      "hot_heap_allocs": 0
+    },
+    "skl2/compiler_c/skl2c_main.c": {
+      "bare_int_types": 9,
+      "hot_heap_allocs": 0
     },
     "skl2/compiler_c/sklc_codegen.c": {
       "bare_int_types": 813,
