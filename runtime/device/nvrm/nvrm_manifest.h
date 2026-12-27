@@ -41,6 +41,8 @@ typedef struct SparkNvrmManifest {
 	SparkNvrmManifestKernel *kernels;
 	uint32_t kernel_count;
 	uint32_t kernel_capacity;
+	uint32_t *name_hash_slots;
+	uint32_t name_hash_mask;
 } SparkNvrmManifest;
 
 SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char *owner, SparkNvrmManifest *manifest);

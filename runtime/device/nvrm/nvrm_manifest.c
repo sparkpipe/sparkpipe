@@ -54,6 +54,49 @@ static SparkStatus ManifestName(const char *line, const char *keyword, const cha
 	*name = at; *length = (size_t)(end - at); return(SPARK_STATUS_OK);
 }
 
+static uint64_t ManifestNameHash(const char *name)
+{
+	uint64_t hash = UINT64_C(14695981039346656037);
+	while ( *name != '\0' ) {
+		hash ^= (uint64_t)(uint8_t)(*name++);
+		hash *= UINT64_C(1099511628211);
+	}
+	return(hash);
+}
+
+static SparkStatus ManifestHashEnsure(SparkNvrmManifest *manifest, uint32_t needed_count, const char *owner)
+{
+	uint32_t new_size,mask,index,*slots;
+	if ( manifest->name_hash_slots != 0 && (needed_count * 2u) <= (manifest->name_hash_mask + 1u) )
+		return(SPARK_STATUS_OK);
+	if ( needed_count > (UINT32_MAX / 4u) )
+		return(ManifestRefuse(SPARK_STATUS_CAPACITY_EXCEEDED,owner,"","out of host memory for the kernel manifest"));
+	new_size = 32u;
+	while ( new_size < (needed_count * 2u) ) new_size *= 2u;
+	slots = (uint32_t *)malloc((size_t)new_size * sizeof(*slots));
+	if ( slots == 0 )
+		return(ManifestRefuse(SPARK_STATUS_CAPACITY_EXCEEDED,owner,"","out of host memory for the kernel manifest"));
+	memset(slots,0xff,(size_t)new_size * sizeof(*slots));
+	mask = new_size - 1u;
+	for (index = 0u; index < manifest->kernel_count; index++) {
+		uint32_t bucket = (uint32_t)(ManifestNameHash(manifest->kernels[index].name) & mask);
+		while ( slots[bucket] != UINT32_MAX ) bucket = (bucket + 1u) & mask;
+		slots[bucket] = index;
+	}
+	free(manifest->name_hash_slots);
+	manifest->name_hash_slots = slots;
+	manifest->name_hash_mask = mask;
+	return(SPARK_STATUS_OK);
+}
+
+static void ManifestHashInsert(SparkNvrmManifest *manifest, uint32_t kernel_index)
+{
+	uint32_t mask = manifest->name_hash_mask;
+	uint32_t bucket = (uint32_t)(ManifestNameHash(manifest->kernels[kernel_index].name) & mask);
+	while ( manifest->name_hash_slots[bucket] != UINT32_MAX ) bucket = (bucket + 1u) & mask;
+	manifest->name_hash_slots[bucket] = kernel_index;
+}
+
 static SparkStatus ManifestKernel(SparkNvrmManifest *manifest, const char *line, const char *owner)
 {
 	SparkNvrmManifestKernel *kernel;
@@ -79,11 +122,13 @@ static SparkStatus ManifestKernel(SparkNvrmManifest *manifest, const char *line,
 	}
 	if ( SparkNvrmManifestKernelNamed(manifest,short_name) != 0 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"two kernels of the manifest share one short name"));
+	MANIFEST_TRY(ManifestHashEnsure(manifest,manifest->kernel_count + 1u,owner));
 	MANIFEST_TRY(ManifestGrow((void **)&manifest->kernels,&manifest->kernel_capacity,manifest->kernel_count,sizeof(*manifest->kernels),owner));
-	kernel = &manifest->kernels[manifest->kernel_count++];
+	kernel = &manifest->kernels[manifest->kernel_count];
 	memset(kernel,0,sizeof(*kernel)); memcpy(kernel->name,short_name,sizeof(kernel->name));
 	kernel->registers = registers; kernel->barriers = barriers; kernel->stack_bytes = stack;
 	kernel->cumulative_bytes = cumulative; kernel->cumulative_reported = reported; kernel->shared_bytes = shared;
+	ManifestHashInsert(manifest,manifest->kernel_count++);
 	return(SPARK_STATUS_OK);
 }
 
@@ -208,6 +253,16 @@ const SparkNvrmManifestKernel *SparkNvrmManifestKernelNamed(const SparkNvrmManif
 {
 	char short_name[SPARK_NVRM_SHORT_NAME_BYTES];
 	SparkNvrmShortName(name,short_name);
+	if ( manifest->name_hash_slots != 0 ) {
+		uint32_t mask = manifest->name_hash_mask;
+		uint32_t bucket = (uint32_t)(ManifestNameHash(short_name) & mask);
+		while ( manifest->name_hash_slots[bucket] != UINT32_MAX ) {
+			const SparkNvrmManifestKernel *kernel = &manifest->kernels[manifest->name_hash_slots[bucket]];
+			if ( strcmp(kernel->name,short_name) == 0 ) return(kernel);
+			bucket = (bucket + 1u) & mask;
+		}
+		return(0);
+	}
 	for (uint32_t index = 0u; index < manifest->kernel_count; index++)
 		if ( strcmp(manifest->kernels[index].name,short_name) == 0 ) return(&manifest->kernels[index]);
 	return(0);
@@ -261,5 +316,6 @@ void SparkNvrmManifestRelease(SparkNvrmManifest *manifest)
 	for (index = 0u; index < manifest->kernel_count; index++)
 		free(manifest->kernels[index].parameters);
 	free(manifest->kernels);
+	free(manifest->name_hash_slots);
 	memset(manifest,0,sizeof(*manifest));
 }

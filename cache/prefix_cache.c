@@ -88,6 +88,9 @@ static void SparkPrefixCacheInitializeEntry(SparkPrefixCacheEntry *entry)
     entry->descriptor_bytes = SPARK_PREFIX_CACHE_ENTRY_DESCRIPTOR_BYTES;
     entry->logical_block_index = SPARK_PREFIX_CACHE_NO_LOGICAL_BLOCK;
     entry->hash_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    entry->evict_prev = SPARK_PREFIX_CACHE_NO_ENTRY;
+    entry->evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    entry->evict_child = SPARK_PREFIX_CACHE_NO_ENTRY;
 }
 
 static void SparkPrefixCacheInitializeBinding(SparkPrefixCacheSequenceBinding *binding)
@@ -498,6 +501,123 @@ static uint32_t SparkPrefixCacheProtectedVictimIsBetter(const SparkPrefixCacheEn
     return candidate->last_used_tick < current->last_used_tick;
 }
 
+static uint32_t SparkPrefixCacheEvictHeapLess(const SparkPrefixCache *cache, uint32_t left_index, uint32_t right_index)
+{
+    const SparkPrefixCacheEntry *left = &cache->entries[left_index];
+    const SparkPrefixCacheEntry *right = &cache->entries[right_index];
+    if (left->last_used_tick != right->last_used_tick)
+        return left->last_used_tick < right->last_used_tick ? 1u : 0u;
+    return left_index < right_index ? 1u : 0u;
+}
+
+static uint32_t SparkPrefixCacheEvictHeapLink(SparkPrefixCache *cache, uint32_t a, uint32_t b)
+{
+    uint32_t parent_idx, child_idx, old_child;
+    if (a == SPARK_PREFIX_CACHE_NO_ENTRY) return b;
+    if (b == SPARK_PREFIX_CACHE_NO_ENTRY) return a;
+    if (SparkPrefixCacheEvictHeapLess(cache, a, b) != 0u) {
+        parent_idx = a; child_idx = b;
+    } else {
+        parent_idx = b; child_idx = a;
+    }
+    old_child = cache->entries[parent_idx].evict_child;
+    cache->entries[child_idx].evict_next = old_child;
+    if (old_child != SPARK_PREFIX_CACHE_NO_ENTRY)
+        cache->entries[old_child].evict_prev = child_idx;
+    cache->entries[child_idx].evict_prev = parent_idx;
+    cache->entries[parent_idx].evict_child = child_idx;
+    cache->entries[parent_idx].evict_prev = parent_idx;
+    cache->entries[parent_idx].evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    return parent_idx;
+}
+
+static uint32_t SparkPrefixCacheEvictHeapMergePairs(SparkPrefixCache *cache, uint32_t first)
+{
+    uint32_t stack = SPARK_PREFIX_CACHE_NO_ENTRY;
+    uint32_t cursor = first;
+    uint32_t merged;
+    while (cursor != SPARK_PREFIX_CACHE_NO_ENTRY) {
+        uint32_t second = cache->entries[cursor].evict_next;
+        if (second == SPARK_PREFIX_CACHE_NO_ENTRY) {
+            cache->entries[cursor].evict_next = stack;
+            stack = cursor;
+            break;
+        }
+        uint32_t rest = cache->entries[second].evict_next;
+        cache->entries[cursor].evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+        cache->entries[second].evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+        merged = SparkPrefixCacheEvictHeapLink(cache, cursor, second);
+        cache->entries[merged].evict_next = stack;
+        stack = merged;
+        cursor = rest;
+    }
+    if (stack == SPARK_PREFIX_CACHE_NO_ENTRY) return SPARK_PREFIX_CACHE_NO_ENTRY;
+    merged = stack;
+    stack = cache->entries[merged].evict_next;
+    cache->entries[merged].evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    while (stack != SPARK_PREFIX_CACHE_NO_ENTRY) {
+        uint32_t next = cache->entries[stack].evict_next;
+        cache->entries[stack].evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+        merged = SparkPrefixCacheEvictHeapLink(cache, merged, stack);
+        stack = next;
+    }
+    cache->entries[merged].evict_prev = merged;
+    cache->entries[merged].evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    return merged;
+}
+
+static void SparkPrefixCacheEvictHeapRemove(SparkPrefixCache *cache, SparkPrefixCacheEntry *entry)
+{
+    uint32_t idx, prev, next, children;
+    if (cache == 0 || entry == 0 || entry->evict_prev == SPARK_PREFIX_CACHE_NO_ENTRY) return;
+    idx = (uint32_t)(entry - cache->entries);
+    prev = entry->evict_prev;
+    next = entry->evict_next;
+    children = entry->evict_child;
+    entry->evict_prev = SPARK_PREFIX_CACHE_NO_ENTRY;
+    entry->evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    entry->evict_child = SPARK_PREFIX_CACHE_NO_ENTRY;
+    if (prev == idx) {
+        cache->evictable_heap_root = children != SPARK_PREFIX_CACHE_NO_ENTRY
+            ? SparkPrefixCacheEvictHeapMergePairs(cache, children)
+            : SPARK_PREFIX_CACHE_NO_ENTRY;
+        return;
+    }
+    if (cache->entries[prev].evict_child == idx)
+        cache->entries[prev].evict_child = next;
+    else
+        cache->entries[prev].evict_next = next;
+    if (next != SPARK_PREFIX_CACHE_NO_ENTRY)
+        cache->entries[next].evict_prev = prev;
+    if (children != SPARK_PREFIX_CACHE_NO_ENTRY) {
+        uint32_t sub = SparkPrefixCacheEvictHeapMergePairs(cache, children);
+        cache->evictable_heap_root = SparkPrefixCacheEvictHeapLink(cache, cache->evictable_heap_root, sub);
+    }
+}
+
+static void SparkPrefixCacheEvictHeapInsert(SparkPrefixCache *cache, SparkPrefixCacheEntry *entry)
+{
+    uint32_t idx;
+    if (cache == 0 || entry == 0 || !SparkPrefixCacheEntryIsEvictable(entry)) return;
+    if (entry->evict_prev != SPARK_PREFIX_CACHE_NO_ENTRY) return;
+    idx = (uint32_t)(entry - cache->entries);
+    entry->evict_prev = idx;
+    entry->evict_next = SPARK_PREFIX_CACHE_NO_ENTRY;
+    entry->evict_child = SPARK_PREFIX_CACHE_NO_ENTRY;
+    cache->evictable_heap_root = SparkPrefixCacheEvictHeapLink(cache, cache->evictable_heap_root, idx);
+}
+
+static void SparkPrefixCacheEvictHeapSync(SparkPrefixCache *cache, SparkPrefixCacheEntry *entry)
+{
+    if (cache == 0 || entry == 0) return;
+    if (SparkPrefixCacheEntryIsEvictable(entry)) {
+        SparkPrefixCacheEvictHeapRemove(cache, entry);
+        SparkPrefixCacheEvictHeapInsert(cache, entry);
+    } else {
+        SparkPrefixCacheEvictHeapRemove(cache, entry);
+    }
+}
+
 static SparkPrefixCacheEntry *SparkPrefixCacheSelectVictim(SparkPrefixCache *cache)
 {
     SparkPrefixCacheEntry *unprotected_victim;
@@ -510,6 +630,13 @@ static SparkPrefixCacheEntry *SparkPrefixCacheSelectVictim(SparkPrefixCache *cac
             return 0;
         }
         return &cache->entries[cache->free_entry_head];
+    }
+
+    if (cache->evictable_heap_root == SPARK_PREFIX_CACHE_NO_ENTRY) return 0;
+    if (cache->evictable_heap_root < cache->entry_count) {
+        SparkPrefixCacheEntry *root = &cache->entries[cache->evictable_heap_root];
+        if (SparkPrefixCacheEntryIsEvictable(root) && !SparkPrefixCacheEntryHasCurrentLookaheadProtection(cache, root))
+            return root;
     }
 
     unprotected_victim = 0;
@@ -556,6 +683,7 @@ static SparkStatus SparkPrefixCacheInvalidateEntry(SparkPrefixCache *cache, Spar
     }
     status = SparkPrefixCacheUnlinkEntry(cache, entry);
     if (status != SPARK_STATUS_OK) return status;
+    SparkPrefixCacheEvictHeapRemove(cache, entry);
     SparkPrefixCacheInitializeEntry(entry);
     entry->reserved = cache->free_entry_head;
     cache->free_entry_head = entry_index;
@@ -584,6 +712,7 @@ static SparkStatus SparkPrefixCacheInstallEntry(SparkPrefixCache *cache,
         if (status != SPARK_STATUS_OK) return status;
         status = SparkPrefixCacheUnlinkEntry(cache, entry);
         if (status != SPARK_STATUS_OK) return status;
+        SparkPrefixCacheEvictHeapRemove(cache, entry);
         cache->evicted_block_count += 1u;
     } else {
         if (cache->free_entry_head != entry_index) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -617,6 +746,7 @@ static SparkStatus SparkPrefixCacheInstallEntry(SparkPrefixCache *cache,
     if ((entry_flags & SPARK_PREFIX_CACHE_ENTRY_FLAG_LIVE_ONLY) != 0u)
         cache->live_only_block_count += 1u;
     SparkPrefixCacheLinkEntry(cache, entry);
+    SparkPrefixCacheEvictHeapInsert(cache, entry);
     return SPARK_STATUS_OK;
 }
 
@@ -667,6 +797,8 @@ static SparkStatus SparkPrefixCacheReleaseBinding(SparkPrefixCache *cache, Spark
     status = SparkPrefixCacheUnlinkBinding(cache, binding);
     if (status != SPARK_STATUS_OK) return status;
     cache->entries[binding->entry_index].reference_count -= 1u;
+    if (cache->entries[binding->entry_index].reference_count == 0u)
+        SparkPrefixCacheEvictHeapInsert(cache, &cache->entries[binding->entry_index]);
     cache->released_block_count += 1u;
     SparkPrefixCacheInitializeBinding(binding);
     binding->reserved = cache->free_binding_head;
@@ -716,6 +848,8 @@ static SparkStatus SparkPrefixCacheAcquireEntryForSequence(SparkPrefixCache *cac
     binding->block_hash = entry->block_hash;
     binding->acquire_epoch = operation_epoch;
     SparkPrefixCacheLinkBinding(cache, binding);
+    if (entry->reference_count == 0u)
+        SparkPrefixCacheEvictHeapRemove(cache, entry);
     entry->reference_count += 1u;
     cache->acquired_block_count += 1u;
     return SPARK_STATUS_OK;
@@ -821,6 +955,7 @@ SparkStatus SparkPrefixCacheInitialize(SparkPrefixCache *cache, const SparkPrefi
     cache->binding_sequence_hash_bucket_heads = configuration->binding_sequence_hash_bucket_heads;
     cache->free_entry_head = 0u;
     cache->free_binding_head = 0u;
+    cache->evictable_heap_root = SPARK_PREFIX_CACHE_NO_ENTRY;
     for (bucket_index = 0u;
          bucket_index < cache->entry_hash_bucket_count;
          ++bucket_index) {
@@ -888,6 +1023,8 @@ static void SparkPrefixCacheTouchEntry(SparkPrefixCache *cache,
     cache->tick++;
     entry->last_used_tick = cache->tick;
     entry->used_seconds = walk->now_seconds;
+    if (entry->evict_prev != SPARK_PREFIX_CACHE_NO_ENTRY)
+        SparkPrefixCacheEvictHeapSync(cache, entry);
     walk->parent_hash = block_hash;
     walk->token_offset += count;
     walk->matched_block_count++;
@@ -1243,6 +1380,8 @@ static SparkStatus SparkPrefixCacheReservePromptInternal(SparkPrefixCache *cache
         cache->tick += 1u;
         entry->last_used_tick = cache->tick;
         entry->used_seconds = now_seconds;
+        if (entry->evict_prev != SPARK_PREFIX_CACHE_NO_ENTRY)
+            SparkPrefixCacheEvictHeapSync(cache, entry);
         parent_hash = block_hash;
         token_offset += block_token_count;
     }
@@ -1272,6 +1411,7 @@ static SparkStatus SparkPrefixCacheCommitEntry(SparkPrefixCache *cache,
     }
     entry->committed_epoch = reservation_epoch;
     cache->committed_reserved_block_count += 1u;
+    SparkPrefixCacheEvictHeapInsert(cache, entry);
     return SPARK_STATUS_OK;
 }
 
@@ -1369,11 +1509,15 @@ static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
             SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
         status = SparkPrefixCacheRetainLogicalBlock(cache,previous->logical_block_index);
         if (status != SPARK_STATUS_OK) return status;
+        if (previous->reference_count == 0u)
+            SparkPrefixCacheEvictHeapRemove(cache, previous);
         previous->reference_count++;
         previous_epoch = binding->acquire_epoch;
         status = SparkPrefixCacheReleaseBinding(cache,binding);
         if (status != SPARK_STATUS_OK) {
             previous->reference_count--;
+            if (previous->reference_count == 0u)
+                SparkPrefixCacheEvictHeapInsert(cache, previous);
             (void)SparkPrefixCacheReleaseLogicalBlockReference(cache,previous->logical_block_index);
             return status;
         }
@@ -1395,6 +1539,8 @@ static SparkStatus SparkPrefixCacheCommitPromptInternal(SparkPrefixCache *cache,
                 status = restore_status;
         }
         previous->reference_count--;
+        if (previous->reference_count == 0u)
+            SparkPrefixCacheEvictHeapInsert(cache, previous);
         restore_status = SparkPrefixCacheReleaseLogicalBlockReference(cache,previous->logical_block_index);
         if (restore_status != SPARK_STATUS_OK)
             status = restore_status;
@@ -1561,6 +1707,7 @@ SparkStatus SparkPrefixCacheReset(SparkPrefixCache *cache)
     cache->tick = 0u;
     cache->free_entry_head = 0u;
     cache->free_binding_head = 0u;
+    cache->evictable_heap_root = SPARK_PREFIX_CACHE_NO_ENTRY;
     cache->operation_epoch = 0u;
     cache->lookup_count = 0u;
     cache->hit_count = 0u;

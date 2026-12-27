@@ -66,6 +66,9 @@ typedef struct SparkPrefixCacheEntry {
     uint64_t lookahead_protection_epoch;
     uint32_t hash_next;
     uint32_t used_seconds;
+    uint32_t evict_prev;
+    uint32_t evict_next;
+    uint32_t evict_child;
     uint8_t content_digest[32];
 } SparkPrefixCacheEntry;
 
@@ -163,6 +166,7 @@ typedef struct SparkPrefixCache {
     uint32_t *binding_sequence_hash_bucket_heads;
     uint32_t free_entry_head;
     uint32_t free_binding_head;
+    uint32_t evictable_heap_root;
     uint64_t tick;
     uint64_t operation_epoch;
     uint64_t lookup_count;

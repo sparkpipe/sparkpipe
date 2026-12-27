@@ -190,6 +190,11 @@ typedef struct SparkTokenizer {
     uint32_t merge_bucket_count;
     uint32_t special_token_count;
     SparkTokenizerSpecialToken *special_tokens;
+    uint32_t special_first_byte_head[SPARK_TOKENIZER_BYTE_COUNT];
+    uint32_t *special_next_same_byte;
+    uint32_t *special_id_hash_slots;
+    uint32_t special_id_hash_mask;
+    uint32_t special_non_special_count;
     uint32_t byte_token_ids[256u];
     uint32_t fast_merge_pair_count;
     SparkTokenizerFastMergePair *fast_merge_pairs;

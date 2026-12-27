@@ -488,9 +488,50 @@ static int SparkTokenizerCompareSpecialTokenLengthDescending(const void *left, c
     return left_token->token_id < right_token->token_id ? -1 : 1;
 }
 
-static void SparkTokenizerSortSpecialTokens(SparkTokenizer *tokenizer) {
-    if (tokenizer == 0 || tokenizer->special_token_count <= 1u) return;
-    qsort(tokenizer->special_tokens, tokenizer->special_token_count, sizeof(*tokenizer->special_tokens), SparkTokenizerCompareSpecialTokenLengthDescending);
+static SparkStatus SparkTokenizerIndexSpecialTokens(SparkTokenizer *tokenizer) {
+    uint32_t i, hash_size, mask, slot;
+    if (tokenizer == 0) return SPARK_STATUS_OK;
+    for (i = 0u; i < SPARK_TOKENIZER_BYTE_COUNT; ++i) tokenizer->special_first_byte_head[i] = SPARK_TOKENIZER_NO_TOKEN_ID;
+    free(tokenizer->special_next_same_byte); tokenizer->special_next_same_byte = 0;
+    free(tokenizer->special_id_hash_slots); tokenizer->special_id_hash_slots = 0;
+    tokenizer->special_id_hash_mask = 0u; tokenizer->special_non_special_count = 0u;
+    if (tokenizer->special_token_count == 0u) return SPARK_STATUS_OK;
+    if (tokenizer->special_token_count > 1u) {
+        qsort(tokenizer->special_tokens, tokenizer->special_token_count, sizeof(*tokenizer->special_tokens), SparkTokenizerCompareSpecialTokenLengthDescending);
+    }
+    tokenizer->special_next_same_byte = (uint32_t *)malloc((size_t)tokenizer->special_token_count * sizeof(uint32_t));
+    hash_size = SparkTokenizerNextPowerOfTwo(tokenizer->special_token_count < 8u ? 16u : tokenizer->special_token_count * 2u);
+    tokenizer->special_id_hash_slots = (uint32_t *)malloc((size_t)hash_size * sizeof(uint32_t));
+    if (tokenizer->special_next_same_byte == 0 || tokenizer->special_id_hash_slots == 0) {
+        free(tokenizer->special_next_same_byte); tokenizer->special_next_same_byte = 0;
+        free(tokenizer->special_id_hash_slots); tokenizer->special_id_hash_slots = 0;
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    }
+    mask = hash_size - 1u;
+    tokenizer->special_id_hash_mask = mask;
+    for (i = 0u; i < hash_size; ++i) tokenizer->special_id_hash_slots[i] = SPARK_TOKENIZER_NO_TOKEN_ID;
+    for (i = tokenizer->special_token_count; i-- > 0u;) {
+        const SparkTokenizerSpecialToken *tok = &tokenizer->special_tokens[i];
+        if (tok->is_special == 0u) tokenizer->special_non_special_count += 1u;
+        if (tok->text != 0 && tok->text_bytes != 0u) {
+            uint8_t first = (uint8_t)tok->text[0u];
+            tokenizer->special_next_same_byte[i] = tokenizer->special_first_byte_head[first];
+            tokenizer->special_first_byte_head[first] = i;
+        } else {
+            tokenizer->special_next_same_byte[i] = SPARK_TOKENIZER_NO_TOKEN_ID;
+        }
+    }
+    for (i = 0u; i < tokenizer->special_token_count; ++i) {
+        uint32_t token_id = tokenizer->special_tokens[i].token_id;
+        slot = (token_id * 2654435761u) & mask;
+        while (tokenizer->special_id_hash_slots[slot] != SPARK_TOKENIZER_NO_TOKEN_ID) {
+            if (tokenizer->special_tokens[tokenizer->special_id_hash_slots[slot]].token_id == token_id) break;
+            slot = (slot + 1u) & mask;
+        }
+        if (tokenizer->special_id_hash_slots[slot] == SPARK_TOKENIZER_NO_TOKEN_ID)
+            tokenizer->special_id_hash_slots[slot] = i;
+    }
+    return SPARK_STATUS_OK;
 }
 
 static uint32_t SparkTokenizerJsonSearchBooleanMemberRecursive(const SparkJsonDocument *document, int32_t token_index, const char *member_name, bool *value_out) {
@@ -523,7 +564,10 @@ void SparkTokenizerReset(SparkTokenizer *tokenizer) {
     if (tokenizer == 0) return;
     memset(tokenizer, 0, sizeof(*tokenizer)); tokenizer->abi_version = SPARK_TOKENIZER_ABI_VERSION; tokenizer->descriptor_bytes = SPARK_TOKENIZER_DESCRIPTOR_BYTES;
     tokenizer->model_kind = SPARK_TOKENIZER_BPE_MODEL_KIND_BYTE_LEVEL; tokenizer->byte_level_use_regex = 1u;
-    for (byte_index = 0u; byte_index < SPARK_TOKENIZER_BYTE_COUNT; ++byte_index) tokenizer->byte_token_ids[byte_index] = SPARK_TOKENIZER_NO_TOKEN_ID;
+    for (byte_index = 0u; byte_index < SPARK_TOKENIZER_BYTE_COUNT; ++byte_index) {
+        tokenizer->byte_token_ids[byte_index] = SPARK_TOKENIZER_NO_TOKEN_ID;
+        tokenizer->special_first_byte_head[byte_index] = SPARK_TOKENIZER_NO_TOKEN_ID;
+    }
 }
 
 void SparkTokenizerDestroy(SparkTokenizer *tokenizer) {
@@ -535,7 +579,8 @@ void SparkTokenizerDestroy(SparkTokenizer *tokenizer) {
     for (entry_index = 0u; tokenizer->special_tokens != 0 && entry_index < tokenizer->special_token_count; ++entry_index)
         free(tokenizer->special_tokens[entry_index].text);
     free(tokenizer->vocabulary_entries); free(tokenizer->vocabulary_buckets); free(tokenizer->merge_entries); free(tokenizer->merge_buckets);
-    free(tokenizer->fast_merge_pairs); free(tokenizer->fast_merge_buckets); free(tokenizer->special_tokens); free(tokenizer->token_text_by_id);
+    free(tokenizer->fast_merge_pairs); free(tokenizer->fast_merge_buckets); free(tokenizer->special_tokens);
+    free(tokenizer->special_next_same_byte); free(tokenizer->special_id_hash_slots); free(tokenizer->token_text_by_id);
     free(tokenizer->token_text_bytes_by_id); SparkTokenizerReset(tokenizer);
 }
 
@@ -612,6 +657,18 @@ SparkStatus SparkTokenizerFindTokenId(const SparkTokenizer *tokenizer, const cha
     *token_id_out = 0u;
     entry = SparkTokenizerFindStringEntryInTable(tokenizer->vocabulary_entries, tokenizer->vocabulary_buckets, tokenizer->vocabulary_bucket_count, text, text_bytes);
     if (entry == 0) {
+        if (text_bytes != 0u && tokenizer->special_next_same_byte != 0) {
+            for (special_index = tokenizer->special_first_byte_head[(uint8_t)text[0u]];
+                 special_index != SPARK_TOKENIZER_NO_TOKEN_ID;
+                 special_index = tokenizer->special_next_same_byte[special_index]) {
+                const SparkTokenizerSpecialToken *special_token = &tokenizer->special_tokens[special_index];
+                if (special_token->text_bytes == text_bytes && memcmp(special_token->text, text, text_bytes) == 0) {
+                    *token_id_out = special_token->token_id;
+                    return SPARK_STATUS_OK;
+                }
+            }
+            return SPARK_STATUS_NOT_FOUND;
+        }
         for (special_index = 0u; special_index < tokenizer->special_token_count; ++special_index) {
             const SparkTokenizerSpecialToken *special_token;
             special_token = &tokenizer->special_tokens[special_index];
@@ -1130,7 +1187,9 @@ SparkStatus SparkTokenizerLoadHuggingFaceJson(SparkTokenizer *tokenizer, const S
         SparkJsonDocumentDestroy(&document); SparkTokenizerDestroy(tokenizer);
         return SPARK_STATUS_PARSE_ERROR;
     }
-    SparkTokenizerSortSpecialTokens(tokenizer); SparkJsonDocumentDestroy(&document);
+    status = SparkTokenizerIndexSpecialTokens(tokenizer);
+    SparkJsonDocumentDestroy(&document);
+    if (status != SPARK_STATUS_OK) { SparkTokenizerDestroy(tokenizer); return status; }
     return SPARK_STATUS_OK;
 }
 
@@ -1458,9 +1517,10 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     }
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBuildReverseVocabulary(tokenizer);
     if (fclose(file) != 0 && status == SPARK_STATUS_OK) status = SPARK_STATUS_IO_ERROR;
+    if (status == SPARK_STATUS_OK) status = SparkTokenizerIndexSpecialTokens(tokenizer);
     if (status != SPARK_STATUS_OK) {
         SparkTokenizerDestroy(tokenizer);
-    } else { SparkTokenizerSortSpecialTokens(tokenizer); }
+    }
     return status;
 }
 
@@ -1476,7 +1536,22 @@ static uint32_t SparkTokenizerFindSpecialTokenAt(const SparkTokenizer *tokenizer
     const char *text, uint32_t remaining_text_bytes, uint32_t match_special_tokens, uint32_t *token_id_out,
     uint32_t *matched_text_bytes_out, uint32_t *strip_left_out) {
     uint32_t special_token_index;
-    if (tokenizer == 0 || text == 0 || token_id_out == 0 || matched_text_bytes_out == 0 || strip_left_out == 0) return 0u;
+    if (tokenizer == 0 || text == 0 || remaining_text_bytes == 0u || token_id_out == 0 || matched_text_bytes_out == 0 || strip_left_out == 0) return 0u;
+    if (tokenizer->special_next_same_byte != 0) {
+        special_token_index = tokenizer->special_first_byte_head[(uint8_t)text[0u]];
+        while (special_token_index != SPARK_TOKENIZER_NO_TOKEN_ID) {
+            const SparkTokenizerSpecialToken *special_token = &tokenizer->special_tokens[special_token_index];
+            if ((special_token->is_special == 0u || match_special_tokens != 0u) && special_token->text_bytes <= remaining_text_bytes &&
+                memcmp(text, special_token->text, special_token->text_bytes) == 0) {
+                *token_id_out = special_token->token_id;
+                *matched_text_bytes_out = special_token->text_bytes;
+                *strip_left_out = special_token->strip_left;
+                return 1u;
+            }
+            special_token_index = tokenizer->special_next_same_byte[special_token_index];
+        }
+        return 0u;
+    }
     for (special_token_index = 0u; special_token_index < tokenizer->special_token_count; ++special_token_index) {
         const SparkTokenizerSpecialToken *special_token;
         special_token = &tokenizer->special_tokens[special_token_index];
@@ -2465,17 +2540,28 @@ SparkStatus SparkTokenizerEncodeUtf8WithWorkspace(const SparkTokenizer *tokenize
         if (status != SPARK_STATUS_OK) return status;
     }
     position = 0u; segment_start = 0u;
-    while (position < text_bytes) {
-        uint32_t special_token_id, matched_text_bytes, strip_left;
-        if (SparkTokenizerFindSpecialTokenAt(tokenizer, text + position, text_bytes - position,
-                (encode_flags & SPARK_TOKENIZER_ENCODE_FLAG_DISABLE_SPECIAL_TOKEN_MATCH) == 0u, &special_token_id, &matched_text_bytes, &strip_left)) {
-            status = SparkTokenizerEncodeRegularSegmentWithWorkspace(tokenizer, text + segment_start,
-                (strip_left != 0u ? SparkTokenizerStripLeftStart(text, segment_start, position) : position) - segment_start, encode_flags, workspace, encoding);
-            if (status != SPARK_STATUS_OK) return status;
-            status = SparkTokenizerAppendTokenToEncoding(encoding, special_token_id);
-            if (status != SPARK_STATUS_OK) return status;
-            position += matched_text_bytes; segment_start = position;
-        } else { position += 1u; }
+    {
+        uint32_t match_special = (encode_flags & SPARK_TOKENIZER_ENCODE_FLAG_DISABLE_SPECIAL_TOKEN_MATCH) == 0u ? 1u : 0u;
+        if (tokenizer->special_token_count != 0u &&
+            (match_special != 0u || tokenizer->special_non_special_count != 0u || tokenizer->special_next_same_byte == 0)) {
+            while (position < text_bytes) {
+                uint32_t special_token_id, matched_text_bytes, strip_left;
+                if (tokenizer->special_next_same_byte != 0 &&
+                    tokenizer->special_first_byte_head[(uint8_t)text[position]] == SPARK_TOKENIZER_NO_TOKEN_ID) {
+                    position += 1u;
+                    continue;
+                }
+                if (SparkTokenizerFindSpecialTokenAt(tokenizer, text + position, text_bytes - position,
+                        match_special, &special_token_id, &matched_text_bytes, &strip_left)) {
+                    status = SparkTokenizerEncodeRegularSegmentWithWorkspace(tokenizer, text + segment_start,
+                        (strip_left != 0u ? SparkTokenizerStripLeftStart(text, segment_start, position) : position) - segment_start, encode_flags, workspace, encoding);
+                    if (status != SPARK_STATUS_OK) return status;
+                    status = SparkTokenizerAppendTokenToEncoding(encoding, special_token_id);
+                    if (status != SPARK_STATUS_OK) return status;
+                    position += matched_text_bytes; segment_start = position;
+                } else { position += 1u; }
+            }
+        }
     }
     status = SparkTokenizerEncodeRegularSegmentWithWorkspace(tokenizer, text + segment_start, text_bytes - segment_start, encode_flags, workspace, encoding);
     if (status != SPARK_STATUS_OK) return status;
@@ -2600,7 +2686,17 @@ SparkStatus SparkTokenizerEncodeBatchUtf8Configured(const SparkTokenizer *tokeni
 
 static const SparkTokenizerSpecialToken *SparkTokenizerFindAddedTokenById(const SparkTokenizer *tokenizer, uint32_t token_id) {
     uint32_t special_index;
-    if (tokenizer == 0) return 0;
+    if (tokenizer == 0 || tokenizer->special_token_count == 0u) return 0;
+    if (tokenizer->special_id_hash_slots != 0) {
+        uint32_t mask = tokenizer->special_id_hash_mask;
+        uint32_t slot = (token_id * 2654435761u) & mask;
+        while (tokenizer->special_id_hash_slots[slot] != SPARK_TOKENIZER_NO_TOKEN_ID) {
+            uint32_t idx = tokenizer->special_id_hash_slots[slot];
+            if (tokenizer->special_tokens[idx].token_id == token_id) return &tokenizer->special_tokens[idx];
+            slot = (slot + 1u) & mask;
+        }
+        return 0;
+    }
     for (special_index = 0u; special_index < tokenizer->special_token_count; ++special_index) {
         if (tokenizer->special_tokens[special_index].token_id == token_id) return &tokenizer->special_tokens[special_index];
     }

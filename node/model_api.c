@@ -412,19 +412,47 @@ static uint32_t api_before(const ApiRequest *a, const ApiRequest *b)
 	return(a->id < b->id ? 1u : 0u);
 }
 
+static void api_pending_sift_down(ApiRequest **heap, uint32_t count, uint32_t root)
+{
+	for (;;) {
+		uint32_t left = (root * 2u) + 1u, right = left + 1u, worst = root;
+		if ( left < count && api_before(heap[worst],heap[left]) != 0u ) worst = left;
+		if ( right < count && api_before(heap[worst],heap[right]) != 0u ) worst = right;
+		if ( worst == root ) break;
+		{ ApiRequest *tmp = heap[root]; heap[root] = heap[worst]; heap[worst] = tmp; }
+		root = worst;
+	}
+}
+
 static uint32_t api_pick_pending(ApiRequest **pending, uint32_t capacity)
 {
-	ApiRequest *request,*best;
-	uint32_t count = 0u;
-	while ( count < capacity ) {
-		best = 0;
-		for (request = S.queue_head; request != 0; request = request->next)
-			if ( request->done == 0 && request->submitted == 0 && request->inflight == 0 && (best == 0 || api_before(request,best) != 0u) )
-				best = request;
-		if ( best == 0 ) break;
-		best->inflight = 1;
-		pending[count++] = best;
+	ApiRequest *request;
+	uint32_t count = 0u,i;
+	if ( capacity == 0u ) return(0u);
+	for (request = S.queue_head; request != 0; request = request->next) {
+		if ( request->done != 0 || request->submitted != 0 || request->inflight != 0 ) continue;
+		if ( count < capacity ) {
+			uint32_t pos = count++;
+			pending[pos] = request;
+			while ( pos > 0u ) {
+				uint32_t parent = (pos - 1u) / 2u;
+				if ( api_before(pending[parent],pending[pos]) == 0u ) break;
+				{ ApiRequest *tmp = pending[pos]; pending[pos] = pending[parent]; pending[parent] = tmp; }
+				pos = parent;
+			}
+		} else if ( api_before(request,pending[0]) != 0u ) {
+			pending[0] = request;
+			api_pending_sift_down(pending,count,0u);
+		}
 	}
+	for (i = count; i > 1u; i--) {
+		ApiRequest *tmp = pending[0];
+		pending[0] = pending[i - 1u];
+		pending[i - 1u] = tmp;
+		api_pending_sift_down(pending,i - 1u,0u);
+	}
+	for (i = 0u; i < count; i++)
+		pending[i]->inflight = 1;
 	return(count);
 }
 
