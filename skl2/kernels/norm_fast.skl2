@@ -23,10 +23,13 @@ import "norm_rope.skl2";
         sts32(red, warp_id(), ws);
     }
     barrier();
+    reg f32x4 r0 = lds128(red, 0);
+    reg f32x4 r1 = lds128(red, 4);
+    reg u32x2 r2 = lds64(red, 8);
     reg f32 tot = 0.0f;
-    unroll (w = 0..10) {
-        tot = tot + lds32(red, w);
-    }
+    unroll (k = 0..4) { tot = tot + r0[k]; }
+    unroll (k = 0..4) { tot = tot + r1[k]; }
+    tot = (tot + u32_as_f32(r2[0])) + u32_as_f32(r2[1]);
     reg f32 sc = 0.0f;
     rsqrt_exact_div(tot, 2560.0f, epsilon, sc);
     bf16x8_scale_weight(1, 0, 0, sv, weight_f32, tid, sc);

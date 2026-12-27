@@ -51,14 +51,8 @@ macro b1_store_out(out_bf16, out_f32, idx, val) {
                 fp8_half(acc, u32_as_f32(ldg32_persist(ptr_add(sc_row, ci >> 3, 4))), wv, ptr_add(act, ci << 1, 16));
             }
         } else {
-            ureg u32 chunks = in_dim >> 3;
-            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
-            pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
-                reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
-                reg u32 ci = c;
-                reg u32x4 av = ldg128_persist(ptr_add(act, ci, 16));
-                bf16_dot8_regs(acc, wv, av);
-            }
+            ureg u64 w_row = ptr_add(weight, col, in_dim << 1);
+            skinny_bf16_loop(SK4, w_row, act, in_dim, acc);
         }
         warp_sum_down(acc);
     }
@@ -122,8 +116,8 @@ instantiate std_linear_b1_tpl<2, 1> as std_linear_bf16_sk4;
 instantiate std_linear_swiglu_q_tpl<0> as std_linear_swiglu_nvfp;
 instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
 
-macro swiglu_bf16_dot8(acc, w, a) {
-    unroll (k_ = 0..4) {
+macro swiglu_bf16_dot(N, acc, w, a) {
+    unroll (k_ = 0..N) {
         acc = fma(bf16_lo(w[k_]), bf16_lo(a[k_]), acc);
         acc = fma(bf16_hi(w[k_]), bf16_hi(a[k_]), acc);
     }
@@ -145,13 +139,24 @@ macro swiglu_bf16_dot8(acc, w, a) {
     ureg u64 wg = ptr_add(weight, col, chunks << 4);
     ureg u64 wu = ptr_add(wg, ffn_rows * chunks, 16);
     ureg u64 act_u = act;
-    pipeline(3) for (reg u32 c = lane_id(); c < chunks; c += 32) {
-        reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
-        reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
-        reg u32 ci = c;
-        reg u32x4 a_ = ldg128_persist(ptr_add(act_u, ci, 16));
-        swiglu_bf16_dot8(ag, v0, a_);
-        swiglu_bf16_dot8(au, v1, a_);
+    if (((wg[0] | wu[0] | act_u[0]) & 31) == 0 && (in_dim & 15) == 0) {
+        ureg u32 chunks16 = in_dim >> 4;
+        pipeline(2) for (reg u32 c = lane_id(); c < chunks16; c += 32) {
+            reg u32x8 v_ = ldg256_stream(ptr_add(wg, c, 32));
+            reg u32 ci = c;
+            reg u32x8 a_ = ldg256_persist(ptr_add(act_u, ci, 32));
+            swiglu_bf16_dot(8, ag, v_, a_);
+            v_ = ldg256_stream(ptr_add(wu, ci, 32));
+            swiglu_bf16_dot(8, au, v_, a_);
+        }
+    } else {
+        for (reg u32 c = lane_id(); c < chunks; c += 32) {
+            reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
+            reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
+            reg u32x4 a_ = ldg128_persist(ptr_add(act_u, c, 16));
+            swiglu_bf16_dot(4, ag, v0, a_);
+            swiglu_bf16_dot(4, au, v1, a_);
+        }
     }
     warp_sum_down(ag);
     warp_sum_down(au);

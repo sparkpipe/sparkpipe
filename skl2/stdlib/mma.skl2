@@ -178,7 +178,6 @@ macro moe_fp8_hmma_m(NF, jh, i, p, q, b0_0, b0_1, b1_0, b1_1, acc) { acc[i * NF 
             else { stg16(ptr_add(ptr_add(out_bf16, row, out_stride << 1), out_col_off + col, 2), f32_to_bf16(val)); } } }
 }
 @export macro std_mma_zero_acc(acc) { unroll (z_ = 0..8) { acc[z_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } }
-@export macro std_mma_k32_exec(s_a, s_b, wm_r0, wn_n0, lane, acc) { barrier(); std_mma_k32_consume(s_a, s_b, wm_r0, wn_n0, lane, acc); barrier(); }
 @export macro std_mma_tile_setup(group_row_offset, src_map, mode_flags, rows_or_groups, out_dim, out_nbase, out_tid, out_wid, out_lane, out_wmr0, out_wnn0, out_has_src, out_grp, out_beg, out_end, out_step, out_ok) {
     reg u32 tx_ = ctaid_x(); reg u32 ty_ = ctaid_y();
     if ((mode_flags & 1) == 0 && grid_y() > 1 && grid_x() > 8) {
