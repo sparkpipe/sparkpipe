@@ -32,7 +32,7 @@ typedef struct BeamEmitCtx {
 } BeamEmitCtx;
 
 typedef struct BeamSlice {
-	uint32_t total;
+	size_t total;
 	uint32_t offset;
 	uint32_t count;
 	uint32_t other;

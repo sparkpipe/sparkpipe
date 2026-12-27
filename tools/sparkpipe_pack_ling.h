@@ -36,11 +36,12 @@ typedef struct LingCtx {
     SpPackArena *ar;
     uint32_t rank;
     uint32_t tp;
+    uint32_t layers;
 } LingCtx;
 
 typedef struct LingRect {
-    uint32_t tot_r;
-    uint32_t tot_c;
+    size_t tot_r;
+    size_t tot_c;
     uint32_t r0;
     uint32_t nr;
     uint32_t c0;
@@ -698,7 +699,7 @@ static bool ling_pack_rank(const SpCheckpoint *ckpt, const SpLingCfg *c,
     ok = ok && SpR1EmitBf16Rows(&w, ckpt, head_src, "head", c->vocab, c->hidden, rank * vr, vr, false);
     ok = ok && SpR1EmitF32(&w, ckpt, "model.norm.weight", "head_norm", c->hidden, 0u, c->hidden, 0u);
     sp_pack_arena_reset(ar);
-    const LingCtx ctx = { &w, ckpt, c, ar, rank, tp };
+    const LingCtx ctx = { &w, ckpt, c, ar, rank, tp, c->layers };
     for (uint32_t l = 0u; ok && l < c->layers; ++l) {
         ok = ling_emit_layer(&ctx, l);
     }

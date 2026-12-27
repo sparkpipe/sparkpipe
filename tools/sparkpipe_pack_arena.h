@@ -71,7 +71,10 @@ static inline void sp_pack_arena_reset(SpPackArena *ar)
 
 static inline void *sp_pack_arena_take(SpPackArena *ar, size_t bytes, bool zero_fill)
 {
-	if (ar == 0 || ar->base == 0 || bytes == 0u) {
+	if (ar == 0 || bytes == 0u) {
+		return 0;
+	}
+	if (ar->base == 0 && !sp_pack_arena_init(ar, 0u)) {
 		return 0;
 	}
 	const size_t hdr_off = (ar->used + 63u) & ~(size_t)63u;
@@ -238,3 +241,11 @@ static inline bool sp_writer_close_sp(SpRankWriter *w, bool ok,
 	sp_writer_destroy(w);
 	return ok;
 }
+
+typedef struct SpPackCliArgs {
+    const char *source_dir;
+    const char *out_dir;
+    const char *pack_name;
+    uint32_t tp;
+    int32_t only_rank;
+} SpPackCliArgs;

@@ -69,13 +69,7 @@ typedef struct R1ExpBuf {
 	uint32_t src_sp;
 } R1ExpBuf;
 
-typedef struct R1PackArgs {
-	const char *source_dir;
-	const char *out_dir;
-	const char *pack_name;
-	uint32_t tp;
-	int32_t only_rank;
-} R1PackArgs;
+typedef SpPackCliArgs R1PackArgs;
 
 static uint32_t r1_f32_bits(float v)
 {
@@ -330,17 +324,10 @@ static bool r1_emit_l_rows(const R1Ctx *ctx, uint32_t l, const char *s_sfx,
 	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(sn, sizeof(sn), "model.layers.%u.%s", l, s_sfx);
 	snprintf(dn, sizeof(dn), "layers.%u.%s", l, d_sfx);
+	if (dm[4] == 2u) {
+		return SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, dm[0], dm[1], dm[2], dm[3]);
+	}
 	return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, sn, dn, dm[0], dm[1], dm[2], dm[3], dm[4] != 0u);
-}
-
-static bool r1_emit_l_cols(const R1Ctx *ctx, uint32_t l, const char *s_sfx,
-	const char *d_sfx, const uint32_t dm[4])
-{
-	char sn[SP_NAME_CAP];
-	char dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	snprintf(sn, sizeof(sn), "model.layers.%u.%s", l, s_sfx);
-	snprintf(dn, sizeof(dn), "layers.%u.%s", l, d_sfx);
-	return SpR1EmitBf16Cols(ctx->w, ctx->ckpt, sn, dn, dm[0], dm[1], dm[2], dm[3]);
 }
 
 static bool r1_emit_cat_rows(const R1Ctx *ctx, const R1CatSpec *sp)
@@ -483,7 +470,7 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 	const uint32_t kva[5] = { 576u, h, 0u, 576u, 0u };
 	const uint32_t kvn[5] = { 512u, 1u, 0u, 512u, 1u };
 	const uint32_t gp[5] = { c->mla_heads * 128u, h, h0 * 128u, lh * 128u, 0u };
-	const uint32_t op[4] = { h, c->mla_heads * 128u, h0 * 128u, lh * 128u };
+	const uint32_t op[5] = { h, c->mla_heads * 128u, h0 * 128u, lh * 128u, 2u };
 	return r1_emit_l_rows(ctx, l, "self_attn.q_a_proj.weight", "mla.qa", qa) &&
 		r1_emit_l_rows(ctx, l, "self_attn.q_a_layernorm.weight", "mla.qn", qn) &&
 		r1_emit_l_rows(ctx, l, "self_attn.q_b_proj.weight", "mla.qb", qb) &&
@@ -491,7 +478,7 @@ static bool r1_emit_mla(const R1Ctx *ctx, uint32_t l)
 		r1_emit_l_rows(ctx, l, "self_attn.kv_a_layernorm.weight", "mla.kvn", kvn) &&
 		r1_emit_mla_kvb(ctx, l, h0, lh) &&
 		r1_emit_l_rows(ctx, l, "self_attn.g_proj.weight", "mla.g", gp) &&
-		r1_emit_l_cols(ctx, l, "self_attn.o_proj.weight", "mla.o", op);
+		r1_emit_l_rows(ctx, l, "self_attn.o_proj.weight", "mla.o", op);
 }
 
 static bool r1_fp_meta_ok(const SpTensorMeta *tw, const SpTensorMeta *ts,
@@ -588,10 +575,10 @@ static bool r1_emit_moe_ffn(const R1Ctx *ctx, uint32_t l)
 	ok = ok && SpR1EmitF32(ctx->w, ctx->ckpt, sn, dn, c->experts, 0u,
 		c->experts, 0u);
 	const uint32_t sh_gu[5] = { c->src_shared_inter, h, ctx->rank * lsi, lsi, 0u };
-	const uint32_t sh_dn[4] = { h, c->src_shared_inter, ctx->rank * lsi, lsi };
+	const uint32_t sh_dn[5] = { h, c->src_shared_inter, ctx->rank * lsi, lsi, 2u };
 	ok = ok && r1_emit_l_rows(ctx, l, "moe.shared_experts.gate_proj.weight", "moe.sh_gate", sh_gu) &&
 		r1_emit_l_rows(ctx, l, "moe.shared_experts.up_proj.weight", "moe.sh_up", sh_gu) &&
-		r1_emit_l_cols(ctx, l, "moe.shared_experts.down_proj.weight", "moe.sh_down", sh_dn);
+		r1_emit_l_rows(ctx, l, "moe.shared_experts.down_proj.weight", "moe.sh_down", sh_dn);
 	const R1ExpertSpec e1 = { "gate_proj", "w1", "s1", false };
 	const R1ExpertSpec e3 = { "up_proj", "w3", "s3", false };
 	const R1ExpertSpec e2 = { "down_proj", "w2", "s2", true };

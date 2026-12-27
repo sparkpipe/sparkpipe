@@ -76,14 +76,32 @@ typedef struct SparkDraftBridgeProposalInfo {
 SparkStatus SparkDraftBridgeValidateConfig(const SparkDraftBridgeConfig *config);
 SparkStatus SparkDraftBridgeInitialize(const SparkDraftBridgeConfig *config, SparkDraftBridge **bridge_out);
 void SparkDraftBridgeDestroy(SparkDraftBridge *bridge);
-SparkStatus SparkDraftBridgeRequestTree(SparkDraftBridge *bridge, uint32_t speculator_mask, uint64_t sequence_id,
-    uint64_t generation, uint64_t position, uint32_t anchor_token_id, const uint32_t *committed_token_ids,
-    uint32_t committed_token_count, const void *tap_rows, uint32_t tap_row_count, uint32_t depth,
-    uint32_t time_budget_ms, uint32_t max_depth, const SparkRowSampling *sampling, uint32_t node_capacity);
-SparkStatus SparkDraftBridgeEnqueueTree(SparkDraftBridge *bridge, uint32_t speculator_mask, uint64_t sequence_id,
-    uint64_t generation, uint64_t position, uint32_t anchor_token_id, const uint32_t *committed_token_ids,
-    uint32_t committed_token_count, const void *tap_rows, uint32_t tap_row_count, uint32_t depth,
-    uint32_t time_budget_ms, uint32_t max_depth, const SparkRowSampling *sampling, uint32_t node_capacity);
+typedef struct SparkDraftTreeReq {
+    uint32_t speculator_mask;
+    uint64_t sequence_id;
+    uint64_t generation;
+    uint64_t position;
+    uint32_t anchor_token_id;
+    const uint32_t *committed_token_ids;
+    uint32_t committed_token_count;
+    const void *tap_rows;
+    uint32_t tap_row_count;
+    uint32_t depth;
+    uint32_t time_budget_ms;
+    uint32_t max_depth;
+    const SparkRowSampling *sampling;
+    uint32_t node_capacity;
+} SparkDraftTreeReq;
+
+SparkStatus SparkDraftBridgeSubmit(SparkDraftBridge *bridge, const SparkDraftTreeReq *req, uint32_t max_inflight);
+
+#define SparkDraftBridgeRequestTree(b, sm, seq, gen, pos, anc, cids, ccnt, tr, tcnt, dep, tms, mdep, samp, ncap) \
+    SparkDraftBridgeSubmit((b), &(const SparkDraftTreeReq){ \
+        (sm), (seq), (gen), (pos), (anc), (cids), (ccnt), (tr), (tcnt), (dep), (tms), (mdep), (samp), (ncap) }, 1u)
+#define SparkDraftBridgeEnqueueTree(b, sm, seq, gen, pos, anc, cids, ccnt, tr, tcnt, dep, tms, mdep, samp, ncap) \
+    SparkDraftBridgeSubmit((b), &(const SparkDraftTreeReq){ \
+        (sm), (seq), (gen), (pos), (anc), (cids), (ccnt), (tr), (tcnt), (dep), (tms), (mdep), (samp), (ncap) }, \
+        SPARK_DRAFT_BRIDGE_MAX_PIPELINE)
 void SparkDraftBridgeBeginBatch(SparkDraftBridge *bridge);
 SparkStatus SparkDraftBridgeFlushBatch(SparkDraftBridge *bridge);
 SparkStatus SparkDraftBridgeReply(SparkDraftBridge *bridge, SparkDraftBridgeNode *nodes_out, uint32_t *node_count_out,

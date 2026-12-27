@@ -2394,15 +2394,6 @@
       "max_line_chars": 447,
       "packed_lines": 116
     },
-    "tools/sparkpipe_pack_ernie55.h": {
-      "tokens": 7382,
-      "lines": 627,
-      "max_func_tokens": 482,
-      "max_func_lines": 31,
-      "long_lines": 0,
-      "max_line_chars": 119,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_pack_gemma4.h": {
       "tokens": 4702,
       "lines": 241,

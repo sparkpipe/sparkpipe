@@ -45,13 +45,7 @@ typedef struct HyPackCtx {
     bool is_fp8;
 } HyPackCtx;
 
-typedef struct HyCliOpts {
-    const char *source_dir;
-    const char *out_dir;
-    const char *pack_name;
-    uint32_t tp;
-    int32_t single_rank;
-} HyCliOpts;
+typedef SpPackCliArgs HyCliOpts;
 
 typedef struct HyEngramBounds {
     uint64_t tot_rows;

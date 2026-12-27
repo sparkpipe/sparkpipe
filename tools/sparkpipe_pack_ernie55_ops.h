@@ -51,18 +51,15 @@ typedef struct ErDims {
 } ErDims;
 
 typedef struct ErSlice {
-    uint32_t tot_r;
-    uint32_t tot_c;
-    uint32_t r0;
-    uint32_t nr;
-    uint32_t c0;
-    uint32_t nc;
+    ErDims tot;
+    ErDims off;
+    ErDims len;
+    uint32_t blk;
 } ErSlice;
 
 typedef struct ErNames {
     const char *w;
     const char *s;
-    const char *dst;
 } ErNames;
 
 typedef struct ErFpBuf {
@@ -78,6 +75,7 @@ typedef struct ErExpSpec {
     uint32_t count;
     uint32_t out_dim;
     uint32_t in_dim;
+    bool mxfp4;
 } ErExpSpec;
 
 typedef struct ErCtx {
@@ -252,24 +250,25 @@ static bool er_emit_rope_tables(SpRankWriter *w, const SpE55Cfg *c, bool emit_hc
     return SpWriterAppendEntry(w, "dsa_inv_freq", "f32", sh, 1u, dsa_inv, bytes, false, 0.0f);
 }
 
-static void er_quant_row(const uint8_t *wr, const SpTensorMeta *tw, const ErSlice *sl, uint32_t r, const ErFpBuf *out) {
+static void er_quant_row(const uint8_t *wr, const SpTensorMeta *tw, const ErSlice *sl, uint32_t r,
+    const ErFpBuf *out) {
     const uint32_t blk = SP_FP8_E4M3_GROUP;
-    const uint32_t sc_nc = (sl->nc + blk - 1u) / blk;
-    const uint32_t gr = sl->r0 + r;
+    const uint32_t sc_nc = (sl->len.cols + blk - 1u) / blk;
+    const uint32_t gr = sl->off.rows + r;
     for (uint32_t cb = 0u; cb < sc_nc; ++cb) {
         uint32_t bc0 = cb * blk;
-        uint32_t bc1 = bc0 + blk < sl->nc ? bc0 + blk : sl->nc;
+        uint32_t bc1 = bc0 + blk < sl->len.cols ? bc0 + blk : sl->len.cols;
         float amax = 0.0f;
         for (uint32_t c = bc0; c < bc1; ++c) {
-            float v = fabsf(SpLoadElementF32(wr, tw->dtype, (size_t)gr * sl->tot_c + sl->c0 + c));
+            float v = fabsf(SpLoadElementF32(wr, tw->dtype, (size_t)gr * sl->tot.cols + sl->off.cols + c));
             amax = v > amax ? v : amax;
         }
         float sc = amax > 1.0e-12f ? amax / 448.0f : 1.0f;
         float inv = 1.0f / sc;
         out->s[(size_t)r * sc_nc + cb] = sc;
         for (uint32_t c = bc0; c < bc1; ++c) {
-            float val = SpLoadElementF32(wr, tw->dtype, (size_t)gr * sl->tot_c + sl->c0 + c);
-            out->w[(size_t)r * sl->nc + c] = SpF32ToFp8E4M3(val * inv);
+            float val = SpLoadElementF32(wr, tw->dtype, (size_t)gr * sl->tot.cols + sl->off.cols + c);
+            out->w[(size_t)r * sl->len.cols + c] = SpF32ToFp8E4M3(val * inv);
         }
     }
 }
@@ -277,18 +276,19 @@ static void er_quant_row(const uint8_t *wr, const SpTensorMeta *tw, const ErSlic
 static bool er_copy_prequant(const SpCheckpoint *ckpt, const uint8_t *wr, const SpTensorMeta *ts, const ErSlice *sl,
                              const ErFpBuf *out) {
     const uint32_t blk = SP_FP8_E4M3_GROUP;
-    const uint32_t sc_tot_r = (sl->tot_r + blk - 1u) / blk;
-    const uint32_t sc_tot_c = (sl->tot_c + blk - 1u) / blk;
-    const uint32_t sc_nc = (sl->nc + blk - 1u) / blk;
-    const uint32_t sc_c0 = sl->c0 / blk;
+    const uint32_t sc_tot_r = (sl->tot.rows + blk - 1u) / blk;
+    const uint32_t sc_tot_c = (sl->tot.cols + blk - 1u) / blk;
+    const uint32_t sc_nc = (sl->len.cols + blk - 1u) / blk;
+    const uint32_t sc_c0 = sl->off.cols / blk;
     const uint8_t *sr = SpTensorTypedRaw(ckpt, ts, (uint64_t)sc_tot_r * sc_tot_c, false);
     if (!sr) {
         return false;
     }
-    for (uint32_t r = 0u; r < sl->nr; ++r) {
-        uint32_t gr = sl->r0 + r;
+    for (uint32_t r = 0u; r < sl->len.rows; ++r) {
+        uint32_t gr = sl->off.rows + r;
         uint32_t rb = gr / blk;
-        memcpy(out->w + (size_t)r * sl->nc, wr + (size_t)gr * sl->tot_c + sl->c0, (size_t)sl->nc);
+        memcpy(out->w + (size_t)r * sl->len.cols, wr + (size_t)gr * sl->tot.cols + sl->off.cols,
+            (size_t)sl->len.cols);
         for (uint32_t cb = 0u; cb < sc_nc; ++cb) {
             out->s[(size_t)r * sc_nc + cb] = SpLoadElementF32(sr, ts->dtype, (size_t)rb * sc_tot_c + sc_c0 + cb);
         }
@@ -300,20 +300,20 @@ static bool er_copy_slice(const SpCheckpoint *ckpt, const ErNames *nm, const ErS
     const uint32_t blk = SP_FP8_E4M3_GROUP;
     const SpTensorMeta *tw = SpNeedTensor(ckpt, nm->w);
     const SpTensorMeta *ts = nm->s ? SpFindTensor(ckpt, nm->s) : NULL;
-    if (!tw || sl->r0 > sl->tot_r || sl->nr > sl->tot_r - sl->r0) {
+    if (!tw || sl->off.rows > sl->tot.rows || sl->len.rows > sl->tot.rows - sl->off.rows) {
         return false;
     }
-    if (sl->c0 > sl->tot_c || sl->nc > sl->tot_c - sl->c0 || (sl->c0 % blk) != 0u) {
+    if (sl->off.cols > sl->tot.cols || sl->len.cols > sl->tot.cols - sl->off.cols || (sl->off.cols % blk) != 0u) {
         return false;
     }
-    const uint8_t *wr = SpTensorTypedRaw(ckpt, tw, (uint64_t)sl->tot_r * sl->tot_c, true);
+    const uint8_t *wr = SpTensorTypedRaw(ckpt, tw, (uint64_t)sl->tot.rows * sl->tot.cols, true);
     if (!wr) {
         return false;
     }
     if (tw->dtype == SP_DTYPE_F8_E4M3) {
         return er_copy_prequant(ckpt, wr, ts, sl, out);
     }
-    for (uint32_t r = 0u; r < sl->nr; ++r) {
+    for (uint32_t r = 0u; r < sl->len.rows; ++r) {
         er_quant_row(wr, tw, sl, r, out);
     }
     return true;
@@ -326,62 +326,67 @@ static void er_resolve_scale(const SpCheckpoint *ckpt, const char *pfx, char *sn
     }
 }
 
-static bool er_stage_fp_raw(SpRankWriter *w, const SpCheckpoint *ckpt, const ErNames *nm, const ErSlice *sl) {
-    const uint32_t sc_nc = (sl->nc + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+static bool er_stage_fp_raw(SpRankWriter *w, const SpCheckpoint *ckpt, const ErNames *nm, const char *dst,
+                            const ErSlice *sl) {
+    const uint32_t sc_nc = (sl->len.cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
     ErFpBuf out = {
-        (uint8_t *)sp_pack_arena_take(&g_e55_ar, (size_t)sl->nr * sl->nc * sizeof(uint8_t), false),
-        (float *)sp_pack_arena_take(&g_e55_ar, (size_t)sl->nr * sc_nc * sizeof(float), false),
+        (uint8_t *)sp_pack_arena_take(&g_e55_ar, (size_t)sl->len.rows * sl->len.cols * sizeof(uint8_t), false),
+        (float *)sp_pack_arena_take(&g_e55_ar, (size_t)sl->len.rows * sc_nc * sizeof(float), false),
     };
     char dsc[SPARK_NAMED_PACK_MAX_NAME_BYTES + 16];
-    uint32_t sh_w[2] = { sl->nr, sl->nc };
-    uint32_t sh_s[2] = { sl->nr, sc_nc };
+    uint32_t sh_w[2] = { sl->len.rows, sl->len.cols };
+    uint32_t sh_s[2] = { sl->len.rows, sc_nc };
     bool ok = out.w != NULL && out.s != NULL;
-    snprintf(dsc, sizeof(dsc), "%s.scale", nm->dst);
+    snprintf(dsc, sizeof(dsc), "%s.scale", dst);
     ok = ok && er_copy_slice(ckpt, nm, sl, &out);
-    ok = ok && SpWriterAppendEntry(w, nm->dst, "fp8_e4m3", sh_w, 2u, out.w, (size_t)sl->nr * sl->nc, false, 0.0f);
+    ok = ok && SpWriterAppendEntry(w, dst, "fp8_e4m3", sh_w, 2u, out.w, (size_t)sl->len.rows * sl->len.cols,
+        false, 0.0f);
     ok = ok &&
-         SpWriterAppendEntry(w, dsc, "f32", sh_s, 2u, out.s, (size_t)sl->nr * sc_nc * sizeof(float), false, 0.0f);
+         SpWriterAppendEntry(w, dsc, "f32", sh_s, 2u, out.s, (size_t)sl->len.rows * sc_nc * sizeof(float), false,
+             0.0f);
     sp_pack_arena_put(&g_e55_ar, out.s);
     sp_pack_arena_put(&g_e55_ar, out.w);
     return ok;
 }
 
-static bool er_emit_fp(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst, const ErSlice *sl) {
+static bool er_emit_fp(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst,
+    const ErSlice *sl) {
     char wn[SP_NAME_CAP + 24];
     char sn[SP_NAME_CAP + 24];
     snprintf(wn, sizeof(wn), "%s.weight", pfx);
     er_resolve_scale(ckpt, pfx, sn, sizeof(sn));
-    ErNames nm = { wn, sn, dst };
-    return er_stage_fp_raw(w, ckpt, &nm, sl);
+    ErNames nm = { wn, sn };
+    return er_stage_fp_raw(w, ckpt, &nm, dst, sl);
 }
 
-static bool er_stage_gate_up(SpRankWriter *w, const SpCheckpoint *ckpt, const ErNames *nm, const ErSlice *sl) {
-    const uint32_t sc_c = (sl->nc + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+static bool er_copy_pfx_slice(const SpCheckpoint *ckpt, const char *pfx, const ErSlice *sl, const ErFpBuf *out) {
+    char wn[SP_NAME_CAP + 24];
+    char sn[SP_NAME_CAP + 24];
+    snprintf(wn, sizeof(wn), "%s.weight", pfx);
+    er_resolve_scale(ckpt, pfx, sn, sizeof(sn));
+    ErNames nm = { wn, sn };
+    return er_copy_slice(ckpt, &nm, sl, out);
+}
+
+static bool er_stage_gate_up(SpRankWriter *w, const SpCheckpoint *ckpt, const ErNames *nm, const char *dst,
+                             const ErSlice *sl) {
+    const uint32_t nr = sl->len.rows;
+    const uint32_t nc = sl->len.cols;
+    const uint32_t sc_c = (nc + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
     ErFpBuf out = {
-        (uint8_t *)sp_pack_arena_take(&g_e55_ar, (size_t)2u * sl->nr * sl->nc * sizeof(uint8_t), false),
-        (float *)sp_pack_arena_take(&g_e55_ar, (size_t)2u * sl->nr * sc_c * sizeof(float), false),
+        (uint8_t *)sp_pack_arena_take(&g_e55_ar, (size_t)2u * nr * nc, false),
+        (float *)sp_pack_arena_take(&g_e55_ar, (size_t)2u * nr * sc_c * sizeof(float), false),
     };
-    char w1n[SP_NAME_CAP + 24];
-    char s1n[SP_NAME_CAP + 24];
-    char w3n[SP_NAME_CAP + 24];
-    char s3n[SP_NAME_CAP + 24];
+    ErFpBuf hi = { out.w + (size_t)nr * nc, out.s + (size_t)nr * sc_c };
     char dsc[SPARK_NAMED_PACK_MAX_NAME_BYTES + 16];
-    uint32_t sh_w[2] = { 2u * sl->nr, sl->nc };
-    uint32_t sh_s[2] = { 2u * sl->nr, sc_c };
-    bool ok = out.w != NULL && out.s != NULL;
-    snprintf(w1n, sizeof(w1n), "%s.weight", nm->w);
-    er_resolve_scale(ckpt, nm->w, s1n, sizeof(s1n));
-    snprintf(w3n, sizeof(w3n), "%s.weight", nm->s);
-    er_resolve_scale(ckpt, nm->s, s3n, sizeof(s3n));
-    snprintf(dsc, sizeof(dsc), "%s.scale", nm->dst);
-    ErNames n1 = { w1n, s1n, nm->dst };
-    ErNames n3 = { w3n, s3n, nm->dst };
-    ErFpBuf hi = { out.w + (size_t)sl->nr * sl->nc, out.s + (size_t)sl->nr * sc_c };
-    ok = ok && er_copy_slice(ckpt, &n1, sl, &out);
-    ok = ok && er_copy_slice(ckpt, &n3, sl, &hi);
-    ok = ok && SpWriterAppendEntry(w, nm->dst, "fp8_e4m3", sh_w, 2u, out.w, (size_t)2u * sl->nr * sl->nc, false, 0.0f);
-    ok = ok && SpWriterAppendEntry(w, dsc, "f32", sh_s, 2u, out.s, (size_t)2u * sl->nr * sc_c * sizeof(float), false,
-                                   0.0f);
+    uint32_t sh_w[2] = { 2u * nr, nc };
+    uint32_t sh_s[2] = { 2u * nr, sc_c };
+    snprintf(dsc, sizeof(dsc), "%s.scale", dst);
+    bool ok = out.w != NULL && out.s != NULL && er_copy_pfx_slice(ckpt, nm->w, sl, &out) &&
+              er_copy_pfx_slice(ckpt, nm->s, sl, &hi);
+    ok = ok && SpWriterAppendEntry(w, dst, "fp8_e4m3", sh_w, 2u, out.w, (size_t)2u * nr * nc, false, 0.0f);
+    ok = ok && SpWriterAppendEntry(w, dsc, "f32", sh_s, 2u, out.s, (size_t)2u * nr * sc_c * sizeof(float), false,
+        0.0f);
     sp_pack_arena_put(&g_e55_ar, out.s);
     sp_pack_arena_put(&g_e55_ar, out.w);
     return ok;
@@ -432,7 +437,8 @@ static float er_dequant_elem(const SpCheckpoint *ckpt, const SpTensorMeta *tw, c
     return v;
 }
 
-static bool er_stage_dsa_kva(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst, ErDims dim) {
+static bool er_stage_dsa_kva(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst,
+    ErDims dim) {
     char wn[SP_NAME_CAP + 24];
     char sn[SP_NAME_CAP + 24];
     const uint32_t blk = SP_FP8_E4M3_GROUP;
@@ -610,27 +616,32 @@ static bool er_stage_exp_fp(SpRankWriter *w, const SpCheckpoint *ckpt, const ErE
         ErFpBuf out = { wb + (uint64_t)e * one_wb, sb + (uint64_t)e * one_se };
         ok = er_fill_exp_fp(ckpt, sp, e, &out);
     }
-    ok = ok && SpWriterAppendEntry(w, sp->dst, "fp8_e4m3", sh_w, 3u, wb, (size_t)((uint64_t)sp->count * one_wb), false,
+    ok = ok && SpWriterAppendEntry(w, sp->dst, "fp8_e4m3", sh_w, 3u, wb, (size_t)((uint64_t)sp->count * one_wb),
+        false,
                                    0.0f);
-    ok = ok && SpWriterAppendEntry(w, dsc, "f32", sh_s, 3u, sb, (size_t)((uint64_t)sp->count * one_se * sizeof(float)),
+    ok = ok && SpWriterAppendEntry(w, dsc, "f32", sh_s, 3u, sb,
+        (size_t)((uint64_t)sp->count * one_se * sizeof(float)),
                                    false, 0.0f);
     sp_pack_arena_put(&g_e55_ar, sb);
     sp_pack_arena_put(&g_e55_ar, wb);
     return ok;
 }
 
-static bool er_emit_experts(SpRankWriter *w, const SpCheckpoint *ckpt, const ErExpSpec *sp, bool is_mxfp4) {
-    if (is_mxfp4) {
+static bool er_emit_experts(SpRankWriter *w, const SpCheckpoint *ckpt, const ErExpSpec *sp) {
+    if (sp->mxfp4) {
         return er_stage_exp_mx(w, ckpt, sp);
     }
     return er_stage_exp_fp(w, ckpt, sp);
 }
 
 #define SpE55CopyFp8Slice(ck, wn, sn, tr, tc, r0, nr, c0, nc, wd, sd) \
-    er_copy_slice((ck), &(ErNames){ (wn), (sn), NULL }, &(ErSlice){ (tr), (tc), (r0), (nr), (c0), (nc) }, \
+    er_copy_slice((ck), &(ErNames){ (wn), (sn) }, &(ErSlice){ { (tr), (tc) }, { (r0), (c0) }, { (nr), (nc) }, \
+        SP_FP8_E4M3_GROUP }, \
                   &(ErFpBuf){ (wd), (sd) })
 #define SpE55EmitFp8(w, ck, pfx, dst, tr, tc, r0, nr, c0, nc) \
-    er_emit_fp((w), (ck), (pfx), (dst), &(ErSlice){ (tr), (tc), (r0), (nr), (c0), (nc) })
+    er_emit_fp((w), (ck), (pfx), (dst), &(ErSlice){ { (tr), (tc) }, { (r0), (c0) }, { (nr), (nc) }, \
+        SP_FP8_E4M3_GROUP })
 #define SpE55EmitFp8GateUp(w, ck, w1, w3, dst, tr, cols, r0, nr) \
-    er_stage_gate_up((w), (ck), &(ErNames){ (w1), (w3), (dst) }, &(ErSlice){ (tr), (cols), (r0), (nr), 0u, (cols) })
+    er_stage_gate_up((w), (ck), &(ErNames){ (w1), (w3) }, (dst), &(ErSlice){ { (tr), (cols) }, { (r0), 0u }, \
+        { (nr), (cols) }, SP_FP8_E4M3_GROUP })
 #define SpE55DequantElem(ck, tw, ts, tc, r, c) er_dequant_elem((ck), (tw), (ts), (tc), (ErDims){ (r), (c) })

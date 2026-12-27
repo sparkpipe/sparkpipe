@@ -1377,15 +1377,6 @@
       "assign_in_cond": 4,
       "goto_count": 3
     },
-    "ring/transport/draft_bridge.c": {
-      "max_nesting": 3,
-      "max_cognitive": 21,
-      "max_params": 15,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "ring/transport/hidden_transport.c": {
       "max_nesting": 2,
       "max_cognitive": 16,

@@ -36,13 +36,7 @@ typedef struct SpKeyeEmitCtx {
 	bool is_fp8;
 } SpKeyeEmitCtx;
 
-typedef struct SpKeyeCliArgs {
-	const char *source_dir;
-	const char *out_dir;
-	const char *pack_name;
-	uint32_t tp;
-	int32_t only_rank;
-} SpKeyeCliArgs;
+typedef SpPackCliArgs SpKeyeCliArgs;
 
 static void KeyeInitDefaults(SpKeyeCfg *c)
 {

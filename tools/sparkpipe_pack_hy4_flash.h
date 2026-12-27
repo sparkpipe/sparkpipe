@@ -518,7 +518,7 @@ static bool hy_parse_args(int32_t argc, char **argv, HyCliOpts *opts) {
     opts->out_dir = c.out_dir;
     opts->pack_name = c.pack_name;
     opts->tp = c.tp;
-    opts->single_rank = c.rank;
+    opts->only_rank = c.rank;
     return true;
 }
 
@@ -582,8 +582,8 @@ static int32_t SpPackHy4Flash(int32_t argc, char **argv) {
         ? "language_model.lm_head.weight" : "lm_head.weight";
     snprintf(probe, sizeof(probe), "%slayers.%u.self_attn.q_b_proj", ctx.pfx, cfg.layers > 1u ? 1u : 0u);
     ctx.is_fp8 = hy_is_fp8(&ckpt, probe);
-    const uint32_t r_beg = opts.single_rank >= 0 ? (uint32_t)opts.single_rank : 0u;
-    const uint32_t r_end = opts.single_rank >= 0 ? (uint32_t)opts.single_rank + 1u : opts.tp;
+    const uint32_t r_beg = opts.only_rank >= 0 ? (uint32_t)opts.only_rank : 0u;
+    const uint32_t r_end = opts.only_rank >= 0 ? (uint32_t)opts.only_rank + 1u : opts.tp;
     for (uint32_t r = r_beg; ok && r < r_end; ++r) {
         ctx.rank = r;
         ok = hy_pack_rank(&ctx, opts.out_dir, opts.pack_name);
