@@ -384,10 +384,6 @@
       "bare_int_types": 3,
       "hot_heap_allocs": 17
     },
-    "tools/sparkpipe_pack_minimax_m3.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 9
-    },
     "tools/sparkpipe_pack_mistral4.h": {
       "bare_int_types": 6,
       "hot_heap_allocs": 14
