@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "sparkpipe/spark_device.h"
+#include "sparkpipe/spark_f8c12_codec.h"
 #include "inference/runner/device_ops.h"
 #include "inference/runner/device_indexer.h"
 
@@ -7850,6 +7851,62 @@ int main(int argc, char **argv)
 	TestPolyNorm(9u,1280u,1u,6u,1e6);
 	TestDifferentialGate(3u);
 	TestHcClamped(3u);
+	{
+		const uint32_t N = 64u, K = 128u, count = N * K;
+		SparkDeviceBuffer encoded_buf, decoded_buf, x_buf, y_f8c12_buf, y_ref_buf;
+		uint16_t *weights = (uint16_t *)malloc((size_t)count * sizeof(uint16_t));
+		SparkF8c12Plan plan;
+		SparkF8c12Params f8p = {0};
+		SparkGemvParams gp = {0};
+		uint64_t written = 0u;
+		uint32_t i;
+		if ( weights != 0 )
+		{
+			for ( i = 0u; i < count; ++i )
+			{
+				uint64_t r = NextRandom();
+				uint16_t sign = (uint16_t)((r & 1u) << 15);
+				uint16_t low = (uint16_t)((r >> 1) & 0xFFu);
+				uint16_t pair = (i % 500u) == 0u ? (uint16_t)((r >> 9) & 0x7Fu) : (uint16_t)(56u + ((r >> 9) & 7u));
+				weights[i] = (uint16_t)(sign | (uint16_t)(pair << 8) | low);
+			}
+			if ( SparkF8c12PlanEncode(weights, count, &plan) == SPARK_STATUS_OK )
+			{
+				uint8_t *enc_host = (uint8_t *)Shared(&encoded_buf, plan.encoded_bytes, "f8c12_enc");
+				uint16_t *dec_host = (uint16_t *)Shared(&decoded_buf, (uint64_t)count * sizeof(uint16_t), "f8c12_dec");
+				uint16_t *x_host = (uint16_t *)Shared(&x_buf, (uint64_t)K * sizeof(uint16_t), "f8c12_x");
+				uint16_t *y1_host = (uint16_t *)Shared(&y_f8c12_buf, (uint64_t)N * sizeof(uint16_t), "f8c12_y");
+				uint16_t *y2_host = (uint16_t *)Shared(&y_ref_buf, (uint64_t)N * sizeof(uint16_t), "f8c12_yref");
+				for ( i = 0u; i < K; ++i )
+					x_host[i] = ToBf16((float)(Normal() * 0.25));
+				if ( SparkF8c12Encode(weights, count, enc_host, plan.encoded_bytes, &written) != SPARK_STATUS_OK || written != plan.encoded_bytes )
+					failures++;
+				f8p.high_base = plan.high_base;
+				f8p.element_count = (uint32_t)plan.element_count;
+				f8p.escape_count = (uint32_t)plan.escape_count;
+				gp.rows = 1u; gp.input_dimension = K; gp.output_dimension = N; gp.input_stride = K; gp.output_stride = N;
+				if ( SparkOpsDecodeF8c12(&ops, queue, Whole(&encoded_buf), Whole(&decoded_buf), &f8p) != SPARK_STATUS_OK ||
+					SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER) != SPARK_STATUS_OK ||
+					memcmp(weights, dec_host, (size_t)count * sizeof(uint16_t)) != 0 )
+					failures++;
+				if ( SparkOpsLinearF8c12(&ops, queue, Whole(&x_buf), Whole(&encoded_buf), Whole(&decoded_buf), Whole(&y_f8c12_buf), &f8p, &gp) != SPARK_STATUS_OK ||
+					SparkOpsLinear(&ops, queue, Whole(&x_buf), Whole(&decoded_buf), Whole(&y_ref_buf), &gp) != SPARK_STATUS_OK ||
+					SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER) != SPARK_STATUS_OK ||
+					memcmp(y1_host, y2_host, (size_t)N * sizeof(uint16_t)) != 0 )
+					failures++;
+				SparkDeviceFree(&y_ref_buf);
+				SparkDeviceFree(&y_f8c12_buf);
+				SparkDeviceFree(&x_buf);
+				SparkDeviceFree(&decoded_buf);
+				SparkDeviceFree(&encoded_buf);
+			}
+			else
+				failures++;
+			free(weights);
+		}
+		else
+			failures++;
+	}
 	if ( receipt != 0 )
 	{
 		fputs("\n]\n",receipt);

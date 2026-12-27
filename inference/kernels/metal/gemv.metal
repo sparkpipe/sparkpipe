@@ -504,6 +504,37 @@ template [[host_name("spark_dequant_fp8")]] kernel void spark_dequant_fp8<false>
 template [[host_name("spark_dequant_mxfp8")]] kernel void spark_dequant_fp8<true>(constant SparkGemvParams &p [[buffer(0)]],
 	device const uchar *w [[buffer(1)]], device const uchar *scale [[buffer(2)]], device ushort *out [[buffer(3)]], uint2 index [[thread_position_in_grid]]);
 
+kernel void spark_decode_f8c12_dense(constant SparkF8c12Params &p [[buffer(0)]], device const uchar *encoded [[buffer(1)]],
+	device ushort *out [[buffer(2)]], uint index [[thread_position_in_grid]])
+{
+	if ( index >= p.element_count )
+		return;
+	const ulong count = (ulong)p.element_count;
+	device const uchar *low_src = encoded + 32ul;
+	device const uchar *nibble_src = low_src + count;
+	const uchar packed = nibble_src[index >> 1];
+	const uchar nib = (index & 1u) == 0u ? (packed & 0x0Fu) : (packed >> 4);
+	const uint sign = (uint(nib) >> 3) & 1u;
+	const uint delta = uint(nib) & 7u;
+	const uint pair = p.high_base + delta;
+	out[index] = ushort((sign << 15) | (pair << 8) | uint(low_src[index]));
+}
+
+kernel void spark_decode_f8c12_escapes(constant SparkF8c12Params &p [[buffer(0)]], device const uchar *encoded [[buffer(1)]],
+	device ushort *out [[buffer(2)]], uint index [[thread_position_in_grid]])
+{
+	if ( index >= p.escape_count )
+		return;
+	const ulong count = (ulong)p.element_count;
+	const ulong nibble_bytes = (count + 1ul) >> 1;
+	device const uchar *esc_idx_src = encoded + 32ul + count + nibble_bytes + (ulong)index * 4ul;
+	device const uchar *esc_val_src = encoded + 32ul + count + nibble_bytes + (ulong)p.escape_count * 4ul + (ulong)index * 2ul;
+	const uint dst = uint(esc_idx_src[0]) | (uint(esc_idx_src[1]) << 8) | (uint(esc_idx_src[2]) << 16) | (uint(esc_idx_src[3]) << 24);
+	if ( dst >= p.element_count )
+		return;
+	out[dst] = ushort(uint(esc_val_src[0]) | (uint(esc_val_src[1]) << 8));
+}
+
 kernel void spark_gemv_mxfp4_routed(constant SparkGemvParams &p [[buffer(0)]], device const ushort *x [[buffer(1)]], device const uchar *w [[buffer(2)]],
 	device const uchar *scale [[buffer(3)]], device ushort *out [[buffer(4)]], device const uint *experts [[buffer(5)]],
 	uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]])

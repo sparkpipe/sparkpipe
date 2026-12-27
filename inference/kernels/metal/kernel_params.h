@@ -517,4 +517,12 @@ typedef struct SparkIndexerParams
 	float inverse_frequency[SPARK_KERNEL_ROPE_PAIRS];
 } SparkIndexerParams;
 
+typedef struct SparkF8c12Params
+{
+	uint32_t high_base;
+	uint32_t element_count;
+	uint32_t escape_count;
+	uint32_t pad;
+} SparkF8c12Params;
+
 #endif

@@ -182,6 +182,8 @@ typedef enum SparkOpsKernel
 	SPARK_OPS_ATTENTION_DECODE_GQA4,
 	SPARK_OPS_ATTENTION_DECODE_GQA6,
 	SPARK_OPS_ATTENTION_DECODE_GQA4_NARROW,
+	SPARK_OPS_DECODE_F8C12_DENSE,
+	SPARK_OPS_DECODE_F8C12_ESCAPES,
 	SPARK_OPS_KERNEL_COUNT
 } SparkOpsKernel;
 
@@ -260,6 +262,9 @@ SparkStatus SparkOpsHeadRmsNormRope(SparkDeviceOps *ops, SparkDeviceQueue *queue
 SparkStatus SparkOpsLinear(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor y, const SparkGemvParams *params);
 SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor w, SparkTensor scale, SparkTensor dequant,
 	SparkTensor y, const SparkGemvParams *params);
+SparkStatus SparkOpsDecodeF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor output, const SparkF8c12Params *params);
+SparkStatus SparkOpsLinearF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor encoded, SparkTensor dequant,
+	SparkTensor y, const SparkF8c12Params *f8c12_params, const SparkGemvParams *gemv_params);
 SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences,
 	SparkTensor input, SparkTensor weight, SparkTensor output, const SparkConvParams *params);
 SparkStatus SparkOpsGatedDelta(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor state, const SparkOpsSequences *sequences,

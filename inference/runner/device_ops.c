@@ -53,7 +53,8 @@ static const char *const ops_kernel_names[SPARK_OPS_KERNEL_COUNT] =
 	"spark_attention_combine_gather_d256","spark_attention_combine_gather_d512","spark_attention_combine_gather_d128","spark_attention_combine_gather_d192v128","spark_attention_combine_gather_d576v512",
 	"spark_indexer_score_pooled","spark_indexer_expand_pools","spark_indexer_pool_keys","spark_attention_decode_extra_gather_d512",
 	"spark_indexer_block_max","spark_indexer_candidate_mask","spark_gemm_rows64",
-	"spark_attention_decode_gqa4_d256","spark_attention_decode_gqa6_d256","spark_attention_decode_gqa4_d128"
+	"spark_attention_decode_gqa4_d256","spark_attention_decode_gqa6_d256","spark_attention_decode_gqa4_d128",
+	"spark_decode_f8c12_dense","spark_decode_f8c12_escapes"
 };
 
 typedef struct OpsNeedSpec
@@ -548,6 +549,46 @@ SparkStatus SparkOpsLinearFp8(SparkDeviceOps *ops, SparkDeviceQueue *queue, Spar
 		status = OpsLaunch(ops,queue,(SparkOpsKernel)((mx != 0u ? SPARK_OPS_GEMV_MXFP8_R1 : SPARK_OPS_GEMV_FP8_R1) + slot),(N + outputs - 1u) / outputs,1u,1u,128u,&chunk,sizeof(chunk),bindings,4u);
 	}
 	return(status);
+}
+
+SparkStatus SparkOpsDecodeF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor encoded, SparkTensor output, const SparkF8c12Params *params)
+{
+	SparkDeviceBinding bindings[2];
+	SparkStatus status;
+	uint64_t count;
+	uint64_t escape_count;
+	uint64_t encoded_bytes;
+	if ( params == 0 || params->high_base > 120u || params->escape_count > params->element_count )
+		return(OpsRefuse("decode_f8c12","high_base <= 120 and escape_count <= element_count are required"));
+	count = (uint64_t)params->element_count;
+	escape_count = (uint64_t)params->escape_count;
+	encoded_bytes = 32ull + count + ((count + 1ull) >> 1) + escape_count * 6ull;
+	if ( count == 0u )
+	{
+		OPS_CHECK("decode_f8c12",{"encoded",encoded,encoded_bytes});
+		return(SPARK_STATUS_OK);
+	}
+	OPS_CHECK("decode_f8c12",{"encoded",encoded,encoded_bytes},{"output",output,count * sizeof(uint16_t)});
+	bindings[0] = OpsBind(encoded,OPS_R);
+	bindings[1] = OpsBind(output,OPS_W);
+	status = OpsLaunch(ops,queue,SPARK_OPS_DECODE_F8C12_DENSE,(uint32_t)((count + 255ull) / 256ull),1u,1u,256u,params,sizeof(*params),bindings,2u);
+	if ( status != SPARK_STATUS_OK || escape_count == 0u )
+		return(status);
+	return(OpsLaunch(ops,queue,SPARK_OPS_DECODE_F8C12_ESCAPES,(uint32_t)((escape_count + 255ull) / 256ull),1u,1u,256u,params,sizeof(*params),bindings,2u));
+}
+
+SparkStatus SparkOpsLinearF8c12(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor x, SparkTensor encoded, SparkTensor dequant,
+	SparkTensor y, const SparkF8c12Params *f8c12_params, const SparkGemvParams *gemv_params)
+{
+	SparkStatus status;
+	if ( f8c12_params == 0 || gemv_params == 0 )
+		return(OpsRefuse("linear_f8c12","f8c12 and gemv parameters are required"));
+	if ( (uint64_t)f8c12_params->element_count != (uint64_t)gemv_params->output_dimension * (uint64_t)gemv_params->input_dimension )
+		return(OpsRefuse("linear_f8c12","f8c12 element_count must equal output_dimension * input_dimension"));
+	status = SparkOpsDecodeF8c12(ops,queue,encoded,dequant,f8c12_params);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	return(SparkOpsLinear(ops,queue,x,dequant,y,gemv_params));
 }
 
 SparkStatus SparkOpsCausalConv(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences,
