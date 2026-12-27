@@ -182,36 +182,36 @@ static SparkStatus SparkPackStageExperts(SparkPackWindow *window, const SparkPac
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkPackWindowExpertStep(
+SparkStatus SparkPackWindowStep(
     SparkPackWindow *window,
-    const SparkPackWindowLayer *layer,
-    uint32_t step,
-    uint32_t slot_index,
-    uint32_t tag,
+    const SparkPackExpertStep *args,
     uint32_t *source,
     const uint8_t **block)
 {
     SparkWeightStreamBlock arrived;
     SparkStatus status;
-    if (source == 0 || block == 0 || SparkPackExpertArgsValid(window, layer, slot_index) == 0u)
+    if (args == 0 || source == 0 || block == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    status = SparkPackStageExperts(window, layer);
+    if (SparkPackExpertArgsValid(window, args->layer, args->slot) == 0u)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    status = SparkPackStageExperts(window, args->layer);
     if (status != SPARK_STATUS_OK)
         SPARK_RETURN(status);
     status = SparkWeightStreamRotate(
         window->config.stream,
-        step,
+        args->step,
         window->own_staging,
         window->partner_staging,
-        layer->experts.bytes,
-        window->expert_slot[slot_index],
+        args->layer->experts.bytes,
+        window->expert_slot[args->slot],
         window->partner_staging,
-        tag,
+        args->tag,
         &arrived);
     if (status != SPARK_STATUS_OK)
         SPARK_RETURN(status);
     window->last_rotation = arrived;
     *source = arrived.source;
-    *block = arrived.source == window->config.rank ? 0 : (window->config.region + arrived.half_offset[0]);
+    *block = arrived.source == window->config.rank
+        ? 0 : (window->config.region + arrived.half_offset[0]);
     return SPARK_STATUS_OK;
 }
