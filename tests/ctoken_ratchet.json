@@ -1089,15 +1089,6 @@
       "max_line_chars": 418,
       "packed_lines": 1
     },
-    "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
-      "tokens": 5940,
-      "lines": 397,
-      "max_func_tokens": 1204,
-      "max_func_lines": 51,
-      "long_lines": 57,
-      "max_line_chars": 224,
-      "packed_lines": 11
-    },
     "modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_model.c": {
       "tokens": 511,
       "lines": 62,
@@ -1359,15 +1350,6 @@
       "max_line_chars": 162,
       "packed_lines": 1
     },
-    "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
-      "tokens": 7016,
-      "lines": 390,
-      "max_func_tokens": 1358,
-      "max_func_lines": 43,
-      "long_lines": 81,
-      "max_line_chars": 609,
-      "packed_lines": 25
-    },
     "modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c": {
       "tokens": 203,
       "lines": 24,
@@ -1385,15 +1367,6 @@
       "long_lines": 2,
       "max_line_chars": 347,
       "packed_lines": 2
-    },
-    "modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c": {
-      "tokens": 7409,
-      "lines": 557,
-      "max_func_tokens": 839,
-      "max_func_lines": 43,
-      "long_lines": 49,
-      "max_line_chars": 328,
-      "packed_lines": 9
     },
     "modules/qwen35_small_stage/source/spark_qwen35_small_stage_serving.c": {
       "tokens": 284,
@@ -2150,15 +2123,6 @@
       "long_lines": 0,
       "max_line_chars": 84,
       "packed_lines": 0
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "tokens": 6856,
-      "lines": 483,
-      "max_func_tokens": 1898,
-      "max_func_lines": 127,
-      "long_lines": 10,
-      "max_line_chars": 145,
-      "packed_lines": 20
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "tokens": 13032,

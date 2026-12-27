@@ -789,13 +789,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 15,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_serving.c": {
       "long_func_names": 0,
       "max_func_name_chars": 33,
@@ -941,13 +934,6 @@
       "max_func_name_chars": 34,
       "wordy_func_names": 2,
       "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
-    "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 31,
-      "wordy_func_names": 1,
-      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_serving.c": {
@@ -1480,13 +1466,6 @@
       "max_func_name_chars": 21,
       "wordy_func_names": 2,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 24,
-      "wordy_func_names": 4,
-      "max_func_name_words": 8,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {

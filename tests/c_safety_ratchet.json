@@ -132,10 +132,6 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 2
     },
-    "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 2
-    },
     "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
@@ -147,14 +143,6 @@
     "modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
-    },
-    "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 6
-    },
-    "modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 10
     },
     "modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c": {
       "bare_int_types": 1,
@@ -271,10 +259,6 @@
     "tools/sparkpipe_pack.c": {
       "bare_int_types": 60,
       "hot_heap_allocs": 158
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 17
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "bare_int_types": 5,

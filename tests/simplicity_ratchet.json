@@ -1116,15 +1116,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c": {
-      "max_nesting": 3,
-      "max_cognitive": 54,
-      "max_params": 10,
-      "max_bool_ops": 26,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 17,
-      "goto_count": 0
-    },
     "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": {
       "max_nesting": 3,
       "max_cognitive": 15,
@@ -1143,30 +1134,12 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c": {
-      "max_nesting": 3,
-      "max_cognitive": 38,
-      "max_params": 8,
-      "max_bool_ops": 34,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 2,
-      "goto_count": 0
-    },
     "modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c": {
       "max_nesting": 0,
       "max_cognitive": 0,
       "max_params": 7,
       "max_bool_ops": 0,
       "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c": {
-      "max_nesting": 3,
-      "max_cognitive": 40,
-      "max_params": 10,
-      "max_bool_ops": 23,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -1924,15 +1897,6 @@
       "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "tools/sparkpipe_pack_inkling2.h": {
-      "max_nesting": 2,
-      "max_cognitive": 32,
-      "max_params": 8,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 2,
       "goto_count": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {
