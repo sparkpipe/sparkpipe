@@ -115,12 +115,12 @@ macro plan_read_u32(plan, base_off, idx, out_val) { reg u32 _pi = idx; out_val =
 macro attn_norm_rope_head256(v, norm_w, rope_smem, wid, lane, pos_f, rounded_rope, out_v) {
     reg f32 sq = 0.0f; unroll (k = 0..4) { reg f32 x0 = bf16_lo(v[k]); reg f32 x1 = bf16_hi(v[k]); sq = fma(x0, x0, sq); sq = fma(x1, x1, sq); } reg f32 total = warp_sum(sq); reg f32 scale = rsqrt(fma(total, 0.00390625f, 1.0e-6f)); reg u32x8 wv = ldg256_persist(ptr_add(norm_w, lane, 32));
     unroll (k = 0..4) { reg f32 y0 = bf16_lo(v[k]) * scale * u32_as_f32(wv[k * 2]); reg f32 y1 = bf16_hi(v[k]) * scale * u32_as_f32(wv[k * 2 + 1]); out_v[k] = pack_bf16x2(y0, y1); } reg u32 rbase = wid << 6;
-    if (lane < 8) { unroll (k = 0..4) { sts32(rope_smem, rbase + (lane << 3) + k * 2, out_v[k] & 0xFFFF); sts32(rope_smem, rbase + (lane << 3) + k * 2 + 1, out_v[k] >> 16); } } rbase = shfl_idx(rbase, 0); reg f32 angle = pos_f * exp2_ftz(u32_to_f32(lane) * -0.7266717707566105f); reg f32 sv = 0.0f; reg f32 cv = 0.0f;
+    if (lane < 8) { unroll (k = 0..2) { sts128(rope_smem, rbase + (lane << 3) + (k << 2), pack_u32x4(out_v[k << 1] & 0xFFFF, out_v[k << 1] >> 16, out_v[(k << 1) + 1] & 0xFFFF, out_v[(k << 1) + 1] >> 16)); } } rbase = shfl_idx(rbase, 0); reg f32 angle = pos_f * exp2_ftz(u32_to_f32(lane) * -0.7266717707566105f); reg f32 sv = 0.0f; reg f32 cv = 0.0f;
     sincos_pos_f32(angle, sv, cv); reg f32 a = bf16_lo(lds32(rope_smem, rbase + lane)); reg f32 b = bf16_lo(lds32(rope_smem, rbase + 32 + lane));
     if (rounded_rope != 0) {
         reg f32 cb = bf16_lo(f32_to_bf16(cv)); reg f32 sb = bf16_lo(f32_to_bf16(sv)); sts32(rope_smem, rbase + lane, f32_to_bf16(bf16_lo(f32_to_bf16(a * cb)) + bf16_lo(f32_to_bf16((-b) * sb)))); sts32(rope_smem, rbase + 32 + lane, f32_to_bf16(bf16_lo(f32_to_bf16(b * cb)) + bf16_lo(f32_to_bf16(a * sb))));
     } else { sts32(rope_smem, rbase + lane, f32_to_bf16((a * cv) - (b * sv))); sts32(rope_smem, rbase + 32 + lane, f32_to_bf16((a * sv) + (b * cv))); }
-    rbase = shfl_idx(rbase, 0); if (lane < 8) { unroll (k = 0..4) { reg u32 p0 = lds32(rope_smem, rbase + (lane << 3) + k * 2); reg u32 p1 = lds32(rope_smem, rbase + (lane << 3) + k * 2 + 1); out_v[k] = pack_u16x2(p0, p1); } } }
+    rbase = shfl_idx(rbase, 0); if (lane < 8) { unroll (k = 0..2) { reg u32x4 rv_ = lds128(rope_smem, rbase + (lane << 3) + (k << 2)); out_v[k << 1] = pack_u16x2(rv_[0], rv_[1]); out_v[(k << 1) + 1] = pack_u16x2(rv_[2], rv_[3]); } } }
 macro attn_load_vec8_gen(gathered, rows, row, attn_rows_v, logical_v, tp_deg, rank_heads_flag, q2_v, kv_v, out_v) {
     if (tp_deg <= 1) { out_v = ldg128_stream(ptr_add(gathered, (mul_wide_u32(row, attn_rows_v) + u32_to_u64(logical_v)) << 4, 1)); } else if (rank_heads_flag != 0) {
         reg u32 q_rv = 0; reg u32 kv_rv = 0; reg u32 tmp_r = 0; u32_divmod(q2_v, tp_deg, q_rv, tmp_r); u32_divmod(kv_v, tp_deg, kv_rv, tmp_r); reg u32 rk = 0; reg u32 el = 0;

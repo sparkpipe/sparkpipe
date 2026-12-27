@@ -11,10 +11,11 @@ macro bf16_dot4_half(a0, b0, w0, w1, ap) {
         a0 = fma(bf16_hi(w0[k * 2 + 1]), bf16_hi(av_[1]), fma(bf16_lo(w0[k * 2 + 1]), bf16_lo(av_[1]), a0));
         b0 = fma(bf16_hi(w1[k * 2 + 1]), bf16_hi(av_[1]), fma(bf16_lo(w1[k * 2 + 1]), bf16_lo(av_[1]), b0)); } }
 macro fp4_dot8_pair(p0, q0, w0_w, w1_w, ap) {
+    reg u32x4 av_ = ldg128_persist(ap);
     unroll (k = 0..2) {
-        reg u32x2 av_ = ldg64_persist(ptr_add(ap, k, 8));
-        vec4_dot_bf16(p0, cvt_e2m1x4_f32x4(w0_w, k << 4), av_);
-        vec4_dot_bf16(q0, cvt_e2m1x4_f32x4(w1_w, k << 4), av_); } }
+        reg u32x2 ah_ = (k == 0) ? lo_u32x2(av_) : hi_u32x2(av_);
+        vec4_dot_bf16(p0, cvt_e2m1x4_f32x4(w0_w, k << 4), ah_);
+        vec4_dot_bf16(q0, cvt_e2m1x4_f32x4(w1_w, k << 4), ah_); } }
 macro fp8_dot16_half(a0, b0, w0_reg, w1_reg, off, ap, sg0, sg1) {
     unroll (k = 0..4) {
         reg u32x2 av_ = ldg64_persist(ptr_add(ap, k, 8));

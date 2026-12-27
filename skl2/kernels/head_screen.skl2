@@ -253,24 +253,22 @@ macro head_score_tile(desc, pr, sr, cr, acc) {
     ureg u32 nt_ = param_u32(desc, 68) >> 9;
     ureg u64 hid_ = param_u64(desc, 0);
     ureg u64 hnm_ = param_u64(desc, 32);
-    pipeline(3) for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
+    pipeline(2) for (reg u32 tile_ = 0; tile_ < nt_; tile_ += 1) {
         reg u32x4 sv_ = ldg128_stream(ptr_add(pr, (tile_ << 5) + lane_, 16));
         reg u32 sc_u_ = ldg32_stream(ptr_add(sr, (tile_ << 4) + (lane_ >> 1), 4));
         reg u32 cn_u_ = ldg32_stream(ptr_add(cr, (tile_ << 4) + (lane_ >> 1), 4));
-        reg u32 tidx_ = (tile_ << 5) + lane_;
-        reg u32 grp_ = (tile_ << 4) + (lane_ >> 1);
-        reg f32 sc_ = u32_as_f32(sc_u_);
         reg f32 p0_ = 0.0f;
         reg f32 p1_ = 0.0f;
-        reg u32x4 hv_ = ldg128_persist(ptr_add(hid_, tidx_ << 1, 16));
-        head_fp8_dot4(sv_[0], hv_[0], hv_[1], p0_, p1_);
-        head_fp8_dot4(sv_[1], hv_[2], hv_[3], p0_, p1_);
-        hv_ = ldg128_persist(ptr_add(hid_, (tidx_ << 1) + 1, 16));
-        head_fp8_dot4(sv_[2], hv_[0], hv_[1], p0_, p1_);
-        head_fp8_dot4(sv_[3], hv_[2], hv_[3], p0_, p1_);
-        acc[0] = fma(sc_, p0_ + p1_, acc[0]);
+        reg u32x8 hv_ = ldg256_persist(ptr_add(hid_, (tile_ << 5) + lane_, 32));
+        unroll (w_ = 0..4) {
+            head_fp8_dot4(sv_[w_], hv_[w_ << 1], hv_[(w_ << 1) + 1], p0_, p1_);
+        }
+        acc[0] = fma(u32_as_f32(sc_u_), p0_ + p1_, acc[0]);
         if ((lane_ & 1) == 0) {
-            acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(hnm_, grp_, 4))), u32_as_f32(cn_u_), acc[1]);
+            acc[1] = fma(
+                u32_as_f32(ldg32_persist(ptr_add(hnm_, (tile_ << 4) + (lane_ >> 1), 4))),
+                u32_as_f32(cn_u_), acc[1]
+            );
         }
     }
 }

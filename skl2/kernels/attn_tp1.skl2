@@ -95,15 +95,18 @@ macro qwen_red_write(desc, gsum, v0, v1) {
 
 macro qwen_red_loop(desc, base_ib, step_ib, n_sp) {
     ureg u64 part_p_ = ptr_add(param_u64(desc, 0), base_ib, 4);
-    reg u32 lane8_ = lane_id() << 3;
+    ureg u32 sb_ = step_ib << 2;
+    ureg u64 ml_p_ = ptr_add(part_p_, 256, 4);
+    reg u64 r0_p_ = ptr_add(part_p_, lane_id() << 3, 4);
+    reg u64 r1_p_ = ptr_add(r0_p_, 16, 1);
     reg f32 gmax_ = u32_as_f32(0xFF800000);
     reg f32 gsum_ = 0.0f;
     reg f32x4 v0_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     reg f32x4 v1_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    pipeline(3) for (reg u32 si_ = 0; si_ < n_sp; si_ += 1) {
-        reg u32x2 ml_ = ldg64_stream(ptr_add(part_p_, si_ * step_ib + 256, 4));
-        reg u32x4 r0_ = ldg128_stream(ptr_add(part_p_, si_ * step_ib + lane8_, 4));
-        reg u32x4 r1_ = ldg128_stream(ptr_add(part_p_, si_ * step_ib + lane8_ + 4, 4));
+    pipeline(2) for (reg u32 si_ = 0; si_ < n_sp; si_ += 1) {
+        reg u32x2 ml_ = ldg64_stream(ptr_add(ml_p_, si_, sb_));
+        reg u32x4 r0_ = ldg128_stream(ptr_add(r0_p_, si_, sb_));
+        reg u32x4 r1_ = ldg128_stream(ptr_add(r1_p_, si_, sb_));
         reg f32 sm_ = u32_as_f32(ml_[0]);
         reg f32 prev_ = gmax_;
         gmax_ = maxf(prev_, sm_);
@@ -127,7 +130,7 @@ macro qwen_dyn_slen(limit, splits, out_slen) {
     }
 }
 
-@pdl @concept(attention) kernel[32, 64] qwen_red_w1(blob[64, 8] desc) {
+@pdl @concept(attention) kernel[32, 56] qwen_red_w1(blob[64, 8] desc) {
     acqbulk();
     ureg u32 head = ctaid_x();
     ureg u32 row = ctaid_y();
