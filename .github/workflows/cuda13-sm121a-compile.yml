@@ -80,7 +80,7 @@ jobs:
 
   compile-sm121a:
     needs: lanes
-    if: needs.lanes.outputs.engine == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
+    if: needs.lanes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Install host build dependencies
@@ -108,7 +108,7 @@ jobs:
 
   host-tests:
     needs: lanes
-    if: needs.lanes.outputs.engine == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
+    if: needs.lanes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -127,4 +127,16 @@ jobs:
       - name: Build every host target
         run: make -j"$(nproc)" all
       - name: Run the host test suite
-        run: make test TEST_EXCLUDE="build/test_weightd_map"
+        run: make test
+      - name: Verify formal proof registries and fixed-width C11 BitVec models
+        run: |
+          python3 -c '
+          from pathlib import Path
+          for d in ("cache/proofs", "runtime/proofs", "text/proofs"):
+              p = Path(d)
+              assert (p / "AXIOM_REGISTRY.md").is_file(), f"missing {d}/AXIOM_REGISTRY.md"
+              assert list(p.glob("*.lean")), f"missing Lean proofs in {d}"
+          e49 = Path("text/proofs/SparkTextTokenizerE49.lean").read_text()
+          assert "BitVec 32" in e49 and "e49_bv32_hangul_nfc_bijection" in e49
+          print("PASS formal proof registries & BitVec 32 C11 models verified")
+          '

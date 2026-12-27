@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sparkpipe_pack_arena.h"
+
 typedef struct HyCfg {
     uint32_t hidden;
     uint32_t layers;
@@ -35,6 +37,7 @@ typedef struct HyPackCtx {
     SpRankWriter *writer;
     const SpCheckpoint *ckpt;
     const HyCfg *cfg;
+    SpPackArena *ar;
     const char *pfx;
     const char *head_name;
     uint32_t tp;
@@ -309,10 +312,9 @@ static bool hy_engram_cfg_ok(HyCfg *cfg, uint32_t embed_per_ngram) {
 }
 
 static bool hy_parse_cfg(const char *source_dir, HyCfg *cfg) {
-    char path[SP_PATH_CAP];
     SparkJsonDocument doc;
-    int32_t root;
-    int32_t tc;
+    int32_t root = -1;
+    int32_t tc = -1;
     uint32_t embed_per_ngram = 768u;
     bool ok;
     const SpJsonU32Field fields[] = {
@@ -333,15 +335,8 @@ static bool hy_parse_cfg(const char *source_dir, HyCfg *cfg) {
         {"engram_n_embed_per_ngram", &embed_per_ngram}
     };
     hy_cfg_defaults(cfg);
-    snprintf(path, sizeof(path), "%s/config.json", source_dir);
-    SparkJsonDocumentReset(&doc);
-    if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) {
+    if (!sp_pack_load_cfg_json(source_dir, &doc, &root, &tc)) {
         return false;
-    }
-    root = SparkJsonGetRootToken(&doc);
-    tc = SparkJsonFindObjectMember(&doc, root, "text_config");
-    if (tc < 0) {
-        tc = root;
     }
     ok = SpJsonU32Fields(&doc, tc, fields, sizeof(fields) / sizeof(fields[0]));
     ok = ok && hy_engram_cfg_ok(cfg, embed_per_ngram);
@@ -358,11 +353,11 @@ static bool hy_is_fp8(const SpCheckpoint *ckpt, const char *pfx) {
     return tm != 0 && tm->dtype == SP_DTYPE_F8_E4M3;
 }
 
-static bool hy_alloc_stacked(const HyPackCtx *ctx, const char *const *srcs, uint32_t count,
+static bool hy_emit_stacked(const HyPackCtx *ctx, const char *const *srcs, uint32_t count,
     const uint32_t shape[2], const char *dst) {
     const uint32_t ndim = shape[1] > 0u ? 2u : 1u;
     const uint32_t elem_per_src = (shape[0] / count) * (ndim == 2u ? shape[1] : 1u);
-    uint16_t *buf = (uint16_t *)malloc((size_t)count * elem_per_src * sizeof(uint16_t));
+    uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, (size_t)count * elem_per_src * sizeof(uint16_t), false);
     uint32_t i;
     bool ok = buf != 0;
     for (i = 0u; ok && i < count; ++i) {
@@ -373,7 +368,7 @@ static bool hy_alloc_stacked(const HyPackCtx *ctx, const char *const *srcs, uint
         ok = SpWriterAppendEntry(ctx->writer, dst, "bf16", shape, ndim, buf,
             (size_t)count * elem_per_src * sizeof(uint16_t), false, 0.0f);
     }
-    free(buf);
+    sp_pack_arena_put(ctx->ar, buf);
     return ok;
 }
 
@@ -474,45 +469,51 @@ static bool hy_load_moe_scales(const HyPackCtx *ctx, uint32_t layer, HyMoeScaleC
     return sc->gus_r != 0 && sc->dns_r != 0;
 }
 
-static bool hy_alloc_moe_fp8(const HyPackCtx *ctx, uint32_t layer, const uint8_t *gu_r, const uint8_t *dn_r) {
+static void hy_split_moe_gu(const HyPackCtx *ctx, const uint8_t *gu_r, uint8_t *w1,
+    uint8_t *w3, size_t e13_b) {
+    const uint32_t loc = ctx->cfg->experts / ctx->tp;
+    const uint32_t exp0 = ctx->rank * loc;
+    for (uint32_t e = 0u; e < loc; ++e) {
+        const size_t gu_off = (size_t)(exp0 + e) * (e13_b + e13_b);
+        memcpy(w1 + (size_t)e * e13_b, gu_r + gu_off, e13_b);
+        memcpy(w3 + (size_t)e * e13_b, gu_r + gu_off + e13_b, e13_b);
+    }
+}
+
+static bool hy_emit_moe_fp8(const HyPackCtx *ctx, uint32_t layer, const uint8_t *gu_r, const uint8_t *dn_r) {
     const HyCfg *cfg = ctx->cfg;
     const uint32_t blk = SP_FP8_E4M3_GROUP;
     const uint32_t loc = cfg->experts / ctx->tp;
-    const uint32_t exp0 = ctx->rank * loc;
     const uint32_t sc_m = cfg->moe_hidden / blk;
     const uint32_t sc_i = cfg->moe_inter / blk;
     const size_t e13_b = (size_t)cfg->moe_inter * cfg->moe_hidden;
     HyMoeScaleCtx sc;
-    uint32_t e;
-    bool ok;
     if (!hy_load_moe_scales(ctx, layer, &sc)) {
         return false;
     }
+    const size_t wb = (size_t)loc * e13_b;
+    const size_t s13b = (size_t)loc * cfg->moe_inter * sc_m * sizeof(float);
+    const size_t s2b = (size_t)loc * cfg->moe_hidden * sc_i * sizeof(float);
     sc.dn_r = dn_r;
-    sc.w1 = (uint8_t *)malloc((size_t)loc * e13_b * sizeof(uint8_t));
-    sc.w3 = (uint8_t *)malloc((size_t)loc * e13_b * sizeof(uint8_t));
-    sc.s1 = (float *)malloc((size_t)loc * cfg->moe_inter * sc_m * sizeof(float));
-    sc.s3 = (float *)malloc((size_t)loc * cfg->moe_inter * sc_m * sizeof(float));
-    sc.s2 = (float *)malloc((size_t)loc * cfg->moe_hidden * sc_i * sizeof(float));
-    ok = sc.w1 != 0 && sc.w3 != 0 && sc.s1 != 0 && sc.s3 != 0 && sc.s2 != 0;
+    sc.w1 = (uint8_t *)sp_pack_arena_take(ctx->ar, wb, false);
+    sc.w3 = (uint8_t *)sp_pack_arena_take(ctx->ar, wb, false);
+    sc.s1 = (float *)sp_pack_arena_take(ctx->ar, s13b, false);
+    sc.s3 = (float *)sp_pack_arena_take(ctx->ar, s13b, false);
+    sc.s2 = (float *)sp_pack_arena_take(ctx->ar, s2b, false);
+    bool ok = sc.w1 != 0 && sc.w3 != 0 && sc.s1 != 0 && sc.s3 != 0 && sc.s2 != 0;
     if (ok) {
-        for (e = 0u; e < loc; ++e) {
-            const size_t gu_off = (size_t)(exp0 + e) * (e13_b + e13_b);
-            memcpy(sc.w1 + (size_t)e * e13_b, gu_r + gu_off, e13_b);
-            memcpy(sc.w3 + (size_t)e * e13_b, gu_r + gu_off + e13_b, e13_b);
-        }
+        hy_split_moe_gu(ctx, gu_r, sc.w1, sc.w3, e13_b);
         hy_moe_fp8_scales(ctx, &sc);
         ok = hy_write_moe_fp8(ctx, layer, &sc);
     }
-    free(sc.w1);
-    free(sc.w3);
-    free(sc.s1);
-    free(sc.s3);
-    free(sc.s2);
+    void *const bufs[5] = { sc.s2, sc.s3, sc.s1, sc.w3, sc.w1 };
+    for (uint32_t i = 0u; i < 5u; ++i) {
+        sp_pack_arena_put(ctx->ar, bufs[i]);
+    }
     return ok;
 }
 
-static bool hy_alloc_moe_bf16(const HyPackCtx *ctx, uint32_t layer, const uint8_t *gu_r, const uint8_t *dn_r) {
+static bool hy_emit_moe_bf16(const HyPackCtx *ctx, uint32_t layer, const uint8_t *gu_r, const uint8_t *dn_r) {
     const HyCfg *cfg = ctx->cfg;
     const uint32_t loc = cfg->experts / ctx->tp;
     const uint32_t exp0 = ctx->rank * loc;
@@ -523,26 +524,21 @@ static bool hy_alloc_moe_bf16(const HyPackCtx *ctx, uint32_t layer, const uint8_
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     char d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    uint8_t *w1 = (uint8_t *)malloc((size_t)loc * e13_b * sizeof(uint8_t));
-    uint8_t *w3 = (uint8_t *)malloc((size_t)loc * e13_b * sizeof(uint8_t));
-    uint32_t e;
+    uint8_t *w1 = (uint8_t *)sp_pack_arena_take(ctx->ar, (size_t)loc * e13_b * sizeof(uint8_t), false);
+    uint8_t *w3 = (uint8_t *)sp_pack_arena_take(ctx->ar, (size_t)loc * e13_b * sizeof(uint8_t), false);
     bool ok = w1 != 0 && w3 != 0;
     snprintf(d1, sizeof(d1), "layers.%u.moe_w1", layer);
     snprintf(d3, sizeof(d3), "layers.%u.moe_w3", layer);
     snprintf(d2, sizeof(d2), "layers.%u.moe_w2", layer);
-    for (e = 0u; ok && e < loc; ++e) {
-        const size_t gu_off = (size_t)(exp0 + e) * (e13_b + e13_b);
-        memcpy(w1 + (size_t)e * e13_b, gu_r + gu_off, e13_b);
-        memcpy(w3 + (size_t)e * e13_b, gu_r + gu_off + e13_b, e13_b);
-    }
     if (ok) {
+        hy_split_moe_gu(ctx, gu_r, w1, w3, e13_b);
         ok = SpWriterAppendEntry(ctx->writer, d1, "bf16", sh13, 3u, w1, (size_t)loc * e13_b, false, 0.0f);
         ok = ok && SpWriterAppendEntry(ctx->writer, d3, "bf16", sh13, 3u, w3, (size_t)loc * e13_b, false, 0.0f);
         ok = ok && SpWriterAppendEntry(ctx->writer, d2, "bf16", sh2, 3u,
             dn_r + (size_t)exp0 * e2_b, (size_t)loc * e2_b, false, 0.0f);
     }
-    free(w1);
-    free(w3);
+    sp_pack_arena_put(ctx->ar, w1);
+    sp_pack_arena_put(ctx->ar, w3);
     return ok;
 }
 
@@ -572,10 +568,10 @@ static bool hy_emit_moe_experts(const HyPackCtx *ctx, uint32_t layer) {
         return false;
     }
     if (tgu->dtype == SP_DTYPE_F8_E4M3) {
-        return hy_alloc_moe_fp8(ctx, layer, gu_r, dn_r);
+        return hy_emit_moe_fp8(ctx, layer, gu_r, dn_r);
     }
     if (tgu->dtype == SP_DTYPE_BF16) {
-        return hy_alloc_moe_bf16(ctx, layer, gu_r, dn_r);
+        return hy_emit_moe_bf16(ctx, layer, gu_r, dn_r);
     }
     return false;
 }

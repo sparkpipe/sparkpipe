@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sparkpipe/spark_beam_model.h"
+#include "sparkpipe_pack_arena.h"
 
 typedef struct SpBeamCfg {
 	uint32_t hidden;
@@ -24,6 +25,7 @@ typedef struct BeamEmitCtx {
 	SpRankWriter *w;
 	const SpCheckpoint *ckpt;
 	const SpBeamCfg *cfg;
+	SpPackArena *ar;
 	uint32_t tp;
 	uint32_t rank;
 	bool is_fp8;
@@ -45,16 +47,6 @@ typedef struct BeamPackArgs {
 	int32_t single_rank;
 	bool is_fp8;
 } BeamPackArgs;
-
-static void *beam_alloc(size_t bytes)
-{
-	return malloc(bytes);
-}
-
-static void beam_free(void *ptr)
-{
-	free(ptr);
-}
 
 static void beam_cfg_defaults(SpBeamCfg *c)
 {
@@ -163,24 +155,17 @@ static bool beam_cfg_valid(const SpBeamCfg *c)
 
 static bool beam_parse_config(const char *source_dir, SpBeamCfg *c)
 {
-	char path[SP_PATH_CAP];
 	SparkJsonDocument doc;
-	char *mtype = 0;
+	int32_t root = -1;
 	beam_cfg_defaults(c);
-	snprintf(path, sizeof(path), "%s/config.json", source_dir);
-	SparkJsonDocumentReset(&doc);
-	if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) {
+	if (!sp_pack_load_cfg_json(source_dir, &doc, &root, 0)) {
 		return false;
 	}
-	const int32_t root = SparkJsonGetRootToken(&doc);
 	const int32_t tok = SparkJsonFindObjectMember(&doc, root, "model_type");
-	if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK ||
-		strcmp(mtype, "beam") != 0) {
-		beam_free(mtype);
+	if (tok < 0 || !SparkJsonStringEquals(&doc, tok, "beam")) {
 		SparkJsonDocumentDestroy(&doc);
 		return false;
 	}
-	beam_free(mtype);
 	const SpJsonU32Field uf[] = {
 		{ "hidden_size", &c->hidden },
 		{ "num_hidden_layers", &c->layers },
@@ -254,8 +239,8 @@ static bool beam_emit_buf(const BeamEmitCtx *ctx, const char *dst,
 			(size_t)rows * cols * sizeof(uint16_t), false, 0.0f);
 	}
 	const uint32_t groups = (cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-	uint8_t *q = (uint8_t *)beam_alloc((size_t)rows * cols * sizeof(uint8_t));
-	float *sc = (float *)beam_alloc((size_t)rows * groups * sizeof(float));
+	uint8_t *q = (uint8_t *)sp_pack_arena_take(ctx->ar, (size_t)rows * cols * sizeof(uint8_t), false);
+	float *sc = (float *)sp_pack_arena_take(ctx->ar, (size_t)rows * groups * sizeof(float), false);
 	char sname[SPARK_NAMED_PACK_MAX_NAME_BYTES + 8u];
 	uint32_t sshape[4] = { 0u, 0u, 0u, 0u };
 	bool ok = q != 0 && sc != 0;
@@ -271,8 +256,8 @@ static bool beam_emit_buf(const BeamEmitCtx *ctx, const char *dst,
 			SpWriterAppendEntry(ctx->w, sname, "f32", sshape, ndim, sc,
 				(size_t)rows * groups * sizeof(float), false, 0.0f);
 	}
-	beam_free(q);
-	beam_free(sc);
+	sp_pack_arena_put(ctx->ar, q);
+	sp_pack_arena_put(ctx->ar, sc);
 	return ok;
 }
 
@@ -303,27 +288,27 @@ static bool beam_copy_cols(const SpCheckpoint *ckpt, const char *src_name,
 static bool beam_emit_row_linear(const BeamEmitCtx *ctx, const char *src,
 	const char *dst, const BeamSlice *sl)
 {
-	uint16_t *buf = (uint16_t *)beam_alloc(
-		(size_t)sl->count * sl->other * sizeof(uint16_t));
+	uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, 
+		(size_t)sl->count * sl->other * sizeof(uint16_t), false);
 	uint32_t sh[2] = { sl->count, sl->other };
 	const bool ok = buf != 0 &&
 		SpR1CopyBf16Rows(ctx->ckpt, src, sl->total, sl->other, sl->offset,
 			sl->count, buf) &&
 		beam_emit_buf(ctx, dst, buf, sh, 2u);
-	beam_free(buf);
+	sp_pack_arena_put(ctx->ar, buf);
 	return ok;
 }
 
 static bool beam_emit_col_linear(const BeamEmitCtx *ctx, const char *src,
 	const char *dst, const BeamSlice *sl)
 {
-	uint16_t *buf = (uint16_t *)beam_alloc(
-		(size_t)sl->other * sl->count * sizeof(uint16_t));
+	uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, 
+		(size_t)sl->other * sl->count * sizeof(uint16_t), false);
 	uint32_t sh[2] = { sl->other, sl->count };
 	const bool ok = buf != 0 &&
 		beam_copy_cols(ctx->ckpt, src, sl, buf) &&
 		beam_emit_buf(ctx, dst, buf, sh, 2u);
-	beam_free(buf);
+	sp_pack_arena_put(ctx->ar, buf);
 	return ok;
 }
 
@@ -338,7 +323,7 @@ static bool beam_emit_qkv(const BeamEmitCtx *ctx, uint32_t l, uint32_t r0,
 	char sk[SP_NAME_CAP];
 	char sv[SP_NAME_CAP];
 	char dst[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	uint16_t *buf = (uint16_t *)beam_alloc((size_t)nr * h * sizeof(uint16_t));
+	uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, (size_t)nr * h * sizeof(uint16_t), false);
 	uint32_t sh[2] = { nr, h };
 	uint32_t done = 0u;
 	bool ok = buf != 0;
@@ -371,7 +356,7 @@ static bool beam_emit_qkv(const BeamEmitCtx *ctx, uint32_t l, uint32_t r0,
 		done += take;
 	}
 	ok = ok && beam_emit_buf(ctx, dst, buf, sh, 2u);
-	beam_free(buf);
+	sp_pack_arena_put(ctx->ar, buf);
 	return ok;
 }
 
@@ -381,8 +366,8 @@ static bool beam_emit_gate_up(const BeamEmitCtx *ctx, uint32_t l,
 	char sg[SP_NAME_CAP];
 	char su[SP_NAME_CAP];
 	char dst[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-	uint16_t *buf = (uint16_t *)beam_alloc(
-		(size_t)2u * sl->count * sl->other * sizeof(uint16_t));
+	uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, 
+		(size_t)2u * sl->count * sl->other * sizeof(uint16_t), false);
 	uint32_t sh[2] = { 2u * sl->count, sl->other };
 	bool ok = buf != 0;
 	snprintf(sg, sizeof(sg), "model.layers.%u.mlp.gate_proj.weight", l);
@@ -393,7 +378,7 @@ static bool beam_emit_gate_up(const BeamEmitCtx *ctx, uint32_t l,
 	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, su, sl->total, sl->other,
 		sl->offset, sl->count, buf + (size_t)sl->count * sl->other);
 	ok = ok && beam_emit_buf(ctx, dst, buf, sh, 2u);
-	beam_free(buf);
+	sp_pack_arena_put(ctx->ar, buf);
 	return ok;
 }
 
@@ -406,8 +391,8 @@ static bool beam_emit_experts(const BeamEmitCtx *ctx, uint32_t l,
 	const uint32_t rows = sl->count;
 	const uint32_t cols = sl->other;
 	uint32_t sh[3] = { loc_e, rows, cols };
-	uint16_t *buf = (uint16_t *)beam_alloc(
-		(size_t)loc_e * rows * cols * sizeof(uint16_t));
+	uint16_t *buf = (uint16_t *)sp_pack_arena_take(ctx->ar, 
+		(size_t)loc_e * rows * cols * sizeof(uint16_t), false);
 	bool ok = buf != 0;
 	for (uint32_t e = 0u; ok && e < loc_e; ++e) {
 		snprintf(src, sizeof(src), "model.layers.%u.mlp.experts.%u.%s.weight",
@@ -416,7 +401,7 @@ static bool beam_emit_experts(const BeamEmitCtx *ctx, uint32_t l,
 			buf + (size_t)e * rows * cols);
 	}
 	ok = ok && beam_emit_buf(ctx, dst, buf, sh, 3u);
-	beam_free(buf);
+	sp_pack_arena_put(ctx->ar, buf);
 	return ok;
 }
 
@@ -506,7 +491,7 @@ static bool beam_emit_layer(const BeamEmitCtx *ctx, uint32_t l)
 }
 
 static bool beam_pack_rank(const SpCheckpoint *ckpt, const SpBeamCfg *c,
-	const BeamPackArgs *args, uint32_t rank)
+	const BeamPackArgs *args, uint32_t rank, SpPackArena *ar)
 {
 	const uint32_t h = c->hidden;
 	const uint32_t vr = c->vocab / args->tp;
@@ -514,20 +499,18 @@ static bool beam_pack_rank(const SpCheckpoint *ckpt, const SpBeamCfg *c,
 	const uint32_t loc_e = c->experts / args->tp;
 	SpRankWriter w;
 	char cfg_json[512];
-	memset(&w, 0, sizeof(w));
-	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp",
-		args->out_dir, args->pack_name,
-		args->is_fp8 ? "fp8_e4m3" : "bf16", args->tp, rank);
-	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
-	w.payload_fp = fopen(w.payload_path, "wb");
-	bool ok = w.payload_fp != 0;
+	const char *ctag = args->is_fp8 ? "fp8_e4m3" : "bf16";
+	char stem[256];
+	snprintf(stem, sizeof(stem), "%s.%s", args->pack_name, ctag);
+	bool ok = sp_writer_open_sp(&w, args->out_dir, stem, args->tp, rank);
 	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
 		c->vocab, h, rank * vr, vr, false);
 	ok = ok && SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
 		c->vocab, h, rank * vr, vr, false);
 	ok = ok && SpR1EmitF32(&w, ckpt, "model.norm.weight", "head_norm",
 		h, 0u, h, 0u);
-	const BeamEmitCtx ctx = { &w, ckpt, c, args->tp, rank, args->is_fp8 };
+	sp_pack_arena_reset(ar);
+	const BeamEmitCtx ctx = { &w, ckpt, c, ar, args->tp, rank, args->is_fp8 };
 	for (uint32_t l = 0u; ok && l < c->layers; ++l) {
 		ok = beam_emit_layer(&ctx, l);
 	}
@@ -540,68 +523,24 @@ static bool beam_pack_rank(const SpCheckpoint *ckpt, const SpBeamCfg *c,
 		args->tp, rank, h, c->layers, c->full_layers, c->dense_layers, vr, dr,
 		c->window, c->experts, loc_e, rank * loc_e, c->top_k, c->moe_inter,
 		args->is_fp8 ? 1u : 0u);
-	if (ok) {
-		ok = SpWriterFinalizeWithConfig(&w, cfg_json,
-			args->is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-	}
-	if (!ok) {
-		SpWriterCleanupPayload(&w);
-	} else {
-		printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count,
-			args->is_fp8 ? "fp8_e4m3" : "bf16");
-	}
-	beam_free(w.entries);
-	return ok;
+	return sp_writer_close_sp(&w, ok, cfg_json, args->is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16, ctag);
 }
 
 static bool beam_parse_cli(int32_t argc, char **argv, BeamPackArgs *a)
 {
-	a->source_dir = 0;
-	a->out_dir = 0;
-	a->pack_name = "beam";
-	a->dtype = "bf16";
-	a->tp = 16u;
-	a->single_rank = -1;
-	a->is_fp8 = false;
-	bool aok = true;
-	for (int32_t i = 0; i < argc; ++i) {
-		if (i + 1 >= argc) {
-			fprintf(stderr, "sparkpipe_pack pack-beam: unexpected argument %s\n",
-				argv[i]);
-			return false;
-		}
-		if (strcmp(argv[i], "--source") == 0) {
-			a->source_dir = argv[++i];
-		} else if (strcmp(argv[i], "--out") == 0) {
-			a->out_dir = argv[++i];
-		} else if (strcmp(argv[i], "--name") == 0) {
-			a->pack_name = argv[++i];
-		} else if (strcmp(argv[i], "--dtype") == 0) {
-			a->dtype = argv[++i];
-		} else if (strcmp(argv[i], "--tp") == 0) {
-			aok = aok && SpParseArgU32(argv[++i], &a->tp);
-		} else if (strcmp(argv[i], "--rank") == 0) {
-			aok = aok && SpParseRankArg(argv[++i], &a->single_rank);
-		} else {
-			fprintf(stderr, "sparkpipe_pack pack-beam: unexpected argument %s\n",
-				argv[i]);
-			return false;
-		}
-	}
-	if (strcmp(a->dtype, "fp8") == 0 || strcmp(a->dtype, "fp8_e4m3") == 0) {
-		a->is_fp8 = true;
-	} else if (strcmp(a->dtype, "bf16") != 0) {
-		fprintf(stderr, "sparkpipe_pack pack-beam: unsupported --dtype '%s' "
-			"(expected bf16 or fp8)\n", a->dtype);
+	SpPackCliCommon c = { .dtype = "bf16" };
+	if (!sp_pack_parse_cli(argc, argv, "pack-beam", "beam", &c)) {
 		return false;
 	}
-	const bool tp_ok = a->tp == 1u || a->tp == 2u || a->tp == 4u ||
-		a->tp == 8u || a->tp == 16u;
-	if (!aok || !a->source_dir || !a->out_dir || !tp_ok ||
-		!SpIsSafeName(a->pack_name) || a->single_rank >= (int32_t)a->tp) {
-		fprintf(stderr, "usage: sparkpipe_pack pack-beam --source <dir> "
-			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--dtype bf16|fp8] "
-			"[--name <prefix>]\n");
+	a->source_dir = c.source_dir;
+	a->out_dir = c.out_dir;
+	a->pack_name = c.pack_name;
+	a->dtype = c.dtype;
+	a->tp = c.tp;
+	a->single_rank = c.rank;
+	a->is_fp8 = strcmp(c.dtype, "fp8") == 0 || strcmp(c.dtype, "fp8_e4m3") == 0;
+	if (!a->is_fp8 && strcmp(c.dtype, "bf16") != 0) {
+		fprintf(stderr, "sparkpipe_pack pack-beam: unsupported --dtype '%s'\n", c.dtype);
 		return false;
 	}
 	return true;
@@ -640,14 +579,16 @@ static int32_t SpCmdPackBeam(int32_t argc, char **argv)
 		SpCheckpointDestroy(&ckpt);
 		return 1;
 	}
-	bool ok = true;
-	if (a.single_rank >= 0) {
-		ok = beam_pack_rank(&ckpt, &cfg, &a, (uint32_t)a.single_rank);
+	SpPackArena ar;
+	bool ok = sp_pack_arena_init(&ar, 0u);
+	if (ok && a.single_rank >= 0) {
+		ok = beam_pack_rank(&ckpt, &cfg, &a, (uint32_t)a.single_rank, &ar);
 	} else {
 		for (uint32_t r = 0u; ok && r < a.tp; ++r) {
-			ok = beam_pack_rank(&ckpt, &cfg, &a, r);
+			ok = beam_pack_rank(&ckpt, &cfg, &a, r, &ar);
 		}
 	}
+	sp_pack_arena_destroy(&ar);
 	SpCheckpointDestroy(&ckpt);
 	return ok ? 0 : 1;
 }
