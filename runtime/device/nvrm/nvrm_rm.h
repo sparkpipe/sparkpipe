@@ -10,7 +10,7 @@ extern "C" {
 
 #define SPARK_NVRM_LOW(range) (0 ? range)
 #define SPARK_NVRM_HIGH(range) (1 ? range)
-#define SPARK_NVRM_MASK(range) ((2ull << (SPARK_NVRM_HIGH(range) - SPARK_NVRM_LOW(range))) - 1u)
+#define SPARK_NVRM_MASK(range) ((((1ull << (SPARK_NVRM_HIGH(range) - SPARK_NVRM_LOW(range))) - 1ull) << 1) | 1ull)
 #define SPARK_NVRM_VALUE(range, value) \
 	((((uint64_t)(value)) & SPARK_NVRM_MASK(range)) << SPARK_NVRM_LOW(range))
 #define SPARK_NVRM_FIELD(word, range) \

@@ -413,6 +413,7 @@ SHELL_TESTS := \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
 	tests/test_skl2_six_pillars_gate.py \
+	tests/test_skl2_order_reductions_cpu.py \
 	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
@@ -825,7 +826,7 @@ SKL2_COMPILER_DEPS := $(SKL2C_BIN) $(SKL2_ARCH_STAMP)
 $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
 
-build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_gemma4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h tools/sparkpipe_pack_gigachat4.h tools/sparkpipe_pack_hy4_flash.h tools/sparkpipe_pack_beam.h tools/sparkpipe_pack_keye_vl.h tools/sparkpipe_pack_ling.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h model-families/beam/include/sparkpipe/spark_beam_model.h model-families/keye_vl/include/sparkpipe/spark_keye_vl_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_arena.h tools/sparkpipe_pack_ernie55_ops.h tools/sparkpipe_pack_hy4_flash_ops.h tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_gemma4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h tools/sparkpipe_pack_gigachat4.h tools/sparkpipe_pack_hy4_flash.h tools/sparkpipe_pack_beam.h tools/sparkpipe_pack_keye_vl.h tools/sparkpipe_pack_ling.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h model-families/beam/include/sparkpipe/spark_beam_model.h model-families/keye_vl/include/sparkpipe/spark_keye_vl_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/mistral4/include -Imodel-families/ernie55/include -Imodel-families/gigachat4/include -Imodel-families/beam/include -Imodel-families/keye_vl/include $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c | build

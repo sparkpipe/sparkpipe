@@ -15,8 +15,8 @@ typedef struct SparkWeightdDirectStats {
 	uint64_t bytes_read;
 	uint64_t blocks;
 	uint64_t wall_ns;
-	uint64_t sink_ns;
 	uint32_t direct;
+	uint64_t sink_ns;
 	uint32_t readers;
 } SparkWeightdDirectStats;
 

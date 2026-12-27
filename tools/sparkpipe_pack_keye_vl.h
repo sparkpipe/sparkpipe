@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sparkpipe/spark_keye_vl_model.h"
+#include "sparkpipe_pack_arena.h"
 
 typedef struct SpKeyeCfg {
 	uint32_t hidden;
@@ -35,13 +36,7 @@ typedef struct SpKeyeEmitCtx {
 	bool is_fp8;
 } SpKeyeEmitCtx;
 
-typedef struct SpKeyeCliArgs {
-	const char *source_dir;
-	const char *out_dir;
-	const char *pack_name;
-	uint32_t tp;
-	int32_t only_rank;
-} SpKeyeCliArgs;
+typedef SpPackCliArgs SpKeyeCliArgs;
 
 static void KeyeInitDefaults(SpKeyeCfg *c)
 {
@@ -69,6 +64,20 @@ static void KeyeInitDefaults(SpKeyeCfg *c)
 	c->yarn_beta_slow = (float)SPARK_KEYE_VL_MODEL_YARN_BETA_SLOW;
 }
 
+static bool KeyeMoeDimsValid(const SpKeyeCfg *c)
+{
+	if (c->dense_layers >= c->layers) {
+		return true;
+	}
+	if (c->moe_inter == 0u || c->experts == 0u || c->top_k == 0u || c->top_k > c->experts) {
+		return false;
+	}
+	if (c->n_group == 0u || c->topk_group == 0u || c->topk_group > c->n_group) {
+		return false;
+	}
+	return (c->experts % c->n_group) == 0u;
+}
+
 static bool KeyeDimsValid(const SpKeyeCfg *c)
 {
 	if (c->hidden == 0u || c->layers == 0u || c->dense_layers > c->layers) {
@@ -83,18 +92,7 @@ static bool KeyeDimsValid(const SpKeyeCfg *c)
 	if (c->qk_rope < 2u || (c->qk_rope % 2u) != 0u || c->qk_rope > 128u) {
 		return false;
 	}
-	if (c->dense_layers < c->layers) {
-		if (c->moe_inter == 0u || c->experts == 0u || c->top_k == 0u || c->top_k > c->experts) {
-			return false;
-		}
-		if (c->n_group == 0u || c->topk_group == 0u || c->topk_group > c->n_group) {
-			return false;
-		}
-		if ((c->experts % c->n_group) != 0u) {
-			return false;
-		}
-	}
-	return true;
+	return KeyeMoeDimsValid(c);
 }
 
 static bool KeyeYarnValid(const SpKeyeCfg *c)
@@ -153,26 +151,17 @@ static bool KeyeReadJsonFields(const SparkJsonDocument *doc, int32_t root, SpKey
 
 static bool SpKeyeParseConfig(const char *source_dir, SpKeyeCfg *c)
 {
-	char path[SP_PATH_CAP];
 	SparkJsonDocument doc;
-	int32_t root;
+	int32_t root = -1;
 	int32_t tok;
-	char *mtype = 0;
 	bool ok;
 	KeyeInitDefaults(c);
-	snprintf(path, sizeof(path), "%s/config.json", source_dir);
-	SparkJsonDocumentReset(&doc);
-	if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) {
+	if (!sp_pack_load_cfg_json(source_dir, &doc, &root, 0)) {
 		return false;
 	}
-	root = SparkJsonGetRootToken(&doc);
 	tok = SparkJsonFindObjectMember(&doc, root, "model_type");
-	if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK) {
-		SparkJsonDocumentDestroy(&doc);
-		return false;
-	}
-	ok = strcmp(mtype, "KeyeVL") == 0 || strcmp(mtype, "deepseek_v3") == 0;
-	free(mtype);
+	ok = tok >= 0 && (SparkJsonStringEquals(&doc, tok, "KeyeVL") ||
+		SparkJsonStringEquals(&doc, tok, "deepseek_v3"));
 	if (ok) {
 		ok = KeyeReadJsonFields(&doc, root, c) && KeyeDimsValid(c) && KeyeYarnValid(c);
 	}
@@ -180,7 +169,7 @@ static bool SpKeyeParseConfig(const char *source_dir, SpKeyeCfg *c)
 	return ok;
 }
 
-static bool SpKeyeEmitYarnInvFreq(SpRankWriter *w, const SpKeyeCfg *c)
+static bool KeyeEmitYarnFreq(SpRankWriter *w, const SpKeyeCfg *c)
 {
 	uint32_t half = c->qk_rope / 2u;
 	float inv_buf[64];
@@ -434,16 +423,13 @@ static bool SpKeyePackRank(
 	char cfg[1024];
 	uint32_t l;
 	bool ok;
-	memset(&w, 0, sizeof(w));
-	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp",
-		args->out_dir, args->pack_name, is_fp8 ? "fp8" : "bf16", args->tp, rank);
-	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
-	w.payload_fp = fopen(w.payload_path, "wb");
-	if (w.payload_fp == 0) {
+	char stem[256];
+	snprintf(stem, sizeof(stem), "%s.%s", args->pack_name, is_fp8 ? "fp8" : "bf16");
+	if (!sp_writer_open_sp(&w, args->out_dir, stem, args->tp, rank)) {
 		return false;
 	}
 	ctx = (SpKeyeEmitCtx){ &w, ckpt, c, args->tp, rank, is_fp8 };
-	ok = SpKeyeEmitYarnInvFreq(&w, c) &&
+	ok = KeyeEmitYarnFreq(&w, c) &&
 		SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
 			c->vocab, c->hidden, rank * vr, vr, false) &&
 		SpR1EmitBf16Rows(&w, ckpt, "lm_head.weight", "head",
@@ -454,61 +440,20 @@ static bool SpKeyePackRank(
 		ok = SpKeyeEmitLayer(&ctx, l);
 	}
 	KeyeFormatCfgJson(c, args->tp, rank, is_fp8, cfg);
-	if (ok) {
-		ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-	}
-	if (!ok) {
-		SpWriterCleanupPayload(&w);
-	} else {
-		printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8" : "bf16");
-	}
-	free(w.entries);
-	return ok;
-}
-
-static bool KeyeValidTp(uint32_t tp)
-{
-	return tp == 1u || tp == 2u || tp == 4u || tp == 8u || tp == 16u;
+	return sp_writer_close_sp(&w, ok, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16, 0);
 }
 
 static int32_t KeyeParseCli(int32_t argc, char **argv, SpKeyeCliArgs *args)
 {
-	int32_t i;
-	bool aok = true;
-	memset(args, 0, sizeof(*args));
-	args->pack_name = "keye_vl";
-	args->tp = 16u;
-	args->only_rank = -1;
-	for (i = 0; i < argc; ++i) {
-		if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
-			args->source_dir = argv[++i];
-		} else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
-			args->out_dir = argv[++i];
-		} else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
-			args->pack_name = argv[++i];
-		} else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) {
-			aok = aok && SpParseArgU32(argv[++i], &args->tp);
-		} else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) {
-			aok = aok && SpParseRankArg(argv[++i], &args->only_rank);
-		} else {
-			fprintf(stderr, "sparkpipe_pack pack-keye-vl: unexpected argument %s\n", argv[i]);
-			return 2;
-		}
-	}
-	if (!aok || args->source_dir == 0 || args->out_dir == 0 || !SpIsSafeName(args->pack_name)) {
-		fprintf(
-			stderr,
-			"usage: sparkpipe_pack pack-keye-vl --source <dir> --out <dir>"
-			" [--tp 16] [--rank R] [--name keye_vl]\n");
+	SpPackCliCommon c = { 0 };
+	if (!sp_pack_parse_cli(argc, argv, "pack-keye-vl", "keye_vl", &c)) {
 		return 2;
 	}
-	if (!KeyeValidTp(args->tp) || args->only_rank >= (int32_t)args->tp) {
-		fprintf(
-			stderr,
-			"usage: sparkpipe_pack pack-keye-vl --source <dir> --out <dir>"
-			" [--tp 16] [--rank R] [--name keye_vl]\n");
-		return 2;
-	}
+	args->source_dir = c.source_dir;
+	args->out_dir = c.out_dir;
+	args->pack_name = c.pack_name;
+	args->tp = c.tp;
+	args->only_rank = c.rank;
 	return 0;
 }
 
