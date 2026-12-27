@@ -1665,15 +1665,6 @@
       "max_line_chars": 124,
       "packed_lines": 1
     },
-    "node/draftd.c": {
-      "tokens": 9147,
-      "lines": 1047,
-      "max_func_tokens": 1336,
-      "max_func_lines": 109,
-      "long_lines": 56,
-      "max_line_chars": 153,
-      "packed_lines": 0
-    },
     "node/model_residentd.c": {
       "tokens": 24981,
       "lines": 2349,
