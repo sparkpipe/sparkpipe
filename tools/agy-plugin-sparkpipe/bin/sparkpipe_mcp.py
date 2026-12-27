@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 import getpass
 import http.client
 import json
@@ -593,7 +593,7 @@ def run_fanout(args: Dict[str, Any]) -> str:
         for f in as_completed(futs, timeout=wall_s):
             idx, lbl, txt, opath = f.result()
             results[idx] = (lbl, txt, opath)
-    except TimeoutError:
+    except (TimeoutError, FuturesTimeoutError):
         pass
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
