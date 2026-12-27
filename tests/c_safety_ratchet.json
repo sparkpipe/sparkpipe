@@ -272,10 +272,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 12
     },
-    "runtime/model_resident_deployment.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 41
-    },
     "runtime/named_pack.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 8
