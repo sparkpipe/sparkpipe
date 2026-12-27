@@ -86,8 +86,6 @@ static void check(unsigned check_mode)
         assert(close_count[i]==1);
         assert(close(watched[i])==0);
     }
-    free(map.slot_handles);
-    free(map.chunk_slots);
     assert(close(replacement)==0);
 }
 int main(void)
