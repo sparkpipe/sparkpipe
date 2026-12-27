@@ -1377,13 +1377,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "skl2/kernels/mxfp_gemm.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 24,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
-      "sibling_collisions": 2
-    },
     "skl2/kernels/nemotron_h.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 30,
@@ -1417,13 +1410,6 @@
       "max_func_name_chars": 38,
       "wordy_func_names": 11,
       "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/route_quant.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 6,
-      "max_func_name_words": 10,
       "sibling_collisions": 0
     },
     "skl2/kernels/stage_mem.skl2": {

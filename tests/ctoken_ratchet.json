@@ -1935,15 +1935,6 @@
       "max_line_chars": 160,
       "packed_lines": 152
     },
-    "skl2/kernels/mxfp_gemm.skl2": {
-      "tokens": 16778,
-      "lines": 412,
-      "max_func_tokens": 925,
-      "max_func_lines": 26,
-      "long_lines": 232,
-      "max_line_chars": 588,
-      "packed_lines": 194
-    },
     "skl2/kernels/nemotron_h.skl2": {
       "tokens": 10219,
       "lines": 754,
@@ -1988,15 +1979,6 @@
       "long_lines": 429,
       "max_line_chars": 788,
       "packed_lines": 380
-    },
-    "skl2/kernels/route_quant.skl2": {
-      "tokens": 13935,
-      "lines": 379,
-      "max_func_tokens": 566,
-      "max_func_lines": 15,
-      "long_lines": 179,
-      "max_line_chars": 609,
-      "packed_lines": 204
     },
     "skl2/kernels/stage_mem.skl2": {
       "tokens": 46968,

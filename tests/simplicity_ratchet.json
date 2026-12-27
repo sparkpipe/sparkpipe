@@ -1764,15 +1764,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/kernels/mxfp_gemm.skl2": {
-      "max_nesting": 6,
-      "max_cognitive": 43,
-      "max_params": 43,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/kernels/nemotron_h.skl2": {
       "max_nesting": 3,
       "max_cognitive": 21,
@@ -1813,15 +1804,6 @@
       "max_nesting": 5,
       "max_cognitive": 28,
       "max_params": 29,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/route_quant.skl2": {
-      "max_nesting": 5,
-      "max_cognitive": 33,
-      "max_params": 15,
       "max_bool_ops": 2,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
