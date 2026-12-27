@@ -160,7 +160,8 @@ instantiate ink2_rmsnorm_tpl<1, 1> as ink2_rmsnorm_f32_to_f32;
         if ((mode & 1) != 0) { v = v * u32_as_f32(ldg32_persist(ptr_add(scale_f32, head * head_dim + tid, 4))); } }
     reg f32 sq = v * v; reg u32 wid = warp_id(); reg u32 lane = lane_id();
     warp_sum_down(sq); if (lane == 0) { sts32(sh_red, wid, sq); } barrier();
-    reg f32 tot = 0.0f; unroll (w = 0..4) { tot = tot + lds32(sh_red, w); }
+    reg f32x4 rv = lds128(sh_red, 0);
+    reg f32 tot = (((rv[0] + rv[1]) + rv[2]) + rv[3]);
     if (tid < head_dim) {
         reg f32 factor = 1.0f;
         if ((mode & 4) != 0) { rsqrt_exact_div(tot, u32_to_f32(head_dim), eps, factor); }

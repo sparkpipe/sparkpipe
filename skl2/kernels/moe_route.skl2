@@ -446,8 +446,7 @@ macro moe_fin_vec_store(MODE, acc, shared_buf, gate, output, row, width, q) {
     else if constexpr (MODE != 3) { moe_load_f32x8_add(ptr_add(shared_buf, row, width << 2), q << 3, acc); }
     if constexpr (MODE == 1) {
         reg u64 orow = ptr_add(output, row, width << 2);
-        stg128(ptr_add(orow, q << 3, 4), pack_u32x4(f32_as_u32(acc[0]), f32_as_u32(acc[1]), f32_as_u32(acc[2]), f32_as_u32(acc[3])));
-        stg128(ptr_add(orow, (q << 3) + 4, 4), pack_u32x4(f32_as_u32(acc[4]), f32_as_u32(acc[5]), f32_as_u32(acc[6]), f32_as_u32(acc[7])));
+        unroll (h = 0..2) { stg128(ptr_add(orow, (q << 3) + h * 4, 4), pack_u32x4(f32_as_u32(acc[h * 4]), f32_as_u32(acc[h * 4 + 1]), f32_as_u32(acc[h * 4 + 2]), f32_as_u32(acc[h * 4 + 3]))); }
     } else { reg u32x4 ov; bf16x8_pack_f32(acc, ov); stg128(ptr_add(ptr_add(output, row, width << 1), q, 16), ov); }
 }
 macro moe_fin_scalar_tail(MODE, packed, route_packed_row, route_expert, route_wt, shared_buf, gate, output, row, top_k, local_experts, width, weighted, elem) {
@@ -456,8 +455,7 @@ macro moe_fin_scalar_tail(MODE, packed, route_packed_row, route_expert, route_wt
         reg u32 rt = row * top_k + k;
         if (ldg32_persist(ptr_add(route_expert, rt, 4)) < local_experts) {
             reg f32 pv = bf16_lo(ldg16_stream(ptr_add(ptr_add(packed, ldg32_persist(ptr_add(route_packed_row, rt, 4)), width << 1), elem, 2)));
-            if constexpr (MODE == 3) { total = fma(pv, u32_as_f32(ldg32_persist(ptr_add(shared_buf, rt, 4))), total); }
-            else if constexpr (MODE == 4) { if (weighted != 0) { total = fma(pv, u32_as_f32(ldg32_persist(ptr_add(route_wt, rt, 4))), total); } else { total = total + pv; } } else { total = total + pv; }
+            if constexpr (MODE == 3 || MODE == 4) { if (MODE == 3 || weighted != 0) { total = fma(pv, u32_as_f32(ldg32_persist(ptr_add((MODE == 3) ? shared_buf : route_wt, rt, 4))), total); } else { total = total + pv; } } else { total = total + pv; }
         }
     }
     if constexpr (MODE == 0) { total = total + bf16_lo(f32_to_bf16(bf16_lo(ldg16_persist(ptr_add(shared_buf, row * width + elem, 2))) * gate)); }
@@ -483,8 +481,7 @@ macro moe_fin_vec_pass(MODE, packed, active_rows, active_wts, count, shared_buf,
         reg f32 acc_[8]; unroll (i_ = 0..8) { acc_[i_] = 0.0f; }
         for (reg u32 k_ = 0; k_ < count; k_ += 1) {
             reg u32x4 pv_ = ldg128_persist(ptr_add(ptr_add(packed, lds32(active_rows, k_), width << 1), q_, 16));
-            if constexpr (MODE == 3) { bf16x8_fma_scalar(acc_, pv_, lds32(active_wts, k_)); }
-            else if constexpr (MODE == 4) { if (weighted != 0) { bf16x8_fma_scalar(acc_, pv_, lds32(active_wts, k_)); } else { bf16x8_acc_add(acc_, pv_); } } else { bf16x8_acc_add(acc_, pv_); }
+            if constexpr (MODE == 3 || MODE == 4) { if (MODE == 3 || weighted != 0) { bf16x8_fma_scalar(acc_, pv_, lds32(active_wts, k_)); } else { bf16x8_acc_add(acc_, pv_); } } else { bf16x8_acc_add(acc_, pv_); }
         }
         moe_fin_vec_store(MODE, acc_, shared_buf, gate, output, row, width, q_);
     }
@@ -541,7 +538,7 @@ macro moe_fin_k8_add_store(ROUND_SUM, tot, addend_bf16, output_bf16, tok, out_by
         reg u32 tid = tid_x(); reg u32 elem = (ctaid_x() * BLK + tid) << 3; reg u32 dim = 4096; if constexpr (MODE == 1) { dim = dim_in; }
         for (reg u32 tok = ctaid_y(); tok < tokens; tok += grid_y()) {
             if (tid < 8) { reg u32 sl = (tok << 3) + tid; sts32(s_row, tid, ldg32_persist(ptr_add(packed_row_of_token_route, sl, 4))); sts32(s_weight, tid, u32_as_f32(ldg32_persist(ptr_add(route_weight, sl, 4)))); } barrier();
-            if (elem < dim) { reg f32 tot[8]; unroll (k = 0..8) { tot[k] = 0.0f; } unroll (rt = 0..8) { bf16x8_fma_scalar(tot, ldg128_stream(ptr_add(ptr_add(packed_bf16, lds32(s_row, rt), dim << 1), elem, 2)), lds32(s_weight, rt)); } moe_fin_k8_add_store(1, tot, addend_bf16, output_bf16, tok, dim << 1, elem); }
+            if (elem < dim) { reg f32 tot[8]; unroll (k = 0..8) { tot[k] = 0.0f; } unroll (g = 0..2) { reg u32x4 rv_ = lds128(s_row, g << 2); reg f32x4 wv_ = lds128(s_weight, g << 2); unroll (j = 0..4) { bf16x8_fma_scalar(tot, ldg128_stream(ptr_add(ptr_add(packed_bf16, rv_[j], dim << 1), elem, 2)), wv_[j]); } } moe_fin_k8_add_store(1, tot, addend_bf16, output_bf16, tok, dim << 1, elem); }
             barrier();
         }
         preexit();

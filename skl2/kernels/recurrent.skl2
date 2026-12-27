@@ -305,9 +305,20 @@ macro gdn_tri_mma_ip(mat, base_off, tbl_off, step_off) {
 macro gdn_tri_mma(src_mat, dst_mat, base_off, tbl_off, step_off) {
     unroll (ci_ = 0..4) { reg u32x4 ah_; reg u32x4 al_; tf32_split_a4(src_mat[ci_][0], src_mat[ci_][2], src_mat[ci_][1], src_mat[ci_][3], ah_, al_);
         unroll (co_ = ci_..4) { reg u32x2 bh_; reg u32x2 bl_; tf32_split_b2(dyn_lds32_bf32(base_off + (tbl_off + co_ * 1024 + ci_ * 32)), dyn_lds32_bf32(base_off + (tbl_off + co_ * 1024 + ci_ * 32 + step_off)), bh_, bl_); tf32_mma_fp32(dst_mat[co_], ah_, al_, bh_, bl_); } } }
-macro gdn_red_store(base_idx, arr, lane) { unroll (ct_ = 0..4) { unroll (e_ = 0..4) { dyn_sts32(base_idx + (((ct_ << 2) + e_) << 5) + lane, f32_as_u32(arr[ct_][e_])); } } }
-macro gdn_red_load(base_idx, arr, lane) { unroll (ct_ = 0..4) { unroll (e_ = 0..4) { arr[ct_][e_] = dyn_lds32_f32(base_idx + (((ct_ << 2) + e_) << 5) + lane); } } }
-macro gdn_red_add(K_SPLIT, base_v, arr, lane) { unroll (ks_ = 0..(K_SPLIT - 1)) { reg u32 rp_ = base_v + (ks_ << 9); unroll (ct_ = 0..4) { unroll (e_ = 0..4) { arr[ct_][e_] = arr[ct_][e_] + dyn_lds32_f32(rp_ + (((ct_ << 2) + e_) << 5) + lane); } } } }
+macro recurrent_reduce_io(IS_STORE, CT, base_off, mat, lane) {
+    if constexpr (CT == 4) {
+        unroll (ct_ = 0..4) {
+            reg u32 off_ = base_off + (ct_ << 7) + (lane << 2);
+            if constexpr (IS_STORE == 1) { dyn_sts128(off_, mat[ct_]); }
+            else if constexpr (IS_STORE == 2) { reg f32x4 v_ = dyn_lds128_f32(off_); unroll (e_ = 0..4) { mat[ct_][e_] = mat[ct_][e_] + v_[e_]; } }
+            else { mat[ct_] = dyn_lds128_f32(off_); } }
+    } else {
+        unroll (ct_ = 0..CT) { unroll (e_ = 0..4) {
+            reg u32 off_ = base_off + (((ct_ << 2) + e_) << 5) + lane;
+            if constexpr (IS_STORE == 1) { dyn_sts32(off_, f32_as_u32(mat[ct_][e_])); }
+            else if constexpr (IS_STORE == 2) { mat[ct_][e_] = mat[ct_][e_] + dyn_lds32_f32(off_); }
+            else { mat[ct_][e_] = dyn_lds32_f32(off_); } } } } }
+macro gdn_red_add(K_SPLIT, base_v, arr, lane) { unroll (ks_ = 0..(K_SPLIT - 1)) { recurrent_reduce_io(2, 4, base_v + (ks_ << 9), arr, lane); } }
 macro gdn_sub_v_pair(COL_SLICE, row_i, rows, v0_l, v1_l, ev, a0, a2) {
     if (row_i < rows) {
         reg f32 d0_ = 0.0f;
@@ -357,9 +368,9 @@ macro gdn_chunk_apply_update_hi(COL_SLICE, K_SPLIT, K_BLOCKS, rows, warp_v, warp
     reg u32 base_k = (gid << 9) + (tg << 2) + warp_k * (K_BLOCKS << 5); reg f32x4 p[4]; gdn_chunk_accum_side(COL_SLICE, K_BLOCKS, 0, base_k, s, p);
     if constexpr (K_SPLIT == 1) { gdn_chunk_p_to_u(COL_SLICE, 12288, rows, tg, k_perm, v0_l, v1_l, p); reg f32x4 o[4]; gdn_chunk_accum_side(COL_SLICE, K_BLOCKS, 16384, base_k, s, o); gdn_chunk_o_store(12288, rows, gid, tg, v0, v1, head, heads, output_bf16, p, o);
     } else {
-        reg u32 rv_ = ((COL_SLICE == 64) ? 10240 : 15616) + warp_v * ((K_SPLIT - 1) << 9); if (warp_k > 0) { gdn_red_store(rv_ + ((warp_k - 1) << 9), p, lane); } barrier();
-        if (warp_k == 0) { gdn_red_add(K_SPLIT, rv_, p, lane); gdn_chunk_p_to_u(COL_SLICE, 12288, rows, tg, k_perm, v0_l, v1_l, p); gdn_red_store(rv_, p, lane); } barrier(); if (warp_k > 0) { gdn_red_load(rv_, p, lane); } barrier();
-        reg f32x4 o[4]; gdn_chunk_accum_side(COL_SLICE, K_BLOCKS, 16384, base_k, s, o); if (warp_k > 0) { gdn_red_store(rv_ + ((warp_k - 1) << 9), o, lane); } barrier(); if (warp_k == 0) { gdn_red_add(K_SPLIT, rv_, o, lane); gdn_chunk_o_store(12288, rows, gid, tg, v0, v1, head, heads, output_bf16, p, o); } }
+        reg u32 rv_ = ((COL_SLICE == 64) ? 10240 : 15616) + warp_v * ((K_SPLIT - 1) << 9); if (warp_k > 0) { recurrent_reduce_io(1, 4, rv_ + ((warp_k - 1) << 9), p, lane); } barrier();
+        if (warp_k == 0) { gdn_red_add(K_SPLIT, rv_, p, lane); gdn_chunk_p_to_u(COL_SLICE, 12288, rows, tg, k_perm, v0_l, v1_l, p); recurrent_reduce_io(1, 4, rv_, p, lane); } barrier(); if (warp_k > 0) { recurrent_reduce_io(0, 4, rv_, p, lane); } barrier();
+        reg f32x4 o[4]; gdn_chunk_accum_side(COL_SLICE, K_BLOCKS, 16384, base_k, s, o); if (warp_k > 0) { recurrent_reduce_io(1, 4, rv_ + ((warp_k - 1) << 9), o, lane); } barrier(); if (warp_k == 0) { gdn_red_add(K_SPLIT, rv_, o, lane); gdn_chunk_o_store(12288, rows, gid, tg, v0, v1, head, heads, output_bf16, p, o); } }
     gdn_chunk_state_step(K_BLOCKS, 12288, do_update, tg, k_perm, warp_k, p, s); }
 macro gdn_lo_apply(COL_SLICE, K_SPLIT, K_BLOCKS, rows, warp_v, warp_k, lane, gid, tg, k_perm, v0_l, v1_l, v0, v1, head, heads, output_bf16, s, do_update) {
     reg f32x4 p[4];
@@ -374,18 +385,18 @@ macro gdn_lo_apply(COL_SLICE, K_SPLIT, K_BLOCKS, rows, warp_v, warp_k, lane, gid
     reg u32 ub_ = (COL_SLICE == 16) ? 8704 : (7168 + (warp_v << 9));
     barrier();
     if (warp_k > 0) {
-        gdn_red_store(rv_ + ((warp_k - 1) << 9), p, lane);
+        recurrent_reduce_io(1, 4, rv_ + ((warp_k - 1) << 9), p, lane);
     }
     barrier();
     if (warp_k == 0) {
         gdn_red_add(K_SPLIT, rv_, p, lane);
         gdn_chunk_p_to_u(COL_SLICE, 8704, rows, tg, k_perm, v0_l, v1_l, p);
-        gdn_red_store(ub_, p, lane);
+        recurrent_reduce_io(1, 4, ub_, p, lane);
     }
     barrier();
     if (warp_k > 0) {
-        gdn_red_load(ub_, p, lane);
-        gdn_red_store(rv_ + ((warp_k - 1) << 9), o, lane);
+        recurrent_reduce_io(0, 4, ub_, p, lane);
+        recurrent_reduce_io(1, 4, rv_ + ((warp_k - 1) << 9), o, lane);
     }
     barrier();
     if (warp_k == 0) {
@@ -512,9 +523,6 @@ macro wy_prep_mma_pass(IS_PASS2, d0, gid, tg, chunk_rows, out_a, out_b) {
     reg u32 ch_h = chunk * heads + head; reg u32 n_h = num_chunks * heads; reg u64 w_out = ptr_add(workspace, ch_h, 16384); reg u64 u_out = ptr_add(w_out, n_h, 16384); reg u64 qeff_out = ptr_add(u_out, n_h, 16384);
     reg u64 ointra_out = ptr_add(qeff_out, n_h, 16384); reg u64 carried_out = ptr_add(ointra_out, n_h, 16384); reg u64 tail_out = ptr_add(ptr_add(workspace, n_h * 5, 16384), ch_h, 512); wy_prep_solve_and_stage_v(tid, wid, lane, chunk_rows, begin, first, has_sri, sequence_row_indices, value_bf16, head, heads, carried_out, tail_out);
     wy_prep_mma_pass(0, wid << 4, gid, tg, chunk_rows, w_out, u_out); wy_prep_mma_pass(1, wid << 4, gid, tg, chunk_rows, qeff_out, ointra_out); preexit(); }
-macro recurrent_reduce_io(IS_STORE, CT, base_off, mat, lane) {
-    unroll (ct_ = 0..CT) { unroll (e_ = 0..4) {
-            reg u32 off_ = base_off + (((ct_ << 2) + e_) << 5) + lane; if constexpr (IS_STORE == 1) { dyn_sts32(off_, f32_as_u32(mat[ct_][e_])); } else if constexpr (IS_STORE == 2) { mat[ct_][e_] = mat[ct_][e_] + dyn_lds32_f32(off_); } else { mat[ct_][e_] = dyn_lds32_f32(off_); } } } }
 macro wy_state_async_stage(tid, col_base, w_in, u_src, q_in, o_src, t_in) {
     for (reg u32 idx = tid; idx < 1024; idx += 256) { reg u32 bo = ((idx >> 5) << 7) + ((idx & 31) << 2); ldgsts128_z((WYS_W + bo) << 2, ptr_add(w_in, bo, 4), 1); ldgsts128_z((WYS_QEFF + bo) << 2, ptr_add(q_in, bo, 4), 1); } ldgdepbar();
     if (tid < 128) { reg u32 t = tid >> 2; reg u32 cc = (tid & 3) << 2; ldgsts128_z((WYS_UIN + (t << 4) + cc) << 2, ptr_add(u_src, (t << 7) + col_base + cc, 4), 1); ldgsts128_z((WYS_OIN + (t << 4) + cc) << 2, ptr_add(o_src, (t << 7) + col_base + cc, 4), 1); }
