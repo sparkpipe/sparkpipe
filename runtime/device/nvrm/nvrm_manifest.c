@@ -28,9 +28,11 @@ typedef struct ManifestParsedName {
 
 static SparkStatus ManifestRefuse(SparkStatus code, const char *owner, const char *line, const char *what)
 {
-	char text[128];
+	char text[SPARK_DEVICE_ERROR_TEXT_BYTES];
+	const char *safe_line = line != 0 ? line : "";
+	const char *safe_what = what != 0 ? what : "";
 	SparkStatus status;
-	snprintf(text, sizeof(text), "kernel manifest line \"%.40s\": %s", line, what);
+	snprintf(text, sizeof(text), "kernel manifest line \"%.40s\": %s", safe_line, safe_what);
 	status = SparkDeviceRecordError(code, "library_load", owner, 0, text);
 	SPARK_FAIL(status);
 }
@@ -366,7 +368,13 @@ SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char 
 {
 	char line[MANIFEST_LINE_BYTES];
 	uint64_t at = 0u;
+	if (manifest == 0) {
+		return ManifestRefuse(SPARK_STATUS_INVALID_ARGUMENT, owner, "", "needs a manifest output");
+	}
 	memset(manifest, 0, sizeof(*manifest));
+	if (text == 0 && bytes != 0u) {
+		return ManifestRefuse(SPARK_STATUS_INVALID_ARGUMENT, owner, "", "needs manifest text");
+	}
 	while (at < bytes) {
 		uint64_t end = at;
 		SparkStatus status;
@@ -402,6 +410,9 @@ SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char 
 const SparkNvrmManifestKernel *SparkNvrmManifestKernelNamed(const SparkNvrmManifest *manifest, const char *name)
 {
 	char short_name[SPARK_NVRM_SHORT_NAME_BYTES];
+	if (manifest == 0 || name == 0) {
+		return 0;
+	}
 	SparkNvrmShortName(name, short_name);
 	for (uint32_t index = 0u; index < manifest->kernel_count; index++) {
 		if (strcmp(manifest->kernels[index].name, short_name) == 0) {
@@ -450,6 +461,10 @@ SparkStatus SparkNvrmManifestCheck(
 	const char *owner)
 {
 	char digest[SPARK_SHA256_HEX_BYTES];
+	if (manifest == 0 || cubin == 0 || (blob == 0 && bytes != 0u)) {
+		return ManifestRefuse(
+			SPARK_STATUS_INVALID_ARGUMENT, owner, "", "needs a manifest, cubin and image");
+	}
 	if (bytes > (uint64_t)SIZE_MAX || SparkSha256Bytes(blob, (size_t)bytes, digest) != SPARK_STATUS_OK ||
 		bytes != manifest->cubin_bytes || strcmp(digest, manifest->cubin_digest) != 0) {
 		return ManifestRefuse(
@@ -486,8 +501,13 @@ SparkStatus SparkNvrmManifestCheck(
 void SparkNvrmManifestRelease(SparkNvrmManifest *manifest)
 {
 	uint32_t index;
-	for (index = 0u; index < manifest->kernel_count; index++) {
-		manifest_free_ptr(manifest->kernels[index].parameters);
+	if (manifest == 0) {
+		return;
+	}
+	if (manifest->kernels != 0) {
+		for (index = 0u; index < manifest->kernel_count; index++) {
+			manifest_free_ptr(manifest->kernels[index].parameters);
+		}
 	}
 	manifest_free_ptr(manifest->kernels);
 	memset(manifest, 0, sizeof(*manifest));

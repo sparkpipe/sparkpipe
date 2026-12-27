@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "sparkpipe/spark_weightd_kv_pool.h"
 #include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
@@ -23,7 +26,23 @@ typedef struct KvChunkMapCtx {
 	uint32_t *mapped_count;
 } KvChunkMapCtx;
 
-SparkStatus SparkWeightdKvPoolGranularity(uint64_t *bytes)
+static uint64_t *kv_pool_open_offsets(uint32_t count)
+{
+	return (uint64_t *)calloc(count, sizeof(uint64_t));
+}
+
+static void **kv_pool_open_handles(uint32_t count)
+{
+	return (void **)calloc(count, sizeof(void *));
+}
+
+static void kv_pool_free_tables(uint64_t *offsets, void **handles)
+{
+	free(offsets);
+	free(handles);
+}
+
+SparkStatus SparkWeightdKvGranularity(uint64_t *bytes)
 {
 	uint64_t granularity = 0u;
 	if (bytes == 0) {
@@ -70,8 +89,7 @@ void SparkWeightdKvPoolUnmap(SparkWeightdKvPoolMapping *mapping)
 	if (mapping->client != 0) {
 		SparkWeightdClientClose(mapping->client);
 	}
-	free(mapping->chunk_offsets);
-	free(mapping->chunk_handles);
+	kv_pool_free_tables(mapping->chunk_offsets, mapping->chunk_handles);
 	memset(mapping, 0, sizeof(*mapping));
 }
 
@@ -189,7 +207,7 @@ static SparkStatus KvCopyChunkOffsets(SparkWeightdKvPoolMapping *mapping,
 	uint64_t limit = grant->device_bytes;
 	if (request->device_base != 0) {
 		limit = request->reservation_bytes;
-		if (SparkWeightdKvPoolGranularity(&granularity) != SPARK_STATUS_OK ||
+		if (SparkWeightdKvGranularity(&granularity) != SPARK_STATUS_OK ||
 			limit < grant->chunk_bytes) {
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
@@ -208,9 +226,8 @@ static SparkStatus KvPoolPlace(SparkWeightdKvPoolMapping *mapping,
 	const SparkWeightdKvPoolGrant *grant, const uint64_t *chunk_offsets,
 	const SparkWeightdKvPoolRequest *request)
 {
-	mapping->chunk_offsets = (uint64_t *)malloc(
-		(size_t)grant->chunk_capacity * sizeof(uint64_t));
-	mapping->chunk_handles = (void **)calloc(grant->chunk_capacity, sizeof(void *));
+	mapping->chunk_offsets = kv_pool_open_offsets(grant->chunk_capacity);
+	mapping->chunk_handles = kv_pool_open_handles(grant->chunk_capacity);
 	if (mapping->chunk_offsets == 0 || mapping->chunk_handles == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -395,8 +412,7 @@ void SparkWeightdKvSharedUnmap(SparkWeightdKvSharedMapping *mapping)
 	if (mapping->client != 0) {
 		SparkWeightdClientClose(mapping->client);
 	}
-	free(mapping->chunk_offsets);
-	free(mapping->chunk_handles);
+	kv_pool_free_tables(mapping->chunk_offsets, mapping->chunk_handles);
 	memset(mapping, 0, sizeof(*mapping));
 }
 
@@ -442,7 +458,7 @@ SparkStatus SparkWeightdKvSharedAttach(const char *socket,
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdKvSharedMapChunks(SparkWeightdKvSharedMapping *mapping,
+SparkStatus SparkWeightdKvMapChunks(SparkWeightdKvSharedMapping *mapping,
 	void *device_base, const uint64_t *chunk_offsets, uint64_t timeout_nanoseconds)
 {
 	if (mapping == 0 || mapping->client == 0 || device_base == 0) {
@@ -451,9 +467,8 @@ SparkStatus SparkWeightdKvSharedMapChunks(SparkWeightdKvSharedMapping *mapping,
 	if (chunk_offsets == 0 || mapping->chunk_handles != 0) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	mapping->chunk_offsets = (uint64_t *)malloc(
-		(size_t)mapping->chunk_count * sizeof(uint64_t));
-	mapping->chunk_handles = (void **)calloc(mapping->chunk_count, sizeof(void *));
+	mapping->chunk_offsets = kv_pool_open_offsets(mapping->chunk_count);
+	mapping->chunk_handles = kv_pool_open_handles(mapping->chunk_count);
 	if (mapping->chunk_offsets == 0 || mapping->chunk_handles == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}

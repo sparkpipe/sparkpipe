@@ -1,62 +1,71 @@
 #include "sparkpipe/spark_kv_model_table.h"
 #include "sparkpipe/spark_error_site.h"
-
 #include <string.h>
 
-SparkStatus SparkKvModelTableValidate(const SparkKvModelTable *table)
+static int32_t kv_table_abi_ok(const SparkKvModelTable *t)
 {
-    if (table == 0 || table->abi_version != SPARK_KV_MODEL_TABLE_ABI_VERSION ||
-        table->descriptor_bytes != SPARK_KV_MODEL_TABLE_BYTES ||
-        table->capacity_request.abi_version != SPARK_KV_CACHE_ABI_VERSION || table->capacity_request.descriptor_bytes !=
-            SPARK_KV_CACHE_CAPACITY_REQUEST_DESCRIPTOR_BYTES ||
-        table->arena_configuration.abi_version != SPARK_KV_CACHE_ABI_VERSION ||
-        table->arena_configuration.descriptor_bytes != SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES ||
-        table->page_store_config.abi_version != SPARK_KV_PAGE_STORE_ABI_VERSION ||
-        table->page_store_config.descriptor_bytes != SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES) {
+    if (!t || t->abi_version != SPARK_KV_MODEL_TABLE_ABI_VERSION ||
+        t->descriptor_bytes != SPARK_KV_MODEL_TABLE_BYTES)
+        return 0;
+    if (t->capacity_request.abi_version != SPARK_KV_CACHE_ABI_VERSION ||
+        t->capacity_request.descriptor_bytes !=
+            SPARK_KV_CACHE_CAPACITY_REQUEST_DESCRIPTOR_BYTES)
+        return 0;
+    if (t->arena_configuration.abi_version != SPARK_KV_CACHE_ABI_VERSION ||
+        t->arena_configuration.descriptor_bytes !=
+            SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES)
+        return 0;
+    return t->page_store_config.abi_version == SPARK_KV_PAGE_STORE_ABI_VERSION &&
+        t->page_store_config.descriptor_bytes == SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES;
+}
+
+static int32_t kv_table_ptrs_ok(const SparkKvModelTable *t)
+{
+    if (!t->sequence_capacity || !t->entry_capacity || !t->hash_bucket_count)
+        return 0;
+    return t->entries && t->sequences && t->hash_bucket_heads &&
+        t->entry_indices_by_logical_page;
+}
+
+SparkStatus SparkKvModelTableValidate(const SparkKvModelTable *t)
+{
+    if (!kv_table_abi_ok(t))
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    }
-    if (table->sequence_capacity == 0u || table->entry_capacity == 0u ||
-        table->hash_bucket_count == 0u || table->entries == 0 ||
-        table->sequences == 0 || table->hash_bucket_heads == 0 || table->entry_indices_by_logical_page == 0) {
+    if (!kv_table_ptrs_ok(t))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (table->entry_capacity > table->arena_configuration.logical_block_count)
+    if (t->entry_capacity > t->arena_configuration.logical_block_count)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkKvBackendInitialize(const SparkKvModelTable *table,
-    SparkKvCacheArena *arena, SparkKvPageCache *page_cache, SparkKvPageStore *page_store)
+SparkStatus SparkKvBackendInitialize(const SparkKvModelTable *t,
+    SparkKvCacheArena *arena, SparkKvPageCache *cache, SparkKvPageStore *store)
 {
-    SparkKvPageCacheConfiguration page_cache_configuration;
-    SparkStatus status;
-
-    status = SparkKvModelTableValidate(table);
-    if (status != SPARK_STATUS_OK) return status;
-    if (arena == 0 || page_cache == 0 || page_store == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-
-    status = SparkKvCacheArenaInitialize(arena, &table->arena_configuration);
-    if (status != SPARK_STATUS_OK) return status;
-
-    status = SparkKvPageStoreInitialize(page_store, &table->page_store_config);
-    if (status != SPARK_STATUS_OK) return status;
-
-    memset(&page_cache_configuration, 0, sizeof(page_cache_configuration));
-    page_cache_configuration.abi_version = SPARK_KV_PAGE_CACHE_ABI_VERSION;
-    page_cache_configuration.descriptor_bytes = SPARK_KV_PAGE_CACHE_CONFIGURATION_BYTES;
-    page_cache_configuration.sequence_capacity = table->sequence_capacity;
-    page_cache_configuration.entry_capacity = table->entry_capacity;
-    page_cache_configuration.hash_bucket_count = table->hash_bucket_count;
-    page_cache_configuration.kv_cache_arena = arena;
-    page_cache_configuration.page_store = page_store;
-    page_cache_configuration.entries = table->entries;
-    page_cache_configuration.sequences = table->sequences;
-    page_cache_configuration.hash_bucket_heads = table->hash_bucket_heads;
-    page_cache_configuration.entry_indices_by_logical_page = table->entry_indices_by_logical_page;
-    status = SparkKvPageCacheInitialize(page_cache, &page_cache_configuration);
-    if (status != SPARK_STATUS_OK) {
-        SparkKvPageStoreDestroy(page_store);
-        return status;
-    }
-    return SPARK_STATUS_OK;
+    SparkKvPageCacheConfiguration cfg = {0};
+    SparkStatus st = SparkKvModelTableValidate(t);
+    if (st != SPARK_STATUS_OK)
+        return st;
+    if (!arena || !cache || !store)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    st = SparkKvCacheArenaInitialize(arena, &t->arena_configuration);
+    if (st != SPARK_STATUS_OK)
+        return st;
+    st = SparkKvPageStoreInitialize(store, &t->page_store_config);
+    if (st != SPARK_STATUS_OK)
+        return st;
+    cfg.abi_version = SPARK_KV_PAGE_CACHE_ABI_VERSION;
+    cfg.descriptor_bytes = SPARK_KV_PAGE_CACHE_CONFIGURATION_BYTES;
+    cfg.sequence_capacity = t->sequence_capacity;
+    cfg.entry_capacity = t->entry_capacity;
+    cfg.hash_bucket_count = t->hash_bucket_count;
+    cfg.kv_cache_arena = arena;
+    cfg.page_store = store;
+    cfg.entries = t->entries;
+    cfg.sequences = t->sequences;
+    cfg.hash_bucket_heads = t->hash_bucket_heads;
+    cfg.entry_indices_by_logical_page = t->entry_indices_by_logical_page;
+    st = SparkKvPageCacheInitialize(cache, &cfg);
+    if (st != SPARK_STATUS_OK)
+        SparkKvPageStoreDestroy(store);
+    return st;
 }

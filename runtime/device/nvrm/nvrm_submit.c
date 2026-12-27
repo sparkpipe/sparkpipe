@@ -201,25 +201,21 @@ void SparkNvrmWaitIdleWords(uint32_t *words)
 	words[1] = 0u;
 }
 
-SparkStatus SparkNvrmPush(
-	SparkNvrmChannel *channel,
-	uint32_t subchannel,
-	uint32_t method,
-	const uint32_t *values,
-	uint32_t count,
-	const char *owner)
+SparkStatus SparkNvrmPushMethod(const SparkNvrmMethodPush *push, const char *owner)
 {
+	SparkNvrmChannel *channel = push->channel;
 	uint32_t *at;
-	const uint64_t bytes = sizeof(uint32_t) * ((uint64_t)count + 1u);
-	if (count == 0u || count > SUBMIT_METHOD_COUNT_MAX || (method & 3u) != 0u || subchannel > 7u) {
+	const uint64_t bytes = sizeof(uint32_t) * ((uint64_t)push->count + 1u);
+	if (push->count == 0u || push->count > SUBMIT_METHOD_COUNT_MAX ||
+		(push->method & 3u) != 0u || push->subchannel > 7u) {
 		SUBMIT_REFUSE(
 			SPARK_STATUS_INVALID_ARGUMENT,
 			"a method needs 1 to 8191 words, a word-aligned address and a subchannel below 8");
 	}
 	SUBMIT_TRY(SubmitSpace(channel, bytes, owner));
 	at = (uint32_t *)(void *)(channel->push.cpu + channel->push_used);
-	at[0] = SparkNvrmMethodHeader(subchannel, method, count);
-	memcpy(at + 1, values, (size_t)count * sizeof(*values));
+	at[0] = SparkNvrmMethodHeader(push->subchannel, push->method, push->count);
+	memcpy(at + 1, push->values, (size_t)push->count * sizeof(*push->values));
 	channel->push_used += bytes;
 	return SPARK_STATUS_OK;
 }
@@ -414,7 +410,9 @@ static void SubmitEntry(SparkNvrmChannel *channel, uint64_t address, uint64_t wo
 	channel->segment_count++;
 	channel->push_submitted = channel->push_used;
 	ring[channel->put % channel->entries] =
-		address | (words << SUBMIT_ENTRY_LENGTH_SHIFT) | (1ull << SUBMIT_ENTRY_LEVEL_BIT);
+		(address & UINT64_C(0xffffffffff)) |
+		(words << SUBMIT_ENTRY_LENGTH_SHIFT) |
+		(1ull << SUBMIT_ENTRY_LEVEL_BIT);
 	channel->put++;
 }
 
@@ -444,10 +442,27 @@ static SparkStatus SubmitEntries(SparkNvrmChannel *channel, uint32_t entries, co
 
 static SparkStatus SubmitPushReachable(const SparkNvrmChannel *channel, const char *owner)
 {
-	if ((channel->push.address + channel->push.bytes - 1u) >> 40 != 0u) {
+	uint64_t end = 0u;
+	if (channel->push.bytes == 0u ||
+		__builtin_add_overflow(channel->push.address, channel->push.bytes, &end) ||
+		end > (UINT64_C(1) << 40)) {
 		SUBMIT_REFUSE(SPARK_STATUS_INVALID_ARGUMENT, "a push buffer must lie below 2^40");
 	}
 	return SPARK_STATUS_OK;
+}
+
+static int32_t SubmitSegmentBad(uint64_t address, uint64_t words)
+{
+	uint64_t bytes = 0u;
+	uint64_t end = 0u;
+	if (words == 0u || words > SPARK_NVRM_SEGMENT_WORDS_MAX || (address & 3u) != 0u) {
+		return 1;
+	}
+	if (__builtin_mul_overflow(words, (uint64_t)sizeof(uint32_t), &bytes) ||
+		__builtin_add_overflow(address, bytes, &end)) {
+		return 1;
+	}
+	return end > (UINT64_C(1) << 40) ? 1 : 0;
 }
 
 SparkStatus SparkNvrmSubmit(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const char *owner)
@@ -475,31 +490,24 @@ SparkStatus SparkNvrmSubmit(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const 
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkNvrmSubmitSegment(
-	SparkNvrmGpu *gpu,
-	SparkNvrmChannel *channel,
-	uint64_t address,
-	uint64_t words,
-	uint64_t done_address,
-	uint64_t done_value,
-	const char *owner)
+SparkStatus SparkNvrmSubmitSeg(SparkNvrmGpu *gpu, const SparkNvrmSegmentReq *req, const char *owner)
 {
+	SparkNvrmChannel *channel = req->channel;
 	const uint64_t value = channel->fence_value + 1u;
 	const uint64_t head_bytes = channel->push_used - channel->push_submitted;
 	uint32_t tail[2u * SPARK_NVRM_SEMAPHORE_METHOD_WORDS];
 	uint64_t head_end;
 	uint64_t tail_end;
-	if (words == 0u || words > SPARK_NVRM_SEGMENT_WORDS_MAX || (address & 3u) != 0u ||
-		((address + words * sizeof(uint32_t) - 1u) >> 40) != 0u) {
+	if (SubmitSegmentBad(req->address, req->words) != 0) {
 		SUBMIT_REFUSE(
 			SPARK_STATUS_INVALID_ARGUMENT,
 			"a prebuilt segment holds 1 to 2^21 - 1 word-aligned words below 2^40");
 	}
-	if ((done_address & 7u) != 0u || (channel->fence.address & 7u) != 0u) {
+	if ((req->done_address & 7u) != 0u || (channel->fence.address & 7u) != 0u) {
 		SUBMIT_REFUSE(SPARK_STATUS_INVALID_ARGUMENT, "a semaphore is not aligned to its payload");
 	}
 	SUBMIT_TRY(SubmitPushReachable(channel, owner));
-	SparkNvrmSemaphoreWords(tail, done_address, done_value, SPARK_NVRM_SEMAPHORE_ACQUIRE);
+	SparkNvrmSemaphoreWords(tail, req->done_address, req->done_value, SPARK_NVRM_SEMAPHORE_ACQUIRE);
 	SparkNvrmSemaphoreWords(
 		tail + SPARK_NVRM_SEMAPHORE_METHOD_WORDS,
 		channel->fence.address,
@@ -513,7 +521,7 @@ SparkStatus SparkNvrmSubmitSegment(
 		channel->push_used = head_end;
 		SubmitEntry(channel, channel->push.address + channel->push_submitted, head_bytes / sizeof(uint32_t), value);
 	}
-	SubmitEntry(channel, address, words, value);
+	SubmitEntry(channel, req->address, req->words, value);
 	channel->push_used = tail_end;
 	SubmitEntry(channel, channel->push.address + head_end, (tail_end - head_end) / sizeof(uint32_t), value);
 	SubmitRing(gpu, channel);
@@ -596,22 +604,19 @@ SparkStatus SparkNvrmOpFinishHost(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkNvrmMark(
-	SparkNvrmGpu *gpu,
-	SparkNvrmChannel *channel,
-	uint64_t address,
-	uint64_t payload,
-	uint64_t *value,
-	const char *owner)
+SparkStatus SparkNvrmMarkPoint(SparkNvrmGpu *gpu, const SparkNvrmSyncPoint *point, const char *owner)
 {
+	SparkNvrmChannel *channel = point->channel;
+	uint64_t *value = point->value;
 	SparkStatus status;
 	SUBMIT_TRY(SparkNvrmOpBegin(channel, SPARK_NVRM_ENGINE_HOST, owner));
-	status = SparkNvrmSemaphoreRelease(channel, address + SPARK_NVRM_MARK_TIME_OFFSET, payload, 1u, owner);
+	status = SparkNvrmSemaphoreRelease(
+		channel, point->address + SPARK_NVRM_MARK_TIME_OFFSET, point->payload, 1u, owner);
 	if (status == SPARK_STATUS_OK) {
 		status = SparkNvrmSemaphoreRelease(channel, channel->fence.address, channel->fence_value + 1u, 0u, owner);
 	}
 	if (status == SPARK_STATUS_OK) {
-		status = SparkNvrmSemaphoreMax(channel, address, payload, owner);
+		status = SparkNvrmSemaphoreMax(channel, point->address, point->payload, owner);
 	}
 	if (status == SPARK_STATUS_OK) {
 		status = SparkNvrmOpEnd(gpu, channel, SPARK_NVRM_ENGINE_HOST, value, owner);
@@ -623,17 +628,13 @@ SparkStatus SparkNvrmMark(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkNvrmAwait(
-	SparkNvrmGpu *gpu,
-	SparkNvrmChannel *channel,
-	uint64_t address,
-	uint64_t payload,
-	uint64_t *value,
-	const char *owner)
+SparkStatus SparkNvrmAwaitPoint(SparkNvrmGpu *gpu, const SparkNvrmSyncPoint *point, const char *owner)
 {
+	SparkNvrmChannel *channel = point->channel;
+	uint64_t *value = point->value;
 	SparkStatus status;
 	SUBMIT_TRY(SparkNvrmOpBegin(channel, SPARK_NVRM_ENGINE_HOST, owner));
-	status = SparkNvrmSemaphoreAcquire(channel, address, payload, owner);
+	status = SparkNvrmSemaphoreAcquire(channel, point->address, point->payload, owner);
 	if (status != SPARK_STATUS_OK) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);

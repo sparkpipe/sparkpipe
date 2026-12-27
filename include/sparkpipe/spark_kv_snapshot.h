@@ -167,8 +167,10 @@ SparkStatus SparkKvSnapshotReadSegment(
     SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,uint32_t segment_index,uint32_t kind,void *data,
         uint64_t capacity,uint64_t *bytes_out);
 SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
-uint32_t SparkKvSnapshotIsCacheFileName(const char *name);
-uint32_t SparkKvSnapshotIsShardName(const char *name);
+uint32_t SparkKvIsCacheFile(const char *name);
+uint32_t SparkKvIsShardName(const char *name);
+#define SparkKvSnapshotIsCacheFileName SparkKvIsCacheFile
+#define SparkKvSnapshotIsShardName SparkKvIsShardName
 SparkStatus SparkKvSnapshotPurgeDirectory(
     SparkKvLedger *ledger,const char *directory,SparkKvSnapshotPurgeResult *result);
 SparkStatus SparkKvSnapshotPurgeTree(SparkKvLedger *ledger,const char *root,SparkKvSnapshotPurgeResult *result);

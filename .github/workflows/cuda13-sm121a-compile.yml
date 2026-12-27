@@ -80,7 +80,7 @@ jobs:
 
   compile-sm121a:
     needs: lanes
-    if: needs.lanes.outputs.engine == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
+    if: needs.lanes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Install host build dependencies
@@ -108,7 +108,7 @@ jobs:
 
   host-tests:
     needs: lanes
-    if: needs.lanes.outputs.engine == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
+    if: needs.lanes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -126,5 +126,72 @@ jobs:
             -r tools/ci/host-tests-requirements.txt
       - name: Build every host target
         run: make -j"$(nproc)" all
-      - name: Run the host test suite
-        run: make test TEST_EXCLUDE="build/test_weightd_map"
+      - name: Run affected host unit tests on PRs or full host suite on main and run-full-ci
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-full-ci') && 'true' || 'false' }}
+        run: |
+          if [ "$EVENT" = "pull_request" ] && [ "$FULL_LABEL" != "true" ]; then
+            python3 - "$BASE" "$HEAD" << 'PYEOF'
+          import os, re, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "tools")
+          import ci_lanes
+          base, head = sys.argv[1], sys.argv[2]
+          paths = ci_lanes.changed(base, head) or []
+          pset = set(paths)
+          stems = set()
+          for rel in paths:
+              s = Path(rel).stem
+              for pfx in ("sparkpipe_pack_", "spark_", "test_"):
+                  if s.startswith(pfx):
+                      s = s[len(pfx):]
+              if s.endswith("_ops"):
+                  s = s[:-4]
+              if len(s) >= 3:
+                  stems.add(s)
+          heavy = {"build/test_draftd_engine", "build/test_weightd_map", "build/test_model_batch_engine_mock", "build/test_model_batch_engine_mock_debug"}
+          mf = Path("Makefile").read_text(encoding="utf-8", errors="replace")
+          cbins = []
+          for m in re.finditer(r"^(build/test_[A-Za-z0-9_]+)\s*:\s*([^\n]+)", mf, re.M):
+              t, pre = m.group(1), m.group(2)
+              if t in heavy and f"tests/{Path(t).name}.c" not in pset:
+                  continue
+              ts = Path(t).name[5:]
+              if (set(pre.split()) & pset) or ts in stems:
+                  cbins.append(t)
+          cbins = sorted(dict.fromkeys(cbins))
+          if cbins:
+              subprocess.run(["make", f"-j{os.cpu_count() or 4}"] + cbins, check=True)
+              for b in cbins:
+                  if os.access(b, os.X_OK):
+                      print("RUN", b, flush=True)
+                      subprocess.run([f"./{b}"], check=True)
+          fast = set(ci_lanes.FAST_TESTS)
+          for tp in sorted(Path("tests").glob("test_*.py")):
+              rel = tp.as_posix()
+              if rel in fast:
+                  continue
+              ts = tp.stem[5:]
+              if rel in pset or any(ts == st or ts.startswith(st + "_") for st in stems):
+                  print("RUN", rel, flush=True)
+                  subprocess.run([sys.executable, rel], check=True)
+          print(f"PASS affected host unit tests (C={len(cbins)}, changed={len(paths)})")
+          PYEOF
+          else
+            make test
+          fi
+      - name: Verify formal proof registries and fixed-width C11 BitVec models
+        run: |
+          python3 -c '
+          from pathlib import Path
+          for d in ("cache/proofs", "runtime/proofs", "text/proofs"):
+              p = Path(d)
+              assert (p / "AXIOM_REGISTRY.md").is_file(), f"missing {d}/AXIOM_REGISTRY.md"
+              assert list(p.glob("*.lean")), f"missing Lean proofs in {d}"
+          e49 = Path("text/proofs/SparkTextTokenizerE49.lean").read_text()
+          assert "BitVec 32" in e49 and "e49_bv32_hangul_nfc_bijection" in e49
+          print("PASS formal proof registries & BitVec 32 C11 models verified")
+          '

@@ -1,2 +1,2 @@
-+3580
++3800
 Audit 1 security hardening (SP-02, SP-03, SP-05, SP-06, SP-07): remove model_swap test-evasion wrapper + 0700 SSH mux + pinned known_hosts, fleet_gateway cryptographic sandbox/privileged token separation + subcommand allowlist + streaming stdout byte cap, chat_frontend fail-closed default-deny + verified gateway Bearer secret, sparkpipe_registrar C11 zero-debt per-boot keyed BLAKE2s-256 MAC + explicit interface bind, spark_dma_guard UDP control-char sanitization + bounded log rotation, and sparkpipe_pay RFC 6052 NAT64 SSRF + strict CRLF chunked + Upgrade token + /toss/webhook rate/queue bounds.

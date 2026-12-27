@@ -17,8 +17,10 @@
 #define ELF_MACHINE_CUDA 190u
 #define ELF_SECTION_PROGBITS 1u
 #define ELF_SECTION_SYMTAB 2u
+#define ELF_SECTION_STRTAB 3u
 #define ELF_SECTION_RELA 4u
 #define ELF_SECTION_NOBITS 8u
+#define CUBIN_BANK_MAX_BYTES 65536u
 #define CUBIN_SHARED_PREFIX ".nv.shared."
 #define CUBIN_DRIVER_CALL_PREFIX "__cuda_syscall"
 #define ELF_SECTION_REL 9u
@@ -142,8 +144,7 @@ static SparkStatus CubinHeader(CubinReader *reader, uint64_t *section_offset, ui
 {
 	const uint8_t *blob = reader->blob;
 	uint64_t table_bytes;
-	if (reader->bytes < ELF_HEADER_BYTES || blob[0] != 0x7fu ||
-		blob[1] != 'E' || blob[2] != 'L' || blob[3] != 'F') {
+	if (reader->bytes < ELF_HEADER_BYTES || memcmp(blob, "\177ELF", 4u) != 0) {
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "not an ELF image");
 	}
 	if (blob[4] != ELF_CLASS_64 || blob[5] != ELF_DATA_LITTLE) {
@@ -156,8 +157,10 @@ static SparkStatus CubinHeader(CubinReader *reader, uint64_t *section_offset, ui
 	reader->count = (uint32_t)CubinRead(blob + 60u, 2u);
 	*names_index = (uint32_t)CubinRead(blob + 62u, 2u);
 	table_bytes = (uint64_t)reader->count * ELF_SECTION_BYTES;
-	if (CubinRead(blob + 58u, 2u) != ELF_SECTION_BYTES || reader->count == 0u ||
-		CubinSpan(*section_offset, table_bytes, reader->bytes) == 0u || *names_index >= reader->count) {
+	if (CubinRead(blob + 58u, 2u) != ELF_SECTION_BYTES || reader->count == 0u) {
+		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "the section header table runs past the image");
+	}
+	if (CubinSpan(*section_offset, table_bytes, reader->bytes) == 0u || *names_index >= reader->count) {
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "the section header table runs past the image");
 	}
 	return SPARK_STATUS_OK;
@@ -185,8 +188,8 @@ static SparkStatus CubinReadSectionEntry(CubinReader *reader, uint64_t table, ui
 
 static SparkStatus CubinSections(CubinReader *reader)
 {
-	uint64_t table;
-	uint32_t names;
+	uint64_t table = 0u;
+	uint32_t names = 0u;
 	uint32_t index;
 	SparkStatus status = CubinHeader(reader, &table, &names);
 	if (status != SPARK_STATUS_OK) {
@@ -201,6 +204,9 @@ static SparkStatus CubinSections(CubinReader *reader)
 		if (status != SPARK_STATUS_OK) {
 			SPARK_FAIL(status);
 		}
+	}
+	if (reader->sections[names].type != ELF_SECTION_STRTAB) {
+		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "the section name table is not a string table");
 	}
 	for (index = 0u; index < reader->count; index++) {
 		const uint8_t *at = reader->blob + table + (uint64_t)index * ELF_SECTION_BYTES;
@@ -227,6 +233,10 @@ static SparkStatus CubinSymbols(CubinReader *reader)
 			section->bytes % ELF_SYMBOL_BYTES != 0u || section->link >= reader->count) {
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader,
 				"the symbol table has the wrong entry size or no string table");
+		}
+		if (reader->sections[section->link].type != ELF_SECTION_STRTAB) {
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader,
+				"the symbol string table is not a string table");
 		}
 		reader->symbols = section;
 		reader->symbol_names = &reader->sections[section->link];
@@ -400,8 +410,11 @@ static SparkStatus CubinBanks(const CubinReader *reader, SparkNvrmCubinKernel *k
 			CUBIN_REFUSE(SPARK_STATUS_UNSUPPORTED, reader,
 				"a constant bank index is beyond the launch descriptor's banks");
 		}
-		if (section->loaded == 0u) {
+		if (section->loaded == 0u || section->type != ELF_SECTION_PROGBITS) {
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a constant bank is not a loaded section");
+		}
+		if (section->bytes > CUBIN_BANK_MAX_BYTES) {
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a constant bank exceeds 64 KiB");
 		}
 		if (kernel->bank[bank].present != 0u && suffix == 0) {
 			continue;
@@ -476,6 +489,9 @@ static SparkStatus CubinKernels(const CubinReader *reader, SparkNvrmCubin *cubin
 		if (strncmp(section->label, ".nv.info.", prefix) != 0 || section->label[prefix] == '\0') {
 			continue;
 		}
+		if (section->type == ELF_SECTION_NOBITS) {
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a kernel attribute section carries no data");
+		}
 		status = CubinParameterBank(reader, section, &offset, &found);
 		if (status == SPARK_STATUS_OK &&
 			(found != 0u || CubinFind(reader, ".text.", section->label + prefix) != 0)) {
@@ -548,7 +564,7 @@ static SparkStatus CubinFunctionRecords(const CubinReader *reader, SparkNvrmCubi
 	uint64_t cursor = 0u;
 	CubinRecord record = {0u, 0u, 0u, 0};
 	uint32_t index;
-	if (info == 0) {
+	if (info == 0 || info->type == ELF_SECTION_NOBITS) {
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "the image has no function attribute section");
 	}
 	while (cursor < info->bytes) {
@@ -589,21 +605,52 @@ static SparkStatus CubinOutsideSymbol(const CubinReader *reader, const char *nam
 	CUBIN_REFUSE(SPARK_STATUS_UNSUPPORTED, reader, text);
 }
 
+static SparkStatus CubinResolveTarget(
+	const CubinReader *reader,
+	const CubinSection *defined_sec,
+	uint64_t sym_off,
+	int64_t addend,
+	uint64_t *resolved_out)
+{
+	uint64_t sym_addr = 0u;
+	uint64_t resolved = 0u;
+	if (sym_off > defined_sec->bytes ||
+		__builtin_add_overflow(defined_sec->placed, sym_off, &sym_addr)) {
+		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a relocation symbol offset lies outside its section");
+	}
+	if (addend >= 0) {
+		if (__builtin_add_overflow(sym_addr, (uint64_t)addend, &resolved)) {
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a relocation addend overflows the image");
+		}
+	} else {
+		const uint64_t sub = (uint64_t)(-(addend + 1)) + 1u;
+		if (sub > sym_addr) {
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a relocation addend underflows the image");
+		}
+		resolved = sym_addr - sub;
+	}
+	*resolved_out = resolved;
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus CubinRelocation(
 	const CubinReader *reader,
 	const CubinSection *table,
 	const CubinSection *target,
 	uint64_t entry,
-	SparkNvrmCubinRelocation *relocation)
+	SparkNvrmCubin *cubin)
 {
+	SparkNvrmCubinRelocation *relocation = &cubin->relocations[cubin->relocation_count];
 	const uint8_t *at = reader->blob + table->offset + entry * table->entry_bytes;
 	const uint64_t offset = CubinRead(at, 8u);
 	const uint64_t information = CubinRead(at + 8u, 8u);
 	const uint64_t symbol = information >> 32;
 	const uint32_t type = (uint32_t)(information & 0xffffffffu);
 	const int64_t addend = table->type == ELF_SECTION_RELA ? (int64_t)CubinRead(at + 16u, 8u) : 0;
+	const int32_t is_hl32 = (type == RELOCATION_LOW32 || type == RELOCATION_HIGH32) ? 1 : 0;
 	const uint8_t *symbol_at;
 	uint32_t defined;
+	SparkStatus status;
 	if (symbol >= reader->symbol_count) {
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a relocation names a symbol beyond the symbol table");
 	}
@@ -613,15 +660,21 @@ static SparkStatus CubinRelocation(
 		const char *sym_name = CubinString(reader, reader->symbol_names, CubinRead(symbol_at, 4u));
 		return CubinOutsideSymbol(reader, sym_name);
 	}
-	relocation->target = (uint64_t)((int64_t)(reader->sections[defined].placed + CubinRead(symbol_at + 8u, 8u)) +
-		addend);
+	status = CubinResolveTarget(
+		reader, &reader->sections[defined], CubinRead(symbol_at + 8u, 8u), addend, &relocation->target);
+	if (status != SPARK_STATUS_OK) {
+		SPARK_FAIL(status);
+	}
+	if (relocation->target > cubin->image_bytes) {
+		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR, reader, "a relocation target lies outside the image");
+	}
 	if (type == RELOCATION_ADDRESS64 && offset <= target->bytes && target->bytes - offset >= 8u) {
 		relocation->kind = SPARK_NVRM_RELOCATION_ADDRESS64;
 		relocation->image_offset = target->placed + offset;
 		return SPARK_STATUS_OK;
 	}
-	if ((type == RELOCATION_LOW32 || type == RELOCATION_HIGH32) &&
-		offset <= target->bytes && target->bytes - offset >= RELOCATION_FIELD_OFFSET + 4u) {
+	if (is_hl32 != 0 && offset <= target->bytes &&
+		target->bytes - offset >= RELOCATION_FIELD_OFFSET + 4u) {
 		relocation->kind = type == RELOCATION_LOW32
 			? SPARK_NVRM_RELOCATION_ADDRESS_LOW32 : SPARK_NVRM_RELOCATION_ADDRESS_HIGH32;
 		relocation->image_offset = target->placed + offset + RELOCATION_FIELD_OFFSET;
@@ -651,7 +704,12 @@ static SparkStatus CubinCountRelocations(const CubinReader *reader, uint64_t *to
 				"a relocation table has the wrong entry size or no target");
 		}
 		if (reader->sections[table->info].loaded != 0u) {
-			total += table->bytes / width;
+			const uint64_t count = table->bytes / width;
+			if (count > UINT32_MAX - total) {
+				CUBIN_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED, reader,
+					"the relocation count exceeds 32-bit limits");
+			}
+			total += count;
 		}
 	}
 	*total_out = total;
@@ -682,9 +740,7 @@ static SparkStatus CubinRelocations(const CubinReader *reader, SparkNvrmCubin *c
 			continue;
 		}
 		for (entry = 0u; entry < table->bytes / table->entry_bytes; entry++) {
-			status = CubinRelocation(
-				reader, table, target, entry,
-				&cubin->relocations[cubin->relocation_count]);
+			status = CubinRelocation(reader, table, target, entry, cubin);
 			if (status != SPARK_STATUS_OK) {
 				SPARK_FAIL(status);
 			}
