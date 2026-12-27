@@ -1,8 +1,4 @@
 {
-  "limits": {
-    "bare_int_types": 0,
-    "hot_heap_allocs": 0
-  },
   "files": {
     "cache/kv_page_cache.c": {
       "bare_int_types": 27,
@@ -15,10 +11,6 @@
     "cache/kv_snapshot.c": {
       "bare_int_types": 37,
       "hot_heap_allocs": 18
-    },
-    "cache/kv_snapshot_purge.c": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 2
     },
     "cache/prefix_cache.c": {
       "bare_int_types": 2,
@@ -292,5 +284,9 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 6
     }
+  },
+  "limits": {
+    "bare_int_types": 0,
+    "hot_heap_allocs": 0
   }
 }
