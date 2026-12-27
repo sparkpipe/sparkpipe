@@ -1,3 +1,4 @@
+import "stdlib/nvfp_mma.skl2";
 import "stdlib/math.skl2";
 
 const NVFP_CTA_GEMV = 128;
@@ -15,21 +16,21 @@ macro nvfp_dot_quad(K_BATCH, s_act, base_k, dq, acc) {
     }
 }
 
-macro nvfp_scale_vec(v, sc, out_v) {
-    out_v = pack_f32x4(v.x * sc, v.y * sc, v.z * sc, v.w * sc);
-}
-
 macro nvfp_dot_grp(K_BATCH, s_act, base_k, w_pair, acc) {
     reg f32 sc_ = u32_as_f32(w_pair.z);
     reg f32x4 q0_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     reg f32x4 q1_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    nvfp_scale_vec(cvt_e2m1x4_f32x4(w_pair.x, 0), sc_, q0_);
+    q0_ = cvt_e2m1x4_f32x4(w_pair.x, 0);
+    vec4_scale(q0_, sc_);
     nvfp_dot_quad(K_BATCH, s_act, base_k, q0_, acc);
-    nvfp_scale_vec(cvt_e2m1x4_f32x4(w_pair.x, 16), sc_, q1_);
+    q1_ = cvt_e2m1x4_f32x4(w_pair.x, 16);
+    vec4_scale(q1_, sc_);
     nvfp_dot_quad(K_BATCH, s_act, base_k + 32, q1_, acc);
-    nvfp_scale_vec(cvt_e2m1x4_f32x4(w_pair.y, 0), sc_, q0_);
+    q0_ = cvt_e2m1x4_f32x4(w_pair.y, 0);
+    vec4_scale(q0_, sc_);
     nvfp_dot_quad(K_BATCH, s_act, base_k + 64, q0_, acc);
-    nvfp_scale_vec(cvt_e2m1x4_f32x4(w_pair.y, 16), sc_, q1_);
+    q1_ = cvt_e2m1x4_f32x4(w_pair.y, 16);
+    vec4_scale(q1_, sc_);
     nvfp_dot_quad(K_BATCH, s_act, base_k + 96, q1_, acc);
 }
 

@@ -22,6 +22,8 @@
 #define WEIGHT_STREAM_RETIRE_SHIFT 33u
 #define WEIGHT_STREAM_INLINE_BYTES 64u
 #define WEIGHT_STREAM_SIGNAL_STRIDE 8u
+#define WEIGHT_STREAM_QP_HASH_SIZE 64u
+#define WEIGHT_STREAM_QP_HASH_MASK (WEIGHT_STREAM_QP_HASH_SIZE - 1u)
 
 typedef struct WeightStreamLink {
 	struct ibv_context *context;
@@ -30,6 +32,8 @@ typedef struct WeightStreamLink {
 	struct ibv_mr *mr;
 	struct ibv_qp *qps[SPARK_WEIGHT_STREAM_MAX_RANKS];
 	uint32_t outstanding[SPARK_WEIGHT_STREAM_MAX_RANKS];
+	uint32_t qp_hash_num[WEIGHT_STREAM_QP_HASH_SIZE];
+	uint8_t qp_hash_peer[WEIGHT_STREAM_QP_HASH_SIZE];
 	union ibv_gid gid;
 } WeightStreamLink;
 
@@ -81,12 +85,47 @@ static const char *WeightStreamPortProblem(struct ibv_context *context, uint32_t
 	return 0;
 }
 
+static uint32_t WeightStreamQpHashSlot(uint32_t qp_num)
+{
+	return ((qp_num * UINT32_C(2654435761)) >> 26) & WEIGHT_STREAM_QP_HASH_MASK;
+}
+
+static void WeightStreamLinkIndexQp(WeightStreamLink *link, uint32_t qp_num, uint32_t peer)
+{
+	uint32_t slot = WeightStreamQpHashSlot(qp_num);
+	for (uint32_t probe = 0u; probe < WEIGHT_STREAM_QP_HASH_SIZE; probe++) {
+		if ( link->qp_hash_peer[slot] == UINT8_MAX ) {
+			link->qp_hash_num[slot] = qp_num;
+			link->qp_hash_peer[slot] = (uint8_t)peer;
+			return;
+		}
+		slot = (slot + 1u) & WEIGHT_STREAM_QP_HASH_MASK;
+	}
+}
+
+static uint32_t WeightStreamLinkFindPeer(const WeightStreamLink *link, uint32_t qp_num, uint32_t ranks)
+{
+	uint32_t slot = WeightStreamQpHashSlot(qp_num);
+	for (uint32_t probe = 0u; probe < WEIGHT_STREAM_QP_HASH_SIZE; probe++) {
+		const uint8_t peer = link->qp_hash_peer[slot];
+		if ( peer == UINT8_MAX ) break;
+		if ( link->qp_hash_num[slot] == qp_num && (uint32_t)peer < ranks )
+			return (uint32_t)peer;
+		slot = (slot + 1u) & WEIGHT_STREAM_QP_HASH_MASK;
+	}
+	for (uint32_t peer = 0u; peer < ranks; peer++)
+		if ( link->qps[peer] != 0 && link->qps[peer]->qp_num == qp_num )
+			return peer;
+	return ranks;
+}
+
 static SparkStatus WeightStreamOpenLink(WeightStreamLink *link, const char *device, uint8_t *region, uint64_t region_bytes, uint32_t gid_index, uint32_t *usable)
 {
 	struct ibv_device **devices = ibv_get_device_list(0);
 	const char *problem = "no such RDMA device";
 	int index;
 	memset(link,0,sizeof(*link));
+	memset(link->qp_hash_peer,0xff,sizeof(link->qp_hash_peer));
 	*usable = 0u;
 	for (index=0; devices != 0 && devices[index] != 0 && link->context == 0; index++)
 		if ( strcmp(ibv_get_device_name(devices[index]),device) == 0 )
@@ -142,6 +181,7 @@ static SparkStatus WeightStreamCreateQp(WeightStreamLink *link, uint32_t peer, u
 	init.cap.max_inline_data = WEIGHT_STREAM_INLINE_BYTES;
 	link->qps[peer] = ibv_create_qp(link->pd,&init);
 	if ( link->qps[peer] == 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	WeightStreamLinkIndexQp(link,link->qps[peer]->qp_num,peer);
 	mine->qpn = link->qps[peer]->qp_num;
 	mine->rkey = link->mr->rkey;
 	mine->address = (uint64_t)(uintptr_t)region;
@@ -448,8 +488,7 @@ static SparkStatus WeightStreamPoll(SparkWeightStream *stream, WeightStreamCall 
 				call->done[link_index] += drop;
 			continue;
 		}
-		for (peer=0u; peer<stream->config.ranks; peer++)
-			if ( link->qps[peer] != 0 && link->qps[peer]->qp_num == done[item].qp_num ) break;
+		peer = WeightStreamLinkFindPeer(link,done[item].qp_num,stream->config.ranks);
 		if ( peer == stream->config.ranks ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		repost[peer]++;
 		repost_mask |= 1u << peer;

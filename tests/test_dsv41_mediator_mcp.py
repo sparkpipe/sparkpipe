@@ -26,7 +26,39 @@ import dsv41_mediator_mcp as dmm  # noqa: E402
 import sparkpipe_mcp as smcp  # noqa: E402
 
 
+
+
+def run_hot_rotatable_tp4_mediator_checks():
+    import importlib.util as _ilu, pathlib as _pl, sys as _sys
+    mod_file = _pl.Path(__file__).resolve().parents[1] / "tools/agy-plugin-sparkpipe/bin/dsv41_mediator_mcp.py"
+    mod_dir = str(mod_file.parent)
+    if mod_dir not in _sys.path:
+        _sys.path.insert(0, mod_dir)
+    spec = _ilu.spec_from_file_location("dsv41_mediator_mcp_rot", str(mod_file))
+    mod = _ilu.module_from_spec(spec)
+    _sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    slot = mod.Tp4MediatorSlot()
+    b0 = slot.active_binding()
+    assert b0["active_model_id"] == "deepseek-v4.1-flash"
+    ling_ready = mod.Tp4MediatorCandidate("ling-3.3-flash", "http://100.123.97.61:8634", "ling33_flash", 0.985, 250.0, 0.93, True, True, True, 4, 46.0)
+    b1 = slot.register_candidate(ling_ready)
+    assert b1["active_model_id"] == "ling-3.3-flash"
+    r_pin = slot.hot_rotate("deepseek-v4.1-flash")
+    assert r_pin["active_model_id"] == "deepseek-v4.1-flash" and r_pin["rotated"] is True
+    r_auto = slot.hot_rotate("")
+    assert r_auto["active_model_id"] == "ling-3.3-flash"
+    ling_degraded = mod.Tp4MediatorCandidate("ling-3.3-flash", "http://100.123.97.61:8634", "ling33_flash", 0.985, 250.0, 0.93, True, False, True, 4, 94.5)
+    b2 = slot.register_candidate(ling_degraded)
+    assert b2["active_model_id"] == "deepseek-v4.1-flash"
+    shielded = slot.shield_envelope("X" * 4096)
+    assert len(shielded.encode("utf-8")) <= 960
+
+
 class PooledDsv41MediatorMcpTests(unittest.TestCase):
+    def test_tp4_mediator_hot_rotation(self):
+        run_hot_rotatable_tp4_mediator_checks()
+
     def setUp(self) -> None:
         self.router = dmm.PooledDsv41MediatorRouter(repo_root=REPO_ROOT)
         smcp.set_mediator_router(self.router)
@@ -224,6 +256,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
         class ThreadedHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
             daemon_threads = True
             allow_reuse_address = True
+            request_queue_size = 64
 
         backend = ThreadedHTTP(("127.0.0.1", 0), MockSpineAndDsv41Handler)
         b_port = backend.server_address[1]
@@ -306,6 +339,162 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
             mcp_srv.server_close()
             backend.shutdown()
             backend.server_close()
+
+    def test_24x_fanout_summary_only_external_workdir_and_omni_bridge(self) -> None:
+        import tempfile
+        import sparkpipe_omni_bridge as sob
+
+        seen_headers: list[dict] = []
+        seen_bodies: list[dict] = []
+        lock = threading.Lock()
+
+        class Mock24xAndOmniHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                raw = json.dumps({"object": "list", "data": [{"id": "deepseek-v4.1-flash", "resident": True}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self) -> None:
+                ln = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(ln).decode("utf-8")) if ln > 0 else {}
+                if self.path == "/mcp":
+                    if body.get("id") is None:
+                        self.send_response(202)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    method = body.get("method")
+                    if method == "tools/list":
+                        res = {"tools": [{"name": "dsv41_offload_assistant"}]}
+                    elif method == "tools/call":
+                        p = body.get("params") or {}
+                        args = p.get("arguments") or {}
+                        res = {"content": [{"type": "text", "text": json.dumps({"tool": p.get("name"), "args": args})}], "isError": False}
+                    else:
+                        res = {"protocolVersion": "2024-11-05"}
+                    raw = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": res}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Mcp-Session-Id", "omni-sess-99")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
+                with lock:
+                    seen_headers.append({k.lower(): v for k, v in self.headers.items()})
+                    seen_bodies.append(body)
+                user_msg = [m["content"] for m in body.get("messages", []) if m["role"] == "user"][-1]
+                if "Deduplicate and rank" in (body.get("messages", [{}])[0].get("content") or ""):
+                    ans = "- **[c_003]**: HIGH overflow at contract_3.c:12"
+                elif "contract_3.c" in user_msg:
+                    ans = "HIGH bug at contract_3.c:12 — signed int64_t overflow (* 10000LL)"
+                else:
+                    ans = "CLEAN: 0 findings"
+                raw = json.dumps({
+                    "model": "deepseek-v4.1-flash",
+                    "choices": [{"message": {"content": ans}}],
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 16},
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        class ThreadedHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+            request_queue_size = 64
+
+        srv = ThreadedHTTP(("127.0.0.1", 0), Mock24xAndOmniHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        old_state, old_cfg, old_keys, old_sess = smcp.STATE_DIR, smcp.CONFIG_PATH, smcp.KEYS_DIR, smcp.SESSIONS_DIR
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                tpath = Path(td)
+                smcp.STATE_DIR = tpath / "sp_state"
+                smcp.CONFIG_PATH = smcp.STATE_DIR / "endpoints.json"
+                smcp.KEYS_DIR = smcp.STATE_DIR / "keys"
+                smcp.SESSIONS_DIR = smcp.STATE_DIR / "sessions"
+                smcp._OMNI_CLIENT = None
+
+                ext_repo = tpath / "valis_ext"
+                (ext_repo / "df" / "programs").mkdir(parents=True)
+                for idx in range(24):
+                    (ext_repo / "df" / "programs" / f"contract_{idx}.c").write_text(
+                        f"int handler_{idx}(long long x) {{ return (int)(x * 10000LL); }}\n",
+                        encoding="utf-8",
+                    )
+
+                sl_res = self.router.mediate_code_slice({
+                    "workdir": str(ext_repo),
+                    "symbol_or_pattern": "10000LL",
+                    "max_matches": 5,
+                })
+                self.assertEqual(len(sl_res["matches"]), 5)
+                self.assertEqual(dmm.POOL_ROUTER_8933_URL, "http://100.123.97.61:8933")
+
+                smcp.run_configure({
+                    "name": "dsv41_mock",
+                    "base_url": f"http://127.0.0.1:{port}",
+                    "default_model": "deepseek-v4.1-flash",
+                    "fleet": "all",
+                    "set_default": True,
+                })
+                tasks = [
+                    {
+                        "label": f"c_{i:03d}",
+                        "prompt": f"Audit contract_{i}.c for Shapes S1-S8; reply CLEAN if none.",
+                        "files": [str(ext_repo / "df" / "programs" / f"contract_{i}.c")],
+                    }
+                    for i in range(24)
+                ]
+                out = smcp.run_fanout({
+                    "tasks": tasks,
+                    "endpoint": "dsv41_mock",
+                    "model": "deepseek-v4.1-flash",
+                    "tenant_id": "ext-cem",
+                    "max_concurrency": 24,
+                    "summary_only": True,
+                    "skip_clean": True,
+                    "reduce_with_dsv41": True,
+                })
+                self.assertIn("clean_filtered=23", out)
+                self.assertIn("Reduced Findings", out)
+                self.assertIn("c_003", out)
+                sids = {b.get("session_id") for b in seen_bodies}
+                self.assertEqual(len(sids), 25)
+                self.assertTrue(all(h.get("x-sparkpipe-tenant-id") == "ext-cem" for h in seen_headers))
+
+                bridge = sob.OmniBridgeClient(urls=[f"http://127.0.0.1:{port}/mcp"], token="tok1", db_path=tpath / "mc.db")
+                self.assertIsNone(bridge.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+                tl = bridge.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+                tnames = {t["name"] for t in tl["result"]["tools"]}
+                self.assertIn("memcore_batch_check_and_upsert", tnames)
+                off = bridge.handle_request({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "dsv41_offload_assistant", "arguments": {"role": "code_anticheat", "payload_text": "hello"}},
+                })
+                parsed_off = json.loads(off["result"]["content"][0]["text"])
+                self.assertEqual(parsed_off["args"]["raw_text"], "hello")
+                self.assertEqual(parsed_off["args"]["payload_text"], "hello")
+                self.assertEqual(bridge.session_id, "omni-sess-99")
+        finally:
+            smcp.STATE_DIR, smcp.CONFIG_PATH, smcp.KEYS_DIR, smcp.SESSIONS_DIR = old_state, old_cfg, old_keys, old_sess
+            smcp._OMNI_CLIENT = None
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

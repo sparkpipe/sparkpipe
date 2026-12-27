@@ -980,59 +980,60 @@ SparkStatus SparkOpsIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queu
 		OpsBind(gates != 0 ? *gates : keys,OPS_R) };
 	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_STORE_KEYS,params->rows,1u,1u,OpsThreads(params->head_dimension,256u),params,sizeof(*params),bindings,10u);
 }
-SparkStatus SparkOpsIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor pool,
-	SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *params)
+static uint32_t OpsIndexerScoreOk(const SparkIndexerParams *p, uint32_t pitch)
 {
-	if ( params->rows == 0u || params->heads == 0u || params->heads > SPARK_INDEXER_KERNEL_MAX_HEADS ||
-		(params->heads_in_order == 0u && params->weight_scale == 0.0f && params->heads % 16u != 0u) ||
-		params->head_dimension == 0u || params->head_dimension > SPARK_INDEXER_KERNEL_MAX_DIM ||
-		(uint64_t)params->heads * params->head_dimension > SPARK_INDEXER_KERNEL_MAX_QUERY || params->score_stride == 0u ||
-		params->query_stride < params->heads * params->head_dimension || (params->weight_stride != 0u && params->weight_stride < params->heads) ||
-		OpsIndexerPagesKnown(params,params->head_dimension) == 0u )
-		return OpsRefuse("indexer_score","up to 128 heads, in whole 16-head groups unless the heads sum in order or take a weight scale, keys up to 256 wide with at most 8192 query values per row, "
-			"a score stride and a configured page geometry");
-	OPS_CHECK("indexer_score",
-		{"query",query,OpsRowsBytes(params->rows,params->query_stride,params->heads * params->head_dimension,2u)},
-		{"head_weight",head_weight,OpsIndexerWeightBytes(params)},{"pool",pool,OpsIndexerPoolBytes(params)},
-		{"page_table",page_table,(uint64_t)params->pages_per_sequence * 4u},
-		{"sequence_of_row",sequence_of_row,(uint64_t)params->rows * 4u},
-		{"row_positions",row_positions,(uint64_t)params->rows * 4u},
-		{"scores",scores,(uint64_t)params->rows * params->score_stride * 4u});
+	return p->rows != 0u && p->heads != 0u && p->heads <= SPARK_INDEXER_KERNEL_MAX_HEADS &&
+		p->head_dimension != 0u && p->head_dimension <= SPARK_INDEXER_KERNEL_MAX_DIM && p->score_stride != 0u &&
+		p->query_stride >= p->heads * p->head_dimension && (p->weight_stride == 0u || p->weight_stride >= p->heads) &&
+		OpsIndexerPagesKnown(p,pitch) != 0u;
+}
+SparkStatus SparkOpsIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor pool,
+	SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *p)
+{
+	if ( !OpsIndexerScoreOk(p,p->head_dimension) || (p->heads_in_order == 0u && p->weight_scale == 0.0f && p->heads % 16u != 0u) ||
+		(uint64_t)p->heads * p->head_dimension > SPARK_INDEXER_KERNEL_MAX_QUERY )
+		return OpsRefuse("indexer_score","up to 128 heads, in whole 16-head groups unless the heads sum in order or take a weight scale, keys up to 256 wide with at most 8192 query values per row, a score stride and a configured page geometry");
+	OPS_CHECK("indexer_score",{"query",query,OpsRowsBytes(p->rows,p->query_stride,p->heads * p->head_dimension,2u)},
+		{"head_weight",head_weight,OpsIndexerWeightBytes(p)},{"pool",pool,OpsIndexerPoolBytes(p)},{"page_table",page_table,(uint64_t)p->pages_per_sequence * 4u},
+		{"sequence_of_row",sequence_of_row,(uint64_t)p->rows * 4u},{"row_positions",row_positions,(uint64_t)p->rows * 4u},{"scores",scores,(uint64_t)p->rows * p->score_stride * 4u});
 	const SparkDeviceBinding bindings[8] = { OpsBind(query,OPS_R),OpsBind(head_weight,OPS_R),OpsBind(pool,OPS_R),OpsBind(page_table,OPS_R),
 		OpsBind(sequence_of_row,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(scores,OPS_W),OpsBind(OpsErrorWord(ops),OPS_RW) };
-	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_SCORE,(params->score_stride + SPARK_INDEXER_SCORE_BLOCK_POSITIONS - 1u) / SPARK_INDEXER_SCORE_BLOCK_POSITIONS,
-		params->rows,1u,SPARK_INDEXER_SCORE_THREADS,params,sizeof(*params),bindings,8u);
+	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_SCORE,(p->score_stride + SPARK_INDEXER_SCORE_BLOCK_POSITIONS - 1u) / SPARK_INDEXER_SCORE_BLOCK_POSITIONS,
+		p->rows,1u,SPARK_INDEXER_SCORE_THREADS,p,sizeof(*p),bindings,8u);
 }
 SparkStatus SparkOpsIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor ape,
-	SparkTensor pool, SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *params)
+	const SparkIndexerPooledNorm *norm, SparkTensor pool, SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions,
+	SparkTensor scores, const SparkIndexerParams *p)
 {
-	if ( params->rows == 0u || params->heads == 0u || params->heads > SPARK_INDEXER_KERNEL_MAX_HEADS || params->head_dimension == 0u ||
-		params->head_dimension > SPARK_INDEXER_KERNEL_MAX_DIM || params->key_ratio < 2u || params->key_ratio > SPARK_INDEXER_KERNEL_MAX_RATIO ||
-		params->score_stride == 0u || params->weight_scale == 0.0f || params->query_stride < params->heads * params->head_dimension ||
-		(params->weight_stride != 0u && params->weight_stride < params->heads) || OpsIndexerPagesKnown(params,2u * params->head_dimension) == 0u )
-		return OpsRefuse("indexer_score_pooled","heads up to 128, keys up to 256 wide stored with their gates, 2 to 16 positions per pool, a head-weight scale, "
-			"a score stride and a configured page geometry");
-	OPS_CHECK("indexer_score_pooled",
-		{"query",query,OpsRowsBytes(params->rows,params->query_stride,params->heads * params->head_dimension,2u)},
-		{"head_weight",head_weight,OpsIndexerWeightBytes(params)},{"ape",ape,(uint64_t)params->key_ratio * params->head_dimension * 4u},
-		{"pool",pool,OpsIndexerPoolBytes(params)},{"page_table",page_table,(uint64_t)params->pages_per_sequence * 4u},
-		{"sequence_of_row",sequence_of_row,(uint64_t)params->rows * 4u},
-		{"row_positions",row_positions,(uint64_t)params->rows * 4u},
-		{"scores",scores,(uint64_t)params->rows * params->score_stride * 4u});
-	const SparkDeviceBinding bindings[9] = { OpsBind(query,OPS_R),OpsBind(head_weight,OPS_R),OpsBind(pool,OPS_R),OpsBind(page_table,OPS_R),
-		OpsBind(sequence_of_row,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(scores,OPS_W),OpsBind(OpsErrorWord(ops),OPS_RW),OpsBind(ape,OPS_R) };
-	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_SCORE_POOLED,params->score_stride,params->rows,1u,OpsThreads(params->head_dimension,256u),params,sizeof(*params),bindings,9u);
+	if ( !OpsIndexerScoreOk(p,2u * p->head_dimension) || p->key_ratio < 2u || p->key_ratio > SPARK_INDEXER_KERNEL_MAX_RATIO || p->weight_scale == 0.0f )
+		return OpsRefuse("indexer_score_pooled","heads up to 128, keys up to 256 wide stored with their gates, 2 to 16 positions per pool, a head-weight scale, a score stride and a configured page geometry");
+	const SparkTensor *w = norm ? norm->weight : 0, *b = norm ? norm->bias : 0, nw = w ? *w : ape, nb = b ? *b : ape;
+	const uint64_t nb4 = (uint64_t)p->head_dimension * 4u;
+	OPS_CHECK("indexer_score_pooled",{"query",query,OpsRowsBytes(p->rows,p->query_stride,p->heads * p->head_dimension,2u)},
+		{"head_weight",head_weight,OpsIndexerWeightBytes(p)},{"ape",ape,(uint64_t)p->key_ratio * nb4},{"pool",pool,OpsIndexerPoolBytes(p)},
+		{"page_table",page_table,(uint64_t)p->pages_per_sequence * 4u},{"sequence_of_row",sequence_of_row,(uint64_t)p->rows * 4u},
+		{"row_positions",row_positions,(uint64_t)p->rows * 4u},{"scores",scores,(uint64_t)p->rows * p->score_stride * 4u},
+		{w ? "norm_weight" : 0,nw,nb4},{b ? "norm_bias" : 0,nb,nb4});
+	const SparkDeviceBinding bindings[11] = { OpsBind(query,OPS_R),OpsBind(head_weight,OPS_R),OpsBind(pool,OPS_R),OpsBind(page_table,OPS_R),
+		OpsBind(sequence_of_row,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(scores,OPS_W),OpsBind(OpsErrorWord(ops),OPS_RW),OpsBind(ape,OPS_R),OpsBind(nw,OPS_R),OpsBind(nb,OPS_R) };
+	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_SCORE_POOLED,p->score_stride,p->rows,1u,OpsThreads(p->head_dimension,256u),p,sizeof(*p),bindings,11u);
+}
+static SparkStatus OpsIndexerRow3(SparkDeviceOps *ops, SparkDeviceQueue *queue, uint32_t kernel, const char *op,
+	SparkTensor a, uint64_t ab, uint32_t a_acc, SparkTensor b, SparkTensor c, uint64_t cb, uint32_t c_acc,
+	const SparkIndexerParams *p)
+{
+	OPS_CHECK(op,{"a",a,ab},{"row_positions",b,(uint64_t)p->rows * 4u},{"c",c,cb});
+	const SparkDeviceBinding bindings[3] = { OpsBind(a,a_acc),OpsBind(b,OPS_R),OpsBind(c,c_acc) };
+	return OpsLaunch(ops,queue,kernel,p->rows,1u,1u,256u,p,sizeof(*p),bindings,3u);
 }
 SparkStatus SparkOpsIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools, SparkTensor row_positions,
-	SparkTensor selected, const SparkIndexerParams *params)
+	SparkTensor selected, const SparkIndexerParams *p)
 {
-	if ( params->rows == 0u || params->topk == 0u || params->key_ratio == 0u || params->expand_width == 0u ||
-		(uint64_t)params->topk * params->key_ratio > params->expand_width || params->expand_width > SPARK_INDEXER_KERNEL_MAX_TOPK + SPARK_INDEXER_KERNEL_MAX_RATIO )
+	if ( p->rows == 0u || p->topk == 0u || p->key_ratio == 0u || p->expand_width == 0u ||
+		(uint64_t)p->topk * p->key_ratio > p->expand_width || p->expand_width > SPARK_INDEXER_KERNEL_MAX_TOPK + SPARK_INDEXER_KERNEL_MAX_RATIO )
 		return OpsRefuse("indexer_expand_pools","rows, selected pools and an expanded width that holds every selected pool's positions");
-	OPS_CHECK("indexer_expand_pools",{"selected_pools",selected_pools,(uint64_t)params->rows * params->topk * 4u},
-		{"row_positions",row_positions,(uint64_t)params->rows * 4u},{"selected",selected,(uint64_t)params->rows * params->expand_width * 4u});
-	const SparkDeviceBinding bindings[3] = { OpsBind(selected_pools,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(selected,OPS_W) };
-	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_EXPAND_POOLS,params->rows,1u,1u,256u,params,sizeof(*params),bindings,3u);
+	return OpsIndexerRow3(ops,queue,SPARK_OPS_INDEXER_EXPAND_POOLS,"indexer_expand_pools",selected_pools,(uint64_t)p->rows * p->topk * 4u,OPS_R,
+		row_positions,selected,(uint64_t)p->rows * p->expand_width * 4u,OPS_W,p);
 }
 SparkStatus SparkOpsIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences, SparkTensor keys,
 	SparkTensor pooled, const SparkIndexerParams *params)
@@ -1061,25 +1062,21 @@ SparkStatus SparkOpsIndexerTopk(SparkDeviceOps *ops, SparkDeviceQueue *queue, Sp
 	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_TOPK,params->rows,1u,1u,SPARK_INDEXER_TOPK_THREADS,params,sizeof(*params),bindings,2u);
 }
 SparkStatus SparkOpsIndexerBlockMax(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor row_positions, SparkTensor blocks,
-	const SparkIndexerParams *params)
+	const SparkIndexerParams *p)
 {
-	if ( params->rows == 0u || params->score_stride == 0u || params->key_ratio == 0u || params->candidate_block == 0u ||
-		(uint64_t)params->block_stride * params->candidate_block < params->score_stride )
+	if ( p->rows == 0u || p->score_stride == 0u || p->key_ratio == 0u || p->candidate_block == 0u ||
+		(uint64_t)p->block_stride * p->candidate_block < p->score_stride )
 		return OpsRefuse("indexer_block_max","rows, a score stride, a key ratio and a block stride whose blocks cover every score");
-	OPS_CHECK("indexer_block_max",{"scores",scores,(uint64_t)params->rows * params->score_stride * 4u},
-		{"row_positions",row_positions,(uint64_t)params->rows * 4u},{"blocks",blocks,(uint64_t)params->rows * params->block_stride * 4u});
-	const SparkDeviceBinding bindings[3] = { OpsBind(scores,OPS_R),OpsBind(row_positions,OPS_R),OpsBind(blocks,OPS_W) };
-	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_BLOCK_MAX,params->rows,1u,1u,256u,params,sizeof(*params),bindings,3u);
+	return OpsIndexerRow3(ops,queue,SPARK_OPS_INDEXER_BLOCK_MAX,"indexer_block_max",scores,(uint64_t)p->rows * p->score_stride * 4u,OPS_R,
+		row_positions,blocks,(uint64_t)p->rows * p->block_stride * 4u,OPS_W,p);
 }
 SparkStatus SparkOpsIndexerCandidateMask(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor scores, SparkTensor row_positions, SparkTensor candidates,
-	const SparkIndexerParams *params)
+	const SparkIndexerParams *p)
 {
-	if ( params->rows == 0u || params->score_stride == 0u || params->key_ratio == 0u || params->candidate_block == 0u || params->topk == 0u )
+	if ( p->rows == 0u || p->score_stride == 0u || p->key_ratio == 0u || p->candidate_block == 0u || p->topk == 0u )
 		return OpsRefuse("indexer_candidate_mask","rows, a score stride, a key ratio, a block size and a candidate count");
-	OPS_CHECK("indexer_candidate_mask",{"scores",scores,(uint64_t)params->rows * params->score_stride * 4u},
-		{"row_positions",row_positions,(uint64_t)params->rows * 4u},{"candidates",candidates,(uint64_t)params->rows * params->topk * 4u});
-	const SparkDeviceBinding bindings[3] = { OpsBind(scores,OPS_RW),OpsBind(row_positions,OPS_R),OpsBind(candidates,OPS_R) };
-	return OpsLaunch(ops,queue,SPARK_OPS_INDEXER_CANDIDATE_MASK,params->rows,1u,1u,256u,params,sizeof(*params),bindings,3u);
+	return OpsIndexerRow3(ops,queue,SPARK_OPS_INDEXER_CANDIDATE_MASK,"indexer_candidate_mask",scores,(uint64_t)p->rows * p->score_stride * 4u,OPS_RW,
+		row_positions,candidates,(uint64_t)p->rows * p->topk * 4u,OPS_R,p);
 }
 uint64_t SparkOpsAttentionGatherScratchBytes(uint32_t rows, uint32_t heads, uint32_t value_dimension, uint32_t gather_keys)
 {
