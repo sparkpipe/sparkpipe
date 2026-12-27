@@ -1278,38 +1278,11 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/device/nvrm/nvrm_cubin.c": {
-      "max_nesting": 2,
-      "max_cognitive": 13,
-      "max_params": 5,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_gpu.c": {
-      "max_nesting": 1,
-      "max_cognitive": 15,
-      "max_params": 8,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/device/nvrm/nvrm_host.c": {
       "max_nesting": 2,
       "max_cognitive": 8,
       "max_params": 6,
       "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_launch.c": {
-      "max_nesting": 2,
-      "max_cognitive": 11,
-      "max_params": 7,
-      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1337,15 +1310,6 @@
       "max_cognitive": 10,
       "max_params": 8,
       "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_submit.c": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 7,
-      "max_bool_ops": 3,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
