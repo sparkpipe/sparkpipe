@@ -1,3 +1,4 @@
+import unittest
 #!/usr/bin/env python3
 """POST /deactivate stops every configured model's engines and API, releases every model's KV pool and frees every model's cold weightd arenas, then leaves the controller idle with no active model. It is refused while a switch runs, and an /activate sent during it starts after it."""
 import asyncio

@@ -1825,7 +1825,8 @@ INFERENCE_CEILING = 1926618
 SKL2_CEILING = 1112218
 SKL2_TRAIN_CEILING = 25_074
 # SparkPipe MCP v1.2.0: sparkpipe_omni_bridge, 24x TP4 dsv4.1 fanout summary/reducer & (tenant_id, session_id) KV affinity, and memcore_batch_check_and_upsert (+3478 tools).
-TOOLS_CEILING = 482714
+# Audit 1 security hardening (SP-02/03/05/06/07): registrar keyed BLAKE2s-256 MAC + VLAN bind, fleet_gateway allowlist/token split/stream cap, chat_frontend default-deny, pay NAT64/chunked/webhook guards (+3095 tools).
+TOOLS_CEILING = 485809
 SLACK_NOTE_TOKENS = 8000
 
 

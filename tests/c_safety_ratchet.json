@@ -1,8 +1,4 @@
 {
-  "limits": {
-    "bare_int_types": 0,
-    "hot_heap_allocs": 0
-  },
   "files": {
     "cache/kv_page_cache.c": {
       "bare_int_types": 27,
@@ -424,10 +420,6 @@
       "bare_int_types": 3,
       "hot_heap_allocs": 57
     },
-    "tools/sparkpipe_registrar.c": {
-      "bare_int_types": 122,
-      "hot_heap_allocs": 0
-    },
     "tools/sparkpipe_split.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
@@ -444,5 +436,9 @@
       "bare_int_types": 28,
       "hot_heap_allocs": 7
     }
+  },
+  "limits": {
+    "bare_int_types": 0,
+    "hot_heap_allocs": 0
   }
 }
