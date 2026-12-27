@@ -688,9 +688,9 @@ import "stdlib/nvfp_mma.skl2";
 }
 @export macro load_pos_pair(positions, r0, r1, rend, v0, v1, p0, p1) { v0 = (r0 < rend) ? 1 : 0; v1 = (r1 < rend) ? 1 : 0; p0 = 0; p1 = 0; if (v0 != 0) { p0 = ldg32_persist(ptr_add(positions, r0, 4)); } if (v1 != 0) { p1 = ldg32_persist(ptr_add(positions, r1, 4)); } }
 @export macro nvfp4_sc4(sc_u32, out_sf4) { reg u32 _m4 = sc_u32 & 0x7F7F7F7F; _m4 = _m4 - (((_m4 + 0x01010101) >> 7) & 0x01010101); out_sf4 = cvt_e4m3x4_f32x4(_m4); }
-@export macro nvfp4_dot16_lowreg(w0, w1, a0, a1, out_d) {
+@export macro nvfp4_dot16_lowreg(w0, w1, av, out_d) {
     reg f32 p0 = 0.0f; reg f32 p1 = 0.0f; reg f32 p2 = 0.0f; reg f32 p3 = 0.0f;
-    unroll (j = 0..4) { reg f32x4 d = (j < 2) ? cvt_e2m1x4_f32x4(w0, (j & 1) << 4) : cvt_e2m1x4_f32x4(w1, (j & 1) << 4); reg u32 v0 = (j < 2) ? a0[j << 1] : a1[(j - 2) << 1]; reg u32 v1 = (j < 2) ? a0[(j << 1) + 1] : a1[((j - 2) << 1) + 1]; p0 = fma(d.x, bf16_lo(v0), p0); p1 = fma(d.y, bf16_hi(v0), p1); p2 = fma(d.z, bf16_lo(v1), p2); p3 = fma(d.w, bf16_hi(v1), p3); }
+    unroll (j = 0..4) { reg f32x4 d = (j < 2) ? cvt_e2m1x4_f32x4(w0, (j & 1) << 4) : cvt_e2m1x4_f32x4(w1, (j & 1) << 4); reg u32 v0 = av[j << 1]; reg u32 v1 = av[(j << 1) + 1]; p0 = fma(d.x, bf16_lo(v0), p0); p1 = fma(d.y, bf16_hi(v0), p1); p2 = fma(d.z, bf16_lo(v1), p2); p3 = fma(d.w, bf16_hi(v1), p3); }
     out_d = (p0 + p1) + (p2 + p3);
 }
 @export macro nvfp4_dot8(w, a, p0, p1) {

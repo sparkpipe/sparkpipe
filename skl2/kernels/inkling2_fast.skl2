@@ -30,17 +30,15 @@ import "moe_nvfp_b1.skl2";
             reg u32x2 w1v = ldg64_stream(ptr_add(w1e, b, 8));
             reg u32x2 w3v = ldg64_stream(ptr_add(w3e, b, 8));
             reg u32 bi = b;
+            reg u32x8 av = ldg256_persist(ptr_add(act_b, bi, 32));
             reg f32x4 sf;
-            nvfp4_sc4(ldg8_persist(ptr_add(s1e, bi, 1)), sf);
-            reg u32x4 a0 = ldg128_persist(ptr_add(act_b, bi << 1, 16));
-            reg u32x4 a1 = ldg128_persist(ptr_add(act_b, (bi << 1) + 1, 16));
+            nvfp4_sc4(ldg8_persist(ptr_add(s1e, bi, 1)) | (ldg8_persist(ptr_add(s3e, bi, 1)) << 8), sf);
             reg f32 dg = 0.0f;
-            nvfp4_dot16_lowreg(w1v[0], w1v[1], a0, a1, dg);
+            nvfp4_dot16_lowreg(w1v[0], w1v[1], av, dg);
             gu[0] = fma(dg, sf.x, gu[0]);
-            nvfp4_sc4(ldg8_persist(ptr_add(s3e, bi, 1)), sf);
             reg f32 du = 0.0f;
-            nvfp4_dot16_lowreg(w3v[0], w3v[1], a0, a1, du);
-            gu[1] = fma(du, sf.x, gu[1]);
+            nvfp4_dot16_lowreg(w3v[0], w3v[1], av, du);
+            gu[1] = fma(du, sf.y, gu[1]);
         }
     } else {
         ureg u64 s1e = ptr_add(param_u64(desc, 8), eb, sp);
@@ -113,10 +111,9 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
                     reg u32 bi = b;
                     reg f32x4 sf;
                     nvfp4_sc4(ldg8_persist(ptr_add(sr, bi, 1)), sf);
-                    reg u32x4 a0 = ldg128_persist(ptr_add(ar, bi << 1, 16));
-                    reg u32x4 a1 = ldg128_persist(ptr_add(ar, (bi << 1) + 1, 16));
+                    reg u32x8 av = ldg256_persist(ptr_add(ar, bi, 32));
                     reg f32 d0 = 0.0f;
-                    nvfp4_dot16_lowreg(wv[0], wv[1], a0, a1, d0);
+                    nvfp4_dot16_lowreg(wv[0], wv[1], av, d0);
                     acc = fma(d0, sf.x, acc);
                 }
             } else {

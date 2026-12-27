@@ -2,10 +2,6 @@ import "stdlib/math.skl2";
 import "stdlib/mma.skl2";
 import "stdlib/nvfp_mma.skl2";
 
-@export macro fp8_pair(gu, sc, wg, wu, ap) {
-    fp8_pair_w(gu, pack_u32x2(f32_as_u32(sc[0]), f32_as_u32(sc[1])), wg, wu, ap);
-}
-
 @export macro pair_step_q(IS_FP8, desc, woff, c, gu) {
     reg u32x4 wg_ = ldg128_stream(ptr_add(param_u64(desc, 0), woff[0] + c, 16));
     reg u32x4 wu_ = ldg128_stream(ptr_add(param_u64(desc, 0), woff[0] + woff[1] + c, 16));

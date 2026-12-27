@@ -744,10 +744,14 @@ instantiate raon1_act_glu_tpl<0> as raon1_silu_glu_bf16_256;
         reg u32x4 _wu = ldg128_stream(ptr_add(w3e, wo + c, 16));
         reg u32 ci = c;
         reg u32 si = (wo + ci) >> 1;
-        reg f32 sc[2];
-        sc[0] = u32_as_f32(ldg8_persist(ptr_add(s1e, si, 1)) << 23);
-        sc[1] = u32_as_f32(ldg8_persist(ptr_add(s3e, si, 1)) << 23);
-        fp8_pair(gu, sc, _wg, _wu, ptr_add(a_row, ci << 1, 16));
+        fp8_pair_w(
+            gu,
+            pack_u32x2(
+                ldg8_persist(ptr_add(s1e, si, 1)) << 23,
+                ldg8_persist(ptr_add(s3e, si, 1)) << 23
+            ),
+            _wg, _wu, ptr_add(a_row, ci << 1, 16)
+        );
     }
     lanes_reduce_sum(8, gu[0]); lanes_reduce_sum(8, gu[1]);
     if (sw[2] == 0 && sw[3] < inter) {
