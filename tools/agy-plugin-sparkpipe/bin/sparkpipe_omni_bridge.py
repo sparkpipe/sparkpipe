@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-TAILSCALE_SPINE_HOSTS: Tuple[str, ...] = ("100.84.14.59", "100.110.88.108")
+SPINE_HOSTS: Tuple[str, ...] = ("172.30.0.36", "172.30.3.235", "100.84.14.59", "100.110.88.108")
 
 
 def _state_dir() -> Path:
@@ -39,8 +39,8 @@ def resolve_omni_urls(state_dir: Optional[Path] = None) -> Tuple[List[str], str]
     if explicit := os.environ.get("SPARKPIPE_OMNI_MCP_URL", "").strip():
         return [explicit], tok
     if tok:
-        return [*(f"http://{h}:18972/mcp_dev_{tok}/v1" for h in TAILSCALE_SPINE_HOSTS), f"https://sparkpipe.ai/mcp_dev_{tok}/v1"], tok
-    return [f"http://{h}:18971/mcp" for h in TAILSCALE_SPINE_HOSTS], ""
+        return [*(f"http://{h}:18972/mcp_dev_{tok}/v1" for h in SPINE_HOSTS), f"https://sparkpipe.ai/mcp_dev_{tok}/v1"], tok
+    return [f"http://{h}:18971/mcp" for h in SPINE_HOSTS], ""
 
 
 def normalize_spine_tool_args(tool_name: str, raw_args: Dict[str, Any]) -> Dict[str, Any]:
