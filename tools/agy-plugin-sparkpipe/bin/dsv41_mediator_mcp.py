@@ -113,7 +113,7 @@ DEFAULT_PINNED_DSV41_SLICES: Tuple[Dsv41SliceEndpoint, ...] = (
 )
 
 
-def validate_spine_memcore_host(host_id: str, cas_path: str = MEMCORE_CAS_ROOT) -> SpineMemcoreHost:
+def validate_spine_memcore_host(host_id: str, cas_path: str = MEMCORE_CAS_ROOT, hosts: Sequence[SpineMemcoreHost] = SPINE_MEMCORE_HOSTS) -> SpineMemcoreHost:
     clean_host = (host_id or "quad5090-1").strip().lower()
     if clean_host in NON_100G_COLD_FRONTEND_HOSTS:
         raise FleetPolicyError(
@@ -124,7 +124,7 @@ def validate_spine_memcore_host(host_id: str, cas_path: str = MEMCORE_CAS_ROOT) 
     norm_cas = os.path.normpath(raw_cas) if raw_cas else ""
     if not raw_cas or ".." in Path(raw_cas).parts or not (norm_cas == MEMCORE_CAS_ROOT or norm_cas.startswith(MEMCORE_CAS_ROOT + "/")):
         raise FleetPolicyError(f"memcore CAS path {cas_path!r} must reside under raw NVMe {MEMCORE_CAS_ROOT!r}")
-    for host in SPINE_MEMCORE_HOSTS:
+    for host in hosts:
         if host.host_id == clean_host or host.spine_ip == clean_host:
             return host
     raise FleetPolicyError(f"unknown 100 Gbps Spine memcore host {host_id!r}")
@@ -135,7 +135,7 @@ def _hash_slot(key: str, modulo: int) -> int:
     return int.from_bytes(digest[:8], "big") % max(1, modulo)
 
 
-def _compression_stats(raw_bytes: int, out_bytes: int) -> Dict[str, Any]:
+def _compression_stats(raw_bytes, out_bytes):
     safe_out = max(1, int(out_bytes))
     safe_raw = max(0, int(raw_bytes))
     return {
@@ -148,13 +148,14 @@ def _compression_stats(raw_bytes: int, out_bytes: int) -> Dict[str, Any]:
 class PooledDsv41MediatorRouter:
     def __init__(
         self,
-        slices: Optional[Sequence[Dsv41SliceEndpoint]] = None,
-        repo_root: Optional[Path] = None,
-        pool_router_url: str = POOL_ROUTER_8933_URL,
-        slice_cutoff_c: float = VBIOS_SOAK_CUTOFF_C,
-    ) -> None:
+        slices=None,
+        repo_root=None,
+        pool_router_url=POOL_ROUTER_8933_URL,
+        slice_cutoff_c=VBIOS_SOAK_CUTOFF_C,
+        spine_hosts=SPINE_MEMCORE_HOSTS,
+    ):
         base = slices if slices is not None else DEFAULT_PINNED_DSV41_SLICES
-        self._slices: List[Dsv41SliceEndpoint] = [
+        self._slices = [
             Dsv41SliceEndpoint(
                 s.slice_id, s.base_url, tuple(s.ranks), s.fabric_subnet,
                 s.tier, s.healthy, s.max_temp_c, s.hw_thermal_slowdown, tuple(s.mgmt_via_100g_nodes),
@@ -164,13 +165,14 @@ class PooledDsv41MediatorRouter:
         self.repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
         self.pool_router_url = pool_router_url
         self.slice_cutoff_c = float(slice_cutoff_c)
+        self.spine_hosts = tuple(spine_hosts)
 
-    def register_burst_slice(self, slice_id: str, base_url: str, ranks: Sequence[str]) -> Dsv41SliceEndpoint:
+    def register_burst_slice(self, slice_id, base_url, ranks):
         ep = Dsv41SliceEndpoint(slice_id=slice_id, base_url=base_url, ranks=tuple(ranks), tier="dynamic_mcp_burst")
         self._slices = [s for s in self._slices if s.slice_id != slice_id] + [ep]
         return ep
 
-    def set_slice_health(self, slice_id: str, healthy: bool, max_temp_c: Optional[float] = None, hw_thermal_slowdown: int = 0) -> None:
+    def set_slice_health(self, slice_id, healthy, max_temp_c=None, hw_thermal_slowdown=0):
         for s in self._slices:
             if s.slice_id == slice_id:
                 s.healthy = healthy
@@ -205,7 +207,7 @@ class PooledDsv41MediatorRouter:
                 return self._build_route_payload(cand, primary, norm_key, caller, spine, True, use_pool_router)
         raise FleetPolicyError("all dsv4.1-1214 pinned and burst slices are unavailable")
 
-    def _slice_usable(self, ep: Dsv41SliceEndpoint) -> bool:
+    def _slice_usable(self, ep):
         return bool(ep.healthy and ep.hw_thermal_slowdown == 0 and ep.max_temp_c < self.slice_cutoff_c)
 
     def _build_route_payload(
@@ -244,7 +246,7 @@ class PooledDsv41MediatorRouter:
             },
         }
 
-    def _route_args(self, args: Dict[str, Any], tag: str) -> Dict[str, Any]:
+    def _route_args(self, args, tag):
         return self.route_session(
             session_key=str(args.get("session_key") or f"{args.get('caller', 'dev-a')}:{tag}"),
             caller=str(args.get("caller") or "dev-a"),
@@ -252,7 +254,7 @@ class PooledDsv41MediatorRouter:
             use_pool_router=bool(args.get("use_pool_router", False)),
         )
 
-    def _resolve_workdir(self, args: Dict[str, Any]) -> Path:
+    def _resolve_workdir(self, args):
         wd = str(args.get("workdir") or "").strip()
         if not wd:
             return self.repo_root.resolve()
@@ -434,9 +436,12 @@ class PooledDsv41MediatorRouter:
             "route": self._route_args(args, "soak"),
         }
 
-    def retrieve_memcore_cas(self, args: Dict[str, Any]) -> Dict[str, Any]:
+    def retrieve_memcore_cas(self, args):
+        for k in ("token_file", "memcore_url_override", "shadow_mcp_url_override"):
+            if args.get(k) not in (None, ""):
+                raise FleetPolicyError(f"caller {k!r} override is forbidden")
         t0 = time.monotonic()
-        host = validate_spine_memcore_host(str(args.get("memcore_host") or "quad5090-1"), str(args.get("cas_root") or MEMCORE_CAS_ROOT))
+        host = validate_spine_memcore_host(str(args.get("memcore_host") or "quad5090-1"), str(args.get("cas_root") or MEMCORE_CAS_ROOT), self.spine_hosts)
         lens = str(args.get("lens") or "dev-a").strip()
         key_or_query = str(args.get("query") or args.get("cas_sha256") or "").strip()
         if not key_or_query:
@@ -446,12 +451,7 @@ class PooledDsv41MediatorRouter:
         raw_graph_bytes = int(args.get("corpus_bytes_estimate") or 262_144)
         out_bytes = 256
         if args.get("probe_live"):
-            token = _load_memcore_token(str(args.get("token_file") or MEMCORE_DEFAULT_TOKEN_FILE))
-            live_resp = _probe_spine_memcore(
-                host, lens, key_or_query, token,
-                str(args.get("memcore_url_override") or ""),
-                str(args.get("shadow_mcp_url_override") or ""),
-            )
+            live_resp = _probe_spine_memcore(host, lens, key_or_query, _load_memcore_token())
             out_bytes = max(1, int(live_resp.get("response_bytes") or len(json.dumps(live_resp))))
             if live_resp.get("raw_corpus_bytes"):
                 raw_graph_bytes = int(live_resp["raw_corpus_bytes"])
@@ -510,19 +510,19 @@ class PooledDsv41MediatorRouter:
         return ask_runner(base_req)
 
 
-def _load_memcore_token(token_file: str) -> str:
+def _load_memcore_token():
     env_tok = os.environ.get("SPARKPIPE_MEMORYD_TOKEN", "").strip()
     if env_tok:
         return env_tok
-    p = Path(token_file)
-    return p.read_text(encoding="utf-8", errors="ignore").strip() if p.is_file() else ""
+    p = Path(MEMCORE_DEFAULT_TOKEN_FILE)
+    return p.read_text(encoding="utf-8", errors="ignore").strip() if not p.is_symlink() and p.is_file() else ""
 
 
-def _http_call(url: str, method: str = "GET", payload: Optional[Dict[str, Any]] = None, bearer: str = "", timeout: float = 3.0) -> Tuple[int, str]:
+def _http_call(url, method="GET", payload=None, bearer="", timeout=3.0):
     parsed = urllib.parse.urlsplit(url)
     conn = http.client.HTTPConnection(parsed.hostname or "172.30.0.36", parsed.port or 18970, timeout=timeout)
     try:
-        headers: Dict[str, str] = {"Accept": "application/json"}
+        headers = {"Accept": "application/json"}
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
         raw = None
@@ -537,17 +537,9 @@ def _http_call(url: str, method: str = "GET", payload: Optional[Dict[str, Any]] 
         conn.close()
 
 
-def _probe_spine_memcore(
-    host: SpineMemcoreHost,
-    lens: str,
-    query: str,
-    bearer_token: str = "",
-    override_url: str = "",
-    shadow_url_override: str = "",
-) -> Dict[str, Any]:
-    mem_base = (override_url or host.base_url()).rstrip("/")
-    mcp_base = (shadow_url_override or host.shadow_mcp_url()).rstrip("/")
-    out: Dict[str, Any] = {"memcore_url": mem_base, "shadow_mcp_url": mcp_base}
+def _probe_spine_memcore(host, lens, query, bearer_token=""):
+    mem_base, mcp_base = host.base_url().rstrip("/"), host.shadow_mcp_url().rstrip("/")
+    out = {"memcore_url": mem_base, "shadow_mcp_url": mcp_base}
     try:
         st_l, body_l = _http_call(f"{mem_base}/v1/client.lens", "POST", {"client_id": lens, "query": query, "max_bytes": 16384}, bearer_token)
         if st_l == 404:

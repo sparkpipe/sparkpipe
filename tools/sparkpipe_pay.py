@@ -2786,8 +2786,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(error.status, body, headers=headers)
 
     def client_ip(self):
-        forwarded = self.headers.get("X-Forwarded-For")
-        return forwarded.split(",")[-1].strip() if forwarded else self.client_address[0]
+        peer = self.client_address[0]
+        trusted = getattr(self.server.app.cfg, "trusted_proxies", None)
+        try:
+            addr = ipaddress.ip_address(peer)
+            ok = addr.is_loopback if trusted is None else any(addr in net for net in trusted)
+        except ValueError:
+            ok = False
+        hops = [h.strip() for h in ",".join(self.headers.get_all("X-Forwarded-For") or []).split(",") if h.strip()] if ok else []
+        return hops[-1] if hops else peer
 
     def agent(self):
         return (self.headers.get("User-Agent") or "")[:300]
@@ -3303,6 +3310,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.connection.sendall(reply)
                 return
             self.connection.sendall(reply)
+            self.connection.setblocking(False)
+            while hasattr(self.rfile, "read1"):
+                try:
+                    buf = self.rfile.read1(65536)
+                except BlockingIOError:
+                    break
+                if not buf:
+                    break
+                upstream.sendall(buf)
             self.pipe(upstream)
         except OSError as error:
             log(f"fleet upstream websocket: {error}")
