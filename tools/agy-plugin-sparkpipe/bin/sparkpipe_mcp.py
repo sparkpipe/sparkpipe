@@ -39,7 +39,7 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FANOUT_TASKS = 128
 MAX_FANOUT_CONCURRENCY = 64
 FILE_SPEC_RE = re.compile(r"^(.*?)(?::|#L?)(\d+)(?:-(?:L)?(\d+))?$")
-CLEAN_TASK_RE = re.compile(r"^\s*(?:\[?CLEAN\]?|NO_BUGS|NO_FINDINGS|0\s+findings)\b", re.I)
+CLEAN_TASK_RE = re.compile(r"(?:^\s*(?:\[?CLEAN\]?|NO_BUGS|NO_FINDINGS|0\s+findings)\b|(?:verdict|result|status)\s*:\s*\[?CLEAN\]?\s*$|\n\s*\[?CLEAN\]?\s*$)", re.I)
 
 
 def _is_local_or_lan_url(base_url: str) -> bool:
@@ -147,18 +147,13 @@ def _read_dotenv_key(env_path: Path, key_name: str) -> str:
 
 
 def resolve_credentials(ep_name: str, ep: Dict[str, Any]) -> Tuple[str, str]:
-    key_file = ep.get("api_key_file") or ""
-    if key_file:
-        p = Path(os.path.expanduser(str(key_file)))
+    key_file = str(ep.get("api_key_file") or "")
+    cands: List[Tuple[Path, str]] = ([(Path(os.path.expanduser(key_file)), f"file:{key_file} (present)")] if key_file else []) + [(KEYS_DIR / f"{ep_name}.key", f"file:~/.sparkpipe/keys/{ep_name}.key (present)")]
+    if "sparkpipe.ai/pay" in str(ep.get("base_url") or ""):
+        cands.append((KEYS_DIR / "pay.key", "file:~/.sparkpipe/keys/pay.key (present)"))
+    for p, src in cands:
         if p.is_file() and (val := p.read_text(encoding="utf-8", errors="replace").strip()):
-            return val, f"file:{key_file} (present)"
-    default_kf = KEYS_DIR / f"{ep_name}.key"
-    if default_kf.is_file() and (val := default_kf.read_text(encoding="utf-8", errors="replace").strip()):
-        return val, f"file:~/.sparkpipe/keys/{ep_name}.key (present)"
-    pay_kf = KEYS_DIR / "pay.key"
-    if "sparkpipe.ai/pay" in str(ep.get("base_url") or "") and pay_kf.is_file():
-        if val := pay_kf.read_text(encoding="utf-8", errors="replace").strip():
-            return val, "file:~/.sparkpipe/keys/pay.key (present)"
+            return val, src
     key_env = ep.get("api_key_env") or "SPARKPIPE_API_KEY"
     if env_val := os.environ.get(key_env, "").strip():
         return env_val, f"env:{key_env} (present)"
@@ -167,8 +162,7 @@ def resolve_credentials(ep_name: str, ep: Dict[str, Any]) -> Tuple[str, str]:
             return dv, f"dotenv:{dot}:{key_env} (present)"
     if inline := str(ep.get("api_key") or "").strip():
         return inline, "config:endpoints.json (present)"
-    shared_kf = STATE_DIR / "api_key"
-    if shared_kf.is_file() and (val := shared_kf.read_text(encoding="utf-8", errors="replace").strip()):
+    if (shared_kf := STATE_DIR / "api_key").is_file() and (val := shared_kf.read_text(encoding="utf-8", errors="replace").strip()):
         return val, "file:~/.sparkpipe/api_key (present)"
     return "", f"missing (run `sp login {ep_name}` or set {key_env})"
 
@@ -342,7 +336,7 @@ def call_sparkpipe_once(
         payload["speculation"] = bool(speculation)
     fleet = str(ep.get("fleet") or "").strip()
     if fleet and wire != "messages":
-        payload["sparkpipe"] = {"fleet": fleet, **({"session_id": session_id} if session_id else {}), **({"tenant_id": tenant_id} if tenant_id else {})}
+        payload["sparkpipe"] = {"fleet": fleet}
 
     body_bytes = json.dumps(payload).encode("utf-8")
     t0 = time.monotonic()
@@ -599,11 +593,13 @@ def run_fanout(args: Dict[str, Any]) -> str:
         raw_out_dir = str(STATE_DIR / "fanout" / f"run_{run_id}")
     default_conc = min(24, len(tasks)) if len(tasks) > 8 else 8
     conc = max(1, min(MAX_FANOUT_CONCURRENCY, int(args.get("max_concurrency", default_conc))))
+    t0, wall_s = time.monotonic(), max(15.0, float(args.get("timeout_seconds", 135.0)))
+    def_toks = 1280 if summary_only else 4096
 
     def _one(idx: int, item: Dict[str, Any]) -> Tuple[int, str, str, str]:
         label = str(item.get("label") or f"task_{idx + 1}")
         out_path = str(Path(os.path.expanduser(raw_out_dir)) / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', label)}.md") if raw_out_dir else ""
-        sub_args: Dict[str, Any] = {"prompt": item.get("prompt", ""), "files": list(shared_files) + list(item.get("files") or []), "system": item.get("system") or shared_sys, "model": item.get("model") or default_model, "endpoint": item.get("endpoint") or default_ep, "session_id": item.get("session_id") or f"fan_{run_id}_{idx:03d}", "tenant_id": item.get("tenant_id") or tenant_id, "ephemeral_session": not bool(item.get("session_id")), "max_tokens": item.get("max_tokens", args.get("max_tokens", 4096)), "temperature": item.get("temperature", args.get("temperature", 0.2)), "priority": prio}
+        sub_args: Dict[str, Any] = {"prompt": item.get("prompt", ""), "files": list(shared_files) + list(item.get("files") or []), "system": item.get("system") or shared_sys, "model": item.get("model") or default_model, "endpoint": item.get("endpoint") or default_ep, "session_id": item.get("session_id") or f"fan_{run_id}_{idx:03d}", "tenant_id": item.get("tenant_id") or tenant_id, "ephemeral_session": not bool(item.get("session_id")), "max_tokens": item.get("max_tokens", args.get("max_tokens", def_toks)), "temperature": item.get("temperature", args.get("temperature", 0.2)), "priority": prio, "timeout_seconds": min(95.0, wall_s)}
         if out_path:
             sub_args["output_file"] = out_path
         try:
@@ -612,10 +608,19 @@ def run_fanout(args: Dict[str, Any]) -> str:
             return idx, label, f"ERROR: {exc}", out_path
 
     results: List[Optional[Tuple[str, str, str]]] = [None] * len(tasks)
-    with ThreadPoolExecutor(max_workers=min(conc, len(tasks))) as pool:
-        for f in as_completed([pool.submit(_one, i, t) for i, t in enumerate(tasks)]):
+    pool = ThreadPoolExecutor(max_workers=min(conc, len(tasks)))
+    futs = {pool.submit(_one, i, t): i for i, t in enumerate(tasks)}
+    try:
+        for f in as_completed(futs, timeout=wall_s):
             idx, lbl, txt, opath = f.result()
             results[idx] = (lbl, txt, opath)
+    except TimeoutError:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    for i, t in enumerate(tasks):
+        if results[i] is None:
+            results[i] = (str(t.get("label") or f"task_{i + 1}"), f"TIMEOUT: exceeded {wall_s:.0f}s fanout budget; retry individually.", "")
 
     ordered = [r for r in results if r is not None]
     if not summary_only and not reduce_dsv41:
@@ -635,8 +640,8 @@ def run_fanout(args: Dict[str, Any]) -> str:
         digest_items.append(f"- **[{lbl}]**{ptr}: {snippet}")
 
     reduced_block = ""
-    if reduce_dsv41 and digest_items:
-        red_txt = run_ask({"endpoint": default_ep or "all", "model": args.get("reducer_model") or "deepseek-v4.1-flash", "session_id": f"fan_{run_id}_reduce", "tenant_id": tenant_id, "ephemeral_session": True, "max_tokens": int(args.get("reducer_max_tokens", 1024)), "temperature": 0.1, "system": "Deduplicate and rank parallel code-audit worker findings by severity. Output compact markdown bullets citing exact [label], file:line, bug shape, and saved path.", "prompt": "\n".join(digest_items)[:24000]})
+    if reduce_dsv41 and digest_items and (time.monotonic() - t0) < (wall_s - 20.0):
+        red_txt = run_ask({"endpoint": default_ep or "all", "model": args.get("reducer_model") or "deepseek-v4.1-flash", "session_id": f"fan_{run_id}_reduce", "tenant_id": tenant_id, "ephemeral_session": True, "max_tokens": int(args.get("reducer_max_tokens", 1024)), "temperature": 0.1, "timeout_seconds": 35.0, "system": "Deduplicate and rank parallel code-audit worker findings by severity. Output compact markdown bullets citing exact [label], file:line, bug shape, and saved path.", "prompt": "\n".join(digest_items)[:24000]})
         reduced_block = "\n\n### Reduced Findings\n" + _extract_body_after_hdr(red_txt)
 
     body_out = reduced_block if reduced_block else ("\n".join(digest_items) if digest_items else "- All tasks reported CLEAN.")
@@ -678,8 +683,9 @@ def run_panel(args: Dict[str, Any]) -> str:
         base_mod = str((cfg.get("endpoints") or {}).get(ep_name, {}).get("default_model") or cfg.get("default_model") or "kimi-k3.1-pro")
         specs = [(f"{base_mod} [{ln}]", ep_name, base_mod, f"You are the {ln} on a 3-seat review panel. {ls}") for ln, ls in PANEL_LENSES]
 
+    t0 = time.monotonic()
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
-        futs = {pool.submit(lambda s: (s[0], run_ask({"endpoint": s[1], "model": s[2], "system": s[3], "prompt": full_prompt, "max_tokens": max_toks, "temperature": 0.3, "ephemeral_session": True})), s): i for i, s in enumerate(specs)}
+        futs = {pool.submit(lambda s: (s[0], run_ask({"endpoint": s[1], "model": s[2], "system": s[3], "prompt": full_prompt, "max_tokens": max_toks, "temperature": 0.3, "timeout_seconds": 95.0, "ephemeral_session": True})), s): i for i, s in enumerate(specs)}
         ordered: List[Optional[Tuple[str, str]]] = [None] * len(specs)
         for f in as_completed(futs):
             ordered[futs[f]] = f.result()
@@ -687,12 +693,12 @@ def run_panel(args: Dict[str, Any]) -> str:
 
     transcript = ["# SparkPipe Panel — Round 1\n"] + [f"## {lbl}\n{txt}\n" for lbl, txt in r1]
     r2_sections: List[str] = []
-    if cross_react and len(specs) >= 2 and not any("has no API key configured" in txt or txt.startswith("SparkPipe error") for _, txt in r1):
+    if cross_react and len(specs) >= 2 and (time.monotonic() - t0) < 105.0 and not any("has no API key configured" in txt or txt.startswith("SparkPipe error") for _, txt in r1):
         peer_blob = "\n\n".join(f"### Seat {i + 1}: {lbl}\n{txt}" for i, (lbl, txt) in enumerate(r1))
-        react_prompt = f"Original question:\n{prompt}\n\nHere are all seats' Round 1 positions:\n\n{peer_blob}\n\nWrite concise typed cross-reactions (1 bullet each):\n- KEEP: strongest point from another seat worth preserving\n- CHALLENGE: any flawed assumption, missed bug, or weak tradeoff in another seat's claim\n- VERDICT: your updated recommendation in 2-3 sentences."
+        react_prompt = f"Original context & question:\n{full_prompt[:32000]}\n\nHere are all seats' Round 1 positions:\n\n{peer_blob}\n\nWrite concise typed cross-reactions (1 bullet each):\n- KEEP: strongest point from another seat worth preserving\n- CHALLENGE: any flawed assumption, missed bug, or weak tradeoff in another seat's claim\n- VERDICT: your updated recommendation in 2-3 sentences."
         r2: List[Optional[Tuple[str, str]]] = [None] * len(specs)
         with ThreadPoolExecutor(max_workers=len(specs)) as pool:
-            futs2 = [pool.submit(lambda idx_s: (idx_s[0], idx_s[1][0], run_ask({"endpoint": idx_s[1][1], "model": idx_s[1][2], "system": idx_s[1][3], "prompt": react_prompt, "max_tokens": 1536, "temperature": 0.2, "ephemeral_session": True})), (i, s)) for i, s in enumerate(specs)]
+            futs2 = [pool.submit(lambda idx_s: (idx_s[0], idx_s[1][0], run_ask({"endpoint": idx_s[1][1], "model": idx_s[1][2], "system": idx_s[1][3], "prompt": react_prompt, "max_tokens": min(768, max_toks), "temperature": 0.2, "timeout_seconds": 55.0, "ephemeral_session": True})), (i, s)) for i, s in enumerate(specs)]
             for f in as_completed(futs2):
                 idx, lbl, txt = f.result()
                 r2[idx] = (lbl, txt)
@@ -804,7 +810,7 @@ def _med_json(fn_name: str, args: Dict[str, Any], with_ask: bool = False) -> str
 
 def run_memcore_batch_check_and_upsert(args: Dict[str, Any]) -> str:
     cli = get_omni_client()
-    sync_fn = cli._call_remote_tool_best_effort if bool(args.get("sync_spine", False)) else None
+    sync_fn = cli._call_remote_tool_best_effort if bool(args.get("sync_spine", True)) else None
     return json.dumps(cli.batch_store.batch_check_and_upsert(args, spine_caller=sync_fn), indent=2, sort_keys=True)
 
 

@@ -473,9 +473,20 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 self.assertIn("c_003", out)
                 sids = {b.get("session_id") for b in seen_bodies}
                 self.assertEqual(len(sids), 25)
+                self.assertTrue(all(b.get("sparkpipe") == {"fleet": "all"} for b in seen_bodies))
                 self.assertTrue(all(h.get("x-sparkpipe-tenant-id") == "ext-cem" for h in seen_headers))
 
                 bridge = sob.OmniBridgeClient(urls=[f"http://127.0.0.1:{port}/mcp"], token="tok1", db_path=tpath / "mc.db")
+                b_out = bridge.batch_store.batch_check_and_upsert({
+                    "scope": "valis-test",
+                    "repo_sha": "6c3688e9",
+                    "upsert_completed": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
+                    "upsert_dead_ends": [{"signature": "fp_apimeter", "file_path": "df/programs/APIMETER.c", "reason": "row 0 is customer"}],
+                    "check_files": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
+                })
+                self.assertEqual(b_out["upserted"]["files"], 1)
+                self.assertEqual(b_out["upserted"]["dead_ends"], 1)
+                self.assertEqual(b_out["coverage"]["checked_already_covered"], 1)
                 self.assertIsNone(bridge.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
                 tl = bridge.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
                 tnames = {t["name"] for t in tl["result"]["tools"]}

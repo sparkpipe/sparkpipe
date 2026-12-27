@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import http.server
@@ -12,6 +13,7 @@ import socketserver
 import sqlite3
 import ssl
 import sys
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import urllib.error
@@ -57,6 +59,10 @@ def normalize_spine_tool_args(tool_name: str, raw_args: Dict[str, Any]) -> Dict[
         if txt is not None:
             ad.setdefault("raw_text", str(txt))
             ad.setdefault("payload_text", str(txt))
+    elif tool_name in ("cas_put_raw", "shadow_mgr_cas_put"):
+        txt = ad.get("raw_text") if ad.get("raw_text") is not None else (ad.get("content") if ad.get("content") is not None else ad.get("payload_text"))
+        if txt is not None:
+            ad.setdefault("raw_text", str(txt))
     elif tool_name == "memcore_check_dead_end":
         prop = ad.get("proposal") if ad.get("proposal") is not None else ad.get("query")
         if prop is not None:
@@ -107,9 +113,10 @@ class LocalMemcoreBatchStore:
         with sqlite3.connect(str(self.db_path), timeout=5.0) as conn:
             conn.row_factory = sqlite3.Row
             for rec in args.get("upsert_completed") or []:
-                if not isinstance(rec, dict) or not rec.get("path"):
+                fpath_raw = (rec.get("path") or rec.get("file_path")) if isinstance(rec, dict) else None
+                if not fpath_raw:
                     continue
-                fpath = str(rec["path"]).strip()
+                fpath = str(fpath_raw).strip()
                 fsha = str(rec.get("sha256") or "").strip()
                 new_shapes = sorted({str(s).strip() for s in (rec.get("shapes") or []) if str(s).strip()})
                 row = conn.execute(
@@ -148,10 +155,11 @@ class LocalMemcoreBatchStore:
                         synced_spine += 1
 
             for gr in args.get("upsert_dead_ends") or []:
-                if not isinstance(gr, dict) or not gr.get("dead_end_key"):
+                dkey_raw = (gr.get("dead_end_key") or gr.get("signature") or gr.get("key")) if isinstance(gr, dict) else None
+                if not dkey_raw:
                     continue
-                dkey = str(gr["dead_end_key"]).strip()
-                pat = str(gr.get("pattern") or "").strip()
+                dkey = str(dkey_raw).strip()
+                pat = str(gr.get("pattern") or gr.get("file_path") or dkey).strip()
                 rsn = str(gr.get("reason") or "").strip()
                 conn.execute(
                     "INSERT INTO dead_ends VALUES (?,?,?,?,?) "
@@ -170,9 +178,10 @@ class LocalMemcoreBatchStore:
             unvisited: List[Dict[str, Any]] = []
             already_covered = 0
             for chk in args.get("check_files") or []:
-                if not isinstance(chk, dict) or not chk.get("path"):
+                cpath_raw = (chk.get("path") or chk.get("file_path")) if isinstance(chk, dict) else None
+                if not cpath_raw:
                     continue
-                fpath = str(chk["path"]).strip()
+                fpath = str(cpath_raw).strip()
                 fsha = str(chk.get("sha256") or "").strip()
                 req_shapes = sorted({str(s).strip() for s in (chk.get("shapes") or []) if str(s).strip()})
                 row = conn.execute(
@@ -213,6 +222,16 @@ class LocalMemcoreBatchStore:
         }
 
 
+_FILE_ITEM_PROPS: Dict[str, Any] = {
+    "path": {"type": "string"},
+    "file_path": {"type": "string"},
+    "sha256": {"type": "string"},
+    "shapes": {"type": "array", "items": {"type": "string"}},
+    "notes": {"type": "string"},
+    "worker": {"type": "string"},
+    "findings_count": {"type": "integer"},
+}
+
 BATCH_TOOL_SCHEMA: Dict[str, Any] = {
     "name": "memcore_batch_check_and_upsert",
     "description": "Batch-check (repo_sha, file_path, sha256, shapes) coverage to skip already-audited pairs across compactions/waves, and atomically persist completed files, confirmed bug-shape slots, and [DEAD-END] graves with Spine MemCore sync.",
@@ -223,10 +242,11 @@ BATCH_TOOL_SCHEMA: Dict[str, Any] = {
             "repo_sha": {"type": "string"},
             "query": {"type": "string"},
             "include_active_state": {"type": "boolean"},
-            "check_files": {"type": "array", "items": {"type": "object"}},
-            "upsert_completed": {"type": "array", "items": {"type": "object"}},
-            "upsert_slots": {"type": "array", "items": {"type": "object"}},
-            "upsert_dead_ends": {"type": "array", "items": {"type": "object"}},
+            "sync_spine": {"type": "boolean"},
+            "check_files": {"type": "array", "items": {"type": "object", "properties": _FILE_ITEM_PROPS}},
+            "upsert_completed": {"type": "array", "items": {"type": "object", "properties": _FILE_ITEM_PROPS}},
+            "upsert_slots": {"type": "array", "items": {"type": "object", "properties": {"slot_key": {"type": "string"}, "kind": {"type": "string"}, "value": {"type": "string"}}}},
+            "upsert_dead_ends": {"type": "array", "items": {"type": "object", "properties": {"dead_end_key": {"type": "string"}, "signature": {"type": "string"}, "pattern": {"type": "string"}, "file_path": {"type": "string"}, "reason": {"type": "string"}}}},
         },
     },
 }
@@ -335,43 +355,52 @@ def serve_jsonrpc_stdio(handler_fn: Callable[[Dict[str, Any]], Optional[Dict[str
     stdout = sys.stdout.buffer
     sys.stdout = sys.stderr
     use_cl: Optional[bool] = None
-    while True:
-        first = stdin.readline()
-        if not first:
-            return 0
-        stripped = first.strip()
-        if not stripped:
-            continue
-        if stripped.lower().startswith(b"content-length:"):
-            if use_cl is None:
-                use_cl = True
-            length = int(stripped.split(b":", 1)[1].strip())
-            while True:
-                hdr = stdin.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
-                    break
-            body = stdin.read(length)
-            if not body:
-                return 0
-            raw_json = body.decode("utf-8", errors="replace")
-        else:
-            if use_cl is None:
-                use_cl = False
-            raw_json = stripped.decode("utf-8", errors="replace")
-        try:
-            msg = json.loads(raw_json)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(msg, dict):
-            continue
-        reply = handler_fn(msg)
+    write_lock = threading.Lock()
+    pool = ThreadPoolExecutor(max_workers=16)
+
+    def _dispatch(m: Dict[str, Any], framed: bool) -> None:
+        reply = handler_fn(m)
         if reply is not None:
             out_bytes = json.dumps(reply, separators=(",", ":")).encode("utf-8")
-            if use_cl:
-                stdout.write(f"Content-Length: {len(out_bytes)}\r\n\r\n".encode("ascii") + out_bytes)
+            with write_lock:
+                if framed:
+                    stdout.write(f"Content-Length: {len(out_bytes)}\r\n\r\n".encode("ascii") + out_bytes)
+                else:
+                    stdout.write(out_bytes + b"\n")
+                stdout.flush()
+
+    try:
+        while True:
+            first = stdin.readline()
+            if not first:
+                return 0
+            stripped = first.strip()
+            if not stripped:
+                continue
+            if stripped.lower().startswith(b"content-length:"):
+                if use_cl is None:
+                    use_cl = True
+                length = int(stripped.split(b":", 1)[1].strip())
+                while True:
+                    hdr = stdin.readline()
+                    if not hdr or hdr in (b"\r\n", b"\n"):
+                        break
+                body = stdin.read(length)
+                if not body:
+                    return 0
+                raw_json = body.decode("utf-8", errors="replace")
             else:
-                stdout.write(out_bytes + b"\n")
-            stdout.flush()
+                if use_cl is None:
+                    use_cl = False
+                raw_json = stripped.decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(raw_json)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(msg, dict):
+                pool.submit(_dispatch, msg, bool(use_cl))
+    finally:
+        pool.shutdown(wait=True)
 
 
 def create_jsonrpc_http_server(
