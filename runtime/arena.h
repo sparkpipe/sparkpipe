@@ -2,8 +2,8 @@
 #define SPARKPIPE_RUNTIME_ARENA_H
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #define SPARK_ARENA_MAX_CLASS_COUNT 8u
 #define SPARK_ARENA_ALIGNMENT 16u
@@ -45,244 +45,181 @@ typedef struct SparkArena {
 
 static inline uint64_t SparkArenaRoundSlotBytes(uint32_t slot_bytes)
 {
-    return ((uint64_t)slot_bytes + (SPARK_ARENA_ALIGNMENT - 1u)) & ~((uint64_t)SPARK_ARENA_ALIGNMENT - 1u);
+    return ((uint64_t)slot_bytes + 15u) & ~15ULL;
 }
 
-static inline uint64_t SparkArenaAlignBytes(uint64_t value, uint64_t alignment)
+static inline uint64_t SparkArenaAlignBytes(uint64_t v, uint64_t a)
 {
-    if (alignment == 0u || (alignment & (alignment - 1u)) != 0u || value > UINT64_MAX - (alignment - 1u)) {
+    if (!a || (a & (a - 1u)) || v > UINT64_MAX - (a - 1u))
         return UINT64_MAX;
-    }
-    return (value + alignment - 1u) & ~(alignment - 1u);
+    return (v + a - 1u) & ~(a - 1u);
 }
 
-static inline int32_t SparkArenaAddRegionBytes(uint64_t *total, uint64_t count, uint64_t element_bytes)
+static inline int32_t SparkArenaAddRegionBytes(uint64_t *tot, uint64_t n, uint64_t elem)
 {
-    if (total == 0 || element_bytes == 0u || count > (UINT64_MAX - *total) / element_bytes) {
+    if (!tot || !elem || n > (UINT64_MAX - *tot) / elem)
         return -1;
-    }
-    *total += count * element_bytes;
+    *tot += n * elem;
     return 0;
 }
 
 static inline int32_t SparkArenaMeasureLayout(
-    const SparkArenaClassDescriptor *descriptors,
-    uint32_t class_count,
-    uint64_t *generation_offset_out,
-    uint64_t *total_bytes_out)
+    const SparkArenaClassDescriptor *d, uint32_t n, uint64_t *gen_off, uint64_t *tot_out)
 {
-    uint64_t slot_region_bytes = 0u;
-    uint64_t link_region_bytes = 0u;
-    uint64_t generation_region_bytes = 0u;
-    uint64_t previous_slot_bytes = 0u;
-    uint64_t generation_region_offset;
-    uint32_t class_index;
-    for (class_index = 0u; class_index < class_count; ++class_index) {
-        uint64_t slot_bytes = SparkArenaRoundSlotBytes(descriptors[class_index].slot_bytes);
-        uint64_t slot_count = descriptors[class_index].slot_count;
-        if (descriptors[class_index].slot_bytes == 0u || slot_count == 0u) {
+    uint64_t sb = 0, lb = 0, gb = 0, prev = 0;
+    for (uint32_t i = 0u; i < n; ++i) {
+        uint64_t b = SparkArenaRoundSlotBytes(d[i].slot_bytes);
+        uint64_t c = d[i].slot_count;
+        if (!d[i].slot_bytes || !c)
             return -30902;
-        }
-        if (class_index != 0u && slot_bytes <= previous_slot_bytes) {
+        if (i && b <= prev)
             return -30903;
-        }
-        if (slot_bytes > UINT32_MAX ||
-            SparkArenaAddRegionBytes(&slot_region_bytes, slot_count, slot_bytes) != 0 ||
-            SparkArenaAddRegionBytes(&link_region_bytes, slot_count, sizeof(uint32_t)) != 0 ||
-            SparkArenaAddRegionBytes(&generation_region_bytes, slot_count, sizeof(uint64_t)) != 0) {
+        if (b > UINT32_MAX || SparkArenaAddRegionBytes(&sb, c, b)
+            || SparkArenaAddRegionBytes(&lb, c, 4u) || SparkArenaAddRegionBytes(&gb, c, 8u))
             return -30904;
-        }
-        previous_slot_bytes = slot_bytes;
+        prev = b;
     }
-    if (slot_region_bytes > UINT64_MAX - link_region_bytes) {
+    if (sb > UINT64_MAX - lb)
         return -30904;
-    }
-    generation_region_offset = SparkArenaAlignBytes(slot_region_bytes + link_region_bytes, sizeof(uint64_t));
-    if (generation_region_offset == UINT64_MAX ||
-        generation_region_bytes > UINT64_MAX - generation_region_offset) {
+    uint64_t go = SparkArenaAlignBytes(sb + lb, 8u);
+    if (go == UINT64_MAX || gb > UINT64_MAX - go)
         return -30904;
-    }
-    *generation_offset_out = generation_region_offset;
-    *total_bytes_out = generation_region_offset + generation_region_bytes;
+    *gen_off = go;
+    *tot_out = go + gb;
     return 0;
 }
 
 static inline int32_t SparkArenaBindRegions(
-    SparkArena *arena,
-    const SparkArenaClassDescriptor *descriptors,
-    uint32_t class_count,
-    uint64_t generation_region_offset)
+    SparkArena *a, const SparkArenaClassDescriptor *d, uint32_t n, uint64_t gen_off)
 {
-    uint64_t region_offset = 0u;
-    uint32_t class_index;
-    uint32_t slot_index;
-    for (class_index = 0u; class_index < class_count; ++class_index) {
-        uint64_t slot_bytes = SparkArenaRoundSlotBytes(descriptors[class_index].slot_bytes);
-        arena->classes[class_index].slots = arena->backing + region_offset;
-        region_offset += (uint64_t)descriptors[class_index].slot_count * slot_bytes;
+    uint64_t off = 0u;
+    for (uint32_t i = 0u; i < n; ++i) {
+        a->classes[i].slots = a->backing + off;
+        off += d[i].slot_count * SparkArenaRoundSlotBytes(d[i].slot_bytes);
     }
-    for (class_index = 0u; class_index < class_count; ++class_index) {
-        uint64_t slot_count = descriptors[class_index].slot_count;
-        arena->classes[class_index].links = (uint32_t *)(void *)(arena->backing + region_offset);
-        region_offset += slot_count * (uint64_t)sizeof(uint32_t);
+    for (uint32_t i = 0u; i < n; ++i) {
+        a->classes[i].links = (uint32_t *)(void *)(a->backing + off);
+        off += d[i].slot_count * 4ULL;
     }
-    region_offset = SparkArenaAlignBytes(region_offset, sizeof(uint64_t));
-    if (region_offset != generation_region_offset) {
+    off = SparkArenaAlignBytes(off, 8u);
+    if (off != gen_off)
         return -30911;
-    }
-    for (class_index = 0u; class_index < class_count; ++class_index) {
-        SparkArenaClass *arena_class = &arena->classes[class_index];
-        uint64_t slot_bytes = SparkArenaRoundSlotBytes(descriptors[class_index].slot_bytes);
-        uint64_t slot_count = descriptors[class_index].slot_count;
-        arena_class->slot_generations = (uint64_t *)(void *)(arena->backing + region_offset);
-        region_offset += slot_count * (uint64_t)sizeof(uint64_t);
-        arena_class->slot_bytes = (uint32_t)slot_bytes;
-        arena_class->slot_count = (uint32_t)slot_count;
-        arena_class->free_head = 0u;
-        arena_class->free_count = (uint32_t)slot_count;
-        arena_class->generation = 0u;
-        for (slot_index = 0u; slot_index < slot_count; ++slot_index) {
-            arena_class->links[slot_index] = slot_index + 1u;
-            arena_class->slot_generations[slot_index] = 0u;
+    for (uint32_t i = 0u; i < n; ++i) {
+        SparkArenaClass *c = &a->classes[i];
+        uint32_t cnt = d[i].slot_count;
+        c->slot_generations = (uint64_t *)(void *)(a->backing + off);
+        off += cnt * 8ULL;
+        c->slot_bytes = (uint32_t)SparkArenaRoundSlotBytes(d[i].slot_bytes);
+        c->slot_count = c->free_count = cnt;
+        c->free_head = 0u;
+        c->generation = 0u;
+        for (uint32_t s = 0u; s < cnt; ++s) {
+            c->links[s] = s + 1u;
+            c->slot_generations[s] = 0u;
         }
-        arena_class->links[slot_count - 1u] = SPARK_ARENA_NO_SLOT;
+        c->links[cnt - 1u] = SPARK_ARENA_NO_SLOT;
     }
-    return region_offset == arena->backing_bytes ? 0 : -30911;
+    return off == a->backing_bytes ? 0 : -30911;
 }
 
 static inline int32_t SparkArenaInitialize(
-    SparkArena *arena,
-    const SparkArenaClassDescriptor *descriptors,
-    uint32_t class_count)
+    SparkArena *a, const SparkArenaClassDescriptor *d, uint32_t n)
 {
-    uint64_t generation_region_offset = 0u;
-    uint64_t total_bytes = 0u;
-    int32_t status;
-    if (arena == 0 || descriptors == 0 || class_count == 0u || class_count > SPARK_ARENA_MAX_CLASS_COUNT) {
+    uint64_t go = 0, tot = 0;
+    if (!a || !d || !n || n > SPARK_ARENA_MAX_CLASS_COUNT)
         return -30901;
-    }
-    memset(arena, 0, sizeof(*arena));
-    status = SparkArenaMeasureLayout(descriptors, class_count, &generation_region_offset, &total_bytes);
-    if (status != 0) {
-        return status;
-    }
-    if (total_bytes > (uint64_t)SIZE_MAX) {
+    memset(a, 0, sizeof(*a));
+    int32_t st = SparkArenaMeasureLayout(d, n, &go, &tot);
+    if (st)
+        return st;
+    if (tot > SIZE_MAX)
         return -30910;
-    }
-    arena->backing = (uint8_t *)malloc((size_t)total_bytes);
-    if (arena->backing == 0) {
+    void *m = mmap(0, tot, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED)
         return -30905;
+    a->backing = m;
+    a->backing_bytes = tot;
+    a->class_count = n;
+    st = SparkArenaBindRegions(a, d, n, go);
+    if (st) {
+        munmap(a->backing, tot);
+        memset(a, 0, sizeof(*a));
     }
-    arena->backing_bytes = total_bytes;
-    arena->class_count = class_count;
-    status = SparkArenaBindRegions(arena, descriptors, class_count, generation_region_offset);
-    if (status != 0) {
-        free(arena->backing);
-        memset(arena, 0, sizeof(*arena));
-        return status;
-    }
-    return 0;
+    return st;
 }
 
-static inline void SparkArenaDestroy(SparkArena *arena)
+static inline void SparkArenaDestroy(SparkArena *a)
 {
-    if (arena == 0) {
+    if (!a)
         return;
-    }
-    free(arena->backing);
-    memset(arena, 0, sizeof(*arena));
+    if (a->backing && a->backing_bytes)
+        munmap(a->backing, a->backing_bytes);
+    memset(a, 0, sizeof(*a));
 }
 
-static inline int32_t SparkArenaAcquire(SparkArena *arena, uint32_t bytes, SparkArenaAllocation *allocation_out)
+static inline int32_t SparkArenaAcquire(SparkArena *a, uint32_t bytes, SparkArenaAllocation *out)
 {
-    uint32_t class_index;
-    if (arena == 0 || bytes == 0u || allocation_out == 0) {
+    if (!a || !bytes || !out)
         return -30912;
-    }
-    memset(allocation_out, 0, sizeof(*allocation_out));
-    for (class_index = 0u; class_index < arena->class_count; ++class_index) {
-        SparkArenaClass *arena_class = &arena->classes[class_index];
-        uint64_t generation;
-        uint32_t slot;
-        if (bytes > arena_class->slot_bytes) {
+    memset(out, 0, sizeof(*out));
+    for (uint32_t i = 0u; i < a->class_count; ++i) {
+        SparkArenaClass *c = &a->classes[i];
+        if (bytes > c->slot_bytes)
             continue;
-        }
-        if (arena_class->free_count == 0u) {
+        if (!c->free_count)
             return -30913;
-        }
-        slot = arena_class->free_head;
-        if (slot >= arena_class->slot_count) {
+        uint32_t s = c->free_head;
+        if (s >= c->slot_count)
             return -30914;
-        }
-        if (arena_class->slot_generations[slot] == UINT64_MAX) {
+        if (c->slot_generations[s] == UINT64_MAX)
             return -30918;
-        }
-        arena_class->free_head = arena_class->links[slot];
-        arena_class->links[slot] = SPARK_ARENA_IN_USE;
-        arena_class->free_count -= 1u;
-        if (arena_class->generation != UINT64_MAX) {
-            arena_class->generation += 1u;
-        }
-        generation = arena_class->slot_generations[slot] + 1u;
-        arena_class->slot_generations[slot] = generation;
-        allocation_out->pointer = arena_class->slots + ((uint64_t)slot * arena_class->slot_bytes);
-        allocation_out->class_index = class_index;
-        allocation_out->slot_index = slot;
-        allocation_out->generation = generation;
-        allocation_out->usable_bytes = arena_class->slot_bytes;
+        c->free_head = c->links[s];
+        c->links[s] = SPARK_ARENA_IN_USE;
+        c->free_count--;
+        if (c->generation != UINT64_MAX)
+            c->generation++;
+        out->pointer = c->slots + (uint64_t)s * c->slot_bytes;
+        out->class_index = i;
+        out->slot_index = s;
+        out->generation = ++c->slot_generations[s];
+        out->usable_bytes = c->slot_bytes;
         return 0;
     }
     return -30915;
 }
 
-static inline int32_t SparkArenaRelease(SparkArena *arena, const SparkArenaAllocation *allocation)
+static inline int32_t SparkArenaRelease(SparkArena *a, const SparkArenaAllocation *al)
 {
-    SparkArenaClass *arena_class;
-    uint8_t *expected_pointer;
-    if (arena == 0 || allocation == 0 || allocation->pointer == 0) {
+    if (!a || !al || !al->pointer)
         return -30906;
-    }
-    if (allocation->class_index >= arena->class_count) {
+    if (al->class_index >= a->class_count)
         return -30909;
-    }
-    arena_class = &arena->classes[allocation->class_index];
-    if (allocation->slot_index >= arena_class->slot_count) {
+    SparkArenaClass *c = &a->classes[al->class_index];
+    uint32_t s = al->slot_index;
+    if (s >= c->slot_count)
         return -30909;
-    }
-    expected_pointer = arena_class->slots + ((uint64_t)allocation->slot_index * arena_class->slot_bytes);
-    if ((uint8_t *)allocation->pointer != expected_pointer) {
+    if ((uint8_t *)al->pointer != c->slots + (uint64_t)s * c->slot_bytes)
         return -30907;
-    }
-    if (allocation->usable_bytes != arena_class->slot_bytes) {
+    if (al->usable_bytes != c->slot_bytes)
         return -30916;
-    }
-    if (arena_class->links[allocation->slot_index] != SPARK_ARENA_IN_USE) {
+    if (c->links[s] != SPARK_ARENA_IN_USE)
         return -30908;
-    }
-    if (allocation->generation == 0u ||
-        arena_class->slot_generations[allocation->slot_index] != allocation->generation) {
+    if (!al->generation || c->slot_generations[s] != al->generation)
         return -30917;
-    }
-    arena_class->links[allocation->slot_index] = arena_class->free_head;
-    arena_class->free_head = allocation->slot_index;
-    arena_class->free_count += 1u;
+    c->links[s] = c->free_head;
+    c->free_head = s;
+    c->free_count++;
     return 0;
 }
 
-static inline uint64_t SparkArenaReservedBytes(const SparkArena *arena)
+static inline uint64_t SparkArenaReservedBytes(const SparkArena *a)
 {
-    if (arena == 0) {
-        return 0u;
-    }
-    return arena->backing_bytes;
+    return a ? a->backing_bytes : 0u;
 }
 
-static inline uint64_t SparkArenaClassGeneration(const SparkArena *arena, uint32_t class_index)
+static inline uint64_t SparkArenaClassGeneration(const SparkArena *a, uint32_t i)
 {
-    if (arena == 0 || class_index >= arena->class_count) {
-        return 0u;
-    }
-    return arena->classes[class_index].generation;
+    return (a && i < a->class_count) ? a->classes[i].generation : 0u;
 }
 
 #endif

@@ -1,8 +1,8 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "sparkpipe/spark_tokenizer.h"
 
@@ -13,108 +13,102 @@ typedef struct SplitCtx {
     int32_t encode;
 } SplitCtx;
 
-static int32_t spark_split_read_all(char **text_out, size_t *length_out)
+static void *split_map(size_t n)
 {
-    size_t capacity = 1u << 20;
-    size_t length = 0u;
-    char *text = (char *)malloc(capacity);
-    if (text == 0) {
+    void *m = mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return m == MAP_FAILED ? 0 : m;
+}
+
+static int32_t spark_split_read_all(char **text_out, size_t *len_out, size_t *cap_out)
+{
+    size_t cap = 1u << 20;
+    size_t len = 0;
+    char *text = split_map(cap);
+    if (!text)
         return 0;
-    }
     for (;;) {
-        size_t chunk = fread(text + length, 1u, capacity - length, stdin);
-        if (chunk == 0u) {
+        size_t chunk = fread(text + len, 1, cap - len, stdin);
+        if (!chunk)
             break;
-        }
-        length += chunk;
-        if (length == capacity) {
-            char *grown = (char *)realloc(text, capacity + capacity);
-            if (grown == 0) {
-                free(text);
+        len += chunk;
+        if (len == cap) {
+            char *g = split_map(cap * 2);
+            if (!g) {
+                munmap(text, cap);
                 return 0;
             }
-            text = grown;
-            capacity *= 2u;
+            memcpy(g, text, len);
+            munmap(text, cap);
+            text = g;
+            cap *= 2;
         }
     }
     *text_out = text;
-    *length_out = length;
+    *len_out = len;
+    *cap_out = cap;
     return 1;
 }
 
-static void spark_split_emit_record(
-    const SplitCtx *ctx,
-    const char *record_ptr,
-    uint32_t record_len)
+static void spark_split_emit_record(const SplitCtx *ctx, const char *rec, uint32_t rec_len)
 {
-    uint32_t count = 0u;
-    SparkStatus status;
-    if (ctx->encode != 0) {
-        SparkTokenizerEncoding encoding;
-        SparkTokenizerEncodingReset(&encoding);
-        encoding.token_capacity = ctx->capacity;
-        encoding.token_ids = ctx->ends;
-        status = SparkTokenizerEncodeUtf8(ctx->tokenizer, record_ptr, record_len, 0u, &encoding);
-        count = encoding.token_count;
+    uint32_t count = 0;
+    SparkStatus st;
+    if (ctx->encode) {
+        SparkTokenizerEncoding enc;
+        SparkTokenizerEncodingReset(&enc);
+        enc.token_capacity = ctx->capacity;
+        enc.token_ids = ctx->ends;
+        st = SparkTokenizerEncodeUtf8(ctx->tokenizer, rec, rec_len, 0, &enc);
+        count = enc.token_count;
     } else {
-        status = SparkTokenizerSplitUtf8(
-            ctx->tokenizer, record_ptr, record_len, ctx->ends, ctx->capacity, &count);
+        st = SparkTokenizerSplitUtf8(ctx->tokenizer, rec, rec_len, ctx->ends, ctx->capacity, &count);
     }
-    if (status != SPARK_STATUS_OK) {
-        printf("error %" PRId32 "\n", (int32_t)status);
+    if (st) {
+        printf("error %" PRId32 "\n", st);
         return;
     }
-    for (uint32_t index = 0u; index < count; ++index) {
-        printf(index == 0u ? "%" PRIu32 : " %" PRIu32, ctx->ends[index]);
-    }
+    for (uint32_t i = 0; i < count; ++i)
+        printf(i ? " %" PRIu32 : "%" PRIu32, ctx->ends[i]);
     printf("\n");
 }
 
 int main(int argc, char **argv)
 {
-    SparkTokenizer tokenizer;
-    SparkTokenizerHuggingFaceJsonConfiguration configuration;
-    SplitCtx ctx;
+    SparkTokenizer tok;
+    SparkTokenizerHuggingFaceJsonConfiguration cfg = {0};
     char *text = 0;
-    size_t length = 0u;
-    size_t record = 0u;
-    uint32_t *ends;
-    int32_t encode = (argc == 3 && strcmp(argv[2], "--encode") == 0) ? 1 : 0;
-    if (argc != 2 && encode == 0) {
+    size_t len = 0, cap = 0;
+    int32_t encode = argc == 3 && !strcmp(argv[2], "--encode");
+    if (argc != 2 && !encode) {
         fprintf(stderr, "usage: %s TOKENIZER_JSON [--encode] < NUL-separated records\n", argv[0]);
         return 2;
     }
-    SparkTokenizerReset(&tokenizer);
-    memset(&configuration, 0, sizeof(configuration));
-    configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
-    configuration.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
-    configuration.tokenizer_json_path = argv[1];
-    if (SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) != SPARK_STATUS_OK ||
-        spark_split_read_all(&text, &length) == 0) {
+    SparkTokenizerReset(&tok);
+    cfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    cfg.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    cfg.tokenizer_json_path = argv[1];
+    if (SparkTokenizerLoadHuggingFaceJson(&tok, &cfg) || !spark_split_read_all(&text, &len, &cap)) {
         fprintf(stderr, "sparkpipe_split: cannot load %s or read input\n", argv[1]);
+        SparkTokenizerDestroy(&tok);
         return 1;
     }
-    ends = (uint32_t *)malloc((length + 1u) * sizeof(uint32_t));
-    if (ends == 0 || length > UINT32_MAX) {
-        free(ends);
-        free(text);
-        SparkTokenizerDestroy(&tokenizer);
+    size_t eb = (len + 1) * sizeof(uint32_t);
+    uint32_t *em = len <= UINT32_MAX ? split_map(eb) : 0;
+    if (!em) {
+        munmap(text, cap);
+        SparkTokenizerDestroy(&tok);
         return 1;
     }
-    ctx.tokenizer = &tokenizer;
-    ctx.ends = ends;
-    ctx.capacity = (uint32_t)length + 1u;
-    ctx.encode = encode;
-    while (record < length) {
-        size_t stop = record;
-        while (stop < length && text[stop] != '\0') {
-            stop += 1u;
-        }
-        spark_split_emit_record(&ctx, text + record, (uint32_t)(stop - record));
-        record = stop + 1u;
+    SplitCtx ctx = {&tok, em, (uint32_t)len + 1u, encode};
+    for (size_t r = 0; r < len; ) {
+        size_t s = r;
+        while (s < len && text[s])
+            ++s;
+        spark_split_emit_record(&ctx, text + r, s - r);
+        r = s + 1;
     }
-    free(ends);
-    free(text);
-    SparkTokenizerDestroy(&tokenizer);
+    munmap(em, eb);
+    munmap(text, cap);
+    SparkTokenizerDestroy(&tok);
     return 0;
 }

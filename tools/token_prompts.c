@@ -1,85 +1,93 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "sparkpipe/spark_json.h"
 #include "tools/token_prompts.h"
 
-static SparkStatus prompt_load_one(const SparkJsonDocument *document, int32_t object, SparkTokenPrompt *prompt)
+static void *prompt_map(size_t n)
 {
-	const int32_t name = SparkJsonFindObjectMember(document, object, "name");
-	const int32_t tokens = SparkJsonFindObjectMember(document, object, "prompt_token_ids");
-	char *text = 0;
-	uint32_t index;
-	int32_t element;
-	if (name < 0 || tokens < 0 || !SparkJsonTokenIsType(document, tokens, SPARK_JSON_TOKEN_ARRAY)) {
-		return SPARK_STATUS_PARSE_ERROR;
-	}
-	if (SparkJsonCopyString(document, name, &text) != SPARK_STATUS_OK ||
-		strlen(text) >= SPARK_TOKEN_PROMPT_NAME_BYTES) {
-		free(text);
-		return SPARK_STATUS_PARSE_ERROR;
-	}
-	snprintf(prompt->name, sizeof(prompt->name), "%s", text);
-	free(text);
-	prompt->count = SparkJsonGetArrayElementCount(document, tokens);
-	prompt->tokens = (uint32_t *)calloc(prompt->count != 0u ? prompt->count : 1u, sizeof(uint32_t));
-	if (prompt->tokens == 0 || prompt->count == 0u) {
-		return SPARK_STATUS_PARSE_ERROR;
-	}
-	element = SparkJsonGetArrayElementFirst(document, tokens);
-	for (index = 0u; index < prompt->count; index++) {
-		if (element < 0 || SparkJsonGetUInt32(document, element, &prompt->tokens[index]) != SPARK_STATUS_OK) {
-			return SPARK_STATUS_PARSE_ERROR;
+	void *m = mmap(0, n ? n : 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	return m == MAP_FAILED ? 0 : m;
+}
+
+static int32_t prompt_copy_name(const SparkJsonDocument *doc, int32_t idx, char *dst)
+{
+	if (!SparkJsonTokenIsType(doc, idx, SPARK_JSON_TOKEN_STRING))
+		return 0;
+	const SparkJsonToken *t = &doc->tokens[idx];
+	size_t len = (size_t)(t->end - t->start);
+	const char *src = doc->text + t->start;
+	size_t di = 0;
+	for (size_t si = 0; si < len; ) {
+		char c = src[si++];
+		if (c == '\\') {
+			static const char ki[] = "\"\\/bfnrt", ko[] = "\"\\/\b\f\n\r\t";
+			const char *h = (si < len && src[si]) ? strchr(ki, src[si++]) : 0;
+			if (!h)
+				return 0;
+			c = ko[h - ki];
 		}
-		element = SparkJsonGetArrayElementNext(document, tokens, element);
+		if (di + 1 >= SPARK_TOKEN_PROMPT_NAME_BYTES)
+			return 0;
+		dst[di++] = c;
+	}
+	dst[di] = 0;
+	return 1;
+}
+
+static SparkStatus prompt_load_one(const SparkJsonDocument *doc, int32_t obj, SparkTokenPrompt *p)
+{
+	int32_t name = SparkJsonFindObjectMember(doc, obj, "name");
+	int32_t toks = SparkJsonFindObjectMember(doc, obj, "prompt_token_ids");
+	if (name < 0 || !SparkJsonTokenIsType(doc, toks, SPARK_JSON_TOKEN_ARRAY) || !prompt_copy_name(doc, name, p->name))
+		return SPARK_STATUS_PARSE_ERROR;
+	p->count = SparkJsonGetArrayElementCount(doc, toks);
+	p->tokens = p->count ? prompt_map(p->count * sizeof(uint32_t)) : 0;
+	if (!p->tokens)
+		return SPARK_STATUS_PARSE_ERROR;
+	int32_t el = SparkJsonGetArrayElementFirst(doc, toks);
+	for (uint32_t i = 0; i < p->count; i++) {
+		if (el < 0 || SparkJsonGetUInt32(doc, el, &p->tokens[i]))
+			return SPARK_STATUS_PARSE_ERROR;
+		el = SparkJsonGetArrayElementNext(doc, toks, el);
 	}
 	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkTokenPromptsLoad(const char *path, SparkTokenPrompts *prompts)
 {
-	SparkJsonDocument document;
-	int32_t root;
-	int32_t list;
-	int32_t element;
-	SparkStatus status;
-	uint32_t index;
+	SparkJsonDocument doc;
 	memset(prompts, 0, sizeof(*prompts));
-	SparkJsonDocumentReset(&document);
-	status = SparkJsonLoadFile(path, &document);
-	if (status != SPARK_STATUS_OK) {
-		return status;
+	SparkJsonDocumentReset(&doc);
+	SparkStatus st = SparkJsonLoadFile(path, &doc);
+	if (st)
+		return st;
+	int32_t root = SparkJsonGetRootToken(&doc);
+	int32_t list = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "prompts") : -1;
+	prompts->count = SparkJsonTokenIsType(&doc, list, SPARK_JSON_TOKEN_ARRAY)
+		? SparkJsonGetArrayElementCount(&doc, list) : 0;
+	prompts->prompts = prompts->count ? prompt_map(prompts->count * sizeof(SparkTokenPrompt)) : 0;
+	st = prompts->prompts ? SPARK_STATUS_OK : SPARK_STATUS_PARSE_ERROR;
+	int32_t el = SparkJsonGetArrayElementFirst(&doc, list);
+	for (uint32_t i = 0; !st && i < prompts->count; i++) {
+		st = prompt_load_one(&doc, el, &prompts->prompts[i]);
+		el = SparkJsonGetArrayElementNext(&doc, list, el);
 	}
-	root = SparkJsonGetRootToken(&document);
-	list = root >= 0 ? SparkJsonFindObjectMember(&document, root, "prompts") : -1;
-	if (list < 0 || !SparkJsonTokenIsType(&document, list, SPARK_JSON_TOKEN_ARRAY)) {
-		status = SPARK_STATUS_PARSE_ERROR;
-	} else {
-		prompts->count = SparkJsonGetArrayElementCount(&document, list);
-		prompts->prompts = (SparkTokenPrompt *)calloc(
-			prompts->count != 0u ? prompts->count : 1u, sizeof(SparkTokenPrompt));
-		status = prompts->prompts != 0 && prompts->count != 0u ? SPARK_STATUS_OK : SPARK_STATUS_PARSE_ERROR;
-		element = SparkJsonGetArrayElementFirst(&document, list);
-		for (index = 0u; status == SPARK_STATUS_OK && index < prompts->count; index++) {
-			status = prompt_load_one(&document, element, &prompts->prompts[index]);
-			element = SparkJsonGetArrayElementNext(&document, list, element);
-		}
-	}
-	SparkJsonDocumentDestroy(&document);
-	if (status != SPARK_STATUS_OK) {
+	SparkJsonDocumentDestroy(&doc);
+	if (st) {
 		fprintf(stderr, "token_prompts: %s is not a {\"prompts\": [{\"name\", \"prompt_token_ids\"}]} file\n", path);
 		SparkTokenPromptsFree(prompts);
 	}
-	return status;
+	return st;
 }
 
 void SparkTokenPromptsFree(SparkTokenPrompts *prompts)
 {
-	uint32_t index;
-	for (index = 0u; prompts->prompts != 0 && index < prompts->count; index++) {
-		free(prompts->prompts[index].tokens);
-	}
-	free(prompts->prompts);
+	for (uint32_t i = 0; prompts->prompts && i < prompts->count; i++)
+		if (prompts->prompts[i].tokens)
+			munmap(prompts->prompts[i].tokens, prompts->prompts[i].count * sizeof(uint32_t));
+	if (prompts->prompts)
+		munmap(prompts->prompts, prompts->count * sizeof(SparkTokenPrompt));
 	memset(prompts, 0, sizeof(*prompts));
 }

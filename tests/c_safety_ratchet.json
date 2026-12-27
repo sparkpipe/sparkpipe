@@ -208,10 +208,6 @@
       "bare_int_types": 5,
       "hot_heap_allocs": 4
     },
-    "runtime/arena.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 3
-    },
     "runtime/device/device.c": {
       "bare_int_types": 6,
       "hot_heap_allocs": 32
@@ -428,17 +424,9 @@
       "bare_int_types": 122,
       "hot_heap_allocs": 0
     },
-    "tools/sparkpipe_split.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 3
-    },
     "tools/sparkpipe_tool_file.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 2
-    },
-    "tools/token_prompts.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 6
     },
     "tools/weightd_warm.c": {
       "bare_int_types": 28,
