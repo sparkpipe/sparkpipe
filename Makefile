@@ -525,6 +525,7 @@ TEST_NAMES := \
     test_kv_geometry \
     test_mma_fragment_mapping \
     test_weight_codec \
+    test_f8c12_codec \
     test_stage_kv_layout_digest \
     test_stage_kv_binding \
     test_stage_kv_pool_resize \
@@ -2407,6 +2408,9 @@ build/test_orchestrator: tests/test_orchestrator.c $(TEST_SUPPORT_OBJECT) $(TEST
 
 build/test_weight_codec: tests/test_weight_codec.c include/sparkpipe/spark_weight_codec.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_f8c12_codec: tests/test_f8c12_codec.c src/spark_f8c12_codec.c include/sparkpipe/spark_f8c12_codec.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_f8c12_codec.c src/spark_f8c12_codec.c $(LDFLAGS) $(LDLIBS) -o $@
 
 TEST_EXCLUDE ?=
 

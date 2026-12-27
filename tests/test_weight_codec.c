@@ -20,7 +20,8 @@ static void SparkTestCodecCases(void)
 		{SPARK_WEIGHT_CODEC_INT8,8u,SPARK_WEIGHT_SCALE_ENCODING_F32,128u},
 		{SPARK_WEIGHT_CODEC_FP8_E4M3,8u,SPARK_WEIGHT_SCALE_ENCODING_F32,128u},
 		{SPARK_WEIGHT_CODEC_NVFP4_E2M1,4u,SPARK_WEIGHT_SCALE_ENCODING_UE4M3_F32_GLOBAL,16u},
-		{SPARK_WEIGHT_CODEC_MXFP4_E2M1,4u,SPARK_WEIGHT_SCALE_ENCODING_E8M0,32u}
+		{SPARK_WEIGHT_CODEC_MXFP4_E2M1,4u,SPARK_WEIGHT_SCALE_ENCODING_E8M0,32u},
+		{SPARK_WEIGHT_CODEC_F8C12,12u,SPARK_WEIGHT_SCALE_ENCODING_NONE,0u}
 	};
 	uint32_t index;
 	for ( index = 0u; index < sizeof(cases) / sizeof(cases[0]); ++index )
@@ -40,6 +41,8 @@ static void SparkTestByteGeometry(void)
 	assert(SparkWeightCodecPayloadBytes(SPARK_WEIGHT_CODEC_INT7,2u,128u) == 224u);
 	assert(SparkWeightCodecPayloadBytes(SPARK_WEIGHT_CODEC_INT8,2u,128u) == 256u);
 	assert(SparkWeightCodecPayloadBytes(SPARK_WEIGHT_CODEC_NVFP4_E2M1,2u,128u) == 128u);
+	assert(SparkWeightCodecPayloadBytes(SPARK_WEIGHT_CODEC_F8C12,2u,128u) == 384u);
+	assert(SparkWeightCodecScaleBytes(SPARK_WEIGHT_CODEC_F8C12,3u,2u,128u) == 0u);
 	assert(SparkWeightCodecScaleBytes(SPARK_WEIGHT_CODEC_INT6,3u,2u,128u) == 96u);
 	assert(SparkWeightCodecScaleBytes(SPARK_WEIGHT_CODEC_INT7,3u,2u,128u) == 24u);
 	assert(SparkWeightCodecScaleBytes(SPARK_WEIGHT_CODEC_NVFP4_E2M1,3u,2u,128u) == 60u);
