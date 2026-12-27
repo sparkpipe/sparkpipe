@@ -575,7 +575,10 @@ import "stdlib/nvfp_mma.skl2";
 }
 @export macro block_reduce_sum_small(WARPS, val, s_red, wid, lane, out_sum) {
     reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(s_red, wid, ws_); }
-    barrier(); reg f32 acc_ = lds32(s_red, 0) + lds32(s_red, 1); if constexpr (WARPS == 4) { acc_ = acc_ + lds32(s_red, 2) + lds32(s_red, 3); }
+    barrier();
+    reg f32 acc_ = 0.0f;
+    if constexpr (WARPS == 4) { reg f32x4 v_ = lds128(s_red, 0); acc_ = ((v_[0] + v_[1]) + v_[2]) + v_[3]; }
+    else { reg u32x2 v_ = lds64(s_red, 0); acc_ = u32_as_f32(v_[0]) + u32_as_f32(v_[1]); }
     barrier(); out_sum = acc_;
 }
 @export macro draft_subwarp16_rank_prob(val, lane, out_rank, out_pnorm, out_before) {
@@ -918,8 +921,7 @@ macro warp_sig_load(IS_BF16, logits, idx, out_s) {
 }
 @export macro warp_gqa128_spill_smem(s_m, s_l, s_o, wid, lane, rmax, rsum, a0, a1, a2, a3) {
     if (lane == 0) { sts32(s_m, wid, rmax); sts32(s_l, wid, rsum); }
-    reg u32 _ob = (wid << 7) + (lane << 2);
-    sts32(s_o, _ob, a0); sts32(s_o, _ob + 1, a1); sts32(s_o, _ob + 2, a2); sts32(s_o, _ob + 3, a3);
+    sts128(s_o, (wid << 7) + (lane << 2), pack_f32x4(a0, a1, a2, a3));
     barrier();
 }
 @export macro active_expert_bounds_or_exit(active_idx, active_experts, experts, group_row_offset, group, start, end) { if (active_idx >= ldg32_persist(ptr_add(active_experts, experts, 4))) { preexit(); return; } group = ldg32_persist(ptr_add(active_experts, active_idx, 4)); start = ldg32_persist(ptr_add(group_row_offset, group, 4)); end = ldg32_persist(ptr_add(group_row_offset, group + 1, 4)); if (start >= end) { preexit(); return; } }

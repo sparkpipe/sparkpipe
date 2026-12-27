@@ -128,25 +128,24 @@ macro g4f_gqa_merge(HD, s_ml, s_o, ms, acc) {
         sts32(s_ml, 8 + wid_, ms[1]);
     }
     unroll (u_ = 0..(HD / 128)) {
-        sts128(s_o, wid_ * HD + lane_ * (HD / 32) + (u_ << 2), pack_f32x4(
-            acc[u_ << 2], acc[(u_ << 2) + 1], acc[(u_ << 2) + 2], acc[(u_ << 2) + 3]));
+        sts128_f4(s_o, wid_ * HD + lane_ * (HD / 32) + (u_ << 2), acc, u_ << 2);
     }
     barrier();
     if (wid_ == 0) {
+        reg f32x4 mv_[2];
+        reg f32x4 lv_[2];
         reg f32 gm_ = u32_as_f32(0xFF800000);
-        unroll (w_ = 0..8) {
-            gm_ = maxf(gm_, lds32(s_ml, w_));
-        }
+        smem_ml8_load(s_ml, s_ml, 8, mv_, lv_, gm_);
         reg f32 gl_ = 0.0f;
         unroll (i_ = 0..(HD / 32)) {
             acc[i_] = 0.0f;
         }
         if (f32_as_u32(gm_) != 0xFF800000) {
             unroll (w_ = 0..8) {
-                reg f32 wm_ = lds32(s_ml, w_);
+                reg f32 wm_ = mv_[w_ >> 2][w_ & 3];
                 reg f32 sc_ = (f32_as_u32(wm_) != 0xFF800000)
                     ? exp2_ftz((wm_ - gm_) * 1.4426950408889634f) : 0.0f;
-                gl_ = fma(lds32(s_ml, 8 + w_), sc_, gl_);
+                gl_ = fma(lv_[w_ >> 2][w_ & 3], sc_, gl_);
                 g4f_gqa_wadd(HD, s_o, w_, sc_, acc);
             }
         }
@@ -157,9 +156,7 @@ macro g4f_gqa_merge(HD, s_ml, s_o, ms, acc) {
 
 macro g4f_store_part(HD, dst, ms, acc, lane) {
     unroll (i_ = 0..(HD / 128)) {
-        stg128(ptr_add(dst, (lane * (HD / 32) + (i_ << 2)), 4), pack_u32x4(
-            f32_as_u32(acc[i_ << 2]), f32_as_u32(acc[(i_ << 2) + 1]),
-            f32_as_u32(acc[(i_ << 2) + 2]), f32_as_u32(acc[(i_ << 2) + 3])));
+        stg128_f4(dst, lane * (HD / 32) + (i_ << 2), acc, i_ << 2);
     }
     if (lane == 0) {
         stg64(ptr_add(dst, HD, 4), pack_u32x2(f32_as_u32(ms[0]), f32_as_u32(ms[1])));

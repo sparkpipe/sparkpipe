@@ -513,14 +513,19 @@ macro mx4_dot32(acc, sc, wv, ap) {
     reg f32 _s_sc = sc; nvfp_half(acc, _s_sc, wv[0], wv[1], ap); nvfp_half(acc, _s_sc, wv[2], wv[3], ptr_add(ap, 2, 16)); }
 macro fp8_sm_dot(acc, sc, vw, s_act, off) {
     reg f32 p_ = 0.0f;
-    unroll (h_ = 0..4) {
-        reg u32x2 av_ = lds64(s_act, off + (h_ << 1)); reg f32x4 d_ = cvt_e4m3x4_f32x4(vw[h_]);
-        p_ = fma(d_[0], bf16_lo(av_[0]), p_); p_ = fma(d_[1], bf16_hi(av_[0]), p_); p_ = fma(d_[2], bf16_lo(av_[1]), p_); p_ = fma(d_[3], bf16_hi(av_[1]), p_); }
+    unroll (h_ = 0..2) {
+        reg u32x4 av_ = lds128(s_act, off + (h_ << 2));
+        unroll (j_ = 0..2) {
+            reg f32x4 d_ = cvt_e4m3x4_f32x4(vw[h_ * 2 + j_]);
+            p_ = fma(d_[0], bf16_lo(av_[j_ * 2]), p_); p_ = fma(d_[1], bf16_hi(av_[j_ * 2]), p_);
+            p_ = fma(d_[2], bf16_lo(av_[j_ * 2 + 1]), p_); p_ = fma(d_[3], bf16_hi(av_[j_ * 2 + 1]), p_); } }
     acc = fma(sc, p_, acc); }
 macro nv4_sm_half(acc, sc, w0, w1, s_buf, off) {
     reg f32 p_ = 0.0f;
-    unroll (k_ = 0..4) { reg u32 a_ = lds32(s_buf, off + k_); reg f32x2 d_ = cvt_e2m1x2_f32x2(w0 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_), p_); p_ = fma(d_.y, bf16_hi(a_), p_); }
-    unroll (k_ = 0..4) { reg u32 a_ = lds32(s_buf, off + 4 + k_); reg f32x2 d_ = cvt_e2m1x2_f32x2(w1 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_), p_); p_ = fma(d_.y, bf16_hi(a_), p_); }
+    reg u32x4 a_ = lds128(s_buf, off);
+    unroll (k_ = 0..4) { reg f32x2 d_ = cvt_e2m1x2_f32x2(w0 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_[k_]), p_); p_ = fma(d_.y, bf16_hi(a_[k_]), p_); }
+    a_ = lds128(s_buf, off + 4);
+    unroll (k_ = 0..4) { reg f32x2 d_ = cvt_e2m1x2_f32x2(w1 >> (k_ << 3)); p_ = fma(d_.x, bf16_lo(a_[k_]), p_); p_ = fma(d_.y, bf16_hi(a_[k_]), p_); }
     acc = fma(sc, p_, acc); }
 macro moe_cell_skinny_loop(BATCH, base, tile_stride, t0, t1, sub, act, srow, in_dim, cnt, acc) {
     unroll (r = 0..BATCH) { acc[r] = 0.0f; }
@@ -758,7 +763,7 @@ macro g5n_sh_w1_sub(C, CLAMP, SUB_R, shared_w1, shared_s1, act, out_bf16, partia
             if (r < sub_cnt && lane == 0) { sts32(partial, (r << 5) + (oc << 4) + wid, su0); sts32(partial, (r << 5) + (oc << 4) + 8 + wid, sg0); } } }
     barrier();
     if (tid < (sub_cnt << 1)) {
-        reg u32 orow = tid >> 1; reg u32 oc = tid & 1; reg f32 tu = 0.0f; reg f32 tg = 0.0f; unroll (w = 0..8) { tu = tu + lds32(partial, (orow << 5) + (oc << 4) + w); tg = tg + lds32(partial, (orow << 5) + (oc << 4) + 8 + w); }
+        reg u32 orow = tid >> 1; reg u32 oc = tid & 1; reg u32 po = (orow << 5) + (oc << 4); reg f32 tu = 0.0f; reg f32 tg = 0.0f; smem_sum8_f32(partial, po, tu); smem_sum8_f32(partial, po + 8, tg);
         reg f32 ov = 0.0f; moe_act_pair_f32(CLAMP, tg, tu, ov); stg16(ptr_add(ptr_add(out_bf16, r_base + orow, inter << 1), ch0 + oc, 2), f32_to_bf16(ov)); } }
 macro moe_g5n_shared_w1_2col(C, CLAMP, MAX_R, shared_w1, shared_s1, act, out_bf16, partial, hidden, inter, ch0, r0, cnt, tid, wid, lane) {
     if constexpr (MAX_R <= 4) { g5n_sh_w1_sub(C, CLAMP, MAX_R, shared_w1, shared_s1, act, out_bf16, partial, hidden, inter, ch0, r0, cnt, tid, wid, lane); }

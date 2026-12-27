@@ -136,7 +136,7 @@ macro skinny_multi_sel4(multi, part, o0, o1, o2, o3, v0, v1, v2, v3) {
     ureg u64 w_base = ptr_add(param_u64(args, 0), neuron, row_bytes); ureg u64 a_base = ptr_add(param_u64(args, 8), row, row_bytes); reg f32 acc = 0.0f;
     skinny_bf16_loop(2, w_base, a_base, in_dim, acc); acc = warp_sum(acc); if (sub == 0) { sts32(partial, wid, acc); } barrier();
     if (wid == 0 && sub == 0 && row < rows) {
-        reg f32 total = 0.0f; unroll (w = 0..8) { total = total + lds32(partial, w); } skinny_store_out(param_u64(args, 24), param_u64(args, 16), row, param_u32(args, 172), param_u32(args, 176) + neuron, total); } preexit();
+        reg f32 total = 0.0f; smem_sum8_f32(partial, 0, total); skinny_store_out(param_u64(args, 24), param_u64(args, 16), row, param_u32(args, 172), param_u32(args, 176) + neuron, total); } preexit();
 }
 @pdl @concept(linear) template kernel[BLOCK256, REGS] k3_shared_w1_situ_skinny_tpl<RG, REGS>(global u32* weight, global u32* activation, global u32* output_bf16, u32 rows, u32 hidden, u32 channels, f32 beta, f32 lin_beta) {
     shared f32 partial[8 * 2 * RG]; acqbulk(); ureg u32 c0 = ctaid_x(); ureg u32 base_row = ctaid_y() * RG; ureg u32 count = (base_row < rows) ? ((rows - base_row < RG) ? (rows - base_row) : RG) : 0;
@@ -165,7 +165,7 @@ instantiate k3_shared_w1_situ_skinny_tpl<16, 40> as k3_shared_w1_situ_skinny_r16
 macro staged_gate_norm_row(HEADS, ROUND_NORM, primary, gate, row, within, half_id, w_in_h, lane, nw, eps, s_wsum, s_in, r) {
     unroll (h0 = 0..(HEADS / 2)) {
         reg u32 h = (h0 << 1) + half_id; reg u32 idx = (row * HEADS + h) * 128 + within; reg f32 v = bf16_lo(ldg16_persist(ptr_add(primary, idx, 2))); reg f32 sq = warp_sum(v * v);
-        if (lane == 0) { sts32(s_wsum, (half_id << 2) + w_in_h, sq); } barrier(); reg f32 sm = lds32(s_wsum, half_id << 2) + lds32(s_wsum, (half_id << 2) + 1) + lds32(s_wsum, (half_id << 2) + 2) + lds32(s_wsum, (half_id << 2) + 3);
+        if (lane == 0) { sts32(s_wsum, (half_id << 2) + w_in_h, sq); } barrier(); reg f32x4 ws_ = lds128(s_wsum, half_id << 2); reg f32 sm = ((ws_[0] + ws_[1]) + ws_[2]) + ws_[3];
         reg f32 sc = 0.0f; rsqrt_exact_div(sm, 128.0f, eps, sc); reg f32 nrm = (v * sc) * nw; if constexpr (ROUND_NORM == 1) { nrm = bf16_lo(f32_to_bf16(nrm)); } reg f32 sg = 0.0f;
         sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(gate, idx, 2))), sg); reg u32 out16 = f32_to_bf16(nrm * sg); reg u32 other = shfl_xor(out16, 1);
         if ((within & 1) == 0) { sts32(s_in, r * (HEADS * 64) + (h << 6) + (within >> 1), pack_u16x2(out16, other)); } barrier(); }
@@ -341,11 +341,12 @@ instantiate glm52_low_rank_gate_down_tpl<1, 48> as glm52_low_rank_gate_down_r1; 
     shared f32 s_fac[TILE_R * 16]; acqbulk(); reg u32 tid = tid_x(); reg u32 idx = ctaid_x() * BLOCK256 + tid; reg u32 r0 = ctaid_y() * TILE_R; reg u32 cnt = (r0 < rows) ? ((rows - r0 < TILE_R) ? (rows - r0) : TILE_R) : 0;
     if (cnt == 0) { preexit(); return; } if (tid < (cnt << 4)) { sts32(s_fac, tid, u32_as_f32(ldg32_persist(ptr_add(bottleneck, ((r0 + (tid >> 4)) << 4) + (tid & 15), 4)))); } barrier();
     if (idx < dim) {
-        reg u32x4 u0 = ldg128_persist(ptr_add(up_bf16, idx << 1, 16)); reg u32x4 u1 = ldg128_persist(ptr_add(up_bf16, (idx << 1) + 1, 16));
+        reg u32x4 uv[2]; uv[0] = ldg128_persist(ptr_add(up_bf16, idx << 1, 16)); uv[1] = ldg128_persist(ptr_add(up_bf16, (idx << 1) + 1, 16));
         unroll (r = 0..TILE_R) {
             if (r < cnt) {
-                reg f32 g = 0.0f; unroll (k = 0..4) { g = fma(lds32(s_fac, (r << 4) + k * 2), bf16_lo(u0[k]), g); g = fma(lds32(s_fac, (r << 4) + k * 2 + 1), bf16_hi(u0[k]), g); }
-                unroll (k = 0..4) { g = fma(lds32(s_fac, (r << 4) + 8 + k * 2), bf16_lo(u1[k]), g); g = fma(lds32(s_fac, (r << 4) + 8 + k * 2 + 1), bf16_hi(u1[k]), g); } reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(f32_to_bf16(g)), sg);
+                reg f32 g = 0.0f;
+                unroll (h = 0..4) { reg f32x4 fv = lds128(s_fac, (r << 4) + (h << 2)); unroll (j = 0..2) { reg u32 uw = uv[h >> 1][((h & 1) << 1) + j]; g = fma(fv[j * 2], bf16_lo(uw), g); g = fma(fv[j * 2 + 1], bf16_hi(uw), g); } }
+                reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(f32_to_bf16(g)), sg);
                 reg u64 pos = ptr_add(rows_bf16, (r0 + r) * dim + idx, 2); stg16(pos, f32_to_bf16(bf16_lo(ldg16_stream(pos)) * sg)); } } }
     preexit();
 }

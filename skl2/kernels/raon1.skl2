@@ -122,8 +122,7 @@ macro r1_mhc_helmert_e(mhc_param, row, lane, sh_mhc, out_res) {
     if (wid == 0) { r1_mhc_load_tz(z_bf16, mhc_param, row, inv_flat, lane, sh_mhc, out_post); }
     barrier();
     if (wid == 0) { r1_mhc_helmert_e(mhc_param, row, lane, sh_mhc, out_res); }
-    reg f32 p[4];
-    unroll (i = 0..4) { p[i] = lds32(sh_mhc, i); }
+    reg f32x4 p = lds128(sh_mhc, 0);
     reg f32 sq_agg = 0.0f;
     reg u64 sp = ptr_add(streams_bf16, sbase, 16);
     for (reg u32 c = tid; c < vec8; c += 256) {
@@ -173,7 +172,7 @@ macro r1_mhc_helmert_e(mhc_param, row, lane, sh_mhc, out_res) {
         reg u32x4 s[4]; unroll (i = 0..4) { s[i] = ldg128_stream(ptr_add(st_p, i * vec8 + c, 16)); }
         unroll (os = 0..4) {
             reg f32 ps = lds32(sp, os);
-            reg f32 r[4]; unroll (i = 0..4) { r[i] = lds32(sr, (os << 2) + i); }
+            reg f32x4 r = lds128(sr, os << 2);
             reg u32x4 ov;
             unroll (k = 0..4) {
                 reg f32 lo = r[0] * bf16_lo(s[0][k]);
@@ -491,18 +490,19 @@ instantiate raon1_mla_head_proj_tpl<1, 512, 128, 512, 16, 4, 7, 4, 8> as raon1_m
 macro r1_mla_warp_merge(sh_m, sh_l, sh_o, wid, lane, tid, rmax, rsum, acc, out_gm, out_gl, out_s0, out_s1) {
     if (lane == 0) { sts32(sh_m, wid, rmax); sts32(sh_l, wid, rsum); }
     reg u32 base = (wid << 9) + (lane << 3);
-    unroll (u = 0..8) {
-        sts32(sh_o, base + u, acc[u]);
-        sts32(sh_o, base + 256 + u, acc[8 + u]);
+    unroll (h = 0..2) {
+        sts128_f4(sh_o, base + (h << 2), acc, h * 4);
+        sts128_f4(sh_o, base + 256 + (h << 2), acc, 8 + h * 4);
     }
     barrier();
+    reg f32x4 mv[2]; reg f32x4 lv[2];
     out_gm = u32_as_f32(R1_NEG_INF);
-    unroll (w = 0..8) { out_gm = maxf(out_gm, lds32(sh_m, w)); }
+    smem_ml8_load(sh_m, sh_l, 0, mv, lv, out_gm);
     out_gl = 0.0f; out_s0 = 0.0f; out_s1 = 0.0f;
     unroll (w = 0..8) {
-        reg f32 lw = lds32(sh_l, w);
+        reg f32 lw = lv[w >> 2][w & 3];
         if (lw > 0.0f) {
-            reg f32 sc = exp2_ftz((lds32(sh_m, w) - out_gm) * R1_LOG2E);
+            reg f32 sc = exp2_ftz((mv[w >> 2][w & 3] - out_gm) * R1_LOG2E);
             out_gl = fma(lw, sc, out_gl);
             reg u32 wo = (w << 9) + tid;
             out_s0 = fma(lds32(sh_o, wo), sc, out_s0);
