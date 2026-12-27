@@ -1,8 +1,4 @@
 {
-  "limits": {
-    "bare_int_types": 0,
-    "hot_heap_allocs": 0
-  },
   "files": {
     "cache/kv_page_cache.c": {
       "bare_int_types": 27,
@@ -244,10 +240,6 @@
       "bare_int_types": 42,
       "hot_heap_allocs": 24
     },
-    "runtime/device/program.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 16
-    },
     "runtime/filesystem.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
@@ -416,10 +408,6 @@
       "bare_int_types": 5,
       "hot_heap_allocs": 50
     },
-    "tools/sparkpipe_pack_nemotron_sigma.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 9
-    },
     "tools/sparkpipe_pack_qwen4.h": {
       "bare_int_types": 3,
       "hot_heap_allocs": 57
@@ -444,5 +432,9 @@
       "bare_int_types": 28,
       "hot_heap_allocs": 7
     }
+  },
+  "limits": {
+    "bare_int_types": 0,
+    "hot_heap_allocs": 0
   }
 }

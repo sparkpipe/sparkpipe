@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "sparkpipe/spark_error_site.h"
 #include "runtime/device/device_backend.h"
@@ -11,29 +12,34 @@
 #define PROGRAM_DIGEST_SEED 1469598103934665603ull
 #define PROGRAM_DIGEST_PRIME 1099511628211ull
 
-uint64_t SparkDeviceTransformApply(const SparkDeviceTransform *transform, uint64_t value, uint32_t *fits)
+static void *ProgramMap(size_t n)
+{
+	void *p = n ? mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : 0;
+	return p == MAP_FAILED ? 0 : p;
+}
+
+static void ProgramUnmap(const void *p, size_t n)
+{
+	if (p && n)
+		(void)munmap((void *)(uintptr_t)p, n);
+}
+
+uint64_t SparkDeviceTransformApply(const SparkDeviceTransform *t, uint64_t value, uint32_t *fits)
 {
 	__int128 total;
 	*fits = 1u;
-	if (transform == 0 || transform->divide == 0u) {
+	if (!t || !t->divide)
 		return value;
-	}
-	if (__builtin_mul_overflow((__int128)value, (__int128)transform->multiply, &total) ||
-		__builtin_add_overflow(total, (__int128)transform->add, &total)) {
+	if (__builtin_mul_overflow((__int128)value, (__int128)t->multiply, &total) ||
+			__builtin_add_overflow(total, (__int128)t->add, &total) ||
+			total < 0 || __builtin_add_overflow(total, (__int128)t->divide - 1, &total)) {
 		*fits = 0u;
 		return 0u;
 	}
-	if (total < 0 || __builtin_add_overflow(total, (__int128)transform->divide - 1, &total)) {
-		*fits = 0u;
-		return 0u;
-	}
-	total /= (__int128)transform->divide;
-	if (__builtin_mul_overflow(total, (__int128)transform->scale, &total) ||
-		__builtin_add_overflow(total, (__int128)transform->offset, &total)) {
-		*fits = 0u;
-		return 0u;
-	}
-	if (total < 0 || total > (__int128)UINT64_MAX) {
+	total /= (__int128)t->divide;
+	if (__builtin_mul_overflow(total, (__int128)t->scale, &total) ||
+			__builtin_add_overflow(total, (__int128)t->offset, &total) ||
+			total < 0 || total > (__int128)UINT64_MAX) {
 		*fits = 0u;
 		return 0u;
 	}
@@ -41,153 +47,103 @@ uint64_t SparkDeviceTransformApply(const SparkDeviceTransform *transform, uint64
 }
 
 static SparkStatus ProgramRoom(
-	const SparkDeviceProgram *program,
-	void **items,
-	uint32_t *capacity,
-	uint32_t count,
-	size_t item_bytes)
+	const SparkDeviceProgram *p, void **items, uint32_t *cap, uint32_t count, size_t elem)
 {
-	void *grown;
-	if (count < *capacity) {
+	if (count < *cap)
 		return SPARK_STATUS_OK;
-	}
-	if (*capacity > UINT32_MAX - PROGRAM_GROWTH ||
-		(item_bytes != 0u && (size_t)(*capacity + PROGRAM_GROWTH) > SIZE_MAX / item_bytes)) {
+	if (*cap > UINT32_MAX - PROGRAM_GROWTH || (elem && (size_t)(*cap + PROGRAM_GROWTH) > SIZE_MAX / elem))
 		return SparkDeviceRecordError(
-			SPARK_STATUS_CAPACITY_EXCEEDED, "program_append", program->name, 0,
-			"out of host memory for the program");
-	}
-	grown = realloc(*items, (size_t)(*capacity + PROGRAM_GROWTH) * item_bytes);
-	if (grown == 0) {
+			SPARK_STATUS_CAPACITY_EXCEEDED, "program_append", p->name, 0, "out of host memory for the program");
+	size_t old_b = (size_t)(*cap) * elem, new_b = (size_t)(*cap + PROGRAM_GROWTH) * elem;
+	void *grown = ProgramMap(new_b);
+	if (!grown)
 		return SparkDeviceRecordError(
-			SPARK_STATUS_CAPACITY_EXCEEDED, "program_append", program->name, 0,
-			"out of host memory for the program");
+			SPARK_STATUS_CAPACITY_EXCEEDED, "program_append", p->name, 0, "out of host memory for the program");
+	if (*items && old_b) {
+		memcpy(grown, *items, old_b);
+		ProgramUnmap(*items, old_b);
 	}
 	*items = grown;
-	*capacity += PROGRAM_GROWTH;
+	*cap += PROGRAM_GROWTH;
 	return SPARK_STATUS_OK;
 }
 
 SparkDeviceRange SparkDeviceNodeRange(const SparkDeviceNode *node, uint32_t which)
 {
-	SparkDeviceRange range;
-	range.buffer = &node->buffers[which];
-	range.offset = node->offsets[which];
-	return range;
+	return (SparkDeviceRange){&node->buffers[which], node->offsets[which]};
 }
 
-static SparkStatus ProgramCopyLaunch(SparkDeviceNode *node, const char *operation, const char *owner)
+static SparkStatus ProgramCopyLaunch(SparkDeviceNode *n, const char *op, const char *owner)
 {
-	const uint32_t count = node->launch.binding_count;
-	void *constants = 0;
-	SparkDeviceBinding *bindings = 0;
-	SparkDeviceBuffer *buffers = 0;
-	uint32_t alloc_fail = 0u;
-	uint32_t index;
-	if (node->launch.constant_bytes != 0u) {
-		constants = malloc(node->launch.constant_bytes);
-		alloc_fail |= constants == 0 ? 1u : 0u;
-	}
-	if (count != 0u) {
-		bindings = (SparkDeviceBinding *)calloc(count, sizeof(*bindings));
-		buffers = (SparkDeviceBuffer *)calloc(count, sizeof(*buffers));
-		alloc_fail |= (bindings == 0 || buffers == 0) ? 1u : 0u;
-	}
-	if (alloc_fail != 0u) {
-		free(constants);
-		free(bindings);
-		free(buffers);
+	uint32_t count = n->launch.binding_count, cbytes = n->launch.constant_bytes;
+	size_t bbytes = (size_t)count * sizeof(SparkDeviceBinding);
+	size_t total = bbytes + (size_t)count * sizeof(SparkDeviceBuffer) + cbytes;
+	uint8_t *slab = ProgramMap(total);
+	if (total && !slab)
 		return SparkDeviceRecordError(
-			SPARK_STATUS_CAPACITY_EXCEEDED, operation, owner, 0,
-			"out of host memory for a recorded launch");
+			SPARK_STATUS_CAPACITY_EXCEEDED, op, owner, 0, "out of host memory for a recorded launch");
+	SparkDeviceBinding *bindings = count ? (SparkDeviceBinding *)(void *)slab : 0;
+	SparkDeviceBuffer *buffers = count ? (SparkDeviceBuffer *)(void *)(slab + bbytes) : 0;
+	void *constants = cbytes ? slab + total - cbytes : 0;
+	if (constants)
+		memcpy(constants, n->launch.constants, cbytes);
+	for (uint32_t i = 0u; i < count; i++) {
+		bindings[i] = n->launch.bindings[i];
+		buffers[i] = *n->launch.bindings[i].range.buffer;
+		bindings[i].range.buffer = &buffers[i];
 	}
-	if (constants != 0) {
-		memcpy(constants, node->launch.constants, node->launch.constant_bytes);
-	}
-	for (index = 0u; index < count; index++) {
-		bindings[index] = node->launch.bindings[index];
-		buffers[index] = *node->launch.bindings[index].range.buffer;
-		bindings[index].range.buffer = &buffers[index];
-	}
-	node->launch.constants = constants;
-	node->launch.bindings = bindings;
-	node->binding_buffers = buffers;
+	n->launch.constants = constants;
+	n->launch.bindings = bindings;
+	n->binding_buffers = buffers;
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkDeviceProgramAppend(
-	SparkDeviceProgram *program,
-	const SparkDeviceNode *node,
-	const char *operation)
+SparkStatus SparkDeviceProgramAppend(SparkDeviceProgram *p, const SparkDeviceNode *n, const char *op)
 {
-	SparkDeviceNode *stored;
-	SparkStatus status = ProgramRoom(
-		program, (void **)&program->nodes, &program->node_capacity,
-		program->node_count, sizeof(*program->nodes));
-	if (status == SPARK_STATUS_OK && node->kind == SPARK_DEVICE_NODE_RECORD) {
-		status = ProgramRoom(
-			program, (void **)&program->records, &program->record_capacity,
-			program->record_count, sizeof(*program->records));
-	}
+	SparkStatus status = ProgramRoom(p, (void **)&p->nodes, &p->node_capacity, p->node_count, sizeof(*p->nodes));
+	if (status == SPARK_STATUS_OK && n->kind == SPARK_DEVICE_NODE_RECORD)
+		status = ProgramRoom(p, (void **)&p->records, &p->record_capacity, p->record_count, sizeof(*p->records));
 	if (status != SPARK_STATUS_OK) {
-		program->broken = 1u;
+		p->broken = 1u;
 		SPARK_FAIL(status);
 	}
-	if (node->kind == SPARK_DEVICE_NODE_RECORD) {
-		program->records[program->record_count++] = program->node_count;
-	}
-	stored = &program->nodes[program->node_count];
-	*stored = *node;
-	if (node->kind == SPARK_DEVICE_NODE_LAUNCH) {
-		status = ProgramCopyLaunch(stored, operation, program->name);
+	if (n->kind == SPARK_DEVICE_NODE_RECORD)
+		p->records[p->record_count++] = p->node_count;
+	SparkDeviceNode *stored = &p->nodes[p->node_count];
+	*stored = *n;
+	if (n->kind == SPARK_DEVICE_NODE_LAUNCH) {
+		status = ProgramCopyLaunch(stored, op, p->name);
 		if (status != SPARK_STATUS_OK) {
-			program->broken = 1u;
+			p->broken = 1u;
 			SPARK_FAIL(status);
 		}
-		program->kernels++;
-		if (node->launch.constant_bytes > program->scratch_bytes) {
-			program->scratch_bytes = node->launch.constant_bytes;
-		}
+		p->kernels++;
+		if (n->launch.constant_bytes > p->scratch_bytes)
+			p->scratch_bytes = n->launch.constant_bytes;
 	}
-	program->node_count++;
+	p->node_count++;
 	return SPARK_STATUS_OK;
 }
 
 static SparkStatus ProgramRefuse(const char *owner, const char *text)
 {
-	const SparkStatus status = SparkDeviceRecordError(
-		SPARK_STATUS_INVALID_ARGUMENT, "program_patch", owner, 0, text);
+	SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT, "program_patch", owner, 0, text);
 	SPARK_FAIL(status);
 }
 
-static uint32_t ProgramWidth(uint32_t bytes)
-{
-	if (bytes == 1u || bytes == 2u) {
-		return 1u;
-	}
-	return (bytes == 4u || bytes == 8u) ? 1u : 0u;
-}
-
 SparkStatus SparkDeviceProgramPlace(
-	SparkDeviceProgram *program,
-	const SparkDevicePatch *patch,
-	SparkDevicePlace *place,
-	const char *owner)
+	SparkDeviceProgram *p, const SparkDevicePatch *patch, SparkDevicePlace *place, const char *owner)
 {
-	const SparkDeviceNode *node = program->node_count != 0u ? &program->nodes[program->node_count - 1u] : 0;
-	uint32_t in_constants;
-	if (node == 0 || node->kind != SPARK_DEVICE_NODE_LAUNCH) {
-		return ProgramRefuse(
-			owner,
+	const SparkDeviceNode *n = p->node_count ? &p->nodes[p->node_count - 1u] : 0;
+	if (!n || n->kind != SPARK_DEVICE_NODE_LAUNCH)
+		return ProgramRefuse(owner,
 			"a patch follows the kernel launch it changes, and the queue's last recorded operation is no launch");
-	}
-	place->node = program->node_count - 1u;
+	place->node = p->node_count - 1u;
 	if (patch->target == SPARK_DEVICE_PROGRAM_TARGET_ARGUMENT) {
-		if (node->kernel->info.parameters == 0 || patch->argument >= node->kernel->info.parameter_count) {
-			return ProgramRefuse(node->kernel->name, "the patched argument is not one of the kernel's parameters");
-		}
-		place->offset = node->kernel->info.parameters[patch->argument].offset;
-		place->bytes = node->kernel->info.parameters[patch->argument].bytes;
+		if (!n->kernel->info.parameters || patch->argument >= n->kernel->info.parameter_count)
+			return ProgramRefuse(n->kernel->name, "the patched argument is not one of the kernel's parameters");
+		place->offset = n->kernel->info.parameters[patch->argument].offset;
+		place->bytes = n->kernel->info.parameters[patch->argument].bytes;
 	} else if (patch->target == SPARK_DEVICE_PROGRAM_TARGET_CONSTANT) {
 		place->offset = patch->offset;
 		place->bytes = patch->bytes;
@@ -195,208 +151,178 @@ SparkStatus SparkDeviceProgramPlace(
 		place->offset = 0u;
 		place->bytes = 4u;
 	}
-	in_constants = (patch->target == SPARK_DEVICE_PROGRAM_TARGET_ARGUMENT ||
+	uint32_t w = place->bytes;
+	uint32_t ok_w = (w == 1u || w == 2u || w == 4u || w == 8u) ? 1u : 0u;
+	uint32_t in_c = (patch->target == SPARK_DEVICE_PROGRAM_TARGET_ARGUMENT ||
 		patch->target == SPARK_DEVICE_PROGRAM_TARGET_CONSTANT) ? 1u : 0u;
-	if (ProgramWidth(place->bytes) == 0u ||
-		(in_constants != 0u && (uint64_t)place->offset + place->bytes > node->launch.constant_bytes)) {
-		return ProgramRefuse(
-			node->kernel->name, "a patch writes 1, 2, 4 or 8 bytes inside the launch's constants");
-	}
+	if (!ok_w || (in_c && (uint64_t)place->offset + w > n->launch.constant_bytes))
+		return ProgramRefuse(n->kernel->name, "a patch writes 1, 2, 4 or 8 bytes inside the launch's constants");
 	return SPARK_STATUS_OK;
 }
 
-static uint64_t ProgramMix(uint64_t digest, const void *bytes, size_t count)
+static uint64_t ProgramMix(uint64_t d, const void *bytes, size_t count)
 {
-	size_t index;
-	for (index = 0u; index < count; index++) {
-		digest = (digest ^ ((const uint8_t *)bytes)[index]) * PROGRAM_DIGEST_PRIME;
-	}
-	return digest;
+	for (size_t i = 0u; i < count; i++)
+		d = (d ^ ((const uint8_t *)bytes)[i]) * PROGRAM_DIGEST_PRIME;
+	return d;
 }
 
-static uint64_t ProgramMixRange(uint64_t digest, SparkDeviceRange range)
+static uint64_t ProgramMixRange(uint64_t d, SparkDeviceRange r)
 {
-	digest = ProgramMix(digest, &range.buffer->handle, sizeof(range.buffer->handle));
-	return ProgramMix(digest, &range.offset, sizeof(range.offset));
+	return ProgramMix(ProgramMix(d, &r.buffer->handle, sizeof(r.buffer->handle)), &r.offset, sizeof(r.offset));
 }
 
-static uint64_t ProgramMixNode(uint64_t digest, const SparkDeviceNode *node)
+static uint64_t ProgramMixNode(uint64_t d, const SparkDeviceNode *n)
 {
-	uint32_t index;
-	digest = ProgramMix(digest, &node->kind, sizeof(node->kind));
-	if (node->kind == SPARK_DEVICE_NODE_COPY || node->kind == SPARK_DEVICE_NODE_FILL) {
-		digest = ProgramMixRange(digest, SparkDeviceNodeRange(node, 0u));
-		if (node->kind == SPARK_DEVICE_NODE_COPY) {
-			digest = ProgramMixRange(digest, SparkDeviceNodeRange(node, 1u));
-		} else {
-			digest = ProgramMix(digest, &node->value, sizeof(node->value));
-		}
-		return ProgramMix(digest, &node->bytes, sizeof(node->bytes));
+	d = ProgramMix(d, &n->kind, sizeof(n->kind));
+	if (n->kind == SPARK_DEVICE_NODE_COPY || n->kind == SPARK_DEVICE_NODE_FILL) {
+		d = ProgramMixRange(d, SparkDeviceNodeRange(n, 0u));
+		d = n->kind == SPARK_DEVICE_NODE_COPY
+			? ProgramMixRange(d, SparkDeviceNodeRange(n, 1u))
+			: ProgramMix(d, &n->value, sizeof(n->value));
+		return ProgramMix(d, &n->bytes, sizeof(n->bytes));
 	}
-	if (node->kind != SPARK_DEVICE_NODE_LAUNCH) {
-		return digest;
+	if (n->kind != SPARK_DEVICE_NODE_LAUNCH)
+		return d;
+	d = ProgramMix(d, n->kernel->name, strlen(n->kernel->name));
+	d = ProgramMix(d, &n->launch.groups, sizeof(n->launch.groups));
+	d = ProgramMix(d, &n->launch.threads, sizeof(n->launch.threads));
+	d = ProgramMix(d, &n->launch.shared_bytes, sizeof(n->launch.shared_bytes));
+	d = ProgramMix(d, &n->launch.constant_bytes, sizeof(n->launch.constant_bytes));
+	if (n->launch.constant_bytes)
+		d = ProgramMix(d, n->launch.constants, n->launch.constant_bytes);
+	for (uint32_t i = 0u; i < n->launch.binding_count; i++) {
+		const SparkDeviceBinding *b = &n->launch.bindings[i];
+		d = ProgramMix(ProgramMix(ProgramMixRange(d, b->range), &b->bytes, sizeof(b->bytes)), &b->access, sizeof(b->access));
 	}
-	digest = ProgramMix(digest, node->kernel->name, strlen(node->kernel->name));
-	digest = ProgramMix(digest, &node->launch.groups, sizeof(node->launch.groups));
-	digest = ProgramMix(digest, &node->launch.threads, sizeof(node->launch.threads));
-	digest = ProgramMix(digest, &node->launch.shared_bytes, sizeof(node->launch.shared_bytes));
-	digest = ProgramMix(digest, &node->launch.constant_bytes, sizeof(node->launch.constant_bytes));
-	if (node->launch.constant_bytes != 0u) {
-		digest = ProgramMix(digest, node->launch.constants, node->launch.constant_bytes);
-	}
-	for (index = 0u; index < node->launch.binding_count; index++) {
-		const SparkDeviceBinding *b = &node->launch.bindings[index];
-		digest = ProgramMixRange(digest, b->range);
-		digest = ProgramMix(digest, &b->bytes, sizeof(b->bytes));
-		digest = ProgramMix(digest, &b->access, sizeof(b->access));
-	}
-	return digest;
+	return d;
 }
 
 uint64_t SparkDeviceProgramDigest(const SparkDeviceProgram *program)
 {
-	uint64_t digest = PROGRAM_DIGEST_SEED;
-	uint32_t index;
-	for (index = 0u; index < program->node_count; index++) {
-		digest = ProgramMixNode(digest, &program->nodes[index]);
+	uint64_t d = PROGRAM_DIGEST_SEED;
+	for (uint32_t i = 0u; i < program->node_count; i++)
+		d = ProgramMixNode(d, &program->nodes[i]);
+	for (uint32_t i = 0u; i < program->place_count; i++) {
+		const SparkDevicePlace *p = &program->places[i];
+		d = ProgramMix(d, &p->node, 3u * sizeof(uint32_t));
+		d = ProgramMix(d, &p->offset, 2u * sizeof(uint32_t));
+		d = ProgramMix(d, &p->transform, sizeof(p->transform));
 	}
-	for (index = 0u; index < program->place_count; index++) {
-		const SparkDevicePlace *place = &program->places[index];
-		digest = ProgramMix(digest, &place->node, sizeof(place->node));
-		digest = ProgramMix(digest, &place->value, sizeof(place->value));
-		digest = ProgramMix(digest, &place->target, sizeof(place->target));
-		digest = ProgramMix(digest, &place->offset, sizeof(place->offset));
-		digest = ProgramMix(digest, &place->bytes, sizeof(place->bytes));
-		digest = ProgramMix(digest, &place->transform, sizeof(place->transform));
-	}
-	return digest;
+	return d;
 }
 
-void SparkDeviceProgramFree(SparkDeviceProgram *program)
+static void program_release_shell(SparkDeviceProgram *p)
 {
-	uint32_t index;
-	for (index = 0u; index < program->node_count; index++) {
-		if (program->nodes[index].kind == SPARK_DEVICE_NODE_LAUNCH) {
-			free((void *)program->nodes[index].launch.constants);
-			free((void *)program->nodes[index].launch.bindings);
-			free(program->nodes[index].binding_buffers);
+	free(p->places);
+	free(p);
+}
+
+void SparkDeviceProgramFree(SparkDeviceProgram *p)
+{
+	for (uint32_t i = 0u; i < p->node_count; i++) {
+		const SparkDeviceNode *n = &p->nodes[i];
+		if (n->kind == SPARK_DEVICE_NODE_LAUNCH) {
+			size_t sz = (size_t)n->launch.binding_count * (sizeof(SparkDeviceBinding) + sizeof(SparkDeviceBuffer)) +
+				n->launch.constant_bytes;
+			ProgramUnmap(n->launch.bindings ? (const void *)n->launch.bindings : n->launch.constants, sz);
 		}
 	}
-	free(program->nodes);
-	free(program->records);
-	free(program->places);
-	free(program);
-}
-
-static uint64_t ProgramWidthLimit(uint32_t bytes)
-{
-	return bytes >= 8u ? UINT64_MAX : ((uint64_t)1 << (8u * bytes)) - 1u;
+	ProgramUnmap(p->nodes, (size_t)p->node_capacity * sizeof(*p->nodes));
+	ProgramUnmap(p->records, (size_t)p->record_capacity * sizeof(*p->records));
+	program_release_shell(p);
 }
 
 SparkStatus SparkDeviceProgramValues(
-	const SparkDeviceProgram *program,
-	const uint64_t *values,
-	uint64_t *placed,
-	const char *owner)
+	const SparkDeviceProgram *program, const uint64_t *values, uint64_t *placed, const char *owner)
 {
-	uint32_t index;
-	for (index = 0u; index < program->place_count; index++) {
-		const SparkDevicePlace *place = &program->places[index];
+	for (uint32_t i = 0u; i < program->place_count; i++) {
+		const SparkDevicePlace *p = &program->places[i];
 		uint32_t fits = 0u;
-		const uint64_t value = SparkDeviceTransformApply(&place->transform, values[place->value], &fits);
-		const uint32_t grid = (place->target >= SPARK_DEVICE_PROGRAM_TARGET_GRID_X &&
-			place->target <= SPARK_DEVICE_PROGRAM_TARGET_GRID_Z) ? 1u : 0u;
-		if (fits == 0u || value > ProgramWidthLimit(place->bytes) || (grid != 0u && value == 0u)) {
+		uint64_t v = SparkDeviceTransformApply(&p->transform, values[p->value], &fits);
+		uint64_t lim = p->bytes >= 8u ? UINT64_MAX : ((uint64_t)1 << (8u * p->bytes)) - 1u;
+		uint32_t grid = (p->target >= SPARK_DEVICE_PROGRAM_TARGET_GRID_X &&
+			p->target <= SPARK_DEVICE_PROGRAM_TARGET_GRID_Z) ? 1u : 0u;
+		if (!fits || v > lim || (grid && !v)) {
 			char text[128];
 			snprintf(text, sizeof(text),
 				"patch value %u gives %" PRIu64 " at place %u, which does not fit its %u-byte target",
-				place->value, value, index, place->bytes);
-			const SparkStatus status = SparkDeviceRecordError(
-				SPARK_STATUS_INVALID_ARGUMENT, "program_run", owner, 0, text);
+				p->value, v, i, p->bytes);
+			SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT, "program_run", owner, 0, text);
 			SPARK_FAIL(status);
 		}
-		placed[index] = value;
+		placed[i] = v;
 	}
 	return SPARK_STATUS_OK;
 }
 
 void SparkDeviceProgramPatchLaunch(
-	const SparkDeviceProgram *program,
-	uint32_t node,
-	const uint64_t *placed,
-	SparkDeviceLaunch *launch,
-	uint8_t *scratch)
+	const SparkDeviceProgram *program, uint32_t node, const uint64_t *placed,
+	SparkDeviceLaunch *launch, uint8_t *scratch)
 {
-	uint32_t index;
-	for (index = 0u; index < program->place_count; index++) {
-		const SparkDevicePlace *place = &program->places[index];
-		if (place->node != node) {
+	for (uint32_t i = 0u; i < program->place_count; i++) {
+		const SparkDevicePlace *p = &program->places[i];
+		if (p->node != node)
 			continue;
-		}
-		if (place->target == SPARK_DEVICE_PROGRAM_TARGET_GRID_X) {
-			launch->groups.x = (uint32_t)placed[index];
-		} else if (place->target == SPARK_DEVICE_PROGRAM_TARGET_GRID_Y) {
-			launch->groups.y = (uint32_t)placed[index];
-		} else if (place->target == SPARK_DEVICE_PROGRAM_TARGET_GRID_Z) {
-			launch->groups.z = (uint32_t)placed[index];
-		} else {
+		if (p->target == SPARK_DEVICE_PROGRAM_TARGET_GRID_X)
+			launch->groups.x = (uint32_t)placed[i];
+		else if (p->target == SPARK_DEVICE_PROGRAM_TARGET_GRID_Y)
+			launch->groups.y = (uint32_t)placed[i];
+		else if (p->target == SPARK_DEVICE_PROGRAM_TARGET_GRID_Z)
+			launch->groups.z = (uint32_t)placed[i];
+		else {
 			if (launch->constants != scratch) {
 				memcpy(scratch, launch->constants, launch->constant_bytes);
 				launch->constants = scratch;
 			}
-			memcpy(scratch + place->offset, &placed[index], place->bytes);
+			memcpy(scratch + p->offset, &placed[i], p->bytes);
 		}
 	}
 }
 
 SparkStatus SparkDeviceProgramReplay(
-	SparkDeviceProgram *program,
-	SparkDeviceQueue *queue,
-	const uint64_t *placed)
+	SparkDeviceProgram *p, SparkDeviceQueue *q, const uint64_t *placed)
 {
-	uint8_t *scratch = program->scratch_bytes != 0u ? (uint8_t *)malloc(program->scratch_bytes) : 0;
+	uint8_t local[4096];
+	size_t need = p->scratch_bytes;
+	uint8_t *mapped = need > sizeof(local) ? (uint8_t *)ProgramMap(need) : 0;
+	uint8_t *scratch = !need ? 0 : (need <= sizeof(local) ? local : mapped);
 	SparkStatus status = SPARK_STATUS_OK;
-	uint32_t index;
-	if (program->scratch_bytes != 0u && scratch == 0) {
+	if (need > sizeof(local) && !mapped)
 		return SparkDeviceRecordError(
-			SPARK_STATUS_CAPACITY_EXCEEDED, "program_run", program->name, 0,
-			"out of host memory for patched constants");
-	}
-	for (index = 0u; status == SPARK_STATUS_OK && index < program->node_count; index++) {
-		const SparkDeviceNode *node = &program->nodes[index];
+			SPARK_STATUS_CAPACITY_EXCEEDED, "program_run", p->name, 0, "out of host memory for patched constants");
+	for (uint32_t i = 0u; status == SPARK_STATUS_OK && i < p->node_count; i++) {
+		const SparkDeviceNode *n = &p->nodes[i];
 		SparkDeviceLaunch launch;
-		switch (node->kind) {
+		switch (n->kind) {
 		case SPARK_DEVICE_NODE_COPY:
-			status = SparkDeviceCopy(
-				queue, SparkDeviceNodeRange(node, 0u), SparkDeviceNodeRange(node, 1u), node->bytes);
+			status = SparkDeviceCopy(q, SparkDeviceNodeRange(n, 0u), SparkDeviceNodeRange(n, 1u), n->bytes);
 			break;
 		case SPARK_DEVICE_NODE_FILL:
-			status = SparkDeviceFill(queue, SparkDeviceNodeRange(node, 0u), node->value, node->bytes);
+			status = SparkDeviceFill(q, SparkDeviceNodeRange(n, 0u), n->value, n->bytes);
 			break;
 		case SPARK_DEVICE_NODE_LAUNCH:
-			launch = node->launch;
-			SparkDeviceProgramPatchLaunch(program, index, placed, &launch, scratch);
-			status = SparkDeviceKernelLaunch(queue, node->kernel, &launch);
+			launch = n->launch;
+			SparkDeviceProgramPatchLaunch(p, i, placed, &launch, scratch);
+			status = SparkDeviceKernelLaunch(q, n->kernel, &launch);
 			break;
 		case SPARK_DEVICE_NODE_HOST:
-			status = SparkDeviceQueueHostCallback(queue, node->function, node->context);
+			status = SparkDeviceQueueHostCallback(q, n->function, n->context);
 			break;
 		case SPARK_DEVICE_NODE_RECORD:
-			status = SparkDeviceEventRecord(node->event, queue);
+			status = SparkDeviceEventRecord(n->event, q);
 			break;
 		case SPARK_DEVICE_NODE_AWAIT:
-			status = SparkDeviceQueueWaitEvent(queue, node->event);
+			status = SparkDeviceQueueWaitEvent(q, n->event);
 			break;
 		default:
 			status = SparkDeviceRecordError(
-				SPARK_STATUS_INTERNAL_ERROR, "program_run", program->name, 0,
-				"the program holds an unknown node");
+				SPARK_STATUS_INTERNAL_ERROR, "program_run", p->name, 0, "the program holds an unknown node");
 			break;
 		}
 	}
-	free(scratch);
-	if (status != SPARK_STATUS_OK) {
+	ProgramUnmap(mapped, need);
+	if (status != SPARK_STATUS_OK)
 		SPARK_FAIL(status);
-	}
 	return SPARK_STATUS_OK;
 }
