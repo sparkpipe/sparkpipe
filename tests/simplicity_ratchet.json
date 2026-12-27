@@ -1710,24 +1710,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/spark_weightd_lease_sets.c": {
-      "max_nesting": 2,
-      "max_cognitive": 12,
-      "max_params": 7,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/spark_weightd_map.c": {
-      "max_nesting": 2,
-      "max_cognitive": 22,
-      "max_params": 6,
-      "max_bool_ops": 4,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/spark_weightd_receipt.c": {
       "max_nesting": 2,
       "max_cognitive": 17,
