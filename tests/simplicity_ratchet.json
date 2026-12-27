@@ -623,7 +623,7 @@
     },
     "inference/runner/stage_serving_adapter.c": {
       "max_nesting": 4,
-      "max_cognitive": 95,
+      "max_cognitive": 91,
       "max_params": 12,
       "max_bool_ops": 11,
       "max_ternary_depth": 2,

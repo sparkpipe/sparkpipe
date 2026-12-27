@@ -307,6 +307,7 @@ class DynamicMcpFleetRouterTests(unittest.TestCase):
             "reserve_fleets_for_job",
             "release_fleets",
             "get_rais_leverage_plan",
+            "memcore_batch_check_and_upsert",
         ):
             self.assertIn(expected, tool_names)
 
@@ -320,7 +321,7 @@ class DynamicMcpFleetRouterTests(unittest.TestCase):
             h_resp = conn.getresponse()
             h_body = json.loads(h_resp.read().decode("utf-8"))
             self.assertEqual(h_resp.status, 200)
-            self.assertEqual(h_body["tools"], 15)
+            self.assertEqual(h_body["tools"], 16)
 
             rpc_req = {
                 "jsonrpc": "2.0",

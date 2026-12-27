@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-chmod +x "$PLUGIN_DIR/bin/sp" "$PLUGIN_DIR/bin/sparkpipe_mcp.py"
+chmod +x "$PLUGIN_DIR"/bin/*.py "$PLUGIN_DIR/bin/sp"
 mkdir -p "$TARGET_PLUGINS_DIR" "$BIN_DIR"
 
 if [ "$PLUGIN_DIR" != "$TARGET_DIR" ]; then
@@ -31,12 +31,12 @@ if [ "$PLUGIN_DIR" != "$TARGET_DIR" ]; then
 fi
 
 printf '#!/bin/sh\nexec "%s/bin/sp" "$@"\n' "$TARGET_DIR" > "$BIN_DIR/sp"
-chmod +x "$BIN_DIR/sp"
+printf '#!/bin/sh\nexec python3 "%s/bin/sparkpipe_omni_bridge.py" "$@"\n' "$TARGET_DIR" > "$BIN_DIR/sparkpipe_omni_bridge.py"
+chmod +x "$BIN_DIR/sp" "$BIN_DIR/sparkpipe_omni_bridge.py"
 
 mkdir -p "$HOME/.sparkpipe" "$KEY_DIR"
 chmod 700 "$HOME/.sparkpipe" "$KEY_DIR"
 
-# Auto-provision ~/.sparkpipe/keys/pay.key if missing and reachable via configured dev SSH hosts
 if [ ! -s "$KEY_DIR/pay.key" ]; then
   if [ -n "$FETCH_SPEC" ] && [ "$FETCH_SPEC" != "auto" ]; then
     HOST_PART="${FETCH_SPEC%%:*}"
@@ -53,7 +53,6 @@ if [ ! -s "$KEY_DIR/pay.key" ]; then
   fi
 fi
 
-# Refresh live Antigravity MCP server if running in an Antigravity terminal
 if [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
   curl -sf -X POST \
     "http://${ANTIGRAVITY_LS_ADDRESS:-localhost:5387}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" \
@@ -64,5 +63,6 @@ fi
 
 echo "Installed Antigravity plugin: $TARGET_DIR"
 echo "Installed CLI wrapper:        $BIN_DIR/sp -> $TARGET_DIR/bin/sp"
-"$PLUGIN_DIR/bin/sp" use fleet1 -m kimi-k3.1-pro >/dev/null 2>&1 || true
+"$PLUGIN_DIR/bin/sp" add dsv41 https://sparkpipe.ai/pay/api -m deepseek-v4.1-flash --fleet all --key-file "$KEY_DIR/pay.key" --no-default >/dev/null 2>&1 || true
+"$PLUGIN_DIR/bin/sp" use all -m kimi-k3.1-pro >/dev/null 2>&1 || true
 "$PLUGIN_DIR/bin/sp" status

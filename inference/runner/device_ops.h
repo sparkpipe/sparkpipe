@@ -300,8 +300,16 @@ SparkStatus SparkOpsIndexerStoreKeys(SparkDeviceOps *ops, SparkDeviceQueue *queu
 	SparkTensor pool, const SparkIndexerParams *params);
 SparkStatus SparkOpsIndexerScore(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor pool,
 	SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *params);
-SparkStatus SparkOpsIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query, SparkTensor head_weight, SparkTensor ape,
-	SparkTensor pool, SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores, const SparkIndexerParams *params);
+typedef struct SparkIndexerPooledNorm
+{
+	const SparkTensor *weight;
+	const SparkTensor *bias;
+	const SparkHeadRopeParams *rope;
+} SparkIndexerPooledNorm;
+SparkStatus SparkOpsIndexerScorePooled(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor query,
+	SparkTensor head_weight, SparkTensor ape, const SparkIndexerPooledNorm *norm, SparkTensor pool,
+	SparkTensor page_table, SparkTensor sequence_of_row, SparkTensor row_positions, SparkTensor scores,
+	const SparkIndexerParams *params);
 SparkStatus SparkOpsIndexerExpandPools(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor selected_pools, SparkTensor row_positions,
 	SparkTensor selected, const SparkIndexerParams *params);
 SparkStatus SparkOpsIndexerPoolKeys(SparkDeviceOps *ops, SparkDeviceQueue *queue, SparkTensor window, const SparkOpsSequences *sequences, SparkTensor keys,

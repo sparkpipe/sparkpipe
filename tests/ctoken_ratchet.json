@@ -352,7 +352,7 @@
       "packed_lines": 17
     },
     "inference/runner/device_collective_tb5.c": {
-      "tokens": 11789,
+      "tokens": 11788,
       "lines": 759,
       "max_func_tokens": 815,
       "max_func_lines": 28,
@@ -374,7 +374,7 @@
       "lines": 288,
       "max_func_tokens": 293,
       "max_func_lines": 25,
-      "long_lines": 42,
+      "long_lines": 38,
       "max_line_chars": 156,
       "packed_lines": 0
     },
@@ -388,11 +388,11 @@
       "packed_lines": 21
     },
     "inference/runner/device_ops.c": {
-      "tokens": 30310,
-      "lines": 1778,
+      "tokens": 30296,
+      "lines": 1775,
       "max_func_tokens": 953,
       "max_func_lines": 63,
-      "long_lines": 507,
+      "long_lines": 503,
       "max_line_chars": 247,
       "packed_lines": 24
     },
@@ -401,7 +401,7 @@
       "lines": 296,
       "max_func_tokens": 0,
       "max_func_lines": 0,
-      "long_lines": 122,
+      "long_lines": 120,
       "max_line_chars": 184,
       "packed_lines": 1
     },
@@ -496,22 +496,22 @@
       "packed_lines": 24
     },
     "inference/runner/stage_runner.c": {
-      "tokens": 31082,
-      "lines": 2446,
+      "tokens": 30863,
+      "lines": 2430,
       "max_func_tokens": 1442,
       "max_func_lines": 90,
-      "long_lines": 503,
+      "long_lines": 497,
       "max_line_chars": 357,
       "packed_lines": 214
     },
     "inference/runner/stage_serving_adapter.c": {
-      "tokens": 19288,
-      "lines": 1567,
-      "max_func_tokens": 1698,
+      "tokens": 19092,
+      "lines": 1532,
+      "max_func_tokens": 1689,
       "max_func_lines": 128,
-      "long_lines": 313,
+      "long_lines": 308,
       "max_line_chars": 348,
-      "packed_lines": 117
+      "packed_lines": 107
     },
     "model-families/beam/device/beam_device_stage.c": {
       "tokens": 2556,
@@ -858,7 +858,7 @@
     "model-families/ling/device/ling_device_stage.c": {
       "tokens": 4125,
       "lines": 279,
-      "max_func_tokens": 713,
+      "max_func_tokens": 529,
       "max_func_lines": 34,
       "long_lines": 0,
       "max_line_chars": 116,
@@ -1783,13 +1783,13 @@
       "packed_lines": 22
     },
     "runtime/model_batch_engine.c": {
-      "tokens": 46343,
-      "lines": 3967,
+      "tokens": 46255,
+      "lines": 3963,
       "max_func_tokens": 1251,
       "max_func_lines": 88,
-      "long_lines": 843,
+      "long_lines": 840,
       "max_line_chars": 599,
-      "packed_lines": 379
+      "packed_lines": 378
     },
     "runtime/model_pipeline_client.c": {
       "tokens": 8020,
@@ -1855,11 +1855,11 @@
       "packed_lines": 0
     },
     "runtime/stage_kv_binding.c": {
-      "tokens": 35654,
-      "lines": 3697,
+      "tokens": 35528,
+      "lines": 3678,
       "max_func_tokens": 1103,
       "max_func_lines": 122,
-      "long_lines": 377,
+      "long_lines": 374,
       "max_line_chars": 370,
       "packed_lines": 39
     },
@@ -1909,11 +1909,11 @@
       "packed_lines": 17
     },
     "skl2/kernels/attention.skl2": {
-      "tokens": 121628,
-      "lines": 2324,
+      "tokens": 121429,
+      "lines": 2333,
       "max_func_tokens": 1123,
       "max_func_lines": 18,
-      "long_lines": 1428,
+      "long_lines": 1421,
       "max_line_chars": 855,
       "packed_lines": 1287
     },
@@ -1963,13 +1963,13 @@
       "packed_lines": 43
     },
     "skl2/kernels/head.skl2": {
-      "tokens": 33158,
+      "tokens": 33316,
       "lines": 766,
       "max_func_tokens": 1120,
       "max_func_lines": 22,
       "long_lines": 427,
       "max_line_chars": 566,
-      "packed_lines": 455
+      "packed_lines": 449
     },
     "skl2/kernels/hyperconn.skl2": {
       "tokens": 24935,
@@ -2442,7 +2442,7 @@
     "tools/sparkpipe_pack_ling.h": {
       "tokens": 6139,
       "lines": 393,
-      "max_func_tokens": 511,
+      "max_func_tokens": 497,
       "max_func_lines": 35,
       "long_lines": 0,
       "max_line_chars": 119,

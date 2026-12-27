@@ -16,8 +16,12 @@ import time
 from typing import Any, Dict, List, Optional
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from sparkpipe_omni_bridge import BATCH_TOOL_SCHEMA, LocalMemcoreBatchStore
+
 SERVER_NAME = "sparkpipe-shadow-manager-mcp"
-SERVER_VERSION = "6.0.0"
+SERVER_VERSION = "6.1.0"
 MCP_PROTOCOL_VERSION = "2025-06-18"
 _V5_UNIFIED_8933_ENDPOINTS: List[str] = ["http://127.0.0.1:8933/v1", "http://100.123.97.61:8933/v1"]
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
@@ -40,6 +44,8 @@ DSV41_ASSISTANTS: Dict[str, str] = {
     "silicon_bench": "Analyze SM120/GB10 roofline metrics concisely.",
     "shadow_manager": "Synthesize bitemporal Spine MemCore state concisely.",
 }
+
+
 def sparkpipe_mcp_select_tp4_mediator(candidates: Any) -> Dict[str, Any]:
     best_id, best_sc = "", -1.0
     for it in (candidates or ()):
@@ -47,19 +53,15 @@ def sparkpipe_mcp_select_tp4_mediator(candidates: Any) -> Dict[str, Any]:
             continue
         mid = str(it.get("model_id") or "").strip()
         sc = float(it.get("crucible_score", -1.0))
-        if (
-            not mid
-            or it.get("healthy") is not True
-            or it.get("distilled_schema_ok") is not True
-            or it.get("tp_degree", 0) != 4
-            or sc < 0.0
-        ):
+        if not mid or it.get("healthy") is not True or it.get("distilled_schema_ok") is not True or it.get("tp_degree", 0) != 4 or sc < 0.0:
             continue
         if sc > best_sc or (sc == best_sc and (not best_id or mid < best_id)):
             best_sc, best_id = sc, mid
     if not best_id:
         return {"ok": False, "reason": "no_qualified_tp4_mediator", "invariant": "T13"}
     return {"ok": True, "invariant": "T13", "selected_model": best_id, "crucible_score": round(best_sc, 4)}
+
+
 def _valid_model(val: str) -> str:
     s = (val or "").strip()
     if not s:
@@ -69,6 +71,8 @@ def _valid_model(val: str) -> str:
     if not _MODEL_RE.match(s):
         raise ValueError(f"invalid tp4_mediator_model: {s!r}")
     return s
+
+
 class MemcoreShadowStore:
     def __init__(self, db_path: str, memoryd_url: str = "http://127.0.0.1:18970", memoryd_token: str = "", self_url: str = "http://127.0.0.1:18971/") -> None:
         self.db_path = db_path
@@ -76,7 +80,9 @@ class MemcoreShadowStore:
         self.memoryd_token = memoryd_token
         self.self_url = self_url
         self._greeted_proto1 = False
+        self.batch_store = LocalMemcoreBatchStore(pathlib.Path(db_path) if db_path else None)
         self._init_db()
+
     def _init_db(self) -> None:
         if not self.db_path:
             return
@@ -90,6 +96,7 @@ class MemcoreShadowStore:
                 "cooldown_until_epoch INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)"
             )
             c.commit()
+
     def _mem_req(self, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 1.5) -> Dict[str, Any]:
         hdrs = {"Content-Type": "application/json"}
         if self.memoryd_token:
@@ -98,6 +105,7 @@ class MemcoreShadowStore:
         req = urllib.request.Request(f"{self.memoryd_url}{path}", data=data, headers=hdrs, method="GET" if body is None else "POST")
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", errors="replace"))
+
     def probe_native_memoryd(self) -> Dict[str, Any]:
         try:
             h = self._mem_req("/health", None, 1.0)
@@ -112,14 +120,20 @@ class MemcoreShadowStore:
             return {"ok": True, "greeted_proto1": self._greeted_proto1, "health": h}
         except Exception as e:
             return {"ok": False, "greeted_proto1": False, "error": str(e)[:120]}
+
     def get_brief(self, compact: bool = True) -> Dict[str, Any]:
         nm = self.probe_native_memoryd()
         claims = int((nm.get("health") or {}).get("active_claims") or (nm.get("health") or {}).get("claims") or 0)
-        return {
-            "spec_version": "CENTAUR-KLLM-SPEC-6.0",
-            "compact": compact,
-            "epistemic_store": {"active_slots": claims, "native_memoryd": nm},
-        }
+        return {"spec_version": "CENTAUR-KLLM-SPEC-6.0", "compact": compact, "epistemic_store": {"active_slots": claims, "native_memoryd": nm}}
+
+    def check_dead_end(self, proposal: str, scope: str = "global") -> Dict[str, Any]:
+        try:
+            return self._mem_req("/v1/client.check_dead_end", {"proposal": proposal, "scope": scope}, 1.5)
+        except Exception as exc:
+            snap = self.batch_store.batch_check_and_upsert({"scope": scope, "query": proposal, "include_active_state": True})
+            return {"ok": True, "fallback": "sqlite_shadow", "native_error": str(exc)[:120], "dead_ends": snap["dead_ends"]}
+
+
 def _v6_discover_tp4_leaderboard(pool: Any, force_refresh: bool = False) -> Dict[str, Any]:
     now = time.monotonic()
     with _LB_LOCK:
@@ -163,10 +177,7 @@ def _v6_discover_tp4_leaderboard(pool: Any, force_refresh: bool = False) -> Dict
         cands = [{"model_id": dm, "tp_degree": 4, "healthy": True, "distilled_schema_ok": True, "crucible_score": _PRIORS.get(dm, 93.4)}]
         src_ep = eps[0] if eps else _V5_UNIFIED_8933_ENDPOINTS[0]
     sel = sparkpipe_mcp_select_tp4_mediator(cands)
-    ord_tp4 = [
-        c["model_id"]
-        for c in sorted([x for x in cands if x["tp_degree"] == 4 and x["healthy"] and x["distilled_schema_ok"]], key=lambda z: (-z["crucible_score"], z["model_id"]))
-    ]
+    ord_tp4 = [c["model_id"] for c in sorted([x for x in cands if x["tp_degree"] == 4 and x["healthy"] and x["distilled_schema_ok"]], key=lambda z: (-z["crucible_score"], z["model_id"]))]
     snap = {
         "invariant": "T13",
         "source_endpoint": src_ep,
@@ -179,6 +190,8 @@ def _v6_discover_tp4_leaderboard(pool: Any, force_refresh: bool = False) -> Dict
     with _LB_LOCK:
         _LB_CACHE["ts"], _LB_CACHE["snap"] = now, dict(snap)
     return snap
+
+
 def _load_tenant_row(store: Any, tid: str) -> Optional[Dict[str, Any]]:
     db_p = str(getattr(store, "db_path", "") or "")
     if not db_p or not os.path.isfile(db_p):
@@ -187,6 +200,8 @@ def _load_tenant_row(store: Any, tid: str) -> Optional[Dict[str, Any]]:
         c.row_factory = sqlite3.Row
         r = c.execute("SELECT * FROM tenant_mediator_configs WHERE tenant_id = ?", (tid,)).fetchone()
         return dict(r) if r else None
+
+
 def resolve_tp4_mediator_model(app_or_pool: Any, args: Optional[Dict[str, Any]] = None, req_ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     ad = args if isinstance(args, dict) else {}
     ctx = {**(_REQ_CTX.get() or {}), **(req_ctx or {})}
@@ -210,11 +225,7 @@ def resolve_tp4_mediator_model(app_or_pool: Any, args: Optional[Dict[str, Any]] 
     strict = bool(
         ad["strict_model_pin"]
         if ad.get("strict_model_pin") is not None
-        else (
-            ctx["strict_model_pin_header"]
-            if ctx.get("strict_model_pin_header") is not None
-            else srow.get("strict_model_pin", (saved or {}).get("strict_model_pin", 0))
-        )
+        else (ctx["strict_model_pin_header"] if ctx.get("strict_model_pin_header") is not None else srow.get("strict_model_pin", (saved or {}).get("strict_model_pin", 0)))
     )
     lb = _v6_discover_tp4_leaderboard(pool, force_refresh=bool(ad.get("refresh_leaderboard", False)))
     top = str(lb["selected_auto_model"])
@@ -240,6 +251,8 @@ def resolve_tp4_mediator_model(app_or_pool: Any, args: Optional[Dict[str, Any]] 
         "m13_isolation_tier": "RECIPROCAL_COMMONS" if opt_in == 1 else "PRIVATE_VAULT",
         "share_opt_in": opt_in,
     }
+
+
 def _mk_receipt(plan: Dict[str, Any], served: str, ep: str, ok: bool, tool: str) -> Dict[str, Any]:
     req_m = str(plan["requested_model"])
     dsv_fam = {"deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "dsv41-flash", "dsv41-flash-1214"}
@@ -260,38 +273,44 @@ def _mk_receipt(plan: Dict[str, Any], served: str, ep: str, ok: bool, tool: str)
         "m13_isolation_tier": plan["m13_isolation_tier"],
         "receipt_sha256": dig,
     }
+
+
 class Dsv41AssistantPool:
     def __init__(self, endpoints: List[str], model_name: str = "deepseek-v4.1-flash", fallback_models: Optional[List[str]] = None) -> None:
         self.endpoints = list(endpoints or _V5_UNIFIED_8933_ENDPOINTS)
         self.model_name = model_name
         self.fallback_models = list(fallback_models or [])
-        self._executor = cf.ThreadPoolExecutor(max_workers=4)
+        self._executor = cf.ThreadPoolExecutor(max_workers=16)
         self._store_ref: Any = None
+
     def call_lane(self, role: str, payload_text: str, lane_index: int = 0, max_tokens: int = 240, timeout_sec: float = 12.0, tp4_override_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         crole = "shadow_manager" if role == "placement_vmetric" else role
         if crole not in DSV41_ASSISTANTS:
             raise ValueError(f"Unknown role: {role}")
-        eps: List[str] = []
-        for ep in [*(self.endpoints or []), *_V5_UNIFIED_8933_ENDPOINTS]:
-            if ep and ":8633" not in ep and ep not in eps:
-                eps.append(ep)
-        self.endpoints = eps
+        eps = [ep for ep in [*(self.endpoints or []), *_V5_UNIFIED_8933_ENDPOINTS] if ep and ":8633" not in ep]
+        self.endpoints = list(dict.fromkeys(eps))
         plan = resolve_tp4_mediator_model(self, tp4_override_args)
-        ord_eps = [eps[(lane_index + i) % len(eps)] for i in range(len(eps))]
+        ord_eps = [self.endpoints[(lane_index + i) % len(self.endpoints)] for i in range(len(self.endpoints))]
+        lane_sid = f"{plan['session_id']}:lane{lane_index}" if plan["session_id"] else ""
         errs: List[str] = []
         t0 = time.monotonic()
         for m in plan["model_chain"]:
             for base in ord_eps:
                 url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
-                body = json.dumps({
+                req_obj: Dict[str, Any] = {
                     "model": m,
                     "messages": [{"role": "system", "content": DSV41_ASSISTANTS[crole]}, {"role": "user", "content": payload_text[:7200]}],
                     "max_tokens": max_tokens,
                     "temperature": 0.0,
+                    "tenant_id": plan["tenant_id"],
                     "chat_template_kwargs": {"enable_thinking": False},
-                }).encode("utf-8")
+                }
+                hdrs = {"Content-Type": "application/json", "X-SparkPipe-Tenant-Id": plan["tenant_id"]}
+                if lane_sid:
+                    req_obj["session_id"] = lane_sid
+                    hdrs["X-SparkPipe-Session-Id"] = lane_sid
                 try:
-                    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+                    req = urllib.request.Request(url, data=json.dumps(req_obj).encode("utf-8"), headers=hdrs, method="POST")
                     with urllib.request.urlopen(req, timeout=timeout_sec) as r:
                         jb = json.loads(r.read().decode("utf-8", errors="replace"))
                     msg = (((jb.get("choices") or [{}])[0]).get("message") or {})
@@ -327,6 +346,7 @@ class Dsv41AssistantPool:
             "tp4_mediator_receipt": _mk_receipt(plan, "", ord_eps[0] if ord_eps else "", False, crole),
             "errors": errs[:4],
         }
+
     def call_parallel_4x(self, tasks: Dict[str, str], max_tokens: int = 240, tp4_override_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         t0 = time.monotonic()
         norm = {("shadow_manager" if k == "placement_vmetric" else k): v for k, v in (tasks or {}).items() if v}
@@ -351,19 +371,25 @@ class Dsv41AssistantPool:
             "tp4_mediator_receipt": _mk_receipt(plan, srvs[0] if srvs else "", self.endpoints[0] if self.endpoints else "", ok, "dsv41_parallel_4x"),
             "results": res,
         }
+
+
 class ShadowManagerMCPApplication:
     def __init__(self, store: MemcoreShadowStore, pool: Dsv41AssistantPool) -> None:
         self.store = store
         self.pool = pool
         self.pool._store_ref = store
+
     def list_tools(self) -> List[Dict[str, Any]]:
         return [
-            {"name": "dsv41_offload_assistant", "description": "T13 single-lane TP4 offload", "inputSchema": {"type": "object", "properties": {"role": {"type": "string"}, "raw_text": {"type": "string"}, "tp4_mediator_model": {"type": "string"}, "tenant_id": {"type": "string"}, "strict_model_pin": {"type": "boolean"}}, "required": ["role", "raw_text"]}},
+            {"name": "dsv41_offload_assistant", "description": "T13 single-lane TP4 offload (accepts raw_text or payload_text)", "inputSchema": {"type": "object", "properties": {"role": {"type": "string"}, "raw_text": {"type": "string"}, "payload_text": {"type": "string"}, "max_tokens": {"type": "integer"}, "tp4_mediator_model": {"type": "string"}, "tenant_id": {"type": "string"}, "strict_model_pin": {"type": "boolean"}}, "required": ["role"]}},
             {"name": "dsv41_parallel_4x", "description": "T13 4-lane parallel TP4 offload", "inputSchema": {"type": "object", "properties": {"ops_telemetry": {"type": "string"}, "code_anticheat": {"type": "string"}, "silicon_bench": {"type": "string"}, "shadow_manager": {"type": "string"}, "tp4_mediator_model": {"type": "string"}, "tenant_id": {"type": "string"}}}},
+            {"name": "memcore_check_dead_end", "description": "Check proposal or query against [DEAD-END] graves in MemCore", "inputSchema": {"type": "object", "properties": {"proposal": {"type": "string"}, "query": {"type": "string"}, "scope": {"type": "string"}}}},
+            BATCH_TOOL_SCHEMA,
             {"name": "shadow_mgr_set_tenant_config", "description": "T13/M13 tenant & session config", "inputSchema": {"type": "object", "properties": {"tenant_id": {"type": "string"}, "tp4_mediator_model": {"type": "string"}, "strict_model_pin": {"type": "boolean"}, "share_opt_in": {"type": "integer"}, "current_epoch": {"type": "integer"}, "min_commitment_epochs": {"type": "integer"}, "session_id": {"type": "string"}, "session_only": {"type": "boolean"}}}},
             {"name": "shadow_mgr_get_tenant_config", "description": "Inspect T13/M13 effective resolution & TP4 leaderboard", "inputSchema": {"type": "object", "properties": {"tenant_id": {"type": "string"}, "tp4_mediator_model": {"type": "string"}, "refresh_leaderboard": {"type": "boolean"}}}},
             {"name": "shadow_mgr_get_brief", "description": "O(1) Spine MemCore brief", "inputSchema": {"type": "object", "properties": {"compact": {"type": "boolean"}}}},
         ]
+
     def _set_cfg(self, ad: Dict[str, Any]) -> Dict[str, Any]:
         ctx = _REQ_CTX.get() or {}
         tid = str(ad.get("tenant_id") or ctx.get("tenant_id") or "default").strip() or "default"
@@ -402,6 +428,7 @@ class ShadowManagerMCPApplication:
                 c.commit()
         eff = resolve_tp4_mediator_model(self, {"tenant_id": tid, "session_id": sid}, {"tp4_mediator_model_header": ""})
         return {"ok": True, "tenant_id": tid, "effective_resolution": eff, "tp4_mediator_receipt": _mk_receipt(eff, eff["requested_model"], eff["leaderboard_source_endpoint"], True, "shadow_mgr_set_tenant_config")}
+
     def call_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         ad = dict(args or {})
         if name in ("shadow_mgr_set_tenant_config", "mcp_set_tp4_mediator_model"):
@@ -411,11 +438,22 @@ class ShadowManagerMCPApplication:
             return {"ok": True, "tenant_id": eff["tenant_id"], "effective_resolution": eff, "tp4_leaderboard": _v6_discover_tp4_leaderboard(self.pool, bool(ad.get("refresh_leaderboard", False))), "tp4_mediator_receipt": _mk_receipt(eff, eff["requested_model"], eff["leaderboard_source_endpoint"], True, name)}
         if name == "shadow_mgr_get_brief":
             return self.store.get_brief(bool(ad.get("compact", True)))
+        if name == "memcore_check_dead_end":
+            prop = str(ad.get("proposal") if ad.get("proposal") is not None else ad.get("query") or "").strip()
+            if not prop:
+                raise ValueError("proposal or query is required")
+            return self.store.check_dead_end(prop, str(ad.get("scope") or "global"))
+        if name == "memcore_batch_check_and_upsert":
+            return self.store.batch_store.batch_check_and_upsert(ad)
         if name == "dsv41_offload_assistant":
-            return self.pool.call_lane(str(ad["role"]), str(ad["raw_text"]), 0, int(ad.get("max_tokens", 240)), 12.0, ad)
+            txt = ad.get("raw_text") if ad.get("raw_text") is not None else ad.get("payload_text")
+            if txt is None:
+                raise ValueError("raw_text or payload_text is required")
+            return self.pool.call_lane(str(ad["role"]), str(txt), 0, int(ad.get("max_tokens", 240)), 12.0, ad)
         if name == "dsv41_parallel_4x":
             return self.pool.call_parallel_4x({k: str(ad.get(k, "")) for k in ("ops_telemetry", "code_anticheat", "silicon_bench", "shadow_manager")}, int(ad.get("max_tokens", 240)), ad)
         raise ValueError(f"Unknown tool: {name}")
+
     def handle_jsonrpc(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
         if method == "notifications/initialized":
@@ -431,10 +469,13 @@ class ShadowManagerMCPApplication:
             except Exception as e:
                 return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(e)})}], "isError": True}}
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
 def make_http_handler(app: ShadowManagerMCPApplication, bearer_token: str = ""):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *a: Any) -> None:
             pass
+
         def _ctx(self) -> Dict[str, Any]:
             rs = (self.headers.get("X-SparkPipe-TP4-Strict-Pin") or "").strip().lower()
             return {
@@ -443,6 +484,7 @@ def make_http_handler(app: ShadowManagerMCPApplication, bearer_token: str = ""):
                 "session_id": (self.headers.get("Mcp-Session-Id") or "").strip(),
                 "strict_model_pin_header": True if rs in ("1", "true", "yes") else (False if rs in ("0", "false", "no") else None),
             }
+
         def _send(self, code: int, obj: Any, extra: Optional[Dict[str, str]] = None) -> None:
             raw = json.dumps(obj).encode("utf-8")
             self.send_response(code)
@@ -452,10 +494,10 @@ def make_http_handler(app: ShadowManagerMCPApplication, bearer_token: str = ""):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(raw)
+
         def _auth_ok(self) -> bool:
-            if not bearer_token:
-                return True
-            return self.headers.get("Authorization", "").strip() == f"Bearer {bearer_token}"
+            return (not bearer_token) or (self.headers.get("Authorization", "").strip() == f"Bearer {bearer_token}")
+
         def do_GET(self) -> None:
             if self.path.startswith("/health"):
                 tok = _REQ_CTX.set(self._ctx())
@@ -467,6 +509,7 @@ def make_http_handler(app: ShadowManagerMCPApplication, bearer_token: str = ""):
                     _REQ_CTX.reset(tok)
                 return
             self._send(404, {"error": "Not found"})
+
         def do_POST(self) -> None:
             if not self.path.startswith("/mcp"):
                 return self._send(404, {"error": "Use POST /mcp"})
@@ -486,7 +529,10 @@ def make_http_handler(app: ShadowManagerMCPApplication, bearer_token: str = ""):
                 self.end_headers()
                 return
             self._send(200, resp, {"Mcp-Session-Id": sid})
+
     return Handler
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default=os.environ.get("SHADOW_MCP_HOST", "127.0.0.1"))
@@ -506,5 +552,7 @@ def main() -> int:
     finally:
         srv.server_close()
     return 0
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
