@@ -45,15 +45,6 @@
       "max_line_chars": 253,
       "packed_lines": 2
     },
-    "cache/kv_snapshot_purge.c": {
-      "tokens": 2233,
-      "lines": 272,
-      "max_func_tokens": 340,
-      "max_func_lines": 32,
-      "long_lines": 10,
-      "max_line_chars": 163,
-      "packed_lines": 0
-    },
     "cache/prefix_cache.c": {
       "tokens": 12591,
       "lines": 1910,
