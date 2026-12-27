@@ -43,8 +43,10 @@ import "raon1.skl2";
     if (tid < 4) {
         reg u32 orow = (ctaid_x() << 2) + tid;
         if (orow < inter) {
-            reg f32 gsum = lds32(s_gu, tid << 1) + lds32(s_gu, (tid << 1) + 1);
-            reg f32 usum = lds32(s_gu, 8 + (tid << 1)) + lds32(s_gu, 9 + (tid << 1));
+            reg u32x2 gv = lds64(s_gu, tid << 1);
+            reg u32x2 uv = lds64(s_gu, 8 + (tid << 1));
+            reg f32 gsum = u32_as_f32(gv[0]) + u32_as_f32(gv[1]);
+            reg f32 usum = u32_as_f32(uv[0]) + u32_as_f32(uv[1]);
             reg f32 g0 = bf16_lo(f32_to_bf16(gsum));
             reg f32 u0 = bf16_lo(f32_to_bf16(usum));
             reg f32 y = 0.0f;

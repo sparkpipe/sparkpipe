@@ -187,9 +187,7 @@ macro moe_nvfp_dn_route(desc, exp_i, wt, r, tot) {
     barrier();
     if (tid_x() == 0) {
         reg f32 sum = 0.0f;
-        unroll (w = 0..8) {
-            sum = sum + lds32(s_out, w);
-        }
+        smem_sum8_f32(s_out, 0, sum);
         if ((flags & 1) != 0) {
             sum = sum + bf16_lo(ldg16_persist(ptr_add(param_u64(desc, 48), col, 2)));
         }

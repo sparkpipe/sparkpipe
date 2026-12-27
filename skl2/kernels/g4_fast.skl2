@@ -390,10 +390,8 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
         barrier();
         if ((wid & 3) == 0 && lane_id() == 0 && col < ffn) {
             reg u32 b = (wid >> 2) << 2;
-            gu[0] = (lds32(s_gu, b) + lds32(s_gu, b + 1)) +
-                (lds32(s_gu, b + 2) + lds32(s_gu, b + 3));
-            gu[1] = (lds32(s_gu, 8 + b) + lds32(s_gu, 9 + b)) +
-                (lds32(s_gu, 10 + b) + lds32(s_gu, 11 + b));
+            smem_sum4_pair(s_gu, b, gu[0]);
+            smem_sum4_pair(s_gu, 8 + b, gu[1]);
         }
     }
     if (lane_id() == 0 && (SK4 == 0 || ((wid & 3) == 0 && col < ffn))) {
