@@ -36,6 +36,8 @@ typedef struct SparkExpertMissHarvest {
     uint32_t entries;
     uint32_t recorded;
     uint32_t key_count;
+    uint64_t generation;
+    uint8_t overflowed;
 } SparkExpertMissHarvest;
 
 typedef struct SparkExpertCreateCtx {

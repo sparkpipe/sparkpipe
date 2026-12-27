@@ -10,6 +10,7 @@ typedef struct SparkModelContinuationLease {
     uint64_t lease_control_generation;
     uint64_t next_sequence_position;
     uint64_t last_step_generation;
+    uint8_t active_flag;
 } SparkModelContinuationLease;
 
 void SparkLeaseInvalidate(SparkModelContinuationLease *lease);

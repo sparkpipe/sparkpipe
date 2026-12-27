@@ -20,7 +20,7 @@ typedef struct ChunkSpan {
 } ChunkSpan;
 
 typedef struct LayerFilter {
-	uint32_t active;
+	uint8_t active;
 	uint32_t first_layer;
 	uint32_t layer_count;
 } LayerFilter;
