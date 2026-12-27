@@ -484,13 +484,15 @@ kernel void spark_indexer_score(constant SparkIndexerParams &p [[buffer(0)]], de
 kernel void spark_indexer_score_pooled(constant SparkIndexerParams &p [[buffer(0)]], device const ushort *query [[buffer(1)]],
 	device const ushort *head_weight [[buffer(2)]], device const ushort *pool [[buffer(3)]], device const uint *page_table [[buffer(4)]],
 	device const uint *sequence_of_row [[buffer(5)]], device const uint *row_positions [[buffer(6)]], device float *scores [[buffer(7)]],
-	device atomic_uint *error [[buffer(8)]], device const float *ape [[buffer(9)]], uint2 group [[threadgroup_position_in_grid]],
+	device atomic_uint *error [[buffer(8)]], device const float *ape [[buffer(9)]], device const float *norm_weight [[buffer(10)]],
+	device const float *norm_bias [[buffer(11)]], uint2 group [[threadgroup_position_in_grid]],
 	uint tid [[thread_index_in_threadgroup]], uint2 group_size [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
 	uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]])
 {
 	const uint threads = group_size.x;
 	threadgroup float pool_key[SPARK_INDEXER_KERNEL_MAX_DIM];
 	threadgroup float scratch[32];
+	threadgroup float2 norm_scratch[32];
 	threadgroup ulong slots[SPARK_INDEXER_KERNEL_MAX_RATIO];
 	threadgroup uint failed[1];
 	const uint row = group.y, pooled = group.x, ratio = max(p.key_ratio, 1u), D = p.head_dimension;
@@ -546,6 +548,49 @@ kernel void spark_indexer_score_pooled(constant SparkIndexerParams &p [[buffer(0
 		pool_key[d] = key;
 	}
 	threadgroup_barrier(mem_flags::mem_threadgroup);
+	if ( p.key_norm != SPARK_INDEXER_NORM_KERNEL_NONE )
+	{
+		float2 totals = float2(0.0f);
+		for ( uint d = tid; d < D; d += threads )
+		{
+			const float v = SparkMathRoundBf16(pool_key[d]);
+			pool_key[d] = v;
+			totals += float2(v, v * v);
+		}
+		totals = SparkIndexerGroupSum2(totals, norm_scratch, lane, simd, simds);
+		const float count = float(D);
+		const float mean = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ? totals.x / count : 0.0f;
+		const float inv = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ?
+			SparkMathLayerNormInverse(totals.x, totals.y, count, p.key_norm_epsilon) :
+			SparkMathRmsScale(totals.y, count, p.key_norm_epsilon);
+		for ( uint d = tid; d < D; d += threads )
+		{
+			const float w = p.has_weight != 0u ? norm_weight[d] : 1.0f;
+			const float b = p.has_bias != 0u ? norm_bias[d] : 0.0f;
+			pool_key[d] = p.key_norm == SPARK_INDEXER_NORM_KERNEL_LAYER ?
+				SparkMathRoundBf16(SparkMathLayerNormValue(pool_key[d], mean, inv, w, b)) :
+				SparkMathRoundBf16(pool_key[d] * inv * w);
+		}
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+	}
+	if ( p.rope_dimension != 0u )
+	{
+		const float angle_pos = float(pooled * ratio);
+		const uint half_rope = p.rope_dimension / 2u;
+		for ( uint i = tid; i < half_rope; i += threads )
+		{
+			const uint lo = p.rope_interleaved != 0u ? 2u * i : i;
+			const uint hi = p.rope_interleaved != 0u ? 2u * i + 1u : i + half_rope;
+			const float a = pool_key[lo], b = pool_key[hi];
+			const float angle = angle_pos * p.inverse_frequency[i];
+			const float cosine = SparkMathRopeCos(angle, p.rope_scale), sine = SparkMathRopeSin(angle, p.rope_scale);
+			const float c = p.rope_rounding == SPARK_ROPE_ROUNDING_BF16_TRIG ? SparkMathRoundBf16(cosine) : cosine;
+			const float s = p.rope_rounding == SPARK_ROPE_ROUNDING_BF16_TRIG ? SparkMathRoundBf16(sine) : sine;
+			pool_key[lo] = SparkMathRoundBf16(p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS ? SparkMathRopeRoundedTerm(a, -b, c, s) : SparkMathRopeLow(a, b, c, s));
+			pool_key[hi] = SparkMathRoundBf16(p.rope_rounding == SPARK_ROPE_ROUNDING_TERMS ? SparkMathRopeRoundedTerm(b, a, c, s) : SparkMathRopeHigh(a, b, c, s));
+		}
+		threadgroup_barrier(mem_flags::mem_threadgroup);
+	}
 	float local_total = 0.0f;
 	device const ushort *q_row = query + (ulong)row * p.query_stride;
 	const bool vec4 = (D & 3u) == 0u && ((ulong)q_row & 7ul) == 0ul;

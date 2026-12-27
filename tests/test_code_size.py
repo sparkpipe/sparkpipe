@@ -1821,10 +1821,10 @@ CEILING = 381715
 # Spine Git/CI MCP v1.4.0: trailing-slash URL sanitizer, 16 MiB Content-Length guard, 60s mirror autosync, and mcp_tool_telemetry_stats.
 CEILING = 3351923
 # Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
-INFERENCE_CEILING = 1921919
+INFERENCE_CEILING = 1924720
 SKL2_CEILING = 1110430
 SKL2_TRAIN_CEILING = 25_074
-TOOLS_CEILING = 478493
+TOOLS_CEILING = 479236
 SLACK_NOTE_TOKENS = 8000
 
 
