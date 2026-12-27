@@ -252,14 +252,6 @@
       "bare_int_types": 8,
       "hot_heap_allocs": 55
     },
-    "runtime/spark_weightd_lazy_pack.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 3
-    },
-    "runtime/spark_weightd_spine.c": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 3
-    },
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
       "hot_heap_allocs": 124
