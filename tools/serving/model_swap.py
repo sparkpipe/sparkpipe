@@ -211,6 +211,7 @@ class Swapper:
         self.ready_seconds = float(config.get("ready_seconds", 300)); self.api_seconds = float(config.get("api_seconds", 120)); self.drain_seconds = float(config.get("drain_seconds", 2))
         self.drain_quiet_seconds = float(config.get("drain_quiet_seconds", 0)); self.node_seconds = float(config.get("node_seconds", 240))
         self.release_seconds = float(config.get("release_seconds", 60)); self.hub_seconds = float(config.get("hub_seconds", 120)); self.models = {}
+        self.resident_probe = config.get("resident_memory_probe")
         for spec in config["models"]:
             require(spec, ("id", "kv_label", "node_memory_bytes", "node_reclaim", "node_start", "node_ready", "node_stop", "api_start", "api_stop", "health"), f"model {spec.get('id')!r}")
             self.models[spec["id"]] = spec
@@ -218,12 +219,15 @@ class Swapper:
         self.memory = None; self.task = None; self.session = None; self.force_requested = False; self.forced = False; self.draining = None
         self.clean_idle = False
         self.last_swap_elapsed_s = None
+        self.last_resident_model = None
+        self.warm_local_kv_models = set()
     def status(self):
         now = time.time()
         return {"active": self.active, "state": self.state, "target": self.target, "wanted": self.wanted, "phase": self.phase,
                 "swap_elapsed_s": round(now - self.swap_started, 1) if self.state == "swapping" and self.swap_started else (self.last_swap_elapsed_s if self.state == "idle" else None),
                 "phase_elapsed_s": round(now - self.phase_started, 1) if self.state == "swapping" and self.phase_started else None,
                 "error": self.error, "memory": self.memory, "models": [{"id": model_id, "active": model_id == self.active} for model_id in self.models],
+                "last_resident_model": self.last_resident_model, "warm_local_kv_models": sorted(self.warm_local_kv_models),
                 "draining": self.draining, "force_requested": self.force_requested, "history": self.history[-10:]}
     def enter(self, phase):
         self.phase = phase
@@ -270,20 +274,40 @@ class Swapper:
             return
         joined = " && ".join(f"( {model['node_reclaim']} )" for model in models)
         self.check(await self.fan(joined, 120, {}), f"{len(models)} models' cold arena release")
+    async def resident_credit(self, model):
+        probe = model.get("node_resident_probe") or self.resident_probe
+        if not probe:
+            return [0] * len(self.nodes)
+        results = await self.fan(probe, 30, {"id": model["id"], "label": model["kv_label"]})
+        credits = []
+        for code, text in results:
+            try:
+                credits.append(max(0, int(text.split()[-1])) if code == 0 and text else 0)
+            except (IndexError, ValueError):
+                credits.append(0)
+        return credits
     async def admit(self, model, reclaimed_others=False):
         before = await self.available()
+        credits = await self.resident_credit(model)
+        eff = [b + c for b, c in zip(before, credits)]
         need = int(model["node_memory_bytes"]) + self.memory_margin
-        if not reclaimed_others and any(value < need for value in before):
+        if not reclaimed_others and any(value < need for value in eff):
             await self.reclaim_all([other for other in self.models.values() if other["id"] != model["id"]])
             before = await self.available()
-        if any(value < need for value in before):
+            credits = await self.resident_credit(model)
+            eff = [b + c for b, c in zip(before, credits)]
+        if any(value < need for value in eff) and any(v < need and c == 0 for v, c in zip(eff, credits)):
             self.check(await self.fan(model["node_reclaim"], 120, {}), f"{model['id']} own cold arena release")
             before = await self.available()
+            credits = await self.resident_credit(model)
+            eff = [b + c for b, c in zip(before, credits)]
         deadline = time.time() + self.release_seconds
-        while any(value < need for value in before) and time.time() < deadline:
+        while any(value < need for value in eff) and time.time() < deadline:
             await asyncio.sleep(0.05)
             before = await self.available()
-        short = [f"{self.nodes[rank]} {value / 2**30:.1f}" for rank, value in enumerate(before) if value < need]
+            credits = await self.resident_credit(model)
+            eff = [b + c for b, c in zip(before, credits)]
+        short = [f"{self.nodes[rank]} {value / 2**30:.1f}" for rank, value in enumerate(eff) if value < need]
         if short:
             raise SwapError(f"{model['id']} needs {need / 2**30:.1f} GiB available per node "
                             f"({int(model['node_memory_bytes']) / 2**30:.1f} GiB projected + {self.memory_margin / 2**30:.1f} GiB margin); "
@@ -359,22 +383,14 @@ class Swapper:
             if probe[0] != 0:
                 await self.drain(model, initial=probe)
         stopping = [model for model in models if model.get("hub_stop")]
-        if len(models) == 1:
-            node_job = self.fan(models[0]["node_stop"], self.node_seconds, {})
-            node_what = f"{models[0]['id']} engine stop"
-        else:
-            joined = " && ".join(f"( {model['node_stop']} )" for model in models)
-            node_job = self.fan(joined, self.node_seconds, {})
-            node_what = f"{len(models)} models' engine stop"
-        api_results, node_results, hub_results = await asyncio.gather(
-            asyncio.gather(*(self.local(model["api_stop"], 60) for model in models)),
-            node_job,
-            asyncio.gather(*(self.local(model["hub_stop"], self.hub_seconds) for model in stopping)),
-        )
+        api_results = await asyncio.gather(*(self.local(model["api_stop"], 60) for model in models))
         for model, (code, text) in zip(models, api_results):
             if code != 0:
                 raise SwapError(f"{model['id']} api stop exit {code}: {text[-300:]}")
-        self.check(node_results, node_what)
+        node_cmd = models[0]["node_stop"] if len(models) == 1 else " && ".join(f"( {m['node_stop']} )" for m in models)
+        node_what = f"{models[0]['id']} engine stop" if len(models) == 1 else f"{len(models)} models' engine stop"
+        self.check(await self.fan(node_cmd, self.node_seconds, {}), node_what)
+        hub_results = await asyncio.gather(*(self.local(model["hub_stop"], self.hub_seconds) for model in stopping))
         for model, (code, text) in zip(stopping, hub_results):
             if code != 0:
                 raise SwapError(f"{model['id']} hub service stop exit {code}: {text[-300:]}")
@@ -451,6 +467,8 @@ class Swapper:
         try:
             if await self.ready(model):
                 self.active = target
+                self.last_resident_model = target
+                self.warm_local_kv_models.add(target)
                 boot_elapsed = round(max(0.01, time.time() - self.swap_started), 2)
             else:
                 self.active = None
@@ -459,7 +477,13 @@ class Swapper:
                 await self.stop_all(others + [model])
                 if not was_clean:
                     self.enter("releasing KV pools")
-                    await self.release(list(dict.fromkeys(other["kv_label"] for other in others)))
+                    dropped_labels = [
+                        other["kv_label"] for other in others if other["kv_label"] != model["kv_label"]
+                    ]
+                    await self.release(list(dict.fromkeys(dropped_labels)))
+                    for other in others:
+                        if other["kv_label"] != model["kv_label"]:
+                            self.warm_local_kv_models.discard(other["id"])
                     if others:
                         self.enter("reclaiming cold arenas")
                         await self.reclaim_all(others)
@@ -470,6 +494,8 @@ class Swapper:
                 self.measure(model, before, await self.available())
                 measured = self.memory
                 self.active = target
+                self.last_resident_model = target
+                self.warm_local_kv_models.add(target)
             self.state = "idle"
             self.last_swap_elapsed_s = boot_elapsed
         except SwapError as error:

@@ -42,6 +42,11 @@ def ranges():
     return result
 
 
+def pack_cells(items):
+    cells = [f"0x{((klass << 42) | (last << 21) | first):012X}ull" for first, last, klass in items]
+    return ["    " + ",".join(cells[i:i + 5]) + "," for i in range(0, len(cells), 5)]
+
+
 def render(items):
     lines = ["#pragma once", "", "#include <stdint.h>", ""]
     lines.append(f'#define SPARK_UNICODE_CLASS_VERSION "{unicodedata.unidata_version}"')
@@ -53,9 +58,8 @@ def render(items):
     lines.append(f"#define SPARK_UNICODE_CLASS_PUNCTUATION {CLASS_PUNCTUATION}u")
     lines.append(f"#define SPARK_UNICODE_CLASS_RANGE_COUNT {len(items)}u")
     lines.append("")
-    lines.append("static const uint32_t g_spark_unicode_class_ranges[][3] =\n{")
-    cells = [f"{{0x{first:05X}u,0x{last:05X}u,{klass}u}}" for first, last, klass in items]
-    lines += ["    " + ",".join(cells[start:start + 6]) + "," for start in range(0, len(cells), 6)]
+    lines.append("static const uint64_t g_spark_unicode_class_ranges[] =\n{")
+    lines += pack_cells(items)
     lines.append("};")
     return "\n".join(lines) + "\n"
 
@@ -91,9 +95,8 @@ def render_case(items):
     lines.append(f"#define SPARK_UNICODE_CASE_LOWER {CASE_LOWER}u")
     lines.append(f"#define SPARK_UNICODE_CASE_RANGE_COUNT {len(items)}u")
     lines.append("")
-    lines.append("static const uint32_t g_spark_unicode_case_ranges[][3] =\n{")
-    cells = [f"{{0x{first:05X}u,0x{last:05X}u,{klass}u}}" for first, last, klass in items]
-    lines += ["    " + ",".join(cells[start:start + 6]) + "," for start in range(0, len(cells), 6)]
+    lines.append("static const uint64_t g_spark_unicode_case_ranges[] =\n{")
+    lines += pack_cells(items)
     lines.append("};")
     return "\n".join(lines) + "\n"
 

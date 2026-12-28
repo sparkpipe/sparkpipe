@@ -180,6 +180,7 @@ static void TestConcurrentHoldersNeverLoseAPage(void)
 
 int main(void)
 {
+	assert(SparkKvSharedIndexBit(63u) == 0u && SparkKvSharedIndexBit(64u) == 0u);
 	TestAttachValidates();
 	TestPublishFindAcquireReclaim();
 	TestClearHolder();

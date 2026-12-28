@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "sparkpipe/spark_model_driver.h"
 #include "sparkpipe/spark_stage_module_claims.h"
 
 typedef struct SparkTestClaimContext
@@ -90,18 +91,24 @@ static void SparkTestDuplicateIndexSetIsRejectedWithoutLeakingClaims(void)
 
 static void SparkTestSlotClaimAndRelease(void)
 {
-    atomic_uint slot_states[2];
+    atomic_uint slot_states[3];
     uint32_t slot_index;
 
     SparkStageModuleAtomicStateArrayInitialize(slot_states, 2u);
+    atomic_init(&slot_states[2], 0x77u);
     assert(SparkStageModuleSlotClaim(
                slot_states,
                2u,
                &slot_index) == SPARK_STATUS_OK);
     assert(slot_index < 2u);
     assert(SparkStageModuleSlotAvailableCount(slot_states, 2u) == 1u);
-    SparkStageModuleSlotRelease(slot_states, slot_index);
+    SparkStageModuleSlotRelease(slot_states, 2u, 2u);
+    SparkStageModuleSlotRelease(slot_states, 2u, SPARK_MODEL_DRIVER_INVALID_DISPATCH_SLOT);
+    assert(atomic_load_explicit(&slot_states[2], memory_order_acquire) == 0x77u);
+    assert(SparkStageModuleSlotAvailableCount(slot_states, 2u) == 1u);
+    SparkStageModuleSlotRelease(slot_states, 2u, slot_index);
     assert(SparkStageModuleSlotAvailableCount(slot_states, 2u) == 2u);
+    assert(atomic_load_explicit(&slot_states[2], memory_order_acquire) == 0x77u);
 }
 
 static void SparkTestClaimedPrepareOwnsAndUnwindsIndices(void)

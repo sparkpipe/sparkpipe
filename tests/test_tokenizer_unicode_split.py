@@ -27,8 +27,8 @@ def run_records(tokenizer_path, texts, *extra):
 
 
 def table_ranges(path=TABLES):
-    return [[int(first, 16), int(last, 16), int(klass)] for first, last, klass in
-            re.findall(r"\{0x([0-9A-F]+)u,0x([0-9A-F]+)u,(\d)u\}", path.read_text())]
+    vals = [int(h, 16) for h in re.findall(r"0x([0-9A-F]{12})ull", path.read_text())]
+    return [[v & 0x1FFFFF, (v >> 21) & 0x1FFFFF, v >> 42] for v in vals]
 
 
 def main():

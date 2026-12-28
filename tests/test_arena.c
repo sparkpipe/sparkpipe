@@ -10,6 +10,7 @@ static int32_t SparkTestArenaCycles(void)
     SparkArena arena;
     SparkArenaClassDescriptor classes[2];
     SparkArenaAllocation first[3];
+    SparkArenaAllocation borrowed;
     SparkArenaAllocation second;
     SparkArenaAllocation third;
     SparkArenaAllocation replacement;
@@ -21,6 +22,7 @@ static int32_t SparkTestArenaCycles(void)
     classes[1u].slot_bytes = 4096u;
     classes[1u].slot_count = 2u;
     assert(SparkArenaInitialize(&arena, classes, 2u) == 0);
+    assert(((uintptr_t)arena.backing % SPARK_ARENA_ALIGNMENT) == 0u);
     assert(SparkArenaReservedBytes(&arena) ==
         3ull * 112ull + 2ull * 4096ull +
             (3ull + 2ull) * (uint64_t)sizeof(uint32_t) + 4ull +
@@ -40,7 +42,11 @@ static int32_t SparkTestArenaCycles(void)
             (size_t)(index + 1u));
     }
 
-    assert(SparkArenaAcquire(&arena, 1u, &replacement) == -30913);
+    assert(SparkArenaAcquire(&arena, 1u, &borrowed) == 0);
+    assert(borrowed.class_index == 1u);
+    assert(borrowed.usable_bytes == 4096u);
+    assert(((uintptr_t)borrowed.pointer % SPARK_ARENA_ALIGNMENT) == 0u);
+    assert(SparkArenaRelease(&arena, &borrowed) == 0);
     assert(SparkArenaClassGeneration(&arena, 0u) == 3u);
 
     assert(SparkArenaAcquire(&arena, 4096u, &second) == 0);
@@ -49,6 +55,7 @@ static int32_t SparkTestArenaCycles(void)
     assert(((uintptr_t)second.pointer % SPARK_ARENA_ALIGNMENT) == 0u);
     assert((uint8_t *)third.pointer >= (uint8_t *)second.pointer + 4096u ||
         (uint8_t *)second.pointer >= (uint8_t *)third.pointer + 4096u);
+    assert(SparkArenaAcquire(&arena, 1u, &replacement) == -30913);
     assert(SparkArenaAcquire(&arena, 4096u, &replacement) == -30913);
     assert(SparkArenaAcquire(&arena, 8192u, &replacement) == -30915);
 
@@ -75,6 +82,23 @@ static int32_t SparkTestArenaCycles(void)
 
     SparkArenaDestroy(&arena);
     assert(arena.backing == 0);
+    SparkArenaDestroy(&arena);
+    return 0;
+}
+
+static int32_t SparkTestArenaOddSizeAlignment(void)
+{
+    SparkArena arena;
+    SparkArenaClassDescriptor cls;
+    SparkArenaAllocation alloc;
+
+    cls.slot_bytes = 64u;
+    cls.slot_count = 3u;
+    assert(SparkArenaInitialize(&arena, &cls, 1u) == 0);
+    assert((SparkArenaReservedBytes(&arena) % SPARK_ARENA_ALIGNMENT) == 8u);
+    assert(((uintptr_t)arena.backing % SPARK_ARENA_ALIGNMENT) == 0u);
+    assert(SparkArenaAcquire(&arena, 64u, &alloc) == 0);
+    assert(((uintptr_t)alloc.pointer % SPARK_ARENA_ALIGNMENT) == 0u);
     SparkArenaDestroy(&arena);
     return 0;
 }
@@ -112,7 +136,6 @@ static int32_t SparkTestArenaRejectsBadGeometry(void)
     return 0;
 }
 
-
 static int32_t SparkTestArenaGenerationExhaustion(void)
 {
     SparkArena arena;
@@ -135,6 +158,7 @@ static int32_t SparkTestArenaGenerationExhaustion(void)
 int main(void)
 {
     SparkTestArenaCycles();
+    SparkTestArenaOddSizeAlignment();
     SparkTestArenaRejectsBadGeometry();
     SparkTestArenaGenerationExhaustion();
     printf("arena: generation handles, alignment, loud exhaustion, geometry\n");

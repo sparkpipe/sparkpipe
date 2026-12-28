@@ -1998,15 +1998,6 @@
       "max_line_chars": 124,
       "packed_lines": 11
     },
-    "skl2/train/train_loss.skl2": {
-      "tokens": 1006,
-      "lines": 79,
-      "max_func_tokens": 475,
-      "max_func_lines": 38,
-      "long_lines": 1,
-      "max_line_chars": 123,
-      "packed_lines": 14
-    },
     "skl2/train/train_moe_bwd.skl2": {
       "tokens": 905,
       "lines": 74,
@@ -2024,24 +2015,6 @@
       "long_lines": 0,
       "max_line_chars": 94,
       "packed_lines": 1
-    },
-    "text/unicode_case_tables.h": {
-      "tokens": 10561,
-      "lines": 232,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 219,
-      "max_line_chars": 142,
-      "packed_lines": 0
-    },
-    "text/unicode_class_tables.h": {
-      "tokens": 11981,
-      "lines": 265,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 248,
-      "max_line_chars": 142,
-      "packed_lines": 0
     },
     "text/unicode_nfc_tables.h": {
       "tokens": 36918,
@@ -2069,15 +2042,6 @@
       "long_lines": 118,
       "max_line_chars": 447,
       "packed_lines": 116
-    },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "tokens": 7427,
-      "lines": 483,
-      "max_func_tokens": 864,
-      "max_func_lines": 67,
-      "long_lines": 0,
-      "max_line_chars": 84,
-      "packed_lines": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "tokens": 13032,

@@ -1342,13 +1342,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "skl2/train/train_loss.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "skl2/train/train_stdlib.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 22,
@@ -1361,13 +1354,6 @@
       "max_func_name_chars": 27,
       "wordy_func_names": 23,
       "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 21,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {

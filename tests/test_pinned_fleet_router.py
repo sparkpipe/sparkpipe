@@ -84,7 +84,7 @@ def main():
                 }
             ],
         }))
-        pool = pfr.PoolState(cfg_path, health_interval=60.0)
+        pool = pfr.PoolState(cfg_path, health_interval=60.0, allow_unauthenticated_loopback=True)
         pool.probe_once()
         router = ThreadedServer(("127.0.0.1", 0), pfr.make_handler(pool))
         threading.Thread(target=router.serve_forever, daemon=True).start()
@@ -109,7 +109,85 @@ def main():
             eng_a.shutdown()
             eng_b.shutdown()
 
-    print("PASS test_pinned_fleet_router: health, /v1/models residency, least-load TP1 replica steering, model alias rewrite, and 409 no-swap guard verified")
+    assert pfr.is_compact_global_kv_model("deepseek-v4.1-flash-1214") is True
+    assert pfr.is_compact_global_kv_model("kimi-k3-1-pro") is True
+    assert pfr.is_compact_global_kv_model("glm-5.4") is False
+    assert pfr.is_compact_global_kv_model(" glm-5.3-flash ".strip()) is False
+    assert pfr.is_compact_global_kv_model("ling-3.3-flash") is False
+
+    cands = [
+        {"fleet": "fleet1", "available": True, "active_load": 0},
+        {"fleet": "fleet2", "available": True, "active_load": 0},
+    ]
+    assert pfr.select_fleet_for_reload("glm-5.4", cands, {"glm-5.4": "fleet2"}) == "fleet2"
+    cands_busy = [
+        {"fleet": "fleet1", "available": True, "active_load": 0},
+        {"fleet": "fleet2", "available": False, "active_load": 1},
+    ]
+    assert pfr.select_fleet_for_reload("glm-5.4", cands_busy, {"glm-5.4": "fleet2"}) == "fleet1"
+
+    rx_headers = []
+    class HeaderEchoHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+        def do_GET(self):
+            raw = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        def do_POST(self):
+            rx_headers.append({k.lower(): v for k, v in self.headers.items()})
+            n = int(self.headers.get("Content-Length") or "0")
+            _ = self.rfile.read(n)
+            raw = b'{"choices":[{"message":{"content":"ok"}}]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    eng_h = ThreadedServer(("127.0.0.1", 0), HeaderEchoHandler)
+    threading.Thread(target=eng_h.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as tmp2:
+        sched_path = Path(tmp2) / "sched.json"
+        sched_path.write_text(json.dumps({
+            "backends": {"b_f2": {"url": f"http://127.0.0.1:{eng_h.server_address[1]}", "fleet": "fleet2"}},
+            "routes": {"glm-5.4": {"backends": ["b_f2"], "aliases": ["glm-5.4-fp8"]}},
+        }))
+        pool2 = pfr.PoolState(sched_path, health_interval=60.0, allow_unauthenticated_loopback=True)
+        pool2.probe_once()
+        router2 = ThreadedServer(("127.0.0.1", 0), pfr.make_handler(pool2))
+        threading.Thread(target=router2.serve_forever, daemon=True).start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", router2.server_address[1], timeout=5)
+            payload = json.dumps({"model": "glm-5.4-fp8", "messages": [{"role": "user", "content": "hi"}]}).encode()
+            conn.request("POST", "/v1/chat/completions", body=payload, headers={
+                "Content-Type": "application/json",
+                "X-SparkPipe-Account": "spoofed",
+                "X-SparkPipe-Allow-Swap": "1",
+            })
+            resp = conn.getresponse()
+            assert resp.status == 200
+            _ = resp.read()
+            conn.close()
+            assert "x-sparkpipe-account" not in rx_headers[0], rx_headers[0]
+            assert "x-sparkpipe-allow-swap" not in rx_headers[0], rx_headers[0]
+            assert pool2.select_reload_fleet("glm-5.4", cands) == "fleet2"
+            pool_denied = pfr.PoolState(sched_path, health_interval=60.0)
+            router_denied = ThreadedServer(("127.0.0.1", 0), pfr.make_handler(pool_denied))
+            threading.Thread(target=router_denied.serve_forever, daemon=True).start()
+            try:
+                st_d, _, _ = call_json(router_denied.server_address[1], "GET", "/v1/models")
+                assert st_d == 401, st_d
+            finally:
+                router_denied.shutdown()
+        finally:
+            router2.shutdown()
+            eng_h.shutdown()
+
+    print("PASS test_pinned_fleet_router: dynamic discovery, compact-only global KV, soft fleet affinity, X-SparkPipe-* strip, and least-load verified")
 
 
 if __name__ == "__main__":
