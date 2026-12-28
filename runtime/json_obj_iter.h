@@ -10,11 +10,13 @@
 typedef struct SparkDynText {
 	char *bytes;
 	size_t length, capacity;
+	uint32_t fixed;
 } SparkDynText;
 
 static inline void spark_dyn_text_free(SparkDynText *t)
 {
-	free(t->bytes);
+	if (!t->fixed)
+		free(t->bytes);
 	t->bytes = 0;
 	t->length = 0u;
 	t->capacity = 0u;
@@ -24,10 +26,14 @@ static inline int32_t spark_dyn_text_grow_alloc(SparkDynText *t, size_t needed)
 {
 	size_t cap = t->capacity != 0u ? t->capacity : 256u;
 	char *grown;
+	if (needed <= t->capacity)
+		return 1;
+	if (t->fixed)
+		return 0;
 	while (needed > cap)
 		cap = cap <= SIZE_MAX / 2u ? cap * 2u : needed;
 	grown = (char *)realloc(t->bytes, cap);
-	if (grown == 0)
+	if (!grown)
 		return 0;
 	t->bytes = grown;
 	t->capacity = cap;
@@ -36,13 +42,13 @@ static inline int32_t spark_dyn_text_grow_alloc(SparkDynText *t, size_t needed)
 
 static inline int32_t spark_dyn_text_push_bytes(SparkDynText *t, const char *s, size_t n)
 {
-	if (s == 0)
+	if (!s)
 		return 1;
 	if (n > SIZE_MAX - 1u || t->length > SIZE_MAX - 1u - n)
 		return 0;
-	if (t->length + n + 1u > t->capacity && !spark_dyn_text_grow_alloc(t, t->length + n + 1u))
+	if (!spark_dyn_text_grow_alloc(t, t->length + n + 1u))
 		return 0;
-	if (n != 0u)
+	if (n)
 		memcpy(t->bytes + t->length, s, n);
 	t->length += n;
 	t->bytes[t->length] = '\0';
@@ -51,7 +57,7 @@ static inline int32_t spark_dyn_text_push_bytes(SparkDynText *t, const char *s, 
 
 static inline int32_t spark_dyn_text_push_cstr(SparkDynText *t, const char *s)
 {
-	return s == 0 ? 1 : spark_dyn_text_push_bytes(t, s, strlen(s));
+	return !s ? 1 : spark_dyn_text_push_bytes(t, s, strlen(s));
 }
 
 static inline int32_t spark_json_next_obj_key(
