@@ -56,6 +56,9 @@ static uint32_t PackLoadDword(const uint8_t *p)
 
 static SparkStatus PackPread(int32_t fd, void *dst, size_t bytes, off_t offset)
 {
+    if (offset < 0 || (uint64_t)bytes > (uint64_t)INT64_MAX - (uint64_t)offset) {
+        return SPARK_STATUS_IO_ERROR;
+    }
     uint8_t *out = (uint8_t *)dst;
     for (size_t done = 0u; done < bytes;) {
         const size_t rem = bytes - done;
@@ -78,7 +81,7 @@ static int32_t PackHeaderValid(
     uint32_t version,
     uint64_t manifest_bytes)
 {
-    if (pack->magic != magic || pack->version != version || manifest_bytes == 0u) {
+    if (pack->magic != magic || pack->version != version || !manifest_bytes) {
         return 0;
     }
     if (pack->file_bytes < 16u || manifest_bytes > pack->file_bytes - 16u) {
@@ -97,7 +100,7 @@ static SparkStatus PackParseManifest(
     uint64_t base;
     uint64_t pad;
     SparkStatus status;
-    if (manifest_text == 0) {
+    if (!manifest_text) {
         (void)close(fd);
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
@@ -158,12 +161,12 @@ SparkStatus SparkNamedPackOpen(
     SparkNamedPack *pack)
 {
     SparkStatus status;
-    if (pack == 0 || path == 0 || alignment == 0u) {
+    if (!pack || !path || !alignment) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
     memset(pack, 0, sizeof(*pack));
     pack->private_state = pack_open_private();
-    if (pack->private_state == 0) {
+    if (!pack->private_state) {
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
     SparkJsonDocumentReset(&pack->private_state->document);
@@ -177,7 +180,7 @@ SparkStatus SparkNamedPackOpen(
 
 void SparkNamedPackClose(SparkNamedPack *pack)
 {
-    if (pack == 0 || pack->private_state == 0) {
+    if (!pack || !pack->private_state) {
         return;
     }
     SparkJsonDocumentDestroy(&pack->private_state->document);
@@ -187,7 +190,7 @@ void SparkNamedPackClose(SparkNamedPack *pack)
 
 const SparkJsonDocument *SparkNamedPackDocument(const SparkNamedPack *pack)
 {
-    return (pack != 0 && pack->private_state != 0) ? &pack->private_state->document : 0;
+    return (pack && pack->private_state) ? &pack->private_state->document : 0;
 }
 
 static int32_t PackFindTensor(const SparkNamedPack *pack, const char *name)
@@ -206,7 +209,7 @@ static SparkStatus PackLoadKind(
     const int32_t field = SparkJsonFindObjectMember(document, member, "kind");
     const SparkJsonToken *tok;
     size_t len;
-    if (field < 0 || (uint32_t)field >= document->token_count || document->text == 0) {
+    if (field < 0 || (uint32_t)field >= document->token_count || !document->text) {
         return SPARK_STATUS_VALIDATION_FAILED;
     }
     tok = &document->tokens[field];
@@ -234,7 +237,7 @@ static SparkStatus PackLoadShape(
     SparkNamedPackEntry *entry)
 {
     const int32_t shape = SparkJsonFindObjectMember(document, member, "shape");
-    if (shape < 0) {
+    if (shape < 0 || document->tokens[shape].type != SPARK_JSON_TOKEN_ARRAY) {
         return SPARK_STATUS_VALIDATION_FAILED;
     }
     entry->shape_count = SparkJsonGetArrayElementCount(document, shape);
@@ -288,7 +291,7 @@ SparkStatus SparkNamedPackEntryLoad(
     const SparkJsonDocument *document;
     size_t name_len;
     int32_t member;
-    if (pack == 0 || pack->private_state == 0 || name == 0 || entry == 0) {
+    if (!pack || !pack->private_state || !name || !entry) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
     name_len = strlen(name);
@@ -322,7 +325,7 @@ static SparkStatus PackRootU32(
     const SparkJsonDocument *document;
     int32_t section;
     int32_t token;
-    if (pack == 0 || pack->private_state == 0 || key == 0 || value == 0) {
+    if (!pack || !pack->private_state || !key || !value) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
     document = &pack->private_state->document;
@@ -355,10 +358,10 @@ SparkStatus SparkPackTensorU32(
     int32_t member;
     int32_t inner;
     int32_t token;
-    if (pack == 0 || pack->private_state == 0 || name == 0) {
+    if (!pack || !pack->private_state || !name) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    if (object == 0 || field == 0 || value == 0) {
+    if (!object || !field || !value) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
     document = &pack->private_state->document;

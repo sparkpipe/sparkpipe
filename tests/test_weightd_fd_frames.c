@@ -848,8 +848,82 @@ static void check_spine_spans_and_kv_pool_minimum_chunks(void)
     free(server);
 }
 
+static void check_rw05_spine_direct_chunks_and_rw09_staged_fds(void)
+{
+    SparkWeightdServer *server = calloc(1u, sizeof(*server));
+    SparkWeightdSpan spine_span = {.offset = 0u, .bytes = UINT64_C(2097152)};
+    SparkWeightdArena *arena;
+    SparkWeightdConnection *conn;
+    int pair[2], staged;
+    uint32_t before;
+    assert(server != 0 && SparkWeightdPacerInitialize(&server->pacer, 0u, SparkWeightdPacerNow, SparkWeightdPacerSleepNs, 0) == SPARK_STATUS_OK);
+    server->config.device_bytes_max = UINT64_C(33554432);
+    snprintf(server->meminfo_path, sizeof(server->meminfo_path), "/tmp/spark_rw05_meminfo_%ld", (long)getpid());
+    {
+        FILE *mf = fopen(server->meminfo_path, "w");
+        assert(mf != 0 && fprintf(mf, "MemTotal: 134217728 kB\nMemAvailable: 134217728 kB\n") > 0 && fclose(mf) == 0);
+    }
+    server->config.meminfo_path = server->meminfo_path;
+    arena = &server->arenas[0];
+    server->arena_count = 1u;
+    snprintf(arena->identity.model, sizeof(arena->identity.model), "rw05-moe");
+    arena->identity.arena_bytes = UINT64_C(6291456);
+    arena->lazy = 1u;
+    arena->refcount = 1u;
+    arena->generation = 1u;
+    arena->expert_pool_bytes = UINT64_C(4194304);
+    assert(wd_vmm_reserve_alloc(arena->identity.arena_bytes, arena, 1u) == SPARK_STATUS_OK);
+    arena->created_chunks = calloc(arena->chunk_count, 1u);
+    assert(arena->created_chunks != 0);
+    assert(wd_slots_create(server, arena) == SPARK_STATUS_OK);
+    assert(arena->slot_count == 2u && arena->free_slot_count == 2u && server->resident_bytes == UINT64_C(4194304));
+    arena->manifest.spine = &spine_span;
+    arena->manifest.spine_count = 1u;
+    assert(wd_ensure_spine_chunks(server, arena) == SPARK_STATUS_OK);
+    assert(arena->free_slot_count == 2u && arena->chunk_handles[0] != 0 && arena->chunk_slots[0] == SPARK_WEIGHTD_SLOT_NONE);
+    arena->preload_chunk_bytes = arena->pool_committed_bytes -
+        (arena->slot_handles ? (uint64_t)(arena->live_slot_count - arena->free_slot_count) * arena->chunk_bytes : 0u);
+    assert(arena->preload_chunk_bytes == UINT64_C(2097152));
+    assert(wd_arena_full_bytes(arena) == UINT64_C(6291456));
+    assert(wd_arena_resident_bytes(arena) == UINT64_C(6291456) && server->resident_bytes == UINT64_C(6291456));
+    assert(wd_free_chunk(server, arena, 0u) == SPARK_STATUS_OK && arena->chunk_handles[0] != 0 && arena->failure_status == SPARK_STATUS_OK);
+    arena->manifest.spine = 0;
+    arena->manifest.spine_count = 0u;
+    wd_free_arena_slot(server, 0u);
+    assert(server->arena_count == 0u && server->resident_bytes == 0u);
+
+    before = fd_count();
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    assert(close(pair[1]) == 0);
+    conn = &server->connections[0];
+    conn->fd = pair[0];
+    conn->state = SPARK_WEIGHTD_CONNECTION_OPEN;
+    conn->response_bytes = 16u;
+    staged = open("/dev/null", O_RDONLY);
+    assert(staged >= 0);
+    conn->response_fds[0] = staged;
+    conn->response_fd_count = 1u;
+    atomic_store_explicit(&server->dispatch_state, 1u, memory_order_release);
+    server->dispatch_connection = 1u;
+    conn->lane_mask = 1u;
+    assert(wd_srv_flush_resp(conn) == SPARK_STATUS_IO_ERROR);
+    assert(conn->response_fd_count == 0u);
+    staged = open("/dev/null", O_RDONLY);
+    assert(staged >= 0);
+    conn->response_fds[0] = staged;
+    conn->response_fd_count = 1u;
+    wd_mark_conn_closed(conn);
+    assert(conn->state == SPARK_WEIGHTD_CONNECTION_CLOSED && conn->response_fd_count == 0u);
+    assert(SparkWeightdServerClosable(server, 0u) == 0u);
+    assert(close(pair[0]) == 0);
+    assert(fd_count() == before);
+    (void)remove(server->meminfo_path);
+    free(server);
+}
+
 int main(void)
 {
+    check_rw05_spine_direct_chunks_and_rw09_staged_fds();
     check_spine_spans_and_kv_pool_minimum_chunks();
     check_acquire_budget_no_victim();
     check_lane_close_waits_for_dispatch();
