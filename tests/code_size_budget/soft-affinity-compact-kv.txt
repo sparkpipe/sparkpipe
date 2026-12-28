@@ -1,0 +1,2 @@
++2187
+fix(serving,kv): dynamic :8933 catalog compact-KV policy, soft fleet reload affinity, warm weightd/KV swap credit (SX-08), and fail-closed SD-05 auth (#3144).

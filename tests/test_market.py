@@ -657,6 +657,17 @@ def key_options(failures, app, m, port, upstream, state):
         failures.append("a key's IP allowlist admits an address outside it, or trusts anything but the address the proxy added")
     if raw_call(port, "POST", "/v1/messages", b"{}", {"X-Api-Key": walled["key"], "X-Forwarded-For": "198.51.100.1, 203.0.113.9"})[0] != 200 or raw_call(port, "POST", "/v1/messages", b"{}", {"X-Api-Key": walled["key"], "X-Forwarded-For": "2001:db8::7"})[0] != 200:
         failures.append("a key's IP allowlist refuses an address inside it")
+    multi_conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    multi_conn.putrequest("POST", "/v1/messages")
+    multi_conn.putheader("X-Api-Key", walled["key"])
+    multi_conn.putheader("X-Forwarded-For", "203.0.113.9")
+    multi_conn.putheader("X-Forwarded-For", "198.51.100.1")
+    multi_conn.putheader("Content-Length", "2")
+    multi_conn.endheaders(b"{}")
+    multi_status = multi_conn.getresponse().status
+    multi_conn.close()
+    if multi_status != 403:
+        failures.append("SX-09: multi-header X-Forwarded-For spoofing bypassed rightmost hop IP check")
     background = made({"priority": "background"})[1]["key"]
     raw_call(port, "POST", "/v1/messages", b"{}", {"X-Api-Key": background})
     first = sent(upstream.calls[-1], "x-sparkpipe-priority")

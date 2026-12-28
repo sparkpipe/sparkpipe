@@ -375,6 +375,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weightd_attach \
     test_weightd_receipt \
     test_weightd_expert \
+    test_kv_snapshot_purge_cr10 \
     test_weightd_map \
     test_weightd_spine_lazy \
     test_expert_working_set \
@@ -587,6 +588,7 @@ PYTHON_TESTS := \
 	tests/test_node_baseline_audit.py \
 	tests/test_hosted_dependency_audit.py \
 	tests/test_hosted_release_gate.py \
+	tests/test_audit_md12_13.py \
 	tests/test_hosted_image.py \
 	tests/test_dsv41_flash_geometry.py \
 	tests/test_dsv41_tap_paths.py \
@@ -1050,7 +1052,7 @@ build/test_kv_state_retention: tests/test_kv_state_retention.c $(MODEL_COMMON_LI
 build/test_huge_pages: tests/test_huge_pages.c include/sparkpipe/spark_huge_pages.h | build
 	$(CC) $(CFLAGS) -Iinclude $< $(LDFLAGS) -o $@
 
-build/test_kv_snapshot: tests/test_kv_snapshot.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
+build/test_kv_snapshot build/test_kv_snapshot_purge_cr10: build/test_%: tests/test_%.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_k3_kv_cache: tests/test_k3_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build

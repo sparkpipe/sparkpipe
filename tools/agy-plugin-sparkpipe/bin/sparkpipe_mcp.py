@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 import getpass
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -39,18 +40,24 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FANOUT_TASKS = 128
 MAX_FANOUT_CONCURRENCY = 64
 FILE_SPEC_RE = re.compile(r"^(.*?)(?::|#L?)(\d+)(?:-(?:L)?(\d+))?$")
-CLEAN_TASK_RE = re.compile(r"^\s*(?:\[?CLEAN\]?|NO_BUGS|NO_FINDINGS|0\s+findings)\b", re.I)
+CLEAN_TASK_RE = re.compile(r"(?:^\s*(?:\[?CLEAN\]?|NO_BUGS|NO_FINDINGS|0\s+findings)\b|(?:verdict|result|status)\s*:\s*\[?CLEAN\]?\s*$|\n\s*\[?CLEAN\]?\s*$)", re.I)
+
+
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 def _is_local_or_lan_url(base_url: str) -> bool:
-    host = (urllib.parse.urlsplit((base_url or "").strip()).hostname or "").lower()
-    if not host:
+    try:
+        h = (urllib.parse.urlsplit((base_url or "").strip()).hostname or "").strip().lower()
+    except ValueError:
         return False
-    if host in ("127.0.0.1", "localhost", "::1"):
-        return True
-    if host.startswith(("10.", "100.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.", "spark-", "dgx-")):
-        return True
-    return host.endswith((".local", ".lan", ".internal", ".ts.net"))
+    if not h:
+        return False
+    try:
+        ip = ipaddress.ip_address(h)
+        return bool(ip.is_loopback or ip.is_private or ip.is_link_local or (ip.version == 4 and ip in _CGNAT))
+    except ValueError:
+        return h == "localhost" or ("." not in h and h.startswith(("spark-", "dgx-"))) or h.endswith((".local", ".lan", ".internal", ".ts.net"))
 
 
 def _ensure_private_dir(path: Path) -> None:
@@ -67,14 +74,8 @@ def _atomic_write_private(path: Path, text: str) -> None:
     try:
         os.chmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
+            fh.write(text); fh.flush(); os.fsync(fh.fileno())
         os.replace(tmp_name, path)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -88,38 +89,24 @@ def _ep_entry(model: str, fleet: str, pay_kf: str, base_url: str = "https://spar
 
 
 def _default_config() -> Dict[str, Any]:
-    pay_kf = str(KEYS_DIR / "pay.key")
-    eps = {
-        "all": _ep_entry("kimi-k3.1-pro", "all", pay_kf),
-        "dsv41": _ep_entry("deepseek-v4.1-flash", "all", pay_kf),
-        "fleet1": _ep_entry("kimi-k3.1-pro", "fleet1", pay_kf),
-        "fleet2": _ep_entry("qwen3.8-27b-fp8", "fleet2", pay_kf),
-        "pay": _ep_entry("auto", "", pay_kf),
-    }
-    return {"default_endpoint": "all", "default_model": "kimi-k3.1-pro", "endpoints": eps}
+    kf = str(KEYS_DIR / "pay.key")
+    return {"default_endpoint": "all", "default_model": "kimi-k3.1-pro", "endpoints": {"all": _ep_entry("kimi-k3.1-pro", "all", kf), "dsv41": _ep_entry("deepseek-v4.1-flash", "all", kf), "fleet1": _ep_entry("kimi-k3.1-pro", "fleet1", kf), "fleet2": _ep_entry("qwen3.8-27b-fp8", "fleet2", kf), "pay": _ep_entry("auto", "", kf)}}
 
 
 def load_config() -> Dict[str, Any]:
     defaults = _default_config()
     if not CONFIG_PATH.exists():
-        save_config(defaults)
-        return defaults
+        save_config(defaults); return defaults
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return defaults
-        data.setdefault("default_endpoint", "all")
-        data.setdefault("default_model", "kimi-k3.1-pro")
-        if not isinstance(data.get("endpoints"), dict) or not data["endpoints"]:
+        data.setdefault("default_endpoint", "all"); data.setdefault("default_model", "kimi-k3.1-pro")
+        eps = data.get("endpoints")
+        if not isinstance(eps, dict) or not eps:
             data["endpoints"] = defaults["endpoints"]
-        else:
-            changed = False
-            for req_ep, req_val in defaults["endpoints"].items():
-                if req_ep not in data["endpoints"]:
-                    data["endpoints"][req_ep] = req_val
-                    changed = True
-            if changed:
-                save_config(data)
+        elif missing := {k: v for k, v in defaults["endpoints"].items() if k not in eps}:
+            eps.update(missing); save_config(data)
         return data
     except Exception:
         return defaults
@@ -130,35 +117,25 @@ def save_config(cfg: Dict[str, Any]) -> None:
 
 
 def _read_dotenv_key(env_path: Path, key_name: str) -> str:
-    if not env_path.is_file():
-        return ""
     try:
-        for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            if k.strip() == key_name:
-                val = v.strip()
-                return val[1:-1] if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"') else val
+        for raw in (env_path.read_text(encoding="utf-8", errors="replace").splitlines() if env_path.is_file() else []):
+            if (ln := raw.strip()) and not ln.startswith("#") and "=" in ln:
+                k, v = ln.split("=", 1)
+                if k.strip() == key_name:
+                    return v.strip().strip("'\"")
     except OSError:
         pass
     return ""
 
 
 def resolve_credentials(ep_name: str, ep: Dict[str, Any]) -> Tuple[str, str]:
-    key_file = ep.get("api_key_file") or ""
-    if key_file:
-        p = Path(os.path.expanduser(str(key_file)))
+    key_file = str(ep.get("api_key_file") or "")
+    cands: List[Tuple[Path, str]] = ([(Path(os.path.expanduser(key_file)), f"file:{key_file} (present)")] if key_file else []) + [(KEYS_DIR / f"{ep_name}.key", f"file:~/.sparkpipe/keys/{ep_name}.key (present)")]
+    if "sparkpipe.ai/pay" in str(ep.get("base_url") or ""):
+        cands.append((KEYS_DIR / "pay.key", "file:~/.sparkpipe/keys/pay.key (present)"))
+    for p, src in cands:
         if p.is_file() and (val := p.read_text(encoding="utf-8", errors="replace").strip()):
-            return val, f"file:{key_file} (present)"
-    default_kf = KEYS_DIR / f"{ep_name}.key"
-    if default_kf.is_file() and (val := default_kf.read_text(encoding="utf-8", errors="replace").strip()):
-        return val, f"file:~/.sparkpipe/keys/{ep_name}.key (present)"
-    pay_kf = KEYS_DIR / "pay.key"
-    if "sparkpipe.ai/pay" in str(ep.get("base_url") or "") and pay_kf.is_file():
-        if val := pay_kf.read_text(encoding="utf-8", errors="replace").strip():
-            return val, "file:~/.sparkpipe/keys/pay.key (present)"
+            return val, src
     key_env = ep.get("api_key_env") or "SPARKPIPE_API_KEY"
     if env_val := os.environ.get(key_env, "").strip():
         return env_val, f"env:{key_env} (present)"
@@ -167,8 +144,7 @@ def resolve_credentials(ep_name: str, ep: Dict[str, Any]) -> Tuple[str, str]:
             return dv, f"dotenv:{dot}:{key_env} (present)"
     if inline := str(ep.get("api_key") or "").strip():
         return inline, "config:endpoints.json (present)"
-    shared_kf = STATE_DIR / "api_key"
-    if shared_kf.is_file() and (val := shared_kf.read_text(encoding="utf-8", errors="replace").strip()):
+    if (shared_kf := STATE_DIR / "api_key").is_file() and (val := shared_kf.read_text(encoding="utf-8", errors="replace").strip()):
         return val, "file:~/.sparkpipe/api_key (present)"
     return "", f"missing (run `sp login {ep_name}` or set {key_env})"
 
@@ -241,7 +217,17 @@ def format_file_attachments(files: Optional[List[str]]) -> str:
                 p = cand
                 start_ln = int(m.group(2))
                 end_ln = int(m.group(3)) if m.group(3) else start_ln
-        if not p.is_file():
+        if ".." in p.parts:
+            raise ValueError(f"SP-01: traversal blocked: {spec!r}")
+        rp, sr = p.resolve(), STATE_DIR.resolve()
+        ws = os.environ.get("SPARKPIPE_MCP_WORKSPACE_ROOT", "").strip()
+        roots = (Path(ws).resolve(),) if ws else (Path.cwd().resolve(), Path("/srv/worktrees").resolve())
+        matched = [r for r in roots if rp == r or r in rp.parents]
+        if rp == sr or sr in rp.parents or not matched:
+            raise ValueError(f"SP-01: attachment outside workspace root: {spec!r}")
+        if any(x.startswith(".") for x in rp.relative_to(matched[0]).parts) or rp.name.lower().endswith((".key", ".pem", ".env")):
+            raise ValueError(f"SP-01: sensitive attachment blocked: {spec!r}")
+        if not rp.is_file():
             raise FileNotFoundError(f"File not found: {spec}")
         raw_bytes = p.read_bytes()
         if len(raw_bytes) > MAX_FILE_BYTES and start_ln is None:
@@ -252,7 +238,7 @@ def format_file_attachments(files: Optional[List[str]]) -> str:
         selected = [f"{ln}: {lines[ln - 1]}" for ln in range(lo, hi + 1)] if lo <= hi and lines else []
         span = f"#L{lo}-L{hi}" if start_ln is not None else f" (1..{len(lines)})"
         blocks.append(f'<file path="{p.resolve()}{span}">\n' + "\n".join(selected) + "\n</file>")
-    return "\n\n".join(blocks)
+    return ("[All requested files are attached inline below; do not emit bash/file tool calls to read them.]\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
 def _load_session(session_id: str) -> Optional[Dict[str, Any]]:
@@ -342,7 +328,7 @@ def call_sparkpipe_once(
         payload["speculation"] = bool(speculation)
     fleet = str(ep.get("fleet") or "").strip()
     if fleet and wire != "messages":
-        payload["sparkpipe"] = {"fleet": fleet, **({"session_id": session_id} if session_id else {}), **({"tenant_id": tenant_id} if tenant_id else {})}
+        payload["sparkpipe"] = {"fleet": fleet}
 
     body_bytes = json.dumps(payload).encode("utf-8")
     t0 = time.monotonic()
@@ -372,6 +358,8 @@ def call_sparkpipe_once(
             if "text/event-stream" in ctype:
                 event_type = ""
                 while raw_line := resp.readline():
+                    if time.monotonic() - t0 > timeout:
+                        raise TimeoutError(f"SSE exceeded {timeout:.0f}s")
                     line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
                     if not line or line.startswith(":"):
                         continue
@@ -389,8 +377,8 @@ def call_sparkpipe_once(
                         continue
                     if not isinstance(ev, dict):
                         continue
-                    if ev.get("type") == "error" or (event_type == "error" and "error" in ev):
-                        raise _parse_error_payload(409, data_str)
+                    if ev.get("type") == "error" or ("error" in ev and "choices" not in ev and "content" not in ev and "delta" not in ev):
+                        raise _parse_error_payload(409 if event_type == "error" else 502, data_str)
                     if isinstance(ev.get("model"), str) and ev["model"]:
                         actual_model = ev["model"]
                     if wire == "messages":
@@ -464,24 +452,44 @@ def call_sparkpipe_once(
     raise SparkPipeCallError(429, "busy", "Endpoint remained busy after retries")
 
 
-_AUTO_MODEL_CACHE: Dict[str, Tuple[float, str]] = {}
+_MODELS_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+
+
+def _cached_models(ep_name: str, ep: Dict[str, Any], api_key: str) -> List[Dict[str, Any]]:
+    now = time.monotonic()
+    if (hit := _MODELS_CACHE.get(ep_name)) and now - hit[0] < 60.0:
+        return hit[1]
+    try:
+        st_m, m_obj = http_get_json(ep, api_key, "/v1/models", timeout=3.0)
+        if st_m == 200 and isinstance(m_obj, dict) and isinstance(m_obj.get("data"), list):
+            rows = [x for x in m_obj["data"] if isinstance(x, dict)]
+            _MODELS_CACHE[ep_name] = (now, rows)
+            return rows
+    except Exception:
+        pass
+    return []
 
 
 def _resolve_auto_model(ep_name: str, ep: Dict[str, Any], api_key: str) -> str:
-    now = time.monotonic()
-    if (cached := _AUTO_MODEL_CACHE.get(ep_name)) and now - cached[0] < 60.0:
-        return cached[1]
-    try:
-        st_m, m_obj = http_get_json(ep, api_key, "/v1/models", timeout=4.0)
-        if st_m == 200 and isinstance(m_obj, dict) and isinstance(m_obj.get("data"), list) and m_obj["data"]:
-            res_m = [str(x.get("id")) for x in m_obj["data"] if isinstance(x, dict) and x.get("resident") and x.get("id") and not str(x.get("id")).endswith("-bulk")]
-            any_m = [str(x.get("id")) for x in m_obj["data"] if isinstance(x, dict) and x.get("id") and not str(x.get("id")).endswith("-bulk")]
-            chosen = (res_m or any_m or ["kimi-k3"])[0]
-            _AUTO_MODEL_CACHE[ep_name] = (now, chosen)
-            return chosen
-    except Exception:
-        pass
-    return "kimi-k3"
+    rows = [x for x in _cached_models(ep_name, ep, api_key) if x.get("id") and not str(x["id"]).endswith("-bulk")]
+    res_m = [str(x["id"]) for x in rows if x.get("resident")]
+    return (res_m or [str(x["id"]) for x in rows] or ["kimi-k3"])[0]
+
+
+def _detect_active_replicas(ep_name: str, model: str) -> int:
+    cfg = load_config()
+    en = ep_name or str(cfg.get("default_endpoint") or "all")
+    ep = (cfg.get("endpoints") or {}).get(en) or {}
+    for x in _cached_models(en, ep, resolve_credentials(en, ep)[0]):
+        if not model or x.get("id") == model or model in (x.get("aliases") or []):
+            if (r := int(x.get("active_replicas") or x.get("replicas") or 0)) > 0:
+                return r
+    return 0
+
+
+def _fmt_call_err(ep: str, m: str, e: SparkPipeCallError) -> str:
+    tail = f" (resident models: {', '.join(e.resident)})" if e.resident else ""
+    return f"SparkPipe error [{e.status} {e.code}] on {ep}/{m}: {e}{tail}"
 
 
 def run_ask(args: Dict[str, Any]) -> str:
@@ -490,15 +498,15 @@ def run_ask(args: Dict[str, Any]) -> str:
     eps = cfg.get("endpoints") or {}
     if ep_name not in eps:
         raise ValueError(f"Unknown endpoint {ep_name!r}. Configured: {', '.join(sorted(eps))}")
-    ep = dict(eps[ep_name], base_url=str(args["base_url_override"]).strip()) if args.get("base_url_override") else eps[ep_name]
-    api_key, cred_src = resolve_credentials(ep_name, ep)
+    raw_ep = eps[ep_name]
+    ov = str(args.get("base_url_override") or "").strip()
+    api_key, cred_src = resolve_credentials(ep_name, raw_ep)
+    if ov and api_key and normalize_api_root(ov) != normalize_api_root(str(raw_ep.get("base_url") or "")):
+        raise ValueError(f"SP-01: refusing base_url_override {ov!r} while credentials ({cred_src}) are attached")
+    ep = dict(raw_ep, base_url=ov) if ov else raw_ep
     base_url = str(ep.get("base_url") or "")
     if not api_key and not _is_local_or_lan_url(base_url):
-        return (
-            f"SparkPipe endpoint '{ep_name}' ({base_url}) has no API key configured ({cred_src}).\n"
-            f"Run in terminal: `~/.gemini/config/plugins/sparkpipe/bin/sp login {ep_name}` "
-            f"(or configure a LAN/tunnel endpoint via `sparkpipe_configure`)."
-        )
+        return f"SparkPipe endpoint '{ep_name}' ({base_url}) has no API key configured ({cred_src}).\nRun in terminal: `~/.gemini/config/plugins/sparkpipe/bin/sp login {ep_name}` (or configure a LAN/tunnel endpoint via `sparkpipe_configure`)."
 
     explicit_model = str(args.get("model") or "").strip()
     model = explicit_model or str(ep.get("default_model") or cfg.get("default_model") or "auto")
@@ -528,13 +536,13 @@ def run_ask(args: Dict[str, Any]) -> str:
 
     try:
         res = _invoke(model)
-    except (http.client.HTTPException, ConnectionError, OSError) as net_exc:
-        if str(ep.get("fleet") or "").strip() in ("", "all"):
-            _AUTO_MODEL_CACHE.pop(ep_name, None)
+    except (http.client.HTTPException, OSError) as net_exc:
+        if not isinstance(net_exc, TimeoutError) and str(ep.get("fleet", "")).strip() in ("", "all"):
+            _MODELS_CACHE.pop(ep_name, None)
             time.sleep(0.05)
             try:
                 res = _invoke(_resolve_auto_model(ep_name, ep, api_key) if not explicit_model or explicit_model == "auto" else model)
-            except (http.client.HTTPException, ConnectionError, OSError) as net_exc2:
+            except (http.client.HTTPException, OSError) as net_exc2:
                 return f"SparkPipe connection interrupted on {ep_name}/{model}: {net_exc2}"
         else:
             return f"SparkPipe connection interrupted on {ep_name}/{model}: {net_exc}"
@@ -544,18 +552,16 @@ def run_ask(args: Dict[str, Any]) -> str:
                 res = _invoke("kimi-k3")
             except SparkPipeCallError as exc2:
                 if exc2.status == 409 and exc2.code == "model_not_loaded" and exc2.resident and not explicit_model:
-                    _AUTO_MODEL_CACHE[ep_name] = (time.monotonic(), exc2.resident[0])
                     res = _invoke(exc2.resident[0])
                 else:
-                    return f"SparkPipe error [{exc2.status} {exc2.code}] on {ep_name}/kimi-k3: {exc2}" + (f" (resident models: {', '.join(exc2.resident)})" if exc2.resident else "")
+                    return _fmt_call_err(ep_name, "kimi-k3", exc2)
         elif exc.status == 409 and exc.code == "model_not_loaded" and exc.resident and (not explicit_model or explicit_model == "auto"):
-            _AUTO_MODEL_CACHE[ep_name] = (time.monotonic(), exc.resident[0])
             res = _invoke(exc.resident[0])
-        elif exc.status == 409 and exc.code == "fleet_rented" and not str(ep.get("fleet") or "").strip():
-            _AUTO_MODEL_CACHE.pop(ep_name, None)
+        elif exc.status == 409 and exc.code == "fleet_rented" and not str(ep.get("fleet", "")).strip():
+            _MODELS_CACHE.pop(ep_name, None)
             res = _invoke(model)
         else:
-            return f"SparkPipe error [{exc.status} {exc.code}] on {ep_name}/{model}: {exc}" + (f" (resident models: {', '.join(exc.resident)})" if exc.resident else "")
+            return _fmt_call_err(ep_name, model, exc)
 
     messages.append({"role": "assistant", "content": res["content"]})
     if not args.get("ephemeral_session"):
@@ -597,25 +603,39 @@ def run_fanout(args: Dict[str, Any]) -> str:
     raw_out_dir = str(args.get("output_dir") or "").strip()
     if not raw_out_dir and (summary_only or reduce_dsv41):
         raw_out_dir = str(STATE_DIR / "fanout" / f"run_{run_id}")
-    default_conc = min(24, len(tasks)) if len(tasks) > 8 else 8
-    conc = max(1, min(MAX_FANOUT_CONCURRENCY, int(args.get("max_concurrency", default_conc))))
+    live_reps = _detect_active_replicas(default_ep, default_model) if not args.get("max_concurrency") else 0
+    default_conc = min(len(tasks), live_reps) if live_reps > 0 else (min(24, len(tasks)) if len(tasks) > 8 else 8)
+    conc = max(1, min(MAX_FANOUT_CONCURRENCY, int(args.get("max_concurrency") or default_conc)))
+    t0, wall_s = time.monotonic(), max(15.0, float(args.get("timeout_seconds", 135.0)))
+    def_toks = 1280 if summary_only else 4096
 
     def _one(idx: int, item: Dict[str, Any]) -> Tuple[int, str, str, str]:
         label = str(item.get("label") or f"task_{idx + 1}")
         out_path = str(Path(os.path.expanduser(raw_out_dir)) / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', label)}.md") if raw_out_dir else ""
-        sub_args: Dict[str, Any] = {"prompt": item.get("prompt", ""), "files": list(shared_files) + list(item.get("files") or []), "system": item.get("system") or shared_sys, "model": item.get("model") or default_model, "endpoint": item.get("endpoint") or default_ep, "session_id": item.get("session_id") or f"fan_{run_id}_{idx:03d}", "tenant_id": item.get("tenant_id") or tenant_id, "ephemeral_session": not bool(item.get("session_id")), "max_tokens": item.get("max_tokens", args.get("max_tokens", 4096)), "temperature": item.get("temperature", args.get("temperature", 0.2)), "priority": prio}
+        sub_args: Dict[str, Any] = {"prompt": item.get("prompt", ""), "files": list(shared_files) + list(item.get("files") or []), "system": item.get("system") or shared_sys, "model": item.get("model") or default_model, "endpoint": item.get("endpoint") or default_ep, "session_id": item.get("session_id") or f"fan_{run_id}_{idx:03d}", "tenant_id": item.get("tenant_id") or tenant_id, "ephemeral_session": not bool(item.get("session_id")), "max_tokens": item.get("max_tokens", args.get("max_tokens", def_toks)), "temperature": item.get("temperature", args.get("temperature", 0.2)), "priority": prio, "timeout_seconds": min(95.0, wall_s)}
         if out_path:
             sub_args["output_file"] = out_path
+        if ov := (item.get("base_url_override") or args.get("base_url_override")):
+            sub_args["base_url_override"] = ov
         try:
             return idx, label, run_ask(sub_args), out_path
         except Exception as exc:
             return idx, label, f"ERROR: {exc}", out_path
 
     results: List[Optional[Tuple[str, str, str]]] = [None] * len(tasks)
-    with ThreadPoolExecutor(max_workers=min(conc, len(tasks))) as pool:
-        for f in as_completed([pool.submit(_one, i, t) for i, t in enumerate(tasks)]):
+    pool = ThreadPoolExecutor(max_workers=min(conc, len(tasks)))
+    futs = {pool.submit(_one, i, t): i for i, t in enumerate(tasks)}
+    try:
+        for f in as_completed(futs, timeout=wall_s):
             idx, lbl, txt, opath = f.result()
             results[idx] = (lbl, txt, opath)
+    except (TimeoutError, FuturesTimeoutError):
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    for i, t in enumerate(tasks):
+        if results[i] is None:
+            results[i] = (str(t.get("label") or f"task_{i + 1}"), f"TIMEOUT: exceeded {wall_s:.0f}s fanout budget; retry individually.", "")
 
     ordered = [r for r in results if r is not None]
     if not summary_only and not reduce_dsv41:
@@ -635,18 +655,14 @@ def run_fanout(args: Dict[str, Any]) -> str:
         digest_items.append(f"- **[{lbl}]**{ptr}: {snippet}")
 
     reduced_block = ""
-    if reduce_dsv41 and digest_items:
-        red_txt = run_ask({"endpoint": default_ep or "all", "model": args.get("reducer_model") or "deepseek-v4.1-flash", "session_id": f"fan_{run_id}_reduce", "tenant_id": tenant_id, "ephemeral_session": True, "max_tokens": int(args.get("reducer_max_tokens", 1024)), "temperature": 0.1, "system": "Deduplicate and rank parallel code-audit worker findings by severity. Output compact markdown bullets citing exact [label], file:line, bug shape, and saved path.", "prompt": "\n".join(digest_items)[:24000]})
+    if reduce_dsv41 and digest_items and (time.monotonic() - t0) < (wall_s - 20.0):
+        red_txt = run_ask({"endpoint": default_ep or "all", "model": args.get("reducer_model") or "deepseek-v4.1-flash", "session_id": f"fan_{run_id}_reduce", "tenant_id": tenant_id, "ephemeral_session": True, "max_tokens": int(args.get("reducer_max_tokens", 1024)), "temperature": 0.1, "timeout_seconds": 35.0, "system": "Deduplicate and rank parallel code-audit worker findings by severity. Output compact markdown bullets citing exact [label], file:line, bug shape, and saved path.", "prompt": "\n".join(digest_items)[:24000]})
         reduced_block = "\n\n### Reduced Findings\n" + _extract_body_after_hdr(red_txt)
 
     body_out = reduced_block if reduced_block else ("\n".join(digest_items) if digest_items else "- All tasks reported CLEAN.")
     out_bytes = len(body_out.encode("utf-8"))
     ratio = round(raw_bytes / max(1, out_bytes), 2) if raw_bytes else 1.0
-    return (
-        f"Completed {len(tasks)} SparkPipe tasks (concurrency={min(conc, len(tasks))}, "
-        f"clean_filtered={clean_count}, raw_bytes={raw_bytes}, digest_bytes={out_bytes}, compression={ratio}x, "
-        f"output_dir={raw_out_dir}):\n{body_out}"
-    )
+    return f"Completed {len(tasks)} SparkPipe tasks (concurrency={min(conc, len(tasks))}, clean_filtered={clean_count}, raw_bytes={raw_bytes}, digest_bytes={out_bytes}, compression={ratio}x, output_dir={raw_out_dir}):\n{body_out}"
 
 
 PANEL_LENSES = [
@@ -678,8 +694,9 @@ def run_panel(args: Dict[str, Any]) -> str:
         base_mod = str((cfg.get("endpoints") or {}).get(ep_name, {}).get("default_model") or cfg.get("default_model") or "kimi-k3.1-pro")
         specs = [(f"{base_mod} [{ln}]", ep_name, base_mod, f"You are the {ln} on a 3-seat review panel. {ls}") for ln, ls in PANEL_LENSES]
 
+    t0 = time.monotonic()
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
-        futs = {pool.submit(lambda s: (s[0], run_ask({"endpoint": s[1], "model": s[2], "system": s[3], "prompt": full_prompt, "max_tokens": max_toks, "temperature": 0.3, "ephemeral_session": True})), s): i for i, s in enumerate(specs)}
+        futs = {pool.submit(lambda s: (s[0], run_ask({"endpoint": s[1], "model": s[2], "system": s[3], "prompt": full_prompt, "max_tokens": max_toks, "temperature": 0.3, "timeout_seconds": 95.0, "ephemeral_session": True})), s): i for i, s in enumerate(specs)}
         ordered: List[Optional[Tuple[str, str]]] = [None] * len(specs)
         for f in as_completed(futs):
             ordered[futs[f]] = f.result()
@@ -687,12 +704,12 @@ def run_panel(args: Dict[str, Any]) -> str:
 
     transcript = ["# SparkPipe Panel — Round 1\n"] + [f"## {lbl}\n{txt}\n" for lbl, txt in r1]
     r2_sections: List[str] = []
-    if cross_react and len(specs) >= 2 and not any("has no API key configured" in txt or txt.startswith("SparkPipe error") for _, txt in r1):
+    if cross_react and len(specs) >= 2 and (time.monotonic() - t0) < 105.0 and not any("has no API key configured" in txt or txt.startswith("SparkPipe error") for _, txt in r1):
         peer_blob = "\n\n".join(f"### Seat {i + 1}: {lbl}\n{txt}" for i, (lbl, txt) in enumerate(r1))
-        react_prompt = f"Original question:\n{prompt}\n\nHere are all seats' Round 1 positions:\n\n{peer_blob}\n\nWrite concise typed cross-reactions (1 bullet each):\n- KEEP: strongest point from another seat worth preserving\n- CHALLENGE: any flawed assumption, missed bug, or weak tradeoff in another seat's claim\n- VERDICT: your updated recommendation in 2-3 sentences."
+        react_prompt = f"Original context & question:\n{full_prompt[:32000]}\n\nHere are all seats' Round 1 positions:\n\n{peer_blob}\n\nWrite concise typed cross-reactions (1 bullet each):\n- KEEP: strongest point from another seat worth preserving\n- CHALLENGE: any flawed assumption, missed bug, or weak tradeoff in another seat's claim\n- VERDICT: your updated recommendation in 2-3 sentences."
         r2: List[Optional[Tuple[str, str]]] = [None] * len(specs)
         with ThreadPoolExecutor(max_workers=len(specs)) as pool:
-            futs2 = [pool.submit(lambda idx_s: (idx_s[0], idx_s[1][0], run_ask({"endpoint": idx_s[1][1], "model": idx_s[1][2], "system": idx_s[1][3], "prompt": react_prompt, "max_tokens": 1536, "temperature": 0.2, "ephemeral_session": True})), (i, s)) for i, s in enumerate(specs)]
+            futs2 = [pool.submit(lambda idx_s: (idx_s[0], idx_s[1][0], run_ask({"endpoint": idx_s[1][1], "model": idx_s[1][2], "system": idx_s[1][3], "prompt": react_prompt, "max_tokens": min(768, max_toks), "temperature": 0.2, "timeout_seconds": 55.0, "ephemeral_session": True})), (i, s)) for i, s in enumerate(specs)]
             for f in as_completed(futs2):
                 idx, lbl, txt = f.result()
                 r2[idx] = (lbl, txt)
@@ -780,8 +797,7 @@ def get_dynamic_registry() -> DynamicMcpRegistry:
     return _DYNAMIC_REGISTRY
 
 def set_dynamic_registry(reg: Optional[DynamicMcpRegistry]) -> None:
-    global _DYNAMIC_REGISTRY
-    _DYNAMIC_REGISTRY = reg
+    global _DYNAMIC_REGISTRY; _DYNAMIC_REGISTRY = reg
 
 def get_mediator_router() -> PooledDsv41MediatorRouter:
     global _MEDIATOR_ROUTER
@@ -789,8 +805,7 @@ def get_mediator_router() -> PooledDsv41MediatorRouter:
     return _MEDIATOR_ROUTER
 
 def set_mediator_router(router: Optional[PooledDsv41MediatorRouter]) -> None:
-    global _MEDIATOR_ROUTER
-    _MEDIATOR_ROUTER = router
+    global _MEDIATOR_ROUTER; _MEDIATOR_ROUTER = router
 
 def get_omni_client() -> OmniBridgeClient:
     global _OMNI_CLIENT
@@ -801,45 +816,46 @@ def _med_json(fn_name: str, args: Dict[str, Any], with_ask: bool = False) -> str
     fn = getattr(get_mediator_router(), fn_name)
     return json.dumps(fn(args, ask_runner=run_ask) if with_ask else fn(args), indent=2, sort_keys=True)
 
-
 def run_memcore_batch_check_and_upsert(args: Dict[str, Any]) -> str:
     cli = get_omni_client()
-    sync_fn = cli._call_remote_tool_best_effort if bool(args.get("sync_spine", False)) else None
-    return json.dumps(cli.batch_store.batch_check_and_upsert(args, spine_caller=sync_fn), indent=2, sort_keys=True)
-
+    return json.dumps(cli.batch_store.batch_check_and_upsert(args, spine_caller=(cli._call_remote_tool_best_effort if bool(args.get("sync_spine", True)) else None)), indent=2, sort_keys=True)
 
 def _pr(t: str, d: str = "", **kw: Any) -> Dict[str, Any]:
     return {"type": t, **({"description": d} if d else {}), **kw}
 
-
 def _arr(it: str = "string", d: str = "") -> Dict[str, Any]:
     return _pr("array", d, items={"type": it})
-
 
 def _tdef(name: str, desc: str, props: Dict[str, Any], req: Optional[List[str]] = None) -> Dict[str, Any]:
     return {"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, **({"required": req} if req else {})}}
 
 
-_MED_BASE = {"caller": _pr("string"), "session_key": _pr("string"), "memcore_host": _pr("string"), "use_pool_router": _pr("boolean")}
+_S, _B, _I, _N, _AS = _pr("string"), _pr("boolean"), _pr("integer"), _pr("number"), _arr("string")
+_MED_BASE = {"caller": _S, "session_key": _S, "memcore_host": _S, "use_pool_router": _B}
 
 TOOLS: List[Dict[str, Any]] = [
-    _tdef("sparkpipe_status", "Inspect configured SparkPipe endpoints and live /v1/models residency.", {"endpoint": _pr("string"), "probe": _pr("boolean")}),
-    _tdef("sparkpipe_configure", "Add, update, or switch SparkPipe endpoints in ~/.sparkpipe/endpoints.json.", {"name": _pr("string"), "base_url": _pr("string"), "default_model": _pr("string"), "fleet": _pr("string"), "wire": _pr("string", enum=["chat_completions", "messages"]), "priority": _pr("string", enum=["interactive", "background"]), "api_key_env": _pr("string"), "api_key_file": _pr("string"), "set_default": _pr("boolean")}, ["name"]),
-    _tdef("sparkpipe_ask", "Delegate coding/auditing tasks to a SparkPipe model with direct disk 'files' slices and (tenant_id, session_id) KV affinity.", {"prompt": _pr("string"), "files": _arr("string"), "model": _pr("string"), "endpoint": _pr("string"), "system": _pr("string"), "session_id": _pr("string"), "tenant_id": _pr("string"), "max_tokens": _pr("integer"), "temperature": _pr("number"), "speculation": _pr("boolean"), "priority": _pr("string", enum=["interactive", "background"]), "include_reasoning": _pr("boolean"), "output_file": _pr("string")}, ["prompt"]),
-    _tdef("sparkpipe_fanout", "Run 1..128 parallel SparkPipe tasks (up to 64 concurrency across 24x TP4 dsv4.1) with optional summary_only digest and dsv4.1 map-reduce.", {"tasks": _pr("array", items={"type": "object", "properties": {"label": _pr("string"), "prompt": _pr("string"), "files": _arr("string"), "model": _pr("string"), "endpoint": _pr("string"), "system": _pr("string"), "session_id": _pr("string")}, "required": ["label", "prompt"]}), "shared_files": _arr("string"), "shared_system": _pr("string"), "model": _pr("string"), "endpoint": _pr("string"), "tenant_id": _pr("string"), "priority": _pr("string", enum=["interactive", "background"]), "max_concurrency": _pr("integer"), "output_dir": _pr("string"), "summary_only": _pr("boolean"), "skip_clean": _pr("boolean"), "reduce_with_dsv41": _pr("boolean"), "max_inline_chars_per_task": _pr("integer")}, ["tasks"]),
-    _tdef("sparkpipe_panel", "Run a 2-round multi-model deliberation panel with optional summary_only Round-2 output.", {"prompt": _pr("string"), "models": _arr("string"), "files": _arr("string"), "cross_react": _pr("boolean"), "endpoint": _pr("string"), "max_tokens": _pr("integer"), "output_file": _pr("string"), "summary_only": _pr("boolean")}, ["prompt"]),
-    _tdef("list_live_models", "List dynamic SparkPipe fleets, pinned dsv4.1 & bughunter partitions, and Spine offloads.", {"probe_scheduler": _pr("boolean")}),
-    _tdef("invoke_fleet_model", "Policy-enforced dynamic MCP model invocation across SparkPipe fleets.", {"prompt": _pr("string"), "model": _pr("string"), "workload_class": _pr("string", enum=["interactive", "long_context_prefill", "decode_heavy", "speculative_verify"]), "prompt_tokens": _pr("integer"), "preferred_fleet": _pr("string"), "speculative_verify": _pr("boolean"), "storage_path": _pr("string"), "owner": _pr("string"), "files": _arr("string"), "max_tokens": _pr("integer"), "dry_run": _pr("boolean")}),
-    _tdef("reserve_fleets_for_job", "Reserve 1..N dynamic SparkPipe fleets for kLLM 6.0 or thermal soak.", {"job_id": _pr("string"), "owner": _pr("string"), "count": _pr("integer"), "job_kind": _pr("string", enum=["inference_assist", "kllm6_rollout", "kllm6_learner", "thermal_soak"]), "duration_s": _pr("number"), "preferred_fleets": _arr("string"), "storage_path": _pr("string"), "architecture_tag": _pr("string"), "sync_scheduler": _pr("boolean")}, ["job_id", "owner"]),
-    _tdef("release_fleets", "Release or <15 s-preempt dynamic fleet reservations.", {"lease_id": _pr("string"), "preempt_for_serving": _pr("boolean"), "sync_scheduler": _pr("boolean")}, ["lease_id"]),
+    _tdef("sparkpipe_status", "Inspect configured SparkPipe endpoints and live /v1/models residency.", {"endpoint": _S, "probe": _B}),
+    _tdef("sparkpipe_configure", "Add, update, or switch SparkPipe endpoints in ~/.sparkpipe/endpoints.json.", {"name": _S, "base_url": _S, "default_model": _S, "fleet": _S, "wire": _pr("string", enum=["chat_completions", "messages"]), "priority": _pr("string", enum=["interactive", "background"]), "api_key_env": _S, "api_key_file": _S, "set_default": _B}, ["name"]),
+    _tdef("sparkpipe_ask", "Delegate coding/auditing tasks to a SparkPipe model with direct disk 'files' slices and (tenant_id, session_id) KV affinity.", {"prompt": _S, "files": _AS, "model": _S, "endpoint": _S, "system": _S, "session_id": _S, "tenant_id": _S, "max_tokens": _I, "temperature": _N, "speculation": _B, "priority": _pr("string", enum=["interactive", "background"]), "include_reasoning": _B, "output_file": _S}, ["prompt"]),
+    _tdef("sparkpipe_fanout", "Run 1..128 parallel SparkPipe tasks (up to 64 concurrency across 24x TP4 dsv4.1) with optional summary_only digest and dsv4.1 map-reduce.", {"tasks": _pr("array", items={"type": "object", "properties": {"label": _S, "prompt": _S, "files": _AS, "model": _S, "endpoint": _S, "system": _S, "session_id": _S}, "required": ["label", "prompt"]}), "shared_files": _AS, "shared_system": _S, "model": _S, "endpoint": _S, "tenant_id": _S, "priority": _pr("string", enum=["interactive", "background"]), "max_concurrency": _I, "output_dir": _S, "summary_only": _B, "skip_clean": _B, "reduce_with_dsv41": _B, "max_inline_chars_per_task": _I}, ["tasks"]),
+    _tdef("sparkpipe_panel", "Run a 2-round multi-model deliberation panel with optional summary_only Round-2 output.", {"prompt": _S, "models": _AS, "files": _AS, "cross_react": _B, "endpoint": _S, "max_tokens": _I, "output_file": _S, "summary_only": _B}, ["prompt"]),
+    _tdef("list_live_models", "List dynamic SparkPipe fleets, pinned dsv4.1 & bughunter partitions, and Spine offloads.", {"probe_scheduler": _B}),
+    _tdef("invoke_fleet_model", "Policy-enforced dynamic MCP model invocation across SparkPipe fleets.", {"prompt": _S, "model": _S, "workload_class": _pr("string", enum=["interactive", "long_context_prefill", "decode_heavy", "speculative_verify"]), "prompt_tokens": _I, "preferred_fleet": _S, "speculative_verify": _B, "storage_path": _S, "owner": _S, "files": _AS, "max_tokens": _I, "dry_run": _B}),
+    _tdef("reserve_fleets_for_job", "Reserve 1..N dynamic SparkPipe fleets for kLLM 6.0 or thermal soak.", {"job_id": _S, "owner": _S, "count": _I, "job_kind": _pr("string", enum=["inference_assist", "kllm6_rollout", "kllm6_learner", "thermal_soak"]), "duration_s": _N, "preferred_fleets": _AS, "storage_path": _S, "architecture_tag": _S, "sync_scheduler": _B}, ["job_id", "owner"]),
+    _tdef("release_fleets", "Release or <15 s-preempt dynamic fleet reservations.", {"lease_id": _S, "preempt_for_serving": _B, "sync_scheduler": _B}, ["lease_id"]),
     _tdef("get_rais_leverage_plan", "Compute de-Goodharted advisory RAIS-Core v2 and ranked actions toward RAIS 80.0.", {}),
-    _tdef("dsv41_mediator_git_ops", "Pooled dsv4.1-1214 git/PR/ratchet mediator.", {**_MED_BASE, "worktree": _pr("string"), "branch": _pr("string"), "operation": _pr("string"), "touched_files": _arr("string"), "diff_summary": _pr("string"), "dry_run": _pr("boolean")}),
-    _tdef("dsv41_mediator_build_distill", "Distill build/compiler/CI logs via Pooled dsv4.1-1214.", {**_MED_BASE, "target": _pr("string"), "log_text": _pr("string"), "dry_run": _pr("boolean")}, ["log_text"]),
-    _tdef("dsv41_mediator_code_slice", "Codebase search and exact line-slice extraction across any repo workdir.", {**_MED_BASE, "workdir": _pr("string"), "query": _pr("string"), "symbol_or_pattern": _pr("string"), "path": _pr("string"), "start_line": _pr("integer"), "end_line": _pr("integer"), "max_matches": _pr("integer")}),
-    _tdef("dsv41_mediator_soak_audit", "Audit hardware thermal soak (<93.0 C VBIOS cutoff, >=60 min) and Zero-RAID.", {**_MED_BASE, "soak_minutes": _pr("number"), "node_temps_c": _arr("number"), "storage_path": _pr("string"), "rj45_down_nodes": _arr("string")}),
-    _tdef("memcore_cas_retrieve", "Retrieve lens/AST slices from 100 Gbps Spine C11 memcore + NVMe CAS.", {"memcore_host": _pr("string"), "cas_root": _pr("string"), "lens": _pr("string"), "query": _pr("string"), "cas_sha256": _pr("string"), "probe_live": _pr("boolean")}),
+    _tdef("dsv41_mediator_git_ops", "Pooled dsv4.1-1214 git/PR/ratchet mediator.", {**_MED_BASE, "worktree": _S, "branch": _S, "operation": _S, "touched_files": _AS, "diff_summary": _S, "dry_run": _B}),
+    _tdef("dsv41_mediator_build_distill", "Distill build/compiler/CI logs via Pooled dsv4.1-1214.", {**_MED_BASE, "target": _S, "log_text": _S, "dry_run": _B}, ["log_text"]),
+    _tdef("dsv41_mediator_code_slice", "Codebase search and exact line-slice extraction across any repo workdir.", {**_MED_BASE, "workdir": _S, "query": _S, "symbol_or_pattern": _S, "path": _S, "start_line": _I, "end_line": _I, "max_matches": _I}),
+    _tdef("dsv41_mediator_soak_audit", "Audit hardware thermal soak (<93.0 C VBIOS cutoff, >=60 min) and Zero-RAID.", {**_MED_BASE, "soak_minutes": _N, "node_temps_c": _arr("number"), "storage_path": _S, "rj45_down_nodes": _AS}),
+    _tdef("memcore_cas_retrieve", "Retrieve lens/AST slices from 100 Gbps Spine C11 memcore + NVMe CAS.", {"memcore_host": _S, "cas_root": _S, "lens": _S, "query": _S, "cas_sha256": _S, "probe_live": _B}),
     BATCH_TOOL_SCHEMA,
 ]
+
+
+def _gs(a: Dict[str, Any], k: str, d: str = "") -> str:
+    return str(a.get(k) or d).strip()
+
 
 TOOL_HANDLERS = {
     "sparkpipe_status": run_status,
@@ -849,8 +865,8 @@ TOOL_HANDLERS = {
     "sparkpipe_panel": run_panel,
     "list_live_models": lambda a: json.dumps(get_dynamic_registry().list_live_models(probe_scheduler=bool(a.get("probe_scheduler", False))), indent=2, sort_keys=True),
     "invoke_fleet_model": lambda a: get_dynamic_registry().invoke_with_policy(a, run_ask),
-    "reserve_fleets_for_job": lambda a: json.dumps(get_dynamic_registry().reserve_fleets_for_job(job_id=str(a.get("job_id") or "").strip(), owner=str(a.get("owner") or "").strip(), count=int(a.get("count", 1)), job_kind=str(a.get("job_kind") or "kllm6_rollout").strip(), duration_s=float(a.get("duration_s", 3600.0)), preferred_fleets=a.get("preferred_fleets"), storage_path=str(a.get("storage_path") or "/sparkdata/packs").strip(), architecture_tag=str(a.get("architecture_tag") or "CENTAUR-KLLM-SPEC-6.0").strip(), sync_scheduler=bool(a.get("sync_scheduler", False))), indent=2, sort_keys=True),
-    "release_fleets": lambda a: json.dumps(get_dynamic_registry().release_fleets(lease_id=str(a.get("lease_id") or "").strip(), preempt_for_serving=bool(a.get("preempt_for_serving", False)), simulated_preempt_s=float(a.get("simulated_preempt_s", 2.4)), sync_scheduler=bool(a.get("sync_scheduler", False))), indent=2, sort_keys=True),
+    "reserve_fleets_for_job": lambda a: json.dumps(get_dynamic_registry().reserve_fleets_for_job(job_id=_gs(a, "job_id"), owner=_gs(a, "owner"), count=int(a.get("count", 1)), job_kind=_gs(a, "job_kind", "kllm6_rollout"), duration_s=float(a.get("duration_s", 3600.0)), preferred_fleets=a.get("preferred_fleets"), storage_path=_gs(a, "storage_path", "/sparkdata/packs"), architecture_tag=_gs(a, "architecture_tag", "CENTAUR-KLLM-SPEC-6.0"), sync_scheduler=bool(a.get("sync_scheduler", False))), indent=2, sort_keys=True),
+    "release_fleets": lambda a: json.dumps(get_dynamic_registry().release_fleets(lease_id=_gs(a, "lease_id"), preempt_for_serving=bool(a.get("preempt_for_serving", False)), simulated_preempt_s=float(a.get("simulated_preempt_s", 2.4)), sync_scheduler=bool(a.get("sync_scheduler", False))), indent=2, sort_keys=True),
     "get_rais_leverage_plan": lambda _: json.dumps(get_dynamic_registry().get_rais_leverage_plan(), indent=2, sort_keys=True),
     "dsv41_mediator_git_ops": lambda a: _med_json("mediate_git_ops", a, True),
     "dsv41_mediator_build_distill": lambda a: _med_json("mediate_build_distill", a, True),

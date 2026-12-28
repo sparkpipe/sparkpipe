@@ -1,24 +1,19 @@
 import "train_stdlib.skl2";
 
-macro loss_teacher_kl_eval(row_z, vocab, teacher_idx, teacher_prob, base, tk, lse, out_kl, out_tsum) {
-    reg f32 kl = 0.0f;
-    reg f32 ts = 0.0f;
-    for (reg u32 m = 0; m < tk; m += 1) {
-        reg u32 ti = ldg32_persist(ptr_add(teacher_idx, base + m, 4));
-        reg f32 tp = u32_as_f32(ldg32_persist(ptr_add(teacher_prob, base + m, 4)));
-        if (ti < vocab && tp > 0.0f) {
-            reg f32 tz = u32_as_f32(ldg32_persist(ptr_add(row_z, ti, 4)));
-            reg f32 ltp = 0.0f;
-            log_train_f32(tp, ltp);
-            kl = fma(tp, ltp - (tz - lse), kl);
-            ts = ts + tp;
-        }
+macro loss_zero_invalid_row(row_dz, loss_out, row, vocab) {
+    reg u32 tid = tid_x();
+    if (tid == 0) {
+        stg32(ptr_add(loss_out, row, 4), 0);
     }
-    out_kl = kl;
-    out_tsum = ts;
+    for (reg u32 j = tid; j < vocab; j += 256) {
+        stg32(ptr_add(row_dz, j, 4), 0);
+    }
 }
 
-macro loss_online_lse_256(row_z, vocab, tid, wid, lane, s_red, out_lse) {
+macro loss_online_lse_256(row_z, vocab, s_red, out_lse) {
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
     reg f32 lmax = u32_as_f32(TRAIN_NEG_INF_BITS);
     for (reg u32 j = tid; j < vocab; j += 256) {
         lmax = maxf(lmax, u32_as_f32(ldg32_persist(ptr_add(row_z, j, 4))));
@@ -39,16 +34,6 @@ macro loss_online_lse_256(row_z, vocab, tid, wid, lane, s_red, out_lse) {
     out_lse = rmax + lrsum;
 }
 
-macro loss_teacher_grad(row_dz, vocab, teacher_idx, teacher_prob, base, tk, tid, kl_scale) {
-    if (tid < tk && kl_scale != 0.0f) {
-        reg u32 ti = ldg32_persist(ptr_add(teacher_idx, base + tid, 4));
-        reg f32 tp = u32_as_f32(ldg32_persist(ptr_add(teacher_prob, base + tid, 4)));
-        if (ti < vocab && tp != 0.0f) {
-            redg_add_f32(ptr_add(row_dz, ti, 4), -(kl_scale * tp));
-        }
-    }
-}
-
 @pdl @concept(train_loss) template kernel[256, 64] loss_ce_kl_bwd_tpl<MODE>(
     global f32* logits_f32, global u32* targets, global u32* teacher_idx, global f32* teacher_prob,
     global f32* dlogits_f32, global f32* loss_out, u32 rows, u32 vocab, u32 teacher_k,
@@ -65,27 +50,36 @@ macro loss_teacher_grad(row_dz, vocab, teacher_idx, teacher_prob, base, tk, tid,
         preexit();
         return;
     }
-    reg u32 tid = tid_x();
     reg u32 tgt = ldg32_persist(ptr_add(targets, row, 4));
     if (tgt >= vocab) {
-        if (tid == 0) {
-            stg32(ptr_add(loss_out, row, 4), 0);
-        }
-        for (reg u32 j = tid; j < vocab; j += 256) {
-            stg32(ptr_add(row_dz, j, 4), 0);
-        }
+        loss_zero_invalid_row(row_dz, loss_out, row, vocab);
         preexit();
         return;
     }
+    reg u32 tid = tid_x();
     reg f32 lse = 0.0f;
-    loss_online_lse_256(row_z, vocab, tid, warp_id(), lane_id(), s_red, lse);
+    loss_online_lse_256(row_z, vocab, s_red, lse);
     reg u32 tk = teacher_k < 64 ? teacher_k : 64;
+    if (alpha_kl == 0.0f) {
+        tk = 0;
+    }
+    reg u64 t_off = mul_wide_u32(row, tk);
+    reg u64 row_ti = ptr_add(teacher_idx, t_off, 4);
+    reg u64 row_tp = ptr_add(teacher_prob, t_off, 4);
     if (tid == 0) {
         reg f32 z_tgt = u32_as_f32(ldg32_persist(ptr_add(row_z, tgt, 4)));
         reg f32 kl = 0.0f;
         reg f32 tsum = 0.0f;
-        if (alpha_kl != 0.0f) {
-            loss_teacher_kl_eval(row_z, vocab, teacher_idx, teacher_prob, row * tk, tk, lse, kl, tsum);
+        for (reg u32 m = 0; m < tk; m += 1) {
+            reg u32 ti = ldg32_persist(ptr_add(row_ti, m, 4));
+            reg f32 tp = u32_as_f32(ldg32_persist(ptr_add(row_tp, m, 4)));
+            if (ti < vocab && tp > 0.0f) {
+                reg f32 tz = u32_as_f32(ldg32_persist(ptr_add(row_z, ti, 4)));
+                reg f32 ltp = 0.0f;
+                log_train_f32(tp, ltp);
+                kl = fma(tp, ltp - (tz - lse), kl);
+                tsum = tsum + tp;
+            }
         }
         stg32(ptr_add(loss_out, row, 4), f32_as_u32(alpha_ce * (lse - z_tgt) + alpha_kl * kl));
         sts32(s_meta, 0, lse);
@@ -101,7 +95,13 @@ macro loss_teacher_grad(row_dz, vocab, teacher_idx, teacher_prob, base, tk, tid,
         stg32(ptr_add(row_dz, j, 4), f32_as_u32(gj));
     }
     barrier();
-    loss_teacher_grad(row_dz, vocab, teacher_idx, teacher_prob, row * tk, tk, tid, grad_scale * alpha_kl);
+    if (tid < tk) {
+        reg u32 ti = ldg32_persist(ptr_add(row_ti, tid, 4));
+        reg f32 tp = u32_as_f32(ldg32_persist(ptr_add(row_tp, tid, 4)));
+        if (ti < vocab && tp != 0.0f) {
+            redg_add_f32(ptr_add(row_dz, ti, 4), -(grad_scale * alpha_kl * tp));
+        }
+    }
     preexit();
 }
 
