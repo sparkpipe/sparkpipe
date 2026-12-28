@@ -574,22 +574,43 @@ macro mla_vupd(k, off, keep, add, acc) {
     }
 }
 
-@export macro mla_accum(k0, k1, kr, sh_q, acc) {
-    reg u32 l2_ = lane_id() << 1;
-    reg u32 l8_ = l2_ << 2;
-    reg u32x2 qa_ = lds64(sh_q, 512 + l2_);
-    reg f32 d0_ = u32_as_f32(qa_[0]) * bf16_lo(kr);
-    reg f32 d1_ = u32_as_f32(qa_[1]) * bf16_hi(kr);
-    unroll (u_ = 0..4) {
-        qa_ = lds64(sh_q, l8_ + (u_ << 1));
-        d0_ = fma(u32_as_f32(qa_[0]), bf16_lo(k0[u_]), d0_);
-        d1_ = fma(u32_as_f32(qa_[1]), bf16_hi(k0[u_]), d1_);
-        qa_ = lds64(sh_q, 256 + l8_ + (u_ << 1));
-        d0_ = fma(u32_as_f32(qa_[0]), bf16_lo(k1[u_]), d0_);
-        d1_ = fma(u32_as_f32(qa_[1]), bf16_hi(k1[u_]), d1_);
+macro mla_pair_fma(qa, qb, kw, d01) {
+    d01[0] = fma(qa, bf16_lo(kw), d01[0]);
+    d01[1] = fma(qb, bf16_hi(kw), d01[1]);
+}
+
+@export macro mla_rope_q(kr, sh_q, d01) {
+    reg u32x2 qa_ = lds64(sh_q, 512 + (lane_id() << 1));
+    d01[0] = u32_as_f32(qa_[0]) * bf16_lo(kr);
+    d01[1] = u32_as_f32(qa_[1]) * bf16_hi(kr);
+}
+
+macro mla_lds128_half(sh_q, off, kv, d01) {
+    unroll (h_ = 0..2) {
+        reg f32x4 q_ = lds128(sh_q, off + (h_ << 2));
+        mla_pair_fma(q_[0], q_[1], kv[h_ << 1], d01);
+        mla_pair_fma(q_[2], q_[3], kv[(h_ << 1) + 1], d01);
     }
-    d0_ = warp_sum(d0_ + d1_);
-    d1_ = maxf(acc[16], d0_);
+}
+
+@export macro mla_q_dot(WIDE_Q, k0, k1, sh_q, d01) {
+    reg u32 l8_ = lane_id() << 3;
+    if constexpr (WIDE_Q == 1) {
+        mla_lds128_half(sh_q, l8_, k0, d01);
+        mla_lds128_half(sh_q, 256 + l8_, k1, d01);
+    } else {
+        unroll (u_ = 0..4) {
+            reg u32x2 q_ = lds64(sh_q, l8_ + (u_ << 1));
+            mla_pair_fma(u32_as_f32(q_[0]), u32_as_f32(q_[1]), k0[u_], d01);
+            q_ = lds64(sh_q, 256 + l8_ + (u_ << 1));
+            mla_pair_fma(u32_as_f32(q_[0]), u32_as_f32(q_[1]), k1[u_], d01);
+        }
+    }
+}
+
+@export macro mla_accum_tail(k0, k1, d01, acc) {
+    reg f32 d0_ = warp_sum(d01[0] + d01[1]);
+    reg f32 d1_ = maxf(acc[16], d0_);
     reg f32 keep_ = (f32_as_u32(acc[16]) != 0xFF800000)
         ? exp2_ftz((acc[16] - d1_) * 1.4426950408889634f) : 0.0f;
     d0_ = exp2_ftz((d0_ - d1_) * 1.4426950408889634f);
@@ -599,7 +620,14 @@ macro mla_vupd(k, off, keep, add, acc) {
     mla_vupd(k1, 8, keep_, d0_, acc);
 }
 
-@export macro mla_page_scan(pbase, ntok, sh_q, acc) {
+@export macro mla_accum(k0, k1, kr, sh_q, acc) {
+    reg f32 d01_[2];
+    mla_rope_q(kr, sh_q, d01_);
+    mla_q_dot(0, k0, k1, sh_q, d01_);
+    mla_accum_tail(k0, k1, d01_, acc);
+}
+
+@export macro mla_page_scan_mode(WIDE_Q, pbase, ntok, sh_q, acc) {
     ureg u32 vo_ = warp_id();
     pipeline(2) for (reg u32 t_ = warp_id(); t_ < ntok; t_ += 8) {
         reg u32x4 k0_ = ldg128_stream(ptr_add(pbase, t_ * 1152 + (lane_id() << 4), 1));
@@ -607,8 +635,15 @@ macro mla_vupd(k, off, keep, add, acc) {
         ureg u64 kp_ = ptr_add(pbase, vo_ * 1152 + 1024, 1);
         vo_ += 8;
         reg u32 kr_ = ldg32_stream(ptr_add(kp_, lane_id(), 4));
-        mla_accum(k0_, k1_, kr_, sh_q, acc);
+        reg f32 d01_[2];
+        mla_rope_q(kr_, sh_q, d01_);
+        mla_q_dot(WIDE_Q, k0_, k1_, sh_q, d01_);
+        mla_accum_tail(k0_, k1_, d01_, acc);
     }
+}
+
+@export macro mla_page_scan(pbase, ntok, sh_q, acc) {
+    mla_page_scan_mode(0, pbase, ntok, sh_q, acc);
 }
 
 @export macro bf4_dot_acc(acc, wv, va) {

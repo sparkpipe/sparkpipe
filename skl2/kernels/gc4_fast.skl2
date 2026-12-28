@@ -104,7 +104,7 @@ macro gc4_mla_dense(kv_view, umeta, sh_q, acc) {
             ureg u32 r0_ = (umeta[2] > t0_) ? (umeta[2] - t0_) : 0;
             ureg u32 r1_ = (umeta[3] < t0_ + 64) ? (umeta[3] - t0_) : 64;
             ureg u64 pb_ = ptr_add(param_u64(kv_view, 0), (phys_ << 6) + r0_, 1152);
-            mla_page_scan(pb_, r1_ - r0_, sh_q, acc);
+            mla_page_scan_mode(1, pb_, r1_ - r0_, sh_q, acc);
         }
     }
 }
@@ -130,7 +130,10 @@ macro gc4_mla_sel(kv_view, sel_pos, umeta, sh_q, acc) {
                 reg u32x4 k0_ = ldg128_stream(ptr_add(sl_, lane_, 16));
                 reg u32x4 k1_ = ldg128_stream(ptr_add(sl_, 32 + lane_, 16));
                 reg u32 kr_ = ldg32_stream(ptr_add(sl_, 256 + lane_, 4));
-                mla_accum(k0_, k1_, kr_, sh_q, acc);
+                reg f32 d01_[2];
+                mla_rope_q(kr_, sh_q, d01_);
+                mla_q_dot(1, k0_, k1_, sh_q, d01_);
+                mla_accum_tail(k0_, k1_, d01_, acc);
             }
         }
     }
@@ -242,14 +245,15 @@ instantiate gc4_mla_tpl<1, 48> as gc4_mla_sk;
     unroll (i = 0..4) {
         a[i] = 0.0f;
     }
-    for (reg u32 s = 0; s < splits; s += 1) {
-        reg u64 sp = ptr_add(pb, mul_wide_u32(s, GC4_MLA_PART_STRIDE), 4);
-        reg u32x2 ml = ldg64_stream(ptr_add(sp, 512, 4));
+    ureg u64 ml_p = ptr_add(pb, 512, 4);
+    reg u64 v_p = ptr_add(pb, tid << 2, 4);
+    pipeline(2) for (reg u32 s = 0; s < splits; s += 1) {
+        reg u32x2 ml = ldg64_stream(ptr_add(ml_p, s, GC4_MLA_PART_STRIDE << 2));
+        reg u32x4 v = ldg128_stream(ptr_add(v_p, s, GC4_MLA_PART_STRIDE << 2));
         reg f32 l = u32_as_f32(ml[1]);
         if (l > 0.0f) {
             reg f32 sc = exp2_ftz((u32_as_f32(ml[0]) - gm) * 1.4426950408889634f);
             gl = fma(l, sc, gl);
-            reg u32x4 v = ldg128_stream(ptr_add(sp, tid << 2, 4));
             unroll (i = 0..4) {
                 a[i] = fma(u32_as_f32(v[i]), sc, a[i]);
             }

@@ -71,23 +71,27 @@ macro moe_nvfp_act(mode, gu, wt, lim, out_y) {
     }
 }
 
+@export macro nvfp_pair_scan(ptrs, act, chunks, gu) {
+    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
+        reg u32x4 wg_ = ldg128_stream(ptr_add(ptrs[0], c_, 16));
+        reg u32x4 wu_ = ldg128_stream(ptr_add(ptrs[1], c_, 16));
+        reg u32 ci_ = c_;
+        reg u64 sp_[2];
+        sp_[0] = ptr_add(ptrs[2], ci_, 2);
+        sp_[1] = ptr_add(ptrs[3], ci_, 2);
+        nvfp_pair_w(gu, sp_, wg_, wu_, ptr_add(act, ci_ << 2, 16));
+    }
+}
+
 macro moe_up_nvfp_loop(desc, exp_i, col0, chunks, gu) {
     ureg u32 n_dim_ = param_u32(desc, 84);
     ureg u64 eb_ = mul_wide_u32(exp_i, n_dim_) + u32_to_u64(col0);
-    ureg u64 w1e_ = ptr_add(param_u64(desc, 0), eb_, chunks << 4);
-    ureg u64 w3e_ = ptr_add(param_u64(desc, 8), eb_, chunks << 4);
-    ureg u64 s1e_ = ptr_add(param_u64(desc, 16), eb_, chunks << 1);
-    ureg u64 s3e_ = ptr_add(param_u64(desc, 24), eb_, chunks << 1);
-    ureg u64 act_ = param_u64(desc, 56);
-    pipeline(2) for (reg u32 c_ = lane_id(); c_ < chunks; c_ += 32) {
-        reg u32x4 wg_ = ldg128_stream(ptr_add(w1e_, c_, 16));
-        reg u32x4 wu_ = ldg128_stream(ptr_add(w3e_, c_, 16));
-        reg u32 ci_ = c_;
-        reg u64 sp_[2];
-        sp_[0] = ptr_add(s1e_, ci_, 2);
-        sp_[1] = ptr_add(s3e_, ci_, 2);
-        nvfp_pair_w(gu, sp_, wg_, wu_, ptr_add(act_, ci_ << 2, 16));
-    }
+    ureg u64 ptrs_[4];
+    ptrs_[0] = ptr_add(param_u64(desc, 0), eb_, chunks << 4);
+    ptrs_[1] = ptr_add(param_u64(desc, 8), eb_, chunks << 4);
+    ptrs_[2] = ptr_add(param_u64(desc, 16), eb_, chunks << 1);
+    ptrs_[3] = ptr_add(param_u64(desc, 24), eb_, chunks << 1);
+    nvfp_pair_scan(ptrs_, param_u64(desc, 56), chunks, gu);
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);
 }
