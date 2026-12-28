@@ -27,15 +27,6 @@
       "max_line_chars": 233,
       "packed_lines": 7
     },
-    "cache/kv_snapshot.c": {
-      "tokens": 14772,
-      "lines": 1777,
-      "max_func_tokens": 700,
-      "max_func_lines": 79,
-      "long_lines": 96,
-      "max_line_chars": 253,
-      "packed_lines": 2
-    },
     "inference/kernels/dflash2_stage_common.h": {
       "tokens": 7666,
       "lines": 432,

@@ -1879,6 +1879,182 @@ static void SnapTestBinaryDigestAndShardGuard(const char *directory)
 	printf("kv snapshot: cached binary digest matches on repeat calls and shard open refuses non-directory and symlink shards\n");
 }
 
+typedef struct SnapDigestRaceWork {
+	const void *symbol;
+	const char *binary_path;
+	struct timespec base_mtime;
+	uint8_t expected[SPARK_SHA256_DIGEST_BYTES];
+	uint32_t is_writer;
+	uint32_t ok;
+} SnapDigestRaceWork;
+
+static void *SnapDigestRaceWorker(void *context)
+{
+	SnapDigestRaceWork *work = (SnapDigestRaceWork *)context;
+	uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
+	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
+	uint32_t iter;
+	uint32_t loops = work->is_writer != 0u ? 20u : 96u;
+	for (iter = 0u; iter < loops; iter++) {
+		if (work->is_writer != 0u && work->binary_path != 0) {
+			struct timespec ts[2];
+			ts[0] = work->base_mtime;
+			ts[1].tv_sec = work->base_mtime.tv_sec + 1 + (time_t)iter;
+			ts[1].tv_nsec = (work->base_mtime.tv_nsec + (int64_t)(iter * 1000u)) % 1000000000L;
+			(void)utimensat(AT_FDCWD, work->binary_path, ts, 0);
+		}
+		if (SparkKvSnapshotBinaryDigest(work->symbol, digest, path, sizeof(path)) != SPARK_STATUS_OK ||
+		    memcmp(digest, work->expected, sizeof(digest)) != 0 || path[0] == '\0') {
+			return 0;
+		}
+	}
+	work->ok = 1u;
+	return 0;
+}
+
+static void SnapTestIndexSlotRecycle(const char *directory)
+{
+	SparkKvSnapshotStore store;
+	SparkKvSnapshotStore sample;
+	SparkKvSnapshotKey key;
+	SparkKvSnapshotSegment seg;
+	char sub_dir[1200];
+	uint8_t payload[128];
+	uint32_t idx;
+
+	(void)snprintf(sub_dir, sizeof(sub_dir), "%s/slot-recycle", directory);
+	CHECK(mkdir(sub_dir, 0700) == 0);
+	memset(payload, 0x7cu, sizeof(payload));
+	seg = (SparkKvSnapshotSegment){.kind = 1u, .bytes = sizeof(payload), .data = payload};
+	CHECK(SparkKvSnapshotStoreOpen(&store, sub_dir, SnapQuota(4096u), 1u << 19u) == SPARK_STATUS_OK);
+	(void)SnapQuota(UINT64_C(64) << 20u);
+	for (idx = 0u; idx < 2060u; idx++) {
+		SnapKey(&key, 0x99u, (uint8_t)(idx & 0xffu), 4u * (idx + 1u));
+		CHECK(SparkKvSnapshotWrite(&store, &key, 0, &seg, 1u) == SPARK_STATUS_OK);
+	}
+	CHECK(SparkKvSnapshotStoreSample(&store, &sample) == SPARK_STATUS_OK);
+	CHECK(sample.failed_status == SPARK_STATUS_OK && sample.eviction_count == 11u);
+	CHECK(sample.file_count == 2049u);
+	SparkKvSnapshotStoreClose(&store);
+}
+
+static void SnapTestCr16HardeningAndZeroHeap(const char *directory)
+{
+	SparkKvSnapshotStore store;
+	SparkKvSnapshotWriteTicket tickets[6];
+	SparkKvSnapshotKey key;
+	SparkKvSnapshotSegment seg;
+	SparkKvSnapshotSegment bad_segs[2];
+	SparkKvSnapshotFileHeader hdr;
+	SnapDigestRaceWork race[4];
+	pthread_t threads[4];
+	char lock_dir[1200], target_file[1200], lock_link[1216], kvs_path[SPARK_KV_SNAPSHOT_PATH_BYTES];
+	uint8_t buf[32768], out[32768];
+	uint32_t kinds[2] = {1u, 2u};
+	uint64_t bad_bytes[2] = {UINT64_MAX, 64u};
+	uint64_t b1_one[1] = {(uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT};
+	uint64_t b1_two[2] = {
+	    (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT,
+	    UINT64_C(0x8000000000000fe0),
+	};
+	uint64_t good_bytes[1], read_bytes = 0u;
+	uint32_t idx;
+	int32_t fd;
+
+	(void)snprintf(lock_dir, sizeof(lock_dir), "%s/lock-link-dir", directory);
+	(void)snprintf(target_file, sizeof(target_file), "%s/outside-target", directory);
+	(void)snprintf(lock_link, sizeof(lock_link), "%s/%s", lock_dir, SPARK_KV_SNAPSHOT_LOCK_NAME);
+	CHECK(mkdir(lock_dir, 0700) == 0);
+	fd = open(target_file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	CHECK(fd >= 0 && close(fd) == 0);
+	CHECK(symlink(target_file, lock_link) == 0);
+	CHECK(SparkKvSnapshotStoreOpen(&store, lock_dir, SnapQuota(1u << 22u), 1u << 20u) == SPARK_STATUS_IO_ERROR);
+
+	CHECK(SparkKvSnapshotStoreOpen(&store, directory, SnapQuota(1u << 24u), 1u << 19u) == SPARK_STATUS_OK);
+	SnapKey(&key, 0x91u, 1u, 4u);
+	CHECK(SparkKvSnapshotWriteBegin(&store, &key, 0, kinds, bad_bytes, 2u, 0u, &tickets[0]) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(SparkKvSnapshotWriteBegin(&store, &key, 0, kinds, b1_one, 1u, 0u, &tickets[0]) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(SparkKvSnapshotWriteBegin(&store, &key, 0, kinds, b1_two, 2u, 0u, &tickets[0]) == SPARK_STATUS_INVALID_ARGUMENT);
+	bad_segs[0] = (SparkKvSnapshotSegment){.kind = 1u, .bytes = b1_one[0], .data = buf};
+	bad_segs[1] = (SparkKvSnapshotSegment){.kind = 2u, .bytes = b1_two[1], .data = buf};
+	CHECK(SparkKvSnapshotWrite(&store, &key, 0, bad_segs, 1u) == SPARK_STATUS_INVALID_ARGUMENT);
+	CHECK(SparkKvSnapshotWrite(&store, &key, 0, bad_segs, 2u) == SPARK_STATUS_INVALID_ARGUMENT);
+
+	for (idx = 0u; idx < 36u; idx++) {
+		uint64_t sz = 256u + ((idx * 3571u) % 24576u);
+		uint32_t slot = idx % 6u;
+		good_bytes[0] = sz;
+		SnapKey(&key, 0x92u, (uint8_t)(idx + 1u), 4u * (idx + 1u));
+		CHECK(SparkKvSnapshotWriteBegin(&store, &key, 0, kinds, good_bytes, 1u, 0u, &tickets[slot]) == SPARK_STATUS_OK);
+		memset(tickets[slot].segments[0].data, (int)(0x30u + (idx & 0x3fu)), (size_t)sz);
+		if ((idx % 5u) == 2u) {
+			SparkKvSnapshotWriteCancel(&store, &tickets[slot]);
+		} else {
+			CHECK(SparkKvSnapshotWriteCommit(&store, &tickets[slot]) == SPARK_STATUS_OK);
+			if ((idx % 4u) == 3u) {
+				CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+			}
+		}
+	}
+	CHECK(SparkKvSnapshotFlush(&store) == SPARK_STATUS_OK);
+	for (idx = 0u; idx < 36u; idx++) {
+		uint64_t sz = 256u + ((idx * 3571u) % 24576u);
+		SnapKey(&key, 0x92u, (uint8_t)(idx + 1u), 4u * (idx + 1u));
+		if ((idx % 5u) == 2u) {
+			CHECK(SparkKvSnapshotStored(&store, &key) == 0u);
+			continue;
+		}
+		memset(buf, (int)(0x30u + (idx & 0x3fu)), (size_t)sz);
+		CHECK(SparkKvSnapshotReadSegment(&store, &key, 0u, 1u, out, sizeof(out), &read_bytes) == SPARK_STATUS_OK);
+		CHECK(read_bytes == sz && memcmp(out, buf, (size_t)sz) == 0);
+	}
+
+	SnapKey(&key, 0x93u, 7u, 8u);
+	memset(buf, 0x5au, 512u);
+	seg = (SparkKvSnapshotSegment){.kind = 1u, .bytes = 512u, .data = buf};
+	CHECK(SparkKvSnapshotWrite(&store, &key, 0, &seg, 1u) == SPARK_STATUS_OK);
+	CHECK(SparkKvSnapshotPath(&store, &key, 0, kvs_path, sizeof(kvs_path)) == SPARK_STATUS_OK);
+	CHECK(unlink(kvs_path) == 0 && symlink(target_file, kvs_path) == 0);
+	CHECK(SparkKvSnapshotStat(&store, &key, &hdr) == SPARK_STATUS_IO_ERROR);
+	CHECK(unlink(kvs_path) == 0 && mkfifo(kvs_path, 0600) == 0);
+	CHECK(SparkKvSnapshotReadSegment(&store, &key, 0u, 1u, out, sizeof(out), &read_bytes) == SPARK_STATUS_IO_ERROR);
+	(void)unlink(kvs_path);
+	SparkKvSnapshotStoreClose(&store);
+
+	SnapTestIndexSlotRecycle(directory);
+
+	{
+		char exe_path[SPARK_KV_SNAPSHOT_PATH_BYTES];
+		uint8_t exe_digest[SPARK_SHA256_DIGEST_BYTES];
+		struct stat st_exe;
+		struct timespec restore_ts[2];
+		CHECK(SparkKvSnapshotBinaryDigest(
+		          (const void *)&SnapTestCr16HardeningAndZeroHeap,
+		          exe_digest, exe_path, sizeof(exe_path)) == SPARK_STATUS_OK);
+		CHECK(stat(exe_path, &st_exe) == 0);
+		for (idx = 0u; idx < 4u; idx++) {
+			memset(&race[idx], 0, sizeof(race[idx]));
+			race[idx].symbol = (const void *)&SnapTestCr16HardeningAndZeroHeap;
+			race[idx].binary_path = exe_path;
+#if defined(__APPLE__)
+			race[idx].base_mtime = st_exe.st_mtimespec;
+#else
+			race[idx].base_mtime = st_exe.st_mtim;
+#endif
+			memcpy(race[idx].expected, exe_digest, sizeof(exe_digest));
+			race[idx].is_writer = idx == 0u ? 1u : 0u;
+			CHECK(pthread_create(&threads[idx], 0, SnapDigestRaceWorker, &race[idx]) == 0);
+		}
+		for (idx = 0u; idx < 4u; idx++) {
+			CHECK(pthread_join(threads[idx], 0) == 0 && race[idx].ok == 1u);
+		}
+		restore_ts[0] = race[0].base_mtime;
+		restore_ts[1] = race[0].base_mtime;
+		(void)utimensat(AT_FDCWD, exe_path, restore_ts, 0);
+	}
+	printf("kv snapshot cr16: lock symlink and kvs symlink/fifo are refused fail-closed, off_t/slab wraparound rejected, index slots recycle LRU, and >8-slot seqlock digest is race-free\n");
+}
+
 int main(void)
 {
 	char directory[] = "/tmp/sparkpipe-kv-snapshot-XXXXXX",ledger[128];
@@ -1993,6 +2169,10 @@ int main(void)
 	if ( mkdtemp(strcpy(directory,"/tmp/sparkpipe-kv-snapshot-XXXXXX")) == 0 )
 		return(2);
 	SnapTestBinaryDigestAndShardGuard(directory);
+	SnapRemoveAll(directory);
+	if ( mkdtemp(strcpy(directory,"/tmp/sparkpipe-kv-snapshot-XXXXXX")) == 0 )
+		return(2);
+	SnapTestCr16HardeningAndZeroHeap(directory);
 	SnapRemoveAll(directory);
 	SparkKvLedgerClose(&snap_ledger);
 	(void)unlink(ledger);

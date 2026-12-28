@@ -12,10 +12,6 @@
       "bare_int_types": 6,
       "hot_heap_allocs": 19
     },
-    "cache/kv_snapshot.c": {
-      "bare_int_types": 37,
-      "hot_heap_allocs": 18
-    },
     "inference/kernels/dflash2_stage_common.h": {
       "bare_int_types": 1,
       "hot_heap_allocs": 1
