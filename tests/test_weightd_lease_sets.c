@@ -220,6 +220,70 @@ static void check_release_before_completion(SparkWeightdLazyPack *pack)
 	assert(SparkWeightdLeaseSetsDestroy(sets) == SPARK_STATUS_OK);
 }
 
+static void check_md14_overflow_and_poison(SparkWeightdLazyPack *pack)
+{
+	SparkWeightdLeaseSets *sets = 0;
+	SparkWeightdExpertKey multi_keys[SPARK_WEIGHTD_LEASE_GROUPS_MAX + 1u];
+	SparkWeightdExpertKey hold_key = { .layer = 2u, .expert = 0u };
+	uint64_t extra = 0u, started, elapsed;
+	uint32_t i;
+	void *base = 0;
+	SparkStatus st;
+
+	assert(SparkWeightdLeaseSetsCreate(UINT32_MAX, SPARK_WEIGHTD_LEASE_GROUPS_MAX * 2u,
+		record_on_default_stream, 0, &sets) == SPARK_STATUS_CAPACITY_EXCEEDED && sets == 0);
+	assert(SparkWeightdLeaseSetsCreate(0x200000u, SPARK_WEIGHTD_LEASE_GROUPS_MAX * 0x1000u,
+		record_on_default_stream, 0, &sets) == SPARK_STATUS_CAPACITY_EXCEEDED && sets == 0);
+
+	for (i = 0u; i < SPARK_WEIGHTD_LEASE_GROUPS_MAX; i++) {
+		multi_keys[i].layer = 0u;
+		multi_keys[i].expert = 0u;
+	}
+	multi_keys[SPARK_WEIGHTD_LEASE_GROUPS_MAX].layer = 1u;
+	multi_keys[SPARK_WEIGHTD_LEASE_GROUPS_MAX].expert = 0u;
+
+	assert(SparkWeightdMapAcquire(pack->map, &hold_key, 1u, &extra, TIMEOUT) == SPARK_STATUS_OK && extra != 0u);
+	assert(SparkWeightdLeaseSetsCreate(2u, SPARK_WEIGHTD_LEASE_GROUPS_MAX + 2u,
+		record_on_default_stream, 0, &sets) == SPARK_STATUS_OK);
+
+	started = now_ns();
+	st = SparkWeightdLeaseSetsAcquire(sets, pack->map, 0u, multi_keys,
+		SPARK_WEIGHTD_LEASE_GROUPS_MAX + 1u, UINT64_C(40000000), &base);
+	elapsed = now_ns() - started;
+	assert(st != SPARK_STATUS_OK && base == 0);
+	assert(elapsed < UINT64_C(78000000));
+	assert(SparkWeightdLeaseSetsHeld(sets, 0u) == 0u);
+
+	spark_stub_cuda_event_record_failure(1u);
+	st = SparkWeightdLeaseSetsAcquire(sets, pack->map, 0u, multi_keys,
+		SPARK_WEIGHTD_LEASE_GROUPS_MAX + 1u, UINT64_C(25000000), &base);
+	assert(st != SPARK_STATUS_OK && base == 0);
+	assert(SparkWeightdLeaseSetsHeld(sets, 0u) == 1u);
+	assert(SparkWeightdLeaseSetsRecord(sets, pack->map, 0u) == SPARK_STATUS_VALIDATION_FAILED);
+	assert(SparkWeightdLeaseSetsDestroy(sets) == SPARK_STATUS_BUSY);
+
+	spark_stub_cuda_event_record_failure(0u);
+	assert(SparkWeightdMapRelease(pack->map, extra, TIMEOUT) == SPARK_STATUS_OK);
+	extra = 0u;
+	assert(SparkWeightdLeaseSetsAcquire(sets, pack->map, 0u, multi_keys,
+		SPARK_WEIGHTD_LEASE_GROUPS_MAX + 1u, TIMEOUT, &base) == SPARK_STATUS_OK && base != 0);
+	assert(SparkWeightdLeaseSetsHeld(sets, 0u) == 2u);
+	assert(SparkWeightdLeaseSetsRelease(sets, pack->map, 0u, TIMEOUT) == SPARK_STATUS_OK);
+	assert(SparkWeightdLeaseSetsHeld(sets, 0u) == 0u);
+
+	assert(SparkWeightdMapAcquire(pack->map, &hold_key, 1u, &extra, TIMEOUT) == SPARK_STATUS_OK && extra != 0u);
+	spark_stub_cuda_event_record_failure(1u);
+	st = SparkWeightdLeaseSetsAcquire(sets, pack->map, 1u, multi_keys,
+		SPARK_WEIGHTD_LEASE_GROUPS_MAX + 1u, UINT64_C(25000000), &base);
+	assert(st != SPARK_STATUS_OK && base == 0);
+	assert(SparkWeightdLeaseSetsHeld(sets, 1u) == 1u);
+	spark_stub_cuda_event_record_failure(0u);
+	assert(SparkWeightdLeaseSetsRelease(sets, pack->map, 1u, TIMEOUT) == SPARK_STATUS_OK);
+	assert(SparkWeightdLeaseSetsHeld(sets, 1u) == 0u);
+	assert(SparkWeightdMapRelease(pack->map, extra, TIMEOUT) == SPARK_STATUS_OK);
+	assert(SparkWeightdLeaseSetsDestroy(sets) == SPARK_STATUS_OK);
+}
+
 static void check_fit(SparkWeightdLazyPack *pack)
 {
 	SparkWeightdLazyAttachResult attached = pack->attached;
@@ -289,6 +353,7 @@ int main(void)
 	check_fit(pack);
 	check_read_ahead(pack);
 	check_release_before_completion(pack);
+	check_md14_overflow_and_poison(pack);
 	assert(SparkWeightdLazyPackDestroy(pack) == SPARK_STATUS_OK);
 	__atomic_store_n(&state.stop,1,__ATOMIC_SEQ_CST);
 	assert(pthread_join(thread,0) == 0);

@@ -7,7 +7,15 @@
 #include "sparkpipe/spark_error_site.h"
 #include <sys/mman.h>
 
-enum { LEASE_SET_EMPTY, LEASE_SET_ACQUIRED, LEASE_SET_BEGUN, LEASE_SET_RECORDED };
+enum {
+	LEASE_SET_EMPTY = 0u,
+	LEASE_SET_ACQUIRED = 1u,
+	LEASE_SET_BEGUN = 2u,
+	LEASE_SET_RECORDED = 3u
+};
+
+#define LEASE_PHASE_POISONED 0x80000000u
+#define LEASE_ROLLBACK_GRACE_NS UINT64_C(2000000)
 
 struct SparkWeightdLeaseSets {
 	size_t slab_bytes;
@@ -21,14 +29,17 @@ struct SparkWeightdLeaseSets {
 
 static SparkWeightdLeaseSets *lease_sets_alloc(uint32_t set_count, uint32_t slots)
 {
+	const size_t slot_bytes = sizeof(uint64_t) + sizeof(uint32_t);
 	size_t total, bytes;
 	SparkWeightdLeaseSets *sets;
-	if (!slots || (size_t)set_count > SIZE_MAX / slots)
+	if (!set_count || !slots || (size_t)slots > SIZE_MAX / slot_bytes)
 		return 0;
-	total = (size_t)set_count * slots;
-	if (total > (SIZE_MAX - sizeof(*sets) - 4095u) / 12u)
+	if ((size_t)set_count > SIZE_MAX / ((size_t)slots * slot_bytes))
 		return 0;
-	bytes = (sizeof(*sets) + total * 12u + 4095u) & ~(size_t)4095u;
+	total = (size_t)set_count * (size_t)slots;
+	if (total > UINT32_MAX || total * slot_bytes > SIZE_MAX - sizeof(*sets) - 4095u)
+		return 0;
+	bytes = (sizeof(*sets) + total * slot_bytes + 4095u) & ~(size_t)4095u;
 	sets = mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (sets == MAP_FAILED)
 		return 0;
@@ -49,7 +60,7 @@ SparkStatus SparkWeightdLeaseSetsCreate(uint32_t set_count, uint32_t keys_max,
 	if (!record || !set_count || !keys_max ||
 		keys_max > UINT32_MAX - SPARK_WEIGHTD_LEASE_GROUPS_MAX)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	slots = (keys_max + SPARK_WEIGHTD_LEASE_GROUPS_MAX - 1u) / SPARK_WEIGHTD_LEASE_GROUPS_MAX;
+	slots = 1u + (keys_max - 1u) / SPARK_WEIGHTD_LEASE_GROUPS_MAX;
 	sets = lease_sets_alloc(set_count, slots);
 	if (!sets)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -76,6 +87,25 @@ uint32_t SparkWeightdLeaseSetsHeld(const SparkWeightdLeaseSets *sets, uint32_t s
 	return held;
 }
 
+static uint32_t set_poisoned(const SparkWeightdLeaseSets *sets, uint32_t set)
+{
+	uint32_t slot, base = set * sets->slots;
+	for (slot = 0u; slot < sets->slots; slot++)
+		if ((sets->phase[base + slot] & LEASE_PHASE_POISONED) != 0u)
+			return 1u;
+	return 0u;
+}
+
+static void poison_held_slots(SparkWeightdLeaseSets *sets, uint32_t set)
+{
+	uint32_t slot, idx;
+	for (slot = 0u; slot < sets->slots; slot++) {
+		idx = set * sets->slots + slot;
+		if (sets->identifier[idx] != 0u)
+			sets->phase[idx] |= LEASE_PHASE_POISONED;
+	}
+}
+
 SparkStatus SparkWeightdLeaseSetsDestroy(SparkWeightdLeaseSets *sets)
 {
 	uint32_t set;
@@ -91,21 +121,26 @@ SparkStatus SparkWeightdLeaseSetsDestroy(SparkWeightdLeaseSets *sets)
 static SparkStatus release_slot(SparkWeightdLeaseSets *sets,
 	SparkWeightdMap *map, uint32_t idx, uint64_t deadline)
 {
+	uint32_t poison = sets->phase[idx] & LEASE_PHASE_POISONED;
+	uint32_t base_phase = sets->phase[idx] & ~LEASE_PHASE_POISONED;
 	uint64_t now;
 	SparkStatus st;
-	if (!sets->identifier[idx])
-		return sets->phase[idx] == LEASE_SET_EMPTY ?
+	if (!sets->identifier[idx]) {
+		sets->phase[idx] = LEASE_SET_EMPTY;
+		return base_phase == LEASE_SET_EMPTY ?
 			SPARK_STATUS_OK : SPARK_STATUS_VALIDATION_FAILED;
-	if (sets->phase[idx] == LEASE_SET_BEGUN) {
+	}
+	if (base_phase == LEASE_SET_BEGUN) {
 		st = sets->record(sets->context, map, sets->identifier[idx]);
 		if (st != SPARK_STATUS_OK)
 			SPARK_RETURN(st);
-		sets->phase[idx] = LEASE_SET_RECORDED;
+		base_phase = LEASE_SET_RECORDED;
+		sets->phase[idx] = base_phase | poison;
 	}
 	now = SparkMonotonicNs();
 	if (!now || now >= deadline)
 		SPARK_FAIL(SPARK_STATUS_BUSY);
-	st = sets->phase[idx] == LEASE_SET_RECORDED ?
+	st = base_phase == LEASE_SET_RECORDED ?
 		SparkWeightdMapReleaseCompleted(map, sets->identifier[idx], deadline - now) :
 		SparkWeightdMapRelease(map, sets->identifier[idx], deadline - now);
 	if (st == SPARK_STATUS_OK) {
@@ -115,37 +150,53 @@ static SparkStatus release_slot(SparkWeightdLeaseSets *sets,
 	SPARK_RETURN(st);
 }
 
-SparkStatus SparkWeightdLeaseSetsRelease(SparkWeightdLeaseSets *sets,
-	SparkWeightdMap *map, uint32_t set, uint64_t timeout)
+static SparkStatus lease_deadline(uint64_t timeout, uint64_t *deadline)
+{
+	uint64_t now = SparkMonotonicNs();
+	if (!timeout || !now || timeout > UINT64_MAX - now)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	*deadline = now + timeout;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus release_set_until(SparkWeightdLeaseSets *sets,
+	SparkWeightdMap *map, uint32_t set, uint64_t deadline)
 {
 	SparkStatus st, res = SPARK_STATUS_OK;
-	uint64_t now = SparkMonotonicNs();
 	uint32_t slot;
-	if (!sets || set >= sets->set_count || !timeout)
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (!now || timeout > UINT64_MAX - now)
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if (!SparkWeightdLeaseSetsHeld(sets, set))
 		return SPARK_STATUS_OK;
 	if (!map)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (slot = 0u; slot < sets->slots; slot++) {
-		st = release_slot(sets, map, set * sets->slots + slot, now + timeout);
+		st = release_slot(sets, map, set * sets->slots + slot, deadline);
 		if (st != SPARK_STATUS_OK && res == SPARK_STATUS_OK)
 			res = st;
 	}
 	SPARK_RETURN(res);
 }
 
+SparkStatus SparkWeightdLeaseSetsRelease(SparkWeightdLeaseSets *sets,
+	SparkWeightdMap *map, uint32_t set, uint64_t timeout)
+{
+	uint64_t deadline = 0u;
+	if (!sets || set >= sets->set_count)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (lease_deadline(timeout, &deadline) != SPARK_STATUS_OK)
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return release_set_until(sets, map, set, deadline);
+}
+
 SparkStatus SparkWeightdLeaseSetsDrop(SparkWeightdLeaseSets *sets,
 	SparkWeightdMap *map, uint64_t timeout)
 {
 	SparkStatus st, res = SPARK_STATUS_OK;
+	uint64_t deadline = 0u;
 	uint32_t set;
-	if (!sets)
+	if (!sets || lease_deadline(timeout, &deadline) != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for (set = 0u; set < sets->set_count; set++) {
-		st = SparkWeightdLeaseSetsRelease(sets, map, set, timeout);
+		st = release_set_until(sets, map, set, deadline);
 		if (st != SPARK_STATUS_OK && res == SPARK_STATUS_OK)
 			res = st;
 	}
@@ -159,6 +210,8 @@ SparkStatus SparkWeightdLeaseSetsRecord(SparkWeightdLeaseSets *sets,
 	uint32_t slot, idx;
 	if (!sets || set >= sets->set_count)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if (set_poisoned(sets, set) != 0u)
+		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	for (slot = 0u; slot < sets->slots; slot++) {
 		idx = set * sets->slots + slot;
 		if (sets->phase[idx] != LEASE_SET_BEGUN)
@@ -174,11 +227,20 @@ SparkStatus SparkWeightdLeaseSetsRecord(SparkWeightdLeaseSets *sets,
 }
 
 static SparkStatus acquire_slot(const SparkWeightdLeaseTakeReq *req,
-	uint32_t idx, uint32_t first, uint32_t chunk, void **base)
+	uint32_t slot, uint64_t deadline, void **base)
 {
 	SparkWeightdLeaseSets *sets = req->sets;
-	SparkStatus st = SparkWeightdMapAcquire(req->map, req->keys + first,
-		chunk, &sets->identifier[idx], req->timeout);
+	uint32_t first = slot * SPARK_WEIGHTD_LEASE_GROUPS_MAX;
+	uint32_t rem = req->count - first;
+	uint32_t chunk = rem < SPARK_WEIGHTD_LEASE_GROUPS_MAX ?
+		rem : SPARK_WEIGHTD_LEASE_GROUPS_MAX;
+	uint32_t idx = req->set * sets->slots + slot;
+	uint64_t now = SparkMonotonicNs();
+	SparkStatus st;
+	if (!now || now >= deadline)
+		SPARK_FAIL(SPARK_STATUS_BUSY);
+	st = SparkWeightdMapAcquire(req->map, req->keys + first,
+		chunk, &sets->identifier[idx], deadline - now);
 	if (sets->identifier[idx])
 		sets->phase[idx] = LEASE_SET_ACQUIRED;
 	if (st == SPARK_STATUS_OK && !sets->identifier[idx])
@@ -192,33 +254,53 @@ static SparkStatus acquire_slot(const SparkWeightdLeaseTakeReq *req,
 
 static int32_t take_req_ok(const SparkWeightdLeaseTakeReq *r)
 {
-	if (!r || !r->sets || !r->map || r->set >= r->sets->set_count)
+	if (!r || !r->sets || !r->map)
 		return 0;
-	if (!r->keys || !r->count || !r->timeout)
+	if (r->set >= r->sets->set_count || !r->keys || !r->count)
 		return 0;
-	return r->count <= r->sets->slots * SPARK_WEIGHTD_LEASE_GROUPS_MAX &&
-		!SparkWeightdLeaseSetsHeld(r->sets, r->set);
+	if ((uint64_t)r->count > (uint64_t)r->sets->slots * SPARK_WEIGHTD_LEASE_GROUPS_MAX)
+		return 0;
+	return !SparkWeightdLeaseSetsHeld(r->sets, r->set) ||
+		set_poisoned(r->sets, r->set) != 0u;
+}
+
+static void rollback_partial_take(const SparkWeightdLeaseTakeReq *req, uint64_t deadline)
+{
+	uint64_t now = SparkMonotonicNs();
+	uint64_t rb_dl = deadline;
+	if (now != 0u && rb_dl <= now) {
+		uint64_t grace = req->timeout < LEASE_ROLLBACK_GRACE_NS ?
+			req->timeout : LEASE_ROLLBACK_GRACE_NS;
+		rb_dl = grace > UINT64_MAX - now ? UINT64_MAX : now + grace;
+	}
+	if (release_set_until(req->sets, req->map, req->set, rb_dl) != SPARK_STATUS_OK)
+		poison_held_slots(req->sets, req->set);
 }
 
 SparkStatus SparkWeightdLeaseSetTake(const SparkWeightdLeaseTakeReq *req, void **base)
 {
-	uint32_t first, slot, rem, chunk;
+	uint64_t deadline = 0u;
+	uint32_t slots, slot;
 	SparkStatus st = SPARK_STATUS_OK;
 	if (!base)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*base = 0;
-	if (!take_req_ok(req))
+	if (!take_req_ok(req) || lease_deadline(req->timeout, &deadline) != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (first = 0u, slot = 0u; first < req->count && st == SPARK_STATUS_OK; slot++) {
-		rem = req->count - first;
-		chunk = rem < SPARK_WEIGHTD_LEASE_GROUPS_MAX ? rem : SPARK_WEIGHTD_LEASE_GROUPS_MAX;
-		st = acquire_slot(req, req->set * req->sets->slots + slot, first, chunk, base);
-		first += chunk;
+	if (set_poisoned(req->sets, req->set) != 0u) {
+		st = release_set_until(req->sets, req->map, req->set, deadline);
+		if (st != SPARK_STATUS_OK) {
+			poison_held_slots(req->sets, req->set);
+			SPARK_RETURN(st);
+		}
 	}
+	slots = 1u + (req->count - 1u) / SPARK_WEIGHTD_LEASE_GROUPS_MAX;
+	for (slot = 0u; slot < slots && st == SPARK_STATUS_OK; slot++)
+		st = acquire_slot(req, slot, deadline, base);
 	if (st == SPARK_STATUS_OK)
 		return SPARK_STATUS_OK;
 	*base = 0;
-	SparkWeightdLeaseSetsRelease(req->sets, req->map, req->set, req->timeout);
+	rollback_partial_take(req, deadline);
 	SPARK_RETURN(st);
 }
 

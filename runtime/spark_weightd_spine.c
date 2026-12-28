@@ -77,6 +77,8 @@ static SparkStatus spine_write_overlap(
 	uint64_t dest_off;
 	if (end <= start)
 		return SPARK_STATUS_OK;
+	if (sink->quick != 0)
+		SparkCk128Update(sink->quick, buf + (start - off), (size_t)(end - start));
 	dest_off = placed + (start - span->offset);
 	if (sink->ensure != 0) {
 		SparkStatus ready = sink->ensure(sink->ensure_context, dest_off, end - start);
@@ -114,8 +116,6 @@ static SparkStatus spine_sink(
 		if (paced != SPARK_STATUS_OK)
 			SPARK_RETURN(paced);
 	}
-	if (sink->quick != 0)
-		SparkCk128Update(sink->quick, data, (size_t)bytes);
 	if (sink->hash != 0)
 		SparkSha256Update(sink->hash, data, (size_t)bytes);
 	return spine_copy(sink, data, sink->spans[span_idx].offset + span_off, (uint32_t)bytes);
@@ -143,6 +143,7 @@ static SparkStatus spine_run_batches(
 	uint32_t is_direct = 0u, off = 0u, count = single != 0 ? 1u : m->spine_count;
 	int32_t sfd;
 	SparkStatus st;
+	sink->index = 0u;
 	if (count == 0u)
 		return SPARK_STATUS_OK;
 	sfd = SparkWeightdDirectReopen(fd, &is_direct);
@@ -165,7 +166,7 @@ static SparkStatus spine_run_batches(
 		off += n;
 	}
 	if (st == SPARK_STATUS_OK)
-		spine_log_stream(&total, sink->hash != 0 ? 1u : 0u);
+		spine_log_stream(&total, (sink->hash != 0 || sink->quick != 0) ? 1u : 0u);
 	SparkWeightdDirectDestroy(direct);
 	(void)close(sfd);
 	SPARK_RETURN(st);
@@ -185,6 +186,8 @@ static SparkStatus spine_stream_verified(
 	sink->hash = &hash;
 	sink->quick = &quick;
 	st = spine_run_batches(req->fd, sink, &whole);
+	sink->hash = 0;
+	sink->quick = 0;
 	if (st != SPARK_STATUS_OK)
 		SPARK_RETURN(st);
 	SparkSha256Finalize(&hash, digest);
@@ -199,15 +202,78 @@ static SparkStatus spine_stream_verified(
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus spine_stream(
-	const SparkWeightdSpineRequest *req, SpineSink *sink, char ck_hex[SPARK_CK128_HEX_BYTES])
+static uint32_t spine_receipt_has_ck(
+	const SparkWeightdSpineRequest *req, const char *path, char ck_out[SPARK_CK128_HEX_BYTES])
 {
+	SparkWeightdReceipt rec;
+	const char *reason = 0;
+	if (path[0] == 0 || SparkWeightdReceiptLoad(path, &rec) != SPARK_STATUS_OK)
+		return 0u;
+	static const char client_tag[] = "client ";
+	if (rec.ck128[0] == 0 || strncmp(rec.verifier, client_tag, sizeof(client_tag) - 1u) != 0)
+		return 0u;
+	if (strcmp(rec.sha256, req->sha256) != 0)
+		return 0u;
+	if (SparkWeightdReceiptCheck(req->pack_path, req->fd, 0, rec.ck128, &reason) != SPARK_STATUS_OK)
+		return 0u;
+	memcpy(ck_out, rec.ck128, sizeof(rec.ck128));
+	return 1u;
+}
+
+static uint32_t spine_load_receipt_ck(
+	const SparkWeightdSpineRequest *req,
+	const struct stat *before,
+	char ck_out[SPARK_CK128_HEX_BYTES])
+{
+	char primary[SPARK_WEIGHTD_RECEIPT_PATH_BYTES];
+	char fallback[SPARK_WEIGHTD_RECEIPT_PATH_BYTES];
+	if (SparkWeightdReceiptLocate(req->pack_path, before, primary, fallback) != SPARK_STATUS_OK)
+		return 0u;
+	if (spine_receipt_has_ck(req, primary, ck_out) != 0u)
+		return 1u;
+	return spine_receipt_has_ck(req, fallback, ck_out);
+}
+
+static SparkStatus spine_stream_quick(
+	const SparkWeightdSpineRequest *req,
+	SpineSink *sink,
+	const char expected_ck[SPARK_CK128_HEX_BYTES])
+{
+	SparkCk128Context quick;
+	uint8_t ck[16];
+	char computed[SPARK_CK128_HEX_BYTES];
+	SparkStatus st;
+	SparkCk128Initialize(&quick);
+	sink->quick = &quick;
+	st = spine_run_batches(req->fd, sink, 0);
+	sink->quick = 0;
+	if (st != SPARK_STATUS_OK)
+		SPARK_RETURN(st);
+	SparkCk128Finalize(&quick, ck);
+	SparkCk128DigestToHex(ck, computed);
+	if (strcmp(computed, expected_ck) != 0) {
+		fprintf(stderr, "weightd spine CK128 MISMATCH path=%s expected=%s computed=%s\n",
+			req->pack_path, expected_ck, computed);
+		return SPARK_STATUS_HASH_MISMATCH;
+	}
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus spine_stream(
+	const SparkWeightdSpineRequest *req,
+	const struct stat *before,
+	SpineSink *sink,
+	char ck_hex[SPARK_CK128_HEX_BYTES])
+{
+	char expected_ck[SPARK_CK128_HEX_BYTES];
 	const char *reason = "absent";
 	SparkStatus st;
 	ck_hex[0] = 0;
 	st = SparkWeightdReceiptCheck(req->pack_path, req->fd, req->sha256, 0, &reason);
+	if (st == SPARK_STATUS_OK && spine_load_receipt_ck(req, before, expected_ck) != 0u)
+		return spine_stream_quick(req, sink, expected_ck);
 	if (st == SPARK_STATUS_OK)
-		return spine_run_batches(req->fd, sink, 0);
+		reason = "missing spine ck128";
 	fprintf(stderr, "weightd spine path=%s receipt=%s status=%s: full sha256 verification\n",
 		req->pack_path, reason, SparkStatusToString(st));
 	return spine_stream_verified(req, sink, ck_hex);
@@ -268,7 +334,7 @@ SparkStatus SparkWeightdSpineRun(const SparkWeightdSpineRequest *req)
 	sink.destination = req->destination;
 	sink.ensure = req->ensure;
 	sink.ensure_context = req->ensure_context;
-	st = spine_stream(req, &sink, ck_hex);
+	st = spine_stream(req, &before, &sink, ck_hex);
 	if (st != SPARK_STATUS_OK)
 		SPARK_RETURN(st);
 	if (fstat(req->fd, &after) != 0 || SparkWeightdPackStatSame(&before, &after) == 0)
