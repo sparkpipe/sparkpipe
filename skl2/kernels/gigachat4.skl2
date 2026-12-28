@@ -11,7 +11,7 @@ macro gc4_rope_pair(a_f, b_f, pos_f, inv_freq, pr, out_a, out_b) {
 
 macro gc4_gnorm_smem_up(
     src_row, norm_w, gate_up, chunks, inv, r0, r1, s_hv, tid, lane, a0, a1) {
-    for (reg u32 c_ = tid; c_ < chunks; c_ += GC4_BLK256) {
+    pipeline(2) for (reg u32 c_ = tid; c_ < chunks; c_ += GC4_BLK256) {
         reg u32x4 v_ = ldg128_persist(ptr_add(src_row, c_, 16));
         reg u32x4 w_ = ldg128_persist(ptr_add(norm_w, c_, 16));
         unroll (k_ = 0..4) {
@@ -52,20 +52,22 @@ macro gc4_gnorm_reg_up(src_row, norm_w, gate_up, chunks, inv, r0, r1, lane, a0, 
     }
 }
 
-macro gc4_gd_dot16(gd_ptr, j, s_gate, out_d) {
-    reg u32 j2_ = j << 1;
+macro gc4_bf16_fma(acc, w, a) {
+    acc = fma(bf16_hi(w), bf16_hi(a), fma(bf16_lo(w), bf16_lo(a), acc));
+}
+
+macro gc4_gd_dot16(gd_ptr, j, sg0, sg1, out_d) {
     out_d = 0.0f;
-    reg u32x4 g_ = ldg128_persist(ptr_add(gd_ptr, j2_, 16));
-    reg u32x4 sg_ = lds128(s_gate, 0);
-    bf16_dot8_acc(out_d, g_, sg_);
-    g_ = ldg128_persist(ptr_add(gd_ptr, j2_ + 1, 16));
-    sg_ = lds128(s_gate, 4);
-    bf16_dot8_acc(out_d, g_, sg_);
+    reg u32x8 g_ = ldg256_persist(ptr_add(gd_ptr, j, 32));
+    unroll (k_ = 0..4) { gc4_bf16_fma(out_d, g_[k_], sg0[k_]); }
+    unroll (k_ = 0..4) { gc4_bf16_fma(out_d, g_[k_ + 4], sg1[k_]); }
 }
 
 macro gc4_gnorm_dn_pass(
     HAS_RES, USE_SMEM, src_row, res_row, norm_w, gate_down, dst_row, dim, inv,
     gate_scale, s_gate, s_hv, tid) {
+    reg u32x4 sg0_ = lds128(s_gate, 0);
+    reg u32x4 sg1_ = lds128(s_gate, 4);
     for (reg u32 j_ = tid; j_ < dim; j_ += GC4_BLK256) {
         reg f32 hv_ = 0.0f;
         if constexpr (USE_SMEM == 1) {
@@ -76,13 +78,17 @@ macro gc4_gnorm_dn_pass(
             reg f32 ws_ = bf16_lo(ldg16_persist(ptr_add(norm_w, j_, 2)));
             hv_ = bf16_lo(f32_to_bf16(xs_ * inv * ws_));
         }
+        reg f32 rv_ = 0.0f;
+        if constexpr (HAS_RES == 1) {
+            rv_ = bf16_lo(ldg16_stream(ptr_add(res_row, j_, 2)));
+        }
         reg f32 d_ = 0.0f;
-        gc4_gd_dot16(gate_down, j_, s_gate, d_);
+        gc4_gd_dot16(gate_down, j_, sg0_, sg1_, d_);
         reg f32 sg_ = 0.0f;
         sigmoid_exact_f32(d_, sg_);
         reg f32 ov_ = hv_ * gate_scale * bf16_lo(f32_to_bf16(sg_));
         if constexpr (HAS_RES == 1) {
-            ov_ = bf16_lo(ldg16_stream(ptr_add(res_row, j_, 2))) + bf16_lo(f32_to_bf16(ov_));
+            ov_ = rv_ + bf16_lo(f32_to_bf16(ov_));
         }
         stg16(ptr_add(dst_row, j_, 2), f32_to_bf16(ov_));
     }
@@ -103,7 +109,7 @@ macro gc4_gate_red(a0, a1, s_gate) {
 
 macro gc4_sumsq_inv(src_row, dim, eps, s_red, out_inv) {
     reg f32 sq_ = 0.0f;
-    for (reg u32 c_ = tid_x(); c_ < (dim >> 3); c_ += GC4_BLK256) {
+    pipeline(2) for (reg u32 c_ = tid_x(); c_ < (dim >> 3); c_ += GC4_BLK256) {
         reg u32x4 v_ = ldg128_persist(ptr_add(src_row, c_, 16));
         bf16x8_sumsq(v_, sq_);
     }
@@ -188,17 +194,20 @@ macro gc4_norm_p1(
         (warp_id() << 1) + 1, s_hv, tid_, lane_id(), a0_, a1_);
     gc4_gate_red(a0_, a1_, s_gate);
     out_sq2 = 0.0f;
+    reg u32x4 sg0_ = lds128(s_gate, 0);
+    reg u32x4 sg1_ = lds128(s_gate, 4);
     for (ureg u32 base_ = 0; base_ < dim; base_ += GC4_BLK256) {
         reg u32 j_ = base_ + tid_;
         reg f32 rv_ = 0.0f;
         if (j_ < dim) {
             reg u32 hp_ = lds32(s_hv, j_ >> 1);
             reg f32 hv_ = ((j_ & 1) != 0) ? bf16_hi(hp_) : bf16_lo(hp_);
+            reg f32 res_in_ = bf16_lo(ldg16_stream(ptr_add(rrow, j_, 2)));
             reg f32 d_ = 0.0f;
-            gc4_gd_dot16(post_gd, j_, s_gate, d_);
+            gc4_gd_dot16(post_gd, j_, sg0_, sg1_, d_);
             reg f32 sg_ = 0.0f;
             sigmoid_exact_f32(d_, sg_);
-            reg f32 ov_ = bf16_lo(ldg16_stream(ptr_add(rrow, j_, 2))) +
+            reg f32 ov_ = res_in_ +
                 bf16_lo(f32_to_bf16(hv_ * post_scale * bf16_lo(f32_to_bf16(sg_))));
             reg u32 bf_ = f32_to_bf16(ov_);
             stg16(ptr_add(rrow, j_, 2), bf_);
@@ -243,9 +252,9 @@ macro gc4_norm_p1(
     ureg u64 nw = param_u64(desc, 40);
     ureg u64 ngu = param_u64(desc, 48);
     ureg u32 chunks = dim >> 3;
-    for (reg u32 c = tid_x(); c < chunks; c += GC4_BLK256) {
-        reg u32x4 v = lds128(s_res, c << 2);
+    pipeline(2) for (reg u32 c = tid_x(); c < chunks; c += GC4_BLK256) {
         reg u32x4 w = ldg128_persist(ptr_add(nw, c, 16));
+        reg u32x4 v = lds128(s_res, c << 2);
         unroll (k = 0..4) {
             v[k] = pack_bf16x2(
                 bf16_lo(v[k]) * inv2 * bf16_lo(w[k]),
@@ -317,11 +326,37 @@ macro gc4_kv_slot_write(
     preexit();
 }
 
+macro gc4_index_k_store(index_k, k_norm, inv_freq, slot, row, tid, pos_f, eps, s_k, red) {
+    reg f32 kv_ = bf16_lo(ldg16_persist(ptr_add(index_k, row * 128 + tid, 2)));
+    reg f32 knw_ = bf16_lo(ldg16_persist(ptr_add(k_norm, tid, 2)));
+    reg f32 wq_ = kv_ * kv_;
+    warp_sum_down(wq_);
+    if (lane_id() == 0) { sts32(red, warp_id(), wq_); }
+    barrier();
+    reg f32 inv_ = 0.0f;
+    reg f32 s_r_ = 0.0f;
+    smem_sum4_pair(red, 0, s_r_);
+    rsqrt_exact_div(s_r_, 128.0f, eps, inv_);
+    reg f32 normed_ = bf16_lo(f32_to_bf16(kv_ * inv_)) * knw_;
+    if (tid < 64) {
+        sts32(s_k, tid, normed_);
+    } else {
+        stg16(ptr_add(slot, tid, 2), f32_to_bf16(normed_));
+    }
+    barrier();
+    if (tid < 32) {
+        reg f32 o0_ = 0.0f; reg f32 o1_ = 0.0f;
+        gc4_rope_pair(lds32(s_k, tid), lds32(s_k, tid + 32), pos_f, inv_freq, tid, o0_, o1_);
+        stg16(ptr_add(slot, tid, 2), f32_to_bf16(o0_));
+        stg16(ptr_add(slot, tid + 32, 2), f32_to_bf16(o1_));
+    }
+}
+
 @pdl @concept(norm_rope) kernel[GC4_BLK128, 40] gc4_index_prep_store_128(
     global u16* index_q, global u16* index_k, global u16* k_norm, global f32* index_weights, global f32* inv_freq,
     global u32* positions, global u32* store_pos, global u32* seq_of_row,
     blob[56, 8] index_view, u32 k_only, u32 index_heads, f32 wscale, f32 eps) {
-    shared f32 s_k[128]; shared f32 red[4];
+    shared f32 s_k[64]; shared f32 red[4];
     acqbulk();
     reg u32 tid = tid_x();
     ureg u32 row = (k_only != 0) ? ctaid_x() : ctaid_y();
@@ -330,21 +365,7 @@ macro gc4_kv_slot_write(
         reg u64 slot = 0; reg u32 ok = 0;
         kv_shard_slot_addr(index_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(store_pos, row, 4)), 256, slot, ok);
         if (ok != 0) {
-            reg f32 kv = bf16_lo(ldg16_persist(ptr_add(index_k, row * 128 + tid, 2)));
-            reg f32 wq = warp_sum(kv * kv);
-            if (lane_id() == 0) { sts32(red, warp_id(), wq); }
-            barrier();
-            reg f32 inv = 0.0f;
-            rsqrt_exact_div((lds32(red, 0) + lds32(red, 1)) + (lds32(red, 2) + lds32(red, 3)), 128.0f, eps, inv);
-            sts32(s_k, tid, bf16_lo(f32_to_bf16(kv * inv)) * bf16_lo(ldg16_persist(ptr_add(k_norm, tid, 2))));
-            barrier();
-            if (tid < 32) {
-                reg f32 o0 = 0.0f; reg f32 o1 = 0.0f;
-                gc4_rope_pair(lds32(s_k, tid), lds32(s_k, tid + 32), pos_f, inv_freq, tid, o0, o1);
-                sts32(s_k, tid, o0); sts32(s_k, tid + 32, o1);
-            }
-            barrier();
-            stg16(ptr_add(slot, tid, 2), f32_to_bf16(lds32(s_k, tid)));
+            gc4_index_k_store(index_k, k_norm, inv_freq, slot, row, tid, pos_f, eps, s_k, red);
         }
         if (k_only == 0 && tid < index_heads) {
             reg u64 wp = ptr_add(index_weights, row * index_heads + tid, 4);
@@ -384,7 +405,7 @@ macro gc4_kv_slot_write(
 @pdl @concept(attention) kernel[GC4_BLK128, 40] gc4_mtp_ring_mla_attend_128(
     global u32* query_bf16, global u32* ring_kv, global u32* out_lat_bf16,
     u32 heads, u32 start_pos, u32 ctx_len, u32 window, f32 qk_scale) {
-    shared f32 s_red[5];
+    shared f32 s_red[8];
     acqbulk();
     reg u32 h = ctaid_x();
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
@@ -400,10 +421,15 @@ macro gc4_kv_slot_write(
     }
     reg f32 a0 = 0.0f; reg f32 a1 = 0.0f; reg f32 a2 = 0.0f; reg f32 a3 = 0.0f;
     reg f32 m = u32_as_f32(0xFF800000); reg f32 l = 0.0f;
+    reg u32 slot_i = 0;
+    reg u32 q_u = 0;
+    u32_divmod(start_pos, window, q_u, slot_i);
     for (reg u32 s = 0; s < ctx_len; s += 1) {
-        reg u32 slot_i = 0; reg u32 q_u = 0;
-        u32_divmod(start_pos + s, window, q_u, slot_i);
         reg u64 kp = ptr_add(ring_kv, slot_i * 288, 4);
+        slot_i = slot_i + 1;
+        if (slot_i >= window) {
+            slot_i = 0;
+        }
         reg u32x2 kv = ldg64_stream(ptr_add(kp, tid << 1, 4));
         reg f32 k0 = bf16_lo(kv[0]); reg f32 k1 = bf16_hi(kv[0]);
         reg f32 k2 = bf16_lo(kv[1]); reg f32 k3 = bf16_hi(kv[1]);
@@ -413,13 +439,12 @@ macro gc4_kv_slot_write(
             dot = fma(qr1, bf16_hi(kr), fma(qr0, bf16_lo(kr), dot));
         }
         warp_sum_down(dot);
-        if (lane == 0) { sts32(s_red, wid, dot); }
+        reg u32 sb = (s & 1) << 2;
+        if (lane == 0) { sts32(s_red, sb + wid, dot); }
         barrier();
-        if (tid == 0) {
-            sts32(s_red, 4, ((lds32(s_red, 0) + lds32(s_red, 1)) + (lds32(s_red, 2) + lds32(s_red, 3))) * qk_scale);
-        }
-        barrier();
-        reg f32 sc = lds32(s_red, 4);
+        reg f32 s_r = 0.0f;
+        smem_sum4_pair(s_red, sb, s_r);
+        reg f32 sc = s_r * qk_scale;
         reg f32 nm = maxf(m, sc);
         reg f32 alpha = (m > u32_as_f32(0xFF800000)) ? exp2_ftz((m - nm) * 1.4426950408889634f) : 0.0f;
         reg f32 p = exp2_ftz((sc - nm) * 1.4426950408889634f);
@@ -444,6 +469,12 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
     gc4_top2_push(x0, id0, b0, i0, b1, i1);
     gc4_top2_push(x1, id1, b0, i0, b1, i1);
 }
+macro gc4_softcap_f32(w, sc, inv_c) {
+    reg f32 e_ = exp2_ftz(minf(maxf(w * inv_c * 2.0f, -80.0f), 80.0f) * 1.4426950408889634f);
+    reg f32 d_ = 0.0f;
+    rcp_nr1_f32(e_ + 1.0f, d_);
+    w = sc * (e_ - 1.0f) * d_;
+}
 @pdl @concept(head) kernel[GC4_BLK256, 48] gc4_mtp_softcap_top2_256(global u16* logits_bf16, global u32* out_tok, global f32* out_score, u32 vocab, f32 softcap) {
     shared f32 s_v0[8]; shared u32 s_i0[8]; shared f32 s_v1[8]; shared u32 s_i1[8];
     acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
@@ -464,11 +495,10 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
         reg f32 w1 = 0.0f; reg u32 wi1 = 0; block_argmax_tiebreak_finish(s_v1, s_i1, w1, wi1); w0 = lds32(s_v0, 0);
         if (wi1 == 0xFFFFFFFF || (wi1 == wi0 && vocab > 1)) { wi1 = (vocab > 1 && wi0 == 0) ? 1 : 0; }
         if (softcap > 0.0f) {
-            reg f32 inv_c = 0.0f; rcp_nr1_f32(softcap, inv_c);
-            reg f32 e0 = exp2_ftz(minf(maxf(w0 * inv_c * 2.0f, -80.0f), 80.0f) * 1.4426950408889634f);
-            reg f32 d0 = 0.0f; rcp_nr1_f32(e0 + 1.0f, d0); w0 = softcap * (e0 - 1.0f) * d0;
-            reg f32 e1 = exp2_ftz(minf(maxf(w1 * inv_c * 2.0f, -80.0f), 80.0f) * 1.4426950408889634f);
-            reg f32 d1 = 0.0f; rcp_nr1_f32(e1 + 1.0f, d1); w1 = softcap * (e1 - 1.0f) * d1;
+            reg f32 inv_c = 0.0f;
+            rcp_nr1_f32(softcap, inv_c);
+            gc4_softcap_f32(w0, softcap, inv_c);
+            gc4_softcap_f32(w1, softcap, inv_c);
         }
         stg32(out_tok, wi0); stg32(ptr_add(out_tok, 1, 4), wi1); stg32(out_score, f32_as_u32(w0)); stg32(ptr_add(out_score, 1, 4), f32_as_u32(w1));
     }
@@ -569,24 +599,24 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
     ureg u32 wid = warp_id();
     reg u32 lane = lane_id();
     ureg u32 o0 = (ctaid_x() << 4) + (wid << 1);
-    ureg u64 w0_p = ptr_add(uv_bf16, (head * 128 + o0) * 64, 16);
-    ureg u64 w1_p = ptr_add(w0_p, 64, 16);
-    reg u32x4 qv0 = ldg128_persist(ptr_add(lat_bf16, head * 64 + lane, 16));
-    reg u32x4 qv1 = ldg128_persist(ptr_add(lat_bf16, head * 64 + 32 + lane, 16));
-    reg u32x4 w00 = ldg128_stream(ptr_add(w0_p, lane, 16));
-    reg u32x4 w01 = ldg128_stream(ptr_add(w0_p, 32 + lane, 16));
-    reg u32x4 w10 = ldg128_stream(ptr_add(w1_p, lane, 16));
-    reg u32x4 w11 = ldg128_stream(ptr_add(w1_p, 32 + lane, 16));
+    ureg u64 w0_p = ptr_add(uv_bf16, (head * 128 + o0) * 32, 32);
+    ureg u64 w1_p = ptr_add(w0_p, 32, 32);
+    reg u32 gp = 0;
+    if (lane == 0) {
+        gp = ldg32_persist(ptr_add(gate_bf16, head * 64 + (o0 >> 1), 4));
+    }
+    reg u32x8 qv = ldg256_persist(ptr_add(lat_bf16, head * 32 + lane, 32));
+    reg u32x8 w0 = ldg256_stream(ptr_add(w0_p, lane, 32));
+    reg u32x8 w1 = ldg256_stream(ptr_add(w1_p, lane, 32));
     reg f32 d0 = 0.0f;
     reg f32 d1 = 0.0f;
-    bf16_dot8_acc(d0, w00, qv0);
-    bf16_dot8_acc(d0, w01, qv1);
-    bf16_dot8_acc(d1, w10, qv0);
-    bf16_dot8_acc(d1, w11, qv1);
+    unroll (k = 0..8) {
+        gc4_bf16_fma(d0, w0[k], qv[k]);
+        gc4_bf16_fma(d1, w1[k], qv[k]);
+    }
     warp_sum_down(d0);
     warp_sum_down(d1);
     if (lane == 0) {
-        reg u32 gp = ldg32_persist(ptr_add(gate_bf16, head * 64 + (o0 >> 1), 4));
         reg f32 s0 = 0.0f;
         reg f32 s1 = 0.0f;
         sigmoid_exact_f32(bf16_lo(gp), s0);
@@ -633,10 +663,8 @@ macro gc4_top2_merge_pair(x0, id0, x1, id1, b0, i0, b1, i1) {
         if (tid == 0) {
             reg f32 tg = 0.0f;
             reg f32 tu = 0.0f;
-            unroll (w = 0..8) {
-                tg = tg + lds32(s_g, w);
-                tu = tu + lds32(s_u, w);
-            }
+            smem_sum8_f32(s_g, 0, tg);
+            smem_sum8_f32(s_u, 0, tu);
             reg f32 g0 = minf(bf16_lo(f32_to_bf16(tg)), limit);
             reg f32 s0 = 0.0f;
             silu_exact_f32(g0, s0);

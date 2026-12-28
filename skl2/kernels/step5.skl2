@@ -60,20 +60,23 @@ macro s5_attn192_dot_acc(kv_ptr, q0, q1, q2, q3, q4, q5, lane, qk_scale, rmax, r
 }
 macro s5_attn192_merge_store(s_m, s_l, s_o, rmax, rsum, a0, a1, a2, a3, a4, a5, gate_bf16, out_bf16, row, head, q_heads, tid, wid, lane) {
     if (lane == 0) { sts32(s_m, wid, rmax); sts32(s_l, wid, rsum); }
-    reg u32 ob = wid * 192;
-    sts32(s_o, ob + (lane << 1), a0); sts32(s_o, ob + (lane << 1) + 1, a1);
-    sts32(s_o, ob + 64 + (lane << 1), a2); sts32(s_o, ob + 64 + (lane << 1) + 1, a3);
-    sts32(s_o, ob + 128 + (lane << 1), a4); sts32(s_o, ob + 128 + (lane << 1) + 1, a5);
+    reg u32 lo = wid * 192 + (lane << 1);
+    sts32(s_o, lo, a0); sts32(s_o, lo + 1, a1);
+    sts32(s_o, lo + 64, a2); sts32(s_o, lo + 65, a3);
+    sts32(s_o, lo + 128, a4); sts32(s_o, lo + 129, a5);
     barrier();
     if (tid < 192) {
+        reg f32x4 mv[2];
+        reg f32x4 lv[2];
         reg f32 gm = u32_as_f32(S5_NEG_INF);
-        unroll (w = 0..8) { gm = maxf(gm, lds32(s_m, w)); }
+        smem_max8_load(s_m, mv, gm);
+        smem_load8(s_l, 0, lv);
         reg f32 gl = 0.0f; reg f32 acc = 0.0f;
         unroll (w = 0..8) {
-            reg f32 wm = lds32(s_m, w);
+            reg f32 wm = mv[w >> 2][w & 3];
             if (f32_as_u32(wm) != S5_NEG_INF) {
                 reg f32 sc = exp2_ftz((wm - gm) * S5_LOG2E);
-                gl = fma(lds32(s_l, w), sc, gl);
+                gl = fma(lv[w >> 2][w & 3], sc, gl);
                 acc = fma(lds32(s_o, w * 192 + tid), sc, acc);
             }
         }

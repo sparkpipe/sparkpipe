@@ -35,7 +35,7 @@ macro head_sflt_vec(desc, vocab4, stride, thresh, lane) {
     ureg u64 bn_ = param_u64(desc, 8);
     ureg u64 out_ids_ = param_u64(desc, 24);
     ureg u64 cnt_ptr_ = param_u64(desc, 32);
-    pipeline(2) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
+    pipeline(3) for (reg u32 v_ = ctaid_x() * BLOCK + tid_x(); v_ < vocab4; v_ += stride) {
         reg u32x4 csv_ = ldg128_stream(ptr_add(cs_, v_, 16));
         reg u32x4 bnv_ = ldg128_stream(ptr_add(bn_, v_, 16));
         reg u32 kf_[4];
@@ -164,11 +164,6 @@ macro head_sflt_run(desc, gx, thresh, lane) {
     preexit();
 }
 
-macro head_ord_encode(val_f, out_u) {
-    reg u32 b_ = f32_as_u32(val_f);
-    out_u = b_ ^ (((b_ >> 31) != 0) ? 0xFFFFFFFF : 0x80000000);
-}
-
 macro head_ord_decode(ord_u, out_f) {
     out_f = u32_as_f32(ord_u ^ (((ord_u >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
 }
@@ -230,15 +225,13 @@ macro head_rms_emit(RND, sv, sc, desc, do_norm) {
     }
     reg f32 sc = 1.0f;
     if (do_norm != 0) {
-        reg f32 ws = warp_sum(sq);
+        warp_sum_down(sq);
         if (lane_id() == 0) {
-            sts32(red, warp_id(), ws);
+            sts32(red, warp_id(), sq);
         }
         barrier();
         reg f32 tot = 0.0f;
-        unroll (w = 0..8) {
-            tot = tot + lds32(red, w);
-        }
+        smem_sum8_f32(red, 0, tot);
         rsqrt_exact_div(tot, u32_to_f32(dim), u32_as_f32(param_u32(desc, 52)), sc);
     }
     head_rms_emit(RND, sv, sc, desc, do_norm);
@@ -257,20 +250,19 @@ macro head_score_tile(desc, pr, sr, cr, acc) {
         reg u32x4 sv_ = ldg128_stream(ptr_add(pr, (tile_ << 5) + lane_, 16));
         reg u32 sc_u_ = ldg32_stream(ptr_add(sr, (tile_ << 4) + (lane_ >> 1), 4));
         reg u32 cn_u_ = ldg32_stream(ptr_add(cr, (tile_ << 4) + (lane_ >> 1), 4));
-        reg u32 tidx_ = (tile_ << 5) + lane_;
-        reg u32 grp_ = (tile_ << 4) + (lane_ >> 1);
-        reg f32 sc_ = u32_as_f32(sc_u_);
         reg f32 p0_ = 0.0f;
         reg f32 p1_ = 0.0f;
-        reg u32x4 hv_ = ldg128_persist(ptr_add(hid_, tidx_ << 1, 16));
-        head_fp8_dot4(sv_[0], hv_[0], hv_[1], p0_, p1_);
-        head_fp8_dot4(sv_[1], hv_[2], hv_[3], p0_, p1_);
-        hv_ = ldg128_persist(ptr_add(hid_, (tidx_ << 1) + 1, 16));
-        head_fp8_dot4(sv_[2], hv_[0], hv_[1], p0_, p1_);
-        head_fp8_dot4(sv_[3], hv_[2], hv_[3], p0_, p1_);
-        acc[0] = fma(sc_, p0_ + p1_, acc[0]);
+        reg u32x8 hv_ = ldg256_persist(ptr_add(hid_, (tile_ << 5) + lane_, 32));
+        reg u32 hn_u_ = 0;
         if ((lane_ & 1) == 0) {
-            acc[1] = fma(u32_as_f32(ldg32_persist(ptr_add(hnm_, grp_, 4))), u32_as_f32(cn_u_), acc[1]);
+            hn_u_ = ldg32_persist(ptr_add(hnm_, (tile_ << 4) + (lane_ >> 1), 4));
+        }
+        unroll (w_ = 0..4) {
+            head_fp8_dot4(sv_[w_], hv_[w_ << 1], hv_[(w_ << 1) + 1], p0_, p1_);
+        }
+        acc[0] = fma(u32_as_f32(sc_u_), p0_ + p1_, acc[0]);
+        if ((lane_ & 1) == 0) {
+            acc[1] = fma(u32_as_f32(hn_u_), u32_as_f32(cn_u_), acc[1]);
         }
     }
 }
@@ -321,7 +313,7 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
         stg32(ptr_add(param_u64(desc, 48), neuron, 4), nb);
         reg f32 dl = 0.0f;
         head_nextafter_down_f32(acc[0] - u32_as_f32(nb), dl);
-        head_ord_encode(dl, out_ord);
+        f32_topk_key(dl, out_ord);
     }
 }
 
@@ -375,7 +367,7 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
 
 macro head_load_hid_smem(hid_ptr, dim, tid) {
     ureg u32 vecs = dim >> 3;
-    for (reg u32 v = tid; v < vecs; v += BLOCK) {
+    pipeline(2) for (reg u32 v = tid; v < vecs; v += BLOCK) {
         reg u32x4 raw = ldg128_persist(ptr_add(hid_ptr, v, 16));
         dyn_sts128(v << 3, pack_f32x4(bf16_lo(raw[0]), bf16_hi(raw[0]), bf16_lo(raw[1]), bf16_hi(raw[1])));
         dyn_sts128((v << 3) + 4, pack_f32x4(bf16_lo(raw[2]), bf16_hi(raw[2]), bf16_lo(raw[3]), bf16_hi(raw[3])));
@@ -391,11 +383,10 @@ macro head_rescore_cta(desc, s_bs, s_bc, fb, fc) {
     ureg u64 wp_ = param_u64(desc, 8);
     ureg u64 ip_ = param_u64(desc, 16);
     ureg u32 prs_ = dim_ >> 1;
-    ureg u32 prs4_ = prs_ & 0xFFFFFF80;
     for (ureg u32 sl_ = bx_ * 8 + warp_id(); sl_ < cnt_; sl_ += 256) {
         reg u32 cand_ = ldg32_stream(ptr_add(ip_, sl_, 4));
         reg f32 sc_ = 0.0f;
-        head_rescore_dot_warp(wp_, cand_, dim_ << 1, lane_id(), prs_, prs4_, dim_, sc_);
+        head_rescore_dot_warp(wp_, cand_, dim_ << 1, lane_id(), prs_, dim_, sc_);
         if (lane_id() == 0) {
             argmax_tiebreak_step(sc_, cand_, fb, fc);
         }
@@ -409,21 +400,26 @@ macro head_rescore_cta(desc, s_bs, s_bc, fb, fc) {
 macro head_rescore_merge(desc, bx, fb, fc) {
     ureg u64 ps_ = param_u64(desc, 56);
     ureg u64 pc_ = param_u64(desc, 64);
-    stg32(ptr_add(ps_, bx, 4), f32_as_u32(fb));
-    stg32(ptr_add(pc_, bx, 4), fc);
-    membar_gpu();
-    if (atomg_add_u32(ptr_add(ps_, 32, 4), 1) + 1 == 32) {
+    reg u32 lane_ = lane_id();
+    reg u32 last_ = 0;
+    if (lane_ == 0) {
+        stg32(ptr_add(ps_, bx, 4), f32_as_u32(fb));
+        stg32(ptr_add(pc_, bx, 4), fc);
         membar_gpu();
-        fb = -3.0e38f;
-        fc = 0xFFFFFFFF;
-        for (reg u32 i_ = 0; i_ < 32; i_ += 1) {
-            reg f32 sv_ = u32_as_f32(ldg32_stream(ptr_add(ps_, i_, 4)));
-            reg u32 cv_ = ldg32_stream(ptr_add(pc_, i_, 4));
-            argmax_tiebreak_step(sv_, cv_, fb, fc);
+        if (atomg_add_u32(ptr_add(ps_, 32, 4), 1) + 1 == 32) {
+            last_ = 1;
         }
-        stg32(param_u64(desc, 32), fc + param_u32(desc, 52));
-        stg32(param_u64(desc, 40), f32_as_u32(fb));
-        stg32(ptr_add(ps_, 32, 4), 0);
+    }
+    if (shfl_idx(last_, 0) != 0) {
+        membar_gpu();
+        reg f32 sv_ = u32_as_f32(ldg32_stream(ptr_add(ps_, lane_, 4)));
+        reg u32 cv_ = ldg32_stream(ptr_add(pc_, lane_, 4));
+        warp_argmax_tiebreak(sv_, cv_);
+        if (lane_ == 0) {
+            stg32(param_u64(desc, 32), cv_ + param_u32(desc, 52));
+            stg32(param_u64(desc, 40), f32_as_u32(sv_));
+            stg32(ptr_add(ps_, 32, 4), 0);
+        }
     }
 }
 
@@ -446,7 +442,7 @@ macro head_rescore_merge(desc, bx, fb, fc) {
         stg32(param_u64(desc, 32), fc + param_u32(desc, 52));
         stg32(param_u64(desc, 40), f32_as_u32(fb));
     }
-    if (tid_x() == 0 && count > 8) {
+    if (warp_id() == 0 && count > 8) {
         head_rescore_merge(desc, bx, fb, fc);
     }
     preexit();

@@ -13,46 +13,24 @@ import "moe_nvfp_b1.skl2";
         preexit();
         return;
     }
-    ureg u32 chunks16 = hidden >> 4;
     ureg u32 wp = hidden >> (1 - IS_MXFP8);
     ureg u32 sp = hidden >> (4 + IS_MXFP8);
     ureg u64 eb = mul_wide_u32(exp_id, inter) + u32_to_u64(col);
-    ureg u64 w1e = ptr_add(param_u64(desc, 0), eb, wp);
-    ureg u64 w3e = ptr_add(param_u64(desc, 16), eb, wp);
+    ureg u64 ptrs[4];
+    ptrs[0] = ptr_add(param_u64(desc, 0), eb, wp);
+    ptrs[1] = ptr_add(param_u64(desc, 16), eb, wp);
     ureg u64 act_b = param_u64(desc, 32);
     reg f32 gu[2];
     gu[0] = 0.0f;
     gu[1] = 0.0f;
     if constexpr (IS_MXFP8 == 0) {
-        ureg u64 s1e = ptr_add(ptr_add(param_u64(desc, 8), experts, 4), eb, sp);
-        ureg u64 s3e = ptr_add(ptr_add(param_u64(desc, 24), experts, 4), eb, sp);
-        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
-            reg u32x2 w1v = ldg64_stream(ptr_add(w1e, b, 8));
-            reg u32x2 w3v = ldg64_stream(ptr_add(w3e, b, 8));
-            reg u32 bi = b;
-            reg f32x4 sf;
-            nvfp4_sc4(ldg8_persist(ptr_add(s1e, bi, 1)), sf);
-            reg u32x4 a0 = ldg128_persist(ptr_add(act_b, bi << 1, 16));
-            reg u32x4 a1 = ldg128_persist(ptr_add(act_b, (bi << 1) + 1, 16));
-            reg f32 dg = 0.0f;
-            nvfp4_dot16_lowreg(w1v[0], w1v[1], a0, a1, dg);
-            gu[0] = fma(dg, sf.x, gu[0]);
-            nvfp4_sc4(ldg8_persist(ptr_add(s3e, bi, 1)), sf);
-            reg f32 du = 0.0f;
-            nvfp4_dot16_lowreg(w3v[0], w3v[1], a0, a1, du);
-            gu[1] = fma(du, sf.x, gu[1]);
-        }
+        ptrs[2] = ptr_add(ptr_add(param_u64(desc, 8), experts, 4), eb, sp);
+        ptrs[3] = ptr_add(ptr_add(param_u64(desc, 24), experts, 4), eb, sp);
+        nvfp_pair_scan(ptrs, act_b, hidden >> 5, gu);
     } else {
-        ureg u64 s1e = ptr_add(param_u64(desc, 8), eb, sp);
-        ureg u64 s3e = ptr_add(param_u64(desc, 24), eb, sp);
-        pipeline(3) for (reg u32 b = lane_id(); b < chunks16; b += 32) {
-            reg u32x4 w1v = ldg128_stream(ptr_add(w1e, b, 16));
-            reg u32x4 w3v = ldg128_stream(ptr_add(w3e, b, 16));
-            reg u32 bi = b;
-            reg u64 ap = ptr_add(act_b, bi << 1, 16);
-            fp8_half(gu[0], u32_as_f32(ldg8_persist(ptr_add(s1e, bi >> 1, 1)) << 23), w1v, ap);
-            fp8_half(gu[1], u32_as_f32(ldg8_persist(ptr_add(s3e, bi >> 1, 1)) << 23), w3v, ap);
-        }
+        ptrs[2] = ptr_add(param_u64(desc, 8), eb, sp);
+        ptrs[3] = ptr_add(param_u64(desc, 24), eb, sp);
+        mxfp_pair_loop(ptrs, act_b, hidden >> 4, gu);
     }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);
@@ -100,27 +78,13 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
             ureg u64 wr = ptr_add(param_u64(desc, 0), row_idx, inter >> (1 - IS_MXFP8));
             ureg u64 sr = ptr_add(s2_base, row_idx, inter >> (4 + IS_MXFP8));
             ureg u64 ar = ptr_add(param_u64(desc, 16), mul_wide_u32(k, inter), 2);
-            ureg u32 chunks16 = inter >> 4;
             reg f32 acc = 0.0f;
             if constexpr (IS_MXFP8 == 0) {
-                pipeline(4) for (reg u32 b = lane; b < chunks16; b += 32) {
-                    reg u32x2 wv = ldg64_stream(ptr_add(wr, b, 8));
-                    reg u32 bi = b;
-                    reg f32x4 sf;
-                    nvfp4_sc4(ldg8_persist(ptr_add(sr, bi, 1)), sf);
-                    reg u32x4 a0 = ldg128_persist(ptr_add(ar, bi << 1, 16));
-                    reg u32x4 a1 = ldg128_persist(ptr_add(ar, (bi << 1) + 1, 16));
-                    reg f32 d0 = 0.0f;
-                    nvfp4_dot16_lowreg(wv[0], wv[1], a0, a1, d0);
-                    acc = fma(d0, sf.x, acc);
+                pipeline(4) for (reg u32 b = lane; b < (inter >> 5); b += 32) {
+                    moe_nvfp_chunk(wr, sr, ar, b, acc);
                 }
             } else {
-                pipeline(4) for (reg u32 b = lane; b < chunks16; b += 32) {
-                    reg u32x4 wv = ldg128_stream(ptr_add(wr, b, 16));
-                    reg u32 bi = b;
-                    reg f32 sc = u32_as_f32(ldg8_persist(ptr_add(sr, bi >> 1, 1)) << 23);
-                    fp8_half(acc, sc, wv, ptr_add(ar, bi << 1, 16));
-                }
+                mxfp_dot32_loop(wr, sr, ar, inter >> 5, acc);
             }
             warp_sum_down(acc);
             sum = fma(acc, wt, sum);
@@ -132,9 +96,7 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
     barrier();
     if (tid_x() == 0) {
         reg f32 tot = 0.0f;
-        unroll (w = 0..8) {
-            tot = tot + lds32(s_p, w);
-        }
+        smem_sum8_f32(s_p, 0, tot);
         stg16(ptr_add(param_u64(desc, 40), col, 2), f32_to_bf16(tot));
     }
     preexit();

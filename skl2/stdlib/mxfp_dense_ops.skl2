@@ -503,29 +503,12 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro mx_batch_sum_warp(N_FRAGS, smem, j_idx_ln, init, out_v) {
-    reg u32 base = (j_idx_ln[0] * 4 + j_idx_ln[1]) << 5;
-    reg u32 step = (N_FRAGS * 4) << 5;
-    reg u32 ln = j_idx_ln[2];
-    out_v = init + u32_as_f32(lds32(smem, base + ln)) +
-        u32_as_f32(lds32(smem, base + step + ln)) + u32_as_f32(lds32(smem, base + 2 * step + ln));
-}
-
-@export macro mx_batch_store_pair(H_NF, smem, out_ptr, ecfg, total_j) {
-    reg u32 r = ecfg[0] + (ecfg[6] >> 2) + ((H_NF >> 4) << 3);
+@export macro mx_batch_store_pair(H_HALF, out_ptr, ecfg, sv) {
+    reg u32 r = ecfg[0] + (ecfg[6] >> 2) + (H_HALF << 3);
     reg u32 col = ecfg[1] + (ecfg[7] << 3) + ((ecfg[6] & 3) << 1);
     if (r < ecfg[2] && col < ecfg[3]) {
-        reg u32 jil[3];
-        jil[0] = ecfg[7];
-        jil[1] = (H_NF >> 4) * 2;
-        jil[2] = ecfg[6];
-        reg f32 v0 = 0.0f;
-        reg f32 v1 = 0.0f;
-        mx_batch_sum_warp(H_NF & 15, smem, jil, total_j[(H_NF >> 4) * 2], v0);
-        jil[1] = (H_NF >> 4) * 2 + 1;
-        mx_batch_sum_warp(H_NF & 15, smem, jil, total_j[(H_NF >> 4) * 2 + 1], v1);
         reg u64 dst_ = ptr_add(ptr_add(out_ptr, r, ecfg[4] << 1), ecfg[5] + col, 2);
-        mx_store_bf_pair(dst_, (col + 1 < ecfg[3]) ? 1 : 0, v0, v1);
+        mx_store_bf_pair(dst_, (col + 1 < ecfg[3]) ? 1 : 0, sv[H_HALF * 2], sv[H_HALF * 2 + 1]);
     }
 }
 
@@ -534,9 +517,11 @@ import "stdlib/rq_quant_ops.skl2";
     reg u32 lane = lane_id();
     if (warp_k != 0) {
         unroll (j = 0..N_FRAGS) {
+            reg u32x4 pk;
             unroll (e = 0..4) {
-                sts32(smem, ((((warp_k - 1) * N_FRAGS + j) * 4 + e) << 5) + lane, f32_as_u32(total[j][e]));
+                pk[e] = f32_as_u32(total[j][e]);
             }
+            sts128(smem, (((warp_k - 1) * N_FRAGS + j) << 7) + (lane << 2), pk);
         }
     }
     barrier();
@@ -544,9 +529,16 @@ import "stdlib/rq_quant_ops.skl2";
         ecfg[6] = lane;
         unroll (j = 0..N_FRAGS) {
             ecfg[7] = j;
-            unroll (h = 0..2) {
-                mx_batch_store_pair((h << 4) | N_FRAGS, smem, out_ptr, ecfg, total[j]);
+            reg u32 bo = (j << 7) + (lane << 2);
+            reg u32x4 s1 = lds128(smem, bo);
+            reg u32x4 s2 = lds128(smem, bo + (N_FRAGS << 7));
+            reg u32x4 s3 = lds128(smem, bo + (N_FRAGS << 8));
+            reg f32 sv[4];
+            unroll (e = 0..4) {
+                sv[e] = ((total[j][e] + u32_as_f32(s1[e])) + u32_as_f32(s2[e])) + u32_as_f32(s3[e]);
             }
+            mx_batch_store_pair(0, out_ptr, ecfg, sv);
+            mx_batch_store_pair(1, out_ptr, ecfg, sv);
         }
     }
 }

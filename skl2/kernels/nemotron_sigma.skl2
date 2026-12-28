@@ -140,20 +140,20 @@ instantiate nsig_rope_tpl<0> as nsig_rope_k_128;
     }
     warp_gqa128_spill_smem(sh_m, sh_l, sh_o, wid, lane, mw, lw, a0, a1, a2, a3);
     if (wid == 0) {
+        reg f32x4 lm = lds128(sh_m, 0);
+        reg f32x4 ll = lds128(sh_l, 0);
         reg f32 mall = u32_as_f32(0xFF800000);
-        unroll (w = 0..4) { if (lds32(sh_l, w) > 0.0f) { mall = maxf(mall, lds32(sh_m, w)); } }
-        reg f32 lall = 0.0f; reg f32 o0 = 0.0f; reg f32 o1 = 0.0f; reg f32 o2 = 0.0f; reg f32 o3 = 0.0f;
+        unroll (w = 0..4) { if (ll[w] > 0.0f) { mall = maxf(mall, lm[w]); } }
+        reg f32 lall = 0.0f; reg f32 oa[4]; unroll (e = 0..4) { oa[e] = 0.0f; }
         unroll (w = 0..4) {
-            reg f32 wl = lds32(sh_l, w);
-            if (wl > 0.0f) {
-                reg f32 wt = 0.0f; exp_exact_f32(lds32(sh_m, w) - mall, wt); lall = fma(wl, wt, lall);
-                reg u32 wo = (w << 7) + (lane << 2);
-                o0 = fma(lds32(sh_o, wo), wt, o0); o1 = fma(lds32(sh_o, wo + 1), wt, o1);
-                o2 = fma(lds32(sh_o, wo + 2), wt, o2); o3 = fma(lds32(sh_o, wo + 3), wt, o3);
+            if (ll[w] > 0.0f) {
+                reg f32 wt = 0.0f; exp_exact_f32(lm[w] - mall, wt); lall = fma(ll[w], wt, lall);
+                reg f32x4 vo = lds128(sh_o, (w << 7) + (lane << 2));
+                unroll (e = 0..4) { oa[e] = fma(vo[e], wt, oa[e]); }
             }
         }
         reg f32 inv_l = 0.0f; if (lall > 0.0f) { rcp_nr2_f32(lall, inv_l); }
-        stg64(ptr_add(out, q_off, 8), pack_u32x2(pack_bf16x2(o0 * inv_l, o1 * inv_l), pack_bf16x2(o2 * inv_l, o3 * inv_l)));
+        stg64(ptr_add(out, q_off, 8), pack_u32x2(pack_bf16x2(oa[0] * inv_l, oa[1] * inv_l), pack_bf16x2(oa[2] * inv_l, oa[3] * inv_l)));
     }
     preexit();
 }

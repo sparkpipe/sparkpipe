@@ -14,14 +14,13 @@ macro nem_mamba_silu_gate(y_f32, proj_bf16, y_off, p_off, out_yg) {
 macro nem_nvfp4_dot16_row(w_row, s_row, a_row, chunks16, sub, out_acc) {
     out_acc = 0.0f;
     for (reg u32 _c = sub; _c < chunks16; _c += 16) {
-        reg u32x4 _a0 = ldg128_persist(ptr_add(a_row, _c << 1, 16));
-        reg u32x4 _a1 = ldg128_persist(ptr_add(a_row, (_c << 1) + 1, 16));
+        reg u32x8 _av = ldg256_persist(ptr_add(a_row, _c, 32));
         reg u32x2 _vw = ldg64_stream(ptr_add(w_row, _c, 8));
         reg u32 _sb = ldg8_persist(ptr_add(s_row, _c, 1));
         reg f32 _sc = 0.0f;
         nvfp4_ue4m3_decode(_sb, 1.0f, _sc);
         reg f32 _d = 0.0f;
-        nvfp4_dot16_lowreg(_vw[0], _vw[1], _a0, _a1, _d);
+        nvfp4_dot16_lowreg(_vw[0], _vw[1], _av, _d);
         out_acc = fma(_d, _sc, out_acc);
     }
 }

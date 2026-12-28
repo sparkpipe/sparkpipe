@@ -5,31 +5,24 @@ macro skinny_fma4(d, a0, a1, p0, p1) {
     p1 = fma(d[3], bf16_hi(a1), p1);
 }
 
-macro skinny_fp8_step(w0, w1, ap, p0, p1) {
-    reg u32x4 a_ = ldg128_persist(ap);
-    skinny_fma4(cvt_e4m3x4_f32x4(w0), a_[0], a_[1], p0, p1);
-    skinny_fma4(cvt_e4m3x4_f32x4(w1), a_[2], a_[3], p0, p1);
-}
-
 macro skinny_fp8_acc(sc, wv, ap, acc) {
     reg f32 p0_ = 0.0f;
     reg f32 p1_ = 0.0f;
-    skinny_fp8_step(wv[0], wv[1], ap, p0_, p1_);
-    skinny_fp8_step(wv[2], wv[3], ptr_add(ap, 1, 16), p0_, p1_);
+    reg u32x8 a_ = ldg256_persist(ap);
+    unroll (k_ = 0..4) {
+        skinny_fma4(cvt_e4m3x4_f32x4(wv[k_]), a_[k_ << 1], a_[(k_ << 1) + 1], p0_, p1_);
+    }
     acc = fma(sc, p0_ + p1_, acc);
-}
-
-macro skinny_fp4_step(w, ap, p0, p1) {
-    reg u32x4 a_ = ldg128_persist(ap);
-    skinny_fma4(cvt_e2m1x4_f32x4(w, 0), a_[0], a_[1], p0, p1);
-    skinny_fma4(cvt_e2m1x4_f32x4(w, 16), a_[2], a_[3], p0, p1);
 }
 
 macro skinny_fp4_half(w0, w1, ap, sc, acc) {
     reg f32 p0_ = 0.0f;
     reg f32 p1_ = 0.0f;
-    skinny_fp4_step(w0, ap, p0_, p1_);
-    skinny_fp4_step(w1, ptr_add(ap, 1, 16), p0_, p1_);
+    reg u32x8 a_ = ldg256_persist(ap);
+    unroll (k_ = 0..2) {
+        skinny_fma4(cvt_e2m1x4_f32x4(w0, k_ << 4), a_[k_ << 1], a_[(k_ << 1) + 1], p0_, p1_);
+        skinny_fma4(cvt_e2m1x4_f32x4(w1, k_ << 4), a_[(k_ << 1) + 4], a_[(k_ << 1) + 5], p0_, p1_);
+    }
     acc = fma(sc, p0_ + p1_, acc);
 }
 
@@ -38,7 +31,7 @@ macro skinny_fp4_half(w0, w1, ap, sc, acc) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
         reg u32 ci_ = c_;
         reg f32 sc_ = u32_as_f32(ldg32_persist(ptr_add(sc_row, ci_ >> 3, 4)));
-        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, ci_ << 1, 16), acc);
+        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, ci_, 32), acc);
     }
 }
 
@@ -47,7 +40,7 @@ macro skinny_fp4_half(w0, w1, ap, sc, acc) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
         reg u32 ci_ = c_;
         reg f32 sc_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, ci_ >> 1, 1)));
-        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, ci_ << 1, 16), acc);
+        skinny_fp8_acc(sc_, wv_, ptr_add(a_base, ci_, 32), acc);
     }
 }
 
@@ -56,8 +49,8 @@ macro skinny_fp4_half(w0, w1, ap, sc, acc) {
         reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
         reg u32 ci_ = c_;
         reg f32 sc_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc_row, ci_, 1)));
-        skinny_fp4_half(wv_[0], wv_[1], ptr_add(a_base, ci_ << 2, 16), sc_, acc);
-        skinny_fp4_half(wv_[2], wv_[3], ptr_add(a_base, (ci_ << 2) + 2, 16), sc_, acc);
+        skinny_fp4_half(wv_[0], wv_[1], ptr_add(a_base, ci_ << 1, 32), sc_, acc);
+        skinny_fp4_half(wv_[2], wv_[3], ptr_add(a_base, (ci_ << 1) + 1, 32), sc_, acc);
     }
 }
 
@@ -73,7 +66,42 @@ macro skinny_fp4_half(w0, w1, ap, sc, acc) {
         reg u32 sp_ = 0;
         nvfp4_clamp_bits(ldg16_persist(ptr_add(sc_row, ci_, 2)), 0x7F7F, 0x0101, sp_);
         reg f32x4 sv_ = cvt_e4m3x4_f32x4(sp_);
-        skinny_fp4_half(wv_[0], wv_[1], ptr_add(a_base, ci_ << 2, 16), sv_[0], acc);
-        skinny_fp4_half(wv_[2], wv_[3], ptr_add(a_base, (ci_ << 2) + 2, 16), sv_[1], acc);
+        skinny_fp4_half(wv_[0], wv_[1], ptr_add(a_base, ci_ << 1, 32), sv_[0], acc);
+        skinny_fp4_half(wv_[2], wv_[3], ptr_add(a_base, (ci_ << 1) + 1, 32), sv_[1], acc);
+    }
+}
+
+macro bf16_dot16_regs(acc, wv, ap) {
+    reg f32 p0_ = 0.0f;
+    reg f32 p1_ = 0.0f;
+    unroll (h_ = 0..2) {
+        reg u32x4 a_ = ldg128_persist(ptr_add(ap, h_, 16));
+        unroll (k_ = 0..4) {
+            p0_ = fma(bf16_lo(wv[(h_ << 2) + k_]), bf16_lo(a_[k_]), p0_);
+            p1_ = fma(bf16_hi(wv[(h_ << 2) + k_]), bf16_hi(a_[k_]), p1_);
+        }
+    }
+    acc = acc + (p0_ + p1_);
+}
+
+@export macro skinny_bf16_loop(MODE, w_row, a_base, in_dim, acc) {
+    ureg u32 step_ = (MODE == 1) ? 128 : 32;
+    ureg u32 wide_ = (((w_row[0] | a_base[0]) & 31) == 0 && (in_dim & 15) == 0) ? 1 : 0;
+    ureg u32 ch_ = (wide_ != 0) ? (in_dim >> 4) : (in_dim >> 3);
+    ureg u32 f_ = (MODE == 2) ? ((ch_ * warp_id()) >> 3) : 0;
+    ureg u32 e_ = (MODE == 2) ? ((ch_ * (warp_id() + 1)) >> 3) : ch_;
+    reg u32 c0_ = ((MODE == 1) ? ((warp_id() & 3) << 5) : f_) + lane_id();
+    if (wide_ != 0) {
+        pipeline((MODE == 0) ? 3 : 2) for (reg u32 c_ = c0_; c_ < e_; c_ += step_) {
+            reg u32x8 wv_ = ldg256_stream(ptr_add(w_row, c_, 32));
+            reg u32 ci_ = c_;
+            bf16_dot16_regs(acc, wv_, ptr_add(a_base, ci_, 32));
+        }
+    } else {
+        for (reg u32 c_ = c0_; c_ < e_; c_ += step_) {
+            reg u32x4 wv_ = ldg128_stream(ptr_add(w_row, c_, 16));
+            reg u32x4 av_ = ldg128_persist(ptr_add(a_base, c_, 16));
+            bf16_dot8_regs(acc, wv_, av_);
+        }
     }
 }
