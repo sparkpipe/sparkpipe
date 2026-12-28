@@ -106,6 +106,22 @@ static void LingDeviceIndexShape(LingDeviceState *state) {
 	}
 }
 
+static void LingDeviceAttnShapes(LingDeviceState *state, uint32_t gqa) {
+	const LingDeviceVariant *v = state->v;
+	state->attention_shape = (SparkDeviceLatentAttentionShape){
+		.heads = v->mla_heads, .nope = v->nope, .rope = v->rope, .latent = v->latent, .value_dimension = v->value_dim,
+		.rope_theta = v->rope_theta, .rope_rounding = SPARK_ROPE_ROUNDING_TERMS, .epsilon = v->norm_epsilon,
+		.scale = LingDeviceQkDim(v) != 0u ? 1.0f / sqrtf((float)LingDeviceQkDim(v)) : 0.0f, .head_gate = 1u,
+		.query_lora = v->q_lora
+	};
+	state->gqa_shape = (SparkDeviceAttentionShape){
+		.heads = v->gqa_heads, .kv_heads = v->gqa_kv_heads, .head_dimension = v->gqa_head_dim,
+		.epsilon = v->norm_epsilon, .scale = gqa ? 1.0f / sqrtf((float)v->gqa_head_dim) : 0.0f, .qk_plain = 1u,
+		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .gate_projection = 1u, .tensor_prefix = "gqa",
+		.output_f32 = v->tp_partials_f32
+	};
+}
+
 static void LingDeviceShapes(void *raw) {
 	LingDeviceState *state = (LingDeviceState *)raw;
 	const LingDeviceVariant *v = state->v;
@@ -125,18 +141,7 @@ static void LingDeviceShapes(void *raw) {
 		.conv_swish_once = v->kda_conv_rounded_sum != 0u ? 0u : 1u, .norm_round_once = v->kda_norm_round_once,
 		.output_f32 = v->tp_partials_f32
 	};
-	state->attention_shape = (SparkDeviceLatentAttentionShape){
-		.heads = v->mla_heads, .nope = v->nope, .rope = v->rope, .latent = v->latent, .value_dimension = v->value_dim,
-		.rope_theta = v->rope_theta, .rope_rounding = SPARK_ROPE_ROUNDING_TERMS, .epsilon = v->norm_epsilon,
-		.scale = LingDeviceQkDim(v) != 0u ? 1.0f / sqrtf((float)LingDeviceQkDim(v)) : 0.0f, .head_gate = 1u,
-		.query_lora = v->q_lora
-	};
-	state->gqa_shape = (SparkDeviceAttentionShape){
-		.heads = v->gqa_heads, .kv_heads = v->gqa_kv_heads, .head_dimension = v->gqa_head_dim,
-		.epsilon = v->norm_epsilon, .scale = gqa ? 1.0f / sqrtf((float)v->gqa_head_dim) : 0.0f, .qk_plain = 1u,
-		.output_gate = SPARK_ATTENTION_GATE_SIGMOID_BF16, .gate_projection = 1u, .tensor_prefix = "gqa",
-		.output_f32 = v->tp_partials_f32
-	};
+	LingDeviceAttnShapes(state, gqa);
 	state->experts_shape = (SparkDeviceExpertsShape){
 		.experts = v->experts, .top_k = v->top_k, .intermediate = v->moe_inter,
 		.activation = v->ffn_silu_rounded != 0u ? SPARK_GATED_SILU_ROUNDED_CLAMP : SPARK_GATED_SILU_CLAMP,
@@ -421,10 +426,9 @@ static SparkStatus LingDeviceExperts(LingDeviceState *state, const SparkDeviceFr
 	const uint32_t activation = v->ffn_silu_rounded != 0u ? SPARK_GATED_SILU_ROUNDED_CLAMP : SPARK_GATED_SILU_CLAMP;
 	SparkDeviceExpertsShape shape = state->experts_shape;
 	shape.limit = routed > 0.0f ? routed : INFINITY;
-	SparkStatus status = (v->tp_partials_f32 != 0u ? SparkDeviceGatedFfnF32 : SparkDeviceGatedFfn)(s, frame->queue,
-		v->shared_rows, activation,
-		shared > 0.0f ? shared : INFINITY, &frame->t, &layer->shared, &state->ffn_scratch, state->normed,
-			state->shared_out);
+	const float sh_lim = shared > 0.0f ? shared : INFINITY;
+	SparkStatus status = SPARK_LG(v->tp_partials_f32 != 0u, s, frame->queue, v->shared_rows, activation, sh_lim, 0.0f,
+		&frame->t, &layer->shared, &state->ffn_scratch, state->normed, state->shared_out);
 	SPARK_TRY(status, SparkDeviceSigmoidExperts(s, frame->queue, &shape, &frame->t, index, &layer->experts,
 		&state->experts, state->normed, state->shared_out, LingDevicePartial(state)));
 	return status;
@@ -455,10 +459,9 @@ static SparkStatus LingDeviceStep(void *model, const SparkStageRunnerStep *step,
 		SPARK_TRY(status, LingDeviceAttn(state, &frame, layer, sparse_rows));
 		SPARK_TRY(status, LingDeviceAllReduce(state, &frame));
 		SPARK_TRY(status, SparkDeviceStageAddRmsNorm(s, &frame, state->partial, layer->post_norm, state->normed));
-		SPARK_TRY(status, index < v->dense_layers ?
-			SparkDeviceGatedFfn(s, frame.queue, state->ffn,
-				v->ffn_silu_rounded != 0u ? SPARK_GATED_SILU_ROUNDED : SPARK_GATED_SILU,
-				0.0f, &frame.t, &layer->ffn, &state->ffn_scratch, state->normed, state->partial) :
+		const uint32_t d_act = v->ffn_silu_rounded != 0u ? SPARK_GATED_SILU_ROUNDED : SPARK_GATED_SILU;
+		SPARK_TRY(status, index < v->dense_layers ? SparkDeviceGatedFfn(s, frame.queue, state->ffn, d_act, 0.0f,
+			&frame.t, &layer->ffn, &state->ffn_scratch, state->normed, state->partial) :
 			LingDeviceExperts(state, &frame, layer, index));
 		SPARK_TRY(status, LingDeviceAllReduce(state, &frame));
 		SPARK_TRY(status, SparkDeviceStageLayerDoneDump(s, &frame, index));

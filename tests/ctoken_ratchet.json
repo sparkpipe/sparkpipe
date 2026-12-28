@@ -90,33 +90,6 @@
       "max_line_chars": 156,
       "packed_lines": 0
     },
-    "inference/runner/device_layers.c": {
-      "tokens": 19258,
-      "lines": 1089,
-      "max_func_tokens": 976,
-      "max_func_lines": 50,
-      "long_lines": 373,
-      "max_line_chars": 263,
-      "packed_lines": 21
-    },
-    "inference/runner/device_ops.c": {
-      "tokens": 30296,
-      "lines": 1775,
-      "max_func_tokens": 953,
-      "max_func_lines": 63,
-      "long_lines": 503,
-      "max_line_chars": 247,
-      "packed_lines": 24
-    },
-    "inference/runner/device_ops.h": {
-      "tokens": 3418,
-      "lines": 296,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 120,
-      "max_line_chars": 184,
-      "packed_lines": 1
-    },
     "inference/runner/device_stage_model.c": {
       "tokens": 8143,
       "lines": 662,
@@ -458,15 +431,6 @@
       "long_lines": 72,
       "max_line_chars": 453,
       "packed_lines": 3
-    },
-    "model-families/ling/device/ling_device_stage.c": {
-      "tokens": 4125,
-      "lines": 279,
-      "max_func_tokens": 529,
-      "max_func_lines": 34,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
     },
     "model-families/ling/source/ling_stage.h": {
       "tokens": 20491,
