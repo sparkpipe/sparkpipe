@@ -90,12 +90,10 @@ static inline SparkStatus SparkKvSharedIndexFormat(
 {
 	SparkKvSharedIndexHeader *h = (SparkKvSharedIndexHeader *)memory;
 	uint64_t need = SparkKvSharedIndexBytes(slot_count);
-	if (memory == 0 || layout_sha256 == 0 || slot_count == 0u) {
+	if (memory == 0 || layout_sha256 == 0 || slot_count == 0u)
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
-	if (page_bytes == 0u || bytes < need) {
+	if (page_bytes == 0u || bytes < need)
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	memset(memory, 0, (size_t)need);
 	h->version = SPARK_KV_SHARED_INDEX_VERSION;
 	h->slot_count = slot_count;
@@ -116,9 +114,8 @@ static inline SparkStatus SparkKvSharedIndexFormat(
 
 static inline SparkStatus SparkKvSharedAttach(const SparkKvSharedAttachReq *req)
 {
-	if (req == 0 || req->index == 0) {
+	if (req == 0 || req->index == 0)
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	SparkKvSharedIndex *idx = req->index;
 	SparkKvSharedIndexHeader *h = (SparkKvSharedIndexHeader *)req->memory;
 	memset(idx, 0, sizeof(*idx));
@@ -166,10 +163,10 @@ static inline uint32_t sksi_claim_slot(
 {
 	SparkKvSharedIndexSlot *s = &idx->slots[slot];
 	uint64_t unheld = 0u;
-	if (atomic_load(&s->state) != expected ||
-		!atomic_compare_exchange_strong(&s->holders, &unheld, SPARK_KV_SHARED_INDEX_RECLAIM_LOCK)) {
+	if (atomic_load_explicit(&s->state, memory_order_acquire) != expected ||
+		atomic_load_explicit(&s->acquiring, memory_order_acquire) != 0u ||
+		!atomic_compare_exchange_strong(&s->holders, &unheld, SPARK_KV_SHARED_INDEX_RECLAIM_LOCK))
 		return 0u;
-	}
 	if (atomic_load(&s->acquiring) != 0u ||
 		!atomic_compare_exchange_strong(&s->state, &expected, SPARK_KV_SHARED_SLOT_WRITING)) {
 		atomic_fetch_and(&s->holders, ~SPARK_KV_SHARED_INDEX_RECLAIM_LOCK);
@@ -206,32 +203,27 @@ static inline SparkStatus SparkKvSharedIndexReserve(
 	uint32_t *slot_out,
 	uint64_t *gen_out)
 {
-	if (idx == 0 || idx->slots == 0 || slot_out == 0 || gen_out == 0) {
+	if (idx == 0 || idx->slots == 0 || slot_out == 0 || gen_out == 0)
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	*slot_out = SPARK_KV_SHARED_NO_SLOT;
 	*gen_out = 0u;
 	for (;;) {
 		for (uint32_t i = 0u; i < idx->slot_count; i++) {
-			if (sksi_claim_slot(idx, i, SPARK_KV_SHARED_SLOT_FREE, slot_out, gen_out) != 0u) {
+			if (sksi_claim_slot(idx, i, SPARK_KV_SHARED_SLOT_FREE, slot_out, gen_out) != 0u)
 				return SPARK_STATUS_OK;
-			}
 		}
 		uint32_t victim = sksi_find_victim(idx);
-		if (victim == SPARK_KV_SHARED_NO_SLOT) {
+		if (victim == SPARK_KV_SHARED_NO_SLOT)
 			return SPARK_STATUS_CAPACITY_EXCEEDED;
-		}
-		if (sksi_claim_slot(idx, victim, SPARK_KV_SHARED_SLOT_READY, slot_out, gen_out) != 0u) {
+		if (sksi_claim_slot(idx, victim, SPARK_KV_SHARED_SLOT_READY, slot_out, gen_out) != 0u)
 			return SPARK_STATUS_OK;
-		}
 	}
 }
 
 static inline uint32_t SparkKvSharedIndexWriting(const SparkKvSharedIndex *idx, uint32_t slot)
 {
-	if (sksi_valid_slot(idx, slot) == 0u) {
+	if (!sksi_valid_slot(idx, slot))
 		return 0u;
-	}
 	const SparkKvSharedIndexSlot *s = &idx->slots[slot];
 	return (atomic_load(&s->state) == SPARK_KV_SHARED_SLOT_WRITING &&
 		atomic_load(&s->writer) == idx->holder) ? 1u : 0u;
@@ -244,9 +236,8 @@ static inline SparkStatus SparkKvSharedPublish(const SparkKvSharedPubReq *req)
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	}
 	SparkKvSharedIndex *idx = req->index;
-	if (req->parent_slot != SPARK_KV_SHARED_NO_SLOT && req->parent_slot >= idx->slot_count) {
+	if (req->parent_slot != SPARK_KV_SHARED_NO_SLOT && req->parent_slot >= idx->slot_count)
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	SparkKvSharedIndexSlot *s = &idx->slots[req->slot];
 	uint64_t words[SPARK_KV_SHARED_INDEX_IDENTITY_WORDS];
 	memcpy(words, req->identity, sizeof(words));
@@ -257,9 +248,9 @@ static inline SparkStatus SparkKvSharedPublish(const SparkKvSharedPubReq *req)
 	atomic_store_explicit(&s->parent_slot, req->parent_slot, memory_order_relaxed);
 	atomic_store_explicit(&s->parent_generation, req->parent_generation, memory_order_relaxed);
 	sksi_touch(idx, s);
-	atomic_store(&s->writer, SPARK_KV_SHARED_NO_HOLDER);
-	atomic_store(&s->state, SPARK_KV_SHARED_SLOT_READY);
-	atomic_fetch_and(&s->holders, ~SPARK_KV_SHARED_INDEX_RECLAIM_LOCK);
+	atomic_store_explicit(&s->writer, SPARK_KV_SHARED_NO_HOLDER, memory_order_relaxed);
+	atomic_store_explicit(&s->state, SPARK_KV_SHARED_SLOT_READY, memory_order_release);
+	atomic_fetch_and_explicit(&s->holders, ~SPARK_KV_SHARED_INDEX_RECLAIM_LOCK, memory_order_release);
 	return SPARK_STATUS_OK;
 }
 #define SparkKvSharedIndexPublish(a,b,c,d,e,f) SparkKvSharedPublish(&(SparkKvSharedPubReq){(a),(b),(c),(d),(e),(f)})
@@ -281,8 +272,8 @@ static inline void SparkKvSharedIndexAbandon(SparkKvSharedIndex *idx, uint32_t s
 
 static inline uint32_t sksi_ready_gen(const SparkKvSharedIndexSlot *s, uint64_t gen)
 {
-	return (atomic_load(&s->state) == SPARK_KV_SHARED_SLOT_READY &&
-		atomic_load(&s->generation) == gen) ? 1u : 0u;
+	return atomic_load_explicit(&s->state, memory_order_acquire) == SPARK_KV_SHARED_SLOT_READY &&
+		atomic_load_explicit(&s->generation, memory_order_acquire) == gen;
 }
 
 static inline uint32_t SparkKvSharedIndexRead(
@@ -290,14 +281,12 @@ static inline uint32_t SparkKvSharedIndexRead(
 	uint32_t slot,
 	SparkKvSharedIndexView *view)
 {
-	if (sksi_valid_slot(idx, slot) == 0u || view == 0) {
+	if (!sksi_valid_slot(idx, slot) || view == 0)
 		return 0u;
-	}
 	const SparkKvSharedIndexSlot *s = &idx->slots[slot];
-	uint64_t before = atomic_load(&s->generation);
-	if (atomic_load(&s->state) != SPARK_KV_SHARED_SLOT_READY) {
+	uint64_t before = atomic_load_explicit(&s->generation, memory_order_acquire);
+	if (atomic_load_explicit(&s->state, memory_order_acquire) != SPARK_KV_SHARED_SLOT_READY)
 		return 0u;
-	}
 	for (uint32_t w = 0u; w < SPARK_KV_SHARED_INDEX_IDENTITY_WORDS; w++) {
 		view->identity[w] = atomic_load_explicit(&s->identity[w], memory_order_relaxed);
 	}
@@ -305,9 +294,8 @@ static inline uint32_t SparkKvSharedIndexRead(
 	view->parent_slot = atomic_load_explicit(&s->parent_slot, memory_order_relaxed);
 	view->parent_generation = atomic_load_explicit(&s->parent_generation, memory_order_relaxed);
 	atomic_thread_fence(memory_order_acquire);
-	if (sksi_ready_gen(s, before) == 0u) {
+	if (sksi_ready_gen(s, before) == 0u)
 		return 0u;
-	}
 	view->generation = before;
 	return 1u;
 }
@@ -318,9 +306,8 @@ static inline uint32_t SparkKvSharedIndexFind(
 	uint32_t token_count,
 	SparkKvSharedIndexView *view)
 {
-	if (idx == 0 || idx->slots == 0 || identity == 0 || view == 0) {
+	if (idx == 0 || idx->slots == 0 || identity == 0 || view == 0)
 		return SPARK_KV_SHARED_NO_SLOT;
-	}
 	uint64_t words[SPARK_KV_SHARED_INDEX_IDENTITY_WORDS];
 	memcpy(words, identity, sizeof(words));
 	for (uint32_t i = 0u; i < idx->slot_count; i++) {
@@ -336,17 +323,16 @@ static inline uint32_t SparkKvSharedIndexFind(
 
 static inline SparkStatus sksi_acquire_cas(SparkKvSharedIndexSlot *s, uint64_t gen, uint64_t bit)
 {
-	if (sksi_ready_gen(s, gen) == 0u) {
-		return SPARK_STATUS_NOT_FOUND;
-	}
-	uint64_t cur = atomic_load(&s->holders);
-	while ((cur & SPARK_KV_SHARED_INDEX_RECLAIM_LOCK) == 0u) {
-		if ((cur & bit) != 0u) {
+	uint64_t cur = atomic_load_explicit(&s->holders, memory_order_acquire);
+	while (sksi_ready_gen(s, gen)) {
+		if (cur & SPARK_KV_SHARED_INDEX_RECLAIM_LOCK) {
+			cur = atomic_load_explicit(&s->holders, memory_order_acquire);
+			continue;
+		}
+		if (cur & bit)
 			return SPARK_STATUS_VALIDATION_FAILED;
-		}
-		if (atomic_compare_exchange_weak(&s->holders, &cur, cur | bit)) {
+		if (atomic_compare_exchange_weak(&s->holders, &cur, cur | bit))
 			return SPARK_STATUS_OK;
-		}
 	}
 	return SPARK_STATUS_NOT_FOUND;
 }
@@ -357,9 +343,8 @@ static inline SparkStatus SparkKvSharedIndexAcquire(
 	uint64_t gen)
 {
 	uint64_t bit = idx != 0 ? SparkKvSharedIndexBit(idx->holder) : 0u;
-	if (sksi_valid_slot(idx, slot) == 0u || bit == 0u) {
+	if (!sksi_valid_slot(idx, slot) || bit == 0u)
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	SparkKvSharedIndexSlot *s = &idx->slots[slot];
 	atomic_fetch_add(&s->acquiring, 1u);
 	SparkStatus st = sksi_acquire_cas(s, gen, bit);
@@ -372,7 +357,7 @@ static inline SparkStatus SparkKvSharedIndexAcquire(
 
 static inline void SparkKvSharedIndexRelease(SparkKvSharedIndex *idx, uint32_t slot)
 {
-	if (sksi_valid_slot(idx, slot) != 0u) {
+	if (sksi_valid_slot(idx, slot)) {
 		sksi_touch(idx, &idx->slots[slot]);
 		atomic_fetch_and(&idx->slots[slot].holders, ~SparkKvSharedIndexBit(idx->holder));
 	}
@@ -383,12 +368,10 @@ static inline uint32_t SparkKvSharedClear(void *memory, uint64_t bytes, uint32_t
 	SparkKvSharedIndexHeader *h = (SparkKvSharedIndexHeader *)memory;
 	uint64_t bit = SparkKvSharedIndexBit(holder);
 	uint32_t freed = 0u;
-	if (h == 0 || bytes < sizeof(*h) || bit == 0u) {
+	if (h == 0 || bytes < sizeof(*h) || bit == 0u)
 		return 0u;
-	}
-	if (h->magic != SPARK_KV_SHARED_INDEX_MAGIC || bytes < SparkKvSharedIndexBytes(h->slot_count)) {
+	if (h->magic != SPARK_KV_SHARED_INDEX_MAGIC || bytes < SparkKvSharedIndexBytes(h->slot_count))
 		return 0u;
-	}
 	SparkKvSharedIndexSlot *s = (SparkKvSharedIndexSlot *)(h + 1);
 	for (uint32_t i = 0u; i < h->slot_count; i++) {
 		atomic_fetch_and(&s[i].holders, ~bit);

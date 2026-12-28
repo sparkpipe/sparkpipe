@@ -296,7 +296,7 @@ class Swapper:
             before = await self.available()
             credits = await self.resident_credit(model)
             eff = [b + c for b, c in zip(before, credits)]
-        if any(value < need for value in eff) and not any(c > 0 for c in credits):
+        if any(value < need for value in eff) and any(v < need and c == 0 for v, c in zip(eff, credits)):
             self.check(await self.fan(model["node_reclaim"], 120, {}), f"{model['id']} own cold arena release")
             before = await self.available()
             credits = await self.resident_credit(model)
@@ -383,20 +383,13 @@ class Swapper:
             if probe[0] != 0:
                 await self.drain(model, initial=probe)
         stopping = [model for model in models if model.get("hub_stop")]
-        if len(models) == 1:
-            node_job = self.fan(models[0]["node_stop"], self.node_seconds, {})
-            node_what = f"{models[0]['id']} engine stop"
-        else:
-            joined = " && ".join(f"( {model['node_stop']} )" for model in models)
-            node_job = self.fan(joined, self.node_seconds, {})
-            node_what = f"{len(models)} models' engine stop"
         api_results = await asyncio.gather(*(self.local(model["api_stop"], 60) for model in models))
         for model, (code, text) in zip(models, api_results):
             if code != 0:
-                node_job.close()
                 raise SwapError(f"{model['id']} api stop exit {code}: {text[-300:]}")
-        node_results = await node_job
-        self.check(node_results, node_what)
+        node_cmd = models[0]["node_stop"] if len(models) == 1 else " && ".join(f"( {m['node_stop']} )" for m in models)
+        node_what = f"{models[0]['id']} engine stop" if len(models) == 1 else f"{len(models)} models' engine stop"
+        self.check(await self.fan(node_cmd, self.node_seconds, {}), node_what)
         hub_results = await asyncio.gather(*(self.local(model["hub_stop"], self.hub_seconds) for model in stopping))
         for model, (code, text) in zip(stopping, hub_results):
             if code != 0:

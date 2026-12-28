@@ -4041,9 +4041,10 @@ def public_door(frontend):
         if frontend.public_header is None:
             entry = frontend.public_keys.lookup(presented) if (frontend.public_keys and presented) else None
             if has_gw_headers:
-                if entry is None or entry.get("gateway") is not True:
+                if not trusted_internal and (entry is None or entry.get("gateway") is not True):
                     return refuse(RequestError(401, "invalid_api_key", "gateway identity headers require a verified gateway Bearer secret"))
-                request["api_key"] = entry
+                if entry is not None:
+                    request["api_key"] = entry
                 return await handler(request)
             if frontend.default_deny_unauthenticated and request.path not in OPEN_PATHS:
                 if request.path == "/v1/sparkpipe/status" and request.method == "GET":
