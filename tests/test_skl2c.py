@@ -5990,8 +5990,8 @@ def test_wave4_sass_peepholes_and_issue_regressions():
     m_rope = re.search(r"typedef struct LmRopeLaunchReq\b.*?#define LmRopeLaunchC\(.*?\(sm\)\)", attn_txt, re.S)
     m_proj = re.search(r"static inline SparkGpuError LmRopePerHeadDispatchC\(.*?\nstatic inline SparkGpuError LmExtractRopePerHeadLaunchC\(.*?\n\}", proj_txt, re.S)
     m_lin = re.search(r"static inline SparkGpuError LmDeltaRuleChunkDispatchC\(.*?\nstatic inline SparkGpuError LmDeltaRuleLaunchC\(.*?\n\}", lin_txt, re.S)
-    m_yarn = re.search(r"static inline void DsparkFillYarnHost\(.*?\nstatic inline SparkStatus DsparkUploadYarnTable\(.*?\n\}", dsp_txt, re.S)
-    m_split = re.search(r"static inline void DsparkPagedComputeSplits\(.*?\n\}", dsp_txt, re.S)
+    m_yarn = re.search(r"static inline uint32_t dspark_pos_double\(.*?\nstatic inline SparkStatus DsparkUploadYarnTable\(.*?\n\}", dsp_txt, re.S)
+    m_split = re.search(r"#define DSPARK_SPLIT_CALC_PARAMS.*?\nstatic inline void DsparkPagedComputeSplits\(.*?\n\}", dsp_txt, re.S)
     m_glm = re.search(r"typedef struct GlmRowShare.*?\nstatic inline GlmRowShare GlmRowShareOf\(.*?\n\}", glm_txt, re.S)
     m_gc4_cp = re.search(r"static SparkStatus Gc4mCopySlots\(.*?\n\}", gc4m_txt, re.S)
     assert m_rope_e and m_rope and m_proj and m_lin and m_yarn and m_split and m_glm and m_gc4_cp

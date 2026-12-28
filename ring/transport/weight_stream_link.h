@@ -22,6 +22,8 @@
 #define WEIGHT_STREAM_CHUNK_BITS 18u
 #define WEIGHT_STREAM_MAX_CHUNKS (1u << WEIGHT_STREAM_CHUNK_BITS)
 #define WEIGHT_STREAM_READY_CHUNK (WEIGHT_STREAM_MAX_CHUNKS - 1u)
+#define WEIGHT_STREAM_IMM_READY_BIT (UINT32_C(1) << 31)
+#define WEIGHT_STREAM_IMM_TAG_MASK UINT32_C(0x7fffffff)
 #define WEIGHT_STREAM_READY_WR (UINT64_C(1) << 32)
 #define WEIGHT_STREAM_RETIRE_SHIFT 33u
 #define WEIGHT_STREAM_INLINE_BYTES 64u
@@ -42,8 +44,12 @@ typedef struct WeightStreamLink {
 } WeightStreamLink;
 
 typedef struct WeightStreamArrival {
-	uint32_t immediate;
-	uint32_t link;
+	uint64_t epoch;
+	uint32_t imm_tag;
+	uint8_t link;
+	uint8_t peer;
+	uint8_t is_ready;
+	uint8_t reserved;
 } WeightStreamArrival;
 
 typedef struct WeightStreamCall {
@@ -51,6 +57,8 @@ typedef struct WeightStreamCall {
 	uint32_t got[2];
 	uint32_t done[2];
 	uint32_t ready[2];
+	uint32_t peer_got[2][SPARK_WEIGHT_STREAM_MAX_RANKS];
+	uint32_t peer_exp[2][SPARK_WEIGHT_STREAM_MAX_RANKS];
 } WeightStreamCall;
 
 typedef struct WsLinkOpenSpec {
@@ -102,6 +110,7 @@ typedef struct WsRotPlan {
 
 struct SparkWeightStream {
 	SparkWeightStreamConfig config;
+	uint64_t call_epoch;
 	uint32_t links_up;
 	uint8_t link_of[SPARK_WEIGHT_STREAM_MAX_RANKS];
 	WeightStreamLink links[2];
@@ -123,25 +132,20 @@ static void ws_arena_destroy(SparkWeightStream *stream)
 
 static uint32_t ws_immediate(uint32_t tag, uint32_t source, uint32_t half, uint32_t chunk)
 {
-	uint32_t hi = ((tag & 0xffu) << 24) | ((source & 0x1fu) << 19);
-	uint32_t lo = ((half & 1u) << WEIGHT_STREAM_CHUNK_BITS) |
-		(chunk & (WEIGHT_STREAM_MAX_CHUNKS - 1u));
-	return hi | lo;
+	uint32_t ready_bit = chunk == WEIGHT_STREAM_READY_CHUNK ? WEIGHT_STREAM_IMM_READY_BIT : 0u;
+	(void)source;
+	(void)half;
+	return ready_bit | (tag & WEIGHT_STREAM_IMM_TAG_MASK);
 }
 
 static uint32_t ws_imm_tag(uint32_t immediate)
 {
-	return immediate >> 24;
+	return immediate & WEIGHT_STREAM_IMM_TAG_MASK;
 }
 
-static uint32_t ws_imm_source(uint32_t immediate)
+static uint32_t ws_imm_is_ready(uint32_t immediate)
 {
-	return (immediate >> 19) & 0x1fu;
-}
-
-static uint32_t ws_imm_chunk(uint32_t immediate)
-{
-	return immediate & (WEIGHT_STREAM_MAX_CHUNKS - 1u);
+	return (immediate & WEIGHT_STREAM_IMM_READY_BIT) != 0u ? 1u : 0u;
 }
 
 static void ws_close_link(WeightStreamLink *link);
@@ -155,7 +159,7 @@ static const char *ws_port_problem(struct ibv_context *context, uint32_t gid_ind
 		return "port 1 is not active";
 	}
 	if (ibv_query_gid(context, 1, (int32_t)gid_index, &gid) != 0 ||
-		memcmp(gid.raw, mapped, sizeof(mapped)) != 0) {
+			memcmp(gid.raw, mapped, sizeof(mapped)) != 0) {
 		return "its gid holds no IPv4 RoCE address";
 	}
 	if ((gid.raw[12] | gid.raw[13] | gid.raw[14] | gid.raw[15]) == 0u) {
@@ -454,4 +458,3 @@ static void ws_close_all(SparkWeightStream *stream)
 	ws_close_link(&stream->links[WEIGHT_STREAM_PAIR]);
 	ws_arena_destroy(stream);
 }
-

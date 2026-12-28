@@ -81,15 +81,6 @@
       "assign_in_cond": 4,
       "goto_count": 0
     },
-    "inference/kernels/dspark_draft_stage_common.h": {
-      "max_nesting": 3,
-      "max_cognitive": 38,
-      "max_params": 21,
-      "max_bool_ops": 14,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/gqa_shard.h": {
       "max_nesting": 0,
       "max_cognitive": 17,
@@ -212,24 +203,6 @@
       "max_cognitive": 6,
       "max_params": 7,
       "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/runner/device_collective_tb5.c": {
-      "max_nesting": 3,
-      "max_cognitive": 44,
-      "max_params": 7,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 15,
-      "goto_count": 0
-    },
-    "inference/runner/device_collective_tcp.c": {
-      "max_nesting": 4,
-      "max_cognitive": 86,
-      "max_params": 7,
-      "max_bool_ops": 6,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

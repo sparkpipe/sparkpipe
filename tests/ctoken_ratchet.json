@@ -72,15 +72,6 @@
       "max_line_chars": 508,
       "packed_lines": 18
     },
-    "inference/kernels/dspark_draft_stage_common.h": {
-      "tokens": 14639,
-      "lines": 833,
-      "max_func_tokens": 746,
-      "max_func_lines": 25,
-      "long_lines": 202,
-      "max_line_chars": 493,
-      "packed_lines": 121
-    },
     "inference/kernels/gqa_shard.h": {
       "tokens": 1405,
       "lines": 122,
@@ -179,24 +170,6 @@
       "long_lines": 15,
       "max_line_chars": 215,
       "packed_lines": 17
-    },
-    "inference/runner/device_collective_tb5.c": {
-      "tokens": 11788,
-      "lines": 759,
-      "max_func_tokens": 815,
-      "max_func_lines": 28,
-      "long_lines": 53,
-      "max_line_chars": 439,
-      "packed_lines": 69
-    },
-    "inference/runner/device_collective_tcp.c": {
-      "tokens": 2879,
-      "lines": 355,
-      "max_func_tokens": 857,
-      "max_func_lines": 80,
-      "long_lines": 10,
-      "max_line_chars": 150,
-      "packed_lines": 0
     },
     "inference/runner/device_indexer.c": {
       "tokens": 2683,

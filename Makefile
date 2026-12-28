@@ -409,7 +409,7 @@ ifneq ($(UNAME_S),Darwin)
 TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
-TEST_NAMES += test_device_serving_runner test_device_collective_tb5
+TEST_NAMES += test_device_serving_runner test_device_collective_tb5 test_wave10b_sd03_04_08_fm09
 TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
@@ -1417,7 +1417,7 @@ build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEV
 
 DEVICE_RUNNER_SOURCES := inference/runner/device_stage_runner.c inference/runner/device_stage_model.c inference/runner/device_layers.c inference/runner/device_collective.c inference/runner/device_collective_tcp.c inference/runner/device_collective_tb5.c $(DEVICE_OPS_SOURCES) runtime/named_pack.c runtime/json.c runtime/filesystem.c src/spark_sha256.c
 DEVICE_RUNNER_INCLUDE_FLAGS := -Imodel-families/common/include
-DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_c.h inference/runner/device_layers.h inference/runner/device_collective.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h
+DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_c.h inference/runner/device_layers.h inference/runner/device_collective.h inference/runner/device_collective_auth.h inference/runner/device_collective_tb5_verbs.h inference/runner/device_collective_tb5_mesh.h inference/runner/device_collective_tb5_quad.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h
 DEVICE_SERVING_SOURCES := inference/runner/stage_serving_adapter.c inference/runner/device_serving_runner.c runtime/stage_kv_binding.c runtime/kv_device_copy.c \
 	runtime/stage_module_claims.c runtime/model_serving_adapter.c runtime/spark_weightd_memory.c runtime/spark_weightd_absent.c \
 	ring/transport/tp_device_collective_absent.c cache/kv_ledger.c cache/kv_snapshot_purge.c $(SPARKPIPE_CACHE_SOURCES)
@@ -1604,10 +1604,13 @@ build/test_device_shared_memory: tests/test_device_shared_memory.c $(DEVICE_HOST
 build/test_device_serving_runner: tests/test_device_serving_runner.c inference/runner/device_serving_runner.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_RUNNER_HEADERS) $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_serving_runner.c inference/runner/device_serving_runner.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
-build/test_device_collective_tb5: tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) | build
+
+build/test_wave10b_sd03_04_08_fm09: tests/test_wave10b_sd03_04_08_fm09.c ring/transport/weight_stream.c ring/transport/weight_stream_link.h inference/runner/device_collective_tb5.c inference/runner/device_collective_tcp.c inference/runner/device_collective.c inference/runner/device_collective.h inference/runner/device_collective_auth.h inference/runner/device_collective_tb5_verbs.h inference/runner/device_collective_tb5_mesh.h inference/runner/device_collective_tb5_quad.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/dspark_draft_stage_common.h build/skl2_drafters_embedded.h build/skl2_linear_embedded.h tests/ibv_stub/verbs.c tests/ibv_stub/infiniband/verbs.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) -Ibuild -Itests/ibv_stub $(CFLAGS) tests/test_wave10b_sd03_04_08_fm09.c tests/ibv_stub/verbs.c inference/runner/device_collective_tb5.c inference/runner/device_collective_tcp.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+build/test_device_collective_tb5: tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h inference/runner/device_collective_auth.h inference/runner/device_collective_tb5_verbs.h inference/runner/device_collective_tb5_mesh.h inference/runner/device_collective_tb5_quad.h $(DEVICE_HOST_SOURCES) $(DEVICE_HEADERS) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tests/test_device_collective_tb5.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/tb5_allreduce_bench: tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h $(if $(filter Darwin,$(UNAME_S)),$(DEVICE_METAL_LIBRARY),$(DEVICE_HOST_SOURCES)) $(DEVICE_HEADERS) | build
+build/tb5_allreduce_bench: tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c inference/runner/device_collective.h inference/runner/device_collective_auth.h inference/runner/device_collective_tb5_verbs.h inference/runner/device_collective_tb5_mesh.h inference/runner/device_collective_tb5_quad.h $(if $(filter Darwin,$(UNAME_S)),$(DEVICE_METAL_LIBRARY),$(DEVICE_HOST_SOURCES)) $(DEVICE_HEADERS) | build
 	@if [ "$(UNAME_S)" = Darwin ] && [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDFLAGS) $(LDLIBS) -o $@; else $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/tb5_allreduce_bench.c inference/runner/device_collective_tb5.c inference/runner/device_collective.c $(DEVICE_HOST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@; fi
 
 build/test_device_instance_a.$(SHARED_LIBRARY_EXT) build/test_device_instance_b.$(SHARED_LIBRARY_EXT): tests/device_instance_module.c $(DEVICE_HOST_LIBRARY) | build
@@ -2237,79 +2240,79 @@ else
 DRAFTER_C99_LINK := $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(NVRM_DEVICE_LINK) -lm -ldl
 endif
 
-$(K31_DSPARK_DRAFTER_MODULE): modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(K31_DSPARK_DRAFTER_MODULE): modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(DSV41_DSPARK_DRAFTER_MODULE): modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/topk_exact_plan.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(DSV41_DSPARK_DRAFTER_MODULE): modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/topk_exact_plan.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN38_DSPINE_DRAFTER_MODULE): modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN38_DSPINE_DRAFTER_MODULE): modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(GLM53_DSPARK_DRAFTER_MODULE): modules/glm53_dspark_draft_stage/source/spark_glm53_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(GLM53_DSPARK_DRAFTER_MODULE): modules/glm53_dspark_draft_stage/source/spark_glm53_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/glm52/include $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN38_MAX_DSPARK_DRAFTER_MODULE): modules/qwen38_max_dspark_draft_stage/source/spark_qwen38_max_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN38_MAX_DSPARK_DRAFTER_MODULE): modules/qwen38_max_dspark_draft_stage/source/spark_qwen38_max_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(KEXAONE2_DSPARK_DRAFTER_MODULE): modules/kexaone2_dspark_draft_stage/source/spark_kexaone2_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(KEXAONE2_DSPARK_DRAFTER_MODULE): modules/kexaone2_dspark_draft_stage/source/spark_kexaone2_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(GLM53_FLASH_DFLASH2_DRAFTER_MODULE): modules/glm53_flash_dflash2_draft_stage/source/spark_glm53_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(GLM53_FLASH_DFLASH2_DRAFTER_MODULE): modules/glm53_flash_dflash2_draft_stage/source/spark_glm53_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/glm52/include $< $(DRAFTER_C99_LINK) -o $@
 
-$(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE): modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_MINIMAX_M31_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE): modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_MINIMAX_M31_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(AXK2_DSPARK_DRAFTER_MODULE): modules/axk2_dspark_draft_stage/source/spark_axk2_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(AXK2_DSPARK_DRAFTER_MODULE): modules/axk2_dspark_draft_stage/source/spark_axk2_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(ERGO_DSPARK_DRAFTER_MODULE): modules/ergo_dspark_draft_stage/source/spark_ergo_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(ERGO_DSPARK_DRAFTER_MODULE): modules/ergo_dspark_draft_stage/source/spark_ergo_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(MUSE_SPARK_DFLASH2_DRAFTER_MODULE): modules/muse_spark_dflash2_draft_stage/source/spark_muse_spark_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(MUSE_SPARK_DFLASH2_DRAFTER_MODULE): modules/muse_spark_dflash2_draft_stage/source/spark_muse_spark_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN4_35B_DFLASH2_DRAFTER_MODULE): modules/qwen4_35b_dflash2_draft_stage/source/spark_qwen4_35b_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN4_35B_DFLASH2_DRAFTER_MODULE): modules/qwen4_35b_dflash2_draft_stage/source/spark_qwen4_35b_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(INKLING2_MINI_DFLASH2_DRAFTER_MODULE): modules/inkling2_mini_dflash2_draft_stage/source/spark_inkling2_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(INKLING2_MINI_DFLASH2_DRAFTER_MODULE): modules/inkling2_mini_dflash2_draft_stage/source/spark_inkling2_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(RAON1_MINI_DFLASH2_DRAFTER_MODULE): modules/raon1_mini_dflash2_draft_stage/source/spark_raon1_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(RAON1_MINI_DFLASH2_DRAFTER_MODULE): modules/raon1_mini_dflash2_draft_stage/source/spark_raon1_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(MUSE_SPARK_DSPARK_DRAFTER_MODULE): modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(MUSE_SPARK_DSPARK_DRAFTER_MODULE): modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(NEMOTRON_SIGMA_DRAFTER_MODULE): modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NEMOTRON_SIGMA_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h include/sparkpipe/spark_named_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(NEMOTRON_SIGMA_DRAFTER_MODULE): modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NEMOTRON_SIGMA_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h include/sparkpipe/spark_named_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(MISTRAL4_DSPARK_DRAFTER_MODULE): modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c model-families/mistral4/include/sparkpipe/spark_mistral4_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(MISTRAL4_DSPARK_DRAFTER_MODULE): modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c model-families/mistral4/include/sparkpipe/spark_mistral4_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/mistral4/include $< $(DRAFTER_C99_LINK) -o $@
 
-$(ERNIE55_DSPARK_DRAFTER_MODULE): modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c model-families/ernie55/include/sparkpipe/spark_ernie55_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_ERNIE55_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(ERNIE55_DSPARK_DRAFTER_MODULE): modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c model-families/ernie55/include/sparkpipe/spark_ernie55_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_ERNIE55_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/ernie55/include $< $(DRAFTER_C99_LINK) -o $@
 
-$(GIGACHAT4_MTP_DRAFTER_MODULE): modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_GIGACHAT4_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(GIGACHAT4_MTP_DRAFTER_MODULE): modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_GIGACHAT4_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_draft_kernels.h inference/kernels/dspark_draft_ring.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/gigachat4/include $< $(DRAFTER_C99_LINK) -o $@
 

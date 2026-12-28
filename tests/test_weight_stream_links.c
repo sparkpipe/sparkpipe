@@ -195,7 +195,7 @@ int main(void)
 				uint32_t seen_dst = 0u;
 				for (r=0u; r<n; r++)
 				{
-					uint32_t dst = WeightStreamSchedulePeer(r,n,step);
+					uint32_t dst = ws_schedule_peer(r,n,step);
 					if ( dst >= n || dst == r || (seen_dst & (1u << dst)) != 0u )
 						ok = 0u;
 					seen_dst |= 1u << dst;
@@ -207,7 +207,7 @@ int main(void)
 			{
 				uint32_t seen_peer = 0u;
 				for (step=1u; step<n; step++)
-					seen_peer |= 1u << WeightStreamSchedulePeer(r,n,step);
+					seen_peer |= 1u << ws_schedule_peer(r,n,step);
 				if ( seen_peer != (((1u << n) - 1u) & ~(1u << r)) )
 					ok = 0u;
 			}
@@ -216,9 +216,9 @@ int main(void)
 	}
 
 	{
-		CHECK(WeightStreamSignalStride(1u) == 1u && WeightStreamSignalStride(2u) == 1u &&
-			WeightStreamSignalStride(8u) == 4u && WeightStreamSignalStride(16u) == 8u &&
-			WeightStreamSignalStride(64u) == WEIGHT_STREAM_SIGNAL_STRIDE,
+		CHECK(ws_signal_stride(1u) == 1u && ws_signal_stride(2u) == 1u &&
+			ws_signal_stride(8u) == 4u && ws_signal_stride(16u) == 8u &&
+			ws_signal_stride(64u) == WEIGHT_STREAM_SIGNAL_STRIDE,
 			"signal stride respects queue depth bounds and caps at stride limit");
 		CHECK(LinksOpen(LINKS_PAIR,3u,&stream,log_path) == SPARK_STATUS_OK && stream != 0,"e14 verbs test opens stream");
 		if ( stream != 0 )
@@ -245,7 +245,7 @@ int main(void)
 				"e14: large WR uses DMA, sets signaled, and carries batched retire count");
 			CHECK(stream->links[WEIGHT_STREAM_PAIR].outstanding[1] == 3u,
 				"e14: outstanding tracks all 3 posted WRs");
-			CHECK(WeightStreamPostReceives(stream->links[WEIGHT_STREAM_PAIR].qps[1],128u) == SPARK_STATUS_OK,
+			CHECK(ws_post_receives(stream->links[WEIGHT_STREAM_PAIR].qps[1],128u) == SPARK_STATUS_OK,
 				"e14: batched chained ibv_post_recv succeeds across multiple batches");
 			SparkWeightStreamClose(stream);
 			stream = 0;
