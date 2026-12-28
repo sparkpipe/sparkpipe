@@ -45,15 +45,6 @@
       "max_line_chars": 253,
       "packed_lines": 2
     },
-    "cache/prefix_cache.c": {
-      "tokens": 12591,
-      "lines": 1910,
-      "max_func_tokens": 682,
-      "max_func_lines": 115,
-      "long_lines": 15,
-      "max_line_chars": 304,
-      "packed_lines": 0
-    },
     "inference/kernels/attn.h": {
       "tokens": 465,
       "lines": 62,
