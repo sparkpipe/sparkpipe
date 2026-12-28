@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "sparkpipe/spark_device.h"
@@ -54,6 +55,7 @@ typedef struct SparkKvDeviceCopier {
 	uint32_t full_logged;
 	uint32_t reserved0;
 	SparkKvDeviceCopyPending *pending;
+	size_t slab_bytes;
 	uint64_t copy_count;
 	uint64_t copy_bytes;
 	uint64_t retire_count;
@@ -61,15 +63,20 @@ typedef struct SparkKvDeviceCopier {
 	uint64_t busy_count;
 } SparkKvDeviceCopier;
 
-SparkStatus SparkKvDeviceCopierInitialize(SparkKvDeviceCopier *copier,
-    const SparkKvDeviceCopyConfiguration *configuration);
-SparkStatus SparkKvDeviceCopierCopyPage(void *context, uint32_t source_logical_page, uint32_t destination_logical_page);
+SparkStatus SparkKvDeviceCopierInitialize(
+	SparkKvDeviceCopier *copier,
+	const SparkKvDeviceCopyConfiguration *configuration);
+SparkStatus SparkKvCopierCopy(void *context, uint32_t src_page, uint32_t dst_page);
 SparkStatus SparkKvDeviceCopierRetire(void *context, uint32_t require_all);
-uint32_t SparkKvDeviceCopierDestinationPins(void *context, uint32_t logical_page);
-SparkStatus SparkKvDeviceCopierDeferFree(void *context, uint32_t logical_page);
+uint32_t SparkKvCopierPins(void *context, uint32_t logical_page);
+SparkStatus SparkKvCopierDefer(void *context, uint32_t logical_page);
 SparkStatus SparkKvDeviceCopierFence(SparkKvDeviceCopier *copier, SparkDeviceQueue *queue);
 SparkStatus SparkKvDeviceCopierDrain(SparkKvDeviceCopier *copier);
 void SparkKvDeviceCopierDestroy(SparkKvDeviceCopier *copier);
+
+#define SparkKvDeviceCopierCopyPage SparkKvCopierCopy
+#define SparkKvDeviceCopierDestinationPins SparkKvCopierPins
+#define SparkKvDeviceCopierDeferFree SparkKvCopierDefer
 
 #ifdef __cplusplus
 }

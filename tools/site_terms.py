@@ -32,11 +32,12 @@ def table(lines):
     aligns = []
     for spec in split_row(lines[1]):
         aligns.append("right" if spec.endswith(":") and not spec.startswith(":") else "")
-    out = ['<div class="scroll"><table>', "<tr>" + "".join(f"<th{' class=\"num\"' if a else ''}>{inline(c)}</th>" for c, a in zip(head, aligns)) + "</tr>"]
+    num_attr = ' class="num"'
+    out = ['<div class="scroll"><table>', "<tr>" + "".join(f"<th{num_attr if a else ''}>{inline(c)}</th>" for c, a in zip(head, aligns)) + "</tr>"]
     for line in lines[2:]:
         cells = split_row(line)
         cells += [""] * (len(head) - len(cells))
-        out.append("<tr>" + "".join(f"<td{' class=\"num\"' if a else ''}>{inline(c)}</td>" for c, a in zip(cells, aligns)) + "</tr>")
+        out.append("<tr>" + "".join(f"<td{num_attr if a else ''}>{inline(c)}</td>" for c, a in zip(cells, aligns)) + "</tr>")
     out.append("</table></div>")
     return "\n".join(out)
 

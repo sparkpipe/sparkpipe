@@ -34,6 +34,80 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 CHAT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$")
 SAFE_PROPERTY = re.compile(r"^[A-Za-z0-9=_%./{}~@ -]+$")
 ROOT = re.compile(r"(\$HOME/[^\s;&|]+/root)(?:/|\s|$)")
+DEFAULT_ALLOWED_COMMANDS = frozenset({
+    "awk", "bash", "cat", "cp", "crontab", "cut", "date", "df", "dmesg", "du",
+    "echo", "egrep", "env", "ethtool", "false", "fgrep", "find", "free", "git",
+    "grep", "gzip", "head", "hostname", "ibstat", "ibv_devinfo", "id", "ip",
+    "journalctl", "less", "ls", "lsblk", "lscpu", "lspci", "md5sum", "mkdir",
+    "mlxconfig", "mv", "nice", "nohup", "nvidia-smi", "pgrep", "ping", "printf",
+    "ps", "pwd", "python3", "rdma", "rsync", "sed", "sh", "sha256sum", "sleep",
+    "sort", "ss", "stat", "systemctl", "tail", "tar", "tee", "test", "time",
+    "timeout", "top", "touch", "tr", "true", "uname", "uniq", "uptime", "wc",
+    "whoami", "xargs", "zstd", "[",
+})
+SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "!"})
+TRANSPARENT_WRAPPERS = frozenset({"env", "nice", "nohup", "time", "timeout", "xargs"})
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+SUBSHELL_SUBST = re.compile(r"(?:`|\$\(|<\(|>\()")
+
+
+def validate_command_allowlist(command, allowed, depth=0):
+    if depth > 4:
+        return "nested shell depth exceeded"
+    if SUBSHELL_SUBST.search(command):
+        return "command substitution is not allowed"
+    sanitized = re.sub(r"\b\d*>&\d+\b|\b\d*>&-|&>", " ", command)
+    lex = shlex.shlex(sanitized, posix=True, punctuation_chars=";&|()")
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return "malformed shell quoting"
+    expect_cmd = True
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if set(tok) <= set(";&|()"):
+            expect_cmd = True
+            i += 1
+            continue
+        if not expect_cmd:
+            i += 1
+            continue
+        if ASSIGNMENT.match(tok) or tok in SHELL_KEYWORDS:
+            if tok in ("for", "case") and i + 1 < len(tokens):
+                i += 2
+                continue
+            i += 1
+            continue
+        prog = os.path.basename(tok)
+        if not prog or prog not in allowed:
+            return f"subcommand {prog or tok!r} is not in the fixed allowlist"
+        if prog in TRANSPARENT_WRAPPERS:
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if prog in ("nice", "timeout") and flag in ("-n", "-k", "-s") and i < len(tokens):
+                    i += 1
+            if prog == "timeout" and i < len(tokens) and not set(tokens[i]) <= set(";&|()"):
+                i += 1
+            continue
+        if prog in ("bash", "sh"):
+            j = i + 1
+            while j < len(tokens) and not set(tokens[j]) <= set(";&|()"):
+                if tokens[j] == "-c" or (tokens[j].startswith("-") and not tokens[j].startswith("--") and "c" in tokens[j][1:]):
+                    if j + 1 >= len(tokens):
+                        return "missing -c script argument"
+                    nested = validate_command_allowlist(tokens[j + 1], allowed, depth + 1)
+                    if nested is not None:
+                        return nested
+                    break
+                j += 1
+        expect_cmd = False
+        i += 1
+    return None
+
 
 
 def read_token(path):
@@ -87,7 +161,17 @@ class Gateway:
             if key not in config:
                 raise SystemExit(f"fleet_gateway: the config needs {key}")
         self.token = read_token(config["token_file"])
-        self.controller_headers = {"Authorization": "Bearer " + read_token(config["controller_token_file"])}
+        controller_token = read_token(config["controller_token_file"])
+        self.controller_headers = {"Authorization": "Bearer " + controller_token}
+        priv_path = config.get("privileged_token_file")
+        self.privileged_token = read_token(priv_path) if priv_path else None
+        if self.privileged_token is not None and (
+            hmac.compare_digest(self.privileged_token, self.token)
+            or hmac.compare_digest(self.privileged_token, controller_token)
+        ):
+            raise SystemExit("fleet_gateway: privileged_token_file must be cryptographically distinct from token_file and controller_token_file")
+        raw_allow = config.get("allowed_commands")
+        self.allowed_commands = frozenset(raw_allow) if raw_allow is not None else DEFAULT_ALLOWED_COMMANDS
         self.audit = Path(config["audit_log"])
         self.hub = config["hub"]
         self.nodes = list(config["nodes"])
@@ -99,6 +183,7 @@ class Gateway:
         self.refuse = [(re.compile(rule["pattern"]), rule["reason"]) for rule in config["refuse"]]
         self.refuse_on_nodes = [(re.compile(rule["pattern"]), rule["reason"]) for rule in config["refuse_on_nodes"]]
         self.max_output = int(config.get("max_output_chars", 20000))
+        self.max_output_bytes = int(config.get("max_output_bytes", max(self.max_output * 4, 65536)))
         self.default_timeout = float(config.get("default_timeout_seconds", 60))
         self.max_timeout = float(config.get("max_timeout_seconds", 600))
         self.max_lines = int(config.get("max_log_lines", 500))
@@ -131,8 +216,12 @@ class Gateway:
 
     @web.middleware
     async def authorize(self, request, handler):
-        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {self.token}".encode()):
+        hdr = request.headers.get("Authorization", "").encode()
+        is_base = hmac.compare_digest(hdr, f"Bearer {self.token}".encode())
+        is_priv = self.privileged_token is not None and hmac.compare_digest(hdr, f"Bearer {self.privileged_token}".encode())
+        if not is_base and not is_priv:
             return web.json_response({"error": "unauthorized"}, status=401)
+        request["token_role"] = "spec" if is_priv else ("sandbox" if self.privileged_token is not None else "legacy")
         return await handler(request)
 
     def sandbox_ready(self):
@@ -161,12 +250,40 @@ class Gateway:
             return ["bash", "-lc", command]
         return self.ssh + [host, f"exec timeout -k 5 {math.ceil(timeout)} bash -lc {shlex.quote(command)}"]
 
+    async def _read_capped_stream(self, stream):
+        cap = max(1024, self.max_output_bytes)
+        half = cap // 2
+        head = bytearray()
+        tail = bytearray()
+        total = 0
+        while True:
+            chunk = await stream.read(16384)
+            if not chunk:
+                break
+            total += len(chunk)
+            if len(head) < half:
+                take = min(half - len(head), len(chunk))
+                head.extend(chunk[:take])
+                rem = chunk[take:]
+            else:
+                rem = chunk
+            if rem:
+                tail.extend(rem)
+                if len(tail) > cap - half:
+                    del tail[:len(tail) - (cap - half)]
+        if total <= len(head) + len(tail):
+            return bytes(head + tail)
+        cut_bytes = total - len(head) - len(tail)
+        return bytes(head) + f"\n[... {cut_bytes} bytes cut before redaction ...]\n".encode("utf-8") + bytes(tail)
+
     async def execute(self, argv, timeout):
         started = time.time()
         process = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                                                        stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        reader = asyncio.create_task(self._read_capped_stream(process.stdout))
         try:
-            output, _ = await asyncio.wait_for(process.communicate(), timeout)
+            await asyncio.wait_for(asyncio.gather(asyncio.shield(reader), process.wait()), timeout)
+            output = await reader
             code = process.returncode
         except asyncio.TimeoutError:
             try:
@@ -174,8 +291,14 @@ class Gateway:
             except ProcessLookupError:
                 pass
             try:
-                output, _ = await asyncio.wait_for(process.communicate(), 5)
-            except asyncio.TimeoutError:
+                await asyncio.wait_for(asyncio.gather(reader, process.wait()), 5)
+                output = reader.result()
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                reader.cancel()
+                try:
+                    await reader
+                except (asyncio.CancelledError, Exception):
+                    pass
                 output = b""
             code = None
         text = clip(redact(output.decode("utf-8", "replace")), self.max_output)
@@ -238,6 +361,8 @@ class Gateway:
         return web.json_response({"name": name, "text": clip(redact("\n".join(tail)), self.max_output)})
 
     async def grant(self, request):
+        if request.get("token_role") == "sandbox":
+            return web.json_response({"error": "privileged token required to grant fleet access"}, status=403)
         body = await json_object(request)
         if body is None:
             return web.json_response({"error": "the body must be a JSON object"}, status=400)
@@ -264,6 +389,8 @@ class Gateway:
                                   "expires_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(grant["expires"])) if grant else None})
 
     async def revoke(self, request):
+        if request.get("token_role") == "sandbox":
+            return web.json_response({"error": "privileged token required to revoke fleet access"}, status=403)
         chat_id = request.query.get("chat_id", "")
         removed = self.grants.pop(chat_id, None) is not None
         if removed:
@@ -276,7 +403,8 @@ class Gateway:
             return web.json_response({"error": "the body must be a JSON object"}, status=400)
         host = body.get("host")
         command = body.get("command")
-        mode = body.get("as", "spec")
+        default_mode = "sandbox" if request.get("token_role") == "sandbox" else "spec"
+        mode = body.get("as", default_mode)
         chat_id = body.get("chat_id")
         if host not in self.hosts:
             return web.json_response({"error": f"host must be one of {', '.join(self.hosts)}"}, status=400)
@@ -290,6 +418,8 @@ class Gateway:
                 return web.json_response({"error": "the command sandbox is not configured"}, status=503)
             approved_by = grant["approved_by"]
         elif mode == "spec":
+            if request.get("token_role") == "sandbox":
+                return web.json_response({"error": "privileged token required for spec execution"}, status=403)
             approved_by = body.get("approved_by")
             if not isinstance(approved_by, str) or not approved_by:
                 return web.json_response({"error": "approved_by must name the admin who approved the command"}, status=400)
@@ -304,6 +434,10 @@ class Gateway:
             if pattern.search(command):
                 self.record({"event": "refused", "host": host, "as": mode, "chat_id": chat_id, "command": command, "approved_by": approved_by, "reason": reason})
                 return web.json_response({"error": f"refused: {reason}"}, status=403)
+        allow_err = validate_command_allowlist(command, self.allowed_commands)
+        if allow_err is not None:
+            self.record({"event": "refused", "host": host, "as": mode, "chat_id": chat_id, "command": command, "approved_by": approved_by, "reason": allow_err})
+            return web.json_response({"error": f"refused: {allow_err}"}, status=403)
         self.record({"event": "run", "host": host, "as": mode, "chat_id": chat_id, "command": command, "approved_by": approved_by, "timeout": timeout})
         argv = self.sandbox_argv(host, command, timeout) if mode == "sandbox" else self.plain_argv(host, command, timeout)
         code, text, seconds = await self.execute(argv, timeout)

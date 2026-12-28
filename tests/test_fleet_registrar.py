@@ -24,6 +24,8 @@ Run: python3 tests/test_fleet_registrar.py
 from __future__ import annotations
 
 import errno
+import hashlib
+import hmac
 import fcntl
 import os
 import signal
@@ -41,6 +43,16 @@ PORT_BASE = 0
 HAVE_PROC = os.path.isdir("/proc")
 
 failures: list[str] = []
+
+
+def _boot_hmac_hex(payload: str) -> str:
+    raw_key = os.environ.get("SPARK_REGISTRAR_HMAC_KEY")
+    if not raw_key:
+        for kp in ("/proc/sys/kernel/random/boot_id", "/etc/machine-id"):
+            if os.path.isfile(kp):
+                raw_key = Path(kp).read_text().strip()
+                break
+    return hashlib.blake2s(payload.encode("utf-8"), key=(raw_key or "").encode("utf-8")[:32]).hexdigest()
 
 
 def reserve_test_ports():
@@ -168,7 +180,8 @@ def test_partial_view(workdir: Path) -> None:
                 try:
                     conn.recv(4096)
                     # view mask bit 15 = 0x8000: stable partial view {15}.
-                    conn.sendall(b"SPGA 15 0000000000008000 0 0\n")
+                    p_str = "SPGA 15 0000000000008000 0 0"
+                    conn.sendall(f"{p_str} {_boot_hmac_hex(p_str)}\n".encode("utf-8"))
                 except OSError:
                     pass
 
@@ -303,6 +316,27 @@ def test_cleanslate(workdir: Path) -> None:
             proc.wait()
 
 
+
+
+def test_security_sp06(workdir: Path) -> None:
+    rc_wild = subprocess.run([str(BINARY), "--rank", "0", "--hosts", "0.0.0.0", "--port-base", str(PORT_BASE + 490)], capture_output=True, text=True)
+    check("sp06: wildcard 0.0.0.0 bind is refused", rc_wild.returncode == 2 and "wildcard" in rc_wild.stderr)
+    port = PORT_BASE + 460
+    sdir = workdir / "sp06"
+    sdir.mkdir(parents=True, exist_ok=True)
+    reg = Registrar(0, "127.0.0.1,127.0.0.1", port, sdir / "reg0.log", ["--timeout-ms", "1500"])
+    time.sleep(0.15)
+    for forged in (b"SPGG 0\n", b"SPGG 0 " + (b"0" * 64) + b"\n", b"SPGA 1 0000000000000003 0 0 " + (b"f" * 64) + b"\n"):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1.0) as s:
+                s.sendall(forged)
+        except OSError:
+            pass
+    code = reg.wait(5.0)
+    txt = reg.text()
+    check("sp06: unauthenticated/forged SPGA & SPGG rejected (nonzero exit)", code == 1 and "auth_reject" in txt, txt[-400:])
+
+
 def main() -> int:
     global PORT_BASE
     if not BINARY.exists():
@@ -321,6 +355,7 @@ def main() -> int:
         test_partial_view(workdir)
         test_subset(workdir)
         test_cleanslate(workdir)
+        test_security_sp06(workdir)
     print(f"\n{len(failures)} failure(s)" + (f": {failures}" if failures else ""))
     return 1 if failures else 0
 

@@ -251,16 +251,47 @@ def scan(arguments: argparse.Namespace) -> int:
     return 1 if matches else 0
 
 
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+DEFAULT_LOG_BACKUPS = 3
+
+
+def sanitize_udp_payload(payload: bytes, max_chars: int = 1024) -> str:
+    cleaned = CONTROL_CHARS_RE.sub(" ", payload.decode("utf-8", "replace")).strip()
+    return cleaned[:max_chars]
+
+
+def append_bounded_log(log: Path, line: str, max_bytes: int = DEFAULT_LOG_MAX_BYTES, backups: int = DEFAULT_LOG_BACKUPS) -> None:
+    encoded = (line + "\n").encode("utf-8", "replace")
+    if max_bytes > 0 and log.exists() and log.stat().st_size + len(encoded) > max_bytes:
+        for idx in range(max(1, backups), 0, -1):
+            src = log if idx == 1 else log.with_name(f"{log.name}.{idx - 1}")
+            dst = log.with_name(f"{log.name}.{idx}")
+            if src.exists():
+                src.replace(dst)
+    with log.open("ab") as stream:
+        stream.write(encoded)
+
+
+def validate_listen_bind(bind_host: str, allow_wildcard: bool = False) -> str:
+    host = (bind_host or "").strip()
+    if not host:
+        raise ValueError("listen --bind requires an explicit management interface IP")
+    if not allow_wildcard and host in ("0.0.0.0", "::", "*"):
+        raise ValueError("wildcard UDP bind 0.0.0.0 is refused; specify --bind <mgmt-ip>")
+    return host
+
+
 def listen(arguments: argparse.Namespace) -> int:
+    bind_host = validate_listen_bind(arguments.bind, getattr(arguments, "allow_wildcard", False))
     log = Path(arguments.log)
     log.parent.mkdir(parents=True, exist_ok=True)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        udp.bind(("0.0.0.0", arguments.port))
+        udp.bind((bind_host, arguments.port))
         while True:
             payload, (address, _) = udp.recvfrom(2048)
             stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-            with log.open("a") as stream:
-                stream.write(f"{stamp} {address} {payload.decode('utf-8', 'replace').strip()}\n")
+            append_bounded_log(log, f"{stamp} {address} {sanitize_udp_payload(payload)}", arguments.max_bytes, arguments.backups)
 
 
 def unit_text(notify_target: str) -> tuple[str, str]:
@@ -362,6 +393,18 @@ def self_test(arguments: argparse.Namespace) -> int:
         spaced = [register_boot(spread, f"day{n}", UNCLEAN_BOOT_LIMIT, n * 86400) for n in range(5)]
         if spaced != [True] * 5:
             failures.append(f"unclean boots days apart disarmed the guard {spaced}")
+        if sanitize_udp_payload(b"alert\r\nFAKE_LINE\x00\x1b[31m!") != "alert FAKE_LINE [31m!":
+            failures.append("UDP control-char sanitization failed")
+        rot_log = Path(directory) / "udp.log"
+        for idx in range(6):
+            append_bounded_log(rot_log, f"msg-{idx}-" + ("x" * 40), max_bytes=120, backups=2)
+        if not rot_log.exists() or rot_log.stat().st_size > 120 or not rot_log.with_name("udp.log.1").exists():
+            failures.append("UDP bounded log rotation failed")
+        try:
+            validate_listen_bind("0.0.0.0", False)
+            failures.append("wildcard 0.0.0.0 UDP bind was not refused")
+        except ValueError:
+            pass
     for failure in failures:
         print(f"FAIL {failure}")
     print("PASS spark DMA guard self-test" if not failures else f"FAIL ({len(failures)})")
@@ -378,8 +421,12 @@ def main() -> int:
     run_parser.add_argument("--dry-run", action="store_true")
     run_parser.add_argument("--accept-user", action="store_true")
     listen_parser = commands.add_parser("listen")
+    listen_parser.add_argument("--bind", default=os.environ.get("SPARK_DMA_GUARD_BIND", "127.0.0.1"))
+    listen_parser.add_argument("--allow-wildcard", action="store_true")
     listen_parser.add_argument("--port", type=int, default=5514)
     listen_parser.add_argument("--log", required=True)
+    listen_parser.add_argument("--max-bytes", type=int, default=DEFAULT_LOG_MAX_BYTES)
+    listen_parser.add_argument("--backups", type=int, default=DEFAULT_LOG_BACKUPS)
     install_parser = commands.add_parser("install")
     install_parser.add_argument("--notify", required=True)
     scan_parser = commands.add_parser("scan")
