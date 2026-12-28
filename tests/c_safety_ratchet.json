@@ -4,10 +4,6 @@
     "hot_heap_allocs": 0
   },
   "files": {
-    "cache/kv_page_cache.c": {
-      "bare_int_types": 27,
-      "hot_heap_allocs": 17
-    },
     "inference/kernels/dspark_draft_stage_common.h": {
       "bare_int_types": 7,
       "hot_heap_allocs": 15

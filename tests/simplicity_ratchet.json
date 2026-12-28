@@ -9,15 +9,6 @@
     "goto_count": 0
   },
   "files": {
-    "cache/kv_page_cache.c": {
-      "max_nesting": 3,
-      "max_cognitive": 49,
-      "max_params": 7,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/dspark_draft_stage_common.h": {
       "max_nesting": 3,
       "max_cognitive": 38,
