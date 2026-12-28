@@ -58,11 +58,8 @@ typedef struct GemmaRankCtx {
 } GemmaRankCtx;
 
 typedef struct GemmaColSlice {
-	uint32_t rows;
-	uint32_t tot_c;
-	uint32_t c0;
-	uint32_t real_c;
-	uint32_t pad_c;
+	uint32_t rows, tot_c;
+	uint32_t c0, real_c, pad_c;
 } GemmaColSlice;
 
 static bool GemmaParseReqJson(const SparkJsonDocument *doc, int32_t tc, SpGemma4Cfg *c)

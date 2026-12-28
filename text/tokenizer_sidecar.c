@@ -18,8 +18,7 @@ typedef struct SparkTokenizerSpecialFilter {
 } SparkTokenizerSpecialFilter;
 
 typedef struct TokSpecialHit {
-    uint32_t token_id;
-    uint32_t matched_bytes;
+    uint32_t token_id, matched_bytes;
     uint32_t strip_left;
 } TokSpecialHit;
 

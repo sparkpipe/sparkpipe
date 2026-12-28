@@ -901,13 +901,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "runtime/model_serving_adapter.c": {
-      "long_func_names": 26,
-      "max_func_name_chars": 61,
-      "wordy_func_names": 39,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
     "runtime/spark_weightd.c": {
       "long_func_names": 0,
       "max_func_name_chars": 36,

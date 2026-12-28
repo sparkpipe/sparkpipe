@@ -55,12 +55,9 @@ typedef struct MistralRankCtx {
 } MistralRankCtx;
 
 typedef struct MistralBlockBox {
-	uint32_t tot_r;
-	uint32_t tot_c;
-	uint32_t r0;
-	uint32_t nr;
-	uint32_t c0;
-	uint32_t nc;
+	uint32_t tot_r, tot_c;
+	uint32_t r0, nr;
+	uint32_t c0, nc;
 } MistralBlockBox;
 
 typedef struct MistralExpertSpec {
