@@ -13,10 +13,12 @@
 
 int main(void)
 {
-	char tmpl[] = "/tmp/spark_cr10_XXXXXX";
+	char tmpl[512];
+	const char *td = getenv("TMPDIR");
+	snprintf(tmpl, sizeof(tmpl), "%s/spark_cr10_XXXXXX", td && td[0] == '/' ? td : "/var/tmp");
 	char *root = mkdtemp(tmpl);
 	assert(root != 0);
-	char ledger_path[512], store_dir[512], shard_dir[512], lock_path[512];
+	char ledger_path[512], store_dir[512], shard_dir[512], lock_path[512], tmp_file[1024];
 	snprintf(ledger_path, sizeof(ledger_path), "%s/ledger.bin", root);
 	snprintf(store_dir, sizeof(store_dir), "%s/store", root);
 	snprintf(shard_dir, sizeof(shard_dir), "%s/store/00", root);
@@ -37,12 +39,21 @@ int main(void)
 		assert(write(fd, buf, sizeof(buf)) == (ssize_t)sizeof(buf));
 		close(fd);
 	}
+	snprintf(tmp_file, sizeof(tmp_file), "%s/%s999", shard_dir, SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX);
+	int tfd = open(tmp_file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	assert(tfd >= 0);
+	assert(write(tfd, "stale", 5u) == 5);
+	close(tfd);
 
 	struct stat st;
 	assert(stat(lock_path, &st) != 0);
+	SparkKvSnapshotPurgeResult dir_res = {0};
+	assert(SparkKvSnapshotPurgeDirectory(&ledger, store_dir, &dir_res) == SPARK_STATUS_OK);
+	assert(stat(lock_path, &st) == 0 && (st.st_mode & 0777) == 0600);
+	assert(dir_res.deleted_files == 1u && stat(tmp_file, &st) != 0);
+
 	uint64_t freed = 0u;
 	assert(SparkKvSnapshotPurgeOldest(&ledger, store_dir, 4096u, &freed) == SPARK_STATUS_OK);
-	assert(stat(lock_path, &st) == 0 && (st.st_mode & 0777) == 0600);
 	assert(freed == 4096u);
 
 	uint32_t remaining = 0u;

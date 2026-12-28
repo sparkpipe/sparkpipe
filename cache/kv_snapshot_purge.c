@@ -15,7 +15,7 @@
 #include "sparkpipe/spark_kv_snapshot.h"
 #include "sparkpipe/spark_error_site.h"
 
-#define SPARK_KV_PURGE_BUCKET_SECONDS UINT64_C(60)
+#define SPARK_KV_PURGE_BUCKET_SECONDS 60ULL
 #define SPARK_KV_PURGE_BUCKETS 4096u
 
 typedef void (*KvPurgeVisitor)(
@@ -42,7 +42,7 @@ static uint32_t kv_is_temp_name(const char *name)
 
 uint32_t SparkKvIsCacheFile(const char *name)
 {
-    return name != 0 && (kv_ends_with(name, SPARK_KV_SNAPSHOT_SUFFIX) ||
+    return name && (kv_ends_with(name, SPARK_KV_SNAPSHOT_SUFFIX) ||
         kv_ends_with(name, SPARK_KV_SNAPSHOT_STATE_SUFFIX) || kv_is_temp_name(name));
 }
 
@@ -155,7 +155,7 @@ static void kv_visit_cut(
     uint32_t b = kv_is_temp_name(name) ? SPARK_KV_PURGE_BUCKETS : kv_age_bucket(t, info);
     if (b > t->cutoff_bucket) {
         kv_tally_unlink(t, path, info);
-    } else if (b == t->cutoff_bucket && t->cutoff_budget > 0u) {
+    } else if (b == t->cutoff_bucket && t->cutoff_budget) {
         uint64_t pre = t->freed_bytes;
         kv_tally_unlink(t, path, info);
         uint64_t got = t->freed_bytes - pre;
@@ -183,23 +183,23 @@ SparkStatus SparkKvSnapshotPurgeOldest(
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *freed = 0u;
     SparkStatus st = kv_lock_store(dir, &fd);
-    if (st != SPARK_STATUS_OK)
+    if (st)
         return st;
     st = kv_visit_store(dir, kv_visit_count, &t);
-    for (; st == SPARK_STATUS_OK && b && sum < needed; b--)
+    for (; !st && b && sum < needed; b--)
         sum += buckets[b - 1u];
     t.cutoff_bucket = b;
     if (b < SPARK_KV_PURGE_BUCKETS)
         t.cutoff_budget = needed - (sum - buckets[b]);
-    if (st == SPARK_STATUS_OK)
+    if (!st)
         st = kv_visit_store(dir, kv_visit_cut, &t);
-    if (st == SPARK_STATUS_OK || st == SPARK_STATUS_NOT_FOUND)
+    if (!st || st == SPARK_STATUS_NOT_FOUND)
         SparkKvLedgerRecord(ledger, dir, t.remaining_bytes,
             t.remaining_bytes ? t.oldest_seconds : SPARK_KV_LEDGER_NO_OLDEST);
     if (fd >= 0)
         close(fd);
     *freed = t.freed_bytes;
-    if (st == SPARK_STATUS_OK)
+    if (!st)
         fprintf(stderr, "kv snapshot purge %s: %" PRIu64 " files %" PRIu64 "/%" PRIu64 "B\n",
             dir, res.deleted_files, res.deleted_bytes, needed);
     return st;
@@ -208,7 +208,8 @@ SparkStatus SparkKvSnapshotPurgeOldest(
 SparkStatus SparkKvSnapshotPurgeDirectory(
     SparkKvLedger *ledger, const char *dir, SparkKvSnapshotPurgeResult *result)
 {
-    KvPurgeTally t = {result, 0u, 0u, SPARK_KV_LEDGER_NO_OLDEST, 0u, 0u, SPARK_KV_PURGE_BUCKETS - 1u, 0};
+    KvPurgeTally t = {.result = result, .oldest_seconds = SPARK_KV_LEDGER_NO_OLDEST,
+        .cutoff_bucket = SPARK_KV_PURGE_BUCKETS, .cutoff_budget = UINT64_MAX};
     int32_t fd;
     if (!ledger || !dir || !result)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -217,12 +218,12 @@ SparkStatus SparkKvSnapshotPurgeDirectory(
         result->busy_stores++;
         return SPARK_STATUS_OK;
     }
-    if (st != SPARK_STATUS_OK)
+    if (st)
         SPARK_RETURN(st);
     st = kv_visit_store(dir, kv_visit_cut, &t);
-    if (st == SPARK_STATUS_OK) {
+    if (!st) {
         result->stores++;
-        if (SparkKvLedgerRecord(ledger, dir, t.remaining_bytes, t.oldest_seconds) != SPARK_STATUS_OK)
+        if (SparkKvLedgerRecord(ledger, dir, t.remaining_bytes, t.oldest_seconds))
             result->uncounted_stores++;
     }
     if (fd >= 0)
@@ -271,11 +272,11 @@ static SparkStatus kv_purge_walk(SparkKvLedger *ledger, const char *dir,
     for (struct dirent *it = readdir(d); it; it = readdir(d)) {
         if (!kv_skip_entry(it, has_cache, depth) &&
             kv_child_dir(dir, it->d_name, dev, path, sizeof(path)) &&
-            kv_purge_walk(ledger, path, dev, depth + 1u, result) != SPARK_STATUS_OK)
+            kv_purge_walk(ledger, path, dev, depth + 1u, result))
             st = SPARK_STATUS_IO_ERROR;
     }
     closedir(d);
-    if (has_cache && SparkKvSnapshotPurgeDirectory(ledger, dir, result) != SPARK_STATUS_OK)
+    if (has_cache && SparkKvSnapshotPurgeDirectory(ledger, dir, result))
         st = SPARK_STATUS_IO_ERROR;
     SPARK_RETURN(st);
 }
