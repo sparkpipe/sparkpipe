@@ -311,10 +311,11 @@ static SparkStatus kvsnap_file_bytes(
     uint32_t segment_count,
     uint64_t *file_bytes)
 {
+	const uint64_t limit = (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT;
 	uint64_t cursor = kvsnap_align(sizeof(SparkKvSnapshotFileHeader));
 	uint32_t index;
 	for (index = 0u; index < segment_count; index++) {
-		if (bytes[index] > UINT64_MAX / 2u - cursor) {
+		if (cursor > limit || bytes[index] > limit - cursor) {
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
 		cursor = kvsnap_align(cursor + bytes[index]);
@@ -341,10 +342,14 @@ static SparkStatus kvsnap_build_header(
 		header->parent = *parent;
 	}
 	header->segment_count = segment_count;
+	const uint64_t limit = (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT;
 	cursor = kvsnap_align(sizeof(*header));
 	for (index = 0u; index < segment_count; index++) {
 		const SparkKvSnapshotSegment *seg = &segments[index];
-		if (seg->kind == 0u || seg->reserved0 != 0u || seg->bytes > UINT64_MAX / 2u - cursor) {
+		if (seg->kind == 0u || seg->reserved0 != 0u) {
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		}
+		if (cursor > limit || seg->bytes > limit - cursor) {
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
 		if (seg->bytes != 0u && seg->data == 0) {
@@ -479,6 +484,19 @@ static SparkStatus kvsnap_replace_index(
 			(void)unlink(old_path);
 		}
 		kvsnap_idx_remove(store, existing);
+	}
+	if (runtime->free_head == SPARK_KV_SNAPSHOT_NO_ENTRY) {
+		uint32_t parented = kvsnap_has_parent(args->key, args->parent);
+		if (parented != 0u) {
+			kvsnap_pin_locked(runtime, args->parent, 1);
+		}
+		(void)kvsnap_evict_locked(store, UINT64_MAX);
+		if (parented != 0u) {
+			kvsnap_pin_locked(runtime, args->parent, -1);
+		}
+		if (runtime->free_head == SPARK_KV_SNAPSHOT_NO_ENTRY) {
+			(void)kvsnap_evict_locked(store, UINT64_MAX);
+		}
 	}
 	runtime->recency++;
 	spec = (KvSnapInsertSpec){

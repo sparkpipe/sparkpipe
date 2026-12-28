@@ -164,6 +164,9 @@ static uint64_t kvsnap_align(uint64_t bytes)
 static uint64_t kvsnap_align_slab(uint64_t bytes)
 {
 	uint64_t need = bytes == 0u ? KVSNAP_SLAB_ALIGN : bytes;
+	if (need > UINT64_MAX - KVSNAP_SLAB_ALIGN) {
+		return UINT64_MAX;
+	}
 	return (need + KVSNAP_SLAB_ALIGN - 1u) / KVSNAP_SLAB_ALIGN * KVSNAP_SLAB_ALIGN;
 }
 
@@ -812,13 +815,20 @@ static KvSnapJob *kvsnap_job_take(
     SparkKvSnapshotRuntime *rt,
     uint64_t payload)
 {
-	KvSnapJob *job = kvsnap_take_spare(store, rt, payload);
+	KvSnapJob *job;
 	uint64_t need;
 	uint64_t off = 0u;
+	if (payload > rt->slab_capacity) {
+		return 0;
+	}
+	job = kvsnap_take_spare(store, rt, payload);
 	if (job != 0) {
 		return job;
 	}
 	need = kvsnap_align_slab(payload);
+	if (need > rt->slab_capacity) {
+		return 0;
+	}
 	while (rt->free_jobs == 0) {
 		if (kvsnap_evict_spare(store, rt) == 0u) {
 			return 0;

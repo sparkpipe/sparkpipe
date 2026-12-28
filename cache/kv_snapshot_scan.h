@@ -397,7 +397,8 @@ static void kvsnap_digest_store(
 	slot = &g_kvsnap_digest_slots[g_kvsnap_digest_next % KVSNAP_DIGEST_SLOTS];
 	g_kvsnap_digest_next++;
 	seq0 = __atomic_load_n(&slot->seq, __ATOMIC_RELAXED);
-	__atomic_store_n(&slot->seq, seq0 + 1u, __ATOMIC_RELEASE);
+	__atomic_store_n(&slot->seq, seq0 + 1u, __ATOMIC_RELAXED);
+	__atomic_thread_fence(__ATOMIC_RELEASE);
 	for (wd = 0u; wd < KVSNAP_DIGEST_WORDS; wd++) {
 		__atomic_store_n(&slot->words[wd], pack.words[wd], __ATOMIC_RELAXED);
 	}

@@ -32,7 +32,7 @@ static SparkStatus kvsnap_open_runtime(
 	runtime->lru_head = SPARK_KV_SNAPSHOT_NO_ENTRY;
 	runtime->lru_tail = SPARK_KV_SNAPSHOT_NO_ENTRY;
 	(void)snprintf(path, sizeof(path), "%s/%s", directory, SPARK_KV_SNAPSHOT_LOCK_NAME);
-	runtime->lock_descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+	runtime->lock_descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
 	if (runtime->lock_descriptor < 0 ||
 	    fstat(runtime->lock_descriptor, &lock_info) != 0 ||
 	    !S_ISREG(lock_info.st_mode)) {
