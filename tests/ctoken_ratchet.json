@@ -189,33 +189,6 @@
       "max_line_chars": 227,
       "packed_lines": 0
     },
-    "model-families/dsv41_flash/source/dsv41_flash_attend.h": {
-      "tokens": 1526,
-      "lines": 122,
-      "max_func_tokens": 919,
-      "max_func_lines": 73,
-      "long_lines": 14,
-      "max_line_chars": 147,
-      "packed_lines": 0
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_kernels.h": {
-      "tokens": 2573,
-      "lines": 222,
-      "max_func_tokens": 156,
-      "max_func_lines": 13,
-      "long_lines": 64,
-      "max_line_chars": 299,
-      "packed_lines": 6
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
-      "tokens": 58564,
-      "lines": 2940,
-      "max_func_tokens": 2948,
-      "max_func_lines": 117,
-      "long_lines": 859,
-      "max_line_chars": 885,
-      "packed_lines": 244
-    },
     "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h": {
       "tokens": 10501,
       "lines": 551,

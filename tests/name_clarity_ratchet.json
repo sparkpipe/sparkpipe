@@ -131,27 +131,6 @@
       "max_func_name_words": 11,
       "sibling_collisions": 0
     },
-    "model-families/dsv41_flash/source/dsv41_flash_attend.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_kernels.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 37,
-      "wordy_func_names": 23,
-      "max_func_name_words": 11,
-      "sibling_collisions": 2
-    },
-    "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 13,
-      "max_func_name_words": 7,
-      "sibling_collisions": 2
-    },
     "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h": {
       "long_func_names": 0,
       "max_func_name_chars": 29,

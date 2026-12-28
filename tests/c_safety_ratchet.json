@@ -52,10 +52,6 @@
       "bare_int_types": 70,
       "hot_heap_allocs": 26
     },
-    "model-families/dsv41_flash/source/dsv41_flash_stage.h": {
-      "bare_int_types": 16,
-      "hot_heap_allocs": 26
-    },
     "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h": {
       "bare_int_types": 1,
       "hot_heap_allocs": 0
