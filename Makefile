@@ -376,6 +376,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weightd_receipt \
     test_weightd_expert \
     test_wave14_15_cr_rw \
+    test_prefix_cache_cr01_04 \
     test_kv_snapshot_purge_cr10 \
     test_weightd_map \
     test_weightd_spine_lazy \
@@ -1044,6 +1045,9 @@ build/test_gdn_reference: model-families/common/validation/spark_gdn_reference.c
 
 build/test_numerical_metrics: tests/test_numerical_metrics.c include/sparkpipe/spark_numerical_metrics.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< -lm -o $@
+
+build/test_prefix_cache_cr01_04: tests/test_prefix_cache_cr01_04.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_kv_cache: tests/test_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@

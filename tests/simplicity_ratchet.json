@@ -45,15 +45,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "cache/prefix_cache.c": {
-      "max_nesting": 4,
-      "max_cognitive": 42,
-      "max_params": 11,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 6,
-      "goto_count": 0
-    },
     "inference/kernels/attn.h": {
       "max_nesting": 1,
       "max_cognitive": 8,

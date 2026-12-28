@@ -16,10 +16,6 @@
       "bare_int_types": 37,
       "hot_heap_allocs": 18
     },
-    "cache/prefix_cache.c": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 2
-    },
     "inference/kernels/attn_shard_prefill.h": {
       "bare_int_types": 2,
       "hot_heap_allocs": 0
