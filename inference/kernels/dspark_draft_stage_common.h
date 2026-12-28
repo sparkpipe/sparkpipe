@@ -681,9 +681,9 @@ static inline uint32_t DsparkPagedTokensMatch(const DsparkPagedPool *p, DsparkPa
 	const uint64_t cap = (uint64_t)s->page_count * p->page_positions, end = r->position < cap ? r->position : cap;
 	uint32_t comp = end == r->position ? 1u : 0u;
 	if ( (uint64_t)r->committed_token_count < r->position || (r->position != 0u && r->committed_token_ids == 0) ) return 0u;
-	for ( uint64_t a = s->verified; a < end; a++ ) { if ( s->held[a] == 0u ) comp = 0u; else if ( s->tokens[a] != r->committed_token_ids[a] ) return 0u; }
-	if ( comp != 0u && end > s->verified ) s->verified = end;
-	return 1u;
+	for ( uint64_t a = s->verified; a < end; a++ ) { if ( !s->held[a] ) comp = 0u; else if ( s->tokens[a] != r->committed_token_ids[a] ) return 0u; }
+	if ( comp && end > s->verified ) s->verified = end;
+	return comp;
 }
 
 static inline SparkStatus DsparkPagedBuildRunsFrom(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t from_pos, uint64_t pos, uint32_t *runs_out, uint32_t *rf, uint32_t *rp, uint32_t *held_out)
@@ -714,12 +714,12 @@ typedef SparkStatus (*DsparkPagedCopyRowsFn)(DsparkPagedSequence *dst, const Dsp
 static inline SparkStatus DsparkPagedFillFromDonors(DsparkPagedPool *p, DsparkPagedSequence *s, const SparkDraftServerRequest *req, DsparkPagedCopyRowsFn copy_fn, void *ctx)
 {
 	uint64_t tried = 0u; SparkStatus st = SPARK_STATUS_OK;
-	if ( req->committed_token_ids == 0 || (uint64_t)req->committed_token_count < req->position ) return SPARK_STATUS_OK;
-	while ( st == SPARK_STATUS_OK && DsparkPagedComplete(p, s, req->position) == 0u )
+	if ( req->committed_token_ids == 0 || req->committed_token_count < req->position ) return SPARK_STATUS_OK;
+	while ( st == SPARK_STATUS_OK && !DsparkPagedComplete(p, s, req->position) )
 	{
 		DsparkPagedSequence *d = 0; uint32_t ch = p->sequences_max;
-		for ( uint32_t i = 0u; i < p->sequences_max; i++ )
-			if ( p->sequences[i].pages != 0 && &p->sequences[i] != s && ((tried >> i) & 1u) == 0u && (d == 0 || p->sequences[i].last_used > d->last_used) ) { d = &p->sequences[i]; ch = i; }
+		for ( uint32_t i = 0u; i < p->sequences_max && i < 64u; i++ )
+			if ( p->sequences[i].pages != 0 && &p->sequences[i] != s && !((tried >> i) & 1u) && (d == 0 || p->sequences[i].last_used > d->last_used) ) { d = &p->sequences[i]; ch = i; }
 		if ( d == 0 ) break;
 		tried |= UINT64_C(1) << ch;
 		const uint64_t dcap = (uint64_t)d->page_count * p->page_positions, sh = req->position < dcap ? req->position : dcap;
@@ -729,10 +729,10 @@ static inline SparkStatus DsparkPagedFillFromDonors(DsparkPagedPool *p, DsparkPa
 		st = DsparkPagedEnsurePages(p, s, pfx, d);
 		while ( st == SPARK_STATUS_OK && at < pfx )
 		{
-			if ( d->held[at] == 0u || s->held[at] != 0u ) { at++; continue; }
-			uint64_t sp = at + 1u; while ( sp < pfx && d->held[sp] != 0u && s->held[sp] == 0u ) sp++;
+			if ( !d->held[at] || s->held[at] ) { at++; continue; }
+			uint64_t sp = at + 1u; while ( sp < pfx && d->held[sp] && !s->held[sp] ) sp++;
 			st = copy_fn(s, d, at, sp, ctx);
-			if ( st == SPARK_STATUS_OK ) { memset(s->held + at, 1, (size_t)(sp - at)); memcpy(s->tokens + at, d->tokens + at, (size_t)(sp - at) * sizeof(uint32_t)); }
+			if ( st == SPARK_STATUS_OK ) { memset(s->held + at, 1, (size_t)(sp - at)); memcpy(s->tokens + at, d->tokens + at, (size_t)(sp - at) * sizeof(uint32_t)); if ( sp > s->held_end ) s->held_end = sp; }
 			at = sp;
 		}
 	}

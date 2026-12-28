@@ -377,8 +377,9 @@ static SparkStatus db_advance_recv(SparkDraftBridge *b) {
     }
     if (b->phase == DB_PHASE_HEADER) {
         status = db_receive(b);
-        if (status == SPARK_STATUS_OK) return db_read_header(b);
-        return status;
+        if (status != SPARK_STATUS_OK) return status;
+        status = db_read_header(b);
+        if (status != SPARK_STATUS_OK) return status;
     }
     return db_receive(b);
 }
@@ -397,9 +398,9 @@ static SparkStatus db_advance(SparkDraftBridge *b) {
                 status = SPARK_STATUS_OK;
             }
         } else {
-            const bool in_body = b->phase == DB_PHASE_BODY;
             status = db_advance_recv(b);
-            if (in_body && status == SPARK_STATUS_OK) return SPARK_STATUS_OK;
+            if (status == SPARK_STATUS_OK && b->phase == DB_PHASE_BODY &&
+                b->response_bytes == b->response_expected) return SPARK_STATUS_OK;
         }
     }
     return status;
@@ -461,9 +462,9 @@ static SparkDraftBridge *db_create_state(const SparkDraftBridgeConfig *config) {
         (uint64_t)config->max_nodes * SPARK_DRAFT_BRIDGE_NODE_RECORD_BYTES +
         (uint64_t)SPARK_DRAFT_BRIDGE_RESPONSE_FOOTER_BYTES;
     b->socket_fd = DB_DISCONNECTED_FD;
-    b->request_buffer = (uint8_t *)malloc((size_t)req_bytes);
-    b->response_buffer = (uint8_t *)malloc((size_t)resp_bytes);
-    b->rx_buffer = (uint8_t *)malloc(DB_RX_BUF_BYTES);
+    b->request_buffer = (uint8_t *)calloc(1u, (size_t)req_bytes);
+    b->response_buffer = (uint8_t *)calloc(1u, (size_t)resp_bytes);
+    b->rx_buffer = (uint8_t *)calloc(1u, DB_RX_BUF_BYTES);
     if (b->request_buffer == 0 || b->response_buffer == 0 || b->rx_buffer == 0) {
         db_destroy_state(b);
         return 0;

@@ -11,21 +11,30 @@
 #error "BEAM_TP16_ADAPTER_ID and BEAM_TP16_MODULE_TAG must name this build"
 #endif
 
-static void BeamTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void BeamKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
-	const uint64_t page_bytes = (uint64_t)SPARK_BEAM_MODEL_PAGE_SLOTS * SPARK_BEAM_MODEL_KV_SLOT_BYTES;
-	SparkStageKvInitFull(kv, tp_rank, tp_degree, page_bytes, SPARK_BEAM_MODEL_SLIDING_LAYERS,
-		SPARK_BEAM_MODEL_KV_HEADS, SPARK_BEAM_MODEL_HEAD_DIM, SPARK_BEAM_MODEL_HEAD_DIM);
-	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, page_bytes, SPARK_BEAM_MODEL_FULL_LAYERS);
+	const uint64_t page_bytes =
+		(uint64_t)SPARK_BEAM_MODEL_PAGE_SLOTS * SPARK_BEAM_MODEL_KV_SLOT_BYTES;
+	SparkStageKvInitFull(kv, tp_rank, tp_degree, page_bytes,
+		SPARK_BEAM_MODEL_SLIDING_LAYERS, SPARK_BEAM_MODEL_KV_HEADS,
+		SPARK_BEAM_MODEL_HEAD_DIM, SPARK_BEAM_MODEL_HEAD_DIM);
+	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
+		page_bytes, SPARK_BEAM_MODEL_FULL_LAYERS);
 }
 
-static uint32_t BeamTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t BeamCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
 {
-	const uint32_t qkv_rows = SparkStageCollectiveWidthRows(rows, SPARK_BEAM_MODEL_FUSED_QKV, SPARK_BEAM_MODEL_HIDDEN);
+	const uint32_t qkv_rows = SparkStageCollectiveWidthRows(
+		rows, SPARK_BEAM_MODEL_FUSED_QKV, SPARK_BEAM_MODEL_HIDDEN);
+	if ( tp_degree == 0u ) return qkv_rows;
 	const uint64_t unit_bytes = (uint64_t)SPARK_BEAM_MODEL_HIDDEN * sizeof(uint16_t);
 	const uint64_t rec_width = (uint64_t)SPARK_BEAM_MODEL_Q_WIDTH / tp_degree;
-	const uint64_t rec_floats = rec_width + 2u * ((rec_width + SPARK_BEAM_MODEL_HEAD_DIM - 1u) / SPARK_BEAM_MODEL_HEAD_DIM + 1u);
-	const uint32_t a2a_rows = tp_degree * (uint32_t)(((uint64_t)rows * rec_floats * sizeof(float) + unit_bytes - 1u) / unit_bytes);
+	const uint64_t rec_groups =
+		(rec_width + SPARK_BEAM_MODEL_HEAD_DIM - 1u) / SPARK_BEAM_MODEL_HEAD_DIM + 1u;
+	const uint64_t rec_floats = rec_width + 2u * rec_groups;
+	const uint64_t a2a_units =
+		((uint64_t)rows * rec_floats * sizeof(float) + unit_bytes - 1u) / unit_bytes;
+	const uint32_t a2a_rows = tp_degree * (uint32_t)a2a_units;
 	return a2a_rows > qkv_rows ? a2a_rows : qkv_rows;
 }
 
@@ -49,8 +58,8 @@ static const SparkStageServingModel BeamTp16StageServing =
 	.tree_slot_grain = SPARK_BEAM_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_BEAM_MODEL_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = BeamTp16ServingKvLayout,
-	.collective_sequences = BeamTp16ServingCollectiveSequences,
+	.kv_layout = BeamKvLayout,
+	.collective_sequences = BeamCollectiveSeqs,
 };
 
 SPARK_STAGE_SERVING_EXPORT(BeamTp16StageServing)
