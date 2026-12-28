@@ -101,13 +101,13 @@ instantiate std_linear_b1_tpl<2, 1> as std_linear_bf16_sk4;
     gu[0] = 0.0f;
     gu[1] = 0.0f;
     pair_loop_q(IS_FP8, desc, col0, chunks, gu);
+    reg f32 gs = 1.0f;
+    if constexpr (IS_FP8 == 0) {
+        gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
+    }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);
     if (lane_id() == 0) {
-        reg f32 gs = 1.0f;
-        if constexpr (IS_FP8 == 0) {
-            gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
-        }
         reg f32 sv = 0.0f;
         silu_exact_f32(bf16_lo(f32_to_bf16(gu[0] * gs)), sv);
         stg16(ptr_add(param_u64(desc, 32), col0, 2), f32_to_bf16(sv * bf16_lo(f32_to_bf16(gu[1] * gs))));
