@@ -486,24 +486,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_kv_shard.h": {
-      "max_nesting": 0,
-      "max_cognitive": 4,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/glm5_next/include/sparkpipe/spark_glm5_next_verify_regime.h": {
-      "max_nesting": 1,
-      "max_cognitive": 13,
-      "max_params": 9,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "model-families/glm5_next/source/glm5_next_stage.h": {
       "max_nesting": 5,
       "max_cognitive": 75,
@@ -555,15 +537,6 @@
       "max_params": 4,
       "max_bool_ops": 2,
       "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "model-families/k3/include/sparkpipe/spark_k3_pool_sizing.h": {
-      "max_nesting": 2,
-      "max_cognitive": 13,
-      "max_params": 6,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
     },

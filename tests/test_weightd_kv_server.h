@@ -46,14 +46,14 @@ static void TestKvServerStart(uint64_t kv_reserve_bytes)
 	config.device_bytes_max = kv_reserve_bytes + (64ull << 20);
 	config.kv_reserve_bytes = kv_reserve_bytes;
 	config.kv_shared_window_bytes = TestKvServerSharedWindowBytes;
-	TestKvServerStopFlag = 0;
+	__atomic_store_n(&TestKvServerStopFlag,0,__ATOMIC_SEQ_CST);
 	assert(SparkWeightdServerCreate(&config,&TestKvServer) == SPARK_STATUS_OK);
 	assert(pthread_create(&TestKvServerThread,0,TestKvServerMain,TestKvServer) == 0);
 }
 
 static void TestKvServerFinish(void)
 {
-	TestKvServerStopFlag = 1;
+	__atomic_store_n(&TestKvServerStopFlag,1,__ATOMIC_SEQ_CST);
 	assert(pthread_join(TestKvServerThread,0) == 0);
 	SparkWeightdServerDestroy(TestKvServer);
 	TestKvServer = 0;
