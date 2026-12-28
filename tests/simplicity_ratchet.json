@@ -9,15 +9,6 @@
     "goto_count": 0
   },
   "files": {
-    "cache/kv_cache.c": {
-      "max_nesting": 3,
-      "max_cognitive": 30,
-      "max_params": 6,
-      "max_bool_ops": 17,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 5
-    },
     "cache/kv_page_cache.c": {
       "max_nesting": 3,
       "max_cognitive": 49,
@@ -900,15 +891,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c": {
-      "max_nesting": 0,
-      "max_cognitive": 0,
-      "max_params": 7,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c": {
       "max_nesting": 3,
       "max_cognitive": 37,
@@ -916,15 +898,6 @@
       "max_bool_ops": 47,
       "max_ternary_depth": 1,
       "assign_in_cond": 5,
-      "goto_count": 0
-    },
-    "modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_model.c": {
-      "max_nesting": 0,
-      "max_cognitive": 0,
-      "max_params": 7,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "node/draftd.c": {

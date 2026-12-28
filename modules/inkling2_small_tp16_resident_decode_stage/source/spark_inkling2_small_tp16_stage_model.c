@@ -24,8 +24,11 @@
 
 #include "inkling2_stage.h"
 
-_Static_assert(INK2_KV_SLOT_BYTES == SPARK_INKLING2_SMALL_TP16_STAGE_SLOT_BYTES, "KV slot is [K: 1 x 128][V: 1 x 128] bf16");
-_Static_assert(INK2_LOGICAL_LAYERS == SPARK_INKLING2_SMALL_TP16_STAGE_LAYERS, "non-looped small uses 48 KV and conv layers");
+_Static_assert(INK2_KV_SLOT_BYTES == SPARK_INKLING2_SMALL_TP16_STAGE_SLOT_BYTES,
+	"KV slot is [K: 1 x 128][V: 1 x 128] bf16");
+_Static_assert(INK2_LOGICAL_LAYERS == SPARK_INKLING2_SMALL_TP16_STAGE_LAYERS,
+	"non-looped small uses 48 KV and conv layers");
 
-SPARK_GPU_STAGE_DEFINE_INTERFACE(SparkInkling2SmallTp16StageModel, INK2_TAG, INK2_NAME, "official", Ink2Open, Ink2Step, Ink2StepBegin,
+SPARK_GPU_STAGE_DEFINE_INTERFACE(SparkInkling2SmallTp16StageModel, INK2_TAG, INK2_NAME, "official", Ink2Open,
+	Ink2Step, Ink2StepBegin,
 	Ink2StepLayer, Ink2StepEnd, Inkling2Frame, .lane = 0, .keep_rows = Ink2KeepRows, .tap_plan = Ink2TapPlan)

@@ -8,8 +8,10 @@
 #error "GLM53_FLASH_TP_DEGREE must name the rank count of this build: 16, 4 or 1"
 #endif
 
-G5N_STATIC_ASSERT(G5N_KV_SLOT_BYTES == SPARK_GLM53_FLASH_TP16_STAGE_KV_SLOT_BYTES, "a latent slot is the 512-element normed kv_a row");
-G5N_STATIC_ASSERT(G5N_INDEX_KV_SLOT_BYTES == SPARK_GLM53_FLASH_TP16_STAGE_INDEX_SLOT_BYTES, "an index slot is key | compress gate | 1.0");
+G5N_STATIC_ASSERT(G5N_KV_SLOT_BYTES == SPARK_GLM53_FLASH_TP16_STAGE_KV_SLOT_BYTES,
+	"a latent slot is the 512-element normed kv_a row");
+G5N_STATIC_ASSERT(G5N_INDEX_KV_SLOT_BYTES == SPARK_GLM53_FLASH_TP16_STAGE_INDEX_SLOT_BYTES,
+	"an index slot is key | compress gate | 1.0");
 
 #ifdef SAGE21_FLASH
 static const Glm5NextConfig kGlm53FlashConfig = {
@@ -23,12 +25,13 @@ static const Glm5NextConfig kGlm53FlashConfig = {
 };
 #endif
 
-static SparkStatus Glm53FlashOpen(const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)
+static SparkStatus Glm53FlashOpen(const SparkStageRunnerModelOpen *request, void **model,
+	SparkStageRunnerModelGeometry *geometry)
 {
 	return Glm5NextOpenWith(&kGlm53FlashConfig, request, model, geometry);
 }
 
-const SparkStageRunnerModelInterface *SparkGlm53FlashTp16StageModel(void)
+const SparkStageRunnerModelInterface *SparkGlm53FlashModel(void)
 {
 	static const SparkStageRunnerModelInterface iface =
 	{

@@ -1,26 +1,30 @@
 #include "sparkpipe/spark_muse_spark_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(MUSE_SPARK_TP16_CONTRACT_SHA256) || !defined(MUSE_SPARK_ADAPTER_ID) || !defined(MUSE_SPARK_MODULE_TAG)
+#if !defined(MUSE_SPARK_TP16_CONTRACT_SHA256) || !defined(MUSE_SPARK_ADAPTER_ID) || \
+	!defined(MUSE_SPARK_MODULE_TAG)
 #error "MUSE_SPARK_TP16_CONTRACT_SHA256, MUSE_SPARK_ADAPTER_ID and MUSE_SPARK_MODULE_TAG must name this build"
 #endif
 
-static void MuseSparkTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void MuseSparkKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
-	const uint64_t page_bytes = (uint64_t)SPARK_MUSE_SPARK_TP16_STAGE_PAGE_SLOTS * SPARK_MUSE_SPARK_TP16_STAGE_SLOT_BYTES;
+	const uint64_t page_bytes = (uint64_t)SPARK_MUSE_SPARK_TP16_STAGE_PAGE_SLOTS *
+		SPARK_MUSE_SPARK_TP16_STAGE_SLOT_BYTES;
 	SparkStageKvInitFull(kv, tp_rank, tp_degree, page_bytes,
 		SPARK_MUSE_SPARK_TP16_STAGE_SLIDING_LAYERS,
 		SPARK_MUSE_SPARK_TP16_STAGE_LOCAL_KV_HEADS,
 		SPARK_MUSE_SPARK_TP16_STAGE_HEAD_DIM,
 		SPARK_MUSE_SPARK_TP16_STAGE_HEAD_DIM);
 	SparkStageKvSetShard(kv, 1u, 0u, 1u);
-	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, page_bytes, SPARK_MUSE_SPARK_TP16_STAGE_FULL_LAYERS);
+	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, page_bytes,
+		SPARK_MUSE_SPARK_TP16_STAGE_FULL_LAYERS);
 }
 
-static uint32_t MuseSparkTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t MuseSparkCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
-	return SparkStageCollectiveWidthRows(rows, SPARK_MUSE_SPARK_TP16_STAGE_HIDDEN, SPARK_MUSE_SPARK_TP16_STAGE_HIDDEN);
+	return SparkStageCollectiveWidthRows(rows, SPARK_MUSE_SPARK_TP16_STAGE_HIDDEN,
+		SPARK_MUSE_SPARK_TP16_STAGE_HIDDEN);
 }
 
 static const SparkStageServingModel MuseSparkTp16StageServing =
@@ -43,8 +47,8 @@ static const SparkStageServingModel MuseSparkTp16StageServing =
 	.tree_slot_grain = 1u,
 	.cache_block_token_count = SPARK_MUSE_SPARK_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = MuseSparkTp16ServingKvLayout,
-	.collective_sequences = MuseSparkTp16ServingCollectiveSequences,
+	.kv_layout = MuseSparkKvLayout,
+	.collective_sequences = MuseSparkCollectiveSeqs,
 };
 
 SPARK_STAGE_SERVING_EXPORT(MuseSparkTp16StageServing)

@@ -21,7 +21,7 @@ static const MimoConfig kMimo26FlashConfig =
 
 MIMO_DEFINE_STAGE(kMimo26Flash, kMimo26FlashConfig, "sparkpipe_mimo26_flash", "mimo-v2.6-flash", Mimo26FlashOpen);
 
-const SparkStageRunnerModelInterface *SparkMimo26FlashTp16StageModel(void)
+const SparkStageRunnerModelInterface *SparkMimoFlashModel(void)
 {
 	return &kMimo26Flash_iface;
 }

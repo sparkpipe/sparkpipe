@@ -51,9 +51,16 @@ typedef struct SparkNemotronHMtpVerifyResult {
 const SparkStageRunnerModelInterface *SparkNemotronHStageModel(void);
 SparkStatus SparkNemotronHMtpDraft(void *model, const SparkNemotronHMtpDraftRequest *request,
     SparkNemotronHMtpDraftResult *result, void *queue);
-SparkStatus SparkNemotronHMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position,
-    const uint32_t *draft_tokens,
-	const uint32_t *target_tokens, uint32_t draft_count, SparkNemotronHMtpVerifyResult *result);
+typedef struct SparkNemotronHMtpVerifyRequest {
+	uint32_t sequence_slot;
+	uint32_t anchor_position;
+	const uint32_t *draft_tokens;
+	const uint32_t *target_tokens;
+	uint32_t draft_count;
+} SparkNemotronHMtpVerifyRequest;
+
+SparkStatus SparkNemotronHMtpVerify(void *model, const SparkNemotronHMtpVerifyRequest *request,
+	SparkNemotronHMtpVerifyResult *result);
 SparkStatus SparkNemotronHMtpReset(void *model, uint32_t sequence_slot, void *queue);
 
 #ifdef __cplusplus

@@ -30,7 +30,8 @@ extern "C" {
     SPARK_MIMO26_PRO_TP16_STAGE_HEAD_DIM + SPARK_MIMO26_PRO_TP16_STAGE_FULL_KV_HEADS * \
     (SPARK_MIMO26_PRO_TP16_STAGE_HEAD_DIM + SPARK_MIMO26_PRO_TP16_STAGE_VALUE_DIM))
 
-const SparkStageRunnerModelInterface *SparkMimo26ProTp16StageModel(void);
+const SparkStageRunnerModelInterface *SparkMimoProModel(void);
+#define SparkMimo26ProTp16StageModel SparkMimoProModel
 
 #ifdef __cplusplus
 }

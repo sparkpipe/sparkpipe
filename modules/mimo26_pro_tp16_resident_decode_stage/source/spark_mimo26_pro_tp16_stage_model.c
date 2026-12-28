@@ -21,7 +21,7 @@ static const MimoConfig kMimo26ProConfig =
 
 MIMO_DEFINE_STAGE(kMimo26Pro, kMimo26ProConfig, "sparkpipe_mimo26_pro", "mimo-v2.6-pro", Mimo26ProOpen);
 
-const SparkStageRunnerModelInterface *SparkMimo26ProTp16StageModel(void)
+const SparkStageRunnerModelInterface *SparkMimoProModel(void)
 {
 	return &kMimo26Pro_iface;
 }

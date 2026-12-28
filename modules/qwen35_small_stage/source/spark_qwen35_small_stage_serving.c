@@ -33,24 +33,32 @@
 #define QWEN35_SMALL_KV_SLOT_BYTES (QWEN35_SMALL_KV_HEADS * QWEN35_SMALL_HEAD_DIM * 4u)
 #define QWEN35_SMALL_QKV_WIDTH (2u * (QWEN35_SMALL_HEADS + QWEN35_SMALL_KV_HEADS) * QWEN35_SMALL_HEAD_DIM)
 
-static void Qwen35SmallServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Qwen35KvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
-	SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_DEVICE_RUNNER_PAGE_SLOTS * QWEN35_SMALL_KV_SLOT_BYTES,
+	SparkStageKvInitFull(kv, tp_rank, tp_degree,
+		(uint64_t)SPARK_DEVICE_RUNNER_PAGE_SLOTS * QWEN35_SMALL_KV_SLOT_BYTES,
 		QWEN35_SMALL_LAYERS / 4u, QWEN35_SMALL_KV_HEADS, QWEN35_SMALL_HEAD_DIM, QWEN35_SMALL_HEAD_DIM);
 }
 
-static uint32_t Qwen35SmallServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
-{ (void)tp_degree; return SparkStageCollectiveWidthRows(rows, QWEN35_SMALL_QKV_WIDTH, QWEN35_SMALL_HIDDEN); }
+static uint32_t Qwen35CollectiveSeqs(uint32_t rows, uint32_t tp_degree)
+{ (void)tp_degree;
+	return SparkStageCollectiveWidthRows(rows, QWEN35_SMALL_QKV_WIDTH, QWEN35_SMALL_HIDDEN); }
 
 static const SparkStageServingModel Qwen35SmallStageServing =
 {
-	.adapter_id = QWEN35_SMALL_ADAPTER_ID, .model_id = QWEN35_SMALL_MODEL_ID, .model_revision = QWEN35_SMALL_ADAPTER_ID,
-	.program = QWEN35_SMALL_PROGRAM, .contract_sha256 = QWEN35_SMALL_CONTRACT_SHA256, .module_tag = QWEN35_SMALL_PROGRAM "_stage",
-	.runner_model = QWEN35_SMALL_RUNNER_MODEL, .tp_degree = 1u, .layer_count = QWEN35_SMALL_LAYERS, .hidden = QWEN35_SMALL_HIDDEN,
-	.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16, .expert_weight_codec = SPARK_WEIGHT_CODEC_BF16, .max_rows = 2048u,
+	.adapter_id = QWEN35_SMALL_ADAPTER_ID, .model_id = QWEN35_SMALL_MODEL_ID,
+		.model_revision = QWEN35_SMALL_ADAPTER_ID,
+	.program = QWEN35_SMALL_PROGRAM, .contract_sha256 = QWEN35_SMALL_CONTRACT_SHA256,
+		.module_tag = QWEN35_SMALL_PROGRAM "_stage",
+	.runner_model = QWEN35_SMALL_RUNNER_MODEL, .tp_degree = 1u, .layer_count = QWEN35_SMALL_LAYERS,
+		.hidden = QWEN35_SMALL_HIDDEN,
+	.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16, .expert_weight_codec = SPARK_WEIGHT_CODEC_BF16,
+		.max_rows = 2048u,
 	.verify_rows = SPARK_DEVICE_STAGE_VERIFY_ROWS, .tree_slot_grain = SPARK_DEVICE_RUNNER_TREE_SLOT_GRAIN,
-	.speculative_tokens = SPARK_DEVICE_STAGE_VERIFY_ROWS - 1u, .cache_block_token_count = SPARK_DEVICE_RUNNER_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 16384u, .kv_layout = Qwen35SmallServingKvLayout, .collective_sequences = Qwen35SmallServingCollectiveSequences,
+	.speculative_tokens = SPARK_DEVICE_STAGE_VERIFY_ROWS - 1u,
+		.cache_block_token_count = SPARK_DEVICE_RUNNER_PAGE_SLOTS,
+	.cache_checkpoint_token_count = 16384u, .kv_layout = Qwen35KvLayout,
+		.collective_sequences = Qwen35CollectiveSeqs,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Qwen35SmallStageServing)

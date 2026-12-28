@@ -7,10 +7,12 @@
 
 static const LingConfig kSolarOpen2Cfg =
 {
-	.tp_degree = SOLAR_OPEN2_TP_DEGREE, .hidden = SPARK_SOLAR_OPEN2_TP16_STAGE_HIDDEN, .layers = SPARK_SOLAR_OPEN2_TP16_STAGE_LAYERS,
+	.tp_degree = SOLAR_OPEN2_TP_DEGREE, .hidden = SPARK_SOLAR_OPEN2_TP16_STAGE_HIDDEN,
+		.layers = SPARK_SOLAR_OPEN2_TP16_STAGE_LAYERS,
 	.vocab = 196608u, .period = SPARK_SOLAR_OPEN2_TP16_STAGE_PERIOD, .phase = 0u, .dense_layers = 0u,
 	.kda_heads = 64u, .kda_dim = 128u, .kda_rank = 128u, .conv = 4u,
-	.gqa_heads = SPARK_SOLAR_OPEN2_TP16_STAGE_HEADS, .gqa_kv_heads = SPARK_SOLAR_OPEN2_TP16_STAGE_KV_HEADS, .gqa_head_dim = SPARK_SOLAR_OPEN2_TP16_STAGE_HEAD_DIM,
+	.gqa_heads = SPARK_SOLAR_OPEN2_TP16_STAGE_HEADS, .gqa_kv_heads = SPARK_SOLAR_OPEN2_TP16_STAGE_KV_HEADS,
+		.gqa_head_dim = SPARK_SOLAR_OPEN2_TP16_STAGE_HEAD_DIM,
 	.experts = 320u, .local_experts = 320u, .top_k = 8u, .groups = 1u, .topk_groups = 1u,
 	.moe_inter = 1280u / SOLAR_OPEN2_TP_DEGREE,
 	.shared_rows = (1280u / SOLAR_OPEN2_TP_DEGREE + 63u) / 64u * 64u,

@@ -49,13 +49,24 @@ typedef struct SparkStep5MtpVerifyResult {
 	uint32_t next_position;
 } SparkStep5MtpVerifyResult;
 
-const SparkStageRunnerModelInterface *SparkStep5PreviewStageModel(void);
-SparkStatus SparkStep5PreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request,
-    SparkStep5MtpDraftResult *result, void *queue);
-SparkStatus SparkStep5PreviewMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position,
-    const uint32_t *draft_tokens,
-	const uint32_t *target_tokens, uint32_t draft_count, SparkStep5MtpVerifyResult *result);
-SparkStatus SparkStep5PreviewMtpReset(void *model, uint32_t sequence_slot, void *queue);
+const SparkStageRunnerModelInterface *SparkStep5StageModel(void);
+#define SparkStep5PreviewStageModel SparkStep5StageModel
+typedef struct SparkStep5MtpVerifyRequest {
+	uint32_t sequence_slot;
+	uint32_t anchor_position;
+	const uint32_t *draft_tokens;
+	const uint32_t *target_tokens;
+	uint32_t draft_count;
+} SparkStep5MtpVerifyRequest;
+
+SparkStatus SparkStep5MtpDraft(void *model, const SparkStep5MtpDraftRequest *request,
+	SparkStep5MtpDraftResult *result, void *queue);
+SparkStatus SparkStep5MtpVerify(void *model, const SparkStep5MtpVerifyRequest *request,
+	SparkStep5MtpVerifyResult *result);
+SparkStatus SparkStep5MtpReset(void *model, uint32_t sequence_slot, void *queue);
+#define SparkStep5PreviewMtpDraft SparkStep5MtpDraft
+#define SparkStep5PreviewMtpVerify SparkStep5MtpVerify
+#define SparkStep5PreviewMtpReset SparkStep5MtpReset
 
 #ifdef __cplusplus
 }
