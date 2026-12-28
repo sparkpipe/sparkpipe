@@ -5,33 +5,11 @@
 
 typedef struct SpGc4Cfg
 {
-	uint32_t hidden;
-	uint32_t layers;
-	uint32_t vocab;
-	uint32_t heads;
-	uint32_t dense_layers;
-	uint32_t dense_inter;
-	uint32_t moe_inter;
-	uint32_t experts;
-	uint32_t top_k;
-	uint32_t q_lora;
-	uint32_t kv_lora;
-	uint32_t qk_nope;
-	uint32_t qk_rope;
-	uint32_t v_dim;
-	uint32_t idx_heads;
-	uint32_t idx_dim;
-	uint32_t idx_topk;
-	uint32_t gdn_k_heads;
-	uint32_t gdn_v_heads;
-	uint32_t gdn_k_dim;
-	uint32_t gdn_v_dim;
-	uint32_t gdn_conv;
-	uint32_t mtp_layers;
-	float rms_eps;
-	float softcap;
-	float rope_theta;
-	float gdn_gate_scale;
+	uint32_t hidden, layers, vocab, heads, dense_layers, dense_inter;
+	uint32_t moe_inter, experts, top_k, q_lora, kv_lora, qk_nope, qk_rope;
+	uint32_t v_dim, idx_heads, idx_dim, idx_topk, mtp_layers;
+	uint32_t gdn_k_heads, gdn_v_heads, gdn_k_dim, gdn_v_dim, gdn_conv;
+	float rms_eps, softcap, rope_theta, gdn_gate_scale;
 } SpGc4Cfg;
 
 typedef struct Gc4Ctx
@@ -47,36 +25,21 @@ typedef struct Gc4Ctx
 
 typedef struct Gc4LinSpec
 {
-	const char *pfx;
-	const char *dst;
-	uint32_t tot_r;
-	uint32_t tot_c;
-	uint32_t r0;
-	uint32_t nr;
-	uint32_t c0;
-	uint32_t nc;
+	const char *pfx, *dst;
+	uint32_t tot_r, tot_c, r0, nr, c0, nc;
 } Gc4LinSpec;
 
 typedef struct Gc4GateSpec
 {
-	const char *g_src;
-	const char *u_src;
-	const char *dst;
-	uint32_t tot_r;
-	uint32_t cols;
-	uint32_t r0;
-	uint32_t nr;
+	const char *g_src, *u_src, *dst;
+	uint32_t tot_r, cols, r0, nr;
 } Gc4GateSpec;
 
 typedef struct Gc4ExpSpec
 {
 	uint32_t layer;
-	const char *part;
-	const char *dst;
-	uint32_t exp0;
-	uint32_t local_e;
-	uint32_t out_d;
-	uint32_t in_d;
+	const char *part, *dst;
+	uint32_t exp0, local_e, out_d, in_d;
 } Gc4ExpSpec;
 
 typedef struct Gc4PackArgs
@@ -186,11 +149,11 @@ static bool gc_cfg_moe_bounds_ok(const SpGc4Cfg *c)
 
 static bool gc4_cfg_bounds_ok(const SpGc4Cfg *c)
 {
-	const uint64_t qk = (uint64_t)c->qk_nope + c->qk_rope;
-	const uint64_t slot = (uint64_t)c->kv_lora + c->qk_rope;
-	const uint64_t rep = c->gdn_v_heads / c->gdn_k_heads;
-	const uint64_t grp_r = 2ull * c->gdn_k_dim + 2ull * rep * c->gdn_v_dim;
-	const uint64_t tot_r = grp_r <= UINT32_MAX
+	uint64_t qk = (uint64_t)c->qk_nope + c->qk_rope;
+	uint64_t slot = (uint64_t)c->kv_lora + c->qk_rope;
+	uint64_t rep = c->gdn_v_heads / c->gdn_k_heads;
+	uint64_t grp_r = 2ull * c->gdn_k_dim + 2ull * rep * c->gdn_v_dim;
+	uint64_t tot_r = grp_r <= UINT32_MAX
 		? (uint64_t)c->gdn_k_heads * grp_r : (uint64_t)UINT32_MAX + 1u;
 	if (2ull * c->hidden > UINT32_MAX ||
 		c->hidden > UINT32_MAX - SP_FP8_E4M3_GROUP ||
@@ -250,7 +213,7 @@ static bool gc4_parse_cfg(const char *source_dir, SpGc4Cfg *c)
 	SparkJsonDocumentReset(&doc);
 	if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK)
 		return false;
-	const int32_t root = SparkJsonGetRootToken(&doc);
+	int32_t root = SparkJsonGetRootToken(&doc);
 	bool ok = gc4_cfg_u32(&doc, root, c);
 	ok = ok && SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps);
 	ok = ok && SpR1JsonF32(&doc, root, "final_logit_softcapping", &c->softcap);
@@ -265,10 +228,10 @@ static bool gc4_parse_cfg(const char *source_dir, SpGc4Cfg *c)
 
 static bool gc4_emit_yarn(SpRankWriter *w, const SpGc4Cfg *c)
 {
-	const uint32_t half = c->qk_rope / 2u;
+	uint32_t half = c->qk_rope / 2u;
 	float inv_buf[64];
 	uint32_t sh[1] = { half };
-	const bool ok = SpComputeYarnInvFreq(c->qk_rope, (double)c->rope_theta,
+	bool ok = SpComputeYarnInvFreq(c->qk_rope, (double)c->rope_theta,
 		SPARK_GIGACHAT4_MODEL_YARN_ORIG, SPARK_GIGACHAT4_MODEL_YARN_FACTOR,
 		SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST,
 		SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW, false, inv_buf);
@@ -283,9 +246,8 @@ static bool gc4_emit_norm(const Gc4Ctx *ctx, const char *src_pfx,
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s, sizeof(s), "%s.weight", src_pfx);
 	snprintf(d, sizeof(d), "%s.weight", dst_pfx);
-	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, dim, 1u, 0, dim, true)) {
+	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d, dim, 1u, 0, dim, true))
 		return false;
-	}
 	snprintf(s, sizeof(s), "%s.gate_up_projection.weight", src_pfx);
 	snprintf(d, sizeof(d), "%s.gate_up", dst_pfx);
 	if (!SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s, d,
@@ -307,12 +269,12 @@ static bool gc4_emit_lin(const Gc4Ctx *ctx, const Gc4LinSpec *sp)
 			sp->tot_r, sp->tot_c, sp->r0, sp->nr, sp->c0, sp->nc);
 	}
 	snprintf(wn, sizeof(wn), "%s.weight", sp->pfx);
-	if (sp->r0 == 0 && sp->nr == sp->tot_r &&
-		(sp->c0 != 0u || sp->nc != sp->tot_c)) {
+	if (!sp->r0 && sp->nr == sp->tot_r &&
+		(sp->c0 || sp->nc != sp->tot_c)) {
 		return SpR1EmitBf16Cols(ctx->w, ctx->ckpt, wn, sp->dst,
 			sp->tot_r, sp->tot_c, sp->c0, sp->nc);
 	}
-	if (sp->c0 == 0 && sp->nc == sp->tot_c) {
+	if (!sp->c0 && sp->nc == sp->tot_c) {
 		return SpR1EmitBf16Rows(ctx->w, ctx->ckpt, wn, sp->dst,
 			sp->tot_r, sp->tot_c, sp->r0, sp->nr, false);
 	}
@@ -321,14 +283,13 @@ static bool gc4_emit_lin(const Gc4Ctx *ctx, const Gc4LinSpec *sp)
 
 static bool gc4_emit_gate_up(const Gc4Ctx *ctx, const Gc4GateSpec *sp)
 {
-	if ((uint64_t)sp->nr > UINT32_MAX / 2u) {
+	if ((uint64_t)sp->nr > UINT32_MAX / 2u)
 		return false;
-	}
-	if (sp->cols != 0u &&
+	if (sp->cols &&
 		2ull * sp->nr > SIZE_MAX / sizeof(uint16_t) / sp->cols) {
 		return false;
 	}
-	const size_t bytes = (size_t)2u * sp->nr * sp->cols * sizeof(uint16_t);
+	size_t bytes = (size_t)2u * sp->nr * sp->cols * sizeof(uint16_t);
 	uint16_t *buf = (uint16_t *)gc4_alloc(bytes);
 	uint32_t sh[2] = { 2u * sp->nr, sp->cols };
 	bool ok = buf != 0;
@@ -345,14 +306,14 @@ static bool gc4_emit_gate_up(const Gc4Ctx *ctx, const Gc4GateSpec *sp)
 static bool gc4_emit_lin_ext(SpRankWriter *w, const SpCheckpoint *ckpt,
 	bool is_fp8, const Gc4LinSpec *sp)
 {
-	const Gc4Ctx ctx = { w, ckpt, 0, 0, 1u, is_fp8, 0u };
+	Gc4Ctx ctx = { w, ckpt, 0, 0, 1u, is_fp8, 0u };
 	return gc4_emit_lin(&ctx, sp);
 }
 
 static bool gc4_emit_gate_ext(SpRankWriter *w, const SpCheckpoint *ckpt,
 	const Gc4GateSpec *sp)
 {
-	const Gc4Ctx ctx = { w, ckpt, 0, 0, 1u, false, 0u };
+	Gc4Ctx ctx = { w, ckpt, 0, 0, 1u, false, 0u };
 	return gc4_emit_gate_up(&ctx, sp);
 }
 
@@ -389,12 +350,12 @@ static bool gc4_l_hrows(const Gc4Ctx *ctx, uint32_t l, const char *sp,
 static bool gc4_l_full_lin(const Gc4Ctx *ctx, uint32_t l, const char *sp,
 	const char *dp, uint32_t r)
 {
-	const uint32_t col = dp[0] == 'i' ? ctx->cfg->q_lora : ctx->cfg->hidden;
+	uint32_t col = dp[0] == 'i' ? ctx->cfg->q_lora : ctx->cfg->hidden;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s, sizeof(s), "model.layers.%u.%s", l, sp);
 	snprintf(d, sizeof(d), "layers.%u.%s", l, dp);
-	const Gc4LinSpec spec = { s, d, r, col, 0, r, 0, col };
+	Gc4LinSpec spec = { s, d, r, col, 0, r, 0, col };
 	return gc4_emit_lin(ctx, &spec);
 }
 
@@ -416,17 +377,17 @@ static bool gc4_emit_indexer(const Gc4Ctx *ctx, uint32_t l)
 static bool gc4_emit_attn_qkv(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t lh = c->heads / ctx->tp;
-	const uint32_t h0 = ctx->rank * lh;
-	const uint32_t qk = c->qk_nope + c->qk_rope;
-	const uint32_t slot = c->kv_lora + c->qk_rope;
+	uint32_t lh = c->heads / ctx->tp;
+	uint32_t h0 = ctx->rank * lh;
+	uint32_t qk = c->qk_nope + c->qk_rope;
+	uint32_t slot = c->kv_lora + c->qk_rope;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	bool ok = gc4_l_full_lin(ctx, l, "self_attn.q_a_proj", "attn_q_a", c->q_lora);
 	ok = ok && gc4_l_norm(ctx, l, "self_attn.q_a_layernorm", "attn_q_a_norm", c->q_lora);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.q_b_proj", l);
 	snprintf(d, sizeof(d), "layers.%u.attn_q_b", l);
-	const Gc4LinSpec qb = { s, d, c->heads * qk, c->q_lora, h0 * qk, lh * qk, 0, c->q_lora };
+	Gc4LinSpec qb = { s, d, c->heads * qk, c->q_lora, h0 * qk, lh * qk, 0, c->q_lora };
 	ok = ok && gc4_emit_lin(ctx, &qb);
 	ok = ok && gc4_l_full_lin(ctx, l, "self_attn.kv_a_proj_with_mqa", "attn_kv_a", slot);
 	return ok && gc4_l_norm(ctx, l, "self_attn.kv_a_layernorm", "attn_kv_a_norm", c->kv_lora);
@@ -435,9 +396,9 @@ static bool gc4_emit_attn_qkv(const Gc4Ctx *ctx, uint32_t l)
 static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t lh = c->heads / ctx->tp;
-	const uint32_t h0 = ctx->rank * lh;
+	uint32_t h = c->hidden;
+	uint32_t lh = c->heads / ctx->tp;
+	uint32_t h0 = ctx->rank * lh;
 	char s[SP_NAME_CAP];
 	char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	char d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
@@ -453,21 +414,21 @@ static bool gc4_emit_full_attn(const Gc4Ctx *ctx, uint32_t l)
 		c->heads * c->v_dim, h, h0 * c->v_dim, lh * c->v_dim, false);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.o_proj", l);
 	snprintf(d1, sizeof(d1), "layers.%u.attn_out", l);
-	const Gc4LinSpec ao = { s, d1, h, c->heads * c->v_dim, 0, h, h0 * c->v_dim, lh * c->v_dim };
+	Gc4LinSpec ao = { s, d1, h, c->heads * c->v_dim, 0, h, h0 * c->v_dim, lh * c->v_dim };
 	return ok && gc4_emit_lin(ctx, &ao) && gc4_emit_indexer(ctx, l);
 }
 
 static bool gc4_emit_gdn_attn(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t nv_loc = c->gdn_v_heads / ctx->tp;
-	const uint32_t v0 = ctx->rank * nv_loc;
+	uint32_t nv_loc = c->gdn_v_heads / ctx->tp;
+	uint32_t v0 = ctx->rank * nv_loc;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	bool ok = g_emit_qkvz(ctx, l) && g_emit_misc(ctx, l);
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.out_proj", l);
 	snprintf(d, sizeof(d), "layers.%u.gdn_out", l);
-	const Gc4LinSpec go = {
+	Gc4LinSpec go = {
 		s, d, c->hidden, c->gdn_v_heads * c->gdn_v_dim,
 		0, c->hidden, v0 * c->gdn_v_dim, nv_loc * c->gdn_v_dim
 	};
@@ -477,14 +438,14 @@ static bool gc4_emit_gdn_attn(const Gc4Ctx *ctx, uint32_t l)
 static bool gc4_emit_dense_ffn(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t dr = c->dense_inter / ctx->tp;
+	uint32_t dr = c->dense_inter / ctx->tp;
 	char s1[SP_NAME_CAP];
 	char s2[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate_proj.weight", l);
 	snprintf(s2, sizeof(s2), "model.layers.%u.mlp.up_proj.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.ffn_gate_up", l);
-	const Gc4GateSpec gu = { s1, s2, d, c->dense_inter, c->hidden, ctx->rank * dr, dr };
+	Gc4GateSpec gu = { s1, s2, d, c->dense_inter, c->hidden, ctx->rank * dr, dr };
 	bool ok = gc4_emit_gate_up(ctx, &gu);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.ffn_down", l);
@@ -495,8 +456,8 @@ static bool gc4_emit_dense_ffn(const Gc4Ctx *ctx, uint32_t l)
 static bool gc4_emit_moe_shared(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t sr = c->moe_inter / ctx->tp;
+	uint32_t h = c->hidden;
+	uint32_t sr = c->moe_inter / ctx->tp;
 	char s1[SP_NAME_CAP];
 	char s2[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
@@ -507,7 +468,7 @@ static bool gc4_emit_moe_shared(const Gc4Ctx *ctx, uint32_t l)
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts.gate_proj.weight", l);
 	snprintf(s2, sizeof(s2), "model.layers.%u.mlp.shared_experts.up_proj.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.shared_gate_up", l);
-	const Gc4GateSpec gu = { s1, s2, d, c->moe_inter, h, ctx->rank * sr, sr };
+	Gc4GateSpec gu = { s1, s2, d, c->moe_inter, h, ctx->rank * sr, sr };
 	ok = ok && gc4_emit_gate_up(ctx, &gu);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts.down_proj.weight", l);
 	snprintf(d, sizeof(d), "layers.%u.shared_down", l);
@@ -518,8 +479,8 @@ static bool gc4_emit_moe_shared(const Gc4Ctx *ctx, uint32_t l)
 static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t le = c->experts / ctx->tp;
-	const uint32_t e0 = ctx->rank * le;
+	uint32_t le = c->experts / ctx->tp;
+	uint32_t e0 = ctx->rank * le;
 	const struct {
 		const char *p;
 		const char *n;
@@ -533,7 +494,7 @@ static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 	bool ok = gc4_emit_moe_shared(ctx, l);
 	for (uint32_t i = 0; ok && i < 3u; ++i) {
 		snprintf(d, sizeof(d), "layers.%u.%s", l, ex[i].n);
-		const Gc4ExpSpec sp = {
+		Gc4ExpSpec sp = {
 			l, ex[i].p, d, e0, le,
 			ex[i].rev ? c->hidden : c->moe_inter,
 			ex[i].rev ? c->moe_inter : c->hidden
@@ -545,7 +506,7 @@ static bool gc4_emit_moe_ffn(const Gc4Ctx *ctx, uint32_t l)
 
 static bool gc4_emit_layer(const Gc4Ctx *ctx, uint32_t l)
 {
-	const uint32_t h = ctx->cfg->hidden;
+	uint32_t h = ctx->cfg->hidden;
 	bool ok = gc4_l_norm(ctx, l, "input_layernorm", "input_norm", h) &&
 		gc4_l_norm(ctx, l, "post_self_attn_layernorm", "post_attn_norm", h);
 	ok = ok && gc4_l_norm(ctx, l, "post_attention_layernorm", "pre_mlp_norm", h) &&
@@ -566,11 +527,11 @@ static const char *gc4_codec_tag(bool is_fp8, uint32_t exp_codec)
 static bool gc4_finalize_rank(SpRankWriter *w, const SpGc4Cfg *c,
 	const Gc4PackArgs *a, uint32_t rank)
 {
-	const uint32_t tp = a->tp;
-	const uint32_t vr = c->vocab / tp;
-	const uint32_t le = c->experts / tp;
-	const uint32_t full_l = c->layers / SPARK_GIGACHAT4_MODEL_FULL_PERIOD;
-	const uint32_t gdn_l = c->layers - full_l;
+	uint32_t tp = a->tp;
+	uint32_t vr = c->vocab / tp;
+	uint32_t le = c->experts / tp;
+	uint32_t full_l = c->layers / SPARK_GIGACHAT4_MODEL_FULL_PERIOD;
+	uint32_t gdn_l = c->layers - full_l;
 	char cfg[1024];
 	snprintf(cfg, sizeof(cfg),
 		"{\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":%u,\"layers\":%u,\"full_layers\":%u,\"gdn_layers\":%u,"
@@ -590,8 +551,8 @@ static bool gc4_finalize_rank(SpRankWriter *w, const SpGc4Cfg *c,
 static bool gc4_pack_rank(const SpCheckpoint *ckpt, const SpGc4Cfg *c,
 	const Gc4PackArgs *a, uint32_t rank)
 {
-	const uint32_t tp = a->tp;
-	const uint32_t vr = c->vocab / tp;
+	uint32_t tp = a->tp;
+	uint32_t vr = c->vocab / tp;
 	const char *tag = gc4_codec_tag(a->is_fp8, a->exp_codec);
 	SpRankWriter w = {0};
 	snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp",
@@ -600,7 +561,7 @@ static bool gc4_pack_rank(const SpCheckpoint *ckpt, const SpGc4Cfg *c,
 	w.payload_fp = fopen(w.payload_path, "wb");
 	if (!w.payload_fp)
 		return false;
-	const Gc4Ctx ctx = { &w, ckpt, c, rank, tp, a->is_fp8, a->exp_codec };
+	Gc4Ctx ctx = { &w, ckpt, c, rank, tp, a->is_fp8, a->exp_codec };
 	bool ok = gc4_emit_yarn(&w, c) &&
 		SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
 			c->vocab, c->hidden, rank * vr, vr, false);
@@ -660,8 +621,8 @@ static bool gc4_parse_cli(int32_t argc, char **argv, Gc4PackArgs *a)
 			return false;
 		}
 	}
-	const bool tp_ok = a->tp >= 1u && a->tp <= 16u && (a->tp & (a->tp - 1u)) == 0;
-	const bool req_ok = a->source_dir && a->out_dir && SpIsSafeName(a->pack_name);
+	bool tp_ok = a->tp >= 1u && a->tp <= 16u && (a->tp & (a->tp - 1u)) == 0;
+	bool req_ok = a->source_dir && a->out_dir && SpIsSafeName(a->pack_name);
 	if (!req_ok || !tp_ok || a->only_rank >= (int32_t)a->tp) {
 		fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> "
 			"--out <dir> [--tp 1|2|4|8|16] [--rank R] [--name gigachat4] "
@@ -709,8 +670,8 @@ static int32_t gc4_cmd_pack(int32_t argc, char **argv)
 		SpCheckpointDestroy(&ckpt);
 		return 1;
 	}
-	const uint32_t r_beg = a.only_rank >= 0 ? (uint32_t)a.only_rank : 0u;
-	const uint32_t r_end = a.only_rank >= 0 ? (uint32_t)a.only_rank + 1u : a.tp;
+	uint32_t r_beg = a.only_rank >= 0 ? (uint32_t)a.only_rank : 0u;
+	uint32_t r_end = a.only_rank >= 0 ? (uint32_t)a.only_rank + 1u : a.tp;
 	bool ok = true;
 	for (uint32_t r = r_beg; ok && r < r_end; ++r)
 		ok = gc4_pack_rank(&ckpt, &c, &a, r);
@@ -750,7 +711,7 @@ static bool gc4_parse_mtp_cli(int32_t argc, char **argv, Gc4MtpArgs *a)
 static bool gc4_emit_mtp_norms(const Gc4Ctx *ctx, uint32_t ml)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
+	uint32_t h = c->hidden;
 	const struct {
 		const char *src;
 		const char *dst;
@@ -779,19 +740,19 @@ static bool gc4_mtp_lin(const Gc4Ctx *ctx, uint32_t ml, const char *sp,
 	const char *dp, uint32_t r)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t col = dp[9] == 'q' && dp[11] == 'b' ? c->q_lora : (dp[9] == 'o' ? c->heads * c->v_dim : c->hidden);
+	uint32_t col = dp[9] == 'q' && dp[11] == 'b' ? c->q_lora : (dp[9] == 'o' ? c->heads * c->v_dim : c->hidden);
 	char s[SP_NAME_CAP];
 	snprintf(s, sizeof(s), "model.layers.%u.%s", ml, sp);
-	const Gc4LinSpec spec = { s, dp, r, col, 0, r, 0, col };
+	Gc4LinSpec spec = { s, dp, r, col, 0, r, 0, col };
 	return gc4_emit_lin(ctx, &spec);
 }
 
 static bool gc4_emit_mtp_layers(const Gc4Ctx *ctx, uint32_t ml)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t qk = c->qk_nope + c->qk_rope;
-	const uint32_t vd = c->heads * c->v_dim;
+	uint32_t h = c->hidden;
+	uint32_t qk = c->qk_nope + c->qk_rope;
+	uint32_t vd = c->heads * c->v_dim;
 	char s1[SP_NAME_CAP];
 	char s2[SP_NAME_CAP];
 	bool ok = gc4_mtp_lin(ctx, ml, "self_attn.q_a_proj", "mtp.attn_q_a", c->q_lora) &&
@@ -805,7 +766,7 @@ static bool gc4_emit_mtp_layers(const Gc4Ctx *ctx, uint32_t ml)
 		gc4_mtp_lin(ctx, ml, "self_attn.o_proj", "mtp.attn_out", h);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate_proj.weight", ml);
 	snprintf(s2, sizeof(s2), "model.layers.%u.mlp.up_proj.weight", ml);
-	const Gc4GateSpec gu = { s1, s2, "mtp.ffn_gate_up", c->dense_inter, h, 0, c->dense_inter };
+	Gc4GateSpec gu = { s1, s2, "mtp.ffn_gate_up", c->dense_inter, h, 0, c->dense_inter };
 	ok = ok && gc4_emit_gate_up(ctx, &gu);
 	snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", ml);
 	return ok && SpR1EmitBf16Rows(ctx->w, ctx->ckpt, s1, "mtp.ffn_down", h, c->dense_inter, 0, h, false);
@@ -814,7 +775,7 @@ static bool gc4_emit_mtp_layers(const Gc4Ctx *ctx, uint32_t ml)
 static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
+	uint32_t h = c->hidden;
 	char s1[SP_NAME_CAP];
 	bool ok = gc4_emit_yarn(ctx->w, c);
 	snprintf(s1, sizeof(s1), "model.layers.%u.embed_tokens.weight", ml);
@@ -833,7 +794,7 @@ static bool gc4_emit_mtp_body(const Gc4Ctx *ctx, uint32_t ml)
 
 static bool gc4_mtp_out_path(const Gc4MtpArgs *a, bool is_fp8, SpRankWriter *w)
 {
-	const size_t olen = strlen(a->out_arg);
+	size_t olen = strlen(a->out_arg);
 	if (olen >= 3u && strcmp(a->out_arg + olen - 3u, ".sp") == 0) {
 		snprintf(w->final_path, sizeof(w->final_path), "%s", a->out_arg);
 		return true;
@@ -878,14 +839,14 @@ static int32_t gc4_cmd_mtp(int32_t argc, char **argv)
 	snprintf(probe_name, sizeof(probe_name),
 		"model.layers.%u.self_attn.q_a_proj.weight", c.layers);
 	const SpTensorMeta *probe = SpFindTensor(&ckpt, probe_name);
-	const bool is_fp8 = probe && probe->dtype == SP_DTYPE_F8_E4M3;
+	bool is_fp8 = probe && probe->dtype == SP_DTYPE_F8_E4M3;
 	if (!gc4_mtp_out_path(&a, is_fp8, &w)) {
 		SpCheckpointDestroy(&ckpt);
 		return 1;
 	}
 	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
 	w.payload_fp = fopen(w.payload_path, "wb");
-	const Gc4Ctx ctx = { &w, &ckpt, &c, 0, 1u, is_fp8, 0u };
+	Gc4Ctx ctx = { &w, &ckpt, &c, 0, 1u, is_fp8, 0u };
 	bool ok = w.payload_fp && gc4_emit_mtp_body(&ctx, c.layers) &&
 		gc4_mtp_finalize(&w, &c, is_fp8);
 	if (!ok)

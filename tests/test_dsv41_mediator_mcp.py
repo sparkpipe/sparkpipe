@@ -441,6 +441,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 smcp._OMNI_CLIENT = None
 
                 ext_repo = tpath / "valis_ext"
+                smcp.os.environ["SPARKPIPE_MCP_WORKSPACE_ROOT"] = str(ext_repo)
                 (ext_repo / "df" / "programs").mkdir(parents=True)
                 for idx in range(24):
                     (ext_repo / "df" / "programs" / f"contract_{idx}.c").write_text(
@@ -507,7 +508,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 bridge = sob.OmniBridgeClient(urls=[f"http://127.0.0.1:{port}/mcp"], token="tok1", db_path=tpath / "mc.db")
                 b_out = bridge.batch_store.batch_check_and_upsert({
                     "scope": "valis-test",
-                    "repo_sha": "6c3688e9",
+                    "repo_sha": "6c3688e909de5496f979e3ad04643f275994fb00",
                     "upsert_completed": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
                     "upsert_dead_ends": [{"signature": "fp_apimeter", "file_path": "df/programs/APIMETER.c", "reason": "row 0 is customer"}],
                     "check_files": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
@@ -530,6 +531,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 self.assertEqual(parsed_off["args"]["payload_text"], "hello")
                 self.assertEqual(bridge.session_id, "omni-sess-99")
         finally:
+            smcp.os.environ.pop("SPARKPIPE_MCP_WORKSPACE_ROOT", None)
             smcp.STATE_DIR, smcp.CONFIG_PATH, smcp.KEYS_DIR, smcp.SESSIONS_DIR = old_state, old_cfg, old_keys, old_sess
             smcp._OMNI_CLIENT = None
             srv.shutdown()
