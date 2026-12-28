@@ -12,15 +12,20 @@ typedef struct SpGc4Cfg
 	float rms_eps, softcap, rope_theta, gdn_gate_scale;
 } SpGc4Cfg;
 
+typedef struct Gc4Workspace
+{
+	uint8_t *base;
+	size_t cap;
+} Gc4Workspace;
+
 typedef struct Gc4Ctx
 {
 	SpRankWriter *w;
 	const SpCheckpoint *ckpt;
 	const SpGc4Cfg *cfg;
-	uint32_t rank;
-	uint32_t tp;
+	Gc4Workspace *ws;
+	uint32_t rank, tp, exp_codec;
 	bool is_fp8;
-	uint32_t exp_codec;
 } Gc4Ctx;
 
 typedef struct Gc4LinSpec
@@ -60,14 +65,31 @@ typedef struct Gc4MtpArgs
 	const char *pack_name;
 } Gc4MtpArgs;
 
-static void *gc4_alloc(size_t bytes)
+static void *gc4_ws_pool(Gc4Workspace *ws, size_t bytes)
 {
-	return malloc(bytes);
+	size_t want = bytes ? ((bytes + 15u) & ~(size_t)15u) : 16u;
+	if (!ws)
+		return 0;
+	if (want > ws->cap) {
+		uint8_t *nb = (uint8_t *)realloc(ws->base, want);
+		if (!nb)
+			return 0;
+		ws->base = nb;
+		ws->cap = want;
+	}
+	return ws->base;
 }
 
-static void gc4_free(void *ptr)
+static void gc4_ws_close(Gc4Workspace *ws, SpRankWriter *w)
 {
-	free(ptr);
+	if (ws) {
+		free(ws->base);
+		*ws = (Gc4Workspace){0};
+	}
+	if (w) {
+		free(w->entries);
+		w->entries = 0;
+	}
 }
 
 static void gc4_cfg_defaults(SpGc4Cfg *c)
@@ -283,37 +305,31 @@ static bool gc4_emit_lin(const Gc4Ctx *ctx, const Gc4LinSpec *sp)
 
 static bool gc4_emit_gate_up(const Gc4Ctx *ctx, const Gc4GateSpec *sp)
 {
-	if ((uint64_t)sp->nr > UINT32_MAX / 2u)
+	if ((uint64_t)sp->nr > UINT32_MAX / 2u ||
+		(sp->cols && 2ull * sp->nr > SIZE_MAX / sizeof(uint16_t) / sp->cols))
 		return false;
-	if (sp->cols &&
-		2ull * sp->nr > SIZE_MAX / sizeof(uint16_t) / sp->cols) {
-		return false;
-	}
 	size_t bytes = (size_t)2u * sp->nr * sp->cols * sizeof(uint16_t);
-	uint16_t *buf = (uint16_t *)gc4_alloc(bytes);
+	uint16_t *buf = (uint16_t *)gc4_ws_pool(ctx->ws, bytes);
 	uint32_t sh[2] = { 2u * sp->nr, sp->cols };
-	bool ok = buf != 0;
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sp->g_src, sp->tot_r, sp->cols,
-		sp->r0, sp->nr, buf);
-	ok = ok && SpR1CopyBf16Rows(ctx->ckpt, sp->u_src, sp->tot_r, sp->cols,
-		sp->r0, sp->nr, buf + (size_t)sp->nr * sp->cols);
-	ok = ok && SpWriterAppendEntry(ctx->w, sp->dst, "bf16", sh, 2u, buf,
-		bytes, false, 0.0f);
-	gc4_free(buf);
-	return ok;
+	return buf &&
+		SpR1CopyBf16Rows(ctx->ckpt, sp->g_src, sp->tot_r, sp->cols, sp->r0, sp->nr, buf) &&
+		SpR1CopyBf16Rows(ctx->ckpt, sp->u_src, sp->tot_r, sp->cols, sp->r0, sp->nr,
+			buf + (size_t)sp->nr * sp->cols) &&
+		SpWriterAppendEntry(ctx->w, sp->dst, "bf16", sh, 2u, buf, bytes, false, 0.0f);
 }
 
 static bool gc4_emit_lin_ext(SpRankWriter *w, const SpCheckpoint *ckpt,
 	bool is_fp8, const Gc4LinSpec *sp)
 {
-	Gc4Ctx ctx = { w, ckpt, 0, 0, 1u, is_fp8, 0u };
+	Gc4Ctx ctx = { w, ckpt, 0, 0, 0u, 1u, 0u, is_fp8 };
 	return gc4_emit_lin(&ctx, sp);
 }
 
 static bool gc4_emit_gate_ext(SpRankWriter *w, const SpCheckpoint *ckpt,
 	const Gc4GateSpec *sp)
 {
-	Gc4Ctx ctx = { w, ckpt, 0, 0, 1u, false, 0u };
+	static Gc4Workspace ext_ws;
+	Gc4Ctx ctx = { w, ckpt, 0, &ext_ws, 0u, 1u, 0u, false };
 	return gc4_emit_gate_up(&ctx, sp);
 }
 
@@ -561,7 +577,8 @@ static bool gc4_pack_rank(const SpCheckpoint *ckpt, const SpGc4Cfg *c,
 	w.payload_fp = fopen(w.payload_path, "wb");
 	if (!w.payload_fp)
 		return false;
-	Gc4Ctx ctx = { &w, ckpt, c, rank, tp, a->is_fp8, a->exp_codec };
+	Gc4Workspace ws = {0};
+	Gc4Ctx ctx = { &w, ckpt, c, &ws, rank, tp, a->exp_codec, a->is_fp8 };
 	bool ok = gc4_emit_yarn(&w, c) &&
 		SpR1EmitBf16Rows(&w, ckpt, "model.embed_tokens.weight", "embed",
 			c->vocab, c->hidden, rank * vr, vr, false);
@@ -574,7 +591,7 @@ static bool gc4_pack_rank(const SpCheckpoint *ckpt, const SpGc4Cfg *c,
 		ok = gc4_finalize_rank(&w, c, a, rank);
 	if (!ok)
 		SpWriterCleanupPayload(&w);
-	gc4_free(w.entries);
+	gc4_ws_close(&ws, &w);
 	return ok;
 }
 
@@ -845,13 +862,14 @@ static int32_t gc4_cmd_mtp(int32_t argc, char **argv)
 		return 1;
 	}
 	snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", w.final_path);
+	Gc4Workspace ws = {0};
 	w.payload_fp = fopen(w.payload_path, "wb");
-	Gc4Ctx ctx = { &w, &ckpt, &c, 0, 1u, is_fp8, 0u };
+	Gc4Ctx ctx = { &w, &ckpt, &c, &ws, 0u, 1u, 0u, is_fp8 };
 	bool ok = w.payload_fp && gc4_emit_mtp_body(&ctx, c.layers) &&
 		gc4_mtp_finalize(&w, &c, is_fp8);
 	if (!ok)
 		SpWriterCleanupPayload(&w);
-	gc4_free(w.entries);
+	gc4_ws_close(&ws, &w);
 	SpCheckpointDestroy(&ckpt);
 	return ok ? 0 : 1;
 }
