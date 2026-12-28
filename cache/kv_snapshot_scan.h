@@ -173,7 +173,7 @@ static SparkStatus kvsnap_open_scan(SparkKvSnapshotStore *s)
 	uint32_t ok[SPARK_KV_SNAPSHOT_SCAN_THREADS], i;
 	SparkStatus st = kvsnap_clean_root(s);
 	if (st != SPARK_STATUS_OK)
-		SPARK_RETURN(st);
+		return st;
 	for (i = 0u; i < SPARK_KV_SNAPSHOT_SCAN_THREADS; i++) {
 		w[i] = (KvSnapScanWork){s, 0u, 0u, i, SPARK_STATUS_OK};
 		ok[i] = !pthread_create(&th[i], 0, kvsnap_scan_worker, &w[i]);

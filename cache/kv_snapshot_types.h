@@ -303,41 +303,14 @@ static void kvsnap_child_unlink(SparkKvSnapshotRuntime *rt, uint32_t idx)
 	e->child_next = SPARK_KV_SNAPSHOT_NO_ENTRY;
 }
 
-static void kvsnap_rehash_live(
-    SparkKvSnapshotIndexEntry *ents,
-    uint32_t old_cap,
-    uint32_t bkts,
-    uint32_t *heads,
-    uint32_t *cheads)
-{
-	uint32_t i, b;
-	for (i = 0u; i < old_cap; i++) {
-		SparkKvSnapshotIndexEntry *e = &ents[i];
-		SparkKvSnapshotKey pk;
-		if (!e->live)
-			continue;
-		b = kvsnap_hash_key(&e->key, bkts);
-		e->hash_next = heads[b];
-		heads[b] = i;
-		e->child_next = SPARK_KV_SNAPSHOT_NO_ENTRY;
-		if (e->parent_tokens) {
-			kvsnap_entry_parent(e, &pk);
-			b = kvsnap_hash_key(&pk, bkts);
-			e->child_next = cheads[b];
-			cheads[b] = i;
-		}
-	}
-}
-
 static SparkStatus kvsnap_open_grow(SparkKvSnapshotRuntime *rt, uint32_t target_cap)
 {
 	SparkKvSnapshotIndexEntry *grown;
-	uint32_t cap, bkts = 1024u, i, *heads, *cheads;
+	SparkKvSnapshotKey pk;
+	uint32_t cap, bkts = 1024u, i, b, *heads, *cheads;
 	if (rt->entry_capacity >= UINT32_MAX / 3u * 2u - 1024u)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	cap = rt->entry_capacity ? rt->entry_capacity + rt->entry_capacity / 2u : 1024u;
-	if (target_cap > cap)
-		cap = target_cap;
+	cap = (uint32_t)SparkMaxU64(target_cap, SparkMaxU64(1024u, rt->entry_capacity + rt->entry_capacity / 2u));
 	while (bkts < cap && bkts <= UINT32_MAX / 2u)
 		bkts += bkts;
 	grown = realloc(rt->entries, cap * sizeof(*grown));
@@ -353,13 +326,25 @@ static SparkStatus kvsnap_open_grow(SparkKvSnapshotRuntime *rt, uint32_t target_
 	}
 	for (i = 0u; i < bkts; i++)
 		heads[i] = cheads[i] = SPARK_KV_SNAPSHOT_NO_ENTRY;
-	for (i = rt->entry_capacity; i < cap; i++) {
-		memset(&grown[i], 0, sizeof(grown[i]));
-		grown[i].hash_next = i + 1u < cap ? i + 1u : rt->free_head;
+	for (i = cap; i > rt->entry_capacity;) {
+		memset(&grown[--i], 0, sizeof(*grown));
+		grown[i].hash_next = rt->free_head;
+		rt->free_head = i;
 	}
-	if (rt->entry_capacity < cap)
-		rt->free_head = rt->entry_capacity;
-	kvsnap_rehash_live(grown, rt->entry_capacity, bkts, heads, cheads);
+	for (i = 0u; i < rt->entry_capacity; i++) {
+		if (!grown[i].live)
+			continue;
+		b = kvsnap_hash_key(&grown[i].key, bkts);
+		grown[i].hash_next = heads[b];
+		heads[b] = i;
+		grown[i].child_next = SPARK_KV_SNAPSHOT_NO_ENTRY;
+		if (grown[i].parent_tokens) {
+			kvsnap_entry_parent(&grown[i], &pk);
+			b = kvsnap_hash_key(&pk, bkts);
+			grown[i].child_next = cheads[b];
+			cheads[b] = i;
+		}
+	}
 	free(rt->buckets);
 	free(rt->child_buckets);
 	rt->buckets = heads;
@@ -388,26 +373,12 @@ static void kvsnap_link_parent(SparkKvSnapshotStore *s, uint32_t idx)
 	s->orphan_count--;
 }
 
-static void kvsnap_adopt_orphans(SparkKvSnapshotStore *s, const SparkKvSnapshotKey *k)
-{
-	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
-	uint32_t i;
-	if (k->file_kind != SPARK_KV_SNAPSHOT_FILE_PAGES || !s->orphan_count)
-		return;
-	for (i = rt->child_buckets[kvsnap_hash_key(k, rt->bucket_count)];
-	     i != SPARK_KV_SNAPSHOT_NO_ENTRY;
-	     i = rt->entries[i].child_next) {
-		if (rt->entries[i].parent == SPARK_KV_SNAPSHOT_NO_ENTRY && kvsnap_is_child(&rt->entries[i], k))
-			kvsnap_link_parent(s, i);
-	}
-}
-
 static SparkStatus kvsnap_idx_insert(SparkKvSnapshotStore *s, const KvSnapInsertSpec *sp)
 {
 	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
 	SparkKvSnapshotIndexEntry *e;
 	SparkKvSnapshotKey pk;
-	uint32_t idx = rt->free_head, b;
+	uint32_t idx = rt->free_head, b, i;
 	if (idx == SPARK_KV_SNAPSHOT_NO_ENTRY || idx >= rt->entry_capacity)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	e = &rt->entries[idx];
@@ -440,7 +411,11 @@ static SparkStatus kvsnap_idx_insert(SparkKvSnapshotStore *s, const KvSnapInsert
 	if (!sp->link_edges)
 		return SPARK_STATUS_OK;
 	kvsnap_link_parent(s, idx);
-	kvsnap_adopt_orphans(s, sp->key);
+	for (i = (sp->key->file_kind == SPARK_KV_SNAPSHOT_FILE_PAGES && s->orphan_count)
+	         ? rt->child_buckets[kvsnap_hash_key(sp->key, rt->bucket_count)] : SPARK_KV_SNAPSHOT_NO_ENTRY;
+	     i != SPARK_KV_SNAPSHOT_NO_ENTRY; i = rt->entries[i].child_next)
+		if (rt->entries[i].parent == SPARK_KV_SNAPSHOT_NO_ENTRY && kvsnap_is_child(&rt->entries[i], sp->key))
+			kvsnap_link_parent(s, i);
 	if (sp->key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE || !e->children)
 		kvsnap_lru_push(rt, idx, kvsnap_is_orphan(e));
 	return SPARK_STATUS_OK;

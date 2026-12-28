@@ -31,32 +31,10 @@ static SparkStatus kvsnap_open_runtime(const char *dir, uint64_t qmax, SparkKvSn
 		rc = kvsnap_open_sync(rt);
 	if (rc != SPARK_STATUS_OK) {
 		kvsnap_close_runtime(rt);
-		SPARK_RETURN(rc);
+		return rc;
 	}
 	*out = rt;
 	return SPARK_STATUS_OK;
-}
-
-static SparkStatus kvsnap_open_finish(SparkKvSnapshotStore *s, SparkKvSnapshotRuntime *rt)
-{
-	uint64_t qs = s->quota_bytes / SPARK_KV_SNAPSHOT_ALIGNMENT;
-	uint32_t want = (uint32_t)(qs > KVSNAP_MAX_PRE_SLOTS ? KVSNAP_MAX_PRE_SLOTS : qs) + KVSNAP_EXTRA_SLOTS;
-	SparkStatus rc = kvsnap_open_scan(s);
-	if (rt->entry_count + KVSNAP_EXTRA_SLOTS > want)
-		want = rt->entry_count + KVSNAP_EXTRA_SLOTS;
-	if (rc == SPARK_STATUS_OK && rt->entry_capacity < want)
-		rc = kvsnap_open_grow(rt, want);
-	if (rc == SPARK_STATUS_OK)
-		rc = SparkKvLedgerJoin(s->ledger, SPARK_KV_LEDGER_KIND_SNAPSHOT, s->directory, &s->ledger_slot);
-	if (rc != SPARK_STATUS_OK)
-		return rc;
-	pthread_mutex_lock(&rt->mutex);
-	kvsnap_publish_locked(s);
-	pthread_mutex_unlock(&rt->mutex);
-	SparkKvLedgerMakeRoom(s->ledger, s->ledger_slot, 0u, 0u,
-	    kvsnap_evict_own, s, kvsnap_own_bytes, kvsnap_own_oldest);
-	return pthread_create(&rt->writer, 0, kvsnap_writer_main, s)
-		? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_OK;
 }
 
 SparkStatus SparkKvSnapshotStoreOpen(
@@ -67,6 +45,8 @@ SparkStatus SparkKvSnapshotStoreOpen(
 {
 	SparkKvSnapshotRuntime *rt = 0;
 	struct stat st;
+	uint64_t qs;
+	uint32_t want;
 	SparkStatus rc;
 	if (!s || !dir || dir[0] != '/' || strlen(dir) >= SPARK_KV_SNAPSHOT_PATH_BYTES / 2u)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -77,7 +57,7 @@ SparkStatus SparkKvSnapshotStoreOpen(
 	memset(s, 0, sizeof(*s));
 	rc = kvsnap_open_runtime(dir, qmax, &rt);
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	s->abi_version = SPARK_KV_SNAPSHOT_ABI_VERSION;
 	s->descriptor_bytes = SPARK_KV_SNAPSHOT_STORE_BYTES;
 	s->ledger = lg;
@@ -88,12 +68,27 @@ SparkStatus SparkKvSnapshotStoreOpen(
 	s->failure_retry_ns = SPARK_KV_SNAPSHOT_FAILURE_RETRY_NS;
 	memcpy(s->directory, dir, strlen(dir) + 1u);
 	s->runtime = rt;
-	rc = kvsnap_open_finish(s, rt);
+	qs = SparkMinU64(s->quota_bytes / SPARK_KV_SNAPSHOT_ALIGNMENT, KVSNAP_MAX_PRE_SLOTS);
+	rc = kvsnap_open_scan(s);
+	want = (uint32_t)SparkMaxU64(qs, rt->entry_count) + KVSNAP_EXTRA_SLOTS;
+	if (rc == SPARK_STATUS_OK && rt->entry_capacity < want)
+		rc = kvsnap_open_grow(rt, want);
+	if (rc == SPARK_STATUS_OK)
+		rc = SparkKvLedgerJoin(lg, SPARK_KV_LEDGER_KIND_SNAPSHOT, dir, &s->ledger_slot);
+	if (rc == SPARK_STATUS_OK) {
+		pthread_mutex_lock(&rt->mutex);
+		kvsnap_publish_locked(s);
+		pthread_mutex_unlock(&rt->mutex);
+		SparkKvLedgerMakeRoom(lg, s->ledger_slot, 0u, 0u,
+		    kvsnap_evict_own, s, kvsnap_own_bytes, kvsnap_own_oldest);
+		if (pthread_create(&rt->writer, 0, kvsnap_writer_main, s))
+			rc = SPARK_STATUS_INTERNAL_ERROR;
+	}
 	if (rc != SPARK_STATUS_OK) {
 		SparkKvLedgerLeave(lg, s->ledger_slot);
 		kvsnap_close_runtime(rt);
 		memset(s, 0, sizeof(*s));
-		SPARK_RETURN(rc);
+		return rc;
 	}
 	return SPARK_STATUS_OK;
 }
@@ -209,14 +204,14 @@ SparkStatus SparkKvSnapshotBinaryDigest(
 	}
 	rc = SparkSha256File(path, hex);
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	rc = SparkSha256HexToDigest(hex, digest);
 	if (rc == SPARK_STATUS_OK && has_st && !stat(path, &st1)) {
 		k1 = kvsnap_stat_key(&st1);
 		if (S_ISREG(st1.st_mode) && !memcmp(&k0, &k1, sizeof(k0)))
 			kvsnap_digest_store(&k0, path, len, digest);
 	}
-	SPARK_RETURN(rc);
+	return rc;
 }
 
 SparkStatus SparkKvSnapshotPath(
@@ -383,12 +378,12 @@ SparkStatus SparkKvSnapshotWrite(
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	rc = SparkKvSnapshotPath(s, k, p, path, sizeof(path));
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	for (i = 0u; i < count; i++)
 		bytes[i] = segs[i].bytes;
 	rc = kvsnap_file_bytes(bytes, count, &fbytes);
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	now = kvsnap_wall_sec();
 	pthread_mutex_lock(&rt->mutex);
 	rc = kvsnap_gate_key_locked(s, k, fbytes, now, 0u);
@@ -398,7 +393,7 @@ SparkStatus SparkKvSnapshotWrite(
 	if (rc == SPARK_STATUS_PENDING)
 		return rc;
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	KvSnapStoreArgs args = {k, p, segs, count, 0u, now};
 	return kvsnap_commit_file(s, &args);
 }
@@ -421,7 +416,7 @@ static SparkStatus kvsnap_plan_totals(
 	if (rc == SPARK_STATUS_OK)
 		rc = kvsnap_file_bytes(pl->bytes, pl->segment_count, fb_out);
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	for (i = 0u; i < pl->segment_count; i++) {
 		if (!pl->kinds[i] || pl->bytes[i] > UINT64_MAX - pay)
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -478,7 +473,7 @@ SparkStatus SparkKvWriteBegin(
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	rc = kvsnap_plan_totals(s, pl, &fbytes, &pay);
 	if (rc != SPARK_STATUS_OK)
-		SPARK_RETURN(rc);
+		return rc;
 	now = kvsnap_wall_sec();
 	sec = (!pl->used_seconds || pl->used_seconds > now) ? now : pl->used_seconds;
 	pthread_mutex_lock(&rt->mutex);
@@ -587,7 +582,7 @@ SparkStatus SparkKvSnapshotSyncDisk(SparkKvSnapshotStore *s)
 	sync();
 #endif
 	close(fd);
-	SPARK_RETURN(rc);
+	return rc;
 }
 
 static SparkStatus kvsnap_read_one(
