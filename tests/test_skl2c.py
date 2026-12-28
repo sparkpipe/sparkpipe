@@ -5987,7 +5987,7 @@ def test_wave4_sass_peepholes_and_issue_regressions():
     nsig_txt = (ROOT / "modules" / "nemotron_sigma_draft_stage" / "source" / "spark_nemotron_sigma_module.c").read_text(encoding="utf-8")
 
     m_rope_e = re.search(r"typedef enum LmRopePairing.*?\n\} LmRopeRounding;", attn_txt, re.S)
-    m_rope = re.search(r"static inline SparkGpuError LmRopeLaunchC\(.*?\n\}", attn_txt, re.S)
+    m_rope = re.search(r"typedef struct LmRopeLaunchReq\b.*?#define LmRopeLaunchC\(.*?\(sm\)\)", attn_txt, re.S)
     m_proj = re.search(r"static inline SparkGpuError LmRopePerHeadDispatchC\(.*?\nstatic inline SparkGpuError LmExtractRopePerHeadLaunchC\(.*?\n\}", proj_txt, re.S)
     m_lin = re.search(r"static inline SparkGpuError LmDeltaRuleChunkDispatchC\(.*?\nstatic inline SparkGpuError LmDeltaRuleLaunchC\(.*?\n\}", lin_txt, re.S)
     m_yarn = re.search(r"static inline void DsparkFillYarnHost\(.*?\nstatic inline SparkStatus DsparkUploadYarnTable\(.*?\n\}", dsp_txt, re.S)
@@ -6057,8 +6057,11 @@ def test_wave4_sass_peepholes_and_issue_regressions():
             "    (void)sh;(void)dep;(void)sm;(void)sp;(void)sb;(void)si;(void)srb;(void)src;(void)q;(void)k;(void)v;(void)fg;(void)wg;(void)o;(void)kh;(void)vhk;(void)seq;(void)cmt;(void)sri;(void)sl;(void)ss;(void)sn;\n"
             "    last_gx = gx; last_gy = gy; last_gz = gz; last_cs = 1u; return SPARK_GPU_SUCCESS;\n"
             "}\n"
-            "static SparkGpuError AttnSharedSkl2_delta_rule_decode1_256_128_128_4_pdl(uint32_t gx, uint32_t gy, uint32_t gz, uint32_t sh, uint32_t dep, SparkGpuStream sm, uint8_t *sp, uint32_t sb, const uint32_t *si, const uint32_t *srb, const uint16_t *q, const uint16_t *k, const uint16_t *v, const float *fg, const float *wg, uint16_t *o, uint32_t kh, uint32_t vhk, uint32_t seq, uint32_t cmt, const uint32_t *sri) {\n"
-            "    (void)sh;(void)dep;(void)sm;(void)sp;(void)sb;(void)si;(void)srb;(void)q;(void)k;(void)v;(void)fg;(void)wg;(void)o;(void)kh;(void)vhk;(void)seq;(void)cmt;(void)sri;\n"
+            "typedef struct SparkGpuArg { const void *ptr; uint32_t size, align; } SparkGpuArg;\n"
+            "static inline SparkGpuArg SparkGpuArgBuf(const void *p, uint32_t s, uint32_t a) { SparkGpuArg r = {p, s, a}; return r; }\n"
+            "#define ATTNSHAREDSKL2_sh_delta_reg_128 1u\n"
+            "static SparkGpuError AttnSharedSkl2LaunchArgs(uint32_t kid, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t dep, uint32_t sh, SparkGpuStream sm, const SparkGpuArg *ga, uint32_t n) {\n"
+            "    (void)kid;(void)bx;(void)dep;(void)sh;(void)sm;(void)ga;(void)n;\n"
             "    last_gx = gx; last_gy = gy; last_gz = gz; last_cs = 256u; return SPARK_GPU_SUCCESS;\n"
             "}\n"
             f"{m_rope_e.group(0)}\n"
@@ -6093,7 +6096,7 @@ def test_wave4_sass_peepholes_and_issue_regressions():
             "    assert(LmDeltaRuleColumnLaunchC(128u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
             "    assert(LmDeltaRuleColumnLaunchC(48u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
             "    assert(LmDeltaRuleLaunchC(64u, 1u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 1u && last_gz == 2u);\n"
-            "    assert(LmDeltaRuleLaunchC(128u, 1u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 256u && last_gz == 1u);\n"
+            "    assert(LmDeltaRuleLaunchC(128u, 1u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 256u && last_gz == 8u);\n"
             "    uint32_t spl = 99u, sr = 99u;\n"
             "    DsparkPagedComputeSplits(128u, 64u, 0u, 16u, &spl, &sr); assert(spl == 0u && sr == 0u);\n"
             "    DsparkPagedComputeSplits(128u, 0u, 8u, 16u, &spl, &sr); assert(spl == 0u && sr == 0u);\n"

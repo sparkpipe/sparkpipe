@@ -43,17 +43,6 @@ typedef struct LmRopeLaunchReq
 	float theta;
 } LmRopeLaunchReq;
 
-typedef struct LmAttnDecodeReq
-{
-	const uint16_t *query_bf16;
-	uint16_t *output_bf16;
-	LmKvView cache;
-	const uint32_t *sequence_of_row, *context_length, *selected_positions;
-	const uint32_t *row_position, *fork_positions, *slot_offsets;
-	uint32_t page_slots, page_bytes, slot_bytes, selected_count, heads, rows;
-	float qk_scale;
-} LmAttnDecodeReq;
-
 static inline uint32_t LmRopeShapeInvalid(const LmRopeLaunchReq *r)
 {
 	if (r->rope_dim == 0u || (r->rope_dim & 1u) != 0u) {
@@ -89,6 +78,21 @@ static inline SparkGpuError LmRopeLaunch(const LmRopeLaunchReq *r, SparkGpuStrea
 		r->rope_dim, log2_theta, neg2_over_dim, r->inv_freq_table, flags);
 }
 
+#define LmRopeLaunchC(pair, utab, rnd, rbf, pos, rws, rstr, roff, rdim, th, tab, sm) \
+	LmRopeLaunch(&(const LmRopeLaunchReq){ \
+		(pair), (rnd), (rbf), (pos), (tab), (utab), (rws), (rstr), (roff), (rdim), (th) }, (sm))
+
+typedef struct LmAttnDecodeReq
+{
+	const uint16_t *query_bf16;
+	uint16_t *output_bf16;
+	LmKvView cache;
+	const uint32_t *sequence_of_row, *context_length, *selected_positions;
+	const uint32_t *row_position, *fork_positions, *slot_offsets;
+	uint32_t page_slots, page_bytes, slot_bytes, selected_count, heads, rows;
+	float qk_scale;
+} LmAttnDecodeReq;
+
 typedef struct LmKvSingleView
 {
 	LmKvView pages;
@@ -105,10 +109,6 @@ static inline SparkGpuError LmAttnDecodeLaunch(const LmAttnDecodeReq *r, SparkGp
 		r->output_bf16, r->row_position, r->fork_positions, r->slot_offsets,
 		r->page_slots, r->page_bytes, r->slot_bytes);
 }
-
-#define LmRopeLaunchC(pair, utab, rnd, rbf, pos, rws, rstr, roff, rdim, th, tab, sm) \
-	LmRopeLaunch(&(const LmRopeLaunchReq){ \
-		(pair), (rnd), (rbf), (pos), (tab), (utab), (rws), (rstr), (roff), (rdim), (th) }, (sm))
 
 #define LmAttentionDecodeLaunchC(ps, pb, sb, q, kv, seq, ctx, spos, scnt, h, sc, out, rws, rpos, fp, so, sm) \
 	LmAttnDecodeLaunch(&(const LmAttnDecodeReq){ \

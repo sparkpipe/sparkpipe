@@ -20,8 +20,8 @@ def reject(text: str, needle: str, label: str) -> None:
 
 def main() -> None:
     route = read("inference/kernels/route.h")
-    require(route, "packed_rows != rows * top_k", "route cardinality validation")
-    require(route, "LmLaunchGroupedTileM(rows, top_k, experts)", "token-priced grouped tile")
+    require(route, "r->packed_rows != r->rows * r->top_k", "route cardinality validation")
+    require(route, "LmLaunchGroupedTileM(r->rows, r->top_k, r->experts)", "token-priced grouped tile")
 
     contracts = {
         "k3": (
