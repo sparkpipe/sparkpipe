@@ -11,7 +11,7 @@ macro gc4_rope_pair(a_f, b_f, pos_f, inv_freq, pr, out_a, out_b) {
 
 macro gc4_gnorm_smem_up(
     src_row, norm_w, gate_up, chunks, inv, r0, r1, s_hv, tid, lane, a0, a1) {
-    for (reg u32 c_ = tid; c_ < chunks; c_ += GC4_BLK256) {
+    pipeline(2) for (reg u32 c_ = tid; c_ < chunks; c_ += GC4_BLK256) {
         reg u32x4 v_ = ldg128_persist(ptr_add(src_row, c_, 16));
         reg u32x4 w_ = ldg128_persist(ptr_add(norm_w, c_, 16));
         unroll (k_ = 0..4) {
@@ -109,7 +109,7 @@ macro gc4_gate_red(a0, a1, s_gate) {
 
 macro gc4_sumsq_inv(src_row, dim, eps, s_red, out_inv) {
     reg f32 sq_ = 0.0f;
-    for (reg u32 c_ = tid_x(); c_ < (dim >> 3); c_ += GC4_BLK256) {
+    pipeline(2) for (reg u32 c_ = tid_x(); c_ < (dim >> 3); c_ += GC4_BLK256) {
         reg u32x4 v_ = ldg128_persist(ptr_add(src_row, c_, 16));
         bf16x8_sumsq(v_, sq_);
     }
@@ -252,9 +252,9 @@ macro gc4_norm_p1(
     ureg u64 nw = param_u64(desc, 40);
     ureg u64 ngu = param_u64(desc, 48);
     ureg u32 chunks = dim >> 3;
-    for (reg u32 c = tid_x(); c < chunks; c += GC4_BLK256) {
-        reg u32x4 v = lds128(s_res, c << 2);
+    pipeline(2) for (reg u32 c = tid_x(); c < chunks; c += GC4_BLK256) {
         reg u32x4 w = ldg128_persist(ptr_add(nw, c, 16));
+        reg u32x4 v = lds128(s_res, c << 2);
         unroll (k = 0..4) {
             v[k] = pack_bf16x2(
                 bf16_lo(v[k]) * inv2 * bf16_lo(w[k]),
@@ -329,7 +329,8 @@ macro gc4_kv_slot_write(
 macro gc4_index_k_store(index_k, k_norm, inv_freq, slot, row, tid, pos_f, eps, s_k, red) {
     reg f32 kv_ = bf16_lo(ldg16_persist(ptr_add(index_k, row * 128 + tid, 2)));
     reg f32 knw_ = bf16_lo(ldg16_persist(ptr_add(k_norm, tid, 2)));
-    reg f32 wq_ = warp_sum(kv_ * kv_);
+    reg f32 wq_ = kv_ * kv_;
+    warp_sum_down(wq_);
     if (lane_id() == 0) { sts32(red, warp_id(), wq_); }
     barrier();
     reg f32 inv_ = 0.0f;

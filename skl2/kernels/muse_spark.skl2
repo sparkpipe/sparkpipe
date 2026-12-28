@@ -22,7 +22,7 @@ macro ms_store_bf16x4(dst, idx, f0, f1, f2, f3) {
     stg64(ptr_add(dst, idx, 8), pack_u32x2(pack_bf16x2(f0, f1), pack_bf16x2(f2, f3)));
 }
 
-macro ms_scale_f32x4(v0, v1, v2, v3, wv, sc, ctr) {
+macro ms_scale4(v0, v1, v2, v3, wv, sc, ctr) {
     v0 = v0 * sc * (ctr + u32_as_f32(wv[0]));
     v1 = v1 * sc * (ctr + u32_as_f32(wv[1]));
     v2 = v2 * sc * (ctr + u32_as_f32(wv[2]));
@@ -71,7 +71,7 @@ macro ms_bf16_row_rsqrt(src_base, vec_h, hidden, eps, tid, wid, lane, sh_red, ou
         reg f32 v0 = 0.0f; reg f32 v1 = 0.0f; reg f32 v2 = 0.0f; reg f32 v3 = 0.0f;
         ms_bf16x4_unpack(ev, v0, v1, v2, v3);
         ms_store_f32x4(stream_f32, row * vec_h + c, v0 * inv0, v1 * inv0, v2 * inv0, v3 * inv0);
-        ms_scale_f32x4(v0, v1, v2, v3, wv, comb, 1.0f);
+        ms_scale4(v0, v1, v2, v3, wv, comb, 1.0f);
         ms_store_bf16x4(out_bf16, row * vec_h + c, v0, v1, v2, v3);
     }
     preexit();
@@ -206,7 +206,7 @@ macro ms_gqa64_onorm_gate_store(a0, a1, rsum, qkvg_bf16, out_bf16, row, q_heads,
     stg32(ptr_add(out_bf16, ((row * q_heads + q_h) << 6) + (lane << 1), 2), pack_bf16x2(o0 * inv_o * sg0, o1 * inv_o * sg1));
 }
 
-macro ms_gqa64_tile_step(IS_TREE, kv_view, sq, pos, fk, soff, sl, kv_heads, kh, q_per_kv,
+macro ms_gqa_step(IS_TREE, kv_view, sq, pos, fk, soff, sl, kv_heads, kh, q_per_kv,
     tk, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1) {
     if constexpr (IS_TREE == 1) {
         ms_gqa64_stage_tree(kv_view, sq, pos, fk, soff, kv_heads, kh, tk, tid_x(), s_k, s_v);
@@ -219,7 +219,7 @@ macro ms_gqa64_tile_step(IS_TREE, kv_view, sq, pos, fk, soff, sl, kv_heads, kh, 
     }
 }
 
-macro ms_gqa64_loop(IS_TREE, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv,
+macro ms_gqa_loop(IS_TREE, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv,
     attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1) {
     reg u32 cur = p0;
     while (cur < p1) {
@@ -230,10 +230,10 @@ macro ms_gqa64_loop(IS_TREE, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_
             if (ok == 0) { preexit(); return; }
         }
         reg u32 tk0 = (pg_end - cur < 32) ? (pg_end - cur) : 32;
-        ms_gqa64_tile_step(IS_TREE, kv_view, sq, cur, fk, soff, sl0, kv_heads, kh, q_per_kv,
+        ms_gqa_step(IS_TREE, kv_view, sq, cur, fk, soff, sl0, kv_heads, kh, q_per_kv,
             tk0, attn_scale, q0, q1, s_k0, s_v0, rmax, rsum, a0, a1);
         if (cur + 32 < pg_end) {
-            ms_gqa64_tile_step(IS_TREE, kv_view, sq, cur + 32, fk, soff, ptr_add(sl0, 32, kv_heads << 8),
+            ms_gqa_step(IS_TREE, kv_view, sq, cur + 32, fk, soff, ptr_add(sl0, 32, kv_heads << 8),
                 kv_heads, kh, q_per_kv, pg_end - cur - 32, attn_scale, q0, q1, s_k1, s_v1, rmax, rsum, a0, a1);
         } else if (pg_end < p1) { barrier(); }
         cur = pg_end;
@@ -274,9 +274,9 @@ macro ms_gqa64_loop(IS_TREE, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_
     }
     if constexpr (MODE == 1 || MODE == 3) {
         reg u32 fk = ldg32_persist(ptr_add(fork_pos, row, 4)); reg u32 soff = ldg32_persist(ptr_add(slot_off, row, 4));
-        ms_gqa64_loop(1, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1);
+        ms_gqa_loop(1, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1);
     } else {
-        ms_gqa64_loop(0, kv_view, sq, p0, p1, 0, 0, kv_heads, kh, q_per_kv, attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1);
+        ms_gqa_loop(0, kv_view, sq, p0, p1, 0, 0, kv_heads, kh, q_per_kv, attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1);
     }
     if (wid < q_per_kv) {
         if constexpr (MODE >= 2) {
@@ -355,7 +355,7 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
         reg u32x4 wv = ldg128_persist(ptr_add(pre_ffn_w, c, 16));
         reg f32 y0 = 0.0f; reg f32 y1 = 0.0f; reg f32 y2 = 0.0f; reg f32 y3 = 0.0f;
         ms_f32x4_unpack(sv, y0, y1, y2, y3);
-        ms_scale_f32x4(y0, y1, y2, y3, wv, inv_s, 1.0f);
+        ms_scale4(y0, y1, y2, y3, wv, inv_s, 1.0f);
         ms_store_bf16x4(ffn_bf16, row * vec_h + c, y0, y1, y2, y3);
         if (has_rt != 0) { ms_store_f32x4(router_f32, row * vec_h + c, y0, y1, y2, y3); }
     }
@@ -393,7 +393,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
         ms_gather_load4(gathered_bf16, row, rows, local_v, c, v0, v1, v2, v3);
         if constexpr (INPUT_SCALED == 1) {
             reg u32x4 pw = ldg128_persist(ptr_add(norm_w, c, 16));
-            ms_scale_f32x4(v0, v1, v2, v3, pw, 1.0f, 1.0f);
+            ms_scale4(v0, v1, v2, v3, pw, 1.0f, 1.0f);
         }
         ms_sq4_acc(v0, v1, v2, v3, sq);
     }
@@ -420,7 +420,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
             reg f32 v0 = 0.0f; reg f32 v1 = 0.0f; reg f32 v2 = 0.0f; reg f32 v3 = 0.0f;
             ms_gather_load4(gathered_bf16, row, rows, local_v, c, v0, v1, v2, v3);
             reg u32x4 wv = ldg128_persist(ptr_add(norm_w, c, 16));
-            ms_scale_f32x4(v0, v1, v2, v3, wv, inv, 1.0f);
+            ms_scale4(v0, v1, v2, v3, wv, inv, 1.0f);
             ms_store_bf16x4(out_bf16, row * vec_h + c, v0, v1, v2, v3);
         }
     } else {
@@ -430,7 +430,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
             reg f32 v0 = 0.0f; reg f32 v1 = 0.0f; reg f32 v2 = 0.0f; reg f32 v3 = 0.0f;
             ms_gather_load4(gathered_bf16, row, rows, local_v, c, v0, v1, v2, v3);
             reg u32x4 pw = ldg128_persist(ptr_add(norm_w, c, 16));
-            ms_scale_f32x4(v0, v1, v2, v3, pw, 1.0f, 1.0f);
+            ms_scale4(v0, v1, v2, v3, pw, 1.0f, 1.0f);
             reg u32x4 sv = ldg128_stream(ptr_add(stream_f32, row * vec_h + c, 16));
             reg u32x4 al = ldg128_persist(ptr_add(res_ab, c, 16));
             reg u32x4 bt = ldg128_persist(ptr_add(res_ab, vec_h + c, 16));
@@ -448,7 +448,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
                 reg u32x4 nw = ldg128_persist(ptr_add(next_norm_w, c, 16));
                 reg f32 y0 = 0.0f; reg f32 y1 = 0.0f; reg f32 y2 = 0.0f; reg f32 y3 = 0.0f;
                 ms_f32x4_unpack(sv, y0, y1, y2, y3);
-                ms_scale_f32x4(y0, y1, y2, y3, nw, inv_n, next_gain_center);
+                ms_scale4(y0, y1, y2, y3, nw, inv_n, next_gain_center);
                 ms_store_bf16x4(out_bf16, row * vec_h + c, y0, y1, y2, y3);
             }
         }
@@ -458,7 +458,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
 instantiate ms_gather_norm_tpl<0> as ms_gather_pre_expert_norm_256;
 instantiate ms_gather_norm_tpl<1> as ms_post_ffn_gather_res_next_norm_256;
 
-macro ms_post_expert_norm_scales(packed_down_bf16, post_exp_w, s_pr, s_sc, sh_red, vec_d, cnt, dim_f, eps, tid, wid, lane) {
+macro ms_exp_scales(packed_down_bf16, post_exp_w, s_pr, s_sc, sh_red, vec_d, cnt, dim_f, eps, tid, wid, lane) {
     reg f32 sq_[8];
     unroll (i_ = 0..8) { sq_[i_] = 0.0f; }
     for (reg u32 c_ = tid; c_ < vec_d; c_ += 256) {
@@ -516,7 +516,7 @@ macro ms_post_expert_norm_scales(packed_down_bf16, post_exp_w, s_pr, s_sc, sh_re
         for (reg u32 c = tid; c < vec_d; c += 256) { stg64(ptr_add(out_bf16, row * vec_d + c, 8), pack_u32x2(0, 0)); }
         preexit(); return;
     }
-    ms_post_expert_norm_scales(packed_down_bf16, post_exp_w, s_pr, s_sc, sh_red, vec_d, cnt, u32_to_f32(dim), eps, tid, wid, lane);
+    ms_exp_scales(packed_down_bf16, post_exp_w, s_pr, s_sc, sh_red, vec_d, cnt, u32_to_f32(dim), eps, tid, wid, lane);
     for (reg u32 c = tid; c < vec_d; c += 256) {
         reg u32x4 wv = ldg128_persist(ptr_add(post_exp_w, c, 16));
         reg f32 g0 = 1.0f + u32_as_f32(wv[0]); reg f32 g1 = 1.0f + u32_as_f32(wv[1]);

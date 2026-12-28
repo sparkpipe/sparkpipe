@@ -164,11 +164,6 @@ macro head_sflt_run(desc, gx, thresh, lane) {
     preexit();
 }
 
-macro head_ord_encode(val_f, out_u) {
-    reg u32 b_ = f32_as_u32(val_f);
-    out_u = b_ ^ (((b_ >> 31) != 0) ? 0xFFFFFFFF : 0x80000000);
-}
-
 macro head_ord_decode(ord_u, out_f) {
     out_f = u32_as_f32(ord_u ^ (((ord_u >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
 }
@@ -318,7 +313,7 @@ macro head_score_commit(desc, neuron, acc, out_ord) {
         stg32(ptr_add(param_u64(desc, 48), neuron, 4), nb);
         reg f32 dl = 0.0f;
         head_nextafter_down_f32(acc[0] - u32_as_f32(nb), dl);
-        head_ord_encode(dl, out_ord);
+        f32_topk_key(dl, out_ord);
     }
 }
 

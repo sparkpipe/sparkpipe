@@ -176,18 +176,9 @@ macro qwen_dyn_slen(limit, splits, out_slen) {
 }
 
 macro qwen_kv_sk_bounds(kv_view, desc, out_seq, out_lim, out_slen) {
-    out_seq = ldg32_persist(param_u64(desc, 16));
-    out_lim = 0;
+    kv_b1_seq_lim(kv_view, desc, 16, out_seq, out_lim);
     out_slen = 1;
     if (out_seq < param_u32(kv_view, 20)) {
-        out_lim = ldg32_persist(ptr_add(param_u64(desc, 24), out_seq, 4));
-        ureg u64 rp_p_ = param_u64(desc, 32);
-        if ((rp_p_[0] | rp_p_[1]) != 0) {
-            reg u32 rp_ = ldg32_persist(rp_p_);
-            if (rp_ != 0xFFFFFFFF && rp_ + 1 < out_lim) {
-                out_lim = rp_ + 1;
-            }
-        }
         qwen_dyn_slen(out_lim, param_u32(desc, 72), out_slen);
     }
 }

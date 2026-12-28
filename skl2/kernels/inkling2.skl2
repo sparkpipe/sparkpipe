@@ -14,7 +14,6 @@ macro ink2_sconv_commit(commit, st_ptr, kh0, kh1, kh2) {
     if (commit != 0) {
         stg32(ptr_add(st_ptr, 0, 4), f32_as_u32(kh0)); stg32(ptr_add(st_ptr, 1, 4), f32_as_u32(kh1)); stg32(ptr_add(st_ptr, 2, 4), f32_as_u32(kh2)); } }
 macro ink2_attn_res_dot5(n_blocks, b, q_cnt, block_states, partial, q_ptr, row, rows_stride, vec_h, tid, d) {
-    unroll (i_ = 0..5) { d[i_] = 0.0f; }
     reg u64 bp_ = (b < n_blocks) ? ptr_add(block_states, (b * rows_stride + row) * vec_h, 16) : ptr_add(partial, row * vec_h, 16);
     pipeline(2) for (reg u32 c_ = tid; c_ < vec_h; c_ += 256) {
         reg u32x4 v_ = ldg128_stream(ptr_add(bp_, c_, 16));
@@ -94,6 +93,7 @@ macro ink2_attn_res_mix(n_blocks, total_s, q_base, q_cnt, block_states, partial,
         reg u64 q_ptr = ptr_add(queries, q_base * vec_h, 16);
         for (reg u32 b = 0; b < total_s; b += 1) {
             reg f32 d[5];
+            unroll (i = 0..5) { d[i] = 0.0f; }
             ink2_attn_res_dot5(n_blocks, b, q_cnt, block_states, partial, q_ptr, row, rows_stride, vec_h, tid, d);
             ink2_attn_res_red5(d, q_cnt, b, dim_f, eps, inv_sqrt_h, sh_red, sh_w, sh_inv, tid, wid, lane);
         }
@@ -103,7 +103,7 @@ macro ink2_attn_res_mix(n_blocks, total_s, q_base, q_cnt, block_states, partial,
         ink2_attn_res_mix(n_blocks, total_s, q_base, q_cnt, block_states, partial, out_states, sh_w, row, rows_stride, vec_h, tid);
         if (q_base + 4 < n_queries) { barrier(); } }
     preexit(); }
-macro ink2_st_norm_bf16(dst, idx, v, inv) {
+macro ink2_st_norm(dst, idx, v, inv) {
     stg64(ptr_add(dst, idx, 8), pack_u32x2(pack_bf16x2(u32_as_f32(v[0]) * inv, u32_as_f32(v[1]) * inv), pack_bf16x2(u32_as_f32(v[2]) * inv, u32_as_f32(v[3]) * inv))); }
 @pdl @concept(norm) kernel[256, 48] ink2_msg_gate_prep_f32(
     global f32* h_in, global f32* msg_in, global u16* out_bf16, u32 rows, u32 hidden, f32 eps) {
@@ -125,8 +125,8 @@ macro ink2_st_norm_bf16(dst, idx, v, inv) {
     pipeline(2) for (reg u32 c = tid; c < vec_h; c += 256) {
         reg u32x4 hv = ldg128_stream(ptr_add(h_in, row * vec_h + c, 16));
         reg u32x4 mv = ldg128_stream(ptr_add(msg_in, row * vec_h + c, 16));
-        ink2_st_norm_bf16(out_bf16, row * dst_stride + c, hv, inv_h);
-        ink2_st_norm_bf16(out_bf16, row * dst_stride + vec_h + c, mv, inv_m);
+        ink2_st_norm(out_bf16, row * dst_stride + c, hv, inv_h);
+        ink2_st_norm(out_bf16, row * dst_stride + vec_h + c, mv, inv_m);
     }
     preexit(); }
 @pdl @concept(norm) kernel[256, 48] ink2_msg_gate_mix_f32(

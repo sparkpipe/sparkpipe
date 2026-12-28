@@ -700,3 +700,18 @@ macro mla_lds128_half(sh_q, off, kv, d01) {
     }
     acc = fma(sc, p_, acc);
 }
+
+@export macro kv_b1_seq_lim(kv_view, desc, off_seq, out_seq, out_lim) {
+    out_seq = ldg32_persist(param_u64(desc, off_seq));
+    out_lim = 0;
+    if (out_seq < param_u32(kv_view, 20)) {
+        out_lim = ldg32_persist(ptr_add(param_u64(desc, off_seq + 8), out_seq, 4));
+        ureg u64 rp_p_ = param_u64(desc, off_seq + 16);
+        if ((rp_p_[0] | rp_p_[1]) != 0) {
+            reg u32 rp_ = ldg32_persist(rp_p_);
+            if (rp_ != 0xFFFFFFFF && rp_ + 1 < out_lim) {
+                out_lim = rp_ + 1;
+            }
+        }
+    }
+}
