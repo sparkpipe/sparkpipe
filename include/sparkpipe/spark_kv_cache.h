@@ -132,18 +132,12 @@ typedef struct SparkKvCacheCapacityEstimate {
      SPARK_KV_CACHE_PREFETCH_BACKEND_DEFAULT_COPY_FLAGS)
 
 typedef struct SparkKvCachePrefetchSourceBlock {
-    uint32_t abi_version;
-    uint32_t descriptor_bytes;
-    uint32_t logical_block_index;
-    uint32_t token_capacity;
-    uint32_t first_token_index;
-    uint32_t token_count;
-    uint32_t flags;
-    uint32_t reserved0;
+    uint32_t abi_version, descriptor_bytes;
+    uint32_t logical_block_index, token_capacity;
+    uint32_t first_token_index, token_count;
+    uint32_t flags, reserved0;
     uint64_t generation;
-    uint64_t parent_hash;
-    uint64_t block_hash;
-    uint64_t content_hash;
+    uint64_t parent_hash, block_hash, content_hash;
 } SparkKvCachePrefetchSourceBlock;
 
 typedef struct SparkKvCachePrefetchBlock {
@@ -181,8 +175,7 @@ typedef struct SparkKvCachePrefetchPlan {
 } SparkKvCachePrefetchPlan;
 
 typedef struct SparkKvCachePrefetchCursor {
-    uint32_t abi_version;
-    uint32_t descriptor_bytes;
+    uint32_t abi_version, descriptor_bytes;
     uint32_t logical_block_count;
     uint32_t next_logical_block_index;
 } SparkKvCachePrefetchCursor;
@@ -475,13 +468,19 @@ SparkStatus SparkKvCacheArenaReset(SparkKvCacheArena *arena);
 }
 #endif
 
-static inline uint32_t SparkKvProtectedBlockListContainsBlock(const uint32_t *protected_logical_block_indices,
-    uint32_t protected_logical_block_count, uint32_t logical_block_index)
+static inline uint32_t SparkKvProtectedHasBlock(const uint32_t *protected_indices,
+    uint32_t protected_count, uint32_t logical_block_index)
 {
-	uint32_t protected_block_index;
-	if ( protected_logical_block_count != 0u && protected_logical_block_indices == 0 ) return 0u;
-	for (protected_block_index = 0u; protected_block_index < protected_logical_block_count; ++protected_block_index) {
-		if ( protected_logical_block_indices[protected_block_index] == logical_block_index ) return 1u;
-	}
-	return 0u;
+    uint32_t idx;
+    if (protected_count != 0u && protected_indices == 0) {
+        return 0u;
+    }
+    for (idx = 0u; idx < protected_count; ++idx) {
+        if (protected_indices[idx] == logical_block_index) {
+            return 1u;
+        }
+    }
+    return 0u;
 }
+
+#define SparkKvProtectedBlockListContainsBlock SparkKvProtectedHasBlock
