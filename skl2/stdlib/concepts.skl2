@@ -1,5 +1,42 @@
 import "stdlib/codecs.skl2";
 import "stdlib/epilogues.skl2";
+import "stdlib/math.skl2";
+import "stdlib/rq_quant_ops.skl2";
+
+@export macro attn_prep_row_guard(IS_LOCAL, rows, eps, cfg, fcfg) {
+    cfg[0] = rows;
+    cfg[1] = (IS_LOCAL == 1) ? ctaid_x() : ctaid_y();
+    if (cfg[1] >= rows) {
+        preexit();
+        return;
+    }
+    fcfg[1] = eps;
+}
+
+@export macro attn_prep_geom(cfg, deg, loc, hds, kvh) {
+    cfg[2] = deg;
+    cfg[3] = loc;
+    cfg[4] = hds;
+    cfg[5] = kvh;
+    cfg[9] = 0;
+}
+
+@export macro attn_prep_loads(pos_p, seq_p, spos_p, cfg, fcfg) {
+    reg u32 _r = cfg[1];
+    fcfg[0] = u32_to_f32(ldg32_persist(ptr_add(pos_p, _r, 4)));
+    cfg[7] = ldg32_persist(ptr_add(seq_p, _r, 4));
+    cfg[8] = ldg32_persist(ptr_add(spos_p, _r, 4));
+}
+
+@export macro attn_prep_slot(kv_view, ptrs, cfg, kv_cur, lkvh) {
+    reg u64 _sl = 0;
+    reg u32 _ok = 0;
+    kv_shard_slot_addr(kv_view, cfg[7], cfg[8], cfg[5] << 9, _sl, _ok);
+    ptrs[5] = _sl;
+    ptrs[6] = kv_cur;
+    cfg[6] = _ok;
+    cfg[8] = lkvh;
+}
 
 primitive std.linear @v1 {
     concept = linear;
@@ -80,7 +117,12 @@ primitive std.attention @v1 {
 primitive std.recurrent @v1 {
     concept = recurrent;
     arch = sm_121a;
-    bundle_select = ["sh_delta_*", "sh_causal_conv_*", "causal_conv_tiled_4_swish_bf16_pdl", "delta_rule_decode1_256_128_128_4_pdl"];
+    bundle_select = [
+        "sh_delta_*",
+        "sh_causal_conv_*",
+        "causal_conv_tiled_4_swish_bf16_pdl",
+        "delta_rule_decode1_256_128_128_4_pdl"
+    ];
     variant gdn_decode {
         kernels = [delta_rule_decode1_256_128_128_4_pdl, causal_conv_serial_256_4_swish_bf16_pdl];
         state_dtype = f32;
@@ -189,7 +231,16 @@ primitive std.route_topk @v1 {
 primitive std.head @v1 {
     concept = head;
     arch = sm_121a;
-    bundle_select = ["head_certified_*", "stage_embedding_*", "stage_head_rank_token_pdl_u32", "stage_softcap_pdl_f32", "stage_maxloc_*", "stage_last_rows_*", "stage_rows_gather_pdl_bf16x8", "sample_rows_*"];
+    bundle_select = [
+        "head_certified_*",
+        "stage_embedding_*",
+        "stage_head_rank_token_pdl_u32",
+        "stage_softcap_pdl_f32",
+        "stage_maxloc_*",
+        "stage_last_rows_*",
+        "stage_rows_gather_pdl_bf16x8",
+        "sample_rows_*"
+    ];
     variant certified_fp8_rescore {
         kernel = head_certified_fp8_score_1024;
         screen_codec = FP8_E4M3;

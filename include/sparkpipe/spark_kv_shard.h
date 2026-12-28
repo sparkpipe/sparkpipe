@@ -8,8 +8,7 @@
 #define SPARK_KV_SHARD_WIRE_BYTES_PER_US 25000u
 
 typedef struct SparkKvShard {
-	uint32_t degree;
-	uint32_t rank;
+	uint32_t degree, rank;
 	uint32_t grain;
 } SparkKvShard;
 
@@ -128,11 +127,8 @@ static inline uint32_t SparkKvShardGatherKeys(SparkKvShard shard, uint32_t keys)
 }
 
 typedef struct SparkKvShardSectionLayout {
-	uint64_t keys;
-	uint64_t slot_bytes;
-	uint64_t chunk_bytes;
-	uint32_t chunk_units;
-	uint32_t chunks;
+	uint64_t keys, slot_bytes, chunk_bytes;
+	uint32_t chunk_units, chunks;
 } SparkKvShardSectionLayout;
 
 static inline SparkKvShardSectionLayout SparkKvShardSecBuild(

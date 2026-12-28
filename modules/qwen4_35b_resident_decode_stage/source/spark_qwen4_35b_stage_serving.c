@@ -11,20 +11,24 @@
 #error "QWEN4_35B_ADAPTER_ID and QWEN4_35B_MODULE_TAG must name this build's adapter and KV label"
 #endif
 
-static void Qwen4_35bServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Qwen35bKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
-	SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_QWEN4_35B_STAGE_PAGE_SLOTS * SPARK_QWEN4_35B_STAGE_KV_SLOT_BYTES,
-		SPARK_QWEN4_35B_STAGE_KV_LAYERS, SPARK_QWEN4_35B_STAGE_KV_HEADS, SPARK_QWEN4_35B_STAGE_HEAD_DIM, SPARK_QWEN4_35B_STAGE_HEAD_DIM);
+	SparkStageKvInitFull(kv, tp_rank, tp_degree,
+		(uint64_t)SPARK_QWEN4_35B_STAGE_PAGE_SLOTS * SPARK_QWEN4_35B_STAGE_KV_SLOT_BYTES,
+		SPARK_QWEN4_35B_STAGE_KV_LAYERS, SPARK_QWEN4_35B_STAGE_KV_HEADS, SPARK_QWEN4_35B_STAGE_HEAD_DIM,
+			SPARK_QWEN4_35B_STAGE_HEAD_DIM);
 	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
-		(uint64_t)(SPARK_QWEN4_35B_STAGE_PAGE_SLOTS / SPARK_QWEN4_35B_STAGE_INDEX_RATIO) * SPARK_QWEN4_35B_STAGE_INDEX_DIM * 2u,
+		(uint64_t)(SPARK_QWEN4_35B_STAGE_PAGE_SLOTS / SPARK_QWEN4_35B_STAGE_INDEX_RATIO) *
+			SPARK_QWEN4_35B_STAGE_INDEX_DIM * 2u,
 		SPARK_QWEN4_35B_STAGE_KV_LAYERS);
 }
 
-static uint32_t Qwen4_35bServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t Qwen35bCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
 {
 	const uint64_t attention = (uint64_t)rows * SPARK_QWEN4_35B_STAGE_QKV_WIDTH;
 	const uint64_t candidates = (uint64_t)rows * tp_degree * SPARK_QWEN4_35B_STAGE_INDEX_BLOCKS * 4u;
-	const uint64_t gathered = ((attention > candidates ? attention : candidates) + SPARK_QWEN4_35B_STAGE_HIDDEN - 1u) /
+	const uint64_t gathered = ((attention > candidates ? attention : candidates) +
+		SPARK_QWEN4_35B_STAGE_HIDDEN - 1u) /
 		SPARK_QWEN4_35B_STAGE_HIDDEN;
 	return (uint32_t)(gathered > rows ? gathered : rows) + 1u;
 }
@@ -48,8 +52,8 @@ static const SparkStageServingModel Qwen4_35bStageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_QWEN4_35B_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Qwen4_35bServingKvLayout,
-	.collective_sequences = Qwen4_35bServingCollectiveSequences,
+	.kv_layout = Qwen35bKvLayout,
+	.collective_sequences = Qwen35bCollectiveSeqs,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Qwen4_35bStageServing)

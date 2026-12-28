@@ -349,17 +349,32 @@ static inline SparkStatus SdsBindNvfp4Expert(
 	return st;
 }
 
+static inline uint32_t sds_tail_rope_valid(const SdsTailRopeSpec *spec)
+{
+	if ( spec == 0 || (spec->rope_dim & 1u) != 0u || spec->width < spec->rope_dim )
+		return 0u;
+	if ( (spec->rope_dim / 2u) > SPARK_KERNEL_ROPE_PAIRS )
+		return 0u;
+	if ( spec->rope_dim != 0u && spec->table == 0 )
+		return 0u;
+	if ( spec->width != 0u && spec->heads > UINT32_MAX / spec->width )
+		return 0u;
+	return 1u;
+}
+
 static inline SparkHeadRopeParams SdsTailRope(const SdsTailRopeSpec *spec)
 {
-	const uint32_t rope = spec->width >= spec->rope_dim ? spec->rope_dim : 0u;
-	const uint32_t pairs = (rope / 2u) <= SPARK_KERNEL_ROPE_PAIRS
-		? (rope / 2u) : SPARK_KERNEL_ROPE_PAIRS;
+	if ( !sds_tail_rope_valid(spec) )
+		return (SparkHeadRopeParams){ 0 };
+	const uint32_t rope = spec->rope_dim;
+	const uint32_t pairs = rope / 2u;
+	const uint32_t row_stride = spec->heads * spec->width;
 	SparkHeadRopeParams p = {
 		.heads = spec->heads,
 		.head_dimension = rope,
 		.rope_dimension = rope,
-		.input_stride = spec->heads * spec->width,
-		.output_stride = spec->heads * spec->width,
+		.input_stride = row_stride,
+		.output_stride = row_stride,
 		.input_offset = spec->width - rope,
 		.input_head_stride = spec->width,
 		.output_head_stride = spec->width,
@@ -368,10 +383,16 @@ static inline SparkHeadRopeParams SdsTailRope(const SdsTailRopeSpec *spec)
 		.scale = 1.0f
 	};
 	for ( uint32_t pair = 0u; pair < pairs; pair++ )
-	{
 		p.inverse_frequency[pair] = spec->sign * spec->table[pair];
-	}
 	return p;
+}
+
+static inline SparkStatus SdsTailRopeChecked(const SdsTailRopeSpec *spec, SparkHeadRopeParams *out)
+{
+	if ( out == 0 || !sds_tail_rope_valid(spec) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	*out = SdsTailRope(spec);
+	return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus SdsStoreSingleKv(const SdsSingleKvReq *req)
@@ -424,6 +445,23 @@ static inline SparkStatus SdsMlpLinWeight(
 		y, dims[2], p->frame->t.rows, dims[0], dims[1]);
 }
 
+static inline uint32_t sds_split_mlp_valid(const SdsSplitMlpPlan *p)
+{
+	uint64_t rows;
+	uint64_t inter_b;
+	uint64_t hid_b;
+	if ( p->hidden == 0u || p->inter == 0u || p->inter > UINT32_MAX / 2u )
+		return 0u;
+	rows = p->frame->t.rows;
+	inter_b = (uint64_t)p->inter * 2u;
+	hid_b = (uint64_t)p->hidden * 2u;
+	if ( inter_b * 2u > UINT64_MAX / rows || hid_b > UINT64_MAX / rows )
+		return 0u;
+	if ( p->gate_buf.bytes < rows * inter_b * 2u || p->act_buf.bytes < rows * inter_b )
+		return 0u;
+	return (p->normed.bytes >= rows * hid_b && p->out.bytes >= rows * hid_b) ? 1u : 0u;
+}
+
 static inline SparkStatus SdsSplitMlpRun(
 	const SdsSplitMlpPlan *p,
 	const void *g,
@@ -431,15 +469,15 @@ static inline SparkStatus SdsSplitMlpRun(
 	const void *d,
 	SdsMlpLinearFn lin)
 {
-	const uint64_t up_off = (uint64_t)p->inter * 2u;
-	if ( p->frame->t.rows == 0u )
-	{
-		return SPARK_STATUS_OK;
-	}
-	if ( p->gate_buf.bytes < up_off || p->inter > UINT32_MAX / 2u )
-	{
+	if ( p == 0 || p->stage == 0 || p->frame == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
+	if ( g == 0 || u == 0 || d == 0 || lin == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( p->frame->t.rows == 0u )
+		return SPARK_STATUS_OK;
+	if ( !sds_split_mlp_valid(p) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	const uint64_t up_off = (uint64_t)p->inter * 2u;
 	const SparkTensor up_dst = SparkTensorSlice(p->gate_buf, up_off, p->gate_buf.bytes - up_off);
 	const uint32_t gu_dims[3] = { p->hidden, p->inter, 2u * p->inter };
 	const uint32_t dn_dims[3] = { p->inter, p->hidden, p->hidden };

@@ -19,6 +19,15 @@ typedef struct SparkRopePlan {
     SparkRopePlanDomain sliding;
 } SparkRopePlan;
 
+typedef struct SparkRopeRampSpec {
+    uint32_t rope;
+    float theta;
+    float factor;
+    float beta_fast;
+    float beta_slow;
+    uint32_t original_positions;
+} SparkRopeRampSpec;
+
 static inline uint32_t spark_rope_pos_finite(float x, float min_exclusive)
 {
     return (isfinite(x) != 0 && x > min_exclusive) ? 1u : 0u;
@@ -40,7 +49,7 @@ static inline uint32_t spark_rope_domain_valid(const SparkRopePlanDomain *d)
         spark_rope_pos_finite(d->beta_slow, 0.0f) != 0u) ? 1u : 0u;
 }
 
-static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain *d, float *inv)
+static inline void SparkRopeBuildYarnFreq(const SparkRopePlanDomain *d, float *inv)
 {
     if (inv == 0 || spark_rope_domain_valid(d) == 0u) {
         return;
@@ -61,6 +70,8 @@ static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain 
     }
 }
 
+#define SparkRopePlanBuildYarnInvFrequency SparkRopeBuildYarnFreq
+
 static inline double spark_rope_clamp_d(double val, double hi)
 {
     if (val <= 0.0) {
@@ -77,64 +88,63 @@ static inline float spark_rope_clamp01_f(float val)
     return val < 1.0f ? val : 1.0f;
 }
 
-static inline uint32_t spark_rope_ramp_args_ok(
-    uint32_t rope,
-    float theta,
-    float factor,
-    float beta_fast,
-    float beta_slow)
+static inline uint32_t spark_rope_ramp_args_ok(const SparkRopeRampSpec *s)
 {
-    if (rope < 2u || spark_rope_pos_finite(theta, 1.0f) == 0u) {
+    if (s->original_positions == 0u || s->rope < 2u ||
+        spark_rope_pos_finite(s->theta, 1.0f) == 0u) {
         return 0u;
     }
-    if (spark_rope_pos_finite(factor, 0.0f) == 0u) {
+    if (spark_rope_pos_finite(s->factor, 0.0f) == 0u) {
         return 0u;
     }
-    return (spark_rope_pos_finite(beta_fast, 0.0f) != 0u &&
-        spark_rope_pos_finite(beta_slow, 0.0f) != 0u) ? 1u : 0u;
+    return (spark_rope_pos_finite(s->beta_fast, 0.0f) != 0u &&
+        spark_rope_pos_finite(s->beta_slow, 0.0f) != 0u) ? 1u : 0u;
 }
 
-static inline void SparkRopeYarnRampTable(
-    float *table,
-    uint32_t rope,
-    float theta,
-    float factor,
-    float beta_fast,
-    float beta_slow,
-    uint32_t original_positions)
+static inline void SparkRopeBuildYarnRamp(float *table, SparkRopeRampSpec s)
 {
     if (table == 0) {
         return;
     }
-    if (original_positions == 0u ||
-        spark_rope_ramp_args_ok(rope, theta, factor, beta_fast, beta_slow) == 0u) {
-        for (uint32_t i = 0u; i < rope / 2u; ++i) {
+    if (spark_rope_ramp_args_ok(&s) == 0u) {
+        for (uint32_t i = 0u; i < s.rope / 2u; ++i) {
             table[i] = 0.0f;
         }
         return;
     }
     const double pi2 = 2.0 * 3.14159265358979323846;
-    const double denom = 2.0 * log((double)theta);
-    double lo = floor((double)rope *
-        log((double)original_positions / ((double)beta_fast * pi2)) / denom);
-    double hi = ceil((double)rope *
-        log((double)original_positions / ((double)beta_slow * pi2)) / denom);
-    lo = spark_rope_clamp_d(lo, (double)(rope - 1u));
-    hi = spark_rope_clamp_d(hi, (double)(rope - 1u));
+    const double denom = 2.0 * log((double)s.theta);
+    double lo = floor((double)s.rope *
+        log((double)s.original_positions / ((double)s.beta_fast * pi2)) / denom);
+    double hi = ceil((double)s.rope *
+        log((double)s.original_positions / ((double)s.beta_slow * pi2)) / denom);
+    lo = spark_rope_clamp_d(lo, (double)(s.rope - 1u));
+    hi = spark_rope_clamp_d(hi, (double)(s.rope - 1u));
     if (hi <= lo) {
         hi = lo + 0.001;
     }
-    for (uint32_t i = 0u; i < rope / 2u; ++i) {
-        const float freq = powf(theta, (float)(2u * i) / (float)rope);
+    for (uint32_t i = 0u; i < s.rope / 2u; ++i) {
+        const float freq = powf(s.theta, (float)(2u * i) / (float)s.rope);
         const float ext = 1.0f / freq;
-        const float interp = 1.0f / (factor * freq);
+        const float interp = 1.0f / (s.factor * freq);
         const float r = spark_rope_clamp01_f(((float)i - (float)lo) / ((float)hi - (float)lo));
         const float ef = 1.0f - r;
         table[i] = interp * (1.0f - ef) + ext * ef;
     }
 }
 
-static inline uint32_t SparkRopePlanYarnTableIsValid(
+#ifdef __cplusplus
+#define SPARK_ROPE_RAMP_INIT(r, t, f, bf, bs, op) \
+    (SparkRopeRampSpec{(r), (t), (f), (bf), (bs), (op)})
+#else
+#define SPARK_ROPE_RAMP_INIT(r, t, f, bf, bs, op) \
+    ((SparkRopeRampSpec){(r), (t), (f), (bf), (bs), (op)})
+#endif
+
+#define SparkRopeYarnRampTable(tbl, r, t, f, bf, bs, op) \
+    SparkRopeBuildYarnRamp((tbl), SPARK_ROPE_RAMP_INIT((r), (t), (f), (bf), (bs), (op)))
+
+static inline uint32_t SparkRopeYarnTableValid(
     const SparkRopePlanDomain *d,
     const float *inv)
 {
@@ -151,3 +161,5 @@ static inline uint32_t SparkRopePlanYarnTableIsValid(
     }
     return 1u;
 }
+
+#define SparkRopePlanYarnTableIsValid SparkRopeYarnTableValid

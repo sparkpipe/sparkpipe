@@ -11,16 +11,17 @@
 #error "MISTRAL4_1T_EXPERT_CODEC must name the routed-expert weight codec of the packs this build serves"
 #endif
 #if !defined(MISTRAL4_1T_ADAPTER_ID) || !defined(MISTRAL4_1T_MODEL_ID) || !defined(MISTRAL4_1T_MODULE_TAG)
-#error "MISTRAL4_1T_ADAPTER_ID, MISTRAL4_1T_MODEL_ID and MISTRAL4_1T_MODULE_TAG must name this build's adapter, served model and KV label"
+#error "MISTRAL4_1T_ADAPTER_ID, MISTRAL4_1T_MODEL_ID and MISTRAL4_1T_MODULE_TAG must name this build's adapt"
 #endif
 
-static void Mistral4Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void Mistral4KvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
 		(uint64_t)SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS * SPARK_MISTRAL4_TP16_STAGE_KV_SLOT_BYTES,
 		SPARK_MISTRAL4_TP16_STAGE_SLOT, SPARK_MISTRAL4_TP16_STAGE_UNIQUE_KV_LAYERS,
 		SPARK_MISTRAL4_TP16_STAGE_LATENT, SPARK_MISTRAL4_TP16_STAGE_ROPE, 0u);
-	SparkStageKvSetIndex(kv, (uint64_t)SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS * SPARK_MISTRAL4_TP16_STAGE_INDEX_SLOT_BYTES,
+	SparkStageKvSetIndex(kv,
+		(uint64_t)SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS * SPARK_MISTRAL4_TP16_STAGE_INDEX_SLOT_BYTES,
 		SPARK_MISTRAL4_TP16_STAGE_INDEX_LAYERS, SPARK_MISTRAL4_TP16_STAGE_INDEX_DIM, 2u);
 }
 
@@ -44,7 +45,7 @@ static const SparkStageServingModel Mistral4Tp16StageServing =
 	.tree_slot_grain = SPARK_MISTRAL4_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Mistral4Tp16ServingKvLayout,
+	.kv_layout = Mistral4KvLayout,
 	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 

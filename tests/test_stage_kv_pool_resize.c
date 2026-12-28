@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -401,6 +402,74 @@ static void TestWholePoolWithoutPageFallback(void)
 	printf("whole pool: a backend without a smaller-page fallback attaches every chunk of the pool as its minimum, so serving never maps another; other backends keep the slot-derived minimum\n");
 }
 
+static void DropPoolClientSocket(SparkWeightdKvPoolMapping *mapping)
+{
+	const atomic_int *fd_cell = (const atomic_int *)mapping->client;
+	const int32_t fd = atomic_load(fd_cell);
+	assert(fd >= 0);
+	(void)shutdown(fd,SHUT_RDWR);
+}
+
+static void TestShrinkReconnectAndWatermarkResync(void)
+{
+	SparkWeightdKvPoolRequest request;
+	SparkWeightdKvPoolMapping mapping;
+	SparkWeightdKvPoolState state;
+	uint64_t offsets[8];
+	uint64_t gran = 0u;
+	char paused_socket[112];
+	uint32_t idx;
+	assert(SparkWeightdKvPoolGranularity(&gran) == SPARK_STATUS_OK && gran != 0u);
+	TestKvServerStart(16ull * gran);
+	for (idx=0u; idx<8u; idx++)
+		offsets[idx] = (uint64_t)idx * gran;
+	memset(&request,0,sizeof(request));
+	memset(request.key,0x5au,sizeof(request.key));
+	request.device_bytes = 8ull * gran;
+	request.minimum_bytes = 4ull * gran;
+	request.chunk_bytes = gran;
+	request.metadata_bytes = 4096u;
+	request.label = "kvsx07";
+	assert(SparkWeightdKvPoolMap(TestKvServerSocket,&request,offsets,SPARK_WEIGHTD_KV_POOL_ATTACH_TIMEOUT_NS,&mapping) == SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 4u && mapping.server_chunk_count == 4u);
+	assert(SparkWeightdServerKvCommittedBytes(TestKvServer) == 4ull * gran);
+	assert(SparkWeightdKvPoolGrow(&mapping,8u,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS) == SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 8u && mapping.server_chunk_count == 8u);
+	assert(SparkWeightdServerKvCommittedBytes(TestKvServer) == 8ull * gran);
+
+	(void)snprintf(paused_socket,sizeof(paused_socket),"%s.paused",TestKvServerSocket);
+	assert(rename(TestKvServerSocket,paused_socket) == 0);
+	DropPoolClientSocket(&mapping);
+	assert(SparkWeightdKvPoolShrink(&mapping,4u,&state,50000000ull) != SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 4u && mapping.server_chunk_count == 8u && mapping.chunk_count == 8u);
+	assert(SparkWeightdServerKvCommittedBytes(TestKvServer) == 8ull * gran);
+	assert(rename(paused_socket,TestKvServerSocket) == 0);
+	assert(SparkWeightdKvPoolShrink(&mapping,4u,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS) == SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 4u && mapping.server_chunk_count == 4u && mapping.chunk_count == 4u);
+	assert(SparkWeightdServerKvCommittedBytes(TestKvServer) == 4ull * gran);
+
+	assert(SparkWeightdKvPoolGrow(&mapping,8u,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS) == SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 8u && mapping.server_chunk_count == 8u);
+	assert(rename(TestKvServerSocket,paused_socket) == 0);
+	DropPoolClientSocket(&mapping);
+	assert(SparkWeightdKvPoolShrink(&mapping,4u,&state,50000000ull) != SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 4u && mapping.server_chunk_count == 8u);
+	assert(rename(paused_socket,TestKvServerSocket) == 0);
+	assert(SparkWeightdKvPoolStatus(&mapping,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS) == SPARK_STATUS_OK);
+	assert(mapping.server_chunk_count == 4u && state.chunk_count == 4u);
+	assert(SparkWeightdServerKvCommittedBytes(TestKvServer) == 4ull * gran);
+
+	assert(SparkWeightdKvPoolGrow(&mapping,8u,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS) == SPARK_STATUS_OK);
+	DropPoolClientSocket(&mapping);
+	assert(SparkWeightdKvPoolShrink(&mapping,4u,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS) == SPARK_STATUS_OK);
+	assert(mapping.mapped_count == 4u && mapping.server_chunk_count == 4u);
+	assert(SparkWeightdServerKvCommittedBytes(TestKvServer) == 4ull * gran);
+
+	SparkWeightdKvPoolUnmap(&mapping);
+	TestKvServerFinish();
+	printf("sx-07 shrink watermark and reconnect: local chunks unmap first, server_chunk_count holds the server watermark across IPC drops, and shrink retries or status ticks reconnect and reclaim committed bytes\n");
+}
+
 int main(void)
 {
 	assert(SparkDeviceInitialize(0) == SPARK_STATUS_OK);
@@ -425,6 +494,7 @@ int main(void)
 	EngineClose(&ENGINE_B);
 	EngineClose(&ENGINE_A);
 	TestKvServerFinish();
+	TestShrinkReconnectAndWatermarkResync();
 	printf("stage kv pool resize: ok\n");
 	return(0);
 }

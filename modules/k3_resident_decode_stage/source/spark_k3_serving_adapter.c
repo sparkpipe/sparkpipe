@@ -7,7 +7,7 @@
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
 #if !defined(SPARK_K3_SERVING_INDEXER) || (SPARK_K3_SERVING_INDEXER != 0 && SPARK_K3_SERVING_INDEXER != 1)
-#error "SPARK_K3_SERVING_INDEXER must name the packs this build serves: 0 for Kimi K3, 1 for Kimi K3.1 Pro (the MLA indexer)"
+#error "SPARK_K3_SERVING_INDEXER must name the packs this build serves: 0 for Kimi K3, 1 for Kimi K3.1 Pro ("
 #endif
 #if SPARK_K3_SERVING_INDEXER == 1
 #if !defined(K31_PRO_CONTRACT_SHA256)
@@ -38,7 +38,8 @@ static void K3ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKv
 	SparkK3KvFillCapacityRequest(&kv->capacity_request);
 	kv->region_count = SPARK_K3_SERVING_KV_REGIONS;
 	if ( SPARK_K3_SERVING_KV_REGIONS > 1u )
-		SparkStageKvSetIndex(kv, (uint64_t)SPARK_K3_KV_PAGE_SLOTS * SPARK_K3_KV_INDEX_KEY_DIMENSION * SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR,
+		SparkStageKvSetIndex(kv,
+			(uint64_t)SPARK_K3_KV_PAGE_SLOTS * SPARK_K3_KV_INDEX_KEY_DIMENSION * SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR,
 			SPARK_K3_KV_MLA_LAYER_COUNT, SPARK_K3_KV_INDEX_KEY_DIMENSION, SPARK_K3_KV_INDEX_KEY_BYTES_PER_SCALAR);
 	if ( tp_degree > 1u )
 		kv->context_shard = SparkK3KvShardContext(tp_rank, tp_degree);

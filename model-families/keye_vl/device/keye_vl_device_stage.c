@@ -115,13 +115,18 @@ static SparkStatus KeyeVlAfterReserve(void *raw, const SparkStageRunnerModelOpen
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus KeyeVlBindExpert(KeyeVlState *state, const SparkStageRunnerDeviceWeights *weights,
-	uint32_t index, const char *name,
+typedef struct KeyeVlBindCtx {
+	KeyeVlState *state;
+	const SparkStageRunnerDeviceWeights *weights;
+	uint32_t index;
+} KeyeVlBindCtx;
+
+static SparkStatus KeyeVlBindExpert(const KeyeVlBindCtx *ctx, const char *name,
 	uint64_t rows, uint64_t columns, SparkDeviceExpertMatrix *matrix)
 {
 	const SdsExpertReq req = {
-		&state->base.stage, weights, index, name, rows, columns,
-		state->local_experts, kTopK, KV_FP8_BLOCK, state->is_fp8
+		&ctx->state->base.stage, ctx->weights, ctx->index, name, rows, columns,
+		ctx->state->local_experts, kTopK, KV_FP8_BLOCK, ctx->state->is_fp8
 	};
 	return SdsBindRoutedExpert(&req, matrix);
 }
@@ -149,9 +154,10 @@ static SparkStatus KeyeVlBindWeights(void *raw, const SparkStageRunnerDeviceWeig
 			&l->router));
 		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
 			(uint64_t)kExperts * sizeof(float), &l->router_bias));
-		SPARK_TRY(status, KeyeVlBindExpert(state, weights, i, "moe_w1", kMoeInter, kHidden, &l->gate));
-		SPARK_TRY(status, KeyeVlBindExpert(state, weights, i, "moe_w3", kMoeInter, kHidden, &l->up));
-		SPARK_TRY(status, KeyeVlBindExpert(state, weights, i, "moe_w2", kHidden, kMoeInter, &l->down));
+		const KeyeVlBindCtx bctx = { state, weights, i };
+		SPARK_TRY(status, KeyeVlBindExpert(&bctx, "moe_w1", kMoeInter, kHidden, &l->gate));
+		SPARK_TRY(status, KeyeVlBindExpert(&bctx, "moe_w3", kMoeInter, kHidden, &l->up));
+		SPARK_TRY(status, KeyeVlBindExpert(&bctx, "moe_w2", kHidden, kMoeInter, &l->down));
 		SPARK_TRY(status, SparkDeviceFfnBindNamed(s, weights, i, "shared_gate_up", "shared_down", state->shared_rows,
 			&l->shared));
 	}

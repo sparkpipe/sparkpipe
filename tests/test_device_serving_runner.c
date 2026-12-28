@@ -1,3 +1,4 @@
+#include "sparkpipe/spark_device_stage_common.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -595,6 +596,155 @@ static void TestIt10SamplingAndLogprobs(void)
 	SparkStageRunnerDestroy(&runner);
 }
 
+static uint32_t fm06_lin_calls;
+static uint32_t fm06_seen_gu_stride;
+
+static uint32_t fm06_gated_calls;
+static uint32_t fm06_seen_silu_in_stride;
+
+SparkTensor SparkTensorSlice(SparkTensor tensor, uint64_t offset, uint64_t bytes)
+{
+	SparkTensor slice = tensor;
+	slice.range.offset += offset;
+	slice.bytes = offset <= tensor.bytes && bytes <= tensor.bytes - offset ? bytes : 0u;
+	return slice;
+}
+
+SparkStatus SparkOpsGatedMul(
+	SparkDeviceOps *ops,
+	SparkDeviceQueue *queue,
+	SparkTensor input,
+	SparkTensor output,
+	const SparkSiluMulParams *params,
+	uint32_t activation)
+{
+	(void)ops;
+	(void)queue;
+	(void)input;
+	(void)output;
+	(void)activation;
+	fm06_gated_calls++;
+	fm06_seen_silu_in_stride = params->input_stride;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus Fm06CaptureOkLin(
+	const SdsSplitMlpPlan *plan,
+	const void *weight,
+	SparkTensor input,
+	SparkTensor output,
+	const uint32_t dims[3])
+{
+	(void)plan;
+	(void)weight;
+	(void)input;
+	(void)output;
+	if ( fm06_lin_calls == 0u )
+		fm06_seen_gu_stride = dims[2];
+	fm06_lin_calls++;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus Fm06CaptureStopLin(
+	const SdsSplitMlpPlan *plan,
+	const void *weight,
+	SparkTensor input,
+	SparkTensor output,
+	const uint32_t dims[3])
+{
+	(void)plan;
+	(void)weight;
+	(void)input;
+	(void)output;
+	fm06_lin_calls++;
+	fm06_seen_gu_stride = dims[2];
+	return SPARK_STATUS_UNSUPPORTED;
+}
+
+static void TestFm06DeviceStageCommonBounds(void)
+{
+	float freq[SPARK_KERNEL_ROPE_PAIRS];
+	SparkHeadRopeParams rp;
+	SparkDeviceStage stg;
+	SparkDeviceFrame frm;
+	SdsSplitMlpPlan plan;
+	uint32_t dummy_w = 1u;
+
+	for ( uint32_t i = 0u; i < SPARK_KERNEL_ROPE_PAIRS; i++ )
+		freq[i] = (float)(i + 1u) * 0.25f;
+
+	SdsTailRopeSpec ok_spec = { 8u, 128u, 64u, freq, -1.0f };
+	Check(SdsTailRopeChecked(&ok_spec, &rp) == SPARK_STATUS_OK &&
+		rp.rope_dimension == 64u && rp.input_offset == 64u &&
+		rp.input_stride == 1024u && rp.inverse_frequency[31] == -8.0f,
+		"FM-06: valid SdsTailRope populates strides, offset, and inverse_frequency");
+
+	SdsTailRopeSpec narrow_spec = { 8u, 32u, 64u, freq, 1.0f };
+	Check(SdsTailRopeChecked(&narrow_spec, &rp) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SdsTailRope(&narrow_spec).rope_dimension == 0u,
+		"FM-06: SdsTailRope refuses width < rope_dim without unsigned offset wrap");
+
+	SdsTailRopeSpec wide_spec = { 8u, 4096u, SPARK_KERNEL_ROPE_PAIRS * 2u + 2u, freq, 1.0f };
+	Check(SdsTailRopeChecked(&wide_spec, &rp) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SdsTailRope(&wide_spec).rope_dimension == 0u,
+		"FM-06: SdsTailRope refuses rope_dim exceeding SPARK_KERNEL_ROPE_PAIRS stack array");
+
+	SdsTailRopeSpec odd_spec = { 8u, 128u, 63u, freq, 1.0f };
+	SdsTailRopeSpec null_tbl = { 8u, 128u, 64u, 0, 1.0f };
+	SdsTailRopeSpec wrap_stride = { 65536u, 131072u, 64u, freq, 1.0f };
+	Check(SdsTailRopeChecked(0, &rp) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SdsTailRopeChecked(&odd_spec, &rp) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SdsTailRopeChecked(&null_tbl, &rp) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SdsTailRopeChecked(&wrap_stride, &rp) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-06: SdsTailRope refuses NULL spec/table, odd rope_dim, and 32-bit stride wrap");
+
+	memset(&stg, 0, sizeof(stg));
+	memset(&frm, 0, sizeof(frm));
+	memset(&plan, 0, sizeof(plan));
+	plan.stage = &stg;
+	plan.frame = &frm;
+	plan.hidden = 64u;
+	plan.inter = 128u;
+	frm.t.rows = 0u;
+	fm06_lin_calls = 0u;
+	Check(SdsSplitMlpRun(&plan, &dummy_w, &dummy_w, &dummy_w, Fm06CaptureStopLin) == SPARK_STATUS_OK &&
+		fm06_lin_calls == 0u,
+		"FM-06: SdsSplitMlpRun returns OK immediately on rows == 0 without slice underflow");
+
+	Check(SdsSplitMlpRun(0, &dummy_w, &dummy_w, &dummy_w, Fm06CaptureStopLin) == SPARK_STATUS_INVALID_ARGUMENT &&
+		SdsSplitMlpRun(&plan, 0, &dummy_w, &dummy_w, Fm06CaptureStopLin) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-06: SdsSplitMlpRun refuses NULL plan or weight/linear pointers");
+
+	frm.t.rows = 2u;
+	plan.normed.bytes = 256u;
+	plan.out.bytes = 256u;
+	plan.act_buf.bytes = 512u;
+	plan.gate_buf.bytes = 512u;
+	Check(SdsSplitMlpRun(&plan, &dummy_w, &dummy_w, &dummy_w, Fm06CaptureStopLin) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-06: SdsSplitMlpRun refuses multi-row gate_buf smaller than rows * 4 * inter bytes");
+
+	plan.inter = (UINT32_MAX / 2u) + 1u;
+	plan.gate_buf.bytes = UINT64_C(1) << 40;
+	plan.act_buf.bytes = UINT64_C(1) << 39;
+	Check(SdsSplitMlpRun(&plan, &dummy_w, &dummy_w, &dummy_w, Fm06CaptureStopLin) == SPARK_STATUS_INVALID_ARGUMENT,
+		"FM-06: SdsSplitMlpRun refuses 2 * inter 32-bit stride overflow");
+
+	frm.t.rows = 1u;
+	plan.inter = 600000u;
+	plan.normed.bytes = 128u;
+	plan.out.bytes = 128u;
+	plan.act_buf.bytes = (uint64_t)plan.inter * 2u;
+	plan.gate_buf.bytes = (uint64_t)plan.inter * 4u;
+	fm06_lin_calls = 0u;
+	fm06_gated_calls = 0u;
+	fm06_seen_gu_stride = 0u;
+	fm06_seen_silu_in_stride = 0u;
+	Check(SdsSplitMlpRun(&plan, &dummy_w, &dummy_w, &dummy_w, Fm06CaptureOkLin) == SPARK_STATUS_OK &&
+		fm06_lin_calls == 3u && fm06_gated_calls == 1u &&
+		fm06_seen_gu_stride == 1200000u && fm06_seen_silu_in_stride == 1200000u,
+		"FM-06: SdsSplitMlpRun executes full gate/up/silu/down pipeline with 32-bit 2 * inter >= 2^20 stride intact");
+}
+
 int main(void)
 {
 	keeping_model.keep_rows = TestKeepRows;
@@ -609,6 +759,7 @@ int main(void)
 	TestIt02SlotAndHeadBounds();
 	TestIt10TpCollectiveEnv();
 	TestIt10SamplingAndLogprobs();
+	TestFm06DeviceStageCommonBounds();
 	(void)SparkDeviceShutdown();
 	printf("test_device_serving_runner: %u checks, %u failures\n", checks, failures);
 	if ( failures != 0u )

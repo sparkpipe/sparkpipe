@@ -257,6 +257,199 @@ static void TestIdentityAndEngram(const SparkDsv41FlashStagePackHeader *built)
 	Check(RunEngram(entries, entries[7].payload_offset + 1u, &at) == SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_ENTRY && at == 7u, "a tensor past the end of the shard is refused");
 }
 
+
+#include "../model-families/dsv41_flash/device/dsv41_flash_engram_helpers.h"
+
+#define FM05_TEST_MAX_ROWS 2u
+#define FM05_TEST_TABLE_ROWS 4u
+#define FM05_TEST_SLOTS (FM05_TEST_MAX_ROWS * DD_ENGRAM_COLUMNS)
+
+typedef struct Fm05MockQueue
+{
+	D41State *state;
+	int64_t pending_ids[DD_ENGRAMS][FM05_TEST_SLOTS];
+	uint32_t queued_mask;
+	uint32_t wait_calls;
+	uint32_t refuse_calls;
+} Fm05MockQueue;
+
+static Fm05MockQueue g_fm05_queue;
+
+SparkTensor SparkTensorAt(const SparkDeviceBuffer *buffer, uint64_t offset, uint64_t bytes)
+{
+	return (SparkTensor){ { buffer, offset }, bytes };
+}
+
+SparkTensor SparkTensorSlice(SparkTensor tensor, uint64_t offset, uint64_t bytes)
+{
+	SparkTensor slice = tensor;
+	slice.range.offset += offset;
+	slice.bytes = offset <= tensor.bytes && bytes <= tensor.bytes - offset ? bytes : 0u;
+	return slice;
+}
+
+SparkTensor SparkDeviceStageRecurrent(const SparkDeviceStage *stage, uint32_t pool, uint32_t layer)
+{
+	(void)stage;
+	(void)pool;
+	(void)layer;
+	return (SparkTensor){ { 0, 0u }, 0u };
+}
+
+SparkStatus SparkDeviceStageRefuse(const SparkDeviceStage *stage, SparkStatus status, const char *what)
+{
+	(void)stage;
+	(void)what;
+	g_fm05_queue.refuse_calls++;
+	return status;
+}
+
+SparkStatus SparkOpsNgramHashMapped(
+	SparkDeviceOps *ops,
+	SparkDeviceQueue *queue,
+	SparkTensor token_ids,
+	SparkTensor token_map,
+	SparkTensor positions,
+	const SparkOpsSequences *sequences,
+	SparkTensor history,
+	SparkTensor multipliers,
+	SparkTensor primes,
+	SparkTensor offsets,
+	SparkTensor ids,
+	const SparkNgramParams *params)
+{
+	(void)ops;
+	(void)token_ids;
+	(void)token_map;
+	(void)positions;
+	(void)sequences;
+	(void)history;
+	(void)multipliers;
+	(void)primes;
+	(void)offsets;
+	(void)params;
+	Fm05MockQueue *q = (Fm05MockQueue *)queue;
+	const uint64_t per_mod = FM05_TEST_SLOTS * sizeof(int64_t);
+	const uint32_t w = (uint32_t)(ids.range.offset / per_mod);
+	if ( q == 0 || w >= DD_ENGRAMS )
+	{
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	}
+	q->queued_mask |= 1u << w;
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkDeviceQueueWait(SparkDeviceQueue *queue, uint64_t timeout_ns)
+{
+	(void)timeout_ns;
+	Fm05MockQueue *q = (Fm05MockQueue *)queue;
+	if ( q == 0 || q->state == 0 )
+	{
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	}
+	q->wait_calls++;
+	int64_t *dst = (int64_t *)q->state->engram_ids.host;
+	for ( uint32_t w = 0u; w < DD_ENGRAMS; w++ )
+	{
+		if ( (q->queued_mask & (1u << w)) != 0u )
+		{
+			memcpy(dst + (uint64_t)w * FM05_TEST_SLOTS, q->pending_ids[w], sizeof(q->pending_ids[w]));
+		}
+	}
+	q->queued_mask = 0u;
+	return SPARK_STATUS_OK;
+}
+
+static void TestFm05EngramRowsSync(void)
+{
+	static D41State state;
+	static D41EngramCall calls[FM05_TEST_MAX_ROWS + 1u];
+	static int64_t host_ids[DD_ENGRAMS * FM05_TEST_SLOTS];
+	static uint8_t host_payload[DD_ENGRAMS * FM05_TEST_SLOTS * DD_ENGRAM_DIM];
+	static uint8_t host_scale[DD_ENGRAMS * FM05_TEST_SLOTS * DD_ENGRAM_SCALES];
+	static uint8_t table_payload[DD_ENGRAMS][FM05_TEST_TABLE_ROWS * DD_ENGRAM_DIM];
+	static uint8_t table_scale[DD_ENGRAMS][FM05_TEST_TABLE_ROWS * DD_ENGRAM_SCALES];
+	SparkDeviceFrame frame;
+
+	memset(&state, 0, sizeof(state));
+	memset(&g_fm05_queue, 0, sizeof(g_fm05_queue));
+	state.base.stage.max_rows = FM05_TEST_MAX_ROWS;
+	state.engram_calls = calls;
+	for ( uint32_t r = 0u; r <= FM05_TEST_MAX_ROWS; r++ )
+	{
+		calls[r].state = &state;
+		calls[r].rows = r;
+	}
+	state.engram_ids.host = host_ids;
+	state.engram_payload.host = host_payload;
+	state.engram_scale.host = host_scale;
+	for ( uint32_t w = 0u; w < DD_ENGRAMS; w++ )
+	{
+		for ( uint32_t row = 0u; row < FM05_TEST_TABLE_ROWS; row++ )
+		{
+			memset(table_payload[w] + (uint64_t)row * DD_ENGRAM_DIM,
+				(int)(0x20u + w * 16u + row), DD_ENGRAM_DIM);
+			memset(table_scale[w] + (uint64_t)row * DD_ENGRAM_SCALES,
+				(int)(0x60u + w * 16u + row), DD_ENGRAM_SCALES);
+		}
+		state.engram[w].payload = table_payload[w];
+		state.engram[w].scale = table_scale[w];
+		state.engram[w].rows = FM05_TEST_TABLE_ROWS;
+	}
+
+	memset(&frame, 0, sizeof(frame));
+	frame.queue = (SparkDeviceQueue *)&g_fm05_queue;
+	frame.t.rows = FM05_TEST_MAX_ROWS;
+	frame.t.sequences.sequences = 1u;
+	frame.t.sequences.commit = 1u;
+	g_fm05_queue.state = &state;
+
+	memset(host_ids, 0, sizeof(host_ids));
+	memset(g_fm05_queue.pending_ids, 0, sizeof(g_fm05_queue.pending_ids));
+	g_fm05_queue.pending_ids[DD_ENGRAMS - 1u][1] = (int64_t)FM05_TEST_TABLE_ROWS;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_INTERNAL_ERROR,
+		"FM-05: an out-of-range engram hash on the GPU stream fails step t synchronously in D41EngramRows");
+	Check(g_fm05_queue.wait_calls == 1u && g_fm05_queue.refuse_calls == 1u,
+		"FM-05: D41EngramRows waits on the device queue before fetching engram rows on CPU");
+	Check(atomic_load_explicit(&state.engram_error, memory_order_acquire) == 0u &&
+		D41CheckEngramError(&state) == SPARK_STATUS_OK,
+		"FM-05: step t clears engram_error immediately so step t+1 does not inherit a stale fault");
+
+	memset(host_ids, 0, sizeof(host_ids));
+	memset(g_fm05_queue.pending_ids, 0, sizeof(g_fm05_queue.pending_ids));
+	g_fm05_queue.pending_ids[0][0] = -1;
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_INTERNAL_ERROR &&
+		atomic_load_explicit(&state.engram_error, memory_order_acquire) == 0u,
+		"FM-05: a negative engram hash fails step t synchronously and leaves no sticky error");
+
+	for ( uint32_t i = 0u; i < DD_ENGRAMS * FM05_TEST_SLOTS; i++ )
+	{
+		host_ids[i] = -99;
+	}
+	for ( uint32_t w = 0u; w < DD_ENGRAMS; w++ )
+	{
+		for ( uint32_t slot = 0u; slot < FM05_TEST_SLOTS; slot++ )
+		{
+			g_fm05_queue.pending_ids[w][slot] = (int64_t)((w + slot) % FM05_TEST_TABLE_ROWS);
+		}
+	}
+	Check(D41EngramRows(&state, &frame) == SPARK_STATUS_OK &&
+		D41CheckEngramError(&state) == SPARK_STATUS_OK,
+		"FM-05: valid engram hashes succeed cleanly on step t+1 after a rejected step t");
+	for ( uint32_t w = 0u; w < DD_ENGRAMS; w++ )
+	{
+		const uint8_t *pay = host_payload + (uint64_t)w * FM05_TEST_SLOTS * DD_ENGRAM_DIM;
+		const uint8_t *sc = host_scale + (uint64_t)w * FM05_TEST_SLOTS * DD_ENGRAM_SCALES;
+		for ( uint32_t slot = 0u; slot < FM05_TEST_SLOTS; slot++ )
+		{
+			const uint32_t row = (w + slot) % FM05_TEST_TABLE_ROWS;
+			Check(pay[(uint64_t)slot * DD_ENGRAM_DIM] == (uint8_t)(0x20u + w * 16u + row) &&
+				sc[(uint64_t)slot * DD_ENGRAM_SCALES] == (uint8_t)(0x60u + w * 16u + row),
+				"FM-05: fetched payload and scale match the waited GPU stream hash rows");
+		}
+	}
+}
+
 int main(void)
 {
 	static SparkDsv41FlashStagePackEntry clean[ENTRIES_MAX], entries[ENTRIES_MAX];
@@ -350,6 +543,7 @@ int main(void)
 	}
 
 	TestIdentityAndEngram(&header);
+	TestFm05EngramRowsSync();
 	if ( failures != 0u )
 		return 1;
 	printf("PASS dsv41 flash pack directory: a contract-built directory of %u tensors passes; wrong rows, short payloads, half scales, misalignment, "

@@ -575,10 +575,170 @@ static void TestSpecialTokenPrefilterParity(void)
     printf("test_tokenizer_sidecar: special-token prefilter parity OK\n");
 }
 
+static SparkStatus LoadHfTokenizerPath(SparkTokenizer *tok, const char *path)
+{
+    SparkTokenizerHuggingFaceJsonConfiguration cfg;
+    SparkTokenizerReset(tok);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    cfg.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    cfg.tokenizer_json_path = path;
+    return SparkTokenizerLoadHuggingFaceJson(tok, &cfg);
+}
+
+static void AssertAddedFallbackBehavior(const SparkTokenizer *tok)
+{
+    static const char raw_in[] = {' ', 'a', 'b', '\n', (char)0xC3, (char)0xA9, '\0', 'z'};
+    static const uint32_t exp_ids[] = {9u, 2u, 3u, 4u, 1u, 0u};
+    static const uint32_t dec_ids[] = {10u, 9u, 2u, 3u, 4u};
+    uint32_t out_ids[16];
+    uint32_t id = 999u;
+    SparkTokenizerEncoding enc;
+    char dec[32];
+    uint32_t dec_bytes = 0u;
+
+    assert(SparkTokenizerFindTokenId(tok, "<unk>", 5u, &id) == SPARK_STATUS_OK && id == 0u);
+    assert(SparkTokenizerFindTokenId(tok, "<0x0A>", 6u, &id) == SPARK_STATUS_OK && id == 2u);
+    assert(SparkTokenizerFindTokenId(tok, "\xe2\x96\x81" "ab", 5u, &id) == SPARK_STATUS_OK && id == 9u);
+
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = out_ids;
+    enc.token_capacity = 16u;
+    assert(SparkTokenizerEncodeUtf8(tok, raw_in, (uint32_t)sizeof(raw_in), 0u, &enc) == SPARK_STATUS_OK);
+    assert(enc.token_count == 6u);
+    assert(memcmp(out_ids, exp_ids, sizeof(exp_ids)) == 0);
+
+    assert(SparkTokenizerDecodeTokenIds(tok, dec_ids, 5u,
+        SPARK_TOKENIZER_DECODE_FLAG_SKIP_SPECIAL_TOKENS, dec, sizeof(dec), &dec_bytes) == SPARK_STATUS_OK);
+    assert(dec_bytes == 6u && memcmp(dec, " ab\n\xc3\xa9", 6u) == 0);
+
+    assert(SparkTokenizerDecodeTokenIds(tok, dec_ids, 5u, 0u, dec, sizeof(dec), &dec_bytes) == SPARK_STATUS_OK);
+    assert(dec_bytes == 9u && memcmp(dec, "<s> ab\n\xc3\xa9", 9u) == 0);
+}
+
+static void TestAddedTokensByteFallbackAndUnk(void)
+{
+    const char *json_path = "build/test_tokenizer_fm13_added_fallback.json";
+    const char *sptok_path = "build/test_tokenizer_fm13_added_fallback.sptok";
+    SparkTokenizer tok;
+    SparkTokenizer reloaded;
+    SparkTokenizerCompiledFileConfiguration ccfg;
+
+    WriteFileOrDie(json_path,
+        "{"
+        "\"normalizer\":{\"type\":\"Replace\",\"pattern\":{\"String\":\" \"},\"content\":\"\xe2\x96\x81\"},"
+        "\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"String\":\" \"},"
+        "\"behavior\":\"MergedWithPrevious\",\"invert\":false},"
+        "\"added_tokens\":["
+        "{\"id\":0,\"content\":\"<unk>\",\"special\":true},"
+        "{\"id\":1,\"content\":\"<0x00>\",\"special\":true},"
+        "{\"id\":2,\"content\":\"<0x0A>\",\"special\":true},"
+        "{\"id\":3,\"content\":\"<0xC3>\",\"special\":true},"
+        "{\"id\":4,\"content\":\"<0xA9>\",\"special\":true},"
+        "{\"id\":9,\"content\":\"\xe2\x96\x81" "ab\",\"special\":false},"
+        "{\"id\":10,\"content\":\"<s>\",\"special\":true}"
+        "],"
+        "\"model\":{\"type\":\"BPE\",\"unk_token\":\"<unk>\",\"byte_fallback\":true,"
+        "\"vocab\":{\"\xe2\x96\x81\":5,\"a\":6,\"b\":7,\"\xe2\x96\x81" "a\":8},"
+        "\"merges\":[[\"\xe2\x96\x81\",\"a\"],[\"\xe2\x96\x81" "a\",\"b\"]]}"
+        "}");
+
+    assert(LoadHfTokenizerPath(&tok, json_path) == SPARK_STATUS_OK);
+    AssertAddedFallbackBehavior(&tok);
+
+    memset(&ccfg, 0, sizeof(ccfg));
+    ccfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    ccfg.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
+    ccfg.compiled_tokenizer_path = sptok_path;
+    assert(SparkTokenizerSaveCompiledFile(&tok, &ccfg) == SPARK_STATUS_OK);
+
+    SparkTokenizerReset(&reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&reloaded, &ccfg) == SPARK_STATUS_OK);
+    AssertAddedFallbackBehavior(&reloaded);
+
+    SparkTokenizerDestroy(&reloaded);
+    SparkTokenizerDestroy(&tok);
+    printf("test_tokenizer_sidecar: FM-13 added_tokens <unk> + byte_fallback OK\n");
+}
+
+static void TestNulVocabAndDuplicateIdRejection(void)
+{
+    const char *nul_json = "build/test_tokenizer_fm15_nul.json";
+    const char *nul_sptok = "build/test_tokenizer_fm15_nul.sptok";
+    const char *dup_vocab_json = "build/test_tokenizer_fm15_dup_vocab.json";
+    const char *dup_cross_json = "build/test_tokenizer_fm15_dup_cross.json";
+    const char *dup_added_json = "build/test_tokenizer_fm15_dup_added.json";
+    SparkTokenizer tok;
+    SparkTokenizer reloaded;
+    SparkTokenizerCompiledFileConfiguration ccfg;
+    SparkTokenizerEncoding enc;
+    uint32_t ids[8];
+    uint32_t id = 0u;
+    char dec[16];
+    uint32_t dec_bytes = 0u;
+
+    WriteFileOrDie(nul_json,
+        "{"
+        "\"model\":{\"type\":\"BPE\",\"byte_fallback\":false,"
+        "\"vocab\":{\"a\":1,\"b\":2,\"a\\u0000\":3,\"a\\u0000b\":4,\"\\u0100\":5},"
+        "\"merges\":[[\"a\\u0000\",\"b\"]]},"
+        "\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"use_regex\":false},"
+        "\"added_tokens\":[{\"id\":6,\"content\":\"<\\u0000sp>\",\"special\":true}]"
+        "}");
+    assert(LoadHfTokenizerPath(&tok, nul_json) == SPARK_STATUS_OK);
+    assert(SparkTokenizerFindTokenId(&tok, "a", 1u, &id) == SPARK_STATUS_OK && id == 1u);
+    assert(SparkTokenizerFindTokenId(&tok, "a\0", 2u, &id) == SPARK_STATUS_OK && id == 3u);
+    assert(SparkTokenizerFindTokenId(&tok, "a\0b", 3u, &id) == SPARK_STATUS_OK && id == 4u);
+    assert(SparkTokenizerFindTokenId(&tok, "<\0sp>", 5u, &id) == SPARK_STATUS_OK && id == 6u);
+
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = ids;
+    enc.token_capacity = 8u;
+    assert(SparkTokenizerEncodeUtf8(&tok, "<\0sp>", 5u, 0u, &enc) == SPARK_STATUS_OK);
+    assert(enc.token_count == 1u && ids[0] == 6u);
+    assert(SparkTokenizerDecodeTokenIds(&tok, ids, 1u, 0u, dec, sizeof(dec), &dec_bytes) == SPARK_STATUS_OK);
+    assert(dec_bytes == 5u && memcmp(dec, "<\0sp>", 5u) == 0);
+
+    memset(&ccfg, 0, sizeof(ccfg));
+    ccfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    ccfg.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
+    ccfg.compiled_tokenizer_path = nul_sptok;
+    assert(SparkTokenizerSaveCompiledFile(&tok, &ccfg) == SPARK_STATUS_OK);
+    SparkTokenizerReset(&reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&reloaded, &ccfg) == SPARK_STATUS_OK);
+    assert(SparkTokenizerFindTokenId(&reloaded, "a\0b", 3u, &id) == SPARK_STATUS_OK && id == 4u);
+    assert(SparkTokenizerFindTokenId(&reloaded, "<\0sp>", 5u, &id) == SPARK_STATUS_OK && id == 6u);
+    SparkTokenizerDestroy(&reloaded);
+    SparkTokenizerDestroy(&tok);
+
+    WriteFileOrDie(dup_vocab_json,
+        "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":1,\"b\":1},\"merges\":[]},"
+        "\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"use_regex\":false},"
+        "\"added_tokens\":[]}");
+    assert(LoadHfTokenizerPath(&tok, dup_vocab_json) == SPARK_STATUS_DUPLICATE);
+
+    WriteFileOrDie(dup_cross_json,
+        "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":1},\"merges\":[]},"
+        "\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"use_regex\":false},"
+        "\"added_tokens\":[{\"id\":1,\"content\":\"<alias>\",\"special\":true}]}");
+    assert(LoadHfTokenizerPath(&tok, dup_cross_json) == SPARK_STATUS_DUPLICATE);
+
+    WriteFileOrDie(dup_added_json,
+        "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":1},\"merges\":[]},"
+        "\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"use_regex\":false},"
+        "\"added_tokens\":[{\"id\":5,\"content\":\"<s>\",\"special\":true},"
+        "{\"id\":5,\"content\":\"</s>\",\"special\":true}]}");
+    assert(LoadHfTokenizerPath(&tok, dup_added_json) == SPARK_STATUS_DUPLICATE);
+
+    printf("test_tokenizer_sidecar: FM-15 embedded-NUL vocab + duplicate-ID rejection OK\n");
+}
+
 int main(void)
 {
     TestFormatDetectionAndRoundTrips();
     TestSpecialTokenPrefilterParity();
+    TestAddedTokensByteFallbackAndUnk();
+    TestNulVocabAndDuplicateIdRejection();
     TestKimiRanksAsset();
     TestGroundTruth();
     printf("test_tokenizer_sidecar: ALL OK\n");

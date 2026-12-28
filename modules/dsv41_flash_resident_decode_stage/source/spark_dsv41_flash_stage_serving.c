@@ -8,7 +8,6 @@
 #define SPARK_DSV41_FLASH_TP16_MAX_ROWS \
 	(SPARK_DSV41_FLASH_STAGE_KV_DEGREE == 16u ? 2048u : SPARK_STAGE_SERVING_MAX_ROWS)
 #define SPARK_DSV41_FLASH_TP16_ENGRAM_WIDTH (24u * 256u)
-#define SPARK_DSV41_FLASH_SERVING_ROPE_DIM 64u
 #define SPARK_DSV41_FLASH_SERVING_TREE_GRAIN \
 	((SPARK_DSV41_FLASH_STAGE_KV_DEGREE > 1u ? 2u : 1u) * \
 	 SPARK_DSV41_FLASH_STAGE_SHARD_GRAIN * SPARK_DSV41_FLASH_STAGE_KV_DEGREE)
@@ -16,16 +15,17 @@
 static void Dsv41KvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	const uint32_t caches = SPARK_DSV41_FLASH_STAGE_RATIO2_CACHES + SPARK_DSV41_FLASH_STAGE_RATIO1_CACHES;
-	const uint64_t r2_page = (uint64_t)(SPARK_DSV41_FLASH_STAGE_PAGE_TOKENS / 2u) * SPARK_DSV41_FLASH_STAGE_SLOT_BYTES;
+	const uint64_t r2_page = (uint64_t)(SPARK_DSV41_FLASH_STAGE_PAGE_TOKENS / 2u) *
+		SPARK_DSV41_FLASH_STAGE_SLOT_BYTES;
 	const uint64_t r1_page = (uint64_t)SPARK_DSV41_FLASH_STAGE_PAGE_TOKENS * SPARK_DSV41_FLASH_STAGE_SLOT_BYTES;
 	const uint32_t deg = tp_degree == 16u ? SPARK_DSV41_FLASH_STAGE_KV_DEGREE : 1u;
 	const uint32_t rank = (tp_degree == 16u && SPARK_DSV41_FLASH_STAGE_KV_DEGREE == 16u) ? tp_rank : 0u;
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
-		r2_page, SPARK_DSV41_FLASH_STAGE_SLOT_BYTES / 2u, caches, 512u, SPARK_DSV41_FLASH_SERVING_ROPE_DIM, 0u);
+		r2_page, SPARK_DSV41_FLASH_STAGE_SLOT_BYTES / 2u, caches, 512u, 0u, 0u);
 	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, r1_page, SPARK_DSV41_FLASH_STAGE_RATIO1_CACHES);
 	kv->capacity_request.index_key_layer_count = caches;
 	kv->capacity_request.index_key_dimension = 128u;
-	kv->capacity_request.index_key_bytes_per_scalar = 1u;
+	kv->capacity_request.index_key_bytes_per_scalar = (uint32_t)sizeof(uint16_t);
 	SparkStageKvSetShard(kv, deg, rank, SPARK_DSV41_FLASH_STAGE_SHARD_GRAIN);
 }
 

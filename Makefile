@@ -386,6 +386,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_module_library \
     test_speculation_lookup_draft \
     test_wave10a_surgical \
+    test_wave10d_rw01_06_11 \
     test_weightd_pacer \
     test_speculation_frame \
     test_speculation_tree_frame \
@@ -2506,3 +2507,8 @@ build/weightd_warm: tools/weightd_warm.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY
 
 build/test_model_api_tools: tests/test_model_api_tools.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_model_api_tools.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
+
+build/obj/runtime/model_batch_engine.o: runtime/model_batch_engine.c runtime/model_batch_engine_types.h runtime/model_batch_engine_complete.h runtime/model_batch_engine_setup.h runtime/model_batch_engine_select.h runtime/model_batch_engine_lanes.h runtime/model_batch_engine_draft.h runtime/model_batch_engine_batch.h
+
+build/test_wave10d_rw01_06_11: tests/test_wave10d_rw01_06_11.c runtime/model_batch_engine.c runtime/model_batch_engine_types.h runtime/model_batch_engine_complete.h runtime/model_batch_engine_setup.h runtime/model_batch_engine_select.h runtime/model_batch_engine_lanes.h runtime/model_batch_engine_draft.h runtime/model_batch_engine_batch.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iruntime tests/test_wave10d_rw01_06_11.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@

@@ -269,6 +269,15 @@ static SparkStatus wd_kv_check_min_budget(const SparkWeightdServer *server,
     SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 }
 
+static uint32_t wd_kv_short_fatal(const SparkWeightdServer *server,
+    const SparkWeightdKvPool *pool, uint32_t min_chunks) {
+    const uint64_t own_bytes = (uint64_t)pool->chunk_count * pool->chunk_bytes;
+    if (pool->chunk_count >= min_chunks) {
+        return 0u;
+    }
+    return (pool->short_reason == 4u || server->kv_committed_bytes <= own_bytes) ? 1u : 0u;
+}
+
 static SparkStatus wd_kv_pool_create(SparkWeightdServer *server,
     const SparkWeightdIpcKvPoolAttach *request, uint32_t *slot_out) {
     SparkWeightdKvPool *pool;
@@ -309,11 +318,13 @@ static SparkStatus wd_kv_pool_create(SparkWeightdServer *server,
         wd_kv_pool_release(server, slot, "create_failed");
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    if (wd_kv_pool_grow(server, pool, min_chunks) < min_chunks) {
+    (void)wd_kv_pool_grow(server, pool, min_chunks);
+    if (wd_kv_short_fatal(server, pool, min_chunks) != 0u) {
         wd_kv_pool_release(server, slot, "create_short");
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
-    pool->wanted_chunks = 0u;
+    pool->wanted_chunks = pool->chunk_count < min_chunks
+        ? min_chunks - pool->chunk_count : 0u;
     *slot_out = slot;
     return SPARK_STATUS_OK;
 }

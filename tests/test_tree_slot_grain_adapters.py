@@ -195,7 +195,7 @@ ADAPTERS = (
             '-DMIMO26_PRO_ADAPTER_ID="mimo26_pro-tp16"',
             '-DMIMO26_PRO_MODULE_TAG="mimo26_pro_tp16_stage"',
         ],
-        "SparkMimo26ProTp16StageModel",
+        "SparkMimoProModel",
         16,
         1,
     ),
@@ -209,7 +209,7 @@ ADAPTERS = (
             '-DMIMO26_FLASH_ADAPTER_ID="mimo26_flash-tp16"',
             '-DMIMO26_FLASH_MODULE_TAG="mimo26_flash_tp16_stage"',
         ],
-        "SparkMimo26FlashTp16StageModel",
+        "SparkMimoFlashModel",
         16,
         1,
     ),
@@ -223,7 +223,7 @@ ADAPTERS = (
             '-DMIMO26_FLASH_ADAPTER_ID="mimo26_flash-tp4"',
             '-DMIMO26_FLASH_MODULE_TAG="mimo26_flash_tp4_stage"',
         ],
-        "SparkMimo26FlashTp16StageModel",
+        "SparkMimoFlashModel",
         4,
         1,
     ),
@@ -240,7 +240,7 @@ ADAPTERS = (
             '-DGLM53_FULL_MODEL_ID="zai-org/GLM-5.3"',
             '-DGLM53_FULL_MODULE_TAG="glm53_full"',
         ],
-        "SparkGlm53FullTp16StageModel",
+        "SparkGlm53FullModel",
         16,
         1,
     ),
@@ -249,7 +249,7 @@ ADAPTERS = (
         "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_serving.c",
         ["modules/axk2_tp16_resident_decode_stage/include", "model-families/glm52/include"],
         [f'-DAXK2_CONTRACT_SHA256="{SHA}"', '-DAXK2_MODEL_REVISION="test"'],
-        "SparkAxk2Tp16StageModel",
+        "SparkAxk2StageModel",
         16,
         1,
     ),
@@ -267,7 +267,7 @@ ADAPTERS = (
             '-DGLM53_FLASH_PROGRAM="glm53_flash"',
             "-DGLM53_FLASH_TP_DEGREE=16u",
         ],
-        "SparkGlm53FlashTp16StageModel",
+        "SparkGlm53FlashModel",
         64,
         4,
     ),
@@ -285,7 +285,7 @@ ADAPTERS = (
             '-DGLM53_FLASH_PROGRAM="glm53_flash"',
             "-DGLM53_FLASH_TP_DEGREE=4u",
         ],
-        "SparkGlm53FlashTp16StageModel",
+        "SparkGlm53FlashModel",
         16,
         4,
     ),
@@ -303,7 +303,7 @@ ADAPTERS = (
             '-DGLM53_FLASH_PROGRAM="glm53_flash"',
             "-DGLM53_FLASH_TP_DEGREE=1u",
         ],
-        "SparkGlm53FlashTp16StageModel",
+        "SparkGlm53FlashModel",
         4,
         4,
     ),
@@ -322,7 +322,7 @@ ADAPTERS = (
             '-DGLM53_FLASH_PROGRAM="sage21_flash"',
             "-DGLM53_FLASH_TP_DEGREE=16u",
         ],
-        "SparkGlm53FlashTp16StageModel",
+        "SparkGlm53FlashModel",
         64,
         4,
     ),
@@ -836,6 +836,87 @@ ADAPTERS = (
         16,
         1,
     ),
+    (
+        "dsv41_flash",
+        "modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c",
+        ["modules/dsv41_flash_resident_decode_stage/include"],
+        [
+            f'-DDSV41_FLASH_CONTRACT_SHA256="{SHA}"',
+            "-DDSV41_FLASH_TP_DEGREE=16u",
+            '-DDSV41_FLASH_ADAPTER_ID="dsv41_flash-tp16"',
+            '-DDSV41_FLASH_MODULE_TAG="dsv41_flash_stage"',
+        ],
+        "SparkDsv41StageModel",
+        256,
+        2,
+    ),
+    (
+        "dsv41_flash_tp4",
+        "modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c",
+        ["modules/dsv41_flash_resident_decode_stage/include"],
+        [
+            f'-DDSV41_FLASH_CONTRACT_SHA256="{SHA}"',
+            "-DDSV41_FLASH_TP_DEGREE=4u",
+            '-DDSV41_FLASH_ADAPTER_ID="dsv41_flash-tp4"',
+            '-DDSV41_FLASH_MODULE_TAG="dsv41_flash_tp4_stage"',
+        ],
+        "SparkDsv41StageModel",
+        8,
+        1,
+    ),
+    (
+        "minimax_m31_flash",
+        "modules/minimax_m31_flash_resident_decode_stage/source/spark_minimax_m31_flash_stage_serving.c",
+        ["modules/minimax_m31_flash_resident_decode_stage/include"],
+        [
+            f'-DMINIMAX_M31_FLASH_CONTRACT_SHA256="{SHA}"',
+            "-DMINIMAX_M31_FLASH_TP_DEGREE=16u",
+            '-DMINIMAX_M31_FLASH_ADAPTER_ID="minimax_m31_flash-tp16"',
+            '-DMINIMAX_M31_FLASH_MODULE_TAG="minimax_m31_flash_stage"',
+        ],
+        "SparkMinimaxM31FlashStageModel",
+        1,
+        1,
+    ),
+    (
+        "step5_preview",
+        "modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_serving.c",
+        ["modules/step5_preview_resident_decode_stage/include"],
+        [
+            f'-DSTEP5_PREVIEW_CONTRACT_SHA256="{SHA}"',
+            "-DSTEP5_PREVIEW_TP_DEGREE=16u",
+            '-DSTEP5_PREVIEW_ADAPTER_ID="step5_preview-tp16"',
+            '-DSTEP5_PREVIEW_MODULE_TAG="step5_preview_stage"',
+        ],
+        "SparkStep5StageModel",
+        1,
+        1,
+    ),
+    (
+        "solar_open2",
+        "modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_serving.c",
+        ["modules/solar_open2_tp16_resident_decode_stage/include"],
+        [
+            f'-DSOLAR_OPEN2_CONTRACT_SHA256="{SHA}"',
+            "-DSOLAR_OPEN2_TP_DEGREE=16u",
+            '-DSOLAR_OPEN2_ADAPTER_ID="solar_open2-tp16"',
+            '-DSOLAR_OPEN2_MODULE_TAG="solar_open2_stage"',
+        ],
+        "SparkSolarOpen2StageModel",
+        16,
+        1,
+    ),
+    (
+        "inkling2_mini",
+        "modules/inkling2_mini_resident_decode_stage/source/spark_inkling2_mini_stage_serving.c",
+        ["modules/inkling2_mini_resident_decode_stage/include"],
+        [
+            f'-DINKLING2_MINI_CONTRACT_SHA256="{SHA}"',
+        ],
+        "SparkInkling2MiniStageModel",
+        1,
+        1,
+    ),
 )
 
 HARNESS = """
@@ -949,6 +1030,41 @@ int main(void)
 	}
 	memset(&kv, 0, sizeof(kv));
 	captured_model->kv_layout(0u, captured_model->tp_degree, &kv);
+	{
+		SparkKvCacheCapacityRequest req = kv.capacity_request;
+		SparkKvCacheCapacityEstimate est;
+		uint64_t arena_slot_bytes = (uint64_t)kv.arena_kv_head_count *
+			(uint64_t)kv.arena_head_dim * (uint64_t)kv.arena_bytes_per_scalar;
+		req.context_token_count = captured_model->cache_block_token_count;
+		req.block_token_count = captured_model->cache_block_token_count;
+		req.cache_bytes_per_rank = UINT64_C(1) << 34;
+		if ( SparkKvCacheEstimateCapacity(&req, &est) != SPARK_STATUS_OK )
+		{
+			fprintf(stderr, "FAIL: SparkKvCacheEstimateCapacity rejected %s\\n", captured_model->adapter_id);
+			return 1;
+		}
+		if ( est.attention_bytes_per_token_per_layer == 0u ||
+		     est.bytes_per_block_per_layer != est.attention_bytes_per_token_per_layer * (uint64_t)captured_model->cache_block_token_count )
+		{
+			fprintf(stderr, "FAIL: bad capacity estimate for %s\\n", captured_model->adapter_id);
+			return 1;
+		}
+		if ( req.fp8_scale_block_size == 0u )
+		{
+			uint64_t idx_per_layer = req.index_key_layer_count != 0u
+				? est.index_key_bytes_per_token / (uint64_t)req.index_key_layer_count : 0u;
+			if ( est.attention_bytes_per_token_per_layer != arena_slot_bytes &&
+			     est.attention_bytes_per_token_per_layer + idx_per_layer != arena_slot_bytes )
+			{
+				fprintf(stderr, "FAIL: %s est_attn=%llu idx=%llu arena_slot=%llu\\n",
+					captured_model->adapter_id,
+					(unsigned long long)est.attention_bytes_per_token_per_layer,
+					(unsigned long long)idx_per_layer,
+					(unsigned long long)arena_slot_bytes);
+				return 1;
+			}
+		}
+	}
 	runner_grain = (uint32_t)(EXPECTED_POOL_MULT) * kv.context_shard.degree * kv.context_shard.grain;
 	if ( iface->descriptor->tree_slot_grain != (uint32_t)(EXPECTED_GRAIN) )
 	{
@@ -991,7 +1107,9 @@ def main() -> None:
                 f"-DEXPECTED_POOL_MULT={pool_mult}u",
                 str(harness),
                 source,
+                "cache/kv_cache.c",
                 "runtime/model_serving_adapter.c",
+                "src/spark_io.c",
                 "src/spark_speculation_tree_frame.c",
                 "src/spark_status.c",
                 "-o",

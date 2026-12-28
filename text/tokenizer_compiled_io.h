@@ -369,7 +369,8 @@ static SparkStatus tok_validate_compiled_flags(
         return SPARK_STATUS_PARSE_ERROR;
     if (tok->ignore_merges > 1u || tok->rank_ordered_merges > 1u || tok->normalizer_nfc > 1u)
         return SPARK_STATUS_SCHEMA_ERROR;
-    if (hdr->vocab_count == 0u || tok->maximum_token_id > SPARK_TOKENIZER_MAX_TOKEN_ID)
+    if ((hdr->vocab_count == 0u && hdr->special_count == 0u) ||
+        tok->maximum_token_id > SPARK_TOKENIZER_MAX_TOKEN_ID)
         return SPARK_STATUS_SCHEMA_ERROR;
     if (tok->has_unk_token != 0u && tok->unk_token_id > tok->maximum_token_id)
         return SPARK_STATUS_SCHEMA_ERROR;

@@ -29,6 +29,13 @@ struct alignas(16) uint4 {
 };
 #endif
 
+struct LmLaunchConfig {
+	dim3 grid;
+	dim3 block;
+	size_t shared;
+	SparkGpuStream stream;
+};
+
 template<typename... Parameters>
 constexpr uint32_t LmParameterBytes(void)
 {
@@ -98,27 +105,29 @@ template<typename... Arguments>
 LmLaunchArgPack<Arguments...> LmLaunchCountArgs(Arguments...);
 
 template<bool Dependent, typename... Parameters>
-static SparkGpuError LmLaunchDirect(void (*kernel)(Parameters...), dim3 grid, dim3 block,
-	size_t shared, SparkGpuStream stream, typename LmParameterOf<Parameters>::Type... arguments)
+static SparkGpuError LmLaunchDirect(void (*kernel)(Parameters...), const LmLaunchConfig &cfg,
+	typename LmParameterOf<Parameters>::Type... arguments)
 {
 	static const LmParameterTable<Parameters...> table = LmBuildParameterTable<Parameters...>();
 	alignas(16) uint8_t packed[LmParameterBytes<Parameters...>() + 1u];
-	const uint32_t shape[6] = {grid.x, grid.y, grid.z, block.x, block.y, block.z};
+	const uint32_t shape[6] = {
+		cfg.grid.x, cfg.grid.y, cfg.grid.z, cfg.block.x, cfg.block.y, cfg.block.z
+	};
 	uint32_t index = 0u;
 	uint32_t count = (uint32_t)sizeof...(Parameters);
 	(LmPackValue<Parameters>(packed, table.items, index, arguments), ...);
 	if (Dependent) {
-		return SparkNvrmLaunchDependent(
-			(const void *)kernel, shape, shape + 3, shared, stream, packed, table.items, count, table.bytes);
+		return SparkNvrmLaunchDependent((const void *)kernel, shape, shape + 3,
+			cfg.shared, cfg.stream, packed, table.items, count, table.bytes);
 	}
-	return SparkNvrmLaunchPacked(
-		(const void *)kernel, shape, shape + 3, shared, stream, packed, table.items, count, table.bytes);
+	return SparkNvrmLaunchPacked((const void *)kernel, shape, shape + 3,
+		cfg.shared, cfg.stream, packed, table.items, count, table.bytes);
 }
 
 template<bool Dependent, size_t ArgCount, typename DirectCall, typename Fallback, typename... Parameters,
 	typename LmLaunchIf<(ArgCount == sizeof...(Parameters))>::Type = 0>
 static SparkGpuError LmLaunchDispatch(int32_t, DirectCall &&direct, Fallback &&,
-	void (*kernel)(Parameters...), dim3, dim3, size_t, SparkGpuStream)
+	void (*kernel)(Parameters...), const LmLaunchConfig &)
 {
 	return(direct(kernel));
 }
@@ -126,11 +135,13 @@ static SparkGpuError LmLaunchDispatch(int32_t, DirectCall &&direct, Fallback &&,
 template<bool Dependent, size_t ArgCount, typename DirectCall, typename Fallback, typename... Parameters,
 	typename LmLaunchIf<(ArgCount < sizeof...(Parameters))>::Type = 0>
 static SparkGpuError LmLaunchDispatch(int64_t, DirectCall &&, Fallback &&fallback,
-	void (*kernel)(Parameters...), dim3 grid, dim3 block, size_t shared, SparkGpuStream stream)
+	void (*kernel)(Parameters...), const LmLaunchConfig &cfg)
 {
 	alignas(16) uint8_t packed[LmParameterBytes<Parameters...>() + 1u];
 	SparkDeviceParameter layout[sizeof...(Parameters) + 1u];
-	const uint32_t shape[6] = {grid.x, grid.y, grid.z, block.x, block.y, block.z};
+	const uint32_t shape[6] = {
+		cfg.grid.x, cfg.grid.y, cfg.grid.z, cfg.block.x, cfg.block.y, cfg.block.z
+	};
 	uint32_t offset = 0u;
 	uint32_t index = 0u;
 	uint32_t count = (uint32_t)sizeof...(Parameters);
@@ -147,21 +158,20 @@ static SparkGpuError LmLaunchDispatch(int64_t, DirectCall &&, Fallback &&fallbac
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	}
 	if (Dependent) {
-		return SparkNvrmLaunchDependent(
-			(const void *)kernel, shape, shape + 3, shared, stream, packed, layout, count, offset);
+		return SparkNvrmLaunchDependent((const void *)kernel, shape, shape + 3,
+			cfg.shared, cfg.stream, packed, layout, count, offset);
 	}
-	return SparkNvrmLaunchPacked(
-		(const void *)kernel, shape, shape + 3, shared, stream, packed, layout, count, offset);
+	return SparkNvrmLaunchPacked((const void *)kernel, shape, shape + 3,
+		cfg.shared, cfg.stream, packed, layout, count, offset);
 }
 
 template<bool Dependent, typename Fallback>
-static SparkGpuError LmLaunchByPointers(dim3 grid, dim3 block, size_t shared,
-	SparkGpuStream stream, Fallback &&fallback)
+static SparkGpuError LmLaunchByPointers(const LmLaunchConfig &cfg, Fallback &&fallback)
 {
 	SparkNvrmArgumentCapture capture = {
 		0, 0, 0u, 0u, 0u, Dependent ? 1u : 0u,
-		{grid.x, grid.y, grid.z}, {block.x, block.y, block.z},
-		shared, stream, SPARK_GPU_ERROR_INVALID_VALUE
+		{cfg.grid.x, cfg.grid.y, cfg.grid.z}, {cfg.block.x, cfg.block.y, cfg.block.z},
+		cfg.shared, cfg.stream, SPARK_GPU_ERROR_INVALID_VALUE
 	};
 	SparkNvrmArgumentCapture *previous = SparkNvrmCaptureSet(&capture);
 	fallback(0);
@@ -183,13 +193,11 @@ static SparkGpuError LmLaunchSelect(int64_t, Direct &&, Fallback &&fallback)
 
 #define LM_LAUNCH_CALL(dependent, kernel, grid, block, shared, stream, ...) \
 	([&](auto __lm_run) -> SparkGpuError { \
-		const dim3 __lm_grid(grid); \
-		const dim3 __lm_block(block); \
-		const size_t __lm_shared = (size_t)(shared); \
-		const SparkGpuStream __lm_stream = (stream); \
+		const LmLaunchConfig __lm_cfg = { \
+			dim3(grid), dim3(block), (size_t)(shared), (stream) \
+		}; \
 		auto __lm_direct = [&](auto __lm_k) { \
-			return LmLaunchDirect<dependent>( \
-				__lm_k, __lm_grid, __lm_block, __lm_shared, __lm_stream, ##__VA_ARGS__); \
+			return LmLaunchDirect<dependent>(__lm_k, __lm_cfg, ##__VA_ARGS__); \
 		}; \
 		auto __lm_fb = [&](auto) { \
 			LM_UNPAREN kernel<<<dim3(1u), dim3(1u)>>>(__VA_ARGS__); \
@@ -197,16 +205,13 @@ static SparkGpuError LmLaunchSelect(int64_t, Direct &&, Fallback &&fallback)
 		return LmLaunchSelect(__lm_run, \
 			[&](auto __lm_z) -> decltype(LmLaunchDispatch<dependent, \
 				decltype(LmLaunchCountArgs(__VA_ARGS__))::kCount>( \
-				__lm_z, __lm_direct, __lm_fb, LM_UNPAREN kernel, \
-				__lm_grid, __lm_block, __lm_shared, __lm_stream)) { \
+				__lm_z, __lm_direct, __lm_fb, LM_UNPAREN kernel, __lm_cfg)) { \
 				return LmLaunchDispatch<dependent, \
 					decltype(LmLaunchCountArgs(__VA_ARGS__))::kCount>( \
-					__lm_z, __lm_direct, __lm_fb, LM_UNPAREN kernel, \
-					__lm_grid, __lm_block, __lm_shared, __lm_stream); \
+					__lm_z, __lm_direct, __lm_fb, LM_UNPAREN kernel, __lm_cfg); \
 			}, \
 			[&](auto) { \
-				return LmLaunchByPointers<dependent>( \
-					__lm_grid, __lm_block, __lm_shared, __lm_stream, __lm_fb); \
+				return LmLaunchByPointers<dependent>(__lm_cfg, __lm_fb); \
 			}); \
 	}(0))
 
@@ -215,10 +220,13 @@ static SparkGpuError LmLaunchSelect(int64_t, Direct &&, Fallback &&fallback)
 #define LM_LAUNCH_DEPENDENT(kernel, grid, block, shared, stream, ...) \
 	LM_LAUNCH_CALL(true, kernel, grid, block, shared, stream, ##__VA_ARGS__)
 
+#define LM_CLUSTER_PARAMS \
+	void (*kernel)(Parameters...), dim3 grid, dim3 block, size_t shared, \
+	SparkGpuStream stream, uint32_t cluster, uint32_t dependent, \
+	typename LmParameterOf<Parameters>::Type... arguments
+
 template<typename... Parameters>
-static SparkGpuError LmLaunchClusterKernel(void (*kernel)(Parameters...), dim3 grid, dim3 block,
-	size_t shared, SparkGpuStream stream, uint32_t cluster, uint32_t dependent,
-	typename LmParameterOf<Parameters>::Type... arguments)
+static SparkGpuError LmLaunchClusterKernel(LM_CLUSTER_PARAMS)
 {
 	static const LmParameterTable<Parameters...> table = LmBuildParameterTable<Parameters...>();
 	alignas(16) uint8_t packed[LmParameterBytes<Parameters...>() + 1u];
@@ -231,10 +239,14 @@ static SparkGpuError LmLaunchClusterKernel(void (*kernel)(Parameters...), dim3 g
 }
 #endif
 
+#define LM_EMBEDDED_PARAMS \
+	const uint8_t *cubin, uint64_t cubin_bytes, const char *manifest, \
+	uint64_t manifest_bytes, const char *const *names, uint32_t count, \
+	uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream, \
+	Args... args
+
 template<typename BundleTag, bool Dependent = true, typename... Args>
-static inline SparkGpuError LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_bytes,
-	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t count,
-	uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream, Args... args)
+static inline SparkGpuError LmLaunchEmbedded(LM_EMBEDDED_PARAMS)
 {
 	static const LmParameterTable<Args...> table = LmBuildParameterTable<Args...>();
 	alignas(16) uint8_t packed[LmParameterBytes<Args...>() + 1u];
@@ -248,8 +260,10 @@ static inline SparkGpuError LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubi
 }
 #endif
 
-static inline int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_bytes)
+static inline int32_t LmSharedMemOptIn(const void *kernel, uint32_t shared_bytes)
 {
 	return SparkNvrmSharedMemoryOptIn(kernel, shared_bytes) == SPARK_GPU_SUCCESS
 		? LM_LAUNCH_OK : LM_LAUNCH_ERR_ATTRIBUTE;
 }
+
+#define LmKernelSharedMemoryOptIn LmSharedMemOptIn

@@ -14,68 +14,124 @@
 #define LM_HC_SINKHORN_WARPS (LM_HC_SINKHORN_THREADS / 32u)
 #define LM_HC_SINKHORN_MIX(streams) ((2u + (streams)) * (streams))
 #define LM_HC_SINKHORN_TASKS(streams) (LM_HC_SINKHORN_MIX(streams) + 1u)
-#define LM_HC_SINKHORN_PARTIALS(streams) (LM_HC_SINKHORN_TASKS(streams) * LM_HC_SINKHORN_WARPS)
+#define LM_HC_SINKHORN_PARTIALS(streams) ((LM_HC_SINKHORN_MIX(streams) + 1u) * LM_HC_SINKHORN_WARPS)
 
 static inline uint64_t LmHcMixPartialBytes(uint64_t rows, uint32_t mixes)
 {
-	return (rows < LM_HC_MIX_SPLIT_ROWS ? rows : LM_HC_MIX_SPLIT_ROWS) * (mixes + 1u) * LM_HC_MIX_LANES * sizeof(float);
+	const uint64_t cap = rows < LM_HC_MIX_SPLIT_ROWS ? rows : LM_HC_MIX_SPLIT_ROWS;
+	return cap * (mixes + 1u) * LM_HC_MIX_LANES * sizeof(float);
 }
 
-static inline SparkGpuError LmHcMixC(uint32_t streams_count, uint32_t mixes, uint32_t width,
-	const uint16_t *streams, const float *fn, const float *scale, const float *base,
-	float *partial, float *post, uint16_t *mixed, uint32_t rows, float norm_epsilon, float hc_epsilon,
-	float magnitude, SparkGpuStream stream)
+typedef struct LmHcMixReq
 {
-	const uint32_t flat = streams_count * width;
-	const uint32_t row_blocks = (width + LM_HC_MIX_LANES - 1u) / LM_HC_MIX_LANES;
-	for ( uint32_t row0 = 0u; row0 < rows; row0 += LM_HC_MIX_SPLIT_ROWS )
-	{
-		const uint32_t chunk = (rows - row0) < LM_HC_MIX_SPLIT_ROWS ? (rows - row0) : LM_HC_MIX_SPLIT_ROWS;
-		const uint16_t *st = streams + (uint64_t)row0 * flat;
-		float *po = post != 0 ? post + (uint64_t)row0 * streams_count : (float *)0;
-		uint16_t *mx = mixed + (uint64_t)row0 * width;
-		SparkGpuError err = NormSkl2_hc_mix_dot_128(mixes + 1u, LM_HC_MIX_LANES / LM_HC_MIX_SLICE, chunk, 0u, 1u, stream,
-			st, fn, partial, mixes + 1u, flat);
-		if ( err != SPARK_GPU_SUCCESS )
+	const uint16_t *streams;
+	const float *fn, *scale, *base;
+	float *partial, *post;
+	uint16_t *mixed;
+	uint32_t streams_count, mixes, width, rows;
+	float norm_epsilon, hc_epsilon, magnitude;
+} LmHcMixReq;
+
+typedef struct LmHcSinkReq
+{
+	const uint16_t *streams;
+	const float *fn, *scale, *base;
+	float *partials, *pre, *post, *comb;
+	uint32_t rows, width, iterations;
+	float rms_epsilon, epsilon;
+} LmHcSinkReq;
+
+typedef struct LmHcPostReq
+{
+	const uint16_t *primary_bf16, *secondary_bf16;
+	const float *coeff_a, *coeff_b;
+	uint16_t *dst_bf16;
+	uint32_t dep, gx, gy, rows, width;
+} LmHcPostReq;
+
+static inline SparkGpuError LmHcMixRun(const LmHcMixReq *r, SparkGpuStream stream)
+{
+	const uint32_t flat = r->streams_count * r->width;
+	const uint32_t row_blocks = (r->width + LM_HC_MIX_LANES - 1u) / LM_HC_MIX_LANES;
+	for (uint32_t row0 = 0u; row0 < r->rows; row0 += LM_HC_MIX_SPLIT_ROWS) {
+		const uint32_t rem = r->rows - row0;
+		const uint32_t chunk = rem < LM_HC_MIX_SPLIT_ROWS ? rem : LM_HC_MIX_SPLIT_ROWS;
+		const uint16_t *st = r->streams + (uint64_t)row0 * flat;
+		float *po = r->post != 0 ? r->post + (uint64_t)row0 * r->streams_count : (float *)0;
+		uint16_t *mx = r->mixed + (uint64_t)row0 * r->width;
+		SparkGpuError err = NormSkl2_hc_mix_dot_128(
+			r->mixes + 1u, LM_HC_MIX_LANES / LM_HC_MIX_SLICE, chunk, 0u, 1u, stream,
+			st, r->fn, r->partial, r->mixes + 1u, flat);
+		if (err != SPARK_GPU_SUCCESS) {
 			return err;
-		err = NormSkl2_hc_mix_row_256(row_blocks, chunk, 1u, 0u, 1u, stream,
-			st, partial, base, scale, po, mx, streams_count, mixes, width, norm_epsilon, hc_epsilon, magnitude);
-		if ( err != SPARK_GPU_SUCCESS )
+		}
+		err = NormSkl2_hc_mix_row_256(
+			row_blocks, chunk, 1u, 0u, 1u, stream,
+			st, r->partial, r->base, r->scale, po, mx,
+			r->streams_count, r->mixes, r->width, r->norm_epsilon, r->hc_epsilon, r->magnitude);
+		if (err != SPARK_GPU_SUCCESS) {
 			return err;
+		}
 	}
 	return SPARK_GPU_SUCCESS;
 }
 
-static inline int32_t LmHcSinkhornMixes4C(const uint16_t *streams, const float *fn, const float *scale, const float *base,
-	float *partials, float *pre, float *post, float *comb, uint32_t rows, uint32_t width,
-	float rms_epsilon, uint32_t iterations, float epsilon, SparkGpuStream stream)
+static inline int32_t LmHcSinkRun(const LmHcSinkReq *r, SparkGpuStream stream)
 {
-	if ( NormSkl2_hc_sinkhorn_partial_4_256(8u, (rows + 15u) / 16u, 1u, 0u, 1u, stream,
-			streams, fn, partials, width, rows) != SPARK_GPU_SUCCESS )
+	if (NormSkl2_hc_sinkhorn_partial_4_256(
+			8u, (r->rows + 15u) / 16u, 1u, 0u, 1u, stream,
+			r->streams, r->fn, r->partials, r->width, r->rows) != SPARK_GPU_SUCCESS) {
 		return LM_LAUNCH_ERR_LAUNCH;
-	if ( NormSkl2_hc_sinkhorn_row_4_32(rows, 1u, 1u, 0u, 1u, stream,
-			partials, scale, base, pre, post, comb, width, rms_epsilon, iterations, epsilon) != SPARK_GPU_SUCCESS )
+	}
+	if (NormSkl2_hc_sinkhorn_row_4_32(
+			r->rows, 1u, 1u, 0u, 1u, stream,
+			r->partials, r->scale, r->base, r->pre, r->post, r->comb,
+			r->width, r->rms_epsilon, r->iterations, r->epsilon) != SPARK_GPU_SUCCESS) {
 		return LM_LAUNCH_ERR_LAUNCH;
+	}
 	return LM_LAUNCH_OK;
 }
 
-static inline SparkGpuError LmHcCollapse4C(uint32_t dep, uint32_t blocks_x, uint32_t rows, SparkGpuStream stream,
-	const uint16_t *streams, const float *pre, uint16_t *output, uint32_t width)
+static inline SparkGpuError LmHcCollapseRun(const LmHcPostReq *r, SparkGpuStream stream)
 {
-	return NormSkl2_hc_collapse_4_256(blocks_x, rows, 1u, 0u, dep, stream, streams, pre, output, width);
+	return NormSkl2_hc_collapse_4_256(
+		r->gx, r->rows, 1u, 0u, r->dep, stream,
+		r->primary_bf16, r->coeff_a, r->dst_bf16, r->width);
 }
 
-static inline SparkGpuError LmHcPostBf16_4C(uint32_t dep, uint32_t rows, uint32_t blocks_y, SparkGpuStream stream,
-	const uint16_t *out_bf16, const uint16_t *snapshot_bf16, const float *post_f32, const float *comb_f32,
-	uint16_t *streams_bf16, uint32_t width)
+static inline SparkGpuError LmHcPostRun(const LmHcPostReq *r, SparkGpuStream stream)
 {
-	return NormSkl2_hc_post_bf16_4_256(rows, blocks_y, 1u, 0u, dep, stream,
-		out_bf16, snapshot_bf16, post_f32, comb_f32, streams_bf16, rows, width);
+	return NormSkl2_hc_post_bf16_4_256(
+		r->rows, r->gy, 1u, 0u, r->dep, stream,
+		r->primary_bf16, r->secondary_bf16, r->coeff_a, r->coeff_b,
+		r->dst_bf16, r->rows, r->width);
 }
 
-static inline SparkGpuError LmHcPostF32SourceMajor4C(uint32_t dep, uint32_t rows, SparkGpuStream stream,
-	const uint16_t *sublayer, const float *post, const float *comb, uint16_t *streams, uint32_t width)
+static inline SparkGpuError LmHcPostSrcRun(const LmHcPostReq *r, SparkGpuStream stream)
 {
-	return NormSkl2_draft_ds41_hc_post_256((width + 255u) / 256u, rows, 1u, 0u, dep, stream,
-		sublayer, streams, post, comb, streams, width);
+	return NormSkl2_draft_ds41_hc_post_256(
+		(r->width + 255u) / 256u, r->rows, 1u, 0u, r->dep, stream,
+		r->primary_bf16, r->dst_bf16, r->coeff_a, r->coeff_b, r->dst_bf16, r->width);
 }
+
+#define LmHcMixC(sc, mx, wd, st, fn, scl, bs, prt, pst, mxd, rws, neps, heps, mag, sm) \
+	LmHcMixRun(&(const LmHcMixReq){ \
+		(st), (fn), (scl), (bs), (prt), (pst), (mxd), \
+		(sc), (mx), (wd), (rws), (neps), (heps), (mag) }, (sm))
+
+#define LmHcSinkhornMixes4C(st, fn, scl, bs, prt, pre, pst, cmb, rws, wd, reps, it, eps, sm) \
+	LmHcSinkRun(&(const LmHcSinkReq){ \
+		(st), (fn), (scl), (bs), (prt), (pre), (pst), (cmb), \
+		(rws), (wd), (it), (reps), (eps) }, (sm))
+
+#define LmHcCollapse4C(dep, bx, rws, sm, st, pre, out, wd) \
+	LmHcCollapseRun(&(const LmHcPostReq){ \
+		(st), 0, (pre), 0, (out), (dep), (bx), 1u, (rws), (wd) }, (sm))
+
+#define LmHcPostBf16_4C(dep, rws, by, sm, out, snap, pst, cmb, dst, wd) \
+	LmHcPostRun(&(const LmHcPostReq){ \
+		(out), (snap), (pst), (cmb), (dst), (dep), 1u, (by), (rws), (wd) }, (sm))
+
+#define LmHcPostF32SourceMajor4C(dep, rws, sm, sub, pst, cmb, dst, wd) \
+	LmHcPostSrcRun(&(const LmHcPostReq){ \
+		(sub), 0, (pst), (cmb), (dst), (dep), 1u, 1u, (rws), (wd) }, (sm))

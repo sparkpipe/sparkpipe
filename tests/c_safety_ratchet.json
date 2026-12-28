@@ -1,8 +1,4 @@
 {
-  "limits": {
-    "bare_int_types": 0,
-    "hot_heap_allocs": 0
-  },
   "files": {
     "cache/kv_page_cache.c": {
       "bare_int_types": 27,
@@ -92,17 +88,9 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
-    "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 2
-    },
-    "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": {
       "bare_int_types": 1,
@@ -147,10 +135,6 @@
     "runtime/filesystem.c": {
       "bare_int_types": 0,
       "hot_heap_allocs": 3
-    },
-    "runtime/model_batch_engine.c": {
-      "bare_int_types": 58,
-      "hot_heap_allocs": 7
     },
     "runtime/model_pipeline_client.c": {
       "bare_int_types": 13,
@@ -200,5 +184,9 @@
       "bare_int_types": 3,
       "hot_heap_allocs": 57
     }
+  },
+  "limits": {
+    "bare_int_types": 0,
+    "hot_heap_allocs": 0
   }
 }

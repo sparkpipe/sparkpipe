@@ -20,6 +20,7 @@ PATTERN_CHARACTERS = frozenset("*?[]{}=")
 NVRM_DEVICE_LIBRARY = "libsparkpipe_device_nvrm.so"
 NVRM_MARKER = b"/dev/nvidiactl"
 DEVICE_SECTIONS = frozenset((".nv_fatbin", "__nv_relfatbin", ".nvFatBinSegment"))
+MAX_ELF_SECTION_BYTES = 64 * 1024 * 1024
 
 
 def load_audit():
@@ -116,10 +117,19 @@ def debt_entries(document):
 
 
 def root_files(root):
+    if os.path.islink(root):
+        fail(f"{root} is a symbolic link")
     files = set()
     for directory, names, filenames in os.walk(root):
-        for name in filenames + [name for name in names if os.path.islink(os.path.join(directory, name))]:
-            files.add(os.path.relpath(os.path.join(directory, name), root).replace(os.sep, "/"))
+        for name in names + filenames:
+            full = os.path.join(directory, name)
+            if os.path.islink(full):
+                fail(f"{full} is a symbolic link inside {root}")
+        for name in filenames:
+            full = os.path.join(directory, name)
+            if not os.path.isfile(full):
+                fail(f"{full} inside {root} is not a regular file")
+            files.add(os.path.relpath(full, root).replace(os.sep, "/"))
     return files
 
 
@@ -139,8 +149,11 @@ def directory_files(source):
     return sorted(files)
 
 def elf_section_names(path):
+    if os.path.islink(path):
+        return None
     try:
         with open(path, "rb") as s:
+            file_sz = os.fstat(s.fileno()).st_size
             ident, hdr = s.read(16), s.read(48)
             if len(ident) < 16 or len(hdr) < 48 or ident[:4] != b"\x7fELF" or ident[4] != 2:
                 return None
@@ -149,16 +162,23 @@ def elf_section_names(path):
             shent, shnum, shstrndx = struct.unpack(e + "HHH", hdr[42:48])
             if not shoff or not shnum or shstrndx >= shnum or shent < 64:
                 return []
+            table_sz = shnum * shent
+            if table_sz > MAX_ELF_SECTION_BYTES or shoff > file_sz or table_sz > file_sz - shoff:
+                return None
             s.seek(shoff + shstrndx * shent)
             shstr = s.read(shent)
             if len(shstr) < 40:
                 return None
             str_off, str_sz = struct.unpack(e + "QQ", shstr[24:40])
+            if str_sz > MAX_ELF_SECTION_BYTES or str_off > file_sz or str_sz > file_sz - str_off:
+                return None
             s.seek(str_off)
             strings = s.read(str_sz)
+            if len(strings) < str_sz:
+                return None
             s.seek(shoff)
-            table = s.read(shnum * shent)
-            if len(table) < shnum * shent:
+            table = s.read(table_sz)
+            if len(table) < table_sz:
                 return None
             names = []
             for i in range(shnum):
@@ -251,9 +271,9 @@ def deploy_failures(root, debt):
 
 
 def check(root, debt, complete, deploy=False):
+    present = root_files(root)
     report = load_audit().audit_root(root)
     allowed = set(debt_entries(debt))
-    present = root_files(root)
     found = {(path, f"{kind} {detail}") for path, kind, detail in report.found}
     accepted = found & allowed
     failures = []
@@ -335,9 +355,10 @@ def main(argv):
         return 0
     if arguments.command == "check" and arguments.stage:
         stage(arguments.root, arguments.stage)
-    if not os.path.isdir(arguments.root):
+    if os.path.islink(arguments.root) or not os.path.isdir(arguments.root):
         fail(f"release root {arguments.root} is not a directory")
     if arguments.command == "findings":
+        root_files(arguments.root)
         report = load_audit().audit_root(arguments.root)
         print(json.dumps(findings_document(report, debt), indent=2))
         return 0

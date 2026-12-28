@@ -21,7 +21,8 @@ extern "C" {
     SPARK_GLM53_FULL_TP16_STAGE_ROPE) * 2u)
 #define SPARK_GLM53_FULL_TP16_STAGE_INDEX_SLOT_BYTES (SPARK_GLM53_FULL_TP16_STAGE_INDEX_DIM * 2u)
 
-const SparkStageRunnerModelInterface *SparkGlm53FullTp16StageModel(void);
+const SparkStageRunnerModelInterface *SparkGlm53FullModel(void);
+#define SparkGlm53FullTp16StageModel SparkGlm53FullModel
 
 #ifdef __cplusplus
 }
