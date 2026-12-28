@@ -45,8 +45,9 @@ static const LingConfig kLing3Cfg = {
 	LING3_TP_DEGREE, SPARK_LING3_STAGE_HIDDEN, SPARK_LING3_STAGE_LAYERS, 157184u, SPARK_LING3_STAGE_PERIOD, L3_PH,
 	L3_DL, L3_KH, 128u, 0, 4u, L3_KH, 128u, SPARK_LING3_STAGE_ROPE, 128u, SPARK_LING3_STAGE_LATENT, L3_QL,
 	.experts = 512u, 512u / LING3_TP_DEGREE, 8u, 8u, 4u, L3_MI, (L3_MI / LING3_TP_DEGREE + 63u) / 64u * 64u,
-	256u, 64u, LING_ATTENTION_MLA, 1u,
-	.kda_norm_round_once = 1u, 1u, 1u, -5.0f, 6000000.0f, 2.5f, LG_EPSILON,
+	256u, 64u, .attention = LING_ATTENTION_MLA, .norm_round_first = 1u, .kda_doubled_beta = 0u,
+	.kda_conv_rounded_sum = 0u, .kda_norm_round_once = 1u, .ffn_silu_rounded = 1u, .expert_weight_after_down = 1u,
+	-5.0f, 6000000.0f, 2.5f, .norm_epsilon = LG_EPSILON,
 	LingRoutedLimit, LingSharedLimit, L3_TAG, L3_NAME, L3_REP
 };
 

@@ -16,9 +16,12 @@ static const GemmaConfig kKexaone2Cfg = {
 	KEXAONE2_TP_DEGREE, 6144u, SPARK_KEXAONE2_TP16_STAGE_LAYERS, 153600u, 4u, 1u,
 	SPARK_KEXAONE2_TP16_STAGE_HEADS, SPARK_KEXAONE2_TP16_STAGE_HEADS, SPARK_KEXAONE2_TP16_STAGE_KV_HEADS,
 	SPARK_KEXAONE2_TP16_STAGE_HEAD_DIM, SPARK_KEXAONE2_TP16_STAGE_KV_HEADS, SPARK_KEXAONE2_TP16_STAGE_HEAD_DIM,
-	SPARK_KEXAONE2_TP16_STAGE_WINDOW, 0, 64u, 256u, 256u, 8u,
-	2048u / KEXAONE2_TP_DEGREE, 0, 2u, .untied_head = 1u, 1u, 0, 1u, 1u, .pre_norm = 1u, 1u, 1u, 1u, 0, 1000000.0f,
-	1000000.0f, 1.0f, .norm_epsilon = 1e-5f, 1e-6f, 1.0f, 0.08838834764831845f, 2.5f, 1.0f,
+	SPARK_KEXAONE2_TP16_STAGE_WINDOW, 0, 64u, 256u, 256u, 8u, 2048u / KEXAONE2_TP_DEGREE, 0, 2u,
+	.untied_head = 1u, 1u, 0, .norm_round_first = 1u, .qk_norm_weighted = 1u, .value_norm = 0u,
+	.full_rope = 0u, .gelu_mlp = 0u, .layer_scalar = 0u, .pre_norm = 1u, .sigmoid_router = 1u, .router_float = 1u,
+	1u, 0, 1000000.0f, 1000000.0f, 1.0f,
+	.norm_epsilon = 1e-5f, .post_epsilon = 1e-6f, .query_multiply = 1.0f, .attention_scale = 0.08838834764831845f,
+	.routed_scale = 2.5f, 1.0f,
 	.layer_window = Kexaone2LayerWindow, Kexaone2LayerSwigluLimit, "sparkpipe_kexaone2", "k-exaone-2.0",
 	"KEXAONE2-STATE"
 };

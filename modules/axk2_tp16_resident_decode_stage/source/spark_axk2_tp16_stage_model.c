@@ -18,11 +18,12 @@ static const SparkGlm52StagePackGeometry *Axk2PackGeometry(void)
 
 static const GlmConfig kAxk2Config = {
 	SPARK_AXK2_TP16_STAGE_TP_DEGREE, 61u,
-	SPARK_WEIGHT_CODEC_FP8_E4M3, SPARK_WEIGHT_CODEC_FP8_E4M3,
+	.linear_codec = SPARK_WEIGHT_CODEC_FP8_E4M3, .expert_codec = SPARK_WEIGHT_CODEC_FP8_E4M3,
 	SPARK_AXK2_TP16_STAGE_HIDDEN, SPARK_AXK2_TP16_STAGE_LAYERS, 1u, 163840u,
 	64u, SPARK_AXK2_TP16_STAGE_LATENT, SPARK_AXK2_TP16_STAGE_ROPE, 128u, 128u,
 	1536u, 2048u, 262144u, 64u, SPARK_AXK2_TP16_STAGE_INDEX_DIM,
-	256u, 8u, 2048u, 18432u, 128u, 1u, 16u, 8u, 4u, 131072u, 1u, 1u, LM_ROPE_HALF_SPLIT,
+	256u, 8u, 2048u, 18432u, 128u, 1u, 16u, 8u, 4u, 131072u,
+	.norm_round_first = 1u, .rope_rounded_terms = 1u, .index_pairing = LM_ROPE_HALF_SPLIT,
 	1e-06f, 1e-06f, 0.0883883476f, 1000000.0f, 0.0825202391f, 2.5f, 2.0f, 32.0f, 1.0f,
 	Axk2HasIndexer, Axk2PackGeometry,
 	"sparkpipe_axk2", "AXK2-STATE", "axk2_stage", AXK2_MODEL_REVISION, AXK2_CONTRACT_SHA256
