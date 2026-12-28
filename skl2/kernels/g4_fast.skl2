@@ -330,11 +330,11 @@ instantiate g4_attn_dec_tpl<512, 48, 1> as g4_ask_512;
     unroll (i = 0..(HD / 32)) {
         acc[i] = 0.0f;
     }
+    reg u64 lane_base = ptr_add(h_base, lane * (HD / 32), 4);
     for (ureg u32 s = 0; s < splits; s += 1) {
         reg f32 ws = shfl_idx(sw, s);
         if (ws > 0.0f) {
-            ureg u64 sp_ = ptr_add(h_base, s * (HD + 4), 4);
-            reg u64 op = ptr_add(sp_, lane * (HD / 32), 4);
+            reg u64 op = ptr_add(lane_base, s, (HD + 4) << 2);
             unroll (i = 0..(HD / 128)) {
                 reg u32x4 v = ldg128_stream(ptr_add(op, i << 2, 4));
                 acc[i << 2] = fma(u32_as_f32(v[0]), ws, acc[i << 2]);
@@ -373,10 +373,14 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
         warp_sum_down(gu[0]);
         warp_sum_down(gu[1]);
     }
+    reg f32 gs = 1.0f;
     if constexpr (SK4 == 1) {
         if (lane_id() == 0) {
             sts32(s_gu, wid, gu[0]);
             sts32(s_gu, 8 + wid, gu[1]);
+        }
+        if constexpr (IS_NVFP == 1) {
+            gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
         }
         barrier();
         if ((wid & 3) == 0 && lane_id() == 0 && col < ffn) {
@@ -386,8 +390,7 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
         }
     }
     if (lane_id() == 0 && (SK4 == 0 || ((wid & 3) == 0 && col < ffn))) {
-        reg f32 gs = 1.0f;
-        if constexpr (IS_NVFP == 1) {
+        if constexpr (IS_NVFP == 1 && SK4 == 0) {
             gs = u32_as_f32(ldg32_persist(param_u64(desc, 16)));
         }
         reg f32 y = 0.0f;

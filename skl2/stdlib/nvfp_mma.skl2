@@ -159,16 +159,14 @@ macro nvfp_wide_dot8(OFF, w, a, p) {
     m_ = m_ - (((m_ + 0x01010101) >> 7) & 0x01010101);
     reg f32x4 sv_ = cvt_e4m3x4_f32x4(m_);
     unroll (h_ = 0..2) {
-        reg f32 pg_[2];
-        reg f32 pu_[2];
-        reg u32x4 a_ = ldg128_persist(ptr_add(ap, h_ << 1, 16));
-        nvfp_dot8_a(1, wg[h_ << 1], a_, pg_);
-        nvfp_dot8_a(1, wu[h_ << 1], a_, pu_);
-        a_ = ldg128_persist(ptr_add(ap, (h_ << 1) + 1, 16));
-        nvfp_dot8_a(0, wg[(h_ << 1) + 1], a_, pg_);
-        nvfp_dot8_a(0, wu[(h_ << 1) + 1], a_, pu_);
-        gu[0] = fma(sv_[h_], pg_[0] + pg_[1], gu[0]);
-        gu[1] = fma(sv_[2 + h_], pu_[0] + pu_[1], gu[1]);
+        reg f32 p_[2];
+        reg u32x8 a_ = ldg256_persist(ptr_add(ap, h_, 32));
+        nvfp_wide_dot8(0, wg[h_ << 1], a_, p_);
+        nvfp_wide_dot8(4, wg[(h_ << 1) + 1], a_, p_);
+        gu[0] = fma(sv_[h_], p_[0] + p_[1], gu[0]);
+        nvfp_wide_dot8(0, wu[h_ << 1], a_, p_);
+        nvfp_wide_dot8(4, wu[(h_ << 1) + 1], a_, p_);
+        gu[1] = fma(sv_[2 + h_], p_[0] + p_[1], gu[1]);
     }
 }
 
@@ -193,16 +191,15 @@ macro fp8_dot8_h(OFF, w0, w1, a, p) {
 }
 
 @export macro fp8_pair_w(gu, sc, wg, wu, ap) {
-    reg f32 pg_[2];
-    reg f32 pu_[2];
+    reg f32 p_[2];
     reg u32x8 a_ = ldg256_persist(ap);
-    fp8_dot8_h(0, wg[0], wg[1], a_, pg_);
-    fp8_dot8_h(0, wu[0], wu[1], a_, pu_);
-    fp8_dot8_h(4, wg[2], wg[3], a_, pg_);
-    fp8_dot8_h(4, wu[2], wu[3], a_, pu_);
     reg u32x2 sv_ = sc;
-    gu[0] = fma(u32_as_f32(sv_[0]), pg_[0] + pg_[1], gu[0]);
-    gu[1] = fma(u32_as_f32(sv_[1]), pu_[0] + pu_[1], gu[1]);
+    fp8_dot8_h(0, wg[0], wg[1], a_, p_);
+    fp8_dot8_h(4, wg[2], wg[3], a_, p_);
+    gu[0] = fma(u32_as_f32(sv_[0]), p_[0] + p_[1], gu[0]);
+    fp8_dot8_h(0, wu[0], wu[1], a_, p_);
+    fp8_dot8_h(4, wu[2], wu[3], a_, p_);
+    gu[1] = fma(u32_as_f32(sv_[1]), p_[0] + p_[1], gu[1]);
 }
 
 @export macro vec4_scale(d, sc) {
@@ -348,10 +345,10 @@ macro gqa_bf16_finish_512(s_q, kp, cfg, acc, ms) {
             gqa_bf16_v_acc(128, v0_, v0_, rw_, acc);
         } else {
             reg u32x4 k0_ = ldg128_stream(ptr_add(kp_, lane_id(), 16));
+            reg u32x4 v0_ = ldg128_stream(ptr_add(ptr_add(kp_, kp_cfg[0] << 8, 2), lane_id(), 16));
             gqa_bf16_qk_dot(256, qv, k0_, k0_, sc_);
             gqa_bf16_online(sc_, u32_as_f32(kp_cfg[2]), ms, rw_);
-            k0_ = ldg128_stream(ptr_add(ptr_add(kp_, kp_cfg[0] << 8, 2), lane_id(), 16));
-            gqa_bf16_v_acc(256, k0_, k0_, rw_, acc);
+            gqa_bf16_v_acc(256, v0_, v0_, rw_, acc);
         }
     }
 }
@@ -424,11 +421,10 @@ macro gqa_bf16_finish_512(s_q, kp, cfg, acc, ms) {
         }
     } else {
         ureg u32 sbytes_ = kp_cfg[0] * (HD << 2);
-        ureg u32 vo_ = 0;
-        pipeline(2) for (reg u32 off_ = 0; off_ < kp_cfg[1]; off_ += 1) {
+        ureg u64 vp1_ = ptr_add(kp_, kp_cfg[0] * HD, 2);
+        pipeline((HD == 128) ? 3 : 2) for (reg u32 off_ = 0; off_ < kp_cfg[1]; off_ += 1) {
             if constexpr (HD == 128) {
                 reg u32x2 k0_ = ldg64_stream(ptr_add(ptr_add(kp_, off_, sbytes_), lane_id(), 8));
-                reg u64 vp1_ = ptr_add(kp_, kp_cfg[0] << 7, 2);
                 reg u32x2 v0_ = ldg64_stream(ptr_add(ptr_add(vp1_, off_, sbytes_), lane_id(), 8));
                 reg f32 sc_ = 0.0f;
                 ureg f32 rw_[2];
@@ -437,14 +433,13 @@ macro gqa_bf16_finish_512(s_q, kp, cfg, acc, ms) {
                 gqa_bf16_v_acc(128, v0_, v0_, rw_, acc);
             } else {
                 reg u32x4 k0_ = ldg128_stream(ptr_add(ptr_add(kp_, off_, sbytes_), lane_id(), 16));
+                reg u32 oi_ = off_;
+                reg u32x4 v0_ = ldg128_stream(ptr_add(ptr_add(vp1_, oi_, sbytes_), lane_id(), 16));
                 reg f32 sc_ = 0.0f;
                 ureg f32 rw_[2];
                 gqa_bf16_qk_dot(256, qv, k0_, k0_, sc_);
                 gqa_bf16_online(sc_, u32_as_f32(kp_cfg[2]), ms, rw_);
-                ureg u64 vpi_ = ptr_add(ptr_add(kp_, kp_cfg[0] << 8, 2), vo_, sbytes_);
-                reg u32x4 v0_ = ldg128_stream(ptr_add(vpi_, lane_id(), 16));
                 gqa_bf16_v_acc(256, v0_, v0_, rw_, acc);
-                vo_ = vo_ + 1;
             }
         }
     }

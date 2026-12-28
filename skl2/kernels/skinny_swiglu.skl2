@@ -32,27 +32,25 @@ macro b1_store_out(out_bf16, out_f32, idx, val) {
     ureg u32 col = (SK4 == 1) ? ((ctaid_x() << 1) + (wid >> 2)) : ((ctaid_x() << 3) + wid);
     reg f32 acc = 0.0f;
     if (col < out_dim) {
-        reg u32 c0 = (SK4 == 1) ? (((wid & 3) << 5) + lane_id()) : lane_id();
-        ureg u32 step = (SK4 == 1) ? 128 : 32;
-        if constexpr (FMT == 0) {
-            ureg u32 chunks = in_dim >> 5;
-            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
-            ureg u64 sc_row = ptr_add(scale_data, col, sc_row_stride);
-            pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
-                moe_nvfp_chunk(w_row, sc_row, act, c, acc);
-            }
-        } else if constexpr (FMT == 1) {
-            ureg u32 chunks = in_dim >> 4;
-            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
-            ureg u64 sc_row = ptr_add(scale_data, col, sc_row_stride << 2);
-            pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
-                reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
-                reg u32 ci = c;
-                fp8_half(acc, u32_as_f32(ldg32_persist(ptr_add(sc_row, ci >> 3, 4))), wv, ptr_add(act, ci << 1, 16));
-            }
-        } else {
+        if constexpr (FMT == 2) {
             ureg u64 w_row = ptr_add(weight, col, in_dim << 1);
             skinny_bf16_loop(SK4, w_row, act, in_dim, acc);
+        } else {
+            reg u32 c0 = (SK4 == 1) ? (((wid & 3) << 5) + lane_id()) : lane_id();
+            ureg u32 step = (SK4 == 1) ? 128 : 32;
+            ureg u32 chunks = in_dim >> ((FMT == 0) ? 5 : 4);
+            ureg u64 w_row = ptr_add(weight, col, chunks << 4);
+            ureg u64 sc_row = ptr_add(scale_data, col, (FMT == 0) ? sc_row_stride : (sc_row_stride << 2));
+            pipeline(4) for (reg u32 c = c0; c < chunks; c += step) {
+                if constexpr (FMT == 0) {
+                    moe_nvfp_chunk(w_row, sc_row, act, c, acc);
+                } else {
+                    reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
+                    reg u32 ci = c;
+                    reg f32 sc = u32_as_f32(ldg32_persist(ptr_add(sc_row, ci >> 3, 4)));
+                    fp8_half(acc, sc, wv, ptr_add(act, ci << 1, 16));
+                }
+            }
         }
         warp_sum_down(acc);
     }
@@ -60,12 +58,16 @@ macro b1_store_out(out_bf16, out_f32, idx, val) {
         if (lane_id() == 0) {
             sts32(s_p, wid, acc);
         }
+        reg f32 gs = 1.0f;
+        if constexpr (FMT == 0) {
+            gs = u32_as_f32(ldg32_persist(scale_global));
+        }
         barrier();
         if ((wid & 3) == 0 && lane_id() == 0 && col < out_dim) {
             reg f32 tot = 0.0f;
             smem_sum4_pair(s_p, wid, tot);
             if constexpr (FMT == 0) {
-                tot = tot * u32_as_f32(ldg32_persist(scale_global));
+                tot = tot * gs;
             }
             b1_store_out(out_bf16, out_f32, out_col_off + col, tot);
         }
@@ -272,21 +274,18 @@ macro fp4sq_geo(a_off0, b_row0) {
     b_row0 = 4096 + ((((wid & 1) << 4) + (lane >> 2)) << 5);
 }
 
-macro fp4sq_fin(desc, kt, sc_off, sc_r, acc) {
-    reg u32 a_off0 = 0;
-    reg u32 b_row0 = 0;
-    fp4sq_geo(a_off0, b_row0);
-    reg u32 sc_d[2];
-    reg u32 sc_v = 0;
-    fp4sq_sci(desc, sc_d, sc_v);
+macro fp4sq_fin(desc, kt, sc_off, geo, acc) {
     ureg u32 k_tiles = param_u32(desc, 44) >> 6;
+    reg u32 sc_r_[2];
+    sc_r_[0] = geo[0];
+    sc_r_[1] = geo[1];
     reg u32 sc_raw[2];
     unroll (dr = 0..2) {
         if (kt < k_tiles) {
-            fp4sq_sc(desc, sc_r, sc_v, kt, sc_raw);
+            fp4sq_sc(desc, sc_r_, geo[2], kt, sc_raw);
             depbar_le(1 - dr);
             barrier();
-            fp4sq_mma(sc_off, a_off0, b_row0, sc_raw, acc);
+            fp4sq_mma(sc_off, geo[3] & 0xFFFF, geo[3] >> 16, sc_raw, acc);
             qmma_adv_stage(3, 5120, sc_off);
             kt = kt + 1;
         }
@@ -344,6 +343,6 @@ macro fp4sq_fin(desc, kt, sc_off, sc_r, acc) {
         qmma_adv_stage(3, 5120, sc_off);
         kt = kt + 1;
     }
-    fp4sq_fin(desc, kt, sc_off, sc_r, acc);
+    fp4sq_fin(desc, kt, sc_off, pack_u32x4(sc_r[0], sc_r[1], sc_v, a_off0 | (b_row0 << 16)), acc);
     preexit();
 }
