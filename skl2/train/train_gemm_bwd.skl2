@@ -31,7 +31,7 @@ import "train_stdlib.skl2";
             reg f32 tv = lds32(s_tile, lane * 33 + nc);
             reg u32 code8 = 0;
             reg u32 ue8 = 0;
-            quant_sr_mxfp8_warp32(tv, seed_lo, seed_hi, (n0 + nc) * scale_cols + ctaid_y(), code8, ue8);
+            quant_sr_mxfp_warp(tv, pack_u32x2(seed_lo, seed_hi), (n0 + nc) * scale_cols + ctaid_y(), code8, ue8);
             reg u32 mate8 = shfl_xor(code8, 1);
             if ((lane & 1) == 0 && lane < (rows - m0)) {
                 reg u64 c_off = mul_wide_u32(n0 + nc, rows) + u32_to_u64(m0 + lane);
@@ -82,8 +82,8 @@ macro qmma_step_tile(s_a, s_b, ptrs, cfg, acc) {
     warpsync();
     reg u32x4 fa;
     reg u32x2 fb;
-    qmma_pack_mxfp8_a_frag(s_a, 0, 0, cfg[7], fa);
-    qmma_pack_mxfp8_b_frag(s_b, 0, 0, cfg[7], fb);
+    qmma_pack_a_frag(s_a, 0, 0, cfg[7], fa);
+    qmma_pack_b_frag(s_b, 0, 0, cfg[7], fb);
     acc = qmma_mxf8_e4m3(fa, fb, acc, cfg[8], cfg[9], 0, 0);
     warpsync();
 }

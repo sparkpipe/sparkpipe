@@ -9,8 +9,7 @@ typedef enum LmKvAccessKind
 {
 	LM_KV_ACCESS_READ = 1u,
 	LM_KV_ACCESS_WRITE = 2u
-}
-LmKvAccessKind;
+} LmKvAccessKind;
 
 #include "inference/kernels/frame_error.h"
 
@@ -34,28 +33,36 @@ typedef struct LmKvView
 	uint32_t sequence_count;
 	uint32_t pool_page_count;
 	LmKvAccessError *access_error;
-}
-LmKvView;
+} LmKvView;
 
-static inline void LmKvAccessErrorReset(LmKvAccessError *error) { LmFrameErrorReset(error); }
-
-static inline int32_t LmKvViewInitialize(LmKvView *view, uint8_t *pool, const uint32_t *page_table,
-	uint32_t page_table_stride, uint32_t sequence_count, uint32_t pool_page_count, LmKvAccessError *access_error)
+static inline void LmKvAccessErrorReset(LmKvAccessError *error)
 {
-	if ( view == 0 ) return(-1);
-	view->pool = pool;
-	view->page_table = page_table;
-	view->page_table_stride = page_table_stride;
-	view->sequence_count = sequence_count;
-	view->pool_page_count = pool_page_count;
-	view->access_error = access_error;
-	return (pool && page_table && page_table_stride && sequence_count && pool_page_count && access_error) ? 0 : -1;
+	LmFrameErrorReset(error);
 }
+
+static inline int32_t LmKvViewReady(const LmKvView *v)
+{
+	if (v == 0 || v->pool == 0 || v->page_table == 0 || v->access_error == 0) {
+		return 0;
+	}
+	return (v->page_table_stride != 0u && v->sequence_count != 0u && v->pool_page_count != 0u) ? 1 : 0;
+}
+
+static inline int32_t LmKvViewInitFrom(LmKvView *view, const LmKvView *src)
+{
+	if (view == 0) {
+		return -1;
+	}
+	*view = *src;
+	return LmKvViewReady(view) != 0 ? 0 : -1;
+}
+
+#define LmKvViewInitialize(vw, pl, pt, pts, sc, ppc, err) \
+	LmKvViewInitFrom((vw), &(const LmKvView){ (pl), (pt), (pts), (sc), (ppc), (err) })
 
 static inline int32_t LmKvViewIsConfigured(LmKvView view)
 {
-	return (view.pool != 0 && view.page_table != 0 && view.page_table_stride != 0u &&
-		view.sequence_count != 0u && view.pool_page_count != 0u && view.access_error != 0);
+	return LmKvViewReady(&view);
 }
 
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
@@ -65,14 +72,30 @@ static inline int32_t LmKvViewIsConfigured(LmKvView view)
 #if defined(LM_GPU_LAUNCH_ACTIVE)
 #include "inference/kernels/attn_shared_skl2.h"
 
-static inline SparkGpuError LmKvStoreLaunchC(LmKvView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row,
-	const uint32_t *position_of_row, uint32_t row_count, uint32_t elements, uint32_t page_slots, uint32_t page_bytes,
-		uint32_t slot_bytes, SparkGpuStream stream)
+typedef struct LmKvStoreReq
 {
-	struct { LmKvView pages;
+	LmKvView view;
+	const uint16_t *rows_bf16;
+	const uint32_t *sequence_of_row, *position_of_row;
+	uint32_t row_count, elements, page_slots, page_bytes, slot_bytes;
+} LmKvStoreReq;
+
+typedef struct LmKvStoreShard
+{
+	LmKvView pages;
 	uint32_t degree, rank, grain;
-	} single = { view, 1u, 0u, 1u };
-	return AttnSharedSkl2_sh_kv_shard_store_256(row_count, 1u, 1u, 0u, 1u, stream,
-		&single, rows_bf16, sequence_of_row, position_of_row, row_count, elements, page_slots, page_bytes, slot_bytes);
+} LmKvStoreShard;
+
+static inline SparkGpuError LmKvStoreRun(const LmKvStoreReq *r, SparkGpuStream stream)
+{
+	LmKvStoreShard single = { r->view, 1u, 0u, 1u };
+	return AttnSharedSkl2_sh_kv_shard_store_256(
+		r->row_count, 1u, 1u, 0u, 1u, stream,
+		&single, r->rows_bf16, r->sequence_of_row, r->position_of_row,
+		r->row_count, r->elements, r->page_slots, r->page_bytes, r->slot_bytes);
 }
+
+#define LmKvStoreLaunchC(vw, rbf, seq, pos, rc, el, ps, pb, sb, sm) \
+	LmKvStoreRun(&(const LmKvStoreReq){ \
+		(vw), (rbf), (seq), (pos), (rc), (el), (ps), (pb), (sb) }, (sm))
 #endif

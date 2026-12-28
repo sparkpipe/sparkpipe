@@ -81,15 +81,6 @@
       "max_line_chars": 493,
       "packed_lines": 121
     },
-    "inference/kernels/gemm.h": {
-      "tokens": 1005,
-      "lines": 121,
-      "max_func_tokens": 153,
-      "max_func_lines": 13,
-      "long_lines": 12,
-      "max_line_chars": 436,
-      "packed_lines": 10
-    },
     "inference/kernels/gqa_shard.h": {
       "tokens": 1405,
       "lines": 122,
@@ -117,24 +108,6 @@
       "max_line_chars": 350,
       "packed_lines": 7
     },
-    "inference/kernels/index_select.h": {
-      "tokens": 436,
-      "lines": 51,
-      "max_func_tokens": 144,
-      "max_func_lines": 16,
-      "long_lines": 7,
-      "max_line_chars": 190,
-      "packed_lines": 2
-    },
-    "inference/kernels/index_shard.h": {
-      "tokens": 382,
-      "lines": 40,
-      "max_func_tokens": 88,
-      "max_func_lines": 7,
-      "long_lines": 6,
-      "max_line_chars": 271,
-      "packed_lines": 0
-    },
     "inference/kernels/linear_attn.h": {
       "tokens": 1961,
       "lines": 78,
@@ -142,15 +115,6 @@
       "max_func_lines": 12,
       "long_lines": 26,
       "max_line_chars": 416,
-      "packed_lines": 2
-    },
-    "inference/kernels/moe_experts.h": {
-      "tokens": 747,
-      "lines": 84,
-      "max_func_tokens": 452,
-      "max_func_lines": 44,
-      "long_lines": 12,
-      "max_line_chars": 215,
       "packed_lines": 2
     },
     "inference/kernels/moe_local.h": {
@@ -169,15 +133,6 @@
       "max_func_lines": 18,
       "long_lines": 12,
       "max_line_chars": 335,
-      "packed_lines": 0
-    },
-    "inference/kernels/project_chain.h": {
-      "tokens": 246,
-      "lines": 30,
-      "max_func_tokens": 157,
-      "max_func_lines": 16,
-      "long_lines": 2,
-      "max_line_chars": 159,
       "packed_lines": 0
     },
     "inference/kernels/scale.h": {
@@ -215,24 +170,6 @@
       "long_lines": 49,
       "max_line_chars": 481,
       "packed_lines": 7
-    },
-    "inference/kernels/topk_exact.h": {
-      "tokens": 526,
-      "lines": 54,
-      "max_func_tokens": 240,
-      "max_func_lines": 23,
-      "long_lines": 5,
-      "max_line_chars": 408,
-      "packed_lines": 1
-    },
-    "inference/kernels/topk_group.h": {
-      "tokens": 189,
-      "lines": 21,
-      "max_func_tokens": 122,
-      "max_func_lines": 15,
-      "long_lines": 3,
-      "max_line_chars": 145,
-      "packed_lines": 1
     },
     "inference/kernels/weight_prefetch.h": {
       "tokens": 1250,
@@ -1781,42 +1718,6 @@
       "long_lines": 109,
       "max_line_chars": 392,
       "packed_lines": 96
-    },
-    "skl2/train/train_attn_bwd.skl2": {
-      "tokens": 4664,
-      "lines": 320,
-      "max_func_tokens": 828,
-      "max_func_lines": 55,
-      "long_lines": 2,
-      "max_line_chars": 154,
-      "packed_lines": 67
-    },
-    "skl2/train/train_elem_bwd.skl2": {
-      "tokens": 1926,
-      "lines": 160,
-      "max_func_tokens": 496,
-      "max_func_lines": 43,
-      "long_lines": 1,
-      "max_line_chars": 124,
-      "packed_lines": 11
-    },
-    "skl2/train/train_moe_bwd.skl2": {
-      "tokens": 905,
-      "lines": 74,
-      "max_func_tokens": 506,
-      "max_func_lines": 42,
-      "long_lines": 1,
-      "max_line_chars": 176,
-      "packed_lines": 8
-    },
-    "skl2/train/train_stdlib.skl2": {
-      "tokens": 866,
-      "lines": 106,
-      "max_func_tokens": 123,
-      "max_func_lines": 11,
-      "long_lines": 0,
-      "max_line_chars": 94,
-      "packed_lines": 1
     },
     "tools/metal_stage_run.c": {
       "tokens": 13357,
