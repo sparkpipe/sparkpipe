@@ -51,8 +51,7 @@
 
 typedef struct SparkStageKvLockSite {
 	uint64_t count;
-	uint64_t total_ns;
-	uint64_t max_ns;
+	uint64_t total_ns, max_ns;
 } SparkStageKvLockSite;
 
 typedef struct SparkStageKvBindingCounters {
@@ -100,8 +99,7 @@ typedef struct SparkStageKvBindingCompletionRecord {
 } SparkStageKvBindingCompletionRecord;
 
 typedef struct SparkStageKvRegion {
-	uint32_t layout;
-	uint32_t layer_count;
+	uint32_t layout, layer_count;
 	uint64_t layer_page_bytes;
 } SparkStageKvRegion;
 
@@ -374,10 +372,12 @@ struct SparkStageKvBinding {
 	atomic_ullong recurrent_staged_drops;
 };
 
-static inline uint32_t SparkStageKvBindingAddressablePageCount(const SparkStageKvBinding *binding)
+static inline uint32_t SparkStageKvPageSpan(const SparkStageKvBinding *binding)
 {
-	return(binding->physical_page_count + binding->shared_page_count);
+	return binding->physical_page_count + binding->shared_page_count;
 }
+
+#define SparkStageKvBindingAddressablePageCount SparkStageKvPageSpan
 
 SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const SparkStageKvConfiguration *configuration);
 uint32_t SparkStageKvPoolMinimumChunks(uint32_t minimum,uint32_t chunks,uint32_t device_properties);
@@ -427,7 +427,9 @@ SparkStatus SparkStageKvBindingSaveAll(
         uint32_t *ineligible_out);
 void SparkStageKvBindingKvStoreCounters(SparkStageKvBinding *binding,SparkModelDriverKvStoreCounters *counters);
 
-static inline uint32_t SparkStageKvBindingContextSharded(const SparkStageKvConfiguration *configuration)
+static inline uint32_t SparkStageKvIsSharded(const SparkStageKvConfiguration *configuration)
 {
-	return(configuration->context_shard.degree > 1u ? 1u : 0u);
+	return configuration->context_shard.degree > 1u ? 1u : 0u;
 }
+
+#define SparkStageKvBindingContextSharded SparkStageKvIsSharded
