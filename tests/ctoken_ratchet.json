@@ -2025,24 +2025,6 @@
       "max_line_chars": 94,
       "packed_lines": 1
     },
-    "text/unicode_case_tables.h": {
-      "tokens": 10561,
-      "lines": 232,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 219,
-      "max_line_chars": 142,
-      "packed_lines": 0
-    },
-    "text/unicode_class_tables.h": {
-      "tokens": 11981,
-      "lines": 265,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 248,
-      "max_line_chars": 142,
-      "packed_lines": 0
-    },
     "text/unicode_nfc_tables.h": {
       "tokens": 36918,
       "lines": 972,
