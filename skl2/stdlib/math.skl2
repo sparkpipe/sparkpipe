@@ -10,10 +10,9 @@
 @export macro u32_divmod(num, den, out_q, out_r) { reg u32 nv = num; reg u32 dv = den;
     if (const_p2(dv) != 0) { out_q = nv >> ctz(dv); out_r = nv & (dv - 1); } else { reg u32 rx_ = 0; u32_rcp(dv, rx_); u32_divmod_rcp(nv, dv, rx_, out_q, out_r); } }
 import "stdlib/nvfp_mma.skl2";
-@export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
 @export macro block_sum_128_exact(val, red4, wid, lane, out_sum) {
-    reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(red4, wid, ws_); } barrier();
-    if (wid == 0) { reg f32 v_ = 0.0f; if (lane < 4) { v_ = lds32(red4, lane); } v_ = v_ + shfl_down(v_, 2); v_ = v_ + shfl_down(v_, 1); if (lane == 0) { sts32(red4, 0, v_); } } barrier(); out_sum = lds32(red4, 0); }
+    reg f32 ws_ = val; warp_sum_down(ws_); if (lane == 0) { sts32(red4, wid, ws_); } barrier();
+    reg f32 v_ = 0.0f; if (lane < 4) { v_ = lds32(red4, lane); } v_ = v_ + shfl_down(v_, 2); v_ = v_ + shfl_down(v_, 1); out_sum = shfl_idx(v_, 0); }
 @export macro block_reduce_sum_exact(total, reduction, wid, lane, out_sum) {
     warp_sum_down(total); if (lane == 0) { sts32(reduction, wid, total); }
     barrier(); reg f32 b = 0.0f; if (lane < 8) { b = lds32(reduction, lane); }
@@ -327,7 +326,7 @@ import "stdlib/nvfp_mma.skl2";
 @export macro copy_bf16_1d(src, dst, width, tid, stride) { reg u64 _s_dst = dst;
     if (((width & 7) | (src[0] & 15) | (_s_dst[0] & 15)) == 0) {
         reg u32 vecs = width >> 3;
-        for (reg u32 v = tid; v < vecs; v += stride) { stg128(ptr_add(_s_dst, v, 16), ldg128_stream(ptr_add(src, v, 16))); }
+        pipeline(2) for (reg u32 v = tid; v < vecs; v += stride) { reg u32x4 raw_ = ldg128_stream(ptr_add(src, v, 16)); stg128(ptr_add(_s_dst, v, 16), raw_); }
     } else { for (reg u32 idx = tid; idx < width; idx += stride) { stg16(ptr_add(_s_dst, idx, 2), ldg16_stream(ptr_add(src, idx, 2))); } }
 }
 @export macro rope_pair_bf16_u32(bits, sn, cs, out_bits) { reg u32 _s_bits = bits;
@@ -565,7 +564,7 @@ import "stdlib/nvfp_mma.skl2";
     barrier(); out_sum = lds32(s_red, 0);
 }
 @export macro block_reduce_sum_small(WARPS, val, s_red, wid, lane, out_sum) {
-    reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(s_red, wid, ws_); }
+    reg f32 ws_ = val; warp_sum_down(ws_); if (lane == 0) { sts32(s_red, wid, ws_); }
     barrier();
     reg f32 acc_ = 0.0f;
     if constexpr (WARPS == 4) { reg f32x4 v_ = lds128(s_red, 0); acc_ = ((v_[0] + v_[1]) + v_[2]) + v_[3]; }

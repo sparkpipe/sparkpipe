@@ -715,3 +715,31 @@ macro mla_lds128_half(sh_q, off, kv, d01) {
         }
     }
 }
+
+@export macro warp_sum_down(val) {
+    unroll (d_ = 0..5) {
+        val = val + shfl_down(val, 16 >> d_);
+    }
+}
+
+@export macro block_sum3_exact(vals, red24, out_s) {
+    reg u32 l_ = lane_id();
+    unroll (k_ = 0..3) {
+        reg f32 w_ = vals[k_];
+        warp_sum_down(w_);
+        if (l_ == 0) {
+            sts32(red24, (k_ << 3) + warp_id(), w_);
+        }
+    }
+    barrier();
+    unroll (k_ = 0..3) {
+        reg f32 b_ = 0.0f;
+        if (l_ < 8) {
+            b_ = lds32(red24, (k_ << 3) + l_);
+        }
+        unroll (d_ = 0..3) {
+            b_ = b_ + shfl_down(b_, 4 >> d_);
+        }
+        out_s[k_] = shfl_idx(b_, 0);
+    }
+}
