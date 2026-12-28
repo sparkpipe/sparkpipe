@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -354,6 +355,39 @@ static void check_concurrent(void)
 	puts("PASS concurrent: 8 writers x 16 atomic replacements while reading; every read saw a whole valid receipt, no temp files left");
 }
 
+static void check_toctou_and_stream_bounds(void)
+{
+	char decoy[300], swap_link[300], p_out[SPARK_WEIGHTD_RECEIPT_PATH_BYTES], f_out[SPARK_WEIGHTD_RECEIPT_PATH_BYTES];
+	SparkWeightdStreamStats stats;
+	HashSink sink;
+	struct stat pack_info;
+	const char *reason = 0;
+	int32_t fd = open_pack(&pack_info);
+	assert(snprintf(decoy, sizeof(decoy), "%s/decoy.sp", root) > 0);
+	assert(snprintf(swap_link, sizeof(swap_link), "%s/swap.sp", root) > 0);
+	write_text(decoy, "decoy", 5u, 0600);
+	assert(symlink(decoy, swap_link) == 0);
+	assert(SparkWeightdReceiptLocate(swap_link, &pack_info, p_out, f_out) == SPARK_STATUS_HASH_MISMATCH);
+	assert(SparkWeightdReceiptCheck(swap_link, fd, sha, 0, &reason) == SPARK_STATUS_HASH_MISMATCH);
+	assert(SparkWeightdReceiptRecord(swap_link, fd, &pack_info, sha, ck, "toctou") == SPARK_STATUS_HASH_MISMATCH);
+	memset(&sink, 0, sizeof(sink));
+	assert(SparkWeightdPackStream(pack, fd, (uint64_t)INT64_MAX + 1ull, hash_sink, &sink, &stats) == SPARK_STATUS_INVALID_ARGUMENT);
+	for (uint32_t r = 0u; r < 3u; ++r) {
+		uint8_t digest[32];
+		char hex[SPARK_SHA256_HEX_BYTES];
+		memset(&sink, 0, sizeof(sink));
+		SparkSha256Initialize(&sink.sha);
+		SparkCk128Initialize(&sink.ck);
+		assert(SparkWeightdPackStream(pack, fd, PACK_BYTES, hash_sink, &sink, &stats) == SPARK_STATUS_OK);
+		SparkSha256Finalize(&sink.sha, digest);
+		SparkSha256DigestToHex(digest, hex);
+		assert(strcmp(hex, sha) == 0);
+	}
+	assert(close(fd) == 0);
+	assert(unlink(swap_link) == 0 && unlink(decoy) == 0);
+	puts("PASS RT010210-B3/B4: pack_path->fd symlink TOCTOU, >INT64_MAX stream bounds, and persistent stream pool verified");
+}
+
 int main(void)
 {
 	assert(mkdtemp(root) != 0);
@@ -372,6 +406,7 @@ int main(void)
 	check_malformed();
 	check_invalidation();
 	check_symlink_and_fallback();
+	check_toctou_and_stream_bounds();
 	check_concurrent();
 	assert(unlink(receipt) == 0 && unlink(pack) == 0 && rmdir(root) == 0);
 	puts("PASS weightd receipt: verify-once receipts are atomic, stat-bound, digest-bound and fail closed");

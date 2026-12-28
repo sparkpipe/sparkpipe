@@ -1,3 +1,5 @@
+#include <pthread.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,6 +140,93 @@ static void Wave(const char *path, uint64_t offset, uint32_t buffered)
 	free(out);
 }
 
+
+typedef struct CacheHitWorker {
+	SparkRowFile *file;
+	int64_t first_id;
+	uint64_t offset;
+	uint32_t ok;
+} CacheHitWorker;
+
+static void *CacheHitMain(void *arg)
+{
+	CacheHitWorker *w = (CacheHitWorker *)arg;
+	int64_t ids[16];
+	uint8_t out[16u * 256u];
+	uint32_t round, i, good = 1u;
+	for ( i = 0u; i < 16u; ++i )
+		ids[i] = w->first_id + (int64_t)i;
+	for ( round = 0u; round < 64u; ++round )
+	{
+		memset(out, 0, sizeof(out));
+		if ( SparkRowFileFetch(w->file, ids, 16u, w->first_id, out, 256u) != SPARK_STATUS_OK )
+		{
+			good = 0u;
+			break;
+		}
+		for ( i = 0u; i < 16u; ++i )
+			good &= RowMatches(out + i * 256u, w->offset + (uint64_t)i * 256u, 256u);
+	}
+	w->ok = good;
+	return 0;
+}
+
+static void CheckOverflowAndConcurrentCache(const char *path, uint64_t offset)
+{
+	SparkRowFile *file = 0;
+	SparkRowFileOptions opt = { offset, 64u, 256u, 32u, 4u, 1u };
+	SparkRowFileCounters counters;
+	int64_t warm_ids[16];
+	uint8_t warm_out[16u * 256u];
+	pthread_t threads[4];
+	CacheHitWorker workers[4];
+	uint32_t i;
+
+	/* RT010210-B1: >= 2^32 cache_rows must not truncate to 0 or wrap 32-bit multiplication */
+	opt.cache_rows = (1ull << 32);
+	Check(SparkRowFileOpen(path, &opt, &file) == SPARK_STATUS_CAPACITY_EXCEEDED && file == 0,
+		"cache_rows == 2^32 does not truncate to 0 and refuses >64GiB cache slab");
+	opt.cache_rows = (UINT64_MAX / 128u) + 4u;
+	Check(SparkRowFileOpen(path, &opt, &file) == SPARK_STATUS_CAPACITY_EXCEEDED && file == 0,
+		"cache_rows * row_bytes 64-bit multiplication overflow is refused");
+
+	/* RT010210-B1: offset + rows * row_bytes overflow refused */
+	opt.cache_rows = 16u;
+	opt.offset = UINT64_MAX - 1024u;
+	Check(SparkRowFileOpen(path, &opt, &file) == SPARK_STATUS_INVALID_ARGUMENT && file == 0,
+		"offset + rows * row_bytes overflow is refused");
+
+	/* Open valid cached reader, warm 16 rows, then verify stride overflow & 4-thread lock-free cache hits */
+	opt.offset = offset;
+	opt.cache_rows = 32u;
+	Check(SparkRowFileOpen(path, &opt, &file) == SPARK_STATUS_OK && file != 0,
+		"cached row file opens cleanly");
+	for ( i = 0u; i < 16u; ++i )
+		warm_ids[i] = FIRST_ID + (int64_t)i;
+	Check(SparkRowFileFetch(file, warm_ids, 16u, FIRST_ID, warm_out, 256u) == SPARK_STATUS_OK,
+		"initial warm fetch populates cache");
+	Check(SparkRowFileFetch(file, warm_ids, 16u, FIRST_ID, warm_out, (UINT64_MAX / 8u) + 256u) == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"count * out_stride overflow is refused");
+
+	for ( i = 0u; i < 4u; ++i )
+	{
+		workers[i].file = file;
+		workers[i].first_id = FIRST_ID;
+		workers[i].offset = offset;
+		workers[i].ok = 0u;
+		Check(pthread_create(&threads[i], 0, CacheHitMain, &workers[i]) == 0, "spawn cache hit thread");
+	}
+	for ( i = 0u; i < 4u; ++i )
+	{
+		pthread_join(threads[i], 0);
+		Check(workers[i].ok != 0u, "concurrent lock-free cache hit worker verified");
+	}
+	SparkRowFileCount(file, &counters);
+	Check(counters.read == 16u && counters.cached == 4u * 64u * 16u,
+		"all 4x64x16 concurrent warm fetches hit row cache with zero disk reads");
+	SparkRowFileClose(file);
+}
+
 int main(void)
 {
 	char path[256];
@@ -164,6 +253,7 @@ int main(void)
 	Check(SparkRowFileOpen(path, &options, &file) == SPARK_STATUS_INVALID_ARGUMENT, "a reader with no workers is refused");
 	options.workers = 4u;
 	Check(SparkRowFileOpen("build/test_row_file.absent.bin", &options, &file) == SPARK_STATUS_NOT_FOUND, "a missing file is reported as not found");
+	CheckOverflowAndConcurrentCache(path, offset);
 	unlink(path);
 	if ( failures != 0u )
 		return 1;
