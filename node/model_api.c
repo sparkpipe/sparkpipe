@@ -31,13 +31,14 @@ static void api_cache_req_free(ApiCacheReq *cr)
 static int32_t api_parse_cache_req_alloc(
 	int32_t fd, char *body, uint32_t body_len, ApiCacheReq *cr)
 {
+	SparkJsonToken tok_buf[512];
 	SparkJsonDocument doc;
-	char *id_text = 0;
+	char id_text[128];
+	uint32_t id_len = 0u;
 	int32_t root;
 	int32_t m;
-	memset(&doc, 0, sizeof(doc));
 	memset(cr, 0, sizeof(*cr));
-	if (SparkJsonParseText(body, body_len, &doc) != SPARK_STATUS_OK) {
+	if (!api_json_parse_doc(body, body_len, tok_buf, 512u, &doc)) {
 		send_response(fd, 400, "{\"error\":\"invalid json\"}");
 		return 0;
 	}
@@ -46,15 +47,14 @@ static int32_t api_parse_cache_req_alloc(
 		cr->token_count = parse_token_array(&doc, root, "prompt_token_ids", &cr->tokens);
 	m = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "identity") : -1;
 	if (m >= 0 && !cr->tokens && SparkJsonTokenIsType(&doc, m, SPARK_JSON_TOKEN_STRING) &&
-		SparkJsonCopyString(&doc, m, &id_text) == SPARK_STATUS_OK) {
+			SparkJsonDecodeToBuffer(&doc, m, id_text, sizeof(id_text), &id_len) == SPARK_STATUS_OK) {
 		int32_t tc_m = SparkJsonFindObjectMember(&doc, root, "token_count");
 		if (api_parse_identity(id_text, &cr->identity) != 0 &&
-			SparkJsonGetUInt32(&doc, tc_m, &cr->token_count) == SPARK_STATUS_OK &&
-			cr->token_count)
+				SparkJsonGetUInt32(&doc, tc_m, &cr->token_count) == SPARK_STATUS_OK &&
+				cr->token_count)
 			cr->by_identity = 1u;
 	}
-	free(id_text);
-	SparkJsonDocumentDestroy(&doc);
+	api_json_doc_close(&doc);
 	if ((!cr->tokens) == (!cr->by_identity)) {
 		api_cache_req_free(cr);
 		send_response(fd, 400,

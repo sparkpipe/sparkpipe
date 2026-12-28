@@ -25,26 +25,7 @@ static uint32_t ApiHttpJumboBusy;
 static char ApiStreamPool[API_STREAM_SLOTS][API_STREAM_SLAB_BYTES];
 static uint32_t ApiStreamBusy;
 
-static int32_t api_pool_slot_claim(uint32_t *mask, uint32_t count)
-{
-	uint32_t cur = __atomic_load_n(mask, __ATOMIC_RELAXED);
-	uint32_t full = count >= 32u ? UINT32_MAX : ((1u << count) - 1u);
-	while (cur != full) {
-		uint32_t bit = (uint32_t)__builtin_ctz(~cur);
-		if (bit >= count)
-			break;
-		if (__atomic_compare_exchange_n(mask, &cur, cur | (1u << bit),
-				0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-			return (int32_t)bit;
-	}
-	return -1;
-}
 
-static void api_pool_slot_release(uint32_t *mask, int32_t slot)
-{
-	if (slot >= 0)
-		__atomic_fetch_and(mask, ~(1u << (uint32_t)slot), __ATOMIC_RELEASE);
-}
 
 typedef struct ApiStream {
 	char *pending;

@@ -16,6 +16,8 @@ static uint32_t ApiTokIdsPool[8][(1u << 20) + 1u];
 static uint32_t ApiTokBasePool[4][(1u << 20) + 1u];
 static uint32_t ApiTokBaseBusy;
 static uint64_t ApiTokCacheTick;
+static char ApiPromptTextPool[8][API_MAX_BODY + 1u];
+static uint32_t ApiPromptTextBusy;
 
 typedef struct ApiPromptInput {
 	int32_t fd;
@@ -367,9 +369,30 @@ static int32_t api_tok_cache_alloc(ApiPromptInput *in, uint32_t pfx_n, ApiOption
 	return api_tok_splice_tail_alloc(in, pfx_n, opt, &base);
 }
 
+static int32_t api_decode_prompt_pool(
+	const SparkJsonDocument *doc, int32_t pm, ApiPromptInput *in)
+{
+	int32_t slot = api_pool_slot_claim(&ApiPromptTextBusy, 8u);
+	if (slot < 0)
+		return 0;
+	if (SparkJsonDecodeBytes(doc, pm, ApiPromptTextPool[slot],
+			(uint32_t)sizeof(ApiPromptTextPool[0]), &in->bytes) != SPARK_STATUS_OK) {
+		api_pool_slot_release(&ApiPromptTextBusy, slot);
+		return 0;
+	}
+	in->text = ApiPromptTextPool[slot];
+	return 1;
+}
+
 static void api_prompt_text_free(ApiPromptInput *in)
 {
-	free(in->text);
+	uintptr_t p = (uintptr_t)in->text;
+	uintptr_t base = (uintptr_t)&ApiPromptTextPool[0][0];
+	if (in->text && p >= base && p < base + sizeof(ApiPromptTextPool))
+		api_pool_slot_release(&ApiPromptTextBusy,
+			(int32_t)((p - base) / sizeof(ApiPromptTextPool[0])));
+	else
+		free(in->text);
 	in->text = 0;
 }
 

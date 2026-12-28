@@ -5,6 +5,45 @@
 #include "model_api_tok_cache.h"
 
 #define API_MAX_PARSED_CALLS 32u
+#define API_JSON_ARENA_SLOTS 8u
+#define API_JSON_ARENA_TOKS (API_MAX_PROMPT_TOKENS + 4096u)
+#define API_TOOL_ARGS_SLOTS 4u
+#define API_TOOL_ARGS_CAP 524288u
+
+static SparkJsonToken ApiJsonTokPool[API_JSON_ARENA_SLOTS][API_JSON_ARENA_TOKS];
+static uint32_t ApiJsonTokBusy;
+static char ApiToolArgsPool[API_TOOL_ARGS_SLOTS][API_TOOL_ARGS_CAP];
+static uint32_t ApiToolArgsBusy;
+
+static inline int32_t api_json_parse_doc(
+	const char *s, size_t n, SparkJsonToken *inline_buf, uint32_t inline_cap, SparkJsonDocument *doc)
+{
+	SparkStatus st = SparkJsonParseInArena(s, n, inline_buf, inline_cap, doc);
+	int32_t slot;
+	if (st != SPARK_STATUS_CAPACITY_EXCEEDED)
+		return st == SPARK_STATUS_OK ? 1 : 0;
+	slot = api_pool_slot_claim(&ApiJsonTokBusy, API_JSON_ARENA_SLOTS);
+	if (slot < 0)
+		return 0;
+	if (SparkJsonParseInArena(s, n, ApiJsonTokPool[slot], API_JSON_ARENA_TOKS, doc) == SPARK_STATUS_OK)
+		return 1;
+	api_pool_slot_release(&ApiJsonTokBusy, slot);
+	SparkJsonDocumentReset(doc);
+	return 0;
+}
+
+static inline void api_json_doc_close(SparkJsonDocument *doc)
+{
+	uintptr_t p, base;
+	if (!doc)
+		return;
+	p = (uintptr_t)doc->tokens;
+	base = (uintptr_t)&ApiJsonTokPool[0][0];
+	if (doc->tokens && p >= base && p < base + sizeof(ApiJsonTokPool))
+		api_pool_slot_release(&ApiJsonTokBusy,
+			(int32_t)((p - base) / sizeof(ApiJsonTokPool[0])));
+	SparkJsonDocumentReset(doc);
+}
 #define API_DSML_OPEN "<\xef\xbd\x9c" "DSML\xef\xbd\x9c"
 #define API_DSML_CLOSE "</\xef\xbd\x9c" "DSML\xef\xbd\x9c"
 
@@ -352,13 +391,11 @@ static int32_t api_valid_json_compound_arena(const char *s, size_t n, SparkJsonT
 	int32_t root, ok = 0;
 	if (n < 2u)
 		return 0;
-	memset(&doc, 0, sizeof(doc));
-	if (SparkJsonParseInArena(s, n, tok_buf, 512u, &doc) == SPARK_STATUS_OK ||
-		SparkJsonParseText(s, n, &doc) == SPARK_STATUS_OK) {
+	if (api_json_parse_doc(s, n, tok_buf, 512u, &doc)) {
 		root = SparkJsonGetRootToken(&doc);
 		ok = (root >= 0 && SparkJsonTokenIsType(&doc, root, kind)) ? 1 : 0;
 	}
-	SparkJsonDocumentDestroy(&doc);
+	api_json_doc_close(&doc);
 	return ok;
 }
 
@@ -510,13 +547,18 @@ static int32_t api_record_json_args_arena(
 		args = SparkJsonFindObjectMember(doc, fn_obj, "parameters");
 	if (args >= 0 && SparkJsonTokenIsType(doc, args, SPARK_JSON_TOKEN_STRING)) {
 		char sbuf[8192];
-		char *hstr = 0;
-		int32_t ok = 0;
-		if (SparkJsonDecodeToBuffer(doc, args, sbuf, sizeof(sbuf), &alen) == SPARK_STATUS_OK)
+		SparkStatus st = SparkJsonDecodeToBuffer(doc, args, sbuf, sizeof(sbuf), &alen);
+		int32_t slot, ok = 0;
+		if (st == SPARK_STATUS_OK)
 			return api_record_call_arena(pt, fname, sbuf, alen);
-		if (SparkJsonCopyStringBytes(doc, args, &hstr, &alen) == SPARK_STATUS_OK)
-			ok = api_record_call_arena(pt, fname, hstr, alen);
-		api_ptr_free(hstr);
+		if (st != SPARK_STATUS_CAPACITY_EXCEEDED)
+			return 0;
+		slot = api_pool_slot_claim(&ApiToolArgsBusy, API_TOOL_ARGS_SLOTS);
+		if (slot < 0)
+			return 0;
+		if (SparkJsonDecodeToBuffer(doc, args, ApiToolArgsPool[slot], API_TOOL_ARGS_CAP, &alen) == SPARK_STATUS_OK)
+			ok = api_record_call_arena(pt, fname, ApiToolArgsPool[slot], alen);
+		api_pool_slot_release(&ApiToolArgsBusy, slot);
 		return ok;
 	}
 	if (api_jobj(doc, args)) {
@@ -539,21 +581,17 @@ static int32_t api_parse_json_call_alloc(
 	api_trim_slice(&blk);
 	if (blk.len < 2u || blk.ptr[0] != '{')
 		return 0;
-	memset(&doc, 0, sizeof(doc));
-	if (SparkJsonParseInArena(blk.ptr, blk.len, tok_buf, 512u, &doc) != SPARK_STATUS_OK &&
-		SparkJsonParseText(blk.ptr, blk.len, &doc) != SPARK_STATUS_OK) {
-		SparkJsonDocumentDestroy(&doc);
+	if (!api_json_parse_doc(blk.ptr, blk.len, tok_buf, 512u, &doc))
 		return 0;
-	}
 	root = SparkJsonGetRootToken(&doc);
 	fn_obj = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "function") : -1;
 	if (!api_jobj(&doc, fn_obj))
 		fn_obj = root;
 	nm = fn_obj >= 0 ? SparkJsonFindObjectMember(&doc, fn_obj, "name") : -1;
 	if (nm >= 0 && SparkJsonDecodeToBuffer(&doc, nm, raw_name, sizeof(raw_name), &nlen) == SPARK_STATUS_OK &&
-		api_normalize_func_name(schema, (ApiSlice){raw_name, nlen}, fname, sizeof(fname)))
+			api_normalize_func_name(schema, (ApiSlice){raw_name, nlen}, fname, sizeof(fname)))
 		ok = api_record_json_args_arena(pt, fname, &doc, fn_obj);
-	SparkJsonDocumentDestroy(&doc);
+	api_json_doc_close(&doc);
 	return ok;
 }
 
