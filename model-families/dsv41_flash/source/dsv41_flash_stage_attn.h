@@ -456,7 +456,8 @@ static SparkStatus D41AttentionSplit(D41ModelState *s, const D41Layer *l, uint32
 	uint32_t live = DfRoutedRows(first, own, rows);
 	if (live)
 		D41_GPU(SparkGpuMemcpyAsync(s->own_out, s->xq + (uint64_t)first * D41_HIDDEN,
-			(uint64_t)live * D41_HIDDEN * 2u, SPARK_GPU_COPY_DEVICE_TO_DEVICE, s->cur_stream));
+			(uint64_t)live * D41_HIDDEN * sizeof(*s->own_out),
+			SPARK_GPU_COPY_DEVICE_TO_DEVICE, s->cur_stream));
 	s->own_rows = own;
 	s->own_first = first;
 	s->own_pad = own * D41_TP - rows;

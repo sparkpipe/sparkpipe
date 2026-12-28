@@ -148,7 +148,7 @@ static SparkStatus D41EngramPlanExchange(D41ModelState *s)
 		s->engram_capacity[1] = s->own_rows * D41_ENGRAM_COLUMNS;
 		return SPARK_STATUS_OK;
 	}
-	if (SparkGpuMemcpyAsync(ch, s->engram_counts, 2u * D41_TP * D41_TP * 4u,
+	if (SparkGpuMemcpyAsync(ch, s->engram_counts, 2u * D41_TP * D41_TP * sizeof(*ch),
 			SPARK_GPU_COPY_DEVICE_TO_HOST, s->cur_stream) != SPARK_GPU_SUCCESS ||
 		SparkGpuStreamSynchronize(s->cur_stream) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);

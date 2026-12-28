@@ -293,7 +293,8 @@ static uint32_t df_alloc_backups(D41ModelState *s, const uint8_t *owner, const u
 {
 	uint64_t tbl = (uint64_t)D41_LAYERS * D41_EXPERTS;
 	s->owner_host = malloc((2u + D41_BACKUP_COPIES) * tbl);
-	s->expert_at_host = malloc((uint64_t)D41_LAYERS * D41_TP * D41_LOCAL_EXPERTS * 2u);
+	s->expert_at_host = malloc(
+		(uint64_t)D41_LAYERS * D41_TP * D41_LOCAL_EXPERTS * sizeof(*s->expert_at_host));
 	if (!s->owner_host || !s->expert_at_host)
 		return 0u;
 	s->backup_host = s->owner_host + tbl;
@@ -349,7 +350,7 @@ static uint32_t DfReadPlacement(const char *path, uint32_t placed, uint16_t *ids
 static SparkStatus df_open_placement(D41ModelState *s, const char *pack_path)
 {
 	uint64_t tbl = (uint64_t)D41_LAYERS * D41_EXPERTS, mb = (3u + D41_BACKUP_COPIES) * tbl;
-	uint16_t *ids = malloc(tbl * 2u);
+	uint16_t *ids = malloc(tbl * sizeof(*ids));
 	uint8_t *maps = calloc(mb, 1u);
 	if (!ids || !maps) {
 		free(ids);
@@ -598,10 +599,10 @@ static SparkStatus df_init_dump(D41ModelState *s)
 	if (dp) {
 		size_t sw = 3u * (size_t)s->base.max_rows + 2u * s->base.slots + 1u;
 		s->dump = fopen(dp, "wb");
-		s->dump_streams = malloc((size_t)s->base.max_rows * D41K_HC * D41_HIDDEN * 2u);
-		s->dump_routes = malloc((size_t)s->base.max_rows * D41_TOPK * 4u);
-		s->dump_weights = malloc((size_t)s->base.max_rows * D41_TOPK * 4u);
-		s->dump_step_host = malloc(sw * 4u);
+		s->dump_streams = malloc((size_t)s->base.max_rows * D41K_HC * D41_HIDDEN * sizeof(*s->dump_streams));
+		s->dump_routes = malloc((size_t)s->base.max_rows * D41_TOPK * sizeof(*s->dump_routes));
+		s->dump_weights = malloc((size_t)s->base.max_rows * D41_TOPK * sizeof(*s->dump_weights));
+		s->dump_step_host = malloc(sw * sizeof(*s->dump_step_host));
 		if (!s->dump || !s->dump_streams || !s->dump_routes || !s->dump_weights)
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		if (!s->dump_step_host)
@@ -678,7 +679,8 @@ static SparkStatus df_init_configure(D41ModelState *s, const SparkStageRunnerCon
 	D41_TRY(df_open_engram_tables(s, c->rank_pack_path));
 	D41_TRY(DfOpenEngramShard(s, c->rank_pack_path));
 	D41_TRY(df_open_placement(s, c->rank_pack_path));
-	if (SparkGpuMalloc((void **)&s->full_frequency, 2u * D41K_ROPE_PAIRS * 4u) != SPARK_GPU_SUCCESS)
+	if (SparkGpuMalloc(
+			(void **)&s->full_frequency, 2u * D41K_ROPE_PAIRS * sizeof(*s->full_frequency)) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	s->compress_frequency = s->full_frequency + D41K_ROPE_PAIRS;
 	D41_TRY(D41Frequencies(s->full_frequency));

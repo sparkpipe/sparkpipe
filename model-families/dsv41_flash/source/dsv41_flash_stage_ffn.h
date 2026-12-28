@@ -719,9 +719,9 @@ static SparkStatus DfTransferTail(D41ModelState *s, D41Frame *f, uint32_t first,
 		s->streams_whole, s->pre_whole);
 	if (pad) {
 		D41_GPU(SparkGpuMemsetAsync(s->streams_whole + (uint64_t)tr * w, 0,
-			(uint64_t)pad * w * 2u, s->cur_stream));
+			(uint64_t)pad * w * sizeof(*s->streams_whole), s->cur_stream));
 		D41_GPU(SparkGpuMemsetAsync(s->pre_whole + (uint64_t)tr * D41K_HC, 0,
-			(uint64_t)pad * D41K_HC * 4u, s->cur_stream));
+			(uint64_t)pad * D41K_HC * sizeof(*s->pre_whole), s->cur_stream));
 	}
 	return DfFinishTail(s, f, first, reown, cap);
 }
@@ -804,7 +804,8 @@ static SparkStatus DfWaveCollapse(D41ModelState *s, const D41Frame *f)
 		st = CudaStageRound(&s->base, f->stream,
 			SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, own, D41_HIDDEN, s->own_x, s->x);
 	if (st == SPARK_STATUS_OK && SparkGpuMemcpyAsync(f->current->hidden_bf16, s->x,
-			(uint64_t)rows * D41_HIDDEN * 2u, SPARK_GPU_COPY_DEVICE_TO_DEVICE, f->stream) != SPARK_GPU_SUCCESS)
+			(uint64_t)rows * D41_HIDDEN * sizeof(*s->x),
+			SPARK_GPU_COPY_DEVICE_TO_DEVICE, f->stream) != SPARK_GPU_SUCCESS)
 		st = SPARK_STATUS_INTERNAL_ERROR;
 	return st;
 }

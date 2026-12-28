@@ -474,7 +474,10 @@ static inline SparkStatus DfHcRound(D41ModelState *s, uint32_t flags, uint64_t r
 }
 
 #define D41PadZeroBf16(dst, pad, cols, stream) \
-	do { if ((pad) != 0u) SparkGpuMemsetAsync((dst), 0, (uint64_t)(pad) * (cols) * 2u, (stream)); } while (0)
+	do { \
+		if ((pad) != 0u) \
+			SparkGpuMemsetAsync((dst), 0, (uint64_t)(pad) * (cols) * sizeof(uint16_t), (stream)); \
+	} while (0)
 
 static inline uint32_t D41MxReady(const D41Mx *mx, uint32_t rows, uint32_t in_d, uint32_t row_inv)
 {

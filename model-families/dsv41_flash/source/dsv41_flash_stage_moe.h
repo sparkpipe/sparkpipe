@@ -53,9 +53,8 @@ static inline int32_t DfExpertsSplit(D41ModelState *s, const D41Layer *l, uint32
 {
 	uint32_t rows = s->cur_step->rows, routes = rows * D41_TOPK, wh = s->moe_whole;
 	const uint8_t *cells = packed ? l->e_w2_cells : l->e_w13_cells;
-	const uint8_t *bk_raw = l->e_w13_backup, *bk = bal ? bk_raw : 0;
-	if (packed)
-		bk_raw = l->e_w2_backup;
+	const uint8_t *bk_raw = packed ? l->e_w2_backup : l->e_w13_backup;
+	const uint8_t *bk = bal ? bk_raw : 0;
 	const uint16_t *act = packed ? s->expert_act : s->xq;
 	uint16_t *out = (packed || wh) ? s->expert_slice : s->expert_gate_up;
 	uint32_t up_d = 2u * (wh ? D41_MOE_INTER : D41_EXPERT_SLICE);
@@ -507,9 +506,8 @@ static SparkStatus DfMoeWholeFinish(const DfWholeCtx *c)
 static void DfMoeWholeInit(DfWholeCtx *c, D41ModelState *s, const D41Layer *l)
 {
 	uint32_t rows = s->cur_step->rows, index = (uint32_t)(l - s->layers);
-	uint32_t sb = rows, sf = D41_ROWS ? s->base.tp_rank * sb : 0u;
-	if (D41_ROWS)
-		sb = (rows + D41_TP - 1u) / D41_TP;
+	uint32_t sb = D41_ROWS ? (rows + D41_TP - 1u) / D41_TP : rows;
+	uint32_t sf = D41_ROWS ? s->base.tp_rank * sb : 0u;
 	uint32_t in_mx = s->mx_valid, mx_down = !s->dump && rows > D41_SKINNY_EXPERT_ROWS;
 	uint32_t split = DfSharedSplit(s, rows), sh_rows = split ? 0u : DfRoutedRows(sf, sb, rows);
 	uint32_t sp_first = 0u, sp_w = 0u;
@@ -563,7 +561,8 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l)
 	DfWholeCtx c;
 	DfMoeWholeInit(&c, s, l);
 	if (D41_ROWS && !c.split && c.sh_rows && c.sh_rows < c.rows)
-		D41_GPU(SparkGpuMemsetAsync(s->shared_out, 0, (uint64_t)c.rows * D41_HIDDEN * 2u, s->cur_stream));
+		D41_GPU(SparkGpuMemsetAsync(
+			s->shared_out, 0, (uint64_t)c.rows * D41_HIDDEN * sizeof(*s->shared_out), s->cur_stream));
 	D41_TRY(DfMoeWholeRoute(&c));
 	uint8_t *codes = (uint8_t *)s->expert_act;
 	D41_LM(c.in_mx && c.mx_down ? DfWholeGateUp(&c, c.fast_r16 + c.act_bal) :

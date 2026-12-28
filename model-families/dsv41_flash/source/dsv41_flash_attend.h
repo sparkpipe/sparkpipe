@@ -124,9 +124,8 @@ static inline SparkGpuError DfAttendLaunch(const D41AttendReq *a, SparkGpuStream
 	uint32_t res = LmLatentShardPrefillMultiprocessors();
 	if (tree)
 		return DfAttendTree(a, res, (size_t)shared, st);
-	uint32_t pp = 1u, gx = a->live < pp ? a->live : pp;
-	if (res / a->passes)
-		pp = res / a->passes;
+	uint32_t pp = res / a->passes ? res / a->passes : 1u;
+	uint32_t gx = a->live < pp ? a->live : pp;
 	uint32_t idx = (a->qtiles == 2u ? 2u : 0u) | (a->use_rope_table ? 1u : 0u);
 	__typeof__(D41Skl2_d41_attend_qt1_freq_256) * const fns[4] = {
 		D41Skl2_d41_attend_qt1_freq_256, D41Skl2_d41_attend_qt1_table_256,
