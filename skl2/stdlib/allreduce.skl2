@@ -114,7 +114,11 @@ primitive std.allreduce @v3 {
 primitive std.allreduce @v4 {
     concept = allreduce;
     arch = sm_121a;
-    bundle_select = ["allreduce_*", "mesh_*", "runner_*", "tp_*", "stage_store_outputs_u32_f32", "stage_chain_advance_u32", "stage_combine_pair_bf16", "stage_combine_u64_max", "stage_tap_copy_bf16"];
+    bundle_select = [
+        "allreduce_*", "mesh_*", "runner_*", "tp_*",
+        "stage_store_outputs_u32_f32", "stage_chain_advance_u32",
+        "stage_combine_pair_bf16", "stage_combine_u64_max", "stage_tap_copy_bf16"
+    ];
     variant hybrid_epilogue_fused_1cta_128 {
         kernel = allreduce_wqe_stg128;
         transport = rdma_fused_1cta_rs_ag;
@@ -185,16 +189,21 @@ kernel[128, 32] allreduce_wqe_stg128(
     acqbulk();
     if (ctaid_x() == 0) {
         reg u32 tid = tid_x();
-        for (reg u32 idx = tid; idx < wqe_words4; idx += 128) { stg128_sys(ptr_add(wqe_ring, idx, 16), ldg128_stream(ptr_add(payload_src, idx, 16))); }
-        membar_sys(); barrier();
-        if (tid == 0) { stg32_sys(doorbell_reg, doorbell_val); }
+        for (reg u32 idx = tid; idx < wqe_words4; idx += 128) {
+            stg128_sys(ptr_add(wqe_ring, idx, 16), ldg128_stream(ptr_add(payload_src, idx, 16)));
+        }
+        membar_sys();
+        barrier();
+        if (tid == 0) {
+            stg32_sys(doorbell_reg, doorbell_val);
+        }
     }
     preexit();
 }
 
 @concept(allreduce)
 @pdl
-kernel[256, 64] allreduce_combine_rmsnorm_bf16(
+template kernel[256, 64] ar_combine_norm_tpl<M>(
     global u32* rank0_bf16,
     global u32* rank1_bf16,
     global u32* weight_bf16,
@@ -205,11 +214,15 @@ kernel[256, 64] allreduce_combine_rmsnorm_bf16(
     f32 inv_dim
 ) {
     shared f32 smem[8];
-    reg u32 row = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
+    reg u32 row = 0;
+    reg u32 tid = 0;
+    reg u32 wid = 0;
+    reg u32 lane = 0;
     pdl_row_prologue(rows, row, tid, wid, lane);
-    ureg u64 p0 = ptr_add(rank0_bf16, row * chunks16, 32);
-    ureg u64 p1 = ptr_add(rank1_bf16, row * chunks16, 32);
-    ureg u64 po = ptr_add(out_bf16, row * chunks16, 32);
+    reg u32 off = row * chunks16;
+    ureg u64 p0 = ptr_add(rank0_bf16, off, 32);
+    ureg u64 p1 = ptr_add(rank1_bf16, off, 32);
+    ureg u64 po = ptr_add(out_bf16, off, 32);
     reg f32 s0 = 0.0f;
     reg f32 s1 = 0.0f;
     pipeline(2) for (reg u32 c = tid; c < chunks16; c += 256) {
@@ -233,14 +246,15 @@ kernel[256, 64] allreduce_combine_rmsnorm_bf16(
     unroll (w = 0..8) {
         bsum = bsum + lds32(smem, w);
     }
-    reg f32 inv_rms = rsqrt(fma(bsum, inv_dim, eps));
+    reg f32 ir = rsqrt(fma(bsum, inv_dim, eps));
     pipeline(2) for (reg u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 hv = ldg256_persist(ptr_add(p0, c, 32));
         reg u32x8 wv = ldg256_persist(ptr_add(weight_bf16, c, 32));
         unroll (k = 0..8) {
-            hv[k] = pack_bf16x2(bf16_lo(hv[k]) * inv_rms * bf16_lo(wv[k]), bf16_hi(hv[k]) * inv_rms * bf16_hi(wv[k]));
+            hv[k] = pack_bf16x2(bf16_lo(hv[k]) * ir * bf16_lo(wv[k]), bf16_hi(hv[k]) * ir * bf16_hi(wv[k]));
         }
         stg256(ptr_add(po, c, 32), hv);
     }
     preexit();
 }
+instantiate ar_combine_norm_tpl<0> as allreduce_combine_rmsnorm_bf16;
