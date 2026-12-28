@@ -204,6 +204,8 @@ static void TestSocket(void)
 		const int stray = TestConnect(SparkTapStreamReaderPort(reader));
 		const uint8_t junk[16] = { 0xccu, 0xccu, 0xccu, 0xccu, 0xccu, 0xccu, 0xccu, 0xccu };
 		if ( stray >= 0 ) (void)send(stray, junk, sizeof(junk), 0);
+		CHECK(SparkTapStreamReaderAdvance(reader, &frames[3]) == SPARK_STATUS_PENDING,
+			"between-frame advance drains stray probe without evicting authenticated tap stream");
 		bytes = TestFrame(buffer, &hello, 3u, 7u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 3u);
 		CHECK(send(fd, buffer, bytes, 0) == (ssize_t)bytes && TestCollect(reader, frames + 3, copies + 3, 1u) == 1u &&
 			frames[0].hello->magic == SPARK_TAP_STREAM_MAGIC && frames[3].header.serial == 3u,
@@ -242,6 +244,23 @@ static void TestSocket(void)
 	CHECK(stats.refused == 3u, "a stream that stalls inside a frame is closed after the io timeout");
 	if ( fd >= 0 )
 		(void)close(fd);
+	{
+		const int idle_probe = TestConnect(SparkTapStreamReaderPort(reader));
+		CHECK(idle_probe >= 0 && TestCollect(reader, frames, copies, 1u) == 0u,
+			"zero-byte unauthenticated probe times out instead of wedging tap listener");
+		SparkTapStreamReaderGetStats(reader, &stats);
+		CHECK(stats.refused == 4u, "timed-out zero-byte probe is counted and evicted");
+		if ( idle_probe >= 0 ) (void)close(idle_probe);
+		fd = TestConnect(SparkTapStreamReaderPort(reader));
+		TestHello(&hello, "tap-test");
+		bytes = 0u;
+		memcpy(buffer, &hello, sizeof(hello));
+		bytes += sizeof(hello);
+		bytes += TestFrame(buffer + bytes, &hello, 5u, 0u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 0u);
+		CHECK(fd >= 0 && send(fd, buffer, bytes, 0) == (ssize_t)bytes && TestCollect(reader, frames, copies, 1u) == 1u &&
+			frames[0].header.sequence_id == 5u, "valid tap writer promotes cleanly after zero-byte probe eviction");
+		if ( fd >= 0 ) (void)close(fd);
+	}
 	SparkTapStreamReaderDestroy(reader);
 }
 
