@@ -64,16 +64,21 @@ static const uint8_t SPARK_MIMO26_PRO_MODEL_LAYER_IS_MOE[SPARK_MIMO26_PRO_MODEL_
 	1,1,1,1,1,1
 };
 
-static inline uint32_t SparkMimo26ProModelLayerKind(uint32_t layer_index)
+static inline uint32_t SparkMimoProLayerKind(uint32_t layer_index)
 {
-	return(layer_index < SPARK_MIMO26_PRO_MODEL_LAYER_COUNT ? (uint32_t)SPARK_MIMO26_PRO_MODEL_LAYER_KIND[layer_index] :
-    SPARK_MIMO26_PRO_MODEL_LAYER_INVALID);
+	return layer_index < SPARK_MIMO26_PRO_MODEL_LAYER_COUNT
+		? (uint32_t)SPARK_MIMO26_PRO_MODEL_LAYER_KIND[layer_index]
+		: SPARK_MIMO26_PRO_MODEL_LAYER_INVALID;
 }
 
-static inline uint32_t SparkMimo26ProModelLayerIsMoe(uint32_t layer_index)
+static inline uint32_t SparkMimoProLayerMoe(uint32_t layer_index)
 {
-	return(layer_index < SPARK_MIMO26_PRO_MODEL_LAYER_COUNT ? (uint32_t)SPARK_MIMO26_PRO_MODEL_LAYER_IS_MOE[layer_index] :
-    SPARK_MIMO26_PRO_MODEL_LAYER_INVALID);
+	return layer_index < SPARK_MIMO26_PRO_MODEL_LAYER_COUNT
+		? (uint32_t)SPARK_MIMO26_PRO_MODEL_LAYER_IS_MOE[layer_index]
+		: SPARK_MIMO26_PRO_MODEL_LAYER_INVALID;
 }
+
+#define SparkMimo26ProModelLayerKind SparkMimoProLayerKind
+#define SparkMimo26ProModelLayerIsMoe SparkMimoProLayerMoe
 
 #endif

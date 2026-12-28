@@ -367,7 +367,10 @@ static SparkStatus tok_decode_one_id(
     int32_t is_meta = tok->model_kind == SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE;
     TokTextSpan piece;
     if (added) {
+        uint8_t fb = 0u;
         piece = (TokTextSpan){added->text, added->text_bytes};
+        if (is_meta && tok->byte_fallback != 0u && tok_parse_byte_fallback_tok(piece, &fb))
+            return tok_decode_metaspace_tok(piece, out);
         if ((flags & SPARK_TOKENIZER_DECODE_FLAG_SKIP_SPECIAL_TOKENS) && added->is_special)
             return SPARK_STATUS_OK;
         return (!added->is_special && is_meta)

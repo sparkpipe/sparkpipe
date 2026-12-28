@@ -50,7 +50,7 @@ static SparkStatus tok_decode_json_scratch_alloc(const SparkJsonDocument *doc,
     if (dst == 0)
         return SPARK_STATUS_INTERNAL_ERROR;
     uint32_t dec_len = 0u;
-    SparkStatus st = SparkJsonDecodeToBuffer(doc, tok_idx, dst, cap, &dec_len);
+    SparkStatus st = SparkJsonDecodeBytes(doc, tok_idx, dst, cap, &dec_len);
     if (st != SPARK_STATUS_OK)
         return SPARK_STATUS_PARSE_ERROR;
     *text_out = dst;
@@ -154,10 +154,40 @@ static SparkStatus tok_index_rev_entry(
     return SPARK_STATUS_OK;
 }
 
+static uint64_t tok_hash_special_entry(uint64_t digest, const SparkTokenizerSpecialToken *sp)
+{
+    uint32_t flags = (sp->is_special & 1u) | ((sp->strip_left & 1u) << 1u);
+    digest = (digest ^ sp->token_id) * UINT64_C(1099511628211);
+    digest = (digest ^ flags) * UINT64_C(1099511628211);
+    if (sp->text == 0)
+        return digest;
+    for (uint32_t b = 0u; b < sp->text_bytes; ++b)
+        digest = (digest ^ (uint8_t)sp->text[b]) * UINT64_C(1099511628211);
+    return digest;
+}
+
+static SparkStatus tok_index_rev_special(
+    SparkTokenizer *tok, const SparkTokenizerSpecialToken *sp)
+{
+    const char *cur;
+    if (sp->text == 0 || sp->token_id > tok->maximum_token_id)
+        return SPARK_STATUS_OK;
+    cur = tok->token_text_by_id[sp->token_id];
+    if (cur != 0) {
+        if (tok->token_text_bytes_by_id[sp->token_id] == sp->text_bytes &&
+            memcmp(cur, sp->text, sp->text_bytes) == 0)
+            return SPARK_STATUS_OK;
+        return SPARK_STATUS_DUPLICATE;
+    }
+    tok->token_text_by_id[sp->token_id] = sp->text;
+    tok->token_text_bytes_by_id[sp->token_id] = sp->text_bytes;
+    return SPARK_STATUS_OK;
+}
+
 static SparkStatus tok_build_rev_vocab_alloc(SparkTokenizer *tok)
 {
     static uint64_t gen_counter;
-    if (tok == 0 || tok->vocabulary_count == 0u)
+    if (tok == 0 || (tok->vocabulary_count == 0u && tok->special_token_count == 0u))
         return SPARK_STATUS_INVALID_ARGUMENT;
     uint64_t slot_count = (uint64_t)tok->maximum_token_id + 1u;
     if (slot_count == 0u || slot_count > SIZE_MAX / sizeof(*tok->token_text_by_id))
@@ -173,6 +203,13 @@ static SparkStatus tok_build_rev_vocab_alloc(SparkTokenizer *tok)
         SparkTokenizerStringEntry *e = &tok->vocabulary_entries[i];
         digest = tok_hash_vocab_entry(digest, e);
         SparkStatus st = tok_index_rev_entry(tok, e);
+        if (st != SPARK_STATUS_OK)
+            return st;
+    }
+    for (uint32_t i = 0u; i < tok->special_token_count; ++i) {
+        SparkTokenizerSpecialToken *sp = &tok->special_tokens[i];
+        digest = tok_hash_special_entry(digest, sp);
+        SparkStatus st = tok_index_rev_special(tok, sp);
         if (st != SPARK_STATUS_OK)
             return st;
     }
@@ -231,10 +268,10 @@ static SparkStatus tok_decode_merge_arr_alloc(const SparkJsonDocument *doc,
         return SPARK_STATUS_INTERNAL_ERROR;
     uint32_t l_len = 0u;
     uint32_t r_len = 0u;
-    if (SparkJsonDecodeToBuffer(doc, l_idx, dst, (uint32_t)l_cap, &l_len) != SPARK_STATUS_OK)
+    if (SparkJsonDecodeBytes(doc, l_idx, dst, (uint32_t)l_cap, &l_len) != SPARK_STATUS_OK)
         return SPARK_STATUS_PARSE_ERROR;
     dst[l_len] = ' ';
-    if (SparkJsonDecodeToBuffer(doc, r_idx, dst + l_len + 1u, (uint32_t)r_cap, &r_len) !=
+    if (SparkJsonDecodeBytes(doc, r_idx, dst + l_len + 1u, (uint32_t)r_cap, &r_len) !=
         SPARK_STATUS_OK)
         return SPARK_STATUS_PARSE_ERROR;
     *span_out = (TokTextSpan){dst, l_len + 1u + r_len};

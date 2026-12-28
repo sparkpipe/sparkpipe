@@ -274,16 +274,21 @@ static void SparkWeightdServerHandleReadable(SparkWeightdServer *server,
     }
 }
 
+static uint32_t wd_conn_active(const SparkWeightdServer *server, uint32_t busy, uint32_t idx) {
+    return (busy != 0u && server->dispatch_connection == idx) ? 1u : 0u;
+}
+
 static uint32_t SparkWeightdServerClosable(SparkWeightdServer *server, uint32_t conn_idx) {
     const SparkWeightdConnection *conn = &server->connections[conn_idx];
+    uint32_t busy = atomic_load_explicit(&server->dispatch_state, memory_order_acquire) != 0u ? 1u : 0u;
+    if (wd_conn_active(server, busy, conn_idx))
+        return 0u;
     if (conn->state != SPARK_WEIGHTD_CONNECTION_CLOSED || conn->fd < 0)
         return 0u;
-    if (atomic_load_explicit(&server->dispatch_state, memory_order_acquire) == 0u)
+    if (!busy)
         return 1u;
-    if (server->dispatch_connection == conn_idx || conn->attach_count ||
-        conn->kv_pool_count != 0u) {
+    if (conn->attach_count || conn->kv_pool_count != 0u)
         return 0u;
-    }
     return !conn->lane_mask && !conn->mesh_active ? 1u : 0u;
 }
 
@@ -312,8 +317,9 @@ static SparkStatus wd_srv_flush_dispatch(SparkWeightdServer *server) {
     uint32_t busy = atomic_load_explicit(&server->dispatch_state, memory_order_acquire) != 0u ? 1u : 0u;
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
-        uint32_t active = busy != 0u && server->dispatch_connection == i ? 1u : 0u;
-        if (conn->state == SPARK_WEIGHTD_CONNECTION_OPEN && !active &&
+        if (wd_conn_active(server, busy, i))
+            continue;
+        if (conn->state == SPARK_WEIGHTD_CONNECTION_OPEN &&
             conn->response_bytes != 0u && wd_srv_flush_resp(conn) == SPARK_STATUS_IO_ERROR) {
             wd_mark_conn_closed(conn);
         }
@@ -328,17 +334,21 @@ static SparkStatus wd_srv_flush_dispatch(SparkWeightdServer *server) {
     return SPARK_STATUS_OK;
 }
 
+static uint32_t wd_has_free_slot(const SparkWeightdServer *server, uint32_t busy) {
+    if (server->listen_fd < 0)
+        return 0u;
+    for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
+        if (!wd_conn_active(server, busy, i) && server->connections[i].fd < 0)
+            return 1u;
+    }
+    return 0u;
+}
+
 static uint32_t wd_build_poll_fds(SparkWeightdServer *server, struct pollfd *pfds,
     uint32_t *listen_polled_out) {
     uint32_t count = 0u;
-    uint32_t listen_polled = 0u;
     uint32_t busy = atomic_load_explicit(&server->dispatch_state, memory_order_acquire) != 0u ? 1u : 0u;
-    for (uint32_t i = 0u; server->listen_fd >= 0 && i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
-        if (server->connections[i].fd < 0) {
-            listen_polled = 1u;
-            break;
-        }
-    }
+    uint32_t listen_polled = wd_has_free_slot(server, busy);
     if (listen_polled) {
         pfds[count].fd = server->listen_fd;
         pfds[count].events = POLLIN;
@@ -352,10 +362,12 @@ static uint32_t wd_build_poll_fds(SparkWeightdServer *server, struct pollfd *pfd
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
         int16_t events;
+        if (wd_conn_active(server, busy, i))
+            continue;
         if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN)
             continue;
         events = conn->request_ready != 0u ? 0 : POLLIN;
-        if (conn->response_bytes && !(busy && server->dispatch_connection == i))
+        if (conn->response_bytes)
             events = (int16_t)(events | POLLOUT);
         pfds[count].fd = conn->fd;
         pfds[count].events = events;
@@ -391,9 +403,12 @@ static void wd_accept_pending(SparkWeightdServer *server) {
 
 static void wd_service_polled_conns(SparkWeightdServer *server, const struct pollfd *pfds,
     uint32_t poll_index, uint32_t poll_count) {
+    uint32_t busy = atomic_load_explicit(&server->dispatch_state, memory_order_acquire) != 0u ? 1u : 0u;
     for (uint32_t i = 0u; i < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; i++) {
         SparkWeightdConnection *conn = &server->connections[i];
         int16_t revents;
+        if (wd_conn_active(server, busy, i))
+            continue;
         if (conn->state != SPARK_WEIGHTD_CONNECTION_OPEN)
             continue;
         if (poll_index >= poll_count || pfds[poll_index].fd != conn->fd)
