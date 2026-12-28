@@ -84,7 +84,7 @@ def main():
                 }
             ],
         }))
-        pool = pfr.PoolState(cfg_path, health_interval=60.0)
+        pool = pfr.PoolState(cfg_path, health_interval=60.0, allow_unauthenticated_loopback=True)
         pool.probe_once()
         router = ThreadedServer(("127.0.0.1", 0), pfr.make_handler(pool))
         threading.Thread(target=router.serve_forever, daemon=True).start()
@@ -110,7 +110,9 @@ def main():
             eng_b.shutdown()
 
     assert pfr.is_compact_global_kv_model("deepseek-v4.1-flash-1214") is True
+    assert pfr.is_compact_global_kv_model("kimi-k3-1-pro") is True
     assert pfr.is_compact_global_kv_model("glm-5.4") is False
+    assert pfr.is_compact_global_kv_model(" glm-5.3-flash ".strip()) is False
     assert pfr.is_compact_global_kv_model("ling-3.3-flash") is False
 
     cands = [
@@ -154,7 +156,7 @@ def main():
             "backends": {"b_f2": {"url": f"http://127.0.0.1:{eng_h.server_address[1]}", "fleet": "fleet2"}},
             "routes": {"glm-5.4": {"backends": ["b_f2"], "aliases": ["glm-5.4-fp8"]}},
         }))
-        pool2 = pfr.PoolState(sched_path, health_interval=60.0)
+        pool2 = pfr.PoolState(sched_path, health_interval=60.0, allow_unauthenticated_loopback=True)
         pool2.probe_once()
         router2 = ThreadedServer(("127.0.0.1", 0), pfr.make_handler(pool2))
         threading.Thread(target=router2.serve_forever, daemon=True).start()
@@ -173,6 +175,14 @@ def main():
             assert "x-sparkpipe-account" not in rx_headers[0], rx_headers[0]
             assert "x-sparkpipe-allow-swap" not in rx_headers[0], rx_headers[0]
             assert pool2.select_reload_fleet("glm-5.4", cands) == "fleet2"
+            pool_denied = pfr.PoolState(sched_path, health_interval=60.0)
+            router_denied = ThreadedServer(("127.0.0.1", 0), pfr.make_handler(pool_denied))
+            threading.Thread(target=router_denied.serve_forever, daemon=True).start()
+            try:
+                st_d, _, _ = call_json(router_denied.server_address[1], "GET", "/v1/models")
+                assert st_d == 401, st_d
+            finally:
+                router_denied.shutdown()
         finally:
             router2.shutdown()
             eng_h.shutdown()
