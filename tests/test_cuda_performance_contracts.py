@@ -265,8 +265,8 @@ def validate_grouped_moe_contract() -> None:
     runtime = read("runtime/gemm.h")
     mma_stdlib = read("skl2/stdlib/mma.skl2")
 
-    require(route, "packed_rows != rows * top_k", "route cardinality validation")
-    require(route, "LmLaunchGroupedTileM(rows, top_k, experts)", "token-priced grouped tile")
+    require(route, "r->packed_rows != r->rows * r->top_k", "route cardinality validation")
+    require(route, "LmLaunchGroupedTileM(r->rows, r->top_k, r->experts)", "token-priced grouped tile")
     forbid(route, "__device__", "retired CUDA route device helper")
     require(gemm, "const uint32_t *source_row_map;", "GEMM source-row map")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect activation stage")

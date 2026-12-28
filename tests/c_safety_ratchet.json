@@ -12,10 +12,6 @@
       "bare_int_types": 37,
       "hot_heap_allocs": 18
     },
-    "inference/kernels/attn_shard_prefill.h": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 0
-    },
     "inference/kernels/dflash2_stage_common.h": {
       "bare_int_types": 1,
       "hot_heap_allocs": 1
@@ -23,10 +19,6 @@
     "inference/kernels/dspark_draft_stage_common.h": {
       "bare_int_types": 7,
       "hot_heap_allocs": 15
-    },
-    "inference/kernels/dspark_standard_transformer.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 1
     },
     "inference/runner/device_collective.c": {
       "bare_int_types": 1,
@@ -43,10 +35,6 @@
     "inference/runner/device_stage_model.c": {
       "bare_int_types": 7,
       "hot_heap_allocs": 1
-    },
-    "inference/runner/device_stage_runner.c": {
-      "bare_int_types": 3,
-      "hot_heap_allocs": 12
     },
     "inference/runner/mesh_fast_kernels.h": {
       "bare_int_types": 3,
@@ -128,10 +116,6 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 0
     },
-    "ring/transport/tp_device_collective.c": {
-      "bare_int_types": 106,
-      "hot_heap_allocs": 12
-    },
     "runtime/device/host/device_host.c": {
       "bare_int_types": 22,
       "hot_heap_allocs": 15
@@ -139,10 +123,6 @@
     "runtime/device/nvrm/device_nvrm.c": {
       "bare_int_types": 15,
       "hot_heap_allocs": 43
-    },
-    "runtime/device/nvrm/nvrm_qmd.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "runtime/device/nvrm/nvrm_register.c": {
       "bare_int_types": 32,

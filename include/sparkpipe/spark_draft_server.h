@@ -48,11 +48,8 @@ typedef struct SparkDraftServerRequest {
 } SparkDraftServerRequest;
 
 typedef struct SparkDraftServerStats {
-	uint64_t connections;
-	uint64_t requests;
-	uint64_t bad_requests;
-	uint64_t answered;
-	uint64_t dropped;
+	uint64_t connections, requests, bad_requests;
+	uint64_t answered, dropped;
 } SparkDraftServerStats;
 
 SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDraftServer **server_out);

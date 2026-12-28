@@ -4,6 +4,68 @@
 
 #include "sparkpipe/spark_json.h"
 #include "sparkpipe/spark_sha256.h"
+#include "../runtime/json_obj_iter.h"
+
+#include <stdio.h>
+
+static void TestJsonFollowups(void)
+{
+	SparkJsonToken arena[4096];
+	SparkJsonDocument uninit_doc;
+	char buf[32];
+	uint32_t bytes = 0u;
+	int32_t root, msg_tok;
+
+	uninit_doc.text = (char *)(uintptr_t)0xdeadbeefULL;
+	uninit_doc.text_bytes = 999u;
+	uninit_doc.tokens = (SparkJsonToken *)(uintptr_t)0xfeedfaceULL;
+	uninit_doc.token_count = 77u;
+	uninit_doc.borrowed_buffers = 0u;
+	assert(SparkJsonParseInArena("{\"k\":1,}", 8u, arena, 64u, &uninit_doc) == SPARK_STATUS_PARSE_ERROR);
+	SparkJsonDocumentDestroy(&uninit_doc);
+
+	uninit_doc.text = (char *)(uintptr_t)0xdeadbeefULL;
+	uninit_doc.tokens = (SparkJsonToken *)(uintptr_t)0xfeedfaceULL;
+	uninit_doc.borrowed_buffers = 0u;
+	assert(SparkJsonParseInArena("{\"msg\":\"Hello\\u0000TAIL\"}", 25u, arena, 64u, &uninit_doc) == SPARK_STATUS_OK);
+	root = SparkJsonGetRootToken(&uninit_doc);
+	msg_tok = SparkJsonFindObjectMember(&uninit_doc, root, "msg");
+	assert(msg_tok >= 0);
+	assert(SparkJsonDecodeToBuffer(&uninit_doc, msg_tok, buf, sizeof(buf), &bytes) == SPARK_STATUS_SCHEMA_ERROR);
+	assert(SparkJsonDecodeBytes(&uninit_doc, msg_tok, buf, sizeof(buf), &bytes) == SPARK_STATUS_OK);
+	assert(bytes == 10u && memcmp(buf, "Hello\0TAIL", 10u) == 0);
+	assert(!SparkJsonStringEquals(&uninit_doc, msg_tok, "Hello"));
+	SparkJsonDocumentDestroy(&uninit_doc);
+
+	{
+		char big[32768];
+		size_t pos = 0u;
+		uint32_t i, count = 0u;
+		int32_t key_tok;
+		big[pos++] = '{';
+		for (i = 0u; i < 256u; ++i) {
+			int n = snprintf(big + pos, sizeof(big) - pos,
+				"%s\"k%u\":{\"nested\":[%u,{%s\"leaf\":%u}]}",
+				i ? "," : "", i, i, "", i * 3u);
+			assert(n > 0 && pos + (size_t)n < sizeof(big));
+			pos += (size_t)n;
+		}
+		big[pos++] = '}';
+		big[pos] = '\0';
+		assert(SparkJsonParseInArena(big, pos, arena, 4096u, &uninit_doc) == SPARK_STATUS_OK);
+		root = SparkJsonGetRootToken(&uninit_doc);
+		assert(uninit_doc.tokens[root].next_sibling == uninit_doc.token_count);
+		assert(SparkJsonFindObjectMember(&uninit_doc, root, "k255") > 0);
+		key_tok = spark_json_next_obj_key(&uninit_doc, root, root);
+		while (key_tok >= 0) {
+			int32_t val_tok = key_tok + 1;
+			count++;
+			key_tok = spark_json_next_obj_key(&uninit_doc, root, val_tok);
+		}
+		assert(count == 256u);
+		SparkJsonDocumentDestroy(&uninit_doc);
+	}
+}
 
 static void TestJsonEscape(void)
 {
@@ -23,6 +85,7 @@ static void TestJsonEscape(void)
 
 int main(void)
 {
+	TestJsonFollowups();
 	TestJsonEscape();
     static const char ValidJson[] =
         "{\"name\":\"firmware\\nmodel\",\"unicode\":\"\\u03bb\",\"values\":[1,true,{\"x\":7}]}";

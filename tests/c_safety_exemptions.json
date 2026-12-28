@@ -1,0 +1,14 @@
+{
+  "exemptions": {
+    "runtime/json.c": {
+      "functions": [
+        "SparkJsonDocumentDestroy",
+        "SparkJsonParseText",
+        "SparkJsonLoadFile",
+        "SparkJsonCopyRawValue",
+        "SparkJsonEscapeString"
+      ],
+      "reason": "Cold-only file/config JSON DOM ownership APIs; all live :8933 serving hot paths use zero-heap SparkJsonParseInArena, SparkJsonDecodeToBuffer, SparkJsonDecodeBytes, and SparkJsonAppendEscaped."
+    }
+  }
+}

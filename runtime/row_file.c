@@ -6,6 +6,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <sched.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,8 @@
 #define SPARK_ROW_FILE_SLOT_BYTES (SPARK_ROW_FILE_SPAN_BYTES + SPARK_ROW_FILE_BLOCK_BYTES)
 #define SPARK_ROW_FILE_RADIX_BITS 11u
 #define SPARK_ROW_FILE_FETCH_CAP 65536u
+#define SPARK_ROW_CACHE_WRITE_BIT 0x80000000u
+#define SPARK_ROW_MAX_CACHE_BYTES (1ull << 36)
 #if defined(__linux__)
 #define SPARK_ROW_FILE_SLOTS 128u
 #else
@@ -83,10 +87,11 @@ struct SparkRowFile
 	uint64_t offset;
 	uint64_t rows;
 	uint64_t file_bytes;
-	uint32_t row_bytes;
-	uint32_t cache_rows;
+	uint64_t row_bytes;
+	uint64_t cache_rows;
 	uint32_t workers;
 	uint32_t started;
+	uint32_t cache_gate;
 	uint64_t *tags;
 	uint8_t *cache;
 	pthread_t threads[SPARK_ROW_FILE_MAX_WORKERS];
@@ -132,25 +137,42 @@ static int32_t RowFileCopySpan(
 	return(0);
 }
 
+static void RowCpuRelax(void)
+{
+#if defined(__x86_64__) || defined(__i386__)
+	__builtin_ia32_pause();
+#elif defined(__aarch64__)
+	__asm__ __volatile__("yield" ::: "memory");
+#else
+	sched_yield();
+#endif
+}
+
 static uint32_t RowFileTakeJob(SparkRowFile *file, SparkRowFileJob *job)
 {
-	pthread_mutex_lock(&file->job_lock);
-	if ( file->span_next < file->span_count )
-	{
-		uint64_t take = (file->span_count - file->span_next) / (4u * file->workers);
-		if ( take == 0u )
-			take = 1u;
-		else if ( take > SPARK_ROW_FILE_BATCH_SPANS )
-			take = SPARK_ROW_FILE_BATCH_SPANS;
-		job->spans = file->spans;
-		job->out = file->out;
-		job->stride = file->out_stride;
-		job->next = file->span_next;
-		job->end = file->span_next + take;
-		file->span_next = job->end;
-	}
-	pthread_mutex_unlock(&file->job_lock);
-	return(job->next < job->end ? 1u : 0u);
+	const uint64_t total = __atomic_load_n(&file->span_count, __ATOMIC_ACQUIRE);
+	uint64_t cur, take, start;
+	job->next = 0u;
+	job->end = 0u;
+	if ( total == 0u )
+		return(0u);
+	cur = __atomic_load_n(&file->span_next, __ATOMIC_RELAXED);
+	if ( cur >= total )
+		return(0u);
+	take = (total - cur) / (4u * (uint64_t)file->workers);
+	if ( take == 0u )
+		take = 1u;
+	else if ( take > SPARK_ROW_FILE_BATCH_SPANS )
+		take = SPARK_ROW_FILE_BATCH_SPANS;
+	start = __atomic_fetch_add(&file->span_next, take, __ATOMIC_ACQ_REL);
+	if ( start >= total )
+		return(0u);
+	job->spans = file->spans;
+	job->out = file->out;
+	job->stride = file->out_stride;
+	job->next = start;
+	job->end = (total - start < take) ? total : (start + take);
+	return(1u);
 }
 
 #if defined(__linux__)
@@ -249,6 +271,7 @@ typedef struct RowUringState
 	uint32_t inflight;
 	uint32_t unsubmitted;
 	uint32_t failed;
+	uint32_t fatal;
 	uint32_t more;
 } RowUringState;
 
@@ -318,6 +341,7 @@ static void RowUringHandleCqe(
 	if ( tag != st->gen_tag || slot >= SPARK_ROW_FILE_SLOTS || st->active[slot] == 0u )
 	{
 		st->failed = 1u;
+		st->fatal = 1u;
 		return;
 	}
 	span = &st->job.spans[st->span_of[slot]];
@@ -351,6 +375,26 @@ static void RowUringResetOnFatal(SparkRowFileRing *ring)
 
 static uint32_t RowFilePreadSpans(SparkRowFile *file, uint32_t worker, uint64_t *finished);
 
+static uint32_t RowUringDrainCq(RowUringState *st, uint64_t *finished)
+{
+	uint32_t head = *st->ring->cq_head;
+	const uint32_t tail = __atomic_load_n(st->ring->cq_tail, __ATOMIC_ACQUIRE);
+	for ( ; head != tail; ++head )
+	{
+		const struct io_uring_cqe *cqe = &st->ring->cqes[head & *st->ring->cq_mask];
+		RowUringHandleCqe(st, cqe, finished);
+		if ( st->fatal != 0u )
+		{
+			__atomic_store_n(st->ring->cq_head, head + 1u, __ATOMIC_RELEASE);
+			RowUringResetOnFatal(st->ring);
+			*finished += (uint64_t)st->inflight + (st->job.end - st->job.next);
+			return(1u);
+		}
+	}
+	__atomic_store_n(st->ring->cq_head, head, __ATOMIC_RELEASE);
+	return(0u);
+}
+
 static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint64_t *finished)
 {
 	RowUringState st;
@@ -360,7 +404,6 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 	for ( ;; )
 	{
 		int64_t entered;
-		uint32_t head, tail;
 		RowUringFillSlots(&st);
 		if ( st.inflight == 0u )
 			return(st.failed);
@@ -375,15 +418,10 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 			*finished += st.inflight + (st.job.end - st.job.next);
 			return(1u);
 		}
-		st.unsubmitted -= (uint32_t)entered;
-		head = *st.ring->cq_head;
-		tail = __atomic_load_n(st.ring->cq_tail, __ATOMIC_ACQUIRE);
-		for ( ; head != tail; ++head )
-		{
-			const struct io_uring_cqe *cqe = &st.ring->cqes[head & *st.ring->cq_mask];
-			RowUringHandleCqe(&st, cqe, finished);
-		}
-		__atomic_store_n(st.ring->cq_head, head, __ATOMIC_RELEASE);
+		st.unsubmitted = (uint64_t)entered >= (uint64_t)st.unsubmitted
+			? 0u : (st.unsubmitted - (uint32_t)entered);
+		if ( RowUringDrainCq(&st, finished) != 0u )
+			return(1u);
 	}
 }
 #endif
@@ -396,6 +434,11 @@ static uint32_t RowFilePreadOneSpan(
 	uint32_t failed = 0u;
 	while ( done < span->bytes )
 	{
+		if ( span->first + done > (uint64_t)INT64_MAX )
+		{
+			failed = 1u;
+			break;
+		}
 		const ssize_t got = pread(
 			file->descriptor, file->blocks[worker] + done,
 			(size_t)(span->bytes - done), (off_t)(span->first + done));
@@ -444,7 +487,9 @@ static void *SparkRowFileWork(void *argument)
 	{
 		uint64_t finished = 0u;
 		uint32_t failed;
-		while ( file->stop == 0u && file->span_next >= file->span_count )
+		while ( file->stop == 0u &&
+			__atomic_load_n(&file->span_next, __ATOMIC_ACQUIRE) >=
+			__atomic_load_n(&file->span_count, __ATOMIC_ACQUIRE) )
 			pthread_cond_wait(&file->job_ready, &file->job_lock);
 		if ( file->stop != 0u )
 			break;
@@ -580,9 +625,16 @@ void SparkRowFileClose(SparkRowFile *file)
 
 static int32_t RowFileOptionsValid(const char *path, const SparkRowFileOptions *opt, SparkRowFile **out)
 {
+	uint64_t region_bytes = 0u, end_byte = 0u, aligned_end = 0u;
 	if ( path == 0 || opt == 0 || out == 0 )
 		return(0);
 	if ( opt->rows == 0u || opt->row_bytes == 0u || opt->row_bytes > SPARK_ROW_FILE_BLOCK_BYTES )
+		return(0);
+	if ( __builtin_mul_overflow(opt->rows, opt->row_bytes, &region_bytes) ||
+		__builtin_add_overflow(opt->offset, region_bytes, &end_byte) )
+		return(0);
+	if ( __builtin_add_overflow(end_byte, (uint64_t)SPARK_ROW_FILE_BLOCK_BYTES - 1u, &aligned_end) ||
+		aligned_end > (uint64_t)INT64_MAX )
 		return(0);
 	return((opt->workers != 0u && opt->workers <= SPARK_ROW_FILE_MAX_WORKERS) ? 1 : 0);
 }
@@ -593,8 +645,13 @@ static SparkStatus row_file_alloc_tables_init(SparkRowFile *file)
 	uint32_t index;
 	if ( file->cache_rows != 0u )
 	{
-		file->tags = (uint64_t *)calloc(file->cache_rows, sizeof(uint64_t));
-		file->cache = (uint8_t *)malloc((size_t)file->cache_rows * file->row_bytes);
+		uint64_t tag_bytes = 0u, cache_bytes = 0u;
+		if ( __builtin_mul_overflow(file->cache_rows, (uint64_t)sizeof(uint64_t), &tag_bytes) ||
+			__builtin_mul_overflow(file->cache_rows, file->row_bytes, &cache_bytes) ||
+			tag_bytes > SPARK_ROW_MAX_CACHE_BYTES || cache_bytes > SPARK_ROW_MAX_CACHE_BYTES )
+			return(SPARK_STATUS_CAPACITY_EXCEEDED);
+		file->tags = (uint64_t *)calloc((size_t)file->cache_rows, sizeof(uint64_t));
+		file->cache = (uint8_t *)malloc((size_t)cache_bytes);
 		if ( file->tags == 0 || file->cache == 0 )
 			return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -740,10 +797,10 @@ static SparkStatus RowFileDispatchSpans(
 	pthread_mutex_lock(&file->job_lock);
 	file->out = req->out;
 	file->out_stride = req->out_stride;
-	file->span_count = spans;
-	file->span_next = 0u;
 	file->span_left = spans;
 	file->failed = 0u;
+	__atomic_store_n(&file->span_next, 0u, __ATOMIC_RELEASE);
+	__atomic_store_n(&file->span_count, spans, __ATOMIC_RELEASE);
 	if ( spans >= file->workers )
 		pthread_cond_broadcast(&file->job_ready);
 	else
@@ -755,17 +812,74 @@ static SparkStatus RowFileDispatchSpans(
 		pthread_cond_wait(&file->job_done, &file->job_lock);
 	if ( file->failed != 0u )
 		status = SPARK_STATUS_IO_ERROR;
-	file->span_count = 0u;
+	__atomic_store_n(&file->span_count, 0u, __ATOMIC_RELEASE);
 	pthread_mutex_unlock(&file->job_lock);
 	return(status);
+}
+
+static uint32_t RowCacheReadTryEnter(SparkRowFile *file)
+{
+	uint32_t gate = __atomic_load_n(&file->cache_gate, __ATOMIC_ACQUIRE);
+	while ( (gate & SPARK_ROW_CACHE_WRITE_BIT) == 0u )
+	{
+		if ( __atomic_compare_exchange_n(
+				&file->cache_gate, &gate, gate + 1u, 1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) )
+			return(1u);
+	}
+	return(0u);
+}
+
+static uint32_t RowFileTryCacheFast(SparkRowFile *file, const SparkRowFileRequest *req)
+{
+	uint64_t wanted = 0u, index;
+	uint32_t all_hit = 1u;
+	if ( req->count == 0u )
+		return(1u);
+	if ( file->cache_rows == 0u || RowCacheReadTryEnter(file) == 0u )
+		return(0u);
+	for ( index = 0u; index < req->count; ++index )
+	{
+		uint64_t row, slot;
+		if ( req->ids[index] < req->first_id )
+			continue;
+		row = (uint64_t)req->ids[index] - (uint64_t)req->first_id;
+		if ( row >= file->rows )
+			continue;
+		++wanted;
+		slot = row % file->cache_rows;
+		if ( file->tags[slot] != row + 1u )
+		{
+			all_hit = 0u;
+			break;
+		}
+		memcpy(
+			req->out + index * req->out_stride,
+			file->cache + slot * file->row_bytes,
+			(size_t)file->row_bytes);
+	}
+	__atomic_fetch_sub(&file->cache_gate, 1u, __ATOMIC_RELEASE);
+	if ( all_hit == 0u )
+		return(0u);
+	__atomic_fetch_add(&file->counters.requested, wanted, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&file->counters.cached, wanted, __ATOMIC_RELAXED);
+	return(1u);
 }
 
 static void RowFilePopulateCache(
 	SparkRowFile *file, const SparkRowFileRequest *req, uint64_t missing)
 {
 	uint64_t index;
+	uint32_t spins = 0u;
 	if ( file->cache_rows == 0u )
 		return;
+	__atomic_fetch_or(&file->cache_gate, SPARK_ROW_CACHE_WRITE_BIT, __ATOMIC_ACQ_REL);
+	while ( (__atomic_load_n(&file->cache_gate, __ATOMIC_ACQUIRE) & ~SPARK_ROW_CACHE_WRITE_BIT) != 0u )
+	{
+		if ( ++spins < 4096u )
+			RowCpuRelax();
+		else
+			sched_yield();
+	}
 	for ( index = 0u; index < missing; ++index )
 	{
 		const uint64_t row = file->sorted[index].row;
@@ -773,9 +887,10 @@ static void RowFilePopulateCache(
 		memcpy(
 			file->cache + slot * file->row_bytes,
 			req->out + file->sorted[index].index * req->out_stride,
-			file->row_bytes);
+			(size_t)file->row_bytes);
 		file->tags[slot] = row + 1u;
 	}
+	__atomic_fetch_and(&file->cache_gate, ~SPARK_ROW_CACHE_WRITE_BIT, __ATOMIC_RELEASE);
 }
 
 static SparkStatus RowFileFetchBatch(SparkRowFile *file, const SparkRowFileRequest *req)
@@ -790,20 +905,36 @@ static SparkStatus RowFileFetchBatch(SparkRowFile *file, const SparkRowFileReque
 		if ( status == SPARK_STATUS_OK )
 			RowFilePopulateCache(file, req, missing);
 	}
-	file->counters.requested += wanted;
-	file->counters.cached += wanted - missing;
-	file->counters.read += missing;
+	__atomic_fetch_add(&file->counters.requested, wanted, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&file->counters.cached, wanted - missing, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&file->counters.read, missing, __ATOMIC_RELAXED);
 	return(status);
+}
+
+static SparkStatus RowFileValidateFetchReq(const SparkRowFile *file, const SparkRowFileRequest *req)
+{
+	uint64_t last_off = 0u, total_out = 0u;
+	if ( file == 0 || req == 0 || req->out_stride < file->row_bytes )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( req->count == 0u )
+		return(SPARK_STATUS_OK);
+	if ( req->ids == 0 || req->out == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( __builtin_mul_overflow(req->count - 1u, req->out_stride, &last_off) ||
+		__builtin_add_overflow(last_off, file->row_bytes, &total_out) ||
+		total_out > (uint64_t)SIZE_MAX )
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkRowFileFetchReq(SparkRowFile *file, const SparkRowFileRequest *req)
 {
-	SparkStatus status = SPARK_STATUS_OK;
+	SparkStatus status = RowFileValidateFetchReq(file, req);
 	uint64_t base;
-	if ( file == 0 || req == 0 || req->out_stride < file->row_bytes )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( req->count != 0u && (req->ids == 0 || req->out == 0) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( status != SPARK_STATUS_OK )
+		return(status);
+	if ( RowFileTryCacheFast(file, req) != 0u )
+		return(SPARK_STATUS_OK);
 	pthread_mutex_lock(&file->fetch_lock);
 	for ( base = 0u; base < req->count && status == SPARK_STATUS_OK; base += file->miss_capacity )
 	{
@@ -827,7 +958,8 @@ void SparkRowFileCount(SparkRowFile *file, SparkRowFileCounters *counters)
 {
 	if ( file == 0 || counters == 0 )
 		return;
-	pthread_mutex_lock(&file->fetch_lock);
-	*counters = file->counters;
-	pthread_mutex_unlock(&file->fetch_lock);
+	memset(counters, 0, sizeof(*counters));
+	counters->requested = __atomic_load_n(&file->counters.requested, __ATOMIC_RELAXED);
+	counters->cached = __atomic_load_n(&file->counters.cached, __ATOMIC_RELAXED);
+	counters->read = __atomic_load_n(&file->counters.read, __ATOMIC_RELAXED);
 }

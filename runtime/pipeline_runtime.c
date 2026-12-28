@@ -9,12 +9,7 @@ typedef struct SparkStageGeom {
 	uint32_t first_layer, layer_count, prev_rank, next_rank;
 } SparkStageGeom;
 
-typedef struct SparkPlanReq {
-	const SparkModelServingAdapterDescriptor *desc;
-	const SparkPipelineRuntimeLinearNode *node;
-	uint32_t max_seq, max_rows, cap_flags, port_base, hybrid;
-	const char *mod_id;
-} SparkPlanReq;
+typedef SparkPipelinePlanRequest SparkPlanReq;
 
 typedef struct SparkPlanInit {
 	uint32_t rank, stage, max_seq, max_rows, port_base;
@@ -51,25 +46,41 @@ static SparkStatus SparkCopyText(char *dst, uint32_t dst_bytes, const char *src)
 }
 
 static SparkStatus SparkInitEndpoint(
-	SparkHiddenTransportEndpoint *ep, const SparkPipelineRuntimeRankPlan *p, const SparkEndpointSpec *sp) {
-	*ep = (SparkHiddenTransportEndpoint){ .abi_version = SPARK_HIDDEN_TRANSPORT_ABI_VERSION,
-		.descriptor_bytes = SPARK_HIDDEN_TRANSPORT_ENDPOINT_BYTES, .capability_flags = p->transport_capability_flags,
-		.hidden_dimension = p->boundary_element_count, .bytes_per_sequence = (uint32_t)p->boundary_bytes_per_sequence,
-		.max_active_sequence_count = p->max_input_row_count,
-		.configuration_flags = SPARK_HIDDEN_TRANSPORT_ENDPOINT_FLAG_EXPLICIT_ROUTE_CONFIGURATION,
-		.local_rank_index = p->rank_index, .source_rank_index = sp->src_rank, .sink_rank_index = sp->dst_rank,
-		.control_port_base = p->transport_control_port_base, .max_packet_bytes = sp->max_pkt,
-		.transport_module_id = p->transport_module_id, .route_name = sp->route,
-		.source_host = sp->src_host, .sink_host = sp->dst_host };
-	if ( ep->max_packet_bytes != ((uint64_t)ep->bytes_per_sequence + sp->sb_bytes) * ep->max_active_sequence_count )
-		return SPARK_STATUS_INVALID_ARGUMENT;
-	return SparkHiddenTransportValidateEndpoint(ep);
+	SparkHiddenTransportEndpoint *endpoint,
+	const SparkPipelineRuntimeRankPlan *rank_plan,
+	const SparkEndpointSpec *sp) {
+	uint32_t source_rank_index = sp->src_rank;
+	uint32_t sink_rank_index = sp->dst_rank;
+	const char *source_host = sp->src_host;
+	const char *sink_host = sp->dst_host;
+	uint64_t pkt;
+	memset(endpoint, 0, sizeof(*endpoint));
+	endpoint->abi_version = SPARK_HIDDEN_TRANSPORT_ABI_VERSION;
+	endpoint->descriptor_bytes = SPARK_HIDDEN_TRANSPORT_ENDPOINT_BYTES;
+	endpoint->capability_flags = rank_plan->transport_capability_flags;
+	endpoint->hidden_dimension = rank_plan->boundary_element_count;
+	endpoint->bytes_per_sequence = (uint32_t)rank_plan->boundary_bytes_per_sequence;
+	endpoint->max_active_sequence_count = rank_plan->max_input_row_count;
+	endpoint->configuration_flags =
+		SPARK_HIDDEN_TRANSPORT_ENDPOINT_FLAG_EXPLICIT_ROUTE_CONFIGURATION;
+	endpoint->local_rank_index = rank_plan->rank_index;
+	endpoint->source_rank_index = source_rank_index;
+	endpoint->sink_rank_index = sink_rank_index;
+	endpoint->control_port_base = rank_plan->transport_control_port_base;
+	endpoint->max_packet_bytes = sp->max_pkt;
+	endpoint->transport_module_id = rank_plan->transport_module_id;
+	endpoint->route_name = sp->route;
+	endpoint->source_host = source_host;
+	endpoint->sink_host = sink_host;
+	pkt = ((uint64_t)endpoint->bytes_per_sequence + sp->sb_bytes) *
+		endpoint->max_active_sequence_count;
+	if ( endpoint->max_packet_bytes != pkt ) return SPARK_STATUS_INVALID_ARGUMENT;
+	return SparkHiddenTransportValidateEndpoint(endpoint);
 }
 
 static uint32_t SparkValidNeighbor(
-	uint32_t stage, uint32_t count, uint32_t rank, uint32_t nb_rank, const char *nb_host, uint32_t prev) {
-	uint32_t has = prev != 0u ? (stage != 0u) : (stage + 1u < count);
-	if ( has == 0u ) return (nb_rank == SPARK_PIPELINE_RUNTIME_NO_RANK && nb_host == 0) ? 1u : 0u;
+	uint32_t has_nb, uint32_t count, uint32_t rank, uint32_t nb_rank, const char *nb_host) {
+	if ( has_nb == 0u ) return (nb_rank == SPARK_PIPELINE_RUNTIME_NO_RANK && nb_host == 0) ? 1u : 0u;
 	if ( nb_rank >= count || nb_rank == rank ) return 0u;
 	return (nb_host != 0 && nb_host[0] != '\0') ? 1u : 0u;
 }
@@ -151,7 +162,8 @@ static SparkStatus SparkCheckPlanReq(const SparkPlanReq *r, const SparkPipelineR
 	if ( d->boundary_format != SPARK_MODEL_SERVING_BOUNDARY_FORMAT_BF16 ||
 		d->boundary_element_bytes != SPARK_HIDDEN_TRANSPORT_BF16_BYTES_PER_ELEMENT )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( r->hybrid != 0u ) return (d->capability_flags & req) == req ? SPARK_STATUS_OK : SPARK_STATUS_INVALID_ARGUMENT;
+	if ( r->hybrid != 0u )
+		return (d->capability_flags & req) == req ? SPARK_STATUS_OK : SPARK_STATUS_INVALID_ARGUMENT;
 	return (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) != 0u
 		? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_OK;
 }
@@ -170,11 +182,11 @@ static SparkStatus SparkCheckPlanNb(const SparkPlanReq *r, const SparkStageGeom 
 			return SPARK_STATUS_INVALID_ARGUMENT;
 		return SPARK_STATUS_OK;
 	}
-	if ( !SparkValidNeighbor(n->stage_index, n->stage_count, n->rank_index,
-			n->previous_rank_index, n->previous_host_name, 1u) )
+	if ( !SparkValidNeighbor(n->stage_index != 0u, n->stage_count, n->rank_index,
+			n->previous_rank_index, n->previous_host_name) )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( !SparkValidNeighbor(n->stage_index, n->stage_count, n->rank_index,
-			n->next_rank_index, n->next_host_name, 0u) )
+	if ( !SparkValidNeighbor(n->stage_index + 1u < n->stage_count, n->stage_count,
+			n->rank_index, n->next_rank_index, n->next_host_name) )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	return SPARK_STATUS_OK;
 }
@@ -198,7 +210,7 @@ static SparkStatus SparkFillRoutes(const SparkPlanReq *r, const SparkStageGeom *
 	return st;
 }
 
-static SparkStatus SparkBuildPlan(const SparkPlanReq *r, SparkPipelineRuntimeRankPlan *p) {
+SparkStatus SparkPipelineBuildPlan(const SparkPipelinePlanRequest *r, SparkPipelineRuntimeRankPlan *p) {
 	const SparkModelServingAdapterDescriptor *d = r->desc;
 	const SparkPipelineRuntimeLinearNode *n = r->node;
 	SparkStageGeom g;
@@ -238,56 +250,38 @@ static SparkStatus SparkBuildPlan(const SparkPlanReq *r, SparkPipelineRuntimeRan
 	p->input_max_packet_bytes = in_pkt * r->max_rows;
 	p->output_max_packet_bytes = out_pkt * r->max_rows;
 	st = SparkFillRoutes(r, &g, p);
-	return st == SPARK_STATUS_OK ? SparkPipelineRuntimeValidateRankPlan(d, p) : st;
+	return st == SPARK_STATUS_OK ? SparkPipelineValidatePlan(d, p) : st;
 }
 
-SparkStatus SparkPipelineRuntimeBuildLinearRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor, const SparkPipelineRuntimeLinearNode *node,
-	uint32_t max_active_sequence_count, uint32_t max_input_row_count, uint32_t transport_capability_flags,
-	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan) {
-	SparkPlanReq req = { descriptor, node, max_active_sequence_count, max_input_row_count,
-		transport_capability_flags, transport_control_port_base, 0u, transport_module_id };
-	return SparkBuildPlan(&req, rank_plan);
-}
-
-SparkStatus SparkPipelineRuntimeBuildHybridRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor, const SparkPipelineRuntimeLinearNode *node,
-	uint32_t max_active_sequence_count, uint32_t max_input_row_count, uint32_t transport_capability_flags,
-	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan) {
-	SparkPlanReq req = { descriptor, node, max_active_sequence_count, max_input_row_count,
-		transport_capability_flags, transport_control_port_base, 1u, transport_module_id };
-	return SparkBuildPlan(&req, rank_plan);
-}
-
-SparkStatus SparkPipelineRuntimeBuildFanoutRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor, const SparkPipelineRuntimeFanoutNode *node,
-	uint32_t max_active_sequence_count, uint32_t max_input_row_count, uint32_t transport_control_port_base,
-	SparkPipelineRuntimeRankPlan *rank_plan) {
+SparkStatus SparkPipelineBuildFanout(
+	const SparkPipelineFanoutRequest *req, SparkPipelineRuntimeRankPlan *rank_plan) {
+	const SparkModelServingAdapterDescriptor *d = req ? req->desc : 0;
+	const SparkPipelineRuntimeFanoutNode *node = req ? req->node : 0;
 	uint64_t bbs;
 	SparkPlanInit in;
 	SparkStatus st;
-	if ( node == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
-	st = SparkCheckCommon(descriptor, rank_plan, max_active_sequence_count, max_input_row_count, node->host_name);
+	if ( req == 0 || node == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
+	st = SparkCheckCommon(d, rank_plan, req->max_seq, req->max_rows, node->host_name);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( node->abi_version != SPARK_PIPELINE_RUNTIME_ABI_VERSION ||
 		node->descriptor_bytes != SPARK_PIPELINE_RUNTIME_FANOUT_NODE_BYTES || node->reserved0 != 0u )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( node->rank_index >= descriptor->stage_count || node->stage_index >= descriptor->stage_count ||
-		node->stage_count != descriptor->stage_count )
+	if ( node->rank_index >= d->stage_count || node->stage_index >= d->stage_count ||
+		node->stage_count != d->stage_count )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( (descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) == 0u )
+	if ( (d->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) == 0u )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	bbs = (uint64_t)descriptor->boundary_element_count * descriptor->boundary_element_bytes;
+	bbs = (uint64_t)d->boundary_element_count * d->boundary_element_bytes;
 	if ( bbs > UINT32_MAX ) return SPARK_STATUS_CAPACITY_EXCEEDED;
-	in = (SparkPlanInit){ node->rank_index, node->stage_index, max_active_sequence_count,
-		max_input_row_count, transport_control_port_base, bbs };
-	SparkInitCommonPlan(rank_plan, descriptor, &in);
+	in = (SparkPlanInit){ node->rank_index, node->stage_index, req->max_seq,
+		req->max_rows, req->port_base, bbs };
+	SparkInitCommonPlan(rank_plan, d, &in);
 	rank_plan->flags |= SPARK_PIPELINE_RUNTIME_RANK_FLAG_PARALLEL_FANOUT;
 	rank_plan->previous_rank_index = SPARK_PIPELINE_RUNTIME_NO_RANK;
 	rank_plan->next_rank_index = SPARK_PIPELINE_RUNTIME_NO_RANK;
-	rank_plan->layer_count = descriptor->layer_count;
+	rank_plan->layer_count = d->layer_count;
 	st = SparkCopyText(rank_plan->host_name, sizeof(rank_plan->host_name), node->host_name);
-	return st == SPARK_STATUS_OK ? SparkPipelineRuntimeValidateRankPlan(descriptor, rank_plan) : st;
+	return st == SPARK_STATUS_OK ? SparkPipelineValidatePlan(d, rank_plan) : st;
 }
 
 static SparkStatus SparkValMode(const SparkValCtx *c) {
@@ -366,11 +360,11 @@ static SparkStatus SparkValTransNb(const SparkValCtx *c) {
 			return SPARK_STATUS_INVALID_ARGUMENT;
 		return SPARK_STATUS_OK;
 	}
-	if ( !SparkValidNeighbor(p->stage_index, p->stage_count, p->rank_index,
-			p->previous_rank_index, c->has_p ? p->previous_host_name : 0, 1u) )
+	if ( !SparkValidNeighbor(p->stage_index != 0u, p->stage_count, p->rank_index,
+			p->previous_rank_index, c->has_p ? p->previous_host_name : 0) )
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	if ( !SparkValidNeighbor(p->stage_index, p->stage_count, p->rank_index,
-			p->next_rank_index, c->has_n ? p->next_host_name : 0, 0u) )
+	if ( !SparkValidNeighbor(p->stage_index + 1u < p->stage_count, p->stage_count, p->rank_index,
+			p->next_rank_index, c->has_n ? p->next_host_name : 0) )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	return SPARK_STATUS_OK;
 }
@@ -397,7 +391,7 @@ static SparkStatus SparkValTrans(const SparkValCtx *c) {
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkPipelineRuntimeValidateRankPlan(
+SparkStatus SparkPipelineValidatePlan(
 	const SparkModelServingAdapterDescriptor *descriptor, const SparkPipelineRuntimeRankPlan *rank_plan) {
 	SparkValCtx c;
 	SparkStatus st = SparkModelServingAdapterValidateDescriptor(descriptor);
@@ -422,11 +416,11 @@ SparkStatus SparkPipelineRuntimeValidateRankPlan(
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkBuildEndpoint(
+SparkStatus SparkPipelineBuildEndpoint(
 	const SparkModelServingAdapterDescriptor *d, const SparkPipelineRuntimeRankPlan *p,
 	uint32_t input, SparkHiddenTransportEndpoint *ep) {
 	SparkEndpointSpec sp;
-	SparkStatus st = SparkPipelineRuntimeValidateRankPlan(d, p);
+	SparkStatus st = SparkPipelineValidatePlan(d, p);
 	if ( st != SPARK_STATUS_OK || ep == 0 ) return st != SPARK_STATUS_OK ? st : SPARK_STATUS_INVALID_ARGUMENT;
 	if ( input != 0u ) {
 		if ( (p->flags & SPARK_PIPELINE_RUNTIME_RANK_FLAG_HAS_PREVIOUS) == 0u ) return SPARK_STATUS_NOT_FOUND;
@@ -438,16 +432,4 @@ static SparkStatus SparkBuildEndpoint(
 	sp = (SparkEndpointSpec){ p->rank_index, p->next_rank_index, p->output_sideband_bytes_per_sequence,
 		p->host_name, p->next_host_name, p->output_route_name, p->output_max_packet_bytes };
 	return SparkInitEndpoint(ep, p, &sp);
-}
-
-SparkStatus SparkPipelineRuntimeBuildInputEndpoint(
-	const SparkModelServingAdapterDescriptor *descriptor, const SparkPipelineRuntimeRankPlan *rank_plan,
-	SparkHiddenTransportEndpoint *endpoint) {
-	return SparkBuildEndpoint(descriptor, rank_plan, 1u, endpoint);
-}
-
-SparkStatus SparkPipelineRuntimeBuildOutputEndpoint(
-	const SparkModelServingAdapterDescriptor *descriptor, const SparkPipelineRuntimeRankPlan *rank_plan,
-	SparkHiddenTransportEndpoint *endpoint) {
-	return SparkBuildEndpoint(descriptor, rank_plan, 0u, endpoint);
 }

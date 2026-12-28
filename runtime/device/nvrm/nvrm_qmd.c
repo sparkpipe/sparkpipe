@@ -582,7 +582,7 @@ static const uint32_t bank0_dimension_words[6] = {
 	SPARK_NVRM_BANK0_WORD_GRID_X, SPARK_NVRM_BANK0_WORD_GRID_Y, SPARK_NVRM_BANK0_WORD_GRID_Z
 };
 
-int SparkNvrmBank0WordClaimed(uint32_t word)
+int32_t SparkNvrmBank0Claimed(uint32_t word)
 {
 	uint32_t index;
 	if (Bank0InRange(word, BANK0_WINDOW_WORD_SHARED, 2u) != 0u ||
@@ -645,52 +645,60 @@ static const char *Bank0Validate(
 	return 0;
 }
 
-SparkStatus SparkNvrmBank0Build(
+static uint32_t Bank0InputsMissing(
 	const SparkNvrmCubinKernel *kernel,
-	uint64_t shared_window,
-	uint64_t local_window,
-	const uint32_t grid[3],
-	const uint32_t block[3],
-	const uint32_t cluster[3],
-	const void *arguments,
-	uint32_t argument_bytes,
+	const SparkNvrmBank0Req *req,
+	const uint8_t *bank)
+{
+	if (kernel == 0 || req == 0 || bank == 0) {
+		return 1u;
+	}
+	if (req->grid == 0 || req->block == 0) {
+		return 1u;
+	}
+	return (req->arguments == 0 && req->argument_bytes != 0u) ? 1u : 0u;
+}
+
+SparkStatus SparkNvrmBank0Pack(
+	const SparkNvrmCubinKernel *kernel,
+	const SparkNvrmBank0Req *req,
 	uint8_t *bank,
-	uint64_t bank_address,
-	uint32_t bank_bytes,
 	const char *owner)
 {
 	const uint32_t single[3] = {1u, 1u, 1u};
-	const uint32_t *shape = (cluster != 0 && cluster[0] != 0u) ? cluster : single;
+	const uint32_t *shape;
 	const char *problem = 0;
 	uint64_t parameters;
-	if (kernel == 0 || bank == 0 || grid == 0 || block == 0 || (arguments == 0 && argument_bytes != 0u)) {
+	if (Bank0InputsMissing(kernel, req, bank) != 0u) {
 		problem = "needs a kernel, its launch shape, its arguments and a constant bank";
-	} else if (argument_bytes != kernel->parameter_bytes) {
+	} else if (req->argument_bytes != kernel->parameter_bytes) {
 		problem = "the argument block is not the size of the kernel's parameters";
 	} else {
-		problem = Bank0Validate(kernel, grid, shape, bank_address, bank_bytes);
+		shape = (req->cluster != 0 && req->cluster[0] != 0u) ? req->cluster : single;
+		problem = Bank0Validate(kernel, req->grid, shape, req->bank_address, req->bank_bytes);
 	}
 	if (problem != 0) {
 		const SparkStatus status = SparkDeviceRecordError(
 			SPARK_STATUS_INVALID_ARGUMENT, "kernel_launch", owner, 0, problem);
 		SPARK_FAIL(status);
 	}
+	shape = (req->cluster != 0 && req->cluster[0] != 0u) ? req->cluster : single;
 	memset(bank, 0, kernel->parameter_offset);
-	Bank0Word(bank, BANK0_WINDOW_WORD_SHARED, (uint32_t)shared_window);
-	Bank0Word(bank, BANK0_WINDOW_WORD_SHARED + 1u, (uint32_t)(shared_window >> 32));
-	Bank0Word(bank, BANK0_WINDOW_WORD_LOCAL, (uint32_t)local_window);
-	Bank0Word(bank, BANK0_WINDOW_WORD_LOCAL + 1u, (uint32_t)(local_window >> 32));
+	Bank0Word(bank, BANK0_WINDOW_WORD_SHARED, (uint32_t)req->shared_window);
+	Bank0Word(bank, BANK0_WINDOW_WORD_SHARED + 1u, (uint32_t)(req->shared_window >> 32));
+	Bank0Word(bank, BANK0_WINDOW_WORD_LOCAL, (uint32_t)req->local_window);
+	Bank0Word(bank, BANK0_WINDOW_WORD_LOCAL + 1u, (uint32_t)(req->local_window >> 32));
 	Bank0Word(bank, BANK0_WORD_LAST, BANK0_LAST_VALUE);
-	parameters = bank_address + kernel->parameter_offset;
+	parameters = req->bank_address + kernel->parameter_offset;
 	Bank0Word(bank, SPARK_NVRM_BANK0_WORD_PARAMETERS, (uint32_t)parameters);
 	Bank0Word(bank, SPARK_NVRM_BANK0_WORD_PARAMETERS + 1u, (uint32_t)(parameters >> 32));
-	Bank0WriteShapeWords(bank, grid, block, shape, shape == single ? 1u : 0u);
-	if (argument_bytes != 0u) {
-		memcpy(bank + kernel->parameter_offset, arguments, argument_bytes);
+	Bank0WriteShapeWords(bank, req->grid, req->block, shape, shape == single ? 1u : 0u);
+	if (req->argument_bytes != 0u) {
+		memcpy(bank + kernel->parameter_offset, req->arguments, req->argument_bytes);
 	}
-	if (kernel->parameter_offset + argument_bytes < bank_bytes) {
-		const uint32_t tail_off = kernel->parameter_offset + argument_bytes;
-		memset(bank + tail_off, 0, bank_bytes - tail_off);
+	if (kernel->parameter_offset + req->argument_bytes < req->bank_bytes) {
+		const uint32_t tail_off = kernel->parameter_offset + req->argument_bytes;
+		memset(bank + tail_off, 0, req->bank_bytes - tail_off);
 	}
 	return SPARK_STATUS_OK;
 }

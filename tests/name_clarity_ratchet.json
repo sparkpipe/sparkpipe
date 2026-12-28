@@ -42,13 +42,6 @@
       "sibling_collisions": 0,
       "wordy_func_names": 3
     },
-    "inference/kernels/attn_shard_prefill.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 8
-    },
     "inference/kernels/cell_mma.h": {
       "long_func_names": 0,
       "max_func_name_chars": 25,
@@ -62,13 +55,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0,
       "wordy_func_names": 7
-    },
-    "inference/kernels/gemm.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 28,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0,
-      "wordy_func_names": 10
     },
     "inference/kernels/gqa_shard.h": {
       "long_func_names": 0,
@@ -91,20 +77,6 @@
       "sibling_collisions": 0,
       "wordy_func_names": 5
     },
-    "inference/kernels/index_select.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 25,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 2
-    },
-    "inference/kernels/index_shard.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 3
-    },
     "inference/kernels/kernel_math.h": {
       "long_func_names": 0,
       "max_func_name_chars": 29,
@@ -118,13 +90,6 @@
       "max_func_name_words": 9,
       "sibling_collisions": 0,
       "wordy_func_names": 13
-    },
-    "inference/kernels/layout.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 20,
-      "max_func_name_words": 6,
-      "sibling_collisions": 1,
-      "wordy_func_names": 1
     },
     "inference/kernels/linear_attn.h": {
       "long_func_names": 0,
@@ -146,13 +111,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0,
       "wordy_func_names": 4
-    },
-    "inference/kernels/project_chain.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 28,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
     },
     "inference/kernels/scale.h": {
       "long_func_names": 0,
@@ -181,27 +139,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0,
       "wordy_func_names": 2
-    },
-    "inference/kernels/topk_exact.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 22,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
-    },
-    "inference/kernels/topk_exact_plan.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
-    },
-    "inference/kernels/topk_group.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 25,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
     },
     "inference/kernels/weight_codec.h": {
       "long_func_names": 0,
@@ -245,26 +182,12 @@
       "sibling_collisions": 0,
       "wordy_func_names": 16
     },
-    "inference/runner/device_serving_runner.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 5
-    },
     "inference/runner/device_stage_model.c": {
       "long_func_names": 0,
       "max_func_name_chars": 30,
       "max_func_name_words": 7,
       "sibling_collisions": 0,
       "wordy_func_names": 3
-    },
-    "inference/runner/device_stage_runner.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 7
     },
     "inference/runner/mesh_fast_kernels.h": {
       "long_func_names": 0,
@@ -882,13 +805,6 @@
       "sibling_collisions": 0,
       "wordy_func_names": 2
     },
-    "ring/transport/tp_device_collective.c": {
-      "long_func_names": 11,
-      "max_func_name_chars": 46,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0,
-      "wordy_func_names": 93
-    },
     "runtime/device/host/device_host.c": {
       "long_func_names": 0,
       "max_func_name_chars": 37,
@@ -916,13 +832,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0,
       "wordy_func_names": 4
-    },
-    "runtime/device/nvrm/nvrm_qmd.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 25,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "long_func_names": 1,
@@ -972,20 +881,6 @@
       "max_func_name_words": 9,
       "sibling_collisions": 0,
       "wordy_func_names": 39
-    },
-    "runtime/pack/model_description.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 39,
-      "max_func_name_words": 7,
-      "sibling_collisions": 1,
-      "wordy_func_names": 1
-    },
-    "runtime/pipeline_runtime.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 39,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0,
-      "wordy_func_names": 6
     },
     "runtime/spark_weightd.c": {
       "long_func_names": 0,
@@ -1217,20 +1112,6 @@
       "max_func_name_words": 9,
       "sibling_collisions": 0,
       "wordy_func_names": 12
-    },
-    "skl2/train/train_elem_bwd.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 30,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 1
-    },
-    "skl2/train/train_stdlib.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 22,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0,
-      "wordy_func_names": 3
     },
     "tools/sparkpipe_pack.c": {
       "long_func_names": 0,

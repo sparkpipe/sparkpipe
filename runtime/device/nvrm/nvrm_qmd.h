@@ -53,17 +53,27 @@ typedef struct SparkNvrmLaunchShape {
 	uint64_t next_qmd_address;
 } SparkNvrmLaunchShape;
 
+typedef struct SparkNvrmBank0Req {
+	uint64_t shared_window, local_window, bank_address;
+	const uint32_t *grid, *block, *cluster;
+	const void *arguments;
+	uint32_t argument_bytes, bank_bytes;
+} SparkNvrmBank0Req;
+
 SparkStatus SparkNvrmQmdWrite(SparkNvrmQmd *qmd, uint32_t high, uint32_t low, uint64_t value,
 	const char *owner);
 uint64_t SparkNvrmQmdRead(const SparkNvrmQmd *qmd, uint32_t high, uint32_t low);
 SparkStatus SparkNvrmQmdBuild(const SparkNvrmLaunchShape *shape, SparkNvrmQmd *qmd, const char *owner);
 SparkStatus SparkNvrmQmdStamp(const SparkNvrmQmd *template_qmd, const SparkNvrmLaunchShape *shape,
 	SparkNvrmQmd *qmd, const char *owner);
-SparkStatus SparkNvrmBank0Build(const SparkNvrmCubinKernel *kernel, uint64_t shared_window,
-	uint64_t local_window, const uint32_t grid[3], const uint32_t block[3], const uint32_t cluster[3],
-	const void *arguments, uint32_t argument_bytes, uint8_t *bank, uint64_t bank_address,
-	uint32_t bank_bytes, const char *owner);
-int32_t SparkNvrmBank0WordClaimed(uint32_t word);
+SparkStatus SparkNvrmBank0Pack(const SparkNvrmCubinKernel *kernel, const SparkNvrmBank0Req *req,
+	uint8_t *bank, const char *owner);
+int32_t SparkNvrmBank0Claimed(uint32_t word);
+
+#define SparkNvrmBank0WordClaimed SparkNvrmBank0Claimed
+#define SparkNvrmBank0Build(k, sw, lw, gr, bl, cl, args, ab, bnk, addr, bb, own) \
+	SparkNvrmBank0Pack((k), &(const SparkNvrmBank0Req){ \
+		(sw), (lw), (addr), (gr), (bl), (cl), (args), (ab), (bb) }, (bnk), (own))
 
 #ifdef __cplusplus
 }

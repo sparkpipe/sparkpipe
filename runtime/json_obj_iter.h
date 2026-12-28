@@ -65,15 +65,16 @@ static inline int32_t spark_dyn_text_push_cstr(SparkDynText *t, const char *s)
 static inline int32_t spark_json_next_obj_key(
 	const SparkJsonDocument *doc, int32_t obj_tok, int32_t after_val)
 {
-	int32_t end_pos = doc->tokens[obj_tok].end;
-	int32_t val_end = doc->tokens[after_val].end;
-	int32_t idx = after_val + 1;
-	while (idx < (int32_t)doc->token_count && doc->tokens[idx].start < val_end)
-		idx++;
-	if (idx < (int32_t)doc->token_count && doc->tokens[idx].start < end_pos &&
-		doc->tokens[idx].parent == obj_tok)
-		return idx;
-	return -1;
+	uint32_t limit, idx;
+	if (!doc || obj_tok < 0 || after_val < obj_tok)
+		return -1;
+	if ((uint32_t)obj_tok >= doc->token_count || (uint32_t)after_val >= doc->token_count)
+		return -1;
+	limit = doc->tokens[obj_tok].next_sibling;
+	if (limit > doc->token_count)
+		limit = doc->token_count;
+	idx = after_val == obj_tok ? (uint32_t)obj_tok + 1u : doc->tokens[after_val].next_sibling;
+	return (idx < limit && doc->tokens[idx].parent == obj_tok) ? (int32_t)idx : -1;
 }
 
 static inline int32_t spark_json_tok_is_null(const SparkJsonDocument *doc, int32_t tok)

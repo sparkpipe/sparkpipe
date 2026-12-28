@@ -36,15 +36,6 @@
       "max_params": 8,
       "max_ternary_depth": 1
     },
-    "inference/kernels/attn.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 5,
-      "max_cognitive": 8,
-      "max_nesting": 1,
-      "max_params": 17,
-      "max_ternary_depth": 1
-    },
     "inference/kernels/attn_prefill.h": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -63,15 +54,6 @@
       "max_params": 28,
       "max_ternary_depth": 1
     },
-    "inference/kernels/attn_shard_prefill.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 29,
-      "max_cognitive": 24,
-      "max_nesting": 2,
-      "max_params": 28,
-      "max_ternary_depth": 1
-    },
     "inference/kernels/cell_mma.h": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -79,15 +61,6 @@
       "max_cognitive": 8,
       "max_nesting": 1,
       "max_params": 14,
-      "max_ternary_depth": 1
-    },
-    "inference/kernels/dense_rows.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 7,
-      "max_nesting": 1,
-      "max_params": 12,
       "max_ternary_depth": 1
     },
     "inference/kernels/dflash2_stage_common.h": {
@@ -108,15 +81,6 @@
       "max_params": 21,
       "max_ternary_depth": 2
     },
-    "inference/kernels/dspark_standard_transformer.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 30,
-      "max_cognitive": 66,
-      "max_nesting": 3,
-      "max_params": 8,
-      "max_ternary_depth": 2
-    },
     "inference/kernels/gqa_shard.h": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -135,15 +99,6 @@
       "max_params": 15,
       "max_ternary_depth": 1
     },
-    "inference/kernels/head.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 0,
-      "max_cognitive": 0,
-      "max_nesting": 0,
-      "max_params": 11,
-      "max_ternary_depth": 0
-    },
     "inference/kernels/index_score.h": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -153,24 +108,6 @@
       "max_params": 21,
       "max_ternary_depth": 1
     },
-    "inference/kernels/index_select.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 14,
-      "max_cognitive": 2,
-      "max_nesting": 0,
-      "max_params": 15,
-      "max_ternary_depth": 0
-    },
-    "inference/kernels/index_shard.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 10,
-      "max_cognitive": 2,
-      "max_nesting": 0,
-      "max_params": 11,
-      "max_ternary_depth": 0
-    },
     "inference/kernels/kernel_math.h": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -178,15 +115,6 @@
       "max_cognitive": 2,
       "max_nesting": 0,
       "max_params": 8,
-      "max_ternary_depth": 1
-    },
-    "inference/kernels/kv.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 0,
-      "max_cognitive": 2,
-      "max_nesting": 1,
-      "max_params": 10,
       "max_ternary_depth": 1
     },
     "inference/kernels/kv_shard.h": {
@@ -207,15 +135,6 @@
       "max_params": 22,
       "max_ternary_depth": 1
     },
-    "inference/kernels/moe_experts.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 23,
-      "max_nesting": 2,
-      "max_params": 11,
-      "max_ternary_depth": 1
-    },
     "inference/kernels/moe_local.h": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -232,24 +151,6 @@
       "max_cognitive": 9,
       "max_nesting": 0,
       "max_params": 16,
-      "max_ternary_depth": 1
-    },
-    "inference/kernels/project_chain.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 7,
-      "max_cognitive": 5,
-      "max_nesting": 1,
-      "max_params": 13,
-      "max_ternary_depth": 0
-    },
-    "inference/kernels/route.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 13,
-      "max_cognitive": 3,
-      "max_nesting": 0,
-      "max_params": 22,
       "max_ternary_depth": 1
     },
     "inference/kernels/scale.h": {
@@ -287,42 +188,6 @@
       "max_nesting": 3,
       "max_params": 13,
       "max_ternary_depth": 1
-    },
-    "inference/kernels/topk.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 2,
-      "max_cognitive": 5,
-      "max_nesting": 0,
-      "max_params": 15,
-      "max_ternary_depth": 0
-    },
-    "inference/kernels/topk_exact.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 2,
-      "max_cognitive": 8,
-      "max_nesting": 1,
-      "max_params": 16,
-      "max_ternary_depth": 0
-    },
-    "inference/kernels/topk_group.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 9,
-      "max_cognitive": 2,
-      "max_nesting": 0,
-      "max_params": 12,
-      "max_ternary_depth": 0
-    },
-    "inference/kernels/topk_warp.h": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 2,
-      "max_cognitive": 5,
-      "max_nesting": 0,
-      "max_params": 13,
-      "max_ternary_depth": 0
     },
     "inference/kernels/weight_prefetch.h": {
       "assign_in_cond": 0,
@@ -387,15 +252,6 @@
       "max_params": 12,
       "max_ternary_depth": 2
     },
-    "inference/runner/device_serving_runner.c": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 3,
-      "max_cognitive": 15,
-      "max_nesting": 2,
-      "max_params": 6,
-      "max_ternary_depth": 1
-    },
     "inference/runner/device_stage_model.c": {
       "assign_in_cond": 7,
       "goto_count": 0,
@@ -403,15 +259,6 @@
       "max_cognitive": 34,
       "max_nesting": 3,
       "max_params": 7,
-      "max_ternary_depth": 1
-    },
-    "inference/runner/device_stage_runner.c": {
-      "assign_in_cond": 3,
-      "goto_count": 0,
-      "max_bool_ops": 15,
-      "max_cognitive": 28,
-      "max_nesting": 3,
-      "max_params": 8,
       "max_ternary_depth": 1
     },
     "inference/runner/mesh_fast_kernels.h": {
@@ -1071,15 +918,6 @@
       "max_params": 7,
       "max_ternary_depth": 0
     },
-    "ring/transport/tp_device_collective.c": {
-      "assign_in_cond": 3,
-      "goto_count": 9,
-      "max_bool_ops": 11,
-      "max_cognitive": 39,
-      "max_nesting": 3,
-      "max_params": 6,
-      "max_ternary_depth": 1
-    },
     "runtime/device/host/device_host.c": {
       "assign_in_cond": 0,
       "goto_count": 0,
@@ -1132,15 +970,6 @@
       "max_cognitive": 8,
       "max_nesting": 2,
       "max_params": 6,
-      "max_ternary_depth": 1
-    },
-    "runtime/device/nvrm/nvrm_qmd.c": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 5,
-      "max_cognitive": 14,
-      "max_nesting": 2,
-      "max_params": 12,
       "max_ternary_depth": 1
     },
     "runtime/device/nvrm/nvrm_register.c": {
@@ -1213,15 +1042,6 @@
       "max_cognitive": 32,
       "max_nesting": 3,
       "max_params": 7,
-      "max_ternary_depth": 1
-    },
-    "runtime/pipeline_runtime.c": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 3,
-      "max_cognitive": 15,
-      "max_nesting": 1,
-      "max_params": 8,
       "max_ternary_depth": 1
     },
     "runtime/spark_weightd.c": {
@@ -1565,42 +1385,6 @@
       "max_nesting": 4,
       "max_params": 26,
       "max_ternary_depth": 2
-    },
-    "skl2/train/train_attn_bwd.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 2,
-      "max_cognitive": 25,
-      "max_nesting": 4,
-      "max_params": 19,
-      "max_ternary_depth": 1
-    },
-    "skl2/train/train_elem_bwd.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 11,
-      "max_nesting": 3,
-      "max_params": 12,
-      "max_ternary_depth": 1
-    },
-    "skl2/train/train_moe_bwd.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 9,
-      "max_nesting": 3,
-      "max_params": 9,
-      "max_ternary_depth": 1
-    },
-    "skl2/train/train_stdlib.skl2": {
-      "assign_in_cond": 0,
-      "goto_count": 0,
-      "max_bool_ops": 1,
-      "max_cognitive": 2,
-      "max_nesting": 1,
-      "max_params": 8,
-      "max_ternary_depth": 1
     },
     "tools/metal_stage_run.c": {
       "assign_in_cond": 4,

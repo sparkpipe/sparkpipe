@@ -375,7 +375,7 @@ static SparkStatus StageServingCopyInputs(SparkStageServingState *s, SparkDevice
 	if (s->small_frame) {
 		SparkDeviceRange dst = { &s->small_meta_device, 0u }, src = { &s->small_meta_host, 0u };
 		uint64_t w = s->tree_frame ? STAGE_SERVING_SMALL_TOTAL_WORDS : STAGE_SERVING_SMALL_BASE_WORDS;
-		if (SparkDeviceCopy(q, dst, src, w * 4u))
+		if (SparkDeviceCopy(q, dst, src, w * sizeof(uint32_t)))
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		return SPARK_STATUS_OK;
 	}

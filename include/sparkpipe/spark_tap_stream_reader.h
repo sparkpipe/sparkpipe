@@ -40,11 +40,8 @@ typedef struct SparkTapStreamReaderFrame {
 } SparkTapStreamReaderFrame;
 
 typedef struct SparkTapStreamReaderStats {
-	uint64_t streams;
-	uint64_t refused;
-	uint64_t frames;
-	uint64_t rows;
-	uint64_t bytes;
+	uint64_t streams, refused;
+	uint64_t frames, rows, bytes;
 } SparkTapStreamReaderStats;
 
 SparkStatus SparkTapReaderParse(const char *text, SparkTapStreamEntry *entries, uint32_t capacity,

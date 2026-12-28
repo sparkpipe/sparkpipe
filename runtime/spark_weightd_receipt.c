@@ -175,6 +175,20 @@ SparkStatus SparkWeightdPackDigestRead(const char *pack_path, char hex[65])
     return SPARK_STATUS_OK;
 }
 
+static SparkStatus receipt_verify_resolved_inode(const char *resolved, const struct stat *pack)
+{
+    struct stat resolved_stat;
+    if (stat(resolved, &resolved_stat) != 0) {
+        return errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR;
+    }
+    if (S_ISREG(resolved_stat.st_mode) == 0 ||
+        resolved_stat.st_dev != pack->st_dev ||
+        resolved_stat.st_ino != pack->st_ino) {
+        SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
+    }
+    return SPARK_STATUS_OK;
+}
+
 SparkStatus SparkWeightdReceiptLocate(
     const char *pack_path,
     const struct stat *pack,
@@ -183,6 +197,7 @@ SparkStatus SparkWeightdReceiptLocate(
 {
     char resolved[PATH_MAX];
     char state[SPARK_WEIGHTD_RECEIPT_PATH_BYTES - 64u];
+    SparkStatus st;
     int32_t written;
     if (pack_path == 0 || pack == 0 || primary == 0 || fallback == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -191,6 +206,10 @@ SparkStatus SparkWeightdReceiptLocate(
     fallback[0] = 0;
     if (realpath(pack_path, resolved) == 0) {
         return errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR;
+    }
+    st = receipt_verify_resolved_inode(resolved, pack);
+    if (st != SPARK_STATUS_OK) {
+        return st;
     }
     written = (int32_t)snprintf(
         primary, SPARK_WEIGHTD_RECEIPT_PATH_BYTES, "%s%s", resolved, SPARK_WEIGHTD_RECEIPT_SUFFIX);
@@ -732,249 +751,4 @@ SparkStatus SparkWeightdReceiptWrite(const SparkWeightdReceiptRecordCtx *ctx)
     return receipt_write_atomic(fallback, text, bytes);
 }
 
-static SparkStatus stream_read(
-    StreamState *state,
-    uint8_t *buffer,
-    uint64_t offset,
-    uint64_t want)
-{
-    uint64_t request = want;
-    uint64_t done = 0u;
-    if (state->direct != 0) {
-        request = (want + SPARK_WEIGHTD_STREAM_ALIGN - 1u)
-            & ~(uint64_t)(SPARK_WEIGHTD_STREAM_ALIGN - 1u);
-    }
-    while (done < want) {
-        const ssize_t count = pread(
-            state->fd,
-            buffer + done,
-            (size_t)(request - done),
-            (off_t)(offset + done));
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count <= 0) {
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        }
-        done += (uint64_t)count;
-    }
-    return SPARK_STATUS_OK;
-}
-
-static int32_t stream_wait_empty(StreamState *state, StreamSlot *slot)
-{
-    (void)pthread_mutex_lock(&state->lock);
-    while (state->stop == 0 && slot->state != STREAM_SLOT_EMPTY) {
-        (void)pthread_cond_wait(&state->changed, &state->lock);
-    }
-    if (state->stop != 0) {
-        (void)pthread_mutex_unlock(&state->lock);
-        return 0;
-    }
-    (void)pthread_mutex_unlock(&state->lock);
-    return 1;
-}
-
-static void *stream_reader(void *argument)
-{
-    StreamReaderArg *arg = (StreamReaderArg *)argument;
-    StreamState *state = arg->state;
-    for (uint64_t index = arg->index; index < state->chunks; index += state->readers) {
-        StreamSlot *slot = &state->slots[index % SPARK_WEIGHTD_STREAM_DEPTH];
-        uint64_t offset;
-        uint64_t want;
-        SparkStatus status;
-        if (!stream_wait_empty(state, slot)) {
-            return 0;
-        }
-        offset = index * SPARK_WEIGHTD_STREAM_CHUNK_BYTES;
-        want = state->bytes - offset < SPARK_WEIGHTD_STREAM_CHUNK_BYTES
-            ? state->bytes - offset
-            : SPARK_WEIGHTD_STREAM_CHUNK_BYTES;
-        status = stream_read(state, slot->buffer, offset, want);
-        (void)pthread_mutex_lock(&state->lock);
-        slot->chunk = index;
-        slot->length = want;
-        slot->status = status;
-        slot->state = STREAM_SLOT_FULL;
-        (void)pthread_cond_broadcast(&state->changed);
-        (void)pthread_mutex_unlock(&state->lock);
-        if (status != SPARK_STATUS_OK) {
-            return 0;
-        }
-    }
-    return 0;
-}
-
-static void stream_stop_broadcast(StreamState *state)
-{
-    (void)pthread_mutex_lock(&state->lock);
-    state->stop = 1;
-    (void)pthread_cond_broadcast(&state->changed);
-    (void)pthread_mutex_unlock(&state->lock);
-}
-
-static SparkStatus stream_consume(StreamState *state, const SparkWeightdPackStreamCtx *ctx)
-{
-    SparkStatus status = SPARK_STATUS_OK;
-    for (uint64_t index = 0u; index < state->chunks && status == SPARK_STATUS_OK; index++) {
-        StreamSlot *slot = &state->slots[index % SPARK_WEIGHTD_STREAM_DEPTH];
-        uint64_t mark = receipt_now(CLOCK_MONOTONIC);
-        (void)pthread_mutex_lock(&state->lock);
-        while (!(slot->state == STREAM_SLOT_FULL && slot->chunk == index)) {
-            (void)pthread_cond_wait(&state->changed, &state->lock);
-        }
-        status = slot->status;
-        (void)pthread_mutex_unlock(&state->lock);
-        ctx->stats->wait_ns += receipt_now(CLOCK_MONOTONIC) - mark;
-        if (status == SPARK_STATUS_OK) {
-            mark = receipt_now(CLOCK_MONOTONIC);
-            status = ctx->sink(
-                ctx->context,
-                slot->buffer,
-                index * SPARK_WEIGHTD_STREAM_CHUNK_BYTES,
-                slot->length);
-            ctx->stats->sink_ns += receipt_now(CLOCK_MONOTONIC) - mark;
-        }
-        (void)pthread_mutex_lock(&state->lock);
-        if (status == SPARK_STATUS_OK) {
-            ctx->stats->bytes += slot->length;
-        } else {
-            state->stop = 1;
-        }
-        slot->state = STREAM_SLOT_EMPTY;
-        (void)pthread_cond_broadcast(&state->changed);
-        (void)pthread_mutex_unlock(&state->lock);
-    }
-    stream_stop_broadcast(state);
-    return status;
-}
-
-static SparkStatus stream_open(StreamState *state, const char *pack_path, int32_t fd)
-{
-    struct stat shared;
-    struct stat direct;
-    state->fd = fd;
-    state->direct = 0;
-#if defined(O_DIRECT)
-    {
-        const int32_t direct_fd = open(pack_path, O_RDONLY | O_DIRECT | O_CLOEXEC);
-        if (direct_fd < 0) {
-            return errno == EINVAL ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-        }
-        const int32_t st_ok = (fstat(fd, &shared) == 0 && fstat(direct_fd, &direct) == 0);
-        if (!st_ok || shared.st_dev != direct.st_dev || shared.st_ino != direct.st_ino) {
-            (void)close(direct_fd);
-            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-        }
-        state->fd = direct_fd;
-        state->direct = 1;
-    }
-#else
-    (void)pack_path;
-    (void)shared;
-    (void)direct;
-#endif
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus stream_open_slots(StreamState *state)
-{
-    for (uint32_t i = 0u; i < state->slot_count; i++) {
-        void *mem = 0;
-        if (posix_memalign(
-                &mem,
-                SPARK_WEIGHTD_STREAM_ALIGN,
-                (size_t)SPARK_WEIGHTD_STREAM_CHUNK_BYTES) != 0) {
-            return SPARK_STATUS_CAPACITY_EXCEEDED;
-        }
-        state->slots[i].buffer = (uint8_t *)mem;
-        state->allocated++;
-    }
-    return SPARK_STATUS_OK;
-}
-
-static void stream_free_slots(StreamState *state)
-{
-    for (uint32_t i = 0u; i < state->allocated; i++) {
-        free(state->slots[i].buffer);
-        state->slots[i].buffer = 0;
-    }
-}
-
-static SparkStatus stream_run_threads(StreamState *state, const SparkWeightdPackStreamCtx *ctx)
-{
-    StreamReaderArg args[SPARK_WEIGHTD_STREAM_READERS];
-    pthread_t readers[SPARK_WEIGHTD_STREAM_READERS];
-    SparkStatus status = SPARK_STATUS_OK;
-    if (pthread_mutex_init(&state->lock, 0) != 0) {
-        return SPARK_STATUS_INTERNAL_ERROR;
-    }
-    if (pthread_cond_init(&state->changed, 0) != 0) {
-        (void)pthread_mutex_destroy(&state->lock);
-        return SPARK_STATUS_INTERNAL_ERROR;
-    }
-    for (uint32_t i = 0u; i < state->readers; i++) {
-        args[i].state = state;
-        args[i].index = i;
-        if (pthread_create(&readers[i], 0, stream_reader, &args[i]) != 0) {
-            status = SPARK_STATUS_INTERNAL_ERROR;
-            break;
-        }
-        state->launched++;
-    }
-    if (status == SPARK_STATUS_OK) {
-        status = stream_consume(state, ctx);
-    } else {
-        stream_stop_broadcast(state);
-    }
-    for (uint32_t i = 0u; i < state->launched; i++) {
-        (void)pthread_join(readers[i], 0);
-    }
-    (void)pthread_cond_destroy(&state->changed);
-    (void)pthread_mutex_destroy(&state->lock);
-    return status;
-}
-
-SparkStatus SparkWeightdStreamRun(const SparkWeightdPackStreamCtx *ctx)
-{
-    StreamState state;
-    SparkStatus status;
-    uint64_t start;
-    if (ctx == 0 || ctx->pack_path == 0 || ctx->fd < 0) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (ctx->bytes == 0u || ctx->sink == 0 || ctx->stats == 0) {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    memset(ctx->stats, 0, sizeof(*ctx->stats));
-    memset(&state, 0, sizeof(state));
-    state.bytes = ctx->bytes;
-    state.chunks = (ctx->bytes + SPARK_WEIGHTD_STREAM_CHUNK_BYTES - 1u)
-        / SPARK_WEIGHTD_STREAM_CHUNK_BYTES;
-    state.readers = state.chunks < SPARK_WEIGHTD_STREAM_READERS
-        ? (uint32_t)state.chunks
-        : SPARK_WEIGHTD_STREAM_READERS;
-    state.slot_count = state.chunks < SPARK_WEIGHTD_STREAM_DEPTH
-        ? (uint32_t)state.chunks
-        : SPARK_WEIGHTD_STREAM_DEPTH;
-    start = receipt_now(CLOCK_MONOTONIC);
-    status = stream_open(&state, ctx->pack_path, ctx->fd);
-    if (status != SPARK_STATUS_OK) {
-        SPARK_RETURN(status);
-    }
-    ctx->stats->direct = (uint32_t)state.direct;
-    status = stream_open_slots(&state);
-    if (status == SPARK_STATUS_OK) {
-        status = stream_run_threads(&state, ctx);
-    }
-    stream_free_slots(&state);
-    if (state.direct != 0) {
-        (void)close(state.fd);
-    }
-    ctx->stats->elapsed_ns = receipt_now(CLOCK_MONOTONIC) - start;
-    if (status == SPARK_STATUS_OK && ctx->stats->bytes != ctx->bytes) {
-        status = SPARK_STATUS_IO_ERROR;
-    }
-    SPARK_RETURN(status);
-}
+#include "spark_weightd_receipt_stream.h"
