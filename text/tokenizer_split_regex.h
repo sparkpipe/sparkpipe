@@ -69,13 +69,28 @@ static uint32_t tok_match_contraction(
     return 0u;
 }
 
+static uint32_t tok_lookup_packed_range(
+    const uint64_t *ranges, uint32_t count, uint32_t val, uint32_t fallback)
+{
+    uint32_t low = 0u;
+    uint32_t high = count;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2u;
+        if ((uint32_t)(ranges[mid] & 0x1FFFFFu) <= val)
+            low = mid + 1u;
+        else
+            high = mid;
+    }
+    if (low > 0u && (uint32_t)((ranges[low - 1u] >> 21) & 0x1FFFFFu) >= val)
+        return (uint32_t)(ranges[low - 1u] >> 42);
+    return fallback;
+}
+
 static uint32_t SparkTokenizerCodepointClass(
     const char *text, uint32_t text_bytes, uint32_t position, uint32_t *length_out)
 {
     uint8_t lead;
     uint32_t val = 0u;
-    uint32_t low = 0u;
-    uint32_t high = SPARK_UNICODE_CLASS_RANGE_COUNT;
     if (position >= text_bytes) {
         *length_out = 0u;
         return 0u;
@@ -91,16 +106,8 @@ static uint32_t SparkTokenizerCodepointClass(
     *length_out = SparkUnicodeDecodeUtf8((const uint8_t *)text, text_bytes, position, &val);
     if (*length_out == 0u)
         return 0u;
-    while (low < high) {
-        uint32_t mid = low + (high - low) / 2u;
-        if (g_spark_unicode_class_ranges[mid][0] <= val)
-            low = mid + 1u;
-        else
-            high = mid;
-    }
-    if (low > 0u && g_spark_unicode_class_ranges[low - 1u][1] >= val)
-        return g_spark_unicode_class_ranges[low - 1u][2];
-    return SPARK_UNICODE_CLASS_OTHER;
+    return tok_lookup_packed_range(
+        g_spark_unicode_class_ranges, SPARK_UNICODE_CLASS_RANGE_COUNT, val, SPARK_UNICODE_CLASS_OTHER);
 }
 
 static uint32_t tok_scan_class_run(
@@ -319,18 +326,8 @@ static uint32_t tok_next_ext_piece(
 
 static uint32_t tok_letter_case(uint32_t value)
 {
-    uint32_t low = 0u;
-    uint32_t high = SPARK_UNICODE_CASE_RANGE_COUNT;
-    while (low < high) {
-        uint32_t mid = low + (high - low) / 2u;
-        if (g_spark_unicode_case_ranges[mid][0] <= value)
-            low = mid + 1u;
-        else
-            high = mid;
-    }
-    if (low > 0u && g_spark_unicode_case_ranges[low - 1u][1] >= value)
-        return g_spark_unicode_case_ranges[low - 1u][2];
-    return 0u;
+    return tok_lookup_packed_range(
+        g_spark_unicode_case_ranges, SPARK_UNICODE_CASE_RANGE_COUNT, value, 0u);
 }
 
 static uint32_t tok_cased_letter_bits(uint32_t k, uint32_t val)
