@@ -4,11 +4,13 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+import ctypes
 from pathlib import Path
+import platform
 import shutil
 import socket
 import sys
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Tuple
 EXIT_CODE_FORBIDDEN_RAID = 67
 FORBIDDEN_SERVE_PREFIXES = ('/mnt/dcraid5', '/mnt/dc-raid5', '/mnt/cold-raid5', '/mnt/cold-raid6', '/mnt/sneakerraid', '/mnt/flychess', '/mnt/model-warm')
 REQUIRED_RUNTIME_BINARIES = ('bin/sparkpipe_weightd', 'bin/weightd_warm', 'bin/sparkpipe_model_residentd', 'bin/sparkpipe_model_api', 'bin/sparkpipe_tokenize_prompt')
@@ -71,9 +73,14 @@ def select_pod_jump_host(spec, target_rank, reachability_fn=is_tcp_reachable):
             return candidate
     raise RuntimeBundleError(f'no RJ45/Tailscale-reachable pod jump host available in {spec.lane_name} to reach {target_rank.user}@{target_rank.roce_ip}')
 
-def build_rank_ssh_args(spec, rank, reachability_fn=None, connect_timeout=6):
+def build_rank_ssh_args(spec, rank, reachability_fn=None, connect_timeout=6, known_hosts_file=None):
     probe = reachability_fn or is_tcp_reachable
-    base_opts = ['-o', 'BatchMode=yes', '-o', f'ConnectTimeout={connect_timeout}', '-o', 'StrictHostKeyChecking=no']
+    kh = (known_hosts_file if known_hosts_file is not None else os.environ.get('SPARKPIPE_CLUSTER_KNOWN_HOSTS', '')).strip()
+    if kh in ('/dev/null', 'none', 'no'):
+        raise RuntimeBundleError(f'unverified known_hosts_file forbidden: {kh!r}')
+    base_opts = ['-o', 'BatchMode=yes', '-o', f'ConnectTimeout={connect_timeout}', '-o', 'StrictHostKeyChecking=yes']
+    if kh:
+        base_opts.extend(['-o', f'UserKnownHostsFile={kh}'])
     use_direct = not rank.force_100g_mgmt and bool(rank.tailscale_ip) and probe(rank.tailscale_ip)
     if use_direct:
         return (base_opts, f'{rank.user}@{rank.tailscale_ip}')
@@ -110,20 +117,21 @@ def validate_runtime_bundle(runtime_root, expected_commit=''):
         raise RuntimeBundleError(f'SOURCE_COMMIT mismatch in {root}: expected {expected_commit!r}, found {recorded_commit!r}')
     return {'runtime_root': str(root), 'source_commit': recorded_commit, 'verified_files': len(REQUIRED_RUNTIME_BINARIES) + len(REQUIRED_RUNTIME_LIBRARIES)}
 
-def _fmt_unit(head, user, rt_dir, body):
-    return f'[Unit]\n{head}\n\n[Service]\nUser={user}\nGroup={user}\nEnvironment=LD_LIBRARY_PATH=/home/{user}/{rt_dir}/lib/runtime_libs\n{body}Restart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n'
+def _fmt_unit(head, user, ld_library_path, body):
+    return f'[Unit]\n{head}\n\n[Service]\nUser={user}\nGroup={user}\nEnvironment=LD_LIBRARY_PATH={ld_library_path}\n{body}Restart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n'
 
 def render_weightd_systemd_unit(user, rank_index, runtime_dir_name='sparkpipe-runtime-1214', roce_interface='rocep1s0f0', device_bytes_max=118111600640, kv_reserve_bytes=8589934592):
     rt = f'/home/{user}/{runtime_dir_name}'
-    return _fmt_unit(f'Description=SparkPipe Unified Weight Daemon (TP4 RoCEv2 Mesh rank {rank_index})\nAfter=network-online.target spark-gpu-clock-cap.service', user, runtime_dir_name, f'LimitMEMLOCK=infinity\nLimitNOFILE=1048576\nExecStartPre=/bin/rm -rf /tmp/spark_weightd.sock /tmp/weightd-mesh\nExecStartPre=/bin/mkdir -p /tmp/weightd-mesh\nExecStart={rt}/bin/sparkpipe_weightd --socket /tmp/spark_weightd.sock --device-bytes-max {device_bytes_max} --kv-reserve-bytes {kv_reserve_bytes} --mesh-rank {rank_index} --mesh-rank-mask 0xf --mesh-interface {roce_interface} --mesh-sgid-index 3 --mesh-traffic-class 0\n')
+    ld_path = f'{rt}/lib:{rt}/lib/runtime_libs'
+    return _fmt_unit(f'Description=SparkPipe Unified Weight Daemon (TP4 RoCEv2 Mesh rank {rank_index})\nAfter=network-online.target spark-gpu-clock-cap.service', user, ld_path, f'LimitMEMLOCK=infinity\nLimitNOFILE=1048576\nExecStartPre=/bin/rm -rf /tmp/spark_weightd.sock /tmp/weightd-mesh\nExecStartPre=/bin/mkdir -p /tmp/weightd-mesh\nExecStart={rt}/bin/sparkpipe_weightd --socket /tmp/spark_weightd.sock --device-bytes-max {device_bytes_max} --kv-reserve-bytes {kv_reserve_bytes} --mesh-rank {rank_index} --mesh-rank-mask 0xf --mesh-interface {roce_interface} --mesh-sgid-index 3 --mesh-traffic-class 0\n')
 
 def render_residentd_systemd_unit(user, lane_name, rank_index, runtime_dir_name='sparkpipe-runtime-1214'):
     lr = f'/home/{user}/tp4-lanes/{lane_name}/root'
-    return _fmt_unit(f'Description=SparkPipe TP4 {lane_name} Residentd (rank {rank_index})\nAfter=sparkpipe-weightd.service\nRequires=sparkpipe-weightd.service', user, runtime_dir_name, f'LimitMEMLOCK=infinity\nLimitNOFILE=1048576\nWorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_residentd --deployment deployment.json --rank-index {rank_index}\n')
+    return _fmt_unit(f'Description=SparkPipe TP4 {lane_name} Residentd (rank {rank_index})\nAfter=sparkpipe-weightd.service\nRequires=sparkpipe-weightd.service', user, f'{lr}/lib:{lr}/lib/runtime_libs', f'LimitMEMLOCK=infinity\nLimitNOFILE=1048576\nWorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_residentd --deployment deployment.json --rank-index {rank_index}\n')
 
 def render_api_systemd_unit(user, lane_name, api_port, runtime_dir_name='sparkpipe-runtime-1214'):
     lr = f'/home/{user}/tp4-lanes/{lane_name}/root'
-    return _fmt_unit(f'Description=SparkPipe TP4 {lane_name} API (:{api_port})\nAfter=sparkpipe-tp4-{lane_name}-residentd.service\nWants=sparkpipe-tp4-{lane_name}-residentd.service', user, runtime_dir_name, f'WorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_api --deployment deployment.json --runtime-root . --port {api_port}\n')
+    return _fmt_unit(f'Description=SparkPipe TP4 {lane_name} API (:{api_port})\nAfter=sparkpipe-tp4-{lane_name}-residentd.service\nWants=sparkpipe-tp4-{lane_name}-residentd.service', user, f'{lr}/lib:{lr}/lib/runtime_libs', f'WorkingDirectory={lr}\nExecStart={lr}/bin/sparkpipe_model_api --deployment deployment.json --runtime-root . --port {api_port}\n')
 
 def render_rank_adapter_config(user, rank_index, pack_dir_name='dsv41flash-1214.mxfp4.tp4', pack_base_dir=''):
     base = pack_base_dir or f'/home/{user}/sparkdata/{pack_dir_name}'
@@ -148,54 +156,123 @@ def render_tp4_deployment(spec):
         nodes.append({'rank_index': rank.rank_index, 'stage_index': rank.rank_index, 'runtime_root': lane_root, 'node_target': DSV41_NODE_TARGET, 'transport_host': rank.roce_ip, 'adapter_configuration_path': 'config/adapter.json', 'kv_backing_directory': f'{lane_root}/kvcache', 'kv_partition': '/', 'kv_backing_maximum_bytes': 34359738368, 'kv_snapshot_directory': f'{lane_root}/kvsnapshot', 'control_endpoint': {'kind': 'tcp', 'host': rank.roce_ip, 'port': rank.control_port}})
     return {'schema_version': 2, 'eos_token_ids': [1], 'coordinator_rank_index': 0, 'adapter': {'shared_object_path': 'lib/libdsv41_flash_tp4_serving_adapter.so'}, 'driver': {'shared_object_path': 'lib/libdsv41_flash_tp4_serving_adapter.so', 'program_name': 'dsv41_flash'}, 'transport': {'shared_object_path': 'lib/hidden_transport.so', 'mode': 'host-rdma', 'control_port_base': spec.control_port_base}, 'weightd': {'socket_path': '/tmp/spark_weightd.sock'}, 'runtime_limits': {'max_inflight_submissions': 8, 'max_active_sequences': 8, 'max_input_rows': 16384, 'resident_sequence_capacity': 8, 'kv_logical_page_capacity': 8192, 'kv_physical_page_capacity': 1024, 'output_vocabulary': DSV41_VOCAB_SIZE}, 'tokenizer': {'path': 'tokenizer/tokenizer.compiled', 'vocabulary_size': DSV41_VOCAB_SIZE, 'sha256': DSV41_TOKENIZER_SHA256}, 'chat_template': _dsv41_chat_template(), 'draft_server': {'host': spec.draft_host, 'port': spec.draft_port, 'target_model': 'deepseek-v4.1-flash', 'depth': spec.draft_depth, 'wait_ms': spec.draft_wait_ms, 'min_confidence': spec.draft_min_confidence}, 'nodes': nodes}
 
+_RENAME_SEQ = 0
+
+def _next_tmp_tag():
+    global _RENAME_SEQ
+    _RENAME_SEQ += 1
+    return f'{os.getpid()}.{_RENAME_SEQ}'
+
+def _try_linux_rename_exchange(src_dir, dst_dir):
+    nr = {'x86_64': 316, 'aarch64': 276, 'arm64': 276}.get(platform.machine(), 0)
+    if not sys.platform.startswith('linux') or not nr:
+        return False
+    try:
+        fn = ctypes.CDLL(None, use_errno=True).syscall
+        fn.argtypes = (ctypes.c_long, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        fn.restype = ctypes.c_long
+        return fn(nr, -100, os.fsencode(src_dir), -100, os.fsencode(dst_dir), 2) == 0
+    except OSError:
+        return False
+
+def _atomic_swap_dir(stage_dir, target_dir):
+    if target_dir.is_symlink():
+        raise RuntimeBundleError(f'refusing symlink target directory: {target_dir}')
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    if not target_dir.exists():
+        os.replace(stage_dir, target_dir)
+        return
+    if not target_dir.is_dir():
+        raise RuntimeBundleError(f'cannot swap onto non-directory: {target_dir}')
+    if _try_linux_rename_exchange(stage_dir, target_dir):
+        shutil.rmtree(stage_dir)
+        return
+    bak = target_dir.parent / f'.{target_dir.name}.bak.{_next_tmp_tag()}'
+    shutil.rmtree(bak, ignore_errors=True)
+    os.replace(target_dir, bak)
+    try:
+        os.replace(stage_dir, target_dir)
+    except Exception:
+        if not target_dir.exists() and bak.exists():
+            os.replace(bak, target_dir)
+        raise
+    shutil.rmtree(bak)
+
 def _copy_runtime_entry(src, dst):
     if not src.exists():
         return
-    if src.is_dir():
-        shutil.copytree(src, dst, dirs_exist_ok=True)
-        return
+    if src.is_symlink():
+        raise RuntimeBundleError(f'refusing symlink runtime entry: {src}')
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dst.parent / f'.{dst.name}.tmp.{os.getpid()}'
-    shutil.copy2(src, tmp_path)
-    os.replace(tmp_path, dst)
+    if src.is_dir():
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst, symlinks=False)
+        return
+    tmp = dst.parent / f'.{dst.name}.tmp.{_next_tmp_tag()}'
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
 
 def _atomic_write_json(path, payload):
-    tmp_path = path.parent / f'.{path.name}.tmp.{os.getpid()}'
-    tmp_path.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
-    os.replace(tmp_path, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f'.{path.name}.tmp.{_next_tmp_tag()}'
+    tmp.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+    os.replace(tmp, path)
 
-def _sync_tokenizer_file(pack_base, lane_root):
+def _sync_tokenizer_file(pack_base, stage_root, live_root=None):
     pack_tok = pack_base / 'tokenizer' / 'tokenizer.compiled'
-    lane_tok = lane_root / 'tokenizer' / 'tokenizer.compiled'
-    if not pack_tok.is_file() and lane_tok.is_file():
-        pack_tok.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(lane_tok, pack_tok)
+    prev_tok = (live_root or stage_root) / 'tokenizer' / 'tokenizer.compiled'
+    if not pack_tok.is_file() and prev_tok.is_file() and not prev_tok.is_symlink():
+        _copy_runtime_entry(prev_tok, pack_tok)
     if pack_tok.is_file():
-        _copy_runtime_entry(pack_tok, lane_tok)
+        _copy_runtime_entry(pack_tok, stage_root / 'tokenizer' / 'tokenizer.compiled')
+
+def _preserve_state_subdirs(live_root, stage_root):
+    if not live_root.is_dir() or live_root.is_symlink():
+        return
+    for sub in ('kvcache', 'kvsnapshot', 'logs'):
+        src_sub = live_root / sub
+        if not src_sub.is_dir() or src_sub.is_symlink():
+            continue
+        for p in src_sub.rglob('*'):
+            if p.is_symlink():
+                raise RuntimeBundleError(f'refusing symlink in state dir: {p}')
+            dst = stage_root / sub / p.relative_to(src_sub)
+            if p.is_dir():
+                dst.mkdir(parents=True, exist_ok=True)
+            elif p.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(p, dst)
+                except OSError:
+                    shutil.copy2(p, dst)
 
 def materialize_lane_root(user_home, spec, rank_index, expected_commit=''):
     home = user_home.resolve()
     rt_root = home / spec.runtime_dir_name
-    bundle_info = validate_runtime_bundle(rt_root, expected_commit=expected_commit)
+    info = validate_runtime_bundle(rt_root, expected_commit=expected_commit)
     pack_base = home / 'sparkdata' / spec.pack_dir_name
     validate_local_nvme_pack_path(str(pack_base / 'packs' / f'rank{rank_index}.spstage'))
-    lane_root = home / 'tp4-lanes' / spec.lane_name / 'root'
-    for sub in ('bin', 'lib', 'config', 'tokenizer', 'kvcache', 'kvsnapshot', 'logs'):
-        (lane_root / sub).mkdir(parents=True, exist_ok=True)
-    for bin_name in ('sparkpipe_weightd', 'weightd_warm', 'sparkpipe_model_residentd', 'sparkpipe_model_api', 'sparkpipe_tokenize_prompt'):
-        _copy_runtime_entry(rt_root / 'bin' / bin_name, lane_root / 'bin' / bin_name)
-    _copy_runtime_entry(rt_root / 'lib' / 'runtime_libs', lane_root / 'bin' / 'runtime_libs')
-    for lib_name in ('hidden_transport.so', 'libdsv41_flash_tp4_serving_adapter.so', 'runtime_libs'):
-        _copy_runtime_entry(rt_root / 'lib' / lib_name, lane_root / 'lib' / lib_name)
-    _copy_runtime_entry(rt_root / 'lib' / 'runtime_libs' / 'libsparkpipe_device_nvrm.so', lane_root / 'lib' / 'libsparkpipe_device_nvrm.so')
-    kernels_dir = rt_root / 'lib' / 'libdsv41_flash_tp4_serving_adapter.so.kernels'
-    if kernels_dir.exists():
-        _copy_runtime_entry(kernels_dir, lane_root / 'lib' / kernels_dir.name)
-    _sync_tokenizer_file(pack_base, lane_root)
-    rank_user = next((r.user for r in spec.ranks if r.rank_index == rank_index))
-    _atomic_write_json(lane_root / 'deployment.json', render_tp4_deployment(spec))
-    _atomic_write_json(lane_root / 'config' / 'adapter.json', render_rank_adapter_config(rank_user, rank_index, pack_dir_name=spec.pack_dir_name, pack_base_dir=str(pack_base)))
-    return {'lane_root': str(lane_root), 'rank_index': rank_index, 'source_commit': bundle_info['source_commit']}
+    lane_dir = home / 'tp4-lanes' / spec.lane_name
+    lane_root = lane_dir / 'root'
+    stage_root = lane_dir / f'.root.stage.{_next_tmp_tag()}'
+    shutil.rmtree(stage_root, ignore_errors=True)
+    try:
+        for sub in ('bin', 'lib', 'config', 'tokenizer', 'kvcache', 'kvsnapshot', 'logs'):
+            (stage_root / sub).mkdir(parents=True, exist_ok=True)
+        for rel in (*REQUIRED_RUNTIME_BINARIES, 'lib/hidden_transport.so', 'lib/libdsv41_flash_tp4_serving_adapter.so', 'lib/runtime_libs'):
+            _copy_runtime_entry(rt_root / rel, stage_root / rel)
+        _copy_runtime_entry(rt_root / 'lib/runtime_libs', stage_root / 'bin/runtime_libs')
+        _copy_runtime_entry(rt_root / 'lib/runtime_libs/libsparkpipe_device_nvrm.so', stage_root / 'lib/libsparkpipe_device_nvrm.so')
+        _copy_runtime_entry(rt_root / 'lib/libdsv41_flash_tp4_serving_adapter.so.kernels', stage_root / 'lib/libdsv41_flash_tp4_serving_adapter.so.kernels')
+        _sync_tokenizer_file(pack_base, stage_root, lane_root)
+        _preserve_state_subdirs(lane_root, stage_root)
+        r_user = next((r.user for r in spec.ranks if r.rank_index == rank_index))
+        _atomic_write_json(stage_root / 'deployment.json', render_tp4_deployment(spec))
+        _atomic_write_json(stage_root / 'config/adapter.json', render_rank_adapter_config(r_user, rank_index, spec.pack_dir_name, str(pack_base)))
+        _atomic_swap_dir(stage_root, lane_root)
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+    return {'lane_root': str(lane_root), 'rank_index': rank_index, 'source_commit': info['source_commit']}
 
 def _mk_rep(sfx, api, hub, cbase, pbase, rows):
     ranks = tuple((Tp4RankHost(i, r[0], r[1], f'10.10.205.{r[2]}', pbase + i, len(r) > 3) for i, r in enumerate(rows)))
@@ -247,13 +324,13 @@ def _all_known_replica_specs():
 
 def _cli_main(argv):
     parser = argparse.ArgumentParser(description='DeepSeek-V4.1-Flash-1214 TP4 rollout planner')
-    parser.add_argument('--validate-bundle', default='', help='Validate runtime-1214 root')
-    parser.add_argument('--expected-commit', default='', help='Expected SOURCE_COMMIT')
-    parser.add_argument('--materialize-lane', default='', help='Lane name to materialize')
-    parser.add_argument('--user-home', default='', help='Spark user home directory')
-    parser.add_argument('--rank-index', type=int, default=-1, help='TP4 rank index (0..3)')
-    parser.add_argument('--update-router-json', default='', help='Path to fleet2.json to update')
-    parser.add_argument('--include-replica-a', action='store_true', help='Include dsv41_flash_a')
+    parser.add_argument('--validate-bundle', default='')
+    parser.add_argument('--expected-commit', default='')
+    parser.add_argument('--materialize-lane', default='')
+    parser.add_argument('--user-home', default='')
+    parser.add_argument('--rank-index', type=int, default=-1)
+    parser.add_argument('--update-router-json', default='')
+    parser.add_argument('--include-replica-a', action='store_true')
     args = parser.parse_args(list(argv))
     specs = canonical_four_replica_specs(include_replica_a=args.include_replica_a)
     try:

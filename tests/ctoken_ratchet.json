@@ -279,15 +279,6 @@
       "max_line_chars": 357,
       "packed_lines": 214
     },
-    "model-families/beam/device/beam_device_stage.c": {
-      "tokens": 2556,
-      "lines": 200,
-      "max_func_tokens": 492,
-      "max_func_lines": 29,
-      "long_lines": 0,
-      "max_line_chars": 113,
-      "packed_lines": 0
-    },
     "model-families/beam/source/beam_stage.h": {
       "tokens": 7837,
       "lines": 614,
@@ -368,15 +359,6 @@
       "long_lines": 97,
       "max_line_chars": 388,
       "packed_lines": 12
-    },
-    "model-families/ernie55/device/ernie55_device_stage.c": {
-      "tokens": 5260,
-      "lines": 304,
-      "max_func_tokens": 1047,
-      "max_func_lines": 42,
-      "long_lines": 0,
-      "max_line_chars": 115,
-      "packed_lines": 0
     },
     "model-families/ernie55/source/ernie55_stage.h": {
       "tokens": 12016,
@@ -468,24 +450,6 @@
       "max_line_chars": 702,
       "packed_lines": 148
     },
-    "model-families/hy4/device/hy4_device_stage.c": {
-      "tokens": 4328,
-      "lines": 285,
-      "max_func_tokens": 587,
-      "max_func_lines": 38,
-      "long_lines": 0,
-      "max_line_chars": 115,
-      "packed_lines": 0
-    },
-    "model-families/hy4/device/hy4_flash_device_stage.c": {
-      "tokens": 3249,
-      "lines": 226,
-      "max_func_tokens": 757,
-      "max_func_lines": 39,
-      "long_lines": 0,
-      "max_line_chars": 115,
-      "packed_lines": 0
-    },
     "model-families/hy4/source/hy4_stage.h": {
       "tokens": 15907,
       "lines": 971,
@@ -494,15 +458,6 @@
       "long_lines": 224,
       "max_line_chars": 459,
       "packed_lines": 22
-    },
-    "model-families/inkling2/device/inkling2_device_stage.c": {
-      "tokens": 3446,
-      "lines": 260,
-      "max_func_tokens": 618,
-      "max_func_lines": 35,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
     },
     "model-families/inkling2/source/inkling2_stage.h": {
       "tokens": 10995,
@@ -566,15 +521,6 @@
       "long_lines": 70,
       "max_line_chars": 209,
       "packed_lines": 37
-    },
-    "model-families/k3/source/k3_weight_binds.h": {
-      "tokens": 906,
-      "lines": 110,
-      "max_func_tokens": 511,
-      "max_func_lines": 49,
-      "long_lines": 2,
-      "max_line_chars": 128,
-      "packed_lines": 0
     },
     "model-families/k3/source/layer.h": {
       "tokens": 20275,
@@ -648,15 +594,6 @@
       "max_line_chars": 459,
       "packed_lines": 5
     },
-    "model-families/minimax_m3/device/minimax_m3_device_stage.c": {
-      "tokens": 3342,
-      "lines": 244,
-      "max_func_tokens": 752,
-      "max_func_lines": 39,
-      "long_lines": 0,
-      "max_line_chars": 115,
-      "packed_lines": 0
-    },
     "model-families/minimax_m3/source/minimax_m3_stage.h": {
       "tokens": 5935,
       "lines": 501,
@@ -684,15 +621,6 @@
       "max_line_chars": 430,
       "packed_lines": 5
     },
-    "model-families/motif/device/motif_device_stage.c": {
-      "tokens": 3435,
-      "lines": 224,
-      "max_func_tokens": 514,
-      "max_func_lines": 22,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
-    },
     "model-families/motif/source/motif_stage.h": {
       "tokens": 7953,
       "lines": 513,
@@ -701,15 +629,6 @@
       "long_lines": 105,
       "max_line_chars": 520,
       "packed_lines": 4
-    },
-    "model-families/muse_spark/device/muse_spark_device_stage.c": {
-      "tokens": 3599,
-      "lines": 245,
-      "max_func_tokens": 597,
-      "max_func_lines": 29,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
     },
     "model-families/muse_spark/source/muse_spark_stage.h": {
       "tokens": 7077,
@@ -756,15 +675,6 @@
       "max_line_chars": 440,
       "packed_lines": 56
     },
-    "model-families/raon1/device/raon1_device_stage.c": {
-      "tokens": 4138,
-      "lines": 298,
-      "max_func_tokens": 706,
-      "max_func_lines": 47,
-      "long_lines": 0,
-      "max_line_chars": 117,
-      "packed_lines": 0
-    },
     "model-families/raon1/source/raon1_stage.h": {
       "tokens": 10422,
       "lines": 693,
@@ -773,15 +683,6 @@
       "long_lines": 94,
       "max_line_chars": 279,
       "packed_lines": 6
-    },
-    "model-families/step5/device/step5_device_stage.c": {
-      "tokens": 3773,
-      "lines": 268,
-      "max_func_tokens": 731,
-      "max_func_lines": 37,
-      "long_lines": 0,
-      "max_line_chars": 116,
-      "packed_lines": 0
     },
     "model-families/step5/source/step5_stage.h": {
       "tokens": 10543,

@@ -292,7 +292,7 @@ typedef struct SparkSha256FilePipeline {
     int32_t end_of_file, failure;
 } SparkSha256FilePipeline;
 
-static size_t pread_pipe_slot(SparkSha256FilePipeline *pipe, uint64_t fill_idx)
+static size_t pread_pipe_slot(SparkSha256FilePipeline *pipe, uint64_t fill_idx, int32_t *eof, int32_t *fail)
 {
     uint8_t *dst = pipe->buffers[fill_idx % SPARK_SHA256_PIPE_BUFFERS];
     uint64_t base_off = fill_idx * (uint64_t)SPARK_SHA256_PIPE_BUF_BYTES;
@@ -308,9 +308,9 @@ static size_t pread_pipe_slot(SparkSha256FilePipeline *pipe, uint64_t fill_idx)
         }
         if (chunk < 0 && errno == EINTR) continue;
         if (chunk < 0) {
-            pipe->failure = 1;
+            *fail = 1;
         } else
-            pipe->end_of_file = 1;
+            *eof = 1;
         break;
     }
     return read_bytes;
@@ -323,6 +323,7 @@ static void *pipe_reader_main(void *argument)
 
     for (;;) {
         size_t got;
+        int32_t eof = 0, fail = 0;
         pthread_mutex_lock(&pipe->mutex);
         while (pipe->failure == 0 &&
                fill_idx >= pipe->hashed_count + SPARK_SHA256_PIPE_BUFFERS) {
@@ -330,13 +331,15 @@ static void *pipe_reader_main(void *argument)
         }
         pthread_mutex_unlock(&pipe->mutex);
         if (pipe->failure != 0) break;
-        got = pread_pipe_slot(pipe, fill_idx);
+        got = pread_pipe_slot(pipe, fill_idx, &eof, &fail);
         pthread_mutex_lock(&pipe->mutex);
         pipe->buffer_bytes[fill_idx % SPARK_SHA256_PIPE_BUFFERS] = got;
         pipe->filled_count = fill_idx + 1u;
+        pipe->end_of_file |= eof;
+        pipe->failure |= fail;
         pthread_cond_broadcast(&pipe->progress);
         pthread_mutex_unlock(&pipe->mutex);
-        if (pipe->end_of_file != 0 || pipe->failure != 0) break;
+        if (eof != 0 || fail != 0) break;
         fill_idx++;
     }
     return 0;
@@ -376,7 +379,7 @@ static void read_pipe_sync(SparkSha256FilePipeline *pipe, SparkSha256Context *ct
 {
     uint64_t slot = 0u;
     while (pipe->end_of_file == 0 && pipe->failure == 0) {
-        size_t got = pread_pipe_slot(pipe, slot);
+        size_t got = pread_pipe_slot(pipe, slot, &pipe->end_of_file, &pipe->failure);
         if (got > 0u) SparkSha256Update(ctx, pipe->buffers[slot % SPARK_SHA256_PIPE_BUFFERS], got);
         slot++;
     }

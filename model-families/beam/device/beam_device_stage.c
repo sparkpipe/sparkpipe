@@ -111,54 +111,64 @@ static SparkStatus BeamAfterReserve(void *raw, const SparkStageRunnerModelOpen *
 	return SPARK_STATUS_OK;
 }
 
+typedef struct BeamExpertSpec
+{
+	const char *name;
+	uint64_t rows;
+	uint64_t cols;
+	SparkDeviceExpertMatrix *matrix;
+} BeamExpertSpec;
+
 static SparkStatus BeamBindExpert(BeamState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t i,
-	const char *name,
-	uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *matrix)
+	BeamExpertSpec spec)
 {
 	const SdsExpertReq req = {
-		&state->base.stage, weights, i, name, rows, cols,
+		&state->base.stage, weights, i, spec.name, spec.rows, spec.cols,
 		state->local_experts, kTopK, BM_FP8_BLOCK, state->is_fp8
 	};
-	return SdsBindRoutedExpert(&req, matrix);
+	return SdsBindRoutedExpert(&req, spec.matrix);
+}
+
+static SparkStatus BeamBindLayer(BeamState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t i)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	BeamLayer *l = &state->layers[i];
+	const uint32_t lh = kHeads / state->tp_degree;
+	const uint64_t hb = (uint64_t)kHidden * sizeof(float);
+	const SparkDeviceAttentionShape *attn = SparkBeamIsFullAttn(i) != 0u ? &state->full : &state->sliding;
+	const SdsTensorSpec norms[] = {
+		{ "input_norm", "f32", hb, &l->input_norm },
+		{ "post_attn_norm", "f32", hb, &l->post_attn_norm },
+		{ "pre_ffn_norm", "f32", hb, &l->pre_ffn_norm },
+		{ "post_ffn_norm", "f32", hb, &l->post_ffn_norm },
+		{ "attn_gate_bias", "f32", (uint64_t)lh * 4u, &l->attention.gate_bias }
+	};
+	SparkStatus status = SdsBindLayerTensors(s, weights, i, norms, 5u);
+	SPARK_TRY(status, SparkDeviceAttentionBind(s, weights, i, attn, &l->attention));
+	if ( i < kDenseLayers )
+		return status == SPARK_STATUS_OK ? SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn) : status;
+	if ( status == SPARK_STATUS_OK &&
+	     SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16",
+		(uint64_t)kExperts * kHidden * 2u, &l->router) != SPARK_STATUS_OK )
+	{
+		l->router_f32 = 1u;
+		status = SparkDeviceStageLayerTensor(s, weights, i, "router", "f32",
+			(uint64_t)kExperts * kHidden * sizeof(float), &l->router);
+	}
+	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
+		(uint64_t)kExperts * sizeof(float), &l->router_bias));
+	SPARK_TRY(status, BeamBindExpert(state, weights, i, (BeamExpertSpec){ "moe_w1", kMoeInter, kHidden, &l->gate }));
+	SPARK_TRY(status, BeamBindExpert(state, weights, i, (BeamExpertSpec){ "moe_w3", kMoeInter, kHidden, &l->up }));
+	SPARK_TRY(status, BeamBindExpert(state, weights, i, (BeamExpertSpec){ "moe_w2", kHidden, kMoeInter, &l->down }));
+	return status;
 }
 
 static SparkStatus BeamBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights)
 {
 	BeamState *state = (BeamState *)raw;
-	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t lh = kHeads / state->tp_degree;
 	SparkStatus status = SPARK_STATUS_OK;
 	for ( uint32_t i = 0u; i < BM_LAYERS && status == SPARK_STATUS_OK; i++ )
-	{
-		BeamLayer *l = &state->layers[i];
-		const SparkDeviceAttentionShape *attn = SparkBeamIsFullAttn(i) != 0u ? &state->full : &state->sliding;
-		status = SparkDeviceStageLayerTensor(s, weights, i, "input_norm", "f32", (uint64_t)kHidden * sizeof(float),
-			&l->input_norm);
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "post_attn_norm", "f32",
-			(uint64_t)kHidden * sizeof(float), &l->post_attn_norm));
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "pre_ffn_norm", "f32",
-			(uint64_t)kHidden * sizeof(float), &l->pre_ffn_norm));
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "post_ffn_norm", "f32",
-			(uint64_t)kHidden * sizeof(float), &l->post_ffn_norm));
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "attn_gate_bias", "f32", (uint64_t)lh * 4u,
-			&l->attention.gate_bias));
-		SPARK_TRY(status, SparkDeviceAttentionBind(s, weights, i, attn, &l->attention));
-		if ( i < kDenseLayers ) { SPARK_TRY(status, SparkDeviceFfnBind(s, weights, i, state->dense_rows, &l->ffn));
-			continue;
-		}
-		if ( SparkDeviceStageLayerTensor(s, weights, i, "router", "bf16", (uint64_t)kExperts * kHidden * 2u,
-			&l->router) != SPARK_STATUS_OK )
-		{
-			l->router_f32 = 1u;
-			SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router", "f32",
-				(uint64_t)kExperts * kHidden * sizeof(float), &l->router));
-		}
-		SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
-			(uint64_t)kExperts * sizeof(float), &l->router_bias));
-		SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w1", kMoeInter, kHidden, &l->gate));
-		SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w3", kMoeInter, kHidden, &l->up));
-		SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w2", kHidden, kMoeInter, &l->down));
-	}
+		status = BeamBindLayer(state, weights, i);
 	return status;
 }
 

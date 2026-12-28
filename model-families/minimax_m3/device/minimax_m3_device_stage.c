@@ -102,90 +102,116 @@ static SparkStatus Mm3AfterReserve(void *raw, const SparkStageRunnerModelOpen *r
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus Mm3BindNvfp4(Mm3State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	const char *name,
-	uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
+typedef struct Mm3ExpertSpec
 {
-	const SdsNvfp4Req req = { &state->base.stage, w, i, name, "nvfp4", "u8", rows, cols, state->local_experts,
-		kTopK };
-	return SdsBindNvfp4Expert(&req, m);
+	const char *name;
+	uint64_t rows;
+	uint64_t cols;
+	SparkDeviceExpertMatrix *m;
+} Mm3ExpertSpec;
+
+typedef struct Mm3MlpW
+{
+	const SparkDeviceWeight *g;
+	const SparkDeviceWeight *u;
+	const SparkDeviceWeight *d;
+} Mm3MlpW;
+
+static SparkStatus Mm3BindNvfp4(Mm3State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
+	Mm3ExpertSpec spec)
+{
+	const SdsNvfp4Req req = {
+		&state->base.stage, w, i, spec.name, "nvfp4", "u8",
+		spec.rows, spec.cols, state->local_experts, kTopK
+	};
+	return SdsBindNvfp4Expert(&req, spec.m);
+}
+
+static SparkStatus Mm3BindLayerFfn(Mm3State *state, const SparkStageRunnerDeviceWeights *w,
+	uint32_t i, Mm3Layer *l)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	if ( i < MM3_DENSE_LAYERS )
+	{
+		const SdsWeightSpec dw[] = {
+			{ "dense_gate", state->dense_rows, kHidden, &l->dense_gate },
+			{ "dense_up", state->dense_rows, kHidden, &l->dense_up },
+			{ "dense_down", kHidden, state->dense_rows, &l->dense_down }
+		};
+		return SdsBindLayerWeights(s, w, i, dw, 3u);
+	}
+	const SdsWeightSpec sw[] = {
+		{ "shared_gate", state->shared_rows, kHidden, &l->shared_gate },
+		{ "shared_up", state->shared_rows, kHidden, &l->shared_up },
+		{ "shared_down", kHidden, state->shared_rows, &l->shared_down }
+	};
+	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, "router", "f32",
+		(uint64_t)kExperts * kHidden * sizeof(float), &l->router);
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32",
+		(uint64_t)kExperts * sizeof(float), &l->router_bias));
+	SPARK_TRY(st, SdsBindLayerWeights(s, w, i, sw, 3u));
+	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, (Mm3ExpertSpec){ "w1", kMoeInter, kHidden, &l->w1 }));
+	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, (Mm3ExpertSpec){ "w3", kMoeInter, kHidden, &l->w3 }));
+	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, (Mm3ExpertSpec){ "w2", kHidden, kMoeInter, &l->w2 }));
+	return st;
+}
+
+static SparkStatus Mm3BindLayer(Mm3State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	Mm3Layer *l = &state->layers[i];
+	const uint32_t qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim;
+	const uint32_t iqw = state->local_idx_heads * kIdxDim;
+	const SdsTensorSpec ts[] = {
+		{ "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm },
+		{ "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm },
+		{ "q_norm", "bf16", (uint64_t)kHeadDim * 2u, &l->q_norm },
+		{ "k_norm", "bf16", (uint64_t)kHeadDim * 2u, &l->k_norm },
+		{ "index_q_norm", "bf16", (uint64_t)kIdxDim * 2u, &l->idx_q_norm },
+		{ "index_k_norm", "bf16", (uint64_t)kIdxDim * 2u, &l->idx_k_norm }
+	};
+	const SdsWeightSpec ws[] = {
+		{ "q", qw, kHidden, &l->q }, { "k", kvw, kHidden, &l->k },
+		{ "v", kvw, kHidden, &l->v }, { "o", kHidden, qw, &l->o },
+		{ "index_q", iqw, kHidden, &l->idx_q }, { "index_k", kIdxDim, kHidden, &l->idx_k }
+	};
+	SparkStatus st = SdsBindLayerTensors(s, w, i, ts, 6u);
+	SPARK_TRY(st, SdsBindLayerWeights(s, w, i, ws, 6u));
+	return st == SPARK_STATUS_OK ? Mm3BindLayerFfn(state, w, i, l) : st;
 }
 
 static SparkStatus Mm3BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	Mm3State *state = (Mm3State *)raw;
 	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim,
-		iqw = state->local_idx_heads * kIdxDim;
 	SparkStatus st = SparkDeviceStageTensor(s, w, "head_norm", "bf16", (uint64_t)kHidden * 2u, &state->head_norm);
 	for ( uint32_t i = 0u; i < MM3_LAYERS && st == SPARK_STATUS_OK; i++ )
-	{
-		Mm3Layer *l = &state->layers[i];
-		st = SparkDeviceStageLayerTensor(s, w, i, "input_norm", "bf16", (uint64_t)kHidden * 2u, &l->input_norm);
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "q_norm", "bf16", (uint64_t)kHeadDim * 2u, &l->q_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "k_norm", "bf16", (uint64_t)kHeadDim * 2u, &l->k_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "index_q_norm", "bf16", (uint64_t)kIdxDim * 2u,
-			&l->idx_q_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "index_k_norm", "bf16", (uint64_t)kIdxDim * 2u,
-			&l->idx_k_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "q", qw, kHidden, &l->q));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "k", kvw, kHidden, &l->k));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "v", kvw, kHidden, &l->v));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "o", kHidden, qw, &l->o));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "index_q", iqw, kHidden, &l->idx_q));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "index_k", kIdxDim, kHidden, &l->idx_k));
-		if ( i < MM3_DENSE_LAYERS )
-		{
-			SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "dense_gate", state->dense_rows, kHidden, &l->dense_gate));
-			SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "dense_up", state->dense_rows, kHidden, &l->dense_up));
-			SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "dense_down", kHidden, state->dense_rows, &l->dense_down));
-			continue;
-		}
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router", "f32", (uint64_t)kExperts * kHidden * sizeof(float),
-			&l->router));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32", (uint64_t)kExperts * sizeof(float),
-			&l->router_bias));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "shared_gate", state->shared_rows, kHidden, &l->shared_gate));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "shared_up", state->shared_rows, kHidden, &l->shared_up));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "shared_down", kHidden, state->shared_rows, &l->shared_down));
-		SPARK_TRY(st, Mm3BindNvfp4(state, w, i, "w1", kMoeInter, kHidden, &l->w1));
-		SPARK_TRY(st, Mm3BindNvfp4(state, w, i, "w3", kMoeInter, kHidden, &l->w3));
-		SPARK_TRY(st, Mm3BindNvfp4(state, w, i, "w2", kHidden, kMoeInter, &l->w2));
-	}
+		st = Mm3BindLayer(state, w, i);
 	return st;
 }
 
-static SparkStatus Mm3SplitMlp(Mm3State *state, const SparkDeviceFrame *frame, const SparkDeviceWeight *g,
-	const SparkDeviceWeight *u,
-	const SparkDeviceWeight *d, uint32_t inter, SparkTensor out)
+static SparkStatus Mm3SplitMlp(Mm3State *state, const SparkDeviceFrame *frame, Mm3MlpW w,
+	uint32_t inter, SparkTensor out)
 {
 	const SdsSplitMlpPlan plan = {
 		&state->base.stage, frame, state->normed, state->gate_buf,
 		state->act_buf, out, kHidden, inter, SPARK_GATED_SILU, 0.0f
 	};
-	return SdsSplitMlpWeight(&plan, g, u, d);
+	return SdsSplitMlpWeight(&plan, w.g, w.u, w.d);
 }
 
-static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l, uint32_t i)
+static SparkStatus Mm3AttnProj(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l)
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows, qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim;
-	SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame->t, i);
 	SparkHeadRopeParams qr = state->rope.query, kr = state->rope.key;
 	qr.rows = kr.rows = rows;
 	qr.input_stride = qr.output_stride = qw;
 	kr.input_stride = kr.output_stride = kvw;
 	qr.input_offset = kr.input_offset = qr.has_weight = kr.has_weight = 0u;
 	qr.plain = kr.plain = 1u;
-	const SparkNormParams qn = SparkDeviceStageNormParams(rows * state->local_heads, kHeadDim, kEps),
-		kn = SparkDeviceStageNormParams(rows * state->local_kv, kHeadDim, kEps);
-	const SparkKvParams kvp = SdsMakePagedKvParams(
-		rows, state->local_kv, kHeadDim, kvw, &paged);
-	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv,
-		.head_dimension = kHeadDim,
-		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .scale = 1.0f / sqrtf((float)kHeadDim), .row_exact = s->step_exact };
+	const SparkNormParams qn = SparkDeviceStageNormParams(rows * state->local_heads, kHeadDim, kEps);
+	const SparkNormParams kn = SparkDeviceStageNormParams(rows * state->local_kv, kHeadDim, kEps);
 	SparkStatus st = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->q, state->q_buf, qw, rows,
 		kHidden, qw);
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &l->k, state->k_buf, kvw, rows,
@@ -198,11 +224,25 @@ static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const
 		state->q_buf, &qr));
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->k_buf, state->k_buf, frame->t.positions,
 		state->k_buf, &kr));
+	return st;
+}
+
+static SparkStatus Mm3Attn(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l, uint32_t i)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t rows = frame->t.rows, qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim;
+	SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame->t, i);
+	const SparkKvParams kvp = SdsMakePagedKvParams(rows, state->local_kv, kHeadDim, kvw, &paged);
+	const SparkAttentionParams ap = {
+		.rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
+		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
+		.query_stride = qw, .output_stride = qw, .scale = 1.0f / sqrtf((float)kHeadDim), .row_exact = s->step_exact
+	};
+	SparkStatus st = Mm3AttnProj(state, frame, l);
 	paged.kv_heads = state->local_kv;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->k_buf, state->v_buf, &kvp));
 	SPARK_TRY(st, SparkOpsAttention(s->ops, frame->queue, &paged, state->q_buf, state->q_buf, 0, state->records,
-		state->attn_out,
-		&ap, frame->t.host_positions, frame->t.host_sequence_of_row));
+		state->attn_out, &ap, frame->t.host_positions, frame->t.host_sequence_of_row));
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, frame->queue, state->attn_out, qw, &l->o, state->partial, kHidden, rows,
 		qw, kHidden));
 	return st;
@@ -219,7 +259,8 @@ static SparkStatus Mm3Moe(Mm3State *state, const SparkDeviceFrame *frame, const 
 		kTopK, kMoeInter, state->tp_degree, 1u
 	};
 	SparkStatus st = SdsSigmoidMoeRoute(&req, &route);
-	SPARK_TRY(st, Mm3SplitMlp(state, frame, &l->shared_gate, &l->shared_up, &l->shared_down, state->shared_rows,
+	SPARK_TRY(st, Mm3SplitMlp(state, frame,
+		(Mm3MlpW){ &l->shared_gate, &l->shared_up, &l->shared_down }, state->shared_rows,
 		state->shared_out));
 	return SdsCombineSharedMoe(&req, state->shared_out, state->partial, &route, st);
 }
@@ -240,7 +281,8 @@ static SparkStatus Mm3Step(void *model, const SparkStageRunnerStep *step, SparkD
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
 		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, i < MM3_DENSE_LAYERS
-			? Mm3SplitMlp(state, &frame, &l->dense_gate, &l->dense_up, &l->dense_down, state->dense_rows, state->partial)
+			? Mm3SplitMlp(state, &frame, (Mm3MlpW){ &l->dense_gate, &l->dense_up, &l->dense_down },
+				state->dense_rows, state->partial)
 			: Mm3Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));

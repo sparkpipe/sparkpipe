@@ -125,16 +125,53 @@ static SparkStatus MotifDeviceAfterReserve(void *raw, const SparkStageRunnerMode
 	return SPARK_STATUS_OK;
 }
 
+typedef struct MotifOwnedSpec {
+	const char *prefix;
+	uint32_t rows;
+	SparkDeviceFfnWeights *ffn;
+	SparkTensor *poly;
+} MotifOwnedSpec;
+
+typedef struct MotifMlpReq {
+	const SparkDeviceFfnWeights *ffn;
+	SparkTensor poly;
+	uint32_t rows_out;
+	SparkTensor output;
+} MotifMlpReq;
+
 static SparkStatus MotifDeviceBindOwned(MotifDeviceState *state, const SparkStageRunnerDeviceWeights *weights,
-	uint32_t index, const char *prefix,
-	uint32_t rows, SparkDeviceFfnWeights *ffn, SparkTensor *poly) {
+	uint32_t index, MotifOwnedSpec spec) {
 	char gate_up[48], down[48], params[48];
-	snprintf(gate_up, sizeof(gate_up), "%s_gate_up", prefix);
-	snprintf(down, sizeof(down), "%s_down", prefix);
-	snprintf(params, sizeof(params), "%s_poly", prefix);
-	SparkStatus status = SparkDeviceFfnBindNamed(&state->base.stage, weights, index, gate_up, down, rows, ffn);
+	snprintf(gate_up, sizeof(gate_up), "%s_gate_up", spec.prefix);
+	snprintf(down, sizeof(down), "%s_down", spec.prefix);
+	snprintf(params, sizeof(params), "%s_poly", spec.prefix);
+	SparkStatus status = SparkDeviceFfnBindNamed(&state->base.stage, weights, index, gate_up, down, spec.rows, spec.ffn);
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(&state->base.stage, weights, index, params, "f32",
-		4u * sizeof(float), poly));
+		4u * sizeof(float), spec.poly));
+	return status;
+}
+
+static SparkStatus MotifDeviceBindRouted(MotifDeviceState *state, const SparkStageRunnerDeviceWeights *weights,
+	uint32_t index) {
+	SparkDeviceStage *s = &state->base.stage;
+	MotifDeviceLayer *layer = &state->layers[index];
+	const uint32_t le = MotifDeviceLocalExperts(state->tp);
+	layer->gate_up.codec = layer->down.codec = SPARK_WEIGHT_CODEC_BF16;
+	SparkStatus status = SparkDeviceStageLayerTensor(s, weights, index, "router_proj", "bf16",
+		(uint64_t)kExperts * kHidden * 2u, &layer->router);
+	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "expert_bias", "f32",
+		(uint64_t)kExperts * sizeof(float), &layer->expert_bias));
+	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "moe_w13", "bf16",
+		(uint64_t)le * 2u * kExpertRows * kHidden * 2u, &layer->gate_up.values));
+	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "moe_w2", "bf16",
+		(uint64_t)le * kHidden * kExpertRows * 2u, &layer->down.values));
+	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "moe_poly", "f32",
+		(uint64_t)le * 4u * sizeof(float), &layer->expert_poly));
+	if ( status == SPARK_STATUS_OK )
+		SparkDeviceStageNoteRouted(s, layer->gate_up.values.bytes + layer->down.values.bytes, le, kTopK);
+	if ( layer->owner != 0u )
+		SPARK_TRY(status, MotifDeviceBindOwned(state, weights, index,
+			(MotifOwnedSpec){ "shared", kExpertRows, &layer->shared, &layer->shared_poly }));
 	return status;
 }
 
@@ -142,7 +179,6 @@ static SparkStatus MotifDeviceBindLayer(MotifDeviceState *state, const SparkStag
 	uint32_t index) {
 	SparkDeviceStage *s = &state->base.stage;
 	MotifDeviceLayer *layer = &state->layers[index];
-	const uint32_t local_experts = MotifDeviceLocalExperts(state->tp);
 	layer->owner = index % state->tp == s->tp_rank;
 	SparkStatus status = SparkDeviceStageBindLayerHyper(s, weights, index, "hc_attn", "_", SPARK_HC_COMB_MIXES,
 		kResidual, 3u, &layer->hyper[MOTIF_ATTENTION_PART]);
@@ -154,25 +190,13 @@ static SparkStatus MotifDeviceBindLayer(MotifDeviceState *state, const SparkStag
 		&layer->norm[MOTIF_FFN_PART]));
 	SPARK_TRY(status, SparkDeviceLatentAttentionBind(s, weights, index,
 		MOTIF_LAYER_IS_WINDOW(index) ? &state->window_shape : &state->full_shape, &layer->attention));
-	if ( status == SPARK_STATUS_OK && !MOTIF_LAYER_IS_ROUTED(index) )
-		return layer->owner != 0u ? MotifDeviceBindOwned(state, weights, index, "ffn", kDenseRows, &layer->ffn,
-			&layer->ffn_poly) : SPARK_STATUS_OK;
-	layer->gate_up.codec = layer->down.codec = SPARK_WEIGHT_CODEC_BF16;
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "router_proj", "bf16",
-		(uint64_t)kExperts * kHidden * 2u, &layer->router));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "expert_bias", "f32",
-		(uint64_t)kExperts * sizeof(float), &layer->expert_bias));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "moe_w13", "bf16",
-		(uint64_t)local_experts * 2u * kExpertRows * kHidden * 2u, &layer->gate_up.values));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "moe_w2", "bf16",
-		(uint64_t)local_experts * kHidden * kExpertRows * 2u, &layer->down.values));
-	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, index, "moe_poly", "f32",
-		(uint64_t)local_experts * 4u * sizeof(float), &layer->expert_poly));
-	if ( status == SPARK_STATUS_OK ) SparkDeviceStageNoteRouted(s,
-		layer->gate_up.values.bytes + layer->down.values.bytes, local_experts, kTopK);
-	if ( layer->owner != 0u ) SPARK_TRY(status, MotifDeviceBindOwned(state, weights, index, "shared", kExpertRows,
-		&layer->shared, &layer->shared_poly));
-	return status;
+	if ( status != SPARK_STATUS_OK )
+		return status;
+	if ( !MOTIF_LAYER_IS_ROUTED(index) )
+		return layer->owner != 0u
+			? MotifDeviceBindOwned(state, weights, index, (MotifOwnedSpec){ "ffn", kDenseRows, &layer->ffn, &layer->ffn_poly })
+			: SPARK_STATUS_OK;
+	return MotifDeviceBindRouted(state, weights, index);
 }
 
 static SparkStatus MotifDeviceBindWeights(void *raw, const SparkStageRunnerDeviceWeights *weights) {
@@ -205,20 +229,21 @@ static SparkStatus MotifDeviceHyperPost(MotifDeviceState *state, const SparkDevi
 		frame->queue, &frame->t, state->streams, kResidual, index);
 }
 
-static SparkStatus MotifDeviceOwnedMlp(MotifDeviceState *state, const SparkDeviceFrame *frame,
-	const SparkDeviceFfnWeights *ffn, SparkTensor poly, uint32_t rows_out, SparkTensor output) {
+static SparkStatus MotifDeviceOwnedMlp(MotifDeviceState *state, const SparkDeviceFrame *frame, MotifMlpReq req) {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows;
-	const SparkPolyNormParams params = { .rows = rows, .width = rows_out, .input_stride = 2u * rows_out,
-		.output_stride = rows_out, .param_count = 1u,
+	const SparkPolyNormParams params = {
+		.rows = rows, .width = req.rows_out, .input_stride = 2u * req.rows_out,
+		.output_stride = req.rows_out, .param_count = 1u,
 		.clamp = SPARK_MOTIF_MODEL_HIDDEN_CLAMP, .bias_clamp = SPARK_MOTIF_MODEL_POLYNORM_ROUTED_BIAS_CLAMP,
-		.output_scale = SPARK_MOTIF_MODEL_POLYNORM_OUTPUT_SCALE, .epsilon = SPARK_MOTIF_MODEL_POLYNORM_EPSILON };
-	SparkStatus status = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &ffn->gate_up,
-		state->ffn_scratch.gate_up, 2u * rows_out, rows, kHidden, 2u * rows_out);
-	SPARK_TRY(status, SparkOpsPolyNormMul(s->ops, frame->queue, state->ffn_scratch.gate_up, poly, 0,
+		.output_scale = SPARK_MOTIF_MODEL_POLYNORM_OUTPUT_SCALE, .epsilon = SPARK_MOTIF_MODEL_POLYNORM_EPSILON
+	};
+	SparkStatus status = SparkDeviceLinearWeight(s, frame->queue, state->normed, kHidden, &req.ffn->gate_up,
+		state->ffn_scratch.gate_up, 2u * req.rows_out, rows, kHidden, 2u * req.rows_out);
+	SPARK_TRY(status, SparkOpsPolyNormMul(s->ops, frame->queue, state->ffn_scratch.gate_up, req.poly, 0,
 		state->ffn_scratch.act, &params));
-	SPARK_TRY(status, SparkDeviceLinearWeight(s, frame->queue, state->ffn_scratch.act, rows_out, &ffn->down, output,
-		kHidden, rows, rows_out, kHidden));
+	SPARK_TRY(status, SparkDeviceLinearWeight(s, frame->queue, state->ffn_scratch.act, req.rows_out, &req.ffn->down,
+		req.output, kHidden, rows, req.rows_out, kHidden));
 	return status;
 }
 
@@ -227,21 +252,54 @@ static SparkStatus MotifDeviceRoutedMlp(MotifDeviceState *state, const SparkDevi
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows, local_experts = MotifDeviceLocalExperts(state->tp);
 	const SparkDeviceRoutedFfnShape ffn = { .experts = local_experts, .top_k = kTopK, .intermediate = kExpertRows };
-	const SparkDeviceRoutedPoly poly = { layer->expert_poly, SPARK_MOTIF_MODEL_HIDDEN_CLAMP,
+	const SparkDeviceRoutedPoly poly = {
+		layer->expert_poly, SPARK_MOTIF_MODEL_HIDDEN_CLAMP,
 		SPARK_MOTIF_MODEL_POLYNORM_ROUTED_BIAS_CLAMP,
-		SPARK_MOTIF_MODEL_POLYNORM_OUTPUT_SCALE, SPARK_MOTIF_MODEL_POLYNORM_EPSILON };
+		SPARK_MOTIF_MODEL_POLYNORM_OUTPUT_SCALE, SPARK_MOTIF_MODEL_POLYNORM_EPSILON
+	};
 	SparkRouteParams route;
 	SparkStatus status = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, layer->router,
 		layer->expert_bias, state->router_logits,
-		&state->experts, rows, kHidden, kExperts, local_experts, kTopK, state->tp, SPARK_MOTIF_MODEL_MOE_ROUTED_SCALE, 0u,
-			0u, 0u, 0u, kHidden, &route);
+		&state->experts, rows, kHidden, kExperts, local_experts, kTopK, state->tp,
+		SPARK_MOTIF_MODEL_MOE_ROUTED_SCALE, 0u, 0u, 0u, 0u, kHidden, &route);
 	SPARK_TRY(status, SparkDeviceRoutedFfnPoly(s, frame->queue, &ffn, rows, &layer->gate_up, 0, &layer->down, &poly,
 		&state->experts, state->normed));
-	SPARK_TRY(status, layer->owner != 0u ? MotifDeviceOwnedMlp(state, frame, &layer->shared, layer->shared_poly,
-		kExpertRows, state->shared_out) :
-		SparkDeviceFill(frame->queue, state->shared_out.range, 0u, (uint64_t)rows * kHidden * 2u));
+	SPARK_TRY(status, layer->owner != 0u
+		? MotifDeviceOwnedMlp(state, frame,
+			(MotifMlpReq){ &layer->shared, layer->shared_poly, kExpertRows, state->shared_out })
+		: SparkDeviceFill(frame->queue, state->shared_out.range, 0u, (uint64_t)rows * kHidden * 2u));
 	SPARK_TRY(status, SparkOpsRouteCombineWeightedShared(s->ops, frame->queue, state->experts.out,
 		state->experts.weights, state->shared_out, state->partial, &route));
+	return status;
+}
+
+static SparkStatus MotifDeviceLayerFfn(MotifDeviceState *state, const SparkDeviceFrame *frame,
+	const MotifDeviceLayer *layer, uint32_t index) {
+	if ( MOTIF_LAYER_IS_ROUTED(index) )
+		return MotifDeviceRoutedMlp(state, frame, layer);
+	if ( layer->owner != 0u )
+		return MotifDeviceOwnedMlp(state, frame,
+			(MotifMlpReq){ &layer->ffn, layer->ffn_poly, kDenseRows, state->partial });
+	return SparkDeviceFill(frame->queue, state->partial.range, 0u, (uint64_t)frame->t.rows * kHidden * 2u);
+}
+
+static SparkStatus MotifDeviceLayerStep(MotifDeviceState *state, const SparkDeviceFrame *frame, uint32_t index) {
+	SparkDeviceStage *s = &state->base.stage;
+	const MotifDeviceLayer *layer = &state->layers[index];
+	const bool window = MOTIF_LAYER_IS_WINDOW(index);
+	SparkStatus status = MotifDeviceHyperNorm(state, frame, layer, MOTIF_ATTENTION_PART);
+	SPARK_TRY(status, SparkDeviceLatentAttention(s, frame->queue, window ? &state->window_shape : &state->full_shape,
+		window ? &state->window_rope : &state->full_rope, &frame->t, &layer->attention, index, &state->attention,
+		state->normed, state->partial));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
+	SPARK_TRY(status, MotifDeviceHyperPost(state, frame, index, MOTIF_ATTENTION_PART));
+	SPARK_TRY(status, MotifDeviceHyperNorm(state, frame, layer, MOTIF_FFN_PART));
+	if ( status == SPARK_STATUS_OK ) {
+		status = MotifDeviceLayerFfn(state, frame, layer, index);
+		SparkDeviceStageLayerDone(s, index);
+	}
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
+	SPARK_TRY(status, MotifDeviceHyperPost(state, frame, index, MOTIF_FFN_PART));
 	return status;
 }
 
@@ -252,26 +310,8 @@ static SparkStatus MotifDeviceStep(void *model, const SparkStageRunnerStep *step
 	SparkStatus status = SparkDeviceStageBeginFrame(s, step, queue, &frame);
 	SPARK_TRY(status, SparkDeviceStageHyperExpand(s, frame.queue, frame.t.hidden, state->streams, frame.t.rows,
 		MOTIF_STREAMS, kHidden));
-	for ( uint32_t index = 0u; index < MOTIF_LAYERS && status == SPARK_STATUS_OK; index++ ) {
-		const MotifDeviceLayer *layer = &state->layers[index];
-		const bool window = MOTIF_LAYER_IS_WINDOW(index);
-		status = MotifDeviceHyperNorm(state, &frame, layer, MOTIF_ATTENTION_PART);
-		SPARK_TRY(status, SparkDeviceLatentAttention(s, frame.queue, window ? &state->window_shape : &state->full_shape,
-			window ? &state->window_rope : &state->full_rope, &frame.t, &layer->attention, index, &state->attention,
-				state->normed, state->partial));
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(status, MotifDeviceHyperPost(state, &frame, index, MOTIF_ATTENTION_PART));
-		SPARK_TRY(status, MotifDeviceHyperNorm(state, &frame, layer, MOTIF_FFN_PART));
-		if ( status == SPARK_STATUS_OK ) {
-			status = MOTIF_LAYER_IS_ROUTED(index) ? MotifDeviceRoutedMlp(state, &frame, layer) :
-				layer->owner != 0u ? MotifDeviceOwnedMlp(state, &frame, &layer->ffn, layer->ffn_poly, kDenseRows,
-					state->partial) :
-				SparkDeviceFill(frame.queue, state->partial.range, 0u, (uint64_t)frame.t.rows * kHidden * 2u);
-			SparkDeviceStageLayerDone(s, index);
-		}
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(status, MotifDeviceHyperPost(state, &frame, index, MOTIF_FFN_PART));
-	}
+	for ( uint32_t index = 0u; index < MOTIF_LAYERS && status == SPARK_STATUS_OK; index++ )
+		status = MotifDeviceLayerStep(state, &frame, index);
 	if ( status == SPARK_STATUS_OK ) {
 		const SparkHcParams params = MotifDeviceHcParams(&frame);
 		const SparkNormParams norm = SparkDeviceStageNormParamsEx(frame.t.rows, kHidden, MOTIF_EPSILON, 1u, 0u, 0u);

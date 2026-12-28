@@ -221,10 +221,82 @@ static void SparkTestReleaseRejectsSymlinkDirectories(void)
         SPARK_STATUS_IO_ERROR);
 }
 
+static void SparkTestReleaseMd08TemplateConfinement(void)
+{
+    static const char *const kBadManifests[] = {
+        "{\"schema_version\":1,\"release_id\":\"ok-1\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"r\",\"command\":\"{install_root}/../../bin/sh\"}]}",
+
+        "{\"schema_version\":1,\"release_id\":\"ok-1\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"r\",\"command\":\"/usr/bin/sh\"}]}",
+
+        "{\"schema_version\":1,\"release_id\":\"ok-1\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"../evil\",\"command\":\"bin/d\"}]}",
+
+        "{\"schema_version\":1,\"release_id\":\"../bad-rel\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"r\",\"command\":\"bin/d\"}]}",
+
+        "{\"schema_version\":1,\"release_id\":\"ok-1\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"r\",\"selector\":\"hosts\",\"hosts\":[\"spark1\",\"../escape\"],\"command\":\"bin/d\"}]}",
+
+        "{\"schema_version\":1,\"release_id\":\"ok-1\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"r\",\"command\":\"bin/d\",\"pid_file\":\"{state_root}/../escape.pid\"}]}",
+
+        "{\"schema_version\":1,\"release_id\":\"ok-1\","
+        "\"install_root\":\"/home/{host}/app\",\"state_root\":\"/home/{host}/state\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"r\",\"command\":\"bin/d\",\"pid_file\":\"/tmp/outside.pid\"}]}"
+    };
+    static const char kGoodAbsTemplate[] =
+        "{\"schema_version\":1,\"release_id\":\"rel-2026.12\","
+        "\"install_root\":\"/home/{host}/app/{release_id}\",\"state_root\":\"/home/{host}/state/{release_id}\","
+        "\"files\":[{\"path\":\"bin/d\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}],"
+        "\"roles\":[{\"name\":\"worker_1\",\"selector\":\"hosts\",\"hosts\":[\"spark3a\",\"spark65\"],"
+        "\"command\":\"{install_root}/bin/d\"}]}";
+    SparkReleaseManifest manifest;
+    SparkReleaseNodeIdentity bad_id;
+    SparkReleaseResolvedRole resolved;
+    char root_buf[SPARK_RELEASE_MAX_PATH_BYTES];
+    uint32_t i;
+
+    for (i = 0u; i < (uint32_t)(sizeof(kBadManifests) / sizeof(kBadManifests[0])); ++i)
+    {
+        assert(SparkReleaseManifestParseText(
+            kBadManifests[i],
+            (uint32_t)strlen(kBadManifests[i]),
+            &manifest) == SPARK_STATUS_SCHEMA_ERROR);
+    }
+
+    assert(SparkReleaseManifestParseText(
+        kGoodAbsTemplate,
+        (uint32_t)strlen(kGoodAbsTemplate),
+        &manifest) == SPARK_STATUS_OK);
+
+    SparkReleaseNodeIdentityInitialize(&bad_id);
+    assert(SparkCopyString(bad_id.host, sizeof(bad_id.host), "../etc") == SPARK_STATUS_OK);
+    assert(SparkReleaseResolveInstallRoot(&manifest, &bad_id, root_buf, sizeof(root_buf)) ==
+        SPARK_STATUS_SCHEMA_ERROR);
+    assert(SparkReleaseResolveRole(&manifest, &bad_id, &manifest.roles[0], &resolved) ==
+        SPARK_STATUS_SCHEMA_ERROR);
+}
+
 int main(void)
 {
     SparkTestReleaseParseResolveAndSync();
     SparkTestReleaseExampleResidentDeployment();
     SparkTestReleaseRejectsSymlinkDirectories();
+    SparkTestReleaseMd08TemplateConfinement();
     return 0;
 }

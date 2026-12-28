@@ -142,59 +142,113 @@ static SparkStatus Raon1AfterReserve(void *raw, const SparkStageRunnerModelOpen 
 	return SPARK_STATUS_OK;
 }
 
+typedef struct Raon1ExpertSpec
+{
+	const char *wn;
+	const char *sn;
+	uint64_t rows;
+	uint64_t cols;
+	SparkDeviceExpertMatrix *m;
+} Raon1ExpertSpec;
+
+typedef struct Raon1MlpT
+{
+	SparkTensor g;
+	SparkTensor u;
+	SparkTensor d;
+} Raon1MlpT;
+
 static SparkStatus Raon1BindMxfp8(Raon1State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	const char *wn, const char *sn, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
+	Raon1ExpertSpec spec)
 {
 	SparkDeviceStage *s = &state->base.stage;
+	SparkDeviceExpertMatrix *m = spec.m;
 	const uint32_t le = state->local_experts, top_k = state->v->top_k;
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, wn, "fp8_e4m3", (uint64_t)le * rows * cols, &m->values);
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, sn, "u8", (uint64_t)le * rows * (cols / SPARK_MXFP8_GROUP),
-		&m->scale));
+	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, spec.wn, "fp8_e4m3",
+		(uint64_t)le * spec.rows * spec.cols, &m->values);
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, spec.sn, "u8",
+		(uint64_t)le * spec.rows * (spec.cols / SPARK_MXFP8_GROUP), &m->scale));
 	m->codec = SPARK_WEIGHT_CODEC_FP8_E4M3;
 	m->scale_group = SPARK_MXFP8_GROUP;
-	if ( st == SPARK_STATUS_OK ) SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes, le, top_k);
+	if ( st == SPARK_STATUS_OK )
+		SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes, le, top_k);
 	return st;
 }
 
-static SparkStatus Raon1BindMixer(
-	Raon1State *state,
-	const SparkStageRunnerDeviceWeights *w,
-	uint32_t i,
-	SparkStatus st)
+static SparkStatus Raon1BindRda(Raon1State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i, SparkStatus st)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	Raon1Layer *l = &state->layers[i];
+	const uint32_t h = state->v->hidden, rh = state->local_rda_heads, rw = rh * 128u;
+	const SdsWeightSpec ws[] = {
+		{ "rda.qkv", 3u * rw, h, &l->rda.qkv },
+		{ "rda.fa", 128u, h, &l->rda.decay_down },
+		{ "rda.fb", rw, 128u, &l->rda.decay },
+		{ "rda.bw", 2u * rh, h, &l->rda.beta },
+		{ "rda.g", rw, h, &l->rda.gate },
+		{ "rda.o", h, rw, &l->rda.out }
+	};
+	const SdsTensorSpec ts[] = {
+		{ "rda.conv", "bf16", (uint64_t)3u * rw * 4u * 2u, &l->rda.conv },
+		{ "rda.alog", "f32", (uint64_t)rh * sizeof(float), &l->rda.log_scale },
+		{ "rda.dt", "f32", (uint64_t)rw * sizeof(float), &l->rda.bias },
+		{ "rda.onorm", "bf16", 128u * 2u, &l->rda.norm }
+	};
+	SPARK_TRY(st, SdsBindLayerWeights(s, w, i, ws, 6u));
+	SPARK_TRY(st, SdsBindLayerTensors(s, w, i, ts, 4u));
+	return st;
+}
+
+static SparkStatus Raon1BindMla(Raon1State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i, SparkStatus st)
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const Raon1Variant *v = state->v;
 	Raon1Layer *l = &state->layers[i];
-	const uint32_t h = v->hidden;
-	const uint32_t lh = state->local_mla_heads;
-	const uint32_t rh = state->local_rda_heads;
-	const uint32_t rw = rh * 128u;
-	if ( l->is_rda != 0u )
+	const uint32_t h = v->hidden, lh = state->local_mla_heads;
+	const SdsWeightSpec ws[] = {
+		{ "mla.qa", v->q_lora, h, &l->mla.query_down },
+		{ "mla.qb", lh * R1_QK_DIM, v->q_lora, &l->mla.query },
+		{ "mla.kva", R1_SLOT, h, &l->mla.kv },
+		{ "mla.g", lh * R1_V_DIM, h, &l->mla.gate },
+		{ "mla.o", h, lh * R1_V_DIM, &l->mla.out }
+	};
+	const SdsTensorSpec ts[] = {
+		{ "mla.qn", "bf16", (uint64_t)v->q_lora * 2u, &l->mla.query_norm },
+		{ "mla.kvn", "bf16", R1_KV_LORA * 2u, &l->mla.kv_norm },
+		{ "mla.kvb_kt", "bf16", (uint64_t)lh * R1_KV_LORA * R1_QK_NOPE * 2u, &l->mla.key_up },
+		{ "mla.kvb_v", "bf16", (uint64_t)lh * R1_V_DIM * R1_KV_LORA * 2u, &l->mla.value_up }
+	};
+	SPARK_TRY(st, SdsBindLayerWeights(s, w, i, ws, 5u));
+	SPARK_TRY(st, SdsBindLayerTensors(s, w, i, ts, 4u));
+	return st;
+}
+
+static SparkStatus Raon1BindLayerFfn(Raon1State *state, const SparkStageRunnerDeviceWeights *w,
+	uint32_t i, Raon1Layer *l)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const Raon1Variant *v = state->v;
+	const uint32_t H = v->hidden;
+	if ( v->experts == 0u || i < v->first_moe )
 	{
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "rda.qkv", 3u * rw, h, &l->rda.qkv));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "rda.conv", "bf16", (uint64_t)3u * rw * 4u * 2u, &l->rda.conv));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "rda.fa", 128u, h, &l->rda.decay_down));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "rda.fb", rw, 128u, &l->rda.decay));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "rda.bw", 2u * rh, h, &l->rda.beta));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "rda.g", rw, h, &l->rda.gate));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "rda.alog", "f32", (uint64_t)rh * sizeof(float),
-			&l->rda.log_scale));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "rda.dt", "f32", (uint64_t)rw * sizeof(float), &l->rda.bias));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "rda.onorm", "bf16", 128u * 2u, &l->rda.norm));
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "rda.o", h, rw, &l->rda.out));
-		return st;
+		const SdsTensorSpec dt[] = {
+			{ "mlp.gate", "bf16", (uint64_t)state->dense_rows * H * 2u, &l->dense_gate },
+			{ "mlp.up", "bf16", (uint64_t)state->dense_rows * H * 2u, &l->dense_up },
+			{ "mlp.down", "bf16", (uint64_t)H * state->dense_rows * 2u, &l->dense_down }
+		};
+		return SdsBindLayerTensors(s, w, i, dt, 3u);
 	}
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "mla.qa", v->q_lora, h, &l->mla.query_down));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mla.qn", "bf16", (uint64_t)v->q_lora * 2u, &l->mla.query_norm));
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "mla.qb", (uint64_t)lh * R1_QK_DIM, v->q_lora, &l->mla.query));
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "mla.kva", R1_SLOT, h, &l->mla.kv));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mla.kvn", "bf16", R1_KV_LORA * 2u, &l->mla.kv_norm));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(
-		s, w, i, "mla.kvb_kt", "bf16", (uint64_t)lh * R1_KV_LORA * R1_QK_NOPE * 2u, &l->mla.key_up));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(
-		s, w, i, "mla.kvb_v", "bf16", (uint64_t)lh * R1_V_DIM * R1_KV_LORA * 2u, &l->mla.value_up));
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "mla.g", (uint64_t)lh * R1_V_DIM, h, &l->mla.gate));
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "mla.o", h, (uint64_t)lh * R1_V_DIM, &l->mla.out));
+	const SdsTensorSpec mt[] = {
+		{ "moe.router", "f32", (uint64_t)v->experts * H * sizeof(float), &l->router },
+		{ "moe.bias", "f32", (uint64_t)v->experts * sizeof(float), &l->router_bias },
+		{ "moe.sh_gate", "bf16", (uint64_t)state->shared_rows * H * 2u, &l->sh_gate },
+		{ "moe.sh_up", "bf16", (uint64_t)state->shared_rows * H * 2u, &l->sh_up },
+		{ "moe.sh_down", "bf16", (uint64_t)H * state->shared_rows * 2u, &l->sh_down }
+	};
+	SparkStatus st = SdsBindLayerTensors(s, w, i, mt, 5u);
+	SPARK_TRY(st, Raon1BindMxfp8(state, w, i, (Raon1ExpertSpec){ "moe.w1", "moe.s1", v->moe_inter, H, &l->w1 }));
+	SPARK_TRY(st, Raon1BindMxfp8(state, w, i, (Raon1ExpertSpec){ "moe.w3", "moe.s3", v->moe_inter, H, &l->w3 }));
+	SPARK_TRY(st, Raon1BindMxfp8(state, w, i, (Raon1ExpertSpec){ "moe.w2", "moe.s2", H, v->moe_inter, &l->w2 }));
 	return st;
 }
 
@@ -202,48 +256,24 @@ static SparkStatus Raon1BindLayer(void *raw, const SparkStageRunnerDeviceWeights
 	SdsLayerSlots *slots)
 {
 	Raon1State *state = (Raon1State *)raw;
-	uint32_t *rda_s = &slots->first;
-	uint32_t *mla_s = &slots->second;
 	SparkDeviceStage *s = &state->base.stage;
 	const Raon1Variant *v = state->v;
 	Raon1Layer *l = &state->layers[i];
 	const uint32_t H = v->hidden;
 	l->is_rda = ((state->rda_mask >> i) & 1u);
-	l->rda_slot = l->is_rda != 0u ? (*rda_s)++ : 0u;
-	l->mla_slot = l->is_rda == 0u ? (*mla_s)++ : 0u;
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, "in_norm", "bf16", (uint64_t)H * 2u, &l->in_norm);
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)H * 2u, &l->post_norm));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_mhc.phi", "bf16", (uint64_t)18u * 4u * H * 2u,
-		&l->attn_phi));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_mhc.param", "f32", 21u * sizeof(float), &l->attn_param));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp_mhc.phi", "bf16", (uint64_t)18u * 4u * H * 2u,
-		&l->mlp_phi));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp_mhc.param", "f32", 21u * sizeof(float), &l->mlp_param));
-	st = Raon1BindMixer(state, w, i, st);
-	if ( v->experts == 0u || i < v->first_moe )
-	{
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.gate", "bf16", (uint64_t)state->dense_rows * H * 2u,
-			&l->dense_gate));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.up", "bf16", (uint64_t)state->dense_rows * H * 2u,
-			&l->dense_up));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.down", "bf16", (uint64_t)H * state->dense_rows * 2u,
-			&l->dense_down));
-		return st;
-	}
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "moe.router", "f32", (uint64_t)v->experts * H * sizeof(float),
-		&l->router));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "moe.bias", "f32", (uint64_t)v->experts * sizeof(float),
-		&l->router_bias));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "moe.sh_gate", "bf16", (uint64_t)state->shared_rows * H * 2u,
-		&l->sh_gate));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "moe.sh_up", "bf16", (uint64_t)state->shared_rows * H * 2u,
-		&l->sh_up));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "moe.sh_down", "bf16", (uint64_t)H * state->shared_rows * 2u,
-		&l->sh_down));
-	SPARK_TRY(st, Raon1BindMxfp8(state, w, i, "moe.w1", "moe.s1", v->moe_inter, H, &l->w1));
-	SPARK_TRY(st, Raon1BindMxfp8(state, w, i, "moe.w3", "moe.s3", v->moe_inter, H, &l->w3));
-	SPARK_TRY(st, Raon1BindMxfp8(state, w, i, "moe.w2", "moe.s2", H, v->moe_inter, &l->w2));
-	return st;
+	l->rda_slot = l->is_rda != 0u ? slots->first++ : 0u;
+	l->mla_slot = l->is_rda == 0u ? slots->second++ : 0u;
+	const SdsTensorSpec base[] = {
+		{ "in_norm", "bf16", (uint64_t)H * 2u, &l->in_norm },
+		{ "post_norm", "bf16", (uint64_t)H * 2u, &l->post_norm },
+		{ "attn_mhc.phi", "bf16", (uint64_t)18u * 4u * H * 2u, &l->attn_phi },
+		{ "attn_mhc.param", "f32", 21u * sizeof(float), &l->attn_param },
+		{ "mlp_mhc.phi", "bf16", (uint64_t)18u * 4u * H * 2u, &l->mlp_phi },
+		{ "mlp_mhc.param", "f32", 21u * sizeof(float), &l->mlp_param }
+	};
+	SparkStatus st = SdsBindLayerTensors(s, w, i, base, 6u);
+	st = l->is_rda != 0u ? Raon1BindRda(state, w, i, st) : Raon1BindMla(state, w, i, st);
+	return st == SPARK_STATUS_OK ? Raon1BindLayerFfn(state, w, i, l) : st;
 }
 
 static SparkStatus Raon1BindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
@@ -257,15 +287,14 @@ static SparkStatus Raon1BindWeights(void *raw, const SparkStageRunnerDeviceWeigh
 	return SdsBindModelLayers(&plan);
 }
 
-static SparkStatus Raon1SplitMlp(Raon1State *state, const SparkDeviceFrame *frame, SparkTensor g, SparkTensor u,
-	SparkTensor d,
+static SparkStatus Raon1SplitMlp(Raon1State *state, const SparkDeviceFrame *frame, Raon1MlpT t,
 	uint32_t inter, SparkTensor out)
 {
 	const SdsSplitMlpPlan plan = {
 		&state->base.stage, frame, state->normed, state->gate_buf,
 		state->act_buf, out, state->v->hidden, inter, SPARK_GATED_SILU, 0.0f
 	};
-	return SdsSplitMlpTensor(&plan, g, u, d);
+	return SdsSplitMlpTensor(&plan, t.g, t.u, t.d);
 }
 
 static SparkStatus Raon1Moe(Raon1State *state, const SparkDeviceFrame *frame, const Raon1Layer *l)
@@ -280,10 +309,35 @@ static SparkStatus Raon1Moe(Raon1State *state, const SparkDeviceFrame *frame, co
 		v->top_k, v->moe_inter, v->tp_degree, 1u
 	};
 	SparkStatus st = SdsSigmoidMoeRoute(&req, &route);
-	SPARK_TRY(st, Raon1SplitMlp(state, frame, l->sh_gate, l->sh_up, l->sh_down, state->shared_rows,
-		state->shared_out));
+	SPARK_TRY(st, Raon1SplitMlp(state, frame, (Raon1MlpT){ l->sh_gate, l->sh_up, l->sh_down },
+		state->shared_rows, state->shared_out));
 	SPARK_TRY(st, SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->shared_out,
 		state->partial, &route));
+	return st;
+}
+
+static SparkStatus Raon1LayerStep(Raon1State *state, const SparkDeviceFrame *frame,
+	const SparkNormParams *norm, uint32_t i)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const Raon1Variant *v = state->v;
+	const Raon1Layer *l = &state->layers[i];
+	SparkStatus st = SparkOpsRmsNormBf16(s->ops, frame->queue, frame->t.hidden, l->in_norm, state->normed, norm);
+	SPARK_TRY(st, l->is_rda != 0u
+		? SparkDeviceChannelDelta(s, frame->queue, &state->rda_shape, &frame->t, &l->rda, l->rda_slot,
+			&state->rda_scratch, state->normed, state->partial)
+		: SparkDeviceLatentAttention(s, frame->queue, &state->mla_shape, &state->mla_rope, &frame->t, &l->mla, i,
+			&state->mla_scratch, state->normed, state->partial));
+	SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
+	SPARK_TRY(st, SparkDeviceStageAddRows(s, frame, state->partial));
+	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, frame->t.hidden, l->post_norm, state->normed, norm));
+	SPARK_TRY(st, (v->experts == 0u || i < v->first_moe)
+		? Raon1SplitMlp(state, frame, (Raon1MlpT){ l->dense_gate, l->dense_up, l->dense_down },
+			state->dense_rows, state->partial)
+		: Raon1Moe(state, frame, l));
+	SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
+	SPARK_TRY(st, SparkDeviceStageAddRows(s, frame, state->partial));
+	SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, frame, i));
 	return st;
 }
 
@@ -296,24 +350,7 @@ static SparkStatus Raon1Step(void *model, const SparkStageRunnerStep *step, Spar
 	SparkStatus st = SparkDeviceStageBeginFrame(s, step, queue, &frame);
 	const SparkNormParams norm = SparkDeviceStageNormParams(frame.t.rows, v->hidden, 1.0e-5f);
 	for ( uint32_t i = 0u; i < v->layers && st == SPARK_STATUS_OK; i++ )
-	{
-		const Raon1Layer *l = &state->layers[i];
-		st = SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->in_norm, state->normed, &norm);
-		SPARK_TRY(st, l->is_rda != 0u
-			? SparkDeviceChannelDelta(s, frame.queue, &state->rda_shape, &frame.t, &l->rda, l->rda_slot, &state->rda_scratch,
-				state->normed, state->partial)
-			: SparkDeviceLatentAttention(s, frame.queue, &state->mla_shape, &state->mla_rope, &frame.t, &l->mla, i,
-				&state->mla_scratch, state->normed, state->partial));
-		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
-		SPARK_TRY(st, (v->experts == 0u || i < v->first_moe)
-			? Raon1SplitMlp(state, &frame, l->dense_gate, l->dense_up, l->dense_down, state->dense_rows, state->partial)
-			: Raon1Moe(state, &frame, l));
-		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
-		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
-	}
+		st = Raon1LayerStep(state, &frame, &norm, i);
 	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, state->head_norm, frame.t.hidden, &norm));
 	return st;
 }

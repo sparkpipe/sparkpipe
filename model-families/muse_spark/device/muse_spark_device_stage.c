@@ -1,4 +1,5 @@
 #include "inference/runner/device_stage_c.h"
+#include "sparkpipe/spark_device_stage_common.h"
 #include "sparkpipe/spark_muse_spark_device_stage.h"
 
 #define MS_ALIGN 128u
@@ -104,69 +105,84 @@ static SparkStatus MuseSparkAfterReserve(void *raw, const SparkStageRunnerModelO
 	return SPARK_STATUS_OK;
 }
 
+typedef struct MuseExpertSpec
+{
+	const char *name;
+	uint64_t rows;
+	uint64_t cols;
+	SparkDeviceExpertMatrix *m;
+} MuseExpertSpec;
+
 static SparkStatus MuseSparkBindExpert(MuseSparkDeviceState *state, const SparkStageRunnerDeviceWeights *w,
-	uint32_t i,
-	const char *name, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
+	uint32_t i, MuseExpertSpec spec)
 {
 	SparkDeviceStage *s = &state->base.stage;
+	SparkDeviceExpertMatrix *m = spec.m;
 	const uint32_t le = state->local_experts;
 	if ( MuseSparkBf16Exp(i) )
 	{
-		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16", (uint64_t)le * rows * cols * 2u, &m->values);
+		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, spec.name, "bf16",
+			(uint64_t)le * spec.rows * spec.cols * 2u, &m->values);
 		m->codec = SPARK_WEIGHT_CODEC_BF16;
 		m->scale = (SparkTensor){ 0 };
 		m->scale_group = 0u;
-		if ( st == SPARK_STATUS_OK ) SparkDeviceStageNoteRouted(s, m->values.bytes, le, kTopK);
+		if ( st == SPARK_STATUS_OK )
+			SparkDeviceStageNoteRouted(s, m->values.bytes, le, kTopK);
 		return st;
 	}
+	const SdsNvfp4Req req = { s, w, i, spec.name, "u8", "u8", spec.rows, spec.cols, le, kTopK };
 	char sc_name[64];
-	snprintf(sc_name, sizeof(sc_name), "%s_scale", name);
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "u8", (uint64_t)le * rows * (cols / 2u), &m->values);
+	snprintf(sc_name, sizeof(sc_name), "%s_scale", req.name);
+	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, req.name, "u8",
+		(uint64_t)le * req.rows * (req.cols / 2u), &m->values);
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, sc_name, "u8",
-		(uint64_t)le * (sizeof(float) + rows * (cols / 16u)), &m->scale));
+		(uint64_t)le * (sizeof(float) + req.rows * (req.cols / 16u)), &m->scale));
 	if ( st == SPARK_STATUS_OK )
 	{
 		m->codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1;
 		m->scale_group = 16u;
 		m->global = SparkTensorSlice(m->scale, 0u, (uint64_t)le * sizeof(float));
-		m->scale = SparkTensorSlice(m->scale, (uint64_t)le * sizeof(float), (uint64_t)le * rows * (cols / 16u));
+		m->scale = SparkTensorSlice(m->scale, (uint64_t)le * sizeof(float), (uint64_t)le * req.rows * (req.cols / 16u));
 		SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes + m->global.bytes, le, kTopK);
 	}
+	return st;
+}
+
+static SparkStatus MuseSparkBindLayer(MuseSparkDeviceState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	MuseSparkDeviceLayer *l = &state->layers[i];
+	const uint64_t hb = (uint64_t)kHidden * sizeof(float), mb = (uint64_t)kMoeHidden * sizeof(float);
+	const uint64_t qw = (uint64_t)state->local_heads * kHeadDim, kvw = (uint64_t)state->local_kv * kHeadDim;
+	const SdsTensorSpec ts[] = {
+		{ "input_layernorm", "f32", hb, &l->input_norm },
+		{ "pre_ffn_norm", "f32", hb, &l->pre_ffn_norm },
+		{ "pre_expert_norm", "f32", mb, &l->pre_expert_norm },
+		{ "post_expert_norm", "f32", mb, &l->post_expert_norm },
+		{ "post_ffn_norm", "f32", hb, &l->post_ffn_norm },
+		{ "attn_res_ab", "f32", 2u * hb, &l->attn_res_ab },
+		{ "ffn_res_ab", "f32", 2u * hb, &l->ffn_res_ab },
+		{ "self_attn.qkv_gate_proj", "bf16", (2u * qw + 2u * kvw) * kHidden * 2u, &l->qkv_gate },
+		{ "self_attn.o_proj", "bf16", kHidden * qw * 2u, &l->o_proj },
+		{ "mlp.router_w", "f32", (uint64_t)kExperts * kHidden * sizeof(float), &l->router_w },
+		{ "mlp.router_bias", "f32", (uint64_t)kExperts * sizeof(float), &l->router_bias },
+		{ "mlp.pre_expert_proj", "bf16", (uint64_t)state->pre_cols * kHidden * 2u, &l->pre_exp_proj },
+		{ "mlp.post_expert_proj", "bf16", (uint64_t)state->post_cols * kMoeHidden * 2u, &l->post_exp_proj }
+	};
+	SparkStatus st = SdsBindLayerTensors(s, w, i, ts, 13u);
+	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, (MuseExpertSpec){ "mlp.w1", kMoeInter, kMoeHidden, &l->w1 }));
+	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, (MuseExpertSpec){ "mlp.w3", kMoeInter, kMoeHidden, &l->w3 }));
+	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, (MuseExpertSpec){ "mlp.w2", kMoeHidden, kMoeInter, &l->w2 }));
 	return st;
 }
 
 static SparkStatus MuseSparkBindWeights(void *raw, const SparkStageRunnerDeviceWeights *w)
 {
 	MuseSparkDeviceState *state = (MuseSparkDeviceState *)raw;
-	SparkDeviceStage *s = &state->base.stage;
-	const uint64_t hb = (uint64_t)kHidden * sizeof(float), mb = (uint64_t)kMoeHidden * sizeof(float);
-	const uint64_t qw = (uint64_t)state->local_heads * kHeadDim, kvw = (uint64_t)state->local_kv * kHeadDim;
-	SparkStatus st = SparkDeviceStageTensor(s, w, "head_norm", "f32", hb, &state->head_norm);
+	SparkStatus st = SparkDeviceStageTensor(&state->base.stage, w, "head_norm", "f32",
+		(uint64_t)kHidden * sizeof(float), &state->head_norm);
 	for ( uint32_t i = 0u; i < MS_LAYERS && st == SPARK_STATUS_OK; i++ )
-	{
-		MuseSparkDeviceLayer *l = &state->layers[i];
-		st = SparkDeviceStageLayerTensor(s, w, i, "input_layernorm", "f32", hb, &l->input_norm);
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "pre_ffn_norm", "f32", hb, &l->pre_ffn_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "pre_expert_norm", "f32", mb, &l->pre_expert_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_expert_norm", "f32", mb, &l->post_expert_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_ffn_norm", "f32", hb, &l->post_ffn_norm));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_res_ab", "f32", 2u * hb, &l->attn_res_ab));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "ffn_res_ab", "f32", 2u * hb, &l->ffn_res_ab));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "self_attn.qkv_gate_proj", "bf16",
-			(2u * qw + 2u * kvw) * kHidden * 2u, &l->qkv_gate));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "self_attn.o_proj", "bf16", kHidden * qw * 2u, &l->o_proj));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.router_w", "f32",
-			(uint64_t)kExperts * kHidden * sizeof(float), &l->router_w));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.router_bias", "f32", (uint64_t)kExperts * sizeof(float),
-			&l->router_bias));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.pre_expert_proj", "bf16",
-			(uint64_t)state->pre_cols * kHidden * 2u, &l->pre_exp_proj));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "mlp.post_expert_proj", "bf16",
-			(uint64_t)state->post_cols * kMoeHidden * 2u, &l->post_exp_proj));
-		SPARK_TRY(st, MuseSparkBindExpert(state, w, i, "mlp.w1", kMoeInter, kMoeHidden, &l->w1));
-		SPARK_TRY(st, MuseSparkBindExpert(state, w, i, "mlp.w3", kMoeInter, kMoeHidden, &l->w3));
-		SPARK_TRY(st, MuseSparkBindExpert(state, w, i, "mlp.w2", kMoeHidden, kMoeInter, &l->w2));
-	}
+		st = MuseSparkBindLayer(state, w, i);
 	return st;
 }
 
@@ -184,34 +200,47 @@ static SparkStatus MuseAttnGate(MuseSparkDeviceState *m, const SparkDeviceFrame 
 	SPARK_TRY(st, SparkOpsHeadGate(s->ops, f->queue, m->attn_out, gt, &gp));
 	return st;
 }
-static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceFrame *frame,
-	const MuseSparkDeviceLayer *l, uint32_t i)
+
+static SparkStatus MuseAttnRope(MuseSparkDeviceState *state, const SparkDeviceFrame *frame,
+	const MuseSparkDeviceLayer *l, bool full)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t rows = frame->t.rows, qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim,
-		qkvgw = 2u * qw + 2u * kvw;
-	const bool full = MuseSparkFull(i);
-	SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame->t, i);
-	SparkHeadRopeParams qr = (full ? state->full_rope : state->sliding_rope).query,
-		kr = (full ? state->full_rope : state->sliding_rope).key;
+	const uint32_t rows = frame->t.rows, qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim;
+	const uint32_t qkvgw = 2u * qw + 2u * kvw;
+	SparkHeadRopeParams qr = (full ? state->full_rope : state->sliding_rope).query;
+	SparkHeadRopeParams kr = (full ? state->full_rope : state->sliding_rope).key;
 	qr.rows = kr.rows = rows;
 	qr.input_stride = kr.input_stride = qkvgw;
 	kr.input_offset = qw;
-	const SparkKvParams kvp = { .rows = rows, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
-		.page_slots = paged.page_slots,
-		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = qkvgw,
-			.pool_pages = paged.pool_pages };
-	const SparkAttentionParams ap = { .rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv,
-		.head_dimension = kHeadDim,
-		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
-		.query_stride = qw, .output_stride = qw, .scale = kAttnScale, .row_exact = s->step_exact,
-			.window = full ? 0u : kWindow };
 	SparkStatus st = SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->qkv_gate, state->qkvg, qkvgw, rows,
 		kHidden, qkvgw);
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions,
 		state->query, &qr));
 	SPARK_TRY(st, SparkOpsHeadRmsNormRope(s->ops, frame->queue, state->qkvg, state->qkvg, frame->t.positions,
 		state->key, &kr));
+	return st;
+}
+
+static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceFrame *frame,
+	const MuseSparkDeviceLayer *l, uint32_t i)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t rows = frame->t.rows, qw = state->local_heads * kHeadDim, kvw = state->local_kv * kHeadDim;
+	const uint32_t qkvgw = 2u * qw + 2u * kvw;
+	const bool full = MuseSparkFull(i);
+	SparkOpsPaged paged = SparkDeviceStagePaged(s, &frame->t, i);
+	const SparkKvParams kvp = {
+		.rows = rows, .kv_heads = state->local_kv, .head_dimension = kHeadDim, .page_slots = paged.page_slots,
+		.pages_per_sequence = paged.pages_per_sequence, .key_stride = kvw, .value_stride = qkvgw,
+		.pool_pages = paged.pool_pages
+	};
+	const SparkAttentionParams ap = {
+		.rows = rows, .heads = state->local_heads, .kv_heads = state->local_kv, .head_dimension = kHeadDim,
+		.page_slots = paged.page_slots, .pages_per_sequence = paged.pages_per_sequence, .pool_pages = paged.pool_pages,
+		.query_stride = qw, .output_stride = qw, .scale = kAttnScale, .row_exact = s->step_exact,
+		.window = full ? 0u : kWindow
+	};
+	SparkStatus st = MuseAttnRope(state, frame, l, full);
 	paged.kv_heads = state->local_kv;
 	const uint64_t voff = (uint64_t)(qw + kvw) * 2u, goff = (uint64_t)(qw + 2u * kvw) * 2u;
 	SPARK_TRY(st, SparkOpsKvStore(s->ops, frame->queue, &paged, state->key,
@@ -225,24 +254,48 @@ static SparkStatus MuseSparkAttn(MuseSparkDeviceState *state, const SparkDeviceF
 	return st;
 }
 
+static SparkStatus MuseMoePost(MuseSparkDeviceState *state, const SparkDeviceFrame *frame,
+	const MuseSparkDeviceLayer *l, const SparkRouteParams *route, SparkStatus st)
+{
+	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t rows = frame->t.rows;
+	const SparkAffineNormParams post_n = {
+		.rows = rows * kTopK, .dimension = kMoeHidden, .input_stride = kMoeHidden, .output_stride = kMoeHidden,
+		.epsilon = kPostEps, .gain_offset = 1.0f, .flags = SPARK_AFFINE_NORM_PRE_SCALE | SPARK_AFFINE_NORM_HAS_WEIGHT
+	};
+	SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame->queue, state->experts.out,
+		&l->post_expert_norm, 0, state->experts.out, &post_n));
+	SPARK_TRY(st, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights,
+		state->moe_acc, route));
+	SPARK_TRY(st, SparkDeviceStageAllReduceWidth(s, frame->queue, state->moe_acc, rows, kMoeHidden));
+	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->moe_acc, kMoeHidden, l->post_exp_proj, state->post_local,
+		state->post_cols, rows, kMoeHidden, state->post_cols));
+	if ( st == SPARK_STATUS_OK && state->tp_degree > 1u )
+		return SparkDeviceStageGatherRows(s, frame->queue, state->post_local, state->post_lanes, state->partial,
+			rows, state->post_cols);
+	if ( st == SPARK_STATUS_OK )
+		return SparkDeviceCopy(frame->queue, state->partial.range, state->post_local.range,
+			(uint64_t)rows * kHidden * sizeof(uint16_t));
+	return st;
+}
+
 static SparkStatus MuseSparkMoe(MuseSparkDeviceState *state, const SparkDeviceFrame *frame,
 	const MuseSparkDeviceLayer *l)
 {
 	SparkDeviceStage *s = &state->base.stage;
 	const uint32_t rows = frame->t.rows;
-	const SparkDeviceRoutedFfnShape ffn = { state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU, 0u, 0.0f, 0.0f,
-		kMoeHidden };
-	const SparkAffineNormParams pre_n = { .rows = rows, .dimension = kMoeHidden, .input_stride = kMoeHidden,
-		.output_stride = kMoeHidden, .epsilon = kEps, .gain_offset = 1.0f, .flags = SPARK_AFFINE_NORM_HAS_WEIGHT };
-	const SparkAffineNormParams post_n = { .rows = rows * kTopK, .dimension = kMoeHidden, .input_stride = kMoeHidden,
-		.output_stride = kMoeHidden, .epsilon = kPostEps, .gain_offset = 1.0f,
-		.flags = SPARK_AFFINE_NORM_PRE_SCALE | SPARK_AFFINE_NORM_HAS_WEIGHT };
+	const SparkDeviceRoutedFfnShape ffn = {
+		state->local_experts, kTopK, kMoeInter, SPARK_GATED_SILU, 0u, 0.0f, 0.0f, kMoeHidden
+	};
+	const SparkAffineNormParams pre_n = {
+		.rows = rows, .dimension = kMoeHidden, .input_stride = kMoeHidden, .output_stride = kMoeHidden,
+		.epsilon = kEps, .gain_offset = 1.0f, .flags = SPARK_AFFINE_NORM_HAS_WEIGHT
+	};
 	SparkRouteParams route;
-	SparkTensor pre_src = state->pre_local, post_src = state->post_local;
+	SparkTensor pre_src = state->pre_local;
 	SparkStatus st = SparkDeviceStageRouteSigmoid(s, frame->queue, state->normed, l->router_w, l->router_bias,
-		state->router_logits,
-		&state->experts, rows, kHidden, kExperts, state->local_experts, kTopK, state->tp_degree, 1.0f, 0u, 0u, 0u, 0u,
-			kMoeHidden, &route);
+		state->router_logits, &state->experts, rows, kHidden, kExperts, state->local_experts, kTopK,
+		state->tp_degree, 1.0f, 0u, 0u, 0u, 0u, kMoeHidden, &route);
 	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->normed, kHidden, l->pre_exp_proj, state->pre_local,
 		state->pre_cols, rows, kHidden, state->pre_cols));
 	if ( st == SPARK_STATUS_OK && state->tp_degree > 1u )
@@ -251,21 +304,15 @@ static SparkStatus MuseSparkMoe(MuseSparkDeviceState *state, const SparkDeviceFr
 	SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame->queue, pre_src, &l->pre_expert_norm, 0, state->moe_in, &pre_n));
 	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->w1, &l->w3, &l->w2, &state->experts,
 		state->moe_in));
-	SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame->queue, state->experts.out,
-		&l->post_expert_norm, 0, state->experts.out, &post_n));
-	SPARK_TRY(st, SparkOpsRouteCombineWeighted(s->ops, frame->queue, state->experts.out, state->experts.weights,
-		state->moe_acc, &route));
-	SPARK_TRY(st, SparkDeviceStageAllReduceWidth(s, frame->queue, state->moe_acc, rows, kMoeHidden));
-	SPARK_TRY(st, SparkDeviceLinear(s, frame->queue, state->moe_acc, kMoeHidden, l->post_exp_proj, state->post_local,
-		state->post_cols, rows, kMoeHidden, state->post_cols));
-	if ( st == SPARK_STATUS_OK && state->tp_degree > 1u )
-		st = SparkDeviceStageGatherRows(s, frame->queue, state->post_local, state->post_lanes, post_src = state->partial,
-			rows, state->post_cols);
-	else if ( st == SPARK_STATUS_OK )
-		st = SparkDeviceCopy(frame->queue, state->partial.range, state->post_local.range,
-			(uint64_t)rows * kHidden * sizeof(uint16_t));
-	(void)post_src;
-	return st;
+	return MuseMoePost(state, frame, l, &route, st);
+}
+
+static SparkAffineNormParams MuseAffineP(uint32_t rows, float eps, float gain, uint32_t flags)
+{
+	return (SparkAffineNormParams){
+		.rows = rows, .dimension = kHidden, .input_stride = kHidden, .output_stride = kHidden,
+		.epsilon = eps, .gain_offset = gain, .flags = flags
+	};
 }
 
 static SparkStatus MuseSparkStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
@@ -275,36 +322,31 @@ static SparkStatus MuseSparkStep(void *model, const SparkStageRunnerStep *step, 
 	SparkDeviceFrame frame;
 	SparkStatus st = SparkDeviceStageBeginFrame(s, step, queue, &frame);
 	const uint32_t rows = frame.t.rows;
-	const SparkAffineNormParams init_p = { .rows = rows, .dimension = kHidden, .input_stride = kHidden,
-		.output_stride = kHidden, .epsilon = kEps, .flags = SPARK_AFFINE_NORM_OUT_F32 };
-	const SparkAffineNormParams pre_p = { .rows = rows, .dimension = kHidden, .input_stride = kHidden,
-		.output_stride = kHidden, .epsilon = kEps, .gain_offset = 1.0f,
-		.flags = SPARK_AFFINE_NORM_INPUT_F32 | SPARK_AFFINE_NORM_HAS_WEIGHT };
-	const SparkAffineNormParams att_r = { .rows = rows, .dimension = kHidden, .input_stride = kHidden,
-		.output_stride = kHidden, .epsilon = kPostEps, .flags = SPARK_AFFINE_NORM_MIX_F32 };
-	const SparkAffineNormParams ffn_r = { .rows = rows, .dimension = kHidden, .input_stride = kHidden,
-		.output_stride = kHidden, .epsilon = kPostEps, .gain_offset = 1.0f,
-		.flags = SPARK_AFFINE_NORM_PRE_SCALE | SPARK_AFFINE_NORM_HAS_WEIGHT | SPARK_AFFINE_NORM_MIX_F32 };
-	const SparkAffineNormParams head_p = { .rows = rows, .dimension = kHidden, .input_stride = kHidden,
-		.output_stride = kHidden, .epsilon = kEps, .gain_offset = 0.0f,
-		.flags = SPARK_AFFINE_NORM_INPUT_F32 | SPARK_AFFINE_NORM_HAS_WEIGHT };
+	const SparkAffineNormParams init_p = MuseAffineP(rows, kEps, 0.0f, SPARK_AFFINE_NORM_OUT_F32);
+	const SparkAffineNormParams pre_p = MuseAffineP(rows, kEps, 1.0f,
+		SPARK_AFFINE_NORM_INPUT_F32 | SPARK_AFFINE_NORM_HAS_WEIGHT);
+	const SparkAffineNormParams att_r = MuseAffineP(rows, kPostEps, 0.0f, SPARK_AFFINE_NORM_MIX_F32);
+	const SparkAffineNormParams ffn_r = MuseAffineP(rows, kPostEps, 1.0f,
+		SPARK_AFFINE_NORM_PRE_SCALE | SPARK_AFFINE_NORM_HAS_WEIGHT | SPARK_AFFINE_NORM_MIX_F32);
+	const SparkAffineNormParams head_p = MuseAffineP(rows, kEps, 0.0f,
+		SPARK_AFFINE_NORM_INPUT_F32 | SPARK_AFFINE_NORM_HAS_WEIGHT);
 	SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, frame.t.hidden, 0, 0, state->stream_f32, &init_p));
 	for ( uint32_t i = 0u; i < MS_LAYERS && st == SPARK_STATUS_OK; i++ )
 	{
 		const MuseSparkDeviceLayer *l = &state->layers[i];
 		st = SparkOpsAffineNorm(s->ops, frame.queue, state->stream_f32, &l->input_norm, 0, state->normed, &pre_p);
 		SPARK_TRY(st, MuseSparkAttn(state, &frame, l, i));
-		SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->partial,
-			0, &l->attn_res_ab, state->stream_f32, &att_r));
-		SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->stream_f32,
-			&l->pre_ffn_norm, 0, state->normed, &pre_p));
+		SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->partial, 0, &l->attn_res_ab,
+			state->stream_f32, &att_r));
+		SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->stream_f32, &l->pre_ffn_norm, 0,
+			state->normed, &pre_p));
 		SPARK_TRY(st, MuseSparkMoe(state, &frame, l));
-		SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->partial,
-			&l->post_ffn_norm, &l->ffn_res_ab, state->stream_f32, &ffn_r));
+		SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->partial, &l->post_ffn_norm, &l->ffn_res_ab,
+			state->stream_f32, &ffn_r));
 		SPARK_TRY(st, SparkDeviceStageLayerDoneDump(s, &frame, i));
 	}
-	SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->stream_f32,
-		&state->head_norm, 0, frame.t.hidden, &head_p));
+	SPARK_TRY(st, SparkOpsAffineNorm(s->ops, frame.queue, state->stream_f32, &state->head_norm, 0,
+		frame.t.hidden, &head_p));
 	return st;
 }
 

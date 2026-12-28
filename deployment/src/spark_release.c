@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "spark_release_sync.h"
+#include "spark_release_confinement.h"
 
 static uint32_t rel_selector_from_text(const char *text) {
     if (text == 0 || strcmp(text, "all") == 0) {
@@ -311,14 +311,16 @@ SparkStatus SparkReleaseManifestLoadFile(const char *path, SparkReleaseManifest 
 }
 
 static bool rel_path_is_safe(const char *path) {
-    const char *cur;
-    if (path == 0 || path[0] == '\0' || path[0] == '/') {
+    return path != 0 && path[0] != '/' && !rel_has_dotdot_seg(path);
+}
+
+static bool rel_role_hosts_valid(const SparkReleaseRole *role) {
+    uint32_t idx;
+    if (role->selector == SPARK_RELEASE_NODE_SELECTOR_EXPLICIT_HOST && role->explicit_host_count == 0u) {
         return false;
     }
-    for (cur = path; *cur != '\0'; ++cur) {
-        bool lead_dotdot = cur[0] == '.' && cur[1] == '.' && (cur[2] == '/' || cur[2] == '\0');
-        bool slash_dotdot = cur[0] == '/' && cur[1] == '.' && cur[2] == '.' && (cur[3] == '/' || cur[3] == '\0');
-        if (lead_dotdot || slash_dotdot) {
+    for (idx = 0u; idx < role->explicit_host_count; ++idx) {
+        if (!rel_token_is_safe(role->explicit_hosts[idx], false)) {
             return false;
         }
     }
@@ -326,16 +328,19 @@ static bool rel_path_is_safe(const char *path) {
 }
 
 static bool rel_role_is_valid(const SparkReleaseRole *role) {
-    if (role->name[0] == '\0' || role->command[0] == '\0' || role->selector == SPARK_RELEASE_NODE_SELECTOR_DISABLED) {
+    if (!rel_token_is_safe(role->name, false) || role->command[0] == '\0') {
         return false;
     }
-    if (role->selector == SPARK_RELEASE_NODE_SELECTOR_EXPLICIT_HOST && role->explicit_host_count == 0u) {
+    if (role->selector == SPARK_RELEASE_NODE_SELECTOR_DISABLED || !rel_role_hosts_valid(role)) {
         return false;
     }
-    if (!rel_path_is_safe(role->command) && role->command[0] != '/' && strstr(role->command, "{install_root}") == 0) {
+    if (rel_has_dotdot_seg(role->command)) {
         return false;
     }
-    return true;
+    if (role->pid_file[0] == '\0' || rel_has_dotdot_seg(role->pid_file)) {
+        return false;
+    }
+    return role->readiness_file[0] != '\0' && !rel_has_dotdot_seg(role->readiness_file);
 }
 
 static bool rel_manifest_meta_valid(const SparkReleaseManifest *m) {
@@ -345,26 +350,71 @@ static bool rel_manifest_meta_valid(const SparkReleaseManifest *m) {
     if (m->rank_count == 0u || m->poll_interval_ms == 0u) {
         return false;
     }
-    return m->install_root[0] != '\0' && m->state_root[0] != '\0';
+    if (m->release_id[0] != '\0' && !rel_token_is_safe(m->release_id, false)) {
+        return false;
+    }
+    if (m->install_root[0] == '\0' || rel_has_dotdot_seg(m->install_root)) {
+        return false;
+    }
+    return m->state_root[0] != '\0' && !rel_has_dotdot_seg(m->state_root);
+}
+
+static bool rel_resolved_list_clean(const char items[][SPARK_RELEASE_MAX_PATH_BYTES], uint32_t count) {
+    uint32_t idx;
+    for (idx = 0u; idx < count; ++idx) {
+        size_t n = strlen(items[idx]);
+        if (strstr(items[idx], "../") != 0 || strcmp(items[idx], "..") == 0) {
+            return false;
+        }
+        if (n >= 3u && strcmp(items[idx] + n - 3u, "/..") == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static SparkStatus rel_validate_role_on_node(const SparkReleaseManifest *manifest, const SparkReleaseRole *role,
+    const char *host, uint32_t rank) {
+    SparkReleaseNodeIdentity id;
+    SparkReleaseResolvedRole resolved;
+    SparkStatus st;
+    SparkReleaseNodeIdentityInitialize(&id);
+    SparkCopyString(id.host, sizeof(id.host), host);
+    id.rank = rank;
+    id.rank_is_set = 1u;
+    id.rank_count = manifest->rank_count;
+    st = SparkReleaseResolveRole(manifest, &id, role, &resolved);
+    if (st != SPARK_STATUS_OK) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    if (!rel_resolved_list_clean(resolved.arguments, resolved.argument_count) ||
+        !rel_resolved_list_clean(resolved.environment, resolved.environment_count)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus rel_validate_role_all_nodes(const SparkReleaseManifest *manifest, const SparkReleaseRole *role) {
+    uint32_t h;
+    uint32_t last_rank = manifest->rank_count > 1u ? manifest->rank_count - 1u : 0u;
+    if (!rel_role_is_valid(role)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    if (rel_validate_role_on_node(manifest, role, "spark0", 0u) != SPARK_STATUS_OK ||
+        rel_validate_role_on_node(manifest, role, "spark1", last_rank) != SPARK_STATUS_OK) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    for (h = 0u; h < role->explicit_host_count; ++h) {
+        if (rel_validate_role_on_node(manifest, role, role->explicit_hosts[h], 0u) != SPARK_STATUS_OK) {
+            return SPARK_STATUS_SCHEMA_ERROR;
+        }
+    }
+    return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkReleaseManifestValidate(const SparkReleaseManifest *manifest) {
     uint32_t idx;
-    SparkReleaseNodeIdentity check_id;
-    RelExpandCtx ctx;
-    char check_root[SPARK_RELEASE_MAX_PATH_BYTES];
     if (!rel_manifest_meta_valid(manifest)) {
-        return SPARK_STATUS_SCHEMA_ERROR;
-    }
-    SparkReleaseNodeIdentityInitialize(&check_id);
-    SparkCopyString(check_id.host, sizeof(check_id.host), "spark0");
-    check_id.rank_count = manifest->rank_count;
-    ctx.manifest = manifest;
-    ctx.identity = &check_id;
-    ctx.role = 0;
-    ctx.depth = 0u;
-    if (rel_expand_ctx(manifest->install_root, &ctx, check_root, sizeof(check_root)) != SPARK_STATUS_OK ||
-        rel_expand_ctx(manifest->state_root, &ctx, check_root, sizeof(check_root)) != SPARK_STATUS_OK) {
         return SPARK_STATUS_SCHEMA_ERROR;
     }
     for (idx = 0u; idx < manifest->file_count; ++idx) {
@@ -374,7 +424,7 @@ SparkStatus SparkReleaseManifestValidate(const SparkReleaseManifest *manifest) {
         }
     }
     for (idx = 0u; idx < manifest->role_count; ++idx) {
-        if (!rel_role_is_valid(&manifest->roles[idx])) {
+        if (rel_validate_role_all_nodes(manifest, &manifest->roles[idx]) != SPARK_STATUS_OK) {
             return SPARK_STATUS_SCHEMA_ERROR;
         }
     }
@@ -426,21 +476,66 @@ SparkStatus SparkReleaseFindNodeRole(const SparkReleaseManifest *manifest,
     return SPARK_STATUS_NOT_FOUND;
 }
 
-static SparkStatus rel_resolve_cmd_path(const RelExpandCtx *ctx, char *dst, uint32_t cap) {
+static SparkStatus rel_expand_canon_root(const char *tmpl, const RelExpandCtx *ctx, char *dst, uint32_t cap) {
+    char raw[SPARK_RELEASE_MAX_PATH_BYTES];
+    SparkStatus st;
+    if (tmpl == 0 || tmpl[0] == '\0' || rel_has_dotdot_seg(tmpl)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    st = rel_expand_ctx(tmpl, ctx, raw, sizeof(raw));
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    return rel_canonicalize_path(raw, dst, cap);
+}
+
+static SparkStatus rel_resolve_cmd_path(const RelExpandCtx *ctx, const char *canon_install, char *dst, uint32_t cap) {
     char expanded[SPARK_RELEASE_MAX_PATH_BYTES];
-    char root_expanded[SPARK_RELEASE_MAX_PATH_BYTES];
-    SparkStatus st = rel_expand_ctx(ctx->role->command, ctx, expanded, sizeof(expanded));
+    char joined[SPARK_RELEASE_MAX_PATH_BYTES];
+    SparkStatus st;
+    if (rel_has_dotdot_seg(ctx->role->command)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    st = rel_expand_ctx(ctx->role->command, ctx, expanded, sizeof(expanded));
     if (st != SPARK_STATUS_OK) {
         return st;
     }
     if (expanded[0] == '/') {
-        return rel_copy_field(dst, cap, expanded);
+        st = rel_canonicalize_path(expanded, dst, cap);
+    } else {
+        st = rel_join_two(canon_install, expanded, joined, sizeof(joined));
+        if (st == SPARK_STATUS_OK) {
+            st = rel_canonicalize_path(joined, dst, cap);
+        }
     }
-    st = rel_expand_ctx(ctx->manifest->install_root, ctx, root_expanded, sizeof(root_expanded));
     if (st != SPARK_STATUS_OK) {
         return st;
     }
-    return rel_join_two(root_expanded, expanded, dst, cap);
+    return rel_path_within_root(dst, canon_install) ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
+}
+
+static SparkStatus rel_resolve_state_file(const char *tmpl, const RelExpandCtx *ctx, const char *canon_state,
+    const char *canon_install, char *dst) {
+    char expanded[SPARK_RELEASE_MAX_PATH_BYTES];
+    SparkStatus st;
+    if (tmpl[0] == '\0') {
+        dst[0] = '\0';
+        return SPARK_STATUS_OK;
+    }
+    if (rel_has_dotdot_seg(tmpl)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    st = rel_expand_ctx(tmpl, ctx, expanded, sizeof(expanded));
+    if (st == SPARK_STATUS_OK) {
+        st = rel_canonicalize_path(expanded, dst, SPARK_RELEASE_MAX_PATH_BYTES);
+    }
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    if (canon_state[0] != '\0' && rel_path_within_root(dst, canon_state)) {
+        return SPARK_STATUS_OK;
+    }
+    return rel_path_within_root(dst, canon_install) ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
 }
 
 SparkStatus SparkReleaseResolveInstallRoot(const SparkReleaseManifest *manifest,
@@ -449,34 +544,25 @@ SparkStatus SparkReleaseResolveInstallRoot(const SparkReleaseManifest *manifest,
     if (manifest == 0 || identity == 0 || install_root == 0 || install_root_bytes == 0u) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
+    if (!rel_token_is_safe(identity->host, false)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    if (manifest->release_id[0] != '\0' && !rel_token_is_safe(manifest->release_id, false)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
     ctx.manifest = manifest;
     ctx.identity = identity;
     ctx.role = 0;
     ctx.depth = 0u;
-    return rel_expand_ctx(manifest->install_root, &ctx, install_root, install_root_bytes);
+    return rel_expand_canon_root(manifest->install_root, &ctx, install_root, install_root_bytes);
 }
 
-SparkStatus SparkReleaseResolveRole(const SparkReleaseManifest *manifest, const SparkReleaseNodeIdentity *identity,
-    const SparkReleaseRole *role, SparkReleaseResolvedRole *resolved_role) {
-    RelExpandCtx ctx;
+static SparkStatus rel_expand_role_lists(const RelExpandCtx *ctx, const SparkReleaseRole *role,
+    SparkReleaseResolvedRole *resolved_role) {
     uint32_t idx;
-    SparkStatus st;
-    if (manifest == 0 || identity == 0 || role == 0 || resolved_role == 0) {
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    }
-    SparkReleaseResolvedRoleInitialize(resolved_role);
-    resolved_role->role = role;
-    ctx.manifest = manifest;
-    ctx.identity = identity;
-    ctx.role = role;
-    ctx.depth = 0u;
-    st = rel_resolve_cmd_path(&ctx, resolved_role->command, sizeof(resolved_role->command));
-    if (st != SPARK_STATUS_OK) {
-        return st;
-    }
     resolved_role->argument_count = role->argument_count;
     for (idx = 0u; idx < role->argument_count; ++idx) {
-        st = rel_expand_ctx(role->arguments[idx], &ctx, resolved_role->arguments[idx],
+        SparkStatus st = rel_expand_ctx(role->arguments[idx], ctx, resolved_role->arguments[idx],
             sizeof(resolved_role->arguments[idx]));
         if (st != SPARK_STATUS_OK) {
             return st;
@@ -484,18 +570,61 @@ SparkStatus SparkReleaseResolveRole(const SparkReleaseManifest *manifest, const 
     }
     resolved_role->environment_count = role->environment_count;
     for (idx = 0u; idx < role->environment_count; ++idx) {
-        st = rel_expand_ctx(role->environment[idx], &ctx, resolved_role->environment[idx],
+        SparkStatus st = rel_expand_ctx(role->environment[idx], ctx, resolved_role->environment[idx],
             sizeof(resolved_role->environment[idx]));
         if (st != SPARK_STATUS_OK) {
             return st;
         }
     }
-    st = rel_expand_ctx(role->pid_file, &ctx, resolved_role->pid_file, sizeof(resolved_role->pid_file));
+    return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkReleaseResolveRole(const SparkReleaseManifest *manifest, const SparkReleaseNodeIdentity *identity,
+    const SparkReleaseRole *role, SparkReleaseResolvedRole *resolved_role) {
+    RelExpandCtx ctx;
+    char canon_install[SPARK_RELEASE_MAX_PATH_BYTES];
+    char canon_state[SPARK_RELEASE_MAX_PATH_BYTES];
+    SparkStatus st;
+    if (manifest == 0 || identity == 0 || role == 0 || resolved_role == 0) {
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    }
+    if (!rel_token_is_safe(identity->host, false) || !rel_token_is_safe(role->name, true)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    if (manifest->release_id[0] != '\0' && !rel_token_is_safe(manifest->release_id, false)) {
+        return SPARK_STATUS_SCHEMA_ERROR;
+    }
+    SparkReleaseResolvedRoleInitialize(resolved_role);
+    resolved_role->role = role;
+    ctx.manifest = manifest;
+    ctx.identity = identity;
+    ctx.role = role;
+    ctx.depth = 0u;
+    st = rel_expand_canon_root(manifest->install_root, &ctx, canon_install, sizeof(canon_install));
     if (st != SPARK_STATUS_OK) {
         return st;
     }
-    return rel_expand_ctx(role->readiness_file, &ctx, resolved_role->readiness_file,
-        sizeof(resolved_role->readiness_file));
+    canon_state[0] = '\0';
+    if (manifest->state_root[0] != '\0') {
+        st = rel_expand_canon_root(manifest->state_root, &ctx, canon_state, sizeof(canon_state));
+        if (st != SPARK_STATUS_OK) {
+            return st;
+        }
+    }
+    st = rel_resolve_cmd_path(&ctx, canon_install, resolved_role->command, sizeof(resolved_role->command));
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    st = rel_expand_role_lists(&ctx, role, resolved_role);
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    st = rel_resolve_state_file(role->pid_file, &ctx, canon_state, canon_install, resolved_role->pid_file);
+    if (st != SPARK_STATUS_OK) {
+        return st;
+    }
+    return rel_resolve_state_file(role->readiness_file, &ctx, canon_state, canon_install,
+        resolved_role->readiness_file);
 }
 
 SparkStatus SparkReleaseEnsureParentDirectory(const char *path) {

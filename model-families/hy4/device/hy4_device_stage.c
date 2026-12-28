@@ -101,36 +101,47 @@ static void HyDeviceShapes(void *raw) {
 	};
 }
 
+static uint64_t HyDeviceDequantBytes(uint64_t ffn, uint64_t heads) {
+	uint64_t m = SparkDeviceStageMax(2u * ffn, (uint64_t)kQLora);
+	m = SparkDeviceStageMax(m, heads * kQkDim);
+	m = SparkDeviceStageMax(m, SparkDeviceStageMax((uint64_t)kSlot, (uint64_t)kHidden));
+	m = SparkDeviceStageMax(m, (uint64_t)kIndexWidth);
+	return m * SparkDeviceStageMax((uint64_t)kHidden, (uint64_t)kQLora) * 2u;
+}
+
+static uint32_t HyDeviceScratchIdx(HyDeviceState *state, SparkDeviceStageSlice *slices, uint32_t count) {
+	const uint64_t rows = state->base.stage.max_rows, heads = HyDeviceRankHeads(state);
+	const uint64_t ffn = SparkDeviceStageMax(state->ffn_rows, state->shared_rows);
+	const SparkDeviceStageSlice plan[] = {
+		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
+		{ rows * kIndexWidth * 2u, &state->index_query }, { rows * kIndexDim * 2u, &state->index_key },
+		{ rows * kIndexHeads * sizeof(float), &state->index_weights },
+		{ SparkIndexerScoreBytes(HyDeviceSelectRows(state), state->score_stride), &state->index_scores },
+		{ SparkIndexerSelectedBytes(state->base.stage.max_rows, kIndexTopk), &state->selected },
+		{ HyDeviceDequantBytes(ffn, heads), &state->base.stage.dequant }
+	};
+	return SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, plan);
+}
+
 static uint32_t HyDeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices) {
 	HyDeviceState *state = (HyDeviceState *)raw;
-	const uint64_t rows = state->base.stage.max_rows, hidden = kHidden, routes = rows * kTopK,
-		heads = HyDeviceRankHeads(state);
-	const uint64_t ffn = SparkDeviceStageMax(state->ffn_rows, state->shared_rows);
+	const uint32_t r32 = state->base.stage.max_rows, h32 = HyDeviceRankHeads(state);
+	const uint64_t rows = r32, hidden = kHidden, routes = rows * kTopK, heads = h32;
+	const uint64_t rec = SparkDeviceStageMax(
+		SparkOpsAttentionScratchBytes(r32, h32, kLatent, state->base.stage.max_positions),
+		SparkIndexerAttentionScratchBytes(r32, h32, kLatent, kIndexTopk));
 	const SparkDeviceStageSlice plan[] = {
 		{ rows * kResidual * 2u, &state->streams }, { rows * kStreams * sizeof(float), &state->post },
 		{ rows * hidden * 2u, &state->mixed }, { rows * hidden * 2u, &state->normed },
 		{ rows * hidden * 2u, &state->partial }, { rows * hidden * 2u, &state->shared_out },
 		{ rows * kExperts * sizeof(float), &state->router_logits }, { rows * kQLora * 2u, &state->attention.query_lora },
 		{ rows * heads * kQkDim * 2u, &state->attention.query }, { rows * kSlot * 2u, &state->attention.kv },
-		{ rows * heads * kValueDim * 2u, &state->attention.gate }, { rows * heads * kSlot * 2u,
-			&state->attention.packed },
-		{ SparkDeviceStageMax(SparkOpsAttentionScratchBytes(state->base.stage.max_rows, (uint32_t)heads, kLatent,
-			state->base.stage.max_positions),
-			SparkIndexerAttentionScratchBytes(state->base.stage.max_rows, (uint32_t)heads, kLatent, kIndexTopk)),
-				&state->attention.records },
-		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u,
-			&state->attention.value },
-		{ rows * 2u * ffn * 2u, &state->ffn_scratch.gate_up }, { rows * ffn * 2u, &state->ffn_scratch.act },
-		{ rows * kIndexWidth * 2u, &state->index_query }, { rows * kIndexDim * 2u, &state->index_key },
-		{ rows * kIndexHeads * sizeof(float), &state->index_weights },
-		{ SparkIndexerScoreBytes(HyDeviceSelectRows(state), state->score_stride), &state->index_scores },
-		{ SparkIndexerSelectedBytes(state->base.stage.max_rows, kIndexTopk), &state->selected },
-		{ SparkDeviceStageMax(SparkDeviceStageMax(SparkDeviceStageMax(2u * ffn, (uint64_t)kQLora),
-			SparkDeviceStageMax(heads * kQkDim, SparkDeviceStageMax((uint64_t)kSlot, hidden))), (uint64_t)kIndexWidth) *
-			SparkDeviceStageMax(hidden, (uint64_t)kQLora) * 2u, &state->base.stage.dequant }
+		{ rows * heads * kValueDim * 2u, &state->attention.gate }, { rows * heads * kSlot * 2u, &state->attention.packed },
+		{ rec, &state->attention.records },
+		{ rows * heads * kLatent * 2u, &state->attention.latent }, { rows * heads * kValueDim * 2u, &state->attention.value }
 	};
-	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices,
-		SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	const uint32_t cnt = HyDeviceScratchIdx(state, slices, SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan));
+	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, kMoeInter, hidden, slices, cnt);
 }
 
 static SparkStatus HyDeviceConfigure(void *raw, const SparkStageRunnerModelOpen *request) {
@@ -251,6 +262,25 @@ static SparkStatus HyDeviceHyperPost(HyDeviceState *state, const HyDeviceFrame *
 	return SparkOpsHcPost(state->base.stage.ops, frame->queue, state->streams, state->post, state->partial, &params);
 }
 
+static SparkStatus HyDeviceSelectChunks(HyDeviceState *state, SparkDeviceQueue *queue,
+	const HyDeviceFrame *frame, const SparkIndexerCache *cache) {
+	SparkDeviceStage *s = &state->base.stage;
+	const uint32_t rows = frame->t.rows, chunk = HyDeviceSelectRows(state);
+	SparkStatus status = SPARK_STATUS_OK;
+	for ( uint32_t first = 0u; status == SPARK_STATUS_OK && frame->sparse != 0u && first < rows; first += chunk ) {
+		const uint32_t n = rows - first < chunk ? rows - first : chunk;
+		status = SparkIndexerSelect(s->ops, queue, cache,
+			HyDeviceRows(state->index_query, first, (uint64_t)kIndexWidth * 2u),
+			HyDeviceRows(state->index_weights, first, (uint64_t)kIndexHeads * sizeof(float)),
+			HyDeviceRows(frame->t.sequence_of_row, first, sizeof(uint32_t)),
+			HyDeviceRows(frame->t.positions, first, sizeof(uint32_t)),
+			state->index_scores,
+			HyDeviceRows(state->selected, first, (uint64_t)kIndexTopk * sizeof(uint32_t)),
+			&state->index_shape, n, state->score_stride);
+	}
+	return status;
+}
+
 static SparkStatus HyDeviceIndex(void *context, SparkDeviceQueue *queue, SparkTensor query_lora,
 	uint32_t query_lora_stride) {
 	const HyDeviceIndexStep *index = (const HyDeviceIndexStep *)context;
@@ -258,7 +288,7 @@ static SparkStatus HyDeviceIndex(void *context, SparkDeviceQueue *queue, SparkTe
 	SparkDeviceStage *s = &state->base.stage;
 	const HyDeviceFrame *frame = index->frame;
 	const HyDeviceIndexer *indexer = &index->layer->indexer;
-	const uint32_t rows = frame->t.rows, chunk = HyDeviceSelectRows(state);
+	const uint32_t rows = frame->t.rows;
 	const uint64_t nope_bytes = (uint64_t)(kIndexDim - kRope) * 2u;
 	const SparkIndexerCache cache = SparkDeviceStageIndexCache(s, index->layer->index_slot);
 	SparkHeadRopeParams query = state->index_query_rope, key = state->index_key_rope;
@@ -273,21 +303,12 @@ static SparkStatus HyDeviceIndex(void *context, SparkDeviceQueue *queue, SparkTe
 		frame->t.positions,
 		SparkTensorSlice(state->index_query, nope_bytes, state->index_query.bytes - nope_bytes), &query));
 	if ( status == SPARK_STATUS_OK && cache.pool.bytes == 0u )
-		status = SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT,
+		return SparkDeviceStageRefuse(s, SPARK_STATUS_INVALID_ARGUMENT,
 			"the indexer needs the attached index-key pool");
 	SPARK_TRY(status, SparkIndexerStoreKeys(s->ops, queue, &cache, state->index_key, &indexer->key_norm,
-		&indexer->key_bias, &key,
-		frame->t.sequence_of_row, frame->t.positions, frame->t.tree != 0u ? frame->t.slots : frame->t.positions,
-			&state->index_shape, rows));
-	for ( uint32_t first = 0u; status == SPARK_STATUS_OK && frame->sparse != 0u && first < rows; first += chunk )
-		status = SparkIndexerSelect(s->ops, queue, &cache, HyDeviceRows(state->index_query, first,
-			(uint64_t)kIndexWidth * 2u),
-			HyDeviceRows(state->index_weights, first, (uint64_t)kIndexHeads * sizeof(float)),
-				HyDeviceRows(frame->t.sequence_of_row, first, sizeof(uint32_t)),
-			HyDeviceRows(frame->t.positions, first, sizeof(uint32_t)), state->index_scores, HyDeviceRows(state->selected,
-				first, (uint64_t)kIndexTopk * sizeof(uint32_t)),
-			&state->index_shape, rows - first < chunk ? rows - first : chunk, state->score_stride);
-	return status;
+		&indexer->key_bias, &key, frame->t.sequence_of_row, frame->t.positions,
+		frame->t.tree != 0u ? frame->t.slots : frame->t.positions, &state->index_shape, rows));
+	return status == SPARK_STATUS_OK ? HyDeviceSelectChunks(state, queue, frame, &cache) : status;
 }
 
 static SparkStatus HyDeviceExperts(HyDeviceState *state, const HyDeviceFrame *frame, const HyDeviceLayer *layer) {
@@ -309,6 +330,34 @@ static SparkStatus HyDeviceExperts(HyDeviceState *state, const HyDeviceFrame *fr
 	return status;
 }
 
+static SparkStatus HyDeviceLayerStep(HyDeviceState *state, const HyDeviceFrame *frame, uint32_t index) {
+	SparkDeviceStage *s = &state->base.stage;
+	const HyDeviceLayer *layer = &state->layers[index];
+	HyDeviceIndexStep idx = { state, frame, layer };
+	SparkDeviceLatentSelection sel = {
+		.select = HyDeviceIndexerLayer(index) ? HyDeviceIndex : 0, .context = &idx,
+		.sparse = frame->sparse, .selected = state->selected, .topk = kIndexTopk,
+		.key_ratio = state->index_shape.key_ratio
+	};
+	SparkStatus status = HyDeviceHyperNorm(state, frame, layer, HY_ATTENTION_PART);
+	SPARK_TRY(status, SparkDeviceLatentAttentionSelected(s, frame->queue, &state->attention_shape, &state->rope,
+		&frame->t, &layer->attention, index, &state->attention, &sel, state->normed, state->partial));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
+	SPARK_TRY(status, HyDeviceHyperPost(state, frame));
+	SPARK_TRY(status, HyDeviceHyperNorm(state, frame, layer, HY_FFN_PART));
+	SPARK_TRY(status, index < kDenseLayers
+		? SparkDeviceGatedFfn(s, frame->queue, state->ffn_rows, SPARK_GATED_SILU, 0.0f, &frame->t, &layer->ffn,
+			&state->ffn_scratch, state->normed, state->partial)
+		: HyDeviceExperts(state, frame, layer));
+	SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
+	SPARK_TRY(status, HyDeviceHyperPost(state, frame));
+	if ( status == SPARK_STATUS_OK ) {
+		SparkDeviceStageLayerDone(s, index);
+		status = SparkDeviceStageDumpRows(s, frame->queue, &frame->t, state->streams, kResidual, index);
+	}
+	return status;
+}
+
 static SparkStatus HyDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
 	HyDeviceState *state = (HyDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
@@ -321,30 +370,8 @@ static SparkStatus HyDeviceStep(void *model, const SparkStageRunnerStep *step, S
 			"the indexer scores a row's whole prefix, so a tree frame must keep every row within the indexer's top-k keys");
 	SPARK_TRY(status, SparkDeviceStageHyperExpand(s, frame.queue, frame.t.hidden, state->streams, frame.t.rows,
 		kStreams, kHidden));
-	for ( uint32_t index = 0u; index < HD_LAYERS && status == SPARK_STATUS_OK; index++ ) {
-		const HyDeviceLayer *layer = &state->layers[index];
-		HyDeviceIndexStep idx = { state, &frame, layer };
-		SparkDeviceLatentSelection sel = { .select = HyDeviceIndexerLayer(index) ? HyDeviceIndex : 0, .context = &idx,
-			.sparse = frame.sparse, .selected = state->selected, .topk = kIndexTopk,
-				.key_ratio = state->index_shape.key_ratio };
-		status = HyDeviceHyperNorm(state, &frame, layer, HY_ATTENTION_PART);
-		SPARK_TRY(status, SparkDeviceLatentAttentionSelected(s, frame.queue, &state->attention_shape, &state->rope,
-			&frame.t,
-			&layer->attention, index, &state->attention, &sel, state->normed, state->partial));
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(status, HyDeviceHyperPost(state, &frame));
-		SPARK_TRY(status, HyDeviceHyperNorm(state, &frame, layer, HY_FFN_PART));
-		SPARK_TRY(status, index < kDenseLayers ?
-			SparkDeviceGatedFfn(s, frame.queue, state->ffn_rows, SPARK_GATED_SILU, 0.0f, &frame.t, &layer->ffn,
-				&state->ffn_scratch, state->normed, state->partial) :
-			HyDeviceExperts(state, &frame, layer));
-		SPARK_TRY(status, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
-		SPARK_TRY(status, HyDeviceHyperPost(state, &frame));
-		if ( status == SPARK_STATUS_OK ) {
-			SparkDeviceStageLayerDone(s, index);
-			status = SparkDeviceStageDumpRows(s, frame.queue, &frame.t, state->streams, kResidual, index);
-		}
-	}
+	for ( uint32_t index = 0u; index < HD_LAYERS && status == SPARK_STATUS_OK; index++ )
+		status = HyDeviceLayerStep(state, &frame, index);
 	if ( status == SPARK_STATUS_OK ) {
 		const SparkHcParams params = HyDeviceHcParams(&frame, kStreams);
 		status = SparkOpsHcMix(s->ops, frame.queue, state->streams, state->head.fn, state->head.base, state->head.scale,
