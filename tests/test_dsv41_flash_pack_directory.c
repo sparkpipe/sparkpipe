@@ -304,37 +304,16 @@ SparkStatus SparkDeviceStageRefuse(const SparkDeviceStage *stage, SparkStatus st
 	return status;
 }
 
-SparkStatus SparkOpsNgramHashMapped(
-	SparkDeviceOps *ops,
-	SparkDeviceQueue *queue,
-	SparkTensor token_ids,
-	SparkTensor token_map,
-	SparkTensor positions,
-	const SparkOpsSequences *sequences,
-	SparkTensor history,
-	SparkTensor multipliers,
-	SparkTensor primes,
-	SparkTensor offsets,
-	SparkTensor ids,
-	const SparkNgramParams *params)
+SparkStatus SparkOpsDispatch(SparkDeviceOps *ops, SparkDeviceQueue *queue, uint32_t id, const SparkOpsCall *c)
 {
 	(void)ops;
-	(void)token_ids;
-	(void)token_map;
-	(void)positions;
-	(void)sequences;
-	(void)history;
-	(void)multipliers;
-	(void)primes;
-	(void)offsets;
-	(void)params;
+	if ( id != 45u || c == 0 || c->u[0] != 1u )
+		return SPARK_STATUS_INVALID_ARGUMENT;
 	Fm05MockQueue *q = (Fm05MockQueue *)queue;
 	const uint64_t per_mod = FM05_TEST_SLOTS * sizeof(int64_t);
-	const uint32_t w = (uint32_t)(ids.range.offset / per_mod);
+	const uint32_t w = (uint32_t)(c->t[6].range.offset / per_mod);
 	if ( q == 0 || w >= DD_ENGRAMS )
-	{
 		return SPARK_STATUS_INVALID_ARGUMENT;
-	}
 	q->queued_mask |= 1u << w;
 	return SPARK_STATUS_OK;
 }

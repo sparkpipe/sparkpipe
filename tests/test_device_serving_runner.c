@@ -610,21 +610,14 @@ SparkTensor SparkTensorSlice(SparkTensor tensor, uint64_t offset, uint64_t bytes
 	return slice;
 }
 
-SparkStatus SparkOpsGatedMul(
-	SparkDeviceOps *ops,
-	SparkDeviceQueue *queue,
-	SparkTensor input,
-	SparkTensor output,
-	const SparkSiluMulParams *params,
-	uint32_t activation)
+SparkStatus SparkOpsDispatch(SparkDeviceOps *ops, SparkDeviceQueue *queue, uint32_t id, const SparkOpsCall *c)
 {
 	(void)ops;
 	(void)queue;
-	(void)input;
-	(void)output;
-	(void)activation;
+	if ( id != 25u || c == 0 || c->p == 0 )
+		return SPARK_STATUS_INVALID_ARGUMENT;
 	fm06_gated_calls++;
-	fm06_seen_silu_in_stride = params->input_stride;
+	fm06_seen_silu_in_stride = ((const SparkSiluMulParams *)c->p)->input_stride;
 	return SPARK_STATUS_OK;
 }
 

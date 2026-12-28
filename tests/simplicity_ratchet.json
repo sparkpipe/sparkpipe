@@ -99,24 +99,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/runner/device_layers.c": {
-      "max_nesting": 2,
-      "max_cognitive": 23,
-      "max_params": 12,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/runner/device_ops.c": {
-      "max_nesting": 2,
-      "max_cognitive": 45,
-      "max_params": 12,
-      "max_bool_ops": 23,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 1,
-      "goto_count": 0
-    },
     "inference/runner/device_stage_model.c": {
       "max_nesting": 3,
       "max_cognitive": 34,
@@ -448,15 +430,6 @@
       "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 7,
-      "goto_count": 0
-    },
-    "model-families/ling/device/ling_device_stage.c": {
-      "max_nesting": 2,
-      "max_cognitive": 16,
-      "max_params": 5,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "model-families/ling/source/ling_stage.h": {
