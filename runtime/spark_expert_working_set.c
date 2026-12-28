@@ -234,7 +234,7 @@ static SparkStatus ews_scan_bounds(
         const uint32_t entry = miss[SPARK_STEP_MISS_ENTRIES + index];
         const uint32_t layer = entry / set->pack_stride;
         const uint32_t expert = entry % set->pack_stride;
-        if (layer >= set->layers || expert > set->experts) {
+        if (layer >= set->layers || expert >= set->experts) {
             SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
         }
         *first_layer = layer < *first_layer ? layer : *first_layer;
