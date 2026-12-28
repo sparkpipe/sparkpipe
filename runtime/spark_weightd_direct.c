@@ -202,8 +202,10 @@ static SparkStatus direct_validate_spans(
 	const SparkWeightdDirectSpan *spans,
 	uint32_t span_count)
 {
+	const uint64_t max_end = (uint64_t)INT64_MAX - SPARK_WEIGHTD_DIRECT_ALIGNMENT;
 	for (uint32_t idx = 0u; idx < span_count; idx++) {
-		if (spans[idx].bytes == 0u || spans[idx].offset > UINT64_MAX - spans[idx].bytes) {
+		if (spans[idx].bytes == 0u || spans[idx].bytes > max_end ||
+			spans[idx].offset > max_end - spans[idx].bytes) {
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
 		if (idx > 0u &&
