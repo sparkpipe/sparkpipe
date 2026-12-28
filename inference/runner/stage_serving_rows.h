@@ -182,8 +182,8 @@ static SparkStatus StageServingGroupRows(SparkStageServingState *s,
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	s->small_frame = (rows <= STAGE_SERVING_SMALL_ROWS && rcap <= STAGE_SERVING_SMALL_LANES &&
 		s->small_meta_host.host && s->small_meta_device.device) ? 1u : 0u;
-	memset(StageServingContextHost(s), 0, (uint64_t)rcap * 4u);
-	memset(StageServingRunsHost(s), 0, ((uint64_t)lanes + 1u) * 4u);
+	memset(StageServingContextHost(s), 0, (uint64_t)rcap * sizeof(uint32_t));
+	memset(StageServingRunsHost(s), 0, ((uint64_t)lanes + 1u) * sizeof(uint32_t));
 	if (StageServingAssignLaneSlots(s, sub, lanes) || StageServingScatterRows(s, sub, rows, lanes))
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	s->tree_frame = 0u;

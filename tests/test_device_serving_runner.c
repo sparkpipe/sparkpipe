@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,6 +6,7 @@
 
 #include "inference/runner/device_stage_runner.h"
 #include "sparkpipe/spark_device.h"
+#include "sparkpipe/spark_sampling.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 #include "sparkpipe/spark_stage_runner.h"
 #include "sparkpipe/spark_stage_runner_model.h"
@@ -12,6 +14,7 @@
 #define TEST_ROWS 64u
 #define TEST_SLOT 2u
 #define TEST_TOKEN_BASE 1000u
+#define TEST_SAMPLE_BASE 5000u
 
 struct SparkDeviceStageRunner
 {
@@ -19,6 +22,8 @@ struct SparkDeviceStageRunner
 	SparkStageRunnerModelGeometry geometry;
 	SparkDeviceStageRunnerInfo info;
 	uint32_t external_kv;
+	uint32_t sequences;
+	uint32_t head_cap;
 	uint32_t argmax[TEST_ROWS];
 	float logprob[4u * TEST_ROWS];
 	uint32_t steps;
@@ -34,6 +39,14 @@ struct SparkDeviceStageRunner
 	uint32_t path_rows[TEST_ROWS];
 	uint32_t path_begin[2];
 	uint32_t path_sequences;
+	uint32_t resets;
+	uint32_t last_reset_slot;
+	uint32_t samples_called;
+	uint32_t sampled_count;
+	SparkSampleRow sampled_rules[TEST_ROWS];
+	uint32_t sample_tokens[TEST_ROWS];
+	float sample_logits[TEST_ROWS];
+	SparkSampleLogprob sample_logprobs[TEST_ROWS * SPARK_SAMPLE_MAX_LOGPROBS];
 };
 
 static uint32_t failures;
@@ -61,6 +74,8 @@ SparkStatus SparkDeviceStageRunnerOpen(SparkDeviceStageRunner **runner, const Sp
 		return SPARK_STATUS_IO_ERROR;
 	}
 	fake->external_kv = config->external_kv;
+	fake->sequences = config->sequences;
+	fake->head_cap = config->head_rows;
 	fake->geometry.recurrent_bytes = device_recurrent_bytes;
 	fake->info.tree_verify = device_tree_verify;
 	*runner = fake;
@@ -115,18 +130,38 @@ SparkStatus SparkDeviceStageRunnerKeepPath(SparkDeviceStageRunner *runner, const
 
 SparkStatus SparkDeviceStageRunnerResetSequence(SparkDeviceStageRunner *runner, uint32_t sequence)
 {
-	(void)runner;
-	(void)sequence;
+	if ( sequence >= runner->sequences )
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	runner->resets++;
+	runner->last_reset_slot = sequence;
 	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_t rows, const SparkSampleRow *rules, SparkDeviceStageRunnerSamples *samples)
 {
-	(void)runner;
-	(void)rows;
-	(void)rules;
-	(void)samples;
-	return SPARK_STATUS_UNSUPPORTED;
+	runner->samples_called++;
+	runner->sampled_count = rows;
+	if ( rows == 0u || rows > runner->head_cap || rules == 0 || samples == 0 )
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	for ( uint32_t r = 0u; r < rows; r++ )
+	{
+		if ( rules[r].head_row >= runner->head_rows || rules[r].logprobs > SPARK_SAMPLE_MAX_LOGPROBS )
+			return SPARK_STATUS_INVALID_ARGUMENT;
+		runner->sampled_rules[r] = rules[r];
+		runner->sample_tokens[r] = TEST_SAMPLE_BASE + rules[r].head_row * 100u + (uint32_t)rules[r].position;
+		runner->sample_logits[r] = -0.25f * (float)(r + 1u);
+		for ( uint32_t k = 0u; k < SPARK_SAMPLE_MAX_LOGPROBS; k++ )
+		{
+			runner->sample_logprobs[r * SPARK_SAMPLE_MAX_LOGPROBS + k] = (SparkSampleLogprob){
+				.token = 700u + r * 32u + k,
+				.logprob = -0.125f * (float)(k + 1u)
+			};
+		}
+	}
+	samples->tokens = runner->sample_tokens;
+	samples->logits = runner->sample_logits;
+	samples->logprobs = runner->sample_logprobs;
+	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv)
@@ -185,7 +220,8 @@ static SparkDeviceStageRunner *Fake(const SparkStageRunner *runner)
 	return (SparkDeviceStageRunner *)SparkStageRunnerModel(runner);
 }
 
-static SparkStatus Open(SparkStageRunner *runner, const SparkStageRunnerModelInterface *model, uint32_t tree_verify, uint64_t recurrent_bytes)
+static SparkStatus OpenWithHeadCap(SparkStageRunner *runner, const SparkStageRunnerModelInterface *model, uint32_t tree_verify, uint64_t recurrent_bytes,
+	uint32_t head_cap)
 {
 	SparkStageRunnerConfiguration configuration;
 	memset(&configuration, 0, sizeof(configuration));
@@ -195,11 +231,16 @@ static SparkStatus Open(SparkStageRunner *runner, const SparkStageRunnerModelInt
 	configuration.max_input_row_count = TEST_ROWS;
 	configuration.resident_sequence_capacity = 4u;
 	configuration.kv_pages_per_sequence = 8u;
-	configuration.head_row_capacity = TEST_ROWS;
+	configuration.head_row_capacity = head_cap;
 	configuration.rank_pack_path = "test.pack";
 	device_tree_verify = tree_verify;
 	device_recurrent_bytes = recurrent_bytes;
 	return SparkStageRunnerInitialize(runner, &configuration, model);
+}
+
+static SparkStatus Open(SparkStageRunner *runner, const SparkStageRunnerModelInterface *model, uint32_t tree_verify, uint64_t recurrent_bytes)
+{
+	return OpenWithHeadCap(runner, model, tree_verify, recurrent_bytes, TEST_ROWS);
 }
 
 static void TestCapability(void)
@@ -239,8 +280,8 @@ static const uint32_t tree_tokens[6] = { 10u, 11u, 12u, 21u, 22u, 31u };
 static void FrameOpen(TestFrame *frame)
 {
 	memset(frame, 0, sizeof(*frame));
-	if ( SparkDeviceAllocate(&frame->lane_slots, SPARK_DEVICE_SPACE_SHARED_COHERENT, 4u * sizeof(uint32_t), "test lane slots") != SPARK_STATUS_OK ||
-		SparkDeviceAllocate(&frame->output_tokens, SPARK_DEVICE_SPACE_SHARED_COHERENT, TEST_ROWS * sizeof(uint32_t), "test output tokens") != SPARK_STATUS_OK )
+	if ( SparkDeviceAllocate(&frame->lane_slots, SPARK_DEVICE_SPACE_SHARED_COHERENT, 8u * sizeof(uint32_t), "test lane slots") != SPARK_STATUS_OK ||
+			SparkDeviceAllocate(&frame->output_tokens, SPARK_DEVICE_SPACE_SHARED_COHERENT, TEST_ROWS * sizeof(uint32_t), "test output tokens") != SPARK_STATUS_OK )
 	{
 		fprintf(stderr, "FAIL the host device backend allocates the test buffers\n");
 		exit(1);
@@ -347,6 +388,213 @@ static void TestTreeRefusals(void)
 	SparkStageRunnerDestroy(&runner);
 }
 
+static void TestIt02SlotAndHeadBounds(void)
+{
+	SparkStageRunner runner;
+	TestFrame frame;
+	SparkDeviceStageRunner *fake;
+	uint32_t *lanes;
+	const uint32_t bad_reset[1] = { 4u };
+	const uint32_t ok_reset[1] = { 3u };
+	Check(OpenWithHeadCap(&runner, &keeping_model, 1u, 4096u, TEST_ROWS + 1u) == SPARK_STATUS_INVALID_ARGUMENT,
+		"IT-02: head_row_capacity exceeding max_input_row_count is refused at initialize");
+	if ( Open(&runner, &keeping_model, 1u, 4096u) != SPARK_STATUS_OK )
+	{
+		Check(0, "IT-02 runner opens");
+		return;
+	}
+	fake = Fake(&runner);
+	FrameOpen(&frame);
+	lanes = (uint32_t *)frame.lane_slots.host;
+	frame.dispatch.tree = 0u;
+	frame.dispatch.host_parent_rows = 0;
+	frame.dispatch.flags = 0u;
+	frame.dispatch.row_count = TEST_ROWS;
+	frame.dispatch.active_sequence_count = 2u;
+	for ( uint32_t r = 0u; r < TEST_ROWS; r++ )
+	{
+		frame.tokens[r] = 50u + r;
+		frame.positions[r] = 10u + r;
+		frame.sequence_of_row[r] = TEST_SLOT;
+	}
+	lanes[0] = TEST_SLOT;
+	lanes[1] = TEST_SLOT;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-02: full-capacity duplicate lane_slots are refused without overflowing scratch arrays");
+	frame.dispatch.row_count = 3u;
+	frame.dispatch.active_sequence_count = 3u;
+	frame.sequence_of_row[0] = 1u;
+	frame.sequence_of_row[1] = 3u;
+	frame.sequence_of_row[2] = 1u;
+	lanes[0] = 1u;
+	lanes[1] = 3u;
+	lanes[2] = 1u;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-02: non-adjacent duplicate lane_slots are refused");
+	frame.dispatch.row_count = 1u;
+	frame.dispatch.active_sequence_count = 1u;
+	frame.sequence_of_row[0] = 4u;
+	lanes[0] = 4u;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-02: lane slot >= resident_sequence_capacity is refused");
+	frame.dispatch.row_count = 5u;
+	frame.dispatch.active_sequence_count = 5u;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-02: active_sequence_count > resident_sequence_capacity is refused");
+	Check(SparkStageRunnerResetSlots(&runner, bad_reset, 1u) == SPARK_STATUS_INVALID_ARGUMENT && fake->resets == 0u,
+		"IT-02: reset slot >= resident_sequence_capacity is refused");
+	Check(SparkStageRunnerResetSlots(&runner, ok_reset, 1u) == SPARK_STATUS_OK && fake->resets == 1u && fake->last_reset_slot == 3u,
+		"IT-02: reset slot within resident_sequence_capacity succeeds");
+	FrameClose(&frame);
+	SparkStageRunnerDestroy(&runner);
+	if ( OpenWithHeadCap(&runner, &keeping_model, 1u, 4096u, 2u) != SPARK_STATUS_OK )
+	{
+		Check(0, "IT-02 capped-head runner opens");
+		return;
+	}
+	fake = Fake(&runner);
+	FrameOpen(&frame);
+	lanes = (uint32_t *)frame.lane_slots.host;
+	frame.dispatch.tree = 0u;
+	frame.dispatch.host_parent_rows = 0;
+	frame.dispatch.flags = 0u;
+	frame.dispatch.row_count = 3u;
+	frame.dispatch.active_sequence_count = 3u;
+	for ( uint32_t r = 0u; r < 3u; r++ )
+	{
+		frame.sequence_of_row[r] = r;
+		lanes[r] = r;
+	}
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_CAPACITY_EXCEEDED && fake->steps == 0u,
+		"IT-02: decode head rows exceeding head_row_capacity are refused before overflowing heads scratch");
+	FrameClose(&frame);
+	SparkStageRunnerDestroy(&runner);
+}
+
+static SparkStatus OpenTp2(SparkStageRunner *runner)
+{
+	SparkStageRunnerConfiguration c;
+	memset(&c, 0, sizeof(c));
+	c.abi_version = SPARK_STAGE_RUNNER_ABI_VERSION;
+	c.stage_count = 1u;
+	c.tp_degree = 2u;
+	c.tp_rank = 0u;
+	c.max_input_row_count = TEST_ROWS;
+	c.resident_sequence_capacity = 4u;
+	c.kv_pages_per_sequence = 8u;
+	c.head_row_capacity = TEST_ROWS;
+	c.rank_pack_path = "test.pack";
+	return SparkStageRunnerInitialize(runner, &c, &keeping_model);
+}
+
+static void TestIt10TpCollectiveEnv(void)
+{
+	SparkStageRunner runner;
+	const char *bad_hosts[] = { "", "127.0.0.1", "127.0.0.1,", ",127.0.0.2", "127.0.0.1,127.0.0.2,127.0.0.3" };
+	const char *bad_ports[] = { "0", "65501", "19700bad" };
+	unsetenv("SPARK_TB5_HOSTS");
+	unsetenv("SPARK_TB5_BASE_PORT");
+	Check(OpenTp2(&runner) == SPARK_STATUS_INVALID_ARGUMENT,
+		"IT-10: TP>1 without SPARK_TB5_HOSTS refuses instead of falling back to local file-group mode");
+	for ( uint32_t i = 0u; i < sizeof(bad_hosts) / sizeof(bad_hosts[0]); i++ )
+	{
+		setenv("SPARK_TB5_HOSTS", bad_hosts[i], 1);
+		Check(OpenTp2(&runner) == SPARK_STATUS_INVALID_ARGUMENT,
+			"IT-10: TP>1 with malformed or mismatched SPARK_TB5_HOSTS refuses");
+	}
+	setenv("SPARK_TB5_HOSTS", "127.0.0.1,127.0.0.2", 1);
+	for ( uint32_t i = 0u; i < sizeof(bad_ports) / sizeof(bad_ports[0]); i++ )
+	{
+		setenv("SPARK_TB5_BASE_PORT", bad_ports[i], 1);
+		Check(OpenTp2(&runner) == SPARK_STATUS_INVALID_ARGUMENT,
+			"IT-10: TP>1 with out-of-range or non-numeric SPARK_TB5_BASE_PORT refuses");
+	}
+	unsetenv("SPARK_TB5_HOSTS");
+	unsetenv("SPARK_TB5_BASE_PORT");
+}
+
+static void TestIt10SamplingAndLogprobs(void)
+{
+	SparkStageRunner runner;
+	TestFrame frame;
+	SparkDeviceStageRunner *fake;
+	uint32_t *lanes;
+	uint32_t dist_rows[2] = { 0u, 1u };
+	uint32_t dist_pos[2] = { 41u, 77u };
+	SparkRowSampling rules[2];
+	SparkSamplingLogprob out_lp[2u * SPARK_SAMPLING_MAX_LOGPROBS + 1u];
+	const SparkSamplingLogprob canary = { .token = 0xdeadbeefu, .logprob = -999.0f };
+	uint32_t same = 1u;
+	if ( Open(&runner, &keeping_model, 1u, 4096u) != SPARK_STATUS_OK )
+	{
+		Check(0, "IT-10 sampling runner opens");
+		return;
+	}
+	fake = Fake(&runner);
+	FrameOpen(&frame);
+	lanes = (uint32_t *)frame.lane_slots.host;
+	frame.dispatch.tree = 0u;
+	frame.dispatch.host_parent_rows = 0;
+	frame.dispatch.flags = 0u;
+	frame.dispatch.row_count = 2u;
+	frame.dispatch.active_sequence_count = 2u;
+	lanes[0] = 0u;
+	lanes[1] = 2u;
+	frame.sequence_of_row[0] = 2u;
+	frame.sequence_of_row[1] = 0u;
+	frame.positions[0] = 77u;
+	frame.positions[1] = 41u;
+	dist_pos[0] = 77u;
+	dist_pos[1] = 41u;
+	rules[0] = SparkSamplingRuleWith(0.8f, 11u, 0.9f, 32u, SPARK_SAMPLING_MAX_LOGPROBS + 1u);
+	rules[1] = SparkSamplingRuleWith(0.5f, 22u, 0.95f, 16u, 4u);
+	memset(out_lp, 0, sizeof(out_lp));
+	out_lp[2u * SPARK_SAMPLING_MAX_LOGPROBS] = canary;
+	frame.dispatch.distribution_count = 2u;
+	frame.dispatch.distribution_rows = dist_rows;
+	frame.dispatch.distribution_positions = dist_pos;
+	frame.dispatch.distribution_rules = rules;
+	frame.dispatch.distribution_logprobs = out_lp;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u && fake->samples_called == 0u,
+		"IT-10: rule.logprobs > SPARK_SAMPLING_MAX_LOGPROBS is refused before device execution");
+	rules[0] = SparkSamplingRuleWith(0.8f, 11u, 0.9f, 32u, SPARK_SAMPLING_MAX_LOGPROBS);
+	frame.dispatch.distribution_logprobs = 0;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-10: nonzero rule.logprobs without distribution_logprobs buffer is refused");
+	frame.dispatch.distribution_logprobs = out_lp;
+	dist_rows[1] = 0u;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-10: duplicate distribution_rows are refused");
+	dist_rows[1] = 1u;
+	rules[1].inverse_temperature = NAN;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT && fake->steps == 0u,
+		"IT-10: NaN sampling inverse_temperature is refused");
+	rules[1] = SparkSamplingRuleWith(0.5f, 22u, 0.95f, 16u, SPARK_SAMPLING_MAX_LOGPROBS);
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_OK && fake->steps == 1u && fake->samples_called == 1u,
+		"IT-10: boundary rule.logprobs == SPARK_SAMPLING_MAX_LOGPROBS succeeds");
+	Check(((const uint32_t *)frame.output_tokens.host)[0] == TEST_SAMPLE_BASE + 100u + 77u &&
+		((const uint32_t *)frame.output_tokens.host)[1] == TEST_SAMPLE_BASE + 0u + 41u,
+		"IT-10: sampled tokens scatter back to their dispatch rows across reordered lanes");
+	for ( uint32_t i = 0u; i < 2u * SPARK_SAMPLING_MAX_LOGPROBS; i++ )
+		same &= out_lp[i].token == fake->sample_logprobs[i].token && out_lp[i].logprob == fake->sample_logprobs[i].logprob;
+	Check(same != 0u && out_lp[2u * SPARK_SAMPLING_MAX_LOGPROBS].token == canary.token &&
+		out_lp[2u * SPARK_SAMPLING_MAX_LOGPROBS].logprob == canary.logprob,
+		"IT-10: all 21 logprobs per sampled row copy accurately without touching trailing canary");
+	frame.dispatch.flags = SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL;
+	frame.dispatch.active_sequence_count = 1u;
+	lanes[0] = TEST_SLOT;
+	frame.sequence_of_row[0] = TEST_SLOT;
+	frame.sequence_of_row[1] = TEST_SLOT;
+	frame.positions[0] = 0u;
+	frame.positions[1] = 1u;
+	frame.dispatch.distribution_count = 1u;
+	dist_rows[0] = 0u;
+	Check(SparkStageRunnerSubmit(&runner, &frame.dispatch) == SPARK_STATUS_INVALID_ARGUMENT,
+		"IT-10: sampling a non-head prefill row is refused");
+	FrameClose(&frame);
+	SparkStageRunnerDestroy(&runner);
+}
+
 int main(void)
 {
 	keeping_model.keep_rows = TestKeepRows;
@@ -358,12 +606,13 @@ int main(void)
 	TestCapability();
 	TestTreeFrame();
 	TestTreeRefusals();
+	TestIt02SlotAndHeadBounds();
+	TestIt10TpCollectiveEnv();
+	TestIt10SamplingAndLogprobs();
 	(void)SparkDeviceShutdown();
 	printf("test_device_serving_runner: %u checks, %u failures\n", checks, failures);
 	if ( failures != 0u )
 		return 1;
-	printf("PASS device serving runner: a device stage that verifies trees reports the capability and the device runner's slot grain, a tree verify frame "
-		"reaches the device runner with its parent rows in dispatch order and its tokens return per row, keep_path forwards the accepted root path after "
-		"checking each kept count against its path, and tree frames that are not one sequence's verify step with parents are refused before the device\n");
+	printf("PASS device serving runner: tree capability, IT-02 slot/head bounds, and IT-10 TP collective/sampling bounds verified\n");
 	return 0;
 }
