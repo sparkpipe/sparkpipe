@@ -684,13 +684,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 36,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_serving.c": {
       "long_func_names": 0,
       "max_func_name_chars": 34,
@@ -726,13 +719,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_serving.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 36,
-      "wordy_func_names": 2,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c": {
       "long_func_names": 0,
       "max_func_name_chars": 28,
@@ -745,13 +731,6 @@
       "max_func_name_chars": 35,
       "wordy_func_names": 2,
       "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_serving.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
       "sibling_collisions": 0
     },
     "modules/inkling2_mini_resident_decode_stage/source/spark_inkling2_mini_stage_serving.c": {

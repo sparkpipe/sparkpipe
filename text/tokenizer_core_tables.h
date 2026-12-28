@@ -480,10 +480,14 @@ static int32_t tok_ws_syms_ready(const SparkTokenizerWorkspace *ws, uint32_t nee
     return (ws->symbol_generations != 0 && ws->merge_heap != 0) ? 1 : 0;
 }
 
+#define SPARK_TOKENIZER_MAX_SYMBOLS \
+    ((UINT32_MAX - SPARK_TOKENIZER_MERGE_HEAP_CAPACITY_SLACK) / \
+        SPARK_TOKENIZER_MERGE_HEAP_CAPACITY_FACTOR)
+
 static SparkStatus tok_ws_syms_alloc(SparkTokenizerWorkspace *ws, uint32_t max_syms)
 {
-    uint32_t max_allowed = (UINT32_MAX - SPARK_TOKENIZER_MERGE_HEAP_CAPACITY_SLACK) /
-        SPARK_TOKENIZER_MERGE_HEAP_CAPACITY_FACTOR;
+    if (max_syms == 0u || max_syms > SPARK_TOKENIZER_MAX_SYMBOLS)
+        return max_syms == 0u ? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_CAPACITY_EXCEEDED;
     if (tok_ws_syms_ready(ws, max_syms))
         return SPARK_STATUS_OK;
     free(ws->symbol_token_ids);
@@ -497,8 +501,6 @@ static SparkStatus tok_ws_syms_alloc(SparkTokenizerWorkspace *ws, uint32_t max_s
     ws->symbol_generations = 0;
     ws->merge_heap = 0;
     ws->maximum_symbol_count = max_syms;
-    if (max_syms > max_allowed)
-        return SPARK_STATUS_CAPACITY_EXCEEDED;
     ws->heap_capacity = max_syms * SPARK_TOKENIZER_MERGE_HEAP_CAPACITY_FACTOR +
         SPARK_TOKENIZER_MERGE_HEAP_CAPACITY_SLACK;
     ws->symbol_token_ids = (uint32_t *)malloc((uint64_t)max_syms * sizeof(uint32_t));

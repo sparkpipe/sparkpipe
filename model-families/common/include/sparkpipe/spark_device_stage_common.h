@@ -262,24 +262,46 @@ static inline SparkStatus SdsConfigureMoePack(const SdsMoePackCfg *cfg)
 	return st;
 }
 
+static inline uint32_t sds_expert_elems_ok(
+	uint32_t local_experts, uint32_t rows, uint32_t cols, uint64_t *elems_out)
+{
+	if ( local_experts == 0u || rows == 0u || cols == 0u )
+		return 0u;
+	const uint64_t le_rows = (uint64_t)local_experts * rows;
+	if ( cols > UINT64_MAX / le_rows )
+		return 0u;
+	*elems_out = le_rows * cols;
+	return 1u;
+}
+
 static inline SparkStatus SdsBindRoutedExpert(
 	const SdsExpertReq *req,
 	SparkDeviceExpertMatrix *matrix)
 {
-	const uint64_t elems = (uint64_t)req->local_experts * req->rows * req->cols;
+	uint64_t elems = 0u;
+	if ( req == 0 || matrix == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( !sds_expert_elems_ok(req->local_experts, req->rows, req->cols, &elems) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( req->is_fp8 != 0u )
 	{
-		const uint64_t sc_cols = (req->cols + req->fp8_block - 1u) / req->fp8_block;
-		const uint64_t sc_bytes =
-			(uint64_t)req->local_experts * req->rows * sc_cols * sizeof(float);
+		if ( req->fp8_block == 0u )
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		const uint64_t le_rows = (uint64_t)req->local_experts * req->rows;
+		const uint64_t sc_cols = ((uint64_t)req->cols + req->fp8_block - 1u) / req->fp8_block;
+		if ( sc_cols > (UINT64_MAX / sizeof(float)) / le_rows )
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		const uint64_t sc_bytes = le_rows * sc_cols * sizeof(float);
 		return SparkDeviceStageBindExpertMatrix(
 			req->stage, req->weights, req->layer, req->name,
 			"fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
 			req->local_experts, req->top_k, elems, sc_bytes, matrix);
 	}
+	if ( elems > UINT64_MAX / 2u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkStatus st = SparkDeviceStageLayerTensor(
-		req->stage, req->weights, req->layer, req->name,
-		"bf16", elems * 2u, &matrix->values);
+			req->stage, req->weights, req->layer, req->name,
+			"bf16", elems * 2u, &matrix->values);
 	matrix->codec = SPARK_WEIGHT_CODEC_BF16;
 	matrix->scale = (SparkTensor){ 0 };
 	matrix->scale_group = 0u;
@@ -295,18 +317,25 @@ static inline SparkStatus SdsBindNvfp4Expert(
 	const SdsNvfp4Req *req,
 	SparkDeviceExpertMatrix *matrix)
 {
-	const uint64_t le = req->local_experts;
-	const uint64_t gbytes = le * sizeof(float);
-	const uint64_t plane = le * req->rows * (req->cols / 16u);
+	uint64_t elems = 0u;
+	if ( req == 0 || matrix == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( !sds_expert_elems_ok(req->local_experts, req->rows, req->cols, &elems) ||
+	     (req->cols % 16u) != 0u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	const uint64_t gbytes = (uint64_t)req->local_experts * sizeof(float);
+	const uint64_t plane = elems / 16u;
+	if ( plane > UINT64_MAX - gbytes )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	char sc_name[64];
 	SparkTensor full_scale = { 0 };
 	snprintf(sc_name, sizeof(sc_name), "%s.scale", req->name);
 	SparkStatus st = SparkDeviceStageLayerTensor(
-		req->stage, req->weights, req->layer, req->name,
-		req->val_kind, le * req->rows * (req->cols / 2u), &matrix->values);
+			req->stage, req->weights, req->layer, req->name,
+			req->val_kind, elems / 2u, &matrix->values);
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(
-		req->stage, req->weights, req->layer, sc_name,
-		req->scale_kind, gbytes + plane, &full_scale));
+			req->stage, req->weights, req->layer, sc_name,
+			req->scale_kind, gbytes + plane, &full_scale));
 	if ( st == SPARK_STATUS_OK )
 	{
 		matrix->codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1;
@@ -322,20 +351,23 @@ static inline SparkStatus SdsBindNvfp4Expert(
 
 static inline SparkHeadRopeParams SdsTailRope(const SdsTailRopeSpec *spec)
 {
+	const uint32_t rope = spec->width >= spec->rope_dim ? spec->rope_dim : 0u;
+	const uint32_t pairs = (rope / 2u) <= SPARK_KERNEL_ROPE_PAIRS
+		? (rope / 2u) : SPARK_KERNEL_ROPE_PAIRS;
 	SparkHeadRopeParams p = {
 		.heads = spec->heads,
-		.head_dimension = spec->rope_dim,
-		.rope_dimension = spec->rope_dim,
+		.head_dimension = rope,
+		.rope_dimension = rope,
 		.input_stride = spec->heads * spec->width,
 		.output_stride = spec->heads * spec->width,
-		.input_offset = spec->width - spec->rope_dim,
+		.input_offset = spec->width - rope,
 		.input_head_stride = spec->width,
 		.output_head_stride = spec->width,
 		.plain = 1u,
 		.interleaved = 1u,
 		.scale = 1.0f
 	};
-	for ( uint32_t pair = 0u; pair < spec->rope_dim / 2u; pair++ )
+	for ( uint32_t pair = 0u; pair < pairs; pair++ )
 	{
 		p.inverse_frequency[pair] = spec->sign * spec->table[pair];
 	}
@@ -366,21 +398,18 @@ typedef SparkStatus (*SdsMlpLinearFn)(
 	const void *weight,
 	SparkTensor input,
 	SparkTensor output,
-	uint64_t dims_packed);
+	const uint32_t dims[3]);
 
 static inline SparkStatus SdsMlpLinTensor(
 	const SdsSplitMlpPlan *p,
 	const void *w,
 	SparkTensor x,
 	SparkTensor y,
-	uint64_t dims)
+	const uint32_t dims[3])
 {
-	const uint32_t in_d = (uint32_t)(dims >> 40u);
-	const uint32_t out_d = (uint32_t)((dims >> 20u) & 0xfffffu);
-	const uint32_t y_str = (uint32_t)(dims & 0xfffffu);
 	return SparkDeviceLinear(
-		p->stage, p->frame->queue, x, in_d, *(const SparkTensor *)w,
-		y, y_str, p->frame->t.rows, in_d, out_d);
+		p->stage, p->frame->queue, x, dims[0], *(const SparkTensor *)w,
+		y, dims[2], p->frame->t.rows, dims[0], dims[1]);
 }
 
 static inline SparkStatus SdsMlpLinWeight(
@@ -388,14 +417,11 @@ static inline SparkStatus SdsMlpLinWeight(
 	const void *w,
 	SparkTensor x,
 	SparkTensor y,
-	uint64_t dims)
+	const uint32_t dims[3])
 {
-	const uint32_t in_d = (uint32_t)(dims >> 40u);
-	const uint32_t out_d = (uint32_t)((dims >> 20u) & 0xfffffu);
-	const uint32_t y_str = (uint32_t)(dims & 0xfffffu);
 	return SparkDeviceLinearWeight(
-		p->stage, p->frame->queue, x, in_d, (const SparkDeviceWeight *)w,
-		y, y_str, p->frame->t.rows, in_d, out_d);
+		p->stage, p->frame->queue, x, dims[0], (const SparkDeviceWeight *)w,
+		y, dims[2], p->frame->t.rows, dims[0], dims[1]);
 }
 
 static inline SparkStatus SdsSplitMlpRun(
@@ -406,9 +432,17 @@ static inline SparkStatus SdsSplitMlpRun(
 	SdsMlpLinearFn lin)
 {
 	const uint64_t up_off = (uint64_t)p->inter * 2u;
+	if ( p->frame->t.rows == 0u )
+	{
+		return SPARK_STATUS_OK;
+	}
+	if ( p->gate_buf.bytes < up_off || p->inter > UINT32_MAX / 2u )
+	{
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
 	const SparkTensor up_dst = SparkTensorSlice(p->gate_buf, up_off, p->gate_buf.bytes - up_off);
-	const uint64_t gu_dims = ((uint64_t)p->hidden << 40u) | ((uint64_t)p->inter << 20u) | (2u * p->inter);
-	const uint64_t dn_dims = ((uint64_t)p->inter << 40u) | ((uint64_t)p->hidden << 20u) | p->hidden;
+	const uint32_t gu_dims[3] = { p->hidden, p->inter, 2u * p->inter };
+	const uint32_t dn_dims[3] = { p->inter, p->hidden, p->hidden };
 	const SparkSiluMulParams sp = {
 		.rows = p->frame->t.rows, .dimension = p->inter,
 		.input_stride = 2u * p->inter, .output_stride = p->inter, .limit = p->limit

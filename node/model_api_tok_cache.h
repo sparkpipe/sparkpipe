@@ -256,7 +256,7 @@ static void api_tok_prefix_cand_pool(
 	uint32_t idx, const ApiPromptInput *in, ApiTokPrefixBase *base)
 {
 	ApiTokCacheSlot *e = &ApiTokCache[idx];
-	if (e->bytes < 2048u || e->count < 64u || e->count > (1u << 20))
+	if (e->chat != in->chat || e->bytes < 2048u || e->count < 64u || e->count > (1u << 20))
 		return;
 	if (in->bytes <= e->bytes || in->bytes - e->bytes > 16384u || e->bytes <= base->bytes)
 		return;
