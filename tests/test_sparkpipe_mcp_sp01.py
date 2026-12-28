@@ -62,6 +62,18 @@ class SparkpipeMcpSp01Tests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         self.mcp.format_file_attachments([str(bad)])
 
+    def test_unconfigured_workspace_root_rejects_tempdir_attachments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            staged = Path(tmp_dir) / "staged_tmp_leak.txt"
+            staged.write_text("sensitive-tmp-payload\n", encoding="utf-8")
+            env_clean = {k: v for k, v in os.environ.items() if k != "SPARKPIPE_MCP_WORKSPACE_ROOT"}
+            with mock.patch.dict(os.environ, env_clean, clear=True):
+                with self.assertRaises(ValueError) as ctx:
+                    self.mcp.format_file_attachments([str(staged)])
+                self.assertIn("SP-01", str(ctx.exception))
+                ok = self.mcp.format_file_attachments([str(REPO_ROOT / "Makefile") + ":1-2"])
+                self.assertIn("#L1-L2", ok)
+
     def test_refuses_base_url_override_when_saved_sk_sp_credentials_attached(self) -> None:
         with tempfile.TemporaryDirectory() as st_dir:
             kf = Path(st_dir) / "pay.key"
