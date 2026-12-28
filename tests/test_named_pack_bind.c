@@ -97,6 +97,21 @@ int main(void)
 	Check(SparkNamedPackBindSized(&pack, &lazy, "test", "layers.0.mix", "bf16", 64u, &bound) == SPARK_STATUS_PARSE_ERROR,
 		"a tensor weightd holds no bytes for is refused");
 	SparkNamedPackClose(&pack);
+	{
+		uint8_t bad[4096];
+		memcpy(bad, file, (size_t)total);
+		char *pos = strstr((char *)(bad + 64), "\"shape\":[4,8]");
+		Check(pos != 0, "shape array token located in header JSON");
+		if (pos != 0) {
+			memcpy(pos, "\"shape\":12345", 13u);
+			FILE *bf = fopen(path, "wb");
+			Check(bf != 0 && fwrite(bad, 1u, (size_t)total, bf) == (size_t)total && fclose(bf) == 0, "malformed shape pack written");
+			SparkNamedPackEntry bad_entry;
+                Check(SparkNamedPackOpen(path, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, PACK_ALIGNMENT, &pack) == SPARK_STATUS_OK, "malformed shape pack opens JSON");
+                Check(SparkNamedPackEntryLoad(&pack, "layers.0.mix", &bad_entry) == SPARK_STATUS_VALIDATION_FAILED, "non-array shape token is rejected (RW-14)");
+                SparkNamedPackClose(&pack);
+		}
+	}
 	unlink(path);
 	if ( failures != 0u )
 		return 1;
