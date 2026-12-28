@@ -3256,8 +3256,6 @@ static void test_mesh_status_surface(uint32_t local_rank)
     test_ready_path(path,sizeof(path));
     SparkWeightdMeshTryWire();
     CHECK(stat(path,&st) == 0,"status: the marker exists before stop");
-    SparkWeightdMeshStop();
-    CHECK(stat(path,&st) != 0 && SparkWeightdMeshReady() == 1u,"status: stop removes the daemon's own marker and leaves readiness alone");
     {
         int fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0644);
         const char *foreign = "weightd-ready v1 pid=1 boot_ns=1 rank=0 rank_mask=0xffff\n";
@@ -3265,11 +3263,25 @@ static void test_mesh_status_surface(uint32_t local_rank)
         if ( fd >= 0 )
             (void)close(fd);
     }
-    SparkWeightdMeshStop();
-    CHECK(stat(path,&st) == 0,"status: stop leaves a marker it did not write");
+    CHECK(wm_ready_marker_remove(1u) == 0u && stat(path,&st) == 0,"status: owned-marker removal leaves a marker it did not write");
     weightd_mesh.artifact_check_ns = 0u;
     SparkWeightdMeshPoll();
     CHECK(test_ready_text(text,sizeof(text)) == 0 && strcmp(text,expected) == 0,"status: the self-heal replaces a foreign marker with its own");
+    SparkWeightdMeshStop();
+    test_status(&status);
+    CHECK(stat(path,&st) != 0 && SparkWeightdMeshReady() == 0u && SparkWeightdMeshBufferFd() == -1 &&
+        status.mesh_state == SPARK_WEIGHTD_MESH_STATE_DISABLED,
+        "status: stop removes the daemon's own marker, clears readiness, and disables mesh status");
+    {
+        int fd = open(path,O_WRONLY | O_CREAT | O_TRUNC,0644);
+        const char *foreign = "weightd-ready v1 pid=1 boot_ns=1 rank=0 rank_mask=0xffff\n";
+        CHECK(fd >= 0 && test_write_fully(fd,foreign,strlen(foreign)) == 0,"status: a foreign marker is planted after stop");
+        if ( fd >= 0 )
+            (void)close(fd);
+    }
+    SparkWeightdMeshStop();
+    CHECK(stat(path,&st) == 0,"status: idempotent second stop leaves a marker it did not write");
+    (void)unlink(path);
 }
 
 static void test_mesh_record_addresses(uint32_t local_rank)

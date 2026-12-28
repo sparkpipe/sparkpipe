@@ -745,7 +745,7 @@ static SparkStatus resd_dispatch_state(
 #define SparkModelResidentdFreeBoundary resd_free_boundary
 #define SparkModelResidentdAllocateCuda resd_alloc_cuda
 #define SparkModelResidentdMaximumU32 resd_max_u32
-#define SparkModelResidentdAllocateHostStorage resd_alloc_host_storage
+#define SparkModelResidentdAllocateHostStorage resd_init_host_storage
 #define SparkModelResidentdWake resd_wake
 #define SparkModelResidentdFindRoute resd_find_route
 #define SparkModelResidentdSequenceSlotMatches resd_slot_matches

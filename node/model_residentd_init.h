@@ -66,9 +66,9 @@ static SparkStatus resd_check_unix_parent(const char *socket_path)
     struct stat dir_st;
     const char *slash = strrchr(socket_path, '/');
     if (slash == 0) {
-        memcpy(parent_dir, ".", 2u);
+        memcpy(parent_dir, ".", sizeof("."));
     } else if (slash == socket_path) {
-        memcpy(parent_dir, "/", 2u);
+        memcpy(parent_dir, "/", sizeof("/"));
     } else {
         size_t dir_len = (size_t)(slash - socket_path);
         if (dir_len >= sizeof(parent_dir)) {
@@ -83,7 +83,7 @@ static SparkStatus resd_check_unix_parent(const char *socket_path)
     if (!S_ISDIR(dir_st.st_mode) || S_ISLNK(dir_st.st_mode)) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if (dir_st.st_uid != geteuid() || (dir_st.st_mode & (mode_t)0022) != 0) {
+    if (dir_st.st_uid != geteuid() || (dir_st.st_mode & (mode_t)0077) != 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     return SPARK_STATUS_OK;
@@ -411,7 +411,7 @@ static SparkStatus resd_compute_host_caps(SparkModelResidentdRuntime *runtime)
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus resd_alloc_host_storage(SparkModelResidentdRuntime *runtime)
+static SparkStatus resd_init_host_storage(SparkModelResidentdRuntime *runtime)
 {
     uint32_t index = 0u;
     size_t route_bytes = 0u;
@@ -681,7 +681,7 @@ static SparkStatus resd_init_resources(
     status = resd_open_transports(runtime, transport_caps);
     if (status == SPARK_STATUS_OK) {
         runtime->initialize_phase = "host_storage";
-        status = resd_alloc_host_storage(runtime);
+        status = resd_init_host_storage(runtime);
     }
     if (status == SPARK_STATUS_OK) {
         runtime->initialize_phase = "cuda_storage";

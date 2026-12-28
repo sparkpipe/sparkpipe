@@ -289,6 +289,8 @@ static void wm_cleanup_resources(void)
         weightd_mesh.context = 0;
     }
     wm_unmap_buffers();
+    __atomic_store_n(&weightd_mesh.mesh_ready, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&weightd_mesh.mesh_active, 0u, __ATOMIC_RELEASE);
 }
 
 static SparkStatus wm_alloc_mapped_mr(

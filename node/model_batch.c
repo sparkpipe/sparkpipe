@@ -145,10 +145,11 @@ static SparkStatus init_batch_requests(const SparkJsonDocument *doc, int32_t arr
 			"request_capacity\n", count, file->engine.request_capacity);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
+	const size_t id_cap = (size_t)count + (size_t)count;
 	tok_cap = sum_batch_tokens(doc, arr, file->engine.max_context_tokens);
 	file->requests = (BatchFileRequest *)calloc(count, sizeof(BatchFileRequest));
 	file->token_arena = (uint32_t *)calloc(tok_cap, sizeof(uint32_t));
-	file->id_scratch = (uint64_t *)calloc((size_t)count * 2u, sizeof(uint64_t));
+	file->id_scratch = (uint64_t *)calloc(id_cap, sizeof(*file->id_scratch));
 	if (file->requests == 0 || file->token_arena == 0 || file->id_scratch == 0)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	file->request_count = count;

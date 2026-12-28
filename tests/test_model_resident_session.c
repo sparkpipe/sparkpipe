@@ -529,6 +529,8 @@ static void TestRt13UnixSocketAndHandshakeSlots(void)
 	assert(resd_open_unix_listen(&test.runtime,bad_sock) == SPARK_STATUS_INVALID_ARGUMENT);
 	assert(chmod(bad_dir,0720) == 0);
 	assert(resd_open_unix_listen(&test.runtime,bad_sock) == SPARK_STATUS_INVALID_ARGUMENT);
+	assert(chmod(bad_dir,0750) == 0);
+	assert(resd_open_unix_listen(&test.runtime,bad_sock) == SPARK_STATUS_INVALID_ARGUMENT);
 	assert(resd_open_unix_listen(&test.runtime,link_sock) == SPARK_STATUS_INVALID_ARGUMENT);
 	assert(resd_open_unix_listen(&test.runtime,good_sock) == SPARK_STATUS_OK);
 	assert(resd_open_wake_pipe(&test.runtime) == SPARK_STATUS_OK);
