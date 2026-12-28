@@ -63,13 +63,19 @@ macro bf16_pair_narrow_loop(SK2, ptrs, in_dim, ag, au) {
     ureg u32 wide_ = (((ptrs[0][0] | ptrs[1][0] | ptrs[2][0]) & 31) == 0 && (in_dim & 15) == 0) ? 1 : 0;
     if (wide_ != 0) {
         ureg u32 ch16_ = in_dim >> 4;
-        reg u32 c0_ = (SK2 == 1) ? (tid_x() & 63) : lane_id();
-        ureg u32 step_ = (SK2 == 1) ? 64 : 32;
-        pipeline(2) for (reg u32 c_ = c0_; c_ < ch16_; c_ += step_) {
-            reg u32x8 v0_ = ldg256_stream(ptr_add(ptrs[0], c_, 32));
-            reg u32 ci_ = c_;
-            reg u32x8 v1_ = ldg256_stream(ptr_add(ptrs[1], ci_, 32));
-            bf16_pair_dot16(v0_, v1_, ptr_add(ptrs[2], ci_ << 1, 16), ag, au);
+        if constexpr (SK2 == 0) {
+            pipeline(2) for (reg u32 c_ = lane_id(); c_ < ch16_; c_ += 32) {
+                reg u32x8 v0_ = ldg256_stream(ptr_add(ptrs[0], c_, 32));
+                reg u32 ci_ = c_;
+                reg u32x8 v1_ = ldg256_stream(ptr_add(ptrs[1], ci_, 32));
+                bf16_pair_dot16(v0_, v1_, ptr_add(ptrs[2], ci_ << 1, 16), ag, au);
+            }
+        } else {
+            for (reg u32 c_ = tid_x() & 63; c_ < ch16_; c_ += 64) {
+                reg u32x8 v0_ = ldg256_stream(ptr_add(ptrs[0], c_, 32));
+                reg u32x8 v1_ = ldg256_stream(ptr_add(ptrs[1], c_, 32));
+                bf16_pair_dot16(v0_, v1_, ptr_add(ptrs[2], c_ << 1, 16), ag, au);
+            }
         }
     } else {
         bf16_pair_narrow_loop(SK2, ptrs, in_dim, ag, au);

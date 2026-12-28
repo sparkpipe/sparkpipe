@@ -191,15 +191,16 @@ macro fp8_dot8_h(OFF, w0, w1, a, p) {
 }
 
 @export macro fp8_pair_w(gu, sc, wg, wu, ap) {
-    reg f32 p_[2];
+    reg f32 pg_[2];
+    reg f32 pu_[2];
     reg u32x8 a_ = ldg256_persist(ap);
+    fp8_dot8_h(0, wg[0], wg[1], a_, pg_);
+    fp8_dot8_h(0, wu[0], wu[1], a_, pu_);
+    fp8_dot8_h(4, wg[2], wg[3], a_, pg_);
+    fp8_dot8_h(4, wu[2], wu[3], a_, pu_);
     reg u32x2 sv_ = sc;
-    fp8_dot8_h(0, wg[0], wg[1], a_, p_);
-    fp8_dot8_h(4, wg[2], wg[3], a_, p_);
-    gu[0] = fma(u32_as_f32(sv_[0]), p_[0] + p_[1], gu[0]);
-    fp8_dot8_h(0, wu[0], wu[1], a_, p_);
-    fp8_dot8_h(4, wu[2], wu[3], a_, p_);
-    gu[1] = fma(u32_as_f32(sv_[1]), p_[0] + p_[1], gu[1]);
+    gu[0] = fma(u32_as_f32(sv_[0]), pg_[0] + pg_[1], gu[0]);
+    gu[1] = fma(u32_as_f32(sv_[1]), pu_[0] + pu_[1], gu[1]);
 }
 
 @export macro vec4_scale(d, sc) {
