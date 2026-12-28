@@ -19,9 +19,9 @@ import "norm_rope.skl2";
     reg u32x8 wv = ldg256_persist(ptr_add(weight_f32, tid, 32));
     reg f32 sq = 0.0f;
     bf16x8_sumsq(sv, sq);
-    reg f32 ws = warp_sum(sq);
+    warp_sum_down(sq);
     if (lane_id() == 0) {
-        sts32(red, warp_id(), ws);
+        sts32(red, warp_id(), sq);
     }
     barrier();
     reg f32 tot = 0.0f;
@@ -291,6 +291,8 @@ macro fp8_gu_out(IS_G4, desc, row_base, nbase, acc) {
     ureg u32 sp_off = 24576;
     ureg u32 sc_off = 0;
     for (ureg u32 kt = 0; kt < k_tiles; kt += 1) {
+        reg f32 sc_v[4];
+        fp8_gu_sc_load(sc_p, kt, sc_v);
         if (kt + 1 < k_tiles) {
             fp8_gu_act_load(sp_off, a_sm0, a_src, a_mask);
             fp8_gu_wgt_load(sp_off, b_sm0, b_src, b_mask, weight);
@@ -300,8 +302,6 @@ macro fp8_gu_out(IS_G4, desc, row_base, nbase, acc) {
         } else {
             depbar_le(0);
         }
-        reg f32 sc_v[4];
-        fp8_gu_sc_load(sc_p, kt, sc_v);
         barrier();
         fp8_gu_step(sc_off, a_foff, sc_v, acc);
         sc_off = 24576 - sc_off;
