@@ -1692,15 +1692,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/train/train_loss.skl2": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 12,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/train/train_moe_bwd.skl2": {
       "max_nesting": 3,
       "max_cognitive": 9,
