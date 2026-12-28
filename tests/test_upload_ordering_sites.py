@@ -36,7 +36,10 @@ SITES = {
     "model-families/qwen38/source/qwen38_hybrid_stage.h": 4,
     "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": 2,
     "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": 2,
-    "ring/transport/tp_device_collective.c": 27,
+    "ring/transport/tp_device_collective.c": 15,
+    "ring/transport/tp_device_collective_internal.h": 1,
+    "ring/transport/tp_device_collective_setup.h": 8,
+    "ring/transport/tp_device_collective_rounds.h": 3,
     "runtime/spark_weightd_lazy_pack.c": 1,
 }
 HOST_VISIBLE = {
@@ -49,7 +52,8 @@ HOST_VISIBLE = {
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": 13,
     "model-families/glm52/source/glm52_stage.h": 1,
     "node/model_residentd.c": 2,
-    "ring/transport/tp_device_collective.c": 3,
+    "ring/transport/tp_device_collective.c": 1,
+    "ring/transport/tp_device_collective_setup.h": 2,
 }
 HOST_CALL = re.compile(r"\bSparkGpu(HostAlloc|MallocHost|HostRegister|MallocManaged|HostGetDevicePointer|LaunchHostFunc)\s*\(")
 CALL = re.compile(r"\bSparkGpu(" + "|".join(sorted(list(ASYNC) + list(SYNC), key=len, reverse=True)) + r")\s*\(")

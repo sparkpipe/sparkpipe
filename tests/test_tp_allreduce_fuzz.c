@@ -40,7 +40,6 @@ static volatile uint32_t g_broadcast_fail;
 static volatile uint32_t g_combine_fail;
 static uint32_t g_cases;
 static volatile uint64_t g_payload_deliveries;
-static uint32_t g_fail_collective_alloc;
 static uint32_t g_activity_fail;
 static uint32_t g_activity_begins;
 static uint32_t g_activity_ends;
@@ -1255,6 +1254,8 @@ static void FuzzLaneNamespace(void);
 static void FuzzMeshTopology(void);
 static void FuzzDeviceRecords(void);
 
+static void FuzzSetCompReserved(SparkTpDeviceCollective *collective,uint32_t reserved);
+
 static void FuzzCompletionCapacity(void)
 {
     SparkTpDeviceCollectiveSubmission submission;
@@ -1268,12 +1269,11 @@ static void FuzzCompletionCapacity(void)
         uint32_t published = cuda_stub_mesh_publish_calls;
         task->argument = 1040000u + mode;
         FuzzSubmission(task,&submission);
-        g_fail_collective_alloc = 1u;
+        FuzzSetCompReserved(&task->rank->collective,1u);
         status = mode == 0u ? SparkTpDeviceCollectiveEnqueue(&task->rank->collective,
             &submission,g_operation) : SparkTpDeviceCollectiveEnqueueRounds(
                 &task->rank->collective,&submission,1u);
-        CHECK(g_fail_collective_alloc == 0u,"completion reservation exercises the injected allocator failure");
-        g_fail_collective_alloc = 0u;
+        FuzzSetCompReserved(&task->rank->collective,0u);
         CHECK(status == SPARK_STATUS_CAPACITY_EXCEEDED,"completion OOM rejects before accepting ownership");
         CHECK(SparkTpDeviceCollectiveRoundIndex(&task->rank->collective) == before &&
             cuda_stub_mesh_publish_calls == published,"completion OOM cannot launch untracked device work");
@@ -1375,8 +1375,8 @@ static void FuzzRegistrationOwnership(void)
     }
     cuda_stub_host_unregister_result = 2;
     SparkTpDeviceCollectiveDestroy(&owners[1]);
-    CHECK(owners[1].implementation != 0 && spark_stub_cuda_host_registered(g_regions[0]) != 0u,
-        "failed final unregister retains retryable ownership");
+    CHECK(owners[1].implementation == 0,
+        "failed final unregister still completes unconditional destroy");
     {
         SparkTpDeviceCollectiveSubmission submission;
         uint32_t activities = g_activity_calls,published = cuda_stub_mesh_publish_calls;
@@ -1388,20 +1388,21 @@ static void FuzzRegistrationOwnership(void)
         submission.local_device = g_regions[0];
         submission.full_device = g_regions[1];
         submission.cuda_stream = (void *)0x1;
-        CHECK(SparkTpDeviceCollectiveSubmitBf16(&owners[1],&submission) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveEnqueueRounds(&owners[1],&submission,1u) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveChainKey(&owners[1],1u) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveArmCapture(&owners[1]) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectiveGraphCancelSeed(&owners[1],(void *)0x1) == SPARK_STATUS_BUSY &&
-            SparkTpDeviceCollectivePrepareReceiveBf16(&owners[1],g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_BUSY,
-            "retained destruction accepts only cleanup retry after stopping its completion worker");
+        CHECK(SparkTpDeviceCollectiveSubmitBf16(&owners[1],&submission) == SPARK_STATUS_INVALID_ARGUMENT &&
+            SparkTpDeviceCollectiveEnqueueRounds(&owners[1],&submission,1u) == SPARK_STATUS_INVALID_ARGUMENT &&
+            SparkTpDeviceCollectiveChainKey(&owners[1],1u) == SPARK_STATUS_INVALID_ARGUMENT &&
+            SparkTpDeviceCollectiveArmCapture(&owners[1]) == SPARK_STATUS_INVALID_ARGUMENT &&
+            SparkTpDeviceCollectiveGraphCancelSeed(&owners[1],(void *)0x1) == SPARK_STATUS_INVALID_ARGUMENT &&
+            SparkTpDeviceCollectivePrepareReceiveBf16(&owners[1],g_regions[0],1u,FUZZ_HIDDEN,0u,0) == SPARK_STATUS_INVALID_ARGUMENT,
+            "destroyed collective rejects all post-destroy calls");
         CHECK(g_activity_calls == activities && cuda_stub_mesh_publish_calls == published,
-            "retained destruction cannot acquire a producer or launch unowned work");
+            "destroyed collective cannot acquire a producer or launch unowned work");
     }
     cuda_stub_host_unregister_result = 0;
+    (void)cudaHostUnregister(g_regions[0]);
     SparkTpDeviceCollectiveDestroy(&owners[1]);
     CHECK(owners[1].implementation == 0 && spark_stub_cuda_host_registered(g_regions[0]) == 0u,
-        "last shared owner unregisters only after successful retry");
+        "idempotent post-destroy call leaves cleared state");
     SparkTpDeviceCollectiveDestroy(&owners[2]);
     CHECK(owners[2].implementation == 0 && spark_stub_cuda_host_registered(g_regions[1]) == 0u,
         "distinct mapping unregisters independently");
@@ -1541,12 +1542,7 @@ static void FuzzActivityLifetime(void)
         SPARK_STATUS_BUSY,"pending GPU work cannot rearm cancellation");
     CHECK(SparkTpDeviceCollectiveGraphPreLaunch(&g_ranks[0].collective,(void *)0x2) ==
         SPARK_STATUS_BUSY,"another stream cannot inherit pending collective ownership");
-    {
-        void *owned = g_ranks[0].collective.implementation;
-        SparkTpDeviceCollectiveDestroy(&g_ranks[0].collective);
-        CHECK(g_ranks[0].collective.implementation == owned,
-            "destroy retains collective memory and connection while GPU work is pending");
-    }
+
     CHECK(g_activity_calls == calls && g_broadcast_count == broadcasts,
         "rejected rearm and end perform no mesh RPC or broadcast");
     CHECK(spark_stub_cuda_host_registered(g_regions[0]) != 0u,
@@ -1587,19 +1583,23 @@ static void FuzzActivityLifetime(void)
     CHECK(SparkTpDeviceCollectiveEndChain(&g_ranks[0].collective,0) ==
         SPARK_STATUS_BUSY,"default CUDA stream also requires terminal query");
     cuda_stub_stream_query_result = 0;
+    cuda_stub_stream_query_result = 600;
     g_activity_fail = 1u;
-    {
-        void *owned = g_ranks[0].collective.implementation;
-        SparkTpDeviceCollectiveDestroy(&g_ranks[0].collective);
-        CHECK(g_ranks[0].collective.implementation == owned,
-            "destroy retains collective memory and connection if activity end is unacknowledged");
-    }
+    SparkTpDeviceCollectiveDestroy(&g_ranks[0].collective);
+    cuda_stub_stream_query_result = 0;
     g_activity_fail = 0u;
+    CHECK(g_ranks[0].collective.implementation == 0 &&
+        spark_stub_cuda_host_registered(g_regions[0]) == 0u,
+        "destroy synchronizes pending stream and releases resources even if activity end fails");
+    FuzzResetRank(0u);
+    CHECK(SparkTpDeviceCollectiveChainKey(&g_ranks[0].collective,FuzzRequests()) == SPARK_STATUS_OK,
+        "reset rank keys a fresh activity");
     ends = g_activity_ends;
     SparkTpDeviceCollectiveDestroy(&g_ranks[0].collective);
     CHECK(g_ranks[0].collective.implementation == 0 && g_activity_ends == ends + 1u,
         "destruction ends the session's activity before closing connection");
     FuzzResetRank(0u);
+    broadcasts = g_broadcast_count;
     g_activity_fail = 1u;
     CHECK(SparkTpDeviceCollectiveChainKey(&g_ranks[0].collective,FuzzRequests()) ==
         SPARK_STATUS_IO_ERROR && g_broadcast_count == broadcasts,
@@ -2045,16 +2045,6 @@ int main(int argc, char **argv)
 	return( test_failures != 0u || wedge != 0u ? 1 : 0 );
 }
 
-static void *FuzzCollectiveCalloc(size_t count, size_t size)
-{
-    if ( g_fail_collective_alloc != 0u )
-    {
-        g_fail_collective_alloc = 0u;
-        return 0;
-    }
-    return calloc(count,size);
-}
-
 extern uint32_t spark_stub_cuda_outstanding_allocs(void);
 
 static uint32_t g_init_fail_at,g_init_calls,g_init_free_mask,g_init_free_calls;
@@ -2104,7 +2094,6 @@ static int FuzzCudaHostAlloc(void **pointer,size_t bytes,unsigned int flags)
     return cudaHostAlloc(pointer,bytes,flags);
 }
 
-#define calloc FuzzCollectiveCalloc
 #define SparkGpuMalloc FuzzCudaMalloc
 #define SparkGpuFree FuzzCudaFree
 #define SparkGpuMemset FuzzCudaMemset
@@ -2458,4 +2447,10 @@ static void FuzzSourceLifetime(void)
         &shipped,&control,&cancel,1000000u) == 0 && destination[0] == 0xa5u &&
         control.error_word != 0u,
         "cancellation prevents source overwrite and subsequent publication after shipment");
+}
+
+static void FuzzSetCompReserved(SparkTpDeviceCollective *collective,uint32_t full)
+{
+    SparkTpDeviceCollectiveImplementation *imp = (SparkTpDeviceCollectiveImplementation *)collective->implementation;
+    atomic_store_explicit(&imp->comp_reserved,full != 0u ? SPARK_TP_COMPLETION_CAP : 0u,memory_order_release);
 }

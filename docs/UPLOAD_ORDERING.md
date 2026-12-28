@@ -56,7 +56,7 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | `model-families/qwen38/source/qwen38_hybrid_stage.h` | 4 readbacks | Readback after sync: the layer dump syncs the stream first and launches nothing in between. |
 | `modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c` | 2 uploads | Uploads: load, the YaRN table and the block rows' destinations at `open`. |
 | `modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c` | 2 uploads | Uploads: load, the routed experts' weight table and the stages' first hyper-connection mix at `open`. |
-| `ring/transport/tp_device_collective.c` | 9 uploads, 15 readbacks, 3 fills | See below. |
+| `ring/transport/tp_device_collective.c` (`ring/transport/tp_device_collective_internal.h`, `ring/transport/tp_device_collective_setup.h`, `ring/transport/tp_device_collective_rounds.h`) | 9 uploads, 15 readbacks, 3 fills | See below. |
 | `runtime/spark_weightd_lazy_pack.c` | 1 device copy | Load: on a device without unified memory, the bind copies a held pack from its device-read-only import into the spine it has just allocated, in 1 GiB pieces, and returns only after the copies land. No stream has work on that spine before the bind returns. |
 
 ### The mesh collective
@@ -132,7 +132,7 @@ Classes:
 | `model-families/dsv41_flash/source/dsv41_flash_stage.h` | 15 | See below. |
 | `model-families/glm52/source/glm52_stage.cuh` | 3 | Host staging: staging per dispatch. `Begin` writes it once per step and uploads it on the lane's stream, inside the stage runner's dispatch (the two-lane split and its lane staging were removed in PR #1944). The KV error words: monitoring words, terminal. |
 | `node/model_residentd.c` | 2 | The pipeline boundary, mapped for the host-RDMA transport. It is used only by a rank with a previous or next pipeline stage, which no served lane has, and is claimed per route. |
-| `ring/transport/tp_device_collective.c` | 3 | See below (registered staging mapping, registered receive region, and pinned `published_host_cell`). |
+| `ring/transport/tp_device_collective.c` (`ring/transport/tp_device_collective_internal.h`, `ring/transport/tp_device_collective_setup.h`, `ring/transport/tp_device_collective_rounds.h`) | 3 | See below (registered staging mapping, registered receive region, and pinned `published_host_cell`). |
 | `model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h` | 1 | The device alias of the collective's registered receive region: protocol cells. The mesh needs host page-table access, which GB10 has and the 5090 refuses at setup. |
 
 ### The stage runner

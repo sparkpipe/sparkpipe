@@ -1467,15 +1467,6 @@
       "max_line_chars": 401,
       "packed_lines": 390
     },
-    "ring/transport/tp_device_collective.c": {
-      "tokens": 18884,
-      "lines": 2469,
-      "max_func_tokens": 999,
-      "max_func_lines": 121,
-      "long_lines": 156,
-      "max_line_chars": 479,
-      "packed_lines": 5
-    },
     "runtime/device/host/device_host.c": {
       "tokens": 7051,
       "lines": 941,

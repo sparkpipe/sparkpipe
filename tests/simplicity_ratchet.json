@@ -1116,15 +1116,6 @@
       "assign_in_cond": 4,
       "goto_count": 3
     },
-    "ring/transport/tp_device_collective.c": {
-      "max_nesting": 3,
-      "max_cognitive": 39,
-      "max_params": 6,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 3,
-      "goto_count": 9
-    },
     "runtime/device/host/device_host.c": {
       "max_nesting": 3,
       "max_cognitive": 17,

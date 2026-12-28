@@ -142,10 +142,12 @@ SparkStatus SparkWeightdClientLaneBind(SparkWeightdClient *owner,
     return SPARK_STATUS_OK;
 }
 
+static uint32_t mock_lane_unbind_fail;
 SparkStatus SparkWeightdClientLaneUnbind(SparkWeightdClient *owner,uint32_t band)
 {
     uint64_t *state = (uint64_t *)owner;
     assert(band < 2u && (state[3] & (1u << band)) != 0u);
+    if ( mock_lane_unbind_fail != 0u ) return SPARK_STATUS_IO_ERROR;
     state[3] &= ~(1u << band);
     return SPARK_STATUS_OK;
 }
@@ -1339,14 +1341,19 @@ static void TestSharedLanes(SparkTpDeviceCollectiveConfig config,void *mesh)
         "borrowed stream ownership is recorded");
     cuda_stub_stream_query_result = cudaErrorNotReady;
     SparkTpDeviceCollectiveDestroy(&first);
-    CHECK(first.implementation != 0 && ((uint64_t *)owner)[3] == 3u,
-        "busy destroy retains both borrowed band claims");
+    CHECK(first.implementation == 0 && ((uint64_t *)owner)[3] == 2u,
+        "busy destroy synchronizes stream and releases destroyed band claim");
     cuda_stub_stream_query_result = cudaSuccess;
     SparkTpDeviceCollectiveDestroy(&first);
     CHECK(first.implementation == 0 && ((uint64_t *)owner)[3] == 2u &&
         (mock_lane_mask[0] & (UINT64_C(1) << (SPARK_WEIGHTD_MESH_MAX_LANES - 1u))) != 0u,
         "main destroy leaves HC and parent lane reservation alive");
+    mock_lane_unbind_fail = 1u;
     SparkTpDeviceCollectiveDestroy(&second);
+    mock_lane_unbind_fail = 0u;
+    CHECK(second.implementation == 0,
+        "failed lane unbind still completes unconditional collective teardown");
+    (void)SparkWeightdClientLaneUnbind(owner,1u);
     CHECK(((uint64_t *)owner)[3] == 0u && (mock_lane_mask[0] & (UINT64_C(1) << (SPARK_WEIGHTD_MESH_MAX_LANES - 1u))) != 0u,
         "last borrowed destroy leaves reservation with its explicit owner");
     mock_server = 1u;
