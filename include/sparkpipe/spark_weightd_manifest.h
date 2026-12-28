@@ -20,15 +20,12 @@ typedef struct SparkWeightdRange {
 } SparkWeightdRange;
 
 typedef struct SparkWeightdRangeGroup {
-	uint32_t layer;
-	uint32_t expert;
-	uint32_t first_range;
-	uint32_t range_count;
+	uint32_t layer, expert;
+	uint32_t first_range, range_count;
 } SparkWeightdRangeGroup;
 
 typedef struct SparkWeightdSpan {
-	uint64_t offset;
-	uint64_t bytes;
+	uint64_t offset, bytes;
 	uint64_t compact_offset;
 } SparkWeightdSpan;
 

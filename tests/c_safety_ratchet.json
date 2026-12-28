@@ -148,10 +148,6 @@
       "bare_int_types": 13,
       "hot_heap_allocs": 25
     },
-    "runtime/model_resident_client.c": {
-      "bare_int_types": 10,
-      "hot_heap_allocs": 12
-    },
     "runtime/stage_kv_binding.c": {
       "bare_int_types": 127,
       "hot_heap_allocs": 124

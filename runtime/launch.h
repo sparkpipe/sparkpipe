@@ -49,18 +49,8 @@ static inline uint32_t LmGemmSelectTileK(uint32_t preferred_tile_k, uint32_t inp
 }
 
 typedef struct LmLaunchShape {
-	uint32_t tokens;
-	uint32_t top_k;
-	uint32_t expert_count;
-	uint32_t input_dimension;
-	uint32_t output_dimension;
-	uint32_t stored_bits;
-	uint32_t stored_bits_a;
-	uint32_t tile_n;
-	uint32_t tile_k;
-	uint32_t stages;
-	uint32_t interleaved_b;
-	uint32_t k_tail;
+	uint32_t tokens, top_k, expert_count, input_dimension, output_dimension, stored_bits;
+	uint32_t stored_bits_a, tile_n, tile_k, stages, interleaved_b, k_tail;
 } LmLaunchShape;
 
 typedef struct LmLaunchPlan {

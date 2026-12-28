@@ -41,9 +41,7 @@ static const char *const ms_busy_names[] = {
 
 typedef struct MsOptions {
     const char *socket_path;
-    uint32_t timeout;
-    uint32_t mask;
-    uint32_t lane;
+    uint32_t timeout, mask, lane;
 } MsOptions;
 
 typedef struct MsWaitState {

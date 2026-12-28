@@ -747,15 +747,6 @@
       "max_line_chars": 514,
       "packed_lines": 0
     },
-    "runtime/model_resident_client.c": {
-      "tokens": 8192,
-      "lines": 1125,
-      "max_func_tokens": 468,
-      "max_func_lines": 65,
-      "long_lines": 40,
-      "max_line_chars": 565,
-      "packed_lines": 0
-    },
     "runtime/stage_kv_binding.c": {
       "tokens": 35528,
       "lines": 3678,

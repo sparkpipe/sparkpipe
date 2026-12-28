@@ -14,8 +14,7 @@ typedef struct RelExpandCtx {
 
 typedef struct RelTextOut {
     char *dst;
-    uint32_t cap;
-    uint32_t off;
+    uint32_t cap, off;
 } RelTextOut;
 
 static SparkStatus rel_buf_put(RelTextOut *out, const char *text) {
