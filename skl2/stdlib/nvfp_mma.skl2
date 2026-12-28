@@ -1,3 +1,21 @@
+@export macro div_ceil_fast(num, den, out_q) {
+    if ((den & (den - 1)) == 0) {
+        out_q = (num + den - 1) >> popc(den - 1);
+    } else {
+        reg u32 r_ = 0;
+        u32_divmod(num + den - 1, den, out_q, r_);
+    }
+}
+
+@export macro div_fast(num, den, out_q) {
+    if ((den & (den - 1)) == 0) {
+        out_q = num >> popc(den - 1);
+    } else {
+        reg u32 r_ = 0;
+        u32_divmod(num, den, out_q, r_);
+    }
+}
+
 @export macro smem_sum4_pair(sm, off, out_s) {
     reg f32x4 _v = lds128(sm, off);
     out_s = (_v[0] + _v[1]) + (_v[2] + _v[3]);

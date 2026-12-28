@@ -167,8 +167,7 @@ macro g4f_store_part(HD, dst, ms, acc, lane) {
 macro g4f_split_range(splits, sp, start, lim) {
     reg u32 span_ = (lim > start) ? (lim - start) : 0;
     reg u32 ch_ = 0;
-    reg u32 rem_ = 0;
-    u32_divmod(span_ + splits - 1, splits, ch_, rem_);
+    div_ceil_fast(span_, splits, ch_);
     ch_ = (ch_ + 63) & 0xFFFFFFC0;
     if (ch_ == 0) {
         ch_ = 64;
@@ -228,8 +227,7 @@ macro g4f_gqa_bounds(kv_view, desc, seq, start, lim) {
         start = shfl_idx(start_r, 0);
         lim = shfl_idx(lim_r, 0);
         reg u32 kvh_r = 0;
-        reg u32 rem = 0;
-        u32_divmod(head, param_u32(desc, 48), kvh_r, rem);
+        div_fast(head, param_u32(desc, 48), kvh_r);
         kvh_i = shfl_idx(kvh_r, 0);
     }
     ureg u32 kvh = param_u32(desc, 44);

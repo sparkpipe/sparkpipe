@@ -61,6 +61,17 @@ import "stdlib/nvfp_mma.skl2";
     nvfp_one_w(acc, ptr_add(sc_row, ci_, 2), wv_, ptr_add(act_p, ci_ << 2, 16));
 }
 
+@export macro mxfp_dot32_loop(wr, sr, ar, chunks32, acc) {
+    pipeline(2) for (reg u32 b_ = lane_id(); b_ < chunks32; b_ += 32) {
+        reg u32x4 wva_ = ldg128_stream(ptr_add(wr, b_ << 1, 16));
+        reg u32 bi_ = b_;
+        reg f32 sc_ = u32_as_f32(ldg8_persist(ptr_add(sr, bi_, 1)) << 23);
+        fp8_half(acc, sc_, wva_, ptr_add(ar, bi_ << 2, 16));
+        reg u32x4 wvb_ = ldg128_stream(ptr_add(wr, (bi_ << 1) + 1, 16));
+        fp8_half(acc, sc_, wvb_, ptr_add(ar, (bi_ << 2) + 2, 16));
+    }
+}
+
 macro moe_nvfp_act(mode, gu, wt, lim, out_y) {
     if (mode == 2) {
         reg f32 s0_ = 0.0f;

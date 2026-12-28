@@ -119,21 +119,12 @@ macro qwen_red_loop(desc, base_ib, step_ib, n_sp) {
     qwen_red_write(desc, gsum_, v0_, v1_);
 }
 
-macro qwen_div_ceil_fast(num, den, out_q) {
-    if ((den & (den - 1)) == 0) {
-        out_q = (num + den - 1) >> popc(den - 1);
-    } else {
-        reg u32 r_ = 0;
-        u32_divmod(num + den - 1, den, out_q, r_);
-    }
-}
-
 macro qwen_dyn_slen(limit, splits, out_slen) {
     if (limit <= 64) {
         out_slen = (limit > 0) ? limit : 1;
     } else {
         reg u32 q_ = 0;
-        qwen_div_ceil_fast(limit, splits, q_);
+        div_ceil_fast(limit, splits, q_);
         out_slen = (q_ + 63) & 0xFFFFFFC0;
     }
 }
@@ -173,7 +164,7 @@ macro qwen_dyn_slen(limit, splits, out_slen) {
         return;
     }
     reg u32 n_sp_r = 0;
-    qwen_div_ceil_fast(limit, slen, n_sp_r);
+    div_ceil_fast(limit, slen, n_sp_r);
     ureg u32 n_sp = shfl_idx(n_sp_r, 0);
     ureg u32 stride_sp = (sp_n != 0) ? sp_n : 12;
     qwen_red_loop(desc, ((row * stride_sp) * heads + head) * 260, heads * 260, n_sp);
@@ -223,15 +214,9 @@ macro qwen_kv_sk_bounds(kv_view, desc, out_seq, out_lim, out_slen) {
     ureg u32 end = (begin + slen < limit) ? (begin + slen) : limit;
     ureg u32 heads = param_u32(desc, 60);
     ureg u32 kvh = param_u32(desc, 64);
-    ureg u32 grp = 0;
-    if ((kvh & (kvh - 1)) == 0) {
-        grp = heads >> popc(kvh - 1);
-    } else {
-        reg u32 grp_r = 0;
-        reg u32 tr = 0;
-        u32_divmod(heads, kvh, grp_r, tr);
-        grp = shfl_idx(grp_r, 0);
-    }
+    reg u32 grp_r = 0;
+    div_fast(heads, kvh, grp_r);
+    ureg u32 grp = shfl_idx(grp_r, 0);
     ureg u32 head = ctaid_x() * grp + warp_id();
     ureg u32 active = (warp_id() < grp && head < heads) ? 1 : 0;
     reg u32x4 qv = pack_u32x4(0, 0, 0, 0);

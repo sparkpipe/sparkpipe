@@ -98,14 +98,7 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
                     moe_nvfp_chunk(wr, sr, ar, b, acc);
                 }
             } else {
-                pipeline(2) for (reg u32 b = lane; b < (inter >> 5); b += 32) {
-                    reg u32x4 wva = ldg128_stream(ptr_add(wr, b << 1, 16));
-                    reg u32 bi = b;
-                    reg f32 sc = u32_as_f32(ldg8_persist(ptr_add(sr, bi, 1)) << 23);
-                    fp8_half(acc, sc, wva, ptr_add(ar, bi << 2, 16));
-                    reg u32x4 wvb = ldg128_stream(ptr_add(wr, (bi << 1) + 1, 16));
-                    fp8_half(acc, sc, wvb, ptr_add(ar, (bi << 2) + 2, 16));
-                }
+                mxfp_dot32_loop(wr, sr, ar, inter >> 5, acc);
             }
             warp_sum_down(acc);
             sum = fma(acc, wt, sum);

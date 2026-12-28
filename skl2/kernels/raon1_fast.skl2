@@ -119,19 +119,13 @@ macro raon1_dn_route(desc, col, r, tot) {
     ureg u32 exp_i_ = shfl_idx(ldg32_persist(ptr_add(param_u64(desc, 24), r, 4)), 0);
     if (exp_i_ < param_u32(desc, 56)) {
         ureg u32 inter_ = param_u32(desc, 68);
-        ureg u32 chunks_ = inter_ >> 4;
         ureg u32 sp_ = inter_ >> 5;
         ureg u64 er_ = mul_wide_u32(exp_i_, param_u32(desc, 64)) + u32_to_u64(col);
         ureg u64 wr_ = ptr_add(param_u64(desc, 0), er_, inter_);
         ureg u64 sr_ = ptr_add(param_u64(desc, 8), er_, sp_);
         ureg u64 ar_ = ptr_add(param_u64(desc, 16), mul_wide_u32(r, inter_), 2);
         reg f32 dot_ = 0.0f;
-        pipeline(4) for (reg u32 c_ = lane_id(); c_ < chunks_; c_ += 32) {
-            reg u32x4 wv_ = ldg128_stream(ptr_add(wr_, c_, 16));
-            reg u32 ci_ = c_;
-            reg f32 sc_ = u32_as_f32(ldg8_persist(ptr_add(sr_, ci_ >> 1, 1)) << 23);
-            fp8_half(dot_, sc_, wv_, ptr_add(ar_, ci_ << 1, 16));
-        }
+        mxfp_dot32_loop(wr_, sr_, ar_, sp_, dot_);
         warp_sum_down(dot_);
         if (lane_id() == 0) {
             reg f32 wt_ = u32_as_f32(ldg32_persist(ptr_add(param_u64(desc, 32), r, 4)));
@@ -429,8 +423,7 @@ macro r1f_mla_bounds(IS_SPLIT, desc, out_seq, out_tb, out_te) {
         ureg u32 sp_n_ = param_u32(desc, 48);
         if (sp_n_ > 1) {
             reg u32 ch_ = 0;
-            reg u32 rem_ = 0;
-            u32_divmod(bnd_ + sp_n_ - 1, sp_n_, ch_, rem_);
+            div_ceil_fast(bnd_, sp_n_, ch_);
             ureg u32 chu_ = shfl_idx(ch_, 0);
             out_tb = ctaid_z() * chu_;
             out_te = (out_tb + chu_ < bnd_) ? (out_tb + chu_) : bnd_;
