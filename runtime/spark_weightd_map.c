@@ -217,15 +217,43 @@ static SparkStatus map_alloc_slots(SparkWeightdMap *m, uint32_t slot_count)
 	return SPARK_STATUS_OK;
 }
 
+static int32_t slot_batch_header_ok(const SparkWeightdMap *m,
+	const SparkWeightdSlotBatch *b)
+{
+	if (b->chunk_bytes != m->chunk_bytes || b->slot_count > m->chunk_count)
+		return 0;
+	return !m->slot_count || b->slot_count == m->slot_count;
+}
+
+static SparkStatus slot_batch_prepare(SparkWeightdMap *m,
+	const SparkWeightdSlotBatch *b, uint32_t off)
+{
+	SparkStatus st;
+	if (b->status != SPARK_STATUS_OK)
+		return b->status;
+	if (!b->slot_count && !off)
+		return b->batch_count ? SPARK_STATUS_SCHEMA_ERROR : SPARK_STATUS_OK;
+	st = slot_batch_header_ok(m, b) ?
+		map_alloc_slots(m, b->slot_count) : SPARK_STATUS_SCHEMA_ERROR;
+	if (st != SPARK_STATUS_OK)
+		return st;
+	if (!b->batch_count || b->batch_count > SPARK_WEIGHTD_EXPORT_BATCH_MAX)
+		return SPARK_STATUS_SCHEMA_ERROR;
+	return off < m->slot_count && b->batch_count <= m->slot_count - off ?
+		SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR;
+}
+
 static SparkStatus import_slot_fds(SparkWeightdMap *m, const SparkWeightdSlotBatch *b,
 	uint32_t off, SparkStatus st)
 {
-	uint32_t i;
-	for (i = 0u; i < b->batch_count; i++) {
-		if (st == SPARK_STATUS_OK && SparkDeviceMemoryImport(
+	uint32_t n = b->batch_count <= SPARK_WEIGHTD_EXPORT_BATCH_MAX ?
+		b->batch_count : SPARK_WEIGHTD_EXPORT_BATCH_MAX;
+	for (uint32_t i = 0u; i < n; i++) {
+		if (st == SPARK_STATUS_OK && m->slot_handles && SparkDeviceMemoryImport(
 			&m->slot_handles[off + i], b->fds[i], "weightd map slot") != SPARK_STATUS_OK)
 			st = SPARK_STATUS_IO_ERROR;
-		close(b->fds[i]);
+		if (b->fds[i] >= 0)
+			close(b->fds[i]);
 	}
 	return st;
 }
@@ -240,16 +268,11 @@ static SparkStatus map_import_slots(SparkWeightdMap *m)
 			SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS);
 		if (st != SPARK_STATUS_OK)
 			SPARK_RETURN(st);
-		if (b.status != SPARK_STATUS_OK)
-			return b.status;
-		if (!b.slot_count && !off)
-			return SPARK_STATUS_OK;
-		st = b.chunk_bytes == m->chunk_bytes && b.slot_count <= m->chunk_count &&
-			(!m->slot_count || b.slot_count == m->slot_count) ?
-			map_alloc_slots(m, b.slot_count) : SPARK_STATUS_SCHEMA_ERROR;
-		st = import_slot_fds(m, &b, off, st);
+		st = import_slot_fds(m, &b, off, slot_batch_prepare(m, &b, off));
 		if (st != SPARK_STATUS_OK)
 			SPARK_RETURN(st);
+		if (!m->slot_count)
+			return SPARK_STATUS_OK;
 		off += b.batch_count;
 	} while (off < m->slot_count);
 	fprintf(stderr, "WD-MAP-SLOTS slots=%u chunk_bytes=%" PRIu64
@@ -451,11 +474,11 @@ static SparkStatus map_release_locked(SparkWeightdMap *m, uint64_t id, uint64_t 
 		if (ready != SPARK_GPU_SUCCESS)
 			return ready == SPARK_GPU_ERROR_NOT_READY ? SPARK_STATUS_BUSY : SPARK_STATUS_IO_ERROR;
 	}
-	s->state = MAP_RETIRING;
-	map_drop_slot(m, (uint32_t)(s - m->slots));
 	st = SparkWeightdClientRelease(m->client, m->generation, id, &res, timeout);
 	if (st != SPARK_STATUS_OK && st != SPARK_STATUS_NOT_FOUND)
 		SPARK_RETURN(st);
+	s->state = MAP_RETIRING;
+	map_drop_slot(m, (uint32_t)(s - m->slots));
 	s->identifier = 0u;
 	s->state = MAP_EMPTY;
 	return SPARK_STATUS_OK;

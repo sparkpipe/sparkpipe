@@ -111,7 +111,9 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
             ],
         )
 
-        srv = ngm.create_http_server("127.0.0.1", 0)
+        with self.assertRaises(ValueError):
+            ngm.create_http_server("127.0.0.1", 0, bearer_token="")
+        srv = ngm.create_http_server("127.0.0.1", 0, bearer_token="test-ngm-secret")
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
@@ -133,6 +135,10 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
                 },
             }).encode("utf-8")
             conn.request("POST", "/mcp", body=body, headers={"Content-Type": "application/json"})
+            self.assertEqual(conn.getresponse().status, 401)
+            conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            conn.request("POST", "/mcp", body=body, headers={"Content-Type": "application/json", "Authorization": "Bearer test-ngm-secret"})
             presp = conn.getresponse()
             self.assertEqual(presp.status, 200)
             pobj = json.loads(presp.read().decode("utf-8"))
@@ -320,13 +326,13 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         self.assertEqual(snap["dsv41_by_type"]["dsv41:code_anticheat"]["errors"], 1)
         self.assertEqual(snap["dsv41_by_type"]["dsv41:mediator:memcore_get_lens"]["calls"], 5)
 
-        srv = ngm.create_http_server("127.0.0.1", 0, start_mirror_timer=False)
+        srv = ngm.create_http_server("127.0.0.1", 0, start_mirror_timer=False, bearer_token="test-ngm-secret")
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
-            conn.request("GET", "/mcp_tool_telemetry_stats")
+            conn.request("GET", "/mcp_tool_telemetry_stats", headers={"Authorization": "Bearer test-ngm-secret"})
             resp = conn.getresponse()
             self.assertEqual(resp.status, 200)
             http_snap = json.loads(resp.read().decode("utf-8"))
@@ -358,10 +364,17 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         (wt / "tools" / "app.py").write_text("X = 2\n", encoding="utf-8")
         (wt / "Makefile").write_text("PYTHON_TESTS = tests/test_extra_unreg.py\n", encoding="utf-8")
 
-        pass_raw = ngm.git_preflight_and_ship({
+        blocked_raw = json.loads(ngm.git_preflight_and_ship({
             "worktree": str(wt),
             "dev": "dev-d",
             "test_cmd": "python3 -c 'assert 2 + 2 == 4'",
+        }))
+        self.assertFalse(blocked_raw["ok"])
+        self.assertEqual(blocked_raw["gates"]["test"], "fail")
+        pass_raw = ngm.git_preflight_and_ship({
+            "worktree": str(wt),
+            "dev": "dev-d",
+            "test_cmd": "python3 tests/test_extra_unreg.py",
             "commit_msg": "feat: verified clean preflight commit",
         })
         self.assertLessEqual(len(pass_raw.encode("utf-8")), 960)
@@ -425,7 +438,7 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
         self.assertFalse(json.loads(packed)["ok"])
 
     def test_invalid_and_oversized_16mib_content_length_returns_clean_jsonrpc_400(self) -> None:
-        srv = ngm.create_http_server("127.0.0.1", 0, start_mirror_timer=False)
+        srv = ngm.create_http_server("127.0.0.1", 0, start_mirror_timer=False, bearer_token="test-ngm-secret")
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
@@ -434,6 +447,7 @@ class NeonGitMediatorMcpTests(unittest.TestCase):
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
                 conn.putrequest("POST", "/mcp")
                 conn.putheader("Content-Type", "application/json")
+                conn.putheader("Authorization", "Bearer test-ngm-secret")
                 conn.putheader("Content-Length", bad_cl)
                 conn.endheaders()
                 resp = conn.getresponse()

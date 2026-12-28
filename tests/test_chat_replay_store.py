@@ -52,7 +52,13 @@ def main():
         store = chat_replay.ReplayStore(root, budget_bytes=1 << 20)
         generated = [101, 102, 103, STOP]
         turn_id = store.put("account:acme", "m1", MODEL, view, CONTEXT, generated, ["sp1.abc.0", "toolu_1", "t1", "bad handle!"])
-        check(list(store.find("account:acme", "m1", MODEL, ["toolu_1"], view, OTHER)) == generated, "a turn is found by any handle it was given")
+        check(list(store.find("account:acme", "m1", MODEL, ["toolu_1"], view, CONTEXT)) == generated, "a turn is found by any handle it was given in the same context")
+        check(store.find("account:acme", "m1", MODEL, ["toolu_1"], view, OTHER) is None, "SX-10: a handle never replays hidden reasoning across an altered prompt context")
+        big_a = list(range(32768)) + [999999]
+        big_b = list(range(32768))
+        t0 = time.monotonic()
+        sp_h, sp_r = chat_replay.splice(big_a, big_b, {STOP})
+        check(sp_h == big_a and sp_r == big_b and (time.monotonic() - t0) < 0.25, "SX-10: linear KMP splice completes 32k overlap miss in <250ms")
         check(list(store.find("account:acme", "m1", MODEL, [], view, CONTEXT)) == generated,
               "a turn without a known handle is found by its reply after the same earlier conversation, as chat completions sends it back")
         check(store.find("account:acme", "m1", MODEL, [], view, OTHER) is None,
