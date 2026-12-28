@@ -313,13 +313,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "inference/runner/stage_serving_adapter.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
       "long_func_names": 3,
       "max_func_name_chars": 46,

@@ -441,15 +441,6 @@
       "max_line_chars": 357,
       "packed_lines": 214
     },
-    "inference/runner/stage_serving_adapter.c": {
-      "tokens": 19092,
-      "lines": 1532,
-      "max_func_tokens": 1689,
-      "max_func_lines": 128,
-      "long_lines": 308,
-      "max_line_chars": 348,
-      "packed_lines": 107
-    },
     "model-families/beam/device/beam_device_stage.c": {
       "tokens": 2556,
       "lines": 200,

@@ -11,6 +11,14 @@
 
 #include <pthread.h>
 
+static SparkStageServingState test_k3_state;
+
+static SparkStageServingState *TestK3ResetState(void)
+{
+	memset(&test_k3_state, 0, sizeof(test_k3_state));
+	return(&test_k3_state);
+}
+
 static int32_t TestK3Check(int32_t condition, const char *what)
 {
 	printf("%s: %s\n", condition ? "PASS" : "FAIL", what);
@@ -95,13 +103,13 @@ static int32_t TestK3Deployment(const char *path)
 
 static int32_t TestK3ReleaseValidation(void)
 {
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	SparkModelServingSubmission submission;
 	SparkModelServingLane lanes[3];
 	uint32_t slots[4];
 	int32_t failures = 0;
-	memset(&state, 0, sizeof(state));
-	state.runner_config.max_active_sequence_count = 4u;
+	st->runner_config.max_active_sequence_count = 4u;
+	st->runner_config.resident_sequence_capacity = 4u;
 	memset(&submission, 0, sizeof(submission));
 	memset(lanes, 0, sizeof(lanes));
 	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_RELEASE;
@@ -110,31 +118,31 @@ static int32_t TestK3ReleaseValidation(void)
 	submission.active_sequence_count = 2u;
 	lanes[0].resident_sequence_slot = 3u;
 	lanes[1].resident_sequence_slot = 1u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_OK &&
-		StageServingReleaseSlots(&state, &submission, slots) == SPARK_STATUS_OK && slots[0] == 3u && slots[1] == 1u,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_OK &&
+		StageServingReleaseSlots(st, &submission, slots) == SPARK_STATUS_OK && slots[0] == 3u && slots[1] == 1u,
 		"a RELEASE names each released slot once");
 	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_OK,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_OK,
 		"a publish-only frame is a rowless submission like a RELEASE");
 	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_RELEASE;
 	lanes[1].resident_sequence_slot = 4u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
 		"a released slot outside the state pool is refused");
 	lanes[1].resident_sequence_slot = 3u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
 		"a slot released twice in one RELEASE is refused");
 	lanes[1].resident_sequence_slot = 1u;
 	submission.lanes = 0;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
 		"a RELEASE naming sequences without lanes is refused");
 	submission.lanes = lanes;
 	submission.row_count = 1u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
 		"a RELEASE with rows is refused");
 	submission.row_count = 0u;
 	submission.control_generation = 4u;
-	atomic_store(&state.reset_generation, 5u);
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
+	atomic_store(&st->reset_generation, 5u);
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_INVALID_ARGUMENT,
 		"a submission from before the last reset is refused");
 	return(failures);
 }
@@ -142,15 +150,15 @@ static int32_t TestK3ReleaseValidation(void)
 static int32_t TestK3SharedRows(void)
 {
 	static const uint64_t sequences[8] = { 7u, 7u, 7u, 9u, 9u, 9u, 11u, 11u };
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	SparkModelServingSubmission submission;
 	SparkModelServingLane lanes[8];
 	int32_t failures = 0;
-	memset(&state, 0, sizeof(state));
-	state.model = &K3StageServing;
-	state.max_rows = 8u;
-	state.max_shared_rows = 4u;
-	state.runner_config.max_active_sequence_count = 8u;
+	st->model = &K3StageServing;
+	st->max_rows = 8u;
+	st->max_shared_rows = 4u;
+	st->runner_config.max_active_sequence_count = 8u;
+	st->runner_config.resident_sequence_capacity = 8u;
 	memset(&submission, 0, sizeof(submission));
 	memset(lanes, 0, sizeof(lanes));
 	submission.lanes = lanes;
@@ -159,24 +167,24 @@ static int32_t TestK3SharedRows(void)
 	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
 	submission.active_sequence_count = 2u;
 	submission.row_count = 6u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_CAPACITY_EXCEEDED,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_CAPACITY_EXCEEDED,
 		"a prefill wave of two sequences above the shared rows is refused before any work");
 	submission.row_count = 4u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_OK,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_OK,
 		"a prefill wave of two sequences within the shared rows is accepted");
 	submission.lane_count = 1u;
 	submission.active_sequence_count = 1u;
 	submission.row_count = 8u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_OK,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_OK,
 		"a single-sequence prefill may use every row");
 	submission.row_count = 9u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_CAPACITY_EXCEEDED,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_CAPACITY_EXCEEDED,
 		"no wave exceeds max_rows");
 	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_DECODE;
 	submission.lane_count = 6u;
 	submission.active_sequence_count = 6u;
 	submission.row_count = 6u;
-	failures += TestK3Check(StageServingValidateSubmission(&state, &submission) == SPARK_STATUS_CAPACITY_EXCEEDED,
+	failures += TestK3Check(StageServingValidateSubmission(st, &submission) == SPARK_STATUS_CAPACITY_EXCEEDED,
 		"a non-prefill wave above the shared rows is refused");
 	return(failures);
 }
@@ -191,18 +199,18 @@ static int32_t TestK3Grouping(void)
 	static const uint64_t positions[5] = { 0u, 1u, 2u, 0u, 1u };
 	static const uint32_t lane_of_row[5] = { 0u, 0u, 0u, 1u, 1u };
 	static const uint64_t sequences[5] = { 7u, 7u, 7u, 9u, 9u };
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	SparkModelServingSubmission submission;
 	SparkModelServingLane lanes[2];
 	SparkStatus status = SPARK_STATUS_OK;
-	SparkDeviceBuffer *host[] = { &state.positions_host, &state.context_host,
-		&state.state_host, &state.runs_host, &state.seqslot_host, &state.order_host, &state.target_host };
+	SparkDeviceBuffer *host[] = { &st->positions_host, &st->context_host,
+		&st->state_host, &st->runs_host, &st->seqslot_host, &st->order_host, &st->target_host };
 	uint32_t row_slots[8], index, active = 0u;
 	uint64_t row_sequences[8], row_positions[8];
 	int32_t failures = 0;
-	memset(&state, 0, sizeof(state));
-	state.max_rows = 8u;
-	state.runner_config.max_active_sequence_count = 4u;
+	st->max_rows = 8u;
+	st->runner_config.max_active_sequence_count = 4u;
+	st->runner_config.resident_sequence_capacity = 4u;
 	for ( index = 0u; status == SPARK_STATUS_OK && index < sizeof(host) / sizeof(host[0]); index++ )
 		status = SparkDeviceAllocate(host[index], SPARK_DEVICE_SPACE_HOST_PINNED, 9u * sizeof(uint32_t), "k3 test rows");
 	if ( TestK3Check(status == SPARK_STATUS_OK, "the grouping buffers allocate") != 0 )
@@ -221,23 +229,26 @@ static int32_t TestK3Grouping(void)
 	submission.row_positions = positions;
 	submission.row_lane_indices = lane_of_row;
 	submission.row_sequence_ids = sequences;
-	status = StageServingGroupRows(&state, &submission, 5u, &active);
+	status = StageServingGroupRows(st, &submission, 5u, &active);
 	failures += TestK3Check(status == SPARK_STATUS_OK && active == 2u,
 		"a two-sequence prefill of five rows groups into two sequences");
-	failures += TestK3Check(TestK3Host(&state.runs_host)[0] == 0u && TestK3Host(&state.runs_host)[1] == 3u &&
-		TestK3Host(&state.runs_host)[2] == 5u,
+	failures += TestK3Check(TestK3Host(&st->runs_host)[0] == 0u && TestK3Host(&st->runs_host)[1] == 3u &&
+		TestK3Host(&st->runs_host)[2] == 5u,
 		"the recurrent state walks each sequence's rows in order: row runs 0, 3, 5");
-	failures += TestK3Check(TestK3Host(&state.seqslot_host)[0] == 2u && TestK3Host(&state.seqslot_host)[1] == 0u,
+	failures += TestK3Check(TestK3Host(&st->seqslot_host)[0] == 2u && TestK3Host(&st->seqslot_host)[1] == 0u,
 		"the recurrent state is indexed per sequence: slots 2 then 0");
-	failures += TestK3Check(TestK3Host(&state.target_host)[0] == 16384u && TestK3Host(&state.target_host)[1] == 2u,
+	failures += TestK3Check(TestK3Host(&st->target_host)[0] == 16384u && TestK3Host(&st->target_host)[1] == 2u,
 		"each sequence carries its lane's next kept-state position to the runner");
-	failures += TestK3Check(TestK3Host(&state.state_host)[0] == 2u && TestK3Host(&state.state_host)[2] == 2u &&
-		TestK3Host(&state.state_host)[3] == 0u && TestK3Host(&state.state_host)[4] == 0u,
+	failures += TestK3Check(TestK3Host(&st->state_host)[0] == 2u && TestK3Host(&st->state_host)[2] == 2u &&
+		TestK3Host(&st->state_host)[3] == 0u && TestK3Host(&st->state_host)[4] == 0u,
 		"attention KV stays indexed per row");
-	failures += TestK3Check(TestK3Host(&state.context_host)[2] == 3u && TestK3Host(&state.context_host)[0] == 2u &&
-		TestK3Host(&state.context_host)[1] == 0u && TestK3Host(&state.context_host)[3] == 0u,
+	failures += TestK3Check(TestK3Host(&st->context_host)[2] == 3u && TestK3Host(&st->context_host)[0] == 2u &&
+		TestK3Host(&st->context_host)[1] == 0u && TestK3Host(&st->context_host)[3] == 0u,
 		"attention reads each sequence's context by its slot: slot 2 holds 3 tokens, slot 0 holds 2");
-	StageServingContinuityRows(&state, &submission, 5u, active, row_slots, row_sequences, row_positions);
+	StageServingContinuityRows(st, &submission, 5u, active);
+	memcpy(row_slots, st->row_slots, 5u * sizeof(uint32_t));
+	memcpy(row_sequences, st->row_sequence_ids, 5u * sizeof(uint64_t));
+	memcpy(row_positions, st->row_positions, 5u * sizeof(uint64_t));
 	failures += TestK3Check(row_slots[0] == 2u && row_slots[1] == 0u && row_positions[0] == 0u && row_positions[1] == 0u &&
 		row_sequences[0] == 7u && row_sequences[1] == 9u && row_slots[2] == 2u && row_positions[2] == 1u &&
 		row_positions[3] == 2u && row_slots[4] == 0u && row_positions[4] == 1u,
@@ -251,40 +262,135 @@ static int32_t TestK3Grouping(void)
 		static const uint32_t past_lanes[5] = { 0u, 1u, 2u, 1u, 1u };
 		submission.row_positions = wave_positions;
 		submission.row_lane_indices = wave_lane_of_row;
-		status = StageServingGroupRows(&state, &submission, 5u, &active);
+		status = StageServingGroupRows(st, &submission, 5u, &active);
 		failures += TestK3Check(status == SPARK_STATUS_OK && active == 2u &&
-			TestK3Host(&state.runs_host)[1] == 2u && TestK3Host(&state.runs_host)[2] == 5u &&
-			TestK3Host(&state.order_host)[0] == 0u && TestK3Host(&state.order_host)[1] == 2u &&
-			TestK3Host(&state.order_host)[2] == 1u && TestK3Host(&state.order_host)[3] == 3u && TestK3Host(&state.order_host)[4] == 4u,
+			TestK3Host(&st->runs_host)[1] == 2u && TestK3Host(&st->runs_host)[2] == 5u &&
+			TestK3Host(&st->order_host)[0] == 0u && TestK3Host(&st->order_host)[1] == 2u &&
+			TestK3Host(&st->order_host)[2] == 1u && TestK3Host(&st->order_host)[3] == 3u && TestK3Host(&st->order_host)[4] == 4u,
 			"a wave prefill (rows interleaved across sequences) walks each sequence's own rows in order");
-		failures += TestK3Check(TestK3Host(&state.state_host)[0] == 2u && TestK3Host(&state.state_host)[1] == 0u &&
-			TestK3Host(&state.state_host)[2] == 2u && TestK3Host(&state.context_host)[2] == 2u && TestK3Host(&state.context_host)[0] == 3u,
+		failures += TestK3Check(TestK3Host(&st->state_host)[0] == 2u && TestK3Host(&st->state_host)[1] == 0u &&
+			TestK3Host(&st->state_host)[2] == 2u && TestK3Host(&st->context_host)[2] == 2u && TestK3Host(&st->context_host)[0] == 3u,
 			"a wave prefill keeps each row's slot and each slot's context");
 		submission.row_lane_indices = one_lane;
-		failures += TestK3Check(StageServingGroupRows(&state, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
+		failures += TestK3Check(StageServingGroupRows(st, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
 			"a sequence with no rows is refused before admission");
 		submission.row_lane_indices = past_lanes;
-		failures += TestK3Check(StageServingGroupRows(&state, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
+		failures += TestK3Check(StageServingGroupRows(st, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
 			"a row naming a sequence past the submission's lanes is refused before admission");
 		submission.row_lane_indices = wave_lane_of_row;
 		lanes[0].resident_sequence_slot = 4u;
-		failures += TestK3Check(StageServingGroupRows(&state, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
+		failures += TestK3Check(StageServingGroupRows(st, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
 			"a row whose slot is outside the sequence pool is refused before admission");
 		lanes[0].resident_sequence_slot = 1u;
 		lanes[1].resident_sequence_slot = 1u;
-		failures += TestK3Check(StageServingGroupRows(&state, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
+		failures += TestK3Check(StageServingGroupRows(st, &submission, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
 			"two sequences on one slot are refused before admission");
 		lanes[0].resident_sequence_slot = 2u;
 		submission.row_count = 2u;
 		submission.row_positions = decode_positions;
 		submission.row_lane_indices = decode_lanes;
-		status = StageServingGroupRows(&state, &submission, 2u, &active);
-		failures += TestK3Check(status == SPARK_STATUS_OK && TestK3Host(&state.context_host)[1] == 12u &&
-			TestK3Host(&state.context_host)[2] == 5u && TestK3Host(&state.context_host)[0] == 0u &&
-			TestK3Host(&state.seqslot_host)[0] == 2u && TestK3Host(&state.seqslot_host)[1] == 1u &&
-			TestK3Host(&state.order_host)[0] == 1u && TestK3Host(&state.order_host)[1] == 0u,
+		status = StageServingGroupRows(st, &submission, 2u, &active);
+		failures += TestK3Check(status == SPARK_STATUS_OK && TestK3Host(&st->context_host)[1] == 12u &&
+			TestK3Host(&st->context_host)[2] == 5u && TestK3Host(&st->context_host)[0] == 0u &&
+			TestK3Host(&st->seqslot_host)[0] == 2u && TestK3Host(&st->seqslot_host)[1] == 1u &&
+			TestK3Host(&st->order_host)[0] == 1u && TestK3Host(&st->order_host)[1] == 0u,
 			"a decode whose rows are not in lane order gives each slot its own context and each lane its own row");
 	}
+	for ( index = 0u; index < sizeof(host) / sizeof(host[0]); index++ )
+		(void)SparkDeviceFree(host[index]);
+	return(failures);
+}
+
+static int32_t TestK3HighResidentSlotBatch(void)
+{
+	static const uint64_t positions[5] = { 10u, 11u, 12u, 3u, 4u };
+	static const uint32_t lane_of_row[5] = { 0u, 0u, 0u, 1u, 1u };
+	static const uint64_t sequences[5] = { 71u, 71u, 71u, 92u, 92u };
+	static const uint64_t one_pos[1] = { 29u };
+	static const uint32_t one_lane[1] = { 0u };
+	static const uint64_t one_seq[1] = { 71u };
+	SparkStageServingState *st = TestK3ResetState();
+	SparkStageServingBuffer plan[STAGE_SERVING_BUFFERS];
+	SparkModelServingSubmission sub;
+	SparkModelServingLane lanes[3];
+	SparkStageRunnerDispatch dispatch;
+	SparkDeviceBuffer *host[] = { &st->positions_host, &st->context_host,
+		&st->state_host, &st->runs_host, &st->seqslot_host, &st->order_host, &st->target_host };
+	uint32_t rel_slots[3], active = 0u, index;
+	SparkStatus status = SPARK_STATUS_OK;
+	int32_t failures = 0;
+	(void)SparkStageServingDescriptor();
+	st->model = &K3StageServing;
+	st->runner_config.max_input_row_count = 64u;
+	st->runner_config.max_shared_row_count = 64u;
+	st->runner_config.max_active_sequence_count = 2u;
+	st->runner_config.resident_sequence_capacity = 0u;
+	failures += TestK3Check(StageServingCheckRowCaps(st) == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"zero resident_sequence_capacity is refused");
+	st->runner_config.resident_sequence_capacity = SPARK_STAGE_SERVING_MAX_LANES + 1u;
+	failures += TestK3Check(StageServingCheckRowCaps(st) == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"resident_sequence_capacity past SPARK_STAGE_SERVING_MAX_LANES is refused");
+	st->runner_config.resident_sequence_capacity = 1u;
+	failures += TestK3Check(StageServingCheckRowCaps(st) == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"resident_sequence_capacity below max_active_sequence_count is refused");
+	st->runner_config.resident_sequence_capacity = 8u;
+	failures += TestK3Check(StageServingCheckRowCaps(st) == SPARK_STATUS_OK,
+		"max_active_sequence_count=2 with resident_sequence_capacity=8 is accepted");
+	StageServingBufferPlan(st, plan);
+	failures += TestK3Check(plan[22].buffer == &st->context_host && plan[22].bytes == 8u * 4u &&
+		plan[23].buffer == &st->context_device && plan[23].bytes == 8u * 4u,
+		"context_host and context_device are sized to resident_sequence_capacity * 4 bytes");
+	for ( index = 0u; status == SPARK_STATUS_OK && index < sizeof(host) / sizeof(host[0]); index++ )
+		status = SparkDeviceAllocate(host[index], SPARK_DEVICE_SPACE_HOST_PINNED, 12u * sizeof(uint32_t), "k3 high slot");
+	if ( TestK3Check(status == SPARK_STATUS_OK, "high-slot host buffers allocate") != 0 )
+		return(failures + 1);
+	memset(&sub, 0, sizeof(sub));
+	memset(lanes, 0, sizeof(lanes));
+	sub.work_kind = SPARK_MODEL_SERVING_WORK_KIND_RELEASE;
+	sub.lanes = lanes;
+	sub.lane_count = 3u;
+	sub.active_sequence_count = 3u;
+	lanes[0].resident_sequence_slot = 6u;
+	lanes[1].resident_sequence_slot = 1u;
+	lanes[2].resident_sequence_slot = 5u;
+	failures += TestK3Check(StageServingValidateSubmission(st, &sub) == SPARK_STATUS_OK &&
+		StageServingReleaseSlots(st, &sub, rel_slots) == SPARK_STATUS_OK &&
+		rel_slots[0] == 6u && rel_slots[1] == 1u && rel_slots[2] == 5u,
+		"RELEASE accepts slots in [max_active_sequence_count, resident_sequence_capacity) and up to resident_sequence_capacity slots");
+	lanes[2].resident_sequence_slot = 8u;
+	failures += TestK3Check(StageServingValidateSubmission(st, &sub) == SPARK_STATUS_INVALID_ARGUMENT,
+		"RELEASE refuses a slot at or above resident_sequence_capacity");
+	sub.work_kind = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
+	sub.lane_count = 2u;
+	sub.active_sequence_count = 2u;
+	sub.row_count = 5u;
+	sub.row_positions = positions;
+	sub.row_lane_indices = lane_of_row;
+	sub.row_sequence_ids = sequences;
+	lanes[0].resident_sequence_slot = 6u;
+	lanes[1].resident_sequence_slot = 1u;
+	status = StageServingGroupRows(st, &sub, 5u, &active);
+	failures += TestK3Check(status == SPARK_STATUS_OK && active == 2u &&
+		TestK3Host(&st->seqslot_host)[0] == 6u && TestK3Host(&st->seqslot_host)[1] == 1u &&
+		TestK3Host(&st->context_host)[6] == 13u && TestK3Host(&st->context_host)[1] == 5u &&
+		TestK3Host(&st->context_host)[0] == 0u && TestK3Host(&st->context_host)[7] == 0u,
+		"multi-batch grouping with max_active_sequence_count=2 and resident_sequence_capacity=8 populates high slot=6");
+	lanes[0].resident_sequence_slot = 8u;
+	failures += TestK3Check(StageServingGroupRows(st, &sub, 5u, &active) == SPARK_STATUS_VALIDATION_FAILED,
+		"grouping refuses slot >= resident_sequence_capacity");
+	lanes[0].resident_sequence_slot = 6u;
+	sub.work_kind = SPARK_MODEL_SERVING_WORK_KIND_DECODE;
+	sub.lane_count = 1u;
+	sub.active_sequence_count = 1u;
+	sub.row_count = 1u;
+	sub.row_positions = one_pos;
+	sub.row_lane_indices = one_lane;
+	sub.row_sequence_ids = one_seq;
+	status = StageServingGroupRows(st, &sub, 1u, &active);
+	StageServingBuildDispatch(st, &sub, active, 1u, &dispatch);
+	failures += TestK3Check(status == SPARK_STATUS_OK && active == 1u &&
+		dispatch.gather_sequence == 6u && dispatch.gather_context == 30u,
+		"single-sequence dispatch on high slot=6 carries gather_sequence=6 and gather_context=30");
 	for ( index = 0u; index < sizeof(host) / sizeof(host[0]); index++ )
 		(void)SparkDeviceFree(host[index]);
 	return(failures);
@@ -327,19 +433,19 @@ static SparkStatus TestK3ParseStreamed(const char *extra, SparkStageServingState
 
 static int32_t TestK3StreamedIndexCodec(void)
 {
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	int32_t failures = 0;
-	failures += TestK3Check(TestK3ParseStreamed("", &state) == SPARK_STATUS_OK && state.runner_config.streamed_prefill.index_fp8 == 0u &&
-		state.runner_config.streamed_prefill.node_rows == 32768u, "a streamed prefill without index_fp8 scores the index in BF16");
-	failures += TestK3Check(TestK3ParseStreamed(",\"index_fp8\":1", &state) == SPARK_STATUS_OK && state.runner_config.streamed_prefill.index_fp8 == 1u,
+	failures += TestK3Check(TestK3ParseStreamed("", st) == SPARK_STATUS_OK && st->runner_config.streamed_prefill.index_fp8 == 0u &&
+		st->runner_config.streamed_prefill.node_rows == 32768u, "a streamed prefill without index_fp8 scores the index in BF16");
+	failures += TestK3Check(TestK3ParseStreamed(",\"index_fp8\":1", st) == SPARK_STATUS_OK && st->runner_config.streamed_prefill.index_fp8 == 1u,
 		"index_fp8 1 asks for the publisher's FP8 index");
-	failures += TestK3Check(TestK3ParseStreamed(",\"index_fp8\":2", &state) == SPARK_STATUS_SCHEMA_ERROR, "index_fp8 is 0 or 1");
-	failures += TestK3Check(TestK3ParseStreamed(",\"index_bits\":8", &state) == SPARK_STATUS_SCHEMA_ERROR, "an unknown streamed prefill member is refused");
-	failures += TestK3Check(TestK3ParseStreamed("", &state) == SPARK_STATUS_OK && state.runner_config.streamed_prefill.expert_pool_cap_bytes == 0u,
+	failures += TestK3Check(TestK3ParseStreamed(",\"index_fp8\":2", st) == SPARK_STATUS_SCHEMA_ERROR, "index_fp8 is 0 or 1");
+	failures += TestK3Check(TestK3ParseStreamed(",\"index_bits\":8", st) == SPARK_STATUS_SCHEMA_ERROR, "an unknown streamed prefill member is refused");
+	failures += TestK3Check(TestK3ParseStreamed("", st) == SPARK_STATUS_OK && st->runner_config.streamed_prefill.expert_pool_cap_bytes == 0u,
 		"a streamed prefill without its own expert pool keeps the lane's one pool");
-	failures += TestK3Check(TestK3ParseStreamed(",\"expert_pool_cap_bytes\":8589934592", &state) == SPARK_STATUS_OK &&
-		state.runner_config.streamed_prefill.expert_pool_cap_bytes == 8589934592ull, "a streamed prefill names the expert pool the lane switches to for it");
-	failures += TestK3Check(TestK3ParseStreamed(",\"expert_pool_cap_bytes\":0", &state) == SPARK_STATUS_SCHEMA_ERROR,
+	failures += TestK3Check(TestK3ParseStreamed(",\"expert_pool_cap_bytes\":8589934592", st) == SPARK_STATUS_OK &&
+		st->runner_config.streamed_prefill.expert_pool_cap_bytes == 8589934592ull, "a streamed prefill names the expert pool the lane switches to for it");
+	failures += TestK3Check(TestK3ParseStreamed(",\"expert_pool_cap_bytes\":0", st) == SPARK_STATUS_SCHEMA_ERROR,
 		"a zero streamed prefill expert pool is refused");
 	return(failures);
 }
@@ -349,19 +455,19 @@ static int32_t TestK3VerifyPublishRefused(void)
 	static const uint64_t positions[2] = { 40u, 41u };
 	static const uint32_t lane_of_row[2] = { 0u, 0u };
 	static const uint64_t sequences[2] = { 7u, 7u };
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	SparkModelServingSubmission submission;
 	SparkModelServingLane lane;
 	SparkStatus status = SPARK_STATUS_OK;
-	SparkDeviceBuffer *host[] = { &state.positions_host, &state.context_host,
-		&state.state_host, &state.runs_host, &state.seqslot_host, &state.order_host, &state.target_host };
+	SparkDeviceBuffer *host[] = { &st->positions_host, &st->context_host,
+		&st->state_host, &st->runs_host, &st->seqslot_host, &st->order_host, &st->target_host };
 	uint32_t index, untouched = 1u;
 	int32_t failures = 0;
-	memset(&state, 0, sizeof(state));
-	state.model = &K3StageServing;
-	state.max_rows = 8u;
-	state.max_shared_rows = 8u;
-	state.runner_config.max_active_sequence_count = 4u;
+	st->model = &K3StageServing;
+	st->max_rows = 8u;
+	st->max_shared_rows = 8u;
+	st->runner_config.max_active_sequence_count = 4u;
+	st->runner_config.resident_sequence_capacity = 4u;
 	for ( index = 0u; status == SPARK_STATUS_OK && index < sizeof(host) / sizeof(host[0]); index++ )
 		status = SparkDeviceAllocate(host[index], SPARK_DEVICE_SPACE_HOST_PINNED, 9u * sizeof(uint32_t), "k3 test rows");
 	if ( TestK3Check(status == SPARK_STATUS_OK, "the verify buffers allocate") != 0 )
@@ -385,7 +491,7 @@ static int32_t TestK3VerifyPublishRefused(void)
 	submission.row_positions = positions;
 	submission.row_lane_indices = lane_of_row;
 	submission.row_sequence_ids = sequences;
-	status = StageServingSubmit(&state, &submission);
+	status = StageServingSubmit(st, &submission);
 	for ( index = 0u; index < sizeof(host) / sizeof(host[0]); index++ )
 		for ( uint32_t word = 0u; word < 9u; word++ )
 			untouched &= TestK3Host(host[index])[word] == 0xababababu ? 1u : 0u;
@@ -446,7 +552,7 @@ static void *TestK3Receive(void *argument)
 
 static int32_t TestK3TapStream(void)
 {
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	char endpoint[64];
 	uint8_t *sent, *received;
 	const size_t bytes = STAGE_SERVING_TAP_BUFFER_BYTES + 12345u;
@@ -455,76 +561,76 @@ static int32_t TestK3TapStream(void)
 	TestK3Reader reader;
 	pthread_t thread;
 	int32_t failures = 0;
-	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7,final\",\"rank\":15,\"stream\":\"127.0.0.1:9\"}", &state) == SPARK_STATUS_OK &&
-		state.tap_stream != 0 && state.tap_file == 0 && state.tap_count == 2u && state.tap_rank == 15u, "a tap stream endpoint configures taps without a file");
-	TestK3ReleaseTaps(&state);
-	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\",\"stream\":\"127.0.0.1:9\",\"file\":\"/tmp/t\",\"file_max_bytes\":10}", &state) ==
+	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7,final\",\"rank\":15,\"stream\":\"127.0.0.1:9\"}", st) == SPARK_STATUS_OK &&
+		st->tap_stream != 0 && st->tap_file == 0 && st->tap_count == 2u && st->tap_rank == 15u, "a tap stream endpoint configures taps without a file");
+	TestK3ReleaseTaps(st);
+	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\",\"stream\":\"127.0.0.1:9\",\"file\":\"/tmp/t\",\"file_max_bytes\":10}", st) ==
 		SPARK_STATUS_SCHEMA_ERROR, "taps refuse a file and a stream together");
-	TestK3ReleaseTaps(&state);
-	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\",\"stream\":\"127.0.0.1:9\",\"file_max_bytes\":10}", &state) == SPARK_STATUS_SCHEMA_ERROR,
+	TestK3ReleaseTaps(st);
+	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\",\"stream\":\"127.0.0.1:9\",\"file_max_bytes\":10}", st) == SPARK_STATUS_SCHEMA_ERROR,
 		"a tap stream refuses a file byte limit");
-	TestK3ReleaseTaps(&state);
-	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\"}", &state) == SPARK_STATUS_SCHEMA_ERROR, "taps need a file or a stream");
-	TestK3ReleaseTaps(&state);
-	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\",\"file\":\"/tmp/t\"}", &state) == SPARK_STATUS_SCHEMA_ERROR,
+	TestK3ReleaseTaps(st);
+	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\"}", st) == SPARK_STATUS_SCHEMA_ERROR, "taps need a file or a stream");
+	TestK3ReleaseTaps(st);
+	failures += TestK3Check(TestK3ParseTaps("{\"entries\":\"o7\",\"file\":\"/tmp/t\"}", st) == SPARK_STATUS_SCHEMA_ERROR,
 		"a tap file still needs its byte limit");
-	TestK3ReleaseTaps(&state);
+	TestK3ReleaseTaps(st);
 	listener = TestK3Listen(&port);
 	failures += TestK3Check(listener >= 0, "a loopback listener for the tap stream");
 	if ( listener < 0 )
 		return(failures);
 	(void)snprintf(endpoint, sizeof(endpoint), "127.0.0.1:%u", port);
-	memset(&state, 0, sizeof(state));
-	state.model = &K3StageServing;
-	state.tap_socket = StageServingTapConnect(endpoint, STAGE_SERVING_TAP_CONNECT_MS);
-	state.tap_buffer = (uint8_t *)malloc(STAGE_SERVING_TAP_BUFFER_BYTES);
+	memset(st, 0, sizeof(*st));
+	st->model = &K3StageServing;
+	st->tap_socket = StageServingTapConnect(endpoint, STAGE_SERVING_TAP_CONNECT_MS);
+	st->tap_buffer = (uint8_t *)malloc(STAGE_SERVING_TAP_BUFFER_BYTES);
 	peer = accept(listener, 0, 0);
 	sent = (uint8_t *)malloc(bytes);
 	received = (uint8_t *)malloc(bytes);
 	for (index = 0u; sent != 0 && index < bytes; index++)
 		sent[index] = (uint8_t)(index * 131u + 7u);
-	failures += TestK3Check(state.tap_socket >= 0 && peer >= 0 && state.tap_buffer != 0 && sent != 0 && received != 0, "the tap rank connects to the stream endpoint");
-	if ( state.tap_socket >= 0 && peer >= 0 && state.tap_buffer != 0 && sent != 0 && received != 0 )
+	failures += TestK3Check(st->tap_socket >= 0 && peer >= 0 && st->tap_buffer != 0 && sent != 0 && received != 0, "the tap rank connects to the stream endpoint");
+	if ( st->tap_socket >= 0 && peer >= 0 && st->tap_buffer != 0 && sent != 0 && received != 0 )
 	{
 		reader.fd = peer;
 		reader.data = received;
 		reader.bytes = bytes;
 		reader.got = 0u;
 		failures += TestK3Check(pthread_create(&thread, 0, TestK3Receive, &reader) == 0, "a receiver thread for the tap stream");
-		failures += TestK3Check(StageServingTapWrite(&state, sent, 100u) == 0 && state.tap_buffered == 100u, "small tap writes are buffered");
-		failures += TestK3Check(StageServingTapWrite(&state, sent + 100u, bytes - 100u) == 0 && StageServingTapFlush(&state) == 0 &&
-			state.tap_buffered == 0u, "a write larger than the buffer and a flush send everything");
+		failures += TestK3Check(StageServingTapWrite(st, sent, 100u) == 0 && st->tap_buffered == 100u, "small tap writes are buffered");
+		failures += TestK3Check(StageServingTapWrite(st, sent + 100u, bytes - 100u) == 0 && StageServingTapFlush(st) == 0 &&
+			st->tap_buffered == 0u, "a write larger than the buffer and a flush send everything");
 		(void)pthread_join(thread, 0);
 		failures += TestK3Check(reader.got == bytes && memcmp(sent, received, bytes) == 0, "the receiver gets every byte in order");
 		(void)close(peer);
 		peer = -1;
 		for (index = 0u; index < 64u && failed == 0u; index++)
-			if ( StageServingTapWrite(&state, sent, 65536u) != 0 || StageServingTapFlush(&state) != 0 )
+			if ( StageServingTapWrite(st, sent, 65536u) != 0 || StageServingTapFlush(st) != 0 )
 				failed = 1u;
 		failures += TestK3Check(failed != 0u, "a closed receiver fails the sends instead of killing the process");
 	}
 	if ( peer >= 0 )
 		(void)close(peer);
 	(void)close(listener);
-	TestK3ReleaseTaps(&state);
+	TestK3ReleaseTaps(st);
 	failures += TestK3Check(StageServingTapConnect(endpoint, STAGE_SERVING_TAP_RECONNECT_MS) < 0, "an endpoint with no listener is refused");
 	failures += TestK3Check(StageServingTapConnect("127.0.0.1", 50) < 0 && StageServingTapConnect("host:12", 50) < 0 && StageServingTapConnect("127.0.0.1:0", 50) < 0,
 		"malformed endpoints are refused");
-	memset(&state, 0, sizeof(state));
-	state.model = &K3StageServing;
-	state.tap_socket = -1;
-	state.tap_stream = strdup(endpoint);
-	memset(&state.tap_hello, 0x5c, sizeof(state.tap_hello));
-	failures += TestK3Check(StageServingTapStreamConnect(&state, STAGE_SERVING_TAP_RECONNECT_MS) == 0u && state.tap_stream_down != 0u && state.tap_socket < 0 &&
-		state.tap_retry_ns > SparkMonotonicNs(), "an unreachable tap stream pauses the taps with a retry time instead of failing");
+	memset(st, 0, sizeof(*st));
+	st->model = &K3StageServing;
+	st->tap_socket = -1;
+	st->tap_stream = strdup(endpoint);
+	memset(&st->tap_hello, 0x5c, sizeof(st->tap_hello));
+	failures += TestK3Check(StageServingTapStreamConnect(st, STAGE_SERVING_TAP_RECONNECT_MS) == 0u && st->tap_stream_down != 0u && st->tap_socket < 0 &&
+		st->tap_retry_ns > SparkMonotonicNs(), "an unreachable tap stream pauses the taps with a retry time instead of failing");
 	listener = TestK3Listen(&port);
 	if ( listener >= 0 )
 	{
-		uint8_t hello[sizeof(state.tap_hello)];
-		free(state.tap_stream);
+		uint8_t hello[sizeof(st->tap_hello)];
+		free(st->tap_stream);
 		(void)snprintf(endpoint, sizeof(endpoint), "127.0.0.1:%u", port);
-		state.tap_stream = strdup(endpoint);
-		failures += TestK3Check(StageServingTapStreamConnect(&state, STAGE_SERVING_TAP_RECONNECT_MS) != 0u && state.tap_stream_down == 0u && state.tap_socket >= 0,
+		st->tap_stream = strdup(endpoint);
+		failures += TestK3Check(StageServingTapStreamConnect(st, STAGE_SERVING_TAP_RECONNECT_MS) != 0u && st->tap_stream_down == 0u && st->tap_socket >= 0,
 			"the tap stream connects again once its endpoint listens");
 		peer = accept(listener, 0, 0);
 		reader.fd = peer;
@@ -532,13 +638,13 @@ static int32_t TestK3TapStream(void)
 		reader.bytes = sizeof(hello);
 		reader.got = 0u;
 		(void)TestK3Receive(&reader);
-		failures += TestK3Check(peer >= 0 && reader.got == sizeof(hello) && memcmp(hello, &state.tap_hello, sizeof(hello)) == 0,
+		failures += TestK3Check(peer >= 0 && reader.got == sizeof(hello) && memcmp(hello, &st->tap_hello, sizeof(hello)) == 0,
 			"a reconnected stream starts with the stream hello");
 		if ( peer >= 0 )
 			(void)close(peer);
 		(void)close(listener);
 	}
-	TestK3ReleaseTaps(&state);
+	TestK3ReleaseTaps(st);
 	free(sent);
 	free(received);
 	return(failures);
@@ -546,21 +652,20 @@ static int32_t TestK3TapStream(void)
 
 static int32_t TestK3ResetAfterStreamedFailure(void)
 {
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	SparkModelServingAdapterSnapshot snapshot;
 	int32_t failures = 0;
-	memset(&state, 0, sizeof(state));
-	state.model = &K3StageServing;
-	state.kv.resident_sequence_capacity = 4u;
-	failures += TestK3Check(StageServingReset(&state, 9u) != SPARK_STATUS_INTERNAL_ERROR,
+	st->model = &K3StageServing;
+	st->kv.resident_sequence_capacity = 4u;
+	failures += TestK3Check(StageServingReset(st, 9u) != SPARK_STATUS_INTERNAL_ERROR,
 		"a lane whose streamed prefills all held is not refused a reset for one");
-	failures += TestK3Check(StageServingSnapshot(&state, &snapshot) == SPARK_STATUS_OK &&
+	failures += TestK3Check(StageServingSnapshot(st, &snapshot) == SPARK_STATUS_OK &&
 		(snapshot.degraded_flags & SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL) == 0u,
 		"a healthy lane's snapshot does not report it lane-fatal");
-	state.streamed_failed = 1u;
-	failures += TestK3Check(StageServingReset(&state, 9u) == SPARK_STATUS_INTERNAL_ERROR,
+	st->streamed_failed = 1u;
+	failures += TestK3Check(StageServingReset(st, 9u) == SPARK_STATUS_INTERNAL_ERROR,
 		"after a streamed prefill left published blocks without KV, a reset is refused, so the rank exits instead of serving them");
-	failures += TestK3Check(StageServingSnapshot(&state, &snapshot) == SPARK_STATUS_OK &&
+	failures += TestK3Check(StageServingSnapshot(st, &snapshot) == SPARK_STATUS_OK &&
 		(snapshot.degraded_flags & SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL) != 0u,
 		"its snapshot reports the lane fatal, which residentd reads after the failed route to exit");
 	return(failures);
@@ -568,19 +673,31 @@ static int32_t TestK3ResetAfterStreamedFailure(void)
 
 static int32_t TestK3DeviceFaultIsLaneFatal(void)
 {
-	SparkStageServingState state;
+	SparkStageServingState *st = TestK3ResetState();
 	SparkModelServingAdapterSnapshot snapshot;
 	int32_t failures = 0;
-	memset(&state, 0, sizeof(state));
-	state.model = &K3StageServing;
-	failures += TestK3Check(SparkDeviceFaulted() == 0u && StageServingSnapshot(&state, &snapshot) == SPARK_STATUS_OK &&
+	st->model = &K3StageServing;
+	failures += TestK3Check(SparkDeviceFaulted() == 0u && StageServingSnapshot(st, &snapshot) == SPARK_STATUS_OK &&
 		(snapshot.degraded_flags & SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL) == 0u, "a lane on a healthy device is not lane-fatal");
 	(void)SparkDeviceRecordError(SPARK_STATUS_IO_ERROR, "queue_wait", "k3 test queue", 2, "injected device failure");
 	failures += TestK3Check(SparkDeviceFaulted() != 0u && SparkDeviceSynchronize(0u) == SPARK_STATUS_IO_ERROR,
 		"a backend's IO_ERROR faults the device, and every later device call fails");
-	failures += TestK3Check(StageServingSnapshot(&state, &snapshot) == SPARK_STATUS_OK &&
+	failures += TestK3Check(StageServingSnapshot(st, &snapshot) == SPARK_STATUS_OK &&
 		(snapshot.degraded_flags & SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL) != 0u,
 		"after a device fault the snapshot reports the lane fatal, so residentd exits after the failed route instead of failing every request");
+	{
+		static const uint32_t probe_slots[4] = { 0u, 1u, 2u, 3u };
+		SparkStageModuleAtomicStateArrayInitialize(st->lane_states, SPARK_STAGE_SERVING_MAX_LANES);
+		(void)pthread_mutex_init(&st->kv.mutex, 0);
+		st->kv.mutex_initialized = 1u;
+		st->kv.resident_sequence_capacity = 4u;
+		failures += TestK3Check(StageServingReset(st, 9u) == SPARK_STATUS_IO_ERROR &&
+			SparkStageModuleIndexSetClaim(st->lane_states, SPARK_STAGE_SERVING_MAX_LANES, probe_slots, 4u) == SPARK_STATUS_OK,
+			"a reset whose device wait fails releases all claimed lane_states slots instead of wedging them");
+		SparkStageModuleIndexSetRelease(st->lane_states, SPARK_STAGE_SERVING_MAX_LANES, probe_slots, 4u);
+		st->kv.mutex_initialized = 0u;
+		(void)pthread_mutex_destroy(&st->kv.mutex);
+	}
 	return(failures);
 }
 
@@ -591,6 +708,7 @@ int main(int argc, char **argv)
 	failures += TestK3ReleaseValidation();
 	failures += TestK3SharedRows();
 	failures += TestK3Grouping();
+	failures += TestK3HighResidentSlotBatch();
 	failures += TestK3VerifyPublishRefused();
 	failures += TestK3ResetAfterStreamedFailure();
 	failures += TestK3StreamedIndexCodec();
