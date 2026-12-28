@@ -369,14 +369,7 @@ instantiate g4_ared_tpl<512, 40> as g4_ared_512;
     gu[1] = 0.0f;
     if (SK4 == 0 || col < ffn) {
         ureg u32 chunks = param_u32(desc, 40) >> ((IS_NVFP == 1) ? 5 : 4);
-        if constexpr (SK4 == 1) {
-            reg u32x2 woff = pack_u32x2(col * chunks, ffn * chunks);
-            pipeline(2) for (reg u32 c = ((wid & 3) << 5) + lane_id(); c < chunks; c += 128) {
-                pair_step_q(1 - IS_NVFP, desc, woff, c, gu);
-            }
-        } else {
-            pair_loop_q(1 - IS_NVFP, desc, col, chunks, gu);
-        }
+        pair_loop_q((1 - IS_NVFP) | (SK4 << 1), desc, col, chunks, gu);
         warp_sum_down(gu[0]);
         warp_sum_down(gu[1]);
     }

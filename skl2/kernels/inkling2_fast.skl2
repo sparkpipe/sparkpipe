@@ -16,35 +16,21 @@ import "moe_nvfp_b1.skl2";
     ureg u32 wp = hidden >> (1 - IS_MXFP8);
     ureg u32 sp = hidden >> (4 + IS_MXFP8);
     ureg u64 eb = mul_wide_u32(exp_id, inter) + u32_to_u64(col);
-    ureg u64 w1e = ptr_add(param_u64(desc, 0), eb, wp);
-    ureg u64 w3e = ptr_add(param_u64(desc, 16), eb, wp);
+    ureg u64 ptrs[4];
+    ptrs[0] = ptr_add(param_u64(desc, 0), eb, wp);
+    ptrs[1] = ptr_add(param_u64(desc, 16), eb, wp);
     ureg u64 act_b = param_u64(desc, 32);
     reg f32 gu[2];
     gu[0] = 0.0f;
     gu[1] = 0.0f;
     if constexpr (IS_MXFP8 == 0) {
-        ureg u64 ptrs[4];
-        ptrs[0] = w1e;
-        ptrs[1] = w3e;
         ptrs[2] = ptr_add(ptr_add(param_u64(desc, 8), experts, 4), eb, sp);
         ptrs[3] = ptr_add(ptr_add(param_u64(desc, 24), experts, 4), eb, sp);
         nvfp_pair_scan(ptrs, act_b, hidden >> 5, gu);
     } else {
-        ureg u64 s1e = ptr_add(param_u64(desc, 8), eb, sp);
-        ureg u64 s3e = ptr_add(param_u64(desc, 24), eb, sp);
-        pipeline(2) for (reg u32 b = lane_id(); b < (hidden >> 4); b += 32) {
-            reg u32x4 w1v = ldg128_stream(ptr_add(w1e, b, 16));
-            reg u32x4 w3v = ldg128_stream(ptr_add(w3e, b, 16));
-            reg u32 bi = b;
-            fp8_pair_w(
-                gu,
-                pack_u32x2(
-                    ldg8_persist(ptr_add(s1e, bi >> 1, 1)) << 23,
-                    ldg8_persist(ptr_add(s3e, bi >> 1, 1)) << 23
-                ),
-                w1v, w3v, ptr_add(act_b, bi << 1, 16)
-            );
-        }
+        ptrs[2] = ptr_add(param_u64(desc, 8), eb, sp);
+        ptrs[3] = ptr_add(param_u64(desc, 24), eb, sp);
+        mxfp_pair_loop(ptrs, act_b, hidden >> 4, gu);
     }
     warp_sum_down(gu[0]);
     warp_sum_down(gu[1]);

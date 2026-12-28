@@ -144,16 +144,20 @@ macro nvfp_wide_dot8(OFF, w, a, p) {
 @export macro nvfp_one_w(acc, sc_p, wv, ap) {
     reg u32 m_ = ldg16_persist(sc_p) & 0x7F7F;
     m_ = m_ - (((m_ + 0x0101) >> 7) & 0x0101);
+    reg f32x4 sv_ = cvt_e4m3x4_f32x4(m_);
     unroll (h_ = 0..2) {
         reg f32 p_[2];
         reg u32x8 a_ = ldg256_persist(ptr_add(ap, h_, 32));
         nvfp_wide_dot8(0, wv[h_ << 1], a_, p_);
         nvfp_wide_dot8(4, wv[(h_ << 1) + 1], a_, p_);
-        acc = fma(cvt_e4m3x4_f32x4(m_ >> (h_ << 3)).x, p_[0] + p_[1], acc);
+        acc = fma(sv_[h_], p_[0] + p_[1], acc);
     }
 }
 
 @export macro nvfp_pair_w(gu, sp, wg, wu, ap) {
+    reg u32 m_ = pack_u16x2(ldg16_persist(sp[0]), ldg16_persist(sp[1])) & 0x7F7F7F7F;
+    m_ = m_ - (((m_ + 0x01010101) >> 7) & 0x01010101);
+    reg f32x4 sv_ = cvt_e4m3x4_f32x4(m_);
     unroll (h_ = 0..2) {
         reg f32 pg_[2];
         reg f32 pu_[2];
@@ -163,11 +167,8 @@ macro nvfp_wide_dot8(OFF, w, a, p) {
         a_ = ldg128_persist(ptr_add(ap, (h_ << 1) + 1, 16));
         nvfp_dot8_a(0, wg[(h_ << 1) + 1], a_, pg_);
         nvfp_dot8_a(0, wu[(h_ << 1) + 1], a_, pu_);
-        reg u32 m_ = (ldg8_persist(ptr_add(sp[0], h_, 1)) & 0x7F) |
-            ((ldg8_persist(ptr_add(sp[1], h_, 1)) & 0x7F) << 8);
-        reg f32x4 sv_ = cvt_e4m3x4_f32x4(m_ - (((m_ + 0x0101) >> 7) & 0x0101));
-        gu[0] = fma(sv_[0], pg_[0] + pg_[1], gu[0]);
-        gu[1] = fma(sv_[1], pu_[0] + pu_[1], gu[1]);
+        gu[0] = fma(sv_[h_], pg_[0] + pg_[1], gu[0]);
+        gu[1] = fma(sv_[2 + h_], pu_[0] + pu_[1], gu[1]);
     }
 }
 

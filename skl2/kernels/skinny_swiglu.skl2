@@ -129,17 +129,11 @@ instantiate std_linear_swiglu_q_tpl<1> as std_linear_swiglu_fp8;
     reg f32 ag = 0.0f;
     reg f32 au = 0.0f;
     ureg u32 chunks = in_dim >> 3;
-    ureg u64 wg = ptr_add(weight, col, chunks << 4);
-    ureg u64 wu = ptr_add(wg, ffn_rows * chunks, 16);
-    ureg u64 act_u = act;
-    pipeline(2) for (reg u32 c = lane_id(); c < chunks; c += 32) {
-        reg u32x4 v0 = ldg128_stream(ptr_add(wg, c, 16));
-        reg u32x4 v1 = ldg128_stream(ptr_add(wu, c, 16));
-        reg u32 ci = c;
-        reg u32x4 a_ = ldg128_persist(ptr_add(act_u, ci, 16));
-        bf16_dot8_regs(ag, v0, a_);
-        bf16_dot8_regs(au, v1, a_);
-    }
+    ureg u64 ptrs[3];
+    ptrs[0] = ptr_add(weight, col, chunks << 4);
+    ptrs[1] = ptr_add(ptrs[0], ffn_rows * chunks, 16);
+    ptrs[2] = act;
+    bf16_pair_wide_loop(0, ptrs, in_dim, ag, au);
     warp_sum_down(ag);
     warp_sum_down(au);
     if (lane_id() == 0) {
