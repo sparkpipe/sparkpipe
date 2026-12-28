@@ -102,6 +102,14 @@ import "stdlib/nvfp_mma.skl2";
 @export macro bf16_dot8_seq_acc(acc, av, bv) { reg u32x4 _s_av = av; reg u32x4 _s_bv = bv;
     unroll (sk_ = 0..4) { acc = fma(bf16_lo(_s_av[sk_]), bf16_lo(_s_bv[sk_]), acc); acc = fma(bf16_hi(_s_av[sk_]), bf16_hi(_s_bv[sk_]), acc); }
 }
+@export macro divmod_po2(v, d, np2, sh, q, r) {
+    if (np2 == 0) {
+        q = v >> sh;
+        r = v & (d - 1);
+    } else {
+        u32_divmod(v, d, q, r);
+    }
+}
 @export macro lanes_reduce_sum(LANES, val) {
     if constexpr (LANES == 32) { val = warp_sum(val); }
     else if constexpr (LANES == 16) { unroll (d_ = 0..4) { val = val + shfl_xor(val, 8 >> d_); } } else { val = oct_sum(val); }

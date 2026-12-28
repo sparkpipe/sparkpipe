@@ -55,33 +55,31 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro rq_cand_filter(blocks, ccfg, s_cnt, s_thr, ninf) {
+@export macro rq_cand_bit(blocks, ccfg, b_idx, s_cnt, prefix) {
+    reg u32 cand_ = prefix | (1 << (31 - b_idx));
+    reg u32 gr_ = 0;
+    rq_cand_count_ge(0, blocks, ccfg[0], cand_, gr_);
+    reg u32 tot_ = 0;
+    rq_block_sum(gr_, s_cnt, tid_x(), tot_);
+    if (tot_ >= ccfg[1]) {
+        prefix = cand_;
+    }
+}
+
+@export macro rq_cand_filter(blocks, ccfg, s_cnt0, s_cnt1, ninf) {
     reg u32 tid = tid_x();
     reg u32 prefix = 0;
-    for (reg u32 b = 0; b < 32; b += 1) {
-        reg u32 cand = prefix | (1 << (31 - b));
-        reg u32 gr = 0;
-        rq_cand_count_ge(0, blocks, ccfg[0], cand, gr);
-        reg u32 tot = 0;
-        rq_block_sum(gr, s_cnt, tid, tot);
-        barrier();
-        if (tot >= ccfg[1]) {
-            prefix = cand;
-        }
+    for (reg u32 b = 0; b < 32; b += 2) {
+        rq_cand_bit(blocks, ccfg, b, s_cnt0, prefix);
+        rq_cand_bit(blocks, ccfg, b + 1, s_cnt1, prefix);
     }
-    if (tid == 0) {
-        sts32(s_thr, 0, prefix);
-    }
-    barrier();
-    reg u32 thr = lds32(s_thr, 0);
     reg u32 gr2 = 0;
-    rq_cand_count_ge(1, blocks, ccfg[0], thr, gr2);
+    rq_cand_count_ge(1, blocks, ccfg[0], prefix, gr2);
     reg u32 tot_g = 0;
-    rq_block_sum(gr2, s_cnt, tid, tot_g);
-    barrier();
+    rq_block_sum(gr2, s_cnt0, tid, tot_g);
     if (tid == 0) {
         ccfg[2] = tot_g;
-        rq_cand_tiebreak(blocks, ccfg, thr, ninf);
+        rq_cand_tiebreak(blocks, ccfg, prefix, ninf);
     }
     barrier();
 }
@@ -121,11 +119,11 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
-@export macro rq_shard_mask_hit(deg, rk, blk, bstr, line) {
+@export macro rq_shard_mask_hit(scfg, blk, bstr, line) {
     reg u32 q = 0;
     reg u32 r = 0;
-    u32_divmod(blk, deg, q, r);
-    if (r == rk && q < bstr) {
+    divmod_po2(blk, scfg[0], scfg[1], scfg[2], q, r);
+    if (r == scfg[3] && q < bstr) {
         stg8(ptr_add(line, q, 1), 1);
     }
 }
@@ -139,12 +137,13 @@ import "stdlib/rq_quant_ops.skl2";
     }
     barrier();
     reg u32 deg = param_u32(shard, 0);
-    reg u32 rk = param_u32(shard, 4);
+    reg u32 scfg[4];
+    rq_set_quad(scfg, deg, deg & (deg - 1), popc(deg - 1), param_u32(shard, 4));
     reg u64 sel_row = ptr_add(selected, row, mcfg[1] << 2);
     for (reg u32 e = tid; e < mcfg[1]; e += RQ_BLOCK) {
         reg u32 blk = ldg32_stream(ptr_add(sel_row, e, 4));
         if (blk < mcfg[0]) {
-            rq_shard_mask_hit(deg, rk, blk, mcfg[2], line);
+            rq_shard_mask_hit(scfg, blk, mcfg[2], line);
         }
     }
 }
@@ -153,7 +152,7 @@ import "stdlib/rq_quant_ops.skl2";
     out_keep = 0;
     reg u32 qb = 0;
     reg u32 rb = 0;
-    u32_divmod(e, acfg[0], qb, rb);
+    divmod_po2(e, acfg[0], acfg[2], acfg[3], qb, rb);
     if (qb < acfg[1]) {
         out_keep = ldg8_stream(ptr_add(line, qb, 1));
     }
@@ -165,10 +164,12 @@ import "stdlib/rq_quant_ops.skl2";
     reg u64 line = ptr_add(mask, row, acfg[1]);
     reg u64 step = mul_wide_u32(grid_x(), ntid_x());
     reg u64 blim = mul_wide_u32(acfg[1], acfg[0]);
+    reg u32 ac[4];
+    rq_set_quad(ac, acfg[0], acfg[1], acfg[0] & (acfg[0] - 1), popc(acfg[0] - 1));
     for (reg u64 e = mul_wide_u32(ctaid_x(), ntid_x()) + u32_to_u64(tid_x()); e < score_stride; e += step) {
         reg u32 keep_b = 0;
         if (e < blim && u64_hi(e) == 0) {
-            rq_shard_apply_chk(u64_lo(e), acfg, line, keep_b);
+            rq_shard_apply_chk(u64_lo(e), ac, line, keep_b);
         }
         if (keep_b == 0) {
             stg32(ptr_add(scores, e, 4), RQ_NEG_INF);
@@ -252,13 +253,22 @@ import "stdlib/rq_quant_ops.skl2";
     }
 }
 
+@export macro rq_ex_pair_step(RANKS, tid, cnt, s_mk_tw_tg, pair_acc) {
+    if (tid < RANKS * RANKS) {
+        reg u32 my_t_ = tid >> ((RANKS == 4) ? 2 : 4);
+        reg u32 my_r_ = tid & (RANKS - 1);
+        for (reg u32 t_ = 0; t_ < cnt; t_ += 1) {
+            if (lds32(s_mk_tw_tg, 512 + t_) == my_t_ && ((lds32(s_mk_tw_tg, t_) >> my_r_) & 1) != 0) {
+                pair_acc = pair_acc + 1;
+            }
+        }
+    }
+}
+
 @export macro rq_ex_stage_row(route_expert, owner, scfg, s_re, s_mk_tw_tg) {
     reg u32 tid = scfg[0];
     reg u32 row = scfg[1] + tid;
-    reg u32 qf = 0;
-    reg u32 tgt = 0;
-    u32_divmod(scfg[2] + row, scfg[4], qf, tgt);
-    sts32(s_mk_tw_tg, 512 + tid, tgt);
+    sts32(s_mk_tw_tg, 512 + tid, (scfg[2] + row) & (scfg[4] - 1));
     reg u32 mask = 0;
     reg u32 twice = 0;
     for (reg u32 k = 0; k < scfg[3]; k += 1) {
@@ -272,16 +282,16 @@ import "stdlib/rq_quant_ops.skl2";
     sts32(s_mk_tw_tg, 256 + tid, twice);
 }
 
-@export macro rq_col_prefix(COLS, s_tbl, s_base, tid) {
+@export macro rq_col_prefix(COLS_OFF, s_tbl, s_base, tid) {
     barrier();
-    if (tid < COLS) {
-        reg u32 run_ = lds32(s_base, tid);
+    if (tid < (COLS_OFF & 255)) {
+        reg u32 run_ = lds32(s_base, (COLS_OFF >> 8) + tid);
         for (reg u32 ww_ = 0; ww_ < 32; ww_ += 1) {
-            reg u32 h_ = lds32(s_tbl, ww_ * COLS + tid);
-            sts32(s_tbl, ww_ * COLS + tid, run_);
+            reg u32 h_ = lds32(s_tbl, ww_ * (COLS_OFF & 255) + tid);
+            sts32(s_tbl, ww_ * (COLS_OFF & 255) + tid, run_);
             run_ = run_ + h_;
         }
-        sts32(s_base, tid, run_);
+        sts32(s_base, (COLS_OFF >> 8) + tid, run_);
     }
     barrier();
 }
@@ -479,17 +489,7 @@ import "stdlib/rq_quant_ops.skl2";
             }
         }
     }
-    barrier();
-    if (tid < RANKS) {
-        reg u32 run_ = lds32(s_tr_tb, 32 * RANKS + tid);
-        for (reg u32 ww_ = 0; ww_ < 32; ww_ += 1) {
-            reg u32 h_ = lds32(s_tr_tb, ww_ * RANKS + tid);
-            sts32(s_tr_tb, ww_ * RANKS + tid, run_);
-            run_ = run_ + h_;
-        }
-        sts32(s_tr_tb, 32 * RANKS + tid, run_);
-    }
-    barrier();
+    rq_col_prefix(RANKS | ((32 * RANKS) << 8), s_tr_tb, s_tr_tb, tid);
 }
 
 @export macro rq_slot_count_emit(RANKS, ecfg, target, s_tr_tb, slot) {
@@ -542,21 +542,16 @@ import "stdlib/rq_quant_ops.skl2";
 }
 
 @export macro rq_topk_load_quad(row_ptr, lcfg, kv) {
-    unroll (ti_ = 0..4) {
-        kv[ti_] = 0;
-    }
-    reg u32 in_b_ = (lcfg[0] + 3 < lcfg[1]) ? 1 : 0;
-    reg u32 fast_ = (lcfg[2] != 0) ? in_b_ : 0;
+    unroll (ti_ = 0..4) { kv[ti_] = 0; }
+    reg u32 fast_ = (lcfg[2] != 0 && lcfg[0] + 3 < lcfg[1]) ? 1 : 0;
     if (fast_ != 0) {
         reg u32x4 v_ = ldg128_persist(ptr_add(row_ptr, lcfg[0], 4));
-        unroll (ti_ = 0..4) {
-            kv[ti_] = ((v_[ti_] & 0x80000000) != 0) ? (v_[ti_] ^ 0xFFFFFFFF) : (v_[ti_] | 0x80000000);
-        }
+        unroll (ti_ = 0..4) { f32_topk_key(u32_as_f32(v_[ti_]), kv[ti_]); }
     } else {
         unroll (ti_ = 0..4) {
             if (lcfg[0] + ti_ < lcfg[1]) {
                 reg u32 b_ = ldg32_persist(ptr_add(row_ptr, lcfg[0] + ti_, 4));
-                kv[ti_] = ((b_ & 0x80000000) != 0) ? (b_ ^ 0xFFFFFFFF) : (b_ | 0x80000000);
+                f32_topk_key(u32_as_f32(b_), kv[ti_]);
             }
         }
     }
@@ -656,14 +651,16 @@ import "stdlib/rq_quant_ops.skl2";
             kps_[0] = kv[ti_];
             kps_[1] = ecfg[0] + ti_;
             kps_[2] = sl_;
-            rq_topk_emit_item(MODE, kps_, ecfg[5], optrs, s_mem);
+            rq_topk_emit_item(MODE & 15, kps_, ecfg[5], optrs, s_mem);
         }
         offs_[0] = offs_[0] + gv_;
         offs_[1] = offs_[1] + ev_;
     }
     ecfg[6] = em_ + offs_[2] + ((offs_[3] < rem_) ? offs_[3] : rem_);
     ecfg[7] = ecfg[7] + offs_[3];
-    barrier();
+    if constexpr ((MODE >> 8) != 0) {
+        barrier();
+    }
 }
 
 @export macro rq_topk_hist_pass(IS_REG, row_ptr, rk_arr, pcfg, s_mem) {
@@ -673,9 +670,7 @@ import "stdlib/rq_quant_ops.skl2";
     }
     reg u32 tmp_[4];
     reg u32 hcfg_[5];
-    hcfg_[1] = pcfg[0];
-    hcfg_[2] = pcfg[2];
-    hcfg_[3] = pcfg[3];
+    rq_set_quad(hcfg_, 0, pcfg[0], pcfg[2], pcfg[3]);
     hcfg_[4] = pcfg[4];
     if constexpr (IS_REG == 1) {
         unroll (c_ = 0..4) {
@@ -707,7 +702,7 @@ import "stdlib/rq_quant_ops.skl2";
             rq_set_quad(tmp_, rk_arr[c_ * 4], rk_arr[c_ * 4 + 1], rk_arr[c_ * 4 + 2], rk_arr[c_ * 4 + 3]);
             if (c_ * 1024 < ecfg[1]) {
                 ecfg[0] = c_ * 1024 + tid * 4;
-                rq_topk_emit_quad(CFG & 15, tmp_, ecfg, optrs, s_mem);
+                rq_topk_emit_quad((CFG & 15) | ((c_ < 3) ? 256 : 0), tmp_, ecfg, optrs, s_mem);
             }
         }
     } else {
@@ -718,7 +713,7 @@ import "stdlib/rq_quant_ops.skl2";
             lcfg_[0] = base_ + tid * 4;
             rq_topk_load_quad(optrs[3], lcfg_, tmp_);
             ecfg[0] = lcfg_[0];
-            rq_topk_emit_quad(CFG & 15, tmp_, ecfg, optrs, s_mem);
+            rq_topk_emit_quad((CFG & 15) | 256, tmp_, ecfg, optrs, s_mem);
         }
     }
 }
@@ -754,9 +749,7 @@ import "stdlib/rq_quant_ops.skl2";
         }
     }
     reg u32 ecfg_[9];
-    ecfg_[1] = ccfg[0];
-    ecfg_[2] = mask_;
-    ecfg_[3] = prefix_;
+    rq_set_quad(ecfg_, 0, ccfg[0], mask_, prefix_);
     ecfg_[4] = need_;
     ecfg_[5] = ccfg[3];
     ecfg_[6] = 0;
@@ -806,20 +799,14 @@ import "stdlib/rq_quant_ops.skl2";
         ureg u64 row_ptr = ptr_add(ptr_add(ptrs[0], row_idx, kcfg[0] << 2), first, 4);
         ureg u64 pos_out = ptr_add(ptrs[2], row_idx * kcfg[3] + cid, kcfg[1] << 2);
         ureg u64 val_out = ptr_add(ptrs[1], row_idx * kcfg[3] + cid, kcfg[1] << 2);
+        reg u32 scfg_[4];
+        rq_set_quad(scfg_, length, kcfg[1], first, 0);
         if (length <= kcfg[1]) {
-            reg u32 scfg_[3];
-            scfg_[0] = length;
-            scfg_[1] = kcfg[1];
-            scfg_[2] = first;
             rq_topk_chunk_short(row_ptr, val_out, pos_out, scfg_);
         } else {
             reg u64 optrs_[4];
             rq_set_quad(optrs_, pos_out, val_out, pos_out, row_ptr);
-            reg u32 rcfg_[3];
-            rcfg_[0] = length;
-            rcfg_[1] = kcfg[1];
-            rcfg_[2] = first;
-            rq_topk_run(1, row_ptr, optrs_, rcfg_, s_mem);
+            rq_topk_run(1, row_ptr, optrs_, scfg_, s_mem);
         }
     }
 }

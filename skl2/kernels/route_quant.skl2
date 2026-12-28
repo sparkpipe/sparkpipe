@@ -212,10 +212,7 @@ instantiate fp8_qdq_tpl<32> as d41_fp8_qdq_256;
         }
     } else {
         reg u64 ptrs[4];
-        ptrs[0] = seq_of_row;
-        ptrs[1] = length;
-        ptrs[2] = codes;
-        ptrs[3] = scales_k;
+        rq_set_quad(ptrs, seq_of_row, length, codes, scales_k);
         reg u32 kcfg[4];
         kcfg[0] = stride;
         kcfg[1] = 0;
@@ -342,8 +339,8 @@ instantiate index_qprep_tpl<72> as d41_index_query_prep_64;
 @pdl @concept(route_topk) template kernel[RQ_BLOCK, REGS] cand_mask_tpl<REGS>(
     global f32* scores_f32, global u32* widths, u64 row_stride,
     global f32* block_scores_f32, u64 block_stride, u32 block_size, u32 topk_blocks) {
-    shared u32 s_cnt[8];
-    shared u32 s_thr[1];
+    shared u32 s_cnt0[8];
+    shared u32 s_cnt1[8];
     acqbulk();
     reg u32 row = ctaid_x();
     reg u32 tid = tid_x();
@@ -354,6 +351,8 @@ instantiate index_qprep_tpl<72> as d41_index_query_prep_64;
     }
     reg u64 scores = ptr_add(scores_f32, row, row_stride << 2);
     reg u64 blocks = ptr_add(block_scores_f32, row, block_stride << 2);
+    reg u32 bs_np2 = block_size & (block_size - 1);
+    reg u32 bs_sh = popc(block_size - 1);
     reg u32 blk_cnt = 0;
     reg u32 rem = 0;
     u32_divmod(width + block_size - 1, block_size, blk_cnt, rem);
@@ -372,12 +371,12 @@ instantiate index_qprep_tpl<72> as d41_index_query_prep_64;
         ccfg[0] = blk_cnt;
         ccfg[1] = topk_blocks;
         ccfg[2] = 0;
-        rq_cand_filter(blocks, ccfg, s_cnt, s_thr, ninf);
+        rq_cand_filter(blocks, ccfg, s_cnt0, s_cnt1, ninf);
     }
     for (reg u32 e = tid; e < width; e += RQ_BLOCK) {
         reg u32 qb = 0;
         reg u32 rb = 0;
-        u32_divmod(e, block_size, qb, rb);
+        divmod_po2(e, block_size, bs_np2, bs_sh, qb, rb);
         if (u32_as_f32(ldg32_stream(ptr_add(blocks, qb, 4))) <= ninf) {
             stg32(ptr_add(scores, e, 4), RQ_NEG_INF);
         }
@@ -396,10 +395,7 @@ instantiate cand_mask_tpl<48> as d41_candidate_mask_256;
     acqbulk();
     if constexpr (MODE == 0) {
         reg u64 ptrs[5];
-        ptrs[0] = scores_f32;
-        ptrs[1] = seq_of_row;
-        ptrs[2] = ctx_len;
-        ptrs[3] = row_pos;
+        rq_set_quad(ptrs, scores_f32, seq_of_row, ctx_len, row_pos);
         ptrs[4] = block_scores_f32;
         reg u64 strides[2];
         strides[0] = score_stride;
@@ -485,24 +481,12 @@ instantiate gate_route_tpl<48> as d41_gate_256;
         reg u32 cnt = (rows - base < 256) ? (rows - base) : 256;
         if (tid < cnt) {
             reg u32 scfg[5];
-            scfg[0] = tid;
-            scfg[1] = base;
-            scfg[2] = first;
-            scfg[3] = top_k;
+            rq_set_quad(scfg, tid, base, first, top_k);
             scfg[4] = RANKS;
             rq_ex_stage_row(route_expert, owner, scfg, s_re, s_mk_tw_tg);
         }
         barrier();
-        if (tid < RANKS * RANKS) {
-            reg u32 my_t = 0;
-            reg u32 my_r = 0;
-            u32_divmod(tid, RANKS, my_t, my_r);
-            for (reg u32 t = 0; t < cnt; t += 1) {
-                if (lds32(s_mk_tw_tg, 512 + t) == my_t && ((lds32(s_mk_tw_tg, t) >> my_r) & 1) != 0) {
-                    pair_acc = pair_acc + 1;
-                }
-            }
-        }
+        rq_ex_pair_step(RANKS, tid, cnt, s_mk_tw_tg, pair_acc);
         if (is_ex != 0) {
             reg u32 ecfg[6];
             rq_set_quad(ecfg, tid - 256, my_own, cnt, top_k);
@@ -512,7 +496,9 @@ instantiate gate_route_tpl<48> as d41_gate_256;
             accs[0] = ecfg[4];
             accs[1] = ecfg[5];
         }
-        barrier();
+        if (base + 256 < rows) {
+            barrier();
+        }
     }
     if (tid < RANKS * RANKS) {
         sts32(s_pair, tid, pair_acc);
@@ -558,40 +544,33 @@ instantiate d41_exchange_counts_tpl<16> as d41_exchange_counts_r16_e384;
     }
     barrier();
     reg u64 ptrs[4];
-    ptrs[0] = owner;
-    ptrs[1] = backup;
-    ptrs[2] = quota;
-    ptrs[3] = route_expert;
+    rq_set_quad(ptrs, owner, backup, quota, route_expert);
     for (reg u32 chunk = 0; chunk < rows; chunk += 1024) {
         reg u32 row = chunk + tid;
         reg u32 cbp[3 * RQ_TOPK];
         reg u32 mask = 0;
         reg u32 bcfg[4];
-        bcfg[0] = row;
-        bcfg[1] = rows;
-        bcfg[2] = has_q;
-        bcfg[3] = copies;
+        rq_set_quad(bcfg, row, rows, has_q, copies);
         rq_slot_cands(bcfg, ptrs, mask, cbp);
         reg u64 target;
         target[0] = 0x76543210;
         target[1] = 0xFEDCBA98;
         if (has_q != 0) {
             rq_slot_peers(lane, cbp);
+            reg u32 hcfg[4];
+            rq_set_quad(hcfg, 0, tid, has_q, copies);
+            rq_slot_sole_half(hcfg, cbp, s_sole, ptrs, target);
+            hcfg[0] = 1;
+            rq_slot_sole_half(hcfg, cbp, s_sole, ptrs, target);
         }
-        reg u32 hcfg[4];
-        hcfg[0] = 0;
-        hcfg[1] = tid;
-        hcfg[2] = has_q;
-        hcfg[3] = copies;
-        rq_slot_sole_half(hcfg, cbp, s_sole, ptrs, target);
-        hcfg[0] = 1;
-        rq_slot_sole_half(hcfg, cbp, s_sole, ptrs, target);
         reg u32 ecfg[9];
         rq_set_quad(ecfg, row, capacity, mask, 0);
         ecfg[4] = tid;
         ecfg[5] = rows;
         rq_slot_count_emit(RANKS, ecfg, target, s_tr_tb, slot);
-        barrier();
+        if (chunk + 1024 < rows) {
+            barrier();
+        }
     }
     if (tid < RANKS) {
         stg32(ptr_add(count, tid, 4), lds32(s_tr_tb, 32 * RANKS + tid));
@@ -645,7 +624,9 @@ instantiate d41_exchange_slots_tpl<16, 4> as d41_exchange_slots_r16_e384;
             }
             stg32(ptr_add(slot, entry, 4), sv);
         }
-        barrier();
+        if (chunk + 1024 < end) {
+            barrier();
+        }
     }
     if (tid < RANKS) {
         stg32(ptr_add(counts, tid * RANKS + owner, 4), lds32(s_base, tid));
@@ -711,10 +692,7 @@ instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
             return;
         }
         reg u64 optrs[4];
-        optrs[3] = 0;
-        optrs[0] = out;
-        optrs[1] = out;
-        optrs[2] = out;
+        rq_set_quad(optrs, out, out, out, 0);
         reg u32 rcfg[3];
         rcfg[1] = k;
         rcfg[2] = 0;

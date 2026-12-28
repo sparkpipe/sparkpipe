@@ -20,7 +20,8 @@ macro g4f_store_hd(HD, dst, lane, out_v) {
 }
 
 macro g4f_load_q(HD, src, qk_sc, s_q) {
-    for (reg u32 c_ = tid_x(); c_ < (HD >> 3); c_ += 256) {
+    reg u32 c_ = tid_x();
+    if (c_ < (HD >> 3)) {
         reg u32x4 v_ = ldg128_persist(ptr_add(src, c_, 16));
         unroll (k_ = 0..2) {
             sts128(s_q, (c_ << 3) + (k_ << 2), pack_f32x4(
