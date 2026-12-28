@@ -153,25 +153,18 @@ static SparkStatus Ernie55AfterReserve(void *raw, const SparkStageRunnerModelOpe
 	return SPARK_STATUS_OK;
 }
 
-typedef struct Ernie55ExpertSpec
-{
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *m;
-} Ernie55ExpertSpec;
-
 static SparkStatus Ernie55BindExpert(Ernie55State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	Ernie55ExpertSpec spec)
+	const char *name, SparkDeviceExpertMatrix *m)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, spec.name, ".", state->local_experts, kTopK, spec.rows, spec.cols,
-		SPARK_MXFP4_GROUP, spec.m) == SPARK_STATUS_OK )
+	const bool down = m == &state->layers[i].down;
+	const uint64_t rows = down ? kMoeLatent : kMoeInter, cols = down ? kMoeInter : kMoeLatent;
+	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, name, ".", state->local_experts, kTopK, rows, cols,
+		SPARK_MXFP4_GROUP, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
-	return SparkDeviceStageBindExpertMatrix(s, w, i, spec.name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
-		state->local_experts, kTopK, (uint64_t)state->local_experts * spec.rows * spec.cols,
-		(uint64_t)state->local_experts * (spec.rows / E55_FP8_BLOCK) * (spec.cols / E55_FP8_BLOCK) * sizeof(float),
-		spec.m);
+	return SparkDeviceStageBindExpertMatrix(s, w, i, name, "fp8_e4m3", ".", "f32", SPARK_WEIGHT_CODEC_FP8_E4M3, 0u,
+		state->local_experts, kTopK, (uint64_t)state->local_experts * rows * cols,
+		(uint64_t)state->local_experts * (rows / E55_FP8_BLOCK) * (cols / E55_FP8_BLOCK) * sizeof(float), m);
 }
 
 static SparkStatus Ernie55BindDsa(Ernie55State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
@@ -236,9 +229,9 @@ static SparkStatus Ernie55BindMoe(Ernie55State *state, const SparkStageRunnerDev
 	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "fc1_latent", kMoeLatent, kHidden, &l->fc1_latent));
 	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "fc2_latent", kHidden, state->latent_rows, &l->fc2_latent));
 	SPARK_TRY(st, SparkDeviceFfnBindNamed(s, w, i, "shared_gate_up", "shared_down", state->shared_rows, &l->shared));
-	SPARK_TRY(st, Ernie55BindExpert(state, w, i, (Ernie55ExpertSpec){ "moe_w1", kMoeInter, kMoeLatent, &l->gate }));
-	SPARK_TRY(st, Ernie55BindExpert(state, w, i, (Ernie55ExpertSpec){ "moe_w3", kMoeInter, kMoeLatent, &l->up }));
-	SPARK_TRY(st, Ernie55BindExpert(state, w, i, (Ernie55ExpertSpec){ "moe_w2", kMoeLatent, kMoeInter, &l->down }));
+	SPARK_TRY(st, Ernie55BindExpert(state, w, i, "moe_w1", &l->gate));
+	SPARK_TRY(st, Ernie55BindExpert(state, w, i, "moe_w3", &l->up));
+	SPARK_TRY(st, Ernie55BindExpert(state, w, i, "moe_w2", &l->down));
 	return st;
 }
 

@@ -124,25 +124,18 @@ static SparkStatus Hy4fAfterReserve(void *raw, const SparkStageRunnerModelOpen *
 	return SPARK_STATUS_OK;
 }
 
-typedef struct Hy4fExpertSpec
-{
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *m;
-} Hy4fExpertSpec;
-
 static SparkStatus Hy4fBindExpert(Hy4fState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	Hy4fExpertSpec spec)
+	const char *name, SparkDeviceExpertMatrix *m)
 {
+	const bool down = m == &state->layers[i].w2;
 	SdsExpertReq req = {
-		&state->base.stage, w, i, spec.name, spec.rows, spec.cols,
-		state->local_experts, kTopK, H4F_FP8_BLOCK, 1u
+		&state->base.stage, w, i, name, down ? kMoeHidden : kMoeInter,
+		down ? kMoeInter : kMoeHidden, state->local_experts, kTopK, H4F_FP8_BLOCK, 1u
 	};
-	if ( SdsBindRoutedExpert(&req, spec.m) == SPARK_STATUS_OK )
+	if ( SdsBindRoutedExpert(&req, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
 	req.is_fp8 = 0u;
-	return SdsBindRoutedExpert(&req, spec.m);
+	return SdsBindRoutedExpert(&req, m);
 }
 
 static SparkStatus Hy4fBindMoe(Hy4fState *state, const SparkStageRunnerDeviceWeights *w,
@@ -156,9 +149,9 @@ static SparkStatus Hy4fBindMoe(Hy4fState *state, const SparkStageRunnerDeviceWei
 		{ "moe_up_proj", "bf16", (uint64_t)kHidden * kMoeHidden * 2u, &l->moe_up }
 	};
 	SparkStatus st = SdsBindLayerTensors(s, w, i, moe_t, 4u);
-	SPARK_TRY(st, Hy4fBindExpert(state, w, i, (Hy4fExpertSpec){ "moe_w1", kMoeInter, kMoeHidden, &l->w1 }));
-	SPARK_TRY(st, Hy4fBindExpert(state, w, i, (Hy4fExpertSpec){ "moe_w3", kMoeInter, kMoeHidden, &l->w3 }));
-	SPARK_TRY(st, Hy4fBindExpert(state, w, i, (Hy4fExpertSpec){ "moe_w2", kMoeHidden, kMoeInter, &l->w2 }));
+	SPARK_TRY(st, Hy4fBindExpert(state, w, i, "moe_w1", &l->w1));
+	SPARK_TRY(st, Hy4fBindExpert(state, w, i, "moe_w3", &l->w3));
+	SPARK_TRY(st, Hy4fBindExpert(state, w, i, "moe_w2", &l->w2));
 	SPARK_TRY(st, SparkDeviceFfnBindNamed(s, w, i, "shared_gate_up", "shared_down", state->shared_rows, &l->shared));
 	return st;
 }
@@ -260,27 +253,26 @@ static SparkStatus Hy4fLayerStep(Hy4fState *state, const SparkDeviceFrame *frame
 	return st;
 }
 
+static SparkStatus Hy4fHeadMix(Hy4fState *state, const SparkDeviceFrame *frame, SparkHcParams hp)
+{
+	hp.mixes = kStreams;
+	return SparkOpsHcMix(state->base.stage.ops, frame->queue, state->streams, state->head.fn, state->head.base,
+		state->head.scale, state->post, frame->t.hidden, &hp);
+}
+
 static SparkStatus Hy4fStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	Hy4fState *state = (Hy4fState *)model;
-	SparkDeviceStage *s = &state->base.stage;
 	SparkDeviceFrame frame;
-	SparkStatus st = SparkDeviceStageBeginFrame(s, step, queue, &frame);
+	SparkStatus st = SparkDeviceStageBeginFrame(&state->base.stage, step, queue, &frame);
 	const SparkHcParams hcp = { .rows = frame.t.rows, .streams = kStreams, .width = kHidden, .mixes = H4F_MIXES,
 		.norm_epsilon = kEps, .hc_epsilon = kHcEps, .post_magnitude = 2.0f };
 	const SparkNormParams norm = SparkDeviceStageNormParams(frame.t.rows, kHidden, kEps);
-	SPARK_TRY(st, SparkDeviceStageHyperExpand(s, frame.queue, frame.t.hidden, state->streams, frame.t.rows, kStreams,
-		kHidden));
+	SPARK_TRY(st, SparkDeviceStageHyperExpand(&state->base.stage, frame.queue, frame.t.hidden, state->streams,
+		frame.t.rows, kStreams, kHidden));
 	for ( uint32_t i = 0u; i < H4F_LAYERS && st == SPARK_STATUS_OK; i++ )
 		st = Hy4fLayerStep(state, &frame, &hcp, &norm, i);
-	if ( st == SPARK_STATUS_OK )
-	{
-		SparkHcParams hp = hcp;
-		hp.mixes = kStreams;
-		st = SparkOpsHcMix(s->ops, frame.queue, state->streams, state->head.fn, state->head.base, state->head.scale,
-			state->post, frame.t.hidden, &hp);
-	}
-	return st;
+	return st == SPARK_STATUS_OK ? Hy4fHeadMix(state, &frame, hcp) : st;
 }
 
 static SparkStatus Hy4fKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept,

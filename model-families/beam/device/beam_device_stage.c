@@ -111,22 +111,15 @@ static SparkStatus BeamAfterReserve(void *raw, const SparkStageRunnerModelOpen *
 	return SPARK_STATUS_OK;
 }
 
-typedef struct BeamExpertSpec
-{
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *matrix;
-} BeamExpertSpec;
-
 static SparkStatus BeamBindExpert(BeamState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t i,
-	BeamExpertSpec spec)
+	const char *name, SparkDeviceExpertMatrix *matrix)
 {
+	const bool down = matrix == &state->layers[i].down;
 	const SdsExpertReq req = {
-		&state->base.stage, weights, i, spec.name, spec.rows, spec.cols,
-		state->local_experts, kTopK, BM_FP8_BLOCK, state->is_fp8
+		&state->base.stage, weights, i, name, down ? kHidden : kMoeInter,
+		down ? kMoeInter : kHidden, state->local_experts, kTopK, BM_FP8_BLOCK, state->is_fp8
 	};
-	return SdsBindRoutedExpert(&req, spec.matrix);
+	return SdsBindRoutedExpert(&req, matrix);
 }
 
 static SparkStatus BeamBindLayer(BeamState *state, const SparkStageRunnerDeviceWeights *weights, uint32_t i)
@@ -157,9 +150,9 @@ static SparkStatus BeamBindLayer(BeamState *state, const SparkStageRunnerDeviceW
 	}
 	SPARK_TRY(status, SparkDeviceStageLayerTensor(s, weights, i, "router_bias", "f32",
 		(uint64_t)kExperts * sizeof(float), &l->router_bias));
-	SPARK_TRY(status, BeamBindExpert(state, weights, i, (BeamExpertSpec){ "moe_w1", kMoeInter, kHidden, &l->gate }));
-	SPARK_TRY(status, BeamBindExpert(state, weights, i, (BeamExpertSpec){ "moe_w3", kMoeInter, kHidden, &l->up }));
-	SPARK_TRY(status, BeamBindExpert(state, weights, i, (BeamExpertSpec){ "moe_w2", kHidden, kMoeInter, &l->down }));
+	SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w1", &l->gate));
+	SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w3", &l->up));
+	SPARK_TRY(status, BeamBindExpert(state, weights, i, "moe_w2", &l->down));
 	return status;
 }
 

@@ -105,24 +105,17 @@ static SparkStatus MuseSparkAfterReserve(void *raw, const SparkStageRunnerModelO
 	return SPARK_STATUS_OK;
 }
 
-typedef struct MuseExpertSpec
-{
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *m;
-} MuseExpertSpec;
-
 static SparkStatus MuseSparkBindExpert(MuseSparkDeviceState *state, const SparkStageRunnerDeviceWeights *w,
-	uint32_t i, MuseExpertSpec spec)
+	uint32_t i, const char *name, SparkDeviceExpertMatrix *m)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	SparkDeviceExpertMatrix *m = spec.m;
+	const bool down = m == &state->layers[i].w2;
+	const uint64_t rows = down ? kMoeHidden : kMoeInter, cols = down ? kMoeInter : kMoeHidden;
 	const uint32_t le = state->local_experts;
 	if ( MuseSparkBf16Exp(i) )
 	{
-		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, spec.name, "bf16",
-			(uint64_t)le * spec.rows * spec.cols * 2u, &m->values);
+		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "bf16",
+			(uint64_t)le * rows * cols * 2u, &m->values);
 		m->codec = SPARK_WEIGHT_CODEC_BF16;
 		m->scale = (SparkTensor){ 0 };
 		m->scale_group = 0u;
@@ -130,7 +123,7 @@ static SparkStatus MuseSparkBindExpert(MuseSparkDeviceState *state, const SparkS
 			SparkDeviceStageNoteRouted(s, m->values.bytes, le, kTopK);
 		return st;
 	}
-	const SdsNvfp4Req req = { s, w, i, spec.name, "u8", "u8", spec.rows, spec.cols, le, kTopK };
+	const SdsNvfp4Req req = { s, w, i, name, "u8", "u8", rows, cols, le, kTopK };
 	char sc_name[64];
 	snprintf(sc_name, sizeof(sc_name), "%s_scale", req.name);
 	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, req.name, "u8",
@@ -170,9 +163,9 @@ static SparkStatus MuseSparkBindLayer(MuseSparkDeviceState *state, const SparkSt
 		{ "mlp.post_expert_proj", "bf16", (uint64_t)state->post_cols * kMoeHidden * 2u, &l->post_exp_proj }
 	};
 	SparkStatus st = SdsBindLayerTensors(s, w, i, ts, 13u);
-	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, (MuseExpertSpec){ "mlp.w1", kMoeInter, kMoeHidden, &l->w1 }));
-	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, (MuseExpertSpec){ "mlp.w3", kMoeInter, kMoeHidden, &l->w3 }));
-	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, (MuseExpertSpec){ "mlp.w2", kMoeHidden, kMoeInter, &l->w2 }));
+	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, "mlp.w1", &l->w1));
+	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, "mlp.w3", &l->w3));
+	SPARK_TRY(st, MuseSparkBindExpert(state, w, i, "mlp.w2", &l->w2));
 	return st;
 }
 

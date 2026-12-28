@@ -115,44 +115,38 @@ static SparkStatus Ink2AfterReserve(void *raw, const SparkStageRunnerModelOpen *
 	return SPARK_STATUS_OK;
 }
 
-typedef struct Ink2ExpertSpec
-{
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *m;
-} Ink2ExpertSpec;
-
 static SparkStatus Ink2BindExpert(Ink2State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	Ink2ExpertSpec spec)
+	const char *name, SparkDeviceExpertMatrix *m)
 {
 	SparkDeviceStage *s = &state->base.stage;
-	SparkDeviceExpertMatrix *m = spec.m;
+	const bool down = m == &state->layers[i].w2;
+	const uint64_t rows = down ? state->v->hidden : state->v->inter;
+	const uint64_t cols = down ? state->v->inter : state->v->hidden;
 	const uint32_t le = state->local_experts, top_k = state->v->top_k;
 	char sc_name[64];
-	snprintf(sc_name, sizeof(sc_name), "%s_scale", spec.name);
+	snprintf(sc_name, sizeof(sc_name), "%s_scale", name);
 	if ( ((state->mxfp8_mask >> i) & 1ull) != 0ull )
 	{
-		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, spec.name, "u8",
-			(uint64_t)le * spec.rows * spec.cols, &m->values);
+		SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "u8",
+			(uint64_t)le * rows * cols, &m->values);
 		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, sc_name, "u8",
-			(uint64_t)le * spec.rows * (spec.cols / SPARK_MXFP8_GROUP), &m->scale));
+			(uint64_t)le * rows * (cols / SPARK_MXFP8_GROUP), &m->scale));
 		m->codec = SPARK_WEIGHT_CODEC_FP8_E4M3;
 		m->scale_group = SPARK_MXFP8_GROUP;
 		if ( st == SPARK_STATUS_OK )
 			SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes, le, top_k);
 		return st;
 	}
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, spec.name, "u8",
-		(uint64_t)le * spec.rows * (spec.cols / 2u), &m->values);
+	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, name, "u8",
+		(uint64_t)le * rows * (cols / 2u), &m->values);
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, sc_name, "u8",
-		(uint64_t)le * (sizeof(float) + spec.rows * (spec.cols / 16u)), &m->scale));
+		(uint64_t)le * (sizeof(float) + rows * (cols / 16u)), &m->scale));
 	if ( st == SPARK_STATUS_OK )
 	{
 		m->codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1;
 		m->scale_group = 16u;
 		m->global = SparkTensorSlice(m->scale, 0u, (uint64_t)le * sizeof(float));
-		m->scale = SparkTensorSlice(m->scale, (uint64_t)le * sizeof(float), (uint64_t)le * spec.rows * (spec.cols / 16u));
+		m->scale = SparkTensorSlice(m->scale, (uint64_t)le * sizeof(float), (uint64_t)le * rows * (cols / 16u));
 		SparkDeviceStageNoteRouted(s, m->values.bytes + m->scale.bytes + m->global.bytes, le, top_k);
 	}
 	return st;
@@ -190,9 +184,9 @@ static SparkStatus Ink2BindLayer(Ink2State *state, const SparkStageRunnerDeviceW
 		{ "mlp.gate.bias", "f32", (uint64_t)v->experts * sizeof(float), &l->router_b }
 	};
 	SPARK_TRY(st, SdsBindLayerTensors(s, w, i, ts, 8u));
-	SPARK_TRY(st, Ink2BindExpert(state, w, i, (Ink2ExpertSpec){ "mlp.w1", v->inter, v->hidden, &l->w1 }));
-	SPARK_TRY(st, Ink2BindExpert(state, w, i, (Ink2ExpertSpec){ "mlp.w3", v->inter, v->hidden, &l->w3 }));
-	SPARK_TRY(st, Ink2BindExpert(state, w, i, (Ink2ExpertSpec){ "mlp.w2", v->hidden, v->inter, &l->w2 }));
+	SPARK_TRY(st, Ink2BindExpert(state, w, i, "mlp.w1", &l->w1));
+	SPARK_TRY(st, Ink2BindExpert(state, w, i, "mlp.w3", &l->w3));
+	SPARK_TRY(st, Ink2BindExpert(state, w, i, "mlp.w2", &l->w2));
 	return st;
 }
 

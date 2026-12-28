@@ -151,13 +151,6 @@ typedef struct Raon1ExpertSpec
 	SparkDeviceExpertMatrix *m;
 } Raon1ExpertSpec;
 
-typedef struct Raon1MlpT
-{
-	SparkTensor g;
-	SparkTensor u;
-	SparkTensor d;
-} Raon1MlpT;
-
 static SparkStatus Raon1BindMxfp8(Raon1State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
 	Raon1ExpertSpec spec)
 {
@@ -287,14 +280,16 @@ static SparkStatus Raon1BindWeights(void *raw, const SparkStageRunnerDeviceWeigh
 	return SdsBindModelLayers(&plan);
 }
 
-static SparkStatus Raon1SplitMlp(Raon1State *state, const SparkDeviceFrame *frame, Raon1MlpT t,
-	uint32_t inter, SparkTensor out)
+static SparkStatus Raon1SplitMlp(Raon1State *state, const SparkDeviceFrame *frame, const Raon1Layer *l, bool shared)
 {
 	const SdsSplitMlpPlan plan = {
-		&state->base.stage, frame, state->normed, state->gate_buf,
-		state->act_buf, out, state->v->hidden, inter, SPARK_GATED_SILU, 0.0f
+		&state->base.stage, frame, state->normed, state->gate_buf, state->act_buf,
+		shared ? state->shared_out : state->partial, state->v->hidden,
+		shared ? state->shared_rows : state->dense_rows, SPARK_GATED_SILU, 0.0f
 	};
-	return SdsSplitMlpTensor(&plan, t.g, t.u, t.d);
+	return shared
+		? SdsSplitMlpTensor(&plan, l->sh_gate, l->sh_up, l->sh_down)
+		: SdsSplitMlpTensor(&plan, l->dense_gate, l->dense_up, l->dense_down);
 }
 
 static SparkStatus Raon1Moe(Raon1State *state, const SparkDeviceFrame *frame, const Raon1Layer *l)
@@ -309,8 +304,7 @@ static SparkStatus Raon1Moe(Raon1State *state, const SparkDeviceFrame *frame, co
 		v->top_k, v->moe_inter, v->tp_degree, 1u
 	};
 	SparkStatus st = SdsSigmoidMoeRoute(&req, &route);
-	SPARK_TRY(st, Raon1SplitMlp(state, frame, (Raon1MlpT){ l->sh_gate, l->sh_up, l->sh_down },
-		state->shared_rows, state->shared_out));
+	SPARK_TRY(st, Raon1SplitMlp(state, frame, l, true));
 	SPARK_TRY(st, SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->shared_out,
 		state->partial, &route));
 	return st;
@@ -332,8 +326,7 @@ static SparkStatus Raon1LayerStep(Raon1State *state, const SparkDeviceFrame *fra
 	SPARK_TRY(st, SparkDeviceStageAddRows(s, frame, state->partial));
 	SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame->queue, frame->t.hidden, l->post_norm, state->normed, norm));
 	SPARK_TRY(st, (v->experts == 0u || i < v->first_moe)
-		? Raon1SplitMlp(state, frame, (Raon1MlpT){ l->dense_gate, l->dense_up, l->dense_down },
-			state->dense_rows, state->partial)
+		? Raon1SplitMlp(state, frame, l, false)
 		: Raon1Moe(state, frame, l));
 	SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame->queue, state->partial, frame->t.rows));
 	SPARK_TRY(st, SparkDeviceStageAddRows(s, frame, state->partial));

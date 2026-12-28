@@ -95,19 +95,6 @@ static SparkStatus Step5AfterReserve(void *raw, const SparkStageRunnerModelOpen 
 	return SPARK_STATUS_OK;
 }
 
-typedef struct Step5ExpertSpec {
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *m;
-} Step5ExpertSpec;
-
-typedef struct Step5MlpT {
-	SparkTensor g;
-	SparkTensor u;
-	SparkTensor d;
-} Step5MlpT;
-
 typedef struct Step5AffineIO {
 	SparkTensor in;
 	const SparkTensor *w;
@@ -116,12 +103,13 @@ typedef struct Step5AffineIO {
 } Step5AffineIO;
 
 static SparkStatus Step5BindExpert(Step5DeviceState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	Step5ExpertSpec spec) {
+	const char *name, SparkDeviceExpertMatrix *m) {
+	const bool down = m == &state->layers[i].w2;
 	const SdsExpertReq req = {
-		&state->base.stage, w, i, spec.name, spec.rows, spec.cols,
-		state->local_experts, kTopK, S5_FP8_BLOCK, Step5Fp8(i) ? 1u : 0u
+		&state->base.stage, w, i, name, down ? kHidden : kMoeInter,
+		down ? kMoeInter : kHidden, state->local_experts, kTopK, S5_FP8_BLOCK, Step5Fp8(i) ? 1u : 0u
 	};
-	return SdsBindRoutedExpert(&req, spec.m);
+	return SdsBindRoutedExpert(&req, m);
 }
 
 static SparkStatus Step5BindCsa(Step5DeviceState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i) {
@@ -160,9 +148,9 @@ static SparkStatus Step5BindLayerFfn(Step5DeviceState *state, const SparkStageRu
 		{ "share.down_proj", "bf16", (uint64_t)kHidden * sr * 2u, &l->share_down }
 	};
 	SparkStatus st = SdsBindLayerTensors(s, w, i, moe, 5u);
-	SPARK_TRY(st, Step5BindExpert(state, w, i, (Step5ExpertSpec){ "moe.w1", kMoeInter, kHidden, &l->w1 }));
-	SPARK_TRY(st, Step5BindExpert(state, w, i, (Step5ExpertSpec){ "moe.w3", kMoeInter, kHidden, &l->w3 }));
-	SPARK_TRY(st, Step5BindExpert(state, w, i, (Step5ExpertSpec){ "moe.w2", kHidden, kMoeInter, &l->w2 }));
+	SPARK_TRY(st, Step5BindExpert(state, w, i, "moe.w1", &l->w1));
+	SPARK_TRY(st, Step5BindExpert(state, w, i, "moe.w3", &l->w3));
+	SPARK_TRY(st, Step5BindExpert(state, w, i, "moe.w2", &l->w2));
 	return st;
 }
 
@@ -196,14 +184,17 @@ static SparkStatus Step5BindWeights(void *raw, const SparkStageRunnerDeviceWeigh
 	return st;
 }
 
-static SparkStatus Step5SplitMlp(Step5DeviceState *state, const SparkDeviceFrame *frame, Step5MlpT t,
-	uint32_t inter, SparkTensor out)
+static SparkStatus Step5SplitMlp(Step5DeviceState *state, const SparkDeviceFrame *frame, const Step5DeviceLayer *l,
+	bool shared)
 {
 	const SdsSplitMlpPlan plan = {
-		&state->base.stage, frame, state->normed, state->gate_buf,
-		state->act_buf, out, kHidden, inter, SPARK_GATED_SILU_CLAMP, kSwigluLimit
+		&state->base.stage, frame, state->normed, state->gate_buf, state->act_buf,
+		shared ? state->shared_out : state->partial, kHidden,
+		shared ? state->share_rows : state->dense_rows, SPARK_GATED_SILU_CLAMP, kSwigluLimit
 	};
-	return SdsSplitMlpTensor(&plan, t.g, t.u, t.d);
+	return shared
+		? SdsSplitMlpTensor(&plan, l->share_gate, l->share_up, l->share_down)
+		: SdsSplitMlpTensor(&plan, l->dense_gate, l->dense_up, l->dense_down);
 }
 
 static SparkStatus Step5AttnProj(Step5DeviceState *state, const SparkDeviceFrame *frame, const Step5DeviceLayer *l,
@@ -278,8 +269,7 @@ static SparkStatus Step5Moe(Step5DeviceState *state, const SparkDeviceFrame *fra
 			0u, kHidden, &route);
 	SPARK_TRY(st, SparkDeviceRoutedFfn(s, frame->queue, &ffn, rows, &l->w1, &l->w3, &l->w2, &state->experts,
 		state->normed));
-	SPARK_TRY(st, Step5SplitMlp(state, frame, (Step5MlpT){ l->share_gate, l->share_up, l->share_down }, state->share_rows,
-		state->shared_out));
+	SPARK_TRY(st, Step5SplitMlp(state, frame, l, true));
 	SPARK_TRY(st, SparkOpsRouteCombineShared(s->ops, frame->queue, state->experts.out, state->shared_out,
 		state->partial, &route));
 	return st;
@@ -306,8 +296,7 @@ static SparkStatus Step5Step(void *model, const SparkStageRunnerStep *step, Spar
 		SPARK_TRY(st, Step5Affine(s, &frame, (Step5AffineIO){ state->partial, 0, state->stream_f32, af }));
 		SPARK_TRY(st, Step5Affine(s, &frame, (Step5AffineIO){ state->stream_f32, &l->mlp_norm, state->normed, nf }));
 		SPARK_TRY(st, Step5IsDense(i)
-			? Step5SplitMlp(state, &frame, (Step5MlpT){ l->dense_gate, l->dense_up, l->dense_down },
-				state->dense_rows, state->partial)
+			? Step5SplitMlp(state, &frame, l, false)
 			: Step5Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, Step5Affine(s, &frame, (Step5AffineIO){ state->partial, 0, state->stream_f32, af }));

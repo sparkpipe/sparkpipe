@@ -102,29 +102,15 @@ static SparkStatus Mm3AfterReserve(void *raw, const SparkStageRunnerModelOpen *r
 	return SPARK_STATUS_OK;
 }
 
-typedef struct Mm3ExpertSpec
-{
-	const char *name;
-	uint64_t rows;
-	uint64_t cols;
-	SparkDeviceExpertMatrix *m;
-} Mm3ExpertSpec;
-
-typedef struct Mm3MlpW
-{
-	const SparkDeviceWeight *g;
-	const SparkDeviceWeight *u;
-	const SparkDeviceWeight *d;
-} Mm3MlpW;
-
 static SparkStatus Mm3BindNvfp4(Mm3State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	Mm3ExpertSpec spec)
+	const char *name, SparkDeviceExpertMatrix *m)
 {
+	const bool down = m == &state->layers[i].w2;
 	const SdsNvfp4Req req = {
-		&state->base.stage, w, i, spec.name, "nvfp4", "u8",
-		spec.rows, spec.cols, state->local_experts, kTopK
+		&state->base.stage, w, i, name, "nvfp4", "u8",
+		down ? kHidden : kMoeInter, down ? kMoeInter : kHidden, state->local_experts, kTopK
 	};
-	return SdsBindNvfp4Expert(&req, spec.m);
+	return SdsBindNvfp4Expert(&req, m);
 }
 
 static SparkStatus Mm3BindLayerFfn(Mm3State *state, const SparkStageRunnerDeviceWeights *w,
@@ -150,9 +136,9 @@ static SparkStatus Mm3BindLayerFfn(Mm3State *state, const SparkStageRunnerDevice
 	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router_bias", "f32",
 		(uint64_t)kExperts * sizeof(float), &l->router_bias));
 	SPARK_TRY(st, SdsBindLayerWeights(s, w, i, sw, 3u));
-	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, (Mm3ExpertSpec){ "w1", kMoeInter, kHidden, &l->w1 }));
-	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, (Mm3ExpertSpec){ "w3", kMoeInter, kHidden, &l->w3 }));
-	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, (Mm3ExpertSpec){ "w2", kHidden, kMoeInter, &l->w2 }));
+	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, "w1", &l->w1));
+	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, "w3", &l->w3));
+	SPARK_TRY(st, Mm3BindNvfp4(state, w, i, "w2", &l->w2));
 	return st;
 }
 
@@ -190,14 +176,16 @@ static SparkStatus Mm3BindWeights(void *raw, const SparkStageRunnerDeviceWeights
 	return st;
 }
 
-static SparkStatus Mm3SplitMlp(Mm3State *state, const SparkDeviceFrame *frame, Mm3MlpW w,
-	uint32_t inter, SparkTensor out)
+static SparkStatus Mm3SplitMlp(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l, bool shared)
 {
 	const SdsSplitMlpPlan plan = {
-		&state->base.stage, frame, state->normed, state->gate_buf,
-		state->act_buf, out, kHidden, inter, SPARK_GATED_SILU, 0.0f
+		&state->base.stage, frame, state->normed, state->gate_buf, state->act_buf,
+		shared ? state->shared_out : state->partial, kHidden,
+		shared ? state->shared_rows : state->dense_rows, SPARK_GATED_SILU, 0.0f
 	};
-	return SdsSplitMlpWeight(&plan, w.g, w.u, w.d);
+	return shared
+		? SdsSplitMlpWeight(&plan, &l->shared_gate, &l->shared_up, &l->shared_down)
+		: SdsSplitMlpWeight(&plan, &l->dense_gate, &l->dense_up, &l->dense_down);
 }
 
 static SparkStatus Mm3AttnProj(Mm3State *state, const SparkDeviceFrame *frame, const Mm3Layer *l)
@@ -259,9 +247,7 @@ static SparkStatus Mm3Moe(Mm3State *state, const SparkDeviceFrame *frame, const 
 		kTopK, kMoeInter, state->tp_degree, 1u
 	};
 	SparkStatus st = SdsSigmoidMoeRoute(&req, &route);
-	SPARK_TRY(st, Mm3SplitMlp(state, frame,
-		(Mm3MlpW){ &l->shared_gate, &l->shared_up, &l->shared_down }, state->shared_rows,
-		state->shared_out));
+	SPARK_TRY(st, Mm3SplitMlp(state, frame, l, true));
 	return SdsCombineSharedMoe(&req, state->shared_out, state->partial, &route, st);
 }
 
@@ -281,8 +267,7 @@ static SparkStatus Mm3Step(void *model, const SparkStageRunnerStep *step, SparkD
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
 		SPARK_TRY(st, SparkOpsRmsNormBf16(s->ops, frame.queue, frame.t.hidden, l->post_norm, state->normed, &norm));
 		SPARK_TRY(st, i < MM3_DENSE_LAYERS
-			? Mm3SplitMlp(state, &frame, (Mm3MlpW){ &l->dense_gate, &l->dense_up, &l->dense_down },
-				state->dense_rows, state->partial)
+			? Mm3SplitMlp(state, &frame, l, false)
 			: Mm3Moe(state, &frame, l));
 		SPARK_TRY(st, SparkDeviceStageAllReduce(s, frame.queue, state->partial, frame.t.rows));
 		SPARK_TRY(st, SparkDeviceStageAddRows(s, &frame, state->partial));
