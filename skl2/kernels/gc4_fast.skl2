@@ -236,10 +236,11 @@ instantiate gc4_mla_tpl<1, 48> as gc4_mla_sk;
     ureg u64 pb = ptr_add(partials, mul_wide_u32(head * splits, GC4_MLA_PART_STRIDE), 4);
     ureg u64 ml_p = ptr_add(pb, 512, 4);
     reg f32 gm = u32_as_f32(0xFF800000);
-    for (reg u32 s = 0; s < splits; s += 1) {
+    for (reg u32 s = lane_id(); s < splits; s += 32) {
         reg f32 m = u32_as_f32(ldg32_persist(ptr_add(ml_p, s, GC4_MLA_PART_STRIDE << 2)));
         gm = maxf(gm, m);
     }
+    gm = warp_max(gm);
     reg f32 gl = 0.0f;
     reg f32 a[4];
     unroll (i = 0..4) {
