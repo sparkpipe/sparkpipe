@@ -1,11 +1,6 @@
-#ifndef SPARKPIPE_SPARK_ERGO_TP16_STAGE_MODEL_H
-#define SPARKPIPE_SPARK_ERGO_TP16_STAGE_MODEL_H
+#pragma once
 
 #include "sparkpipe/spark_stage_runner_model.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 #ifndef ERGO_TP_DEGREE
 #error "ERGO_TP_DEGREE must name the rank count of this build"
@@ -27,12 +22,6 @@ extern "C" {
 #define SPARK_ERGO_TP16_STAGE_MOE_INTER 4096u
 #define SPARK_ERGO_TP16_STAGE_EXPERTS 256u
 #define SPARK_ERGO_TP16_STAGE_TOP_K 8u
-#define SPARK_ERGO_TP16_STAGE_SLOT_BYTES (SPARK_ERGO_TP16_STAGE_KV_HEADS * SPARK_ERGO_TP16_STAGE_HEAD_DIM * 2u * 2u)
+#define SPARK_ERGO_TP16_STAGE_SLOT_BYTES (SPARK_ERGO_TP16_STAGE_KV_HEADS * SPARK_ERGO_TP16_STAGE_HEAD_DIM * 4u)
 
 const SparkStageRunnerModelInterface *SparkErgoTp16StageModel(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif

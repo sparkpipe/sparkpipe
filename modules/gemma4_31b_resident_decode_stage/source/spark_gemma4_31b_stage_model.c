@@ -1,70 +1,33 @@
 #include "sparkpipe/spark_gemma4_31b_stage_model.h"
 #include "gemma4_stage.h"
 
-#if !defined(GEMMA4_31B_TP_DEGREE)
-#error "GEMMA4_31B_TP_DEGREE must name the rank count of this build"
-#endif
+#define G4_STAGE(h, l, v, per, ph, q, skv, sd, fkv, fd, win, sth, fth, esc, asc, tag_s, name_s, rep_s, ...) \
+	static const GemmaConfig kGemma4_31bCfg = { \
+		GEMMA4_31B_TP_DEGREE, h, l, v, per, ph, q, q, skv, sd, fkv, fd, win, 64u, \
+		64u, .full_rope = 1u, \
+		.sliding_theta = sth, fth, esc, .norm_epsilon = 1e-6f, 1e-6f, 1.0f, asc, 1.0f, 1.0f, \
+		.tag = tag_s, name_s, rep_s, __VA_ARGS__ \
+	}; \
+	GEMMA_DEFINE_STAGE(Gemma4_31b, kGemma4_31bCfg, tag_s, name_s, SparkGemma4_31bStageModel)
 
 #if defined(GEMMA4_12B)
-enum { G4V_H = 3840u, G4V_L = 48u, G4V_V = 262144u, G4V_PER = 6u, G4V_PH = 5u, G4V_Q = 16u, G4V_SKV = 8u,
-	G4V_SD = 256u, G4V_FKV = 1u, G4V_FD = 512u, G4V_WIN = 1024u, G4V_KEQV = 1u, G4V_UNT = 0u, G4V_QKN = 1u,
-	G4V_VN = 1u, G4V_GELU = 1u, G4V_SC = 1u, G4V_PRE = 0u, G4V_SKIP = 0u };
-#define G4V_ASC 1.0f
-#define G4V_FLOATS .sliding_theta = 10000.0f, .full_theta = 1000000.0f, .embed_scale = 62.0f, \
-	.logit_softcap = 30.0f
-#define G4V_TAG "sparkpipe_gemma4_12b"
-#define G4V_NAME "gemma4-12b"
-#define G4V_REP "GEMMA4_12B-STATE"
+G4_STAGE(3840u, 48u, 262144u, 6u, 5u, 16u, 8u, 256u, 1u, 512u, 1024u, 10000.0f, 1000000.0f, 62.0f, 1.0f,
+	"sparkpipe_gemma4_12b", "gemma4-12b", "GEMMA4_12B-STATE",
+	.key_is_value = 1u, .qk_norm_weighted = 1u, .value_norm = 1u, .gelu_mlp = 1u, .layer_scalar = 1u,
+	.logit_softcap = 30.0f)
 #elif defined(DEEPSEEK_PROVER_V2_7B)
-enum { G4V_H = 4096u, G4V_L = 30u, G4V_V = 102400u, G4V_PER = 1u, G4V_PH = 0u, G4V_Q = 32u, G4V_SKV = 32u,
-	G4V_SD = 128u, G4V_FKV = 32u, G4V_FD = 128u, G4V_WIN = 0u, G4V_KEQV = 0u, G4V_UNT = 1u, G4V_QKN = 0u,
-	G4V_VN = 0u, G4V_GELU = 0u, G4V_SC = 0u, G4V_PRE = 1u, G4V_SKIP = 1u };
-#define G4V_ASC 0.08838834764831845f
-#define G4V_FLOATS .sliding_theta = 10000.0f, .full_theta = 10000.0f, .embed_scale = 1.0f, \
-	.logit_softcap = 0.0f, .yarn_factor = 16.0f, .yarn_original = 4096.0f, .yarn_beta_fast = 32.0f, \
-	.yarn_beta_slow = 1.0f
-#define G4V_TAG "sparkpipe_deepseek_prover_v2_7b"
-#define G4V_NAME "deepseek-prover-v2-7b"
-#define G4V_REP "DSPROVER7B-STATE"
+G4_STAGE(4096u, 30u, 102400u, 1u, 0u, 32u, 32u, 128u, 32u, 128u, 0u, 10000.0f, 10000.0f, 1.0f,
+	0.08838834764831845f, "sparkpipe_deepseek_prover_v2_7b", "deepseek-prover-v2-7b", "DSPROVER7B-STATE",
+	.untied_head = 1u, .pre_norm = 1u, .skip_qk_norm = 1u, .yarn_factor = 16.0f, 4096.0f, 32.0f, 1.0f)
 #elif defined(JOYAI_VL_INTERACTION)
-enum { G4V_H = 4096u, G4V_L = 36u, G4V_V = 151936u, G4V_PER = 1u, G4V_PH = 0u, G4V_Q = 32u, G4V_SKV = 8u,
-	G4V_SD = 128u, G4V_FKV = 8u, G4V_FD = 128u, G4V_WIN = 0u, G4V_KEQV = 0u, G4V_UNT = 1u, G4V_QKN = 1u, G4V_VN = 0u,
-	G4V_GELU = 0u, G4V_SC = 0u, G4V_PRE = 1u, G4V_SKIP = 0u };
-#define G4V_ASC 0.08838834764831845f
-#define G4V_FLOATS .sliding_theta = 5000000.0f, .full_theta = 5000000.0f, .embed_scale = 1.0f, \
-	.logit_softcap = 0.0f
-#define G4V_TAG "sparkpipe_joyai_vl"
-#define G4V_NAME "joyai-vl-interaction"
-#define G4V_REP "JOYAIVL-STATE"
+G4_STAGE(4096u, 36u, 151936u, 1u, 0u, 32u, 8u, 128u, 8u, 128u, 0u, 5000000.0f, 5000000.0f, 1.0f,
+	0.08838834764831845f, "sparkpipe_joyai_vl", "joyai-vl-interaction", "JOYAIVL-STATE",
+	.untied_head = 1u, .qk_norm_weighted = 1u, .pre_norm = 1u)
 #else
-enum { G4V_H = SPARK_GEMMA4_31B_STAGE_HIDDEN, G4V_L = SPARK_GEMMA4_31B_STAGE_LAYERS, G4V_V = 262144u,
-	G4V_PER = SPARK_GEMMA4_31B_STAGE_PERIOD, G4V_PH = 5u, G4V_Q = 32u,
-	G4V_SKV = SPARK_GEMMA4_31B_STAGE_SLIDING_KV_HEADS, G4V_SD = SPARK_GEMMA4_31B_STAGE_SLIDING_DIM,
-	G4V_FKV = SPARK_GEMMA4_31B_STAGE_FULL_KV_HEADS, G4V_FD = SPARK_GEMMA4_31B_STAGE_FULL_DIM, G4V_WIN = 1024u,
-	G4V_KEQV = 1u, G4V_UNT = 0u, G4V_QKN = 1u, G4V_VN = 1u, G4V_GELU = 1u, G4V_SC = 1u, G4V_PRE = 0u,
-	G4V_SKIP = 0u };
-#define G4V_ASC 1.0f
-#define G4V_FLOATS .sliding_theta = 10000.0f, .full_theta = 1000000.0f, .embed_scale = 73.5f, \
-	.logit_softcap = 30.0f
-#define G4V_TAG "sparkpipe_gemma4_31b"
-#define G4V_NAME "gemma4-31b"
-#define G4V_REP "GEMMA4_31B-STATE"
+G4_STAGE(5376u, SPARK_GEMMA4_31B_STAGE_LAYERS, 262144u, SPARK_GEMMA4_31B_STAGE_PERIOD,
+	5u, 32u, 16u, 256u,
+	4u, 512u, 1024u, 10000.0f, 1000000.0f, 73.5f,
+	1.0f, "sparkpipe_gemma4_31b", "gemma4-31b", "GEMMA4_31B-STATE",
+	.key_is_value = 1u, .qk_norm_weighted = 1u, .value_norm = 1u, .gelu_mlp = 1u, .layer_scalar = 1u,
+	.logit_softcap = 30.0f)
 #endif
-
-static const GemmaConfig kGemma4_31bCfg =
-{
-	.tp_degree = GEMMA4_31B_TP_DEGREE, .hidden = G4V_H, .layers = G4V_L, .vocab = G4V_V, .period = G4V_PER,
-		.phase = G4V_PH,
-	.sliding_heads = G4V_Q, .full_heads = G4V_Q, .sliding_kv_heads = G4V_SKV, .sliding_dim = G4V_SD,
-	.full_kv_heads = G4V_FKV, .full_dim = G4V_FD, .window = G4V_WIN, .full_rope_pairs = 64u,
-		.page_slots = SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS,
-	.key_is_value = G4V_KEQV, .untied_head = G4V_UNT, .norm_round_first = 0u, .qk_norm_weighted = G4V_QKN,
-		.value_norm = G4V_VN,
-	.full_rope = 1u, .gelu_mlp = G4V_GELU, .layer_scalar = G4V_SC, .pre_norm = G4V_PRE, .sigmoid_router = 0u,
-		.router_float = 0u, .skip_qk_norm = G4V_SKIP,
-	G4V_FLOATS, .attention_scale = G4V_ASC, .norm_epsilon = 1e-6f, .post_epsilon = 1e-6f, .query_multiply = 1.0f,
-		.routed_scale = 1.0f, .full_rope_scale = 1.0f,
-	.tag = G4V_TAG, .name = G4V_NAME, .report_tag = G4V_REP
-};
-
-GEMMA_DEFINE_STAGE(Gemma4_31b, kGemma4_31bCfg, G4V_TAG, G4V_NAME, SparkGemma4_31bStageModel)

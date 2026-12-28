@@ -1,52 +1,33 @@
 #include "sparkpipe/spark_mimo26_pro_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(MIMO26_PRO_TP16_CONTRACT_SHA256) || !defined(MIMO26_PRO_TP_DEGREE) || \
-	!defined(MIMO26_PRO_ADAPTER_ID) || !defined(MIMO26_PRO_MODULE_TAG)
-#error "MIMO26_PRO_TP16_CONTRACT_SHA256, MIMO26_PRO_TP_DEGREE, MIMO26_PRO_ADAPTER_ID and MIMO26_PRO_MODULE_T"
-#endif
+SPARK_STAGE_KV_SPLIT_FN(MimoProKvLayout,
+	(uint64_t)64u * 5120u,
+	60u, 8u,
+	192u, 128u,
+	(uint64_t)64u * 5120u,
+	10u)
 
-static void MimoProKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
-{
-	SparkStageKvInitFull(kv, tp_rank, tp_degree,
-		(uint64_t)SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS * SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_SLOT_BYTES,
-		SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_LAYERS, SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_KV_HEADS,
-		SPARK_MIMO26_PRO_TP16_STAGE_HEAD_DIM, SPARK_MIMO26_PRO_TP16_STAGE_VALUE_DIM);
-	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
-		(uint64_t)SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS * SPARK_MIMO26_PRO_TP16_STAGE_FULL_SLOT_BYTES,
-			SPARK_MIMO26_PRO_TP16_STAGE_FULL_LAYERS);
-}
+SPARK_STAGE_COLLECTIVE_WIDTH_FN(MimoProCollectiveSeqs,
+	27136u > 27136u
+		? 27136u : 27136u,
+	6144u)
 
-static uint32_t MimoProCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
-{
-	const uint32_t fused = SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_FUSED > SPARK_MIMO26_PRO_TP16_STAGE_FULL_FUSED ?
-		SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_FUSED : SPARK_MIMO26_PRO_TP16_STAGE_FULL_FUSED;
-	(void)tp_degree;
-	return SparkStageCollectiveWidthRows(rows, fused, SPARK_MIMO26_PRO_TP16_STAGE_HIDDEN);
-}
-
-static const SparkStageServingModel Mimo26ProTp16StageServing =
-{
-	.adapter_id = MIMO26_PRO_ADAPTER_ID,
-	.model_id = "XiaomiMiMo/MiMo-V2.6-Pro-RL",
-	.model_revision = "54b10491b1811c76aa9681a9d0ff872396a4064c",
-	.program = "mimo26_pro",
-	.contract_sha256 = MIMO26_PRO_TP16_CONTRACT_SHA256,
-	.module_tag = MIMO26_PRO_MODULE_TAG,
-	.runner_model = SparkMimo26ProTp16StageModel,
-	.tp_degree = MIMO26_PRO_TP_DEGREE,
-	.layer_count = SPARK_MIMO26_PRO_TP16_STAGE_LAYERS,
-	.hidden = SPARK_MIMO26_PRO_TP16_STAGE_HIDDEN,
-	.linear_weight_codec = SPARK_WEIGHT_CODEC_FP8_E4M3,
-	.expert_weight_codec = SPARK_WEIGHT_CODEC_MXFP4_E2M1,
-	.max_rows = 2048u,
-	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
-	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = MIMO26_PRO_TP_DEGREE,
-	.cache_block_token_count = SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = MimoProKvLayout,
-	.collective_sequences = MimoProCollectiveSeqs,
-};
-
-SPARK_STAGE_SERVING_EXPORT(Mimo26ProTp16StageServing)
+SPARK_STAGE_SERVING_STD_2K(
+	MIMO26_PRO_ADAPTER_ID,
+	"XiaomiMiMo/MiMo-V2.6-Pro-RL",
+	"54b10491b1811c76aa9681a9d0ff872396a4064c",
+	"mimo26_pro",
+	MIMO26_PRO_TP16_CONTRACT_SHA256,
+	MIMO26_PRO_MODULE_TAG,
+	SparkMimo26ProTp16StageModel,
+	MIMO26_PRO_TP_DEGREE,
+	70u,
+	6144u,
+	SPARK_WEIGHT_CODEC_FP8_E4M3,
+	SPARK_WEIGHT_CODEC_MXFP4_E2M1,
+	MIMO26_PRO_TP_DEGREE,
+	64u,
+	MimoProKvLayout,
+	MimoProCollectiveSeqs
+)

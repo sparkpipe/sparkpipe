@@ -1,29 +1,16 @@
-#ifndef SPARKPIPE_SPARK_AXK2_TP16_STAGE_MODEL_H
-#define SPARKPIPE_SPARK_AXK2_TP16_STAGE_MODEL_H
+#pragma once
 
 #include "sparkpipe/spark_stage_runner_model.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 #define SPARK_AXK2_TP16_STAGE_TP_DEGREE 16u
 #define SPARK_AXK2_TP16_STAGE_PAGE_SLOTS 64u
 #define SPARK_AXK2_TP16_STAGE_HIDDEN 7168u
 #define SPARK_AXK2_TP16_STAGE_LAYERS 61u
-#define SPARK_AXK2_TP16_STAGE_INDEX_LAYERS 61u
 #define SPARK_AXK2_TP16_STAGE_LATENT 512u
 #define SPARK_AXK2_TP16_STAGE_ROPE 64u
 #define SPARK_AXK2_TP16_STAGE_INDEX_DIM 128u
-#define SPARK_AXK2_TP16_STAGE_FP8_SCALE_BLOCK 128u
 #define SPARK_AXK2_TP16_STAGE_KV_SLOT_BYTES ((SPARK_AXK2_TP16_STAGE_LATENT + SPARK_AXK2_TP16_STAGE_ROPE) * 2u)
 #define SPARK_AXK2_TP16_STAGE_INDEX_SLOT_BYTES (SPARK_AXK2_TP16_STAGE_INDEX_DIM * 2u)
 
 const SparkStageRunnerModelInterface *SparkAxk2StageModel(void);
 #define SparkAxk2Tp16StageModel SparkAxk2StageModel
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif

@@ -1,25 +1,26 @@
 #include "sparkpipe/spark_mimo26_flash_tp16_stage_model.h"
 #include "mimo26_stage.h"
 
-#if !defined(MIMO26_FLASH_TP_DEGREE)
-#error "MIMO26_FLASH_TP_DEGREE must name the rank count of this build"
-#endif
-
-static const MimoConfig kMimo26FlashConfig =
-{
+static const MimoConfig kMimo26FlashConfig = {
 	"sparkpipe_mimo26_flash", "mimo-v2.6-flash", "MIMO26-FLASH-STATE",
 	"011110111110111110111110111110111110111110111110",
-	MIMO26_FLASH_TP_DEGREE, SPARK_MIMO26_FLASH_TP16_STAGE_HIDDEN,
-	SPARK_MIMO26_FLASH_TP16_STAGE_LAYERS, SPARK_MIMO26_FLASH_TP16_STAGE_FULL_LAYERS,
-	152576u, SPARK_MIMO26_FLASH_TP16_STAGE_HEADS,
-	SPARK_MIMO26_FLASH_TP16_STAGE_SLIDING_KV_HEADS, SPARK_MIMO26_FLASH_TP16_STAGE_FULL_KV_HEADS,
-	SPARK_MIMO26_FLASH_TP16_STAGE_HEAD_DIM, SPARK_MIMO26_FLASH_TP16_STAGE_VALUE_DIM,
+	MIMO26_FLASH_TP_DEGREE, 4096u,
+	48u, 9u,
+	152576u, 64u,
+	8u, 4u,
+	192u, 128u,
 	64u, 128u, 10000.0f, 10000000.0f, 0.707f, 0.07216878364870322f, 1e-6f,
 	1u, 16384u, 256u, 256u / MIMO26_FLASH_TP_DEGREE, 8u, 2048u,
-	SPARK_MIMO26_FLASH_TP16_STAGE_PAGE_SLOTS
+	64u
 };
 
-MIMO_DEFINE_STAGE(kMimo26Flash, kMimo26FlashConfig, "sparkpipe_mimo26_flash", "mimo-v2.6-flash", Mimo26FlashOpen);
+MIMO_DEFINE_STAGE(
+	kMimo26Flash,
+	kMimo26FlashConfig,
+	"sparkpipe_mimo26_flash",
+	"mimo-v2.6-flash",
+	Mimo26FlashOpen
+);
 
 const SparkStageRunnerModelInterface *SparkMimoFlashModel(void)
 {

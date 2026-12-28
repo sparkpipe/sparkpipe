@@ -1,71 +1,37 @@
 #include "sparkpipe/spark_gemma4_31b_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(GEMMA4_31B_CONTRACT_SHA256) || !defined(GEMMA4_31B_TP_DEGREE) || \
-	!defined(GEMMA4_31B_ADAPTER_ID) || !defined(GEMMA4_31B_MODULE_TAG)
-#error "GEMMA4_31B_CONTRACT_SHA256, GEMMA4_31B_TP_DEGREE, GEMMA4_31B_ADAPTER_ID and GEMMA4_31B_MODULE_TAG mu"
+#ifndef GEMMA4_31B_LINEAR_CODEC
+#define GEMMA4_31B_LINEAR_CODEC SPARK_WEIGHT_CODEC_BF16
 #endif
+
+#define G4S_DEF(h, l, sl, fl, skv, sd, fkv, fd, fused, mid, prog) \
+	static void Gemma31bKvLayout(uint32_t r, uint32_t d, SparkStageKvConfiguration *kv) \
+	{ \
+		const uint64_t fp = (uint64_t)64u * (fkv) * (fd) * 4u; \
+		if (sl) { \
+			SparkStageKvInitFull(kv, r, d, (uint64_t)64u * (skv) * (sd) * 4u, \
+				sl, skv, sd, sd); \
+			SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR, fp, fl); \
+		} else { \
+			SparkStageKvInitFull(kv, r, d, fp, fl, fkv, fd, fd); \
+		} \
+	} \
+	SPARK_STAGE_COLLECTIVE_WIDTH_FN(Gemma31bCollectiveSeqs, fused, h) \
+	SPARK_STAGE_SERVING_STD_2K(GEMMA4_31B_ADAPTER_ID, mid, GEMMA4_31B_ADAPTER_ID, prog, \
+		GEMMA4_31B_CONTRACT_SHA256, GEMMA4_31B_MODULE_TAG, SparkGemma4_31bStageModel, GEMMA4_31B_TP_DEGREE, \
+		l, h, GEMMA4_31B_LINEAR_CODEC, GEMMA4_31B_LINEAR_CODEC, GEMMA4_31B_TP_DEGREE, \
+		64u, Gemma31bKvLayout, Gemma31bCollectiveSeqs)
 
 #if defined(GEMMA4_12B)
-enum { G4S_H = 3840u, G4S_L = 48u, G4S_SL = 40u, G4S_FL = 8u, G4S_SKV = 8u, G4S_SD = 256u, G4S_FKV = 1u,
-	G4S_FD = 512u, G4S_FUSED = 8704u };
-#define G4S_MODEL_ID "google/gemma-4-12B-it"
-#define G4S_PROGRAM "gemma4_12b"
+G4S_DEF(3840u, 48u, 40u, 8u, 8u, 256u, 1u, 512u, 8704u, "google/gemma-4-12B-it", "gemma4_12b")
 #elif defined(DEEPSEEK_PROVER_V2_7B)
-enum { G4S_H = 4096u, G4S_L = 30u, G4S_SL = 0u, G4S_FL = 30u, G4S_SKV = 32u, G4S_SD = 128u, G4S_FKV = 32u,
-	G4S_FD = 128u, G4S_FUSED = 12288u };
-#define G4S_MODEL_ID "deepseek-ai/DeepSeek-Prover-V2-7B"
-#define G4S_PROGRAM "deepseek_prover_v2_7b"
+G4S_DEF(4096u, 30u, 0u, 30u, 32u, 128u, 32u, 128u, 12288u, "deepseek-ai/DeepSeek-Prover-V2-7B", "deepseek_prover_v2_7b")
 #elif defined(JOYAI_VL_INTERACTION)
-enum { G4S_H = 4096u, G4S_L = 36u, G4S_SL = 0u, G4S_FL = 36u, G4S_SKV = 8u, G4S_SD = 128u, G4S_FKV = 8u,
-	G4S_FD = 128u, G4S_FUSED = 6144u };
-#define G4S_MODEL_ID "jd-opensource/JoyAI-VL-Interaction"
-#define G4S_PROGRAM "joyai_vl"
+G4S_DEF(4096u, 36u, 0u, 36u, 8u, 128u, 8u, 128u, 6144u, "jd-opensource/JoyAI-VL-Interaction", "joyai_vl")
 #else
-enum { G4S_H = SPARK_GEMMA4_31B_STAGE_HIDDEN, G4S_L = SPARK_GEMMA4_31B_STAGE_LAYERS,
-	G4S_SL = SPARK_GEMMA4_31B_STAGE_SLIDING_LAYERS, G4S_FL = SPARK_GEMMA4_31B_STAGE_FULL_LAYERS,
-	G4S_SKV = SPARK_GEMMA4_31B_STAGE_SLIDING_KV_HEADS, G4S_SD = SPARK_GEMMA4_31B_STAGE_SLIDING_DIM,
-	G4S_FKV = SPARK_GEMMA4_31B_STAGE_FULL_KV_HEADS, G4S_FD = SPARK_GEMMA4_31B_STAGE_FULL_DIM,
-	G4S_FUSED = SPARK_GEMMA4_31B_STAGE_FULL_FUSED_WIDTH };
-#define G4S_MODEL_ID "google/gemma-4-31B-it"
-#define G4S_PROGRAM "gemma4_31b"
+G4S_DEF(5376u, SPARK_GEMMA4_31B_STAGE_LAYERS, SPARK_GEMMA4_31B_STAGE_SLIDING_LAYERS,
+	SPARK_GEMMA4_31B_STAGE_FULL_LAYERS, 16u, 256u,
+	4u, 512u, 18432u,
+	"google/gemma-4-31B-it", "gemma4_31b")
 #endif
-
-static void Gemma31bKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
-{
-	if ( G4S_SL != 0u ) {
-		SparkStageKvInitFull(kv, tp_rank, tp_degree,
-			(uint64_t)SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS * G4S_SKV * G4S_SD * 4u, G4S_SL, G4S_SKV, G4S_SD, G4S_SD);
-		SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
-			(uint64_t)SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS * G4S_FKV * G4S_FD * 4u, G4S_FL);
-	} else {
-		SparkStageKvInitFull(kv, tp_rank, tp_degree,
-			(uint64_t)SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS * G4S_FKV * G4S_FD * 4u, G4S_FL, G4S_FKV, G4S_FD, G4S_FD);
-	}
-}
-
-static uint32_t Gemma31bCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
-{ (void)tp_degree;
-	return SparkStageCollectiveWidthRows(rows, G4S_FUSED, G4S_H); }
-
-#if defined(GEMMA4_31B_LINEAR_CODEC)
-enum { G4S_LC = GEMMA4_31B_LINEAR_CODEC };
-#else
-enum { G4S_LC = SPARK_WEIGHT_CODEC_BF16 };
-#endif
-
-static const SparkStageServingModel Gemma4_31bStageServing =
-{
-	.adapter_id = GEMMA4_31B_ADAPTER_ID, .model_id = G4S_MODEL_ID, .model_revision = GEMMA4_31B_ADAPTER_ID,
-	.program = G4S_PROGRAM, .contract_sha256 = GEMMA4_31B_CONTRACT_SHA256, .module_tag = GEMMA4_31B_MODULE_TAG,
-	.runner_model = SparkGemma4_31bStageModel, .tp_degree = GEMMA4_31B_TP_DEGREE, .layer_count = G4S_L,
-		.hidden = G4S_H,
-	.linear_weight_codec = G4S_LC, .expert_weight_codec = G4S_LC, .max_rows = 2048u,
-	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
-		.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = GEMMA4_31B_TP_DEGREE, .cache_block_token_count = SPARK_GEMMA4_31B_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 16384u, .kv_layout = Gemma31bKvLayout,
-		.collective_sequences = Gemma31bCollectiveSeqs,
-};
-
-SPARK_STAGE_SERVING_EXPORT(Gemma4_31bStageServing)

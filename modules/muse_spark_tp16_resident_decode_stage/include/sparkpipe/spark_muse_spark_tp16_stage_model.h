@@ -1,11 +1,6 @@
-#ifndef SPARKPIPE_SPARK_MUSE_SPARK_TP16_STAGE_MODEL_H
-#define SPARKPIPE_SPARK_MUSE_SPARK_TP16_STAGE_MODEL_H
+#pragma once
 
 #include "sparkpipe/spark_stage_runner_model.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 #ifndef MUSE_SPARK_TP_DEGREE
 #error "MUSE_SPARK_TP_DEGREE must name the rank count of this build"
@@ -32,12 +27,6 @@ extern "C" {
     SPARK_MUSE_SPARK_TP16_STAGE_EXPERTS / SPARK_MUSE_SPARK_TP16_STAGE_TP_DEGREE)
 #define SPARK_MUSE_SPARK_TP16_STAGE_TOP_K 8u
 #define SPARK_MUSE_SPARK_TP16_STAGE_SLOT_BYTES (SPARK_MUSE_SPARK_TP16_STAGE_LOCAL_KV_HEADS * \
-    SPARK_MUSE_SPARK_TP16_STAGE_HEAD_DIM * 2u * 2u)
+    SPARK_MUSE_SPARK_TP16_STAGE_HEAD_DIM * 4u)
 
 const SparkStageRunnerModelInterface *SparkMuseSparkTp16StageModel(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
