@@ -12,10 +12,10 @@ extern "C" {
 
 #define SPARK_KV_SNAPSHOT_ABI_VERSION 8u
 #define SPARK_KV_SNAPSHOT_FORMAT_VERSION 2u
-#define SPARK_KV_SNAPSHOT_MAGIC UINT64_C(0x31504e534b565053)
+#define SPARK_KV_SNAPSHOT_MAGIC 0x31504e534b565053ULL
 #define SPARK_KV_SNAPSHOT_MAX_SEGMENTS 4u
 #define SPARK_KV_SNAPSHOT_PATH_BYTES 1024u
-#define SPARK_KV_SNAPSHOT_ALIGNMENT UINT64_C(4096)
+#define SPARK_KV_SNAPSHOT_ALIGNMENT 4096ULL
 #define SPARK_KV_SNAPSHOT_SUFFIX ".kvs"
 #define SPARK_KV_SNAPSHOT_STATE_SUFFIX ".kvst"
 #define SPARK_KV_SNAPSHOT_FILE_PAGES 0u
@@ -25,11 +25,11 @@ extern "C" {
 #define SPARK_KV_SNAPSHOT_SHARD_COUNT 256u
 #define SPARK_KV_SNAPSHOT_FAILED_KEY_CAPACITY 1024u
 #define SPARK_KV_SNAPSHOT_SCAN_THREADS 8u
-#define SPARK_KV_SNAPSHOT_USE_STAMP_SECONDS UINT64_C(60)
-#define SPARK_KV_DETACHED_POOL_SECONDS UINT64_C(3600)
+#define SPARK_KV_SNAPSHOT_USE_STAMP_SECONDS 60ULL
+#define SPARK_KV_DETACHED_POOL_SECONDS 3600ULL
 #define SPARK_KV_PURGE_SECONDS 60u
 #define SPARK_KV_PURGE_DEPTH_MAX 16u
-#define SPARK_KV_SNAPSHOT_OPEN_WAIT_NS UINT64_C(30000000000)
+#define SPARK_KV_SNAPSHOT_OPEN_WAIT_NS 30000000000ULL
 
 typedef struct SparkKvSnapshotPurgeResult {
 	uint64_t deleted_files;
@@ -146,7 +146,7 @@ typedef struct SparkKvSnapshotSegmentRead {
 } SparkKvSnapshotSegmentRead;
 
 #define SPARK_KV_SNAPSHOT_STORE_BYTES ((uint32_t)sizeof(SparkKvSnapshotStore))
-#define SPARK_KV_SNAPSHOT_FAILURE_RETRY_NS UINT64_C(10000000000)
+#define SPARK_KV_SNAPSHOT_FAILURE_RETRY_NS 10000000000ULL
 
 SparkStatus SparkKvSnapshotStoreOpen(
     SparkKvSnapshotStore *store,
@@ -157,15 +157,15 @@ void SparkKvSnapshotStoreClose(SparkKvSnapshotStore *store);
 SparkStatus SparkKvSnapshotStoreSample(SparkKvSnapshotStore *store, SparkKvSnapshotStore *sample);
 SparkStatus SparkKvSnapshotPrune(
     SparkKvSnapshotStore *store,
-    const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES]);
+    const uint8_t *layout_sha256);
 SparkStatus SparkKvSnapshotCountLayout(
     SparkKvSnapshotStore *store,
-    const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES],
+    const uint8_t *layout_sha256,
     uint64_t *matching_files,
     uint64_t *foreign_files);
 SparkStatus SparkKvSnapshotBinaryDigest(
     const void *symbol,
-    uint8_t digest[SPARK_SHA256_DIGEST_BYTES],
+    uint8_t *digest,
     char *path,
     uint32_t path_capacity);
 SparkStatus SparkKvSnapshotPath(
@@ -223,12 +223,10 @@ uint32_t SparkKvIsShardName(const char *name);
 #define SparkKvSnapshotTakeFailedWrites SparkKvTakeFailed
 #define SparkKvSnapshotWriteBegin(st_p, k_p, par_p, kd_p, by_p, sc_v, us_v, tk_p) \
     SparkKvWriteBegin((st_p), &(const SparkKvSnapshotWritePlan){ \
-        .key = (k_p), .parent = (par_p), .kinds = (kd_p), .bytes = (by_p), \
-        .segment_count = (sc_v), .reserved0 = 0u, .used_seconds = (us_v)}, (tk_p))
+        (k_p), (par_p), (kd_p), (by_p), (sc_v), 0u, (us_v)}, (tk_p))
 #define SparkKvSnapshotReadSegment(st_p, k_p, idx_v, kd_v, dt_p, cap_v, out_p) \
     SparkKvReadSegment((st_p), (k_p), &(const SparkKvSnapshotSegmentRead){ \
-        .segment_index = (idx_v), .kind = (kd_v), .data = (dt_p), \
-        .capacity = (cap_v), .bytes_out = (out_p)})
+        (idx_v), (kd_v), (dt_p), (cap_v), (out_p)})
 SparkStatus SparkKvSnapshotPurgeDirectory(
     SparkKvLedger *ledger,
     const char *directory,

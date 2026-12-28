@@ -2,38 +2,30 @@
 
 #include "kv_snapshot_types.h"
 
-#if defined(__linux__)
-#include <sys/statvfs.h>
-#endif
-
 #define KVSNAP_DIGEST_SLOTS 8u
 #define KVSNAP_DIGEST_WORDS 139u
 
 typedef struct KvSnapStoreArgs {
-	const SparkKvSnapshotKey *key;
-	const SparkKvSnapshotKey *parent;
+	const SparkKvSnapshotKey *key, *parent;
 	const SparkKvSnapshotSegment *segments;
-	uint32_t segment_count;
-	uint32_t reserved0;
+	uint32_t segment_count, reserved0;
 	uint64_t used_seconds;
 } KvSnapStoreArgs;
 
 typedef struct KvSnapScanWork {
 	SparkKvSnapshotStore *store;
-	uint64_t removed_temporary;
-	uint64_t removed_misplaced;
+	uint64_t removed_temporary, removed_misplaced;
 	uint32_t first;
 	SparkStatus status;
 } KvSnapScanWork;
 
+typedef struct KvSnapStatKey {
+	uint64_t device, inode, size;
+	int64_t msec, mnsec, csec, cnsec;
+} KvSnapStatKey;
+
 typedef struct KvSnapDigestEntry {
-	uint64_t device;
-	uint64_t inode;
-	uint64_t size;
-	int64_t mtime_sec;
-	int64_t mtime_nsec;
-	int64_t ctime_sec;
-	int64_t ctime_nsec;
+	KvSnapStatKey key;
 	uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
 } KvSnapDigestEntry;
@@ -44,8 +36,7 @@ typedef union KvSnapDigestPack {
 } KvSnapDigestPack;
 
 typedef struct KvSnapDigestSlot {
-	uint32_t seq;
-	uint32_t pad;
+	uint32_t seq, pad;
 	uint64_t words[KVSNAP_DIGEST_WORDS];
 } KvSnapDigestSlot;
 
@@ -54,688 +45,465 @@ _Static_assert(
     "KvSnapDigestEntry word size mismatch");
 
 static KvSnapDigestSlot g_kvsnap_digest_slots[KVSNAP_DIGEST_SLOTS];
-static uint32_t g_kvsnap_digest_next;
-static uint32_t g_kvsnap_digest_busy;
+static uint32_t g_kvsnap_digest_next, g_kvsnap_digest_busy;
 
 static SparkStatus kvsnap_entry_path(
-    const SparkKvSnapshotStore *store,
-    const SparkKvSnapshotIndexEntry *entry,
+    const SparkKvSnapshotStore *s,
+    const SparkKvSnapshotIndexEntry *e,
     char *path,
-    uint32_t path_capacity)
+    uint32_t cap)
 {
-	SparkKvSnapshotKey parent;
-	kvsnap_entry_parent(entry, &parent);
-	return SparkKvSnapshotPath(store, &entry->key, &parent, path, path_capacity);
+	SparkKvSnapshotKey p;
+	kvsnap_entry_parent(e, &p);
+	return SparkKvSnapshotPath(s, &e->key, &p, path, cap);
 }
 
-static void kvsnap_stamp_file(const char *path, uint64_t used_seconds)
+static void kvsnap_stamp_file(const char *path, uint64_t sec)
 {
-	struct timespec stamps[2];
-	stamps[0].tv_sec = (time_t)used_seconds;
-	stamps[1].tv_sec = (time_t)used_seconds;
-	stamps[0].tv_nsec = 0;
-	stamps[1].tv_nsec = 0;
-	(void)utimensat(AT_FDCWD, path, stamps, 0);
+	struct timespec ts[2] = {{(time_t)sec, 0}, {(time_t)sec, 0}};
+	utimensat(AT_FDCWD, path, ts, 0);
 }
 
-static void kvsnap_stamp_locked(
-    SparkKvSnapshotStore *store,
-    uint32_t index,
-    uint64_t used_seconds)
+static void kvsnap_stamp_locked(SparkKvSnapshotStore *s, uint32_t idx, uint64_t sec)
 {
-	SparkKvSnapshotIndexEntry *entry = &kvsnap_rt(store)->entries[index];
+	SparkKvSnapshotIndexEntry *e = &kvsnap_rt(s)->entries[idx];
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-	if (used_seconds < entry->used_seconds + SPARK_KV_SNAPSHOT_USE_STAMP_SECONDS) {
+	if (sec < e->used_seconds + SPARK_KV_SNAPSHOT_USE_STAMP_SECONDS)
 		return;
-	}
-	entry->used_seconds = used_seconds;
-	if (kvsnap_entry_path(store, entry, path, sizeof(path)) == SPARK_STATUS_OK) {
-		kvsnap_stamp_file(path, used_seconds);
-	}
+	e->used_seconds = sec;
+	if (kvsnap_entry_path(s, e, path, sizeof(path)) == SPARK_STATUS_OK)
+		kvsnap_stamp_file(path, sec);
 }
 
-static void kvsnap_idx_touch(
-    SparkKvSnapshotStore *store,
-    const SparkKvSnapshotKey *key,
-    uint64_t used_seconds)
+static void kvsnap_idx_touch(SparkKvSnapshotStore *s, const SparkKvSnapshotKey *k, uint64_t sec)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	uint32_t index = kvsnap_idx_find(runtime, key);
-	if (index == SPARK_KV_SNAPSHOT_NO_ENTRY) {
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	uint32_t idx = kvsnap_idx_find(rt, k);
+	if (idx == SPARK_KV_SNAPSHOT_NO_ENTRY)
 		return;
-	}
-	kvsnap_stamp_locked(store, index, used_seconds);
-	runtime->recency++;
-	runtime->entries[index].recency = runtime->recency;
-	if (runtime->entries[index].in_lru != 0u && kvsnap_is_orphan(&runtime->entries[index]) == 0u) {
-		kvsnap_lru_push(runtime, index, 0u);
-	}
+	kvsnap_stamp_locked(s, idx, sec);
+	rt->entries[idx].recency = ++rt->recency;
+	if (rt->entries[idx].in_lru && !kvsnap_is_orphan(&rt->entries[idx]))
+		kvsnap_lru_push(rt, idx, 0u);
 }
 
-static void kvsnap_unlink_locked(SparkKvSnapshotStore *store, uint32_t index)
+static void kvsnap_unlink_locked(SparkKvSnapshotStore *s, uint32_t idx)
 {
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-	if (kvsnap_entry_path(store, &kvsnap_rt(store)->entries[index], path, sizeof(path)) ==
-	    SPARK_STATUS_OK) {
-		(void)unlink(path);
-	}
-	kvsnap_idx_remove(store, index);
+	if (kvsnap_entry_path(s, &kvsnap_rt(s)->entries[idx], path, sizeof(path)) == SPARK_STATUS_OK)
+		unlink(path);
+	kvsnap_idx_remove(s, idx);
 }
 
-static uint64_t kvsnap_oldest_locked(SparkKvSnapshotStore *store)
+static uint64_t kvsnap_oldest_locked(SparkKvSnapshotStore *s)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	uint32_t victim = runtime->lru_head;
-	while (victim != SPARK_KV_SNAPSHOT_NO_ENTRY && runtime->entries[victim].pins != 0u) {
-		victim = runtime->entries[victim].lru_next;
-	}
-	return victim == SPARK_KV_SNAPSHOT_NO_ENTRY
-		? SPARK_KV_LEDGER_NO_OLDEST : runtime->entries[victim].used_seconds;
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	uint32_t v = rt->lru_head;
+	while (v != SPARK_KV_SNAPSHOT_NO_ENTRY && rt->entries[v].pins)
+		v = rt->entries[v].lru_next;
+	return v == SPARK_KV_SNAPSHOT_NO_ENTRY ? SPARK_KV_LEDGER_NO_OLDEST : rt->entries[v].used_seconds;
 }
 
-static uint64_t kvsnap_evict_locked(SparkKvSnapshotStore *store, uint64_t older_than_seconds)
+static uint64_t kvsnap_evict_locked(SparkKvSnapshotStore *s, uint64_t older_than)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	uint32_t v = rt->lru_head;
 	uint64_t bytes;
-	uint32_t victim = runtime->lru_head;
-	while (victim != SPARK_KV_SNAPSHOT_NO_ENTRY && runtime->entries[victim].pins != 0u) {
-		victim = runtime->entries[victim].lru_next;
-	}
-	if (victim == SPARK_KV_SNAPSHOT_NO_ENTRY ||
-	    runtime->entries[victim].used_seconds > older_than_seconds) {
+	while (v != SPARK_KV_SNAPSHOT_NO_ENTRY && rt->entries[v].pins)
+		v = rt->entries[v].lru_next;
+	if (v == SPARK_KV_SNAPSHOT_NO_ENTRY || rt->entries[v].used_seconds > older_than)
 		return 0u;
-	}
-	bytes = runtime->entries[victim].bytes;
-	store->eviction_count++;
-	store->evicted_bytes += bytes;
-	kvsnap_unlink_locked(store, victim);
+	bytes = rt->entries[v].bytes;
+	s->eviction_count++;
+	s->evicted_bytes += bytes;
+	kvsnap_unlink_locked(s, v);
 	return bytes;
 }
 
-static void kvsnap_publish_locked(SparkKvSnapshotStore *store)
+static void kvsnap_publish_locked(SparkKvSnapshotStore *s)
 {
-	SparkKvLedgerPublish(
-	    store->ledger, store->ledger_slot, store->used_bytes, kvsnap_oldest_locked(store));
+	SparkKvLedgerPublish(s->ledger, s->ledger_slot, s->used_bytes, kvsnap_oldest_locked(s));
 }
 
-static uint64_t kvsnap_own_bytes(void *context)
+static uint64_t kvsnap_ledger_cb(void *ctx, uint64_t arg, uint32_t op)
 {
-	SparkKvSnapshotStore *store = (SparkKvSnapshotStore *)context;
-	uint64_t bytes;
-	pthread_mutex_lock(&kvsnap_rt(store)->mutex);
-	bytes = store->used_bytes;
-	pthread_mutex_unlock(&kvsnap_rt(store)->mutex);
-	return bytes;
+	SparkKvSnapshotStore *s = ctx;
+	pthread_mutex_t *m = &kvsnap_rt(s)->mutex;
+	uint64_t r;
+	pthread_mutex_lock(m);
+	r = !op ? s->used_bytes : (op == 1u ? kvsnap_oldest_locked(s) : kvsnap_evict_locked(s, arg));
+	pthread_mutex_unlock(m);
+	return r;
 }
 
-static uint64_t kvsnap_own_oldest(void *context)
-{
-	SparkKvSnapshotStore *store = (SparkKvSnapshotStore *)context;
-	uint64_t oldest;
-	pthread_mutex_lock(&kvsnap_rt(store)->mutex);
-	oldest = kvsnap_oldest_locked(store);
-	pthread_mutex_unlock(&kvsnap_rt(store)->mutex);
-	return oldest;
-}
+static uint64_t kvsnap_own_bytes(void *ctx) { return kvsnap_ledger_cb(ctx, 0u, 0u); }
+static uint64_t kvsnap_own_oldest(void *ctx) { return kvsnap_ledger_cb(ctx, 0u, 1u); }
+static uint64_t kvsnap_evict_own(void *ctx, uint64_t t) { return kvsnap_ledger_cb(ctx, t, 2u); }
 
-static uint64_t kvsnap_evict_own(void *context, uint64_t older_than_seconds)
+static SparkStatus kvsnap_quota_room(SparkKvSnapshotStore *s, uint64_t incoming, uint64_t wait_ns)
 {
-	SparkKvSnapshotStore *store = (SparkKvSnapshotStore *)context;
-	uint64_t bytes;
-	pthread_mutex_lock(&kvsnap_rt(store)->mutex);
-	bytes = kvsnap_evict_locked(store, older_than_seconds);
-	pthread_mutex_unlock(&kvsnap_rt(store)->mutex);
-	return bytes;
-}
-
-static SparkStatus kvsnap_quota_room(
-    SparkKvSnapshotStore *store,
-    uint64_t incoming_bytes,
-    uint64_t wait_ns)
-{
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	SparkKvLedgerUsage usage;
-	SparkStatus status = SparkKvLedgerMakeRoom(
-	    store->ledger, store->ledger_slot, incoming_bytes, wait_ns,
-	    kvsnap_evict_own, store, kvsnap_own_bytes, kvsnap_own_oldest);
-	if (status != SPARK_STATUS_CAPACITY_EXCEEDED) {
-		SPARK_RETURN(status);
+	SparkStatus st = SparkKvLedgerMakeRoom(
+	    s->ledger, s->ledger_slot, incoming, wait_ns,
+	    kvsnap_evict_own, s, kvsnap_own_bytes, kvsnap_own_oldest);
+	if (st == SPARK_STATUS_CAPACITY_EXCEEDED) {
+		pthread_mutex_lock(&kvsnap_rt(s)->mutex);
+		s->quota_refusal_count++;
+		pthread_mutex_unlock(&kvsnap_rt(s)->mutex);
 	}
-	pthread_mutex_lock(&runtime->mutex);
-	store->quota_refusal_count++;
-	if ((store->quota_refusal_count & (store->quota_refusal_count - 1u)) == 0u &&
-	    SparkKvLedgerSample(store->ledger, &usage) == SPARK_STATUS_OK) {
-		fprintf(
-		    stderr,
-		    "kv snapshot store %s refused a %" PRIu64 "-byte file for the node KV quota: "
-		    "%" PRIu64 " of %" PRIu64 " bytes used (snapshots %" PRIu64 " in %" PRIu32 " stores, "
-		    "backing %" PRIu64 " in %" PRIu32 "), and the store holding the oldest files freed "
-		    "nothing in %" PRIu64 " ms (refusal %" PRIu64 ")\n",
-		    store->directory, incoming_bytes, usage.used_bytes, usage.quota_bytes,
-		    usage.snapshot_bytes, usage.snapshot_slots, usage.backing_bytes,
-		    usage.backing_slots, wait_ns / UINT64_C(1000000), store->quota_refusal_count);
-	}
-	pthread_mutex_unlock(&runtime->mutex);
-	return SPARK_STATUS_CAPACITY_EXCEEDED;
+	SPARK_RETURN(st);
 }
 
-static void kvsnap_honor_locked(SparkKvSnapshotStore *store)
+static void kvsnap_honor_locked(SparkKvSnapshotStore *s)
 {
-	uint64_t others = SPARK_KV_LEDGER_NO_OLDEST;
-	uint64_t request = SparkKvLedgerTakeRequest(store->ledger, store->ledger_slot, &others);
-	uint64_t freed = 0u;
-	while (freed < request) {
-		uint64_t bytes = kvsnap_evict_locked(store, others);
-		if (bytes == 0u) {
+	uint64_t others = SPARK_KV_LEDGER_NO_OLDEST, freed = 0u, b;
+	uint64_t req = SparkKvLedgerTakeRequest(s->ledger, s->ledger_slot, &others);
+	while (freed < req) {
+		b = kvsnap_evict_locked(s, others);
+		if (!b)
 			break;
-		}
-		freed += bytes;
+		freed += b;
 	}
-	store->quota_honored_bytes += freed;
-	if (request != 0u) {
-		fprintf(
-		    stderr,
-		    "kv snapshot store %s freed %" PRIu64 " of the %" PRIu64
-		    " bytes the node KV quota asked of its oldest files\n",
-		    store->directory, freed, request);
-	}
-	kvsnap_publish_locked(store);
+	s->quota_honored_bytes += freed;
+	kvsnap_publish_locked(s);
 }
 
-static uint64_t kvsnap_quota_bytes(const SparkKvSnapshotStore *store)
+static SparkStatus kvsnap_xfer_err(ssize_t done, uint32_t is_write)
 {
-	return store->ledger->file->quota_bytes;
-}
-
-static SparkStatus kvsnap_xfer_err(ssize_t done, int32_t err, uint32_t is_write)
-{
-	if (is_write != 0u && done < 0 && err == ENOSPC) {
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	if (is_write == 0u && done == 0) {
+	if (!is_write && !done)
 		return SPARK_STATUS_HASH_MISMATCH;
-	}
-	SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	SPARK_FAIL((is_write && errno == ENOSPC) ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR);
 }
 
 static SparkStatus kvsnap_xfer_exact(
-    int32_t descriptor,
-    void *data,
+    int32_t fd,
+    const void *data,
     uint64_t bytes,
-    uint64_t offset,
+    uint64_t off,
     uint32_t is_write)
 {
-	uint8_t *cursor = (uint8_t *)data;
-	while (bytes != 0u) {
-		size_t chunk = (size_t)SparkMinU64(bytes, UINT64_C(1) << 30u);
+	uint8_t *cur = (uint8_t *)(uintptr_t)data;
+	while (bytes) {
+		size_t chunk = (size_t)SparkMinU64(bytes, 0x40000000ULL);
 		ssize_t done;
-		if (offset > (uint64_t)INT64_MAX - (uint64_t)chunk) {
+		if (off > (uint64_t)INT64_MAX - chunk)
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		}
-		done = is_write != 0u
-			? pwrite(descriptor, cursor, chunk, (off_t)offset)
-			: pread(descriptor, cursor, chunk, (off_t)offset);
-		if (done < 0 && errno == EINTR) {
+		done = is_write ? pwrite(fd, cur, chunk, (off_t)off) : pread(fd, cur, chunk, (off_t)off);
+		if (done < 0 && errno == EINTR)
 			continue;
-		}
-		if (done <= 0) {
-			return kvsnap_xfer_err(done, errno, is_write);
-		}
-		cursor += (uint64_t)done;
-		offset += (uint64_t)done;
+		if (done <= 0)
+			return kvsnap_xfer_err(done, is_write);
+		cur += done;
+		off += (uint64_t)done;
 		bytes -= (uint64_t)done;
 	}
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus kvsnap_write_exact(
-    int32_t descriptor,
-    const void *data,
-    uint64_t bytes,
-    uint64_t offset)
+static SparkStatus kvsnap_file_bytes(const uint64_t *bytes, uint32_t count, uint64_t *out)
 {
-	return kvsnap_xfer_exact(descriptor, (void *)(uintptr_t)data, bytes, offset, 1u);
-}
-
-static SparkStatus kvsnap_read_exact(
-    int32_t descriptor,
-    void *data,
-    uint64_t bytes,
-    uint64_t offset)
-{
-	return kvsnap_xfer_exact(descriptor, data, bytes, offset, 0u);
-}
-
-static SparkStatus kvsnap_file_bytes(
-    const uint64_t *bytes,
-    uint32_t segment_count,
-    uint64_t *file_bytes)
-{
-	const uint64_t limit = (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT;
-	uint64_t cursor = kvsnap_align(sizeof(SparkKvSnapshotFileHeader));
-	uint32_t index;
-	for (index = 0u; index < segment_count; index++) {
-		if (cursor > limit || bytes[index] > limit - cursor) {
+	const uint64_t lim = (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT;
+	uint64_t cur = kvsnap_align(sizeof(SparkKvSnapshotFileHeader));
+	uint32_t i;
+	for (i = 0u; i < count; i++) {
+		if (cur > lim || bytes[i] > lim - cur)
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		}
-		cursor = kvsnap_align(cursor + bytes[index]);
+		cur = kvsnap_align(cur + bytes[i]);
 	}
-	*file_bytes = cursor;
+	*out = cur;
 	return SPARK_STATUS_OK;
 }
 
 static SparkStatus kvsnap_build_header(
     const SparkKvSnapshotKey *key,
     const SparkKvSnapshotKey *parent,
-    const SparkKvSnapshotSegment *segments,
-    uint32_t segment_count,
-    SparkKvSnapshotFileHeader *header)
+    const SparkKvSnapshotSegment *segs,
+    uint32_t count,
+    SparkKvSnapshotFileHeader *hdr)
 {
-	uint64_t cursor;
-	uint32_t index;
-	memset(header, 0, sizeof(*header));
-	header->magic = SPARK_KV_SNAPSHOT_MAGIC;
-	header->format_version = SPARK_KV_SNAPSHOT_FORMAT_VERSION;
-	header->header_bytes = sizeof(*header);
-	header->key = *key;
-	if (kvsnap_has_parent(key, parent) != 0u) {
-		header->parent = *parent;
-	}
-	header->segment_count = segment_count;
-	const uint64_t limit = (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT;
-	cursor = kvsnap_align(sizeof(*header));
-	for (index = 0u; index < segment_count; index++) {
-		const SparkKvSnapshotSegment *seg = &segments[index];
-		if (seg->kind == 0u || seg->reserved0 != 0u) {
+	const uint64_t lim = (uint64_t)INT64_MAX - SPARK_KV_SNAPSHOT_ALIGNMENT;
+	uint64_t cur = kvsnap_align(sizeof(*hdr));
+	uint32_t i;
+	memset(hdr, 0, sizeof(*hdr));
+	hdr->magic = SPARK_KV_SNAPSHOT_MAGIC;
+	hdr->format_version = SPARK_KV_SNAPSHOT_FORMAT_VERSION;
+	hdr->header_bytes = sizeof(*hdr);
+	hdr->key = *key;
+	if (kvsnap_has_parent(key, parent))
+		hdr->parent = *parent;
+	hdr->segment_count = count;
+	for (i = 0u; i < count; i++) {
+		const SparkKvSnapshotSegment *sg = &segs[i];
+		SparkKvSnapshotFileSegment *hs = &hdr->segments[i];
+		if (!sg->kind || sg->reserved0 || (sg->bytes && !sg->data))
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		}
-		if (cursor > limit || seg->bytes > limit - cursor) {
+		if (cur > lim || sg->bytes > lim - cur)
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		}
-		if (seg->bytes != 0u && seg->data == 0) {
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		}
-		header->segments[index].kind = seg->kind;
-		header->segments[index].offset = cursor;
-		header->segments[index].bytes = seg->bytes;
-		kvsnap_buf_digest(seg->data, seg->bytes, header->segments[index].sha256);
-		cursor = kvsnap_align(cursor + seg->bytes);
+		hs->kind = sg->kind;
+		hs->offset = cur;
+		hs->bytes = sg->bytes;
+		kvsnap_buf_digest(sg->data, sg->bytes, hs->sha256);
+		cur = kvsnap_align(cur + sg->bytes);
 	}
-	header->file_bytes = cursor;
-	kvsnap_hdr_digest(header, header->header_sha256);
-	return SPARK_STATUS_OK;
-}
-
-static SparkStatus kvsnap_write_payload(
-    int32_t descriptor,
-    const SparkKvSnapshotFileHeader *header,
-    const SparkKvSnapshotSegment *segments,
-    uint32_t segment_count,
-    const char **step_out)
-{
-	SparkStatus status = SPARK_STATUS_OK;
-	uint32_t index;
-	for (index = 0u; status == SPARK_STATUS_OK && index < segment_count; index++) {
-		status = kvsnap_write_exact(
-		    descriptor, segments[index].data,
-		    segments[index].bytes, header->segments[index].offset);
-	}
-	if (status == SPARK_STATUS_OK) {
-		status = kvsnap_write_exact(descriptor, header, sizeof(*header), 0u);
-	}
-	if (status != SPARK_STATUS_OK) {
-		*step_out = "write";
-		return status;
-	}
-	if (ftruncate(descriptor, (off_t)header->file_bytes) != 0) {
-		*step_out = "truncate";
-		return errno == ENOSPC ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR;
-	}
+	hdr->file_bytes = cur;
+	kvsnap_buf_digest(hdr, offsetof(SparkKvSnapshotFileHeader, header_sha256), hdr->header_sha256);
 	return SPARK_STATUS_OK;
 }
 
 static SparkStatus kvsnap_write_file(
-    SparkKvSnapshotStore *store,
+    SparkKvSnapshotStore *s,
     const char *path,
-    const SparkKvSnapshotFileHeader *header,
-    const SparkKvSnapshotSegment *segments,
-    uint32_t segment_count)
+    const SparkKvSnapshotFileHeader *hdr,
+    const SparkKvSnapshotSegment *segs,
+    uint32_t count)
 {
-	char temporary[SPARK_KV_SNAPSHOT_PATH_BYTES];
-	const char *step = 0;
-	SparkStatus status;
-	uint64_t seq = __atomic_add_fetch(&kvsnap_rt(store)->sequence, 1u, __ATOMIC_RELAXED);
-	int32_t written = snprintf(
-	    temporary, sizeof(temporary), "%s/%02" PRIx32 "/%s%" PRId64 "-%" PRIu64,
-	    store->directory, (uint32_t)header->key.identity_sha256[0],
+	char tmp[SPARK_KV_SNAPSHOT_PATH_BYTES];
+	uint64_t seq = __atomic_add_fetch(&kvsnap_rt(s)->sequence, 1u, __ATOMIC_RELAXED);
+	int32_t n = snprintf(tmp, sizeof(tmp), "%s/%02" PRIx32 "/%s%" PRId64 "-%" PRIu64,
+	    s->directory, (uint32_t)hdr->key.identity_sha256[0],
 	    SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX, (int64_t)getpid(), seq);
-	int32_t descriptor;
-	int32_t failure = 0;
-	if (written < 0 || (size_t)written >= sizeof(temporary)) {
+	int32_t fd;
+	uint32_t i;
+	SparkStatus st = SPARK_STATUS_OK;
+	if (n < 0 || (size_t)n >= sizeof(tmp))
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-	if (descriptor < 0) {
-		failure = errno;
-		fprintf(stderr, "KV-SNAPSHOT write %s failed at open errno=%" PRId32 " (%s)\n",
-		    temporary, failure, strerror(failure));
-		SPARK_FAIL(failure == ENOSPC ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR);
-	}
-	status = kvsnap_write_payload(descriptor, header, segments, segment_count, &step);
-	if (status != SPARK_STATUS_OK) {
-		failure = errno;
-	}
-	if (close(descriptor) != 0 && status == SPARK_STATUS_OK) {
-		failure = errno;
-		status = SPARK_STATUS_IO_ERROR;
-		step = "close";
-	}
-	if (status == SPARK_STATUS_OK && rename(temporary, path) != 0) {
-		failure = errno;
-		status = SPARK_STATUS_IO_ERROR;
-		step = "rename";
-	}
-	if (status != SPARK_STATUS_OK) {
-		fprintf(stderr, "KV-SNAPSHOT write %s failed at %s errno=%" PRId32 " (%s)\n",
-		    path, step != 0 ? step : "io", failure, strerror(failure));
-		(void)unlink(temporary);
-		SPARK_RETURN(status);
-	}
-	return SPARK_STATUS_OK;
+	fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+	if (fd < 0)
+		SPARK_FAIL(errno == ENOSPC ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR);
+	for (i = 0u; st == SPARK_STATUS_OK && i < count; i++)
+		st = kvsnap_xfer_exact(fd, segs[i].data, segs[i].bytes, hdr->segments[i].offset, 1u);
+	if (st == SPARK_STATUS_OK)
+		st = kvsnap_xfer_exact(fd, hdr, sizeof(*hdr), 0u, 1u);
+	if (st == SPARK_STATUS_OK && ftruncate(fd, (off_t)hdr->file_bytes))
+		st = errno == ENOSPC ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR;
+	if (close(fd) && st == SPARK_STATUS_OK)
+		st = SPARK_STATUS_IO_ERROR;
+	if (st == SPARK_STATUS_OK && rename(tmp, path))
+		st = SPARK_STATUS_IO_ERROR;
+	if (st != SPARK_STATUS_OK)
+		unlink(tmp);
+	SPARK_RETURN(st);
 }
 
-static SparkStatus kvsnap_fail_gate(const SparkKvSnapshotStore *store)
+static uint32_t kvsnap_in_backoff(const SparkKvSnapshotStore *s)
 {
-	if (store->failed_status != SPARK_STATUS_OK &&
-	    SparkMonotonicNs() - store->failed_at_ns < store->failure_retry_ns) {
-		return store->failed_status;
-	}
-	return SPARK_STATUS_OK;
+	return s->failed_status != SPARK_STATUS_OK &&
+		SparkMonotonicNs() - s->failed_at_ns < s->failure_retry_ns;
 }
 
-static void kvsnap_pin_locked(
-    SparkKvSnapshotRuntime *runtime,
-    const SparkKvSnapshotKey *key,
-    int32_t delta)
+static void kvsnap_pin_locked(SparkKvSnapshotRuntime *rt, const SparkKvSnapshotKey *k, int32_t delta)
 {
-	uint32_t index = kvsnap_idx_find(runtime, key);
-	if (index != SPARK_KV_SNAPSHOT_NO_ENTRY && (delta > 0 || runtime->entries[index].pins != 0u)) {
-		runtime->entries[index].pins = (uint32_t)((int32_t)runtime->entries[index].pins + delta);
-	}
+	uint32_t idx = kvsnap_idx_find(rt, k);
+	if (idx != SPARK_KV_SNAPSHOT_NO_ENTRY && (delta > 0 || rt->entries[idx].pins))
+		rt->entries[idx].pins = (uint32_t)((int32_t)rt->entries[idx].pins + delta);
 }
 
 static SparkStatus kvsnap_replace_index(
-    SparkKvSnapshotStore *store,
+    SparkKvSnapshotStore *s,
     const KvSnapStoreArgs *args,
     const char *path,
-    uint64_t file_bytes)
+    uint64_t fbytes)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	uint32_t existing = kvsnap_idx_find(runtime, args->key);
-	uint32_t pins = 0u;
-	SparkStatus status;
-	KvSnapInsertSpec spec;
-	if (existing != SPARK_KV_SNAPSHOT_NO_ENTRY) {
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	uint32_t ex = kvsnap_idx_find(rt, args->key), pins = 0u, ins;
+	SparkStatus st;
+	if (ex != SPARK_KV_SNAPSHOT_NO_ENTRY) {
 		char old_path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-		pins = runtime->entries[existing].pins;
-		if (kvsnap_entry_path(store, &runtime->entries[existing], old_path, sizeof(old_path)) ==
-		        SPARK_STATUS_OK &&
-		    strcmp(old_path, path) != 0) {
-			(void)unlink(old_path);
-		}
-		kvsnap_idx_remove(store, existing);
+		pins = rt->entries[ex].pins;
+		if (kvsnap_entry_path(s, &rt->entries[ex], old_path, sizeof(old_path)) == SPARK_STATUS_OK &&
+		    strcmp(old_path, path))
+			unlink(old_path);
+		kvsnap_idx_remove(s, ex);
 	}
-	if (runtime->free_head == SPARK_KV_SNAPSHOT_NO_ENTRY) {
-		uint32_t parented = kvsnap_has_parent(args->key, args->parent);
-		if (parented != 0u) {
-			kvsnap_pin_locked(runtime, args->parent, 1);
-		}
-		(void)kvsnap_evict_locked(store, UINT64_MAX);
-		if (parented != 0u) {
-			kvsnap_pin_locked(runtime, args->parent, -1);
-		}
-		if (runtime->free_head == SPARK_KV_SNAPSHOT_NO_ENTRY) {
-			(void)kvsnap_evict_locked(store, UINT64_MAX);
-		}
+	if (rt->free_head == SPARK_KV_SNAPSHOT_NO_ENTRY) {
+		uint32_t hp = kvsnap_has_parent(args->key, args->parent);
+		if (hp)
+			kvsnap_pin_locked(rt, args->parent, 1);
+		kvsnap_evict_locked(s, UINT64_MAX);
+		if (hp)
+			kvsnap_pin_locked(rt, args->parent, -1);
+		if (rt->free_head == SPARK_KV_SNAPSHOT_NO_ENTRY)
+			kvsnap_evict_locked(s, UINT64_MAX);
 	}
-	runtime->recency++;
-	spec = (KvSnapInsertSpec){
-	    .key = args->key,
-	    .parent = args->parent,
-	    .bytes = file_bytes,
-	    .recency = runtime->recency,
-	    .used_seconds = args->used_seconds,
-	    .link_edges = 1u,
-	};
-	status = kvsnap_idx_insert(store, &spec);
-	if (status != SPARK_STATUS_OK) {
-		(void)unlink(path);
-		return status;
+	KvSnapInsertSpec sp = {args->key, args->parent, fbytes, ++rt->recency, args->used_seconds, 1u};
+	st = kvsnap_idx_insert(s, &sp);
+	if (st != SPARK_STATUS_OK) {
+		unlink(path);
+		return st;
 	}
-	if (pins != 0u) {
-		uint32_t inserted = kvsnap_idx_find(runtime, args->key);
-		if (inserted != SPARK_KV_SNAPSHOT_NO_ENTRY) {
-			runtime->entries[inserted].pins = pins;
-		}
+	if (pins) {
+		ins = kvsnap_idx_find(rt, args->key);
+		if (ins != SPARK_KV_SNAPSHOT_NO_ENTRY)
+			rt->entries[ins].pins = pins;
 	}
 	return SPARK_STATUS_OK;
 }
 
-static void kvsnap_note_outcome(
-    SparkKvSnapshotStore *store,
-    SparkStatus status,
-    uint64_t file_bytes,
-    uint64_t start_ns)
+static void kvsnap_note_outcome(SparkKvSnapshotStore *s, SparkStatus st, uint64_t fbytes, uint64_t t0)
 {
-	if (status == SPARK_STATUS_OK) {
-		store->write_count++;
-		store->write_bytes += file_bytes;
-		store->write_ns += SparkMonotonicNs() - start_ns;
-		if (store->failed_status != SPARK_STATUS_OK) {
-			fprintf(stderr, "kv snapshot store %s writes again after status %" PRIu32 "\n",
-			    store->directory, (uint32_t)store->failed_status);
-			store->failed_status = SPARK_STATUS_OK;
-			store->recovered_count++;
+	if (st == SPARK_STATUS_OK) {
+		s->write_count++;
+		s->write_bytes += fbytes;
+		s->write_ns += SparkMonotonicNs() - t0;
+		if (s->failed_status != SPARK_STATUS_OK) {
+			s->failed_status = SPARK_STATUS_OK;
+			s->recovered_count++;
 		}
 		return;
 	}
-	store->write_failure_count++;
-	if (status == SPARK_STATUS_IO_ERROR || status == SPARK_STATUS_CAPACITY_EXCEEDED) {
-		store->failed_status = status;
-		store->failed_at_ns = SparkMonotonicNs();
-		fprintf(
-		    stderr,
-		    "kv snapshot store %s write failed status=%" PRIu32
-		    "; writes are refused for %" PRIu64 " ms, then one probes the store\n",
-		    store->directory, (uint32_t)status,
-		    store->failure_retry_ns / UINT64_C(1000000));
+	s->write_failure_count++;
+	if (st == SPARK_STATUS_IO_ERROR || st == SPARK_STATUS_CAPACITY_EXCEEDED) {
+		s->failed_status = st;
+		s->failed_at_ns = SparkMonotonicNs();
 	}
 }
 
 static SparkStatus kvsnap_reserve_write(
-    SparkKvSnapshotStore *store,
+    SparkKvSnapshotStore *s,
     const KvSnapStoreArgs *args,
-    uint32_t parented,
-    uint64_t file_bytes)
+    uint32_t hp,
+    uint64_t fbytes)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	SparkStatus status;
-	pthread_mutex_lock(&runtime->mutex);
-	if (parented != 0u) {
-		uint32_t p_idx;
-		kvsnap_pin_locked(runtime, args->parent, 1);
-		p_idx = kvsnap_idx_find(runtime, args->parent);
-		if (p_idx != SPARK_KV_SNAPSHOT_NO_ENTRY) {
-			kvsnap_stamp_locked(store, p_idx, args->used_seconds);
-		}
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	SparkStatus st;
+	uint32_t pi;
+	pthread_mutex_lock(&rt->mutex);
+	if (hp) {
+		kvsnap_pin_locked(rt, args->parent, 1);
+		pi = kvsnap_idx_find(rt, args->parent);
+		if (pi != SPARK_KV_SNAPSHOT_NO_ENTRY)
+			kvsnap_stamp_locked(s, pi, args->used_seconds);
 	}
-	pthread_mutex_unlock(&runtime->mutex);
-	pthread_mutex_lock(&runtime->quota_mutex);
-	status = kvsnap_quota_room(store, file_bytes, SPARK_KV_LEDGER_WAIT_NS);
-	pthread_mutex_lock(&runtime->mutex);
-	if (status == SPARK_STATUS_OK) {
-		store->used_bytes += file_bytes;
+	pthread_mutex_unlock(&rt->mutex);
+	pthread_mutex_lock(&rt->quota_mutex);
+	st = kvsnap_quota_room(s, fbytes, SPARK_KV_LEDGER_WAIT_NS);
+	pthread_mutex_lock(&rt->mutex);
+	if (st == SPARK_STATUS_OK) {
+		s->used_bytes += fbytes;
 	} else {
-		if (parented != 0u) {
-			kvsnap_pin_locked(runtime, args->parent, -1);
-		}
-		kvsnap_publish_locked(store);
+		if (hp)
+			kvsnap_pin_locked(rt, args->parent, -1);
+		kvsnap_publish_locked(s);
 	}
-	pthread_mutex_unlock(&runtime->mutex);
-	pthread_mutex_unlock(&runtime->quota_mutex);
-	return status;
+	pthread_mutex_unlock(&rt->mutex);
+	pthread_mutex_unlock(&rt->quota_mutex);
+	return st;
 }
 
-static SparkStatus kvsnap_store_file(SparkKvSnapshotStore *store, const KvSnapStoreArgs *args)
+static SparkStatus kvsnap_store_file(SparkKvSnapshotStore *s, const KvSnapStoreArgs *args)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	SparkKvSnapshotFileHeader header;
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	SparkKvSnapshotFileHeader hdr;
 	char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-	uint64_t start_ns = SparkMonotonicNs();
-	uint32_t parented = kvsnap_has_parent(args->key, args->parent);
-	SparkStatus status = SparkKvSnapshotPath(store, args->key, args->parent, path, sizeof(path));
-	if (status == SPARK_STATUS_OK) {
-		status = kvsnap_build_header(
-		    args->key, args->parent, args->segments, args->segment_count, &header);
-	}
-	if (status != SPARK_STATUS_OK) {
-		SPARK_RETURN(status);
-	}
-	status = kvsnap_reserve_write(store, args, parented, header.file_bytes);
-	if (status != SPARK_STATUS_OK) {
-		SPARK_RETURN(status);
-	}
-	status = kvsnap_write_file(store, path, &header, args->segments, args->segment_count);
-	if (status == SPARK_STATUS_OK &&
-	    args->used_seconds + SPARK_KV_SNAPSHOT_USE_STAMP_SECONDS <= kvsnap_wall_sec()) {
+	uint64_t t0 = SparkMonotonicNs();
+	uint32_t hp = kvsnap_has_parent(args->key, args->parent);
+	SparkStatus st = SparkKvSnapshotPath(s, args->key, args->parent, path, sizeof(path));
+	if (st == SPARK_STATUS_OK)
+		st = kvsnap_build_header(args->key, args->parent, args->segments, args->segment_count, &hdr);
+	if (st != SPARK_STATUS_OK)
+		SPARK_RETURN(st);
+	st = kvsnap_reserve_write(s, args, hp, hdr.file_bytes);
+	if (st != SPARK_STATUS_OK)
+		SPARK_RETURN(st);
+	st = kvsnap_write_file(s, path, &hdr, args->segments, args->segment_count);
+	if (st == SPARK_STATUS_OK &&
+	    args->used_seconds + SPARK_KV_SNAPSHOT_USE_STAMP_SECONDS <= kvsnap_wall_sec())
 		kvsnap_stamp_file(path, args->used_seconds);
-	}
-	pthread_mutex_lock(&runtime->mutex);
-	store->used_bytes -= header.file_bytes;
-	if (parented != 0u) {
-		kvsnap_pin_locked(runtime, args->parent, -1);
-	}
-	if (status == SPARK_STATUS_OK) {
-		status = kvsnap_replace_index(store, args, path, header.file_bytes);
-	}
-	kvsnap_note_outcome(store, status, header.file_bytes, start_ns);
-	kvsnap_publish_locked(store);
-	pthread_mutex_unlock(&runtime->mutex);
-	SPARK_RETURN(status);
+	pthread_mutex_lock(&rt->mutex);
+	s->used_bytes -= hdr.file_bytes;
+	if (hp)
+		kvsnap_pin_locked(rt, args->parent, -1);
+	if (st == SPARK_STATUS_OK)
+		st = kvsnap_replace_index(s, args, path, hdr.file_bytes);
+	kvsnap_note_outcome(s, st, hdr.file_bytes, t0);
+	kvsnap_publish_locked(s);
+	pthread_mutex_unlock(&rt->mutex);
+	SPARK_RETURN(st);
 }
 
 #define SparkKvSnapshotStoreFile(st_p, k_p, p_p, seg_p, sc_v, us_v) \
-    kvsnap_store_file((st_p), &(const KvSnapStoreArgs){ \
-        .key = (k_p), .parent = (p_p), .segments = (seg_p), \
-        .segment_count = (sc_v), .reserved0 = 0u, .used_seconds = (us_v)})
+    kvsnap_store_file((st_p), &(const KvSnapStoreArgs){(k_p), (p_p), (seg_p), (sc_v), 0u, (us_v)})
 
-static SparkStatus kvsnap_commit_file(SparkKvSnapshotStore *store, const KvSnapStoreArgs *args)
+static SparkStatus kvsnap_commit_file(SparkKvSnapshotStore *s, const KvSnapStoreArgs *args)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	SparkStatus status = kvsnap_store_file(store, args);
-	if (status == SPARK_STATUS_OK) {
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
+	SparkStatus st = kvsnap_store_file(s, args);
+	if (st == SPARK_STATUS_OK)
 		return SPARK_STATUS_OK;
-	}
-	pthread_mutex_lock(&runtime->mutex);
-	if (runtime->failed_key_count < SPARK_KV_SNAPSHOT_FAILED_KEY_CAPACITY) {
-		runtime->failed_keys[runtime->failed_key_count] = *args->key;
-		runtime->failed_key_status[runtime->failed_key_count] = status;
-		runtime->failed_key_count++;
+	pthread_mutex_lock(&rt->mutex);
+	if (rt->failed_key_count < SPARK_KV_SNAPSHOT_FAILED_KEY_CAPACITY) {
+		rt->failed_keys[rt->failed_key_count] = *args->key;
+		rt->failed_key_status[rt->failed_key_count++] = st;
 	} else {
-		runtime->failed_keys_lost++;
+		rt->failed_keys_lost++;
 	}
-	pthread_mutex_unlock(&runtime->mutex);
-	SPARK_RETURN(status);
+	pthread_mutex_unlock(&rt->mutex);
+	SPARK_RETURN(st);
 }
 
-static KvSnapJob *kvsnap_next_ready(SparkKvSnapshotRuntime *runtime)
+static KvSnapJob *kvsnap_next_ready(SparkKvSnapshotRuntime *rt)
 {
 	KvSnapJob *job;
-	for (job = runtime->jobs; job != 0; job = job->next) {
-		if (job->ready != 0u) {
+	for (job = rt->jobs; job; job = job->next) {
+		if (job->ready)
 			return job;
-		}
 	}
 	return 0;
 }
 
-static void kvsnap_unlink_job(SparkKvSnapshotStore *store, KvSnapJob *target)
+static void kvsnap_unlink_job(SparkKvSnapshotStore *s, KvSnapJob *target)
 {
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	KvSnapJob **link;
-	for (link = &runtime->jobs; *link != 0; link = &(*link)->next) {
-		if (*link == target) {
-			*link = target->next;
-			store->queued_count--;
-			store->queued_bytes -= target->file_bytes;
+	KvSnapJob **lk;
+	for (lk = &kvsnap_rt(s)->jobs; *lk; lk = &(*lk)->next) {
+		if (*lk == target) {
+			*lk = target->next;
+			s->queued_count--;
+			s->queued_bytes -= target->file_bytes;
 			return;
 		}
 	}
 }
 
-static void kvsnap_wait_wake(SparkKvSnapshotRuntime *runtime)
+static void *kvsnap_writer_main(void *ctx)
 {
-	struct timespec deadline;
+	SparkKvSnapshotStore *s = ctx;
+	SparkKvSnapshotRuntime *rt = kvsnap_rt(s);
 #if defined(__APPLE__)
-	if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) {
-		pthread_cond_wait(&runtime->wake, &runtime->mutex);
-		return;
-	}
+	const clockid_t cid = CLOCK_REALTIME;
 #else
-	if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
-		pthread_cond_wait(&runtime->wake, &runtime->mutex);
-		return;
-	}
+	const clockid_t cid = CLOCK_MONOTONIC;
 #endif
-	deadline.tv_sec += (time_t)SPARK_KV_LEDGER_POLL_SECONDS;
-	(void)pthread_cond_timedwait(&runtime->wake, &runtime->mutex, &deadline);
-}
-
-static void *kvsnap_writer_main(void *context)
-{
-	SparkKvSnapshotStore *store = (SparkKvSnapshotStore *)context;
-	SparkKvSnapshotRuntime *runtime = kvsnap_rt(store);
-	pthread_mutex_lock(&runtime->mutex);
+	pthread_mutex_lock(&rt->mutex);
 	for (;;) {
 		uint64_t now = kvsnap_wall_sec();
 		KvSnapJob *job;
-		KvSnapStoreArgs args;
-		SparkStatus status;
-		if (now != runtime->ledger_seconds) {
-			runtime->ledger_seconds = now;
-			kvsnap_honor_locked(store);
+		struct timespec dl;
+		if (now != rt->ledger_seconds) {
+			rt->ledger_seconds = now;
+			kvsnap_honor_locked(s);
 		}
-		job = kvsnap_next_ready(runtime);
-		if (job == 0) {
-			runtime->writing = 0u;
-			pthread_cond_broadcast(&runtime->idle);
-			if (runtime->stopping != 0u) {
+		job = kvsnap_next_ready(rt);
+		if (!job) {
+			rt->writing = 0u;
+			pthread_cond_broadcast(&rt->idle);
+			if (rt->stopping)
 				break;
+			if (clock_gettime(cid, &dl)) {
+				pthread_cond_wait(&rt->wake, &rt->mutex);
+			} else {
+				dl.tv_sec += (time_t)SPARK_KV_LEDGER_POLL_SECONDS;
+				pthread_cond_timedwait(&rt->wake, &rt->mutex, &dl);
 			}
-			kvsnap_wait_wake(runtime);
 			continue;
 		}
-		runtime->writing = 1u;
-		pthread_mutex_unlock(&runtime->mutex);
-		args = (KvSnapStoreArgs){
-		    .key = &job->key,
-		    .parent = &job->parent,
-		    .segments = job->segments,
-		    .segment_count = job->segment_count,
-		    .used_seconds = job->used_seconds,
-		};
-		status = kvsnap_commit_file(store, &args);
-		if (status != SPARK_STATUS_OK) {
-			fprintf(
-			    stderr,
-			    "KV-SNAPSHOT write status=%" PRId32 " tokens=%" PRIu32 " bytes=%" PRIu64
-			    "; the file is not stored and its cache entry is saved again\n",
-			    (int32_t)status, job->key.token_count, job->file_bytes);
-		}
-		pthread_mutex_lock(&runtime->mutex);
-		kvsnap_unlink_job(store, job);
-		kvsnap_recycle_job(store, job);
+		rt->writing = 1u;
+		pthread_mutex_unlock(&rt->mutex);
+		KvSnapStoreArgs args = {
+		    &job->key, &job->parent, job->segments, job->segment_count, 0u, job->used_seconds};
+		kvsnap_commit_file(s, &args);
+		pthread_mutex_lock(&rt->mutex);
+		kvsnap_unlink_job(s, job);
+		kvsnap_recycle_job(s, job);
 	}
-	pthread_mutex_unlock(&runtime->mutex);
+	pthread_mutex_unlock(&rt->mutex);
 	return 0;
 }
