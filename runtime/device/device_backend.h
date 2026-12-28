@@ -93,6 +93,7 @@ struct SparkDeviceProgram {
 	uint32_t finished;
 	pthread_t thread;
 	uint32_t broken;
+	uint32_t replaying;
 	uint32_t kernels;
 	uint32_t values;
 	uint32_t native_nodes;
@@ -235,7 +236,9 @@ SparkDeviceRange SparkDeviceNodeRange(const SparkDeviceNode *node, uint32_t whic
 SparkStatus SparkDeviceProgramPlace(SparkDeviceProgram *program, const SparkDevicePatch *patch,
 	SparkDevicePlace *place, const char *owner);
 uint64_t SparkDeviceProgramDigest(const SparkDeviceProgram *program);
+#define SPARK_DEVICE_PROGRAM_MAX_PLACES 1024u
 void SparkDeviceProgramFree(SparkDeviceProgram *program);
+SparkStatus SparkDeviceProgramAddPlace(SparkDeviceProgram *program, const SparkDevicePlace *place);
 SparkStatus SparkDeviceProgramValues(const SparkDeviceProgram *program, const uint64_t *values,
 	uint64_t *placed, const char *owner);
 SparkStatus SparkDeviceProgramReplay(SparkDeviceProgram *program, SparkDeviceQueue *queue,
