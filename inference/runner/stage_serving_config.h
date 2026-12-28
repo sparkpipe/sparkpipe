@@ -210,7 +210,7 @@ static SparkStatus StageServingLoadCollective(SparkStageServingState *s, SparkJs
 static int32_t StageServingParseTapItem(char *cur, SparkStageRunnerTapEntry *ent, char **end_out)
 {
 	char *end = cur;
-	if (!strncmp(cur, "final", 5u) && (cur[5] == ',' || !cur[5])) {
+	if (!strncmp(cur, "final", sizeof("final") - 1u) && (cur[5] == ',' || !cur[5])) {
 		ent->form = SPARK_STAGE_RUNNER_TAP_FORM_FINAL;
 		ent->layer = 0u;
 		*end_out = cur + 5;

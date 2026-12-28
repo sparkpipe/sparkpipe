@@ -369,15 +369,6 @@
       "max_line_chars": 184,
       "packed_lines": 1
     },
-    "inference/runner/device_serving_runner.c": {
-      "tokens": 4220,
-      "lines": 337,
-      "max_func_tokens": 529,
-      "max_func_lines": 56,
-      "long_lines": 3,
-      "max_line_chars": 130,
-      "packed_lines": 0
-    },
     "inference/runner/device_stage_model.c": {
       "tokens": 8143,
       "lines": 662,
@@ -395,15 +386,6 @@
       "long_lines": 20,
       "max_line_chars": 152,
       "packed_lines": 0
-    },
-    "inference/runner/device_stage_runner.c": {
-      "tokens": 10551,
-      "lines": 842,
-      "max_func_tokens": 885,
-      "max_func_lines": 55,
-      "long_lines": 128,
-      "max_line_chars": 196,
-      "packed_lines": 35
     },
     "inference/runner/mesh_fast_kernels.h": {
       "tokens": 13489,

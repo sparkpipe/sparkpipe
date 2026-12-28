@@ -85,43 +85,56 @@ typedef struct SparkDeviceStageRunnerInfo
 	uint32_t tree_verify;
 } SparkDeviceStageRunnerInfo;
 
-SparkStatus SparkDeviceStageRunnerOpen(SparkDeviceStageRunner **runner, const SparkDeviceStageRunnerConfig *config);
-uint64_t SparkDeviceStageRunnerDecodeBytes(const SparkDeviceStageRunner *runner, uint32_t context);
-SparkStatus SparkDeviceStageRunnerStep(SparkDeviceStageRunner *runner, const SparkDeviceStageRunnerBatch *batch,
-	SparkDeviceStageRunnerResult *result);
-SparkStatus SparkDeviceStageRunnerKeepRows(SparkDeviceStageRunner *runner, const uint32_t *kept, uint32_t sequences);
-SparkStatus SparkDeviceStageRunnerKeepPath(SparkDeviceStageRunner *runner, const uint32_t *path_rows,
+SparkStatus SparkDeviceStageRunnerOpen(SparkDeviceStageRunner **runner,
+	const SparkDeviceStageRunnerConfig *config);
+uint64_t SparkDeviceRunnerDecodeBytes(const SparkDeviceStageRunner *runner, uint32_t context);
+SparkStatus SparkDeviceStageRunnerStep(SparkDeviceStageRunner *runner,
+	const SparkDeviceStageRunnerBatch *batch, SparkDeviceStageRunnerResult *result);
+SparkStatus SparkDeviceRunnerKeepRows(SparkDeviceStageRunner *runner, const uint32_t *kept,
+	uint32_t sequences);
+SparkStatus SparkDeviceRunnerKeepPath(SparkDeviceStageRunner *runner, const uint32_t *path_rows,
 	const uint32_t *path_begin, uint32_t sequences);
-SparkStatus SparkDeviceStageRunnerResetSequence(SparkDeviceStageRunner *runner, uint32_t sequence);
-SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_t rows, const SparkSampleRow *rules,
-	SparkDeviceStageRunnerSamples *samples);
-SparkStatus SparkDeviceStageRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv);
-SparkStatus SparkDeviceStageRunnerRecurrentCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer, uint32_t sequence,
-	SparkDeviceAddress buffer,
-	uint64_t bytes);
+SparkStatus SparkDeviceRunnerResetSeq(SparkDeviceStageRunner *runner, uint32_t sequence);
+SparkStatus SparkDeviceStageRunnerSample(SparkDeviceStageRunner *runner, uint32_t rows,
+	const SparkSampleRow *rules, SparkDeviceStageRunnerSamples *samples);
+SparkStatus SparkDeviceRunnerAttachKv(SparkDeviceStageRunner *runner, const SparkStageRunnerKv *kv);
+SparkStatus SparkDeviceRunnerStateCopy(SparkDeviceStageRunner *runner, uint32_t to_buffer,
+	uint32_t sequence, SparkDeviceAddress buffer, uint64_t bytes);
 SparkDeviceQueue *SparkDeviceStageRunnerQueue(const SparkDeviceStageRunner *runner);
-const SparkStageRunnerModelGeometry *SparkDeviceStageRunnerGeometry(const SparkDeviceStageRunner *runner);
-SparkStatus SparkDeviceStageRunnerInfoGet(const SparkDeviceStageRunner *runner, SparkDeviceStageRunnerInfo *info);
+const SparkStageRunnerModelGeometry *SparkDeviceStageRunnerGeometry(
+	const SparkDeviceStageRunner *runner);
+SparkStatus SparkDeviceRunnerInfoGet(const SparkDeviceStageRunner *runner,
+	SparkDeviceStageRunnerInfo *info);
 void *SparkDeviceStageRunnerModel(const SparkDeviceStageRunner *runner);
 void SparkDeviceStageRunnerClose(SparkDeviceStageRunner *runner);
 
+#define SparkDeviceStageRunnerDecodeBytes SparkDeviceRunnerDecodeBytes
+#define SparkDeviceStageRunnerKeepRows SparkDeviceRunnerKeepRows
+#define SparkDeviceStageRunnerKeepPath SparkDeviceRunnerKeepPath
+#define SparkDeviceStageRunnerResetSequence SparkDeviceRunnerResetSeq
+#define SparkDeviceStageRunnerAttachKv SparkDeviceRunnerAttachKv
+#define SparkDeviceStageRunnerRecurrentCopy SparkDeviceRunnerStateCopy
+#define SparkDeviceStageRunnerInfoGet SparkDeviceRunnerInfoGet
+
 static inline uint32_t SparkDeviceRankPath(const char *src, uint32_t rank, char *dst, size_t cap)
 {
-	const char *m2 = strstr(src, "rank00"), *m1 = m2 == 0 ? strstr(src, "rank0") : 0;
+	const char *m2 = strstr(src, "rank00");
+	const char *m1 = m2 == 0 ? strstr(src, "rank0") : 0;
 	const size_t len = strlen(src);
-	if ( len + 2u >= cap ) return 0u;
-	if ( m2 != 0 )
-	{
+	if (len + 2u >= cap)
+		return 0u;
+	if (m2 != 0) {
 		memcpy(dst, src, len + 1u);
 		dst[m2 - src + 4] = (char)('0' + rank / 10u);
 		dst[m2 - src + 5] = (char)('0' + rank % 10u);
 		return 1u;
 	}
-	if ( m1 != 0 )
-	{
-		const size_t pre = (size_t)(m1 - src) + 4u, wide = rank >= 10u ? 1u : 0u;
+	if (m1 != 0) {
+		const size_t pre = (size_t)(m1 - src) + 4u;
+		const size_t wide = rank >= 10u ? 1u : 0u;
 		memcpy(dst, src, pre);
-		if ( wide != 0u ) dst[pre] = (char)('0' + rank / 10u);
+		if (wide != 0u)
+			dst[pre] = (char)('0' + rank / 10u);
 		dst[pre + wide] = (char)('0' + rank % 10u);
 		memcpy(dst + pre + wide + 1u, m1 + 5, len - (pre + 1u) + 1u);
 		return 1u;
