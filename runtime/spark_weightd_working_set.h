@@ -20,6 +20,8 @@ static SparkStatus wd_free_chunk(SparkWeightdServer *server, SparkWeightdArena *
     if (!arena->chunk_handles[index])
         return SPARK_STATUS_OK;
     if (arena->slot_handles) {
+        if (arena->chunk_slots[index] == SPARK_WEIGHTD_SLOT_NONE)
+            return SPARK_STATUS_OK;
         if (arena->chunk_slots[index] >= arena->slot_count ||
             wd_dev_unmap(addr, arena->chunk_bytes) != SPARK_STATUS_OK) {
             arena->failure_status = SPARK_STATUS_IO_ERROR;

@@ -166,7 +166,9 @@ static SparkChatTemplateOutcome ChatRenderTurn(
 	int32_t content = SparkJsonFindObjectMember(ctx->doc, entry, "content");
 	if (!chat_append_cstr(rendered, header))
 		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	if (!(tc_arr >= 0 && (content < 0 || chat_tok_is_null(ctx->doc, content))))
+	if (SparkJsonStringEquals(ctx->doc, role, "observation"))
+		out = chat_push_safe_val(ctx->tpl, rendered, ctx->doc, content);
+	else if (!(tc_arr >= 0 && (content < 0 || chat_tok_is_null(ctx->doc, content))))
 		out = chat_push_decoded(rendered, ctx->doc, content, &piece_bytes);
 	if (!out && tc_arr >= 0)
 		out = chat_push_calls(ctx, tc_arr, piece_bytes, rendered);
@@ -193,7 +195,7 @@ static SparkChatTemplateOutcome ChatRenderAll(
 SparkChatTemplateOutcome SparkChatRenderEx(const SparkChatRenderReq *req)
 {
 	ChatRenderCtx ctx;
-	SparkChatTemplateText rendered = {0, 0u, 0u, 0u};
+	SparkChatTemplateText rendered = {0, 0u, 0u};
 	if (!req || !req->document || req->root < 0)
 		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
 	if (!req->text_bytes || (!req->text && !req->arena_buffer))

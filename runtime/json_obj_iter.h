@@ -7,15 +7,16 @@
 
 #include "sparkpipe/spark_json.h"
 
+#define SPARK_DYN_TEXT_FIXED_BIT (SIZE_MAX ^ (SIZE_MAX >> 1))
+
 typedef struct SparkDynText {
 	char *bytes;
 	size_t length, capacity;
-	uint32_t fixed;
 } SparkDynText;
 
 static inline void spark_dyn_text_free(SparkDynText *t)
 {
-	if (!t->fixed)
+	if ((t->capacity & SPARK_DYN_TEXT_FIXED_BIT) == 0u)
 		free(t->bytes);
 	t->bytes = 0;
 	t->length = 0u;
@@ -24,14 +25,15 @@ static inline void spark_dyn_text_free(SparkDynText *t)
 
 static inline int32_t spark_dyn_text_grow_alloc(SparkDynText *t, size_t needed)
 {
-	size_t cap = t->capacity != 0u ? t->capacity : 256u;
+	const size_t cur = t->capacity & ~SPARK_DYN_TEXT_FIXED_BIT;
+	size_t cap = cur != 0u ? cur : 256u;
 	char *grown;
-	if (needed <= t->capacity)
+	if (needed <= cur)
 		return 1;
-	if (t->fixed)
+	if ((t->capacity & SPARK_DYN_TEXT_FIXED_BIT) != 0u)
 		return 0;
 	while (needed > cap)
-		cap = cap <= SIZE_MAX / 2u ? cap * 2u : needed;
+		cap = cap <= (SIZE_MAX >> 2) ? cap * 2u : needed;
 	grown = (char *)realloc(t->bytes, cap);
 	if (!grown)
 		return 0;

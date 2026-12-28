@@ -5,6 +5,8 @@ static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWei
     int32_t fd);
 static SparkStatus wd_arena_chunk_ensure(SparkWeightdServer *server, SparkWeightdArena *arena,
     uint32_t first_chunk, uint32_t last_chunk);
+static SparkStatus wd_alloc_direct_chunk(SparkWeightdServer *server, SparkWeightdArena *arena,
+    uintptr_t base, uint32_t index);
 
 static SparkStatus wd_expert_manifest_alloc(const char *pack_path, uint64_t arena_bytes,
     SparkWeightdManifest *manifest, SparkWeightdExpertEntry **entries_out, uint32_t *count_out) {
@@ -20,7 +22,7 @@ static SparkStatus wd_expert_manifest_alloc(const char *pack_path, uint64_t aren
         SPARK_RETURN(status);
     }
     entries = (SparkWeightdExpertEntry *)calloc(manifest->group_count + 1u, sizeof(*entries));
-    if (entries == 0) {
+    if (!entries) {
         SparkWeightdManifestDestroy(manifest);
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
@@ -43,7 +45,7 @@ static void wd_stage_mesh_fd(SparkWeightdConnection *connection) {
     result->mesh_ready = SparkWeightdMeshReady();
     result->mesh_send_buffer_bytes = SPARK_WEIGHTD_MESH_REGION_BYTES;
     result->mesh_send_buffer_addr = result->mesh_ready != 0u ? SparkWeightdMeshBufferAddress() : 0u;
-    if (result->mesh_ready == 0u) {
+    if (!result->mesh_ready) {
         return;
     }
     fd = SparkWeightdMeshBufferFd();
@@ -52,7 +54,7 @@ static void wd_stage_mesh_fd(SparkWeightdConnection *connection) {
         if (fd >= 0) {
             (void)close(fd);
         }
-        while (connection->response_fd_count != 0u) {
+        while (connection->response_fd_count) {
             (void)close(connection->response_fds[--connection->response_fd_count]);
         }
         result->mesh_ready = 0u;
@@ -73,7 +75,7 @@ static SparkStatus wd_slots_fill(SparkWeightdServer *server, SparkWeightdArena *
     for (uint32_t index = 0u; index < arena->slot_count; index++) {
         void *handle = 0;
         uint64_t ceiling = wd_arena_ceiling(server);
-        if (arena->slot_handles[index] != 0) {
+        if (arena->slot_handles[index]) {
             continue;
         }
         if (server->resident_bytes > ceiling ||
@@ -95,7 +97,7 @@ static SparkStatus wd_slots_fill(SparkWeightdServer *server, SparkWeightdArena *
 
 static SparkStatus wd_slot_release(SparkWeightdServer *server, SparkWeightdArena *arena) {
     uint32_t index;
-    if (arena->free_slot_count == 0u) {
+    if (!arena->free_slot_count) {
         SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
     }
     index = arena->free_slots[arena->free_slot_count - 1u];
@@ -114,7 +116,7 @@ static SparkStatus wd_slots_create(SparkWeightdServer *server, SparkWeightdArena
     uint64_t slot_bytes = (uint64_t)count * arena->chunk_bytes;
     uint64_t ceiling = wd_arena_ceiling(server);
     SparkStatus status;
-    if (count == 0u || count > arena->chunk_count) {
+    if (!count || count > arena->chunk_count) {
         fprintf(stderr,
             "weightd lazy attach rejected: expert_pool_bytes %" PRIu64 " holds %u chunks of "
             "%" PRIu64 " bytes; the pool needs 1..%u chunks\n",
@@ -137,7 +139,7 @@ static SparkStatus wd_slots_create(SparkWeightdServer *server, SparkWeightdArena
     arena->slot_handles = (void **)calloc(count, sizeof(*arena->slot_handles));
     arena->free_slots = (uint32_t *)calloc(count, sizeof(*arena->free_slots));
     arena->chunk_slots = (uint32_t *)calloc(arena->chunk_count, sizeof(*arena->chunk_slots));
-    if (arena->slot_handles == 0 || arena->free_slots == 0 || arena->chunk_slots == 0) {
+    if (!arena->slot_handles || !arena->free_slots || !arena->chunk_slots) {
         free(arena->slot_handles);
         free(arena->free_slots);
         free(arena->chunk_slots);
@@ -173,7 +175,7 @@ static SparkStatus wd_premap_pool(SparkWeightdServer *server, SparkWeightdArena 
         SPARK_RETURN(wd_slots_create(server, arena));
     }
     if (wd_dev_open() != SPARK_STATUS_OK ||
-        wd_dev_granularity(1u, &gran) != SPARK_STATUS_OK || gran == 0u) {
+        wd_dev_granularity(1u, &gran) != SPARK_STATUS_OK || !gran) {
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
     span_bytes = arena->chunk_bytes * (uint64_t)arena->chunk_count;
@@ -233,7 +235,7 @@ static void wd_fill_attach_lazy_res(const SparkWeightdServer *server,
     result->chunk_bytes = arena->chunk_bytes;
     result->chunk_count = arena->chunk_count;
     result->loaded_from_pack = loaded_from_pack;
-    if (arena->pool_export_handle != 0 && conn->response_fd_count < SPARK_WEIGHTD_EXPORT_BATCH_MAX) {
+    if (arena->pool_export_handle && conn->response_fd_count < SPARK_WEIGHTD_EXPORT_BATCH_MAX) {
         int32_t pool_fd = -1;
         if (wd_dev_export_fd(arena->pool_export_handle, &pool_fd) == SPARK_STATUS_OK && pool_fd >= 0) {
             (void)fcntl(pool_fd, F_SETFD, FD_CLOEXEC);
@@ -278,7 +280,7 @@ static SparkStatus wd_attach_validate(WdAttachCtx *ctx) {
     if (wd_str_bounded(ctx->request->pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    if (pool_bytes == 0ull || pool_bytes == UINT64_MAX || pool_bytes > max_bytes) {
+    if (!pool_bytes || pool_bytes == UINT64_MAX || pool_bytes > max_bytes) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
     if (stat(ctx->request->pack_path, &ctx->pack_stat) != 0 || ctx->pack_stat.st_size < 0) {
@@ -292,10 +294,10 @@ static SparkStatus wd_attach_validate(WdAttachCtx *ctx) {
 
 static uint32_t wd_attach_can_replace(const SparkWeightdArena *arena, uint64_t pool_bytes,
     uint32_t share_only) {
-    if (arena == 0 || share_only != 0u || arena->lazy == 0u) {
+    if (!arena || share_only || !arena->lazy) {
         return 0u;
     }
-    if (pool_bytes == arena->expert_pool_bytes || arena->refcount != 0u) {
+    if (pool_bytes == arena->expert_pool_bytes || arena->refcount) {
         return 0u;
     }
     return wd_arena_has_leases(arena) == 0u ? 1u : 0u;
@@ -304,7 +306,7 @@ static uint32_t wd_attach_can_replace(const SparkWeightdArena *arena, uint64_t p
 static SparkStatus wd_attach_manifest_match(const SparkWeightdArena *arena,
     const SparkWeightdManifest *manifest) {
     size_t range_bytes = manifest->range_count * sizeof(*manifest->ranges);
-    if (arena->lazy == 0u || arena->manifest.range_count != manifest->range_count) {
+    if (!arena->lazy || arena->manifest.range_count != manifest->range_count) {
         return SPARK_STATUS_HASH_MISMATCH;
     }
     if (memcmp(arena->manifest.ranges, manifest->ranges, range_bytes) != 0) {
@@ -320,7 +322,7 @@ static SparkStatus wd_attach_refill_slots(SparkWeightdServer *server,
     uint64_t generation = arena->generation;
     uint64_t reclaim_bytes;
     SparkStatus status;
-    if (arena->slot_handles == 0 || arena->live_slot_count >= arena->slot_count) {
+    if (!arena->slot_handles || arena->live_slot_count >= arena->slot_count) {
         return SPARK_STATUS_OK;
     }
     reclaim_bytes = (uint64_t)(arena->slot_count - arena->live_slot_count) * arena->chunk_bytes;
@@ -365,7 +367,7 @@ static void wd_attach_reuse_arena(WdAttachCtx *ctx, SparkWeightdArena *arena) {
         return;
     }
     arena = &ctx->server->arenas[slot];
-    if (ctx->share_only != 0u) {
+    if (ctx->share_only) {
         fprintf(stderr,
             "weightd shared attach model=%s pack_sha256=%s generation=%" PRIu64 " refcount=%u pool=%" PRIu64 "\n",
             ctx->identity.model, ctx->identity.pack_sha256, arena->generation,
@@ -384,7 +386,7 @@ static SparkStatus wd_attach_open_pack(WdAttachCtx *ctx) {
         (uint64_t)ctx->pack_stat.st_size != ctx->identity.arena_bytes) {
         return SPARK_STATUS_IO_ERROR;
     }
-    if (wd_skip_lazy_preverify(ctx->request->expert_pool_bytes, ctx->identity.arena_bytes) != 0u) {
+    if (wd_skip_lazy_preverify(ctx->request->expert_pool_bytes, ctx->identity.arena_bytes)) {
         return SPARK_STATUS_OK;
     }
     memset(&args, 0, sizeof(args));
@@ -432,7 +434,7 @@ static SparkStatus wd_attach_premap_load(WdAttachCtx *ctx, SparkWeightdArena *ar
     uint32_t fused_spine = 0u;
     SparkStatus status = wd_premap_pool(ctx->server, arena);
 #ifdef SPARK_WD_HAS_SPINE_LIB
-    if (status == SPARK_STATUS_OK && arena->pool_export_handle != 0) {
+    if (status == SPARK_STATUS_OK && arena->pool_export_handle) {
         WdPackLoadArgs args;
         memset(&args, 0, sizeof(args));
         args.server = ctx->server;
@@ -447,7 +449,7 @@ static SparkStatus wd_attach_premap_load(WdAttachCtx *ctx, SparkWeightdArena *ar
     }
 #endif
     if (status == SPARK_STATUS_OK && fused_spine == 0u &&
-        (wd_always_preload_spine() != 0u || arena->pool_export_handle != 0)) {
+        (wd_always_preload_spine() || arena->pool_export_handle)) {
         status = SparkWeightdPreloadSpine(ctx->server, arena, ctx->pack_fd);
     }
     if (status != SPARK_STATUS_OK) {
@@ -520,7 +522,8 @@ static void wd_attach_load_new(WdAttachCtx *ctx) {
         wd_attach_fail_slot(ctx, slot, status);
         return;
     }
-    arena->preload_chunk_bytes = arena->pool_committed_bytes;
+    arena->preload_chunk_bytes = arena->pool_committed_bytes -
+        (arena->slot_handles ? (uint64_t)(arena->live_slot_count - arena->free_slot_count) * arena->chunk_bytes : 0u);
     status = wd_attach_register(ctx->server, ctx->connection, slot);
     if (status != SPARK_STATUS_OK) {
         wd_attach_fail_slot(ctx, slot, status);
@@ -567,7 +570,7 @@ static void wd_srv_attach_lazy(SparkWeightdServer *server, SparkWeightdConnectio
         return;
     }
     arena = wd_find_arena(server, &ctx.identity);
-    if (arena == 0 && share_only != 0u) {
+    if (!arena && share_only) {
         fprintf(stderr,
             "weightd shared attach refused: no resident arena for model=%s revision=%s "
             "pack_sha256=%s; a share-only lane never loads its own copy\n",
@@ -585,7 +588,7 @@ static void wd_srv_attach_lazy(SparkWeightdServer *server, SparkWeightdConnectio
         wd_free_arena_slot(server, (uint32_t)(arena - server->arenas));
         arena = 0;
     }
-    if (arena != 0) {
+    if (arena) {
         wd_attach_reuse_arena(&ctx, arena);
         return;
     }
@@ -633,7 +636,7 @@ static uint64_t wd_count_spine_missing(const SparkWeightdArena *arena, const Spa
     uint32_t first = (uint32_t)(s->offset / arena->chunk_bytes);
     uint32_t last = (uint32_t)((s->offset + (s->bytes - 1u)) / arena->chunk_bytes);
     for (uint32_t c = first; c <= last; c++) {
-        if (arena->chunk_handles[c] == 0) {
+        if (!arena->chunk_handles[c]) {
             missing += arena->chunk_bytes;
         }
     }
@@ -642,11 +645,12 @@ static uint64_t wd_count_spine_missing(const SparkWeightdArena *arena, const Spa
 
 static SparkStatus wd_ensure_span_chunks(SparkWeightdServer *server, SparkWeightdArena *arena,
     const SparkWeightdSpan *s) {
+    uintptr_t base = (uintptr_t)arena->device_base;
     uint32_t first = (uint32_t)(s->offset / arena->chunk_bytes);
     uint32_t last = (uint32_t)((s->offset + (s->bytes - 1u)) / arena->chunk_bytes);
     for (uint32_t c = first; c <= last; c++) {
-        if (arena->chunk_handles[c] == 0) {
-            SparkStatus st = wd_arena_chunk_ensure(server, arena, c, c);
+        if (!arena->chunk_handles[c]) {
+            SparkStatus st = wd_alloc_direct_chunk(server, arena, base, c);
             if (st != SPARK_STATUS_OK) {
                 SPARK_RETURN(st);
             }
@@ -657,12 +661,13 @@ static SparkStatus wd_ensure_span_chunks(SparkWeightdServer *server, SparkWeight
 
 static SparkStatus wd_ensure_spine_chunks(SparkWeightdServer *server, SparkWeightdArena *arena) {
     uint64_t missing = 0u;
-    if (arena->slot_handles == 0) {
-        for (uint32_t i = 0u; i < arena->manifest.spine_count; i++) {
-            missing += wd_count_spine_missing(arena, &arena->manifest.spine[i]);
-        }
+    if (wd_dev_open() != SPARK_STATUS_OK) {
+        SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
-    if (missing != 0u) {
+    for (uint32_t i = 0u; i < arena->manifest.spine_count; i++) {
+        missing += wd_count_spine_missing(arena, &arena->manifest.spine[i]);
+    }
+    if (missing) {
         SparkStatus st = wd_node_mem_admit(server, missing, "weight spine", arena->identity.model);
         if (st != SPARK_STATUS_OK) {
             SPARK_RETURN(st);
@@ -680,16 +685,16 @@ static SparkStatus wd_ensure_spine_chunks(SparkWeightdServer *server, SparkWeigh
 static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWeightdArena *arena,
     int32_t fd) {
     SparkStatus st;
-    if (arena->manifest.spine_count == 0u) {
+    if (!arena->manifest.spine_count) {
         return SPARK_STATUS_OK;
     }
 #ifdef SPARK_WD_HAS_SPINE_LIB
-    if (arena->chunk_bytes == 0u ||
+    if (!arena->chunk_bytes ||
         !SparkWeightdSpineSpansValid(&arena->manifest, (uint64_t)arena->chunk_count * arena->chunk_bytes)) {
         SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
     }
 #else
-    if (arena->staging == 0) {
+    if (!arena->staging) {
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
 #endif
@@ -712,7 +717,7 @@ static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWei
 
 static SparkStatus wd_map_pooled_chunk(SparkWeightdArena *arena, uintptr_t base, uint32_t index) {
     uint32_t pool_slot;
-    if (arena->free_slot_count == 0u) {
+    if (!arena->free_slot_count) {
         fprintf(stderr, "WD-CHUNK-FAIL no free pool slot idx=%u slots=%u\n", index, arena->slot_count);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
@@ -762,10 +767,10 @@ static SparkStatus wd_arena_chunk_ensure(SparkWeightdServer *server, SparkWeight
     }
     for (uint32_t index = first_chunk; index <= last_chunk; index++) {
         SparkStatus st = SPARK_STATUS_OK;
-        if (arena->chunk_handles[index] != 0) {
+        if (arena->chunk_handles[index]) {
             continue;
         }
-        if (arena->slot_handles != 0) {
+        if (arena->slot_handles) {
             st = wd_map_pooled_chunk(arena, base, index);
         } else {
             st = wd_alloc_direct_chunk(server, arena, base, index);

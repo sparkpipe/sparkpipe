@@ -43,10 +43,12 @@ typedef struct ChatRenderCtx {
 
 static int32_t chat_buf_prepare(SparkChatTemplateText *text, char *arena, uint32_t cap)
 {
-	*text = (SparkChatTemplateText){arena, 0u, cap, arena != 0 ? 1u : 0u};
+	*text = (SparkChatTemplateText){
+		arena, 0u, arena != 0 ? ((size_t)cap | SPARK_DYN_TEXT_FIXED_BIT) : 0u
+	};
 	if (!arena && !spark_dyn_text_grow_alloc(text, 4096u))
 		return 0;
-	if (!text->capacity)
+	if ((text->capacity & ~SPARK_DYN_TEXT_FIXED_BIT) == 0u)
 		return 0;
 	text->bytes[0] = '\0';
 	return 1;
@@ -422,7 +424,7 @@ static SparkChatTemplateOutcome chat_render_obs_turn(
 	const char *osfx = ctx->tpl->observation_suffix ? ctx->tpl->observation_suffix : "";
 	if (!chat_append_cstr(out, ctx->tpl->observation))
 		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	SparkChatTemplateOutcome st = chat_push_decoded(out, ctx->doc, content, 0);
+	SparkChatTemplateOutcome st = chat_push_safe_val(ctx->tpl, out, ctx->doc, content);
 	if (st)
 		return st;
 	if (idx + 1u == ctx->message_count)
@@ -442,7 +444,7 @@ static SparkChatTemplateOutcome chat_render_user_tool_turn(
 		: (chat_append_cstr(out, ctx->tpl->user) && chat_append_cstr(out, "<tool_response>\n"));
 	if (!ok)
 		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	SparkChatTemplateOutcome st = chat_push_decoded(out, ctx->doc, content, 0);
+	SparkChatTemplateOutcome st = chat_push_safe_val(ctx->tpl, out, ctx->doc, content);
 	if (st)
 		return st;
 	if (!chat_append_cstr(out, "\n</tool_response>"))
