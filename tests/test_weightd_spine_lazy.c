@@ -15,6 +15,7 @@
 #include "sparkpipe/spark_weightd_lazy_pack.h"
 #include "sparkpipe/spark_weightd_device.h"
 #include "sparkpipe/spark_weightd_spine.h"
+#include "sparkpipe/spark_weightd_receipt.h"
 
 enum {
 	TEST_SPINE_COUNT = 300,
@@ -216,11 +217,88 @@ static void test_lazy_pack_slab_and_aliases(void)
 	(void)rmdir(dir_tpl);
 }
 
+static void test_md11_warm_receipt_ck128(void)
+{
+	char dir_tpl[] = "/var/tmp/sp-md11-spine-XXXXXX";
+	char pack_path[256], receipt_path[280];
+	char digest[SPARK_SHA256_HEX_BYTES], forged_ck[SPARK_CK128_HEX_BYTES];
+	struct stat st_info;
+	SparkWeightdSpan spans[4];
+	SparkWeightdManifest manifest;
+	SparkWeightdReceipt rec1, rec2;
+	const char *reason = 0;
+	uint8_t *expected = 0, *dest = 0;
+	TestEnsureCtx ens = { 0 };
+	int32_t fd;
+	uint32_t i;
+
+	assert(SparkWeightdDeviceOpen() == SPARK_STATUS_OK);
+	assert(mkdtemp(dir_tpl) != 0);
+	(void)snprintf(pack_path, sizeof(pack_path), "%s/pack.bin", dir_tpl);
+	(void)snprintf(receipt_path, sizeof(receipt_path), "%s.verified", pack_path);
+	assert(posix_memalign((void **)&expected, 256u, 4096u) == 0);
+	assert(posix_memalign((void **)&dest, 256u, 2048u) == 0);
+	for (i = 0u; i < 4096u; i++)
+		expected[i] = (uint8_t)((i * 53u + 7u) & 0xffu);
+
+	fd = open(pack_path, O_CREAT | O_RDWR | O_TRUNC, 0600);
+	assert(fd >= 0);
+	assert(write(fd, expected, 4096u) == 4096);
+	assert(SparkSha256File(pack_path, digest) == SPARK_STATUS_OK);
+	usleep(1100000);
+
+	memset(&manifest, 0, sizeof(manifest));
+	for (i = 0u; i < 4u; i++) {
+		spans[i].offset = (uint64_t)i * 1024u + 256u;
+		spans[i].bytes = 512u;
+		spans[i].compact_offset = (uint64_t)i * 512u;
+	}
+	manifest.spine = spans;
+	manifest.spine_count = 4u;
+	manifest.spine_bytes = 2048u;
+	manifest.spine_allocation_bytes = 2048u;
+
+	memset(dest, 0, 2048u);
+	assert(SparkWeightdSpineLoadEnsured(
+		pack_path, fd, &manifest, 4096u, digest,
+		dest, 2048u, test_ensure_cb, &ens) == SPARK_STATUS_OK);
+	assert(SparkWeightdReceiptLoad(receipt_path, &rec1) == SPARK_STATUS_OK);
+	assert(rec1.ck128[0] != 0 && strncmp(rec1.verifier, "client ", 7u) == 0);
+
+	memset(dest, 0, 2048u);
+	assert(SparkWeightdSpineLoadEnsured(
+		pack_path, fd, &manifest, 4096u, digest,
+		dest, 2048u, test_ensure_cb, &ens) == SPARK_STATUS_OK);
+	for (i = 0u; i < 4u; i++)
+		assert(memcmp(dest + i * 512u, expected + i * 1024u + 256u, 512u) == 0);
+	assert(SparkWeightdReceiptLoad(receipt_path, &rec2) == SPARK_STATUS_OK);
+	assert(rec2.verified_unix_ns == rec1.verified_unix_ns);
+
+	memcpy(forged_ck, rec1.ck128, sizeof(forged_ck));
+	forged_ck[0] = (forged_ck[0] == 'a') ? 'b' : 'a';
+	assert(fstat(fd, &st_info) == 0);
+	assert(SparkWeightdReceiptRecord(pack_path, fd, &st_info, digest, forged_ck, "client") == SPARK_STATUS_OK);
+
+	assert(SparkWeightdReceiptCheck(pack_path, fd, digest, 0, &reason) == SPARK_STATUS_OK);
+	memset(dest, 0, 2048u);
+	assert(SparkWeightdSpineLoadEnsured(
+		pack_path, fd, &manifest, 4096u, digest,
+		dest, 2048u, test_ensure_cb, &ens) == SPARK_STATUS_HASH_MISMATCH);
+
+	(void)close(fd);
+	(void)unlink(receipt_path);
+	(void)unlink(pack_path);
+	(void)rmdir(dir_tpl);
+	free(dest);
+	free(expected);
+}
+
 int main(void)
 {
 	(void)signal(SIGPIPE, SIG_IGN);
 	test_multi_batch_spine_stream();
 	test_lazy_pack_slab_and_aliases();
+	test_md11_warm_receipt_ck128();
 	puts("PASS weightd spine + lazy_pack: 300-span stack-batched spine stream & single-slab lazy pack green");
 	return 0;
 }
