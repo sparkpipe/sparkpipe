@@ -21,27 +21,31 @@ macro qwen_prep_kv_w1(kv_view, desc, rope_smem, task, row) {
     reg u32 lane_ = lane_id();
     ureg u32 heads_ = param_u32(desc, 64);
     ureg u32 kvh_ = param_u32(desc, 68);
+    ureg u32 is_v_ = (task >= heads_ + kvh_) ? 1 : 0;
     reg u64 slot_r_ = 0;
     reg u32 ok_r_ = 0;
+    reg u32 pos_r_ = 0;
     if (lane_ == 0) {
         reg u32 spos_ = ldg32_persist(ptr_add(param_u64(desc, 32), row, 4));
         reg u32 seq_ = ldg32_persist(ptr_add(param_u64(desc, 40), row, 4));
+        if (is_v_ == 0) {
+            pos_r_ = ldg32_persist(ptr_add(param_u64(desc, 24), row, 4));
+        }
         kv_shard_slot_addr(kv_view, seq_, spos_, kvh_ << 10, slot_r_, ok_r_);
     }
     ureg u64 slot_ = u64_pack(shfl_idx(slot_r_[0], 0), shfl_idx(slot_r_[1], 0));
     ureg u32 ok_ = shfl_idx(ok_r_, 0);
     if (ok_ != 0) {
-        reg u32 is_v_ = (task >= heads_ + kvh_) ? 1 : 0;
-        reg u32 h_idx_ = task - heads_ - (is_v_ * kvh_);
-        reg u32 kv_v_ = kvh_ << 5;
+        ureg u32 h_idx_ = task - heads_ - (is_v_ * kvh_);
+        ureg u32 kv_v_ = kvh_ << 5;
         ureg u32 attn_v_ = param_u32(desc, 60) >> 3;
-        reg u32 col_ = (heads_ << 6) + (is_v_ * kv_v_) + (h_idx_ << 5) + lane_;
-        reg u64 gp_ = ptr_add(param_u64(desc, 0), (mul_wide_u32(row, attn_v_) + u32_to_u64(col_)) << 4, 1);
+        ureg u32 col_ = (heads_ << 6) + (is_v_ * kv_v_) + (h_idx_ << 5);
+        reg u64 gp_ = ptr_add(param_u64(desc, 0), (mul_wide_u32(row, attn_v_) + u32_to_u64(col_ + lane_)) << 4, 1);
         reg u32x4 v_ = ldg128_stream(gp_);
         if (is_v_ == 0) {
-            reg f32 pf_ = u32_to_f32(ldg32_persist(ptr_add(param_u64(desc, 24), row, 4)));
+            reg f32 pf_ = u32_to_f32(shfl_idx(pos_r_, 0));
             reg u32x4 ko_ = pack_u32x4(0, 0, 0, 0);
-            reg u32 rr_ = (param_u32(desc, 72) >> 2) & 1;
+            ureg u32 rr_ = (param_u32(desc, 72) >> 2) & 1;
             attn_norm_rope_head256(v_, param_u64(desc, 16), rope_smem, 0, lane_, pf_, rr_, ko_);
             v_ = ko_;
         }
@@ -52,8 +56,8 @@ macro qwen_prep_kv_w1(kv_view, desc, rope_smem, task, row) {
 @pdl @concept(attention) kernel[32, 40] qwen_prep_w1(blob[56, 8] kv_view, blob[80, 8] desc) {
     shared u32 rope_smem[64];
     acqbulk();
-    reg u32 task = ctaid_x();
-    reg u32 row = ctaid_y();
+    ureg u32 task = ctaid_x();
+    ureg u32 row = ctaid_y();
     ureg u32 rows = param_u32(desc, 56);
     ureg u32 heads = param_u32(desc, 64);
     ureg u32 kvh = param_u32(desc, 68);
@@ -103,7 +107,7 @@ macro qwen_red_loop(desc, base_ib, step_ib, n_sp) {
     reg f32 gsum_ = 0.0f;
     reg f32x4 v0_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     reg f32x4 v1_ = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
-    pipeline(2) for (reg u32 si_ = 0; si_ < n_sp; si_ += 1) {
+    pipeline(3) for (reg u32 si_ = 0; si_ < n_sp; si_ += 1) {
         reg u32x2 ml_ = ldg64_stream(ptr_add(ml_p_, si_, sb_));
         reg u32x4 r0_ = ldg128_stream(ptr_add(r0_p_, si_, sb_));
         reg u32x4 r1_ = ldg128_stream(ptr_add(r1_p_, si_, sb_));
