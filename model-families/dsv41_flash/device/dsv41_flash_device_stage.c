@@ -108,23 +108,6 @@ static SparkHcParams D41HcParams(const SparkDeviceFrame *f)
 	};
 }
 
-static SparkNgramParams D41NgramParams(const D41State *s, const SparkDeviceFrame *f)
-{
-	return (SparkNgramParams){
-		.rows = f->t.rows,
-		.sequences = f->t.sequences.sequences,
-		.orders = DD_ORDERS,
-		.heads = DD_ENGRAM_HEADS,
-		.pad_token = (int32_t)s->engram_pad,
-		.block_token = -1,
-		.block_from = 0u,
-		.history_stride = DD_ORDERS + 1u,
-		.head_dimension = DD_ENGRAM_DIM,
-		.commit = f->t.sequences.commit,
-		.table_rows = (uint64_t)f->t.rows * DD_ENGRAM_COLUMNS
-	};
-}
-
 static SparkStatus D41LinearOp(
 	D41State *s,
 	const SparkDeviceFrame *f,
@@ -173,25 +156,6 @@ static SparkStatus D41QdqInPlace(
 	return SparkOpsBlockQdq(s->base.stage.ops, f->queue, io_t, io_t, &p);
 }
 
-static SparkTensor D41SliceRows(
-	SparkTensor t,
-	uint32_t first,
-	uint32_t count,
-	uint64_t row_bytes)
-{
-	return SparkTensorSlice(t, (uint64_t)first * row_bytes, (uint64_t)count * row_bytes);
-}
-
-static SparkTensor D41EngramSlice(
-	const SparkDeviceBuffer *b,
-	uint32_t which,
-	uint64_t per_row,
-	uint64_t max_rows,
-	uint32_t rows)
-{
-	return SparkTensorAt(b, (uint64_t)which * max_rows * per_row, (uint64_t)rows * per_row);
-}
-
 static SparkTensor D41KeepSlice(const D41State *s, SparkTensor t, uint32_t c)
 {
 	const uint64_t b = (uint64_t)s->base.stage.verify_rows * DD_HEAD_DIM * sizeof(float);
@@ -225,44 +189,6 @@ static SparkStatus D41Store(
 		&s->base.stage, f, kv_layer, DD_HEAD_DIM, rows, pos, skip
 	};
 	return SdsStoreSingleKv(&req);
-}
-
-static SparkStatus D41CheckEngramError(D41State *s)
-{
-	if ( atomic_exchange_explicit(&s->engram_error, 0u, memory_order_acq_rel) != 0u )
-	{
-		return SparkDeviceStageRefuse(
-			&s->base.stage, SPARK_STATUS_INTERNAL_ERROR,
-			"an engram hash left its module's table");
-	}
-	return SPARK_STATUS_OK;
-}
-
-static SparkStatus D41EngramRows(D41State *s, const SparkDeviceFrame *f)
-{
-	const uint32_t rows = f->t.rows;
-	const uint64_t max_rows = s->base.stage.max_rows;
-	const SparkNgramParams p = D41NgramParams(s, f);
-	const SparkTensor history = SparkDeviceStageRecurrent(&s->base.stage, 1u, 0u);
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( rows > max_rows )
-	{
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	for ( uint32_t w = 0u; w < DD_ENGRAMS && status == SPARK_STATUS_OK; w++ )
-	{
-		status = SparkOpsNgramHashMapped(
-			s->base.stage.ops, f->queue, f->t.token_ids, s->token_map,
-			f->t.positions, &f->t.sequences, history,
-			D41SliceRows(s->multipliers, w, 1u, (DD_ORDERS + 1u) * sizeof(int64_t)),
-			D41SliceRows(s->primes, w, 1u, DD_ENGRAM_COLUMNS * sizeof(int64_t)),
-			D41SliceRows(s->offsets, w, 1u, DD_ENGRAM_COLUMNS * sizeof(int64_t)),
-			D41EngramSlice(&s->engram_ids, w, DD_ENGRAM_COLUMNS * sizeof(int64_t), max_rows, rows),
-			&p);
-	}
-	SPARK_TRY(status, SparkDeviceQueueHostCallback(
-		f->queue, D41EngramFetch, &s->engram_calls[rows]));
-	return status;
 }
 
 static SparkStatus D41Begin(

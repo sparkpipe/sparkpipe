@@ -104,12 +104,12 @@ static SparkStatus CopyLines(SparkNvrmChannel *channel, const CopyLineSpec *spec
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkNvrmCopy(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t destination,
-	uint64_t source, uint64_t bytes, uint64_t *value, const char *owner)
+SparkStatus SparkNvrmCopyRange(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
+	const SparkNvrmCopyOp *op, const char *owner)
 {
-	const CopyLineSpec spec = { destination, source, bytes, 1u, 0u };
+	const CopyLineSpec spec = { op->destination, op->source, op->bytes, 1u, 0u };
 	COPY_TRY(SparkNvrmOpBegin(channel,SPARK_NVRM_ENGINE_COPY,owner));
-	return(CopyFinish(gpu,channel,CopyLines(channel,&spec,owner),value,owner));
+	return(CopyFinish(gpu,channel,CopyLines(channel,&spec,owner),op->value,owner));
 }
 
 static SparkStatus CopyFillPart(SparkNvrmChannel *channel, const CopyLineSpec *spec, uint32_t pattern,
@@ -133,10 +133,13 @@ static SparkStatus CopyFillPart(SparkNvrmChannel *channel, const CopyLineSpec *s
 	return(CopyLines(channel,spec,owner));
 }
 
-SparkStatus SparkNvrmFill(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t destination,
-	uint8_t byte, uint64_t bytes, uint64_t *value, const char *owner)
+SparkStatus SparkNvrmFillRange(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
+	const SparkNvrmFillOp *op, const char *owner)
 {
-	const uint64_t misalign = destination % COPY_WORD_BYTES;
+	const uint64_t dst = op->destination;
+	const uint64_t bytes = op->bytes;
+	const uint8_t byte = op->byte;
+	const uint64_t misalign = dst % COPY_WORD_BYTES;
 	const uint64_t pad = misalign == 0u ? 0u : COPY_WORD_BYTES - misalign;
 	const uint64_t head = pad < bytes ? pad : bytes;
 	const uint64_t body = (bytes - head) / COPY_WORD_BYTES * COPY_WORD_BYTES;
@@ -144,16 +147,16 @@ SparkStatus SparkNvrmFill(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t
 	SparkStatus status = SPARK_STATUS_OK;
 	COPY_TRY(SparkNvrmOpBegin(channel,SPARK_NVRM_ENGINE_COPY,owner));
 	if ( head != 0u ) {
-		const CopyLineSpec spec = { destination, 0u, head, 1u, 1u };
+		const CopyLineSpec spec = { dst, 0u, head, 1u, 1u };
 		status = CopyFillPart(channel,&spec,byte,owner);
 	}
 	if ( status == SPARK_STATUS_OK && body != 0u ) {
-		const CopyLineSpec spec = { destination + head, 0u, body / COPY_WORD_BYTES, COPY_WORD_BYTES, 1u };
+		const CopyLineSpec spec = { dst + head, 0u, body / COPY_WORD_BYTES, COPY_WORD_BYTES, 1u };
 		status = CopyFillPart(channel,&spec,byte * COPY_BYTE_PATTERN,owner);
 	}
 	if ( status == SPARK_STATUS_OK && tail != 0u ) {
-		const CopyLineSpec spec = { destination + head + body, 0u, tail, 1u, 1u };
+		const CopyLineSpec spec = { dst + head + body, 0u, tail, 1u, 1u };
 		status = CopyFillPart(channel,&spec,byte,owner);
 	}
-	return(CopyFinish(gpu,channel,status,value,owner));
+	return(CopyFinish(gpu,channel,status,op->value,owner));
 }
