@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "inference/runner/stage_runner.c"
 KERNELS = ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h"
 SKL2_COLLECTIVE = ROOT / "skl2/kernels/collective.skl2"
-COLLECTIVE = ROOT / "ring/transport/tp_device_collective.c"
+COLLECTIVE = ROOT / "ring/transport/tp_device_collective_rounds.h"
 
 
 def body(source, name):
@@ -63,9 +63,10 @@ def main():
     )
     if not rank_loop:
         failures.append("the shared rank sum is not an fp32 accumulation in rank order")
-    combine = body(COLLECTIVE.read_text(), "SparkTpDeviceCollectiveRoundCombine")
+    combine = re.search(r"static inline SparkStatus tp_round_combine\([^)]*\)\s*\{(.*?)\n\}", COLLECTIVE.read_text(), re.S)
+    combine = combine.group(1) if combine else None
     if combine is None or combine.find("combine_fused_bf16") < 0 or \
-            combine.find("combine_fused_bf16") > combine.find("SparkTpDeviceCollectiveCombineSerial"):
+            combine.find("combine_fused_bf16") > combine.find("tp_combine_serial"):
         failures.append("the host round no longer prefers the fused combine over the serial bf16 adds")
     for failure in failures:
         print("FAIL " + failure)
