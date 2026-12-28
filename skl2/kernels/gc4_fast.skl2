@@ -192,8 +192,7 @@ macro gc4_mla_store(SPLIT, out_lat, meta, active, acc) {
         ureg u32 chu = 0;
         if (splits != 0) {
             reg u32 chunk = 0;
-            reg u32 rem = 0;
-            u32_divmod(count + splits - 1, splits, chunk, rem);
+            div_ceil_fast(count, splits, chunk);
             chu = shfl_idx(chunk, 0);
         }
         umeta[2] = sp * chu;
@@ -232,12 +231,13 @@ instantiate gc4_mla_tpl<1, 48> as gc4_mla_sk;
     global f32* partials, global u32* out_lat_bf16, u32 splits
 ) {
     acqbulk();
-    reg u32 head = ctaid_x();
+    ureg u32 head = ctaid_x();
     reg u32 tid = tid_x();
-    reg u64 pb = ptr_add(partials, mul_wide_u32(head * splits, GC4_MLA_PART_STRIDE), 4);
+    ureg u64 pb = ptr_add(partials, mul_wide_u32(head * splits, GC4_MLA_PART_STRIDE), 4);
+    ureg u64 ml_p = ptr_add(pb, 512, 4);
     reg f32 gm = u32_as_f32(0xFF800000);
     for (reg u32 s = 0; s < splits; s += 1) {
-        reg f32 m = u32_as_f32(ldg32_stream(ptr_add(pb, mul_wide_u32(s, GC4_MLA_PART_STRIDE) + 512, 4)));
+        reg f32 m = u32_as_f32(ldg32_persist(ptr_add(ml_p, s, GC4_MLA_PART_STRIDE << 2)));
         gm = maxf(gm, m);
     }
     reg f32 gl = 0.0f;
@@ -245,10 +245,9 @@ instantiate gc4_mla_tpl<1, 48> as gc4_mla_sk;
     unroll (i = 0..4) {
         a[i] = 0.0f;
     }
-    ureg u64 ml_p = ptr_add(pb, 512, 4);
     reg u64 v_p = ptr_add(pb, tid << 2, 4);
     pipeline(2) for (reg u32 s = 0; s < splits; s += 1) {
-        reg u32x2 ml = ldg64_stream(ptr_add(ml_p, s, GC4_MLA_PART_STRIDE << 2));
+        reg u32x2 ml = ldg64_persist(ptr_add(ml_p, s, GC4_MLA_PART_STRIDE << 2));
         reg u32x4 v = ldg128_stream(ptr_add(v_p, s, GC4_MLA_PART_STRIDE << 2));
         reg f32 l = u32_as_f32(ml[1]);
         if (l > 0.0f) {

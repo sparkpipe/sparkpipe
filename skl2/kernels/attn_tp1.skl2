@@ -77,15 +77,15 @@ macro qwen_red_fma4(v, r, so, sn) {
 }
 
 macro qwen_red_write(desc, gsum, v0, v1) {
-    reg f32 denom_ = maxf(gsum, 1.0e-20f);
-    reg f32 inv_d_ = 0.0f;
-    rcp_nr1_f32(denom_, inv_d_);
     reg u32 lane_ = lane_id();
-    reg u32 head_ = ctaid_x();
-    reg u32 row_ = ctaid_y();
+    ureg u32 head_ = ctaid_x();
+    ureg u32 row_ = ctaid_y();
     ureg u32 heads_ = param_u32(desc, 52);
     ureg u32 qkv_v_ = param_u32(desc, 56);
     reg u32x4 gv_ = ldg128_stream(ptr_add(param_u64(desc, 8), row_ * qkv_v_ + (head_ * 2 + 1) * 32 + lane_, 16));
+    reg f32 denom_ = maxf(gsum, 1.0e-20f);
+    reg f32 inv_d_ = 0.0f;
+    rcp_nr1_f32(denom_, inv_d_);
     gqa_gate_pair(v0[0], v0[1], denom_, inv_d_, gv_[0], gv_[0]);
     gqa_gate_pair(v0[2], v0[3], denom_, inv_d_, gv_[1], gv_[1]);
     gqa_gate_pair(v1[0], v1[1], denom_, inv_d_, gv_[2], gv_[2]);

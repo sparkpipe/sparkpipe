@@ -23,7 +23,8 @@ macro ms_store_bf16x4(dst, idx, f0, f1, f2, f3) {
 }
 
 macro ms_gather_load4(gathered, row, rows, local_v, col_v, f0, f1, f2, f3) {
-    reg u32 rk = 0; reg u32 lc = 0; u32_divmod(col_v, local_v, rk, lc);
+    reg u32 rk = 0; reg u32 lc = col_v;
+    if (col_v >= local_v) { u32_divmod(col_v, local_v, rk, lc); }
     reg u32x2 raw = ldg64_stream(ptr_add(gathered, (rk * rows + row) * local_v + lc, 8));
     ms_bf16x4_unpack(raw, f0, f1, f2, f3);
 }
@@ -167,14 +168,13 @@ macro ms_gqa64_bounds(kv_view, seq_of_row, ctx_len, row_pos, row, window, sq, st
 }
 
 macro ms_gqa64_onorm_gate_store(a0, a1, rsum, qkvg_bf16, out_bf16, row, q_heads, kv_heads, q_h, lane, o_eps) {
+    reg u32 g_off = row * ((q_heads + kv_heads) << 7) + ((q_heads + (kv_heads << 1) + q_h) << 6) + (lane << 1);
+    reg u32 gp = ldg32_stream(ptr_add(qkvg_bf16, g_off, 2));
     reg f32 inv_s = 0.0f; rcp_nr1_f32(rsum, inv_s);
     reg f32 o0 = 0.0f; reg f32 o1 = 0.0f;
     div_nr1_f32(a0, rsum, inv_s, o0); div_nr1_f32(a1, rsum, inv_s, o1);
     reg f32 sq = warp_sum(fma(o0, o0, o1 * o1));
     reg f32 inv_o = 0.0f; rsqrt_exact_div(sq, 64.0f, o_eps, inv_o);
-    reg u32 qkvg_w = (q_heads + kv_heads) << 7;
-    reg u32 g_off = row * qkvg_w + ((q_heads + (kv_heads << 1) + q_h) << 6) + (lane << 1);
-    reg u32 gp = ldg32_stream(ptr_add(qkvg_bf16, g_off, 2));
     reg f32 sg0 = 0.0f; reg f32 sg1 = 0.0f;
     sigmoid_exact_f32(bf16_lo(gp), sg0); sigmoid_exact_f32(bf16_hi(gp), sg1);
     stg32(ptr_add(out_bf16, ((row * q_heads + q_h) << 6) + (lane << 1), 2), pack_bf16x2(o0 * inv_o * sg0, o1 * inv_o * sg1));
@@ -230,7 +230,7 @@ macro ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, 
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     if (row >= rows || kh >= kv_heads) { preexit(); return; }
     if constexpr (MODE >= 2) { if (sp >= splits) { preexit(); return; } }
-    reg u32 q_per_kv = 0; reg u32 rem_ = 0; u32_divmod(q_heads, kv_heads, q_per_kv, rem_);
+    reg u32 q_per_kv = 0; div_fast(q_heads, kv_heads, q_per_kv);
     reg u32 sq = 0; reg u32 st = 0; reg u32 lm = 0; reg u32 ok_seq = 0;
     ms_gqa64_bounds(kv_view, seq_of_row, ctx_len, row_pos, row, window, sq, st, lm, ok_seq);
     if (ok_seq == 0) { preexit(); return; }
@@ -246,7 +246,7 @@ macro ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, 
         ms_gqa64_tree_loop(kv_view, sq, st, lm, fk, soff, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1);
     } else if constexpr (MODE >= 2) {
         reg u32 len = (lm > st) ? (lm - st) : 0;
-        reg u32 chunk = 0; reg u32 cr_ = 0; u32_divmod(len + splits - 1, splits, chunk, cr_);
+        reg u32 chunk = 0; div_ceil_fast(len, splits, chunk);
         reg u32 p0 = st + sp * chunk; reg u32 p1 = (p0 + chunk < lm) ? (p0 + chunk) : lm;
         if constexpr (MODE == 3) {
             reg u32 fk = ldg32_persist(ptr_add(fork_pos, row, 4)); reg u32 soff = ldg32_persist(ptr_add(slot_off, row, 4));
@@ -293,10 +293,9 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
             top = nxt;
         }
     }
+    reg f32 gv = bf16_lo(ldg16_stream(ptr_add(ptr_add(qkvg_bf16, row, ((q_heads + kv_heads) << 8)), ((q_heads + (kv_heads << 1) + h) << 6) + tid, 2)));
     reg f32 inv_s = 0.0f; rcp_nr1_f32(sum, inv_s); reg f32 o = 0.0f; div_nr1_f32(acc, sum, inv_s, o);
     reg f32 inv_o = 0.0f; ms_red2_rsqrt64(o * o, sh_red, wid, lane, o_eps, inv_o);
-    reg u32 qkvg_w = (q_heads + kv_heads) << 7;
-    reg f32 gv = bf16_lo(ldg16_stream(ptr_add(ptr_add(qkvg_bf16, row, qkvg_w << 1), ((q_heads + (kv_heads << 1) + h) << 6) + tid, 2)));
     reg f32 sg = 0.0f; sigmoid_exact_f32(gv, sg);
     stg16(ptr_add(ptr_add(out_bf16, row * q_heads + h, 128), tid, 2), f32_to_bf16(o * inv_o * sg));
     preexit();
@@ -347,16 +346,17 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
 @pdl @concept(route_topk) kernel[256, 48] ms_router_gemv_f32(
     global f32* x_f32, global f32* w_f32, global f32* out_logits, u32 rows, u32 hidden, u32 experts) {
     acqbulk();
-    reg u32 row = ctaid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg u32 exp_id = (ctaid_y() << 3) + wid;
+    ureg u32 row = ctaid_x(); ureg u32 wid = warp_id(); reg u32 lane = lane_id();
+    ureg u32 exp_id = (ctaid_y() << 3) + wid;
     if (row >= rows || exp_id >= experts) { preexit(); return; }
-    reg u32 vec_h = hidden >> 2;
-    reg u64 xr = ptr_add(x_f32, mul_wide_u32(row, vec_h), 16);
-    reg u64 wr = ptr_add(w_f32, mul_wide_u32(exp_id, vec_h), 16);
+    ureg u32 vec_h = hidden >> 2;
+    ureg u64 xr = ptr_add(x_f32, mul_wide_u32(row, vec_h), 16);
+    ureg u64 wr = ptr_add(w_f32, mul_wide_u32(exp_id, vec_h), 16);
     reg f32 acc = 0.0f;
-    pipeline(2) for (reg u32 c = lane; c < vec_h; c += 32) {
-        reg u32x4 xv = ldg128_persist(ptr_add(xr, c, 16));
+    pipeline(4) for (reg u32 c = lane; c < vec_h; c += 32) {
         reg u32x4 wv = ldg128_stream(ptr_add(wr, c, 16));
+        reg u32 ci = c;
+        reg u32x4 xv = ldg128_persist(ptr_add(xr, ci, 16));
         acc = fma(u32_as_f32(xv[0]), u32_as_f32(wv[0]),
               fma(u32_as_f32(xv[1]), u32_as_f32(wv[1]),
               fma(u32_as_f32(xv[2]), u32_as_f32(wv[2]),
@@ -553,7 +553,7 @@ macro draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, wid, lane, scale, qp, 
     reg u32 kvh_r = 0; reg u32 qg_r = 0; u32_divmod(ctaid_x(), q_groups, kvh_r, qg_r);
     ureg u32 kv_h = shfl_idx(kvh_r, 0);
     ureg u32 qg = shfl_idx(qg_r, 0);
-    u32_divmod(heads, kv_heads, kvh_r, qg_r);
+    div_fast(heads, kv_heads, kvh_r);
     ureg u32 q_base = kv_h * shfl_idx(kvh_r, 0) + (qg << 2);
     ureg u32 first = shfl_idx(ldg32_persist(p_first), 0) + ctaid_y() * split_keys;
     ureg u32 end = shfl_idx(ldg32_persist(p_end), 0);
@@ -628,8 +628,9 @@ instantiate draft_ms_split_gqa64_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 off = (ctaid_x() << 6) + tid;
     reg f32 v = bf16_lo(ldg16_persist(ptr_add(attn_io, off, 2)));
+    reg f32 g = bf16_lo(ldg16_persist(ptr_add(gate_bf16, off, 2)));
     reg f32 inv = 0.0f; ms_red2_rsqrt64(v * v, sh_red, wid, lane, eps, inv);
-    reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(gate_bf16, off, 2))), sg);
+    reg f32 sg = 0.0f; sigmoid_exact_f32(g, sg);
     stg16(ptr_add(attn_io, off, 2), f32_to_bf16(v * inv * sg));
     preexit();
 }
