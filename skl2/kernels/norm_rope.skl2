@@ -727,16 +727,17 @@ macro g4_post_add_and_next(NS, staged, res_row, post_w, scale1, has_scalar, mult
     g4_post_add_and_next(4, staged, res_row, post_weight, scale1, has_scalar, mult, next_weight, next_out, router_scale, router_out, moe_weight, moe_out, width, norm_eps, router_root, rf, hr, reduction, ust); preexit();
 }
 @pdl @concept(norm_rope) kernel[BLOCK, 40] g4_moe_combine_next_256(global u32* residual, global u32* dense, global u32* moe, global f32* dense_w, global f32* moe_w, global f32* post_w, global f32* scalar, global f32* next_w, global u32* next_out, u32 width, f32 post_eps, f32 norm_eps, u32 round_first) {
-    shared f32 reduction[8]; ureg u32 ust[3]; ureg u64 res_row = 0; g4_norm_row_init(residual, next_out, width, ust, res_row); reg u32 tid = tid_x();
+    shared f32 reduction[16]; ureg u32 ust[3]; ureg u64 res_row = 0; g4_norm_row_init(residual, next_out, width, ust, res_row); reg u32 tid = tid_x();
     ureg u64 d_row = ptr_add(dense, ust[0] * ust[1], 16); ureg u64 m_row = ptr_add(moe, ust[0] * ust[1], 16); reg u32x4 ds[2]; reg u32x4 ms[2]; reg f32 dtot = 0.0f; reg f32 mtot = 0.0f;
     unroll (s = 0..2) { reg u32 v = s * BLOCK + tid; if (v < ust[1]) { ds[s] = ldg128_stream(ptr_add(d_row, v, 16)); ms[s] = ldg128_stream(ptr_add(m_row, v, 16)); bf16x8_sumsq(ds[s], dtot); bf16x8_sumsq(ms[s], mtot); } else { ds[s] = pack_u32x4(0, 0, 0, 0); ms[s] = pack_u32x4(0, 0, 0, 0); } }
-    reg f32 dsum = 0.0f; reg f32 msum = 0.0f; block_reduce_sum_exact(dtot, reduction, warp_id(), lane_id(), dsum); barrier(); block_reduce_sum_exact(mtot, reduction, warp_id(), lane_id(), msum);
+    reg f32 dw_s = warp_sum(dtot); reg f32 mw_s = warp_sum(mtot); if (lane_id() == 0) { sts32(reduction, warp_id(), dw_s); sts32(reduction, 8 + warp_id(), mw_s); } barrier();
+    reg f32 dsum = 0.0f; reg f32 msum = 0.0f; smem_sum8_f32(reduction, 0, dsum); smem_sum8_f32(reduction, 8, msum);
     reg f32 dsc_r = 0.0f; reg f32 msc_r = 0.0f; rsqrt_exact_div(dsum, u32_to_f32(width), post_eps, dsc_r); rsqrt_exact_div(msum, u32_to_f32(width), post_eps, msc_r); ureg f32 dsc = shfl_idx(dsc_r, 0); ureg f32 msc = shfl_idx(msc_r, 0); reg f32 ctot = 0.0f;
     unroll (s = 0..2) { reg u32 v = s * BLOCK + tid; if (v < ust[1]) { unroll (h = 0..2) {
         reg u32x4 dn = ldg128_persist(ptr_add(dense_w, v * 2 + h, 16)); unroll (j = 0..2) { reg u32 d = ds[s][h * 2 + j]; ds[s][h * 2 + j] = pack_bf16x2(bf16_lo(d) * dsc * u32_as_f32(dn[j * 2]), bf16_hi(d) * dsc * u32_as_f32(dn[j * 2 + 1])); }
         reg u32x4 mn = ldg128_persist(ptr_add(moe_w, v * 2 + h, 16)); unroll (j = 0..2) { reg u32 d = ds[s][h * 2 + j]; reg u32 m = ms[s][h * 2 + j]; reg f32 c0 = bf16_lo(f32_to_bf16(bf16_lo(d) + bf16_lo(f32_to_bf16(bf16_lo(m) * msc * u32_as_f32(mn[j * 2]))))); reg f32 c1 = bf16_lo(f32_to_bf16(bf16_hi(d) + bf16_lo(f32_to_bf16(bf16_hi(m) * msc * u32_as_f32(mn[j * 2 + 1]))))); ctot = fma(c1, c1, fma(c0, c0, ctot)); ds[s][h * 2 + j] = pack_bf16x2(c0, c1); }
     } } }
-    barrier(); reg f32 csum = 0.0f; block_reduce_sum_exact(ctot, reduction, warp_id(), lane_id(), csum); reg f32 psc_r = 0.0f; rsqrt_exact_div(csum, u32_to_f32(width), post_eps, psc_r); ureg f32 psc = shfl_idx(psc_r, 0); ureg f32 mult = shfl_idx(u32_as_f32(ldg32_persist(scalar)), 0);
+    barrier(); ureg f32 mult = shfl_idx(u32_as_f32(ldg32_persist(scalar)), 0); reg f32 csum = 0.0f; block_reduce_sum_exact(ctot, reduction, warp_id(), lane_id(), csum); reg f32 psc_r = 0.0f; rsqrt_exact_div(csum, u32_to_f32(width), post_eps, psc_r); ureg f32 psc = shfl_idx(psc_r, 0);
     g4_post_add_and_next(2, ds, res_row, post_w, psc, 1, mult, next_w, next_out, next_w, next_out, next_w, next_out, width, norm_eps, 1.0f, round_first, 0, reduction, ust); preexit();
 }
 macro hy4_rope_pack_pair(pk, pos_f, pair, ref_p, log2_theta, out_po) { reg u32 _s_pk = pk; reg f32 ang = 0.0f; rope_angle_f32(pos_f, pair, 0, ref_p, log2_theta, ang); reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(_s_pk), bf16_hi(_s_pk), ang, 3, lo, hi); out_po = pack_bf16x2(lo, hi); }
