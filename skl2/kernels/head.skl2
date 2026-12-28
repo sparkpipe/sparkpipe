@@ -26,17 +26,24 @@ macro head_cert_norm_up(err_sq, wt_sq, sh_sq, ex_g, sh_g, out_bits) { reg f32 e_
 }
 instantiate head_certified_reduce_t<0> as head_certified_reduce_f32;
 instantiate head_certified_reduce_t<1> as head_certified_reduce_batched_f32;
+macro head_rescore_dot4(wv, off_i, base_el, acc) {
+    reg f32x4 a_ = dyn_lds128_f32(base_el);
+    unroll (j_ = 0..2) {
+        reg u32 w_ = wv[(off_i) + j_];
+        acc = fma(a_[j_ * 2 + 1], bf16_hi(w_), fma(a_[j_ * 2], bf16_lo(w_), acc)); } }
 macro head_rescore_dot_warp(head_weight_bf16, cand, row_bytes, lane, pairs, hidden_dimension, out_score) {
     ureg u64 w_row = ptr_add(head_weight_bf16, shfl_idx(cand, 0), row_bytes); reg f32 acc = 0.0f; reg u32 start_el = 0;
-    if ((w_row[0] & 15) == 0) {
+    if ((w_row[0] & 31) == 0) {
+        ureg u32 vec16s = hidden_dimension >> 4;
+        pipeline(2) for (reg u32 v = lane; v < vec16s; v += 32) {
+            reg u32x8 wv = ldg256_stream(ptr_add(w_row, v, 32));
+            unroll (h = 0..4) { head_rescore_dot4(wv, h << 1, (v << 4) + (h << 2), acc); } }
+        start_el = vec16s << 4;
+    } else if ((w_row[0] & 15) == 0) {
         ureg u32 vec8s = hidden_dimension >> 3;
         pipeline(3) for (reg u32 v = lane; v < vec8s; v += 32) {
             reg u32x4 wv = ldg128_stream(ptr_add(w_row, v, 16));
-            unroll (h = 0..2) {
-                reg f32x4 a_ = dyn_lds128_f32((v << 3) + (h << 2));
-                unroll (j = 0..2) {
-                    reg u32 w_ = wv[h * 2 + j];
-                    acc = fma(a_[j * 2 + 1], bf16_hi(w_), fma(a_[j * 2], bf16_lo(w_), acc)); } } }
+            unroll (h = 0..2) { head_rescore_dot4(wv, h << 1, (v << 3) + (h << 2), acc); } }
         start_el = vec8s << 3;
     } else if ((w_row[0] & 3) == 0) {
         for (reg u32 p = lane; p < pairs; p += 32) { reg u32 raw = ldg32_persist(ptr_add(w_row, p, 4)); acc = fma(dyn_lds32_f32(p << 1), bf16_lo(raw), acc); acc = fma(dyn_lds32_f32((p << 1) + 1), bf16_hi(raw), acc); }
