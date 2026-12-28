@@ -66,12 +66,8 @@ typedef struct SparkHardwareComputeNode
 
 typedef struct SparkHardwareTopologyProjection
 {
-	uint32_t rail_count;
-	uint32_t switch_count;
-	uint32_t active_port_count;
-	uint32_t link_speed_gbps;
-	uint32_t mtu_bytes;
-	uint32_t flags;
+	uint32_t rail_count, switch_count, active_port_count;
+	uint32_t link_speed_gbps, mtu_bytes, flags;
 } SparkHardwareTopologyProjection;
 
 typedef struct SparkHardwareTopology

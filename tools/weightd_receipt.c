@@ -15,7 +15,7 @@ typedef struct ToolSink
 {
 	SparkSha256Context sha;
 	SparkCk128Context ck;
-	uint32_t hash;
+	uint32_t hash, reserved0;
 } ToolSink;
 
 static SparkStatus tool_sink(void *context, const uint8_t *data, uint64_t offset, uint64_t bytes)

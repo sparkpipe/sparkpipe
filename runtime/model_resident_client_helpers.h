@@ -34,7 +34,7 @@ static SparkStatus smr_cli_recv(SparkModelResidentClient *c, uint32_t *drained, 
 static SparkStatus smr_cli_handle(SparkModelResidentClient *c, uint32_t n, uint32_t *drained)
 {
 	uint64_t epoch = c->input_epoch;
-	SparkStatus st = SparkModelResidentClientProcessMessage(c, c->input, n);
+	SparkStatus st = smrc_process_msg(c, c->input, n);
 	if (st != SPARK_STATUS_OK) {
 		uint32_t k = (uint32_t)((const SparkModelResidentIpcHeader *)c->input)->kind;
 		fprintf(stderr, "client message rejected rank=%u kind=%u status=%u\n",
