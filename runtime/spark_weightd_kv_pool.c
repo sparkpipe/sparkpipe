@@ -439,6 +439,13 @@ SparkStatus SparkWeightdKvSharedAttach(const char *socket,
 		SparkWeightdKvSharedUnmap(mapping);
 		return status;
 	}
+	if (grant.metadata_fd < 0 || grant.metadata_bytes == 0u) {
+		if (grant.metadata_fd >= 0) {
+			(void)close(grant.metadata_fd);
+		}
+		SparkWeightdKvSharedUnmap(mapping);
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
 	void *metadata = mmap(0, (size_t)grant.metadata_bytes,
 		PROT_READ | PROT_WRITE, MAP_SHARED, grant.metadata_fd, 0);
 	(void)close(grant.metadata_fd);
@@ -472,8 +479,18 @@ SparkStatus SparkWeightdKvMapChunks(SparkWeightdKvSharedMapping *mapping,
 	if (mapping->chunk_offsets == 0 || mapping->chunk_handles == 0) {
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	memcpy(mapping->chunk_offsets, chunk_offsets,
-		(size_t)mapping->chunk_count * sizeof(uint64_t));
+	uint64_t granularity = 0u;
+	if (SparkWeightdKvGranularity(&granularity) != SPARK_STATUS_OK ||
+		mapping->device_bytes < mapping->chunk_bytes) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	for (uint32_t idx = 0u; idx < mapping->chunk_count; idx++) {
+		if (chunk_offsets[idx] % granularity != 0u ||
+			chunk_offsets[idx] > mapping->device_bytes - mapping->chunk_bytes) {
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		}
+		mapping->chunk_offsets[idx] = chunk_offsets[idx];
+	}
 	if (SparkGpuGetDevice(&mapping->device) != SPARK_GPU_SUCCESS) {
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	}

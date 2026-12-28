@@ -990,15 +990,6 @@
       "max_line_chars": 831,
       "packed_lines": 53
     },
-    "modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_serving.c": {
-      "tokens": 449,
-      "lines": 65,
-      "max_func_tokens": 153,
-      "max_func_lines": 15,
-      "long_lines": 7,
-      "max_line_chars": 174,
-      "packed_lines": 0
-    },
     "modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_model.c": {
       "tokens": 71,
       "lines": 9,
@@ -1089,15 +1080,6 @@
       "max_line_chars": 138,
       "packed_lines": 0
     },
-    "modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_serving.c": {
-      "tokens": 307,
-      "lines": 62,
-      "max_func_tokens": 58,
-      "max_func_lines": 6,
-      "long_lines": 2,
-      "max_line_chars": 177,
-      "packed_lines": 0
-    },
     "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c": {
       "tokens": 362,
       "lines": 49,
@@ -1123,15 +1105,6 @@
       "max_func_lines": 0,
       "long_lines": 1,
       "max_line_chars": 125,
-      "packed_lines": 0
-    },
-    "modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_serving.c": {
-      "tokens": 396,
-      "lines": 91,
-      "max_func_tokens": 90,
-      "max_func_lines": 7,
-      "long_lines": 2,
-      "max_line_chars": 168,
       "packed_lines": 0
     },
     "modules/inkling2_mini_resident_decode_stage/source/spark_inkling2_mini_stage_model.c": {

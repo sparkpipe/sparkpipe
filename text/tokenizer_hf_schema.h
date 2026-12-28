@@ -449,12 +449,13 @@ static void tok_hf_resolve_unk_free(
 {
     int32_t unk_idx = SparkJsonFindObjectMember(doc, model_idx, "unk_token");
     char *unk_txt = 0;
+    uint32_t unk_len = 0u;
     uint32_t unk_id = 0u;
     tok->has_unk_token = 0u;
     tok->unk_token_id = 0u;
-    if (unk_idx < 0 || SparkJsonCopyString(doc, unk_idx, &unk_txt) != SPARK_STATUS_OK)
+    if (unk_idx < 0 || SparkJsonCopyStringBytes(doc, unk_idx, &unk_txt, &unk_len) != SPARK_STATUS_OK)
         return;
-    if (tok_find_token_id(tok, unk_txt, (uint32_t)strlen(unk_txt), &unk_id) == SPARK_STATUS_OK) {
+    if (tok_find_token_id(tok, unk_txt, unk_len, &unk_id) == SPARK_STATUS_OK) {
         tok->has_unk_token = 1u;
         tok->unk_token_id = unk_id;
     }
@@ -483,15 +484,8 @@ static SparkStatus tok_hf_build_tables_alloc(
     if (vocab_idx < 0 || merges_idx < 0)
         return SPARK_STATUS_PARSE_ERROR;
     st = tok_parse_vocab_alloc(tok, doc, vocab_idx);
-    tok_hf_resolve_unk_free(tok, doc, model_idx);
     if (tok_json_is_metaspace_norm(doc, root_idx) != 0u)
         tok->model_kind = SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE;
-    if (st == SPARK_STATUS_OK)
-        st = tok_build_byte_tokens(tok);
-    if (st == SPARK_STATUS_OK)
-        st = tok_parse_merges_alloc(tok, doc, merges_idx);
-    if (st == SPARK_STATUS_OK)
-        st = tok_build_merge_pairs_alloc(tok);
     if (st == SPARK_STATUS_OK) {
         st = tok_parse_added_tokens_alloc(tok, doc, added_idx);
         if (st == SPARK_STATUS_UNSUPPORTED)
@@ -499,6 +493,14 @@ static SparkStatus tok_hf_build_tables_alloc(
                 "which this tokenizer does not implement; encoding it would differ "
                 "from Hugging Face\n", path);
     }
+    if (st == SPARK_STATUS_OK)
+        tok_hf_resolve_unk_free(tok, doc, model_idx);
+    if (st == SPARK_STATUS_OK)
+        st = tok_build_byte_tokens(tok);
+    if (st == SPARK_STATUS_OK)
+        st = tok_parse_merges_alloc(tok, doc, merges_idx);
+    if (st == SPARK_STATUS_OK)
+        st = tok_build_merge_pairs_alloc(tok);
     if (st == SPARK_STATUS_OK)
         st = tok_build_rev_vocab_alloc(tok);
     return st;
