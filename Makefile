@@ -587,6 +587,7 @@ PYTHON_TESTS := \
 	tests/test_node_baseline_audit.py \
 	tests/test_hosted_dependency_audit.py \
 	tests/test_hosted_release_gate.py \
+	tests/test_audit_md12_13.py \
 	tests/test_hosted_image.py \
 	tests/test_dsv41_flash_geometry.py \
 	tests/test_dsv41_tap_paths.py \

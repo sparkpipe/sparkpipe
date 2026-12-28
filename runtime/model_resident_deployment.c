@@ -9,16 +9,13 @@ static SparkStatus mrd_parse_opt_limit(
 {
 	SparkStatus st;
 	*out = 0u;
-	if (mrd_find_key(doc, obj, key) < 0) {
+	if (mrd_find_key(doc, obj, key) < 0)
 		return SPARK_STATUS_OK;
-	}
 	st = mrd_read_u32(doc, obj, key, out);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
-	if (*out < min_val) {
+	if (*out < min_val)
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
 	return SPARK_STATUS_OK;
 }
 
@@ -42,25 +39,20 @@ static SparkStatus mrd_parse_runtime(
 	lim->abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
 	lim->descriptor_bytes = SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES;
 	st = mrd_check_keys(doc, obj, MrdRuntimeMembers, 10u, MRD_RUNTIME_REQUIRED_COUNT);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_parse_opt_limit(doc, obj, "max_sequence_positions", 2u, &dep->max_sequence_positions);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_parse_opt_limit(doc, obj, "max_shared_input_rows", 1u, &dep->max_shared_input_row_count);
-	}
 	dep->streamed_prefill_min_tokens = 0u;
 	if (st == SPARK_STATUS_OK && mrd_find_key(doc, obj, "streamed_prefill_min_tokens") >= 0) {
 		st = mrd_read_u32(doc, obj, "streamed_prefill_min_tokens", &dep->streamed_prefill_min_tokens);
-		if (st == SPARK_STATUS_OK && dep->streamed_prefill_min_tokens == 1u) {
+		if (st == SPARK_STATUS_OK && dep->streamed_prefill_min_tokens == 1u)
 			st = SPARK_STATUS_SCHEMA_ERROR;
-		}
 	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_read_u32_table(doc, obj, req_tbl, 7u);
-	}
-	if (st == SPARK_STATUS_OK && lim->output_vocabulary == 0u) {
+	if (st == SPARK_STATUS_OK && lim->output_vocabulary == 0u)
 		st = SPARK_STATUS_SCHEMA_ERROR;
-	}
 	SPARK_RETURN(st);
 }
 
@@ -68,12 +60,10 @@ static SparkStatus mrd_parse_adapter(MrdCtx *ctx, int32_t root, SparkModelReside
 {
 	int32_t obj;
 	SparkStatus st = mrd_get_obj(ctx->doc, root, "adapter", &obj);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = SparkJsonValidateObjectMembersExact(ctx->doc, obj, MrdAdapterMembers, 1u);
-	}
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
 	return mrd_copy_member_str(ctx, obj, "shared_object_path", &dep->adapter_shared_object_path);
 }
 
@@ -81,15 +71,12 @@ static SparkStatus mrd_parse_driver(MrdCtx *ctx, int32_t root, SparkModelResiden
 {
 	int32_t obj;
 	SparkStatus st = mrd_get_obj(ctx->doc, root, "driver", &obj);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = SparkJsonValidateObjectMembersExact(ctx->doc, obj, MrdDriverMembers, 2u);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_copy_member_str(ctx, obj, "shared_object_path", &dep->driver_shared_object_path);
-	}
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
 	return mrd_copy_member_str(ctx, obj, "program_name", &dep->driver_program_name);
 }
 
@@ -97,18 +84,14 @@ static SparkStatus mrd_parse_transport(MrdCtx *ctx, int32_t root, SparkModelResi
 {
 	int32_t obj;
 	SparkStatus st = mrd_get_obj(ctx->doc, root, "transport", &obj);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = SparkJsonValidateObjectMembersExact(ctx->doc, obj, MrdTransportMembers, 3u);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_copy_member_str(ctx, obj, "shared_object_path", &dep->transport_shared_object_path);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_copy_member_str(ctx, obj, "mode", &dep->transport_mode);
-	}
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
 	return mrd_read_u32(ctx->doc, obj, "control_port_base", &dep->transport_control_port_base);
 }
 
@@ -117,27 +100,22 @@ static SparkStatus mrd_parse_eos(const SparkJsonDocument *doc, int32_t root, Spa
 	int32_t arr = mrd_find_key(doc, root, "eos_token_ids");
 	int32_t elem;
 	uint32_t cnt;
-	if (arr < 0) {
+	if (arr < 0)
 		return SPARK_STATUS_OK;
-	}
-	if (!SparkJsonTokenIsType(doc, arr, SPARK_JSON_TOKEN_ARRAY)) {
+	if (!SparkJsonTokenIsType(doc, arr, SPARK_JSON_TOKEN_ARRAY))
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
 	cnt = SparkJsonGetArrayElementCount(doc, arr);
-	if (cnt == 0u || cnt > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_EOS_TOKEN_COUNT) {
+	if (cnt == 0u || cnt > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_EOS_TOKEN_COUNT)
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
 	dep->eos_token_count = cnt;
 	elem = SparkJsonGetArrayElementFirst(doc, arr);
 	for (uint32_t idx = 0u; idx < cnt; idx++) {
 		SparkStatus st = SparkJsonGetUInt32(doc, elem, &dep->eos_token_ids[idx]);
-		if (st != SPARK_STATUS_OK) {
+		if (st != SPARK_STATUS_OK)
 			SPARK_RETURN(st);
-		}
 		for (uint32_t prev = 0u; prev < idx; prev++) {
-			if (dep->eos_token_ids[idx] == dep->eos_token_ids[prev]) {
+			if (dep->eos_token_ids[idx] == dep->eos_token_ids[prev])
 				SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-			}
 		}
 		elem = SparkJsonGetArrayElementNext(doc, arr, elem);
 	}
@@ -151,23 +129,19 @@ static SparkStatus mrd_parse_tok_prefix(
 {
 	int32_t elem;
 	uint32_t cnt;
-	if (!SparkJsonTokenIsType(doc, prefix_tok, SPARK_JSON_TOKEN_ARRAY)) {
+	if (!SparkJsonTokenIsType(doc, prefix_tok, SPARK_JSON_TOKEN_ARRAY))
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
 	cnt = SparkJsonGetArrayElementCount(doc, prefix_tok);
-	if (cnt == 0u || cnt > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_TEXT_PROMPT_PREFIX_COUNT) {
+	if (cnt == 0u || cnt > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_TEXT_PROMPT_PREFIX_COUNT)
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
 	dep->tokenizer_text_prompt_prefix_count = cnt;
 	elem = SparkJsonGetArrayElementFirst(doc, prefix_tok);
 	for (uint32_t idx = 0u; idx < cnt; idx++) {
 		SparkStatus st = SparkJsonGetUInt32(doc, elem, &dep->tokenizer_text_prompt_prefix_ids[idx]);
-		if (st != SPARK_STATUS_OK) {
+		if (st != SPARK_STATUS_OK)
 			SPARK_RETURN(st);
-		}
-		if (dep->tokenizer_text_prompt_prefix_ids[idx] >= dep->tokenizer_vocabulary_size) {
+		if (dep->tokenizer_text_prompt_prefix_ids[idx] >= dep->tokenizer_vocabulary_size)
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		}
 		elem = SparkJsonGetArrayElementNext(doc, prefix_tok, elem);
 	}
 	return SPARK_STATUS_OK;
@@ -183,25 +157,21 @@ static SparkStatus mrd_parse_tokenizer(MrdCtx *ctx, int32_t root, SparkModelResi
 		dep->tokenizer_asset_path = 0;
 		return SPARK_STATUS_OK;
 	}
-	if (!SparkJsonTokenIsType(ctx->doc, obj, SPARK_JSON_TOKEN_OBJECT)) {
+	if (!SparkJsonTokenIsType(ctx->doc, obj, SPARK_JSON_TOKEN_OBJECT))
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
 	members[0] = MrdTokenizerMembers[0];
 	members[1] = MrdTokenizerMembers[1];
 	members[2] = MrdTokenizerMembers[2];
 	members[3] = "text_prompt_prefix_token_ids";
 	pfx = mrd_find_key(ctx->doc, obj, "text_prompt_prefix_token_ids");
 	st = SparkJsonValidateObjectMembersExact(ctx->doc, obj, members, pfx >= 0 ? 4u : 3u);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		SPARK_RETURN(st);
-	}
 	st = mrd_copy_member_str(ctx, obj, "path", &dep->tokenizer_asset_path);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_read_u32(ctx->doc, obj, "vocabulary_size", &dep->tokenizer_vocabulary_size);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_copy_member_str(ctx, obj, "sha256", &dep->tokenizer_asset_sha256);
-	}
 	if (st == SPARK_STATUS_OK &&
 		(dep->tokenizer_vocabulary_size == 0u || !SparkSha256HexIsValid(dep->tokenizer_asset_sha256))) {
 		st = SPARK_STATUS_SCHEMA_ERROR;
@@ -764,26 +734,20 @@ static SparkStatus mrd_parse_root_doc(MrdCtx *ctx, SparkModelResidentDeployment 
 {
 	int32_t root = SparkJsonGetRootToken(ctx->doc);
 	SparkStatus st;
-	if (!SparkJsonTokenIsType(ctx->doc, root, SPARK_JSON_TOKEN_OBJECT)) {
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
+	if (!SparkJsonTokenIsType(ctx->doc, root, SPARK_JSON_TOKEN_OBJECT))
+		return SPARK_STATUS_SCHEMA_ERROR;
 	st = mrd_check_keys(ctx->doc, root, MrdRootMembers, 13u, MRD_ROOT_REQUIRED_COUNT);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_read_u32(ctx->doc, root, "schema_version", &dep->schema_version);
-	}
 	if (st == SPARK_STATUS_OK &&
-		dep->schema_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_SCHEMA_VERSION) {
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	if (st == SPARK_STATUS_OK) {
+		dep->schema_version != SPARK_MODEL_RESIDENT_DEPLOYMENT_SCHEMA_VERSION)
+		st = SPARK_STATUS_SCHEMA_ERROR;
+	if (st == SPARK_STATUS_OK)
 		st = mrd_read_u32(ctx->doc, root, "coordinator_rank_index", &dep->coordinator_rank_index);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_load_sections(ctx, root, dep);
-	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		st = mrd_verify_layout(dep);
-	}
 	return st;
 }
 
@@ -792,16 +756,16 @@ SparkStatus SparkResidentDeployLoad(const char *path, SparkModelResidentDeployme
 	SparkJsonDocument doc;
 	MrdCtx ctx;
 	SparkStatus st;
-	if (path == 0 || path[0] == '\0' || deployment == 0) {
+	if (path == 0 || path[0] == '\0' || deployment == 0)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
 	SparkResidentDeployReset(deployment);
 	SparkJsonDocumentReset(&doc);
 	memset(&ctx, 0, sizeof(ctx));
 	st = SparkJsonLoadFile(path, &doc);
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK && doc.text_bytes > SIZE_MAX - 4096u)
+		st = SPARK_STATUS_CAPACITY_EXCEEDED;
+	if (st == SPARK_STATUS_OK)
 		st = mrd_arena_open(&ctx.arena, doc.text_bytes + 4096u);
-	}
 	if (st == SPARK_STATUS_OK) {
 		ctx.doc = &doc;
 		deployment->string_arena = ctx.arena.base;
@@ -809,9 +773,8 @@ SparkStatus SparkResidentDeployLoad(const char *path, SparkModelResidentDeployme
 		st = mrd_parse_root_doc(&ctx, deployment);
 	}
 	SparkJsonDocumentDestroy(&doc);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		SparkResidentDeployDestroy(deployment);
-	}
 	SPARK_RETURN(st);
 }
 
