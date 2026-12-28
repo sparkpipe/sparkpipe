@@ -4026,11 +4026,8 @@ GATEWAY_IDENTITY_HEADERS = (
 def public_door(frontend):
     @web.middleware
     async def door(request, handler):
-        if frontend.public_header is None:
-            return await handler(request)
         stored = STORED_RESPONSE_PATH.fullmatch(request.path) is not None
         refuse = anthropic_error_response if request.path in ANTHROPIC_PATHS else (responses_error_response if request.path == "/v1/responses" or stored else error_response)
-        marked_public = request.headers.get(frontend.public_header) is not None
         has_gw_headers = any(request.headers.get(h) is not None for h in GATEWAY_IDENTITY_HEADERS)
         presented = presented_key(request.headers)
         trusted_internal = (
@@ -4038,6 +4035,16 @@ def public_door(frontend):
             and presented is not None
             and hmac.compare_digest(presented.encode("utf-8"), frontend.internal_token.encode("utf-8"))
         )
+        if frontend.public_header is None:
+            if has_gw_headers:
+                return refuse(RequestError(401, "invalid_api_key", "gateway identity headers require a verified gateway Bearer secret"))
+            if frontend.default_deny_unauthenticated and request.path not in OPEN_PATHS:
+                if request.path == "/v1/sparkpipe/status" and request.method == "GET":
+                    return await handler(request)
+                if not trusted_internal:
+                    return refuse(RequestError(401, "invalid_api_key", "authentication required: present a trusted internal Bearer secret"))
+            return await handler(request)
+        marked_public = request.headers.get(frontend.public_header) is not None
         if not marked_public:
             if request.path in OPEN_PATHS:
                 return await handler(request)
