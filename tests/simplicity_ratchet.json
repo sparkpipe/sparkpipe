@@ -459,15 +459,6 @@
       "assign_in_cond": 18,
       "goto_count": 0
     },
-    "inference/runner/stage_serving_adapter.c": {
-      "max_nesting": 4,
-      "max_cognitive": 91,
-      "max_params": 12,
-      "max_bool_ops": 11,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 31,
-      "goto_count": 0
-    },
     "model-families/beam/device/beam_device_stage.c": {
       "max_nesting": 2,
       "max_cognitive": 8,
