@@ -47,19 +47,29 @@ typedef struct SparkHiddenTransportRdmaV4Identity {
     char sink_host[SPARK_HIDDEN_TRANSPORT_RDMA_CONTROL_HOST_BYTES];
 } SparkHiddenTransportRdmaV4Identity;
 
-uint64_t SparkHiddenTransportRdmaControlMonotonicNs(void);
-uint64_t SparkHiddenTransportRdmaControlDeadlineNs(uint32_t timeout_milli);
-SparkStatus SparkHiddenTransportRdmaControlSetNonblocking(int32_t fd);
-SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(int32_t fd, void *buffer, uint64_t bytes,
+uint64_t SparkRdmaCtrlMonotonicNs(void);
+uint64_t SparkRdmaCtrlDeadlineNs(uint32_t timeout_milli);
+SparkStatus SparkRdmaCtrlNonblock(int32_t fd);
+SparkStatus SparkRdmaCtrlReadFull(int32_t fd, void *buffer, uint64_t bytes,
     uint64_t deadline_ns);
-SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(int32_t fd, const void *buffer, uint64_t bytes,
-    uint64_t deadline_ns);
-SparkStatus SparkHiddenTransportRdmaControlFenceSession(int32_t fd);
-SparkStatus SparkHiddenTransportRdmaV4ValidatePeerIdentity(const SparkHiddenTransportRdmaV4Identity *local_identity,
+SparkStatus SparkRdmaCtrlWriteFull(int32_t fd, const void *buffer,
+    uint64_t bytes, uint64_t deadline_ns);
+SparkStatus SparkRdmaCtrlFence(int32_t fd);
+SparkStatus SparkRdmaPeerValid(
+    const SparkHiddenTransportRdmaV4Identity *local_identity,
     const SparkHiddenTransportRdmaV4Identity *peer_identity);
-SparkStatus SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(int32_t fd,
-    uint64_t deadline_ns, const SparkHiddenTransportRdmaV4Identity *local_identity,
+SparkStatus SparkRdmaExchangeHello(int32_t fd, uint64_t deadline_ns,
+    const SparkHiddenTransportRdmaV4Identity *local_identity,
     SparkHiddenTransportRdmaV4Identity *peer_identity_out);
+
+#define SparkHiddenTransportRdmaControlMonotonicNs SparkRdmaCtrlMonotonicNs
+#define SparkHiddenTransportRdmaControlDeadlineNs SparkRdmaCtrlDeadlineNs
+#define SparkHiddenTransportRdmaControlSetNonblocking SparkRdmaCtrlNonblock
+#define SparkHiddenTransportRdmaControlReadFullDeadline SparkRdmaCtrlReadFull
+#define SparkHiddenTransportRdmaControlWriteFullDeadline SparkRdmaCtrlWriteFull
+#define SparkHiddenTransportRdmaControlFenceSession SparkRdmaCtrlFence
+#define SparkHiddenTransportRdmaV4ValidatePeerIdentity SparkRdmaPeerValid
+#define SparkHiddenTransportRdmaV4ExchangeCompatibilityHello SparkRdmaExchangeHello
 
 #ifdef __cplusplus
 }

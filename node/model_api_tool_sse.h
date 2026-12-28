@@ -4,39 +4,31 @@
 static int32_t api_send_sse_delta_alloc(
 	ApiToolSseState *st, const char *delta_inner, const char *reason, const char *usage)
 {
-	ApiDynBuf ev = {0, 0u, 0u};
-	int32_t ok = api_dyn_push_cstr(&ev,
-		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{");
-	if (ok != 0 && st->first_ev != 0u)
-		ok = api_dyn_push_cstr(&ev,
-			delta_inner[0] != '\0' ? "\"role\":\"assistant\"," : "\"role\":\"assistant\"");
-	ok = ok != 0 && api_dyn_push_cstr(&ev, delta_inner) &&
-		api_dyn_push_cstr(&ev, "},\"finish_reason\":") &&
-		api_dyn_push_cstr(&ev, reason) &&
-		api_dyn_push_cstr(&ev, "}]") &&
-		api_dyn_push_cstr(&ev, usage) &&
-		api_dyn_push_cstr(&ev, ",\"tokens\":[]}\n\n");
-	if (ok != 0) {
+	char sbuf[16384];
+	const char *role = "";
+	if (st->first_ev)
+		role = delta_inner[0] ? "\"role\":\"assistant\"," : "\"role\":\"assistant\"";
+	int32_t n = snprintf(sbuf, sizeof(sbuf),
+		"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{%s%s},"
+		"\"finish_reason\":%s}]%s,\"tokens\":[]}\n\n", role, delta_inner, reason, usage);
+	if (n > 0 && (size_t)n < sizeof(sbuf)) {
 		st->first_ev = 0u;
-		ok = send_all(st->fd, ev.bytes, ev.length);
+		return send_all(st->fd, sbuf, (size_t)n);
 	}
-	api_dyn_buf_free(&ev);
-	return ok;
+	return 0;
 }
 
 static int32_t api_send_sse_content_alloc(
 	ApiToolSseState *st, const char *s, size_t n, const char *usage)
 {
-	ApiDynBuf delta = {0, 0u, 0u};
-	int32_t ok;
-	if (n == 0u)
+	ApiLocalBuf delta;
+	if (!n)
 		return 1;
-	ok = api_dyn_push_cstr(&delta, "\"content\":\"") &&
-		api_dyn_push_escaped(&delta, s, n) &&
-		api_dyn_push_cstr(&delta, "\"") &&
-		api_send_sse_delta_alloc(st, delta.bytes, "null", usage);
-	api_dyn_buf_free(&delta);
-	return ok;
+	delta.len = 0u;
+	return api_lbuf_push_cstr_alloc(&delta, "\"content\":\"") &&
+		api_lbuf_push_esc_alloc(&delta, s, n) &&
+		api_lbuf_push_cstr_alloc(&delta, "\"") &&
+		api_send_sse_delta_alloc(st, delta.buf, "null", usage);
 }
 
 static int32_t api_emit_sse_calls_alloc(
@@ -46,7 +38,7 @@ static int32_t api_emit_sse_calls_alloc(
 	uint32_t i;
 	st->req->tool_called = 1u;
 	usage[0] = '\0';
-	if (st->first_ev != 0u)
+	if (st->first_ev )
 		api_usage_json(usage, sizeof(usage), st->req);
 	if (pt->prefix_bytes > 0u &&
 		!api_send_sse_content_alloc(st, raw, pt->prefix_bytes, usage))
@@ -55,14 +47,14 @@ static int32_t api_emit_sse_calls_alloc(
 		ApiDynBuf delta = {0, 0u, 0u};
 		int32_t ok;
 		usage[0] = '\0';
-		if (st->first_ev != 0u)
+		if (st->first_ev )
 			api_usage_json(usage, sizeof(usage), st->req);
 		ok = api_dyn_push_cstr(&delta, "\"content\":null,\"tool_calls\":[") &&
 			api_append_one_tool_call(&delta, st->req->id, i, &pt->calls[i], 1) &&
 			api_dyn_push_cstr(&delta, "]") &&
 			api_send_sse_delta_alloc(st, delta.bytes, "null", usage);
 		api_dyn_buf_free(&delta);
-		if (ok == 0)
+		if (!ok)
 			return 0;
 	}
 	api_usage_json(usage, sizeof(usage), st->req);
@@ -71,14 +63,13 @@ static int32_t api_emit_sse_calls_alloc(
 
 static int32_t api_flush_plain_prefix_alloc(ApiToolSseState *st)
 {
-	size_t ready;
-	size_t scan;
+	size_t ready, scan;
 	char usage[API_USAGE_JSON_BYTES];
-	if (st->hold_tag != 0u || st->raw.length <= st->emitted)
+	if (st->hold_tag || st->raw.length <= st->emitted)
 		return 1;
 	ready = st->emitted + api_utf8_complete(
 		st->raw.bytes + st->emitted, (uint32_t)(st->raw.length - st->emitted));
-	if (st->emitted == 0u) {
+	if (!st->emitted) {
 		scan = 0u;
 		while (scan < ready && api_is_ws(st->raw.bytes[scan]))
 			scan++;
@@ -95,7 +86,7 @@ static int32_t api_flush_plain_prefix_alloc(ApiToolSseState *st)
 	if (ready <= st->emitted)
 		return 1;
 	usage[0] = '\0';
-	if (st->first_ev != 0u) {
+	if (st->first_ev ) {
 		ApiUsageCounts u = {st->req->prompt_count, st->stream.sent_tokens,
 			st->stream.cached_tokens, st->stream.matched_tokens,
 			st->stream.restore_wait_ns, st->stream.background_wait_ns};
@@ -113,31 +104,35 @@ static int32_t api_finish_tool_stream_alloc(ApiToolSseState *st)
 	ApiParsedTools pt;
 	char usage[API_USAGE_JSON_BYTES];
 	char reason[24];
-	const char *rem = st->raw.bytes != 0 ? st->raw.bytes + st->emitted : "";
+	const char *rem = st->raw.bytes ? st->raw.bytes + st->emitted : "";
 	size_t rem_len = st->raw.length > st->emitted ? st->raw.length - st->emitted : 0u;
 	int32_t ok;
 	if (rem_len > 0u && api_tool_parse_alloc(st->req->tool_schema, rem, (uint32_t)rem_len, &pt)) {
 		ok = api_emit_sse_calls_alloc(st, rem, &pt);
 		api_parsed_tools_free(&pt);
-		return ok != 0 && send_all(st->fd, done, sizeof(done) - 1u);
+		return ok && send_all(st->fd, done, sizeof(done) - 1u);
 	}
 	usage[0] = '\0';
-	if (st->first_ev != 0u)
+	if (st->first_ev )
 		api_usage_json(usage, sizeof(usage), st->req);
 	ok = api_send_sse_content_alloc(st, rem, rem_len, usage);
 	api_usage_json(usage, sizeof(usage), st->req);
-	(void)snprintf(reason, sizeof(reason), "\"%s\"", api_finish_reason(st->req));
-	return ok != 0 &&
+	snprintf(reason, sizeof(reason), "\"%s\"", api_finish_reason(st->req));
+	return ok &&
 		api_send_sse_delta_alloc(st, "", reason, usage) &&
 		send_all(st->fd, done, sizeof(done) - 1u);
 }
 
 static void api_stream_close_bufs(ApiToolSseState *st)
 {
-	api_arena_release(st->stream.pending);
-	api_arena_release(st->stream.piece);
-	api_arena_release(st->stream.escaped);
-	api_arena_release(st->stream.event);
+#ifdef API_HAS_STREAM_POOL
+	api_stream_bufs_free(&st->stream);
+#else
+	free(st->stream.pending);
+	free(st->stream.piece);
+	free(st->stream.escaped);
+	free(st->stream.event);
+#endif
 	api_dyn_buf_free(&st->raw);
 }
 
@@ -165,30 +160,30 @@ static void api_stream_with_tools_alloc(int32_t fd, ApiRequest *req)
 	st.req = req;
 	st.first_ev = 1u;
 	api_await(fd, req, 0u, API_WAIT_ADMISSION);
-	if (req->done == 0 && req->submitted == 0)
+	if (!req->done && !req->submitted)
 		api_abandon(req, SPARK_STATUS_INTERNAL_ERROR, 0u);
-	if (req->deadline_expired != 0u || req->status != 0u) {
+	if (req->deadline_expired || req->status ) {
 		send_response(fd, api_failure(req, error, sizeof(error)), error);
 		return;
 	}
 	alive = api_stream_open(fd, &st.stream, req);
-	while (alive != 0) {
+	while (alive ) {
 		uint32_t count;
 		api_await(fd, req, st.stream.sent_tokens, API_WAIT_TOKENS);
 		count = api_stream_take(req, &st.stream, tokens);
-		if (count == 0u && (req->done != 0 || S.running == 0))
+		if (!count && (req->done || !S.running))
 			break;
 		alive = api_decode_batch_into_raw(&st, tokens, count);
 	}
-	if (req->done == 0)
-		api_abandon(req, alive != 0 ? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_IO_ERROR, 0u);
-	if (alive != 0 && (req->deadline_expired != 0u || req->status != 0u)) {
+	if (!req->done)
+		api_abandon(req, alive ? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_IO_ERROR, 0u);
+	if (alive && (req->deadline_expired || req->status )) {
 		char ev[240];
-		(void)api_failure(req, error, sizeof(error));
-		(void)snprintf(ev, sizeof(ev), "data: %s\n\n", error);
-		(void)send_all(fd, ev, strlen(ev));
-	} else if (alive != 0) {
-		(void)api_finish_tool_stream_alloc(&st);
+		api_failure(req, error, sizeof(error));
+		snprintf(ev, sizeof(ev), "data: %s\n\n", error);
+		send_all(fd, ev, strlen(ev));
+	} else if (alive ) {
+		api_finish_tool_stream_alloc(&st);
 	}
 	api_stream_close_bufs(&st);
 }

@@ -567,6 +567,47 @@ static void TestPrefillRowsTravelAsSpans(SparkModelPipelineClient *pipeline, con
 	TestSpanStepCompletes(cb,&submission,"spans: the whole chunk completes");
 }
 
+static void TestMidPipelineQueueErrors(SparkModelPipelineClient *pipeline, const TestCallbackState *cb)
+{
+	SparkModelServingSubmission submission;
+	SparkModelServingLane lanes[2];
+	SparkModelPipelineClientView view;
+	CHECK(SparkModelPipelineClientRecover(pipeline) == SPARK_STATUS_OK,
+		"rw02 preflight: pipeline recovers after split continuation test");
+	uint32_t completions = cb->completion_count;
+	uint32_t results = cb->result_count;
+	MockResidentClientScriptCallStatus(1u, MOCK_CALL_PREPARE, SPARK_STATUS_BUSY);
+	TestBuildSubmission(&submission, lanes, 70u);
+	CHECK(SparkModelPipelineClientSubmit(pipeline, &submission) == SPARK_STATUS_OK,
+		"rw02 busy: mid-pipeline synchronous BUSY queues abort cleanly");
+	MockResidentClientScriptCallStatus(1u, MOCK_CALL_PREPARE, SPARK_STATUS_OK);
+	MockResidentClientFireResult(0u, 70u, SPARK_STATUS_OK);
+	(void)SparkModelPipelineClientProgress(pipeline, 8u);
+	MockResidentClientFireDecision(0u, 70u, SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT, SPARK_STATUS_OK);
+	(void)SparkModelPipelineClientProgress(pipeline, 8u);
+	CHECK(SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
+		view.failed_status == SPARK_STATUS_OK && view.active_transaction_count == 0u &&
+		cb->result_count == results + 1u && cb->last_result_status == SPARK_STATUS_BUSY &&
+		cb->completion_count == completions + 1u && cb->last_completion_status == SPARK_STATUS_BUSY,
+		"rw02 busy: mid-pipeline synchronous BUSY resolves admission and completes once");
+	for (uint32_t iter = 0u; iter < 20u; iter++) {
+		MockResidentClientScriptCallStatus(1u, MOCK_CALL_PREPARE, SPARK_STATUS_IO_ERROR);
+		TestBuildSubmission(&submission, lanes, 200u + iter);
+		CHECK(SparkModelPipelineClientSubmit(pipeline, &submission) == SPARK_STATUS_IO_ERROR,
+			"rw02 fatal: mid-pipeline fatal rank error propagates non-OK status");
+		MockResidentClientScriptCallStatus(1u, MOCK_CALL_PREPARE, SPARK_STATUS_OK);
+		MockResidentClientFireResult(0u, 200u + iter, SPARK_STATUS_OK);
+		(void)SparkModelPipelineClientProgress(pipeline, 8u);
+		MockResidentClientFireDecision(0u, 200u + iter, SPARK_MODEL_RESIDENT_IPC_DECISION_ABORT, SPARK_STATUS_OK);
+		(void)SparkModelPipelineClientProgress(pipeline, 8u);
+		CHECK(SparkModelPipelineClientGetView(pipeline, &view) == SPARK_STATUS_OK &&
+			view.active_transaction_count == 0u,
+			"rw02 fatal: aborted transaction slot is released across >16 iterations");
+		CHECK(SparkModelPipelineClientRecover(pipeline) == SPARK_STATUS_OK,
+			"rw02 fatal: pipeline recovers cleanly after rank queue error");
+	}
+}
+
 int main(void)
 {
 	SparkModelResidentDeployment deployment;
@@ -732,6 +773,7 @@ int main(void)
 	TestFailedStepDropsLeases(pipeline,&cb);
 	TestContinuationsCarryOnlyTokens(pipeline,&cb);
 	TestRefusedContinuationIsContained(pipeline,&cb);
+	TestMidPipelineQueueErrors(pipeline,&cb);
 	SparkModelPipelineClientDestroy(pipeline);
 	MockResidentClientReset();
 

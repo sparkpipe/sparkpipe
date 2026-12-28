@@ -755,12 +755,12 @@ static uint32_t wm_account_cqe_outcome(
     wm_complete_transfer(wr_id, ok, now_ns);
     wm_peer_completion(wr_id, ok, now_ns);
     if (ok != 0) {
-        weightd_mesh.send_ok++;
-        weightd_mesh.send_err_window = UINT64_C(0);
+        __atomic_add_fetch(&weightd_mesh.send_ok, UINT64_C(1), __ATOMIC_RELAXED);
+        __atomic_store_n(&weightd_mesh.send_err_window, UINT64_C(0), __ATOMIC_RELAXED);
         return 0u;
     }
-    weightd_mesh.send_err++;
-    weightd_mesh.send_err_window++;
+    __atomic_add_fetch(&weightd_mesh.send_err, UINT64_C(1), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&weightd_mesh.send_err_window, UINT64_C(1), __ATOMIC_RELAXED);
     if (status != IBV_WC_WR_FLUSH_ERR) {
         fprintf(stderr, "WD-MESH-CQERR wr=%" PRIu64 " opcode=%u status=%u vendor=%u\n",
             wr_id, (uint32_t)IBV_WC_RDMA_WRITE, (uint32_t)status, vendor_err);
@@ -889,16 +889,20 @@ static void wm_timing_report(void)
 static void wm_repair_and_report(void)
 {
     uint64_t now = SparkMonotonicNs();
+    uint64_t prev_rep = __atomic_load_n(&weightd_mesh.repair_ns, __ATOMIC_RELAXED);
+    uint64_t prev_stat = __atomic_load_n(&weightd_mesh.stat_logged_ns, __ATOMIC_RELAXED);
     if (__atomic_load_n(&weightd_mesh.repair_pending, __ATOMIC_ACQUIRE) != 0u &&
-        now - weightd_mesh.repair_ns >= SPARK_WEIGHTD_MESH_REPAIR_INTERVAL_NS) {
-        weightd_mesh.repair_ns = now;
+        now - prev_rep >= SPARK_WEIGHTD_MESH_REPAIR_INTERVAL_NS &&
+        __atomic_compare_exchange_n(&weightd_mesh.repair_ns, &prev_rep,
+            now, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
         __atomic_store_n(&weightd_mesh.repair_pending, 0u, __ATOMIC_RELEASE);
-        weightd_mesh.stat_repairs++;
+        __atomic_add_fetch(&weightd_mesh.stat_repairs, UINT64_C(1), __ATOMIC_RELAXED);
         wm_try_wire();
     }
-    if (now - weightd_mesh.stat_logged_ns < SPARK_WEIGHTD_MESH_STATS_NS)
+    if (now - prev_stat < SPARK_WEIGHTD_MESH_STATS_NS ||
+        !__atomic_compare_exchange_n(&weightd_mesh.stat_logged_ns, &prev_stat,
+            now, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
         return;
-    weightd_mesh.stat_logged_ns = now;
     fprintf(stderr,
         "WD-MESH-STATS trywire=%" PRIu64 " record_failures=%" PRIu64
         " record_invalid=%" PRIu64 " wire_failures=%" PRIu64 " rewires=%" PRIu64
@@ -910,7 +914,9 @@ static void wm_repair_and_report(void)
         weightd_mesh.stat_trywire, weightd_mesh.stat_record_failures,
         weightd_mesh.stat_record_invalid, weightd_mesh.stat_wire_failures,
         weightd_mesh.stat_rewires, weightd_mesh.stat_unready, weightd_mesh.stat_repairs,
-        weightd_mesh.send_ok, weightd_mesh.send_err, weightd_mesh.mesh_ready,
+        __atomic_load_n(&weightd_mesh.send_ok, __ATOMIC_RELAXED),
+        __atomic_load_n(&weightd_mesh.send_err, __ATOMIC_RELAXED),
+        __atomic_load_n(&weightd_mesh.mesh_ready, __ATOMIC_RELAXED),
         weightd_mesh.stat_peer_resets, weightd_mesh.stat_peer_reset_bits,
         weightd_mesh.stat_lane_resets, weightd_mesh.stat_resyncs,
         weightd_mesh.wire_generation, wm_degraded_mask(), weightd_mesh.stat_sq_full_waits,

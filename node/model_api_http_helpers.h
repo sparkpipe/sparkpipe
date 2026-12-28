@@ -3,38 +3,62 @@
 
 #include "model_api_worker.h"
 
+#define API_HAS_STREAM_POOL 1
+#define API_JUMBO_SLOTS 16u
+#define API_JUMBO_BYTES (API_MAX_BODY + API_MAX_HEADER + 1u)
+#define API_STREAM_SLOTS 32u
+#define API_STREAM_SLAB_BYTES 524288u
+
 typedef struct ApiHttpReq {
 	char method[8];
 	char path[128];
 	char *buf;
-	size_t buf_cap;
-	size_t total;
-	size_t header_end;
+	size_t buf_cap, total, header_end;
 	char *body;
 	uint32_t body_len;
+	int32_t jumbo_slot;
+	char inline_buf[API_MAX_HEADER + 1u];
 } ApiHttpReq;
+
+static char ApiHttpJumboPool[API_JUMBO_SLOTS][API_JUMBO_BYTES];
+static uint32_t ApiHttpJumboBusy;
+static char ApiStreamPool[API_STREAM_SLOTS][API_STREAM_SLAB_BYTES];
+static uint32_t ApiStreamBusy;
+
+static int32_t api_pool_slot_claim(uint32_t *mask, uint32_t count)
+{
+	uint32_t cur = __atomic_load_n(mask, __ATOMIC_RELAXED);
+	uint32_t full = count >= 32u ? UINT32_MAX : ((1u << count) - 1u);
+	while (cur != full) {
+		uint32_t bit = (uint32_t)__builtin_ctz(~cur);
+		if (bit >= count)
+			break;
+		if (__atomic_compare_exchange_n(mask, &cur, cur | (1u << bit),
+				0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+			return (int32_t)bit;
+	}
+	return -1;
+}
+
+static void api_pool_slot_release(uint32_t *mask, int32_t slot)
+{
+	if (slot >= 0)
+		__atomic_fetch_and(mask, ~(1u << (uint32_t)slot), __ATOMIC_RELEASE);
+}
 
 typedef struct ApiStream {
 	char *pending;
 	char *piece;
 	char *escaped;
 	char *event;
-	uint32_t pending_bytes;
-	uint32_t pending_capacity;
-	uint32_t piece_capacity;
-	uint32_t sent_tokens;
-	uint32_t cached_tokens;
-	uint32_t matched_tokens;
-	uint64_t restore_wait_ns;
-	uint64_t background_wait_ns;
+	uint32_t pending_bytes, pending_capacity, piece_capacity, sent_tokens, cached_tokens, matched_tokens;
+	uint64_t restore_wait_ns, background_wait_ns;
 	uint32_t first;
-	size_t escaped_capacity;
-	size_t event_capacity;
+	size_t escaped_capacity, event_capacity;
 } ApiStream;
 
 typedef struct ApiStreamSlice {
-	int32_t fd;
-	int32_t chat_format;
+	int32_t fd, chat_format;
 	uint32_t first_token;
 	const uint32_t *tokens;
 	uint32_t count;
@@ -43,12 +67,8 @@ typedef struct ApiStreamSlice {
 } ApiStreamSlice;
 
 typedef struct ApiUsageCounts {
-	uint32_t prompt;
-	uint32_t output;
-	uint32_t cached;
-	uint32_t matched;
-	uint64_t restore_wait_ns;
-	uint64_t background_wait_ns;
+	uint32_t prompt, output, cached, matched;
+	uint64_t restore_wait_ns, background_wait_ns;
 } ApiUsageCounts;
 
 static int32_t send_all(int32_t fd, const char *data, size_t len)
@@ -68,7 +88,7 @@ static int32_t send_all(int32_t fd, const char *data, size_t len)
 static uint32_t api_context_limit(const SparkModelResidentDeployment *deployment)
 {
 	uint32_t limit = API_MAX_PROMPT_TOKENS + API_MAX_OUTPUT_TOKENS;
-	if (deployment->max_sequence_positions != 0u && deployment->max_sequence_positions < limit)
+	if (deployment->max_sequence_positions && deployment->max_sequence_positions < limit)
 		limit = deployment->max_sequence_positions;
 	return limit;
 }
@@ -112,11 +132,10 @@ static int32_t api_engines_ready(void)
 
 static void api_bringup_json(char *buffer, size_t bytes)
 {
-	const char *phase = S.bringup_phase != 0 ? S.bringup_phase : "starting";
-	const char *last = S.bringup_status != 0u
-		? SparkStatusToString((SparkStatus)S.bringup_status) : "none";
+	const char *phase = S.bringup_phase ? S.bringup_phase : "starting";
+	const char *last = S.bringup_status ? SparkStatusToString((SparkStatus)S.bringup_status) : "none";
 	uint64_t elapsed = api_now_ms() - S.bringup_started_ms;
-	(void)snprintf(buffer, bytes,
+	snprintf(buffer, bytes,
 		"{\"status\":\"starting\",\"phase\":\"%s\",\"attempts\":%u,"
 		"\"last_status\":\"%s\",\"elapsed_ms\":%" PRIu64 ",\"tokenizer\":%s}",
 		phase, S.bringup_attempts, last, elapsed, HaveSidecar ? "true" : "false");
@@ -126,36 +145,34 @@ static void api_quickack(int32_t fd)
 {
 #ifdef TCP_QUICKACK
 	int32_t on = 1;
-	(void)setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &on, sizeof(on));
+	setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &on, sizeof(on));
 #else
-	(void)fd;
+	fd;
 #endif
-}
-
-static int32_t api_http_buf_alloc(ApiHttpReq *req)
-{
-	memset(req, 0, sizeof(*req));
-	req->buf_cap = API_MAX_HEADER + 1u;
-	req->buf = (char *)api_arena_alloc(req->buf_cap);
-	return req->buf != 0 ? 1 : 0;
 }
 
 static void api_http_buf_free(ApiHttpReq *req)
 {
-	api_arena_release(req->buf);
+	if (req->jumbo_slot >= 0)
+		api_pool_slot_release(&ApiHttpJumboBusy, req->jumbo_slot);
+	req->jumbo_slot = -1;
 	req->buf = 0;
 }
 
 static int32_t api_http_buf_grow_alloc(ApiHttpReq *req, size_t need)
 {
-	char *grown;
+	int32_t slot;
 	if (need <= req->buf_cap)
 		return 1;
-	grown = (char *)api_arena_grow(req->buf, req->buf_cap, need);
-	if (grown == 0)
+	if (need > API_JUMBO_BYTES)
 		return 0;
-	req->buf = grown;
-	req->buf_cap = need;
+	slot = api_pool_slot_claim(&ApiHttpJumboBusy, API_JUMBO_SLOTS);
+	if (slot < 0)
+		return 0;
+	memcpy(ApiHttpJumboPool[slot], req->buf, req->total + 1u);
+	req->buf = ApiHttpJumboPool[slot];
+	req->buf_cap = API_JUMBO_BYTES;
+	req->jumbo_slot = slot;
 	return 1;
 }
 
@@ -171,7 +188,7 @@ static int32_t api_http_recv_headers(int32_t fd, ApiHttpReq *req)
 		req->total += (size_t)n;
 		req->buf[req->total] = '\0';
 		end = strstr(req->buf, "\r\n\r\n");
-		if (end != 0) {
+		if (end ) {
 			req->header_end = (size_t)(end - req->buf) + 4u;
 			return 1;
 		}
@@ -185,10 +202,9 @@ static int32_t api_http_recv_headers(int32_t fd, ApiHttpReq *req)
 static int32_t api_http_parse_start_line(ApiHttpReq *req)
 {
 	char *sp1 = strchr(req->buf, ' ');
-	char *sp2 = sp1 != 0 ? strchr(sp1 + 1, ' ') : 0;
-	size_t ml;
-	size_t pl;
-	if (sp1 == 0 || sp2 == 0)
+	char *sp2 = sp1 ? strchr(sp1 + 1, ' ') : 0;
+	size_t ml, pl;
+	if (!sp1 || !sp2)
 		return 0;
 	ml = (size_t)(sp1 - req->buf);
 	if (ml >= sizeof(req->method))
@@ -220,7 +236,7 @@ static int32_t api_http_parse_cl_digits(const char *digits, uint32_t *out_len)
 		return 0;
 	errno = 0;
 	value = (uint64_t)strtoull(digits, &end, 10);
-	if (errno != 0 || end == 0 || value > API_MAX_BODY)
+	if (errno || !end || value > API_MAX_BODY)
 		return 0;
 	tail = api_skip_hspace(end);
 	if (tail[0] != '\r' || tail[1] != '\n')
@@ -237,13 +253,13 @@ static int32_t api_http_parse_length(ApiHttpReq *req)
 	req->buf[req->header_end] = '\0';
 	if (strcasestr(req->buf, "\r\ntransfer-encoding:") != 0)
 		ok = 0;
-	cl = ok != 0 ? strcasestr(req->buf, "\r\ncontent-length:") : 0;
-	if (cl != 0 && strcasestr(cl + 2, "\r\ncontent-length:") != 0)
+	cl = ok ? strcasestr(req->buf, "\r\ncontent-length:") : 0;
+	if (cl && strcasestr(cl + 2, "\r\ncontent-length:") != 0)
 		ok = 0;
-	if (ok != 0 && cl != 0)
+	if (ok && cl )
 		ok = api_http_parse_cl_digits(cl + 17, &req->body_len);
 	req->buf[req->header_end] = saved;
-	if (ok == 0 || req->body_len > API_MAX_BODY)
+	if (!ok || req->body_len > API_MAX_BODY)
 		return 0;
 	if (req->header_end + (size_t)req->body_len > API_MAX_BODY + 8192u - 1u)
 		return 0;
@@ -253,7 +269,7 @@ static int32_t api_http_parse_length(ApiHttpReq *req)
 static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 {
 	size_t target = req->header_end + (size_t)req->body_len;
-	if (req->body_len == 0u) {
+	if (!req->body_len) {
 		req->buf[req->header_end] = '\0';
 		req->body = req->buf + req->header_end;
 		return 1;
@@ -277,8 +293,11 @@ static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 
 static int32_t api_read_http_req(int32_t fd, ApiHttpReq *req)
 {
-	if (!api_http_buf_alloc(req))
-		return 0;
+	memset(req, 0, offsetof(ApiHttpReq, inline_buf));
+	req->buf = req->inline_buf;
+	req->buf_cap = sizeof(req->inline_buf);
+	req->jumbo_slot = -1;
+	req->inline_buf[0] = '\0';
 	if (!api_http_recv_headers(fd, req) ||
 		!api_http_parse_start_line(req) ||
 		!api_http_parse_length(req) ||
@@ -291,29 +310,25 @@ static int32_t api_read_http_req(int32_t fd, ApiHttpReq *req)
 
 static uint32_t *api_token_buf_alloc(uint32_t count)
 {
-	return (uint32_t *)api_arena_alloc((size_t)count * sizeof(uint32_t));
+	return malloc((size_t)count * sizeof(uint32_t));
 }
 
-static void api_token_buf_free(uint32_t *tokens)
-{
-	api_arena_release(tokens);
-}
+#define api_token_buf_free free
 
 static uint32_t parse_token_array(
 	SparkJsonDocument *doc, int32_t root, const char *name, uint32_t **out)
 {
 	int32_t m = SparkJsonFindObjectMember(doc, root, name);
 	int32_t e;
-	uint32_t count;
-	uint32_t i;
+	uint32_t count, i;
 	uint32_t *tokens;
 	if (m < 0 || !SparkJsonTokenIsType(doc, m, SPARK_JSON_TOKEN_ARRAY))
 		return 0u;
 	count = (uint32_t)SparkJsonGetArrayElementCount(doc, m);
-	if (count == 0u || count > API_MAX_PROMPT_TOKENS)
+	if (!count || count > API_MAX_PROMPT_TOKENS)
 		return 0u;
 	tokens = api_token_buf_alloc(count);
-	if (tokens == 0)
+	if (!tokens)
 		return 0u;
 	e = SparkJsonGetArrayElementFirst(doc, m);
 	for (i = 0u; i < count; i++) {
@@ -357,9 +372,9 @@ static int32_t api_parse_cache_points(
 	for (options->cache_point_count = 0u; el >= 0;
 		el = SparkJsonGetArrayElementNext(doc, member, el)) {
 		uint32_t pt = 0u;
-		if (SparkJsonGetUInt32(doc, el, &pt) != SPARK_STATUS_OK || pt == 0u)
+		if (SparkJsonGetUInt32(doc, el, &pt) != SPARK_STATUS_OK || !pt)
 			return 0;
-		if (options->cache_point_count != 0u &&
+		if (options->cache_point_count &&
 			pt <= options->cache_points[options->cache_point_count - 1u])
 			return 0;
 		options->cache_points[options->cache_point_count++] = pt;
@@ -434,7 +449,7 @@ static int32_t api_parse_serving_options(
 		return 0;
 	m = SparkJsonFindObjectMember(doc, root, "deadline_ms");
 	if (m >= 0 && (SparkJsonGetUInt32(doc, m, &options->deadline_ms) != SPARK_STATUS_OK ||
-		options->deadline_ms == 0u))
+		!options->deadline_ms))
 		return 0;
 	return api_parse_sampling_options(doc, root, options);
 }
@@ -445,7 +460,7 @@ static int32_t api_resolve_seed(ApiOptions *options)
 		options->seed = 0u;
 		return 1;
 	}
-	if (options->seeded != 0u)
+	if (options->seeded )
 		return 1;
 #if defined(__APPLE__)
 	return getentropy(&options->seed, sizeof(options->seed)) == 0;
@@ -465,13 +480,13 @@ _Static_assert(
 static const char *api_artifact(void)
 {
 	const SparkModelServingAdapterDescriptor *adapter = api_adapter_desc();
-	return api_identity(adapter != 0 ? adapter->artifact_sha256 : 0);
+	return api_identity(adapter ? adapter->artifact_sha256 : 0);
 }
 
 static void api_usage_counts_json(char *buf, size_t cap, const ApiUsageCounts *u)
 {
 	uint32_t matched = u->matched > u->cached ? u->matched : u->cached;
-	(void)snprintf(buf, cap,
+	snprintf(buf, cap,
 		",\"usage\":{\"prompt_tokens\":%u,\"completion_tokens\":%u,\"total_tokens\":%u,"
 		"\"prompt_tokens_details\":{\"cached_tokens\":%u}},"
 		"\"cache\":{\"matched_tokens\":%u,\"resumed_tokens\":%u,\"restore_ms\":%.3f,"
@@ -481,24 +496,19 @@ static void api_usage_counts_json(char *buf, size_t cap, const ApiUsageCounts *u
 		ApiBootId, api_artifact());
 }
 
-static void api_usage_json(char *buffer, size_t capacity, const ApiRequest *req)
+static void api_usage_json(char *buf, size_t cap, const ApiRequest *req)
 {
-	ApiUsageCounts u = {
-		.prompt = req->prompt_count,
-		.output = req->output_token_count,
-		.cached = req->cached_prompt_token_count,
-		.matched = req->matched_prompt_token_count,
-		.restore_wait_ns = req->restore_wait_ns,
-		.background_wait_ns = req->background_wait_ns,
-	};
-	api_usage_counts_json(buffer, capacity, &u);
+	ApiUsageCounts u = {req->prompt_count, req->output_token_count,
+		req->cached_prompt_token_count, req->matched_prompt_token_count,
+		req->restore_wait_ns, req->background_wait_ns};
+	api_usage_counts_json(buf, cap, &u);
 }
 
 static uint32_t api_client_gone(int32_t fd)
 {
 	char probe;
 	ssize_t r = recv(fd, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
-	if (r == 0)
+	if (!r)
 		return 1u;
 	return (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) ? 1u : 0u;
 }
@@ -509,7 +519,7 @@ static void api_abandon(ApiRequest *req, uint32_t status, uint32_t deadline_expi
 	pthread_mutex_lock(&req->mutex);
 	req->cancel_pending = 1u;
 	req->deadline_expired = deadline_expired;
-	if (req->status == 0u)
+	if (!req->status)
 		req->status = status;
 	req->done = 1;
 	pthread_mutex_unlock(&req->mutex);
@@ -519,18 +529,18 @@ static void api_abandon(ApiRequest *req, uint32_t status, uint32_t deadline_expi
 
 static uint32_t api_ready(const ApiRequest *req, uint32_t sent, uint32_t mode)
 {
-	if (req->done != 0)
+	if (req->done )
 		return 1u;
 	if (mode == API_WAIT_TOKENS && req->published_token_count != sent)
 		return 1u;
-	return (mode == API_WAIT_ADMISSION && req->submitted != 0) ? 1u : 0u;
+	return (mode == API_WAIT_ADMISSION && req->submitted ) ? 1u : 0u;
 }
 
 static void api_wait_slice(ApiRequest *req, uint32_t sent, uint32_t mode, uint64_t now_ms)
 {
 	struct timespec until;
 	uint64_t slice = API_WAIT_SLICE_MS;
-	if (req->deadline_ms != 0u && req->deadline_ms - now_ms < slice)
+	if (req->deadline_ms && req->deadline_ms - now_ms < slice)
 		slice = req->deadline_ms - now_ms;
 	clock_gettime(CLOCK_REALTIME, &until);
 	until.tv_sec += (time_t)(slice / 1000u);
@@ -549,14 +559,14 @@ static void api_await(int32_t fd, ApiRequest *req, uint32_t sent, uint32_t mode)
 {
 	for (;;) {
 		uint64_t now_ms;
-		if (api_ready(req, sent, mode) != 0u || S.running == 0)
+		if (api_ready(req, sent, mode) != 0u || !S.running)
 			return;
 		if (api_client_gone(fd) != 0u) {
 			api_abandon(req, SPARK_STATUS_IO_ERROR, 0u);
 			return;
 		}
 		now_ms = api_now_ms();
-		if (req->deadline_ms != 0u && now_ms >= req->deadline_ms) {
+		if (req->deadline_ms && now_ms >= req->deadline_ms) {
 			api_abandon(req, SPARK_STATUS_BUSY, 1u);
 			return;
 		}
@@ -566,26 +576,21 @@ static void api_await(int32_t fd, ApiRequest *req, uint32_t sent, uint32_t mode)
 
 static uint32_t api_utf8_lead_len(uint8_t lead)
 {
-	if (lead < 0x80u)
-		return 1u;
-	if ((lead & 0xe0u) == 0xc0u)
-		return 2u;
-	if ((lead & 0xf0u) == 0xe0u)
-		return 3u;
 	if ((lead & 0xf8u) == 0xf0u)
 		return 4u;
-	return 1u;
+	if ((lead & 0xf0u) == 0xe0u)
+		return 3u;
+	return (lead & 0xe0u) == 0xc0u ? 2u : 1u;
 }
 
 static uint32_t api_utf8_complete(const char *text, uint32_t length)
 {
-	uint32_t start = length;
-	uint32_t need;
+	uint32_t start = length, need;
 	while (start > 0u && length - start < API_UTF8_MAX_SEQUENCE &&
 		((uint8_t)text[start - 1u] & 0xc0u) == 0x80u) {
 		start--;
 	}
-	if (start == 0u)
+	if (!start)
 		return length;
 	need = api_utf8_lead_len((uint8_t)text[start - 1u]);
 	return (start - 1u + need > length) ? start - 1u : length;
@@ -593,7 +598,7 @@ static uint32_t api_utf8_complete(const char *text, uint32_t length)
 
 static size_t api_logprobs_json_capacity(const ApiRequest *req, uint32_t token_count)
 {
-	if (req->logprob_count == 0u)
+	if (!req->logprob_count)
 		return 0u;
 	return (size_t)token_count * ((size_t)req->logprob_count * 36u + 4u) + 32u;
 }
@@ -606,16 +611,13 @@ typedef struct ApiJsonBuf {
 static int32_t api_append_one_logprob(
 	ApiJsonBuf *jb, const SparkSamplingLogprob *e, uint32_t tok, uint32_t idx, uint32_t width)
 {
-	const char *sep = (idx == 0u && tok != 0u) ? "," : "";
-	const char *open = idx == 0u ? "[" : ",";
-	const char *close = (idx + 1u == width) ? "]" : "";
+	char val[24] = "null";
 	int32_t w;
 	if (isfinite(e->logprob))
-		w = snprintf(jb->out + jb->len, jb->cap - jb->len,
-			"%s%s[%u,%.9g]%s", sep, open, e->token, (double)e->logprob, close);
-	else
-		w = snprintf(jb->out + jb->len, jb->cap - jb->len,
-			"%s%s[%u,null]%s", sep, open, e->token, close);
+		snprintf(val, sizeof(val), "%.9g", (double)e->logprob);
+	w = snprintf(jb->out + jb->len, jb->cap - jb->len, "%s%s[%u,%s]%s",
+		(!idx && tok) ? "," : "", !idx ? "[" : ",", e->token, val,
+		(idx + 1u == width) ? "]" : "");
 	if (w < 0 || (size_t)w >= jb->cap - jb->len)
 		return 0;
 	jb->len += (size_t)w;
@@ -625,10 +627,9 @@ static int32_t api_append_one_logprob(
 static int32_t api_logprobs_json(
 	ApiJsonBuf *jb, const ApiRequest *req, uint32_t first, uint32_t token_count)
 {
-	uint32_t tok;
-	uint32_t idx;
+	uint32_t tok, idx;
 	int32_t w;
-	if (req->logprob_count == 0u)
+	if (!req->logprob_count)
 		return 1;
 	w = snprintf(jb->out + jb->len, jb->cap - jb->len, ",\"token_logprobs\":[");
 	if (w < 0 || (size_t)w >= jb->cap - jb->len)
@@ -666,15 +667,28 @@ static int32_t api_stream_open(int32_t fd, ApiStream *stream, const ApiRequest *
 	stream->event_capacity = stream->escaped_capacity +
 		(size_t)API_STREAM_BATCH_TOKENS * 12u +
 		api_logprobs_json_capacity(req, API_STREAM_BATCH_TOKENS) + 512u + API_CACHE_JSON_BYTES;
-	stream->pending = (char *)api_arena_alloc(stream->pending_capacity);
-	stream->piece = (char *)api_arena_alloc(stream->piece_capacity);
-	stream->escaped = (char *)api_arena_alloc(stream->escaped_capacity);
-	stream->event = (char *)api_arena_alloc(stream->event_capacity);
-	if (stream->pending == 0 || stream->piece == 0 ||
-		stream->escaped == 0 || stream->event == 0)
-		return 0;
+	{
+		size_t tot = (size_t)stream->pending_capacity + stream->piece_capacity +
+			stream->escaped_capacity + stream->event_capacity;
+		int32_t slot = tot <= API_STREAM_SLAB_BYTES
+			? api_pool_slot_claim(&ApiStreamBusy, API_STREAM_SLOTS) : -1;
+		if (slot < 0)
+			return 0;
+		stream->pending = ApiStreamPool[slot];
+		stream->piece = stream->pending + stream->pending_capacity;
+		stream->escaped = stream->piece + stream->piece_capacity;
+		stream->event = stream->escaped + stream->escaped_capacity;
+	}
 	stream->escaped[0] = '\0';
 	return send_all(fd, headers, sizeof(headers) - 1u);
+}
+
+static void api_stream_bufs_free(ApiStream *stream)
+{
+	uintptr_t base = (uintptr_t)&ApiStreamPool[0][0], p = (uintptr_t)stream->pending;
+	if (p >= base && p - base < sizeof(ApiStreamPool))
+		api_pool_slot_release(&ApiStreamBusy, (int32_t)((p - base) / API_STREAM_SLAB_BYTES));
+	stream->pending = 0;
 }
 
 static uint32_t api_stream_take(ApiRequest *req, ApiStream *stream, uint32_t *tokens)
@@ -698,9 +712,7 @@ static uint32_t api_stream_take(ApiRequest *req, ApiStream *stream, uint32_t *to
 static int32_t api_stream_text(
 	ApiStream *stream, const uint32_t *tokens, uint32_t count, uint32_t flush)
 {
-	uint32_t index;
-	uint32_t bytes = 0u;
-	uint32_t ready;
+	uint32_t index, bytes = 0u, ready;
 	size_t escaped_length = 0u;
 	stream->escaped[0] = '\0';
 	if (!HaveSidecar)
@@ -714,7 +726,7 @@ static int32_t api_stream_text(
 		memcpy(stream->pending + stream->pending_bytes, stream->piece, bytes);
 		stream->pending_bytes += bytes;
 	}
-	ready = flush != 0u ? stream->pending_bytes
+	ready = flush ? stream->pending_bytes
 		: api_utf8_complete(stream->pending, stream->pending_bytes);
 	if (!SparkJsonAppendEscaped(
 		stream->escaped, stream->escaped_capacity, &escaped_length, stream->pending, ready))
@@ -732,24 +744,23 @@ static int32_t api_stream_event(ApiStream *stream, const ApiStreamSlice *sl)
 	uint32_t i;
 	int32_t w;
 	usage[0] = '\0';
-	if (sl->finished != 0) {
-		(void)snprintf(reason, sizeof(reason), "\"%s\"", api_finish_reason(sl->finished));
+	if (sl->finished ) {
+		snprintf(reason, sizeof(reason), "\"%s\"", api_finish_reason(sl->finished));
 		api_usage_json(usage, sizeof(usage), sl->finished);
 	} else {
-		(void)snprintf(reason, sizeof(reason), "null");
-		if (stream->first != 0u) {
+		snprintf(reason, sizeof(reason), "null");
+		if (stream->first ) {
 			ApiUsageCounts u = {sl->req->prompt_count, stream->sent_tokens,
 				stream->cached_tokens, stream->matched_tokens,
 				stream->restore_wait_ns, stream->background_wait_ns};
 			api_usage_counts_json(usage, sizeof(usage), &u);
 		}
 	}
-	if (sl->chat_format != 0)
+	if (sl->chat_format)
 		w = snprintf(stream->event, stream->event_capacity,
 			"data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,"
 			"\"delta\":{%s\"content\":\"%s\"},\"finish_reason\":%s}]%s,\"tokens\":[",
-			stream->first != 0u ? "\"role\":\"assistant\"," : "",
-			stream->escaped, reason, usage);
+			stream->first ? "\"role\":\"assistant\"," : "", stream->escaped, reason, usage);
 	else
 		w = snprintf(stream->event, stream->event_capacity,
 			"data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,"
@@ -762,7 +773,7 @@ static int32_t api_stream_event(ApiStream *stream, const ApiStreamSlice *sl)
 	jb.len = (size_t)w;
 	for (i = 0u; i < sl->count && jb.len + 16u < jb.cap; i++)
 		jb.len += (size_t)snprintf(jb.out + jb.len, jb.cap - jb.len,
-			"%s%u", i != 0u ? "," : "", sl->tokens[i]);
+			"%s%u", i ? "," : "", sl->tokens[i]);
 	if (i != sl->count || jb.len + 8u > jb.cap)
 		return 0;
 	jb.out[jb.len++] = ']';

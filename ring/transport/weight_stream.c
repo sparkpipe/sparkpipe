@@ -1,354 +1,134 @@
-#include <arpa/inet.h>
-#include "sparkpipe/spark_clock.h"
-#include <infiniband/verbs.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-
-#include "sparkpipe/spark_error_site.h"
-#include "sparkpipe/spark_weight_stream.h"
-
-#define WEIGHT_STREAM_CQ_DEPTH 16384
-#define WEIGHT_STREAM_POLL 64
-#define WEIGHT_STREAM_ROW (2u * SPARK_WEIGHT_STREAM_MAX_RANKS)
-#define WEIGHT_STREAM_FABRIC 0u
-#define WEIGHT_STREAM_PAIR 1u
-#define WEIGHT_STREAM_CHUNK_BITS 18u
-#define WEIGHT_STREAM_MAX_CHUNKS (1u << WEIGHT_STREAM_CHUNK_BITS)
-#define WEIGHT_STREAM_READY_CHUNK (WEIGHT_STREAM_MAX_CHUNKS - 1u)
-#define WEIGHT_STREAM_READY_WR (UINT64_C(1) << 32)
-#define WEIGHT_STREAM_RETIRE_SHIFT 33u
-#define WEIGHT_STREAM_INLINE_BYTES 64u
-#define WEIGHT_STREAM_SIGNAL_STRIDE 8u
-#define WEIGHT_STREAM_QP_HASH_SIZE 64u
-#define WEIGHT_STREAM_QP_HASH_MASK (WEIGHT_STREAM_QP_HASH_SIZE - 1u)
-
-typedef struct WeightStreamLink {
-	struct ibv_context *context;
-	struct ibv_pd *pd;
-	struct ibv_cq *cq;
-	struct ibv_mr *mr;
-	struct ibv_qp *qps[SPARK_WEIGHT_STREAM_MAX_RANKS];
-	uint32_t outstanding[SPARK_WEIGHT_STREAM_MAX_RANKS];
-	uint32_t qp_hash_num[WEIGHT_STREAM_QP_HASH_SIZE];
-	uint8_t qp_hash_peer[WEIGHT_STREAM_QP_HASH_SIZE];
-	union ibv_gid gid;
-} WeightStreamLink;
-
-typedef struct WeightStreamArrival {
-	uint32_t immediate;
-	uint32_t link;
-} WeightStreamArrival;
-
-typedef struct WeightStreamCall {
-	uint32_t tag;
-	uint32_t got[2];
-	uint32_t done[2];
-	uint32_t ready[2];
-} WeightStreamCall;
-
-struct SparkWeightStream {
-	SparkWeightStreamConfig config;
-	uint32_t links_up;
-	uint8_t link_of[SPARK_WEIGHT_STREAM_MAX_RANKS];
-	WeightStreamLink links[2];
-	SparkWeightStreamEndpoint table[SPARK_WEIGHT_STREAM_MAX_RANKS][WEIGHT_STREAM_ROW];
-	WeightStreamArrival *early;
-	uint32_t early_count;
-	uint32_t early_capacity;
-	uint32_t broken;
-};
-
-static uint32_t WeightStreamImmediate(uint32_t tag, uint32_t source, uint32_t half, uint32_t chunk)
-{
-	return ((tag & 0xffu) << 24) | ((source & 0x1fu) << 19) | ((half & 1u) << WEIGHT_STREAM_CHUNK_BITS) | (chunk & (WEIGHT_STREAM_MAX_CHUNKS - 1u));
-}
-
-static uint32_t WeightStreamTag(uint32_t immediate) { return immediate >> 24; }
-static uint32_t WeightStreamSource(uint32_t immediate) { return (immediate >> 19) & 0x1fu; }
-static uint32_t WeightStreamChunk(uint32_t immediate) { return immediate & (WEIGHT_STREAM_MAX_CHUNKS - 1u); }
-
-static void WeightStreamCloseLink(WeightStreamLink *link);
-
-static const char *WeightStreamPortProblem(struct ibv_context *context, uint32_t gid_index)
-{
-	struct ibv_port_attr attributes;
-	union ibv_gid gid;
-	static const uint8_t mapped[12] = {0u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0xffu,0xffu};
-	if ( ibv_query_port(context,1,&attributes) != 0 || attributes.state != IBV_PORT_ACTIVE )
-		return "port 1 is not active";
-	if ( ibv_query_gid(context,1,(int)gid_index,&gid) != 0 || memcmp(gid.raw,mapped,sizeof(mapped)) != 0 ||
-		(gid.raw[12] | gid.raw[13] | gid.raw[14] | gid.raw[15]) == 0u )
-		return "its gid holds no IPv4 RoCE address";
-	return 0;
-}
-
-static uint32_t WeightStreamQpHashSlot(uint32_t qp_num)
-{
-	return ((qp_num * UINT32_C(2654435761)) >> 26) & WEIGHT_STREAM_QP_HASH_MASK;
-}
-
-static void WeightStreamLinkIndexQp(WeightStreamLink *link, uint32_t qp_num, uint32_t peer)
-{
-	uint32_t slot = WeightStreamQpHashSlot(qp_num);
-	for (uint32_t probe = 0u; probe < WEIGHT_STREAM_QP_HASH_SIZE; probe++) {
-		if ( link->qp_hash_peer[slot] == UINT8_MAX ) {
-			link->qp_hash_num[slot] = qp_num;
-			link->qp_hash_peer[slot] = (uint8_t)peer;
-			return;
-		}
-		slot = (slot + 1u) & WEIGHT_STREAM_QP_HASH_MASK;
-	}
-}
-
-static uint32_t WeightStreamLinkFindPeer(const WeightStreamLink *link, uint32_t qp_num, uint32_t ranks)
-{
-	uint32_t slot = WeightStreamQpHashSlot(qp_num);
-	for (uint32_t probe = 0u; probe < WEIGHT_STREAM_QP_HASH_SIZE; probe++) {
-		const uint8_t peer = link->qp_hash_peer[slot];
-		if ( peer == UINT8_MAX ) break;
-		if ( link->qp_hash_num[slot] == qp_num && (uint32_t)peer < ranks )
-			return (uint32_t)peer;
-		slot = (slot + 1u) & WEIGHT_STREAM_QP_HASH_MASK;
-	}
-	for (uint32_t peer = 0u; peer < ranks; peer++)
-		if ( link->qps[peer] != 0 && link->qps[peer]->qp_num == qp_num )
-			return peer;
-	return ranks;
-}
-
-static SparkStatus WeightStreamOpenLink(WeightStreamLink *link, const char *device, uint8_t *region, uint64_t region_bytes, uint32_t gid_index, uint32_t *usable)
-{
-	struct ibv_device **devices = ibv_get_device_list(0);
-	const char *problem = "no such RDMA device";
-	int index;
-	memset(link,0,sizeof(*link));
-	memset(link->qp_hash_peer,0xff,sizeof(link->qp_hash_peer));
-	*usable = 0u;
-	for (index=0; devices != 0 && devices[index] != 0 && link->context == 0; index++)
-		if ( strcmp(ibv_get_device_name(devices[index]),device) == 0 )
-			link->context = ibv_open_device(devices[index]);
-	if ( devices != 0 )
-		ibv_free_device_list(devices);
-	if ( link->context != 0 )
-		problem = WeightStreamPortProblem(link->context,gid_index);
-	if ( problem != 0 ) {
-		fprintf(stderr,"weight_stream: %s gid %u: %s; the link is not used\n",device,gid_index,problem);
-		WeightStreamCloseLink(link);
-		return SPARK_STATUS_OK;
-	}
-	*usable = 1u;
-	link->pd = ibv_alloc_pd(link->context);
-	link->cq = link->pd != 0 ? ibv_create_cq(link->context,WEIGHT_STREAM_CQ_DEPTH,0,0,0) : 0;
-	link->mr = link->cq != 0 ? ibv_reg_mr(link->pd,region,region_bytes,IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE) : 0;
-	if ( link->mr == 0 || ibv_query_gid(link->context,1,(int)gid_index,&link->gid) != 0 ) {
-		fprintf(stderr,"weight_stream: %s could not register %llu bytes or read gid %u\n",device,(unsigned long long)region_bytes,gid_index);
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	}
-	return SPARK_STATUS_OK;
-}
-
-static void WeightStreamCloseLink(WeightStreamLink *link)
-{
-	uint32_t peer;
-	for (peer=0u; peer<SPARK_WEIGHT_STREAM_MAX_RANKS; peer++)
-		if ( link->qps[peer] != 0 )
-			ibv_destroy_qp(link->qps[peer]);
-	if ( link->mr != 0 )
-		ibv_dereg_mr(link->mr);
-	if ( link->cq != 0 )
-		ibv_destroy_cq(link->cq);
-	if ( link->pd != 0 )
-		ibv_dealloc_pd(link->pd);
-	if ( link->context != 0 )
-		ibv_close_device(link->context);
-	memset(link,0,sizeof(*link));
-}
-
-static SparkStatus WeightStreamCreateQp(WeightStreamLink *link, uint32_t peer, uint32_t depth, const uint8_t *region, SparkWeightStreamEndpoint *mine)
-{
-	struct ibv_qp_init_attr init;
-	memset(&init,0,sizeof(init));
-	init.send_cq = link->cq;
-	init.recv_cq = link->cq;
-	init.qp_type = IBV_QPT_RC;
-	init.cap.max_send_wr = depth;
-	init.cap.max_recv_wr = SPARK_WEIGHT_STREAM_RECEIVE_DEPTH;
-	init.cap.max_send_sge = 1;
-	init.cap.max_recv_sge = 1;
-	init.cap.max_inline_data = WEIGHT_STREAM_INLINE_BYTES;
-	link->qps[peer] = ibv_create_qp(link->pd,&init);
-	if ( link->qps[peer] == 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	WeightStreamLinkIndexQp(link,link->qps[peer]->qp_num,peer);
-	mine->qpn = link->qps[peer]->qp_num;
-	mine->rkey = link->mr->rkey;
-	mine->address = (uint64_t)(uintptr_t)region;
-	memcpy(mine->gid,link->gid.raw,sizeof(mine->gid));
-	return SPARK_STATUS_OK;
-}
-
-static SparkStatus WeightStreamPostReceives(struct ibv_qp *qp, uint32_t count)
-{
-	struct ibv_recv_wr requests[WEIGHT_STREAM_POLL],*bad;
-	uint32_t posted = 0u,batch,index;
-	while ( posted < count ) {
-		batch = count - posted;
-		if ( batch > WEIGHT_STREAM_POLL )
-			batch = WEIGHT_STREAM_POLL;
-		memset(requests,0,batch * sizeof(requests[0]));
-		for (index=0u; index + 1u < batch; index++)
-			requests[index].next = &requests[index + 1u];
-		if ( ibv_post_recv(qp,&requests[0],&bad) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		posted += batch;
-	}
-	return SPARK_STATUS_OK;
-}
-
-static SparkStatus WeightStreamConnect(struct ibv_qp *qp, const SparkWeightStreamEndpoint *remote, uint32_t gid_index, uint32_t traffic_class)
-{
-	struct ibv_qp_attr attributes;
-	memset(&attributes,0,sizeof(attributes));
-	attributes.qp_state = IBV_QPS_INIT;
-	attributes.port_num = 1;
-	attributes.qp_access_flags = IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_LOCAL_WRITE;
-	if ( ibv_modify_qp(qp,&attributes,IBV_QP_STATE | IBV_QP_PKEY_INDEX | IBV_QP_PORT | IBV_QP_ACCESS_FLAGS) != 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	memset(&attributes,0,sizeof(attributes));
-	attributes.qp_state = IBV_QPS_RTR;
-	attributes.path_mtu = IBV_MTU_4096;
-	attributes.dest_qp_num = remote->qpn;
-	attributes.max_dest_rd_atomic = 1;
-	attributes.min_rnr_timer = 12;
-	attributes.ah_attr.is_global = 1;
-	attributes.ah_attr.port_num = 1;
-	memcpy(attributes.ah_attr.grh.dgid.raw,remote->gid,sizeof(remote->gid));
-	attributes.ah_attr.grh.sgid_index = (uint8_t)gid_index;
-	attributes.ah_attr.grh.hop_limit = 1;
-	attributes.ah_attr.grh.traffic_class = (uint8_t)traffic_class;
-	if ( ibv_modify_qp(qp,&attributes,IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN | IBV_QP_MAX_DEST_RD_ATOMIC |
-			IBV_QP_MIN_RNR_TIMER) != 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	memset(&attributes,0,sizeof(attributes));
-	attributes.qp_state = IBV_QPS_RTS;
-	attributes.timeout = 14;
-	attributes.retry_cnt = 7;
-	attributes.rnr_retry = 7;
-	attributes.max_rd_atomic = 1;
-	if ( ibv_modify_qp(qp,&attributes,IBV_QP_STATE | IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT | IBV_QP_RNR_RETRY | IBV_QP_SQ_PSN | IBV_QP_MAX_QP_RD_ATOMIC) != 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	return WeightStreamPostReceives(qp,SPARK_WEIGHT_STREAM_RECEIVE_DEPTH);
-}
-
-static uint32_t WeightStreamPartner(const SparkWeightStream *stream)
-{
-	return stream->config.rank ^ 1u;
-}
-
-static uint32_t WeightStreamLinkOf(const SparkWeightStream *stream, uint32_t peer)
-{
-	return stream->link_of[peer];
-}
-
-static uint32_t WeightStreamPeerLinks(const SparkWeightStream *stream, uint32_t peer)
-{
-	return (stream->table[peer][stream->config.rank].qpn != 0u ? 1u << WEIGHT_STREAM_FABRIC : 0u) |
-		(stream->table[peer][SPARK_WEIGHT_STREAM_MAX_RANKS + stream->config.rank].qpn != 0u ? 1u << WEIGHT_STREAM_PAIR : 0u);
-}
-
-static const char *WeightStreamLinksText(uint32_t links)
-{
-	static const char *const names[] = {"none","fabric","pair","fabric+pair"};
-	return names[links & 3u];
-}
-
-static SparkStatus WeightStreamNoLink(const SparkWeightStreamConfig *config)
-{
-	fprintf(stderr,"weight_stream: rank %u has no active link (fabric %s, pair %s)\n",config->rank,config->fabric_device,config->pair_device != 0 ? config->pair_device : "none");
-	SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-}
-
-static SparkStatus WeightStreamChooseLinks(SparkWeightStream *stream)
-{
-	const SparkWeightStreamConfig *config = &stream->config;
-	uint32_t peer,remote,common,degraded = 0u;
-	for (peer=0u; peer<config->ranks; peer++) {
-		if ( peer == config->rank ) continue;
-		remote = WeightStreamPeerLinks(stream,peer);
-		common = stream->links_up & remote;
-		if ( common == 0u ) {
-			fprintf(stderr,"weight_stream: rank %u (%s) and rank %u (%s) share no link\n",config->rank,WeightStreamLinksText(stream->links_up),peer,WeightStreamLinksText(remote));
-			SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-		}
-		stream->link_of[peer] = (uint8_t)(common == 3u ? (((peer ^ config->rank) & 1u) != 0u ? WEIGHT_STREAM_PAIR : WEIGHT_STREAM_FABRIC) :
-			common == (1u << WEIGHT_STREAM_PAIR) ? WEIGHT_STREAM_PAIR : WEIGHT_STREAM_FABRIC);
-		if ( remote != stream->links_up ) {
-			degraded |= 1u << peer;
-			fprintf(stderr,"weight_stream: rank %u (%s) reaches rank %u (%s) on its %s link only: one end lacks a link the other has up\n",config->rank,
-				WeightStreamLinksText(stream->links_up),peer,WeightStreamLinksText(remote),stream->link_of[peer] == WEIGHT_STREAM_PAIR ? "pair" : "fabric");
-		}
-	}
-	fprintf(stderr,"weight_stream: rank %u of %u on %s, degraded peers 0x%04x\n",config->rank,config->ranks,WeightStreamLinksText(stream->links_up),degraded);
-	return SPARK_STATUS_OK;
-}
-
-static const SparkWeightStreamEndpoint *WeightStreamEndpointOf(const SparkWeightStream *stream, uint32_t peer)
-{
-	return &stream->table[peer][(WeightStreamLinkOf(stream,peer) == WEIGHT_STREAM_PAIR ? SPARK_WEIGHT_STREAM_MAX_RANKS : 0u) + stream->config.rank];
-}
-
-static void WeightStreamCloseAll(SparkWeightStream *stream)
-{
-	WeightStreamCloseLink(&stream->links[WEIGHT_STREAM_FABRIC]);
-	WeightStreamCloseLink(&stream->links[WEIGHT_STREAM_PAIR]);
-	free(stream->early);
-	free(stream);
-}
+#include "weight_stream_link.h"
 
 uint32_t SparkWeightStreamRotationSource(uint32_t rank, uint32_t ranks, uint32_t step)
 {
 	return ranks == 0u ? 0u : (2u * (rank / 2u) + step % ranks) % ranks;
 }
 
-SparkStatus SparkWeightStreamOpen(const SparkWeightStreamConfig *config, SparkWeightStream **stream_out)
+static uint32_t ws_config_valid(const SparkWeightStreamConfig *cfg)
+{
+	if (cfg == 0 || cfg->ranks < 2u || cfg->ranks > SPARK_WEIGHT_STREAM_MAX_RANKS) {
+		return 0u;
+	}
+	if (cfg->rank >= cfg->ranks || cfg->chunk_bytes == 0u || cfg->depth == 0u) {
+		return 0u;
+	}
+	if (cfg->fabric_device == 0 || cfg->region == 0 || cfg->region_bytes == 0u) {
+		return 0u;
+	}
+	if (cfg->gather == 0 || cfg->traffic_class > 255u) {
+		return 0u;
+	}
+	return (cfg->pair_device != 0 && (cfg->ranks % 2u) != 0u) ? 0u : 1u;
+}
+
+static SparkStatus ws_open_both_links(SparkWeightStream *stream)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	WsLinkOpenSpec fspec = {cfg->fabric_device, cfg->region, cfg->region_bytes, cfg->fabric_gid_index};
+	uint32_t fabric_up = 0u, pair_up = 0u;
+	SparkStatus st = ws_open_link(&stream->links[WEIGHT_STREAM_FABRIC], &fspec, &fabric_up);
+	if (st == SPARK_STATUS_OK && cfg->pair_device != 0) {
+		WsLinkOpenSpec pspec = {cfg->pair_device, cfg->region, cfg->region_bytes, cfg->pair_gid_index};
+		st = ws_open_link(&stream->links[WEIGHT_STREAM_PAIR], &pspec, &pair_up);
+	}
+	stream->links_up = (fabric_up << WEIGHT_STREAM_FABRIC) | (pair_up << WEIGHT_STREAM_PAIR);
+	if (st == SPARK_STATUS_OK && stream->links_up == 0u) {
+		return ws_no_link(cfg);
+	}
+	return st;
+}
+
+static SparkStatus ws_build_peer_qps(
+	SparkWeightStream *stream,
+	uint32_t peer,
+	SparkWeightStreamEndpoint mine[WEIGHT_STREAM_ROW])
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint32_t link;
+	for (link = 0u; link < 2u; link++) {
+		uint32_t base = link == WEIGHT_STREAM_PAIR ? SPARK_WEIGHT_STREAM_MAX_RANKS : 0u;
+		if (((stream->links_up >> link) & 1u) != 0u) {
+			SparkStatus st = ws_create_qp(
+				&stream->links[link], peer, cfg->depth, cfg->region, &mine[base + peer]);
+			if (st != SPARK_STATUS_OK) {
+				return st;
+			}
+		}
+	}
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus ws_build_all_qps(
+	SparkWeightStream *stream, SparkWeightStreamEndpoint mine[WEIGHT_STREAM_ROW])
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint32_t peer;
+	memset(mine, 0, sizeof(SparkWeightStreamEndpoint) * WEIGHT_STREAM_ROW);
+	for (peer = 0u; peer < cfg->ranks; peer++) {
+		if (peer != cfg->rank) {
+			SparkStatus st = ws_build_peer_qps(stream, peer, mine);
+			if (st != SPARK_STATUS_OK) {
+				return st;
+			}
+		}
+	}
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus ws_connect_all_peers(SparkWeightStream *stream)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint32_t peer;
+	for (peer = 0u; peer < cfg->ranks; peer++) {
+		uint32_t link, gid_idx;
+		SparkStatus st;
+		if (peer == cfg->rank) {
+			continue;
+		}
+		link = ws_link_of(stream, peer);
+		gid_idx = link == WEIGHT_STREAM_PAIR ? cfg->pair_gid_index : cfg->fabric_gid_index;
+		st = ws_connect_qp(
+			stream->links[link].qps[peer], ws_endpoint_of(stream, peer), gid_idx, cfg->traffic_class);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
+	}
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkWeightStreamOpen(
+	const SparkWeightStreamConfig *config, SparkWeightStream **stream_out)
 {
 	SparkWeightStream *stream;
 	SparkWeightStreamEndpoint mine[WEIGHT_STREAM_ROW];
 	SparkStatus status;
-	uint32_t peer,link,fabric_up = 0u,pair_up = 0u;
-	if ( stream_out != 0 )
+	if (stream_out != 0) {
 		*stream_out = 0;
-	if ( config == 0 || stream_out == 0 || config->ranks < 2u || config->ranks > SPARK_WEIGHT_STREAM_MAX_RANKS || config->rank >= config->ranks ||
-		config->chunk_bytes == 0u || config->depth == 0u || config->fabric_device == 0 || config->region == 0 || config->region_bytes == 0u ||
-		config->gather == 0 || config->traffic_class > 255u || (config->pair_device != 0 && (config->ranks % 2u) != 0u) )
+	}
+	if (stream_out == 0 || ws_config_valid(config) == 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	stream = (SparkWeightStream *)calloc(1u,sizeof(*stream));
-	if ( stream == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	stream = ws_arena_init();
+	if (stream == 0) {
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
 	stream->config = *config;
-	status = WeightStreamOpenLink(&stream->links[WEIGHT_STREAM_FABRIC],config->fabric_device,config->region,config->region_bytes,config->fabric_gid_index,&fabric_up);
-	if ( status == SPARK_STATUS_OK && config->pair_device != 0 )
-		status = WeightStreamOpenLink(&stream->links[WEIGHT_STREAM_PAIR],config->pair_device,config->region,config->region_bytes,config->pair_gid_index,&pair_up);
-	stream->links_up = fabric_up << WEIGHT_STREAM_FABRIC | pair_up << WEIGHT_STREAM_PAIR;
-	if ( status == SPARK_STATUS_OK && stream->links_up == 0u )
-		status = WeightStreamNoLink(config);
-	memset(mine,0,sizeof(mine));
-	for (peer=0u; peer<config->ranks && status == SPARK_STATUS_OK; peer++)
-		for (link=0u; link<2u && peer != config->rank && status == SPARK_STATUS_OK; link++)
-			if ( ((stream->links_up >> link) & 1u) != 0u )
-				status = WeightStreamCreateQp(&stream->links[link],peer,config->depth,config->region,&mine[(link == WEIGHT_STREAM_PAIR ? SPARK_WEIGHT_STREAM_MAX_RANKS : 0u) + peer]);
-	if ( status == SPARK_STATUS_OK )
-		status = config->gather(config->gather_context,mine,stream->table,sizeof(mine));
-	if ( status == SPARK_STATUS_OK )
-		status = WeightStreamChooseLinks(stream);
-	for (peer=0u; peer<config->ranks && status == SPARK_STATUS_OK; peer++)
-		if ( peer != config->rank ) {
-			link = WeightStreamLinkOf(stream,peer);
-			status = WeightStreamConnect(stream->links[link].qps[peer],WeightStreamEndpointOf(stream,peer),link == WEIGHT_STREAM_PAIR ? config->pair_gid_index : config->fabric_gid_index,
-				config->traffic_class);
-		}
-	if ( status != SPARK_STATUS_OK ) {
-		WeightStreamCloseAll(stream);
+	status = ws_open_both_links(stream);
+	if (status == SPARK_STATUS_OK) {
+		status = ws_build_all_qps(stream, mine);
+	}
+	if (status == SPARK_STATUS_OK) {
+		status = config->gather(config->gather_context, mine, stream->table, sizeof(mine));
+	}
+	if (status == SPARK_STATUS_OK) {
+		status = ws_choose_links(stream);
+	}
+	if (status == SPARK_STATUS_OK) {
+		status = ws_connect_all_peers(stream);
+	}
+	if (status != SPARK_STATUS_OK) {
+		ws_close_all(stream);
 		return status;
 	}
 	*stream_out = stream;
@@ -357,80 +137,124 @@ SparkStatus SparkWeightStreamOpen(const SparkWeightStreamConfig *config, SparkWe
 
 void SparkWeightStreamClose(SparkWeightStream *stream)
 {
-	if ( stream != 0 )
-		WeightStreamCloseAll(stream);
+	if (stream != 0) {
+		ws_close_all(stream);
+	}
 }
 
-static uint32_t WeightStreamSignalStride(uint32_t depth)
+static uint32_t ws_signal_stride(uint32_t depth)
 {
-	const uint32_t half = depth / 2u;
-	return half == 0u ? 1u : (half > WEIGHT_STREAM_SIGNAL_STRIDE ? WEIGHT_STREAM_SIGNAL_STRIDE : half);
+	uint32_t half = depth / 2u;
+	if (half == 0u) {
+		return 1u;
+	}
+	return half > WEIGHT_STREAM_SIGNAL_STRIDE ? WEIGHT_STREAM_SIGNAL_STRIDE : half;
 }
 
-static SparkStatus WeightStreamWrite(SparkWeightStream *stream, uint32_t peer, uint64_t local_offset, uint64_t remote_offset, uint64_t length,
-	uint32_t immediate, uint32_t signaled, uint32_t retire)
+static uint32_t ws_write_bounds_ok(const SparkWeightStream *stream, const WsWriteReq *w)
 {
-	WeightStreamLink *link = &stream->links[WeightStreamLinkOf(stream,peer)];
-	const SparkWeightStreamEndpoint *remote = WeightStreamEndpointOf(stream,peer);
+	uint64_t cap = stream->config.region_bytes;
+	if (w->peer >= stream->config.ranks || w->length == 0u || w->length > UINT32_MAX) {
+		return 0u;
+	}
+	if (w->length > cap || w->local_offset > cap - w->length) {
+		return 0u;
+	}
+	return w->remote_offset <= cap - w->length ? 1u : 0u;
+}
+
+static SparkStatus ws_post_write(SparkWeightStream *stream, const WsWriteReq *w)
+{
+	WeightStreamLink *link;
+	const SparkWeightStreamEndpoint *remote;
 	struct ibv_sge scatter;
-	struct ibv_send_wr request,*bad;
-	if ( peer >= stream->config.ranks || length == 0u || length > UINT32_MAX || length > stream->config.region_bytes || local_offset > stream->config.region_bytes - length || remote_offset > stream->config.region_bytes - length )
+	struct ibv_send_wr request, *bad;
+	if (ws_write_bounds_ok(stream, w) == 0u) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	memset(&scatter,0,sizeof(scatter));
-	scatter.addr = (uint64_t)(uintptr_t)(stream->config.region + local_offset);
-	scatter.length = (uint32_t)length;
+	}
+	link = &stream->links[ws_link_of(stream, w->peer)];
+	remote = ws_endpoint_of(stream, w->peer);
+	memset(&scatter, 0, sizeof(scatter));
+	scatter.addr = (uint64_t)(uintptr_t)(stream->config.region + w->local_offset);
+	scatter.length = (uint32_t)w->length;
 	scatter.lkey = link->mr->lkey;
-	memset(&request,0,sizeof(request));
-	request.wr_id = ((uint64_t)retire << WEIGHT_STREAM_RETIRE_SHIFT) | (uint64_t)peer;
+	memset(&request, 0, sizeof(request));
+	request.wr_id = ((uint64_t)w->retire << WEIGHT_STREAM_RETIRE_SHIFT) | (uint64_t)w->peer;
 	request.sg_list = &scatter;
 	request.num_sge = 1;
 	request.opcode = IBV_WR_RDMA_WRITE_WITH_IMM;
-	request.send_flags = (signaled != 0u ? IBV_SEND_SIGNALED : 0) | (length <= WEIGHT_STREAM_INLINE_BYTES ? IBV_SEND_INLINE : 0);
-	request.imm_data = htonl(immediate);
-	request.wr.rdma.remote_addr = remote->address + remote_offset;
+	request.send_flags = (w->signaled != 0u ? IBV_SEND_SIGNALED : 0) |
+		(w->length <= WEIGHT_STREAM_INLINE_BYTES ? IBV_SEND_INLINE : 0);
+	request.imm_data = htonl(w->immediate);
+	request.wr.rdma.remote_addr = remote->address + w->remote_offset;
 	request.wr.rdma.rkey = remote->rkey;
-	if ( ibv_post_send(link->qps[peer],&request,&bad) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	link->outstanding[peer]++;
+	if (ibv_post_send(link->qps[w->peer], &request, &bad) != 0) {
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	link->outstanding[w->peer]++;
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus WeightStreamPoll(SparkWeightStream *stream, WeightStreamCall *call, uint32_t link_index);
+#define WeightStreamWrite(st, peer, lo, ro, len, imm, sig, ret) \
+	ws_post_write((st), &(const WsWriteReq){0, (lo), (ro), (len), (peer), (imm), (sig), (ret)})
 
-static SparkStatus WeightStreamReady(SparkWeightStream *stream, WeightStreamCall *call, uint32_t peer, uint32_t tag)
+static SparkStatus ws_poll_link(
+	SparkWeightStream *stream, WeightStreamCall *call, uint32_t link_index);
+
+static SparkStatus ws_wait_send_slot(
+	SparkWeightStream *stream, WeightStreamCall *call, uint32_t link_idx, uint32_t peer)
 {
-	const uint32_t link_index = WeightStreamLinkOf(stream,peer);
-	WeightStreamLink *link = &stream->links[link_index];
-	const SparkWeightStreamEndpoint *remote = WeightStreamEndpointOf(stream,peer);
-	struct ibv_send_wr request,*bad;
-	if ( link->outstanding[peer] >= stream->config.depth ) {
-		const uint64_t wait_start = SparkMonotonicNs();
-		for ( uint32_t polls = 0u; link->outstanding[peer] >= stream->config.depth; ) {
-			const SparkStatus poll_status = WeightStreamPoll(stream,call,link_index);
-			if ( poll_status != SPARK_STATUS_OK ) return poll_status;
-			if ( (++polls & 63u) == 0u && SparkMonotonicNs() - wait_start > SPARK_WEIGHT_STREAM_TIMEOUT_NS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	WeightStreamLink *link = &stream->links[link_idx];
+	uint64_t wait_start;
+	uint32_t polls = 0u;
+	if (link->outstanding[peer] < stream->config.depth) {
+		return SPARK_STATUS_OK;
+	}
+	wait_start = SparkMonotonicNs();
+	while (link->outstanding[peer] >= stream->config.depth) {
+		SparkStatus st = ws_poll_link(stream, call, link_idx);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
+		if ((++polls & 63u) == 0u &&
+			SparkMonotonicNs() - wait_start > SPARK_WEIGHT_STREAM_TIMEOUT_NS) {
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 	}
-	memset(&request,0,sizeof(request));
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus ws_send_ready(
+	SparkWeightStream *stream, WeightStreamCall *call, uint32_t peer, uint32_t tag)
+{
+	uint32_t link_idx = ws_link_of(stream, peer);
+	WeightStreamLink *link = &stream->links[link_idx];
+	const SparkWeightStreamEndpoint *remote = ws_endpoint_of(stream, peer);
+	struct ibv_send_wr request, *bad;
+	SparkStatus st = ws_wait_send_slot(stream, call, link_idx, peer);
+	if (st != SPARK_STATUS_OK) {
+		return st;
+	}
+	memset(&request, 0, sizeof(request));
 	request.wr_id = WEIGHT_STREAM_READY_WR | peer;
 	request.num_sge = 0;
 	request.opcode = IBV_WR_RDMA_WRITE_WITH_IMM;
 	request.send_flags = IBV_SEND_SIGNALED;
-	request.imm_data = htonl(WeightStreamImmediate(tag,stream->config.rank,1u,WEIGHT_STREAM_READY_CHUNK));
+	request.imm_data = htonl(ws_immediate(tag, stream->config.rank, 1u, WEIGHT_STREAM_READY_CHUNK));
 	request.wr.rdma.remote_addr = remote->address;
 	request.wr.rdma.rkey = remote->rkey;
-	if ( ibv_post_send(link->qps[peer],&request,&bad) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if (ibv_post_send(link->qps[peer], &request, &bad) != 0) {
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
 	link->outstanding[peer]++;
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus WeightStreamStash(SparkWeightStream *stream, uint32_t immediate, uint32_t link)
+static SparkStatus ws_stash_early(
+	SparkWeightStream *stream, uint32_t immediate, uint32_t link)
 {
-	if ( stream->early_count == stream->early_capacity ) {
-		const uint32_t capacity = stream->early_capacity != 0u ? 2u * stream->early_capacity : 1024u;
-		WeightStreamArrival *grown = (WeightStreamArrival *)realloc(stream->early,(size_t)capacity * sizeof(*grown));
-		if ( grown == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		stream->early = grown;
-		stream->early_capacity = capacity;
+	if (stream->early_count >= WEIGHT_STREAM_EARLY_CAP) {
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	stream->early[stream->early_count].immediate = immediate;
 	stream->early[stream->early_count].link = link;
@@ -438,302 +262,546 @@ static SparkStatus WeightStreamStash(SparkWeightStream *stream, uint32_t immedia
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus WeightStreamArrive(WeightStreamCall *call, uint32_t immediate, uint32_t link)
+static SparkStatus ws_record_arrival(
+	WeightStreamCall *call, uint32_t immediate, uint32_t link)
 {
-	if ( WeightStreamChunk(immediate) == WEIGHT_STREAM_READY_CHUNK ) {
-		call->ready[link] |= 1u << WeightStreamSource(immediate);
+	if (ws_imm_chunk(immediate) == WEIGHT_STREAM_READY_CHUNK) {
+		call->ready[link] |= 1u << ws_imm_source(immediate);
 		return SPARK_STATUS_OK;
 	}
 	call->got[link]++;
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus WeightStreamTakeEarly(SparkWeightStream *stream, WeightStreamCall *call)
+static SparkStatus ws_drain_early(SparkWeightStream *stream, WeightStreamCall *call)
 {
-	uint32_t index,kept = 0u;
-	SparkStatus status = SPARK_STATUS_OK;
-	for (index=0u; index<stream->early_count; index++) {
-		if ( status == SPARK_STATUS_OK && WeightStreamTag(stream->early[index].immediate) == (call->tag & 0xffu) )
-			status = WeightStreamArrive(call,stream->early[index].immediate,stream->early[index].link);
-		else
-			stream->early[kept++] = stream->early[index];
+	uint32_t idx, kept = 0u;
+	SparkStatus st = SPARK_STATUS_OK;
+	for (idx = 0u; idx < stream->early_count; idx++) {
+		WeightStreamArrival item = stream->early[idx];
+		if (st == SPARK_STATUS_OK && ws_imm_tag(item.immediate) == (call->tag & 0xffu)) {
+			st = ws_record_arrival(call, item.immediate, item.link);
+		} else {
+			stream->early[kept++] = item;
+		}
 	}
 	stream->early_count = kept;
-	return status;
+	return st;
 }
 
-static SparkStatus WeightStreamPoll(SparkWeightStream *stream, WeightStreamCall *call, uint32_t link_index)
+static SparkStatus ws_handle_wc(
+	SparkWeightStream *stream,
+	WeightStreamCall *call,
+	uint32_t link_idx,
+	const struct ibv_wc *wc,
+	uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS])
 {
-	WeightStreamLink *link = &stream->links[link_index];
+	WeightStreamLink *link = &stream->links[link_idx];
+	uint32_t peer, imm;
+	if (wc->status != IBV_WC_SUCCESS) {
+		const char *lname = link_idx == WEIGHT_STREAM_PAIR ? "pair" : "fabric";
+		fprintf(stderr, "weight_stream: rank %u %s completion failed: %s (vendor 0x%x)\n",
+			stream->config.rank, lname, ibv_wc_status_str(wc->status), wc->vendor_err);
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	if (wc->opcode != IBV_WC_RECV_RDMA_WITH_IMM) {
+		uint32_t retire = (uint32_t)(wc->wr_id >> WEIGHT_STREAM_RETIRE_SHIFT);
+		uint32_t drop = retire != 0u ? retire : 1u;
+		link->outstanding[(uint32_t)wc->wr_id] -= drop;
+		if ((wc->wr_id & WEIGHT_STREAM_READY_WR) == 0u) {
+			call->done[link_idx] += drop;
+		}
+		return SPARK_STATUS_OK;
+	}
+	peer = ws_find_peer(link, wc->qp_num, stream->config.ranks);
+	if (peer == stream->config.ranks) {
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	repost[peer]++;
+	imm = ntohl(wc->imm_data);
+	if (ws_imm_tag(imm) == (call->tag & 0xffu)) {
+		return ws_record_arrival(call, imm, link_idx);
+	}
+	return ws_stash_early(stream, imm, link_idx);
+}
+
+static SparkStatus ws_poll_link(
+	SparkWeightStream *stream, WeightStreamCall *call, uint32_t link_idx)
+{
+	WeightStreamLink *link = &stream->links[link_idx];
 	struct ibv_wc done[WEIGHT_STREAM_POLL];
 	uint32_t repost[SPARK_WEIGHT_STREAM_MAX_RANKS];
-	SparkStatus status;
-	uint32_t peer,repost_mask = 0u;
-	int count,item;
-	count = ibv_poll_cq(link->cq,WEIGHT_STREAM_POLL,done);
-	if ( count < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	if ( count == 0 ) return SPARK_STATUS_OK;
-	memset(repost,0,sizeof(repost));
-	for (item=0; item<count; item++) {
-		if ( done[item].status != IBV_WC_SUCCESS ) {
-			fprintf(stderr,"weight_stream: rank %u %s completion failed: %s (vendor 0x%x)\n",stream->config.rank,link_index == WEIGHT_STREAM_PAIR ? "pair" : "fabric",
-				ibv_wc_status_str(done[item].status),done[item].vendor_err);
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		}
-		if ( done[item].opcode != IBV_WC_RECV_RDMA_WITH_IMM ) {
-			const uint32_t retire = (uint32_t)(done[item].wr_id >> WEIGHT_STREAM_RETIRE_SHIFT);
-			const uint32_t drop = retire != 0u ? retire : 1u;
-			link->outstanding[(uint32_t)done[item].wr_id] -= drop;
-			if ( (done[item].wr_id & WEIGHT_STREAM_READY_WR) == 0u )
-				call->done[link_index] += drop;
-			continue;
-		}
-		peer = WeightStreamLinkFindPeer(link,done[item].qp_num,stream->config.ranks);
-		if ( peer == stream->config.ranks ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		repost[peer]++;
-		repost_mask |= 1u << peer;
-		{
-			const uint32_t immediate = ntohl(done[item].imm_data);
-			status = WeightStreamTag(immediate) == (call->tag & 0xffu) ? WeightStreamArrive(call,immediate,link_index) : WeightStreamStash(stream,immediate,link_index);
-			if ( status != SPARK_STATUS_OK ) return status;
+	int32_t count, item;
+	uint32_t peer;
+	count = ibv_poll_cq(link->cq, WEIGHT_STREAM_POLL, done);
+	if (count < 0) {
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	if (count == 0) {
+		return SPARK_STATUS_OK;
+	}
+	memset(repost, 0, sizeof(repost));
+	for (item = 0; item < count; item++) {
+		SparkStatus st = ws_handle_wc(stream, call, link_idx, &done[item], repost);
+		if (st != SPARK_STATUS_OK) {
+			return st;
 		}
 	}
-	while ( repost_mask != 0u ) {
-		peer = (uint32_t)__builtin_ctz(repost_mask);
-		repost_mask &= repost_mask - 1u;
-		status = WeightStreamPostReceives(link->qps[peer],repost[peer]);
-		if ( status != SPARK_STATUS_OK ) return status;
+	for (peer = 0u; peer < stream->config.ranks; peer++) {
+		if (repost[peer] != 0u) {
+			SparkStatus st = ws_post_receives(link->qps[peer], repost[peer]);
+			if (st != SPARK_STATUS_OK) {
+				return st;
+			}
+		}
 	}
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus WeightStreamCallBegin(SparkWeightStream *stream, WeightStreamCall *call, uint32_t tag)
+static SparkStatus ws_call_begin(
+	SparkWeightStream *stream, WeightStreamCall *call, uint32_t tag)
 {
-	memset(call,0,sizeof(*call));
-	if ( stream->broken != 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	memset(call, 0, sizeof(*call));
+	if (stream->broken != 0u) {
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
 	call->tag = tag;
-	return WeightStreamTakeEarly(stream,call);
+	return ws_drain_early(stream, call);
 }
 
-static SparkStatus WeightStreamFail(SparkWeightStream *stream, SparkStatus status)
+static SparkStatus ws_mark_broken(SparkWeightStream *stream, SparkStatus status)
 {
 	stream->broken = 1u;
 	return status;
 }
 
-static uint64_t WeightStreamChunkLength(uint64_t total, uint32_t chunk_bytes, uint32_t chunk)
+static uint64_t ws_chunk_length(uint64_t total, uint32_t chunk_bytes, uint32_t chunk)
 {
-	const uint64_t start = (uint64_t)chunk * chunk_bytes;
+	uint64_t start = (uint64_t)chunk * chunk_bytes;
 	return total - start < chunk_bytes ? total - start : chunk_bytes;
 }
 
-static SparkStatus WeightStreamPollAll(SparkWeightStream *stream, WeightStreamCall *call)
+static SparkStatus ws_poll_all(SparkWeightStream *stream, WeightStreamCall *call)
 {
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( (stream->links_up & (1u << WEIGHT_STREAM_FABRIC)) != 0u )
-		status = WeightStreamPoll(stream,call,WEIGHT_STREAM_FABRIC);
-	if ( status == SPARK_STATUS_OK && (stream->links_up & (1u << WEIGHT_STREAM_PAIR)) != 0u )
-		status = WeightStreamPoll(stream,call,WEIGHT_STREAM_PAIR);
-	return status;
+	SparkStatus st = SPARK_STATUS_OK;
+	if ((stream->links_up & (1u << WEIGHT_STREAM_FABRIC)) != 0u) {
+		st = ws_poll_link(stream, call, WEIGHT_STREAM_FABRIC);
+	}
+	if (st == SPARK_STATUS_OK && (stream->links_up & (1u << WEIGHT_STREAM_PAIR)) != 0u) {
+		st = ws_poll_link(stream, call, WEIGHT_STREAM_PAIR);
+	}
+	return st;
 }
 
-static uint32_t WeightStreamSchedulePeer(uint32_t rank, uint32_t ranks, uint32_t step)
+static uint32_t ws_schedule_peer(uint32_t rank, uint32_t ranks, uint32_t step)
 {
 	return (ranks & (ranks - 1u)) == 0u ? (rank ^ step) : ((rank + step) % ranks);
 }
 
-static SparkStatus WeightStreamEveryPeer(SparkWeightStream *stream, uint64_t send_offset, uint64_t send_pitch, uint64_t bytes, uint64_t landing_offset, uint32_t tag)
+static uint32_t ws_counts_pending(
+	const WeightStreamCall *call, const uint32_t exp_done[2], const uint32_t exp_got[2])
 {
-	const SparkWeightStreamConfig *config = &stream->config;
-	const uint32_t chunks = (uint32_t)((bytes + config->chunk_bytes - 1u) / config->chunk_bytes);
-	const uint32_t stride = WeightStreamSignalStride(config->depth);
-	uint32_t next_chunk[SPARK_WEIGHT_STREAM_MAX_RANKS],unsignaled[SPARK_WEIGHT_STREAM_MAX_RANKS],expected[2] = {0u,0u},peer,step,moved,polls = 0u;
-	uint64_t start,mine;
-	WeightStreamCall call;
-	SparkStatus status;
-	memset(next_chunk,0,sizeof(next_chunk));
-	memset(unsignaled,0,sizeof(unsignaled));
-	for (peer=0u; peer<config->ranks; peer++)
-		if ( peer != config->rank )
-			expected[WeightStreamLinkOf(stream,peer)] += chunks;
-	status = WeightStreamCallBegin(stream,&call,tag);
-	if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
-	mine = send_offset + (uint64_t)config->rank * send_pitch;
-	if ( mine != landing_offset + (uint64_t)config->rank * bytes )
-		memmove(config->region + landing_offset + (uint64_t)config->rank * bytes,config->region + mine,bytes);
-	for (step=1u; step<config->ranks && status == SPARK_STATUS_OK; step++)
-		status = WeightStreamReady(stream,&call,WeightStreamSchedulePeer(config->rank,config->ranks,step),tag);
-	if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
-	start = SparkMonotonicNs();
-	while ( call.done[WEIGHT_STREAM_FABRIC] < expected[WEIGHT_STREAM_FABRIC] || call.done[WEIGHT_STREAM_PAIR] < expected[WEIGHT_STREAM_PAIR] ||
-		call.got[WEIGHT_STREAM_FABRIC] < expected[WEIGHT_STREAM_FABRIC] || call.got[WEIGHT_STREAM_PAIR] < expected[WEIGHT_STREAM_PAIR] ) {
-		do {
-			moved = 0u;
-			for (step=1u; step<config->ranks && status == SPARK_STATUS_OK; step++) {
-				peer = WeightStreamSchedulePeer(config->rank,config->ranks,step);
-				const uint32_t link = WeightStreamLinkOf(stream,peer),chunk = next_chunk[peer];
-				uint32_t signaled,retire;
-				if ( chunk >= chunks || (call.ready[link] & (1u << peer)) == 0u || stream->links[link].outstanding[peer] >= config->depth )
-					continue;
-				signaled = unsignaled[peer] + 1u >= stride || chunk + 1u == chunks ? 1u : 0u;
-				retire = signaled != 0u ? unsignaled[peer] + 1u : 1u;
-				status = WeightStreamWrite(stream,peer,send_offset + (uint64_t)peer * send_pitch + (uint64_t)chunk * config->chunk_bytes,
-					landing_offset + (uint64_t)config->rank * bytes + (uint64_t)chunk * config->chunk_bytes,WeightStreamChunkLength(bytes,config->chunk_bytes,chunk),
-					WeightStreamImmediate(tag,config->rank,0u,chunk),signaled,retire);
-				unsignaled[peer] = signaled != 0u ? 0u : unsignaled[peer] + 1u;
-				next_chunk[peer]++;
-				moved++;
-			}
+	if (call->done[0] < exp_done[0] || call->done[1] < exp_done[1]) {
+		return 1u;
+	}
+	return (call->got[0] < exp_got[0] || call->got[1] < exp_got[1]) ? 1u : 0u;
+}
+
+static SparkStatus ws_pump_peers_once(
+	SparkWeightStream *stream, WsPeerState *ps, uint32_t *moved_out)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint32_t step, moved = 0u;
+	for (step = 1u; step < cfg->ranks; step++) {
+		uint32_t peer = ws_schedule_peer(cfg->rank, cfg->ranks, step);
+		uint32_t link = ws_link_of(stream, peer);
+		uint32_t chunk = ps->next_chunk[peer];
+		uint32_t sig, ret;
+		uint64_t loff, roff, clen;
+		SparkStatus st;
+		if (chunk >= ps->chunks || (ps->call.ready[link] & (1u << peer)) == 0u) {
+			continue;
 		}
-		while ( moved != 0u && status == SPARK_STATUS_OK );
-		if ( status == SPARK_STATUS_OK )
-			status = WeightStreamPollAll(stream,&call);
-		if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
-		if ( (++polls & 63u) == 0u && SparkMonotonicNs() - start > SPARK_WEIGHT_STREAM_TIMEOUT_NS ) {
-			fprintf(stderr,"weight_stream: rank %u transfer tag %u stalled: done %u/%u + %u/%u got %u/%u + %u/%u ready 0x%x + 0x%x\n",config->rank,tag,
-				call.done[WEIGHT_STREAM_FABRIC],expected[WEIGHT_STREAM_FABRIC],call.done[WEIGHT_STREAM_PAIR],expected[WEIGHT_STREAM_PAIR],call.got[WEIGHT_STREAM_FABRIC],
-				expected[WEIGHT_STREAM_FABRIC],call.got[WEIGHT_STREAM_PAIR],expected[WEIGHT_STREAM_PAIR],call.ready[WEIGHT_STREAM_FABRIC],call.ready[WEIGHT_STREAM_PAIR]);
-			return WeightStreamFail(stream,SPARK_STATUS_IO_ERROR);
+		if (stream->links[link].outstanding[peer] >= cfg->depth) {
+			continue;
+		}
+		sig = (ps->unsignaled[peer] + 1u >= ps->stride) || (chunk + 1u == ps->chunks);
+		ret = sig * ps->unsignaled[peer] + 1u;
+		loff = ps->req->send_offset + (uint64_t)peer * ps->req->send_pitch +
+			(uint64_t)chunk * cfg->chunk_bytes;
+		roff = ps->req->landing_offset + (uint64_t)cfg->rank * ps->req->bytes +
+			(uint64_t)chunk * cfg->chunk_bytes;
+		clen = ws_chunk_length(ps->req->bytes, cfg->chunk_bytes, chunk);
+		st = WeightStreamWrite(
+			stream, peer, loff, roff, clen,
+			ws_immediate(ps->req->tag, cfg->rank, 0u, chunk), sig, ret);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
+		ps->unsignaled[peer] = (1u - sig) * (ps->unsignaled[peer] + 1u);
+		ps->next_chunk[peer]++;
+		moved++;
+	}
+	*moved_out = moved;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus ws_init_peer_transfer(
+	SparkWeightStream *stream, const SparkWeightStreamXchg *req, WsPeerState *ps)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint64_t mine, self_land;
+	uint32_t peer, step;
+	SparkStatus st;
+	memset(ps, 0, sizeof(*ps));
+	ps->req = req;
+	ps->chunks = (uint32_t)((req->bytes + cfg->chunk_bytes - 1u) / cfg->chunk_bytes);
+	ps->stride = ws_signal_stride(cfg->depth);
+	for (peer = 0u; peer < cfg->ranks; peer++) {
+		if (peer != cfg->rank) {
+			ps->expected[ws_link_of(stream, peer)] += ps->chunks;
+		}
+	}
+	st = ws_call_begin(stream, &ps->call, req->tag);
+	if (st != SPARK_STATUS_OK) {
+		return st;
+	}
+	mine = req->send_offset + (uint64_t)cfg->rank * req->send_pitch;
+	self_land = req->landing_offset + (uint64_t)cfg->rank * req->bytes;
+	if (mine != self_land) {
+		memmove(cfg->region + self_land, cfg->region + mine, req->bytes);
+	}
+	for (step = 1u; step < cfg->ranks; step++) {
+		st = ws_send_ready(
+			stream, &ps->call, ws_schedule_peer(cfg->rank, cfg->ranks, step), req->tag);
+		if (st != SPARK_STATUS_OK) {
+			return st;
 		}
 	}
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightStreamBroadcast(SparkWeightStream *stream, uint64_t source_offset, uint64_t bytes, uint64_t landing_offset, uint32_t tag)
+static SparkStatus ws_drain_peer_pumps(SparkWeightStream *stream, WsPeerState *ps)
 {
-	const SparkWeightStreamConfig *config = stream != 0 ? &stream->config : 0;
-	if ( config == 0 || config->ranks == 0u || config->chunk_bytes == 0u || bytes == 0u || bytes > config->region_bytes || source_offset > config->region_bytes - bytes ||
-		landing_offset > config->region_bytes || bytes > (config->region_bytes - landing_offset) / config->ranks || (bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS - 1u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return WeightStreamEveryPeer(stream,source_offset,0u,bytes,landing_offset,tag);
-}
-
-SparkStatus SparkWeightStreamExchange(SparkWeightStream *stream, uint64_t send_offset, uint64_t send_pitch, uint64_t bytes, uint64_t landing_offset, uint32_t tag)
-{
-	const SparkWeightStreamConfig *config = stream != 0 ? &stream->config : 0;
-	if ( config == 0 || config->ranks == 0u || config->chunk_bytes == 0u || bytes == 0u || send_pitch < bytes || bytes > config->region_bytes || send_offset > config->region_bytes - bytes ||
-		(config->ranks > 1u && send_pitch > (config->region_bytes - send_offset - bytes) / (config->ranks - 1u)) || landing_offset > config->region_bytes ||
-		bytes > (config->region_bytes - landing_offset) / config->ranks || (bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS - 1u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return WeightStreamEveryPeer(stream,send_offset,send_pitch,bytes,landing_offset,tag);
-}
-
-static uint32_t WeightStreamRotatePair(uint32_t rank, uint32_t ranks, uint32_t k, uint32_t *holds_own)
-{
-	*holds_own = (rank & 1u) == (k & 1u) ? 1u : 0u;
-	return (((*holds_own != 0u ? rank : rank ^ 1u) + ranks - k) % ranks) / 2u;
-}
-
-static uint32_t WeightStreamAllReady(const WeightStreamCall *call, const SparkWeightStream *stream, const uint32_t *targets, uint32_t count)
-{
-	uint32_t index;
-	for (index=0u; index<count; index++)
-		if ( (call->ready[WeightStreamLinkOf(stream,targets[index])] & (1u << targets[index])) == 0u )
-			return 0u;
-	return 1u;
-}
-
-static uint32_t WeightStreamAllSent(const uint32_t *sent, uint32_t count, uint32_t per_half)
-{
-	uint32_t index;
-	for (index=0u; index<count; index++)
-		if ( sent[index] < per_half ) return 0u;
-	return 1u;
-}
-
-SparkStatus SparkWeightStreamRotate(SparkWeightStream *stream, uint32_t step, uint64_t own_offset, uint64_t partner_offset, uint64_t bytes,
-	uint64_t landing_offset, uint64_t pair_landing_offset, uint32_t tag, SparkWeightStreamBlock *block)
-{
-	const SparkWeightStreamConfig *config = stream != 0 ? &stream->config : 0;
-	uint32_t ranks,rank,partner,k,source,per_half,holds_own,target_pair,send_half,targets[2],target_count = 0u,sent[2] = {0u,0u},unsignaled[2] = {0u,0u},writers[2],writer_count = 0u;
-	uint32_t expect_done[2] = {0u,0u},expect_got[2] = {0u,0u},index,moved,stride,polls = 0u;
-	uint64_t half,send_base,start;
-	WeightStreamCall call;
-	SparkStatus status;
-	if ( config == 0 || block == 0 || config->ranks < 2u || (config->ranks % 2u) != 0u || config->chunk_bytes == 0u || bytes == 0u || (bytes % 2u) != 0u || bytes > config->region_bytes ||
-		own_offset > config->region_bytes - bytes || partner_offset > config->region_bytes - bytes || landing_offset > config->region_bytes - bytes || pair_landing_offset > config->region_bytes - bytes )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	ranks = config->ranks;
-	rank = config->rank;
-	stride = WeightStreamSignalStride(config->depth);
-	partner = WeightStreamPartner(stream);
-	k = step % ranks;
-	source = SparkWeightStreamRotationSource(rank,ranks,step);
-	half = bytes / 2u;
-	if ( (half - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS - 1u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	per_half = (uint32_t)((half - 1u) / config->chunk_bytes + 1u);
-	target_pair = WeightStreamRotatePair(rank,ranks,k,&holds_own);
-	send_half = holds_own != 0u ? 0u : 1u;
-	send_base = send_half == 0u ? own_offset : partner_offset + half;
-	if ( target_pair != rank / 2u ) {
-		targets[target_count++] = 2u * target_pair;
-		targets[target_count++] = 2u * target_pair + 1u;
-	} else if ( holds_own != 0u )
-		targets[target_count++] = partner;
-	if ( source == partner )
-		writers[writer_count++] = partner;
-	else if ( source != rank ) {
-		writers[writer_count++] = source;
-		writers[writer_count++] = source ^ 1u;
+	uint32_t moved = 1u;
+	while (moved != 0u) {
+		SparkStatus st = ws_pump_peers_once(stream, ps, &moved);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
 	}
-	for (index=0u; index<target_count; index++)
-		expect_done[WeightStreamLinkOf(stream,targets[index])] += per_half;
-	for (index=0u; index<writer_count; index++)
-		expect_got[WeightStreamLinkOf(stream,writers[index])] += per_half;
-	status = WeightStreamCallBegin(stream,&call,tag);
-	for (index=0u; index<writer_count && status == SPARK_STATUS_OK; index++)
-		status = WeightStreamReady(stream,&call,writers[index],tag);
-	if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
+	return ws_poll_all(stream, &ps->call);
+}
+
+static SparkStatus ws_every_peer(
+	SparkWeightStream *stream, const SparkWeightStreamXchg *req)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	WsPeerState ps;
+	uint64_t start;
+	uint32_t polls = 0u;
+	SparkStatus st = ws_init_peer_transfer(stream, req, &ps);
+	if (st != SPARK_STATUS_OK) {
+		return ws_mark_broken(stream, st);
+	}
 	start = SparkMonotonicNs();
-	block->ready_ns = block->posted_ns = 0u;
-	while ( call.done[WEIGHT_STREAM_FABRIC] < expect_done[WEIGHT_STREAM_FABRIC] || call.done[WEIGHT_STREAM_PAIR] < expect_done[WEIGHT_STREAM_PAIR] ||
-		call.got[WEIGHT_STREAM_FABRIC] < expect_got[WEIGHT_STREAM_FABRIC] || call.got[WEIGHT_STREAM_PAIR] < expect_got[WEIGHT_STREAM_PAIR] ) {
-		do {
-			moved = 0u;
-			for (index=0u; index<target_count; index++) {
-				const uint32_t target = targets[index],link = WeightStreamLinkOf(stream,target);
-				uint32_t signaled,retire;
-				if ( sent[index] >= per_half || (call.ready[link] & (1u << target)) == 0u || stream->links[link].outstanding[target] >= config->depth )
-					continue;
-				signaled = unsignaled[index] + 1u >= stride || sent[index] + 1u == per_half ? 1u : 0u;
-				retire = signaled != 0u ? unsignaled[index] + 1u : 1u;
-				status = WeightStreamWrite(stream,target,send_base + (uint64_t)sent[index] * config->chunk_bytes,
-					(target == partner ? pair_landing_offset : landing_offset) + (uint64_t)send_half * half + (uint64_t)sent[index] * config->chunk_bytes,WeightStreamChunkLength(half,config->chunk_bytes,sent[index]),
-					WeightStreamImmediate(tag,rank,send_half,sent[index]),signaled,retire);
-				if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
-				unsignaled[index] = signaled != 0u ? 0u : unsignaled[index] + 1u;
-				sent[index]++;
-				moved++;
-			}
+	while (ws_counts_pending(&ps.call, ps.expected, ps.expected) != 0u) {
+		st = ws_drain_peer_pumps(stream, &ps);
+		if (st != SPARK_STATUS_OK) {
+			return ws_mark_broken(stream, st);
 		}
-		while ( moved != 0u );
-		if ( block->ready_ns == 0u && WeightStreamAllReady(&call,stream,targets,target_count) != 0u )
-			block->ready_ns = SparkMonotonicNs() - start;
-		if ( block->posted_ns == 0u && WeightStreamAllSent(sent,target_count,per_half) != 0u )
-			block->posted_ns = SparkMonotonicNs() - start;
-		status = WeightStreamPollAll(stream,&call);
-		if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
-		if ( (++polls & 63u) == 0u && SparkMonotonicNs() - start > SPARK_WEIGHT_STREAM_TIMEOUT_NS ) {
-			fprintf(stderr,"weight_stream: rank %u rotation step %u (block of rank %u) stalled: sent %u + %u done %u/%u + %u/%u got %u/%u + %u/%u ready 0x%x + 0x%x\n",rank,step,
-				source,sent[0],sent[1],call.done[WEIGHT_STREAM_FABRIC],expect_done[WEIGHT_STREAM_FABRIC],call.done[WEIGHT_STREAM_PAIR],expect_done[WEIGHT_STREAM_PAIR],
-				call.got[WEIGHT_STREAM_FABRIC],expect_got[WEIGHT_STREAM_FABRIC],call.got[WEIGHT_STREAM_PAIR],expect_got[WEIGHT_STREAM_PAIR],call.ready[WEIGHT_STREAM_FABRIC],
-				call.ready[WEIGHT_STREAM_PAIR]);
-			return WeightStreamFail(stream,SPARK_STATUS_IO_ERROR);
+		if ((++polls & 63u) == 0u &&
+			SparkMonotonicNs() - start > SPARK_WEIGHT_STREAM_TIMEOUT_NS) {
+			fprintf(stderr,
+				"weight_stream: rank %u transfer tag %u stalled: done %u/%u + %u/%u "
+				"got %u/%u + %u/%u ready 0x%x + 0x%x\n",
+				cfg->rank, req->tag, ps.call.done[0], ps.expected[0], ps.call.done[1],
+				ps.expected[1], ps.call.got[0], ps.expected[0], ps.call.got[1],
+				ps.expected[1], ps.call.ready[0], ps.call.ready[1]);
+			return ws_mark_broken(stream, SPARK_STATUS_IO_ERROR);
 		}
 	}
-	block->source = source;
+	return SPARK_STATUS_OK;
+}
+
+static uint32_t ws_common_xchg_valid(
+	const SparkWeightStreamConfig *cfg, uint64_t send_off, uint64_t bytes, uint64_t land_off)
+{
+	if (cfg == 0 || cfg->ranks == 0u) {
+		return 0u;
+	}
+	if (cfg->chunk_bytes == 0u || bytes == 0u) {
+		return 0u;
+	}
+	if (bytes > cfg->region_bytes || send_off > cfg->region_bytes - bytes) {
+		return 0u;
+	}
+	if (land_off > cfg->region_bytes || bytes > (cfg->region_bytes - land_off) / cfg->ranks) {
+		return 0u;
+	}
+	return (bytes - 1u) / cfg->chunk_bytes < WEIGHT_STREAM_MAX_CHUNKS - 1u ? 1u : 0u;
+}
+
+SparkStatus SparkWeightStreamBroadcast(
+	SparkWeightStream *stream,
+	uint64_t source_offset,
+	uint64_t bytes,
+	uint64_t landing_offset,
+	uint32_t tag)
+{
+	const SparkWeightStreamConfig *cfg = stream != 0 ? &stream->config : 0;
+	SparkWeightStreamXchg req = {0, source_offset, 0u, bytes, landing_offset, tag};
+	if (ws_common_xchg_valid(cfg, source_offset, bytes, landing_offset) == 0u) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	return ws_every_peer(stream, &req);
+}
+
+SparkStatus SparkWeightStreamExchangeReq(
+	SparkWeightStream *stream, const SparkWeightStreamXchg *req)
+{
+	const SparkWeightStreamConfig *cfg = stream != 0 ? &stream->config : 0;
+	if (req == 0 || ws_common_xchg_valid(cfg, req->send_offset, req->bytes, req->landing_offset) == 0u) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (req->send_pitch < req->bytes) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (cfg->ranks > 1u &&
+		req->send_pitch > (cfg->region_bytes - req->send_offset - req->bytes) / (cfg->ranks - 1u)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	return ws_every_peer(stream, req);
+}
+
+static uint32_t ws_rotate_pair(uint32_t rank, uint32_t ranks, uint32_t k, uint32_t *holds_own)
+{
+	uint32_t base;
+	*holds_own = (rank & 1u) == (k & 1u) ? 1u : 0u;
+	base = *holds_own != 0u ? rank : (rank ^ 1u);
+	return ((base + ranks - k) % ranks) / 2u;
+}
+
+static uint32_t ws_all_ready(
+	const WeightStreamCall *call,
+	const SparkWeightStream *stream,
+	const uint32_t *targets,
+	uint32_t count)
+{
+	for (uint32_t idx = 0u; idx < count; idx++) {
+		uint32_t link = ws_link_of(stream, targets[idx]);
+		if ((call->ready[link] & (1u << targets[idx])) == 0u) {
+			return 0u;
+		}
+	}
+	return 1u;
+}
+
+static uint32_t ws_all_sent(const uint32_t *sent, uint32_t count, uint32_t per_half)
+{
+	for (uint32_t idx = 0u; idx < count; idx++) {
+		if (sent[idx] < per_half) {
+			return 0u;
+		}
+	}
+	return 1u;
+}
+
+static uint32_t ws_rotate_args_valid(
+	const SparkWeightStreamConfig *cfg,
+	const SparkWeightStreamRot *req,
+	const SparkWeightStreamBlock *block)
+{
+	uint64_t cap;
+	if (cfg == 0 || req == 0 || block == 0) {
+		return 0u;
+	}
+	if (cfg->ranks < 2u || (cfg->ranks % 2u) != 0u) {
+		return 0u;
+	}
+	if (cfg->chunk_bytes == 0u || req->bytes == 0u || (req->bytes % 2u) != 0u) {
+		return 0u;
+	}
+	cap = cfg->region_bytes;
+	if (req->bytes > cap || req->own_offset > cap - req->bytes ||
+		req->partner_offset > cap - req->bytes) {
+		return 0u;
+	}
+	if (req->landing_offset > cap - req->bytes ||
+		req->pair_landing_offset > cap - req->bytes) {
+		return 0u;
+	}
+	return ((req->bytes / 2u) - 1u) / cfg->chunk_bytes < WEIGHT_STREAM_MAX_CHUNKS - 1u ? 1u : 0u;
+}
+
+static void ws_fill_rotate_peers(
+	const SparkWeightStream *stream, WsRotPlan *p, uint32_t target_pair, uint32_t holds_own)
+{
+	uint32_t rank = stream->config.rank;
+	uint32_t partner = ws_partner(stream);
+	uint32_t idx;
+	if (target_pair != rank / 2u) {
+		p->targets[p->target_count++] = 2u * target_pair;
+		p->targets[p->target_count++] = 2u * target_pair + 1u;
+	} else if (holds_own != 0u) {
+		p->targets[p->target_count++] = partner;
+	}
+	if (p->source == partner) {
+		p->writers[p->writer_count++] = partner;
+	} else if (p->source != rank) {
+		p->writers[p->writer_count++] = p->source;
+		p->writers[p->writer_count++] = p->source ^ 1u;
+	}
+	for (idx = 0u; idx < p->target_count; idx++) {
+		p->expect_done[ws_link_of(stream, p->targets[idx])] += p->per_half;
+	}
+	for (idx = 0u; idx < p->writer_count; idx++) {
+		p->expect_got[ws_link_of(stream, p->writers[idx])] += p->per_half;
+	}
+}
+
+static SparkStatus ws_init_rotate_plan(
+	SparkWeightStream *stream, const SparkWeightStreamRot *req, WsRotPlan *p)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint32_t k = req->step % cfg->ranks;
+	uint32_t holds_own = 0u, target_pair, idx;
+	SparkStatus st;
+	memset(p, 0, sizeof(*p));
+	p->req = req;
+	p->stride = ws_signal_stride(cfg->depth);
+	p->source = SparkWeightStreamRotationSource(cfg->rank, cfg->ranks, req->step);
+	p->half = req->bytes / 2u;
+	p->per_half = (uint32_t)((p->half - 1u) / cfg->chunk_bytes + 1u);
+	target_pair = ws_rotate_pair(cfg->rank, cfg->ranks, k, &holds_own);
+	p->send_half = holds_own != 0u ? 0u : 1u;
+	p->send_base = p->send_half == 0u ? req->own_offset : req->partner_offset + p->half;
+	ws_fill_rotate_peers(stream, p, target_pair, holds_own);
+	st = ws_call_begin(stream, &p->call, req->tag);
+	for (idx = 0u; idx < p->writer_count && st == SPARK_STATUS_OK; idx++) {
+		st = ws_send_ready(stream, &p->call, p->writers[idx], req->tag);
+	}
+	return st;
+}
+
+static SparkStatus ws_pump_rotate_once(
+	SparkWeightStream *stream, WsRotPlan *p, uint32_t *moved_out)
+{
+	const SparkWeightStreamConfig *cfg = &stream->config;
+	uint32_t partner = ws_partner(stream);
+	uint32_t idx, moved = 0u;
+	for (idx = 0u; idx < p->target_count; idx++) {
+		uint32_t tgt = p->targets[idx];
+		uint32_t link = ws_link_of(stream, tgt);
+		uint32_t chunk = p->sent[idx], sig, ret;
+		uint64_t lbase, loff, roff, clen;
+		SparkStatus st;
+		if (chunk >= p->per_half || (p->call.ready[link] & (1u << tgt)) == 0u) {
+			continue;
+		}
+		if (stream->links[link].outstanding[tgt] >= cfg->depth) {
+			continue;
+		}
+		sig = (p->unsignaled[idx] + 1u >= p->stride) || (chunk + 1u == p->per_half);
+		ret = sig * p->unsignaled[idx] + 1u;
+		lbase = tgt == partner ? p->req->pair_landing_offset : p->req->landing_offset;
+		loff = p->send_base + (uint64_t)chunk * cfg->chunk_bytes;
+		roff = lbase + (uint64_t)p->send_half * p->half + (uint64_t)chunk * cfg->chunk_bytes;
+		clen = ws_chunk_length(p->half, cfg->chunk_bytes, chunk);
+		st = WeightStreamWrite(
+			stream, tgt, loff, roff, clen,
+			ws_immediate(p->req->tag, cfg->rank, p->send_half, chunk), sig, ret);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
+		p->unsignaled[idx] = (1u - sig) * (p->unsignaled[idx] + 1u);
+		p->sent[idx]++;
+		moved++;
+	}
+	*moved_out = moved;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus ws_step_rotate_loop(
+	SparkWeightStream *stream, WsRotPlan *p, uint64_t start, SparkWeightStreamBlock *block)
+{
+	uint32_t moved = 1u;
+	while (moved != 0u) {
+		SparkStatus st = ws_pump_rotate_once(stream, p, &moved);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
+	}
+	if (block->ready_ns == 0u &&
+		ws_all_ready(&p->call, stream, p->targets, p->target_count) != 0u) {
+		block->ready_ns = SparkMonotonicNs() - start;
+	}
+	if (block->posted_ns == 0u && ws_all_sent(p->sent, p->target_count, p->per_half) != 0u) {
+		block->posted_ns = SparkMonotonicNs() - start;
+	}
+	return ws_poll_all(stream, &p->call);
+}
+
+static void ws_finish_rotate_block(
+	const SparkWeightStream *stream,
+	const WsRotPlan *p,
+	uint64_t start,
+	SparkWeightStreamBlock *block)
+{
+	uint32_t rank = stream->config.rank;
+	uint32_t partner = ws_partner(stream);
+	block->source = p->source;
 	block->reserved0 = 0u;
 	block->total_ns = SparkMonotonicNs() - start;
-	if ( source == rank ) {
-		block->half_offset[0] = own_offset;
-		block->half_offset[1] = own_offset + half;
-	} else if ( source == partner ) {
-		block->half_offset[0] = pair_landing_offset;
-		block->half_offset[1] = partner_offset + half;
+	if (p->source == rank) {
+		block->half_offset[0] = p->req->own_offset;
+		block->half_offset[1] = p->req->own_offset + p->half;
+	} else if (p->source == partner) {
+		block->half_offset[0] = p->req->pair_landing_offset;
+		block->half_offset[1] = p->req->partner_offset + p->half;
 	} else {
-		block->half_offset[0] = landing_offset;
-		block->half_offset[1] = landing_offset + half;
+		block->half_offset[0] = p->req->landing_offset;
+		block->half_offset[1] = p->req->landing_offset + p->half;
 	}
+}
+
+SparkStatus SparkWeightStreamRotateReq(
+	SparkWeightStream *stream,
+	const SparkWeightStreamRot *req,
+	SparkWeightStreamBlock *block)
+{
+	const SparkWeightStreamConfig *cfg = stream != 0 ? &stream->config : 0;
+	WsRotPlan p;
+	uint64_t start;
+	uint32_t polls = 0u;
+	SparkStatus st;
+	if (ws_rotate_args_valid(cfg, req, block) == 0u) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	st = ws_init_rotate_plan(stream, req, &p);
+	if (st != SPARK_STATUS_OK) {
+		return ws_mark_broken(stream, st);
+	}
+	start = SparkMonotonicNs();
+	block->ready_ns = 0u;
+	block->posted_ns = 0u;
+	while (ws_counts_pending(&p.call, p.expect_done, p.expect_got) != 0u) {
+		st = ws_step_rotate_loop(stream, &p, start, block);
+		if (st != SPARK_STATUS_OK) {
+			return ws_mark_broken(stream, st);
+		}
+		if ((++polls & 63u) == 0u &&
+			SparkMonotonicNs() - start > SPARK_WEIGHT_STREAM_TIMEOUT_NS) {
+			fprintf(stderr,
+				"weight_stream: rank %u rotation step %u (block of rank %u) stalled: "
+				"sent %u + %u done %u/%u + %u/%u got %u/%u + %u/%u ready 0x%x + 0x%x\n",
+				cfg->rank, req->step, p.source, p.sent[0], p.sent[1],
+				p.call.done[0], p.expect_done[0], p.call.done[1], p.expect_done[1],
+				p.call.got[0], p.expect_got[0], p.call.got[1], p.expect_got[1],
+				p.call.ready[0], p.call.ready[1]);
+			return ws_mark_broken(stream, SPARK_STATUS_IO_ERROR);
+		}
+	}
+	ws_finish_rotate_block(stream, &p, start, block);
 	return SPARK_STATUS_OK;
 }

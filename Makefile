@@ -77,7 +77,7 @@ DEVICE_RPATH_FLAGS := -Wl,-rpath,'$$ORIGIN/runtime_libs'
 endif
 DEVICE_FLAVOUR_LINK := -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS)
 NVRM_DEVICE_LINK := $(DEVICE_FLAVOUR_LINK)
-DEVICE_HEADERS := include/sparkpipe/spark_device.h include/sparkpipe/spark_skl2_bundle.h runtime/device/device_backend.h
+DEVICE_HEADERS := include/sparkpipe/spark_device.h include/sparkpipe/spark_skl2_bundle.h runtime/device/device_backend.h $(wildcard runtime/device/device_*.h)
 DEVICE_NVRM_INPUTS := $(DEVICE_NVRM_SOURCES) $(DEVICE_HEADERS) $(wildcard runtime/device/nvrm/*.h) $(NVRM_RELEASE_DEPENDENCIES)
 METAL_KERNEL_UNITS := inference/kernels/metal/norm.metal inference/kernels/metal/gemv.metal inference/kernels/metal/gemm.metal \
 	inference/kernels/metal/recurrent.metal inference/kernels/metal/attention.metal inference/kernels/metal/elementwise.metal \
@@ -375,12 +375,17 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weightd_attach \
     test_weightd_receipt \
     test_weightd_expert \
+    test_wave14_15_cr_rw \
+    test_prefix_cache_cr01_04 \
+    test_kv_snapshot_purge_cr10 \
     test_weightd_map \
+    test_weightd_spine_lazy \
     test_expert_working_set \
     test_weightd_mesh_mock \
     test_weight_stream_links \
     test_module_library \
     test_speculation_lookup_draft \
+    test_wave10a_surgical \
     test_weightd_pacer \
     test_speculation_frame \
     test_speculation_tree_frame \
@@ -405,7 +410,7 @@ TEST_NAMES += test_stage_kv_shared_prefix
 TEST_NAMES += test_device_contract test_device_instance test_device_shared_memory
 endif
 TEST_NAMES += test_device_serving_runner test_device_collective_tb5
-TEST_NAMES += test_skl2_bundle test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
+TEST_NAMES += test_skl2_bundle test_skl2_train_bridge test_device_nvrm test_nvrm_cubin test_nvrm_qmd test_nvrm_submit test_nvrm_open_order test_nvrm_register test_nvrm_gpu_front test_nvrm_wait test_nvrm_fault
 
 TEST_BINARIES := $(addprefix build/,$(TEST_NAMES))
 SHELL_TESTS := \
@@ -413,9 +418,11 @@ SHELL_TESTS := \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
 	tests/test_skl2_six_pillars_gate.py \
+	tests/test_skl2_order_reductions_cpu.py \
 	tests/test_tool_mediator_pillars.py tests/test_shadow_manager_tp4_t13.py \
 	tests/test_invariant_link_audit.py \
 	tests/test_dsv41_mediator_mcp.py \
+	tests/test_sparkpipe_mcp_sp01.py \
 	tests/test_dynamic_mcp_fleet_router.py \
 	tests/test_dsv41_tp4_rollout.py \
 	tests/test_http_server_backlog.py \
@@ -585,6 +592,7 @@ PYTHON_TESTS := \
 	tests/test_node_baseline_audit.py \
 	tests/test_hosted_dependency_audit.py \
 	tests/test_hosted_release_gate.py \
+	tests/test_audit_md12_13.py \
 	tests/test_hosted_image.py \
 	tests/test_dsv41_flash_geometry.py \
 	tests/test_dsv41_tap_paths.py \
@@ -605,6 +613,8 @@ PYTHON_TESTS := \
 	tests/test_model_swap_drain_quiet.py \
 	tests/test_model_swap_force.py \
 	tests/test_model_swap_deactivate.py \
+	tests/test_release_rt03_11_14.py \
+	tests/test_audit1_sp02_03_05_07.py \
 	tests/test_model_swap_token.py \
 	tests/test_swap_token_shell.py \
 	tests/test_chat_frontend_switch_now.py \
@@ -825,17 +835,20 @@ SKL2_COMPILER_DEPS := $(SKL2C_BIN) $(SKL2_ARCH_STAMP)
 $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
 
-build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_gemma4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h tools/sparkpipe_pack_gigachat4.h tools/sparkpipe_pack_hy4_flash.h tools/sparkpipe_pack_beam.h tools/sparkpipe_pack_keye_vl.h tools/sparkpipe_pack_ling.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h model-families/beam/include/sparkpipe/spark_beam_model.h model-families/keye_vl/include/sparkpipe/spark_keye_vl_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_arena.h tools/sparkpipe_pack_ernie55_ops.h tools/sparkpipe_pack_hy4_flash_ops.h tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_gemma4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h tools/sparkpipe_pack_gigachat4.h tools/sparkpipe_pack_hy4_flash.h tools/sparkpipe_pack_beam.h tools/sparkpipe_pack_keye_vl.h tools/sparkpipe_pack_ling.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h model-families/beam/include/sparkpipe/spark_beam_model.h model-families/keye_vl/include/sparkpipe/spark_keye_vl_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/mistral4/include -Imodel-families/ernie55/include -Imodel-families/gigachat4/include -Imodel-families/beam/include -Imodel-families/keye_vl/include $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
-build/sparkpipe_audit: tools/sparkpipe_audit.c | build
+build/sparkpipe_audit: tools/sparkpipe_audit.c $(wildcard tools/sparkpipe_audit_*.h) | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
 
-build/sparkpipe_cli: tools/sparkpipe_cli.c | build
+build/sparkpipe_cli: tools/sparkpipe_cli.c tools/sparkpipe_cli_http.h | build
 	$(CC) $(CFLAGS) tools/sparkpipe_cli.c -o $@
 
 build/sparkpipe_telemetryd: tools/sparkpipe_telemetryd.c | build
 	$(CC) $(CFLAGS) tools/sparkpipe_telemetryd.c -o $@
+
+build/test_skl2_train_bridge: tests/test_skl2_train_bridge.c skl2/train/spark_megatron_skl2_bridge.c skl2/train/spark_megatron_skl2_bridge.h | build
+	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/train tests/test_skl2_train_bridge.c skl2/train/spark_megatron_skl2_bridge.c -o $@
 
 build/test_skl2_bundle: tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c include/sparkpipe/spark_skl2_bundle.h runtime/device/nvrm/nvrm_bundle.h | build $(SKL2C_BIN)
 	$(CC) $(CFLAGS) -I. -Iinclude -Iruntime/device/nvrm tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c -o $@
@@ -1034,6 +1047,9 @@ build/test_gdn_reference: model-families/common/validation/spark_gdn_reference.c
 build/test_numerical_metrics: tests/test_numerical_metrics.c include/sparkpipe/spark_numerical_metrics.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< -lm -o $@
 
+build/test_prefix_cache_cr01_04: tests/test_prefix_cache_cr01_04.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
 build/test_kv_cache: tests/test_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
@@ -1043,7 +1059,7 @@ build/test_kv_state_retention: tests/test_kv_state_retention.c $(MODEL_COMMON_LI
 build/test_huge_pages: tests/test_huge_pages.c include/sparkpipe/spark_huge_pages.h | build
 	$(CC) $(CFLAGS) -Iinclude $< $(LDFLAGS) -o $@
 
-build/test_kv_snapshot: tests/test_kv_snapshot.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
+build/test_kv_snapshot build/test_kv_snapshot_purge_cr10: build/test_%: tests/test_%.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_k3_kv_cache: tests/test_k3_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
@@ -1091,10 +1107,10 @@ build/sparkpipe_release_manager: deployment/tools/sparkpipe_release_manager.c $(
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/sparkpipe_model_residentd: node/model_residentd.c node/node_cpu_capacity.h node/model_residentd_types.h node/model_residentd_slots.h node/model_residentd_init.h node/model_residentd_ipc.h node/model_residentd_io.h node/model_residentd_route_helpers.h node/weightd_spawn.c node/weightd_spawn.h runtime/model_resident_socket.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) node/model_residentd.c node/weightd_spawn.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) $(NVRM_DEVICE_LINK) -o $@
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) node/model_residentd.c node/node_cpu_capacity.h node/model_residentd_types.h node/model_residentd_slots.h node/model_residentd_init.h node/model_residentd_ipc.h node/model_residentd_io.h node/model_residentd_route_helpers.h node/weightd_spawn.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) $(NVRM_DEVICE_LINK) -o $@
 
 build/test_sparkpipe_model_residentd: node/model_residentd.c node/node_cpu_capacity.h node/model_residentd_types.h node/model_residentd_slots.h node/model_residentd_init.h node/model_residentd_ipc.h node/model_residentd_io.h node/model_residentd_route_helpers.h node/weightd_spawn.c node/weightd_spawn.h runtime/model_resident_socket.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) node/model_residentd.c node/weightd_spawn.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) node/model_residentd.c node/node_cpu_capacity.h node/model_residentd_types.h node/model_residentd_slots.h node/model_residentd_init.h node/model_residentd_ipc.h node/model_residentd_io.h node/model_residentd_route_helpers.h node/weightd_spawn.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/sparkpipe_model_batch: node/model_batch.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) node/model_batch.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -1106,7 +1122,7 @@ build/debug/sparkpipe_model_batch: node/model_batch.c runtime/model_batch_engine
 build/sparkpipe_registrar: tools/sparkpipe_registrar.c | build
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE tools/sparkpipe_registrar.c $(LDFLAGS) -o $@
 
-build/sparkpipe_model_api: node/model_api.c node/node_json_view.h node/model_api_types.h node/model_api_arena.h node/model_api_worker.h node/model_api_http_helpers.h node/model_api_tok_cache.h node/model_api_tools.h node/model_api_tool_sse.h node/model_api_comp_helpers.h node/model_api_cli_helpers.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_model_api: node/model_api.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_BUILD_COMMIT=\"$(SPARK_BUILD_COMMIT)\" -DSPARK_BUILD_BACKEND=\"$(SPARKPIPE_DEVICE)\" -DSPARK_BUILD_KERNEL_PROVIDER=\"$(SPARK_BUILD_KERNEL_PROVIDER)\" node/model_api.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
 
 $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA): ring/transport/rdma.c ring/transport/rdma_control.c include/sparkpipe/spark_hidden_transport.h include/sparkpipe/spark_hidden_transport_rdma_control.h include/sparkpipe/spark_weightd.h $(RUNTIME_LIBRARY) $(COMMON_LIBRARY) $(DEVICE_NVRM_LIBRARY) | build
@@ -1200,6 +1216,9 @@ build/test_model_resident_deployment: tests/test_model_resident_deployment.c $(R
 
 build/test_model_resident_ipc: tests/test_model_resident_ipc.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_model_resident_ipc.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_wave14_15_cr_rw: tests/test_wave14_15_cr_rw.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_wave14_15_cr_rw.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_model_resident_deadline: tests/test_model_resident_deadline.c node/model_residentd.c node/node_cpu_capacity.h node/model_residentd_types.h node/model_residentd_slots.h node/model_residentd_init.h node/model_residentd_ipc.h node/model_residentd_io.h node/model_residentd_route_helpers.h node/weightd_spawn.c node/weightd_spawn.h runtime/model_resident_socket.h $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) tests/test_model_resident_deadline.c node/weightd_spawn.c $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -2100,13 +2119,17 @@ build/test_hidden_transport_rdma_control: tests/test_hidden_transport_rdma_contr
 build/test_draft_bridge: tests/test_draft_bridge.c ring/transport/draft_bridge.c include/sparkpipe/spark_draft_bridge.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_draft_bridge.c ring/transport/draft_bridge.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
 
+build/test_wave10a_surgical: tests/test_wave10a_surgical.c ring/transport/draft_bridge.c ring/transport/pack_window.c include/sparkpipe/spark_draft_bridge.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_speculation_lookup_draft.h runtime/verify_ksplit_dispatch.h $(CORE_LIBRARY) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_wave10a_surgical.c ring/transport/draft_bridge.c ring/transport/pack_window.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
+
+build/obj/ring/transport/draft_server.o: ring/transport/draft_server_internal.h
 build/test_draft_server: tests/test_draft_server.c include/sparkpipe/spark_draft_server.h include/sparkpipe/spark_draft_bridge.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_draft_server.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
 
 build/test_tap_stream_reader: tests/test_tap_stream_reader.c include/sparkpipe/spark_tap_stream_reader.h include/sparkpipe/spark_tap_stream.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_tap_stream_reader.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/sparkpipe_draftd: node/draftd.c node/node_json_view.h node/draftd_lane.h include/sparkpipe/spark_draft_server.h include/sparkpipe/spark_tap_stream_reader.h $(CORE_LIBRARY) | build
+build/sparkpipe_draftd: node/draftd.c node/draftd_lane.h include/sparkpipe/spark_draft_server.h include/sparkpipe/spark_tap_stream_reader.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) node/draftd.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_row_layout_round_span: tests/test_row_layout_round_span.c include/sparkpipe/spark_row_layout.h $(CORE_LIBRARY) | build
@@ -2360,6 +2383,9 @@ build/test_expert_working_set: tests/test_expert_working_set.c $(RUNTIME_LIBRARY
 build/test_weightd_map: tests/test_weightd_map.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
+build/test_weightd_spine_lazy: tests/test_weightd_spine_lazy.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
+
 build/test_weightd_mesh_mock: tests/test_weightd_mesh_mock.c node/weightd_mesh.c node/node_cpu_capacity.h node/weightd_mesh_types.h node/weightd_mesh_slab.h node/weightd_mesh_sq.h node/weightd_mesh_wait.h node/weightd_mesh_wire.h node/weightd_mesh_init.h node/weightd_mesh_hybrid.h node/weightd_mesh_post.h tests/ibv_stub/verbs.c tests/cuda_stub/cuda_runtime_stub.c tests/ibv_stub/infiniband/verbs.h tests/ibv_stub/sys/mman.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) -Itests/ibv_stub -DSPARK_WEIGHTD_MESH_DIR=\"/tmp/spark-weightd-mesh-mock\" $(CFLAGS) tests/test_weightd_mesh_mock.c tests/ibv_stub/verbs.c tests/cuda_stub/cuda_runtime_stub.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
@@ -2479,5 +2505,5 @@ build/test_weightd_pacer: tests/test_weightd_pacer.c runtime/spark_weightd_pacer
 build/weightd_warm: tools/weightd_warm.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/test_model_api_tools: tests/test_model_api_tools.c node/node_json_view.h node/model_api_types.h node/model_api_arena.h node/model_api_worker.h node/model_api_http_helpers.h node/model_api_tok_cache.h node/model_api_tools.h node/model_api_tool_sse.h node/model_api_comp_helpers.h node/model_api_cli_helpers.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+build/test_model_api_tools: tests/test_model_api_tools.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_model_api_tools.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@

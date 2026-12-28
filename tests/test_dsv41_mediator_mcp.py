@@ -270,7 +270,15 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
             slices=slices,
             repo_root=REPO_ROOT,
             pool_router_url=f"http://127.0.0.1:{b_port}",
+            spine_hosts=(dmm.SpineMemcoreHost("quad5090-1", "127.0.0.1", memcore_port=b_port, shadow_mcp_port=b_port),),
         )
+        for bad_arg in (
+            {"query": "q", "probe_live": True, "token_file": "/etc/passwd"},
+            {"query": "q", "probe_live": True, "memcore_url_override": f"http://127.0.0.1:{b_port}"},
+            {"query": "q", "probe_live": True, "shadow_mcp_url_override": f"http://127.0.0.1:{b_port}"},
+        ):
+            with self.assertRaises(dmm.FleetPolicyError):
+                live_router.retrieve_memcore_cas(bad_arg)
         smcp.set_mediator_router(live_router)
         mcp_srv = smcp.create_mcp_http_server("127.0.0.1", 0)
         m_port = mcp_srv.server_address[1]
@@ -303,8 +311,6 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 "lens": "dev-d",
                 "query": "StageRunnerCreateCollective",
                 "probe_live": True,
-                "memcore_url_override": f"http://127.0.0.1:{b_port}",
-                "shadow_mcp_url_override": f"http://127.0.0.1:{b_port}",
             }),
         ]
 
@@ -353,7 +359,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 pass
 
             def do_GET(self) -> None:
-                raw = json.dumps({"object": "list", "data": [{"id": "deepseek-v4.1-flash", "resident": True}]}).encode("utf-8")
+                raw = json.dumps({"object": "list", "data": [{"id": "deepseek-v4.1-flash", "resident": True, "active_replicas": 4}]}).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
@@ -363,6 +369,13 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
             def do_POST(self) -> None:
                 ln = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(ln).decode("utf-8")) if ln > 0 else {}
+                if any("TRIGGER_SSE_ERR" in str(m.get("content")) for m in (body.get("messages") or [])):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b': sparkpipe-prefill\n\ndata: {"error":{"code":"upstream_error","message":"All deepseek-v4.1-flash replicas unreachable"}}\n\ndata: [DONE]\n\n')
+                    self.wfile.flush()
+                    return
                 if self.path == "/mcp":
                     if body.get("id") is None:
                         self.send_response(202)
@@ -428,6 +441,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 smcp._OMNI_CLIENT = None
 
                 ext_repo = tpath / "valis_ext"
+                smcp.os.environ["SPARKPIPE_MCP_WORKSPACE_ROOT"] = str(ext_repo)
                 (ext_repo / "df" / "programs").mkdir(parents=True)
                 for idx in range(24):
                     (ext_repo / "df" / "programs" / f"contract_{idx}.c").write_text(
@@ -473,9 +487,35 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 self.assertIn("c_003", out)
                 sids = {b.get("session_id") for b in seen_bodies}
                 self.assertEqual(len(sids), 25)
+                self.assertTrue(all(b.get("sparkpipe") == {"fleet": "all"} for b in seen_bodies))
                 self.assertTrue(all(h.get("x-sparkpipe-tenant-id") == "ext-cem" for h in seen_headers))
 
+                # Auto-concurrency detects active_replicas=4 when max_concurrency is omitted
+                smcp._MODELS_CACHE.clear()
+                auto_out = smcp.run_fanout({
+                    "tasks": tasks[:8],
+                    "endpoint": "dsv41_mock",
+                    "model": "deepseek-v4.1-flash",
+                    "summary_only": True,
+                    "skip_clean": True,
+                })
+                self.assertIn("concurrency=4", auto_out)
+
+                # Router mid-stream SSE data: {"error": ...} is never swallowed as empty 200 OK
+                err_out = smcp.run_ask({"endpoint": "dsv41_mock", "model": "deepseek-v4.1-flash", "prompt": "TRIGGER_SSE_ERR"})
+                self.assertIn("SparkPipe error [502 upstream_error]", err_out)
+
                 bridge = sob.OmniBridgeClient(urls=[f"http://127.0.0.1:{port}/mcp"], token="tok1", db_path=tpath / "mc.db")
+                b_out = bridge.batch_store.batch_check_and_upsert({
+                    "scope": "valis-test",
+                    "repo_sha": "6c3688e909de5496f979e3ad04643f275994fb00",
+                    "upsert_completed": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
+                    "upsert_dead_ends": [{"signature": "fp_apimeter", "file_path": "df/programs/APIMETER.c", "reason": "row 0 is customer"}],
+                    "check_files": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
+                })
+                self.assertEqual(b_out["upserted"]["files"], 1)
+                self.assertEqual(b_out["upserted"]["dead_ends"], 1)
+                self.assertEqual(b_out["coverage"]["checked_already_covered"], 1)
                 self.assertIsNone(bridge.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
                 tl = bridge.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
                 tnames = {t["name"] for t in tl["result"]["tools"]}
@@ -491,6 +531,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 self.assertEqual(parsed_off["args"]["payload_text"], "hello")
                 self.assertEqual(bridge.session_id, "omni-sess-99")
         finally:
+            smcp.os.environ.pop("SPARKPIPE_MCP_WORKSPACE_ROOT", None)
             smcp.STATE_DIR, smcp.CONFIG_PATH, smcp.KEYS_DIR, smcp.SESSIONS_DIR = old_state, old_cfg, old_keys, old_sess
             smcp._OMNI_CLIENT = None
             srv.shutdown()

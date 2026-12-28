@@ -143,8 +143,8 @@ static void wm_status_fill_counters(SparkWeightdIpcMeshStatusResult *result)
     result->counters[4] = weightd_mesh.stat_rewires;
     result->counters[5] = weightd_mesh.stat_unready;
     result->counters[6] = weightd_mesh.stat_repairs;
-    result->counters[7] = weightd_mesh.send_ok;
-    result->counters[8] = weightd_mesh.send_err;
+    result->counters[7] = __atomic_load_n(&weightd_mesh.send_ok, __ATOMIC_RELAXED);
+    result->counters[8] = __atomic_load_n(&weightd_mesh.send_err, __ATOMIC_RELAXED);
     result->counters[9] = weightd_mesh.stat_peer_resets;
     result->counters[10] = weightd_mesh.stat_peer_reset_bits;
     result->counters[11] = weightd_mesh.stat_lane_resets;
@@ -234,7 +234,7 @@ static void wm_check_local_artifacts(void)
     SparkWeightdMeshRecord existing;
     int32_t artifact_fd = -1;
     uint32_t stale = 1u;
-    weightd_mesh.artifact_check_ns = wm_realtime_ns();
+    __atomic_store_n(&weightd_mesh.artifact_check_ns, wm_realtime_ns(), __ATOMIC_RELAXED);
     if (wm_ready_marker_current() == 0u)
         wm_ready_marker_write();
     if (wm_format_record_path(artifact_path, sizeof(artifact_path), weightd_mesh.local_rank)) {
@@ -261,26 +261,41 @@ static void wm_check_local_artifacts(void)
 
 void SparkWeightdMeshPoll(void)
 {
-    if (weightd_mesh.mesh_active == 0u)
+    uint64_t now_rt;
+    uint64_t prev_rec;
+    uint64_t prev_art;
+    uint64_t cur_ok;
+    uint64_t prev_log;
+    if (__atomic_load_n(&weightd_mesh.mesh_active, __ATOMIC_ACQUIRE) == 0u)
         return;
-    if (weightd_mesh.mesh_ready == 0u) {
+    now_rt = wm_realtime_ns();
+    prev_rec = __atomic_load_n(&weightd_mesh.record_check_ns, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&weightd_mesh.mesh_ready, __ATOMIC_ACQUIRE) == 0u) {
         wm_try_wire();
-    } else if (wm_realtime_ns() - weightd_mesh.record_check_ns >= UINT64_C(1000000000)) {
-        weightd_mesh.record_check_ns = wm_realtime_ns();
+    } else if (now_rt - prev_rec >= UINT64_C(1000000000) &&
+        __atomic_compare_exchange_n(&weightd_mesh.record_check_ns, &prev_rec,
+            now_rt, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
         wm_try_wire();
     }
-    if (weightd_mesh.mesh_ready == 0u)
+    if (__atomic_load_n(&weightd_mesh.mesh_ready, __ATOMIC_ACQUIRE) == 0u)
         return;
-    if (wm_realtime_ns() - weightd_mesh.artifact_check_ns >= UINT64_C(1000000000))
+    now_rt = wm_realtime_ns();
+    prev_art = __atomic_load_n(&weightd_mesh.artifact_check_ns, __ATOMIC_RELAXED);
+    if (now_rt - prev_art >= UINT64_C(1000000000) &&
+        __atomic_compare_exchange_n(&weightd_mesh.artifact_check_ns, &prev_art,
+            now_rt, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
         wm_check_local_artifacts();
     if (__atomic_load_n(&SparkWeightdMeshDoorbellRunning, __ATOMIC_ACQUIRE) == 0u ||
         __atomic_load_n(&weightd_mesh.activity_owners, __ATOMIC_RELAXED) == 0u)
         wm_drain_cq();
     wm_repair_and_report();
-    if (weightd_mesh.send_ok - weightd_mesh.send_logged >= UINT64_C(2048)) {
-        weightd_mesh.send_logged = weightd_mesh.send_ok;
+    cur_ok = __atomic_load_n(&weightd_mesh.send_ok, __ATOMIC_RELAXED);
+    prev_log = __atomic_load_n(&weightd_mesh.send_logged, __ATOMIC_RELAXED);
+    if (cur_ok - prev_log >= UINT64_C(2048) &&
+        __atomic_compare_exchange_n(&weightd_mesh.send_logged, &prev_log,
+            cur_ok, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
         fprintf(stderr, "WD-MESH-CQ ok=%" PRIu64 " err=%" PRIu64 "\n",
-            weightd_mesh.send_ok, weightd_mesh.send_err);
+            cur_ok, __atomic_load_n(&weightd_mesh.send_err, __ATOMIC_RELAXED));
     }
 }
 

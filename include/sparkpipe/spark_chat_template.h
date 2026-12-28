@@ -19,16 +19,37 @@ typedef enum SparkChatTemplateOutcome {
 	SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY = 6
 } SparkChatTemplateOutcome;
 
-SparkChatTemplateOutcome SparkChatTemplateRender(const SparkModelResidentChatTemplate *chat_template,
-	const SparkJsonDocument *document, int32_t root, bool thinking, char **text, uint32_t *text_bytes);
-SparkChatTemplateOutcome SparkChatTemplateRenderWithSuffix(const SparkModelResidentChatTemplate *chat_template,
-	const SparkJsonDocument *document, int32_t root, bool thinking, char **text,
-	uint32_t *text_bytes, uint32_t *suffix_offset);
-const char *SparkChatTemplateOutcomeCode(SparkChatTemplateOutcome outcome);
-const char *SparkChatTemplateOutcomeMessage(SparkChatTemplateOutcome outcome);
-SparkStatus SparkChatTemplateResolveStops(const SparkModelResidentChatTemplate *chat_template,
-	const SparkTokenizerSpecialToken *special_tokens, uint32_t special_token_count,
-	uint32_t *stop_ids, uint32_t *stop_count, const char **unresolved_marker);
+typedef struct SparkChatRenderReq {
+	const SparkModelResidentChatTemplate *chat_template;
+	const SparkJsonDocument *document;
+	int32_t root;
+	bool thinking;
+	char **text;
+	uint32_t *text_bytes, *suffix_offset;
+	char *arena_buffer;
+	uint32_t arena_capacity;
+} SparkChatRenderReq;
+
+typedef struct SparkChatStopsReq {
+	const SparkModelResidentChatTemplate *chat_template;
+	const SparkTokenizerSpecialToken *special_tokens;
+	uint32_t special_token_count, *stop_ids, *stop_count;
+	const char **unresolved_marker;
+} SparkChatStopsReq;
+
+SparkChatTemplateOutcome SparkChatRenderEx(const SparkChatRenderReq *);
+const char *SparkChatTemplateOutcomeCode(SparkChatTemplateOutcome);
+const char *SparkChatTemplateOutcomeMessage(SparkChatTemplateOutcome);
+SparkStatus SparkChatResolveStops(const SparkChatStopsReq *);
+
+#define SparkChatTemplateRenderInArena(t, d, r, k, b, c, n, s) \
+	SparkChatRenderEx(&(SparkChatRenderReq){(t), (d), (r), (k), 0, (n), (s), (b), (c)})
+#define SparkChatTemplateRenderWithSuffix(t, d, r, k, x, n, s) \
+	SparkChatRenderEx(&(SparkChatRenderReq){(t), (d), (r), (k), (x), (n), (s), 0, 0u})
+#define SparkChatTemplateRender(t, d, r, k, x, n) \
+	SparkChatRenderEx(&(SparkChatRenderReq){(t), (d), (r), (k), (x), (n), 0, 0, 0u})
+#define SparkChatTemplateResolveStops(t, p, c, i, n, u) \
+	SparkChatResolveStops(&(SparkChatStopsReq){(t), (p), (c), (i), (n), (u)})
 
 #ifdef __cplusplus
 }

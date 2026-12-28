@@ -71,6 +71,128 @@ static char *SparkTestReadFile(const char *path)
     return text;
 }
 
+
+static void SparkTestVerifyLaneFatalSnapshotWhitelist(const char *library_root, const char *counter_path)
+{
+    const char *work_dir = "build/test_driver_lane_fatal";
+    const char *mod_src_path = "build/test_driver_lane_fatal/lane_fatal_mod.c";
+    const char *mod_obj_path = "build/test_driver_lane_fatal/lane_fatal_mod.o";
+    const char *desc_path = "build/test_driver_lane_fatal/lane_fatal_model.json";
+    const char *out_dir = "build/test_driver_lane_fatal/driver_out";
+    FILE *fp;
+    SparkModulePublishRequest pub_req;
+    SparkModulePublishReport pub_rep;
+    const char *val_args[1];
+    SparkDriverCompileRequest comp_req;
+    SparkDriverCompileReport comp_rep;
+    SparkLoadedModelDriver loaded;
+    SparkModelDriverCreateRequest create_req;
+    SparkModelDriverRuntimeSnapshot snap;
+    void *inst = 0;
+    char err[1024];
+
+    assert(system("rm -rf build/test_driver_lane_fatal && mkdir -p build/test_driver_lane_fatal") == 0);
+    fp = fopen(mod_src_path, "wb");
+    assert(fp != 0);
+    fputs(
+        "#include <string.h>\n"
+        "#include \"sparkpipe/spark_model_driver.h\"\n"
+        "#include \"sparkpipe/spark_module_abi.h\"\n"
+        "SparkStatus SparkTestLaneFatalExecute(void *state, SparkModelDriverFrame *frame)\n"
+        "{ (void)state; (void)frame; return SPARK_STATUS_OK; }\n"
+        "SparkStatus SparkTestLaneFatalSnapshot(void *state, uint32_t program_id, SparkModelDriverRuntimeSnapshot *s)\n"
+        "{\n"
+        "    (void)state;\n"
+        "    memset(s, 0, sizeof(*s));\n"
+        "    s->descriptor_bytes = sizeof(*s);\n"
+        "    s->program_id = program_id;\n"
+        "    s->degraded_flags = (program_id == 1u)\n"
+        "        ? (SPARK_MODEL_DRIVER_DEGRADED_EAGER_PATH | SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL)\n"
+        "        : 0x00000004u;\n"
+        "    return SPARK_STATUS_OK;\n"
+        "}\n",
+        fp);
+    assert(fclose(fp) == 0);
+    assert(system("cc -std=c11 -O2 -fPIC -Iinclude -c build/test_driver_lane_fatal/lane_fatal_mod.c "
+                  "-o build/test_driver_lane_fatal/lane_fatal_mod.o") == 0);
+
+    memset(&pub_req, 0, sizeof(pub_req));
+    val_args[0] = counter_path;
+    pub_req.library_root = library_root;
+    pub_req.module_id = "spark.test.lane_fatal.v1";
+    pub_req.target = "host.cpu";
+    pub_req.module_abi_version = SPARK_FIRMWARE_MODULE_ABI_VERSION;
+    pub_req.link_unit_path = mod_obj_path;
+    pub_req.validation_recipe = "test.module.validator.v1";
+    pub_req.initialize_symbol = "";
+    pub_req.execute_symbol = "SparkTestLaneFatalExecute";
+    pub_req.snapshot_symbol = "SparkTestLaneFatalSnapshot";
+    pub_req.destroy_symbol = "";
+    pub_req.validator_path = "build/test_module_validator";
+    pub_req.validator_arguments = val_args;
+    pub_req.validator_argument_count = 1u;
+    assert(SparkPublishValidatedModule(&pub_req, &pub_rep, err, sizeof(err)) == SPARK_STATUS_OK);
+
+    fp = fopen(desc_path, "wb");
+    assert(fp != 0);
+    fputs(
+        "{\n"
+        "  \"schema_version\": 1,\n"
+        "  \"model\": { \"id\": \"sparkpipe.test.lane_fatal\", \"revision\": \"1\" },\n"
+        "  \"stages\": [\n"
+        "    {\n"
+        "      \"name\": \"s0\",\n"
+        "      \"target\": \"host.cpu\",\n"
+        "      \"programs\": [\n"
+        "        {\n"
+        "          \"name\": \"ok_prog\",\n"
+        "          \"id\": 1,\n"
+        "          \"max_inflight\": 1,\n"
+        "          \"completion\": \"submit_return\",\n"
+        "          \"operations\": [{ \"name\": \"op0\", \"module\": \"spark.test.lane_fatal.v1\", \"configuration\": {} }]\n"
+        "        },\n"
+        "        {\n"
+        "          \"name\": \"bad_prog\",\n"
+        "          \"id\": 2,\n"
+        "          \"max_inflight\": 1,\n"
+        "          \"completion\": \"submit_return\",\n"
+        "          \"operations\": [{ \"name\": \"op1\", \"module\": \"spark.test.lane_fatal.v1\", \"configuration\": {} }]\n"
+        "        }\n"
+        "      ]\n"
+        "    }\n"
+        "  ]\n"
+        "}\n",
+        fp);
+    assert(fclose(fp) == 0);
+
+    memset(&comp_req, 0, sizeof(comp_req));
+    comp_req.model_description_path = desc_path;
+    comp_req.stage_name = "s0";
+    comp_req.module_library_root = library_root;
+    comp_req.output_directory = out_dir;
+    comp_req.compiler_path = "cc";
+    comp_req.sparkpipe_include_directory = "include";
+    assert(SparkCompileModelDriver(&comp_req, &comp_rep, err, sizeof(err)) == SPARK_STATUS_OK);
+
+    SparkLoadedModelDriverReset(&loaded);
+    assert(SparkLoadModelDriver(comp_rep.driver_path, "host.cpu", &loaded, err, sizeof(err)) == SPARK_STATUS_OK);
+    SparkModelDriverInitializeCreateRequest(&create_req);
+    create_req.node_id = "cpu0";
+    create_req.node_target = "host.cpu";
+    assert(loaded.interface->create(&create_req, &inst) == SPARK_STATUS_OK);
+
+    memset(&snap, 0, sizeof(snap));
+    assert(loaded.interface->snapshot(inst, 1u, &snap) == SPARK_STATUS_OK);
+    assert(snap.degraded_flags == (SPARK_MODEL_DRIVER_DEGRADED_EAGER_PATH | SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL));
+
+    memset(&snap, 0, sizeof(snap));
+    assert(loaded.interface->snapshot(inst, 2u, &snap) == SPARK_STATUS_ABI_MISMATCH);
+
+    loaded.interface->destroy(inst);
+    SparkUnloadModelDriver(&loaded);
+    (void)work_dir;
+}
+
 int main(void)
 {
     static const char LibraryRoot[] = "build/test_driver_library";
@@ -382,5 +504,6 @@ int main(void)
     assert(SparkCompileModelDriver(&invalid_request, &second_compile_report, error_buffer, sizeof(error_buffer)) == SPARK_STATUS_INVALID_ARGUMENT);
     assert(strstr(error_buffer, "arguments are missing") != 0);
     assert(access("build/test_driver_invalid", F_OK) != 0);
+    SparkTestVerifyLaneFatalSnapshotWhitelist(LibraryRoot, CounterPath);
     return 0;
 }

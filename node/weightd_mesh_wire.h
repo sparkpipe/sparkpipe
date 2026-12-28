@@ -326,7 +326,7 @@ static void wm_wire_ready_locked(uint32_t wired)
             weightd_mesh.ready_since_ns = 0u;
             wm_changed();
         }
-        weightd_mesh.mesh_ready = 0u;
+        __atomic_store_n(&weightd_mesh.mesh_ready, 0u, __ATOMIC_RELEASE);
         return;
     }
     if (weightd_mesh.mesh_ready == 0u) {
@@ -334,9 +334,9 @@ static void wm_wire_ready_locked(uint32_t wired)
         wm_changed();
     }
     wm_phase("wired");
-    weightd_mesh.mesh_ready = 1u;
+    __atomic_store_n(&weightd_mesh.mesh_ready, 1u, __ATOMIC_RELEASE);
     wm_wake();
-    weightd_mesh.send_err_window = UINT64_C(0);
+    __atomic_store_n(&weightd_mesh.send_err_window, UINT64_C(0), __ATOMIC_RELAXED);
     weightd_mesh.degraded_logged = 0u;
     weightd_mesh.quiesce_until_ns = UINT64_C(0);
     printf("weightd-mesh: ready rank=%u peers=%u rkey=%u\n",

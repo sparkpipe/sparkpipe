@@ -570,7 +570,7 @@ static SparkStatus wm_init_mesh(const WmInitPrimary *p, const WmInitPair *pair)
     wm_phase("published");
     weightd_mesh.mesh_generation = 1u;
     __atomic_store_n(&SparkWeightdMeshDoorbellStop, 0u, __ATOMIC_RELEASE);
-    weightd_mesh.mesh_active = 1u;
+    __atomic_store_n(&weightd_mesh.mesh_active, 1u, __ATOMIC_RELEASE);
     return SPARK_STATUS_BUSY;
 }
 

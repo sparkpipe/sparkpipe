@@ -111,6 +111,7 @@ FAST_TESTS = (
     "tests/test_clone_dry.py",
     "tests/test_neon_git_mediator_mcp.py",
     "tests/test_sparkpipe_mcp_sp01.py",
+    "tests/test_audit1_sp02_03_05_07.py",
     "tests/test_layering.py",
     "tests/test_c_safety_style.py",
     "tests/test_complexity_ceiling.py",

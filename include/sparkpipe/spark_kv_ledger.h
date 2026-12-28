@@ -52,16 +52,21 @@ typedef struct SparkKvLedger {
 
 typedef struct SparkKvLedgerUsage {
 	uint64_t quota_bytes;
+	uint32_t snapshot_slots;
+	uint32_t backing_slots;
 	uint64_t used_bytes;
 	uint64_t snapshot_bytes;
 	uint64_t backing_bytes;
-	uint32_t snapshot_slots;
-	uint32_t backing_slots;
 } SparkKvLedgerUsage;
 
 typedef struct SparkKvLedgerVictim {
 	uint32_t slot;
 	uint32_t live;
+	uint32_t pid;
+	uint32_t reserved_pad;
+	uint64_t pid_start;
+	uint64_t dir_dev;
+	uint64_t dir_ino;
 	uint64_t shortfall_bytes;
 	uint64_t oldest_used_seconds;
 	char directory[SPARK_KV_LEDGER_DIRECTORY_BYTES];

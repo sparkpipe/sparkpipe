@@ -1,167 +1,200 @@
 #include "sparkpipe/spark_orchestrator.h"
+#include "sparkpipe/spark_admission.h"
 #include "sparkpipe/spark_error_site.h"
+#include "sparkpipe/spark_model_description.h"
+#include "sparkpipe/spark_model_driver_support.h"
 
+#include <sched.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "spark_filesystem.h"
-#include "sparkpipe/spark_model_driver_support.h"
 
-typedef struct SparkOrchestratorNode {
+typedef struct OrchNode {
     bool active;
     char node_id[SPARK_ORCHESTRATOR_NAME_BYTES];
     char target[SPARK_ORCHESTRATOR_TARGET_BYTES];
     void *node_context;
-} SparkOrchestratorNode;
+} OrchNode;
 
-typedef struct SparkOrchestratorDriverCompletionContext {
+typedef struct OrchCompCtx {
     struct SparkOrchestrator *orchestrator;
     SparkOrchestratorDriverHandle driver_handle;
-} SparkOrchestratorDriverCompletionContext;
+} OrchCompCtx;
 
-typedef struct SparkOrchestratorDriver {
+typedef struct OrchDriver {
     bool active;
     SparkOrchestratorNodeHandle node_handle;
     SparkLoadedModelDriver loaded_driver;
     void *driver_instance;
     atomic_uint_fast64_t outstanding;
-    atomic_uint_fast64_t *program_outstanding;
-    SparkOrchestratorDriverCompletionContext completion_context;
-} SparkOrchestratorDriver;
+    atomic_uint_fast64_t in_cb;
+    atomic_uint_fast64_t program_outstanding[
+        SPARK_MODEL_DESCRIPTION_MAX_PROGRAMS_PER_STAGE];
+    OrchCompCtx completion_context;
+} OrchDriver;
 
-typedef struct SparkOrchestratorRouteEndpoint {
+typedef struct OrchEndpoint {
     SparkOrchestratorDriverHandle driver_handle;
     uint32_t program_index;
     const SparkModelDriverProgramDescriptor *program;
-} SparkOrchestratorRouteEndpoint;
+} OrchEndpoint;
 
-typedef struct SparkOrchestratorRoute {
+typedef struct OrchRoute {
     bool active;
     char model_id[SPARK_ORCHESTRATOR_NAME_BYTES];
     char model_revision[SPARK_ORCHESTRATOR_NAME_BYTES];
     char stage_name[SPARK_ORCHESTRATOR_NAME_BYTES];
     char program_name[SPARK_ORCHESTRATOR_NAME_BYTES];
-    uint32_t first_endpoint;
-    uint32_t endpoint_count;
+    uint32_t first_endpoint, endpoint_count;
     atomic_uint_fast32_t next_endpoint;
-} SparkOrchestratorRoute;
+} OrchRoute;
 
 struct SparkOrchestrator {
     SparkOrchestratorConfiguration configuration;
-    SparkOrchestratorNode *nodes;
-    SparkOrchestratorDriver *drivers;
-    SparkOrchestratorRoute *routes;
-    SparkOrchestratorRouteEndpoint *route_endpoints;
-    uint32_t node_count;
-    uint32_t driver_count;
-    uint32_t route_count;
-    uint32_t route_endpoint_count;
+    OrchNode *nodes;
+    OrchDriver *drivers;
+    OrchRoute *routes;
+    OrchEndpoint *route_endpoints;
+    uint32_t node_count, driver_count, route_count, route_endpoint_count;
+    atomic_uint_fast32_t closing;
 };
 
-static void SparkOrchestratorDecrementIfNonzero(atomic_uint_fast64_t *counter)
+static uint64_t slab_span(uint64_t count, size_t elem)
 {
-    uint_fast64_t current_value;
+    return (count * elem + 63u) & ~63ULL;
+}
 
-    current_value = atomic_load_explicit(counter, memory_order_relaxed);
-    while (current_value != 0u && !atomic_compare_exchange_weak_explicit(counter, &current_value,
-               current_value - 1u, memory_order_release, memory_order_relaxed)) {
+static SparkStatus orchestrator_slab_create(
+    const SparkOrchestratorConfiguration *cfg,
+    SparkOrchestrator **out)
+{
+    uint64_t o0 = slab_span(1u, sizeof(SparkOrchestrator));
+    uint64_t o1 = o0 + slab_span(cfg->node_capacity, sizeof(OrchNode));
+    uint64_t o2 = o1 + slab_span(cfg->driver_capacity, sizeof(OrchDriver));
+    uint64_t o3 = o2 + slab_span(cfg->route_capacity, sizeof(OrchRoute));
+    uint64_t total = o3 + slab_span(cfg->route_endpoint_capacity, sizeof(OrchEndpoint));
+    uint8_t *base;
+    SparkOrchestrator *orch;
+    if (total > SIZE_MAX) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    base = calloc(1u, (size_t)total);
+    if (!base) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    orch = (SparkOrchestrator *)base;
+    orch->nodes = (OrchNode *)(base + o0);
+    orch->drivers = (OrchDriver *)(base + o1);
+    orch->routes = (OrchRoute *)(base + o2);
+    orch->route_endpoints = (OrchEndpoint *)(base + o3);
+    orch->configuration = *cfg;
+    atomic_init(&orch->closing, 0u);
+    *out = orch;
+    return SPARK_STATUS_OK;
+}
+
+static void orchestrator_slab_destroy(SparkOrchestrator *orchestrator)
+{
+    free(orchestrator);
+}
+
+static void decrement_if_nonzero(atomic_uint_fast64_t *counter)
+{
+    uint_fast64_t cur = atomic_load_explicit(counter, memory_order_relaxed);
+    while (cur && !atomic_compare_exchange_weak_explicit(
+               counter, &cur, cur - 1u, memory_order_seq_cst, memory_order_relaxed)) {
     }
 }
 
-static void SparkOrchestratorDriverCompletion(void *completion_context, const SparkModelDriverCompletion *completion)
+static void release_inflight(OrchDriver *drv, uint32_t prog_idx)
 {
-    SparkOrchestratorDriverCompletionContext *driver_completion_context;
-    SparkOrchestrator *orchestrator;
-    SparkOrchestratorDriver *driver;
-    const SparkModelDriverDescriptor *descriptor;
-    uint32_t program_index;
+    decrement_if_nonzero(&drv->program_outstanding[prog_idx]);
+    decrement_if_nonzero(&drv->outstanding);
+}
 
-    driver_completion_context = (SparkOrchestratorDriverCompletionContext *)completion_context;
-    if (driver_completion_context == 0 || completion == 0) return;
-    orchestrator = driver_completion_context->orchestrator;
-    if (orchestrator == 0 || driver_completion_context->driver_handle >= orchestrator->driver_count) return;
-    driver = &orchestrator->drivers[driver_completion_context->driver_handle];
-    descriptor = driver->loaded_driver.interface->descriptor;
-    for (program_index = 0u; program_index < descriptor->program_count; ++program_index) {
-        if (descriptor->programs[program_index].program_id == completion->program_id) {
-            SparkOrchestratorDecrementIfNonzero(&driver->program_outstanding[program_index]);
-            SparkOrchestratorDecrementIfNonzero(&driver->outstanding);
+static void driver_completion_cb(
+    void *completion_context,
+    const SparkModelDriverCompletion *completion)
+{
+    OrchCompCtx *ctx = completion_context;
+    SparkOrchestrator *orch;
+    OrchDriver *drv;
+    const SparkModelDriverDescriptor *desc;
+    SparkModelDriverCompletionFunction fn;
+    void *fn_ctx;
+
+    if (!ctx || !completion) return;
+    orch = ctx->orchestrator;
+    if (!orch || ctx->driver_handle >= orch->driver_count) return;
+    drv = &orch->drivers[ctx->driver_handle];
+    atomic_fetch_add_explicit(&drv->in_cb, 1u, memory_order_seq_cst);
+    desc = drv->loaded_driver.interface->descriptor;
+    fn = orch->configuration.completion_function;
+    fn_ctx = orch->configuration.completion_context;
+    for (uint32_t idx = 0u; idx < desc->program_count; ++idx) {
+        if (desc->programs[idx].program_id == completion->program_id) {
+            release_inflight(drv, idx);
             break;
         }
     }
-    if (orchestrator->configuration.completion_function != 0)
-        orchestrator->configuration.completion_function(orchestrator->configuration.completion_context, completion);
+    if (fn)
+        fn(fn_ctx, completion);
+    atomic_fetch_sub_explicit(&drv->in_cb, 1u, memory_order_seq_cst);
 }
 
-SparkStatus SparkCreateOrchestrator(const SparkOrchestratorConfiguration *configuration, SparkOrchestrator **orchestrator)
+SparkStatus SparkCreateOrchestrator(
+    const SparkOrchestratorConfiguration *cfg,
+    SparkOrchestrator **orchestrator)
 {
-    SparkOrchestrator *created_orchestrator;
-
-    if (configuration == 0 || orchestrator == 0 || configuration->node_capacity == 0u ||
-        configuration->driver_capacity == 0u || configuration->route_capacity == 0u ||
-        configuration->route_endpoint_capacity == 0u) {
+    if (!orchestrator || !cfg || !cfg->node_capacity || !cfg->driver_capacity)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (!cfg->route_capacity || !cfg->route_endpoint_capacity)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *orchestrator = 0;
-    created_orchestrator = (SparkOrchestrator *)calloc(1u, sizeof(*created_orchestrator));
-    if (created_orchestrator == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    created_orchestrator->nodes = (SparkOrchestratorNode *)calloc(configuration->node_capacity, sizeof(*created_orchestrator->nodes));
-    created_orchestrator->drivers = (SparkOrchestratorDriver *)calloc(configuration->driver_capacity, sizeof(*created_orchestrator->drivers));
-    created_orchestrator->routes = (SparkOrchestratorRoute *)calloc(configuration->route_capacity, sizeof(*created_orchestrator->routes));
-    created_orchestrator->route_endpoints = (SparkOrchestratorRouteEndpoint *)calloc(configuration->route_endpoint_capacity, sizeof(*created_orchestrator->route_endpoints));
-    if (created_orchestrator->nodes == 0 || created_orchestrator->drivers == 0 ||
-        created_orchestrator->routes == 0 || created_orchestrator->route_endpoints == 0) {
-        SparkDestroyOrchestrator(created_orchestrator);
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    }
-    created_orchestrator->configuration = *configuration;
-    *orchestrator = created_orchestrator;
-    return SPARK_STATUS_OK;
+    return orchestrator_slab_create(cfg, orchestrator);
 }
 
 void SparkDestroyOrchestrator(SparkOrchestrator *orchestrator)
 {
-    uint32_t driver_index;
-
-    if (orchestrator == 0) return;
-    for (driver_index = orchestrator->driver_count; driver_index != 0u; --driver_index) {
-        SparkOrchestratorDriver *driver;
-
-        driver = &orchestrator->drivers[driver_index - 1u];
-        if (driver->active && driver->loaded_driver.interface != 0) {
-            driver->loaded_driver.interface->destroy(driver->driver_instance);
-            driver->driver_instance = 0;
-            free(driver->program_outstanding);
-            driver->program_outstanding = 0;
-            SparkUnloadModelDriver(&driver->loaded_driver);
-            driver->active = false;
+    if (!orchestrator) return;
+    atomic_store_explicit(&orchestrator->closing, 1u, memory_order_seq_cst);
+    for (uint32_t idx = orchestrator->driver_count; idx; --idx) {
+        OrchDriver *drv = &orchestrator->drivers[idx - 1u];
+        if (drv->active && drv->loaded_driver.interface) {
+            while (atomic_load_explicit(&drv->outstanding, memory_order_seq_cst) ||
+                   atomic_load_explicit(&drv->in_cb, memory_order_seq_cst)) {
+                sched_yield();
+            }
+            drv->loaded_driver.interface->destroy(drv->driver_instance);
+            drv->driver_instance = 0;
+            SparkUnloadModelDriver(&drv->loaded_driver);
+            drv->active = false;
         }
     }
-    free(orchestrator->route_endpoints);
-    free(orchestrator->routes);
-    free(orchestrator->drivers);
-    free(orchestrator->nodes);
-    free(orchestrator);
+    orchestrator_slab_destroy(orchestrator);
 }
 
-SparkStatus SparkOrchestratorAddNode(SparkOrchestrator *orchestrator, const char *node_id, const char *target,
-    void *node_context, SparkOrchestratorNodeHandle *node_handle)
+static bool non_empty_str(const char *s)
 {
-    uint32_t node_index;
-    SparkOrchestratorNode *node;
+    return s && s[0];
+}
+
+SparkStatus SparkOrchestratorAddNode(
+    SparkOrchestrator *orchestrator,
+    const char *node_id,
+    const char *target,
+    void *node_context,
+    SparkOrchestratorNodeHandle *node_handle)
+{
+    OrchNode *node;
     SparkStatus status;
 
-    if (orchestrator == 0 || node_id == 0 || target == 0 || node_handle == 0 || node_id[0] == '\0' || target[0] == '\0')
+    if (!orchestrator || !node_handle || !non_empty_str(node_id) || !non_empty_str(target))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (orchestrator->route_count != 0u) SPARK_FAIL(SPARK_STATUS_BUSY);
+    if (orchestrator->route_count) SPARK_FAIL(SPARK_STATUS_BUSY);
     if (orchestrator->node_count >= orchestrator->configuration.node_capacity)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    for (node_index = 0u; node_index < orchestrator->node_count; ++node_index) {
-        if (strcmp(orchestrator->nodes[node_index].node_id, node_id) == 0)
-            SPARK_FAIL(SPARK_STATUS_DUPLICATE);
-    }
-
+    for (uint32_t idx = 0u; idx < orchestrator->node_count; ++idx)
+        if (!strcmp(orchestrator->nodes[idx].node_id, node_id)) SPARK_FAIL(SPARK_STATUS_DUPLICATE);
     node = &orchestrator->nodes[orchestrator->node_count];
     status = SparkCopyString(node->node_id, sizeof(node->node_id), node_id);
     if (status != SPARK_STATUS_OK) return status;
@@ -172,362 +205,394 @@ SparkStatus SparkOrchestratorAddNode(SparkOrchestrator *orchestrator, const char
     }
     node->node_context = node_context;
     node->active = true;
-    *node_handle = orchestrator->node_count;
-    orchestrator->node_count += 1u;
+    *node_handle = orchestrator->node_count++;
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkOrchestratorAttachDriver(SparkOrchestrator *orchestrator,
-    SparkOrchestratorNodeHandle node_handle, const char *driver_path,
-    SparkOrchestratorDriverHandle *driver_handle, char *error_buffer, uint32_t error_buffer_bytes)
+static SparkStatus init_driver_instance(
+    SparkOrchestrator *orch,
+    OrchNode *node,
+    OrchDriver *drv,
+    const SparkOrchestratorAttachArgs *args)
 {
-    SparkOrchestratorNode *node;
-    SparkOrchestratorDriver *driver;
-    SparkModelDriverCreateRequest create_request;
+    SparkModelDriverCreateRequest req;
+    uint32_t prog_count = drv->loaded_driver.interface->descriptor->program_count;
     SparkStatus status;
 
-    if (orchestrator == 0 || driver_path == 0 || driver_handle == 0 || node_handle >= orchestrator->node_count)
+    if (prog_count > SPARK_MODEL_DESCRIPTION_MAX_PROGRAMS_PER_STAGE) {
+        SparkUnloadModelDriver(&drv->loaded_driver);
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    for (uint32_t idx = 0u; idx < prog_count; ++idx)
+        atomic_init(&drv->program_outstanding[idx], 0u);
+    drv->completion_context.orchestrator = orch;
+    drv->completion_context.driver_handle = orch->driver_count;
+    SparkModelDriverInitializeCreateRequest(&req);
+    req.node_id = node->node_id;
+    req.node_target = node->target;
+    req.node_context = node->node_context;
+    req.completion_function = driver_completion_cb;
+    req.completion_context = &drv->completion_context;
+    status = drv->loaded_driver.interface->create(&req, &drv->driver_instance);
+    if (status != SPARK_STATUS_OK) {
+        SparkSetError(args->error_buffer, args->error_buffer_bytes,
+            "driver instance creation failed with %s", SparkStatusToString(status));
+        SparkUnloadModelDriver(&drv->loaded_driver);
+        memset(drv, 0, sizeof(*drv));
+    }
+    return status;
+}
+
+SparkStatus SparkOrchestratorBindDriver(
+    SparkOrchestrator *orchestrator,
+    const SparkOrchestratorAttachArgs *args,
+    SparkOrchestratorDriverHandle *driver_handle)
+{
+    OrchNode *node;
+    OrchDriver *drv;
+    SparkStatus status;
+
+    if (!orchestrator || !args || !args->driver_path || !driver_handle)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (orchestrator->route_count != 0u) {
-        SparkSetError(error_buffer, error_buffer_bytes, "drivers must be attached before routes are resolved");
+    if (args->node_handle >= orchestrator->node_count)
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (orchestrator->route_count) {
+        SparkSetError(args->error_buffer, args->error_buffer_bytes,
+            "drivers must be attached before routes are resolved");
         SPARK_FAIL(SPARK_STATUS_BUSY);
     }
     if (orchestrator->driver_count >= orchestrator->configuration.driver_capacity)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    node = &orchestrator->nodes[node_handle];
+    node = &orchestrator->nodes[args->node_handle];
     if (!node->active) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-
-    driver = &orchestrator->drivers[orchestrator->driver_count];
-    SparkLoadedModelDriverReset(&driver->loaded_driver);
-    status = SparkLoadModelDriver(driver_path, node->target, &driver->loaded_driver, error_buffer, error_buffer_bytes);
+    drv = &orchestrator->drivers[orchestrator->driver_count];
+    SparkLoadedModelDriverReset(&drv->loaded_driver);
+    status = SparkLoadModelDriver(args->driver_path, node->target,
+        &drv->loaded_driver, args->error_buffer, args->error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
-    driver->program_outstanding = (atomic_uint_fast64_t *)calloc(driver->loaded_driver.interface->descriptor->program_count,
-        sizeof(*driver->program_outstanding));
-    if (driver->program_outstanding == 0) {
-        SparkUnloadModelDriver(&driver->loaded_driver);
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    }
-    {
-        uint32_t program_index;
-
-        for (program_index = 0u; program_index < driver->loaded_driver.interface->descriptor->program_count; ++program_index)
-            atomic_init(&driver->program_outstanding[program_index], 0u);
-    }
-    driver->completion_context.orchestrator = orchestrator;
-    driver->completion_context.driver_handle = orchestrator->driver_count;
-    SparkModelDriverInitializeCreateRequest(&create_request);
-    create_request.node_id = node->node_id;
-    create_request.node_target = node->target;
-    create_request.node_context = node->node_context;
-    create_request.completion_function = SparkOrchestratorDriverCompletion;
-    create_request.completion_context = &driver->completion_context;
-    status = driver->loaded_driver.interface->create(&create_request, &driver->driver_instance);
-    if (status != SPARK_STATUS_OK) {
-        SparkSetError(error_buffer, error_buffer_bytes, "driver instance creation failed with %s", SparkStatusToString(status));
-        free(driver->program_outstanding);
-        driver->program_outstanding = 0;
-        SparkUnloadModelDriver(&driver->loaded_driver);
-        memset(driver, 0, sizeof(*driver));
-        return status;
-    }
-    driver->node_handle = node_handle;
-    atomic_init(&driver->outstanding, 0u);
-    driver->active = true;
-    *driver_handle = orchestrator->driver_count;
-    orchestrator->driver_count += 1u;
+    status = init_driver_instance(orchestrator, node, drv, args);
+    if (status != SPARK_STATUS_OK) return status;
+    drv->node_handle = args->node_handle;
+    atomic_init(&drv->outstanding, 0u);
+    atomic_init(&drv->in_cb, 0u);
+    drv->active = true;
+    *driver_handle = orchestrator->driver_count++;
     return SPARK_STATUS_OK;
 }
 
-static SparkOrchestratorRoute *SparkFindOrchestratorRoute(SparkOrchestrator *orchestrator,
-    const char *model_id, const char *model_revision, const char *stage_name, const char *program_name,
+static bool route_matches_key(
+    const OrchRoute *route,
+    const SparkOrchestratorRouteKey *key)
+{
+    if (!route->active || strcmp(route->model_id, key->model_id) ||
+        strcmp(route->model_revision, key->model_revision)) {
+        return false;
+    }
+    return !strcmp(route->stage_name, key->stage_name) &&
+           !strcmp(route->program_name, key->program_name);
+}
+
+static OrchRoute *find_existing_route(
+    SparkOrchestrator *orch,
+    const SparkOrchestratorRouteKey *key,
     SparkOrchestratorRouteHandle *route_handle)
 {
-    uint32_t route_index;
-
-    for (route_index = 0u; route_index < orchestrator->route_count; ++route_index) {
-        SparkOrchestratorRoute *route;
-
-        route = &orchestrator->routes[route_index];
-        if (route->active && strcmp(route->model_id, model_id) == 0 && strcmp(route->model_revision, model_revision) == 0 &&
-            strcmp(route->stage_name, stage_name) == 0 && strcmp(route->program_name, program_name) == 0) {
-            if (route_handle != 0)
-                *route_handle = route_index;
-            return route;
+    for (uint32_t idx = 0u; idx < orch->route_count; ++idx) {
+        if (route_matches_key(&orch->routes[idx], key)) {
+            *route_handle = idx;
+            return &orch->routes[idx];
         }
     }
     return 0;
 }
 
-SparkStatus SparkOrchestratorResolveRoute(SparkOrchestrator *orchestrator, const char *model_id, const char *model_revision,
-    const char *stage_name, const char *program_name, SparkOrchestratorRouteHandle *route_handle)
+static bool descriptor_matches_stage(
+    const SparkModelDriverDescriptor *desc,
+    const SparkOrchestratorRouteKey *key)
 {
-    SparkOrchestratorRoute *route;
-    const char *model_description_sha256;
-    const char *compiled_program_sha256;
-    uint32_t driver_index;
+    if (strcmp(desc->model_id, key->model_id)) return false;
+    return !strcmp(desc->model_revision, key->model_revision) &&
+           !strcmp(desc->stage_name, key->stage_name);
+}
+
+typedef struct RouteScanSummary {
+    const char *model_sha;
+    const char *program_sha;
     uint32_t endpoint_count;
-    SparkStatus status;
+} RouteScanSummary;
 
-    if (orchestrator == 0 || model_id == 0 || model_revision == 0 || stage_name == 0 ||
-        program_name == 0 || route_handle == 0 || model_id[0] == '\0' || model_revision[0] == '\0' ||
-        stage_name[0] == '\0' || program_name[0] == '\0') {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    route = SparkFindOrchestratorRoute(orchestrator, model_id, model_revision, stage_name, program_name, route_handle);
-    if (route != 0) return SPARK_STATUS_OK;
-    if (orchestrator->route_count >= orchestrator->configuration.route_capacity)
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-
-    endpoint_count = 0u;
-    model_description_sha256 = 0;
-    compiled_program_sha256 = 0;
-    for (driver_index = 0u; driver_index < orchestrator->driver_count; ++driver_index) {
-        SparkOrchestratorDriver *driver;
-        const SparkModelDriverDescriptor *descriptor;
-        const SparkModelDriverProgramDescriptor *program;
-
-        driver = &orchestrator->drivers[driver_index];
-        if (!driver->active) continue;
-        descriptor = driver->loaded_driver.interface->descriptor;
-        if (strcmp(descriptor->model_id, model_id) != 0 || strcmp(descriptor->model_revision, model_revision) != 0 ||
-            strcmp(descriptor->stage_name, stage_name) != 0) {
+static SparkStatus scan_route_drivers(
+    SparkOrchestrator *orch,
+    const SparkOrchestratorRouteKey *key,
+    RouteScanSummary *out)
+{
+    memset(out, 0, sizeof(*out));
+    for (uint32_t idx = 0u; idx < orch->driver_count; ++idx) {
+        OrchDriver *drv = &orch->drivers[idx];
+        const SparkModelDriverDescriptor *desc;
+        if (!drv->active) continue;
+        desc = drv->loaded_driver.interface->descriptor;
+        if (!descriptor_matches_stage(desc, key) ||
+            !SparkFindLoadedModelDriverProgram(&drv->loaded_driver, key->program_name)) {
             continue;
         }
-        program = SparkFindLoadedModelDriverProgram(&driver->loaded_driver, program_name);
-        if (program != 0) {
-            if (model_description_sha256 == 0) {
-                model_description_sha256 = descriptor->model_description_sha256;
-                compiled_program_sha256 = descriptor->compiled_program_sha256;
-            } else if (strcmp(model_description_sha256, descriptor->model_description_sha256) != 0 ||
-                     strcmp(compiled_program_sha256, descriptor->compiled_program_sha256) != 0) {
-                fprintf(stderr,
-                    "spark_orchestrator mixed_versions model_id=%s revision=%s stage=%s program=%s first_model_sha=%s driver_model_sha=%s first_program_sha=%s driver_program_sha=%s\n",
-                    model_id, model_revision, stage_name, program_name,
-                    model_description_sha256, descriptor->model_description_sha256,
-                    compiled_program_sha256, descriptor->compiled_program_sha256);
-                SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
-            }
-            endpoint_count += 1u;
+        if (!out->model_sha) {
+            out->model_sha = desc->model_description_sha256;
+            out->program_sha = desc->compiled_program_sha256;
+        } else if (strcmp(out->model_sha, desc->model_description_sha256) ||
+                   strcmp(out->program_sha, desc->compiled_program_sha256)) {
+            fprintf(stderr,
+                "spark_orchestrator mixed_versions model_id=%s revision=%s stage=%s "
+                "program=%s first_model_sha=%s driver_model_sha=%s "
+                "first_program_sha=%s driver_program_sha=%s\n",
+                key->model_id, key->model_revision, key->stage_name, key->program_name,
+                out->model_sha, desc->model_description_sha256,
+                out->program_sha, desc->compiled_program_sha256);
+            SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
         }
+        out->endpoint_count += 1u;
     }
-    if (endpoint_count == 0u) {
-        fprintf(stderr, "spark_orchestrator route_not_found model_id=%s revision=%s stage=%s program=%s drivers=%u\n",
-            model_id,model_revision,stage_name,program_name, orchestrator->driver_count);
+    if (!out->endpoint_count) {
+        fprintf(stderr,
+            "spark_orchestrator route_not_found model_id=%s revision=%s "
+            "stage=%s program=%s drivers=%u\n",
+            key->model_id, key->model_revision, key->stage_name,
+            key->program_name, orch->driver_count);
         SPARK_FAIL(SPARK_STATUS_ROUTE_NOT_FOUND);
     }
-    if (endpoint_count > orchestrator->configuration.route_endpoint_capacity - orchestrator->route_endpoint_count)
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-
-    route = &orchestrator->routes[orchestrator->route_count];
-    status = SparkCopyString(route->model_id, sizeof(route->model_id), model_id);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkCopyString(route->model_revision, sizeof(route->model_revision), model_revision);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkCopyString(route->stage_name, sizeof(route->stage_name), stage_name);
-    if (status != SPARK_STATUS_OK) return status;
-    status = SparkCopyString(route->program_name, sizeof(route->program_name), program_name);
-    if (status != SPARK_STATUS_OK) return status;
-    route->first_endpoint = orchestrator->route_endpoint_count;
-    route->endpoint_count = 0u;
-    atomic_init(&route->next_endpoint, 0u);
-
-    for (driver_index = 0u; driver_index < orchestrator->driver_count; ++driver_index) {
-        SparkOrchestratorDriver *driver;
-        const SparkModelDriverDescriptor *descriptor;
-        const SparkModelDriverProgramDescriptor *program;
-
-        driver = &orchestrator->drivers[driver_index];
-        if (!driver->active) continue;
-        descriptor = driver->loaded_driver.interface->descriptor;
-        if (strcmp(descriptor->model_id, model_id) != 0 || strcmp(descriptor->model_revision, model_revision) != 0 ||
-            strcmp(descriptor->stage_name, stage_name) != 0 ||
-            strcmp(descriptor->model_description_sha256, model_description_sha256) != 0 ||
-            strcmp(descriptor->compiled_program_sha256, compiled_program_sha256) != 0) {
-            continue;
-        }
-        program = SparkFindLoadedModelDriverProgram(&driver->loaded_driver, program_name);
-        if (program != 0) {
-            SparkOrchestratorRouteEndpoint *endpoint;
-
-            endpoint = &orchestrator->route_endpoints[orchestrator->route_endpoint_count++];
-            endpoint->driver_handle = driver_index;
-            endpoint->program_index = (uint32_t)(program - descriptor->programs);
-            endpoint->program = program;
-            route->endpoint_count += 1u;
-        }
-    }
-    route->active = true;
-    *route_handle = orchestrator->route_count;
-    orchestrator->route_count += 1u;
     return SPARK_STATUS_OK;
 }
 
-static void SparkBuildDriverAdmissionRequest(const SparkOrchestratorRouteEndpoint *endpoint,
-    const SparkModelDriverFrame *frame, SparkModelDriverAdmissionRequest *request)
+static SparkStatus init_route_record(
+    SparkOrchestrator *orch,
+    const SparkOrchestratorRouteKey *key,
+    OrchRoute *route)
 {
-    memset(request, 0, sizeof(*request));
-    request->descriptor_bytes = sizeof(*request);
-    request->program_id = endpoint->program->program_id;
-    request->request_id = frame->request_id;
-    request->sequence_id = frame->sequence_id;
-    request->sequence_position = frame->sequence_position;
-    request->deadline_time_ns = frame->deadline_time_ns;
-    request->active_slot_count = frame->active_slot_count;
-    request->new_token_count = frame->new_token_count != 0u ? frame->new_token_count : 1u;
-    request->priority = frame->priority;
-    request->frame_flags = frame->flags;
-    request->residency = frame->residency;
+    SparkStatus st = SparkCopyString(route->model_id, sizeof(route->model_id), key->model_id);
+    if (st == SPARK_STATUS_OK)
+        st = SparkCopyString(route->model_revision, sizeof(route->model_revision), key->model_revision);
+    if (st == SPARK_STATUS_OK)
+        st = SparkCopyString(route->stage_name, sizeof(route->stage_name), key->stage_name);
+    if (st == SPARK_STATUS_OK)
+        st = SparkCopyString(route->program_name, sizeof(route->program_name), key->program_name);
+    if (st != SPARK_STATUS_OK) return st;
+    route->first_endpoint = orch->route_endpoint_count;
+    route->endpoint_count = 0u;
+    atomic_init(&route->next_endpoint, 0u);
+    return SPARK_STATUS_OK;
 }
 
-static uint64_t SparkDriverAdmissionDecisionCost(const SparkModelDriverAdmissionDecision *decision)
+static void bind_route_endpoints(
+    SparkOrchestrator *orch,
+    const SparkOrchestratorRouteKey *key,
+    const RouteScanSummary *scan,
+    OrchRoute *route)
 {
-    uint64_t cost;
+    for (uint32_t idx = 0u; idx < orch->driver_count; ++idx) {
+        OrchDriver *drv = &orch->drivers[idx];
+        const SparkModelDriverDescriptor *desc;
+        const SparkModelDriverProgramDescriptor *prog;
+        OrchEndpoint *ep;
 
-    cost = decision->endpoint_cost;
-    cost += decision->estimated_queue_delay_ns;
-    cost += decision->estimated_service_time_ns;
-    cost += ((uint64_t)decision->private_queue_pressure) << 20u;
-    cost += decision->host_staging_bytes << 2u;
-    cost += decision->device_memcpy_bytes;
-    if (decision->residency_match_score > cost) return 0u;
-    return cost - decision->residency_match_score;
+        if (!drv->active) continue;
+        desc = drv->loaded_driver.interface->descriptor;
+        if (!descriptor_matches_stage(desc, key) ||
+            strcmp(desc->model_description_sha256, scan->model_sha) ||
+            strcmp(desc->compiled_program_sha256, scan->program_sha)) {
+            continue;
+        }
+        prog = SparkFindLoadedModelDriverProgram(&drv->loaded_driver, key->program_name);
+        if (!prog) continue;
+        ep = &orch->route_endpoints[orch->route_endpoint_count++];
+        ep->driver_handle = idx;
+        ep->program_index = (uint32_t)(prog - desc->programs);
+        ep->program = prog;
+        route->endpoint_count += 1u;
+    }
 }
 
-static bool SparkTryReserveRouteEndpointOutstanding(SparkOrchestrator *orchestrator,
-    const SparkOrchestratorRouteEndpoint *endpoint)
+SparkStatus SparkOrchestratorBindRoute(
+    SparkOrchestrator *orchestrator,
+    const SparkOrchestratorRouteKey *key,
+    SparkOrchestratorRouteHandle *route_handle)
 {
-    SparkOrchestratorDriver *driver;
-    atomic_uint_fast64_t *program_outstanding;
-    uint_fast64_t outstanding;
+    OrchRoute *route;
+    RouteScanSummary scan;
+    SparkStatus status;
 
-    driver = &orchestrator->drivers[endpoint->driver_handle];
-    program_outstanding = &driver->program_outstanding[endpoint->program_index];
-    outstanding = atomic_load_explicit(program_outstanding, memory_order_relaxed);
-    while (outstanding < endpoint->program->max_inflight) {
-        if (atomic_compare_exchange_weak_explicit(program_outstanding, &outstanding, outstanding + 1u,
-                memory_order_acquire, memory_order_relaxed)) {
-            atomic_fetch_add_explicit(&driver->outstanding, 1u, memory_order_relaxed);
+    if (!orchestrator || !route_handle || !key || !non_empty_str(key->model_id))
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (!non_empty_str(key->model_revision) || !non_empty_str(key->stage_name) ||
+        !non_empty_str(key->program_name)) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (find_existing_route(orchestrator, key, route_handle)) return SPARK_STATUS_OK;
+    if (orchestrator->route_count >= orchestrator->configuration.route_capacity)
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    status = scan_route_drivers(orchestrator, key, &scan);
+    if (status != SPARK_STATUS_OK) return status;
+    if (scan.endpoint_count >
+        orchestrator->configuration.route_endpoint_capacity - orchestrator->route_endpoint_count) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    route = &orchestrator->routes[orchestrator->route_count];
+    status = init_route_record(orchestrator, key, route);
+    if (status != SPARK_STATUS_OK) return status;
+    bind_route_endpoints(orchestrator, key, &scan, route);
+    route->active = true;
+    *route_handle = orchestrator->route_count++;
+    return SPARK_STATUS_OK;
+}
+
+static uint64_t admission_decision_cost(const SparkModelDriverAdmissionDecision *d)
+{
+    uint64_t terms[5] = {
+        d->estimated_queue_delay_ns,
+        d->estimated_service_time_ns,
+        ((uint64_t)d->private_queue_pressure) << 20u,
+        d->host_staging_bytes > (UINT64_MAX >> 2u) ? UINT64_MAX : (d->host_staging_bytes << 2u),
+        d->device_memcpy_bytes
+    };
+    uint64_t c = d->endpoint_cost;
+    for (uint32_t i = 0u; i < 5u; ++i)
+        c = terms[i] > UINT64_MAX - c ? UINT64_MAX : c + terms[i];
+    return d->residency_match_score > c ? 0u : c - d->residency_match_score;
+}
+
+static bool try_reserve_inflight(
+    SparkOrchestrator *orchestrator,
+    const OrchEndpoint *endpoint)
+{
+    OrchDriver *drv = &orchestrator->drivers[endpoint->driver_handle];
+    atomic_uint_fast64_t *prog_out = &drv->program_outstanding[endpoint->program_index];
+    uint_fast64_t cur = atomic_load_explicit(prog_out, memory_order_relaxed);
+
+    if (atomic_load_explicit(&orchestrator->closing, memory_order_acquire)) return false;
+    while (cur < endpoint->program->max_inflight) {
+        if (atomic_compare_exchange_weak_explicit(
+                prog_out, &cur, cur + 1u, memory_order_acq_rel, memory_order_relaxed)) {
+            atomic_fetch_add_explicit(&drv->outstanding, 1u, memory_order_seq_cst);
+            if (atomic_load_explicit(&orchestrator->closing, memory_order_seq_cst)) {
+                release_inflight(drv, endpoint->program_index);
+                return false;
+            }
             return true;
         }
     }
     return false;
 }
 
-static SparkStatus SparkReserveRouteEndpoint(SparkOrchestrator *orchestrator,
-    SparkOrchestratorRoute *route, const SparkModelDriverFrame *frame,
-    SparkOrchestratorRouteEndpoint **reserved_endpoint, SparkModelDriverAdmissionDecision *reserved_decision)
+static bool evaluate_endpoint_admission(
+    SparkOrchestrator *orch,
+    const OrchEndpoint *ep,
+    const SparkModelDriverFrame *frame,
+    SparkModelDriverAdmissionDecision *decision_out)
 {
-    uint_fast32_t starting_endpoint;
-    uint32_t attempt_index;
-    uint32_t selected_endpoint_index;
-    bool selected_endpoint_valid;
-    uint64_t selected_cost;
+    OrchDriver *drv = &orch->drivers[ep->driver_handle];
+    SparkModelDriverAdmissionRequest req;
 
-    starting_endpoint = atomic_fetch_add_explicit(&route->next_endpoint, 1u, memory_order_relaxed);
-    selected_endpoint_index = 0u;
-    selected_endpoint_valid = false;
-    selected_cost = UINT64_MAX;
+    if (atomic_load_explicit(&drv->program_outstanding[ep->program_index],
+            memory_order_relaxed) >= ep->program->max_inflight) {
+        return false;
+    }
+    (void)SparkAdmissionRequestFromFrame(ep->program->program_id, frame, 0, 0u, &req);
+    if (!req.new_token_count)
+        req.new_token_count = 1u;
+    memset(decision_out, 0, sizeof(*decision_out));
+    if (drv->loaded_driver.interface->admit(drv->driver_instance, &req, decision_out) !=
+        SPARK_STATUS_OK || !SparkModelDriverAdmissionDecisionIsValid(decision_out)) {
+        return false;
+    }
+    return decision_out->accepted != 0u;
+}
+
+static SparkStatus reserve_route_endpoint(
+    SparkOrchestrator *orchestrator,
+    OrchRoute *route,
+    const SparkModelDriverFrame *frame,
+    OrchEndpoint **reserved_endpoint,
+    SparkModelDriverAdmissionDecision *reserved_decision)
+{
+    uint_fast32_t start =
+        atomic_fetch_add_explicit(&route->next_endpoint, 1u, memory_order_relaxed);
+    uint32_t best_idx = 0u;
+    bool best_valid = false;
+    uint64_t best_cost = UINT64_MAX;
+
     memset(reserved_decision, 0, sizeof(*reserved_decision));
+    for (uint32_t attempt = 0u; attempt < route->endpoint_count; ++attempt) {
+        uint32_t rel_idx = (uint32_t)((start + attempt) % route->endpoint_count);
+        OrchEndpoint *ep =
+            &orchestrator->route_endpoints[route->first_endpoint + rel_idx];
+        SparkModelDriverAdmissionDecision dec;
+        uint64_t cost;
 
-    for (attempt_index = 0u; attempt_index < route->endpoint_count; ++attempt_index) {
-        uint32_t route_endpoint_index;
-        SparkOrchestratorRouteEndpoint *endpoint;
-        SparkOrchestratorDriver *driver;
-        SparkModelDriverAdmissionRequest admission_request;
-        SparkModelDriverAdmissionDecision admission_decision;
-        SparkStatus admission_status;
-        uint64_t endpoint_cost;
-
-        route_endpoint_index = (uint32_t)((starting_endpoint + attempt_index) % route->endpoint_count);
-        endpoint = &orchestrator->route_endpoints[route->first_endpoint + route_endpoint_index];
-        driver = &orchestrator->drivers[endpoint->driver_handle];
-        if (atomic_load_explicit(&driver->program_outstanding[endpoint->program_index], memory_order_relaxed) >=
-            endpoint->program->max_inflight) {
-            continue;
-        }
-        SparkBuildDriverAdmissionRequest(endpoint, frame, &admission_request);
-        memset(&admission_decision, 0, sizeof(admission_decision));
-        admission_status = driver->loaded_driver.interface->admit(driver->driver_instance,
-            &admission_request, &admission_decision);
-        if (admission_status != SPARK_STATUS_OK || SparkModelDriverAdmissionDecisionIsValid(&admission_decision) == 0u ||
-            admission_decision.accepted == 0u) {
-            continue;
-        }
-        endpoint_cost = SparkDriverAdmissionDecisionCost(&admission_decision);
-        if (!selected_endpoint_valid || endpoint_cost < selected_cost) {
-            selected_endpoint_index = route_endpoint_index;
-            selected_endpoint_valid = true;
-            selected_cost = endpoint_cost;
-            *reserved_decision = admission_decision;
+        if (!evaluate_endpoint_admission(orchestrator, ep, frame, &dec)) continue;
+        cost = admission_decision_cost(&dec);
+        if (!best_valid || cost < best_cost) {
+            best_idx = rel_idx;
+            best_valid = true;
+            best_cost = cost;
+            *reserved_decision = dec;
         }
     }
-
-    if (!selected_endpoint_valid) SPARK_FAIL(SPARK_STATUS_BUSY);
-    *reserved_endpoint = &orchestrator->route_endpoints[route->first_endpoint + selected_endpoint_index];
-    if (!SparkTryReserveRouteEndpointOutstanding(orchestrator, *reserved_endpoint)) {
+    if (!best_valid) SPARK_FAIL(SPARK_STATUS_BUSY);
+    *reserved_endpoint =
+        &orchestrator->route_endpoints[route->first_endpoint + best_idx];
+    if (!try_reserve_inflight(orchestrator, *reserved_endpoint)) {
         *reserved_endpoint = 0;
         SPARK_FAIL(SPARK_STATUS_BUSY);
     }
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkOrchestratorSubmit(SparkOrchestrator *orchestrator,
-    SparkOrchestratorRouteHandle route_handle, SparkModelDriverFrame *frame)
+SparkStatus SparkOrchestratorSubmit(
+    SparkOrchestrator *orchestrator,
+    SparkOrchestratorRouteHandle route_handle,
+    SparkModelDriverFrame *frame)
 {
-    SparkOrchestratorRoute *route;
-    uint32_t retry_index;
-    uint32_t retry_limit;
-    uint32_t base_frame_flags;
-    uint32_t base_dispatch_slot;
-    uint64_t base_dispatch_generation;
-    uint64_t base_dispatch_cookie0;
-    uint64_t base_dispatch_cookie1;
+    OrchRoute *route;
+    SparkModelDriverFrame saved;
+    uint32_t limit;
 
-    if (orchestrator == 0 || frame == 0 || route_handle >= orchestrator->route_count)
+    if (!orchestrator || !frame || route_handle >= orchestrator->route_count)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (atomic_load_explicit(&orchestrator->closing, memory_order_acquire))
+        SPARK_FAIL(SPARK_STATUS_BUSY);
     route = &orchestrator->routes[route_handle];
-    if (!route->active || route->endpoint_count == 0u) SPARK_FAIL(SPARK_STATUS_ROUTE_NOT_FOUND);
-
-    base_frame_flags = frame->flags & ~SPARK_MODEL_DRIVER_FRAME_FLAG_DRIVER_DISPATCH_SLOT_VALID;
-    base_dispatch_slot = frame->driver_dispatch_slot;
-    base_dispatch_generation = frame->driver_dispatch_generation;
-    base_dispatch_cookie0 = frame->driver_dispatch_cookie0;
-    base_dispatch_cookie1 = frame->driver_dispatch_cookie1;
-    retry_limit = route->endpoint_count + 1u;
-    for (retry_index = 0u; retry_index < retry_limit; ++retry_index) {
-        SparkOrchestratorRouteEndpoint *endpoint;
-        SparkOrchestratorDriver *driver;
-        SparkModelDriverAdmissionDecision admission_decision;
+    if (!route->active || !route->endpoint_count) SPARK_FAIL(SPARK_STATUS_ROUTE_NOT_FOUND);
+    saved = *frame;
+    saved.flags &= ~SPARK_MODEL_DRIVER_FRAME_FLAG_DRIVER_DISPATCH_SLOT_VALID;
+    limit = route->endpoint_count + 1u;
+    for (uint32_t retry = 0u; retry < limit; ++retry) {
+        OrchEndpoint *ep = 0;
+        OrchDriver *drv;
+        SparkModelDriverAdmissionDecision dec;
         SparkStatus status;
 
-        endpoint = 0;
-        frame->flags = base_frame_flags;
-        frame->driver_dispatch_slot = base_dispatch_slot;
-        frame->driver_dispatch_generation = base_dispatch_generation;
-        frame->driver_dispatch_cookie0 = base_dispatch_cookie0;
-        frame->driver_dispatch_cookie1 = base_dispatch_cookie1;
-        status = SparkReserveRouteEndpoint(orchestrator, route, frame, &endpoint, &admission_decision);
+        *frame = saved;
+        status = reserve_route_endpoint(orchestrator, route, frame, &ep, &dec);
         if (status != SPARK_STATUS_OK) return status;
-        driver = &orchestrator->drivers[endpoint->driver_handle];
-        status = SparkModelDriverApplyAdmissionDecision(&admission_decision,frame);
-        if (status != SPARK_STATUS_OK) {
-            SparkOrchestratorDecrementIfNonzero(&driver->program_outstanding[endpoint->program_index]);
-            SparkOrchestratorDecrementIfNonzero(&driver->outstanding);
-            return status;
+        drv = &orchestrator->drivers[ep->driver_handle];
+        status = SparkModelDriverApplyAdmissionDecision(&dec, frame);
+        if (status == SPARK_STATUS_OK) {
+            status = ep->program->submit(drv->driver_instance, frame);
+            if (status == SPARK_STATUS_OK) return SPARK_STATUS_OK;
         }
-        status = endpoint->program->submit(driver->driver_instance, frame);
-        if (status == SPARK_STATUS_OK) return SPARK_STATUS_OK;
-        SparkOrchestratorDecrementIfNonzero(&driver->program_outstanding[endpoint->program_index]);
-        SparkOrchestratorDecrementIfNonzero(&driver->outstanding);
+        release_inflight(drv, ep->program_index);
         if (status != SPARK_STATUS_BUSY) return status;
     }
     SPARK_FAIL(SPARK_STATUS_BUSY);
 }
 
-uint64_t SparkOrchestratorGetDriverOutstanding(const SparkOrchestrator *orchestrator,
+uint64_t SparkOrchestratorGetDriverOutstanding(
+    const SparkOrchestrator *orchestrator,
     SparkOrchestratorDriverHandle driver_handle)
 {
-    if (orchestrator == 0 || driver_handle >= orchestrator->driver_count || !orchestrator->drivers[driver_handle].active)
+    if (!orchestrator || driver_handle >= orchestrator->driver_count ||
+        !orchestrator->drivers[driver_handle].active) {
         return UINT64_MAX;
-    return atomic_load_explicit(&orchestrator->drivers[driver_handle].outstanding, memory_order_acquire);
+    }
+    return atomic_load_explicit(
+        &orchestrator->drivers[driver_handle].outstanding, memory_order_acquire);
 }

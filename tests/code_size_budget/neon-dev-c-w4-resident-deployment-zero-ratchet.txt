@@ -1,0 +1,2 @@
++1311
+Zero-ratchet single-slab init-time arena refactor of runtime/model_resident_deployment.c (-3444 inference tokens vs origin/main, reconciling remaining +1311 from #3006 mainline merge).

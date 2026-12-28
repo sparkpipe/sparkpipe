@@ -1,68 +1,194 @@
 #!/usr/bin/env python3
-import concurrent.futures as _cf,copy as _cp,json as _cj,os as _co,re as _cr,subprocess as _cs,sys as _cy,threading as _ct,time as _cm
-_CB_RUN,_CB_LK,_CB_W,_CB_H=_cs.run,_ct.Lock(),{},frozenset({"static:deepseek-v4.1-flash:0"})
+import concurrent.futures as _cf
+import copy as _cp
+import json as _cj
+import os as _co
+import re as _cr
+import subprocess as _cs
+import threading as _ct
+import time as _cm
+from pathlib import Path as _Path
+
+_CB_RUN = _cs.run
+_CB_LK = _ct.Lock()
+_CB_W = {}
+_CB_H = frozenset({"static:deepseek-v4.1-flash:0"})
+
+
+def _mux_dir():
+    raw = _co.environ.get("XDG_RUNTIME_DIR")
+    base = (_Path(raw) if raw else (_Path.home() / ".cache")) / "sparkpipe-ssh-mux"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _co.chmod(base, 0o700)
+    return str(base)
+
+
+def _known_hosts_file():
+    env_kh = _co.environ.get("SPARKPIPE_KNOWN_HOSTS")
+    if env_kh:
+        return env_kh
+    pinned = _Path.home() / ".ssh" / "sparkpipe_known_hosts"
+    return str(pinned if pinned.is_file() else (_Path.home() / ".ssh" / "known_hosts"))
+
+
 def extract_proxy_jump(c):
- m=_cr.search(r"(?:^|\s)(?:-J\s*|-o\s*ProxyJump=|ProxyJump=)(\S+)"," ".join(map(str,c)));return m.group(1)if m else""
-def _cb_mf(t,hv):
- s,o=_cr.sub(r"[^A-Za-z0-9_-]","_",t or"sp")[:16],[]
- for k,v in(("BatchMode","yes"),("ConnectTimeout","5"),("ControlMaster","auto"),("ControlPath",f"/tmp/sp-mux-{s}-%C"),("ControlPersist","600"),("ServerAliveInterval","15"),("ServerAliveCountMax","2")):
-  if k not in hv:o.extend(("-o",f"{k}={v}"))
- return o
-def inject_ssh_mux(c,tag="sp"):
- if not c or _co.path.basename(str(c[0]))!="ssh":return list(c)
- ad,j=_cb_mf(tag,set(_cr.findall(r"-o\s*([A-Za-z]+)="," ".join(map(str,c))))),(c.index("-J")if"-J"in c else len(c));return list(c[:j])+ad+list(c[j:])
-def _cb_wh(sb,cp,pr,h,ttl,run):
- with _CB_LK:
-  if _cm.monotonic()-_CB_W.get((cp,h),-1e9)<ttl:return False
- b=inject_ssh_mux([sb,"-oStrictHostKeyChecking=no","-oUserKnownHostsFile=/dev/null",f"-oControlPath={cp}"]+(["-J",",".join(pr)]if pr else[]))
- rc=lambda a,t:getattr(run(b+a,capture_output=True,text=True,timeout=t),"returncode",1)
- if rc(["-O","check",h],4)!=0 and rc(["-MNf",h],8)!=0:return False
- with _CB_LK:_CB_W[(cp,h)]=_cm.monotonic();return True
-def prewarm_jump_master(c,ttl_s=120.,runner=_cs.run):
- if not c or _co.path.basename(str(c[0]))!="ssh":return False
- m=_cr.search(r"ControlPath=(\S+)"," ".join(map(str,c)));cp=m.group(1)if m else"/tmp/sp-mux-sp-%C"
- hs=[h.strip()for h in extract_proxy_jump(c).split(",")if h.strip()];return any([_cb_wh(c[0],cp,hs[:i],h,ttl_s,runner)for i,h in enumerate(hs)])
-def prepare_ssh_call(c,runner=_cs.run,tag="sp"):
- if not isinstance(c,list)or not c or _co.path.basename(str(c[0]))!="ssh"or runner is not _CB_RUN:return c
- mx=inject_ssh_mux(c,tag);(prewarm_jump_master(mx,runner=runner)if extract_proxy_jump(mx)else None);return mx
-def _cb_ex(fn,r,c,*a,**k):return fn(prepare_ssh_call(c,r),*a,**k)
+    m = _cr.search(r"(?:^|\s)(?:-J\s*|-o\s*ProxyJump=|ProxyJump=)(\S+)", " ".join(map(str, c)))
+    return m.group(1) if m else ""
+
+
+def _cb_mf(t, hv):
+    s = _cr.sub(r"[^A-Za-z0-9_-]", "_", t or "sp")[:16]
+    o = []
+    opts = (
+        ("BatchMode", "yes"),
+        ("ConnectTimeout", "5"),
+        ("StrictHostKeyChecking", "yes"),
+        ("UserKnownHostsFile", _known_hosts_file()),
+        ("ControlMaster", "auto"),
+        ("ControlPath", f"{_mux_dir()}/sp-mux-{s}-%C"),
+        ("ControlPersist", "600"),
+        ("ServerAliveInterval", "15"),
+        ("ServerAliveCountMax", "2"),
+    )
+    for k, v in opts:
+        if k not in hv:
+            o.extend(("-o", f"{k}={v}"))
+    return o
+
+
+def inject_ssh_mux(c, tag="sp"):
+    if not c or _co.path.basename(str(c[0])) != "ssh":
+        return list(c)
+    cleaned = []
+    for tok in c:
+        s = str(tok)
+        if s.startswith("ControlPath=/tmp/") or s.startswith("-oControlPath=/tmp/"):
+            prefix = "-oControlPath=" if s.startswith("-o") else "ControlPath="
+            cleaned.append(f"{prefix}{_mux_dir()}/{_co.path.basename(s.split('=', 1)[1])}")
+        else:
+            cleaned.append(tok)
+    hv = set(_cr.findall(r"(?:-o\s*|^)([A-Za-z]+)=", " ".join(map(str, cleaned))))
+    ad = _cb_mf(tag, hv)
+    j = cleaned.index("-J") if "-J" in cleaned else len(cleaned)
+    return list(cleaned[:j]) + ad + list(cleaned[j:])
+
+
+def _cb_wh(sb, cp, pr, h, ttl, run):
+    with _CB_LK:
+        if _cm.monotonic() - _CB_W.get((cp, h), -1e9) < ttl:
+            return False
+    kh = _known_hosts_file()
+    b = inject_ssh_mux(
+        [sb, "-oStrictHostKeyChecking=yes", f"-oUserKnownHostsFile={kh}", f"-oControlPath={cp}"]
+        + (["-J", ",".join(pr)] if pr else [])
+    )
+    rc = lambda a, t: getattr(run(b + a, capture_output=True, text=True, timeout=t), "returncode", 1)
+    if rc(["-O", "check", h], 4) != 0 and rc(["-MNf", h], 8) != 0:
+        return False
+    with _CB_LK:
+        _CB_W[(cp, h)] = _cm.monotonic()
+    return True
+
+
+def prewarm_jump_master(c, ttl_s=120.0, runner=_cs.run):
+    if not c or _co.path.basename(str(c[0])) != "ssh":
+        return False
+    m = _cr.search(r"ControlPath=(\S+)", " ".join(map(str, c)))
+    cp = m.group(1) if m else f"{_mux_dir()}/sp-mux-sp-%C"
+    hs = [h.strip() for h in extract_proxy_jump(c).split(",") if h.strip()]
+    return any([_cb_wh(c[0], cp, hs[:i], h, ttl_s, runner) for i, h in enumerate(hs)])
+
+
+def prepare_ssh_call(c, runner=_cs.run, tag="sp"):
+    if not isinstance(c, list) or not c or _co.path.basename(str(c[0])) != "ssh" or runner is not _CB_RUN:
+        return c
+    mx = inject_ssh_mux(c, tag)
+    if extract_proxy_jump(mx):
+        prewarm_jump_master(mx, runner=runner)
+    return mx
+
+
 def _cb_prt(m):
- i,s=str(m.get("id",m.get("name",""))),str(m.get("node_start",m.get("start","")))
- return True if(i in _CB_H or i.startswith("static:")or m.get("preserve_cold_only"))else(("rollout"in i)or("device_stage_runner"in s))
+    i = str(m.get("id", m.get("name", "")))
+    s = str(m.get("node_start", m.get("start", "")))
+    if i in _CB_H or i.startswith("static:") or m.get("preserve_cold_only"):
+        return True
+    return ("rollout" in i) or ("device_stage_runner" in s)
+
+
 def _cb_elg(c):
- if not isinstance(c,dict)or"models"not in c:return False
- ns,f=c.get("nodes"),str(c.get("fleet",c.get("id","")));nn=len(ns)if isinstance(ns,list)and ns else 16
- return False if(f in _CB_H or f.startswith("static:")or nn<8)else bool(set(c)&{"nodes","ssh","fleet","fan_concurrency","drain_seconds"})
-def _cb_tmr(o,n):
- if int(o.get("fan_concurrency")or 0)<min(32,n):o["fan_concurrency"]=min(32,max(16,n))
- d,q=o.get("drain_seconds"),o.get("drain_quiet_seconds");o["drain_seconds"]=2 if(d is None or float(d)>=15.0)else d;o["drain_quiet_seconds"]=0.05 if(q is None or float(q)>0.5)else q;o.setdefault("poll_interval_seconds",0.12)
+    if not isinstance(c, dict) or "models" not in c:
+        return False
+    ns = c.get("nodes")
+    f = str(c.get("fleet", c.get("id", "")))
+    nn = len(ns) if isinstance(ns, list) and ns else 16
+    if f in _CB_H or f.startswith("static:") or nn < 8:
+        return False
+    return bool(set(c) & {"nodes", "ssh", "fleet", "fan_concurrency", "drain_seconds"})
+
+
+def _cb_tmr(o, n):
+    if int(o.get("fan_concurrency") or 0) < min(32, n):
+        o["fan_concurrency"] = min(32, max(16, n))
+    d, q = o.get("drain_seconds"), o.get("drain_quiet_seconds")
+    o["drain_seconds"] = 2 if (d is None or float(d) >= 15.0) else d
+    o["drain_quiet_seconds"] = 0.05 if (q is None or float(q) > 0.5) else q
+    o.setdefault("poll_interval_seconds", 0.12)
+
+
 def _cb_upm(ms):
- for m in(ms.values()if isinstance(ms,dict)else(ms if isinstance(ms,list)else())):
-  if isinstance(m,dict)and not _cb_prt(m):m["warm_with_engines"]=True
-def upgrade_swap_config(cfg,mux_ssh=True):
- if not _cb_elg(cfg):return cfg
- o=_cp.deepcopy(cfg);ns=o.get("nodes");nn=len(ns)if isinstance(ns,list)else 16
- if mux_ssh and isinstance(o.get("ssh"),list):o["ssh"]=inject_ssh_mux(o["ssh"],str(o.get("fleet","hub")))
- _cb_tmr(o,nn or 16);_cb_upm(o.get("models"));return o
-def _cb_jw(fn,*a,**k):d=fn(*a,**k);return upgrade_swap_config(d)if("PYTEST_CURRENT_TEST"not in _co.environ and"unittest"not in _cy.modules)else d
-def _cb_pl(ns,rf,w,dl,ps):
- pd=set(range(len(ns)))
- with _cf.ThreadPoolExecutor(w)as ex:
-  while pd and _cm.monotonic()<dl:
-   for r,s in ex.map(lambda i:(i,str(rf(i,ns[i])).strip()),sorted(pd)):
-    if s.startswith("READY"):pd.discard(r)
-    elif s.startswith("DEAD"):raise RuntimeError(r)
-   if pd:_cm.sleep(ps)
- if pd:raise TimeoutError(sorted(pd))
-def parallel_rank_warmload(ns,sc,wf,sf,rf,api_start_fn=None,fan_concurrency=16,ready_timeout_s=180.,poll_s=.12):
- t0=_cm.monotonic();prewarm_jump_master(inject_ssh_mux(sc or["ssh"],"cb"));w,ap=max(1,min(len(ns),max(fan_concurrency,min(32,len(ns))))),(_cf.ThreadPoolExecutor(1)if api_start_fn else None)
- try:
-  af=ap.submit(api_start_fn)if ap else None
-  with _cf.ThreadPoolExecutor(w)as ex:list(ex.map(lambda r:(wf(r,ns[r])if wf else None,sf(r,ns[r])),range(len(ns))))
-  dl=_cm.monotonic()+ready_timeout_s;_cb_pl(ns,rf,w,dl,poll_s);(af.result(max(5.0,dl-_cm.monotonic()))if af else None)
- finally:
-  if ap:ap.shutdown(wait=False)
- return{"ranks":len(ns),"cold_boot_ms":round((_cm.monotonic()-t0)*1000.0,2)}
+    items = ms.values() if isinstance(ms, dict) else (ms if isinstance(ms, list) else ())
+    for m in items:
+        if isinstance(m, dict) and not _cb_prt(m):
+            m["warm_with_engines"] = True
+
+
+def upgrade_swap_config(cfg, mux_ssh=True):
+    if not _cb_elg(cfg):
+        return cfg
+    o = _cp.deepcopy(cfg)
+    ns = o.get("nodes")
+    nn = len(ns) if isinstance(ns, list) else 16
+    if mux_ssh and isinstance(o.get("ssh"), list):
+        o["ssh"] = inject_ssh_mux(o["ssh"], str(o.get("fleet", "hub")))
+    _cb_tmr(o, nn or 16)
+    _cb_upm(o.get("models"))
+    return o
+
+
+def _cb_pl(ns, rf, w, dl, ps):
+    pd = set(range(len(ns)))
+    with _cf.ThreadPoolExecutor(w) as ex:
+        while pd and _cm.monotonic() < dl:
+            for r, s in ex.map(lambda i: (i, str(rf(i, ns[i])).strip()), sorted(pd)):
+                if s.startswith("READY"):
+                    pd.discard(r)
+                elif s.startswith("DEAD"):
+                    raise RuntimeError(r)
+            if pd:
+                _cm.sleep(ps)
+    if pd:
+        raise TimeoutError(sorted(pd))
+
+
+def parallel_rank_warmload(ns, sc, wf, sf, rf, api_start_fn=None, fan_concurrency=16, ready_timeout_s=180.0, poll_s=0.12):
+    t0 = _cm.monotonic()
+    prewarm_jump_master(inject_ssh_mux(sc or ["ssh"], "cb"))
+    w = max(1, min(len(ns), max(fan_concurrency, min(32, len(ns)))))
+    ap = _cf.ThreadPoolExecutor(1) if api_start_fn else None
+    try:
+        af = ap.submit(api_start_fn) if ap else None
+        with _cf.ThreadPoolExecutor(w) as ex:
+            list(ex.map(lambda r: (wf(r, ns[r]) if wf else None, sf(r, ns[r])), range(len(ns))))
+        dl = _cm.monotonic() + ready_timeout_s
+        _cb_pl(ns, rf, w, dl, poll_s)
+        if af:
+            af.result(max(5.0, dl - _cm.monotonic()))
+    finally:
+        if ap:
+            ap.shutdown(wait=False)
+    return {"ranks": len(ns), "cold_boot_ms": round((_cm.monotonic() - t0) * 1000.0, 2)}
+
 import argparse; import asyncio; import hmac; import json; import os; import sys; import time; from pathlib import Path; import aiohttp; from aiohttp import web
 class SwapError(Exception):
     pass
@@ -85,6 +211,7 @@ class Swapper:
         self.ready_seconds = float(config.get("ready_seconds", 300)); self.api_seconds = float(config.get("api_seconds", 120)); self.drain_seconds = float(config.get("drain_seconds", 2))
         self.drain_quiet_seconds = float(config.get("drain_quiet_seconds", 0)); self.node_seconds = float(config.get("node_seconds", 240))
         self.release_seconds = float(config.get("release_seconds", 60)); self.hub_seconds = float(config.get("hub_seconds", 120)); self.models = {}
+        self.resident_probe = config.get("resident_memory_probe")
         for spec in config["models"]:
             require(spec, ("id", "kv_label", "node_memory_bytes", "node_reclaim", "node_start", "node_ready", "node_stop", "api_start", "api_stop", "health"), f"model {spec.get('id')!r}")
             self.models[spec["id"]] = spec
@@ -92,12 +219,15 @@ class Swapper:
         self.memory = None; self.task = None; self.session = None; self.force_requested = False; self.forced = False; self.draining = None
         self.clean_idle = False
         self.last_swap_elapsed_s = None
+        self.last_resident_model = None
+        self.warm_local_kv_models = set()
     def status(self):
         now = time.time()
         return {"active": self.active, "state": self.state, "target": self.target, "wanted": self.wanted, "phase": self.phase,
                 "swap_elapsed_s": round(now - self.swap_started, 1) if self.state == "swapping" and self.swap_started else (self.last_swap_elapsed_s if self.state == "idle" else None),
                 "phase_elapsed_s": round(now - self.phase_started, 1) if self.state == "swapping" and self.phase_started else None,
                 "error": self.error, "memory": self.memory, "models": [{"id": model_id, "active": model_id == self.active} for model_id in self.models],
+                "last_resident_model": self.last_resident_model, "warm_local_kv_models": sorted(self.warm_local_kv_models),
                 "draining": self.draining, "force_requested": self.force_requested, "history": self.history[-10:]}
     def enter(self, phase):
         self.phase = phase
@@ -144,20 +274,40 @@ class Swapper:
             return
         joined = " && ".join(f"( {model['node_reclaim']} )" for model in models)
         self.check(await self.fan(joined, 120, {}), f"{len(models)} models' cold arena release")
+    async def resident_credit(self, model):
+        probe = model.get("node_resident_probe") or self.resident_probe
+        if not probe:
+            return [0] * len(self.nodes)
+        results = await self.fan(probe, 30, {"id": model["id"], "label": model["kv_label"]})
+        credits = []
+        for code, text in results:
+            try:
+                credits.append(max(0, int(text.split()[-1])) if code == 0 and text else 0)
+            except (IndexError, ValueError):
+                credits.append(0)
+        return credits
     async def admit(self, model, reclaimed_others=False):
         before = await self.available()
+        credits = await self.resident_credit(model)
+        eff = [b + c for b, c in zip(before, credits)]
         need = int(model["node_memory_bytes"]) + self.memory_margin
-        if not reclaimed_others and any(value < need for value in before):
+        if not reclaimed_others and any(value < need for value in eff):
             await self.reclaim_all([other for other in self.models.values() if other["id"] != model["id"]])
             before = await self.available()
-        if any(value < need for value in before):
+            credits = await self.resident_credit(model)
+            eff = [b + c for b, c in zip(before, credits)]
+        if any(value < need for value in eff) and any(v < need and c == 0 for v, c in zip(eff, credits)):
             self.check(await self.fan(model["node_reclaim"], 120, {}), f"{model['id']} own cold arena release")
             before = await self.available()
+            credits = await self.resident_credit(model)
+            eff = [b + c for b, c in zip(before, credits)]
         deadline = time.time() + self.release_seconds
-        while any(value < need for value in before) and time.time() < deadline:
+        while any(value < need for value in eff) and time.time() < deadline:
             await asyncio.sleep(0.05)
             before = await self.available()
-        short = [f"{self.nodes[rank]} {value / 2**30:.1f}" for rank, value in enumerate(before) if value < need]
+            credits = await self.resident_credit(model)
+            eff = [b + c for b, c in zip(before, credits)]
+        short = [f"{self.nodes[rank]} {value / 2**30:.1f}" for rank, value in enumerate(eff) if value < need]
         if short:
             raise SwapError(f"{model['id']} needs {need / 2**30:.1f} GiB available per node "
                             f"({int(model['node_memory_bytes']) / 2**30:.1f} GiB projected + {self.memory_margin / 2**30:.1f} GiB margin); "
@@ -233,22 +383,14 @@ class Swapper:
             if probe[0] != 0:
                 await self.drain(model, initial=probe)
         stopping = [model for model in models if model.get("hub_stop")]
-        if len(models) == 1:
-            node_job = self.fan(models[0]["node_stop"], self.node_seconds, {})
-            node_what = f"{models[0]['id']} engine stop"
-        else:
-            joined = " && ".join(f"( {model['node_stop']} )" for model in models)
-            node_job = self.fan(joined, self.node_seconds, {})
-            node_what = f"{len(models)} models' engine stop"
-        api_results, node_results, hub_results = await asyncio.gather(
-            asyncio.gather(*(self.local(model["api_stop"], 60) for model in models)),
-            node_job,
-            asyncio.gather(*(self.local(model["hub_stop"], self.hub_seconds) for model in stopping)),
-        )
+        api_results = await asyncio.gather(*(self.local(model["api_stop"], 60) for model in models))
         for model, (code, text) in zip(models, api_results):
             if code != 0:
                 raise SwapError(f"{model['id']} api stop exit {code}: {text[-300:]}")
-        self.check(node_results, node_what)
+        node_cmd = models[0]["node_stop"] if len(models) == 1 else " && ".join(f"( {m['node_stop']} )" for m in models)
+        node_what = f"{models[0]['id']} engine stop" if len(models) == 1 else f"{len(models)} models' engine stop"
+        self.check(await self.fan(node_cmd, self.node_seconds, {}), node_what)
+        hub_results = await asyncio.gather(*(self.local(model["hub_stop"], self.hub_seconds) for model in stopping))
         for model, (code, text) in zip(stopping, hub_results):
             if code != 0:
                 raise SwapError(f"{model['id']} hub service stop exit {code}: {text[-300:]}")
@@ -325,6 +467,8 @@ class Swapper:
         try:
             if await self.ready(model):
                 self.active = target
+                self.last_resident_model = target
+                self.warm_local_kv_models.add(target)
                 boot_elapsed = round(max(0.01, time.time() - self.swap_started), 2)
             else:
                 self.active = None
@@ -333,7 +477,13 @@ class Swapper:
                 await self.stop_all(others + [model])
                 if not was_clean:
                     self.enter("releasing KV pools")
-                    await self.release(list(dict.fromkeys(other["kv_label"] for other in others)))
+                    dropped_labels = [
+                        other["kv_label"] for other in others if other["kv_label"] != model["kv_label"]
+                    ]
+                    await self.release(list(dict.fromkeys(dropped_labels)))
+                    for other in others:
+                        if other["kv_label"] != model["kv_label"]:
+                            self.warm_local_kv_models.discard(other["id"])
                     if others:
                         self.enter("reclaiming cold arenas")
                         await self.reclaim_all(others)
@@ -344,6 +494,8 @@ class Swapper:
                 self.measure(model, before, await self.available())
                 measured = self.memory
                 self.active = target
+                self.last_resident_model = target
+                self.warm_local_kv_models.add(target)
             self.state = "idle"
             self.last_swap_elapsed_s = boot_elapsed
         except SwapError as error:
@@ -491,7 +643,7 @@ def main():
     arguments = parser.parse_args()
     token = read_token(arguments.token_file)
     with open(arguments.config) as handle:
-        swapper = Swapper(_cb_jw(_cj.load,handle))
+        swapper = Swapper(upgrade_swap_config(json.load(handle)))
     web.run_app(build(swapper, token), host=arguments.host, port=arguments.port, print=None)
 if __name__ == "__main__":
     main()

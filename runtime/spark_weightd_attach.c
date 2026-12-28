@@ -199,6 +199,16 @@ static int32_t AttachDeviceId(void)
     return device;
 }
 
+static void **attach_open_handles(uint32_t count)
+{
+    return (void **)calloc(count, sizeof(void *));
+}
+
+static void attach_free_handles(void **handles)
+{
+    free(handles);
+}
+
 static void AttachMapUndo(SparkWeightdAttachOutcome *outcome)
 {
     if (outcome->map_base != 0) {
@@ -214,7 +224,7 @@ static void AttachMapUndo(SparkWeightdAttachOutcome *outcome)
             (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
         }
     }
-    free(outcome->map_handles);
+    attach_free_handles(outcome->map_handles);
     outcome->map_handles = 0;
     outcome->map_base = 0;
     outcome->map_span_bytes = 0ull;
@@ -352,7 +362,7 @@ SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome,
         return AttachFailImport(outcome, 0, reason, "import_exchange");
     }
     if (batch.status != SPARK_STATUS_OK) {
-        return AttachFailImport(outcome, 0, reason, SparkStatusToString(batch.status));
+        return AttachFailImport(outcome, &batch, reason, SparkStatusToString(batch.status));
     }
     if (!AttachShapeValid(batch.chunk_bytes, batch.chunk_count)) {
         return AttachFailImport(outcome, &batch, reason, "import_shape");
@@ -361,7 +371,7 @@ SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome,
     if (covered < expected_arena_bytes) {
         return AttachFailImport(outcome, &batch, reason, "import_short");
     }
-    outcome->map_handles = (void **)calloc(batch.chunk_count, sizeof(void *));
+    outcome->map_handles = attach_open_handles(batch.chunk_count);
     if (outcome->map_handles == 0) {
         return AttachFailImport(outcome, &batch, reason, "import_shape");
     }

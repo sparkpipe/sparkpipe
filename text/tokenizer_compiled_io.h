@@ -518,11 +518,11 @@ static SparkStatus tok_load_compiled_alloc(
     if (st == SPARK_STATUS_OK)
         st = tok_read_compiled_vocab_alloc(file, tok, hdr.vocab_count);
     if (st == SPARK_STATUS_OK)
-        st = tok_build_byte_tokens(tok);
-    if (st == SPARK_STATUS_OK)
         st = tok_read_compiled_merges_alloc(file, tok, hdr.merge_count);
     if (st == SPARK_STATUS_OK)
         st = tok_read_compiled_specials_alloc(file, tok, hdr.special_count);
+    if (st == SPARK_STATUS_OK)
+        st = tok_build_byte_tokens(tok);
     if (st == SPARK_STATUS_OK)
         st = tok_build_rev_vocab_alloc(tok);
     if (fclose(file) != 0 && st == SPARK_STATUS_OK)

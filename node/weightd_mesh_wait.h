@@ -190,7 +190,7 @@ typedef struct WmWaitEval {
     uint64_t error;
     uint64_t diag;
     uint32_t index;
-    uint32_t first;
+    uint8_t first;
 } WmWaitEval;
 
 static uint32_t wm_wait_eval_req(const SparkWeightdMeshWaitRequest *req, WmWaitEval *ev)
@@ -218,7 +218,7 @@ static uint32_t wm_wait_eval_req(const SparkWeightdMeshWaitRequest *req, WmWaitE
         return 0u;
     if (req->kind == SPARK_WEIGHTD_MESH_WAIT_SHIPPED)
         return wm_wait_check_shipped(ev->index, req, ev->now_ns, &ev->error, &ev->diag);
-    return wm_peers_arrived(ev->index, req, ev->now_ns, ev->first, &ev->diag);
+    return wm_peers_arrived(ev->index, req, ev->now_ns, (uint32_t)ev->first, &ev->diag);
 }
 
 static void wm_wait_poll_one(uint32_t index, uint64_t now_ns, uint32_t *outstanding)

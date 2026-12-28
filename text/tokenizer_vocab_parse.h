@@ -3,6 +3,61 @@
 
 #include "tokenizer_core_tables.h"
 
+typedef struct TokScratchBuf {
+    char *heap;
+    uint32_t heap_cap;
+    char fixed[1024];
+} TokScratchBuf;
+
+static char *tok_scratch_ensure_alloc(TokScratchBuf *sb, uint64_t need)
+{
+    if (need <= sizeof(sb->fixed))
+        return sb->fixed;
+    if (need > UINT32_MAX)
+        return 0;
+    if ((uint32_t)need <= sb->heap_cap)
+        return sb->heap;
+    uint64_t next_cap = sb->heap_cap != 0u ? (uint64_t)sb->heap_cap * 2u : 2048u;
+    if (next_cap < need)
+        next_cap = need;
+    if (next_cap > UINT32_MAX)
+        next_cap = need;
+    char *grown = (char *)realloc(sb->heap, (size_t)next_cap);
+    if (grown == 0)
+        return 0;
+    sb->heap = grown;
+    sb->heap_cap = (uint32_t)next_cap;
+    return sb->heap;
+}
+
+static void tok_scratch_release(TokScratchBuf *sb)
+{
+    free(sb->heap);
+    sb->heap = 0;
+    sb->heap_cap = 0u;
+}
+
+static SparkStatus tok_decode_json_scratch_alloc(const SparkJsonDocument *doc,
+    int32_t tok_idx, TokScratchBuf *sb, const char **text_out, uint32_t *len_out)
+{
+    if (!SparkJsonTokenIsType(doc, tok_idx, SPARK_JSON_TOKEN_STRING))
+        return SPARK_STATUS_PARSE_ERROR;
+    const SparkJsonToken *jt = &doc->tokens[tok_idx];
+    if (jt->start < 0 || jt->end < jt->start)
+        return SPARK_STATUS_PARSE_ERROR;
+    uint32_t cap = (uint32_t)(jt->end - jt->start) + 1u;
+    char *dst = tok_scratch_ensure_alloc(sb, cap);
+    if (dst == 0)
+        return SPARK_STATUS_INTERNAL_ERROR;
+    uint32_t dec_len = 0u;
+    SparkStatus st = SparkJsonDecodeToBuffer(doc, tok_idx, dst, cap, &dec_len);
+    if (st != SPARK_STATUS_OK)
+        return SPARK_STATUS_PARSE_ERROR;
+    *text_out = dst;
+    *len_out = dec_len;
+    return SPARK_STATUS_OK;
+}
+
 static int32_t tok_json_next_child(
     const SparkJsonDocument *doc, int32_t parent_idx, int32_t prev_idx)
 {
@@ -25,25 +80,25 @@ static uint32_t tok_json_obj_count(const SparkJsonDocument *doc, int32_t obj_idx
     return doc->tokens[obj_idx].child_count / 2u;
 }
 
-static SparkStatus tok_vocab_entry_insert_alloc(
-    SparkTokenizer *tok, const SparkJsonDocument *doc,
-    int32_t key_idx, int32_t val_idx, uint32_t entry_idx)
+static SparkStatus tok_vocab_entry_insert_alloc(SparkTokenizer *tok,
+    const SparkJsonDocument *doc, int32_t key_idx, uint32_t entry_idx, TokScratchBuf *sb)
 {
+    int32_t val_idx = tok_json_next_child(doc, doc->tokens[key_idx].parent, key_idx);
     uint32_t token_id = 0u;
-    char *token_text = 0;
-    TokStringTableRef tbl;
-    SparkStatus st;
+    uint32_t token_len = 0u;
+    const char *token_text = 0;
     if (val_idx < 0 || SparkJsonGetUInt32(doc, val_idx, &token_id) != SPARK_STATUS_OK)
         return SPARK_STATUS_PARSE_ERROR;
-    if (token_id > SPARK_TOKENIZER_MAX_TOKEN_ID ||
-        SparkJsonCopyString(doc, key_idx, &token_text) != SPARK_STATUS_OK)
+    if (token_id > SPARK_TOKENIZER_MAX_TOKEN_ID)
         return SPARK_STATUS_PARSE_ERROR;
-    tbl = (TokStringTableRef){
+    SparkStatus st = tok_decode_json_scratch_alloc(doc, key_idx, sb, &token_text, &token_len);
+    if (st != SPARK_STATUS_OK)
+        return st;
+    TokStringTableRef tbl = {
         tok->vocabulary_entries, tok->vocabulary_buckets, tok->vocabulary_bucket_count,
     };
     st = tok_str_table_insert_alloc(
-        &tbl, entry_idx, (TokTextSpan){token_text, (uint32_t)strlen(token_text)}, token_id);
-    free(token_text);
+        &tbl, entry_idx, (TokTextSpan){token_text, token_len}, token_id);
     if (st == SPARK_STATUS_OK && token_id > tok->maximum_token_id)
         tok->maximum_token_id = token_id;
     return st;
@@ -54,51 +109,72 @@ static SparkStatus tok_parse_vocab_alloc(
 {
     int32_t key_idx;
     uint32_t entry_idx = 0u;
-    SparkStatus st;
     if (tok == 0 || !SparkJsonTokenIsType(doc, vocab_idx, SPARK_JSON_TOKEN_OBJECT))
         return SPARK_STATUS_INVALID_ARGUMENT;
     tok->vocabulary_count = tok_json_obj_count(doc, vocab_idx);
-    st = tok_str_table_alloc(&tok->vocabulary_entries, &tok->vocabulary_buckets,
+    SparkStatus st = tok_str_table_alloc(&tok->vocabulary_entries, &tok->vocabulary_buckets,
         &tok->vocabulary_bucket_count, tok->vocabulary_count);
     if (st != SPARK_STATUS_OK)
         return st;
+    TokScratchBuf sb = {0};
     key_idx = tok_json_next_child(doc, vocab_idx, vocab_idx);
     while (key_idx >= 0) {
         int32_t val_idx = tok_json_next_child(doc, vocab_idx, key_idx);
-        st = tok_vocab_entry_insert_alloc(tok, doc, key_idx, val_idx, entry_idx);
-        if (st != SPARK_STATUS_OK)
+        st = tok_vocab_entry_insert_alloc(tok, doc, key_idx, entry_idx, &sb);
+        if (st != SPARK_STATUS_OK) {
+            tok_scratch_release(&sb);
             return st;
+        }
         entry_idx += 1u;
         key_idx = tok_json_next_child(doc, vocab_idx, val_idx);
     }
+    tok_scratch_release(&sb);
     return entry_idx == tok->vocabulary_count ? SPARK_STATUS_OK : SPARK_STATUS_PARSE_ERROR;
+}
+
+static uint64_t tok_hash_vocab_entry(uint64_t digest, const SparkTokenizerStringEntry *e)
+{
+    digest = (digest ^ e->value) * UINT64_C(1099511628211);
+    if (e->text == 0)
+        return digest;
+    for (uint32_t b = 0u; b < e->text_bytes; ++b)
+        digest = (digest ^ (uint8_t)e->text[b]) * UINT64_C(1099511628211);
+    return digest;
+}
+
+static SparkStatus tok_index_rev_entry(
+    SparkTokenizer *tok, const SparkTokenizerStringEntry *e)
+{
+    if (e->text == 0 || e->value > tok->maximum_token_id)
+        return SPARK_STATUS_OK;
+    if (tok->token_text_by_id[e->value] != 0)
+        return SPARK_STATUS_DUPLICATE;
+    tok->token_text_by_id[e->value] = e->text;
+    tok->token_text_bytes_by_id[e->value] = e->text_bytes;
+    return SPARK_STATUS_OK;
 }
 
 static SparkStatus tok_build_rev_vocab_alloc(SparkTokenizer *tok)
 {
     static uint64_t gen_counter;
-    uint32_t i;
-    uint64_t digest;
     if (tok == 0 || tok->vocabulary_count == 0u)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    tok->token_text_by_id =
-        (char **)calloc((uint64_t)tok->maximum_token_id + 1u, sizeof(*tok->token_text_by_id));
-    tok->token_text_bytes_by_id = (uint32_t *)calloc(
-        (uint64_t)tok->maximum_token_id + 1u, sizeof(*tok->token_text_bytes_by_id));
+    uint64_t slot_count = (uint64_t)tok->maximum_token_id + 1u;
+    if (slot_count == 0u || slot_count > SIZE_MAX / sizeof(*tok->token_text_by_id))
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    tok->token_text_by_id = (char **)calloc((size_t)slot_count, sizeof(*tok->token_text_by_id));
+    tok->token_text_bytes_by_id =
+        (uint32_t *)calloc((size_t)slot_count, sizeof(*tok->token_text_bytes_by_id));
     if (tok->token_text_by_id == 0 || tok->token_text_bytes_by_id == 0)
         return SPARK_STATUS_INTERNAL_ERROR;
-    digest = UINT64_C(1469598103934665603) ^
+    uint64_t digest = UINT64_C(1469598103934665603) ^
         (__atomic_add_fetch(&gen_counter, 1u, __ATOMIC_RELAXED) * UINT64_C(1099511628211));
-    for (i = 0u; i < tok->vocabulary_count; ++i) {
+    for (uint32_t i = 0u; i < tok->vocabulary_count; ++i) {
         SparkTokenizerStringEntry *e = &tok->vocabulary_entries[i];
-        uint32_t b;
-        digest = (digest ^ e->value) * UINT64_C(1099511628211);
-        for (b = 0u; e->text != 0 && b < e->text_bytes; ++b)
-            digest = (digest ^ (uint8_t)e->text[b]) * UINT64_C(1099511628211);
-        if (e->text != 0 && e->value <= tok->maximum_token_id) {
-            tok->token_text_by_id[e->value] = e->text;
-            tok->token_text_bytes_by_id[e->value] = e->text_bytes;
-        }
+        digest = tok_hash_vocab_entry(digest, e);
+        SparkStatus st = tok_index_rev_entry(tok, e);
+        if (st != SPARK_STATUS_OK)
+            return st;
     }
 #ifdef SPARK_TOK_HAS_CACHE_DIGEST
     tok->cache_digest = digest != 0u ? digest : 1u;
@@ -110,22 +186,20 @@ static SparkStatus tok_build_rev_vocab_alloc(SparkTokenizer *tok)
 
 static SparkStatus tok_build_byte_tokens(SparkTokenizer *tok)
 {
-    uint32_t b;
     if (tok == 0)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    for (b = 0u; b < SPARK_TOKENIZER_BYTE_COUNT; ++b) {
+    for (uint32_t b = 0u; b < SPARK_TOKENIZER_BYTE_COUNT; ++b) {
         char enc[SPARK_TOKENIZER_INITIAL_BYTE_SYMBOL_BYTES];
-        uint32_t n;
         uint32_t id = 0u;
         tok->byte_token_ids[b] = SPARK_TOKENIZER_NO_TOKEN_ID;
         if (tok->model_kind == SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE) {
             char fb[8];
-            n = (uint32_t)snprintf(fb, sizeof(fb), "<0x%02X>", b);
+            uint32_t n = (uint32_t)snprintf(fb, sizeof(fb), "<0x%02X>", b);
             if (tok_find_token_id(tok, fb, n, &id) == SPARK_STATUS_OK)
                 tok->byte_token_ids[b] = id;
             continue;
         }
-        n = tok_append_utf8_cp(enc, tok_byte_to_cp(b));
+        uint32_t n = tok_append_utf8_cp(enc, tok_byte_to_cp(b));
         if (tok_find_token_id(tok, enc, n, &id) == SPARK_STATUS_OK)
             tok->byte_token_ids[b] = id;
         else if (tok->has_unk_token != 0u)
@@ -134,129 +208,95 @@ static SparkStatus tok_build_byte_tokens(SparkTokenizer *tok)
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus tok_make_merge_key_alloc(
-    TokTextSpan left, TokTextSpan right, char **key_out, uint32_t *bytes_out)
+static SparkStatus tok_decode_merge_arr_alloc(const SparkJsonDocument *doc,
+    int32_t arr_idx, TokScratchBuf *sb, TokTextSpan *span_out)
 {
-    char *key;
-    uint64_t total;
-    if (key_out == 0 || bytes_out == 0 || left.text == 0 || right.text == 0)
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    *key_out = 0;
-    *bytes_out = 0u;
-    total = (uint64_t)left.bytes + 1u + right.bytes;
-    if (total > UINT32_MAX)
+    if (SparkJsonGetArrayElementCount(doc, arr_idx) != 2u)
+        return SPARK_STATUS_PARSE_ERROR;
+    int32_t l_idx = SparkJsonGetArrayElement(doc, arr_idx, 0u);
+    int32_t r_idx = SparkJsonGetArrayElement(doc, arr_idx, 1u);
+    if (!SparkJsonTokenIsType(doc, l_idx, SPARK_JSON_TOKEN_STRING) ||
+        !SparkJsonTokenIsType(doc, r_idx, SPARK_JSON_TOKEN_STRING))
+        return SPARK_STATUS_PARSE_ERROR;
+    const SparkJsonToken *lt = &doc->tokens[l_idx];
+    const SparkJsonToken *rt = &doc->tokens[r_idx];
+    if (lt->start < 0 || lt->end < lt->start || rt->start < 0 || rt->end < rt->start)
+        return SPARK_STATUS_PARSE_ERROR;
+    uint64_t l_cap = (uint64_t)(uint32_t)(lt->end - lt->start) + 1u;
+    uint64_t r_cap = (uint64_t)(uint32_t)(rt->end - rt->start) + 1u;
+    if (l_cap + r_cap > UINT32_MAX)
         return SPARK_STATUS_CAPACITY_EXCEEDED;
-    key = (char *)malloc((size_t)total + 1u);
-    if (key == 0)
+    char *dst = tok_scratch_ensure_alloc(sb, l_cap + r_cap);
+    if (dst == 0)
         return SPARK_STATUS_INTERNAL_ERROR;
-    memcpy(key, left.text, left.bytes);
-    key[left.bytes] = ' ';
-    memcpy(key + left.bytes + 1u, right.text, right.bytes);
-    key[total] = '\0';
-    *key_out = key;
-    *bytes_out = (uint32_t)total;
+    uint32_t l_len = 0u;
+    uint32_t r_len = 0u;
+    if (SparkJsonDecodeToBuffer(doc, l_idx, dst, (uint32_t)l_cap, &l_len) != SPARK_STATUS_OK)
+        return SPARK_STATUS_PARSE_ERROR;
+    dst[l_len] = ' ';
+    if (SparkJsonDecodeToBuffer(doc, r_idx, dst + l_len + 1u, (uint32_t)r_cap, &r_len) !=
+        SPARK_STATUS_OK)
+        return SPARK_STATUS_PARSE_ERROR;
+    *span_out = (TokTextSpan){dst, l_len + 1u + r_len};
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus tok_parse_merge_str_alloc(
-    const char *text, uint32_t bytes, char **key_out, uint32_t *bytes_out)
+static SparkStatus tok_extract_merge_span_alloc(const SparkJsonDocument *doc,
+    int32_t m_idx, TokScratchBuf *sb, TokTextSpan *span_out)
 {
-    uint32_t i;
-    if (text == 0 || key_out == 0 || bytes_out == 0)
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    for (i = 0u; i < bytes; ++i) {
-        if (text[i] == ' ') {
-            TokTextSpan l = {text, i};
-            TokTextSpan r = {text + i + 1u, bytes - i - 1u};
-            return tok_make_merge_key_alloc(l, r, key_out, bytes_out);
-        }
-    }
-    return SPARK_STATUS_PARSE_ERROR;
-}
-
-static SparkStatus tok_parse_merge_arr_alloc(
-    const SparkJsonDocument *doc, int32_t arr_idx, char **key_out, uint32_t *bytes_out)
-{
-    int32_t l_idx;
-    int32_t r_idx;
-    char *l_txt = 0;
-    char *r_txt = 0;
-    SparkStatus st;
-    if (SparkJsonGetArrayElementCount(doc, arr_idx) != 2u)
-        return SPARK_STATUS_PARSE_ERROR;
-    l_idx = SparkJsonGetArrayElement(doc, arr_idx, 0u);
-    r_idx = SparkJsonGetArrayElement(doc, arr_idx, 1u);
-    if (SparkJsonCopyString(doc, l_idx, &l_txt) != SPARK_STATUS_OK)
-        return SPARK_STATUS_PARSE_ERROR;
-    if (SparkJsonCopyString(doc, r_idx, &r_txt) != SPARK_STATUS_OK) {
-        free(l_txt);
-        return SPARK_STATUS_PARSE_ERROR;
-    }
-    st = tok_make_merge_key_alloc(
-        (TokTextSpan){l_txt, (uint32_t)strlen(l_txt)},
-        (TokTextSpan){r_txt, (uint32_t)strlen(r_txt)},
-        key_out, bytes_out);
-    free(l_txt);
-    free(r_txt);
-    return st;
-}
-
-static SparkStatus tok_extract_one_merge_alloc(
-    const SparkJsonDocument *doc, int32_t m_idx, char **key_out, uint32_t *bytes_out)
-{
-    char *m_txt = 0;
-    SparkStatus st;
     if (!SparkJsonTokenIsType(doc, m_idx, SPARK_JSON_TOKEN_STRING))
-        return tok_parse_merge_arr_alloc(doc, m_idx, key_out, bytes_out);
-    if (SparkJsonCopyString(doc, m_idx, &m_txt) != SPARK_STATUS_OK)
+        return tok_decode_merge_arr_alloc(doc, m_idx, sb, span_out);
+    const char *txt = 0;
+    uint32_t len = 0u;
+    SparkStatus st = tok_decode_json_scratch_alloc(doc, m_idx, sb, &txt, &len);
+    if (st != SPARK_STATUS_OK)
+        return st;
+    if (memchr(txt, ' ', len) == 0)
         return SPARK_STATUS_PARSE_ERROR;
-    st = tok_parse_merge_str_alloc(m_txt, (uint32_t)strlen(m_txt), key_out, bytes_out);
-    free(m_txt);
-    return st;
+    *span_out = (TokTextSpan){txt, len};
+    return SPARK_STATUS_OK;
 }
 
 static SparkStatus tok_parse_merges_alloc(
     SparkTokenizer *tok, const SparkJsonDocument *doc, int32_t merges_idx)
 {
     uint32_t idx = 0u;
-    int32_t child;
-    TokStringTableRef tbl;
-    SparkStatus st;
     if (tok == 0 || !SparkJsonTokenIsType(doc, merges_idx, SPARK_JSON_TOKEN_ARRAY))
         return SPARK_STATUS_INVALID_ARGUMENT;
     tok->merge_count = SparkJsonGetArrayElementCount(doc, merges_idx);
-    st = tok_str_table_alloc(&tok->merge_entries, &tok->merge_buckets,
+    SparkStatus st = tok_str_table_alloc(&tok->merge_entries, &tok->merge_buckets,
         &tok->merge_bucket_count, tok->merge_count);
     if (st != SPARK_STATUS_OK)
         return st;
-    tbl = (TokStringTableRef){tok->merge_entries, tok->merge_buckets, tok->merge_bucket_count};
-    for (child = tok_json_next_child(doc, merges_idx, merges_idx);
+    TokStringTableRef tbl = {tok->merge_entries, tok->merge_buckets, tok->merge_bucket_count};
+    TokScratchBuf sb = {0};
+    for (int32_t child = tok_json_next_child(doc, merges_idx, merges_idx);
         child >= 0 && idx < tok->merge_count;
         child = tok_json_next_child(doc, merges_idx, child)) {
-        char *key = 0;
-        uint32_t key_b = 0u;
-        st = tok_extract_one_merge_alloc(doc, child, &key, &key_b);
-        if (st != SPARK_STATUS_OK)
+        TokTextSpan key = {0, 0u};
+        st = tok_extract_merge_span_alloc(doc, child, &sb, &key);
+        if (st != SPARK_STATUS_OK) {
+            tok_scratch_release(&sb);
             return st;
-        st = tok_str_table_insert_alloc(&tbl, idx, (TokTextSpan){key, key_b}, idx);
-        free(key);
+        }
+        st = tok_str_table_insert_alloc(&tbl, idx, key, idx);
         idx += 1u;
-        if (st != SPARK_STATUS_OK && st != SPARK_STATUS_DUPLICATE)
+        if (st != SPARK_STATUS_OK && st != SPARK_STATUS_DUPLICATE) {
+            tok_scratch_release(&sb);
             return st;
+        }
     }
+    tok_scratch_release(&sb);
     return idx == tok->merge_count ? SPARK_STATUS_OK : SPARK_STATUS_PARSE_ERROR;
 }
 
-static SparkStatus tok_register_merge_key_alloc(
-    SparkTokenizer *tok, const SparkTokenizerStringEntry *me)
+static SparkStatus tok_register_merge_entry_alloc(
+    SparkTokenizer *tok, const SparkTokenizerStringEntry *me, TokScratchBuf *sb)
 {
     uint32_t sep = 0u;
     uint32_t l_id = 0u;
     uint32_t r_id = 0u;
     uint32_t m_id = 0u;
-    uint32_t m_bytes;
-    char *m_txt;
-    SparkStatus st;
     if (me->text == 0)
         return SPARK_STATUS_OK;
     while (sep < me->text_bytes && me->text[sep] != ' ')
@@ -265,33 +305,31 @@ static SparkStatus tok_register_merge_key_alloc(
         return SPARK_STATUS_OK;
     if (tok_find_token_id(tok, me->text, sep, &l_id) != SPARK_STATUS_OK)
         return SPARK_STATUS_OK;
-    if (tok_find_token_id(tok, me->text + sep + 1u, me->text_bytes - sep - 1u, &r_id) !=
-        SPARK_STATUS_OK)
+    uint32_t r_bytes = me->text_bytes - sep - 1u;
+    if (tok_find_token_id(tok, me->text + sep + 1u, r_bytes, &r_id) != SPARK_STATUS_OK)
         return SPARK_STATUS_OK;
-    m_bytes = me->text_bytes - 1u;
-    m_txt = (char *)malloc((size_t)m_bytes + 1u);
+    uint32_t m_bytes = me->text_bytes - 1u;
+    char *m_txt = tok_scratch_ensure_alloc(sb, (uint64_t)m_bytes + 1u);
     if (m_txt == 0)
         return SPARK_STATUS_INTERNAL_ERROR;
     memcpy(m_txt, me->text, sep);
-    memcpy(m_txt + sep, me->text + sep + 1u, me->text_bytes - sep - 1u);
+    memcpy(m_txt + sep, me->text + sep + 1u, r_bytes);
     m_txt[m_bytes] = '\0';
-    st = tok_find_token_id(tok, m_txt, m_bytes, &m_id);
-    free(m_txt);
-    if (st != SPARK_STATUS_OK)
+    if (tok_find_token_id(tok, m_txt, m_bytes, &m_id) != SPARK_STATUS_OK)
         return SPARK_STATUS_OK;
-    st = tok_merge_table_insert(tok, l_id, r_id, m_id, me->value);
+    SparkStatus st = tok_merge_table_insert(tok, l_id, r_id, m_id, me->value);
     return st == SPARK_STATUS_DUPLICATE ? SPARK_STATUS_OK : st;
 }
 
 static SparkStatus tok_build_merge_pairs_alloc(SparkTokenizer *tok)
 {
-    uint32_t i;
-    SparkStatus st;
     if (tok == 0)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    st = tok_merge_table_alloc(tok, tok->merge_count);
-    for (i = 0u; st == SPARK_STATUS_OK && i < tok->merge_count; ++i)
-        st = tok_register_merge_key_alloc(tok, &tok->merge_entries[i]);
+    SparkStatus st = tok_merge_table_alloc(tok, tok->merge_count);
+    TokScratchBuf sb = {0};
+    for (uint32_t i = 0u; st == SPARK_STATUS_OK && i < tok->merge_count; ++i)
+        st = tok_register_merge_entry_alloc(tok, &tok->merge_entries[i], &sb);
+    tok_scratch_release(&sb);
     return st;
 }
 
@@ -317,9 +355,8 @@ static SparkStatus tok_parse_one_added_alloc(
     bool is_sp = false;
     bool strip_l = false;
     uint32_t id = 0u;
-    uint32_t len;
+    uint32_t len = 0u;
     char *content = 0;
-    SparkTokenizerSpecialToken *dst;
     if (sp_m >= 0 && SparkJsonGetBoolean(doc, sp_m, &is_sp) != SPARK_STATUS_OK)
         return SPARK_STATUS_PARSE_ERROR;
     if (id_m < 0 || ct_m < 0)
@@ -331,14 +368,13 @@ static SparkStatus tok_parse_one_added_alloc(
         return SPARK_STATUS_UNSUPPORTED;
     if (SparkJsonGetUInt32(doc, id_m, &id) != SPARK_STATUS_OK || id > SPARK_TOKENIZER_MAX_TOKEN_ID)
         return SPARK_STATUS_PARSE_ERROR;
-    if (SparkJsonCopyString(doc, ct_m, &content) != SPARK_STATUS_OK)
+    if (SparkJsonCopyStringBytes(doc, ct_m, &content, &len) != SPARK_STATUS_OK)
         return SPARK_STATUS_PARSE_ERROR;
-    len = (uint32_t)strlen(content);
     if (len == 0u) {
         free(content);
         return SPARK_STATUS_SCHEMA_ERROR;
     }
-    dst = &tok->special_tokens[tok->special_token_count++];
+    SparkTokenizerSpecialToken *dst = &tok->special_tokens[tok->special_token_count++];
     dst->text = content;
     dst->text_bytes = len;
     dst->token_id = id;
@@ -352,17 +388,20 @@ static SparkStatus tok_parse_one_added_alloc(
 static SparkStatus tok_parse_added_tokens_alloc(
     SparkTokenizer *tok, const SparkJsonDocument *doc, int32_t arr_idx)
 {
-    uint32_t count;
-    uint32_t i = 0u;
-    int32_t obj_idx;
     if (arr_idx < 0 || !SparkJsonTokenIsType(doc, arr_idx, SPARK_JSON_TOKEN_ARRAY))
         return SPARK_STATUS_OK;
-    count = SparkJsonGetArrayElementCount(doc, arr_idx);
+    uint32_t count = SparkJsonGetArrayElementCount(doc, arr_idx);
+    if (count == 0u)
+        return SPARK_STATUS_OK;
+    size_t elem_cnt = (size_t)count;
+    if (elem_cnt > SIZE_MAX / sizeof(*tok->special_tokens))
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
     tok->special_tokens =
-        (SparkTokenizerSpecialToken *)calloc(count, sizeof(*tok->special_tokens));
-    if (count != 0u && tok->special_tokens == 0)
+        (SparkTokenizerSpecialToken *)calloc(elem_cnt, sizeof(*tok->special_tokens));
+    if (tok->special_tokens == 0)
         return SPARK_STATUS_INTERNAL_ERROR;
-    for (obj_idx = tok_json_next_child(doc, arr_idx, arr_idx);
+    uint32_t i = 0u;
+    for (int32_t obj_idx = tok_json_next_child(doc, arr_idx, arr_idx);
         obj_idx >= 0 && i < count;
         obj_idx = tok_json_next_child(doc, arr_idx, obj_idx), ++i) {
         if (SparkJsonTokenIsType(doc, obj_idx, SPARK_JSON_TOKEN_OBJECT)) {
@@ -374,23 +413,34 @@ static SparkStatus tok_parse_added_tokens_alloc(
     return SPARK_STATUS_OK;
 }
 
-static int32_t tok_cmp_special_desc(const void *left, const void *right)
+static uint32_t tok_special_precedes(
+    const SparkTokenizerSpecialToken *left, const SparkTokenizerSpecialToken *right)
 {
-    const SparkTokenizerSpecialToken *l = (const SparkTokenizerSpecialToken *)left;
-    const SparkTokenizerSpecialToken *r = (const SparkTokenizerSpecialToken *)right;
-    if (l->text_bytes != r->text_bytes)
-        return l->text_bytes > r->text_bytes ? -1 : 1;
-    if (l->token_id == r->token_id)
-        return 0;
-    return l->token_id < r->token_id ? -1 : 1;
+    if (left->text_bytes != right->text_bytes)
+        return left->text_bytes > right->text_bytes ? 1u : 0u;
+    return left->token_id < right->token_id ? 1u : 0u;
 }
 
 static void tok_sort_special_tokens(SparkTokenizer *tok)
 {
     if (tok == 0 || tok->special_token_count <= 1u)
         return;
-    qsort(tok->special_tokens, tok->special_token_count,
-        sizeof(*tok->special_tokens), tok_cmp_special_desc);
+    SparkTokenizerSpecialToken *arr = tok->special_tokens;
+    uint32_t n = tok->special_token_count;
+    uint32_t gap = 1u;
+    while (gap < n / 3u)
+        gap = gap * 3u + 1u;
+    for (; gap > 0u; gap /= 3u) {
+        for (uint32_t i = gap; i < n; ++i) {
+            SparkTokenizerSpecialToken cur = arr[i];
+            uint32_t j = i;
+            while (j >= gap && tok_special_precedes(&cur, &arr[j - gap])) {
+                arr[j] = arr[j - gap];
+                j -= gap;
+            }
+            arr[j] = cur;
+        }
+    }
 }
 
 static uint32_t tok_json_find_bool_rec(
@@ -400,10 +450,9 @@ static uint32_t tok_json_find_bool_obj(
     const SparkJsonDocument *doc, int32_t idx, const char *name, bool *out)
 {
     int32_t m = SparkJsonFindObjectMember(doc, idx, name);
-    int32_t k;
     if (m >= 0 && SparkJsonGetBoolean(doc, m, out) == SPARK_STATUS_OK)
         return 1u;
-    k = tok_json_next_child(doc, idx, idx);
+    int32_t k = tok_json_next_child(doc, idx, idx);
     while (k >= 0) {
         int32_t v = tok_json_next_child(doc, idx, k);
         if (v < 0)
@@ -418,14 +467,12 @@ static uint32_t tok_json_find_bool_obj(
 static uint32_t tok_json_find_bool_rec(
     const SparkJsonDocument *doc, int32_t idx, const char *name, bool *out)
 {
-    uint32_t n;
-    uint32_t i;
     if (SparkJsonTokenIsType(doc, idx, SPARK_JSON_TOKEN_OBJECT))
         return tok_json_find_bool_obj(doc, idx, name, out);
     if (!SparkJsonTokenIsType(doc, idx, SPARK_JSON_TOKEN_ARRAY))
         return 0u;
-    n = SparkJsonGetArrayElementCount(doc, idx);
-    for (i = 0u; i < n; ++i) {
+    uint32_t n = SparkJsonGetArrayElementCount(doc, idx);
+    for (uint32_t i = 0u; i < n; ++i) {
         if (tok_json_find_bool_rec(doc, SparkJsonGetArrayElement(doc, idx, i), name, out) != 0u)
             return 1u;
     }

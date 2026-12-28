@@ -6,7 +6,6 @@
 #include "sparkpipe/spark_drafter_module.h"
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_json.h"
-#include "node_json_view.h"
 #include "sparkpipe/spark_tap_stream_reader.h"
 
 #include <dlfcn.h>
@@ -410,18 +409,21 @@ static void draftd_report_stats(const DraftdLane *lane)
 }
 
 static SparkStatus draftd_copy_opt_str(const SparkJsonDocument *document,
-	int32_t object, const char *member, char *text, size_t bytes)
+    int32_t object, const char *member, char *text, size_t bytes)
 {
-	const int32_t token = SparkJsonFindObjectMember(document, object, member);
-	if (token < 0)
-		return SPARK_STATUS_OK;
-	if (node_json_decode_cstr(document, token, text, bytes) != SPARK_STATUS_OK) {
-		fprintf(stderr,
-			"sparkpipe_draftd: \"%s\" must be a string shorter than %zu bytes\n",
-			member, bytes);
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
-	return SPARK_STATUS_OK;
+    const int32_t token = SparkJsonFindObjectMember(document, object, member);
+    uint32_t out_len = 0u;
+    if (token < 0)
+        return SPARK_STATUS_OK;
+    if (bytes == 0u || bytes > UINT32_MAX ||
+        SparkJsonDecodeToBuffer(document, token, text, (uint32_t)bytes, &out_len) != SPARK_STATUS_OK ||
+        strlen(text) != (size_t)out_len) {
+        fprintf(stderr,
+            "sparkpipe_draftd: \"%s\" must be a string shorter than %zu bytes\n",
+            member, bytes);
+        SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+    }
+    return SPARK_STATUS_OK;
 }
 
 static SparkStatus draftd_copy_req_str(const SparkJsonDocument *document,
