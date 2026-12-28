@@ -1071,15 +1071,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/model_serving_adapter.c": {
-      "max_nesting": 3,
-      "max_cognitive": 32,
-      "max_params": 7,
-      "max_bool_ops": 15,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/spark_weightd.c": {
       "max_nesting": 2,
       "max_cognitive": 8,
