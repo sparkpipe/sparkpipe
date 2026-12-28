@@ -224,75 +224,82 @@ static int32_t SaCountCharDiff(const char *s, size_t len, char open_ch, char clo
 
 #include "sparkpipe_audit_func_helpers.h"
 
-static void SaWinTableInsert(SaWinBucket *table, size_t cap, uint64_t h, uint32_t fn_idx, uint32_t off)
+static size_t sa_find_u64_bucket(const void *base, size_t stride, size_t cap,
+    uint64_t probe_h, uint64_t key)
 {
+    const uint8_t *bytes = (const uint8_t *)base;
     size_t mask = cap - 1u;
-    size_t idx = (size_t)(h & (uint64_t)mask);
+    size_t idx = (size_t)(probe_h & (uint64_t)mask);
     size_t probes = 0u;
-    SaWinBucket *b;
 
-    while (table[idx].hash != 0u && table[idx].hash != h) {
+    for (;;) {
+        uint64_t cur;
+        memcpy(&cur, bytes + idx * stride, sizeof(cur));
+        if (cur == 0u || cur == key) {
+            return idx;
+        }
         idx = (idx + 1u) & mask;
         if (++probes >= cap) {
-            return;
+            return cap;
         }
     }
-    b = &table[idx];
-    if (b->hash == 0u) {
-        b->hash = h;
+}
+
+static void *sa_grow_u32_pairs(const void *cur, uint32_t count, uint32_t *cap_io,
+    uint32_t init_cap, size_t elem_sz)
+{
+    uint32_t nc = *cap_io == 0u ? init_cap : (*cap_io * 2u);
+    void *grown = sa_bump((size_t)nc * elem_sz, sizeof(uint32_t));
+    if (grown == 0) {
+        return 0;
     }
+    if (count > 0u) {
+        memcpy(grown, cur, (size_t)count * elem_sz);
+    }
+    *cap_io = nc;
+    return grown;
+}
+
+static void SaWinTableInsert(SaWinBucket *table, size_t cap, uint64_t h, uint32_t fn_idx, uint32_t off)
+{
+    size_t slot = sa_find_u64_bucket(table, sizeof(*table), cap, h, h);
+    SaWinBucket *b;
+    if (slot >= cap) {
+        return;
+    }
+    b = &table[slot];
+    b->hash = h;
     if (b->count > SA_DUP_MAX_OCC) {
         return;
     }
     if (b->count == b->cap) {
-        uint32_t nc = b->cap == 0u ? 4u : b->cap * 2u;
-        SaWinOcc *grown = (SaWinOcc *)sa_bump((size_t)nc * sizeof(*grown), sizeof(uint32_t));
+        SaWinOcc *grown = (SaWinOcc *)sa_grow_u32_pairs(b->occ, b->count, &b->cap, 4u, sizeof(*grown));
         if (grown == 0) {
             return;
         }
-        if (b->count > 0u) {
-            memcpy(grown, b->occ, (size_t)b->count * sizeof(*grown));
-        }
         b->occ = grown;
-        b->cap = nc;
     }
-    b->occ[b->count].fn_idx = fn_idx;
-    b->occ[b->count].offset = off;
-    b->count += 1u;
+    b->occ[b->count++] = (SaWinOcc){fn_idx, off};
 }
 
 static void SaPairTableInsert(SaPairBucket *table, size_t cap, uint64_t key, uint32_t a_off, uint32_t b_off)
 {
-    size_t mask = cap - 1u;
-    size_t idx = (size_t)(SaFnv1a(&key, sizeof(uint64_t)) & (uint64_t)mask);
-    size_t probes = 0u;
+    uint64_t probe_h = SaFnv1a(&key, sizeof(uint64_t));
+    size_t slot = sa_find_u64_bucket(table, sizeof(*table), cap, probe_h, key);
     SaPairBucket *b;
-
-    while (table[idx].key != 0u && table[idx].key != key) {
-        idx = (idx + 1u) & mask;
-        if (++probes >= cap) {
-            return;
-        }
+    if (slot >= cap) {
+        return;
     }
-    b = &table[idx];
-    if (b->key == 0u) {
-        b->key = key;
-    }
+    b = &table[slot];
+    b->key = key;
     if (b->count == b->cap) {
-        uint32_t nc = b->cap == 0u ? 8u : b->cap * 2u;
-        SaSeed *grown = (SaSeed *)sa_bump((size_t)nc * sizeof(*grown), sizeof(uint32_t));
+        SaSeed *grown = (SaSeed *)sa_grow_u32_pairs(b->seeds, b->count, &b->cap, 8u, sizeof(*grown));
         if (grown == 0) {
             return;
         }
-        if (b->count > 0u) {
-            memcpy(grown, b->seeds, (size_t)b->count * sizeof(*grown));
-        }
         b->seeds = grown;
-        b->cap = nc;
     }
-    b->seeds[b->count].a_off = a_off;
-    b->seeds[b->count].b_off = b_off;
-    b->count += 1u;
+    b->seeds[b->count++] = (SaSeed){a_off, b_off};
 }
 
 #include "sparkpipe_audit_dup_helpers.h"
