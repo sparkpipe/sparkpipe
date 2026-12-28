@@ -267,9 +267,8 @@ static int32_t api_parse_chat_thinking(const SparkJsonDocument *doc, int32_t roo
 static void api_prompt_input_free(ApiPromptInput *in)
 {
 	free(in->prompt);
-	free(in->text);
+	api_prompt_text_free(in);
 	in->prompt = 0;
-	in->text = 0;
 }
 
 static int32_t api_parse_prompt_fields(
@@ -281,7 +280,7 @@ static int32_t api_parse_prompt_fields(
 	if (SparkJsonFindObjectMember(doc, root, "prompt_token_ids") >= 0) {
 		in->prompt_len = parse_token_array(doc, root, "prompt_token_ids", &in->prompt);
 		if (!in->prompt_len) {
-			SparkJsonDocumentDestroy(doc);
+			api_json_doc_close(doc);
 			send_response(in->fd, 400,
 				"{\"error\":{\"message\":\"prompt_token_ids must be a non-empty array "
 				"of valid token ids\",\"type\":\"invalid_request_error\","
@@ -291,8 +290,8 @@ static int32_t api_parse_prompt_fields(
 	}
 	pm = SparkJsonFindObjectMember(doc, root, "prompt");
 	if (pm >= 0 && (!SparkJsonTokenIsType(doc, pm, SPARK_JSON_TOKEN_STRING) ||
-		SparkJsonCopyStringBytes(doc, pm, &in->text, &in->bytes) != SPARK_STATUS_OK)) {
-		SparkJsonDocumentDestroy(doc);
+			!api_decode_prompt_pool(doc, pm, in))) {
+		api_json_doc_close(doc);
 		api_prompt_input_free(in);
 		send_response(in->fd, 400,
 			"{\"error\":{\"message\":\"prompt must be a string\","
@@ -322,7 +321,7 @@ static int32_t api_render_chat_if_needed(
 		return 1;
 	{
 		char error_body[512];
-		SparkJsonDocumentDestroy(doc);
+		api_json_doc_close(doc);
 		snprintf(error_body, sizeof(error_body),
 			"{\"error\":{\"message\":\"%s\",\"type\":\"invalid_request_error\","
 			"\"code\":\"%s\"}}",
@@ -412,8 +411,7 @@ static int32_t api_fail_comp_free(
 {
 	int32_t code = (ecode && !strcmp(ecode, "seed_unavailable")) ? 500 : 400;
 	char buf[512];
-	if (doc)
-		SparkJsonDocumentDestroy(doc);
+	api_json_doc_close(doc);
 	api_parsed_comp_free(pc);
 	if (msg) {
 		if (ecode)
@@ -425,11 +423,11 @@ static int32_t api_fail_comp_free(
 
 static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsedComp *pc)
 {
+	SparkJsonToken tok_buf[512];
 	SparkJsonDocument doc;
 	int32_t root;
 	bool thinking = false;
-	memset(&doc, 0, sizeof(doc));
-	if (SparkJsonParseText(body, body_len, &doc) != SPARK_STATUS_OK)
+	if (!api_json_parse_doc(body, body_len, tok_buf, 512u, &doc))
 		return api_fail_comp_free(0, pc, 0, "{\"error\":\"invalid json\"}");
 	root = SparkJsonGetRootToken(&doc);
 	if (!api_parse_prompt_fields(&doc, root, &pc->in))
@@ -456,7 +454,7 @@ static int32_t api_parse_comp_doc_alloc(char *body, uint32_t body_len, ApiParsed
 			"deadline_ms nonzero; temperature must be 0 or between 0.0001 and 2; top_p must be above 0 "
 			"and at most 1; top_k must be an unsigned integer of at most 1048576; logprobs must be an "
 			"unsigned integer of at most 20");
-	SparkJsonDocumentDestroy(&doc);
+	api_json_doc_close(&doc);
 	return 1;
 }
 

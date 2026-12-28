@@ -28,16 +28,6 @@ typedef struct SparkJsonParser {
 	uint32_t token_capacity;
 } SparkJsonParser;
 
-static void *json_alloc_bytes(size_t bytes)
-{
-	return malloc(bytes);
-}
-
-static void json_free_bytes(void *ptr)
-{
-	free(ptr);
-}
-
 static uint32_t JsonIsSpace(char ch)
 {
 	if ( ch == ' ' || ch == '\t' )
@@ -62,7 +52,7 @@ static SparkStatus JsonPushToken(SparkJsonParser *p, SparkJsonTokenType type,
 	const uint32_t idx = p->token_count++;
 	*token_index = (int32_t)idx;
 	if ( p->tokens != 0 ) {
-		p->tokens[idx] = (SparkJsonToken){ type, start, -1, parent, 0u };
+		p->tokens[idx] = (SparkJsonToken){ type, start, -1, parent, 0u, idx + 1u };
 		if ( parent >= 0 )
 			p->tokens[parent].child_count += 1u;
 	}
@@ -71,8 +61,10 @@ static SparkStatus JsonPushToken(SparkJsonParser *p, SparkJsonTokenType type,
 
 static void JsonFinishToken(SparkJsonParser *p, int32_t token_index, int32_t end_pos)
 {
-	if ( p->tokens != 0 && token_index >= 0 )
+	if ( p->tokens != 0 && token_index >= 0 ) {
 		p->tokens[token_index].end = end_pos;
+		p->tokens[token_index].next_sibling = p->token_count;
+	}
 }
 
 static uint32_t JsonIsHex(char ch)
