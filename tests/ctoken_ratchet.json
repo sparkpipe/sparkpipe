@@ -243,15 +243,6 @@
       "max_line_chars": 199,
       "packed_lines": 24
     },
-    "inference/runner/device_stage_model.h": {
-      "tokens": 1123,
-      "lines": 209,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 20,
-      "max_line_chars": 152,
-      "packed_lines": 0
-    },
     "inference/runner/mesh_fast_kernels.h": {
       "tokens": 13489,
       "lines": 615,

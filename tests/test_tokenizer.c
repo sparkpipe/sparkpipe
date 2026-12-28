@@ -1527,6 +1527,130 @@ static void SparkTestMistral4TekkenCasedRightDigitsPretokenizes(void)
     printf("PASS Mistral 4 Tekken cased right-aligned 3-digit split matches expected pieces and round-trips compiled\n");
 }
 
+static void SparkTestTokenizerFm14SplitAndLongIgnoreMerges(void)
+{
+    SparkTokenizer bad_tok, meta_tok, meta_reloaded, im_tok, im_reloaded;
+    SparkTokenizerHuggingFaceJsonConfiguration hf_cfg;
+    SparkTokenizerCompiledFileConfiguration comp_cfg;
+    SparkTokenizerEncoding enc;
+    uint32_t ends[16], cnt = 0u, ids[512];
+    char long_vocab_raw[321], long_added_raw[301], long_miss_raw[321];
+    char long_vocab_glyph[640], long_added_glyph[640];
+    uint32_t vg_len = 0u, ag_len = 0u, i;
+    FILE *f;
+
+    memset(&bad_tok, 0, sizeof(bad_tok));
+    assert(SparkTokenizerSplitUtf8(&bad_tok, "abc", 3u, ends, 16u, &cnt) == SPARK_STATUS_INVALID_ARGUMENT);
+    bad_tok.abi_version = SPARK_TOKENIZER_ABI_VERSION + 1u;
+    bad_tok.descriptor_bytes = SPARK_TOKENIZER_DESCRIPTOR_BYTES;
+    assert(SparkTokenizerSplitUtf8(&bad_tok, "abc", 3u, ends, 16u, &cnt) == SPARK_STATUS_INVALID_ARGUMENT);
+    bad_tok.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    bad_tok.descriptor_bytes = SPARK_TOKENIZER_DESCRIPTOR_BYTES - 4u;
+    assert(SparkTokenizerSplitUtf8(&bad_tok, "abc", 3u, ends, 16u, &cnt) == SPARK_STATUS_INVALID_ARGUMENT);
+
+    SparkTestMetaspaceTokenizerWriteFixtureJson();
+    SparkTokenizerReset(&meta_tok);
+    memset(&hf_cfg, 0, sizeof(hf_cfg));
+    hf_cfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    hf_cfg.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    hf_cfg.tokenizer_json_path = SparkTestMetaspaceTokenizerJsonPath();
+    assert(SparkTokenizerLoadHuggingFaceJson(&meta_tok, &hf_cfg) == SPARK_STATUS_OK);
+    assert(SparkTokenizerSplitUtf8(&meta_tok, " ab cd", 6u, ends, 16u, &cnt) == SPARK_STATUS_OK);
+    assert(cnt == 2u && ends[0] == 3u && ends[1] == 6u);
+    assert(SparkTokenizerSplitUtf8(&meta_tok, "  a", 3u, ends, 16u, &cnt) == SPARK_STATUS_OK);
+    assert(cnt == 2u && ends[0] == 1u && ends[1] == 3u);
+    assert(SparkTokenizerSplitUtf8(&meta_tok, "ab\xe2\x96\x81" "cd ", 8u, ends, 16u, &cnt) == SPARK_STATUS_OK);
+    assert(cnt == 3u && ends[0] == 2u && ends[1] == 7u && ends[2] == 8u);
+    assert(SparkTokenizerSplitUtf8(&meta_tok, " ab cd", 6u, ends, 1u, &cnt) == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(SparkTokenizerSplitUtf8(&meta_tok, "a\xc0\xa0", 3u, ends, 16u, &cnt) == SPARK_STATUS_PARSE_ERROR);
+
+    memset(&comp_cfg, 0, sizeof(comp_cfg));
+    comp_cfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    comp_cfg.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
+    comp_cfg.compiled_tokenizer_path = "build/test_tokenizer_fm14_meta.compiled";
+    assert(SparkTokenizerSaveCompiledFile(&meta_tok, &comp_cfg) == SPARK_STATUS_OK);
+    SparkTokenizerReset(&meta_reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&meta_reloaded, &comp_cfg) == SPARK_STATUS_OK);
+    assert(SparkTokenizerSplitUtf8(&meta_reloaded, "hello world", 11u, ends, 16u, &cnt) == SPARK_STATUS_OK);
+    assert(cnt == 2u && ends[0] == 5u && ends[1] == 11u);
+    SparkTokenizerDestroy(&meta_reloaded);
+    SparkTokenizerDestroy(&meta_tok);
+
+    for (i = 0u; i < 320u; ++i) {
+        long_vocab_raw[i] = (i == 0u) ? ' ' : ((i & 1u) != 0u ? 'a' : 'b');
+        long_miss_raw[i] = (i & 1u) != 0u ? 'a' : 'b';
+    }
+    long_vocab_raw[320] = '\0';
+    long_miss_raw[320] = '\0';
+    for (i = 0u; i < 300u; ++i) {
+        long_added_raw[i] = (i == 0u) ? ' ' : 'b';
+    }
+    long_added_raw[300] = '\0';
+
+    memcpy(long_vocab_glyph, "\xc4\xa0", 2u);
+    vg_len = 2u;
+    for (i = 1u; i < 320u; ++i) {
+        long_vocab_glyph[vg_len++] = long_vocab_raw[i];
+    }
+    long_vocab_glyph[vg_len] = '\0';
+
+    memcpy(long_added_glyph, "\xc4\xa0", 2u);
+    ag_len = 2u;
+    for (i = 1u; i < 300u; ++i) {
+        long_added_glyph[ag_len++] = long_added_raw[i];
+    }
+    long_added_glyph[ag_len] = '\0';
+
+    f = fopen("build/test_tokenizer_fm14_ignore_merges.json", "wb");
+    assert(f != 0);
+    assert(fprintf(f,
+        "{\"normalizer\":null,"
+        "\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"use_regex\":false},"
+        "\"added_tokens\":[{\"id\":6,\"content\":\"%s\",\"special\":false}],"
+        "\"model\":{\"type\":\"BPE\",\"ignore_merges\":true,"
+        "\"vocab\":{\"\\u0120\":0,\"a\":1,\"b\":2,\"ab\":3,\"ba\":4,\"%s\":5},"
+        "\"merges\":[\"a b\",\"b a\"]}}",
+        long_added_glyph, long_vocab_glyph) > 0);
+    assert(fclose(f) == 0);
+
+    SparkTokenizerReset(&im_tok);
+    hf_cfg.tokenizer_json_path = "build/test_tokenizer_fm14_ignore_merges.json";
+    assert(SparkTokenizerLoadHuggingFaceJson(&im_tok, &hf_cfg) == SPARK_STATUS_OK);
+
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = ids;
+    enc.token_capacity = 512u;
+    assert(SparkTokenizerEncodeUtf8(&im_tok, long_vocab_raw, 320u, 0u, &enc) == SPARK_STATUS_OK);
+    assert(enc.token_count == 1u && ids[0] == 5u);
+
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = ids;
+    enc.token_capacity = 512u;
+    assert(SparkTokenizerEncodeUtf8(&im_tok, long_added_raw, 300u,
+        SPARK_TOKENIZER_ENCODE_FLAG_DISABLE_SPECIAL_TOKEN_MATCH, &enc) == SPARK_STATUS_OK);
+    assert(enc.token_count == 1u && ids[0] == 6u);
+
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = ids;
+    enc.token_capacity = 512u;
+    assert(SparkTokenizerEncodeUtf8(&im_tok, long_miss_raw, 320u, 0u, &enc) == SPARK_STATUS_OK);
+    assert(enc.token_count == 161u && ids[0] == 2u && ids[1] == 3u && ids[160] == 1u);
+
+    comp_cfg.compiled_tokenizer_path = "build/test_tokenizer_fm14_im.compiled";
+    assert(SparkTokenizerSaveCompiledFile(&im_tok, &comp_cfg) == SPARK_STATUS_OK);
+    SparkTokenizerReset(&im_reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&im_reloaded, &comp_cfg) == SPARK_STATUS_OK);
+    SparkTokenizerEncodingReset(&enc);
+    enc.token_ids = ids;
+    enc.token_capacity = 512u;
+    assert(SparkTokenizerEncodeUtf8(&im_reloaded, long_vocab_raw, 320u, 0u, &enc) == SPARK_STATUS_OK);
+    assert(enc.token_count == 1u && ids[0] == 5u);
+
+    SparkTokenizerDestroy(&im_reloaded);
+    SparkTokenizerDestroy(&im_tok);
+    printf("PASS FM-14 SplitUtf8 ABI/Metaspace and >256B ignore_merges whole-piece lookup\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1556,5 +1680,6 @@ int main(void)
     SparkTestMetaspaceNonSpecialAddedTokenDecodes();
     SparkTestRightDigitIdeographSequencePretokenizes();
     SparkTestMistral4TekkenCasedRightDigitsPretokenizes();
+    SparkTestTokenizerFm14SplitAndLongIgnoreMerges();
     return 0;
 }

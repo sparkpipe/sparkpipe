@@ -460,6 +460,25 @@ static uint32_t tok_next_split_piece(
     return 0u;
 }
 
+static uint32_t tok_next_metaspace_piece(TokTextSpan src, uint32_t pos, TokPieceOut *out)
+{
+    uint32_t cur = pos;
+    uint32_t cp = 0u;
+    if (tok_read_utf8_cp(src.text, src.bytes, &cur, &cp) == 0u)
+        return 0u;
+    while (cur < src.bytes) {
+        uint32_t next = cur;
+        if (tok_read_utf8_cp(src.text, src.bytes, &next, &cp) == 0u)
+            return 0u;
+        if (cp == (uint32_t)' ' || cp == 0x2581u)
+            break;
+        cur = next;
+    }
+    out->start = pos;
+    out->bytes = cur - pos;
+    return 1u;
+}
+
 static SparkStatus tok_split_utf8(
     const SparkTokenizer *tok, TokTextSpan src,
     uint32_t *piece_ends, uint32_t piece_cap, uint32_t *count_out)
@@ -467,15 +486,17 @@ static SparkStatus tok_split_utf8(
     uint32_t pos = 0u;
     uint32_t count = 0u;
     uint32_t bound = 0u;
-    if (tok == 0 || count_out == 0)
+    if (!tok_valid_handle(tok) || count_out == 0)
         return SPARK_STATUS_INVALID_ARGUMENT;
     if ((src.text == 0 && src.bytes != 0u) || (piece_ends == 0 && piece_cap != 0u))
         return SPARK_STATUS_INVALID_ARGUMENT;
     *count_out = 0u;
     while (pos < src.bytes) {
         TokPieceOut pc = {0u, 0u};
-        if (!tok_next_split_piece(tok->byte_level_use_regex, src, pos, &bound, &pc) ||
-            pc.bytes == 0u)
+        uint32_t ok = tok->model_kind == SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE
+            ? tok_next_metaspace_piece(src, pos, &pc)
+            : tok_next_split_piece(tok->byte_level_use_regex, src, pos, &bound, &pc);
+        if (ok == 0u || pc.bytes == 0u)
             return SPARK_STATUS_PARSE_ERROR;
         if (count >= piece_cap)
             return SPARK_STATUS_CAPACITY_EXCEEDED;

@@ -343,6 +343,85 @@ static void tok_init_sym_links(SparkTokenizerWorkspace *ws, uint32_t sym_count)
     }
 }
 
+static void tok_hash_byte_glyph(TokTextSpan piece, uint32_t *hash_out, uint64_t *bytes_out)
+{
+    uint32_t h = 2166136261u;
+    uint64_t total = 0u;
+    uint32_t i;
+    for (i = 0u; i < piece.bytes; ++i) {
+        char u8[4];
+        uint32_t n = tok_append_utf8_cp(u8, tok_byte_to_cp((uint8_t)piece.text[i]));
+        uint32_t k;
+        for (k = 0u; k < n; ++k) {
+            h ^= (uint8_t)u8[k];
+            h *= 16777619u;
+        }
+        total += n;
+    }
+    *hash_out = h;
+    *bytes_out = total;
+}
+
+static int32_t tok_eq_byte_glyph(TokTextSpan piece, const char *cand, uint32_t cand_bytes)
+{
+    uint32_t off = 0u;
+    uint32_t i;
+    if (cand == 0)
+        return 0;
+    for (i = 0u; i < piece.bytes; ++i) {
+        char u8[4];
+        uint32_t n = tok_append_utf8_cp(u8, tok_byte_to_cp((uint8_t)piece.text[i]));
+        if (cand_bytes - off < n || memcmp(cand + off, u8, n) != 0)
+            return 0;
+        off += n;
+    }
+    return off == cand_bytes ? 1 : 0;
+}
+
+static int32_t tok_find_vocab_glyph(
+    const SparkTokenizer *tok, TokTextSpan piece, uint32_t hash, uint32_t gbytes, uint32_t *id_out)
+{
+    uint32_t idx;
+    if (tok->vocabulary_entries == 0 || tok->vocabulary_buckets == 0 ||
+        tok->vocabulary_bucket_count == 0u)
+        return 0;
+    idx = tok->vocabulary_buckets[hash & (tok->vocabulary_bucket_count - 1u)];
+    while (idx != SPARK_TOKENIZER_EMPTY_BUCKET) {
+        const SparkTokenizerStringEntry *e = &tok->vocabulary_entries[idx];
+        if (e->text_bytes == gbytes && tok_eq_byte_glyph(piece, e->text, gbytes)) {
+            *id_out = e->value;
+            return 1;
+        }
+        idx = e->next_index;
+    }
+    return 0;
+}
+
+static int32_t tok_find_piece_glyph_id(
+    const SparkTokenizer *tok, TokTextSpan piece, uint32_t *id_out)
+{
+    uint32_t hash = 0u;
+    uint64_t gbytes64 = 0u;
+    uint32_t gbytes;
+    uint32_t i;
+    if (!tok_valid_handle(tok))
+        return 0;
+    tok_hash_byte_glyph(piece, &hash, &gbytes64);
+    if (gbytes64 > UINT32_MAX)
+        return 0;
+    gbytes = (uint32_t)gbytes64;
+    if (tok_find_vocab_glyph(tok, piece, hash, gbytes, id_out))
+        return 1;
+    for (i = 0u; i < tok->special_token_count; ++i) {
+        const SparkTokenizerSpecialToken *sp = &tok->special_tokens[i];
+        if (sp->text_bytes == gbytes && tok_eq_byte_glyph(piece, sp->text, gbytes)) {
+            *id_out = sp->token_id;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static SparkStatus tok_encode_piece_uncached(
     const SparkTokenizer *tok, TokTextSpan piece, SparkTokenizerWorkspace *ws, TokIdSpan *out)
 {
@@ -352,13 +431,9 @@ static SparkStatus tok_encode_piece_uncached(
     out->invalid = 0u;
     if (piece.bytes == 0u)
         return SPARK_STATUS_OK;
-    if (tok->ignore_merges != 0u && piece.bytes <= SPARK_TOKENIZER_MAX_MERGE_KEY_INLINE_BYTES) {
-        char glyph[SPARK_TOKENIZER_MAX_MERGE_KEY_INLINE_BYTES * 4u];
-        uint32_t glyph_b = 0u;
+    if (tok->ignore_merges != 0u) {
         uint32_t whole_id = 0u;
-        for (i = 0u; i < piece.bytes; ++i)
-            glyph_b += tok_append_utf8_cp(glyph + glyph_b, tok_byte_to_cp((uint8_t)piece.text[i]));
-        if (tok_find_token_id(tok, glyph, glyph_b, &whole_id) == SPARK_STATUS_OK) {
+        if (tok_find_piece_glyph_id(tok, piece, &whole_id)) {
             if (out->cap == 0u)
                 return SPARK_STATUS_CAPACITY_EXCEEDED;
             out->ids[0u] = whole_id;
