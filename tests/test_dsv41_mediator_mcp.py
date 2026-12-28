@@ -270,7 +270,15 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
             slices=slices,
             repo_root=REPO_ROOT,
             pool_router_url=f"http://127.0.0.1:{b_port}",
+            spine_hosts=(dmm.SpineMemcoreHost("quad5090-1", "127.0.0.1", memcore_port=b_port, shadow_mcp_port=b_port),),
         )
+        for bad_arg in (
+            {"query": "q", "probe_live": True, "token_file": "/etc/passwd"},
+            {"query": "q", "probe_live": True, "memcore_url_override": f"http://127.0.0.1:{b_port}"},
+            {"query": "q", "probe_live": True, "shadow_mcp_url_override": f"http://127.0.0.1:{b_port}"},
+        ):
+            with self.assertRaises(dmm.FleetPolicyError):
+                live_router.retrieve_memcore_cas(bad_arg)
         smcp.set_mediator_router(live_router)
         mcp_srv = smcp.create_mcp_http_server("127.0.0.1", 0)
         m_port = mcp_srv.server_address[1]
@@ -303,8 +311,6 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 "lens": "dev-d",
                 "query": "StageRunnerCreateCollective",
                 "probe_live": True,
-                "memcore_url_override": f"http://127.0.0.1:{b_port}",
-                "shadow_mcp_url_override": f"http://127.0.0.1:{b_port}",
             }),
         ]
 

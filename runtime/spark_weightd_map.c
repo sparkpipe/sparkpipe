@@ -194,6 +194,8 @@ static SparkStatus map_init_device(SparkWeightdMap *m)
 	if (SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM, &gran) != SPARK_STATUS_OK ||
 		!gran || m->chunk_bytes % gran)
 		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+	if (m->chunk_bytes > UINT64_MAX - m->span_bytes)
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return SparkDeviceAddressReserve(&m->base, m->span_bytes + m->chunk_bytes, "weightd map") ==
 		SPARK_STATUS_OK ? SPARK_STATUS_OK : SPARK_STATUS_CAPACITY_EXCEEDED;
 }
@@ -285,7 +287,8 @@ static int32_t map_attach_ok(const SparkWeightdClient *c, const SparkWeightdLazy
 	if (!a->arena_bytes || !a->chunk_bytes || !a->chunk_count ||
 		a->chunk_count > SPARK_WEIGHTD_MAP_CHUNK_COUNT_MAX)
 		return 0;
-	return a->chunk_bytes <= SIZE_MAX / a->chunk_count &&
+	return a->chunk_bytes <= (UINT64_MAX - a->chunk_bytes) / a->chunk_count &&
+		a->chunk_bytes <= (SIZE_MAX - a->chunk_bytes) / a->chunk_count &&
 		(a->arena_bytes - 1u) / a->chunk_bytes + 1u == a->chunk_count;
 }
 
@@ -392,8 +395,7 @@ SparkStatus SparkWeightdMapOpen(SparkWeightdClient *client,
 	st = map_populate(m, c);
 	if (st != SPARK_STATUS_OK) {
 		m->failure = st;
-		if (map_free_initial(m) != SPARK_STATUS_OK)
-			*out = m;
+		(void)map_free_initial(m);
 		SPARK_RETURN(st);
 	}
 	*out = m;
