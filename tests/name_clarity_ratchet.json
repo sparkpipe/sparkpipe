@@ -40,20 +40,6 @@
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
-    "inference/kernels/kernel_math.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 29,
-      "wordy_func_names": 14,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "inference/kernels/kv_shard.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "wordy_func_names": 13,
-      "max_func_name_words": 9,
-      "sibling_collisions": 0
-    },
     "inference/kernels/linear_attn.h": {
       "long_func_names": 0,
       "max_func_name_chars": 26,
@@ -65,20 +51,6 @@
       "long_func_names": 0,
       "max_func_name_chars": 27,
       "wordy_func_names": 4,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "inference/kernels/skinny.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 28,
-      "wordy_func_names": 3,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
-    "inference/kernels/stream_gemm.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 2,
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
@@ -780,13 +752,6 @@
       "max_func_name_chars": 31,
       "wordy_func_names": 10,
       "max_func_name_words": 11,
-      "sibling_collisions": 0
-    },
-    "skl2/kernels/minimax_m3.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 13,
-      "max_func_name_words": 9,
       "sibling_collisions": 0
     },
     "skl2/kernels/mistral4.skl2": {

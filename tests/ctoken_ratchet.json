@@ -81,24 +81,6 @@
       "max_line_chars": 335,
       "packed_lines": 0
     },
-    "inference/kernels/skinny.h": {
-      "tokens": 3918,
-      "lines": 218,
-      "max_func_tokens": 742,
-      "max_func_lines": 36,
-      "long_lines": 63,
-      "max_line_chars": 386,
-      "packed_lines": 36
-    },
-    "inference/kernels/stream_gemm.h": {
-      "tokens": 2993,
-      "lines": 182,
-      "max_func_tokens": 1007,
-      "max_func_lines": 49,
-      "long_lines": 49,
-      "max_line_chars": 481,
-      "packed_lines": 7
-    },
     "inference/runner/device_collective_tb5.c": {
       "tokens": 11788,
       "lines": 759,
@@ -1376,15 +1358,6 @@
       "long_lines": 379,
       "max_line_chars": 778,
       "packed_lines": 365
-    },
-    "skl2/kernels/minimax_m3.skl2": {
-      "tokens": 12604,
-      "lines": 707,
-      "max_func_tokens": 592,
-      "max_func_lines": 38,
-      "long_lines": 64,
-      "max_line_chars": 243,
-      "packed_lines": 181
     },
     "skl2/kernels/mistral4.skl2": {
       "tokens": 6137,
