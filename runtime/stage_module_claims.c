@@ -156,9 +156,14 @@ uint32_t SparkModuleFreeCount(const atomic_uint *slot_states, uint32_t slot_coun
     return available_count;
 }
 
-void SparkModuleSlotRelease(atomic_uint *slot_states, uint32_t slot_index)
+void SparkModuleSlotRelease(
+    atomic_uint *slot_states,
+    uint32_t slot_count,
+    uint32_t slot_index)
 {
-    if (slot_states == 0 || slot_index == SPARK_MODEL_DRIVER_INVALID_DISPATCH_SLOT) {
+    if (slot_states == 0 ||
+        slot_index == SPARK_MODEL_DRIVER_INVALID_DISPATCH_SLOT ||
+        slot_index >= slot_count) {
         return;
     }
     atomic_store_explicit(

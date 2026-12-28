@@ -62,7 +62,10 @@ void SparkModuleSetRelease(
     uint32_t index_count);
 void SparkModuleStateInit(atomic_uint *states, uint32_t state_count);
 uint32_t SparkModuleFreeCount(const atomic_uint *slot_states, uint32_t slot_count);
-void SparkModuleSlotRelease(atomic_uint *slot_states, uint32_t slot_index);
+void SparkModuleSlotRelease(
+    atomic_uint *slot_states,
+    uint32_t slot_count,
+    uint32_t slot_index);
 
 #define SparkStageModuleSlotClaim SparkModuleSlotClaim
 #define SparkStageModuleIndexSetClaim SparkModuleSetClaim
