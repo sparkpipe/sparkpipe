@@ -1,3 +1,4 @@
+import "stdlib/concepts.skl2";
 import "stdlib/math.skl2";
 
 macro ergo_sqrt_exact(val_f, out_s) {
@@ -282,67 +283,41 @@ instantiate ergo_norm_op_tpl<3, 48> as ergo_expert_rmsnorm_packed_256;
     if (IS_LOCAL == 1) u32 q_first, if (IS_LOCAL == 1) u32 rank_heads,
     if (IS_LOCAL == 1) u32 kv_first, if (IS_LOCAL == 1) u32 local_kvh, f32 eps) {
     acqbulk();
-    reg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    reg u32 row = (IS_LOCAL == 1) ? ctaid_x() : ctaid_y();
-    if (row >= rows) {
-        preexit();
-        return;
-    }
     reg u64 ptrs[7];
-    ptrs[0] = gathered;
-    ptrs[1] = q_norm;
-    ptrs[2] = k_norm;
-    ptrs[3] = turns_hi;
-    ptrs[4] = turns_lo;
     reg u32 cfg[10];
-    cfg[0] = rows;
-    cfg[1] = row;
-    cfg[2] = tp_deg;
-    cfg[3] = local_v4;
-    cfg[4] = heads;
-    cfg[5] = kvh;
     reg f32 fcfg[2];
-    fcfg[0] = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
-    fcfg[1] = eps;
-    reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
-    reg u32 spos = ldg32_persist(ptr_add(store_positions, row, 4));
+    attn_prep_row_guard(IS_LOCAL, rows, eps, cfg, fcfg);
+    rq_set_quad(ptrs, gathered, q_norm, k_norm, turns_hi);
+    attn_prep_geom(cfg, tp_deg, local_v4, heads, kvh);
     if constexpr (IS_LOCAL == 0) {
-        reg u32 task = (ctaid_x() << 3) + wid;
+        ptrs[4] = turns_lo;
+        attn_prep_loads(positions, seq_of_row, store_positions, cfg, fcfg);
+        reg u32 task = (ctaid_x() << 3) + warp_id();
         if (task < heads) {
             reg u32x2 qv = pack_u32x2(0, 0);
             cfg[9] = task;
             ergo_prep_qk(USE_ROPE * 2 + 1, ptrs, cfg, fcfg, qv);
-            stg64(ptr_add(query_out, ((row * heads + task) << 5) + lane, 8), qv);
+            stg64(ptr_add(query_out, ((cfg[1] * heads + task) << 5) + lane, 8), qv);
         } else if (task < heads + (kvh << 1)) {
-            reg u64 slot = 0;
-            reg u32 ok = 0;
-            kv_shard_slot_addr(kv_view, seq, spos, kvh << 9, slot, ok);
-            if (ok != 0) {
-                ptrs[5] = slot;
-                ptrs[6] = 0;
-                cfg[6] = 1;
+            attn_prep_slot(kv_view, ptrs, cfg, 0, 0);
+            if (cfg[6] != 0) {
                 cfg[7] = 0;
-                cfg[8] = 0;
                 ergo_run_kv(USE_ROPE, ptrs, cfg, fcfg, task - heads);
             }
         }
     } else {
-        reg u64 slot = 0;
-        reg u32 ok = 0;
-        kv_shard_slot_addr(kv_view, seq, spos, kvh << 9, slot, ok);
-        ptrs[5] = slot;
-        ptrs[6] = kv_cur;
-        cfg[6] = ok;
+        ptrs[4] = turns_lo;
+        attn_prep_loads(positions, seq_of_row, store_positions, cfg, fcfg);
+        attn_prep_slot(kv_view, ptrs, cfg, kv_cur, local_kvh);
         cfg[7] = kv_first;
-        cfg[8] = local_kvh;
-        reg u32 tot = rank_heads + (((ok != 0) ? kvh : local_kvh) << 1);
-        for (reg u32 task = wid; task < tot; task += 4) {
+        reg u32 tot = rank_heads + (((cfg[6] != 0) ? kvh : local_kvh) << 1);
+        for (reg u32 task = warp_id(); task < tot; task += 4) {
             if (task < rank_heads) {
                 reg u32x2 qv = pack_u32x2(0, 0);
                 cfg[9] = q_first + task;
                 ergo_prep_qk(USE_ROPE * 2 + 1, ptrs, cfg, fcfg, qv);
-                stg64(ptr_add(query_out, ((row * rank_heads + task) << 5) + lane, 8), qv);
+                stg64(ptr_add(query_out, ((cfg[1] * rank_heads + task) << 5) + lane, 8), qv);
             } else {
                 ergo_run_kv(USE_ROPE, ptrs, cfg, fcfg, task - rank_heads);
             }

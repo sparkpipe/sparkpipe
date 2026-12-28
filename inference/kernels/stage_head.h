@@ -131,7 +131,7 @@ static inline SparkGpuError LmRmsNormRun(const LmRmsNormReq *q)
 #define LmStageRmsNormDispatch(nf_, rn_, r_, s_, in_, w_, out_, dm_, ep_) \
 	LmRmsNormRun(&(const LmRmsNormReq){ (nf_), (rn_), (r_), (s_), (in_), (w_), (out_), (dm_), (ep_) })
 
-typedef struct LmHeadLogitsReq
+typedef struct LmStageHeadLogitsReq
 {
 	uint32_t rows;
 	uint32_t vocab;
@@ -141,9 +141,9 @@ typedef struct LmHeadLogitsReq
 	float *logits;
 	uint32_t hidden;
 	uint32_t stride;
-} LmHeadLogitsReq;
+} LmStageHeadLogitsReq;
 
-static inline SparkGpuError LmHeadLogitsRun(const LmHeadLogitsReq *q)
+static inline SparkGpuError LmStageHeadLogitsRun(const LmStageHeadLogitsReq *q)
 {
 	return NORM_SKL2_LAUNCH(
 		1u, NORMSKL2_head_logits_rows_pdl_bf16, (q->vocab + 127u) / 128u, q->rows, 256u, 0u, q->stream,
@@ -152,7 +152,7 @@ static inline SparkGpuError LmHeadLogitsRun(const LmHeadLogitsReq *q)
 }
 
 #define LmStageHeadLogitsRows(r_, voc_, s_, n_, hw_, lg_, hid_, ls_) \
-	LmHeadLogitsRun(&(const LmHeadLogitsReq){ (r_), (voc_), (s_), (n_), (hw_), (lg_), (hid_), (ls_) })
+	LmStageHeadLogitsRun(&(const LmStageHeadLogitsReq){ (r_), (voc_), (s_), (n_), (hw_), (lg_), (hid_), (ls_) })
 
 static inline int32_t LmNormRowsPtr(const LmStageHeadRows *h, uint32_t r, SparkGpuStream s)
 {

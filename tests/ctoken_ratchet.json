@@ -1584,15 +1584,6 @@
       "max_line_chars": 150,
       "packed_lines": 4
     },
-    "skl2/stdlib/concepts.skl2": {
-      "tokens": 723,
-      "lines": 208,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 2,
-      "max_line_chars": 208,
-      "packed_lines": 0
-    },
     "skl2/stdlib/math.skl2": {
       "tokens": 20927,
       "lines": 895,
