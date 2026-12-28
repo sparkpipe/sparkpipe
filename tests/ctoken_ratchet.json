@@ -1512,15 +1512,6 @@
       "max_line_chars": 479,
       "packed_lines": 5
     },
-    "runtime/device/device.c": {
-      "tokens": 18403,
-      "lines": 2296,
-      "max_func_tokens": 537,
-      "max_func_lines": 53,
-      "long_lines": 132,
-      "max_line_chars": 209,
-      "packed_lines": 2
-    },
     "runtime/device/host/device_host.c": {
       "tokens": 7051,
       "lines": 941,
