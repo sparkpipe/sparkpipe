@@ -31,11 +31,11 @@ HOP_HEADERS = frozenset({
 })
 
 
-def _has_prefix(low: str, prefixes: Tuple[str, ...]) -> bool:
+def _has_prefix(low, prefixes):
     return any(low.startswith(p) or f"/{p}" in low for p in prefixes)
 
 
-def _load_catalog_kv_policy() -> Dict[str, bool]:
+def _load_catalog_kv_policy():
     here = Path(__file__).resolve().parent
     cat = next((p for p in (here.parents[1] / "site" / "models-catalog.json", here / "models-catalog.json") if p.is_file()), None)
     if cat is None:
@@ -44,15 +44,15 @@ def _load_catalog_kv_policy() -> Dict[str, bool]:
         raw = json.loads(cat.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    entries: Dict[str, Dict[str, Any]] = {}
+    entries = {}
     for grp in ("fleet_models", "staging_models", "variants"):
         for it in raw.get(grp) or []:
             mid = str(it.get("id") or "").strip()
             if mid and isinstance(it.get("rais"), dict):
                 entries[mid] = dict(it["rais"])
-    resolved: Dict[str, Dict[str, Any]] = {}
+    resolved = {}
 
-    def resolve(mid: str) -> Dict[str, Any]:
+    def resolve(mid):
         if mid not in resolved:
             cur = dict(entries.get(mid) or {})
             base = cur.pop("base", None)
@@ -61,7 +61,7 @@ def _load_catalog_kv_policy() -> Dict[str, bool]:
             resolved[mid] = cur
         return resolved[mid]
 
-    policy: Dict[str, bool] = {}
+    policy = {}
     for mid in entries:
         cfg = resolve(mid)
         fam = str(cfg.get("family") or "").strip().lower()
@@ -84,7 +84,7 @@ def _load_catalog_kv_policy() -> Dict[str, bool]:
 CATALOG_COMPACT_KV_POLICY = _load_catalog_kv_policy()
 
 
-def is_compact_global_kv_model(model_id: str, spec: Optional[Dict[str, Any]] = None) -> bool:
+def is_compact_global_kv_model(model_id, spec=None):
     if isinstance(spec, dict) and spec.get("global_kv_enabled") is not None:
         return bool(spec["global_kv_enabled"])
     low = (model_id or "").strip().lower()
@@ -98,13 +98,8 @@ def is_compact_global_kv_model(model_id: str, spec: Optional[Dict[str, Any]] = N
     return _has_prefix(low, FALLBACK_COMPACT_KV_PREFIXES)
 
 
-def select_fleet_for_reload(
-    model_id: str,
-    candidate_fleets: List[Dict[str, Any]],
-    last_resident_fleet: Dict[str, str],
-    spec: Optional[Dict[str, Any]] = None,
-) -> Optional[str]:
-    eligible: List[Tuple[int, int, str]] = []
+def select_fleet_for_reload(model_id, candidate_fleets, last_resident_fleet, spec=None):
+    eligible = []
     for idx, it in enumerate(candidate_fleets):
         fid = str(it.get("fleet") or "").strip()
         if fid and not it.get("reserved") and not it.get("excluded") and it.get("available", True) is not False:
@@ -118,7 +113,7 @@ def select_fleet_for_reload(
     return min(eligible)[2]
 
 
-def _read_bearer_token(path: Optional[str]) -> Optional[str]:
+def _read_bearer_token(path):
     if not path:
         return None
     tok = Path(path).read_text(encoding="utf-8").strip()
@@ -127,20 +122,14 @@ def _read_bearer_token(path: Optional[str]) -> Optional[str]:
     return tok
 
 
-def _open_upstream(base_url: str, timeout: float) -> Tuple[http.client.HTTPConnection, str]:
+def _open_upstream(base_url, timeout):
     p = urllib.parse.urlsplit(base_url.rstrip("/"))
     if p.scheme != "http" or not p.hostname:
         raise ValueError(f"Upstream must be http://host:port, got {base_url!r}")
     return http.client.HTTPConnection(p.hostname, p.port or 80, timeout=timeout), p.path.rstrip("/")
 
 
-def _register_spec(
-    models: Dict[str, Dict[str, Any]],
-    aliases: Dict[str, str],
-    mid: str,
-    cfg: Dict[str, Any],
-    upstreams: List[str],
-) -> None:
+def _register_spec(models, aliases, mid, cfg, upstreams):
     compact = is_compact_global_kv_model(mid, cfg)
     al_list = [str(a).strip() for a in (cfg.get("aliases") or []) if str(a).strip()]
     models[mid] = {
@@ -472,7 +461,7 @@ def make_handler(pool: PoolState):
                 with pool.lock:
                     pool.inflight[u] = pool.inflight.get(u, 0) + 1
                     served_fleet = pool.upstream_fleet.get(u) or pool.fleet
-                conn: Optional[http.client.HTTPConnection] = None
+                conn = None
                 try:
                     conn, pfx = _open_upstream(u, timeout=900.0)
                     conn.connect()
