@@ -154,6 +154,7 @@ macro raon1_rda_io(IS_STORE, base_p, st) {
 macro raon1_rda_step(sh_buf, st, v0, out_v) {
     reg u32 l4_ = lane_id() << 2;
     reg f32x4 fv_ = lds128(sh_buf, 384 + l4_);
+    reg f32 bt_ = lds32(sh_buf, 512);
     unroll (r_ = 0..4) {
         st[r_] = pack_f32x4(
             st[r_][0] * fv_[0], st[r_][1] * fv_[1],
@@ -161,7 +162,6 @@ macro raon1_rda_step(sh_buf, st, v0, out_v) {
     }
     reg f32x4 kv_ = lds128(sh_buf, 128 + l4_);
     reg f32x4 vv_ = lds128(sh_buf, 256 + v0);
-    reg f32 bt_ = lds32(sh_buf, 512);
     unroll (r_ = 0..4) {
         reg f32 p_ = fma(st[r_][0], kv_[0], fma(st[r_][1], kv_[1], fma(st[r_][2], kv_[2], st[r_][3] * kv_[3])));
         reg f32 pr_ = warp_sum(p_);
@@ -282,9 +282,9 @@ macro r1m_mma_step(st_off, acc_g, acc_u) {
             reg u32 br_ = br0_ + (jp_ << 4);
             reg u32 bo_ = (br_ << 7) | ((bc_ ^ (br_ & 7)) << 4);
             reg u32x4 bg_ = ldsm_x4(st_off + 8192 + bo_);
+            reg u32x4 bu_ = ldsm_x4(st_off + 16384 + bo_);
             acc_g[jp_ << 1] = hmma16816_bf16(af_, lo_u32x2(bg_), acc_g[jp_ << 1]);
             acc_g[(jp_ << 1) + 1] = hmma16816_bf16(af_, hi_u32x2(bg_), acc_g[(jp_ << 1) + 1]);
-            reg u32x4 bu_ = ldsm_x4(st_off + 16384 + bo_);
             acc_u[jp_ << 1] = hmma16816_bf16(af_, lo_u32x2(bu_), acc_u[jp_ << 1]);
             acc_u[(jp_ << 1) + 1] = hmma16816_bf16(af_, hi_u32x2(bu_), acc_u[(jp_ << 1) + 1]);
         }

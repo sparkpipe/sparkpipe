@@ -162,8 +162,9 @@ macro ms_gqa64_stage_contig(slot_base, kv_heads, kh, tkeys, tid, s_k, s_v) {
     reg u32 lk = tid >> 3; reg u32 lc = tid & 7;
     if (lk < tkeys) {
         reg u64 sl = ptr_add(slot_base, lk, kv_heads << 8);
-        sts128(s_k, (lk << 5) + (lc << 2), ldg128_stream(ptr_add(sl, (kh << 3) + lc, 16)));
-        sts128(s_v, (lk << 5) + (lc << 2), ldg128_stream(ptr_add(sl, ((kv_heads + kh) << 3) + lc, 16)));
+        reg u32 dst = (lk << 5) + (lc << 2);
+        sts128(s_k, dst, ldg128_stream(ptr_add(sl, (kh << 3) + lc, 16)));
+        sts128(s_v, dst, ldg128_stream(ptr_add(sl, ((kv_heads + kh) << 3) + lc, 16)));
     }
 }
 
@@ -172,13 +173,12 @@ macro ms_gqa64_stage_tree(kv_view, sq, tile_pos, fk, soff, kv_heads, kh, tkeys, 
     if (lk < tkeys) {
         reg u32 lp = tile_pos + lk; reg u32 pp = (lp >= fk) ? (lp + soff) : lp;
         reg u64 sl = 0; reg u32 ok = 0; kv_shard_slot_addr(kv_view, sq, pp, kv_heads << 8, sl, ok);
+        reg u32 dst = (lk << 5) + (lc << 2); reg u32x4 kv = pack_u32x4(0, 0, 0, 0); reg u32x4 vv = kv;
         if (ok != 0) {
-            sts128(s_k, (lk << 5) + (lc << 2), ldg128_stream(ptr_add(sl, (kh << 3) + lc, 16)));
-            sts128(s_v, (lk << 5) + (lc << 2), ldg128_stream(ptr_add(sl, ((kv_heads + kh) << 3) + lc, 16)));
-        } else {
-            sts128(s_k, (lk << 5) + (lc << 2), pack_u32x4(0, 0, 0, 0));
-            sts128(s_v, (lk << 5) + (lc << 2), pack_u32x4(0, 0, 0, 0));
+            kv = ldg128_stream(ptr_add(sl, (kh << 3) + lc, 16));
+            vv = ldg128_stream(ptr_add(sl, ((kv_heads + kh) << 3) + lc, 16));
         }
+        sts128(s_k, dst, kv); sts128(s_v, dst, vv);
     }
 }
 
@@ -206,36 +206,36 @@ macro ms_gqa64_onorm_gate_store(a0, a1, rsum, qkvg_bf16, out_bf16, row, q_heads,
     stg32(ptr_add(out_bf16, ((row * q_heads + q_h) << 6) + (lane << 1), 2), pack_bf16x2(o0 * inv_o * sg0, o1 * inv_o * sg1));
 }
 
-macro ms_gqa64_paged_loop(kv_view, sq, p0, p1, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1) {
-    reg u32 cur = p0;
-    while (cur < p1) {
-        reg u32 pg_end = ((cur >> 6) + 1) << 6; if (pg_end > p1) { pg_end = p1; }
-        reg u64 sl0 = 0; reg u32 ok = 0; kv_shard_slot_addr(kv_view, sq, cur, kv_heads << 8, sl0, ok);
-        if (ok == 0) { preexit(); return; }
-        reg u32 p = cur;
-        while (p < pg_end) {
-            reg u32 tk = (pg_end - p < 32) ? (pg_end - p) : 32;
-            ms_gqa64_stage_contig(ptr_add(sl0, p - cur, kv_heads << 8), kv_heads, kh, tk, tid, s_k, s_v);
-            barrier();
-            if (wid < q_per_kv) { ms_gqa64_warp_tile(s_k, s_v, tk, lane, attn_scale, q0, q1, rmax, rsum, a0, a1); }
-            barrier(); p = p + tk;
-        }
-        cur = pg_end;
+macro ms_gqa64_tile_step(IS_TREE, kv_view, sq, pos, fk, soff, sl, kv_heads, kh, q_per_kv,
+    tk, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1) {
+    if constexpr (IS_TREE == 1) {
+        ms_gqa64_stage_tree(kv_view, sq, pos, fk, soff, kv_heads, kh, tk, tid_x(), s_k, s_v);
+    } else {
+        ms_gqa64_stage_contig(sl, kv_heads, kh, tk, tid_x(), s_k, s_v);
+    }
+    barrier();
+    if (warp_id() < q_per_kv) {
+        ms_gqa64_warp_tile(s_k, s_v, tk, lane_id(), attn_scale, q0, q1, rmax, rsum, a0, a1);
     }
 }
 
-macro ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1) {
+macro ms_gqa64_loop(IS_TREE, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv,
+    attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1) {
     reg u32 cur = p0;
     while (cur < p1) {
         reg u32 pg_end = ((cur >> 6) + 1) << 6; if (pg_end > p1) { pg_end = p1; }
-        reg u32 p = cur;
-        while (p < pg_end) {
-            reg u32 tk = (pg_end - p < 32) ? (pg_end - p) : 32;
-            ms_gqa64_stage_tree(kv_view, sq, p, fk, soff, kv_heads, kh, tk, tid, s_k, s_v);
-            barrier();
-            if (wid < q_per_kv) { ms_gqa64_warp_tile(s_k, s_v, tk, lane, attn_scale, q0, q1, rmax, rsum, a0, a1); }
-            barrier(); p = p + tk;
+        reg u64 sl0 = 0; reg u32 ok = 1;
+        if constexpr (IS_TREE == 0) {
+            kv_shard_slot_addr(kv_view, sq, cur, kv_heads << 8, sl0, ok);
+            if (ok == 0) { preexit(); return; }
         }
+        reg u32 tk0 = (pg_end - cur < 32) ? (pg_end - cur) : 32;
+        ms_gqa64_tile_step(IS_TREE, kv_view, sq, cur, fk, soff, sl0, kv_heads, kh, q_per_kv,
+            tk0, attn_scale, q0, q1, s_k0, s_v0, rmax, rsum, a0, a1);
+        if (cur + 32 < pg_end) {
+            ms_gqa64_tile_step(IS_TREE, kv_view, sq, cur + 32, fk, soff, ptr_add(sl0, 32, kv_heads << 8),
+                kv_heads, kh, q_per_kv, pg_end - cur - 32, attn_scale, q0, q1, s_k1, s_v1, rmax, rsum, a0, a1);
+        } else if (pg_end < p1) { barrier(); }
         cur = pg_end;
     }
 }
@@ -251,9 +251,9 @@ macro ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, 
     if (MODE >= 2) u32 splits,
     u32 window, f32 attn_scale,
     if (MODE < 2) f32 o_eps) {
-    shared u32 s_k[1024]; shared u32 s_v[1024]; acqbulk();
-    reg u32 row = ctaid_x(); reg u32 kh = ctaid_y(); reg u32 sp = ctaid_z();
-    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    shared u32 s_k0[1024]; shared u32 s_v0[1024]; shared u32 s_k1[1024]; shared u32 s_v1[1024]; acqbulk();
+    ureg u32 row = ctaid_x(); ureg u32 kh = ctaid_y(); ureg u32 sp = ctaid_z();
+    reg u32 wid = warp_id(); reg u32 lane = lane_id();
     if (row >= rows || kh >= kv_heads) { preexit(); return; }
     if constexpr (MODE >= 2) { if (sp >= splits) { preexit(); return; } }
     reg u32 q_per_kv = 0; div_fast(q_heads, kv_heads, q_per_kv);
@@ -267,21 +267,16 @@ macro ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, 
         q0 = bf16_lo(qp); q1 = bf16_hi(qp);
     }
     reg f32 rmax = u32_as_f32(MS_NEG_INF); reg f32 rsum = 0.0f; reg f32 a0 = 0.0f; reg f32 a1 = 0.0f;
-    if constexpr (MODE == 1) {
+    reg u32 p0 = st; reg u32 p1 = lm;
+    if constexpr (MODE >= 2) {
+        reg u32 len = (lm > st) ? (lm - st) : 0; reg u32 chunk = 0; div_ceil_fast(len, splits, chunk);
+        p0 = st + sp * chunk; p1 = (p0 + chunk < lm) ? (p0 + chunk) : lm;
+    }
+    if constexpr (MODE == 1 || MODE == 3) {
         reg u32 fk = ldg32_persist(ptr_add(fork_pos, row, 4)); reg u32 soff = ldg32_persist(ptr_add(slot_off, row, 4));
-        ms_gqa64_tree_loop(kv_view, sq, st, lm, fk, soff, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1);
-    } else if constexpr (MODE >= 2) {
-        reg u32 len = (lm > st) ? (lm - st) : 0;
-        reg u32 chunk = 0; div_ceil_fast(len, splits, chunk);
-        reg u32 p0 = st + sp * chunk; reg u32 p1 = (p0 + chunk < lm) ? (p0 + chunk) : lm;
-        if constexpr (MODE == 3) {
-            reg u32 fk = ldg32_persist(ptr_add(fork_pos, row, 4)); reg u32 soff = ldg32_persist(ptr_add(slot_off, row, 4));
-            ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1);
-        } else {
-            ms_gqa64_paged_loop(kv_view, sq, p0, p1, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1);
-        }
+        ms_gqa64_loop(1, kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1);
     } else {
-        ms_gqa64_paged_loop(kv_view, sq, st, lm, kv_heads, kh, q_per_kv, wid, tid, lane, attn_scale, q0, q1, s_k, s_v, rmax, rsum, a0, a1);
+        ms_gqa64_loop(0, kv_view, sq, p0, p1, 0, 0, kv_heads, kh, q_per_kv, attn_scale, q0, q1, s_k0, s_v0, s_k1, s_v1, rmax, rsum, a0, a1);
     }
     if (wid < q_per_kv) {
         if constexpr (MODE >= 2) {
@@ -303,19 +298,21 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
     global f32* partials, global u16* qkvg_bf16, global u16* out_bf16,
     u32 rows, u32 q_heads, u32 kv_heads, u32 splits, f32 o_eps) {
     shared f32 sh_red[2]; acqbulk();
-    reg u32 row = ctaid_x(); reg u32 h = ctaid_y(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    ureg u32 row = ctaid_x(); ureg u32 h = ctaid_y(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     if (row >= rows || h >= q_heads) { preexit(); return; }
+    ureg u64 pb = ptr_add(partials, (row * q_heads + h) * splits, 264);
+    reg u64 pb_t = ptr_add(pb, tid, 4);
     reg f32 top = u32_as_f32(MS_NEG_INF); reg f32 sum = 0.0f; reg f32 acc = 0.0f;
-    for (reg u32 sp = 0; sp < splits; sp += 1) {
-        reg u64 part = ptr_add(partials, (row * q_heads + h) * splits + sp, 264);
-        reg u32x2 ml = ldg64_persist(ptr_add(part, 32, 8));
+    pipeline(3) for (reg u32 sp = 0; sp < splits; sp += 1) {
+        reg u32x2 ml = ldg64_persist(ptr_add(ptr_add(pb, sp, 264), 32, 8));
+        reg u32 pv = ldg32_persist(ptr_add(pb_t, sp, 264));
         reg f32 ptop = u32_as_f32(ml[0]);
         if (ptop != u32_as_f32(MS_NEG_INF)) {
             reg f32 nxt = maxf(top, ptop); reg f32 carry = 0.0f;
             if (top != u32_as_f32(MS_NEG_INF)) { exp_exact_f32(top - nxt, carry); }
             reg f32 wt = 0.0f; exp_exact_f32(ptop - nxt, wt);
             sum = fma(sum, carry, u32_as_f32(ml[1]) * wt);
-            acc = fma(acc, carry, u32_as_f32(ldg32_persist(ptr_add(part, tid, 4))) * wt);
+            acc = fma(acc, carry, u32_as_f32(pv) * wt);
             top = nxt;
         }
     }
