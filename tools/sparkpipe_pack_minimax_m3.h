@@ -16,11 +16,9 @@ typedef struct SpMm3TensorSpec {
 } SpMm3TensorSpec;
 
 typedef struct SpMm3Nvfp4Key {
-	uint32_t layer;
-	uint32_t expert;
+	uint32_t layer, expert;
 	const char *wtag;
-	uint32_t out_dim;
-	uint32_t in_dim;
+	uint32_t out_dim, in_dim;
 } SpMm3Nvfp4Key;
 
 typedef struct SpMm3Nvfp4Slice {

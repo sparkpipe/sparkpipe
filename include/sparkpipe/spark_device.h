@@ -109,8 +109,7 @@ typedef struct SparkDeviceProgramInfo {
 } SparkDeviceProgramInfo;
 
 typedef struct SparkDeviceGrid {
-	uint32_t x;
-	uint32_t y;
+	uint32_t x, y;
 	uint32_t z;
 } SparkDeviceGrid;
 
@@ -133,8 +132,7 @@ typedef struct SparkDeviceLaunch {
 } SparkDeviceLaunch;
 
 typedef struct SparkDeviceParameter {
-	uint32_t offset;
-	uint32_t bytes;
+	uint32_t offset, bytes;
 	uint32_t align;
 } SparkDeviceParameter;
 

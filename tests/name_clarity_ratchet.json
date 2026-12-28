@@ -411,13 +411,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "runtime/model_resident_client.c": {
-      "long_func_names": 10,
-      "max_func_name_chars": 51,
-      "wordy_func_names": 40,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "runtime/spark_weightd.c": {
       "long_func_names": 0,
       "max_func_name_chars": 36,

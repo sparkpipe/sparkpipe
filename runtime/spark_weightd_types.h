@@ -14,9 +14,7 @@
 
 typedef struct SparkWeightdExpertEntry {
     uint64_t last_use_ns;
-    uint32_t layer;
-    uint32_t expert;
-    uint32_t present;
+    uint32_t layer, expert, present;
 } SparkWeightdExpertEntry;
 
 _Static_assert(
