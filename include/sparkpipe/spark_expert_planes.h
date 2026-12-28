@@ -14,11 +14,8 @@
 #define SPARK_EXPERT_PLANE_GLOBAL_BYTES 4u
 
 typedef struct SparkExpertPlane {
-	uint64_t base;
-	uint64_t stride;
-	uint64_t bytes;
-	uint32_t kind;
-	uint32_t plane;
+	uint64_t base, stride, bytes;
+	uint32_t kind, plane;
 } SparkExpertPlane;
 
 typedef struct SparkExpertPlanes {
