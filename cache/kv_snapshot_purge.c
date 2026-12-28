@@ -23,80 +23,72 @@ typedef void (*KvPurgeVisitor)(
 
 typedef struct KvPurgeTally {
     SparkKvSnapshotPurgeResult *result;
-    uint64_t now_seconds, remaining_bytes, oldest_seconds, freed_bytes;
+    uint64_t now_seconds, remaining_bytes, oldest_seconds, freed_bytes, cutoff_budget;
     uint32_t cutoff_bucket;
     uint64_t *bucket_bytes;
 } KvPurgeTally;
 
-static uint32_t kv_ends_with(const char *name, const char *suffix)
+static uint32_t kv_ends_with(const char *name, const char *sfx)
 {
-    size_t len = strlen(name), tail = strlen(suffix);
-    return len > tail && !strcmp(name + len - tail, suffix);
+    size_t n = strlen(name), m = strlen(sfx);
+    return n > m && !strcmp(name + n - m, sfx);
 }
 
 static uint32_t kv_is_temp_name(const char *name)
 {
     return !strncmp(name, SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX,
-        strlen(SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX));
+        sizeof(SPARK_KV_SNAPSHOT_TEMPORARY_PREFIX) - 1u);
 }
 
 uint32_t SparkKvIsCacheFile(const char *name)
 {
-    if (!name)
-        return 0u;
-    return kv_ends_with(name, SPARK_KV_SNAPSHOT_SUFFIX) ||
-        kv_ends_with(name, SPARK_KV_SNAPSHOT_STATE_SUFFIX) ||
-        kv_is_temp_name(name);
+    return name != 0 && (kv_ends_with(name, SPARK_KV_SNAPSHOT_SUFFIX) ||
+        kv_ends_with(name, SPARK_KV_SNAPSHOT_STATE_SUFFIX) || kv_is_temp_name(name));
 }
 
 uint32_t SparkKvIsShardName(const char *name)
 {
-    static const char digits[] = "0123456789abcdef";
-    if (!name || !name[0] || !name[1] || name[2])
-        return 0u;
-    return strchr(digits, name[0]) && strchr(digits, name[1]);
+    static const char hex[] = "0123456789abcdef";
+    return name && name[0] && name[1] && !name[2] &&
+        strchr(hex, name[0]) && strchr(hex, name[1]);
+}
+
+static uint32_t kv_join_path(char *dst, size_t cap, const char *dir, const char *name)
+{
+    int32_t n = snprintf(dst, cap, "%s/%s", dir, name);
+    return n >= 0 && (size_t)n < cap;
 }
 
 static void kv_visit_dir_files(const char *dir, KvPurgeVisitor visitor, void *ctx)
 {
     char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
     struct stat info;
-    DIR *listing = opendir(dir);
-    if (!listing)
+    DIR *d = opendir(dir);
+    if (!d)
         return;
-    for (;;) {
-        struct dirent *item = readdir(listing);
-        if (!item)
-            break;
-        if (!SparkKvIsCacheFile(item->d_name))
-            continue;
-        if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, item->d_name) >= sizeof(path))
-            continue;
-        if (!lstat(path, &info) && S_ISREG(info.st_mode))
-            visitor(ctx, path, item->d_name, &info);
+    for (struct dirent *it = readdir(d); it; it = readdir(d)) {
+        if (SparkKvIsCacheFile(it->d_name) &&
+            kv_join_path(path, sizeof(path), dir, it->d_name) &&
+            !lstat(path, &info) && S_ISREG(info.st_mode))
+            visitor(ctx, path, it->d_name, &info);
     }
-    closedir(listing);
+    closedir(d);
 }
 
 static SparkStatus kv_visit_store(const char *dir, KvPurgeVisitor visitor, void *ctx)
 {
     char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
     struct stat info;
-    DIR *listing = opendir(dir);
-    if (!listing)
+    DIR *d = opendir(dir);
+    if (!d)
         SPARK_FAIL(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
-    for (;;) {
-        struct dirent *item = readdir(listing);
-        if (!item)
-            break;
-        if (!SparkKvIsShardName(item->d_name))
-            continue;
-        if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, item->d_name) >= sizeof(path))
-            continue;
-        if (!lstat(path, &info) && S_ISDIR(info.st_mode))
+    for (struct dirent *it = readdir(d); it; it = readdir(d)) {
+        if (SparkKvIsShardName(it->d_name) &&
+            kv_join_path(path, sizeof(path), dir, it->d_name) &&
+            !lstat(path, &info) && S_ISDIR(info.st_mode))
             kv_visit_dir_files(path, visitor, ctx);
     }
-    closedir(listing);
+    closedir(d);
     kv_visit_dir_files(dir, visitor, ctx);
     return SPARK_STATUS_OK;
 }
@@ -104,15 +96,13 @@ static SparkStatus kv_visit_store(const char *dir, KvPurgeVisitor visitor, void 
 static SparkStatus kv_lock_store(const char *dir, int32_t *lock_out)
 {
     char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
-    int32_t fd;
     *lock_out = -1;
-    if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, SPARK_KV_SNAPSHOT_LOCK_NAME) >=
-        sizeof(path))
+    if (!kv_join_path(path, sizeof(path), dir, SPARK_KV_SNAPSHOT_LOCK_NAME))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    fd = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0 && errno != ENOENT)
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB)) {
+    int32_t fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        SPARK_FAIL(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
         int32_t err = errno;
         close(fd);
         if (err != EWOULDBLOCK)
@@ -123,59 +113,56 @@ static SparkStatus kv_lock_store(const char *dir, int32_t *lock_out)
     return SPARK_STATUS_OK;
 }
 
-static void kv_tally_keep(KvPurgeTally *tally, const struct stat *info)
+static void kv_tally_keep(KvPurgeTally *t, const struct stat *info)
 {
-    tally->remaining_bytes += (uint64_t)info->st_size;
-    if ((uint64_t)info->st_mtime < tally->oldest_seconds)
-        tally->oldest_seconds = (uint64_t)info->st_mtime;
+    t->remaining_bytes += (uint64_t)info->st_size;
+    if ((uint64_t)info->st_mtime < t->oldest_seconds)
+        t->oldest_seconds = (uint64_t)info->st_mtime;
 }
 
-static void kv_tally_unlink(KvPurgeTally *tally, const char *path, const struct stat *info)
+static void kv_tally_unlink(KvPurgeTally *t, const char *path, const struct stat *info)
 {
     if (unlink(path)) {
-        tally->result->failed_unlinks++;
-        kv_tally_keep(tally, info);
+        t->result->failed_unlinks++;
+        kv_tally_keep(t, info);
         return;
     }
-    tally->result->deleted_files++;
-    tally->result->deleted_bytes += (uint64_t)info->st_size;
-    tally->freed_bytes += (uint64_t)info->st_size;
+    uint64_t sz = (uint64_t)info->st_size;
+    t->result->deleted_files++;
+    t->result->deleted_bytes += sz;
+    t->freed_bytes += sz;
 }
 
-static void kv_visit_temp(
-    void *ctx, const char *path, const char *name, const struct stat *info)
-{
-    KvPurgeTally *tally = ctx;
-    if (!kv_is_temp_name(name))
-        kv_tally_keep(tally, info);
-    else
-        kv_tally_unlink(tally, path, info);
-}
-
-static uint32_t kv_age_bucket(const KvPurgeTally *tally, const struct stat *info)
+static uint32_t kv_age_bucket(const KvPurgeTally *t, const struct stat *info)
 {
     uint64_t mt = (uint64_t)info->st_mtime;
-    uint64_t age = (tally->now_seconds > mt ? tally->now_seconds - mt : 0u) /
-        SPARK_KV_PURGE_BUCKET_SECONDS;
+    uint64_t age = (t->now_seconds > mt ? t->now_seconds - mt : 0u) / SPARK_KV_PURGE_BUCKET_SECONDS;
     return age >= SPARK_KV_PURGE_BUCKETS ? SPARK_KV_PURGE_BUCKETS - 1u : (uint32_t)age;
 }
 
 static void kv_visit_count(
     void *ctx, const char *path, const char *name, const struct stat *info)
 {
-    KvPurgeTally *tally = ctx;
+    KvPurgeTally *t = ctx;
     if (path && !kv_is_temp_name(name))
-        tally->bucket_bytes[kv_age_bucket(tally, info)] += (uint64_t)info->st_size;
+        t->bucket_bytes[kv_age_bucket(t, info)] += (uint64_t)info->st_size;
 }
 
 static void kv_visit_cut(
     void *ctx, const char *path, const char *name, const struct stat *info)
 {
-    KvPurgeTally *tally = ctx;
-    if (kv_is_temp_name(name) || kv_age_bucket(tally, info) >= tally->cutoff_bucket)
-        kv_tally_unlink(tally, path, info);
-    else
-        kv_tally_keep(tally, info);
+    KvPurgeTally *t = ctx;
+    uint32_t b = kv_is_temp_name(name) ? SPARK_KV_PURGE_BUCKETS : kv_age_bucket(t, info);
+    if (b > t->cutoff_bucket) {
+        kv_tally_unlink(t, path, info);
+    } else if (b == t->cutoff_bucket && t->cutoff_budget > 0u) {
+        uint64_t pre = t->freed_bytes;
+        kv_tally_unlink(t, path, info);
+        uint64_t got = t->freed_bytes - pre;
+        t->cutoff_budget = got < t->cutoff_budget ? t->cutoff_budget - got : 0u;
+    } else {
+        kv_tally_keep(t, info);
+    }
 }
 
 static uint64_t kv_wall_seconds(void)
@@ -189,35 +176,31 @@ SparkStatus SparkKvSnapshotPurgeOldest(
 {
     uint64_t buckets[SPARK_KV_PURGE_BUCKETS] = {0}, sum = 0u;
     SparkKvSnapshotPurgeResult res = {0};
-    KvPurgeTally tally = {
-        &res, kv_wall_seconds(), 0u, SPARK_KV_LEDGER_NO_OLDEST, 0u, 0u, buckets
-    };
+    KvPurgeTally t = {&res, kv_wall_seconds(), 0u, SPARK_KV_LEDGER_NO_OLDEST, 0u, 0u, 0u, buckets};
     uint32_t b = SPARK_KV_PURGE_BUCKETS;
-    SparkStatus st;
     int32_t fd;
     if (!ledger || !dir || !freed)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *freed = 0u;
-    st = kv_lock_store(dir, &fd);
+    SparkStatus st = kv_lock_store(dir, &fd);
     if (st != SPARK_STATUS_OK)
         return st;
-    st = kv_visit_store(dir, kv_visit_count, &tally);
+    st = kv_visit_store(dir, kv_visit_count, &t);
     for (; st == SPARK_STATUS_OK && b && sum < needed; b--)
         sum += buckets[b - 1u];
-    tally.cutoff_bucket = b;
+    t.cutoff_bucket = b;
+    if (b < SPARK_KV_PURGE_BUCKETS)
+        t.cutoff_budget = needed - (sum - buckets[b]);
     if (st == SPARK_STATUS_OK)
-        st = kv_visit_store(dir, kv_visit_cut, &tally);
+        st = kv_visit_store(dir, kv_visit_cut, &t);
     if (st == SPARK_STATUS_OK || st == SPARK_STATUS_NOT_FOUND)
-        SparkKvLedgerRecord(ledger, dir, tally.remaining_bytes,
-            tally.remaining_bytes ? tally.oldest_seconds : SPARK_KV_LEDGER_NO_OLDEST);
+        SparkKvLedgerRecord(ledger, dir, t.remaining_bytes,
+            t.remaining_bytes ? t.oldest_seconds : SPARK_KV_LEDGER_NO_OLDEST);
     if (fd >= 0)
         close(fd);
-    *freed = tally.freed_bytes;
+    *freed = t.freed_bytes;
     if (st == SPARK_STATUS_OK)
-        fprintf(stderr,
-            "kv snapshot store %s was closed and held the node's oldest KV: "
-            "deleted files=%" PRIu64 " bytes=%" PRIu64 " for the %" PRIu64
-            "-byte node quota shortfall\n",
+        fprintf(stderr, "kv snapshot purge %s: %" PRIu64 " files %" PRIu64 "/%" PRIu64 "B\n",
             dir, res.deleted_files, res.deleted_bytes, needed);
     return st;
 }
@@ -225,23 +208,21 @@ SparkStatus SparkKvSnapshotPurgeOldest(
 SparkStatus SparkKvSnapshotPurgeDirectory(
     SparkKvLedger *ledger, const char *dir, SparkKvSnapshotPurgeResult *result)
 {
-    KvPurgeTally tally = {result, 0u, 0u, SPARK_KV_LEDGER_NO_OLDEST, 0u, 0u, 0};
-    SparkStatus st;
+    KvPurgeTally t = {result, 0u, 0u, SPARK_KV_LEDGER_NO_OLDEST, 0u, 0u, SPARK_KV_PURGE_BUCKETS - 1u, 0};
     int32_t fd;
     if (!ledger || !dir || !result)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    st = kv_lock_store(dir, &fd);
+    SparkStatus st = kv_lock_store(dir, &fd);
     if (st == SPARK_STATUS_BUSY) {
         result->busy_stores++;
         return SPARK_STATUS_OK;
     }
     if (st != SPARK_STATUS_OK)
         SPARK_RETURN(st);
-    st = kv_visit_store(dir, kv_visit_temp, &tally);
+    st = kv_visit_store(dir, kv_visit_cut, &t);
     if (st == SPARK_STATUS_OK) {
         result->stores++;
-        if (SparkKvLedgerRecord(ledger, dir, tally.remaining_bytes, tally.oldest_seconds) !=
-            SPARK_STATUS_OK)
+        if (SparkKvLedgerRecord(ledger, dir, t.remaining_bytes, t.oldest_seconds) != SPARK_STATUS_OK)
             result->uncounted_stores++;
     }
     if (fd >= 0)
@@ -249,15 +230,13 @@ SparkStatus SparkKvSnapshotPurgeDirectory(
     SPARK_RETURN(st);
 }
 
-static uint32_t kv_dir_has_cache(DIR *listing)
+static uint32_t kv_dir_has_cache(DIR *d)
 {
-    for (;;) {
-        struct dirent *item = readdir(listing);
-        if (!item)
-            return 0u;
-        if (SparkKvIsCacheFile(item->d_name))
+    for (struct dirent *it = readdir(d); it; it = readdir(d)) {
+        if (SparkKvIsCacheFile(it->d_name))
             return 1u;
     }
+    return 0u;
 }
 
 static int32_t kv_skip_entry(const struct dirent *it, uint32_t has_cache, uint32_t depth)
@@ -269,14 +248,11 @@ static int32_t kv_skip_entry(const struct dirent *it, uint32_t has_cache, uint32
     return it->d_type != DT_DIR && it->d_type != DT_UNKNOWN;
 }
 
-static int32_t kv_child_dir(
-    const char *dir, const char *name, dev_t dev, char *path, size_t cap)
+static int32_t kv_child_dir(const char *dir, const char *name, dev_t dev, char *path, size_t cap)
 {
     struct stat info;
-    int32_t n = snprintf(path, cap, "%s/%s", dir, name);
-    if (n < 0 || (size_t)n >= cap)
-        return 0;
-    return !lstat(path, &info) && S_ISDIR(info.st_mode) && info.st_dev == dev;
+    return kv_join_path(path, cap, dir, name) &&
+        !lstat(path, &info) && S_ISDIR(info.st_mode) && info.st_dev == dev;
 }
 
 static SparkStatus kv_purge_walk(SparkKvLedger *ledger, const char *dir,
@@ -284,27 +260,21 @@ static SparkStatus kv_purge_walk(SparkKvLedger *ledger, const char *dir,
 {
     char path[SPARK_KV_SNAPSHOT_PATH_BYTES];
     struct stat info;
-    uint32_t has_cache;
     SparkStatus st = SPARK_STATUS_OK;
-    DIR *listing;
-    int32_t n = snprintf(path, sizeof(path), "%s/%s", dir, SPARK_KV_SNAPSHOT_LOCK_NAME);
-    if (n >= 0 && (size_t)n < sizeof(path) && !lstat(path, &info))
+    if (kv_join_path(path, sizeof(path), dir, SPARK_KV_SNAPSHOT_LOCK_NAME) && !lstat(path, &info))
         SPARK_RETURN(SparkKvSnapshotPurgeDirectory(ledger, dir, result));
-    listing = opendir(dir);
-    if (!listing)
+    DIR *d = opendir(dir);
+    if (!d)
         return errno == EACCES || errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-    has_cache = kv_dir_has_cache(listing);
-    rewinddir(listing);
-    for (;;) {
-        struct dirent *it = readdir(listing);
-        if (!it)
-            break;
+    uint32_t has_cache = kv_dir_has_cache(d);
+    rewinddir(d);
+    for (struct dirent *it = readdir(d); it; it = readdir(d)) {
         if (!kv_skip_entry(it, has_cache, depth) &&
             kv_child_dir(dir, it->d_name, dev, path, sizeof(path)) &&
             kv_purge_walk(ledger, path, dev, depth + 1u, result) != SPARK_STATUS_OK)
             st = SPARK_STATUS_IO_ERROR;
     }
-    closedir(listing);
+    closedir(d);
     if (has_cache && SparkKvSnapshotPurgeDirectory(ledger, dir, result) != SPARK_STATUS_OK)
         st = SPARK_STATUS_IO_ERROR;
     SPARK_RETURN(st);
