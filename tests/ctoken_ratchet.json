@@ -2070,15 +2070,6 @@
       "max_line_chars": 447,
       "packed_lines": 116
     },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "tokens": 7427,
-      "lines": 483,
-      "max_func_tokens": 864,
-      "max_func_lines": 67,
-      "long_lines": 0,
-      "max_line_chars": 84,
-      "packed_lines": 0
-    },
     "tools/sparkpipe_pack_nemotron.h": {
       "tokens": 13032,
       "lines": 1026,
