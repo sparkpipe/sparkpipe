@@ -18,6 +18,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "../include/sparkpipe/spark_utf8.h"
+
 enum {
     SP_CLI_HOST_CAP = 256,
     SP_CLI_PORT_CAP = 16,
@@ -636,30 +638,6 @@ static int32_t parse_hex_quad(const char *s, size_t rem, uint32_t *out)
     return 0;
 }
 
-static size_t encode_utf8_cp(uint32_t cp, char mb[4])
-{
-    if (cp < 0x80u) {
-        mb[0] = (char)cp;
-        return 1u;
-    }
-    if (cp < 0x800u) {
-        mb[0] = (char)(0xC0u | (cp >> 6u));
-        mb[1] = (char)(0x80u | (cp & 0x3Fu));
-        return 2u;
-    }
-    if (cp < 0x10000u) {
-        mb[0] = (char)(0xE0u | (cp >> 12u));
-        mb[1] = (char)(0x80u | ((cp >> 6u) & 0x3Fu));
-        mb[2] = (char)(0x80u | (cp & 0x3Fu));
-        return 3u;
-    }
-    mb[0] = (char)(0xF0u | (cp >> 18u));
-    mb[1] = (char)(0x80u | ((cp >> 12u) & 0x3Fu));
-    mb[2] = (char)(0x80u | ((cp >> 6u) & 0x3Fu));
-    mb[3] = (char)(0x80u | (cp & 0x3Fu));
-    return 4u;
-}
-
 static int32_t parse_surrogate_pair(const char *s, size_t len, size_t *idx, uint32_t *cp)
 {
     uint32_t lo = 0u;
@@ -696,7 +674,7 @@ static int32_t parse_json_unicode_esc(const char *s, size_t len, size_t *idx, ch
     if (cp == 0u) {
         return -1;
     }
-    *mlen = encode_utf8_cp(cp, mb);
+    *mlen = (size_t)SparkUtf8Encode(cp, mb);
     *idx = i;
     return 0;
 }
