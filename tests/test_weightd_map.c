@@ -19,6 +19,7 @@
 #include "sparkpipe/spark_sha256.h"
 #include "sparkpipe/spark_weightd_attach.h"
 #include "sparkpipe/spark_weightd.h"
+#include "sparkpipe/spark_weightd_map.h"
 #include "cuda.h"
 
 #define SPARK_TEST_CHUNK_BYTES SparkTestChunkBytes
@@ -643,6 +644,19 @@ static void SparkTestScribbleProbeReceipt(void)
 int main(void)
 {
     (void)signal(SIGPIPE, SIG_IGN);
+    {
+        SparkWeightdClient *fake_cli = (SparkWeightdClient *)(uintptr_t)1ull;
+        SparkWeightdLazyAttachResult bad_att;
+        SparkWeightdMap *bad_map = (SparkWeightdMap *)(uintptr_t)0xdeadbeefull;
+        memset(&bad_att, 0, sizeof(bad_att));
+        bad_att.status = SPARK_STATUS_OK;
+        bad_att.arena_generation = 1ull;
+        bad_att.chunk_count = 2u;
+        bad_att.chunk_bytes = UINT64_MAX / 2ull;
+        bad_att.arena_bytes = bad_att.chunk_bytes * 2ull;
+        assert(SparkWeightdMapCreate(fake_cli, &bad_att, -1, -1, &bad_map) == SPARK_STATUS_INVALID_ARGUMENT);
+        assert(bad_map == 0);
+    }
     SparkTestExportGatesAndBatch();
     SparkTestImportMapWarmAndCoverageGate();
     SparkTestMultiBatch();

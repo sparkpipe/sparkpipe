@@ -223,9 +223,7 @@ typedef struct Skl2Import { const char *path;
 int32_t line;
 } Skl2Import;
 typedef struct Skl2Unit {
-    Skl2Vec files;
-    Skl2Vec imports;
-    Skl2Vec uses;
+    Skl2Vec files, imports, uses;
     Skl2Map consts;
     Skl2Map codecs;
     Skl2Map epilogues;
@@ -233,8 +231,7 @@ typedef struct Skl2Unit {
     Skl2Map primitives;
     Skl2Map macros;
     Skl2Map templates;
-    Skl2Vec instantiations;
-    Skl2Vec kernels;
+    Skl2Vec instantiations, kernels;
     Skl2Map models;
 } Skl2Unit;
 typedef enum Skl2MetaKind { META_NONE = 0, META_INT, META_FLOAT, META_STR, META_DICT } Skl2MetaKind;

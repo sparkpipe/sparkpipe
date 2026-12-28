@@ -583,8 +583,8 @@ static int32_t path_under_root(const char *rp, const char *root) {
 }
 
 static int32_t import_root_allowed(const Skl2LoadCtx *ctx, const char *rp) {
-    if (ctx == NULL || ctx->root_count == 0u) {
-        return 1;
+    if (ctx == NULL || ctx->roots == NULL || ctx->root_count == 0u) {
+        return 0;
     }
     for (size_t i = 0u; i < ctx->root_count; ++i) {
         if (path_under_root(rp, ctx->roots[i])) {
@@ -617,23 +617,29 @@ static int32_t try_resolve_file(const char *cand, char *out, char *id_out) {
     return ni >= 0 && (size_t)ni < 128u;
 }
 
-static int32_t resolve_import_path(const Skl2LoadCtx *ctx, const Skl2ImportLoc *loc, char *out, char *id_out) {
+static int32_t try_resolve_joined(
+    const Skl2LoadCtx *ctx, const char *dir, const char *rel, int32_t check_root, char *out, char *id_out) {
     char cand[SKL2_PATH_CAP];
-    if (loc->from_dir != NULL && loc->path[0] != '/') {
-        int32_t n = snprintf(cand, sizeof(cand), "%s/%s", loc->from_dir, loc->path);
-        if (n >= 0 && (size_t)n < sizeof(cand) && try_resolve_file(cand, out, id_out)) {
-            return 1;
-        }
+    int32_t n = snprintf(cand, sizeof(cand), "%s/%s", dir, rel);
+    if (n < 0 || (size_t)n >= sizeof(cand) || !try_resolve_file(cand, out, id_out)) {
+        return 0;
     }
-    if (try_resolve_file(loc->path, out, id_out)) {
+    return !check_root || import_root_allowed(ctx, out);
+}
+
+static int32_t resolve_import_path(const Skl2LoadCtx *ctx, const Skl2ImportLoc *loc, char *out, char *id_out) {
+    int32_t is_imp = loc->from_dir != NULL;
+    if (!is_imp && try_resolve_file(loc->path, out, id_out)) {
+        return 1;
+    }
+    if (loc->path[0] == '/') {
+        return is_imp && try_resolve_file(loc->path, out, id_out) && import_root_allowed(ctx, out);
+    }
+    if (is_imp && try_resolve_joined(ctx, loc->from_dir, loc->path, 1, out, id_out)) {
         return 1;
     }
     for (size_t i = 0u; i < ctx->root_count; ++i) {
-        if (ctx->roots[i] == NULL) {
-            continue;
-        }
-        int32_t n = snprintf(cand, sizeof(cand), "%s/%s", ctx->roots[i], loc->path);
-        if (n >= 0 && (size_t)n < sizeof(cand) && try_resolve_file(cand, out, id_out)) {
+        if (ctx->roots[i] != NULL && try_resolve_joined(ctx, ctx->roots[i], loc->path, is_imp, out, id_out)) {
             return 1;
         }
     }
@@ -747,11 +753,29 @@ static void load_one(Skl2LoadCtx *ctx, const Skl2ImportLoc *loc) {
     merge_unit_defs(ctx, u);
 }
 
+static size_t seed_entry_roots(Skl2Arena *a, const char *const *paths, size_t count, const char ***out_roots) {
+    const char **seeded = (const char **)skl2_arena_alloc(a, (count ? count : 1u) * sizeof(const char *));
+    size_t n = 0u;
+    for (size_t i = 0u; i < count; ++i) {
+        char rp[SKL2_PATH_CAP];
+        char dp[SKL2_PATH_CAP];
+        if (paths[i] != NULL && realpath(paths[i], rp) != NULL) {
+            dir_of_path(rp, dp, sizeof(dp));
+            seeded[n++] = skl2_arena_strdup(a, dp);
+        }
+    }
+    *out_roots = seeded;
+    return n;
+}
+
 Skl2Unit *skl2_load_unit_req(Skl2Arena *a, Skl2Err *err, const Skl2LoadReq *req) {
     const char **paths = req->paths;
     size_t path_count = req->path_count;
     const char **roots = req->roots;
     size_t root_count = req->root_count;
+    if ((roots == NULL || root_count == 0u) && path_count > 0u) {
+        root_count = seed_entry_roots(a, paths, path_count, &roots);
+    }
     Skl2Unit *merged = (Skl2Unit *)skl2_arena_alloc(a, sizeof(Skl2Unit));
     Skl2Map visited;
     Skl2Map seen_k;

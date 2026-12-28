@@ -362,7 +362,7 @@ SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome,
         return AttachFailImport(outcome, 0, reason, "import_exchange");
     }
     if (batch.status != SPARK_STATUS_OK) {
-        return AttachFailImport(outcome, 0, reason, SparkStatusToString(batch.status));
+        return AttachFailImport(outcome, &batch, reason, SparkStatusToString(batch.status));
     }
     if (!AttachShapeValid(batch.chunk_bytes, batch.chunk_count)) {
         return AttachFailImport(outcome, &batch, reason, "import_shape");

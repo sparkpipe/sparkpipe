@@ -1,72 +1,118 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "sparkpipe/spark_json.h"
 #include "tools/token_prompts.h"
 
-static SparkStatus prompt_load_one(const SparkJsonDocument *document, int32_t object, SparkTokenPrompt *prompt)
+enum {
+	PROMPT_ARENA_SLOTS = 4u,
+	PROMPT_SLOT_MAX_ITEMS = 1024u,
+	PROMPT_SLOT_MAX_TOKENS = 524288u
+};
+
+typedef struct PromptArenaSlot {
+	uint32_t in_use;
+	uint32_t tok_used;
+	SparkTokenPrompt items[PROMPT_SLOT_MAX_ITEMS];
+	uint32_t tok_pool[PROMPT_SLOT_MAX_TOKENS];
+} PromptArenaSlot;
+
+static PromptArenaSlot g_prompt_arenas[PROMPT_ARENA_SLOTS];
+
+static PromptArenaSlot *prompt_slot_acquire(void)
 {
-	const int32_t name = SparkJsonFindObjectMember(document, object, "name");
-	const int32_t tokens = SparkJsonFindObjectMember(document, object, "prompt_token_ids");
-	char *text = 0;
-	uint32_t index;
-	int32_t element;
-	if (name < 0 || tokens < 0 || !SparkJsonTokenIsType(document, tokens, SPARK_JSON_TOKEN_ARRAY)) {
+	for (uint32_t i = 0u; i < PROMPT_ARENA_SLOTS; i++) {
+		if (!g_prompt_arenas[i].in_use) {
+			g_prompt_arenas[i].in_use = 1u;
+			g_prompt_arenas[i].tok_used = 0u;
+			return &g_prompt_arenas[i];
+		}
+	}
+	return 0;
+}
+
+static SparkStatus prompt_load_one(
+	const SparkJsonDocument *doc,
+	int32_t object,
+	PromptArenaSlot *slot,
+	SparkTokenPrompt *prompt)
+{
+	const int32_t name = SparkJsonFindObjectMember(doc, object, "name");
+	const int32_t tokens = SparkJsonFindObjectMember(doc, object, "prompt_token_ids");
+	uint32_t name_bytes = 0u;
+	int32_t elem;
+	if (name < 0 || tokens < 0 || !SparkJsonTokenIsType(doc, tokens, SPARK_JSON_TOKEN_ARRAY)) {
 		return SPARK_STATUS_PARSE_ERROR;
 	}
-	if (SparkJsonCopyString(document, name, &text) != SPARK_STATUS_OK ||
-		strlen(text) >= SPARK_TOKEN_PROMPT_NAME_BYTES) {
-		free(text);
+	if (SparkJsonDecodeToBuffer(doc, name, prompt->name, SPARK_TOKEN_PROMPT_NAME_BYTES, &name_bytes) !=
+			SPARK_STATUS_OK || strlen(prompt->name) != name_bytes) {
 		return SPARK_STATUS_PARSE_ERROR;
 	}
-	snprintf(prompt->name, sizeof(prompt->name), "%s", text);
-	free(text);
-	prompt->count = SparkJsonGetArrayElementCount(document, tokens);
-	prompt->tokens = (uint32_t *)calloc(prompt->count != 0u ? prompt->count : 1u, sizeof(uint32_t));
-	if (prompt->tokens == 0 || prompt->count == 0u) {
+	prompt->count = SparkJsonGetArrayElementCount(doc, tokens);
+	if (!prompt->count || prompt->count > PROMPT_SLOT_MAX_TOKENS - slot->tok_used) {
 		return SPARK_STATUS_PARSE_ERROR;
 	}
-	element = SparkJsonGetArrayElementFirst(document, tokens);
-	for (index = 0u; index < prompt->count; index++) {
-		if (element < 0 || SparkJsonGetUInt32(document, element, &prompt->tokens[index]) != SPARK_STATUS_OK) {
+	prompt->tokens = &slot->tok_pool[slot->tok_used];
+	slot->tok_used += prompt->count;
+	elem = SparkJsonGetArrayElementFirst(doc, tokens);
+	for (uint32_t i = 0u; i < prompt->count; i++) {
+		if (elem < 0 || SparkJsonGetUInt32(doc, elem, &prompt->tokens[i]) != SPARK_STATUS_OK) {
 			return SPARK_STATUS_PARSE_ERROR;
 		}
-		element = SparkJsonGetArrayElementNext(document, tokens, element);
+		elem = SparkJsonGetArrayElementNext(doc, tokens, elem);
+	}
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus prompt_load_list(
+	const SparkJsonDocument *doc,
+	int32_t list,
+	SparkTokenPrompts *prompts)
+{
+	PromptArenaSlot *slot;
+	int32_t elem;
+	uint32_t count = SparkJsonGetArrayElementCount(doc, list);
+	if (!count || count > PROMPT_SLOT_MAX_ITEMS) {
+		return SPARK_STATUS_PARSE_ERROR;
+	}
+	slot = prompt_slot_acquire();
+	if (!slot) {
+		return SPARK_STATUS_CAPACITY_EXCEEDED;
+	}
+	memset(slot->items, 0, (size_t)count * sizeof(SparkTokenPrompt));
+	prompts->prompts = slot->items;
+	prompts->count = count;
+	elem = SparkJsonGetArrayElementFirst(doc, list);
+	for (uint32_t i = 0u; i < count; i++) {
+		SparkStatus st = prompt_load_one(doc, elem, slot, &prompts->prompts[i]);
+		if (st != SPARK_STATUS_OK) {
+			return st;
+		}
+		elem = SparkJsonGetArrayElementNext(doc, list, elem);
 	}
 	return SPARK_STATUS_OK;
 }
 
 SparkStatus SparkTokenPromptsLoad(const char *path, SparkTokenPrompts *prompts)
 {
-	SparkJsonDocument document;
+	SparkJsonDocument doc;
 	int32_t root;
 	int32_t list;
-	int32_t element;
 	SparkStatus status;
-	uint32_t index;
 	memset(prompts, 0, sizeof(*prompts));
-	SparkJsonDocumentReset(&document);
-	status = SparkJsonLoadFile(path, &document);
+	SparkJsonDocumentReset(&doc);
+	status = SparkJsonLoadFile(path, &doc);
 	if (status != SPARK_STATUS_OK) {
 		return status;
 	}
-	root = SparkJsonGetRootToken(&document);
-	list = root >= 0 ? SparkJsonFindObjectMember(&document, root, "prompts") : -1;
-	if (list < 0 || !SparkJsonTokenIsType(&document, list, SPARK_JSON_TOKEN_ARRAY)) {
+	root = SparkJsonGetRootToken(&doc);
+	list = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "prompts") : -1;
+	if (list < 0 || !SparkJsonTokenIsType(&doc, list, SPARK_JSON_TOKEN_ARRAY)) {
 		status = SPARK_STATUS_PARSE_ERROR;
 	} else {
-		prompts->count = SparkJsonGetArrayElementCount(&document, list);
-		prompts->prompts = (SparkTokenPrompt *)calloc(
-			prompts->count != 0u ? prompts->count : 1u, sizeof(SparkTokenPrompt));
-		status = prompts->prompts != 0 && prompts->count != 0u ? SPARK_STATUS_OK : SPARK_STATUS_PARSE_ERROR;
-		element = SparkJsonGetArrayElementFirst(&document, list);
-		for (index = 0u; status == SPARK_STATUS_OK && index < prompts->count; index++) {
-			status = prompt_load_one(&document, element, &prompts->prompts[index]);
-			element = SparkJsonGetArrayElementNext(&document, list, element);
-		}
+		status = prompt_load_list(&doc, list, prompts);
 	}
-	SparkJsonDocumentDestroy(&document);
+	SparkJsonDocumentDestroy(&doc);
 	if (status != SPARK_STATUS_OK) {
 		fprintf(stderr, "token_prompts: %s is not a {\"prompts\": [{\"name\", \"prompt_token_ids\"}]} file\n", path);
 		SparkTokenPromptsFree(prompts);
@@ -76,10 +122,14 @@ SparkStatus SparkTokenPromptsLoad(const char *path, SparkTokenPrompts *prompts)
 
 void SparkTokenPromptsFree(SparkTokenPrompts *prompts)
 {
-	uint32_t index;
-	for (index = 0u; prompts->prompts != 0 && index < prompts->count; index++) {
-		free(prompts->prompts[index].tokens);
+	if (!prompts) {
+		return;
 	}
-	free(prompts->prompts);
+	for (uint32_t i = 0u; i < PROMPT_ARENA_SLOTS; i++) {
+		if (prompts->prompts == g_prompt_arenas[i].items) {
+			g_prompt_arenas[i].in_use = 0u;
+			g_prompt_arenas[i].tok_used = 0u;
+		}
+	}
 	memset(prompts, 0, sizeof(*prompts));
 }

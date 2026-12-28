@@ -11,26 +11,26 @@ typedef struct SmemWarCtx {
     uint8_t *bhdr;
     uint8_t *bhas_bar;
     uint8_t *rch;
-    uint32_t *bwr_m;
+    uint64_t *bwr_m;
     uint32_t (*in_kz)[320];
     uint32_t (*in_mn)[320];
     uint32_t (*in_mx)[320];
     int8_t (*in_pv)[8];
-    uint8_t (*in_wr)[32];
+    uint8_t (*in_wr)[64];
     uint8_t *tbar;
     uint8_t *hbar;
-    int32_t (*in_r3)[32];
-    int32_t (*in_sw)[32];
-    SmemRd (*in_rd)[4][32];
-    SmemRd (*in_swr)[32];
+    int32_t (*in_r3)[64];
+    int32_t (*in_sw)[64];
+    SmemRd (*in_rd)[4][64];
+    SmemRd (*in_swr)[64];
 } SmemWarCtx;
 
 typedef struct SmemWarLocal {
-    uint8_t wr[32];
-    int32_t r3[32];
-    int32_t rsw[32];
-    SmemRd rd[4][32];
-    SmemRd swr[32];
+    uint8_t wr[64];
+    int32_t r3[64];
+    int32_t rsw[64];
+    SmemRd rd[4][64];
+    SmemRd swr[64];
     uint32_t kz[320];
     uint32_t mn[320];
     uint32_t mx[320];
@@ -64,21 +64,22 @@ static void war_ctx_free(SmemWarCtx *c) {
 }
 
 static void war_ctx_alloc_smem(SmemWarCtx *c) {
-    c->in_wr = (uint8_t (*)[32])skl2_xcalloc(c->nbz, sizeof(*c->in_wr));
+    c->in_wr = (uint8_t (*)[64])skl2_xcalloc(c->nbz, sizeof(*c->in_wr));
     c->tbar = (uint8_t *)skl2_xcalloc(c->nb0, 1u);
     c->hbar = (uint8_t *)skl2_xcalloc(c->nb0, 1u);
-    c->in_r3 = (int32_t (*)[32])skl2_xmalloc(c->nbz * sizeof(*c->in_r3));
-    c->in_sw = (int32_t (*)[32])skl2_xmalloc(c->nbz * sizeof(*c->in_sw));
+    c->in_r3 = (int32_t (*)[64])skl2_xmalloc(c->nbz * sizeof(*c->in_r3));
+    c->in_sw = (int32_t (*)[64])skl2_xmalloc(c->nbz * sizeof(*c->in_sw));
     memset(c->in_r3, 0xFF, c->nbz * sizeof(*c->in_r3));
     memset(c->in_sw, 0xFF, c->nbz * sizeof(*c->in_sw));
-    c->in_rd = (SmemRd (*)[4][32])skl2_xcalloc(c->nbz, sizeof(*c->in_rd));
-    c->in_swr = (SmemRd (*)[32])skl2_xcalloc(c->nbz, sizeof(*c->in_swr));
+    c->in_rd = (SmemRd (*)[4][64])skl2_xcalloc(c->nbz, sizeof(*c->in_rd));
+    c->in_swr = (SmemRd (*)[64])skl2_xcalloc(c->nbz, sizeof(*c->in_swr));
 }
 
 static void war_ctx_init(SmemWarCtx *c, KernelCompiler *kc) {
     memset(c, 0, sizeof(*c));
-    if (kc->smem.len > 32u) {
-        skl2_fail(kc->err, "E_COMPLEXITY", kc->file, 1, "shared symbol count %zu exceeds 32", kc->smem.len);
+    if (kc->smem.len > 63u) {
+        skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->kdef->line,
+            "shared symbol count %zu exceeds 63", kc->smem.len);
     }
     c->kc = kc;
     c->ns = kc->smem.len;
@@ -93,7 +94,7 @@ static void war_ctx_init(SmemWarCtx *c, KernelCompiler *kc) {
     c->bhdr = (uint8_t *)skl2_xcalloc(c->nb0, 1u);
     c->bhas_bar = (uint8_t *)skl2_xcalloc(c->nb0, 1u);
     c->rch = (uint8_t *)skl2_xcalloc(c->nbz, 1u);
-    c->bwr_m = (uint32_t *)skl2_xcalloc(c->nb0, sizeof(uint32_t));
+    c->bwr_m = (uint64_t *)skl2_xcalloc(c->nb0, sizeof(uint64_t));
     c->rch[0] = 1u;
     c->in_kz = (uint32_t (*)[320])skl2_xmalloc(c->nbz * sizeof(*c->in_kz));
     c->in_mn = (uint32_t (*)[320])skl2_xmalloc(c->nbz * sizeof(*c->in_mn));
@@ -138,7 +139,7 @@ static void war_scan_block(SmemWarCtx *c, size_t b) {
             c->bhas_bar[b] = 1u;
         }
         if (is_st && sym > 0u && sym <= c->ns) {
-            c->bwr_m[b] |= (1u << (sym - 1u));
+            c->bwr_m[b] |= (1ull << (sym - 1u));
         }
     }
     c->tbar[b] = (uint8_t)is_tail_bar_latch(c->kc, &c->g, b);
@@ -341,7 +342,7 @@ static int32_t war_merge_reads(SmemWarCtx *c, const SmemWarLocal *loc, const Sme
 
 static int32_t war_prop_smem_edge(SmemWarCtx *c, const SmemWarLocal *loc, size_t b, size_t sb, size_t ph) {
     SmemEdgeFlag ef;
-    uint32_t lwm = 0u;
+    uint64_t lwm = 0ull;
     int32_t chg = 0;
     size_t s;
     ef.nst = sb * 3u + war_next_phase(c, b, sb, ph);
@@ -354,7 +355,7 @@ static int32_t war_prop_smem_edge(SmemWarCtx *c, const SmemWarLocal *loc, size_t
         }
     }
     for (s = 0u; s < c->ns; ++s) {
-        ef.fpp = ef.back && ((lwm & (1u << s)) != 0u);
+        ef.fpp = ef.back && ((lwm & (1ull << s)) != 0ull);
         chg |= war_merge_swiz(c, loc, &ef, s);
         chg |= war_merge_stride(c, loc, &ef, s);
         chg |= war_merge_reads(c, loc, &ef, s);
@@ -549,7 +550,7 @@ static void war_run_smem_pass(SmemWarCtx *c) {
 static void verify_smem_war(KernelCompiler *kc) {
     SmemWarCtx c;
     size_t b;
-    if (kc->kdef->block <= 32u || kc->smem.len == 0u || kc->smem.len > 32u || kc->op_len == 0u) {
+    if (kc->kdef->block <= 32u || kc->smem.len == 0u || kc->op_len == 0u) {
         return;
     }
     war_ctx_init(&c, kc);

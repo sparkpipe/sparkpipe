@@ -3,7 +3,7 @@
 static int32_t api_parse_identity(const char *text, SparkModelServingCacheIdentity *identity)
 {
 	uint32_t index;
-	if (text == 0 || strlen(text) != 2u * sizeof(identity->sha256))
+	if (!text || strlen(text) != 2u * sizeof(identity->sha256))
 		return 0;
 	for (index = 0u; index < sizeof(identity->sha256); index++) {
 		uint32_t byte = 0u;
@@ -45,17 +45,17 @@ static int32_t api_parse_cache_req_alloc(
 	if (root >= 0)
 		cr->token_count = parse_token_array(&doc, root, "prompt_token_ids", &cr->tokens);
 	m = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "identity") : -1;
-	if (m >= 0 && cr->tokens == 0 && SparkJsonTokenIsType(&doc, m, SPARK_JSON_TOKEN_STRING) &&
+	if (m >= 0 && !cr->tokens && SparkJsonTokenIsType(&doc, m, SPARK_JSON_TOKEN_STRING) &&
 		SparkJsonCopyString(&doc, m, &id_text) == SPARK_STATUS_OK) {
 		int32_t tc_m = SparkJsonFindObjectMember(&doc, root, "token_count");
 		if (api_parse_identity(id_text, &cr->identity) != 0 &&
 			SparkJsonGetUInt32(&doc, tc_m, &cr->token_count) == SPARK_STATUS_OK &&
-			cr->token_count != 0u)
+			cr->token_count)
 			cr->by_identity = 1u;
 	}
 	free(id_text);
 	SparkJsonDocumentDestroy(&doc);
-	if ((cr->tokens == 0) == (cr->by_identity == 0u)) {
+	if ((!cr->tokens) == (!cr->by_identity)) {
 		api_cache_req_free(cr);
 		send_response(fd, 400,
 			"{\"error\":{\"message\":\"send prompt_token_ids, or identity (64 hex digits) "
@@ -69,7 +69,7 @@ static int32_t api_parse_cache_req_alloc(
 static uint32_t api_run_cache_probe(const ApiCacheReq *cr, SparkModelBatchCacheState *state)
 {
 	uint32_t st;
-	while (Probe.stage != API_PROBE_DONE && S.running != 0 &&
+	while (Probe.stage != API_PROBE_DONE && S.running &&
 		api_now_ms() < Probe.deadline_ms + API_CACHE_STATE_GRACE_MS) {
 		struct timespec until;
 		clock_gettime(CLOCK_REALTIME, &until);
@@ -128,7 +128,7 @@ static void handle_cache_state(int32_t fd, char *body, uint32_t body_len)
 	api_wake_worker();
 	api_cache_req_free(&cr);
 	if (status != (uint32_t)SPARK_STATUS_OK && status != (uint32_t)SPARK_STATUS_PENDING) {
-		(void)snprintf(response, sizeof(response),
+		snprintf(response, sizeof(response),
 			"{\"error\":{\"message\":\"the cache state could not be read: %s\","
 			"\"type\":\"server_error\",\"code\":\"cache_state_unavailable\"}}",
 			SparkStatusToString((SparkStatus)status));
@@ -136,8 +136,8 @@ static void handle_cache_state(int32_t fd, char *body, uint32_t body_len)
 		return;
 	}
 	for (i = 0u; i < sizeof(state.identity.sha256); i++)
-		(void)snprintf(hex + 2u * i, 3u, "%02x", state.identity.sha256[i]);
-	(void)snprintf(response, sizeof(response),
+		snprintf(hex + 2u * i, 3u, "%02x", state.identity.sha256[i]);
+	snprintf(response, sizeof(response),
 		"{\"object\":\"cache.state\",\"complete\":%s,\"prompt_tokens\":%u,"
 		"\"matched_tokens\":%u,\"resume_tokens\":%u,\"probed_tokens\":%u,"
 		"\"identity\":\"%s\",\"ranks\":%u,\"ranks_reported\":%u,\"ranks_failed\":%u,"
@@ -146,7 +146,7 @@ static void handle_cache_state(int32_t fd, char *body, uint32_t body_len)
 		"\"checkpoint_tokens\":%u,\"boot\":\"%s\",\"artifact\":\"%.16s\"}",
 		status == (uint32_t)SPARK_STATUS_OK ? "true" : "false",
 		state.prompt_token_count, state.matched_token_count, state.resume_token_count,
-		state.probed_token_count, state.probed_token_count != 0u ? hex : "",
+		state.probed_token_count, state.probed_token_count ? hex : "",
 		state.rank_count, state.reported_rank_count, state.failed_rank_count,
 		state.held_token_count, state.resident_token_count, state.saved_token_count,
 		state.state_token_count, state.read_token_count,
@@ -159,24 +159,24 @@ static void api_init_binary_sha256(const char *argv0)
 {
 	if (SparkSha256File("/proc/self/exe", ApiBinarySha256) == SPARK_STATUS_OK)
 		return;
-	if (argv0 == 0 || argv0[0] == '\0' ||
+	if (!argv0 || argv0[0] == '\0' ||
 		SparkSha256File(argv0, ApiBinarySha256) != SPARK_STATUS_OK)
 		ApiBinarySha256[0] = '\0';
 }
 
 static const char *api_env_or(const char *a, const char *b, const char *fallback)
 {
-	const char *v = a != 0 ? getenv(a) : 0;
-	if (v != 0 && v[0] != '\0')
+	const char *v = a ? getenv(a) : 0;
+	if (v && v[0] != '\0')
 		return v;
-	v = b != 0 ? getenv(b) : 0;
-	return (v != 0 && v[0] != '\0') ? v : fallback;
+	v = b ? getenv(b) : 0;
+	return (v && v[0] != '\0') ? v : fallback;
 }
 
 static const char *api_escape_value(char *dst, size_t cap, const char *src)
 {
 	size_t len = 0u;
-	if (src == 0 || !SparkJsonAppendEscaped(dst, cap, &len, src, strlen(src)))
+	if (!src || !SparkJsonAppendEscaped(dst, cap, &len, src, strlen(src)))
 		dst[0] = '\0';
 	return dst;
 }
@@ -193,15 +193,15 @@ static uint32_t api_health_json(char *b, size_t cap)
 	uint32_t missing = __atomic_load_n(&S.health_missing_rank, __ATOMIC_ACQUIRE);
 	uint32_t failed = __atomic_load_n(&S.health_failed_status, __ATOMIC_ACQUIRE);
 	uint32_t eager = __atomic_load_n(&S.health_degraded_rank, __ATOMIC_ACQUIRE);
-	uint32_t bad_fail = (failed != 0u && failed != (uint32_t)SPARK_STATUS_IO_ERROR) ? 1u : 0u;
-	uint32_t degraded = (connected < ranks || eager != UINT32_MAX || bad_fail != 0u) ? 1u : 0u;
+	uint32_t bad_fail = (failed && failed != (uint32_t)SPARK_STATUS_IO_ERROR) ? 1u : 0u;
+	uint32_t degraded = (connected < ranks || eager != UINT32_MAX || bad_fail) ? 1u : 0u;
 	const char *sha = ApiBinarySha256[0] != '\0' ? ApiBinarySha256 : api_artifact();
 	const char *backend = api_env_or(
 		"SPARKPIPE_DEVICE_BACKEND", "SPARKPIPE_DEVICE", SPARK_BUILD_BACKEND);
 	const char *provider = api_env_or(
 		"SPARKPIPE_KERNEL_PROVIDER", 0, SPARK_BUILD_KERNEL_PROVIDER);
 	uint64_t idle = api_now_ms() - __atomic_load_n(&S.last_activity_ms, __ATOMIC_ACQUIRE);
-	(void)snprintf(b, cap,
+	snprintf(b, cap,
 		"{\"status\":\"%s\",\"served\":%" PRIu64 ",\"tokenizer\":%s,\"ranks\":%u,"
 		"\"connected_ranks\":%u,\"missing_rank\":%" PRId32 ",\"degraded_rank\":%" PRId32 ","
 		"\"degraded_path\":\"%s\",\"engine_status\":\"%s\",\"live_requests\":%u,"
@@ -209,7 +209,7 @@ static uint32_t api_health_json(char *b, size_t cap)
 		"\"kv_capacity_tokens\":%" PRIu64 ",\"kv_capacity_max_tokens\":%" PRIu64 ","
 		"\"commit\":\"%s\",\"binary_sha256\":\"%s\",\"backend\":\"%s\","
 		"\"kernel_provider\":\"%s\"}",
-		degraded != 0u ? "degraded" : "ok",
+		degraded ? "degraded" : "ok",
 		__atomic_load_n(&S.served, __ATOMIC_ACQUIRE),
 		HaveSidecar ? "true" : "false", ranks, connected,
 		missing != UINT32_MAX ? (int32_t)missing : -1,
@@ -234,13 +234,13 @@ static void api_send_models_reply(int32_t fd)
 	char b[1024];
 	char id[512];
 	size_t id_len = 0u;
-	if (ad == 0 || ad->model_id == 0 ||
+	if (!ad || !ad->model_id ||
 		!SparkJsonAppendEscaped(id, sizeof(id), &id_len, ad->model_id, strlen(ad->model_id))) {
 		api_bringup_json(b, sizeof(b));
 		send_response(fd, 503, b);
 		return;
 	}
-	(void)snprintf(b, sizeof(b),
+	snprintf(b, sizeof(b),
 		"{\"object\":\"list\",\"data\":[{\"id\":\"%s\",\"object\":\"model\","
 		"\"owned_by\":\"sparkpipe\",\"max_model_len\":%u,\"served\":%" PRIu64 "}]}",
 		id, __atomic_load_n(&S.context_limit, __ATOMIC_ACQUIRE),
@@ -270,7 +270,7 @@ static int32_t api_dispatch_get(int32_t fd, const char *path)
 			send_response(fd, 503, b);
 		} else {
 			uint32_t deg = api_health_json(b, sizeof(b));
-			send_response(fd, deg != 0u ? 503 : 200, b);
+			send_response(fd, deg ? 503 : 200, b);
 		}
 		return 1;
 	}
@@ -336,29 +336,23 @@ static void api_seed_submission_ids(void)
 	uint64_t peeked;
 	const char *note = "rebased — new engine session";
 	FILE *seq_in;
-	FILE *seq_out;
-	(void)snprintf(seq_path, sizeof(seq_path), "%s/api_submission.seq", S.runtime_root);
+	snprintf(seq_path, sizeof(seq_path), "%s/api_submission.seq", S.runtime_root);
 	seq_in = fopen(seq_path, "r");
-	if (seq_in != 0) {
-		uint64_t fs = 0u;
-		uint64_t fi = 0u;
+	if (seq_in) {
+		uint64_t fs = 0u, fi = 0u;
 		if (fscanf(seq_in, "%" SCNu64 " %" SCNu64, &fs, &fi) == 2 ||
 			fscanf(seq_in, "%" SCNu64, &fi) == 1) {
 			saved_session = fs;
 			saved_id = fi;
 		}
-		(void)fclose(seq_in);
+		fclose(seq_in);
 	}
 	if (saved_session == session && saved_id >= 1000000u &&
 		saved_id < SparkTpChainIdCapacity(4u, 6946816u) - 10001u)
 		seeded = saved_id + 10001u;
 	SparkModelBatchEngineSeedSubmissionId(S.engine, seeded);
 	peeked = SparkModelBatchEnginePeekSubmissionId(S.engine);
-	seq_out = fopen(seq_path, "w");
-	if (seq_out != 0) {
-		(void)fprintf(seq_out, "%" PRIu64 " %" PRIu64 "\n", session, peeked);
-		(void)fclose(seq_out);
-	}
+	api_write_seq_atomic(S.runtime_root, session, peeked);
 	if (peeked != seeded)
 		note = "above the highest submission the ranks have accepted";
 	else if (seeded != 1000000u)
@@ -448,14 +442,14 @@ static uint32_t api_parse_concurrent_prefill_rows(uint32_t max_rows)
 	const char *conc_env = getenv("SPARKPIPE_CONCURRENT_PREFILL_ROWS");
 	char *conc_end = 0;
 	uint64_t conc_raw;
-	if (conc_env == 0 || conc_env[0] == '\0')
+	if (!conc_env || conc_env[0] == '\0')
 		return 0u;
 	conc_raw = (uint64_t)strtoull(conc_env, &conc_end, 10);
 	if (conc_end == conc_env || *conc_end != '\0') {
 		fprintf(stderr, "model_api: invalid SPARKPIPE_CONCURRENT_PREFILL_ROWS=%s\n", conc_env);
 		exit(1);
 	}
-	return (conc_raw == 0u || conc_raw >= (uint64_t)max_rows) ? max_rows : (uint32_t)conc_raw;
+	return (!conc_raw || conc_raw >= (uint64_t)max_rows) ? max_rows : (uint32_t)conc_raw;
 }
 
 #include "model_api_cli_helpers.h"
@@ -481,7 +475,7 @@ int main(int argc, char **argv)
 	if (SparkModelResidentDeploymentLoad(a.dep_path, &dep) != SPARK_STATUS_OK)
 		return api_failf("model_api: deployment load failed\n");
 	api_init_engine_cfg(&cfg, &dep, &a, peer_indexes);
-	if (dep.eos_token_count == 0u ||
+	if (!dep.eos_token_count ||
 		dep.eos_token_count > SPARK_MODEL_BATCH_ENGINE_MAX_STOP_TOKEN_COUNT)
 		return api_failf("model_api: required model EOS metadata missing or invalid\n");
 	if (api_load_sidecar(&dep, a.root) != 0 || api_init_chat_template(&dep) != 0)

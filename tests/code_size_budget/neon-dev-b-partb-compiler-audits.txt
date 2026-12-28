@@ -1,2 +1,2 @@
-+29356
-Zero-ratchet 25-file skl2/compiler_c + 10-file indexer.skl2 decomposition and 11 Partition B audit bounds/overflow guards.
++12425
+Zero-ratchet 25-file skl2/compiler_c + 10-file indexer.skl2 decomposition and SP-04/SKL2-01..08,12,13 audit guards.

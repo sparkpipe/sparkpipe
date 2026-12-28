@@ -118,7 +118,8 @@ static int32_t msl_has_prefix(const char *s, const char *p) {
 
 static const char *msl_emit_expr(MslCtx *mc, const Skl2Expr *e, const char **out_vt);
 
-static const char *msl_fmt_int(Skl2Arena *a, int64_t iv, uint8_t is_u64, const char **out_vt) {
+static const char *msl_fmt_int_u(
+    Skl2Arena *a, int64_t iv, uint8_t is_u64, uint8_t explicit_u, const char **out_vt) {
     int32_t wide_hi = iv > (int64_t)0xFFFFFFFFull;
     int32_t wide_lo = iv < -(int64_t)0x80000000ull;
     if (is_u64 || wide_hi || wide_lo) {
@@ -126,6 +127,12 @@ static const char *msl_fmt_int(Skl2Arena *a, int64_t iv, uint8_t is_u64, const c
             *out_vt = "u64";
         }
         return skl2_arena_sprintf(a, "ulong(0x%" PRIx64 "ul)", (uint64_t)iv);
+    }
+    if (iv < 0 && !explicit_u) {
+        if (out_vt != NULL) {
+            *out_vt = "i32";
+        }
+        return skl2_arena_sprintf(a, "as_type<int>(0x%08" PRIx32 "u)", (uint32_t)iv);
     }
     if (out_vt != NULL) {
         *out_vt = "u32";
@@ -154,8 +161,10 @@ static const char *msl_fmt_float(Skl2Arena *a, double fv, const char **out_vt) {
 
 static const char *msl_as_u64(MslCtx *mc, const Skl2Expr *e) {
     Skl2MetaVal mv;
-    if (skl2_try_eval_meta(mc->a, e, &mc->consts, &mv) && mv.kind == META_INT && (mv.is_u64 || mv.ival >= 0)) {
-        return skl2_arena_sprintf(mc->a, "ulong(0x%" PRIx64 "ul)", (uint64_t)mv.ival);
+    if (skl2_try_eval_meta(mc->a, e, &mc->consts, &mv) && mv.kind == META_INT) {
+        uint64_t uv = (!mv.is_u64 && mv.explicit_u && mv.ival < 0)
+            ? (uint64_t)(uint32_t)mv.ival : (uint64_t)mv.ival;
+        return skl2_arena_sprintf(mc->a, "ulong(0x%" PRIx64 "ul)", uv);
     }
     const char *vt = NULL;
     const char *c = msl_emit_expr(mc, e, &vt);
@@ -315,6 +324,11 @@ static const char *msl_emit_un_or_acc(MslCtx *mc, const Skl2Expr *e, const char 
         *out_vt = msl_vec_lane_type(bt);
         return skl2_arena_sprintf(mc->a, "(%s.v[%s])", bc, ic);
     }
+    Skl2MetaVal mv;
+    if (skl2_try_eval_meta(mc->a, e, &mc->consts, &mv)) {
+        return mv.kind == META_FLOAT ? msl_fmt_float(mc->a, mv.fval, out_vt)
+                                     : msl_fmt_int_u(mc->a, mv.ival, mv.is_u64, mv.explicit_u, out_vt);
+    }
     const char *vt = NULL;
     const char *vc = msl_emit_expr(mc, e->a, &vt);
     if (strcmp(e->op, "!") == 0) {
@@ -348,14 +362,14 @@ static const char *msl_emit_ident(MslCtx *mc, const Skl2Expr *e, const char **ou
     Skl2MetaVal mv;
     if (skl2_try_eval_meta(mc->a, e, &mc->consts, &mv)) {
         return mv.kind == META_FLOAT ? msl_fmt_float(mc->a, mv.fval, out_vt)
-                                     : msl_fmt_int(mc->a, mv.ival, mv.is_u64, out_vt);
+                                     : msl_fmt_int_u(mc->a, mv.ival, mv.is_u64, mv.explicit_u, out_vt);
     }
     return NULL;
 }
 
 static const char *msl_emit_expr(MslCtx *mc, const Skl2Expr *e, const char **out_vt) {
     if (e->kind == EXPR_INT) {
-        return msl_fmt_int(mc->a, e->ival, e->is_u64, out_vt);
+        return msl_fmt_int_u(mc->a, e->ival, e->is_u64, e->explicit_u, out_vt);
     }
     if (e->kind == EXPR_FLOAT) {
         return msl_fmt_float(mc->a, e->fval, out_vt);

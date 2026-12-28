@@ -1,438 +1,310 @@
 #!/usr/bin/env python3
-from __future__ import annotations
-
-import argparse
-import hashlib
-import http.client
-import http.server
-import json
-import os
+def _isd(x): return isinstance(x, dict)
+def _gs(d, k, df=''): return str(d.get(k) or df).strip() or df
+def _jrpc(i, obj, err=False):
+    return {'jsonrpc': '2.0', 'id': i, 'result': {'content': [{'type': 'text', 'text': _jd(obj, sort_keys=True)}], 'isError': err}}
+from argparse import ArgumentParser as _AP
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256 as _sha256
+from http.server import BaseHTTPRequestHandler as _BRH, HTTPServer as _HS
+from json import loads as _jl, dumps as _jd
+from os import getenv as _ge
+from os.path import abspath as _absp, dirname as _dirn, expanduser as _expu, isfile as _isf, islink as _isl
+from re import compile as _rcmp
 from pathlib import Path
-import socketserver
-import sqlite3
-import ssl
+from socketserver import ThreadingMixIn as _TMI
+from sqlite3 import connect as _sqc, Row as _SqRow
+from ssl import create_default_context as _sctx
 import sys
-import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from threading import Lock as _Lock
+from time import monotonic as _mono, time as _now
 import urllib.error
-import urllib.parse
-import urllib.request
+from urllib.request import Request as _Req, urlopen as _uopen
+SPINE_HOSTS = tuple('172.30.0.36 172.30.3.235 100.84.14.59 100.110.88.108'.split())
 
-TAILSCALE_SPINE_MCP_URLS: Tuple[str, ...] = (
-    "http://100.84.14.59:18971/mcp",
-    "http://100.110.88.108:18971/mcp",
-)
+def _state_dir():
+    return Path(_ge('SPARKPIPE_STATE_DIR', _expu('~/.sparkpipe')))
 
-
-def _state_dir() -> Path:
-    return Path(os.environ.get("SPARKPIPE_STATE_DIR", os.path.expanduser("~/.sparkpipe")))
-
-
-def _load_omni_token(state_dir: Optional[Path] = None) -> str:
-    env_tok = os.environ.get("SPARKPIPE_MCP_DEV_TOKEN", "").strip()
-    if env_tok:
+def _load_omni_token(state_dir=None):
+    if (env_tok := _ge('SPARKPIPE_MCP_DEV_TOKEN', '').strip()):
         return env_tok
-    kf = (state_dir or _state_dir()) / "keys" / "omni_dev.key"
-    if kf.is_file():
-        return kf.read_text(encoding="utf-8", errors="replace").strip()
-    return ""
+    kf = (state_dir or _state_dir()) / 'keys' / 'omni_dev.key'
+    return kf.read_text(encoding='utf-8', errors='replace').strip() if kf.is_file() else ''
 
-
-def resolve_omni_urls(state_dir: Optional[Path] = None) -> Tuple[List[str], str]:
+def resolve_omni_urls(state_dir=None):
     tok = _load_omni_token(state_dir)
-    explicit = os.environ.get("SPARKPIPE_OMNI_MCP_URL", "").strip()
-    if explicit:
-        return [explicit], tok
-    urls: List[str] = []
+    if (explicit := _ge('SPARKPIPE_OMNI_MCP_URL', '').strip()):
+        return ([explicit], tok)
     if tok:
-        urls.append(f"https://sparkpipe.ai/mcp_dev_{tok}/v1")
-    urls.extend(TAILSCALE_SPINE_MCP_URLS)
-    return urls, tok
+        return ([*(f'http://{h}:18972/mcp_dev_{tok}/v1' for h in SPINE_HOSTS), f'https://sparkpipe.ai/mcp_dev_{tok}/v1'], tok)
+    return ([f'http://{h}:18971/mcp' for h in SPINE_HOSTS], '')
 
-
-def normalize_spine_tool_args(tool_name: str, raw_args: Dict[str, Any]) -> Dict[str, Any]:
+def normalize_spine_tool_args(tool_name, raw_args):
     ad = dict(raw_args or {})
-    if tool_name == "dsv41_offload_assistant":
-        txt = ad.get("raw_text") if ad.get("raw_text") is not None else ad.get("payload_text")
-        if txt is not None:
-            ad.setdefault("raw_text", str(txt))
-            ad.setdefault("payload_text", str(txt))
-    elif tool_name == "memcore_check_dead_end":
-        prop = ad.get("proposal") if ad.get("proposal") is not None else ad.get("query")
-        if prop is not None:
-            ad.setdefault("proposal", str(prop))
-    elif tool_name == "code_locate_and_slice":
-        sym = ad.get("symbol_or_pattern") if ad.get("symbol_or_pattern") is not None else ad.get("query")
-        if sym is not None:
-            ad.setdefault("symbol_or_pattern", str(sym))
+    if tool_name == 'dsv41_offload_assistant' and (t := (ad.get('raw_text') if ad.get('raw_text') is not None else ad.get('payload_text'))) is not None:
+        ad.setdefault('raw_text', str(t))
+        ad.setdefault('payload_text', str(t))
+    elif tool_name in ('cas_put_raw', 'shadow_mgr_cas_put') and (t := next((ad[k] for k in 'raw_text content payload_text'.split() if ad.get(k) is not None), None)) is not None:
+        ad.setdefault('raw_text', str(t))
+    elif tool_name == 'memcore_check_dead_end' and (p := (ad.get('proposal') or ad.get('query'))):
+        ad.setdefault('proposal', str(p))
+    elif tool_name == 'code_locate_and_slice' and (s := (ad.get('symbol_or_pattern') or ad.get('query'))):
+        ad.setdefault('symbol_or_pattern', str(s))
+    elif tool_name == 'memcore_get_lens' and (not ad.get('max_budget_bytes')):
+        ad['max_budget_bytes'] = 16384
     return ad
+_HEX40_RE = _rcmp('^[0-9a-fA-F]{40}$')
+_HEX64_RE = _rcmp('^[0-9a-fA-F]{64}$')
 
+def _rec_sha64(r):
+    s = str(r.get('file_sha256') or r.get('sha256') or '' if _isd(r) else '').strip()
+    return s.lower() if _HEX64_RE.match(s) else ''
+
+def validate_canonical_repo_sha(args):
+    s = _gs(args, 'repo_sha')
+    if s:
+        if _HEX40_RE.match(s):
+            return s.lower()
+        raise ValueError(f'HTTP 400 E_INVALID_REPO_SHA: {s!r}')
+    items = [r for r in (*(args.get('upsert_completed') or ()), *(args.get('check_files') or ())) if _isd(r) and (r.get('path') or r.get('file_path'))]
+    if _HEX64_RE.match(_gs(args, 'file_sha256')) or (items and all(map(_rec_sha64, items))):
+        return ''
+    raise ValueError('HTTP 400 E_INVALID_REPO_SHA')
+
+def _file_cov_meta(rec, args, repo_sha, mver):
+    fp = str(rec.get('path') or rec.get('file_path') or '').strip()
+    fs = _rec_sha64(rec) or str(rec.get('file_sha256') or rec.get('sha256') or args.get('file_sha256') or '').strip()
+    sh = sorted({str(s).strip() for s in (rec.get('shapes') or ()) if str(s).strip()})
+    return fp, fs, (f'sha256:{fs.lower()}:{mver}' if _HEX64_RE.match(fs) else repo_sha), sh
 
 class LocalMemcoreBatchStore:
-    def __init__(self, db_path: Optional[Path] = None) -> None:
-        self.db_path = db_path or (_state_dir() / "memcore_batch.sqlite3")
+
+    def __init__(self, db_path=None):
+        self.db_path = db_path or _state_dir() / 'memcore_batch.sqlite3'
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(str(self.db_path), timeout=5.0) as conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS file_coverage ("
-                "scope TEXT NOT NULL, repo_sha TEXT NOT NULL, file_path TEXT NOT NULL, "
-                "file_sha256 TEXT NOT NULL, shapes_json TEXT NOT NULL, notes TEXT NOT NULL, "
-                "updated_at REAL NOT NULL, PRIMARY KEY (scope, repo_sha, file_path))"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS epistemic_slots ("
-                "slot_key TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL, "
-                "value_json TEXT NOT NULL, updated_at REAL NOT NULL)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS dead_ends ("
-                "dead_end_key TEXT PRIMARY KEY, scope TEXT NOT NULL, pattern TEXT NOT NULL, "
-                "reason TEXT NOT NULL, updated_at REAL NOT NULL)"
-            )
-            conn.commit()
+        with _sqc(str(self.db_path)) as conn:
+            conn.executescript('CREATE TABLE IF NOT EXISTS file_coverage (scope TEXT NOT NULL, repo_sha TEXT NOT NULL, file_path TEXT NOT NULL, file_sha256 TEXT NOT NULL, shapes_json TEXT NOT NULL, notes TEXT NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (scope, repo_sha, file_path));CREATE TABLE IF NOT EXISTS epistemic_slots (slot_key TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL, value_json TEXT NOT NULL, updated_at REAL NOT NULL);CREATE TABLE IF NOT EXISTS dead_ends (dead_end_key TEXT PRIMARY KEY, scope TEXT NOT NULL, pattern TEXT NOT NULL, reason TEXT NOT NULL, updated_at REAL NOT NULL);')
 
-    def batch_check_and_upsert(
-        self,
-        args: Dict[str, Any],
-        spine_caller: Optional[Callable[[str, Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
-    ) -> Dict[str, Any]:
-        scope = str(args.get("scope") or "default").strip() or "default"
-        repo_sha = str(args.get("repo_sha") or "HEAD").strip() or "HEAD"
-        now = time.time()
-        synced_spine = 0
-        upserted_files = 0
-        upserted_slots = 0
-        upserted_graves = 0
+    def list_dead_ends(self, scope='global', limit=64, query=''):
+        sc, lim, q = (str(scope or 'global').strip() or 'global', max(1, min(256, int(limit or 64))), str(query or '').strip().lower())
+        flt = sc not in '* all ALL global'.split()
+        with _sqc(str(self.db_path)) as c:
+            rows = [dict(zip('dead_end_key scope pattern reason'.split(), r)) for r in c.execute('SELECT dead_end_key,scope,pattern,reason FROM dead_ends' + (" WHERE scope IN (?,'global')" if flt else '') + ' ORDER BY updated_at DESC LIMIT ?', (*((sc,) if flt else ()), lim)) if not q or any((q in str(x).lower() for x in r))]
+        return {'ok': True, 'scope': sc, 'count': len(rows), 'dead_ends': rows}
 
-        with sqlite3.connect(str(self.db_path), timeout=5.0) as conn:
-            conn.row_factory = sqlite3.Row
-            for rec in args.get("upsert_completed") or []:
-                if not isinstance(rec, dict) or not rec.get("path"):
-                    continue
-                fpath = str(rec["path"]).strip()
-                fsha = str(rec.get("sha256") or "").strip()
-                new_shapes = sorted({str(s).strip() for s in (rec.get("shapes") or []) if str(s).strip()})
-                row = conn.execute(
-                    "SELECT file_sha256, shapes_json FROM file_coverage WHERE scope=? AND repo_sha=? AND file_path=?",
-                    (scope, repo_sha, fpath),
-                ).fetchone()
-                if row and (not fsha or row["file_sha256"] == fsha):
-                    merged = sorted(set(json.loads(row["shapes_json"])) | set(new_shapes))
-                else:
-                    merged = new_shapes
-                conn.execute(
-                    "INSERT INTO file_coverage VALUES (?,?,?,?,?,?,?) "
-                    "ON CONFLICT(scope, repo_sha, file_path) DO UPDATE SET "
-                    "file_sha256=excluded.file_sha256, shapes_json=excluded.shapes_json, "
-                    "notes=excluded.notes, updated_at=excluded.updated_at",
-                    (scope, repo_sha, fpath, fsha, json.dumps(merged), str(rec.get("notes") or "")[:400], now),
-                )
+    def batch_check_and_upsert(self, args, spine_caller=None):
+        scope = _gs(args, 'scope', 'default')
+        repo_sha = validate_canonical_repo_sha(args)
+        miner_ver = _gs(args, 'miner_version', 'v1')
+        now, synced_spine, upserted_files, upserted_slots, upserted_graves = (_now(), 0, 0, 0, 0)
+        with _sqc(str(self.db_path)) as conn:
+            conn.row_factory = _SqRow
+            q_cov = 'SELECT file_sha256, shapes_json FROM file_coverage WHERE scope=? AND repo_sha=? AND file_path=?'
+            for rec in args.get('upsert_completed') or ():
+                if not _isd(rec) or not (fpath := _file_cov_meta(rec, args, repo_sha, miner_ver)[0]): continue
+                fpath, fsha, cov_key, new_shapes = _file_cov_meta(rec, args, repo_sha, miner_ver)
+                row = conn.execute(q_cov, (scope, cov_key, fpath)).fetchone()
+                merged = sorted(set(_jl(row['shapes_json'])) | set(new_shapes)) if row and (not fsha or row['file_sha256'] == fsha) else new_shapes
+                conn.execute('INSERT OR REPLACE INTO file_coverage VALUES (?,?,?,?,?,?,?)', (scope, cov_key, fpath, fsha, _jd(merged), str(rec.get('notes') or '')[:400], now))
                 upserted_files += 1
-
-            for sl in args.get("upsert_slots") or []:
-                if not isinstance(sl, dict) or not sl.get("slot_key"):
+            for sl in args.get('upsert_slots') or []:
+                if not (_isd(sl) and sl.get('slot_key')):
                     continue
-                skey = str(sl["slot_key"]).strip()
-                skind = str(sl.get("kind") or "STATE").strip().upper()
-                sval = sl.get("value") if isinstance(sl.get("value"), dict) else {"value": sl.get("value")}
-                conn.execute(
-                    "INSERT INTO epistemic_slots VALUES (?,?,?,?,?) "
-                    "ON CONFLICT(slot_key) DO UPDATE SET kind=excluded.kind, scope=excluded.scope, "
-                    "value_json=excluded.value_json, updated_at=excluded.updated_at",
-                    (skey, skind, scope, json.dumps(sval, sort_keys=True), now),
-                )
+                skey, skind = (str(sl['slot_key']).strip(), str(sl.get('kind') or 'STATE').strip().upper())
+                sval = sl['value'] if isinstance(sl.get('value'), dict) else {'value': sl.get('value')}
+                conn.execute('INSERT OR REPLACE INTO epistemic_slots VALUES (?,?,?,?,?)', (skey, skind, scope, _jd(sval, sort_keys=True), now))
                 upserted_slots += 1
-                if spine_caller is not None:
-                    sr = spine_caller("shadow_mgr_supersede_slot", {"slot_key": skey, "kind": skind, "scope": scope, "value": sval, "source": scope})
-                    if sr and not sr.get("isError"):
-                        synced_spine += 1
-
-            for gr in args.get("upsert_dead_ends") or []:
-                if not isinstance(gr, dict) or not gr.get("dead_end_key"):
+                if spine_caller and (sr := spine_caller('shadow_mgr_supersede_slot', {'slot_key': skey, 'kind': skind, 'scope': scope, 'value': sval, 'source': scope})) and (not sr.get('isError')):
+                    synced_spine += 1
+            for gr in args.get('upsert_dead_ends') or []:
+                if not (_isd(gr) and (dkey_raw := (gr.get('dead_end_key') or gr.get('signature') or gr.get('key')))):
                     continue
-                dkey = str(gr["dead_end_key"]).strip()
-                pat = str(gr.get("pattern") or "").strip()
-                rsn = str(gr.get("reason") or "").strip()
-                conn.execute(
-                    "INSERT INTO dead_ends VALUES (?,?,?,?,?) "
-                    "ON CONFLICT(dead_end_key) DO UPDATE SET scope=excluded.scope, pattern=excluded.pattern, "
-                    "reason=excluded.reason, updated_at=excluded.updated_at",
-                    (dkey, scope, pat, rsn, now),
-                )
+                dkey, pat, rsn = (str(dkey_raw).strip(), str(gr.get('pattern') or gr.get('file_path') or dkey_raw).strip(), _gs(gr, 'reason'))
+                conn.execute('INSERT OR REPLACE INTO dead_ends VALUES (?,?,?,?,?)', (dkey, scope, pat, rsn, now))
                 upserted_graves += 1
-                if spine_caller is not None:
-                    sr = spine_caller("shadow_mgr_record_dead_end", {"dead_end_key": dkey, "scope": scope, "pattern": pat, "reason": rsn})
-                    if sr and not sr.get("isError"):
-                        synced_spine += 1
-
+                if spine_caller and (sr := spine_caller('shadow_mgr_record_dead_end', {'dead_end_key': dkey, 'scope': scope, 'pattern': pat, 'reason': rsn})) and (not sr.get('isError')):
+                    synced_spine += 1
             conn.commit()
-
-            unvisited: List[Dict[str, Any]] = []
-            already_covered = 0
-            for chk in args.get("check_files") or []:
-                if not isinstance(chk, dict) or not chk.get("path"):
-                    continue
-                fpath = str(chk["path"]).strip()
-                fsha = str(chk.get("sha256") or "").strip()
-                req_shapes = sorted({str(s).strip() for s in (chk.get("shapes") or []) if str(s).strip()})
-                row = conn.execute(
-                    "SELECT file_sha256, shapes_json FROM file_coverage WHERE scope=? AND repo_sha=? AND file_path=?",
-                    (scope, repo_sha, fpath),
-                ).fetchone()
-                if not row or (fsha and row["file_sha256"] and row["file_sha256"] != fsha):
-                    unvisited.append({"path": fpath, "missing_shapes": req_shapes})
+            unvisited, already_covered = ([], 0)
+            for chk in args.get('check_files') or ():
+                if not _isd(chk) or not (fpath := _file_cov_meta(chk, args, repo_sha, miner_ver)[0]): continue
+                fpath, fsha, cov_key, req_shapes = _file_cov_meta(chk, args, repo_sha, miner_ver)
+                row = conn.execute(q_cov, (scope, cov_key, fpath)).fetchone() or (conn.execute(q_cov, (scope, repo_sha, fpath)).fetchone() if cov_key != repo_sha and repo_sha else None)
+                if not row or (fsha and row['file_sha256'] and (row['file_sha256'] != fsha)):
+                    unvisited.append({'path': fpath, 'missing_shapes': req_shapes})
+                elif (miss := [s for s in req_shapes if s not in set(_jl(row['shapes_json']))]):
+                    unvisited.append({'path': fpath, 'missing_shapes': miss})
                 else:
-                    done_s = set(json.loads(row["shapes_json"]))
-                    miss = [s for s in req_shapes if s not in done_s]
-                    if miss:
-                        unvisited.append({"path": fpath, "missing_shapes": miss})
-                    else:
-                        already_covered += 1
-
-            q_str = str(args.get("query") or "").strip().lower()
-            slots_out: List[Dict[str, Any]] = []
-            graves_out: List[Dict[str, Any]] = []
-            if args.get("include_active_state", True):
-                for r in conn.execute("SELECT slot_key, kind, value_json FROM epistemic_slots WHERE scope=? ORDER BY updated_at DESC LIMIT 24", (scope,)):
-                    if not q_str or q_str in r["slot_key"].lower() or q_str in r["value_json"].lower():
-                        slots_out.append({"slot_key": r["slot_key"], "kind": r["kind"], "value": json.loads(r["value_json"])})
+                    already_covered += 1
+            q_str = _gs(args, 'query').lower()
+            slots_out = []
+            graves_out = []
+            if args.get('include_active_state', True):
+                for r in conn.execute('SELECT slot_key, kind, value_json FROM epistemic_slots WHERE scope=? ORDER BY updated_at DESC LIMIT 24', (scope,)):
+                    if not q_str or q_str in r['slot_key'].lower() or q_str in r['value_json'].lower():
+                        slots_out.append({'slot_key': r['slot_key'], 'kind': r['kind'], 'value': _jl(r['value_json'])})
                 for r in conn.execute("SELECT dead_end_key, pattern, reason FROM dead_ends WHERE scope IN (?, 'global') ORDER BY updated_at DESC LIMIT 24", (scope,)):
-                    if not q_str or q_str in r["dead_end_key"].lower() or q_str in r["pattern"].lower() or q_str in r["reason"].lower():
-                        graves_out.append({"dead_end_key": r["dead_end_key"], "pattern": r["pattern"], "reason": r["reason"]})
-
-            tot_cov = conn.execute("SELECT COUNT(*) FROM file_coverage WHERE scope=? AND repo_sha=?", (scope, repo_sha)).fetchone()[0]
-
-        return {
-            "ok": True,
-            "scope": scope,
-            "repo_sha": repo_sha,
-            "upserted": {"files": upserted_files, "slots": upserted_slots, "dead_ends": upserted_graves, "spine_synced": synced_spine},
-            "coverage": {"total_recorded_files": tot_cov, "checked_already_covered": already_covered, "unvisited_count": len(unvisited), "unvisited": unvisited[:64]},
-            "active_slots": slots_out[:16],
-            "dead_ends": graves_out[:16],
-        }
-
-
-BATCH_TOOL_SCHEMA: Dict[str, Any] = {
-    "name": "memcore_batch_check_and_upsert",
-    "description": "Batch-check (repo_sha, file_path, sha256, shapes) coverage to skip already-audited pairs across compactions/waves, and atomically persist completed files, confirmed bug-shape slots, and [DEAD-END] graves with Spine MemCore sync.",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "scope": {"type": "string"},
-            "repo_sha": {"type": "string"},
-            "query": {"type": "string"},
-            "include_active_state": {"type": "boolean"},
-            "check_files": {"type": "array", "items": {"type": "object"}},
-            "upsert_completed": {"type": "array", "items": {"type": "object"}},
-            "upsert_slots": {"type": "array", "items": {"type": "object"}},
-            "upsert_dead_ends": {"type": "array", "items": {"type": "object"}},
-        },
-    },
-}
-
+                    if not q_str or q_str in r['dead_end_key'].lower() or q_str in r['pattern'].lower() or (q_str in r['reason'].lower()):
+                        graves_out.append({'dead_end_key': r['dead_end_key'], 'pattern': r['pattern'], 'reason': r['reason']})
+            tot_cov = conn.execute('SELECT COUNT(*) FROM file_coverage WHERE scope=?', (scope,)).fetchone()[0]
+        return dict(zip('ok scope repo_sha upserted coverage active_slots dead_ends'.split(), (True, scope, repo_sha, dict(zip('files slots dead_ends spine_synced'.split(), (upserted_files, upserted_slots, upserted_graves, synced_spine))), dict(zip('total_recorded_files checked_already_covered unvisited_count unvisited'.split(), (tot_cov, already_covered, len(unvisited), unvisited[:64]))), slots_out[:16], graves_out[:16])))
+BATCH_TOOL_SCHEMA = _jl('{"name":"memcore_batch_check_and_upsert","description":"Batch-check (repo_sha, file_path, sha256, shapes) coverage to skip already-audited pairs across compactions/waves, and atomically persist completed files, confirmed bug-shape slots, and [DEAD-END] graves with Spine MemCore sync.","inputSchema":{"type":"object","properties":{"scope":{"type":"string"},"repo_sha":{"type":"string"},"query":{"type":"string"},"include_active_state":{"type":"boolean"},"sync_spine":{"type":"boolean"},"check_files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"file_path":{"type":"string"},"sha256":{"type":"string"},"notes":{"type":"string"},"worker":{"type":"string"},"shapes":{"type":"array","items":{"type":"string"}},"findings_count":{"type":"integer"}}}},"upsert_completed":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"file_path":{"type":"string"},"sha256":{"type":"string"},"notes":{"type":"string"},"worker":{"type":"string"},"shapes":{"type":"array","items":{"type":"string"}},"findings_count":{"type":"integer"}}}},"upsert_slots":{"type":"array","items":{"type":"object","properties":{"slot_key":{"type":"string"},"kind":{"type":"string"},"value":{"type":"string"}}}},"upsert_dead_ends":{"type":"array","items":{"type":"object","properties":{"dead_end_key":{"type":"string"},"signature":{"type":"string"},"pattern":{"type":"string"},"file_path":{"type":"string"},"reason":{"type":"string"}}}}}}}')
 
 class OmniBridgeClient:
-    def __init__(self, urls: Optional[List[str]] = None, token: str = "", db_path: Optional[Path] = None, timeout: float = 30.0) -> None:
+
+    def __init__(self, urls=None, token='', db_path=None, timeout=30.0):
+        self._explicit = urls is not None
         resolved_urls, resolved_tok = resolve_omni_urls()
-        self.urls = list(urls or resolved_urls)
+        self.urls = list(urls) if urls is not None else resolved_urls
         self.token = token if urls is not None else resolved_tok
         self.timeout = timeout
-        self.session_id: Optional[str] = None
+        self.session_id = None
         self.batch_store = LocalMemcoreBatchStore(db_path)
 
-    def _post_raw(self, payload: Dict[str, Any]) -> Tuple[int, str, Optional[Dict[str, Any]]]:
-        raw = json.dumps(payload).encode("utf-8")
-        last_err = "no omni urls configured"
+    def _post_raw(self, payload):
+        if not self._explicit:
+            self.urls, self.token = resolve_omni_urls()
+        raw = _jd(payload).encode()
+        last_err = 'no omni urls configured'
         for url in self.urls:
-            headers = {
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-            }
-            if self.token:
-                headers["Authorization"] = f"Bearer {self.token}"
-                headers["X-SparkPipe-MCP-Key"] = self.token
-            if self.session_id:
-                headers["Mcp-Session-Id"] = self.session_id
-            req = urllib.request.Request(url, data=raw, headers=headers, method="POST")
+            headers = _jl('{"Content-Type":"application/json","Accept":"application/json, text/event-stream"}')
+            if self.token: headers.update({'Authorization': f'Bearer {self.token}', 'X-SparkPipe-MCP-Key': self.token})
+            if self.session_id: headers['Mcp-Session-Id'] = self.session_id
             try:
-                ctx = ssl.create_default_context() if url.startswith("https://") else None
-                with urllib.request.urlopen(req, timeout=self.timeout, context=ctx) as resp:
-                    sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
-                    if sid:
+                ctx = _sctx() if url.startswith('https://') else None
+                with _uopen(_Req(url, data=raw, headers=headers, method='POST'), timeout=self.timeout, context=ctx) as resp:
+                    if (sid := (resp.headers.get('Mcp-Session-Id') or resp.headers.get('mcp-session-id'))):
                         self.session_id = sid
-                    ctype = (resp.headers.get("Content-Type") or "").lower()
-                    body = resp.read().decode("utf-8", errors="replace").strip()
+                    body = resp.read().decode('utf-8', 'replace').strip()
                     if resp.status == 202 or not body:
-                        return 202, url, None
-                    if "text/event-stream" in ctype:
-                        last_ev = None
-                        for ln in body.splitlines():
-                            s = ln.strip()
-                            if s.startswith("data:") and s[5:].strip() not in ("", "[DONE]"):
-                                last_ev = json.loads(s[5:].strip())
-                        return 200, url, last_ev
-                    return resp.status, url, json.loads(body)
+                        return (202, url, None)
+                    if 'text/event-stream' in (resp.headers.get('Content-Type') or '').lower():
+                        evs = [_jl(s[5:].strip()) for ln in body.splitlines() if (s := ln.strip()).startswith('data:') and s[5:].strip() not in ('', '[DONE]')]
+                        return (200, url, evs[-1] if evs else None)
+                    return (resp.status, url, _jl(body))
             except urllib.error.HTTPError as exc:
-                eb = exc.read().decode("utf-8", errors="replace")[:400]
-                last_err = f"HTTP {exc.code} on {url}: {eb}"
-                if exc.code in (401, 403) and len(self.urls) > 1:
+                last_err = f'HTTP {exc.code} on {url}: {exc.read().decode('utf-8', 'replace')[:400]}'
+                if exc.code in {401, 403, 404, 502, 503, 504} and len(self.urls) > 1:
                     continue
             except Exception as exc:
-                last_err = f"{url}: {exc}"
-        return 502, "", {"error": {"code": -32000, "message": last_err}}
+                last_err = f'{url}: {exc}'
+        return (502, '', {'error': {'code': -32000, 'message': last_err}})
 
-    def _call_remote_tool_best_effort(self, name: str, arguments: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        st, _, obj = self._post_raw({
-            "jsonrpc": "2.0",
-            "id": "sync_" + hashlib.sha256(name.encode()).hexdigest()[:8],
-            "method": "tools/call",
-            "params": {"name": name, "arguments": normalize_spine_tool_args(name, arguments)},
-        })
-        return (obj or {}).get("result") if st == 200 and isinstance(obj, dict) else None
+    def _call_remote_tool_best_effort(self, name, arguments):
+        st, _, obj = self._post_raw({'jsonrpc': '2.0', 'id': 'sync_' + _sha256(name.encode()).hexdigest()[:8], 'method': 'tools/call', 'params': {'name': name, 'arguments': normalize_spine_tool_args(name, arguments)}})
+        return (obj or {}).get('result') if st == 200 and _isd(obj) else None
 
-    def handle_request(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        req_id = msg.get("id")
-        method = str(msg.get("method") or "")
-        params = msg.get("params") or {}
-        if req_id is None or method.startswith("notifications/"):
+    def handle_request(self, msg):
+        req_id = msg.get('id')
+        method = str(msg.get('method') or '')
+        params = msg.get('params') or {}
+        if req_id is None or method.startswith('notifications/'):
             self._post_raw(msg)
             return None
-        if method == "tools/call":
-            tname = str(params.get("name") or "")
-            targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-            if tname == "memcore_batch_check_and_upsert":
-                sync_fn = self._call_remote_tool_best_effort if bool(targs.get("sync_spine", True)) else None
-                out = self.batch_store.batch_check_and_upsert(targs, spine_caller=sync_fn)
-                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(out, sort_keys=True)}], "isError": False}}
-            norm_msg = dict(msg, params=dict(params, arguments=normalize_spine_tool_args(tname, targs)))
-            st, _, obj = self._post_raw(norm_msg)
-            if st == 200 and isinstance(obj, dict):
-                obj["id"] = req_id
-                return obj
-            return {"jsonrpc": "2.0", "id": req_id, "error": (obj or {}).get("error") or {"code": -32000, "message": "Omni upstream error"}}
+        if method == 'tools/call':
+            tname = str(params.get('name') or '')
+            targs = params.get('arguments') if isinstance(params.get('arguments'), dict) else {}
+            if tname == 'memcore_batch_check_and_upsert':
+                try:
+                    out = self.batch_store.batch_check_and_upsert(targs, spine_caller=self._call_remote_tool_best_effort if bool(targs.get('sync_spine', True)) else None)
+                    return _jrpc(req_id, out)
+                except ValueError as exc:
+                    code = 'E_INVALID_REPO_SHA' if 'E_INVALID_REPO_SHA' in str(exc) else 'E_INVALID_ARGUMENT'
+                    err_obj = {'ok': False, 'status': 400, 'error_code': code, 'error': str(exc)}
+                    return _jrpc(req_id, err_obj, True)
+            if tname == 'shadow_mgr_list_dead_ends':
+                rem = self._call_remote_tool_best_effort(tname, targs)
+                if rem is not None:
+                    return {'jsonrpc': '2.0', 'id': req_id, 'result': rem}
+                out = self.batch_store.list_dead_ends(str(targs.get('scope') or targs.get('namespace') or 'global'), int(targs.get('limit') or 64), str(targs.get('query') or ''))
+                return _jrpc(req_id, out)
+            st, _, obj = self._post_raw(dict(msg, params=dict(params, arguments=normalize_spine_tool_args(tname, targs))))
+            return dict(obj, id=req_id) if st == 200 and _isd(obj) else {'jsonrpc': '2.0', 'id': req_id, 'error': (obj or {}).get('error') or {'code': -32000, 'message': 'Omni upstream error'}}
         st, _, obj = self._post_raw(msg)
-        if method == "tools/list" and st == 200 and isinstance(obj, dict) and isinstance(obj.get("result"), dict):
-            tools = list(obj["result"].get("tools") or [])
-            if not any(isinstance(t, dict) and t.get("name") == BATCH_TOOL_SCHEMA["name"] for t in tools):
+        if method == 'tools/list' and st == 200 and _isd(obj) and isinstance((res := obj.get('result')), dict):
+            tools = list(res.get('tools') or [])
+            if not any((_isd(t) and t.get('name') == BATCH_TOOL_SCHEMA['name'] for t in tools)):
                 tools.append(BATCH_TOOL_SCHEMA)
-            obj["result"]["tools"] = tools
-            obj["id"] = req_id
+            res['tools'], obj['id'] = (tools, req_id)
             return obj
-        if method == "initialize" and st != 200:
-            cver = str(params.get("protocolVersion") or "2024-11-05")
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": cver, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "sparkpipe-omni-bridge", "version": "1.2.0"}}}
-        if method == "tools/list" and st != 200:
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": [BATCH_TOOL_SCHEMA]}}
-        if isinstance(obj, dict):
-            obj["id"] = req_id
-            return obj
-        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Empty omni response"}}
+        if method == 'initialize' and st != 200:
+            return {'jsonrpc': '2.0', 'id': req_id, 'result': {**_jl('{"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"sparkpipe-omni-bridge","version":"1.2.0"}}'), 'protocolVersion': str(params.get('protocolVersion') or '2024-11-05')}}
+        if method == 'tools/list' and st != 200:
+            return {'jsonrpc': '2.0', 'id': req_id, 'result': {'tools': [BATCH_TOOL_SCHEMA]}}
+        return dict(obj, id=req_id) if _isd(obj) else {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32000, 'message': 'Empty omni response'}}
 
+def serve_jsonrpc_stdio(handler_fn):
+    stdin, stdout, sys.stdout = (sys.stdin.buffer, sys.stdout.buffer, sys.stderr)
+    use_cl, write_lock, pool = (None, _Lock(), ThreadPoolExecutor(max_workers=16))
 
-def serve_jsonrpc_stdio(handler_fn: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]) -> int:
-    stdin = sys.stdin.buffer
-    stdout = sys.stdout.buffer
-    sys.stdout = sys.stderr
-    use_cl: Optional[bool] = None
-    while True:
-        first = stdin.readline()
-        if not first:
-            return 0
-        stripped = first.strip()
-        if not stripped:
-            continue
-        if stripped.lower().startswith(b"content-length:"):
-            if use_cl is None:
-                use_cl = True
-            length = int(stripped.split(b":", 1)[1].strip())
-            while True:
-                hdr = stdin.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
-                    break
-            body = stdin.read(length)
-            if not body:
-                return 0
-            raw_json = body.decode("utf-8", errors="replace")
-        else:
-            if use_cl is None:
-                use_cl = False
-            raw_json = stripped.decode("utf-8", errors="replace")
-        try:
-            msg = json.loads(raw_json)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(msg, dict):
-            continue
-        reply = handler_fn(msg)
-        if reply is not None:
-            out_bytes = json.dumps(reply, separators=(",", ":")).encode("utf-8")
-            if use_cl:
-                stdout.write(f"Content-Length: {len(out_bytes)}\r\n\r\n".encode("ascii") + out_bytes)
-            else:
-                stdout.write(out_bytes + b"\n")
-            stdout.flush()
+    def _dispatch(m, framed):
+        if (reply := handler_fn(m)) is not None:
+            raw = _jd(reply, separators=(',', ':')).encode()
+            with write_lock:
+                stdout.write(f'Content-Length: {len(raw)}\r\n\r\n'.encode('ascii') + raw if framed else raw + b'\n')
+                stdout.flush()
+    try:
+        while (first := stdin.readline()):
+            if not (stripped := first.strip()):
+                continue
+            is_cl = stripped.lower().startswith(b'content-length:')
+            if use_cl is None: use_cl = is_cl
+            if is_cl:
+                n = int(stripped.split(b':', 1)[1])
+                while stdin.readline().strip(): pass
+                if not (raw_b := stdin.read(n)): return 0
+            else: raw_b = stripped
+            raw_json = raw_b.decode('utf-8', 'replace')
+            try:
+                if isinstance((msg := _jl(raw_json)), dict):
+                    pool.submit(_dispatch, msg, bool(use_cl))
+            except json.JSONDecodeError:
+                continue
+        return 0
+    finally:
+        pool.shutdown(wait=True)
 
+def create_jsonrpc_http_server(host, port, handler_fn, version, tool_count_fn):
 
-def create_jsonrpc_http_server(
-    host: str,
-    port: int,
-    handler_fn: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]],
-    version: str,
-    tool_count_fn: Callable[[], int],
-) -> socketserver.ThreadingMixIn:
-    class ThreadedMcpHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
-        daemon_threads = True
-        allow_reuse_address = True
+    class ThreadedMcpHTTPServer(_TMI, _HS):
+        daemon_threads, allow_reuse_address = (True, True)
 
-    class McpHTTPHandler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:
+    class McpHTTPHandler(_BRH):
+
+        def log_message(self, fmt, *args):
             pass
 
-        def _write_json(self, status: int, obj: Dict[str, Any]) -> None:
-            raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        def _write_json(self, status, obj):
+            raw = _jd(obj, separators=(',', ':')).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
+            for hk, hv in (('Content-Type', 'application/json'), ('Content-Length', str(len(raw)))):
+                self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(raw)
 
-        def do_GET(self) -> None:
-            if self.path in ("/health", "/mcp/health"):
-                self._write_json(200, {"status": "ok", "version": version, "tools": tool_count_fn()})
-            else:
-                self._write_json(404, {"error": "not_found"})
+        def do_GET(self):
+            self._write_json(200, {'status': 'ok', 'version': version, 'tools': tool_count_fn()}) if self.path in ('/health', '/mcp/health') else self._write_json(404, {'error': 'not_found'})
 
-        def do_POST(self) -> None:
-            if self.path not in ("/mcp", "/"):
-                self._write_json(404, {"error": "not_found"})
-                return
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        def do_POST(self):
+            if self.path not in ('/mcp', '/'):
+                return self._write_json(404, {'error': 'not_found'})
+            raw = self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode('utf-8', 'replace')
             try:
-                msg = json.loads(raw)
+                msg = _jl(raw)
             except json.JSONDecodeError:
-                self._write_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
-                return
-            reply = handler_fn(msg if isinstance(msg, dict) else {})
-            if reply is None:
+                return self._write_json(400, _jl('{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}'))
+            if (reply := handler_fn(msg if _isd(msg) else {})) is None:
                 self.send_response(202)
                 self.end_headers()
-                return
-            self._write_json(200, reply)
-
+            else:
+                self._write_json(200, reply)
     return ThreadedMcpHTTPServer((host, port), McpHTTPHandler)
 
-
-def main(argv: List[str]) -> int:
-    ap = argparse.ArgumentParser(description="SparkPipe Omni-MCP & Spine MemCore stdio bridge")
-    ap.add_argument("--mcp", action="store_true")
-    ap.add_argument("--url", default="")
+def main(argv):
+    ap = _AP()
+    ap.add_argument('--mcp', action='store_true')
+    ap.add_argument('--url', default='')
     ns = ap.parse_args(argv[1:])
-    urls = [ns.url.strip()] if ns.url.strip() else None
-    client = OmniBridgeClient(urls=urls)
-    return serve_jsonrpc_stdio(client.handle_request)
-
-
-if __name__ == "__main__":
+    return serve_jsonrpc_stdio(OmniBridgeClient(urls=[u] if (u := ns.url.strip()) else None).handle_request)
+if __name__ == '__main__':
     sys.exit(main(sys.argv))

@@ -1961,7 +1961,10 @@ class Frontend:
             self.public_header, self.public_keys, self.public_models = public["header"], PublicKeys(base / public["keys_file"]), frozenset(models)
             if public.get("internal_token_file"):
                 self.internal_token = read_token(base / public["internal_token_file"])
-        self.default_deny_unauthenticated = bool((public or {}).get("default_deny") or self.internal_token is not None)
+        if self.public_keys is None and config.get("keys_file"):
+            self.public_keys = PublicKeys(base / config["keys_file"])
+        allow_unauth = bool(config.get("allow_unauthenticated_local") or (public or {}).get("default_deny") is False)
+        self.default_deny_unauthenticated = not allow_unauth
         self.public_prefixes = {}
         replay = config.get("replay") or {}
         if not isinstance(replay, dict) or set(replay) - {"directory", "budget_bytes", "directive"}:
@@ -4026,11 +4029,8 @@ GATEWAY_IDENTITY_HEADERS = (
 def public_door(frontend):
     @web.middleware
     async def door(request, handler):
-        if frontend.public_header is None:
-            return await handler(request)
         stored = STORED_RESPONSE_PATH.fullmatch(request.path) is not None
         refuse = anthropic_error_response if request.path in ANTHROPIC_PATHS else (responses_error_response if request.path == "/v1/responses" or stored else error_response)
-        marked_public = request.headers.get(frontend.public_header) is not None
         has_gw_headers = any(request.headers.get(h) is not None for h in GATEWAY_IDENTITY_HEADERS)
         presented = presented_key(request.headers)
         trusted_internal = (
@@ -4038,6 +4038,23 @@ def public_door(frontend):
             and presented is not None
             and hmac.compare_digest(presented.encode("utf-8"), frontend.internal_token.encode("utf-8"))
         )
+        if frontend.public_header is None:
+            entry = frontend.public_keys.lookup(presented) if (frontend.public_keys and presented) else None
+            if has_gw_headers:
+                if not trusted_internal and (entry is None or entry.get("gateway") is not True):
+                    return refuse(RequestError(401, "invalid_api_key", "gateway identity headers require a verified gateway Bearer secret"))
+                if entry is not None:
+                    request["api_key"] = entry
+                return await handler(request)
+            if frontend.default_deny_unauthenticated and request.path not in OPEN_PATHS:
+                if request.path == "/v1/sparkpipe/status" and request.method == "GET":
+                    return await handler(request)
+                if entry is not None:
+                    request["api_key"] = entry
+                elif not trusted_internal:
+                    return refuse(RequestError(401, "invalid_api_key", "authentication required: present a trusted internal Bearer secret or API key"))
+            return await handler(request)
+        marked_public = request.headers.get(frontend.public_header) is not None
         if not marked_public:
             if request.path in OPEN_PATHS:
                 return await handler(request)

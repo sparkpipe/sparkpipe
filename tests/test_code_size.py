@@ -1821,12 +1821,12 @@ CEILING = 381715
 # Spine Git/CI MCP v1.4.0: trailing-slash URL sanitizer, 16 MiB Content-Length guard, 60s mirror autosync, and mcp_tool_telemetry_stats.
 CEILING = 3351923
 # Dev F strict-C11 skl2c realpath/arena_sprintf & SparkIoPwriteAll off_t/1GiB guards (+27 skl2, main inference baseline reconcile).
-INFERENCE_CEILING = 1949089
-SKL2_CEILING = 1148377
+INFERENCE_CEILING = 1949205
+SKL2_CEILING = 1148792
 SKL2_TRAIN_CEILING = 27_134
 # SparkPipe MCP v1.2.0: sparkpipe_omni_bridge, 24x TP4 dsv4.1 fanout summary/reducer & (tenant_id, session_id) KV affinity, and memcore_batch_check_and_upsert (+3478 tools).
 # Audit 1 security hardening (SP-02/03/05/06/07): registrar BLAKE2s-256 MAC + VLAN bind, fleet_gateway token split, chat_frontend default-deny, pay NAT64/chunked/webhook guards (+3734 tools).
-TOOLS_CEILING = 488521
+TOOLS_CEILING = 491191
 SLACK_NOTE_TOKENS = 8000
 
 

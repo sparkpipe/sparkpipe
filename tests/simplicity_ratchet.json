@@ -1350,6 +1350,15 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
+    "skl2/compiler_c/skl2_parse.c": {
+      "max_nesting": 3,
+      "max_cognitive": 13,
+      "max_params": 6,
+      "max_bool_ops": 3,
+      "max_ternary_depth": 1,
+      "assign_in_cond": 0,
+      "goto_count": 0
+    },
     "skl2/compiler_c/sklc_codegen.c": {
       "max_nesting": 7,
       "max_cognitive": 340,
@@ -1620,15 +1629,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "skl2/train/train_loss.skl2": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 12,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "skl2/train/train_moe_bwd.skl2": {
       "max_nesting": 3,
       "max_cognitive": 9,
@@ -1664,15 +1664,6 @@
       "max_ternary_depth": 2,
       "assign_in_cond": 8,
       "goto_count": 13
-    },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 4,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
     },
     "tools/sparkpipe_pack_nemotron.h": {
       "max_nesting": 4,

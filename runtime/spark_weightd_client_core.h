@@ -20,13 +20,13 @@ typedef struct WdCliFdFrame {
 
 static SparkStatus wd_deadline_rem(uint64_t deadline_ns, int32_t *timeout_ms) {
     uint64_t now = wd_now_ns();
-    if (now == 0ull) {
+    uint64_t rem_ms;
+    if (now == 0ull)
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    }
-    if (now >= deadline_ns) {
+    if (now >= deadline_ns)
         SPARK_FAIL(SPARK_STATUS_BUSY);
-    }
-    *timeout_ms = (int32_t)((deadline_ns - now) / 1000000ull) + 1;
+    rem_ms = (deadline_ns - now) / UINT64_C(1000000) + UINT64_C(1);
+    *timeout_ms = rem_ms > (uint64_t)INT32_MAX ? INT32_MAX : (int32_t)rem_ms;
     return SPARK_STATUS_OK;
 }
 

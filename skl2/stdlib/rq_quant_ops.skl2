@@ -225,3 +225,9 @@ const RQ_TOPK = 6;
         out_pf = u32_to_f32(pval + shift);
     }
 }
+
+@export macro rq_hist16_zero(s_hist, tid) {
+    unroll (b_ = 0..16) {
+        sts32(s_hist, (b_ << 8) + tid, 0);
+    }
+}

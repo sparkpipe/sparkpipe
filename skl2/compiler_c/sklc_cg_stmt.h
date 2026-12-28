@@ -107,6 +107,10 @@ static void cg_stmt_shared(KernelCompiler *kc, const Skl2Stmt *st) {
         skl2_fail(kc->err, "E_SHARED", kc->file, kc->cur_line,
                   "static shared memory exceeds 131072 bytes at '%s'", st->name);
     }
+    if (kc->smem.len >= 63u) {
+        skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->cur_line,
+                  "shared symbol count exceeds 63 at '%s'", st->name);
+    }
     se = (SmemEntry *)skl2_arena_alloc(kc->a, sizeof(SmemEntry));
     se->offset = off;
     se->vtype = st->vtype;

@@ -3,7 +3,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
-#define ARRAY_LEN(x) (sizeof(x) / sizeof((x)[0]))
+#define ARRAY_LEN(x) (sizeof(x) / sizeof(*(x)))
 #define ARENA_NEW(a, T) ((T *)skl2_arena_alloc((a), sizeof(T)))
 #define ARENA_ARR(a, T, n) ((T *)skl2_arena_alloc((a), (n) * sizeof(T)))
 #define VEC_PUSHF(a, v, ...) skl2_vec_push((v), skl2_arena_sprintf((a), __VA_ARGS__))

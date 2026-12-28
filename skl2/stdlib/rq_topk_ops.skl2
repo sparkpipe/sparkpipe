@@ -676,9 +676,7 @@ import "stdlib/rq_quant_ops.skl2";
 
 @export macro rq_topk_hist_pass(IS_REG, row_ptr, rk_arr, pcfg, s_mem) {
     reg u32 tid = tid_x();
-    unroll (b_ = 0..16) {
-        sts32(s_mem, (b_ << 8) + tid, 0);
-    }
+    rq_hist16_zero(s_mem, tid);
     reg u32 tmp_[4];
     reg u32 hcfg_[5];
     hcfg_[1] = pcfg[0];
