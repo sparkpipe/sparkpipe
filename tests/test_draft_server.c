@@ -329,6 +329,44 @@ static void TestStrayConnectKeepsActiveSession(void)
 		CHECK(st == SPARK_STATUS_OK && count == 3u, "active client receives full reply despite stray connection");
 	}
 	if ( stray >= 0 ) (void)close(stray);
+	stray = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(stray >= 0 && connect(stray, (const struct sockaddr *)&address, (socklen_t)sizeof(address)) == 0,
+		"between-token probe connects while authenticated session is idle at HEADER");
+	{
+		SparkDraftServerRequest ignored;
+		SparkDraftServerStats stats;
+		CHECK(SparkDraftServerAdvance(server, &ignored) == SPARK_STATUS_PENDING,
+			"between-token advance keeps authenticated session despite idle HEADER state");
+		TestTree(&answer, 13u);
+		CHECK(TestExchange(bridge, server, &answer, committed, 3u, 0, 0u, 0, nodes, &count, &info) == SPARK_STATUS_OK && count == 3u,
+			"authenticated session serves next token without reconnect after between-token probe");
+		SparkDraftServerGetStats(server, &stats);
+		CHECK(stats.connections == 1u && stats.answered == 2u && stats.dropped == 0u,
+			"between-token probe causes zero session eviction and zero drops");
+	}
+	if ( stray >= 0 ) (void)close(stray);
+	{
+		uint8_t spoof[44];
+		SparkDraftServerRequest ignored;
+		SparkDraftServerStats stats;
+		int32_t intruder = socket(AF_INET, SOCK_STREAM, 0);
+		memset(spoof, 0, sizeof(spoof));
+		memcpy(spoof, "DFT3\x02\x00\x00\x00\x01\x00\x00\x00other-model", 23u);
+		CHECK(intruder >= 0 && connect(intruder,
+			(const struct sockaddr *)&address, (socklen_t)sizeof(address)) == 0 &&
+			send(intruder, spoof, sizeof(spoof), 0) == (ssize_t)sizeof(spoof),
+			"wrong-model DFT3 intruder connects while active session is idle");
+		CHECK(SparkDraftServerAdvance(server, &ignored) == SPARK_STATUS_PENDING,
+			"wrong-model DFT3 intruder is rejected in probe_fd without evicting session");
+		if ( intruder >= 0 ) (void)close(intruder);
+		TestTree(&answer, 13u);
+		CHECK(TestExchange(bridge, server, &answer, committed, 3u, 0, 0u, 0,
+			nodes, &count, &info) == SPARK_STATUS_OK && count == 3u,
+			"authenticated session still answers after wrong-model DFT3 intruder");
+		SparkDraftServerGetStats(server, &stats);
+		CHECK(stats.connections == 1u && stats.answered == 3u && stats.dropped == 0u,
+			"wrong-model DFT3 intruder causes zero reconnects and zero drops");
+	}
 	SparkDraftBridgeDestroy(bridge);
 	SparkDraftServerDestroy(server);
 }
