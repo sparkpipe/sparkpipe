@@ -35,11 +35,14 @@ typedef struct InklingSplitSpec
     const float *gs;
 } InklingSplitSpec;
 
-typedef struct InklingRowSpec
+typedef struct InklingLayerSlice
 {
     const char *src_suf, *dst_suf;
-    uint32_t rows, cols, r0, nr;
-} InklingRowSpec;
+    uint32_t d0, d1, d2, d3;
+} InklingLayerSlice;
+
+typedef InklingLayerSlice InklingRowSpec;
+typedef InklingLayerSlice InklingF32Slice;
 
 typedef struct InklingExpRaw
 {
@@ -160,30 +163,22 @@ static bool InklingParseCfg(const char *source_dir, InklingCfg *c)
     return ok && InklingCheckCfg(c);
 }
 
-typedef struct InklingF32Slice
-{
-    const char *ss, *ds;
-    uint32_t total, off, d0, d1;
-} InklingF32Slice;
-
-static bool InklingLayerF32Slice(InklingPackCtx *ctx, uint32_t l, const InklingF32Slice *sp)
+static bool InklingEmitLayerSlice(InklingPackCtx *ctx, uint32_t l,
+    const InklingLayerSlice *sp, bool bf16_rows)
 {
     char sn[SP_NAME_CAP], dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(sn, sizeof(sn), "model.llm.layers.%u.%s", l, sp->ss);
-    snprintf(dn, sizeof(dn), "layers.%u.%s", l, sp->ds);
-    return SpR1EmitF32(&ctx->w, ctx->ckpt, sn, dn, sp->total, sp->off, sp->d0, sp->d1);
+    snprintf(sn, sizeof(sn), "model.llm.layers.%u.%s", l, sp->src_suf);
+    snprintf(dn, sizeof(dn), "layers.%u.%s", l, sp->dst_suf);
+    if (bf16_rows) {
+        return SpInk2EmitBf16RowSlice(&ctx->w, ctx->ckpt, sn, dn, sp->d0, sp->d1, sp->d2, sp->d3);
+    }
+    return SpR1EmitF32(&ctx->w, ctx->ckpt, sn, dn, sp->d0, sp->d1, sp->d2, sp->d3);
 }
 
+#define InklingLayerF32Slice(c, l, sp) InklingEmitLayerSlice((c), (l), (sp), false)
+#define InklingLayerRow(c, l, r) InklingEmitLayerSlice((c), (l), (r), true)
 #define InklingLayerF32(c, l, s, d, n) \
-    InklingLayerF32Slice((c), (l), &(const InklingF32Slice){ (s), (d), (n), 0u, (n), 0u })
-
-static bool InklingLayerRow(InklingPackCtx *ctx, uint32_t l, const InklingRowSpec *r)
-{
-    char sn[SP_NAME_CAP], dn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    snprintf(sn, sizeof(sn), "model.llm.layers.%u.%s", l, r->src_suf);
-    snprintf(dn, sizeof(dn), "layers.%u.%s", l, r->dst_suf);
-    return SpInk2EmitBf16RowSlice(&ctx->w, ctx->ckpt, sn, dn, r->rows, r->cols, r->r0, r->nr);
-}
+    InklingEmitLayerSlice((c), (l), &(const InklingLayerSlice){ (s), (d), (n), 0u, (n), 0u }, false)
 
 static bool InklingEmitColSlice(InklingPackCtx *ctx, const InklingColSpec *sp)
 {

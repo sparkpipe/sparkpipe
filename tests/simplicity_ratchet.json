@@ -1188,15 +1188,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/pack/driver_compiler.c": {
-      "max_nesting": 4,
-      "max_cognitive": 41,
-      "max_params": 8,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
-      "goto_count": 24
-    },
     "runtime/pipeline_runtime.c": {
       "max_nesting": 1,
       "max_cognitive": 15,

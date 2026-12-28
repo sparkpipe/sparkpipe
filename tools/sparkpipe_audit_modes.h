@@ -161,44 +161,55 @@ static void sa_scan_defaults_file(const char *rel, const char *full, size_t *che
     }
 }
 
-typedef struct SaDefaultsWalk {
+typedef struct SaWalkNode {
+    const char *rel_dir, *name;
+    const char *child_rel, *child_full;
+    bool is_dir;
+} SaWalkNode;
+
+typedef bool (*SaWalkVisitFn)(void *ctx, const SaWalkNode *node);
+
+typedef struct SaWalkSpec {
     const char *root;
-    size_t checked;
-    size_t fails;
-} SaDefaultsWalk;
+    size_t *fails;
+    SaWalkVisitFn visit;
+    void *ctx;
+} SaWalkSpec;
 
-static void SaWalkDefaults(SaDefaultsWalk *wk, const char *rel_dir);
+static void SaWalkTree(const char *root, const char *rel_dir, size_t *fails,
+    SaWalkVisitFn visit, void *ctx);
 
-static void sa_visit_defaults_ent(SaDefaultsWalk *wk, const char *rel_dir, const char *name)
+static void sa_walk_entry(const SaWalkSpec *sp, const char *rel_dir, const char *name)
 {
     char child_rel[SA_PATH_CAP];
     char child_full[SA_PATH_CAP * 2u];
     struct stat st;
-    size_t n_sfx = sizeof(SA_DEFAULT_SUFFIXES) / sizeof(SA_DEFAULT_SUFFIXES[0]);
+    SaWalkNode node;
 
-    if (sa_skip_defaults_entry(rel_dir, name)) {
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
         return;
     }
-    if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, name, &wk->fails) ||
-        !SaJoinPath(child_full, sizeof(child_full), wk->root, child_rel, &wk->fails)) {
+    if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, name, sp->fails) ||
+        !SaJoinPath(child_full, sizeof(child_full), sp->root, child_rel, sp->fails)) {
         return;
     }
-    if (lstat(child_full, &st) != 0) {
+    if (lstat(child_full, &st) != 0 || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) {
         return;
     }
-    if (S_ISDIR(st.st_mode)) {
-        SaWalkDefaults(wk, child_rel);
-    } else if (S_ISREG(st.st_mode) && SaHasAnySuffix(name, SA_DEFAULT_SUFFIXES, n_sfx)) {
-        sa_scan_defaults_file(child_rel, child_full, &wk->checked, &wk->fails);
+    node = (SaWalkNode){rel_dir, name, child_rel, child_full, S_ISDIR(st.st_mode)};
+    if (sp->visit(sp->ctx, &node) && node.is_dir) {
+        SaWalkTree(sp->root, child_rel, sp->fails, sp->visit, sp->ctx);
     }
 }
 
-static void SaWalkDefaults(SaDefaultsWalk *wk, const char *rel_dir)
+static void SaWalkTree(const char *root, const char *rel_dir, size_t *fails,
+    SaWalkVisitFn visit, void *ctx)
 {
+    SaWalkSpec sp = {root, fails, visit, ctx};
     char full_dir[SA_PATH_CAP];
     DIR *dir;
 
-    if (!SaJoinPath(full_dir, sizeof(full_dir), wk->root, rel_dir, &wk->fails)) {
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) {
         return;
     }
     dir = opendir(full_dir);
@@ -210,9 +221,36 @@ static void SaWalkDefaults(SaDefaultsWalk *wk, const char *rel_dir)
         if (ent == 0) {
             break;
         }
-        sa_visit_defaults_ent(wk, rel_dir, ent->d_name);
+        sa_walk_entry(&sp, rel_dir, ent->d_name);
     }
     (void)closedir(dir);
+}
+
+typedef struct SaCheckWalk {
+    const char *root;
+    size_t checked, fails;
+} SaCheckWalk;
+
+typedef SaCheckWalk SaDefaultsWalk;
+typedef SaCheckWalk SaPurityHdrWalk;
+
+static bool sa_visit_defaults_ent(void *ctx, const SaWalkNode *node)
+{
+    SaDefaultsWalk *wk = (SaDefaultsWalk *)ctx;
+    size_t n_sfx = sizeof(SA_DEFAULT_SUFFIXES) / sizeof(SA_DEFAULT_SUFFIXES[0]);
+
+    if (sa_skip_defaults_entry(node->rel_dir, node->name)) {
+        return false;
+    }
+    if (!node->is_dir && SaHasAnySuffix(node->name, SA_DEFAULT_SUFFIXES, n_sfx)) {
+        sa_scan_defaults_file(node->child_rel, node->child_full, &wk->checked, &wk->fails);
+    }
+    return node->is_dir;
+}
+
+static void SaWalkDefaults(SaDefaultsWalk *wk, const char *rel_dir)
+{
+    SaWalkTree(wk->root, rel_dir, &wk->fails, sa_visit_defaults_ent, wk);
 }
 
 static int32_t SaCmdDefaults(const char *root)
@@ -229,10 +267,8 @@ static int32_t SaCmdDefaults(const char *root)
 }
 
 typedef struct SaSizeCounts {
-    uint64_t inference;
-    uint64_t vendor;
-    uint64_t skl2;
-    uint64_t tools;
+    uint64_t inference, vendor;
+    uint64_t skl2, tools;
 } SaSizeCounts;
 
 static uint64_t sa_count_newlines(const uint8_t *chunk, size_t n)
@@ -318,52 +354,23 @@ typedef struct SaSizeWalk {
     size_t fails;
 } SaSizeWalk;
 
-static void SaWalkSize(SaSizeWalk *wk, const char *rel_dir);
-
-static void sa_visit_size_ent(SaSizeWalk *wk, const char *rel_dir, const char *name)
+static bool sa_visit_size_ent(void *ctx, const SaWalkNode *node)
 {
-    char child_rel[SA_PATH_CAP];
-    char child_full[SA_PATH_CAP * 2u];
-    struct stat st;
+    SaSizeWalk *wk = (SaSizeWalk *)ctx;
     size_t n_excl = sizeof(SA_SIZE_EXCLUDED) / sizeof(SA_SIZE_EXCLUDED[0]);
 
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || SaInList(name, SA_SIZE_EXCLUDED, n_excl)) {
-        return;
+    if (SaInList(node->name, SA_SIZE_EXCLUDED, n_excl)) {
+        return false;
     }
-    if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, name, &wk->fails) ||
-        !SaJoinPath(child_full, sizeof(child_full), wk->root, child_rel, &wk->fails)) {
-        return;
+    if (!node->is_dir) {
+        sa_accum_size_file(node->name, node->child_rel, node->child_full, &wk->counts, &wk->fails);
     }
-    if (lstat(child_full, &st) != 0) {
-        return;
-    }
-    if (S_ISDIR(st.st_mode)) {
-        SaWalkSize(wk, child_rel);
-    } else if (S_ISREG(st.st_mode)) {
-        sa_accum_size_file(name, child_rel, child_full, &wk->counts, &wk->fails);
-    }
+    return node->is_dir;
 }
 
 static void SaWalkSize(SaSizeWalk *wk, const char *rel_dir)
 {
-    char full_dir[SA_PATH_CAP];
-    DIR *dir;
-
-    if (!SaJoinPath(full_dir, sizeof(full_dir), wk->root, rel_dir, &wk->fails)) {
-        return;
-    }
-    dir = opendir(full_dir);
-    if (dir == 0) {
-        return;
-    }
-    for (;;) {
-        struct dirent *ent = readdir(dir);
-        if (ent == 0) {
-            break;
-        }
-        sa_visit_size_ent(wk, rel_dir, ent->d_name);
-    }
-    (void)closedir(dir);
+    SaWalkTree(wk->root, rel_dir, &wk->fails, sa_visit_size_ent, wk);
 }
 
 static int32_t SaCmdSize(const char *root)
@@ -394,53 +401,19 @@ static bool sa_skip_purity_dir(const char *rel_dir, const char *name)
     return rel_dir[0] == '\0' && SaInList(name, SA_PURITY_SKIP_DIRS, n_skip);
 }
 
-static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fails);
-
-static void sa_visit_purity_file_ent(const char *root, const char *rel_dir, const char *name, size_t *fails)
+static bool sa_visit_purity_file_ent(void *ctx, const SaWalkNode *node)
 {
-    char child_rel[SA_PATH_CAP];
-    char child_full[SA_PATH_CAP * 2u];
-    struct stat st;
+    size_t *fails = (size_t *)ctx;
     size_t n_forbid = sizeof(SA_PURITY_FORBIDDEN_SUFFIXES) / sizeof(SA_PURITY_FORBIDDEN_SUFFIXES[0]);
 
-    if (sa_skip_purity_dir(rel_dir, name)) {
-        return;
+    if (sa_skip_purity_dir(node->rel_dir, node->name)) {
+        return false;
     }
-    if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, name, fails) ||
-        !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) {
-        return;
-    }
-    if (lstat(child_full, &st) != 0) {
-        return;
-    }
-    if (S_ISDIR(st.st_mode)) {
-        SaWalkPurityFiles(root, child_rel, fails);
-    } else if (S_ISREG(st.st_mode) && SaHasAnySuffix(name, SA_PURITY_FORBIDDEN_SUFFIXES, n_forbid)) {
-        printf("FAIL purity: forbidden C++/CUDA file %s\n", child_rel);
+    if (!node->is_dir && SaHasAnySuffix(node->name, SA_PURITY_FORBIDDEN_SUFFIXES, n_forbid)) {
+        printf("FAIL purity: forbidden C++/CUDA file %s\n", node->child_rel);
         *fails += 1u;
     }
-}
-
-static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fails)
-{
-    char full_dir[SA_PATH_CAP];
-    DIR *dir;
-
-    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) {
-        return;
-    }
-    dir = opendir(full_dir);
-    if (dir == 0) {
-        return;
-    }
-    for (;;) {
-        struct dirent *ent = readdir(dir);
-        if (ent == 0) {
-            break;
-        }
-        sa_visit_purity_file_ent(root, rel_dir, ent->d_name, fails);
-    }
-    (void)closedir(dir);
+    return node->is_dir;
 }
 
 static bool SaTrimLine(const char *s, size_t len, const char **out_ptr, size_t *out_len)
@@ -614,61 +587,23 @@ static void SaCheckPurityHeader(const char *full_path, const char *rel, size_t *
     }
 }
 
-typedef struct SaPurityHdrWalk {
-    const char *root;
-    size_t checked;
-    size_t fails;
-} SaPurityHdrWalk;
-
-static void SaWalkPurityHeaders(SaPurityHdrWalk *wk, const char *rel_dir);
-
-static void sa_visit_purity_hdr_ent(SaPurityHdrWalk *wk, const char *rel_dir, const char *name)
+static bool sa_visit_purity_hdr_ent(void *ctx, const SaWalkNode *node)
 {
-    char child_rel[SA_PATH_CAP];
-    char child_full[SA_PATH_CAP * 2u];
-    struct stat st;
-
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-        return;
+    SaPurityHdrWalk *wk = (SaPurityHdrWalk *)ctx;
+    if (strcmp(node->child_rel, "runtime/device/nvrm/vendor") == 0) {
+        return false;
     }
-    if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, name, &wk->fails) ||
-        strcmp(child_rel, "runtime/device/nvrm/vendor") == 0 ||
-        !SaJoinPath(child_full, sizeof(child_full), wk->root, child_rel, &wk->fails)) {
-        return;
+    if (!node->is_dir && SaEndsWith(node->name, ".h")) {
+        SaCheckPurityHeader(node->child_full, node->child_rel, &wk->checked, &wk->fails);
     }
-    if (lstat(child_full, &st) != 0) {
-        return;
-    }
-    if (S_ISDIR(st.st_mode)) {
-        SaWalkPurityHeaders(wk, child_rel);
-    } else if (S_ISREG(st.st_mode) && SaEndsWith(name, ".h")) {
-        SaCheckPurityHeader(child_full, child_rel, &wk->checked, &wk->fails);
-    }
+    return node->is_dir;
 }
 
 static void SaWalkPurityHeaders(SaPurityHdrWalk *wk, const char *rel_dir)
 {
-    char full_dir[SA_PATH_CAP];
-    DIR *dir;
-
-    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") == 0) {
-        return;
+    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") != 0) {
+        SaWalkTree(wk->root, rel_dir, &wk->fails, sa_visit_purity_hdr_ent, wk);
     }
-    if (!SaJoinPath(full_dir, sizeof(full_dir), wk->root, rel_dir, &wk->fails)) {
-        return;
-    }
-    dir = opendir(full_dir);
-    if (dir == 0) {
-        return;
-    }
-    for (;;) {
-        struct dirent *ent = readdir(dir);
-        if (ent == 0) {
-            break;
-        }
-        sa_visit_purity_hdr_ent(wk, rel_dir, ent->d_name);
-    }
-    (void)closedir(dir);
 }
 
 static bool SaLineHasWord(const char *line, size_t len, const char *word)
@@ -757,7 +692,7 @@ static int32_t SaCmdPurity(const char *root)
     struct stat st;
     size_t n_roots = sizeof(SA_PURITY_HEADER_ROOTS) / sizeof(SA_PURITY_HEADER_ROOTS[0]);
 
-    SaWalkPurityFiles(root, "", &wk.fails);
+    SaWalkTree(root, "", &wk.fails, sa_visit_purity_file_ent, &wk.fails);
     if (SaJoinPath(cuda_dir, sizeof(cuda_dir), root, "runtime/device/cuda", &wk.fails) && lstat(cuda_dir, &st) == 0) {
         printf("FAIL purity: forbidden directory runtime/device/cuda exists\n");
         wk.fails += 1u;
