@@ -507,7 +507,7 @@ class PooledDsv41MediatorMcpTests(unittest.TestCase):
                 bridge = sob.OmniBridgeClient(urls=[f"http://127.0.0.1:{port}/mcp"], token="tok1", db_path=tpath / "mc.db")
                 b_out = bridge.batch_store.batch_check_and_upsert({
                     "scope": "valis-test",
-                    "repo_sha": "6c3688e9",
+                    "repo_sha": "6c3688e909de5496f979e3ad04643f275994fb00",
                     "upsert_completed": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
                     "upsert_dead_ends": [{"signature": "fp_apimeter", "file_path": "df/programs/APIMETER.c", "reason": "row 0 is customer"}],
                     "check_files": [{"file_path": "df/programs/CSWAP.c", "sha256": "abc", "shapes": ["S1"]}],
