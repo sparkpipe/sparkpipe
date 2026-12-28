@@ -3821,6 +3821,107 @@ static void SparkTestKvMemoryStoreParallelMapped(void)
 	printf("PASS kv memory page store parallel mapped: fused copy+digest round-trips, detects stripe corruption, and punches holes cleanly\n");
 }
 
+
+static void SparkTestKvMemoryCr05Case(uint64_t page_bytes, uint8_t sentinel_byte)
+{
+	SparkKvPageStore store;
+	SparkKvPageStoreConfiguration cfg;
+	uint8_t *staging = (uint8_t *)malloc((size_t)page_bytes);
+	uint8_t *source = (uint8_t *)malloc((size_t)page_bytes);
+	uint8_t *dest = (uint8_t *)malloc((size_t)page_bytes);
+	uint8_t *sentinel = (uint8_t *)malloc((size_t)page_bytes);
+	SparkStatus status;
+	uint64_t i;
+	uint8_t bad_byte;
+	uint64_t bad_off = (page_bytes * 5u) / 8u + 37u;
+	assert(staging != 0 && source != 0 && dest != 0 && sentinel != 0);
+	for (i = 0u; i < page_bytes; i++)
+		source[i] = (uint8_t)((i * 29u + 11u) & 0xffu);
+	memset(dest, sentinel_byte, (size_t)page_bytes);
+	memset(sentinel, sentinel_byte, (size_t)page_bytes);
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.abi_version = SPARK_KV_PAGE_STORE_ABI_VERSION;
+	cfg.descriptor_bytes = SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES;
+	cfg.flags = SPARK_KV_PAGE_STORE_FLAG_MEMORY;
+	cfg.logical_page_capacity = 8u;
+	cfg.transfer_capacity = 1u;
+	cfg.page_bytes = page_bytes;
+	cfg.maximum_backing_bytes = 6u * page_bytes;
+	cfg.backing_path = "sparkpipe-test-cr05-memory";
+	cfg.staging_address = staging;
+	cfg.staging_bytes = page_bytes;
+	assert(SparkKvPageStoreInitialize(&store, &cfg) == SPARK_STATUS_OK);
+	status = SparkKvPageStoreWriteback(&store, 0u, 0u, 1u, (uintptr_t)source, page_bytes, 0u, 0u);
+	while (status == SPARK_STATUS_BUSY) {
+		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		status = SparkKvPageStoreWriteback(&store, 0u, 0u, 1u, (uintptr_t)source, page_bytes, 0u, 0u);
+	}
+	assert(status == SPARK_STATUS_OK && store.backing_page_count == 1u);
+	bad_byte = (uint8_t)(source[bad_off] ^ 0xffu);
+	assert(pwrite(store.file_descriptor, &bad_byte, 1u, (off_t)bad_off) == 1);
+	status = SparkKvPageStoreReadback(&store, 0u, 1u, (uintptr_t)dest, page_bytes);
+	while (status == SPARK_STATUS_BUSY) {
+		assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+		status = SparkKvPageStoreReadback(&store, 0u, 1u, (uintptr_t)dest, page_bytes);
+	}
+	assert(status == SPARK_STATUS_NOT_FOUND);
+	assert(store.read_digest_mismatch_count == 1u && store.backing_page_count == 0u);
+	assert(memcmp(dest, sentinel, (size_t)page_bytes) == 0);
+	SparkKvPageStoreDestroy(&store);
+	free(sentinel);
+	free(dest);
+	free(source);
+	free(staging);
+}
+
+static void SparkTestKvMemoryStoreCr05CallerPreserved(void)
+{
+	SparkKvPageStore store;
+	SparkKvPageStoreConfiguration cfg;
+	uint8_t staging[4096];
+	uint8_t source[4096];
+	const uint32_t valid_list[5] = {0u, 2u, 4u, 5u, 7u};
+	uint32_t stack_buf[3] = {0};
+	uint32_t *out_p = 0;
+	uint32_t out_cnt = 0u;
+	uint32_t i;
+	SparkTestKvMemoryCr05Case(16384u, 0xa5u);
+	SparkTestKvMemoryCr05Case((1u << 20) + 4096u, 0x5au);
+	memset(staging, 0, sizeof(staging));
+	for (i = 0u; i < sizeof(source); i++)
+		source[i] = (uint8_t)((i * 7u + 3u) & 0xffu);
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.abi_version = SPARK_KV_PAGE_STORE_ABI_VERSION;
+	cfg.descriptor_bytes = SPARK_KV_PAGE_STORE_CONFIGURATION_BYTES;
+	cfg.flags = SPARK_KV_PAGE_STORE_FLAG_MEMORY;
+	cfg.logical_page_capacity = 8u;
+	cfg.transfer_capacity = 1u;
+	cfg.page_bytes = sizeof(source);
+	cfg.maximum_backing_bytes = 6u * sizeof(source);
+	cfg.backing_path = "sparkpipe-test-cr05-valid-window";
+	cfg.staging_address = staging;
+	cfg.staging_bytes = sizeof(staging);
+	assert(SparkKvPageStoreInitialize(&store, &cfg) == SPARK_STATUS_OK);
+	for (i = 0u; i < 5u; i++) {
+		SparkStatus st = SparkKvPageStoreWriteback(
+			&store, valid_list[i], 0u, 1u, (uintptr_t)source, sizeof(source), 0u, 0u);
+		while (st == SPARK_STATUS_BUSY) {
+			assert(SparkKvPageStoreWaitForTransfers(&store) == SPARK_STATUS_OK);
+			st = SparkKvPageStoreWriteback(
+				&store, valid_list[i], 0u, 1u, (uintptr_t)source, sizeof(source), 0u, 0u);
+		}
+		assert(st == SPARK_STATUS_OK);
+	}
+	assert(SparkKvPageStoreListValidPages(&store, 8u, stack_buf, 3u, &out_p, &out_cnt) == SPARK_STATUS_OK);
+	assert(out_p == stack_buf && out_cnt == 3u);
+	assert(out_p[0] == 0u && out_p[1] == 2u && out_p[2] == 4u);
+	assert(SparkKvPageStoreListValidPages(&store, 8u, stack_buf, 3u, &out_p, &out_cnt) == SPARK_STATUS_OK);
+	assert(out_p == stack_buf && out_cnt == 3u);
+	assert(out_p[0] == 0u && out_p[1] == 5u && out_p[2] == 7u);
+	SparkKvPageStoreDestroy(&store);
+	printf("PASS kv memory page store CR-05: staging verifies digest before caller write (<1MiB & >=1MiB) and zero-heap valid scan wraps cleanly\n");
+}
+
 static void SparkTestPrefixCacheFastPathAndHighWater(void)
 {
 	const uint32_t entry_count = 65536u,block_tokens = 256u,blocks_committed = 32u,prompt_tokens = blocks_committed * block_tokens;
@@ -4096,6 +4197,7 @@ int main(void)
 	SparkTestKvEmptyLaneRejectsWithoutBusy();
 	SparkTestKvMemoryStoreSparseAndPunchHole();
 	SparkTestKvMemoryStoreParallelMapped();
+	SparkTestKvMemoryStoreCr05CallerPreserved();
 	SparkTestPrefixCacheFastPathAndHighWater();
 	SparkTestKvPageCacheExportResidentOrder();
 	return(0);
