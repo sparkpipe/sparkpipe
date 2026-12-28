@@ -999,13 +999,6 @@
       "max_func_name_words": 9,
       "sibling_collisions": 0
     },
-    "runtime/pack/driver_compiler.c": {
-      "long_func_names": 1,
-      "max_func_name_chars": 45,
-      "wordy_func_names": 7,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
     "runtime/pack/model_description.c": {
       "long_func_names": 0,
       "max_func_name_chars": 39,
