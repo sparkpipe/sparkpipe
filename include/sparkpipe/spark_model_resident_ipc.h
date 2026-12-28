@@ -140,8 +140,7 @@ typedef struct SparkModelResidentIpcContinueToken {
 typedef struct SparkModelResidentIpcSubmitResult {
 	SparkModelResidentIpcHeader header;
 	uint64_t submission_id;
-	uint32_t status;
-	uint32_t reserved0;
+	uint32_t status, reserved0;
 } SparkModelResidentIpcSubmitResult;
 
 typedef struct SparkModelResidentIpcStatusRequest {

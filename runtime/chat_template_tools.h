@@ -302,6 +302,8 @@ static SparkChatTemplateOutcome chat_push_safe_val(
 	const SparkModelResidentChatTemplate *tpl, SparkChatTemplateText *out,
 	const SparkJsonDocument *adoc, int32_t val_tok)
 {
+	if (val_tok < 0 || (uint32_t)val_tok >= adoc->token_count)
+		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
 	const SparkJsonToken *vt = &adoc->tokens[val_tok];
 	size_t base = out->length;
 	uint32_t n = 0u;

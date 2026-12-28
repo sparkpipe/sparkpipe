@@ -167,7 +167,9 @@ static SparkChatTemplateOutcome ChatRenderTurn(
 	if (!chat_append_cstr(rendered, header))
 		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
 	if (SparkJsonStringEquals(ctx->doc, role, "observation"))
-		out = chat_push_safe_val(ctx->tpl, rendered, ctx->doc, content);
+		out = (content >= 0 && SparkJsonTokenIsType(ctx->doc, (uint32_t)content, SPARK_JSON_TOKEN_STRING))
+			? chat_push_safe_val(ctx->tpl, rendered, ctx->doc, content)
+			: SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
 	else if (!(tc_arr >= 0 && (content < 0 || chat_tok_is_null(ctx->doc, content))))
 		out = chat_push_decoded(rendered, ctx->doc, content, &piece_bytes);
 	if (!out && tc_arr >= 0)

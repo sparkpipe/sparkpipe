@@ -299,6 +299,15 @@ static void test_rw10_chat_template(void)
 	assert(SparkChatTemplateRenderInArena(&tpl, &doc, SparkJsonGetRootToken(&doc), false,
 		arena, sizeof(arena), &bytes, &sfx) == SPARK_CHAT_TEMPLATE_RENDERED);
 	assert(strstr(arena, "<PLAIN_SYS>") != 0);
+	tpl.observation = "<OBS>";
+	const char *bad_obs_no = "{\"messages\":[{\"role\":\"observation\"}]}";
+	const char *bad_obs_int = "{\"messages\":[{\"role\":\"observation\",\"content\":7}]}";
+	assert(SparkJsonParseInArena(bad_obs_no, strlen(bad_obs_no), jtoks, 128u, &doc) == SPARK_STATUS_OK);
+	assert(SparkChatTemplateRenderInArena(&tpl, &doc, SparkJsonGetRootToken(&doc), false,
+		arena, sizeof(arena), &bytes, &sfx) == SPARK_CHAT_TEMPLATE_INVALID_MESSAGES);
+	assert(SparkJsonParseInArena(bad_obs_int, strlen(bad_obs_int), jtoks, 128u, &doc) == SPARK_STATUS_OK);
+	assert(SparkChatTemplateRenderInArena(&tpl, &doc, SparkJsonGetRootToken(&doc), false,
+		arena, sizeof(arena), &bytes, &sfx) == SPARK_CHAT_TEMPLATE_INVALID_MESSAGES);
 }
 
 static void test_cr12_sd11_cr13_ledger_and_prefix(void)
