@@ -80,7 +80,7 @@ instantiate ink2_up_tpl<1> as ink2_up_mxfp;
             ureg u64 ar = ptr_add(param_u64(desc, 16), mul_wide_u32(k, inter), 2);
             reg f32 acc = 0.0f;
             if constexpr (IS_MXFP8 == 0) {
-                pipeline(2) for (reg u32 b = lane; b < (inter >> 5); b += 32) {
+                pipeline(4) for (reg u32 b = lane; b < (inter >> 5); b += 32) {
                     moe_nvfp_chunk(wr, sr, ar, b, acc);
                 }
             } else {
