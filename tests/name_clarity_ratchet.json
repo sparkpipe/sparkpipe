@@ -61,20 +61,6 @@
       "max_func_name_words": 8,
       "sibling_collisions": 0
     },
-    "inference/runner/stage_model_gpu.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 11,
-      "max_func_name_words": 8,
-      "sibling_collisions": 0
-    },
-    "inference/runner/stage_runner.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 36,
-      "wordy_func_names": 12,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
       "long_func_names": 0,
       "max_func_name_chars": 28,

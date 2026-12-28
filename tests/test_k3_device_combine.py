@@ -43,10 +43,10 @@ def braced_body(source, pattern):
 def main():
     failures = []
     runner = RUNNER.read_text()
-    fused = body(runner, "StageRunnerCombineSumRanksF32")
+    fused = body(runner, "StageRunnerCombineSumRanksF32") or body(runner, "SrCombineRanksF32")
     if fused is None or "SparkTpLaunchSumRanksF32(" not in fused:
         failures.append("StageRunnerCombineSumRanksF32 does not launch the shared fp32 rank sum")
-    if not re.search(r"device_config\.combine_fused_bf16_function\s*=\s*StageRunnerCombineSumRanksF32;", runner):
+    if not re.search(r"device_config\.combine_fused_bf16_function\s*=\s*(?:StageRunnerCombineSumRanksF32|SrCombineRanksF32);", runner):
         failures.append("device_config does not register the fp32 fused combine")
     if "wide_config" in runner:
         failures.append("the runner still configures a second device collective")
