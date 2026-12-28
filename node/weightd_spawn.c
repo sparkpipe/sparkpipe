@@ -5,6 +5,7 @@
 #include "sparkpipe/spark_error_site.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,6 +89,18 @@ static int32_t SparkWeightdResolveDigest(const char *root,char digest[65])
 	SPARK_RETURN(status);
 }
 
+static int32_t SparkWeightdConnect(int32_t fd,const struct sockaddr_un *address)
+{
+	struct pollfd waiter = { fd,POLLOUT,0 };
+	uint32_t tries;
+	for (tries=0u; tries<200u; tries++) {
+		if ( connect(fd,(const struct sockaddr *)address,sizeof(*address)) == 0 || errno == EISCONN ) return(0);
+		if ( errno != EAGAIN && errno != EINPROGRESS && errno != EINTR ) break;
+		(void)poll(&waiter,errno == EINPROGRESS ? 1u : 0u,10);
+	}
+	return(-16);
+}
+
 int32_t SparkModelResidentdPrepareWeightd(const char *root,const char *socket_path)
 {
 	struct sockaddr_un address;
@@ -106,9 +119,9 @@ int32_t SparkModelResidentdPrepareWeightd(const char *root,const char *socket_pa
 	memset(&address,0,sizeof(address));
 	address.sun_family = AF_UNIX;
 	memcpy(address.sun_path,socket_path,strlen(socket_path) + 1u);
-	status = connect(fd,(struct sockaddr *)&address,sizeof(address));
+	status = SparkWeightdConnect(fd,&address);
 	(void)close(fd);
-	if ( status != 0 ) return(-16);
+	if ( status != 0 ) return(status);
 	if ( setenv(SPARK_WEIGHTD_ATTACH_ENV_SOCKET,socket_path,1) != 0 ) return(-17);
 	if ( setenv(SPARK_WEIGHTD_ATTACH_ENV_SHA256,digest,1) != 0 ) return(-18);
 	return(0);

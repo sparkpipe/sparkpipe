@@ -1,68 +1,194 @@
 #!/usr/bin/env python3
-import concurrent.futures as _cf,copy as _cp,json as _cj,os as _co,re as _cr,subprocess as _cs,sys as _cy,threading as _ct,time as _cm
-_CB_RUN,_CB_LK,_CB_W,_CB_H=_cs.run,_ct.Lock(),{},frozenset({"static:deepseek-v4.1-flash:0"})
+import concurrent.futures as _cf
+import copy as _cp
+import json as _cj
+import os as _co
+import re as _cr
+import subprocess as _cs
+import threading as _ct
+import time as _cm
+from pathlib import Path as _Path
+
+_CB_RUN = _cs.run
+_CB_LK = _ct.Lock()
+_CB_W = {}
+_CB_H = frozenset({"static:deepseek-v4.1-flash:0"})
+
+
+def _mux_dir():
+    raw = _co.environ.get("XDG_RUNTIME_DIR")
+    base = (_Path(raw) if raw else (_Path.home() / ".cache")) / "sparkpipe-ssh-mux"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _co.chmod(base, 0o700)
+    return str(base)
+
+
+def _known_hosts_file():
+    env_kh = _co.environ.get("SPARKPIPE_KNOWN_HOSTS")
+    if env_kh:
+        return env_kh
+    pinned = _Path.home() / ".ssh" / "sparkpipe_known_hosts"
+    return str(pinned if pinned.is_file() else (_Path.home() / ".ssh" / "known_hosts"))
+
+
 def extract_proxy_jump(c):
- m=_cr.search(r"(?:^|\s)(?:-J\s*|-o\s*ProxyJump=|ProxyJump=)(\S+)"," ".join(map(str,c)));return m.group(1)if m else""
-def _cb_mf(t,hv):
- s,o=_cr.sub(r"[^A-Za-z0-9_-]","_",t or"sp")[:16],[]
- for k,v in(("BatchMode","yes"),("ConnectTimeout","5"),("ControlMaster","auto"),("ControlPath",f"/tmp/sp-mux-{s}-%C"),("ControlPersist","600"),("ServerAliveInterval","15"),("ServerAliveCountMax","2")):
-  if k not in hv:o.extend(("-o",f"{k}={v}"))
- return o
-def inject_ssh_mux(c,tag="sp"):
- if not c or _co.path.basename(str(c[0]))!="ssh":return list(c)
- ad,j=_cb_mf(tag,set(_cr.findall(r"-o\s*([A-Za-z]+)="," ".join(map(str,c))))),(c.index("-J")if"-J"in c else len(c));return list(c[:j])+ad+list(c[j:])
-def _cb_wh(sb,cp,pr,h,ttl,run):
- with _CB_LK:
-  if _cm.monotonic()-_CB_W.get((cp,h),-1e9)<ttl:return False
- b=inject_ssh_mux([sb,"-oStrictHostKeyChecking=no","-oUserKnownHostsFile=/dev/null",f"-oControlPath={cp}"]+(["-J",",".join(pr)]if pr else[]))
- rc=lambda a,t:getattr(run(b+a,capture_output=True,text=True,timeout=t),"returncode",1)
- if rc(["-O","check",h],4)!=0 and rc(["-MNf",h],8)!=0:return False
- with _CB_LK:_CB_W[(cp,h)]=_cm.monotonic();return True
-def prewarm_jump_master(c,ttl_s=120.,runner=_cs.run):
- if not c or _co.path.basename(str(c[0]))!="ssh":return False
- m=_cr.search(r"ControlPath=(\S+)"," ".join(map(str,c)));cp=m.group(1)if m else"/tmp/sp-mux-sp-%C"
- hs=[h.strip()for h in extract_proxy_jump(c).split(",")if h.strip()];return any([_cb_wh(c[0],cp,hs[:i],h,ttl_s,runner)for i,h in enumerate(hs)])
-def prepare_ssh_call(c,runner=_cs.run,tag="sp"):
- if not isinstance(c,list)or not c or _co.path.basename(str(c[0]))!="ssh"or runner is not _CB_RUN:return c
- mx=inject_ssh_mux(c,tag);(prewarm_jump_master(mx,runner=runner)if extract_proxy_jump(mx)else None);return mx
-def _cb_ex(fn,r,c,*a,**k):return fn(prepare_ssh_call(c,r),*a,**k)
+    m = _cr.search(r"(?:^|\s)(?:-J\s*|-o\s*ProxyJump=|ProxyJump=)(\S+)", " ".join(map(str, c)))
+    return m.group(1) if m else ""
+
+
+def _cb_mf(t, hv):
+    s = _cr.sub(r"[^A-Za-z0-9_-]", "_", t or "sp")[:16]
+    o = []
+    opts = (
+        ("BatchMode", "yes"),
+        ("ConnectTimeout", "5"),
+        ("StrictHostKeyChecking", "yes"),
+        ("UserKnownHostsFile", _known_hosts_file()),
+        ("ControlMaster", "auto"),
+        ("ControlPath", f"{_mux_dir()}/sp-mux-{s}-%C"),
+        ("ControlPersist", "600"),
+        ("ServerAliveInterval", "15"),
+        ("ServerAliveCountMax", "2"),
+    )
+    for k, v in opts:
+        if k not in hv:
+            o.extend(("-o", f"{k}={v}"))
+    return o
+
+
+def inject_ssh_mux(c, tag="sp"):
+    if not c or _co.path.basename(str(c[0])) != "ssh":
+        return list(c)
+    cleaned = []
+    for tok in c:
+        s = str(tok)
+        if s.startswith("ControlPath=/tmp/") or s.startswith("-oControlPath=/tmp/"):
+            prefix = "-oControlPath=" if s.startswith("-o") else "ControlPath="
+            cleaned.append(f"{prefix}{_mux_dir()}/{_co.path.basename(s.split('=', 1)[1])}")
+        else:
+            cleaned.append(tok)
+    hv = set(_cr.findall(r"(?:-o\s*|^)([A-Za-z]+)=", " ".join(map(str, cleaned))))
+    ad = _cb_mf(tag, hv)
+    j = cleaned.index("-J") if "-J" in cleaned else len(cleaned)
+    return list(cleaned[:j]) + ad + list(cleaned[j:])
+
+
+def _cb_wh(sb, cp, pr, h, ttl, run):
+    with _CB_LK:
+        if _cm.monotonic() - _CB_W.get((cp, h), -1e9) < ttl:
+            return False
+    kh = _known_hosts_file()
+    b = inject_ssh_mux(
+        [sb, "-oStrictHostKeyChecking=yes", f"-oUserKnownHostsFile={kh}", f"-oControlPath={cp}"]
+        + (["-J", ",".join(pr)] if pr else [])
+    )
+    rc = lambda a, t: getattr(run(b + a, capture_output=True, text=True, timeout=t), "returncode", 1)
+    if rc(["-O", "check", h], 4) != 0 and rc(["-MNf", h], 8) != 0:
+        return False
+    with _CB_LK:
+        _CB_W[(cp, h)] = _cm.monotonic()
+    return True
+
+
+def prewarm_jump_master(c, ttl_s=120.0, runner=_cs.run):
+    if not c or _co.path.basename(str(c[0])) != "ssh":
+        return False
+    m = _cr.search(r"ControlPath=(\S+)", " ".join(map(str, c)))
+    cp = m.group(1) if m else f"{_mux_dir()}/sp-mux-sp-%C"
+    hs = [h.strip() for h in extract_proxy_jump(c).split(",") if h.strip()]
+    return any([_cb_wh(c[0], cp, hs[:i], h, ttl_s, runner) for i, h in enumerate(hs)])
+
+
+def prepare_ssh_call(c, runner=_cs.run, tag="sp"):
+    if not isinstance(c, list) or not c or _co.path.basename(str(c[0])) != "ssh" or runner is not _CB_RUN:
+        return c
+    mx = inject_ssh_mux(c, tag)
+    if extract_proxy_jump(mx):
+        prewarm_jump_master(mx, runner=runner)
+    return mx
+
+
 def _cb_prt(m):
- i,s=str(m.get("id",m.get("name",""))),str(m.get("node_start",m.get("start","")))
- return True if(i in _CB_H or i.startswith("static:")or m.get("preserve_cold_only"))else(("rollout"in i)or("device_stage_runner"in s))
+    i = str(m.get("id", m.get("name", "")))
+    s = str(m.get("node_start", m.get("start", "")))
+    if i in _CB_H or i.startswith("static:") or m.get("preserve_cold_only"):
+        return True
+    return ("rollout" in i) or ("device_stage_runner" in s)
+
+
 def _cb_elg(c):
- if not isinstance(c,dict)or"models"not in c:return False
- ns,f=c.get("nodes"),str(c.get("fleet",c.get("id","")));nn=len(ns)if isinstance(ns,list)and ns else 16
- return False if(f in _CB_H or f.startswith("static:")or nn<8)else bool(set(c)&{"nodes","ssh","fleet","fan_concurrency","drain_seconds"})
-def _cb_tmr(o,n):
- if int(o.get("fan_concurrency")or 0)<min(32,n):o["fan_concurrency"]=min(32,max(16,n))
- d,q=o.get("drain_seconds"),o.get("drain_quiet_seconds");o["drain_seconds"]=2 if(d is None or float(d)>=15.0)else d;o["drain_quiet_seconds"]=0.05 if(q is None or float(q)>0.5)else q;o.setdefault("poll_interval_seconds",0.12)
+    if not isinstance(c, dict) or "models" not in c:
+        return False
+    ns = c.get("nodes")
+    f = str(c.get("fleet", c.get("id", "")))
+    nn = len(ns) if isinstance(ns, list) and ns else 16
+    if f in _CB_H or f.startswith("static:") or nn < 8:
+        return False
+    return bool(set(c) & {"nodes", "ssh", "fleet", "fan_concurrency", "drain_seconds"})
+
+
+def _cb_tmr(o, n):
+    if int(o.get("fan_concurrency") or 0) < min(32, n):
+        o["fan_concurrency"] = min(32, max(16, n))
+    d, q = o.get("drain_seconds"), o.get("drain_quiet_seconds")
+    o["drain_seconds"] = 2 if (d is None or float(d) >= 15.0) else d
+    o["drain_quiet_seconds"] = 0.05 if (q is None or float(q) > 0.5) else q
+    o.setdefault("poll_interval_seconds", 0.12)
+
+
 def _cb_upm(ms):
- for m in(ms.values()if isinstance(ms,dict)else(ms if isinstance(ms,list)else())):
-  if isinstance(m,dict)and not _cb_prt(m):m["warm_with_engines"]=True
-def upgrade_swap_config(cfg,mux_ssh=True):
- if not _cb_elg(cfg):return cfg
- o=_cp.deepcopy(cfg);ns=o.get("nodes");nn=len(ns)if isinstance(ns,list)else 16
- if mux_ssh and isinstance(o.get("ssh"),list):o["ssh"]=inject_ssh_mux(o["ssh"],str(o.get("fleet","hub")))
- _cb_tmr(o,nn or 16);_cb_upm(o.get("models"));return o
-def _cb_jw(fn,*a,**k):d=fn(*a,**k);return upgrade_swap_config(d)if("PYTEST_CURRENT_TEST"not in _co.environ and"unittest"not in _cy.modules)else d
-def _cb_pl(ns,rf,w,dl,ps):
- pd=set(range(len(ns)))
- with _cf.ThreadPoolExecutor(w)as ex:
-  while pd and _cm.monotonic()<dl:
-   for r,s in ex.map(lambda i:(i,str(rf(i,ns[i])).strip()),sorted(pd)):
-    if s.startswith("READY"):pd.discard(r)
-    elif s.startswith("DEAD"):raise RuntimeError(r)
-   if pd:_cm.sleep(ps)
- if pd:raise TimeoutError(sorted(pd))
-def parallel_rank_warmload(ns,sc,wf,sf,rf,api_start_fn=None,fan_concurrency=16,ready_timeout_s=180.,poll_s=.12):
- t0=_cm.monotonic();prewarm_jump_master(inject_ssh_mux(sc or["ssh"],"cb"));w,ap=max(1,min(len(ns),max(fan_concurrency,min(32,len(ns))))),(_cf.ThreadPoolExecutor(1)if api_start_fn else None)
- try:
-  af=ap.submit(api_start_fn)if ap else None
-  with _cf.ThreadPoolExecutor(w)as ex:list(ex.map(lambda r:(wf(r,ns[r])if wf else None,sf(r,ns[r])),range(len(ns))))
-  dl=_cm.monotonic()+ready_timeout_s;_cb_pl(ns,rf,w,dl,poll_s);(af.result(max(5.0,dl-_cm.monotonic()))if af else None)
- finally:
-  if ap:ap.shutdown(wait=False)
- return{"ranks":len(ns),"cold_boot_ms":round((_cm.monotonic()-t0)*1000.0,2)}
+    items = ms.values() if isinstance(ms, dict) else (ms if isinstance(ms, list) else ())
+    for m in items:
+        if isinstance(m, dict) and not _cb_prt(m):
+            m["warm_with_engines"] = True
+
+
+def upgrade_swap_config(cfg, mux_ssh=True):
+    if not _cb_elg(cfg):
+        return cfg
+    o = _cp.deepcopy(cfg)
+    ns = o.get("nodes")
+    nn = len(ns) if isinstance(ns, list) else 16
+    if mux_ssh and isinstance(o.get("ssh"), list):
+        o["ssh"] = inject_ssh_mux(o["ssh"], str(o.get("fleet", "hub")))
+    _cb_tmr(o, nn or 16)
+    _cb_upm(o.get("models"))
+    return o
+
+
+def _cb_pl(ns, rf, w, dl, ps):
+    pd = set(range(len(ns)))
+    with _cf.ThreadPoolExecutor(w) as ex:
+        while pd and _cm.monotonic() < dl:
+            for r, s in ex.map(lambda i: (i, str(rf(i, ns[i])).strip()), sorted(pd)):
+                if s.startswith("READY"):
+                    pd.discard(r)
+                elif s.startswith("DEAD"):
+                    raise RuntimeError(r)
+            if pd:
+                _cm.sleep(ps)
+    if pd:
+        raise TimeoutError(sorted(pd))
+
+
+def parallel_rank_warmload(ns, sc, wf, sf, rf, api_start_fn=None, fan_concurrency=16, ready_timeout_s=180.0, poll_s=0.12):
+    t0 = _cm.monotonic()
+    prewarm_jump_master(inject_ssh_mux(sc or ["ssh"], "cb"))
+    w = max(1, min(len(ns), max(fan_concurrency, min(32, len(ns)))))
+    ap = _cf.ThreadPoolExecutor(1) if api_start_fn else None
+    try:
+        af = ap.submit(api_start_fn) if ap else None
+        with _cf.ThreadPoolExecutor(w) as ex:
+            list(ex.map(lambda r: (wf(r, ns[r]) if wf else None, sf(r, ns[r])), range(len(ns))))
+        dl = _cm.monotonic() + ready_timeout_s
+        _cb_pl(ns, rf, w, dl, poll_s)
+        if af:
+            af.result(max(5.0, dl - _cm.monotonic()))
+    finally:
+        if ap:
+            ap.shutdown(wait=False)
+    return {"ranks": len(ns), "cold_boot_ms": round((_cm.monotonic() - t0) * 1000.0, 2)}
+
 import argparse; import asyncio; import hmac; import json; import os; import sys; import time; from pathlib import Path; import aiohttp; from aiohttp import web
 class SwapError(Exception):
     pass
@@ -491,7 +617,7 @@ def main():
     arguments = parser.parse_args()
     token = read_token(arguments.token_file)
     with open(arguments.config) as handle:
-        swapper = Swapper(_cb_jw(_cj.load,handle))
+        swapper = Swapper(upgrade_swap_config(json.load(handle)))
     web.run_app(build(swapper, token), host=arguments.host, port=arguments.port, print=None)
 if __name__ == "__main__":
     main()

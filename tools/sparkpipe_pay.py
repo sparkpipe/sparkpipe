@@ -96,7 +96,9 @@ AUDITED = {"/market/book-hours": ("booking.hours", ("booking", "fleet", "start",
            "/market/buy": ("hc.bought", ("lot", "hc", "order")), "/market/keys": ("key.created", ("id", "member", "scopes", "fleet")), "/market/keys/revoke": ("key.revoked", ("id",)),
            "/market/keys/rotate": ("key.rotated", ("id", "replaces")), "/market/sessions/revoke": ("session.revoked", ("id",)), "key_create": ("key.created", ("id", "member", "scopes", "fleet")),
            "key_revoke": ("key.revoked", ("id",)), "key_rotate": ("key.rotated", ("id", "replaces")), "webhook_put": ("webhook.set", ("id", "events")), "webhook_delete": ("webhook.deleted", ("id",))}
-LIMITS = {"code": (20, 600), "code-email-ip": (5, 3600), "code-email": (30, 3600), "invite": (20, 86400), "invite-email": (3, 86400), "verify": (30, 600), "order": (10, 600), "read": (240, 600), "market": (240, 600), "gateway": (6000, 600)}
+LIMITS = {"code": (20, 600), "code-email-ip": (5, 3600), "code-email": (30, 3600), "invite": (20, 86400), "invite-email": (3, 86400), "verify": (30, 600), "order": (10, 600), "read": (240, 600), "market": (240, 600), "gateway": (6000, 600), "webhook": (120, 60)}
+JOBS_QUEUE_MAX = 4096
+NAT64_NETWORKS = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
 BODY_LIMIT = 32 * 1024 * 1024
 ORDER_HC_DIGITS = 9
 REPORT_LIMIT = 4 * 1024 * 1024
@@ -277,6 +279,12 @@ def credential(headers):
 
 def allowed_address(text):
     found = ipaddress.ip_address(text.split("%")[0])
+    if isinstance(found, ipaddress.IPv6Address):
+        if any(found in net for net in NAT64_NETWORKS):
+            return False
+        for embedded in (found.ipv4_mapped, found.sixtofour, (found.teredo[1] if found.teredo else None)):
+            if embedded is not None and (not embedded.is_global or embedded.is_multicast):
+                return False
     return found.is_global and not found.is_multicast
 
 
@@ -1341,7 +1349,7 @@ class App:
         self.lock = threading.Lock()
         self.codes = {}
         self.hits = collections.defaultdict(collections.deque)
-        self.jobs = queue.Queue()
+        self.jobs = queue.Queue(maxsize=JOBS_QUEUE_MAX)
         self.mails = queue.Queue()
         self.market = market.Market(self, cfg.sandbox, lambda: clock())
         self.usage = Usage(cfg.path("requests"))
@@ -2517,7 +2525,10 @@ class App:
         data = event.get("data") if isinstance(event, dict) and isinstance(event.get("data"), dict) else event
         found = data.get("orderId") if isinstance(data, dict) else None
         if isinstance(found, str) and self.book.orders.get(found, {}).get("processor") == "toss":
-            self.jobs.put(("toss", found))
+            try:
+                self.jobs.put_nowait(("toss", found))
+            except queue.Full:
+                raise Refusal("Too many requests. Wait a few minutes and try again.", 429, "busy")
 
     def toss_paid(self, order, remote):
         method, easy = str(remote.get("method") or ""), remote.get("easyPay") or {}
@@ -2775,8 +2786,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.reply(error.status, body, headers=headers)
 
     def client_ip(self):
-        forwarded = self.headers.get("X-Forwarded-For")
-        return forwarded.split(",")[-1].strip() if forwarded else self.client_address[0]
+        peer = self.client_address[0]
+        trusted = getattr(self.server.app.cfg, "trusted_proxies", None)
+        try:
+            addr = ipaddress.ip_address(peer)
+            ok = addr.is_loopback if trusted is None else any(addr in net for net in trusted)
+        except ValueError:
+            ok = False
+        hops = [h.strip() for h in ",".join(self.headers.get_all("X-Forwarded-For") or []).split(",") if h.strip()] if ok else []
+        return hops[-1] if hops else peer
 
     def agent(self):
         return (self.headers.get("User-Agent") or "")[:300]
@@ -2895,7 +2913,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/coinpayments":
             return self.reply(200 if app.webhook(self.headers, raw) else 401, {})
         if path == "/toss/webhook":
-            app.toss_webhook(raw)
+            try:
+                app.throttle("webhook", self.client_ip())
+                app.toss_webhook(raw)
+            except Refusal as error:
+                return self.reply(error.status, {"error": error.message})
             return self.reply(200, {})
         if self.cross_site():
             return self.reply(403, {"error": "Cross-site requests are refused."})
@@ -2976,21 +2998,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def chunked(self):
         found = bytearray()
         while True:
-            line = self.rfile.readline(1024).split(b";")[0].strip()
+            raw_line = self.rfile.readline(1024)
+            if not raw_line.endswith(b"\r\n"):
+                raise Refusal("The chunked request body is malformed.", 400, "invalid_request")
+            line = raw_line[:-2].split(b";", 1)[0].strip()
             if not CHUNK.fullmatch(line):
                 raise Refusal("The chunked request body is malformed.", 400, "invalid_request")
             size = int(line, 16)
             if size == 0:
-                while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
-                    pass
-                return bytes(found)
+                trailers = 0
+                while True:
+                    trailer = self.rfile.readline(1024)
+                    if trailer == b"\r\n":
+                        return bytes(found)
+                    trailers += 1
+                    if not trailer.endswith(b"\r\n") or trailers > 32:
+                        raise Refusal("The chunked request body is malformed.", 400, "invalid_request")
             if len(found) + size > BODY_LIMIT:
                 raise Refusal("Request bodies are limited to 32 MiB.", 413, "invalid_request")
             chunk = self.rfile.read(size)
-            if len(chunk) < size:
+            if len(chunk) < size or self.rfile.read(2) != b"\r\n":
                 raise Refusal("The chunked request body is malformed.", 400, "invalid_request")
             found += chunk
-            self.rfile.readline(1024)
 
     def hub_body(self, path):
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
@@ -3249,6 +3278,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return True
 
     def tunnel(self, hub, target, headers, shape, sockets):
+        upgrades = self.headers.get_all("Upgrade") or []
+        upgrade = (upgrades[0] if len(upgrades) == 1 else "").strip()
+        if len(upgrades) != 1 or not TOKEN.fullmatch(upgrade):
+            return self.api_error(Refusal("The Upgrade header is invalid.", 400, "invalid_request"), shape)
         try:
             upstream = socket.create_connection((hub[0], hub[1]), timeout=30)
         except OSError as error:
@@ -3256,7 +3289,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.api_error(Refusal("The Fleet did not answer. Try again in a minute.", 502, "upstream_error"), shape)
         sockets.append(upstream)
         try:
-            lines = [f"GET {target} HTTP/1.1", f"Host: {hub[0]}:{hub[1]}", "Connection: Upgrade", f"Upgrade: {self.headers.get('Upgrade')}"]
+            lines = [f"GET {target} HTTP/1.1", f"Host: {hub[0]}:{hub[1]}", "Connection: Upgrade", f"Upgrade: {upgrade}"]
             upstream.sendall(("\r\n".join(lines + [f"{name}: {value}" for name, value in headers]) + "\r\n\r\n").encode("latin-1"))
             reply = b""
             while b"\r\n\r\n" not in reply and len(reply) < 65536:
@@ -3277,6 +3310,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.connection.sendall(reply)
                 return
             self.connection.sendall(reply)
+            self.connection.setblocking(False)
+            while hasattr(self.rfile, "read1"):
+                try:
+                    buf = self.rfile.read1(65536)
+                except BlockingIOError:
+                    break
+                if not buf:
+                    break
+                upstream.sendall(buf)
             self.pipe(upstream)
         except OSError as error:
             log(f"fleet upstream websocket: {error}")

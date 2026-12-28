@@ -896,6 +896,9 @@ int main(int argc,char **argv)
 	assert(SparkModelResidentDeploymentLoad("tests/fixtures/model_resident_deployment_tokenizer_path_only.json",&deployment) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(SparkModelResidentDeploymentLoad("tests/fixtures/model_resident_deployment_tokenizer_bad_sha.json",&deployment) == SPARK_STATUS_SCHEMA_ERROR);
 	assert(SparkModelResidentDeploymentLoad("tests/fixtures/model_resident_deployment_tokenizer_zero_vocab.json",&deployment) == SPARK_STATUS_SCHEMA_ERROR);
+	TestPrefixReuseKey("\"request_inflight_budget_ms\": 999,",SPARK_STATUS_SCHEMA_ERROR);
+	TestPrefixReuseKey("\"request_inflight_budget_ms\": 0,",SPARK_STATUS_SCHEMA_ERROR);
+	TestPrefixReuseKey("\"request_inflight_budget_ms\": 1000,",SPARK_STATUS_OK);
 	TestChatTemplates();
 	return(0);
 }

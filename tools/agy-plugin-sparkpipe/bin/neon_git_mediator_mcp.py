@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast <=960 B Git/Worktree/Ratchet/CI/Telemetry Endpoints for 100G Spine dsv4.1-1214 Tool-Mediator MCP."""
-import argparse, concurrent.futures as cf, hashlib, http.client, http.server
-import json, os, re, socket, socketserver, subprocess, sys, time
+import argparse, concurrent.futures as cf, hashlib, hmac, http.client, http.server
+import json, os, re, shlex, socket, socketserver, subprocess, sys, time
 from pathlib import Path
 
 _SELF_DIR = str(Path(__file__).resolve().parent)
@@ -20,21 +20,10 @@ AXIOM_ID = "AXIOM-001"
 LAW_ID = "100%_DRY_ZERO_DEBT"
 MAX_MCP_BYTES = 960
 MAX_CONTENT_LENGTH_BYTES = 16 * 1024 * 1024
-FROZEN_PATHS = (
-    os.path.join("/Users/mac", "sparkpipe"), os.path.join("/Users/mac", "centaur"),
-    os.path.join("/srv/workspace", "sparkpipe"), os.path.join("/srv/workspace", "centaur"),
-)
-SEALED_FILES = (
-    "tests/cmetric_lib.py", "tests/mmetric_lib.py", "tools/cmetric.py",
-    "tools/mmetric.py", "site/rais.js", "site/rais-data.json",
-    "model_contracts/must_work_targets.json", "tests/test_no_cheating.py",
-    "memcore/src/longmem_metrics.c",
-)
-SPINE_HOSTS = {"quad5090-1": "10.10.254.1", "quad5090-2": "10.10.254.2"}
-SPINE_ALIASES = {
-    "10.10.254.1": "quad5090-1", "10.10.254.2": "quad5090-2",
-    "172.30.0.36": "quad5090-1", "172.30.3.235": "quad5090-2",
-}
+FROZEN_PATHS = ("/Users/mac/sparkpipe", "/Users/mac/centaur", "/srv/workspace/sparkpipe", "/srv/workspace/centaur")
+SEALED_FILES = tuple("tests/cmetric_lib.py tests/mmetric_lib.py tools/cmetric.py tools/mmetric.py site/rais.js site/rais-data.json model_contracts/must_work_targets.json tests/test_no_cheating.py memcore/src/longmem_metrics.c".split())
+SPINE_HOSTS = json.loads('{"quad5090-1":"10.10.254.1","quad5090-2":"10.10.254.2"}')
+SPINE_ALIASES = json.loads('{"10.10.254.1":"quad5090-1","10.10.254.2":"quad5090-2","172.30.0.36":"quad5090-1","172.30.3.235":"quad5090-2"}')
 FAIL_LINE_RE = re.compile(
     r"(^FAIL\b|\bNEW VIOLATION\b|\bREGRESSION\b|\berror:|AssertionError|"
     r"ERRSITE|undefined reference|neither PYTHON_TESTS|grew by \d+ tokens)"
@@ -45,55 +34,7 @@ SECRET_DIFF_RE = re.compile(
 WNO_FLAG = "-Wno-" + "error"
 SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _GH_CACHE = [0.0, False]
-GIT_MEDIATOR_TOOLS = [
-    {
-        "name": "git_worktree_prepare",
-        "description": "Create or refresh /tmp/neon-wt-<dev>-<topic> from /srv/mirrors/*.git with <=960 B JSON.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string"}, "dev": {"type": "string"}, "topic": {"type": "string"},
-                "branch": {"type": "string"}, "worktree": {"type": "string"}, "base": {"type": "string"},
-                "reset_to_base": {"type": "boolean"}, "prefer_mirror": {"type": "boolean"},
-                "fetch_remote": {"type": "boolean"}, "spine_host": {"type": "string"},
-            },
-            "required": ["repo"],
-        },
-    },
-    {
-        "name": "git_preflight_and_ship",
-        "description": "Enforce AXIOM-001 100% DRY + Zero-Grandfathering ratchets and guards with <=960 B JSON.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "worktree": {"type": "string"}, "dev": {"type": "string"}, "base": {"type": "string"},
-                "test_cmd": {"type": "string"}, "commit_msg": {"type": "string"}, "ship": {"type": "boolean"},
-                "pr_title": {"type": "string"}, "pr_body": {"type": "string"},
-            },
-            "required": ["worktree"],
-        },
-    },
-    {
-        "name": "git_rebase_and_ci_triage",
-        "description": "Rebase worktree onto origin/<base> and distill PR/CI failures into <=960 B JSON.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string"}, "pr_number": {"type": "integer"}, "branch": {"type": "string"},
-                "worktree": {"type": "string"}, "rebase": {"type": "boolean"}, "base": {"type": "string"},
-                "log_text": {"type": "string"}, "mediate_llm": {"type": "boolean"},
-            },
-        },
-    },
-    {
-        "name": "mcp_tool_telemetry_stats",
-        "description": "Read-only MCP + dsv4.1 tool-call telemetry counters (calls, errors, p50/p95 ms by tool).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"tool_filter": {"type": "string"}, "include_types": {"type": "boolean"}},
-        },
-    },
-]
+GIT_MEDIATOR_TOOLS = json.loads('[{"name":"git_worktree_prepare","description":"Create or refresh /tmp/neon-wt-<dev>-<topic> from /srv/mirrors/*.git with <=960 B JSON.","inputSchema":{"type":"object","properties":{"repo":{"type":"string"},"dev":{"type":"string"},"topic":{"type":"string"},"branch":{"type":"string"},"worktree":{"type":"string"},"base":{"type":"string"},"reset_to_base":{"type":"boolean"},"prefer_mirror":{"type":"boolean"},"fetch_remote":{"type":"boolean"},"spine_host":{"type":"string"}},"required":["repo"]}},{"name":"git_preflight_and_ship","description":"Enforce AXIOM-001 100% DRY + Zero-Grandfathering ratchets and guards with <=960 B JSON.","inputSchema":{"type":"object","properties":{"worktree":{"type":"string"},"dev":{"type":"string"},"base":{"type":"string"},"test_cmd":{"type":"string"},"commit_msg":{"type":"string"},"ship":{"type":"boolean"},"pr_title":{"type":"string"},"pr_body":{"type":"string"}},"required":["worktree"]}},{"name":"git_rebase_and_ci_triage","description":"Rebase worktree onto origin/<base> and distill PR/CI failures into <=960 B JSON.","inputSchema":{"type":"object","properties":{"repo":{"type":"string"},"pr_number":{"type":"integer"},"branch":{"type":"string"},"worktree":{"type":"string"},"rebase":{"type":"boolean"},"base":{"type":"string"},"log_text":{"type":"string"},"mediate_llm":{"type":"boolean"}}}},{"name":"mcp_tool_telemetry_stats","description":"Read-only MCP + dsv4.1 tool-call telemetry counters (calls, errors, p50/p95 ms by tool).","inputSchema":{"type":"object","properties":{"tool_filter":{"type":"string"},"include_types":{"type":"boolean"}}}}]')
 def get_telemetry_snapshot(tool_filter="", include_types=True):
     return _tlm.get_telemetry_snapshot(SERVER_NAME, tool_filter=tool_filter, include_types=include_types)
 def mcp_tool_telemetry_stats(args):
@@ -136,8 +77,9 @@ def _run(cmd, cwd=None, timeout=25.0, extra_env=None):
     }
     if extra_env: env.update(extra_env)
     try:
+        argv = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
         proc = subprocess.run(
-            cmd, shell=isinstance(cmd, str), cwd=str(cwd) if cwd else None,
+            argv, shell=False, cwd=str(cwd) if cwd else None,
             env=env, capture_output=True, text=True, timeout=timeout,
         )
         return proc.returncode, proc.stdout, proc.stderr
@@ -515,6 +457,33 @@ def _gate_cmd_for(wt, rel_py):
     gtxt = gp.read_text(encoding="utf-8", errors="ignore")
     extra = ["--enforce-touched-zero-debt"] if "--enforce-touched-zero-debt" in gtxt else []
     return ["python3", rel_py, *extra], True
+def _parse_allowlisted_test_cmd(wt, raw_cmd):
+    s = (raw_cmd or "").strip()
+    if not s: return None, None
+    if any(tok in s for tok in (";", "|", "&", "`", "$(", ">", "<", "\n", "\r")):
+        return None, "test:shell_metachar_forbidden"
+    try:
+        argv = shlex.split(s)
+    except ValueError:
+        return None, "test:invalid_quoting"
+    if not argv or any(a in ("-c", "-e", "--eval", "--command") or ".." in Path(a).parts for a in argv):
+        return None, "test:disallowed_test_flag"
+    exe = argv[0]
+    if exe in ("python3", "pytest"):
+        tfiles = [a for a in argv[1:] if not a.startswith("-") and a != "unittest"]
+        ok = bool(tfiles) and all(re.fullmatch(r"tests/test_[A-Za-z0-9_]+\.py", a) and (wt / a).is_file() for a in tfiles)
+        return (argv, None) if ok else (None, "test:disallowed_python_target")
+    if exe == "make":
+        targets = [a for a in argv[1:] if not a.startswith("-")]
+        flags_ok = all(re.fullmatch(r"-(?:s|j\d+)", a) for a in argv[1:] if a.startswith("-"))
+        ok = flags_ok and bool(targets) and all(a in ("test", "check", "all") or re.fullmatch(r"build/test_[A-Za-z0-9_]+", a) for a in targets)
+        return (argv, None) if ok else (None, "test:disallowed_make_target")
+    if exe == "ctest":
+        ok = all(a in ("--output-on-failure", "-V", "-R") or re.fullmatch(r"[A-Za-z0-9_.-]+", a) for a in argv[1:])
+        return (argv, None) if ok else (None, "test:disallowed_ctest_arg")
+    if re.fullmatch(r"(?:\./)?build/test_[A-Za-z0-9_]+", exe):
+        return (argv, None) if len(argv) == 1 else (None, "test:disallowed_binary_args")
+    return None, "test:disallowed_test_executable"
 def _run_repo_ratchets(wt, touched, test_cmd):
     gates, issues, tok = {}, [], {}
     src_exts = (".c", ".h", ".cu", ".cuh", ".skl2", ".py", ".sh")
@@ -535,8 +504,13 @@ def _run_repo_ratchets(wt, touched, test_cmd):
         ("c_safety", cs_cmd, src_touched and cs_has),
         ("naming", nc_cmd, src_touched and nc_has),
         ("clone_dry", cd_cmd, src_touched and cd_has),
-        ("test", test_cmd, bool(test_cmd.strip())),
     ]
+    test_argv, test_err = _parse_allowlisted_test_cmd(wt, test_cmd)
+    if test_err:
+        gates["test"] = "fail"
+        issues.append(test_err)
+    else:
+        specs.append(("test", test_argv, test_argv is not None))
     active = [(n, c) for n, c, en in specs if en]
     for n, _, en in specs:
         if not en: gates[n] = "skip"
@@ -836,13 +810,18 @@ def handle_mcp_request(msg):
         return {"jsonrpc": "2.0", "id": req_id, "result": {method.split("/")[0]: []}}
     if method == "tools/call": return _call_tool_rpc(req_id, params)
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
-def create_http_server(host, port, start_mirror_timer=True):
+def create_http_server(host, port, start_mirror_timer=True, bearer_token=None):
+    tok = (bearer_token if bearer_token is not None else (os.environ.get("NEON_GIT_MEDIATOR_TOKEN") or os.environ.get("SPARKPIPE_MCP_BEARER_TOKEN") or "")).strip()
+    if not tok: raise ValueError("non-empty bearer_token required for HTTP MCP server")
+    exp = f"Bearer {tok}".encode("utf-8")
     if start_mirror_timer: start_mirror_autosync_timer()
     class ThreadedHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
         daemon_threads = True
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             return
+        def _auth_ok(self):
+            return hmac.compare_digest((self.headers.get("Authorization") or "").strip().encode("utf-8"), exp)
         def _write_json(self, code, payload):
             raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
             self.send_response(code)
@@ -855,10 +834,14 @@ def create_http_server(host, port, start_mirror_timer=True):
                 names = [t["name"] for t in GIT_MEDIATOR_TOOLS]
                 self._write_json(200, {"ok": True, "server": SERVER_NAME, "version": SERVER_VERSION, "tools": names})
             elif self.path.startswith(("/mcp_tool_telemetry_stats", "/telemetry")):
+                if not self._auth_ok(): return self._write_json(401, {"error": "unauthorized"})
                 self._write_json(200, get_telemetry_snapshot())
             else:
                 self._write_json(404, {"error": "not_found"})
         def do_POST(self):
+            if not self._auth_ok():
+                self.close_connection = True
+                return self._write_json(401, {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": "Unauthorized"}})
             clen_hdr = self.headers.get("Content-Length")
             try:
                 clen = int(clen_hdr) if clen_hdr is not None else 0
@@ -935,12 +918,13 @@ def main(argv):
     p.add_argument("--http", action="store_true")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=18972)
+    p.add_argument("--bearer-token", default=None)
     p.add_argument("--call", choices=sorted(GIT_MEDIATOR_HANDLERS))
     p.add_argument("--args", default="{}")
     ns = p.parse_args(list(argv[1:]))
     if ns.mcp: return serve_mcp_stdio()
     if ns.http:
-        srv = create_http_server(ns.host, ns.port)
+        srv = create_http_server(ns.host, ns.port, bearer_token=ns.bearer_token)
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

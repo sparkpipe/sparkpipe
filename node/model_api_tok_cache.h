@@ -107,21 +107,18 @@ static void api_set_chat_cache_pt(
 		pfx_n, enc->token_count + pfx_n - 1u, opt);
 }
 
-static void api_insert_cache_point(ApiOptions *options, uint32_t point)
+static void api_push_periodic_pt(ApiOptions *opt, uint32_t pt)
 {
-	uint32_t index, shift;
-	if (!point || options->cache_point_count >= SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS)
+	uint32_t n = opt->cache_point_count, i = n;
+	while (i > 0u && opt->cache_points[i - 1u] > pt)
+		i--;
+	if (i > 0u && opt->cache_points[i - 1u] == pt)
 		return;
-	for (index = 0u; index < options->cache_point_count; index++) {
-		if (options->cache_points[index] == point)
-			return;
-		if (options->cache_points[index] > point)
-			break;
-	}
-	for (shift = options->cache_point_count; shift > index; shift--)
-		options->cache_points[shift] = options->cache_points[shift - 1u];
-	options->cache_points[index] = point;
-	options->cache_point_count++;
+	if (i < n)
+		memmove(opt->cache_points + i + 1u, opt->cache_points + i,
+			(size_t)(n - i) * sizeof(uint32_t));
+	opt->cache_points[i] = pt;
+	opt->cache_point_count = n + 1u;
 }
 
 static int32_t api_can_add_periodic_pts(
@@ -152,7 +149,7 @@ static void api_maybe_add_periodic_pts(uint32_t prompt_len, ApiOptions *options)
 		point -= interval;
 	while (point > 0u && options->cache_point_count < SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS) {
 		if (point % ad->cache_checkpoint_token_count )
-			api_insert_cache_point(options, point);
+			api_push_periodic_pt(options, point);
 		if (point <= interval)
 			break;
 		point -= interval;

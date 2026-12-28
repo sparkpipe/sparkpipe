@@ -107,8 +107,21 @@ def splice(context, after, stops):
     head = list(context)
     while head and head[-1] in stops:
         head.pop()
-    overlap = next((size for size in range(min(len(head), len(after)), 0, -1) if head[-size:] == after[:size]), 0)
-    return head, list(after[overlap:])
+    m = min(len(head), len(after))
+    if not m:
+        return head, list(after)
+    pi, k, ov = [0] * m, 0, 0
+    for i in range(1, m):
+        while k and after[k] != after[i]:
+            k = pi[k - 1]
+        k += after[k] == after[i]
+        pi[i] = k
+    for idx in range(len(head) - m, len(head)):
+        tok = head[idx]
+        while ov and after[ov] != tok:
+            ov = pi[ov - 1]
+        ov += after[ov] == tok
+    return head, list(after[ov:])
 
 
 def bucket_of(tokens):
@@ -194,8 +207,8 @@ class ScopeStore:
     def find(self, model_id, member, handles, view, context, now):
         for handle in handles:
             row = self.db.execute("SELECT turns.id, turns.tokens FROM handles JOIN turns ON turns.id = handles.turn "
-                                  "WHERE handles.handle = ? AND turns.model = ? AND turns.member = ? AND turns.view = ?",
-                                  (handle, model_id, member, view)).fetchone()
+                                  "WHERE handles.handle = ? AND turns.model = ? AND turns.member = ? AND turns.context = ? AND turns.view = ?",
+                                  (handle, model_id, member, context, view)).fetchone()
             if row is not None:
                 self.touch("turns", "id", row[0], now)
                 return row[1]

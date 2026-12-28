@@ -53,6 +53,11 @@ typedef struct ApiToolSseState {
 #define api_dyn_push_bytes spark_dyn_text_push_bytes
 #define api_dyn_push_cstr spark_dyn_text_push_cstr
 
+static int32_t api_jobj(const SparkJsonDocument *d, int32_t t)
+{
+	return t >= 0 && SparkJsonTokenIsType(d, t, SPARK_JSON_TOKEN_OBJECT);
+}
+
 static int32_t api_dyn_push_escaped(ApiDynBuf *b, const char *s, size_t n)
 {
 	size_t worst = n * 6u + 8u, elen = 0u;
@@ -63,17 +68,6 @@ static int32_t api_dyn_push_escaped(ApiDynBuf *b, const char *s, size_t n)
 	b->length += elen;
 	b->bytes[b->length] = '\0';
 	return 1;
-}
-
-static char *api_slice_dup_alloc(const char *s, size_t n)
-{
-	char *out = malloc(n + 1u);
-	if (!out)
-		return 0;
-	if (n )
-		memcpy(out, s, n);
-	out[n] = '\0';
-	return out;
 }
 
 static int32_t api_lbuf_push_bytes_alloc(ApiLocalBuf *b, const char *s, size_t n)
@@ -102,7 +96,7 @@ static int32_t api_lbuf_push_esc_alloc(ApiLocalBuf *b, const char *s, size_t n)
 	return 1;
 }
 
-static char *api_pt_dup_arena(ApiParsedTools *pt, uint32_t idx, const char *s, size_t n)
+static char *api_pt_dup_arena_alloc(ApiParsedTools *pt, uint32_t idx, const char *s, size_t n)
 {
 	char *dst;
 	if (n + 1u <= sizeof(pt->arena) - pt->arena_used) {
@@ -113,9 +107,13 @@ static char *api_pt_dup_arena(ApiParsedTools *pt, uint32_t idx, const char *s, s
 		dst[n] = '\0';
 		return dst;
 	}
-	dst = api_slice_dup_alloc(s, n);
-	if (dst )
+	dst = malloc(n + 1u);
+	if (dst) {
+		if (n)
+			memcpy(dst, s, n);
+		dst[n] = '\0';
 		pt->heap_mask |= (1u << idx);
+	}
 	return dst;
 }
 
@@ -173,7 +171,7 @@ static void api_extract_func_props_alloc(
 		int32_t val_tok = key_tok + 1;
 		if (val_tok >= (int32_t)doc->token_count)
 			break;
-		if (SparkJsonTokenIsType(doc, val_tok, SPARK_JSON_TOKEN_OBJECT)) {
+		if (api_jobj(doc, val_tok)) {
 			ApiToolParamSpec *ps = &fn->params[fn->param_count];
 			if (api_copy_ident_trunc_alloc(doc, key_tok, ps->name, sizeof(ps->name))) {
 				ps->type_mask = api_prop_type_mask(doc, val_tok);
@@ -189,19 +187,19 @@ static void api_extract_one_tool_alloc(
 {
 	int32_t fn_obj, nm, params, props;
 	ApiToolFuncSpec *dst;
-	if (schema->func_count >= API_MAX_TOOLS || !SparkJsonTokenIsType(doc, item, SPARK_JSON_TOKEN_OBJECT))
+	if (schema->func_count >= API_MAX_TOOLS || !api_jobj(doc, item))
 		return;
 	fn_obj = SparkJsonFindObjectMember(doc, item, "function");
-	if (fn_obj < 0 || !SparkJsonTokenIsType(doc, fn_obj, SPARK_JSON_TOKEN_OBJECT))
+	if (!api_jobj(doc, fn_obj))
 		fn_obj = item;
 	nm = SparkJsonFindObjectMember(doc, fn_obj, "name");
 	dst = &schema->funcs[schema->func_count];
 	if (!api_copy_ident_trunc_alloc(doc, nm, dst->name, sizeof(dst->name)))
 		return;
 	params = SparkJsonFindObjectMember(doc, fn_obj, "parameters");
-	props = (params >= 0 && SparkJsonTokenIsType(doc, params, SPARK_JSON_TOKEN_OBJECT))
+	props = api_jobj(doc, params)
 		? SparkJsonFindObjectMember(doc, params, "properties") : -1;
-	if (props >= 0 && SparkJsonTokenIsType(doc, props, SPARK_JSON_TOKEN_OBJECT))
+	if (api_jobj(doc, props))
 		api_extract_func_props_alloc(doc, props, dst);
 	schema->func_count++;
 }
@@ -215,7 +213,7 @@ static uint32_t api_doc_has_hist_calls(const SparkJsonDocument *doc, int32_t roo
 	count = SparkJsonGetArrayElementCount(doc, msgs);
 	for (i = 0u; i < count; i++) {
 		int32_t m = SparkJsonGetArrayElement(doc, msgs, i);
-		if (m >= 0 && SparkJsonTokenIsType(doc, m, SPARK_JSON_TOKEN_OBJECT) &&
+		if (api_jobj(doc, m) &&
 			SparkJsonFindObjectMember(doc, m, "tool_calls") >= 0)
 			return 1u;
 	}
@@ -289,17 +287,12 @@ static void api_trim_slice(ApiSlice *sl)
 
 static void api_strip_param_newlines(ApiSlice *sl)
 {
-	if (sl->len >= 2u && sl->ptr[0] == '\r' && sl->ptr[1] == '\n') {
-		sl->ptr += 2;
-		sl->len -= 2u;
-	} else if (sl->len >= 1u && sl->ptr[0] == '\n') {
-		sl->ptr++;
-		sl->len--;
-	}
-	if (sl->len >= 2u && sl->ptr[sl->len - 2u] == '\r' && sl->ptr[sl->len - 1u] == '\n')
-		sl->len -= 2u;
-	else if (sl->len >= 1u && sl->ptr[sl->len - 1u] == '\n')
-		sl->len--;
+	if (sl->len >= 2u && sl->ptr[0] == '\r' && sl->ptr[1] == '\n')
+		*sl = (ApiSlice){sl->ptr + 2, sl->len - 2u};
+	else if (sl->len && sl->ptr[0] == '\n')
+		*sl = (ApiSlice){sl->ptr + 1, sl->len - 1u};
+	if (sl->len && sl->ptr[sl->len - 1u] == '\n')
+		sl->len -= (sl->len >= 2u && sl->ptr[sl->len - 2u] == '\r') ? 2u : 1u;
 }
 
 static size_t api_scan_digits(const char *s, size_t i, size_t n)
@@ -420,11 +413,8 @@ static const char *api_mem_find(const char *hay, size_t hay_len, const char *nee
 
 static int32_t api_matching_quote_pair(ApiSlice sl)
 {
-	if (sl.len < 2u)
-		return 0;
-	if (sl.ptr[0] == '"' && sl.ptr[sl.len - 1u] == '"')
-		return 1;
-	return (sl.ptr[0] == '\'' && sl.ptr[sl.len - 1u] == '\'');
+	return sl.len >= 2u && (sl.ptr[0] == '"' || sl.ptr[0] == '\'') &&
+		sl.ptr[sl.len - 1u] == sl.ptr[0];
 }
 
 static int32_t api_normalize_func_name(
@@ -474,7 +464,7 @@ static int32_t api_record_call_arena(
 	char *acopy;
 	if (!name || name[0] == '\0' || !args || idx >= API_MAX_PARSED_CALLS)
 		return 0;
-	acopy = api_pt_dup_arena(pt, idx, args, alen);
+	acopy = api_pt_dup_arena_alloc(pt, idx, args, alen);
 	if (!acopy)
 		return 0;
 	snprintf(pt->calls[idx].name, sizeof(pt->calls[idx].name), "%s", name);
@@ -529,7 +519,7 @@ static int32_t api_record_json_args_arena(
 		api_ptr_free(hstr);
 		return ok;
 	}
-	if (args >= 0 && SparkJsonTokenIsType(doc, args, SPARK_JSON_TOKEN_OBJECT)) {
+	if (api_jobj(doc, args)) {
 		const SparkJsonToken *tk = &doc->tokens[args];
 		return api_record_call_arena(pt, fname, doc->text + tk->start, (size_t)(tk->end - tk->start));
 	}
@@ -557,7 +547,7 @@ static int32_t api_parse_json_call_alloc(
 	}
 	root = SparkJsonGetRootToken(&doc);
 	fn_obj = root >= 0 ? SparkJsonFindObjectMember(&doc, root, "function") : -1;
-	if (fn_obj < 0 || !SparkJsonTokenIsType(&doc, fn_obj, SPARK_JSON_TOKEN_OBJECT))
+	if (!api_jobj(&doc, fn_obj))
 		fn_obj = root;
 	nm = fn_obj >= 0 ? SparkJsonFindObjectMember(&doc, fn_obj, "name") : -1;
 	if (nm >= 0 && SparkJsonDecodeToBuffer(&doc, nm, raw_name, sizeof(raw_name), &nlen) == SPARK_STATUS_OK &&
@@ -726,10 +716,7 @@ static void api_parsed_tools_free(ApiParsedTools *pt)
 		if ((pt->heap_mask & (1u << i)) != 0u)
 			free(pt->calls[i].args_json);
 	}
-	pt->call_count = 0u;
-	pt->prefix_bytes = 0u;
-	pt->arena_used = 0u;
-	pt->heap_mask = 0u;
+	memset(pt, 0, offsetof(ApiParsedTools, calls));
 }
 
 static uint32_t api_trimmed_prefix_len(const char *text, size_t first_off)
@@ -771,10 +758,7 @@ static int32_t api_tool_parse_alloc(
 {
 	size_t first_off = text_bytes;
 	const char *fs;
-	pt->call_count = 0u;
-	pt->prefix_bytes = 0u;
-	pt->arena_used = 0u;
-	pt->heap_mask = 0u;
+	memset(pt, 0, offsetof(ApiParsedTools, calls));
 	if (!text || !text_bytes)
 		return 0;
 	api_scan_tagged_calls_alloc(schema, (ApiSlice){text, text_bytes}, pt, &first_off);

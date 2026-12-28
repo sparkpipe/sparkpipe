@@ -151,21 +151,6 @@ static void api_quickack(int32_t fd)
 #endif
 }
 
-static int32_t api_http_buf_alloc(ApiHttpReq *req)
-{
-	req->method[0] = '\0';
-	req->path[0] = '\0';
-	req->buf = req->inline_buf;
-	req->buf_cap = sizeof(req->inline_buf);
-	req->total = 0u;
-	req->header_end = 0u;
-	req->body = 0;
-	req->body_len = 0u;
-	req->jumbo_slot = -1;
-	req->inline_buf[0] = '\0';
-	return 1;
-}
-
 static void api_http_buf_free(ApiHttpReq *req)
 {
 	if (req->jumbo_slot >= 0)
@@ -308,8 +293,11 @@ static int32_t api_http_recv_body(int32_t fd, ApiHttpReq *req)
 
 static int32_t api_read_http_req(int32_t fd, ApiHttpReq *req)
 {
-	if (!api_http_buf_alloc(req))
-		return 0;
+	memset(req, 0, offsetof(ApiHttpReq, inline_buf));
+	req->buf = req->inline_buf;
+	req->buf_cap = sizeof(req->inline_buf);
+	req->jumbo_slot = -1;
+	req->inline_buf[0] = '\0';
 	if (!api_http_recv_headers(fd, req) ||
 		!api_http_parse_start_line(req) ||
 		!api_http_parse_length(req) ||
@@ -325,10 +313,7 @@ static uint32_t *api_token_buf_alloc(uint32_t count)
 	return malloc((size_t)count * sizeof(uint32_t));
 }
 
-static void api_token_buf_free(uint32_t *tokens)
-{
-	free(tokens);
-}
+#define api_token_buf_free free
 
 static uint32_t parse_token_array(
 	SparkJsonDocument *doc, int32_t root, const char *name, uint32_t **out)
@@ -591,15 +576,11 @@ static void api_await(int32_t fd, ApiRequest *req, uint32_t sent, uint32_t mode)
 
 static uint32_t api_utf8_lead_len(uint8_t lead)
 {
-	if (lead < 0x80u)
-		return 1u;
-	if ((lead & 0xe0u) == 0xc0u)
-		return 2u;
-	if ((lead & 0xf0u) == 0xe0u)
-		return 3u;
 	if ((lead & 0xf8u) == 0xf0u)
 		return 4u;
-	return 1u;
+	if ((lead & 0xf0u) == 0xe0u)
+		return 3u;
+	return (lead & 0xe0u) == 0xc0u ? 2u : 1u;
 }
 
 static uint32_t api_utf8_complete(const char *text, uint32_t length)
@@ -630,16 +611,13 @@ typedef struct ApiJsonBuf {
 static int32_t api_append_one_logprob(
 	ApiJsonBuf *jb, const SparkSamplingLogprob *e, uint32_t tok, uint32_t idx, uint32_t width)
 {
-	const char *sep = (!idx && tok ) ? "," : "";
-	const char *open = !idx ? "[" : ",";
-	const char *close = (idx + 1u == width) ? "]" : "";
+	char val[24] = "null";
 	int32_t w;
 	if (isfinite(e->logprob))
-		w = snprintf(jb->out + jb->len, jb->cap - jb->len,
-			"%s%s[%u,%.9g]%s", sep, open, e->token, (double)e->logprob, close);
-	else
-		w = snprintf(jb->out + jb->len, jb->cap - jb->len,
-			"%s%s[%u,null]%s", sep, open, e->token, close);
+		snprintf(val, sizeof(val), "%.9g", (double)e->logprob);
+	w = snprintf(jb->out + jb->len, jb->cap - jb->len, "%s%s[%u,%s]%s",
+		(!idx && tok) ? "," : "", !idx ? "[" : ",", e->token, val,
+		(idx + 1u == width) ? "]" : "");
 	if (w < 0 || (size_t)w >= jb->cap - jb->len)
 		return 0;
 	jb->len += (size_t)w;
