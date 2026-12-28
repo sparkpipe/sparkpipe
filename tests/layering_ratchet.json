@@ -20,7 +20,6 @@
     "modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_model.c",
     "modules/muse_spark_dflash2_draft_stage/source/spark_muse_spark_dflash2_module.c",
     "modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_model.c",
-    "modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c",
     "modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_model.c",
     "modules/qwen4_35b_dflash2_draft_stage/source/spark_qwen4_35b_dflash2_module.c",
     "modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_model.c",

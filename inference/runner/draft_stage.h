@@ -318,4 +318,374 @@ static inline SparkStatus SparkDraftPagedBegin(const SparkDraftPagedBeginCtx *a)
         return DsparkStandardCachePaged(o, id, l, f, c, k, v); \
     }
 
+
+static inline SparkDrafterGraphSlot *SparkDraftGraphFind(SparkDrafterGraphCache *cache, uint64_t key)
+{
+    for (uint32_t i = 0u; i < SPARK_DRAFTER_GRAPH_SLOTS; ++i) {
+        SparkDrafterGraphSlot *sl = &cache->slots[i];
+        if ((sl->valid != 0u || sl->warmed != 0u) && sl->key == key) {
+            return sl;
+        }
+    }
+    return 0;
+}
+
+static inline SparkDrafterGraphSlot *SparkDraftGraphClaim(SparkDrafterGraphCache *cache, uint64_t key)
+{
+    SparkDrafterGraphSlot *slot = 0;
+    for (uint32_t i = 0u; i < SPARK_DRAFTER_GRAPH_SLOTS; ++i) {
+        if (cache->slots[i].valid == 0u && cache->slots[i].warmed == 0u) {
+            slot = &cache->slots[i];
+            break;
+        }
+    }
+    if (slot == 0) {
+        slot = &cache->slots[0];
+        for (uint32_t i = 1u; i < SPARK_DRAFTER_GRAPH_SLOTS; ++i) {
+            if (cache->slots[i].last_used < slot->last_used) {
+                slot = &cache->slots[i];
+            }
+        }
+        if (slot->valid != 0u && slot->exec != 0) {
+            (void)SparkGpuGraphExecDestroy(slot->exec);
+        }
+        memset(slot, 0, sizeof(*slot));
+    }
+    slot->key = key;
+    slot->warmed = 1u;
+    slot->last_used = ++cache->clock;
+    return slot;
+}
+
+static inline SparkStatus SparkDraftGraphCapture(
+    SparkDrafterGraphCache *cache,
+    SparkDrafterGraphSlot *slot,
+    SparkGpuStream stream,
+    SparkDrafterReplayFn replay,
+    void *ctx)
+{
+    SparkGpuGraph graph = 0;
+    SparkGpuGraphExec exec = 0;
+    slot->last_used = ++cache->clock;
+    if (SparkGpuStreamBeginCapture(stream, SPARK_GPU_CAPTURE_MODE_THREAD_LOCAL) != SPARK_GPU_SUCCESS) {
+        cache->disabled = 1u;
+        return replay(ctx);
+    }
+    SparkStatus st = replay(ctx);
+    SparkGpuError end_err = SparkGpuStreamEndCapture(stream, &graph);
+    if (st != SPARK_STATUS_OK || end_err != SPARK_GPU_SUCCESS || graph == 0) {
+        if (graph != 0) {
+            (void)SparkGpuGraphDestroy(graph);
+        }
+        cache->disabled = 1u;
+        if (st != SPARK_STATUS_OK) {
+            return st;
+        }
+        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    }
+    SparkGpuError inst_err = SparkGpuGraphInstantiate(&exec, graph, 0ull);
+    (void)SparkGpuGraphDestroy(graph);
+    if (inst_err != SPARK_GPU_SUCCESS || exec == 0) {
+        cache->disabled = 1u;
+        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    }
+    if (SparkGpuGraphUpload(exec, stream) != SPARK_GPU_SUCCESS ||
+        SparkGpuGraphLaunch(exec, stream) != SPARK_GPU_SUCCESS) {
+        (void)SparkGpuGraphExecDestroy(exec);
+        cache->disabled = 1u;
+        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    }
+    slot->exec = exec;
+    slot->valid = 1u;
+    return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus SparkDraftStageGraphRun(
+    SparkDrafterGraphCache *cache,
+    SparkGpuStream stream,
+    uint64_t key,
+    SparkDrafterReplayFn replay,
+    void *ctx)
+{
+    if (replay == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (cache == 0 || cache->disabled != 0u) {
+        return replay(ctx);
+    }
+    SparkDrafterGraphSlot *slot = SparkDraftGraphFind(cache, key);
+    if (slot != 0 && slot->valid != 0u) {
+        slot->last_used = ++cache->clock;
+        return SparkGpuGraphLaunch(slot->exec, stream) == SPARK_GPU_SUCCESS
+            ? SPARK_STATUS_OK
+            : SPARK_STATUS_INTERNAL_ERROR;
+    }
+    if (slot == 0) {
+        slot = SparkDraftGraphClaim(cache, key);
+        SparkStatus st = replay(ctx);
+        if (st != SPARK_STATUS_OK) {
+            memset(slot, 0, sizeof(*slot));
+        }
+        return st;
+    }
+    return SparkDraftGraphCapture(cache, slot, stream, replay, ctx);
+}
+
+#undef SparkDrafterGraphRun
+#define SparkDrafterGraphRun SparkDraftStageGraphRun
+
+static inline SparkStatus SparkDraftCheckTapVocab(
+    const void *state,
+    const SparkTapStreamReaderFrame *fr,
+    uint32_t vocab)
+{
+    if (state == 0 || fr == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (fr->tokens != 0) {
+        for (uint32_t r = 0u; r < fr->header.row_count; ++r) {
+            if (fr->tokens[r] >= vocab) {
+                SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+            }
+        }
+    }
+    return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus SparkDraftCheckProposeBounds(
+    const void *state,
+    const SparkDraftServerRequest *req,
+    const SparkDraftBridgeNode *nodes,
+    const uint32_t *count,
+    uint64_t vocab_and_block)
+{
+    const uint32_t vocab = (uint32_t)(vocab_and_block >> 32u);
+    const uint32_t block = (uint32_t)(vocab_and_block & 0xffffffffu);
+    if (state == 0 || req == 0 || nodes == 0 || count == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (req->anchor_token_id >= vocab || req->position > UINT32_MAX - block) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus SparkDraftCheckPickedVocab(
+    const uint32_t *tokens,
+    const uint32_t *alt_tokens,
+    uint32_t count,
+    uint32_t vocab)
+{
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (tokens[i] >= vocab || (alt_tokens != 0 && alt_tokens[i] >= vocab)) {
+            SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+        }
+    }
+    return SPARK_STATUS_OK;
+}
+
+typedef struct SparkDraftRingHead {
+    const uint16_t *ring;
+    float inverse_temperature;
+    uint32_t anchor;
+    uint32_t start;
+    uint32_t block_at;
+    uint32_t masked;
+} SparkDraftRingHead;
+
+#define SPARK_DRAFT_RING_BLOCK_TYPE(Name_, Block_, Win_) \
+    typedef struct Name_ { \
+        SparkDraftRingHead h; \
+        uint32_t positions[(Block_)]; \
+        uint8_t valid[(Win_)]; \
+    } Name_
+
+typedef struct SparkDraftRingOut {
+    SparkDraftRingHead *hd;
+    uint32_t *positions;
+    uint8_t *valid;
+    uint64_t checked_and_dims;
+} SparkDraftRingOut;
+
+static inline void SparkDraftFillRingHead(
+    const SparkDraftRingOut *out,
+    DsparkRingSequence *seq,
+    const SparkDraftServerRequest *req)
+{
+    const uint32_t block = (uint32_t)(out->checked_and_dims & 0xffffu);
+    const uint32_t win = (uint32_t)((out->checked_and_dims >> 16u) & 0xffffu);
+    const uint64_t checked = out->checked_and_dims >> 32u;
+    memset(out->hd, 0, sizeof(*out->hd));
+    memset(out->valid, 0, win);
+    out->hd->ring = seq->cache;
+    out->hd->anchor = req->anchor_token_id;
+    out->hd->inverse_temperature = req->sampling.inverse_temperature;
+    for (uint32_t i = 0u; i < block; ++i) {
+        out->positions[i] = (uint32_t)(req->position + i);
+    }
+    DsparkRingSpan(
+        win, block, win, true, seq, checked, req->position,
+        &out->hd->start, &out->hd->block_at, &out->hd->masked, out->valid, win);
+}
+
+static inline SparkStatus SparkDraftCopyRingLayers(
+    DsparkRingSequence *dst,
+    const DsparkRingSequence *src,
+    SparkGpuStream stream,
+    uint64_t slot_and_count,
+    const uint64_t dims[2])
+{
+    const uint32_t slot = (uint32_t)(slot_and_count >> 32u);
+    const uint32_t count = (uint32_t)(slot_and_count & 0xffffffffu);
+    const uint32_t layers = (uint32_t)(dims[0] >> 32u);
+    const uint32_t slot_el = (uint32_t)(dims[0] & 0xffffffffu);
+    const uint64_t layer_ring = dims[1];
+    const size_t bytes = (size_t)count * slot_el * sizeof(uint16_t);
+    for (uint32_t l = 0u; l < layers; ++l) {
+        const uint64_t off = (uint64_t)l * layer_ring + (uint64_t)slot * slot_el;
+        if (SparkGpuMemcpyAsync(
+                dst->cache + off, src->cache + off, bytes,
+                SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS) {
+            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        }
+    }
+    return SPARK_STATUS_OK;
+}
+
+typedef struct SparkDraftTapDesc {
+    SparkStatus (*ingest_fn)(DsparkRingSequence *, uint32_t, void *);
+    size_t ring_off;
+    size_t stream_off;
+    size_t host_taps_off;
+    size_t host_pos_off;
+    size_t dev_taps_off;
+    size_t dev_pos_off;
+    size_t frames_off;
+    size_t rows_off;
+    uint32_t vocab;
+    uint32_t taps;
+    uint32_t hidden;
+    uint32_t max_rows;
+} SparkDraftTapDesc;
+
+static inline SparkStatus SparkDraftIngestTapRing(
+    const SparkDraftTapDesc *desc,
+    void *state,
+    const SparkTapStreamReaderFrame *fr)
+{
+    if (desc == 0 || state == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    SparkStatus chk = SparkDraftCheckTapVocab(state, fr, desc->vocab);
+    if (chk != SPARK_STATUS_OK) {
+        return chk;
+    }
+    uint8_t *base = (uint8_t *)state;
+    DsparkRingPool *ring = (DsparkRingPool *)(void *)(base + desc->ring_off);
+    SparkGpuStream sm = *(SparkGpuStream *)(void *)(base + desc->stream_off);
+    uint16_t *ht = *(uint16_t **)(void *)(base + desc->host_taps_off);
+    uint32_t *hp = *(uint32_t **)(void *)(base + desc->host_pos_off);
+    uint16_t *dt = *(uint16_t **)(void *)(base + desc->dev_taps_off);
+    uint32_t *dp = *(uint32_t **)(void *)(base + desc->dev_pos_off);
+    uint64_t *fm = (uint64_t *)(void *)(base + desc->frames_off);
+    uint64_t *rw = (uint64_t *)(void *)(base + desc->rows_off);
+    return DsparkRingIngestFrame(
+        ring, desc->taps, desc->hidden, desc->max_rows, fr,
+        ht, hp, dt, dp, sm, fm, rw, desc->ingest_fn, state);
+}
+
+typedef void (*SparkDraftPrepRingFn)(
+    void *host_draft,
+    DsparkRingSequence *seq,
+    const SparkDraftServerRequest *req,
+    uint64_t checked);
+
+typedef struct SparkDraftMarkovDesc {
+    SparkStatus (*copy_slots)(DsparkRingSequence *, const DsparkRingSequence *, uint32_t, uint32_t, void *);
+    SparkDraftPrepRingFn prep_draft;
+    SparkDrafterReplayFn replay;
+    size_t ring_off;
+    size_t graphs_off;
+    size_t stream_off;
+    size_t host_draft_off;
+    size_t host_picks_off;
+    size_t alt_tok_off;
+    size_t scores_off;
+    size_t alt_scores_off;
+    uint64_t graph_key;
+    uint32_t vocab;
+    uint32_t window;
+    uint32_t block;
+} SparkDraftMarkovDesc;
+
+typedef struct SparkDraftNodeBuf {
+    SparkDraftBridgeNode *nodes;
+    uint32_t *count;
+    uint64_t cap;
+} SparkDraftNodeBuf;
+
+static inline SparkStatus SparkDraftRunMarkovTail(
+    const SparkDraftMarkovDesc *desc,
+    uint8_t *base,
+    const SparkDraftServerRequest *req,
+    const SparkDraftProposePlan *plan,
+    const SparkDraftNodeBuf *out)
+{
+    SparkDrafterGraphCache *graphs = (SparkDrafterGraphCache *)(void *)(base + desc->graphs_off);
+    SparkGpuStream sm = *(SparkGpuStream *)(void *)(base + desc->stream_off);
+    SparkStatus s = DsparkSettle(
+        sm, SparkDrafterGraphRun(graphs, sm, desc->graph_key, desc->replay, base));
+    if (s != SPARK_STATUS_OK) {
+        return s;
+    }
+    const uint8_t *pk = *(const uint8_t *const *)(const void *)(base + desc->host_picks_off);
+    if (pk == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    const uint32_t *toks = (const uint32_t *)(const void *)pk;
+    const uint32_t *alt_t = (const uint32_t *)(const void *)(pk + desc->alt_tok_off);
+    const float *scs = (const float *)(const void *)(pk + desc->scores_off);
+    const float *alt_s = (const float *)(const void *)(pk + desc->alt_scores_off);
+    s = SparkDraftCheckPickedVocab(toks, alt_t, plan->drafts, desc->vocab);
+    if (s != SPARK_STATUS_OK) {
+        return s;
+    }
+    *out->count = DsparkPackMarkovTree(
+        req->anchor_token_id, plan->source, toks, scs,
+        alt_t, alt_s, 0, 0, 0, 0, 0u, 0u,
+        plan->tree, plan->drafts, plan->requested, plan->limit, out->nodes);
+    return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
+}
+
+static inline SparkStatus SparkDraftProposeMarkov(
+    const SparkDraftMarkovDesc *desc,
+    void *state,
+    const SparkDraftServerRequest *req,
+    const SparkDraftNodeBuf *out)
+{
+    DsparkRingSequence *seq = 0;
+    SparkDraftProposePlan plan;
+    if (desc == 0 || out == 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    SparkStatus s = SparkDraftCheckProposeBounds(
+        state, req, out->nodes, out->count, ((uint64_t)desc->vocab << 32u) | desc->block);
+    if (s != SPARK_STATUS_OK) {
+        return s;
+    }
+    uint8_t *base = (uint8_t *)state;
+    DsparkRingPool *ring = (DsparkRingPool *)(void *)(base + desc->ring_off);
+    SparkGpuStream sm = *(SparkGpuStream *)(void *)(base + desc->stream_off);
+    const uint64_t first = req->position > desc->window ? req->position - desc->window : 0u;
+    s = SparkDraftStageProposeRingBegin(
+        ring, req, first, desc->block, (uint32_t)out->cap, sm,
+        desc->copy_slots, state, &seq, &plan, out->count);
+    if (s != SPARK_STATUS_OK) {
+        return s;
+    }
+    void *hd = *(void **)(void *)(base + desc->host_draft_off);
+    desc->prep_draft(hd, seq, req, plan.checked);
+    return SparkDraftRunMarkovTail(desc, base, req, &plan, out);
+}
+
 #endif

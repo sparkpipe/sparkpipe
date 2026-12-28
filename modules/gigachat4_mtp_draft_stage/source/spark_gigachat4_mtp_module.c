@@ -315,8 +315,10 @@ static SparkStatus gc4m_init(void *o, const SparkDrafterModuleLane *lane)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	const size_t hb = GigaCarveHost(st, 0), db = GigaCarveDev(st, 0);
 	if (!DsparkAllocHost((void **)&st->host_slab, hb) ||
-			SparkGpuMalloc((void **)&st->dev_slab, db) != SPARK_GPU_SUCCESS)
+			SparkGpuMalloc((void **)&st->dev_slab, db) != SPARK_GPU_SUCCESS ||
+			SparkGpuMemset(st->dev_slab, 0, db) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	memset(st->host_slab, 0, hb);
 	(void)GigaCarveHost(st, st->host_slab);
 	(void)GigaCarveDev(st, st->dev_slab);
 	st->multiprocessors = mps > 0 ? (uint32_t)mps : 48u;
@@ -342,16 +344,19 @@ static SparkStatus Gc4mCopySlots(DsparkRingSequence *dst, const DsparkRingSequen
 	Gc4mState *st = (Gc4mState *)ctx;
 	const uint32_t dst_idx = (uint32_t)(dst - st->ring.sequences);
 	const uint32_t src_idx = (uint32_t)(src - st->ring.sequences);
-	const int64_t sp = st->seq_last_pos[src_idx];
+	const int64_t sp = st->seq_last_pos[src_idx], dp = st->seq_last_pos[dst_idx];
+	const bool dst_ok = dp >= 0 && dst->positions[(uint64_t)dp % GC4M_WINDOW] == dp;
 	const uint64_t off = (uint64_t)slot * GC4M_SLOT;
 	const size_t bytes = (size_t)((uint64_t)n * GC4M_SLOT * sizeof(uint16_t));
+	if (!dst_ok)
+		st->seq_last_pos[dst_idx] = -1;
 	if (SparkGpuMemcpyAsync(dst->cache + off, src->cache + off, bytes,
 			SPARK_GPU_COPY_DEVICE_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if (sp >= 0 && src->positions[(uint64_t)sp % GC4M_WINDOW] == sp)
 	{
 		const uint32_t sl = (uint32_t)((uint64_t)sp % GC4M_WINDOW);
-		if (sl >= slot && sl < slot + n && sp > st->seq_last_pos[dst_idx])
+		if (sl >= slot && sl < slot + n && (!dst_ok || sp > dp))
 		{
 			const size_t h_bytes = (size_t)st->hidden * sizeof(uint16_t);
 			if (SparkGpuMemcpyAsync(st->seq_last_h + (uint64_t)dst_idx * st->hidden,
@@ -397,6 +402,7 @@ static DsparkRingSequence *GigaBindSeq(Gc4mState *st, const SparkTapStreamReader
 		(seq->control_generation != fr->header.control_generation || seq->request_id != fr->header.request_id);
 	if (stale)
 	{
+		st->seq_last_pos[(uint32_t)(seq - st->ring.sequences)] = -1;
 		seq->retired = 1u;
 		seq->last_used = ++st->ring.clock;
 		seq = 0;
@@ -406,10 +412,15 @@ static DsparkRingSequence *GigaBindSeq(Gc4mState *st, const SparkTapStreamReader
 	{
 		seq = DsparkRingClaim(&st->ring);
 		DsparkRingReset(GC4M_WINDOW, seq);
+		st->seq_last_pos[(uint32_t)(seq - st->ring.sequences)] = -1;
 		seq->live = 1u;
 		seq->id = fr->header.sequence_id;
 	}
-	else if (!first) DsparkRingReset(GC4M_WINDOW, seq);
+	else if (!first)
+	{
+		DsparkRingReset(GC4M_WINDOW, seq);
+		st->seq_last_pos[(uint32_t)(seq - st->ring.sequences)] = -1;
+	}
 	seq->control_generation = fr->header.control_generation;
 	seq->request_id = fr->header.request_id;
 	seq->last_used = ++st->ring.clock;
@@ -453,9 +464,12 @@ static void GigaCommitSeq(Gc4mState *st, DsparkRingSequence *seq,
 static SparkStatus GigaIngest(void *o, const SparkTapStreamReaderFrame *fr)
 {
 	Gc4mState *st = o;
+	if (!st) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t H = st->hidden, rows = fr ? fr->header.row_count : 0u;
 	SparkStatus s = DsparkCheckTapFrame(fr, 1u, H);
 	if (s != SPARK_STATUS_OK || !rows) return s;
+	s = SparkDraftCheckTapVocab(st, fr, GC4M_VOCAB);
+	if (s != SPARK_STATUS_OK) return s;
 	const uint64_t first = fr->header.first_position;
 	if (first > UINT32_MAX - rows) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t skip = rows > GC4M_WINDOW ? rows - GC4M_WINDOW : 0u;
@@ -472,6 +486,7 @@ static SparkStatus GigaIngest(void *o, const SparkTapStreamReaderFrame *fr)
 	for (uint32_t r = skip; r < rows; ++r) seq->positions[(first + r) % GC4M_WINDOW] = -1;
 	s = GigaStreamChunks(st, seq, fr, skip, seq_idx);
 	if (s == SPARK_STATUS_OK) GigaCommitSeq(st, seq, fr, skip);
+	else st->seq_last_pos[seq_idx] = -1;
 	st->frames++;
 	st->rows += rows;
 	return DsparkSettle(st->stream, s);
@@ -559,6 +574,37 @@ static SparkStatus GigaRunStep(Gc4mState *st, const GigaStepIn *in, Gc4mPicks *p
 	return SPARK_STATUS_OK;
 }
 
+static void GigaScrubSeqPos(Gc4mState *st)
+{
+	for (uint32_t i = 0u; i < st->ring.capacity; ++i)
+	{
+		const DsparkRingSequence *sq = &st->ring.sequences[i];
+		const int64_t p = st->seq_last_pos[i];
+		if (!sq->live || sq->retired || (p >= 0 && sq->positions[(uint64_t)p % GC4M_WINDOW] != p))
+			st->seq_last_pos[i] = -1;
+	}
+}
+
+static SparkStatus GigaVerifyAnchorHidden(
+	Gc4mState *st, const DsparkRingSequence *seq, uint32_t seq_idx, uint64_t position)
+{
+	if (position != 0u)
+	{
+		const int64_t need = (int64_t)(position - 1u);
+		if (st->seq_last_pos[seq_idx] != need || seq->positions[(uint64_t)need % GC4M_WINDOW] != need)
+			return DsparkSettle(st->stream, SPARK_DRAFTER_MODULE_PROPOSE_AWAIT_TAPS);
+		return SPARK_STATUS_OK;
+	}
+	if (st->seq_last_pos[seq_idx] != -1)
+	{
+		st->seq_last_pos[seq_idx] = -1;
+		if (SparkGpuMemsetAsync(st->seq_last_h + (uint64_t)seq_idx * st->hidden,
+				0, (size_t)st->hidden * sizeof(uint16_t), st->stream) != SPARK_GPU_SUCCESS)
+			return DsparkSettle(st->stream, SPARK_STATUS_IO_ERROR);
+	}
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus GigaPropose(void *o, const SparkDraftServerRequest *req,
 	SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
@@ -566,15 +612,18 @@ static SparkStatus GigaPropose(void *o, const SparkDraftServerRequest *req,
 	DsparkRingSequence *seq = 0;
 	SparkDraftProposePlan plan;
 	Gc4mPicks picks;
+	SparkStatus s = SparkDraftCheckProposeBounds(st, req, nodes, count, (uint64_t)GC4M_VOCAB << 32u);
+	if (s != SPARK_STATUS_OK) return s;
+	GigaScrubSeqPos(st);
 	const uint64_t first = req->position >= GC4M_WINDOW ? req->position - (GC4M_WINDOW - 1u) : 0u;
-	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, first,
+	s = SparkDraftStageProposeRingBegin(&st->ring, req, first,
 		GC4M_STEPS, cap, st->stream, Gc4mCopySlots, st, &seq, &plan, count);
 	if (s != SPARK_STATUS_OK) return s;
 	const uint32_t seq_idx = (uint32_t)(seq - st->ring.sequences);
 	const uint32_t steps = plan.drafts < GC4M_STEPS ? plan.drafts : GC4M_STEPS;
 	if (req->position > UINT32_MAX - steps) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if (req->position && st->seq_last_pos[seq_idx] < 0)
-		return DsparkSettle(st->stream, SPARK_DRAFTER_MODULE_PROPOSE_AWAIT_TAPS);
+	s = GigaVerifyAnchorHidden(st, seq, seq_idx, req->position);
+	if (s != SPARK_STATUS_OK) return s;
 	uint32_t tok = req->anchor_token_id;
 	const uint16_t *prev_h = st->seq_last_h + (uint64_t)seq_idx * st->hidden;
 	memset(&picks, 0, sizeof(picks));
@@ -583,6 +632,8 @@ static SparkStatus GigaPropose(void *o, const SparkDraftServerRequest *req,
 		const GigaStepIn in = { seq, prev_h, tok, (uint32_t)(req->position + k), (uint32_t)plan.checked };
 		seq->positions[(req->position + k) % GC4M_WINDOW] = -1;
 		s = GigaRunStep(st, &in, &picks, k);
+		if (s == SPARK_STATUS_OK)
+			s = SparkDraftCheckPickedVocab(&picks.tokens[k], &picks.alt_tokens[k], 1u, GC4M_VOCAB);
 		if (s != SPARK_STATUS_OK) return DsparkSettle(st->stream, s);
 		tok = picks.tokens[k];
 		prev_h = st->h_cur;

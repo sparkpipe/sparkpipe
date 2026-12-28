@@ -40,10 +40,6 @@
       "bare_int_types": 10,
       "hot_heap_allocs": 9
     },
-    "model-families/nemotron_h/source/nemotron_h_stage.h": {
-      "bare_int_types": 0,
-      "hot_heap_allocs": 2
-    },
     "model-families/qwen38/source/qwen38_hybrid_stage.h": {
       "bare_int_types": 0,
       "hot_heap_allocs": 6
