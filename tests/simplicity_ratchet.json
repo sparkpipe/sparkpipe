@@ -981,29 +981,11 @@
       "assign_in_cond": 14,
       "goto_count": 0
     },
-    "runtime/device/nvrm/launch_nvrm.h": {
-      "max_nesting": 2,
-      "max_cognitive": 3,
-      "max_params": 12,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/device/nvrm/nvrm_bundle.c": {
       "max_nesting": 3,
       "max_cognitive": 17,
       "max_params": 9,
       "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_copy.c": {
-      "max_nesting": 1,
-      "max_cognitive": 7,
-      "max_params": 7,
-      "max_bool_ops": 1,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1024,15 +1006,6 @@
       "max_bool_ops": 9,
       "max_ternary_depth": 1,
       "assign_in_cond": 12,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_rm.c": {
-      "max_nesting": 2,
-      "max_cognitive": 10,
-      "max_params": 8,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {

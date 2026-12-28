@@ -20,6 +20,13 @@
 #define RM_CONTROL_DEVICE "/dev/nvidiactl"
 #define RM_UVM_DEVICE "/dev/nvidia-uvm"
 
+typedef struct RmCheckedOp {
+	uint32_t escape;
+	void *packet;
+	uint32_t bytes;
+	uint32_t *rm_status_field;
+} RmCheckedOp;
+
 static uint64_t RmNumber(uint32_t number, uint32_t bytes)
 {
 	return (RM_IOCTL_READ_WRITE << 30) | ((uint64_t)bytes << 16) |
@@ -35,32 +42,32 @@ static int32_t RmCall(int32_t fd, uint64_t request, void *parameters)
 	return result != 0 ? errno : 0;
 }
 
-SparkStatus SparkNvrmRmIoctl(
-	int32_t fd,
-	uint32_t number,
-	void *parameters,
-	uint32_t bytes,
+SparkStatus SparkNvrmRmIoctlCall(
+	const SparkNvrmRmIoctlOp *op,
 	const char *operation,
 	const char *owner)
 {
 	nv_ioctl_xfer_t transfer;
 	char text[96];
 	int32_t error;
-	if (bytes <= RM_IOCTL_SIZE_LIMIT) {
-		error = RmCall(fd, RmNumber(number, bytes), parameters);
+	if (op->bytes <= RM_IOCTL_SIZE_LIMIT) {
+		error = RmCall(op->fd, RmNumber(op->number, op->bytes), op->parameters);
 	} else {
 		memset(&transfer, 0, sizeof(transfer));
-		transfer.cmd = number;
-		transfer.size = bytes;
-		transfer.ptr = (NvP64)(uintptr_t)parameters;
-		error = RmCall(fd, RmNumber(NV_ESC_IOCTL_XFER_CMD, (uint32_t)sizeof(transfer)), &transfer);
+		transfer.cmd = op->number;
+		transfer.size = op->bytes;
+		transfer.ptr = (NvP64)(uintptr_t)op->parameters;
+		error = RmCall(op->fd,
+			RmNumber(NV_ESC_IOCTL_XFER_CMD, (uint32_t)sizeof(transfer)), &transfer);
 	}
 	if (error == 0) {
 		return SPARK_STATUS_OK;
 	}
-	snprintf(text, sizeof(text), "ioctl %#x of the open kernel module failed: %s", number, strerror(error));
+	snprintf(text, sizeof(text),
+		"ioctl %#x of the open kernel module failed: %s", op->number, strerror(error));
 	{
-		const SparkStatus code = error == ENOMEM ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR;
+		const SparkStatus code = error == ENOMEM
+			? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_IO_ERROR;
 		const SparkStatus status = SparkDeviceRecordError(code, operation, owner, error, text);
 		SPARK_FAIL(status);
 	}
@@ -201,18 +208,16 @@ void SparkNvrmRmClose(SparkNvrmRm *rm)
 	rm->control = -1;
 }
 
-static SparkStatus SparkNvrmRmCheckedIoctl(
+static SparkStatus RmCheckedIoctl(
 	SparkNvrmRm *rm,
-	uint32_t escape,
-	void *packet,
-	uint32_t bytes,
-	uint32_t *rm_status_field,
+	const RmCheckedOp *op,
 	const char *operation,
 	const char *owner)
 {
-	SparkStatus status = SparkNvrmRmIoctl(rm->control, escape, packet, bytes, operation, owner);
+	SparkStatus status = SparkNvrmRmIoctl(
+		rm->control, op->escape, op->packet, op->bytes, operation, owner);
 	if (status == SPARK_STATUS_OK) {
-		status = SparkNvrmRmStatus(*rm_status_field, operation, owner);
+		status = SparkNvrmRmStatus(*op->rm_status_field, operation, owner);
 	}
 	if (status != SPARK_STATUS_OK) {
 		SPARK_FAIL(status);
@@ -220,13 +225,9 @@ static SparkStatus SparkNvrmRmCheckedIoctl(
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkNvrmRmAlloc(
+SparkStatus SparkNvrmRmAllocObj(
 	SparkNvrmRm *rm,
-	uint32_t parent,
-	uint32_t class_number,
-	void *parameters,
-	uint32_t bytes,
-	uint32_t *handle,
+	const SparkNvrmRmAllocOp *op,
 	const char *owner)
 {
 	NVOS21_PARAMETERS made;
@@ -234,17 +235,17 @@ SparkStatus SparkNvrmRmAlloc(
 	SparkStatus status;
 	memset(&made, 0, sizeof(made));
 	made.hRoot = rm->client;
-	made.hObjectParent = parent;
-	made.hClass = class_number;
-	made.pAllocParms = (NvP64)(uintptr_t)parameters;
-	made.paramsSize = bytes;
-	snprintf(operation, sizeof(operation), "alloc class %#x", class_number);
-	status = SparkNvrmRmCheckedIoctl(
-		rm, NV_ESC_RM_ALLOC, &made, (uint32_t)sizeof(made), &made.status, operation, owner);
+	made.hObjectParent = op->parent;
+	made.hClass = op->class_number;
+	made.pAllocParms = (NvP64)(uintptr_t)op->parameters;
+	made.paramsSize = op->bytes;
+	snprintf(operation, sizeof(operation), "alloc class %#x", op->class_number);
+	const RmCheckedOp req = { NV_ESC_RM_ALLOC, &made, (uint32_t)sizeof(made), &made.status };
+	status = RmCheckedIoctl(rm, &req, operation, owner);
 	if (status != SPARK_STATUS_OK) {
 		return status;
 	}
-	*handle = made.hObjectNew;
+	*op->handle = made.hObjectNew;
 	__atomic_add_fetch(&rm->objects, 1u, __ATOMIC_ACQ_REL);
 	return SPARK_STATUS_OK;
 }
@@ -257,8 +258,10 @@ SparkStatus SparkNvrmRmFree(SparkNvrmRm *rm, uint32_t parent, uint32_t handle, c
 	release.hRoot = rm->client;
 	release.hObjectParent = parent;
 	release.hObjectOld = handle;
-	status = SparkNvrmRmCheckedIoctl(
-		rm, NV_ESC_RM_FREE, &release, (uint32_t)sizeof(release), &release.status, "free", owner);
+	const RmCheckedOp req = {
+		NV_ESC_RM_FREE, &release, (uint32_t)sizeof(release), &release.status
+	};
+	status = RmCheckedIoctl(rm, &req, "free", owner);
 	if (status != SPARK_STATUS_OK) {
 		return status;
 	}
@@ -266,49 +269,45 @@ SparkStatus SparkNvrmRmFree(SparkNvrmRm *rm, uint32_t parent, uint32_t handle, c
 	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkNvrmRmControl(
+SparkStatus SparkNvrmRmCtrlCall(
 	SparkNvrmRm *rm,
-	uint32_t object,
-	uint32_t command,
-	void *parameters,
-	uint32_t bytes,
+	const SparkNvrmRmCtrlOp *op,
 	const char *owner)
 {
 	NVOS54_PARAMETERS control;
 	char operation[32];
 	memset(&control, 0, sizeof(control));
 	control.hClient = rm->client;
-	control.hObject = object;
-	control.cmd = command;
-	control.params = (NvP64)(uintptr_t)parameters;
-	control.paramsSize = bytes;
-	snprintf(operation, sizeof(operation), "control %#x", command);
-	return SparkNvrmRmCheckedIoctl(
-		rm, NV_ESC_RM_CONTROL, &control, (uint32_t)sizeof(control), &control.status, operation, owner);
+	control.hObject = op->object;
+	control.cmd = op->command;
+	control.params = (NvP64)(uintptr_t)op->parameters;
+	control.paramsSize = op->bytes;
+	snprintf(operation, sizeof(operation), "control %#x", op->command);
+	const RmCheckedOp req = {
+		NV_ESC_RM_CONTROL, &control, (uint32_t)sizeof(control), &control.status
+	};
+	return RmCheckedIoctl(rm, &req, operation, owner);
 }
 
-SparkStatus SparkNvrmRmUvm(
+SparkStatus SparkNvrmRmUvmCall(
 	SparkNvrmRm *rm,
-	int32_t fd,
-	uint32_t command,
-	void *parameters,
-	uint32_t bytes,
-	uint32_t *rm_status,
+	const SparkNvrmRmUvmOp *op,
 	const char *operation,
 	const char *owner)
 {
 	char text[96];
 	int32_t error;
-	(void)bytes;
-	error = RmCall(fd >= 0 ? fd : rm->uvm, (uint64_t)command, parameters);
+	(void)op->bytes;
+	error = RmCall(op->fd >= 0 ? op->fd : rm->uvm, (uint64_t)op->command, op->parameters);
 	if (error != 0) {
-		snprintf(text, sizeof(text), "unified memory ioctl %u failed: %s", command, strerror(error));
+		snprintf(text, sizeof(text),
+			"unified memory ioctl %u failed: %s", op->command, strerror(error));
 		const SparkStatus status = SparkDeviceRecordError(
 			SPARK_STATUS_IO_ERROR, operation, owner, error, text);
 		SPARK_FAIL(status);
 	}
-	if (*rm_status != NV_OK) {
-		const SparkStatus status = SparkNvrmRmStatus(*rm_status, operation, owner);
+	if (*op->rm_status != NV_OK) {
+		const SparkStatus status = SparkNvrmRmStatus(*op->rm_status, operation, owner);
 		SPARK_FAIL(status);
 	}
 	return SPARK_STATUS_OK;

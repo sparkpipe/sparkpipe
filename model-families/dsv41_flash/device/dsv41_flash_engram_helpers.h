@@ -555,6 +555,42 @@ static inline SparkStatus D41BindLayer(
 	return status;
 }
 
+static inline SparkNgramParams D41NgramParams(const D41State *s, const SparkDeviceFrame *f)
+{
+	return (SparkNgramParams){
+		.rows = f->t.rows,
+		.sequences = f->t.sequences.sequences,
+		.orders = DD_ORDERS,
+		.heads = DD_ENGRAM_HEADS,
+		.pad_token = (int32_t)s->engram_pad,
+		.block_token = -1,
+		.block_from = 0u,
+		.history_stride = DD_ORDERS + 1u,
+		.head_dimension = DD_ENGRAM_DIM,
+		.commit = f->t.sequences.commit,
+		.table_rows = (uint64_t)f->t.rows * DD_ENGRAM_COLUMNS
+	};
+}
+
+static inline SparkTensor D41SliceRows(
+	SparkTensor t,
+	uint32_t first,
+	uint32_t count,
+	uint64_t row_bytes)
+{
+	return SparkTensorSlice(t, (uint64_t)first * row_bytes, (uint64_t)count * row_bytes);
+}
+
+static inline SparkTensor D41EngramSlice(
+	const SparkDeviceBuffer *b,
+	uint32_t which,
+	uint64_t per_row,
+	uint64_t max_rows,
+	uint32_t rows)
+{
+	return SparkTensorAt(b, (uint64_t)which * max_rows * per_row, (uint64_t)rows * per_row);
+}
+
 static inline void D41CopyEngramSlot(
 	D41State *s,
 	uint32_t w,
@@ -562,22 +598,49 @@ static inline void D41CopyEngramSlot(
 	uint8_t *payload_dst,
 	uint8_t *scale_dst)
 {
-	if ( row_id >= 0 && (uint64_t)row_id < s->engram[w].rows )
+	const uint8_t *src_p = s->engram[w].payload;
+	const uint8_t *src_s = s->engram[w].scale;
+	if ( src_p != 0 && src_s != 0 )
 	{
-		const uint64_t idx = (uint64_t)row_id;
-		memcpy(payload_dst, s->engram[w].payload + idx * DD_ENGRAM_DIM, DD_ENGRAM_DIM);
-		memcpy(scale_dst, s->engram[w].scale + idx * DD_ENGRAM_SCALES, DD_ENGRAM_SCALES);
-		return;
+		if ( row_id >= 0 && (uint64_t)row_id < s->engram[w].rows )
+		{
+			const uint64_t idx = (uint64_t)row_id;
+			memcpy(payload_dst, src_p + idx * DD_ENGRAM_DIM, DD_ENGRAM_DIM);
+			memcpy(scale_dst, src_s + idx * DD_ENGRAM_SCALES, DD_ENGRAM_SCALES);
+			return;
+		}
 	}
 	memset(payload_dst, 0, DD_ENGRAM_DIM);
 	memset(scale_dst, 0, DD_ENGRAM_SCALES);
 	atomic_store_explicit(&s->engram_error, 1u, memory_order_release);
 }
 
+static inline uint32_t D41EngramHostReady(const D41State *s, uint32_t rows)
+{
+	if ( rows > s->base.stage.max_rows )
+	{
+		return 0u;
+	}
+	if ( s->engram_ids.host == 0 || s->engram_payload.host == 0 )
+	{
+		return 0u;
+	}
+	return s->engram_scale.host != 0 ? 1u : 0u;
+}
+
 static inline void D41EngramFetch(void *raw)
 {
 	const D41EngramCall *call = (const D41EngramCall *)raw;
-	D41State *s = call->state;
+	D41State *s = call != 0 ? call->state : 0;
+	if ( s == 0 )
+	{
+		return;
+	}
+	if ( D41EngramHostReady(s, call->rows) == 0u )
+	{
+		atomic_store_explicit(&s->engram_error, 1u, memory_order_release);
+		return;
+	}
 	const uint64_t total_slots = (uint64_t)call->rows * DD_ENGRAM_COLUMNS;
 	const uint64_t max_slots = s->base.stage.max_rows * DD_ENGRAM_COLUMNS;
 	for ( uint32_t w = 0u; w < DD_ENGRAMS; w++ )
@@ -593,6 +656,56 @@ static inline void D41EngramFetch(void *raw)
 				scale + slot * DD_ENGRAM_SCALES);
 		}
 	}
+}
+
+static inline SparkStatus D41CheckEngramError(D41State *s)
+{
+	if ( atomic_exchange_explicit(&s->engram_error, 0u, memory_order_acq_rel) != 0u )
+	{
+		return SparkDeviceStageRefuse(
+			&s->base.stage, SPARK_STATUS_INTERNAL_ERROR,
+			"an engram hash left its module's table");
+	}
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus D41EngramRows(D41State *s, const SparkDeviceFrame *f)
+{
+	if ( s == 0 || f == 0 )
+	{
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	const uint32_t rows = f->t.rows;
+	const uint64_t max_rows = s->base.stage.max_rows;
+	if ( f->queue == 0 || rows > max_rows )
+	{
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if ( s->engram_calls == 0 )
+	{
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	}
+	const SparkNgramParams p = D41NgramParams(s, f);
+	const SparkTensor history = SparkDeviceStageRecurrent(&s->base.stage, 1u, 0u);
+	SparkStatus status = SPARK_STATUS_OK;
+	for ( uint32_t w = 0u; w < DD_ENGRAMS && status == SPARK_STATUS_OK; w++ )
+	{
+		status = SparkOpsNgramHashMapped(
+			s->base.stage.ops, f->queue, f->t.token_ids, s->token_map,
+			f->t.positions, &f->t.sequences, history,
+			D41SliceRows(s->multipliers, w, 1u, (DD_ORDERS + 1u) * sizeof(int64_t)),
+			D41SliceRows(s->primes, w, 1u, DD_ENGRAM_COLUMNS * sizeof(int64_t)),
+			D41SliceRows(s->offsets, w, 1u, DD_ENGRAM_COLUMNS * sizeof(int64_t)),
+			D41EngramSlice(&s->engram_ids, w, DD_ENGRAM_COLUMNS * sizeof(int64_t), max_rows, rows),
+			&p);
+	}
+	SPARK_TRY(status, SparkDeviceQueueWait(f->queue, SPARK_DEVICE_WAIT_FOREVER));
+	if ( status == SPARK_STATUS_OK )
+	{
+		D41EngramFetch(&s->engram_calls[rows]);
+		status = D41CheckEngramError(s);
+	}
+	return status;
 }
 
 static inline void D41Shapes(void *raw)

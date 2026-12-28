@@ -344,10 +344,28 @@ SparkStatus SparkNvrmMarkPoint(SparkNvrmGpu *gpu, const SparkNvrmSyncPoint *poin
 SparkStatus SparkNvrmAwaitPoint(SparkNvrmGpu *gpu, const SparkNvrmSyncPoint *point, const char *owner);
 #define SparkNvrmAwait(gpu, ch, addr, pay, val, own) \
 	SparkNvrmAwaitPoint((gpu), &(const SparkNvrmSyncPoint){(ch), (addr), (pay), (val)}, (own))
-SparkStatus SparkNvrmCopy(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t destination, uint64_t source,
-	uint64_t bytes, uint64_t *value, const char *owner);
-SparkStatus SparkNvrmFill(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t destination, uint8_t byte,
-	uint64_t bytes, uint64_t *value, const char *owner);
+typedef struct SparkNvrmCopyOp {
+	uint64_t destination;
+	uint64_t source;
+	uint64_t bytes;
+	uint64_t *value;
+} SparkNvrmCopyOp;
+
+typedef struct SparkNvrmFillOp {
+	uint64_t destination;
+	uint64_t bytes;
+	uint64_t *value;
+	uint8_t byte;
+} SparkNvrmFillOp;
+
+SparkStatus SparkNvrmCopyRange(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
+	const SparkNvrmCopyOp *op, const char *owner);
+#define SparkNvrmCopy(gpu, ch, dst, src, bytes, val, own) \
+	SparkNvrmCopyRange((gpu), (ch), &(const SparkNvrmCopyOp){(dst), (src), (bytes), (val)}, (own))
+SparkStatus SparkNvrmFillRange(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
+	const SparkNvrmFillOp *op, const char *owner);
+#define SparkNvrmFill(gpu, ch, dst, byte, bytes, val, own) \
+	SparkNvrmFillRange((gpu), (ch), &(const SparkNvrmFillOp){(dst), (bytes), (val), (byte)}, (own))
 
 #ifdef __cplusplus
 }

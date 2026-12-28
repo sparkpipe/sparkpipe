@@ -194,6 +194,7 @@ static SparkStatus KvAwaitMinimum(const SparkWeightdKvPoolRequest *request,
 			SPARK_RETURN(status);
 		}
 		mapping->chunk_count = state.chunk_count;
+		mapping->server_chunk_count = state.chunk_count;
 		mapping->kv_committed_bytes = state.kv_committed_bytes;
 	}
 	return SPARK_STATUS_OK;
@@ -271,6 +272,177 @@ static int32_t KvMapRequestValid(const SparkWeightdKvPoolRequest *request,
 	return (request->label != 0 && request->chunk_bytes != 0u) ? 1 : 0;
 }
 
+static SparkStatus KvSaveAttachMeta(SparkWeightdKvPoolMapping *mapping,
+	const char *socket, const SparkWeightdKvPoolRequest *request)
+{
+	const size_t sock_len = strlen(socket);
+	const size_t label_len = strlen(request->label);
+	if (sock_len == 0u || sock_len >= sizeof(mapping->socket_path)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (label_len == 0u || label_len >= sizeof(mapping->label)) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	memcpy(mapping->socket_path, socket, sock_len + 1u);
+	memcpy(mapping->label, request->label, label_len + 1u);
+	memcpy(mapping->key, request->key, sizeof(mapping->key));
+	mapping->requested_bytes = request->device_bytes;
+	mapping->minimum_bytes = request->minimum_bytes;
+	return SPARK_STATUS_OK;
+}
+
+static uint64_t KvRemainingBudgetNs(uint64_t deadline)
+{
+	const uint64_t now = SparkMonotonicNs();
+	return now < deadline ? deadline - now : 1000000ull;
+}
+
+static SparkStatus KvAttachReconnected(SparkWeightdKvPoolMapping *mapping,
+	SparkWeightdClient *next, SparkWeightdKvPoolGrant *grant, uint64_t deadline)
+{
+	SparkWeightdKvPoolRequest req;
+	memset(&req, 0, sizeof(req));
+	memcpy(req.key, mapping->key, sizeof(req.key));
+	req.device_bytes = mapping->requested_bytes;
+	req.minimum_bytes = mapping->minimum_bytes;
+	req.chunk_bytes = mapping->chunk_bytes;
+	req.metadata_bytes = mapping->metadata_bytes;
+	req.label = mapping->label;
+	for (;;) {
+		memset(grant, 0, sizeof(*grant));
+		grant->metadata_fd = -1;
+		SparkStatus st = SparkWeightdClientKvPoolAttach(
+			next, &req, grant, KvRemainingBudgetNs(deadline));
+		if (grant->metadata_fd >= 0) {
+			(void)close(grant->metadata_fd);
+			grant->metadata_fd = -1;
+		}
+		if (st != SPARK_STATUS_BUSY || SparkMonotonicNs() >= deadline) {
+			return st;
+		}
+		struct timespec pause = { 0, INT64_C(2000000) };
+		(void)nanosleep(&pause, 0);
+	}
+}
+
+static SparkStatus KvPoolReconnect(SparkWeightdKvPoolMapping *mapping, uint64_t timeout_ns)
+{
+	if (mapping->socket_path[0] == '\0') {
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	const uint64_t budget = timeout_ns != 0ull
+		? timeout_ns : SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS;
+	const uint64_t deadline = SparkMonotonicNs() + budget;
+	SparkWeightdClient *next = 0;
+	SparkWeightdKvPoolGrant grant;
+	SparkStatus st = SparkWeightdClientConnectWithin(
+		mapping->socket_path, budget, &next, 0);
+	if (st != SPARK_STATUS_OK) {
+		SPARK_RETURN(st);
+	}
+	st = KvAttachReconnected(mapping, next, &grant, deadline);
+	if (st != SPARK_STATUS_OK) {
+		SparkWeightdClientClose(next);
+		SPARK_RETURN(st);
+	}
+	if (grant.reattached == 0u || grant.pool_generation != mapping->pool_generation) {
+		SparkWeightdClientClose(next);
+		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	}
+	if (grant.chunk_bytes != mapping->chunk_bytes ||
+		grant.chunk_capacity != mapping->chunk_capacity) {
+		SparkWeightdClientClose(next);
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	}
+	SparkWeightdClientClose(mapping->client);
+	mapping->client = next;
+	mapping->reattached = grant.reattached;
+	mapping->server_chunk_count = grant.chunk_count;
+	mapping->chunk_count = grant.chunk_count;
+	mapping->kv_reserve_bytes = grant.kv_reserve_bytes;
+	mapping->kv_committed_bytes = grant.kv_committed_bytes;
+	return SPARK_STATUS_OK;
+}
+
+static SparkStatus KvResizeWithRetry(SparkWeightdKvPoolMapping *mapping,
+	uint32_t target_chunks, SparkWeightdKvPoolState *state, uint64_t timeout_ns)
+{
+	SparkStatus status = SPARK_STATUS_IO_ERROR;
+	if (SparkWeightdClientAlive(mapping->client) != 0u) {
+		status = SparkWeightdClientKvPoolResize(mapping->client,
+			mapping->pool_generation, target_chunks, state, timeout_ns);
+		if (status == SPARK_STATUS_OK || SparkWeightdClientAlive(mapping->client) != 0u) {
+			return status;
+		}
+	}
+	status = KvPoolReconnect(mapping, timeout_ns);
+	if (status != SPARK_STATUS_OK) {
+		SPARK_RETURN(status);
+	}
+	memset(state, 0, sizeof(*state));
+	return SparkWeightdClientKvPoolResize(mapping->client,
+		mapping->pool_generation, target_chunks, state, timeout_ns);
+}
+
+static SparkStatus KvSyncPendingShrink(SparkWeightdKvPoolMapping *mapping, uint64_t timeout_ns)
+{
+	SparkWeightdKvPoolState sync_state;
+	if (mapping->server_chunk_count <= mapping->mapped_count) {
+		return SPARK_STATUS_OK;
+	}
+	memset(&sync_state, 0, sizeof(sync_state));
+	SparkStatus st = KvResizeWithRetry(
+		mapping, mapping->mapped_count, &sync_state, timeout_ns);
+	if (st != SPARK_STATUS_OK) {
+		SPARK_RETURN(st);
+	}
+	if (sync_state.chunk_count != mapping->mapped_count) {
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	}
+	mapping->server_chunk_count = sync_state.chunk_count;
+	mapping->chunk_count = sync_state.chunk_count;
+	mapping->kv_committed_bytes = sync_state.kv_committed_bytes;
+	return SPARK_STATUS_OK;
+}
+
+static void KvStoreGrant(SparkWeightdKvPoolMapping *mapping,
+	const SparkWeightdKvPoolGrant *grant)
+{
+	mapping->device_bytes = grant->device_bytes;
+	mapping->chunk_bytes = grant->chunk_bytes;
+	mapping->chunk_capacity = grant->chunk_capacity;
+	mapping->chunk_count = grant->chunk_count;
+	mapping->server_chunk_count = grant->chunk_count;
+	mapping->pool_generation = grant->pool_generation;
+	mapping->reattached = grant->reattached;
+}
+
+static SparkStatus KvDialAndAttach(const char *socket,
+	const SparkWeightdKvPoolRequest *request, uint64_t timeout_ns,
+	SparkWeightdKvPoolMapping *mapping, SparkWeightdKvPoolGrant *grant)
+{
+	SparkStatus status = SparkWeightdClientConnect(socket, &mapping->client, 0);
+	if (status != SPARK_STATUS_OK) {
+		mapping->client = 0;
+		fprintf(stderr, "%s kv pool refused: cannot connect to weightd at %s status=%s\n",
+			request->label, socket, SparkStatusToString(status));
+		SPARK_RETURN(status);
+	}
+	status = SparkWeightdClientKvPoolAttach(mapping->client, request, grant, timeout_ns);
+	mapping->kv_reserve_bytes = grant->kv_reserve_bytes;
+	mapping->kv_committed_bytes = grant->kv_committed_bytes;
+	if (status != SPARK_STATUS_OK) {
+		fprintf(stderr, "%s kv pool refused: weightd attach status=%s bytes=%" PRIu64
+			" minimum=%" PRIu64 " kv_reserve=%" PRIu64 " kv_committed=%" PRIu64 "\n",
+			request->label, SparkStatusToString(status), request->device_bytes,
+			request->minimum_bytes, grant->kv_reserve_bytes, grant->kv_committed_bytes);
+		SparkWeightdKvPoolUnmap(mapping);
+		SPARK_RETURN(status);
+	}
+	KvStoreGrant(mapping, grant);
+	return SPARK_STATUS_OK;
+}
+
 SparkStatus SparkWeightdKvPoolMap(const char *socket,
 	const SparkWeightdKvPoolRequest *request, const uint64_t *chunk_offsets,
 	uint64_t timeout_nanoseconds, SparkWeightdKvPoolMapping *mapping)
@@ -287,30 +459,13 @@ SparkStatus SparkWeightdKvPoolMap(const char *socket,
 			"and the binding names no weightd socket\n", request->label);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	SparkStatus status = SparkWeightdClientConnect(socket, &mapping->client, 0);
+	SparkStatus status = KvSaveAttachMeta(mapping, socket, request);
+	if (status == SPARK_STATUS_OK) {
+		status = KvDialAndAttach(socket, request, timeout_nanoseconds, mapping, &grant);
+	}
 	if (status != SPARK_STATUS_OK) {
-		mapping->client = 0;
-		fprintf(stderr, "%s kv pool refused: cannot connect to weightd at %s status=%s\n",
-			request->label, socket, SparkStatusToString(status));
 		SPARK_RETURN(status);
 	}
-	status = SparkWeightdClientKvPoolAttach(mapping->client, request, &grant, timeout_nanoseconds);
-	mapping->kv_reserve_bytes = grant.kv_reserve_bytes;
-	mapping->kv_committed_bytes = grant.kv_committed_bytes;
-	if (status != SPARK_STATUS_OK) {
-		fprintf(stderr, "%s kv pool refused: weightd attach status=%s bytes=%" PRIu64
-			" minimum=%" PRIu64 " kv_reserve=%" PRIu64 " kv_committed=%" PRIu64 "\n",
-			request->label, SparkStatusToString(status), request->device_bytes,
-			request->minimum_bytes, grant.kv_reserve_bytes, grant.kv_committed_bytes);
-		SparkWeightdKvPoolUnmap(mapping);
-		SPARK_RETURN(status);
-	}
-	mapping->device_bytes = grant.device_bytes;
-	mapping->chunk_bytes = grant.chunk_bytes;
-	mapping->chunk_capacity = grant.chunk_capacity;
-	mapping->chunk_count = grant.chunk_count;
-	mapping->pool_generation = grant.pool_generation;
-	mapping->reattached = grant.reattached;
 	status = KvPoolPlace(mapping, &grant, chunk_offsets, request);
 	if (grant.metadata_fd >= 0) {
 		(void)close(grant.metadata_fd);
@@ -342,8 +497,7 @@ SparkStatus SparkWeightdKvPoolGrow(SparkWeightdKvPoolMapping *mapping, uint32_t 
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	memset(state, 0, sizeof(*state));
-	SparkStatus status = SparkWeightdClientKvPoolResize(mapping->client,
-		mapping->pool_generation, target_chunks, state, timeout_nanoseconds);
+	SparkStatus status = KvResizeWithRetry(mapping, target_chunks, state, timeout_nanoseconds);
 	if (status != SPARK_STATUS_OK) {
 		SPARK_RETURN(status);
 	}
@@ -351,6 +505,7 @@ SparkStatus SparkWeightdKvPoolGrow(SparkWeightdKvPoolMapping *mapping, uint32_t 
 		state->chunk_count > mapping->chunk_capacity) {
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
+	mapping->server_chunk_count = state->chunk_count;
 	mapping->chunk_count = state->chunk_count;
 	mapping->kv_committed_bytes = state->kv_committed_bytes;
 	return KvPoolMapRange(mapping, mapping->chunk_count, timeout_nanoseconds);
@@ -359,23 +514,55 @@ SparkStatus SparkWeightdKvPoolGrow(SparkWeightdKvPoolMapping *mapping, uint32_t 
 SparkStatus SparkWeightdKvPoolShrink(SparkWeightdKvPoolMapping *mapping, uint32_t target_chunks,
 	SparkWeightdKvPoolState *state, uint64_t timeout_nanoseconds)
 {
-	if (mapping == 0 || state == 0 || mapping->client == 0 ||
-		target_chunks >= mapping->mapped_count) {
+	if (mapping == 0 || state == 0 || mapping->client == 0) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (target_chunks > mapping->mapped_count) {
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	if (target_chunks == mapping->mapped_count &&
+		target_chunks >= mapping->server_chunk_count) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	memset(state, 0, sizeof(*state));
-	KvPoolUnmapFrom(mapping, target_chunks);
-	SparkStatus status = SparkWeightdClientKvPoolResize(mapping->client,
-		mapping->pool_generation, target_chunks, state, timeout_nanoseconds);
+	if (mapping->mapped_count > target_chunks) {
+		KvPoolUnmapFrom(mapping, target_chunks);
+	}
+	SparkStatus status = KvResizeWithRetry(mapping, target_chunks, state, timeout_nanoseconds);
 	if (status != SPARK_STATUS_OK) {
 		SPARK_RETURN(status);
 	}
 	if (state->chunk_count != target_chunks) {
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
+	mapping->server_chunk_count = state->chunk_count;
 	mapping->chunk_count = state->chunk_count;
 	mapping->kv_committed_bytes = state->kv_committed_bytes;
 	return SPARK_STATUS_OK;
+}
+
+static SparkStatus KvQueryStatusWithRetry(SparkWeightdKvPoolMapping *mapping,
+	SparkWeightdKvPoolState *state, uint64_t timeout_ns)
+{
+	SparkStatus st = SPARK_STATUS_IO_ERROR;
+	if (SparkWeightdClientAlive(mapping->client) != 0u) {
+		st = SparkWeightdClientKvPoolStatus(mapping->client,
+			mapping->pool_generation, state, timeout_ns);
+		if (st == SPARK_STATUS_OK || SparkWeightdClientAlive(mapping->client) != 0u) {
+			return st;
+		}
+	}
+	st = KvPoolReconnect(mapping, timeout_ns);
+	if (st != SPARK_STATUS_OK) {
+		SPARK_RETURN(st);
+	}
+	st = KvSyncPendingShrink(mapping, timeout_ns);
+	if (st != SPARK_STATUS_OK) {
+		SPARK_RETURN(st);
+	}
+	memset(state, 0, sizeof(*state));
+	return SparkWeightdClientKvPoolStatus(mapping->client,
+		mapping->pool_generation, state, timeout_ns);
 }
 
 SparkStatus SparkWeightdKvPoolStatus(SparkWeightdKvPoolMapping *mapping,
@@ -385,9 +572,14 @@ SparkStatus SparkWeightdKvPoolStatus(SparkWeightdKvPoolMapping *mapping,
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	memset(state, 0, sizeof(*state));
-	SparkStatus status = SparkWeightdClientKvPoolStatus(mapping->client,
-		mapping->pool_generation, state, timeout_nanoseconds);
+	SparkStatus status = KvSyncPendingShrink(mapping, timeout_nanoseconds);
+	if (status != SPARK_STATUS_OK) {
+		SPARK_RETURN(status);
+	}
+	status = KvQueryStatusWithRetry(mapping, state, timeout_nanoseconds);
 	if (status == SPARK_STATUS_OK) {
+		mapping->server_chunk_count = state->chunk_count;
+		mapping->chunk_count = state->chunk_count;
 		mapping->kv_committed_bytes = state->kv_committed_bytes;
 	}
 	SPARK_RETURN(status);
@@ -480,13 +672,15 @@ SparkStatus SparkWeightdKvMapChunks(SparkWeightdKvSharedMapping *mapping,
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	uint64_t granularity = 0u;
+	const uintptr_t base_addr = (uintptr_t)device_base;
 	if (SparkWeightdKvGranularity(&granularity) != SPARK_STATUS_OK ||
-		mapping->device_bytes < mapping->chunk_bytes) {
+		mapping->device_bytes < mapping->chunk_bytes ||
+		base_addr > UINTPTR_MAX - mapping->chunk_bytes) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
+	const uint64_t max_offset = (uint64_t)(UINTPTR_MAX - base_addr) - mapping->chunk_bytes;
 	for (uint32_t idx = 0u; idx < mapping->chunk_count; idx++) {
-		if (chunk_offsets[idx] % granularity != 0u ||
-			chunk_offsets[idx] > mapping->device_bytes - mapping->chunk_bytes) {
+		if (chunk_offsets[idx] % granularity != 0u || chunk_offsets[idx] > max_offset) {
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
 		mapping->chunk_offsets[idx] = chunk_offsets[idx];
