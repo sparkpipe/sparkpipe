@@ -51,11 +51,13 @@ typedef struct SparkPackWindow {
 	uint64_t expert_slot[SPARK_PACK_WINDOW_MAX_EXPERT_SLOTS];
 	uint64_t stage_own[SPARK_PACK_WINDOW_STAGES];
 	uint64_t stage_partner[SPARK_PACK_WINDOW_STAGES];
+	uint64_t stage_layer_offset[SPARK_PACK_WINDOW_STAGES];
 	uint64_t own_staging;
 	uint64_t partner_staging;
 	uint64_t staged_layer_offset;
 	uint32_t staged;
-	uint32_t reserved0;
+	uint8_t stage_valid[SPARK_PACK_WINDOW_STAGES];
+	uint8_t active_stage;
 	SparkWeightStreamBlock last_rotation;
 } SparkPackWindow;
 
@@ -74,6 +76,8 @@ uint64_t SparkPackWindowDenseBytes(const SparkPackWindowLayer *layer);
 SparkStatus SparkPackWindowDense(SparkPackWindow *window,
     const SparkPackWindowLayer *layer, uint32_t buffer,
     uint32_t tag, uint8_t **rank_base);
+void SparkPackWindowMarkStage(SparkPackWindow *window,
+    uint32_t stage, uint64_t layer_offset);
 void SparkPackWindowUseStage(SparkPackWindow *window,
     const SparkPackWindowLayer *layer, uint32_t stage);
 SparkStatus SparkPackWindowStep(SparkPackWindow *window,

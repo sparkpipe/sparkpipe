@@ -276,6 +276,8 @@ static inline SparkStatus LmPassStageOneLayer(LmPass *p, uint32_t l, uint64_t *s
 	if ( st == SPARK_STATUS_OK )
 	{
 		pthread_mutex_lock(&p->lock);
+		SparkPackWindowMarkStage(
+			&p->window, (uint32_t)(*seq % SPARK_PACK_WINDOW_STAGES), p->ranges[l].experts.offset);
 		*seq += 1u;
 		p->stage_ready = *seq;
 		pthread_cond_broadcast(&p->changed);
@@ -318,6 +320,7 @@ static inline SparkStatus LmPassStreamOneLayer(
 	if ( st == SPARK_STATUS_OK && staged != 0u )
 	{
 		pthread_mutex_lock(&p->lock);
+		p->window.stage_valid[set] = 0u;
 		*stg += 1u;
 		p->stage_consumed = *stg;
 		pthread_cond_broadcast(&p->changed);

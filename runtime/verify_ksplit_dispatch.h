@@ -7,6 +7,7 @@
 #define SPARK_VERIFY_MAX_ROWS 17u
 #define SPARK_VERIFY_MAX_EXPERT_ASSIGNMENTS 272u
 #define SPARK_VERIFY_MAX_MOE_TILES 272u
+#define SPARK_VERIFY_MAX_MOE_TILE_OFFSETS (SPARK_VERIFY_MAX_MOE_TILES + 1u)
 #define SPARK_VERIFY_BRANCH_MIN_CONFIDENCE 0.22f
 #define SPARK_VERIFY_TRUNK_MIN_CONFIDENCE 0.08f
 
@@ -181,7 +182,15 @@ static inline int32_t SparkVerifyMoePackOk(const SparkVerifyDispatchArgs *a, uin
     if (a->num_assignments == 0u || a->num_assignments > SPARK_VERIFY_MAX_EXPERT_ASSIGNMENTS) {
         return 0;
     }
-    return (m_tile == 8u || m_tile == 16u) ? 1 : 0;
+    if (m_tile != 8u && m_tile != 16u) {
+        return 0;
+    }
+    for (uint32_t j = 0u; j < a->num_assignments; ++j) {
+        if (a->sorted_token_rows[j] >= a->m_rows) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static inline uint32_t SparkVerifyPackMoeTiles(const SparkVerifyDispatchArgs *a, uint32_t m_tile) {

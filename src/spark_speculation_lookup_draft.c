@@ -1,5 +1,6 @@
 #include "sparkpipe/spark_speculation_lookup_draft.h"
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -11,7 +12,7 @@
 #define SLD_SLOT_WORDS 262144u
 
 typedef struct {
-    uint32_t in_use;
+    _Atomic uint32_t in_use;
     uint32_t lengths[SLD_MAX_LANES];
     uint64_t sequence_ids[SLD_MAX_LANES];
     uint32_t tokens[SLD_SLOT_WORDS];
@@ -30,7 +31,9 @@ static void sld_free_draft(SparkSpeculationLookupDraft *draft)
 {
     for (uint32_t idx = 0u; idx < SLD_POOL_SLOTS; ++idx) {
         if (draft->tokens == s_sld_pool[idx].tokens) {
-            s_sld_pool[idx].in_use = 0u;
+            memset(s_sld_pool[idx].lengths, 0, sizeof(s_sld_pool[idx].lengths));
+            memset(s_sld_pool[idx].sequence_ids, 0, sizeof(s_sld_pool[idx].sequence_ids));
+            atomic_store_explicit(&s_sld_pool[idx].in_use, 0u, memory_order_release);
             break;
         }
     }
@@ -43,9 +46,11 @@ static SparkStatus sld_alloc_draft(
     if (lane_count > SLD_MAX_LANES || (uint64_t)lane_count * lane_capacity > SLD_SLOT_WORDS)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     for (uint32_t idx = 0u; idx < SLD_POOL_SLOTS; ++idx) {
-        if (!s_sld_pool[idx].in_use) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(
+                &s_sld_pool[idx].in_use, &expected, 1u,
+                memory_order_acquire, memory_order_relaxed)) {
             SldArenaSlot *slot = &s_sld_pool[idx];
-            slot->in_use = 1u;
             memset(slot->lengths, 0, 4ULL * lane_count);
             memset(slot->sequence_ids, 0, 8ULL * lane_count);
             draft->tokens = slot->tokens;

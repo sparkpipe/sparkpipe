@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "sparkpipe/spark_draft_bridge.h"
 #include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_io.h"
@@ -7,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -21,6 +25,7 @@
 
 #define DB_HOST_BYTES 256u
 #define DB_PORT_TEXT_BYTES 8u
+#define DB_MAX_ADDRS 4u
 #define DB_MAGIC "DFT3"
 #define DB_MAGIC_BYTES 4u
 #define DB_NS_PER_MS UINT64_C(1000000)
@@ -59,11 +64,13 @@ struct SparkDraftBridge {
     uint32_t connect_timeout_ms;
     uint32_t io_timeout_ms;
     int32_t socket_fd;
-    struct addrinfo *address_list;
-    struct addrinfo *address;
+    struct sockaddr_in addrs[DB_MAX_ADDRS];
+    uint32_t addr_count;
+    uint32_t addr_idx;
     uint64_t deadline_ns;
     uint64_t request_bytes;
     uint64_t request_sent;
+    uint64_t first_unsent_bytes;
     uint64_t response_bytes;
     uint64_t response_expected;
     DbInflight inflight[SPARK_DRAFT_BRIDGE_MAX_PIPELINE];
@@ -130,12 +137,6 @@ static float db_get_f32_le(const uint8_t *src) {
     return val;
 }
 
-static void db_free_addrs(SparkDraftBridge *b) {
-    if (b->address_list != 0) freeaddrinfo(b->address_list);
-    b->address_list = 0;
-    b->address = 0;
-}
-
 static void db_drop_conn(SparkDraftBridge *b) {
     if (b->socket_fd != DB_DISCONNECTED_FD) {
         (void)close(b->socket_fd);
@@ -143,7 +144,7 @@ static void db_drop_conn(SparkDraftBridge *b) {
     }
     b->rx_head = 0u;
     b->rx_tail = 0u;
-    db_free_addrs(b);
+    b->addr_idx = 0u;
 }
 
 static void db_reset_pipe(SparkDraftBridge *b) {
@@ -151,6 +152,7 @@ static void db_reset_pipe(SparkDraftBridge *b) {
     b->inflight_count = 0u;
     b->request_bytes = 0u;
     b->request_sent = 0u;
+    b->first_unsent_bytes = 0u;
     b->response_bytes = 0u;
     b->response_expected = 0u;
     b->sent_any = 0u;
@@ -196,18 +198,42 @@ static SparkStatus db_config_sock(int32_t fd) {
 }
 
 static void db_on_connected(SparkDraftBridge *b) {
-    db_free_addrs(b);
+    b->addr_idx = 0u;
     b->phase = DB_PHASE_SEND;
     b->deadline_ns = db_deadline(b->io_timeout_ms);
 }
 
+static SparkStatus db_resolve_host(SparkDraftBridge *b) {
+    struct sockaddr_in sin;
+    struct addrinfo hints, *list = 0;
+    char port_text[DB_PORT_TEXT_BYTES];
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons((uint16_t)b->port);
+    if (inet_pton(AF_INET, b->host, &sin.sin_addr) == 1) {
+        b->addrs[0] = sin;
+        b->addr_count = 1u;
+        return SPARK_STATUS_OK;
+    }
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    (void)snprintf(port_text, sizeof(port_text), "%" PRIu32, b->port);
+    if (getaddrinfo(b->host, port_text, &hints, &list) != 0) return SPARK_STATUS_OK;
+    for (const struct addrinfo *cur = list; cur != 0 && b->addr_count < DB_MAX_ADDRS; cur = cur->ai_next) {
+        if (cur->ai_family == AF_INET && cur->ai_addrlen == (socklen_t)sizeof(sin)) {
+            memcpy(&b->addrs[b->addr_count++], cur->ai_addr, sizeof(sin));
+        }
+    }
+    freeaddrinfo(list);
+    return SPARK_STATUS_OK;
+}
+
 static SparkStatus db_connect_next(SparkDraftBridge *b) {
-    while (b->address != 0) {
-        const struct addrinfo *addr = b->address;
-        int32_t fd;
+    while (b->addr_idx < b->addr_count) {
+        const struct sockaddr_in *addr = &b->addrs[b->addr_idx++];
+        int32_t fd = (int32_t)socket(AF_INET, SOCK_STREAM, 0);
         int32_t flags;
-        b->address = addr->ai_next;
-        fd = (int32_t)socket(addr->ai_family, addr->ai_socktype, addr->ai_protocol);
         if (fd < 0) continue;
         flags = (int32_t)fcntl(fd, F_GETFL, 0);
         if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
@@ -215,7 +241,7 @@ static SparkStatus db_connect_next(SparkDraftBridge *b) {
             (void)close(fd);
             continue;
         }
-        if (connect(fd, addr->ai_addr, addr->ai_addrlen) == 0) {
+        if (connect(fd, (const struct sockaddr *)addr, (socklen_t)sizeof(*addr)) == 0) {
             b->socket_fd = fd;
             db_on_connected(b);
             return SPARK_STATUS_OK;
@@ -232,18 +258,7 @@ static SparkStatus db_connect_next(SparkDraftBridge *b) {
 }
 
 static SparkStatus db_connect(SparkDraftBridge *b) {
-    struct addrinfo hints;
-    char port_text[DB_PORT_TEXT_BYTES];
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    (void)snprintf(port_text, sizeof(port_text), "%" PRIu32, b->port);
-    b->address_list = 0;
-    if (getaddrinfo(b->host, port_text, &hints, &b->address_list) != 0) {
-        b->address_list = 0;
-        return db_fail_io(b);
-    }
-    b->address = b->address_list;
+    b->addr_idx = 0u;
     return db_connect_next(b);
 }
 
@@ -282,10 +297,13 @@ static SparkStatus db_send(SparkDraftBridge *b) {
         if (put < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return db_blocked(b);
         if (put <= 0) return db_fail_io(b);
         b->request_sent += (uint64_t)put;
+        b->first_unsent_bytes = (uint64_t)put >= b->first_unsent_bytes
+            ? 0u : b->first_unsent_bytes - (uint64_t)put;
         b->sent_any = 1u;
     }
     b->request_bytes = 0u;
     b->request_sent = 0u;
+    b->first_unsent_bytes = 0u;
     if (b->phase == DB_PHASE_SEND) {
         b->phase = DB_PHASE_HEADER;
         b->response_bytes = 0u;
@@ -390,7 +408,8 @@ static SparkStatus db_advance(SparkDraftBridge *b) {
             status = db_await_connect(b);
         } else if (b->phase == DB_PHASE_SEND) {
             status = db_send(b);
-            if (status == SPARK_STATUS_PENDING && b->inflight_count > 1u && b->sent_any != 0u) {
+            if (status == SPARK_STATUS_PENDING && b->inflight_count > 1u &&
+                b->sent_any != 0u && b->first_unsent_bytes == 0u) {
                 b->phase = DB_PHASE_HEADER;
                 b->response_bytes = 0u;
                 b->response_expected = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES;
@@ -490,6 +509,7 @@ SparkStatus SparkDraftBridgeInitialize(const SparkDraftBridgeConfig *config,
     b->max_nodes = config->max_nodes;
     b->connect_timeout_ms = config->connect_timeout_ms;
     b->io_timeout_ms = config->io_timeout_ms;
+    (void)db_resolve_host(b);
     *bridge_out = b;
     return SPARK_STATUS_OK;
 }
@@ -618,6 +638,7 @@ static SparkStatus db_send_direct(SparkDraftBridge *b, const uint8_t *hdr, const
     if (put == (ssize_t)msg_bytes) {
         b->request_bytes = 0u;
         b->request_sent = 0u;
+        b->first_unsent_bytes = 0u;
         b->sent_any = 1u;
         if (b->phase == DB_PHASE_SEND) {
             b->phase = DB_PHASE_HEADER;
@@ -628,6 +649,9 @@ static SparkStatus db_send_direct(SparkDraftBridge *b, const uint8_t *hdr, const
     }
     if (put == 0 || (put < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) return db_fail_io(b);
     if (put > 0) b->sent_any = 1u;
+    if (b->inflight_count == 1u) {
+        b->first_unsent_bytes = msg_bytes - (put > 0 ? (uint64_t)put : 0u);
+    }
     return db_stash_partial(b, iov, tap_bytes != 0u ? 3u : 2u,
         put > 0 ? (uint64_t)put : 0u, msg_bytes - (put > 0 ? (uint64_t)put : 0u));
 }
@@ -665,16 +689,32 @@ static SparkStatus db_validate_submit(const SparkDraftBridge *b, const SparkDraf
 static void db_init_first_queued(SparkDraftBridge *b) {
     b->response_bytes = 0u;
     b->response_expected = 0u;
+    b->first_unsent_bytes = 0u;
     b->node_count = 0u;
     b->server_status = 0u;
     b->stale = 0u;
     b->sent_any = 0u;
 }
 
-static void db_kick_buffered(SparkDraftBridge *b, uint32_t queued) {
+static SparkStatus db_finish_submit_send(SparkDraftBridge *b, SparkStatus status, uint32_t queued) {
+    if (status == SPARK_STATUS_OK || status == SPARK_STATUS_PENDING) return SPARK_STATUS_OK;
+    if (b->batch_cork != 0u) {
+        b->inflight_count = queued;
+        b->phase = DB_PHASE_FAILED;
+        return SPARK_STATUS_OK;
+    }
+    if (queued > 1u) {
+        b->inflight_count = queued - 1u;
+        b->phase = DB_PHASE_FAILED;
+    }
+    return status;
+}
+
+static SparkStatus db_kick_buffered(SparkDraftBridge *b, uint32_t queued, uint64_t msg_bytes) {
     SparkStatus status = SPARK_STATUS_OK;
     if (queued == 1u) {
         db_init_first_queued(b);
+        b->first_unsent_bytes = msg_bytes;
         if (b->socket_fd == DB_DISCONNECTED_FD) {
             status = db_connect(b);
         } else {
@@ -687,10 +727,7 @@ static void db_kick_buffered(SparkDraftBridge *b, uint32_t queued) {
     } else if (b->phase != DB_PHASE_CONNECT && b->batch_cork == 0u) {
         status = db_send(b);
     }
-    if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) {
-        b->inflight_count = queued;
-        b->phase = DB_PHASE_FAILED;
-    }
+    return db_finish_submit_send(b, status, queued);
 }
 
 SparkStatus SparkDraftBridgeSubmit(SparkDraftBridge *b, const SparkDraftTreeReq *r, uint32_t max_inflight) {
@@ -716,11 +753,7 @@ SparkStatus SparkDraftBridgeSubmit(SparkDraftBridge *b, const SparkDraftTreeReq 
             b->deadline_ns = db_deadline(b->io_timeout_ms);
         }
         status = db_send_direct(b, hdr, r, tok_bytes, tap_bytes);
-        if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) {
-            b->inflight_count = queued;
-            b->phase = DB_PHASE_FAILED;
-        }
-        return SPARK_STATUS_OK;
+        return db_finish_submit_send(b, status, queued);
     }
 #endif
     status = db_reserve_req(b, msg_bytes);
@@ -743,8 +776,7 @@ SparkStatus SparkDraftBridgeSubmit(SparkDraftBridge *b, const SparkDraftTreeReq 
     }
     b->request_bytes = (uint64_t)(cur - b->request_buffer);
     queued = db_push_inflight(b, r);
-    db_kick_buffered(b, queued);
-    return SPARK_STATUS_OK;
+    return db_kick_buffered(b, queued, msg_bytes);
 }
 
 void SparkDraftBridgeBeginBatch(SparkDraftBridge *bridge) {
@@ -767,6 +799,13 @@ SparkStatus SparkDraftBridgeFlushBatch(SparkDraftBridge *bridge) {
         bridge->phase = DB_PHASE_FAILED;
     }
     return SPARK_STATUS_OK;
+}
+
+static bool db_node_valid(const SparkDraftBridgeNode *nodes, uint32_t idx) {
+    const SparkDraftBridgeNode *n = &nodes[idx];
+    if (!isfinite(n->score) || n->depth > SPARK_DRAFT_BRIDGE_MAX_TREE_DEPTH) return false;
+    if (n->parent_index == SPARK_DRAFT_BRIDGE_ROOT_PARENT_INDEX) return n->depth == 0u;
+    return n->parent_index < idx && n->depth == nodes[n->parent_index].depth + 1u;
 }
 
 static SparkStatus db_decode_reply(const SparkDraftBridge *b, SparkDraftBridgeNode *nodes_out,
@@ -798,6 +837,7 @@ static SparkStatus db_decode_reply(const SparkDraftBridge *b, SparkDraftBridgeNo
         nodes_out[i].source_bit = db_get_u32_le(rec);
         rec += sizeof(uint32_t);
         nodes_out[i].score = db_get_f32_le(rec);
+        if (!db_node_valid(nodes_out, i)) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
     }
     *node_count_out = b->node_count;
     return SPARK_STATUS_OK;
@@ -864,7 +904,8 @@ void SparkDraftBridgeCancel(SparkDraftBridge *bridge) {
 static uint32_t db_poll_events(const SparkDraftBridge *b) {
     if (b->phase == DB_PHASE_CONNECT) return SPARK_DRAFT_BRIDGE_POLL_WRITE;
     if (b->phase == DB_PHASE_SEND) {
-        const uint32_t rd = (b->inflight_count > 1u && b->sent_any != 0u) ? SPARK_DRAFT_BRIDGE_POLL_READ : 0u;
+        const uint32_t rd = (b->inflight_count > 1u && b->sent_any != 0u &&
+            b->first_unsent_bytes == 0u) ? SPARK_DRAFT_BRIDGE_POLL_READ : 0u;
         return SPARK_DRAFT_BRIDGE_POLL_WRITE | rd;
     }
     const uint32_t wr = b->request_sent < b->request_bytes ? SPARK_DRAFT_BRIDGE_POLL_WRITE : 0u;

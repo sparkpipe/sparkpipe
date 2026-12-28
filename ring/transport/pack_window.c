@@ -74,14 +74,33 @@ SparkStatus SparkPackWindowInitialize(SparkPackWindow *window, const SparkPackWi
     return SPARK_STATUS_OK;
 }
 
+void SparkPackWindowMarkStage(SparkPackWindow *window, uint32_t stage, uint64_t layer_offset)
+{
+    if (window == 0 || stage >= SPARK_PACK_WINDOW_STAGES)
+        return;
+    window->stage_layer_offset[stage] = layer_offset;
+    window->stage_valid[stage] = 1u;
+    if (window->active_stage == stage) {
+        window->staged_layer_offset = layer_offset;
+        window->staged = 1u;
+    }
+}
+
 void SparkPackWindowUseStage(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t stage)
 {
     if (window == 0 || layer == 0 || stage >= SPARK_PACK_WINDOW_STAGES)
         return;
+    window->active_stage = (uint8_t)stage;
     window->own_staging = window->stage_own[stage];
     window->partner_staging = window->stage_partner[stage];
-    window->staged_layer_offset = layer->experts.offset;
-    window->staged = 1u;
+    if (window->stage_valid[stage] != 0u &&
+        window->stage_layer_offset[stage] == layer->experts.offset) {
+        window->staged_layer_offset = layer->experts.offset;
+        window->staged = 1u;
+    } else {
+        window->stage_valid[stage] = 0u;
+        window->staged = 0u;
+    }
 }
 
 uint64_t SparkPackWindowDenseBytes(const SparkPackWindowLayer *layer)
@@ -174,9 +193,12 @@ static SparkStatus SparkPackStageExperts(SparkPackWindow *window, const SparkPac
             window->config.region + window->partner_staging + half);
     }
     if (status != SPARK_STATUS_OK) {
+        window->stage_valid[window->active_stage] = 0u;
         window->staged = 0u;
         SPARK_RETURN(status);
     }
+    window->stage_layer_offset[window->active_stage] = layer->experts.offset;
+    window->stage_valid[window->active_stage] = 1u;
     window->staged = 1u;
     window->staged_layer_offset = layer->experts.offset;
     return SPARK_STATUS_OK;
