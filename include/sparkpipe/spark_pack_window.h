@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdatomic.h>
 #include <stdint.h>
 
 #include "sparkpipe/spark_status.h"
@@ -51,11 +52,12 @@ typedef struct SparkPackWindow {
 	uint64_t expert_slot[SPARK_PACK_WINDOW_MAX_EXPERT_SLOTS];
 	uint64_t stage_own[SPARK_PACK_WINDOW_STAGES];
 	uint64_t stage_partner[SPARK_PACK_WINDOW_STAGES];
+	_Atomic uint64_t stage_cookie[SPARK_PACK_WINDOW_STAGES];
 	uint64_t own_staging;
 	uint64_t partner_staging;
 	uint64_t staged_layer_offset;
-	uint32_t staged;
-	uint32_t reserved0;
+	_Atomic uint32_t staged;
+	_Atomic uint32_t active_stage;
 	SparkWeightStreamBlock last_rotation;
 } SparkPackWindow;
 
@@ -74,6 +76,9 @@ uint64_t SparkPackWindowDenseBytes(const SparkPackWindowLayer *layer);
 SparkStatus SparkPackWindowDense(SparkPackWindow *window,
     const SparkPackWindowLayer *layer, uint32_t buffer,
     uint32_t tag, uint8_t **rank_base);
+void SparkPackWindowMarkStage(SparkPackWindow *window,
+    uint32_t stage, uint64_t layer_offset);
+void SparkPackWindowClearStage(SparkPackWindow *window, uint32_t stage);
 void SparkPackWindowUseStage(SparkPackWindow *window,
     const SparkPackWindowLayer *layer, uint32_t stage);
 SparkStatus SparkPackWindowStep(SparkPackWindow *window,
