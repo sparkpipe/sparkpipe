@@ -36,15 +36,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "cache/kv_snapshot.c": {
-      "max_nesting": 4,
-      "max_cognitive": 35,
-      "max_params": 8,
-      "max_bool_ops": 6,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 7,
-      "goto_count": 0
-    },
     "inference/kernels/attn_prefill.h": {
       "max_nesting": 2,
       "max_cognitive": 6,

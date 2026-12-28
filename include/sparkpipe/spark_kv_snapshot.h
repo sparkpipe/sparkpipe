@@ -127,55 +127,121 @@ typedef struct SparkKvSnapshotWriteTicket {
 	void *job;
 } SparkKvSnapshotWriteTicket;
 
+typedef struct SparkKvSnapshotWritePlan {
+	const SparkKvSnapshotKey *key;
+	const SparkKvSnapshotKey *parent;
+	const uint32_t *kinds;
+	const uint64_t *bytes;
+	uint32_t segment_count;
+	uint32_t reserved0;
+	uint64_t used_seconds;
+} SparkKvSnapshotWritePlan;
+
+typedef struct SparkKvSnapshotSegmentRead {
+	uint32_t segment_index;
+	uint32_t kind;
+	void *data;
+	uint64_t capacity;
+	uint64_t *bytes_out;
+} SparkKvSnapshotSegmentRead;
+
 #define SPARK_KV_SNAPSHOT_STORE_BYTES ((uint32_t)sizeof(SparkKvSnapshotStore))
 #define SPARK_KV_SNAPSHOT_FAILURE_RETRY_NS UINT64_C(10000000000)
 
 SparkStatus SparkKvSnapshotStoreOpen(
-    SparkKvSnapshotStore *store,const char *directory,SparkKvLedger *ledger,uint64_t queue_maximum_bytes);
+    SparkKvSnapshotStore *store,
+    const char *directory,
+    SparkKvLedger *ledger,
+    uint64_t queue_maximum_bytes);
 void SparkKvSnapshotStoreClose(SparkKvSnapshotStore *store);
-SparkStatus SparkKvSnapshotStoreSample(SparkKvSnapshotStore *store,SparkKvSnapshotStore *sample);
-SparkStatus SparkKvSnapshotPrune(SparkKvSnapshotStore *store,const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES]);
+SparkStatus SparkKvSnapshotStoreSample(SparkKvSnapshotStore *store, SparkKvSnapshotStore *sample);
+SparkStatus SparkKvSnapshotPrune(
+    SparkKvSnapshotStore *store,
+    const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES]);
 SparkStatus SparkKvSnapshotCountLayout(
-    SparkKvSnapshotStore *store,const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES],uint64_t *matching_files,
-        uint64_t *foreign_files);
+    SparkKvSnapshotStore *store,
+    const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES],
+    uint64_t *matching_files,
+    uint64_t *foreign_files);
 SparkStatus SparkKvSnapshotBinaryDigest(
-    const void *symbol,uint8_t digest[SPARK_SHA256_DIGEST_BYTES],char *path,uint32_t path_capacity);
+    const void *symbol,
+    uint8_t digest[SPARK_SHA256_DIGEST_BYTES],
+    char *path,
+    uint32_t path_capacity);
 SparkStatus SparkKvSnapshotPath(
-    const SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,const SparkKvSnapshotKey *parent,char *path,
-        uint32_t path_capacity);
+    const SparkKvSnapshotStore *store,
+    const SparkKvSnapshotKey *key,
+    const SparkKvSnapshotKey *parent,
+    char *path,
+    uint32_t path_capacity);
 SparkStatus SparkKvSnapshotWrite(
-    SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,const SparkKvSnapshotKey *parent,
-        const SparkKvSnapshotSegment *segments,uint32_t segment_count);
-SparkStatus SparkKvSnapshotWriteBegin(
-    SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,const SparkKvSnapshotKey *parent,const uint32_t *kinds,
-        const uint64_t *bytes,uint32_t segment_count,uint64_t used_seconds,SparkKvSnapshotWriteTicket *ticket);
+    SparkKvSnapshotStore *store,
+    const SparkKvSnapshotKey *key,
+    const SparkKvSnapshotKey *parent,
+    const SparkKvSnapshotSegment *segments,
+    uint32_t segment_count);
+SparkStatus SparkKvWriteBegin(
+    SparkKvSnapshotStore *store,
+    const SparkKvSnapshotWritePlan *plan,
+    SparkKvSnapshotWriteTicket *ticket);
 SparkStatus SparkKvSnapshotParent(
-    SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,SparkKvSnapshotKey *parent_out);
-uint32_t SparkKvSnapshotContains(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
-uint32_t SparkKvSnapshotStored(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
-SparkStatus SparkKvSnapshotWriteCommit(SparkKvSnapshotStore *store,SparkKvSnapshotWriteTicket *ticket);
-uint32_t SparkKvSnapshotTakeFailedWrites(
-    SparkKvSnapshotStore *store,SparkKvSnapshotKey *keys,SparkStatus *statuses,uint32_t capacity,uint32_t *lost_out);
-void SparkKvSnapshotWriteCancel(SparkKvSnapshotStore *store,SparkKvSnapshotWriteTicket *ticket);
+    SparkKvSnapshotStore *store,
+    const SparkKvSnapshotKey *key,
+    SparkKvSnapshotKey *parent_out);
+uint32_t SparkKvSnapshotContains(SparkKvSnapshotStore *store, const SparkKvSnapshotKey *key);
+uint32_t SparkKvSnapshotStored(SparkKvSnapshotStore *store, const SparkKvSnapshotKey *key);
+SparkStatus SparkKvSnapshotWriteCommit(
+    SparkKvSnapshotStore *store,
+    SparkKvSnapshotWriteTicket *ticket);
+uint32_t SparkKvTakeFailed(
+    SparkKvSnapshotStore *store,
+    SparkKvSnapshotKey *keys,
+    SparkStatus *statuses,
+    uint32_t capacity,
+    uint32_t *lost_out);
+void SparkKvSnapshotWriteCancel(SparkKvSnapshotStore *store, SparkKvSnapshotWriteTicket *ticket);
 SparkStatus SparkKvSnapshotFlush(SparkKvSnapshotStore *store);
 SparkStatus SparkKvSnapshotSyncDisk(SparkKvSnapshotStore *store);
 SparkStatus SparkKvSnapshotStat(
-    SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,SparkKvSnapshotFileHeader *header);
+    SparkKvSnapshotStore *store,
+    const SparkKvSnapshotKey *key,
+    SparkKvSnapshotFileHeader *header);
 SparkStatus SparkKvSnapshotRead(
-    SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,SparkKvSnapshotSegment *segments,uint32_t segment_count);
-SparkStatus SparkKvSnapshotReadSegment(
-    SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,uint32_t segment_index,uint32_t kind,void *data,
-        uint64_t capacity,uint64_t *bytes_out);
-SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key);
+    SparkKvSnapshotStore *store,
+    const SparkKvSnapshotKey *key,
+    SparkKvSnapshotSegment *segments,
+    uint32_t segment_count);
+SparkStatus SparkKvReadSegment(
+    SparkKvSnapshotStore *store,
+    const SparkKvSnapshotKey *key,
+    const SparkKvSnapshotSegmentRead *request);
+SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store, const SparkKvSnapshotKey *key);
 uint32_t SparkKvIsCacheFile(const char *name);
 uint32_t SparkKvIsShardName(const char *name);
 #define SparkKvSnapshotIsCacheFileName SparkKvIsCacheFile
 #define SparkKvSnapshotIsShardName SparkKvIsShardName
+#define SparkKvSnapshotTakeFailedWrites SparkKvTakeFailed
+#define SparkKvSnapshotWriteBegin(st_p, k_p, par_p, kd_p, by_p, sc_v, us_v, tk_p) \
+    SparkKvWriteBegin((st_p), &(const SparkKvSnapshotWritePlan){ \
+        .key = (k_p), .parent = (par_p), .kinds = (kd_p), .bytes = (by_p), \
+        .segment_count = (sc_v), .reserved0 = 0u, .used_seconds = (us_v)}, (tk_p))
+#define SparkKvSnapshotReadSegment(st_p, k_p, idx_v, kd_v, dt_p, cap_v, out_p) \
+    SparkKvReadSegment((st_p), (k_p), &(const SparkKvSnapshotSegmentRead){ \
+        .segment_index = (idx_v), .kind = (kd_v), .data = (dt_p), \
+        .capacity = (cap_v), .bytes_out = (out_p)})
 SparkStatus SparkKvSnapshotPurgeDirectory(
-    SparkKvLedger *ledger,const char *directory,SparkKvSnapshotPurgeResult *result);
-SparkStatus SparkKvSnapshotPurgeTree(SparkKvLedger *ledger,const char *root,SparkKvSnapshotPurgeResult *result);
+    SparkKvLedger *ledger,
+    const char *directory,
+    SparkKvSnapshotPurgeResult *result);
+SparkStatus SparkKvSnapshotPurgeTree(
+    SparkKvLedger *ledger,
+    const char *root,
+    SparkKvSnapshotPurgeResult *result);
 SparkStatus SparkKvSnapshotPurgeOldest(
-    SparkKvLedger *ledger,const char *directory,uint64_t needed_bytes,uint64_t *freed_bytes);
+    SparkKvLedger *ledger,
+    const char *directory,
+    uint64_t needed_bytes,
+    uint64_t *freed_bytes);
 
 #ifdef __cplusplus
 }
