@@ -63,24 +63,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/kernel_math.h": {
-      "max_nesting": 0,
-      "max_cognitive": 2,
-      "max_params": 8,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/kv_shard.h": {
-      "max_nesting": 1,
-      "max_cognitive": 6,
-      "max_params": 14,
-      "max_bool_ops": 8,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/linear_attn.h": {
       "max_nesting": 1,
       "max_cognitive": 11,
@@ -97,24 +79,6 @@
       "max_bool_ops": 9,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/skinny.h": {
-      "max_nesting": 2,
-      "max_cognitive": 25,
-      "max_params": 15,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/stream_gemm.h": {
-      "max_nesting": 3,
-      "max_cognitive": 44,
-      "max_params": 13,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 1,
       "goto_count": 0
     },
     "inference/runner/device_collective.c": {
@@ -996,15 +960,6 @@
       "max_params": 26,
       "max_bool_ops": 3,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/minimax_m3.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 23,
-      "max_params": 23,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
