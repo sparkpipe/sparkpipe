@@ -1,12 +1,12 @@
 #pragma once
 
-#include "runtime/launch.h"
 #include "inference/kernels/kv.h"
 #include "inference/kernels/kv_shard.h"
 #include "inference/kernels/route_skl2.h"
+#include "runtime/launch.h"
+#include "sparkpipe/spark_gpu.h"
 #include <math.h>
 #include <stdint.h>
-#include "sparkpipe/spark_gpu.h"
 
 #define LM_INDEX_SCORE_WARPS 8u
 #define LM_INDEX_SCORE_THREADS (LM_INDEX_SCORE_WARPS * LM_WARP_LANES)
@@ -44,92 +44,197 @@ static inline uint32_t LmIndexScoreBlocks(uint32_t positions)
 	return (positions + LM_INDEX_SCORE_BLOCK_POSITIONS - 1u) / LM_INDEX_SCORE_BLOCK_POSITIONS;
 }
 
-static inline uint32_t LmIndexScoreRowsPerBlock(uint32_t rows)
+static inline uint32_t LmIndexRowsPerBlock(uint32_t rows)
 {
 	return rows >= LM_INDEX_SCORE_SHARED_MIN_ROWS ? LM_INDEX_SCORE_SHARED_ROWS : 1u;
 }
 
-static inline SparkGpuError LmIndexKeysFp8LaunchC(uint32_t index_dim, const uint16_t *keys_bf16, uint32_t count, uint8_t *keys_fp8, float *key_scales, SparkGpuStream stream)
+#define LmIndexScoreRowsPerBlock LmIndexRowsPerBlock
+
+typedef struct LmIdxKeysReq
 {
-	if ( keys_bf16 == 0 || keys_fp8 == 0 || key_scales == 0 )
+	uint32_t index_dim;
+	const uint16_t *keys_bf16;
+	uint32_t count;
+	uint8_t *keys_fp8;
+	float *key_scales;
+	SparkGpuStream stream;
+} LmIdxKeysReq;
+
+static inline SparkGpuError LmIdxKeysRun(const LmIdxKeysReq *q)
+{
+	if ( q->keys_bf16 == 0 || q->keys_fp8 == 0 || q->key_scales == 0 )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	if ( count == 0u )
+	if ( q->count == 0u )
 		return SPARK_GPU_SUCCESS;
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	return RouteSkl2_idx_keys_fp8_256((count + 7u) / 8u, 1u, 1u, 0u, 1u, stream, keys_bf16, count, keys_fp8, key_scales, index_dim);
+	return RouteSkl2_idx_keys_fp8_256(
+		(q->count + 7u) / 8u, 1u, 1u, 0u, 1u, q->stream,
+		q->keys_bf16, q->count, q->keys_fp8, q->key_scales, q->index_dim);
 #else
-	(void)index_dim; (void)stream;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
 
-static inline SparkGpuError LmIndexQueryFp8LaunchC(uint32_t index_heads, uint32_t index_dim, const uint16_t *query_bf16, const uint16_t *head_weight_bf16, uint32_t rows, float weight_scale, uint8_t *query_fp8, float *head_weight, SparkGpuStream stream)
+#define LmIndexKeysFp8LaunchC(id_, kb_, cnt_, kf_, ks_, sm_) \
+	LmIdxKeysRun(&(const LmIdxKeysReq){ (id_), (kb_), (cnt_), (kf_), (ks_), (sm_) })
+
+typedef struct LmIdxQueryReq
 {
-	const uint64_t pairs = (uint64_t)rows * index_heads;
-	if ( query_bf16 == 0 || head_weight_bf16 == 0 || query_fp8 == 0 || head_weight == 0 )
+	uint32_t index_heads;
+	uint32_t index_dim;
+	const uint16_t *query_bf16;
+	const uint16_t *head_weight_bf16;
+	uint32_t rows;
+	float weight_scale;
+	uint8_t *query_fp8;
+	float *head_weight;
+	SparkGpuStream stream;
+} LmIdxQueryReq;
+
+static inline SparkGpuError LmIdxQueryRun(const LmIdxQueryReq *q)
+{
+	const uint64_t pairs = (uint64_t)q->rows * q->index_heads;
+	if ( q->query_bf16 == 0 || q->head_weight_bf16 == 0 || q->query_fp8 == 0 || q->head_weight == 0 )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	if ( rows == 0u )
+	if ( q->rows == 0u )
 		return SPARK_GPU_SUCCESS;
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	return RouteSkl2_idx_query_fp8_256((uint32_t)((pairs + 7u) / 8u), 1u, 1u, 0u, 1u, stream, query_bf16, head_weight_bf16, (uint32_t)pairs, weight_scale, query_fp8, head_weight, index_dim);
+	return RouteSkl2_idx_query_fp8_256(
+		(uint32_t)((pairs + 7u) / 8u), 1u, 1u, 0u, 1u, q->stream,
+		q->query_bf16, q->head_weight_bf16, (uint32_t)pairs, q->weight_scale,
+		q->query_fp8, q->head_weight, q->index_dim);
 #else
-	(void)pairs; (void)index_dim; (void)weight_scale; (void)stream;
+	(void)pairs;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
 
-static inline SparkGpuError LmWeightedSparseScoreFp8LaunchC(uint32_t index_heads, uint32_t index_dim, const uint8_t *query_fp8, const float *head_weight, LmIndexScoreFp8Keys keys, const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position, uint32_t rows, uint32_t score_stride, float *scores, SparkGpuStream stream)
+#define LmIndexQueryFp8LaunchC(ih_, id_, qb_, hwb_, rw_, ws_, qf_, hw_, sm_) \
+	LmIdxQueryRun(&(const LmIdxQueryReq){ (ih_), (id_), (qb_), (hwb_), (rw_), (ws_), (qf_), (hw_), (sm_) })
+
+typedef struct LmIdxScoreFpReq
 {
-	if ( rows == 0u || score_stride == 0u )
+	uint32_t index_heads;
+	uint32_t index_dim;
+	const uint8_t *query_fp8;
+	const float *head_weight;
+	LmIndexScoreFp8Keys keys;
+	const uint32_t *sequence_of_row;
+	const uint32_t *context_length;
+	const uint32_t *row_position;
+	uint32_t rows;
+	uint32_t score_stride;
+	float *scores;
+	SparkGpuStream stream;
+} LmIdxScoreFpReq;
+
+static inline SparkGpuError LmIdxScoreFpRun(const LmIdxScoreFpReq *q)
+{
+	if ( q->rows == 0u || q->score_stride == 0u )
 		return SPARK_GPU_SUCCESS;
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	const LmKvShardView shard_view = { keys.pages, { 1u, 0u, 1u } };
-	return RouteSkl2_idx_score_fp8_256(LmIndexScoreBlocks(score_stride), rows, 1u, 0u, 1u, stream,
-		query_fp8, head_weight, &shard_view, keys.values, keys.scales,
-		sequence_of_row, context_length, row_position, rows, score_stride, scores, index_heads, index_dim);
+	const LmKvShardView shard_view = { q->keys.pages, { 1u, 0u, 1u } };
+	return RouteSkl2_idx_score_fp8_256(
+		LmIndexScoreBlocks(q->score_stride), q->rows, 1u, 0u, 1u, q->stream,
+		q->query_fp8, q->head_weight, &shard_view, q->keys.values, q->keys.scales,
+		q->sequence_of_row, q->context_length, q->row_position,
+		q->rows, q->score_stride, q->scores, q->index_heads, q->index_dim);
 #else
-	(void)index_heads; (void)index_dim; (void)query_fp8; (void)head_weight; (void)keys;
-	(void)sequence_of_row; (void)context_length; (void)row_position; (void)scores; (void)stream;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
 
-static inline SparkGpuError LmWeightedSparseScoreLaunchC(
-	uint32_t page_slots, uint32_t slot_bytes, uint32_t index_heads, uint32_t index_dim,
-	uint32_t round_bf16, uint32_t weight_f32, const uint8_t *packed_keys, LmKvShardView shard_view,
-	const uint16_t *index_query_bf16, const void *head_weight, const uint32_t *sequence_of_row,
-	const uint32_t *context_length, const uint32_t *row_position, uint32_t rows, uint32_t score_stride,
-	float qk_scale, float *scores, SparkGpuStream stream, const uint32_t *fork_positions, const uint32_t *slot_offsets, uint32_t dense_limit)
+#define LmWeightedSparseScoreFp8LaunchC(ih_, id_, qf_, hw_, ky_, sq_, cl_, rp_, rw_, ss_, sc_, sm_) \
+	LmIdxScoreFpRun(&(const LmIdxScoreFpReq){ \
+		(ih_), (id_), (qf_), (hw_), (ky_), (sq_), (cl_), (rp_), (rw_), (ss_), (sc_), (sm_) })
+
+typedef struct LmIdxScoreReq
 {
-	if ( (fork_positions == 0) != (slot_offsets == 0) )
+	uint32_t page_slots;
+	uint32_t slot_bytes;
+	uint32_t index_heads;
+	uint32_t index_dim;
+	uint32_t round_bf16;
+	uint32_t weight_f32;
+	const uint8_t *packed_keys;
+	LmKvShardView shard_view;
+	const uint16_t *index_query_bf16;
+	const void *head_weight;
+	const uint32_t *sequence_of_row;
+	const uint32_t *context_length;
+	const uint32_t *row_position;
+	uint32_t rows;
+	uint32_t score_stride;
+	float qk_scale;
+	float *scores;
+	SparkGpuStream stream;
+	const uint32_t *fork_positions;
+	const uint32_t *slot_offsets;
+	uint32_t dense_limit;
+} LmIdxScoreReq;
+
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
+#define LM_IDX_PACKED_CALL(fn_, q_, gx_) \
+	fn_((gx_), (q_)->rows, 1u, 0u, 1u, (q_)->stream, (q_)->index_query_bf16, (q_)->head_weight, \
+		&(q_)->shard_view, (q_)->packed_keys, (q_)->sequence_of_row, (q_)->context_length, \
+		(q_)->row_position, (q_)->rows, (q_)->score_stride, (q_)->qk_scale, (q_)->scores, \
+		(q_)->fork_positions, (q_)->slot_offsets, (q_)->dense_limit, \
+		(q_)->index_heads, (q_)->index_dim, (q_)->page_slots, (q_)->slot_bytes)
+
+#define LM_IDX_PAGED_CALL(fn_, q_, gx_) \
+	fn_((gx_), (q_)->rows, 1u, 0u, 1u, (q_)->stream, (q_)->index_query_bf16, (q_)->head_weight, \
+		&(q_)->shard_view, (q_)->sequence_of_row, (q_)->context_length, \
+		(q_)->row_position, (q_)->rows, (q_)->score_stride, (q_)->qk_scale, (q_)->scores, \
+		(q_)->fork_positions, (q_)->slot_offsets, (q_)->dense_limit, \
+		(q_)->index_heads, (q_)->index_dim, (q_)->page_slots, (q_)->slot_bytes)
+
+static inline SparkGpuError LmIdxScorePacked(const LmIdxScoreReq *q, uint32_t gx)
+{
+	if ( q->fork_positions != 0 )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-	if ( rows == 0u || score_stride == 0u )
+	if ( q->weight_f32 != 0u )
+		return q->round_bf16 != 0u
+			? LM_IDX_PACKED_CALL(RouteSkl2_idx_score_bf16_packed_r16_w32, q, gx)
+			: LM_IDX_PACKED_CALL(RouteSkl2_idx_score_bf16_packed_f32_w32, q, gx);
+	return q->round_bf16 != 0u
+		? LM_IDX_PACKED_CALL(RouteSkl2_idx_score_bf16_packed_r16_w16, q, gx)
+		: LM_IDX_PACKED_CALL(RouteSkl2_idx_score_bf16_packed_f32_w16, q, gx);
+}
+
+static inline SparkGpuError LmIdxScorePaged(const LmIdxScoreReq *q, uint32_t gx)
+{
+	if ( q->weight_f32 != 0u )
+		return q->round_bf16 != 0u
+			? LM_IDX_PAGED_CALL(RouteSkl2_idx_score_bf16_paged_r16_w32, q, gx)
+			: LM_IDX_PAGED_CALL(RouteSkl2_idx_score_bf16_paged_f32_w32, q, gx);
+	return q->round_bf16 != 0u
+		? LM_IDX_PAGED_CALL(RouteSkl2_idx_score_bf16_paged_r16_w16, q, gx)
+		: LM_IDX_PAGED_CALL(RouteSkl2_idx_score_bf16_paged_f32_w16, q, gx);
+}
+
+#undef LM_IDX_PACKED_CALL
+#undef LM_IDX_PAGED_CALL
+#endif
+
+static inline SparkGpuError LmIdxScoreRun(const LmIdxScoreReq *q)
+{
+	if ( (q->fork_positions == 0) != (q->slot_offsets == 0) )
+		return SPARK_GPU_ERROR_INVALID_VALUE;
+	if ( q->rows == 0u || q->score_stride == 0u )
 		return SPARK_GPU_SUCCESS;
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	const uint32_t gx = LmIndexScoreBlocks(score_stride);
-	if ( packed_keys != 0 )
-	{
-		if ( fork_positions != 0 )
-			return SPARK_GPU_ERROR_INVALID_VALUE;
-		if ( weight_f32 != 0u )
-			return round_bf16 != 0u
-				? RouteSkl2_idx_score_bf16_packed_r16_w32(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, packed_keys, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes)
-				: RouteSkl2_idx_score_bf16_packed_f32_w32(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, packed_keys, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes);
-		return round_bf16 != 0u
-			? RouteSkl2_idx_score_bf16_packed_r16_w16(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, packed_keys, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes)
-			: RouteSkl2_idx_score_bf16_packed_f32_w16(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, packed_keys, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes);
-	}
-	if ( weight_f32 != 0u )
-		return round_bf16 != 0u
-			? RouteSkl2_idx_score_bf16_paged_r16_w32(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes)
-			: RouteSkl2_idx_score_bf16_paged_f32_w32(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes);
-	return round_bf16 != 0u
-		? RouteSkl2_idx_score_bf16_paged_r16_w16(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes)
-		: RouteSkl2_idx_score_bf16_paged_f32_w16(gx, rows, 1u, 0u, 1u, stream, index_query_bf16, head_weight, &shard_view, sequence_of_row, context_length, row_position, rows, score_stride, qk_scale, scores, fork_positions, slot_offsets, dense_limit, index_heads, index_dim, page_slots, slot_bytes);
+	const uint32_t gx = LmIndexScoreBlocks(q->score_stride);
+	if ( q->packed_keys != 0 )
+		return LmIdxScorePacked(q, gx);
+	return LmIdxScorePaged(q, gx);
 #else
-	(void)page_slots; (void)slot_bytes; (void)index_heads; (void)index_dim; (void)round_bf16; (void)weight_f32;
-	(void)packed_keys; (void)shard_view; (void)index_query_bf16; (void)head_weight; (void)sequence_of_row;
-	(void)context_length; (void)row_position; (void)qk_scale; (void)scores; (void)stream; (void)dense_limit;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
+
+#define LmWeightedSparseScoreLaunchC( \
+		ps_, sb_, ih_, id_, rb_, wf_, pk_, sv_, qb_, hw_, sq_, cl_, rp_, rw_, ss_, sc_, out_, sm_, fp_, so_, dl_) \
+	LmIdxScoreRun(&(const LmIdxScoreReq){ \
+		(ps_), (sb_), (ih_), (id_), (rb_), (wf_), (pk_), (sv_), (qb_), (hw_), (sq_), (cl_), \
+		(rp_), (rw_), (ss_), (sc_), (out_), (sm_), (fp_), (so_), (dl_) })

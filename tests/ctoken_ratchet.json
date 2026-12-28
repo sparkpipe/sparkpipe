@@ -45,24 +45,6 @@
       "max_line_chars": 253,
       "packed_lines": 2
     },
-    "inference/kernels/attn_prefill.h": {
-      "tokens": 948,
-      "lines": 106,
-      "max_func_tokens": 223,
-      "max_func_lines": 24,
-      "long_lines": 7,
-      "max_line_chars": 149,
-      "packed_lines": 0
-    },
-    "inference/kernels/cell_mma.h": {
-      "tokens": 1586,
-      "lines": 85,
-      "max_func_tokens": 364,
-      "max_func_lines": 14,
-      "long_lines": 22,
-      "max_line_chars": 502,
-      "packed_lines": 13
-    },
     "inference/kernels/dflash2_stage_common.h": {
       "tokens": 7666,
       "lines": 432,
@@ -81,33 +63,6 @@
       "max_line_chars": 493,
       "packed_lines": 121
     },
-    "inference/kernels/gqa_shard.h": {
-      "tokens": 1405,
-      "lines": 122,
-      "max_func_tokens": 736,
-      "max_func_lines": 39,
-      "long_lines": 15,
-      "max_line_chars": 329,
-      "packed_lines": 0
-    },
-    "inference/kernels/hc.h": {
-      "tokens": 737,
-      "lines": 81,
-      "max_func_tokens": 207,
-      "max_func_lines": 24,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
-    "inference/kernels/index_score.h": {
-      "tokens": 1293,
-      "lines": 135,
-      "max_func_tokens": 586,
-      "max_func_lines": 39,
-      "long_lines": 14,
-      "max_line_chars": 350,
-      "packed_lines": 7
-    },
     "inference/kernels/linear_attn.h": {
       "tokens": 1961,
       "lines": 78,
@@ -116,15 +71,6 @@
       "long_lines": 26,
       "max_line_chars": 416,
       "packed_lines": 2
-    },
-    "inference/kernels/moe_local.h": {
-      "tokens": 613,
-      "lines": 51,
-      "max_func_tokens": 93,
-      "max_func_lines": 7,
-      "long_lines": 10,
-      "max_line_chars": 311,
-      "packed_lines": 0
     },
     "inference/kernels/project.h": {
       "tokens": 936,
@@ -135,15 +81,6 @@
       "max_line_chars": 335,
       "packed_lines": 0
     },
-    "inference/kernels/scale.h": {
-      "tokens": 1023,
-      "lines": 122,
-      "max_func_tokens": 263,
-      "max_func_lines": 23,
-      "long_lines": 10,
-      "max_line_chars": 149,
-      "packed_lines": 3
-    },
     "inference/kernels/skinny.h": {
       "tokens": 3918,
       "lines": 218,
@@ -153,15 +90,6 @@
       "max_line_chars": 386,
       "packed_lines": 36
     },
-    "inference/kernels/stage_head.h": {
-      "tokens": 1833,
-      "lines": 75,
-      "max_func_tokens": 220,
-      "max_func_lines": 9,
-      "long_lines": 32,
-      "max_line_chars": 340,
-      "packed_lines": 5
-    },
     "inference/kernels/stream_gemm.h": {
       "tokens": 2993,
       "lines": 182,
@@ -170,15 +98,6 @@
       "long_lines": 49,
       "max_line_chars": 481,
       "packed_lines": 7
-    },
-    "inference/kernels/weight_prefetch.h": {
-      "tokens": 1250,
-      "lines": 90,
-      "max_func_tokens": 227,
-      "max_func_lines": 16,
-      "long_lines": 15,
-      "max_line_chars": 215,
-      "packed_lines": 17
     },
     "inference/runner/device_collective_tb5.c": {
       "tokens": 11788,
@@ -1458,15 +1377,6 @@
       "max_line_chars": 855,
       "packed_lines": 1287
     },
-    "skl2/kernels/beam.skl2": {
-      "tokens": 2675,
-      "lines": 168,
-      "max_func_tokens": 449,
-      "max_func_lines": 29,
-      "long_lines": 18,
-      "max_line_chars": 240,
-      "packed_lines": 24
-    },
     "skl2/kernels/collective.skl2": {
       "tokens": 51227,
       "lines": 1261,
@@ -1475,15 +1385,6 @@
       "long_lines": 765,
       "max_line_chars": 569,
       "packed_lines": 718
-    },
-    "skl2/kernels/ergo.skl2": {
-      "tokens": 4329,
-      "lines": 247,
-      "max_func_tokens": 517,
-      "max_func_lines": 26,
-      "long_lines": 35,
-      "max_line_chars": 239,
-      "packed_lines": 37
     },
     "skl2/kernels/ernie55.skl2": {
       "tokens": 11875,
@@ -1664,15 +1565,6 @@
       "long_lines": 24,
       "max_line_chars": 251,
       "packed_lines": 138
-    },
-    "skl2/stdlib/allreduce.skl2": {
-      "tokens": 1349,
-      "lines": 246,
-      "max_func_tokens": 459,
-      "max_func_lines": 50,
-      "long_lines": 2,
-      "max_line_chars": 199,
-      "packed_lines": 2
     },
     "skl2/stdlib/allreduce_ops.skl2": {
       "tokens": 13707,
