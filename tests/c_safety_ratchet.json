@@ -8,10 +8,6 @@
       "bare_int_types": 27,
       "hot_heap_allocs": 17
     },
-    "inference/kernels/dflash2_stage_common.h": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 1
-    },
     "inference/kernels/dspark_draft_stage_common.h": {
       "bare_int_types": 7,
       "hot_heap_allocs": 15
