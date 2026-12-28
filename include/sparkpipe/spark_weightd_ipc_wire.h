@@ -401,12 +401,58 @@ typedef struct SparkWeightdIdentity {
 } SparkWeightdIdentity;
 
 typedef struct SparkWeightdIpcHeader {
-    uint32_t magic;
-    uint32_t abi_version;
-    uint32_t kind;
-    uint32_t body_bytes;
+    uint32_t magic, abi_version;
+    uint32_t kind, body_bytes;
     uint64_t request_id;
 } SparkWeightdIpcHeader;
+
+#define SPARK_WEIGHTD_IPC_U64_U32(Tag, G0, F0) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint64_t G0; \
+        uint32_t F0; \
+    } SparkWeightdIpc##Tag
+
+#define SPARK_WEIGHTD_IPC_U32_PAIR(Tag, F0, F1) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint32_t F0, F1; \
+    } SparkWeightdIpc##Tag
+
+#define SPARK_WEIGHTD_IPC_U64_U32_PAIR(Tag, G0, F0, F1) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint64_t G0; \
+        uint32_t F0, F1; \
+    } SparkWeightdIpc##Tag
+
+#define SPARK_WEIGHTD_IPC_3U64_2U32(Tag, G0, G1, G2, F0, F1) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint64_t G0, G1, G2; \
+        uint32_t F0, F1; \
+    } SparkWeightdIpc##Tag
+
+#define SPARK_WEIGHTD_IPC_4U64_4U32(Tag, G0, G1, G2, G3, F0, F1, F2, F3) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint64_t G0, G1, G2, G3; \
+        uint32_t F0, F1, F2, F3; \
+    } SparkWeightdIpc##Tag
+
+#define SPARK_WEIGHTD_IPC_U64_4U32(Tag, G0, F0, F1, F2, F3) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint64_t G0; \
+        uint32_t F0, F1, F2, F3; \
+    } SparkWeightdIpc##Tag
+
+#define SPARK_WEIGHTD_IPC_2U64_4U32(Tag, G0, G1, F0, F1, F2, F3) \
+    typedef struct SparkWeightdIpc##Tag { \
+        SparkWeightdIpcHeader header; \
+        uint64_t G0, G1; \
+        uint32_t F0, F1, F2, F3; \
+    } SparkWeightdIpc##Tag
 
 typedef struct SparkWeightdIpcMeshMapResult {
     SparkWeightdIpcHeader header;
@@ -428,14 +474,8 @@ typedef struct SparkWeightdIpcHello {
     SparkWeightdIpcHeader header;
 } SparkWeightdIpcHello;
 
-typedef struct SparkWeightdIpcHelloAck {
-    SparkWeightdIpcHeader header;
-    uint64_t daemon_generation;
-    uint64_t resident_bytes;
-    uint64_t device_bytes_max;
-    uint32_t status;
-    uint32_t arena_count;
-} SparkWeightdIpcHelloAck;
+SPARK_WEIGHTD_IPC_3U64_2U32(
+    HelloAck, daemon_generation, resident_bytes, device_bytes_max, status, arena_count);
 
 typedef struct SparkWeightdIpcAttach {
     SparkWeightdIpcHeader header;
@@ -443,45 +483,23 @@ typedef struct SparkWeightdIpcAttach {
     char pack_path[SPARK_WEIGHTD_PATH_BYTES];
 } SparkWeightdIpcAttach;
 
-typedef struct SparkWeightdIpcAttachResult {
-    SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint64_t device_handle;
-    uint64_t arena_bytes;
-    uint64_t resident_bytes;
-    uint32_t status;
-    uint32_t refcount;
-    uint32_t arena_count;
-    uint32_t loaded_from_pack;
-} SparkWeightdIpcAttachResult;
+SPARK_WEIGHTD_IPC_4U64_4U32(AttachResult,
+    arena_generation, device_handle, arena_bytes, resident_bytes, status, refcount, arena_count, loaded_from_pack);
 
 typedef struct SparkWeightdIpcDetach {
     SparkWeightdIpcHeader header;
     uint64_t arena_generation;
 } SparkWeightdIpcDetach;
 
-typedef struct SparkWeightdIpcDetachResult {
-    SparkWeightdIpcHeader header;
-    uint64_t resident_bytes;
-    uint32_t status;
-    uint32_t refcount;
-    uint32_t arena_count;
-    uint32_t reserved0;
-} SparkWeightdIpcDetachResult;
+SPARK_WEIGHTD_IPC_U64_4U32(
+    DetachResult, resident_bytes, status, refcount, arena_count, reserved0);
 
 typedef struct SparkWeightdIpcReclaim {
     SparkWeightdIpcHeader header;
 } SparkWeightdIpcReclaim;
 
-typedef struct SparkWeightdIpcReclaimResult {
-    SparkWeightdIpcHeader header;
-    uint64_t reclaimed_bytes;
-    uint64_t resident_bytes;
-    uint32_t status;
-    uint32_t reclaimed_arena_count;
-    uint32_t arena_count;
-    uint32_t busy_arena_count;
-} SparkWeightdIpcReclaimResult;
+SPARK_WEIGHTD_IPC_2U64_4U32(ReclaimResult,
+    reclaimed_bytes, resident_bytes, status, reclaimed_arena_count, arena_count, busy_arena_count);
 
 typedef struct SparkWeightdIpcReclaimPack {
     SparkWeightdIpcHeader header;
@@ -489,12 +507,7 @@ typedef struct SparkWeightdIpcReclaimPack {
     char reserved[7];
 } SparkWeightdIpcReclaimPack;
 
-typedef struct SparkWeightdIpcExport {
-    SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint32_t batch_offset;
-    uint32_t reserved0;
-} SparkWeightdIpcExport;
+SPARK_WEIGHTD_IPC_U64_U32_PAIR(Export, arena_generation, batch_offset, reserved0);
 
 typedef struct SparkWeightdIpcExportResult {
     SparkWeightdIpcHeader header;
@@ -536,22 +549,10 @@ typedef struct SparkWeightdIpcAttachLazyResult {
     int32_t pool_fd;
 } SparkWeightdIpcAttachLazyResult;
 
-typedef struct SparkWeightdIpcSlotExport {
-    SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint32_t slot_offset;
-    uint32_t reserved0;
-} SparkWeightdIpcSlotExport;
+SPARK_WEIGHTD_IPC_U64_U32_PAIR(SlotExport, arena_generation, slot_offset, reserved0);
 
-typedef struct SparkWeightdIpcSlotExportResult {
-    SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint64_t chunk_bytes;
-    uint32_t status;
-    uint32_t slot_count;
-    uint32_t slot_offset;
-    uint32_t batch_count;
-} SparkWeightdIpcSlotExportResult;
+SPARK_WEIGHTD_IPC_2U64_4U32(SlotExportResult,
+    arena_generation, chunk_bytes, status, slot_count, slot_offset, batch_count);
 
 typedef struct SparkWeightdIpcLeaseSlots {
     SparkWeightdIpcHeader header;
@@ -576,17 +577,9 @@ typedef struct SparkWeightdIpcLeaseSlotsResult {
 static_assert(sizeof(SparkWeightdIpcLeaseSlotsResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,
     "lease slot batch exceeds IPC frame");
 
-typedef struct SparkWeightdIpcEpochExport {
-    SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint32_t reserved;
-} SparkWeightdIpcEpochExport;
+SPARK_WEIGHTD_IPC_U64_U32(EpochExport, arena_generation, reserved);
 
-typedef struct SparkWeightdIpcEpochExportResult {
-    SparkWeightdIpcHeader header;
-    uint32_t status;
-    uint32_t reserved;
-} SparkWeightdIpcEpochExportResult;
+SPARK_WEIGHTD_IPC_U32_PAIR(EpochExportResult, status, reserved);
 
 typedef struct SparkWeightdIpcResidency {
     SparkWeightdIpcHeader header;
@@ -598,24 +591,11 @@ typedef struct SparkWeightdIpcKvPoolDrop {
     char label[SPARK_WEIGHTD_KV_POOL_LABEL_BYTES];
 } SparkWeightdIpcKvPoolDrop;
 
-typedef struct SparkWeightdIpcKvPoolDropResult {
-    SparkWeightdIpcHeader header;
-    uint64_t released_bytes;
-    uint32_t status;
-    uint32_t released_count;
-    uint32_t busy_count;
-    uint32_t reserved;
-} SparkWeightdIpcKvPoolDropResult;
+SPARK_WEIGHTD_IPC_U64_4U32(
+    KvPoolDropResult, released_bytes, status, released_count, busy_count, reserved);
 
-typedef struct SparkWeightdIpcResidencyResult {
-    SparkWeightdIpcHeader header;
-    uint64_t present_bytes;
-    uint64_t epoch;
-    uint32_t status;
-    uint32_t group_count;
-    uint32_t present_count;
-    uint32_t fixed_pool;
-} SparkWeightdIpcResidencyResult;
+SPARK_WEIGHTD_IPC_2U64_4U32(ResidencyResult,
+    present_bytes, epoch, status, group_count, present_count, fixed_pool);
 
 typedef struct SparkWeightdMeshTopology {
     uint32_t rank_count;
@@ -630,23 +610,11 @@ typedef struct SparkWeightdIpcLaneAcquire {
     SparkWeightdMeshTopology topology;
 } SparkWeightdIpcLaneAcquire;
 
-typedef struct SparkWeightdIpcLaneAcquireResult {
-    SparkWeightdIpcHeader header;
-    uint32_t status;
-    uint32_t lane;
-} SparkWeightdIpcLaneAcquireResult;
+SPARK_WEIGHTD_IPC_U32_PAIR(LaneAcquireResult, status, lane);
 
-typedef struct SparkWeightdIpcEvict {
-    SparkWeightdIpcHeader header;
-    uint32_t target_lane;
-    uint32_t reserved;
-} SparkWeightdIpcEvict;
+SPARK_WEIGHTD_IPC_U32_PAIR(Evict, target_lane, reserved);
 
-typedef struct SparkWeightdIpcEvictResult {
-    SparkWeightdIpcHeader header;
-    uint32_t status;
-    uint32_t released_leases;
-} SparkWeightdIpcEvictResult;
+SPARK_WEIGHTD_IPC_U32_PAIR(EvictResult, status, released_leases);
 
 #define SPARK_WEIGHTD_IPC_EVICT_BYTES ((uint32_t)sizeof(SparkWeightdIpcEvict))
 #define SPARK_WEIGHTD_IPC_EVICT_RESULT_BYTES \
@@ -655,18 +623,9 @@ typedef struct SparkWeightdIpcEvictResult {
 #define SPARK_WEIGHTD_IPC_EPOCH_EXPORT_BYTES ((uint32_t)sizeof(SparkWeightdIpcEpochExport))
 #define SPARK_WEIGHTD_IPC_EPOCH_EXPORT_RESULT_BYTES ((uint32_t)sizeof(SparkWeightdIpcEpochExportResult))
 
-typedef struct SparkWeightdIpcMeshActivity {
-    SparkWeightdIpcHeader header;
-    uint64_t generation;
-    uint32_t active;
-    uint32_t lane;
-} SparkWeightdIpcMeshActivity;
+SPARK_WEIGHTD_IPC_U64_U32_PAIR(MeshActivity, generation, active, lane);
 
-typedef struct SparkWeightdIpcMeshActivityResult {
-    SparkWeightdIpcHeader header;
-    uint32_t status;
-    uint32_t reserved0;
-} SparkWeightdIpcMeshActivityResult;
+SPARK_WEIGHTD_IPC_U32_PAIR(MeshActivityResult, status, reserved0);
 
 typedef struct SparkWeightdIpcMeshWrite {
     SparkWeightdIpcHeader header;
@@ -678,11 +637,7 @@ typedef struct SparkWeightdIpcMeshWrite {
     uint32_t reserved2;
 } SparkWeightdIpcMeshWrite;
 
-typedef struct SparkWeightdIpcMeshWriteResult {
-    SparkWeightdIpcHeader header;
-    uint32_t status;
-    uint32_t reserved;
-} SparkWeightdIpcMeshWriteResult;
+SPARK_WEIGHTD_IPC_U32_PAIR(MeshWriteResult, status, reserved);
 
 typedef struct SparkWeightdIpcMeshBroadcast {
     SparkWeightdIpcHeader header;
@@ -696,11 +651,7 @@ typedef struct SparkWeightdIpcMeshBroadcast {
     uint64_t seq_remote_offset;
 } SparkWeightdIpcMeshBroadcast;
 
-typedef struct SparkWeightdIpcMeshBroadcastResult {
-    SparkWeightdIpcHeader header;
-    uint32_t status;
-    uint32_t posted_count;
-} SparkWeightdIpcMeshBroadcastResult;
+SPARK_WEIGHTD_IPC_U32_PAIR(MeshBroadcastResult, status, posted_count);
 
 #define SPARK_WEIGHTD_MESH_STATUS_LAYOUT 1u
 #define SPARK_WEIGHTD_MESH_STATUS_LAYOUT_COMPAT 1u
@@ -735,11 +686,7 @@ typedef struct SparkWeightdIpcMeshBroadcastResult {
 #define SPARK_WEIGHTD_MESH_QUERY_INCOMPATIBLE 4u
 #define SPARK_WEIGHTD_MESH_QUERY_FAULT 5u
 
-typedef struct SparkWeightdIpcMeshStatus {
-    SparkWeightdIpcHeader header;
-    uint32_t layout;
-    uint32_t reserved;
-} SparkWeightdIpcMeshStatus;
+SPARK_WEIGHTD_IPC_U32_PAIR(MeshStatus, layout, reserved);
 
 typedef struct SparkWeightdMeshPeerStatus {
     uint64_t wired_boot_ns;
@@ -810,22 +757,13 @@ static_assert(offsetof(SparkWeightdIpcMeshStatusResult,status) == 24u &&
     offsetof(SparkWeightdIpcMeshStatusResult,lanes) == 1224u &&
     offsetof(SparkWeightdIpcMeshStatusResult,reserved_tail) == 1992u,"mesh status layout 1 offsets are fixed");
 
-typedef struct SparkWeightdIpcEnsure {
-    SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint32_t layer;
-    uint32_t expert;
-} SparkWeightdIpcEnsure;
+SPARK_WEIGHTD_IPC_U64_U32_PAIR(Ensure, arena_generation, layer, expert);
 
 typedef struct SparkWeightdIpcEnsureResult {
     SparkWeightdIpcHeader header;
-    uint64_t arena_generation;
-    uint64_t device_offset;
-    uint64_t expert_bytes;
-    uint64_t resident_bytes;
-    uint64_t load_ns;
-    uint32_t status;
-    uint32_t loaded;
+    uint64_t arena_generation, device_offset;
+    uint64_t expert_bytes, resident_bytes, load_ns;
+    uint32_t status, loaded;
 } SparkWeightdIpcEnsureResult;
 
 typedef struct SparkWeightdIpcAcquire {
@@ -836,14 +774,8 @@ typedef struct SparkWeightdIpcAcquire {
 	SparkWeightdExpertKey keys[SPARK_WEIGHTD_LEASE_GROUPS_MAX];
 } SparkWeightdIpcAcquire;
 
-typedef struct SparkWeightdIpcAcquireResult {
-	SparkWeightdIpcHeader header;
-	uint64_t arena_generation;
-	uint64_t lease_identifier;
-	uint64_t resident_bytes;
-	uint32_t status;
-	uint32_t reserved0;
-} SparkWeightdIpcAcquireResult;
+SPARK_WEIGHTD_IPC_3U64_2U32(
+    AcquireResult, arena_generation, lease_identifier, resident_bytes, status, reserved0);
 
 typedef struct SparkWeightdIpcRelease {
 	SparkWeightdIpcHeader header;
@@ -853,13 +785,7 @@ typedef struct SparkWeightdIpcRelease {
 
 typedef SparkWeightdIpcAcquireResult SparkWeightdIpcReleaseResult;
 
-typedef struct SparkWeightdIpcExportLease {
-	SparkWeightdIpcHeader header;
-	uint64_t arena_generation;
-	uint64_t lease_identifier;
-	uint32_t batch_offset;
-	uint32_t reserved0;
-} SparkWeightdIpcExportLease;
+typedef SparkWeightdIpcLeaseSlots SparkWeightdIpcExportLease;
 
 typedef struct SparkWeightdIpcExportLeaseResult {
 	SparkWeightdIpcExportResult base;

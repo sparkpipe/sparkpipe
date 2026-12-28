@@ -3,12 +3,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef struct SparkWeightdIpcKvPoolResize {
-    SparkWeightdIpcHeader header;
-    uint64_t pool_generation;
-    uint32_t target_chunks;
-    uint32_t reserved0;
-} SparkWeightdIpcKvPoolResize;
+SPARK_WEIGHTD_IPC_U64_U32_PAIR(KvPoolResize, pool_generation, target_chunks, reserved0);
 
 typedef struct SparkWeightdIpcKvPoolResizeResult {
     SparkWeightdIpcHeader header;
@@ -19,12 +14,7 @@ typedef struct SparkWeightdIpcKvPoolResizeResult {
     uint64_t kv_committed_bytes;
 } SparkWeightdIpcKvPoolResizeResult;
 
-typedef struct SparkWeightdIpcKvPoolExport {
-    SparkWeightdIpcHeader header;
-    uint64_t pool_generation;
-    uint32_t first_chunk;
-    uint32_t chunk_count;
-} SparkWeightdIpcKvPoolExport;
+SPARK_WEIGHTD_IPC_U64_U32_PAIR(KvPoolExport, pool_generation, first_chunk, chunk_count);
 
 typedef struct SparkWeightdIpcKvPoolExportResult {
     SparkWeightdIpcHeader header;
@@ -83,23 +73,10 @@ static_assert(sizeof(SparkWeightdIpcKvPoolAttach) == 152u && sizeof(SparkWeightd
 
 #define SPARK_WEIGHTD_HELD_PACK_COUNT_MAX 8u
 
-typedef struct SparkWeightdIpcHold {
-    SparkWeightdIpcHeader header;
-    SparkWeightdIdentity identity;
-    char pack_path[SPARK_WEIGHTD_PATH_BYTES];
-} SparkWeightdIpcHold;
+typedef SparkWeightdIpcAttach SparkWeightdIpcHold;
 
-typedef struct SparkWeightdIpcHoldResult {
-    SparkWeightdIpcHeader header;
-    uint64_t held_bytes;
-    uint64_t allocation_bytes;
-    uint64_t generation;
-    uint64_t load_ns;
-    uint32_t status;
-    uint32_t first_hold;
-    uint32_t held_count;
-    uint32_t fd_staged;
-} SparkWeightdIpcHoldResult;
+SPARK_WEIGHTD_IPC_4U64_4U32(HoldResult,
+    held_bytes, allocation_bytes, generation, load_ns, status, first_hold, held_count, fd_staged);
 
 static_assert(sizeof(SparkWeightdIpcHold) == 1344u && sizeof(SparkWeightdIpcHoldResult) == 72u,
     "hold frames are fixed for ABI 17");
@@ -197,11 +174,8 @@ typedef struct SparkWeightdDetachResult {
 
 typedef struct SparkWeightdReclaimResult {
     SparkStatus status;
-    uint64_t reclaimed_bytes;
-    uint64_t resident_bytes;
-    uint32_t reclaimed_arena_count;
-    uint32_t arena_count;
-    uint32_t busy_arena_count;
+    uint64_t reclaimed_bytes, resident_bytes;
+    uint32_t reclaimed_arena_count, arena_count, busy_arena_count;
 } SparkWeightdReclaimResult;
 
 SparkStatus SparkWeightdManifestIdentity(const SparkWeightdManifest *manifest,uint8_t digest[32]);
@@ -288,8 +262,7 @@ SparkStatus SparkWeightdClientResidency(SparkWeightdClient *client, uint64_t are
 
 typedef struct SparkWeightdKvPoolDropResult {
     uint64_t released_bytes;
-    uint32_t released_count;
-    uint32_t busy_count;
+    uint32_t released_count, busy_count;
 } SparkWeightdKvPoolDropResult;
 
 SparkStatus SparkWeightdClientKvPoolDrop(SparkWeightdClient *client, const char *label,

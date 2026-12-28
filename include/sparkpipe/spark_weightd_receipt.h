@@ -39,9 +39,7 @@ typedef SparkStatus (*SparkWeightdStreamSink)(
 
 typedef struct SparkWeightdStreamStats {
     uint64_t bytes;
-    uint64_t elapsed_ns;
-    uint64_t wait_ns;
-    uint64_t sink_ns;
+    uint64_t elapsed_ns, wait_ns, sink_ns;
     uint8_t direct;
 } SparkWeightdStreamStats;
 
