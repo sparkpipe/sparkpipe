@@ -215,39 +215,11 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "model-families/common/include/sparkpipe/spark_lm_kernels.h": {
-      "long_func_names": 3,
-      "max_func_name_chars": 46,
-      "wordy_func_names": 7,
-      "max_func_name_words": 12,
-      "sibling_collisions": 0
-    },
-    "model-families/common/include/sparkpipe/spark_rope_plan.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "model-families/common/include/sparkpipe/spark_tp_mesh_hw_routes.h": {
       "long_func_names": 0,
       "max_func_name_chars": 28,
       "wordy_func_names": 3,
       "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 1,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
-    "model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
-      "wordy_func_names": 12,
-      "max_func_name_words": 8,
       "sibling_collisions": 0
     },
     "model-families/common/validation/spark_gdn_reference.c": {

@@ -417,7 +417,7 @@ static const SparkTpMeshLaunchers SparkTpMeshKernelLaunchers = {
     (SparkTpMeshRoundLoopFunction)SparkTpLaunchMeshRoundLoop
 };
 
-__attribute__((constructor)) static void SparkTpMeshKernelLaunchersInstall(void)
+__attribute__((constructor)) static void SparkTpMeshInstallLaunchers(void)
 {
     if (SparkTpDeviceCollectiveRegisterLaunchers != 0)
         SparkTpDeviceCollectiveRegisterLaunchers(&SparkTpMeshKernelLaunchers);

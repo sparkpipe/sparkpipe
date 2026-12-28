@@ -153,54 +153,96 @@ typedef struct SparkDeviceKeepTensors
 	SparkTensor move_destinations;
 } SparkDeviceKeepTensors;
 
-SparkStatus SparkDeviceStageRefuse(const SparkDeviceStage *stage, SparkStatus status, const char *what);
-SparkStatus SparkDeviceStageOpen(SparkDeviceStage *stage, const SparkDeviceStageShape *shape, const SparkStageRunnerModelOpen *request);
-SparkStatus SparkDeviceStageExpectConfig(SparkDeviceStage *stage, const SparkDeviceStageConfigValue *values, uint32_t count);
-SparkStatus SparkDeviceStageReserve(SparkDeviceStage *stage, uint64_t scratch_bytes, const SparkDeviceStageRecurrentPlan *recurrent_pools,
+SparkStatus SparkDeviceStageRefuse(
+	const SparkDeviceStage *stage, SparkStatus status, const char *what);
+SparkStatus SparkDeviceStageOpen(
+	SparkDeviceStage *stage, const SparkDeviceStageShape *shape,
+	const SparkStageRunnerModelOpen *request);
+SparkStatus SparkDeviceStageExpectConfig(
+	SparkDeviceStage *stage, const SparkDeviceStageConfigValue *values, uint32_t count);
+SparkStatus SparkDeviceStageReserve(
+	SparkDeviceStage *stage, uint64_t scratch_bytes,
+	const SparkDeviceStageRecurrentPlan *recurrent_pools,
 	uint32_t recurrent_pool_count, uint64_t state_budget_bytes);
-SparkStatus SparkDeviceStageGeometry(SparkDeviceStage *stage, SparkStageRunnerModelGeometry *geometry);
-SparkStatus SparkDeviceStageEntry(SparkDeviceStage *stage, const char *name, const char *kind, uint64_t *offset, uint64_t *bytes, uint32_t *rows);
-SparkStatus SparkDeviceStageTensor(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, const char *name, const char *kind,
+SparkStatus SparkDeviceStageGeometry(
+	SparkDeviceStage *stage, SparkStageRunnerModelGeometry *geometry);
+SparkStatus SparkDeviceStageEntry(
+	SparkDeviceStage *stage, const char *name, const char *kind,
+	uint64_t *offset, uint64_t *bytes, uint32_t *rows);
+SparkStatus SparkDeviceStageTensor(
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+	const char *name, const char *kind, uint64_t expected_bytes, SparkTensor *tensor);
+SparkStatus SparkDeviceStageLayerWeight(
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+	uint32_t layer, const char *name, uint64_t rows, uint64_t columns,
+	SparkDeviceWeight *weight);
+SparkStatus SparkDeviceStageLayerTensor(
+	SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights,
+	uint32_t layer, const char *name, const char *kind,
 	uint64_t expected_bytes, SparkTensor *tensor);
-SparkStatus SparkDeviceStageLayerWeight(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, const char *name,
-	uint64_t rows, uint64_t columns, SparkDeviceWeight *weight);
-SparkStatus SparkDeviceStageLayerTensor(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer, const char *name,
-	const char *kind, uint64_t expected_bytes, SparkTensor *tensor);
-uint64_t SparkDeviceStagePlan(const SparkDeviceBuffer *buffer, const SparkDeviceStageSlice *slices, uint32_t count);
-SparkStatus SparkDeviceStageAllocate(SparkDeviceStage *stage, const SparkDeviceStageSlice *slices, uint32_t count);
-SparkTensor SparkDeviceStageRecurrent(const SparkDeviceStage *stage, uint32_t pool, uint32_t layer);
+uint64_t SparkDeviceStagePlan(
+	const SparkDeviceBuffer *buffer, const SparkDeviceStageSlice *slices, uint32_t count);
+SparkStatus SparkDeviceStageAllocate(
+	SparkDeviceStage *stage, const SparkDeviceStageSlice *slices, uint32_t count);
+SparkTensor SparkDeviceStageRecurrent(
+	const SparkDeviceStage *stage, uint32_t pool, uint32_t layer);
 SparkTensor SparkDeviceStageUnitScale(const SparkDeviceStage *stage);
 uint64_t SparkDeviceStageRecurrentBytes(const SparkDeviceStage *stage);
-SparkStatus SparkDeviceStageNoteKvRead(SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes);
+SparkStatus SparkDeviceStageNoteKvRead(
+	SparkDeviceStage *stage, uint32_t window, uint64_t position_bytes);
 uint64_t SparkDeviceStageStateBytes(const SparkDeviceStage *stage, uint32_t context);
-SparkStatus SparkDeviceStageStepTables(SparkDeviceStage *stage, const SparkStageRunnerStep *step, SparkDeviceStepTensors *tensors);
-SparkStatus SparkDeviceStageKeepTables(SparkDeviceStage *stage, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceKeepTensors *keep);
-SparkStatus SparkDeviceStageKeepRelocate(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkStageRunnerStep *step,
-	const SparkDeviceKeepTensors *keep);
-SparkOpsPaged SparkDeviceStagePaged(const SparkDeviceStage *stage, const SparkDeviceStepTensors *tensors, uint32_t kv_layer);
-SparkIndexerCache SparkDeviceStageIndexCache(const SparkDeviceStage *stage, uint32_t index_layer);
+SparkStatus SparkDeviceStageStepTables(
+	SparkDeviceStage *stage, const SparkStageRunnerStep *step,
+	SparkDeviceStepTensors *tensors);
+SparkStatus SparkDeviceStageKeepTables(
+	SparkDeviceStage *stage, const SparkStageRunnerStep *step,
+	const uint32_t *kept, SparkDeviceKeepTensors *keep);
+SparkStatus SparkDeviceStageKeepRelocate(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue,
+	const SparkStageRunnerStep *step, const SparkDeviceKeepTensors *keep);
+SparkOpsPaged SparkDeviceStagePaged(
+	const SparkDeviceStage *stage, const SparkDeviceStepTensors *tensors, uint32_t kv_layer);
+SparkIndexerCache SparkDeviceStageIndexCache(
+	const SparkDeviceStage *stage, uint32_t index_layer);
 void SparkDeviceStageLayerDone(const SparkDeviceStage *stage, uint32_t layer);
-void SparkDeviceStageNoteRouted(SparkDeviceStage *stage, uint64_t bytes, uint32_t experts, uint32_t top_k);
-SparkStatus SparkDeviceStageAllReduce(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count);
-SparkStatus SparkDeviceStageAllReduceWidth(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count, uint32_t width);
-SparkStatus SparkDeviceStageAllReduceF32(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor partial, SparkTensor rows, uint32_t count);
-SparkStatus SparkDeviceStageGatherRows(SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor local, SparkTensor gathered, SparkTensor rows,
-	uint32_t count, uint32_t width);
-SparkStatus SparkDeviceStageDumpRows(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceStepTensors *tensors, SparkTensor rows,
+void SparkDeviceStageNoteRouted(
+	SparkDeviceStage *stage, uint64_t bytes, uint32_t experts, uint32_t top_k);
+SparkStatus SparkDeviceStageAllReduce(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor rows, uint32_t count);
+SparkStatus SparkDeviceStageAllReduceWidth(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue,
+	SparkTensor rows, uint32_t count, uint32_t width);
+SparkStatus SparkDeviceStageAllReduceF32(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue,
+	SparkTensor partial, SparkTensor rows, uint32_t count);
+SparkStatus SparkDeviceStageGatherRows(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue, SparkTensor local,
+	SparkTensor gathered, SparkTensor rows, uint32_t count, uint32_t width);
+SparkStatus SparkDeviceStageDumpRows(
+	SparkDeviceStage *stage, SparkDeviceQueue *queue,
+	const SparkDeviceStepTensors *tensors, SparkTensor rows,
 	uint32_t width, uint32_t layer);
 
 void SparkDeviceStageClose(void *model);
-SparkStatus SparkDeviceStageManifestCheck(void *model, const struct SparkWeightdManifest *manifest);
-SparkStatus SparkDeviceStageBindWeightd(void *model, struct SparkWeightdLazyPack *lazy_pack, SparkStageRunnerModelGeometry *geometry);
-SparkStatus SparkDeviceStageSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows,
-	SparkDeviceQueue *device_queue);
+SparkStatus SparkDeviceStageManifestCheck(
+	void *model, const struct SparkWeightdManifest *manifest);
+SparkStatus SparkDeviceStageBindWeightd(
+	void *model, struct SparkWeightdLazyPack *lazy_pack,
+	SparkStageRunnerModelGeometry *geometry);
+SparkStatus SparkDeviceStageSideband(
+	void *model, uint32_t to_buffer, const void *hidden, void *buffer,
+	uint64_t bytes, uint32_t rows, SparkDeviceQueue *device_queue);
 SparkStatus SparkDeviceStageAttachKv(void *model, const SparkStageRunnerKv *kv);
-SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *device_queue);
-SparkStatus SparkDeviceStageResetSlot(void *model, uint32_t slot, SparkDeviceQueue *device_queue);
+SparkStatus SparkDeviceStageRecurrentCopy(
+	void *model, uint32_t to_buffer, uint32_t slot, void *buffer,
+	uint64_t bytes, SparkDeviceQueue *device_queue);
+SparkStatus SparkDeviceStageResetSlot(
+	void *model, uint32_t slot, SparkDeviceQueue *device_queue);
 const void *SparkDeviceStageProbeBuffers(void *model);
 void SparkDeviceStageReport(void *model, uint32_t rank);
-SparkStatus SparkDeviceStageLane(void *model, uint32_t lane, const SparkStageRunnerStep *step, const SparkStageRunnerServices *services,
-	void **lane_model);
+SparkStatus SparkDeviceStageLane(
+	void *model, uint32_t lane, const SparkStageRunnerStep *step,
+	const SparkStageRunnerServices *services, void **lane_model);
 
 #ifdef __cplusplus
 }
