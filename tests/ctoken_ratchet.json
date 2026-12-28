@@ -1998,15 +1998,6 @@
       "max_line_chars": 124,
       "packed_lines": 11
     },
-    "skl2/train/train_loss.skl2": {
-      "tokens": 1006,
-      "lines": 79,
-      "max_func_tokens": 475,
-      "max_func_lines": 38,
-      "long_lines": 1,
-      "max_line_chars": 123,
-      "packed_lines": 14
-    },
     "skl2/train/train_moe_bwd.skl2": {
       "tokens": 905,
       "lines": 74,
