@@ -148,16 +148,23 @@ static SparkStatus Mistral4AfterReserve(void *raw, const SparkStageRunnerModelOp
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus Mistral4BindExpert(Mistral4State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
-	const char *name,
-	uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
+typedef struct Mistral4BindCtx {
+	Mistral4State *state;
+	const SparkStageRunnerDeviceWeights *w;
+	uint32_t layer;
+} Mistral4BindCtx;
+
+static SparkStatus Mistral4BindExpert(const Mistral4BindCtx *ctx,
+	const char *name, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
 {
-	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertMxfp4(s, w, i, name, ".", le, kTopK, rows, cols, SPARK_MXFP4_GROUP,
-		m) == SPARK_STATUS_OK )
+	SparkDeviceStage *s = &ctx->state->base.stage;
+	const uint32_t le = ctx->state->local_experts;
+	if ( SparkDeviceStageBindExpertMxfp4(s, ctx->w, ctx->layer, name, ".", le, kTopK,
+		rows, cols, SPARK_MXFP4_GROUP, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
-	const SdsNvfp4Req req = { s, w, i, name, "nvfp4_e2m1", "ue4m3_f32_global", rows, cols, le, kTopK };
+	const SdsNvfp4Req req = {
+		s, ctx->w, ctx->layer, name, "nvfp4_e2m1", "ue4m3_f32_global", rows, cols, le, kTopK
+	};
 	return SdsBindNvfp4Expert(&req, m);
 }
 
@@ -183,49 +190,62 @@ static SparkStatus Mistral4BindIndexer(
 	return st;
 }
 
+static SparkStatus Mistral4BindAttn(const Mistral4BindCtx *ctx, Mistral4Layer *l, uint32_t kv_sh)
+{
+	SparkDeviceStage *s = &ctx->state->base.stage;
+	const uint32_t i = ctx->layer;
+	const uint32_t lh = Mistral4LocalHeads(ctx->state);
+	const uint32_t is_nope = SparkMistral4IsNope(i);
+	const uint32_t nope = is_nope != 0u ? SPARK_MISTRAL4_MODEL_QK_NOPE_NOPE : kNope;
+	const uint32_t kv_in = is_nope != 0u ? kLatent : kSlot;
+	SparkStatus st = SparkDeviceStageLayerTensor(s, ctx->w, i, "input_norm", "bf16",
+		(uint64_t)kHidden * 2u, &l->input_norm);
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, ctx->w, i, "post_norm", "bf16",
+		(uint64_t)kHidden * 2u, &l->post_norm));
+	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, ctx->w, i, "attn_q",
+		(uint64_t)lh * kQkDim, kHidden, &l->attn.query));
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, ctx->w, i, "attn_ssmax_s", "f32",
+		(uint64_t)lh * sizeof(float), &l->ssmax_s));
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, ctx->w, i, "attn_ssmax_b", "f32",
+		(uint64_t)lh * sizeof(float), &l->ssmax_b));
+	l->attn.query_pos_scale = l->ssmax_s;
+	l->attn.query_pos_bias = l->ssmax_b;
+	if ( kv_sh == 0u )
+	{
+		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, ctx->w, i, "attn_kv_a", kv_in, kHidden, &l->attn.kv));
+		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, ctx->w, i, "attn_kv_norm", "bf16",
+			(uint64_t)kLatent * 2u, &l->attn.kv_norm));
+	}
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, ctx->w, i, "attn_uk", "bf16",
+		(uint64_t)lh * kLatent * nope * 2u, &l->attn.key_up));
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, ctx->w, i, "attn_uv", "bf16",
+		(uint64_t)lh * kValueDim * kLatent * 2u, &l->attn.value_up));
+	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, ctx->w, i, "attn_out", kHidden,
+		(uint64_t)lh * kValueDim, &l->attn.out));
+	return st;
+}
+
 static SparkStatus Mistral4BindLayer(Mistral4State *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
 	uint32_t *kv_cur, uint32_t *idx_cur)
 {
 	SparkDeviceStage *s = &state->base.stage;
 	Mistral4Layer *l = &state->layers[i];
-	const uint32_t lh = Mistral4LocalHeads(state), is_nope = SparkMistral4IsNope(i),
-		kv_sh = SparkMistral4IsKvShared(i);
-	const uint32_t nope = is_nope != 0u ? SPARK_MISTRAL4_MODEL_QK_NOPE_NOPE : kNope;
-	const uint32_t kv_in = is_nope != 0u ? kLatent : kSlot;
+	const Mistral4BindCtx ctx = { state, w, i };
+	const uint32_t kv_sh = SparkMistral4IsKvShared(i);
 	l->kv_slot = kv_sh != 0u ? state->layers[SPARK_MISTRAL4_MODEL_KV_SHARE_SRC].kv_slot : (*kv_cur)++;
 	l->idx_slot = SparkMistral4HasFullIndexer(i) != 0u ? (*idx_cur)++ : (*idx_cur > 0u ? *idx_cur - 1u : 0u);
-	SparkStatus st = SparkDeviceStageLayerTensor(s, w, i, "input_norm", "bf16", (uint64_t)kHidden * 2u,
-		&l->input_norm);
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "post_norm", "bf16", (uint64_t)kHidden * 2u, &l->post_norm));
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "attn_q", (uint64_t)lh * kQkDim, kHidden, &l->attn.query));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_ssmax_s", "f32", (uint64_t)lh * sizeof(float),
-		&l->ssmax_s));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_ssmax_b", "f32", (uint64_t)lh * sizeof(float),
-		&l->ssmax_b));
-	l->attn.query_pos_scale = l->ssmax_s;
-	l->attn.query_pos_bias = l->ssmax_b;
-	if ( kv_sh == 0u )
-	{
-		SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "attn_kv_a", kv_in, kHidden, &l->attn.kv));
-		SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_kv_norm", "bf16", (uint64_t)kLatent * 2u,
-			&l->attn.kv_norm));
-	}
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_uk", "bf16", (uint64_t)lh * kLatent * nope * 2u,
-		&l->attn.key_up));
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "attn_uv", "bf16", (uint64_t)lh * kValueDim * kLatent * 2u,
-		&l->attn.value_up));
-	SPARK_TRY(st, SparkDeviceStageLayerWeight(s, w, i, "attn_out", kHidden, (uint64_t)lh * kValueDim, &l->attn.out));
+	SparkStatus st = Mistral4BindAttn(&ctx, l, kv_sh);
 	if ( SparkMistral4HasFullIndexer(i) != 0u )
-	{
 		st = Mistral4BindIndexer(s, w, i, l, st);
-	}
-	if ( i == 0u ) return st == SPARK_STATUS_OK ? SparkDeviceFfnBind(s, w, i, state->dense_rows, &l->ffn) : st;
-	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router", "bf16", (uint64_t)kExperts * kHidden * 2u,
-		&l->router));
-	SPARK_TRY(st, SparkDeviceFfnBindNamed(s, w, i, "shared_gate_up", "shared_down", state->shared_rows, &l->shared));
-	SPARK_TRY(st, Mistral4BindExpert(state, w, i, "moe_w1", kMoeInter, kHidden, &l->gate));
-	SPARK_TRY(st, Mistral4BindExpert(state, w, i, "moe_w3", kMoeInter, kHidden, &l->up));
-	SPARK_TRY(st, Mistral4BindExpert(state, w, i, "moe_w2", kHidden, kMoeInter, &l->down));
+	if ( i == 0u )
+		return st == SPARK_STATUS_OK ? SparkDeviceFfnBind(s, w, i, state->dense_rows, &l->ffn) : st;
+	SPARK_TRY(st, SparkDeviceStageLayerTensor(s, w, i, "router", "bf16",
+		(uint64_t)kExperts * kHidden * 2u, &l->router));
+	SPARK_TRY(st, SparkDeviceFfnBindNamed(s, w, i, "shared_gate_up", "shared_down",
+		state->shared_rows, &l->shared));
+	SPARK_TRY(st, Mistral4BindExpert(&ctx, "moe_w1", kMoeInter, kHidden, &l->gate));
+	SPARK_TRY(st, Mistral4BindExpert(&ctx, "moe_w3", kMoeInter, kHidden, &l->up));
+	SPARK_TRY(st, Mistral4BindExpert(&ctx, "moe_w2", kHidden, kMoeInter, &l->down));
 	return st;
 }
 
@@ -285,15 +305,50 @@ static uint32_t Mistral4MaxPos(const SparkDeviceFrame *frame)
 		if ( frame->t.host_positions[r] > best ) best = frame->t.host_positions[r];
 	return best;
 }
-static SparkStatus Mistral4SelectIdx(Mistral4State *st_m, const SparkDeviceFrame *f, const Mistral4Layer *l,
-	const SparkIndexerCache *ic, uint32_t max_pos, bool is_nope)
+typedef struct Mistral4IdxCtx {
+	Mistral4State *state;
+	const SparkDeviceFrame *frame;
+	const Mistral4Layer *layer;
+	const SparkIndexerCache *cache;
+} Mistral4IdxCtx;
+
+static SparkStatus Mistral4SelectChunks(const Mistral4IdxCtx *ctx, uint32_t stride)
 {
+	Mistral4State *st_m = ctx->state;
+	const SparkDeviceFrame *f = ctx->frame;
+	SparkDeviceStage *s = &st_m->base.stage;
+	const uint32_t rows = f->t.rows;
+	SparkStatus st = SPARK_STATUS_OK;
+	for ( uint32_t off = 0u; st == SPARK_STATUS_OK && off < rows; off += M4_SELECT_ROWS )
+	{
+		const uint32_t ch = rows - off < M4_SELECT_ROWS ? rows - off : M4_SELECT_ROWS;
+		const SparkTensor iq = SparkTensorSlice(st_m->index_query,
+			(uint64_t)off * kIdxWidth * 2u, (uint64_t)ch * kIdxWidth * 2u);
+		const SparkTensor iw = SparkTensorSlice(st_m->index_weights,
+			(uint64_t)off * kIdxHeads * 2u, (uint64_t)ch * kIdxHeads * 2u);
+		const SparkTensor sq = SparkTensorSlice(f->t.sequence_of_row, (uint64_t)off * 4u, (uint64_t)ch * 4u);
+		const SparkTensor ps = SparkTensorSlice(f->t.positions, (uint64_t)off * 4u, (uint64_t)ch * 4u);
+		const SparkTensor sc = SparkTensorSlice(st_m->index_scores, 0u, SparkIndexerScoreBytes(ch, stride));
+		const SparkTensor sl = SparkTensorSlice(st_m->selected,
+			(uint64_t)off * kIdxTopk * 4u, (uint64_t)ch * kIdxTopk * 4u);
+		st = SparkIndexerSelect(s->ops, f->queue, ctx->cache, iq, iw, sq, ps, sc, sl, &st_m->index_shape, ch, stride);
+	}
+	return st;
+}
+
+static SparkStatus Mistral4SelectIdx(const Mistral4IdxCtx *ctx, uint32_t max_pos, bool is_nope)
+{
+	Mistral4State *st_m = ctx->state;
+	const SparkDeviceFrame *f = ctx->frame;
+	const Mistral4Layer *l = ctx->layer;
 	SparkDeviceStage *s = &st_m->base.stage;
 	SparkDeviceQueue *q = f->queue;
-	const uint32_t rows = f->t.rows, stride = SparkIndexerScoreStride(max_pos + 1u);
+	const uint32_t rows = f->t.rows;
+	const uint32_t stride = SparkIndexerScoreStride(max_pos + 1u);
 	const SparkNormParams ln = SparkDeviceStageNormParams(rows, kHidden, SPARK_MISTRAL4_MODEL_INDEX_EPS);
-	const SparkPosHeadScaleParams sp = { .rows = rows, .heads = kIdxHeads,
-		.head_dimension = kIdxDim, .row_stride = kIdxWidth };
+	const SparkPosHeadScaleParams sp = {
+		.rows = rows, .heads = kIdxHeads, .head_dimension = kIdxDim, .row_stride = kIdxWidth
+	};
 	SparkStatus st = SparkOpsLayerNorm(s->ops, q, st_m->normed, l->idx_q_norm, &l->idx_q_bias, st_m->idx_in, &ln);
 	SPARK_TRY(st, SparkDeviceLinearWeight(s, q, st_m->idx_in, kHidden,
 		&l->idx_q, st_m->index_query, kIdxWidth, rows, kHidden, kIdxWidth));
@@ -308,56 +363,55 @@ static SparkStatus Mistral4SelectIdx(Mistral4State *st_m, const SparkDeviceFrame
 	}
 	SPARK_TRY(st, SparkDeviceLinear(s, q, st_m->normed, kHidden,
 		l->idx_weights, st_m->index_weights, kIdxHeads, rows, kHidden, kIdxHeads));
-	for ( uint32_t off = 0u; st == SPARK_STATUS_OK && off < rows; off += M4_SELECT_ROWS )
-	{
-		const uint32_t ch = rows - off < M4_SELECT_ROWS ? rows - off : M4_SELECT_ROWS;
-		const SparkTensor iq = SparkTensorSlice(st_m->index_query,
-			(uint64_t)off * kIdxWidth * 2u, (uint64_t)ch * kIdxWidth * 2u);
-		const SparkTensor iw = SparkTensorSlice(st_m->index_weights,
-			(uint64_t)off * kIdxHeads * 2u, (uint64_t)ch * kIdxHeads * 2u);
-		const SparkTensor sq = SparkTensorSlice(f->t.sequence_of_row, (uint64_t)off * 4u, (uint64_t)ch * 4u);
-		const SparkTensor ps = SparkTensorSlice(f->t.positions, (uint64_t)off * 4u, (uint64_t)ch * 4u);
-		const SparkTensor sc = SparkTensorSlice(st_m->index_scores, 0u, SparkIndexerScoreBytes(ch, stride));
-		const SparkTensor sl = SparkTensorSlice(st_m->selected,
-			(uint64_t)off * kIdxTopk * 4u, (uint64_t)ch * kIdxTopk * 4u);
-		st = SparkIndexerSelect(s->ops, q, ic, iq, iw, sq, ps, sc, sl, &st_m->index_shape, ch, stride);
-	}
+	SPARK_TRY(st, Mistral4SelectChunks(ctx, stride));
 	return st;
 }
+
+static SparkStatus Mistral4IndexAttend(
+	Mistral4State *m, const SparkDeviceFrame *f, const Mistral4Layer *l,
+	const SparkDeviceLatentAttentionShape *as, bool is_nope)
+{
+	SparkDeviceStage *s = &m->base.stage;
+	const uint32_t rows = f->t.rows;
+	const uint32_t max_pos = Mistral4MaxPos(f);
+	SparkIndexerCache ic = SparkDeviceStageIndexCache(s, l->idx_slot);
+	SparkHeadRopeParams kr = m->index_k_rope;
+	kr.rows = rows;
+	SparkStatus st = SparkDeviceLinear(s, f->queue, m->normed, kHidden, l->idx_k,
+		m->index_key, kIdxDim, rows, kHidden, kIdxDim);
+	SPARK_TRY(st, SparkIndexerStoreKeys(s->ops, f->queue, &ic, m->index_key, &l->idx_k_norm, &l->idx_k_bias,
+		is_nope ? 0 : &kr, f->t.sequence_of_row, f->t.positions,
+		f->t.tree != 0u ? f->t.slots : f->t.positions, &m->index_shape, rows));
+	if ( st != SPARK_STATUS_OK )
+		return st;
+	if ( max_pos < kIdxTopk )
+		return SparkDeviceLatentAttentionAttend(s, f->queue, as, &f->t,
+			&l->attn, l->kv_slot, &m->attention, 0u, rows);
+	const Mistral4IdxCtx ctx = { m, f, l, &ic };
+	const SparkDeviceLatentSelection sel = {
+		.sparse = 1u, .selected = m->selected, .topk = kIdxTopk, .key_ratio = 1u
+	};
+	st = Mistral4SelectIdx(&ctx, max_pos, is_nope);
+	SPARK_TRY(st, SparkDeviceLatentAttentionAttendSelected(s, f->queue, as, &f->t,
+		&l->attn, l->kv_slot, &m->attention, &sel, m->attention.records, 0u, rows));
+	return st;
+}
+
 static SparkStatus Mistral4Attention(Mistral4State *m, const SparkDeviceFrame *f, const Mistral4Layer *l,
 	uint32_t i)
 {
 	SparkDeviceStage *s = &m->base.stage;
-	const bool is_nope = SparkMistral4IsNope(i) != 0u, has_idx = SparkMistral4HasFullIndexer(i) != 0u;
+	const bool is_nope = SparkMistral4IsNope(i) != 0u;
+	const bool has_idx = SparkMistral4HasFullIndexer(i) != 0u;
 	const SparkDeviceLatentAttentionShape *as = is_nope ? &m->nope_attn : &m->rope_attn;
 	const SparkDeviceLatentAttentionRope *ar = is_nope ? &m->nope : &m->rope;
-	const uint32_t rows = f->t.rows, max_pos = Mistral4MaxPos(f);
 	SparkStatus st = SparkDeviceLatentAttentionProject(s, f->queue, as, ar,
 		&f->t, &l->attn, l->kv_slot, &m->attention, m->normed);
 	if ( st == SPARK_STATUS_OK && has_idx )
-	{
-		SparkIndexerCache ic = SparkDeviceStageIndexCache(s, l->idx_slot);
-		SparkHeadRopeParams kr = m->index_k_rope;
-		kr.rows = rows;
-		st = SparkDeviceLinear(s, f->queue, m->normed, kHidden, l->idx_k, m->index_key, kIdxDim, rows, kHidden, kIdxDim);
-		SPARK_TRY(st, SparkIndexerStoreKeys(s->ops, f->queue, &ic, m->index_key, &l->idx_k_norm, &l->idx_k_bias,
-			is_nope ? 0 : &kr, f->t.sequence_of_row, f->t.positions,
-			f->t.tree != 0u ? f->t.slots : f->t.positions, &m->index_shape, rows));
-		if ( st == SPARK_STATUS_OK && max_pos >= kIdxTopk )
-		{
-			const SparkDeviceLatentSelection sel = { .sparse = 1u, .selected = m->selected, .topk = kIdxTopk,
-				.key_ratio = 1u };
-			st = Mistral4SelectIdx(m, f, l, &ic, max_pos, is_nope);
-			SPARK_TRY(st, SparkDeviceLatentAttentionAttendSelected(s, f->queue, as, &f->t,
-				&l->attn, l->kv_slot, &m->attention, &sel, m->attention.records, 0u, rows));
-		}
-		else
-			SPARK_TRY(st, SparkDeviceLatentAttentionAttend(s, f->queue, as, &f->t,
-				&l->attn, l->kv_slot, &m->attention, 0u, rows));
-	}
+		st = Mistral4IndexAttend(m, f, l, as, is_nope);
 	else
 		SPARK_TRY(st, SparkDeviceLatentAttentionAttend(s, f->queue, as, &f->t,
-			&l->attn, l->kv_slot, &m->attention, 0u, rows));
+			&l->attn, l->kv_slot, &m->attention, 0u, f->t.rows));
 	SPARK_TRY(st, SparkDeviceLatentAttentionOutput(s, f->queue, as, &f->t, &l->attn, &m->attention, m->partial));
 	return st;
 }
@@ -410,7 +464,7 @@ static SparkStatus Mistral4KeepRows(void *model, const SparkStageRunnerStep *ste
 		status = SparkOpsKvMove(s->ops, queue, &paged, keep.move_sources, keep.move_destinations, &move);
 	}
 	return status == SPARK_STATUS_OK
-		? SparkStageKeepIndex(s, queue, &frame, &keep, SPARK_MISTRAL4_MODEL_INDEX_LAYERS, kIdxDim) : status;
+		? SparkDeviceStageKeepIndexKv(s, queue, step, kept, SPARK_MISTRAL4_MODEL_INDEX_LAYERS, kIdxDim) : status;
 }
 
 static const SparkDeviceStageSpec mistral4_device_spec = { sizeof(Mistral4State), 1u, Mistral4PreInit,
