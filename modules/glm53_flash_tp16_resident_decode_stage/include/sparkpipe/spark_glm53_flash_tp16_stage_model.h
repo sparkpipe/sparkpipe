@@ -19,7 +19,8 @@ extern "C" {
 #define SPARK_GLM53_FLASH_TP16_STAGE_INDEX_DIMENSION SPARK_GLM5_NEXT_MODEL_INDEX_PACKED_TOKEN_DIMENSION
 #define SPARK_GLM53_FLASH_TP16_VERIFY_ROWS 256u
 
-const SparkStageRunnerModelInterface *SparkGlm53FlashTp16StageModel(void);
+const SparkStageRunnerModelInterface *SparkGlm53FlashModel(void);
+#define SparkGlm53FlashTp16StageModel SparkGlm53FlashModel
 
 #ifdef __cplusplus
 }

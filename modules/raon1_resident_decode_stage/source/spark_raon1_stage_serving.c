@@ -1,7 +1,10 @@
 #include "sparkpipe/spark_raon1_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(RAON1_CONTRACT_SHA256) || !defined(RAON1_ADAPTER_ID) || !defined(RAON1_MODULE_TAG) || !defined(RAON1_MODEL_ID) || !defined(RAON1_PROGRAM) || !defined(RAON1_LAYERS) || !defined(RAON1_MLA_LAYERS) || !defined(RAON1_HIDDEN) || !defined(RAON1_LINEAR_CODEC) || !defined(RAON1_EXPERT_CODEC) || !defined(RAON1_COLLECTIVE_MULT)
+#if !defined(RAON1_CONTRACT_SHA256) || !defined(RAON1_ADAPTER_ID) || !defined(RAON1_MODULE_TAG) || \
+	!defined(RAON1_MODEL_ID) || !defined(RAON1_PROGRAM) || !defined(RAON1_LAYERS) || !defined(RAON1_MLA_LAYERS) || \
+	!defined(RAON1_HIDDEN) || !defined(RAON1_LINEAR_CODEC) || !defined(RAON1_EXPERT_CODEC) || \
+	!defined(RAON1_COLLECTIVE_MULT)
 #error "RAON1_* build defines must identify the Raon-1 variant"
 #endif
 

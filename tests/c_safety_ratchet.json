@@ -96,17 +96,9 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 2
     },
-    "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
-    },
     "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": {
       "bare_int_types": 1,
       "hot_heap_allocs": 2
-    },
-    "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c": {
-      "bare_int_types": 1,
-      "hot_heap_allocs": 0
     },
     "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": {
       "bare_int_types": 1,

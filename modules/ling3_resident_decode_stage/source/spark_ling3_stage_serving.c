@@ -1,7 +1,8 @@
 #include "sparkpipe/spark_ling3_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(LING3_CONTRACT_SHA256) || !defined(LING3_TP_DEGREE) || !defined(LING3_ADAPTER_ID) || !defined(LING3_MODULE_TAG)
+#if !defined(LING3_CONTRACT_SHA256) || !defined(LING3_TP_DEGREE) || !defined(LING3_ADAPTER_ID) || \
+	!defined(LING3_MODULE_TAG)
 #error "LING3_CONTRACT_SHA256, LING3_TP_DEGREE, LING3_ADAPTER_ID and LING3_MODULE_TAG must identify this build"
 #endif
 
@@ -67,8 +68,11 @@ static uint32_t Ling3ServingCollectiveSequences(uint32_t rows, uint32_t tp_degre
 {
 	const uint64_t record_unit = (uint64_t)SPARK_LING3_STAGE_HIDDEN * sizeof(uint16_t) / sizeof(float);
 	const uint64_t rank_heads = tp_degree != 0u ? (uint64_t)SPARK_LING3_STAGE_MLA_HEADS / tp_degree : 0u;
-	const uint64_t partials = ((uint64_t)rows * rank_heads * (SPARK_LING3_STAGE_LATENT + 2u) + record_unit - 1u) / record_unit;
-	const uint64_t gseqs = (uint64_t)rows * SparkStageGatherParts(tp_degree, (uint32_t)(rank_heads * (SPARK_LING3_STAGE_LATENT + SPARK_LING3_STAGE_ROPE)), SPARK_LING3_STAGE_HIDDEN), need = partials > gseqs ? partials : gseqs;
+	const uint64_t partials = ((uint64_t)rows * rank_heads * (SPARK_LING3_STAGE_LATENT + 2u) + record_unit - 1u) /
+		record_unit;
+	const uint64_t gseqs = (uint64_t)rows * SparkStageGatherParts(tp_degree,
+		(uint32_t)(rank_heads * (SPARK_LING3_STAGE_LATENT + SPARK_LING3_STAGE_ROPE)), SPARK_LING3_STAGE_HIDDEN),
+		need = partials > gseqs ? partials : gseqs;
 	return (uint32_t)(need > rows ? need : rows) + 1u;
 }
 

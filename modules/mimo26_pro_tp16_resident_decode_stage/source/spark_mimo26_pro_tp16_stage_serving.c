@@ -1,20 +1,23 @@
 #include "sparkpipe/spark_mimo26_pro_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(MIMO26_PRO_TP16_CONTRACT_SHA256) || !defined(MIMO26_PRO_TP_DEGREE) || !defined(MIMO26_PRO_ADAPTER_ID) || !defined(MIMO26_PRO_MODULE_TAG)
-#error "MIMO26_PRO_TP16_CONTRACT_SHA256, MIMO26_PRO_TP_DEGREE, MIMO26_PRO_ADAPTER_ID and MIMO26_PRO_MODULE_TAG must identify this build"
+#if !defined(MIMO26_PRO_TP16_CONTRACT_SHA256) || !defined(MIMO26_PRO_TP_DEGREE) || \
+	!defined(MIMO26_PRO_ADAPTER_ID) || !defined(MIMO26_PRO_MODULE_TAG)
+#error "MIMO26_PRO_TP16_CONTRACT_SHA256, MIMO26_PRO_TP_DEGREE, MIMO26_PRO_ADAPTER_ID and MIMO26_PRO_MODULE_T"
 #endif
 
-static void Mimo26ProTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void MimoProKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
-	SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS * SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_SLOT_BYTES,
+	SparkStageKvInitFull(kv, tp_rank, tp_degree,
+		(uint64_t)SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS * SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_SLOT_BYTES,
 		SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_LAYERS, SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_KV_HEADS,
 		SPARK_MIMO26_PRO_TP16_STAGE_HEAD_DIM, SPARK_MIMO26_PRO_TP16_STAGE_VALUE_DIM);
 	SparkStageKvSetRegion2(kv, SPARK_STAGE_KV_REGION_LAYER_MAJOR,
-		(uint64_t)SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS * SPARK_MIMO26_PRO_TP16_STAGE_FULL_SLOT_BYTES, SPARK_MIMO26_PRO_TP16_STAGE_FULL_LAYERS);
+		(uint64_t)SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS * SPARK_MIMO26_PRO_TP16_STAGE_FULL_SLOT_BYTES,
+			SPARK_MIMO26_PRO_TP16_STAGE_FULL_LAYERS);
 }
 
-static uint32_t Mimo26ProTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t MimoProCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
 {
 	const uint32_t fused = SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_FUSED > SPARK_MIMO26_PRO_TP16_STAGE_FULL_FUSED ?
 		SPARK_MIMO26_PRO_TP16_STAGE_SLIDING_FUSED : SPARK_MIMO26_PRO_TP16_STAGE_FULL_FUSED;
@@ -42,8 +45,8 @@ static const SparkStageServingModel Mimo26ProTp16StageServing =
 	.tree_slot_grain = MIMO26_PRO_TP_DEGREE,
 	.cache_block_token_count = SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = Mimo26ProTp16ServingKvLayout,
-	.collective_sequences = Mimo26ProTp16ServingCollectiveSequences,
+	.kv_layout = MimoProKvLayout,
+	.collective_sequences = MimoProCollectiveSeqs,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Mimo26ProTp16StageServing)

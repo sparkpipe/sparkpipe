@@ -1,11 +1,12 @@
 #include "sparkpipe/spark_laguna_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#if !defined(LAGUNA_TP16_CONTRACT_SHA256) || !defined(LAGUNA_TP_DEGREE) || !defined(LAGUNA_ADAPTER_ID) || !defined(LAGUNA_MODULE_TAG)
-#error "LAGUNA_TP16_CONTRACT_SHA256, LAGUNA_TP_DEGREE, LAGUNA_ADAPTER_ID and LAGUNA_MODULE_TAG must identify this build"
+#if !defined(LAGUNA_TP16_CONTRACT_SHA256) || !defined(LAGUNA_TP_DEGREE) || !defined(LAGUNA_ADAPTER_ID) || \
+	!defined(LAGUNA_MODULE_TAG)
+#error "LAGUNA_TP16_CONTRACT_SHA256, LAGUNA_TP_DEGREE, LAGUNA_ADAPTER_ID and LAGUNA_MODULE_TAG must identify"
 #endif
 
-static void LagunaTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
+static void LagunaKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	const uint64_t page_bytes = (uint64_t)SPARK_LAGUNA_TP16_STAGE_PAGE_SLOTS * SPARK_LAGUNA_TP16_STAGE_SLOT_BYTES;
 	SparkStageKvInitFull(kv, tp_rank, tp_degree, page_bytes, SPARK_LAGUNA_TP16_STAGE_SLIDING_LAYERS,
@@ -16,10 +17,11 @@ static void LagunaTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Spar
 _Static_assert(SPARK_LAGUNA_TP16_STAGE_SLIDING_FUSED_WIDTH >= SPARK_LAGUNA_TP16_STAGE_FULL_FUSED_WIDTH,
 	"the sliding q|k|v gather is the widest collective");
 
-static uint32_t LagunaTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+static uint32_t LagunaCollectiveSeqs(uint32_t rows, uint32_t tp_degree)
 {
 	(void)tp_degree;
-	return SparkStageCollectiveWidthRows(rows, SPARK_LAGUNA_TP16_STAGE_SLIDING_FUSED_WIDTH, SPARK_LAGUNA_TP16_STAGE_HIDDEN);
+	return SparkStageCollectiveWidthRows(rows, SPARK_LAGUNA_TP16_STAGE_SLIDING_FUSED_WIDTH,
+		SPARK_LAGUNA_TP16_STAGE_HIDDEN);
 }
 
 static const SparkStageServingModel LagunaTp16StageServing =
@@ -42,8 +44,8 @@ static const SparkStageServingModel LagunaTp16StageServing =
 	.tree_slot_grain = LAGUNA_TP_DEGREE,
 	.cache_block_token_count = SPARK_LAGUNA_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
-	.kv_layout = LagunaTp16ServingKvLayout,
-	.collective_sequences = LagunaTp16ServingCollectiveSequences,
+	.kv_layout = LagunaKvLayout,
+	.collective_sequences = LagunaCollectiveSeqs,
 };
 
 SPARK_STAGE_SERVING_EXPORT(LagunaTp16StageServing)

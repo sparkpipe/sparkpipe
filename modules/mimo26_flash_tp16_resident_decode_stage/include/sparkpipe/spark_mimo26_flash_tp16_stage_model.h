@@ -30,7 +30,8 @@ extern "C" {
     SPARK_MIMO26_FLASH_TP16_STAGE_HEAD_DIM + SPARK_MIMO26_FLASH_TP16_STAGE_FULL_KV_HEADS * \
     (SPARK_MIMO26_FLASH_TP16_STAGE_HEAD_DIM + SPARK_MIMO26_FLASH_TP16_STAGE_VALUE_DIM))
 
-const SparkStageRunnerModelInterface *SparkMimo26FlashTp16StageModel(void);
+const SparkStageRunnerModelInterface *SparkMimoFlashModel(void);
+#define SparkMimo26FlashTp16StageModel SparkMimoFlashModel
 
 #ifdef __cplusplus
 }

@@ -19,7 +19,8 @@ extern "C" {
 #define SPARK_AXK2_TP16_STAGE_KV_SLOT_BYTES ((SPARK_AXK2_TP16_STAGE_LATENT + SPARK_AXK2_TP16_STAGE_ROPE) * 2u)
 #define SPARK_AXK2_TP16_STAGE_INDEX_SLOT_BYTES (SPARK_AXK2_TP16_STAGE_INDEX_DIM * 2u)
 
-const SparkStageRunnerModelInterface *SparkAxk2Tp16StageModel(void);
+const SparkStageRunnerModelInterface *SparkAxk2StageModel(void);
+#define SparkAxk2Tp16StageModel SparkAxk2StageModel
 
 #ifdef __cplusplus
 }
