@@ -11,17 +11,40 @@
 #define LM_TOPK_SELECT_ROUNDS 16u
 #define LM_TOPK_MAX_GROUPS 16u
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-static inline SparkGpuError LmTopkSmallLaunchC(uint32_t rows, const float *scores, uint32_t n, uint32_t k, uint32_t renormalise,
-	uint32_t groups, uint32_t top_groups, uint32_t score_transform, uint32_t *out_indices, float *out_values,
-	const float *selection_bias, const uint16_t *logits_bf16, float mixture_scale, uint32_t *fault, SparkGpuStream stream)
+typedef struct LmTopkSmallReq
 {
-	if ( fault == 0 || n < k || n > LM_TOPK_SMALL_LIMIT ) return SPARK_GPU_ERROR_INVALID_VALUE;
-	if ( rows == 0u ) return SPARK_GPU_SUCCESS;
-	if ( groups <= 1u && n <= 512u && k <= 32u )
-		return RouteSkl2_route_topk_warp_256((rows + 7u) / 8u, 1u, 1u, 0u, 1u, stream,
-			scores, logits_bf16, selection_bias, rows, n, k, score_transform, renormalise, mixture_scale, out_indices, out_values, fault);
-	return RouteSkl2_route_topk_select_256(rows, 1u, 1u, 0u, 1u, stream,
-		scores, logits_bf16, selection_bias, n, k, groups, top_groups, score_transform, renormalise, mixture_scale, out_indices, out_values, fault);
+	const float *scores, *selection_bias;
+	const uint16_t *logits_bf16;
+	uint32_t *out_indices, *fault;
+	float *out_values, mixture_scale;
+	uint32_t rows, n, k, renormalise, groups, top_groups, score_transform;
+} LmTopkSmallReq;
+
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
+static inline SparkGpuError LmTopkSmallRun(const LmTopkSmallReq *r, SparkGpuStream stream)
+{
+	if (r->fault == 0 || r->n < r->k || r->n > LM_TOPK_SMALL_LIMIT) {
+		return SPARK_GPU_ERROR_INVALID_VALUE;
+	}
+	if (r->rows == 0u) {
+		return SPARK_GPU_SUCCESS;
+	}
+	if (r->groups <= 1u && r->n <= 512u && r->k <= 32u) {
+		return RouteSkl2_route_topk_warp_256(
+			(r->rows + 7u) / 8u, 1u, 1u, 0u, 1u, stream,
+			r->scores, r->logits_bf16, r->selection_bias, r->rows, r->n, r->k,
+			r->score_transform, r->renormalise, r->mixture_scale,
+			r->out_indices, r->out_values, r->fault);
+	}
+	return RouteSkl2_route_topk_select_256(
+		r->rows, 1u, 1u, 0u, 1u, stream,
+		r->scores, r->logits_bf16, r->selection_bias, r->n, r->k,
+		r->groups, r->top_groups, r->score_transform, r->renormalise,
+		r->mixture_scale, r->out_indices, r->out_values, r->fault);
 }
+
+#define LmTopkSmallLaunchC(rws, sc, n, k, ren, grp, tgrp, tr, idx, val, bias, lbf, mix, flt, sm) \
+	LmTopkSmallRun(&(const LmTopkSmallReq){ \
+		(sc), (bias), (lbf), (idx), (flt), (val), (mix), \
+		(rws), (n), (k), (ren), (grp), (tgrp), (tr) }, (sm))
 #endif

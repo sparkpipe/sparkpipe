@@ -26,8 +26,26 @@ typedef struct LmSampleRows
 	uint32_t rows;
 } LmSampleRows;
 
-static inline SparkGpuError LmSampleRowsLaunchPtr(const LmSampleVocab *vocab, const LmSampleRows *rows, uint32_t threads, SparkGpuStream stream)
+static inline SparkGpuError LmSampleRowsLaunchPtr(
+	const LmSampleVocab *vocab,
+	const LmSampleRows *rows,
+	uint32_t threads,
+	SparkGpuStream stream)
 {
-	return threads == 1u ? HeadSkl2_sample_rows_pdl_1(rows->rows, 1u, 1u, 0u, 1u, stream, vocab->logits, vocab->shard_stride, vocab->row_stride, vocab->shard_tokens, vocab->vocabulary, rows->rules, rows->positions, rows->source_rows, rows->greedy_tokens, rows->logprob_rows, rows->token_out, rows->logit_out, rows->logprobs_out, rows->rows)
-		: HeadSkl2_sample_rows_pdl_256(rows->rows, 1u, 1u, 0u, 1u, stream, vocab->logits, vocab->shard_stride, vocab->row_stride, vocab->shard_tokens, vocab->vocabulary, rows->rules, rows->positions, rows->source_rows, rows->greedy_tokens, rows->logprob_rows, rows->token_out, rows->logit_out, rows->logprobs_out, rows->rows);
+	if (threads == 1u) {
+		return HeadSkl2_sample_rows_pdl_1(
+			rows->rows, 1u, 1u, 0u, 1u, stream,
+			vocab->logits, vocab->shard_stride, vocab->row_stride,
+			vocab->shard_tokens, vocab->vocabulary,
+			rows->rules, rows->positions, rows->source_rows,
+			rows->greedy_tokens, rows->logprob_rows,
+			rows->token_out, rows->logit_out, rows->logprobs_out, rows->rows);
+	}
+	return HeadSkl2_sample_rows_pdl_256(
+		rows->rows, 1u, 1u, 0u, 1u, stream,
+		vocab->logits, vocab->shard_stride, vocab->row_stride,
+		vocab->shard_tokens, vocab->vocabulary,
+		rows->rules, rows->positions, rows->source_rows,
+		rows->greedy_tokens, rows->logprob_rows,
+		rows->token_out, rows->logit_out, rows->logprobs_out, rows->rows);
 }
