@@ -383,6 +383,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weight_stream_links \
     test_module_library \
     test_speculation_lookup_draft \
+    test_wave10a_surgical \
     test_weightd_pacer \
     test_speculation_frame \
     test_speculation_tree_frame \
@@ -2108,6 +2109,9 @@ build/test_hidden_transport_rdma_control: tests/test_hidden_transport_rdma_contr
 
 build/test_draft_bridge: tests/test_draft_bridge.c ring/transport/draft_bridge.c include/sparkpipe/spark_draft_bridge.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_draft_bridge.c ring/transport/draft_bridge.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
+
+build/test_wave10a_surgical: tests/test_wave10a_surgical.c ring/transport/draft_bridge.c ring/transport/pack_window.c include/sparkpipe/spark_draft_bridge.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_speculation_lookup_draft.h runtime/verify_ksplit_dispatch.h $(CORE_LIBRARY) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_wave10a_surgical.c ring/transport/draft_bridge.c ring/transport/pack_window.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
 
 build/test_draft_server: tests/test_draft_server.c include/sparkpipe/spark_draft_server.h include/sparkpipe/spark_draft_bridge.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_draft_server.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@

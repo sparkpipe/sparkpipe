@@ -691,13 +691,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 34,
-      "wordy_func_names": 2,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
     "modules/dsv41_flash_resident_decode_stage/source/spark_dsv41_flash_stage_model.c": {
       "long_func_names": 0,
       "max_func_name_chars": 25,
@@ -736,13 +729,6 @@
     "modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_serving.c": {
       "long_func_names": 0,
       "max_func_name_chars": 36,
-      "wordy_func_names": 2,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
-    "modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_serving.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 33,
       "wordy_func_names": 2,
       "max_func_name_words": 7,
       "sibling_collisions": 0

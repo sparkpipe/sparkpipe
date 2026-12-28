@@ -981,15 +981,6 @@
       "max_line_chars": 125,
       "packed_lines": 0
     },
-    "modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c": {
-      "tokens": 312,
-      "lines": 56,
-      "max_func_tokens": 102,
-      "max_func_lines": 9,
-      "long_lines": 2,
-      "max_line_chars": 128,
-      "packed_lines": 0
-    },
     "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": {
       "tokens": 10569,
       "lines": 481,
@@ -1087,15 +1078,6 @@
       "max_func_lines": 4,
       "long_lines": 10,
       "max_line_chars": 159,
-      "packed_lines": 0
-    },
-    "modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_serving.c": {
-      "tokens": 479,
-      "lines": 61,
-      "max_func_tokens": 193,
-      "max_func_lines": 12,
-      "long_lines": 10,
-      "max_line_chars": 170,
       "packed_lines": 0
     },
     "modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_model.c": {

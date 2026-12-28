@@ -70,7 +70,8 @@ static SparkStatus sp_queue_error(
     SparkModelPipelineClientRecordFailure(tx, st);
     if (st != SPARK_STATUS_BUSY) {
         SparkModelPipelineClientSetFailure(pl, st, rank);
-        return SPARK_STATUS_OK;
+        SparkModelPipelineClientRelease(pl, tx);
+        SPARK_RETURN(st);
     }
     if (rank == 0u) {
         SparkModelPipelineClientRelease(pl, tx);
@@ -78,12 +79,13 @@ static SparkStatus sp_queue_error(
     }
     if (tx->continued != 0u) {
         SparkModelPipelineClientSetFailure(pl, st, rank);
-        return SPARK_STATUS_OK;
+        SparkModelPipelineClientRelease(pl, tx);
+        SPARK_RETURN(st);
     }
     for (r = rank; r < pl->rank_count; r++) {
         tx->result_mask |= UINT32_C(1) << r;
     }
-    return SPARK_STATUS_OK;
+    return SparkModelPipelineClientResolveAdmission(pl, tx);
 }
 
 static SparkStatus sp_dispatch_submit(
