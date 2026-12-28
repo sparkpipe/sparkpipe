@@ -113,14 +113,18 @@ class TestShadowManagerTp4T13(unittest.TestCase):
             store = mod.MemcoreShadowStore(os.path.join(td, "s.db"), f"http://127.0.0.1:{ms.server_address[1]}", "")
             pool = mod.Dsv41AssistantPool([ep], "deepseek-v4.1-flash", ["deepseek-v4.1-flash-1214"])
             app = mod.ShadowManagerMCPApplication(store, pool)
-            hs = Srv(("127.0.0.1", 0), mod.make_http_handler(app, ""))
+            with self.assertRaises(ValueError):
+                mod.make_http_handler(app, "")
+            with self.assertRaises(ValueError):
+                mod.MemcoreShadowStore("/tmp/shadow_mcp.db", f"http://127.0.0.1:{ms.server_address[1]}", "")
+            hs = Srv(("127.0.0.1", 0), mod.make_http_handler(app, "test-shadow-secret"))
             threading.Thread(target=hs.serve_forever, daemon=True).start()
             hp = hs.server_address[1]
             def call(name, args, hdrs=None):
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{hp}/mcp",
                     data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode(),
-                    headers={"Content-Type": "application/json", **(hdrs or {})},
+                    headers={"Content-Type": "application/json", "Authorization": "Bearer test-shadow-secret", **(hdrs or {})},
                     method="POST",
                 )
                 with urllib.request.urlopen(req, timeout=5.0) as r:
