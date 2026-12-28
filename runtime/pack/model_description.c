@@ -1,6 +1,7 @@
 #include "sparkpipe/spark_model_description.h"
 #include "sparkpipe/spark_error_site.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,7 +12,7 @@
 typedef struct MdCtx {
     const SparkJsonDocument *doc;
     char *err;
-    uint32_t err_cap;
+    size_t err_cap;
 } MdCtx;
 
 typedef struct MdFlagEntry {
@@ -91,28 +92,17 @@ static SparkStatus md_get_req_arr(const MdCtx *ctx, int32_t obj_tok,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus md_get_opt_u32(const MdCtx *ctx, int32_t obj_tok,
-    const char *member, uint32_t *dst)
+static SparkStatus md_read_opt_uint(const MdCtx *ctx, int32_t obj_tok,
+    const char *member, void *dst, bool is_u32)
 {
     int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
+    SparkStatus status;
     if (tok < 0) {
         return SPARK_STATUS_OK;
     }
-    if (SparkJsonGetUInt32(ctx->doc, tok, dst) != SPARK_STATUS_OK) {
-        SparkSetError(ctx->err, ctx->err_cap, "optional integer '%s' is invalid", member);
-        SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-    }
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus md_get_opt_u64(const MdCtx *ctx, int32_t obj_tok,
-    const char *member, uint64_t *dst)
-{
-    int32_t tok = SparkJsonFindObjectMember(ctx->doc, obj_tok, member);
-    if (tok < 0) {
-        return SPARK_STATUS_OK;
-    }
-    if (SparkJsonGetUInt64(ctx->doc, tok, dst) != SPARK_STATUS_OK) {
+    status = is_u32 ? SparkJsonGetUInt32(ctx->doc, tok, (uint32_t *)dst)
+                    : SparkJsonGetUInt64(ctx->doc, tok, (uint64_t *)dst);
+    if (status != SPARK_STATUS_OK) {
         SparkSetError(ctx->err, ctx->err_cap, "optional integer '%s' is invalid", member);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
@@ -232,13 +222,13 @@ static SparkStatus md_parse_sched(const MdCtx *ctx, int32_t prog_tok,
         { "host_staging_bytes_per_submit_ceiling", &program->scheduling.host_staging_bytes_per_submit_ceiling }
     };
     for (i = 0u; i < sizeof(u32_fields) / sizeof(u32_fields[0]); ++i) {
-        status = md_get_opt_u32(ctx, sched_tok, u32_fields[i].key, u32_fields[i].dst);
+        status = md_read_opt_uint(ctx, sched_tok, u32_fields[i].key, u32_fields[i].dst, true);
         if (status != SPARK_STATUS_OK) {
             return status;
         }
     }
     for (i = 0u; i < sizeof(u64_fields) / sizeof(u64_fields[0]); ++i) {
-        status = md_get_opt_u64(ctx, sched_tok, u64_fields[i].key, u64_fields[i].dst);
+        status = md_read_opt_uint(ctx, sched_tok, u64_fields[i].key, u64_fields[i].dst, false);
         if (status != SPARK_STATUS_OK) {
             return status;
         }
@@ -311,7 +301,7 @@ void SparkModelDescriptionDestroy(SparkModelDescription *description)
     SparkModelDescriptionReset(description);
 }
 
-const char *SparkModelProgramCompletionModeToString(SparkModelProgramCompletionMode completion_mode)
+const char *SparkProgramModeToString(SparkModelProgramCompletionMode completion_mode)
 {
     switch (completion_mode) {
         case SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN:
@@ -395,18 +385,37 @@ static SparkStatus md_parse_op(const MdCtx *ctx, int32_t op_tok,
     return status;
 }
 
-static SparkStatus md_check_unique_ops(const MdCtx *ctx,
-    const SparkModelProgramDescription *program)
+typedef struct MdNameList {
+    const void *items;
+    uint32_t count;
+    size_t stride, name_offset;
+    const char *program_name;
+} MdNameList;
+
+static const char *md_name_at(const MdNameList *list, uint32_t idx)
 {
-    uint32_t left;
-    uint32_t right;
-    for (left = 0u; left < program->operation_count; ++left) {
-        for (right = left + 1u; right < program->operation_count; ++right) {
-            if (strcmp(program->operations[left].name, program->operations[right].name) == 0) {
-                SparkSetError(ctx->err, ctx->err_cap, "program '%s' contains duplicate operation '%s'",
-                    program->name, program->operations[left].name);
-                SPARK_FAIL(SPARK_STATUS_DUPLICATE);
+    const uint8_t *ptr = (const uint8_t *)list->items + (size_t)idx * list->stride + list->name_offset;
+    const char *name;
+    memcpy(&name, ptr, sizeof(name));
+    return name;
+}
+
+static SparkStatus md_check_unique_names(const MdCtx *ctx, const MdNameList *list)
+{
+    uint32_t left, right;
+    for (left = 0u; left < list->count; ++left) {
+        const char *lhs = md_name_at(list, left);
+        for (right = left + 1u; right < list->count; ++right) {
+            if (strcmp(lhs, md_name_at(list, right)) != 0) {
+                continue;
             }
+            if (list->program_name != 0) {
+                SparkSetError(ctx->err, ctx->err_cap,
+                    "program '%s' contains duplicate operation '%s'", list->program_name, lhs);
+            } else {
+                SparkSetError(ctx->err, ctx->err_cap, "duplicate stage '%s'", lhs);
+            }
+            SPARK_FAIL(SPARK_STATUS_DUPLICATE);
         }
     }
     return SPARK_STATUS_OK;
@@ -480,7 +489,9 @@ static SparkStatus md_parse_prog(const MdCtx *ctx, int32_t prog_tok,
             return status;
         }
     }
-    return md_check_unique_ops(ctx, program);
+    return md_check_unique_names(ctx, &(const MdNameList){
+        program->operations, program->operation_count, sizeof(*program->operations),
+        offsetof(SparkModelOperationDescription, name), program->name });
 }
 
 static SparkStatus md_check_unique_progs(const MdCtx *ctx,
@@ -543,22 +554,6 @@ static SparkStatus md_parse_stage(const MdCtx *ctx, int32_t stage_tok,
         }
     }
     return md_check_unique_progs(ctx, stage);
-}
-
-static SparkStatus md_check_unique_stages(const MdCtx *ctx,
-    const SparkModelDescription *desc)
-{
-    uint32_t left;
-    uint32_t right;
-    for (left = 0u; left < desc->stage_count; ++left) {
-        for (right = left + 1u; right < desc->stage_count; ++right) {
-            if (strcmp(desc->stages[left].name, desc->stages[right].name) == 0) {
-                SparkSetError(ctx->err, ctx->err_cap, "duplicate stage '%s'", desc->stages[left].name);
-                SPARK_FAIL(SPARK_STATUS_DUPLICATE);
-            }
-        }
-    }
-    return SPARK_STATUS_OK;
 }
 
 static SparkStatus md_parse_root_meta(const MdCtx *ctx, int32_t root_tok,
@@ -647,7 +642,9 @@ static SparkStatus md_parse_stages(const MdCtx *ctx, int32_t root_tok,
             return status;
         }
     }
-    return md_check_unique_stages(ctx, desc);
+    return md_check_unique_names(ctx, &(const MdNameList){
+        desc->stages, desc->stage_count, sizeof(*desc->stages),
+        offsetof(SparkModelStageDescription, name), 0 });
 }
 
 static SparkStatus md_load_doc(const MdCtx *ctx, const char *path,

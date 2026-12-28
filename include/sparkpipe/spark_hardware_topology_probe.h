@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#include "sparkpipe/spark_status.h"
+#include "sparkpipe/spark_hardware_probe_common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,16 +79,8 @@ typedef struct SparkHardwareTopologyProbeResult {
 typedef SparkStatus (*SparkHardwareTopologyProbeRunFunction)(const SparkHardwareTopologyProbeRequest *request,
     SparkHardwareTopologyProbeResult *result);
 
-typedef struct SparkHardwareTopologyProbeInterface {
-    uint32_t abi_version;
-    uint32_t descriptor_bytes;
-    uint32_t capability_flags;
-    uint32_t reserved_u32;
-    const char *provider_id;
-    const char *provider_build_identity;
-    SparkHardwareTopologyProbeRunFunction run;
-    uint64_t reserved_u64[4];
-} SparkHardwareTopologyProbeInterface;
+SPARK_DECLARE_HARDWARE_PROBE_INTERFACE(SparkHardwareTopologyProbeInterface,
+    SparkHardwareTopologyProbeRunFunction, reserved_u32);
 
 typedef const SparkHardwareTopologyProbeInterface * (*SparkHardwareTopologyProbeGetInterfaceFunction)(void);
 
