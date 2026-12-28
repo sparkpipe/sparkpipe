@@ -168,10 +168,6 @@
       "bare_int_types": 0,
       "hot_heap_allocs": 3
     },
-    "runtime/model_batch_engine.c": {
-      "bare_int_types": 58,
-      "hot_heap_allocs": 7
-    },
     "runtime/model_pipeline_client.c": {
       "bare_int_types": 13,
       "hot_heap_allocs": 25
