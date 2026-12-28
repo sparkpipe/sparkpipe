@@ -4,12 +4,12 @@
 #include "tp_device_collective_setup.h"
 
 typedef struct TpRoundPlan {
-    uint32_t op;
-    uint32_t rounds;
-    uint32_t stage;
-    uint32_t routes;
     uint64_t elements;
     uint64_t phases;
+    uint32_t rounds;
+    uint32_t routes;
+    uint8_t op;
+    uint8_t stage;
 } TpRoundPlan;
 
 static inline uint32_t tp_scatter_ready(const SparkTpDeviceCollectiveImplementation *imp)
@@ -321,7 +321,7 @@ static inline SparkStatus tp_run_device_rounds(
     uint32_t rounds,
     uint32_t stage)
 {
-    TpRoundPlan p = {op, rounds, stage, 0u, sub->active_sequence_count, 0u};
+    TpRoundPlan p = {sub->active_sequence_count, UINT64_C(0), rounds, 0u, (uint8_t)op, (uint8_t)stage};
     SparkStatus st;
 
     imp->stats_cached = 0u;
@@ -486,8 +486,9 @@ static inline SparkStatus tp_wait_ship_ack(
                 "ROUND-HEARTBEAT rank=%u phase=ship-ack want=%" PRIu64 " got=%" PRIu64 " slot=%" PRIu64 "\n",
                 imp->tp_rank, imp->publish_ack_prev, (uint64_t)*shipped_cell, slot_idx);
         }
-        if (*cancel_cell != imp->cancel_seen) {
-            imp->cancel_seen = *cancel_cell;
+        uint64_t cur_cancel = tp_cancel_read(cancel_cell);
+        if (cur_cancel != imp->cancel_seen) {
+            imp->cancel_seen = cur_cancel;
             imp->cancel_expected_seeded = 0u;
             return SPARK_STATUS_BUSY;
         }
@@ -591,8 +592,9 @@ static inline SparkStatus tp_wait_peers(
 
     while (remaining != 0u) {
         (void)tp_heartbeat(&hb);
-        if (*cancel_cell != imp->cancel_seen) {
-            imp->cancel_seen = *cancel_cell;
+        uint64_t cur_cancel = tp_cancel_read(cancel_cell);
+        if (cur_cancel != imp->cancel_seen) {
+            imp->cancel_seen = cur_cancel;
             imp->cancel_expected_seeded = 0u;
             return SPARK_STATUS_BUSY;
         }
@@ -781,31 +783,39 @@ static inline SparkStatus tp_normalize_submit_op(
     return SPARK_STATUS_OK;
 }
 
-typedef struct TpSubmitMode {
-    uint32_t op;
-    uint32_t pair;
-    uint32_t first;
-    uint32_t pair_sum;
-} TpSubmitMode;
+#define TP_SUBMIT_FLAG_PAIR 1u
+#define TP_SUBMIT_FLAG_FIRST 2u
+#define TP_SUBMIT_FLAG_PAIR_SUM 4u
 
 static inline SparkStatus tp_prepare_submit_op(
     SparkTpDeviceCollectiveImplementation *imp,
     const SparkTpDeviceCollectiveSubmission *sub,
-    TpSubmitMode *m)
+    uint32_t *op_io,
+    uint32_t *flags_out)
 {
-    if (m->op > SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16)
+    uint32_t pair = 0u;
+    uint32_t first = 0u;
+    uint32_t flags = 0u;
+    SparkStatus st;
+    if (*op_io > SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (imp->mesh_buffer == 0)
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     if (imp->split_state != 0u)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    m->pair_sum = m->op == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16 ? 1u : 0u;
-    if (m->pair_sum != 0u) {
-        m->op = SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16;
+    if (*op_io == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_ALL_REDUCE_SUM_BF16) {
+        flags |= TP_SUBMIT_FLAG_PAIR_SUM;
+        *op_io = SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16;
         if (tp_pair_sum_fits(imp, (uint64_t)sub->active_sequence_count * tp_row_elems(imp, sub)) == 0u)
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    return tp_normalize_submit_op(imp, sub, &m->op, &m->pair, &m->first);
+    st = tp_normalize_submit_op(imp, sub, op_io, &pair, &first);
+    if (pair != 0u)
+        flags |= TP_SUBMIT_FLAG_PAIR;
+    if (first != 0u)
+        flags |= TP_SUBMIT_FLAG_FIRST;
+    *flags_out = flags;
+    return st;
 }
 
 static inline SparkStatus tp_submit_internal(
@@ -815,13 +825,13 @@ static inline SparkStatus tp_submit_internal(
 {
     SparkTpDeviceCollectiveImplementation *imp;
     SparkStatus st = tp_validate_submission(collective, sub);
-    TpSubmitMode m = {op, 0u, 0u, 0u};
+    uint32_t flags = 0u;
     uint32_t reserved = 0u;
 
     if (st != SPARK_STATUS_OK)
         return st;
     imp = (SparkTpDeviceCollectiveImplementation *)collective->implementation;
-    st = tp_prepare_submit_op(imp, sub, &m);
+    st = tp_prepare_submit_op(imp, sub, &op, &flags);
     if (st != SPARK_STATUS_OK)
         return st;
     if (imp->capture_armed == 0u && sub->completion_function == 0 && tp_deferred(imp, sub) == 0u)
@@ -833,9 +843,9 @@ static inline SparkStatus tp_submit_internal(
         reserved = 1u;
     }
     uint64_t started_ns = SparkMonotonicNs();
-    imp->pair_gather = m.pair;
-    imp->pair_first = m.first;
-    st = m.pair_sum != 0u ? tp_run_pair_allreduce(imp, &round) : tp_run_round(imp, &round, m.op);
+    imp->pair_gather = (flags & TP_SUBMIT_FLAG_PAIR) != 0u ? 1u : 0u;
+    imp->pair_first = (flags & TP_SUBMIT_FLAG_FIRST) != 0u ? 1u : 0u;
+    st = (flags & TP_SUBMIT_FLAG_PAIR_SUM) != 0u ? tp_run_pair_allreduce(imp, &round) : tp_run_round(imp, &round, op);
     imp->pair_gather = 0u;
     imp->pair_first = 0u;
     imp->round_ns_total += SparkMonotonicNs() - started_ns;
@@ -912,9 +922,9 @@ static inline SparkStatus tp_run_host_round_loop(
     imp->cell_mirror = imp->round_control_host.seq;
     if (imp->round_control_host.rounds_done >= round_count && imp->round_control_host.error_word == UINT64_C(0))
         return SPARK_STATUS_OK;
-    volatile uint64_t *cancel_cell = tp_cancel_cell(imp, band);
-    if (*cancel_cell != imp->cancel_seen) {
-        imp->cancel_seen = *cancel_cell;
+    uint64_t cur_cancel = tp_cancel_read(tp_cancel_cell(imp, band));
+    if (cur_cancel != imp->cancel_seen) {
+        imp->cancel_seen = cur_cancel;
         imp->cancel_expected_seeded = 0u;
     }
     return SPARK_STATUS_BUSY;

@@ -45,6 +45,8 @@ static SparkStatus tok_encode_reg_seg_alloc(
     if (i == seg.bytes)
         return tok_encode_norm_seg(tok, seg, flags, ws, enc);
     st = tok_norm_nfc_alloc(seg.text, seg.bytes, &norm, &norm_b);
+    if (st == SPARK_STATUS_OK && norm_b >= SPARK_TOKENIZER_MAX_SYMBOLS)
+        st = SPARK_STATUS_CAPACITY_EXCEEDED;
     if (st == SPARK_STATUS_OK && ws->maximum_symbol_count < norm_b + 1u)
         st = tok_ws_syms_alloc(ws, norm_b + 1u);
     if (st == SPARK_STATUS_OK)
@@ -123,6 +125,8 @@ static SparkStatus tok_encode_with_ws(
     int32_t want_ps;
     if (!tok_valid_encode_args(tok, src, flags, ws, enc))
         return SPARK_STATUS_INVALID_ARGUMENT;
+    if (src.bytes >= SPARK_TOKENIZER_MAX_SYMBOLS)
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
     st = tok_ws_syms_alloc(ws, src.bytes + 1u);
     if (st == SPARK_STATUS_OK)
         st = tok_ws_cache_alloc(ws);
@@ -160,10 +164,16 @@ static void *tok_batch_worker_main(void *argument)
     uint32_t i, max_b = 1u;
     SparkStatus final_st;
     tok_ws_reset(&ws);
-    for (i = 0u; i < w->text_count; ++i)
-        if (w->text_bytes[w->first_text_index + i] + 1u > max_b)
-            max_b = w->text_bytes[w->first_text_index + i] + 1u;
-    final_st = tok_ws_init(&ws, max_b);
+    final_st = SPARK_STATUS_OK;
+    for (i = 0u; i < w->text_count; ++i) {
+        uint32_t tb = w->text_bytes[w->first_text_index + i];
+        if (tb >= SPARK_TOKENIZER_MAX_SYMBOLS)
+            final_st = SPARK_STATUS_CAPACITY_EXCEEDED;
+        else if (tb + 1u > max_b)
+            max_b = tb + 1u;
+    }
+    if (final_st == SPARK_STATUS_OK)
+        final_st = tok_ws_init(&ws, max_b);
     for (i = 0u; final_st == SPARK_STATUS_OK && i < w->text_count; ++i) {
         uint32_t idx = w->first_text_index + i;
         SparkTokenizerEncoding enc = {
@@ -455,9 +465,11 @@ SparkStatus SparkTokenizerEncodeUtf8(
 {
     SparkTokenizerWorkspace ws;
     SparkStatus st;
-    uint32_t max_syms = bytes + 1u ? bytes + 1u : 1u;
     if (!enc)
         return SPARK_STATUS_INVALID_ARGUMENT;
+    if (bytes >= SPARK_TOKENIZER_MAX_SYMBOLS)
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    uint32_t max_syms = bytes + 1u;
     tok_ws_reset(&ws);
     st = tok_ws_init(&ws, max_syms);
     if (st == SPARK_STATUS_OK)

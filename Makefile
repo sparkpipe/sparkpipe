@@ -77,7 +77,7 @@ DEVICE_RPATH_FLAGS := -Wl,-rpath,'$$ORIGIN/runtime_libs'
 endif
 DEVICE_FLAVOUR_LINK := -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS)
 NVRM_DEVICE_LINK := $(DEVICE_FLAVOUR_LINK)
-DEVICE_HEADERS := include/sparkpipe/spark_device.h include/sparkpipe/spark_skl2_bundle.h runtime/device/device_backend.h
+DEVICE_HEADERS := include/sparkpipe/spark_device.h include/sparkpipe/spark_skl2_bundle.h runtime/device/device_backend.h $(wildcard runtime/device/device_*.h)
 DEVICE_NVRM_INPUTS := $(DEVICE_NVRM_SOURCES) $(DEVICE_HEADERS) $(wildcard runtime/device/nvrm/*.h) $(NVRM_RELEASE_DEPENDENCIES)
 METAL_KERNEL_UNITS := inference/kernels/metal/norm.metal inference/kernels/metal/gemv.metal inference/kernels/metal/gemm.metal \
 	inference/kernels/metal/recurrent.metal inference/kernels/metal/attention.metal inference/kernels/metal/elementwise.metal \
@@ -376,6 +376,7 @@ TEST_NAMES := test_status test_score_dump_keys test_launch test_arena test_model
     test_weightd_receipt \
     test_weightd_expert \
     test_wave14_15_cr_rw \
+    test_prefix_cache_cr01_04 \
     test_kv_snapshot_purge_cr10 \
     test_weightd_map \
     test_weightd_spine_lazy \
@@ -1044,6 +1045,9 @@ build/test_gdn_reference: model-families/common/validation/spark_gdn_reference.c
 
 build/test_numerical_metrics: tests/test_numerical_metrics.c include/sparkpipe/spark_numerical_metrics.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< -lm -o $@
+
+build/test_prefix_cache_cr01_04: tests/test_prefix_cache_cr01_04.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
+	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_kv_cache: tests/test_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -2117,6 +2121,7 @@ build/test_draft_bridge: tests/test_draft_bridge.c ring/transport/draft_bridge.c
 build/test_wave10a_surgical: tests/test_wave10a_surgical.c ring/transport/draft_bridge.c ring/transport/pack_window.c include/sparkpipe/spark_draft_bridge.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_speculation_lookup_draft.h runtime/verify_ksplit_dispatch.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_wave10a_surgical.c ring/transport/draft_bridge.c ring/transport/pack_window.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -lm -o $@
 
+build/obj/ring/transport/draft_server.o: ring/transport/draft_server_internal.h
 build/test_draft_server: tests/test_draft_server.c include/sparkpipe/spark_draft_server.h include/sparkpipe/spark_draft_bridge.h $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_draft_server.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lpthread -o $@
 

@@ -164,7 +164,7 @@ static inline SparkStatus tp_rebase_peer(
 {
     uint64_t marker = imp->base_seen;
     while (*base_cell == marker) {
-        if (*cancel_cell != imp->cancel_seen) {
+        if (tp_cancel_read(cancel_cell) != imp->cancel_seen) {
             fprintf(stderr, "REBASE-CANCEL-QUIET rank=%u cell=%" PRIu64 " marker=%" PRIu64 "\n",
                 imp->tp_rank, (uint64_t)*base_cell, marker);
             return SPARK_STATUS_BUSY;
@@ -191,7 +191,7 @@ static inline SparkStatus tp_rebase(SparkTpDeviceCollectiveImplementation *imp, 
     uint64_t deadline = SparkMonotonicNs() + imp->round_timeout_ns;
     SparkStatus status;
 
-    imp->cancel_seen = *cancel_cell;
+    imp->cancel_seen = tp_cancel_read(cancel_cell);
     imp->cancel_expected_seeded = 0u;
     if (imp->tp_rank == 0u)
         status = tp_rebase_root(imp, band_index, base_offset, base_cell, use_broadcast);
@@ -225,7 +225,7 @@ static inline SparkStatus tp_seed_epoch(
     const size_t first = SPARK_TP_MESH_ROUND_CONTROL_WORD_CANCEL_EXPECTED;
     const size_t count = SPARK_TP_MESH_ROUND_CONTROL_WORD_SHIPPED_CELL - first;
 
-    imp->cancel_seen = *tp_cancel_cell(imp, tp_band_idx(imp));
+    imp->cancel_seen = tp_cancel_read(tp_cancel_cell(imp, tp_band_idx(imp)));
     memset(seed + first, 0, count * sizeof(uint64_t));
     seed[SPARK_TP_MESH_ROUND_CONTROL_WORD_CANCEL_EXPECTED] = imp->cancel_seen;
     seed[SPARK_TP_MESH_ROUND_CONTROL_WORD_EPOCH] = epoch;

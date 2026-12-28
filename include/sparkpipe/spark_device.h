@@ -203,12 +203,55 @@ SparkStatus SparkDeviceThreadBind(SparkDeviceInstance instance);
 SparkStatus SparkDeviceAllocate(SparkDeviceBuffer *buffer, SparkDeviceSpace space, uint64_t bytes, const char *owner);
 SparkStatus SparkDeviceRegister(SparkDeviceBuffer *buffer, void *host, uint64_t bytes, uint32_t access,
     const char *owner);
-SparkStatus SparkDeviceAdopt(SparkDeviceBuffer *buffer, SparkDeviceAddress device, void *host, uint64_t bytes,
-    SparkDeviceSpace space, const char *owner);
+typedef struct SparkDeviceAdoptSpec {
+	SparkDeviceAddress device;
+	void *host;
+	uint64_t bytes;
+	SparkDeviceSpace space;
+	const char *owner;
+} SparkDeviceAdoptSpec;
+
+typedef struct SparkDeviceFileMapSpec {
+	int32_t fd;
+	uint64_t offset;
+	uint64_t bytes;
+	uint64_t segment_stride;
+	const char *owner;
+} SparkDeviceFileMapSpec;
+
+static inline SparkDeviceAdoptSpec SparkDeviceMakeAdoptSpec(
+	SparkDeviceAddress device, void *host, uint64_t bytes, SparkDeviceSpace space, const char *owner)
+{
+	SparkDeviceAdoptSpec spec;
+	spec.device = device;
+	spec.host = host;
+	spec.bytes = bytes;
+	spec.space = space;
+	spec.owner = owner;
+	return spec;
+}
+
+static inline SparkDeviceFileMapSpec SparkDeviceMakeFileMapSpec(
+	int32_t fd, uint64_t offset, uint64_t bytes, uint64_t segment_stride, const char *owner)
+{
+	SparkDeviceFileMapSpec spec;
+	spec.fd = fd;
+	spec.offset = offset;
+	spec.bytes = bytes;
+	spec.segment_stride = segment_stride;
+	spec.owner = owner;
+	return spec;
+}
+
+SparkStatus SparkDeviceAdoptRange(SparkDeviceBuffer *buffer, SparkDeviceAdoptSpec spec);
 SparkStatus SparkDeviceMapFile(SparkDeviceBuffer *buffer, int32_t fd, uint64_t offset, uint64_t bytes,
-    const char *owner);
-SparkStatus SparkDeviceMapFileSegments(SparkDeviceBuffer *buffer, int32_t fd, uint64_t offset, uint64_t bytes,
-    uint64_t segment_stride, const char *owner);
+	const char *owner);
+SparkStatus SparkDeviceMapRange(SparkDeviceBuffer *buffer, SparkDeviceFileMapSpec spec);
+
+#define SparkDeviceAdopt(buffer, device, host, bytes, space, owner) \
+	SparkDeviceAdoptRange((buffer), SparkDeviceMakeAdoptSpec((device), (host), (bytes), (space), (owner)))
+#define SparkDeviceMapFileSegments(buffer, fd, offset, bytes, segment_stride, owner) \
+	SparkDeviceMapRange((buffer), SparkDeviceMakeFileMapSpec((fd), (offset), (bytes), (segment_stride), (owner)))
 SparkStatus SparkDeviceFree(SparkDeviceBuffer *buffer);
 SparkStatus SparkDeviceResolve(SparkDeviceAddress address, uint64_t bytes, SparkDeviceRange *range);
 SparkDeviceAddressKind SparkDeviceAddressLookup(SparkDeviceAddress address, uint64_t bytes);

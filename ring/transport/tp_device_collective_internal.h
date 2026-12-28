@@ -60,17 +60,10 @@ _Static_assert(offsetof(SparkTpMeshRoundControl, round_seq_prior) ==
 _Static_assert(offsetof(SparkTpMeshRoundControl, first_arrival_ns) ==
     SPARK_TP_MESH_ROUND_CONTROL_WORD_FIRST_ARRIVAL_NS * sizeof(uint64_t), "first arrival word");
 
-#define SPARK_TP_DEVICE_COLLECTIVE_STAGING_SETS (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK * 16u)
 #define SPARK_TP_COMPLETION_CAP 1024u
 #define SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE_BITS 10u
 #define SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE (UINT64_C(1) << SPARK_TP_DEVICE_COLLECTIVE_WAVE_STRIDE_BITS)
 #define SPARK_TP_DEVICE_COLLECTIVE_ROUND_SPIN_TIMEOUT_NS (UINT64_C(120) * UINT64_C(1000000000))
-
-typedef struct SparkTpDeviceCollectiveStagingSet {
-    uint64_t seq;
-    uint64_t bytes;
-    uint64_t slot;
-} SparkTpDeviceCollectiveStagingSet;
 
 typedef struct SparkTpCompletionSlot {
     _Atomic uint64_t seq;
@@ -111,9 +104,8 @@ typedef struct SparkTpDeviceCollectiveImplementation {
     uint64_t chain_key;
     uint64_t chain_epoch;
     uint64_t round_index;
-    uint64_t cancel_epoch;
+    _Atomic uint64_t cancel_epoch;
     uint64_t publish_ack_prev;
-    SparkTpDeviceCollectiveStagingSet staging[SPARK_TP_DEVICE_COLLECTIVE_STAGING_SETS];
     void *round_control;
     SparkTpMeshRoundControl round_control_host;
     void *seq_cell;
@@ -142,7 +134,6 @@ typedef struct SparkTpDeviceCollectiveImplementation {
     SparkTpDeviceCollectiveSubmission split_submission;
     uint64_t deferred_rounds;
     uint64_t cancel_seen;
-    uint32_t round_deadline_ms;
     pthread_t completion_thread;
     uint32_t completion_thread_live;
     uint32_t comp_sem_ready;
@@ -218,6 +209,11 @@ static inline uint8_t *tp_peer_slot(const SparkTpDeviceCollectiveImplementation 
 static inline volatile uint64_t *tp_cancel_cell(const SparkTpDeviceCollectiveImplementation *imp, uint32_t band_index)
 {
     return (volatile uint64_t *)(imp->mesh_buffer + tp_cancel_cell_off(band_index));
+}
+
+static inline uint64_t tp_cancel_read(const volatile uint64_t *cancel_cell)
+{
+    return __atomic_load_n(cancel_cell, __ATOMIC_ACQUIRE);
 }
 
 static inline uint32_t tp_row_elems(

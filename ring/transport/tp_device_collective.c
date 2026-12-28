@@ -575,15 +575,19 @@ SparkStatus SparkTpCancelSeed(SparkTpDeviceCollective *collective, SparkDeviceQu
         return SPARK_STATUS_BUSY;
     if (imp->cancel_expected == 0)
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    if (imp->cancel_expected_seeded != 0u && imp->cancel_expected_value == imp->cancel_seen)
+    uint64_t cur = imp->mesh_buffer != 0
+        ? tp_cancel_read(tp_cancel_cell(imp, tp_band_idx(imp)))
+        : imp->cancel_seen;
+    imp->cancel_seen = cur;
+    if (imp->cancel_expected_seeded != 0u && imp->cancel_expected_value == cur)
         return SPARK_STATUS_OK;
     seed = (uint64_t *)(uintptr_t)(imp->published_host_cell +
         SPARK_TP_MESH_ROUND_CONTROL_WORDS + SPARK_TP_MESH_ROUND_CONTROL_WORD_CANCEL_EXPECTED);
-    *seed = imp->cancel_seen;
+    *seed = cur;
     if (SparkGpuMemcpyAsync(imp->cancel_expected, seed, sizeof(uint64_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != 0)
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     imp->cancel_expected_seeded = 1u;
-    imp->cancel_expected_value = imp->cancel_seen;
+    imp->cancel_expected_value = cur;
     return SPARK_STATUS_OK;
 }
 
@@ -726,11 +730,10 @@ void SparkTpSendCancel(SparkTpDeviceCollective *collective)
     uint32_t band = tp_band_idx(imp);
     uint64_t cancel_off = tp_cancel_cell_off(band);
     volatile uint64_t *cancel_cell = (volatile uint64_t *)(imp->mesh_buffer + cancel_off);
-    imp->cancel_epoch++;
-    *cancel_cell = imp->cancel_epoch | ((uint64_t)imp->tp_rank << 56u);
-    imp->cancel_seen = *cancel_cell;
-    imp->cancel_expected_seeded = 0u;
-    __sync_synchronize();
+    uint64_t next_epoch =
+        atomic_fetch_add_explicit(&imp->cancel_epoch, UINT64_C(1), memory_order_acq_rel) + UINT64_C(1);
+    uint64_t val = next_epoch | ((uint64_t)imp->tp_rank << 56u);
+    __atomic_store_n(cancel_cell, val, __ATOMIC_RELEASE);
     (void)SparkWeightdClientMeshBroadcast(
         imp->client, imp->physical_peer_mask, cancel_off, cancel_off, 8u,
         UINT64_C(0), UINT64_C(0), imp->round_timeout_ns);
@@ -805,32 +808,33 @@ SparkStatus SparkTpArrivalDump(SparkTpDeviceCollective *collective, uint32_t ran
     return SPARK_STATUS_OK;
 }
 
-uint64_t SparkTpGraphDiag(SparkTpDeviceCollective *collective)
+static uint64_t tp_read_ctrl_word(
+    SparkTpDeviceCollective *collective,
+    uint32_t is_error,
+    uint64_t fail_value)
 {
     SparkTpDeviceCollectiveImplementation *imp;
-    uint64_t diag = 0u;
+    void *word_dev;
+    uint64_t val = UINT64_C(0);
     if (collective == 0 || collective->implementation == 0)
         return UINT64_C(0);
     imp = (SparkTpDeviceCollectiveImplementation *)collective->implementation;
-    if (imp->diag_word == 0)
+    word_dev = is_error != 0u ? imp->error_word : imp->diag_word;
+    if (word_dev == 0)
         return UINT64_C(0);
-    return SparkGpuMemcpy(&diag, imp->diag_word, sizeof(uint64_t), SPARK_GPU_COPY_DEVICE_TO_HOST) == 0
-        ? diag
-        : UINT64_C(0);
+    return SparkGpuMemcpy(&val, word_dev, sizeof(uint64_t), SPARK_GPU_COPY_DEVICE_TO_HOST) == 0
+        ? val
+        : fail_value;
+}
+
+uint64_t SparkTpGraphDiag(SparkTpDeviceCollective *collective)
+{
+    return tp_read_ctrl_word(collective, 0u, UINT64_C(0));
 }
 
 uint64_t SparkTpGraphError(SparkTpDeviceCollective *collective)
 {
-    SparkTpDeviceCollectiveImplementation *imp;
-    uint64_t err = 0u;
-    if (collective == 0 || collective->implementation == 0)
-        return UINT64_C(0);
-    imp = (SparkTpDeviceCollectiveImplementation *)collective->implementation;
-    if (imp->error_word == 0)
-        return UINT64_C(0);
-    return SparkGpuMemcpy(&err, imp->error_word, sizeof(uint64_t), SPARK_GPU_COPY_DEVICE_TO_HOST) == 0
-        ? err
-        : UINT64_C(1);
+    return tp_read_ctrl_word(collective, 1u, UINT64_C(1));
 }
 
 void SparkTpClearError(SparkTpDeviceCollective *collective)

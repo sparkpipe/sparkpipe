@@ -47,6 +47,7 @@ struct SparkTapStreamReader {
 	int32_t listen_fd;
 	int32_t fd;
 	uint32_t phase;
+	uint32_t hello_ok;
 	uint64_t deadline_ns;
 	SparkTapStreamHello hello;
 	SparkTapStreamHello pending_hello;
@@ -197,6 +198,7 @@ static void tap_close_connection(SparkTapStreamReader *reader)
 	reader->rx_head = 0u;
 	reader->rx_tail = 0u;
 	reader->deadline_ns = 0u;
+	reader->hello_ok = 0u;
 }
 
 static void tap_refuse_stream(SparkTapStreamReader *reader, const char *reason)
@@ -367,6 +369,7 @@ static uint32_t tap_finish_hello(SparkTapStreamReader *reader)
 	reader->row_bytes = row_bytes;
 	reader->hello = *hello;
 	memcpy(reader->required_index, req_idx, sizeof(req_idx));
+	reader->hello_ok = 1u;
 	reader->stats.streams++;
 	reader->phase = TAP_READER_PHASE_HEADER;
 	reader->got = 0u;
@@ -509,10 +512,41 @@ static SparkStatus tap_set_nonblocking(int32_t fd)
 	return SPARK_STATUS_OK;
 }
 
+static int32_t tap_can_accept(const SparkTapStreamReader *reader)
+{
+	if ( reader->file != 0u || reader->listen_fd == TAP_READER_CLOSED ) {
+		return 0;
+	}
+	if ( reader->fd == TAP_READER_CLOSED ) {
+		return 1;
+	}
+	uint8_t b = 0u;
+	const ssize_t n = recv(reader->fd, &b, 1u, MSG_PEEK | MSG_DONTWAIT);
+	if ( n == 0 ) {
+		return 1;
+	}
+	return n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+}
+
+static void tap_drop_stray(const SparkTapStreamReader *reader)
+{
+	if ( reader->file != 0u || reader->listen_fd == TAP_READER_CLOSED || reader->hello_ok == 0u ) {
+		return;
+	}
+	const int32_t fd = accept(reader->listen_fd, 0, 0);
+	if ( fd >= 0 ) {
+		(void)close(fd);
+	}
+}
+
 static void tap_accept_client(SparkTapStreamReader *reader)
 {
 	int32_t enabled = 1;
 	int32_t buf_bytes = TAP_READER_SOCKBUF_BYTES;
+	if ( tap_can_accept(reader) == 0 ) {
+		tap_drop_stray(reader);
+		return;
+	}
 	const int32_t fd = accept(reader->listen_fd, 0, 0);
 	if ( fd < 0 ) {
 		return;
@@ -528,6 +562,7 @@ static void tap_accept_client(SparkTapStreamReader *reader)
 	reader->fd = fd;
 	reader->phase = TAP_READER_PHASE_HELLO;
 	reader->got = 0u;
+	tap_arm_deadline(reader);
 }
 
 static SparkStatus tap_bind_listener(
@@ -756,8 +791,12 @@ SparkStatus SparkTapStreamReaderAdvance(SparkTapStreamReader *reader, SparkTapSt
 	if ( reader == 0 || frame_out == 0 ) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	if ( reader->file == 0u && reader->fd == TAP_READER_CLOSED ) {
-		tap_accept_client(reader);
+	if ( reader->file == 0u ) {
+		if ( tap_can_accept(reader) != 0 ) {
+			tap_accept_client(reader);
+		} else {
+			tap_drop_stray(reader);
+		}
 	}
 	for ( ;; ) {
 		uint32_t keep_going = 0u;

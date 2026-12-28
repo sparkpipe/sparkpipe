@@ -191,6 +191,15 @@ static void TestAdopt(void)
 		"adopted memory is device-visible");
 	CHECK(SparkDeviceAdopt(&adopted,held.device + 64u,0,64u,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,"adopt overlap") == SPARK_STATUS_INVALID_ARGUMENT,
 		"a range inside a buffer the device holds is never adopted");
+	CHECK(SparkDeviceAdopt(&adopted,held.device,0,UINT64_MAX - held.device + 64u,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,"adopt wrap") == SPARK_STATUS_INVALID_ARGUMENT && adopted.handle == 0u,
+		"adopting a range whose end wraps 64 bits is refused (RT-08)");
+	CHECK(SparkDeviceAdopt(&adopted,UINT64_MAX - 4095u,0,8192u,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,"adopt high wrap") == SPARK_STATUS_INVALID_ARGUMENT && adopted.handle == 0u,
+		"adopting a high device address whose size wraps 64 bits is refused (RT-08)");
+	{
+		SparkDeviceRange wrapped_range;
+		CHECK(SparkDeviceResolve(UINT64_MAX - 15u,64u,&wrapped_range) == SPARK_STATUS_INVALID_ARGUMENT,
+			"resolving a range whose end wraps 64 bits is refused (3060-B2)");
+	}
 	CHECK(SparkDeviceQueueAdopt(&queue,0,"adopt no queue") == SPARK_STATUS_INVALID_ARGUMENT,"adopting a queue needs the backend's own queue");
 	if ( adopts == 0u )
 	{
@@ -558,6 +567,8 @@ static void TestHostMemoryShare(void)
 		strcmp(SparkDeviceLastError()->text,"host write access needs host read access") == 0,"host write needs host read");
 	CHECK(SparkDeviceMemoryMap(filled,granularity,host,0u,SPARK_DEVICE_ACCESS_DEVICE_WRITE) == SPARK_STATUS_INVALID_ARGUMENT,"device write needs device read");
 	CHECK(SparkDeviceMemoryMap(filled,granularity,host,0u,0u) == SPARK_STATUS_INVALID_ARGUMENT,"a mapping grants a read");
+	CHECK(SparkDeviceMemoryMap(filled,granularity,host,UINT64_MAX - 15u,SPARK_DEVICE_ACCESS_HOST_READ) == SPARK_STATUS_INVALID_ARGUMENT,
+		"mapping an offset range that wraps 64 bits is refused (3060-B2)");
 	CHECK(SparkDeviceMemoryMap(filled,granularity,host,0u,SPARK_DEVICE_ACCESS_HOST_READ | SPARK_DEVICE_ACCESS_HOST_WRITE) == SPARK_STATUS_OK,
 		"map host memory for the CPU alone");
 	memcpy((void *)(uintptr_t)filled,pattern,(size_t)granularity);
@@ -1336,6 +1347,16 @@ static void TestPrograms(SparkDeviceQueue *queue)
 		wrong += ((const uint8_t *)target.host)[index] != (index < BYTES / 2u ? 0x5au : ((const uint8_t *)source.host)[index - BYTES / 2u]);
 	CHECK(wrong == 0u && __atomic_load_n(&calls,__ATOMIC_SEQ_CST) == (ProgramsRun() != 0u ? RUNS : 0u),
 		"each run does the recorded fill, copy and host callback");
+	if ( ProgramsRun() != 0u )
+	{
+		SparkDeviceQueue *q2 = 0;
+		CHECK(SparkDeviceQueueCreate(&q2,"program concurrent queue") == SPARK_STATUS_OK,"create a second queue for program replay");
+		CHECK(SparkDeviceProgramRun(program,queue,0,0u) == SPARK_STATUS_OK &&
+			SparkDeviceProgramRun(program,q2,0,0u) == SPARK_STATUS_OK,"run the program across two queues");
+		CHECK(SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER) == SPARK_STATUS_OK &&
+			SparkDeviceQueueWait(q2,SPARK_DEVICE_WAIT_FOREVER) == SPARK_STATUS_OK,"wait on both program queues");
+		CHECK(SparkDeviceQueueDestroy(q2) == SPARK_STATUS_OK,"destroy the second program queue");
+	}
 	CHECK(SparkDeviceShutdown() == SPARK_STATUS_BUSY,"shutdown refuses while a program is live");
 	CHECK(SparkDeviceProgramDestroy(program) == SPARK_STATUS_OK && SparkDeviceProgramDestroy(program) == SPARK_STATUS_INVALID_ARGUMENT,
 		"destroy the program once");
@@ -1434,6 +1455,19 @@ static void TestTensorMaps(void)
 	request = requests[0];
 	request.stride_bytes[1] = 256u * 23u;
 	TensorMapRefused(request,"cover the dimensions","a tensor map refuses a stride that overlaps the dimension below it");
+	{
+		SparkDeviceBuffer neighbor;
+		memset(&neighbor,0,sizeof(neighbor));
+		CHECK(SparkDeviceAllocate(&neighbor,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,4096u,"contract tensor neighbor") == SPARK_STATUS_OK,
+			"allocate a neighbor buffer for RT-04 boundary checks");
+		request = requests[0];
+		request.address = (tensor.device > neighbor.device ? tensor.device + tensor.bytes : neighbor.device + neighbor.bytes) + 4096u;
+		TensorMapRefused(request,"live device buffer","a tensor map refuses an unmapped base address (RT-04)");
+		request = requests[0];
+		request.dimension[2] = 3u;
+		TensorMapRefused(request,"live device buffer","a tensor map refuses a span crossing its allocation boundary (RT-04)");
+		CHECK(SparkDeviceFree(&neighbor) == SPARK_STATUS_OK,"free the neighbor buffer");
+	}
 	CHECK(SparkDeviceTensorMapEncode(requests,0u,maps,"contract tensor map") == SPARK_STATUS_INVALID_ARGUMENT,"a tensor map batch is never empty");
 	CHECK(SparkDeviceTensorMapEncode(requests,3u,(SparkDeviceTensorMap *)(void *)((uint8_t *)maps + 16u),"contract tensor map") ==
 		SPARK_STATUS_INVALID_ARGUMENT,"tensor maps are written only to 64-byte aligned room");

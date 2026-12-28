@@ -266,7 +266,7 @@ static void program_destroy_state(SparkDeviceProgram *p)
 	free(p->nodes);
 	free(p->records);
 	free(p->places);
-	free(p);
+	memset(p, 0, sizeof(*p));
 }
 
 void SparkDeviceProgramFree(SparkDeviceProgram *p)
@@ -365,5 +365,18 @@ SparkStatus SparkDeviceProgramReplay(
 		if (st != SPARK_STATUS_OK)
 			SPARK_FAIL(st);
 	}
+	return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkDeviceProgramAddPlace(SparkDeviceProgram *p, const SparkDevicePlace *place)
+{
+	if (p->place_count >= SPARK_DEVICE_PROGRAM_MAX_PLACES)
+		return SparkDeviceRecordError(
+			SPARK_STATUS_CAPACITY_EXCEEDED, "program_patch", p->name, 0, "out of host memory for the patch table");
+	SparkStatus st = program_init_room(
+		p, (void **)&p->places, &p->place_capacity, p->place_count, sizeof(*p->places));
+	if (st != SPARK_STATUS_OK)
+		return st;
+	p->places[p->place_count++] = *place;
 	return SPARK_STATUS_OK;
 }
