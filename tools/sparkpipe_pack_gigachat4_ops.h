@@ -43,12 +43,12 @@ static bool g_qkvz_copy(const Gc4Ctx *ctx, const Gc4QkvzGeom *m,
 		"model.layers.%u.self_attn.in_proj_qkvz.weight_scale_inv", l);
 	bool ok = true;
 	for (uint32_t g = 0u; ok && g < m->ng_loc; ++g) {
-		const uint32_t sg = (m->g0 + g) * m->grp_r;
-		const uint32_t oq = g * m->kd;
-		const uint32_t ok_ = m->out_qk + g * m->kd;
-		const uint32_t ov = 2u * m->out_qk + g * m->rep * m->vd;
-		const uint32_t oz = 2u * m->out_qk + m->out_v + g * m->rep * m->vd;
-		const uint32_t rv = m->rep * m->vd;
+		uint32_t sg = (m->g0 + g) * m->grp_r;
+		uint32_t oq = g * m->kd;
+		uint32_t ok_ = m->out_qk + g * m->kd;
+		uint32_t ov = 2u * m->out_qk + g * m->rep * m->vd;
+		uint32_t oz = 2u * m->out_qk + m->out_v + g * m->rep * m->vd;
+		uint32_t rv = m->rep * m->vd;
 		ok = SpE55CopyFp8Slice(ctx->ckpt, wn, sn, m->tot_r, m->h,
 			sg, m->kd, 0u, m->h, wb + (size_t)oq * m->h,
 			sb + (size_t)oq * m->sc_c);
@@ -74,7 +74,7 @@ static bool g_qkvz_fp8(const Gc4Ctx *ctx, const Gc4QkvzGeom *m,
 	snprintf(dsc, sizeof(dsc), "layers.%u.gdn_qkvz.scale", l);
 	uint8_t *wb = (uint8_t *)gc4_alloc((size_t)m->out_r * m->h);
 	float *sb = (float *)gc4_alloc((size_t)m->out_r * m->sc_c * sizeof(float));
-	bool ok = wb != 0 && sb != 0 && g_qkvz_copy(ctx, m, l, wb, sb);
+	bool ok = wb != 0 && sb && g_qkvz_copy(ctx, m, l, wb, sb);
 	uint32_t sh_w[2] = { m->out_r, m->h };
 	uint32_t sh_s[2] = { m->out_r, m->sc_c };
 	ok = ok && SpWriterAppendEntry(ctx->w, dst, "fp8_e4m3", sh_w, 2u, wb,
@@ -97,12 +97,12 @@ static bool g_qkvz_bf16(const Gc4Ctx *ctx, const Gc4QkvzGeom *m,
 		(size_t)m->out_r * m->h * sizeof(uint16_t));
 	bool ok = bb != 0;
 	for (uint32_t g = 0u; ok && g < m->ng_loc; ++g) {
-		const uint32_t sg = (m->g0 + g) * m->grp_r;
-		const uint32_t oq = g * m->kd;
-		const uint32_t ok_ = m->out_qk + g * m->kd;
-		const uint32_t ov = 2u * m->out_qk + g * m->rep * m->vd;
-		const uint32_t oz = 2u * m->out_qk + m->out_v + g * m->rep * m->vd;
-		const uint32_t rv = m->rep * m->vd;
+		uint32_t sg = (m->g0 + g) * m->grp_r;
+		uint32_t oq = g * m->kd;
+		uint32_t ok_ = m->out_qk + g * m->kd;
+		uint32_t ov = 2u * m->out_qk + g * m->rep * m->vd;
+		uint32_t oz = 2u * m->out_qk + m->out_v + g * m->rep * m->vd;
+		uint32_t rv = m->rep * m->vd;
 		ok = SpR1CopyBf16Rows(ctx->ckpt, wn, m->tot_r, m->h, sg, m->kd,
 			bb + (size_t)oq * m->h) &&
 			SpR1CopyBf16Rows(ctx->ckpt, wn, m->tot_r, m->h, sg + m->kd, m->kd,
@@ -132,17 +132,17 @@ static bool g_emit_qkvz(const Gc4Ctx *ctx, uint32_t l)
 static bool g_emit_gnorm(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t vd = c->gdn_v_dim;
+	uint32_t vd = c->gdn_v_dim;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.norm.weight", l);
 	const SpTensorMeta *tm = 0;
 	const uint8_t *raw = SpNeedFloatRaw(ctx->ckpt, s, vd, &tm);
-	if (raw == 0) {
+	if (!raw) {
 		return false;
 	}
 	uint16_t *nw = (uint16_t *)gc4_alloc((size_t)vd * sizeof(uint16_t));
-	if (nw == 0) {
+	if (!nw) {
 		return false;
 	}
 	for (uint32_t i = 0u; i < vd; ++i) {
@@ -151,7 +151,7 @@ static bool g_emit_gnorm(const Gc4Ctx *ctx, uint32_t l)
 	}
 	uint32_t sh[1] = { vd };
 	snprintf(d, sizeof(d), "layers.%u.gdn_norm", l);
-	const bool ok = SpWriterAppendEntry(ctx->w, d, "bf16", sh, 1u, nw,
+	bool ok = SpWriterAppendEntry(ctx->w, d, "bf16", sh, 1u, nw,
 		(size_t)vd * sizeof(uint16_t), false, 0.0f);
 	gc4_free(nw);
 	return ok;
@@ -160,20 +160,20 @@ static bool g_emit_gnorm(const Gc4Ctx *ctx, uint32_t l)
 static bool g_emit_ba(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t h = c->hidden;
-	const uint32_t ng = c->gdn_k_heads;
-	const uint32_t nv = c->gdn_v_heads;
-	const uint32_t rep = nv / ng;
-	const uint32_t ng_loc = ng / ctx->tp;
-	const uint32_t nv_loc = nv / ctx->tp;
-	const uint32_t g0 = ctx->rank * ng_loc;
+	uint32_t h = c->hidden;
+	uint32_t ng = c->gdn_k_heads;
+	uint32_t nv = c->gdn_v_heads;
+	uint32_t rep = nv / ng;
+	uint32_t ng_loc = ng / ctx->tp;
+	uint32_t nv_loc = nv / ctx->tp;
+	uint32_t g0 = ctx->rank * ng_loc;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	uint16_t *ba = (uint16_t *)gc4_alloc((size_t)2u * nv_loc * h * sizeof(uint16_t));
 	bool ok = ba != 0;
 	snprintf(s, sizeof(s), "model.layers.%u.self_attn.in_proj_ba.weight", l);
 	for (uint32_t g = 0u; ok && g < ng_loc; ++g) {
-		const uint32_t sg = (g0 + g) * (2u * rep);
+		uint32_t sg = (g0 + g) * (2u * rep);
 		ok = SpR1CopyBf16Rows(ctx->ckpt, s, 2u * nv, h, sg, rep,
 			ba + (size_t)(g * rep) * h) &&
 			SpR1CopyBf16Rows(ctx->ckpt, s, 2u * nv, h, sg + rep, rep,
@@ -190,16 +190,16 @@ static bool g_emit_ba(const Gc4Ctx *ctx, uint32_t l)
 static bool g_emit_conv(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t ng = c->gdn_k_heads;
-	const uint32_t nv = c->gdn_v_heads;
-	const uint32_t ng_loc = ng / ctx->tp;
-	const uint32_t nv_loc = nv / ctx->tp;
-	const uint32_t g0 = ctx->rank * ng_loc;
-	const uint32_t v0 = ctx->rank * nv_loc;
-	const uint32_t kd = c->gdn_k_dim;
-	const uint32_t vd = c->gdn_v_dim;
-	const uint32_t tot_ch = 2u * ng * kd + nv * vd;
-	const uint32_t loc_ch = 2u * ng_loc * kd + nv_loc * vd;
+	uint32_t ng = c->gdn_k_heads;
+	uint32_t nv = c->gdn_v_heads;
+	uint32_t ng_loc = ng / ctx->tp;
+	uint32_t nv_loc = nv / ctx->tp;
+	uint32_t g0 = ctx->rank * ng_loc;
+	uint32_t v0 = ctx->rank * nv_loc;
+	uint32_t kd = c->gdn_k_dim;
+	uint32_t vd = c->gdn_v_dim;
+	uint32_t tot_ch = 2u * ng * kd + nv * vd;
+	uint32_t loc_ch = 2u * ng_loc * kd + nv_loc * vd;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	uint16_t *cv = (uint16_t *)gc4_alloc((size_t)loc_ch * c->gdn_conv * sizeof(uint16_t));
@@ -224,9 +224,9 @@ static bool g_emit_conv(const Gc4Ctx *ctx, uint32_t l)
 static bool g_emit_misc(const Gc4Ctx *ctx, uint32_t l)
 {
 	const SpGc4Cfg *c = ctx->cfg;
-	const uint32_t nv = c->gdn_v_heads;
-	const uint32_t nv_loc = nv / ctx->tp;
-	const uint32_t v0 = ctx->rank * nv_loc;
+	uint32_t nv = c->gdn_v_heads;
+	uint32_t nv_loc = nv / ctx->tp;
+	uint32_t v0 = ctx->rank * nv_loc;
 	char s[SP_NAME_CAP];
 	char d[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	bool ok = g_emit_ba(ctx, l) && g_emit_conv(ctx, l);
@@ -241,7 +241,7 @@ static bool g_emit_misc(const Gc4Ctx *ctx, uint32_t l)
 
 static bool g_load_fp8(const Gc4Ctx *ctx, const Gc4ExpSpec *sp, float *fv)
 {
-	const uint32_t sc_c = (sp->in_d + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+	uint32_t sc_c = (sp->in_d + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
 	uint8_t *wb = (uint8_t *)gc4_alloc((size_t)sp->out_d * sp->in_d);
 	float *sb = (float *)gc4_alloc((size_t)sp->out_d * sc_c * sizeof(float));
 	bool ok = wb != 0 && sb != 0;
@@ -261,8 +261,8 @@ static bool g_load_fp8(const Gc4Ctx *ctx, const Gc4ExpSpec *sp, float *fv)
 		float *dst_e = fv + (size_t)e * sp->out_d * sp->in_d;
 		for (uint32_t r = 0u; r < sp->out_d; ++r) {
 			for (uint32_t col = 0u; col < sp->in_d; ++col) {
-				const float wv = SpFp8E4M3ToF32(wb[(size_t)r * sp->in_d + col]);
-				const float sv = sb[(size_t)r * sc_c + (col / SP_FP8_E4M3_GROUP)];
+				float wv = SpFp8E4M3ToF32(wb[(size_t)r * sp->in_d + col]);
+				float sv = sb[(size_t)r * sc_c + (col / SP_FP8_E4M3_GROUP)];
 				dst_e[(size_t)r * sp->in_d + col] = wv * sv;
 			}
 		}
@@ -275,7 +275,7 @@ static bool g_load_fp8(const Gc4Ctx *ctx, const Gc4ExpSpec *sp, float *fv)
 static bool g_load_bf16(const Gc4Ctx *ctx, const Gc4ExpSpec *sp,
 	float *fv)
 {
-	const size_t n_elem = (size_t)sp->out_d * sp->in_d;
+	size_t n_elem = (size_t)sp->out_d * sp->in_d;
 	uint16_t *bb = (uint16_t *)gc4_alloc(n_elem * sizeof(uint16_t));
 	bool ok = bb != 0;
 	char wn[SP_NAME_CAP];
@@ -294,9 +294,9 @@ static bool g_load_bf16(const Gc4Ctx *ctx, const Gc4ExpSpec *sp,
 
 static bool g_exp_nvfp4(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 {
-	const size_t n_tot = (size_t)sp->local_e * sp->out_d * sp->in_d;
+	size_t n_tot = (size_t)sp->local_e * sp->out_d * sp->in_d;
 	float *fv = (float *)gc4_alloc(n_tot * sizeof(float));
-	if (fv == 0) {
+	if (!fv) {
 		return false;
 	}
 	bool ok = ctx->is_fp8
@@ -310,9 +310,9 @@ static bool g_exp_nvfp4(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 
 static bool g_exp_fp8(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 {
-	const uint32_t sc_c = (sp->in_d + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-	const size_t w_tot = (size_t)sp->local_e * sp->out_d * sp->in_d;
-	const size_t s_tot = (size_t)sp->local_e * sp->out_d * sc_c;
+	uint32_t sc_c = (sp->in_d + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
+	size_t w_tot = (size_t)sp->local_e * sp->out_d * sp->in_d;
+	size_t s_tot = (size_t)sp->local_e * sp->out_d * sc_c;
 	uint8_t *wb = (uint8_t *)gc4_alloc(w_tot);
 	float *sb = (float *)gc4_alloc(s_tot * sizeof(float));
 	bool ok = wb != 0 && sb != 0;
@@ -344,7 +344,7 @@ static bool g_exp_fp8(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 
 static bool g_exp_bf16(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 {
-	const size_t n_tot = (size_t)sp->local_e * sp->out_d * sp->in_d;
+	size_t n_tot = (size_t)sp->local_e * sp->out_d * sp->in_d;
 	uint16_t *bb = (uint16_t *)gc4_alloc(n_tot * sizeof(uint16_t));
 	bool ok = bb != 0;
 	char wn[SP_NAME_CAP];
@@ -375,9 +375,9 @@ static bool g_emit_exp(const Gc4Ctx *ctx, const Gc4ExpSpec *sp)
 static bool g_exp_ext(SpRankWriter *w, const SpCheckpoint *ckpt,
 	bool is_fp8, const Gc4ExpSpec *sp)
 {
-	const uint32_t codec = is_fp8
+	uint32_t codec = is_fp8
 		? SPARK_WEIGHT_CODEC_FP8_E4M3 : SPARK_WEIGHT_CODEC_BF16;
-	const Gc4Ctx ctx = { w, ckpt, 0, 0u, 1u, is_fp8, codec };
+	Gc4Ctx ctx = { w, ckpt, 0, 0u, 1u, is_fp8, codec };
 	return g_emit_exp(&ctx, sp);
 }
 

@@ -1737,15 +1737,6 @@
       "assign_in_cond": 8,
       "goto_count": 13
     },
-    "tools/sparkpipe_pack_gigachat4.h": {
-      "max_nesting": 2,
-      "max_cognitive": 17,
-      "max_params": 4,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "tools/sparkpipe_pack_nemotron.h": {
       "max_nesting": 4,
       "max_cognitive": 96,
