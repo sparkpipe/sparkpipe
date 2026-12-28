@@ -28,12 +28,12 @@ static inline SparkStatus smr_ipc_add_bytes(
 static inline SparkStatus smr_ipc_copy_text(
 	char *dst, uint32_t dst_bytes, const char *src)
 {
-	uint32_t n;
+	size_t n;
 	if (dst == 0 || dst_bytes == 0u || src == 0) {
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	n = (uint32_t)strlen(src);
-	if (n + 1u > dst_bytes) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	n = strnlen(src, dst_bytes);
+	if (n >= (size_t)dst_bytes) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memcpy(dst, src, n + 1u);
 	return SPARK_STATUS_OK;
 }
@@ -43,7 +43,7 @@ static inline uint32_t smr_ipc_text_eq(
 {
 	if (wire == 0 || expected == 0) return 0u;
 	if (memchr(wire, '\0', wire_bytes) == 0) return 0u;
-	return strcmp(wire, expected) == 0 ? 1u : 0u;
+	return strcmp(wire, expected) == 0 ;
 }
 
 static inline void smr_ipc_init_hdr(
@@ -69,12 +69,12 @@ static inline uint32_t smr_ipc_no_dev(const SparkModelServingSubmission *s)
 	if (s->boundary_sideband_input_bytes != 0u) return 0u;
 	if (s->hidden_output_address != 0 || s->hidden_output_bytes != 0u) return 0u;
 	if (s->boundary_sideband_output_address != 0) return 0u;
-	return s->boundary_sideband_output_bytes == 0u ? 1u : 0u;
+	return s->boundary_sideband_output_bytes == 0u ;
 }
 
 static inline uint32_t smr_ipc_arrays_ok(const SparkModelServingSubmission *s)
 {
-	uint32_t tree = (s->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ? 1u : 0u;
+	uint32_t tree = (s->flags & SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE) != 0u ;
 	if (s->row_count != 0u) {
 		if (s->token_ids == 0 || s->row_lane_indices == 0) return 0u;
 		if (s->row_positions == 0 || s->row_sequence_ids == 0) return 0u;
@@ -82,7 +82,7 @@ static inline uint32_t smr_ipc_arrays_ok(const SparkModelServingSubmission *s)
 	if (s->model_extension_bytes != 0u && s->model_extension == 0) return 0u;
 	if ((s->cache_block_identity_count != 0u) != (s->cache_block_identities != 0)) return 0u;
 	if ((tree != 0u) != (s->row_parent_rows != 0)) return 0u;
-	return (tree != 0u) == (s->row_slots != 0) ? 1u : 0u;
+	return (tree != 0u) == (s->row_slots != 0) ;
 }
 
 static inline uint32_t smr_ipc_valid_sub(
@@ -91,7 +91,7 @@ static inline uint32_t smr_ipc_valid_sub(
 	uint32_t ok_kind;
 	if (s == 0 || id == 0u || s->lanes == 0) return 0u;
 	ok_kind = (kind == SPARK_MODEL_RESIDENT_IPC_KIND_PREPARE ||
-		kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE) ? 1u : 0u;
+		kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE) ;
 	if (ok_kind == 0u) return 0u;
 	if ((kind == SPARK_MODEL_RESIDENT_IPC_KIND_CONTINUE) != (gen != 0u)) return 0u;
 	if (smr_ipc_no_dev(s) == 0u) return 0u;
@@ -138,37 +138,7 @@ static inline void smr_ipc_copy_sub_scalars(
 }
 
 
-typedef struct SmrIpcOutBuf {
-	void *buf;
-	uint32_t cap;
-	uint32_t *out_bytes;
-} SmrIpcOutBuf;
-
-typedef struct SmrIpcMsgView {
-	const void *buf;
-	uint32_t bytes;
-} SmrIpcMsgView;
-
-SparkStatus smr_ipc_encode_sub(
-	const SparkModelServingSubmission *s, uint64_t msg_id, uint32_t kind, uint64_t gen, const SmrIpcOutBuf *dst);
-SparkStatus smr_ipc_encode_tok_cont(
-	const SparkModelServingSubmission *s, uint64_t msg_id, uint64_t gen, const SmrIpcOutBuf *dst);
-SparkStatus smr_ipc_get_cont_toks(
-	const SmrIpcMsgView *msg, const SparkModelResidentIpcContinueToken **toks_out, uint32_t *cnt_out);
-SparkStatus smr_ipc_expand_tok_cont(
-	const SmrIpcMsgView *msg, const SparkModelServingLane *prev, const SmrIpcOutBuf *dst);
-uint32_t smr_ipc_rows_are_spans(const SparkModelServingSubmission *s);
-SparkStatus smr_ipc_calc_span_sz(
-	uint32_t lanes, uint32_t rows, uint32_t cache_cnt, uint32_t ext_sz, uint32_t *out_sz);
-SparkStatus smr_ipc_encode_span(
-	const SparkModelServingSubmission *s, uint64_t msg_id, uint32_t kind, uint64_t gen, const SmrIpcOutBuf *dst);
-SparkStatus smr_ipc_expand_spans(const SmrIpcMsgView *msg, const SmrIpcOutBuf *dst);
-SparkStatus smr_ipc_decode_sub(const SmrIpcMsgView *msg, SparkModelServingSubmission *out);
-SparkStatus smr_ipc_calc_comp_sz(
-	uint32_t tok_cnt, uint32_t ext_sz, uint32_t lp_cnt, uint32_t *out_sz);
-SparkStatus smr_ipc_encode_comp(
-	const SparkModelServingCompletion *c, uint64_t msg_id, const SmrIpcOutBuf *dst);
-SparkStatus smr_ipc_decode_comp(
-	const SmrIpcMsgView *msg, SparkModelServingCompletion *out, uint32_t replace_mode);
+typedef SparkIpcOutBuffer SmrIpcOutBuf;
+typedef SparkIpcMsgView SmrIpcMsgView;
 
 #endif

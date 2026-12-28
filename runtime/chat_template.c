@@ -12,7 +12,7 @@ static SparkChatTemplateOutcome ChatRoleHeader(const ChatRenderCtx *ctx, int32_t
 	else if (SparkJsonStringEquals(ctx->doc, role, "assistant"))
 		*header = ctx->thinking ? ctx->tpl->assistant_thinking : ctx->tpl->assistant;
 	else if (SparkJsonStringEquals(ctx->doc, role, "system"))
-		*header = (ctx->thinking && leading != 0u) ? ctx->tpl->system_thinking : ctx->tpl->system;
+		*header = (ctx->thinking && leading) ? ctx->tpl->system_thinking : ctx->tpl->system;
 	else if (SparkJsonStringEquals(ctx->doc, role, "observation"))
 		*header = ctx->tpl->observation;
 	return *header != 0 ? SPARK_CHAT_TEMPLATE_RENDERED : SPARK_CHAT_TEMPLATE_ROLE_UNSUPPORTED;
@@ -45,13 +45,9 @@ static const char *ChatSystemSuffix(const SparkModelResidentChatTemplate *tpl,
 static uint32_t ChatHasLeadingSystem(const SparkJsonDocument *doc, int32_t messages)
 {
 	int32_t first = SparkJsonGetArrayElement(doc, messages, 0u);
-	int32_t role;
-	if (first < 0 || !SparkJsonTokenIsType(doc, first, SPARK_JSON_TOKEN_OBJECT))
-		return 0u;
-	role = SparkJsonFindObjectMember(doc, first, "role");
-	if (role < 0 || !SparkJsonTokenIsType(doc, role, SPARK_JSON_TOKEN_STRING))
-		return 0u;
-	return SparkJsonStringEquals(doc, role, "system") ? 1u : 0u;
+	int32_t role = (first >= 0 && SparkJsonTokenIsType(doc, first, SPARK_JSON_TOKEN_OBJECT))
+		? SparkJsonFindObjectMember(doc, first, "role") : -1;
+	return (role >= 0 && SparkJsonStringEquals(doc, role, "system")) ? 1u : 0u;
 }
 
 static SparkChatTemplateOutcome ChatPrepareContext(const SparkModelResidentChatTemplate *tpl,
@@ -62,42 +58,35 @@ static SparkChatTemplateOutcome ChatPrepareContext(const SparkModelResidentChatT
 	SparkChatTemplateOutcome tool_out;
 	if (messages < 0)
 		return SPARK_CHAT_TEMPLATE_NOT_CHAT;
-	if (tpl == 0 || tpl->declared == 0u)
+	if (!tpl || !tpl->declared)
 		return SPARK_CHAT_TEMPLATE_MISSING;
 	if (!SparkJsonTokenIsType(doc, messages, SPARK_JSON_TOKEN_ARRAY))
 		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
 	count = SparkJsonGetArrayElementCount(doc, messages);
-	if (count == 0u)
+	if (!count)
 		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
-	if (thinking && tpl->generation_thinking == 0)
+	if (thinking && !tpl->generation_thinking)
 		return SPARK_CHAT_TEMPLATE_THINKING_UNSUPPORTED;
 	tool_out = chat_inspect_tools(doc, root, messages, count, &ctx->tools);
-	if (tool_out != SPARK_CHAT_TEMPLATE_RENDERED)
+	if (tool_out)
 		return tool_out;
-	ctx->tpl = tpl;
-	ctx->doc = doc;
-	ctx->messages = messages;
-	ctx->message_count = count;
-	ctx->leading_system = ChatHasLeadingSystem(doc, messages);
-	ctx->thinking = thinking;
-	ctx->tail_offset = 0u;
+	*ctx = (ChatRenderCtx){tpl, doc, messages, count, ChatHasLeadingSystem(doc, messages), thinking, 0u, ctx->tools};
 	return SPARK_CHAT_TEMPLATE_RENDERED;
 }
 
-static SparkChatTemplateOutcome chat_render_tools_lead_alloc(
-	ChatRenderCtx *ctx, SparkChatTemplateText *rendered)
+static SparkChatTemplateOutcome ChatRenderToolsLead(ChatRenderCtx *ctx, SparkChatTemplateText *rendered)
 {
-	const char *sys_hdr = ctx->thinking && ctx->tpl->system_thinking != 0
+	const char *sys_hdr = ctx->thinking && ctx->tpl->system_thinking
 		? ctx->tpl->system_thinking : ctx->tpl->system;
-	const char *sys_turn_sfx = ctx->tpl->system_turn_suffix != 0
-		? ctx->tpl->system_turn_suffix : "";
-	SparkChatTemplateOutcome out;
-	if (sys_hdr == 0)
+	const char *sys_turn_sfx = ctx->tpl->system_turn_suffix ? ctx->tpl->system_turn_suffix : "";
+	if (!sys_hdr)
 		return SPARK_CHAT_TEMPLATE_ROLE_UNSUPPORTED;
-	if (!chat_append_cstr(rendered, sys_hdr) || !chat_append_tools_preamble(ctx, rendered))
+	if (!chat_append_cstr(rendered, sys_hdr))
 		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	out = chat_push_sys_body_alloc(ctx, rendered);
-	if (out != SPARK_CHAT_TEMPLATE_RENDERED)
+	SparkChatTemplateOutcome out = chat_append_tools_preamble(ctx, rendered);
+	if (!out)
+		out = chat_push_sys_body(ctx, rendered);
+	if (out)
 		return out;
 	if (!chat_append_cstr(rendered, ChatSystemSuffix(ctx->tpl, ctx->thinking, true)) ||
 		!chat_append_cstr(rendered, sys_turn_sfx) ||
@@ -106,50 +95,50 @@ static SparkChatTemplateOutcome chat_render_tools_lead_alloc(
 	return SPARK_CHAT_TEMPLATE_RENDERED;
 }
 
-static SparkChatTemplateOutcome chat_init_rendered_alloc(
-	ChatRenderCtx *ctx, SparkChatTemplateText *rendered)
+static int32_t ChatShouldAppendExtra(const ChatRenderCtx *ctx, const char *extra)
 {
-	const char *extra;
-	if (!chat_buf_init_alloc(rendered, 4096u) || !chat_append_cstr(rendered, ctx->tpl->prefix))
+	if (!extra || !extra[0] || ctx->leading_system)
+		return 0;
+	if (!ctx->tools.inject_tools)
+		return 1;
+	if (ctx->tpl->prefix && !strcmp(extra, ctx->tpl->prefix))
+		return 0;
+	if (ctx->thinking && ctx->tpl->system_thinking && !strcmp(extra, ctx->tpl->system_thinking))
+		return 0;
+	return 1;
+}
+
+static SparkChatTemplateOutcome ChatStartPrompt(
+	ChatRenderCtx *ctx, SparkChatTemplateText *rendered, char *arena, uint32_t cap)
+{
+	const char *extra = ctx->thinking ? ctx->tpl->thinking_prefix : ctx->tpl->plain_prefix;
+	if (!chat_buf_prepare(rendered, arena, cap) || !chat_append_cstr(rendered, ctx->tpl->prefix))
 		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	if (ctx->tools.inject_tools != 0u)
-		return chat_render_tools_lead_alloc(ctx, rendered);
-	if (ctx->leading_system != 0u)
+	if (ctx->tools.inject_tools) {
+		SparkChatTemplateOutcome out = ChatRenderToolsLead(ctx, rendered);
+		if (out)
+			return out;
+	}
+	if (!ChatShouldAppendExtra(ctx, extra))
 		return SPARK_CHAT_TEMPLATE_RENDERED;
-	extra = ctx->thinking ? ctx->tpl->thinking_prefix : ctx->tpl->plain_prefix;
 	return chat_append_cstr(rendered, extra)
 		? SPARK_CHAT_TEMPLATE_RENDERED : SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
 }
 
-static SparkChatTemplateOutcome chat_copy_turn_text_alloc(
-	const SparkJsonDocument *doc, int32_t entry, int32_t allow_null, char **piece, uint32_t *bytes)
+static int32_t ChatFindTurnCalls(const ChatRenderCtx *ctx, int32_t entry, int32_t role)
 {
-	int32_t content = SparkJsonFindObjectMember(doc, entry, "content");
-	*piece = 0;
-	*bytes = 0u;
-	if (allow_null != 0 && (content < 0 || chat_tok_is_null(doc, content)))
-		return SPARK_CHAT_TEMPLATE_RENDERED;
-	if (content < 0 || !SparkJsonTokenIsType(doc, content, SPARK_JSON_TOKEN_STRING) ||
-		SparkJsonCopyStringBytes(doc, content, piece, bytes) != SPARK_STATUS_OK)
-		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
-	return SPARK_CHAT_TEMPLATE_RENDERED;
-}
-
-static int32_t chat_find_turn_calls(const ChatRenderCtx *ctx, int32_t entry, int32_t role)
-{
-	int32_t tc;
-	if (ctx->tools.tool_mode == 0u || !SparkJsonStringEquals(ctx->doc, role, "assistant"))
+	if (!ctx->tools.tool_mode || !SparkJsonStringEquals(ctx->doc, role, "assistant"))
 		return -1;
-	tc = SparkJsonFindObjectMember(ctx->doc, entry, "tool_calls");
+	int32_t tc = SparkJsonFindObjectMember(ctx->doc, entry, "tool_calls");
 	if (tc < 0 || !SparkJsonTokenIsType(ctx->doc, tc, SPARK_JSON_TOKEN_ARRAY))
 		return -1;
 	return SparkJsonGetArrayElementCount(ctx->doc, tc) > 0u ? tc : -1;
 }
 
-static SparkChatTemplateOutcome chat_finish_turn(
+static SparkChatTemplateOutcome ChatFinishTurn(
 	ChatRenderCtx *ctx, SparkChatTemplateText *rendered, int32_t role, uint32_t index)
 {
-	bool lead_sys = (index == 0u && ctx->leading_system != 0u);
+	bool lead_sys = (!index && ctx->leading_system);
 	if (index + 1u == ctx->message_count)
 		ctx->tail_offset = rendered->length;
 	if (!chat_append_cstr(rendered, ChatSystemSuffix(ctx->tpl, ctx->thinking, lead_sys)) ||
@@ -159,104 +148,89 @@ static SparkChatTemplateOutcome chat_finish_turn(
 	return SPARK_CHAT_TEMPLATE_RENDERED;
 }
 
-static SparkChatTemplateOutcome chat_render_turn_alloc(
+static SparkChatTemplateOutcome ChatRenderTurn(
 	ChatRenderCtx *ctx, SparkChatTemplateText *rendered, uint32_t index)
 {
 	int32_t entry = SparkJsonGetArrayElement(ctx->doc, ctx->messages, index);
-	int32_t role;
-	int32_t tc_arr;
 	const char *header = 0;
-	char *piece = 0;
 	uint32_t piece_bytes = 0u;
-	SparkChatTemplateOutcome out;
 	if (entry < 0 || !SparkJsonTokenIsType(ctx->doc, entry, SPARK_JSON_TOKEN_OBJECT))
 		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
-	role = SparkJsonFindObjectMember(ctx->doc, entry, "role");
-	if (ctx->tools.tool_mode != 0u && role >= 0 && SparkJsonStringEquals(ctx->doc, role, "tool"))
-		return chat_render_tool_turn_alloc(ctx, rendered, entry, index);
-	out = ChatRoleHeader(ctx, role, index == 0u ? 1u : 0u, &header);
-	if (out != SPARK_CHAT_TEMPLATE_RENDERED)
+	int32_t role = SparkJsonFindObjectMember(ctx->doc, entry, "role");
+	if (ctx->tools.tool_mode && role >= 0 && SparkJsonStringEquals(ctx->doc, role, "tool"))
+		return chat_render_tool_turn(ctx, rendered, entry, index);
+	SparkChatTemplateOutcome out = ChatRoleHeader(ctx, role, !index ? 1u : 0u, &header);
+	if (out)
 		return out;
-	tc_arr = chat_find_turn_calls(ctx, entry, role);
-	out = chat_copy_turn_text_alloc(ctx->doc, entry, tc_arr >= 0 ? 1 : 0, &piece, &piece_bytes);
-	if (out != SPARK_CHAT_TEMPLATE_RENDERED)
-		return out;
-	if (!chat_append_cstr(rendered, header) || !chat_append_bytes(rendered, piece, piece_bytes))
-		out = SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	chat_str_free(piece);
-	if (out == SPARK_CHAT_TEMPLATE_RENDERED && tc_arr >= 0)
-		out = chat_push_calls_alloc(ctx->doc, tc_arr, piece_bytes, rendered);
-	return out == SPARK_CHAT_TEMPLATE_RENDERED
-		? chat_finish_turn(ctx, rendered, role, index) : out;
+	int32_t tc_arr = ChatFindTurnCalls(ctx, entry, role);
+	int32_t content = SparkJsonFindObjectMember(ctx->doc, entry, "content");
+	if (!chat_append_cstr(rendered, header))
+		return SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
+	if (SparkJsonStringEquals(ctx->doc, role, "observation"))
+		out = (content >= 0 && SparkJsonTokenIsType(ctx->doc, (uint32_t)content, SPARK_JSON_TOKEN_STRING))
+			? chat_push_safe_val(ctx->tpl, rendered, ctx->doc, content)
+			: SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
+	else if (!(tc_arr >= 0 && (content < 0 || chat_tok_is_null(ctx->doc, content))))
+		out = chat_push_decoded(rendered, ctx->doc, content, &piece_bytes);
+	if (!out && tc_arr >= 0)
+		out = chat_push_calls(ctx, tc_arr, piece_bytes, rendered);
+	return !out ? ChatFinishTurn(ctx, rendered, role, index) : out;
 }
 
-static SparkChatTemplateOutcome chat_render_ctx_alloc(
-	ChatRenderCtx *ctx, SparkChatTemplateText *rendered)
+static SparkChatTemplateOutcome ChatRenderAll(
+	ChatRenderCtx *ctx, SparkChatTemplateText *rendered, char *arena, uint32_t cap)
 {
-	SparkChatTemplateOutcome outcome = chat_init_rendered_alloc(ctx, rendered);
-	uint32_t idx = (ctx->tools.inject_tools != 0u && ctx->leading_system != 0u) ? 1u : 0u;
+	SparkChatTemplateOutcome out = ChatStartPrompt(ctx, rendered, arena, cap);
+	uint32_t idx = (ctx->tools.inject_tools && ctx->leading_system) ? 1u : 0u;
 	const char *gen = ctx->thinking ? ctx->tpl->generation_thinking : ctx->tpl->generation;
-	for (; outcome == SPARK_CHAT_TEMPLATE_RENDERED && idx < ctx->message_count; idx++)
-		outcome = chat_render_turn_alloc(ctx, rendered, idx);
-	if (outcome == SPARK_CHAT_TEMPLATE_RENDERED && !chat_append_cstr(rendered, gen))
-		outcome = SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
-	if (outcome != SPARK_CHAT_TEMPLATE_RENDERED || rendered->length > UINT32_MAX) {
+	for (; !out && idx < ctx->message_count; idx++)
+		out = ChatRenderTurn(ctx, rendered, idx);
+	if (!out && !chat_append_cstr(rendered, gen))
+		out = SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
+	if (out || rendered->length > UINT32_MAX) {
 		chat_buf_free(rendered);
-		return outcome != SPARK_CHAT_TEMPLATE_RENDERED ? outcome : SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
+		return out ? out : SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
 	}
 	return SPARK_CHAT_TEMPLATE_RENDERED;
 }
 
-SparkChatTemplateOutcome SparkChatTemplateRenderWithSuffix(
-	const SparkModelResidentChatTemplate *chat_template,
-	const SparkJsonDocument *document, int32_t root, bool thinking, char **text,
-	uint32_t *text_bytes, uint32_t *suffix_offset)
+SparkChatTemplateOutcome SparkChatRenderEx(const SparkChatRenderReq *req)
 {
 	ChatRenderCtx ctx;
 	SparkChatTemplateText rendered = {0, 0u, 0u};
-	SparkChatTemplateOutcome outcome;
-	if (document == 0 || root < 0 || text == 0 || text_bytes == 0)
+	if (!req || !req->document || req->root < 0)
 		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
-	*text = 0;
-	*text_bytes = 0u;
-	if (suffix_offset != 0)
-		*suffix_offset = 0u;
-	outcome = ChatPrepareContext(chat_template, document, root, thinking, &ctx);
-	if (outcome == SPARK_CHAT_TEMPLATE_RENDERED)
-		outcome = chat_render_ctx_alloc(&ctx, &rendered);
-	if (outcome != SPARK_CHAT_TEMPLATE_RENDERED)
-		return outcome;
-	*text = rendered.bytes;
-	*text_bytes = (uint32_t)rendered.length;
-	if (suffix_offset != 0)
-		*suffix_offset = (uint32_t)ctx.tail_offset;
+	if (!req->text_bytes || (!req->text && !req->arena_buffer))
+		return SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
+	if (req->text)
+		*req->text = 0;
+	*req->text_bytes = 0u;
+	if (req->suffix_offset)
+		*req->suffix_offset = 0u;
+	SparkChatTemplateOutcome out = ChatPrepareContext(
+		req->chat_template, req->document, req->root, req->thinking, &ctx);
+	if (!out)
+		out = ChatRenderAll(&ctx, &rendered, req->arena_buffer, req->arena_capacity);
+	if (out)
+		return out;
+	if (req->text)
+		*req->text = rendered.bytes;
+	*req->text_bytes = (uint32_t)rendered.length;
+	if (req->suffix_offset)
+		*req->suffix_offset = (uint32_t)ctx.tail_offset;
 	return SPARK_CHAT_TEMPLATE_RENDERED;
-}
-
-SparkChatTemplateOutcome SparkChatTemplateRender(
-	const SparkModelResidentChatTemplate *chat_template,
-	const SparkJsonDocument *document, int32_t root, bool thinking, char **text, uint32_t *text_bytes)
-{
-	return SparkChatTemplateRenderWithSuffix(chat_template, document, root, thinking, text, text_bytes, 0);
 }
 
 const char *SparkChatTemplateOutcomeCode(SparkChatTemplateOutcome outcome)
 {
 	switch (outcome) {
-	case SPARK_CHAT_TEMPLATE_RENDERED:
-		return "rendered";
-	case SPARK_CHAT_TEMPLATE_NOT_CHAT:
-		return "not_chat";
-	case SPARK_CHAT_TEMPLATE_MISSING:
-		return "chat_template_missing";
-	case SPARK_CHAT_TEMPLATE_INVALID_MESSAGES:
-		return "invalid_messages";
-	case SPARK_CHAT_TEMPLATE_ROLE_UNSUPPORTED:
-		return "role_unsupported";
-	case SPARK_CHAT_TEMPLATE_THINKING_UNSUPPORTED:
-		return "thinking_unsupported";
-	case SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY:
-		return "oom";
+	case SPARK_CHAT_TEMPLATE_RENDERED: return "rendered";
+	case SPARK_CHAT_TEMPLATE_NOT_CHAT: return "not_chat";
+	case SPARK_CHAT_TEMPLATE_MISSING: return "chat_template_missing";
+	case SPARK_CHAT_TEMPLATE_INVALID_MESSAGES: return "invalid_messages";
+	case SPARK_CHAT_TEMPLATE_ROLE_UNSUPPORTED: return "role_unsupported";
+	case SPARK_CHAT_TEMPLATE_THINKING_UNSUPPORTED: return "thinking_unsupported";
+	case SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY: return "oom";
 	}
 	return "invalid_messages";
 }
@@ -283,12 +257,10 @@ const char *SparkChatTemplateOutcomeMessage(SparkChatTemplateOutcome outcome)
 
 static uint32_t ChatControlMarker(const SparkModelResidentChatTemplate *tpl, const char *marker)
 {
-	uint32_t limit = tpl->control_marker_count;
-	uint32_t index;
-	if (limit > SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS)
-		limit = SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS;
-	for (index = 0u; index < limit; index++) {
-		if (tpl->control_markers[index] != 0 && strcmp(tpl->control_markers[index], marker) == 0)
+	uint32_t lim = tpl->control_marker_count < SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS
+		? tpl->control_marker_count : SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS;
+	for (uint32_t i = 0u; i < lim; i++) {
+		if (tpl->control_markers[i] && !strcmp(tpl->control_markers[i], marker))
 			return 1u;
 	}
 	return 0u;
@@ -297,52 +269,46 @@ static uint32_t ChatControlMarker(const SparkModelResidentChatTemplate *tpl, con
 static int32_t ChatTokenMatches(const SparkModelResidentChatTemplate *tpl,
 	const SparkTokenizerSpecialToken *tok, const char *marker, size_t marker_bytes)
 {
-	if (tok->text == 0 || tok->text_bytes != marker_bytes)
+	if (!tok->text || tok->text_bytes != marker_bytes)
 		return 0;
-	if (tok->is_special == 0u && ChatControlMarker(tpl, marker) == 0u)
+	if (!tok->is_special && !ChatControlMarker(tpl, marker))
 		return 0;
-	return memcmp(tok->text, marker, marker_bytes) == 0 ? 1 : 0;
+	return !memcmp(tok->text, marker, marker_bytes) ? 1 : 0;
 }
 
-static int32_t ChatStopsValid(const SparkModelResidentChatTemplate *tpl,
-	const uint32_t *stop_ids, const uint32_t *stop_count, const char **unresolved_marker)
+static int32_t ChatStopsValid(const SparkChatStopsReq *req)
 {
-	if (tpl == 0 || stop_ids == 0 || stop_count == 0 || unresolved_marker == 0)
+	if (!req || !req->chat_template || !req->stop_ids)
 		return 0;
-	if (tpl->declared == 0u)
+	if (!req->stop_count || !req->unresolved_marker || !req->chat_template->declared)
 		return 0;
-	return tpl->stop_marker_count <= SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS &&
-		tpl->control_marker_count <= SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS;
+	return req->chat_template->stop_marker_count <= SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS &&
+		req->chat_template->control_marker_count <= SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS;
 }
 
-SparkStatus SparkChatTemplateResolveStops(const SparkModelResidentChatTemplate *chat_template,
-	const SparkTokenizerSpecialToken *special_tokens, uint32_t special_token_count,
-	uint32_t *stop_ids, uint32_t *stop_count, const char **unresolved_marker)
+SparkStatus SparkChatResolveStops(const SparkChatStopsReq *req)
 {
-	uint32_t m_idx;
-	if (!ChatStopsValid(chat_template, stop_ids, stop_count, unresolved_marker))
+	if (!ChatStopsValid(req))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	*stop_count = 0u;
-	*unresolved_marker = 0;
-	for (m_idx = 0u; m_idx < chat_template->stop_marker_count; m_idx++) {
-		const char *marker = chat_template->stop_markers[m_idx];
-		size_t marker_bytes;
-		uint32_t matches = 0u;
-		uint32_t t_idx;
-		if (marker == 0)
+	*req->stop_count = 0u;
+	*req->unresolved_marker = 0;
+	for (uint32_t m = 0u; m < req->chat_template->stop_marker_count; m++) {
+		const char *marker = req->chat_template->stop_markers[m];
+		if (!marker)
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-		marker_bytes = strlen(marker);
-		for (t_idx = 0u; special_tokens != 0 && t_idx < special_token_count; t_idx++) {
-			if (ChatTokenMatches(chat_template, &special_tokens[t_idx], marker, marker_bytes)) {
-				stop_ids[m_idx] = special_tokens[t_idx].token_id;
+		size_t mlen = strlen(marker);
+		uint32_t matches = 0u;
+		for (uint32_t t = 0u; req->special_tokens && t < req->special_token_count; t++) {
+			if (ChatTokenMatches(req->chat_template, &req->special_tokens[t], marker, mlen)) {
+				req->stop_ids[m] = req->special_tokens[t].token_id;
 				matches++;
 			}
 		}
 		if (matches != 1u) {
-			*unresolved_marker = marker;
+			*req->unresolved_marker = marker;
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 		}
 	}
-	*stop_count = chat_template->stop_marker_count;
+	*req->stop_count = req->chat_template->stop_marker_count;
 	return SPARK_STATUS_OK;
 }

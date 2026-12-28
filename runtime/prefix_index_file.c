@@ -1,13 +1,13 @@
 #include "sparkpipe/spark_prefix_index_file.h"
 #include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
+#include "sparkpipe/spark_kv_ledger.h"
 #include "sparkpipe/spark_io.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
-#include <libgen.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +61,7 @@ static const char *PrefixCheckShape(
 		return "magic";
 	if (hdr->version != SPARK_PREFIX_INDEX_FILE_VERSION || hdr->header_bytes != sizeof(*hdr))
 		return "version";
-	if (hdr->record_bytes != sizeof(SparkPrefixCacheCommittedRecord) || hdr->reserved0 != 0u)
+	if (hdr->record_bytes != sizeof(SparkPrefixCacheCommittedRecord) || hdr->reserved0)
 		return "version";
 	if (hdr->record_count > cap ||
 		file_bytes != sizeof(*hdr) + (uint64_t)hdr->record_count * sizeof(SparkPrefixCacheCommittedRecord))
@@ -76,14 +76,14 @@ static const char *PrefixCheckHeader(
 {
 	uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
 	const char *rsn = PrefixCheckShape(hdr, req->record_capacity, file_bytes);
-	if (rsn && strcmp(rsn, "size") != 0)
+	if (rsn && strcmp(rsn, "size"))
 		return rsn;
 	PrefixHeaderDigest(hdr, digest);
-	if (memcmp(digest, hdr->header_sha256, sizeof(digest)) != 0)
+	if (memcmp(digest, hdr->header_sha256, sizeof(digest)))
 		return "digest";
 	if (hdr->block_token_count != req->block_token_count)
 		return "block_tokens";
-	if (memcmp(hdr->model_sha256, req->model_sha256, SPARK_SHA256_DIGEST_BYTES) != 0)
+	if (memcmp(hdr->model_sha256, req->model_sha256, SPARK_SHA256_DIGEST_BYTES))
 		return "model";
 	return rsn;
 }
@@ -96,12 +96,12 @@ static const char *PrefixVerifyRecords(
 	SparkSha256Context ctx;
 	uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
 	size_t bytes = (size_t)hdr->record_count * sizeof(records[0]);
-	if (hdr->record_count && SparkIoReadAll(fd, records, bytes) != SPARK_STATUS_OK)
+	if (hdr->record_count && SparkIoReadAll(fd, records, bytes))
 		return "io";
 	SparkSha256Initialize(&ctx);
 	SparkSha256Update(&ctx, records, bytes);
 	SparkSha256Finalize(&ctx, digest);
-	return memcmp(digest, hdr->records_sha256, sizeof(digest)) == 0 ? 0 : "digest";
+	return !memcmp(digest, hdr->records_sha256, sizeof(digest)) ? 0 : "digest";
 }
 
 static int32_t PrefixReadReqValid(const SparkPrefixIndexReadReq *req)
@@ -110,7 +110,7 @@ static int32_t PrefixReadReqValid(const SparkPrefixIndexReadReq *req)
 		return 0;
 	if (!req->record_count_out || !req->reason_out)
 		return 0;
-	return !req->record_capacity || req->records != 0;
+	return !req->record_capacity || req->records;
 }
 
 SparkStatus SparkPrefixIndexRead(const SparkPrefixIndexReadReq *req)
@@ -130,11 +130,11 @@ SparkStatus SparkPrefixIndexRead(const SparkPrefixIndexReadReq *req)
 		*req->reason_out = "io";
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	if (fstat(fd, &info) != 0)
+	if (fstat(fd, &info))
 		rsn = "io";
 	else if ((uint64_t)info.st_size < sizeof(hdr))
 		rsn = "size";
-	else if (SparkIoReadAll(fd, &hdr, sizeof(hdr)) != SPARK_STATUS_OK)
+	else if (SparkIoReadAll(fd, &hdr, sizeof(hdr)))
 		rsn = "io";
 	else
 		rsn = PrefixCheckHeader(&hdr, req, (uint64_t)info.st_size);
@@ -143,66 +143,96 @@ SparkStatus SparkPrefixIndexRead(const SparkPrefixIndexReadReq *req)
 	close(fd);
 	if (rsn) {
 		*req->reason_out = rsn;
-		SPARK_FAIL(strcmp(rsn, "io") == 0 ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_HASH_MISMATCH);
+		SPARK_FAIL(!strcmp(rsn, "io") ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_HASH_MISMATCH);
 	}
 	*req->record_count_out = hdr.record_count;
 	return SPARK_STATUS_OK;
 }
 
+static uint32_t PrefixSplitPath(
+	const char *path, char dir_out[SPARK_PREFIX_INDEX_FILE_PATH_BYTES], const char **base_out)
+{
+	if (!path || !path[0] || strlen(path) >= SPARK_PREFIX_INDEX_FILE_PATH_BYTES)
+		return 0u;
+	const char *slash = strrchr(path, '/');
+	if (!slash) {
+		dir_out[0] = '.';
+		dir_out[1] = '\0';
+		*base_out = path;
+	} else if (slash == path) {
+		dir_out[0] = '/';
+		dir_out[1] = '\0';
+		*base_out = slash + 1;
+	} else {
+		size_t dlen = (size_t)(slash - path);
+		memcpy(dir_out, path, dlen);
+		dir_out[dlen] = '\0';
+		*base_out = slash + 1;
+	}
+	return (*base_out)[0] != '\0' ? 1u : 0u;
+}
+
 static SparkStatus PrefixSyncDir(const char *path)
 {
-	char copy[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
-	int32_t fd;
-	SparkStatus st;
-	if (strlen(path) >= sizeof(copy))
+	char dir_path[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
+	const char *base = 0;
+	if (!PrefixSplitPath(path, dir_path, &base))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	strcpy(copy, path);
-	fd = open(dirname(copy), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	int32_t fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (fd < 0)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	st = fsync(fd) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+	SparkStatus st = fsync(fd) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 	close(fd);
 	SPARK_RETURN(st);
+}
+
+static uint32_t PrefixPidStartMismatch(uint32_t pid, const char *rest)
+{
+	if (*rest != '-')
+		return 0u;
+	char *end2 = 0;
+	errno = 0;
+	uint64_t fstart = (uint64_t)strtoull(rest + 1, &end2, 10);
+	if (end2 == rest + 1 || errno)
+		return 0u;
+	if (*end2 != '-' || !fstart)
+		return 0u;
+	uint64_t lstart = SparkKvLedgerProcessStart(pid);
+	return (lstart && lstart != fstart) ? 1u : 0u;
 }
 
 static uint32_t PrefixStalePidRemovable(const char *suffix)
 {
 	char *end = 0;
-	int64_t pid;
 	errno = 0;
-	pid = strtoll(suffix, &end, 10);
-	if (end == suffix || pid <= 0 || errno != 0)
+	int64_t pid = strtoll(suffix, &end, 10);
+	if (end == suffix || pid <= 0 || errno)
 		return 0u;
 	if (*end != '\0' && *end != '-')
 		return 0u;
-	if ((int64_t)(pid_t)pid != pid)
+	if ((int64_t)(pid_t)pid != pid || pid > (int64_t)UINT32_MAX)
 		return 1u;
 	if (pid == (int64_t)getpid())
 		return 0u;
-	return (kill((pid_t)pid, 0) == 0 || errno == EPERM) ? 0u : 1u;
+	if (kill((pid_t)pid, 0) && errno != EPERM)
+		return 1u;
+	return PrefixPidStartMismatch((uint32_t)pid, end);
 }
 
 SparkStatus SparkPrefixPurgeStale(const char *path, uint32_t *removed_out)
 {
-	char dir_copy[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
-	char base_copy[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
+	char dir_path[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
 	char prefix[SPARK_PREFIX_INDEX_FILE_PATH_BYTES + 8u];
-	DIR *dir;
-	size_t pfx_len;
-	if (!path || !removed_out || strlen(path) >= sizeof(dir_copy))
+	const char *base = 0;
+	if (!removed_out || !PrefixSplitPath(path, dir_path, &base))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*removed_out = 0u;
-	strcpy(dir_copy, path);
-	strcpy(base_copy, path);
-	snprintf(prefix, sizeof(prefix), "%s.tmp-", basename(base_copy));
-	pfx_len = strlen(prefix);
-	dir = opendir(dirname(dir_copy));
+	snprintf(prefix, sizeof(prefix), "%s.tmp-", base);
+	size_t pfx_len = strlen(prefix);
+	DIR *dir = opendir(dir_path);
 	if (!dir)
 		return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-	for (;;) {
-		struct dirent *ent = readdir(dir);
-		if (!ent)
-			break;
+	for (struct dirent *ent = readdir(dir); ent; ent = readdir(dir)) {
 		if (strncmp(ent->d_name, prefix, pfx_len) == 0 &&
 			PrefixStalePidRemovable(ent->d_name + pfx_len) &&
 			unlinkat(dirfd(dir), ent->d_name, 0) == 0)
@@ -245,11 +275,11 @@ static SparkStatus PrefixWriteTempFile(
 	if (fd < 0)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	st = SparkIoWriteAll(fd, hdr, sizeof(*hdr));
-	if (st == SPARK_STATUS_OK && count)
+	if (!st && count)
 		st = SparkIoWriteAll(fd, records, (size_t)count * sizeof(records[0]));
-	if (st == SPARK_STATUS_OK && fsync(fd) != 0)
+	if (!st && fsync(fd))
 		st = SPARK_STATUS_IO_ERROR;
-	if (close(fd) != 0 && st == SPARK_STATUS_OK)
+	if (close(fd) && !st)
 		st = SPARK_STATUS_IO_ERROR;
 	SPARK_RETURN(st);
 }
@@ -263,21 +293,22 @@ SparkStatus SparkPrefixIndexFileWrite(
 {
 	static uint64_t temp_seq;
 	SparkPrefixIndexFileHeader hdr;
-	char tmp[SPARK_PREFIX_INDEX_FILE_PATH_BYTES + 48u];
+	char tmp[SPARK_PREFIX_INDEX_FILE_PATH_BYTES + 80u];
 	SparkStatus st;
 	int32_t n;
 	if (!path || !model_sha256 || (record_count && !records))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	n = snprintf(
-		tmp, sizeof(tmp), "%s.tmp-%" PRId64 "-%" PRIu64,
-		path, (int64_t)getpid(), __atomic_add_fetch(&temp_seq, 1u, __ATOMIC_RELAXED));
+		tmp, sizeof(tmp), "%s.tmp-%" PRId64 "-%" PRIu64 "-%" PRIu64,
+		path, (int64_t)getpid(), SparkKvLedgerProcessStart((uint32_t)getpid()),
+		__atomic_add_fetch(&temp_seq, 1u, __ATOMIC_RELAXED));
 	if (n < 0 || (size_t)n >= sizeof(tmp))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	PrefixBuildHeader(&hdr, model_sha256, block_token_count, records, record_count);
 	st = PrefixWriteTempFile(tmp, &hdr, records, record_count);
-	if (st == SPARK_STATUS_OK && rename(tmp, path) != 0)
+	if (!st && rename(tmp, path))
 		st = SPARK_STATUS_IO_ERROR;
-	if (st != SPARK_STATUS_OK) {
+	if (st) {
 		unlink(tmp);
 		SPARK_RETURN(st);
 	}
@@ -286,7 +317,7 @@ SparkStatus SparkPrefixIndexFileWrite(
 
 static void PrefixAccountWrite(SparkPrefixIndexWriter *w, SparkStatus st, uint64_t dt)
 {
-	if (st == SPARK_STATUS_OK)
+	if (!st)
 		w->save_count++;
 	else
 		w->save_failure_count++;
@@ -317,7 +348,7 @@ static void *PrefixWriterMain(void *context)
 		t0 = SparkMonotonicNs();
 		st = SparkPrefixIndexFileWrite(w->path, w->model_sha256, w->block_token_count, w->records, cnt);
 		dt = SparkMonotonicNs() - t0;
-		if (st != SPARK_STATUS_OK)
+		if (st)
 			fprintf(stderr, "batch engine prefix index save path=%s status=%s\n", w->path, SparkStatusToString(st));
 		pthread_mutex_lock(&w->mutex);
 		PrefixAccountWrite(w, st, dt);
@@ -367,15 +398,15 @@ SparkStatus SparkPrefixIndexWriterStart(
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	w->records = mem;
 	w->slab_bytes = slab;
-	if (pthread_mutex_init(&w->mutex, 0) != 0) {
+	if (pthread_mutex_init(&w->mutex, 0)) {
 		PrefixResetFailedStart(w, 0u);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if (pthread_cond_init(&w->condition, 0) != 0) {
+	if (pthread_cond_init(&w->condition, 0)) {
 		PrefixResetFailedStart(w, 1u);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if (pthread_create(&w->thread, 0, PrefixWriterMain, w) != 0) {
+	if (pthread_create(&w->thread, 0, PrefixWriterMain, w)) {
 		PrefixResetFailedStart(w, 2u);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}

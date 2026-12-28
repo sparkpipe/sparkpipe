@@ -1152,15 +1152,6 @@
       "assign_in_cond": 3,
       "goto_count": 9
     },
-    "runtime/chat_template.c": {
-      "max_nesting": 2,
-      "max_cognitive": 13,
-      "max_params": 7,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/device/device.c": {
       "max_nesting": 2,
       "max_cognitive": 31,
@@ -1292,15 +1283,6 @@
       "max_cognitive": 26,
       "max_params": 7,
       "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/model_resident_ipc.c": {
-      "max_nesting": 1,
-      "max_cognitive": 14,
-      "max_params": 10,
-      "max_bool_ops": 4,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

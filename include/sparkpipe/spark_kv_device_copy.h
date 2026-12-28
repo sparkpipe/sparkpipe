@@ -61,6 +61,7 @@ typedef struct SparkKvDeviceCopier {
 	uint64_t retire_count;
 	uint64_t deferred_free_count;
 	uint64_t busy_count;
+	uint64_t error_count;
 } SparkKvDeviceCopier;
 
 SparkStatus SparkKvDeviceCopierInitialize(
