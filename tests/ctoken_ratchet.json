@@ -45,15 +45,6 @@
       "max_line_chars": 253,
       "packed_lines": 2
     },
-    "inference/kernels/attn.h": {
-      "tokens": 465,
-      "lines": 62,
-      "max_func_tokens": 152,
-      "max_func_lines": 13,
-      "long_lines": 1,
-      "max_line_chars": 126,
-      "packed_lines": 1
-    },
     "inference/kernels/attn_prefill.h": {
       "tokens": 948,
       "lines": 106,
@@ -63,15 +54,6 @@
       "max_line_chars": 149,
       "packed_lines": 0
     },
-    "inference/kernels/attn_shard_prefill.h": {
-      "tokens": 2552,
-      "lines": 118,
-      "max_func_tokens": 443,
-      "max_func_lines": 14,
-      "long_lines": 42,
-      "max_line_chars": 516,
-      "packed_lines": 6
-    },
     "inference/kernels/cell_mma.h": {
       "tokens": 1586,
       "lines": 85,
@@ -80,15 +62,6 @@
       "long_lines": 22,
       "max_line_chars": 502,
       "packed_lines": 13
-    },
-    "inference/kernels/dense_rows.h": {
-      "tokens": 323,
-      "lines": 35,
-      "max_func_tokens": 260,
-      "max_func_lines": 26,
-      "long_lines": 7,
-      "max_line_chars": 226,
-      "packed_lines": 3
     },
     "inference/kernels/dflash2_stage_common.h": {
       "tokens": 7666,
@@ -107,15 +80,6 @@
       "long_lines": 202,
       "max_line_chars": 493,
       "packed_lines": 121
-    },
-    "inference/kernels/dspark_standard_transformer.h": {
-      "tokens": 8860,
-      "lines": 424,
-      "max_func_tokens": 2175,
-      "max_func_lines": 62,
-      "long_lines": 122,
-      "max_line_chars": 537,
-      "packed_lines": 37
     },
     "inference/kernels/gemm.h": {
       "tokens": 1005,
@@ -216,24 +180,6 @@
       "max_line_chars": 159,
       "packed_lines": 0
     },
-    "inference/kernels/route.h": {
-      "tokens": 442,
-      "lines": 50,
-      "max_func_tokens": 155,
-      "max_func_lines": 19,
-      "long_lines": 1,
-      "max_line_chars": 122,
-      "packed_lines": 0
-    },
-    "inference/kernels/sample.h": {
-      "tokens": 257,
-      "lines": 33,
-      "max_func_tokens": 153,
-      "max_func_lines": 5,
-      "long_lines": 3,
-      "max_line_chars": 337,
-      "packed_lines": 0
-    },
     "inference/kernels/scale.h": {
       "tokens": 1023,
       "lines": 122,
@@ -270,15 +216,6 @@
       "max_line_chars": 481,
       "packed_lines": 7
     },
-    "inference/kernels/topk.h": {
-      "tokens": 225,
-      "lines": 27,
-      "max_func_tokens": 130,
-      "max_func_lines": 12,
-      "long_lines": 3,
-      "max_line_chars": 142,
-      "packed_lines": 0
-    },
     "inference/kernels/topk_exact.h": {
       "tokens": 526,
       "lines": 54,
@@ -295,15 +232,6 @@
       "max_func_lines": 15,
       "long_lines": 3,
       "max_line_chars": 145,
-      "packed_lines": 1
-    },
-    "inference/kernels/topk_warp.h": {
-      "tokens": 247,
-      "lines": 25,
-      "max_func_tokens": 174,
-      "max_func_lines": 17,
-      "long_lines": 4,
-      "max_line_chars": 169,
       "packed_lines": 1
     },
     "inference/kernels/weight_prefetch.h": {
@@ -1836,15 +1764,6 @@
       "max_line_chars": 251,
       "packed_lines": 138
     },
-    "skl2/models/families.skl2": {
-      "tokens": 2261,
-      "lines": 248,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 26,
-      "max_line_chars": 1225,
-      "packed_lines": 17
-    },
     "skl2/stdlib/allreduce.skl2": {
       "tokens": 1349,
       "lines": 246,
@@ -1880,15 +1799,6 @@
       "long_lines": 2,
       "max_line_chars": 208,
       "packed_lines": 0
-    },
-    "skl2/stdlib/epilogues.skl2": {
-      "tokens": 112,
-      "lines": 7,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 0,
-      "max_line_chars": 69,
-      "packed_lines": 7
     },
     "skl2/stdlib/math.skl2": {
       "tokens": 20927,

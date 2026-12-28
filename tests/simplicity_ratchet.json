@@ -45,15 +45,6 @@
       "assign_in_cond": 7,
       "goto_count": 0
     },
-    "inference/kernels/attn.h": {
-      "max_nesting": 1,
-      "max_cognitive": 8,
-      "max_params": 17,
-      "max_bool_ops": 5,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/attn_prefill.h": {
       "max_nesting": 2,
       "max_cognitive": 6,
@@ -72,29 +63,11 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/attn_shard_prefill.h": {
-      "max_nesting": 2,
-      "max_cognitive": 24,
-      "max_params": 28,
-      "max_bool_ops": 29,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/cell_mma.h": {
       "max_nesting": 1,
       "max_cognitive": 8,
       "max_params": 14,
       "max_bool_ops": 15,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/dense_rows.h": {
-      "max_nesting": 1,
-      "max_cognitive": 7,
-      "max_params": 12,
-      "max_bool_ops": 1,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -113,15 +86,6 @@
       "max_cognitive": 38,
       "max_params": 21,
       "max_bool_ops": 14,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/dspark_standard_transformer.h": {
-      "max_nesting": 3,
-      "max_cognitive": 66,
-      "max_params": 8,
-      "max_bool_ops": 30,
       "max_ternary_depth": 2,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -252,15 +216,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/route.h": {
-      "max_nesting": 0,
-      "max_cognitive": 3,
-      "max_params": 22,
-      "max_bool_ops": 13,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/scale.h": {
       "max_nesting": 1,
       "max_cognitive": 11,
@@ -297,15 +252,6 @@
       "assign_in_cond": 1,
       "goto_count": 0
     },
-    "inference/kernels/topk.h": {
-      "max_nesting": 0,
-      "max_cognitive": 5,
-      "max_params": 15,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/topk_exact.h": {
       "max_nesting": 1,
       "max_cognitive": 8,
@@ -320,15 +266,6 @@
       "max_cognitive": 2,
       "max_params": 12,
       "max_bool_ops": 9,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/topk_warp.h": {
-      "max_nesting": 0,
-      "max_cognitive": 5,
-      "max_params": 13,
-      "max_bool_ops": 2,
       "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
@@ -1175,15 +1112,6 @@
       "max_cognitive": 8,
       "max_params": 6,
       "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "runtime/device/nvrm/nvrm_qmd.c": {
-      "max_nesting": 2,
-      "max_cognitive": 14,
-      "max_params": 12,
-      "max_bool_ops": 5,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0

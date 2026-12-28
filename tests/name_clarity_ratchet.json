@@ -61,13 +61,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "inference/kernels/attn_shard_prefill.h": {
-      "long_func_names": 0,
-      "max_func_name_chars": 35,
-      "wordy_func_names": 8,
-      "max_func_name_words": 7,
-      "sibling_collisions": 0
-    },
     "inference/kernels/cell_mma.h": {
       "long_func_names": 0,
       "max_func_name_chars": 25,
@@ -954,13 +947,6 @@
       "long_func_names": 0,
       "max_func_name_chars": 31,
       "wordy_func_names": 4,
-      "max_func_name_words": 6,
-      "sibling_collisions": 0
-    },
-    "runtime/device/nvrm/nvrm_qmd.c": {
-      "long_func_names": 0,
-      "max_func_name_chars": 25,
-      "wordy_func_names": 1,
       "max_func_name_words": 6,
       "sibling_collisions": 0
     },
