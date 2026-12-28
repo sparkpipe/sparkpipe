@@ -152,7 +152,7 @@ class TestShadowManagerTp4T13(unittest.TestCase):
             self.assertTrue(r6["ok"])
             r_batch = call("memcore_batch_check_and_upsert", {
                 "scope": "ext-cem",
-                "repo_sha": "e745b2d626",
+                "repo_sha": "e745b2d62609de5496f979e3ad04643f275994fb",
                 "upsert_completed": [{"path": "df/programs/AUCTIONS.c", "sha256": "abc123", "shapes": ["S1", "S3"]}],
                 "upsert_dead_ends": [{"dead_end_key": "fp:2d-array-inner", "pattern": "merged[64][2]", "reason": "outer bound is 64"}],
                 "check_files": [
@@ -166,6 +166,26 @@ class TestShadowManagerTp4T13(unittest.TestCase):
             self.assertEqual(r_batch["coverage"]["unvisited"][0]["path"], "df/programs/PERP.c")
             r_dead = call("memcore_check_dead_end", {"query": "merged", "scope": "ext-cem"})
             self.assertTrue(r_dead["ok"])
+            for bad_sha in ("HEAD", "origin/main", "e745b2d626"):
+                r_bad = call("memcore_batch_check_and_upsert", {"scope": "ext-cem", "repo_sha": bad_sha})
+                self.assertFalse(r_bad["ok"])
+                self.assertEqual(r_bad.get("error_code"), "E_INVALID_REPO_SHA")
+                self.assertEqual(r_bad.get("status"), 400)
+            fsha64 = "55e51ee63872ab839f6bff0d960eb43de943ca0c55e51ee63872ab839f6bff0d"
+            r_fsha = call("memcore_batch_check_and_upsert", {
+                "scope": "ext-cem",
+                "upsert_completed": [{"path": "df/programs/SPOT.c", "file_sha256": fsha64, "shapes": ["S2"]}],
+                "check_files": [{"path": "df/programs/SPOT.c", "file_sha256": fsha64, "shapes": ["S2"]}],
+            })
+            self.assertTrue(r_fsha["ok"])
+            self.assertEqual(r_fsha["coverage"]["checked_already_covered"], 1)
+            for _ in range(15):
+                t_s = time.monotonic()
+                r_lde = call("shadow_mgr_list_dead_ends", {"scope": "ext-cem", "limit": 16})
+                dt_ms = (time.monotonic() - t_s) * 1000.0
+                self.assertTrue(r_lde["ok"])
+                self.assertGreaterEqual(r_lde["count"], 1)
+                self.assertLess(dt_ms, 50.0)
             hs.shutdown()
             rs.shutdown()
             ms.shutdown()
