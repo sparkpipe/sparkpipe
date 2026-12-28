@@ -1359,15 +1359,6 @@
       "max_line_chars": 302,
       "packed_lines": 13
     },
-    "runtime/model_batch_engine.c": {
-      "tokens": 46255,
-      "lines": 3963,
-      "max_func_tokens": 1251,
-      "max_func_lines": 88,
-      "long_lines": 840,
-      "max_line_chars": 599,
-      "packed_lines": 378
-    },
     "runtime/model_pipeline_client.c": {
       "tokens": 8020,
       "lines": 1119,

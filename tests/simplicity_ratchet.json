@@ -1053,15 +1053,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "runtime/model_batch_engine.c": {
-      "max_nesting": 4,
-      "max_cognitive": 86,
-      "max_params": 15,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "runtime/model_pipeline_client.c": {
       "max_nesting": 2,
       "max_cognitive": 36,
