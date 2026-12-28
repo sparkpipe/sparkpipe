@@ -76,7 +76,7 @@ static void resd_accept_client(SparkModelResidentdRuntime *runtime)
     if (fd < 0) {
         return;
     }
-    if (resd_set_nonblocking(fd) != 0 ||
+    if (resd_set_nonblocking(fd) != 0 || resd_set_cloexec(fd) != 0 ||
         SparkModelResidentConfigureSocket(fd) != SPARK_STATUS_OK) {
         close(fd);
         return;

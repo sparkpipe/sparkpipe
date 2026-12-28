@@ -448,7 +448,7 @@ static int32_t draftd_wait_events(DraftdLane *lanes, uint32_t lane_count,
 	return polled;
 }
 
-static int32_t draftd_load_config(const char *path, DraftdLane **lanes_out,
+static int32_t draftd_init_config(const char *path, DraftdLane **lanes_out,
 	uint32_t *count_out, char control_path[DRAFTD_PATH_BYTES])
 {
 	SparkJsonDocument doc;
@@ -481,7 +481,7 @@ static int32_t draftd_load_config(const char *path, DraftdLane **lanes_out,
 		SparkJsonDocumentDestroy(&doc);
 		return 2;
 	}
-	lanes = (DraftdLane *)draftd_buf_alloc(cap, sizeof(DraftdLane));
+	lanes = (DraftdLane *)calloc(cap, sizeof(DraftdLane));
 	if (lanes == 0) {
 		fprintf(stderr,
 			"sparkpipe_draftd: out of memory allocating %u lanes\n", cap);
@@ -519,6 +519,21 @@ static int32_t draftd_event_loop(DraftdLane *lanes, uint32_t lane_count,
 	return 0;
 }
 
+static void draftd_close_config(DraftdLane *lanes, uint32_t lane_count,
+	int32_t control_fd, const char *control_path)
+{
+	for (uint32_t idx = 0u; idx < lane_count; ++idx) {
+		if (lanes[idx].server != 0)
+			draftd_report_stats(&lanes[idx]);
+		draftd_lane_close(&lanes[idx]);
+	}
+	free(lanes);
+	if (control_fd >= 0) {
+		(void)close(control_fd);
+		(void)unlink(control_path);
+	}
+}
+
 static int32_t draftd_serve_config(const char *path)
 {
 	DraftdLane *lanes = 0;
@@ -526,7 +541,7 @@ static int32_t draftd_serve_config(const char *path)
 	uint32_t lane_count = 0u;
 	uint32_t engines = 0u;
 	int32_t control_fd = -1;
-	int32_t result = draftd_load_config(path, &lanes, &lane_count,
+	int32_t result = draftd_init_config(path, &lanes, &lane_count,
 		control_path);
 	if (lanes == 0)
 		return result;
@@ -550,16 +565,7 @@ static int32_t draftd_serve_config(const char *path)
 		fflush(stdout);
 		result = draftd_event_loop(lanes, lane_count, control_fd);
 	}
-	for (uint32_t idx = 0u; idx < lane_count; ++idx) {
-		if (lanes[idx].server != 0)
-			draftd_report_stats(&lanes[idx]);
-		draftd_lane_close(&lanes[idx]);
-	}
-	draftd_buf_free(lanes);
-	if (control_fd >= 0) {
-		(void)close(control_fd);
-		(void)unlink(control_path);
-	}
+	draftd_close_config(lanes, lane_count, control_fd, control_path);
 	return result;
 }
 

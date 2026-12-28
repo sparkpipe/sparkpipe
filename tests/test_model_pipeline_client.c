@@ -1957,9 +1957,15 @@ int main(void)
 	assert(tcp_port != 0u && "no free loopback port below the ephemeral range");
 	memset(&state,0,sizeof(state));
 	memset(endpoints,0,sizeof(endpoints));
+	{
+		char sock_dir[64];
+		assert(snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-pipeline-%ld",(long)getpid()) > 0);
+		(void)mkdir(sock_dir,0700);
+		assert(chmod(sock_dir,0700) == 0);
+	}
 	for (rank=0u; rank<TEST_MODEL_PIPELINE_RANK_COUNT; rank++)
 	{
-		assert(snprintf(paths[rank],sizeof(paths[rank]),"/tmp/sparkpipe-pipeline-%ld-%u.sock",(long)getpid(),rank) > 0);
+		assert(snprintf(paths[rank],sizeof(paths[rank]),"/tmp/sp-pipeline-%ld/r%u.sock",(long)getpid(),rank) > 0);
 		unlink(paths[rank]);
 		endpoints[rank].abi_version = SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION;
 		endpoints[rank].descriptor_bytes = SPARK_MODEL_RESIDENT_ENDPOINT_BYTES;
@@ -2150,6 +2156,11 @@ int main(void)
 	TestModelPipelineStopResidents(children,paths,0u);
 	TestModelPipelinePeerTransportCancel(&deployment,deployment_path,paths,children);
 	SparkModelResidentDeploymentDestroy(&deployment);
+	{
+		char sock_dir[64];
+		(void)snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-pipeline-%ld",(long)getpid());
+		(void)rmdir(sock_dir);
+	}
 	unlink(deployment_path);
 	return(0);
 }

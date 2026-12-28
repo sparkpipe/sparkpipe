@@ -464,7 +464,7 @@ static void wm_try_wire(void)
     SparkWeightdMeshWirePlan plan;
     uint32_t peer;
     uint32_t repair;
-    plan.changed = weightd_mesh.mesh_ready == 0u ? 1u : 0u;
+    plan.changed = __atomic_load_n(&weightd_mesh.mesh_ready, __ATOMIC_ACQUIRE) == 0u ? 1u : 0u;
     plan.wired = 1u;
     weightd_mesh.stat_trywire++;
     for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++)

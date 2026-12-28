@@ -476,10 +476,16 @@ static void TestApiWriteStack(TestApiStack *stack,const char *tokenizer_asset_pa
 	tcp_port = TestTcpPortRange(1u);
 	assert(tcp_port != 0u && "no free loopback port below the ephemeral range");
 	memset(endpoints,0,sizeof(endpoints));
+	{
+		char sock_dir[64];
+		assert(snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-api-txt-%ld",(long)getpid()) > 0);
+		(void)mkdir(sock_dir,0700);
+		assert(chmod(sock_dir,0700) == 0);
+	}
 	for (rank=0u; rank<TEST_RANK_COUNT; rank++)
 	{
 		assert(snprintf(stack->paths[rank],sizeof(stack->paths[rank]),
-			"/tmp/sparkpipe-api-text-%ld-%u.sock",(long)getpid(),rank) > 0);
+			"/tmp/sp-api-txt-%ld/r%u.sock",(long)getpid(),rank) > 0);
 		unlink(stack->paths[rank]);
 		endpoints[rank].abi_version = SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION;
 		endpoints[rank].descriptor_bytes = SPARK_MODEL_RESIDENT_ENDPOINT_BYTES;
@@ -586,6 +592,11 @@ static void TestApiStopStack(TestApiStack *stack)
 	if ( stack->api_child != 0 )
 		TestApiStopApi(stack);
 	TestApiStopResidents(stack->residents,stack->paths);
+	{
+		char sock_dir[64];
+		(void)snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-api-txt-%ld",(long)getpid());
+		(void)rmdir(sock_dir);
+	}
 	unlink(stack->deployment_path);
 }
 

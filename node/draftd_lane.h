@@ -125,16 +125,6 @@ typedef struct DraftdSummaryKey {
 static char draftd_weightd_socket[DRAFTD_PATH_BYTES];
 static volatile sig_atomic_t draftd_stop;
 
-static void *draftd_buf_alloc(size_t count, size_t elem_bytes)
-{
-	return calloc(count, elem_bytes);
-}
-
-static void draftd_buf_free(void *ptr)
-{
-	free(ptr);
-}
-
 static void draftd_on_signal(int32_t signal_number)
 {
 	(void)signal_number;
@@ -672,7 +662,7 @@ static SparkStatus draftd_read_tap_cfg(const SparkJsonDocument *doc,
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus draftd_alloc_lane_bufs(DraftdLane *lane)
+static SparkStatus draftd_init_lane_bufs(DraftdLane *lane)
 {
 	uint64_t slots = (uint64_t)lane->server_config.max_committed_tokens * 4u;
 	if (slots < 1048576u)
@@ -680,11 +670,11 @@ static SparkStatus draftd_alloc_lane_bufs(DraftdLane *lane)
 	if (slots > 16777216u)
 		slots = 16777216u;
 	lane->replay.arena_cap = lane->engine == 0u ? (uint32_t)slots : 1u;
-	lane->replay.token_arena = (uint32_t *)draftd_buf_alloc(
+	lane->replay.token_arena = (uint32_t *)calloc(
 		lane->replay.arena_cap, sizeof(uint32_t));
-	lane->replay.streams = (DraftdStream *)draftd_buf_alloc(
+	lane->replay.streams = (DraftdStream *)calloc(
 		lane->replay.capacity, sizeof(DraftdStream));
-	lane->answer_nodes = (SparkDraftBridgeNode *)draftd_buf_alloc(
+	lane->answer_nodes = (SparkDraftBridgeNode *)calloc(
 		lane->max_nodes, sizeof(SparkDraftBridgeNode));
 	if (lane->replay.token_arena == 0 || lane->replay.streams == 0 ||
 		lane->answer_nodes == 0)
@@ -713,7 +703,7 @@ static SparkStatus draftd_lane_open(const SparkJsonDocument *doc,
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	srv->host = lane->draft_host;
 	lane->max_nodes = srv->max_nodes;
-	if (draftd_alloc_lane_bufs(lane) != SPARK_STATUS_OK)
+	if (draftd_init_lane_bufs(lane) != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if (draftd_read_tap_cfg(doc, taps, lane) != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -756,9 +746,9 @@ static void draftd_lane_close(DraftdLane *lane)
 {
 	SparkDraftServerDestroy(lane->server);
 	SparkTapStreamReaderDestroy(lane->taps);
-	draftd_buf_free(lane->replay.token_arena);
-	draftd_buf_free(lane->replay.streams);
-	draftd_buf_free(lane->answer_nodes);
+	free(lane->replay.token_arena);
+	free(lane->replay.streams);
+	free(lane->answer_nodes);
 	if (lane->module_state != 0)
 		(void)lane->module->close(lane->module_state);
 	lane->module_state = 0;

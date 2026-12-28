@@ -30,6 +30,15 @@ static int32_t resd_set_nonblocking(int32_t fd)
     return 0;
 }
 
+static int32_t resd_set_cloexec(int32_t fd)
+{
+    int32_t fd_flags = fcntl(fd, F_GETFD, 0);
+    if (fd_flags < 0 || fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 static SparkStatus resd_open_wake_pipe(SparkModelResidentdRuntime *runtime)
 {
     int32_t fds[2];
@@ -41,22 +50,51 @@ static SparkStatus resd_open_wake_pipe(SparkModelResidentdRuntime *runtime)
         close(fds[1]);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
+    if (resd_set_cloexec(fds[0]) != 0 || resd_set_cloexec(fds[1]) != 0) {
+        close(fds[0]);
+        close(fds[1]);
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
     runtime->wake_read_fd = fds[0];
     runtime->wake_write_fd = fds[1];
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus resd_open_unix_listen(
-    SparkModelResidentdRuntime *runtime, const char *socket_path)
+static SparkStatus resd_check_unix_parent(const char *socket_path)
 {
-    struct sockaddr_un address;
-    struct stat existing;
-    int32_t fd = -1;
-    if (strlen(socket_path) >= sizeof(address.sun_path)) {
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    char parent_dir[256];
+    struct stat dir_st;
+    const char *slash = strrchr(socket_path, '/');
+    if (slash == 0) {
+        memcpy(parent_dir, ".", 2u);
+    } else if (slash == socket_path) {
+        memcpy(parent_dir, "/", 2u);
+    } else {
+        size_t dir_len = (size_t)(slash - socket_path);
+        if (dir_len >= sizeof(parent_dir)) {
+            SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+        }
+        memcpy(parent_dir, socket_path, dir_len);
+        parent_dir[dir_len] = '\0';
     }
+    if (lstat(parent_dir, &dir_st) != 0) {
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
+    if (!S_ISDIR(dir_st.st_mode) || S_ISLNK(dir_st.st_mode)) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (dir_st.st_uid != geteuid() || (dir_st.st_mode & (mode_t)0022) != 0) {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus resd_unlink_stale_unix(const char *socket_path)
+{
+    struct stat existing;
     if (lstat(socket_path, &existing) == 0) {
-        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != geteuid()) {
+        if (S_ISLNK(existing.st_mode) || !S_ISSOCK(existing.st_mode) ||
+            existing.st_uid != geteuid()) {
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         }
         if (unlink(socket_path) != 0) {
@@ -65,25 +103,49 @@ static SparkStatus resd_open_unix_listen(
     } else if (errno != ENOENT) {
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
+    return SPARK_STATUS_OK;
+}
+
+static SparkStatus resd_open_unix_listen(
+    SparkModelResidentdRuntime *runtime, const char *socket_path)
+{
+    struct sockaddr_un address;
+    SparkStatus status;
+    int32_t fd = -1;
+    if (socket_path == 0 || socket_path[0] == '\0') {
+        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    }
+    if (strlen(socket_path) >= sizeof(address.sun_path)) {
+        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    }
+    status = resd_check_unix_parent(socket_path);
+    if (status == SPARK_STATUS_OK) {
+        status = resd_unlink_stale_unix(socket_path);
+    }
+    if (status != SPARK_STATUS_OK) {
+        SPARK_RETURN(status);
+    }
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) {
+    if (fd < 0 || resd_set_cloexec(fd) != 0) {
+        if (fd >= 0) {
+            close(fd);
+        }
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     memset(&address, 0, sizeof(address));
     address.sun_family = AF_UNIX;
     memcpy(address.sun_path, socket_path, strlen(socket_path) + 1u);
-    {
-        mode_t prev_mask = umask(0077);
-        int32_t brc = bind(fd, (const struct sockaddr *)&address, sizeof(address));
-        (void)umask(prev_mask);
-        if (brc != 0 || listen(fd, SPARK_MODEL_RESIDENTD_LISTEN_BACKLOG) != 0 ||
-            resd_set_nonblocking(fd) != 0) {
-            close(fd);
-            unlink(socket_path);
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        }
+    if (bind(fd, (const struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(fd);
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    (void)chmod(socket_path, 0600);
+    if (chmod(socket_path, 0600) != 0 ||
+        listen(fd, SPARK_MODEL_RESIDENTD_LISTEN_BACKLOG) != 0 ||
+        resd_set_nonblocking(fd) != 0) {
+        close(fd);
+        unlink(socket_path);
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
     runtime->listen_fd = fd;
     return SPARK_STATUS_OK;
 }
@@ -96,7 +158,8 @@ static SparkStatus resd_bind_tcp_addr(
     if (fd < 0) {
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)) == 0 &&
+    if (resd_set_cloexec(fd) == 0 &&
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)) == 0 &&
         bind(fd, spec->address, spec->address_length) == 0) {
         if (listen(fd, SPARK_MODEL_RESIDENTD_LISTEN_BACKLOG) == 0 &&
             resd_set_nonblocking(fd) == 0) {

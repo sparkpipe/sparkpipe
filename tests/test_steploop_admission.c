@@ -302,9 +302,15 @@ int main(void)
 	assert(getcwd(runtime_root,sizeof(runtime_root)) != 0);
 	memset(&state,0,sizeof(state));
 	memset(endpoints,0,sizeof(endpoints));
+	{
+		char sock_dir[64];
+		assert(snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-steploop-%ld",(long)getpid()) > 0);
+		(void)mkdir(sock_dir,0700);
+		assert(chmod(sock_dir,0700) == 0);
+	}
 	for (index=0u; index<TEST_STEPLOOP_RANK_COUNT; index++)
 	{
-		assert(snprintf(paths[index],sizeof(paths[index]),"/tmp/sparkpipe-steploop-%ld-%u.sock",(long)getpid(),index) > 0);
+		assert(snprintf(paths[index],sizeof(paths[index]),"/tmp/sp-steploop-%ld/r%u.sock",(long)getpid(),index) > 0);
 		unlink(paths[index]);
 		endpoints[index].abi_version = SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION;
 		endpoints[index].descriptor_bytes = SPARK_MODEL_RESIDENT_ENDPOINT_BYTES;
@@ -405,6 +411,11 @@ int main(void)
 	for (index=0u; index<TEST_STEPLOOP_RANK_COUNT; index++)
 		assert(TestSteploopMaxOpsPerPass(stderr_paths[index],index) >= 2u);
 	SparkModelResidentDeploymentDestroy(&deployment);
+	{
+		char sock_dir[64];
+		(void)snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-steploop-%ld",(long)getpid());
+		(void)rmdir(sock_dir);
+	}
 	unlink(deployment_path);
 	return(0);
 }

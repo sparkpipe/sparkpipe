@@ -457,6 +457,7 @@ int main(void)
 	uint32_t tokens[2],row_lanes[2];
 	uint64_t positions[2],sequences[2];
 	const SparkModelResidentDeploymentNode *node;
+	char sock_dir[64];
 	char deployment_path[108];
 	char socket_path[108];
 	char rank_path[108];
@@ -467,9 +468,10 @@ int main(void)
 	delay.tv_sec = 0;
 	delay.tv_nsec = 2000000;
 	memset(endpoints,0,sizeof(endpoints));
-	assert(snprintf(socket_path,sizeof(socket_path),
-		"/tmp/sparkpipe-model-resident-d1-%ld-rank0.sock",
-		(long)getpid()) > 0);
+	assert(snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-resd-rc-%ld",(long)getpid()) > 0);
+	(void)mkdir(sock_dir,0700);
+	assert(chmod(sock_dir,0700) == 0);
+	assert(snprintf(socket_path,sizeof(socket_path),"%s/rank0.sock",sock_dir) > 0);
 	assert(snprintf(deployment_path,sizeof(deployment_path),
 		"/tmp/sparkpipe-model-resident-d1-%ld.json",
 		(long)getpid()) > 0);
@@ -608,5 +610,6 @@ int main(void)
 		free((void *)endpoints[rank].unix_socket_path);
 	}
 	unlink(deployment_path);
+	(void)rmdir(sock_dir);
 	return(0);
 }

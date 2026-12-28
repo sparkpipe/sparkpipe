@@ -29,6 +29,10 @@ typedef struct BatchFile {
 	uint32_t sequential_submissions;
 	uint32_t request_count;
 	BatchFileRequest *requests;
+	uint32_t *token_arena;
+	size_t token_arena_cap;
+	size_t token_arena_used;
+	uint64_t *id_scratch;
 } BatchFile;
 
 typedef struct BatchOutput {
@@ -97,39 +101,64 @@ static int32_t cmp_u64(const void *left, const void *right)
 	return a > b ? 1 : 0;
 }
 
-static uint32_t *alloc_u32_array(uint32_t count)
-{
-	return (uint32_t *)calloc(count, sizeof(uint32_t));
-}
-
-static uint64_t *alloc_u64_array(uint32_t count)
-{
-	return (uint64_t *)calloc(count, sizeof(uint64_t));
-}
-
-static BatchFileRequest *alloc_requests(uint32_t count)
-{
-	return (BatchFileRequest *)calloc(count, sizeof(BatchFileRequest));
-}
-
-static void free_buffer(void *ptr)
-{
-	free(ptr);
-}
-
 static void file_destroy(BatchFile *file)
 {
-	uint32_t i;
 	if (file == 0)
 		return;
-	for (i = 0u; file->requests != 0 && i < file->request_count; i++)
-		free(file->requests[i].prompt_token_ids);
+	free(file->token_arena);
+	free(file->id_scratch);
 	free(file->requests);
 	memset(file, 0, sizeof(*file));
 }
 
+static size_t sum_batch_tokens(const SparkJsonDocument *doc, int32_t arr,
+	uint32_t max_ctx)
+{
+	size_t total = 0u;
+	int32_t elem = SparkJsonGetArrayElementFirst(doc, arr);
+	while (elem >= 0) {
+		if (SparkJsonTokenIsType(doc, elem, SPARK_JSON_TOKEN_OBJECT)) {
+			int32_t tok = json_member(doc, elem, "prompt_token_ids");
+			if (tok >= 0 && SparkJsonTokenIsType(doc, tok, SPARK_JSON_TOKEN_ARRAY)) {
+				uint32_t n = SparkJsonGetArrayElementCount(doc, tok);
+				if (n <= max_ctx)
+					total += (size_t)n;
+			}
+		}
+		elem = SparkJsonGetArrayElementNext(doc, arr, elem);
+	}
+	return total > 0u ? total : 1u;
+}
+
+static SparkStatus init_batch_requests(const SparkJsonDocument *doc, int32_t arr,
+	BatchFile *file)
+{
+	uint32_t count;
+	size_t tok_cap;
+	if (!SparkJsonTokenIsType(doc, arr, SPARK_JSON_TOKEN_ARRAY))
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	count = SparkJsonGetArrayElementCount(doc, arr);
+	if (count == 0u || count > file->engine.request_capacity) {
+		fprintf(stderr,
+			"sparkpipe_model_batch refused: the batch has %u requests and "
+			"request_capacity is %u; every request must fit the engine's "
+			"request_capacity\n", count, file->engine.request_capacity);
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	tok_cap = sum_batch_tokens(doc, arr, file->engine.max_context_tokens);
+	file->requests = (BatchFileRequest *)calloc(count, sizeof(BatchFileRequest));
+	file->token_arena = (uint32_t *)calloc(tok_cap, sizeof(uint32_t));
+	file->id_scratch = (uint64_t *)calloc((size_t)count * 2u, sizeof(uint64_t));
+	if (file->requests == 0 || file->token_arena == 0 || file->id_scratch == 0)
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	file->request_count = count;
+	file->token_arena_cap = tok_cap;
+	file->token_arena_used = 0u;
+	return SPARK_STATUS_OK;
+}
+
 static SparkStatus parse_tokens(const SparkJsonDocument *doc, int32_t arr,
-	uint32_t max_count, uint32_t **tokens_out, uint32_t *count_out)
+	BatchFile *file, uint32_t **tokens_out, uint32_t *count_out)
 {
 	uint32_t *tokens;
 	uint32_t count, i;
@@ -138,11 +167,10 @@ static SparkStatus parse_tokens(const SparkJsonDocument *doc, int32_t arr,
 	if (!SparkJsonTokenIsType(doc, arr, SPARK_JSON_TOKEN_ARRAY))
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	count = SparkJsonGetArrayElementCount(doc, arr);
-	if (count == 0u || count > max_count)
+	if (count == 0u || count > file->engine.max_context_tokens ||
+		(size_t)count > file->token_arena_cap - file->token_arena_used)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	tokens = alloc_u32_array(count);
-	if (tokens == 0)
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	tokens = file->token_arena + file->token_arena_used;
 	elem = SparkJsonGetArrayElementFirst(doc, arr);
 	for (i = 0u; status == SPARK_STATUS_OK && i < count; i++) {
 		if (elem < 0)
@@ -151,9 +179,8 @@ static SparkStatus parse_tokens(const SparkJsonDocument *doc, int32_t arr,
 			status = SparkJsonGetUInt32(doc, elem, &tokens[i]);
 		elem = SparkJsonGetArrayElementNext(doc, arr, elem);
 	}
-	if (status != SPARK_STATUS_OK)
-		free_buffer(tokens);
-	else {
+	if (status == SPARK_STATUS_OK) {
+		file->token_arena_used += (size_t)count;
 		*tokens_out = tokens;
 		*count_out = count;
 	}
@@ -173,7 +200,7 @@ static SparkStatus validate_request(const SparkModelBatchSubmitRequest *req,
 }
 
 static SparkStatus parse_request(const SparkJsonDocument *doc, int32_t obj,
-	uint32_t max_ctx, BatchFileRequest *freq)
+	BatchFile *file, BatchFileRequest *freq)
 {
 	SparkModelBatchSubmitRequest *req = &freq->request;
 	uint32_t member_n = (uint32_t)(sizeof(kBatchRequestMembers) /
@@ -202,67 +229,46 @@ static SparkStatus parse_request(const SparkJsonDocument *doc, int32_t obj,
 	tok = json_member(doc, obj, "prompt_token_ids");
 	if (tok < 0)
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	status = parse_tokens(doc, tok, max_ctx, &freq->prompt_token_ids,
+	status = parse_tokens(doc, tok, file, &freq->prompt_token_ids,
 		&req->prompt_token_count);
 	req->prompt_token_ids = freq->prompt_token_ids;
 	if (status == SPARK_STATUS_OK)
-		status = validate_request(req, max_ctx);
+		status = validate_request(req, file->engine.max_context_tokens);
 	SPARK_RETURN(status);
 }
 
 static SparkStatus check_unique_ids(const BatchFile *file)
 {
-	uint64_t *req_ids = alloc_u64_array(file->request_count);
-	uint64_t *seq_ids = alloc_u64_array(file->request_count);
+	uint64_t *req_ids = file->id_scratch;
+	uint64_t *seq_ids = file->id_scratch + file->request_count;
 	uint32_t i;
-	SparkStatus status = SPARK_STATUS_OK;
-	if (req_ids == 0 || seq_ids == 0) {
-		free_buffer(seq_ids);
-		free_buffer(req_ids);
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
 	for (i = 0u; i < file->request_count; i++) {
 		req_ids[i] = file->requests[i].request.request_id;
 		seq_ids[i] = file->requests[i].request.sequence_id;
 	}
 	qsort(req_ids, file->request_count, sizeof(*req_ids), cmp_u64);
 	qsort(seq_ids, file->request_count, sizeof(*seq_ids), cmp_u64);
-	for (i = 1u; status == SPARK_STATUS_OK && i < file->request_count; i++) {
+	for (i = 1u; i < file->request_count; i++) {
 		if (req_ids[i] == req_ids[i - 1u] || seq_ids[i] == seq_ids[i - 1u])
-			status = SPARK_STATUS_DUPLICATE;
+			SPARK_FAIL(SPARK_STATUS_DUPLICATE);
 	}
-	free_buffer(seq_ids);
-	free_buffer(req_ids);
-	SPARK_RETURN(status);
+	return SPARK_STATUS_OK;
 }
 
 static SparkStatus parse_requests(const SparkJsonDocument *doc, int32_t arr,
 	BatchFile *file)
 {
-	uint32_t count, i;
+	uint32_t i;
 	int32_t elem;
-	SparkStatus status = SPARK_STATUS_OK;
-	if (!SparkJsonTokenIsType(doc, arr, SPARK_JSON_TOKEN_ARRAY))
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	count = SparkJsonGetArrayElementCount(doc, arr);
-	if (count == 0u || count > file->engine.request_capacity) {
-		fprintf(stderr,
-			"sparkpipe_model_batch refused: the batch has %u requests and "
-			"request_capacity is %u; every request must fit the engine's "
-			"request_capacity\n", count, file->engine.request_capacity);
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	file->requests = alloc_requests(count);
-	if (file->requests == 0)
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	file->request_count = count;
+	SparkStatus status = init_batch_requests(doc, arr, file);
+	if (status != SPARK_STATUS_OK)
+		SPARK_RETURN(status);
 	elem = SparkJsonGetArrayElementFirst(doc, arr);
 	for (i = 0u; status == SPARK_STATUS_OK && i < file->request_count; i++) {
 		if (elem < 0)
 			status = SPARK_STATUS_SCHEMA_ERROR;
 		else
-			status = parse_request(doc, elem,
-				file->engine.max_context_tokens, &file->requests[i]);
+			status = parse_request(doc, elem, file, &file->requests[i]);
 		elem = SparkJsonGetArrayElementNext(doc, arr, elem);
 	}
 	if (status != SPARK_STATUS_OK)

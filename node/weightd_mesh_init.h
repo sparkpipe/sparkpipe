@@ -368,8 +368,10 @@ static void wm_reset_state_for_init(
     char ready_path[256];
     char temp_path[264];
     uint32_t peer;
-    if (weightd_mesh.hybrid_shm.base != 0 || weightd_mesh.hybrid_shm.path[0] != '\0')
-        wm_shm_slab_release(1u);
+    if (weightd_mesh.boot_ns != 0u || weightd_mesh.context != 0)
+        wm_cleanup_resources();
+    else if (weightd_mesh.hybrid_shm.base != 0 || weightd_mesh.hybrid_shm.path[0] != '\0')
+        wm_cleanup_resources();
     memset(&weightd_mesh, 0, sizeof(weightd_mesh));
     weightd_mesh.memfd = -1;
     weightd_mesh.staging_memfd = -1;

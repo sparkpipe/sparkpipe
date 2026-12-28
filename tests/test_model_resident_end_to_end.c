@@ -349,15 +349,19 @@ static void TestModelResidentRunCase(
 	uint64_t release_positions[2],release_request_ids[2];
 	uint64_t release_sequence_ids[2];
 	const SparkModelResidentDeploymentNode *node;
+	char sock_dir[64];
 	char deployment_path[108];
 	char socket_paths[TEST_MODEL_RESIDENT_RANK_COUNT][108];
 	pid_t child;
 	uint32_t rank;
 	int32_t child_status;
+	assert(snprintf(sock_dir,sizeof(sock_dir),"/tmp/sp-resd-e2e-%ld-%u",(long)getpid(),rank_index) > 0);
+	(void)mkdir(sock_dir,0700);
+	assert(chmod(sock_dir,0700) == 0);
 	memset(endpoints,0,sizeof(endpoints));
 	for (rank=0u; rank<TEST_MODEL_RESIDENT_RANK_COUNT; rank++)
 	{
-		assert(snprintf(socket_paths[rank],sizeof(socket_paths[rank]),"/tmp/sparkpipe-model-resident-%ld-%u-%u.sock",(long)getpid(),rank_index,rank) > 0);
+		assert(snprintf(socket_paths[rank],sizeof(socket_paths[rank]),"%s/r%u.sock",sock_dir,rank) > 0);
 		unlink(socket_paths[rank]);
 		endpoints[rank].abi_version = SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION;
 		endpoints[rank].descriptor_bytes = SPARK_MODEL_RESIDENT_ENDPOINT_BYTES;
@@ -490,6 +494,7 @@ static void TestModelResidentRunCase(
 	SparkModelResidentDeploymentDestroy(&deployment);
 	for (rank=0u; rank<TEST_MODEL_RESIDENT_RANK_COUNT; rank++)
 		unlink(socket_paths[rank]);
+	(void)rmdir(sock_dir);
 	unlink(deployment_path);
 }
 
