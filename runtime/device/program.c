@@ -9,7 +9,7 @@
 
 #define PROGRAM_GROWTH 64u
 #define PROGRAM_ARENA_SLAB 65536u
-#define PROGRAM_INLINE_SCRATCH 32768u
+#define PROGRAM_INLINE_SCRATCH 4096u
 #define PROGRAM_DIGEST_SEED 1469598103934665603ull
 #define PROGRAM_DIGEST_PRIME 1099511628211ull
 
@@ -241,6 +241,8 @@ static uint64_t ProgramMixNode(uint64_t d, const SparkDeviceNode *n)
 
 uint64_t SparkDeviceProgramDigest(const SparkDeviceProgram *p)
 {
+	if (!p || p->broken)
+		return 0u;
 	uint64_t d = PROGRAM_DIGEST_SEED;
 	for (uint32_t i = 0u; i < p->node_count; i++)
 		d = ProgramMixNode(d, &p->nodes[i]);
@@ -261,7 +263,6 @@ static void program_destroy_state(SparkDeviceProgram *p)
 		nx = c->next;
 		free(c);
 	}
-	free(p->scratch);
 	free(p->nodes);
 	free(p->records);
 	free(p->places);
