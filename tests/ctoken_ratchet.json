@@ -18,15 +18,6 @@
       "max_line_chars": 434,
       "packed_lines": 2
     },
-    "inference/kernels/dflash2_stage_common.h": {
-      "tokens": 7666,
-      "lines": 432,
-      "max_func_tokens": 1356,
-      "max_func_lines": 42,
-      "long_lines": 94,
-      "max_line_chars": 508,
-      "packed_lines": 18
-    },
     "inference/kernels/dspark_draft_stage_common.h": {
       "tokens": 14639,
       "lines": 833,
@@ -764,15 +755,6 @@
       "long_lines": 765,
       "max_line_chars": 569,
       "packed_lines": 718
-    },
-    "skl2/kernels/ernie55.skl2": {
-      "tokens": 11875,
-      "lines": 808,
-      "max_func_tokens": 875,
-      "max_func_lines": 56,
-      "long_lines": 39,
-      "max_line_chars": 265,
-      "packed_lines": 123
     },
     "skl2/kernels/gigachat4.skl2": {
       "tokens": 4052,

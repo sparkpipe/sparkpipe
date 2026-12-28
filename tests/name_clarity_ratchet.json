@@ -439,13 +439,6 @@
       "max_func_name_words": 7,
       "sibling_collisions": 0
     },
-    "skl2/kernels/ernie55.skl2": {
-      "long_func_names": 0,
-      "max_func_name_chars": 27,
-      "wordy_func_names": 21,
-      "max_func_name_words": 10,
-      "sibling_collisions": 0
-    },
     "skl2/kernels/gigachat4.skl2": {
       "long_func_names": 0,
       "max_func_name_chars": 27,

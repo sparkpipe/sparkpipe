@@ -18,15 +18,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/dflash2_stage_common.h": {
-      "max_nesting": 3,
-      "max_cognitive": 51,
-      "max_params": 9,
-      "max_bool_ops": 36,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 4,
-      "goto_count": 0
-    },
     "inference/kernels/dspark_draft_stage_common.h": {
       "max_nesting": 3,
       "max_cognitive": 38,
@@ -816,15 +807,6 @@
       "max_params": 34,
       "max_bool_ops": 6,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/kernels/ernie55.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 18,
-      "max_params": 26,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },
