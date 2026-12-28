@@ -108,15 +108,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/head.h": {
-      "max_nesting": 0,
-      "max_cognitive": 0,
-      "max_params": 11,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/index_score.h": {
       "max_nesting": 2,
       "max_cognitive": 15,
@@ -126,37 +117,10 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/index_select.h": {
-      "max_nesting": 0,
-      "max_cognitive": 2,
-      "max_params": 15,
-      "max_bool_ops": 14,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/index_shard.h": {
-      "max_nesting": 0,
-      "max_cognitive": 2,
-      "max_params": 11,
-      "max_bool_ops": 10,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/kernel_math.h": {
       "max_nesting": 0,
       "max_cognitive": 2,
       "max_params": 8,
-      "max_bool_ops": 0,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/kv.h": {
-      "max_nesting": 1,
-      "max_cognitive": 2,
-      "max_params": 10,
       "max_bool_ops": 0,
       "max_ternary_depth": 1,
       "assign_in_cond": 0,
@@ -180,15 +144,6 @@
       "assign_in_cond": 0,
       "goto_count": 0
     },
-    "inference/kernels/moe_experts.h": {
-      "max_nesting": 2,
-      "max_cognitive": 23,
-      "max_params": 11,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
     "inference/kernels/moe_local.h": {
       "max_nesting": 0,
       "max_cognitive": 3,
@@ -204,15 +159,6 @@
       "max_params": 16,
       "max_bool_ops": 9,
       "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/project_chain.h": {
-      "max_nesting": 1,
-      "max_cognitive": 5,
-      "max_params": 13,
-      "max_bool_ops": 7,
-      "max_ternary_depth": 0,
       "assign_in_cond": 0,
       "goto_count": 0
     },
@@ -250,24 +196,6 @@
       "max_bool_ops": 9,
       "max_ternary_depth": 1,
       "assign_in_cond": 1,
-      "goto_count": 0
-    },
-    "inference/kernels/topk_exact.h": {
-      "max_nesting": 1,
-      "max_cognitive": 8,
-      "max_params": 16,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "inference/kernels/topk_group.h": {
-      "max_nesting": 0,
-      "max_cognitive": 2,
-      "max_params": 12,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 0,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "inference/kernels/weight_prefetch.h": {
@@ -1500,42 +1428,6 @@
       "max_params": 26,
       "max_bool_ops": 3,
       "max_ternary_depth": 2,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/train/train_attn_bwd.skl2": {
-      "max_nesting": 4,
-      "max_cognitive": 25,
-      "max_params": 19,
-      "max_bool_ops": 2,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/train/train_elem_bwd.skl2": {
-      "max_nesting": 3,
-      "max_cognitive": 11,
-      "max_params": 12,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/train/train_moe_bwd.skl2": {
-      "max_nesting": 3,
-      "max_cognitive": 9,
-      "max_params": 9,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
-      "goto_count": 0
-    },
-    "skl2/train/train_stdlib.skl2": {
-      "max_nesting": 1,
-      "max_cognitive": 2,
-      "max_params": 8,
-      "max_bool_ops": 1,
-      "max_ternary_depth": 1,
       "assign_in_cond": 0,
       "goto_count": 0
     },

@@ -16,36 +16,79 @@ static inline uint32_t LmIndexSelectBitmapWords(uint32_t positions)
 	return (positions + 31u) / 32u;
 }
 
-static inline SparkGpuError LmIndexSelectLocalLaunchC(SparkKvShard shard, const float *scores, uint32_t score_stride, const uint32_t *sequence_of_row,
-	const uint32_t *context_length, const uint32_t *row_position, uint32_t keep, uint32_t dense_limit, uint32_t rows, void *candidates, LmFrameError *error,
-	SparkGpuStream stream)
+typedef struct LmIdxSelReq
 {
-	if ( scores == 0 || sequence_of_row == 0 || context_length == 0 || candidates == 0 || error == 0 || rows == 0u || keep == 0u ||
-		score_stride == 0u || shard.degree == 0u || shard.grain == 0u )
+	SparkKvShard shard;
+	const float *scores;
+	const void *gathered;
+	const uint32_t *sequence_of_row, *context_length, *row_position;
+	void *candidates;
+	uint32_t *bitmaps, *selected;
+	LmFrameError *error;
+	uint64_t rank_stride_candidates;
+	uint32_t score_stride, keep, k, dense_limit, rows, row_words;
+} LmIdxSelReq;
+
+static inline uint32_t LmIdxSelBaseBad(const LmIdxSelReq *r)
+{
+	if (r->sequence_of_row == 0 || r->context_length == 0 || r->error == 0) {
+		return 1u;
+	}
+	if (r->rows == 0u || r->keep == 0u) {
+		return 1u;
+	}
+	return (r->shard.degree == 0u || r->shard.grain == 0u) ? 1u : 0u;
+}
+
+static inline SparkGpuError LmIdxSelLocal(const LmIdxSelReq *r, SparkGpuStream stream)
+{
+	if (LmIdxSelBaseBad(r) != 0u || r->scores == 0 || r->candidates == 0 || r->score_stride == 0u) {
 		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	}
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	return RouteSkl2_idx_select_local_256(rows, 1u, 1u, 0u, 1u, stream,
-		scores, sequence_of_row, context_length, row_position, candidates, error,
-		shard.degree, shard.rank, shard.grain, score_stride, keep, dense_limit);
+	return RouteSkl2_idx_select_local_256(
+		r->rows, 1u, 1u, 0u, 1u, stream,
+		r->scores, r->sequence_of_row, r->context_length, r->row_position, r->candidates, r->error,
+		r->shard.degree, r->shard.rank, r->shard.grain, r->score_stride, r->keep, r->dense_limit);
 #else
-	(void)row_position; (void)dense_limit; (void)stream;
+	(void)stream;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
 
-static inline SparkGpuError LmIndexSelectMergeLaunchC(const void *gathered, uint64_t rank_stride_candidates, SparkKvShard shard, uint32_t keep,
-	const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position, uint32_t k, uint32_t dense_limit, uint32_t rows,
-	uint32_t row_words, uint32_t *bitmaps, uint32_t *selected, LmFrameError *error, SparkGpuStream stream)
+static inline uint32_t LmIdxSelMergeBad(const LmIdxSelReq *r)
 {
-	if ( gathered == 0 || sequence_of_row == 0 || context_length == 0 || bitmaps == 0 || selected == 0 || error == 0 || rows == 0u || keep == 0u || k == 0u || k > 4096u || shard.degree == 0u ||
-		shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.grain == 0u || row_words == 0u || rank_stride_candidates < (uint64_t)rows * keep )
+	if (r->gathered == 0 || r->bitmaps == 0 || r->selected == 0) {
+		return 1u;
+	}
+	if (r->k == 0u || r->k > 4096u || r->row_words == 0u) {
+		return 1u;
+	}
+	return (r->shard.degree > SPARK_KV_SHARD_MAX_DEGREE ||
+		r->rank_stride_candidates < (uint64_t)r->rows * r->keep) ? 1u : 0u;
+}
+
+static inline SparkGpuError LmIdxSelMerge(const LmIdxSelReq *r, SparkGpuStream stream)
+{
+	if (LmIdxSelBaseBad(r) != 0u || LmIdxSelMergeBad(r) != 0u) {
 		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	}
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	return RouteSkl2_idx_select_merge_256(rows, 1u, 1u, 0u, 1u, stream,
-		gathered, selected, sequence_of_row, context_length, row_position, error,
-		rank_stride_candidates, shard.degree, shard.grain, keep, k, dense_limit, row_words);
+	return RouteSkl2_idx_select_merge_256(
+		r->rows, 1u, 1u, 0u, 1u, stream,
+		r->gathered, r->selected, r->sequence_of_row, r->context_length, r->row_position, r->error,
+		r->rank_stride_candidates, r->shard.degree, r->shard.grain, r->keep, r->k, r->dense_limit, r->row_words);
 #else
-	(void)row_position; (void)dense_limit; (void)stream;
+	(void)stream;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
+
+#define LmIndexSelectLocalLaunchC(sh, scs, sstr, seq, ctx, rpos, kp, dl, rws, cnd, err, sm) \
+	LmIdxSelLocal(&(const LmIdxSelReq){ \
+		(sh), (scs), 0, (seq), (ctx), (rpos), (cnd), 0, 0, (err), 0u, (sstr), (kp), 0u, (dl), (rws), 0u }, (sm))
+
+#define LmIndexSelectMergeLaunchC(gth, rsc, sh, kp, seq, ctx, rpos, k, dl, rws, rw, bm, sel, err, sm) \
+	LmIdxSelMerge(&(const LmIdxSelReq){ \
+		(sh), 0, (gth), (seq), (ctx), (rpos), 0, (bm), (sel), (err), \
+		(rsc), 0u, (kp), (k), (dl), (rws), (rw) }, (sm))

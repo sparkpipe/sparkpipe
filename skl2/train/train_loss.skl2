@@ -41,15 +41,19 @@ macro loss_online_lse_256(row_z, vocab, s_red, out_lse) {
     shared f32 s_red[8];
     shared f32 s_meta[2];
     acqbulk();
-    reg u32 row = 0;
+    reg u64 in_ptrs[2];
+    in_ptrs[0] = ptr_add(logits_f32, 0, 4);
+    in_ptrs[1] = ptr_add(dlogits_f32, 0, 4);
+    reg u64 r_ptrs[2];
     reg u32 ok = 0;
-    reg u64 row_z = 0;
-    reg u64 row_dz = 0;
-    train_row2_init(logits_f32, dlogits_f32, rows, vocab, row, row_z, row_dz, ok);
+    train_row2_init(in_ptrs, rows, vocab, r_ptrs, ok);
     if (ok == 0) {
         preexit();
         return;
     }
+    reg u32 row = ctaid_x();
+    reg u64 row_z = r_ptrs[0];
+    reg u64 row_dz = r_ptrs[1];
     reg u32 tgt = ldg32_persist(ptr_add(targets, row, 4));
     if (tgt >= vocab) {
         loss_zero_invalid_row(row_dz, loss_out, row, vocab);
