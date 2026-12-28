@@ -306,15 +306,6 @@
       "max_line_chars": 147,
       "packed_lines": 0
     },
-    "model-families/dsv41_flash/source/dsv41_flash_fused.h": {
-      "tokens": 582,
-      "lines": 103,
-      "max_func_tokens": 88,
-      "max_func_lines": 10,
-      "long_lines": 7,
-      "max_line_chars": 152,
-      "packed_lines": 0
-    },
     "model-families/dsv41_flash/source/dsv41_flash_kernels.h": {
       "tokens": 2573,
       "lines": 222,
@@ -341,15 +332,6 @@
       "long_lines": 124,
       "max_line_chars": 437,
       "packed_lines": 35
-    },
-    "model-families/ergo/device/ergo_device_stage.c": {
-      "tokens": 2709,
-      "lines": 194,
-      "max_func_tokens": 596,
-      "max_func_lines": 33,
-      "long_lines": 0,
-      "max_line_chars": 115,
-      "packed_lines": 0
     },
     "model-families/ergo/source/ergo_stage.h": {
       "tokens": 8101,
@@ -421,15 +403,6 @@
       "max_func_lines": 24,
       "long_lines": 0,
       "max_line_chars": 116,
-      "packed_lines": 0
-    },
-    "model-families/glm52/source/glm52_row_shard.h": {
-      "tokens": 314,
-      "lines": 42,
-      "max_func_tokens": 122,
-      "max_func_lines": 12,
-      "long_lines": 2,
-      "max_line_chars": 135,
       "packed_lines": 0
     },
     "model-families/glm52/source/glm52_stage.h": {
@@ -594,15 +567,6 @@
       "max_line_chars": 279,
       "packed_lines": 18
     },
-    "model-families/k3/source/unity.c": {
-      "tokens": 143,
-      "lines": 20,
-      "max_func_tokens": 20,
-      "max_func_lines": 4,
-      "long_lines": 2,
-      "max_line_chars": 175,
-      "packed_lines": 0
-    },
     "model-families/keye_vl/source/keye_vl_stage.h": {
       "tokens": 6756,
       "lines": 496,
@@ -656,15 +620,6 @@
       "long_lines": 36,
       "max_line_chars": 271,
       "packed_lines": 4
-    },
-    "model-families/mistral4/device/mistral4_device_stage.c": {
-      "tokens": 3743,
-      "lines": 265,
-      "max_func_tokens": 667,
-      "max_func_lines": 44,
-      "long_lines": 0,
-      "max_line_chars": 115,
-      "packed_lines": 0
     },
     "model-families/mistral4/source/mistral4_stage.h": {
       "tokens": 7899,

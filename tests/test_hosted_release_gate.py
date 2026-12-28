@@ -395,6 +395,50 @@ class GateTest(unittest.TestCase):
                                   cwd=project, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(findings.stdout)["debt"], [{"reason": "", "files": {"build/tool": ["tool-string nvidia-smi"]}}])
 
+    def test_md15_elf_section_names_caps_untrusted_sizes_and_root_files_rejects_symlinks(self):
+        good_elf = self.base / "good.o"
+        strtab = b"\0.shstrtab\0.text\0.nv_fatbin\0"
+        ehdr_sz, shdr_sz = 64, 64
+        str_off = ehdr_sz
+        shoff = str_off + len(strtab)
+        ident = b"\x7fELF" + bytes((2, 1, 1, 0)) + bytes(8)
+        ehdr = struct.pack("<HHIQQQIHHHHHH", 1, 62, 1, 0, 0, shoff, 0, ehdr_sz, 0, 0, shdr_sz, 3, 1)
+        sh0 = struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        sh1 = struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, str_off, len(strtab), 0, 0, 1, 0)
+        sh2 = struct.pack("<IIQQQQIIQQ", 17, 1, 0, 0, str_off, 0, 0, 0, 1, 0)
+        good_elf.write_bytes(ident + ehdr + strtab + sh0 + sh1 + sh2)
+        self.assertEqual(MODULE.elf_section_names(str(good_elf)), ["", ".shstrtab", ".nv_fatbin"])
+
+        oom_elf = self.base / "oom_strtab.o"
+        bad_sh1 = struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, str_off, 1 << 40, 0, 0, 1, 0)
+        oom_elf.write_bytes(ident + ehdr + strtab + sh0 + bad_sh1 + sh2)
+        self.assertIsNone(MODULE.elf_section_names(str(oom_elf)))
+
+        huge_tbl = self.base / "huge_table.o"
+        bad_ehdr = struct.pack("<HHIQQQIHHHHHH", 1, 62, 1, 0, 0, shoff, 0, ehdr_sz, 0, 0, 2048, 65535, 1)
+        huge_tbl.write_bytes(ident + bad_ehdr + strtab + sh0 + sh1 + sh2)
+        self.assertIsNone(MODULE.elf_section_names(str(huge_tbl)))
+
+        outside = write(self.base / "outside_secret.sh", "#!/bin/sh\necho outside\n")
+        linked_root = self.base / "linked_root"
+        write(linked_root / "bin" / "ok.sh", "#!/bin/sh\necho ok\n")
+        os.symlink(outside, linked_root / "bin" / "escape.sh")
+        for fn in (
+            lambda: MODULE.root_files(str(linked_root)),
+            lambda: MODULE.check(str(linked_root), {"schema_version": 1, "debt": []}, False, False),
+            lambda: MODULE.check(str(linked_root), {"schema_version": 1, "debt": []}, False, True),
+        ):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                fn()
+            self.assertEqual(raised.exception.code, 2)
+        (linked_root / "bin" / "escape.sh").unlink()
+        outside_dir = self.base / "outside_dir"
+        write(outside_dir / "hidden.sh", "#!/bin/sh\necho hidden\n")
+        os.symlink(outside_dir, linked_root / "ext_dir")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            MODULE.root_files(str(linked_root))
+        self.assertEqual(raised.exception.code, 2)
+
 
 class ShrinkTest(unittest.TestCase):
     def setUp(self):

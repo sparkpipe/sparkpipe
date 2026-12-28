@@ -29,42 +29,61 @@ typedef struct SparkGlm52ChatTemplateWriter
 	uint32_t text_bytes;
 } SparkGlm52ChatTemplateWriter;
 
-SparkStatus SparkGlm52ChatTemplateInitializeWriter(
+typedef struct SparkGlmChatSimpleReq
+{
+	const char *prompt;
+	uint32_t prompt_bytes;
+	const char *system_prompt;
+	uint32_t system_prompt_bytes;
+	const char *reasoning_effort;
+	uint32_t flags;
+} SparkGlmChatSimpleReq;
+
+SparkStatus SparkGlmChatInitWriter(
 	SparkGlm52ChatTemplateWriter *writer,
 	char *text,
 	uint32_t text_capacity,
 	uint32_t text_bytes);
 
-SparkStatus SparkGlm52ChatTemplateAppend(
+SparkStatus SparkGlmChatAppend(
 	SparkGlm52ChatTemplateWriter *writer,
 	const char *text,
 	uint32_t text_bytes);
 
-SparkStatus SparkGlm52ChatTemplateBegin(
+SparkStatus SparkGlmChatBegin(
 	SparkGlm52ChatTemplateWriter *writer,
 	const char *reasoning_effort,
 	uint32_t flags);
 
-SparkStatus SparkGlm52ChatTemplateBeginMessage(
+SparkStatus SparkGlmChatBeginMsg(
 	SparkGlm52ChatTemplateWriter *writer,
 	SparkGlm52ChatTemplateRole role);
 
-SparkStatus SparkGlm52ChatTemplateEndMessage(
+SparkStatus SparkGlmChatEndMsg(
 	SparkGlm52ChatTemplateWriter *writer,
 	SparkGlm52ChatTemplateRole role);
 
-SparkStatus SparkGlm52ChatTemplateFinish(
+SparkStatus SparkGlmChatFinish(
 	SparkGlm52ChatTemplateWriter *writer,
 	uint32_t flags);
 
-SparkStatus SparkGlm52ChatTemplateRenderSimple(
+SparkStatus SparkGlmChatRenderSimple(
 	SparkGlm52ChatTemplateWriter *writer,
-	const char *prompt,
-	uint32_t prompt_bytes,
-	const char *system_prompt,
-	uint32_t system_prompt_bytes,
-	const char *reasoning_effort,
-	uint32_t flags);
+	SparkGlmChatSimpleReq req);
+
+#define SparkGlm52ChatTemplateInitializeWriter SparkGlmChatInitWriter
+#define SparkGlm52ChatTemplateAppend SparkGlmChatAppend
+#define SparkGlm52ChatTemplateBegin SparkGlmChatBegin
+#define SparkGlm52ChatTemplateBeginMessage SparkGlmChatBeginMsg
+#define SparkGlm52ChatTemplateEndMessage SparkGlmChatEndMsg
+#define SparkGlm52ChatTemplateFinish SparkGlmChatFinish
+#ifdef __cplusplus
+#define SparkGlm52ChatTemplateRenderSimple(wr, pr, pb, sp, sb, re, fl) \
+	SparkGlmChatRenderSimple((wr), SparkGlmChatSimpleReq{(pr), (pb), (sp), (sb), (re), (fl)})
+#else
+#define SparkGlm52ChatTemplateRenderSimple(wr, pr, pb, sp, sb, re, fl) \
+	SparkGlmChatRenderSimple((wr), (SparkGlmChatSimpleReq){(pr), (pb), (sp), (sb), (re), (fl)})
+#endif
 
 #ifdef __cplusplus
 }

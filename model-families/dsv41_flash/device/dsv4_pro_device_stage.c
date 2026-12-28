@@ -337,11 +337,16 @@ static SparkHcParams D4pHcParams(const SparkDeviceFrame *f, uint32_t mixes)
 		.mixes = mixes, .norm_epsilon = D4P_EPS, .hc_epsilon = D4P_EPS, .post_magnitude = 2.0f, .iterations = 20u };
 }
 
-static SparkStatus D4pNorm(D4pState *s, const SparkDeviceFrame *f, SparkTensor in,
-	SparkTensor w, SparkTensor out, uint32_t width)
+typedef struct D4pNormIO {
+	SparkTensor in;
+	SparkTensor w;
+	SparkTensor out;
+} D4pNormIO;
+
+static SparkStatus D4pNorm(D4pState *s, const SparkDeviceFrame *f, D4pNormIO io, uint32_t width)
 {
 	const SparkNormParams p = SparkDeviceStageNormParams(f->t.rows, width, D4P_EPS);
-	return SparkOpsRmsNormResidual(s->base.stage.ops, f->queue, in, 0, w, out, &p);
+	return SparkOpsRmsNormResidual(s->base.stage.ops, f->queue, io.in, 0, io.w, io.out, &p);
 }
 
 static SparkStatus D4pHeadNorm(D4pState *s, const SparkDeviceFrame *f, SparkTensor q)
@@ -360,10 +365,16 @@ static SparkStatus D4pTail(D4pState *s, const SparkDeviceFrame *f, const SparkHe
 		SparkTensorSlice(rows, off, rows.bytes - off), &p);
 }
 
-static SparkStatus D4pStoreKv(D4pState *s, const SparkDeviceFrame *f, uint32_t kv_layer,
-	SparkTensor rows, SparkTensor pos, uint32_t skip)
+typedef struct D4pKvWrite {
+	uint32_t kv_layer;
+	SparkTensor rows;
+	SparkTensor pos;
+	uint32_t skip;
+} D4pKvWrite;
+
+static SparkStatus D4pStoreKv(D4pState *s, const SparkDeviceFrame *f, D4pKvWrite kv)
 {
-	const SdsSingleKvReq req = { &s->base.stage, f, kv_layer, D4P_HEAD_DIM, rows, pos, skip };
+	const SdsSingleKvReq req = { &s->base.stage, f, kv.kv_layer, D4P_HEAD_DIM, kv.rows, kv.pos, kv.skip };
 	return SdsStoreSingleKv(&req);
 }
 
@@ -382,6 +393,15 @@ static uint32_t D4pLongest(const SparkDeviceFrame *f, uint32_t ratio)
 			best = cnt;
 	}
 	return best;
+}
+
+static SparkStatus D4pSaveComp(D4pState *s, const SparkDeviceFrame *f, uint32_t i, uint32_t r4, SparkStatus status)
+{
+	const D4pLayer *l = &s->layers[i];
+	SPARK_TRY(status, D4pNorm(s, f, (D4pNormIO){ s->pooled, l->c_norm, s->latent }, D4P_HEAD_DIM));
+	SPARK_TRY(status, D4pTail(s, f, &s->key_rope, s->latent, s->rope[r4]));
+	SPARK_TRY(status, D4pStoreKv(s, f, (D4pKvWrite){ D4P_LAYERS + i, s->latent, s->store[r4], 1u }));
+	return status;
 }
 
 static SparkStatus D4pCompress(D4pState *s, const SparkDeviceFrame *f, uint32_t i)
@@ -407,10 +427,7 @@ static SparkStatus D4pCompress(D4pState *s, const SparkDeviceFrame *f, uint32_t 
 		f->t.rows, D4P_HIDDEN, coff * D4P_HEAD_DIM));
 	SPARK_TRY(status, SparkOpsKvCompressWindow(st->ops, f->queue, ckv, csc, l->c_ape,
 		SparkDeviceStageRecurrent(st, r4, pidx), &f->t.sequences, f->t.positions, 0, s->pooled, &cp));
-	SPARK_TRY(status, D4pNorm(s, f, s->pooled, l->c_norm, s->latent, D4P_HEAD_DIM));
-	SPARK_TRY(status, D4pTail(s, f, &s->key_rope, s->latent, s->rope[r4]));
-	SPARK_TRY(status, D4pStoreKv(s, f, D4P_LAYERS + i, s->latent, s->store[r4], 1u));
-	return status;
+	return D4pSaveComp(s, f, i, r4, status);
 }
 
 static SparkStatus D4pIdxCompress(D4pState *s, const SparkDeviceFrame *f, uint32_t i)
@@ -442,7 +459,7 @@ static SparkStatus D4pIdxStore(D4pState *s, const SparkDeviceFrame *f, uint32_t 
 	const SparkQdqParams qk = { .rows = rows, .width = D4P_IDX_DIM, .input_stride = D4P_IDX_DIM,
 		.output_stride = D4P_IDX_DIM, .format = SPARK_QDQ_FP4_POW2 };
 	SparkStatus status = D4pIdxCompress(s, f, i);
-	SPARK_TRY(status, D4pNorm(s, f, s->idx_k, l->ic_norm, s->idx_k, D4P_IDX_DIM));
+	SPARK_TRY(status, D4pNorm(s, f, (D4pNormIO){ s->idx_k, l->ic_norm, s->idx_k }, D4P_IDX_DIM));
 	SPARK_TRY(status, D4pTail(s, f, &s->idx_k_rope, s->idx_k, s->rope[1]));
 	SPARK_TRY(status, SparkOpsHadamard128(st->ops, f->queue, s->idx_k, rows));
 	SPARK_TRY(status, SparkOpsBlockQdq(st->ops, f->queue, s->idx_k, s->idx_k, &qk));
@@ -538,16 +555,16 @@ static SparkStatus D4pAttn(D4pState *s, const SparkDeviceFrame *f, uint32_t i)
 	const uint32_t rows = f->t.rows;
 	SparkStatus status = SparkDeviceLinearWeight(st, f->queue, s->normed, D4P_HIDDEN, &l->q_a,
 		s->q_latent, D4P_Q_LORA, rows, D4P_HIDDEN, D4P_Q_LORA);
-	SPARK_TRY(status, D4pNorm(s, f, s->q_latent, l->q_norm, s->q_normed, D4P_Q_LORA));
+	SPARK_TRY(status, D4pNorm(s, f, (D4pNormIO){ s->q_latent, l->q_norm, s->q_normed }, D4P_Q_LORA));
 	SPARK_TRY(status, SparkDeviceLinearWeight(st, f->queue, s->q_normed, D4P_Q_LORA, &l->q_b,
 		s->query, s->query_width, rows, D4P_Q_LORA, s->query_width));
 	SPARK_TRY(status, D4pHeadNorm(s, f, s->query));
 	SPARK_TRY(status, D4pTail(s, f, &s->query_rope, s->query, f->t.positions));
 	SPARK_TRY(status, SparkDeviceLinearWeight(st, f->queue, s->normed, D4P_HIDDEN, &l->kv,
 		s->kv, D4P_HEAD_DIM, rows, D4P_HIDDEN, D4P_HEAD_DIM));
-	SPARK_TRY(status, D4pNorm(s, f, s->kv, l->kv_norm, s->kv, D4P_HEAD_DIM));
+	SPARK_TRY(status, D4pNorm(s, f, (D4pNormIO){ s->kv, l->kv_norm, s->kv }, D4P_HEAD_DIM));
 	SPARK_TRY(status, D4pTail(s, f, &s->key_rope, s->kv, f->t.positions));
-	SPARK_TRY(status, D4pStoreKv(s, f, i, s->kv, f->t.positions, 0u));
+	SPARK_TRY(status, D4pStoreKv(s, f, (D4pKvWrite){ i, s->kv, f->t.positions, 0u }));
 	SPARK_TRY(status, D4pCompress(s, f, i));
 	if ( status == SPARK_STATUS_OK && D4pEven(i) != 0u )
 	{
@@ -617,12 +634,12 @@ static SparkStatus D4pLayerStep(D4pState *s, const SparkDeviceFrame *f, const Sp
 	const D4pLayer *l = &s->layers[i];
 	SparkStatus status = SparkOpsHcSite(st->ops, f->queue, s->streams, l->hyper[0].fn, l->hyper[0].base,
 		l->hyper[0].scale, s->post, s->comb, s->mixed, hcp);
-	SPARK_TRY(status, D4pNorm(s, f, s->mixed, l->norm[0], s->normed, D4P_HIDDEN));
+	SPARK_TRY(status, D4pNorm(s, f, (D4pNormIO){ s->mixed, l->norm[0], s->normed }, D4P_HIDDEN));
 	SPARK_TRY(status, D4pAttn(s, f, i));
 	SPARK_TRY(status, SparkOpsHcPostCombF32(st->ops, f->queue, s->streams, s->post, s->comb, s->partial, hcp));
 	SPARK_TRY(status, SparkOpsHcSite(st->ops, f->queue, s->streams, l->hyper[1].fn, l->hyper[1].base,
 		l->hyper[1].scale, s->post, s->comb, s->mixed, hcp));
-	SPARK_TRY(status, D4pNorm(s, f, s->mixed, l->norm[1], s->normed, D4P_HIDDEN));
+	SPARK_TRY(status, D4pNorm(s, f, (D4pNormIO){ s->mixed, l->norm[1], s->normed }, D4P_HIDDEN));
 	SPARK_TRY(status, D4pMoe(s, f, i));
 	SPARK_TRY(status, SparkOpsHcPostCombF32(st->ops, f->queue, s->streams, s->post, s->comb, s->partial, hcp));
 	SparkDeviceStageLayerDone(st, i);
@@ -658,7 +675,7 @@ static SparkStatus D4pStep(void *model, const SparkStageRunnerStep *step, SparkD
 		status = D4pLayerStep(s, &f, &hcp, i);
 	SPARK_TRY(status, SparkOpsHcMix(st->ops, f.queue, s->streams, s->hc_head.fn, s->hc_head.base,
 		s->hc_head.scale, s->post, s->mixed, &hch));
-	SPARK_TRY(status, D4pNorm(s, &f, s->mixed, s->final_norm, f.t.hidden, D4P_HIDDEN));
+	SPARK_TRY(status, D4pNorm(s, &f, (D4pNormIO){ s->mixed, s->final_norm, f.t.hidden }, D4P_HIDDEN));
 	return status;
 }
 

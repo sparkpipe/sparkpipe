@@ -104,15 +104,21 @@ static SparkStatus LongcatAfterReserve(void *raw, const SparkStageRunnerModelOpe
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus LongcatBindExpert(LongcatState *state, const SparkStageRunnerDeviceWeights *w, uint32_t i,
+typedef struct LongcatBindCtx {
+	LongcatState *state;
+	const SparkStageRunnerDeviceWeights *w;
+	uint32_t layer;
+} LongcatBindCtx;
+
+static SparkStatus LongcatBindExpert(const LongcatBindCtx *ctx,
 	const char *name, uint64_t rows, uint64_t cols, SparkDeviceExpertMatrix *m)
 {
-	SparkDeviceStage *s = &state->base.stage;
-	const uint32_t le = state->local_experts;
-	if ( SparkDeviceStageBindExpertFp8(s, w, i, name, le, kTopK, rows, cols, SPARK_FP8_SCALE_K,
-		m) == SPARK_STATUS_OK )
+	SparkDeviceStage *s = &ctx->state->base.stage;
+	const uint32_t le = ctx->state->local_experts;
+	if ( SparkDeviceStageBindExpertFp8(s, ctx->w, ctx->layer, name, le, kTopK, rows, cols,
+		SPARK_FP8_SCALE_K, m) == SPARK_STATUS_OK )
 		return SPARK_STATUS_OK;
-	const SdsExpertReq req = { s, w, i, name, rows, cols, le, kTopK, SPARK_FP8_SCALE_K, 0u };
+	const SdsExpertReq req = { s, ctx->w, ctx->layer, name, rows, cols, le, kTopK, SPARK_FP8_SCALE_K, 0u };
 	return SdsBindRoutedExpert(&req, m);
 }
 
@@ -146,9 +152,10 @@ static SparkStatus LongcatBindWeights(void *raw, const SparkStageRunnerDeviceWei
 		st = LongcatBindSub(state, w, i, 0u, &l->sub[0]);
 		SPARK_TRY(st, LongcatBindSub(state, w, i, 1u, &l->sub[1]));
 		SPARK_TRY(st, SdsBindLayerTensors(s, w, i, rt, 2u));
-		SPARK_TRY(st, LongcatBindExpert(state, w, i, "moe_w1", kMoeInter, kHidden, &l->gate));
-		SPARK_TRY(st, LongcatBindExpert(state, w, i, "moe_w3", kMoeInter, kHidden, &l->up));
-		SPARK_TRY(st, LongcatBindExpert(state, w, i, "moe_w2", kHidden, kMoeInter, &l->down));
+		const LongcatBindCtx bctx = { state, w, i };
+		SPARK_TRY(st, LongcatBindExpert(&bctx, "moe_w1", kMoeInter, kHidden, &l->gate));
+		SPARK_TRY(st, LongcatBindExpert(&bctx, "moe_w3", kMoeInter, kHidden, &l->up));
+		SPARK_TRY(st, LongcatBindExpert(&bctx, "moe_w2", kHidden, kMoeInter, &l->down));
 	}
 	return st;
 }
