@@ -103,7 +103,8 @@ static void TestHarvest(void)
 	SparkExpertMissHarvest harvest;
 	Pager pager;
 	uint32_t miss[SPARK_STEP_MISS_ENTRIES + RING],keys[RING];
-	uint32_t in_order[5] = {1u * STRIDE + 9u,1u * STRIDE + 3u,1u * STRIDE + 9u,3u * STRIDE + 1u,3u * STRIDE + EXPERTS};
+	uint32_t in_order[5] = {1u * STRIDE + 9u,1u * STRIDE + 3u,1u * STRIDE + 9u,3u * STRIDE + 1u,3u * STRIDE + EXPERTS - 1u};
+	uint32_t garbage_later[2] = {1u * STRIDE + 3u,3u * STRIDE + EXPERTS};
 	uint32_t overflow_complete[10] = {2u * STRIDE + 1u,2u * STRIDE + 2u,4u * STRIDE + 3u,4u * STRIDE + 4u,4u * STRIDE + 5u,4u * STRIDE + 6u,4u * STRIDE + 7u,4u * STRIDE + 8u,4u * STRIDE + 9u,4u * STRIDE + 10u};
 	uint32_t overflow_partial[10] = {2u * STRIDE + 1u,2u * STRIDE + 2u,2u * STRIDE + 3u,2u * STRIDE + 4u,2u * STRIDE + 5u,2u * STRIDE + 6u,2u * STRIDE + 7u,2u * STRIDE + 8u,2u * STRIDE + 9u,2u * STRIDE + 10u};
 	uint32_t garbage_first[2] = {1u * STRIDE + EXPERTS,1u * STRIDE + 2u};
@@ -122,6 +123,8 @@ static void TestHarvest(void)
 	Ring(miss,overflow_partial,10u);
 	CHECK(SparkExpertWorkingSetHarvest(&set,miss,RING,keys,RING,&harvest) == SPARK_STATUS_CAPACITY_EXCEEDED && set.harvest_overflow == 2u);
 	Ring(miss,garbage_first,2u);
+	CHECK(SparkExpertWorkingSetHarvest(&set,miss,RING,keys,RING,&harvest) == SPARK_STATUS_VALIDATION_FAILED);
+	Ring(miss,garbage_later,2u);
 	CHECK(SparkExpertWorkingSetHarvest(&set,miss,RING,keys,RING,&harvest) == SPARK_STATUS_VALIDATION_FAILED);
 	Ring(miss,bad_layer,1u);
 	CHECK(SparkExpertWorkingSetHarvest(&set,miss,RING,keys,RING,&harvest) == SPARK_STATUS_VALIDATION_FAILED);
