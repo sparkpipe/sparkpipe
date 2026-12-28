@@ -1998,15 +1998,6 @@
       "max_line_chars": 94,
       "packed_lines": 1
     },
-    "text/unicode_nfc_tables.h": {
-      "tokens": 36918,
-      "lines": 972,
-      "max_func_tokens": 0,
-      "max_func_lines": 0,
-      "long_lines": 655,
-      "max_line_chars": 149,
-      "packed_lines": 0
-    },
     "tools/metal_stage_run.c": {
       "tokens": 13357,
       "lines": 1401,
