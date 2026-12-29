@@ -26,6 +26,12 @@
 #define StageAlignCursor(c) (((uint64_t)(c) + 255u) & ~255ULL)
 
 typedef CudaStageFrame StageStepFrame;
+typedef struct StageBf16LinReq
+{
+	const uint16_t *w, *src;
+	uint16_t *dst;
+	uint32_t rows, k, n;
+} StageBf16LinReq;
 typedef struct StageNamedSpan
 {
 	const char *name;
