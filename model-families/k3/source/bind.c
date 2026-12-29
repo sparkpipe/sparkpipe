@@ -1,90 +1,28 @@
+#include "model-families/k3/source/k3_stage_args.h"
 #include "model-families/k3/source/slice.h"
 #include "sparkpipe/spark_gpu.h"
 
-int32_t K3StageSlice(
-	const void *layer_weights,
-	const void *slice_state,
-	void *layer_buffers,
-	uint32_t first_layer,
-	uint32_t layer_count,
-	uint32_t rows,
-	uint32_t sequences,
-	uint32_t commit,
-	uint32_t packed_rows,
-	uint32_t context,
-	uint32_t multiprocessors,
-	void *stream)
+int32_t K3StageSlice(const K3StageArgs *a)
 {
-	return K3LaunchSliceC(
-		(const K3LayerWeights *)layer_weights,
-		(const K3SliceState *)slice_state,
-		(K3LayerBuffers *)layer_buffers,
-		first_layer, layer_count, rows, sequences, commit, packed_rows, context, multiprocessors,
-		(SparkGpuStream)stream);
+	return K3LaunchSliceC((const K3LayerWeights *)a->weights, (const K3SliceState *)a->state,
+		(K3LayerBuffers *)a->buf_a, a->first, a->count, a->rows_a, a->seqs, a->commit, a->packed, a->ctx,
+		a->sms, (SparkGpuStream)a->stream);
 }
-
-int32_t K3StageSlicePair(
-	const void *layer_weights,
-	const void *slice_state,
-	void *buffers_a,
-	void *buffers_b,
-	uint32_t first_layer,
-	uint32_t layer_count,
-	uint32_t rows_a,
-	uint32_t rows_b,
-	uint32_t commit,
-	uint32_t multiprocessors,
-	void *stream)
+int32_t K3StageSlicePair(const K3StageArgs *a)
 {
-	return K3RunSlicePair(
-		(const K3LayerWeights *)layer_weights,
-		(const K3SliceState *)slice_state,
-		(K3LayerBuffers *)buffers_a,
-		(K3LayerBuffers *)buffers_b,
-		first_layer, layer_count, rows_a, rows_b, commit, multiprocessors,
-		(SparkGpuStream)stream);
+	return K3RunSlicePair((const K3LayerWeights *)a->weights, (const K3SliceState *)a->state,
+		(K3LayerBuffers *)a->buf_a, (K3LayerBuffers *)a->buf_b, a->first, a->count, a->rows_a, a->rows_b,
+		a->commit, a->sms, (SparkGpuStream)a->stream);
 }
-
-int32_t K3StageSliceHalf(
-	const void *layer_weights,
-	const void *slice_state,
-	void *layer_buffers,
-	uint32_t layer,
-	uint32_t phase,
-	uint32_t rows,
-	uint32_t sequences,
-	uint32_t commit,
-	uint32_t packed_rows,
-	uint32_t context,
-	uint32_t multiprocessors,
-	void *stream)
+int32_t K3StageSliceHalf(const K3StageArgs *a)
 {
-	return K3RunSliceHalf(
-		(const K3LayerWeights *)layer_weights,
-		(const K3SliceState *)slice_state,
-		(K3LayerBuffers *)layer_buffers,
-		layer, phase, rows, sequences, commit, packed_rows, context, multiprocessors,
-		(SparkGpuStream)stream);
+	return K3RunSliceHalf((const K3LayerWeights *)a->weights, (const K3SliceState *)a->state,
+		(K3LayerBuffers *)a->buf_a, a->first, a->count, a->rows_a, a->seqs, a->commit, a->packed, a->ctx,
+		a->sms, (SparkGpuStream)a->stream);
 }
-
-int32_t K3StageFold(
-	const void *layer_weights,
-	const void *slice_state,
-	void *layer_buffers,
-	uint32_t first_layer,
-	uint32_t layer_count,
-	uint32_t sequences,
-	const uint32_t *verify_row_begin,
-	const uint32_t *verify_row_indices,
-	const uint32_t *accepted,
-	uint32_t slab_rows,
-	uint32_t multiprocessors,
-	void *stream)
+int32_t K3StageFold(const K3StageArgs *a)
 {
-	return K3FoldAcceptedC(
-		(const K3LayerWeights *)layer_weights,
-		(const K3SliceState *)slice_state,
-		(K3LayerBuffers *)layer_buffers,
-		first_layer, layer_count, sequences, verify_row_begin, verify_row_indices, accepted, slab_rows,
-		multiprocessors, (SparkGpuStream)stream);
+	return K3FoldAcceptedC((const K3LayerWeights *)a->weights, (const K3SliceState *)a->state,
+		(K3LayerBuffers *)a->buf_a, a->first, a->count, a->seqs, a->row_begin, a->row_indices, a->accepted,
+		a->rows_a, a->sms, (SparkGpuStream)a->stream);
 }

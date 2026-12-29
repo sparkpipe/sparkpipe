@@ -161,44 +161,39 @@ typedef struct SparkDsv41FlashStagePackTensorShape
 #define SPARK_DSV41_FLASH_STAGEPACK_HEADER_BYTES ((uint32_t)sizeof(SparkDsv41FlashStagePackHeader))
 #define SPARK_DSV41_FLASH_STAGEPACK_ENTRY_BYTES ((uint32_t)sizeof(SparkDsv41FlashStagePackEntry))
 
-typedef struct SparkDsv41FlashStagePackLayerMaskContext
-{
-	uint32_t expert_weight_codec;
-	uint32_t tp_degree;
-} SparkDsv41FlashStagePackLayerMaskContext;
 
-static inline uint32_t SparkDsv41FlashStagePackKindIsIndexer(uint32_t tensor_kind)
+static inline uint32_t DsvPackKindIndexer(uint32_t tensor_kind)
 {
 	return(tensor_kind >= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_Q_B &&
 		tensor_kind <= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_K_NORM ? 1u : 0u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindIsCompressor(uint32_t tensor_kind)
+static inline uint32_t DsvPackKindCompressor(uint32_t tensor_kind)
 {
 	return(tensor_kind >= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_COMPRESSOR_WKV &&
 		tensor_kind <= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_COMPRESSOR_NORM ? 1u : 0u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindExists(uint32_t tensor_kind)
+static inline uint32_t DsvPackKindExists(uint32_t tensor_kind)
 {
 	return(tensor_kind < SPARK_DSV41_FLASH_STAGEPACK_TENSOR_KIND_COUNT &&
 		(tensor_kind <= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_ROUTER_BIAS_VL ||
 		tensor_kind >= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_SHARED_W1) ? 1u : 0u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindIsRouted(uint32_t tensor_kind)
+static inline uint32_t DsvPackKindRouted(uint32_t tensor_kind)
 {
-	return(SparkDsv41FlashStagePackKindExists(tensor_kind) != 0u &&
+	return(DsvPackKindExists(tensor_kind) != 0u &&
 		tensor_kind >= SPARK_DSV41_FLASH_STAGEPACK_TENSOR_ROUTER ? 1u : 0u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindIsExpert(uint32_t tensor_kind)
+static inline uint32_t DsvPackKindExpert(uint32_t tensor_kind)
 {
 	return(tensor_kind == SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W13_SLICE ||
 		tensor_kind == SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W2_SLICE ? 1u : 0u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindUsesIndexSourceLayer(uint32_t layer_index)
+static inline uint32_t DsvPackUsesIndexLayer(uint32_t layer_index)
 {
 	switch (layer_index) {
 	case 2u:
@@ -215,18 +210,18 @@ static inline uint32_t SparkDsv41FlashStagePackKindUsesIndexSourceLayer(uint32_t
 	}
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindUsesKvSourceLayer(uint32_t layer_index)
+static inline uint32_t DsvPackUsesKvLayer(uint32_t layer_index)
 {
 	return(layer_index == 2u || layer_index == 8u || layer_index == 14u ||
 		layer_index == 20u ? 1u : 0u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindUsesCompressGateLayer(uint32_t layer_index)
+static inline uint32_t DsvPackUsesGateLayer(uint32_t layer_index)
 {
 	return(layer_index == 2u || layer_index == 8u || layer_index == 14u ? 1u : 0u);
 }
 
-static inline void SparkDsv41FlashStagePackShapeFp8(SparkDsv41FlashStagePackTensorShape *shape,uint32_t groups,
+static inline void DsvPackShapeQuarter(SparkDsv41FlashStagePackTensorShape *shape,uint32_t groups,
     uint32_t rows,uint32_t columns)
 {
 	shape->payload_type = SPARK_DSV41_FLASH_STAGEPACK_PAYLOAD_PACKED_WEIGHT;
@@ -237,7 +232,7 @@ static inline void SparkDsv41FlashStagePackShapeFp8(SparkDsv41FlashStagePackTens
 	shape->columns = columns;
 }
 
-static inline void SparkDsv41FlashStagePackShapeMxfp4(SparkDsv41FlashStagePackTensorShape *shape,uint32_t groups,
+static inline void DsvPackShapeNibble(SparkDsv41FlashStagePackTensorShape *shape,uint32_t groups,
     uint32_t rows,uint32_t columns)
 {
 	shape->payload_type = SPARK_DSV41_FLASH_STAGEPACK_PAYLOAD_PACKED_WEIGHT;
@@ -272,17 +267,17 @@ static inline uint32_t d41_attn_shape(
             s, 1u, 1u, SPARK_DSV41_FLASH_MODEL_HIDDEN_DIMENSION);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_Q_A:
-        SparkDsv41FlashStagePackShapeFp8(
+        DsvPackShapeQuarter(
             s, 1u, SPARK_DSV41_FLASH_MODEL_QUERY_LORA_RANK,
             SPARK_DSV41_FLASH_MODEL_HIDDEN_DIMENSION);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_Q_B:
-        SparkDsv41FlashStagePackShapeFp8(
+        DsvPackShapeQuarter(
             s, 1u, SPARK_DSV41_FLASH_MODEL_QUERY_B_DIMENSION / attn_deg,
             SPARK_DSV41_FLASH_MODEL_QUERY_LORA_RANK);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_KV_A:
-        SparkDsv41FlashStagePackShapeFp8(
+        DsvPackShapeQuarter(
             s, 1u, SPARK_DSV41_FLASH_MODEL_KV_LATENT_DIMENSION,
             SPARK_DSV41_FLASH_MODEL_HIDDEN_DIMENSION);
         return 1u;
@@ -299,12 +294,12 @@ static inline uint32_t d41_attn_shape(
             s, 1u, 1u, SPARK_DSV41_FLASH_MODEL_ATTENTION_SINK_COUNT);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_O_A:
-        SparkDsv41FlashStagePackShapeFp8(
+        DsvPackShapeQuarter(
             s, 1u, SPARK_DSV41_FLASH_MODEL_OUTPUT_A_DIMENSION / attn_deg,
             SPARK_DSV41_FLASH_MODEL_OUTPUT_GROUP_INPUT_DIMENSION);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_O_B:
-        SparkDsv41FlashStagePackShapeFp8(
+        DsvPackShapeQuarter(
             s, 1u, SPARK_DSV41_FLASH_MODEL_HIDDEN_DIMENSION,
             SPARK_DSV41_FLASH_MODEL_OUTPUT_A_DIMENSION / attn_deg);
         return 1u;
@@ -320,7 +315,7 @@ static inline uint32_t d41_idx_hc_shape(
 {
     switch (kind) {
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_Q_B:
-        SparkDsv41FlashStagePackShapeFp8(
+        DsvPackShapeQuarter(
             s, 1u, SPARK_DSV41_FLASH_MODEL_INDEX_QUERY_DIMENSION / attn_deg,
             SPARK_DSV41_FLASH_MODEL_QUERY_LORA_RANK);
         return 1u;
@@ -392,7 +387,7 @@ static inline uint32_t d41_moe_shape(
             expert_codec != SPARK_WEIGHT_CODEC_MXFP4_E2M1) {
             return 0u;
         }
-        SparkDsv41FlashStagePackShapeMxfp4(
+        DsvPackShapeNibble(
             s, whole != 0u ? exp_cnt / tp_deg : exp_cnt, 2u * (inter / div), hid / 2u);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EXPERT_W2_SLICE:
@@ -400,22 +395,22 @@ static inline uint32_t d41_moe_shape(
             expert_codec != SPARK_WEIGHT_CODEC_MXFP4_E2M1) {
             return 0u;
         }
-        SparkDsv41FlashStagePackShapeMxfp4(
+        DsvPackShapeNibble(
             s, whole != 0u ? exp_cnt / tp_deg : exp_cnt, hid / div, inter / 2u);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_SHARED_W1:
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_SHARED_W3:
-        SparkDsv41FlashStagePackShapeFp8(s, 1u, inter, hid);
+        DsvPackShapeQuarter(s, 1u, inter, hid);
         return 1u;
     case SPARK_DSV41_FLASH_STAGEPACK_TENSOR_SHARED_W2:
-        SparkDsv41FlashStagePackShapeFp8(s, 1u, hid, inter);
+        DsvPackShapeQuarter(s, 1u, hid, inter);
         return 1u;
     default:
         return 0u;
     }
 }
 
-static inline uint32_t SparkDsv41FlashStagePackExpectedShape(
+static inline uint32_t DsvPackExpectedShape(
     uint32_t tensor_kind,
     uint32_t expert_weight_codec,
     uint32_t tp_degree,
@@ -440,30 +435,30 @@ static inline uint32_t SparkDsv41FlashStagePackExpectedShape(
     return d41_moe_shape(tensor_kind, expert_weight_codec, tp_degree, whole, shape);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackKindInLayer(uint32_t tensor_kind,uint32_t layer_index)
+static inline uint32_t DsvPackKindPresent(uint32_t tensor_kind,uint32_t layer_index)
 {
-	if ( SparkDsv41FlashStagePackKindExists(tensor_kind) == 0u || SparkDsv41FlashStagePackKindIsGlobal(tensor_kind) )
+	if ( DsvPackKindExists(tensor_kind) == 0u || SparkDsv41FlashStagePackKindIsGlobal(tensor_kind) )
 		return(0u);
 	if ( SPARK_DSV41_FLASH_MODEL_LAYER_IS_SWA_ONLY(layer_index) &&
-		SparkDsv41FlashStagePackKindIsIndexer(tensor_kind) )
+		DsvPackKindIndexer(tensor_kind) )
 		return(0u);
-	if ( SparkDsv41FlashStagePackKindIsIndexer(tensor_kind) )
+	if ( DsvPackKindIndexer(tensor_kind) )
 	{
 		if ( tensor_kind == SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_WK ||
 			tensor_kind == SPARK_DSV41_FLASH_STAGEPACK_TENSOR_INDEXER_K_NORM )
-			return(SparkDsv41FlashStagePackKindUsesKvSourceLayer(layer_index));
-		return(SparkDsv41FlashStagePackKindUsesIndexSourceLayer(layer_index));
+			return(DsvPackUsesKvLayer(layer_index));
+		return(DsvPackUsesIndexLayer(layer_index));
 	}
-	if ( SparkDsv41FlashStagePackKindIsCompressor(tensor_kind) )
+	if ( DsvPackKindCompressor(tensor_kind) )
 	{
 		if ( tensor_kind == SPARK_DSV41_FLASH_STAGEPACK_TENSOR_COMPRESSOR_WGATE )
-			return(SparkDsv41FlashStagePackKindUsesCompressGateLayer(layer_index));
-		return(SparkDsv41FlashStagePackKindUsesKvSourceLayer(layer_index));
+			return(DsvPackUsesGateLayer(layer_index));
+		return(DsvPackUsesKvLayer(layer_index));
 	}
 	return(1u);
 }
 
-static inline uint64_t SparkDsv41FlashStagePackExpectedPayloadBytes(const SparkDsv41FlashStagePackTensorShape *shape)
+static inline uint64_t DsvPackPayloadBytes(const SparkDsv41FlashStagePackTensorShape *shape)
 {
 	uint64_t elements;
 	elements = (uint64_t)shape->group_count * shape->rows * shape->columns;
@@ -476,7 +471,7 @@ static inline uint64_t SparkDsv41FlashStagePackExpectedPayloadBytes(const SparkD
 	return(0u);
 }
 
-static inline uint64_t SparkDsv41FlashStagePackExpectedScaleBytes(const SparkDsv41FlashStagePackTensorShape *shape)
+static inline uint64_t DsvPackScaleBytes(const SparkDsv41FlashStagePackTensorShape *shape)
 {
 	uint32_t group;
 	group = SparkWeightCodecScaleGroupSize(shape->weight_codec);
@@ -490,7 +485,7 @@ static inline uint64_t SparkDsv41FlashStagePackExpectedScaleBytes(const SparkDsv
 		((shape->columns + SPARK_DSV41_FLASH_STAGEPACK_FP8_BLOCK - 1u) / SPARK_DSV41_FLASH_STAGEPACK_FP8_BLOCK));
 }
 
-static inline uint32_t SparkDsv41FlashStagePackRangesOverlap(
+static inline uint32_t DsvPackRangesOverlap(
     uint64_t first,
     uint64_t first_bytes,
     uint64_t second,
@@ -500,7 +495,7 @@ static inline uint32_t SparkDsv41FlashStagePackRangesOverlap(
         first < second + second_bytes && second < first + first_bytes) ? 1u : 0u;
 }
 
-static inline uint32_t SparkDsv41FlashStagePackRangeInside(
+static inline uint32_t DsvPackRangeInside(
     uint64_t offset,
     uint64_t bytes,
     uint64_t first,
@@ -518,18 +513,18 @@ static inline int32_t d41_check_overlaps(
     uint32_t other;
     for (other = 0u; other < index; other++) {
         const SparkDsv41FlashStagePackEntry *r = &entries[other];
-        if (SparkDsv41FlashStagePackRangesOverlap(
+        if (DsvPackRangesOverlap(
                 e->payload_offset, e->payload_bytes, r->payload_offset, r->payload_bytes) != 0u ||
-            SparkDsv41FlashStagePackRangesOverlap(
+            DsvPackRangesOverlap(
                 e->payload_offset, e->payload_bytes, r->scale_offset, r->scale_bytes) != 0u ||
-            SparkDsv41FlashStagePackRangesOverlap(
+            DsvPackRangesOverlap(
                 e->scale_offset, e->scale_bytes, r->payload_offset, r->payload_bytes) != 0u ||
-            SparkDsv41FlashStagePackRangesOverlap(
+            DsvPackRangesOverlap(
                 e->scale_offset, e->scale_bytes, r->scale_offset, r->scale_bytes) != 0u) {
             return SPARK_DSV41_FLASH_STAGEPACK_CHECK_OVERLAP;
         }
     }
-    if (SparkDsv41FlashStagePackRangesOverlap(
+    if (DsvPackRangesOverlap(
             e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes) != 0u) {
         return SPARK_DSV41_FLASH_STAGEPACK_CHECK_SELF_OVERLAP;
     }
@@ -545,7 +540,7 @@ static inline uint32_t d41_entry_shape_ok(
         e->tensor_kind >= 64u) {
         return 0u;
     }
-    if (SparkDsv41FlashStagePackExpectedShape(
+    if (DsvPackExpectedShape(
             e->tensor_kind, hdr->expert_weight_codec, hdr->tp_degree, hdr->flags, s) == 0u) {
         return 0u;
     }
@@ -566,19 +561,19 @@ static inline uint32_t d41_entry_bytes_ok(
 {
     uint64_t dir_end = hdr->directory_offset +
         (uint64_t)hdr->tensor_count * sizeof(SparkDsv41FlashStagePackEntry);
-    uint64_t payload = SparkDsv41FlashStagePackExpectedPayloadBytes(s);
-    uint64_t scale = SparkDsv41FlashStagePackExpectedScaleBytes(s);
+    uint64_t payload = DsvPackPayloadBytes(s);
+    uint64_t scale = DsvPackScaleBytes(s);
     if (payload == 0u || e->payload_bytes != payload || e->scale_bytes != scale) {
         return 0u;
     }
-    if (SparkDsv41FlashStagePackRangeInside(
+    if (DsvPackRangeInside(
             e->payload_offset, e->payload_bytes, dir_end, hdr->file_bytes) == 0u) {
         return 0u;
     }
     if (scale == 0u) {
         return e->scale_offset == 0u ? 1u : 0u;
     }
-    return SparkDsv41FlashStagePackRangeInside(
+    return DsvPackRangeInside(
         e->scale_offset, e->scale_bytes, dir_end, hdr->file_bytes);
 }
 
@@ -607,7 +602,7 @@ static inline int32_t d41_check_dir_entry(
         *global_seen |= bit;
     } else {
         if (e->layer_index >= SPARK_DSV41_FLASH_MODEL_LAYER_COUNT ||
-            SparkDsv41FlashStagePackKindInLayer(e->tensor_kind, e->layer_index) == 0u ||
+            DsvPackKindPresent(e->tensor_kind, e->layer_index) == 0u ||
             (layer_seen[e->layer_index] & bit) != 0u) {
             return SPARK_DSV41_FLASH_STAGEPACK_CHECK_LAYER;
         }
@@ -616,7 +611,7 @@ static inline int32_t d41_check_dir_entry(
     return d41_check_overlaps(entries, idx);
 }
 
-static inline int32_t SparkDsv41FlashStagePackDirectoryCheck(
+static inline int32_t DsvPackDirCheck(
     const SparkDsv41FlashStagePackHeader *header,
     const SparkDsv41FlashStagePackEntry *entries,
     uint32_t *at)
@@ -645,7 +640,7 @@ static inline int32_t SparkDsv41FlashStagePackDirectoryCheck(
     for (ly = 0u; ly < SPARK_DSV41_FLASH_MODEL_LAYER_COUNT; ly++) {
         uint64_t expected = 0u;
         for (k = 0u; k < SPARK_DSV41_FLASH_STAGEPACK_TENSOR_KIND_COUNT; k++) {
-            if (SparkDsv41FlashStagePackKindInLayer(k, ly) != 0u) {
+            if (DsvPackKindPresent(k, ly) != 0u) {
                 expected |= UINT64_C(1) << k;
             }
         }
@@ -658,7 +653,7 @@ static inline int32_t SparkDsv41FlashStagePackDirectoryCheck(
     return 0;
 }
 
-static inline uint32_t SparkDsv41FlashStagePackBytesZero(const uint8_t *bytes,uint32_t count)
+static inline uint32_t DsvPackBytesZero(const uint8_t *bytes,uint32_t count)
 {
 	uint32_t index;
 	for ( index = 0u; index < count; index++ )
@@ -667,7 +662,7 @@ static inline uint32_t SparkDsv41FlashStagePackBytesZero(const uint8_t *bytes,ui
 	return(1u);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackHexDigit(char c)
+static inline uint32_t DsvPackHexDigit(char c)
 {
 	if (c >= '0' && c <= '9') {
 		return((uint32_t)(c - '0'));
@@ -678,7 +673,7 @@ static inline uint32_t SparkDsv41FlashStagePackHexDigit(char c)
 	return(16u);
 }
 
-static inline int32_t SparkDsv41FlashStagePackIdentityCheck(const SparkDsv41FlashStagePackHeader *header,
+static inline int32_t DsvPackIdentityCheck(const SparkDsv41FlashStagePackHeader *header,
     const char *contract_sha256_hex)
 {
 	uint32_t index;
@@ -688,8 +683,8 @@ static inline int32_t SparkDsv41FlashStagePackIdentityCheck(const SparkDsv41Flas
 		return(SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT);
 	}
 	for (index = 0u; index < SPARK_DSV41_FLASH_STAGEPACK_SHA256_BYTES; index++) {
-		high = SparkDsv41FlashStagePackHexDigit(contract_sha256_hex[2u * index]);
-		low = SparkDsv41FlashStagePackHexDigit(contract_sha256_hex[2u * index + 1u]);
+		high = DsvPackHexDigit(contract_sha256_hex[2u * index]);
+		low = DsvPackHexDigit(contract_sha256_hex[2u * index + 1u]);
 		if (high > 15u || low > 15u || header->contract_sha256[index] != ((high << 4u) | low)) {
 			return(SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT);
 		}
@@ -698,16 +693,16 @@ static inline int32_t SparkDsv41FlashStagePackIdentityCheck(const SparkDsv41Flas
 		header->model_revision[SPARK_DSV41_FLASH_STAGEPACK_MODEL_REVISION_BYTES - 1u] != '\0') {
 		return(SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY);
 	}
-	if (SparkDsv41FlashStagePackBytesZero(header->source_config_sha256,
+	if (DsvPackBytesZero(header->source_config_sha256,
 		SPARK_DSV41_FLASH_STAGEPACK_SHA256_BYTES) != 0u ||
-		SparkDsv41FlashStagePackBytesZero(header->pack_recipe_sha256,
+		DsvPackBytesZero(header->pack_recipe_sha256,
 		SPARK_DSV41_FLASH_STAGEPACK_SHA256_BYTES) != 0u) {
 		return(SPARK_DSV41_FLASH_STAGEPACK_CHECK_IDENTITY);
 	}
 	return(0);
 }
 
-static inline int32_t SparkDsv41FlashEngramHeaderCheck(const SparkDsv41FlashStagePackHeader *engram,
+static inline int32_t DsvEngramHeaderCheck(const SparkDsv41FlashStagePackHeader *engram,
     const SparkDsv41FlashStagePackHeader *pack,uint32_t tp_rank,uint64_t file_bytes)
 {
     const uint64_t directory_bytes = (uint64_t)SPARK_DSV41_FLASH_ENGRAM_TENSOR_COUNT *
@@ -766,7 +761,7 @@ static inline uint32_t d41_engram_packed_ok(
         entry->scale_bytes <= file_bytes - entry->scale_offset) ? 1u : 0u;
 }
 
-static inline uint32_t d41_engram_bf16_ok(const SparkDsv41FlashStagePackEntry *entry)
+static inline uint32_t DsvEngramHalfValid(const SparkDsv41FlashStagePackEntry *entry)
 {
     const uint64_t elements = (uint64_t)entry->rows * entry->columns;
     if (entry->rows != SPARK_DSV41_FLASH_MODEL_HC_MULT ||
@@ -782,7 +777,7 @@ static inline uint32_t d41_engram_bf16_ok(const SparkDsv41FlashStagePackEntry *e
         entry->scale_bytes == 0u) ? 1u : 0u;
 }
 
-static inline uint32_t SparkDsv41FlashEngramEntryValid(const SparkDsv41FlashStagePackEntry *entry,uint32_t which,
+static inline uint32_t DsvEngramEntryValid(const SparkDsv41FlashStagePackEntry *entry,uint32_t which,
     uint32_t slot,uint64_t file_bytes)
 {
 	const uint32_t layer = which == 0u ? SPARK_DSV41_FLASH_MODEL_ENGRAM_LAYER_0 : SPARK_DSV41_FLASH_MODEL_ENGRAM_LAYER_1;
@@ -794,13 +789,13 @@ static inline uint32_t SparkDsv41FlashEngramEntryValid(const SparkDsv41FlashStag
         if (d41_engram_packed_ok(entry, slot, file_bytes) == 0u) {
             return(0u);
         }
-    } else if (d41_engram_bf16_ok(entry) == 0u) {
+    } else if (DsvEngramHalfValid(entry) == 0u) {
         return(0u);
     }
 	return(entry->payload_offset <= file_bytes && entry->payload_bytes <= file_bytes - entry->payload_offset ? 1u : 0u);
 }
 
-static inline int32_t SparkDsv41FlashEngramDirectoryCheck(const SparkDsv41FlashStagePackEntry *entries,
+static inline int32_t DsvEngramDirCheck(const SparkDsv41FlashStagePackEntry *entries,
     uint64_t file_bytes,uint32_t *at)
 {
 	uint32_t which,slot;
@@ -808,14 +803,14 @@ static inline int32_t SparkDsv41FlashEngramDirectoryCheck(const SparkDsv41FlashS
 		for ( slot = 0u; slot < 4u; slot++ )
 		{
 			*at = which * 4u + slot;
-			if ( SparkDsv41FlashEngramEntryValid(&entries[which * 4u + slot],which,slot,file_bytes) == 0u )
+			if ( DsvEngramEntryValid(&entries[which * 4u + slot],which,slot,file_bytes) == 0u )
 				return(SPARK_DSV41_FLASH_STAGEPACK_CHECK_ENGRAM_ENTRY);
 		}
 	*at = 0u;
 	return(0);
 }
 
-static inline uint32_t SparkDsv41FlashStagePackTpShardsRows(uint32_t tensor_kind)
+static inline uint32_t DsvPackShardsRows(uint32_t tensor_kind)
 {
 	switch ( tensor_kind )
 	{
@@ -835,3 +830,11 @@ static inline uint32_t SparkDsv41FlashStagePackTpShardsRows(uint32_t tensor_kind
 }
 
 #include "sparkpipe/family/stagepack/spark_stagepack_kind_is_hc.h"
+#define SparkDsv41FlashStagePackExpectedShape DsvPackExpectedShape
+#define SparkDsv41FlashStagePackKindInLayer DsvPackKindPresent
+#define SparkDsv41FlashStagePackExpectedPayloadBytes DsvPackPayloadBytes
+#define SparkDsv41FlashStagePackExpectedScaleBytes DsvPackScaleBytes
+#define SparkDsv41FlashStagePackDirectoryCheck DsvPackDirCheck
+#define SparkDsv41FlashStagePackIdentityCheck DsvPackIdentityCheck
+#define SparkDsv41FlashEngramHeaderCheck DsvEngramHeaderCheck
+#define SparkDsv41FlashEngramDirectoryCheck DsvEngramDirCheck
