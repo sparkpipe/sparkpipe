@@ -28,14 +28,6 @@
       "bare_int_types": 1,
       "hot_heap_allocs": 0
     },
-    "model-families/glm52/source/glm52_stage.h": {
-      "bare_int_types": 7,
-      "hot_heap_allocs": 3
-    },
-    "model-families/glm5_next/source/glm5_next_stage.h": {
-      "bare_int_types": 2,
-      "hot_heap_allocs": 10
-    },
     "model-families/k3/source/k3_resident_decode_stage_cuda.c": {
       "bare_int_types": 7,
       "hot_heap_allocs": 17

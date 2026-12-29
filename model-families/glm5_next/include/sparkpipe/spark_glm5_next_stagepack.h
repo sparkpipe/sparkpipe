@@ -1,18 +1,23 @@
 #ifndef SPARKPIPE_SPARK_GLM5_NEXT_STAGEPACK_H
 #define SPARKPIPE_SPARK_GLM5_NEXT_STAGEPACK_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
+#include "sparkpipe/family/stagepack/spark_stagepack_wire.h"
 #include "sparkpipe/spark_glm5_next_model.h"
 #include "sparkpipe/spark_weight_codec.h"
 
 #define GLM5_NEXT_PACK_MAGIC UINT32_C(0x33584C47)
 #define GLM5_NEXT_PACK_VERSION 1u
-#define GLM5_NEXT_PACK_GLOBAL_LAYER UINT32_MAX
-#define GLM5_NEXT_PACK_ALIGNMENT 256u
+#define GLM5_NEXT_PACK_GLOBAL_LAYER SPARK_STAGEPACK_WIRE_GLOBAL_LAYER
+#define GLM5_NEXT_PACK_ALIGNMENT SPARK_STAGEPACK_WIRE_ALIGNMENT
 #define GLM5_NEXT_PACK_FLAG_MTP UINT32_C(0x00000001)
 #define GLM5_NEXT_PACK_MAX_TENSORS 2048u
+#define GLM5_NEXT_SPLIT_NONE 0u
+#define GLM5_NEXT_SPLIT_ROWS 1u
+#define GLM5_NEXT_SPLIT_COLUMNS 2u
 
 enum {
     GLM5_NEXT_PAYLOAD_BF16 = 1,
@@ -74,338 +79,146 @@ enum {
     GLM5_NEXT_T_COUNT
 };
 
-typedef struct Glm5NextPackHeader {
-    uint32_t magic;
-    uint32_t format_version;
-    uint32_t header_bytes;
-    uint32_t directory_entry_bytes;
-    uint32_t codec_abi_version;
-    uint32_t flags;
-    uint32_t tensor_count;
-    uint32_t stage_count;
-    uint32_t stage_index;
-    uint32_t first_layer_index;
-    uint32_t layer_count;
-    uint32_t total_layer_count;
-    uint32_t hidden_dimension;
-    uint32_t vocab_count;
-    uint32_t routed_expert_count;
-    uint32_t linear_weight_codec;
-    uint32_t expert_weight_codec;
-    uint32_t kv_cache_codec;
-    uint32_t tp_degree;
-    uint32_t tp_rank;
-    uint64_t directory_offset;
-    uint64_t file_bytes;
-    char model_revision[65];
-    uint8_t contract_sha256[32];
-    uint8_t source_config_sha256[32];
-    uint8_t pack_recipe_sha256[32];
-} Glm5NextPackHeader;
+typedef SparkStagePackWireHeader Glm5NextPackHeader;
+typedef SparkStagePackWireEntry Glm5NextPackEntry;
 
-typedef struct Glm5NextPackEntry {
-    uint32_t tensor_kind;
-    uint32_t layer_index;
-    uint32_t payload_type;
-    uint32_t weight_codec;
-    uint32_t scale_encoding;
-    uint32_t group_count;
-    uint32_t rows;
-    uint32_t columns;
-    uint64_t payload_offset;
-    uint64_t payload_bytes;
-    uint64_t scale_offset;
-    uint64_t scale_bytes;
-} Glm5NextPackEntry;
-
-typedef struct Glm5NextPackShape {
-    uint32_t payload_type;
-    uint32_t groups;
-    uint32_t rows;
-    uint32_t columns;
-    uint32_t split;
-} Glm5NextPackShape;
-
-#define GLM5_NEXT_SPLIT_NONE 0u
-#define GLM5_NEXT_SPLIT_ROWS 1u
-#define GLM5_NEXT_SPLIT_COLUMNS 2u
-
-static inline uint32_t Glm5NextPackLayerIsDsa(uint32_t layer)
+static inline uint32_t gn_dsa_kind(uint32_t kind)
 {
-    return layer < SPARK_GLM5_NEXT_MODEL_LAYER_COUNT &&
-        !SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer) ? 1u : 0u;
-}
-
-static inline uint32_t Glm5NextPackLayerIsKda(uint32_t layer)
-{
-    return layer < SPARK_GLM5_NEXT_MODEL_LAYER_COUNT &&
-        SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer) ? 1u : 0u;
-}
-
-static inline uint32_t g5n_is_dsa_kind(uint32_t kind)
-{
-    if (kind >= GLM5_NEXT_T_Q_A && kind <= GLM5_NEXT_T_ATTN_OUTPUT) {
+    if ((kind >= GLM5_NEXT_T_Q_A && kind <= GLM5_NEXT_T_ATTN_OUTPUT) ||
+        (kind >= GLM5_NEXT_T_INDEX_Q && kind <= GLM5_NEXT_T_INDEX_NORM_BIAS))
         return 1u;
-    }
-    if (kind >= GLM5_NEXT_T_INDEX_Q && kind <= GLM5_NEXT_T_INDEX_NORM_BIAS) {
-        return 1u;
-    }
-    return (kind == GLM5_NEXT_T_INDEX_COMPRESS_APE ||
-        kind == GLM5_NEXT_T_INDEX_COMPRESS_GATE) ? 1u : 0u;
+    return (uint32_t)(kind == GLM5_NEXT_T_INDEX_COMPRESS_APE || kind == GLM5_NEXT_T_INDEX_COMPRESS_GATE);
 }
 
-static inline uint32_t g5n_kind_allowed_layer(uint32_t kind, uint32_t layer, uint32_t mtp)
+static inline uint32_t gn_layer_kind_ok(uint32_t kind, uint32_t layer, uint32_t mtp)
 {
-    uint32_t dense = layer < SPARK_GLM5_NEXT_MODEL_FIRST_ROUTED_LAYER ? 1u : 0u;
-    if (kind >= GLM5_NEXT_T_HC_ATTN_FN && kind <= GLM5_NEXT_T_HC_FFN_SCALE) {
-        return mtp == 0u ? 1u : 0u;
-    }
-    if (kind >= GLM5_NEXT_T_MTP_EH_PROJ && kind <= GLM5_NEXT_T_MTP_SHARED_NORM) {
+    uint32_t dense = (uint32_t)(layer < SPARK_GLM5_NEXT_MODEL_FIRST_ROUTED_LAYER);
+    if (kind >= GLM5_NEXT_T_HC_ATTN_FN && kind <= GLM5_NEXT_T_HC_FFN_SCALE)
+        return (uint32_t)(mtp == 0u);
+    if (kind >= GLM5_NEXT_T_MTP_EH_PROJ && kind <= GLM5_NEXT_T_MTP_SHARED_NORM)
         return mtp;
-    }
-    if (kind == GLM5_NEXT_T_DENSE_GATE_UP || kind == GLM5_NEXT_T_DENSE_DOWN) {
-        return (dense != 0u && mtp == 0u) ? 1u : 0u;
-    }
-    if (kind >= GLM5_NEXT_T_ROUTER && kind <= GLM5_NEXT_T_SHARED_DOWN) {
-        return dense == 0u ? 1u : 0u;
-    }
+    if (kind == GLM5_NEXT_T_DENSE_GATE_UP || kind == GLM5_NEXT_T_DENSE_DOWN)
+        return (uint32_t)(dense && mtp == 0u);
+    if (kind >= GLM5_NEXT_T_ROUTER && kind <= GLM5_NEXT_T_SHARED_DOWN)
+        return (uint32_t)(dense == 0u);
     return 1u;
 }
 
-static inline uint32_t Glm5NextPackKindAllowed(uint32_t kind, uint32_t layer)
+static inline uint32_t gn_kind_allowed(uint32_t kind, uint32_t layer)
 {
-    const uint32_t mtp = layer == SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX ? 1u : 0u;
-    if (kind <= GLM5_NEXT_T_LM_HEAD) {
-        return layer == GLM5_NEXT_PACK_GLOBAL_LAYER ? 1u : 0u;
-    }
-    if (layer > SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX) {
+    uint32_t mtp = (uint32_t)(layer == SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX);
+    if (kind <= GLM5_NEXT_T_LM_HEAD)
+        return (uint32_t)(layer == GLM5_NEXT_PACK_GLOBAL_LAYER);
+    if (layer > SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX)
         return 0u;
-    }
-    if (g5n_is_dsa_kind(kind) != 0u) {
-        return (mtp != 0u || Glm5NextPackLayerIsDsa(layer) != 0u) ? 1u : 0u;
-    }
-    if (kind >= GLM5_NEXT_T_KDA_QKV_BETA && kind <= GLM5_NEXT_T_KDA_OUT) {
-        return Glm5NextPackLayerIsKda(layer);
-    }
-    return g5n_kind_allowed_layer(kind, layer, mtp);
+    if (gn_dsa_kind(kind) != 0u)
+        return (uint32_t)(mtp || (layer < SPARK_GLM5_NEXT_MODEL_LAYER_COUNT &&
+            !SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer)));
+    if (kind >= GLM5_NEXT_T_KDA_QKV_BETA && kind <= GLM5_NEXT_T_KDA_OUT)
+        return (uint32_t)(layer < SPARK_GLM5_NEXT_MODEL_LAYER_COUNT && SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(layer));
+    return gn_layer_kind_ok(kind, layer, mtp);
 }
 
-static const uint32_t g5n_shape_table[GLM5_NEXT_T_COUNT][5] = {
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_OUTPUT_VOCAB_COUNT,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_OUTPUT_VOCAB_COUNT,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_MLA_QUERY_B_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_MLA_KV_A_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_MLA_LATENT_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT,
-        SPARK_GLM5_NEXT_MODEL_MLA_LATENT_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MLA_QK_NOPE_HEAD_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT,
-        SPARK_GLM5_NEXT_MODEL_MLA_VALUE_HEAD_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MLA_LATENT_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MLA_ATTENTION_PROJECTION_DIMENSION, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_INDEX_QUERY_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_COUNT,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 2u * SPARK_GLM5_NEXT_MODEL_DENSE_INTERMEDIATE_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_DENSE_INTERMEDIATE_DIMENSION, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_PACKED, SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT,
-        2u * SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_PACKED, SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 2u * SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u,
-        3u * SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION + SPARK_GLM5_NEXT_MODEL_KDA_HEAD_COUNT,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 2u * SPARK_GLM5_NEXT_MODEL_KDA_LOW_RANK_GATE_BOTTLENECK,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_KDA_LOW_RANK_GATE_BOTTLENECK, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_KDA_LOW_RANK_GATE_BOTTLENECK, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_KDA_SHORT_CONV_KERNEL, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_KDA_SHORT_CONV_KERNEL, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_KDA_SHORT_CONV_KERNEL, GLM5_NEXT_SPLIT_ROWS},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_KDA_HEAD_COUNT, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_KDA_HEAD_KEY_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, GLM5_NEXT_SPLIT_COLUMNS},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HC_FN_COLUMNS, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HC_SCALE_COUNT, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HC_FN_COLUMNS, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HC_SCALE_COUNT, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_F32, 1u, SPARK_GLM5_NEXT_MODEL_INDEX_KPOOL,
-        SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION,
-        2u * SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE},
-    {GLM5_NEXT_PAYLOAD_BF16, 1u, 1u,
-        SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION, GLM5_NEXT_SPLIT_NONE}
+#define GN_H SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION
+#define GN_B0(r, c) {1u, 1u, (r), (c), 0u}
+#define GN_B1(c) {1u, 1u, 1u, (c), 0u}
+#define GN_BR(r, c) {1u, 1u, (r), (c), 1u}
+#define GN_BC(r, c) {1u, 1u, (r), (c), 2u}
+#define GN_F0(r, c) {2u, 1u, (r), (c), 0u}
+#define GN_H0(r) {1u, 1u, (r), GN_H, 0u}
+#define GN_HR(r) {1u, 1u, (r), GN_H, 1u}
+#define GN_HC(c) {1u, 1u, GN_H, (c), 2u}
+static const uint32_t gn_shape_table[GLM5_NEXT_T_COUNT][5] = {
+    GN_HR(SPARK_GLM5_NEXT_MODEL_OUTPUT_VOCAB_COUNT), GN_B1(GN_H),
+    GN_HR(SPARK_GLM5_NEXT_MODEL_OUTPUT_VOCAB_COUNT), GN_B1(GN_H),
+    GN_H0(SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION), GN_B1(SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION),
+    GN_BR(SPARK_GLM5_NEXT_MODEL_MLA_QUERY_B_DIMENSION, SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION),
+    GN_H0(SPARK_GLM5_NEXT_MODEL_MLA_KV_A_DIMENSION), GN_B1(SPARK_GLM5_NEXT_MODEL_MLA_LATENT_DIMENSION),
+    {1u, SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT, SPARK_GLM5_NEXT_MODEL_MLA_LATENT_DIMENSION,
+        SPARK_GLM5_NEXT_MODEL_MLA_QK_NOPE_HEAD_DIMENSION, 0u},
+    {1u, SPARK_GLM5_NEXT_MODEL_MLA_HEAD_COUNT, SPARK_GLM5_NEXT_MODEL_MLA_VALUE_HEAD_DIMENSION,
+        SPARK_GLM5_NEXT_MODEL_MLA_LATENT_DIMENSION, 0u},
+    GN_HC(SPARK_GLM5_NEXT_MODEL_MLA_ATTENTION_PROJECTION_DIMENSION), GN_B1(GN_H),
+    GN_B0(SPARK_GLM5_NEXT_MODEL_INDEX_QUERY_DIMENSION, SPARK_GLM5_NEXT_MODEL_MLA_QUERY_A_DIMENSION),
+    GN_H0(SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION), GN_H0(SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_COUNT),
+    GN_B1(SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION), GN_B1(SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION),
+    GN_HR(2u * SPARK_GLM5_NEXT_MODEL_DENSE_INTERMEDIATE_DIMENSION),
+    GN_HC(SPARK_GLM5_NEXT_MODEL_DENSE_INTERMEDIATE_DIMENSION),
+    GN_H0(SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT), GN_F0(1u, SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT),
+    {4u, SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT, 2u * SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION, GN_H, 1u},
+    {4u, SPARK_GLM5_NEXT_MODEL_MOE_EXPERT_COUNT, GN_H, SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION, 2u},
+    GN_HR(2u * SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION),
+    GN_HC(SPARK_GLM5_NEXT_MODEL_MOE_INTERMEDIATE_DIMENSION),
+    GN_HR(3u * SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION + SPARK_GLM5_NEXT_MODEL_KDA_HEAD_COUNT),
+    GN_H0(2u * SPARK_GLM5_NEXT_MODEL_KDA_LOW_RANK_GATE_BOTTLENECK),
+    GN_BR(SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, SPARK_GLM5_NEXT_MODEL_KDA_LOW_RANK_GATE_BOTTLENECK),
+    GN_BR(SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, SPARK_GLM5_NEXT_MODEL_KDA_LOW_RANK_GATE_BOTTLENECK),
+    GN_BR(SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, SPARK_GLM5_NEXT_MODEL_KDA_SHORT_CONV_KERNEL),
+    GN_BR(SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, SPARK_GLM5_NEXT_MODEL_KDA_SHORT_CONV_KERNEL),
+    GN_BR(SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, SPARK_GLM5_NEXT_MODEL_KDA_SHORT_CONV_KERNEL),
+    {2u, 1u, 1u, SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION, 2u},
+    {2u, 1u, 1u, SPARK_GLM5_NEXT_MODEL_KDA_HEAD_COUNT, 2u},
+    GN_F0(1u, SPARK_GLM5_NEXT_MODEL_KDA_HEAD_KEY_DIMENSION), GN_HC(SPARK_GLM5_NEXT_MODEL_KDA_QKV_DIMENSION),
+    GN_F0(SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION, SPARK_GLM5_NEXT_MODEL_HC_FN_COLUMNS),
+    GN_F0(1u, SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION), GN_F0(1u, SPARK_GLM5_NEXT_MODEL_HC_SCALE_COUNT),
+    GN_F0(SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION, SPARK_GLM5_NEXT_MODEL_HC_FN_COLUMNS),
+    GN_F0(1u, SPARK_GLM5_NEXT_MODEL_HC_MIX_DIMENSION), GN_F0(1u, SPARK_GLM5_NEXT_MODEL_HC_SCALE_COUNT),
+    GN_F0(SPARK_GLM5_NEXT_MODEL_INDEX_KPOOL, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION),
+    GN_H0(SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_DIMENSION), GN_B0(GN_H, 2u * GN_H),
+    GN_B1(GN_H), GN_B1(GN_H), GN_B1(GN_H)
 };
+#undef GN_H
+#undef GN_B0
+#undef GN_B1
+#undef GN_BR
+#undef GN_BC
+#undef GN_F0
+#undef GN_H0
+#undef GN_HR
+#undef GN_HC
 
-static inline uint32_t Glm5NextPackShapeOf(uint32_t kind, Glm5NextPackShape *shape)
+static inline int32_t gn_split_dim(uint32_t sp, uint32_t tp_degree, uint32_t *rows, uint32_t *cols)
 {
-    if (kind >= GLM5_NEXT_T_COUNT) {
-        return 0u;
-    }
-    shape->payload_type = g5n_shape_table[kind][0];
-    shape->groups = g5n_shape_table[kind][1];
-    shape->rows = g5n_shape_table[kind][2];
-    shape->columns = g5n_shape_table[kind][3];
-    shape->split = g5n_shape_table[kind][4];
-    return 1u;
-}
-
-static inline int32_t g5n_apply_split(Glm5NextPackShape *shape, uint32_t tp_degree)
-{
-    if (shape->split == GLM5_NEXT_SPLIT_ROWS) {
-        if (shape->rows % tp_degree != 0u) {
-            return -2;
-        }
-        shape->rows /= tp_degree;
-    }
-    if (shape->split == GLM5_NEXT_SPLIT_COLUMNS) {
-        if (shape->columns % tp_degree != 0u) {
-            return -2;
-        }
-        shape->columns /= tp_degree;
-    }
+    uint32_t *dim = sp == GLM5_NEXT_SPLIT_ROWS ? rows : 0;
+    if (sp == GLM5_NEXT_SPLIT_COLUMNS)
+        dim = cols;
+    if (!dim)
+        return 0;
+    if (*dim % tp_degree != 0u)
+        return -2;
+    *dim /= tp_degree;
     return 0;
 }
 
-static inline int32_t g5n_check_bounds(
+static inline int32_t gn_entry_check(
     const Glm5NextPackEntry *e,
-    uint64_t payload,
-    uint64_t scale,
-    uint64_t file_bytes)
-{
-    if (payload == 0u || e->payload_bytes != payload || e->scale_bytes != scale) {
-        return -4;
-    }
-    if (e->payload_offset % GLM5_NEXT_PACK_ALIGNMENT != 0u ||
-        e->payload_offset > file_bytes ||
-        e->payload_bytes > file_bytes - e->payload_offset) {
-        return -4;
-    }
-    if (scale == 0u) {
-        return e->scale_offset == 0u ? 0 : -5;
-    }
-    if (e->scale_offset % GLM5_NEXT_PACK_ALIGNMENT != 0u ||
-        e->scale_offset > file_bytes ||
-        e->scale_bytes > file_bytes - e->scale_offset) {
-        return -5;
-    }
-    return 0;
-}
-
-static inline uint32_t g5n_expected_codec(uint32_t payload_type, uint32_t expert_codec)
-{
-    if (payload_type == GLM5_NEXT_PAYLOAD_PACKED) {
-        return expert_codec;
-    }
-    return payload_type == GLM5_NEXT_PAYLOAD_BF16
-        ? SPARK_WEIGHT_CODEC_BF16 : SPARK_WEIGHT_CODEC_NONE;
-}
-
-static inline uint64_t g5n_expected_payload(
-    const Glm5NextPackShape *s,
-    uint32_t codec)
-{
-    uint64_t elems = (uint64_t)s->groups * s->rows * s->columns;
-    if (s->payload_type == GLM5_NEXT_PAYLOAD_BF16) {
-        return elems * 2u;
-    }
-    if (s->payload_type == GLM5_NEXT_PAYLOAD_PACKED) {
-        return SparkWeightCodecPayloadBytes(codec, (uint64_t)s->groups * s->rows, s->columns);
-    }
-    return elems * 4u;
-}
-
-static inline int32_t Glm5NextPackEntryCheck(
-    const Glm5NextPackEntry *entry,
     uint32_t expert_codec,
     uint32_t tp_degree,
     uint64_t file_bytes)
 {
-    Glm5NextPackShape s;
-    uint32_t codec;
-    uint32_t enc;
-    uint64_t payload;
-    uint64_t scale;
-    if (tp_degree == 0u || Glm5NextPackShapeOf(entry->tensor_kind, &s) == 0u ||
-        Glm5NextPackKindAllowed(entry->tensor_kind, entry->layer_index) == 0u) {
+    if (tp_degree == 0u || e->tensor_kind >= GLM5_NEXT_T_COUNT ||
+        gn_kind_allowed(e->tensor_kind, e->layer_index) == 0u)
         return -1;
-    }
-    if (g5n_apply_split(&s, tp_degree) != 0) {
+    const uint32_t *sh = gn_shape_table[e->tensor_kind];
+    uint32_t pt = sh[0], grp = sh[1], rows = sh[2], cols = sh[3];
+    if (gn_split_dim(sh[4], tp_degree, &rows, &cols) != 0)
         return -2;
-    }
-    codec = g5n_expected_codec(s.payload_type, expert_codec);
-    enc = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED
-        ? SparkWeightCodecScaleEncoding(expert_codec) : SPARK_WEIGHT_SCALE_ENCODING_NONE;
-    if (entry->payload_type != s.payload_type || entry->weight_codec != codec ||
-        entry->scale_encoding != enc) {
+    bool pk = pt == GLM5_NEXT_PAYLOAD_PACKED;
+    uint32_t codec = pt == GLM5_NEXT_PAYLOAD_BF16 ? SPARK_WEIGHT_CODEC_BF16 : SPARK_WEIGHT_CODEC_NONE;
+    if (pk)
+        codec = expert_codec;
+    uint32_t enc = pk ? SparkWeightCodecScaleEncoding(expert_codec) : SPARK_WEIGHT_SCALE_ENCODING_NONE;
+    bool meta_ok = e->payload_type == pt && e->weight_codec == codec && e->scale_encoding == enc;
+    if (!meta_ok || e->group_count != grp || e->rows != rows || e->columns != cols)
         return -3;
-    }
-    if (entry->group_count != s.groups || entry->rows != s.rows || entry->columns != s.columns) {
-        return -3;
-    }
-    payload = g5n_expected_payload(&s, codec);
-    scale = s.payload_type == GLM5_NEXT_PAYLOAD_PACKED
-        ? SparkWeightCodecScaleBytes(codec, s.groups, s.rows, s.columns) : 0u;
-    return g5n_check_bounds(entry, payload, scale, file_bytes);
+    uint64_t eb = pt == GLM5_NEXT_PAYLOAD_BF16 ? 2u : 4u;
+    uint64_t pay = pk ? SparkWeightCodecPayloadBytes(codec, (uint64_t)grp * rows, cols)
+        : (uint64_t)grp * rows * cols * eb;
+    uint64_t scale = pk ? SparkWeightCodecScaleBytes(codec, grp, rows, cols) : 0u;
+    return spw_entry_bounds(e, pay, scale, 0u, file_bytes);
 }
+
+#define Glm5NextPackKindAllowed gn_kind_allowed
+#define Glm5NextPackEntryCheck gn_entry_check
 
 #endif
