@@ -72,12 +72,13 @@ SparkStatus SparkDeviceBackendShutdown(void)
 	SparkNvrmCopyGroupClose(&nvrm_gpu);
 	SparkNvrmGpuClose(&nvrm_gpu);
 	NvrmSharedClose();
+	NvrmPoolsReset();
 	return SPARK_STATUS_OK;
 }
 
 static NvrmAllocation *NvrmNew(SparkDeviceAllocation *allocation, const char *operation)
 {
-	NvrmAllocation *nvrm = (NvrmAllocation *)NvrmVmZero(1u,sizeof(*nvrm));
+	NvrmAllocation *nvrm = (NvrmAllocation *)NvrmPoolAcquire(&nvrm_alloc_pool,NVRM_ALLOC_POOL_MAX,sizeof(*nvrm));
 	if ( nvrm == 0 ) {
 		SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,allocation->owner,ENOMEM,
 		"out of host memory");
@@ -101,9 +102,9 @@ SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation)
 	SparkStatus status;
 	if ( nvrm == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
 	if ( allocation->space == SPARK_DEVICE_SPACE_HOST_PAGEABLE ) {
-		nvrm->heap = NvrmVmZero(1u,(size_t)allocation->bytes);
+		nvrm->heap = NvrmPageableAlloc(nvrm,allocation->bytes);
 		if ( nvrm->heap == 0 ) {
-			NvrmVmRelease(nvrm);
+			NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 			return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",allocation->owner,ENOMEM,
 		"out of host memory");
 		}
@@ -116,7 +117,7 @@ SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation)
 		&nvrm->memory,allocation->owner);
 	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmMemoryRelease(&nvrm_gpu,&nvrm->memory);
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	allocation->host = private_space != 0u ? 0 : nvrm->memory.cpu;
@@ -134,7 +135,7 @@ SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *allocation, void *
 	if ( nvrm == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
 	status = SparkNvrmMemoryAttach(&nvrm_gpu,host,allocation->bytes,kind,&nvrm->memory,allocation->owner);
 	if ( status != SPARK_STATUS_OK ) {
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	allocation->host = host;
@@ -166,7 +167,7 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int32_t
 	if ( nvrm == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
 	if ( allocation->bytes > UINT64_MAX - lead ||
 		lead + allocation->bytes > UINT64_MAX - (SPARK_NVRM_PAGE_BYTES - 1u) ) {
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 		return NvrmBadArg("map_file", allocation->owner,
 		"the mapped file range overflows");
 	}
@@ -175,7 +176,7 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int32_t
 	nvrm->mapping = mmap(0,(size_t)nvrm->mapping_bytes,PROT_READ,MAP_SHARED,fd,(off_t)aligned);
 	if ( nvrm->mapping == MAP_FAILED ) {
 		const int32_t error = (int32_t)errno;
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 		return SparkDeviceRecordError(error == ENOMEM ? SPARK_STATUS_CAPACITY_EXCEEDED :
 		SPARK_STATUS_INVALID_ARGUMENT,"map_file",allocation->owner,error,
 			"cannot map the file range");
@@ -184,7 +185,7 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int32_t
 		SPARK_NVRM_MEMORY_USER_READ_ONLY,&nvrm->memory,allocation->owner);
 	if ( status != SPARK_STATUS_OK ) {
 		munmap(nvrm->mapping,(size_t)nvrm->mapping_bytes);
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	allocation->host = (uint8_t *)nvrm->mapping + (offset - aligned);
@@ -201,8 +202,8 @@ void SparkDeviceBackendRelease(SparkDeviceAllocation *allocation)
 		SparkNvrmMemoryRelease(&nvrm_gpu,&nvrm->memory);
 	if ( nvrm->mapping != 0 )
 		munmap(nvrm->mapping,(size_t)nvrm->mapping_bytes);
-	NvrmVmRelease(nvrm->heap);
-	NvrmVmRelease(nvrm);
+	NvrmPageableFree(nvrm);
+	NvrmPoolRecycle(&nvrm_alloc_pool,&nvrm->free_link);
 	allocation->backend = 0;
 }
 
@@ -495,7 +496,7 @@ SparkStatus SparkDeviceBackendFill(SparkDeviceQueue *queue, const SparkDeviceAll
 
 SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue)
 {
-	NvrmQueue *nvrm = (NvrmQueue *)NvrmVmZero(1u,sizeof(*nvrm));
+	NvrmQueue *nvrm = (NvrmQueue *)NvrmPoolAcquire(&nvrm_queue_pool,NVRM_QUEUE_POOL_MAX,sizeof(*nvrm));
 	SparkStatus status;
 	if ( nvrm == 0 )
 		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"queue_create",queue->owner,ENOMEM,
@@ -516,7 +517,7 @@ SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue)
 		}
 	}
 	if ( status != SPARK_STATUS_OK ) {
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_queue_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	nvrm->ends[0] = nvrm->channel.fence_value;
@@ -560,7 +561,7 @@ void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue)
 	if ( nvrm->slots.bytes != 0u )
 		SparkNvrmMemoryRelease(&nvrm_gpu,&nvrm->slots);
 	pthread_mutex_destroy(&nvrm->history_lock);
-	NvrmVmRelease(nvrm);
+	NvrmPoolRecycle(&nvrm_queue_pool,&nvrm->free_link);
 	queue->backend = 0;
 }
 
@@ -706,7 +707,7 @@ static SparkStatus NvrmEventGrow(void)
 
 SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *event)
 {
-	NvrmEvent *nvrm = (NvrmEvent *)NvrmVmZero(1u,sizeof(*nvrm));
+	NvrmEvent *nvrm = (NvrmEvent *)NvrmPoolAcquire(&nvrm_event_pool,NVRM_EVENT_POOL_MAX,sizeof(*nvrm));
 	const SparkNvrmMemory *chunk;
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( nvrm == 0 )
@@ -715,7 +716,7 @@ SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *event)
 	if ( nvrm_events.free_count == 0u )
 		status = NvrmEventGrow();
 	if ( status != SPARK_STATUS_OK ) {
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_event_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	nvrm->slot = nvrm_events.free_slots[--nvrm_events.free_count];
@@ -735,7 +736,7 @@ void SparkDeviceBackendEventDestroy(SparkDeviceEvent *event)
 	if ( nvrm != 0 ) {
 		nvrm_events.free_slots[nvrm_events.free_count++] = nvrm->slot;
 		pthread_mutex_destroy(&nvrm->lock);
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_event_pool,&nvrm->free_link);
 	}
 	event->backend = 0;
 }
@@ -817,7 +818,7 @@ void SparkNvrmMemoryLibrarySet(const SparkNvrmMemoryImage *image)
 
 SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *library, const char *path)
 {
-	NvrmLibrary *nvrm = (NvrmLibrary *)NvrmVmZero(1u,sizeof(*nvrm));
+	NvrmLibrary *nvrm = (NvrmLibrary *)NvrmPoolAcquire(&nvrm_library_pool,NVRM_LIBRARY_POOL_MAX,sizeof(*nvrm));
 	SparkStatus status;
 	if ( nvrm == 0 )
 		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"library_load",library->owner,ENOMEM,
@@ -827,7 +828,7 @@ SparkStatus SparkDeviceBackendLibraryLoad(SparkDeviceLibrary *library, const cha
 			nvrm_memory_image->manifest,nvrm_memory_image->manifest_bytes,&nvrm->program,library->owner) :
 		SparkNvrmProgramLoadFile(&nvrm_gpu,path,&nvrm->program,library->owner);
 	if ( status != SPARK_STATUS_OK ) {
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_library_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	library->backend = nvrm;
@@ -839,17 +840,24 @@ void SparkDeviceBackendLibraryUnload(SparkDeviceLibrary *library)
 	NvrmLibrary *nvrm = (NvrmLibrary *)library->backend;
 	if ( nvrm != 0 ) {
 		SparkNvrmProgramRelease(&nvrm_gpu,&nvrm->program);
-		NvrmVmRelease(nvrm);
+		RegArenaClear(&nvrm->arena);
+		NvrmPoolRecycle(&nvrm_library_pool,&nvrm->free_link);
 	}
 	library->backend = 0;
 }
 
-static SparkStatus NvrmKernelLayout(NvrmKernel *nvrm, SparkDeviceKernel *kernel,
-		const SparkNvrmManifestKernel *reported)
+static SparkStatus NvrmKernelLayout(NvrmLibrary *library, NvrmKernel *nvrm,
+		SparkDeviceKernel *kernel, const SparkNvrmManifestKernel *reported)
 {
+	const size_t bytes = (size_t)(reported->parameter_count != 0u ?
+		reported->parameter_count : 1u) * sizeof(*nvrm->parameters);
 	uint32_t index;
-	nvrm->parameters = (SparkDeviceParameter *)NvrmVmZero(reported->parameter_count != 0u ?
-		reported->parameter_count : 1u,sizeof(*nvrm->parameters));
+	pthread_mutex_lock(&nvrm_pool_lock);
+	nvrm->parameters = (SparkDeviceParameter *)RegArenaAlloc(&library->arena,bytes);
+	if ( nvrm->parameters != 0 ) library->parameter_bytes += (uint64_t)bytes;
+	pthread_mutex_unlock(&nvrm_pool_lock);
+	if ( nvrm->parameters != 0 )
+		memset(nvrm->parameters,0,bytes);
 	if ( nvrm->parameters == 0 )
 		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_create",kernel->name,ENOMEM,
 		"out of host memory for the parameter table");
@@ -877,7 +885,7 @@ SparkStatus NvrmKernelShort(SparkDeviceLibrary *library, const char *name,
 
 SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char *name)
 {
-	const NvrmLibrary *library = (const NvrmLibrary *)kernel->library->backend;
+	NvrmLibrary *library = (NvrmLibrary *)kernel->library->backend;
 	const SparkNvrmCubinKernel *found = SparkNvrmCubinKernelNamed(&library->program.cubin,name);
 	const SparkNvrmManifestKernel *reported = SparkNvrmManifestKernelNamed(&library->program.manifest,name);
 	NvrmKernel *nvrm;
@@ -886,16 +894,16 @@ SparkStatus SparkDeviceBackendKernelCreate(SparkDeviceKernel *kernel, const char
 		return SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"kernel_create",name,0,
 		"the kernel library has no kernel by that name");
 	if ( SparkNvrmKernelRunnable(found,name) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	nvrm = (NvrmKernel *)NvrmVmZero(1u,sizeof(*nvrm));
+	nvrm = (NvrmKernel *)NvrmPoolAcquire(&nvrm_kernel_pool,NVRM_KERNEL_POOL_MAX,sizeof(*nvrm));
 	if ( nvrm == 0 )
 		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_create",name,ENOMEM,
 		"out of host memory");
 	nvrm->library = library;
 	nvrm->kernel = found;
 	nvrm->overlay_index = -1;
-	status = NvrmKernelLayout(nvrm,kernel,reported);
+	status = NvrmKernelLayout(library,nvrm,kernel,reported);
 	if ( status != SPARK_STATUS_OK ) {
-		NvrmVmRelease(nvrm);
+		NvrmPoolRecycle(&nvrm_kernel_pool,&nvrm->free_link);
 		SPARK_FAIL(status);
 	}
 	kernel->info.max_threads = reported->max_threads != 0u ? reported->max_threads : NVRM_DEFAULT_THREADS;
@@ -955,8 +963,8 @@ void SparkDeviceBackendKernelDestroy(SparkDeviceKernel *kernel)
 {
 	NvrmKernel *nvrm = (NvrmKernel *)kernel->backend;
 	if ( nvrm != 0 ) {
-		NvrmVmRelease(nvrm->parameters);
-		NvrmVmRelease(nvrm);
+		nvrm->parameters = 0;
+		NvrmPoolRecycle(&nvrm_kernel_pool,&nvrm->free_link);
 	}
 	kernel->info.parameters = 0;
 	kernel->backend = 0;

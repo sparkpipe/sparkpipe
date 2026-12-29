@@ -14,48 +14,29 @@
 #include "runtime/device/nvrm/nvrm_host.h"
 #include "runtime/device/nvrm/nvrm_image.h"
 #include "runtime/device/nvrm/nvrm_launch.h"
-#include "runtime/device/nvrm/nvrm_register.h"
+#include "runtime/device/nvrm/nvrm_register_util.h"
 #include "runtime/device/nvrm/nvrm_resources.h"
 #include "runtime/device/nvrm/nvrm_occupancy.h"
 #include "runtime/device/nvrm/nvrm_wait.h"
 #include "ctrl/ctrl2080/ctrl2080gpu.h"
 
-#define NVRM_VM_HDR 64u
+#define NVRM_ALLOC_POOL_MAX 16384u
+#define NVRM_QUEUE_POOL_MAX 256u
+#define NVRM_EVENT_POOL_MAX 4096u
+#define NVRM_LIBRARY_POOL_MAX 256u
+#define NVRM_KERNEL_POOL_MAX 16384u
+#define NVRM_IMAGE_POOL_MAX 512u
+#define NVRM_PAGEABLE_SMALL_BYTES 4096u
 
-static inline void *NvrmVmZero(size_t count, size_t size)
-{
-	if ( count == 0u || size == 0u || count > (SIZE_MAX - NVRM_VM_HDR) / size )
-		return 0;
-	const uint64_t pay = (uint64_t)(count * size), tot = pay + NVRM_VM_HDR;
-	uint8_t *raw = (uint8_t *)mmap(0, (size_t)tot, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if ( raw == MAP_FAILED ) return 0;
-	memcpy(raw, &tot, sizeof(tot));
-	memcpy(raw + sizeof(tot), &pay, sizeof(pay));
-	return raw + NVRM_VM_HDR;
-}
+typedef struct NvrmFreeLink {
+	struct NvrmFreeLink *next;
+} NvrmFreeLink;
 
-static inline void NvrmVmRelease(void *ptr)
-{
-	if ( ptr == 0 ) return;
-	uint8_t *raw = (uint8_t *)ptr - NVRM_VM_HDR;
-	uint64_t tot = 0u;
-	memcpy(&tot, raw, sizeof(tot));
-	if ( tot != 0u ) (void)munmap(raw, (size_t)tot);
-}
-
-static inline void *NvrmVmResize(void *old_ptr, size_t new_bytes)
-{
-	void * dst = NvrmVmZero(1u, new_bytes);
-	if ( dst == 0 || old_ptr == 0 ) {
-		if ( dst != 0 ) NvrmVmRelease(old_ptr);
-		return dst;
-	}
-	uint64_t old_pay = 0u;
-	memcpy(&old_pay, (const uint8_t *)old_ptr - NVRM_VM_HDR + sizeof(uint64_t), sizeof(old_pay));
-	memcpy(dst, old_ptr, old_pay < (uint64_t)new_bytes ? (size_t)old_pay : new_bytes);
-	NvrmVmRelease(old_ptr);
-	return dst;
-}
+typedef struct NvrmPool {
+	NvrmFreeLink *free_head;
+	uint8_t *storage;
+	uint32_t used;
+} NvrmPool;
 #define NVRM_INSTANCE UINT64_C(0x6e76726d00000001)
 #define NVRM_SHARED_GRANULARITY SPARK_NVRM_HUGE_PAGE_BYTES
 #define NvrmMemCreateHost SparkDeviceBackendMemoryCreateHost
@@ -92,6 +73,8 @@ typedef enum NvrmOperation {
 } NvrmOperation;
 
 typedef struct NvrmAllocation {
+	NvrmFreeLink free_link;
+	RegArena heap_arena;
 	SparkNvrmMemory memory;
 	void *heap;
 	void *mapping;
@@ -102,7 +85,7 @@ typedef struct NvrmPatchedNode {
 	uint32_t node;
 	uint32_t place_begin;
 	uint32_t place_count;
-	uint32_t has_grid;
+	uint8_t has_grid;
 } NvrmPatchedNode;
 
 typedef struct NvrmOverlayCount {
@@ -111,6 +94,9 @@ typedef struct NvrmOverlayCount {
 } NvrmOverlayCount;
 
 typedef struct NvrmImage {
+	NvrmFreeLink free_link;
+	RegArena arena;
+	uint32_t overlay_cap;
 	SparkNvrmMemory memory;
 	SparkNvrmStep *steps;
 	uint32_t step_count;
@@ -139,6 +125,7 @@ typedef struct NvrmImage {
 } NvrmImage;
 
 typedef struct NvrmQueue {
+	NvrmFreeLink free_link;
 	pthread_mutex_t history_lock;
 	SparkNvrmWaitHistory history;
 	SparkNvrmChannel channel;
@@ -165,10 +152,14 @@ typedef struct NvrmQueue {
 } NvrmQueue;
 
 typedef struct NvrmLibrary {
+	NvrmFreeLink free_link;
+	RegArena arena;
 	SparkNvrmProgram program;
+	uint64_t parameter_bytes;
 } NvrmLibrary;
 
 typedef struct NvrmKernel {
+	NvrmFreeLink free_link;
 	const NvrmLibrary *library;
 	const SparkNvrmCubinKernel *kernel;
 	SparkDeviceParameter *parameters;
@@ -177,6 +168,7 @@ typedef struct NvrmKernel {
 } NvrmKernel;
 
 typedef struct NvrmEvent {
+	NvrmFreeLink free_link;
 	pthread_mutex_t lock;
 	uint32_t slot;
 	uint64_t address;
@@ -227,6 +219,100 @@ static NvrmSpans nvrm_reservations;
 static NvrmSpans nvrm_mappings;
 static pthread_mutex_t nvrm_queues_lock = PTHREAD_MUTEX_INITIALIZER;
 static NvrmQueue *nvrm_queues;
+static RegArena nvrm_shared_arena;
+static pthread_mutex_t nvrm_pool_lock = PTHREAD_MUTEX_INITIALIZER;
+static NvrmAllocation nvrm_alloc_storage[NVRM_ALLOC_POOL_MAX];
+static NvrmQueue nvrm_queue_storage[NVRM_QUEUE_POOL_MAX];
+static NvrmEvent nvrm_event_storage[NVRM_EVENT_POOL_MAX];
+static NvrmLibrary nvrm_library_storage[NVRM_LIBRARY_POOL_MAX];
+static NvrmKernel nvrm_kernel_storage[NVRM_KERNEL_POOL_MAX];
+static NvrmImage nvrm_image_storage[NVRM_IMAGE_POOL_MAX];
+static NvrmPool nvrm_alloc_pool = {0, (uint8_t *)nvrm_alloc_storage, 0u};
+static NvrmPool nvrm_queue_pool = {0, (uint8_t *)nvrm_queue_storage, 0u};
+static NvrmPool nvrm_event_pool = {0, (uint8_t *)nvrm_event_storage, 0u};
+static NvrmPool nvrm_library_pool = {0, (uint8_t *)nvrm_library_storage, 0u};
+static NvrmPool nvrm_kernel_pool = {0, (uint8_t *)nvrm_kernel_storage, 0u};
+static NvrmPool nvrm_image_pool = {0, (uint8_t *)nvrm_image_storage, 0u};
+static RegArena nvrm_heap_arena;
+static NvrmFreeLink *nvrm_heap_free;
+
+static inline void *NvrmPoolAcquire(NvrmPool *pool, uint32_t capacity, size_t item_bytes)
+{
+	void *slot = 0;
+	pthread_mutex_lock(&nvrm_pool_lock);
+	if ( pool->free_head != 0 ) {
+		slot = pool->free_head;
+		pool->free_head = pool->free_head->next;
+	} else if ( pool->used < capacity ) {
+		slot = pool->storage + (size_t)pool->used * item_bytes;
+		pool->used++;
+	}
+	pthread_mutex_unlock(&nvrm_pool_lock);
+	if ( slot != 0 )
+		memset(slot, 0, item_bytes);
+	return slot;
+}
+
+static inline void NvrmPoolRecycle(NvrmPool *pool, NvrmFreeLink *link)
+{
+	if ( link == 0 ) return;
+	pthread_mutex_lock(&nvrm_pool_lock);
+	link->next = pool->free_head;
+	pool->free_head = link;
+	pthread_mutex_unlock(&nvrm_pool_lock);
+}
+
+static inline void *NvrmPageableAlloc(NvrmAllocation *nvrm, uint64_t bytes)
+{
+	void *block = 0;
+	if ( bytes == 0u || bytes > (uint64_t)SIZE_MAX ) return 0;
+	if ( bytes > NVRM_PAGEABLE_SMALL_BYTES )
+		return RegArenaAlloc(&nvrm->heap_arena, (size_t)bytes);
+	pthread_mutex_lock(&nvrm_pool_lock);
+	if ( nvrm_heap_free != 0 ) {
+		block = nvrm_heap_free;
+		nvrm_heap_free = nvrm_heap_free->next;
+	} else {
+		block = RegArenaAlloc(&nvrm_heap_arena, NVRM_PAGEABLE_SMALL_BYTES);
+	}
+	pthread_mutex_unlock(&nvrm_pool_lock);
+	if ( block != 0 )
+		memset(block, 0, (size_t)bytes);
+	return block;
+}
+
+static inline void NvrmPageableFree(NvrmAllocation *nvrm)
+{
+	NvrmFreeLink *link;
+	if ( nvrm->heap_arena.head != 0 ) {
+		RegArenaClear(&nvrm->heap_arena);
+		nvrm->heap = 0;
+		return;
+	}
+	if ( nvrm->heap == 0 ) return;
+	link = (NvrmFreeLink *)nvrm->heap;
+	pthread_mutex_lock(&nvrm_pool_lock);
+	link->next = nvrm_heap_free;
+	nvrm_heap_free = link;
+	pthread_mutex_unlock(&nvrm_pool_lock);
+	nvrm->heap = 0;
+}
+
+static inline void NvrmPoolsReset(void)
+{
+	NvrmPool *const all[6] = {
+		&nvrm_alloc_pool, &nvrm_queue_pool, &nvrm_event_pool,
+		&nvrm_library_pool, &nvrm_kernel_pool, &nvrm_image_pool
+	};
+	pthread_mutex_lock(&nvrm_pool_lock);
+	for ( uint32_t i = 0u; i < 6u; i++ ) {
+		all[i]->free_head = 0;
+		all[i]->used = 0u;
+	}
+	RegArenaClear(&nvrm_heap_arena);
+	nvrm_heap_free = 0;
+	pthread_mutex_unlock(&nvrm_pool_lock);
+}
 
 static uint32_t NvrmMappingsSpan(uint64_t address, uint64_t bytes, uint32_t write);
 static uint32_t NvrmReservationHolds(uint64_t address, uint64_t bytes);
@@ -251,17 +337,14 @@ static uint32_t NvrmSharedAligned(uint64_t value)
 
 static SparkStatus NvrmSpansRoom(NvrmSpans *spans, uint32_t more, const char *operation)
 {
-	NvrmSpan *grown;
-	uint32_t capacity = spans->capacity != 0u ? spans->capacity : 64u;
-	if ( spans->count + more <= spans->capacity ) return SPARK_STATUS_OK;
-	while ( capacity < spans->count + more )
-		capacity *= 2u;
-	grown = (NvrmSpan *)NvrmVmResize(spans->items,(size_t)capacity * sizeof(*grown));
-	if ( grown == 0 )
-		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,"",ENOMEM,
-		"out of host memory for the shared memory table");
-	spans->items = grown;
-	spans->capacity = capacity;
+	if ( more > UINT32_MAX - spans->count )
+		return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, operation, "", ENOMEM,
+			"out of host memory for the shared memory table");
+	while ( spans->count + more > spans->capacity )
+		if ( !RegArenaGrow(&nvrm_shared_arena, &spans->items, &spans->capacity,
+			spans->capacity, sizeof(*spans->items)) )
+			return SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, operation, "", ENOMEM,
+				"out of host memory for the shared memory table");
 	return SPARK_STATUS_OK;
 }
 
@@ -307,22 +390,13 @@ static SparkStatus NvrmSharedAdd(uint32_t handle, uint64_t bytes, uint32_t host,
 {
 	SparkStatus status = SPARK_STATUS_OK;
 	pthread_mutex_lock(&nvrm_shared_lock);
-	if ( nvrm_shared_count == nvrm_shared_capacity ) {
-		const size_t cap = nvrm_shared_capacity > UINT32_MAX / 2u ? 0u : (nvrm_shared_capacity != 0u ?
-		(size_t)nvrm_shared_capacity * 2u : 64u);
-		NvrmShared *grown = (cap != 0u && cap <= SIZE_MAX / sizeof(*grown)) ?
-		(NvrmShared *)NvrmVmResize(nvrm_shared,cap * sizeof(*grown)) : 0;
-		if ( grown == 0 )
-			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,"",ENOMEM,
-		"out of host memory for the shared memory table");
-		else {
-			nvrm_shared = grown;
-			nvrm_shared_capacity = (uint32_t)cap;
-		}
-	}
+	if ( !RegArenaGrow(&nvrm_shared_arena, &nvrm_shared, &nvrm_shared_capacity,
+		nvrm_shared_count, sizeof(*nvrm_shared)) )
+		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED, operation, "", ENOMEM,
+			"out of host memory for the shared memory table");
 	if ( status == SPARK_STATUS_OK ) {
 		NvrmShared *shared = &nvrm_shared[nvrm_shared_count++];
-		memset(shared,0,sizeof(*shared));
+		memset(shared, 0, sizeof(*shared));
 		shared->id = ++nvrm_shared_serial;
 		shared->handle = handle;
 		shared->bytes = bytes;
@@ -348,9 +422,7 @@ static void NvrmSharedClose(void)
 	for (index = 0u; index < nvrm_mappings.count; index++)
 		if ( nvrm_mappings.items[index].cpu_fd >= 0 )
 			close(nvrm_mappings.items[index].cpu_fd);
-	NvrmVmRelease(nvrm_shared);
-	NvrmVmRelease(nvrm_reservations.items);
-	NvrmVmRelease(nvrm_mappings.items);
+	RegArenaClear(&nvrm_shared_arena);
 	nvrm_shared = 0;
 	nvrm_shared_count = 0u;
 	nvrm_shared_capacity = 0u;

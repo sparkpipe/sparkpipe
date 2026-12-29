@@ -146,17 +146,17 @@ typedef struct SparkDsv41FlashStagePackEntry
 	uint64_t scale_bytes;
 } SparkDsv41FlashStagePackEntry;
 
+#pragma pack()
+
 typedef struct SparkDsv41FlashStagePackTensorShape
 {
-	uint32_t payload_type;
-	uint32_t weight_codec;
-	uint32_t scale_encoding;
+	uint8_t payload_type;
+	uint8_t weight_codec;
+	uint8_t scale_encoding;
 	uint32_t group_count;
 	uint32_t rows;
 	uint32_t columns;
 } SparkDsv41FlashStagePackTensorShape;
-
-#pragma pack()
 
 #define SPARK_DSV41_FLASH_STAGEPACK_HEADER_BYTES ((uint32_t)sizeof(SparkDsv41FlashStagePackHeader))
 #define SPARK_DSV41_FLASH_STAGEPACK_ENTRY_BYTES ((uint32_t)sizeof(SparkDsv41FlashStagePackEntry))

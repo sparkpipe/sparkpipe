@@ -146,16 +146,11 @@ static void NvrmImageFree(NvrmImage *image)
 {
 	SparkDeviceProgramOpRelease(image->ops[0]);
 	SparkDeviceProgramOpRelease(image->ops[1]);
-	NvrmVmRelease(image->kernels);
-	NvrmVmRelease(image->overlay_counts);
 	SparkNvrmLatchRangeGive(image->latch, image->latch_count);
 	if ( image->memory.bytes != 0u )
 		SparkNvrmMemoryRelease(&nvrm_gpu, &image->memory);
-	NvrmVmRelease(image->steps);
-	NvrmVmRelease(image->patched);
-	NvrmVmRelease(image->place_order);
-	NvrmVmRelease(image->scratch);
-	NvrmVmRelease(image);
+	RegArenaClear(&image->arena);
+	NvrmPoolRecycle(&nvrm_image_pool, &image->free_link);
 }
 
 static SparkStatus NvrmImageDescribe(NvrmImage *image, uint32_t ring,
@@ -292,13 +287,11 @@ static void NvrmImageOverlayAdd(NvrmImage *image, uint32_t overlay_index)
 			image->overlay_counts[i].count++;
 			return;
 		}
-	NvrmOverlayCount *g = (NvrmOverlayCount *)NvrmVmResize(image->overlay_counts,
-		(size_t)(image->overlay_count + 1u) * sizeof(*g));
-	if ( g == 0 ) return;
-	image->overlay_counts = g;
+	if ( !RegArenaGrow(&image->arena, &image->overlay_counts, &image->overlay_cap,
+		image->overlay_count, sizeof(*image->overlay_counts)) )
+		return;
 	image->overlay_counts[image->overlay_count++] = (NvrmOverlayCount){ overlay_index, 1u };
 }
-
 
 static SparkStatus NvrmImageCopyStep(NvrmImage *image, const SparkDeviceProgram *program,
 		uint32_t idx, uint64_t *slots)
@@ -401,28 +394,38 @@ static SparkStatus NvrmImageLayout(NvrmImage *image, const SparkDeviceProgram *p
 	return SPARK_STATUS_OK;
 }
 
+static void *NvrmImageZeros(NvrmImage *im, size_t count, size_t item_bytes)
+{
+	void *ptr;
+	if ( count == 0u || item_bytes == 0u || count > SIZE_MAX / item_bytes ) return 0;
+	ptr = RegArenaAlloc(&im->arena, count * item_bytes);
+	if ( ptr != 0 )
+		memset(ptr, 0, count * item_bytes);
+	return ptr;
+}
+
 static NvrmImage *NvrmImageAlloc(const SparkDeviceProgram *p)
 {
-	NvrmImage *im = (NvrmImage *)NvrmVmZero(1u, sizeof(*im));
+	NvrmImage *im = (NvrmImage *)NvrmPoolAcquire(&nvrm_image_pool, NVRM_IMAGE_POOL_MAX, sizeof(*im));
 	if ( im == 0 ) return 0;
 	if ( p->node_count != 0u ) {
-		im->steps = (SparkNvrmStep *)NvrmVmZero(p->node_count, sizeof(*im->steps));
-		im->kernels = (const SparkDeviceKernel **)NvrmVmZero(p->node_count, sizeof(*im->kernels));
+		im->steps = (SparkNvrmStep *)NvrmImageZeros(im, p->node_count, sizeof(*im->steps));
+		im->kernels = (const SparkDeviceKernel **)NvrmImageZeros(im, p->node_count, sizeof(*im->kernels));
 		if ( !im->steps || !im->kernels ) {
 			NvrmImageFree(im);
 			return 0;
 		}
 	}
 	if ( p->place_count != 0u ) {
-		im->patched = (NvrmPatchedNode *)NvrmVmZero(p->place_count, sizeof(*im->patched));
-		im->place_order = (uint32_t *)NvrmVmZero(p->place_count, sizeof(*im->place_order));
+		im->patched = (NvrmPatchedNode *)NvrmImageZeros(im, p->place_count, sizeof(*im->patched));
+		im->place_order = (uint32_t *)NvrmImageZeros(im, p->place_count, sizeof(*im->place_order));
 		if ( !im->patched || !im->place_order ) {
 			NvrmImageFree(im);
 			return 0;
 		}
 	}
 	if ( p->scratch_bytes != 0u ) {
-		im->scratch = (uint8_t *)NvrmVmZero(1u, p->scratch_bytes);
+		im->scratch = (uint8_t *)NvrmImageZeros(im, 1u, p->scratch_bytes);
 		if ( !im->scratch ) {
 			NvrmImageFree(im);
 			return 0;
@@ -430,7 +433,6 @@ static NvrmImage *NvrmImageAlloc(const SparkDeviceProgram *p)
 	}
 	return im;
 }
-
 
 static SparkStatus NvrmImageWriteRing(NvrmImage *image, uint32_t ring, const SparkDeviceProgram *program)
 {
