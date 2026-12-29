@@ -63,6 +63,7 @@ int main(void) {
                              0x4000u, 0x5000u, 0x6000u, 1e-4f, 0.9f, 0.95f, 1.1f, 1.05f, 1e-8f, 0.01f, 1.0f };
     assert(Skl2TrainLaunchAdamwRepack(&br, &q, &ad) == SPARK_STATUS_OK);
     Skl2MoeCombineBwdArgs mc = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 10u, 8u, 2048u };
+    assert(Skl2TrainLaunchMoeCombineBwdBounded(&br, &q, &mc, 80u) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchMoeCombineBwd(&br, &q, &mc) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchMoeExpertHist(&br, &q, 0x1000u, 0x2000u, 600u, 256u) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchMoeRouterBiasAuxfree(&br, &q, 0x2000u, 0x3000u, 600u, 256u, 1e-3f, 0.1f) == SPARK_STATUS_OK);
@@ -80,6 +81,8 @@ int main(void) {
     assert(Skl2TrainLaunchDeterministicAllreduceF32(&br, &q, peers, 2u, 0x3000u, 512u) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchDeterministicReduceScatterF32(&br, &q, peers, 2u, 1u, 0x3000u, 256u) == SPARK_STATUS_OK);
     Skl2EmbedKtokEngramArgs ek = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 16u, 512u, 255u, 4095u, 0.5f, 0.25f };
+    assert(Skl2TrainLaunchEmbedKtokEngramVocabFwd(&br, &q, &ek, 32000u) == SPARK_STATUS_OK);
+    assert(Skl2TrainLaunchEmbedKtokEngramVocabBwd(&br, &q, &ek, 32000u) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchEmbedKtokEngramFwd(&br, &q, &ek) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchEmbedKtokEngramBwd(&br, &q, &ek) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchGradNormSqF32(&br, &q, 0x1000u, 0x2000u, 2048u) == SPARK_STATUS_OK);
@@ -146,8 +149,44 @@ int main(void) {
     assert(Skl2TrainLaunchDeterministicReduceScatterF32(&br, &q, bad_peers, 2u, 1u, 0x3000u, 256u) == SPARK_STATUS_INVALID_ARGUMENT);
     assert(Skl2TrainLaunchDeterministicReduceScatterF32(&br, &q, peers, 2u, 1u, 0x3000u, 0x90000000u) == SPARK_STATUS_INVALID_ARGUMENT);
 
-    Skl2EmbedKtokEngramArgs ek_bad = ek; ek_bad.tab_ktok = 0u;
+    Skl2EmbedKtokEngramArgs ek_bad = ek;
+    ek_bad.tab_ktok = 0u;
     assert(Skl2TrainLaunchEmbedKtokEngramFwd(&br, &q, &ek_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+    ek_bad = ek;
+    ek_bad.tab_engram = 0u;
+    assert(Skl2TrainLaunchEmbedKtokEngramBwd(&br, &q, &ek_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+    assert(Skl2TrainLaunchEmbedKtokEngramVocabFwd(&br, &q, &ek, 0u) == SPARK_STATUS_INVALID_ARGUMENT);
+    assert(Skl2TrainLaunchEmbedKtokEngramVocabBwd(&br, &q, &ek, 0u) == SPARK_STATUS_INVALID_ARGUMENT);
+    ek_bad = ek;
+    ek_bad.k_half_mask = 0xFFFFFFFFu;
+    assert(Skl2TrainLaunchEmbedKtokEngramFwd(&br, &q, &ek_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+    ek_bad = ek;
+    ek_bad.k_half_mask = 0x55555555u;
+    assert(Skl2TrainLaunchEmbedKtokEngramBwd(&br, &q, &ek_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+
+    assert(Skl2TrainLaunchMoeCombineBwdBounded(&br, &q, &mc, 0u) == SPARK_STATUS_INVALID_ARGUMENT);
+
+    fm_bad = fm;
+    fm_bad.heads = 2u;
+    fm_bad.kv_heads = 8u;
+    assert(Skl2TrainLaunchFlashMlaFwd(&br, &q, &fm_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+    fm_bad = fm;
+    fm_bad.heads = 7u;
+    fm_bad.kv_heads = 2u;
+    assert(Skl2TrainLaunchFlashMlaBwd(&br, &q, &fm_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+
+    Skl2GqaSpectreeArgs gs_bad = gs;
+    gs_bad.gqa_shift = 32u;
+    assert(Skl2TrainLaunchGqaSpectreeFwd(&br, &q, &gs_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+    gs_bad = gs;
+    gs_bad.kv_heads = 4u;
+    assert(Skl2TrainLaunchGqaSpectreeBwdDkv(&br, &q, &gs_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+
+    Skl2AdamwBf16ShadowArgs abf_bad = abf;
+    abf_bad.live_bf16x2 = 0x5001u;
+    assert(Skl2TrainLaunchAdamwBf16Shadow(&br, &q, &abf_bad) == SPARK_STATUS_INVALID_ARGUMENT);
+    abf_bad.live_bf16x2 = 0x5004u;
+    assert(Skl2TrainLaunchAdamwBf16Shadow(&br, &q, &abf_bad) == SPARK_STATUS_OK);
 
     assert(Skl2TrainLaunchArPackF32ToBf16Sys(&br, &q, 0x1000u, 0x2000u, 0xFFFFFFFCu, 0xFFFFFFFFu) == SPARK_STATUS_OK);
     assert(Skl2TrainLaunchArUnpackBf16SysToF32(&br, &q, 0x1000u, 0x2000u, 0xFFFFFFFFu, 0.5f) == SPARK_STATUS_OK);

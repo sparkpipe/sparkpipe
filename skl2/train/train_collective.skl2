@@ -4,8 +4,9 @@ macro det_rank_sum(peer_srcs, elem_idx, deg, out_sum) {
     reg f32 acc = 0.0f;
     for (reg u32 r = 0; r < deg; r += 1) {
         reg u64 p = param_u64(peer_srcs, r << 3);
-        reg f32 v = u32_as_f32(ldg32_persist(ptr_add(p, elem_idx, 4)));
-        acc = acc + v;
+        if ((u64_lo(p) | u64_hi(p)) != 0) {
+            acc = acc + u32_as_f32(ldg32_persist(ptr_add(p, elem_idx, 4)));
+        }
     }
     out_sum = acc;
 }

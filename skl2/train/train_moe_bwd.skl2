@@ -1,5 +1,24 @@
 import "train_stdlib.skl2";
 
+macro moe_tail_add(p16, add_f32) {
+    reg u32 plo = u64_lo(p16);
+    reg u64 p64 = u64_pack(plo & 0xFFFFFFF8, u64_hi(p16));
+    reg u32 sh = (plo & 2) << 3;
+    reg u32 hi_w = (plo & 4) >> 2;
+    reg u32 mask = ~(0xFFFF << sh);
+    reg u64 cur = ldg64_stream(p64);
+    reg u32 done = 0;
+    while (done == 0) {
+        reg u32 w = (hi_w != 0) ? u64_hi(cur) : u64_lo(cur);
+        reg u32 s16 = f32_to_bf16(bf16_to_f32((w >> sh) & 0xFFFF) + add_f32);
+        reg u32 nw = (w & mask) | ((s16 & 0xFFFF) << sh);
+        reg u64 nxt = (hi_w != 0) ? u64_pack(u64_lo(cur), nw) : u64_pack(nw, u64_hi(cur));
+        reg u64 old = atomg_cas_u64(p64, cur, nxt);
+        done = (u64_lo(old) == u64_lo(cur) && u64_hi(old) == u64_hi(cur)) ? 1 : 0;
+        cur = old;
+    }
+}
+
 macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
     reg u32 pairs = hidden >> 1;
     for (reg u32 p = tid; p < pairs; p += 256) {
@@ -17,13 +36,13 @@ macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
         reg f32 dyl = bf16_to_f32(ldg16_persist(ptr_add(ptrs[0], last, 2)));
         reg f32 xel = bf16_to_f32(ldg16_persist(ptr_add(ptrs[1], last, 2)));
         dw_io = fma(dyl, xel, dw_io);
-        stg16(ptr_add(ptrs[2], last, 2), f32_to_bf16(wt * dyl));
+        moe_tail_add(ptr_add(ptrs[2], last, 2), wt * dyl);
     }
 }
 
 @pdl @concept(train_moe) template kernel[256, 64] moe_unperm_bwd_tpl<MODE>(
     global u16* dy_bf16, global u16* x_exp_bf16, global u32* route_slot, global f32* route_weight,
-    global u16* dx_exp_bf16, global f32* droute_weight_f32, u32 tokens, u32 top_k, u32 hidden) {
+    global u16* dx_exp_bf16, global f32* droute_weight_f32, u32 tokens, u32 top_k, u32 hidden, u32 max_slots) {
     shared f32 s_red[8];
     acqbulk();
     reg u32 route = ctaid_x();
@@ -33,7 +52,7 @@ macro moe_unpermute_pairs(ptrs, hidden, tid, wt, dw_io) {
     }
     reg u32 tid = tid_x();
     reg u32 slot = ldg32_persist(ptr_add(route_slot, route, 4));
-    if (slot == 0xFFFFFFFF) {
+    if (slot == 0xFFFFFFFF || slot >= max_slots) {
         if (tid == 0) {
             stg32(ptr_add(droute_weight_f32, route, 4), 0);
         }

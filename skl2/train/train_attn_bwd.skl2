@@ -40,20 +40,25 @@ macro attn64_pair_sum(val, s_red, wid, lane, out_sum) {
     acqbulk();
     reg u32 qi = ctaid_x();
     reg u32 h = ctaid_y();
-    if (qi >= seq_q || h >= heads || kv_heads == 0) {
+    if (qi >= seq_q || seq_kv == 0 || kv_heads == 0) {
+        preexit();
+        return;
+    }
+    reg u32 gqa = 0;
+    reg u32 rem0 = 0;
+    u32_divmod(heads, kv_heads, gqa, rem0);
+    if (h >= heads || gqa == 0 || rem0 != 0) {
         preexit();
         return;
     }
     reg u32 d = tid_x();
     reg u32 wid = warp_id();
     reg u32 lane = lane_id();
-    reg u32 gqa = 0;
-    reg u32 rem0 = 0;
-    u32_divmod(heads, kv_heads, gqa, rem0);
     reg u32 kvh = 0;
     reg u32 rem1 = 0;
-    u32_divmod(h, (gqa > 0) ? gqa : 1, kvh, rem1);
-    reg u32 q_off = (qi * heads + h) * 64 + d + (rem0 & 0) + (rem1 & 0);
+    u32_divmod(h, gqa, kvh, rem1);
+    reg u64 qh_idx = mul_wide_u32(qi, heads) + u32_to_u64(h);
+    reg u64 q_off = qh_idx * 64 + u32_to_u64(d + (rem1 & 0));
     reg u32 kv_lim = (causal != 0 && qi + 1 < seq_kv) ? (qi + 1) : seq_kv;
     reg f32 qd = u32_as_f32(ldg32_persist(ptr_add(q_f32, q_off, 4)));
     if constexpr (IS_BWD == 0) {
@@ -61,7 +66,7 @@ macro attn64_pair_sum(val, s_red, wid, lane, out_sum) {
         reg f32 l_cur = 0.0f;
         reg f32 acc = 0.0f;
         for (reg u32 kj = 0; kj < kv_lim; kj += 1) {
-            reg u32 kv_off = (kj * kv_heads + kvh) * 64 + d;
+            reg u64 kv_off = (mul_wide_u32(kj, kv_heads) + u32_to_u64(kvh)) * 64 + u32_to_u64(d);
             reg f32 kd = u32_as_f32(ldg32_persist(ptr_add(k_f32, kv_off, 4)));
             reg f32 vd = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off, 4)));
             reg f32 dot_qk = 0.0f;
@@ -72,17 +77,17 @@ macro attn64_pair_sum(val, s_red, wid, lane, out_sum) {
             acc = fma(acc, alpha, p * vd);
         }
         reg f32 inv_l = 0.0f;
-        store_lse_inv(ptr_add(lse_f32, qi * heads + h, 4), d == 0, m_cur, l_cur, inv_l);
+        store_lse_inv(ptr_add(lse_f32, qh_idx, 4), d == 0, m_cur, l_cur, inv_l);
         stg32(ptr_add(o_f32, q_off, 4), f32_as_u32(acc * inv_l));
     } else {
         reg f32 od = u32_as_f32(ldg32_persist(ptr_add(o_f32, q_off, 4)));
         reg f32 dod = u32_as_f32(ldg32_persist(ptr_add(do_f32, q_off, 4)));
-        reg f32 lse = u32_as_f32(ldg32_persist(ptr_add(lse_f32, qi * heads + h, 4)));
+        reg f32 lse = u32_as_f32(ldg32_persist(ptr_add(lse_f32, qh_idx, 4)));
         reg f32 di = 0.0f;
         attn64_pair_sum(dod * od, s_red, wid, lane, di);
         reg f32 dq_acc = 0.0f;
         for (reg u32 kj = 0; kj < kv_lim; kj += 1) {
-            reg u32 kv_off = (kj * kv_heads + kvh) * 64 + d;
+            reg u64 kv_off = (mul_wide_u32(kj, kv_heads) + u32_to_u64(kvh)) * 64 + u32_to_u64(d);
             reg f32 kd = u32_as_f32(ldg32_persist(ptr_add(k_f32, kv_off, 4)));
             reg f32 vd = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off, 4)));
             reg f32 dot_qk = 0.0f;
@@ -221,7 +226,11 @@ macro gqa_stage_kv32(k_ptr, v_ptr, s_kv, c0, kt) {
     reg u32 t_q = qb + warp_id();
     reg u32 h = ctaid_y();
     reg u32 b = ctaid_z();
-    if (qb >= q_len || h >= heads || kv_heads == 0) {
+    if (qb >= q_len || kv_len == 0 || gqa_shift >= 32) {
+        preexit();
+        return;
+    }
+    if (h >= heads || kv_heads == 0 || (h >> gqa_shift) >= kv_heads) {
         preexit();
         return;
     }
@@ -272,20 +281,21 @@ macro gqa_stage_kv32(k_ptr, v_ptr, s_kv, c0, kt) {
             reg f32 v0 = lds32(s_kv, 2048 + sb);
             reg f32 v1 = lds32(s_kv, 2048 + sb + 32);
             reg f32 qk = warp_sum(fma(q0, k0, q1 * k1));
-            if (ok != 0 && IS_BWD == 0) {
-                reg f32 al = 0.0f;
-                reg f32 pe = 0.0f;
-                online_softmax_step(qk * scale, m_cur, l_cur, al, pe);
-                a0 = fma(a0, al, pe * v0);
-                a1 = fma(a1, al, pe * v1);
-            }
-            if (ok != 0 && IS_BWD == 1) {
+            if (ok != 0) {
+                if constexpr (IS_BWD == 0) {
+                    reg f32 al = 0.0f;
+                    reg f32 pe = 0.0f;
+                    online_softmax_step(qk * scale, m_cur, l_cur, al, pe);
+                    a0 = fma(a0, al, pe * v0);
+                    a1 = fma(a1, al, pe * v1);
+                } else {
                 reg f32 dp = warp_sum(fma(do0, v0, do1 * v1));
                 reg f32 pe = 0.0f;
                 exp_train_f32(fma(qk, scale, -lse), pe);
                 reg f32 ds = (pe * (dp - d_sum)) * scale;
-                a0 = fma(ds, k0, a0);
-                a1 = fma(ds, k1, a1);
+                    a0 = fma(ds, k0, a0);
+                    a1 = fma(ds, k1, a1);
+                }
             }
         }
         barrier();
@@ -338,6 +348,13 @@ macro gqa_stage_qdo32(ptrs, s_qdo, s_meta, s_masks, c0) {
     barrier();
 }
 
+macro gqa_head_span(h_kv, sh, heads, h_beg, h_end) {
+    reg u32 grp = 1 << sh;
+    reg u64 hb = mul_wide_u32(h_kv, grp);
+    h_beg = (u64_hi(hb) == 0 && u64_lo(hb) < heads) ? u64_lo(hb) : heads;
+    h_end = ((heads - h_beg) > grp) ? (h_beg + grp) : heads;
+}
+
 @pdl @concept(train_attn) template kernel[256, 72] gqa_spectree_dkv_tpl<MODE>(
     global f32* q_f32, global f32* k_f32, global f32* v_f32, global f32* do_f32,
     global f32* lse_f32, global f32* ddelta_f32, global u32* tree_mask,
@@ -347,13 +364,12 @@ macro gqa_stage_qdo32(ptrs, s_qdo, s_meta, s_masks, c0) {
     shared f32 s_meta[64];
     shared u32 s_masks[64];
     acqbulk();
-    reg u32 wid = warp_id();
     reg u32 lane = lane_id();
     reg u32 tk_b = ctaid_x() << 3;
-    reg u32 t_k = tk_b + wid;
+    reg u32 t_k = tk_b + warp_id();
     reg u32 h_kv = ctaid_y();
     reg u32 b = ctaid_z();
-    if (tk_b >= kv_len || h_kv >= kv_heads) {
+    if (tk_b >= kv_len || q_len == 0 || h_kv >= kv_heads || gqa_shift >= 32) {
         preexit();
         return;
     }
@@ -368,17 +384,15 @@ macro gqa_stage_qdo32(ptrs, s_qdo, s_meta, s_masks, c0) {
         v0 = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off, 4)));
         v1 = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off + 32, 4)));
     }
-    reg u32 h_beg = h_kv << gqa_shift;
+    reg u32 h_beg = 0;
     reg u32 h_end = 0;
-    gqa_clamp_lim(0, (h_kv + 1) << gqa_shift, heads, h_end);
-    gqa_clamp_lim(0, h_beg, h_end, h_beg);
+    gqa_head_span(h_kv, gqa_shift, heads, h_beg, h_end);
     reg u32 q_start = (mode == 0 && tk_b > prefix_len) ? (tk_b - prefix_len) : 0;
     reg u64 ptrs[5];
     ptrs[0] = ptr_add(q_f32, 0, 4);
     ptrs[1] = ptr_add(do_f32, 0, 4);
     ptrs[2] = ptr_add(lse_f32, 0, 4);
     ptrs[3] = ptr_add(ddelta_f32, 0, 4);
-    ptrs[4] = ptr_add(tree_mask, 0, 4);
     reg f32 dk0 = 0.0f;
     reg f32 dk1 = 0.0f;
     reg f32 dv0 = 0.0f;
@@ -386,9 +400,8 @@ macro gqa_stage_qdo32(ptrs, s_qdo, s_meta, s_masks, c0) {
     reg u32 m_bit = ((mode | (0 - mode)) >> 31) << 6;
     reg u32 q_lo = 0;
     gqa_clamp_lim(0, q_start, q_len, q_lo);
-    reg u32 n_h = h_end - h_beg;
     reg u32 n_qt = (q_len - q_lo + 31) >> 5;
-    for (reg u32 step = 0; step < n_h * n_qt; step += 1) {
+    for (reg u32 step = 0; step < (h_end - h_beg) * n_qt; step += 1) {
         reg u32 hi = 0;
         reg u32 qi = 0;
         u32_divmod(step, n_qt, hi, qi);

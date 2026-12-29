@@ -144,15 +144,6 @@
       "assign_in_cond": 14,
       "goto_count": 0
     },
-    "runtime/device/nvrm/nvrm_register.c": {
-      "max_nesting": 3,
-      "max_cognitive": 33,
-      "max_params": 10,
-      "max_bool_ops": 9,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 12,
-      "goto_count": 0
-    },
     "runtime/device/nvrm/spark_gpu_nvrm.c": {
       "max_nesting": 3,
       "max_cognitive": 24,
@@ -160,15 +151,6 @@
       "max_bool_ops": 10,
       "max_ternary_depth": 1,
       "assign_in_cond": 18,
-      "goto_count": 0
-    },
-    "runtime/spark_weightd.c": {
-      "max_nesting": 2,
-      "max_cognitive": 8,
-      "max_params": 8,
-      "max_bool_ops": 3,
-      "max_ternary_depth": 1,
-      "assign_in_cond": 0,
       "goto_count": 0
     },
     "runtime/stage_kv_binding.c": {

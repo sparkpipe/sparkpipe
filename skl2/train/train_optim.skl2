@@ -190,6 +190,7 @@ macro adamw_tail_loop(ptrs, live_bf, cfg, h_lo, h_hi) {
     }
     reg u32 rem = numel - base;
     reg u32 has_bf = ((live_bf16x2[0] | live_bf16x2[1]) != 0) ? 1 : 0;
+    reg u32 bf_vec = (has_bf == 0 || (live_bf16x2[0] & 7) == 0) ? 1 : 0;
     reg u64 ptrs[4];
     ptrs[0] = ptr_add(master_w, 0, 1);
     ptrs[1] = ptr_add(grad_f32, 0, 1);
@@ -197,7 +198,7 @@ macro adamw_tail_loop(ptrs, live_bf, cfg, h_lo, h_hi) {
     ptrs[3] = ptr_add(exp_avg_sq, 0, 1);
     reg f32x4 h_lo = pack_f32x4(lr, beta1, beta2, eps);
     reg f32x4 h_hi = pack_f32x4(bc1_inv, bc2_inv, weight_decay, grad_scale);
-    if (rem >= 4 && ((master_w[0] | grad_f32[0] | exp_avg[0] | exp_avg_sq[0]) & 15) == 0) {
+    if (rem >= 4 && bf_vec != 0 && ((master_w[0] | grad_f32[0] | exp_avg[0] | exp_avg_sq[0]) & 15) == 0) {
         reg u32x2 vcfg = pack_u32x2(q, has_bf);
         adamw_vec_quad(ptrs, live_bf16x2, vcfg, h_lo, h_hi);
     } else {

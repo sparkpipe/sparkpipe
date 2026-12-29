@@ -120,31 +120,35 @@ static SparkStatus RegisterCubinAdd(SparkNvrmModule *mod, RegisterCatalog *cat, 
 
 static SparkStatus RegisterDedupCatalog(SparkNvrmModule *module, RegisterCatalog *cat);
 
+static SparkStatus RegisterCheckManifest(SparkNvrmModule *mod, const char *dir, const char *name)
+{
+	char path[REGISTER_PATH_BYTES], text[SPARK_NVRM_REGISTER_FAILURE_BYTES];
+	size_t stem = strlen(name) - (sizeof(REGISTER_MANIFEST_SUFFIX) - 1u);
+	if ( snprintf(path,sizeof(path),"%s/%.*s%s",dir,(int32_t)stem,name,REGISTER_CUBIN_SUFFIX) >= (int32_t)sizeof(path) )
+		return RegisterScanFail(mod,SPARK_STATUS_INVALID_ARGUMENT,"a kernel path is longer than 4096 bytes");
+	if ( access(path,R_OK) == 0 ) return SPARK_STATUS_OK;
+	snprintf(text,sizeof(text),"the manifest %.80s has no cubin beside it",name);
+	return RegisterScanFail(mod,SPARK_STATUS_NOT_FOUND,text);
+}
+
 static SparkStatus RegisterScanDirectory(SparkNvrmModule *module, const char *directory)
 {
-	char path[REGISTER_PATH_BYTES],text[SPARK_NVRM_REGISTER_FAILURE_BYTES];
+	char text[SPARK_NVRM_REGISTER_FAILURE_BYTES];
 	RegisterCatalog *cat = module ? &module->catalog : &register_overlay.catalog;
 	SparkStatus status = SPARK_STATUS_OK;
-	struct dirent *entry;
 	DIR *listing = opendir(directory);
 	if ( !listing ) {
 		snprintf(text,sizeof(text),module ? "has no kernel directory %.100s" :
 			"overlay directory %.100s cannot be opened",directory);
 		return RegisterScanFail(module,SPARK_STATUS_NOT_FOUND,text);
 	}
-	while ( status == SPARK_STATUS_OK && (entry = readdir(listing)) != 0 ) {
+	while ( status == SPARK_STATUS_OK ) {
+		struct dirent *entry = readdir(listing);
+		if ( !entry ) break;
 		if ( RegisterEnds(entry->d_name,REGISTER_CUBIN_SUFFIX) != 0u )
 			status = RegisterCubinAdd(module,cat,directory,entry->d_name);
-		else if ( RegisterEnds(entry->d_name,REGISTER_MANIFEST_SUFFIX) != 0u ) {
-			size_t stem = strlen(entry->d_name) - (sizeof(REGISTER_MANIFEST_SUFFIX) - 1u);
-			if ( snprintf(path,sizeof(path),"%s/%.*s%s",directory,(int32_t)stem,entry->d_name,REGISTER_CUBIN_SUFFIX) >= (
-				int32_t)sizeof(path) )
-				status = RegisterScanFail(module,SPARK_STATUS_INVALID_ARGUMENT,"a kernel path is longer than 4096 bytes");
-			else if ( access(path,R_OK) != 0 ) {
-				snprintf(text,sizeof(text),"the manifest %.80s has no cubin beside it",entry->d_name);
-				status = RegisterScanFail(module,SPARK_STATUS_NOT_FOUND,text);
-			}
-		}
+		else if ( RegisterEnds(entry->d_name,REGISTER_MANIFEST_SUFFIX) != 0u )
+			status = RegisterCheckManifest(module,directory,entry->d_name);
 	}
 	closedir(listing);
 	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
@@ -156,26 +160,34 @@ static SparkStatus RegisterScanDirectory(SparkNvrmModule *module, const char *di
 	return RegisterDedupCatalog(module,cat);
 }
 
-static SparkStatus RegisterDedupCatalog(SparkNvrmModule *module, RegisterCatalog *cat)
+static SparkStatus RegisterCheckDupPair(SparkNvrmModule *mod, RegisterCatalog *cat,
+	RegisterParsedCubin **cache, uint32_t prev_idx, uint32_t cur_idx)
 {
 	char text[SPARK_NVRM_REGISTER_FAILURE_BYTES];
+	if ( !*cache ) *cache = (RegisterParsedCubin *)RegVmMap((size_t)cat->cubin_count * sizeof(**cache));
+	if ( !*cache )
+		return RegisterScanFail(mod,SPARK_STATUS_CAPACITY_EXCEEDED,"out of host memory for the kernel registry");
+	const RegisterName *a = &cat->names[prev_idx], *b = &cat->names[cur_idx];
+	const char *differ = RegSameCubinPair(cat,*cache,a->cubin,b->cubin,a->name);
+	if ( !differ ) return SPARK_STATUS_OK;
+	const char *fmt = mod ? "kernel %.64s is in two cubins of the module, %.32s and %.32s, and %s"
+		: "overlay kernel %.64s is in two cubins, %.32s and %.32s, and %s";
+	snprintf(text,sizeof(text),fmt,a->name,RegisterBase(cat->cubins[a->cubin].path),
+		RegisterBase(cat->cubins[b->cubin].path),differ);
+	return RegisterScanFail(mod,SPARK_STATUS_DUPLICATE,text);
+}
+
+static SparkStatus RegisterDedupCatalog(SparkNvrmModule *module, RegisterCatalog *cat)
+{
 	RegisterParsedCubin *cache = 0;
 	uint32_t index, kept;
 	RegNameSort(cat->names,cat->name_count);
 	for (index = 0u, kept = 0u; index < cat->name_count; index++) {
 		if ( kept && strcmp(cat->names[kept - 1u].name,cat->names[index].name) == 0 ) {
-			if ( !cache && (cache = (RegisterParsedCubin *)RegVmMap((size_t)cat->cubin_count * sizeof(*cache))) == 0 )
-				return RegisterScanFail(module,SPARK_STATUS_CAPACITY_EXCEEDED,"out of host memory for the kernel registry");
-			const char *differ = RegSameCubinPair(cat,cache,cat->names[kept - 1u].cubin,cat->names[index].cubin,
-				cat->names[kept - 1u].name);
-			if ( differ ) {
-				snprintf(text,sizeof(text),module ? "kernel %.64s is in two cubins of the module, %.32s and %.32s, and %s"
-					:
-					"overlay kernel %.64s is in two cubins, %.32s and %.32s, and %s",cat->names[kept - 1u].name,
-					RegisterBase(cat->cubins[cat->names[kept - 1u].cubin].path),RegisterBase(
-						cat->cubins[cat->names[index].cubin].path),differ);
+			SparkStatus st = RegisterCheckDupPair(module,cat,&cache,kept - 1u,index);
+			if ( st != SPARK_STATUS_OK ) {
 				RegCacheRelease(cache,cat->cubin_count);
-				return RegisterScanFail(module,SPARK_STATUS_DUPLICATE,text);
+				return st;
 			}
 			continue;
 		}
@@ -205,6 +217,8 @@ static SparkStatus RegisterOverlayClear(void)
 	return SPARK_STATUS_OK;
 }
 
+static int32_t RegNonEmpty(const char *s) { return s != 0 && s[0] != '\0'; }
+
 static SparkStatus RegisterOverlayEnsure(void)
 {
 	const char *provider,*directory,*stats;
@@ -215,19 +229,19 @@ static SparkStatus RegisterOverlayEnsure(void)
 	provider = getenv(REGISTER_PROVIDER_ENV);
 	directory = getenv(REGISTER_OVERLAY_DIR_ENV);
 	stats = getenv(REGISTER_OVERLAY_STATS_ENV);
-	if ( provider && provider[0] != '\0' ) {
+	if ( RegNonEmpty(provider) ) {
 		if ( strcmp(provider,"default") == 0 ) return SPARK_STATUS_OK;
 		if ( strcmp(provider,"skl-overlay") != 0 )
 			return(RegisterOverlayFail(SPARK_STATUS_INVALID_ARGUMENT,
 				"unknown SPARKPIPE_KERNEL_PROVIDER; expected default or skl-overlay"));
-		if ( !directory || directory[0] == '\0' )
+		if ( !RegNonEmpty(directory) )
 			return RegisterOverlayFail(SPARK_STATUS_INVALID_ARGUMENT,
 				"SPARKPIPE_KERNEL_PROVIDER=skl-overlay requires SPARKPIPE_SKL_CUBIN_DIR");
 		status = RegisterScanDirectory(0,directory);
-	} else if ( directory && directory[0] != '\0' )
+	} else if ( RegNonEmpty(directory) )
 		status = RegisterScanDirectory(0,directory);
-	if ( status == SPARK_STATUS_OK && register_overlay.active && stats && stats[0] != '\0' && strcmp(stats,
-		"0") != 0 ) {
+	int32_t want_stats = RegNonEmpty(stats) && strcmp(stats,"0") != 0;
+	if ( status == SPARK_STATUS_OK && register_overlay.active && want_stats ) {
 		__atomic_store_n(&register_overlay.stats_enabled,1u,__ATOMIC_RELEASE);
 		if ( !register_overlay_atexit ) {
 			register_overlay_atexit = 1u;
@@ -262,9 +276,11 @@ SparkStatus SparkNvrmRegisterModule(const char *path, SparkNvrmModule **module)
 	if ( !path || path[0] == '\0' || !module )
 		return REG_KFAIL(SPARK_STATUS_INVALID_ARGUMENT,"a kernel module needs its path");
 	pthread_mutex_lock(&register_mutex);
-	if ( (found = RegisterModuleNamed(path)) == 0 ) {
+	found = RegisterModuleNamed(path);
+	if ( !found ) {
 		found = (SparkNvrmModule *)RegArenaAlloc(&reg_mod_arena,sizeof(*found));
-		if ( !found || !(found->path = RegArenaStr(&reg_mod_arena,path)) ) {
+		if ( found ) found->path = RegArenaStr(&reg_mod_arena,path);
+		if ( !found || !found->path ) {
 			pthread_mutex_unlock(&register_mutex);
 			return REG_KFAIL(SPARK_STATUS_CAPACITY_EXCEEDED,"out of host memory for the kernel registry");
 		}
@@ -437,7 +453,8 @@ static SparkStatus RegisterResolve(RegisterEntry *entry)
 		return REG_LFAIL(entry->module->status,text);
 	}
 	if ( entry->status != SPARK_STATUS_OK ) return REG_LFAIL(entry->status,entry->failure);
-	if ( (bundle = SparkNvrmBundleAcquireForKernel(entry->name)) != 0 ) {
+	bundle = SparkNvrmBundleAcquireForKernel(entry->name);
+	if ( bundle != 0 ) {
 		if ( SparkDeviceKernelCreate(&entry->kernel,bundle->library,entry->name) != SPARK_STATUS_OK ) {
 			SparkNvrmBundleRelease(bundle);
 			SPARK_FAIL(SparkDeviceLastError()->status);
@@ -502,7 +519,7 @@ SparkStatus SparkNvrmRegisteredOverlay(const void *host, uint32_t *overlaid)
 		"no module registered a kernel or variable at that host address") : SPARK_STATUS_OK;
 }
 
-static void RegisterRebindLocked(void)
+static void RegisterRebindModulesLocked(void)
 {
 	char text[SPARK_NVRM_REGISTER_FAILURE_BYTES];
 	for (SparkNvrmModule *m = register_modules; m; m = m->next) {
@@ -521,6 +538,11 @@ static void RegisterRebindLocked(void)
 			}
 		}
 	}
+}
+
+static void RegisterRebindEntriesLocked(void)
+{
+	char text[SPARK_NVRM_REGISTER_FAILURE_BYTES];
 	for (uint32_t s = 0u; s < register_capacity; s++) {
 		RegisterEntry *e = register_table[s];
 		RegisterName key;
@@ -546,12 +568,19 @@ static void RegisterRebindLocked(void)
 	}
 }
 
+static void RegisterRebindLocked(void)
+{
+	RegisterRebindModulesLocked();
+	RegisterRebindEntriesLocked();
+}
+
 SparkStatus SparkNvrmOverlayReload(void)
 {
 	SparkStatus status = SPARK_STATUS_OK,destroy_status = SPARK_STATUS_OK,bundle_status = SPARK_STATUS_OK;
-	if ( SparkDeviceGetProperties() != 0 && (status = SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER)) !=
-		SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( SparkDeviceGetProperties() != 0 ) {
+		status = SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER);
+		if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
+	}
 	pthread_mutex_lock(&register_mutex);
 	__atomic_add_fetch(&register_generation,1u,__ATOMIC_SEQ_CST);
 	for (uint32_t s = 0u; s < register_capacity; s++)
@@ -816,44 +845,30 @@ void __cudaUnregisterFatBinary(void **handle)
 	pthread_mutex_unlock(&register_mutex);
 }
 
-void __cudaRegisterFunction(void **handle, const char *host, char *device, const char *name, int32_t thread_limit,
-	void *thread, void *group,
-	void *block, void *grid, int32_t *warp)
+#define CUDA_REG_FN_ABI(sym) \
+	void sym(void **h, const char *host, char *dev, const char *nm, int32_t tl, \
+		void *th, void *gr, void *bl, void *gd, int32_t *wp) \
+	{ (void)dev, (void)tl, (void)th, (void)gr, (void)bl, (void)gd, (void)wp; \
+	  SparkNvrmRegisterFunction(RegBinMod(h),host,nm); }
+
+#define CUDA_REG_VAR_ABI(ht, sym, mng) \
+	void sym(void **h, ht host, char *dev, const char *nm, int32_t ext, \
+		size_t bytes, int32_t cst, int32_t glb) \
+	{ (void)dev, (void)ext, (void)cst, (void)glb; \
+	  SparkNvrmRegisterVariable(RegBinMod(h),host,nm,bytes,mng); }
+
+static SparkNvrmModule *RegBinMod(void **handle)
 {
-	const RegisterBinary *binary = (const RegisterBinary *)(const void *)handle;
-	(void)device;
-	 (void)thread_limit;
-	 (void)thread;
-	 (void)group;
-	 (void)block;
-	 (void)grid;
-	 (void)warp;
-	SparkNvrmRegisterFunction(binary ? binary->module : 0,host,name);
+	const RegisterBinary *b = (const RegisterBinary *)(const void *)handle;
+	return b ? b->module : 0;
 }
 
-void __cudaRegisterVar(void **handle, char *host, char *device, const char *name, int32_t external, size_t bytes,
-	int32_t constant, int32_t global)
-{
-	const RegisterBinary *binary = (const RegisterBinary *)(const void *)handle;
-	(void)device;
-	 (void)external;
-	 (void)constant;
-	 (void)global;
-	SparkNvrmRegisterVariable(binary ? binary->module : 0,host,name,bytes,0u);
-}
+CUDA_REG_FN_ABI(__cudaRegisterFunction)
+CUDA_REG_VAR_ABI(char *, __cudaRegisterVar, 0u)
+CUDA_REG_VAR_ABI(void **, __cudaRegisterManagedVar, 1u)
 
-void __cudaRegisterManagedVar(void **handle, void **host, char *device, const char *name, int32_t external, size_t
-	bytes, int32_t constant, int32_t global)
+char __cudaInitModule(void **handle)
 {
-	const RegisterBinary *binary = (const RegisterBinary *)(const void *)handle;
-	(void)device;
-	 (void)external;
-	 (void)constant;
-	 (void)global;
-	SparkNvrmRegisterVariable(binary ? binary->module : 0,host,name,bytes,1u);
-}
-
-char __cudaInitModule(void **handle) {
 	(void)handle;
 	RegisterAbort("a managed-variable module initialisation reached the hosted runtime",0);
 	return 0;
@@ -925,32 +940,17 @@ int32_t __cudaGetKernel(void **kernel, const void *function)
 	return 1;
 }
 
-int32_t __cudaLaunchKernel(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t shared,
-	void *stream)
+static int32_t RegisterTrapLaunch(const void *fn, void **args, const char *msg)
 {
-	(void)grid;
-	 (void)block;
-	 (void)shared;
-	 (void)stream;
-	if ( RegisterCaptureArgs(kernel,arguments) ) return 0;
-	RegisterAbort("a <<<>>> kernel launch reached the hosted runtime",kernel);
+	if ( RegisterCaptureArgs(fn,args) ) return 0;
+	RegisterAbort(msg,fn);
 	return 1;
 }
 
-int32_t __cudaLaunchKernel_ptsz(void *kernel, SparkNvrmDim grid, SparkNvrmDim block, void **arguments,
-	size_t shared, void *stream)
-{
-	return __cudaLaunchKernel(kernel,grid,block,arguments,shared,stream);
-}
+#define CUDA_LAUNCH_ABI(kt, sym, msg) \
+	int32_t sym(kt k, SparkNvrmDim g, SparkNvrmDim b, void **a, size_t s, void *st) \
+	{ return (void)g, (void)b, (void)s, (void)st, RegisterTrapLaunch(k,a,msg); }
 
-int32_t cudaLaunchKernel(const void *function, SparkNvrmDim grid, SparkNvrmDim block, void **arguments, size_t
-	shared, void *stream)
-{
-	(void)grid;
-	 (void)block;
-	 (void)shared;
-	 (void)stream;
-	if ( RegisterCaptureArgs(function,arguments) ) return 0;
-	RegisterAbort("a runtime-API kernel launch reached the hosted runtime",function);
-	return 1;
-}
+CUDA_LAUNCH_ABI(void *, __cudaLaunchKernel, "a <<<>>> kernel launch reached the hosted runtime")
+CUDA_LAUNCH_ABI(void *, __cudaLaunchKernel_ptsz, "a <<<>>> kernel launch reached the hosted runtime")
+CUDA_LAUNCH_ABI(const void *, cudaLaunchKernel, "a runtime-API kernel launch reached the hosted runtime")
