@@ -637,7 +637,7 @@ static void test_fm09_donor_fill(void)
 	req.committed_token_ids = committed;
 	req.committed_token_count = 8u;
 
-	assert(DsparkPagedTokensMatch(pool, dst, &req) == 1u);
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 0u);
 	assert(dst->verified == 0u);
 
 	assert(DsparkPagedFillFromDonors(pool, dst, &req, fm09_copy_paged_rows, &copy_calls) == SPARK_STATUS_OK);
@@ -646,7 +646,17 @@ static void test_fm09_donor_fill(void)
 	assert(DsparkPagedSpanHeld(pool, dst, 0u, 5u) == 1u);
 	assert(DsparkPagedSpanHeld(pool, dst, 0u, 6u) == 0u);
 	assert(dst->held[5] == 0u && dst->held[6] == 0u);
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 0u);
 
+	for (uint32_t k = 5u; k < 8u; k++) {
+		dst->held[k] = 1u;
+		dst->tokens[k] = committed[k];
+	}
+	dst->held_end = 8u;
+	assert(DsparkPagedTokensMatch(pool, dst, &req) == 1u);
+	assert(dst->verified == 8u);
+
+	dst->verified = 0u;
 	dst->tokens[3] = 999u;
 	assert(DsparkPagedTokensMatch(pool, dst, &req) == 0u);
 	DsparkPagedFreeAll(pool);

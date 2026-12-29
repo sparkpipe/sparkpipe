@@ -11,34 +11,30 @@ static inline bool dspark_alloc_host(void **ptr, size_t bytes)
 
 static inline SparkStatus DsparkReadback(void *host, const void *device, size_t bytes)
 {
-	if (SparkGpuMemcpy(host, device, bytes, SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS) {
+	if (SparkGpuMemcpy(host, device, bytes, SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	}
 	return SPARK_STATUS_OK;
 }
 
 static inline uint32_t dspark_pos_double(double x)
 {
-	return (isfinite(x) && x > 0.0) ? 1u : 0u;
+	return (isfinite(x) && x > 0.0);
 }
 
 static inline uint32_t dspark_yarn_args_ok(
 	uint32_t dim, double base, double factor, double orig, const double betas[2])
 {
-	if (dim == 0u || base == 1.0 || dspark_pos_double(base) == 0u) {
+	if (!dim || base == 1.0 || !dspark_pos_double(base))
 		return 0u;
-	}
-	if (dspark_pos_double(factor) == 0u || dspark_pos_double(orig) == 0u) {
+	if (!dspark_pos_double(factor) || !dspark_pos_double(orig))
 		return 0u;
-	}
-	return (dspark_pos_double(betas[0]) != 0u && dspark_pos_double(betas[1]) != 0u) ? 1u : 0u;
+	return (dspark_pos_double(betas[0]) && dspark_pos_double(betas[1]));
 }
 
 static inline double dspark_clamp_range(double v, double lo, double hi)
 {
-	if (v < lo) {
+	if (v < lo)
 		return lo;
-	}
 	return v > hi ? hi : v;
 }
 
@@ -46,25 +42,22 @@ static inline double dspark_clamp_range(double v, double lo, double hi)
 	float *host, uint32_t half, uint32_t dim, double base, double factor, double orig, double bfast, double bslow
 static inline void DsparkFillYarnHost(DSPARK_YARN_FILL_PARAMS)
 {
-	const double betas[2] = {bfast, bslow};
-	if (host == 0) {
+	double betas[2] = {bfast, bslow};
+	if (!host)
 		return;
-	}
-	if (dspark_yarn_args_ok(dim, base, factor, orig, betas) == 0u) {
-		for (uint32_t p = 0u; p < half; p++) {
+	if (!dspark_yarn_args_ok(dim, base, factor, orig, betas)) {
+		for (uint32_t p = 0u; p < half; p++)
 			host[p] = 0.0f;
-		}
 		return;
 	}
-	const double d = (double)dim, denom = 2.0 * log(base);
+	double d = (double)dim, denom = 2.0 * log(base);
 	double lo = dspark_clamp_range(floor(d * log(orig / (bfast * 2.0 * DSPARK_PI)) / denom), 0.0, d - 1.0);
 	double hi = dspark_clamp_range(ceil(d * log(orig / (bslow * 2.0 * DSPARK_PI)) / denom), 0.0, d - 1.0);
-	if (hi <= lo) {
+	if (hi <= lo)
 		hi = lo + 0.001;
-	}
 	for (uint32_t p = 0u; p < half; p++) {
-		const double inv = 1.0 / pow(base, (2.0 * (double)p) / d);
-		const double ramp = dspark_clamp_range(((double)p - lo) / (hi - lo), 0.0, 1.0);
+		double inv = 1.0 / pow(base, (2.0 * (double)p) / d);
+		double ramp = dspark_clamp_range(((double)p - lo) / (hi - lo), 0.0, 1.0);
 		host[p] = (float)(inv / factor * ramp + inv * (1.0 - ramp));
 	}
 }
@@ -72,24 +65,20 @@ static inline void DsparkFillYarnHost(DSPARK_YARN_FILL_PARAMS)
 static inline SparkStatus DsparkUploadFloatTable(float *dev, const float *host, uint32_t n, SparkGpuStream s)
 {
 	if (SparkGpuMemcpyAsync(dev, host, (size_t)n * sizeof(float), SPARK_GPU_COPY_HOST_TO_DEVICE, s) != SPARK_GPU_SUCCESS ||
-			SparkGpuStreamSynchronize(s) != SPARK_GPU_SUCCESS) {
+			SparkGpuStreamSynchronize(s) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	}
 	return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus DsparkUploadRopeTable(float *dev, uint32_t half, uint32_t dim, float theta, SparkGpuStream s)
 {
 	float host[64];
-	if (dev == 0 || half == 0u || half > 64u || dim < 2u * half) {
+	if (!dev || !half || half > 64u || dim < 2u * half)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (!isfinite(theta) || theta <= 0.0f) {
+	if (!isfinite(theta) || theta <= 0.0f)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	for (uint32_t p = 0u; p < half; p++) {
+	for (uint32_t p = 0u; p < half; p++)
 		host[p] = 1.0f / powf(theta, (float)(2u * p) / (float)dim);
-	}
 	return DsparkUploadFloatTable(dev, host, half, s);
 }
 
@@ -99,40 +88,30 @@ static inline SparkStatus DsparkUploadRopeTable(float *dev, uint32_t half, uint3
 static inline SparkStatus DsparkUploadYarnTable(DSPARK_YARN_UPLOAD_PARAMS)
 {
 	float host[64];
-	const double betas[2] = {bfast, bslow};
-	if (dev == 0 || half == 0u || half > 64u || dim < 2u * half) {
+	double betas[2] = {bfast, bslow};
+	if (!dev || !half || half > 64u || dim < 2u * half)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	if (dspark_yarn_args_ok(dim, base, factor, orig, betas) == 0u) {
+	if (!dspark_yarn_args_ok(dim, base, factor, orig, betas))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
 	DsparkFillYarnHost(host, half, dim, base, factor, orig, bfast, bslow);
 	return DsparkUploadFloatTable(dev, host, half, s);
 }
 
 typedef struct DsparkPagedSequence {
-	uint64_t id;
-	uint64_t control_generation;
-	uint64_t request_id;
-	uint64_t held_end;
-	uint64_t verified;
-	uint64_t last_used;
-	uint32_t retired;
-	uint32_t page_count;
+	uint64_t id, control_generation;
+	uint64_t request_id, held_end;
+	uint64_t verified, last_used;
+	uint32_t retired, page_count;
 	uint16_t **pages;
 	uint8_t *held;
 	uint32_t *tokens;
 } DsparkPagedSequence;
 
 typedef struct DsparkPagedPool {
-	uint64_t context_bytes;
-	uint64_t page_bytes;
-	uint64_t pages_used;
-	uint64_t clock;
-	uint32_t page_positions;
-	uint32_t pages_max;
-	uint32_t sequences_max;
-	uint32_t runs_max;
+	uint64_t context_bytes, page_bytes;
+	uint64_t pages_used, clock;
+	uint32_t page_positions, pages_max;
+	uint32_t sequences_max, runs_max;
 	DsparkPagedSequence sequences[DSPARK_PAGED_MAX_SEQ];
 	uint8_t *slab_base;
 	size_t slab_bytes;
@@ -152,13 +131,11 @@ static inline void DsparkPagedFree(DsparkPagedPool *p, DsparkPagedSequence *s)
 static inline void dspark_paged_pool_free(DsparkPagedPool *p)
 {
 	for (uint32_t i = 0u; i < p->sequences_max; i++) {
-		if (p->sequences[i].pages != 0) {
+		if (p->sequences[i].pages != 0)
 			DsparkPagedFree(p, &p->sequences[i]);
-		}
 	}
-	if (p->slab_base != 0 && p->slab_base != (uint8_t *)MAP_FAILED && p->slab_bytes != 0u) {
+	if (p->slab_base && p->slab_base != (uint8_t *)MAP_FAILED && p->slab_bytes)
 		(void)munmap(p->slab_base, p->slab_bytes);
-	}
 	p->slab_base = 0;
 	p->slab_bytes = 0u;
 }
@@ -166,8 +143,8 @@ static inline void dspark_paged_pool_free(DsparkPagedPool *p)
 
 static inline size_t dspark_paged_seq_stride(uint32_t pp, uint32_t pm)
 {
-	const size_t pos_cap = (size_t)pm * (size_t)pp;
-	const size_t raw = (size_t)pm * sizeof(uint16_t *) + pos_cap * sizeof(uint32_t) + pos_cap;
+	size_t pos_cap = (size_t)pm * (size_t)pp;
+	size_t raw = (size_t)pm * sizeof(uint16_t *) + pos_cap * sizeof(uint32_t) + pos_cap;
 	return (raw + 63u) & ~(size_t)63u;
 }
 
@@ -184,9 +161,8 @@ static inline void dspark_paged_pool_init(DSPARK_PAGED_CFG_PARAMS)
 	p->sequences_max = clamped_sm;
 	p->runs_max = rm;
 	p->context_bytes = cb;
-	if (pp == 0u || pm == 0u || clamped_sm == 0u) {
+	if (!pp || !pm || !clamped_sm)
 		return;
-	}
 	size_t total = (size_t)clamped_sm * dspark_paged_seq_stride(pp, pm);
 	int32_t flags = MAP_PRIVATE | MAP_ANONYMOUS;
 #ifdef MAP_NORESERVE
@@ -205,12 +181,11 @@ static inline void dspark_paged_pool_init(DSPARK_PAGED_CFG_PARAMS)
 static inline void DsparkPagedComputeSplits(DSPARK_SPLIT_CALC_PARAMS)
 {
 	uint32_t spl = 0u, sr = 0u;
-	if (held != 0u && min_rows != 0u && max_spl != 0u && tile != 0u) {
+	if (held && min_rows && max_spl && tile) {
 		uint64_t s64 = ((uint64_t)held + min_rows - 1u) / min_rows;
-		if (s64 > max_spl) {
+		if (s64 > max_spl)
 			s64 = max_spl;
-		}
-		const uint64_t sr64 = ((((uint64_t)held + s64 - 1u) / s64 + tile - 1u) / tile) * tile;
+		uint64_t sr64 = ((((uint64_t)held + s64 - 1u) / s64 + tile - 1u) / tile) * tile;
 		sr = sr64 > UINT32_MAX ? UINT32_MAX : (uint32_t)sr64;
 		spl = (uint32_t)(((uint64_t)held + sr - 1u) / sr);
 	}
@@ -220,9 +195,9 @@ static inline void DsparkPagedComputeSplits(DSPARK_SPLIT_CALC_PARAMS)
 
 static inline void dspark_paged_bind_slot(DsparkPagedPool *p, DsparkPagedSequence *s, uint32_t slot_idx)
 {
-	const size_t stride = dspark_paged_seq_stride(p->page_positions, p->pages_max);
-	const size_t pages_bytes = (size_t)p->pages_max * sizeof(uint16_t *);
-	const size_t toks_bytes = (size_t)p->pages_max * (size_t)p->page_positions * sizeof(uint32_t);
+	size_t stride = dspark_paged_seq_stride(p->page_positions, p->pages_max);
+	size_t pages_bytes = (size_t)p->pages_max * sizeof(uint16_t *);
+	size_t toks_bytes = (size_t)p->pages_max * (size_t)p->page_positions * sizeof(uint32_t);
 	uint8_t *base = p->slab_base + (size_t)slot_idx * stride;
 	s->pages = (uint16_t **)base;
 	s->tokens = (uint32_t *)(base + pages_bytes);
@@ -234,7 +209,7 @@ static inline DsparkPagedSequence *dspark_paged_lookup_live(DsparkPagedPool *p, 
 {
 	for (uint32_t i = 0u; i < p->sequences_max; i++) {
 		DsparkPagedSequence *s = &p->sequences[i];
-		if (s->pages != 0 && s->retired == 0u && s->id == id) {
+		if (s->pages && !s->retired && s->id == id) {
 			s->last_used = ++p->clock;
 			return s;
 		}
@@ -245,24 +220,21 @@ static inline DsparkPagedSequence *dspark_paged_lookup_live(DsparkPagedPool *p, 
 static inline DsparkPagedSequence *DsparkPagedFind(DsparkPagedPool *p, uint64_t id, uint32_t create)
 {
 	DsparkPagedSequence *hit = dspark_paged_lookup_live(p, id);
-	if (hit != 0 || create == 0u || p->pages_max == 0u || p->slab_base == 0) {
+	if (hit || !create || !p->pages_max || !p->slab_base)
 		return hit;
-	}
 	DsparkPagedSequence *emp = 0, *old = 0;
 	for (uint32_t i = 0u; i < p->sequences_max; i++) {
 		DsparkPagedSequence *s = &p->sequences[i];
-		if (s->pages == 0) {
+		if (!s->pages) {
 			emp = s;
 			break;
 		}
-		if (old == 0 || s->last_used < old->last_used) {
+		if (!old || s->last_used < old->last_used)
 			old = s;
-		}
 	}
-	if (emp == 0 && old == 0) {
+	if (!emp && !old)
 		return 0;
-	}
-	if (emp == 0) {
+	if (!emp) {
 		DsparkPagedFree(p, old);
 		emp = old;
 	}
@@ -278,10 +250,9 @@ static inline DsparkPagedSequence *dspark_paged_pick_victim(
 	DsparkPagedSequence *old = 0;
 	for (uint32_t i = 0u; i < p->sequences_max; i++) {
 		DsparkPagedSequence *cand = &p->sequences[i];
-		if (cand->pages != 0 && cand != s && cand != donor) {
-			if (old == 0 || cand->last_used < old->last_used) {
+		if (cand->pages && cand != s && cand != donor) {
+			if (!old || cand->last_used < old->last_used)
 				old = cand;
-			}
 		}
 	}
 	return old;
@@ -290,32 +261,27 @@ static inline DsparkPagedSequence *dspark_paged_pick_victim(
 static inline SparkStatus DsparkPagedEnsurePages(
 	DsparkPagedPool *p, DsparkPagedSequence *s, uint64_t end, const DsparkPagedSequence *donor)
 {
-	if (p->page_positions == 0u || end > UINT64_MAX - (p->page_positions - 1u)) {
+	if (!p->page_positions || end > UINT64_MAX - (p->page_positions - 1u))
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	const uint64_t need = (end + p->page_positions - 1u) / p->page_positions;
-	const uint64_t had = (uint64_t)s->page_count * p->page_positions;
-	if (need > p->pages_max || s->held == 0 || s->tokens == 0) {
+	uint64_t need = (end + p->page_positions - 1u) / p->page_positions;
+	uint64_t had = (uint64_t)s->page_count * p->page_positions;
+	if (need > p->pages_max || !s->held || !s->tokens)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
-	if (need <= s->page_count) {
+	if (need <= s->page_count)
 		return SPARK_STATUS_OK;
-	}
-	const size_t grow = (size_t)(need * p->page_positions - had);
+	size_t grow = (size_t)(need * p->page_positions - had);
 	memset(s->held + had, 0, grow);
 	memset(s->tokens + had, 0, grow * sizeof(uint32_t));
 	for (uint64_t pg = s->page_count; pg < need; pg++) {
-		while (p->page_bytes == 0u || p->page_bytes > p->context_bytes ||
+		while (!p->page_bytes || p->page_bytes > p->context_bytes ||
 				p->pages_used > (p->context_bytes - p->page_bytes) / p->page_bytes) {
 			DsparkPagedSequence *old = dspark_paged_pick_victim(p, s, donor);
-			if (old == 0) {
+			if (!old)
 				SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-			}
 			DsparkPagedFree(p, old);
 		}
-		if (SparkGpuMalloc((void **)&s->pages[pg], (size_t)p->page_bytes) != SPARK_GPU_SUCCESS) {
+		if (SparkGpuMalloc((void **)&s->pages[pg], (size_t)p->page_bytes) != SPARK_GPU_SUCCESS)
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		}
 		p->pages_used++;
 		s->page_count = (uint32_t)pg + 1u;
 	}
@@ -324,60 +290,48 @@ static inline SparkStatus DsparkPagedEnsurePages(
 
 static inline void DsparkPagedForget(const DsparkPagedPool *p, DsparkPagedSequence *s, uint64_t f)
 {
-	const uint64_t c = (uint64_t)s->page_count * p->page_positions;
-	if (f < c) {
+	uint64_t c = (uint64_t)s->page_count * p->page_positions;
+	if (f < c)
 		memset(s->held + f, 0, (size_t)(c - f));
-	}
-	if (s->held_end > f) {
+	if (s->held_end > f)
 		s->held_end = f;
-	}
-	if (s->verified > f) {
+	if (s->verified > f)
 		s->verified = f;
-	}
 }
 
 static inline uint32_t DsparkPagedCovers(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t pos)
 {
-	if (pos == 0u) {
+	if (!pos)
 		return 1u;
-	}
-	if (s == 0 || pos - 1u >= (uint64_t)s->page_count * p->page_positions) {
+	if (!s || pos - 1u >= (uint64_t)s->page_count * p->page_positions)
 		return 0u;
-	}
 	return s->held[pos - 1u] != 0u ? 1u : 0u;
 }
 
 static inline uint32_t DsparkPagedComplete(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t pos)
 {
-	if (pos > (uint64_t)s->page_count * p->page_positions) {
+	if (pos > (uint64_t)s->page_count * p->page_positions)
 		return 0u;
-	}
 	return memchr(s->held, 0, (size_t)pos) == 0 ? 1u : 0u;
 }
 
 static inline uint32_t DsparkPagedSpanHeld(
 	const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t first, uint32_t cnt)
 {
-	if (p == 0 || s == 0 || p->page_positions == 0u) {
+	if (!p || !s || !p->page_positions)
 		return 0u;
-	}
-	const uint64_t cap = (uint64_t)s->page_count * p->page_positions;
-	if (first > s->held_end || cnt > s->held_end - first) {
+	uint64_t cap = (uint64_t)s->page_count * p->page_positions;
+	if (first > s->held_end || cnt > s->held_end - first)
 		return 0u;
-	}
-	if (first > cap || cnt > cap - first) {
+	if (first > cap || cnt > cap - first)
 		return 0u;
-	}
-	if (cnt == 0u) {
+	if (!cnt)
 		return 1u;
-	}
-	if (s->held == 0 || s->pages == 0 || memchr(s->held + first, 0, (size_t)cnt) != 0) {
+	if (!s->held || !s->pages || memchr(s->held + first, 0, (size_t)cnt) != 0)
 		return 0u;
-	}
 	for (uint64_t pg = first / p->page_positions, last = (first + cnt - 1u) / p->page_positions; pg <= last; pg++) {
-		if (s->pages[pg] == 0) {
+		if (s->pages[pg] == 0)
 			return 0u;
-		}
 	}
 	return 1u;
 }
@@ -385,23 +339,20 @@ static inline uint32_t DsparkPagedSpanHeld(
 static inline uint32_t DsparkPagedTokensMatch(
 	const DsparkPagedPool *p, DsparkPagedSequence *s, const SparkDraftServerRequest *r)
 {
-	const uint64_t cap = (uint64_t)s->page_count * p->page_positions;
-	const uint64_t end = r->position < cap ? r->position : cap;
+	uint64_t cap = (uint64_t)s->page_count * p->page_positions;
+	uint64_t end = r->position < cap ? r->position : cap;
 	uint32_t comp = end == r->position ? 1u : 0u;
-	if ((uint64_t)r->committed_token_count < r->position || (r->position != 0u && r->committed_token_ids == 0)) {
+	if ((uint64_t)r->committed_token_count < r->position || (r->position && !r->committed_token_ids))
 		return 0u;
-	}
 	for (uint64_t a = s->verified; a < end; a++) {
 		if (s->held[a] == 0u) {
 			comp = 0u;
-		} else if (s->tokens[a] != r->committed_token_ids[a]) {
+		} else if (s->tokens[a] != r->committed_token_ids[a])
 			return 0u;
-		}
 	}
-	if (comp != 0u && end > s->verified) {
+	if (comp && end > s->verified)
 		s->verified = end;
-	}
-	return 1u;
+	return comp;
 }
 
 #define DSPARK_BUILD_RUNS_FROM_PARAMS \
@@ -410,21 +361,19 @@ static inline uint32_t DsparkPagedTokensMatch(
 
 static inline SparkStatus DsparkPagedBuildRunsFrom(DSPARK_BUILD_RUNS_FROM_PARAMS)
 {
-	const uint64_t cap = s != 0 ? (uint64_t)s->page_count * p->page_positions : 0u;
-	const uint64_t lim = pos < cap ? pos : cap;
+	uint64_t cap = s != 0 ? (uint64_t)s->page_count * p->page_positions : 0u;
+	uint64_t lim = pos < cap ? pos : cap;
 	uint64_t at = from_pos < lim ? from_pos : lim, held = 0u;
 	*runs_out = 0u;
 	while (at < lim) {
 		const uint8_t *st = (const uint8_t *)memchr(s->held + at, 1, (size_t)(lim - at));
-		if (st == 0) {
+		if (!st)
 			break;
-		}
 		uint64_t beg = (uint64_t)(st - s->held);
 		const uint8_t *sp = (const uint8_t *)memchr(st, 0, (size_t)(lim - beg));
 		uint64_t fin = sp != 0 ? (uint64_t)(sp - s->held) : lim;
-		if (*runs_out == p->runs_max) {
+		if (*runs_out == p->runs_max)
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		}
 		rf[*runs_out] = (uint32_t)held;
 		rp[*runs_out] = (uint32_t)beg;
 		(*runs_out)++;
@@ -452,19 +401,18 @@ static inline DsparkPagedSequence *dspark_paged_next_donor(
 {
 	DsparkPagedSequence *d = 0;
 	uint32_t ch = 64u;
-	const uint32_t lim = p->sequences_max < 64u ? p->sequences_max : 64u;
+	uint32_t lim = p->sequences_max < 64u ? p->sequences_max : 64u;
 	for (uint32_t i = 0u; i < lim; i++) {
 		DsparkPagedSequence *cand = &p->sequences[i];
-		if (cand->pages != 0 && cand->retired == 0u && cand != s && (((*tried) >> i) & 1u) == 0u) {
-			if (d == 0 || cand->last_used > d->last_used) {
+		if (cand->pages && !cand->retired && cand != s && (((*tried) >> i) & 1u) == 0u) {
+			if (!d || cand->last_used > d->last_used) {
 				d = cand;
 				ch = i;
 			}
 		}
 	}
-	if (d != 0 && ch < 64u) {
+	if (d && ch < 64u)
 		*tried |= UINT64_C(1) << ch;
-	}
 	return d;
 }
 
@@ -478,18 +426,15 @@ static inline SparkStatus dspark_paged_copy_donor_runs(
 			continue;
 		}
 		uint64_t sp = at + 1u;
-		while (sp < pfx && d->held[sp] != 0u && s->held[sp] == 0u) {
+		while (sp < pfx && d->held[sp] != 0u && s->held[sp] == 0u)
 			sp++;
-		}
 		SparkStatus st = copy_fn(s, d, at, sp, ctx);
-		if (st != SPARK_STATUS_OK) {
+		if (st != SPARK_STATUS_OK)
 			return st;
-		}
 		memset(s->held + at, 1, (size_t)(sp - at));
 		memcpy(s->tokens + at, d->tokens + at, (size_t)(sp - at) * sizeof(uint32_t));
-		if (sp > s->held_end) {
+		if (sp > s->held_end)
 			s->held_end = sp;
-		}
 		at = sp;
 	}
 	return SPARK_STATUS_OK;
@@ -504,27 +449,22 @@ static inline SparkStatus DsparkPagedFillFromDonors(
 {
 	uint64_t tried = 0u;
 	SparkStatus st = SPARK_STATUS_OK;
-	if (req->committed_token_ids == 0 || (uint64_t)req->committed_token_count < req->position) {
+	if (!req->committed_token_ids || (uint64_t)req->committed_token_count < req->position)
 		return SPARK_STATUS_OK;
-	}
 	while (st == SPARK_STATUS_OK && DsparkPagedComplete(p, s, req->position) == 0u) {
 		DsparkPagedSequence *d = dspark_paged_next_donor(p, s, &tried);
-		if (d == 0) {
+		if (!d)
 			break;
-		}
-		const uint64_t dcap = (uint64_t)d->page_count * p->page_positions;
-		const uint64_t sh = req->position < dcap ? req->position : dcap;
+		uint64_t dcap = (uint64_t)d->page_count * p->page_positions;
+		uint64_t sh = req->position < dcap ? req->position : dcap;
 		uint64_t pfx = 0u;
-		while (pfx < sh && d->held[pfx] != 0u && d->tokens[pfx] == req->committed_token_ids[pfx]) {
+		while (pfx < sh && d->held[pfx] != 0u && d->tokens[pfx] == req->committed_token_ids[pfx])
 			pfx++;
-		}
-		if (pfx == 0u) {
+		if (!pfx)
 			continue;
-		}
 		st = DsparkPagedEnsurePages(p, s, pfx, d);
-		if (st == SPARK_STATUS_OK) {
+		if (st == SPARK_STATUS_OK)
 			st = dspark_paged_copy_donor_runs(s, d, pfx, copy_fn, ctx);
-		}
 	}
 	return st;
 }
@@ -536,14 +476,14 @@ static inline DsparkPagedSequence *dspark_paged_acquire_seq(
 	DsparkPagedPool *p, const SparkTapStreamReaderFrame *fr)
 {
 	DsparkPagedSequence *s = DsparkPagedFind(p, fr->header.sequence_id, 0u);
-	if (s != 0 && fr->header.first_position != 0u &&
+	if (s && fr->header.first_position != 0u &&
 			(s->control_generation != fr->header.control_generation || s->request_id != fr->header.request_id)) {
 		s->retired = 1u;
 		s = 0;
 	}
-	if (s == 0) {
+	if (!s) {
 		s = DsparkPagedFind(p, fr->header.sequence_id, 1u);
-		if (s != 0) {
+		if (s) {
 			s->control_generation = fr->header.control_generation;
 			s->request_id = fr->header.request_id;
 		}
@@ -554,14 +494,12 @@ static inline DsparkPagedSequence *dspark_paged_acquire_seq(
 static inline void dspark_paged_commit_ingest(
 	DsparkPagedSequence *s, const SparkTapStreamReaderFrame *fr, uint64_t first, uint64_t end)
 {
-	const uint32_t rows = fr->header.row_count;
+	uint32_t rows = fr->header.row_count;
 	memset(s->held + first, 1, rows);
-	if (fr->tokens != 0) {
+	if (fr->tokens)
 		memcpy(s->tokens + first, fr->tokens, (size_t)rows * sizeof(uint32_t));
-	}
-	if (end > s->held_end) {
+	if (end > s->held_end)
 		s->held_end = end;
-	}
 }
 
 #define DSPARK_PAGED_INGEST_PARAMS \
@@ -571,29 +509,24 @@ static inline void dspark_paged_commit_ingest(
 
 static inline SparkStatus DsparkPagedIngestFrame(DSPARK_PAGED_INGEST_PARAMS)
 {
-	const uint32_t rows = fr->header.row_count;
-	const uint64_t first = fr->header.first_position;
-	const uint64_t cap_pos = (uint64_t)p->pages_max * p->page_positions;
-	if (rows == 0u) {
+	uint32_t rows = fr->header.row_count;
+	uint64_t first = fr->header.first_position;
+	uint64_t cap_pos = (uint64_t)p->pages_max * p->page_positions;
+	if (!rows)
 		return SPARK_STATUS_OK;
-	}
 	SparkStatus st = DsparkCheckTapFrame(fr, taps, hid);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
-	if (first > cap_pos || rows > cap_pos - first) {
+	if (first > cap_pos || rows > cap_pos - first)
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	const uint64_t end = first + rows;
+	uint64_t end = first + rows;
 	DsparkPagedSequence *s = dspark_paged_acquire_seq(p, fr);
-	if (s == 0) {
+	if (!s)
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
 	st = DsparkPagedEnsurePages(p, s, end, 0);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
-	if (first == 0u) {
+	if (!first) {
 		DsparkPagedForget(p, s, 0u);
 		s->control_generation = fr->header.control_generation;
 		s->request_id = fr->header.request_id;
@@ -601,29 +534,23 @@ static inline SparkStatus DsparkPagedIngestFrame(DSPARK_PAGED_INGEST_PARAMS)
 	DsparkPagedForget(p, s, first);
 	st = bef != 0 ? bef(s, ctx) : SPARK_STATUS_OK;
 	for (uint32_t done = 0u; done < rows && st == SPARK_STATUS_OK; done += cap) {
-		const uint32_t part = rows - done < cap ? rows - done : cap;
+		uint32_t part = rows - done < cap ? rows - done : cap;
 		st = DsparkUploadTapChunk(fr, taps, hid, done, part, htaps, hpos, dtaps, dpos, stream);
-		if (st == SPARK_STATUS_OK) {
+		if (st == SPARK_STATUS_OK)
 			st = wr(s, first + done, part, ctx);
-		}
 	}
-	if (st == SPARK_STATUS_OK) {
+	if (st == SPARK_STATUS_OK)
 		dspark_paged_commit_ingest(s, fr, first, end);
-	}
 	(*fc)++;
 	(*rc) += rows;
 	return st;
 }
 
 typedef struct DsparkMarkovShape {
-	uint32_t block;
-	uint32_t hidden;
-	uint32_t vocab;
-	uint32_t draft_vocab;
-	uint32_t markov;
-	uint32_t candidates;
-	uint32_t branches;
-	uint32_t branch_stride;
+	uint32_t block, hidden;
+	uint32_t vocab, draft_vocab;
+	uint32_t markov, candidates;
+	uint32_t branches, branch_stride;
 	bool has_d2t;
 } DsparkMarkovShape;
 
@@ -643,12 +570,9 @@ typedef struct DsparkMarkovPicksView {
 	float *scores;
 	uint32_t *alt_tokens;
 	float *alt_scores;
-	uint32_t *branch_fork;
-	uint32_t *branch_len;
-	uint32_t *branch_tokens;
+	uint32_t *branch_fork, *branch_len, *branch_tokens;
 	float *branch_scores;
-	void *device_base;
-	void *host_base;
+	void *device_base, *host_base;
 	size_t bytes;
 } DsparkMarkovPicksView;
 
@@ -659,35 +583,31 @@ typedef struct DsparkMarkovPicksView {
 
 static inline SparkStatus dspark_launch_markov_tree(DSPARK_MARKOV_BRANCH_PARAMS)
 {
-	SparkGpuError sel = DSPARK_DRAFTERS(
-		DRAFTERSSKL2_draft_branch_select_32, 1u, 1u, DSPARK_WARP, 0u, stream,
-		DA_P(dv->drafts), DA_P(pv->tokens), DA_P(pv->alt_tokens), DA_P(pv->alt_scores),
-		DA_P(pv->branch_fork), DA_P(pv->branch_len), DA_P(pv->branch_tokens), DA_P(pv->branch_scores),
-		DA_U32(s->block), DA_U32(s->branches), DA_U32(s->branch_stride),
-		DA_F32(SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE));
-	if (sel != SPARK_GPU_SUCCESS) {
+	SparkGpuError sel = DraftersSkl2_draft_branch_select_32(1u, 1u, 1u, 0u, 1u, stream, 
+		dv->drafts, pv->tokens, pv->alt_tokens, pv->alt_scores,
+		pv->branch_fork, pv->branch_len, pv->branch_tokens, pv->branch_scores,
+		s->block, s->branches, s->branch_stride,
+		SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE);
+	if (sel != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
 	for (uint32_t off = 1u; off < bsteps; off++) {
-		SparkGpuError er = DSPARK_DRAFTERS(
-			DRAFTERSSKL2_draft_branch_row_256, s->candidates / DSPARK_WARPS, s->branches, DSPARK_THREADS, 0u, stream,
-			DA_P(dv->drafts), DA_P(pv->branch_fork), DA_P(pv->branch_tokens), DA_P(cands), DA_P(logits),
-			DA_P(mprev), DA_P(mnext), DA_P(mrow), DA_U32(off), DA_U32(s->draft_vocab),
-			DA_U32(s->markov), DA_U32(s->candidates), DA_U32(s->branch_stride));
-		SparkGpuError ep = DSPARK_DRAFTERS(
-			DRAFTERSSKL2_draft_branch_pick_1024, s->branches, 1u, DSPARK_PICK_THREADS, 0u, stream,
-			DA_P(dv->drafts), DA_P(dv->scale), DA_P(mrow), DA_P(cands), DA_P(d2t_p),
-			DA_P(pv->branch_fork), DA_P(pv->branch_len), DA_P(pv->branch_tokens), DA_P(pv->branch_scores),
-			DA_U32(off), DA_U32(s->vocab), DA_U32(s->candidates), DA_U32(s->branch_stride));
-		if (er != SPARK_GPU_SUCCESS || ep != SPARK_GPU_SUCCESS) {
+		SparkGpuError er = DraftersSkl2_draft_branch_row_256(s->candidates / DSPARK_WARPS, s->branches, 1u,
+			0u, 1u, stream, 
+			dv->drafts, pv->branch_fork, pv->branch_tokens, cands, logits,
+			mprev, mnext, mrow, off, s->draft_vocab,
+			s->markov, s->candidates, s->branch_stride);
+		SparkGpuError ep = DraftersSkl2_draft_branch_pick_1024(s->branches, 1u, 1u, 0u, 1u, stream, 
+			dv->drafts, dv->scale, mrow, cands, d2t_p,
+			pv->branch_fork, pv->branch_len, pv->branch_tokens, pv->branch_scores,
+			off, s->vocab, s->candidates, s->branch_stride);
+		if (er != SPARK_GPU_SUCCESS || ep != SPARK_GPU_SUCCESS)
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
 	}
 	return SPARK_STATUS_OK;
 }
 
 #define DSPARK_MARKOV_HEADS_PARAMS \
-	const DsparkMarkovShape *s, const uint16_t *head, const uint16_t *y, uint16_t *logits, \
+	const DsparkMarkovShape *s, const uint16_t *head, const uint16_t *y, const uint16_t *logits, \
 	SparkDrafterTopkBf16Workspace *topk_ws, uint32_t *cands, float *mrow, \
 	const uint16_t *mprev, const uint16_t *mnext, const int64_t *d2t, \
 	const uint16_t *cw, const uint16_t *cb, const DsparkMarkovDraftView *dv, \
@@ -702,51 +622,42 @@ static inline SparkStatus dspark_launch_markov_tree(DSPARK_MARKOV_BRANCH_PARAMS)
 static inline SparkStatus dspark_launch_markov_trunk(DSPARK_MARKOV_TRUNK_PARAMS)
 {
 	for (uint32_t step = 0u; step < s->block; step++) {
-		SparkGpuError er = DSPARK_DRAFTERS(
-			DRAFTERSSKL2_draft_markov_row_256, s->candidates / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, stream,
-			DA_P(dv->anchor), DA_P(pv->tokens), DA_P(0), DA_P(cands), DA_P(logits), DA_P(mprev), DA_P(mnext),
-			DA_P(mrow), DA_U32(step), DA_U32(s->draft_vocab), DA_U32(s->markov), DA_U32(s->candidates), DA_U32(0u));
-		SparkGpuError ep = DSPARK_DRAFTERS(
-			DRAFTERSSKL2_draft_markov_pick_1024, 1u, 1u, DSPARK_PICK_THREADS, 0u, stream,
-			DA_P(dv->seed), DA_P(dv->anchor), DA_P(dv->position), DA_P(dv->top_k), DA_P(dv->inverse_temperature),
-			DA_P(dv->nucleus), DA_P(mrow), DA_P(cands), DA_P(d2t_p), DA_P(y), DA_P(mprev), DA_P(cw), DA_P(cb),
-			DA_P(pv->tokens), DA_P(pv->scores), DA_P(pv->alt_tokens), DA_P(pv->alt_scores),
-			DA_U32(step), DA_U32(s->hidden), DA_U32(s->vocab), DA_U32(s->markov), DA_U32(s->candidates));
-		if (er != SPARK_GPU_SUCCESS || ep != SPARK_GPU_SUCCESS) {
+		SparkGpuError er = DraftersSkl2_draft_markov_row_256(s->candidates / DSPARK_WARPS, 1u, 1u, 0u, 1u, stream, 
+			dv->anchor, pv->tokens, 0, cands, logits, mprev, mnext,
+			mrow, step, s->draft_vocab, s->markov, s->candidates, 0u);
+		SparkGpuError ep = DraftersSkl2_draft_markov_pick_1024(1u, 1u, 1u, 0u, 1u, stream, 
+			dv->seed, dv->anchor, dv->position, dv->top_k, dv->inverse_temperature,
+			dv->nucleus, mrow, cands, d2t_p, y, mprev, cw, cb,
+			pv->tokens, pv->scores, pv->alt_tokens, pv->alt_scores,
+			step, s->hidden, s->vocab, s->markov, s->candidates);
+		if (er != SPARK_GPU_SUCCESS || ep != SPARK_GPU_SUCCESS)
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
 	}
 	return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus DsparkLaunchMarkovHeads(DSPARK_MARKOV_HEADS_PARAMS)
 {
-	const int64_t *d2t_p = s->has_d2t ? d2t : (const int64_t *)0;
-	const SparkGpuCopyKind d2h = SPARK_GPU_COPY_DEVICE_TO_HOST;
+	const int64_t *d2t_p = s->has_d2t ? d2t : 0;
+	SparkGpuCopyKind d2h = SPARK_GPU_COPY_DEVICE_TO_HOST;
 	SparkStatus st = DsparkGemm(head, y, logits, s->block, s->hidden, s->draft_vocab, mps, stream);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
 	st = SparkDrafterTopkBf16Launch(logits, s->block, s->draft_vocab, s->candidates, topk_ws, cands, stream);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
 	st = dspark_launch_markov_trunk(s, y, logits, cands, mrow, mprev, mnext, d2t_p, cw, cb, dv, pv, stream);
-	if (st != SPARK_STATUS_OK) {
+	if (st != SPARK_STATUS_OK)
 		return st;
-	}
-	if (tree_en != 0u) {
+	if (tree_en) {
 		st = dspark_launch_markov_tree(s, logits, cands, mrow, mprev, mnext, d2t_p, dv, pv, bsteps, stream);
-		if (st != SPARK_STATUS_OK) {
+		if (st != SPARK_STATUS_OK)
 			return st;
-		}
 	}
-	if (SparkGpuMemcpyAsync(pv->host_base, pv->device_base, pv->bytes, d2h, stream) != SPARK_GPU_SUCCESS) {
+	if (SparkGpuMemcpyAsync(pv->host_base, pv->device_base, pv->bytes, d2h, stream) != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	}
-	if (SparkGpuGetLastError() != SPARK_GPU_SUCCESS) {
+	if (SparkGpuGetLastError() != SPARK_GPU_SUCCESS)
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
 	return SPARK_STATUS_OK;
 }
 
@@ -755,9 +666,8 @@ static inline uint32_t dspark_match_fork_branch(
 {
 	uint32_t m = bn;
 	for (uint32_t b = 0u; b < bn; b++) {
-		if (bl[b] > 0u && bf[b] == st) {
+		if (bl[b] > 0u && bf[b] == st)
 			m = b;
-		}
 	}
 	return m;
 }
@@ -771,7 +681,7 @@ static inline uint32_t DsparkPackMarkovTree(DSPARK_PACK_MARKOV_PARAMS)
 {
 	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0};
 	uint32_t bc = 0u;
-	const uint32_t cap = drafts < DSPARK_TREE_MAX_DRAFTS ? drafts : DSPARK_TREE_MAX_DRAFTS;
+	uint32_t cap = drafts < DSPARK_TREE_MAX_DRAFTS ? drafts : DSPARK_TREE_MAX_DRAFTS;
 	for (uint32_t st = 0u; tree != 0u && st < cap; st++) {
 		uint32_t m = dspark_match_fork_branch(st, bn, bf, bl);
 		br[bc].fork_step = st;
@@ -800,9 +710,9 @@ static inline uint32_t DsparkPackGridTree(DSPARK_PACK_GRID_PARAMS)
 {
 	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0};
 	uint32_t bc = 0u;
-	const uint32_t cap = drafts < DSPARK_TREE_MAX_DRAFTS ? drafts : DSPARK_TREE_MAX_DRAFTS;
+	uint32_t cap = drafts < DSPARK_TREE_MAX_DRAFTS ? drafts : DSPARK_TREE_MAX_DRAFTS;
 	for (uint32_t st = 0u; tree != 0u && st < cap; st++) {
-		const uint32_t len = drafts - st < blen ? drafts - st : blen;
+		uint32_t len = drafts - st < blen ? drafts - st : blen;
 		br[bc].fork_step = st;
 		br[bc].length = len;
 		for (uint32_t k = 0u; k < len; k++) {
