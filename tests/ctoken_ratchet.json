@@ -27,15 +27,6 @@
       "max_line_chars": 150,
       "packed_lines": 0
     },
-    "model-families/k3/source/layer.h": {
-      "tokens": 20275,
-      "lines": 1599,
-      "max_func_tokens": 1459,
-      "max_func_lines": 110,
-      "long_lines": 323,
-      "max_line_chars": 234,
-      "packed_lines": 35
-    },
     "node/draftd.c": {
       "tokens": 9147,
       "lines": 1047,
