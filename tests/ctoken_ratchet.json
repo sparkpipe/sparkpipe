@@ -9,15 +9,6 @@
     "max_stmts_per_line": 1
   },
   "files": {
-    "cache/kv_page_cache.c": {
-      "tokens": 32190,
-      "lines": 3751,
-      "max_func_tokens": 660,
-      "max_func_lines": 72,
-      "long_lines": 232,
-      "max_line_chars": 434,
-      "packed_lines": 2
-    },
     "inference/kernels/dspark_draft_stage_common.h": {
       "tokens": 14639,
       "lines": 833,

@@ -51,8 +51,7 @@ typedef struct SparkKvPageCacheEntry {
 	uint64_t last_used_epoch;
 	uint64_t used_seconds;
 	SparkModelDriverCacheIdentity identity;
-}
-SparkKvPageCacheEntry;
+} SparkKvPageCacheEntry;
 
 typedef struct SparkKvPageCacheSequence {
 	uint64_t sequence_id;
@@ -65,15 +64,13 @@ typedef struct SparkKvPageCacheSequence {
 	uint32_t mutable_following_pages[SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES - 1u];
 	uint32_t mutable_block_identity_count;
 	SparkModelDriverCacheIdentity mutable_block_identities[SPARK_KV_PAGE_CACHE_MAX_MUTABLE_PAGES - 1u];
-}
-SparkKvPageCacheSequence;
+} SparkKvPageCacheSequence;
 
 typedef struct SparkKvPageCacheSnapshotLink {
 	uint32_t token_count;
 	uint32_t reserved0;
 	SparkModelDriverCacheIdentity identity;
-}
-SparkKvPageCacheSnapshotLink;
+} SparkKvPageCacheSnapshotLink;
 
 typedef struct SparkKvPageCacheSnapshot {
 	SparkKvSnapshotStore *store;
@@ -114,8 +111,7 @@ typedef struct SparkKvPageCacheSnapshot {
 	uint64_t park_save_queued_count;
 	uint64_t write_failed_count;
 	uint64_t write_resaved_count;
-}
-SparkKvPageCacheSnapshot;
+} SparkKvPageCacheSnapshot;
 
 #define SPARK_KV_PAGE_CACHE_RESTORE_DONE 0u
 #define SPARK_KV_PAGE_CACHE_RESTORE_NEED_PAGE 1u
@@ -135,8 +131,7 @@ typedef struct SparkKvPageCacheRestoreJob {
 	SparkKvPageCacheSnapshotLink *links;
 	uint8_t *page;
 	uint8_t *state;
-}
-SparkKvPageCacheRestoreJob;
+} SparkKvPageCacheRestoreJob;
 
 typedef struct SparkKvPageCacheResidentRecord {
 	SparkModelDriverCacheIdentity identity;
@@ -147,15 +142,13 @@ typedef struct SparkKvPageCacheResidentRecord {
 	uint32_t flags;
 	uint32_t reserved0;
 	uint64_t used_seconds;
-}
-SparkKvPageCacheResidentRecord;
+} SparkKvPageCacheResidentRecord;
 
 typedef struct SparkKvPageCacheSaveOrder {
 	uint64_t last_used_epoch;
 	uint32_t entry_index;
 	uint32_t reserved0;
-}
-SparkKvPageCacheSaveOrder;
+} SparkKvPageCacheSaveOrder;
 
 #define SPARK_KV_PAGE_CACHE_SAVE_DEVICE 1u
 #define SPARK_KV_PAGE_CACHE_SAVE_BACKING 2u
@@ -175,14 +168,12 @@ typedef struct SparkKvPageCacheSaveWork {
 	uint8_t *page;
 	uint8_t *state;
 	SparkKvSnapshotWriteTicket ticket;
-}
-SparkKvPageCacheSaveWork;
+} SparkKvPageCacheSaveWork;
 
 typedef struct SparkKvPageCacheUnread {
 	uint32_t tag;
 	uint32_t used_seconds;
-}
-SparkKvPageCacheUnread;
+} SparkKvPageCacheUnread;
 
 typedef struct SparkKvPageCacheConfiguration {
 	uint32_t abi_version;
@@ -197,14 +188,15 @@ typedef struct SparkKvPageCacheConfiguration {
 	SparkKvPageCacheSequence *sequences;
 	uint32_t *hash_bucket_heads;
 	uint32_t *entry_indices_by_logical_page;
-}
-SparkKvPageCacheConfiguration;
+} SparkKvPageCacheConfiguration;
 
 typedef SparkStatus (*SparkKvPageCacheCopyPageFunction)(
-    void *context,uint32_t source_logical_page,uint32_t destination_logical_page);
-typedef SparkStatus (*SparkKvPageCacheRetireCopiesFunction)(void *context,uint32_t require_all);
-typedef uint32_t (*SparkKvPageCacheCopyPinsFunction)(void *context,uint32_t logical_page);
-typedef SparkStatus (*SparkKvPageCacheDeferFreeFunction)(void *context,uint32_t logical_page);
+    void *context,
+    uint32_t source_logical_page,
+    uint32_t destination_logical_page);
+typedef SparkStatus (*SparkKvPageCacheRetireCopiesFunction)(void *context, uint32_t require_all);
+typedef uint32_t (*SparkKvPageCacheCopyPinsFunction)(void *context, uint32_t logical_page);
+typedef SparkStatus (*SparkKvPageCacheDeferFreeFunction)(void *context, uint32_t logical_page);
 
 typedef struct SparkKvPageCacheDeviceCopy {
 	SparkKvPageCacheCopyPageFunction copy_page;
@@ -212,8 +204,7 @@ typedef struct SparkKvPageCacheDeviceCopy {
 	SparkKvPageCacheCopyPinsFunction destination_pins;
 	SparkKvPageCacheDeferFreeFunction defer_free;
 	void *context;
-}
-SparkKvPageCacheDeviceCopy;
+} SparkKvPageCacheDeviceCopy;
 
 typedef struct SparkKvPageCache {
 	uint32_t abi_version;
@@ -279,95 +270,267 @@ typedef struct SparkKvPageCache {
 	uint32_t reserved_unread;
 	uint64_t unread_discard_count;
 	uint64_t unread_return_count;
-}
-SparkKvPageCache;
+} SparkKvPageCache;
+
+typedef struct SparkKvPageCacheMarkSpec {
+	SparkKvPageCacheSaveOrder *order;
+	uint32_t order_capacity;
+	uint32_t reserved0;
+	uint32_t *marked_out;
+	uint32_t *deferred_out;
+	uint32_t *ineligible_out;
+} SparkKvPageCacheMarkSpec;
+
+typedef struct SparkKvPageCacheSharedSpec {
+	struct SparkKvSharedIndex *index;
+	uint64_t *generations;
+	uint32_t *chain_slots;
+	uint64_t *chain_generations;
+	uint32_t chain_capacity;
+	uint32_t reserved0;
+} SparkKvPageCacheSharedSpec;
+
+typedef struct SparkKvPageCacheTableSpec {
+	uint32_t resident_sequence_slot;
+	uint32_t logical_page_capacity;
+	uint64_t sequence_id;
+	uint32_t *logical_page_indices;
+	uint32_t *logical_page_count_out;
+} SparkKvPageCacheTableSpec;
+
+typedef struct SparkKvPageCachePinnedSpec {
+	const SparkModelDriverCacheLane *lane;
+	uint32_t *logical_pages;
+	uint32_t *physical_pages;
+	uint32_t page_capacity;
+	uint32_t reserved0;
+	uint32_t *page_count_out;
+	uint32_t *mutation_flags_out;
+} SparkKvPageCachePinnedSpec;
 
 #define SPARK_KV_PAGE_CACHE_CONFIGURATION_BYTES \
 	((uint32_t)sizeof(SparkKvPageCacheConfiguration))
 #define SPARK_KV_PAGE_CACHE_BYTES \
 	((uint32_t)sizeof(SparkKvPageCache))
 
-SparkStatus SparkKvPageCacheInitialize(SparkKvPageCache *cache, const SparkKvPageCacheConfiguration *configuration);
-SparkStatus SparkKvPageCacheAttachStateStore(
-    SparkKvPageCache *cache,SparkKvPageStore *store,uint32_t anchor_token_count);
-SparkStatus SparkKvPageCacheAttachSnapshot(SparkKvPageCache *cache,SparkKvPageCacheSnapshot *snapshot);
-SparkStatus SparkKvPageCacheAttachDeviceCopy(SparkKvPageCache *cache,const SparkKvPageCacheDeviceCopy *copy);
-SparkStatus SparkKvPageCacheAttachUnread(SparkKvPageCache *cache,SparkKvPageCacheUnread *slots,uint32_t capacity);
-SparkStatus SparkKvPageCacheSavePrefix(
-    SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkKvPageCacheSaveTake(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work);
-SparkStatus SparkKvPageCacheSaveFinish(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work,SparkStatus copy_status);
-SparkStatus SparkKvPageCacheSaveCopy(SparkKvPageCache *cache,SparkKvPageCacheSaveWork *work);
-SparkStatus SparkKvPageCacheSaveDrain(SparkKvPageCache *cache);
-uint32_t SparkKvPageCacheSavePending(const SparkKvPageCache *cache);
-void SparkKvPageCacheSaveCancelAll(SparkKvPageCache *cache);
-SparkStatus SparkKvPageCacheMarkAllUnsaved(
-    SparkKvPageCache *cache,SparkKvPageCacheSaveOrder *order,uint32_t order_capacity,uint32_t *marked_out,
-        uint32_t *deferred_out,uint32_t *ineligible_out);
-SparkStatus SparkKvPageCacheCountUnsaved(const SparkKvPageCache *cache,uint32_t *unsaved_out,uint32_t *ineligible_out);
-SparkStatus SparkKvPageCacheRestorePrefix(
-    SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
-SparkStatus SparkKvPageCacheRestoreBegin(
-    SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,const SparkModelDriverCacheIdentity *identity,
-        uint32_t token_count);
-uint32_t SparkKvPageCachePrefixReady(
-    const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count);
-void SparkKvPageCacheProbePrefix(
-    const SparkKvPageCache *cache,const SparkModelDriverCacheIdentity *identity,uint32_t token_count,
-        SparkModelDriverCacheProbe *probe);
-SparkStatus SparkKvPageCacheRestoreReadChain(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
-SparkStatus SparkKvPageCacheRestoreAdvance(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
-SparkStatus SparkKvPageCacheRestoreRead(const SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
-SparkStatus SparkKvPageCacheRestoreApply(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job);
-SparkStatus SparkKvPageCacheRestoreFinish(SparkKvPageCache *cache,SparkKvPageCacheRestoreJob *job,SparkStatus status);
-SparkStatus SparkKvPageCacheExportResident(
-    const SparkKvPageCache *cache,SparkKvPageCacheResidentRecord *records,uint32_t capacity,uint32_t *count_out);
-SparkStatus SparkKvPageCacheAdoptResident(
-    SparkKvPageCache *cache,const SparkKvPageCacheResidentRecord *records,uint32_t count,uint32_t *adopted_out);
-SparkStatus SparkKvPageCacheEvictUnused(SparkKvPageCache *cache);
-SparkStatus SparkKvPageCacheDemoteState(
-    SparkKvPageCache *cache,const uint32_t *protected_pages,uint32_t protected_count);
-void SparkKvPageCacheSpillStates(SparkKvPageCache *cache);
-void SparkKvPageCachePersistAllStates(SparkKvPageCache *cache);
-void SparkKvPageCachePersistCheckpoint(SparkKvPageCache *cache,uint32_t resident_sequence_slot);
-SparkStatus SparkKvPageCachePromoteState(SparkKvPageCache *cache,uint32_t logical_page_index);
-uint32_t SparkKvPageCacheSaveParked(SparkKvPageCache *cache,uint32_t logical_page_index);
-SparkStatus SparkKvPageCacheVacateResident(
-    SparkKvPageCache *cache,uint32_t limit,uint32_t *kept_limit,uint32_t *vacated_pages);
-SparkStatus SparkKvPageCachePrepareLane(SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t *logical_page_indices,
-	uint32_t logical_page_capacity, uint32_t *logical_page_count_out);
-SparkStatus SparkKvPageCacheResolveLanePages(const SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t *logical_page_indices,
-	uint32_t logical_page_capacity, uint32_t *logical_page_count_out);
-SparkStatus SparkKvPageCacheGetLaneMutablePageDemand(const SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t *mutable_page_demand_out);
-SparkStatus SparkKvPageCacheBeginLane(SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t *mutable_logical_page_index_out);
-SparkStatus SparkKvPageCacheBeginLaneTransaction(SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t *mutable_logical_page_index_out, uint32_t *mutation_flags_out);
-SparkStatus SparkKvPageCacheRollbackLaneTransaction(SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t mutation_flags);
-SparkStatus SparkKvPageCacheAttachShared(SparkKvPageCache *cache, struct SparkKvSharedIndex *index,
-    uint64_t *generations,
-	uint32_t *chain_slots, uint64_t *chain_generations, uint32_t chain_capacity);
+SparkStatus SparkKvPageCacheInitialize(
+    SparkKvPageCache *cache,
+    const SparkKvPageCacheConfiguration *configuration);
+SparkStatus SparkPcacheAttachState(
+    SparkKvPageCache *cache,
+    SparkKvPageStore *store,
+    uint32_t anchor_token_count);
+SparkStatus SparkPcacheAttachSnapshot(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheSnapshot *snapshot);
+SparkStatus SparkPcacheAttachCopy(
+    SparkKvPageCache *cache,
+    const SparkKvPageCacheDeviceCopy *copy);
+SparkStatus SparkPcacheAttachUnread(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheUnread *slots,
+    uint32_t capacity);
+SparkStatus SparkPcacheSavePrefix(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count);
+SparkStatus SparkPcacheSaveTake(SparkKvPageCache *cache, SparkKvPageCacheSaveWork *work);
+SparkStatus SparkPcacheSaveFinish(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheSaveWork *work,
+    SparkStatus copy_status);
+SparkStatus SparkPcacheSaveCopy(SparkKvPageCache *cache, SparkKvPageCacheSaveWork *work);
+SparkStatus SparkPcacheDrainSaves(SparkKvPageCache *cache);
+uint32_t SparkPcacheSavePending(const SparkKvPageCache *cache);
+void SparkPcacheCancelSaves(SparkKvPageCache *cache);
+SparkStatus SparkPcacheMarkUnsaved(
+    SparkKvPageCache *cache,
+    const SparkKvPageCacheMarkSpec *spec);
+SparkStatus SparkPcacheCountUnsaved(
+    const SparkKvPageCache *cache,
+    uint32_t *unsaved_out,
+    uint32_t *ineligible_out);
+SparkStatus SparkPcacheRestorePrefix(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count);
+SparkStatus SparkPcacheRestoreBegin(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheRestoreJob *job,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count);
+uint32_t SparkPcacheHasEntry(
+    const SparkKvPageCache *cache,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count);
+uint32_t SparkPcachePrefixReady(
+    const SparkKvPageCache *cache,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count);
+void SparkPcacheProbePrefix(
+    const SparkKvPageCache *cache,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count,
+    SparkModelDriverCacheProbe *probe);
+SparkStatus SparkPcacheReadChain(
+    const SparkKvPageCache *cache,
+    SparkKvPageCacheRestoreJob *job);
+SparkStatus SparkPcacheRestoreStep(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheRestoreJob *job);
+SparkStatus SparkPcacheRestoreRead(
+    const SparkKvPageCache *cache,
+    SparkKvPageCacheRestoreJob *job);
+SparkStatus SparkPcacheRestoreApply(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheRestoreJob *job);
+SparkStatus SparkPcacheRestoreEnd(
+    SparkKvPageCache *cache,
+    SparkKvPageCacheRestoreJob *job,
+    SparkStatus status);
+SparkStatus SparkPcacheExportResident(
+    const SparkKvPageCache *cache,
+    SparkKvPageCacheResidentRecord *records,
+    uint32_t capacity,
+    uint32_t *count_out);
+SparkStatus SparkPcacheAdoptResident(
+    SparkKvPageCache *cache,
+    const SparkKvPageCacheResidentRecord *records,
+    uint32_t count,
+    uint32_t *adopted_out);
+SparkStatus SparkPcacheEvictUnused(SparkKvPageCache *cache);
+SparkStatus SparkPcacheDemoteState(
+    SparkKvPageCache *cache,
+    const uint32_t *protected_pages,
+    uint32_t protected_count);
+void SparkPcacheSpillStates(SparkKvPageCache *cache);
+void SparkPcachePersistStates(SparkKvPageCache *cache);
+void SparkPcachePersistCkpt(SparkKvPageCache *cache, uint32_t resident_sequence_slot);
+SparkStatus SparkPcachePromoteState(SparkKvPageCache *cache, uint32_t logical_page_index);
+uint32_t SparkPcacheSaveParked(SparkKvPageCache *cache, uint32_t logical_page_index);
+SparkStatus SparkPcacheVacateResident(
+    SparkKvPageCache *cache,
+    uint32_t limit,
+    uint32_t *kept_limit,
+    uint32_t *vacated_pages);
+SparkStatus SparkPcachePrepareLane(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint32_t *logical_page_indices,
+    uint32_t logical_page_capacity,
+    uint32_t *logical_page_count_out);
+SparkStatus SparkPcacheResolvePages(
+    const SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint32_t *logical_page_indices,
+    uint32_t logical_page_capacity,
+    uint32_t *logical_page_count_out);
+SparkStatus SparkPcacheMutableDemand(
+    const SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint32_t *mutable_page_demand_out);
+SparkStatus SparkPcacheBeginLane(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint32_t *mutable_logical_page_index_out);
+SparkStatus SparkPcacheBeginTx(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint32_t *mutable_logical_page_index_out,
+    uint32_t *mutation_flags_out);
+SparkStatus SparkPcacheRollbackTx(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint32_t mutation_flags);
+SparkStatus SparkPcacheAttachShared(
+    SparkKvPageCache *cache,
+    const SparkKvPageCacheSharedSpec *spec);
+SparkStatus SparkPcacheImportShared(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheIdentity *identity,
+    uint32_t token_count);
+SparkStatus SparkPcacheCompleteLane(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane);
+SparkStatus SparkPcacheCompleteVerify(
+    SparkKvPageCache *cache,
+    const SparkModelDriverCacheLane *lane,
+    uint64_t kept_context_token_count);
+SparkStatus SparkPcacheReleaseLane(
+    SparkKvPageCache *cache,
+    uint32_t resident_sequence_slot,
+    uint64_t sequence_id);
+SparkStatus SparkPcacheReleaseSeqs(SparkKvPageCache *cache);
+SparkStatus SparkPcacheReleaseAll(SparkKvPageCache *cache);
+SparkStatus SparkPcacheBuildTable(
+    SparkKvPageCache *cache,
+    const SparkKvPageCacheTableSpec *spec);
+SparkStatus SparkPcacheBeginPinned(
+    SparkKvPageCache *cache,
+    const SparkKvPageCachePinnedSpec *spec);
 
-SparkStatus SparkKvPageCacheImportShared(SparkKvPageCache *cache,
-	const SparkModelDriverCacheIdentity *identity, uint32_t token_count);
-
-SparkStatus SparkKvPageCacheCompleteLane(SparkKvPageCache *cache, const SparkModelDriverCacheLane *lane);
-SparkStatus SparkKvPageCacheCompleteVerifyLane(SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint64_t kept_context_token_count);
-SparkStatus SparkKvPageCacheReleaseLane(SparkKvPageCache *cache, uint32_t resident_sequence_slot, uint64_t sequence_id);
-SparkStatus SparkKvPageCacheReleaseSequences(SparkKvPageCache *cache);
-SparkStatus SparkKvPageCacheReleaseAll(SparkKvPageCache *cache);
-SparkStatus SparkKvPageCacheBuildLaneTable(SparkKvPageCache *cache, uint32_t resident_sequence_slot,
-    uint64_t sequence_id,
-	uint32_t *logical_page_indices, uint32_t logical_page_capacity, uint32_t *logical_page_count_out);
-
-SparkStatus SparkKvPageCacheBeginPinnedLaneTransaction(SparkKvPageCache *cache,
-	const SparkModelDriverCacheLane *lane, uint32_t *logical_pages, uint32_t *physical_pages, uint32_t page_capacity,
-	uint32_t *page_count_out, uint32_t *mutation_flags_out);
+#define SparkKvPageCacheAttachStateStore SparkPcacheAttachState
+#define SparkKvPageCacheAttachSnapshot SparkPcacheAttachSnapshot
+#define SparkKvPageCacheAttachDeviceCopy SparkPcacheAttachCopy
+#define SparkKvPageCacheAttachUnread SparkPcacheAttachUnread
+#define SparkKvPageCacheSavePrefix SparkPcacheSavePrefix
+#define SparkKvPageCacheSaveTake SparkPcacheSaveTake
+#define SparkKvPageCacheSaveFinish SparkPcacheSaveFinish
+#define SparkKvPageCacheSaveCopy SparkPcacheSaveCopy
+#define SparkKvPageCacheSaveDrain SparkPcacheDrainSaves
+#define SparkKvPageCacheSavePending SparkPcacheSavePending
+#define SparkKvPageCacheSaveCancelAll SparkPcacheCancelSaves
+#define SparkKvPageCacheMarkAllUnsaved(c_p, ord_p, cap_v, mk_p, df_p, in_p) \
+    SparkPcacheMarkUnsaved((c_p), &(const SparkKvPageCacheMarkSpec){ \
+        .order = (ord_p), .order_capacity = (cap_v), .reserved0 = 0u, \
+        .marked_out = (mk_p), .deferred_out = (df_p), .ineligible_out = (in_p)})
+#define SparkKvPageCacheCountUnsaved SparkPcacheCountUnsaved
+#define SparkKvPageCacheRestorePrefix SparkPcacheRestorePrefix
+#define SparkKvPageCacheRestoreBegin SparkPcacheRestoreBegin
+#define SparkKvPageCacheHasEntry SparkPcacheHasEntry
+#define SparkKvPageCachePrefixReady SparkPcachePrefixReady
+#define SparkKvPageCacheProbePrefix SparkPcacheProbePrefix
+#define SparkKvPageCacheRestoreReadChain SparkPcacheReadChain
+#define SparkKvPageCacheRestoreAdvance SparkPcacheRestoreStep
+#define SparkKvPageCacheRestoreRead SparkPcacheRestoreRead
+#define SparkKvPageCacheRestoreApply SparkPcacheRestoreApply
+#define SparkKvPageCacheRestoreFinish SparkPcacheRestoreEnd
+#define SparkKvPageCacheExportResident SparkPcacheExportResident
+#define SparkKvPageCacheAdoptResident SparkPcacheAdoptResident
+#define SparkKvPageCacheEvictUnused SparkPcacheEvictUnused
+#define SparkKvPageCacheDemoteState SparkPcacheDemoteState
+#define SparkKvPageCacheSpillStates SparkPcacheSpillStates
+#define SparkKvPageCachePersistAllStates SparkPcachePersistStates
+#define SparkKvPageCachePersistCheckpoint SparkPcachePersistCkpt
+#define SparkKvPageCachePromoteState SparkPcachePromoteState
+#define SparkKvPageCacheSaveParked SparkPcacheSaveParked
+#define SparkKvPageCacheVacateResident SparkPcacheVacateResident
+#define SparkKvPageCachePrepareLane SparkPcachePrepareLane
+#define SparkKvPageCacheResolveLanePages SparkPcacheResolvePages
+#define SparkKvPageCacheGetLaneMutablePageDemand SparkPcacheMutableDemand
+#define SparkKvPageCacheBeginLane SparkPcacheBeginLane
+#define SparkKvPageCacheBeginLaneTransaction SparkPcacheBeginTx
+#define SparkKvPageCacheRollbackLaneTransaction SparkPcacheRollbackTx
+#define SparkKvPageCacheAttachShared(c_p, idx_p, gen_p, cs_p, cg_p, cap_v) \
+    SparkPcacheAttachShared((c_p), &(const SparkKvPageCacheSharedSpec){ \
+        .index = (idx_p), .generations = (gen_p), .chain_slots = (cs_p), \
+        .chain_generations = (cg_p), .chain_capacity = (cap_v), .reserved0 = 0u})
+#define SparkKvPageCacheImportShared SparkPcacheImportShared
+#define SparkKvPageCacheCompleteLane SparkPcacheCompleteLane
+#define SparkKvPageCacheCompleteVerifyLane SparkPcacheCompleteVerify
+#define SparkKvPageCacheReleaseLane SparkPcacheReleaseLane
+#define SparkKvPageCacheReleaseSequences SparkPcacheReleaseSeqs
+#define SparkKvPageCacheReleaseAll SparkPcacheReleaseAll
+#define SparkKvPageCacheBuildLaneTable(c_p, sl_v, sid_v, lp_p, cap_v, cnt_p) \
+    SparkPcacheBuildTable((c_p), &(const SparkKvPageCacheTableSpec){ \
+        .resident_sequence_slot = (sl_v), .logical_page_capacity = (cap_v), \
+        .sequence_id = (sid_v), .logical_page_indices = (lp_p), \
+        .logical_page_count_out = (cnt_p)})
+#define SparkKvPageCacheBeginPinnedLaneTransaction(c_p, ln_p, lg_p, ph_p, cap_v, cnt_p, mf_p) \
+    SparkPcacheBeginPinned((c_p), &(const SparkKvPageCachePinnedSpec){ \
+        .lane = (ln_p), .logical_pages = (lg_p), .physical_pages = (ph_p), \
+        .page_capacity = (cap_v), .reserved0 = 0u, \
+        .page_count_out = (cnt_p), .mutation_flags_out = (mf_p)})
 
 #define SPARK_KV_LANE_TRANSACTION_EMPTY 0u
 #define SPARK_KV_LANE_TRANSACTION_PREPARED 1u
@@ -396,22 +559,38 @@ typedef struct SparkKvLaneTransactions {
 	uint64_t validation_epoch;
 } SparkKvLaneTransactions;
 
-static inline uint32_t SparkKvLaneTransactionPrefixRestorePending(const SparkKvLaneTransaction *owner)
+static inline uint32_t SparkLaneRestorePending(const SparkKvLaneTransaction *owner)
 {
-    return(owner != 0 && (owner->mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE) != 0u &&
-        (owner->lane.flags &
-    SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) != 0u && owner->lane.sequence_position != 0u);
+	if (owner == 0 || (owner->mutation_flags & SPARK_KV_PAGE_CACHE_MUTATION_BOUND_SEQUENCE) == 0u) {
+		return 0u;
+	}
+	return ((owner->lane.flags & SPARK_MODEL_DRIVER_CACHE_LANE_FLAG_PREFIX) != 0u &&
+	        owner->lane.sequence_position != 0u) ? 1u : 0u;
 }
 
-SparkStatus SparkKvLaneTransactionsAdmit(SparkKvLaneTransactions *transactions,
-	const SparkModelDriverAdmissionRequest *request);
-SparkStatus SparkKvLaneTransactionsClaim(SparkKvLaneTransactions *transactions, const SparkModelDriverFrame *frame);
+#define SparkKvLaneTransactionPrefixRestorePending SparkLaneRestorePending
+
+SparkStatus SparkKvLaneTransactionsAdmit(
+    SparkKvLaneTransactions *transactions,
+    const SparkModelDriverAdmissionRequest *request);
+SparkStatus SparkKvLaneTransactionsClaim(
+    SparkKvLaneTransactions *transactions,
+    const SparkModelDriverFrame *frame);
 SparkStatus SparkKvLaneTransactionsReset(SparkKvLaneTransactions *transactions);
-SparkStatus SparkKvLaneTransactionsFinish(SparkKvLaneTransactions *transactions,
-	const uint32_t *resident_slots, uint32_t lane_count, SparkStatus execution_status, uint32_t extra_tokens);
-SparkStatus SparkKvLaneTransactionsFinishVerify(
-    SparkKvLaneTransactions *transactions,const uint32_t *resident_slots,uint32_t lane_count,
-        SparkStatus execution_status,const uint64_t *kept_contexts);
+SparkStatus SparkKvLaneTransactionsFinish(
+    SparkKvLaneTransactions *transactions,
+    const uint32_t *resident_slots,
+    uint32_t lane_count,
+    SparkStatus execution_status,
+    uint32_t extra_tokens);
+SparkStatus SparkLaneFinishVerify(
+    SparkKvLaneTransactions *transactions,
+    const uint32_t *resident_slots,
+    uint32_t lane_count,
+    SparkStatus execution_status,
+    const uint64_t *kept_contexts);
+
+#define SparkKvLaneTransactionsFinishVerify SparkLaneFinishVerify
 
 #ifdef __cplusplus
 }
