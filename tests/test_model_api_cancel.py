@@ -9,8 +9,20 @@ ROUNDS = 6
 BOUND_MS = 60
 HARNESS = r'''
 #include <assert.h>
+#include <stdint.h>
+#include <time.h>
+static uint32_t g_test_rt_calls;
+static int TestClockGettime(clockid_t clk, struct timespec *ts)
+{
+	if (clk == CLOCK_REALTIME)
+		__atomic_add_fetch(&g_test_rt_calls, 1u, __ATOMIC_RELAXED);
+	return clock_gettime(clk, ts);
+}
 #define main SparkModelApiMain
+#include "node/model_api_types.h"
+#define clock_gettime TestClockGettime
 #include "node/model_api.c"
+#undef clock_gettime
 #undef main
 
 static ApiRequest *TestFind(uint64_t id)
@@ -68,6 +80,19 @@ int32_t main(int argc,char **argv)
 	alarm(60);
 	signal(SIGPIPE,SIG_IGN);
 	assert(pthread_mutex_init(&S.queue_mutex,0) == 0);
+	(void)pthread_cond_destroy(&Probe.cond);
+	assert(api_cond_init(&Probe.cond) == 0);
+	{
+		struct timespec until;
+		uint64_t t0 = TestNowUs();
+		__atomic_store_n(&g_test_rt_calls, 0u, __ATOMIC_RELAXED);
+		pthread_mutex_lock(&Probe.mutex);
+		api_cond_deadline_ms(15u, &until);
+		(void)pthread_cond_timedwait(&Probe.cond, &Probe.mutex, &until);
+		pthread_mutex_unlock(&Probe.mutex);
+		printf("monotonic_wait_ok %u\n", (__atomic_load_n(&g_test_rt_calls, __ATOMIC_RELAXED) == 0u && TestNowUs() - t0 >= 10000u && TestNowUs() - t0 < 80000u) ? 1u : 0u);
+	}
+
 	assert(pipe(S.wake_fds) == 0);
 	assert(fcntl(S.wake_fds[0],F_SETFL,O_NONBLOCK) == 0);
 	assert(fcntl(S.wake_fds[1],F_SETFL,O_NONBLOCK) == 0);
@@ -136,6 +161,8 @@ def main():
     lines = [line.split() for line in result.stdout.splitlines()]
     values = {line[0]: line[1:] for line in lines if line[0].endswith("_priority")}
     failures = []
+    if [line[1] for line in lines if line[0] == "monotonic_wait_ok"] != ["1"]:
+        failures.append("api_wait_slice must use CLOCK_MONOTONIC without touching CLOCK_REALTIME")
     if values.get("default_priority") != ["2"]:
         failures.append(f"a request that names no priority must run as interactive (2), the class every client gets by default: {values.get('default_priority')}")
     if values.get("explicit_priority") != ["1"]:

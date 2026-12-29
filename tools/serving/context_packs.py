@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from array import array
 from pathlib import Path
@@ -27,6 +28,17 @@ MAX_PATTERNS = 256
 PATTERN_LENGTH = 512
 READ_BATCH = 2000
 STREAM_CHUNK = 1 << 16
+MAX_CGI_HEADER_BYTES = 16 << 10
+UNPACKED_OBJECT_FACTOR = 4
+UNPACKED_REPO_FACTOR = 8
+PRE_RECEIVE_HOOK = (
+    f'#!{sys.executable}\nimport os, subprocess, sys\n'
+    'cap, ocap = int(os.environ["SPARKPIPE_MAX_UNPACKED"]), int(os.environ["SPARKPIPE_MAX_OBJ"])\n'
+    'out = subprocess.check_output(["git", "cat-file", "--batch-check=%(objectsize)", "--batch-all-objects"])\n'
+    'sz = [int(x) for x in out.splitlines() if x.isdigit()]\n'
+    'if any(s > ocap for s in sz) or sum(sz) > cap:\n'
+    '    sys.stderr.write("unpacked object quota exceeded\\n"); sys.exit(1)\n'
+)
 DIGEST_CHARS = 12
 DEFAULT_EXCLUDE = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "*.cer", "*.der", "*.jks", "*.keystore",
                    "id_rsa*", "id_ed25519*", "id_ecdsa*", "vendor/", "third_party/", "node_modules/", "*.min.js", "*.min.css",
@@ -352,8 +364,15 @@ class Workspace:
         self.states = {}
         self.arrays = {}
         self.refreshes = {}
+        self.max_object_bytes = UNPACKED_OBJECT_FACTOR * max_push_bytes
+        self.max_repository_bytes = UNPACKED_REPO_FACTOR * max_push_bytes
         self.root.mkdir(parents=True, exist_ok=True)
         self.root.chmod(0o700)
+        self.hooks = self.root / ".hooks"
+        self.hooks.mkdir(mode=0o700, exist_ok=True)
+        hook = self.hooks / "pre-receive"
+        hook.write_text(PRE_RECEIVE_HOOK)
+        hook.chmod(0o700)
 
     def area(self, scope_dir):
         return self.root / scope_dir
@@ -399,11 +418,21 @@ class Workspace:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / (name + ".git")
         git(folder, "init", "--bare", "--quiet", "--initial-branch=main", path.name)
-        for key, value in (("http.receivepack", "true"), ("http.uploadpack", "true"), ("receive.maxInputSize", str(self.max_push_bytes)),
-                           ("core.hooksPath", os.devnull), ("gc.autoDetach", "false")):
+        for key, value in (("http.receivepack", "true"), ("http.uploadpack", "true"), ("receive.maxInputSize", str(self.max_push_bytes)), ("receive.unpackLimit", "1"),
+                           ("receive.fsckObjects", "true"), ("core.hooksPath", str(self.hooks)), ("gc.autoDetach", "false")):
             git(path, "config", key, value)
         self.touch(scope_dir)
         return self.describe_repository(scope_dir, name)
+
+    def unpacked_bytes(self, path):
+        out = git(path, "cat-file", "--batch-check=%(objectsize)", "--batch-all-objects", check=False) or b""
+        return sum(int(x) for x in out.splitlines() if x.isdigit())
+
+    def push_unpacked_budget(self, path):
+        used = max(directory_bytes(path), self.unpacked_bytes(path))
+        if used >= self.max_repository_bytes:
+            raise RequestError(413, "push_too_large", f"a repository holds at most {self.max_repository_bytes} unpacked bytes on this fleet")
+        return self.max_repository_bytes
 
     def refs(self, path):
         found = git(path, "for-each-ref", "--format=%(refname)%00%(objectname)", check=False) or b""
@@ -592,7 +621,7 @@ class Workspace:
         if not self.root.is_dir():
             return dropped
         for area in sorted(self.root.iterdir()):
-            if area.is_dir() and not area.is_symlink():
+            if not area.name.startswith(".") and area.is_dir() and not area.is_symlink():
                 used = self.last_use(area.name)
                 if used is not None and rule(used):
                     self.delete_area(area.name)
@@ -614,11 +643,13 @@ class Workspace:
                 "last_refresh": state.get("last_refresh")}
 
 
-async def git_backend(request, project_root, name, tail, user, max_bytes):
+async def git_backend(request, project_root, name, tail, user, max_bytes, max_unpacked=None):
     service = request.query.get("service")
+    cap = UNPACKED_REPO_FACTOR * max_bytes if max_unpacked is None else max_unpacked
     environment = git_env({"GIT_PROJECT_ROOT": str(project_root), "GIT_HTTP_EXPORT_ALL": "1", "PATH_INFO": f"/{name}.git/{tail}",
                            "REQUEST_METHOD": request.method, "QUERY_STRING": request.query_string, "REMOTE_USER": user, "REMOTE_ADDR": "127.0.0.1",
-                           "CONTENT_TYPE": request.headers.get("Content-Type", ""), "GIT_HTTP_MAX_REQUEST_BUFFER": str(max_bytes)})
+                           "CONTENT_TYPE": request.headers.get("Content-Type", ""), "GIT_HTTP_MAX_REQUEST_BUFFER": str(max_bytes),
+                           "SPARKPIPE_MAX_UNPACKED": str(cap), "SPARKPIPE_MAX_OBJ": str(UNPACKED_OBJECT_FACTOR * max_bytes)})
     protocol = request.headers.get("Git-Protocol")
     if protocol and re.fullmatch(r"[A-Za-z0-9=:._-]{1,64}", protocol):
         environment["HTTP_GIT_PROTOCOL"] = protocol
@@ -647,7 +678,9 @@ async def git_backend(request, project_root, name, tail, user, max_bytes):
     try:
         head = b""
         while b"\r\n\r\n" not in head and b"\n\n" not in head:
-            chunk = await process.stdout.read(STREAM_CHUNK)
+            if len(head) >= MAX_CGI_HEADER_BYTES:
+                raise RequestError(502, "git_failed", f"git http-backend header exceeded {MAX_CGI_HEADER_BYTES} bytes")
+            chunk = await process.stdout.read(min(STREAM_CHUNK, MAX_CGI_HEADER_BYTES + 4 - len(head)))
             if not chunk:
                 break
             head += chunk

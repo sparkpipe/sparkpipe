@@ -130,6 +130,8 @@ REPLAY_MARK = re.compile("\ue000SPARKPIPE-REPLAY-([0-9]+)\ue001")
 GENERATION_PROBE = "\ue000SPARKPIPE-PROBE\ue001"
 GENERATION_CACHE = 64
 DIRECTIVE_CHECK_SECONDS = 1.0
+PUBLIC_PREFIX_TTL_SECONDS = 86400
+SOCKET_PENDING_MESSAGES = 16
 RECORD_PRUNE_SECONDS = 60.0
 OWN_SCOPE = "own"
 RECORD_DAYS = 366
@@ -438,11 +440,14 @@ class SocketSink:
 
     async def write(self, frames):
         for frame in frames:
+            if self.socket.closed:
+                raise ConnectionResetError
             await self.socket.send_str(frame)
             self.sent += 1
 
     async def refuse(self, error):
-        await self.socket.send_str(chat_shapes.socket_error(error, error_headers(error)))
+        if not self.socket.closed:
+            await self.socket.send_str(chat_shapes.socket_error(error, error_headers(error)))
 
     async def failed(self, error, frames, refuse, shaped):
         if self.sent == 0:
@@ -1774,6 +1779,13 @@ class PrefixLedger:
         self.block_tokens = block_tokens
         self.capacity_blocks = capacity_blocks
         self.blocks = OrderedDict()
+        self.last_used = int(time.time())
+
+    def expire(self, rule):
+        stale = [digest for digest, entry in self.blocks.items() if rule(entry >> LEDGER_LENGTH_BITS)]
+        for digest in stale:
+            del self.blocks[digest]
+        return len(stale)
 
     def chain(self, token_ids):
         data = array("I", token_ids).tobytes()
@@ -1798,7 +1810,9 @@ class PrefixLedger:
 
     def record(self, token_ids, now=None):
         total = len(token_ids)
-        stamp = int(time.time() if now is None else now) << LEDGER_LENGTH_BITS
+        used = int(time.time() if now is None else now)
+        self.last_used = max(self.last_used, used)
+        stamp = used << LEDGER_LENGTH_BITS
         for digest in self.chain(token_ids):
             self.blocks[digest] = stamp | max(self.blocks.get(digest, 0) & LEDGER_LENGTH_MASK, total)
             self.blocks.move_to_end(digest)
@@ -2034,11 +2048,22 @@ class Frontend:
         self.foreground[model.id] = self.foreground.get(model.id, 0) + change
         self.memory.notify("foreground", {"model": memory_model(model), "requests": self.foreground[model.id]})
 
+    def expire_public_prefixes(self, rule):
+        empty = []
+        for key, ledger in list(self.public_prefixes.items()):
+            ledger.expire(rule)
+            if not ledger.blocks or rule(ledger.last_used):
+                empty.append(key)
+        for key in empty:
+            self.public_prefixes.pop(key, None)
+        return len(empty)
+
     def wipe_working_state(self):
         wiped = working_state.read_directive(self.directive) if self.directive is not None else 0
         if wiped == self.wiped:
             return 0
         self.wiped = wiped
+        self.expire_public_prefixes(lambda used: working_state.expired(used, wiped))
         if self.memory is not None:
             self.memory.notify("expire", {"wiped": wiped})
         if self.workspace is not None:
@@ -2062,9 +2087,11 @@ class Frontend:
         swept = time.monotonic()
         while True:
             await asyncio.sleep(DIRECTIVE_CHECK_SECONDS)
+            now = time.time()
+            self.expire_public_prefixes(lambda used, cut=now - PUBLIC_PREFIX_TTL_SECONDS: used < cut)
             if time.monotonic() - swept >= RECORD_PRUNE_SECONDS:
                 swept = time.monotonic()
-                self.prune_records(time.time())
+                self.prune_records(now)
             self.wipe_working_state()
 
     def prune_records(self, now):
@@ -3544,12 +3571,27 @@ class Frontend:
         limit = self.public_body_limit() if request.get("public_key") is not None else SOCKET_MESSAGE_BYTES
         socket = web.WebSocketResponse(max_msg_size=limit)
         await socket.prepare(request)
-        local = {"id": None, "chain": []}
-        async for message in socket:
-            if message.type == aiohttp.WSMsgType.TEXT:
-                await self.socket_turn(request, socket, message.data, local)
-            elif message.type == aiohttp.WSMsgType.BINARY:
-                await SocketSink(socket).refuse(RequestError(400, "invalid_request", "send response.create as a JSON text message"))
+        local, queue = {"id": None, "chain": []}, asyncio.Queue(maxsize=SOCKET_PENDING_MESSAGES)
+
+        async def run_turns():
+            while True:
+                kind, data = await queue.get()
+                if kind == aiohttp.WSMsgType.TEXT:
+                    await self.socket_turn(request, socket, data, local)
+                elif kind == aiohttp.WSMsgType.BINARY:
+                    await SocketSink(socket).refuse(RequestError(400, "invalid_request", "send response.create as a JSON text message"))
+
+        worker = asyncio.create_task(run_turns())
+        try:
+            async for message in socket:
+                if message.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                    if queue.full():
+                        await SocketSink(socket).refuse(RequestError(429, "rate_limit_exceeded", "too many queued WebSocket requests on one connection"))
+                    else:
+                        queue.put_nowait((message.type, message.data))
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
         return socket
 
     async def socket_turn(self, request, socket, text, local):
@@ -3831,15 +3873,21 @@ class Frontend:
                 raise RequestError(404, "not_found", "the fleet serves git's smart HTTP protocol only")
             if (tail == "info/refs") != (request.method in ("GET", "HEAD")) or (tail == "info/refs" and request.query.get("service") not in context_packs.GIT_SERVICES):
                 raise RequestError(404, "not_found", "the fleet serves git's smart HTTP protocol only")
+            if tail != "info/refs" and request.method != "POST":
+                raise RequestError(405, "method_not_allowed", "git service endpoints accept POST only")
+            if request.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+                raise RequestError(415, "unsupported_encoding", "git requests must not use HTTP Content-Encoding")
             repository = self.workspace.repository(scope_dir, name)
             if repository is None:
                 raise RequestError(404, "repository_not_found", f"there is no repository {name!r}; create it with POST /v1/repos")
             if request.content_length is not None and request.content_length > self.workspace.max_push_bytes:
                 raise RequestError(413, "push_too_large", f"a push carries at most {self.workspace.max_push_bytes} bytes on this fleet")
             pushing = tail == "git-receive-pack"
+            max_unpacked = self.workspace.push_unpacked_budget(repository) if pushing else None
             before = self.workspace.refs(repository) if pushing else None
             user = self.member_of(request.get("public_key"), request.headers) or scope
-            response, status, code, _, received = await context_packs.git_backend(request, repository.parent, name, tail, user, self.workspace.max_push_bytes)
+            response, status, code, _, received = await context_packs.git_backend(
+                request, repository.parent, name, tail, user, self.workspace.max_push_bytes, max_unpacked=max_unpacked)
         except RequestError as error:
             return error_response(error)
         self.workspace.touch(scope_dir)
